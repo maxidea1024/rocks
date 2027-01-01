@@ -535,6 +535,7 @@ bool GameViewportUi::HasOverlayInput() const noexcept {
 }
 
 bool GameViewportUi::TakeOverlayInputBegan() noexcept {
+    CheckOverlay();
     const bool began = overlayBegan_;
     overlayBegan_ = false;
     return began;

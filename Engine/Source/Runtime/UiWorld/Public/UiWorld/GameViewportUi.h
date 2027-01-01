@@ -164,7 +164,8 @@ public:
     // Warning을 남기고 스스로 닫는다.
     // 오류: 만들기 전 NotReady, 빈 값이거나 layer가 이 viewport 밖이거나 focus가 layer 밖이면
     // InvalidArgument, 이미 열려 있거나 UI focus 알림 안이면 Busy, focus를 주지 못하면 그 오류.
-    // 오류면 닫힌 상태로 돌아간다.
+    // 오류면 닫힌 상태로 돌아간다. focus를 주지 못한 오류면 이미 닫은 팝업, 취소한 누름, 풀린
+    // capture는 돌아오지 않는다.
     //
     // 사용 예(콘솔):
     //   (void)viewport.OverlayLayer()->TryAddSlot(console, fullArea);
@@ -180,7 +181,8 @@ public:
     void EndOverlayInput() noexcept;
     bool HasOverlayInput() const noexcept;
     // BeginOverlayInput이 성공한 뒤 처음 부르면 참이다. 게임에 놓음을 보낼 때를 GameInputFilter가
-    // 안다. 다른 호스트는 부르지 않는다.
+    // 안다. 미룬 끝내기와 사라진 층을 먼저 처리하므로, 바로 뒤의 HasOverlayInput은 다음 사건이 갈
+    // 곳과 같다. 다른 호스트는 부르지 않는다.
     bool TakeOverlayInputBegan() noexcept;
     ui::Application& App() noexcept;
     // 마지막 프레임의 UI 통계다(Docs/Design/UiToolkit 53.10.4절).

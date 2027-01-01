@@ -315,6 +315,30 @@ TEST(UiWorld_OverlayInputSurvivesWindowFocusLoss) {
     CHECK(bench.viewport.IsCaptured());
 }
 
+// 게임의 편집 칸에 문맥 메뉴가 열려 있으면 포커스는 메뉴에 있다. 그대로 열고 닫아도 만들던 글자가
+// 확정되고 텍스트 입력이 그 칸으로 돌아온다.
+TEST(UiWorld_OverlayInputReturnsTextInputAfterAContextMenu) {
+    OverlayBench bench;
+    REQUIRE(bench.StartOverlay());
+    REQUIRE(bench.FocusEditor());
+    REQUIRE(bench.Send(
+        input::InputEvent::MouseDown(input::MouseButton::Right, InsideInput.x, InsideInput.y)));
+    REQUIRE(bench.Send(
+        input::InputEvent::MouseUp(input::MouseButton::Right, InsideInput.x, InsideInput.y)));
+    REQUIRE(bench.editor->IsContextMenuOpen());
+    REQUIRE(bench.service->active == bench.editor.Get());
+
+    REQUIRE(bench.Open());
+    CHECK(!bench.editor->IsContextMenuOpen());
+    CHECK(bench.service->active == bench.input.Get());
+    // 열린 동안 게임이 칸의 입력 방법을 바꿔도 층의 텍스트 입력을 빼앗지 않는다.
+    bench.editor->SetReadOnly(true);
+    bench.editor->SetReadOnly(false);
+    CHECK(bench.service->active == bench.input.Get());
+    bench.viewport.EndOverlayInput();
+    CHECK(bench.service->active == bench.editor.Get());
+}
+
 // 열기 전에 누른 수정키를 층에서 놓아도 플레이어의 UI에 눌린 채로 남지 않는다.
 TEST(UiWorld_OverlayInputForgetsHeldModifiers) {
     OverlayBench bench;

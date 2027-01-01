@@ -168,6 +168,32 @@ TEST(ToolElements_CodeViewYieldsTextInputToOwner) {
     CHECK(service.Value()->active == bench.view.Get());
 }
 
+// 문맥 메뉴가 포커스를 쥔 동안 주인이 바뀌면 칸은 알림을 받지 못한다. 메뉴가 닫히며 포커스가
+// 돌아올 때 놓는다.
+TEST(ToolElements_CodeViewYieldsTextInputWhenItsMenuCloses) {
+    constexpr uint32 OtherUser = 5;
+    CodeViewBench bench;
+    auto service = SharedPtr<CompletingTextInput>::TryMake(bench.allocator);
+    REQUIRE(service);
+    REQUIRE(bench.app.SetTextInputService(service.Value()));
+    REQUIRE(bench.Make("one two"));
+    REQUIRE(bench.Focus());
+    PointerEvent press{PointerEventType::Down, bench.At(0, 1)};
+    press.button = input::MouseButton::Right;
+    PointerEvent release = press;
+    release.type = PointerEventType::Up;
+    REQUIRE(bench.Send(press) && bench.Send(release));
+    REQUIRE(bench.view->IsContextMenuOpen());
+    REQUIRE(service.Value()->active == bench.view.Get());
+
+    REQUIRE(bench.app.SetTextInputOwner(OtherUser));
+    bench.app.DismissPopups();
+    CHECK(!bench.view->IsContextMenuOpen() && bench.view->IsFocused());
+    CHECK(service.Value()->active == nullptr);
+    REQUIRE(bench.app.SetTextInputOwner({}));
+    CHECK(service.Value()->active == bench.view.Get());
+}
+
 TEST(ToolElements_CodeViewReadOnlyRefusesComposition) {
     CodeViewBench bench;
     REQUIRE(bench.Make("a", {.readOnly = true}));

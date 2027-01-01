@@ -111,7 +111,7 @@ bool HasOverlayInput() const noexcept;
 bool TakeOverlayInputBegan() noexcept;
 ```
 
-`BeginOverlayInput`의 오류: viewport를 만들기 전이면 `NotReady`, 빈 값이거나 `layer`가 viewport 밖이거나 `focus`가 `layer` 밖이면 `InvalidArgument`, 이미 열려 있거나 UI의 포커스 알림 안이면 `Busy`. `EndOverlayInput`을 그 알림 안에서 부르면 다음 프레임의 시작에 닫는다. 포커스를 받지 못하면 연 것을 모두 되돌리고 그 오류를 준다. 요소는 약한 참조로 쥔다. 열린 채 요소가 사라지거나 viewport에서 떨어지면 Warning을 남기고 스스로 닫는다. 게임이 영영 막히지 않게 한다.
+`BeginOverlayInput`의 오류: viewport를 만들기 전이면 `NotReady`, 빈 값이거나 `layer`가 viewport 밖이거나 `focus`가 `layer` 밖이면 `InvalidArgument`, 이미 열려 있거나 UI의 포커스 알림 안이면 `Busy`. `EndOverlayInput`을 그 알림 안에서 부르면 다음 프레임의 시작에 닫는다. 포커스를 받지 못하면 층과 텍스트 입력의 주인을 되돌리고 그 오류를 준다. 이미 닫은 팝업, 취소한 누름, 풀린 capture는 되돌리지 않는다. 요소는 약한 참조로 쥔다. 열린 채 요소가 사라지거나 viewport에서 떨어지면 Warning을 남기고 스스로 닫는다. 게임이 영영 막히지 않게 한다.
 
 **열려 있을 때**
 
@@ -143,6 +143,7 @@ bool TakeOverlayInputBegan() noexcept;
 - 주인이 없으면 지금과 같다. 주인이 있으면 그 사용자의 포커스로만 텍스트 입력을 켤 수 있다.
 - 주인이 바뀌면 포커스를 가진 요소에 `OnTextInputOwnerChanged`로 알린다. 잃는 쪽은 조합을 확정하고 놓고, 얻는 쪽은 다시 켠다.
 - 편집 칸, 코드 편집기, 웹 화면이 이를 따른다.
+- 편집 칸의 문맥 메뉴가 열려 있으면 포커스는 메뉴에 있어 칸이 알림을 받지 못한다. 그래서 메뉴에서 포커스가 돌아올 때 주인을 다시 본다.
 
 패드로 콘솔을 조작하는 기능은 없다.
 
