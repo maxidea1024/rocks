@@ -6,9 +6,12 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
+#include <World/Streaming/WorldStreamingSettings.h>
 #include <WorldStreamingEditor/StreamingCellPlacement.h>
+#include <WorldStreamingEditor/StreamingCellPlan.h>
 
 // 스트리밍 셀의 id다(Docs/Design/Hlod 5.2절). 셀 번호는 다른 셀이 생기거나 없어져도 밀리므로,
 // 굽기와 쿠킹처럼 서로 다른 때에 같은 셀을 알아봐야 하는 일은 이 id를 쓴다. 런타임은 모른다.
@@ -48,5 +51,11 @@ struct StreamingCellIdentity {
 //   auto id = StreamingCellId(allocator, identity);
 ROCKS_WORLDSTREAMINGEDITOR_API Result<Guid>
 StreamingCellId(Allocator& allocator, const StreamingCellIdentity& identity) noexcept;
+
+// settings로 나눈 셀 cell의 id다. names는 격자 이름의 pool이고, hlodStage는 보통 셀이면
+// SourceCellHlodStage다. 오류: 할당 실패, 격자 이름 읽기 실패.
+ROCKS_WORLDSTREAMINGEDITOR_API Result<Guid>
+StreamingCellPlanId(Allocator& allocator, NamePool& names, const WorldStreamingSettings& settings,
+                    const StreamingCellPlan& cell, uint8 hlodStage) noexcept;
 
 } // namespace rocks

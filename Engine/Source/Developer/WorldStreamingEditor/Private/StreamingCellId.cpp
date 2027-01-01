@@ -1,4 +1,5 @@
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Algorithms.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/String.h>
@@ -79,6 +80,38 @@ Result<Guid> StreamingCellId(Allocator& allocator, const StreamingCellIdentity& 
         Span<const uint8>(layerBytes.Data(), layerBytes.Size())};
     return Result<Guid>::Success(
         DeriveGuid(StreamingCellDomain, Span<const Span<const uint8>>(parts)));
+}
+
+Result<Guid> StreamingCellPlanId(Allocator& allocator, NamePool& names,
+                                 const WorldStreamingSettings& settings,
+                                 const StreamingCellPlan& cell, uint8 hlodStage) noexcept {
+    const StreamingGrid& grid = settings.Grid(cell.grid);
+    Array<AssetId> layers(allocator);
+    for (const uint16 layer : cell.layers) {
+        if (auto added = layers.TryPushBack(settings.layers[layer].layer.asset); !added) {
+            return Result<Guid>::Failure(added.Error());
+        }
+    }
+
+    StreamingCellIdentity identity;
+    identity.cellSize = grid.cellSize;
+    identity.origin = grid.origin;
+    identity.is2D = grid.is2D;
+    identity.spatial = cell.spatial;
+    identity.hlodStage = hlodStage;
+    identity.placement = cell.placement;
+    identity.layers = layers.View();
+    if (grid.name.IsNone()) {
+        return StreamingCellId(allocator, identity);
+    }
+
+    auto name = names.Acquire(grid.name);
+    if (!name) {
+        return Result<Guid>::Failure(name.Error());
+    }
+
+    identity.grid = name.Value().View();
+    return StreamingCellId(allocator, identity);
 }
 
 } // namespace rocks
