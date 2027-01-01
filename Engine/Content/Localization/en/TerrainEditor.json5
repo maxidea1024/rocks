@@ -53,6 +53,9 @@
     "TerrainEditor.Blocked.NoTerrain": {
       "source": "There is no terrain in the level. Create one first."
     },
+    "TerrainEditor.Blocked.PlacedPrefab": {
+      "source": "This terrain belongs to a prefab instance. It cannot be edited in the level yet."
+    },
     "TerrainEditor.Blocked.SplinesHidden": {
       "source": "The Splines edit layer of this terrain is hidden. Show it to edit splines."
     },

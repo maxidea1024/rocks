@@ -58,7 +58,8 @@ PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
       pathAliasIndex_(allocator), pathAliasNext_(allocator), pathAliasTargetIndex_(allocator),
       pathAliasTargetNext_(allocator), pathAliasHeads_(allocator), roots_(allocator),
       nodeRoots_(allocator), rootComponents_(allocator), rootComponentStarts_(allocator),
-      issues_(allocator), layered_(allocator), leases_(allocator), types_(allocator) {
+      issues_(allocator), layered_(allocator), leases_(allocator), types_(allocator),
+      replacedRoots_(allocator) {
 }
 
 bool PrefabArchetype::ChangedDefaults() const noexcept {
@@ -423,6 +424,16 @@ Result<void> BuildBodyArchetypeGraph(Allocator& allocator, TypeRegistry& types,
             return ArchetypeFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
                                        ErrorCode::CorruptData, asset);
         }
+    }
+
+    // 사라진 선언 부분은 해석 전에 정리한다. 남아 있으면 그 노드가 spawn과 수집까지 간다.
+    if (!check.vanished.IsEmpty()) {
+        Log::Error(LogPrefabArchetype,
+                   "Prefab {Prefab} body still has class subobjects its classes no longer declare; "
+                   "call RefreshVanishedPrefabInput before resolving it",
+                   asset.value);
+        return ArchetypeFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                   asset);
     }
 
     // table의 record는 본문 byte를 가리키며 Move는 그 버퍼를 그대로 옮긴다.
@@ -909,6 +920,9 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     parts.resolvedRevision = input.resolvedRevision;
     parts.configuration = configuration;
     parts.nodeInfo = Move(input.nodeInfo);
+    parts.layerChangedDefaults = input.refresh.changedDefaults;
+    parts.emptiedRequired = input.refresh.emptiedRequired;
+    parts.replacedRoots = Move(input.refresh.replacedRoots);
     if (!cooked) {
         return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
     }
@@ -1537,8 +1551,11 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.layered_ = Move(parts.layered);
     archetype.layeredBase_ = Move(parts.layeredBase);
     archetype.leases_ = Move(parts.leases);
+    archetype.leaseSource_ = Move(parts.leaseSource);
     archetype.maxNestingHeight_ = height;
     archetype.layerChangedDefaults_ = parts.layerChangedDefaults;
+    archetype.emptiedRequired_ = parts.emptiedRequired;
+    archetype.replacedRoots_ = Move(parts.replacedRoots);
     return Result<Out>::Success(Out(Move(made.Value())));
 }
 

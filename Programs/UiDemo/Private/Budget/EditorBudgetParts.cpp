@@ -1,9 +1,9 @@
 #include "EditorBudgetParts.h"
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/LogEvent.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>

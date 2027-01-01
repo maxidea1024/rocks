@@ -10,6 +10,7 @@ namespace rocks::ui {
 
 class Application;
 class ComboButton;
+class ConsoleSession;
 struct KeyEvent;
 class SuggestionTextBox;
 class TextShaper;
@@ -17,8 +18,6 @@ class TextShaper;
 } // namespace rocks::ui
 
 namespace rocks::editor {
-
-class ShellConsole;
 
 // 상태 표시줄 콘솔 입력이다(Docs/Design/RocksStrata 44.4.3 2 — UE SConsoleInputBox): 실행기 콤보
 // ("Cmd" 하나)와 제안·이력이 있는 입력 상자다. 제안 목록은 위로 열린다. Enter는 줄을 실행하고
@@ -37,7 +36,7 @@ class ConsoleInput final : public ui::Frame {
 
 public:
     struct InitArgs {
-        ShellConsole* console = nullptr;
+        ui::ConsoleSession* console = nullptr;
         SharedPtr<ui::TextShaper> shaper;
         // 콤보 안 아이콘과 글자 사이, 콤보와 상자 사이 간격이다.
         float spacing = 0.0f;
@@ -83,7 +82,7 @@ private:
     void ClearInput() noexcept;
 
     Allocator& allocator_;
-    ShellConsole* console_ = nullptr;
+    ui::ConsoleSession* console_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     Delegate<bool(const ui::KeyChord&)> isConsoleKey_;
     Delegate<void()> onConsoleKey_;

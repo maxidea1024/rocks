@@ -67,6 +67,7 @@ void NetWorldReplication::AddLevel(ObjectHandle level) noexcept {
         return;
     }
 
+    levelsChanged_ = true;
     if (!levels_.TryPushBack(PlacedLevel{})) {
         rescanLevels_ = true; // 다음 Prepare가 World에서 찾는다
         return;
@@ -85,6 +86,7 @@ void NetWorldReplication::AddLevel(ObjectHandle level) noexcept {
 
 void NetWorldReplication::RescanLevels() noexcept {
     rescanLevels_ = false; // 도는 동안 또 실패하면 다시 선다
+    levelsChanged_ = true;
     world_.ForEachLevel([this](ObjectHandle level) noexcept {
         if (world_.IsLevelAdoptionFinished(level)) {
             AddLevel(level);
@@ -114,6 +116,7 @@ void NetWorldReplication::AdvanceLevels() noexcept {
 void NetWorldReplication::RefuseLevel(PlacedLevel& entry, StringView why,
                                       ErrorCode error) noexcept {
     entry.refused = true;
+    levelsChanged_ = true;
     (void)world_.With<Level>(entry.level, [&](Level& level) noexcept {
         Log::Error(LogNetGame,
                    "The actors placed in level {Level} are not replicated: {Why} "
@@ -145,6 +148,7 @@ Result<void> NetWorldReplication::TryAddLevel(PlacedLevel& entry) noexcept {
     }
 
     entry.id = added.Value();
+    levelsChanged_ = true;
     return Result<void>::Success();
 }
 
@@ -192,6 +196,7 @@ void NetWorldReplication::AdvanceLevel(PlacedLevel& entry) noexcept {
 
     entry.published = replication_.Levels().Publish(entry.id);
     ROCKS_ASSERT(entry.published);
+    levelsChanged_ = true;
     // 여러 패스에 걸쳐 등록하는 동안 이미 지나간 구성원도 켜고 껐을 수 있다.
     SyncLevel(entry.level);
 }
@@ -225,6 +230,25 @@ Result<void> NetWorldReplication::DescribeLevels(const NetObjectTextOptions& opt
     return out.Status();
 }
 
+Result<void> NetWorldReplication::TryListLevels(NetLevelRoster& out) noexcept {
+    if (auto listed = replication_.Levels().TryListPublished(out.levels); !listed) {
+        return listed;
+    }
+
+    out.isComplete = !rescanLevels_;
+    out.waitingLevels = 0;
+    for (const PlacedLevel& entry : levels_) {
+        if (entry.WaitsForRoom()) {
+            ++out.waitingLevels;
+        } else if (!entry.published && !entry.refused) {
+            out.isComplete = false;
+        }
+    }
+
+    levelsChanged_ = false;
+    return Result<void>::Success();
+}
+
 ObjectHandle NetWorldReplication::FindReplicatedLevel(const Guid& key) const noexcept {
     for (const PlacedLevel& entry : levels_) {
         if (!entry.refused && !entry.id.IsNull() && world_.GetLevelNetKey(entry.level) == key) {
@@ -246,8 +270,7 @@ bool NetWorldReplication::IsRegisteringLevelOf(uint32 connection,
     }
 
     for (const PlacedLevel& entry : levels_) {
-        const bool waitsForRoom = entry.toldFull && entry.id.IsNull();
-        if (entry.published || entry.refused || waitsForRoom ||
+        if (entry.published || entry.refused || entry.WaitsForRoom() ||
             replication_.Levels().LinkOf(connection, entry.facts.key) != NetLevelLink::Waiting) {
             continue;
         }
@@ -413,6 +436,7 @@ void NetWorldReplication::ReportFull(PlacedLevel& entry) noexcept {
     }
 
     entry.toldFull = true;
+    levelsChanged_ = true;
     (void)world_.With<Level>(entry.level, [&](Level& level) noexcept {
         Log::Error(LogNetGame,
                    "There are not enough object numbers for the actors placed in level {Level}; "
@@ -598,6 +622,7 @@ void NetWorldReplication::RemoveLevel(ObjectHandle level) noexcept {
     }
 
     (void)levels_.TryRemoveAtSwap(static_cast<usize>(entry - levels_.Data()));
+    levelsChanged_ = true;
 }
 
 } // namespace rocks::net

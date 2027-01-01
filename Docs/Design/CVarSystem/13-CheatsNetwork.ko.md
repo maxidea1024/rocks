@@ -7,7 +7,7 @@
   - `Get()`은 핸들에 든 기본값을 돌려준다. 이름·도움말 문자열은 핸들에 담지 않아(consteval 변환이 출시 빌드에서 버린다) 실행 파일에 남지 않는다.
   - consteval 변환이 출시 빌드의 `Cheat()` 항목에서 명령 함수·`Validate` 포인터도 null로 버린다. 그래서 그 함수를 참조하는 곳이 없어 링커가 뺀다.
   - 출시용 쿠킹(Config CF5)은 허용 목록으로 치트 변수 값을 빼므로 출시 config 파일에 치트 이름이 남지 않는다(`UnresolvedName`이 생기지 않는다).
-- 개발 빌드에서 시험하는 출시 규칙: `ConfigContextOptions::releaseRules`(지금 있는 시험 옵션)를 켜면 `Register`가 `Cheat()` 변수를 숨김·쓰기 불가 칸으로 등록한다. 칸에는 기본값만 있으므로 `Get()`에 따로 분기가 없다. Debug 시험으로 출시 동작을 확인한다(지금의 `DevelopmentOnly` 동작과 같다).
+- 개발 빌드에서 시험하는 출시 규칙: `ConfigContextOptions::releaseRules`(지금 있는 시험 옵션)를 켜면 `Register`가 `Cheat()` 변수를 숨김·쓰기 불가 칸으로 등록한다. 칸에는 기본값만 있으므로 `Get()`에 따로 분기가 없다. Debug 시험으로 출시 동작을 확인한다(지금의 `DevelopmentOnly` 동작과 같다). `Cheat()` 명령은 이 규칙에서도 등록하지 않고, `BindCommand`·`UnbindCommand`는 성공하는 무동작이다(개정 31 — 그 전에는 등록되었지만 콘솔 입력이 닫혀 있어 드러나지 않았다. 타깃이 `allowConsoleInRelease`로 콘솔을 켜면 드러난다).
 - 개발 빌드에서는 **치트 허용 상태**가 꺼져 있으면 콘솔 층 쓰기·명령 실행을 `CheatsDisabled`로 거부한다. 파일·`--set`은 막지 않는다(개발자 입력이다).
 - 치트 허용 상태는 Config 모듈이 정의하는 CVar 하나 `cheat.enabled`(`cvar::CheatsEnabled` — bool, `Replicated()`, `ConsoleReadOnly()`, 범위 값 허용)뿐이다. 따로 둔 원자 값은 없다. `ConfigContext::Initialize`가 등록한다.
   - 기본값 true(단독 실행). 게임 규칙 객체(UE `AGameModeBase::AllowCheats`)가 Code 층에 쓰고, `--set=cheat.enabled=false`·서버(Server 층)로도 바꾼다. 콘솔 층으로는 바꿀 수 없다(개정 13 — 콘솔 층은 Code 층보다 강하므로 콘솔로 켜면 게임 규칙의 false를 이겨 치트 규칙이 뚫린다).

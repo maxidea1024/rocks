@@ -1,5 +1,6 @@
 #include "ConfigTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Config/CVar.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Thread.h>
@@ -639,6 +640,114 @@ TEST(CVar_ConsoleInputFromAnotherThread) {
     CHECK(transcript.Contains("render.console.tier = 3 (High)"));
     CHECK(transcript.Contains("render.console.tier = 3 (High)  Tier"));
     CHECK(transcript.Contains("render.console.leaf the value does not parse"));
+}
+
+// 출시 규칙에서 타깃이 켠 콘솔(allowConsoleInRelease)이다: 게임 lane과 다른 스레드의 입구가 일반
+// 변수와 명령을 받는다. 치트 변수·명령은 등록은 성공하지만 이름부터 보이지 않고(실행·자동 완성·
+// cvar.find·cvar.explain), 콘솔 읽기 전용과 네트워크 역할의 거부는 그대로다.
+TEST(CVar_ReleaseConsoleIsOptIn) {
+    ConfigContextOptions options;
+    options.releaseRules = true;
+    {
+        ConfigFixture closed(options);
+        CHECK(!closed.Context().AcceptsConsoleInput());
+    }
+
+    options.allowConsoleInRelease = true;
+    ConfigFixture fixture(options);
+    ConfigContext& context = fixture.Context();
+    CHECK(context.AcceptsConsoleInput() && context.UsesReleaseRules());
+    REQUIRE(context.Register(ConsoleTierVar, ConsoleLeaf, ConsoleGod, ConsoleSpawn, ConsoleLocked,
+                             ConsoleShared));
+    Counter counter;
+    REQUIRE(context.BindCommand(ConsoleSpawn, counter));
+    REQUIRE(context.Sync());
+    Transcript transcript(fixture.system);
+    auto is = [](const Result<ConsoleLineResult>& result, ConsoleLineResult expected) noexcept {
+        return result && result.Value() == expected;
+    };
+
+    CHECK(is(Run(context, transcript, "render.console.tier 3"), ConsoleLineResult::Queued));
+    ConsoleInputPort port = context.MakeConsoleInputPort();
+    CHECK(
+        is(port.Execute("render.console.leaf 7", transcript.Output()), ConsoleLineResult::Queued));
+    REQUIRE(context.Sync());
+    CHECK(ConsoleTierVar.Get() == ConsoleTier::High && ConsoleLeaf.Get() == 7);
+
+    for (const StringView line :
+         {StringView("cheat.console.god true"), StringView("cheat.console.god"),
+          StringView("cheat.console.spawn 2"), StringView("cheat.console.spawn ?")}) {
+        CHECK(is(Run(context, transcript, line), ConsoleLineResult::Unknown));
+        CHECK(is(port.Execute(line, transcript.Output()), ConsoleLineResult::Unknown));
+    }
+
+    Array<StringView> names(fixture.system);
+    REQUIRE(context.CompleteConsoleName("cheat.console", names));
+    CHECK(names.IsEmpty());
+    transcript.text.Clear();
+    REQUIRE(Run(context, transcript, "cvar.find console"));
+    REQUIRE(Run(context, transcript, "cvar.explain cheat.console.spawn"));
+    REQUIRE(Run(context, transcript, "cvar.explain cheat.console.god"));
+    REQUIRE(context.Sync());
+    CHECK(transcript.Contains("render.console.tier = 3 (High)"));
+    CHECK(transcript.text.View().Find("Spawn things", StringComparison::CaseSensitive) ==
+          IndexNone);
+    CHECK(transcript.text.View().Find("God mode", StringComparison::CaseSensitive) == IndexNone);
+    CHECK(!ConsoleGod.Get() && counter.calls == 0);
+
+    CHECK(is(Run(context, transcript, "render.console.locked true"), ConsoleLineResult::Rejected));
+    REQUIRE(context.SetNetworkRole(NetworkRole::Client));
+    CHECK(is(Run(context, transcript, "net.console.shared 5"), ConsoleLineResult::Rejected));
+    CHECK(
+        is(port.Execute("net.console.shared 5", transcript.Output()), ConsoleLineResult::Rejected));
+    REQUIRE(context.UnbindCommand(ConsoleSpawn, counter));
+}
+
+// 콘솔 설정의 출처 스택이다: 기본값뿐이면 비고, 층과 태그가 다른 값이 약한 것부터 나오며, 지운 값은
+// 다음 Sync에 빠진다. 설정 struct 필드의 콘솔 이름도 같다.
+TEST(CVar_ConsoleSettingSources) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& context = fixture.Context();
+    REQUIRE(context.Register(ConsoleLeaf));
+    REQUIRE(context.Sync());
+    auto leaf = context.FindConsoleSetting("render.console.leaf");
+    REQUIRE(leaf);
+    Array<ConfigSourceRef> sources(fixture.system);
+    REQUIRE(context.GetConsoleSettingSources(leaf.Value(), sources));
+    CHECK(sources.IsEmpty());
+
+    Transcript transcript(fixture.system);
+    REQUIRE(Run(context, transcript, "render.console.leaf 3"));
+    // 아직 적용하지 않은 쓰기는 들지 않는다.
+    REQUIRE(context.GetConsoleSettingSources(leaf.Value(), sources));
+    CHECK(sources.IsEmpty());
+    REQUIRE(context.Sync());
+    REQUIRE(context.AddAssignment(ConfigLayer::Session, "--set", "render.console.leaf", "2"));
+    REQUIRE(context.AddAssignment(ConfigLayer::Console, "menu", "render.console.leaf", "4"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.GetConsoleSettingSources(leaf.Value(), sources));
+    REQUIRE(sources.Size() == 3);
+    CHECK(sources[0].layer == ConfigLayer::Session && sources[0].tag == "--set");
+    CHECK(sources[1].layer == ConfigLayer::Console && sources[1].tag == "console");
+    CHECK(sources[2].layer == ConfigLayer::Console && sources[2].tag == "menu");
+    CHECK(ConsoleLeaf.Get() == 4);
+
+    REQUIRE(context.Unset(ConfigLayer::Console, "menu"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.GetConsoleSettingSources(leaf.Value(), sources));
+    REQUIRE(sources.Size() == 2);
+    CHECK(sources[1].tag == "console" && ConsoleLeaf.Get() == 3);
+
+    REQUIRE(context.AddAssignment(ConfigLayer::Console, "menu", "render.graph.immediate", "true"));
+    REQUIRE(context.Sync());
+    auto field = context.FindConsoleSetting("render.graph.immediate");
+    REQUIRE(field);
+    REQUIRE(context.GetConsoleSettingSources(field.Value(), sources));
+    REQUIRE(sources.Size() == 1);
+    CHECK(sources[0].tag == "menu");
+
+    CHECK(context.GetConsoleSettingSources(ConsoleSettingId{}, sources).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 입구의 권한 판정(치트·콘솔 읽기 전용·봉인)과 치트 명령 도움말, 문맥이 없어진 뒤의 입력.

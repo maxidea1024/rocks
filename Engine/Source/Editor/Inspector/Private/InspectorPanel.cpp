@@ -69,6 +69,7 @@ Result<void> InspectorPanel::Initialize() noexcept {
                                     .preferences = &preferences_,
                                     .lockable = true,
                                     .customNameArea = true,
+                                    .editGate = &placedPrefabs_,
                                     .notifications = shell_.notifications});
     view_->SetAssetContext(assets_);
     if (built) {

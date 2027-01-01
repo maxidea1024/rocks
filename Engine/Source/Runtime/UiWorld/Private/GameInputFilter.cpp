@@ -21,6 +21,14 @@ namespace {
 
 constexpr LogCategory LogGameInputFilter{"UiWorld"};
 
+// 창 사건이다. UI가 받아도 게임의 입력 상태를 함께 정리해야 한다.
+bool GameInputIsWindowEvent(input::InputEventType type) noexcept {
+    return type == input::InputEventType::FocusLost ||
+           type == input::InputEventType::PointerCaptureLost ||
+           type == input::InputEventType::MouseLeave ||
+           type == input::InputEventType::NonClientPressed;
+}
+
 // 사건의 장치가 패드면 그 번호, 아니면 음수다.
 int32 GameInputPadOf(const input::InputEvent& event) noexcept {
     return event.type == input::InputEventType::GamepadState
@@ -77,6 +85,20 @@ Result<void> GameInputFilter::SyncPlayers(GameInstanceClient& client, GameViewpo
                                           Array<input::InputEvent>& toGame) noexcept {
     auto synced = SyncScreens(client);
     if (synced) {
+        // 마지막 사건이나 게임 코드가 덮는 층을 열었을 수 있다.
+        synced = toGame.TryReserve(toGame.Size() + HeldByGame());
+    }
+
+    if (synced) {
+        ReleaseForOverlay(viewport, toGame);
+        // 평가보다 먼저 비워야 만든 놓음이 Released·Tap을 발동하지 않는다. Flush는 마지막 평가에서
+        // 눌려 있던 것만 다루므로, 여는 프레임에 누른 키는 그사이 닫았어도 다음 프레임에 비운다.
+        if (actionFlushes_ != 0 || viewport.HasOverlayInput()) {
+            synced = FlushActionInput(client);
+        }
+    }
+
+    if (synced) {
         // 화면 터치 조작의 값을 더한다. 라우팅이 손가락을, Sync가 메뉴 상태를 이미 맞췄다.
         synced = SendTouchControls(client, viewport, toGame);
     }
@@ -98,8 +120,10 @@ void GameInputFilter::DropFrame() noexcept {
 Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewportUi& viewport,
                                           Span<const input::InputEvent> events,
                                           Array<input::InputEvent>& toGame) noexcept {
-    // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
-    if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
+    // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다. 한 사건은 많아야 하나이고,
+    // 그 사건의 누름을 덮는 층이 열릴 때 놓는 사건이 하나 더 있을 수 있다.
+    if (auto reserved = toGame.TryReserve(toGame.Size() + HeldByGame() + events.Size() * 2);
+        !reserved) {
         GameInputNoteLostEvents(viewport, events);
         return reserved;
     }
@@ -121,6 +145,18 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
     // 바꿀 수 있으므로 UI로 보낸 뒤에는 다시 모은다.
     for (usize eventIndex = 0; eventIndex < events.Size(); ++eventIndex) {
         const input::InputEvent& event = events[eventIndex];
+        // 앞 사건의 처리기가 덮는 층을 열었으면 이 사건보다 먼저 놓는다.
+        const bool wasCovered = viewport.HasOverlayInput();
+        ReleaseForOverlay(viewport, toGame);
+        // 미룬 닫기가 여기서 일어나면 그 처리기가 플레이어를 지우거나 World를 바꿀 수 있다.
+        if (wasCovered && !viewport.HasOverlayInput()) {
+            if (auto gathered = Gather(client, players); !gathered) {
+                GameInputNoteLostEvents(viewport,
+                                        events.Slice(eventIndex, events.Size() - eventIndex));
+                return gathered;
+            }
+        }
+
         // IME 기록은 플레이어와 상관없이 지금 글자를 받는 편집 칸의 것이다. 게임에는 주지 않는다
         // (53.18절).
         if (event.type == input::InputEventType::TextInputMethod) {
@@ -147,11 +183,21 @@ Result<void> GameInputFilter::RouteEvents(GameInstanceClient& client, GameViewpo
         InputRoute route = InputRoute::ToGame;
         // 처리기가 플레이어를 지우면 다시 모으며 target이 바뀌므로 handle을 먼저 복사한다.
         const ObjectHandle targetHandle = target != nullptr ? target->handle : ObjectHandle{};
-        if (target != nullptr && target->screens != nullptr &&
-            static_cast<bool>(viewport.PlayerLayer(target->handle))) {
-            auto routed = target->screens->RouteInput(event);
+        // 덮는 층은 플레이어가 없어도(월드 전환 중, 짝이 없는 패드) 받는다.
+        const bool covered = viewport.HasOverlayInput();
+        if (covered || (target != nullptr && target->screens != nullptr &&
+                        static_cast<bool>(viewport.PlayerLayer(target->handle)))) {
+            auto routed = covered ? viewport.RouteInput(targetHandle, event)
+                                  : target->screens->RouteInput(event);
             if (routed) {
                 route = routed.Value();
+            } else if (covered && !GameInputIsWindowEvent(event.type)) {
+                // 게임은 덮는 동안 입력을 받지 않는다. 처리하지 못한 사건도 마찬가지다.
+                route = InputRoute::ToUi;
+                Log::Warning(LogGameInputFilter,
+                             "An input event could not be routed to the UI that covers the game: "
+                             "{Error}; it is dropped",
+                             ErrorCodeName(routed.Error()));
             } else {
                 Log::Warning(LogGameInputFilter,
                              "An input event could not be routed to the game UI: {Error}; it goes "
@@ -235,6 +281,25 @@ Result<void> GameInputFilter::SyncScreens(GameInstanceClient& client) noexcept {
 
         if (!synced) {
             player.screens->Sync(player.controller, nullptr);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GameInputFilter::FlushActionInput(GameInstanceClient& client) noexcept {
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
+        return gathered;
+    }
+
+    actionFlushes_ -= actionFlushes_ != 0 ? 1 : 0;
+    for (uint32 index = 0; index < players.count; ++index) {
+        const ObjectHandle controller = players.items[index].controller;
+        if (players.world != nullptr && !controller.IsNull()) {
+            // PC가 이미 사라졌으면 비울 것도 없다.
+            (void)players.world->With<PlayerController>(
+                controller, [](PlayerController& value) noexcept { value.ActionInput().Flush(); });
         }
     }
 
@@ -451,6 +516,80 @@ void GameInputFilter::ForgetLostOwners() noexcept {
     }
 }
 
+usize GameInputFilter::HeldByGame() const noexcept {
+    usize held = 0;
+    for (const PressOwner owner : keys_) {
+        held += owner == PressOwner::Game ? 1 : 0;
+    }
+
+    for (const PressOwner owner : mouseButtons_) {
+        held += owner == PressOwner::Game ? 1 : 0;
+    }
+
+    for (const PressOwner owner : touches_) {
+        held += owner == PressOwner::Game ? 1 : 0;
+    }
+
+    for (uint32 pad = 0; pad < input::MaxGamepads; ++pad) {
+        held += padGame_[pad] != 0 || padMoved_[pad] ? 1 : 0;
+    }
+
+    return held;
+}
+
+void GameInputFilter::ReleaseForOverlay(GameViewportUi& viewport,
+                                        Array<input::InputEvent>& toGame) noexcept {
+    if (!viewport.TakeOverlayInputBegan()) {
+        return;
+    }
+
+    actionFlushes_ = OverlayActionFlushes;
+    // 자리는 부른 쪽이 잡았다. 주인을 UI로 두면 반복과 진짜 놓음이 게임에 가지 않고, 놓은 뒤의 다음
+    // 누름은 새 누름이다.
+    for (usize key = 0; key < input::KeyCount; ++key) {
+        if (keys_[key] != PressOwner::Game) {
+            continue;
+        }
+
+        keys_[key] = PressOwner::Ui;
+        // 화면 단추가 같은 키를 누르고 있으면 그 놓음은 SendTouchControls가 보낸다.
+        if (!IsVirtualKeyDown(key)) {
+            (void)toGame.TryPushBack(input::InputEvent::KeyUp(static_cast<input::Key>(key)));
+        }
+    }
+
+    for (usize button = 0; button < static_cast<usize>(input::MouseButton::Count); ++button) {
+        if (mouseButtons_[button] == PressOwner::Game) {
+            mouseButtons_[button] = PressOwner::Ui;
+            (void)toGame.TryPushBack(
+                input::InputEvent::MouseUp(static_cast<input::MouseButton>(button)));
+        }
+    }
+
+    for (uint32 touch = 0; touch < input::MaxTouches; ++touch) {
+        if (touches_[touch] == PressOwner::Game) {
+            touches_[touch] = PressOwner::Ui;
+            const Vec2 position = touchPositions_[touch];
+            (void)toGame.TryPushBack(input::InputEvent::TouchEnded(static_cast<uint8>(touch),
+                                                                   position.x, position.y, true));
+        }
+    }
+
+    for (uint32 pad = 0; pad < input::MaxGamepads; ++pad) {
+        if (padGame_[pad] == 0 && !padMoved_[pad]) {
+            continue;
+        }
+
+        // 연결은 그대로 두고 단추와 축만 놓는다.
+        input::GamepadSnapshot released;
+        released.connected = true;
+        (void)toGame.TryPushBack(input::InputEvent::Gamepad(static_cast<uint8>(pad), released));
+        padUi_[pad] |= padGame_[pad];
+        padGame_[pad] = 0;
+        padMoved_[pad] = false;
+    }
+}
+
 void GameInputFilter::ReleaseTouchControls(GameViewportUi& viewport,
                                            const Players& players) noexcept {
     for (uint32 index = 0; index < players.count; ++index) {
@@ -477,6 +616,7 @@ void GameInputFilter::ClearOwners() noexcept {
         padButtons_[index] = 0;
         padUi_[index] = 0;
         padGame_[index] = 0;
+        padMoved_[index] = false;
     }
 }
 
@@ -532,6 +672,7 @@ bool GameInputFilter::DecideForGame(const input::InputEvent& event, bool toUi,
             return !toUi;
         }
 
+        touchPositions_[event.touchIndex] = Vec2(event.x, event.y);
         return FollowOwner(touches_[event.touchIndex], event.type == InputEventType::TouchBegan,
                            event.type == InputEventType::TouchEnded, toUi);
     }
@@ -563,6 +704,11 @@ bool GameInputFilter::DecideForGame(const input::InputEvent& event, bool toUi,
             }
         } else {
             forwarded.gamepad.buttons = buttons & ~padUi_[index];
+        }
+
+        padMoved_[index] = false;
+        for (const float axis : forwarded.gamepad.axes) {
+            padMoved_[index] = padMoved_[index] || (event.gamepad.connected && axis != 0.0f);
         }
 
         return true;

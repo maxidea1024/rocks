@@ -527,6 +527,7 @@ TEST(TryoutLevelCopy_CopiesTheBody) {
     TryoutLevelBody body(env.allocator);
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
     body.levelInstanceGuid = Guid{7, 9};
+    REQUIRE(body.placedSources.TryPushBack(AssetId{Guid{3, 4}}));
     body.streaming.enabled = true;
     StreamingActorDescriptor row(env.allocator);
     row.entity = guids[0];
@@ -540,6 +541,7 @@ TEST(TryoutLevelCopy_CopiesTheBody) {
     CHECK(copy.level == body.level && copy.levelInstanceGuid == body.levelInstanceGuid);
     CHECK(copy.main == body.main && copy.actorCount == body.actorCount);
     CHECK(copy.bytes == body.bytes && copy.classTypes == body.classTypes);
+    CHECK(copy.placedSources == body.placedSources);
     CHECK(copy.types.Size() == body.types.Size());
     CHECK(copy.subobjects.Size() == body.subobjects.Size());
     CHECK(copy.nativeData.Size() == body.nativeData.Size());

@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Ignis/BakeDiagnostic.h>
+#include <Ignis/BakeWorkerRunDesc.h>
 #include <StaticLightingTypes/LightBakeDenoiseMode.h>
 #include <StaticLightingTypes/LightBakeDenoiser.h>
 
@@ -13,6 +14,9 @@ struct BakeWorkerVersionQuery {
     StringView workerPath;
     LightBakeDenoiseMode denoise = LightBakeDenoiseMode::OnCompletion;
     LightBakeDenoiser denoiser = LightBakeDenoiser::Oidn;
+    // 프로그램을 띄우고 답을 받는 시간이다. 백신이 처음 실행을 검사하는 시간까지 넉넉히 둔다. 0이면
+    // 끝없이 기다린다.
+    uint32 limitMilliseconds = DefaultBakeWorkerStallMilliseconds;
 };
 
 // worker에게 구운 값의 판을 묻는다(Docs/Design/Ignis 14.16.4절). version은

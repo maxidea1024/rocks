@@ -1,9 +1,11 @@
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
+#include "PrefabEmptiedRequiredHooks.h"
 #include "PrefabOverrideApply.h"
 #include "PrefabOverrideMigrate.h"
 #include "PrefabRowShape.h"
 #include "PrefabRowWrite.h"
+#include "PrefabVanishedArchetype.h"
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -21,7 +23,9 @@
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
+#include <Prefab/PrefabVanished.h>
 #include <World/EntityRemap.h>
+#include <World/VanishedComponents.h>
 #include <WorldBody/WorldBody.h>
 #include <WorldBody/WorldBodyRegistryBinding.h>
 
@@ -99,6 +103,25 @@ Result<T> ExpandForward(AssetDiagnostic* failure, ErrorCode error, AssetId asset
     }
 
     return Result<T>::Failure(error);
+}
+
+bool IsSamePrefabPath(Span<const Guid> left, Span<const Guid> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize step = 0; step < left.Size(); ++step) {
+        if (!(left[step] == right[step])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool IsSamePrefabAddress(const PrefabNodeAddress& left, const PrefabNodeAddress& right) noexcept {
+    return left.node == right.node &&
+           IsSamePrefabPath(left.instancePath.View(), right.instancePath.View());
 }
 
 // set의 NestedInstance 추가 노드 수다(묶음의 추가 중첩 층 수 — 15.22절).
@@ -294,10 +317,18 @@ public:
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
           rowIssues_(allocator), issues_(allocator), aliases_(allocator), nestedAliases_(allocator),
-          pathAliases_(allocator) {
+          pathAliases_(allocator), replacedRoots_(allocator), movedRoots_(allocator) {
     }
 
     Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
+
+    // 기준 원형 source 하나에서 사라진 선언 부분을 뺀다(39-VanishedSubobjects 16.46.6절). 입력은
+    // source를 기준으로 둔 빈 집합이어야 한다.
+    Result<SharedPtr<const PrefabArchetype>>
+    Refresh(const SharedPtr<const PrefabArchetype>& source) noexcept {
+        refreshed_ = source;
+        return Run();
+    }
 
 private:
     using Out = SharedPtr<const PrefabArchetype>;
@@ -333,6 +364,14 @@ private:
                         Array<RootRef<Object>>& held, Array<PrefabArchetypeGraph>& graphs) noexcept;
     Result<void> StageLayers(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ConstructionContext& transaction) noexcept;
+    // 층에서 사라진 선언 부분에 붙어 있던 것을 옮기고 새 root를 적는다(refreshed_일 때만).
+    Result<void> RelocateVanished(ConstructionContext& transaction,
+                                  const ExpandLayer& layer) noexcept;
+    // 클래스에 새로 생긴 선언 부분을 펼친 노드에 더한다(refreshed_일 때만 — Commit 뒤).
+    Result<void> AppendDeclared(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                Span<const RootRef<Object>> held) noexcept;
+    // RelocateVanished가 적은 새 root의 주소를 replacedRoots_에 넣는다.
+    Result<void> NoteReplacedRoots() noexcept;
     Result<void> CheckFrameCollision(ConstructionContext& transaction) noexcept;
     Result<bool> TargetMayHoldSoftEntityIds(ConstructionContext& transaction,
                                             const ExpandBundle& bundle,
@@ -408,6 +447,13 @@ private:
     // 펼친 접두 별칭(from → 펼친 대상 경로)이다(24-Pf7e3OneLevel 16.33.12절).
     Array<PrefabArchetypePartPathAlias> pathAliases_;
     bool layerChangedDefaults_ = false;
+    bool emptiedRequired_ = false;
+    Array<PrefabReplacedRoot> replacedRoots_;
+    // 사라진 선언 부분을 빼는 펼치기의 원형이다(아니면 null).
+    SharedPtr<const PrefabArchetype> refreshed_;
+    PrefabEmptiedRequiredHooks emptiedHooks_;
+    // 사라진 root의 원형 노드 번호와 그 자리를 이어받은 것이다.
+    Array<ReplacedVanishedRoot> movedRoots_;
 };
 
 Result<void> PrefabExpander::Contract(const char* what) const noexcept {
@@ -564,8 +610,9 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
 
     parts.asset = input_.asset;
     // 층 원형 뿌리 입력의 base는 기준 표지(자기 asset)라 기준 원형의 값을 옮긴다.
-    parts.variantBase =
-        input_.layeredBase.Get() != nullptr ? input_.layeredBase->VariantBase() : input_.base;
+    parts.variantBase = refreshed_.Get() != nullptr           ? refreshed_->VariantBase()
+                        : input_.layeredBase.Get() != nullptr ? input_.layeredBase->VariantBase()
+                                                              : input_.base;
     parts.resolvedRevision = input_.resolvedRevision;
     parts.configuration = configuration_;
     parts.graphs = Move(graphs);
@@ -578,12 +625,24 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     parts.aliasTargetsRequired = false;
     parts.pathAliases = Move(pathAliases_);
     parts.layerChangedDefaults = layerChangedDefaults_;
+    parts.emptiedRequired = emptiedRequired_;
+    parts.replacedRoots = Move(replacedRoots_);
     if (!parts.layered.TryAppend(input_.layered.View())) {
         return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
     }
 
     parts.layeredBase = input_.layeredBase;
     parts.leases = Move(input_.leases);
+    if (refreshed_.Get() != nullptr) {
+        // 경로 표의 순서가 그대로라 진단의 경로 번호도 그대로다.
+        if (!parts.issues.TryAppend(refreshed_->ResolveIssues())) {
+            return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
+        }
+
+        if (refreshed_->HeldLeaseCount() != 0 || refreshed_->HoldsLeaseSource()) {
+            parts.leaseSource = refreshed_;
+        }
+    }
 
     return FinishPrefabArchetype(allocator_, types_, Move(parts), table.View(), failure_);
 }
@@ -713,6 +772,7 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
         body.nodeInfo = Move(input_.nodeInfo);
         body.bodyTypes = Move(input_.bodyTypes);
         body.bodySubobjects = Move(input_.bodySubobjects);
+        body.refresh = Move(input_.refresh);
         for (PrefabNodeAlias& alias : input_.aliases) {
             Array<PrefabNodeAlias>& to = alias.toPath.IsEmpty() ? body.aliases : nestedAliases_;
             if (!to.TryPushBack(Move(alias))) {
@@ -826,6 +886,14 @@ Result<void> PrefabExpander::BuildAliases() noexcept {
 
         if (auto appended = AppendPrefabLayerPathAliasParts(*layer.archetype, layer.prefix.View(),
                                                             pathAliases_);
+            !appended) {
+            return Fail(appended.Error());
+        }
+
+        // 사라진 root의 표와 빈 필수 필드 표지도 층에서 올린다(39-VanishedSubobjects 16.46.6절).
+        emptiedRequired_ = emptiedRequired_ || layer.archetype->EmptiedRequired();
+        if (auto appended = AppendPrefabLayerReplacedRoots(*layer.archetype, layer.prefix.View(),
+                                                           replacedRoots_);
             !appended) {
             return Fail(appended.Error());
         }
@@ -1016,6 +1084,16 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
         return restored;
     }
 
+    if (refreshed_.Get() != nullptr) {
+        if (auto appended = AppendDeclared(registry, access, held.View()); !appended) {
+            return appended;
+        }
+
+        if (auto noted = NoteReplacedRoots(); !noted) {
+            return noted;
+        }
+    }
+
     if (auto checked = CheckNodeSet(registry, access, held.View()); !checked) {
         return checked;
     }
@@ -1029,7 +1107,8 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
     if (!nodes_.IsEmpty()) {
         if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access, configuration_,
                                            nodes_.View(), info_.View(), entities_.View(),
-                                           graphStarts_.View(), graphs, failure_);
+                                           graphStarts_.View(), graphs, failure_, nullptr, nullptr,
+                                           nullptr, {}, emptiedRequired_ && !Cooked());
             !made) {
             return ExpandForward<void>(failure_, made.Error(), Asset());
         }
@@ -1081,6 +1160,11 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
             return Fail(stage.Error());
         }
 
+        if (refreshed_.Get() != nullptr) {
+            stage.Value()->JudgeAgain();
+            load.hooks = &emptiedHooks_;
+        }
+
         const Span<const uint8> skip = load.skipNodes;
         if (auto begun = stage.Value()->Begin(registry, types_, access, archetype, load, skip);
             !begun) {
@@ -1095,6 +1179,165 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
 
         layer.staged = staged.Value();
         layer.stage = Move(stage.Value());
+        if (refreshed_.Get() != nullptr) {
+            emptiedRequired_ = emptiedRequired_ || emptiedHooks_.emptied;
+            if (auto moved = RelocateVanished(transaction, layer); !moved) {
+                return moved;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::RelocateVanished(ConstructionContext& transaction,
+                                              const ExpandLayer& layer) noexcept {
+    Array<ObjectHandle> imports(allocator_);
+    for (const PrefabArchetypeGraph& graph : layer.archetype->Graphs()) {
+        imports.Clear();
+        if (!imports.TryReserve(graph.imports.Size())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        for (const uint32 target : graph.imports) {
+            (void)imports.TryPushBack(target == PrefabGraphImportNone ? ObjectHandle{}
+                                                                      : layer.staged[target]);
+        }
+
+        const usize before = movedRoots_.Size();
+        if (auto moved = RelocateVanishedComponents(
+                allocator_, transaction, graph.body.View(),
+                layer.staged.Slice(graph.firstNode, graph.nodeCount), imports.View(), &movedRoots_);
+            !moved) {
+            return Fail(moved.Error());
+        }
+
+        for (usize row = before; row < movedRoots_.Size(); ++row) {
+            movedRoots_[row].vanished += graph.firstNode;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::AppendDeclared(ObjectRegistry& registry,
+                                            const ObjectAccessContext& access,
+                                            Span<const RootRef<Object>> held) noexcept {
+    HashMap<ObjectHandle, uint32> listed(allocator_);
+    if (!listed.Reserve(nodes_.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (usize node = 0; node < nodes_.Size(); ++node) {
+        if (!listed.Insert(nodes_[node], static_cast<uint32>(node))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<ObjectHandle> reached(allocator_);
+    for (const RootRef<Object>& root : held) {
+        if (auto collected =
+                registry.CollectInners(access, root.Handle(), InnerOrder::DepthFirst, reached);
+            !collected) {
+            return Fail(collected.Error());
+        }
+    }
+
+    // 깊이 우선이라 Outer가 늘 앞에 온다.
+    for (const ObjectHandle object : reached) {
+        if (listed.Contains(object)) {
+            continue;
+        }
+
+        auto outer = registry.GetOuter(access, object);
+        const uint32* owner = outer ? listed.Find(outer.Value()) : nullptr;
+        if (owner == nullptr) {
+            return Contract("a new class subobject has no owner in the archetype");
+        }
+
+        DeclaredSubobjectValue parts[MaxClassSubobjects];
+        auto read = registry.ReadDeclaredSubobjects(access, outer.Value(), parts);
+        if (!read) {
+            return Fail(read.Error());
+        }
+
+        PrefabNodeInfo info;
+        info.kind = PrefabNodeKind::ClassSubobject;
+        for (usize index = 0; index < read.Value(); ++index) {
+            if (parts[index].object == object) {
+                info.subobject = parts[index].id;
+            }
+        }
+
+        if (info.subobject == Guid{}) {
+            return Contract("an object made while loading the archetype is not a class subobject");
+        }
+
+        info.node = PrefabSubobjectNodeGuid(info_[*owner].node, info.subobject);
+        // 추가 노드처럼 두어 나누기가 Outer의 단위에 넣게 한다.
+        if (auto pushed = PushOutput(object, info, nodePaths_[*owner], ExpandAddedOutput, 0);
+            !pushed) {
+            return pushed;
+        }
+
+        if (!finalCleared_.TryPushBack(uint8{0}) ||
+            !listed.Insert(object, static_cast<uint32>(nodes_.Size() - 1))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::NoteReplacedRoots() noexcept {
+    // 사라졌던 root를 클래스가 다시 선언했으면 그 주소의 override는 그 부분의 것이다.
+    for (usize row = replacedRoots_.Size(); row > 0; --row) {
+        const PrefabNodeAddress& from = replacedRoots_[row - 1].from;
+        for (usize node = 0; node < nodes_.Size(); ++node) {
+            if (info_[node].node == from.node &&
+                IsSamePrefabPath(paths_[nodePaths_[node]].path.View(), from.instancePath.View())) {
+                (void)replacedRoots_.TryRemoveAt(row - 1); // 줄이기는 할당하지 않는다
+                break;
+            }
+        }
+    }
+
+    for (const ReplacedVanishedRoot& moved : movedRoots_) {
+        PrefabReplacedRoot row(allocator_);
+        if (!refreshed_->NodeAddress(moved.vanished, row.from)) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        usize root = 0;
+        while (root < nodes_.Size() && nodes_[root] != moved.root) {
+            ++root;
+        }
+
+        if (root == nodes_.Size()) {
+            return Contract("the component that took over a removed root is not in the archetype");
+        }
+
+        row.to.node = info_[root].node;
+        if (!row.to.instancePath.TryAppend(paths_[nodePaths_[root]].path.View())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        // 앞서 이어받은 root가 이번에 사라졌으면 그 행도 새 root로 잇는다.
+        for (PrefabReplacedRoot& earlier : replacedRoots_) {
+            if (!IsSamePrefabAddress(earlier.to, row.from)) {
+                continue;
+            }
+
+            earlier.to.node = row.to.node;
+            earlier.to.instancePath.Clear();
+            if (!earlier.to.instancePath.TryAppend(row.to.instancePath.View())) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (!replacedRoots_.TryPushBack(Move(row))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
     }
 
     return Result<void>::Success();
@@ -2069,6 +2312,13 @@ Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types
         }
 
         auto resolveEntry = [&]() noexcept -> Result<Archetype> {
+            // 사라진 선언 부분은 여기서 한 번 정리한다. 뒤의 단계는 그런 노드를 만나지 않는다.
+            if (auto refreshed = RefreshVanishedPrefabInput(allocator, types, configuration,
+                                                            input.names, *entry.input, failure);
+                !refreshed) {
+                return Result<Archetype>::Failure(refreshed.Error());
+            }
+
             if (!HasPrefabComposition(*entry.input)) {
                 return ResolvePrefabArchetype(allocator, types, configuration, Move(*entry.input),
                                               failure);
@@ -2411,6 +2661,47 @@ ExpandPrefabOverrideSet(Allocator& allocator, TypeRegistry& types, NamePool* nam
     }
 
     return Out::Success(Move(resolved.root));
+}
+
+namespace {
+
+const PrefabArchetype* FindRefreshSource(void* user, AssetId) noexcept {
+    return static_cast<const SharedPtr<const PrefabArchetype>*>(user)->Get();
+}
+
+} // namespace
+
+Result<SharedPtr<const PrefabArchetype>>
+RefreshVanishedPrefabArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                               const SharedPtr<const PrefabArchetype>& source,
+                               const SharedPtr<const PrefabArchetype>& layeredBase,
+                               Span<const PrefabLayeredNested> layered,
+                               AssetDiagnostic* failure) noexcept {
+    using Archetype = SharedPtr<const PrefabArchetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    if (source.Get() == nullptr || source->Configuration() != ClassDefaultsConfiguration::Editor) {
+        Log::Error(LogPrefabExpand, "A prefab archetype can only drop removed class subobjects "
+                                    "when it was resolved for the editor");
+        return ExpandFail<Archetype>(failure, ErrorCode::InvalidArgument, AssetId{});
+    }
+
+    // 기준이 source이고 집합이 빈 펼치기다. 펼친 결과는 사라진 것만 빼면 source와 같다.
+    PrefabArchetypeInput input(allocator);
+    input.asset = source->Asset();
+    input.base = source->Asset();
+    input.resolvedRevision = source->ResolvedRevision();
+    input.layeredBase = layeredBase;
+    if (!input.layered.TryAppend(layered)) {
+        return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, source->Asset());
+    }
+
+    Archetype held = source;
+    PrefabExpander expander(allocator, types, source->Configuration(), names, input,
+                            &FindRefreshSource, &held, failure);
+    return expander.Refresh(source);
 }
 
 bool MatchPrefabLayeredNested(Span<const PrefabLayeredNested> layered, const PrefabOverrideSet& set,

@@ -60,12 +60,13 @@ public sealed class EditorFramework : EngineModuleRules
     // RasterCodec and ContentHashing: the asset thumbnail service keeps thumbnails as PNG files named by content hash (Docs/Design/RocksStrata
     // section 52.4).
     // UiWorld: the Tryout game view routes its input through the game UI (Docs/Design/RocksStrata section 53.5).
+    // ConsoleUi: the output log panel and the object that runs console lines (Docs/Design/GameConsole.ko.md section 2).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "LevelAssets",
             "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
             "SourceCodeAccess", "WorldIntegration", "UiWorld", "Ignis", "StaticLightingWorld", "RenderGraph",
-            "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
+            "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing", "ConsoleUi",
         ];
 }

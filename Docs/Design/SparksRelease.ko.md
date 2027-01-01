@@ -85,7 +85,7 @@ module = path string | joins u32 | offset u64 | bytes u64 | hash (32)
   - 레벨은 이것을 저장해 `Level.BodyType` 태그에 더한다(배치가 더하는 노드 타입과 같은 길 — `placementTypes`). 그래서 cookKey와 `AppendCookDependencies`가 이 클래스를 이미 본다.
   - 쿠킹은 본문·셀마다 자기 `classUses`의 클래스가 쓰는 에셋을 상주 의존에 더한다.
 - **`WorldService`:** World마다 레벨보다 먼저 만들어지므로 레벨 의존으로는 늦다. `ScriptGameSubsystem`이 초기화하며 모든 service 클래스(기반 포함)의 하드 에셋을 동기로 올려, 엔진이 끝날 때까지 쥔다. 목록은 실행 중에 bytecode에서 구한다(`ScriptAssetUses::AppendServiceAssets` — 쿠킹한 묶음과 개발용 목록이 같은 규칙이고, 묶음 형식에 칸을 더하지 않는다). 하나라도 올리지 못하면 시작 실패이고, 에셋마다 원인을 Error 로그로 남긴다. reload가 프로그램을 바꾸면 그 프레임 끝에 새 목록으로 바꿔 쥔다. 이때 올리지 못한 것은 로그만 남기고 돈다.
-- **Tryout의 레벨 사본:** Tryout은 편집 World를 복사해 열므로 패키지 의존이 없다. `EncodeLevelForTryout`이 본문 타입, 본문·배치의 값이 고른 클래스를 `TryoutLevelBody::classTypes`에 담는다. 세션은 레벨을 준비하기 전에 `ScriptGameSubsystem::HoldClassAssets`로 그 에셋을 쥔다. 올리지 못한 에셋은 로그로 남기고 레벨을 연다.
+- **Tryout의 레벨 사본:** Tryout은 편집 World를 복사해 열므로 패키지 의존이 없다. `EncodeLevelForTryout`이 본문 타입, 본문·배치의 값이 고른 클래스를 `TryoutLevelBody::classTypes`에 담는다. 배치한 prefab이 만드는 클래스는 세션이 prefab을 해석해 더한다(Prefab [38장](Prefab/38-Pf10Stages.ko.md) 16.45.16절). 세션은 레벨을 준비하기 전에 `ScriptGameSubsystem::HoldClassAssets`로 그 에셋을 쥔다. 올리지 못한 에셋은 로그로 남기고 레벨을 연다.
 
 위 규칙이 생기기 전에 저장한 레벨은 고른 클래스가 태그에 없으므로 한 번 다시 저장한다. 레벨과 prefab이 아닌 에셋이 저장한 Sparks 클래스(행동 트리의 스크립트 task 노드 등)도 같은 규칙을 따르며, 역시 한 번 다시 저장해야 태그가 생긴다. 설정이나 맵 열기 인자가 고른 director의 에셋은 director를 만들기 직전에 올린다(ScriptRuntime 54.8절).
 

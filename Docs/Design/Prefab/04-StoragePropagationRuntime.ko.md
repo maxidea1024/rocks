@@ -155,7 +155,7 @@
 | `PrefabTransformShear` | Unsupported | 3.10절 구움 경로 |
 | `PrefabRevisionMismatch` | 편집기: 진단 후 전파, cooked: UnsupportedVersion | 배치 기록의 `baseRevision` 불일치 |
 | `PrefabNodeLookupUntracked` | Unsupported | 추적하지 않는 인스턴스의 노드 조회 |
-| `PrefabPlacementReferenceOrphaned` | null로 두고 계수. 편집기 Warning, cooked Error(편입 뒤라 실패로 돌리지 않는다 — 11장 14.8절) | 레벨의 펼친 노드 참조 행(D22)이 가리키는 노드가 없다 |
+| `PrefabPlacementReferenceOrphaned` | null로 두고 계수, Warning(편입 뒤라 실패로 돌리지 않는다 — 11장 14.8절. cooked도 Warning인 까닭은 38장 16.45.16절) | 레벨의 펼친 노드 참조 행(D22)이 가리키는 노드가 없다 |
 
 - 진단은 노드 주소·필드 경로를 함께 담는다(경로 표기는 RX 1.6절). 로그 문구는 영어다.
 - 실패 원자성: 원형 해석 실패는 캐시를 만들지 않는다(내용이 원인인 실패는 (AssetId, resolvedRevision)별로 기억한다 — RCM 56행과 같은 방식. 할당 실패, 그리고 내용이 아니라 부른 때의 환경이 원인인 `WrongContext`·`Busy`는 기억하지 않고 다시 시도한다. 스크립트 binder가 걸리기 전에 한 해석이 실패해도 걸린 뒤에는 같은 revision이 해석되어야 한다). spawn 실패는 3.3절 11·12항.

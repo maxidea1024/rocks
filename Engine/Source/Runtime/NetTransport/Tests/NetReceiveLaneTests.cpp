@@ -232,6 +232,23 @@ TEST(NetReceiveLane_AFullQueueStopsReadingAndLosesNothing) {
     }
 }
 
+// 일한 시간만 센다. 기다린 시간은 들지 않고, 게임 스레드가 읽는 방식에서는 세지 않는다.
+TEST(NetReceiveLane_CountsTheTimeItWorks) {
+    for (const bool isThreaded : {true, false}) {
+        SystemAllocator system;
+        LaneBed bed(system);
+        REQUIRE(bed.Open({.slotCount = 64, .isThreaded = isThreaded}));
+        const uint64 beginNs = platform::MonotonicNanoseconds();
+        REQUIRE(bed.lane.TryStart(*bed.target));
+        REQUIRE(bed.Send(40));
+        bed.Read();
+        const uint64 elapsedNs = platform::MonotonicNanoseconds() - beginNs;
+        CHECK(bed.Take() == 40);
+        const uint64 busyNs = bed.lane.Stats().Total(StatSocketLaneBusy);
+        CHECK((isThreaded ? busyNs != 0 && busyNs <= elapsedNs : busyNs == 0));
+    }
+}
+
 // 자리가 없어 기다리는 스레드는 자리가 돌아오면 이어 읽고, 소켓을 기다리는 스레드는 도착에 깬다.
 TEST(NetReceiveLane_ReadsOnWhenSlotsComeBack) {
     SystemAllocator system;

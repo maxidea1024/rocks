@@ -9,6 +9,8 @@ public static partial class PolicyChecks
     [
         "Engine/Source/Runtime/UiCore",
         "Engine/Source/Runtime/UiFramework",
+        "Engine/Source/Runtime/ConsoleUi",
+        "Engine/Source/Runtime/GameConsole",
         "Engine/Source/Developer/ToolElements",
         "Engine/Source/Runtime/UiWidget",
         "Engine/Source/Runtime/UiScreens",

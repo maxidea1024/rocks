@@ -36,6 +36,8 @@ constexpr double LoadDeckHeight = 90.0;    // cm
 constexpr double LoadDeckSpeed = 150.0;    // cm/s
 constexpr double LoadTurretSpeed = 90.0;   // 도/s
 constexpr double LoadPi = 3.14159265358979323846;
+// 맵이 가질 수 있는 가장 긴 변(cm)이다.
+constexpr double LoadMaxMapSide = 1e9;
 
 double LoadFraction(RandomStream& random) noexcept {
     return static_cast<double>(random.NextUInt32()) / 4'294'967'296.0;
@@ -65,6 +67,12 @@ Result<ObjectHandle> RootOf(World& world, ObjectHandle actor) noexcept {
 }
 
 } // namespace
+
+bool NetLoadField::IsValid(const NetLoadDesc& desc) noexcept {
+    return desc.connections != 0 && desc.neighbors != 0 && desc.movers <= desc.actors &&
+           desc.crowdMovers <= desc.crowdActors && desc.tickRate >= 10 && desc.tickRate <= 240 &&
+           desc.mapSide >= 0.0 && desc.mapSide < LoadMaxMapSide;
+}
 
 NetLoadField::NetLoadField(const NetLoadDesc& desc) noexcept
     : desc_(desc), tickSeconds_(1.0 / static_cast<double>(desc.tickRate)) {
@@ -357,6 +365,10 @@ Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
 
     const Span<const ObjectHandle> pawns = server.Pawns();
     for (uint32 player = 0; player < pawns.Size(); ++player) {
+        if (pawns[player].IsNull()) {
+            continue; // 나간 접속자의 자리다
+        }
+
         auto moved = world.With<NetLoadPawn>(pawns[player], [&](NetLoadPawn& value) noexcept {
             return value.SetActorLocation(PlayerPlace(player));
         });

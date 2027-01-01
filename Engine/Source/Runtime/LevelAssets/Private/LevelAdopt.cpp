@@ -206,6 +206,7 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     auto applied = world.ApplyLevelExpandedReferences(result.level, checks.cookedLoad);
     if (applied) {
         result.orphanedReferences = applied.Value().orphaned;
+        result.keptReferences = applied.Value().kept;
     } else {
         usize count = 0;
         (void)world.With<Level>(result.level, [&](Level& level) noexcept {

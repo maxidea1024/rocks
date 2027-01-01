@@ -19,6 +19,12 @@ namespace rocks::editor::detail {
 // 구조 진입 공통 검사다. 기록할지(열린 Transaction 있음)를 돌려준다.
 Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept;
 
+// objects에 놓은 prefab 인스턴스의 객체가 있으면 Warning을 남기고 Unsupported다(Docs/Design/Prefab/
+// 38-Pf10Stages.ko.md 16.45.16절). 구조 기록은 인스턴스의 장부를 되살리지 못하므로 아무것도 바꾸기
+// 전에 부른다. action은 로그에 넣을 영어 동사구다(예: "deleted").
+Result<void> RefusePlacedPrefab(World& world, Span<const ObjectHandle> objects,
+                                StringView action) noexcept;
+
 // 기록하지 않을 만든 Actor를 파괴 요청한다(World::DestroyActor — Component와 Actor 아래 일반 하위
 // 객체가 함께 끝난다, 이미 요청됐으면 성공). 지우기 전에 패키지를 찾고(hook·prepare가 바꿨을 수
 // 있다 — dirty로 둔다), 지우기가 실패했거나 hook·prepare가 World를 바꿨을 수 있으므로 기록 없이

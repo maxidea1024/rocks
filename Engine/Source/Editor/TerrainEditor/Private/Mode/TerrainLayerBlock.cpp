@@ -8,6 +8,7 @@
 #include "../Tools/TerrainToolTarget.h"
 
 #include <Core/Optional.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/Terrain.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
@@ -19,6 +20,21 @@
 
 namespace rocks {
 
+TerrainEditBlock TerrainOwnerBlock(const TerrainToolTarget& target) noexcept {
+    const TerrainInfo* const info = target.Info();
+    if (info == nullptr) {
+        return TerrainEditBlock::NoTerrain;
+    }
+
+    if (!target.HasOwner()) {
+        return TerrainEditBlock::NoOwner;
+    }
+
+    return editor::IsPlacedPrefabObject(target.GetWorld(), info->Owner())
+               ? TerrainEditBlock::PlacedPrefab
+               : TerrainEditBlock::None;
+}
+
 TerrainEditBlock TerrainLayerBlock(const TerrainToolTarget& target) noexcept {
     const Result<TerrainEditLayerRefusal> refusal = target.CheckEditLayer();
     if (!refusal) {
@@ -29,13 +45,13 @@ TerrainEditBlock TerrainLayerBlock(const TerrainToolTarget& target) noexcept {
 }
 
 TerrainEditBlock TerrainSplineLayerBlock(const TerrainToolTarget& target) noexcept {
-    const TerrainInfo* const info = target.Info();
-    if (info == nullptr || !target.HasOwner()) {
-        return TerrainEditBlock::NoOwner;
+    if (const TerrainEditBlock owner = TerrainOwnerBlock(target); owner != TerrainEditBlock::None) {
+        return owner;
     }
 
     World& world = target.GetWorld();
-    const auto found = TerrainSplineLayerUpdate::FindLayer(world, info->Owner());
+    const ObjectHandle terrain = target.Info()->Owner();
+    const auto found = TerrainSplineLayerUpdate::FindLayer(world, terrain);
     if (!found) {
         return TerrainEditBlock::NoLayer;
     }
@@ -54,7 +70,7 @@ TerrainEditBlock TerrainSplineLayerBlock(const TerrainToolTarget& target) noexce
         }
     };
     // 읽지 못한 layer가 찾는 것이면 NoLayer로 남는다.
-    (void)world.With<Terrain>(info->Owner(), [&](Terrain& owner) noexcept {
+    (void)world.With<Terrain>(terrain, [&](Terrain& owner) noexcept {
         for (const ObjectHandle layer : owner.editLayers.View()) {
             if (!layer.IsNull()) {
                 (void)world.With<TerrainEditLayer>(layer, check);

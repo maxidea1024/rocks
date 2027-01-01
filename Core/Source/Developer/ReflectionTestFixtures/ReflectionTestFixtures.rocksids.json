@@ -7090,6 +7090,272 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WholeChecked::limit",
+      "id": "23a12a9191aa4895b70bfccdb055f4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeChecked::points",
+      "id": "dc73ecf96a0c4a4e822ad6f1f8effb5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::checked",
+      "id": "e38a8a676b5d4a559fe2105988742c8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::corners",
+      "id": "cf43f6907fae47118f84cc7f7e2bea32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::few",
+      "id": "6fcac1ca93b74fb5a5427eef0a3a0e23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::items",
+      "id": "388b0e8fe7c840eaa977bcaa55c845c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::limited",
+      "id": "2ab9fd819f494f6bb22bdc123be55ffa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::locked",
+      "id": "4b92f92ccd314b67973eb5d3f8663863",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::maybe",
+      "id": "0db77482eb7247c59086bf7935e9ab72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::numbers",
+      "id": "609827339787455487d8faea969a9798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::pack",
+      "id": "b25219e60ef04895a87e2ccbe878c4fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::payload",
+      "id": "a312203913e14a66b83cc30f7407687b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::payloads",
+      "id": "ac945188fe2149b3aa0cdc3081ca1b60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::plain",
+      "id": "10196ff6342947eeaae69bf5167da5d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::seeded",
+      "id": "15953b8c80b441fc8d9b19238743eb47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::table",
+      "id": "a897709ba120420b96d16772cf6ccb44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeHolder::targets",
+      "id": "87697073ba484effa6e425c69a008e55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::count",
+      "id": "6d8093cf041f48128935284bccc70c66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::label",
+      "id": "7be6d9a7d04e4026b6f3fa0c47aa383a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::leaf",
+      "id": "6c82dc3da79540568e6c34fd87dc2117",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::maybe",
+      "id": "45b062174d354cbdb62fb3742d6d2117",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::mode",
+      "id": "2c3f6c4e65184ba7a869a92822476202",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::points",
+      "id": "b77ef087d5af4586821a468a41b246f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::spots",
+      "id": "a3760f2e5c9a4cfcaadf68675108a939",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::tag",
+      "id": "b0a713f222dc4fa19180e447c4b84306",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeItem::target",
+      "id": "1981278350a6440ba981f5b950900109",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeLeaf::numbers",
+      "id": "894a07bbb4cb4851b89d69d0d69a413e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeLeaf::value",
+      "id": "a9a35e422fb2453cac78f431e2e12b35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeLimited::bytes",
+      "id": "19faf0828d964545bb158c5413d7b8cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeLimited::few",
+      "id": "6aff2fc590274092b7377f7b5ce91058",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePack::points",
+      "id": "e9873c48e2a04d8fa5a275a0356baa29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePack::size",
+      "id": "951bccb41c624ef8b4e9cc74304d433f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePoint::scratch",
+      "id": "ce2fcab4c6cd4c5cac8c055dd4df47db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePoint::sealed",
+      "id": "9cf5302be49640cdb3a8c94a876d025d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePoint::x",
+      "id": "b877dbd7797e4b2094720cdef66ca067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholePoint::y",
+      "id": "1fdb0cbc0d79425fa3ccd30467501e34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeWidget::points",
+      "id": "274adf73bd8a467e831a6fa475236739",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WholeWidget::spots",
+      "id": "6c1033f6a7d64131886e9588ca3dd20f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WorldChild::depth",
       "id": "a82897e303e74b2c8e817c9f0fb46194",
       "aliases": [],
@@ -10664,6 +10930,69 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::WeakTarget",
       "id": "2a57318ad0a64f0da7458e7b1545328a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeChecked",
+      "id": "da606ed7bb2b43999d02297bc730dcc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeHolder",
+      "id": "88ac2d31f36e4825924f52d0481cea6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeItem",
+      "id": "9389b4d0d0ad44f2b4e3e9e5b8ed021a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeLeaf",
+      "id": "d19c23af401844948a4616de97f9dfd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeLimited",
+      "id": "b87efd0dda2f4e01a4204c7639e39d1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeMode",
+      "id": "1d5ad01c6a9b40ccbce270975ea7192c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholePack",
+      "id": "473fcb1071bf46368e517260f22a3a22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholePoint",
+      "id": "7c1f3b776d2f4adc997c0ef8d060c594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WholeWidget",
+      "id": "db97ef81fd874080b0f4b64ca261d7e2",
       "aliases": [],
       "retired": false
     },

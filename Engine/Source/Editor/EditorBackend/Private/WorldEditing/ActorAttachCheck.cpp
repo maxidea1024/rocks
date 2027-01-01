@@ -1,5 +1,6 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <Core/Optional.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 
@@ -70,6 +71,10 @@ ActorAttachCheck CheckAttachActor(World& world, ObjectHandle child, ObjectHandle
         return ActorAttachCheck::Self;
     }
 
+    if (IsPlacedPrefabObject(world, child) || IsPlacedPrefabObject(world, parent)) {
+        return ActorAttachCheck::PlacedPrefab;
+    }
+
     if (childRoot.IsNull() || parentRoot.IsNull()) {
         return ActorAttachCheck::NoRootComponent;
     }
@@ -102,6 +107,10 @@ ActorAttachCheck CheckDetachActor(World& world, ObjectHandle child) noexcept {
     ObjectHandle root;
     if (!ResolveActorRoot(world, child, root)) {
         return ActorAttachCheck::NotActor;
+    }
+
+    if (IsPlacedPrefabObject(world, child)) {
+        return ActorAttachCheck::PlacedPrefab;
     }
 
     if (root.IsNull()) {

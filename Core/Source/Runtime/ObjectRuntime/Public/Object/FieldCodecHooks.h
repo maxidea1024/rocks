@@ -77,8 +77,8 @@ enum class FieldDiagnosticKind : uint8 {
     // 그래프 로드가 노드 하나를 건너뛰었다(ObjectGraphLoadOptions::skipUnknownNodeTypes —
     // Docs/Design/LevelPackage 2.5절 LP9). objectType은 그 노드의 타입(Outer를 따라 건너뛴 선언
     // subobject 노드는 0), objectIndex는 노드 위치, value는 이유(UnknownNodeSkippedType·
-    // UnknownNodeSkippedOuter·UnknownNodeSkippedRequiredTarget)다. 그 노드를 가리키던 값은 null로
-    // 적용된다.
+    // UnknownNodeSkippedOuter·UnknownNodeSkippedRequiredTarget·UnknownNodeSkippedSubobject)다. 그
+    // 노드를 가리키던 값은 null로 적용된다.
     UnknownNodeSkipped,
     // 그래프 로드가 선언 subobject 노드의 Record를 표 형이 아닌 형(저장 형)으로 읽었다 — 그
     // 사이 소유 클래스의 SubobjectClass 교체가 바뀌었다(Docs/Design/Prefab 16.40.5절). objectType은
@@ -108,6 +108,9 @@ inline constexpr int64 EventBindingDroppedOther = 4;
 inline constexpr int64 UnknownNodeSkippedType = 1;
 inline constexpr int64 UnknownNodeSkippedOuter = 2;
 inline constexpr int64 UnknownNodeSkippedRequiredTarget = 3;
+// 소유 클래스의 선언 표에서 사라진 선언 subobject 노드다
+// (ObjectGraphLoadOptions::skipMissingSubobjects).
+inline constexpr int64 UnknownNodeSkippedSubobject = 4;
 
 // EventBindingNotCookable 진단의 이유다.
 inline constexpr int64 EventBindingNotCookableEditorOnly = 1;

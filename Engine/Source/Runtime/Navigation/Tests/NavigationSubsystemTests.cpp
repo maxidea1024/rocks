@@ -842,6 +842,18 @@ TEST(NavSubsystem_SettingsValidate) {
     CHECK(NavigationSettings::Validate(settings));
     settings.maxStreamedTilesPerTick = -1;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.maxStreamedTilesPerTick = 0;
+
+    // 편집기가 형상을 모으는 시간은 0(프레임마다 tile 하나) 이상이고 유한하다(15.5절).
+    CHECK(settings.editorTileCollectMilliseconds == NavDefaultEditorTileCollectMilliseconds);
+    settings.editorTileCollectMilliseconds = 0.0;
+    CHECK(NavigationSettings::Validate(settings));
+    double infinite = NumericLimits<double>::Max();
+    infinite *= 2.0;
+    for (const double wrong : {-1.0, infinite}) {
+        settings.editorTileCollectMilliseconds = wrong;
+        CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    }
 }
 
 namespace {

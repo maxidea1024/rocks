@@ -8,6 +8,7 @@
 
 namespace rocks {
 
+class EditorPackageSet;
 class GameInstanceClient;
 
 } // namespace rocks
@@ -71,6 +72,11 @@ struct TryoutStartArgs {
     // 선택 — 세션 Engine의 loop hook이다(EngineConfig::hooks — 53.2절 STD381, 셸의 게임 화면).
     // 빌림이고 세션보다 오래 산다.
     EngineLoopHooks* hooks = nullptr;
+    // 선택 — 레벨의 prefab 배치를 펼칠 편집기 패키지다(Docs/Design/Prefab/38-Pf10Stages.ko.md
+    // 16.45.16절). 주면 편집 중인 prefab을 쿠킹한 모양으로 펼친다. names가 이 패키지의 이름
+    // pool이어야 한다. 빌림이고, 게임이 프레임을 도는 동안 산다. 없으면 쿠킹한 prefab으로 펼치는데,
+    // 편집 레벨의 배치는 쿠킹한 배치가 아니라서 펼쳐지지 않는다.
+    EditorPackageSet* packages = nullptr;
 };
 
 // Tryout 세션 하나다(Docs/Design/RocksStrata/35-Tryout.ko.md STD175 — 세션 = Engine 하나, UE
@@ -196,8 +202,12 @@ public:
     }
 
 private:
-    // 레벨 사본의 Sparks 클래스가 쓰는 에셋을 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절).
-    void HoldLevelAssets() noexcept;
+    // 레벨 사본을 world에 넣을 채비를 한다: 배치의 prefab을 댈 공급을 주고, 사본과 그 prefab의
+    // Sparks 클래스가 쓰는 에셋을 상주시킨다(Docs/Design/SparksRelease.ko.md 4.1.1절). 오류: 공급을
+    // 주지 못함.
+    Result<void> SupplyLevel(World& world) noexcept;
+    // classes가 쓰는 에셋을 상주시킨다. 올리지 못한 것은 Warning이고 레벨은 연다.
+    void HoldClassAssets(Span<const TypeId> classes) noexcept;
 
     // GameInstanceClient가 기본 맵을 열 때 부른다(MapPrepare — 본문이 주 Level일 때만 단다). 복제
     // 본문을 편입 전 PreparedLevel로 준비한다(adoption_의 제거 수를 채운다).
@@ -231,6 +241,7 @@ private:
     String contextName_;
     GameInstanceConfig game_{};
     TryoutLevelBody body_;
+    EditorPackageSet* packages_ = nullptr;
     TryoutLevelAdoption adoption_{};
     AssetDiagnosticCode diagnostic_{};
     // 소멸 순서: Engine이 client를 쓰므로 Engine을 먼저 놓는다(ReleaseEngine).

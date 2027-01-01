@@ -7,6 +7,7 @@
 #include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
@@ -57,7 +58,7 @@ bool ReadMeshBatchActor(World& world, ObjectHandle actor, MeshBatchActorState& o
         return false;
     }
 
-    if (origin.Value() == ObjectOrigin::PrefabNode) {
+    if (origin.Value() == ObjectOrigin::PrefabNode || IsPlacedPrefabObject(world, actor)) {
         RejectMeshBatchActor(result, world, actor,
                              "it belongs to a prefab; batch the prefab again instead");
         return false;

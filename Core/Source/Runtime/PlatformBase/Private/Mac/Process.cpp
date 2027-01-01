@@ -481,6 +481,10 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
         return status;
     }
 
+    if (info.processors != 0) {
+        return {FileCode::Unsupported, 0};
+    }
+
     CStringBlock executable;
     status = BuildExecutablePath(info, executable);
     if (!status) {
