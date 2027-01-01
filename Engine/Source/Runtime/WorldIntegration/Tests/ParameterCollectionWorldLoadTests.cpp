@@ -122,6 +122,20 @@ TEST(ParameterCollectionLoad_ResidentAssetIsReadyAtOnce) {
     CHECK(IsScalar(values.GetScalar(Storm, scene.N("Fog")), 0.1f));
 }
 
+TEST(ParameterCollectionLoad_FirstUseOfAResidentAsset) {
+    LoadScene scene;
+    REQUIRE(scene.started);
+    LoadTicket ticket;
+    REQUIRE(scene.rig.MakeResident(StormId, ticket));
+    ParameterCollectionSubsystem& values = scene.Values();
+    REQUIRE(values.AddObserver(Storm, scene.record.Observer()));
+    const auto state = values.Use(Storm);
+    CHECK(state && state.Value() == State::Ready);
+    CHECK(scene.record.TookOne(Kind::Ready, StormScalars, StormVectors));
+    REQUIRE(values.Use(Storm));
+    CHECK(scene.record.TookNone());
+}
+
 // 읽지 못하면 한 번만 알린다. 정한 값은 남아 있다가 다시 읽었을 때 들어간다.
 TEST(ParameterCollectionLoad_FailureIsToldOnceAndRetried) {
     LoadScene scene;
@@ -284,6 +298,23 @@ TEST(ParameterCollectionRefresh_SilentWhenNothingChanged) {
     CHECK(IsScalar(values.GetScalar(Weather, scene.N("Fog")), 0.9f));
 }
 
+// 기본값과 같은 값을 정해도 World 값이다. 기본값이 바뀌어도 남는다.
+TEST(ParameterCollectionRefresh_KeepsAValueEqualToTheDefault) {
+    CollectionAssets next;
+    REQUIRE(CookWeather(next, 0.9f));
+    LoadScene scene(true);
+    REQUIRE(scene.started && scene.UseAndSettle(Weather));
+    ParameterCollectionSubsystem& values = scene.Values();
+    scene.record.count = 0;
+    REQUIRE(values.SetScalar(Weather, scene.N("Fog"), WeatherFog));
+    REQUIRE(scene.rig.Refresh(next, {WeatherId}));
+    CHECK(scene.record.TookNone());
+    CHECK(IsScalar(values.GetScalar(Weather, scene.N("Fog")), WeatherFog));
+    REQUIRE(values.ResetValues(Weather));
+    CHECK(scene.record.TookOne(Kind::Values, 1, 0));
+    CHECK(IsScalar(values.GetScalar(Weather, scene.N("Fog")), 0.9f));
+}
+
 // base만 다시 저장해도 자식을 새로 펼친다.
 TEST(ParameterCollectionRefresh_FollowsTheBase) {
     CollectionAssets next;
@@ -341,6 +372,26 @@ TEST(ParameterCollectionRefresh_RevivesAFailedCollection) {
     CHECK(scene.record.TookOne(Kind::Ready, WeatherScalars, WeatherVectors));
     CHECK(IsScalar(values.GetScalar(Weather, scene.N("Fog")), 0.8f));
     CHECK(IsScalar(values.GetScalar(Weather, scene.N("Wind")), 3.0f));
+}
+
+// 진행 중인 요청을 새 요청으로 바꾸면 옛 요청의 통지는 버린다.
+TEST(ParameterCollectionRefresh_IgnoresAReplacedRequest) {
+    CollectionAssets repaired;
+    REQUIRE(CookWeather(repaired, 0.8f));
+    LoadScene scene(true);
+    REQUIRE(scene.started);
+    REQUIRE(scene.rig.SetFileError(scene.assets, WeatherId, ErrorCode::IoError));
+    ParameterCollectionSubsystem& values = scene.Values();
+    REQUIRE(scene.UseAndSettle(Weather));
+    CHECK(scene.record.TookOne(Kind::Failed, 0, 0) && scene.logs.Took(0, 1));
+
+    REQUIRE(scene.rig.Save(repaired, {WeatherId}));
+    values.RequestChangedCollections();
+    REQUIRE(values.Use(Weather));
+    REQUIRE(scene.rig.Settle());
+    CHECK(values.State(Weather) == State::Ready);
+    CHECK(scene.record.TookOne(Kind::Ready, WeatherScalars, WeatherVectors));
+    CHECK(IsScalar(values.GetScalar(Weather, scene.N("Fog")), 0.8f) && scene.logs.Took(0, 0));
 }
 
 } // namespace parameter_collection_world_load_tests_file

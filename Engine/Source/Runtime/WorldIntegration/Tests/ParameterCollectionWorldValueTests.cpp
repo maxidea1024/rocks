@@ -174,6 +174,32 @@ TEST(ParameterCollectionWorld_SameValueIsSilent) {
     CHECK(record.TookOne(Kind::Values, 1, 0));
 }
 
+// 이름이 겹치는 base의 값만 바뀌면 읽는 값이 그대로라 알리지 않지만, 렌더가 읽는 판은 오른다.
+TEST(ParameterCollectionWorld_HiddenBaseValueRaisesTheVersion) {
+    ValueScene scene;
+    REQUIRE(scene.started);
+    ParameterCollectionSubsystem& values = scene.Values();
+    REQUIRE(values.Use(Storm));
+    ChangeRecord record;
+    REQUIRE(values.AddObserver(Storm, record.Observer()));
+    const auto initial = values.Constants(Storm);
+    REQUIRE(initial && initial.Value().vectors[0].z == WeatherShared);
+    const uint64 initialVersion = initial.Value().version;
+
+    REQUIRE(values.SetScalar(Storm, scene.N("Shared"), StormShared));
+    const auto assigned = values.Constants(Storm);
+    REQUIRE(assigned);
+    const uint64 assignedVersion = assigned.Value().version;
+    CHECK(record.TookNone() && assignedVersion > initialVersion);
+    CHECK(assigned.Value().vectors[0].z == StormShared);
+
+    REQUIRE(values.ResetValues(Storm));
+    const auto restored = values.Constants(Storm);
+    REQUIRE(restored);
+    CHECK(record.TookNone() && restored.Value().version > assignedVersion);
+    CHECK(restored.Value().vectors[0].z == WeatherShared);
+}
+
 // 되돌리면 달라진 이름만 한 번에 알린다. 덮은 기본값으로 돌아간다.
 TEST(ParameterCollectionWorld_ResetRestoresDefaults) {
     ValueScene scene;

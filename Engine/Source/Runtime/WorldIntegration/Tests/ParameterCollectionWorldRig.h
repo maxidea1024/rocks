@@ -14,8 +14,6 @@
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <TestSupport/Test.h>
-#include <Texture/Texture.generated.h>
-#include <Texture/Texture.h>
 #include <World/World.h>
 #include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -99,8 +97,8 @@ public:
         }
 
         Row& row = rows[count++];
-        row.object = asset_test::Make<Texture>(*env.source, GeneratedType<Texture>::Id(),
-                                               row.package.Handle(), "");
+        row.object = asset_test::Make<asset_test::TestAsset>(
+            *env.source, asset_test::TestAssetType(), row.package.Handle(), "");
         return !row.object.IsNull();
     }
 

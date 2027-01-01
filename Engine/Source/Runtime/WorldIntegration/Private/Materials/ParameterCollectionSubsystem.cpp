@@ -675,7 +675,7 @@ void ParameterCollectionSubsystem::WarnDropped(AssetId collection, Name paramete
                                  : Result<NameLease>::Failure(ErrorCode::NotFound);
     Log::Warning(parameter_collection_subsystem_file::LogParameterCollection,
                  "The world value of parameter {Parameter} was dropped: parameter collection "
-                 "{Asset} has no such parameter ({Error})",
+                 "{Asset} has no parameter of that name and type ({Error})",
                  text ? text.Value().View() : StringView("<unknown>"), collection,
                  ErrorCodeName(error));
 }

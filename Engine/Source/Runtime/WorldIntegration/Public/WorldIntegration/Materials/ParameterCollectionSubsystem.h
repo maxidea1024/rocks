@@ -108,7 +108,8 @@ public:
     // 등록을 뺀다. 알림 안에서 자기 자신을 빼도 된다. 없는 등록이면 무동작이다.
     void RemoveObserver(const ParameterCollectionObserverHandle& handle) noexcept;
 
-    // 렌더 연결이 읽는 지금 값이다. 다음 Set·ResetValues·Reloaded까지 유효하다. 오류: GetScalar와
+    // 렌더 연결이 읽는 지금 값이다. 다음 Set·ResetValues나 Engine의 Pump까지만 유효하다
+    // (알리지 않는 새 판도 값을 갈아 끼운다). 쥐고 있을 값은 바로 복사한다. 오류: GetScalar와
     // 같다.
     Result<ParameterCollectionConstants> Constants(AssetId collection) const noexcept;
 
