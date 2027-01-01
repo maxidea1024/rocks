@@ -46,6 +46,22 @@ CpuTimesQuery QueryCpuTimes(CpuTimes&) noexcept {
     return CpuTimesQuery::Unsupported;
 }
 
+bool TryProcessCpuTime(uint64& nanoseconds) noexcept {
+    timespec time{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) != 0 || time.tv_sec < 0) {
+        return false;
+    }
+
+    constexpr uint64 NanosecondsPerSecond = 1'000'000'000;
+    nanoseconds =
+        static_cast<uint64>(time.tv_sec) * NanosecondsPerSecond + static_cast<uint64>(time.tv_nsec);
+    return true;
+}
+
+bool TryProcessResidentMemory(uint64& bytes) noexcept {
+    return detail::PosixTryProcessResidentMemory(bytes);
+}
+
 bool TryUtcTicks(int64& ticks) noexcept {
     timespec time{};
     if (clock_gettime(CLOCK_REALTIME, &time) != 0) {

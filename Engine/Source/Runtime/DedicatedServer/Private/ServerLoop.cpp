@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
+#include <Platform/StandardStream.h>
 #include <World/WorldSettingsValues.h>
 
 namespace rocks {
@@ -16,6 +17,11 @@ constexpr uint64 DropReportInterval = 10 * LoopSecond;
 constexpr uint32 MinServerSubsteps = static_cast<uint32>(DefaultMaxGlobalTimeDilation);
 
 } // namespace
+
+bool IsExitRequestedOrInputEnded() noexcept {
+    static platform::StandardInputEndWatch input;
+    return launch::IsTerminationRequested() || input.HasEnded(platform::MonotonicNanoseconds());
+}
 
 void ServerLoop::PlatformClock::Initialize() noexcept {
     if (!sleeper_.Initialize()) {

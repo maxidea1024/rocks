@@ -28,11 +28,13 @@ enum class NetLoadScene : uint8 {
     // Steady와 수는 같지만 움직이는 것이 넷에 하나씩 다르다: 포탑이 도는 탈것, 거기 붙어 가만히
     // 있는 것, 거기 붙어 걷는 것, 원을 그리며 도는 것. 모두 속도가 있다.
     Mixed,
+    // Steady에 더해, 접속자마다 초당 RPC 20번(신뢰 절반)을 서버로 부른다.
+    Upstream,
 };
 
-inline constexpr usize NetLoadSceneCount = 5;
+inline constexpr usize NetLoadSceneCount = 6;
 
-// "steady", "burst", "busy", "crowd", "mixed"다.
+// "steady", "burst", "busy", "crowd", "mixed", "upstream"이다.
 ROCKS_NETLOAD_API StringView NetLoadSceneName(NetLoadScene scene) noexcept;
 
 struct NetLoadSetting {
@@ -93,6 +95,9 @@ struct NetLoadTotals {
     uint64 rpcsEnqueued = 0;
     uint64 rpcsConfirmed = 0;
     uint64 rpcsUnreliableSent = 0;
+    // 서버가 접속자에게서 받은 RPC와, 그 가운데 본문을 돌린 것이다.
+    uint64 rpcsReceived = 0;
+    uint64 rpcsExecuted = 0;
     // 서버가 양자화한 필드와, 그 가운데 작업이 담은 것이다.
     uint64 fieldsQuantized = 0;
     uint64 fieldsShared = 0;

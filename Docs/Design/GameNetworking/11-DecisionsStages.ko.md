@@ -197,6 +197,9 @@
 | NWD187 | 수신 lane은 datagram의 자리를 미리 잡고 번호만 한 쌍 줄 둘로 주고받는다. 자리가 없으면 읽기를 멈춘다. 멈출 때는 소켓을 한 번 더 비우고 loop 작업을 끝낸다. 도착 시각은 재는 데만 쓰고 시한은 처리한 시각으로 적는다. 시험용으로 스레드 없이 줄을 지나는 방식(`Stepped`)을 둔다(7.52절) | 1,200 byte의 복사 두 번을 없앤다. 줄에 더해 OS 버퍼까지 쓰므로 lane이 없을 때보다 적게 견디는 일이 없다. 멈춘 시간이 시한을 먹지 않는다. 시험이 시각에 기대지 않고 lane이 읽은 상태를 만든다 |
 | NWD188 | lane은 끝점이 따로 적는 살릴 목록만 보고, 문은 봉인·송신과 그 목록을 쓸 때만 쥔다. 간격은 `net.conn.keep_alive`와 따로 250 ms다. 멈춘 지 `net.conn.stall_limit`(60초)이 지나면 keep-alive를 멎는다(7.53절) | 연결의 추가·이동·닫기가 문과 무관해지고 콜백이 문 안에서 불릴 일이 없다. 상한이 없으면 교착한 서버가 접속자를 영영 붙잡는다. 연결의 keep-alive 간격은 10 ms–10초라 작으면 tick 사이마다 나서고 크면 클라이언트의 시한보다 늦다 |
 | NWD189 | 멈춘 시간은 시한, 손실, 왕복 시간, 송신 속도에 넣지 않는다. 읽는 쪽이 소켓이 빈 것을 본 때로 손실과 시한을 정하고, 멈춘 횟수를 ACK의 남는 2 bit로 상대에게 알려 양쪽이 재는 구간을 새로 시작한다. 상대가 멈춘 동안 낮춘 속도는 되돌린다(7.54절) | UE는 시한이 60초라 멈춤을 다루지 않지만 우리 시한은 5–10초다. 도착 시각을 어림해 표본을 고르는 방식은 줄이 넘치거나 프로세스가 통째로 멈춘 때에 틀렸다. ACK가 끊긴 것만 보고 속도를 붙잡으면 막힌 회선을 가리므로 상대가 알린 멈춤만 되돌린다 |
+| NWD190–199 | 봇, 운영 지표, 로컬 용량 측정(NW9g). 하나씩은 7.61절에 있다 |
+| NWD200 | 매치메이킹은 유니티(Unity Matchmaker)와 구글(Open Match)의 시스템을 기준으로 만든다. 12장에 없는 풀·단계 완화·팀의 모양·규칙의 종류·매치 함수를 더한다 | **사용자 결정(2027-01-01)**. 차이와 따르지 않는 것은 13.9절 |
+| NWD201–205 | 캡처의 비밀 가림과 bit 주석(NW9g4). 하나씩은 7.69절에 있다 | [7i장](07i-CaptureNotes.ko.md) |
 
 ## 11.2 UE와 다른 점
 
@@ -242,7 +245,7 @@
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
-| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md)·[7g장](07g-ReceiveLane.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
+| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md)·[7g장](07g-ReceiveLane.ko.md)·[7h장](07h-BotsMetrics.ko.md)·[7i장](07i-CaptureNotes.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(캡처의 주석, 7i장), 운영 지표, 단계별 비용 측정 |
 | NW10 | delta 압축(`NetDelta`) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
@@ -251,8 +254,8 @@
 | NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 객체 밖에 저장하는 필드를 `NetSchema::PlainFields`에서 뺌(7.37절). 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`). 재생성한 `LevelInstanceActor`가 받은 `source`를 잃어 클라이언트에서 레벨이 내려가는 것 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | 한 엔진의 GameInstance 여럿(엔진 런타임 44.4절)과 개발용 프로세스 안 서버(2.7절), Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험(24시간, 한 기계), 전체 봇으로 용량 로컬 측정 다시 하기(11.7절) | 패널 전체 |
-| NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`) 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 로컬 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
-| NW19 | 매치메이킹 나머지: 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어가 여는 방(12.12절 — 세션의 정원을 실행 중에 바꾸는 것 포함), 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
+| NW18 | 매치메이킹 핵심(12·13장): 먼저 13.9절의 더할 것(풀, 단계 완화, 팀의 모양, 규칙의 종류, 매치 함수, 손실률)을 12장의 형식과 규칙으로 확정하고 교차 검증을 받는다. 그다음 `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`) 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 로컬 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
+| NW19 | 매치메이킹 나머지: 풀을 나눠 시험하기(13.9절), 수락 확인, 보충과 재참가, 평점 갱신과 `File` 저장소, 벌점, 세션 목록과 참가 코드(`NetSessionMatch`), 플레이어가 여는 방(12.12절 — 세션의 정원을 실행 중에 바꾸는 것 포함), 재시작 복구(대기 증명·파티 증서·증서로 host 복구·결과 한 번만 반영), 계획된 종료, 키 교체, 운영 명령, Sparks binding | 나머지 통계(수락·보충·평점·세션 목록·저장소), 매치 기록, 운영 지표와 경보 값, Strata 매치 탭 |
 | NW20 | `AnimationComposition`(UE montage) 동기화(9.15절): 슬롯·섹션, 예측 재생, root motion 이동, ragdoll 시작 상태. `AnimationComposition` 재생이 먼저 있어야 한다. 그것이 들어오면 순서와 무관하게 NW13 뒤 언제든 한다 | `net.anim.*`, `net.anim` |
 | NW21 | 두 대 측정(11.7절): 봇을 다른 기계에 두고 게임 서버·`NetMatch`의 용량 산정표를 완성한다. 권장 구성을 24시간 돌려 확인하고 인프라 산출서를 만든다. 맨 마지막에 한다. 장비 두 대는 이때만 필요하다 | 산정표와 산출서 |
 
@@ -367,7 +370,7 @@ NW10에서 할 것(Sparks 세션의 제안, 2027-01-01): flag가 아닌 enum은 
 | 한 기계에 서버 여럿 | NW9 | 연결 100인 서버 프로세스 1·2·4·8개 | `tick.overrun` 0을 지키는 최대 프로세스 수, 그때의 CPU·메모리 |
 | `NetMatch` | NW18 | 연결 1,000·5,000·20,000, 대기 요청 1,000·10,000 | 연결당 메모리, matcher와 메시지 처리의 CPU, 유휴 datagram 수 |
 
-굵은 값이 기준값이다. 연결을 늘리다 `tick.overrun`이 생기면 그 지점과 원인 단계(`tick.stage.*`)를 적고 그 위는 재지 않는다.
+굵은 값이 기준값이다. 연결을 늘리다 `tick.overrun`이 생기면 그 지점과 원인 단계(`tick.stage.*`)를 적고 그 위는 재지 않는다. 한 실행에만 생긴 것과 다른 부하에 오염된 점을 가르는 법은 7.59절이다.
 
 **결과의 모양.** `NetBot --sweep <파일>`(10.15절)이 축을 차례로 돌려 JSON과 표를 만든다. 결과는 이 폴더의 용량 산정 문서에 싣고 단계마다 갱신한다. 문서에는 다음이 있다.
 
@@ -377,7 +380,7 @@ NW10에서 할 것(Sparks 세션의 제안, 2027-01-01): flag가 아닌 enum은 
 
 **근거 규칙.** 회사가 필요한 인프라를 산출해 제출할 때 근거로 쓸 수 있어야 한다(사용자 요구 2026-12-23). 산출서의 숫자는 **잰 값**, **잰 값에서 계산한 값**, **서비스가 넣은 입력** 셋 가운데 하나이고 어느 쪽인지 적는다. 그 밖의 숫자는 싣지 않는다.
 
-- 잰 값마다 측정 번호가 있고, 번호로 측정 조건과 10 s 묶음의 원본 기록(JSON lines)을 찾을 수 있다. 문서의 표는 원본에서 도구가 만든다. 손으로 옮겨 적지 않는다.
+- 잰 값마다 측정 번호가 있고, 번호로 측정 조건과 서버 지표의 원본 기록(JSON lines)을 찾을 수 있다. 문서의 표는 원본에서 도구가 만든다. 손으로 옮겨 적지 않는다.
 - 측정점 하나의 길이와 횟수는 위 표를 따른다. 가운데 값과 최소·최대를 함께 싣는다. 다른 부하가 있는 기계에서 잰 결과는 쓰지 않는다(측정 중 다른 프로세스의 CPU 사용을 기록해 확인한다).
 - 회선과 CPU의 근거는 봇을 **다른 기계**에 두고 실제 회선으로 잰 값만 쓴다. 한 기계나 메모리 소켓으로 잰 값은 개발 중 비교에만 쓰고 그렇게 표시한다.
 - 비용 식은 계수를 구할 때 쓰지 않은 측정점으로 검증하고 오차를 싣는다. 오차가 10%를 넘는 항목은 식을 쓰지 않고 잰 표만 쓴다.
