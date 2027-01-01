@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 231 | 2027-01-01 | 9.9절: 컬렉션의 렌더 상수(PCV2) 설계. 키는 (에셋, layout 서명), 기본값은 머티리얼이, World 값은 장면이 갖는다. 공유 상수 slot의 동적 등록(MRB4)과 컬렉션의 고정 크기 상한은 하지 않는다. UI 머티리얼은 PCV2b로 나눈다 |
 | 230 | 2027-01-01 | 6.10절: `CustomPrimitiveData1`과 `CustomPrimitiveData4`가 이전 정점 문맥에서 이전 프레임의 값을 읽는다([렌더러 58장](../Renderer/58-CustomPrimitiveDataDesign.ko.md)). 번역 결과가 달라지므로 `MaterialTranslationRuleVersion`을 18로 올렸다. 225–229는 아직 합치지 않은 다른 브랜치가 썼다 |
 | 229 | 2027-01-01 | 9.8절: 컬렉션의 World 값 설계(Plume PUR31). World Subsystem `ParameterCollectionSubsystem`이 `AssetId`마다 값을 갖고, 이름으로 읽고 바꾸며, 바뀐 이름을 알린다. 단계 PCV1–PCV4. 결정 MD17. 코드는 없다(224–228은 다른 작업이 쓴다) |
 | 228 | 2027-01-01 | 6.15절 FS4: 두 노드의 상태를 구현으로 바꾸고 선행 `MPQ-Font`를 표에서 뺐다(19.4.1절). 장치 시험 장면 FT와 시험 콘텐츠 `/Game/FontSample`을 정했다. Unreal 교환 시험 묶음의 "번역하지 않는 노드"는 `MaterialExpressionTextureCollection`이다 |
