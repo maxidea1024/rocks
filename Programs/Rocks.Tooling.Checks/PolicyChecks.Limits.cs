@@ -78,7 +78,7 @@ public static partial class PolicyChecks
 
             RawLimitAllowances.TryGetValue(relative, out Regex? allowance);
             allowance ??= SharedShaderHeader.IsMatch(relative) ? SharedShaderAllBits : null;
-            string[] lines = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8)).Split('\n');
+            string[] lines = WithoutCommentsAndLiterals(PolicySources.ReadText(path)).Split('\n');
             for (int index = 0; index < lines.Length; ++index)
             {
                 string line = allowance is null ? lines[index] : allowance.Replace(lines[index], " ");

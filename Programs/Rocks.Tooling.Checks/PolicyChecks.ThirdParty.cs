@@ -509,7 +509,7 @@ public static partial class PolicyChecks
         {
             glueAllowed.TryGetValue(Path.GetFullPath(path), out string? glueLibrary);
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 Match include = IncludeDirective.Match(text);

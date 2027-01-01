@@ -554,7 +554,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
                 RegexLimits.MatchTimeout))
@@ -572,7 +572,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             bool header = relative.EndsWith(".h", StringComparison.Ordinal);
             foreach (Match match in ModuleApiMacroToken.Matches(code))
             {

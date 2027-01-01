@@ -87,7 +87,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             string code = LineContinuation.Replace(WithoutCommentsAndLiterals(text), " ");
             bool definitionHeader = relative == TargetMacroDefinitionHeader;
             if (!definitionHeader)

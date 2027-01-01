@@ -141,7 +141,7 @@ public static partial class PolicyChecks
         {
             string relative = Relative(root, path);
             List<int> unparsed = [];
-            foreach (LocalizationSite site in LocalizationDeclarations(File.ReadAllText(path, StrictUtf8), uiSites: true, unparsed))
+            foreach (LocalizationSite site in LocalizationDeclarations(PolicySources.ReadText(path), uiSites: true, unparsed))
             {
                 if (!allowList.Ui.TryGetValue((site.Symbol, site.Name), out LocalizationAllowEntry? entry))
                 {
@@ -167,7 +167,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             bool uiHeader = uiHeaders.Contains(path);
             List<int> unparsed = [];
-            foreach (LocalizationSite site in LocalizationDeclarations(File.ReadAllText(path, StrictUtf8), uiSites: false, unparsed))
+            foreach (LocalizationSite site in LocalizationDeclarations(PolicySources.ReadText(path), uiSites: false, unparsed))
             {
                 // LP1이 보는 헤더의 public 필드는 LP1 항목이 덮는다(LP2로 다시 보지 않는다).
                 if (uiHeader && site.Public)
@@ -234,7 +234,7 @@ public static partial class PolicyChecks
             }
 
             HashSet<string> publicNames = new(StringComparer.Ordinal);
-            foreach (Match list in LocalizationBuildPublicDependencies.Matches(File.ReadAllText(build, StrictUtf8)))
+            foreach (Match list in LocalizationBuildPublicDependencies.Matches(PolicySources.ReadText(build)))
             {
                 foreach (Match quoted in LocalizationQuotedName.Matches(list.Groups[1].Value))
                 {
@@ -305,7 +305,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             if (!text.Contains("FromValue", StringComparison.Ordinal))
             {
                 continue;

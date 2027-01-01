@@ -24,6 +24,8 @@ internal static class PolicyCommand
             checks.Add(() => new(PolicyChecks.CompilationDatabase(database)));
         }
 
+        // 검사들은 같은 소스를 읽는다. 한 번 읽은 것을 나눠 쓴다.
+        using PolicySources sources = PolicySources.Share(root);
         return Run(checks, options.Jobs(Math.Min(DefaultJobs, Environment.ProcessorCount)), Console.Out, Console.Error);
     }
 
