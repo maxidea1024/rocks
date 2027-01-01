@@ -258,7 +258,7 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 
 **이전 프레임 값.** 컬렉션 값으로 정점을 미는 머티리얼의 velocity는 이전 위치도 지금 컬렉션 값으로 구한다(UE와 같다).
 
-**UI 머티리얼(PCV2b).** UiRender는 상수와 묶기가 따로라 나중 단계로 나눈다. 그때까지 UI 머티리얼과 노드 미리보기는 지금 오류 그대로다.
+**UI 머티리얼(PCV2b).** UiRender는 상수와 묶기가 따로라 나중 단계로 나눈다(9.10절). 그때까지 UI 머티리얼과 노드 미리보기는 지금 오류 그대로다.
 
 **시험(PCV2).**
 
@@ -270,3 +270,49 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 - 불투명도: 컬렉션을 읽는 머티리얼의 테이블만 장면의 것.
 - 다시 저장: 배치가 낡은 새 판은 버리고 지금 판이 남음, 다시 쿠킹한 판은 바꿈.
 - 그리기(Sandbox 장면 94, PCV4): 기본값 색, World 값 색, 값을 바꾼 다음 프레임, 컬렉션 둘, 정점 셰이더가 읽는 컬렉션, 후처리, 광원 함수, 부피 안개, 이종 부피, 구름, 광선이 맞은 재질(`OpenMaterialComputePass`, `RayMaterialDispatch`). 머티리얼 셰이더는 쿠킹해야 생기므로 단위 시험이 아니라 쿠킹 장면으로 본다. WARP가 광선 pass를 돌리지 못하면 실제 GPU에서 본다.
+
+### 9.10 UI 머티리얼이 읽는 컬렉션(PCV2b)
+
+상태: 설계(개정 233). 구현 전에 교차 검토하고, UI 모듈의 공개 타입이 바뀌므로 UI 담당과 맞춘다.
+
+**UE 5.8.4에서 확인한 것.**
+
+- Slate의 그리기 요소는 만들 때의 장면 번호(`GetCurrentSceneIndex`)를 갖고, 묶음의 키에도 들어간다(`FSlateRenderBatch`의 `SceneIndex`). 장면이 다르면 한 묶음이 되지 않는다.
+- 장면은 범위로 정한다. `FSceneViewport`, `SRetainerWidget`, 위젯 디자이너가 자기 World의 장면을 `RegisterCurrentScene`으로 걸고 범위가 끝나면 앞 값으로 돌린다. 캐시한 위젯은 그릴 때의 번호(`IncomingSceneIndex`)를 기억했다가 다시 그릴 때 건다.
+- 컬렉션은 그 장면의 버퍼를 읽고, 장면이 없거나 장면에 없으면 컬렉션의 기본값 버퍼를 읽는다(`FMaterialShader::GetParameterCollectionBuffer`).
+
+**누가 무엇을 갖는가.** 9.9절과 같이 나눈다. 기본값은 UI 머티리얼이, World 값은 값 범위가 갖는다.
+
+| 이름 | 모듈 | 내용 |
+|---|---|---|
+| `UiMaterialCollection { UiAssetKey collection; ContentHash layout; Span<const Vec4> values; }` | UiCore | 기본값 하나와 갱신 하나가 함께 쓰는 꼴. UiCore는 `AssetId`를 모르므로 `UiAssetKey`를 쓴다 |
+| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 지금의 `parameterCollectionCount`를 이 span의 크기로 바꾼다 |
+| `UiValueScopeId` | UiCore | 값을 읽을 범위. 렌더러가 발급하는 slot과 세대이고, 기본값 없음은 "머티리얼의 기본값만" |
+| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const UiMaterialCollection>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
+
+**범위를 거는 곳.** 그리기 목록에 범위 스택을 두고, 상자가 만들어질 때의 범위를 갖는다. 게임 viewport 위젯, 월드 위젯의 표면, 위젯 디자이너가 자기 World의 범위를 건다. 걸지 않은 곳(에디터 창)은 기본값을 읽는다.
+
+- 묶음은 범위가 같은 머티리얼 명령끼리만 합친다. 머티리얼이 없는 명령의 범위는 비워 두어, 범위 때문에 이미지와 글자의 묶음이 나뉘지 않게 한다.
+- 캐시한 위젯의 상자는 범위를 그대로 갖는다. 위젯이 다른 World로 옮겨 가면 위젯 트리를 다시 그린다.
+- 해제한 범위의 번호로 그리는 명령은 기본값을 읽는다(UE는 이때 모든 위젯을 무효로 한다). 세대가 있어 새 World의 값을 잘못 읽지 않는다.
+
+**보내기.** World마다 범위를 하나 만들고 프레임마다 `ParameterCollectionSubsystem::ForEachConstants`로 판 번호나 서명이 바뀐 컬렉션만 보내는 일은 UiWorld가 한다. 장면 packet으로 보낸 값과 같은 프레임의 값이다. 범위는 World가 사라질 때 해제한다.
+
+**다시 그리기.** 창은 그리기 목록이 바뀐 프레임만 제출한다. 그래서 값이 바뀐 범위를 쓰는 머티리얼 명령이 있는 창과 보관 표면은 목록이 같아도 다시 제출한다. 그 머티리얼이 바뀐 컬렉션을 실제로 읽을 때만이다(`MaterialContentRevision`에 범위를 함께 묻는 판을 더한다).
+
+**판정과 그리기.** 표(`UiMaterialTable`)의 판정은 9.9절과 같다. artifact가 읽는 칸이 없거나 비었거나 서명이 다르면 `Collections`다. 그릴 때 범위에 키가 같은 값이 있으면 그 버퍼를, 아니면 머티리얼의 기본값 버퍼를 묶는다. 범위의 버퍼는 값이 바뀐 때만 새로 만들고 옛것은 프레임이 끝난 뒤 놓는다. 셰이더가 읽는 칸에 버퍼가 없으면 그리지 않고 색으로 대신한다(지금의 `Tint`).
+
+**노드 미리보기와 평면 미리보기.** 범위를 걸지 않으므로 기본값으로 그려진다(UE도 미리보기 World에 값을 쓰지 않는 한 같다). 번역 준비가 가진 컬렉션 원본을 `FlattenParameterCollection`으로 펴서 desc에 넣는다. 컬렉션을 고치면 기존의 참조 변경 경로로 미리보기를 다시 만든다. "User Interface materials cannot read parameter collections." 안내는 없앤다.
+
+**머티리얼 값 읽기.** `RequestMaterialValues`(픽셀을 읽어 오는 도구)는 범위를 인자로 받지 않고 기본값을 읽는다.
+
+**시험.**
+
+- 명령: 같은 범위는 합쳐짐, 다른 범위는 나뉨, 머티리얼이 없는 명령은 범위가 달라도 합쳐짐, 스택이 앞 값으로 돌아감, 캐시한 위젯이 범위를 지킴.
+- 표: 칸 없음, 비어 있음, 다른 서명, 맞는 서명, desc가 사라진 뒤의 기본값.
+- 범위: 값 교체, 같은 값은 다시 만들지 않음, 해제한 범위는 기본값, 두 World의 값이 섞이지 않음, 할당 실패 뒤 옛 값 유지.
+- 다시 그리기: 읽는 컬렉션이 바뀐 창만 다시 제출, 읽지 않는 컬렉션은 제출하지 않음.
+- 보내기: 첫 `Ready`, 바뀐 것만, World가 사라지면 해제.
+- 그리기: Sandbox 장면 94에 UI 머티리얼 칸을 더한다(PCV4와 함께).
+
+**나누는 순서.** PCV2b1 desc와 표의 기본값, 미리보기 → PCV2b2 범위와 명령 묶기 → PCV2b3 World 값 보내기와 다시 그리기. b1만으로 컬렉션을 읽는 UI 머티리얼이 기본값으로 보인다.
