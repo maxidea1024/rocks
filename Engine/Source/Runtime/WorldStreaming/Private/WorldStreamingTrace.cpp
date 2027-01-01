@@ -6,6 +6,7 @@ TraceCounter LoadingCellsCounter{"world_streaming.loading_cells", TraceCounterKi
 TraceCounter LoadedCellsCounter{"world_streaming.loaded_cells", TraceCounterKind::Integer};
 TraceCounter ActivatedCellsCounter{"world_streaming.activated_cells", TraceCounterKind::Integer};
 TraceCounter FailedCellsCounter{"world_streaming.failed_cells", TraceCounterKind::Integer};
+TraceCounter HeldCellsCounter{"world_streaming.held_cells", TraceCounterKind::Integer};
 
 namespace {
 
@@ -28,6 +29,7 @@ void TraceStreamingCellCounts(const StreamingCellCounts& previous,
     AddChange(LoadedCellsCounter, previous.loaded, current.loaded);
     AddChange(ActivatedCellsCounter, previous.activated, current.activated);
     AddChange(FailedCellsCounter, previous.failed, current.failed);
+    AddChange(HeldCellsCounter, previous.held, current.held);
 }
 
 void TraceReusedSelection() noexcept {

@@ -121,6 +121,12 @@ Result<void> WorldStreamingSubsystem::DescribeCell(uint32 cell,
         }
     }
 
+    if (IsCellHeld(cell)) {
+        if (auto added = out.TryAppend(" held"); !added) {
+            return added;
+        }
+    }
+
     if (CellError(cell) != ErrorCode::None) {
         if (auto added =
                 out.TryAppendFormat(" error {}", StringView(ErrorCodeName(CellError(cell))));
@@ -140,10 +146,10 @@ Result<void> WorldStreamingSubsystem::Describe(StringBuilderBase& out) const noe
     const detail::StreamingCellCounts counts = table_->Counts();
     if (auto added = out.TryAppendFormat(
             "World streaming of {}: {} {} performance {}\n"
-            "  cells {} loading {} loaded {} activated {} failed {}\n",
+            "  cells {} loading {} loaded {} activated {} failed {} held {}\n",
             world_->Name(), detail::StreamingStateName(state_), detail::StreamingModeName(mode_),
             detail::StreamingPerformanceName(performance_), index_.Cells().Size(), counts.loading,
-            counts.loaded, counts.activated, counts.failed);
+            counts.loaded, counts.activated, counts.failed, counts.held);
         !added) {
         return added;
     }
