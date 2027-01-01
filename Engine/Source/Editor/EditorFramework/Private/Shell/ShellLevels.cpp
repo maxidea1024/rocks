@@ -598,7 +598,7 @@ void ShellLevels::Step(bool undo) noexcept {
 }
 
 bool ShellLevels::CanSave() const noexcept {
-    return session_.IsOpen() && session_.IsDirty() && !session_.IsReadOnly();
+    return session_.IsOpen() && !session_.IsReadOnly();
 }
 
 EditorWorldSource& ShellLevels::EditedWorld() noexcept {
