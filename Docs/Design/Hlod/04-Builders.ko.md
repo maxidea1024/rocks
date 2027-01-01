@@ -9,15 +9,19 @@ public:
     virtual ~HlodBuilder() = default;
     virtual StringView Name() const noexcept = 0;
     virtual uint32 Version() const noexcept = 0;             // 결과가 달라지는 변경마다 올린다
-    // 쓸 입력의 묶음이다(굽는 머티리얼, 짝짓기, 땅 높이). 여기 없는 것은 비어서 온다.
-    virtual HlodInputUse Uses(const HlodLayerSettings& settings) const noexcept = 0;
-    virtual Result<void> Build(const HlodBuildInput& input, HlodBuildOutput& out) noexcept = 0;
+    // 층에서 이 빌더가 읽는 설정이다. Build는 층 대신 이것을 받고, key에는 모든 칸이 든다.
+    virtual Result<void> ReadSettings(const HlodLayerAsset& layer, HlodSettingsWriter& out) const noexcept = 0;
+    virtual Result<void> Build(Allocator& allocator, const HlodBuildInput& input,
+                               HlodBuildOutput& out) const noexcept = 0;
 };
 ```
 
 - `HlodBuildInput`의 칸은 3.5절 표의 행과 같다: 소스 목록(`HlodSource`), 그 빌더의 설정, 가시 거리, 소스 상자(1.2절), 에셋을 여는 함수 `OpenAsset`, `Uses`로 청한 묶음. 빌더는 이 밖의 것(프로젝트 설정, 프로필, World)을 읽지 않는다.
 - key는 공통 코드가 이 struct에서 만든다. 빌더는 key를 적지 않는다. 자기 빌더를 둔 종류만 아는 값(지형의 높이)은 그 모듈이 정의한 리플렉션 struct 하나에 담아 `HlodSource::custom`에 단다. 공통 코드는 모양을 몰라도 리플렉션으로 모든 칸을 적는다. 그래서 칸을 더하고 key에 넣는 것을 잊을 수 없다.
 - `HlodBuildOutput`은 메시·텍스처·머티리얼 인스턴스의 원본 자료와, 만들 Component의 목록이다. 에셋으로 쓰고 `HlodActor`를 만드는 것은 게시(3.6절)가 게임 스레드에서 한다.
+- 빌더는 층 에셋을 보지 않는다. `ReadSettings`에서 고른 리플렉션 struct 하나(`InstancedStruct`)만 `Build`에 간다. 공통 코드가 그 struct의 Record(`SaveStructRecord`)를 key에 적는다. 층의 다른 종류의 설정을 고쳐도 key가 그대로고, 읽는 값을 key에서 빠뜨릴 수 없다.
+- 메시에서 나온 값(지역 상자, LOD마다의 화면 크기)은 `HlodMeshFacts` 표로 간다. 굽기가 게임 스레드에서 채우고 내용 해시를 함께 적는다. 그래서 인스턴스 빌더는 에셋을 열지 않는다.
+- 쓸 입력의 묶음을 말하는 `Uses`와 에셋을 여는 `OpenAsset`은 그것을 처음 쓰는 합치기 빌더(HL5)와 함께 더한다. 그 전의 입력에는 청할 묶음도 열 에셋도 없다.
 - `HlodBuilderTable`에 이름으로 등록한다. 플러그인이 꺼지면 함께 빠지고, 그 이름을 쓰는 층은 `HlodBuilderMissing`으로 실패한다.
 
 **소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록(행렬이다. 비틀린 부모 아래의 물체는 shear가 있어 `Transform`에 담기지 않는다), 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(shear가 없는 정적 메시와 그 인스턴스만 그렇다).
@@ -54,7 +58,7 @@ public:
    - 숨어도 장면에 남는 설정(`castHiddenShadow`, `affectIndirectLightingWhileHidden`): 숨긴 대신이 그림자와 간접광을 계속 낸다(6.2절의 `Hidden`은 장면에 없어야 한다).
    - 가상 텍스처 설정 전부: 가상 텍스처에만 그리는 도로는 지형의 먼 모습이 가상 텍스처를 읽지 않아 사라진다. 비우면 메시로 그려진다.
 2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시, shear가 있는 것)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. shear가 있으면 부모 `SceneComponent` 하나를 사이에 둔다. 행렬을 회전 · 크기 · 회전으로 나눠(SVD) 자식이 앞 회전을, 부모가 크기와 뒤 회전을 가진다. 빼면 원본이 내려간 뒤 그 물체가 없어진다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
-3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
+3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD(`forcedLodModel`에 `StaticMeshMaxLods`를 적는다. 그릴 때 메시의 LOD 수로 잘리므로 메시의 LOD 수가 바뀌어도 맞다), `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
 | 칸 | 기본 | 뜻 |
