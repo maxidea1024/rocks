@@ -195,6 +195,7 @@ Result<bool> InstancedRenderChanges::Build(FrameArena& arena, const InstancedRen
     ROCKS_ASSERT(static_cast<usize>(source.ids.Count()) == source.instances.Size());
     ROCKS_ASSERT(source.customData.Size() ==
                  source.instances.Size() * static_cast<usize>(source.values.customDataCount));
+    ROCKS_ASSERT(source.randoms.IsEmpty() || source.randoms.Size() == source.instances.Size());
     out.values = source.values;
     out.values.slotCount = slotCount;
 
@@ -294,14 +295,24 @@ InstancedRenderChanges::BuildLists(FrameArena& arena, const InstancedRenderSourc
         if ((mark & MarkRandom) != 0 && index < randomFrom_) {
             randomSlots.Value()[randomAt] = slot;
             randomValues.Value()[randomAt] =
-                instanced_render::RandomAt(source.randomSeed, static_cast<uint32>(index));
+                source.randoms.IsEmpty()
+                    ? instanced_render::RandomAt(source.randomSeed, static_cast<uint32>(index))
+                    : source.randoms[instance];
             ++randomAt;
         }
     }
 
     if (randomAt < randoms) {
-        instanced_render::FillRandoms(source.randomSeed, static_cast<uint32>(randomFrom_),
-                                      randomValues.Value().Slice(randomAt, randoms - randomAt));
+        const Span<float> tail = randomValues.Value().Slice(randomAt, randoms - randomAt);
+        if (source.randoms.IsEmpty()) {
+            instanced_render::FillRandoms(source.randomSeed, static_cast<uint32>(randomFrom_),
+                                          tail);
+        } else {
+            for (usize at = 0; at < tail.Size(); ++at) {
+                tail[at] = source.randoms[static_cast<usize>(randomFrom_) + at];
+            }
+        }
+
         for (int32 index = randomFrom_; index < count; ++index) {
             randomSlots.Value()[randomAt] = source.ids.IdAt(index).slot;
             ++randomAt;
@@ -329,8 +340,9 @@ InstancedRenderChanges::BuildAll(const InstancedRenderSource& source,
     out.allFlags = rebuilt_ ? static_cast<uint8>(render::RenderInstanceSlotReset) : uint8{0};
     out.allGeneration = count > 0 ? source.ids.IdAt(0).generation : 0u;
     // 다시 만든 뒤 바뀐 것이 없으면 워커가 만든 배열이 지금 값과 같다. 그때 자리는 번호와 같다.
-    if (prepared_ && rebuilt_ && preparedSeed_ == source.randomSeed &&
-        prepared_->transforms.Size() == slots && prepared_->customData.Size() == slots * floats) {
+    const bool sameRandoms = !source.randoms.IsEmpty() || preparedSeed_ == source.randomSeed;
+    if (prepared_ && rebuilt_ && sameRandoms && prepared_->transforms.Size() == slots &&
+        prepared_->customData.Size() == slots * floats) {
         out.all = prepared_;
         return Result<void>::Success();
     }
@@ -383,7 +395,8 @@ InstancedRenderChanges::BuildAll(const InstancedRenderSource& source,
         const PrimitiveInstanceId id = source.ids.IdAt(static_cast<int32>(index));
         const usize slot = static_cast<usize>(id.slot);
         payload.transforms[slot] = instanced_render::ToMatrix(source.instances[index].transform);
-        payload.randoms[slot] = random.NextFraction();
+        payload.randoms[slot] =
+            source.randoms.IsEmpty() ? random.NextFraction() : source.randoms[index];
         for (usize value = 0; value < floats; ++value) {
             payload.customData[slot * floats + value] = source.customData[index * floats + value];
         }

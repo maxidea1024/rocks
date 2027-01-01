@@ -343,6 +343,9 @@ private:
     // 편집 모드의 단축키와 Modes 패널을 본다(51.9절 — CheckPicking과 같은 조건, Selection으로
     // 되돌린다).
     bool CheckModes(const PanelSelfCheckContext& context) noexcept;
+    // 등록된 모드마다 바닥 위에서 켜고 EditorMode::SelfCheck를 부른다(51.9절 — CheckPicking과 같은
+    // 조건, 레벨과 카메라는 되돌린다).
+    bool CheckRegisteredModes(const PanelSelfCheckContext& context) noexcept;
 
     // 놓은 큐브 위에 에셋을 끌어 놓아 닿은 자리에 생기는지 본다(42.10절 8 — CheckPicking과 같은
     // 조건, 기록은 되돌린다).

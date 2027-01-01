@@ -224,6 +224,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
 
     report.actors = static_cast<uint32>(batch.actors.Size());
     report.droppedEntries = batch.droppedEntries + static_cast<uint32>(levelNulls);
+    report.brokenLinks = batch.brokenLinks;
 
     // --- 4. Level 배열 정리(29.2절 3 — 순서를 지킨다) ---
     // 관찰자 없는 World registry의 참조 API는 할당하지 않아 여기서는 실패하지 않는다. 실패하면
@@ -418,6 +419,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         entry.componentCount = batch.components.Size() - entry.firstComponent;
         if (entry.clearRoot) {
             ++batch.droppedEntries;
+            ++batch.brokenLinks;
         }
 
         if (auto pushed = batch.actors.TryPushBack(entry); !pushed) {
@@ -459,6 +461,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
             component.parent = ObjectHandle{};
             component.externalParent = false;
             ++batch.droppedEntries;
+            ++batch.brokenLinks;
         }
     }
 

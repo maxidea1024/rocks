@@ -30,6 +30,7 @@
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportProjection.h>
+#include <EditorViewport/EditorViewportTestInput.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -49,8 +50,7 @@ constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
 constexpr StringView LightmapUvCaptureName = "StaticMeshViewportLightmapUv.ppm";
 constexpr StringView CheckSocketName = "SelfTestSocket";
-// 이동 축의 화살표가 원점에서 떨어진 거리(gizmo 단위)와, 그것을 끄는 거리(픽셀)다.
-constexpr double ArrowUnits = 79.0;
+// 이동 축을 끄는 거리(픽셀)다.
 constexpr double DragPixels = 40.0;
 // 쿠킹이 끝나지 않는 고장을 끝내는 상한이다.
 constexpr double ShownWaitSeconds = 300.0;
@@ -147,47 +147,24 @@ bool CheckGizmo(const EditorPreviewViewport& viewport, StaticMeshViewTool& tool,
     bool passed = true;
     ExpectView(DrawViewportScene(context) && context.capture.Execute(GizmoCaptureName),
                "the capture of the gizmo is written", passed);
-    const Optional<EditorViewportProjection> projection = ViewportProjectionOf(viewport);
     const Optional<EditorViewportGizmoFrame> frame = tool.Gizmo().Frame();
-    if (!ExpectView(projection.HasValue() && frame.HasValue(), "the socket has a gizmo", passed)) {
+    if (!ExpectView(frame.HasValue(), "the socket has a gizmo", passed)) {
         return false;
     }
 
     const Vec3d origin = frame.Value().origin;
-    const double arrow = ArrowUnits * EditorViewportGizmoSizeCoefficient *
-                         static_cast<double>(viewport.View().DpiScale()) *
-                         projection.Value().WorldPerPixel(origin);
-    const Vec2d center = projection.Value().WorldToPixel(origin).ValueOr(Vec2d());
-    const auto size = viewport.View().PixelSize();
-    const auto inside = [&size](const Vec2d& pixel) noexcept {
-        return pixel.x > 0.0 && pixel.y > 0.0 && pixel.x < size.x && pixel.y < size.y;
-    };
-    Vec2d grabbed = center;
-    Vec2d target = center;
-    for (const Vec3d& axis : {frame.Value().axisX, frame.Value().axisY, frame.Value().axisZ}) {
-        const Vec2d tip = projection.Value().WorldToPixel(origin + axis * arrow).ValueOr(center);
-        const double length = (tip - center).Length();
-        if (length <= (grabbed - center).Length()) {
-            continue;
-        }
-
-        const Vec2d end = tip + (tip - center) * (DragPixels / length);
-        if (inside(tip) && inside(end)) {
-            grabbed = tip;
-            target = end;
-        }
-    }
-
-    if (!ExpectView(grabbed != center, "the gizmo has a visible axis", passed)) {
+    const Optional<EditorViewportGizmoGrab> grab =
+        FindGizmoMoveGrab(viewport.View(), frame.Value(), DragPixels);
+    if (!ExpectView(grab.HasValue(), "the gizmo has a visible axis", passed)) {
         return false;
     }
 
     const usize records = history.UndoCount();
-    ExpectView(SendViewportPointer(viewport, ui::PointerEventType::Down, grabbed) &&
+    ExpectView(SendViewportPointer(viewport, ui::PointerEventType::Down, grab.Value().from) &&
                    tool.Gizmo().IsDragging() &&
-                   SendViewportPointer(viewport, ui::PointerEventType::Move, target) &&
+                   SendViewportPointer(viewport, ui::PointerEventType::Move, grab.Value().to) &&
                    context.drawFrames.Execute() &&
-                   SendViewportPointer(viewport, ui::PointerEventType::Up, target) &&
+                   SendViewportPointer(viewport, ui::PointerEventType::Up, grab.Value().to) &&
                    !tool.Gizmo().IsDragging(),
                "the gizmo takes a drag", passed);
     const Optional<EditorViewportGizmoFrame> moved = tool.Gizmo().Frame();

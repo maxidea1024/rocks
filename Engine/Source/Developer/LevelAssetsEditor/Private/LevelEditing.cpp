@@ -252,15 +252,44 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
 // 진단만 센다(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4 — 그 밖의 진단은 버린다).
 class LevelOpenHooks final : public FieldCodecHooks {
 public:
+    explicit LevelOpenHooks(Allocator& allocator) noexcept : missingTypes(allocator) {
+    }
+
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
         if (diagnostic.kind == FieldDiagnosticKind::RetypedField) {
             ++retypedFields;
+        } else if (diagnostic.kind == FieldDiagnosticKind::SubobjectRecordSkipped) {
+            ++skippedRecords;
+            return AddMissingTypes(Span<const TypeId>(&diagnostic.valueType, 1));
+        }
+
+        return Result<void>::Success();
+    }
+
+    // types에서 처음 보는 것을 missingTypes에 TypeId 순으로 넣는다.
+    Result<void> AddMissingTypes(Span<const TypeId> types) noexcept {
+        for (const TypeId& type : types) {
+            usize at = 0;
+            while (at < missingTypes.Size() && GuidLess(missingTypes[at], type)) {
+                ++at;
+            }
+
+            if (at < missingTypes.Size() && missingTypes[at] == type) {
+                continue;
+            }
+
+            if (auto added = missingTypes.TryInsert(type, at); !added) {
+                return added;
+            }
         }
 
         return Result<void>::Success();
     }
 
     uint32 retypedFields = 0;
+    // 저장한 클래스가 등록되지 않아 기본값으로 둔 선언 subobject의 수다.
+    uint32 skippedRecords = 0;
+    Array<TypeId> missingTypes;
 };
 
 // 저장·사본 저장이 함께 쓰는 준비 결과다(안전 지점·검증·본문·의존 표·entityLevels — 1–5단계).
@@ -1406,7 +1435,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     }
 
     // 해석(Editor 구성 — 미해결 이벤트 바인딩 보존, 모르는 타입 건너뛰기 — 2.5절 LP9).
-    LevelOpenHooks hooks;
+    LevelOpenHooks hooks(allocator);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
     WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Editor;
@@ -1427,7 +1456,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     }
 
     if (skippedTypes != nullptr) {
-        if (auto copied = skippedTypes->TryAppend(stage.Value()->SkippedTypes()); !copied) {
+        Result<void> copied = hooks.AddMissingTypes(stage.Value()->SkippedTypes());
+        if (copied) {
+            copied = skippedTypes->TryAppend(hooks.missingTypes.View());
+        }
+
+        if (!copied) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
         }
     }
@@ -1451,7 +1485,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 
 #endif
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
-                                         stage.Value()->SkippedNodes()};
+                                         stage.Value()->SkippedNodes() + hooks.skippedRecords};
     // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
     LevelBodyAdoptChecks checks;
     checks.level = asset;
@@ -1478,6 +1512,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     result.level = adopted.Value().level;
     result.actors = adopted.Value().actors;
     result.skippedObjects = stage.Value()->SkippedNodes();
+    result.skippedRecords = hooks.skippedRecords;
     result.droppedEntries = adopted.Value().droppedEntries;
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
@@ -1502,27 +1537,43 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     }
 
     result.unkeptPlacements = unkept.Value();
-    result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
-                      result.droppedEntries != 0 || result.failedActors != 0 ||
-                      result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
-                      orphanedByFailedPlacement || repair.droppedFields != 0 ||
-                      result.retypedFields != 0;
+    // 등록되지 않은 타입 때문에 뺀 객체는 사용자가 버리기로 하면 저장할 수 있다. 빈 원소
+    // (droppedEntries)는 그 결과이고, 나머지 까닭은 버릴 수 없다(Docs/Design/BuildTargets 3.15절).
+    const bool keepsReadOnly = stage.Value()->ReadOnly() || adopted.Value().brokenLinks != 0 ||
+                               result.failedActors != 0 || result.unkeptPlacements != 0 ||
+                               result.failedComponentData != 0 || orphanedByFailedPlacement ||
+                               repair.droppedFields != 0 || result.retypedFields != 0;
+    const bool skipped = result.skippedObjects != 0 || result.skippedRecords != 0;
+    result.readOnly = keepsReadOnly || skipped || result.droppedEntries != 0;
     // 인스턴스로 읽기만 하는 열기는 패키지의 상태를 바꾸지 않는다(부르는 쪽이 결과를 보고 정한다).
     if (instance != nullptr) {
         if (result.readOnly || result.failedPlacements != 0 || result.orphanedReferences != 0) {
             Log::Warning(LogLevelEditing,
                          "Level {Level} opened as an instance is not complete ({Skipped} objects "
-                         "skipped, {Dropped} entries dropped, {Failed} actors failed, "
+                         "skipped, {Records} subobjects reset, {Dropped} entries dropped, {Failed} "
+                         "actors failed, "
                          "{FailedPlacements} placements failed, {Unkept} placements not kept, "
                          "{Orphaned} orphaned references, {FailedData} component data rows not "
                          "applied, {Retyped} retyped fields, body read-only: {BodyReadOnly})",
-                         asset.value, result.skippedObjects, result.droppedEntries,
-                         result.failedActors, result.failedPlacements, result.unkeptPlacements,
-                         result.orphanedReferences, result.failedComponentData,
-                         result.retypedFields, stage.Value()->ReadOnly());
+                         asset.value, result.skippedObjects, result.skippedRecords,
+                         result.droppedEntries, result.failedActors, result.failedPlacements,
+                         result.unkeptPlacements, result.orphanedReferences,
+                         result.failedComponentData, result.retypedFields,
+                         stage.Value()->ReadOnly());
         }
 
         return Result<Out>::Success(result);
+    }
+
+    // 배치 hook이 패키지를 열 수 있어 다시 찾는다.
+    const EditorPackageInfo* current = set.Find(asset);
+    result.canRemoveSkipped = skipped && !keepsReadOnly && current != nullptr &&
+                              !current->readOnly && !current->writeProtected;
+    if (result.skippedRecords != 0) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level}: {Count} components were saved with a class that is not "
+                     "registered; they show the defaults of their owner's class",
+                     asset.value, result.skippedRecords);
     }
 
     // 수리로 클래스를 바꾸며 옛 값을 버렸으면 읽기 전용이다(값을 잃은 채 저장되지 않게 —
@@ -1547,12 +1598,14 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
 
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
-                     "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
-                     "dropped, {Failed} actors failed, {FailedPlacements} placements failed with "
+                     "Level {Level} opened read-only ({Skipped} objects skipped, {Records} "
+                     "subobjects reset, {Dropped} entries dropped, {Failed} actors failed, "
+                     "{FailedPlacements} placements failed with "
                      "{Orphaned} orphaned references, {Unkept} placements not kept, "
                      "{FailedData} component data rows not applied); saving would lose data",
-                     asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
-                     result.failedPlacements, result.orphanedReferences, result.unkeptPlacements,
+                     asset.value, result.skippedObjects, result.skippedRecords,
+                     result.droppedEntries, result.failedActors, result.failedPlacements,
+                     result.orphanedReferences, result.unkeptPlacements,
                      result.failedComponentData);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);

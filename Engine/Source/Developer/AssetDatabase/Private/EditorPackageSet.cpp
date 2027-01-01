@@ -1213,6 +1213,7 @@ Result<ObjectHandle> EditorPackageSet::OpenEntry(AssetId id, Array<EditorWarning
         const PackageContents& contents = source.state->Contents();
         info.fingerprint = contents.fingerprint;
         info.readOnly = source.readOnly;
+        info.openedReadOnly = source.readOnly;
         info.fileName = Move(source.fileName);
         info.mount = source.mount;
         info.store = source.store;
@@ -1855,6 +1856,20 @@ Result<void> EditorPackageSet::MarkReadOnly(AssetId id) noexcept {
     }
 
     open_[at].readOnly = true;
+    return Result<void>::Success();
+}
+
+Result<void> EditorPackageSet::ClearReadOnly(AssetId id) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (open_[at].openedReadOnly) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    open_[at].readOnly = false;
     return Result<void>::Success();
 }
 

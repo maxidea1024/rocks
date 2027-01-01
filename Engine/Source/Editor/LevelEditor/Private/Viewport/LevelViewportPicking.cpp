@@ -14,6 +14,8 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <World/Actor.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
@@ -40,6 +42,27 @@ int32 LevelOutputPixel(double pixel, int32 size) noexcept {
 
     const double last = static_cast<double>(size - 1);
     return static_cast<int32>(floored > last ? last : floored);
+}
+
+Optional<EditorPickedItem> FindLevelPickedItem(World& world, render::RenderInstanceId instance,
+                                               render::EditorPickInstanceSlot slot) noexcept {
+    const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+    const Optional<ObjectHandle> component =
+        scene != nullptr ? scene->FindComponent(instance, slot) : NullOpt;
+    if (!component) {
+        return NullOpt;
+    }
+
+    EditorPickedItem item{*component};
+    if (!slot.IsNull()) {
+        (void)world.With<InstancedStaticMeshComponent>(
+            *component, [&](const InstancedStaticMeshComponent& value) noexcept {
+                auto index = value.FindInstance(PrimitiveInstanceId{slot.slot, slot.generation});
+                item.instance = index ? index.Value() : -1;
+            });
+    }
+
+    return item;
 }
 
 } // namespace
@@ -234,13 +257,13 @@ void LevelViewportPicking::ApplyResult(const render::EditorPickResult& result) n
 
     if (entry.kind == render::EditorPickKind::Point) {
         if (entry.asksMode && onPicked_.IsBound() &&
-            onPicked_.Execute(entry.click, PickPoint(result, false).picked)) {
+            onPicked_.Execute(entry.click, PickItem(result))) {
             return;
         }
 
         // 묻는 동안 대상이 바뀌었을 수 있다.
         if (IsBound()) {
-            ApplyClick(entry, PickPoint(result, true));
+            ApplyClick(entry, PickPoint(result));
         }
 
         return;
@@ -266,14 +289,16 @@ LevelViewportPickHit LevelViewportPicking::HitOfInstance(const render::EditorPic
     const render::EditorPickInstanceSlot slot = cell < result.instanceSlots.Size()
                                                     ? result.instanceSlots[cell]
                                                     : render::EditorPickInstanceSlot{};
-    Optional<ObjectHandle> component;
-    if (resolver_.IsBound()) {
-        component = resolver_.Execute(instance, slot);
-    } else if (const auto* scene = world_->GetSubsystem<RenderSceneSubsystem>(); scene != nullptr) {
-        component = scene->FindComponent(instance, slot);
+    const Optional<EditorPickedItem> item = resolver_.IsBound()
+                                                ? resolver_.Execute(instance, slot)
+                                                : FindLevelPickedItem(*world_, instance, slot);
+    if (!item) {
+        return {};
     }
 
-    return HitOfComponent(component);
+    LevelViewportPickHit hit = HitOfComponent(item->component);
+    hit.instance = item->instance;
+    return hit;
 }
 
 LevelViewportPickHit LevelViewportPicking::HitOfElement(uint64 frame,
@@ -349,31 +374,56 @@ LevelViewportPickHit LevelViewportPicking::HitAt(const render::EditorPickResult&
                                          : LevelViewportPickHit{};
 }
 
-LevelViewportPickHit LevelViewportPicking::PickPoint(const render::EditorPickResult& result,
-                                                     bool wantsActor) const noexcept {
+template <class Visit>
+void LevelViewportPicking::VisitPointCells(const render::EditorPickResult& result,
+                                           Visit&& visit) noexcept {
     const int64 width = result.size.x;
     const int64 height = result.size.y;
     if (width <= 0 || height <= 0 ||
         result.instances.Size() != static_cast<usize>(width * height)) {
-        return {};
+        return;
     }
 
-    const auto isHit = [wantsActor](const LevelViewportPickHit& hit) noexcept {
-        return wantsActor ? !hit.IsEmpty() : !hit.picked.IsNull();
-    };
     // 자른 영역의 가운데 칸으로 시작한다(UE FViewport::GetHitProxy — actor는 우선순위가 같다).
-    const usize center = static_cast<usize>((height / 2) * width + width / 2);
-    if (const LevelViewportPickHit hit = HitAt(result, center); isHit(hit)) {
-        return hit;
+    if (visit(static_cast<usize>((height / 2) * width + width / 2))) {
+        return;
     }
 
     for (usize cell = 0; cell < result.instances.Size(); ++cell) {
-        if (const LevelViewportPickHit hit = HitAt(result, cell); isHit(hit)) {
-            return hit;
+        if (visit(cell)) {
+            return;
         }
     }
+}
 
-    return {};
+LevelViewportPickHit
+LevelViewportPicking::PickPoint(const render::EditorPickResult& result) const noexcept {
+    LevelViewportPickHit found;
+    VisitPointCells(result, [&](usize cell) noexcept {
+        const LevelViewportPickHit hit = HitAt(result, cell);
+        if (hit.IsEmpty()) {
+            return false;
+        }
+
+        found = hit;
+        return true;
+    });
+    return found;
+}
+
+EditorPickedItem
+LevelViewportPicking::PickItem(const render::EditorPickResult& result) const noexcept {
+    EditorPickedItem found;
+    VisitPointCells(result, [&](usize cell) noexcept {
+        const LevelViewportPickHit hit = HitAt(result, cell);
+        if (!hit.picked.IsNull()) {
+            found = {hit.picked, hit.instance};
+            return true;
+        }
+
+        return cell < result.instanceSlots.Size() && !result.instanceSlots[cell].IsNull();
+    });
+    return found;
 }
 
 Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& result,

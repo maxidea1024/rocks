@@ -51,6 +51,10 @@ public:
         return true;
     }
 
+    bool SaveAssets(Span<const AssetId>) noexcept override {
+        return true;
+    }
+
     void ConfirmSaveDirty(Continuation&& next) noexcept override {
         ++asked;
         if (holds) {

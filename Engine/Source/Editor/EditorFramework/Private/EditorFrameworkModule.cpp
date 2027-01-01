@@ -22,6 +22,7 @@
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellBoot.h"
 #include "Shell/ShellCommandletRun.h"
+#include "Shell/ShellPluginIcons.h"
 #include "Shell/ShellPlugins.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -35,6 +36,7 @@
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
+#include "Shell/ShellMissingObjects.h"
 #include "Shell/ShellMissingPlugins.h"
 #include "Shell/ShellLightBake.h"
 #include "Shell/ShellLightingMenu.h"
@@ -297,6 +299,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     const ProjectPluginSet& plugins = shellPlugins.Set();
     assets.Session().SetPlugins(plugins, *args.modules);
+    (void)RegisterPluginIcons(icons, platform::PhysicalFileSystem(), plugins);
 
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
@@ -522,6 +525,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetMissingPlugins(nullptr);
     };
+    // 뺀 객체를 버리고 저장할 길을 알린다(BD65). 듣지 못해도 레벨은 읽기 전용으로 열린다.
+    ShellMissingObjects missingObjects(allocator, levels.Session(), missingPlugins, notifications,
+                                       shaper.Value());
+    if (auto started = missingObjects.Start(); !started) {
+        Log::Error(LogEditorFramework,
+                   "Levels with missing objects cannot be made editable in this session ({Error})",
+                   ErrorCodeName(started.Error()));
+    }
+
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -1657,6 +1669,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     sparksRetire.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
         sparksRetire.DetachWindow();
+    };
+    missingObjects.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        missingObjects.DetachWindow();
     };
     lightingSettingsNotice.AttachWindow(content.Value().root);
     ROCKS_ON_SCOPE_EXIT {

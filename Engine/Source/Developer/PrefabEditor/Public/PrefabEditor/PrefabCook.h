@@ -162,7 +162,8 @@ private:
     // 같다).
     struct CookSource {
         explicit CookSource(Allocator& allocator) noexcept
-            : profile(allocator), softUses(allocator), classAssets(allocator) {
+            : profile(allocator), softUses(allocator), classUses(allocator),
+              classAssets(allocator) {
         }
 
         AssetId prefab{};
@@ -174,6 +175,8 @@ private:
         SharedPtr<const PrefabArchetype> cooked;
         // 쿠킹 원형 본문의 Soft 쓰임과 classAssets다(prefab 쿠킹의 의존 분류 입력).
         Array<WorldBodySoftUse> softUses;
+        // 쿠킹 원형 본문의 값이 고른 클래스다.
+        Array<TypeId> classUses;
         // 원형이 만들 수 있는 Sparks 클래스가 쓰는 하드 에셋이다(id 순).
         Array<AssetId> classAssets;
     };
