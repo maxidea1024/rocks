@@ -256,6 +256,10 @@ Result<void> AssistantPanel::Initialize() noexcept {
     if (parts_.IsGood()) {
         parts_.SetGlass(WantsGlass());
         ApplyLook();
+        // 옆 칸과 탭 사이를 옮기면 창을 새로 만든다. 첫 프레임부터 대화가 보이게 채운다.
+        Refresh();
+        // 본 것으로 적고 프로그램을 미리 띄우는 일은 화면에 붙은 뒤라야 한다.
+        dirty_ = true;
     }
 
     return parts_.Take();
