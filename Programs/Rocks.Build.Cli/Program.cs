@@ -590,8 +590,13 @@ namespace Rocks.Build.Cli
                     }
 
                     Console.WriteLine($"Plan only: wrote {result.CompilationDatabasePath} and {result.UnityBatches} unity batch file(s); no action was run.");
-                    await evidence.FinishAsync("Plan only: no action was run.");
-                    return 0;
+                    if (!result.Succeeded)
+                    {
+                        Console.Error.WriteLine("Plan only: FAIL; the build would stop before compiling.\n" + result.Failure);
+                    }
+
+                    await evidence.FinishAsync(result.Failure ?? "Plan only: no action was run.");
+                    return result.Succeeded ? 0 : 1;
                 }
 
                 Print(result);

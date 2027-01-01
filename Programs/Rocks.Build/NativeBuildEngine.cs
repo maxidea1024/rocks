@@ -108,15 +108,18 @@ public sealed class NativeBuildEngine
         Phase("plan-files");
         if (request.PlanOnly)
         {
-            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. include 소유 위반은 알림으로만
-            // 낸다(Docs/Design/BuildTargets 3.5절 BS1c — 작업 중인 트리의 compile DB도 얻을 수 있어야 한다).
-            IReadOnlyList<IncludeOwnership.Violation> planned = new IncludePreflight(request, plan.Actions, new IncludeOwnership(request, plan.Actions),
-                new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan)).Run(cancellationToken: cancellationToken);
+            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. 확실한 include 소유 위반은
+            // 정식 빌드와 같이 실패다(Docs/Design/BuildTargets 3.5절 BS1c). 파일은 이미 썼으므로 실패한 계획의 compile DB도 쓸 수 있다.
+            var planOwnership = new IncludeOwnership(request, plan.Actions);
+            string? planFailure = planOwnership.Collect(new IncludePreflight(request, plan.Actions, planOwnership,
+                new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan)).Run(cancellationToken: cancellationToken),
+                new HashSet<string>(), false).Failure;
             Phase("include-preflight");
             return new NativeBuildResult
             {
                 IdeCompiles = IdePlanner.Select(plan, request.OutputDirectory),
-                Succeeded = true,
+                Succeeded = planFailure is null,
+                Failure = planFailure,
                 ExecutedActions = 0,
                 SkippedActions = 0,
                 ModuleOutputs = plan.ModuleOutputs,
@@ -126,7 +129,7 @@ public sealed class NativeBuildEngine
                 UnityBatches = plan.UnityBatches.Count,
                 PchActions = plan.Actions.Count(action => action.Kind == "Pch"),
                 AdaptiveSeparated = plan.AdaptiveSeparated,
-                Notices = [.. plan.Notices, .. planned.Select(violation => "Include ownership: " + violation.Text)],
+                Notices = plan.Notices,
                 PlanOnly = true,
                 Phases = phases,
                 ToolchainFingerprint = prepared.ToolchainFingerprint
@@ -244,15 +247,8 @@ public sealed class NativeBuildEngine
                 results.Where(value => value.Succeeded).Select(value => value.Id).ToHashSet(StringComparer.Ordinal), succeeded);
             Phase("include-ownership");
             notices = [.. notices, .. checkedIncludes.Notices];
-            if (checkedIncludes.ViolationCount != 0)
-            {
-                ownershipFailure = $"Include ownership check failed ({checkedIncludes.ViolationCount} includes of headers the source cannot see; " +
-                    "Docs/Design/BuildTargets section 3.5 BS1b):\n" + string.Join("\n", checkedIncludes.Violations) +
-                    (checkedIncludes.ViolationCount > checkedIncludes.Violations.Count
-                        ? $"\n... and {checkedIncludes.ViolationCount - checkedIncludes.Violations.Count} more" : "") +
-                    "\nAll violations: " + checkedIncludes.ReportPath;
-                succeeded = false;
-            }
+            ownershipFailure = checkedIncludes.Failure;
+            succeeded = succeeded && ownershipFailure is null;
         }
 
         if (succeeded)

@@ -9,12 +9,14 @@ constexpr usize RgbaBytes = 4;
 // 바탕 표본을 안쪽 모서리에서 잡을 때 필요한 최소 한 변(테두리 1 + 표본 1 + 나머지 1)이다.
 constexpr uint32 MinimumMarkedExtent = 3;
 
-uint32 ClampToExtent(float value, uint32 extent) noexcept {
-    if (!(value > 0.0f)) {
+// 그리기가 꼭짓점을 맞추는 정수 자리다(.5는 올림 — UiCore DrawBatch.cpp SnapCoordinate).
+uint32 SnapToExtent(float value, uint32 extent) noexcept {
+    const float snapped = value + 0.5f;
+    if (!(snapped > 0.0f)) {
         return 0;
     }
 
-    return value >= static_cast<float>(extent) ? extent : static_cast<uint32>(value);
+    return snapped >= static_cast<float>(extent) ? extent : static_cast<uint32>(snapped);
 }
 
 bool IsNearColor(Color a, Color b, int32 tolerance) noexcept {
@@ -68,8 +70,8 @@ Color ShellImageView::At(uint32 x, uint32 y) const noexcept {
 }
 
 PixelRect ToPixelRect(const Box2<float>& bounds, uint32 width, uint32 height) noexcept {
-    return {ClampToExtent(bounds.min.x, width), ClampToExtent(bounds.min.y, height),
-            ClampToExtent(bounds.max.x, width), ClampToExtent(bounds.max.y, height)};
+    return {SnapToExtent(bounds.min.x, width), SnapToExtent(bounds.min.y, height),
+            SnapToExtent(bounds.max.x, width), SnapToExtent(bounds.max.y, height)};
 }
 
 bool SameShellColor(Color a, Color b) noexcept {
