@@ -28,6 +28,8 @@ TEST(PlantGraph_RegistersAnEmptyAsset) {
     REQUIRE(RegisterPlantGraphTypes(registration));
     auto isAsset = types.IsA(ObjectTypeIdOf<PlantGraph>(), ObjectTypeIdOf<Asset>());
     CHECK(isAsset && isAsset.Value());
+    // 쿠킹에서 빠지고, 게임 콘텐츠가 참조하면 쿠킹 오류가 되는 표시다.
+    CHECK(HasFlag(GeneratedType<PlantGraph>::Schema().flags, TypeFlags::EditorOnly));
     {
         ObjectRegistry objects(allocator, types, {0x504c414e54475250ull, 1});
         auto made =

@@ -1,0 +1,37 @@
+#include <PlantGraphTools/Graph/PlantGraphProblem.h>
+
+// 계산할 수 없는 까닭의 문구다(Docs/Design/Foliage 15.5절).
+namespace rocks::plant {
+
+StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
+    switch (kind) {
+    case PlantGraphProblemKind::None:
+        return StringView();
+    case PlantGraphProblemKind::BadDocument:
+        return "The document is not a plant graph";
+    case PlantGraphProblemKind::BadCollapsedNode:
+        return "A collapsed node could not be opened";
+    case PlantGraphProblemKind::UnknownNode:
+        return "The graph has a node of an unknown type";
+    case PlantGraphProblemKind::Cycle:
+        return "The connections form a loop";
+    case PlantGraphProblemKind::BadConnection:
+        return "A connection does not fit the input";
+    case PlantGraphProblemKind::MissingInput:
+        return "An input is not connected";
+    case PlantGraphProblemKind::BadSettings:
+        return "The settings of the node could not be read";
+    case PlantGraphProblemKind::NeedsGrowth:
+        return "The node needs a plant that was grown from seeds";
+    case PlantGraphProblemKind::TooLarge:
+        return "The plant has too many points or branches";
+    case PlantGraphProblemKind::BrokenResult:
+        return "The node produced a broken plant";
+    case PlantGraphProblemKind::FewerSeeds:
+        return "Some seeds did not fit with this spacing";
+    }
+
+    return StringView();
+}
+
+} // namespace rocks::plant

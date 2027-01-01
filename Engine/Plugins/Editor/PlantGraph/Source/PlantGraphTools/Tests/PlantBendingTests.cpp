@@ -1,6 +1,7 @@
 // Gravity, Slope, Rotate Branches 계산의 시험이다(Docs/Design/Foliage 15.4절, 15.6절).
 #include "PlantEditTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::test::plant_bending_file {

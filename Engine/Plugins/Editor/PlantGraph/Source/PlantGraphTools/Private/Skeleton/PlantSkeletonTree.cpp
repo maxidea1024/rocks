@@ -119,6 +119,11 @@ PlantSkeletonTree::PlantSkeletonTree(Allocator& allocator) noexcept
     : links_(allocator), children_(allocator), order_(allocator) {
 }
 
+usize PlantSkeletonTree::ByteSize() const noexcept {
+    return links_.Capacity() * sizeof(Link) +
+           (children_.Capacity() + order_.Capacity()) * sizeof(uint32);
+}
+
 void PlantSkeletonTree::Clear() noexcept {
     links_.Clear();
     children_.Clear();

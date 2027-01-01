@@ -2,6 +2,8 @@
 // 15.4절, 15.6절).
 #include "PlantEditTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 namespace rocks::test::plant_trimming_file {
 
 namespace {

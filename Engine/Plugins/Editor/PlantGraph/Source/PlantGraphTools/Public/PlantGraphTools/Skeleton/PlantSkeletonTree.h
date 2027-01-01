@@ -56,6 +56,9 @@ public:
         return order_.View();
     }
 
+    // 배열들이 차지한 바이트다.
+    usize ByteSize() const noexcept;
+
 private:
     struct Link {
         uint32 parent = NoBranch;

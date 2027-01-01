@@ -9,6 +9,10 @@ public sealed class PlantGraphTools : PluginModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // PlantGraph: the settings of the nodes.
-    protected override string[] PublicDependencies => ["Core", "PlantGraph"];
+    // PlantGraph: the settings of the nodes. NodeGraph: the domain, its node types and the document of a plan. ObjectRuntime: the settings records
+    // are read through the object registry.
+    protected override string[] PublicDependencies => ["Core", "NodeGraph", "ObjectRuntime", "PlantGraph"];
+
+    // ContentHashing: the fingerprints of the cached results. ObjectSerialization: reading the settings records.
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
 }
