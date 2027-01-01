@@ -26,10 +26,11 @@ public:
         : levels_(allocator), values_(allocator) {
     }
 
-    // values는 위 줄부터 width × height개다. 오류: 크기가 0이거나 수가 다르거나 비유한 값이 있으면
+    // values는 위 줄부터 width × height개다. isSrgb는 그림에 sRGB가 켜져
+    // 있었는지다. 값은 그대로 쓴다. 오류: 크기가 0이거나 수가 다르거나 비유한 값이 있으면
     // InvalidArgument, 할당 실패. 그러면 이 값은 그대로다.
-    ROCKS_PLANTGRAPHTOOLS_API Result<void> Fill(uint32 width, uint32 height,
-                                                Array<float>&& values) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<void> Fill(uint32 width, uint32 height, Array<float>&& values,
+                                                bool isSrgb = false) noexcept;
 
     // 이웃한 정점이 그림의 너비의 span만큼 떨어져 있을 때 읽을 단계다.
     ROCKS_PLANTGRAPHTOOLS_API uint32 LevelFor(float span) const noexcept;
@@ -40,6 +41,10 @@ public:
 
     bool IsEmpty() const noexcept {
         return levels_.IsEmpty();
+    }
+
+    bool IsSrgb() const noexcept {
+        return isSrgb_;
     }
 
     // 내용의 지문이다.
@@ -57,6 +62,7 @@ private:
     Array<Level> levels_;
     Array<float> values_;
     ContentHash hash_{};
+    bool isSrgb_ = false;
 };
 
 } // namespace rocks::plant

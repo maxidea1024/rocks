@@ -8,6 +8,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <PlantGraphExport/PlantExporter.h>
 #include <PlantGraphExport/PlantPackageMeshes.h>
+#include <PlantGraphExport/PlantPackageSurfaces.h>
 #include <PlantGraphTools/Export/PlantExportDraft.h>
 #include <PlantGraphTools/Export/PlantExportNodes.h>
 #include <PlantGraphTools/Export/PlantLeafMesh.h>
@@ -93,6 +94,7 @@ private:
     Allocator& allocator_;
     EditorPackageSet& packages_;
     PlantPackageMeshes meshes_;
+    PlantPackageSurfaces surfaces_;
     PlantValue value_;
     PlantExportTargets targets_;
     Array<PlantLeafMesh> leaves_;

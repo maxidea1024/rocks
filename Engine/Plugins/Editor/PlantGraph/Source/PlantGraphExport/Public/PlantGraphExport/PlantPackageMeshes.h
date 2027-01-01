@@ -63,7 +63,6 @@ private:
         SharedPtr<const PlantSourceMesh> mesh;
     };
 
-    Result<ObjectHandle> Open(const SoftObjectRef<StaticMesh>& mesh) noexcept;
     AssetId IdOf(ObjectHandle object) const noexcept;
     // 가장 자세한 LOD를 빌드한다.
     Result<void> BuildGeometry(ObjectHandle mesh, PlantLeafGeometry& out) noexcept;

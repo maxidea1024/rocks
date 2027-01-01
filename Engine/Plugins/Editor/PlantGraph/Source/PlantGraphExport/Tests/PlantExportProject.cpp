@@ -19,6 +19,8 @@
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraph/PlantGraph.generated.h>
+#include <PlantGraph/PlantProfile.generated.h>
+#include <Texture/Texture.generated.h>
 
 namespace rocks::test::plant_export {
 
@@ -167,6 +169,31 @@ void PlantExportProject::AddLeaf() noexcept {
                 .IsOk() &&
             ImportStaticMesh(context, mesh, spec).IsOk();
     Save(LeafPath);
+}
+
+void PlantExportProject::AddProfile(StringView path, Span<const float> radii) noexcept {
+    (void)Create(path, GeneratedType<PlantProfile>::Id());
+    Edit<PlantProfile>(path, [&](PlantProfile& profile) noexcept {
+        profile.radii.Clear();
+        CHECK(profile.radii.TryAppend(radii));
+    });
+}
+
+void PlantExportProject::AddHeights(StringView path, Span<const uint8> heights,
+                                    bool isSrgb) noexcept {
+    (void)Create(path, GeneratedType<Texture2D>::Id());
+    Array<uint8> bytes(env.allocator);
+    CHECK(bytes.TryAppend(heights));
+    auto staged = service->Packages().StageBulk(Id(path), Move(bytes));
+    REQUIRE(staged);
+    Edit<Texture2D>(path, [&](Texture2D& texture) noexcept {
+        texture.srgb = isSrgb;
+        texture.source.format = TextureSourceFormat::G8;
+        texture.source.sizeX = static_cast<uint32>(heights.Size());
+        texture.source.sizeY = 1;
+        texture.source.numSlices = 1;
+        texture.source.bulk = staged.Value();
+    });
 }
 
 void PlantExportProject::Put(StringView path, const PlantTree& tree) noexcept {

@@ -275,8 +275,19 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     const PlantNodeType& type = *state.type;
     const Span<const uint8> record = state.node->properties.bytes.View();
     auto problem = PlantGraphProblemKind::BadSettings;
-    auto work = type.makeWork({settings_.allocator, settings_.objects, settings_.access, record,
-                               settings_.meshes, &problem});
+    uint32 connectedPins = 0;
+    for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
+        connectedPins |= 1u << inputs_[at].pin;
+    }
+
+    auto work = type.makeWork({.allocator = settings_.allocator,
+                               .objects = settings_.objects,
+                               .access = settings_.access,
+                               .record = record,
+                               .meshes = settings_.meshes,
+                               .problem = &problem,
+                               .surfaces = settings_.surfaces,
+                               .connectedPins = connectedPins});
     if (!work) {
         return IsCallerError(work.Error()) ? Result<void>::Failure(work.Error())
                                            : Report(problem, index, work.Error());

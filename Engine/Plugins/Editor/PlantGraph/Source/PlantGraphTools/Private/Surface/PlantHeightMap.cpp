@@ -65,7 +65,8 @@ SpannedTexels SpanTexels(float coordinate, uint32 side) noexcept {
 
 } // namespace
 
-Result<void> PlantHeightMap::Fill(uint32 width, uint32 height, Array<float>&& values) noexcept {
+Result<void> PlantHeightMap::Fill(uint32 width, uint32 height, Array<float>&& values,
+                                  bool isSrgb) noexcept {
     bool isValid = width > 0 && height > 0 && values.Size() == uint64{width} * height;
     for (usize at = 0; isValid && at < values.Size(); ++at) {
         isValid = math::IsFinite(values[at]);
@@ -78,7 +79,7 @@ Result<void> PlantHeightMap::Fill(uint32 width, uint32 height, Array<float>&& va
     Allocator& allocator = levels_.GetAllocator();
     // 지문은 줄이기 전의 것이다.
     ContentHasher hasher;
-    const uint32 size[] = {width, height};
+    const uint32 size[] = {width, height, isSrgb ? 1u : 0u};
     HashPlantPart(hasher, AsBytes(Span<const uint32>(size)));
     HashPlantPart(hasher, Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
                                             values.Size() * sizeof(float)));
@@ -123,6 +124,7 @@ Result<void> PlantHeightMap::Fill(uint32 width, uint32 height, Array<float>&& va
     levels_ = Move(levels);
     values_ = Move(values);
     hash_ = hasher.Finish();
+    isSrgb_ = isSrgb;
     return Result<void>::Success();
 }
 

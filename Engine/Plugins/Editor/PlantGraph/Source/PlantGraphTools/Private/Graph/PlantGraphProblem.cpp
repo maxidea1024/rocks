@@ -47,6 +47,10 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "Some seeds did not fit with this spacing";
     case PlantGraphProblemKind::EmptyPalette:
         return "The palette has nothing to place";
+    case PlantGraphProblemKind::BadSurface:
+        return "A plant profile or height map of the node could not be read";
+    case PlantGraphProblemKind::SrgbHeights:
+        return "The height map has sRGB turned on, but heights are read as they are stored";
     }
 
     return StringView();

@@ -85,6 +85,11 @@ public:
     Span<const uint8> Bytes(StringView path) noexcept;
     usize AssetCount() const noexcept;
 
+    // 단면 에셋을 만들고 저장한다.
+    void AddProfile(StringView path, Span<const float> radii) noexcept;
+    // 8비트 높이 그림을 만들고 저장한다. 그림은 heights.Size() × 1이다.
+    void AddHeights(StringView path, Span<const uint8> heights, bool isSrgb = false) noexcept;
+
     ObjectHandle Open(StringView path) noexcept;
     void Save(StringView path) noexcept;
     void Delete(StringView path) noexcept;

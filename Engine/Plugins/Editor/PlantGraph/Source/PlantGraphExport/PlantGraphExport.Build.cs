@@ -9,9 +9,9 @@ public sealed class PlantGraphExport : PluginModuleRules
 
     protected override UnityMode Unity => UnityMode.On;
 
-    // AssetDatabase: the packages the assets are written to. PlantGraphTools: the draft that is written.
-    protected override string[] PublicDependencies => ["AssetDatabase", "AssetRuntime", "Core", "ObjectRuntime", "PlantGraph", "PlantGraphTools"];
+    // AssetDatabase: the packages the assets are written to. PlantGraphTools: the draft that is written. Texture: the height maps of a trunk.
+    protected override string[] PublicDependencies => ["AssetDatabase", "AssetRuntime", "Core", "ObjectRuntime", "PlantGraph", "PlantGraphTools", "Texture"];
 
-    // AssetCommandlets: the session of the plant-export command. MeshTools: the mesh import services.
-    protected override string[] PrivateDependencies => ["Animation", "AnimationTools", "AssetCommandlets", "ContentHashing", "Material", "Mesh", "MeshSource", "MeshTools", "PhysicsAssets"];
+    // AssetCommandlets: the session of the plant-export command. MeshTools: the mesh import services. TextureTools: decoding height maps.
+    protected override string[] PrivateDependencies => ["Animation", "AnimationTools", "AssetCommandlets", "ContentHashing", "Material", "Mesh", "MeshSource", "MeshTools", "PhysicsAssets", "TextureTools"];
 }

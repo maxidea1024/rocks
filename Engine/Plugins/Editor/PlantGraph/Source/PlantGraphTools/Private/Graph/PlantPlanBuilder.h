@@ -26,6 +26,7 @@ public:
         Array<PlantGraphProblem>& problems;
         // 없어도 된다.
         PlantMeshSource* meshes = nullptr;
+        PlantSurfaceSource* surfaces = nullptr;
     };
 
     explicit PlantPlanBuilder(const Settings& settings) noexcept;

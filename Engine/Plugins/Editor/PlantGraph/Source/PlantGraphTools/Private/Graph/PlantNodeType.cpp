@@ -7,9 +7,12 @@
 #include "PlantLayerWork.h"
 #include "PlantMeshBuilderNode.h"
 #include "PlantNodeWorks.h"
+#include "PlantSurfaceNodes.h"
 
 #include <PlantGraph/Body/PlantBranchRadiusSettings.generated.h>
+#include <PlantGraph/Body/PlantDisplacementSettings.generated.h>
 #include <PlantGraph/Body/PlantMeshDetailSettings.generated.h>
+#include <PlantGraph/Body/PlantProfileDetailSettings.generated.h>
 #include <PlantGraph/Body/PlantShapingSettings.generated.h>
 #include <PlantGraph/Distribution/PlantConditionSettings.generated.h>
 #include <PlantGraph/Distribution/PlantHormoneSettings.generated.h>
@@ -34,6 +37,7 @@
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
+#include <PlantGraph/Nodes/PlantProfileNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
@@ -151,7 +155,11 @@ constexpr PlantNodePin MeshBuilderInputs[] = {
     LayerPin("MeshDetails", PlantPinType::MeshDetails),
     LayerPin("BranchRadius", PlantPinType::BranchRadius),
     LayerPin("SkeletonShaping", PlantPinType::SkeletonShaping),
+    LayerPin("Profile", PlantPinType::PlantProfile),
+    LayerPin("ProfileDetails", PlantPinType::ProfileDetails),
+    LayerPin("Displacement", PlantPinType::Displacement),
 };
+static_assert(MeshBuilderInputs[MeshBuilderDisplacementPin].type == PlantPinType::Displacement);
 
 constexpr PlantNodePin MeshInput[] = {{"Mesh", PlantPinType::Mesh}};
 
@@ -324,7 +332,7 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .inputs = MeshBuilderInputs,
      .output = PlantPinType::Mesh,
      .settings = &PlantSettingsSchema<PlantMeshBuilderSettings>,
-     .makeWork = &MakePlantWork<PlantMeshBuilderSettings, &RunMeshBuilder>},
+     .makeWork = &MakeLoadedPlantWork<PlantMeshBuilderWork>},
     LayerRow<PlantMeshDetailSettings, PlantPinType::MeshDetails>(
         "Plant.MeshDetails", "Mesh Details", "divisions sides reduction retention",
         "How finely a Mesh Builder divides branches, and which rings it removes."),
@@ -334,6 +342,27 @@ constexpr PlantNodeType PlantNodeRows[] = {
     LayerRow<PlantShapingSettings, PlantPinType::SkeletonShaping>(
         "Plant.SkeletonShaping", "Skeleton Shaping", "noise bend smooth crooked",
         "Bends or smooths branches before a Mesh Builder builds them."),
+    {.type = "Plant.PlantProfile",
+     .displayName = "Plant Profile",
+     .category = MeshSettingsCategory,
+     .keywords = "cross section shape trunk buttress flute",
+     .tooltip = "Gives the trunk of a Mesh Builder the cross section of a Plant Profile asset.",
+     .inputs = {},
+     .output = PlantPinType::PlantProfile,
+     .settings = &PlantSettingsSchema<PlantProfileNodeSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantProfileWork>},
+    LayerRow<PlantProfileDetailSettings, PlantPinType::ProfileDetails>(
+        "Plant.ProfileDetails", "Profile Details", "cross section falloff scale",
+        "How a Mesh Builder applies a plant profile along branches."),
+    {.type = "Plant.Displacement",
+     .displayName = "Displacement",
+     .category = MeshSettingsCategory,
+     .keywords = "height map bark bump push",
+     .tooltip = "Pushes the bark of a Mesh Builder in and out with a height map.",
+     .inputs = {},
+     .output = PlantPinType::Displacement,
+     .settings = &PlantSettingsSchema<PlantDisplacementSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantDisplacementWork>},
     {.type = "Plant.BoneReduction",
      .displayName = "Bone Reduction",
      .category = MeshCategory,

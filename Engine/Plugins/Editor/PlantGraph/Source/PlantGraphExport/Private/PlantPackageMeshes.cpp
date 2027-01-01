@@ -33,28 +33,6 @@ Result<void> AddLeafSlot(StringView name, AssetId material, PlantLeafMesh& out) 
 
 } // namespace
 
-Result<ObjectHandle> PlantPackageMeshes::Open(const SoftObjectRef<StaticMesh>& mesh) noexcept {
-    auto package = packages_.Open(mesh.asset);
-    if (!package) {
-        return package;
-    }
-
-    auto object =
-        packages_.Registry().FindChild(packages_.Access(), package.Value(), mesh.objectPath.View());
-    if (!object) {
-        return object;
-    }
-
-    auto type = packages_.Registry().AcquireType(packages_.Access(), object.Value());
-    if (!type) {
-        return Result<ObjectHandle>::Failure(type.Error());
-    }
-
-    return type.Value().Id() == GeneratedType<StaticMesh>::Id()
-               ? Move(object)
-               : Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
-}
-
 AssetId PlantPackageMeshes::IdOf(ObjectHandle object) const noexcept {
     if (object.IsNull()) {
         return {};
@@ -114,7 +92,7 @@ Result<void> PlantPackageMeshes::BuildGeometry(ObjectHandle mesh, PlantLeafGeome
 Result<SharedPtr<const PlantSourceMesh>>
 PlantPackageMeshes::Find(const SoftObjectRef<StaticMesh>& mesh) noexcept {
     using Out = Result<SharedPtr<const PlantSourceMesh>>;
-    auto object = Open(mesh);
+    auto object = OpenPlantAsset(packages_, mesh);
     if (!object) {
         return Out::Failure(object.Error());
     }
@@ -276,7 +254,7 @@ Result<ObjectHandle> PlantPackageMeshes::ReadLeaf(const SoftObjectRef<StaticMesh
         issue = PlantLeafIssue::Unreadable;
         return Out::Success({});
     };
-    auto object = Open(mesh);
+    auto object = OpenPlantAsset(packages_, mesh);
     if (!object) {
         return refuse(object.Error());
     }

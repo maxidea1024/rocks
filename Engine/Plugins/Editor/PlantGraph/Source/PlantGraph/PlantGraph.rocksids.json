@@ -2152,6 +2152,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantProfileNodeSettings::profile",
+      "id": "bf00bf7d73d1435d893387632d251672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantRadiusRampSettings::curve",
       "id": "7edb894564e94fd18263daef1a2b6c09",
       "aliases": [],
@@ -2910,6 +2917,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantProfileDetailSettings",
       "id": "f3f50c4a78dd418db9453672bb2504c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantProfileNodeSettings",
+      "id": "ab880720943b443b8e2cfdeccc66ee32",
       "aliases": [],
       "retired": false
     },

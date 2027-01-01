@@ -1,27 +1,45 @@
 // Mesh Builder 노드(Docs/Design/Foliage 17장).
 #include "PlantMeshBuilderNode.h"
 
+#include "PlantSurfaceNodes.h"
+
 #include <Core/Move.h>
+#include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraphTools/Body/PlantBodyBuilding.h>
 
 namespace rocks::plant {
 
-Result<PlantValue> RunMeshBuilder(const PlantMeshBuilderSettings& settings,
-                                  PlantNodeCall& call) noexcept {
+Result<void> PlantMeshBuilderWork::Load(const PlantSettingsSource& source) noexcept {
+    if (auto loaded = LoadPlantSettings(source, settings_); !loaded) {
+        return loaded;
+    }
+
+    return (source.connectedPins >> MeshBuilderDisplacementPin & 1) != 0
+               ? Result<void>::Success()
+               : TakePlantHeights(source, settings_.displacement, assets_.heights);
+}
+
+Result<PlantValue> PlantMeshBuilderWork::Run(PlantNodeCall& call) const noexcept {
     PlantMeshBuilderSettings applied(call.allocator);
-    auto done = applied.TryCopyFrom(settings);
+    PlantBodyAssets assets = assets_;
+    auto done = applied.TryCopyFrom(settings_);
+    if (done) {
+        done = WarnOfSrgbHeights(assets.heights.Get(), call);
+    }
+
     const PlantSkeleton* skeleton = nullptr;
     for (const PlantNodeInput& input : call.inputs) {
         if (input.value.Is(PlantPinType::Skeleton)) {
             skeleton = &input.value.Skeleton();
         } else if (done) {
-            done = input.value.BodyLayer().ApplyTo(applied);
+            done = input.value.BodyLayer().ApplyTo(applied, assets);
         }
     }
 
     PlantBody body(call.allocator);
     if (done) {
-        done = BuildPlantBody(applied, *skeleton, call.scheduler, body, call.cancel);
+        done =
+            BuildPlantBody(applied, *skeleton, call.scheduler, body, call.cancel, assets.Surface());
         call.fault = done ? PlantSkeletonFault::None : FaultOfPlantWork(done.Error());
     }
 
@@ -42,6 +60,11 @@ Result<void> ApplyPlantLayer(const PlantBranchRadiusSettings& from,
 Result<void> ApplyPlantLayer(const PlantShapingSettings& from,
                              PlantMeshBuilderSettings& to) noexcept {
     return to.shaping.TryCopyFrom(from);
+}
+
+Result<void> ApplyPlantLayer(const PlantProfileDetailSettings& from,
+                             PlantMeshBuilderSettings& to) noexcept {
+    return to.profile.TryCopyFrom(from);
 }
 
 } // namespace rocks::plant

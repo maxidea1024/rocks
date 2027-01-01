@@ -12,6 +12,7 @@
 #include <PlantGraphTools/Graph/PlantNodeWork.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
 #include <PlantGraphTools/Meshes/PlantMeshSource.h>
+#include <PlantGraphTools/Surface/PlantSurfaceSource.h>
 
 // 식물 그래프의 노드 종류 표다(Docs/Design/Foliage 15.4절). 등록(PlantGraphCatalog)과 계획
 // (PlantGraphPlan)이 같은 표를 읽는다. 종류를 더하는 자리는 PlantNodeType.cpp의 표 한 줄이다.
@@ -29,6 +30,10 @@ struct PlantSettingsSource {
     PlantMeshSource* meshes = nullptr;
     // 실패한 까닭이 설정이 아니면 그것을 적는다. 없어도 된다.
     PlantGraphProblemKind* problem = nullptr;
+    // 설정이 가리키는 줄기 단면과 높이 그림을 주는 곳이다. 없어도 된다.
+    PlantSurfaceSource* surfaces = nullptr;
+    // 이은 입력 핀의 비트다(0번 핀이 가장 낮은 비트). 이은 값이 대신하는 설정은 읽지 않아도 된다.
+    uint32 connectedPins = 0;
 };
 
 // 입력 핀 하나다.

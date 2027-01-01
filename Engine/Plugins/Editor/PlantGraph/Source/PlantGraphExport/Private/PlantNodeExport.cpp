@@ -36,9 +36,9 @@ PlantNodeExport::PlantNodeExport(const Settings& settings, PlantExportItem& item
                                  Allocator& allocator) noexcept
     : settings_(settings), item_(item), allocator_(allocator),
       packages_(settings.service.Packages()),
-      meshes_(allocator, packages_, settings.options.scheduler), targets_(allocator),
-      leaves_(allocator), leafObjects_(allocator), leafAssets_(allocator), draft_(allocator),
-      next_(allocator) {
+      meshes_(allocator, packages_, settings.options.scheduler), surfaces_(allocator, packages_),
+      targets_(allocator), leaves_(allocator), leafObjects_(allocator), leafAssets_(allocator),
+      draft_(allocator), next_(allocator) {
 }
 
 template <class... Args>
@@ -201,7 +201,7 @@ Result<void> PlantNodeExport::Compute() noexcept {
     Array<PlantGraphProblem> problems(allocator_);
     const Guid targets[] = {settings_.node.node};
     auto step = plan.Build(settings_.nodes, packages_.Registry(), packages_.Access(),
-                           settings_.document, targets, problems, &meshes_);
+                           settings_.document, targets, problems, &meshes_, &surfaces_);
     PlantGraphRunner::Output output(allocator_);
     if (step) {
         step = settings_.runner.Run(plan, settings_.options.cancel, output,
