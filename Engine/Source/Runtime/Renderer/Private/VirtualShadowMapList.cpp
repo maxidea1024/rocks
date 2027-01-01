@@ -28,8 +28,7 @@ bool SameProjection(const VirtualShadowProjection& a, const VirtualShadowProject
 } // namespace virtual_shadow_map_list
 
 bool VirtualShadowMapList::Light::IsSmall() const noexcept {
-    return !clipmap && idleFrames == 0 &&
-           naturalMip == virtual_shadow_layout::VirtualShadowMipCount - 1;
+    return idleFrames == 0 && naturalMip == virtual_shadow_layout::VirtualShadowMipCount - 1;
 }
 
 VirtualShadowMapList::VirtualShadowMapList(Allocator& allocator) noexcept
@@ -336,7 +335,6 @@ Result<bool> VirtualShadowMapList::KeepIdle(const VirtualShadowMissingLight& mis
 
     Continue(kept, missing.previous);
     kept.view = VirtualShadowAllViews;
-    kept.frozen = false;
     kept.redraws = false;
     ++kept.idleFrames;
     if (auto pushed = idleLights_.TryPushBack(kept); !pushed) {
@@ -381,7 +379,6 @@ Result<uint64> VirtualShadowMapList::AppendIdleLights(uint64 usedBytes) noexcept
         for (uint32 number = 0; number < light.mapCount; ++number) {
             VirtualShadowMap& map = maps_[firstMap + number];
             map.view = VirtualShadowAllViews;
-            map.frozen = false;
             map.idle = true;
         }
     }
