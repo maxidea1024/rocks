@@ -42,7 +42,14 @@ internal sealed class IncludeOwnership
     /// <summary>
     /// 검사 결과다. Violations(앞부분)가 있으면 빌드 실패이고 전체는 ReportPath에 있다. Notices는 쓰지 않는 공개 의존 알림이다(0줄 또는 1줄).
     /// </summary>
-    public sealed record Result(IReadOnlyList<string> Violations, int ViolationCount, IReadOnlyList<string> Notices, string ReportPath);
+    public sealed record Result(IReadOnlyList<string> Violations, int ViolationCount, IReadOnlyList<string> Notices, string ReportPath)
+    {
+        /// <summary>빌드나 계획을 실패시키는 문구다. 위반이 없으면 null이다.</summary>
+        public string? Failure => ViolationCount == 0 ? null
+            : $"Include ownership check failed ({ViolationCount} includes of headers the source cannot see; Docs/Design/BuildTargets section 3.5 BS1b):\n" +
+                string.Join("\n", Violations) + (ViolationCount > Violations.Count ? $"\n... and {ViolationCount - Violations.Count} more" : "") +
+                "\nAll violations: " + ReportPath;
+    }
 
     /// <summary>위반 하나다. Viewer(보는 쪽)와 Header가 같으면 같은 원인이다. Text는 보고하는 한 줄이다.</summary>
     internal sealed record Violation(string Viewer, string Header, string Text);
