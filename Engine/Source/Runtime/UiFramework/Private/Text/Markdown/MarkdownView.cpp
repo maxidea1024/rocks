@@ -410,7 +410,8 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
             style.font.typeface = style_.tableHeaderBold ? Typeface::Bold : style.font.typeface;
         }
 
-        style.color = (block.header ? style_.tableHeaderText : style_.tableText).ValueOr(style.color);
+        style.color =
+            (block.header ? style_.tableHeaderText : style_.tableText).ValueOr(style.color);
 
         break;
     default:
