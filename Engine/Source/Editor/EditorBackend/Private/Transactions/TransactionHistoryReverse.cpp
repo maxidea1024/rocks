@@ -391,7 +391,7 @@ struct TransactionHistory::ReversalWork {
     // 남기는 만들기의 객체들과 그것을 담는 목록이다. 그 안의 고른 편집도 남긴다.
     void Adopt() noexcept {
         for (const StepClaim& claim : scratch) {
-            if (claim.kind == StepClaimKind::Write && holding.FindCollision(claim) == nullptr) {
+            if (claim.holdsObjects && holding.FindCollision(claim) == nullptr) {
                 Keep(holding.Add(claim, false));
                 grew = true;
                 continue;

@@ -154,7 +154,7 @@ TEST(AssetSubobjectReversal_KeepsCreatedPartInItsList) {
     }
 }
 
-// 거래 둘이 같은 목록에 하나씩 만들었고 뒤에 앞의 것만 고쳤다. 목록을 일부만 되돌릴 수 없으므로 둘
+// 거래 둘이 같은 목록에 하나씩 만들었고 뒤에 앞의 것만 고쳤다. 목록을 일부만 되돌리지 않으므로 둘
 // 다 남는다.
 TEST(AssetSubobjectReversal_KeepsEveryPartOfAHeldList) {
     AssetEnv env;
