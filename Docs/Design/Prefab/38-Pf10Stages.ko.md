@@ -376,7 +376,7 @@ public:
 | 이벤트 바인딩 필드 | `AllowsEdit`. 지금 편집기에 바인딩을 고치는 길은 없다 |
 
 - 밖의 참조를 `EditDocument::CheckEdit`로만 막을 수 없다. 이것을 부르는 명령은 셋뿐이고, 배열·struct·참조 지정 명령과 에이전트의 쓰기(`EditFields`)는 지나지 않는다. 도구가 부르는 `EditObjects`도 지나지 않는다. 모든 값 쓰기가 지나는 `EditObjects`에서 막으면 빠지는 곳이 없다.
-- 되쓰기는 끌기 취소와 같은 길이다. 참조를 담을 수 없는 필드는 `ChecksResult`가 거짓이라 비용이 없다.
+- 되쓰기는 끌기 취소와 같은 길이다. 여러 객체를 함께 쓰면 거부한 객체만 돌아가고, 끄는 동안의 거부는 바로 앞 갱신의 값으로 돌아간다. 참조를 담을 수 없는 필드는 `ChecksResult`가 거짓이라 비용이 없다.
 - 넣을 값을 미리 아는 명령(참조 지정)은 쓰기 전에 같은 판정으로 거부한다. 끌어 놓기와 고르는 목록은 이것으로 미리 알린다.
 - 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 노드인지 `LastPlacedPrefabIssues`로 알린다.
 - 까닭은 대상과 경로로 묻는다(`EditDocument`의 `TargetIssue`에 경로를 더한다). `CommandIssue`에 옮기기, 부착, 밖의 참조, 이벤트를 더한다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 본다.

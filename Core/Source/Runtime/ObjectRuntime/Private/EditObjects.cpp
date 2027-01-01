@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "EditRestore.h"
+#include "EditResultCheck.h"
 #include "EditUndoReferences.h"
 #include "PropertyPathInternal.h"
 
@@ -115,14 +116,25 @@ NotifyGroup OpenNotifyGroup(ObjectRegistry& registry, const ObjectAccessContext&
     return Move(opened.Value());
 }
 
+// 전파와 undo는 사용자가 새로 고치는 것이 아니라 문지기에 묻지 않는다.
+bool IsReplay(EditOrigin origin) noexcept {
+    return origin == EditOrigin::Propagation || origin == EditOrigin::Undo;
+}
+
+// 편집을 시작할 때의 관찰자 목록이 지금도 걸려 있으면 그 문지기다.
+const EditGuard* CurrentGuard(const ObjectRegistry& registry,
+                              const EditObservers* observers) noexcept {
+    return observers != nullptr && registry.GetEditObservers() == observers ? observers->Guard()
+                                                                            : nullptr;
+}
+
 // objects 중 items 하나라도 문지기(EditGuard)나 타입 hook canEdit이 거부한 첫 대상의 색인이다(모두
 // 받으면 NoTargetIndex). 질문 출처는 origin이다. 타입 조회·Resolve 오류는 그 오류다.
 Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  Span<const ObjectHandle> objects, Span<const EditItem> items,
                                  EditOrigin origin) noexcept {
     const EditObservers* observers = registry.GetEditObservers();
-    const bool isReplay = origin == EditOrigin::Propagation || origin == EditOrigin::Undo;
-    const EditGuard* guard = observers != nullptr && !isReplay ? observers->Guard() : nullptr;
+    const EditGuard* guard = IsReplay(origin) ? nullptr : CurrentGuard(registry, observers);
     for (uint32 index = 0; index < objects.Size(); ++index) {
         auto lease = registry.AcquireType(access, objects[index]);
         if (!lease) {
@@ -132,8 +144,8 @@ Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessCon
         // hook이 없는 타입도 문지기에는 묻는다.
         for (usize item = 0; guard != nullptr && item < items.Size(); ++item) {
             const PropertyPath& path = items[item].path;
-            if (!guard->AllowsEdit(objects[index],
-                                   EditQuery{path.steps[0].fieldId, path, origin})) {
+            if (!guard->AllowsEdit(objects[index], EditQuery{path.steps[0].fieldId, path, origin,
+                                                             items[item].kind})) {
                 return Result<uint32>::Success(index);
             }
         }
@@ -154,7 +166,7 @@ Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         for (const EditItem& item : items) {
-            const EditQuery query{item.path.steps[0].fieldId, item.path, origin};
+            const EditQuery query{item.path.steps[0].fieldId, item.path, origin, item.kind};
             ObjectAccessScope scope(access);
             if (!hooks.canEdit(*target.Value(), query)) {
                 return Result<uint32>::Success(index);
@@ -445,7 +457,18 @@ EditOutcome WriteAndAfter(const EditRun& run, EditChangeKind kind, EditWriteFunc
             continue;
         }
 
-        const EditWrite written = write(user, run.objects[index], run.requests[index]);
+        const EditGuard* guard =
+            IsReplay(run.origin) ? nullptr : CurrentGuard(run.registry, run.observers);
+        detail::EditResultCheck check(run.registry, run.access, run.items);
+        EditWrite written;
+        if (auto begun = check.Begin(guard, run.objects[index], index, run.companions); begun) {
+            written = write(user, run.objects[index], run.requests[index]);
+            // 쓰기가 문지기를 바꿀 수 있어 다시 찾는다.
+            check.Finish(CurrentGuard(run.registry, run.observers), written);
+        } else {
+            written.error = begun.Error();
+        }
+
         result.write = written.state;
         result.changed = written.changed;
         result.result = written.error;
@@ -616,12 +639,12 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
 
 Result<uint32> CanEditTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const ObjectHandle> objects, PropertyPath path,
-                              EditOrigin origin) noexcept {
+                              EditOrigin origin, EditChangeKind kind) noexcept {
     if (objects.IsEmpty() || path.steps.IsEmpty()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const EditItem items[] = {{path, EditChangeKind::Committed}};
+    const EditItem items[] = {{path, kind}};
     return FindRefusedTarget(registry, access, objects, Span<const EditItem>(items), origin);
 }
 
