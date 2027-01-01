@@ -64,6 +64,11 @@
   - 메시 입자는 Plume이 섹션의 값을 묶음마다 넣는다(53.13절).
 - 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow`·`RenderInstanceVisible` 인스턴스이고 그 후보 행 목록은 프레임마다 한 번 모은다. point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. **RS-T8(후속)**: 공간 색인 컬링 — 메인 view 가시성은 `FlatBoundsSet`(UE 기본 `PrimitiveBounds` 평면 전수 판정의 자리, `r.Visibility.FrustumCull.UseOctree` 기본 false — 22.6절 RA5의 "측정 뒤"를 여기서 끝낸다), 그림자 caster 수집(UE `GatherShadowPrimitives`의 `PrimitiveOctree` 순회)과 광원–인스턴스 상호작용(UE `LightSceneInfo.cpp`·`RendererScene.cpp`의 광원 bounds 검색)은 `LooseOctree`다(지금은 그림자 view × 후보 행 — 100만 인스턴스 규모에 필요, 2026-12-12 사용자 확인: 계획 순서대로), UE `r.Shadow.RadiusThreshold`(0.01) 작은 caster 생략, view별 fade alpha.
 - directional 단: 단 구를 광원 쪽으로 무한히 늘린 원기둥(sweep)과 인스턴스 bounds 구의 교차. spot: 원뿔 frustum, point: 반경 구 → 면 frustum으로 다시 거른다.
+- **받는 곳으로 좁히기(개정 938).** directional 단의 타일은 단 구를 덮는 정사각형이라, 카메라가 보지 않는 곳까지 넓게 담는다. 그래서 단이 덮는 카메라 절두체 구간을 광원 쪽으로 늘린 볼록 영역과도 겹쳐야 caster다(UE `ComputeShadowCullingVolume`, `DirectionalLightComponent.cpp:108`, `ShadowBoundsAccurate`). 인스턴스 묶음의 chunk와 지형도 같은 판정을 쓴다.
+  - 영역은 빛이 나가는 절두체 면과, 빛 방향으로 늘린 윤곽선 면이다(`SetCascadeReceiverPlanes`). 구름이나 대기가 마지막 단을 읽으면 그 단의 구간은 카메라 near부터다.
+  - 필터가 읽는 이웃 texel까지 `ShadowBorder`만큼 넓게 남긴다. UE에는 없는 여유다.
+  - `render.shadow.csm_caching`을 켠 단은 좁히지 않는다. 저장한 그림자를 카메라가 조금 돈 뒤에도 다시 쓰기 때문이다.
+  - 물체별 그림자, voxel 태양 그림자, 이종 볼륨의 그림자 맵은 그대로다.
 - 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 그림자 셰이더 선택 조건은 UE와 같다(`SDR:2190–2193` — 위치를 바꾸는 머티리얼 `MaterialModifiesMeshPosition` = WPO·PDO(`HLSLMaterialTranslator.cpp:1730`, displacement·first person 출력은 traits에 아직 없다) 또는 모든 화소를 쓰지 않는 머티리얼 = 마스크 — 머티리얼 세션 확인 반영, 개정 66). 그림자 depth 값에 PDO는 적용하지 않는다(UE `ShadowDepthPixelShader.usf`도 적용하지 않는다 — 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).
 
