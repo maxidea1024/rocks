@@ -686,6 +686,57 @@ void RunReadback(Bench& bench) noexcept {
     }
 }
 
+// 놓은 readback의 버퍼를 장치가 다시 쓸 수 있다. 이어서 읽어도 앞의 내용이 섞이지 않고, 아직 읽지
+// 않은 요청의 내용을 뒤의 요청이 덮지 않는지 본다.
+void RunReadbackReuse(Bench& bench) noexcept {
+    const Color colors[] = {Red, Green, Blue, Red, Blue, Green};
+    bool same = true;
+    ReadbackRequest held;
+    Array<uint8> heldPixels(bench.pixels.GetAllocator());
+    Array<uint8> read(bench.pixels.GetAllocator());
+    const auto matches = [&](const ReadbackRequest& request, Span<const uint8> expected) noexcept {
+        auto waited = bench.device->WaitFence(request.completion);
+        if (!waited || !read.TryResize(static_cast<usize>(request.bytes))) {
+            return false;
+        }
+
+        auto copied = bench.device->TryReadback(request.handle, read.View());
+        return copied && copied.Value() && read.Size() == expected.Size() &&
+               platform::MemoryCompare(read.Data(), expected.Data(), read.Size()) == 0;
+    };
+    for (const Color& color : colors) {
+        auto texture = bench.Texture(2, 2, color);
+        const bool drawn = texture && bench.Draw(texture.Value());
+        auto request = drawn ? bench.device->RequestReadback(bench.target)
+                             : Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
+        same = same && request;
+        if (texture) {
+            bench.device->Retire(texture.Value());
+        }
+
+        if (!request) {
+            break;
+        }
+
+        // 첫 요청은 끝까지 들고 있는다.
+        if (held.handle.IsNull()) {
+            held = request.Value();
+            same = same && heldPixels.TryAppend(bench.pixels.View()).IsOk();
+            continue;
+        }
+
+        same = same && matches(request.Value(), bench.pixels.View());
+        bench.device->ReleaseReadback(request.Value().handle);
+    }
+
+    same = same && !held.handle.IsNull() && matches(held, heldPixels.View());
+    if (!held.handle.IsNull()) {
+        bench.device->ReleaseReadback(held.handle);
+    }
+
+    Check(same, "readbacks in a row keep their own pixels");
+}
+
 // 다른 스레드의 자원 생성 결과다.
 struct CreatorThread {
     Device* device = nullptr;
@@ -755,6 +806,7 @@ uint32 RunUploadChecks(const char* name, Device& device, sample::Renderer& rende
     RunRingLimit(bench, deferredUploads);
     RunStaging(bench, deferredUploads);
     RunReadback(bench);
+    RunReadbackReuse(bench);
     RunOtherThreadCreation(bench);
     device.Retire(bench.target);
     Check(device.WaitIdle().IsOk(), "upload checks finish idle");

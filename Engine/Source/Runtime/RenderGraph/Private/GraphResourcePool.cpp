@@ -177,7 +177,9 @@ Result<GraphResourcePool::Acquired> GraphResourcePool::Acquire(const Key& key,
     }
 
     bytes_ += entry.bytes;
+    textureBytes_ += key.texture ? entry.bytes : 0u;
     ++created_;
+    LogChange("created", key, 0);
     Acquired acquired;
     acquired.entry = GraphPoolEntry{added.Value()};
     acquired.device = entry.device;
@@ -303,20 +305,21 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
     ReportUse();
     (void)CollectReturned();
     EvictTransient(frame);
-    if (bytes_ <= config_.budgetBytes) {
-        return 0;
-    }
+    const bool overBudget = textureBytes_ > config_.budgetBytes;
 
-    // 후보: 쓰지 않음, retainFrames가 지났고, 마지막 사용 fence가 GPU에서 끝났다.
+    // 후보: 쓰지 않음, 유지 프레임 수가 지났고, 마지막 사용 fence가 GPU에서 끝났다.
     struct Candidate {
         SlotHandle slot;
         uint64 lastFrame = 0;
+        bool texture = false;
     };
 
     Array<Candidate> candidates(allocator_);
     for (auto it = entries_.begin(); it != entries_.end(); ++it) {
         const Entry& entry = *it;
-        if (entry.state != EntryState::Free || entry.lastFrame + config_.retainFrames > frame) {
+        const uint32 retain = entry.key.texture ? config_.retainFrames : config_.bufferRetainFrames;
+        if (entry.state != EntryState::Free || entry.lastFrame + retain > frame ||
+            (entry.key.texture && !overBudget)) {
             continue;
         }
 
@@ -325,19 +328,19 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
             continue;
         }
 
-        if (!candidates.TryPushBack(Candidate{it.Handle(), entry.lastFrame})) {
+        if (!candidates.TryPushBack(Candidate{it.Handle(), entry.lastFrame, entry.key.texture})) {
             break;
         }
     }
 
-    // 오래된 순으로 예산 아래가 될 때까지 회수한다.
+    // 텍스처는 오래된 순으로 예산 아래가 될 때까지, 버퍼는 모두 회수한다.
     algo::Sort(candidates.View(), [](const Candidate& left, const Candidate& right) noexcept {
         return left.lastFrame < right.lastFrame;
     });
     usize evicted = 0;
     for (const Candidate& candidate : candidates) {
-        if (bytes_ <= config_.budgetBytes) {
-            break;
+        if (candidate.texture && textureBytes_ <= config_.budgetBytes) {
+            continue;
         }
 
         auto taken = entries_.TryTake(candidate.slot);
@@ -345,13 +348,35 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
             continue;
         }
 
+        LogChange("evicted", taken.Value().key, frame - taken.Value().lastFrame);
         RetireEntry(taken.Value());
         bytes_ -= taken.Value().bytes;
+        textureBytes_ -= candidate.texture ? taken.Value().bytes : 0u;
         ++evicted_;
         ++evicted;
     }
 
     return evicted;
+}
+
+void GraphResourcePool::LogChange(StringView change, const Key& key, uint64 unusedFrames) noexcept {
+    if (!key.texture) {
+        Log::Debug(LogGraphPool,
+                   "Graph pool {Change} a buffer of {Bytes} bytes (usage {Usage}, unused for "
+                   "{Frames} frames)",
+                   change, key.bufferDesc.size, static_cast<uint32>(key.bufferDesc.usage),
+                   unusedFrames);
+        return;
+    }
+
+    const graphics::TextureDesc& desc = key.textureDesc;
+    Log::Debug(LogGraphPool,
+               "Graph pool {Change} a {Width}x{Height} {Format} texture ({Slices} slices, {Mips} "
+               "mips, usage {Usage}, unused for {Frames} frames)",
+               change, desc.width, desc.height,
+               StringView(graphics::GetPixelFormatInfo(desc.format).name),
+               graphics::TextureSliceCount(desc), desc.mipLevels, static_cast<uint32>(desc.usage),
+               unusedFrames);
 }
 
 void GraphResourcePool::ReportUse() noexcept {
@@ -388,6 +413,7 @@ void GraphResourcePool::Clear() noexcept {
 
         RetireEntry(entry);
         bytes_ -= entry.bytes;
+        textureBytes_ -= entry.key.texture ? entry.bytes : 0u;
         auto removed = entries_.TryRemove(slot);
         (void)removed;
     }

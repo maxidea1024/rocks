@@ -7,10 +7,14 @@
 
 namespace rocks::render {
 
-// 그래프 자원 풀의 기본 예산(byte)과 축출 전 유지 프레임 수다. UE 렌더 타깃 풀은 3프레임 이상 안 쓴
-// 것을 풀 크기가 하한을 넘을 때 오래된 순으로 해제한다(RC/Private/RenderTargetPool.cpp:402–436).
-inline constexpr uint64 DefaultGraphPoolBudgetBytes = uint64{256} << 20;
+// 그래프 자원 풀의 텍스처 예산(byte)과 축출 전 유지 프레임 수다. UE 렌더 타깃 풀은 3프레임 이상 안
+// 쓴 것을 풀 크기가 하한(r.RenderTargetPoolMin, 400 MB)을 넘을 때 오래된 순으로 해제한다
+// (RC/Private/RenderTargetPool.cpp:402–436, Core/Private/HAL/ConsoleManager.cpp:4317).
+inline constexpr uint64 DefaultGraphPoolBudgetBytes = uint64{400} << 20;
 inline constexpr uint32 DefaultGraphPoolRetainFrames = 3;
+// 버퍼의 유지 프레임 수다. 버퍼에는 예산이 없다. UE 그래프 버퍼 풀도 30프레임을 둔다
+// (RenderCore/Private/RenderGraphResourcePool.cpp:214).
+inline constexpr uint32 DefaultGraphPoolBufferRetainFrames = 30;
 
 // transient heap 캐시의 기본값이다(RenderBase 8절 GX12·RG5, UE 5.8과 같다): heap 최소 크기 128 MiB
 // (RHICore/Private/RHICoreTransientResourceAllocator.cpp:20, 524), 쓰지 않은 heap은 16 프레임 뒤
@@ -28,11 +32,14 @@ inline constexpr uint64 GraphBufferPageBytes = uint64{64} << 10;
 inline constexpr uint32 GraphPoolReportFrames = 60;
 
 struct GraphResourcePoolConfig {
-    // 풀이 가진 자원(쓰는 중·export·반납 대기 포함) byte 합이 이 값을 넘을 때만 축출한다.
+    // 풀이 가진 텍스처(쓰는 중·export·반납 대기 포함)의 byte 합이 이 값을 넘을 때만 텍스처를
+    // 축출한다.
     uint64 budgetBytes = DefaultGraphPoolBudgetBytes;
-    // 마지막으로 쓴 뒤 이 프레임 수가 지나야 축출 후보다(경과 프레임만으로는 축출하지 않는다:
-    // 마지막 사용 fence 완료도 필요하다, 계획 8.2절).
+    // 텍스처를 마지막으로 쓴 뒤 이 프레임 수가 지나야 축출 후보다(경과 프레임만으로는 축출하지
+    // 않는다: 마지막 사용 fence 완료도 필요하다, 계획 8.2절).
     uint32 retainFrames = DefaultGraphPoolRetainFrames;
+    // 버퍼는 이 프레임 수를 쓰지 않으면 예산과 상관없이 축출한다(fence 완료도 필요하다).
+    uint32 bufferRetainFrames = DefaultGraphPoolBufferRetainFrames;
     // transient heap 하나의 최소 크기다(자원 하나가 더 크면 그 크기로 만든다).
     uint64 transientHeapBytes = DefaultTransientHeapBytes;
     // 쓰지 않은 transient heap과 placed 자원을 놓기까지의 프레임 수다(마지막 사용 fence 완료도
@@ -106,7 +113,7 @@ struct GraphPoolEntry {
 //   Retire, lease가 남았으면 마지막 lease가 풀린 뒤)는 장치 해제가 아니라 반납이다: 마지막 사용
 //   fence가 GPU에서 끝난 뒤에야 쓰지 않음으로 돌아가 같은 desc의 다음 Acquire가 다시 쓴다. 그래서
 //   history를 매 프레임 만들고 놓아도 정상 상태에서는 장치 생성 없이 2–3개가 돈다.
-// - 축출(Evict): 쓰지 않음이고, 마지막 사용 fence가 GPU에서 끝났고, retainFrames 동안 쓰이지 않은
+// - 축출(Evict): 쓰지 않음이고, 마지막 사용 fence가 GPU에서 끝났고, 유지 프레임 수 동안 쓰이지 않은
 //   자원을, 풀 byte 합이 예산을 넘는 동안 오래된 순으로 장치 Retire한다. fence가 끝나기 전에는
 //   축출하지 않는다. 축출 규칙은 반납 뒤부터 적용된다.
 //
@@ -289,6 +296,9 @@ private:
     Result<Acquired> Acquire(const Key& key, Span<const uint8> pixels) noexcept;
     Result<void> FillTexture(const Entry& entry, Span<const uint8> pixels) noexcept;
     void RetireEntry(const Entry& entry) noexcept;
+    // 자원 하나를 만들거나 축출했음을 Debug 로그로 남긴다. 무엇이 매번 다시 만들어지는지 찾을 때
+    // 켠다.
+    static void LogChange(StringView change, const Key& key, uint64 unusedFrames) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;
@@ -299,6 +309,8 @@ private:
     uint64 transientHeapsCreated_ = 0;
     uint64 placedCreated_ = 0;
     uint64 bytes_ = 0;
+    // 그 가운데 텍스처의 몫이다.
+    uint64 textureBytes_ = 0;
     // 마지막으로 본 프레임 번호다(반납 대기 자원의 나이).
     uint64 frame_ = 0;
     uint64 created_ = 0;

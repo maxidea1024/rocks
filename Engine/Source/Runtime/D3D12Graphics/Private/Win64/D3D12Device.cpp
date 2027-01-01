@@ -23,11 +23,11 @@ D3D12Device::D3D12Device(Allocator& allocator) noexcept
       timeline_(allocator, NewDeviceEpoch(), QueueKind::Graphics),
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
       computeAllocators_(allocator), computeTimestamps_(allocator), allocator_(allocator),
-      readbacks_(allocator), ring_(allocator), timestamps_(allocator), touchedTextures_(allocator),
-      bufferViews_(allocator), cpuUavs_(allocator), bufferStates_(allocator), splits_(allocator),
-      rootSignatures_(allocator), constantBuffers_(allocator), constantPages_(allocator),
-      graphicsRings_(allocator), computeRings_(allocator), samplerTables_(allocator),
-      shaders_(allocator) {
+      readbacks_(allocator), readbackPool_(allocator), ring_(allocator), timestamps_(allocator),
+      touchedTextures_(allocator), bufferViews_(allocator), cpuUavs_(allocator),
+      bufferStates_(allocator), splits_(allocator), rootSignatures_(allocator),
+      constantBuffers_(allocator), constantPages_(allocator), graphicsRings_(allocator),
+      computeRings_(allocator), samplerTables_(allocator), shaders_(allocator) {
 }
 
 D3D12Device::~D3D12Device() {
@@ -65,6 +65,7 @@ D3D12Device::~D3D12Device() {
         staging_->Clear();
     }
     readbacks_.Clear();
+    readbackPool_.Clear();
     retired_.Clear();
     swapChains_.Clear();
     textures_.Clear();

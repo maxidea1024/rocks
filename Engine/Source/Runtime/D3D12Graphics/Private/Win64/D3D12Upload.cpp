@@ -980,8 +980,11 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
     }
     readback.total = total;
     const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
-    const D3D12_RESOURCE_DESC buffer = BufferResource(total);
-    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+    readback.capacity = ReadbackBufferPool::SizeFor(total);
+    readback.resource = readbackPool_.Take(readback.capacity, fence_->GetCompletedValue());
+    const D3D12_RESOURCE_DESC buffer = BufferResource(readback.capacity);
+    if (!readback.resource &&
+        FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
                                                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                 IID_PPV_ARGS(readback.resource.Out())))) {
         return FailWith<ReadbackRequest>("readback buffer creation failed");
@@ -1078,7 +1081,10 @@ void D3D12Device::ReleaseReadbackLocked(ReadbackHandle handle) noexcept {
     if (record == nullptr) {
         return;
     }
-    Defer(Move(record->resource), -1, -1);
+    if (!readbackPool_.Give(record->resource, record->capacity, record->fenceValue)) {
+        Defer(Move(record->resource), -1, -1);
+    }
+
     auto removed = readbacks_.TryRemove(handle.slot);
     (void)removed;
 }

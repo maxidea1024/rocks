@@ -218,6 +218,15 @@
   - export하는 버퍼는 만든 크기 그대로다. 다음 그래프가 크기를 모르는 채 import해 전체를 view로 보기 때문이다. Immediate 모드는 예외다(개정 131). 내보낸다는 선언보다 버퍼를 먼저 만들므로 올린 크기다. 내보낸 버퍼의 원소 수가 필요한 셰이더는 `GetDimensions` 대신 수를 따로 받는다.
   - transient heap에 놓는 버퍼는 요청한 크기로 만든다(UE도 같다).
   - 진단: 그래프 60개마다 생성과 재사용, ring 밖 업로드 수를 `RenderGraph.Pool` 범주로 적는다. 그래프마다 하나 이상 새로 만들면 Info, 아니면 Debug다.
+- **풀의 축출(개정 133).** UE처럼 텍스처와 버퍼의 규칙을 나눈다.
+  - 텍스처: 풀의 텍스처 합이 400 MiB(`DefaultGraphPoolBudgetBytes`, UE `r.RenderTargetPoolMin`의 기본값)를 넘는 동안, 3프레임 넘게 쓰지 않은 것을 오래된 순으로 놓는다(`RenderTargetPool.cpp:402–436`).
+  - 버퍼: 예산과 상관없이 30프레임 쓰지 않으면 놓는다(`DefaultGraphPoolBufferRetainFrames`, `RenderGraphResourcePool.cpp:214`).
+  - 까닭: 전에는 둘을 합쳐 256 MiB와 견주고 3프레임 뒤에 놓았다. 데모는 880 MiB 안팎을 쓰므로 몇 프레임에 한 번 쓰는 버퍼까지 늘 놓고 다시 만들었다.
+  - 진단: 만들거나 축출할 때마다 desc와 쉰 프레임 수를 `RenderGraph.Pool`의 Debug로 적는다.
+- **선언 찾기(개정 133).** pass에 접근을 더할 때 같은 subresource를 이미 선언했는지와, 기록 함수가 묻는 자원이나 view를 그 pass가 선언했는지를 목록을 훑지 않고 안다.
+  - 더할 때는 subresource마다 기억한 마지막 접근의 번호를 본다(`SubresourceTrack::lastUse`, `ViewRecord::lastDeclared`).
+  - 기록할 때는 pass마다 둔 번호의 bit 집합(`PassMemberSet`)을 본다. pass를 넣을 때 만들고 그 뒤로 바꾸지 않으므로 worker가 나누어 기록해도 된다.
+  - 까닭: 메시 pass는 수백 개를 선언하고 그리기마다 묻는다. 데모의 렌더 스레드에서 세 찾기가 프레임마다 2.8 ms(표본 추정)였다.
 - 시험(EngineTests `RenderGraphReuseTests`, 기록 backend): view 둘의 프레임 안 재사용과 장치 handle 동일성·`Discard` attachment 전이, Immediate 재사용 없음, export·겹침·다른 desc 비공유, 버퍼 재사용의 `Discard` → UAV 장치 전이(검증 0), 위 R15 시험 넷, 업로드가 첫 기록 앞·두 구간 순서·읽기 전이, 제거된 자원의 업로드 생략, 업로드 대상이 앞 객체를 받지 않고 뒤 자원에 넘김, Immediate 업로드 위치, `Sampled` mip 업로드(생성 → 다시 쓰면 mip 갱신 둘), 업로드 음성 대조(렌더 타깃 `Unsupported`·범위 밖·빈 데이터·mip 크기·두 번·`Sampled` 쓰기·렌더 타깃·올리지 않은 mip 읽기·pass 뒤 업로드·import·빠진 mip).
 - Sandbox self-test(g)에 더한 것: 반납된 history를 GPU 완료 뒤 장치 생성 없이 다시 씀, 같은 그래프 안 재사용 픽셀(앞 결과 빨강 유지, 이어 쓴 텍스처는 자기 파랑만), 버퍼 업로드 → 복사 pass 둘(재사용 버퍼의 `Discard` 전이를 장치에 내림) → export 바이트 대조와 두 번째 실행의 export 버퍼 재사용, `Sampled` 텍스처 업로드 합성(생성·풀 mip 갱신).
 **구현(2026-11-18, RG2 B부: 분리 전이).** 장치 API와 backend 낮추기는 4.4절 GX5 구현 메모다. 그래프 쪽:

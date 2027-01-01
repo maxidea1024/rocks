@@ -41,6 +41,7 @@
 #include "D3D12Caps.h"
 #include "D3D12PacedPresenter.h"
 #include "D3D12PixelFormats.h"
+#include "D3D12ReadbackPool.h"
 #include <Platform/Memory.h>
 
 // D3D12 장치 구현의 선언이다. 정의는 기능별 파일에 나눈다.
@@ -52,6 +53,7 @@
 // - D3D12Frame.cpp: 프레임 시작·제출과 기록(CommandContext)·명시 전이
 // - D3D12Commands.cpp: 패스 attachment·compute·간접 명령·복사·UAV clear·버퍼 상태 추적(GX3·GX4)
 // - D3D12Upload.cpp: 업로드 기록·ring·staging·readback
+// - D3D12ReadbackPool.cpp: 다 읽은 readback 버퍼의 재사용
 // - D3D12Timing.cpp: timestamp·calibration·marker
 // - D3D12Compute.cpp: async compute queue(RG4): queue·fence·기록 저장소·제출·queue 사이 대기
 // - D3D12Transient.cpp: transient heap·placed 자원·aliasing 획득(GX12)
@@ -640,6 +642,8 @@ struct ReadbackRecord {
     ComRef<ID3D12Resource> resource;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
     uint64 total = 0;
+    // resource의 크기다(ReadbackBufferPool::SizeFor).
+    uint64 capacity = 0;
     uint64 fenceValue = 0;
     // 빈틈 없는 행 하나의 바이트와 행 수다(블록 형식은 블록 행).
     uint64 rowBytes = 0;
@@ -1660,6 +1664,7 @@ private:
     // 파이프라인을 만드는 동안의 상태다(gate_가 지킨다).
     PipelineCompileState compiles_;
     SlotArray<ReadbackRecord> readbacks_;
+    ReadbackBufferPool readbackPool_;
     UploadRingAllocator ring_;
     ComRef<ID3D12Resource> ringBuffer_;
     uint8* ringData_ = nullptr;
