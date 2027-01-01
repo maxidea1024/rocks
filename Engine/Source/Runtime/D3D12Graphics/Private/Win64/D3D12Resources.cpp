@@ -656,19 +656,21 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
     record.address = record.resource->GetGPUVirtualAddress();
     record.size = desc.size;
     record.desc = desc;
-    // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
-    if (uploads) {
-        auto copied = RecordBufferUpload(record.resource.Get(), 0, initial);
-        if (!copied) {
-            return Result<BufferHandle>::Failure(copied.Error());
-        }
-
-        record.uploadWriteBatch = uploadBatch_;
-    }
-
+    // 기록보다 먼저 표에 넣는다. 기록한 뒤에 넣지 못하면 놓은 버퍼가 업로드 기록에 남는다.
     auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());
+    }
+
+    // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
+    if (uploads) {
+        auto copied = RecordBufferUpload(*buffers_.Find(added.Value()), 0, initial);
+        if (!copied) {
+            // 실패하면 이 버퍼를 쓰는 명령을 남기지 않으므로 바로 놓는다.
+            auto removed = buffers_.TryRemove(added.Value());
+            (void)removed;
+            return Result<BufferHandle>::Failure(copied.Error());
+        }
     }
 
     if (placement != nullptr) {

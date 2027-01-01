@@ -82,7 +82,7 @@ inline constexpr uint32 ConstantBytes = MaxDrawConstantBytes;
 // 소멸 때까지 놓지 않을 회수 항목의 fence 값이다.
 inline constexpr uint64 RetainUntilDestructionFence = NumericLimits<uint64>::Max();
 // 한 업로드 묶음 안에서 겹침을 추적하는 버퍼 쓰기 구간 수다(넘치면 barrier를 두고 비운다).
-inline constexpr uint32 MaxTrackedBufferWrites = 64;
+inline constexpr uint32 MaxTrackedBufferAccesses = 64;
 // transient heap 메모리 종류를 정할 때 만드는 대표 자원의 크기다(버퍼 byte, 이미지 한 변). 메모리
 // 종류 bit는 크기와 무관하므로 작은 값이면 된다.
 inline constexpr uint64 HeapProbeBufferBytes = 64 * 1024;
@@ -823,11 +823,12 @@ private:
         uint8* data = nullptr;
     };
 
-    // 한 업로드 묶음 안의 버퍼 쓰기 구간이다(WAW barrier 판정).
-    struct BufferWrite {
+    // 한 업로드 묶음 안에서 복사가 쓰거나 읽은 버퍼 구간이다(barrier 판정).
+    struct BufferAccess {
         VkBuffer buffer = VK_NULL_HANDLE;
         uint64 begin = 0;
         uint64 end = 0;
+        bool write = false;
     };
 
     // --- VulkanDevice.cpp ---
@@ -1143,10 +1144,15 @@ private:
                                     Span<const uint8> data) noexcept;
     void RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
                           uint64 targetOffset, uint64 size) noexcept;
-    // target [offset, + size)를 쓰기 전에 부른다. 같은 묶음의 앞 쓰기와 겹치면 barrier를 두고 이
-    // 쓰기를 적는다. source가 있으면 그 읽는 구간도 본다.
+    // target [offset, + size)를 쓰기 전에 부른다. 같은 묶음의 앞 쓰기나 읽기와 겹치면 barrier를
+    // 두고 이 쓰기를 적는다. source가 있으면 그 구간을 앞에서 썼는지도 본다.
     void TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size, VkBuffer source,
                           uint64 sourceOffset) noexcept;
+    // 다른 버퍼를 원본으로 읽는 복사를 쌓은 바로 뒤에 부른다. 같은 묶음의 뒤 쓰기가 이 읽기를
+    // 앞지르지 않게 구간을 적는다.
+    void TrackBufferRead(VkBuffer source, uint64 offset, uint64 size) noexcept;
+    // 앞선 복사 모두와 뒤 복사 사이에 barrier를 두고 적은 구간을 비운다.
+    void SeparateBufferCopies() noexcept;
     // 새 버퍼 전체를 0으로 채우는 기록을 쌓는다(잠금 안).
     Result<void> RecordBufferZero(VkBuffer target, uint64 size) noexcept;
     Result<void> RecordTextureUpload(const TextureRecord& record, uint32 firstMip, uint32 count,
@@ -1339,8 +1345,8 @@ private:
     uint32 uploadRecord_ = 0;
     bool uploadOpen_ = false;
     uint64 dedicatedUploads_ = 0;
-    BufferWrite bufferWrites_[MaxTrackedBufferWrites];
-    uint32 bufferWriteCount_ = 0;
+    BufferAccess bufferAccesses_[MaxTrackedBufferAccesses];
+    uint32 bufferAccessCount_ = 0;
     StagingSourceImpl stagingSource_;
     UniquePtr<StagingPool> staging_;
     // staging 블록 소유 목록이다(memoryGate_ 안에서 만진다).

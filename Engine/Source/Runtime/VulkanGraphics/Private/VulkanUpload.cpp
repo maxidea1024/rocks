@@ -188,11 +188,13 @@ Result<void> VulkanDevice::OpenUploadList() noexcept {
     upload_ = record.buffer;
     uploadRecord_ = picked.Value();
     uploadOpen_ = true;
-    bufferWriteCount_ = 0;
-    // 앞 제출이 아직 읽거나 쓰는 버퍼를 덮어쓰지 않게 한다(WAR·WAW). 이미지는 복사마다 layout
-    // 전이 barrier가 같은 일을 한다.
-    GlobalBarrier(functions_, upload_, EarlierUseStages, VK_ACCESS_TRANSFER_WRITE_BIT,
-                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    bufferAccessCount_ = 0;
+    // 앞 제출이 아직 읽거나 쓰는 버퍼를 덮어쓰지 않고(WAR·WAW), 앞 제출의 복사와 셰이더가 쓴 버퍼를
+    // 복사 원본으로 읽을 수 있게 한다(RAW). 이미지는 복사마다 layout 전이 barrier가 같은 일을 한다.
+    GlobalBarrier(functions_, upload_, EarlierUseStages,
+                  VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
     return Result<void>::Success();
 }
 
@@ -295,27 +297,46 @@ Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcep
 
 void VulkanDevice::TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size, VkBuffer source,
                                     uint64 sourceOffset) noexcept {
-    // 같은 묶음의 복사끼리는 순서가 없다. 앞 복사가 쓴 구간을 다시 쓰거나(WAW) 원본으로 읽으면(RAW,
-    // 초기 데이터를 올린 직후의 ReadBuffer 등) 그 사이에 barrier를 둔다.
-    const auto overlapping = [this](VkBuffer buffer, uint64 begin, uint64 end) noexcept {
-        for (uint32 index = 0; index < bufferWriteCount_; ++index) {
-            const BufferWrite& write = bufferWrites_[index];
-            if (write.buffer == buffer && begin < write.end && write.begin < end) {
+    // 같은 묶음의 복사끼리는 순서가 없다. 앞 복사가 쓴 구간을 다시 쓰거나(WAW), 앞 복사가 읽은
+    // 구간을 쓰거나(WAR), 앞 복사가 쓴 구간을 원본으로 읽으면(RAW, 초기 데이터를 올린 직후의
+    // ReadBuffer 등) 그 사이에 barrier를 둔다.
+    const auto overlapping = [this](VkBuffer buffer, uint64 begin, uint64 end,
+                                    bool reads) noexcept {
+        for (uint32 index = 0; index < bufferAccessCount_; ++index) {
+            const BufferAccess& access = bufferAccesses_[index];
+            if (access.buffer == buffer && begin < access.end && access.begin < end &&
+                (access.write || reads)) {
                 return true;
             }
         }
 
         return false;
     };
-    if (bufferWriteCount_ == MaxTrackedBufferWrites || overlapping(target, offset, offset + size) ||
-        (source != VK_NULL_HANDLE && overlapping(source, sourceOffset, sourceOffset + size))) {
-        GlobalBarrier(functions_, upload_, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-        bufferWriteCount_ = 0;
+    if (bufferAccessCount_ == MaxTrackedBufferAccesses ||
+        overlapping(target, offset, offset + size, true) ||
+        (source != VK_NULL_HANDLE &&
+         overlapping(source, sourceOffset, sourceOffset + size, false))) {
+        SeparateBufferCopies();
     }
 
-    bufferWrites_[bufferWriteCount_++] = {target, offset, offset + size};
+    bufferAccesses_[bufferAccessCount_++] = {target, offset, offset + size, true};
+}
+
+void VulkanDevice::TrackBufferRead(VkBuffer source, uint64 offset, uint64 size) noexcept {
+    // 적을 자리가 없으면 지금 barrier를 둔다. 그러면 이 읽기도 뒤 복사보다 앞선다.
+    if (bufferAccessCount_ == MaxTrackedBufferAccesses) {
+        SeparateBufferCopies();
+        return;
+    }
+
+    bufferAccesses_[bufferAccessCount_++] = {source, offset, offset + size, false};
+}
+
+void VulkanDevice::SeparateBufferCopies() noexcept {
+    GlobalBarrier(functions_, upload_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    bufferAccessCount_ = 0;
 }
 
 void VulkanDevice::RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
@@ -723,14 +744,8 @@ Result<void> VulkanDevice::UploadBufferFromBuffer(BufferHandle destination,
         return opened;
     }
 
-    // 앞 제출의 셰이더가 쓴 내용을 읽을 수 있게 한다. 업로드가 쓴 내용은 그 묶음 끝의 barrier가
-    // 이미 내보냈다.
-    if (HasAnyBufferUsage(from->desc.usage, BufferUsage::ShaderWrite)) {
-        GlobalBarrier(functions_, upload_, EarlierUseStages, VK_ACCESS_SHADER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-    }
-
     RecordBufferCopy(from->buffer, sourceOffset, to->buffer, destinationOffset, size);
+    TrackBufferRead(from->buffer, sourceOffset, size);
     return Result<void>::Success();
 }
 

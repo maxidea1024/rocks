@@ -251,12 +251,7 @@ Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto recorded = RecordBufferUpload(record->resource.Get(), offset, data);
-    if (recorded) {
-        record->uploadWriteBatch = uploadBatch_;
-    }
-
-    return recorded;
+    return RecordBufferUpload(*record, offset, data);
 }
 
 Result<void> D3D12Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
@@ -503,10 +498,10 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     if (!marked) {
         return marked;
     }
+    UseBufferInUpload(*record, D3D12_RESOURCE_STATE_COPY_DEST);
     uploadList_->CopyBufferRegion(record->resource.Get(), destinationOffset,
                                   static_cast<ID3D12Resource*>(memory.Value().resource),
                                   sourceOffset, size);
-    record->uploadWriteBatch = uploadBatch_;
     return Result<void>::Success();
 }
 
@@ -534,23 +529,10 @@ Result<void> D3D12Device::UploadBufferFromBuffer(BufferHandle destination, uint6
         return opened;
     }
 
-    // 버퍼는 COMMON에서 암묵 승격된다. 이 기록에서 이미 COPY_DEST로 승격된 원본은 다시 승격할 수
-    // 없으므로 직접 바꾼다.
-    ID3D12Resource* sourceResource = from->resource.Get();
-    if (from->uploadWriteBatch == uploadBatch_) {
-        const D3D12_RESOURCE_BARRIER toSource = TransitionBarrier(
-            sourceResource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        uploadList_->ResourceBarrier(1, &toSource);
-    }
-
-    uploadList_->CopyBufferRegion(to->resource.Get(), destinationOffset, sourceResource,
+    UseBufferInUpload(*from, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    UseBufferInUpload(*to, D3D12_RESOURCE_STATE_COPY_DEST);
+    uploadList_->CopyBufferRegion(to->resource.Get(), destinationOffset, from->resource.Get(),
                                   sourceOffset, size);
-    // 같은 기록의 뒤에서 이 원본에 다시 올릴 수 있게 COMMON으로 되돌린다.
-    const D3D12_RESOURCE_BARRIER back = TransitionBarrier(
-        sourceResource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
-    uploadList_->ResourceBarrier(1, &back);
-    from->uploadWriteBatch = 0;
-    to->uploadWriteBatch = uploadBatch_;
     return Result<void>::Success();
 }
 
@@ -773,8 +755,20 @@ Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 al
     return Result<UploadSpace>::Success(UploadSpace{resource, 0, static_cast<uint8*>(mapped)});
 }
 
+void D3D12Device::UseBufferInUpload(BufferRecord& record, D3D12_RESOURCE_STATES state) noexcept {
+    // 승격된 버퍼는 같은 기록에서 다른 상태로 다시 승격되지 않는다.
+    if (record.uploadBatch == uploadBatch_ && record.uploadState != state) {
+        const D3D12_RESOURCE_BARRIER barrier =
+            TransitionBarrier(record.resource.Get(), record.uploadState, state);
+        uploadList_->ResourceBarrier(1, &barrier);
+    }
+
+    record.uploadBatch = uploadBatch_;
+    record.uploadState = state;
+}
+
 // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
-Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offset,
+Result<void> D3D12Device::RecordBufferUpload(BufferRecord& target, uint64 offset,
                                              Span<const uint8> data) noexcept {
     auto space = StageUpload(data.Size(), BufferUploadAlignment);
     if (!space) {
@@ -785,8 +779,10 @@ Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offs
     if (!opened) {
         return opened;
     }
-    uploadList_->CopyBufferRegion(target, offset, space.Value().resource, space.Value().offset,
-                                  data.Size());
+    // StageUpload가 쌓인 기록을 제출할 수 있으므로 상태는 여기서 정한다.
+    UseBufferInUpload(target, D3D12_RESOURCE_STATE_COPY_DEST);
+    uploadList_->CopyBufferRegion(target.resource.Get(), offset, space.Value().resource,
+                                  space.Value().offset, data.Size());
     return Result<void>::Success();
 }
 

@@ -201,9 +201,10 @@ struct BufferRecord {
     D3D12_GPU_VIRTUAL_ADDRESS address = 0;
     uint64 size = 0;
     BufferDesc desc;
-    // 복사 대상으로 마지막에 쓴 업로드 기록의 번호다(uploadBatch_). 지금 기록의 번호와 같으면 이
-    // 버퍼는 COPY_DEST로 승격돼 있다.
-    uint64 uploadWriteBatch = 0;
+    // 이 버퍼를 마지막으로 쓴 업로드 기록의 번호(uploadBatch_)와 거기서의 상태다. 지금 기록의
+    // 번호와 다르면 COMMON이다(버퍼는 제출이 끝나면 COMMON으로 돌아온다).
+    uint64 uploadBatch = 0;
+    D3D12_RESOURCE_STATES uploadState = D3D12_RESOURCE_STATE_COMMON;
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유이고, 회수 뒤
     // heap의 placed 수를 줄인다(GX12).
     SlotHandle heap;
@@ -1327,7 +1328,10 @@ private:
     Result<UploadSpace> StageUpload(uint64 size, uint64 alignment) noexcept;
 
     // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
-    Result<void> RecordBufferUpload(ID3D12Resource* target, uint64 offset,
+    // 열린 업로드 기록에서 버퍼를 state(COPY_DEST·COPY_SOURCE)로 쓰기 바로 전에 부른다. 이 기록의
+    // 첫 쓰임은 암묵 승격에 맡기고, 쓰임이 바뀔 때만 전이한다.
+    void UseBufferInUpload(BufferRecord& record, D3D12_RESOURCE_STATES state) noexcept;
+    Result<void> RecordBufferUpload(BufferRecord& target, uint64 offset,
                                     Span<const uint8> data) noexcept;
 
     // footprint 배치의 원본에서 mip 하나의 plane 하나(subresource)로 복사를 기록한다. restore면

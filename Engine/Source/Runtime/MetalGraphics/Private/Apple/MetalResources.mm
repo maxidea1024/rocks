@@ -438,18 +438,11 @@ Result<BufferHandle> MetalDevice::CreateBufferWith(const BufferDesc& desc,
         shaderBuffersPrivate_ &&
         HasAnyBufferUsage(desc.usage, BufferUsage::ShaderRead | BufferUsage::ShaderWrite);
     if (record.privateStorage) {
-        // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).
         record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
             newBufferWithLength:static_cast<NSUInteger>(desc.size)
                         options:MTLResourceStorageModePrivate]);
         if (!record.buffer) {
             return FailWith<BufferHandle>("newBufferWithLength (private)");
-        }
-
-        auto uploaded = zeroed ? RecordBufferZero(record.buffer.Get(), desc.size)
-                               : RecordBufferUpload(record.buffer.Get(), 0, initial);
-        if (!uploaded) {
-            return Result<BufferHandle>::Failure(uploaded.Error());
         }
     } else if (zeroed) {
         record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
@@ -472,9 +465,26 @@ Result<BufferHandle> MetalDevice::CreateBufferWith(const BufferDesc& desc,
 
     record.counted = CountedDeviceMemory(
         memoryCounter_, static_cast<uint64>([record.buffer.Get() allocatedSize]), false);
+    // 기록보다 먼저 표에 넣는다. 기록한 뒤에 넣지 못하면 놓은 버퍼가 업로드 기록에 남는다.
     auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());
+    }
+
+    BufferRecord* stored = buffers_.Find(added.Value());
+    if (!stored->privateStorage) {
+        return Result<BufferHandle>::Success(BufferHandle{added.Value()});
+    }
+
+    // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).
+    auto uploaded = zeroed ? RecordBufferZero(stored->buffer.Get(), desc.size)
+                           : RecordBufferUpload(stored->buffer.Get(), 0, initial);
+    if (!uploaded) {
+        // 기록이 이미 이 버퍼를 가리킬 수 있으므로 회수 경로로 놓는다.
+        DeferCounted(Move(stored->counted), Move(stored->buffer));
+        auto removed = buffers_.TryRemove(added.Value());
+        (void)removed;
+        return Result<BufferHandle>::Failure(uploaded.Error());
     }
 
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
