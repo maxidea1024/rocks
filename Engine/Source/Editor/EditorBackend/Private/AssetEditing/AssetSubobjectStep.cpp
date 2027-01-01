@@ -475,7 +475,8 @@ Result<void> AssetSubobjectStep::VisitClaims(StepClaimVisitor& visitor) const no
         }
 
         if (!entry->slot.holder.IsNull()) {
-            visitor.Visit(StepClaim{entry->slot.holder, entry->slot.field, StepClaimKind::Write});
+            visitor.Visit(
+                StepClaim{entry->slot.holder, entry->slot.field, StepClaimKind::Write, true});
         }
     }
 
