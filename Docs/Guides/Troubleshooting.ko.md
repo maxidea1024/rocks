@@ -184,6 +184,7 @@
 | 글꼴 기준선 표시가 글자 아래에 떨어져 있거나 `Baseline()`이 줄 높이와 같다 | 7.89 |
 | EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
 | 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
+| 새 worktree의 첫 빌드가 컴파일을 시작하기 전에 몇 분씩 멈춰 있다 | 7.94 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1397,6 +1398,14 @@
 - **증상:** 도구 빌드가 `D:\nugetmicrosoft.visualstudio.solutionpersistence\...\NOTICE`처럼 폴더 이름이 붙은 경로를 찾다가 `MSB3030`으로 실패한다. 또는 LLVM 항목이 `check failed`로 끝나고 설치를 시작하지 않는다.
 - **원인:** 앞의 것은 환경 변수 `NUGET_PACKAGES`를 끝의 `\` 없이 정했을 때 생긴다. `NuGetPackageRoot`는 적은 값을 그대로 쓰는데 `Rocks.Build.Cli.csproj`가 구분자 없이 이어 붙였다. 뒤의 것은 PATH에 지금 없는 드라이브의 폴더가 남아 있을 때 생긴다. PowerShell의 `Join-Path`는 없는 드라이브에서 오류를 낸다.
 - **고침:** 프로젝트 파일이 `EnsureTrailingSlash`로 구분자를 맞추고, `Build/Setup.ps1`은 PATH를 훑을 때 `Join-Path`를 쓰지 않는다. 최신 코드를 받아 Setup을 다시 실행하면 된다. 시험은 `Setup.ps1 -SelfTest`의 `path search` 항목에 있다.
+
+### 7.94 새 worktree의 첫 빌드가 컴파일을 시작하기 전에 몇 분씩 멈춰 있다
+
+- **증상:** 빌드가 출력 없이 오래 멈춰 있고, 끝의 `Build time:` 줄에 `prepare.source-snapshot`이 수백 초, `finish.source-snapshot`이 약 60초로 나온다. CPU는 거의 쓰지 않는다.
+- **원인:** 빌드는 시작과 끝에 저장소의 모든 소스를 훑고 해시한다. 이 일을 한 줄로 하고 같은 폴더를 두 번 훑어서, 파일마다의 기다림이 그대로 쌓였다.
+- **확인한 방법:** 새로 체크아웃한 파일은 처음 읽을 때 15–17 ms, 폴더는 열 때마다 2–10 ms가 들었다. 8개씩 나란히 읽으면 파일당 2.3 ms였다. 파일마다의 지연이 백신 검사 때문인지는 관리자 권한이 없어 확인하지 못했다.
+- **고침:** `SourceSnapshot.Capture`가 나란히 읽고 폴더를 한 번만 훑는다. 같은 트리에서 변경이 없을 때 50초가 약 3초로 줄었다. 이 고침을 받은 뒤에도 길면 백신이 켜져 있는지, 다른 빌드가 여럿 도는지 먼저 본다.
+- **스펙:** [BuildReuse 9.4절](../Design/BuildReuse/09-PlanReuse.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
