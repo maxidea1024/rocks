@@ -204,14 +204,14 @@ TEST(UiWorld_WorldWidgetsRedrawLostSurfaces) {
     CHECK(bench.buffer.PendingPassCount() == 0);
 
     // 렌더 lane이 대상을 버리면 한 번 다시 그린다.
-    bench.renderer.NoteDroppedTarget();
+    bench.renderer.NoteDroppedTargets(1);
     REQUIRE(bench.Step(1));
     CHECK(bench.buffer.PendingPassCount() == 1);
     REQUIRE(bench.Step(1));
     CHECK(bench.buffer.PendingPassCount() == 0);
 
     // 다시 그린 것도 바로 버려지면 몇 프레임 쉬고 다시 그린다. 그때까지 잊지 않는다.
-    bench.renderer.NoteDroppedTarget();
+    bench.renderer.NoteDroppedTargets(1);
     usize redrawn = 0;
     for (uint32 step = 0; step < 8; ++step) {
         REQUIRE(bench.Step(1));
@@ -227,10 +227,10 @@ TEST(UiWorld_WorldWidgetsRedrawLostSurfaces) {
         CHECK(bench.buffer.PendingPassCount() == 0);
     }
 
-    bench.renderer.NoteDroppedTarget();
+    bench.renderer.NoteDroppedTargets(1);
     REQUIRE(bench.Step(1));
     CHECK(bench.buffer.PendingPassCount() == 1);
-    bench.renderer.NoteDroppedTarget();
+    bench.renderer.NoteDroppedTargets(1);
     redrawn = 0;
     for (uint32 step = 0; step < 5; ++step) {
         REQUIRE(bench.Step(1));

@@ -46,14 +46,11 @@ public static class EngineRuntimeCoverage
         }
 
         var failures = new List<CheckFailure>();
-        // 검사하는 동안 소스 트리는 그대로라고 본다(평가 여섯 번이 같은 폴더를 다시 읽지 않게).
-        var snapshot = new SourceTreeSnapshot();
         foreach ((NativePlatform platform, NativeArchitecture architecture) in Platforms)
         {
             foreach (NativeConfiguration configuration in Configurations)
             {
-                var context = new BuildContext(root, Path.Combine(root, "out", "policy-runtime"), platform, architecture, configuration) { Snapshot = snapshot };
-                LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+                LoadedRuleSet rules = PolicySources.Rules(root, rulesAssembly, platform, architecture, configuration);
                 var byName = rules.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
                 var targets = new List<EvaluatedTarget>();
                 foreach (TargetRules target in rules.Targets.Where(target => RuleLoader.SupportsPlatform(target.Type, platform)))

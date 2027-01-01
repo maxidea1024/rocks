@@ -3,13 +3,13 @@
 namespace rocks::editor {
 
 Transaction::Transaction(Allocator& allocator, uint64 id) noexcept
-    : allocator_(allocator), id_(id), title_(allocator), context_(allocator), steps_(allocator),
-      packages_(allocator), copies_(allocator) {
+    : allocator_(allocator), id_(id), oldestSource_(id), title_(allocator), context_(allocator),
+      steps_(allocator), packages_(allocator), copies_(allocator) {
 }
 
 usize Transaction::TargetCount() const noexcept {
     usize count = 0;
-    for (const UniquePtr<TransactionStep>& step : steps_) {
+    for (const TransactionStepLink& step : steps_) {
         count += step->targets.Size();
     }
 
@@ -18,8 +18,8 @@ usize Transaction::TargetCount() const noexcept {
 
 usize Transaction::SnapshotBytes() const noexcept {
     usize bytes = 0;
-    for (const UniquePtr<TransactionStep>& step : steps_) {
-        if (step->IsStructural()) {
+    for (const TransactionStepLink& step : steps_) {
+        if (step.CountsBudget() && step->IsStructural()) {
             bytes += step->structural->SnapshotBytes();
         }
     }
@@ -29,7 +29,13 @@ usize Transaction::SnapshotBytes() const noexcept {
 
 usize Transaction::BoxCount() const noexcept {
     usize count = 0;
-    for (const UniquePtr<TransactionStep>& step : steps_) {
+    for (const TransactionStepLink& step : steps_) {
+        if (!step.CountsBudget()) {
+            // 비어 있지 않은 거래임은 세야 한다.
+            ++count;
+            continue;
+        }
+
         if (step->IsStructural()) {
             count += step->structural->BoxCount();
             continue;
@@ -47,7 +53,7 @@ usize Transaction::BoxCount() const noexcept {
 
 usize Transaction::ConfirmedCount() const noexcept {
     usize count = 0;
-    for (const UniquePtr<TransactionStep>& step : steps_) {
+    for (const TransactionStepLink& step : steps_) {
         if (step->IsStructural()) {
             ++count;
             continue;
@@ -64,7 +70,7 @@ usize Transaction::ConfirmedCount() const noexcept {
 }
 
 bool Transaction::HasEdit(ObjectHandle object) const noexcept {
-    for (const UniquePtr<TransactionStep>& step : steps_) {
+    for (const TransactionStepLink& step : steps_) {
         for (const UniquePtr<TransactionTarget>& target : step->targets) {
             if (target->object != object) {
                 continue;
@@ -82,7 +88,7 @@ bool Transaction::HasEdit(ObjectHandle object) const noexcept {
 }
 
 bool Transaction::HasStructural() const noexcept {
-    for (const UniquePtr<TransactionStep>& step : steps_) {
+    for (const TransactionStepLink& step : steps_) {
         if (step->IsStructural() && step->structural->TouchesObjects()) {
             return true;
         }

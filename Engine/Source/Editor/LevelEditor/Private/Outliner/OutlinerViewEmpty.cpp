@@ -7,8 +7,8 @@
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -36,7 +36,7 @@ void OutlinerView::SetMainFrameCommands(SharedPtr<const ui::CommandList> command
 
 Result<void> OutlinerView::BuildEmptyArea() noexcept {
     auto area = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto row = SharedPtr<ui::WrapStack>::TryMake(allocator_, allocator_);
     if (!area || !row) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -44,6 +44,8 @@ Result<void> OutlinerView::BuildEmptyArea() noexcept {
     emptyArea_ = area.Value();
     emptyRow_ = row.Value();
     emptyButtons_.Clear();
+    emptyRow_->SetUseAllottedSize(true);
+    emptyRow_->SetLineAlignment(ui::StackAlignment::Center);
     // 테마 값은 ApplyStyles가 다시 준다(붙기 전에는 기본 단계 값).
     const float gap = DefaultMetricValue(ui::CustomDialogButtonGapMetric);
     Result<void> built = emptyArea_->TryAddSlot(empty_, {.alignment = ui::StackAlignment::Center});
@@ -56,8 +58,7 @@ Result<void> OutlinerView::BuildEmptyArea() noexcept {
         }
 
         if (built && !emptyButtons_.IsEmpty()) {
-            built = emptyArea_->TryAddSlot(
-                emptyRow_, {.before = gap, .alignment = ui::StackAlignment::Center});
+            built = emptyArea_->TryAddSlot(emptyRow_, {.before = gap});
         }
     }
 
@@ -106,7 +107,7 @@ Result<void> OutlinerView::AddEmptyAction(Guid id) noexcept {
     }
 
     if (built) {
-        built = emptyRow_->TryAddSlot(button.Value(), {.alignment = ui::StackAlignment::Center});
+        built = emptyRow_->TryAddChild(button.Value());
     }
 
     if (built) {
@@ -122,23 +123,15 @@ void OutlinerView::ApplyEmptySpacing(float gap) noexcept {
     }
 
     // 단추 줄 위와 단추 사이 간격이다(CustomDialog.ButtonGap 테마 값 — 38장 세부 6).
-    const auto update = [](ui::StackPanel& panel, const ui::Element& child, float before) noexcept {
-        const ui::StackSlot* slot = panel.FindSlotLayout(child);
-        if (slot == nullptr || slot->before == before) {
-            return;
-        }
-
-        ui::StackSlot next = *slot;
-        next.before = before;
-        WarnOutlinerFailure(panel.SetSlotLayout(child, next), "space the empty view");
-    };
-    if (!emptyButtons_.IsEmpty()) {
-        update(*emptyArea_, *emptyRow_, gap);
+    WarnOutlinerFailure(emptyRow_->SetSpacing({gap, gap}), "space the empty view");
+    const ui::StackSlot* const slot = emptyArea_->FindSlotLayout(*emptyRow_);
+    if (slot == nullptr || slot->before == gap) {
+        return;
     }
 
-    for (usize at = 1; at < emptyButtons_.Size(); ++at) {
-        update(*emptyRow_, *emptyButtons_[at], gap);
-    }
+    ui::StackSlot next = *slot;
+    next.before = gap;
+    WarnOutlinerFailure(emptyArea_->SetSlotLayout(*emptyRow_, next), "space the empty view");
 }
 
 bool OutlinerView::CheckEmptyArea() const noexcept {

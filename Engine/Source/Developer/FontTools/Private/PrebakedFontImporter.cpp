@@ -445,18 +445,13 @@ Result<void> WriteFont(AssetImportContext& context, ObjectHandle font, PrebakedF
 
 // 출력을 만들고 채운다. 이름이 찼거나 길다는 오류, 화소의 저장, 취소는 모두 에셋의 칸을 쓰기 전에
 // 끝난다. 열린 채 하는 재임포트는 이미 쓴 칸을 되돌리지 않기 때문이다.
-Result<void> WriteOutputs(AssetImportContext& context, TypeId fontType,
+Result<void> WriteOutputs(AssetImportContext& context, ObjectHandle font,
                           const BakeSettings& settings, PrebakedProgress& progress,
                           PrebakedResult& result) noexcept {
     Allocator& allocator = context.Registry().ObjectAllocator();
     const Span<const GlyphCell> cells = result.builder.Cells().View();
     const PageLayout& layout = result.layout;
     const usize pageCount = layout.pages.Size();
-    auto font = context.Output({}, fontType);
-    if (!font) {
-        return Result<void>::Failure(font.Error());
-    }
-
     Array<ObjectHandle> pages(allocator);
     for (usize index = 0; index < pageCount; ++index) {
         auto key = TryFormat(allocator, "Page{}", index);
@@ -523,7 +518,29 @@ Result<void> WriteOutputs(AssetImportContext& context, TypeId fontType,
         }
     }
 
-    return WriteFont(context, font.Value(), data, pages.View());
+    return WriteFont(context, font, data, pages.View());
+}
+
+// font가 있던 글꼴이면 Prebaked인지 본다. 종류를 On Demand로 되돌린 글꼴에도 임포트 기록이 남아
+// 있어 재임포트가 여기까지 온다.
+Result<void> CheckFontType(AssetImportContext& context, ObjectHandle font) noexcept {
+    if (!context.IsExistingOutput(font)) {
+        return Result<void>::Success();
+    }
+
+    auto borrowed = context.Registry().Resolve<Font>(context.Access(), font);
+    auto value = borrowed ? borrowed.Value().Get() : Result<Font*>::Failure(borrowed.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    if (value.Value()->cacheType == FontCacheType::Prebaked) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogFontTools, "This font is On Demand. Change its Font Type to Prebaked to bake it "
+                             "again.");
+    return context.Fail(AssetDiagnosticCode::FontNotPrebaked, ErrorCode::Unsupported);
 }
 
 } // namespace
@@ -550,6 +567,16 @@ Result<void> PrebakedFontImporter::Import(AssetImportContext& context) noexcept 
                    "Fonts cannot be baked because this program did not set the function that draws "
                    "glyphs (PrebakedFontImporter::SetBaker)");
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 굽기 전에 본다. 큰 글꼴의 굽기는 오래 걸린다.
+    const auto font = context.Output({}, info_.outputType);
+    if (!font) {
+        return Result<void>::Failure(font.Error());
+    }
+
+    if (auto checked = CheckFontType(context, font.Value()); !checked) {
+        return checked;
     }
 
     Allocator& allocator = context.Registry().ObjectAllocator();
@@ -579,7 +606,7 @@ Result<void> PrebakedFontImporter::Import(AssetImportContext& context) noexcept 
         return baked;
     }
 
-    return WriteOutputs(context, info_.outputType, settings, progress, result);
+    return WriteOutputs(context, font.Value(), settings, progress, result);
 }
 
 Result<void> RegisterPrebakedFontImporter(void* state, AssetImporterTable& table,

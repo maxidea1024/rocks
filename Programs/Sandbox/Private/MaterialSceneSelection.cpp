@@ -1,10 +1,14 @@
 #include "MaterialSceneSelection.h"
 
+#include <Core/Diagnostics/Log.h>
+
 using namespace rocks;
 
 namespace sandbox {
 
 namespace {
+
+inline constexpr LogCategory LogSandboxSelfTest{"Sandbox.SelfTest"};
 
 StringView selectedScenes;
 
@@ -53,6 +57,19 @@ bool MaterialSceneSelected(StringView name) noexcept {
     }
 
     return false;
+}
+
+bool BeginMaterialScene(StringView name) noexcept {
+    const bool isSelected = MaterialSceneSelected(name);
+    if (isSelected) {
+        Log::Info(LogSandboxSelfTest, "Self-test scene {Scene} begins", name);
+    }
+
+    return isSelected;
+}
+
+void BeginMaterialSceneItem(StringView scene, StringView item) noexcept {
+    Log::Info(LogSandboxSelfTest, "Self-test scene {Scene} begins: {Item}", scene, item);
 }
 
 } // namespace sandbox

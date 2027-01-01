@@ -24,7 +24,9 @@ ROCKS_NETTRANSPORT_API Result<void>
 RegisterNetTransportSettings(config::ConfigContext& context) noexcept;
 
 // 지금 CVar 값을 desc에 넣는다(serverKey와 소켓 주소는 건드리지 않는다). 이미 만든 끝점에는
-// 영향이 없다. 설정 문맥이 묶인 스레드에서만 부른다(아니면 Fatal — CVar::Get 계약).
+// 영향이 없다. serverKey가 있으면 서버의 값이고 수신 lane을 쓴다. 메모리 망을 쓰는 서버는 부른 뒤에
+// receiveMode를 Inline으로 되돌린다. 설정 문맥이 묶인 스레드에서만 부른다(아니면 Fatal — CVar::Get
+// 계약).
 ROCKS_NETTRANSPORT_API void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept;
 
 // net.sim.*가 말하는 망 조건이다. preset이 있으면 거기서 시작하고, 기본값이 아닌 항목이 덮는다.

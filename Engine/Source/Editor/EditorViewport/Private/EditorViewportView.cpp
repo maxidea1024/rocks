@@ -966,6 +966,22 @@ void EditorViewportView::TrackPointer(const Optional<EditorViewportPointer>& poi
     }
 }
 
+SceneViewCamera EditorViewportView::ShownCamera() const noexcept {
+    const EditorViewportCamera& camera = navigation_.Camera();
+    SceneViewCamera shown;
+    shown.location = camera.ViewLocation();
+    shown.rotation = camera.ViewRotation();
+    shown.fovDegrees = camera.fovDegrees;
+    shown.size = pixelSize_;
+    if (!camera.IsPerspective()) {
+        // 배치 전이면 폭을 모르므로 한 픽셀의 길이만 남는다.
+        shown.orthoWidth =
+            camera.OrthoUnitsPerPixel() * static_cast<double>(pixelSize_.x > 0 ? pixelSize_.x : 1);
+    }
+
+    return shown;
+}
+
 Optional<IntVec2> EditorViewportView::PixelAt(Vec2 position) const noexcept {
     const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
     if (!bounds) {

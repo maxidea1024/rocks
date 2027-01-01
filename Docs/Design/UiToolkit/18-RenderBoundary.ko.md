@@ -177,7 +177,7 @@ UW6 구현 범위는 UiDemo까지였다. Sandbox 연결은 UT5에서 렌더 세�
 - **한계.**
   - 장면 packet은 렌더 lane packet과 같은 검사(`LaneTransferable` + `CheckLaneTransfer`)를 받는다. 리플렉션하지 않은 struct 안의 게임 주소(raw 포인터 필드)는 렌더 lane packet과 마찬가지로 잡지 못한다(RenderBase 5.2절의 같은 한계).
   - 정점은 매 프레임 전체 업로드다(바뀐 범위 갱신은 후속).
-  - 텍스처 영역 갱신은 UW2와 같이 전체 갱신이다(GX8 대기).
+  - 글리프·벡터 그림 atlas는 바뀐 사각형만 올린다(49.7절). 그 밖의 갱신 텍스처(웹 화면·도구 그림)는 전체 갱신이다.
 
 ### 18.9 배경 흐림 품질 — Dual Kawase(BQ1, 2026-12-09)
 

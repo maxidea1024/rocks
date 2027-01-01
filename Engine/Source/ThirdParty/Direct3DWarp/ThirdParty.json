@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "kind": "binary",
+  "name": "Direct3DWarp",
+  "version": "1.0.23",
+  "package": {
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg",
+    "sha256": "700769c2beeea43561f0a0e4337532fbd712be37db8a005ab72f17823f34f3f5",
+    "size": 15639213
+  },
+  "hosts": {
+    "windows-x64": {
+      "files": [
+        {
+          "path": "d3d10warp.dll",
+          "packagePath": "build/native/bin/x64/d3d10warp.dll",
+          "sha256": "8b8b327d7c8afad4b0af38a0720b218194947e861d3bf2853bfb79c45d40377d",
+          "blake3": "c1e1e773a7950fb08fe9b6da00899d310a76aeb5e4287b7e855986b78d83fac8",
+          "size": 7892792,
+          "role": "test"
+        },
+        {
+          "path": "LICENSE.TXT",
+          "packagePath": "LICENSE.TXT",
+          "sha256": "a6fd66c78e54504c81877fd7371197ef86af236c0646088ffad411b882eb244b",
+          "blake3": "692a4f9ad7bf6db79eef85ad56e7149cc5a12fec36a1a2fafc65413cf446839c",
+          "size": 13044,
+          "role": "notice"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Software Direct3D device (WARP) for renderer tests only. The d3d10warp.dll in System32 differs per OS build, and 10.0.26100.10248 crashes in its shader compiler and returns ray hits nearer than TMin, so tests load this pinned copy by full path before the first Direct3D device (Docs/Design/PinnedWarp.ko.md).",
+    "The files come from the official NuGet package Microsoft.Direct3D.WARP. bootstrap verifies the package and file SHA-256 and copies the files to the user store. No files are committed to the repository.",
+    "License: LICENSE.TXT of the package (Microsoft Software License Terms, Microsoft Direct3D WARP). Version 1.0.23 is the first version whose distributable files.txt lists d3d10warp.dll; earlier versions are for testing only. Rocks does not distribute the file: the role test keeps it out of the files copied next to executables, and no Release Game target reaches the module that loads it."
+  ]
+}

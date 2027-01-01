@@ -380,6 +380,27 @@ TEST(NetClientStart_StopsWaitingInTime) {
     }
 }
 
+// 멈춘 시간은 시한에 들지 않는다. 기다리던 것이 오면 시작하고, 오지 않으면 남은 시간 뒤에 떠난다.
+TEST(NetClientStart_StallsAreNotTheTimeout) {
+    for (const bool comes : {true, false}) {
+        Match match(1000);
+        match.Login();
+        match.Settle();
+        match.Allow();
+        match.Run(Second / 2);
+        CHECK(match.Host().State() == NetHostState::Playing);
+        match.game.table.network.Advance(uint64{30 * Second} * FrameNs);
+        if (comes) {
+            (void)match.game.SpawnGameState();
+        }
+
+        match.Run(10);
+        CHECK(match.Host().State() == (comes ? NetHostState::Started : NetHostState::Playing));
+        match.Run(Second / 2);
+        CHECK(match.Host().State() == (comes ? NetHostState::Started : NetHostState::Offline));
+    }
+}
+
 // 시한이 0이면 끝없이 기다리되, 무엇을 기다리는지 10초마다 남긴다.
 TEST(NetClientStart_ReportsWhatItWaitsFor) {
     GameLogCounter logs(NetAllocator());

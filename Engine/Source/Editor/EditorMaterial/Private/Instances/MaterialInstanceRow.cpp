@@ -101,6 +101,8 @@ StringView MaterialInstanceCellField(MaterialInstanceCell cell) noexcept {
         return "sparseVolumeTexture";
     case MaterialInstanceCell::VirtualTexture:
         return "virtualTexture";
+    case MaterialInstanceCell::Font:
+        return "font";
     case MaterialInstanceCell::SceneTexture:
         return "sceneTexture";
     }
@@ -217,6 +219,11 @@ void ShowMaterialInstanceRow(const MaterialInstanceRow& row,
         object.virtualTexture = {};
         object.virtualTexture.assetId = AssetId{row.own.value.asset};
         break;
+    case MaterialInstanceCell::Font:
+        object.font = {};
+        object.font.font.assetId = AssetId{row.own.value.asset};
+        object.font.page = row.own.value.fontPage;
+        break;
     case MaterialInstanceCell::SceneTexture:
         object.sceneTexture = row.own.sceneTexture;
         break;
@@ -285,6 +292,10 @@ MaterialInstanceRowValue TakeMaterialInstanceRow(const MaterialInstanceRow& row,
         break;
     case MaterialInstanceCell::VirtualTexture:
         out.value.asset = object.virtualTexture.assetId.value;
+        break;
+    case MaterialInstanceCell::Font:
+        out.value.asset = object.font.font.assetId.value;
+        out.value.fontPage = object.font.page;
         break;
     case MaterialInstanceCell::SceneTexture:
         // 원래 이름을 그대로 쓰면 덮지 않은 것과 같다(UE CopyToSourceInstance).

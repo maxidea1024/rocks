@@ -58,7 +58,7 @@ bool HasNodeType(NamePool& names, const MaterialInstanceParameter& parameter,
     return name && name.Value().View() == type;
 }
 
-// 종류의 칸이다. 에셋 클래스가 아직 없는 종류는 칸이 없다(텍스처 컬렉션, 파라미터 컬렉션, 글꼴).
+// 종류의 칸이다. 에셋 클래스가 아직 없는 종류는 칸이 없다(텍스처 컬렉션, 파라미터 컬렉션).
 MaterialInstanceCell CellOf(MaterialParameterType type) noexcept {
     switch (type) {
     case MaterialParameterType::Scalar:
@@ -80,8 +80,9 @@ MaterialInstanceCell CellOf(MaterialParameterType type) noexcept {
         return MaterialInstanceCell::Mask;
     case MaterialParameterType::StaticEnum:
         return MaterialInstanceCell::Number;
-    case MaterialParameterType::TextureCollection:
     case MaterialParameterType::Font:
+        return MaterialInstanceCell::Font;
+    case MaterialParameterType::TextureCollection:
     case MaterialParameterType::ParameterCollection:
         return MaterialInstanceCell::None;
     }

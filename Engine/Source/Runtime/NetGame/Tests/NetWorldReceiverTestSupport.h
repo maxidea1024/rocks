@@ -52,6 +52,9 @@ struct ClientWorld {
 
     bool HasAuthority(ObjectHandle actor) noexcept;
 
+    // 받는 것 없이, 멈추지 않고 이만큼 돈다. nowNs를 한 번에 옮기면 멈춘 것이다.
+    void Elapse(uint64 ns) noexcept;
+
     SystemAllocator allocator;
     // World의 객체와 장부를 실패시킨다.
     rocks::test::NFailAllocator objects{allocator};

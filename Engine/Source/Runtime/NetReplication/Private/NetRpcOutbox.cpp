@@ -352,17 +352,18 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
         return {.drop = NetRpcDrop::NoMemory};
     }
 
+    const CallTime called{.ns = nowNs, .watched = clock_.At(nowNs)};
     return direct && literals.unregistered.IsEmpty()
-               ? Deliver(target, rpc, values, literals, nowNs)
-               : Hold(target, object, rpc, Move(values), Move(literals), nowNs);
+               ? Deliver(target, rpc, values, literals, called)
+               : Hold(target, object, rpc, Move(values), Move(literals), called);
 }
 
 NetRpcSubmit NetRpcOutbox::Deliver(const Target& target, uint32 rpc, const NetRpcArguments& values,
-                                   NetRpcLiterals& literals, uint64 calledNs) noexcept {
+                                   NetRpcLiterals& literals, const CallTime& called) noexcept {
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     const FunctionNetMeta& net = schema.Net();
     SharedPtr<const Call> call;
-    if (const NetRpcSubmit encoded = Encode(target, rpc, values, literals, calledNs, call);
+    if (const NetRpcSubmit encoded = Encode(target, rpc, values, literals, called, call);
         encoded.drop != NetRpcDrop::None) {
         if (encoded.drop == NetRpcDrop::NoMemory && net.reliable) {
             FailReceivers(target, schema);
@@ -402,7 +403,7 @@ NetRpcSubmit NetRpcOutbox::Deliver(const Target& target, uint32 rpc, const NetRp
 }
 
 NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc, const NetRpcArguments& values,
-                                  NetRpcLiterals& literals, uint64 calledNs,
+                                  NetRpcLiterals& literals, const CallTime& called,
                                   SharedPtr<const Call>& out) noexcept {
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     const auto buffer = TryTakeRpcBuffer(scratch_, settings_, schema.Net().reliable);
@@ -436,7 +437,7 @@ NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc, const NetRpc
     call.part = target.reference.part;
     call.number = static_cast<uint8>(rpc);
     call.reliable = schema.Net().reliable;
-    call.calledNs = calledNs;
+    call.called = called;
     if (lost || !call.bits.TryAppend(writer.View())) {
         return {.drop = NetRpcDrop::NoMemory};
     }
@@ -593,7 +594,8 @@ bool NetRpcOutbox::MustWait(uint32 connection, const Call& call) const noexcept 
         case NetRecordState::None:
         case NetRecordState::Destroying:
             // 판정받지 못하는 것이 뒤의 RPC까지 영영 막지 않게 한다.
-            if (!IsJudged(target.object) && nowNs_ - call.calledNs < NetMsToNs(MaxArgumentWaitMs)) {
+            if (!IsJudged(target.object) &&
+                clock_.Now().NsSince(call.called.watched) < NetMsToNs(MaxArgumentWaitMs)) {
                 return true;
             }
 
@@ -1012,6 +1014,7 @@ bool NetRpcOutbox::HasReliable(uint32 connection, uint32 index) const noexcept {
 void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
     replication_->RequireNotSending();
     nowNs_ = nowNs;
+    clock_.Update(nowNs);
     if (quietCuts_ != 0 && nowNs >= nextCutWarningNs_) {
         // 뒤에 잃는 것이 없으면 위의 경고가 이 수를 말할 기회가 없다.
         Log::Warning(LogNetRepl,
@@ -1066,7 +1069,7 @@ void NetRpcOutbox::BeginPass(uint64 nowNs) noexcept {
                     return NetRpcDrop::PartGone;
                 }
 
-                return !call.reliable && waiting.waited && nowNs - call.calledNs >= lifeNs
+                return !call.reliable && waiting.waited && nowNs - call.called.ns >= lifeNs
                            ? NetRpcDrop::UnreliableExpired
                            : NetRpcDrop::None;
             };

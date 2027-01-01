@@ -89,6 +89,7 @@ internal static partial class SelfTests
         ThirdPartyKindTests.Register(suite);
         ThirdPartyStoreTests.Register(suite, options);
         ShaderToolPolicyTests.Register(suite, options);
+        PinnedWarpTests.Register(suite, options);
         suite.Add("Policy.RepositoryPlatform", () => NoFailures(PolicyChecks.PlatformBoundary(options.Root)));
         suite.Add("Policy.RepositoryTargetMacros", () => NoFailures(PolicyChecks.TargetMacros(options.Root)));
         suite.Add("Policy.RepositoryTargetIntrinsics", () => NoFailures(PolicyChecks.TargetIntrinsics(options.Root)));
@@ -811,6 +812,7 @@ internal static partial class SelfTests
         RegisterLocalizationPolicy(suite, options);
         RegisterPluginPolicy(suite, options);
         RegisterModuleTypePolicy(suite, options);
+        RegisterModularConstantPolicy(suite, options);
         RegisterTestOnlyPolicy(suite, options);
         RegisterTargetReachPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",

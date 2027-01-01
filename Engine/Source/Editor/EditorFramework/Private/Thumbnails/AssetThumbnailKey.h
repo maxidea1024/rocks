@@ -9,6 +9,7 @@
 namespace rocks {
 
 class AssetIndex;
+class EditorPackageSet;
 
 } // namespace rocks
 
@@ -20,6 +21,11 @@ struct AssetThumbnailKeyOptions {
     AssetId subject{};
     // 대상과 같은 타입인 에셋은 Soft 의존도 따른다.
     bool followsSoft = false;
+    // 대상의 파일 이름도 넣는다. 지문은 경로를 보지 않는다.
+    bool showsName = false;
+    // 저장하지 않은 열린 패키지가 지금 가리키는 에셋도 따른다. 색인은 저장된 의존만 안다(null이면
+    // 색인만 본다).
+    EditorPackageSet* packages = nullptr;
     // 내용과 의존을 넣지 않는다. 에셋 id와 판 번호만의 키이고 closure는 빈다.
     bool isSnapshot = false;
 };
@@ -31,7 +37,7 @@ struct AssetThumbnailKeyOptions {
 //
 // closure에 대상과 닿은 에셋 id를 id 순으로 쓴다(덮어쓴다 — 저장하지 않은 변경을 섞을 때 쓴다).
 // painterVersion은 그리는 함수가 바뀔 때 올리는 번호다. options는 등록이 더 정하는 것이다. 오류:
-// 대상이 색인에 없음 NotFound, 같은 id가 둘 AlreadyExists, 할당 실패.
+// 대상이 색인에 없음 NotFound, 같은 id가 둘 AlreadyExists, packages의 참조를 읽는 오류, 할당 실패.
 //
 // 사용 예:
 //   Array<AssetId> closure(allocator);

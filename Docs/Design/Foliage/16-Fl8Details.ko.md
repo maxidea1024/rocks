@@ -211,7 +211,7 @@ UE `ExecuteGrowthCycle`의 차례다. 3.4절을 식으로 적는다.
 
 - `PlantNodePin`에 `isOptional`과 `allowsMany`를 더한다. 계획의 단계는 입력을 (핀, 앞 단계)의 목록으로 갖고, 계산은 핀 번호로 값들을 얻는다. 지문에는 어느 핀의 것인지도 넣는다.
 - `PlantPinType`에 설정 묶음 열을 더한다. `PlantValue`는 설정 묶음 하나(`PlantGrowthLayer`)도 담는다. 같은 노드가 재경유로 두 번 온 것은 하나로 센다.
-- **NodeGraph의 펴기.** `FlattenCollapsedGraphs`는 접힌 노드의 입력 경계 하나에 간선이 여럿이면 멈췄다. 여럿을 받는 Data 핀을 쓰는 첫 도메인이 여기다. 인자 `FlattenSharedInputs::Link`를 주면 경계 핀의 `maxEdges`까지 받아 간선마다 안쪽의 받는 핀에 잇는다(NodeGraph 10.1절 개정 94). 기본은 예전과 같아 다른 도메인은 달라지지 않는다. 그 함수는 안쪽 핀이 몇을 받는지 모른다. 하나만 받는 핀에 여럿이 오면 식물 그래프의 계획이 "연결이 여럿"으로 알린다.
+- **NodeGraph의 펴기.** `FlattenCollapsedGraphs`는 접힌 노드의 입력 경계 하나에 간선이 여럿이면 멈췄다. 여럿을 받는 Data 핀을 쓰는 첫 도메인이 여기다. 인자 `FlattenSharedInputs::Link`를 주면 경계 핀의 `maxEdges`까지 받아 간선마다 안쪽의 받는 핀에 잇는다(NodeGraph 10.1절 개정 95). 기본은 예전과 같아 다른 도메인은 달라지지 않는다. 그 함수는 안쪽 핀이 몇을 받는지 모른다. 하나만 받는 핀에 여럿이 오면 식물 그래프의 계획이 "연결이 여럿"으로 알린다.
 
 **값을 섞기 좋게.** 설정 노드를 Grower 둘에 이으면 값을 한 곳에서 고칠 수 있다. 이것이 Grower 안의 값과 따로 노드를 두는 까닭이다. 설정 노드를 고르면 보일 것이 없다고 적는다.
 

@@ -2,11 +2,14 @@
 
 #include "AgentObjectText.h"
 #include "AgentTypes.h"
+#include "AgentValueReader.h"
 #include "AgentValueWriter.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Commands/CommandScope.h>
+#include <EditorBackend/Transactions/StepClaim.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorLabels.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
@@ -27,6 +30,8 @@ constexpr StringView DefaultEditTitle = "Agent Edit";
 constexpr usize MaxOperations = 500;
 // 모르는 타입 이름에 견줄 이름을 몇 개 알려 줄지다.
 constexpr usize SuggestedTypes = 8;
+// 바뀐 값을 보일 글의 상한이다.
+constexpr usize MaxShownValueBytes = 160;
 
 // 자주 쓰는 배치 값의 짧은 이름이다.
 struct PlacementField {
@@ -43,14 +48,16 @@ constexpr PlacementField PlacementFields[] = {
 } // namespace
 
 AgentLevelEdit::AgentLevelEdit(Allocator& allocator, EditorLevelSession& levels,
-                               AgentObjectIds& ids, const AssetIndex* assets) noexcept
+                               AgentObjectIds& ids, const AssetIndex* assets,
+                               const AgentLevelView& view) noexcept
     : allocator_(allocator), levels_(levels), world_(*levels.GetWorld()), ids_(ids),
-      references_(allocator, world_, ids, assets) {
+      references_(allocator, world_, ids, assets), view_(view), made_(allocator) {
     header_.document = levels.Document()->Id();
     header_.origin = CommandOrigin::Remote;
 }
 
-bool AgentLevelEdit::Run(JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentLevelEdit::Run(JsonValue arguments, AgentLevelEditRecord& record,
+                         StringBuilderBase& out) noexcept {
     const JsonValue operations = arguments.IsValid() ? arguments.Find("ops") : JsonValue();
     if (!operations.IsArray() || operations.Size() == 0 || operations.Size() > MaxOperations) {
         static_cast<void>(
@@ -59,8 +66,10 @@ bool AgentLevelEdit::Run(JsonValue arguments, StringBuilderBase& out) noexcept {
     }
 
     const JsonValue title = arguments.Find("title");
-    const CommandResult begun = levels_.Commands().BeginTransaction(
-        header_, title.IsString() ? title.GetString() : DefaultEditTitle);
+    const StringView named = title.IsString() && !title.GetString().TrimAscii().IsEmpty()
+                                 ? title.GetString().TrimAscii()
+                                 : DefaultEditTitle;
+    const CommandResult begun = levels_.Commands().BeginTransaction(header_, named);
     if (!begun.IsSuccess()) {
         WriteAgentCommandFailure(begun, out);
         return false;
@@ -68,11 +77,13 @@ bool AgentLevelEdit::Run(JsonValue arguments, StringBuilderBase& out) noexcept {
 
     header_.transactionId = begun.transactionId;
     AgentValueWriter writer(allocator_, world_, references_, levels_.Commands(), header_);
+    AgentValueReader reader(allocator_, world_, references_);
+    AgentLevelEditRecord noted(allocator_);
     StringBuilder<512> created(allocator_);
     StringBuilder<256> why(allocator_);
     usize failed = operations.Size();
     for (usize index = 0; index < operations.Size(); ++index) {
-        const Operation operation{operations.At(index), writer, created, why};
+        const Operation operation{operations.At(index), writer, reader, noted, created, why};
         if (!operation.json.IsObject()) {
             why.Append("expected an object");
         }
@@ -103,8 +114,105 @@ bool AgentLevelEdit::Run(JsonValue arguments, StringBuilderBase& out) noexcept {
         return false;
     }
 
+    noted.transaction = begun.transactionId;
+    // 제목이 없어도 되돌릴 수는 있다.
+    static_cast<void>(noted.title.TryAssign(named));
+    record = Move(noted);
     static_cast<void>(out.TryAppend(created.IsEmpty() ? StringView("ok\n") : created.View()));
     return true;
+}
+
+bool AgentLevelEdit::ReadShown(const Operation& operation, ObjectHandle object, StringView path,
+                               String& out) noexcept {
+    out.Clear();
+    StringBuilder<256> line(allocator_);
+    if (!operation.reader.WritePath(object, path, line) || line.HasFailed()) {
+        return false;
+    }
+
+    // " 경로 값\n" 꼴이다(AgentValueReader).
+    const StringView text = line.View().TrimAscii();
+    const usize space = text.Find(" ");
+    if (space == IndexNone) {
+        return false;
+    }
+
+    const StringView value = text.SliceBytes(space + 1, text.ByteCount() - space - 1);
+    const StringView shown = value.LeftBytesAtCodePoint(MaxShownValueBytes);
+    return out.TryAssign(shown) &&
+           (shown.ByteCount() == value.ByteCount() || out.TryAppend("\xE2\x80\xA6"));
+}
+
+AgentLevelChange* AgentLevelEdit::Note(const Operation& operation, AgentLevelChangeKind kind,
+                                       ObjectHandle object) noexcept {
+    AgentLevelEditRecord& record = operation.record;
+    if (record.changes.Size() >= AgentLevelEditRecord::MaxChanges) {
+        ++record.more;
+        return nullptr;
+    }
+
+    const auto owner = world_.With<Component>(
+        object, [](Component& component) noexcept { return component.GetOwner(); });
+    const ObjectHandle actor = owner ? owner.Value() : object;
+    AgentLevelChange change(allocator_);
+    change.kind = kind;
+    change.actor = AgentActorId(world_, ids_, actor);
+    change.object = owner ? ids_.IdOf(object) : change.actor;
+    change.target = object;
+    if (kind == AgentLevelChangeKind::Attached) {
+        // Actor를 옮기면 그 루트가 붙는다.
+        change.target = RootOf(object);
+        change.slot = AttachmentClaimField;
+    }
+
+    StringBuilder<128> type(allocator_);
+    WriteAgentTypeName(world_, object, type);
+    Result<void> written = change.type.TryAssign(type.View());
+    static_cast<void>(world_.With<Actor>(actor, [&](Actor& value) noexcept {
+        if (written) {
+            written = change.name.TryAssign(value.Label());
+        }
+    }));
+    if (written && owner) {
+        written = world_.Objects().GetName(world_.Access(), object, change.part);
+    }
+
+    if (!written || !record.changes.TryPushBack(Move(change))) {
+        ++record.more;
+        return nullptr;
+    }
+
+    return &record.changes.Last();
+}
+
+void AgentLevelEdit::NoteValue(const Operation& operation, ObjectHandle object, StringView path,
+                               String&& before) noexcept {
+    String after(allocator_);
+    static_cast<void>(ReadShown(operation, object, path, after));
+    if (before.View() == after.View()) {
+        return;
+    }
+
+    const uint32 id = world_.GetOwningActor(object).IsNull() ? AgentActorId(world_, ids_, object)
+                                                             : ids_.IdOf(object);
+    for (AgentLevelChange& known : operation.record.changes) {
+        if (known.kind == AgentLevelChangeKind::Edited && known.object == id &&
+            EqualsIgnoringAsciiCase(known.field.View(), path)) {
+            known.after = Move(after);
+            return;
+        }
+    }
+
+    AgentLevelChange* change = Note(operation, AgentLevelChangeKind::Edited, object);
+    if (change != nullptr && change->field.TryAssign(path)) {
+        PropertyPathBuffer steps;
+        if (ParsePropertyPath(world_.Objects(), world_.Access(), object, path, steps)) {
+            change->slot = steps.View().steps[0].fieldId;
+        }
+
+        change->before = Move(before);
+        change->after = Move(after);
+    }
 }
 
 bool AgentLevelEdit::Succeeded(const Operation& operation, const CommandResult& result) noexcept {
@@ -120,8 +228,9 @@ ObjectHandle AgentLevelEdit::ObjectOf(const Operation& operation, JsonValue id) 
     ObjectHandle object;
     if (id.IsNumber()) {
         const auto number = id.TryGetInt64();
-        object = number && number.Value() > 0 ? ids_.HandleOf(static_cast<uint32>(number.Value()))
-                                              : ObjectHandle{};
+        object = number && number.Value() > 0
+                     ? ids_.ObjectOf(static_cast<uint32>(number.Value()), world_)
+                     : ObjectHandle{};
     } else if (id.IsString()) {
         object = references_.ObjectOf(id.GetString());
     } else {
@@ -174,8 +283,30 @@ ObjectHandle AgentLevelEdit::OwnerOf(AgentValueWriter& writer, ObjectHandle obje
 
 bool AgentLevelEdit::WriteValue(const Operation& operation, ObjectHandle object, StringView path,
                                 JsonValue value) noexcept {
-    return operation.writer.Write(OwnerOf(operation.writer, object, path), path, value,
-                                  operation.why);
+    const ObjectHandle owner = OwnerOf(operation.writer, object, path);
+    for (const ObjectHandle made : made_) {
+        if (made == object || made == owner) {
+            // 새로 만든 것은 통째로 새 것이다.
+            return operation.writer.Write(owner, path, value, operation.why);
+        }
+    }
+
+    String before(allocator_);
+    static_cast<void>(ReadShown(operation, owner, path, before));
+    if (view_.changes != nullptr &&
+        view_.changes->IsEditedSince(view_.cursor, view_.reader, owner, path)) {
+        operation.why.AppendFormat("{} was changed after your last call and is now {}. Send the "
+                                   "edit again if you still want it",
+                                   path, before.View());
+        return false;
+    }
+
+    if (!operation.writer.Write(owner, path, value, operation.why)) {
+        return false;
+    }
+
+    NoteValue(operation, owner, path, Move(before));
+    return true;
 }
 
 bool AgentLevelEdit::Set(const Operation& operation, ObjectHandle object) noexcept {
@@ -258,6 +389,11 @@ bool AgentLevelEdit::Spawn(const Operation& operation) noexcept {
     }
 
     const ObjectHandle actor = spawned.created;
+    if (!made_.TryPushBack(actor)) {
+        operation.why.Append("out of memory");
+        return false;
+    }
+
     // 빈 Actor는 자리를 가지도록 루트를 함께 만든다(배치 패널과 같다).
     if (type == ObjectTypeIdOf<Actor>() &&
         !Succeeded(operation,
@@ -283,6 +419,7 @@ bool AgentLevelEdit::Spawn(const Operation& operation) noexcept {
         return false;
     }
 
+    static_cast<void>(Note(operation, AgentLevelChangeKind::Created, actor));
     operation.out.Append("created ");
     WriteAgentActorLine(world_, ids_, actor, operation.out);
     operation.out.Append("\n");
@@ -317,6 +454,11 @@ bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
         return false;
     }
 
+    if (!made_.TryPushBack(added.created)) {
+        operation.why.Append("out of memory");
+        return false;
+    }
+
     // at·rot·scale은 부모 기준이므로 붙인 뒤에 쓴다.
     if (!parent.IsNull() && !IsSceneComponent(added.created)) {
         operation.why.Append("this component has no place in the scene, so it takes no parent");
@@ -333,6 +475,7 @@ bool AgentLevelEdit::AddComponent(const Operation& operation) noexcept {
         return false;
     }
 
+    static_cast<void>(Note(operation, AgentLevelChangeKind::Created, added.created));
     operation.out.AppendFormat("created #{} ", ids_.IdOf(added.created));
     WriteAgentName(world_, added.created, operation.out);
     operation.out.Append("\n");
@@ -387,8 +530,21 @@ bool AgentLevelEdit::Delete(const Operation& operation) noexcept {
         }
     }
 
-    return Succeeded(operation,
-                     levels_.StructureCommands().DestroyObjects(header_, objects.View()));
+    // 지운 뒤에는 이름을 읽지 못한다.
+    const usize noted = operation.record.changes.Size();
+    for (const ObjectHandle object : objects) {
+        static_cast<void>(Note(operation, AgentLevelChangeKind::Deleted, object));
+    }
+
+    if (Succeeded(operation, levels_.StructureCommands().DestroyObjects(header_, objects.View()))) {
+        return true;
+    }
+
+    while (operation.record.changes.Size() > noted) {
+        static_cast<void>(operation.record.changes.TryPopBack());
+    }
+
+    return false;
 }
 
 bool AgentLevelEdit::Attach(const Operation& operation, ObjectHandle child, JsonValue parent,
@@ -436,13 +592,16 @@ bool AgentLevelEdit::RunOne(const Operation& operation) noexcept {
 
     // 부모부터 바꾼다. at·rot·scale은 새 부모 기준이다.
     const JsonValue parent = operation.json.Find("parent");
-    if (parent.IsValid() && !Attach(operation, object, parent, true)) {
-        return false;
+    if (parent.IsValid()) {
+        if (!Attach(operation, object, parent, true)) {
+            return false;
+        }
+
+        static_cast<void>(Note(operation, AgentLevelChangeKind::Attached, object));
     }
 
     const JsonValue label = operation.json.Find("label");
-    if (label.IsValid() &&
-        !operation.writer.Write(object, Actor::LabelFieldName, label, operation.why)) {
+    if (label.IsValid() && !WriteValue(operation, object, Actor::LabelFieldName, label)) {
         return false;
     }
 

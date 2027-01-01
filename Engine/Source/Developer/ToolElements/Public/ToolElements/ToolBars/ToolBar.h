@@ -91,7 +91,7 @@ public:
 
 protected:
     // 다른 앱으로 옮겨지면 옛 앱에 건 예약을 버린다(그 타이머는 다시 돌지 않는다 — 새 앱의 첫
-    // 측정이 다시 판정한다).
+    // 측정이 다시 판정한다). 처음 붙을 때는 활성 항목을 바로 받아 첫 프레임부터 제 모양이다.
     void OnUiHostServicesChanged() noexcept override;
 
 private:
@@ -118,6 +118,8 @@ private:
     Result<void> MakeOverflowButton() noexcept;
     // 지금 style_로 블록 요소와 넘침 버튼을 다시 짓는다(실패한 블록은 경고 로그를 남기고 계속).
     void RestyleBlocks() noexcept;
+    // 활성 집합에서 스타일을 찾아 받을 값에 적는다. 지금과 다른 것이 있으면 참이다.
+    bool FindStyles(const UiHostServices& host) noexcept;
     // 다음 프레임 시작에 RunRestyle을 예약한다(이미 예약됐으면 그대로).
     void ScheduleRestyle() noexcept;
     // 예약된 스타일(pendingStyle_)을 받아 블록을 다시 짓는다.
@@ -142,6 +144,8 @@ private:
     String styleName_;
     // 그 이름이 활성 집합에 없다고 이미 알렸는지다.
     bool reportedMissingStyle_ = false;
+    // 앱 트리에 한 번이라도 붙어 활성 항목을 찾았는지다.
+    bool foundStyles_ = false;
     // 다음 프레임에 받을 활성 항목이다(배치 중에 읽고 다음 프레임 시작에 적용한다).
     Optional<ToolBarStyle> pendingStyle_{};
     SharedPtr<UiTimer> restyle_;

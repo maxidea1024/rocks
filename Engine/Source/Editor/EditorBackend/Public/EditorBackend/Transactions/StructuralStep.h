@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Result.h>
+#include <EditorBackend/Transactions/StepClaim.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
@@ -174,6 +175,32 @@ public:
     // 아니다, 기록부가 TransactionOutcome::nativeDataFailed에 더한다). 기본은 실패 없음이다.
     virtual StructuralNativeData LastNativeData() const noexcept {
         return {};
+    }
+
+    // 이 단계가 건드리는 자리를 모두 낸다(15장 15.16절 4 — 고른 거래를 거꾸로 쓸 때 뒤의 거래와
+    // 부딪히는지 본다). 기본은 패키지 기준 객체와 만든 객체(CreatedObjects)를 통째로 건드린다고
+    // 본다. 지운 객체를 담던 목록처럼 함께 되돌아가야 하는 자리는 단계가 재정의해 낸다. 자리가
+    // 없는 내용 단계는 부딪히지 않고, 같은 거래의 다른 변경을 되돌릴 때 함께 되돌린다. 오류: 할당
+    // 실패, 지금 객체를 읽지 못한 오류.
+    virtual Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept {
+        struct Anchors final : PackageAnchorVisitor {
+            explicit Anchors(StepClaimVisitor& target) noexcept : claims(target) {
+            }
+
+            void Visit(ObjectHandle anchor) noexcept override {
+                claims.Visit(StepClaim{anchor, {}, StepClaimKind::Exists});
+            }
+
+            StepClaimVisitor& claims;
+        };
+
+        Anchors anchors(visitor);
+        VisitPackageAnchors(anchors);
+        for (const ObjectHandle created : CreatedObjects()) {
+            visitor.Visit(StepClaim{created, {}, StepClaimKind::Exists});
+        }
+
+        return Result<void>::Success();
     }
 };
 

@@ -49,33 +49,63 @@ uint64 BytesOf(const Array<T>& values) noexcept {
     return static_cast<uint64>(values.Size()) * sizeof(T);
 }
 
+uint64 LodBytes(const StaticMeshBuildResult& lod) noexcept {
+    return BytesOf(lod.positions) + BytesOf(lod.normals) + BytesOf(lod.tangents) +
+           BytesOf(lod.binormalSigns) + BytesOf(lod.texCoords) + BytesOf(lod.colors) +
+           BytesOf(lod.indices);
+}
+
 uint64 LodBytes(const Array<StaticMeshBuildResult>& lods) noexcept {
     uint64 bytes = 0;
     for (const StaticMeshBuildResult& lod : lods) {
-        bytes += BytesOf(lod.positions) + BytesOf(lod.normals) + BytesOf(lod.tangents) +
-                 BytesOf(lod.binormalSigns) + BytesOf(lod.texCoords) + BytesOf(lod.colors) +
-                 BytesOf(lod.indices);
+        bytes += LodBytes(lod);
     }
 
     return bytes;
 }
 
-// 가장 큰 것의 키와 크기, 그리고 모두 더한 크기다.
+uint64 BuildBytes(const bake_extract::MeshBuild& mesh) noexcept {
+    return LodBytes(mesh.lods) + LodBytes(mesh.reductionBase);
+}
+
+uint64 BuildBytes(const bake_extract::BentMeshBuild& mesh) noexcept {
+    return LodBytes(mesh.lods);
+}
+
+// 먼저 버릴 것의 키와 크기, 그리고 모두 더한 크기다.
 template <typename K>
 struct LargestItem {
     K key{};
     uint64 bytes = 0;
     uint64 total = 0;
+    // 다시 짓는 데 오래 걸려서 나중에 버릴 것이다.
+    bool isCostly = false;
 };
+
+bool IsCostly(const bake_extract::MeshBuild& mesh) noexcept {
+    return mesh.isAssembly || mesh.isDisplaced;
+}
+
+// 휜 모양은 간직한 곧은 메시를 다시 휘기만 하면 된다.
+bool IsCostly(const bake_extract::BentMeshBuild&) noexcept {
+    return false;
+}
+
+bool IsDroppedBefore(uint64 bytes, bool isCostly, uint64 otherBytes, bool isOtherCostly) noexcept {
+    return isCostly != isOtherCostly ? isOtherCostly : bytes > otherBytes;
+}
 
 template <typename K, typename V>
 LargestItem<K> FindLargest(const bake_extract::KeptItems<K, V>& items) noexcept {
     LargestItem<K> largest;
     items.Items().ForEach([&](const K& key, const V& value) noexcept {
-        const uint64 bytes = LodBytes(value.lods);
+        const uint64 bytes = BuildBytes(value);
         largest.total += bytes;
-        if (bytes > largest.bytes) {
+        const bool isCostly = IsCostly(value);
+        if (bytes != 0 && (largest.bytes == 0 ||
+                           IsDroppedBefore(bytes, isCostly, largest.bytes, largest.isCostly))) {
             largest.bytes = bytes;
+            largest.isCostly = isCostly;
             largest.key = key;
         }
     });
@@ -132,7 +162,8 @@ void BakeExtractCache::Trim(uint64 maxBytes) noexcept {
             break;
         }
 
-        if (mesh.bytes >= bent.bytes) {
+        if (bent.bytes == 0 || (mesh.bytes != 0 && !IsDroppedBefore(bent.bytes, bent.isCostly,
+                                                                    mesh.bytes, mesh.isCostly))) {
             (void)meshes.Take(mesh.key);
         } else {
             (void)bentMeshes.Take(bent.key);

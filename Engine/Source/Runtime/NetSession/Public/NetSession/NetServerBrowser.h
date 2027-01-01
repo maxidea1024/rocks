@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetReadWatch.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetSession/NetServerStatus.h>
 #include <NetSocket/NetSocket.h>
@@ -28,6 +29,8 @@ struct NetFoundServer {
     // 글은 콜백 동안만 유효하다.
     const NetServerStatus& status;
     NetAddress address;
+    // 묻고 답이 오기까지다. 그 답을 읽기 앞에 이쪽이 멈춰 있었고 다시 물은 것에도 답이 없었으면
+    // 멈춘 시간이 섞여 있다.
     uint64 rttNs = 0;
 };
 
@@ -102,16 +105,25 @@ private:
         crypto::ChannelPublicKey key;
     };
 
+    // 이쪽이 멈췄다 풀린 뒤에 읽은 답이다. 왕복 시간이 틀리므로 다시 물은 것의 답을 기다린다.
+    struct Held {
+        Found server;
+        NetAddress address;
+        uint64 rttNs = 0;
+        Array<uint8> reply{NetAllocator()};
+    };
+
     struct Query {
         uint32 id = 0;
         bool searchesLan = false;
         bool finished = false;
         bool cancelled = false;
-        uint64 startNs = 0;
+        NetWatchedTime startedAt;
         uint32 sentCount = 0;
         Attempt attempts[AttemptCount];
         Array<NetAddress> targets{NetAllocator()};
         Array<Found> found{NetAllocator()};
+        Array<Held> held{NetAllocator()}; // 모두 found에도 있다
     };
 
     struct Buffers;
@@ -125,8 +137,14 @@ private:
     Result<void> TryAddLanTargets(Array<NetAddress>& targets) const noexcept;
     Result<uint32> TryStart(UniquePtr<Query> query) noexcept;
     Result<void> SendDue(Query& query, uint64 nowNs) noexcept;
-    Result<void> Receive(NetSocket& socket) noexcept;
-    void HandleReply(const NetReceiveSlot& slot) noexcept;
+    // 온 것을 읽는다. 다 비웠으면 참을 돌려준다.
+    Result<bool> Receive(NetSocket& socket, bool isAfterStall) noexcept;
+    void HandleReply(const NetReceiveSlot& slot, bool isAfterStall) noexcept;
+    static bool TryHold(Query& query, const Found& server, const NetReceiveSlot& slot,
+                        uint64 rttNs) noexcept;
+    void Report(Query& query, const NetFoundServer& server) noexcept;
+    // 더 기다리지 않는다. 들고 있던 것을 알리고 질의를 끝낸다.
+    void Finish(Query& query) noexcept;
 
     NetServerBrowserDesc desc_;
     NetServerBrowserHandler* handler_ = nullptr;
@@ -135,6 +153,7 @@ private:
     UniquePtr<NetSocket> sockets_[SocketCount];
     UniquePtr<Buffers> buffers_;
     NetStatBlock lane_;
+    NetReadWatch reads_;
     Array<UniquePtr<Query>> queries_{NetAllocator()};
     uint32 nextId_ = 1;
 };

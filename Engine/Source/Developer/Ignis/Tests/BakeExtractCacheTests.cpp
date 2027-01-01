@@ -1,6 +1,7 @@
 #include "../Private/Extract/Cache/BakeExtractCache.h"
 #include "../Private/Extract/ExtractGameLane.h"
 #include "ExtractBothWays.h"
+#include "IgnisAssemblyMeshFixture.h"
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisSkyCloudFixture.h"
 #include "IgnisSplineMeshFixture.h"
@@ -58,14 +59,6 @@ bool SetDiffuseBoost(Fixture& fixture, AssetId id, float boost) noexcept {
     return EditAsset<Material>(fixture, id, [boost](Material& material) noexcept {
         material.lightBakeSettings.diffuseBoost = boost;
     });
-}
-
-bool UseMesh(Fixture& fixture, CornellPart part, AssetId mesh) noexcept {
-    SoftObjectRef<StaticMesh> reference(fixture.env.allocator);
-    return reference.TryAssign(mesh, "").IsOk() &&
-           fixture.EditPart(part, [&](StaticMeshComponent& component) noexcept {
-               return component.SetStaticMesh(reference);
-           });
 }
 
 // Cornell box 메시의 슬롯 0에 material을 넣는다. box의 물체는 모두 머티리얼을 덮어쓴다.

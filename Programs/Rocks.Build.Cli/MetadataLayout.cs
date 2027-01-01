@@ -126,6 +126,8 @@ public static class MetadataLayout
         // 모듈 폴더 전체를 훑을 때 그 안에 든 다른 모듈의 폴더는 그 모듈 몫이다(1.10절).
         string[] moduleDirectories = [.. (allModules ?? modules).Where(module => !string.IsNullOrWhiteSpace(module.ModuleDirectory))
             .Select(module => context.PathInRoot(module.ModuleDirectory!)).Distinct(PathComparer)];
+        ReflectionHeaderScan.ReadAhead(modules.Where(module => reachable.Contains(module.Name) && module.ImportedMetadata is null && !module.ThirdParty &&
+            !string.IsNullOrWhiteSpace(module.ModuleDirectory)).Select(module => context.PathInRoot(module.ModuleDirectory!)), moduleDirectories, tree);
         var owners = new Dictionary<string, string>(PathComparer);
         var generated = new List<MetadataModule>();
         var reserved = new List<string>();

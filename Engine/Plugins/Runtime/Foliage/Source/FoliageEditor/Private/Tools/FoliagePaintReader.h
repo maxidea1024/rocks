@@ -50,7 +50,8 @@ public:
 private:
     // 쿠킹한 판을 읽는 요청의 끝이다. 요청보다 오래 살 수 있어 나눠 쥔다.
     struct LoadEnd {
-        ErrorCode failure = ErrorCode::None;
+        // 끝날 때까지 NotReady다.
+        ErrorCode failure = ErrorCode::NotReady;
     };
 
     // 메시 타입이면 TypeMismatch다.

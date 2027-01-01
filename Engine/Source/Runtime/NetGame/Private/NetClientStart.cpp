@@ -26,16 +26,18 @@ void NetClientStart::Begin(uint64 nowNs) noexcept {
     reportedNs_ = begunNs_;
 }
 
-void NetClientStart::Allow(const NetPlayerStart& message, uint64 nowNs) noexcept {
+void NetClientStart::Allow(const NetPlayerStart& message, uint64 nowNs,
+                           NetWatchedTime watched) noexcept {
     if (allowedNs_ == 0) {
         allowedNs_ = KeepNonZero(nowNs);
+        allowedAt_ = watched;
         needsPlayerState_ = message.hasPlayerState;
     }
 }
 
 NetStartResult NetClientStart::Update(GameInstance& game, World& world,
                                       const NetWorldReceiver& receiver, uint64 nowNs,
-                                      uint32 timeoutMs) noexcept {
+                                      NetWatchedTime watched, uint32 timeoutMs) noexcept {
     if (HasStarted()) {
         // 서버가 PlayerController를 다시 만들었으면 새것과 잇는다. 아직 오지 않았으면 다음에 한다.
         const auto linked = game.LinkReceivedPlayer(world);
@@ -55,7 +57,7 @@ NetStartResult NetClientStart::Update(GameInstance& game, World& world,
     }
 
     DropFinishedAssets(receiver);
-    const bool late = timeoutMs != 0 && nowNs >= allowedNs_ + NetMsToNs(timeoutMs);
+    const bool late = timeoutMs != 0 && watched.NsSince(allowedAt_) >= NetMsToNs(timeoutMs);
     const NetStartResult keepWaiting = late ? NetStartResult::TimedOut : NetStartResult::Waiting;
     if (IsBlocked(world, receiver)) {
         return keepWaiting;

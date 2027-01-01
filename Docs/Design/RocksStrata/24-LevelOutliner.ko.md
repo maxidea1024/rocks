@@ -61,7 +61,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
   - private `Shell/ShellLevels`(레벨 세션 소유, 창 제목 갱신, 저장 물음, 메뉴 Save·Undo·Redo 연결), `PanelServices::levels`(레벨 세션 포인터 — 패널이 빌린다).
 - LevelEditor 모듈(새 — `Engine/Source/Editor/LevelEditor`, 그룹 Editor, 기능 모듈 목록 `StrataFeatureModules`에 더함)
   - `LevelEditorModule.cpp`(패널 확장·self-check — 레벨 여는 쪽은 셸 `ShellLevels`가 등록한다, STD62 개정 3).
-  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors").
+  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors". 다른 패널도 받으므로 EditorFramework 공개 `DragDrop/`에 둔다).
 - AssetBrowser: 두 번 누르기 → 종류 등록부의 여는 함수(33장 — 처음은 `AssetOpeners()`), New Level은 Add 메뉴·`AssetCreator`(33장 ST8d4c — 처음 STD68은 빈 자리 문맥 메뉴), 세션 `CreateLevel`(EditorBackend — 단계 Create).
 
 ### 24.5 세부
@@ -117,7 +117,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 판정은 `EditorBackend`의 `IsListedInEditor(world, object)` 하나다. Component는 소유 Actor를 따른다. 쓰는 곳: `OutlinerActions::IsHiddenActor`(행, 선택 명령, 부착 후보), `WorldDocument::IsSelectable`, Inspector의 객체 후보.
    - 삭제와 만들기의 거부 문구는 WorldSettings의 것이라 `IsWorldSettingsActor`를 그대로 쓴다. 다른 보이지 않는 Actor는 선택되지 않으므로 편집 명령이 닿지 않는다.
    - 시험: 행 없음, Select All 제외, 선택 관문, Component의 판정, 빈 handle.
-   - Actor 하나만 빼기(개정 15): 클래스가 아니라 놓인 방법 때문에 빠지는 Actor가 있다. 식생으로 놓은 Actor는 사용자의 클래스다([Foliage 9.9절](../Foliage/09-Fl2Details.ko.md)). `Actor::SetListedInOutliner(bool)`이 기본 답을 바꾼다. 클래스가 함수를 재정의했으면 그 답이 먼저다. 저장, 복제, 되돌리기에 들지 않으므로 주인이 Actor가 생길 때마다 다시 부른다. 주인(플러그인)이 없으면 보통 Actor로 보인다. UE의 `bListedInSceneOutliner`는 저장하는 값이라 이 성질이 없다.
+   - Actor 하나만 빼기(개정 16): 클래스가 아니라 놓인 방법 때문에 빠지는 Actor가 있다. 식생으로 놓은 Actor는 사용자의 클래스다([Foliage 9.9절](../Foliage/09-Fl2Details.ko.md)). `Actor::SetListedInOutliner(bool)`이 기본 답을 바꾼다. 클래스가 함수를 재정의했으면 그 답이 먼저다. 저장, 복제, 되돌리기에 들지 않으므로 주인이 Actor가 생길 때마다 다시 부른다. 주인(플러그인)이 없으면 보통 Actor로 보인다. UE의 `bListedInSceneOutliner`는 저장하는 값이라 이 성질이 없다.
    - 바뀜 알림: 값이 바뀌면 `World::OutlinerListRevision()`이 오른다. 편집 World를 한 프레임 돌린 레벨 세션이 `WorldDocument::SyncActorList()`로 견주어, 바뀌었으면 빠진 Actor와 그 Component를 선택에서 기록 없이 빼고 `DocumentListener::OnActorListChanged`로 알린다. Outliner는 다음 프레임에 다시 만든다. 도는 게임의 World에서는 구조가 바뀔 때 다시 만들므로 따로 듣지 않는다.
 
 15. **편집 World의 작업 스레드(개정 13).** `ShellLevels`가 `WorkerScheduler` 하나를 만들어 `EditorLevelSessionConfig::scheduler`로 넘긴다. GC 마킹, navmesh, 지형 grass 배치가 쓴다. 수는 게임 World와 같다(논리 프로세서 − 1, 많아도 `EngineConfig::MaxAutoGcWorkers`). 시작하지 못하면 Warning을 남기고 UI 스레드에서 일한다. 창 없는 명령은 만들지 않는다.
@@ -173,4 +173,5 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
 | 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |
 | 14 | 2026-12-25 | 세부 13: Actor가 정한 부모와 Actor 폴더의 순서, 놓기의 거절(지형 세션, 46장 병합) |
-| 15 | 2026-12-31 | 세부 14: Actor 하나만 목록에서 빼는 `Actor::SetListedInOutliner`와 바뀜 알림(Foliage FL2e의 식생 액터) |
+| 15 | 2027-01-01 | Item Label과 Type 열은 남은 폭을 5:2로 나누고 끌어 바꾼다(UE와 같다). Type이 120으로 고정돼 있어서 패널이 좁으면 이름의 폭이 0이 되고 아이콘이 Type 위에 겹쳤다 |
+| 16 | 2026-12-31 | 세부 14: Actor 하나만 목록에서 빼는 `Actor::SetListedInOutliner`와 바뀜 알림(Foliage FL2e의 식생 액터) |

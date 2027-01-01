@@ -56,7 +56,8 @@ Result<FoliagePaintType> FoliagePaintReader::Read(World& world, FoliageTypeOpene
 }
 
 void FoliagePaintReader::Retry() noexcept {
-    if (loadEnd_ && loadEnd_->failure != ErrorCode::None) {
+    if (loadEnd_ && loadEnd_->failure != ErrorCode::None &&
+        loadEnd_->failure != ErrorCode::NotReady) {
         ticket_ = {};
         loadEnd_ = {};
     }
@@ -161,7 +162,8 @@ Result<void> FoliagePaintReader::Load(World& world, const AssetId& type) noexcep
 
     ticket_ = Move(ticket.Value());
     loadEnd_ = Move(end.Value());
-    return Result<void>::Success();
+    // 방금 만든 에셋은 준비가 끝나야 로더의 테이블에 생긴다. 그 전에 읽으면 없는 에셋으로 보인다.
+    return Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks

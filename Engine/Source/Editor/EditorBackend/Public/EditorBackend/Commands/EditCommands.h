@@ -8,6 +8,7 @@
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
+#include <EditorBackend/Transactions/ReversalPlan.h>
 #include <Object/PropertyPath.h>
 
 namespace rocks::editor {
@@ -245,6 +246,18 @@ public:
     // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").
     CommandResult Undo(const CommandHeader& header) noexcept;
     CommandResult Redo(const CommandHeader& header) noexcept;
+    // 고른 Transaction들을 거꾸로 쓰는 새 Transaction 하나를 더한다(TransactionHistory::Reverse —
+    // Docs/Design/RocksStrata/15-Transactions.ko.md 15.16절, revision을 검사한다). 결과의
+    // transactionId가 그 번호다. 되돌릴 것이 없으면 성공이고 0이다. 일부를 쓰지 못해 모두
+    // 취소했으면 Failed(그 오류)다. outcome은 null이 아니면 되돌린 수와 남긴 수를 받는다.
+    //
+    // 사용 예:
+    //   ReversalOutcome outcome;
+    //   const uint64 ids[] = {turnTransaction};
+    //   auto result = commands.Reverse(header, ids, {}, "Undo Assistant Changes", &outcome);
+    CommandResult Reverse(const CommandHeader& header, Span<const uint64> transactions,
+                          const ReversalFilter& filter, StringView title,
+                          ReversalOutcome* outcome = nullptr) noexcept;
 
     // 문서 선택을 바꾼다(SelectionSet::Apply, 자기 범위 "Select" — UE "Clicking on Elements").
     // 선택은 내용이 아니므로 revision을 검사하지 않고 읽기 전용 문서에서도 된다. 바뀐 것이 없으면

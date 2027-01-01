@@ -24,8 +24,64 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::allowedPrograms",
+      "id": "617abbfc13634c4ba7e064c00b2096f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::attachSelection",
+      "id": "e462043fb6fe4037bfa78e964d15778d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AgentChatUserSettings::customAgents",
       "id": "ba166e6c670e420a9a9e9facc5efae3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::defaultMode",
+      "id": "081c548888c0473e93d86008f75b6a3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::extraInstructions",
+      "id": "24225719db0c43898a437bf1db3f496f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::levelOnlyTools",
+      "id": "671b02c6cacc43c3ab213f0bcf466681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::look",
+      "id": "2cd1c0beb3ec4ad4a08e69bda66933a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::sendKey",
+      "id": "0ca1639a036b42af9219f13db67febad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::showsChats",
+      "id": "9234537867a2400da270064d122f860b",
       "aliases": [],
       "retired": false
     },
@@ -33,6 +89,27 @@
       "kind": "type",
       "name": "rocks::editor::AgentChatCustomAgent",
       "id": "d9581a4fa614412dab37048e5dfebaba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatDefaultMode",
+      "id": "038ace7ce223484291c80f092877e37f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatLook",
+      "id": "924a27014df649c684faa4e3ae566987",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatSendKey",
+      "id": "bde3020394914a2e85f2e7f5a5c95631",
       "aliases": [],
       "retired": false
     },
