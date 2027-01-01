@@ -18,6 +18,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeVm/PlumeVmProgramBuilder.h>
 
+#include <stdio.h>
 #include <string.h>
 
 // 손으로 조립한 시스템이다(PlumeVmProgramBuilder — Docs/Design/Plume/08-Simulation/
@@ -737,6 +738,18 @@ public:
         return matches;
     }
 
+    // level 이상 기록 가운데 앞의 skip개를 건너뛴 나머지 글(template)을 stderr에 찍는다(시험이
+    // 기대와 다를 때 원인 진단용).
+    void PrintAtLeast(LogLevel level, uint32 skip) const noexcept {
+        uint32 seen = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] >= level && seen++ >= skip) {
+                fprintf(stderr, "  log %u \"%s\"\n", static_cast<uint32>(levels[index]),
+                        templates[index]);
+            }
+        }
+    }
+
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
     uint32 count = 0;
@@ -772,6 +785,12 @@ struct BatchLogs {
     uint32 WarningCount() noexcept {
         (void)logs.Pump();
         return capture.CountAtLeast(LogLevel::Warning);
+    }
+
+    // 앞의 skip개를 건너뛴 경고 이상 기록을 찍는다(WarningCount가 기대와 다를 때).
+    void PrintWarnings(uint32 skip) noexcept {
+        (void)logs.Pump();
+        capture.PrintAtLeast(LogLevel::Warning, skip);
     }
 
     SystemAllocator allocator;

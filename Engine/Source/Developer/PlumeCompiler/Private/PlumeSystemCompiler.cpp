@@ -1437,6 +1437,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         return Out::Failure(threads.Error());
     }
 
+    // 즉시 상수 값 메시지는 끝에 둔다(캐시 컴파일이 값을 입히며 끝에 붙이는 차례와 같다 —
+    // 06.12.11절).
+    plume_compiler_detail::MovePlumeLiveValueMessagesLast(request, result);
+
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).
     result.succeeded = SystemCompileNoErrors(result);
 

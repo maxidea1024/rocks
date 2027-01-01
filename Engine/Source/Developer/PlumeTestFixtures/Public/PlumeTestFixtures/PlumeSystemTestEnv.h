@@ -274,8 +274,13 @@ inline usize SystemCount(const PlumeCompiledSystem& compiled,
 // 메시지가 code·subject 하나뿐인가.
 inline bool SystemOnly(const PlumeCompiledSystem& compiled, PlumeCompileMessageCode code,
                        StringView subject) noexcept {
-    return compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
-           compiled.messages[0].subject.View() == subject;
+    const bool only = compiled.messages.Size() == 1 && compiled.messages[0].code == code &&
+                      compiled.messages[0].subject.View() == subject;
+    if (!only) {
+        PrintCompileMessages(compiled.messages);
+    }
+
+    return only;
 }
 
 // A 이미터 그래프의 기본 사슬이다: 이미터 생성이 Emitter.Rate를 쓰고, 입자 생성이 Age, 입자

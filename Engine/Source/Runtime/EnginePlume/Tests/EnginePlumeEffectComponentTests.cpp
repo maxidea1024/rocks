@@ -526,7 +526,12 @@ TEST(EnginePlume_EffectDedicatedServerWorld) {
     CHECK(server.Tick());
     CHECK(!server.IsActive(component));
     CHECK(!server.world->IsPendingDestroy(component));
-    CHECK(logs.WarningCount() == setupWarnings);
+    const uint32 warnings = logs.WarningCount();
+    if (warnings != setupWarnings) {
+        logs.PrintWarnings(setupWarnings);
+    }
+
+    CHECK(warnings == setupWarnings);
 }
 
 // 아직 쓰지 않는 필드를 바꾸면 필드마다 한 번 경고하고, 실행 중 setter는 Unsupported다. 그리기

@@ -3,6 +3,7 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeSystemCollections.h"
 
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -133,6 +134,45 @@ bool BindCopyBytes(Span<const uint8> from, Array<uint8>& to) noexcept {
     return static_cast<bool>(to.TryAppend(from));
 }
 
+// 즉시 상수 하나의 요청 값 고르기다. matched는 이름·타입이 같고 길이도 맞는 요청 값(없으면 null —
+// 기본값을 쓴다)이고, reported면 problem 메시지(길이가 다르면 InvalidPinValue, 이름만 같으면
+// LiveConstantTypeMismatch)를 낸다.
+struct BindLiveValue {
+    const PlumeCompileConstant* matched = nullptr;
+    PlumeCompileMessageCode problem = PlumeCompileMessageCode::InternalError;
+    bool reported = false;
+};
+
+BindLiveValue BindChooseLiveValue(const PlumeSystemCompileRequest& request, StringView name,
+                                  PlumeTypeId type, usize defaultBytes) noexcept {
+    // UE OverrideModuleConstants.Find처럼 이름과 타입이 함께 같은 값을 찾는다.
+    BindLiveValue chosen;
+    bool otherType = false;
+    for (const PlumeCompileConstant& value : request.rapidIterationValues) {
+        if (!NameTextEquals(value.name, name)) {
+            continue;
+        }
+
+        if (value.type == type) {
+            chosen.matched = &value;
+            break;
+        }
+
+        otherType = true;
+    }
+
+    if (chosen.matched != nullptr && chosen.matched->value.Size() != defaultBytes) {
+        chosen.problem = PlumeCompileMessageCode::InvalidPinValue;
+        chosen.reported = true;
+        chosen.matched = nullptr;
+    } else if (chosen.matched == nullptr && otherType) {
+        chosen.problem = PlumeCompileMessageCode::LiveConstantTypeMismatch;
+        chosen.reported = true;
+    }
+
+    return chosen;
+}
+
 // 즉시 상수 번호다(규칙 4 — 처음 보면 더한다). 같은 이름 다른 타입이면 TypeMismatch를 더하고
 // -1이다. 값은 같은 이름·타입 요청 값, 없으면 기본값이다(이름만 같으면 LiveConstantTypeMismatch,
 // 길이가 다르면 InvalidPinValue).
@@ -163,39 +203,14 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // UE OverrideModuleConstants.Find처럼 이름과 타입이 함께 같은 값을 찾는다.
-    const PlumeCompileConstant* matched = nullptr;
-    bool otherType = false;
-    for (const PlumeCompileConstant& value : request.rapidIterationValues) {
-        if (!NameTextEquals(value.name, name)) {
-            continue;
-        }
-
-        if (value.type == uniform.type) {
-            matched = &value;
-            break;
-        }
-
-        otherType = true;
-    }
-
-    PlumeCompileMessageCode problem = PlumeCompileMessageCode::InternalError;
-    bool reported = false;
-    if (matched != nullptr && matched->value.Size() != uniform.defaultValue.Size()) {
-        problem = PlumeCompileMessageCode::InvalidPinValue;
-        reported = true;
-        matched = nullptr;
-    } else if (matched == nullptr && otherType) {
-        problem = PlumeCompileMessageCode::LiveConstantTypeMismatch;
-        reported = true;
-    }
-
-    if (reported && !BindAddMessage(result, problem, name, at)) {
+    const BindLiveValue chosen =
+        BindChooseLiveValue(request, name, uniform.type, uniform.defaultValue.Size());
+    if (chosen.reported && !BindAddMessage(result, chosen.problem, name, at)) {
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
     }
 
     const Span<const uint8> value =
-        matched != nullptr ? matched->value : uniform.defaultValue.View();
+        chosen.matched != nullptr ? chosen.matched->value : uniform.defaultValue.View();
     if (!BindCopyBytes(value, constant.value) ||
         !result.liveConstants.TryPushBack(Move(constant))) {
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
@@ -498,6 +513,35 @@ Result<void> BindPlumeLinkInput(const PlumeSystemCompileRequest& request,
     }
 
     return Result<void>::Success();
+}
+
+void MovePlumeLiveValueMessagesLast(const PlumeSystemCompileRequest& request,
+                                    PlumeCompiledSystem& result) noexcept {
+    // 즉시 상수 차례로 그 값 메시지를 끝으로 옮긴다. 결합이 낸 것은 같은 code·subject의 마지막
+    // 메시지다(결합은 스크립트 컴파일 뒤다). 끝으로 옮긴 것은 다시 찾지 않도록 앞부분만 본다.
+    usize kept = result.messages.Size();
+    for (const PlumeLiveConstant& constant : result.liveConstants) {
+        const BindLiveValue chosen = BindChooseLiveValue(
+            request, constant.name.View(), constant.type, constant.defaultValue.Size());
+        if (!chosen.reported) {
+            continue;
+        }
+
+        for (usize index = kept; index > 0; --index) {
+            PlumeCompileMessage& message = result.messages[index - 1];
+            if (message.code != chosen.problem || message.subject.View() != constant.name.View()) {
+                continue;
+            }
+
+            // [index - 1, 끝)을 한 칸씩 당기며 이 메시지를 맨 끝으로 보낸다(나머지 차례 유지).
+            for (usize at = index - 1; at + 1 < result.messages.Size(); ++at) {
+                Swap(result.messages[at], result.messages[at + 1]);
+            }
+
+            --kept;
+            break;
+        }
+    }
 }
 
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
