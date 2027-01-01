@@ -18,6 +18,8 @@ constexpr StringView CommonFields[] = {
     // 라이트맵의 종류와 크기는 대신이 새로 정한다.
     "lightmapType", "lightBakeSettings", "overrideLightMapRes", "overriddenLightMapRes",
     "useSubDivisions", "subDivisionStepSize",
+    // 그림자 캐시는 대신의 기본 동작을 따른다.
+    "shadowCacheBehavior",
     // LOD는 인스턴스 빌더가 강제한다.
     "forcedLodModel", "minLod", "overrideMinLod",
     // 숨긴 대신은 장면에 아무것도 남기지 않아야 한다.
