@@ -15,11 +15,19 @@ constexpr StringView Usage =
     "         [--duration <seconds>] [--name <prefix>] [--seed N] [--key <public key>]\n"
     "         [--password <text> | --token-file <file>] [--levels-file <file>]\n"
     "         [--level-set persistent|all|none] [--report <file>] [--exit-on-input-end]\n"
-    "         [--sim none|good|average|poor|mobile|terrible]\n"
+    "         [--sim none|good|average|poor|mobile|terrible] [--instance <run>]\n"
     "--key is the 64 digits net-query prints; a password or tokens need it.\n"
     "--password can be read by other users of this computer while the bots run.\n"
     "--levels-file is the file of the server's net.levels.file; without it no level is reported\n"
-    "and the server sends less than it would to a real client.\n";
+    "and the server sends less than it would to a real client.\n"
+    "--instance is the 16 digits of \"run\" in the metrics and levels files of the server; the\n"
+    "bots then join no other server.\n"
+    "\n"
+    "usage: NetBot --sweep <plan.json5> --out <empty folder> [--commit <id>]\n"
+    "Starts the server of the plan and bots again and again and measures what it costs.\n"
+    "The folder gets result.json, result.md and the raw files. Ends with 0 when every point has\n"
+    "a number or is the limit, 1 when a point failed or was disturbed, 2 when the arguments or\n"
+    "the plan are wrong.\n";
 
 bool ParseUnsigned(StringView text, uint32 least, uint32 most, uint32& out) noexcept {
     auto parsed = TryParseUInt32(text);
@@ -36,6 +44,14 @@ uint32 HexDigit(char digit) noexcept {
            : digit >= 'a' && digit <= 'f' ? static_cast<uint32>(digit - 'a') + 10
            : digit >= 'A' && digit <= 'F' ? static_cast<uint32>(digit - 'A') + 10
                                           : 16;
+}
+
+// 0은 정하지 않은 것과 같으므로 받지 않는다.
+bool ParseInstance(StringView text, uint64& out) noexcept {
+    constexpr uint32 Hex = 16;
+    auto parsed = TryParseUInt64(text, Hex);
+    out = parsed ? parsed.Value() : 0;
+    return text.ByteCount() == Hex && out != 0;
 }
 
 bool ParseKey(StringView text, NetBotArguments& out) noexcept {
@@ -116,6 +132,8 @@ bool ParseValue(StringView name, StringView value, NetBotArguments& out) noexcep
         return ParseText(value, out.tokenPath);
     } else if (name == StringView("--levels-file")) {
         return ParseText(value, out.levelsPath);
+    } else if (name == StringView("--instance")) {
+        return ParseInstance(value, out.instance);
     } else if (name == StringView("--level-set")) {
         return ParseLevels(value, out.levels);
     } else if (name == StringView("--sim")) {
@@ -141,6 +159,40 @@ StringView NameOf(StringView argument) noexcept {
 
 StringView NetBotUsage() noexcept {
     return Usage;
+}
+
+bool IsNetSweep(Span<const StringView> arguments) noexcept {
+    for (const StringView argument : arguments) {
+        if (argument == StringView("--sweep")) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<NetSweepArguments> ParseNetSweepArguments(Span<const StringView> arguments,
+                                                 StringView& rejected) noexcept {
+    using Parsed = Result<NetSweepArguments>;
+    NetSweepArguments parsed;
+    for (usize index = 0; index < arguments.Size(); index += 2) {
+        const StringView name = arguments[index];
+        StringView* value = name == StringView("--sweep")    ? &parsed.planPath
+                            : name == StringView("--out")    ? &parsed.outputPath
+                            : name == StringView("--commit") ? &parsed.commit
+                                                             : nullptr;
+        rejected = NameOf(name);
+        if (value == nullptr || !value->IsEmpty() || index + 1 == arguments.Size() ||
+            !ParseText(arguments[index + 1], *value)) {
+            return Parsed::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    rejected = parsed.planPath.IsEmpty()     ? StringView("--sweep")
+               : parsed.outputPath.IsEmpty() ? StringView("--out")
+                                             : StringView();
+    return rejected.IsEmpty() ? Parsed::Success(parsed)
+                              : Parsed::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<NetBotArguments> ParseNetBotArguments(Span<const StringView> arguments,

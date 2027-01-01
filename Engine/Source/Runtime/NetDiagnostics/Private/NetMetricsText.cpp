@@ -41,10 +41,6 @@ constexpr uint64 LineVersion = 1;
 
 constexpr StringView StatPrefix = "net.";
 
-constexpr StringView StageNames[NetStageCount] = {
-    "receive.socket", "receive.process", "send.prepare", "send.capture", "send.judge",
-    "send.apply",     "send.share",      "send.write",   "send.flush",   "send.finish"};
-
 constexpr StringView JoinNames[NetMetricsJoinValueCount] = {"handshake_ms", "sync_ms", "levels_ms",
                                                             "sync_bytes", "sync_objects"};
 
@@ -158,7 +154,7 @@ void VisitCost(const NetMetricsBatch& batch, Fields& out) noexcept {
     out.Gauge("network_s", static_cast<double>(networkNs) * NetMetricsSecondsPerNs);
     out.Begin("stage");
     for (usize index = 0; index < NetStageCount; ++index) {
-        out.Gauge(StageNames[index],
+        out.Gauge(NetStageNames[index],
                   static_cast<double>(batch.stageNs[index]) * NetMetricsSecondsPerNs);
     }
 

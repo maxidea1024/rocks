@@ -144,7 +144,7 @@ void NetBotRun::StartCrowd() noexcept {
     NetBotCrowdDesc crowd;
     crowd.count = desc_.crowd.count;
     crowd.threads = desc_.crowd.threads;
-    crowd.tickRate = tickRate_;
+    crowd.tickRate = desc_.crowd.tickRate;
     crowd.joinRate = desc_.crowd.joinRate;
     crowd.seed = desc_.crowd.seed;
     crowd.levels = desc_.crowd.levels;
@@ -277,6 +277,11 @@ bool NetBotRun::TryAim(const NetFoundServer& server) noexcept {
     if (status.protocolVersion != NetProtocolVersion) {
         Fail("The server speaks protocol {} and this program speaks {}", status.protocolVersion,
              NetProtocolVersion);
+        return false;
+    }
+
+    if (desc_.instance != 0 && status.instance != desc_.instance) {
+        Fail("Another server than the expected one answers at {}", server.address);
         return false;
     }
 

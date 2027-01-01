@@ -53,6 +53,7 @@ struct Host final : public NetSessionServerHandler {
     }
 
     void OnPlayerReady(NetSessionPlayer& player) noexcept override {
+        CHECK(player.Request().buildId == StringView("build 9"));
         CHECK(session->TryStartPlayer(player, false));
         ++joined;
     }
@@ -94,6 +95,7 @@ struct Arena {
         desc.server.auth = check != nullptr ? check : &auth;
         desc.server.worldName = "Arena";
         desc.server.serverName = "Bench";
+        desc.server.buildId = "build 9";
         desc.server.contentHash.bytes[0] = content;
         desc.server.limits.maxPlayers = 64;
         desc.server.limits.joinTimeoutMs = Forever;
@@ -188,14 +190,32 @@ ErrorCode ParseError(std::initializer_list<StringView> arguments, StringView exp
 } // namespace
 
 TEST(NetBotArguments_ReadsEveryArgument) {
-    const StringView all[] = {"--count",      "200",         "game.example:7000",
-                              "--threads",    "4",           "--join-rate",
-                              "30",           "--duration",  "90",
-                              "--seed",       "77",          "--name",
-                              "Load ",        "--key",       KeyText,
-                              "--token-file", "tokens.txt",  "--levels-file",
-                              "levels.json",  "--level-set", "all",
-                              "--report",     "out.json",    "--exit-on-input-end"};
+    const StringView all[] = {"--count",
+                              "200",
+                              "game.example:7000",
+                              "--threads",
+                              "4",
+                              "--join-rate",
+                              "30",
+                              "--duration",
+                              "90",
+                              "--seed",
+                              "77",
+                              "--name",
+                              "Load ",
+                              "--key",
+                              KeyText,
+                              "--token-file",
+                              "tokens.txt",
+                              "--levels-file",
+                              "levels.json",
+                              "--level-set",
+                              "all",
+                              "--report",
+                              "out.json",
+                              "--exit-on-input-end",
+                              "--instance",
+                              "00000000000000Ff"};
     StringView rejected;
     auto parsed = ParseNetBotArguments(Span<const StringView>(all), rejected);
     REQUIRE(parsed);
@@ -207,6 +227,7 @@ TEST(NetBotArguments_ReadsEveryArgument) {
     CHECK(read.tokenPath == StringView("tokens.txt") && read.password.IsEmpty());
     CHECK(read.levelsPath == StringView("levels.json") && read.levels == NetBotLevels::All);
     CHECK(read.reportPath == StringView("out.json") && read.exitsOnInputEnd);
+    CHECK(read.instance == 255);
 }
 
 // 명단 파일을 주면 주 레벨을 보고하고, 주지 않으면 하나도 보고하지 않는다.
@@ -258,6 +279,9 @@ TEST(NetBotArguments_RefusesWrongOnes) {
                  {"--password", ""},
                  {"--token-file", ""},
                  {"--levels-file", ""},
+                 {"--instance", "ff"},
+                 {"--instance", "0000000000000000"},
+                 {"--instance", "000000000000000g"},
                  {"--key", "g00102030405060708090a0b0c0d0e0f101112131415161718191A1B1C1D1E1F"},
                  {"--key", "0g0102030405060708090a0b0c0d0e0f101112131415161718191A1B1C1D1E1F"}};
     for (const auto& entry : wrong) {
@@ -435,6 +459,10 @@ TEST(NetBotRun_TellsWhyItCannotJoin) {
         arena.Pin(other);
         other.key[31] ^= 1;
         failure(arena, Move(other), "public key");
+        NetBotRunDesc restarted = arena.Desc();
+        arena.host.instance = 7;
+        restarted.instance = 8;
+        failure(arena, Move(restarted), "Another server");
         arena.host.tickRate = 0;
         failure(arena, arena.Desc(), "tick rate");
         arena.host.tickRate = 1'001;
@@ -720,6 +748,15 @@ TEST(NetBotReport_WritesWhatHappened) {
         CHECK(text.View().Find("\n") == text.View().ByteCount() - 1);
         REQUIRE(document.Parse(text.View()).Succeeded());
     };
+    {
+        // 잰 것이 없으면 손실률도 없다. 0으로 적으면 잃지 않은 것으로 읽힌다.
+        StringBuilder<> text(NetAllocator());
+        JsonDocument idle(NetAllocator());
+        REQUIRE(WriteNetBotReport(run, text) && idle.Parse(text.View()).Succeeded());
+        CHECK(idle.Root().Find("upstream").Find("probes").RawNumber() == StringView("0"));
+        CHECK(!idle.Root().Find("upstream").Find("loss_pct").IsValid());
+    }
+
     REQUIRE(run.TryStart(Move(desc), arena.NowNs()));
     CHECK(watch.IsDue(run, 5) && !watch.IsDue(run, 6));
     CHECK(!watch.IsDue(run, 4 + NetBotStatusWatch::IntervalNs));

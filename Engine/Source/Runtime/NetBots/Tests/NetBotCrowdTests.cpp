@@ -320,6 +320,41 @@ TEST(NetBotCrowd_ReturnsAfterTravel) {
     }
 }
 
+// 먼저 끊긴 봇이 먼저 돌아온다. 번호의 차례가 아니다.
+TEST(NetBotCrowd_ReturnsInTheOrderTheyLeft) {
+    Arena arena;
+    arena.crowd.count = 3;
+    arena.crowd.joinRate = 2;
+    arena.Start();
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 3; }, 3.0));
+    arena.host.names.Clear();
+    for (const StringView name : {"Bot 3", "Bot 1", "Bot 2"}) {
+        arena.bed.Server().ForEachPlayer([&](NetSessionPlayer& player) noexcept {
+            if (player.Name() == name) {
+                player.Connection().Close(NetCloseReason::Travel);
+            }
+        });
+        arena.RunTo(arena.Seconds() + 0.1);
+    }
+
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.host.joined == 6; }, 5.0));
+    CHECK(arena.host.names.View() == StringView("Bot 3,Bot 1,Bot 2,"));
+}
+
+// 연결의 설정이 봇까지 간다. 서버가 답하지 않으면 그 시한에 끊긴다.
+TEST(NetBotCrowd_KeepsTheConnectionSettings) {
+    Arena arena;
+    arena.crowd.count = 1;
+    arena.crowd.connection.timeoutMs = 2'000;
+    arena.Start();
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 1; }, 3.0));
+    arena.isServerStopped = true;
+    const double stoppedAt = arena.Seconds();
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().failed == 1; }, 9.0));
+    CHECK(arena.Seconds() - stoppedAt > 1.8 && arena.Seconds() - stoppedAt < 2.5);
+    CHECK(arena.group->Status().reasons[static_cast<uint32>(NetCloseReason::Timeout)] == 1);
+}
+
 // 월드를 아직 열지 않은 서버는 거절한다. 열릴 때까지 1초마다 다시 해 본다.
 TEST(NetBotCrowd_RetriesUntilTheWorldOpens) {
     Arena arena;
@@ -565,6 +600,21 @@ TEST(NetBotCrowd_LeavesTogether) {
     other.group->Leave();
     CHECK(other.group->Status().IsOver() && other.group->Status().left == 2);
     CHECK(other.group->Status().returning == 0);
+}
+
+// 나가는 동안 소켓이 죽어도 나간 것이다. 잃은 봇으로 세지 않는다.
+TEST(NetBotCrowd_LeavesThroughABrokenSocket) {
+    Arena arena;
+    arena.crowd.count = 2;
+    arena.Start();
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 2; }, 3.0));
+    arena.bed.Server().ForEachPlayer([&](NetSessionPlayer& player) noexcept {
+        CHECK(arena.bed.Network().BreakSocket(player.Connection().RemoteAddress()));
+    });
+    arena.group->Leave();
+    REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().IsOver(); }, 3.0));
+    const NetBotCrowdStatus status = arena.group->Status();
+    CHECK(status.left == 2 && status.failed == 0 && status.errors == 0);
 }
 
 // 명단은 이미 붙은 봇과 뒤에 붙는 봇이 모두 받는다.
@@ -861,6 +911,110 @@ TEST(NetBotCrowd_StopsInTheMiddle) {
             CHECK(crowd.Status().Count() == 8);
         }
     }
+}
+
+// 상태는 100 ms마다 나오지만 끝낸 뒤에는 마지막 것이 보인다.
+TEST(NetBotCrowd_PublishesItsLastStatus) {
+    Arena arena;
+    NetBotCrowdDesc desc;
+    desc.count = 8;
+    desc.threads = 1;
+    desc.joinRate = 1'000;
+    desc.socket = arena.crowd.socket;
+    desc.connection.handshakeTimeoutMs = Forever;
+    desc.connection.timeoutMs = Forever;
+    NetBotCrowd crowd;
+    REQUIRE(crowd.TryStart(Move(desc), arena.Target()));
+    for (uint32 tick = 0; tick < 30'000 && arena.host.joined != 8; ++tick) {
+        arena.bed.Step();
+        platform::SleepFor(1);
+    }
+
+    REQUIRE(arena.host.joined == 8);
+    crowd.Stop();
+    // 서버가 여덟을 받아들였으면 봇마다 적어도 두 번은 차례가 왔다.
+    CHECK(crowd.Status().steps >= 16 && crowd.Status().waiting == 0);
+}
+
+// 스레드의 수를 주지 않으면 봇의 수로 정한다.
+TEST(NetBotCrowd_PicksItsThreads) {
+    const struct {
+        uint32 count;
+        uint32 threads;
+        uint32 expected;
+    } cases[] = {{1, 0, 1},
+                 {NetBotsPerThread, 0, 1},
+                 {NetBotsPerThread + 1, 0, 2},
+                 {NetBotsPerThread * NetBotMaxThreads + 1, 0, NetBotMaxThreads},
+                 {2, 5, 2}};
+    for (const auto& item : cases) {
+        Arena arena;
+        NetBotCrowdDesc desc;
+        desc.count = item.count;
+        desc.threads = item.threads;
+        desc.joinRate = 1;
+        desc.socket = arena.crowd.socket;
+        NetBotCrowd crowd;
+        REQUIRE(crowd.TryStart(Move(desc), arena.Target()));
+        CHECK(crowd.ThreadCount() == item.expected && crowd.Status().Count() == item.count);
+    }
+}
+
+// 스레드마다의 것을 더하면 어느 칸도 빠지지 않는다.
+TEST(NetBotCrowd_AddsUpEveryThread) {
+    NetBotCrowdStatus sum;
+    for (const uint32 part : {1u, 2u}) {
+        NetBotCrowdStatus status;
+        uint32 next = 10;
+        for (uint32* const count : {&status.waiting, &status.joining, &status.playing, &status.left,
+                                    &status.failed, &status.returning, &status.neverPlayed,
+                                    &status.waitingForLevels, &status.reasons[2], &status.errors}) {
+            *count = part * next++;
+        }
+
+        for (uint64* const count :
+             {&status.travels, &status.retries, &status.playingNs, &status.receivedBytes,
+              &status.stateFrames, &status.rpcFrames, &status.probes, &status.lostProbes,
+              &status.loadedLevels, &status.skippedLevels, &status.steps, &status.lateSteps}) {
+            *count = part * next++;
+        }
+
+        status.lastError = part == 1 ? ErrorCode::IoError : ErrorCode::None;
+        status.longestLateMs = part == 1 ? 7.0 : 3.0;
+        status.stateGapMs.Record(part * 10.0);
+        status.rttMs.Record(part * 20.0);
+        sum.Merge(status);
+    }
+
+    uint32 next = 10;
+    for (const uint64 count : {uint64{sum.waiting},
+                               uint64{sum.joining},
+                               uint64{sum.playing},
+                               uint64{sum.left},
+                               uint64{sum.failed},
+                               uint64{sum.returning},
+                               uint64{sum.neverPlayed},
+                               uint64{sum.waitingForLevels},
+                               uint64{sum.reasons[2]},
+                               uint64{sum.errors},
+                               sum.travels,
+                               sum.retries,
+                               sum.playingNs,
+                               sum.receivedBytes,
+                               sum.stateFrames,
+                               sum.rpcFrames,
+                               sum.probes,
+                               sum.lostProbes,
+                               sum.loadedLevels,
+                               sum.skippedLevels,
+                               sum.steps,
+                               sum.lateSteps}) {
+        CHECK(count == 3 * uint64{next++});
+    }
+
+    CHECK(sum.lastError == ErrorCode::IoError && sum.longestLateMs == 7.0);
+    CHECK(sum.stateGapMs.Count() == 2 && sum.stateGapMs.maximum == 20.0);
+    CHECK(sum.rttMs.Count() == 2 && sum.rttMs.maximum == 40.0);
 }
 
 // 무리의 어느 자리에서 메모리가 모자라도 만든 것을 모두 치우고, 다시 시작할 수 있다.
