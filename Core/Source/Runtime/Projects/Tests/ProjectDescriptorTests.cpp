@@ -204,7 +204,7 @@ TEST(ProjectDescriptor_RejectsMalformedContent) {
         {"{\"fileVersion\": 1, \"engineVersion\": \"0.1\", \"modules\": [{\"name\": \"Scene\", "
          "\"type\": \"runtime\"}]}",
          "'type' value 'runtime' is not one of: Runtime, Developer, Editor, ServerOnly, "
-         "ClientOnly."},
+         "ClientOnly, UncookedOnly."},
         {"{\"fileVersion\": 1, \"engineVersion\": \"0.1\", \"modules\": [{\"name\": \"Scene\", "
          "\"type\": \"Runtime\", \"loadingPhase\": \"Late\"}]}",
          "'loadingPhase' value 'Late' is not one of: EarliestPossible, PostConfigInit, "
