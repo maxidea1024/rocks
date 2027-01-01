@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
+#include <Platform/ProcessMemory.h>
 
 using namespace rocks;
 namespace clock_tests_file {

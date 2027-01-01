@@ -47,7 +47,7 @@
 **프로세스의 CPU와 메모리.** `platform::QueryCpuTimes`는 기계 전체의 값을 함께 읽느라 프로세서 그룹이 둘 이상인 Windows(논리 코어 64개 초과)와 모든 Posix에서 `Unsupported`다. 큰 서버에서 지표가 비면 안 되므로 둘을 더한다.
 
 - `platform::TryProcessCpuTime`: Windows는 `GetProcessTimes`, Posix는 `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)`.
-- `platform::TryProcessResidentMemory`: 지금 차지한 실제 메모리. Windows는 `GetProcessMemoryInfo`, Linux는 `/proc/self/statm`.
+- `platform::TryProcessResidentMemory`(`Platform/ProcessMemory.h`. 거의 모든 소스가 여는 `Memory.h`에 두지 않는다): 지금 차지한 실제 메모리. Windows는 `GetProcessMemoryInfo`, Linux는 `/proc/self/statm`.
 - Posix 쪽은 BS6에서 처음 컴파일한다.
 
 **수신 lane의 시간**은 새 counter `socket.lane_busy_ns`(L·0)다. 실제 시계로 소켓을 읽기 시작한 때부터 줄에 다 넣은 때까지와, 멈춘 동안 `Ping`을 봉인해 보낸 시간을 더한다. 스레드로 도는 lane만 센다. 게임 스레드가 읽는 방식에서는 `receive.socket`에 이미 들어 있다.

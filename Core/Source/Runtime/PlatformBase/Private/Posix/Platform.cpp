@@ -1,6 +1,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/ProcessMemory.h>
 #include <Platform/Sync.h>
 #include <Base/Checked.h>
 #include "PosixPlatform.h"
