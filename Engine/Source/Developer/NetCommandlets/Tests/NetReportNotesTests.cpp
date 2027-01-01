@@ -157,6 +157,7 @@ public:
         packet.direction = NetCaptureDirection::Sent;
         packet.number = number++;
         packet.isNotesCut = isCut;
+        packet.isGuarded = isGuarded;
         packet.notes = isCut ? Span<const uint8>() : notes;
         packet.names = isCut ? nullptr : names == nullptr ? &worlds_[world] : names;
         writer.AddPacket(packet);
@@ -183,6 +184,7 @@ public:
     uint64 timeMs = 100;
     uint64 number = 0;
     bool isCut = false;
+    bool isGuarded = false;
 
 private:
     struct Body {
@@ -317,6 +319,41 @@ TEST(NetReportNotes_ResentPartsAreApart) {
     CHECK(Holds(text.View(), "  Lamp 2 2 0 3040 2 0 2998 1500.0 960\n"));
     CHECK(Holds(text.View(), "  field Lamp glow 2 2 1.0\n"));
     CHECK(Holds(text.View(), "2 connections"));
+
+    // 다시 보낸 byte는 거듭 온 조각 하나의 것이다.
+    const auto bytesOf = [](Span<const uint8> capture, StringView key) noexcept {
+        const String json = Report(capture, {.format = NetReportFormat::Json});
+        JsonDocument document(NetAllocator());
+        CHECK(document.Parse(json.View()).Succeeded());
+        return document.Root().Find("notes").Find(key).TryGetUInt64().Value();
+    };
+    Recorder one;
+    one.Chunk(5, 0, 2, 120);
+    const uint64 bytes = bytesOf(one.Finish(), "messageBytes");
+    CHECK((bytes > 120 && bytesOf(file, "resentMessageBytes") == bytes));
+}
+
+// 값은 조각 0의 것만 본문에서 찾는다. 다른 조각의 본문은 메시지의 처음이 아니다.
+TEST(NetReportNotes_LaterPartsDoNotShowValues) {
+    Recorder recorder;
+    uint8 bytes[64] = {};
+    NetPacketWriter body{Span<uint8>(bytes), NetMaxPacketItems};
+    NetBitWriter& bits = body.BeginFrame(NetFrameKind::Message);
+    NetMessageHead{.sequence = 5, .fragment = 1, .fragmentCount = 2}.Write(bits);
+    bits.WriteBits(0xFF, 8);
+    REQUIRE(body.EndFrame());
+    uint8 head[NetMessageNoteHead::ByteCount];
+    NetMessageNoteHead{.sequence = 5, .byteCount = 200}.Write(head);
+    Array<uint8> note(NetAllocator());
+    REQUIRE(note.TryAppend(Span<const uint8>(head)));
+    NetStateNoteWriter items(note);
+    items.AddRecord({.start = 0, .bits = 100, .object = NetObjectId(9, 1), .schema = Lamp});
+    items.AddPart(0, Lamp);
+    items.AddField(0, 2, 1);
+    NetPacketNotes notes;
+    notes.Add(0, note.View());
+    recorder.Raw(body.Body(), notes.View());
+    CHECK(Holds(Report(recorder.Finish(), {.showPacket = true}).View(), "    2+1 field: glow\n"));
 }
 
 // 쪽지가 일부에만 있는 캡처를 전체로 읽지 않게 한다.
@@ -326,11 +363,13 @@ TEST(NetReportNotes_TellsWhatIsMissing) {
     recorder.isCut = true;
     recorder.State([](NetStateNoteWriter&) noexcept {});
     recorder.isCut = false;
+    recorder.isGuarded = true;
     // frame 밖을 가리키는 쪽지다. 앞의 옳은 레코드도 세지 않는다.
     recorder.State([](NetStateNoteWriter& items) noexcept {
         UpdateDoor(items);
         items.AddRecord({.start = 200, .bits = 999, .object = NetObjectId(1, 0), .schema = Door});
     });
+    recorder.isGuarded = false;
     // 객체가 레코드 밖에 있는 클라이언트의 RPC다.
     recorder.State(
         [](NetStateNoteWriter& items) noexcept {
@@ -344,7 +383,8 @@ TEST(NetReportNotes_TellsWhatIsMissing) {
         NetFrameKind::Rpc);
     const Span<const uint8> file = recorder.Finish();
     const String text = Report(file, {.showNotes = true});
-    CHECK(Holds(text.View(), "notes: 3 of 4 sent packets (75.00%), 1 cut, 1 unreadable"));
+    CHECK(Holds(text.View(), "notes: 3 of 4 sent packets (75.00%), 1 cut, 1 unreadable frames, "
+                             "1 guarded packets"));
     CHECK(Holds(text.View(), "explained: 66 of 132 state B (50.00%)"));
     CHECK(Holds(text.View(), "  Door 1 0 0 100 21 30 49 100.0 0\n"));
     CHECK(Holds(text.View(), "  rpc Door Door::Slam 2 42 21.0\n"));
@@ -375,7 +415,7 @@ TEST(NetReportNotes_EveryDamagedNoteIsCounted) {
         notes.Add(offset, note);
         recorder.Raw(body.Body(), notes.View());
     };
-    add(message, 0, Span<const uint8>(bytes, 4)); // 메시지의 머리가 잘렸다
+    add(message, 0, Span<const uint8>(bytes, 4)); // 쪽지의 머리가 잘렸다
     add(message, 1, record.View());               // frame의 시작이 아니다
     uint8 head[NetMessageNoteHead::ByteCount];
     NetMessageNoteHead{.sequence = 5, .byteCount = 0x2000'0002}.Write(head);
@@ -387,12 +427,20 @@ TEST(NetReportNotes_EveryDamagedNoteIsCounted) {
     NetAckFrame{}.Write(ack.BeginFrame(NetFrameKind::Ack));
     REQUIRE(ack.EndFrame());
     add(ack, 0, record.View()); // 쪽지를 적지 않는 frame이다
+    uint8 wrongBytes[64] = {};
+    NetPacketWriter wrong{Span<uint8>(wrongBytes), NetMaxPacketItems};
+    NetBitWriter& wrongBits = wrong.BeginFrame(NetFrameKind::Message);
+    wrongBits.WriteBits(5, NetMessageHead::SequenceBits);
+    wrongBits.WriteBits(0b10, 2); // 비밀이 아니고, 조각이 하나뿐인데 나눴다고 적었다
+    wrongBits.WriteBits(0, 2 * NetMessageHead::FragmentBits);
+    REQUIRE(wrong.EndFrame());
+    add(wrong, 0, huge.View()); // 메시지의 머리가 틀렸다
     const Span<const uint8> file = recorder.Finish();
     const String text = Report(file, {.showNotes = true});
-    CHECK(Holds(text.View(), "0 cut, 4 unreadable frames"));
+    CHECK(Holds(text.View(), "0 cut, 5 unreadable frames"));
     CHECK(Holds(text.View(), "explained: 33 of 33 state B (100.00%), 0 of "));
     CHECK(Holds(text.View(), "  Door 1 0 0 100 "));
-    for (const uint64 number : {uint64{1}, uint64{3}, uint64{4}}) {
+    for (const uint64 number : {uint64{1}, uint64{3}, uint64{4}, uint64{5}}) {
         CHECK(Holds(Report(file, {.showPacket = true, .packetNumber = number}).View(),
                     "    the rest of the notes is unreadable\n"));
     }
@@ -561,6 +609,60 @@ TEST(NetReportNotes_NameTablesHaveALimit) {
     const String beyond = Report(full.Finish(), {.showNotes = true});
     CHECK(Holds(beyond.View(), "  3 name tables are damaged or beyond the size limit"));
     CHECK(Holds(beyond.View(), "  (unknown) 3 0 0 300 "));
+
+    // 내용이 같은 둘째는 상한을 다시 쓰지 않는다. 쓰면 마지막 표의 자리가 없다.
+    const NetCaptureNames again(garbageOf(1));
+    Recorder twice;
+    for (const NetCaptureNames* names : {&first, &again, &late}) {
+        twice.names = names;
+        twice.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items, 1); });
+    }
+
+    const String shared = Report(twice.Finish(), {.showNotes = true});
+    CHECK(Holds(shared.View(), "  2 name tables are damaged or beyond the size limit"));
+    CHECK(Holds(shared.View(), "  Door 1 0 0 100 "));
+}
+
+// 줄에 넣을 긴 글을 만들다 메모리가 모자라도 잘린 보고를 내지 않는다.
+TEST(NetReportNotes_LongNamesAreNotCut) {
+    char name[400];
+    for (char& letter : name) {
+        letter = 'n';
+    }
+
+    Array<uint8> bytes(NetAllocator());
+    ByteWriter writer(bytes);
+    writer.WriteU32LE(1);
+    WriteText(writer, StringView(name, sizeof(name)));
+    writer.WriteU32LE(0);
+    writer.WriteU32LE(0);
+    REQUIRE(!writer.Failed());
+    const NetCaptureNames names(Move(bytes));
+    Recorder recorder;
+    recorder.names = &names;
+    recorder.State([](NetStateNoteWriter& items) noexcept {
+        items.AddRecord({.start = 0, .bits = 50, .object = NetObjectId(7, 3), .schema = 0});
+    });
+    const Span<const uint8> file = recorder.Finish();
+    SystemAllocator system;
+    const NetReportOptions kinds[] = {{.showObject = true, .objectIndex = 7}, {.showPacket = true}};
+    for (const NetReportOptions& options : kinds) {
+        const String whole = Report(file, options);
+        CHECK(Holds(whole.View(), StringView(name, sizeof(name))));
+        bool isDone = false;
+        for (uint64 attempt = 1; !isDone; ++attempt) {
+            REQUIRE(attempt < 2'000);
+            rocks::test::NFailAllocator failing(system);
+            ScopedNetAllocatorOverride scope(failing);
+            StringBuilder<> ignored(system);
+            failing.FailOnAttempt(attempt);
+            const auto written = WriteNetReport(file, options, ignored);
+            isDone = failing.Attempts() < attempt;
+            failing.DisableFailure();
+            CHECK((written ? ignored.View() == whole.View()
+                           : !isDone && written.Error() == ErrorCode::OutOfMemory));
+        }
+    }
 }
 
 // 이름 표가 틀려도 나머지는 읽는다.
@@ -780,6 +882,23 @@ TEST(NetReportNotes_TwoCapturesAreCompared) {
     REQUIRE(document.Parse(json.View()).Succeeded());
     CHECK(document.Root().Find("warnings").Size() == 1);
     CHECK(document.Root().Find("types").At(0).Find("name").GetString() == StringView("Door"));
+}
+
+// 쪽지가 든 비율이 다른 둘은 견줄 수 없다고 알린다.
+TEST(NetReportNotes_UnevenNotesAreWarned) {
+    const auto update = [](NetStateNoteWriter& items) noexcept { UpdateDoor(items); };
+    Recorder whole;
+    whole.State(update);
+    Recorder cut;
+    cut.State(update);
+    cut.isCut = true;
+    cut.State(update);
+    const StringView warning = "warning: the shares of packets with notes are far apart\n";
+    const Span<const uint8> before = whole.Finish();
+    const String text = Report(cut.Finish(), {.showDiff = true, .before = before});
+    CHECK(Holds(text.View(), warning));
+    const String same = Report(before, {.showDiff = true, .before = before});
+    CHECK(same.View().Find(warning, StringComparison::CaseSensitive) == IndexNone);
 }
 
 TEST(NetReportNotes_DifferencesAreExplained) {
