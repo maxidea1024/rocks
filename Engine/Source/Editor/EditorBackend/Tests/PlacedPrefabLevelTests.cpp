@@ -1,13 +1,10 @@
-#include "PlacedLevelTestSupport.h"
+#include "ExpandedLevelTestSupport.h"
 
 #include <Base/Compiler.h>
-#include <Core/FileRead.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <Prefab/PrefabSubsystem.h>
 #include <TestSupport/Test.h>
-#include <World/SceneComponent.generated.h>
-#include <World/WorldSubsystemCatalog.h>
 
 // 편집 레벨 세션이 레벨의 prefab 배치를 펼치는 시험이다(Docs/Design/Prefab/38-Pf10Stages.ko.md
 // 16.45.16절 PF10a): 펼친 Actor와 자리, 고치지 않고 저장하면 같은 byte, 다시 열기,
@@ -20,84 +17,11 @@ namespace placed_prefab_level_tests_file {
 
 using namespace rocks::editor_session_test;
 using namespace rocks::placed_level_test;
+using namespace rocks::expanded_level_test;
 using editor::EditorLevelSession;
-using editor::EditorLevelSessionConfig;
 using editor::IsPlacedPrefabObject;
 
 namespace {
-
-constexpr uint64 MaxLevelFileBytes = uint64{1} << 24;
-constexpr StringView GroupLevelFile = "Maps/Placed.rasset";
-
-// prefab subsystem이 있는 catalog와 그것으로 여는 레벨 세션이다.
-struct ExpandedScene {
-    explicit ExpandedScene(AssetEnv& env) noexcept
-        : group(env), types{PrefabSubsystem::Type()}, catalog(env.allocator) {
-    }
-
-    ~ExpandedScene() {
-        levels.Reset();
-        if (hasToken) {
-            catalog.Remove(token);
-        }
-    }
-
-    bool Start(AssetEnv& env, bool withCatalog = true) noexcept {
-        auto added = catalog.Add("PlacedPrefabLevelTests", types);
-        if (!added || !group.Start(env)) {
-            return false;
-        }
-
-        token = added.Value();
-        hasToken = true;
-        EditorLevelSessionConfig config;
-        config.assets = &group.base.session;
-        config.types = &env.types;
-        config.names = &env.names;
-        config.subsystemCatalog = withCatalog ? &catalog : nullptr;
-        auto made = UniquePtr<EditorLevelSession>::TryMake(env.allocator, env.allocator, config);
-        if (!made) {
-            return false;
-        }
-
-        levels = Move(made.Value());
-        return true;
-    }
-
-    // 배치가 펼친 Actor다(하나가 아니면 null).
-    ObjectHandle Expanded() noexcept {
-        World& world = *levels->GetWorld();
-        ObjectHandle found;
-        uint32 count = 0;
-        world.ForEachActor([&](ObjectHandle actor) noexcept {
-            if (world.GetActorLedgerEntry(actor) != 0) {
-                found = actor;
-                ++count;
-            }
-        });
-        return count == 1 ? found : ObjectHandle{};
-    }
-
-    bool ReadLevelFile(Array<uint8>& out) noexcept {
-        const String path = group.base.ContentPath(GroupLevelFile);
-        bool existed = false;
-        return ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxLevelFileBytes, out,
-                             existed) &&
-               existed;
-    }
-
-    bool SaveSettled() noexcept {
-        World& world = *levels->GetWorld();
-        return (world.IsSettled() || world.Settle()) && levels->Save();
-    }
-
-    GroupScene group;
-    WorldSubsystemType types[1];
-    WorldSubsystemCatalog catalog;
-    SubsystemCatalogToken token{};
-    UniquePtr<EditorLevelSession> levels;
-    bool hasToken = false;
-};
 
 bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {

@@ -119,7 +119,8 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 - 미리보기 World는 `UseSupply`를 부르지 않는다. 묶지 않은 subsystem은 World의 배치 hook 자리를 차지하지 않는다. `EditorLevelWorld`에는 World subsystem이 없으므로 지금처럼 스스로 묶는다.
 - `Initialize`가 World의 종류를 본다. 지금은 `WantsPrefabs`가 Game만 만들어서 검사가 없다. Editor에서 AssetManager에 묶으면 안 된다.
 - subsystem 목록이 없는 편집 세션은 `PrefabSubsystem`도 없다. 그때 배치는 지금처럼 펼치지 않고 Warning을 남긴다.
-- Tryout은 레벨을 넣는 길이 둘이다. 주 레벨은 `PrepareTryoutWorld`, 아니면 `PopulateTryoutWorld`가 바로 넣는다. 두 길 모두 `HoldLevelAssets`를 부르는 자리에서 공급을 주고, 공급은 부를 때마다 새로 만든다.
+- Tryout은 레벨을 넣는 길이 둘이다. 주 레벨은 `PrepareTryoutWorld`, 아니면 `PopulateTryoutWorld`가 바로 넣는다. 두 길 모두 Sparks 클래스 에셋을 올리는 자리(`TryoutSession::SupplyLevel`)에서 공급을 주고, 공급은 부를 때마다 새로 만든다. 셸이 `TryoutStartArgs::packages`로 편집기 패키지를 준다. 주지 않으면 배치를 펼치지 않는다. 공급을 주지 못하면 레벨을 열지 않고 시작이 실패한다. 배치가 모두 빠진 채 도는 것보다 낫다.
+- `Bind`는 World의 이름 pool이 편집기 패키지의 것이 아니면 거부한다. 해석한 prefab의 이름 값이 그 pool의 번호이기 때문이다. 셸은 이미 같은 pool을 준다(`TryoutStartArgs::names`).
 - Tryout에서 `OpenMap`으로 다른 맵에 가면 그 World는 쿠킹한 레벨을 AssetManager로 연다. 편집 중인 레벨이 아니므로 Game과 같은 길이다.
 
 **공급을 바꾸는 순서와 놓는 때.**
@@ -134,17 +135,23 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 `PrefabCookedSupply`(PrefabEditor)가 편집기 패키지에서 쿠킹 모양을 바로 만든다. 디스크에 쓰지 않고 쿠킹 명령도 부르지 않는다.
 1. 편집기 구성의 원형을 Tryout의 `TypeRegistry`로 해석한다. 편집 World와 Tryout의 타입 등록이 다르기 때문이다. 저장하지 않은 prefab 편집도 들어간다. 편집 World가 펼칠 때와 같다.
 2. `CookPrefabArchetype`으로 EditorOnly 노드를 뺀다.
-3. `Adapt`가 배치의 사본에서 빠진 노드의 항목을 빼고, 플랫폼별 값을 편집기 프로파일로 풀고, `baseRevision`과 `layerRevisions`를 이 원형의 키로 바꾼다. 키가 다르면 쿠킹 구성은 배치를 거부한다.
+3. `Adapt`가 배치의 사본에서 빠진 노드의 항목을 빼고, 플랫폼별 값을 기본값으로 풀고, `baseRevision`과 `layerRevisions`를 이 원형의 키로 바꾼다. 키가 다르면 쿠킹 구성은 배치를 거부한다.
 
-- 2와 3은 쿠커의 `PrepareSource`, `CookPlacement`와 같은 코드다. `CookContext`를 쓰지 않는 부품으로 떼어 쿠커와 공급이 함께 쓴다.
+- 플랫폼별 값에 편집기 프로파일을 쓰지 않는다. Tryout의 레벨 본문이 프로파일 없이 기본값을 쓰므로(VirtualTexture 5.4절), 배치만 다르면 같은 레벨에서 두 값이 나온다.
+- 3은 쿠커의 `CookPlacement`와 같은 코드다. `CookContext`를 쓰지 않는 부품(`ShapePlacement`, `PrefabPlacementShape.h`)으로 떼어 쿠커와 공급이 함께 쓴다. 쿠커는 실패한 단계의 이름을 받아 한 줄로 알린다.
 - `Adapt`는 `SpawnPrefabPlacement`가 배치의 사본에 부른다. 배치 hook만이 아니라 `RetryFailedPrefabPlacements`도 이 함수로 펼치기 때문이다. 펼치지 못해 보관하는 원소는 바꾸기 전 모양이다.
-- Tryout World에는 쿠킹한 레벨의 배치도 들어올 수 있다. 본문에 합치지 않은 레벨 인스턴스는 AssetManager로 올린다. 그래서 `baseRevision`을 먼저 본다. 이 공급의 쿠킹 키와 같으면 이미 쿠킹한 배치이므로 그대로 둔다. 아니면 맞추고, 편집기 키와도 다르면 지금 편집 World처럼 `PrefabPlacementRevisionChanged` Warning을 남긴다.
+- Tryout World에는 쿠킹한 레벨의 배치도 들어올 수 있다. 본문에 합치지 않은 레벨 인스턴스는 AssetManager로 올린다. 그래서 `baseRevision`을 먼저 본다. `baseRevision`과 모든 `layerRevisions`가 이 공급의 쿠킹 키와 같으면 이미 쿠킹한 배치이므로 그대로 둔다. 아니면 맞추고, 편집기 키와도 다르면 지금 편집 World처럼 `PrefabPlacementRevisionChanged` Warning을 남긴다.
 - 만든 쿠킹 원형은 공급이 prefab마다 하나 기억하고, 편집기 키가 달라지면 바꾼다. `PrefabWorld`의 캐시에는 넣지 않는다. AssetManager가 준 쿠킹 원형과 키가 다를 수 있어 한 칸을 서로 밀어낸다.
 - 고아가 된 override처럼 쿠킹이 거부하는 진단은 Tryout에서 Warning이고 배치는 펼친다. 편집 World에 보이던 것이 Tryout에서 통째로 사라지면 까닭을 알기 어렵다. 쿠킹은 지금처럼 오류로 알린다. 거부하는 자리가 셋이다.
   - 원형과 배치의 쿠킹 부품은 진단을 목록으로 돌려주고, 쿠커만 그것을 오류로 만든다.
   - spawn은 이 배치에만 쓰는 인자(`SpawnPrefabParams::acceptStaleOverrides`)로 거부를 끈다. World 전체의 설정으로 두면 게임 코드가 부르는 `SpawnPrefab(lease)`까지 느슨해진다.
+- 값으로 고칠 수 없는 것은 Tryout에서도 그 배치를 펼치지 않고 Error를 남긴다. 원형이 EditorOnly 규칙을 어긴 것, 노드 번호를 다시 매길 수 없는 배치다. 쿠킹 모양을 만들 수 없기 때문이다.
 
-**Tryout은 배치의 prefab이 쓰는 Sparks 클래스 에셋도 미리 올린다.** 쿠킹은 원형의 본문 타입과 클래스 쓰임마다 클래스 에셋을 Hard 의존으로 더한다(`AddClassAssets`). 지금 Tryout의 `body.classTypes`에는 override가 더하거나 고른 타입만 있다. 공급이 펼칠 때 더하는 것은 안 된다. `HoldClassAssets`는 목록을 통째로 바꾸고 World Tick 안에서 부를 수 없는데, 스트리밍 셀은 프레임 중에 펼친다. 그래서 레벨을 인코딩할 때 모든 배치의 prefab에서 같은 타입을 모은다. 중첩 prefab, override가 더한 중첩, 본문에 합친 레벨의 배치까지 본다. 모으는 함수는 쿠커와 함께 쓴다.
+**Tryout은 배치의 prefab이 쓰는 Sparks 클래스 에셋도 미리 올린다.** 쿠킹은 원형의 본문 타입과 클래스 쓰임마다 클래스 에셋을 Hard 의존으로 더한다(`AddClassAssets`). 지금 Tryout의 `body.classTypes`에는 override가 더하거나 고른 타입만 있다. 공급이 펼칠 때 더하는 것은 안 된다. `HoldClassAssets`는 목록을 통째로 바꾸고 World Tick 안에서 부를 수 없는데, 스트리밍 셀은 프레임 중에 펼친다. 그래서 레벨을 넣기 전에 모든 배치의 prefab에서 같은 타입을 모은다.
+- 레벨을 인코딩할 때 배치가 펼치는 에셋의 id를 `TryoutLevelBody::placedSources`에 모은다. prefab과 override가 더한 중첩 prefab이다. 배치 타입 hook(`LevelPlacementTypesHook::collectSources`)이 답하므로 LevelAssetsEditor는 prefab을 모른다.
+- 세션이 공급을 준 뒤 그 id마다 `PrefabCookedSupply::AppendClassTypes`로 클래스를 묻는다. 인코딩할 때 원형까지 해석하지 않는 까닭은, 그때의 타입 등록이 편집 World의 것이라 Tryout에서 쓸 원형을 한 번 더 만들어야 하기 때문이다. 이 길은 펼칠 때 쓸 원형을 미리 만든다. 원형 안의 중첩 prefab은 해석한 원형에 이미 들어 있다.
+- 모으는 함수(`AppendCookedClassTypes`)는 쿠커와 함께 쓴다. 읽지 못한 prefab은 Warning이고 레벨은 연다.
+- 본문에 합친 레벨의 배치와 본문도 본다. 합친 뒤에 다시 모은다. 전에는 안쪽 레벨의 본문이 쓰는 클래스도 빠져 있었다.
 
 **값 편집의 거부는 한곳이다.** 편집기의 값 쓰기는 모두 `EditObjects`, `EditField`, `InteractiveEdit`를 지나고, 명령은 먼저 `CanEditTargets`를 묻는다. 그래서 `EditObservers`에 문지기를 하나 둔다. 타입에 `canEdit` hook이 없는 객체도 막아야 하므로 `FindRefusedTarget`이 hook을 찾기 전에 묻는다.
 

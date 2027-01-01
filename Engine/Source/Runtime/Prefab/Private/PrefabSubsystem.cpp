@@ -11,10 +11,9 @@ namespace prefab_subsystem {
 
 constexpr LogCategory LogPrefabSubsystem{"Prefab"};
 
-// Tryout World는 아직 만들지 않는다.
 bool WantsPrefabs(const void* owner) noexcept {
     const WorldKind kind = static_cast<const World*>(owner)->Kind();
-    return kind == WorldKind::Game || kind == WorldKind::Editor;
+    return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Editor;
 }
 
 } // namespace prefab_subsystem

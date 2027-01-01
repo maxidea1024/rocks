@@ -688,7 +688,7 @@ TEST(PrefabSubsystem_BindRollsBack) {
     CHECK(prefabs.Manager() == &manager);
 }
 
-// 생성 판정: Game·Editor World에 생긴다. manager나 공급을 받기 전에는 prefab 상태가 없다.
+// 생성 판정: Game·Tryout·Editor World에 생긴다. manager나 공급을 받기 전에는 prefab 상태가 없다.
 TEST(PrefabSubsystem_CreatedPerWorldKind) {
     PlacementScene scene("prefab-subsystem-kinds");
     REQUIRE(scene.ready);
@@ -705,14 +705,9 @@ TEST(PrefabSubsystem_CreatedPerWorldKind) {
         REQUIRE(made);
         REQUIRE(made.Value()->Initialize());
         PrefabSubsystem* prefabs = made.Value()->GetSubsystem<PrefabSubsystem>();
-        if (kind == WorldKind::Tryout) {
-            CHECK(prefabs == nullptr);
-        } else {
-            REQUIRE(prefabs != nullptr);
-            CHECK(prefabs->Prefabs() == nullptr && prefabs->Placements() == nullptr);
-            CHECK(prefabs->Manager() == nullptr);
-        }
-
+        REQUIRE(prefabs != nullptr);
+        CHECK(prefabs->Prefabs() == nullptr && prefabs->Placements() == nullptr);
+        CHECK(prefabs->Manager() == nullptr);
         REQUIRE(made.Value()->Shutdown());
     }
 }
