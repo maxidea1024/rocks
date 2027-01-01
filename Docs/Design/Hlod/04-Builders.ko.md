@@ -14,18 +14,21 @@ public:
 };
 ```
 
-- `HlodBuildInput`은 소스 목록(`HlodSource`), 층의 설정, 가시 거리, 셀 상자, 에셋을 읽는 함수다.
+- `HlodBuildInput`은 소스 목록(`HlodSource`), 층의 설정, 가시 거리, 소스 상자(1.2절), 에셋을 읽는 함수, 등록된 땅 높이 조회다.
+- `WriteKey`는 공통으로 넣는 것(3.5절)에 더해 그 빌더만 쓰는 값을 적는다.
 - `HlodBuildOutput`은 메시·텍스처·머티리얼 인스턴스의 원본 자료와, 만들 Component의 목록이다. 에셋으로 쓰고 `HlodActor`를 만드는 것은 게시(3.6절)가 게임 스레드에서 한다.
 - `HlodBuilderTable`에 이름으로 등록한다. 플러그인이 꺼지면 함께 빠지고, 그 이름을 쓰는 층은 `HlodBuilderMissing`으로 실패한다.
 
-**소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록, 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다.
+**소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록, 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(정적 메시와 그 인스턴스만 그렇다).
 
 **Component가 고르는 빌더.** 종류마다 빌더 이름을 함께 등록할 수 있다(UE `GetCustomHLODBuilderClass`). 있으면 층의 종류와 무관하게 그 빌더가 그 Component를 굽는다. 지형이 쓴다(7.1절).
 
-**나누기.** 한 셀과 층의 소스는 다음 차례로 갈린다.
+**땅 높이 조회.** 땅에 묻힌 면을 빼는 옵션(4.4.3절)은 지형의 높이와 구멍을 알아야 하는데 `HlodBuild`는 지형을 모른다. 지형 모듈이 `HlodGroundSource`를 등록한다. 상자 하나를 주면 그 안의 높이 격자와, 그 높이와 구멍을 정한 값의 해시를 준다. 해시는 key에 든다. 지형이 그 층에 들거나 HLOD에 포함되는지는 상관없다. 땅은 가리는 것일 뿐이다. 이 옵션들은 지형 단계(HL7)에서 함께 더하고 그 전에는 층에 칸이 없다.
 
-1. 자기 빌더가 있는 Component → 그 빌더.
-2. `hlodBatching`이 `Instances` → 인스턴스 빌더, `MeshSections` → 합치기 빌더(머티리얼을 굽지 않음).
+**나누기.** 한 셀과 층의 소스는 다음 차례로 갈린다. UE와 같은 차례다(`ENG/Private/WorldPartition/HLOD/HLODBuilder.cpp:338-364`).
+
+1. `hlodBatching`이 `Instances`고 인스턴스로 그릴 수 있음 → 인스턴스 빌더. `MeshSections`고 삼각형이 있음 → 합치기 빌더(머티리얼을 굽지 않음).
+2. 자기 빌더가 있는 Component → 그 빌더.
 3. 나머지 → 층의 빌더.
 
 결과 Component는 모두 같은 `HlodActor`에 든다.
@@ -34,7 +37,7 @@ public:
 
 소스 메시를 그대로 쓰되 같은 것끼리 묶어 가장 낮은 LOD로 그린다. 텍스처도 머티리얼도 새로 만들지 않아 메모리가 가장 적게 늘고, 가까운 단계에 맞다.
 
-1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부다. 먼저 HLOD에 뜻이 없는 설정(충돌, navigation, overlap, 그림자 캐시, LOD 강제, 라이트맵 크기, 편집 전용 값)을 기본값으로 바꿔 더 잘 묶이게 한다. UE `FHLODISMComponentDescriptor`가 하는 일이다.
+1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
 2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 인스턴스가 하나면 `StaticMeshComponent`다. 인스턴스별 값(custom data)은 옮긴다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
@@ -48,15 +51,17 @@ public:
 
 머티리얼에 WPO가 있으면 끈다. 먼 거리에서 흔들림은 보이지 않고 비용만 든다.
 
+`filter`로 뺀 것은 다음 단계에도 없다. 다음 단계의 소스가 이 단계의 결과이기 때문이다(UE도 그렇다).
+
 ## 4.3 합치기(`Merge`)
 
 소스의 삼각형을 한 메시로 모은다. draw가 줄고 삼각형 수는 그대로다.
 
 1. 소스마다 LOD를 고른다: `ByDistance`(기본 — 가시 거리에서 그 LOD의 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`.
-2. world 변환을 적용하고 셀 중심을 메시 원점으로 삼는다. 음수 배율이면 삼각형 차례를 뒤집는다.
+2. world 변환을 적용하고 소스 상자의 중심을 메시 원점으로 삼는다. 메시의 위치는 float라 world 원점에서 멀면 떨린다. 음수 배율이면 삼각형 차례를 뒤집는다.
 3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다.
 4. `bakeMaterials`면 4.5–4.6절로 머티리얼을 하나로 굽는다. 거짓(기본)이면 소스 머티리얼을 그대로 쓴다.
-5. 삼각형이 메시 에셋의 한도를 넘거나 상자가 너무 넓어 위치 정밀도가 모자라면 메시를 나눈다. 나누는 기준은 셀 상자의 정해진 등분이라 결과가 결정적이다.
+5. 삼각형이 메시 에셋의 한도를 넘거나 상자가 너무 넓어 위치 정밀도가 모자라면 메시를 나눈다. 나누는 기준은 소스 상자의 정해진 등분이라 결과가 결정적이다.
 
 | 칸 | 기본 |
 |---|---|
@@ -64,7 +69,7 @@ public:
 | `pixelError` | 1 |
 | `bakeMaterials` | 거짓 |
 | `mergeEquivalentMaterials` | 참 |
-| `cullUnderTerrain` | 거짓 — 지형 아래에 완전히 묻힌 삼각형을 뺀다 |
+| `cullUnderTerrain`(HL7) | 거짓 — 지형 아래에 완전히 묻힌 삼각형을 뺀다 |
 | `polyte` | `Auto` — 소스 가운데 Polyte 메시가 있으면 켠다. `On`, `Off` |
 
 ## 4.4 줄이기(`Simplify`)와 감싸기(`Wrap`)
@@ -75,20 +80,22 @@ public:
 
 1. 4.3절 1–2로 모은다. 완전히 가려진 내부 면은 `removeHidden`(기본 참)이면 뺀다(4.4.3절).
 2. 위치가 `weldDistance` 안인 정점을 잇는다. 기본은 0이고 목표 오차의 1/4까지만 쓴다.
-3. 목표 오차까지 `CrossSeams` 모드로 줄이고, 그래도 `maxTriangles`를 넘으면 `IgnoreTopology`로 더 줄인다.
+3. 목표 오차까지 `CrossSeams` 모드로 줄인다. `maxTriangles`(기본 0 — 없음)가 있고 그래도 넘으면 `IgnoreTopology`로 더 줄이고, 넘어선 오차를 보고에 적는다.
 4. 새 UV를 펴고(4.5절) 소스의 표면을 굽는다(4.6절).
+
+이웃 셀의 벽과 이어지는 열린 변은 따로 줄이면 어긋난다. 어긋나는 거리는 양쪽의 목표 오차를 넘지 않으므로 가시 거리에서 두 화소까지다. 그것도 보이면 안 되는 모듈식 벽은 `lockBorders`(기본 거짓)를 켠다. 열린 변의 정점을 옮기지 않는다. 기본으로 켜지 않는 것은 열린 판이 많은 소스(울타리, 잎)가 거의 줄지 않기 때문이다. `maxTriangles` 때문에 쓰는 `IgnoreTopology`는 이 값을 보지 않으므로 둘을 함께 켜면 저장이 거부된다.
 
 ### 4.4.2 감싸기
 
 소스를 닫힌 껍데기 하나로 바꾼다. 창문, 안쪽, 겹친 벽이 모두 사라져 가장 먼 단계에 맞다. UE Approximate Actors가 하는 일이다.
 
-1. 소스 삼각형을 모은다. 얇은 판(`autoThicken`, 기본 참)은 두께가 `thickenRatio`(1.5) × voxel이 되게 부풀린다. `ignoreTinyParts`면 상자가 셀 상자의 `tinyPartRatio`(0.05) × 정확도보다 작은 조각을 뺀다.
+1. 소스 삼각형을 모은다. 얇은 판(`autoThicken`, 기본 참)은 두께가 `thickenRatio`(1.5) × voxel이 되게 부풀린다. `ignoreTinyParts`면 상자의 가장 긴 변이 `tinyPartRatio`(0.05) × 소스 상자의 가장 긴 변보다 작은 조각을 뺀다.
 2. 정확도(`accuracy`)로 voxel 크기를 정한다. 기본은 자동이고 목표 오차(4.5절)와 같다. 축마다 `maxVoxels`(1024)를 넘으면 voxel을 키운다.
 3. 빠른 winding number(삼각형 트리 + 먼 것은 근사)로 voxel 꼭짓점의 안팎을 정한다. 기준은 `windingThreshold`(0.5)다. 열린 메시와 겹친 메시도 안팎이 정해지는 것이 이 방법을 쓰는 까닭이다.
 4. 틈 메우기: `fillGaps`(기본 참)면 `gapDistance`만큼 넓혔다가 다시 줄인다.
 5. 바닥 막기(`baseCapping`): 땅에 놓인 열린 메시의 바닥을 막는다. 기본은 없음이다.
 6. 경계를 삼각형으로 바꾼다(dual contouring. 모서리를 살린다). 
-7. 가려진 면과 땅 아래(`clipUnderTerrain`)를 뺀다(4.4.3절).
+7. 가려진 면과 땅 아래(`clipUnderTerrain` — HL7)를 뺀다(4.4.3절).
 8. 목표 오차까지 줄인다. `maxTriangles`(기본 0 — 자동)가 있으면 지킨다.
 9. 정점을 소스의 가장 가까운 면으로 옮긴다. 옮기는 거리는 voxel 하나까지다.
 10. 법선: `hardNormalAngle`(60도)보다 꺾인 모서리는 나눈다.
@@ -104,7 +111,7 @@ public:
 
 먼 거리의 메시에서 삼각형 수와 텍스처 크기를 사람이 정하게 하면 대개 너무 크거나 작다. Rocks는 **가시 거리에서 몇 화소의 오차까지 받아들이는가** 하나로 정한다(HLD5).
 
-기준 화면은 가로 1920 화소, 가로 시야각 90도다(UE `HLODBuilderMeshSimplify`가 쓰는 값). 거리 d(cm)에서 1 cm는
+기준 화면은 가로 1920 화소, 가로 시야각 90도다(UE `HLODBuilderMeshSimplify`가 쓰는 값). 화면 가운데에서 거리 d(cm)의 1 cm는
 
 ```
 화소(d) = 1920 / (2 · d · tan 45°) = 960 / d
@@ -115,11 +122,11 @@ public:
 - 목표 오차(cm) = `pixelError` / 화소(d). d = 25600이고 1 화소면 약 26.7 cm다.
 - 텍스처 전체 texel 수 = Σ(면적) × 화소(d)² × `texelsPerPixel`² / 채움 비율. 정사각형이고 2의 거듭제곱으로 올리며 `minSize`(32)와 `maxSize`(2048) 사이다. `maxSize`를 넘으면 밀도를 낮추고 보고에 적는다.
 
-거리 d는 셀 상자의 가장 가까운 점까지의 거리이므로 셀 안의 모든 점은 이보다 멀다. 사용자가 직접 정하고 싶으면 `HlodMaterialSettings::sizing`을 `Fixed`(크기)나 `TexelDensity`(m당 texel)로 바꾼다. UE의 나머지 방식(화면 비율, 메시 크기 따라가기)은 이 셋으로 바꿔 적을 수 있다.
+스트리밍은 소스 셀의 내용 상자까지의 거리로 판정하므로 대신이 보일 때 셀 안의 모든 점은 d보다 멀다. 화면 가장자리에서는 같은 거리라도 깊이가 얕아 최대 1.41배로 보인다. 기준은 가운데로 잡고 이 차이는 받아들인다. 사용자가 직접 정하고 싶으면 `HlodMaterialSettings::sizing`을 `Fixed`(크기)나 `TexelDensity`(m당 texel)로 바꾼다. UE `ETextureSizingType`의 크기 하나, texel 밀도, 메시의 화면 크기와 그리기 거리는 이 셋에 대응한다. 속성마다 크기를 다르게 하는 두 방식(자동 치우침, 직접 지정)과 Simplygon 방식은 두지 않는다. 상수로 접힌 채널은 텍스처가 없어지므로 따로 줄일 것이 작다.
 
-**UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 가장자리 색을 그만큼 밖으로 번지게 한다.
+**UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 빈 texel을 모두 가장 가까운 chart의 색으로 메운다. 4 texel이면 mip 2까지 이웃 chart가 섞이지 않는다. 다음 단계가 이어받는 거리는 대개 두 배(mip 1)라 넉넉하다. 가장 먼 단계는 더 작은 mip까지 쓰지만 그때는 chart 하나가 몇 화소다.
 
-합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 world 위치·인스턴스별 값·물체 변환을 읽지 않으면 atlas 자리를 함께 쓴다. 읽는지는 Material IR로 안다.
+합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 world 위치·인스턴스별 값·물체 변환을 읽지 않으면 atlas 자리를 함께 쓴다. 읽는지는 Material IR로 안다.
 
 ## 4.6 머티리얼 굽기
 
@@ -134,9 +141,9 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 ### 4.6.2 채널
 
-`BakeMaterialUse`에 `Hlod`를 더한다. 얻는 값은 base color, normal, metallic, roughness, specular, emissive, opacity mask, ambient occlusion이다. 입력은 표면 점의 UV들, 정점 색, 법선·접선, world 위치, 물체 변환, 인스턴스별 값이고, 시간은 0, 카메라는 그 면을 법선 방향에서 가시 거리만큼 떨어져 본다.
+`BakeMaterialUse`에 `Hlod`를 더한다. 얻는 값은 base color, normal, metallic, roughness, specular, emissive, opacity mask, ambient occlusion이다. 이 가운데 metallic, roughness, specular, AO는 평가기에 없어 더한다(R1). 라이트맵만을 위한 보정(Ignis의 `diffuseBoost`, `emissiveBoost`)은 적용하지 않는다. 입력은 표면 점의 UV들, 정점 색, 법선·접선, world 위치, 물체 변환, 인스턴스별 값이고, 시간은 0, 카메라는 그 면을 법선 방향에서 가시 거리만큼 떨어져 본다.
 
-결과는 텍스처 셋이다.
+결과는 텍스처 넷까지다.
 
 | 텍스처 | 채널 | 형식 |
 |---|---|---|
@@ -145,17 +152,17 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 | `Surface` | R AO, G roughness, B metallic, A specular | 선형 |
 | `Emissive` | RGB. 모든 texel이 0이면 만들지 않는다 | 선형 HDR |
 
-한 채널이 모두 같은 값이면 텍스처 대신 머티리얼 인스턴스의 상수로 넣는다. 텍스처의 그룹은 `HierarchicalLOD`, 가상 텍스처로 바꾸지 않고, mip을 만든다.
+한 채널이 모두 같은 값이면 텍스처 대신 머티리얼 인스턴스의 상수로 넣는다. 텍스처의 그룹은 `HierarchicalLOD`, 가상 텍스처로 바꾸지 않고, mip을 만든다. opacity mask가 있으면 mip마다 덮는 비율을 지킨다(`doScaleMipsForAlphaCoverage`). 그러지 않으면 잎이 멀수록 사라진다.
 
-머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)와 `M_HlodSurfaceMasked`(소스에 masked가 있을 때)의 인스턴스다. 층의 `material.overrideMaterial`로 바꿀 수 있고, 그때 같은 이름의 파라미터가 있어야 한다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다. UE도 같다.
+머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)와 `M_HlodSurfaceMasked`(소스에 masked가 있을 때)의 인스턴스다. 층의 `material.overrideMaterial`로 바꿀 수 있고, 그때 같은 이름의 파라미터가 있어야 한다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
 
 two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫혀 있으므로 켜지 않는다.
 
 ### 4.6.3 평가할 수 없는 머티리얼
 
-평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 가상 텍스처 읽기)은 다음 차례로 푼다.
+평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 런타임 가상 텍스처)은 다음 차례로 푼다. 런타임 가상 텍스처는 지금 번역이 상수로 바꾸고 Warning만 남긴다. HLOD는 그 Warning을 못 읽는 것으로 다룬다.
 
-1. 머티리얼 안에 `Material.ProxyBakePassSwitch`가 있으면 HLOD 굽기는 그 `ProxyBake` 쪽 입력을 평가한다. 지원하지 않는 노드가 그쪽에 없으면 된다.
+1. 머티리얼 안에 `Material.ProxyBakePassSwitch`가 있으면 HLOD 굽기는 그 `MaterialProxy` 쪽 입력을 평가한다. 지원하지 않는 노드가 그쪽에 없으면 된다.
 2. 층의 `material.replacements`(머티리얼 → 대신 쓸 머티리얼)에 있으면 그것을 평가한다.
 3. 둘 다 없으면 `HlodMaterialUnsupported`로 그 셀이 실패한다. 진단은 머티리얼과 노드 이름, 위의 두 방법을 알린다.
 
@@ -184,5 +191,5 @@ UE 기본은 normal만 켠다. Rocks는 셋 다 켠다. 같은 값이면 상수�
 ## 4.7 결과 메시의 설정
 
 - LOD는 하나다. 더 먼 모습은 다음 단계가 맡는다. Polyte면 클러스터가 맡는다.
-- 충돌 없음, 거리장 없음(UE `bAllowDistanceField` 거짓), 라이트맵 UV 없음, 광선 추적 자료는 만든다.
+- 충돌 없음, 거리장 없음(UE는 Merge와 Simplify가 없고 Approximate는 있다. Rocks는 첫 판에서 모두 없다), 라이트맵 UV 없음, 광선 추적 자료는 만든다.
 - 가까이에서 볼 일이 없으므로 메시 에셋의 편집 원본은 결과 기하 그대로이고 다시 임포트할 수 없다.

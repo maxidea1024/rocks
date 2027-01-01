@@ -5,10 +5,13 @@
 지형은 등록한 자기 빌더(`TerrainHlod`, `TerrainEditor` 모듈)가 굽는다. 층이 무엇이든 지형 Component는 이 빌더로 간다(4.1절). UE `ULandscapeHLODBuilder`의 대응이다.
 
 - 셀에 든 지형 region마다 메시 하나를 만든다. 높이 격자를 정한 LOD로 읽고, 구멍을 빼고, 가장자리에 치마(skirt)를 단다. LOD는 `Automatic`(가시 거리에서 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`다.
-- 머티리얼은 region의 격자 UV로 4.6절의 텍스처에 굽는다. layer 무게는 저장된 값을 쓴다. 큰 텍스처의 상한은 프로젝트 설정 `hlodMaxTextureSize`(지형 7장이 미뤄 둔 값, 기본 4096)다. 평가기가 지형 머티리얼 노드를 읽어야 하며, Ignis의 지형 조합(IG3e2, IGD40)과 같은 코드를 쓴다.
-- 지형의 `hlodMaterialOverride`가 있으면 굽지 않고 그것을 쓴다. 지형 공유 속성의 HLOD 묶음(UE 953–974행: 텍스처 크기 방식과 크기, 머티리얼, 메시 LOD 방식과 LOD)은 TN14가 지형에 더한다.
-- 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `LODGroupKey`). Polyte로 만들면 맞출 수 없으므로 치마만 쓴다.
+- 머티리얼은 region의 격자 UV로 4.6절의 텍스처에 굽는다. layer 무게는 저장된 값을 쓴다. 큰 텍스처의 상한은 프로젝트 설정 `hlodMaxTextureSize`(지형 7장이 미뤄 둔 값, UE처럼 기본 1024)다. 평가기가 지형 머티리얼 노드를 읽어야 하며, Ignis의 지형 조합(IG3e2, IGD40)과 같은 코드를 쓴다.
+- 지형의 `hlodMaterialOverride`가 있으면 굽지 않고 그것을 쓴다. 지형 공유 속성의 HLOD 묶음(UE `LandscapeProxy.h:958-975`: 텍스처 크기 방식과 크기, 머티리얼, 메시 LOD 방식과 LOD)은 TN14가 지형에 더한다.
+- 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `ProxyComponentBases`·`ProxyLOD`로 section을 등록하는 것). Polyte로 만들면 맞출 수 없으므로 치마만 쓴다.
+- key에는 그 region의 높이, 구멍, layer 무게의 내용 해시와 머티리얼의 폐포가 든다.
+- 지형은 땅 높이 조회(`HlodGroundSource`, 4.1절)도 등록한다.
 - 풀(grass)은 HLOD에 넣지 않는다. 풀은 카메라 가까이에만 심긴다.
+- HL7 전까지 지형의 먼 모습은 HLOD에 없다. 굽기 보고의 `HlodSourceSkipped`에 지형이 수로 남는다.
 
 단계 1 이상에서 지형의 결과는 보통 메시다. 다시 지형 빌더로 가지 않고 그 층의 빌더가 굽는다.
 
@@ -23,13 +26,14 @@
 
 - 식생 Component는 `InstancedStaticMeshComponent`의 파생이므로 정적 식생은 등록할 것이 없다. 식생 타입의 값은 Component의 `includeInHlod`로 옮겨지고, 층은 식생 Actor 하나에 타입이 여럿이므로 Component가 고른다. 이 때문에 `PrimitiveComponent`가 아니라 소스 변환이 층을 덮어쓸 수 있게 한다(`HlodSource::layerOverride`).
 - 나무 숲의 알맞은 층은 `Instances`다. 나무마다 가장 낮은 LOD(대개 몇십 삼각형)를 인스턴스로 그린다. 숲을 감싸면 덩어리가 된다.
-- 풀 자동 배치와 지면 장식은 뺀다. 식생 타입의 `includeInHlod` 기본값은 UE처럼 거짓이다(`UFoliageType::bIncludeInHLOD`).
+- 식생 타입의 `includeInHlod` 기본값은 UE처럼 참이다(`InstancedFoliage.cpp:674`. UE에서 거짓인 것은 이 칸이 생기기 전에 저장한 에셋뿐이다). 지면 장식처럼 멀리서 안 보이는 타입은 사용자가 끄거나 인스턴스 빌더의 `filter`로 뺀다.
 - 바람 부는 나무(스킨 인스턴스)는 첫 판에서 쉬는 자세의 정적 메시로 변환한다. 그 정적 메시는 식생이 나무를 내보낼 때 함께 만든 것이고, 없으면 `HlodSourceSkipped`다. `HlodInstancedSkinnedMeshComponent`는 `InstancedSkinnedMeshComponent`(CM11)가 생긴 뒤 단계 HL9에서 더한다.
 
 ## 7.3 레벨 인스턴스와 prefab
 
 - `Embedded` 레벨 인스턴스의 안쪽 Actor는 바깥 셀에 든다. 보통 Actor와 같이 소스가 된다.
-- `Standalone` 레벨 인스턴스는 자기 레벨을 따로 읽는다. 바깥 레벨의 HLOD에 들지 않고, 그 안쪽 레벨의 `hlodData`도 쓰지 않는다. UE도 파티션되지 않은 레벨 인스턴스는 HLOD가 없다. 보고에 수를 남긴다.
+- `Standalone` 레벨 인스턴스는 자기 레벨을 따로 읽는다. 바깥 레벨의 HLOD에 들지 않고, 그 안쪽 레벨의 `hlodData`도 쓰지 않는다. UE도 파티션되지 않은 레벨 인스턴스는 HLOD가 없다. 이런 레벨은 셀보다 늦게 따로 올라오므로, 소스에 넣으면 대신이 먼저 숨어 빈 곳이 생긴다. 보고에 수를 남긴다.
+- prefab 배치가 펼친 레벨 인스턴스는 `Embedded`라도 쿠킹이 합치지 않고 실행 때 따로 읽는다(월드 스트리밍 3.8절 10). 그래서 `Standalone`과 같이 다룬다. 편집 World에는 펼쳐져 있지만 `ListLevelStreamingOwners`의 표에 그 안쪽 Actor가 없으므로 저절로 빠진다.
 - 메시 묶음 Actor(`LevelMeshBatchActor`)는 인스턴스 Component를 가진 보통 Actor다.
 - prefab 배치는 편집 World에서 펼쳐져 있다. 배치의 Actor마다 entity가 있고 셀 나누기가 배치 단위로 셀을 정하므로, 펼친 Actor의 셀은 배치의 셀이다.
 - Actor에 저장하지 않는 Component(Sparks construction이 만든 것)도 소스다. key는 만들어진 Component의 값으로 하므로 스크립트가 다른 결과를 내면 다시 굽는다.
@@ -38,26 +42,29 @@
 
 3.4절. 층이 `Loaded`로만 켜지면 소스 셀도 HLOD 셀도 준비만 되고 편입되지 않으므로 둘 다 보이지 않는다.
 
-`layerOperator`를 바꾸거나 층을 더하면 셀 id가 달라지거나 행 해시가 달라져 낡음으로 알린다. 층의 목록은 그대로인데 켜고 끄는 조건만 바뀌면 소스와 대신이 같은 조건을 받으므로 다시 구울 것이 없다.
+층을 더하거나 빼면 셀 id가 달라져 낡음으로 알린다. 층의 목록은 그대로인데 켜고 끄는 조건만 바뀌면(`layerOperator` 포함) 소스와 대신이 같은 조건을 받으므로 다시 구울 것이 없다.
 
 ## 7.5 서버와 네트워크
 
 - 전용 서버는 HLOD를 쿠킹하지 않고(5.5절), 만들지 않고, 묻지 않는다. 서버의 셀 내리기는 미뤄지지 않는다.
-- `HlodActor`는 복제하지 않는다. 클라이언트가 셀을 편입했는지를 서버가 보는 규칙(게임 네트워킹 7.29절 `requireLoadedCell`)은 보통 격자만 본다. 서버는 클라이언트의 HLOD 셀 번호를 모르고 보내지도 않는다.
+- 서버와 클라이언트의 레벨 콘텐츠 해시는 HLOD가 있어도 같다(5.6절).
+- `HlodActor`는 복제하지 않는다. 클라이언트가 셀을 편입했는지를 서버가 보는 규칙(게임 네트워킹 7.29절 `requireLoadedCell`)은 주 격자만 본다.
+- 클라이언트는 편입한 Level의 목록을 서버에 보고한다. 지금 코드대로면 HLOD 셀도 보고되고, 서버는 모르는 Level을 기다리는 항목으로 쌓는다. HLOD 셀의 Level은 net key를 비워 보고에서 뺀다(요청 R9). 편입 선택지에 표시 하나를 더하고(`LevelAdoptOptions::hasNetKey`, 기본 참) 셀 공급자가 `hlod` 셀에서 끈다. key가 빈 Level은 명단을 적지 않는 지금 규칙(`World::KeepsNetRoster`)이 나머지를 한다.
 - 내리기를 미루는 동안 그 셀의 Actor는 살아 있다. 게임 네트워킹은 셀의 편입과 내려감을 Level listener로 알기 때문에 늦어진 만큼 늦게 안다. 전부터 셀이 내려가는 시점은 프레임 예산에 따라 달랐으므로 새로운 가정이 생기지 않는다.
 
 ## 7.6 조명과 그림자
 
-- 구운 조명: `HlodActor`의 메시는 라이트맵을 받지 않고 볼륨 라이트맵을 받는다(`LightmapType::ForceVolumetric`). 굽기 World에 HLOD 레벨이 없으므로 Ignis는 HLOD를 보지 않는다. 층을 굽는 머티리얼에도 조명은 넣지 않는다.
+- 구운 조명: `HlodActor`의 메시는 라이트맵을 받지 않고 볼륨 라이트맵을 받는다(`LightmapType::ForceVolumetric`). 볼륨 라이트맵에는 Static 광원의 직접광과 간접광이 모두 들어 있어(Ignis 7.1절) 대신도 Static 광원의 빛을 받는다. 다만 성긴 표본이라 그림자의 윤곽은 없다. 굽기 World에 HLOD 레벨이 없으므로 Ignis는 HLOD를 보지 않는다. 층을 굽는 머티리얼에도 조명은 넣지 않는다.
+- 조명을 구웠는데 볼륨 라이트맵이 없는 맵이면 대신은 Static 광원의 빛을 받지 못해 어둡다. 굽기가 `HlodNoVolumetricLightmap`으로 알린다.
 - HLOD 셀의 자리에 볼륨 라이트맵 벽돌이 없으면(벽돌은 소스 셀과 함께 내려간다) 볼륨 라이트맵의 성긴 바탕을 쓴다. 바탕은 주 몫에 남는다(Ignis 14.17.7절).
-- 그림자: 보통 메시처럼 드리운다. 먼 cascade와 가상 그림자 맵의 거친 단계에 그려진다. 셀과 바꿀 때 가상 그림자의 페이지가 무효가 되는 것은 물체를 더하고 빼는 것과 같다.
+- 그림자: 보통 메시처럼 드리운다. 먼 cascade와 가상 그림자 맵의 거친 단계에 그려진다. 셀과 바꿀 때 가상 그림자의 페이지가 무효가 되는 것은 물체를 더하고 빼는 것과 같다. 대신은 상자가 커서 한 번에 버리는 페이지가 많다. 비용은 8.5절에서 재고, 크면 `hlod.shadows`를 끄거나 먼 단계의 `castShadow`를 끈다. 겹쳐 보이는 동안에는 둘 다 그림자를 드리우지만 같은 자리라 눈에 띄지 않는다.
 - 거리장 AO·그림자: 첫 판의 HLOD는 거리장을 만들지 않는다(4.7절).
 - contact shadow와 SSAO는 화면 자료라 상관없다.
 
 ## 7.7 광선 추적과 GI
 
 - `Shown`인 HLOD 메시는 보통 메시로 광선 장면의 `Base` 층에 든다. 로드 범위보다 먼 반사와 그림자가 이것으로 나온다. `Hidden`과 `Preparing`은 들지 않는다.
-- UE의 먼 장면(far field)은 가까운 곳이 올라와 있어도 HLOD를 광선 장면에 따로 두어 아주 먼 반사를 싸게 한다. Rocks는 광선 장면의 층 이름(`FarField`)만 있다. 그 층을 쓰는 기능이 생기면 `HlodLayerAsset`에 칸을 더하고 `Hidden`인 대신도 그 층에 넣는다.
+- UE의 먼 장면(far field)은 가까운 곳이 올라와 있어도 HLOD를 광선 장면에 따로 두어 아주 먼 반사를 싸게 한다. Rocks의 광선 장면은 `Base` 층 하나뿐이고 먼 장면 층은 쓰는 기능이 생길 때 더하기로 했다(광선 장면 1장). 그 층이 생기면 `HlodLayerAsset`에 칸을 더하고 `Hidden`인 대신도 그 층에 넣는다.
 - Radia의 카드와 표면 캐시는 보통 정적 메시와 같다.
 
 ## 7.8 Tryout

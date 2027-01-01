@@ -157,7 +157,7 @@
 |---|---|---|---|
 | `UHLODInstancedStaticMeshComponent` | `HlodInstancedStaticMeshComponent`(CD24) | CR36, CM6 | CM19 |
 | `UHLODInstancedSkinnedMeshComponent` | `HlodInstancedSkinnedMeshComponent`(CD24) | CR36, CM11(`InstancedSkinnedMeshComponent`) | CM19 |
-| `UActorTextureStreamingBuildDataComponent` | `TextureStreamingBuildDataComponent` | CR36(텍스처 스트리밍 빌드 데이터) | CM19 |
+| `UActorTextureStreamingBuildDataComponent` | `TextureStreamingBuildDataComponent` | 텍스처 스트리밍([HLOD](../Hlod/08-StagesDecisions.ko.md) 8.4절 R7 — 필요 없으면 제외) | 텍스처 스트리밍 |
 
 **동적 메시·디버그·VFX**
 
@@ -198,7 +198,7 @@
 | CM16 AI·내비 | CM12, CR30, CR31, CR39(AI 컨트롤러), CR23(디버그 표시), CM5(`SplineNavModifierComponent`) |
 | CM17 UI·미디어 | CM1a, CR32, CR33, 미디어 소리는 CM4(`AudioComponent`)·CR34(`SoundGenerator`) |
 | CM18 지형·식생 | CM1a, CM6, CR16, CR35 |
-| CM19 HLOD·스트리밍 데이터(+ `TerrainMeshProxyComponent`) — [HLOD](../Hlod/README.ko.md) 6장·7장 | CM6, CM11(스킨 인스턴스만), CM18, CR22, CR36 |
+| CM19 HLOD(+ `TerrainMeshProxyComponent`) — [HLOD](../Hlod/README.ko.md) 6장·7장 | CM6, CM11(스킨 인스턴스만), CM18, CR22, CR36 |
 | CM20 동적 메시 | CM1a, CR37 |
 | CM21 VFX 효과 | CM1a, CR38 |
 
