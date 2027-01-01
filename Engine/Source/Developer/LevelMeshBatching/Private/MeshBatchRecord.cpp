@@ -91,13 +91,22 @@ ComponentRecorder::ComponentRecorder(Allocator& allocator) noexcept
 Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions& options) noexcept {
     world_ = &world;
     dropsReferences_ = options.dropsReferences;
-    auto lease = world.Objects().Types().Acquire(GeneratedType<InstancedStaticMeshComponent>::Id());
+    acceptsDerived_ = options.acceptsDerived;
+    const TypeId target = options.target == TypeId{}
+                              ? GeneratedType<InstancedStaticMeshComponent>::Id()
+                              : options.target;
+    auto lease = world.Objects().Types().Acquire(target);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
 
-    instanced_ = Move(lease.Value());
-    auto baseline = AcquireNodeBaseline(instanced_, nullptr, Guid{},
+    target_ = Move(lease.Value());
+    if (!target_.IsNativeA(NativeTypeKey<StaticMeshComponent>())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    writesInstances_ = target_.IsNativeA(NativeTypeKey<InstancedStaticMeshComponent>());
+    auto baseline = AcquireNodeBaseline(target_, nullptr, Guid{},
                                         ClassDefaultsConfiguration::Editor, allocator_);
     if (!baseline) {
         return Result<void>::Failure(baseline.Error());
@@ -109,7 +118,7 @@ Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions&
 
     defaults_ = baseline.Value().record;
     skipFields_.Clear();
-    const auto& fields = GeneratedType<InstancedStaticMeshComponent>::Schema().fields;
+    const auto& fields = target_.Schema().fields;
     for (const StringView name : RecordSkippedNames) {
         const Guid id = RecordFieldId(fields, name);
         if (id == Guid{}) {
@@ -126,8 +135,8 @@ Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions&
     for (const StringView name : options.resetFields) {
         const Guid id = RecordFieldId(fields, name);
         if (id == Guid{}) {
-            Log::Error(LogMeshBatch,
-                       "Instanced static mesh components have no field {Field} to reset", name);
+            Log::Error(LogMeshBatch, "Components of type {Type} have no field {Field} to reset",
+                       target, name);
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
@@ -137,6 +146,20 @@ Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions&
     }
 
     return Result<void>::Success();
+}
+
+bool ComponentRecorder::Accepts(const TypeLease& source) const noexcept {
+    if (!writesInstances_) {
+        return acceptsDerived_ ? source.IsA(target_.Schema().id)
+                               : source.Schema().id == target_.Schema().id;
+    }
+
+    if (acceptsDerived_) {
+        return source.IsNativeA(NativeTypeKey<StaticMeshComponent>());
+    }
+
+    return source.Schema().id == target_.Schema().id ||
+           source.Schema().id == GeneratedType<StaticMeshComponent>::Id();
 }
 
 Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues& owner,
@@ -150,8 +173,8 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         return Result<void>::Failure(type.Error());
     }
 
-    const bool isInstanced = type.Value().Schema().id == instanced_.Schema().id;
-    if (!isInstanced && type.Value().Schema().id != GeneratedType<StaticMeshComponent>::Id()) {
+    const bool isInstanced = type.Value().IsNativeA(NativeTypeKey<InstancedStaticMeshComponent>());
+    if (!Accepts(type.Value())) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -194,7 +217,7 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         return Result<void>::Failure(encoded.Error());
     }
 
-    const TypeSchema& schema = instanced_.Schema();
+    const TypeSchema& schema = target_.Schema();
     const TypeSchema& sourceSchema = type.Value().Schema();
     auto source = RecordReader::Open(allocator_, encoded.Value().View(), sourceSchema.id,
                                      sourceSchema.version, sourceSchema.version);
@@ -213,13 +236,13 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         corrections[count++] = {"hiddenInGame", Kind::Bool, 1.0};
     }
 
-    if (owner.disablesCollision) {
+    if (owner.disablesCollision && writesInstances_) {
         corrections[count++] = {"disableCollision", Kind::Bool, 1.0};
     }
 
     if (isInstanced) {
         out.standsAlone = minDraw > 0.0f || maxDraw > 0.0f;
-    } else {
+    } else if (writesInstances_) {
         corrections[count++] = {"multiBodyOverlap", Kind::Bool, 1.0};
         corrections[count++] = {"minDrawDistance", Kind::Float, 0.0};
         corrections[count++] = {"desiredMaxDrawDistance", Kind::Float, 0.0};

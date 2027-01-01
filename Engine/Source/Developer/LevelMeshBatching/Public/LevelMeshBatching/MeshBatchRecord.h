@@ -29,8 +29,9 @@ struct ComponentRecord {
     bool standsAlone = false;
 };
 
-// StaticMeshComponent와 InstancedStaticMeshComponent를 InstancedStaticMeshComponent 형의 record
-// 하나로 바꾼다. 값이 같으면 byte가 같다. 자리, 이름, 인스턴스 값은 담지 않는다.
+// StaticMeshComponent와 InstancedStaticMeshComponent를 InstancedStaticMeshComponent 형(또는
+// ComponentRecordOptions::target)의 record 하나로 바꾼다. 값이 같으면 byte가 같다. 자리, 이름,
+// 인스턴스 값은 담지 않는다.
 //
 // 사용 예:
 //   ComponentRecorder recorder(allocator);
@@ -47,7 +48,8 @@ public:
     // options.resetFields에 없는 필드의 이름이 있음 NotFound(Error 로그), 타입 조회 오류, 할당
     // 실패.
     Result<void> Open(World& world, const ComponentRecordOptions& options = {}) noexcept;
-    // component는 두 형 가운데 하나여야 한다(아니면 TypeMismatch).
+    // component는 두 형 가운데 하나여야 한다(acceptsDerived면 그 파생도, target을 주었으면 target과
+    // 그 파생만). 아니면 TypeMismatch다.
     Result<void> Encode(ObjectHandle component, const OwnerValues& owner,
                         ComponentRecord& out) noexcept;
 
@@ -56,13 +58,19 @@ private:
 
     Allocator& allocator_;
     World* world_ = nullptr;
-    TypeLease instanced_;
-    // InstancedStaticMeshComponent 클래스 기본값의 record다(instanced_가 지킨다).
+    // record의 클래스다.
+    TypeLease target_;
+    // target_ 클래스 기본값의 record다(target_이 지킨다).
     Span<const uint8> defaults_{};
     Array<Guid> skipFields_;
     // 기본값을 적을 필드다.
     Array<Guid> resetFields_;
     bool dropsReferences_ = false;
+    bool acceptsDerived_ = false;
+    // target_이 인스턴스 컴포넌트인지다.
+    bool writesInstances_ = true;
+
+    bool Accepts(const TypeLease& source) const noexcept;
 };
 
 // record에 담지 않는 최상위 필드의 이름이다(시험이 같은 목록을 쓴다).

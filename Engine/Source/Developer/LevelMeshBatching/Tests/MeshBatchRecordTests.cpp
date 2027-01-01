@@ -9,6 +9,8 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Serialization/Record.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 
 #include <stdio.h>
 
@@ -431,6 +433,81 @@ TEST(MeshBatchRecord_DroppedReferencesDoNotRefuse) {
     REQUIRE(dropping.Encode(publisher, OwnerValues{}, record));
     CHECK((!record.skipped && !record.bytes.IsEmpty()));
     CHECK(SameBytes(record.bytes.View(), expected.bytes.View()));
+}
+
+// 파생 클래스는 고를 때만 받고, 기준은 기반 클래스와 같다.
+TEST(MeshBatchRecord_DerivedClassesShareTheBaseRecord) {
+    MeshBatchScene scene("mesh-batch-derived");
+    REQUIRE(scene.ready);
+    REQUIRE(generated::LevelMeshBatchingTestFixtures::RegisterModuleTypes(scene.scene.env.modules));
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    const ObjectHandle host = author.Host(Transform{});
+    const ObjectHandle plain = author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle derived =
+        author.AttachMesh<DerivedMeshComponent>(host, ChairMesh, Transform{});
+    ComponentRecord expected(allocator);
+    ComponentRecord record(allocator);
+    ComponentRecorder strict(allocator);
+    REQUIRE(strict.Open(author.GetWorld()));
+    REQUIRE(strict.Encode(plain, OwnerValues{}, expected));
+    CHECK(BatchErrorOf(strict.Encode(derived, OwnerValues{}, record)) == ErrorCode::TypeMismatch);
+
+    ComponentRecorder accepting(allocator);
+    REQUIRE(accepting.Open(author.GetWorld(), {.acceptsDerived = true}));
+    REQUIRE(accepting.Encode(derived, OwnerValues{}, record));
+    CHECK((!record.bytes.IsEmpty() && SameBytes(record.bytes.View(), expected.bytes.View())));
+}
+
+// 스플라인 메시는 자기 클래스의 record로 옮긴다. 휨과 그리기 거리가 그대로 남는다.
+TEST(MeshBatchRecord_SplineMeshesKeepTheirOwnClass) {
+    MeshBatchScene scene("mesh-batch-spline");
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    const ObjectHandle host = author.Host(Transform{});
+    const ObjectHandle straight =
+        author.AttachMesh<SplineMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle bent = author.AttachMesh<SplineMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle plain = author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    CHECK(author.Edit<SplineMeshComponent>(bent, [](SplineMeshComponent& value) noexcept {
+        return value.SetEndPosition(Vec3d(300.0, 50.0, 0.0));
+    }));
+    ComponentRecorder recorder(allocator);
+    REQUIRE(recorder.Open(author.GetWorld(), {.target = GeneratedType<SplineMeshComponent>::Id()}));
+    ComponentRecord first(allocator);
+    ComponentRecord second(allocator);
+    REQUIRE(recorder.Encode(straight, OwnerValues{}, first));
+    REQUIRE(recorder.Encode(bent, OwnerValues{}, second));
+    CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
+    CHECK(BatchErrorOf(recorder.Encode(plain, OwnerValues{}, first)) == ErrorCode::TypeMismatch);
+
+    ObjectRecordReferences references;
+    references.number = [](ObjectHandle, bool, void*) noexcept {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    };
+    World& world = author.GetWorld();
+    auto source = EncodeObjectRecord(allocator, world.Objects(), world.Access(), bent, references,
+                                     ObjectRecordOptions{});
+    REQUIRE(source);
+    const TypeSchema& schema = GeneratedType<SplineMeshComponent>::Schema();
+    usize compared = 0;
+    for (const FieldSchema& field : schema.fields) {
+        if (ToolNameOf(field) != "splineParams" && ToolNameOf(field) != "minDrawDistance") {
+            continue;
+        }
+
+        Array<uint8> original(allocator);
+        Array<uint8> carried(allocator);
+        REQUIRE(ReadPayload(allocator, source.Value().View(), schema, field.id, original));
+        REQUIRE(ReadPayload(allocator, second.bytes.View(), schema, field.id, carried));
+        CHECK(SameBytes(original.View(), carried.View()));
+        ++compared;
+    }
+
+    CHECK(compared == 2);
 }
 
 } // namespace rocks::mesh_batch_test::mesh_batch_record_file
