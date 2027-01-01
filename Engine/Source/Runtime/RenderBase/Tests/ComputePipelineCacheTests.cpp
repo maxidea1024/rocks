@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -211,6 +212,46 @@ TEST(PipelineCache_ComputeHitsMissesAndRetire) {
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);
         CHECK(cache.Size() == 0);
     }
+}
+
+// 집합에 건 기록에는 만든 것과 장치가 거절한 것만 남는다. 적중과 장치까지 가지 않은 요청은 남지
+// 않는다.
+TEST(PipelineCache_ComputeWritesTheCreationLog) {
+    ComputeRegistry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(TestAllocator());
+    PipelineCreationLog log;
+    ShaderSetDesc desc = ComputeSetDesc(device, types);
+    desc.pipelineLog = &log;
+    ShaderSet set(desc);
+    CHECK(set.PipelineLog() == &log);
+    REQUIRE(OpenComputeSet(set, types));
+    auto compute = TypedShader<ComputeTestCompute>::Find(set);
+    auto vertex = TypedShader<ComputeTestVertex>::Find(set);
+    REQUIRE(compute && vertex);
+    PipelineCache cache(TestAllocator(), device);
+    ComputePipelineRequest request;
+    request.set = &set;
+    request.computeEntry = vertex.Value().Entry();
+    CHECK(!cache.FindOrCreate(request));
+    CHECK(log.Stats() == PipelineCreationStats{});
+    request.computeEntry = compute.Value().Entry();
+    request.state.drawConstantBytes = ComputeRootBytes;
+    REQUIRE(cache.FindOrCreate(request));
+    REQUIRE(cache.FindOrCreate(request));
+    CHECK(log.Stats().created[static_cast<usize>(PipelineCreationCause::Missed)] == 1);
+    CHECK(log.Stats().Created() == 1 && log.Stats().failed == 0);
+    PipelineCreationRecord records[2];
+    REQUIRE(log.Slowest(records) == 1);
+    CHECK(StringView(records[0].shaders[0]) == "ComputeTestCompute");
+    CHECK(records[0].shaders[1][0] == '\0' && records[0].created && records[0].frame == 0);
+    CHECK(records[0].blockedNanoseconds == records[0].driverNanoseconds);
+
+    // 장치가 거절한 선언이다(상수 크기 규칙 밖).
+    request.state.drawConstantBytes = 20;
+    CHECK(!cache.FindOrCreate(request));
+    CHECK(log.Stats().Created() == 1 && log.Stats().failed == 1);
+    cache.Clear();
 }
 
 // 그룹 수 셈(올림·넘침 없음·0), 장치 한도 검사, 간접 인자 규칙이다.

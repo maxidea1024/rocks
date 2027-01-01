@@ -30,11 +30,11 @@ struct RegistryShaderSet {
                                 shader::ShaderBindingLayout& layout) noexcept;
 
     // features는 형식의 기능(shader::ShaderFeature*)이다. 기능을 요구하는 타입은 여기에 적어야
-    // 라이브러리에 담긴다.
+    // 라이브러리에 담긴다. log는 파이프라인 만들기 기록이다(없으면 재지 않는다).
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
                       const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
-                      uint32 features = 0) noexcept
-        : set(Desc(allocator, device, registry)) {
+                      uint32 features = 0, PipelineCreationLog* log = nullptr) noexcept
+        : set(Desc(allocator, device, registry, log)) {
         Array<uint8> bytes(allocator);
         ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
                              false, fill, features) &&
@@ -122,12 +122,14 @@ struct RegistryShaderSet {
     }
 
     static ShaderSetDesc Desc(Allocator& allocator, graphics::Device& device,
-                              const shader::ShaderTypeRegistry& registry) noexcept {
+                              const shader::ShaderTypeRegistry& registry,
+                              PipelineCreationLog* log = nullptr) noexcept {
         ShaderSetDesc desc;
         desc.allocator = &allocator;
         desc.device = &device;
         desc.registry = &registry;
         desc.formatId = "D3D12_SM6";
+        desc.pipelineLog = log;
         return desc;
     }
 

@@ -282,6 +282,7 @@ Result<void> EngineRenderResources::Open(graphics::Device& device,
     desc.registry = &host.Registry();
     desc.library = shader::ShaderLibraryKind::Engine;
     desc.formatId = StringView(format_);
+    desc.pipelineLog = &pipelineLog_;
     auto created = UniquePtr<ShaderSet>::TryMake(allocator_, desc);
     if (!created) {
         return Fail(created.Error(), format, "engine shader set", "out of memory");
@@ -451,6 +452,7 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
         desc.registry = &host_->Registry();
         desc.library = shader::ShaderLibraryKind::Engine;
         desc.formatId = format;
+        desc.pipelineLog = &pipelineLog_;
         auto candidate = UniquePtr<ShaderSet>::TryMake(allocator_, desc);
         if (!candidate) {
             Log::Error(LogEngineShaderHost,
@@ -512,6 +514,7 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
         desc.registry = &host_->Registry();
         desc.library = shader::ShaderLibraryKind::Project;
         desc.formatId = format;
+        desc.pipelineLog = &pipelineLog_;
         auto candidate = UniquePtr<ShaderSet>::TryMake(allocator_, desc);
         if (!candidate) {
             Log::Error(LogEngineShaderHost,
@@ -640,6 +643,8 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
     }
 
     utilityFailures_.Clear();
+    pipelineLog_.ReportTotals();
+    pipelineLog_.Clear();
     builtins_.Retire(device);
     // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
     (void)projectSlot_.Shutdown(nullptr);

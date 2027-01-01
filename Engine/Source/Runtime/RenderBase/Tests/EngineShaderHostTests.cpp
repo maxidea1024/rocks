@@ -277,6 +277,10 @@ TEST(RenderBase_EngineShaderHostOpensAtLaneStart) {
         ShaderSet* set = processor.resources.Shaders();
         REQUIRE(set != nullptr);
         CHECK(set->State() == ShaderSetState::Ready);
+        // 연 집합은 모두 이 자원의 파이프라인 기록을 쓴다.
+        CHECK(set->PipelineLog() == &processor.resources.PipelineLog());
+        REQUIRE(processor.resources.ProjectShaders() != nullptr);
+        CHECK(processor.resources.ProjectShaders()->PipelineLog() == set->PipelineLog());
         CHECK(set->FindEntry(CopyTexturePixelType.hash).IsOk());
         CHECK(processor.resources.Builtins().ShaderEntries().meshVertex != NoShaderSetEntry);
         CHECK(processor.resources.Problem().IsEmpty());
@@ -1029,6 +1033,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
 
         ShaderSet* first = resources.Shaders();
         REQUIRE(first != nullptr);
+        CHECK(first->PipelineLog() == &resources.PipelineLog());
         auto copy = first->FindEntry(CopyTexturePixelType.hash);
         REQUIRE(copy);
         auto request =
@@ -1050,6 +1055,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
               utilities.Value()->Size() == 0);
         ShaderSet* second = resources.Shaders();
         REQUIRE(second != nullptr);
+        CHECK(second->PipelineLog() == &resources.PipelineLog());
         CHECK(second != first && second->Epoch() != first->Epoch());
         CHECK(second->State() == ShaderSetState::Ready);
         CHECK(first->State() == ShaderSetState::Retired && !first->TryAcquireLease());
@@ -1124,6 +1130,7 @@ TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
         REQUIRE(resources.Open(device, host));
         ShaderSet* first = resources.ProjectShaders();
         REQUIRE(first != nullptr);
+        CHECK(first->PipelineLog() == &resources.PipelineLog());
         CHECK(first->EntryCount() == 0 && provider.projectRequests == 1);
         CHECK(resources.ProjectShaderRevision() == 1);
         CHECK(published.Source() == ProjectBundleSource::Provider && published.BundleCount() == 0);
@@ -1139,6 +1146,7 @@ TEST(RenderBase_EngineRenderResourcesProvideProjectShaders) {
         CHECK(!resources.ApplyShaderUpdates(&cache));
         ShaderSet* second = resources.ProjectShaders();
         REQUIRE(second != nullptr);
+        CHECK(second->PipelineLog() == &resources.PipelineLog());
         CHECK(second != first && second->Epoch() != first->Epoch());
         CHECK(second->ContainsBundle(ReloadingProvider::BundleId));
         CHECK(!second->ContainsBundle(ReloadingProvider::BundleId + 1));

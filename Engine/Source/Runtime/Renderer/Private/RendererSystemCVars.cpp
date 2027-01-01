@@ -244,6 +244,17 @@ constinit CVar<int32> PolyteMaxMicroTrianglesVar =
               "and grows up to this size.")
         .Range(1024, 1 << 28);
 
+constinit CVar<int32> PipelineHitchThresholdVar =
+    cvar::Var("render.pipeline.hitch_threshold_ms", 20)
+        .Help("Warn when creating a pipeline blocks the render lane for at least this many "
+              "milliseconds. 0 turns the warning off.")
+        .Range(0, 60'000);
+
+constinit CVar<bool> PipelineReportVar =
+    cvar::Var("render.pipeline.report", false)
+        .Help("Write the pipelines created so far, the time they blocked the render lane and the "
+              "slowest ones to the log once. Turn it off and on again to repeat.");
+
 constinit CVar<int32> TransientAliasingVar =
     cvar::Var("render.graph.transient_aliasing", 1)
         .Help("Let render graph resources whose lifetimes do not overlap share memory on devices "
@@ -803,9 +814,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxCandidateClustersVar, cvars::PolyteMaxVisibleClustersVar,
         cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar, cvars::PolyteTessellationVar,
         cvars::PolyteDicingRateVar, cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
-        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
-        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
-        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
+        cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::TransientAliasingVar,
+        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
+        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
+        cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -892,6 +904,9 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.virtualTexture = VirtualTextureSettingsFromCVars();
     settings.transientAliasing = cvars::TransientAliasingVar.Get() != 0;
+    settings.pipelineCreation.hitchThresholdMs =
+        static_cast<uint32>(cvars::PipelineHitchThresholdVar.Get());
+    settings.pipelineCreation.report = cvars::PipelineReportVar.Get();
     settings.lightmapDensity.ideal = cvars::LightmapDensityIdealVar.Get();
     settings.lightmapDensity.max = cvars::LightmapDensityMaxVar.Get();
     settings.volumeLightmapMaxUploadKib =

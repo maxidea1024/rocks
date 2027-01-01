@@ -1,6 +1,7 @@
 #include <Renderer/SceneLaneRenderer.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererLog.h>
 
@@ -90,6 +91,8 @@ void SceneLaneRenderer::Close(RenderLaneContext& context) noexcept {
 
 void SceneLaneRenderer::Render(RenderFrameContext& context,
                                const SceneFramePacket& packet) noexcept {
+    PipelineCreationFrame pipelineFrame(
+        resources_ != nullptr ? &resources_->PipelineLog() : nullptr, context.FrameNumber());
     if (!scenes_.IsOpen() || !cache_ || !pool_) {
         ++stats_.framesFailed;
         Log::Error(LogRenderer,
@@ -108,6 +111,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     // (MaterialSystem 11.6절 MDS-3 세부 — 실패하면 지금 집합으로 그리고, 원인은
     // RendererLaneScenes가 Error로 남긴다).
     if (resources_ != nullptr) {
+        resources_->PipelineLog().ApplySettings(packet.settings.system.pipelineCreation);
         (void)resources_->ApplyShaderUpdates(nullptr);
         (void)scenes_.SetProjectShaders(*cache_, resources_->ProjectShaders());
     }

@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
@@ -1057,6 +1058,9 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
+    render::PipelineCreationLog& pipelineLog = renderer.resources_.PipelineLog();
+    render::PipelineCreationFrame pipelineFrame(&pipelineLog, context.FrameNumber());
+    pipelineLog.ApplySettings(packet.system.pipelineCreation);
     const graphics::SwapChainHandle swapChain = renderer.ui_.WindowSwapChain(packet.window);
     if (swapChain.IsNull() || !renderer.resources_.IsReady() || packet.width == 0 ||
         packet.height == 0) {

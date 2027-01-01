@@ -1,4 +1,5 @@
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCreationTimer.h>
 
 #include <Core/Hash/TypeHash.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -240,6 +241,8 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
     }
 
     candidate.hash = HashKey(candidate.key.View());
+    // 잠금을 놓은 뒤에 적도록 먼저 선언한다.
+    PipelineCreationTimer timer;
     platform::LockGuard lock(gate_);
     if (const Entry* found = FindLocked(candidate)) {
         ++hits_;
@@ -276,6 +279,7 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
         return Outcome::Failure(ErrorCode::InvalidArgument);
     }
 
+    timer.Start(set, request.vertexEntry, &pixelSet, request.pixelEntry);
     auto vertex = set.DeviceShader(request.vertexEntry);
     if (!vertex) {
         return Outcome::Failure(vertex.Error());
@@ -286,12 +290,14 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
         return Outcome::Failure(pixel.Error());
     }
 
-    return InsertLocked(Move(candidate), set, separatePixel, [&]() noexcept {
+    auto made = InsertLocked(Move(candidate), set, separatePixel, [&]() noexcept {
         graphics::PipelineDesc desc = request.state;
         desc.vertexShader = vertex.Value();
         desc.pixelShader = pixel.Value();
         return device_.CreatePipeline(desc);
     });
+    timer.Finish(made.IsOk());
+    return made;
 }
 
 Result<graphics::PipelineHandle>
@@ -308,6 +314,8 @@ PipelineCache::FindOrCreate(const ComputePipelineRequest& request) noexcept {
     }
 
     candidate.hash = HashKey(candidate.key.View());
+    // 잠금을 놓은 뒤에 적도록 먼저 선언한다.
+    PipelineCreationTimer timer;
     platform::LockGuard lock(gate_);
     if (const Entry* found = FindLocked(candidate)) {
         ++hits_;
@@ -328,16 +336,19 @@ PipelineCache::FindOrCreate(const ComputePipelineRequest& request) noexcept {
         return Outcome::Failure(ErrorCode::InvalidArgument);
     }
 
+    timer.Start(set, request.computeEntry);
     auto compute = set.DeviceShader(request.computeEntry);
     if (!compute) {
         return Outcome::Failure(compute.Error());
     }
 
-    return InsertLocked(Move(candidate), set, nullptr, [&]() noexcept {
+    auto made = InsertLocked(Move(candidate), set, nullptr, [&]() noexcept {
         graphics::ComputePipelineDesc desc = request.state;
         desc.computeShader = compute.Value();
         return device_.CreateComputePipeline(desc);
     });
+    timer.Finish(made.IsOk());
+    return made;
 }
 
 void PipelineCache::RetireSet(const ShaderSet& set) noexcept {

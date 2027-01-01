@@ -42,6 +42,7 @@
 // 집합은 lease가 모두 풀린 뒤 파괴한다(파괴 때 남은 lease는 Fatal 대신 assert로 잡는다).
 namespace rocks::render {
 
+class PipelineCreationLog;
 class ShaderSet;
 
 // 집합의 상태다.
@@ -96,6 +97,9 @@ struct ShaderSetDesc {
     // 기대하는 셰이더 형식 id(예: "D3D12_SM6")다. 라이브러리 형식 id와 같아야 하고 그 형식의
     // backend 코드 종류가 장치 코드 종류와 같아야 한다.
     StringView formatId;
+    // 이 집합의 셰이더로 파이프라인을 만든 시간을 적는 기록이다(Docs/Design/PipelinePrewarm 4.1절).
+    // null이면 재지 않는다. 집합보다 오래 산다.
+    PipelineCreationLog* pipelineLog = nullptr;
 };
 
 // 공급자에게 넘기는 요청이다. 포인터는 CompleteProvision까지 유효하다.
@@ -233,6 +237,11 @@ public:
     // 집합 epoch다(프로세스 안 고유, 셰이더 교체마다 새 집합 — 9.8절). 파이프라인 캐시 키에 든다.
     uint64 Epoch() const noexcept {
         return epoch_;
+    }
+
+    // 파이프라인 만들기 기록이다(ShaderSetDesc::pipelineLog). 보통 PipelineCreationTimer가 읽는다.
+    PipelineCreationLog* PipelineLog() const noexcept {
+        return desc_.pipelineLog;
     }
 
     // --- Ready 상태에서만 의미가 있다(아니면 비었거나 NotReady) ---

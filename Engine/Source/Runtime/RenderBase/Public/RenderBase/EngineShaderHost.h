@@ -11,6 +11,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Sync.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ProjectBundlePublication.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/ShaderSetSlot.h>
@@ -333,6 +334,17 @@ public:
     // 오류: 준비 전 NotReady, 할당 실패.
     Result<PipelineCache*> UtilityPipelines() noexcept;
 
+    // 이 자원의 셰이더로 파이프라인을 만든 기록이다(Docs/Design/PipelinePrewarm 4장). 연 집합에
+    // 걸려 있으므로 그 집합으로 만드는 파이프라인은 모두 여기에 남는다. Retire가 합계를 로그에 적고
+    // 비운다.
+    PipelineCreationLog& PipelineLog() noexcept {
+        return pipelineLog_;
+    }
+
+    const PipelineCreationLog& PipelineLog() const noexcept {
+        return pipelineLog_;
+    }
+
     // target에 한 work의 결과를 적는다. 그 대상에 한 같은 일의 지난번과 다른 실패면 true다 — 부른
     // 쪽이 그때만 로그를 남겨, 매 프레임 같은 까닭으로 실패하는 작업이 로그를 채우지 않는다. 다른
     // 대상이나 다른 일의 성공은 상관없다. 셰이더를 바꾸면 모두 잊는다. 실패는 최근의
@@ -367,6 +379,8 @@ private:
     void PublishProjectBundles() noexcept;
 
     Allocator& allocator_;
+    // 집합이 가리키므로 집합 자리보다 먼저 선언한다.
+    PipelineCreationLog pipelineLog_;
     // 집합 교체 자리다(9.8절 — 첫 집합은 Install, 교체는 Propose·ApplyPending).
     ShaderSetSlot slot_;
     // Project 셰이더 집합 자리다(쿠킹은 교체 없음, 공급자 경로는 엔진과 같은 Propose·ApplyPending

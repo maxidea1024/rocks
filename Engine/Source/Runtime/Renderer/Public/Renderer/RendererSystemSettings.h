@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderBase/PipelineCreationSettings.h>
 #include <RenderBase/ProjectShaderSettings.h>
 #include <Renderer/DebugPrint.h>
 #include <Renderer/DistanceFieldSettings.h>
@@ -138,6 +139,9 @@ struct RendererSystemSettings {
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;
+    // render.pipeline.*다(Docs/Design/PipelinePrewarm 4장). 프레임을 그리는 쪽이 엔진 렌더 자원의
+    // PipelineCreationLog::ApplySettings로 넘긴다.
+    PipelineCreationSettings pipelineCreation;
 };
 
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.

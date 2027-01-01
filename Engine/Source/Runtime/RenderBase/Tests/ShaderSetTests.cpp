@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <RenderBase/ShaderParameters.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
@@ -578,6 +579,39 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         CHECK(device.PipelineCreateCalls() == calls && cache.Size() == 0);
         linked.Retire();
         CHECK(cache.FindOrCreate(request).Error() == ErrorCode::Destroyed);
+    }
+}
+
+// 기록에는 VS와 PS의 이름이 남고, 집합이 사라진 뒤에도 읽을 수 있다.
+TEST(PipelineCache_GraphicsWritesTheCreationLog) {
+    Registry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(Allocator_());
+    PipelineCreationLog log;
+    {
+        ShaderSetDesc desc = SetDesc(device, types);
+        desc.pipelineLog = &log;
+        ShaderSet set(desc);
+        REQUIRE(OpenWith(set, types, {}));
+        PipelineCache cache(Allocator_(), device);
+        GraphicsPipelineRequest request;
+        request.set = &set;
+        request.vertexEntry = TypedShader<SetTestVertex>::Find(set).Value().Entry();
+        request.pixelEntry = TypedShader<SetTestPixel>::Find(set).Value().Entry();
+        request.state.colorFormats[0] = graphics::PixelFormat::RGBA8Unorm;
+        REQUIRE(cache.FindOrCreate(request));
+        REQUIRE(cache.FindOrCreate(request));
+        request.state.raster.cullMode = graphics::CullMode::Front;
+        REQUIRE(cache.FindOrCreate(request));
+    }
+
+    CHECK(log.Stats().Created() == 2 && log.Stats().failed == 0);
+    PipelineCreationRecord records[3];
+    REQUIRE(log.Slowest(records) == 2);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(StringView(records[index].shaders[0]) == SetTestVertex::Type.name);
+        CHECK(StringView(records[index].shaders[1]) == SetTestPixel::Type.name);
+        CHECK(records[index].bundleId == 0 && records[index].permutations[0] == 0);
     }
 }
 
