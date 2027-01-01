@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Object/ObjectHandle.h>
 #include <Platform/Memory.h>
+#include <RenderData/RenderCustomPrimitiveDataUpdate.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <Terrain/Render/TerrainRenderTexture.h>
 #include <Terrain/TerrainAllocator.h>
