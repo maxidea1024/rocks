@@ -35,10 +35,10 @@ struct MeshAssemblyShapeInput {
 // out.displaced는 늘 거짓이다: 민 모양은 expanded에 들어 있다.
 //
 // 오류: 틀린 붙임(IsPolyteAttachmentValid)이나 범위 밖 부품 번호, BuildStaticMeshPolyte의 오류.
-Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
-                                     const VirtualGeometrySettings& settings,
-                                     WorkerScheduler* scheduler, Allocator* scratch,
-                                     MeshPolyteBuild& out,
-                                     StaticMeshBuildResult& expanded) noexcept;
+ROCKS_MESHTOOLS_API Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
+                                                         const VirtualGeometrySettings& settings,
+                                                         WorkerScheduler* scheduler,
+                                                         Allocator* scratch, MeshPolyteBuild& out,
+                                                         StaticMeshBuildResult& expanded) noexcept;
 
 } // namespace rocks::mesh_cook

@@ -38,7 +38,7 @@ struct NetComponentStates {
 //   components.Collect(object, states);
 //   replication.Unregister(object);
 //   components.Drop(actor, states);
-class NetComponentWriter {
+class ROCKS_NETGAME_API NetComponentWriter {
 public:
     // source는 이것보다 오래 산다.
     NetComponentWriter(World& world, NetServerReplication& replication,
