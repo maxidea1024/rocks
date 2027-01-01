@@ -287,6 +287,8 @@ struct PreparedLevelSave {
     Array<level_detail::LevelComponentDraft> componentDrafts;
     level_detail::LevelStreamingDraft streaming;
     LevelSaveResult result;
+    // encoded에 든, 저장하는 지금 대상을 찾지 못한 펼친 노드 참조 행 수다.
+    uint32 keptReferences = 0;
 };
 
 // 사본 모드의 저장 필드다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절 ST4e5b): Write가 옛
@@ -799,11 +801,14 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     }
 
     // 대상을 찾지 못해 보관한 행도 저장한다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절).
-    if (auto merged = world.MergeKeptReferences(level, expandedReferences); !merged) {
+    auto merged = world.MergeKeptReferences(level, expandedReferences);
+    if (!merged) {
         Log::Error(LogLevelEditing, "Level {Level} kept references could not be saved: {Error}",
                    asset.value, ErrorCodeName(merged.Error()));
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
     }
+
+    out.keptReferences = merged.Value();
 
     // 3·4. 본문(Editor 구성).
     LevelBodyEncodeResult& encoded = out.encoded;
@@ -1118,6 +1123,15 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
 
     if (auto saved = set.Save(asset, lock, EditorSaveOptions{}, nullptr, failure); !saved) {
         return Result<Out>::Failure(saved.Error());
+    }
+
+    // 파일이 바뀌었으니 사용자가 갈아 끼운 참조는 더 지킬 것이 없다.
+    world.DropReplacedReferences(level);
+    if (prepared.keptReferences != 0) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} is saved with {Count} references to prefab nodes that are "
+                     "missing now; they stay in the file and are null until the nodes come back",
+                     asset.value, prepared.keptReferences);
     }
 
     return Result<Out>::Success(prepared.result);

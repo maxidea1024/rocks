@@ -563,8 +563,11 @@ TEST(WorldExpandedReference_KeepsOrphansForSave) {
         Array<LevelExpandedReference> rows(env.allocator);
         REQUIRE(collect(rows));
         CHECK(rows.Size() == 6);
-        REQUIRE(world.MergeKeptReferences(level, rows));
+        auto merged = world.MergeKeptReferences(level, rows);
+        REQUIRE(merged);
+        CHECK(merged.Value() == 6);
         CHECK(same(rows, stored));
+        world.DropReplacedReferences(level);
         CHECK(keptCount() == 6);
     }
 
@@ -590,7 +593,7 @@ TEST(WorldExpandedReference_KeepsOrphansForSave) {
         CHECK(merged && same(rows, stored));
     }
 
-    // probe의 배열을 늘리면 그 배열의 보관만 버린다. 다른 자리에는 값을 넣는다.
+    // probe의 배열을 늘리면 그 배열의 행만 내지 않는다. 버리기 전에 되돌리면 다시 낸다.
     usize listRows = 0;
     usize probeRows = 0;
     for (usize index = 0; index < stored.Size(); index += 2) {
@@ -609,9 +612,26 @@ TEST(WorldExpandedReference_KeepsOrphansForSave) {
         REQUIRE(collect(rows));
         REQUIRE(world.MergeKeptReferences(level, rows));
         CHECK(rows.Size() == 12 - listRows);
-        CHECK(keptCount() == 6 - listRows);
+        CHECK(keptCount() == 6);
     }
 
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, [](ExpandedReferenceProbe& value) noexcept {
+        REQUIRE(value.list.TryRemoveAt(value.list.Size() - 1));
+    }));
+    {
+        Array<LevelExpandedReference> rows(env.allocator);
+        REQUIRE(collect(rows));
+        REQUIRE(world.MergeKeptReferences(level, rows));
+        CHECK(same(rows, stored));
+    }
+
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, [](ExpandedReferenceProbe& value) noexcept {
+        REQUIRE(value.list.TryPushBack(WeakObjectRef<Object>()));
+    }));
+    world.DropReplacedReferences(level);
+    CHECK(keptCount() == 6 - listRows);
+
+    // 다른 자리에는 값을 넣는다.
     REQUIRE(world.With<ExpandedReferenceProbe>(probe, refer));
     {
         Array<LevelExpandedReference> rows(env.allocator);
@@ -619,6 +639,7 @@ TEST(WorldExpandedReference_KeepsOrphansForSave) {
         const usize fresh = rows.Size();
         REQUIRE(world.MergeKeptReferences(level, rows));
         CHECK(rows.Size() == fresh + 3);
+        world.DropReplacedReferences(level);
         CHECK(keptCount() == 3);
     }
 
@@ -631,8 +652,12 @@ TEST(WorldExpandedReference_KeepsOrphansForSave) {
         const usize fresh = rows.Size();
         REQUIRE(world.MergeKeptReferences(level, rows));
         CHECK(rows.Size() == fresh);
+        // 지우기를 되돌릴 수 있으므로 보관은 남는다.
+        world.DropReplacedReferences(level);
+        CHECK(keptCount() == 3);
     }
 
+    world.DropReplacedReferences(probe);
     CHECK(world.GetKeptReferenceCount(probe).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.Shutdown());
 }

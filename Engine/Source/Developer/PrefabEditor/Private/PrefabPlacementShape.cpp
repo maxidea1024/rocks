@@ -498,7 +498,8 @@ Result<void> ShapePlacement(const PlacementShapeInput& input, PrefabPlacement& p
     }
 
     // 기준 키는 쿠킹 키다(게임 대조 — B4). 층 키는 NestedInstance 순서의 쿠킹 키다(B9 4 —
-    // NestedInstance가 없으면 저장 값이 남아 있어도 비운다).
+    // NestedInstance가 없으면 저장 값이 남아 있어도 비운다). NestedInstance는 부모도 타입도 없어
+    // (ValidatePrefabOverrideSet) 아래의 EditorOnly 정리가 빼지 않으므로 수가 늘 맞는다.
     LayerArchetypes layers(allocator);
     placement.baseRevision = input.base.cookedKey;
     placement.layerRevisions.Clear();

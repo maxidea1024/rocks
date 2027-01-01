@@ -3034,9 +3034,9 @@ public:
     // AdoptLevelBody가 부른다). 행마다 Resolve(대상, level)이 객체를 찾으면 referrer의 경로 자리에
     // PathRestoreWeakReference로 쓴다(ReadOnly 허용·setter·변경 통지 없음 — 로드 fixup). 대상이
     // 없으면 (배치 override로 지운 노드·원형에서 사라진 노드·펼치지 못한 배치) 그 자리를 null로
-    // 두고 고아로 센다: 로그 PrefabPlacementReferenceOrphaned — 편집 Warning, cooked면 Error(쿠킹이
-    // 일관성을 보장해야 한다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가
-    // 바뀐 경로 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
+    // 두고 고아로 센다: Warning 로그 PrefabPlacementReferenceOrphaned(레벨이 보관한 행이면
+    // 게임에서도 난다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가 바뀐 경로
+    // 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
     //
     // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패 OutOfMemory. 오류면
     // 행은 Level에 그대로 남는다(그때까지 되살린 자리는 쓴 채다).
@@ -3057,18 +3057,27 @@ public:
 
     // 저장 검증(ValidateLevelForSave)이 만든 rows에 보관한 행을 저장돼 있던 순서의 자리에 끼워
     // 넣는다. 고치지 않은 레벨이면 읽은 행과 같은 목록이 된다. 그 자리에 값이 들었거나 자리까지의
-    // 배열 원소 수가 열 때와 다르면 끼우지 않고 보관에서도 뺀다. referrer를 지웠으면 끼우지 않고
-    // 보관은 남긴다(지우기를 되돌릴 수 있다).
+    // 배열 원소 수가 열 때와 다르거나 referrer를 지웠으면 끼우지 않는다. 보관은 바꾸지 않는다
+    // (자동 저장 사본이나 실패한 저장 뒤에도 고치기를 되돌리면 행이 다시 나와야 한다). 끼운 행 수를
+    // 돌려준다.
     //
     // 사용 예(레벨 저장):
     //   auto checked = ValidateLevelForSave(objects, types, access, level,
     //                                       LevelCheckPoint::EditorSave, found, &rows);
-    //   if (auto merged = world.MergeKeptReferences(level, rows); !merged) { return merged; }
+    //   auto merged = world.MergeKeptReferences(level, rows);
+    //   if (!merged) { return Result<void>::Failure(merged.Error()); }
+    //   // 파일까지 썼으면
+    //   world.DropReplacedReferences(level);
     //
     // 오류: 이 World의 Level이 아님 StaleHandle, 행 수가 MaxLevelExpandedReferences를 넘음
-    // CapacityExceeded, 할당 실패. 오류면 rows와 보관은 그대로다.
-    Result<void> MergeKeptReferences(ObjectHandle level,
-                                     Array<LevelExpandedReference>& rows) noexcept;
+    // CapacityExceeded, 할당 실패. 오류면 rows는 그대로다.
+    Result<uint32> MergeKeptReferences(ObjectHandle level,
+                                       Array<LevelExpandedReference>& rows) noexcept;
+
+    // 보관한 행 가운데 그 자리에 값이 들었거나 배열 원소 수가 바뀐 것을 버린다. 레벨 파일을 쓴
+    // 뒤에만 부른다: 버린 행은 고치기를 되돌려도 다시 저장되지 않는다. referrer를 지운 행은 남긴다.
+    // 이 World의 Level이 아니면 아무것도 하지 않는다.
+    void DropReplacedReferences(ObjectHandle level) noexcept;
 
     // 보관한 행의 대상이 생겼으면 비어 있는 자리를 그 대상으로 채우고 아직 남은 수를
     // 돌려준다(펼치지 못한 배치를 다시 펼친 뒤에 부른다). 로드와 같이 변경 통지를 내지 않는다.

@@ -172,22 +172,12 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
             }
 
             describe();
-            if (cooked) {
-                Log::Error(LogWorld,
-                           "Level slot {Level} reference from {Referrer} at {Path} to expanded "
-                           "prefab node {Entity}{SubPath} was not found; leaving it null "
-                           "(PrefabPlacementReferenceOrphaned)",
-                           level.slot, referrer.slot, pathText.View(), row.target.entity,
-                           subPathText.View());
-            } else {
-                Log::Warning(LogWorld,
-                             "Level slot {Level} reference from {Referrer} at {Path} to expanded "
-                             "prefab node {Entity}{SubPath} was not found; leaving it null "
-                             "(PrefabPlacementReferenceOrphaned)",
-                             level.slot, referrer.slot, pathText.View(), row.target.entity,
-                             subPathText.View());
-            }
-
+            Log::Warning(LogWorld,
+                         "Level slot {Level} reference from {Referrer} at {Path} to expanded "
+                         "prefab node {Entity}{SubPath} was not found; leaving it null "
+                         "(PrefabPlacementReferenceOrphaned)",
+                         level.slot, referrer.slot, pathText.View(), row.target.entity,
+                         subPathText.View());
             ++result.orphaned;
             continue;
         }

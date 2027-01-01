@@ -86,6 +86,27 @@ TEST(PrefabPlacement_ReferencesSurviveFailedExpansion) {
     REQUIRE(scene.Body(saved));
     CHECK(SameBytes(original, saved));
 
+    // 참조를 갈아 끼운 채 자동 저장이 사본을 써도 보관은 남는다. 되돌리면 같은 파일이다.
+    const auto point = [&](ObjectHandle target) noexcept {
+        REQUIRE(side.world->With<ExpandedReferenceProbe>(
+            probe, [&](ExpandedReferenceProbe& value) noexcept {
+                value.single = WeakObjectRef<Object>(target);
+            }));
+    };
+    String copyPath(scene.env.allocator);
+    REQUIRE(copyPath.TryAssign(scene.project.layout.SavedDirectory()) &&
+            copyPath.TryAppend("/Autosaves/Game/Maps/Kept.rasset"));
+    point(side.world->GetOwningActor(probe));
+    REQUIRE(SaveLevelCopy(scene.env.allocator, *scene.set, *side.world, side.level,
+                          FixedId(LevelId), copyPath.View()));
+    auto held = side.world->GetKeptReferenceCount(side.level);
+    REQUIRE(held);
+    CHECK(held.Value() == 2);
+    point(ObjectHandle{});
+    REQUIRE(side.Save());
+    REQUIRE(scene.Body(saved));
+    CHECK(SameBytes(original, saved));
+
     supply.open = true;
     auto retried = RetryFailedPrefabPlacements(*side.placements, side.level);
     REQUIRE(retried);

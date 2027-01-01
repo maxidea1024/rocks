@@ -135,20 +135,20 @@ Result<uint32> World::GetKeptReferenceCount(ObjectHandle level) const noexcept {
         record->keptReferences.Get() != nullptr ? record->keptReferences->count : 0);
 }
 
-Result<void> World::MergeKeptReferences(ObjectHandle level,
-                                        Array<LevelExpandedReference>& rows) noexcept {
+Result<uint32> World::MergeKeptReferences(ObjectHandle level,
+                                          Array<LevelExpandedReference>& rows) noexcept {
     using namespace kept_references;
-    LevelRecord* record = FindLevelRecord(level);
+    const LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
+        return Result<uint32>::Failure(ErrorCode::StaleHandle);
     }
 
     if (record->keptReferences.Get() == nullptr) {
-        return Result<void>::Success();
+        return Result<uint32>::Success(0);
     }
 
     ObjectAccessScope scope(Access());
-    detail::KeptLevelReferences& held = *record->keptReferences;
+    const detail::KeptLevelReferences& held = *record->keptReferences;
     // 저장 검증은 객체마다 그 객체의 행을 이어서 낸다.
     HashMap<ObjectHandle, uint32> firstRow(allocator_);
     for (uint32 index = 0; index < rows.Size(); ++index) {
@@ -158,12 +158,11 @@ Result<void> World::MergeKeptReferences(ObjectHandle level,
         }
 
         if (auto added = firstRow.Insert(referrer, index); !added) {
-            return Result<void>::Failure(added.Error());
+            return Result<uint32>::Failure(added.Error());
         }
     }
 
     Array<Insertion> insertions(allocator_);
-    Array<uint32> changed(allocator_);
     uint32 cursor = 0;
     for (uint32 index = 0; index < held.entries.Size(); ++index) {
         const detail::KeptLevelReference& entry = held.entries[index];
@@ -191,26 +190,26 @@ Result<void> World::MergeKeptReferences(ObjectHandle level,
             continue;
         }
 
-        // 지우기를 되돌리면 다시 본문에 들 수 있으므로 보관은 남긴다.
         if (!IsReferrerSaved(referrer, level)) {
             continue;
         }
 
         auto slot = ReadSlot(objects_, Access(), entry, allocator_);
         if (!slot) {
-            return Result<void>::Failure(slot.Error());
+            return Result<uint32>::Failure(slot.Error());
         }
 
-        Result<void> noted = slot.Value() == SlotState::Empty
-                                 ? insertions.TryPushBack(Insertion{cursor, index})
-                                 : changed.TryPushBack(index);
-        if (!noted) {
-            return noted;
+        if (slot.Value() != SlotState::Empty) {
+            continue;
+        }
+
+        if (auto noted = insertions.TryPushBack(Insertion{cursor, index}); !noted) {
+            return Result<uint32>::Failure(noted.Error());
         }
     }
 
     if (rows.Size() + insertions.Size() > MaxLevelExpandedReferences) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
     }
 
     if (!insertions.IsEmpty()) {
@@ -220,19 +219,19 @@ Result<void> World::MergeKeptReferences(ObjectHandle level,
         Allocator& storage = rows.GetAllocator();
         Array<LevelExpandedReference> merged(storage);
         if (auto reserved = merged.TryReserve(rows.Size() + insertions.Size()); !reserved) {
-            return reserved;
+            return Result<uint32>::Failure(reserved.Error());
         }
 
         // 복사가 실패해도 rows가 그대로이게 보관한 행부터 만든다.
         Array<LevelExpandedReference> copies(storage);
         if (auto reserved = copies.TryReserve(insertions.Size()); !reserved) {
-            return reserved;
+            return Result<uint32>::Failure(reserved.Error());
         }
 
         for (const Insertion& insertion : insertions) {
             LevelExpandedReference copy(storage);
             if (auto copied = CopyRow(held.entries[insertion.entry].row, copy); !copied) {
-                return copied;
+                return Result<uint32>::Failure(copied.Error());
             }
 
             (void)copies.TryPushBack(Move(copy));
@@ -252,16 +251,35 @@ Result<void> World::MergeKeptReferences(ObjectHandle level,
         rows = Move(merged);
     }
 
-    for (const uint32 index : changed) {
-        held.entries[index].kept = false;
-        --held.count;
+    return Result<uint32>::Success(static_cast<uint32>(insertions.Size()));
+}
+
+void World::DropReplacedReferences(ObjectHandle level) noexcept {
+    using namespace kept_references;
+    LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr || record->keptReferences.Get() == nullptr) {
+        return;
+    }
+
+    ObjectAccessScope scope(Access());
+    detail::KeptLevelReferences& held = *record->keptReferences;
+    for (detail::KeptLevelReference& entry : held.entries) {
+        // 지우기를 되돌리면 다시 본문에 들 수 있으므로 지운 객체의 보관은 남긴다.
+        if (!entry.kept || !IsReferrerSaved(entry.row.referrer.Handle(), level)) {
+            continue;
+        }
+
+        // 읽지 못하면(할당 실패) 다음 저장이 다시 본다.
+        auto slot = ReadSlot(objects_, Access(), entry, allocator_);
+        if (slot && slot.Value() == SlotState::Changed) {
+            entry.kept = false;
+            --held.count;
+        }
     }
 
     if (held.count == 0) {
         record->keptReferences.Reset();
     }
-
-    return Result<void>::Success();
 }
 
 Result<uint32> World::RestoreKeptReferences(ObjectHandle level) noexcept {
