@@ -366,7 +366,8 @@ Vec2 Splitter::MeasureForWidth(float width) noexcept {
     float height = 0.0f;
     for (usize i = 0; i < slots_.Size(); ++i) {
         if (!IsCollapsed(i)) {
-            height = math::Max(height, ChildAt(i)->MeasureForWidth(math::Max(0.0f, lengths_[i])).y);
+            height =
+                math::Max(height, ChildAt(i)->MeasureToPlace(math::Max(0.0f, lengths_[i]), true).y);
         }
     }
 
