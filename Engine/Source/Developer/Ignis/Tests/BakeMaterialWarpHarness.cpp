@@ -21,6 +21,7 @@
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
+#include <PinnedWarp/PinnedWarp.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <RenderBase/NoiseTextures.h>
@@ -765,7 +766,22 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
         return 1;
     }
 
-    // 장치다(Windows 밖·WARP 없음은 SKIP).
+    // 시험용으로 고정한 WARP를 장치보다 먼저 올린다(14.9.4절 "고정한 WARP"). 없는 플랫폼은
+    // SKIP이다.
+    const warp::PinnedWarpStatus pinned = warp::LoadPinnedWarp();
+    if (pinned.code == warp::PinnedWarpCode::Unsupported) {
+        skipped = "there is no pinned WARP for this platform";
+        return 0;
+    }
+
+    if (!pinned) {
+        fprintf(stderr, "the pinned WARP %s cannot be used: %s (native %d)\n",
+                warp::PinnedWarpVersion(), warp::PinnedWarpMessage(pinned.code),
+                static_cast<int>(pinned.file.nativeError));
+        return 1;
+    }
+
+    // 장치다(만들 수 없는 호스트는 SKIP).
     graphics::DeviceDesc deviceDesc;
     deviceDesc.preferSoftware = true;
     auto createdDevice = graphics::CreateD3D12Device(allocator_, deviceDesc);
@@ -775,6 +791,12 @@ uint32 BakeMaterialWarpHarness::Compare(const char*& skipped) noexcept {
     }
 
     graphics::Device& device = *createdDevice.Value();
+    warp::LoadedWarp used;
+    if (!warp::QueryLoadedWarp(used) || !warp::IsPinnedWarp(used)) {
+        fprintf(stderr, "the device uses another WARP (%u loaded, %s); expected the pinned %s\n",
+                used.count, used.path, warp::PinnedWarpVersion());
+        return 1;
+    }
 
     // 컴파일 준비다(워커·도구 저장소가 없으면 SKIP — 머티리얼 컴파일 모음 시험과 같다).
     char worker[manager_test::ManagerPathBytes];

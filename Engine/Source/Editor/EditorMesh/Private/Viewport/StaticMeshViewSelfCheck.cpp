@@ -26,6 +26,7 @@
 #include <EditorBackend/AssetEditing/RecordedEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ToolBarMenuCheck.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportGizmo.h>
 #include <EditorViewport/EditorViewportProjection.h>
@@ -35,7 +36,6 @@
 #include <MeshTools/LightmapUvTexels.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
-#include <ToolElements/ToolBars/ToolBarComboButton.h>
 
 namespace rocks::editor {
 
@@ -324,15 +324,15 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     passed = CheckLightmapUv(reader, *tool, sockets.GetAllocator(), context) && passed;
     tool->Views().Toggle(StaticMeshView::Sockets);
 
-    // 툴바는 viewport 안에 있다.
-    ui::ToolBarComboButton* const show = FindViewportShowCombo(*window.Viewport());
-    if (ExpectView(show != nullptr && show->Open().IsOk() && context.drawFrames.Execute() &&
-                       show->IsOpen(),
-                   "the Show menu opens", passed)) {
-        ExpectView(context.capture.Execute(ShowMenuCaptureName),
-                   "the capture of the Show menu is written", passed);
-        if (ui::ToolBarComboButton* const opened = FindViewportShowCombo(*window.Viewport())) {
-            opened->Close();
+    {
+        // 툴바는 viewport 안에 있다.
+        ToolBarMenuCheck show(context,
+                              ToolBarMenuCheck::FindCombo::CreateLambda([&window]() noexcept {
+                                  return FindViewportShowCombo(*window.Viewport());
+                              }));
+        if (ExpectView(show.Open(), "the Show menu opens", passed)) {
+            ExpectView(context.capture.Execute(ShowMenuCaptureName),
+                       "the capture of the Show menu is written", passed);
         }
     }
 

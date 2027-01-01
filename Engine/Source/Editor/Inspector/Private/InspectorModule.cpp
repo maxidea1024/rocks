@@ -60,7 +60,8 @@ static_assert(InspectorTabCount == 4, "the module holds one view state per Inspe
 // 기본 자리는 Outliner 아래다(UE 기본 배치 오른쪽 아래 — Outliner 패널 ID는 LevelEditor 상수와
 // 같다). 닫은 첫 탭은 그 자리로 되살아난다(20.12절 STD168).
 constexpr StringView OutlinerPanelId = "Outliner";
-constexpr float InspectorShare = 0.6f;
+// UE의 몫은 Outliner 0.4 : Details 1이다.
+constexpr float InspectorShare = 1.0f / 1.4f;
 
 // 엔진 설정 폴더 경로 버퍼의 byte 수다.
 constexpr usize EnginePathBytes = 4096;

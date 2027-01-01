@@ -2,7 +2,9 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/AssetId.h>
@@ -71,6 +73,53 @@ struct TransactionStep {
     Array<UniquePtr<TransactionTarget>> targets;
     // 구조 단계다(교환 상태는 단계가 항목마다 쥔다 — StructuralStep).
     UniquePtr<StructuralStep> structural;
+    // reload remap이 이 단계를 이미 바꾼 구간의 번호다. 두 거래가 함께 쥔 단계를 한 번만 바꾼다.
+    uint64 remapPass = 0;
+};
+
+// Transaction이 단계 하나를 쥐는 자리다(15.16절). reversed면 이 거래를 적용하는 것이 단계를
+// 되돌리는 것이다(고른 거래를 거꾸로 쓰는 거래가 원래 거래의 단계를 함께 쥔다). 교환 상태는 단계가
+// 하나만 가지므로 두 거래의 적용이 어긋나지 않는다.
+class TransactionStepLink {
+public:
+    TransactionStepLink(SharedPtr<TransactionStep>&& step, bool isReversed = false) noexcept
+        : reversed(isReversed), step_(Move(step)) {
+    }
+
+    TransactionStepLink(const SharedPtr<TransactionStep>& step, bool isReversed) noexcept
+        : reversed(isReversed), step_(step) {
+    }
+
+    TransactionStep* Get() const noexcept {
+        return step_.Get();
+    }
+
+    TransactionStep& operator*() const noexcept {
+        return *step_;
+    }
+
+    TransactionStep* operator->() const noexcept {
+        return step_.Get();
+    }
+
+    const SharedPtr<TransactionStep>& Shared() const noexcept {
+        return step_;
+    }
+
+    // 이 거래를 wantRedoSide 쪽으로 적용할 때 단계의 상자가 있어야 할 쪽이다.
+    bool Side(bool wantRedoSide) const noexcept {
+        return wantRedoSide != reversed;
+    }
+
+    // 예산을 이 거래가 세는지다. 함께 쥔 단계는 원래 거래가 센다. 원래 거래가 밀려나면 이쪽이 센다.
+    bool CountsBudget() const noexcept {
+        return !reversed || step_.UseCount() == 1;
+    }
+
+    bool reversed = false;
+
+private:
+    SharedPtr<TransactionStep> step_;
 };
 
 // Transaction이 건드린 패키지 하나의 기록이다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절
@@ -141,9 +190,12 @@ private:
 
     Allocator& allocator_;
     uint64 id_ = 0;
+    // 함께 쥔 단계의 원래 거래 가운데 가장 오래된 번호다(없으면 자기 번호 — 15.16절 9). 밀려난
+    // 거래의 단계가 되찾을 bulk를 이 거래가 남아 있는 동안 버리지 않게 한다.
+    uint64 oldestSource_ = 0;
     String title_;
     String context_;
-    Array<UniquePtr<TransactionStep>> steps_;
+    Array<TransactionStepLink> steps_;
     Array<TransactionPackage> packages_;
     bool incomplete_ = false;
     // packages_에 적지 못한 패키지가 있다(할당 실패 — TransactionHistory::PackageRange).

@@ -60,6 +60,10 @@ public:
     bool Covers(uint64 cursor) const noexcept;
     // cursor 뒤에 reader가 아닌 쪽이 바꾼 것을 한 줄에 하나씩 쓴다. 쓴 줄 수를 돌려준다.
     usize WriteSince(uint64 cursor, uint64 reader, StringBuilderBase& out) const noexcept;
+    // cursor 뒤에 reader가 아닌 쪽이 object의 path를 고쳤는지다. 되돌리기는 그 객체의 모든 필드를
+    // 고친 것으로 본다.
+    bool IsEditedSince(uint64 cursor, uint64 reader, ObjectHandle object,
+                       StringView path) const noexcept;
 
 private:
     enum class Kind : uint8 {

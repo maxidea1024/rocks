@@ -203,9 +203,9 @@ Result<void> MaterialRenderCache::Request(AssetId material, Version& version) no
     version.shown = version.serial;
     version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_, [this, material, serial = version.serial](Result<AssetLease> lease,
-                                                              const AssetDiagnostic&) noexcept {
-            OnReady(material, serial, Move(lease));
+        allocator_, [this, material, serial = version.serial](
+                        Result<AssetLease> lease, const AssetDiagnostic& diagnostic) noexcept {
+            OnReady(material, serial, Move(lease), diagnostic.reported);
         });
     if (!callback) {
         return Result<void>::Failure(callback.Error());
@@ -242,8 +242,8 @@ Result<void> MaterialRenderCache::Release(AssetId material, MaterialUserKind kin
     return Result<void>::Success();
 }
 
-void MaterialRenderCache::OnReady(AssetId material, uint64 serial,
-                                  Result<AssetLease> lease) noexcept {
+void MaterialRenderCache::OnReady(AssetId material, uint64 serial, Result<AssetLease> lease,
+                                  bool reported) noexcept {
     if (shutDown_) {
         return;
     }
@@ -271,6 +271,17 @@ void MaterialRenderCache::OnReady(AssetId material, uint64 serial,
 
     version->info.state = MaterialRenderState::Failed;
     version->info.error = lease.Error();
+    // 그만둔 로드는 실패가 아니다(거둔 미리보기 사본).
+    if (lease.Error() == ErrorCode::Cancelled) {
+        return;
+    }
+
+    if (reported) {
+        Log::Info(LogMaterialRenderCache, "Material {Asset} could not be loaded: {Error}", material,
+                  ErrorCodeName(lease.Error()));
+        return;
+    }
+
     if (version == entry->next.Get()) {
         // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
         Log::Error(LogMaterialRenderCache,

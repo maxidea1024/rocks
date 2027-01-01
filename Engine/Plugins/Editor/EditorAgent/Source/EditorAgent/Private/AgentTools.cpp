@@ -1,7 +1,12 @@
 #include "AgentTools.h"
 
+#include "AgentArguments.h"
+#include "AgentFieldNames.h"
 #include "AgentLevelEdit.h"
+#include "AgentLevelEditSummary.h"
 #include "AgentObjectText.h"
+#include "AgentPicture.h"
+#include "AgentRemoteEdit.h"
 #include "AgentReferences.h"
 #include "AgentTypes.h"
 #include "AgentValueReader.h"
@@ -10,8 +15,10 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -36,6 +43,9 @@ constexpr usize MaxListedSelection = 12;
 constexpr int64 DefaultFindLimit = 30;
 constexpr int64 DefaultLogLimit = 20;
 constexpr int64 MaxLimit = 500;
+// view의 그림에서 긴 변의 기본값과 하한이다.
+constexpr int64 DefaultViewSide = 768;
+constexpr int64 MinViewSide = 64;
 // 로그 한 줄의 상한이다.
 constexpr usize MaxLogLineBytes = 400;
 // 기억하는 로그 수다.
@@ -50,22 +60,17 @@ constexpr StringView AgentGuide =
     "Put related edits in one `edit` call: it is one undo step and applies fully or not at all. "
     "You cannot save; the user does.\n\n";
 
-// 정수 인자를 읽는다. 없거나 범위 밖이면 fallback이다.
+// 정수 인자를 읽는다. 없거나 음수면 fallback이고, limit을 넘으면 limit이다.
 int64 NumberArgument(JsonValue arguments, StringView key, int64 fallback, int64 limit) noexcept {
     const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
     const auto number =
         value.IsNumber() ? value.TryGetInt64() : Result<int64>::Failure(ErrorCode::NotFound);
-    return number && number.Value() >= 0 && number.Value() <= limit ? number.Value() : fallback;
+    return number && number.Value() >= 0 ? math::Min(number.Value(), limit) : fallback;
 }
 
 StringView TextArgument(JsonValue arguments, StringView key) noexcept {
     const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
     return value.IsString() ? value.GetString() : StringView();
-}
-
-bool FlagArgument(JsonValue arguments, StringView key) noexcept {
-    const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
-    return value.IsBool() && value.GetBool();
 }
 
 // 프로젝트 폴더 이름이다.
@@ -99,33 +104,6 @@ char LevelLetter(LogLevel level) noexcept {
     return '?';
 }
 
-// 에이전트 명령이 도는 동안만 문서가 Remote 명령을 받게 한다.
-class RemoteEditScope final {
-public:
-    explicit RemoteEditScope(EditDocument& document) noexcept
-        : document_(document), before_(document.AcceptsRemote()) {
-        document_.SetAcceptsRemote(true);
-    }
-
-    ~RemoteEditScope() {
-        document_.SetAcceptsRemote(before_);
-    }
-
-    RemoteEditScope(const RemoteEditScope&) = delete;
-    RemoteEditScope& operator=(const RemoteEditScope&) = delete;
-
-private:
-    EditDocument& document_;
-    bool before_;
-};
-
-CommandHeader RemoteHeader(const EditDocument& document) noexcept {
-    CommandHeader header;
-    header.document = document.Id();
-    header.origin = CommandOrigin::Remote;
-    return header;
-}
-
 } // namespace
 
 // 도구 글은 에이전트가 세션마다 읽는다. 늘릴 때는 그만한 값이 있는지 본다(시험이 크기를 지킨다).
@@ -134,7 +112,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .description = "Project, level, unsaved changes, selection, undo and actors. The same digest "
                      "is given when you connect.",
       .schema = R"({"type":"object","properties":{}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::State,
      false,
      false},
@@ -144,7 +122,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"name":{"type":"string"},)"
                 R"("type":{"type":"string"},"types":{"type":"string"},)"
                 R"("limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Find,
      true,
      true},
@@ -154,7 +132,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"ids":{"type":"array","items":)"
                 R"({"type":["integer","string"]}},"paths":{"type":"array","items":)"
                 R"({"type":"string"}},"all":{"type":"boolean"}},"required":["ids"]})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Get,
      true,
      true},
@@ -174,21 +152,36 @@ const AgentTools::Entry AgentTools::Entries[] = {
           R"("label":{"type":"string"},"as":{"type":"string"},"at":{"type":"array"},)"
           R"("rot":{"type":"array"},"scale":{"type":"array"},)"
           R"("parent":{"type":["integer","string","null"]},"values":{"type":"object"}}}}},)"
-          R"("required":["ops"]})"},
+          R"("required":["ops"]})",
+      .effect = AgentToolEffect::Changes},
      &AgentTools::Edit,
      true,
      true},
     {{.name = "select",
       .description = "Select objects in the editor to show them to the user. Empty clears.",
       .schema = R"({"type":"object","properties":{"ids":{"type":"array","items":)"
-                R"({"type":["integer","string"]}}},"required":["ids"]})"},
+                R"({"type":["integer","string"]}}},"required":["ids"]})",
+      .effect = AgentToolEffect::Shows},
      &AgentTools::Select,
      true,
      true},
     {{.name = "undo",
-      .description = "Undo the last step, or redo it. It may be a step of the user.",
-      .schema = R"({"type":"object","properties":{"redo":{"type":"boolean"}}})"},
+      .description = "Undo your last edit, or redo it. Steps of the user stay.",
+      .schema = R"({"type":"object","properties":{"redo":{"type":"boolean"}}})",
+      .effect = AgentToolEffect::Changes},
      &AgentTools::Undo,
+     true,
+     true},
+    {{.name = "view",
+      .description =
+          "Picture of the level from the user's viewpoint, or of the game while it runs. "
+          "`focus` frames an object of the level; `at` [x,y,z] and `rot` "
+          "[pitch,yaw,roll] set another viewpoint. Look after placing or lighting.",
+      .schema = R"({"type":"object","properties":{"focus":{"type":["integer","string"]},)"
+                R"("at":{"type":"array"},"rot":{"type":"array"},)"
+                R"("size":{"type":"integer","description":"long side, 768"}}})",
+      .effect = AgentToolEffect::Reads},
+     &AgentTools::View,
      true,
      true},
     {{.name = "assets",
@@ -196,7 +189,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
       .schema = R"({"type":"object","properties":{"query":{"type":"string"},)"
                 R"("type":{"type":"string"},"folder":{"type":"string"},)"
                 R"("limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::Assets,
      false,
      true},
@@ -205,7 +198,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
                      "warning (default) or error; `since` skips lines up to that number.",
       .schema = R"({"type":"object","properties":{"level":{"enum":["info","warning","error"]},)"
                 R"("since":{"type":"integer"},"limit":{"type":"integer"}}})",
-      .readOnly = true},
+      .effect = AgentToolEffect::Reads},
      &AgentTools::ReadLog,
      false,
      true},
@@ -213,7 +206,7 @@ const AgentTools::Entry AgentTools::Entries[] = {
 
 AgentTools::AgentTools(Allocator& allocator) noexcept
     : allocator_(allocator), ids_(allocator), changes_(allocator, ids_), seen_(allocator),
-      log_(allocator) {
+      lastEdit_(allocator), done_(allocator), views_(allocator), log_(allocator) {
 }
 
 AgentTools::~AgentTools() noexcept {
@@ -223,8 +216,10 @@ AgentTools::~AgentTools() noexcept {
 void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
     if (editor.levels != editor_.levels) {
         if (editor_.levels != nullptr) {
+            views_.CloseLevel(editor_.painter);
             changes_.Detach();
-            ids_.Clear();
+            ids_.ForgetObjects();
+            done_.Clear();
             editor_.levels->RemoveListener(static_cast<EditorWorldSourceListener&>(*this));
         }
 
@@ -242,22 +237,31 @@ void AgentTools::SetEditor(const AgentEditor& editor) noexcept {
     editor_.types = editor.types;
     editor_.tryout = editor.tryout;
     editor_.log = editor.log;
+    editor_.painter = editor.painter;
 }
 
 void AgentTools::OnWorldReleasing(EditorWorldSource&) noexcept {
+    views_.CloseLevel(editor_.painter);
     changes_.Detach();
-    ids_.Clear();
+    ids_.ForgetObjects();
+    done_.Clear();
     following_ = false;
     ++world_;
 }
 
 void AgentTools::OnWorldChanged(EditorWorldSource&) noexcept {
     // 새 World는 다음 호출이 듣기 시작한다.
+    done_.Clear();
     ++world_;
 }
 
 void AgentTools::Forget(uint64 connection) noexcept {
     static_cast<void>(seen_.Erase(connection));
+    for (usize index = done_.Size(); index > 0; --index) {
+        if (done_[index - 1].connection == connection) {
+            static_cast<void>(done_.TryRemoveAt(index - 1));
+        }
+    }
 }
 
 Span<const AgentTool> AgentTools::Tools() const noexcept {
@@ -324,11 +328,47 @@ void AgentTools::WriteInstructions(uint64 connection, StringBuilderBase& out) no
     MarkSeen(connection);
 }
 
-AgentCallStatus AgentTools::Call(uint64 connection, StringView name, JsonValue arguments,
-                                 StringBuilderBase& out) noexcept {
-    const Entry* entry = nullptr;
+const AgentTool* AgentTools::FindTool(StringView name) noexcept {
     for (const Entry& known : Entries) {
         if (known.tool.name == name) {
+            return &known.tool;
+        }
+    }
+
+    return nullptr;
+}
+
+bool AgentTools::IsUserEditing() const noexcept {
+    if (editor_.levels == nullptr || !editor_.levels->IsOpen()) {
+        return false;
+    }
+
+    const TransactionHistory& history = editor_.levels->Document()->History();
+    return history.Depth() != 0 || !history.CheckCommandEntry();
+}
+
+void AgentTools::Describe(const AgentCall& call, String& title, StringBuilderBase& lines) noexcept {
+    if (!Follow()) {
+        return;
+    }
+
+    if (call.name == "undo") {
+        StringBuilder<128> why(allocator_);
+        const uint64 next = NextDone(call, AgentFlagArgument(call.arguments, "redo"), why);
+        lines.Append(next != 0 ? editor_.levels->Document()->History().TitleOf(next) : why.View());
+        return;
+    }
+
+    static_cast<void>(title.TryAssign(TextArgument(call.arguments, "title").TrimAscii()));
+    WriteAgentEditSummary(*editor_.levels->GetWorld(), ids_, call.arguments, lines);
+}
+
+AgentCallStatus AgentTools::Call(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const uint64 connection = call.connection;
+    lastEdit_ = AgentLevelEditRecord(allocator_);
+    const Entry* entry = nullptr;
+    for (const Entry& known : Entries) {
+        if (known.tool.name == call.name) {
             entry = &known;
         }
     }
@@ -345,10 +385,20 @@ AgentCallStatus AgentTools::Call(uint64 connection, StringView name, JsonValue a
         return AgentCallStatus::Failed;
     }
 
+    if (!CheckAgentArguments(allocator_, entry->tool.schema, call.arguments, out)) {
+        return AgentCallStatus::Failed;
+    }
+
+    deferred_ = false;
     changes_.SetSource(connection);
-    const bool done = (this->*entry->handler)(connection, arguments, out);
+    const bool done = (this->*entry->handler)(call, out);
     static_cast<void>(Follow());
     changes_.SetSource(AgentChangeByUser);
+    if (deferred_) {
+        // 그 사이에 바뀐 것은 답할 때 적는다.
+        return AgentCallStatus::Deferred;
+    }
+
     if (entry->notes) {
         WriteNotes(connection, out);
     }
@@ -384,7 +434,8 @@ void AgentTools::WriteNotes(uint64 connection, StringBuilderBase& out) noexcept 
     }
 
     if (errors != 0) {
-        notes.AppendFormat("{} new errors; log since={}\n", errors, seen.log);
+        notes.AppendFormat("{} new error{}; log since={}\n", errors, errors == 1 ? "" : "s",
+                           seen.log);
     }
 
     if (!notes.IsEmpty()) {
@@ -401,9 +452,16 @@ ObjectHandle AgentTools::ObjectOf(JsonValue id, StringBuilderBase& why) noexcept
         number = ParseAgentId(id.RawNumber());
     }
 
-    World& world = *editor_.levels->GetWorld();
-    const ObjectHandle object = ids_.HandleOf(number);
-    if (object.IsNull() || !world.Objects().AcquireType(world.Access(), object)) {
+    // 이름을 번호 자리에 넣는 일이 잦다. 없는 번호와 가려 번호를 얻는 길을 알린다.
+    if (number == 0) {
+        static_cast<void>(why.TryAppendFormat(
+            "{} is not an object ID (a number such as 12); find gives the IDs\n",
+            id.IsString() ? id.GetString() : StringView("The value")));
+        return {};
+    }
+
+    const ObjectHandle object = ids_.ObjectOf(number, *editor_.levels->GetWorld());
+    if (object.IsNull()) {
         static_cast<void>(why.TryAppendFormat("#{} does not exist\n", number));
         return {};
     }
@@ -411,7 +469,106 @@ ObjectHandle AgentTools::ObjectOf(JsonValue id, StringBuilderBase& why) noexcept
     return object;
 }
 
-bool AgentTools::State(uint64, JsonValue, StringBuilderBase& out) noexcept {
+namespace {
+
+// 수 셋의 배열이다. 없으면 빈 값이고, 있는데 수 셋이 아니면 거짓이다.
+bool ReadNumbers(JsonValue arguments, StringView key, Optional<Vec3d>& out) noexcept {
+    constexpr usize Count = 3;
+    const JsonValue value = arguments.IsValid() ? arguments.Find(key) : JsonValue();
+    if (!value.IsValid() || value.IsNull()) {
+        return true;
+    }
+
+    if (!value.IsArray() || value.Size() != Count) {
+        return false;
+    }
+
+    double numbers[Count];
+    for (usize index = 0; index < Count; ++index) {
+        const JsonValue item = value.At(index);
+        const auto number =
+            item.IsNumber() ? item.TryGetDouble() : Result<double>::Failure(ErrorCode::NotFound);
+        if (!number) {
+            return false;
+        }
+
+        numbers[index] = number.Value();
+    }
+
+    out = Vec3d(numbers[0], numbers[1], numbers[2]);
+    return true;
+}
+
+} // namespace
+
+bool AgentTools::View(const AgentCall& call, StringBuilderBase& out) noexcept {
+    AgentViewQueue::Ask ask;
+    ask.connection = call.connection;
+    ask.ticket = call.ticket;
+    ask.side = static_cast<uint32>(math::Clamp(
+        NumberArgument(call.arguments, "size", DefaultViewSide, NumericLimits<int32>::Max()),
+        MinViewSide, int64{AgentPictureMaxSide}));
+    Optional<Vec3d> rotation;
+    if (!ReadNumbers(call.arguments, "at", ask.wish.at) ||
+        !ReadNumbers(call.arguments, "rot", rotation)) {
+        static_cast<void>(out.TryAppend("at and rot are lists of three numbers"));
+        return false;
+    }
+
+    if (rotation.HasValue()) {
+        const Vec3d& angles = rotation.Value();
+        ask.wish.rotation = Rotator<double>(angles.x, angles.y, angles.z);
+    }
+
+    const JsonValue focus = call.arguments.IsValid() ? call.arguments.Find("focus") : JsonValue();
+    if (focus.IsValid() && !focus.IsNull()) {
+        ask.focus = ObjectOf(focus, out);
+        if (ask.focus.IsNull()) {
+            return false;
+        }
+    }
+
+    ask.isGame = IsTryoutRunning() && ask.focus.IsNull() && !ask.wish.at.HasValue() &&
+                 !ask.wish.rotation.HasValue();
+    if (editor_.painter == nullptr || !views_.Add(ask)) {
+        static_cast<void>(out.TryAppend("The editor cannot draw pictures now."));
+        return false;
+    }
+
+    deferred_ = true;
+    return true;
+}
+
+void AgentTools::UpdateViews(uint64 now, Array<AgentFinishedCall>& finished) noexcept {
+    AgentViewQueue::Answer answer(allocator_);
+    while (!views_.IsEmpty()) {
+        const bool open = Follow();
+        World* const world = open ? editor_.levels->GetWorld() : nullptr;
+        if (!views_.Step(now, world, editor_.painter, answer)) {
+            return;
+        }
+
+        PullLog();
+        StringBuilder<512> text(allocator_);
+        text.Append(answer.text.View());
+        WriteNotes(answer.connection, text);
+        MarkSeen(answer.connection);
+        AgentFinishedCall call(allocator_);
+        call.ticket = answer.ticket;
+        call.failed = answer.failed;
+        call.image = Move(answer.png);
+        if (!call.text.TryAssign(text.View()) || !finished.TryPushBack(Move(call))) {
+            Log::Error(LogEditorAgent, "The answer of a tool could not be kept ({Error})",
+                       ErrorCodeName(ErrorCode::OutOfMemory));
+        }
+    }
+}
+
+void AgentTools::Cancel(uint64 ticket) noexcept {
+    views_.Cancel(ticket, editor_.painter);
+}
+
+bool AgentTools::State(const AgentCall&, StringBuilderBase& out) noexcept {
     WriteDigest(out);
     return true;
 }
@@ -529,7 +686,8 @@ void AgentTools::WriteActors(StringBuilderBase& out) noexcept {
     static_cast<void>(out.TryAppend(counts.Size() > MaxListedTypes ? ", ...\n" : "\n"));
 }
 
-bool AgentTools::Find(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Find(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const JsonValue arguments = call.arguments;
     World& world = *editor_.levels->GetWorld();
     TypeRegistry& types = world.Objects().Types();
     const usize limit =
@@ -627,7 +785,8 @@ void AgentTools::WriteObject(ObjectHandle object, bool all, StringBuilderBase& o
     }
 }
 
-bool AgentTools::Get(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Get(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const JsonValue arguments = call.arguments;
     const JsonValue ids = arguments.IsValid() ? arguments.Find("ids") : JsonValue();
     if (!ids.IsArray() || ids.Size() == 0) {
         static_cast<void>(out.TryAppend("ids must be a list of object IDs"));
@@ -650,7 +809,7 @@ bool AgentTools::Get(uint64, JsonValue arguments, StringBuilderBase& out) noexce
 
         any = true;
         if (!paths.IsArray() || paths.Size() == 0) {
-            WriteObject(object, FlagArgument(arguments, "all"), out);
+            WriteObject(object, AgentFlagArgument(arguments, "all"), out);
             continue;
         }
 
@@ -673,7 +832,9 @@ bool AgentTools::Get(uint64, JsonValue arguments, StringBuilderBase& out) noexce
             }
 
             if (!written) {
-                static_cast<void>(out.TryAppendFormat(" {} (no such field)\n", path));
+                static_cast<void>(out.TryAppendFormat(" {} (no such field). ", path));
+                AgentFieldNames(allocator_, world).Explain(object, path, out);
+                static_cast<void>(out.TryAppend("\n"));
             }
         }
     }
@@ -681,22 +842,50 @@ bool AgentTools::Get(uint64, JsonValue arguments, StringBuilderBase& out) noexce
     return any;
 }
 
-bool AgentTools::Edit(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Edit(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const uint64 connection = call.connection;
+    const JsonValue arguments = call.arguments;
     if (IsTryoutRunning()) {
         static_cast<void>(
             out.TryAppend("The game is running in the editor. Ask the user to stop it."));
         return false;
     }
 
+    // 처음 부르는 연결은 아직 본 것이 없으므로 낡았다고 할 수 없다.
+    AgentLevelView view;
+    const Seen seen = SeenBy(connection);
+    if (seen.world == world_) {
+        if (!changes_.Covers(seen.cursor)) {
+            static_cast<void>(out.TryAppend(
+                "Many objects changed after your last call. Read what you want to edit again."));
+            return false;
+        }
+
+        view = {.changes = &changes_, .cursor = seen.cursor, .reader = connection};
+    }
+
     const RemoteEditScope remote(*editor_.levels->Document());
     AgentLevelEdit edit(allocator_, *editor_.levels, ids_,
                         editor_.assets != nullptr && editor_.assets->IsOpen()
                             ? &editor_.assets->Service().Index()
-                            : nullptr);
-    return edit.Run(arguments, out);
+                            : nullptr,
+                        view);
+    if (!edit.Run(arguments, lastEdit_, out)) {
+        return false;
+    }
+
+    lastEdit_.world = world_;
+    if (lastEdit_.transaction != 0) {
+        // 자리를 얻지 못하면 이 편집은 undo 도구로 되돌릴 수 없다.
+        static_cast<void>(done_.TryPushBack({connection, lastEdit_.transaction}));
+    }
+
+    return true;
 }
 
-bool AgentTools::Select(uint64 connection, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Select(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const uint64 connection = call.connection;
+    const JsonValue arguments = call.arguments;
     const JsonValue ids = arguments.IsValid() ? arguments.Find("ids") : JsonValue();
     if (!ids.IsArray()) {
         static_cast<void>(out.TryAppend("ids must be a list of object IDs"));
@@ -730,28 +919,8 @@ bool AgentTools::Select(uint64 connection, JsonValue arguments, StringBuilderBas
     return true;
 }
 
-bool AgentTools::Undo(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
-    EditDocument& document = *editor_.levels->Document();
-    const bool redo = FlagArgument(arguments, "redo");
-    // 제목은 되돌리는 동안 옮겨지므로 미리 복사한다.
-    StringBuilder<128> title(allocator_);
-    title.Append(redo ? document.History().NextRedoTitle() : document.History().NextUndoTitle());
-    // 무엇이 되돌아갔는지는 부른 쪽도 모른다. 사용자가 고친 것처럼 알린다.
-    changes_.SetSource(AgentChangeByUser);
-    const RemoteEditScope remote(document);
-    const CommandHeader header = RemoteHeader(document);
-    EditCommands& commands = editor_.levels->Commands();
-    const CommandResult result = redo ? commands.Redo(header) : commands.Undo(header);
-    if (!result.IsSuccess()) {
-        WriteAgentCommandFailure(result, out);
-        return false;
-    }
-
-    static_cast<void>(out.TryAppendFormat("{} \"{}\"\n", redo ? "redid" : "undid", title.View()));
-    return true;
-}
-
-bool AgentTools::Assets(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::Assets(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const JsonValue arguments = call.arguments;
     if (editor_.assets == nullptr || !editor_.assets->IsOpen() || editor_.types == nullptr) {
         static_cast<void>(out.TryAppend("No project is open."));
         return false;
@@ -807,7 +976,8 @@ void AgentTools::PullLog() noexcept {
     }
 }
 
-bool AgentTools::ReadLog(uint64, JsonValue arguments, StringBuilderBase& out) noexcept {
+bool AgentTools::ReadLog(const AgentCall& call, StringBuilderBase& out) noexcept {
+    const JsonValue arguments = call.arguments;
     const StringView wanted = TextArgument(arguments, "level");
     const LogLevel minimum = wanted == "info"    ? LogLevel::Info
                              : wanted == "error" ? LogLevel::Error

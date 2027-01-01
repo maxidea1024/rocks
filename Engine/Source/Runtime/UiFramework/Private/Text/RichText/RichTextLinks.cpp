@@ -219,7 +219,7 @@ void RichText::SetHoveredLink(usize link) noexcept {
     }
 
     hoveredLink_ = link;
-    UpdateLinkDecorations();
+    UpdateDecorations();
     // 툴팁 칸을 다시 달아 revision을 올린다 — Application이 앞 링크의 툴팁을 닫고 새로 연다.
     if (auto tip = InstallToolTip(); !tip) {
         Log::Warning(LogRichTextLink, "The rich text link tooltip could not be updated: {Error}",
@@ -227,7 +227,7 @@ void RichText::SetHoveredLink(usize link) noexcept {
     }
 }
 
-void RichText::UpdateLinkDecorations() noexcept {
+void RichText::UpdateDecorations() noexcept {
     if (!label_ || baseDecorations_.Size() != clusterLinks_.Size()) {
         return;
     }
@@ -245,18 +245,141 @@ void RichText::UpdateLinkDecorations() noexcept {
         }
     }
 
+    const Span<const text::TextCluster> clusters = label_->ShapedClusters();
+    usize color = 0;
+    for (usize c = 0; copied && c < decorations.Size() && c < clusters.Size(); ++c) {
+        const usize start = c == 0 ? 0 : clusters[c - 1].byteEnd;
+        while (color < colors_.Size() && colors_[color].end <= start) {
+            ++color;
+        }
+
+        if (color < colors_.Size() && colors_[color].begin < clusters[c].byteEnd &&
+            clusterLinks_[c] == MaxSize) {
+            decorations[c].color = colors_[color].color;
+        }
+    }
+
+    // 강조가 많아도 구간마다 그 자리의 클러스터만 본다.
+    for (const TextByteRange& range : highlights_) {
+        usize low = 0;
+        usize high = clusters.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (clusters[middle].byteEnd <= range.begin) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        for (usize c = low; copied && c < decorations.Size() && c < clusters.Size(); ++c) {
+            if ((c == 0 ? 0 : clusters[c - 1].byteEnd) >= range.end) {
+                break;
+            }
+
+            decorations[c].highlight = highlightColor_;
+            decorations[c].highlightRadius = 0;
+        }
+    }
+
     if (copied) {
         copied = label_->SetDecorations(decorations.View());
     }
 
     if (!copied) {
-        Log::Warning(LogRichTextLink, "The rich text link underline could not be updated: {Error}",
+        Log::Warning(LogRichTextLink, "The rich text decorations could not be updated: {Error}",
                      ErrorCodeName(copied.Error()));
     }
 }
 
+Result<void> RichText::SetHighlightRanges(Span<const TextByteRange> ranges,
+                                          ColorRef color) noexcept {
+    for (const TextByteRange& range : ranges) {
+        if (range.begin > range.end || range.end > plain_.ByteCount()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    bool isSame =
+        ranges.Size() == highlights_.Size() && (ranges.IsEmpty() || highlightColor_ == color);
+    for (usize i = 0; isSame && i < ranges.Size(); ++i) {
+        isSame = ranges[i].begin == highlights_[i].begin && ranges[i].end == highlights_[i].end;
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    Array<TextByteRange> next(allocator_);
+    if (auto copied = next.TryAppend(ranges); !copied) {
+        return copied;
+    }
+
+    highlights_ = Move(next);
+    highlightColor_ = color;
+    UpdateDecorations();
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+Result<void> RichText::SetColorRanges(Span<const RichTextColorRange> colors) noexcept {
+    usize reached = 0;
+    for (const RichTextColorRange& range : colors) {
+        if (range.begin < reached || range.begin > range.end || range.end > plain_.ByteCount() ||
+            !range.color.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        reached = range.end;
+    }
+
+    if (colors.IsEmpty() && colors_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<RichTextColorRange> next(allocator_);
+    if (auto copied = next.TryAppend(colors); !copied) {
+        return copied;
+    }
+
+    colors_ = Move(next);
+    UpdateDecorations();
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+Optional<Box2<float>> RichText::RangeBounds(usize begin, usize end) const noexcept {
+    Optional<Box2<float>> piece;
+    if (!label_) {
+        return piece;
+    }
+
+    const Span<const text::TextCluster> clusters = label_->ShapedClusters();
+    ForEachVisibleCluster([&](usize cluster, const Box2<float>& box) noexcept {
+        const usize start =
+            cluster == 0 || cluster > clusters.Size() ? 0 : clusters[cluster - 1].byteEnd;
+        const bool inside =
+            cluster < clusters.Size() && begin < clusters[cluster].byteEnd && start < end;
+        if (!piece) {
+            if (inside) {
+                piece = box;
+            }
+
+            return true;
+        }
+
+        if (!inside || !ContinuesPiece(*piece, box)) {
+            return false;
+        }
+
+        piece->max.x = box.max.x;
+        return true;
+    });
+    return piece;
+}
+
 void RichText::OnLinkFocusChanged() noexcept {
-    UpdateLinkDecorations();
+    UpdateDecorations();
     InvalidatePaint();
 }
 

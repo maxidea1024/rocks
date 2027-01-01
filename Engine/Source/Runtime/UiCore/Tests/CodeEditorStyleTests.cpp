@@ -19,8 +19,8 @@ TEST(UiCore_LightCodeSyntaxColorsAreReadable) {
     const LinearColor paper = LinearColor::FromSRGB({240, 240, 240, 255});
     const CodeSyntaxColors& light = LightCodeSyntaxColors();
     for (const ColorRef* color :
-         {&light.text, &light.operators, &light.keyword, &light.type, &light.string, &light.number,
-          &light.comment, &light.preprocessor, &light.error}) {
+         {&light.text, &light.operators, &light.keyword, &light.type, &light.property,
+          &light.string, &light.number, &light.comment, &light.preprocessor, &light.error}) {
         CHECK(Contrast(paper, color->Resolve({}, {})) >= 4.5f);
     }
 

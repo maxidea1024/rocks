@@ -4,53 +4,169 @@
   "culture": "en",
   "domain": "EditorAgent",
   "texts": {
+    "0709472d-4e3e-40cf-a699-c6e41ee94cf2": {
+      "source": "Glass lets the chat show through the title bar, the text box and the menus. It uses a little more of the graphics card.",
+      "context": "rocks::editor::AgentChatUserSettings::look Help"
+    },
+    "0de2c0d9-81d5-785b-3602-8e3d8ed4d1aa": {
+      "source": "Agent Chat Look",
+      "context": "rocks::editor::AgentChatLook DisplayName"
+    },
+    "18c7ea69-d8a6-19dd-315a-76544e693076": {
+      "source": "Auto",
+      "context": "rocks::editor::AgentChatDefaultMode::Auto DisplayName"
+    },
+    "21ebafd6-094b-6006-c2a7-fede0c3cf5b5": {
+      "source": "Look",
+      "context": "rocks::editor::AgentChatUserSettings::look DisplayName"
+    },
     "236edd9c-604a-100e-03bc-de8a5688b05c": {
       "source": "Agent",
       "context": "rocks::editor::AgentChatUserSettings::agent DisplayName"
     },
+    "23e8141d-238f-6c4f-ab6e-979f719fd283": {
+      "source": "Text Box",
+      "context": "Category Text Box"
+    },
     "2a799e8b-3ae4-e358-01a6-46e13b415402": {
-      "source": "AI Agent",
+      "source": "Assistant",
       "context": "rocks::editor::AgentChatUserSettings DisplayName"
+    },
+    "2c8396b5-9b1f-555f-132f-48865a2ef859": {
+      "source": "Shows Chats",
+      "context": "rocks::editor::AgentChatUserSettings::showsChats DisplayName"
     },
     "32b95d0b-6b6c-d32d-5635-0d315e81ad59": {
       "source": "Custom Agents",
       "context": "rocks::editor::AgentChatUserSettings::customAgents DisplayName"
     },
     "44c66025-679f-920a-8f46-8ce536b1d8e0": {
-      "source": "The agents of the AI Agent panel.",
+      "source": "The AI agents of the Assistant window and what they may do.",
       "context": "rocks::editor::AgentChatUserSettings Help"
     },
     "44fca7b9-6d08-f15d-4981-d48f4c5caf20": {
-      "source": "The name of the agent that answers in the AI Agent panel. The panel changes it too.",
+      "source": "The name of the agent that answers in the Assistant window. The window changes it too.",
       "context": "rocks::editor::AgentChatUserSettings::agent Help"
     },
+    "461d58eb-4b7a-c9f8-3b69-c7f298ff77fc": {
+      "source": "Ctrl+Enter",
+      "context": "rocks::editor::AgentChatSendKey::ControlEnter DisplayName"
+    },
     "489037ff-e040-458c-ccb4-3fc5146fbc7d": {
-      "source": "The command that starts the agent in Agent Client Protocol mode, for example: opencode acp. Put a path with spaces in double quotes.",
+      "source": "The command that starts the agent in Agent Client Protocol mode, for example: opencode acp. Put a path with spaces in double quotes. This is saved as plain text, so do not write passwords or keys here.",
       "context": "rocks::editor::AgentChatCustomAgent::command Help"
+    },
+    "5114d96c-b93b-6bd5-3992-1a24e938ba55": {
+      "source": "The key that sends a message. The other one starts a new line.",
+      "context": "rocks::editor::AgentChatUserSettings::sendKey Help"
     },
     "68d990b0-6dcf-d3ee-a199-fc51d320cb8f": {
       "source": "Agents to add to the list. Any program that supports the Agent Client Protocol works. It runs with your permissions.",
       "context": "rocks::editor::AgentChatUserSettings::customAgents Help"
     },
+    "698ae909-9648-fcab-458b-5b85eed324b8": {
+      "source": "Enter",
+      "context": "rocks::editor::AgentChatSendKey::Enter DisplayName"
+    },
+    "6a21098f-b180-f0d6-f4a1-d0f7be800c2d": {
+      "source": "Plan",
+      "context": "rocks::editor::AgentChatDefaultMode::Plan DisplayName"
+    },
     "72158603-dbdb-e2a6-4307-f7f5c0d9770f": {
       "source": "Chat",
       "context": "Category Chat"
+    },
+    "7638d613-e9ee-f638-d9a5-69b23cfd9ea6": {
+      "source": "Edit Level",
+      "context": "rocks::editor::AgentChatDefaultMode::EditLevel DisplayName"
+    },
+    "7757b4db-56f6-b248-68c7-f19030057fad": {
+      "source": "Tells the agent which actors are selected when you send a message.",
+      "context": "rocks::editor::AgentChatUserSettings::attachSelection Help"
+    },
+    "87bb59dc-5644-5435-52c0-b569e8398f1b": {
+      "source": "Extra Instructions",
+      "context": "rocks::editor::AgentChatUserSettings::extraInstructions DisplayName"
+    },
+    "8ab535ee-65b6-a21f-dbb6-d35e12cb47cb": {
+      "source": "Accept Edits",
+      "context": "rocks::editor::AgentChatDefaultMode::AcceptEdits DisplayName"
     },
     "8c438de8-f597-c826-0b1b-85d302a3fd3d": {
       "source": "The name in the agent list. Use the name of a built-in agent to replace its command.",
       "context": "rocks::editor::AgentChatCustomAgent::name Help"
     },
+    "911fbc03-7695-f7bd-6509-c7ff04adcf58": {
+      "source": "Solid",
+      "context": "rocks::editor::AgentChatLook::Solid DisplayName"
+    },
     "93f3a21f-de3e-5c5c-2fe9-0d81ba37e3fa": {
       "source": "Command",
       "context": "rocks::editor::AgentChatCustomAgent::command DisplayName"
+    },
+    "941cf158-b97b-321a-5584-950deaba6492": {
+      "source": "Allowed Programs",
+      "context": "rocks::editor::AgentChatUserSettings::allowedPrograms DisplayName"
     },
     "a6295903-7351-26b6-6e0b-c165d63a7826": {
       "source": "Name",
       "context": "rocks::editor::AgentChatCustomAgent::name DisplayName"
     },
+    "b5ed5212-5cee-f4dc-56d3-a54242cfb5ac": {
+      "source": "Level Tools Only",
+      "context": "rocks::editor::AgentChatUserSettings::levelOnlyTools DisplayName"
+    },
+    "b6876126-a1f9-7994-656a-5d0bf5adca49": {
+      "source": "Send With",
+      "context": "rocks::editor::AgentChatUserSettings::sendKey DisplayName"
+    },
+    "bf0f33b6-98b6-295a-3ad1-ea33509a03af": {
+      "source": "Manual",
+      "context": "rocks::editor::AgentChatDefaultMode::Manual DisplayName"
+    },
+    "bf1278a2-989e-c144-9ca1-d53f8f4b8521": {
+      "source": "Permissions",
+      "context": "Category Permissions"
+    },
+    "c96644ff-660b-44dd-b134-a0a1ee9a6e53": {
+      "source": "Agent Chat Default Mode",
+      "context": "rocks::editor::AgentChatDefaultMode DisplayName"
+    },
+    "cd3e2a28-b036-0a6d-2c5c-b0e369a7383f": {
+      "source": "Text that every new chat gives to the agent, for example how you name actors.",
+      "context": "rocks::editor::AgentChatUserSettings::extraInstructions Help"
+    },
+    "d24a8cde-3f92-747b-23bd-b5ff8093924e": {
+      "source": "Glass",
+      "context": "rocks::editor::AgentChatLook::Glass DisplayName"
+    },
     "d5e12bee-66a2-ffba-d296-0d6ad3ef62ff": {
       "source": "Agent Chat Custom Agent",
       "context": "rocks::editor::AgentChatCustomAgent DisplayName"
+    },
+    "d739e917-214a-9c6e-275b-f6e5e185f9cd": {
+      "source": "Default Mode",
+      "context": "rocks::editor::AgentChatUserSettings::defaultMode DisplayName"
+    },
+    "e3de6b75-baed-269a-7a08-8775bb9f5bb7": {
+      "source": "What an agent may do without asking in a new chat. You can change the mode of a chat below its text box.",
+      "context": "rocks::editor::AgentChatUserSettings::defaultMode Help"
+    },
+    "eeb927f0-2c0f-bbf6-dafa-ffbf892433e2": {
+      "source": "Agent Chat Send Key",
+      "context": "rocks::editor::AgentChatSendKey DisplayName"
+    },
+    "f334a882-b24a-62bb-e2d1-09d7f52d7130": {
+      "source": "Gives Claude Code only the tools that read and edit the level. It cannot read files, edit files or run commands.",
+      "context": "rocks::editor::AgentChatUserSettings::levelOnlyTools Help"
+    },
+    "f42152fd-b103-b9fc-c9c3-4b38e2a233c0": {
+      "source": "The agent programs that you allowed to run, with the project. Remove a line to be asked again.",
+      "context": "rocks::editor::AgentChatUserSettings::allowedPrograms Help"
+    },
+    "fb6005ce-8cdc-3b54-f5d9-b2bf701f4344": {
+      "source": "Attach Selection",
+      "context": "rocks::editor::AgentChatUserSettings::attachSelection DisplayName"
     }
   }
 }

@@ -38,6 +38,7 @@ class CommandList;
 class CommandSet;
 class DockWindowController;
 class DrawerBar;
+class SideDrawerArea;
 class Element;
 class Frame;
 class HorizontalStack;
@@ -57,6 +58,7 @@ struct EditorApprovedDrop;
 namespace rocks::editor {
 
 class AssetThumbnailService;
+class ShellSideDrawer;
 class AssetDocument;
 class AssetKindRegistry;
 class MenuRegistry;
@@ -197,6 +199,8 @@ public:
         // 편집기 탭을 창 밖에 띄우는 독 창 제어다(null이면 탭이 창 안에만 있다 —
         // MeshEditor 12.3절).
         ui::DockWindowController* docks = nullptr;
+        // 창 오른쪽의 옆 칸이다(null이면 창에 옆 칸이 열리지 않는다 — RocksStrata 20.13절).
+        ShellSideDrawer* side = nullptr;
     };
 
     // 창 집합·owner 주 창·대화상자 기준(주 창 내용)·창 틀 재료를 달고 대체 여는 쪽을 건다. 상태
@@ -347,8 +351,6 @@ private:
         AssetEditorMenuContext menuContext{};
         // 창 메뉴 막대다(창이 빠지는 알림에서 창보다 먼저 부순다 — UiToolkit 33.21절 4).
         UniquePtr<ShellMenuBar> menuBar;
-        // 내용이 놓이는 칸이다(내용 위에 서랍 층이 겹친다).
-        SharedPtr<ui::Overlay> contentCell;
         // 창 틀의 툴바 줄 칸과 거기 놓은 줄이다. 줄은 내용을 다시 만들 때 함께 다시 짓는다.
         SharedPtr<ui::Overlay> toolBarCell;
         SharedPtr<ui::Element> toolBarLine;
@@ -368,6 +370,8 @@ private:
         SharedPtr<ui::DrawerBar> drawerBar;
         UniquePtr<ShellDrawers> drawers;
         bool drawerHostAttached = false;
+        // 내용과 그 오른쪽의 옆 칸이다.
+        SharedPtr<ui::SideDrawerArea> side;
         // 마지막으로 건 제목 글자다.
         String title;
         bool closing = false;

@@ -34,6 +34,9 @@ struct AssetDiagnostic {
     uint32 section = 0;
     // 섹션 안 위치(항목 index·byte offset 등 섹션마다 다르다 — 진단용)다.
     uint64 detail = 0;
+    // 이 실패의 원인을 이미 Error 로그로 남겼다. 받은 쪽은 같은 실패를 다시 Error로 남기지 않고
+    // Info로만 남긴다(AssetSystem 22.11절 EPS23). 실패의 종류나 결과는 바꾸지 않는다.
+    bool reported = false;
 };
 
 // out이 있으면 진단을 채우고 error로 실패를 돌려준다. 패키지·매니페스트 reader의 실패 지점이 쓴다.
@@ -54,6 +57,7 @@ Result<T> FailAsset(AssetDiagnostic* out, AssetDiagnosticCode code, ErrorCode er
         out->related = related;
         out->section = section;
         out->detail = detail;
+        out->reported = false;
     }
 
     return Result<T>::Failure(error);

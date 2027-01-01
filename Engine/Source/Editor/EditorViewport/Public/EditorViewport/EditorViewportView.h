@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <EditorFramework/Rendering/SceneViewCamera.h>
 #include <EditorFramework/Rendering/SceneViewTarget.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportDisplay.h>
@@ -271,6 +272,9 @@ public:
     ui::UiTextureId ShownTarget() const noexcept {
         return sceneImage_ && target_.Fits(pixelSize_) ? target_.Texture() : ui::NoUiTexture;
     }
+
+    // 지금 보는 시점이다(ActiveViewportExtension::camera).
+    SceneViewCamera ShownCamera() const noexcept;
 
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
     // 0이거나 handle이 비었거나 다시 그릴 일이 없으면(NeedsRedraw 거짓) 거짓이다. 성공하면

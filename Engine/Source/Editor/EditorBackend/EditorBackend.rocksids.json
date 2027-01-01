@@ -155,6 +155,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::openPanel",
+      "id": "24b1c831b27c4a9f958f09341be32082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::tabPanels",
+      "id": "269d0aaad75e4308b231a7ba03e90ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::width",
+      "id": "2a78c0be23f04e66a9723e726353ea57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::SourceCodeAccessSettings::editor",
       "id": "4fdffc114b874c88b84be8f7ac0024b7",
       "aliases": [],
@@ -355,6 +376,13 @@
       "kind": "type",
       "name": "rocks::editor::RegionAndLanguageSettings",
       "id": "8cc20d415b4448b0bdd621c153e6e605",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SideDrawerSettings",
+      "id": "9dfa94bb7b0648aa8c512a72d485a172",
       "aliases": [],
       "retired": false
     },

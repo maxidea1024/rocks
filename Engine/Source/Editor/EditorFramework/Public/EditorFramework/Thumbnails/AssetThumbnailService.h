@@ -145,6 +145,11 @@ public:
         return hasPendingWork_;
     }
 
+    // 만들지 못해 종류 아이콘으로 남은 일의 수다(시험·진단). 섬네일이 없는 종류는 세지 않는다.
+    uint32 FailureCount() const noexcept {
+        return failureCount_;
+    }
+
     // 무대를 쥐고 있는가다(시험·진단).
     bool HasStage() const noexcept {
         return static_cast<bool>(stage_);
@@ -347,6 +352,7 @@ private:
     ErrorCode reportedWrite_ = ErrorCode::None;
     // 다음 Tick에 할 일이 있는가다(NotePendingWork).
     bool hasPendingWork_ = false;
+    uint32 failureCount_ = 0;
 };
 
 } // namespace rocks::editor

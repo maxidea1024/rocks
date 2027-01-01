@@ -44,6 +44,7 @@
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
+#include "ShellSelfTestSidePanel.h"
 #include "ShellSelfTestSidebar.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
@@ -3771,7 +3772,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                          ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
                          ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
-                         const config::ConfigContext* settings, const NamePool& names,
+                         config::ConfigContext* settings, const NamePool& names,
                          RecentProjects& recent, ShellMajorTabs& majorTabs, ShellSelfTestPlan& plan,
                          const auto& expect) noexcept {
     const bool opened =
@@ -3819,8 +3820,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
                                  ? assets.Session().Service().Index().FindByPath(boxPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
             expect(scenes.SceneConnection() != nullptr &&
-                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
-                                             box ? box.Value()->id : AssetId{},
+                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, settings,
+                                             *world, box ? box.Value()->id : AssetId{},
                                              ViewportPanelCheck::CreateLambda(checkViewport)),
                    "the Tryout game view checks pass");
         }
@@ -4824,6 +4825,11 @@ int32 RunShellSelfTest(
                "the sidebar checks pass");
     }
 
+    if (plan.Begin("Shell.SidePanel")) {
+        expect(RunSidePanelSelfTest(allocator, windows, primary, content, panels),
+               "the side panel checks pass");
+    }
+
     if (plan.Begin("Shell.HomeTab")) {
         expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
                "the Home tab checks pass");
@@ -5056,6 +5062,11 @@ int32 RunShellSelfTest(
                                    test, expect);
             }
         }
+
+        // 섬네일이 실패해도 종류 아이콘이 보이므로 화면만으로는 알아채기 어렵다.
+        expect(assetEditors == nullptr || assetEditors->Thumbnails() == nullptr ||
+                   assetEditors->Thumbnails()->FailureCount() == 0,
+               "every thumbnail that was asked for is made");
     } else {
         Log::Info(LogEditorFramework,
                   "The checks that change content are skipped on a user project");

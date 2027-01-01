@@ -145,7 +145,9 @@ Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabe
     // 막대는 줄이 자리를 주지 않으면(폭 0) 숨는다.
     auto statusSection =
         makeSection(statusLabel.Value(), sectionPadding.Value(), StatusBarTextMinWidth);
-    auto toolBarSection = makeSection(toolBar.Value(), {}, height.Value());
+    // 도구 막대도 줄 높이를 채운다. 글자가 있든 없든 단추의 높이가 같다.
+    auto toolBarSection =
+        makeSection(toolBar.Value(), {}, height.Value(), ui::StackAlignment::Fill);
     // 진행 영역은 줄 높이를 채운다(펼침 목록이 상태 표시줄 위에서 열리게).
     auto progressSection = makeSection(progress.Value()->Root(), sectionPadding.Value(), 0.0f,
                                        ui::StackAlignment::Fill);

@@ -92,24 +92,41 @@ void ShellUnsavedWork::AskNext(uint64 after) noexcept {
     }
 
     if (shown) {
-        // 순서가 UnsavedWorkButton이다.
-        ui::CustomDialogButton buttons[] = {
-            {.text = ui::CommonText::Save,
-             .role = ui::CustomDialogButtonRole::Confirm,
-             .primary = true},
-            {.text = UnsavedWorkDontSaveText},
-            {.text = ui::CommonText::Cancel, .role = ui::CustomDialogButtonRole::Cancel}};
-        shown = dialog.Value()->Initialize(
-            {.title = UnsavedWorkTitleText, .content = body, .buttons = buttons});
+        Text title = work->title.IsEmpty() ? Text(UnsavedWorkTitleText) : work->title.Clone();
+        ui::CustomDialogButton cancel{.text = ui::CommonText::Cancel,
+                                      .role = ui::CustomDialogButtonRole::Cancel};
+        if (work->confirm.IsEmpty()) {
+            // 순서가 UnsavedWorkButton이다.
+            ui::CustomDialogButton buttons[] = {{.text = ui::CommonText::Save,
+                                                 .role = ui::CustomDialogButtonRole::Confirm,
+                                                 .primary = true},
+                                                {.text = UnsavedWorkDontSaveText},
+                                                Move(cancel)};
+            shown = dialog.Value()->Initialize(
+                {.title = Move(title), .content = body, .buttons = buttons});
+        } else {
+            // 첫 단추가 Save의 자리다.
+            ui::CustomDialogButton buttons[] = {{.text = work->confirm.Clone(),
+                                                 .role = ui::CustomDialogButtonRole::Confirm,
+                                                 .primary = true},
+                                                Move(cancel)};
+            shown = dialog.Value()->Initialize(
+                {.title = Move(title), .content = body, .buttons = buttons});
+        }
     }
 
     if (shown) {
         dialog_ = dialog.Value();
         ShellUnsavedWork* self = this;
-        shown = dialog_->Show(*anchor_, ui::CustomDialog::ClosedCallback::CreateLambda(
-                                            [self, asked](int32 result) noexcept {
-                                                self->HandleClosed(asked, result);
-                                            }));
+        // 단추가 둘이면 둘째는 Don't Save가 아니라 Cancel이다.
+        const bool confirms = !work->confirm.IsEmpty();
+        shown = dialog_->Show(
+            *anchor_, ui::CustomDialog::ClosedCallback::CreateLambda([self, asked, confirms](
+                                                                         int32 result) noexcept {
+                self->HandleClosed(asked, confirms && result != 0
+                                              ? static_cast<int32>(UnsavedWorkButton::Cancel)
+                                              : result);
+            }));
     }
 
     if (!shown) {

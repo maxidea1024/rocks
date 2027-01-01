@@ -413,6 +413,19 @@ bool TryoutGameScreen::FillSceneView(render::ViewDesc& view, render::ViewId id) 
     return true;
 }
 
+Optional<TryoutShownView> TryoutGameScreen::ShownView() const noexcept {
+    if (!view_ || !view_->HasImage() || !hasCamera_ || IsEjected()) {
+        return {};
+    }
+
+    return TryoutShownView{.scene = view_->Texture(),
+                           .ui = view_->GameUi(),
+                           .camera = {.location = camera_.view.location,
+                                      .rotation = camera_.view.rotation,
+                                      .fovDegrees = camera_.view.fov,
+                                      .size = view_->PixelSize()}};
+}
+
 Span<const PostProcessLayer> TryoutGameScreen::CameraPostProcessLayers() const noexcept {
     return postLayers_.View();
 }

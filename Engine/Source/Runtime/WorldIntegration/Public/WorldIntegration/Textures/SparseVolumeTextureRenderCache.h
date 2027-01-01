@@ -155,14 +155,15 @@ private:
 
     // 에셋을 요청하고 준비 callback을 건다.
     Result<void> Request(AssetId svt, Version& version) noexcept;
-    void OnReady(AssetId svt, uint64 serial, Result<AssetLease> lease) noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void OnReady(AssetId svt, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
     void StartNext(AssetId svt, Entry& entry) noexcept;
     static void DropNext(Entry& entry) noexcept;
     void Build(AssetId svt, const Entry& entry, Version& version) noexcept;
-    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
+    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error, 원인을 이미 남겼으면 Info).
     static void Fail(AssetId svt, const Entry& entry, Version& version, ErrorCode error,
-                     const char* reason) noexcept;
+                     const char* reason, bool reported = false) noexcept;
     // 에셋 프레임의 상주 bulk를 package에서 읽어 storage에 풀고 desc를 만들며 프레임 bulk를 bulks에
     // 모은다(소스는 아직 없다). 오류: 프레임 없음·형식·mip 수 불일치·상주 bulk 손상 CorruptData,
     // 상주 bulk 읽기 오류(서버 쿠킹처럼 비어 있으면 InvalidArgument), 할당 실패.
