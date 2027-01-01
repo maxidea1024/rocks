@@ -122,8 +122,12 @@ internal static class ModularExportTests
             Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
             File.WriteAllBytes(temp.FilePath("out/target/obj/Library/u1/0.obj"), [.. "BC"u8, 0xC0, 0xDE, .. new byte[64]]);
             Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
-            temp.Write("out/target/native-cache.json", "{\"Format\":2,\"Actions\":{}}");
-            Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
+            // 차례로 실패한 빌드, 계획만 세운 빌드, 컴파일한 것이 없는 빌드다.
+            foreach ((string succeeded, string planOnly) in new[] { ("false", "false"), ("true", "true"), ("true", "false") })
+            {
+                temp.Write("out/target/action-report.json", $"{{\"Succeeded\":{succeeded},\"PlanOnly\":{planOnly},\"Actions\":[]}}");
+                Verify.Throws<InvalidDataException>(() => ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2));
+            }
         });
     }
 
@@ -164,7 +168,7 @@ internal static class ModularExportTests
             // 부가 레코드, 정적 심볼, 공용 심볼, 이 타깃에 정의가 없는 심볼은 세지 않는다.
             ("Tests", TestSource, [new(".text", 1, Class: 3, Auxiliary: 1), .. all.Select(name => new Symbol(name, 0)), new(shared, 2), new("memcpy", 0),
                 new("?Missing@library@rocks@@YAXXZ", 0), new(inside, 0, Class: 3), new("?common@library@rocks@@3HA", 0, Value: 4)]));
-        // 지난 빌드의 object는 native-cache.json에 없으므로 읽지 않는다.
+        // 지난 빌드의 object는 action-report.json에 없으므로 읽지 않는다.
         File.WriteAllBytes(temp.FilePath("out/target/obj/Tests/u1/stale.obj"), Object(big, [new(inside, 0)]));
 
         ModularExportCheck.Result result = ModularExportCheck.Verify(temp.Root, output, new HashSet<string>(), 2);
@@ -218,7 +222,7 @@ internal static class ModularExportTests
     {
         string output = temp.FilePath("out/target");
         // object를 만들지 않는 action도 있다.
-        var actions = new Dictionary<string, object> { ["Library:archive"] = Outputs(Path.Combine(output, "lib", "Library.lib")) };
+        var actions = new List<object> { new { Module = "Library", Kind = "Archive", OutputPath = Path.Combine(output, "lib", "Library.lib") } };
         for (int index = 0; index < objects.Length; ++index)
         {
             (string module, string source, Symbol[] symbols) = objects[index];
@@ -232,14 +236,12 @@ internal static class ModularExportTests
             temp.Write(Library + "Private/First.cpp", "");
             temp.Write(source, "Hidden(); Inner().Call(); Mixed(1);");
             File.WriteAllLines(path + ".deps", ["rocks-dependency-record 1", "00 " + unity, "00 " + first, "00 " + temp.FilePath(source)]);
-            actions.Add($"{module}:compile:u1:{index}", Outputs(path, path + ".deps"));
+            actions.Add(new { Module = module, Kind = "Compile", OutputPath = path });
         }
 
-        temp.Write("out/target/native-cache.json", JsonSerializer.Serialize(new { Format = 2, Actions = actions }));
+        temp.Write("out/target/action-report.json", JsonSerializer.Serialize(new { Succeeded = true, PlanOnly = false, Actions = actions }));
         return output;
     }
-
-    private static object Outputs(params string[] paths) => new { Key = "", Outputs = paths.ToDictionary(path => path, _ => new { Size = 1 }) };
 
     // 섹션 없이 심볼 테이블과 문자열 테이블만 있는 COFF object다.
     private static byte[] Object(bool big, Symbol[] symbols)

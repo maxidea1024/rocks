@@ -61,10 +61,10 @@ public static class ModularExportCheck
 
     /// <summary>마지막 빌드의 object와 저장소의 헤더를 읽어 export 누락을 찾는다.</summary>
     /// <param name="root">저장소 루트.</param>
-    /// <param name="build">빌드 출력 폴더. object의 목록은 <c>native-cache.json</c>, 생성 헤더는 <c>Generated</c>에서 읽는다.</param>
+    /// <param name="build">빌드 출력 폴더. object의 목록은 <c>action-report.json</c>, 생성 헤더는 <c>Generated</c>에서 읽는다.</param>
     /// <param name="monolithicSources">Modular에서 컴파일하지 않는 소스의 절대 경로. 이 소스만 쓰는 심볼은 세지 않는다.</param>
     /// <param name="jobs">함께 읽을 파일의 수.</param>
-    /// <exception cref="InvalidDataException">object가 없거나(빌드가 끝나지 않았다) COFF가 아니다.</exception>
+    /// <exception cref="InvalidDataException">마지막 빌드가 성공하지 않았거나, object가 없거나, COFF가 아니다.</exception>
     public static Result Verify(string root, string build, IReadOnlySet<string> monolithicSources, int jobs)
     {
         root = Path.GetFullPath(root);
@@ -316,23 +316,19 @@ public static class ModularExportCheck
         return string.Join('\n', lines);
     }
 
-    // 마지막 빌드의 compile action이 만든 object다. compile_commands.json은 소스마다의 논리 명령이라 유니티 묶음의 object가 없다.
+    // 마지막 빌드의 compile action이 만든 object다. native-cache.json에는 이미 지운 옛 object도 남고, compile_commands.json은 소스마다의 논리
+    // 명령이라 유니티 묶음의 object가 없다.
     private static IReadOnlyList<ObjectFile> ReadObjects(string build)
     {
-        using JsonDocument cache = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(build, "native-cache.json")));
-        var objects = new List<ObjectFile>();
-        foreach (JsonProperty action in cache.RootElement.GetProperty("Actions").EnumerateObject())
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(build, "action-report.json")));
+        JsonElement report = document.RootElement;
+        if (!report.GetProperty("Succeeded").GetBoolean() || report.GetProperty("PlanOnly").GetBoolean())
         {
-            // <모듈>:compile:<프로필>:<해시>
-            string[] id = action.Name.Split(':');
-            if (id.Length == 4 && id[1] == "compile")
-            {
-                objects.AddRange(action.Value.GetProperty("Outputs").EnumerateObject().Where(output => Path.GetExtension(output.Name) is ".obj" or ".o")
-                    .Select(output => new ObjectFile(id[0], Path.GetFullPath(output.Name, build))));
-            }
+            throw new InvalidDataException(build + " does not hold a finished build (the last one failed, is running, or only planned); build the target first");
         }
 
-        return objects;
+        return [.. report.GetProperty("Actions").EnumerateArray().Where(action => action.GetProperty("Kind").GetString() == "Compile")
+            .Select(action => new ObjectFile(action.GetProperty("Module").GetString()!, Path.GetFullPath(action.GetProperty("OutputPath").GetString()!, build)))];
     }
 
     private static Dictionary<ulong, Use> FindUses(IReadOnlyList<ObjectFile> objects, ParallelOptions parallel)
