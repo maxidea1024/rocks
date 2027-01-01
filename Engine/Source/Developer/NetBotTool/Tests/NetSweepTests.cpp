@@ -156,6 +156,41 @@ TEST(NetSweepPlan_RefusesWhatItCannotPass) {
                 plan));
 }
 
+TEST(NetSweepPlan_KeepsItsOwnSettings) {
+    NetSweepPlan plan;
+    const auto reads = [&](StringView argument, StringView pattern, StringView why) noexcept {
+        StringBuilder<> text(NetAllocator());
+        CHECK(text.TryAppendFormat("{{server: {{program: 'S', args: ['-q', '{}']}}, "
+                                   "base: {{connections: 1, x: 2}}, pass: {{x: '{}'}}}}",
+                                   argument, pattern));
+        return Reads(text.View(), plan, why);
+    };
+    CHECK(reads("--set=net.send.rate=1", "--set=net.tick={}", ""));
+    CHECK(reads("net.server.port", "-x {} --set net.session.max_players_x={}", ""));
+    // 도구가 뒤에 넘기는 것을 모두 안다.
+    Array<String> passed(NetAllocator());
+    Array<StringView> values(NetAllocator());
+    REQUIRE(TryMakeNetSweepValues(plan, nullptr, 0, values));
+    REQUIRE(AppendNetSweepServerArguments(plan, values.View(),
+                                          {.port = 1, .metrics = "m", .levels = "l"}, passed));
+    usize owned = 0;
+    for (const String& argument : passed) {
+        if (argument.View().StartsWith("--set=net.") &&
+            !argument.View().StartsWith("--set=net.send") &&
+            !argument.View().StartsWith("--set=net.session.max_players_x")) {
+            CHECK(!reads(argument.View(), "{}", "is set by this program"));
+            ++owned;
+        }
+    }
+
+    CHECK(owned == 11);
+    CHECK(!reads("net.server.port=9", "{}", "net.server.port is set by this program"));
+    CHECK(!reads("-q", "-x --set net.metrics.interval_ms={}", "net.metrics.interval_ms is set"));
+    CHECK(!reads("-q", "--set=net.session.max_pending={}", "net.session.max_pending is set"));
+    CHECK(!reads("--net-metrics-file", "{}", "--net-metrics-file is set"));
+    CHECK(!reads("-q", "--net-levels-file {}", "--net-levels-file is set"));
+}
+
 TEST(NetSweepPlan_WritesTheServerCommandLine) {
     NetSweepPlan plan;
     REQUIRE(Reads(Whole, plan));
@@ -265,6 +300,16 @@ TEST(NetSweepWindow_ReadsTheLineOfAServer) {
     CHECK(window.closes[static_cast<usize>(NetCloseReason::Timeout)] == 4);
     CHECK(window.closes[static_cast<usize>(NetCloseReason::Quit)] == 1);
     CHECK(window.closes[static_cast<usize>(NetCloseReason::Kicked)] == 0);
+
+    // 연결도 접속도 없던 묶음이다.
+    String empty(NetAllocator());
+    REQUIRE(empty.TryAssign(RealLine) && empty.TryAppend("\n"));
+    REQUIRE(empty.TryReplace("\"conn\"", "\"none\"") && empty.TryReplace("\"join\"", "\"gone\""));
+    windows.Clear();
+    REQUIRE(AppendNetSweepWindows(empty.View(), windows));
+    REQUIRE(windows.Size() == 1);
+    CHECK(isnan(windows[0].sentBpsP95) && isnan(windows[0].starvedMost));
+    CHECK(windows[0].joins == 0 && isnan(windows[0].syncMsP95));
 }
 
 TEST(NetSweepWindow_RefusesAnotherFormat) {
@@ -344,6 +389,9 @@ TEST(NetSweepWindow_PicksARangeWithoutGaps) {
     windows.Last().ticks = 3;
     CHECK(pick({.first = 6}) == NetSweepPick::Unsampled);
     windows.Last().ticks = 2;
+    REQUIRE(windows.Last().tickMs.TryPushBack(3.0F));
+    CHECK(pick({.first = 6}) == NetSweepPick::Unsampled);
+    REQUIRE(windows.Last().tickMs.TryResize(2));
     windows.Last().networkMs.Clear();
     CHECK(pick({.first = 6}) == NetSweepPick::Unsampled);
 }
@@ -365,6 +413,7 @@ TEST(NetSweepWindow_AddsUpEveryServer) {
     window.sentBpsP95 = 900.0;
     window.starvedMost = 1.0;
     window.workers = 4;
+    window.objects = 10;
     REQUIRE(first.TryPushBack(Move(window)));
     window = Window(2, 3.0);
     window.connections = 10;
@@ -375,12 +424,14 @@ TEST(NetSweepWindow_AddsUpEveryServer) {
     window.sentBpsP95 = 700.0;
     window.starvedMost = 2.0;
     window.overrunTicks = 1;
+    window.objects = 5;
     REQUIRE(first.TryPushBack(Move(window)));
     window = Window(9, 4.0);
     window.connections = 30;
     window.processSeconds = 4.0;
     window.netBytes = 1u << 20;
     window.workers = 6;
+    window.objects = 30;
     window.tickMs[0] = 50.0F;
     REQUIRE(second.TryPushBack(Move(window)));
 
@@ -406,32 +457,79 @@ TEST(NetSweepWindow_AddsUpEveryServer) {
     CHECK(value("sent_bps_p95_worst_window") == 900.0 && value("starved_most") == 2.0);
     CHECK(value("ticks") == 6.0 && value("overrun_ticks") == 1.0 && value("dropped_ticks") == 0.0);
     CHECK(value("workers") == 6.0 && value("other_cpu_cores") == 0.75);
+    CHECK(value("objects") == 40.0);
+
+    // 지표에 없던 것은 0이 아니라 모르는 것이다.
+    const NetSweepWindow alone = Window(1);
+    const Span<const NetSweepWindow> one[] = {Span<const NetSweepWindow>(&alone, 1)};
+    REQUIRE(MeasureNetSweepSteady(NetSweepSpans(one), 0.75, numbers));
+    CHECK(isnan(value("sent_bps_p95_worst_window")) && isnan(value("starved_most")));
+}
+
+TEST(NetSweepWindow_CutsTheEndsWithoutJoins) {
+    Array<NetSweepWindow> windows(NetAllocator());
+    for (const uint64 sequence : {1, 2, 3, 4, 5, 6, 7}) {
+        REQUIRE(windows.TryPushBack(Window(sequence)));
+    }
+
+    // 접속이 하나도 없으면 자를 데를 모른다.
+    CHECK(TrimNetSweepJoin(windows.View()).Size() == 7);
+    CHECK(TrimNetSweepJoin({}).IsEmpty());
+    windows[2].connections = 1; // 아직 받아들이지 않았다
+    windows[3].joins = 2;
+    for (usize index = 3; index < windows.Size(); ++index) {
+        windows[index].connections = 3;
+    }
+
+    Span<const NetSweepWindow> cut = TrimNetSweepJoin(windows.View());
+    REQUIRE(cut.Size() == 2);
+    CHECK(cut[0].sequence == 3 && cut[1].sequence == 4);
+    // 마지막 접속의 처음 상태를 다 보낸 묶음까지다.
+    windows[5].syncMsP95 = 4.0;
+    cut = TrimNetSweepJoin(windows.View());
+    REQUIRE(cut.Size() == 4);
+    CHECK(cut[3].sequence == 6);
+    windows[6].joins = 1;
+    windows[0].joins = 1;
+    CHECK(TrimNetSweepJoin(windows.View()).Size() == 7);
 }
 
 TEST(NetSweepWindow_TakesTheSteadyCostOffTheJoins) {
-    NetSweepWindow joining = Window(1, 2.0);
-    joining.joins = 4;
-    joining.processSeconds = 1.0;
-    joining.sentWireBytes = 10'000;
-    joining.syncMsP95 = 12.0;
-    joining.droppedTicks = 1;
-    // 같은 길이로 맞추면 0.4초와 2000 byte다.
-    NetSweepWindow after = Window(5, 4.0);
-    after.processSeconds = 0.8;
+    // 연결·초는 2 x (0 + 4) / 2 + 1 x (4 + 8) / 2 = 10이다.
+    NetSweepWindow joining[] = {Window(1, 2.0), Window(2, 1.0)};
+    joining[0].joins = 4;
+    joining[0].connections = 4;
+    joining[0].objects = 70;
+    joining[0].workers = 3;
+    joining[0].processSeconds = 1.0;
+    joining[0].sentWireBytes = 10'000;
+    joining[0].syncMsP95 = 12.0;
+    joining[0].droppedTicks = 1;
+    joining[1].joins = 4;
+    joining[1].connections = 8;
+    joining[1].processSeconds = 0.5;
+    joining[1].sentWireBytes = 5'000;
+    // 연결·초 40이다. 같은 길이로 맞추면 0.6초고, 연결·초를 맞추면 0.25초와 1000 byte다.
+    NetSweepWindow after = Window(5, 5.0);
+    after.connections = 8;
+    after.processSeconds = 1.0;
     after.sentWireBytes = 4'000;
     after.tickMs[0] = 80.0F;
-    const Span<const NetSweepWindow> during[] = {Span<const NetSweepWindow>(&joining, 1)};
+    const Span<const NetSweepWindow> during[] = {Span<const NetSweepWindow>(joining)};
     const Span<const NetSweepWindow> rest[] = {Span<const NetSweepWindow>(&after, 1)};
     NetSweepNumbers numbers(NetAllocator());
     REQUIRE(MeasureNetSweepJoin(NetSweepSpans(during), NetSweepSpans(rest), 1.5, 0.0, numbers));
     const auto value = [&](StringView name) noexcept {
         return Named(NetSweepJoinMetrics(), numbers, name);
     };
-    CHECK(value("join_seconds") == 1.5 && value("joins") == 4.0);
+    CHECK(value("join_seconds") == 1.5 && value("joins") == 8.0);
+    CHECK(value("measured_seconds") == 3.0);
+    CHECK(value("objects") == 70.0 && value("workers") == 3.0);
     CHECK(value("tick_p99_ms") == 2.0 && value("tick_max_ms") == 2.0);
     CHECK(value("sync_p95_ms_worst_window") == 12.0 && value("dropped_ticks") == 1.0);
-    CHECK(IsNear(value("cpu_ms_per_join"), 150.0));
-    CHECK(IsNear(value("sent_bytes_per_join"), 2'000.0));
+    CHECK(IsNear(value("cpu_ms_per_join_least"), (1.5 - 0.6) * 1'000.0 / 8.0));
+    CHECK(IsNear(value("cpu_ms_per_join_most"), (1.5 - 0.25) * 1'000.0 / 8.0));
+    CHECK(IsNear(value("sent_bytes_per_join"), (15'000.0 - 1'000.0) / 8.0));
 }
 
 TEST(NetSweepWindow_TellsWhenTheBudgetIsGone) {

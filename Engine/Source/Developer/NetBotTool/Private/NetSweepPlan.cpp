@@ -40,6 +40,38 @@ Result<void> AppendSetting(Array<NetSweepSetting>& out, StringView name,
     return out.TryPushBack(Move(setting));
 }
 
+// 도구가 정하는 CVar다. AppendNetSweepSettings와 AppendNetSweepServerArguments가 넘기는 것을 모두
+// 덮는다. 여기에 들지 않은 값을 재려다가 모두 같은 값으로 재게 되지 않게 한다.
+constexpr StringView OwnSettings[] = {
+    "net.server.port",         "net.levels.file",         "net.metrics.",
+    "net.session.max_players", "net.session.max_pending", "net.handshake."};
+
+bool IsOwnSetting(StringView name) noexcept {
+    for (const StringView own : OwnSettings) {
+        if (own.EndsWith(".") ? name.StartsWith(own) : name == own) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 인자 하나에서 도구가 정하는 것을 찾는다. 없으면 빈 글이다. "--set=이름=값"과, "--set" 뒤에 따로
+// 온 "이름=값"이 있다.
+StringView FindOwnSetting(StringView argument) noexcept {
+    // 이 둘은 뒤에 오는 --set보다도 세다.
+    if (argument.StartsWith("--net-metrics-file") || argument.StartsWith("--net-levels-file")) {
+        return argument;
+    }
+
+    constexpr StringView Set = "--set=";
+    const usize start = argument.StartsWith(Set) ? Set.ByteCount() : 0;
+    const StringView assigned = argument.SliceBytes(start, argument.ByteCount() - start);
+    StringView name = assigned;
+    StringView value;
+    return assigned.Split("=", name, value) && IsOwnSetting(name) ? name : StringView();
+}
+
 // 첫 오류를 why에 적고 멈춘다. 메모리가 모자란 것은 isOutOfMemory다.
 class PlanReader {
 public:
@@ -469,6 +501,29 @@ bool PlanReader::AddDefaults(JsonValue root) noexcept {
 }
 
 bool PlanReader::CheckPassed(JsonValue root) noexcept {
+    const auto refuse = [&](StringView name) noexcept {
+        return Fail(root, "{} is set by this program and cannot be changed in the file", name);
+    };
+    for (const String& argument : plan_.arguments) {
+        if (const StringView own = FindOwnSetting(argument.View()); !own.IsEmpty()) {
+            return refuse(own);
+        }
+    }
+
+    for (const NetSweepPass& pass : plan_.passes) {
+        StringView rest = pass.pattern.View();
+        while (!rest.IsEmpty()) {
+            StringView part = rest;
+            StringView after;
+            (void)rest.Split(" ", part, after);
+            if (const StringView own = FindOwnSetting(part); !own.IsEmpty()) {
+                return refuse(own);
+            }
+
+            rest = after;
+        }
+    }
+
     for (const NetSweepSetting& setting : plan_.base) {
         const StringView name = setting.name.View();
         bool isPassed =

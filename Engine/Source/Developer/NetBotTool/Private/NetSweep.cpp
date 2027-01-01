@@ -202,7 +202,18 @@ Result<void> Sweep::RunPoint(const NetSweepAxis* axis, usize index) noexcept {
         ended = record_.ended.TryAppendFormat("{} points in a row failed", MaxFailedInRow);
     }
 
-    return ended ? WriteResults() : Move(ended);
+    if (!ended) {
+        return ended;
+    }
+
+    // 다른 프로그램이 결과 파일을 연 탓에 몇 시간의 측정을 버리지 않는다. 끝에 다시 쓴다.
+    auto written = WriteResults();
+    if (!written && written.Error() != ErrorCode::OutOfMemory) {
+        Say("  the results could not be written yet: {}", ErrorCodeName(written.Error()));
+        return Result<void>::Success();
+    }
+
+    return written;
 }
 
 Result<void> Sweep::RunOnce(NetSweepPoint& point, uint32 run, uint32 attempt) noexcept {

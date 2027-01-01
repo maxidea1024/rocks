@@ -116,13 +116,18 @@ void ReadCloses(JsonValue root, NetSweepWindow& out) noexcept {
     }
 }
 
-// 연결이 있을 때만, 접속이 있었을 때만 있는 칸이다.
+// 연결이 있을 때만, 접속이 있었을 때만 있는 칸이다. 없으면 NaN이다.
 double ReadInner(JsonValue root, StringView group, StringView name, StringView value) noexcept {
     JsonValue at = root.Find(group);
     at = at.IsValid() && at.IsObject() ? at.Find(name) : JsonValue();
     at = at.IsValid() && at.IsObject() ? at.Find(value) : JsonValue();
     auto read = at.IsValid() ? at.TryGetDouble() : Result<double>::Failure(ErrorCode::NotFound);
-    return read ? read.Value() : 0.0;
+    return read ? read.Value() : platform::PlatformMath::QuietNaN<double>();
+}
+
+// 아는 값 가운데 큰 것이다.
+double MaxKnown(double left, double right) noexcept {
+    return isnan(left) || right > left ? right : left;
 }
 
 Result<void> ReadWindow(JsonValue root, NetSweepWindow& out) noexcept {
@@ -230,6 +235,7 @@ enum class Steady : uint8 {
     Ticks,
     Overrun,
     Dropped,
+    Objects,
     Workers,
     OtherCpuCores,
     Count
@@ -256,6 +262,7 @@ constexpr NetSweepMetric SteadyMetrics[] = {
     {"ticks"},
     {"overrun_ticks"},
     {"dropped_ticks"},
+    {"objects"},
     {"workers"},
     {"other_cpu_cores"},
 };
@@ -264,36 +271,45 @@ static_assert(sizeof(SteadyMetrics) / sizeof(SteadyMetrics[0]) ==
 
 enum class Join : uint8 {
     Seconds,
+    MeasuredSeconds,
     Joins,
     TickP99,
     TickMax,
     SyncMsP95,
     Overrun,
     Dropped,
-    CpuMsPerJoin,
+    CpuMsPerJoinLeast,
+    CpuMsPerJoinMost,
     BytesPerJoin,
+    Objects,
+    Workers,
     OtherCpuCores,
     Count
 };
 
 constexpr NetSweepMetric JoinMetrics[] = {
     {"join_seconds"},
+    {"measured_seconds"},
     {"joins"},
     {"tick_p99_ms"},
     {"tick_max_ms"},
     {"sync_p95_ms_worst_window"},
     {"overrun_ticks"},
     {"dropped_ticks"},
-    {"cpu_ms_per_join", true},
+    {"cpu_ms_per_join_least", true},
+    {"cpu_ms_per_join_most", true},
     {"sent_bytes_per_join", true},
+    {"objects"},
+    {"workers"},
     {"other_cpu_cores"},
 };
 static_assert(sizeof(JoinMetrics) / sizeof(JoinMetrics[0]) == static_cast<usize>(Join::Count));
 
 // 묶음들의 합이다.
 struct Totals {
-    // 서버마다의 길이를 더한 것이다.
+    // 서버마다의 길이를 더한 것과 가장 긴 것이다.
     double serverSeconds = 0.0;
+    double longestSeconds = 0.0;
     // 서버마다의 core를 더한 것이다.
     double processCores = 0.0;
     double networkCores = 0.0;
@@ -308,9 +324,10 @@ struct Totals {
     // 서버마다 가장 많았을 때를 더한 것이다.
     double netBytes = 0.0;
     double processBytes = 0.0;
-    double sentBpsP95 = 0.0;
-    double starvedMost = 0.0;
-    double syncMsP95 = 0.0;
+    double objects = 0.0;
+    double sentBpsP95 = platform::PlatformMath::QuietNaN<double>();
+    double starvedMost = platform::PlatformMath::QuietNaN<double>();
+    double syncMsP95 = platform::PlatformMath::QuietNaN<double>();
     double joins = 0.0;
     double workers = 0.0;
 };
@@ -324,6 +341,7 @@ Totals AddUp(NetSweepSpans servers) noexcept {
         double lane = 0.0;
         uint64 netBytes = 0;
         uint64 processBytes = 0;
+        uint64 objects = 0;
         for (const NetSweepWindow& window : windows) {
             seconds += window.seconds;
             process += window.processSeconds;
@@ -331,26 +349,45 @@ Totals AddUp(NetSweepSpans servers) noexcept {
             lane += window.laneSeconds;
             netBytes = math::Max(netBytes, window.netBytes);
             processBytes = math::Max(processBytes, window.processBytes);
+            objects = math::Max(objects, window.objects);
             sum.connectionSeconds += window.seconds * window.connections;
             sum.sentBytes += static_cast<double>(window.sentWireBytes);
             sum.receivedBytes += static_cast<double>(window.receivedWireBytes);
             sum.sentDatagrams += static_cast<double>(window.sentDatagrams);
             sum.receivedDatagrams += static_cast<double>(window.receivedDatagrams);
-            sum.sentBpsP95 = math::Max(sum.sentBpsP95, window.sentBpsP95);
-            sum.starvedMost = math::Max(sum.starvedMost, window.starvedMost);
-            sum.syncMsP95 = math::Max(sum.syncMsP95, window.syncMsP95);
+            sum.sentBpsP95 = MaxKnown(sum.sentBpsP95, window.sentBpsP95);
+            sum.starvedMost = MaxKnown(sum.starvedMost, window.starvedMost);
+            sum.syncMsP95 = MaxKnown(sum.syncMsP95, window.syncMsP95);
             sum.joins += window.joins;
             sum.workers = math::Max(sum.workers, static_cast<double>(window.workers));
         }
 
         sum.serverSeconds += seconds;
+        sum.longestSeconds = math::Max(sum.longestSeconds, seconds);
         sum.processSeconds += process;
         sum.netBytes += static_cast<double>(netBytes);
         sum.processBytes += static_cast<double>(processBytes);
+        sum.objects += static_cast<double>(objects);
         if (seconds > 0.0) {
             sum.processCores += process / seconds;
             sum.networkCores += network / seconds;
             sum.laneCores += lane / seconds;
+        }
+    }
+
+    return sum;
+}
+
+// 들어오는 동안의 연결과 시간의 곱이다. 묶음마다 처음과 끝의 수의 평균으로 본다. 첫 묶음 앞에는
+// 연결이 없었다.
+double JoiningConnectionSeconds(NetSweepSpans servers) noexcept {
+    double sum = 0.0;
+    for (const Span<const NetSweepWindow> windows : servers) {
+        double before = 0.0;
+        for (const NetSweepWindow& window : windows) {
+            const double after = window.connections;
+            sum += window.seconds * (before + after) / 2.0;
+            before = after;
         }
     }
 
@@ -450,6 +487,20 @@ NetSweepPick PickNetSweepWindows(Span<const NetSweepWindow> windows, const NetSw
     return NetSweepPick::Waiting;
 }
 
+Span<const NetSweepWindow> TrimNetSweepJoin(Span<const NetSweepWindow> windows) noexcept {
+    usize first = 0;
+    while (first < windows.Size() && windows[first].connections == 0 && windows[first].joins == 0) {
+        ++first;
+    }
+
+    usize end = windows.Size();
+    while (end > first && windows[end - 1].joins == 0 && isnan(windows[end - 1].syncMsP95)) {
+        --end;
+    }
+
+    return end == first ? windows : windows.Slice(first, end - first);
+}
+
 Span<const NetSweepMetric> NetSweepSteadyMetrics() noexcept {
     return Span<const NetSweepMetric>(SteadyMetrics);
 }
@@ -500,6 +551,7 @@ Result<void> MeasureNetSweepSteady(NetSweepSpans servers, double otherCpuCores,
     set(Steady::Ticks, static_cast<double>(load.ticks));
     set(Steady::Overrun, static_cast<double>(load.overrunTicks));
     set(Steady::Dropped, static_cast<double>(load.droppedTicks));
+    set(Steady::Objects, sum.objects);
     set(Steady::Workers, sum.workers);
     set(Steady::OtherCpuCores, otherCpuCores);
     return Result<void>::Success();
@@ -520,21 +572,30 @@ Result<void> MeasureNetSweepJoin(NetSweepSpans joining, NetSweepSpans after, dou
     const Totals during = AddUp(joining);
     const Totals rest = AddUp(after);
     const NetSweepLoad load = ReadNetSweepLoad(joining);
-    // after의 것을 joining과 같은 길이로 맞춘다.
-    const double scale = PerUnit(during.serverSeconds, rest.serverSeconds);
+    // after의 것을 joining과 같은 길이로, 또는 연결과 시간의 곱이 같게 맞춘다.
+    const double byTime = PerUnit(during.serverSeconds, rest.serverSeconds);
+    const double byConnection = PerUnit(JoiningConnectionSeconds(joining), rest.connectionSeconds);
+    const auto cpuMsPerJoin = [&](double scale) noexcept {
+        const double seconds = during.processSeconds - rest.processSeconds * scale;
+        return PerUnit(seconds * MsPerSecond, during.joins);
+    };
     const auto set = [&](Join metric, double value) noexcept {
         numbers[static_cast<usize>(metric)] = value;
     };
     set(Join::Seconds, joinSeconds);
+    set(Join::MeasuredSeconds, during.longestSeconds);
     set(Join::Joins, during.joins);
     set(Join::TickP99, QuantileOf(ticks.View(), 0.99));
     set(Join::TickMax, QuantileOf(ticks.View(), 1.0));
     set(Join::SyncMsP95, during.syncMsP95);
     set(Join::Overrun, static_cast<double>(load.overrunTicks));
     set(Join::Dropped, static_cast<double>(load.droppedTicks));
-    set(Join::CpuMsPerJoin,
-        PerUnit((during.processSeconds - rest.processSeconds * scale) * MsPerSecond, during.joins));
-    set(Join::BytesPerJoin, PerUnit(during.sentBytes - rest.sentBytes * scale, during.joins));
+    set(Join::CpuMsPerJoinLeast, cpuMsPerJoin(byTime));
+    set(Join::CpuMsPerJoinMost, cpuMsPerJoin(byConnection));
+    set(Join::BytesPerJoin,
+        PerUnit(during.sentBytes - rest.sentBytes * byConnection, during.joins));
+    set(Join::Objects, during.objects);
+    set(Join::Workers, during.workers);
     set(Join::OtherCpuCores, otherCpuCores);
     return Result<void>::Success();
 }

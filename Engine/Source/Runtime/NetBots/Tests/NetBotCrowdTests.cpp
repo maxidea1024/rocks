@@ -661,7 +661,7 @@ TEST(NetBotCrowd_CountsLateTurns) {
     CHECK(arena.group->Status().steps == 0 && arena.group->Status().longestLateMs == 0.0);
     REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 9; }, 3.0));
     const NetBotCrowdStatus before = arena.group->Status();
-    CHECK(before.steps != 0 && before.lateSteps == 0);
+    CHECK(before.steps != 0 && before.lateSteps == 0 && before.stalledSteps == 0);
 
     const uint64 nowNs = arena.bed.Network().NowNs();
     arena.group->Step({.tick = 500, .phase = 0, .lateNs = 9'000'000, .isLate = true}, nowNs);
@@ -671,7 +671,15 @@ TEST(NetBotCrowd_CountsLateTurns) {
     arena.group->Step({.tick = 504, .phase = 1, .lateNs = 51'000'000, .skippedTicks = 3}, nowNs);
     status = arena.group->Status();
     CHECK(status.steps == before.steps + 2 + 27 + 1 && status.lateSteps == 2 + 27);
-    CHECK(status.longestLateMs == 51.0);
+    CHECK(status.longestLateMs == 51.0 && status.stalledSteps == 0);
+
+    // 크게 늦은 차례에는 건너뛴 것도 든다.
+    arena.group->Step({.tick = 505, .phase = 0, .lateNs = NetBotStallNs, .isLate = true}, nowNs);
+    CHECK(arena.group->Status().stalledSteps == 0);
+    arena.group->Step(
+        {.tick = 512, .phase = 0, .lateNs = NetBotStallNs + 1, .isLate = true, .skippedTicks = 2},
+        nowNs);
+    CHECK(arena.group->Status().stalledSteps == 2 + 18);
 }
 
 // 상태가 쏟아지는 동안에도 왕복 시간과 보낸 것의 손실을 잰다. 봇이 스스로 보내는 것은 ACK뿐이라
@@ -975,7 +983,8 @@ TEST(NetBotCrowd_AddsUpEveryThread) {
         for (uint64* const count :
              {&status.travels, &status.retries, &status.playingNs, &status.receivedBytes,
               &status.stateFrames, &status.rpcFrames, &status.probes, &status.lostProbes,
-              &status.loadedLevels, &status.skippedLevels, &status.steps, &status.lateSteps}) {
+              &status.loadedLevels, &status.skippedLevels, &status.steps, &status.lateSteps,
+              &status.stalledSteps}) {
             *count = part * next++;
         }
 
@@ -1008,7 +1017,8 @@ TEST(NetBotCrowd_AddsUpEveryThread) {
                                sum.loadedLevels,
                                sum.skippedLevels,
                                sum.steps,
-                               sum.lateSteps}) {
+                               sum.lateSteps,
+                               sum.stalledSteps}) {
         CHECK(count == 3 * uint64{next++});
     }
 

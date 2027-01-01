@@ -34,6 +34,8 @@ struct Script {
     uint32 seatsMissing = 0;
     uint32 overrun = 0;
     uint32 dropped = 0;
+    uint64 loses = Never; // 이때부터 연결이 하나 적다
+    bool floods = false;  // 출력이 끝나지 않는다
     StringView closes = {};
     StringView build = "b1";
     StringView garbage = {};
@@ -44,14 +46,20 @@ struct Script {
     StringView reason = {};
     uint64 reasonAt = 0;
     uint32 errors = 0;
+    // 늦은 차례의 백분율과 그것이 이어지는 동안이다. 1초에 차례가 1000이다.
     double late = 0.0;
-    double longestLate = 0.0;
+    uint64 lateUntil = Never;
+    uint64 stalls = Never; // 이때 한 차례가 크게 늦는다
+    uint64 travels = Never;
+    uint64 quietAfter = Never;
     StringView failure = {};
     uint64 botsEnd = Never;
     uint32 botExit = 0;
     bool botsStay = false;
 
     double otherCores = 0.1;
+    // 봇이 뜬 때부터 이때까지만 otherCores다. 뒤에는 0.1이다.
+    uint64 otherUntil = Never;
 };
 
 struct Scratch {
@@ -98,6 +106,7 @@ struct FakeProcess {
     uint64 stepped = 0;  // 지난 초
     uint32 connections = 0;
     double coresUsed = 0.0;
+    double lateTurns = 0.0;
     String output{NetAllocator()};
 
     StringView Argument(StringView prefix) const noexcept {
@@ -145,6 +154,11 @@ public:
     }
 
     usize Read(Span<char> out) noexcept override {
+        if (process_.isServer && process_.script->floods) {
+            out[0] = '.';
+            return 1;
+        }
+
         const usize bytes =
             out.Size() < process_.output.ByteCount() ? out.Size() : process_.output.ByteCount();
         for (usize index = 0; index < bytes; ++index) {
@@ -172,9 +186,30 @@ struct FakeSystem final : public NetSweepSystem {
     }
 
     void Sleep(uint32 milliseconds) noexcept override {
-        nowNs += uint64{milliseconds} * 1'000'000;
+        const uint64 sleptNs = uint64{milliseconds} * 1'000'000;
+        double other = 0.25;
+        if (!processes.IsEmpty()) {
+            const FakeProcess& last = *processes.Last();
+            const bool isBusy =
+                last.script->otherUntil == Never ||
+                (!last.isServer && last.RunningNs() < last.script->otherUntil * SecondNs);
+            other = isBusy ? last.script->otherCores : 0.1;
+        }
+
+        otherNs += other * static_cast<double>(sleptNs);
+        nowNs += sleptNs;
         for (const UniquePtr<FakeProcess>& process : processes) {
             process->Step();
+        }
+
+        // 폴더가 그 이름을 차지하면 결과를 쓸 수 없다.
+        if (!blockedPath.IsEmpty() && nowNs < blockedUntilNs) {
+            CHECK(
+                platform::MakeDirectoryTree(Files(), blockedPath.Data(), blockedPath.ByteCount()));
+        } else if (!blockedPath.IsEmpty()) {
+            (void)platform::DeleteDirectoryTree(Files(), blockedPath.Data(),
+                                                blockedPath.ByteCount());
+            blockedPath = {};
         }
     }
 
@@ -217,10 +252,6 @@ struct FakeSystem final : public NetSweepSystem {
             busy += static_cast<double>(process->RunningNs()) * process->coresUsed;
         }
 
-        const double other = processes.IsEmpty() ? 0.25 : processes.Last()->script->otherCores;
-        // 점마다 다른 값이 앞의 것과 이어지게 한다.
-        otherNs += other * static_cast<double>(nowNs - otherSeenNs);
-        otherSeenNs = nowNs;
         machineNs = static_cast<uint64>(busy + otherNs);
         return knowsCpu;
     }
@@ -254,8 +285,9 @@ struct FakeSystem final : public NetSweepSystem {
     uint64 nowNs = SecondNs;
     uint64 stopsNs = Never;
     double otherNs = 0.0;
-    uint64 otherSeenNs = 0;
     bool knowsCpu = true;
+    StringView blockedPath;
+    uint64 blockedUntilNs = 0;
     StringBuilder<> said{NetAllocator()};
 };
 
@@ -310,8 +342,8 @@ void FakeProcess::WriteWindow(uint64 sequence) noexcept {
         "\"connections\":{},\"objects\":1000,\"tick\":{{\"count\":{},\"overrun\":{},"
         "\"dropped\":{}}},",
         run + (script->mixesRuns ? 1 : 0), sequence, script->build, script->tickRate,
-        connections - script->seatsMissing, connections, isLong ? 3 : 2, script->overrun,
-        script->dropped));
+        connections - script->seatsMissing, connections - (sequence >= script->loses ? 1 : 0),
+        isLong ? 3 : 2, script->overrun, script->dropped));
     CHECK(
         line.TryAppend("\"cpu\":{\"process_s\":0.5,\"lane_s\":0.1,\"network_s\":0.2,\"stage\":{"));
     for (usize stage = 0; stage < NetStageCount; ++stage) {
@@ -384,16 +416,22 @@ void FakeProcess::StepBots() noexcept {
     const bool isClosed = !script->reason.IsEmpty() && second >= script->reasonAt;
     const uint32 playing =
         hasJoined && !isEnding ? connections - script->missing - (isClosed ? 1 : 0) : 0;
+    lateTurns += second <= script->lateUntil ? script->late * 10.0 : 0.0;
     StringBuilder<> line(NetAllocator());
     CHECK(line.TryAppendFormat(
-        "something else\n{{\"v\":1,\"time_s\":{},\"playing\":{},\"errors\":{},\"late_pct\":{},"
-        "\"longest_late_ms\":{},\"reasons\":{{{}{}{}}}{}{}{}}}\n",
-        second, playing, script->errors, script->late, script->longestLate,
+        "something else\n{{\"v\":1,\"time_s\":{},\"playing\":{},\"errors\":{},\"travels\":{},"
+        "\"turns\":{},\"late_turns\":{},\"stalled_turns\":{},\"longest_late_ms\":7.5,"
+        "\"reasons\":{{{}{}{}}}{}{}{}}}\n",
+        second, playing, script->errors, second >= script->travels ? 1 : 0, second * 1'000,
+        static_cast<uint64>(lateTurns), second >= script->stalls ? 1 : 0,
         isClosed ? StringView("\"") : StringView(), isClosed ? script->reason : StringView(),
         isClosed ? StringView("\":1") : StringView(),
         script->failure.IsEmpty() ? StringView() : StringView(",\"failure\":\""), script->failure,
         script->failure.IsEmpty() ? StringView() : StringView("\"")));
-    CHECK(output.TryAppend(line.View()));
+    if (second <= script->quietAfter) {
+        CHECK(output.TryAppend(line.View()));
+    }
+
     if (isEnding) {
         End(script->botExit);
     }
@@ -489,7 +527,12 @@ TEST(NetSweepRun_MeasuresAfterTheWarmUp) {
     CHECK(Value(bed.result, metrics, "tick_max_ms") == 8.0);
     CHECK(Value(bed.result, metrics, "cpu_cores") == 0.5);
     CHECK(Value(bed.result, metrics, "sent_bps_per_connection") == 800.0);
-    CHECK(bed.result.otherCpuCores > 0.09 && bed.result.otherCpuCores < 0.11);
+    CHECK(Value(bed.result, metrics, "objects") == 1'000.0);
+    CHECK(Value(bed.result, metrics, "other_cpu_cores") == bed.result.noise.otherCpuCores);
+    CHECK(bed.result.noise.otherCpuCores > 0.09 && bed.result.noise.otherCpuCores < 0.11);
+    // 준비하는 동안의 것은 들지 않는다.
+    CHECK(bed.result.noise.turns >= 4'000 && bed.result.noise.turns <= 5'000);
+    CHECK(bed.result.bots.turns >= 7'000 && bed.result.bots.longestLateMs == 7.5);
     CHECK(bed.result.build.View() == StringView("b1") && bed.result.workers == 4);
     CHECK(bed.result.configuration.View() == StringView("Debug"));
     CHECK(bed.result.bots.playing == 10 && !bed.result.load.IsOver());
@@ -529,7 +572,20 @@ TEST(NetSweepRun_MeasuresTheJoins) {
     CHECK(Value(bed.result, metrics, "joins") == 4.0);
     CHECK(Value(bed.result, metrics, "tick_max_ms") == 5.0);
     // 가짜 서버는 언제나 같은 일을 하므로 접속의 몫이 없다.
-    CHECK(Value(bed.result, metrics, "cpu_ms_per_join") == 0.0);
+    CHECK(Value(bed.result, metrics, "cpu_ms_per_join_least") == 0.0);
+    CHECK(Value(bed.result, metrics, "cpu_ms_per_join_most") > 0.0);
+    CHECK(Value(bed.result, metrics, "measured_seconds") == 4.0);
+    CHECK(Value(bed.result, metrics, "other_cpu_cores") == bed.result.noise.otherCpuCores);
+
+    // 뒤에 묶음이 많이 와서 그것들을 둔 자리가 옮겨져도 값이 같다.
+    RunBed longer({.joinSeconds = 3}, "measure: 'join'");
+    longer.plan.warmSeconds = 200;
+    REQUIRE(longer.Run() == NetSweepVerdict::Measured);
+    REQUIRE(longer.result.numbers.Size() == bed.result.numbers.Size());
+    for (const StringView name : {"join_seconds", "joins", "tick_max_ms", "cpu_ms_per_join_most",
+                                  "sent_bytes_per_join", "objects", "workers"}) {
+        CHECK(Value(longer.result, metrics, name) == Value(bed.result, metrics, name));
+    }
 }
 
 TEST(NetSweepRun_FailsWhenTheServerDoes) {
@@ -543,16 +599,24 @@ TEST(NetSweepRun_FailsWhenTheServerDoes) {
     Expect({.losesSample = true}, NetSweepVerdict::Failed, "the time of every tick");
     Expect({.mixesRuns = true}, NetSweepVerdict::Failed, "of another run");
     Expect({.silentAfter = 5}, NetSweepVerdict::Failed, "stopped writing its metrics");
+    Expect({.silentAfter = 0}, NetSweepVerdict::Failed, "did not write its metrics");
     Expect({.garbage = "{}\n"}, NetSweepVerdict::Failed, "could not be read");
 
     RunBed stuck({.ignoresEnd = true});
     CHECK(stuck.Run() == NetSweepVerdict::Failed);
     CHECK(stuck.result.why.View().Contains("did not end in 30 seconds"));
     CHECK(stuck.system.processes[0]->isKilled);
+
+    // 쉬지 않고 쓰는 서버도 다른 일을 막지 못한다.
+    Expect({.floods = true}, NetSweepVerdict::Measured, "");
 }
 
 TEST(NetSweepRun_FailsWhenTheServerRunsWithOtherValues) {
-    Expect({.tickRate = 30}, NetSweepVerdict::Failed, "with tickRate 30 instead of 60");
+    RunBed slow({.tickRate = 30});
+    CHECK(slow.Run() == NetSweepVerdict::Failed);
+    CHECK(slow.result.why.View().Contains("with tickRate 30 instead of 60"));
+    // 봇을 띄우기 앞에 안다.
+    CHECK(slow.system.processes.Size() == 1);
     Expect({.seatsMissing = 1}, NetSweepVerdict::Failed, "with connections 9 instead of 10");
     // 객체는 청한 것보다 많아도 된다.
     const struct {
@@ -561,6 +625,7 @@ TEST(NetSweepRun_FailsWhenTheServerRunsWithOtherValues) {
         NetSweepVerdict verdict;
     } asked[] = {{"actors", "1001", NetSweepVerdict::Failed},
                  {"actors", "1000", NetSweepVerdict::Measured},
+                 {"actors", "many", NetSweepVerdict::Failed},
                  {"workers", "3", NetSweepVerdict::Failed}};
     for (const auto& change : asked) {
         RunBed bed({});
@@ -584,6 +649,11 @@ TEST(NetSweepRun_TellsTheLimitOfTheServer) {
     Expect({.reason = "join_timeout", .reasonAt = 1, .botsEnd = 1, .botExit = 1},
            NetSweepVerdict::Limit, "join_timeout 1");
 
+    // 끊긴 봇은 다시 붙지 않으므로 나머지가 들어올 때까지 기다리지 않는다.
+    RunBed early({.joinSeconds = 50, .reason = "timeout", .reasonAt = 1});
+    CHECK(early.Run() == NetSweepVerdict::Limit);
+    CHECK(early.system.nowNs < 10 * SecondNs);
+
     // 재는 동안 끊겼으면 잰 값도 남긴다.
     RunBed late({.reason = "start_timeout", .reasonAt = 5});
     CHECK(late.Run() == NetSweepVerdict::Limit);
@@ -591,6 +661,15 @@ TEST(NetSweepRun_TellsTheLimitOfTheServer) {
     // 넘침은 여기서 판정하지 않는다.
     RunBed over({.overrun = 1});
     CHECK(over.Run() == NetSweepVerdict::Measured && over.result.load.IsOver());
+}
+
+TEST(NetSweepRun_NeedsEveryConnectionWhileItMeasures) {
+    Expect({.loses = 6}, NetSweepVerdict::Failed, "only 9 connections while it was measured");
+    Expect({.travels = 5}, NetSweepVerdict::Failed, "to another world");
+    // 재기 앞에 돌아왔다.
+    Expect({.travels = 1}, NetSweepVerdict::Measured, "");
+    // 서버가 버티지 못한 것이 먼저다.
+    Expect({.loses = 6, .reason = "timeout", .reasonAt = 5}, NetSweepVerdict::Limit, "timeout 1");
 }
 
 TEST(NetSweepRun_FailsWhenTheBotsAreTurnedAway) {
@@ -611,8 +690,11 @@ TEST(NetSweepRun_FailsWhenTheBotsAreTurnedAway) {
 
 TEST(NetSweepRun_TellsADisturbedRun) {
     Expect({.late = 1.5}, NetSweepVerdict::Tainted, "fell behind: 1.5%");
-    Expect({.longestLate = 101.0}, NetSweepVerdict::Tainted, "101 ms at most");
-    Expect({.late = 1.0, .longestLate = 100.0}, NetSweepVerdict::Measured, "");
+    Expect({.stalls = 5}, NetSweepVerdict::Tainted, "1 of them by more than 100 ms");
+    // 재기가 끝난 뒤에 온 상태까지 본다.
+    Expect({.stalls = 8}, NetSweepVerdict::Tainted, "1 of them by more than 100 ms");
+    Expect({.late = 1.0}, NetSweepVerdict::Measured, "");
+    Expect({.quietAfter = 5}, NetSweepVerdict::Tainted, "broke down");
     Expect({.errors = 1}, NetSweepVerdict::Tainted, "broke down");
     Expect({.botsEnd = 5, .botExit = 0xC000'0005}, NetSweepVerdict::Tainted, "broke down");
     Expect({.otherCores = 0.75}, NetSweepVerdict::Tainted, "other programs used 0.75 cores");
@@ -622,7 +704,42 @@ TEST(NetSweepRun_TellsADisturbedRun) {
     RunBed unknown({.otherCores = 9.0});
     unknown.system.knowsCpu = false;
     CHECK(unknown.Run() == NetSweepVerdict::Measured);
-    CHECK(unknown.result.otherCpuCores != unknown.result.otherCpuCores);
+    CHECK(unknown.result.noise.otherCpuCores != unknown.result.noise.otherCpuCores);
+}
+
+TEST(NetSweepRun_TellsWhenItWasDisturbed) {
+    // 잰 값은 들어오는 동안의 일에 더러워지지 않는다.
+    Expect({.late = 50.0, .lateUntil = 1}, NetSweepVerdict::Measured, "");
+    Expect({.stalls = 1}, NetSweepVerdict::Measured, "");
+    Expect({.otherCores = 2.0, .otherUntil = 1}, NetSweepVerdict::Measured, "");
+    // 접속을 잴 때는 그것이 잰 값이다.
+    const StringView join = "measure: 'join'";
+    Expect({.late = 50.0, .lateUntil = 1}, NetSweepVerdict::Tainted, "fell behind", join);
+    Expect({.stalls = 1}, NetSweepVerdict::Tainted, "fell behind", join);
+    Expect({.otherCores = 2.0, .otherUntil = 1}, NetSweepVerdict::Tainted, "other programs", join);
+
+    // 봇이 들어오지 못한 것이 서버의 탓인지 알 수 없다.
+    Expect({.missing = 1, .late = 50.0, .lateUntil = 4}, NetSweepVerdict::Tainted,
+           "only 9 bots were playing in time; in the same run, the bots fell behind");
+    Expect({.reason = "timeout", .reasonAt = 1, .otherCores = 2.0}, NetSweepVerdict::Tainted,
+           "timeout 1; in the same run, other programs");
+    Expect({.reason = "server_full", .reasonAt = 1, .otherCores = 2.0}, NetSweepVerdict::Failed,
+           "server_full 1");
+    RunBed unknown({.missing = 1, .otherCores = 9.0});
+    unknown.system.knowsCpu = false;
+    CHECK(unknown.Run() == NetSweepVerdict::Limit);
+}
+
+TEST(NetSweepNoise_KeepsTheWorst) {
+    NetSweepNoise noise;
+    noise.Merge({.turns = 10, .lateTurns = 2, .stalledTurns = 1, .otherCpuCores = 0.5});
+    noise.Merge({.turns = 5, .lateTurns = 1});
+    CHECK(noise.turns == 15 && noise.lateTurns == 3 && noise.stalledTurns == 1);
+    CHECK(noise.otherCpuCores == 0.5);
+    noise.Merge({.otherCpuCores = 0.25});
+    CHECK(noise.otherCpuCores == 0.5);
+    noise.Merge({.otherCpuCores = 0.75});
+    CHECK(noise.otherCpuCores == 0.75);
 }
 
 TEST(NetSweepRun_StopsWhenAsked) {
@@ -638,6 +755,8 @@ TEST(NetSweepRun_JudgesInOrder) {
     NetSweepEvidence evidence;
     evidence.haveAllJoined = false;
     evidence.allowedCpuCores = 1.0;
+    evidence.hasTraveled = true;
+    evidence.hasLostConnections = true;
     const auto judge = [&](StringView why) noexcept {
         StringBuilder<> text(NetAllocator());
         const NetSweepVerdict verdict = JudgeNetSweepRun(evidence, text);
@@ -651,8 +770,10 @@ TEST(NetSweepRun_JudgesInOrder) {
     evidence.bots.reasons[static_cast<usize>(NetCloseReason::Timeout)] = 3;
     evidence.bots.reasons[static_cast<usize>(NetCloseReason::ReliableOverflow)] = 1;
     CHECK(judge("connections closed: timeout 3, reliable_overflow 1") == NetSweepVerdict::Limit);
-    evidence.otherCpuCores = 1.5;
-    CHECK(judge("other programs") == NetSweepVerdict::Tainted);
+    evidence.whole.otherCpuCores = 1.5;
+    CHECK(judge("reliable_overflow 1; in the same run, other") == NetSweepVerdict::Tainted);
+    evidence.measured = {.turns = 1'000, .lateTurns = 11, .otherCpuCores = 1.5};
+    CHECK(judge("the bots fell behind: 1.1%") == NetSweepVerdict::Tainted);
     evidence.hasLostBots = true;
     CHECK(judge("broke down") == NetSweepVerdict::Tainted);
     evidence.bots.reasons[static_cast<usize>(NetCloseReason::Flood)] = 1;
@@ -834,6 +955,39 @@ TEST(NetSweep_GivesUpAfterThreeFailures) {
     CHECK(bed.scratch.Read("result.md").View().Contains("Not finished: 3 points"));
 }
 
+TEST(NetSweep_GivesNoValuesForAFailedPoint) {
+    const Script scripts[] = {{}, {.serverExit = 1}};
+    SweepBed bed(Span<const Script>(scripts), "runs: 2");
+    REQUIRE(bed.Run());
+    CHECK(bed.Went({"base failed"}) && bed.record.points[0].usedRuns == 1);
+    CHECK(bed.scratch.Read("result.md").View().Contains("| 0 | base | failed | - |"));
+    JsonDocument document(NetAllocator());
+    const String text = bed.scratch.Read("result.json");
+    REQUIRE(document.Parse(text.View()).Succeeded());
+    const JsonValue point = document.Root().Find("points").At(0);
+    CHECK(!point.Find("values").IsValid());
+    // 되었던 실행의 값은 그 실행에 있다.
+    CHECK(point.Find("runs").At(0).Find("values").IsValid());
+    CHECK(point.Find("runs").At(0).Find("bot_turns").TryGetUInt64().Value() != 0);
+    CHECK(!point.Find("runs").At(1).Find("values").IsValid());
+}
+
+TEST(NetSweep_GoesOnWhenTheResultIsHeldByAnother) {
+    const Script scripts[] = {{}};
+    for (const bool isReleased : {true, false}) {
+        SweepBed bed(Span<const Script>(scripts), "runs: 1, axes: {connections: [20]}");
+        StringBuilder<> path(NetAllocator());
+        REQUIRE(path.TryAppendFormat("{}/result.json", bed.scratch.root.View()));
+        bed.system.blockedPath = path.View();
+        // 놀 때 5초와 첫 점 9초 남짓을 막는다.
+        bed.system.blockedUntilNs = isReleased ? bed.system.nowNs + 17 * SecondNs : Never;
+        CHECK(bed.Run().IsOk() == isReleased);
+        CHECK(bed.Went({"base measured", "20 measured"}));
+        CHECK(bed.system.said.View().Contains("could not be written yet"));
+        CHECK(!isReleased || !bed.scratch.Read("result.json").IsEmpty());
+    }
+}
+
 TEST(NetSweep_EndsWhenTheServerIsRebuilt) {
     const Script scripts[] = {{}, {.build = "b2"}};
     SweepBed bed(Span<const Script>(scripts), "runs: 1, axes: {connections: [1, 2]}");
@@ -882,7 +1036,7 @@ TEST(NetSweep_SaysWhatItDoesNotKnow) {
     CHECK(document.Root().Find("conditions").Find("idle_cpu_cores").IsNull());
     const JsonValue values = document.Root().Find("points").At(0).Find("values");
     CHECK(values.Find("other_cpu_cores").Find("median").IsNull());
-    CHECK(values.Find("cpu_ms_per_join").Find("calculated").GetBool());
+    CHECK(values.Find("cpu_ms_per_join_least").Find("calculated").GetBool());
     CHECK(!values.Find("join_seconds").Find("calculated").IsValid());
     CHECK(bed.scratch.Read("result.md").View().Contains("is unknown on this computer"));
 }

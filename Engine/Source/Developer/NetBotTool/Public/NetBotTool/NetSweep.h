@@ -72,7 +72,8 @@ struct NetSweepRecord {
 
 // 기준 점을 재고, 축마다 적은 차례로 나머지를 잰다. 점이 끝날 때마다 output에 result.json과
 // result.md를 새로 쓴다. 점의 실패는 record에 있다. 오류: output이 비어 있지 않으면 AlreadyExists,
-// 폴더나 결과를 쓰지 못하면 파일의 것, OutOfMemory.
+// 폴더나 마지막의 결과를 쓰지 못하면 파일의 것,
+// OutOfMemory.
 //
 // 사용 예:
 //   NetSweepRecord record;

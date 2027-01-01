@@ -184,11 +184,14 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
 
         // 막힐 수 있는 것을 맨 뒤에 둔다.
         if (!filePath.IsEmpty()) {
+            // 한 번에 써야 읽는 쪽이 반쯤 된 줄을 보는 일이 드물다.
             const StringView text = line.View();
-            WriteFile(hasSamples
-                          ? StringView(text.Data(), text.ByteCount() - NetMetricsLineEndBytes)
-                          : text,
-                      hasSamples ? samples.View() : StringView());
+            fileLine.Clear();
+            const bool isJoined = hasSamples &&
+                                  fileLine.TryAppend(StringView(
+                                      text.Data(), text.ByteCount() - NetMetricsLineEndBytes)) &&
+                                  fileLine.TryAppend(samples.View());
+            WriteFile(isJoined ? fileLine.View() : text);
         }
     }
 
@@ -231,8 +234,7 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
                !file.ReadExact(&last, 1).status || last != '\n';
     }
 
-    // line과 tail이 한 줄이다.
-    void WriteFile(StringView line, StringView tail) noexcept {
+    void WriteFile(StringView line) noexcept {
         if (!isEndKnown) {
             isLineBroken = EndsInsideLine();
             isEndKnown = true;
@@ -247,17 +249,11 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
                 isLineBroken = !status;
             }
 
-            usize writtenBytes = 0;
-            for (const StringView part : {line, tail}) {
-                if (status && !part.IsEmpty()) {
-                    const platform::FileTransfer written =
-                        file.WriteAll(part.Data(), part.ByteCount());
-                    status = written.status;
-                    writtenBytes += written.bytes;
-                }
+            if (status) {
+                const platform::FileTransfer written = file.WriteAll(line.Data(), line.ByteCount());
+                status = written.status;
+                isLineBroken = !status && written.bytes != 0;
             }
-
-            isLineBroken = isLineBroken || (!status && writtenBytes != 0);
 
             const platform::FileStatus closed = file.Close();
             status = status ? closed : status;
@@ -303,6 +299,8 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     char lineStorage[NetMetricsMaxLineBytes];
     bool keepsSamples = false;
     StringBuilder<> samples{NetAllocator()};
+    // 줄에 samples를 이은 것이다.
+    StringBuilder<> fileLine{NetAllocator()};
     bool isEndKnown = false;
     bool isLineBroken = false;
     bool isFailureTold = false;
@@ -384,9 +382,13 @@ Result<void> NetMetricsWriter::TryStart(const NetMetricsWriterDesc& desc,
     state.keepsSamples = desc.keepsSamples;
     if (ready && desc.keepsSamples) {
         // tick마다 값이 둘이다.
-        ready = state.samples.TryReserve(static_cast<usize>(NetMetricsMaxSampledIntervalMs * 1e-3 *
-                                                            SampleRoom * state.identity.tickRate) *
-                                         2 * NetMetricsSampleBytes);
+        const usize bytes = static_cast<usize>(NetMetricsMaxSampledIntervalMs * 1e-3 * SampleRoom *
+                                               state.identity.tickRate) *
+                            2 * NetMetricsSampleBytes;
+        ready = state.samples.TryReserve(bytes);
+        if (ready) {
+            ready = state.fileLine.TryReserve(NetMetricsMaxLineBytes + bytes);
+        }
     }
 
     if (!ready) {

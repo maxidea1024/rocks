@@ -89,6 +89,7 @@ void NetBotGroup::Step(const NetBotTurn& turn, uint64 nowNs) noexcept {
 
     totals_.steps += turns + skipped;
     totals_.lateSteps += skipped + (turn.isLate ? turns : 0);
+    totals_.stalledSteps += turn.lateNs > NetBotStallNs ? turns + skipped : 0;
     if (turns + skipped != 0) {
         const double lateMs = static_cast<double>(turn.lateNs) * 1e-6;
         totals_.longestLateMs = lateMs > totals_.longestLateMs ? lateMs : totals_.longestLateMs;

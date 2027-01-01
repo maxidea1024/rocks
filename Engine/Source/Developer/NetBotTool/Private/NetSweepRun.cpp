@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NumberText.h>
+#include <NetBots/NetBotCrowd.h>
 #include <NetReplication/NetLevelRoster.h>
 #include <math.h>
 
@@ -18,6 +19,9 @@ constexpr uint64 LevelsWaitNs = 60 * SecondNs;
 constexpr uint64 JoinSlackNs = 60 * SecondNs;
 // 묶음이 1초마다 나오므로 측정 시간보다 이만큼 늦으면 지표가 멈춘 것이다.
 constexpr uint64 WindowSlackNs = 30 * SecondNs;
+constexpr uint64 FirstWindowNs = 30 * SecondNs;
+// 봇은 상태를 1초마다 적는다.
+constexpr uint64 BotStatusNs = 5 * SecondNs;
 constexpr uint64 BotsLeaveNs = 10 * SecondNs;
 constexpr uint64 ServerEndNs = 30 * SecondNs;
 constexpr uint64 FilePollNs = SecondNs / 4;
@@ -27,7 +31,8 @@ constexpr usize MaxLineBytes = 64u << 10;
 constexpr uint32 UsageExit = 2;
 
 constexpr double MostLatePercent = 1.0;
-constexpr double MostLateMs = 100.0;
+// 한 번의 Poll에서 자식마다 읽는 조각의 수다. 쉬지 않고 쓰는 프로그램도 다른 일을 막지 못한다.
+constexpr uint32 MaxReadsPerPoll = 64;
 
 // 서버가 따라가지 못할 때의 사유다.
 constexpr bool IsOverloadReason(NetCloseReason reason) noexcept {
@@ -61,6 +66,36 @@ struct CpuMark {
     // 이 프로세스와 자식들이다.
     uint64 knownNs = 0;
 };
+
+constexpr uint64 Since(uint64 now, uint64 before) noexcept {
+    return now > before ? now - before : 0;
+}
+
+double LatePercent(const NetSweepNoise& noise) noexcept {
+    return noise.turns != 0
+               ? static_cast<double>(noise.lateTurns) * 100.0 / static_cast<double>(noise.turns)
+               : 0.0;
+}
+
+// 재는 것을 방해받았으면 까닭을 적는다.
+bool AppendDisturbance(const NetSweepNoise& noise, double allowedCpuCores, StringView lead,
+                       StringBuilderBase& why) noexcept {
+    const double late = LatePercent(noise);
+    if (late > MostLatePercent || noise.stalledTurns != 0) {
+        (void)why.TryAppendFormat("{}the bots fell behind: {:.1f}% of their turns, {} of them by "
+                                  "more than {} ms",
+                                  lead, late, noise.stalledTurns, NetBotStallNs / 1'000'000);
+        return true;
+    }
+
+    // NaN은 견줄 수 없으므로 거짓이다.
+    if (noise.otherCpuCores > allowedCpuCores) {
+        (void)why.TryAppendFormat("{}other programs used {:.2f} cores", lead, noise.otherCpuCores);
+        return true;
+    }
+
+    return false;
+}
 
 double OtherCores(const CpuMark& from, const CpuMark& to) noexcept {
     if (!from.isKnown || !to.isKnown || to.atNs <= from.atNs) {
@@ -98,11 +133,13 @@ struct Lane {
     // 들어오는 동안과 그 뒤의 묶음이다.
     NetSweepRange joining;
     NetSweepRange steady;
-    Span<const NetSweepWindow> joinPicked;
+    // windows를 빌린다. 묶음이 더 오면 쓸 수 없고 다시 골라야 한다.
     Span<const NetSweepWindow> picked;
 
     Array<char> botLine{NetAllocator()};
     NetSweepBots status;
+    // 읽은 상태 줄의 수다.
+    uint64 statusLines = 0;
     double botSeconds = 0.0;
     String botFailure{NetAllocator()};
 };
@@ -136,8 +173,13 @@ private:
     bool StartServer(Lane& lane, usize index) noexcept;
     bool StartBots(Lane& lane, usize index) noexcept;
     bool WaitForLevels() noexcept;
+    bool WaitForMetrics() noexcept;
     bool WaitForJoins() noexcept;
     bool Measure() noexcept;
+    // 측정이 끝난 뒤의 상태 줄을 기다려 재던 동안을 닫는다. 그 줄에 재는 동안의 일이 모두 들어
+    // 있다.
+    bool WaitForStatus() noexcept;
+    void CheckConnections() noexcept;
     void KeepEvidence() noexcept;
     void Finish() noexcept;
     void EndBots(Lane& lane) noexcept;
@@ -156,12 +198,15 @@ private:
     void TakeBotLine(Lane& lane) noexcept;
     bool ReadMetrics(Lane& lane, usize index) noexcept;
     bool TakeWindows(Lane& lane, usize index) noexcept;
-    bool CheckServer(const Lane& lane) noexcept;
+    bool CheckServer(const NetSweepWindow& window) noexcept;
     bool CheckValue(StringView name, uint64 actual, bool isLeast) noexcept;
     // range가 찰 때까지 기다린다.
-    bool WaitForWindows(NetSweepRange Lane::* range, Span<const NetSweepWindow> Lane::* picked,
-                        double seconds) noexcept;
+    bool WaitForWindows(NetSweepRange Lane::* range, double seconds) noexcept;
     Result<void> KeepNumbers() noexcept;
+    // 방해를 나눠 세는 동안이다. BeginPhase가 앞의 것을 끝낸다.
+    void BeginPhase(bool isMeasured) noexcept;
+    void EndPhase() noexcept;
+    NetSweepBots AddUpBots() const noexcept;
     bool HaveBotsFailed() const noexcept;
     bool HaveBotsEnded() const noexcept;
     CpuMark MarkCpu() noexcept;
@@ -197,7 +242,11 @@ private:
     uint32 connections_ = 0;
     uint64 filesReadNs_ = 0;
     double joinSeconds_ = 0.0;
-    double otherCpuCores_ = platform::PlatformMath::QuietNaN<double>();
+    CpuMark phaseCpu_;
+    NetSweepBots phaseBots_;
+    bool isInPhase_ = false;
+    bool isPhaseMeasured_ = false;
+    uint64 travelsBefore_ = 0;
     bool haveAllJoined_ = false;
     bool isClosingServers_ = false;
     bool isStopped_ = false;
@@ -206,7 +255,7 @@ private:
 
 Result<void> Runner::Run() noexcept {
     connections_ = ReadNetSweepNumber(plan_, desc_.values, NetSweepConnections, 0);
-    if (PrepareLanes() && WaitForLevels() && WaitForJoins()) {
+    if (PrepareLanes() && WaitForLevels() && WaitForMetrics() && WaitForJoins()) {
         (void)Measure();
     }
 
@@ -334,6 +383,19 @@ bool Runner::WaitForLevels() noexcept {
     return true;
 }
 
+// 첫 묶음에는 시작할 때의 일이 들어 있고 첫 tick의 표본이 없다. 봇은 그 뒤에 띄운다.
+bool Runner::WaitForMetrics() noexcept {
+    for (usize index = 0; index < lanes_.Size(); ++index) {
+        const Lane& lane = *lanes_[index];
+        if (!WaitUntil(FirstWindowNs, [&]() noexcept { return !lane.windows.IsEmpty(); })) {
+            return Fail("server {} did not write its metrics in {} seconds", index,
+                        FirstWindowNs / SecondNs);
+        }
+    }
+
+    return true;
+}
+
 bool Runner::HaveBotsFailed() const noexcept {
     for (const UniquePtr<Lane>& lane : lanes_) {
         bool hasFailed = lane->status.errors != 0;
@@ -364,11 +426,11 @@ bool Runner::WaitForJoins() noexcept {
         return false;
     }
 
-    const CpuMark before = MarkCpu();
+    BeginPhase(plan_.measuresJoin);
     for (usize index = 0; index < lanes_.Size(); ++index) {
         Lane& lane = *lanes_[index];
         // 지금 모으고 있는 묶음부터다.
-        lane.joining.first = lane.windows.IsEmpty() ? 0 : lane.windows.Last().sequence + 1;
+        lane.joining.first = lane.windows.Last().sequence + 1;
         if (!StartBots(lane, index)) {
             return false;
         }
@@ -390,23 +452,18 @@ bool Runner::WaitForJoins() noexcept {
     }
 
     for (const UniquePtr<Lane>& lane : lanes_) {
-        lane->joining.last = lane->windows.IsEmpty() ? 0 : lane->windows.Last().sequence + 1;
-    }
-
-    if (plan_.measuresJoin) {
-        otherCpuCores_ = OtherCores(before, MarkCpu());
+        lane->joining.last = lane->windows.Last().sequence + 1;
     }
 
     return true;
 }
 
-bool Runner::WaitForWindows(NetSweepRange Lane::* range, Span<const NetSweepWindow> Lane::* picked,
-                            double seconds) noexcept {
+bool Runner::WaitForWindows(NetSweepRange Lane::* range, double seconds) noexcept {
     const auto areReady = [&]() noexcept {
         bool isReady = true;
         for (usize index = 0; index < lanes_.Size(); ++index) {
             Lane& lane = *lanes_[index];
-            switch (PickNetSweepWindows(lane.windows.View(), lane.*range, lane.*picked)) {
+            switch (PickNetSweepWindows(lane.windows.View(), lane.*range, lane.picked)) {
             case NetSweepPick::Ready:
                 break;
             case NetSweepPick::Waiting:
@@ -435,14 +492,14 @@ bool Runner::WaitForWindows(NetSweepRange Lane::* range, Span<const NetSweepWind
 bool Runner::Measure() noexcept {
     double seconds = plan_.measureSeconds;
     if (plan_.measuresJoin) {
-        if (!WaitForWindows(&Lane::joining, &Lane::joinPicked, 0.0)) {
+        if (!WaitForWindows(&Lane::joining, 0.0)) {
             return false;
         }
 
         seconds = 0.0;
         for (const UniquePtr<Lane>& lane : lanes_) {
             double joining = 0.0;
-            for (const NetSweepWindow& window : lane->joinPicked) {
+            for (const NetSweepWindow& window : TrimNetSweepJoin(lane->picked)) {
                 joining += window.seconds;
             }
 
@@ -450,6 +507,7 @@ bool Runner::Measure() noexcept {
         }
     }
 
+    BeginPhase(false);
     const uint64 warmNs = uint64{plan_.warmSeconds} * SecondNs;
     const uint64 startNs = system_.NowNs();
     (void)WaitUntil(
@@ -464,34 +522,105 @@ bool Runner::Measure() noexcept {
 
     for (const UniquePtr<Lane>& lane : lanes_) {
         // 지금 모으고 있는 묶음에는 준비하는 동안의 것이 섞여 있다.
-        lane->steady = {.first = lane->windows.IsEmpty() ? 1 : lane->windows.Last().sequence + 2,
-                        .seconds = seconds};
+        lane->steady = {.first = lane->windows.Last().sequence + 2, .seconds = seconds};
     }
 
-    const CpuMark before = MarkCpu();
-    const bool isMeasured = WaitForWindows(&Lane::steady, &Lane::picked, seconds);
-    if (!plan_.measuresJoin) {
-        otherCpuCores_ = OtherCores(before, MarkCpu());
-    }
-
-    if (!isMeasured) {
+    // 접속을 잴 때도 여기서 잰 것을 접속의 값에서 뺀다.
+    BeginPhase(true);
+    travelsBefore_ = phaseBots_.travels;
+    if (!WaitForWindows(&Lane::steady, seconds)) {
         return false;
     }
 
+    CheckConnections();
+    return WaitForStatus() && Keep(KeepNumbers());
+}
+
+void Runner::CheckConnections() noexcept {
+    evidence_.fewestConnections = connections_;
     for (const UniquePtr<Lane>& lane : lanes_) {
-        if (!CheckServer(*lane)) {
-            return false;
+        for (const NetSweepWindow& window : lane->picked) {
+            evidence_.fewestConnections =
+                math::Min(evidence_.fewestConnections, window.connections);
         }
     }
 
-    return Keep(KeepNumbers());
+    evidence_.hasLostConnections = evidence_.fewestConnections != connections_;
+}
+
+bool Runner::WaitForStatus() noexcept {
+    for (const UniquePtr<Lane>& lane : lanes_) {
+        const uint64 known = lane->statusLines;
+        if (!WaitUntil(BotStatusNs, [&]() noexcept {
+                return lane->statusLines != known || lane->haveBotsEnded;
+            })) {
+            // 실패했거나 그만두는 중이면 그것이 판정이다.
+            evidence_.hasLostBots = true;
+        }
+    }
+
+    evidence_.hasTraveled = AddUpBots().travels != travelsBefore_;
+    EndPhase();
+    return failure_.IsEmpty() && !isStopped_;
+}
+
+NetSweepBots Runner::AddUpBots() const noexcept {
+    NetSweepBots sum;
+    for (const UniquePtr<Lane>& lane : lanes_) {
+        const NetSweepBots& status = lane->status;
+        sum.playing += status.playing;
+        sum.errors += status.errors;
+        sum.travels += status.travels;
+        sum.turns += status.turns;
+        sum.lateTurns += status.lateTurns;
+        sum.stalledTurns += status.stalledTurns;
+        sum.longestLateMs = math::Max(sum.longestLateMs, status.longestLateMs);
+        for (usize code = 0; code < NetCloseReasonCount; ++code) {
+            sum.reasons[code] += status.reasons[code];
+        }
+    }
+
+    return sum;
+}
+
+void Runner::BeginPhase(bool isMeasured) noexcept {
+    EndPhase();
+    phaseCpu_ = MarkCpu();
+    phaseBots_ = AddUpBots();
+    isInPhase_ = true;
+    isPhaseMeasured_ = isMeasured;
+}
+
+void Runner::EndPhase() noexcept {
+    if (!isInPhase_) {
+        return;
+    }
+
+    isInPhase_ = false;
+    const NetSweepBots bots = AddUpBots();
+    const NetSweepNoise noise{.turns = Since(bots.turns, phaseBots_.turns),
+                              .lateTurns = Since(bots.lateTurns, phaseBots_.lateTurns),
+                              .stalledTurns = Since(bots.stalledTurns, phaseBots_.stalledTurns),
+                              .otherCpuCores = OtherCores(phaseCpu_, MarkCpu())};
+    evidence_.whole.Merge(noise);
+    if (isPhaseMeasured_) {
+        evidence_.measured.Merge(noise);
+    }
 }
 
 Result<void> Runner::KeepNumbers() noexcept {
     Array<Span<const NetSweepWindow>> joining(NetAllocator());
     Array<Span<const NetSweepWindow>> steady(NetAllocator());
     for (const UniquePtr<Lane>& lane : lanes_) {
-        if (auto added = joining.TryPushBack(lane->joinPicked); !added) {
+        // 그 뒤에 묶음이 더 와서 앞에 고른 것은 쓸 수 없다. 같은 것을 다시 고른다.
+        Span<const NetSweepWindow> joined;
+        if (plan_.measuresJoin) {
+            (void)PickNetSweepWindows(lane->windows.View(), lane->joining, joined);
+        }
+
+        (void)PickNetSweepWindows(lane->windows.View(), lane->steady, lane->picked);
+
+        if (auto added = joining.TryPushBack(TrimNetSweepJoin(joined)); !added) {
             return added;
         }
 
@@ -502,16 +631,21 @@ Result<void> Runner::KeepNumbers() noexcept {
 
     result_.load = ReadNetSweepLoad(plan_.measuresJoin ? joining.View() : steady.View());
     return plan_.measuresJoin
-               ? MeasureNetSweepJoin(joining.View(), steady.View(), joinSeconds_, otherCpuCores_,
-                                     result_.numbers)
-               : MeasureNetSweepSteady(steady.View(), otherCpuCores_, result_.numbers);
+               ? MeasureNetSweepJoin(joining.View(), steady.View(), joinSeconds_,
+                                     evidence_.measured.otherCpuCores, result_.numbers)
+               : MeasureNetSweepSteady(steady.View(), evidence_.measured.otherCpuCores,
+                                       result_.numbers);
 }
 
 bool Runner::CheckValue(StringView name, uint64 actual, bool isLeast) noexcept {
     const StringView text = FindNetSweepValue(plan_, desc_.values, name);
     auto asked = TryParseDouble(text);
-    if (text.IsEmpty() || !asked) {
+    if (text.IsEmpty()) {
         return true;
+    }
+
+    if (!asked) {
+        return Fail("{} is {}, and not a number to compare with the server's", name, text);
     }
 
     const double value = static_cast<double>(actual);
@@ -519,17 +653,12 @@ bool Runner::CheckValue(StringView name, uint64 actual, bool isLeast) noexcept {
            Fail("the server runs with {} {} instead of {}", name, actual, text);
 }
 
-bool Runner::CheckServer(const Lane& lane) noexcept {
-    for (const NetSweepWindow& window : lane.picked) {
-        if (!CheckValue("tickRate", window.tickRate, false) ||
-            !CheckValue(NetSweepConnections, window.maxPlayers, false) ||
-            !CheckValue("actors", window.objects, true) ||
-            !CheckValue("workers", window.workers, false)) {
-            return false;
-        }
-    }
-
-    return true;
+bool Runner::CheckServer(const NetSweepWindow& window) noexcept {
+    // 객체는 봇을 띄운 뒤에 본다. 첫 묶음은 레벨이 다 되기 앞에 끝났을 수 있다.
+    return CheckValue("tickRate", window.tickRate, false) &&
+           CheckValue(NetSweepConnections, window.maxPlayers, false) &&
+           CheckValue("workers", window.workers, false) &&
+           (!isInPhase_ || CheckValue("actors", window.objects, true));
 }
 
 CpuMark Runner::MarkCpu() noexcept {
@@ -573,7 +702,12 @@ void Runner::ReadServer(Lane& lane, usize index) noexcept {
     const bool hadEnded = lane.hasServerEnded;
     lane.hasServerEnded = hadEnded || lane.server->HasExited(lane.serverCode);
     char text[4'096];
-    while (const usize bytes = lane.server->Read(Span<char>(text))) {
+    for (uint32 reads = 0; reads < MaxReadsPerPoll; ++reads) {
+        const usize bytes = lane.server->Read(Span<char>(text));
+        if (bytes == 0) {
+            break;
+        }
+
         (void)lane.serverLog.WriteAll(text, bytes);
     }
 
@@ -589,7 +723,12 @@ void Runner::ReadBots(Lane& lane) noexcept {
 
     lane.haveBotsEnded = lane.haveBotsEnded || lane.bots->HasExited(lane.botCode);
     char text[4'096];
-    while (const usize bytes = lane.bots->Read(Span<char>(text))) {
+    for (uint32 reads = 0; reads < MaxReadsPerPoll; ++reads) {
+        const usize bytes = lane.bots->Read(Span<char>(text));
+        if (bytes == 0) {
+            break;
+        }
+
         (void)lane.botLog.WriteAll(text, bytes);
         for (usize index = 0; index < bytes; ++index) {
             if (text[index] == '\n') {
@@ -611,10 +750,13 @@ void Runner::TakeBotLine(Lane& lane) noexcept {
     }
 
     const JsonValue root = document.Root();
-    const auto count = [&](JsonValue from, StringView name) noexcept {
+    const auto longCount = [&](JsonValue from, StringView name) noexcept {
         const JsonValue value = from.Find(name);
         auto read = value.IsValid() ? value.TryGetUInt64() : Result<uint64>::Success(0);
-        return read ? static_cast<uint32>(read.Value()) : 0u;
+        return read ? read.Value() : uint64{0};
+    };
+    const auto count = [&](JsonValue from, StringView name) noexcept {
+        return static_cast<uint32>(longCount(from, name));
     };
     const auto real = [&](StringView name) noexcept {
         const JsonValue value = root.Find(name);
@@ -624,7 +766,10 @@ void Runner::TakeBotLine(Lane& lane) noexcept {
     NetSweepBots status;
     status.playing = count(root, "playing");
     status.errors = count(root, "errors");
-    status.latePercent = real("late_pct");
+    status.travels = longCount(root, "travels");
+    status.turns = longCount(root, "turns");
+    status.lateTurns = longCount(root, "late_turns");
+    status.stalledTurns = longCount(root, "stalled_turns");
     status.longestLateMs = real("longest_late_ms");
     const JsonValue reasons = root.Find("reasons");
     for (uint8 code = 0; reasons.IsValid() && reasons.IsObject() && code < NetCloseReasonCount;
@@ -634,6 +779,7 @@ void Runner::TakeBotLine(Lane& lane) noexcept {
     }
 
     lane.status = status;
+    ++lane.statusLines;
     lane.botSeconds = real("time_s");
     const JsonValue failure = root.Find("failure");
     if (failure.IsValid() && failure.IsString()) {
@@ -695,6 +841,10 @@ bool Runner::TakeWindows(Lane& lane, usize index) noexcept {
             return Fail("the metrics of server {} are of another run", index);
         }
 
+        if (!isClosingServers_ && !CheckServer(taken)) {
+            return false;
+        }
+
         result_.workers = math::Max(result_.workers, taken.workers);
         if (result_.configuration.IsEmpty() &&
             (!Keep(result_.build.TryAssign(taken.build.View())) ||
@@ -708,14 +858,10 @@ bool Runner::TakeWindows(Lane& lane, usize index) noexcept {
 
 // 나가기 앞의 상태로 판정한다. 나가는 동안 닫힌 것은 서버의 탓이 아니다.
 void Runner::KeepEvidence() noexcept {
-    NetSweepBots& bots = evidence_.bots;
+    EndPhase();
+    evidence_.bots = AddUpBots();
     for (const UniquePtr<Lane>& lane : lanes_) {
-        bots.playing += lane->status.playing;
-        bots.errors += lane->status.errors;
-        bots.latePercent = math::Max(bots.latePercent, lane->status.latePercent);
-        bots.longestLateMs = math::Max(bots.longestLateMs, lane->status.longestLateMs);
         for (usize code = 0; code < NetCloseReasonCount; ++code) {
-            bots.reasons[code] += lane->status.reasons[code];
             for (const NetSweepWindow& window : lane->windows) {
                 evidence_.closes[code] += window.closes[code];
             }
@@ -811,16 +957,25 @@ void Runner::Judge() noexcept {
     evidence_.failure = failure_.View();
     evidence_.isStopped = isStopped_;
     evidence_.haveAllJoined = haveAllJoined_;
-    evidence_.otherCpuCores = otherCpuCores_;
     evidence_.allowedCpuCores = plan_.otherCpuCores;
     result_.bots = evidence_.bots;
-    result_.otherCpuCores = otherCpuCores_;
+    result_.noise = evidence_.measured;
     StringBuilder<> why(NetAllocator());
     result_.verdict = JudgeNetSweepRun(evidence_, why);
     (void)Keep(result_.why.TryAssign(why.View()));
 }
 
 } // namespace
+
+void NetSweepNoise::Merge(const NetSweepNoise& other) noexcept {
+    turns += other.turns;
+    lateTurns += other.lateTurns;
+    stalledTurns += other.stalledTurns;
+    // 모르는 것은 아는 것을 가리지 않는다.
+    otherCpuCores = isnan(otherCpuCores) || other.otherCpuCores > otherCpuCores
+                        ? other.otherCpuCores
+                        : otherCpuCores;
+}
 
 StringView NetSweepVerdictName(NetSweepVerdict verdict) noexcept {
     switch (verdict) {
@@ -862,26 +1017,34 @@ NetSweepVerdict JudgeNetSweepRun(const NetSweepEvidence& evidence,
         return NetSweepVerdict::Tainted;
     }
 
-    if (bots.latePercent > MostLatePercent || bots.longestLateMs > MostLateMs) {
-        (void)why.TryAppendFormat("the bots fell behind: {:.1f}% of their turns, {:.0f} ms at most",
-                                  bots.latePercent, bots.longestLateMs);
+    if (AppendDisturbance(evidence.measured, evidence.allowedCpuCores, "", why)) {
         return NetSweepVerdict::Tainted;
     }
 
-    // NaN은 견줄 수 없으므로 거짓이다.
-    if (evidence.otherCpuCores > evidence.allowedCpuCores) {
-        (void)why.TryAppendFormat("other programs used {:.2f} cores", evidence.otherCpuCores);
-        return NetSweepVerdict::Tainted;
+    const bool isOverloaded =
+        AppendReasons(bots.reasons, "connections closed: ", why, &IsOverloadReason) ||
+        AppendReasons(evidence.closes, "the server closed: ", why, &IsOverloadReason);
+    if (isOverloaded || !evidence.haveAllJoined) {
+        if (!isOverloaded) {
+            (void)why.TryAppendFormat("only {} bots were playing in time", bots.playing);
+        }
+
+        // 봇이나 기계가 늦은 탓일 수 있다.
+        return AppendDisturbance(evidence.whole, evidence.allowedCpuCores, "; in the same run, ",
+                                 why)
+                   ? NetSweepVerdict::Tainted
+                   : NetSweepVerdict::Limit;
     }
 
-    if (AppendReasons(bots.reasons, "connections closed: ", why, &IsOverloadReason) ||
-        AppendReasons(evidence.closes, "the server closed: ", why, &IsOverloadReason)) {
-        return NetSweepVerdict::Limit;
+    if (evidence.hasTraveled) {
+        (void)why.TryAppend("the server sent the bots to another world while it was measured");
+        return NetSweepVerdict::Failed;
     }
 
-    if (!evidence.haveAllJoined) {
-        (void)why.TryAppendFormat("only {} bots were playing in time", bots.playing);
-        return NetSweepVerdict::Limit;
+    if (evidence.hasLostConnections) {
+        (void)why.TryAppendFormat("a server had only {} connections while it was measured",
+                                  evidence.fewestConnections);
+        return NetSweepVerdict::Failed;
     }
 
     return NetSweepVerdict::Measured;

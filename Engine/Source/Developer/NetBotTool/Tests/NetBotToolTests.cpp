@@ -359,6 +359,18 @@ TEST(NetBotRun_JoinsAndLeavesOnTime) {
     CHECK(run.Stage() == NetBotRunStage::Done);
 }
 
+// 봇은 서버가 답한 tick rate로 돈다. 기계가 느리면 더 걸릴 뿐이므로 아래쪽만 본다.
+TEST(NetBotRun_TurnsAtTheRateOfTheServer) {
+    Arena arena;
+    arena.host.tickRate = 5;
+    NetBotRun run;
+    REQUIRE(run.TryStart(arena.Desc(), arena.NowNs()));
+    REQUIRE(arena.RunUntil(run, [&]() noexcept { return run.Status().steps >= 3 * 10; }));
+    // 봇 하나의 열 번째 차례는 적어도 여덟 간격 뒤다.
+    CHECK(run.Desc().crowd.tickRate == 5);
+    CHECK(run.RunningNs() >= Second * 8 / 5);
+}
+
 // 시간 안에 시작하지 못한 봇이 있으면 잰 것이 조건과 다르므로 실패다.
 TEST(NetBotRun_FailsWhenTimeIsUpBeforeAllStart) {
     Arena arena;
