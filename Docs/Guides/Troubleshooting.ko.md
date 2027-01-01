@@ -180,6 +180,7 @@
 | 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
+| 글꼴 기준선 표시가 글자 아래에 떨어져 있거나 `Baseline()`이 줄 높이와 같다 | 7.89 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -205,6 +206,8 @@
 | 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다 | 8.23 |
 | 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
 | 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
+| 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다 | 8.26 |
+| 이모지가 어느 크기부터 더 커지지 않는다. 글자 사이만 벌어진다 | 8.27 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1355,6 +1358,13 @@
 - **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
 - **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
 
+### 7.89 글자의 기준선을 읽으면 줄 바닥이 나온다
+
+- **증상:** 글꼴 미리보기의 기준선 표시가 글자 아래에 떨어져 그려진다. 한 양식으로 놓은 레이블의 `Baseline()`이 `LineHeight()`와 같다. 빈칸 자리에도 글리프 상자가 있다. 리치 텍스트의 말줄임표는 글자보다 조금 위에 놓인다.
+- **원인:** `FontText`의 한 양식 경로가 `SetShapedText`에 기준선을 넘기지 않아 기본값(줄 높이)이 쓰였다. 빈칸은 잉크가 없지만 atlas 여백 때문에 2×2 칸을 얻어 투명한 사각형으로 그려졌다.
+- **고침:** 두 경로가 같은 식(`ascender`, 줄 높이 안)으로 기준선을 넘긴다. 글리프 캐시는 잉크가 없는 글리프에 칸을 주지 않는다.
+- **스펙:** [UiToolkit 27.5절](../Design/UiToolkit/27-RichText.ko.md)
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -1530,6 +1540,22 @@
 - **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
 - **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
 - **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
+
+### 8.26 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다
+
+- **증상:** 열린 에셋을 다시 임포트해 새 출력(예: 새 머티리얼)이 생겼다. 레벨에서 그것을 쓰고, 레벨의 편집과 재임포트를 차례로 실행 취소한다. 그 뒤 레벨의 편집만 다시 하고 저장하면, 새 머티리얼은 저장 물음에 나오지 않고 파일도 생기지 않는다. 레벨을 다시 열면 그 참조가 비어 있다.
+- **원인:** 재임포트를 되돌리는 순간에 아무도 새 출력을 쓰지 않으면 dirty만 껐다. 다른 실행 취소 기록이 나중에 그것을 다시 가리켜도 dirty가 돌아오지 않았다.
+- **확인한 방법:** 리뷰가 찾았고 코드를 읽어 확인했다. 시험 `EditorAssetReimportOpen_KeepsUsedNewOutputs`와 `_KeepsOutputsUsedByFiles`, `_OutputsUsingEachOther`, `_EditedNewOutput`, `_UsedOutputImportedAgain`을 더했다. 이 시험들은 아직 실행하지 않았다.
+- **고침:** 되돌린 새 출력을 `EditorPackageInfo::withdrawn`으로 기억한다. 저장할 것인지는 `SyncReferences`가 지금 참조로 다시 정한다. 저장된 파일이 가리키면 계속 저장할 것이다. 저장할 것을 모으는 새 코드는 `dirty`를 읽기 전에 `SyncReferences`를 부른다.
+- **스펙:** [AssetSystem 7.1절 32의 3.2](../Design/AssetSystem/07.32-FirstImport.ko.md)
+
+### 8.27 이모지가 어느 크기부터 더 커지지 않는다
+
+- **증상:** 글꼴 크기를 키우면 이모지의 간격은 벌어지는데 그림은 약 109화소에서 멈춘다. 정해진 크기의 비트맵(strike)만 가진 글꼴이 모두 그렇다.
+- **원인:** strike보다 큰 글자는 atlas에 원래 크기로 넣고 `bitmapRenderScale`만큼 키워 그리기로 되어 있다. `FontText`가 글자를 놓을 때 그 값을 쓰지 않았다. 간격은 셰이핑이 맞게 키우므로 그림만 작았다.
+- **확인한 방법:** 코드를 읽어 찾았다. 시험 `UiWindowHost_FontTextEnlargesBitmapStrikes`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **고침:** `PlaceFontBitmap`이 그릴 크기와 bearing에 그 배율을 곱한다. 셰이핑과 배율을 바꿔 다시 놓는 길이 모두 이것을 쓴다.
+- **스펙:** [Font 6장](../Design/Font/06-TextLayoutCore.ko.md)
 
 ## 3. 항목을 더하는 방법
 

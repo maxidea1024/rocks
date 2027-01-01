@@ -28,6 +28,9 @@ struct CharacterSet {
 Result<void> SelectCharacters(const PrebakedFontImportOptions& options,
                               Span<const AssetImportSource> files, CharacterSet& out) noexcept;
 
+// 뒤집히지 않았고 유니코드 안인 구간인지다.
+bool IsValidCodePointRange(const FontCodePointRange& range) noexcept;
+
 // 글자가 없으면 사용자에게 알릴 문자인지다. 제어 문자와 서식 문자는 글꼴에 없는 것이 보통이다.
 bool IsExpectedInFont(uint32 codePoint) noexcept;
 

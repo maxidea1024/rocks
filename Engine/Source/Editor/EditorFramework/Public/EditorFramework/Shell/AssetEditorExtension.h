@@ -4,12 +4,14 @@
 #include <EditorFramework/Shell/AssetEditorSampleArgs.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
+#include <Object/AssetId.h>
 
 namespace rocks::ui {
 
@@ -159,6 +161,16 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 // confirmSave는 이 창의 Save 전에 묻는다(없어도 된다). 답과 실패의 규칙은 confirmClose와 같고,
 // 물을 것이 없으면 바로 참을 부른다. 참이면 host가 저장한다. 모두 저장은 묻지 않는다.
 //
+// companions는 이 에셋과 함께 저장할 다른 에셋(딸린 패키지)을 out 끝에 붙인다(없어도 된다 —
+// Docs/Design/Font 17.4절). 따로 저장하면 디스크에서 서로 어긋나는 것만 준다: 글꼴의 페이지
+// 텍스처. host는 그 가운데 열려 있고 저장하지 않은 것만 본다. 하나라도 있으면 창 제목에 "*"가
+// 붙고, 이 에셋의 Save가 그것들을 먼저 저장한다(하나가 실패하면 이 에셋은 저장하지 않는다).
+// 끝내기 물음은 열린 모든 패키지를 이미 세므로 따로 줄 것이 없다. 프레임마다 불리므로 가볍게
+// 만들고 아무것도 바꾸지 않는다. 오류(할당 실패)면 Save가 그 오류로 실패한다.
+//
+//   content.companions = Delegate<Result<void>(Array<AssetId>&)>::CreateLambda(
+//       [self](Array<AssetId>& out) noexcept { return self->AppendPages(out); });
+//
 //   content.hasUnapplied = Delegate<bool()>::CreateLambda([self] { return self->IsApplyNeeded();
 //   }); content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
 //       [self](AssetEditorCloseReply&& reply) { return self->AskBeforeClose(Move(reply)); });
@@ -184,6 +196,7 @@ struct AssetEditorContent {
     Delegate<bool()> hasUnapplied{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmSave{};
+    Delegate<Result<void>(Array<AssetId>&)> companions{};
     ModuleLease lease{};
 };
 

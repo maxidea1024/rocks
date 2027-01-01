@@ -204,7 +204,7 @@ void ShellAssetEditing::ReportAlsoSaved(AssetId id, Span<const AssetId> also, bo
 
     for (const AssetId each : also) {
         Log::Info(LogEditorFramework,
-                  "'{Other}' was saved before '{Path}' because a reimport changed both",
+                  "'{Other}' was saved before '{Path}' because the two belong together",
                   PathOf(each), PathOf(id));
     }
 
@@ -227,7 +227,7 @@ void ShellAssetEditing::ReportAlsoSaved(AssetId id, Span<const AssetId> also, bo
     (void)notifications_->Add(Move(info));
 }
 
-Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {
+Result<void> ShellAssetEditing::CancelInteractions(const AssetDocument& document) noexcept {
     if (graphCommands_) {
         // 열린 bracket(노드 끌기 등)이 남은 문서를 닫으면 GraphCommands를 부술 때 Fatal이다.
         if (auto canceled = graphCommands_->CancelDocumentInteractions(document.Id()); !canceled) {
@@ -235,16 +235,30 @@ Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept 
         }
     }
 
-    // 슬라이더 등을 끄는 도중 창이 닫히면 끌기를 끝낼 화면이 없다. 시작 값으로 되돌리고 닫는다.
+    // 슬라이더 등을 끄는 도중 화면이 없어지면 끌기를 끝낼 곳이 없다. 시작 값으로 되돌린다.
     if (auto canceled = Commands().CancelDocumentDrags(document.Id()); !canceled) {
         return Result<void>::Failure(canceled.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {
+    if (auto canceled = CancelInteractions(document); !canceled) {
+        return canceled;
     }
 
     return editing_.CloseDocument(document);
 }
 
 Result<void> ShellAssetEditing::DirtyPackages(Array<AssetId>& out) const noexcept {
-    const EditorPackageSet& set = assets_.Packages();
+    EditorPackageSet& set = assets_.Packages();
+    // 되돌린 재임포트의 출력을 지금 문서가 다시 가리킬 수 있다. 세지 못하면 저장할 것을 빠뜨릴 수
+    // 있으므로 실패한다.
+    if (auto synced = set.SyncReferences(); !synced) {
+        return synced;
+    }
+
     const AssetId level = levels_.LevelId();
     for (usize at = 0; at < set.Count(); ++at) {
         const EditorPackageInfo& info = set.At(at);
