@@ -24,6 +24,9 @@ struct StepClaim {
     // Write의 최상위 필드다. 다른 종류에서는 0이다.
     Guid field{};
     StepClaimKind kind = StepClaimKind::Write;
+    // Write인 field가 이 단계가 만들거나 지우는 객체를 담는 목록이다. 만들기를 남기면 이 필드의
+    // 고른 편집도 남긴다. 부착 자리처럼 만들지 않은 객체의 것에는 켜지 않는다.
+    bool holdsObjects = false;
 };
 
 // 부착 자리(부모, socket, 자식 순서)를 나타내는 열쇠다. 리플렉션 필드가 아니라 겹침을 볼 때만 쓴다.

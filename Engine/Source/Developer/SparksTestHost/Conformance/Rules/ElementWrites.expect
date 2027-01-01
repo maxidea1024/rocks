@@ -1,0 +1,19 @@
+# Writes inside an element (SL 4.4, 3.11): the element of a written path is not 'T?', so value members are written directly;
+# reads, elements that are objects and paths through an object still need a null check (S0412), and the path rules
+# (S0701-S0704, S0731) see through the element.
+error S0712 14:12
+error S0701 16:9
+error S0326 17:9
+error S0731 18:9
+error S0701 19:9
+error S0702 20:9
+error S0703 21:9
+error S0412 22:9
+error S0412 23:9
+error S0412 24:9
+error S0412 25:9
+error S0412 26:9
+error S0412 27:13
+error S0412 28:15
+error S0710 29:14
+error S0702 30:13

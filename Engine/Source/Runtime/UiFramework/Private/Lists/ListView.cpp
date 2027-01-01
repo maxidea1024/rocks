@@ -1729,7 +1729,7 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
                 return measured;
             }
 
-            const float height = math::Max(rowHeight_, row->MeasureForWidth(rowWidth).y);
+            const float height = math::Max(rowHeight_, row->MeasureToPlace(rowWidth, true).y);
             const uint64 key = items_[i].key;
             const float* known = measured_.Find(key);
             if (known && *known == height) {

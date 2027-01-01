@@ -43,6 +43,7 @@ hook 이름과 Component·Actor 사이 호출 순서(World.h의 hook 순서)는 
 | `owner` | 소유 Actor(`ObjectHandle`) | `Owner` |
 | `instigator` | 원인 Pawn(`ObjectHandle`, 20절) | `Instigator` |
 | `editorPreview` | 편집기가 잠시 보이는 Actor다(편집 데이터 빌드, 편집 World만 — 아니면 `InvalidArgument`). `SpawnedActors`에 들고 저장과 `ForEachActor`에서 빠진다. 모두 넘기는 순회는 `ForEachActorWithPreviews`다(Strata 42.10절 6, STD352) | `bIsEditorPreviewActor` |
+| `spawnCollision` | 자리가 막혔을 때의 규칙이다. `Default`면 Actor의 `spawnCollision` 필드를 따른다([물리 모듈](../PhysicsModule/05-MovementEvents.ko.md) 5.7절). 게임 hook이 도는 World에서만 본다 | `SpawnCollisionHandlingOverride` |
 
 - **저장하지 않는 Actor(ERD236, 2026-12-25).** `SpawnParams::transient`가 참이면 World의 종류와 관계없이 `Runtime` 출처이고 `Level::SpawnedActors`에 든다(UE `RF_Transient`). 레벨 저장, 사본, Tryout 복사가 부분 트리째 뺀다. 엔진이 다른 데이터에서 만들어 내는 Actor에 쓴다(처음 쓰는 곳은 지형의 grass다). 게임 중 Spawn 순번(`RandomSeedOf`)을 쓰지 않는다: 카메라가 온 길에 따라 만드는 때가 달라져도 다른 Actor의 난수가 그대로다. `entityGuid`와 함께 주면 `InvalidArgument`다. `World::IsTransientActor(actor)`로 가린다. World에서 저장할 결과를 만드는 도구(Ignis 조명 굽기)는 이런 Actor를 건너뛴다.
 - `Actor::Owner()`·`SetOwner(handle)`: 소유 고리(자기 자신 포함)는 `InvalidArgument`와 Error 로그로 거부한다(UE `SetOwner` — `E/Private/Actor.cpp:2605–2630`). Owner가 파괴되면 handle은 generation 검사로 무효가 된다(4.2절). UE의 `Children` 배열은 두지 않는다(필요한 조회는 `ForEachActor`).

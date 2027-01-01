@@ -61,9 +61,9 @@ struct PrebakedTextLayout {
 };
 
 // text를 font의 문자 표로 놓는다(Docs/Design/Font 16.3·18.4절). 셰이핑은 없다. 표에 없는 문자는
-// U+007F의 칸이고, 표에 없는 제어 문자는 건너뛴다. 간격(kerning과 horizontalSpacing)은 같은 줄에 앞
-// 글자가 있고 공백이 아닌 글자의 앞에 더한다. 잘못된 칸은 자리만 나아가고 그리지 않는다. 줄 높이는
-// 글의 내용과 상관없이 모두 같다.
+// U+007F의 칸이고, 그것도 없거나 표에 없는 제어 문자면 건너뛴다. 간격(kerning과
+// horizontalSpacing)은 같은 줄에 앞 글자가 있고 공백이 아닌 글자의 앞에 더한다. 잘못된 칸은 자리만
+// 나아가고 그리지 않는다. 줄 높이는 글의 내용과 상관없이 모두 같다.
 //
 // 사용 예:
 //   PrebakedTextLayout layout(allocator);
@@ -73,7 +73,8 @@ struct PrebakedTextLayout {
 //   for (const PrebakedTextQuad& quad : layout.quads) { ... }
 //
 // 오류: UTF-8이 아닌 글이나 0 이하·유한하지 않은 배율, 유한하지 않은 간격 InvalidArgument, 자리가
-// float을 넘침 Overflow, 할당 실패. 실패하면 out은 비어 있다.
+// float을 넘침 Overflow, 할당 실패. 실패하면 out은 비어 있다. font의 Height가 0이면 성공이고 out은
+// 비어 있다.
 ROCKS_FONT_API Result<void> LayPrebakedText(const PrebakedFontMetrics& font, StringView text,
                                             const PrebakedTextOptions& options,
                                             PrebakedTextLayout& out) noexcept;

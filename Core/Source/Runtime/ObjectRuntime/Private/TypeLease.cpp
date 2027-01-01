@@ -708,10 +708,26 @@ TypeLease::ResolveSubobjectDefaults(SubobjectDefaultsBuilder builder, void* user
         return Out::Failure(built.Error());
     }
 
-    // 상태 → ClassDefaults[count] → 항목마다 editor·cooked byte를 한 블록에 둔다.
+    // 상태 → ClassDefaults[count] → 항목마다 editor·cooked Soft 참조 목록 → 항목마다 editor·cooked
+    // byte를 한 블록에 둔다.
     const usize entriesOffset = (sizeof(SubobjectDefaultsState) + alignof(ClassDefaults) - 1) &
                                 ~(alignof(ClassDefaults) - 1);
-    usize total = entriesOffset + count * sizeof(ClassDefaults);
+    constexpr usize SoftAlign = alignof(ClassDefaultsSoftReference);
+    const usize softOffset =
+        (entriesOffset + count * sizeof(ClassDefaults) + SoftAlign - 1) / SoftAlign * SoftAlign;
+    usize softCount = 0;
+    usize softBytes = 0;
+    usize total = 0;
+    for (usize index = 0; index < count; ++index) {
+        softCount +=
+            drafts[index].editorSoftReferences.Size() + drafts[index].cookedSoftReferences.Size();
+    }
+
+    if (!TryMultiply(softCount, sizeof(ClassDefaultsSoftReference), softBytes) ||
+        !TryAdd(softOffset, softBytes, total)) {
+        return Out::Failure(ErrorCode::Overflow);
+    }
+
     for (usize index = 0; index < count; ++index) {
         if (!TryAdd(total, drafts[index].editorRecord.Size(), total) ||
             !TryAdd(total, drafts[index].cookedRecord.Size(), total)) {
@@ -721,9 +737,12 @@ TypeLease::ResolveSubobjectDefaults(SubobjectDefaultsBuilder builder, void* user
 
     static_assert(IsTriviallyDestructibleV<ClassDefaults>,
                   "Subobject defaults entries are released without running destructors");
-    constexpr usize BlockAlignment = alignof(SubobjectDefaultsState) > alignof(ClassDefaults)
-                                         ? alignof(SubobjectDefaultsState)
-                                         : alignof(ClassDefaults);
+    static_assert(IsTriviallyDestructibleV<ClassDefaultsSoftReference>,
+                  "Subobject defaults soft references are released without running destructors");
+    constexpr usize EntryAlign = alignof(SubobjectDefaultsState) > alignof(ClassDefaults)
+                                     ? alignof(SubobjectDefaultsState)
+                                     : alignof(ClassDefaults);
+    constexpr usize BlockAlignment = EntryAlign > SoftAlign ? EntryAlign : SoftAlign;
     auto memory = owner.allocator_.Allocate(total, BlockAlignment);
     if (!memory) {
         if (diagnostic != nullptr) {
@@ -737,10 +756,23 @@ TypeLease::ResolveSubobjectDefaults(SubobjectDefaultsBuilder builder, void* user
     auto* base = static_cast<uint8*>(memory.Value());
     auto* state = ::new (base) SubobjectDefaultsState();
     auto* entries = reinterpret_cast<ClassDefaults*>(base + entriesOffset);
-    uint8* bytes = base + entriesOffset + count * sizeof(ClassDefaults);
+    auto* soft = reinterpret_cast<ClassDefaultsSoftReference*>(base + softOffset);
+    // 목록 하나를 블록에 복사하고 그 자리를 돌려준다(soft는 다음 목록의 자리로 나아간다).
+    const auto place = [&soft](Span<const ClassDefaultsSoftReference> references) noexcept {
+        ClassDefaultsSoftReference* const start = soft;
+        for (const ClassDefaultsSoftReference& reference : references) {
+            ::new (soft) ClassDefaultsSoftReference(reference);
+            ++soft;
+        }
+
+        return Span<const ClassDefaultsSoftReference>(start, references.Size());
+    };
+    uint8* bytes = base + softOffset + softBytes;
     for (usize index = 0; index < count; ++index) {
         ClassDefaults& entry = *::new (entries + index) ClassDefaults();
         const ClassDefaultsDraft& draft = drafts[index];
+        entry.editorSoft_ = place(draft.editorSoftReferences);
+        entry.cookedSoft_ = place(draft.cookedSoftReferences);
         platform::MemoryCopy(bytes, draft.editorRecord.Data(), draft.editorRecord.Size());
         entry.editor_ = Span<const uint8>(bytes, draft.editorRecord.Size());
         bytes += draft.editorRecord.Size();

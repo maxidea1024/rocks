@@ -1,0 +1,7 @@
+# Size limits of standard replicated containers (S1012, SL 14.5): one element has 16384 bits and one field 2097152; 'MaxCount' is 1024 when omitted.
+error S1012 16:14
+error S1012 17:29
+error S1012 18:37
+error S1012 19:14
+error S1012 20:14
+error S1012 21:31

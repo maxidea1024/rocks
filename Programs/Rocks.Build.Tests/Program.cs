@@ -160,6 +160,9 @@ try
             case "buildinfo":
                 await BuildInfoTests.RunAsync(request, root, Pass);
                 break;
+            case "plan-reuse":
+                PlanReuseTests.Run(request, root, Pass);
+                break;
             case "ispc":
                 await IspcTests.RunAsync(request, root, Pass);
                 break;
@@ -223,7 +226,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -461,6 +464,7 @@ try
         Pass("link actions get a longer time limit and a timeout fails the action by name");
         await ModularLinkTests.RunAsync(request, root, Pass);
         await ModularManifestTests.RunAsync(request, root, Pass);
+        PlanReuseTests.Run(request, root, Pass);
         await IncludeOwnershipTests.RunAsync(request, root, Pass);
         await ActionOrderTests.RunAsync(request, root, Pass);
         await RecordCheckpointTests.RunAsync(request, root, Pass);
@@ -561,6 +565,7 @@ finally
     // 작업 시작 시 직접 만든 고유 임시 경로만 정리한다. 실패 시 원인 자료를 보존한다.
     if (allPassed && Directory.Exists(root))
     {
-        Directory.Delete(root, true);
+        // 백신이나 색인이 방금 만든 파일을 잠깐 열고 있을 수 있다.
+        SharingRetry.Run(root, () => Directory.Delete(root, true));
     }
 }

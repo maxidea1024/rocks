@@ -49,7 +49,7 @@ Vec2 ScrollView::MeasureForWidth(float width) noexcept {
     }
 
     const float reserved = ReservedBarExtent(overflowing_);
-    const Vec2 size = child->MeasureForWidth(math::Max(0.0f, width - reserved));
+    const Vec2 size = child->MeasureToPlace(math::Max(0.0f, width - reserved), true);
     return {size.x + reserved, size.y};
 }
 
@@ -83,14 +83,15 @@ Result<void> ScrollView::Arrange(const Geometry& geometry) noexcept {
     const float viewport = vertical ? geometry.size.y : geometry.size.x;
     const float before = padBefore_ ? viewport : 0;
     const float padding = before + (padAfter_ ? viewport : 0);
-    // 세로면 내용이 놓일 폭에서의 높이다. 원하는 크기는 앞 배치의 폭으로 접은 것이라, 처음 보이거나
-    // 폭이 바뀐 프레임에 없는 넘침을 보인다.
+    // 세로면 내용이 놓일 폭에서의 높이다(내용은 그 폭을 모두 받는다). 원하는 크기는 앞 배치의
+    // 폭으로 접은 것이라, 처음 보이거나 폭이 바뀐 프레임에 없는 넘침을 보인다.
     const auto measure = [&](bool withBar) noexcept {
-        return vertical ? child
-                              ->MeasureForWidth(
-                                  math::Max(0.0f, geometry.size.x - ReservedBarExtent(withBar)))
-                              .y
-                        : child->GetDesiredSize().x;
+        return vertical
+                   ? child
+                         ->MeasureToPlace(
+                             math::Max(0.0f, geometry.size.x - ReservedBarExtent(withBar)), true)
+                         .y
+                   : child->GetDesiredSize().x;
     };
     float length = measure(overflowing_);
     const bool overflows = length + padding > viewport;

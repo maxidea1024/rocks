@@ -38,9 +38,9 @@ enum class ClassDefaultsReason : uint8 {
     // 필드).
     NonDeterministic,
     // 기본값에 non-null 객체 참조(강한·weak)가 있다(World 객체 참조는 기본값이 될 수 없다 —
-    // fieldPath). Soft 참조는 클래스 레코드가 받는다(ClassDefaults::SoftReferences —
-    // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3). 선언 subobject 레코드는 Soft도
-    // 아직 null만이다.
+    // fieldPath). Soft 참조는 클래스 레코드와 선언 subobject 레코드가 받는다
+    // (ClassDefaults::SoftReferences — Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3).
+    // 값 경로가 MaxPropertyPathSteps보다 깊은 Soft 참조도 이 이유다.
     NonNullReference,
     // 그 밖의 codec 오류(error에 원본 오류 코드).
     EncodeFailed,
@@ -133,7 +133,7 @@ struct ClassDefaultsDraft {
     Span<const uint8> cookedRecord{};
     ContentHash editorFingerprint{};
     ContentHash cookedFingerprint{};
-    // 레코드의 non-null Soft 참조다(클래스 레코드만 — 선언 subobject 초안은 비워 둔다).
+    // 레코드의 non-null Soft 참조다(값 경로 순).
     Span<const ClassDefaultsSoftReference> editorSoftReferences{};
     Span<const ClassDefaultsSoftReference> cookedSoftReferences{};
 };

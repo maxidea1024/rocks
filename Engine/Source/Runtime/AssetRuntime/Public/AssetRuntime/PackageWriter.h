@@ -279,8 +279,10 @@ struct PackageWriteOptions {
     // 쓴다(실패가 아니다 — 수는 PackageWriteResult::excludedReferences). weak 참조는 지금처럼
     // null이다. Required 위치면 Required 규칙으로 거부된다(InvalidArgument). 쿠킹 쓰기만 받는다.
     // 에디터 쓰기에서 비지 않았거나, 대표 에셋·패키지 자신·패키지 밖·죽은 handle이 있으면
-    // InvalidArgument다. 같은 handle의 중복, 다른 handle의 부분 트리에 든 handle, 이미 저장 불가로
-    // 빠지는 객체는 받는다. 비면 지금과 같은 byte다. 쓰는 동안 살아 있어야 한다.
+    // InvalidArgument다. 클래스가 선언한 subobject만 넣어도 그렇다(빼도 읽을 때 소유 객체가 다시
+    // 만든다 — 소유 객체를 뺀다). 같은 handle의 중복, 다른 handle의 부분 트리에 든 handle(소유
+    // 객체와 함께 넣은 선언 subobject도 든다), 이미 저장 불가로 빠지는 객체는 받는다. 비면 지금과
+    // 같은 byte다. 쓰는 동안 살아 있어야 한다.
     //
     // 사용 예(쿠킹 처리기 — 끈 렌더러를 뺀다):
     //   const ObjectHandle excluded[] = {renderer};

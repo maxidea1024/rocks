@@ -182,6 +182,8 @@ internal static class FileHashCacheTests
             Verify.Equal("Build time: 124 s (native.stability-check 45 s, prepare.source-snapshot 12 s)", BuildPhases.Summary(TimeSpan.FromSeconds(124),
                 [Step("prepare.source-snapshot", 12), Step("prepare.rules", 0.4), Step("native", 60), Step("native.stability-check", 45)]), "Long phases");
             Verify.Equal("Build time: 60 s (native 59 s)", BuildPhases.Summary(TimeSpan.FromSeconds(60), [Step("native", 59)]), "A native step without its parts");
+            Verify.Equal("Build time: 60 s (metadata.modules 8 s, metadata.prepare 2 s)", BuildPhases.Summary(TimeSpan.FromSeconds(60),
+                [Step("metadata.prepare", 2), Step("metadata.modules", 8), Step("metadata", 11)]), "A step with its parts");
             Verify.Equal("Build time: 1 s", BuildPhases.Summary(TimeSpan.FromSeconds(1), [Step("metadata", 0.9)]), "No long phase");
         });
     }

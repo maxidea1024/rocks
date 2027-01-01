@@ -51,7 +51,15 @@ TEST(FoliageEditor_PaintPressIsOneUndo) {
     CHECK(rig.Count() == BrushCount); // 찍는 것은 Tick이다
     rig.Tick();
     CHECK(rig.Count() > BrushCount && rig.editor.History().IsOpen());
+    // 팔레트의 수는 떼기 전에도 맞다. 수가 그대로면 화면을 다시 만들지 않는다.
+    const FoliageToolTypes& types = rig.session->Types();
+    const usize stamped = rig.Count();
+    CHECK(types.At(0).placed == stamped);
+    const uint64 revision = types.Revision();
+    rig.Tick();
     const usize painted = rig.Count();
+    CHECK(types.At(0).placed == painted);
+    CHECK((types.Revision() == revision) == (painted == stamped));
     rig.session->EndPress();
     CHECK(!rig.editor.History().IsOpen() && !rig.session->IsPressed());
     CHECK(rig.editor.Undo() && rig.Count() == 0);

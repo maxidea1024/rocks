@@ -39,7 +39,8 @@ public:
         return emSize_;
     }
     // 글꼴 높이다: ascent + descent와, 줄 위쪽에서 잰 칸의 아래 끝 가운데 가장 큰 값. 간격이 없을
-    // 때의 줄 높이이고 월드 글자의 크기 기준이다. 그릴 글자가 없는 글꼴이면 0일 수 있다.
+    // 때의 줄 높이이고 월드 글자의 크기 기준이다. 0이면 그릴 글자가 없는 글꼴로 친다
+    // (LayPrebakedText가 빈 배치를 준다).
     float Height() const noexcept {
         return height_;
     }
@@ -47,7 +48,7 @@ public:
     float Leading() const noexcept {
         return leading_;
     }
-    // 문자 사이에 늘 더하는 간격이다.
+    // 같은 줄의 글자 사이에 더하는 간격이다(공백류의 앞에는 더하지 않는다).
     int32 Kerning() const noexcept {
         return kerning_;
     }

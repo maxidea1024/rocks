@@ -138,8 +138,7 @@ struct DefaultsCounter final : Object {
     ROCKS_PROPERTY() int32 serial = 0;
 };
 
-// non-null Soft 기본값이다(참조 기본값은 null만 — NonNullReference). 경로가 빈 값이라 할당하지
-// 않는다.
+// non-null Soft 기본값이다(레코드가 Soft 목록에 담는다). 경로가 빈 값이라 할당하지 않는다.
 ROCKS_CLASS()
 struct DefaultsSoftLink final : Object {
     ROCKS_GENERATED_BODY()

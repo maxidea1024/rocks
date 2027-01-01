@@ -20,48 +20,16 @@ public static class SourceWorkingSet
     /// <c>XY 경로 NUL</c>이고 이름 변경·복사는 <c>XY 새경로 NUL 원래경로 NUL</c>이다(원래 경로는 작업 파일이 아니다).
     /// </summary>
     /// <exception cref="InvalidDataException">형식이 맞지 않는다.</exception>
-    public static IReadOnlyList<string> ParsePorcelain(string output)
-    {
-        var result = new List<string>();
-        string[] entries = output.Split('\0');
-        for (int index = 0; index < entries.Length; ++index)
-        {
-            string entry = entries[index];
-            if (entry.Length == 0)
-            {
-                continue;
-            }
-
-            // "XY " 뒤에 경로가 온다(상태 두 글자, 공백 하나).
-            const int PathOffset = 3;
-            if (entry.Length <= PathOffset || entry[2] != ' ')
-            {
-                throw new InvalidDataException("Unexpected git status entry: " + entry);
-            }
-
-            char staged = entry[0];
-            char unstaged = entry[1];
-            if (staged is 'R' or 'C' || unstaged is 'R' or 'C')
-            {
-                // 다음 항목은 원래 경로다.
-                ++index;
-            }
-
-            if (staged != ' ' || unstaged != ' ')
-            {
-                result.Add(entry[PathOffset..]);
-            }
-        }
-
-        return result;
-    }
+    public static IReadOnlyList<string> ParsePorcelain(string output) =>
+        [.. GitStatus.Parse(output).Where(entry => entry.Staged != ' ' || entry.Unstaged != ' ').Select(entry => entry.Path)];
 
     /// <summary>
     /// directory가 속한 git 작업 사본의 작업 파일을 정규 절대 경로 집합으로 돌려준다. 작업 사본이 아니면 빈 집합이고 notice로 한 번
-    /// 알린다. git이 없거나 status가 실패하면 <see cref="InvalidOperationException"/>이다.
+    /// 알린다. git이 없거나 status가 실패하면 <see cref="InvalidOperationException"/>이다. status가 있으면 그 작업 사본에서 방금 받은
+    /// <c>status --porcelain=v1 -z --untracked-files=all</c> 출력으로 보고 status를 다시 부르지 않는다.
     /// </summary>
     public static async Task<IReadOnlySet<string>> QueryAsync(string directory, IReadOnlyDictionary<string, string?>? environment,
-        CancellationToken cancellationToken, Action<string>? notice = null)
+        CancellationToken cancellationToken, Action<string>? notice = null, string? status = null)
     {
         var files = new HashSet<string>(NativeToolchains.PathComparer);
         ProcessResult top;
@@ -86,20 +54,32 @@ public static class SourceWorkingSet
         // 어떤 파일도 작업 파일로 잡히지 않는다. directory 기준으로 만들면 소스와 같은 철자다.
         string up = top.StdOut.Trim();
         string root = Path.GetFullPath(up.Length == 0 ? "." : up, Path.GetFullPath(directory));
-        ProcessResult status = await ProcessRunner.RunAsync(new("git",
-            ["--no-optional-locks", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all"], directory, environment, Timeout: NoTimeout),
-            cancellationToken);
-        if (status.ExitCode != 0)
+        if (status is null)
         {
-            throw new InvalidOperationException($"git status failed in {root} (exit code {status.ExitCode}); the working files are unknown. " +
-                "Fix the repository state or pass --adaptive off.\n" + status.StdErr);
+            ProcessResult result = await ProcessRunner.RunAsync(new("git",
+                ["--no-optional-locks", "-C", root, "status", "--porcelain=v1", "-z", "--untracked-files=all"], directory, environment, Timeout: NoTimeout),
+                cancellationToken);
+            if (result.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"git status failed in {root} (exit code {result.ExitCode}); the working files are unknown. " +
+                    "Fix the repository state or pass --adaptive off.\n" + result.StdErr);
+            }
+
+            status = result.StdOut;
         }
 
-        foreach (string relative in ParsePorcelain(status.StdOut))
+        foreach (string relative in ParsePorcelain(status))
         {
             files.Add(Path.GetFullPath(relative, root));
         }
 
         return files;
     }
+
+    /// <summary>
+    /// 작업 파일에서 빌드 출력(output 자신과 그 아래)을 뺀 집합이다. 출력은 편집하는 소스가 아니다. git이 무시하지 않는 폴더에 출력을 두면 메타 단계가
+    /// 만든 헤더가 작업 파일로 잡히는데, 그러면 status를 부른 때가 생성 앞인지 뒤인지에 따라 묶음 구성이 달라진다.
+    /// </summary>
+    public static IReadOnlySet<string> WithoutOutputs(IReadOnlySet<string> files, string output) =>
+        files.Where(file => !DirectoryPath.IsAtOrUnder(file, output)).ToHashSet(NativeToolchains.PathComparer);
 }

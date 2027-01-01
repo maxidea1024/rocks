@@ -51,7 +51,7 @@ fields #2 -> Door(Opened: 114, Peer: #1, Icon: ?, Got: none)
 load #5 #6 -> ok
 advance 0 -> ok (0 suspended)
   host release #5
-  resume #1 Door.on Start -> ok (6 steps)
+  resume #1 Door.on Start -> ok (7 steps)
   log info "started v2"
 fields #2 -> Door(Opened: 114, Peer: #1, Icon: ?, Got: none)
 fields #1 -> Door(Opened: 0, Peer: none, Icon: ?, Got: #6)
