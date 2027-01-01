@@ -5,6 +5,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/VolumetricFog.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -46,6 +47,10 @@ constexpr double SceneFogComposeBilinearThreshold = 0.1;
 constexpr double SceneFogComposeNearWeight = 0.75;
 // 합성 PS 깊이 경계 갈래의 거리 가중 배수(VolumetricCloudCompose.rsf)다.
 constexpr double SceneFogComposeWeightMultiplier = 1000.0;
+// 하늘 픽셀의 거리(km — 추적 깊이의 상한)다.
+constexpr double SceneFogComposeSkyKm = 65504.0;
+// min/max 합성 PS가 앞 깊이가 픽셀 뒤인 텍셀을 버리는 여유(km — VolumetricCloudCompose.rsf)다.
+constexpr double SceneFogComposeBehindKm = 0.001;
 // 합성 대조가 깊이 경계 갈래로 본 최소 픽셀 수다(상자 둘레 — 볼륨 안개 run은 격자 간격 8이라 적다).
 constexpr rocks::uint32 SceneFogMinimumEdges = 4;
 
@@ -61,6 +66,30 @@ double SceneFogHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index)
 bool SceneFogSkyPixel(const VolumetricCloudSceneReadback& run, rocks::int32 x,
                       rocks::int32 y) noexcept {
     return !VolumetricCloudSceneRayHitsBox(VolumetricCloudScenePixelRay(run, x + 0.5, y + 0.5));
+}
+
+// 불투명 판 run(44.5g절 VC8c 16)의 판 끝에서 이 거리(cm) 안에 닿는 픽셀 중심은 대조하지 않는다
+// (래스터 덮개가 반올림에 갈릴 수 있다).
+constexpr double SceneFogPlateEdgeMargin = 5.0;
+
+// 합성 PS가 보는 픽셀 (x, y)의 거리(km — 하늘은 추적 깊이 상한)다. 불투명 판 run은 판 아랫면까지의
+// 거리이고, 판 끝에 너무 가까우면 음수다. 가림 상자에 닿는 픽셀도 음수다(경계 갈래는 상자 밖만
+// 본다).
+double SceneFogPixelKm(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                       rocks::int32 y) noexcept {
+    if (!VolumetricCloudSceneFogPlate(run.mode)) {
+        return SceneFogSkyPixel(run, x, y) ? SceneFogComposeSkyKm : -1.0;
+    }
+
+    const rocks::Vec3d direction = VolumetricCloudScenePixelRay(run, x + 0.5, y + 0.5);
+    const double distance = VolumetricCloudFogPlateBottom / direction.z;
+    const double along =
+        rocks::Dot(direction * distance, VolumetricCloudFogPlateAxis) - VolumetricCloudFogPlateEdge;
+    if (rocks::math::Abs(along) < SceneFogPlateEdgeMargin) {
+        return -1.0;
+    }
+
+    return along > 0.0 ? distance / SceneFogKmToCm : SceneFogComposeSkyKm;
 }
 
 bool SceneFogSameBytes(const rocks::Array<rocks::uint8>& left,
@@ -184,6 +213,9 @@ struct SceneFogResult {
     rocks::uint32 edges = 0;
     // 그 가운데 min/max 합성의 가까운 물체 갈래로 대조한 픽셀 수다.
     rocks::uint32 nearEdges = 0;
+    // min/max 합성의 깊이 가중 갈래 가운데 불투명 판에 닿은 픽셀과 하늘 픽셀 수다(44.5g절 VC8c 19).
+    rocks::uint32 plateEdges = 0;
+    rocks::uint32 skyEdges = 0;
     double worst = 0.0;
 };
 
@@ -286,68 +318,135 @@ SceneFogResult SceneFogCompare(const char* label, const VolumetricCloudSceneRead
     return result;
 }
 
-// min/max 합성 PS(44.5g절 VC8c)의 bilinear로 가는 깊이 범위(km)다.
+// min/max 합성 PS(44.5g절 VC8c)가 깊이 경계로 보는 깊이 범위(km)다.
 constexpr double SceneFogComposeMinMaxRangeKm = 1.0;
-// min/max 합성 PS의 가까운 물체 갈래(44.5g절 VC8c 9)의 상대 깊이 차 가중 배수다.
+// min/max 합성 PS의 깊이 가중 갈래(44.5g절 VC8c 9·19)의 상대 깊이 차 가중 배수와, 거리로 맞추는
+// 투과율의 아래 끝·바뀜 문턱이다.
 constexpr double SceneFogComposeNearDepthMultiplier = 300.0;
-// 하늘 픽셀의 거리(km — 추적 깊이의 상한)다.
-constexpr double SceneFogComposeSkyKm = 65504.0;
+constexpr double SceneFogComposeMinTransmittance = 0.0001;
+constexpr double SceneFogComposeMinTransmittanceDelta = 0.00001;
 
-// min/max 합성 PS의 갈래와 경계 갈래에서 고른 텍셀이다: 경계인가, 가까운 물체 갈래인가, 고른
-// 모서리(corners 번호), closest 색인가, 고른 깊이(km)다.
-struct SceneFogMinMaxPick {
+// min/max 합성 PS의 갈래다: 깊이 가중 갈래인가(edge), 가까운 물체 때문인가, 넷의 앞 깊이가 모두
+// 픽셀 뒤라 PS가 덮지 않는 픽셀인가다.
+struct SceneFogMinMaxBranch {
     bool edge = false;
     bool nearSurface = false;
-    rocks::uint32 corner = 0;
-    bool closest = false;
-    double depthKm = 0.0;
+    bool hidden = false;
 };
 
-// 하늘 픽셀의 min/max 합성 갈래다(44.5g절 VC8c — UE :1257–1370). corners는 (기준, x 이웃, y 이웃,
-// 대각) 재구성 텍셀이다. 넷 모두 앞 깊이 ≤ closest이고 (깊이 범위 < 1 km이거나 모든 깊이 ≥ 끄는
-// 거리)면 bilinear, 아니면 넷의 furthest·closest 가운데 픽셀 거리(하늘 — 어느 깊이보다 멀다)에
-// 가장 가까운 것, 곧 가장 먼 것을 PS 순서(기준, x 이웃, 대각, y 이웃 — 각각 furthest 다음
-// closest, 같으면 앞의 것)로 고른다. closest 하나라도 끄는 거리 안이면 가까운 물체 갈래다(VC8c 9).
-SceneFogMinMaxPick SceneFogPickMinMax(const VolumetricCloudSceneReadback& late,
-                                      const rocks::usize (&corners)[4]) noexcept {
-    const rocks::uint32 order[4] = {0, 1, 3, 2};
+// 거리가 pixelKm인 픽셀의 min/max 합성 갈래다(44.5g절 VC8c 9·19). corners는 (기준, x 이웃, y 이웃,
+// 대각) 재구성 텍셀이다. closest 하나라도 끄는 거리 안이거나 넷의 깊이 범위가 1 km 이상이면 깊이
+// 가중이다. 범위가 좁으면 넷 모두 앞 깊이 ≤ closest일 때 bilinear, 모두 픽셀 뒤면 덮지 않고, 그
+// 밖에는 깊이 가중이다. Deferred의 물 픽셀은 가까운 물체가 없으면 언제나 bilinear다(VC8c 16 — 물 판
+// run은 모든 픽셀이 물이다).
+SceneFogMinMaxBranch SceneFogBranchMinMax(const VolumetricCloudSceneReadback& late,
+                                          const rocks::usize (&corners)[4],
+                                          double pixelKm) noexcept {
     const double disableKm =
         static_cast<double>(late.cloudSettings.minDistanceKmToDisableDisocclusion);
-    SceneFogMinMaxPick pick;
-    bool first = true;
+    SceneFogMinMaxBranch branch;
     bool allFront = true;
-    bool allFar = true;
+    bool allBehind = true;
     double low = 1.0e30;
     double high = 0.0;
-    for (const rocks::uint32 corner : order) {
-        const rocks::usize texel = corners[corner];
+    for (const rocks::usize texel : corners) {
         const double frontKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4);
-        const double sceneKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 1);
         const double closestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 2);
         const double furthestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 3);
         allFront = allFront && frontKm <= closestKm;
-        allFar =
-            allFar && sceneKm >= disableKm && closestKm >= disableKm && furthestKm >= disableKm;
-        pick.nearSurface = pick.nearSurface || closestKm < disableKm;
+        allBehind = allBehind && frontKm > pixelKm + SceneFogComposeBehindKm;
+        branch.nearSurface = branch.nearSurface || closestKm < disableKm;
         low = rocks::math::Min(low, rocks::math::Min(closestKm, furthestKm));
         high = rocks::math::Max(high, rocks::math::Max(closestKm, furthestKm));
-        if (first || furthestKm > pick.depthKm) {
-            pick.corner = corner;
-            pick.closest = false;
-            pick.depthKm = furthestKm;
-            first = false;
-        }
-
-        if (closestKm > pick.depthKm) {
-            pick.corner = corner;
-            pick.closest = true;
-            pick.depthKm = closestKm;
-        }
     }
 
-    pick.edge =
-        pick.nearSurface || !(allFront && (high - low < SceneFogComposeMinMaxRangeKm || allFar));
-    return pick;
+    const bool water = VolumetricCloudSceneFogWater(late.mode);
+    const bool depthEdge =
+        branch.nearSurface || (!water && high - low >= SceneFogComposeMinMaxRangeKm);
+    branch.hidden = !depthEdge && allBehind;
+    branch.edge = depthEdge || (!water && !allFront);
+    return branch;
+}
+
+// 앞 결과 low와 뒤 결과 high 사이 fraction 거리의 (휘도,
+// 투과율)이다(VolumetricCloudComposeBetween).
+rocks::Vec4d SceneFogBetween(const rocks::Vec4d& low, const rocks::Vec4d& high,
+                             double fraction) noexcept {
+    const double lowT = rocks::math::Max(low.w, SceneFogComposeMinTransmittance);
+    const double highT = rocks::math::Clamp(high.w, SceneFogComposeMinTransmittance, lowT);
+    const double drop = lowT - highT;
+    const double weight = drop > SceneFogComposeMinTransmittanceDelta
+                              ? (lowT - lowT * pow(highT / lowT, fraction)) / drop
+                              : fraction;
+    return low + (high - low) * rocks::math::Clamp(weight, 0.0, 1.0);
+}
+
+// 구간 끝 깊이가 끄는 거리 이상이면 구름 앞 깊이의 두 배를 구름의 끝으로 본다
+// (VolumetricCloudComposeEnd).
+double SceneFogComposeEnd(double startKm, double endKm, double frontKm, double disableKm) noexcept {
+    const double lowKm = startKm + SceneFogComposeBehindKm;
+    return endKm < disableKm
+               ? endKm
+               : rocks::math::Clamp(2.0 * frontKm, lowKm, rocks::math::Max(endKm, lowKm));
+}
+
+// 재구성 텍셀의 구름을 픽셀 거리까지로 맞춘 (휘도, 투과율)이다(VolumetricCloudComposeAt).
+rocks::Vec4d SceneFogComposeAt(const VolumetricCloudSceneReadback& late, rocks::usize texel,
+                               double pixelKm) noexcept {
+    const auto load = [texel](const rocks::Array<rocks::uint8>& bytes) noexcept {
+        return rocks::Vec4d(SceneFogHalf(bytes, texel * 4), SceneFogHalf(bytes, texel * 4 + 1),
+                            SceneFogHalf(bytes, texel * 4 + 2), SceneFogHalf(bytes, texel * 4 + 3));
+    };
+    const double disableKm =
+        static_cast<double>(late.cloudSettings.minDistanceKmToDisableDisocclusion);
+    const rocks::Vec4d depth = load(late.reconstructDepthMinMax);
+    const rocks::Vec4d closest = load(late.reconstructSecondary);
+    const rocks::Vec4d furthest = load(late.reconstructColor);
+    if (pixelKm >= depth.w) {
+        return furthest;
+    }
+
+    if (pixelKm <= depth.z) {
+        const double endKm = SceneFogComposeEnd(0.0, depth.z, depth.x, disableKm);
+        return SceneFogBetween(rocks::Vec4d(0.0, 0.0, 0.0, 1.0), closest,
+                               rocks::math::Clamp(pixelKm / endKm, 0.0, 1.0));
+    }
+
+    const double endKm = SceneFogComposeEnd(depth.z, depth.w, depth.x, disableKm);
+    return SceneFogBetween(closest, furthest,
+                           rocks::math::Clamp((pixelKm - depth.z) / (endKm - depth.z), 0.0, 1.0));
+}
+
+// 깊이 가중 갈래의 가중이다(VolumetricCloudComposeWeighted): bilinear 가중 ÷ (1 + 300 × 상대 깊이
+// 차)의 정규화이고, 넷 어디에도 픽셀의 깊이가 없으면 픽셀까지 닿은 광선을 고르게 쓴다.
+void SceneFogDepthWeights(const VolumetricCloudSceneReadback& late,
+                          const rocks::usize (&corners)[4], double pixelKm,
+                          double (&weights)[4]) noexcept {
+    double gaps[4] = {};
+    bool allApart = true;
+    for (rocks::uint32 corner = 0; corner < 4; ++corner) {
+        const rocks::usize texel = corners[corner];
+        const double closestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 2);
+        const double furthestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 3);
+        gaps[corner] = rocks::math::Min(rocks::math::Abs(pixelKm - closestKm),
+                                        rocks::math::Abs(pixelKm - furthestKm));
+        allApart = allApart && gaps[corner] > pixelKm * SceneFogComposeBilinearThreshold;
+    }
+
+    double total = 0.0;
+    for (rocks::uint32 corner = 0; corner < 4; ++corner) {
+        const double furthestKm =
+            SceneFogHalf(late.reconstructDepthMinMax, corners[corner] * 4 + 3);
+        const double gap = allApart ? rocks::math::Max(pixelKm - furthestKm, 0.0) : gaps[corner];
+        weights[corner] /= gap / rocks::math::Max(pixelKm, SceneFogComposeBehindKm) *
+                               SceneFogComposeNearDepthMultiplier +
+                           1.0;
+        total += weights[corner];
+    }
+
+    for (double& weight : weights) {
+        weight /= total;
+    }
 }
 
 // 늦은 적용 합성 대조(설명은 머리 주석 (4)): 홀수 픽셀은 합성 PS의 bilinear 갈래(이웃 넷 추적
@@ -355,10 +454,9 @@ SceneFogMinMaxPick SceneFogPickMinMax(const VolumetricCloudSceneReadback& late,
 // 깊이 차가 최댓값의 0.1 넘게)에서는 최댓값과의 거리 가중(1 / (차 × 1000 + 1) 정규화)으로 섞은
 // 색·앞 깊이에 그 픽셀 방향 안개를 덮는다. 넷이 모두 구름(투과율 < 0.99)인 픽셀만 본다(상자 텍셀은
 // 구름이 없다 — 하늘 픽셀이라 픽셀 거리는 넷의 추적 깊이 최댓값이다). min/max 합성(44.5g절
-// VC8c)은 갈래를 SceneFogPickMinMax로 정하고, 경계 갈래는 고른 텍셀의 색(closest면 closest 색)에
-// 그 텍셀의 전체 해상도 픽셀(2 × 텍셀) 방향 안개를 고른 깊이로 덮는다. 가까운 물체 갈래는 넷의
-// furthest 색(하늘 픽셀은 어느 furthest보다 앞이 아니다)을 bilinear 가중 ÷ (1 + 300 × 상대 깊이
-// 차)로 평균하고, 같은 가중의 앞 깊이로 픽셀 자리에서 안개를 덮는다.
+// VC8c)은 갈래를 SceneFogBranchMinMax로 정하고, 깊이 가중 갈래(VC8c 9·19)는 넷의 색을 픽셀
+// 거리까지로 맞춰(SceneFogComposeAt) SceneFogDepthWeights로 평균하며, 같은 가중의 앞 깊이(픽셀
+// 거리까지)로 이 픽셀에서 안개를 덮는다.
 SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSceneReadback& late,
                                       const VolumetricCloudSceneReadback& background) noexcept {
     SceneFogResult result;
@@ -408,28 +506,22 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
             // 하늘 픽셀의 거리는 넷의 추적 깊이 최댓값이다 — 차가 그 0.1을 넘으면 거리 가중 갈래다.
             // 경계 갈래는 상자 둘레 하늘 픽셀(상자 텍셀이 섞여도 가중이 작다)도 보고, bilinear
             // 갈래는 넷이 모두 구름인 픽셀만 본다.
-            const SceneFogMinMaxPick pick =
-                late.minMax ? SceneFogPickMinMax(late, corners) : SceneFogMinMaxPick{};
+            const double pixelKm = SceneFogPixelKm(late, x, y);
+            const SceneFogMinMaxBranch branch =
+                late.minMax ? SceneFogBranchMinMax(late, corners,
+                                                   pixelKm >= 0.0 ? pixelKm : SceneFogComposeSkyKm)
+                            : SceneFogMinMaxBranch{};
             const double spread = farthest - nearest;
             const bool edge =
-                late.minMax ? pick.edge : spread > SceneFogComposeBilinearThreshold * farthest;
-            if (edge ? !SceneFogSkyPixel(late, x, y) : !cloudy) {
+                late.minMax ? branch.edge : spread > SceneFogComposeBilinearThreshold * farthest;
+            const bool drawn = pixelKm >= 0.0 && !branch.hidden;
+            if (edge ? !drawn : !cloudy || (VolumetricCloudSceneFogPlate(late.mode) && !drawn)) {
                 continue;
             }
-            if (edge && late.minMax && pick.nearSurface) {
-                // 하늘 픽셀의 거리는 추적 깊이 상한이고, furthest가 하늘인 텍셀의 깊이 차는 0이다.
-                double total = 0.0;
-                for (rocks::uint32 corner = 0; corner < 4; ++corner) {
-                    const double furthestKm =
-                        SceneFogHalf(late.reconstructDepthMinMax, corners[corner] * 4 + 3);
-                    const double gap = (SceneFogComposeSkyKm - furthestKm) / SceneFogComposeSkyKm;
-                    weights[corner] /= gap * SceneFogComposeNearDepthMultiplier + 1.0;
-                    total += weights[corner];
-                }
 
-                for (double& weight : weights) {
-                    weight /= total;
-                }
+            const bool weighted = edge && late.minMax;
+            if (weighted) {
+                SceneFogDepthWeights(late, corners, pixelKm, weights);
             }
 
             if (edge && !late.minMax) {
@@ -448,31 +540,25 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
 
             double rgbt[4] = {};
             double frontKm = 0.0;
-            // 안개를 덮는 픽셀 위치다(bilinear·거리 가중은 이 픽셀 중심).
-            double fogX = x + 0.5;
-            double fogY = y + 0.5;
-            if (edge && late.minMax && !pick.nearSurface) {
-                const rocks::usize texel = corners[pick.corner];
-                const rocks::Array<rocks::uint8>& source =
-                    pick.closest ? late.reconstructSecondary : late.reconstructColor;
-                for (rocks::uint32 channel = 0; channel < 4; ++channel) {
-                    rgbt[channel] = SceneFogHalf(source, texel * 4 + channel);
-                }
+            const double fogX = x + 0.5;
+            const double fogY = y + 0.5;
+            for (rocks::uint32 corner = 0; corner < 4; ++corner) {
+                const rocks::usize texel = corners[corner];
+                const rocks::Vec4d cloud =
+                    weighted ? SceneFogComposeAt(late, texel, pixelKm)
+                             : rocks::Vec4d(SceneFogHalf(late.reconstructColor, texel * 4),
+                                            SceneFogHalf(late.reconstructColor, texel * 4 + 1),
+                                            SceneFogHalf(late.reconstructColor, texel * 4 + 2),
+                                            SceneFogHalf(late.reconstructColor, texel * 4 + 3));
+                rgbt[0] += weights[corner] * cloud.x;
+                rgbt[1] += weights[corner] * cloud.y;
+                rgbt[2] += weights[corner] * cloud.z;
+                rgbt[3] += weights[corner] * cloud.w;
+                frontKm += weights[corner] * SceneFogHalf(late.reconstructDepth, texel * 2);
+            }
 
-                frontKm = pick.depthKm;
-                const rocks::usize row = static_cast<rocks::usize>(half.x);
-                fogX = SceneFogHalfScale * static_cast<double>(texel % row);
-                fogY = SceneFogHalfScale * static_cast<double>(texel / row);
-            } else {
-                for (rocks::uint32 corner = 0; corner < 4; ++corner) {
-                    const rocks::usize texel = corners[corner];
-                    for (rocks::uint32 channel = 0; channel < 4; ++channel) {
-                        rgbt[channel] += weights[corner] *
-                                         SceneFogHalf(late.reconstructColor, texel * 4 + channel);
-                    }
-
-                    frontKm += weights[corner] * SceneFogHalf(late.reconstructDepth, texel * 2);
-                }
+            if (weighted) {
+                frontKm = rocks::math::Min(frontKm, pixelKm);
             }
 
             if (!(rgbt[3] < SceneFogCloudTransmittance)) {
@@ -533,15 +619,20 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
             result.effective += pixelEffective ? 1u : 0u;
             result.ordered += pixelOrdered ? 1u : 0u;
             result.edges += edge ? 1u : 0u;
-            result.nearEdges += edge && pick.nearSurface ? 1u : 0u;
+            result.nearEdges += weighted && branch.nearSurface ? 1u : 0u;
+            const bool onPlate = pixelKm < SceneFogComposeSkyKm;
+            result.plateEdges += weighted && onPlate ? 1u : 0u;
+            result.skyEdges += weighted && !onPlate ? 1u : 0u;
         }
     }
 
     printf("    scene CL fog %s compose: %u pixels (%u changed > %.0f%%, %u split by the order, %u "
-           "under the local volume, %u on the depth edge branch, %u of them near a surface), %u "
-           "mismatches, worst %g x tolerance\n",
+           "under the local volume, %u on the depth edge branch, %u of them near a surface, %u "
+           "of the weighted pixels on the plate, %u on the sky), %u mismatches, worst %g x "
+           "tolerance\n",
            label, result.compared, result.effective, SceneFogEffectRatio * 100.0, result.ordered,
-           result.localCovered, result.edges, result.nearEdges, result.mismatches, result.worst);
+           result.localCovered, result.edges, result.nearEdges, result.plateEdges, result.skyEdges,
+           result.mismatches, result.worst);
     for (const rocks::render::LocalFogVolumeInstance& instance :
          late.localFogVolumes.instances.View()) {
         const rocks::Vec3d toCenter = instance.center.TryNormalize().Value();
@@ -722,12 +813,38 @@ void CheckVolumetricCloudFogScene(
     check(SceneFogComposePasses(SceneFogComposeCompare("late", late, background)),
           "scene CL late fog composes the CPU height fog over the reconstructed clouds");
 
-    // 끄는 거리 0(가까운 물체 갈래 없음 — 44.5g절 VC8c 9)이면 경계가 UE처럼 텍셀 하나를 고른다.
+    // 끄는 거리 0(가까운 물체 없음 — 44.5g절 VC8c 9)이어도 깊이 경계는 깊이로 가중한다(VC8c 19).
     const VolumetricCloudSceneReadback& lateFar = runs[13];
     const SceneFogResult farComposed =
         SceneFogComposeCompare("late without near surfaces", lateFar, background);
     check(SceneFogComposePasses(farComposed) && farComposed.nearEdges == 0,
-          "scene CL late fog composes the picked texel at depth edges without a disable distance");
+          "scene CL late fog weighs the neighbouring texels by depth at edges beyond the disable "
+          "distance");
+
+    // 가까운 구름 뒤의 먼 물과 구름 속 판의 끝이다(44.5g절 VC8c 16). min/max가 아닌
+    // backend(OpenGL)는 다른 합성 PS라 대조하지 않는다.
+    const VolumetricCloudSceneReadback& lateWater = runs[14];
+    const VolumetricCloudSceneReadback& latePlate = runs[16];
+    check(lateWater.minMax == lateWater.minMaxExpected &&
+              latePlate.minMax == latePlate.minMaxExpected,
+          "scene CL late fog depth runs reconstruct the minimum and maximum depths");
+    if (lateWater.minMax) {
+        const SceneFogResult waterComposed =
+            SceneFogComposeCompare("late over far water", lateWater, runs[15]);
+        check(SceneFogPasses(waterComposed) && waterComposed.edges == 0,
+              "scene CL late fog over deferred water uses the cloud distance, not the water "
+              "distance");
+    }
+
+    if (latePlate.minMax) {
+        const SceneFogResult plateComposed =
+            SceneFogComposeCompare("late at a plate edge", latePlate, runs[17]);
+        check(SceneFogComposePasses(plateComposed) &&
+                  plateComposed.plateEdges >= SceneFogMinimumEdges &&
+                  plateComposed.skyEdges >= SceneFogMinimumEdges,
+              "scene CL late fog at a plate edge fits the clouds to the distance of the plate and "
+              "of the sky");
+    }
 
     // (5) 추적 안 볼륨 안개와 지역 안개 볼륨이다(44.5g절 VC8d — CS 추적만 지역 안개를 덮고, PS
     // 갈래는 UE처럼 읽지 않는다).

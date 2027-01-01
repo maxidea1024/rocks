@@ -9438,8 +9438,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
     if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
-        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable) {
+        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable ||
+        VolumetricCloudSceneFogPlate(mode)) {
         desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
+    } else if (VolumetricCloudSceneFogWater(mode)) {
+        // 물 판 run(44.5g절 VC8c 16)은 물이 끄는 거리 안이다.
+        desc.volumetricCloud.minDistanceKmToDisableDisocclusion = VolumetricCloudFogWaterDisableKm;
     }
 
     // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
@@ -9535,7 +9539,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     }
 
     // 물 위 구름 run(44.5f절 VC6j)은 가림 상자가 물 상자다.
-    if (VolumetricCloudSceneWater(mode)) {
+    if (VolumetricCloudSceneWater(mode) || VolumetricCloudSceneFogWater(mode)) {
         boxTestMaterial = TestMaterial::Water;
     }
 
@@ -9560,11 +9564,26 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
     }
 
-    if (cloudOnTranslucent) {
+    if (cloudOnTranslucent || VolumetricCloudSceneFogWater(mode)) {
         instance.desc.localToWorld =
             Mat4d::Scale(VolumetricCloudSceneCloudPlateHalf * (1.0 / SimpleSceneCubeHalf)) *
             Mat4d::Translation(VolumetricCloudSceneCloudPlateCenter);
         instance.desc.actorWorldPosition = VolumetricCloudSceneCloudPlateCenter;
+    }
+
+    // 불투명 판 run(44.5g절 VC8c 16)은 구름 층 안에 끝이 화면 격자와 비스듬한 판을 둔다.
+    if (VolumetricCloudSceneFogPlate(mode)) {
+        const Vec3d axis = VolumetricCloudFogPlateAxis;
+        const Vec3d center =
+            axis * (VolumetricCloudFogPlateEdge + VolumetricCloudFogPlateHalf.x) +
+            Vec3d(0.0, 0.0, VolumetricCloudFogPlateBottom + VolumetricCloudFogPlateHalf.z);
+        const Mat4d rotation =
+            Mat4d::FromRows(Vec4d(axis.x, axis.y, 0.0, 0.0), Vec4d(-axis.y, axis.x, 0.0, 0.0),
+                            Vec4d(0.0, 0.0, 1.0, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0));
+        instance.desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudFogPlateHalf * (1.0 / SimpleSceneCubeHalf)) * rotation *
+            Mat4d::Translation(center);
+        instance.desc.actorWorldPosition = center;
     }
 
     instance.desc.flags = render::RenderInstanceVisible;
@@ -35375,8 +35394,11 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
     Allocator& allocator = target.allocator;
     // 장면 CL 안개(44.5f절 VC6b): 기운 추적 안·모든 픽셀·시간 늦게·시간 추적 안·구름 없는 안개,
-    // 볼륨 안개·지역 안개 볼륨 run(설명은 VolumetricCloudSceneMode)이다.
+    // 볼륨 안개·지역 안개 볼륨, 끄는 거리 0, 물 판·불투명 판 run(설명은
+    // VolumetricCloudSceneMode)이다.
     VolumetricCloudSceneReadback fogRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -35397,7 +35419,11 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
                                                  VolumetricCloudSceneMode::NoCloudVolumetricFog,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogInto,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogNotInto,
-                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable};
+                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable,
+                                                 VolumetricCloudSceneMode::CloudFogLateWater,
+                                                 VolumetricCloudSceneMode::NoCloudFogWater,
+                                                 VolumetricCloudSceneMode::CloudFogLatePlate,
+                                                 VolumetricCloudSceneMode::NoCloudFogPlate};
     static_assert(sizeof(fogModes) / sizeof(fogModes[0]) == VolumetricCloudFogSceneRunCount);
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 
@@ -35673,7 +35699,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
     RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
 
-    CheckVolumetricCloudScene(cloudRuns, &Check);
+    CheckVolumetricCloudScene(cloudRuns, target.allocator, &Check);
     RunVolumetricCloudAerialScenes(target, cloudRuns);
     RunVolumetricCloudFogScenes(target, cloudRuns);
     RunVolumetricCloudShadowScenes(target, cloudRuns);

@@ -8,6 +8,7 @@
 
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Math/ScalarMath.rsh"
+#include "/Engine/Shared/VolumetricCloudReconstructDefinitions.h"
 
 static const float VolumetricCloudReconstructKilometersToCentimeters = 100000.0;
 static const float VolumetricCloudReconstructCentimetersToKilometers = 0.00001;
@@ -229,7 +230,8 @@ VolumetricCloudReconstructNear VolumetricCloudReconstructGatherNear(uint2 pixel,
     return gathered;
 }
 
-// 이번 표본과 같은 자리의 history가 얼마나 다른지 이웃 아홉의 평균으로 센 값이다(44.5g절 VC8c 15).
+// 이번 표본과 같은 자리의 history가 얼마나 다른지 이웃 아홉의 평균으로 센 값 가운데 history에 더할 몫이다(44.5g절
+// VC8c 15·17).
 struct VolumetricCloudReconstructShift {
     float4 color;
     float4 closest;
@@ -260,14 +262,14 @@ VolumetricCloudReconstructShift VolumetricCloudReconstructGatherShift(uint2 pixe
         const float4 deltaClosest =
             traceSecondary.Load(texel) - historySecondary.SampleLevel(historySecondarySampler, uv, 0.0) * exposure;
         if (all(difference <= similar) && IsFiniteValue(delta) && IsFiniteValue(deltaClosest)) {
-            const float weight = exp(-0.5 * dot(toSample, toSample));
+            const float weight = exp(-VOLUMETRIC_CLOUD_RECONSTRUCT_SHIFT_FALLOFF * dot(toSample, toSample));
             shift.color += delta * weight;
             shift.closest += deltaClosest * weight;
             total += weight;
         }
     }
 
-    const float scale = total > 0.0 ? 1.0 / total : 0.0;
+    const float scale = total > 0.0 ? VOLUMETRIC_CLOUD_RECONSTRUCT_SHIFT_SHARE / total : 0.0;
     shift.color *= scale;
     shift.closest *= scale;
     return shift;
@@ -359,9 +361,10 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
                 const float4 historyClosest = historySecondary.SampleLevel(historySecondarySampler, historyUv, 0.0);
                 color = float4(history.rgb * cloudReconstructHistory.x, history.a);
                 secondary = float4(historyClosest.rgb * cloudReconstructHistory.x, historyClosest.a);
-                [branch] if (min(newDepth.x, historyDepthValue.x) < VolumetricCloudReconstructMaxDepthKm) {
+                [branch] if (!gather && min(newDepth.x, historyDepthValue.x) < VolumetricCloudReconstructMaxDepthKm) {
                     // 앞의 옅은 구름이 걷히는 것처럼 밝기가 함께 바뀌면, 추적한 자리만 새 값이 되어 네 픽셀 간격의
-                    // 점이 남는다. 같은 자리의 평균이 바뀐 만큼 history를 옮긴다(44.5g절 VC8c 15).
+                    // 점이 남는다. 같은 자리의 평균이 바뀐 만큼 history를 옮긴다(44.5g절 VC8c 15). 가까운 구름은
+                    // 아래에서 이웃 범위로 자르고, 새 표본을 조금씩만 섞어 옮긴 무늬가 프레임마다 커지므로 옮기지 않는다(17).
                     const VolumetricCloudReconstructShift shift =
                         VolumetricCloudReconstructGatherShift(pixel, tracePixel, historyUv, newDepth);
                     if (IsFiniteValue(color) && IsFiniteValue(secondary)) {
