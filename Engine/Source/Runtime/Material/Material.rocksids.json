@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::FontParameterOverride::font",
+      "id": "70c0328d6c43408dbbfec306e25c1d23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontParameterOverride::key",
+      "id": "ceb14e111069488c8c0c4ed5e9f4639c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontParameterOverride::page",
+      "id": "c064f3fc1fd046fd94e87b2ceb1fa189",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaskPhysicalMaterials::black",
       "id": "456806bacd504b70ab973c36203aec3e",
       "aliases": [],
@@ -1160,6 +1181,13 @@
       "kind": "field",
       "name": "rocks::UserSceneTextureOverride::value",
       "id": "5d7a7ff0127d41c1aff1f3bdaaf71bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontParameterOverride",
+      "id": "37fcf538c6eb4093921b81cd296340ff",
       "aliases": [],
       "retired": false
     },

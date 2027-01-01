@@ -361,7 +361,10 @@ TEST(MaterialInstanceDetails_TextureWarning) {
             panel.Find({ParameterRoot, "Texture Parameter Values", "Albedo"}), item));
         return item;
     };
-    CHECK(!describe().nameWarning.text.IsValid());
+    const ui::PropertyGridItem unset = describe();
+    CHECK(!unset.nameWarning.text.IsValid());
+    auto plain = ResolveText(unset.toolTip.text, TextContextSnapshot::Source());
+    REQUIRE(plain);
 
     REQUIRE(bench.Set(bench.instances->RowObject(row), "texture.assetId", bench.Asset(NewTextureId))
                 .IsSuccess());
@@ -371,11 +374,8 @@ TEST(MaterialInstanceDetails_TextureWarning) {
         "The material samples this texture as Color, but its settings are for Normal.";
     ui::PropertyGridItem item = describe();
     CHECK(panel.Shows(item.nameWarning, Warning) && !item.nameWarningIsError);
-    auto toolTip = ResolveText(item.toolTip.text, TextContextSnapshot::Source());
-    REQUIRE(toolTip);
-    const StringView whole = toolTip.Value().value.View();
-    REQUIRE(whole.ByteCount() > Warning.ByteCount());
-    CHECK(StringView(whole.Data(), Warning.ByteCount()) == Warning);
+    // 경고는 행에서 다 보이므로 툴팁은 그대로다.
+    CHECK(panel.Shows(item.toolTip, plain.Value().value.View()));
 
     REQUIRE(configure(TextureCompressionSettings::Default));
     panel.details->Update();

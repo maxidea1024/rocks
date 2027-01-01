@@ -4,6 +4,7 @@
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialNodeLibraryListener.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
@@ -427,6 +428,36 @@ TEST(MaterialNodeLibrary_AssetReferencePaths) {
     const Span<const MaterialNodeDefinition> lists[] = {nodes};
     auto registered = library.Register(Group("References", lists));
     CHECK(registered.IsOk());
+}
+
+// 페이지 필드는 Font 참조에만, 그리고 반드시 준다. 최상위 int32 속성이다(Docs/Design/MaterialSystem
+// 6.15절).
+TEST(MaterialNodeLibrary_ChecksFontPageField) {
+    constexpr MaterialAssetReferenceRole FontRole = MaterialAssetReferenceRole::Font;
+    constexpr MaterialAssetReferenceRole TextureRole = MaterialAssetReferenceRole::Texture;
+    const struct {
+        MaterialAssetReferenceField field;
+        bool accepted;
+    } cases[] = {
+        {{.field = "font", .role = FontRole}, false},
+        {{.field = "font", .role = FontRole, .pageField = "none"}, false},
+        {{.field = "font", .role = FontRole, .pageField = "font"}, false},
+        {{.field = "font", .role = FontRole, .pageField = "shared"}, false},
+        {{.field = "font", .role = TextureRole, .pageField = "fontTexturePage"}, false},
+        {{.field = "font", .role = FontRole, .pageField = "fontTexturePage"}, true},
+    };
+    for (const auto& testCase : cases) {
+        SystemAllocator allocator;
+        MaterialNodeLibrary library(allocator);
+        const MaterialNodeDefinition nodes[] = {
+            LibraryNode("Test.Font")
+                .Properties(&GeneratedType<FontSampleParameterProperties>::Schema)
+                .AssetReferences(Span<const MaterialAssetReferenceField>(&testCase.field, 1))};
+        const Span<const MaterialNodeDefinition> lists[] = {nodes};
+        auto registered = library.Register(Group("Font", lists));
+        CHECK(registered.IsOk() == testCase.accepted);
+        CHECK(testCase.accepted || registered.Error() == ErrorCode::InvalidArgument);
+    }
 }
 
 // 핀 원소 선언은 id가 있는 struct 배열이고 이름과 에셋 필드도 그 원소의 것이다(Docs/Design/

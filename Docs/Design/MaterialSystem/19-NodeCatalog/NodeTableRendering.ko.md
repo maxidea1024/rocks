@@ -210,8 +210,8 @@
 | UE 5.8 | Rocks 노드 | 상태 | 단계 | 공급·선행 | 비고 |
 |---|---|---|---|---|---|
 | `UMaterialExpressionFontSignedDistance` | `Material.FontSignedDistance` | 구현 | MS2b | `ui` | UserInterface 영역 전용 |
-| `UMaterialExpressionFontSample` | `Material.FontSample` | TODO | MS2c | `MPQ-Font` | Font FT7 |
-| `UMaterialExpressionFontSampleParameter` | `Material.FontSampleParameter` | TODO | MS2c | `MPQ-Font` | Font FT7 |
+| `UMaterialExpressionFontSample` | `Material.FontSample` | 구현 | MS2c | — | 미리 구운 글꼴의 페이지([6.15절](../06-IR/FontSamples.ko.md)) |
+| `UMaterialExpressionFontSampleParameter` | `Material.FontSampleParameter` | 구현 | MS2c | — | 미리 구운 글꼴의 페이지([6.15절](../06-IR/FontSamples.ko.md)) |
 
 ### 19.6.29 플러그인 노드(45)
 

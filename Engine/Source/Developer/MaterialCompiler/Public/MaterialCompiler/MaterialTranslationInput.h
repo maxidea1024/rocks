@@ -1,5 +1,6 @@
 #pragma once
 
+#include <MaterialCompiler/MaterialFontFacts.h>
 #include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
@@ -74,6 +75,9 @@ struct MaterialTranslationInput {
     Span<const MaterialSparseVolumeTextureFacts> sparseVolumeTextures{};
     // 런타임 가상 텍스처 사실이다(참조마다 하나 — Docs/Design/VirtualTexture 7.6절).
     Span<const MaterialVirtualTextureFacts> virtualTextures{};
+    // 글꼴 사실이다(참조한 글꼴마다 하나 — 6.15절 2항). 글꼴 노드가 읽는 페이지의 사실은 textures에
+    // 있어야 한다.
+    Span<const MaterialFontFacts> fonts{};
     // catalog를 만든 노드 스냅숏이다(지형 14.6.1절 — 등록한 모듈 노드의 lowering). null이면 엔진
     // 노드만 번역한다.
     const MaterialNodeSnapshot* nodes = nullptr;
