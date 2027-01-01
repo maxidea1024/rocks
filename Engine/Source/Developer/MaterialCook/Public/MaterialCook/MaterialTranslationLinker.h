@@ -1,10 +1,10 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
-#include <Core/Hash/ContentHash.h>
 #include <MaterialCook/MaterialArtifactLinks.h>
 #include <MaterialCook/MaterialTranslationLinkInputs.h>
 #include <MaterialCook/MaterialTranslationLinkSource.h>
