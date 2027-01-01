@@ -180,6 +180,8 @@
 | 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
+| EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
+| 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1354,6 +1356,22 @@
 - **고침:** `WindowsBuildEnvironment`가 설치 폴더와 레지스트리를 읽어 같은 값을 직접 만든다. 프로세스는 `vswhere` 하나만 남는다. 시간은 `prepare.toolchain.visual-studio`, `.compiler`, `.digests`로 나눠 남기고, 제한을 넘긴 오류에는 하던 일도 나온다.
 - **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
 - **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
+
+### 7.90 EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다
+
+- **증상:** 컴파일은 모두 통과하고 `EngineModularTests.dll`을 링크할 때 `lld-link : error : undefined symbol`이 나온다. 찾지 못한 이름은 시험이 부르는 비공개 헤더(`Private/`)의 함수나 클래스다.
+- **원인:** EngineModular는 모듈마다 DLL을 만들고 시험은 다른 DLL에 둔다. 선언에 모듈 API 매크로(`ROCKS_<모듈>_API`)가 없으면 DLL 밖에서 부를 수 없다. 단일 실행 파일에서는 매크로가 빈 값이라 드러나지 않는다.
+- **확인한 방법:** 시험이 부르는 선언 68개에 매크로가 없었다. 붙인 뒤 EngineModular 전체가 링크되고, 걸린 모듈 열 개에서 고른 시험 6,491개가 통과했다.
+- **고침:** 함수는 선언 앞에, 클래스는 이름 앞에 매크로를 붙인다. 비공개 헤더는 `PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`에도 넣는다. 넣지 않으면 policy가 `module-api-macro`를 낸다.
+- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. 비공개 선언을 부르는 시험을 더했으면 EngineModular도 한 번 빌드한다.
+- **스펙:** [BuildTargets 3.8절](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md)
+
+### 7.91 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다
+
+- **증상:** 코드를 새로 받은 뒤의 첫 쿠킹에서 레벨 패키지가 하나도 재사용되지 않는다. 스플라인 메시가 없는 레벨도 그렇다.
+- **원인:** 레벨의 쿠킹 키에는 등록된 컴포넌트 쿠커 모두의 `WriteLevelKey`가 들어간다. `SplineMeshCollisionCooker`는 여기에 메시 충돌 빌드의 버전을 적는다. 그 버전이 바뀌면 그 컴포넌트가 없는 레벨의 키도 바뀐다.
+- **고침:** 결함이 아니다. 한 번 쿠킹하면 그다음부터 다시 재사용한다. 2027-01-01의 셋째 묶음(메시 줄이기와 Polyte 빌드의 버전이 바뀜)을 처음 받은 worktree는 **레벨 패키지 전체를 한 번** 다시 쿠킹한다.
+- **쓸 때 주의:** 쿠커의 `WriteLevelKey`에는 모든 레벨에 영향을 주는 값만 적는다. 컴포넌트마다 다른 값은 `WriteComponentKey`에 적는다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
