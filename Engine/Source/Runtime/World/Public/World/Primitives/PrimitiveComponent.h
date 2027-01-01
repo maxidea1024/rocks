@@ -1866,6 +1866,10 @@ protected:
     virtual void OnCollisionProfileNameSet() noexcept {
     }
 
+    // 실행 중 setter가 CustomPrimitiveData()의 값을 바꾼 뒤 부른다(Docs/Design/Renderer 58.7절).
+    // 기본은 렌더 상태를 다시 만든다. 값만 보낼 수 있는 파생이 재정의하고, 이것을 부르지 않는다.
+    virtual void OnCustomPrimitiveDataChanged() noexcept;
+
     // customPrimitiveData 편집과 실행 취소의 Apply다. 실행 중 값을 버리고 Render 다시 보내기를
     // 미룬다(EngineRuntime 24.3.10절).
     void OnCustomPrimitiveDataAssigned() noexcept;

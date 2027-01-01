@@ -2285,13 +2285,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
         render::RenderInstanceDesc distances;
+        auto customData = Result<Span<const float>>::Success({});
         const bool isParticles = primitive.kind == render::RenderInstanceKind::Particles;
         // 모든 행이 같은 PrimitiveComponent 값을 읽는다(Plume 10.18.3절 — 메시와 입자 공용).
         (void)world_->With<PrimitiveComponent>(
             primitive.component, [&](PrimitiveComponent& component) noexcept {
                 ReadPrimitiveRowValues(component, matrix, location, wireframeColor, customDepth,
                                        distances, flags);
+                if (needsAdd) {
+                    // packet은 컴포넌트가 값을 바꾼 뒤에도 읽힌다.
+                    customData = CopyToArena(arena, component.CustomPrimitiveData());
+                }
             });
+        if (!customData) {
+            return Result<void>::Failure(customData.Error());
+        }
+
         // setter가 render state를 다시 만들어 늘 추가로 실린다.
         auto virtualTexture = Result<render::RenderPrimitiveVirtualTextureDesc>::Success({});
         // 메시 몫: WPO·뒷면·거리장 bias·가상 텍스처와 정적 조명 플래그다. 입자 행은
@@ -2457,6 +2466,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 }
             }
 
+            entry.desc.customPrimitiveData = customData.Value();
+            primitive.customDataDirty = false;
             entry.desc.staticLighting = primitive.lighting.desc;
             entry.desc.unbuiltLightmap = primitive.lighting.unbuilt;
             primitive.addInFlight = true;
@@ -2527,6 +2538,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     if (auto built = BuildSplineMeshUpdates(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildCustomPrimitiveDataUpdates(arena, out); !built) {
         return built;
     }
 
@@ -2963,6 +2978,8 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         // 거부된 곡선도 다음 packet에 다시 싣는다.
         primitive.splineDirty = primitive.splineDirty || (!accepted && primitive.splineInFlight);
+        primitive.customDataDirty =
+            primitive.customDataDirty || (!accepted && primitive.customDataInFlight);
 
         if (accepted && primitive.poseInFlight) {
             primitive.poseSent = true;
@@ -3011,6 +3028,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.splineInFlight = false;
+        primitive.customDataInFlight = false;
         primitive.velocityResetInFlight = false;
         primitive.poseInFlight = false;
         primitive.clothInFlight = false;

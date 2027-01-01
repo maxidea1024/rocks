@@ -286,6 +286,11 @@ public:
     // 두고 보낸다. 다시 만드는 동안 그리던 옛 인스턴스도 새 곡선을 받는다(아직 추가 전이면 추가가
     // 최종 곡선을 읽는다).
     void MarkSplineMeshDirty(RenderPrimitiveId primitive) noexcept;
+    // 컴포넌트의 custom primitive data가 바뀌었다(Docs/Design/Renderer 58.7절). 다음 BuildChanges가
+    // 컴포넌트의 지금 값을 읽어 인스턴스를 그대로 두고 보낸다. 한 프레임에 여러 번 불러도 한 번
+    // 보낸다. 다시 만드는 동안 그리던 옛 인스턴스도 새 값을 받는다(아직 추가 전이면 추가가 지금
+    // 값을 읽는다). 모르는 id는 무동작이다.
+    void MarkCustomPrimitiveDataDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
     // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
     void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
@@ -866,6 +871,9 @@ private:
         // 스플라인 메시의 곡선이 바뀌었고(MarkSplineMeshDirty), 이번 packet에 실었다.
         bool splineDirty = false;
         bool splineInFlight = false;
+        // custom primitive data가 바뀌었고(MarkCustomPrimitiveDataDirty), 이번 packet에 실었다.
+        bool customDataDirty = false;
+        bool customDataInFlight = false;
         // 메시를 잡지 못한 오류를 로그에 남겼다.
         bool meshErrorReported = false;
         // 이전 변환 지우기 요청(ResetSceneVelocity)과 이번 packet에 실은 것이다.
@@ -1544,6 +1552,9 @@ private:
     // 실패.
     // 곡선이 바뀐 스플라인 메시의 갱신을 싣는다.
     Result<void> BuildSplineMeshUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 값이 바뀐 프리미티브의 custom primitive data를 싣는다. 오류: 할당 실패.
+    Result<void> BuildCustomPrimitiveDataUpdates(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept;
     Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
     render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;

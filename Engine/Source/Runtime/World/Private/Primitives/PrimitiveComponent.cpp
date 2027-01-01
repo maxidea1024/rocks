@@ -96,7 +96,7 @@ Result<void> PrimitiveComponent::SetCustomPrimitiveData(usize index,
 
     hasCustomPrimitiveDataOverride_ = hasCustomPrimitiveDataOverride_ || !values.IsEmpty();
     if (written.Value()) {
-        MarkRenderStateDirtyIfPresent();
+        OnCustomPrimitiveDataChanged();
     }
 
     return Result<void>::Success();
@@ -114,20 +114,24 @@ Result<void> PrimitiveComponent::SetDefaultCustomPrimitiveData(usize index,
     }
 
     DropCustomPrimitiveDataOverride();
-    MarkRenderStateDirtyIfPresent();
+    OnCustomPrimitiveDataChanged();
     return NotifyChanged<&PrimitiveComponent::customPrimitiveData_>();
 }
 
 void PrimitiveComponent::ResetCustomPrimitiveData() noexcept {
     if (hasCustomPrimitiveDataOverride_) {
         DropCustomPrimitiveDataOverride();
-        MarkRenderStateDirtyIfPresent();
+        OnCustomPrimitiveDataChanged();
     }
 }
 
 void PrimitiveComponent::DropCustomPrimitiveDataOverride() noexcept {
     hasCustomPrimitiveDataOverride_ = false;
     customPrimitiveDataOverride_.Clear();
+}
+
+void PrimitiveComponent::OnCustomPrimitiveDataChanged() noexcept {
+    MarkRenderStateDirtyIfPresent();
 }
 
 void PrimitiveComponent::OnCustomPrimitiveDataAssigned() noexcept {
