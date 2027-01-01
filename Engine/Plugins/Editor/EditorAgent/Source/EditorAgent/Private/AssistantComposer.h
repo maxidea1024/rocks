@@ -64,6 +64,11 @@ public:
         return *input_;
     }
 
+    // 높이가 panelHeight인 창에서 이 폭으로 놓을 높이다. 창이 낮으면 글이 덜 커지고 안에서
+    // 스크롤한다(AssistantLayout::InputLines). 창이 배치하는 중에 부르므로, 줄 수가 그대로면 배치를
+    // 다시 요청하지 않는다.
+    float FitHeight(float width, float panelHeight, bool hasFloats) noexcept;
+
     void OnFocusWithinChanged(uint32 user, bool within) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
 

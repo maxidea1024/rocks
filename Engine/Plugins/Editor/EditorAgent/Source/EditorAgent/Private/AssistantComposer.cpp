@@ -3,9 +3,11 @@
 #include "AssistantChips.h"
 #include "AssistantComposerBar.h"
 #include "AssistantInput.h"
+#include "AssistantLayout.h"
 #include "AssistantMentionList.h"
 #include "AssistantStyle.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
@@ -247,6 +249,20 @@ ui::KeyReply AssistantComposer::PreviewKey(const ui::KeyEvent& key) noexcept {
     }
 
     return ui::KeyReply::Unhandled();
+}
+
+float AssistantComposer::FitHeight(float width, float panelHeight, bool hasFloats) noexcept {
+    const float height = MeasureForWidth(width).y;
+    // 글이 한 줄일 때의 높이다. 줄 수를 바꿔 재지 않고 글이 차지한 높이를 뺀다.
+    const float line = input_->LineHeight();
+    const float oneLine = height - input_->MeasuredHeight() + math::Ceil(line);
+    const usize lines = AssistantLayout::InputLines(panelHeight, oneLine, line, hasFloats);
+    if (lines == input_->MaxLines()) {
+        return height;
+    }
+
+    input_->SetMaxLines(lines);
+    return MeasureForWidth(width).y;
 }
 
 void AssistantComposer::OnFocusWithinChanged(uint32 user, bool within) noexcept {

@@ -147,9 +147,18 @@ float AssistantInput::LineHeight() const noexcept {
 float AssistantInput::HeightFor(float width) const noexcept {
     const float line = Editor().Label().LineStride();
     const float most = line * static_cast<float>(maxLines_);
-    // 비었을 때는 힌트의 높이다. 좁은 창에서는 힌트도 줄을 바꾼다.
-    const float text = Text().IsEmpty() ? math::Max(line, Editor().GetDesiredSize().y)
-                                        : Editor().MeasureContentHeight(width);
+    float text = 0;
+    if (Text().IsEmpty()) {
+        // 힌트의 높이다. 좁은 창에서는 힌트도 줄을 바꾼다.
+        text = math::Max(line, Editor().GetDesiredSize().y);
+    } else if (Editor().GetGeometry().size.x == width) {
+        text = Editor().MeasureContentHeight(width);
+    } else {
+        // 넘친 글은 막대만큼 좁은 폭에 놓여 있다. 놓인 줄은 그대로 두고 잰다. 여기서 줄을 다시
+        // 나누면 놓을 때 또 나눠야 해서 배치가 끝나지 않는다.
+        text = Editor().Label().MeasureText(math::Max(1.0f, width)).y;
+    }
+
     return math::Ceil(math::Clamp(text, line, math::Max(line, most)));
 }
 
@@ -158,7 +167,8 @@ Vec2 AssistantInput::ComputeDesiredSize(float) const noexcept {
 }
 
 Vec2 AssistantInput::MeasureForWidth(float width) noexcept {
-    return {width, box_ ? HeightFor(width) : 0};
+    measuredHeight_ = box_ ? HeightFor(width) : 0;
+    return {width, measuredHeight_};
 }
 
 Result<void> AssistantInput::Arrange(const ui::Geometry& geometry) noexcept {
