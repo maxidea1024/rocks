@@ -129,7 +129,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 - 컴포넌트가 render state를 가진 동안 사용자 하나로 쥔다. 마지막 사용자가 놓은 머티리얼은 바로 지우지 않고 subsystem이 다음에 글자를 맞출 때 지운다. render state를 다시 만드는 일은 없애고 만드는 순서라, 바로 지우면 글이 바뀔 때마다 새 머티리얼이 준비되기를 기다린다. 숨은 컴포넌트는 render state를 다시 만들지 않으므로 다시 만들 때만 놓으면 남는다. UE는 정리 주기(10초)마다 두 번 이어서 쓰이지 않은 것을 지운다.
 - `SectionMaterial(구간)`이 그 구간의 페이지 머티리얼을 준다. 구간이 여럿이어도 페이지가 같으면 머티리얼도 같다.
 - **부모의 모든 글꼴 파라미터에 같은 페이지를 넣는다**(UE `TRC` 334–361). 파라미터의 이름은 정해져 있지 않다. 부모는 아직 읽는 중일 수 있으므로 컴포넌트가 목록을 묻지 않는다. `RuntimeMaterialStore`에 "모든 글꼴 파라미터"를 가리키는 값을 두고, 렌더 쪽 사본(`RuntimeMaterialRenderCache`)이 부모의 파라미터 테이블에서 글꼴 표시(`MaterialParameterInfo::isFont`, 머티리얼 6.15절)가 있는 칸에 넣는다. 목록을 따로 만들지 않는다. `RuntimeMaterialStore::SetFontPage(id, texture)`이고 규칙은 다음과 같다.
-  - 같은 파라미터에 이름으로 넣은 텍스처(`SetTexture`)가 있으면 그쪽이 이긴다. 한 파라미터를 짚어 넣은 값이 전체에 넣은 값보다 분명하다.
+  - 같은 파라미터에 이름으로 넣은 텍스처(`SetTexture`)가 있으면 그쪽이 이긴다. 한 파라미터를 짚어 넣은 값이 전체에 넣은 값보다 분명하다. 짚어 넣은 텍스처를 읽지 못해도 페이지로 바꾸지 않는다. 다른 텍스처 값과 같이 앞 텍스처나 부모 텍스처로 그린다.
   - `ClearFontPage`와 `ClearAll`은 페이지 값을 지운다. `Clear(이름)`은 그 이름의 값만 지우므로 페이지 값이 다시 보인다. `CopyValues`와 `CaptureValues`는 원본의 페이지 값으로 바꾼다(원본에 없으면 없어진다).
   - 텍스처의 사용 수(`AddTextureUse`·`DropTextureUse`)와 `UsesLaneTexture`, `DropLaneTextures`가 페이지 값도 센다.
   - 부모의 판마다 그 판의 테이블로 정한다. 새 판은 글꼴 파라미터가 늘거나 줄 수 있고, 그동안 옛 판의 배치(`Entry::kept`)로 만든 사본도 있다. 텍스처 칸을 채우는 `SyncCells`가 배치마다 불리므로 여기에 넣는다.
