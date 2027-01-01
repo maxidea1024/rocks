@@ -62,7 +62,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            var (code, _) = StripCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            var (code, _) = StripCommentsAndLiterals(PolicySources.ReadText(path));
             for (int index = 0; index < code.Length; ++index)
             {
                 Match match = ProcessEntryDefinition.Match(code[index]);
