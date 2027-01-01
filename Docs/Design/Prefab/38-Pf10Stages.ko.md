@@ -219,167 +219,210 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 
 #### 16.45.17 PF10b 세부 설계
 
-상태: 설계다. 구현 전에 교차 검증한다. 37장의 결정(E1, E3–E5, E8–E10)은 그대로이고, 기록하는 방법만 16.45.5절의 처음 안에서 바꿨다.
+상태: 설계다. 교차 검증(2027-01-01)의 지적을 반영했다. 37장의 결정(E1, E3–E5, E8–E10)은 그대로이고, 기록하는 방법을 16.45.5절의 처음 안에서 바꿨다.
 
-**바꾼 것.** 처음 안은 `SubtreeRecord`에 인스턴스 표를 더하고, 없애기 전에 `DetachInstance`로 떼고, 되살린 뒤 `AttachInstance`로 넣었다. 코드를 읽으니 세 가지가 걸린다.
-- 떼면 Actor가 잠시 영속 목록에 있다. 그 사이에 실패하면 추적 항목 없는 Actor가 본문에 남는다. 처음 안의 실패 표 여섯 줄 가운데 넷이 이것 때문이다.
-- `SubtreeRecord`는 루트마다 그래프를 하나 담고 되살리기도 Actor 하나씩이다. 루트끼리 강하게 참조하는 prefab을 담지 못한다.
-- 되살리기(`World::RestoreActor`)는 앵커와 장부 칸을 모른다. 둘을 더하면 보통 Actor의 길이 복잡해진다.
+**바꾼 것.** 처음 안은 `SubtreeRecord`에 인스턴스 표를 더하고, 없애기 전에 `DetachInstance`로 떼고, 되살린 뒤 `AttachInstance`로 넣었다. 세 가지가 걸린다.
+- 떼면 Actor가 잠시 영속 목록에 있다. 그 사이에 실패하면 추적 항목 없는 Actor가 본문에 남는다.
+- `SubtreeRecord`는 루트마다 그래프를 하나 담고 하나씩 되살린다. 루트끼리 강하게 참조하는 prefab을 담지 못한다.
+- `World::RestoreActor`는 앵커와 장부 칸을 모른다.
 
-그래서 인스턴스는 따로 만든 단계가 다루고, 보통 Actor의 단계는 바꾸지 않는다. 인스턴스는 spawn과 같은 길(`World::AdoptActors`의 구간 하나)로 되살린다. 이 길은 이미 앵커, 장부 칸, 레벨 지역 Entity ID를 받고 구간 전체가 들어가거나 전체가 없다.
+그래서 인스턴스는 따로 만든 단계가 다루고 보통 Actor의 단계는 바꾸지 않는다. 되살리기는 spawn처럼 `World::AdoptActors`의 구간 하나로 한다. 이 길은 앵커, 장부 칸, 레벨 지역 Entity ID를 받고 구간은 전부 들어가거나 전부 없다.
 
-**기록 단계는 여럿이고 Transaction은 하나다(E5).** 섞인 목록은 단계를 이 순서로 더한다. undo는 거꾸로 적용한다.
+**단계 `PlacedPrefabRecord`**(EditorBackend, `StructuralStep`). 편집 한 번에 단계 하나이고 안에 항목(인스턴스)이 여럿이다. 항목마다 단계를 두면 이미 기록한 단계 하나를 뺄 수 없어 "하나라도 실패하면 아무것도 놓지 않는다"를 지키지 못하고, 회수(`Finish`)도 인스턴스 수만큼 돈다.
+
+| 항목의 상태 | 쥐는 것 |
+|---|---|
+| 있음 | 열쇠, Level, 마지막으로 본 노드 목록 |
+| 없음 | 위에 더해 추적 항목(`PrefabRemovedInstance`), 그래프 스냅샷과 import 목록, 강한 import의 고정, native 편집 데이터, 자식 순서, Actor마다 숨김과 Entity ID, 슬롯 잡기(`ObjectSlotHold`) |
+| 없음(펼치지 못한 배치) | 열쇠, Level, 보관 원소와 그 자리 |
+
+- **적용할 때마다 열쇠로 찾는다.** 추적 인스턴스를 먼저, 없으면 보관한 배치를 찾고, 찾은 모양대로 없앤다. 펼치지 못한 배치가 그 사이 펼쳐지거나(`RetryFailedPrefabPlacements`) 그 반대여도 맞다. 루트 목록도 이때 다시 얻는다.
+- **노드 목록은 덮개와 알림에만 쓴다.** 있는 동안에도 `Covers`가 이 노드에 참이어야 한다. 아니면 redo가 적용 동안 그 노드를 고정하고, 회수가 안 되고, 다음 undo가 `InvalidArgument`로 막힌다. 목록은 `Prepare`마다 다시 만든다. `RemapObjects`는 목록을 잇고, 짝이 없는 것은 뺀다.
+- **`Prepare`에서 열쇠가 없는 것은 오류가 아니다.** 기록부는 모든 단계의 `Prepare`를 첫 적용보다 먼저 부른다. 한 Transaction에서 놓고 지운 것을 undo하면 이때는 인스턴스가 없다. 빈 목록으로 성공한다. `Apply`에서도 없으면 Warning을 내고 그 항목을 마친 것으로 본다.
+- 그래프는 인스턴스의 모든 루트를 담은 하나다(`SaveObjectGraphSet`). 옵션, 강한 import의 고정, `ReleaseCoveredPins`와 `RefreshPins`의 규칙은 `SubtreeRecord`와 같다.
+- 명시 표지는 쥐지 않는다. 서비스가 열쇠로 쥐고 인스턴스가 없는 동안에도 둔다.
+- 새 단계는 모두 Level을 기준 객체로 준다(`VisitPackageAnchors`). 저장한 뒤 undo하면 레벨이 dirty다.
+- 크기는 스냅샷에 추적 항목과 override 집합을 더한 것이다. 원형은 공유하므로 세지 않는다.
+
+없애기(삭제, 놓기의 undo):
+1. 항목마다 추적 항목을 찾고 자식 순서, 숨김, native 데이터, 앵커를 읽고 스냅샷을 찍는다. 모든 항목이 끝날 때까지 World는 그대로다.
+2. 항목마다 `PrefabWorld::RemoveInstance`를 부른다.
+3. 정리와 회수는 `Finish`에서 한 번 한다.
+
+되살리기(삭제의 undo, 놓기의 redo):
+1. 회수를 기다리는 노드가 있으면 먼저 회수한다.
+2. 같은 열쇠가 이미 있으면 Warning을 내고 마친 것으로 본다. 실패로 두면 undo가 그 자리에서 계속 막힌다.
+3. 그래프를 잡아 둔 handle에 만든다. `ScriptCreationScope` → 죽은 import를 null로 → 확인 → 만들기(`ReviveFrom`) → 값 → 필수 참조 → `World::PrepareActorCluster` → `Commit` → 이벤트 잇기다.
+4. native 데이터와 숨김을 넣고 `PrefabWorld::RestoreInstance`를 부른다.
+5. 앵커가 지울 때와 같은지 보고 슬롯 잡기를 놓는다. 놓지 않으면 다음 없애기가 같은 슬롯을 잡지 못한다.
+6. 선택과 Outliner 알림은 모든 항목 뒤에 낸다.
+
+인스턴스는 `SpawnedActors` 끝으로 돌아간다. 저장은 `instanceGuid` 순서라 파일의 순서는 그대로다.
+
+**섞인 목록(E5).** Transaction 하나에 단계가 이 순서로 든다. undo는 거꾸로 적용한다.
 
 | 편집 | 단계 순서 |
 |---|---|
-| 지우기 | 들어오는 강한 참조 끊기(값) → 보통 Actor 없애기 → 인스턴스마다 없애기 |
-| 놓기 | 인스턴스마다 놓기 |
-| 복제(PF10d) | 인스턴스마다 놓기 → 보통 Actor 더하기 → 참조 잇기(값) |
+| 지우기 | 들어오는 강한 참조 끊기(값) → 보통 Actor → 인스턴스들 |
+| 놓기 | 인스턴스들 |
+| 복제(PF10d) | 인스턴스들 → 보통 Actor → 참조 잇기(값) |
 
-- 인스턴스는 밖의 객체를 가리키지 못하므로(E8) undo에서 먼저 되살려도 빠진 대상이 없다. 그 뒤에 되살리는 보통 Actor는 인스턴스를 가리킬 수 있다.
-- 끊기는 목록 전체를 보고 한 번에 한다. 함께 지우는 보통 Actor를 인스턴스가 강하게 가리키고 있으면 그것도 끊는다. E8이 막지만 코드가 만들었을 수 있다.
-- 장부 필드 목록에 `Level.spawnedActors`를 더한다. 강한 참조 배열이라 빼지 않으면 끊기가 World의 장부를 null로 만든다.
-- 인스턴스에 붙어 있는 바깥 Actor는 E8이 막지만 코드가 붙였을 수 있다. 없애기 전에 보통 부착 단계로 떼어 World 자리를 지킨다. 지금 부모를 지울 때와 같다.
-- 중간 단계가 실패하면 앞 단계를 되돌린다(지금의 여러 단계 편집과 같다).
+- 인스턴스는 밖의 객체를 가리키지 못하므로(E8) undo에서 먼저 되살려도 빠진 대상이 없다. 보통 Actor는 인스턴스를 가리킬 수 있어 나중에 되살린다.
+- 끊기는 목록 전체를 보고 한 번 한다. 인스턴스의 모든 루트는 같은 루트 번호를 갖는다. 번호가 다르면 인스턴스 안의 참조까지 끊는다. 장부 필드 목록에 `Level.spawnedActors`를 더한다.
+- 기록 자리 둘을 먼저 잡고, 둘 다 없앤 뒤 이어서 기록한다. 인스턴스 쪽이 실패하면 보통 Actor를 기록 전 단계로 되살리고 끊기를 되돌린다. 지금의 지우기가 하는 방식이다.
+- 인스턴스에 붙어 있는 바깥 Actor(코드가 붙인 것)는 없애기 전에 부착을 떼어 World 자리를 지킨다. 부모를 지울 때와 같다.
 
-**단계 `PlacedPrefabRecord`**(EditorBackend, `StructuralStep`).
-
-| 상태 | 쥐는 것 |
-|---|---|
-| 인스턴스가 있음 | 열쇠와 Level |
-| 인스턴스가 없음 | 위에 더해 추적 항목(`PrefabRemovedInstance`), 그래프 스냅샷, native 편집 데이터, 자식 순서, Actor마다 `hiddenInEditor`와 Entity ID, 슬롯 잡기(`ObjectSlotHold`) |
-
-- 있는 동안에는 객체 handle을 쥐지 않는다. 적용할 때 열쇠로 추적 항목을 찾아 그때의 루트와 노드를 얻는다. 원형이 바뀌어 루트가 늘어도 빠뜨리지 않고, 다시 펼쳐도(PF10c) 고칠 것이 없다.
-- 그래프는 인스턴스의 모든 루트를 담은 하나다(`SaveObjectGraphSet`). 옵션은 `SubtreeRecord`의 것과 같다.
-- 명시 표지는 단계가 쥐지 않는다. 서비스가 열쇠로 쥐고 인스턴스가 없는 동안에도 둔다. 열쇠는 되살려도 같다.
-- 크기(`SnapshotBytes`)는 스냅샷에 추적 항목과 override 집합을 더한 것이다. 원형은 공유하므로 세지 않는다.
-
-없애기:
-1. 열쇠로 추적 항목을 찾고, 자식 순서·숨김·native 데이터를 읽고 스냅샷을 찍는다. 여기까지 World는 그대로다.
-2. `PrefabWorld::RemoveInstance(id, hold, out)`를 부른다.
-3. 정리하고 회수한다.
-
-되살리기:
-1. 같은 열쇠의 인스턴스가 이미 있으면 Warning을 내고 단계를 마친 것으로 본다. 실패로 두면 undo가 그 자리에서 계속 막힌다.
-2. 그래프를 잡아 둔 handle에 다시 만든다. 확인 → 만들기(`ReviveFrom`) → 값 → 필수 참조 → `World::PrepareActorCluster` → `Commit`이고 `ActorDuplicator`의 순서와 같다. 여기까지 실패하면 만든 것을 버리고 "없음"으로 남는다.
-3. native 데이터와 숨김을 넣고 `PrefabWorld::RestoreInstance`를 부른다.
-4. 선택과 Outliner 알림은 그 뒤에 낸다.
-
-인스턴스는 `SpawnedActors` 끝으로 돌아간다. 저장은 열쇠(지역 `instanceGuid`) 순서라 파일의 순서는 바뀌지 않는다.
-
-**`PrefabWorld`의 추가.**
+**`PrefabWorld`와 `World`의 추가.**
 
 ```cpp
 // 없앤 인스턴스의 추적 항목과 원형 lease다. RestoreInstance에만 넘긴다.
 struct PrefabRemovedInstance {
     UniquePtr<PrefabInstanceRecord> record;
     AssetLease lease;
+    bool fromLevel = false;
 };
 
-// 추적 인스턴스를 World에서 없애고 추적 항목을 out에 넘긴다. Actor의 슬롯은 hold가 잡는다.
-// 실패하면 아무것도 바뀌지 않는다.
-Result<void> RemoveInstance(PrefabInstanceId id, ObjectSlotHold& hold,
+// 추적 인스턴스를 World에서 없애고 추적 항목을 out에 넘긴다. nodes는 그래프 스냅샷의 노드 순서다.
+// 슬롯은 hold가 잡는다. 실패하면 아무것도 바뀌지 않는다.
+Result<void> RemoveInstance(PrefabInstanceId id, Span<const ObjectHandle> nodes, ObjectSlotHold& hold,
                             PrefabRemovedInstance& out) noexcept;
 
-// 없앤 인스턴스를 다시 넣는다. roots는 record.actors와 순서와 수가 같고 아직 World에 없는 Actor다.
-// 실패하면 roots를 버리고 removed는 그대로라 다시 부를 수 있다. 같은 열쇠가 있으면 AlreadyExists다.
+// 없앤 인스턴스를 다시 넣는다(편집 World 전용). roots는 record->actors와 순서와 수가 같고 아직 World에
+// 없는 Actor다. 실패하면 roots를 버리고 removed는 그대로라 다시 부를 수 있다.
 Result<PrefabInstanceId> RestoreInstance(PrefabRemovedInstance& removed,
                                          Span<RootRef<Object>> roots) noexcept;
+
+// 여러 Actor를 한 번에 없앤다. 모두 검사하고 슬롯을 모두 잡은 뒤에 없애므로 몇 개만 없어지지 않는다.
+Result<void> World::DestroyActors(Span<const ObjectHandle> actors, Span<const ObjectHandle> nodes,
+                                  ObjectSlotHold& hold) noexcept;
 ```
 
-- `RemoveInstance`는 lease 사본 → `World::DestroyActors(actors, hold)` → 추적 항목 빼기 순서다. 앞의 둘까지만 실패할 수 있다.
-- `World::DestroyActors`는 여러 Actor를 한 번에 없앤다. 부분 트리를 모두 모으고 슬롯을 모두 잡고 전부 검사한 뒤에 없앤다. 그래서 몇 개만 없어지는 경우가 없다. 장부 칸이 있는 Actor도 받고, 놓는 콜백을 부르지 않은 채 칸을 비운다. 계수는 `RemoveInstance`가 내린다. 지금의 `DestroyActor(actor, hold)`는 장부 칸이 있으면 거부하며 그대로 둔다.
-- `RestoreInstance`는 spawn의 끝부분과 같다. 사용 자리 얻기 → 추적 항목 넣기 → 계수 올리기 → 편입이다. 편입 인자는 앵커 방식, 추적 항목의 Transform과 경로 frame, 장부 칸, `fromLevel`이다. Entity ID는 Actor에 저장된 지역 값을 그대로 쓴다.
-- 등록 hook이 실패하면 편입이 그 구간의 Actor를 모두 부순다. 이때도 추적 항목을 잃으면 다음 undo가 불가능하다. 그래서 편입 전에 추적 항목의 사본을 만들어 두고, 구간이 실패하면 그 자리에서 정리한 뒤 사본을 `removed`에 돌려준다.
+- `RemoveInstance`는 살아 있는 Actor로 목록을 줄인다. 코드가 Actor 하나를 먼저 없앴으면 `record->actors`에 죽은 handle이 남아 있기 때문이다. `DetachInstance`가 이미 그렇게 한다.
+- `DestroyActors`는 장부 칸이 있는 Actor도 받는다. 요청할 때 칸을 비우므로 정리할 때 놓는 콜백이 불리지 않고, 계수는 `RemoveInstance`가 내린다. 그 밖의 거부(스크립트 진입 안, 파괴 대기, WorldSettings, 레벨 스크립트)는 `DestroyActor`와 같다.
+- `RestoreInstance`는 spawn의 끝부분과 같다. 경로 frame은 원형에서 다시 계산한다.
+- **등록 hook의 실패는 오류가 아니라 `groupFailed`로 온다.** 그때 Actor는 파괴를 요청한 상태이고 열쇠도 남아 있다. 추적 항목은 정리할 때 사라진다. 그래서 편입 전에 사본을 만들어 두고, 실패하면 추적 항목을 바로 빼고 사본을 `removed`에 돌려준다. 슬롯 잡기는 놓지 않는다. 다음 시도는 되살리기 1의 회수부터 한다.
+- **없는 동안 Sparks를 다시 올렸으면** 살아 있는 인스턴스가 받는 처리(`PrefabRegeneration.cpp`)를 받지 못했다. `RestoreInstance`가 없앨 때는 살아 있었는데 되살린 뒤 없는 노드를 찾아 같은 함수로 `lostNodes`와 `unapplied`에 넣는다. 이것이 없으면 저장이 그 노드를 "사용자가 지움"으로 적거나 거부한다.
 
-**실패.** 처음 안의 표를 이것으로 바꾼다.
+보관한 배치는 `PrefabLevelPlacements::TakeKept(level, instanceGuid, out)`로 꺼내고 `ReturnKept`로 같은 자리에 돌려준다. `KeepPlacement`는 원소를 새로 만들고 같은 Guid의 뒤에 넣어 byte와 순서가 달라진다.
 
-| 실패 | 처리 |
-|---|---|
-| 없애기의 스냅샷, lease, 슬롯 잡기, 검사 | 이 인스턴스는 그대로다. 앞 단계를 되돌린다 |
-| 되살리기의 그래프 만들기, 사용 자리, 열쇠 넣기 | 만든 객체를 버린다. "없음"으로 남고 다시 할 수 있다 |
-| 되살리기의 등록 hook | 구간 전체가 없어진다. 정리하고 추적 항목의 사본을 돌려받아 "없음"으로 남는다 |
-| 같은 열쇠가 이미 있음 | Warning을 내고 건너뛴다 |
+**실패.**
 
-**펼치지 못한 배치.** Actor가 없고 `PrefabLevelPlacements`가 원소를 보관한다. 지우기는 보관에서 빼고(`TakeKept(level, instanceGuid, out)`) undo는 `KeepPlacement`로 돌려준다. 단계는 작은 클래스로 따로 둔다(`KeptPlacementRecord`). 같은 `instanceGuid`의 원소가 여럿이면 첫째를 다룬다.
+| 실패 | 처음 편집 | undo와 redo |
+|---|---|---|
+| 없애기의 스냅샷, lease, 슬롯, 검사 | 앞서 없앤 항목을 되살리고 오류 | 그 항목만 남는다. 기록부는 지금처럼 다음 단계로 간다. 반대로 갔다 다시 하면 남은 것만 한다 |
+| 되살리기의 그래프, 사용 자리, 열쇠 | 놓기에는 없다 | 만든 객체를 버리고 "없음"으로 남는다 |
+| 되살리기의 등록 hook | 놓기면 spawn의 오류 | 구간 전체가 없어지고 "없음"으로 남는다 |
+| 기록 자리 | 쓰기 전에 잡는다 | 해당 없음 |
 
-**E3 — 인스턴스 단위로 묶기.** `DestroyActorsRecorded`는 목록을 보통 Actor와 인스턴스로 나눈다. 같은 인스턴스는 한 번만 넣는다. 기록하지 않는 길도 `RemoveInstance`로 인스턴스 전체를 없앤다. 다른 구조 편집의 대상은 이렇게 바뀐다.
+**E3 — 인스턴스 단위로 묶기.** `DestroyActorsRecorded`는 목록을 보통 Actor와 인스턴스로 나눈다. 같은 인스턴스는 한 번만 넣는다. 기록하지 않는 길도 인스턴스 전체를 없앤다. 다른 구조 편집은 이렇게 바뀐다.
 
 | 편집 | PF10b |
 |---|---|
-| Actor 지우기 | 인스턴스 전체 |
 | Component와 하위 객체 더하기·빼기 | 된다. 저장의 수집이 override로 적는다. 지금의 기록 단계를 그대로 쓴다 |
-| Component 복제 | 된다. 사본은 더한 노드다 |
-| 인스턴스 안쪽의 Component끼리 부착 바꾸기 | 된다. 최상위 루트는 거부한다 |
-| 밖과의 부착, 인스턴스 안쪽 Actor의 부착 | 거부한다(E8) |
+| 루트가 없는 Actor에 SceneComponent 더하기 | 거부한다. 새 루트가 되는데, 수집은 바뀐 루트를 적지 않고 앵커도 없어 자리가 틀린다. PF10f가 푼다 |
+| Component 복제 | 된다. 사본은 더한 노드다. 이벤트 바인딩이 있는 Component는 거부한다 |
+| 안쪽 Component끼리 부착 바꾸기 | 된다. 최상위 루트는 거부한다 |
+| 밖과의 부착, 안쪽 Actor의 부착 | 거부한다(E8) |
 | 폴더 옮기기 | 배치의 `folderId`를 바꾼다(E10) |
 | Actor 복제 | PF10d까지 지금처럼 빼고 까닭을 알린다 |
 | 메시 묶기, 지형 도구 | 지금처럼 거부한다 |
 
-더한 Component와 뺀 Component의 기록은 인스턴스 안의 handle을 쥔다. 인스턴스를 지웠다가 되살려도 handle이 같으므로 이어진다. 추적 항목의 노드 표는 바꾸지 않는다. 수집은 죽은 노드를 지운 노드로, 표에 없는 노드를 더한 노드로 본다.
+더하거나 뺀 Component의 기록은 인스턴스 안의 handle을 쥔다. 지웠다가 되살려도 handle이 같으므로 이어진다.
 
-**명시 표지(E9).** `PrefabEditService`가 열쇠마다 `PrefabExplicitOverrides`를 쥔다.
-- 채우기: 처음 편집하거나 처음 저장할 때 추적 항목의 `overrides`(펼칠 때 준 집합)로 채운다. 레벨을 열 때 모든 인스턴스를 채우지 않는다.
-- 더하기: `EditObserver`가 사용자와 도구의 편집을 본다. 값이 실제로 바뀐 대상마다 편집한 경로 그대로 표지를 더한다. key 단위 필드(Map, Set)는 편집 전의 값을 기억해 두고 바뀐 key만 더한다. 함께 바뀐 값(companion)도 더한다.
-- 기록: Transaction이 닫힐 때 표지 단계 하나를 끝에 더한다. 단계는 바뀐 노드마다 표지 전체의 앞뒤를 쥐고 맞바꾼다. 부모 경로의 표지가 자식 표지를 삼키므로 경로 하나씩 되돌리면 삼킨 것을 잃는다. 이를 위해 `PrefabExplicitOverrides`에 노드의 표지를 통째로 꺼내고 넣는 함수를 더한다.
-- Transaction 밖의 편집은 표지를 바로 바꾼다. 취소한 Transaction은 표지도 처음으로 돌린다.
-- 지우기: 기본값으로 되돌리는 편집(`EditChangeKind::ResetToDefault`)은 그 경로의 표지를 뺀다.
-- 열쇠마다의 표지는 Level이 World에서 빠질 때 지운다.
+**서비스의 수명.** `PrefabEditService`는 `EditorWorldService`가 아니라 레벨 세션의 멤버다. `EditorWorldService`는 문서보다 먼저 끝나서, 기록부에 남은 표지 단계가 사라진 서비스를 가리키게 된다. 또 `WorldDocument`를 받지 못해 문지기와 물려받은 글을 걸 수 없다.
+- 만드는 때: 문서가 시작한 뒤, World 서비스보다 먼저. 부수는 때: `document_.Reset()` 뒤, `ReleaseWorld()` 앞. 열기가 실패하는 길도 같다.
+- `PrefabSubsystem`이 없는 세션에는 만들지 않는다. 그때 문지기는 모두 막고 저장은 읽은 기록을 그대로 쓴다. 서비스가 시작을 마치면 E8만 막는다.
+- `PrefabPlacementSync`를 쥐고 표지를 `PrefabPlacementInputs::fill`로 준다. 더한 노드의 NodeGuid는 이 동기화의 표 하나에서만 얻는다.
+- 물려받은 글은 `SetInheritedTextHook`으로 답한다.
+- 표지와 표지 단계는 "레벨 배치"를 모르고 열쇠와 노드 주소만 안다. prefab 편집 창의 문서가 같은 부품을 쓴다(16.45.15절).
 
-**기본값으로 되돌리기.** 인스턴스 노드의 기본값은 원형의 값이다. UE도 원형(archetype)과 견준다. 지금 명령(`EditRevertToNodeBaseline`)과 Inspector(`AcquireObjectBaseline`)는 클래스 기본값만 안다.
-- 명령은 대상이 배치한 객체이면 `EditObjects` 안에서 `RevertPrefabOverride`를 부른다. 보통 값 기록으로 남는다.
-- Inspector의 노란 화살표는 원형의 값과 견준다. 문서가 비교를 준다(`InspectorDefaultsProvider`).
-- 더한 노드(원형에 없음)는 지금처럼 클래스 기본값이다.
-- 경로가 원형에 없는 원소면(배열을 늘림) 부모 단위의 되돌리기만 된다. 지금 값 편집의 규칙과 같다.
+**명시 표지(E9).** 열쇠마다 `PrefabExplicitOverrides` 하나다.
+- 채우기: 처음 편집하거나 저장할 때 추적 항목의 `overrides`로 채운다. 이 집합은 편집해도 저장해도 바뀌지 않아 늦게 채워도 같다. `unapplied`의 항목은 수집이 따로 옮기므로 뺀다.
+- 더하기: `EditObserver`가 사용자와 도구의 편집을 본다. 값이 바뀐 것만 더한다. 이미 원형 값인 칸에 같은 값을 넣으면 쓰기가 없고 표지도 없다. 결과의 `changed`는 객체 단위다. 항목이 여럿인 편집과 함께 바뀐 값(companion)은 편집 전의 값을 떠 두고 견준다. key 단위 필드는 `RecordPrefabKeyChanges`로 바뀐 key만 더한다. 표지가 거부하는 필드(Transient, 소유 목록 등)는 먼저 거른다.
+- 끌기: 갱신마다 오는 알림은 잠정으로 모은다. `Commit`에서 더하고 취소하면 버린다.
+- 기록: 열린 Transaction에서 처음 바뀌는 노드마다 표지 전체의 사본을 둔다. Transaction이 닫힐 때 앞뒤가 다르면 표지 단계 하나를 더한다. 같으면 더하지 않는다. 빈 단계를 더하면 비었어야 할 Transaction이 남고 redo를 잃는다. 닫히는 동안 다른 쪽이 더 고치면 그 단계의 뒤 값을 고친다.
+- 단계는 노드의 표지를 통째로 맞바꾼다. 부모 경로의 편집은 잎마다 표지를 더하므로, 전부터 있던 잎과 새 잎을 경로로 가를 수 없다. `PrefabExplicitOverrides`에 노드의 표지를 통째로 꺼내고 넣는 함수를 더한다.
+- 취소: Cancel은 닫힘 알림을 주지 않는다. `Canceled`를 받으면 사본으로 돌린다. 일부를 되돌리지 못해 `Finalized`로 끝나면 그대로 둔다.
+- 표지 단계를 만들지 못하면(할당) 표지는 남기고 Error를 낸다.
+- 지우기: 기본값으로 되돌리면 뺀다. 항목이 "없음"인 채 기록이 부서지거나 Level이 World에서 빠지면 그 열쇠의 표지를 지운다.
 
-**막기(E8).** 문지기(`EditGuard`)를 좁힌다. `SetPlacedPrefabsLocked`는 없앤다.
+**기본값으로 되돌리기.** 인스턴스 노드의 기본값은 원형의 값이다(UE도 archetype과 견준다). 지금 명령과 Inspector는 클래스와 노드 기준만 안다.
+- 다름은 "값이 원형과 다르거나, 그 단위나 그 아래에 표지가 있다"다. 값만 보면 원형과 같은 값으로 고정한 override를 풀 길이 없다.
+- 문서가 답한다(`EditDocument`에 대상과 경로의 기본값 비교를 묻는 함수). "내 것이 아님"이면 지금 비교를 쓴다. 보통 Actor와 더한 노드가 그렇다. 걸면 모든 대상을 대신하는 `InspectorDefaultsProvider`는 쓰지 않는다. Inspector와 명령이 같은 답을 쓴다.
+- 명령은 `EditObjects` 안에서 `RevertPrefabOverride`를 부른다. 표지 인자는 null로 주고, 표지는 서비스가 뺀다. 값이 같아 쓰기가 없어도 표지는 뺀다.
+
+**막기(E8).** 문지기(`EditGuard`)를 좁힌다. 한 질문에 답 하나가 아니라 둘로 나눈다.
+
+```cpp
+class EditGuard {
+public:
+    // 쓰기 전에 묻는다. query.kind로 기본값으로 되돌리기를 가린다.
+    virtual bool AllowsEdit(ObjectHandle object, const EditQuery& query) const noexcept = 0;
+    // 쓴 값을 받을지다. ChecksResult가 참인 객체만 편집 전 값을 뜨고, 쓴 뒤에 묻는다. 거짓이면 그
+    // 객체를 편집 전 값으로 되쓰고 Unsupported로 알린다.
+    virtual bool ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept;
+    virtual bool AcceptsResult(ObjectHandle object, Span<const EditItem> items) const noexcept;
+};
+```
 
 | 쓰기 | 막는 곳 |
 |---|---|
-| 최상위 루트의 `relativeTransform`(자리, 회전, scale) | `AllowsEdit`. Details의 편집은 Strata가 `PlacedPrefabMove`로 보낸다 |
-| `attachParent`, `attachSocket`, Actor의 `label`과 `folderId` | `AllowsEdit`. 부착은 구조 편집이, 이름과 폴더는 배치가 맡는다 |
-| 밖을 가리키는 객체 참조(강한 것과 weak) | 쓰기 전 검사(`EditDocument::CheckEdit`) |
-| 이벤트 바인딩 | `AllowsEdit`. 바인딩 필드는 모두 거부한다 |
+| 최상위 루트의 `relativeTransform` | `AllowsEdit`. 기본값으로 되돌리기는 된다. 전에 저장된 override를 지울 길이 이것뿐이다 |
+| Actor의 `label`, `folderId` | `AllowsEdit`. 배치가 맡는다. 부착 필드는 이미 ReadOnly다 |
+| 밖을 가리키는 강한 참조와 weak 참조 | `AcceptsResult` |
+| 이벤트 바인딩 필드 | `AllowsEdit`. 지금 편집기에 바인딩을 고치는 길은 없다 |
 
-- `CheckEdit`는 명령만 지난다. 도구가 `EditObjects`를 바로 부르면 검사를 지나지 않는다. 그래서 표지를 더하는 `EditObserver`가 편집 뒤의 값을 보고, 밖을 가리키는 참조가 생겼으면 Error를 남기고 저장 결과 창에 낼 목록(`LastPlacedPrefabIssues`)에 넣는다. 값은 되돌리지 않는다.
-- 그런 참조가 있는 채로 저장하면 지금처럼 저장이 실패하고, 어느 인스턴스의 어느 노드인지 같은 목록으로 알린다.
-- 까닭은 `CommandIssue`에 값을 더해 나눈다(옮기기, 부착, 밖의 참조, 이벤트).
+- 밖의 참조를 `EditDocument::CheckEdit`로만 막을 수 없다. 이것을 부르는 명령은 셋뿐이고, 배열·struct·참조 지정 명령과 에이전트의 쓰기(`EditFields`)는 지나지 않는다. 도구가 부르는 `EditObjects`도 지나지 않는다. 모든 값 쓰기가 지나는 `EditObjects`에서 막으면 빠지는 곳이 없다.
+- 되쓰기는 끌기 취소와 같은 길이다. 참조를 담을 수 없는 필드는 `ChecksResult`가 거짓이라 비용이 없다.
+- 넣을 값을 미리 아는 명령(참조 지정)은 쓰기 전에 같은 판정으로 거부한다. 끌어 놓기와 고르는 목록은 이것으로 미리 알린다.
+- 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 노드인지 `LastPlacedPrefabIssues`로 알린다.
+- 까닭은 대상과 경로로 묻는다(`EditDocument`의 `TargetIssue`에 경로를 더한다). `CommandIssue`에 옮기기, 부착, 밖의 참조, 이벤트를 더한다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 본다.
 
-**옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮기면 단계 하나다. 적용하는 중에 하나가 실패하면 앞서 옮긴 것을 되돌린다.
+**옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮겨도 하나다. 처음 편집에서 하나가 실패하면 앞서 옮긴 것을 되돌린다.
 - `PlacedPrefabMove`는 끄는 동안 `SetPrefabInstanceTransform`만 부르고 `Commit`에서 단계를 하나 더한다. 처음과 끝이 같으면 더하지 않는다.
-- 옮기기 전에 레벨 좌표로 바꿀 수 있는지 본다. 되곱해 원래 값이 나오지 않으면 `Unsupported`다.
-- "Keep simulation changes"는 배치한 Actor의 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 지금처럼 뺀 수를 알린다.
+- 레벨 좌표로 바꿔 되곱한 값이 원래와 다르면(shear) 옮기기 전에 `Unsupported`다.
+- "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 뺀 수를 알린다. 지금은 `TargetIssue`에 기대어 인스턴스를 거르므로, 문지기를 좁히는 커밋에서 `IsPlacedPrefabObject`로 바꾼다.
 
-**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집도 같이 나른다. 쿠킹은 EditorOnly라 빠진다. 바꾸는 함수는 `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`이고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 그 안의 인스턴스는 보통 Actor처럼 부모 폴더로 옮긴다.
+**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다.
 
-**서비스.** `PrefabEditService`는 `EditorWorldService`다. 시작할 때 `PrefabSubsystem`의 `Placements()`에 `PrefabPlacementSync`를 걸고, 표지를 `PrefabPlacementInputs::fill`로 준다. 물려받은 글은 `WorldDocument::SetInheritedTextHook`으로 답한다(`FindPrefabInheritedTextId`).
-- 서비스가 없는 세션(subsystem 목록이 없거나 서비스 목록이 없음)은 동기화도 편집도 없다. 문지기는 지금처럼 전체를 막고, 저장은 읽은 기록을 그대로 쓴다. 그래서 문지기의 상태는 둘이다: 모두 막기, E8만 막기. 서비스가 시작을 마치면 뒤의 것으로 바꾼다.
-- 표지와 표지 단계는 "레벨 배치"를 모른다. 인스턴스를 가리키는 열쇠와 노드 주소만 안다. prefab 편집 창의 문서가 같은 부품을 쓴다(16.45.15절).
-- 부수는 차례는 기록부 → 서비스 → World다.
-
-**handle 바꾸기.** Sparks를 다시 올리면 기록부가 `RemapObjects`를 부른다. 인스턴스가 있는 단계는 Level만 바꾼다. 없는 단계는 스냅샷의 import, 추적 항목의 Level만 바꾼다. 없는 인스턴스의 노드는 잡아 둔 슬롯이라 바뀌지 않는다. 스냅샷은 타입이 바뀌면 보통 Actor의 스냅샷과 같은 규칙으로 읽는다.
-
-**구현 순서.** 커밋마다 시험을 함께 넣는다. 트렁크에는 한 번에 들어간다.
+**구현 순서.** 커밋마다 시험을 함께 넣고 트렁크에는 한 번에 들어간다. 문지기는 b6까지 모두 막는다.
 
 | 커밋 | 내용 |
 |---|---|
-| PF10b1 | `World::DestroyActors(actors, hold)` |
-| PF10b2 | `PrefabWorld::RemoveInstance`·`RestoreInstance`, `PrefabLevelPlacements::TakeKept` |
-| PF10b3 | `PlacedPrefabRecord`, `KeptPlacementRecord`, 놓기와 지우기, `PlacedPrefabs.h`의 조회 |
-| PF10b4 | `label`, `folderId` |
-| PF10b5 | `PrefabEditService`: 동기화, 표지, 표지 단계, 물려받은 글 |
-| PF10b6 | 문지기 좁히기, 밖의 참조와 이벤트 막기, 원형으로 되돌리기(명령과 Inspector) |
+| PF10b1 | `World::DestroyActors` |
+| PF10b2 | `PrefabWorld::RemoveInstance`·`RestoreInstance`, 잃은 노드 처리, `TakeKept`·`ReturnKept` |
+| PF10b3 | `label`, `folderId` |
+| PF10b4 | `PlacedPrefabRecord`, 놓기와 지우기, `PlacedPrefabs.h`의 조회 |
+| PF10b5 | `EditObjects`의 결과 검사, `EditQuery`의 kind |
+| PF10b6 | `PrefabEditService`: 동기화, 표지, 물려받은 글, 문지기 좁히기, 원형으로 되돌리기 |
 | PF10b7 | 옮기기, `PlacedPrefabMove`, Keep simulation changes |
 | PF10b8 | 구조 편집의 거부 풀기, 문서 |
 
-b6이 거부를 풀기 전에 b1–b5가 있어야 한다. 문지기는 b6까지 모두 막는다.
-
 시험은 16.45.10절의 놓기, 지우기, 중간 실패, 참조, 만남(원형 저장이 없는 줄), 등록 자리, 동기화, 옮기기, 막기와 아래다.
-- 루트 둘이 서로 강하게 참조하는 prefab의 지우기와 undo.
-- 등록 hook이 한 번 실패하는 되살리기 뒤 undo를 다시 하면 성공한다.
-- `DestroyActors`가 검사에서 실패하면 Actor가 하나도 없어지지 않는다.
-- 부모 경로의 표지가 자식 표지를 삼킨 편집의 undo 뒤 자식 표지가 돌아온다.
-- Component를 더하고 인스턴스를 지운 뒤 undo 두 번, redo 두 번.
-- 원형과 같은 값으로 쓴 편집이 저장하고 다시 연 뒤에도 override다.
-- 기본값으로 되돌리면 원형의 값이고 저장한 override가 없다. undo하면 둘 다 돌아온다.
-- 서비스가 없는 세션은 모든 편집을 거부하고 저장한 byte가 그대로다.
+- 밖에서 강하게 참조하는 인스턴스의 지우기 → undo → redo → undo. 첫 undo만 보면 덮개의 결함이 드러나지 않는다.
+- 한 Transaction에서 놓고 지운 뒤 undo와 redo.
+- 여럿을 놓다가 마지막이 실패하면 World와 기록부가 처음과 같다. 여럿을 지울 때 회수는 한 번이다.
+- 루트 둘이 서로 강하게 참조하는 prefab. Actor 하나를 코드가 먼저 없앤 인스턴스.
+- 등록 hook이 한 번 실패한 뒤 undo를 다시 하면 성공한다.
+- 지운 뒤 선언 Component를 뺀 Sparks를 다시 올리고 undo하면 저장이 되고 지움 override가 없다.
+- 펼치지 못한 배치를 지우고 undo한 뒤 다시 펼치고 redo. 같은 `instanceGuid`의 보관 원소 둘.
+- 인스턴스에 하위 객체를 더하고 지웠다가 undo한 뒤, 다른 것을 지워 회수가 돌아도 그 객체가 남는다.
+- 끌기를 취소하면 표지가 없고 redo가 남는다. 표지 단계가 남은 채 레벨을 닫는다.
+- 원형과 같은 값으로 고정한 override를 되돌리면 저장에서 사라지고 undo하면 돌아온다.
+- 배열 원소, struct 안, 에이전트의 쓰기, 끌기로 밖의 참조를 넣으면 값이 그대로이고 기록이 없다.
+- `PrefabSubsystem`이 없는 세션은 모든 편집을 거부하고 저장한 byte가 그대로다.
+
+**교차 검증(2027-01-01).** 독립 설계, 반례, 사실 확인을 따로 돌렸다. 셋 모두 코드를 읽기만 했다. 전용 단계, 그래프 하나, `AdoptActors`로 되살리기, 열쇠로 찾기는 독립 설계와 같았다. 초안에서 바꾼 것이다.
+
+| 지적 | 반영 |
+|---|---|
+| 서비스가 기록부보다 먼저 끝난다 | 세션의 멤버 |
+| 인스턴스마다 단계면 되돌릴 수 없고 회수가 되풀이된다 | 단계 하나, 항목 여럿 |
+| 있는 동안 노드를 모르면 두 번째 undo가 막힌다 | 덮개용 노드 목록 |
+| 모든 `Prepare`가 첫 적용보다 먼저다 | 없는 열쇠는 오류가 아님 |
+| 밖의 참조 검사를 지나지 않는 명령이 많다 | `EditObjects`의 결과 검사 |
+| 값이 같은 override는 풀 수 없다 | 다름에 표지를 넣음 |
+| 등록 hook의 실패는 성공으로 돌아온다 | 사본과 회수 |
+| 없는 동안 Sparks를 다시 올리면 지움으로 저장된다 | `RestoreInstance`의 잃은 노드 처리 |
+| 루트 없는 Actor에 더한 루트를 잃는다 | 거부 |
+| 끌기를 취소해도 표지와 빈 기록이 남는다 | 잠정 모음, 앞뒤 비교 |

@@ -50,7 +50,7 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 **E2 — 펼치기는 `PrefabSubsystem`, 편집은 World 서비스가 맡는다.**
 - `PrefabSubsystem`을 편집 World와 Tryout World에도 만든다. 원형 공급을 묶을 때까지 아무것도 하지 않는다. 새 subsystem을 만들지 않는 까닭은 Tryout에서 도는 게임 코드(Sparks, 세이브, 네트워킹)가 `GetSubsystem<PrefabSubsystem>`을 찾기 때문이다.
 - `EditorLevelSession::Open`은 레벨을 열기 전에, Tryout은 Level이나 스트리밍 셀을 넣기 전에 편집기 원형 공급을 묶는다. `TryoutStartArgs`에 패키지 집합을 더한다. 미리보기 World와 commandlet은 묶지 않으므로 지금과 같다.
-- 저장 동기화(`PrefabPlacementSync`), 명시 표지, 전파 대기열은 편집 World에만 있는 `PrefabEditService`(EditorBackend, `EditorWorldService`)가 쥔다. 기록부와 Tick이 필요하기 때문이다.
+- 저장 동기화(`PrefabPlacementSync`), 명시 표지, 전파 대기열은 편집 World에만 있는 `PrefabEditService`(EditorBackend, 레벨 세션의 멤버)가 쥔다. 기록부와 Tick이 필요하기 때문이다.
 - 공급의 소유, Tryout의 구성, 거부를 두는 자리는 [38장](38-Pf10Stages.ko.md) 16.45.16절이 정한다.
 - 부수는 차례는 기록부 → 서비스 → World다. 기록이 떼어 둔 추적 항목을 쥔다.
 - `EditorBackend.Build.cs`에 Prefab과 PrefabEditor를 직접 의존으로 더한다. 지금도 LevelMeshBatching을 거쳐 의존하므로 순환은 없다. "EditorBackend는 PrefabEditor를 모른다"고 적은 곳(`WorldInheritedTextHook.h`, 현지화 06장)을 고친다.
@@ -82,13 +82,14 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 
 | 편집 | 지금 저장의 결과 | 막는 곳 |
 |---|---|---|
+| 루트가 없는 Actor에 SceneComponent를 더해 루트로 삼기 | 루트와 자리를 조용히 잃음 | Component 더하기가 거부한다 |
 | 인스턴스 루트를 밖의 Component에 붙이기 | 조용히 잃음 | `AttachRecorded`·`DetachRecorded`가 거부한다. 화면의 `CheckAttachActor`는 같은 함수로 먼저 알린다 |
 | 레벨 Actor를 인스턴스 안의 Component에 붙이기 | 저장 거부 | 같다 |
 | 인스턴스 안쪽 루트의 부착을 바꾸기 | 조용히 잃음 | 같다 |
 | 인스턴스의 객체 참조가 밖을 가리키기 | 저장 거부 | 값 편집의 `CanEdit`와 쓰기 검사. `SoftEntityId`는 된다 |
 | 인스턴스의 이벤트 바인딩 | 진단만 남기고 잃음 | 같다 |
 
-UE는 놓은 Blueprint 인스턴스가 레벨의 다른 Actor를 참조하고 다른 Actor에 붙을 수 있다. 그래서 막는 것은 중간 단계다. PF10f가 이 다섯을 저장할 수 있게 하고 막기를 푼다.
+UE는 놓은 Blueprint 인스턴스가 레벨의 다른 Actor를 참조하고 다른 Actor에 붙을 수 있다. 그래서 막는 것은 중간 단계다. PF10f가 이 여섯을 저장할 수 있게 하고 막기를 푼다.
 
 **E9 — 명시 표지는 서비스가 인스턴스마다 쥐고 기록과 함께 움직인다.** 표지가 없으면 열고 저장하기만 해도 원형과 같은 값으로 고정한 override가 사라진다.
 - 펼친 뒤 저장된 override 집합으로 표지를 채운다.
@@ -252,7 +253,7 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | PF10d | 복제(AD2) | 섞인 목록의 참조가 사본을 가리킨다 |
 | PF10e | Strata 화면: 끌어 놓기, 선택, Outliner, 메뉴 | Strata가 맡는다 |
 | PF10g | 선택한 Actor를 prefab으로 만들기(16.45.14절). PF10d 뒤에 한다. 기록과 undo는 이 장이, 메뉴와 저장할 자리를 고르는 창은 Strata가 맡는다 | 만든 뒤 undo하면 원래 Actor가 같은 handle로 돌아온다 |
-| PF10f | 저장할 수 있는 부착, 밖을 가리키는 객체 참조, 이벤트 바인딩(E8을 푼다). 배치 형식이 바뀌므로 따로 설계하고 교차 검증한다 | E8 표의 다섯 줄이 저장하고 다시 열어도 남는다 |
+| PF10f | 저장할 수 있는 부착, 밖을 가리키는 객체 참조, 이벤트 바인딩(E8을 푼다). 배치 형식이 바뀌므로 따로 설계하고 교차 검증한다 | E8 표의 여섯 줄이 저장하고 다시 열어도 남는다 |
 
 - PF10a만 먼저 넣어도 쓸모가 있다. 지금은 배치가 든 레벨을 Strata에서 볼 수 없다.
 - PF10b는 안에서 나눠 구현하되 트렁크에는 함께 들어간다. 동기화만 켜고 E8이나 E9가 없으면 저장이 막히거나 값을 잃고, 옮기기가 없으면 옮길 때마다 override가 생긴다.
