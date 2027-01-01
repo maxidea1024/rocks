@@ -50,7 +50,7 @@ Result<void> BuildStaticMeshAssembly(CookContext& context, NamePool& names,
     // 보통 메시는 원래 LOD 0을 그리면 되지만 조립 메시의 원래 LOD 0에는 부품이 없다.
     if (out.issue == PolyteCookIssue::TooManyMaterials) {
         Log::Error(LogStaticAssembly, "{Path} puts too many materials in one cluster",
-                   context.entry->path.View());
+                   CookEntryPath(context));
         return CookFail(context, AssetDiagnosticCode::PolyteTooManyMaterials,
                         ErrorCode::Unsupported);
     }

@@ -63,6 +63,10 @@ struct StaticMeshStats {
     uint32 skippedLayers = 0;
     // 펼친 UV 채널이다.
     Optional<uint32> uvChannel{};
+    // 그 채널의 잘못된 라이트맵 texel 수와 라이트맵의 한 변이다(0이면 줄이 없다).
+    uint32 lightmapResolution = 0;
+    uint32 overlappingTexels = 0;
+    uint32 crowdedTexels = 0;
     // 있으면 LOD 줄 대신 Polyte 줄을 보이고, 위의 삼각형과 정점 수는 대체 메시의 것이다.
     Optional<MeshDrawPolyte> polyte{};
 
@@ -88,11 +92,16 @@ public:
     // 소켓 이름을 바꾼다. dpiScale은 논리 픽셀당 물리 픽셀이다.
     void SetSockets(Span<const ViewportNameLabel> sockets, NamePool& names,
                     float dpiScale) noexcept;
-    // UV 상자의 변이다. shown이 거짓이면 상자가 없다. selected는 edges 위에 노랗게 그린다.
-    void SetUvEdges(Array<StaticMeshUvEdge>&& edges, Array<StaticMeshUvEdge>&& selected,
+    // UV 상자의 변이다. shown이 거짓이면 상자가 없다. selected는 edges 위에 노랗게 그린다. 상자가
+    // 보이면 참이다(만들지 못하면 거짓).
+    bool SetUvEdges(Array<StaticMeshUvEdge>&& edges, Array<StaticMeshUvEdge>&& selected,
                     bool shown) noexcept;
     // 상자의 고른 변만 바꾼다. 상자가 없으면 아무 일도 없다.
     void SetSelectedUvEdges(Array<StaticMeshUvEdge>&& selected) noexcept;
+    // 상자에 빨갛게 칠할 자리다. 변과 따로 남는다. 상자가 없어 받지 못하면 거짓이다.
+    bool SetUvMarks(Array<LightmapUvMark>&& marks) noexcept;
+    // 칠한 자리를 보이거나 감춘다. 감춰도 남는다.
+    void ShowUvMarks(bool shown) noexcept;
     // 모두 지운다.
     void ClearAll() noexcept;
 
@@ -112,6 +121,10 @@ public:
 
     Span<const StaticMeshUvEdge> SelectedUvEdges() const noexcept {
         return uvBox_ ? uvBox_->Selected() : Span<const StaticMeshUvEdge>();
+    }
+
+    Span<const LightmapUvMark> UvMarks() const noexcept {
+        return uvBox_ ? uvBox_->Marks() : Span<const LightmapUvMark>();
     }
 
     // UV 상자의 요소다. 처음 보일 때 만든다(시험).
@@ -137,6 +150,8 @@ private:
     Result<void> BuildDetailLines(const StaticMeshStats& stats) noexcept;
     // 삼각형과 정점 수의 줄이다.
     Result<void> BuildCountLines(const StaticMeshStats& stats) noexcept;
+    // UV 채널과 라이트맵 texel의 줄이다.
+    Result<void> BuildUvLines(const StaticMeshStats& stats) noexcept;
     Result<void> AddLine(Text&& text, bool warning) noexcept;
     // index번째 줄의 레이블을 text로 만들거나 바꾼다.
     Result<ui::TextLabel*> BindLabel(usize index, const Text& text) noexcept;

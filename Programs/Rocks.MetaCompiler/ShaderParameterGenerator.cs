@@ -278,7 +278,7 @@ internal static class ShaderParameterGenerator
         recorder.Exclude(options.OutputRoot);
         string root = CompilerDriver.FindRoot() ?? Directory.GetCurrentDirectory();
         Dictionary<string, string?> environment = await NativeEnvironment.CreateAsync(options.Compiler);
-        string compiler = NativeEnvironment.FindExecutable(options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++"), environment);
+        string compiler = NativeEnvironment.FindCompiler(options.Compiler, environment);
         bool clangCl = Path.GetFileNameWithoutExtension(compiler).Contains("clang-cl", StringComparison.OrdinalIgnoreCase);
         await CompilerDriver.ValidateCompilerArgumentsAsync(options.ClangArguments, clangCl, root, environment);
         foreach (ModuleInput input in options.Inputs)

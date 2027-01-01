@@ -12,6 +12,7 @@
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 #include "../Materials/FindMaterialTexture.h"
+#include "RenderMaterialHoldList.h"
 
 // 지형 grass map 요청(Docs/Design/Renderer 55.7절 TNR10)의 게임 쪽 몫이다. 렌더러는 packet이 담은
 // 상태로 그리므로, 그 상태가 요청한 데이터와 머티리얼의 것인지는 여기서 판정한다.
@@ -163,6 +164,9 @@ void RenderSceneSubsystem::LoseDevice() noexcept {
     terrainGrassMaps_.FinishAll(ErrorCode::NotReady);
     surfaceMaterialTraces_.FinishAll(ErrorCode::Destroyed);
     renderTargets_.Drawing().LoseDevice();
+    if (materialHolds_) {
+        materialHolds_->LoseDevice();
+    }
 }
 
 // --- 연결 ---

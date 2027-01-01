@@ -12,6 +12,7 @@
 #include "ShellMenuBar.h"
 #include "ShellPixelChecks.h"
 #include "ShellProjectScreenshot.h"
+#include "ShellOutputFolder.h"
 #include "ShellProjectSwitch.h"
 #include "ShellSelfTestProject.h"
 
@@ -238,7 +239,7 @@ bool RunProjectPictureSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
     HomeTabChecks checks;
     platform::FileSystem& files = platform::PhysicalFileSystem();
     String descriptor(allocator);
-    if (!checks.Expect(ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
+    if (!checks.Expect(ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectFolder(),
                                                               SelfTestProjectName, descriptor)
                            .IsOk(),
                        "the self-test project path is built")) {

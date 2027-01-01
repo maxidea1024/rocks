@@ -137,6 +137,9 @@
     "Ignis.Diagnostic.MeshUnavailable": {
       "source": "The static mesh could not be read."
     },
+    "Ignis.Diagnostic.NoLevels": {
+      "source": "None of the levels whose lighting is being built are open. Open them again to continue."
+    },
     "Ignis.Diagnostic.NothingToBake": {
       "source": "There is no light to bake. Add a static or stationary light, a sky light or an emissive surface."
     },
@@ -298,6 +301,9 @@
     },
     "Ignis.Progress.Publish": {
       "source": "Updating levels"
+    },
+    "Ignis.Progress.UpdateScene": {
+      "source": "Updating the scene"
     }
   }
 }

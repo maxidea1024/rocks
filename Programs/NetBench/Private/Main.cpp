@@ -8,12 +8,12 @@
 // 네트워킹 부하 측정 도구다(Docs/Design/GameNetworking 7.34절). 장면마다 여러 번 돌려 가운데 값을
 // 낸다. 같은 seed의 실행끼리 봇이 받은 평문이 다르면 결과를 내지 않고 실패한다.
 //
-// 사용: NetBench [--scene steady|burst|busy|crowd]... [--runs N] [--json] [--connections N]
+// 사용: NetBench [--scene steady|burst|busy|crowd|mixed]... [--runs N] [--json] [--connections N]
 //   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
 //   [--burst-level N] [--crowd N] [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N]
 //   [--send-rate N] [--seed N]
 //   [--set <CVar>=<값>]...
-// --scene이 없으면 넷을 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
+// --scene이 없으면 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 namespace {
 
 using namespace rocks;
@@ -89,7 +89,14 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
     printf("  worst run: %.0f allocations, %.0f starved, ticks too long %.0f (network alone "
            "%.0f)\n",
            faults.allocations, faults.starved, faults.frameOverruns, faults.networkOverruns);
-    printf("  plaintext hash %016llx\n", static_cast<unsigned long long>(totals.plaintextHash));
+    printf("  last run: %llu fields quantized, %llu of them by jobs, at most %u threads, %llu "
+           "repaired\n",
+           static_cast<unsigned long long>(totals.fieldsQuantized),
+           static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
+           static_cast<unsigned long long>(totals.repairedRuns));
+    printf("  plaintext hash %016llx, %llu judgements deferred\n",
+           static_cast<unsigned long long>(totals.plaintextHash),
+           static_cast<unsigned long long>(totals.deferredJudgements));
     if (load.scene == NetLoadScene::Steady) {
         printf("  goal (network p99 <= %.0f ms, memory <= %.0f MiB, none of the worst): %s\n",
                NetLoadGoalMs, NetLoadGoalMiB, GoalName(load, result));
@@ -131,8 +138,9 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
         PrintText(options.settings[index].value);
     }
 
-    printf("},\"plaintextHash\":\"%016llx\"",
-           static_cast<unsigned long long>(totals.plaintextHash));
+    printf("},\"plaintextHash\":\"%016llx\",\"deferredJudgements\":%llu",
+           static_cast<unsigned long long>(totals.plaintextHash),
+           static_cast<unsigned long long>(totals.deferredJudgements));
     PrintSpread("network_ms", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
         char name[64];
@@ -146,10 +154,14 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
     printf(",\"totalMiB\":%.3f,\"storeMiB\":%.3f,\"objectMiB\":%.3f,\"connectionMiB\":%.3f,"
            "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"pending\":%.0f,"
            "\"allocations\":%.0f,\"starved\":%.0f,\"overruns\":%.0f,\"networkOverruns\":%.0f,"
+           "\"fieldsQuantized\":%llu,\"fieldsShared\":%llu,\"workers\":%u,\"repaired\":%llu,"
            "\"goal\":\"%s\"}\n",
            result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB,
            result.bytesPerSecond, result.meanScope, result.pending, faults.allocations,
-           faults.starved, faults.frameOverruns, faults.networkOverruns, GoalName(load, result));
+           faults.starved, faults.frameOverruns, faults.networkOverruns,
+           static_cast<unsigned long long>(totals.fieldsQuantized),
+           static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
+           static_cast<unsigned long long>(totals.repairedRuns), GoalName(load, result));
 }
 
 bool RunScene(ModuleLoader& modules, const BenchOptions& options) noexcept {

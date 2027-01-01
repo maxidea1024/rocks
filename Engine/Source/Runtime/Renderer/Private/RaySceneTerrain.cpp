@@ -74,30 +74,32 @@ RaySceneTerrain::RaySceneTerrain(Allocator& allocator) noexcept
 }
 
 void RaySceneTerrain::BeginUpdate(const RenderTerrainTable& table,
-                                  Span<const RaySceneViewDesc> views,
-                                  RaySceneRecords& records) noexcept {
+                                  Span<const RaySceneViewDesc> views, RaySceneRecords& records,
+                                  uint64 frame) noexcept {
     for (usize index = views_.Size(); index-- > 0;) {
         View& entry = views_[index];
-        bool used = false;
         for (const RaySceneViewDesc& view : views) {
-            used = used || (view.view == entry.view && !view.terrainLods.IsEmpty());
+            if (view.view == entry.view && !view.terrainLods.IsEmpty()) {
+                entry.tracedFrame = frame;
+            }
         }
 
+        const bool kept = frame <= entry.tracedFrame + RayGeometryKeepFrames;
         for (uint32 row = 0; row < entry.rows.Size(); ++row) {
-            if (!used || !table.IsRowAlive(row)) {
+            if (!kept || !table.IsRowAlive(row)) {
                 records.Free(entry.rows[row].record);
                 entry.rows[row] = Row{};
             }
         }
 
-        if (!used) {
+        if (!kept) {
             (void)views_.TryRemoveAt(index);
         }
     }
 }
 
-Result<RaySceneTerrain::View*> RaySceneTerrain::FindOrCreate(ViewId view,
-                                                             uint32 rowCount) noexcept {
+Result<RaySceneTerrain::View*> RaySceneTerrain::FindOrCreate(ViewId view, uint32 rowCount,
+                                                             uint64 frame) noexcept {
     using Out = Result<View*>;
     View* found = nullptr;
     for (View& entry : views_) {
@@ -107,6 +109,7 @@ Result<RaySceneTerrain::View*> RaySceneTerrain::FindOrCreate(ViewId view,
     if (found == nullptr) {
         View made(*allocator_);
         made.view = view;
+        made.tracedFrame = frame;
         if (auto pushed = views_.TryPushBack(Move(made)); !pushed) {
             return Out::Failure(pushed.Error());
         }
@@ -153,7 +156,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
         return Result<void>::Success();
     }
 
-    auto state = FindOrCreate(view.view, table.RowCount());
+    auto state = FindOrCreate(view.view, table.RowCount(), input.frame);
     if (!state) {
         return Result<void>::Failure(state.Error());
     }

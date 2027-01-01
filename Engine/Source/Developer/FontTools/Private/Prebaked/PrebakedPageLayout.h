@@ -42,7 +42,7 @@ struct PageLayout {
 // cells를 순서대로 왼쪽에서 오른쪽, 위에서 아래의 줄로 놓는다. 페이지의 높이는 쓴 만큼을 4의 배수로
 // 올린 것이다. 오류: 칸이 페이지보다 큼 InvalidArgument(그 번호를 tooLarge에 둔다), MaxPages나 화소
 // 합의 상한 MaxPagePixels를 넘음 CapacityExceeded, 할당 실패.
-Result<void> LayOutPages(Span<const CellSize> cells, const PageLimits& limits, PageLayout& out,
-                         usize& tooLarge) noexcept;
+ROCKS_FONTTOOLS_API Result<void> LayOutPages(Span<const CellSize> cells, const PageLimits& limits,
+                                             PageLayout& out, usize& tooLarge) noexcept;
 
 } // namespace rocks::prebaked_font

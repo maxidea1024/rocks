@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
@@ -108,20 +109,14 @@ Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* fail
         return Result<AssetDocument*>::Success(existing);
     }
 
-    // 열기 전에 열린 id(id 순)를 적어 둔다 — 문서가 실패하면 이 호출이 연 패키지(에셋과 그 의존
-    // 닫힘)만 닫는다(EditorPackageSet::CloseOpened).
+    // 문서가 실패하면 이 호출이 연 패키지(에셋과 그 의존 닫힘)만 닫는다.
     EditorPackageSet& set = assets_.Packages();
-    const bool wasOpen = set.Find(id) != nullptr;
-    Array<AssetId> before(allocator_);
-    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
-        return Result<AssetDocument*>::Failure(reserved.Error());
+    OpenedPackages opening(allocator_, set);
+    if (auto begun = opening.Begin(); !begun) {
+        return Result<AssetDocument*>::Failure(begun.Error());
     }
 
-    for (usize at = 0; at < set.Count(); ++at) {
-        (void)before.TryPushBack(set.At(at).id);
-    }
-
-    if (!wasOpen) {
+    if (set.Find(id) == nullptr) {
         if (auto opened = set.Open(id, nullptr, failure); !opened) {
             return Result<AssetDocument*>::Failure(opened.Error());
         }
@@ -135,14 +130,8 @@ Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* fail
     auto document =
         marked ? editing_.OpenDocument(id) : Result<AssetDocument*>::Failure(marked.Error());
 
-    if (!document && !wasOpen) {
-        // 이 호출이 연 패키지만 닫는다(깨끗하다 — 닫기 실패는 열린 채 남을 뿐이다).
-        if (auto closed = set.CloseOpened(before.View()); !closed) {
-            Log::Warning(LogEditorFramework,
-                         "The packages opened for an asset window ({Id}) could not be closed after "
-                         "the document failed ({Error})",
-                         id, ErrorCodeName(closed.Error()));
-        }
+    if (document) {
+        opening.Keep();
     }
 
     return document;
@@ -244,6 +233,11 @@ Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept 
         if (auto canceled = graphCommands_->CancelDocumentInteractions(document.Id()); !canceled) {
             return Result<void>::Failure(canceled.Error());
         }
+    }
+
+    // 슬라이더 등을 끄는 도중 창이 닫히면 끌기를 끝낼 화면이 없다. 시작 값으로 되돌리고 닫는다.
+    if (auto canceled = Commands().CancelDocumentDrags(document.Id()); !canceled) {
+        return Result<void>::Failure(canceled.Error());
     }
 
     return editing_.CloseDocument(document);

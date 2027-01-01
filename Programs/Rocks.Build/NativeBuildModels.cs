@@ -808,6 +808,9 @@ public sealed record NativeBuildRequest
     // 액션의 도구 프로세스를 돌린다. null이면 ProcessRunner다. 시험이 액션 하나를 붙잡아 둘 때 쓴다.
     internal Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? RunProcess { get; init; }
 
+    // include 결과를 확인하는 방식이다(환경 변수 ROCKS_INCLUDE_CHECK — Docs/Design/BuildReuse 10.6절). action key와 도구 빌드 ID에는 들어가지 않는다.
+    public NativeIncludeCheck IncludeCheck { get; init; } = NativeIncludeChecks.FromEnvironment();
+
     // 설치 SDK 게임 빌드의 SDK 루트다(그 밖에는 null). 도구 빌드 ID의 경로 키 `sdk:`의 기준이다.
     public string? SdkDirectory { get; init; }
 
@@ -944,4 +947,7 @@ public sealed record NativeBuildResult
     // Modular 타깃의 모듈 manifest 경로다(Docs/Design/BuildTargets 3.8절 BS8d1 — ModuleManifests). Monolithic·모듈 표 제공 모듈에 닿지
     // 않는 빌드·실패한 빌드는 null이다.
     public string? ModuleManifestPath { get; init; }
+
+    // include 결과의 새 판정을 지금 판정과 견준 결과다(Docs/Design/BuildReuse 10.6절). 판정을 껐으면 null이다.
+    public IncludeCheckReport? IncludeCheck { get; init; }
 }

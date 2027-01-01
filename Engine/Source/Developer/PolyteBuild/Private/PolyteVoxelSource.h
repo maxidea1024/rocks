@@ -21,7 +21,7 @@ struct VoxelSourceHit {
 
 // 만든 뒤에는 여러 스레드가 함께 읽는다. 표면과 붙임은 이 객체보다 오래 살아야 한다. 자리와 방향은
 // 모두 메시 공간이다.
-class VoxelSource {
+class ROCKS_POLYTEBUILD_API VoxelSource {
 public:
     explicit VoxelSource(Allocator& allocator) noexcept
         : surfaces_(allocator), attachments_(allocator), tree_(allocator) {

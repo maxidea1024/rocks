@@ -549,6 +549,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance",
+      "id": "eba3229a8be44fecb37afa7b9b446560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainLayerInfo::blendGroup",
       "id": "1256501fc4ae4de9af3968e83a36f5b4",
       "aliases": [],

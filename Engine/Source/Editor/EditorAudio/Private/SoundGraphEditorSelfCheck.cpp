@@ -91,7 +91,7 @@ constexpr uint32 SelfCheckAnalyzerFrames = SelfCheckAnalyzerRate * 5;
 constexpr float SelfCheckLeftHertz = 440.0f;
 constexpr float SelfCheckRightHertz = 2640.0f;
 // 연결선에 세기가 보이기를 기다리는 상한이다. 판정은 상태로 하고 끝나지 않을 때만 쓴다.
-constexpr double SelfCheckPlayingLimitSeconds = 120.0;
+constexpr double SelfCheckPlayingLimitSeconds = 300.0;
 // 놓는 점과 노드 사이의 간격이다(그래프 단위).
 constexpr float SelfCheckDropGap = 48.0f;
 

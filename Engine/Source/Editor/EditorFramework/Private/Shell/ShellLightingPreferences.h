@@ -52,6 +52,13 @@ public:
 
     void SetShowsPreview(bool shows) noexcept;
 
+    // 굽는 동안 고치면 고친 장면으로 다시 굽는다(14.20.9절). 미리보기가 꺼져 있으면 쓰이지 않는다.
+    bool FollowsEdits() const noexcept {
+        return Values().followEdits;
+    }
+
+    void SetFollowsEdits(bool follows) noexcept;
+
     // 미리보기에 진행 막대를 그린다.
     bool ShowsProgressBars() const noexcept {
         return Values().showProgressBars;

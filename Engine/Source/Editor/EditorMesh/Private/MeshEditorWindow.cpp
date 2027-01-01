@@ -1237,6 +1237,11 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         return false;
     }
 
+    if (context.waitsOnly) {
+        return MeshEditorSelfExpect(preview_ && preview_->SelfCheck(context),
+                                    "the preview shows its mesh", passed);
+    }
+
     const MeshEditorTabs tabs = MeshEditorTabsOf(kind_);
     const ui::DockManager& area = *docks_;
     MeshEditorSelfExpect(area.IsOpen(tabs.viewport) && area.IsOpen(tabs.details),

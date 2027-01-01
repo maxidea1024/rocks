@@ -335,6 +335,8 @@ private:
     uint64 kindRevision_ = 0;
     uint64 editRevision_ = 0;
     uint64 extensionRevision_ = 0;
+    // 에셋을 옮기기 전에 워커를 멈추려고 패키지 집합에 건 것이다.
+    DelegateHandle readStop_;
     uint64 nextOrder_ = 1;
     uint64 nextHandle_ = 1;
     uint64 painted_ = 0;

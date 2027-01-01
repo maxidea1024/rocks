@@ -1668,6 +1668,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    ++moveMarks_;
     placedRevision_ += record->fromLevel ? 1 : 0;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제
     // undo·Unpack 되돌리기)가 그 사이에 와도 겹치지 않게(Docs/Design/WorldEditing.ko.md 2.3절).

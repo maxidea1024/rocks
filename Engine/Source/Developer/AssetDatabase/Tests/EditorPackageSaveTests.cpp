@@ -7,6 +7,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetDatabase/ScriptClassTags.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
@@ -386,6 +387,80 @@ TEST(EditorPackageSave_CloseTemporaryRefusesDirty) {
     const EditorPackageInfo* base = set.Find(FixedId(BaseId));
     REQUIRE(base != nullptr);
     CHECK(base->dirty);
+}
+
+// 이 호출이 연 패키지 버리기: guard가 거부하는 동안에도 묻지 않고, 바뀐 것과 새 패키지까지 닫는다.
+// 원래 열려 있던 패키지는 dirty인 채 남고 파일은 그대로다.
+TEST(EditorPackageSave_DiscardOpened) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(BaseId)) && set.MarkDirty(FixedId(BaseId)));
+    Array<AssetId> before(env.allocator);
+    REQUIRE(set.CollectOpen(before));
+    RecordingCloseGuard guard;
+    guard.fail = ErrorCode::Busy;
+    set.SetCloseGuard(&guard);
+    REQUIRE(set.Open(FixedId(HeroId)) && set.MarkDirty(FixedId(HeroId)));
+    auto path = ParseLogicalPath(env.allocator, "/Game/Fresh/Discarded");
+    REQUIRE(path);
+    REQUIRE(set.Create(path.Value(), TestAssetType(), FixedId(FreshId)));
+
+    REQUIRE(set.DiscardOpened(before.View()));
+    CHECK(set.Count() == before.Size() && set.Find(FixedId(HeroId)) == nullptr);
+    CHECK(guard.checks == 0 && guard.notices == 0);
+    const EditorPackageInfo* base = set.Find(FixedId(BaseId));
+    REQUIRE(base != nullptr);
+    CHECK(base->dirty);
+    set.SetCloseGuard(nullptr);
+}
+
+// 연 패키지 범위: 소멸과 Close가 이번에 연 것만 닫고, Keep은 남기고, Begin 전에는 아무것도 하지
+// 않는다.
+TEST(EditorPackageSave_OpenedPackages) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(BaseId)));
+    const usize before = set.Count();
+    {
+        OpenedPackages opened(env.allocator, set);
+        REQUIRE(opened.Begin() && set.Open(FixedId(HeroId)));
+        REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    }
+
+    CHECK(set.Count() == before && set.Find(FixedId(HeroId)) == nullptr);
+    {
+        OpenedPackages opened(env.allocator, set);
+        REQUIRE(opened.Begin() && set.Open(FixedId(HeroId)));
+        opened.Close("Hero");
+        CHECK(set.Count() == before);
+        // 범위가 끝난 뒤에 연 것은 닫지 않는다.
+        REQUIRE(set.Open(FixedId(HeroId)));
+    }
+
+    CHECK(set.Find(FixedId(HeroId)) != nullptr);
+    REQUIRE(set.Close(FixedId(HeroId)));
+    {
+        OpenedPackages opened(env.allocator, set);
+        REQUIRE(opened.Begin() && set.Open(FixedId(HeroId)));
+        opened.Keep();
+    }
+
+    CHECK(set.Find(FixedId(HeroId)) != nullptr);
+    {
+        const OpenedPackages unused(env.allocator, set);
+    }
+
+    CHECK(set.Find(FixedId(HeroId)) != nullptr && set.Find(FixedId(BaseId)) != nullptr);
 }
 
 // 새 패키지(7.1절 15): Create는 dirty·세대 1·파일 없음·논리 경로를 가진 정보를 만들고, 저장하지

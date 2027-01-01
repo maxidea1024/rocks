@@ -15,13 +15,12 @@
 #include <MeshTools/SkeletalMeshSamplingBuild.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
-#include <PolyteBuild/PolyteDag.h>
-#include <PolyteBuild/PolyteEncode.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
 
 #include "MeshAssemblyCollect.h"
 #include "MeshCookCommon.h"
+#include "MeshCookVersions.h"
 #include "MeshUvDensityCook.h"
 #include "SkeletalMeshClothCook.h"
 #include "SkeletalMeshCookAssembly.h"
@@ -1300,12 +1299,7 @@ void SkeletalMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     (void)entry;
     // 너겟 키에 넣는 빌드 규칙의 버전들이다. 여기에도 있어야 버전만 올렸을 때 이미 쿠킹한 패키지를
     // 다시 만든다.
-    writer.WriteU32(StaticMeshBuildVersion);
-    writer.WriteU32(SkinnedMeshBuildVersion);
-    writer.WriteU32(MeshMikkTSpacePatchVersion);
-    writer.WriteU32(MeshBuildThresholdVersion);
-    writer.WriteU32(PolyteBuildVersion);
-    writer.WriteU32(PolytePageLayoutVersion);
+    mesh_cook::WriteMeshCookVersions(writer, mesh_cook::SkeletalMeshCookVersions());
 }
 
 Result<void> RegisterSkeletalMeshCookProcessors(void* state, CookProcessorTable& table) noexcept {

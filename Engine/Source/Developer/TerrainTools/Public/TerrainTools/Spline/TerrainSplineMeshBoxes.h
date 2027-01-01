@@ -12,7 +12,8 @@
 namespace rocks {
 
 // 메시를 길이에 맞춰 놓는 계산(PlanTerrainSplineMeshes)이 메시의 상자를 묻는 곳이다(Docs/Design/
-// Terrain 8.13.4절). World에서는 TerrainSplineWorldMeshBoxes가 답하고, 시험은 값을 정해 준다.
+// Terrain 8.13.4절). World에서는 TerrainSplineWorldMeshBoxes가 답하고, 에셋을 읽는 World가
+// 없는 도구에서는 TerrainPackageSplineMeshBoxes가 에디터 패키지로 답한다. 시험은 값을 정해 준다.
 //
 // 스레드: World의 게임 스레드에서만 불린다.
 class TerrainSplineMeshBoxes {

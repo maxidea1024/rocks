@@ -25,7 +25,7 @@ struct VirtualTextureTableLayout {
     uint32 cellRows = 0;
 
     // 테이블 텍스처에 필요한 가장 거친 mip이다.
-    uint32 MaxMip(uint32 maxLevel) const noexcept;
+    ROCKS_RENDERER_API uint32 MaxMip(uint32 maxLevel) const noexcept;
 };
 
 // 페이지 테이블 텍스처의 크기다.

@@ -34,7 +34,7 @@ struct SggxMatrix {
     }
 
     // direction(길이 1) 쪽에서 본 넓이다.
-    double ProjectedArea(const Vec3d& direction) const noexcept;
+    ROCKS_POLYTEBUILD_API double ProjectedArea(const Vec3d& direction) const noexcept;
 };
 
 // 축 하나에 대칭인 모양으로 어림한 것이다.
@@ -47,10 +47,10 @@ struct SggxLobe {
 };
 
 // 행렬이 0이면 고른 모양이다. 고정한 부동소수점 상태에서 부르면 결과가 기계와 상관없이 같다.
-SggxLobe FitSggxLobe(const SggxMatrix& matrix) noexcept;
+ROCKS_POLYTEBUILD_API SggxLobe FitSggxLobe(const SggxMatrix& matrix) noexcept;
 
 // roughness를 8 bit로 바꾸고 되돌린다. 0은 0, 1은 가운데(128), 무한대는 255다.
-uint8 EncodeSggxRoughness(double roughness) noexcept;
-double DecodeSggxRoughness(uint8 value) noexcept;
+ROCKS_POLYTEBUILD_API uint8 EncodeSggxRoughness(double roughness) noexcept;
+ROCKS_POLYTEBUILD_API double DecodeSggxRoughness(uint8 value) noexcept;
 
 } // namespace rocks::polyte_build

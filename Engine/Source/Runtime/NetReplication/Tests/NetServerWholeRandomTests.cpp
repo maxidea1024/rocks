@@ -4,10 +4,15 @@
 #include "NetServerWhyTestSupport.h"
 
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Hash/Fnv1a.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringBuilder.h>
+#include <NetBase/NetJobRunner.h>
+#include <NetBase/NetStatRegistry.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <NetReplication/NetFilter.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <TestSupport/NFailAllocator.h>
@@ -85,6 +90,10 @@ struct Seen {
     uint32 lost = 0;         // 잃거나 늦은 패킷
     uint32 large = 0;        // 신뢰 메시지
     uint32 slowestQuiet = 0; // 조용해진 뒤 끝날 때까지의 패스
+    uint64 sharedFields = 0; // 작업이 양자화한 필드
+    uint64 keptFields = 0;   // 게임 스레드가 양자화한 필드
+    uint32 manyJobs = 0;     // 양자화의 작업이 둘 이상이던 패스
+    uint32 manyBatches = 0;  // 양자화의 묶음이 둘 이상이던 패스
 };
 
 struct SceneDesc {
@@ -93,19 +102,34 @@ struct SceneDesc {
     bool asks = true;
     // 쓰지 않는 자리를 놓지 않는다. 역시 같은 패킷이 나가야 한다.
     bool keepsPages = false;
+    // 있으면 모든 연결의 패킷을 이것의 작업으로 함께 쓴다. 어느 방식이든 같은 패킷이 나가야 한다.
+    NetJobRunner* jobs = nullptr;
+    // 있으면 판정만 이것의 작업으로 나눈다. 없으면 jobs를 쓴다.
+    NetJobRunner* judges = nullptr;
+    // 레코드 이만큼마다 하나에 상태의 합을 싣고 받는 쪽이 견준다. 0이면 싣지 않는다.
+    uint32 checksumInterval = 0;
+    // 객체와 필드마다 보낸 bit를 잰다. 켜면 작업이 그 기록의 자리를 잡는다.
+    bool measuresFields = false;
 };
 
 class WholeScene {
 public:
     WholeScene(ReplicationTypes& types, const SceneDesc& desc) noexcept
-        : types_(types), random_(desc.seed), asks_(desc.asks),
-          host_(types, {.maxObjects = 64, .skipUntouched = desc.seed % 2 == 0}) {
+        : types_(types), random_(desc.seed), asks_(desc.asks), jobs_(desc.jobs),
+          measuresFields_(desc.measuresFields), checksum_(desc.checksumInterval != 0),
+          host_(types, {.maxObjects = 64,
+                        .checksumInterval = desc.checksumInterval,
+                        .skipUntouched = desc.seed % 2 == 0}) {
         constexpr double Ticks[] = {100.0, 50.0, 1'000.0 / 60.0};
         constexpr uint32 Refines[] = {66, 66, 0, 250};
         constexpr uint32 Delays[] = {200, 200, 0, 500};
         tickMs_ = Ticks[desc.seed % 3];
         host_.server.tickMs = tickMs_;
+        host_.server.judges = desc.judges != nullptr ? desc.judges : desc.jobs;
         Server().SetKeepsPages(desc.keepsPages);
+        // 한 패스에 몇 개만 바뀌므로 작업과 묶음을 줄인다. 크기는 나가는 것과 무관하다.
+        Server().LimitCaptureBatches(1 + desc.seed % 3, 2 + desc.seed % 2);
+        Server().SetTrafficDetail(measuresFields_);
         const uint32 refineMs = Refines[Below(4)];
         const uint32 delayMs = Delays[Below(4)];
         Interest().SetSettings({.cellSize = Below(2) == 0 ? 700.0 : 5'000.0,
@@ -184,6 +208,28 @@ public:
         }
 
         return Settle() && Agrees();
+    }
+
+    // 마지막 통계와 많이 쓴 것의 글이 든 값이다.
+    uint64 DigestStats() noexcept {
+        uint64 all = 0;
+        for (uint32 index = 0; index < NetStatRegistry::Count(); ++index) {
+            const NetStat& stat = NetStatRegistry::At(index);
+            if (stat.Scope() == NetStatScope::Host && stat.Kind() == NetStatKind::Counter) {
+                all = all * 31 + host_.server.stats.Total(stat);
+            }
+        }
+
+        StringBuilder<4096> text(system_);
+        for (const NetTrafficView view :
+             {NetTrafficView::Schemas, NetTrafficView::Objects, NetTrafficView::Fields}) {
+            CHECK(Server().DescribeTraffic(view, 0, text));
+        }
+
+        CHECK(Server().RpcMeter().Describe({}, text));
+        const StringView written = text.View();
+        CHECK(written.Contains("RpcEvents"));
+        return all * 31 + Fnv1a64(written);
     }
 
     // 보낸 byte가 모두 든 값이다.
@@ -273,6 +319,7 @@ private:
         uint32 arrivesAt = 0;
         uint32 resolvesAt = 0;
         bool isUsed = false;
+        bool isNew = false; // 썼지만 아직 보내지 않았다
         bool isHandled = false;
         bool isReceived = false;
         bool isLost = false;
@@ -388,7 +435,9 @@ private:
 
     void Join(uint32 at) noexcept {
         Guest& guest = guests_[at];
-        auto rig = UniquePtr<LevelRig>::TryMake(types_.allocator, types_);
+        const NetServerReplicationDesc unused{.maxObjects = 256};
+        const NetClientReplicationDesc reads{.checksum = checksum_};
+        auto rig = UniquePtr<LevelRig>::TryMake(types_.allocator, types_, unused, reads);
         REQUIRE(rig);
         guest.rig = Move(rig.Value());
         auto added = Server().AddConnection(1);
@@ -1328,23 +1377,45 @@ private:
         }
 
         ServerSide& server = host_.server;
-        const auto passed = Server().BeginPass(++server.tick, server.context);
+        const auto passed = Server().BeginPass(++server.tick, server.context, server.judges);
         failing_.DisableFailure();
         CHECK((passed || passed.Error() == ErrorCode::OutOfMemory));
         seen.shortages += passed ? 0 : 1;
+        seen.sharedFields += Server().LastCapture().shared;
+        seen.keptFields += Server().LastCapture().fields - Server().LastCapture().shared;
+        seen.manyJobs += Server().LastCapture().jobs > 1 ? 1 : 0;
+        seen.manyBatches += Server().LastCapture().batches > 1 ? 1 : 0;
         server.Judge();
         Server().Rpcs().BeginPass(NowNs());
         if (!IsScopeRight()) {
             return false;
         }
 
+        if (jobs_ != nullptr) {
+            SendTogether(isRough);
+            Server().AdvanceTraffic(NowNs());
+        }
+
         for (uint32 client = 0; client < Clients; ++client) {
             Guest& guest = guests_[client];
-            Send(guest, isRough);
+            if (jobs_ == nullptr) {
+                Speak(guest, isRough);
+                Fill(guest, [&](TestPacket& packet) noexcept {
+                    WritePacket(host_.server, guest.connection, packet, LinePacketBytes);
+                });
+                failing_.DisableFailure();
+                Launch(guest, isRough);
+            }
+
             Receive(guest, isRough);
             if (!IsHeardRight(client)) {
                 return false;
             }
+        }
+
+        // 순번이 오르지 않은 두 번째 송신이다. 그 사이에 결말이 와서 보낼 것이 달라졌다.
+        if (jobs_ != nullptr && Below(3) == 0) {
+            SendTogether(isRough);
         }
 
         return true;
@@ -1366,7 +1437,31 @@ private:
         }
     }
 
-    void Send(Guest& guest, bool isRough) noexcept {
+    // NetServerHost의 송신 하나다. 메시지를 모두 보낸 뒤 연결마다의 패킷을 작업으로 쓴다.
+    void SendTogether(bool isRough) noexcept {
+        for (Guest& guest : guests_) {
+            Speak(guest, isRough);
+            failing_.DisableFailure();
+        }
+
+        CHECK(Server().TryReserveWriters(jobs_->WorkerCount()));
+        const uint64 allocations = failing_.Attempts();
+        jobs_->Run(Clients, [&](usize at, uint32 worker) noexcept {
+            Guest& guest = guests_[at];
+            Fill(guest, [&](TestPacket& packet) noexcept {
+                WritePacketAs(host_.server, worker, guest.connection, packet, LinePacketBytes);
+            });
+        });
+        // 필드마다의 기록만 작업 안에서 는다.
+        CHECK((measuresFields_ || failing_.Attempts() == allocations));
+        Server().FinishWrites(&host_.server.stats);
+        for (Guest& guest : guests_) {
+            Launch(guest, isRough);
+        }
+    }
+
+    // 신뢰 메시지를 보낸다. 이때 켠 할당 실패는 부른 쪽이 끈다.
+    void Speak(Guest& guest, bool isRough) noexcept {
         LevelRig& rig = *guest.rig;
         rig.down.room.now =
             isRough && Below(3) == 0 ? Below(4'000) : usize{NetMaxReliableMessageBytes};
@@ -1380,7 +1475,11 @@ private:
             CHECK(guest.stamps.TryPushBack(guest.nextNumber++));
             ++seen.large;
         }
+    }
 
+    // 이번 패스의 패킷을 write(packet)으로 쓴다. 작업 안에서도 부르므로 이 접속자의 것만 고친다.
+    template <class Write>
+    void Fill(Guest& guest, Write&& write) noexcept {
         // 큰 패킷 하나만큼까지 모인다(NetSendLineTestSupport.cpp).
         constexpr int64 Header = 64;
         constexpr auto Most = static_cast<int64>(LinePacketBytes) + Header;
@@ -1390,26 +1489,36 @@ private:
                 continue;
             }
 
-            WritePacket(host_.server, guest.connection, flight.packet, LinePacketBytes);
+            write(flight.packet);
             guest.budget -= static_cast<int64>(flight.packet.bytes) + Header;
             if (flight.packet.bytes == 0) {
                 break;
             }
 
+            flight.isUsed = true;
+            flight.isNew = true;
+            if (!flight.packet.more) {
+                break;
+            }
+        }
+    }
+
+    // 쓴 차례로 번호와 도착할 때를 정한다.
+    void Launch(Guest& guest, bool isRough) noexcept {
+        for (Flight& flight : guest.flights) {
+            if (!flight.isNew) {
+                continue;
+            }
+
+            flight.isNew = false;
             Digest(flight.packet.Body());
             flight.packet.number = guest.nextNumber++;
-            flight.isUsed = true;
             flight.isHandled = false;
             flight.isReceived = false;
             flight.isLost = isRough && Below(6) == 0;
             flight.arrivesAt = now_ + (isRough ? Below(4) : 0);
             flight.resolvesAt = flight.arrivesAt + (isRough ? Below(4) : 0);
-            if (!flight.packet.more) {
-                break;
-            }
         }
-
-        failing_.DisableFailure();
     }
 
     void Digest(Span<const uint8> bytes) noexcept {
@@ -1904,6 +2013,10 @@ private:
         for (uint32 client = 0; client < Clients; ++client) {
             Guest& guest = guests_[client];
             ClientSide& mine = guest.rig->client;
+            if (mine.stats.Total(StatReplChecksumMismatch) != 0) {
+                return Fail("a sum of the state differs", 0, client);
+            }
+
             uint32 expected = 0;
             for (uint32 at = 0; at < Count; ++at) {
                 const Item& item = items_[at];
@@ -1949,6 +2062,9 @@ private:
     ScopedNetAllocatorOverride memory_{failing_};
     RandomStream random_;
     bool asks_;
+    NetJobRunner* jobs_;
+    bool measuresFields_;
+    bool checksum_;
     double tickMs_ = 100.0;
     uint32 full_ = 1;  // 전체 판정 하나는 이 안에 있다(패스)
     uint32 leave_ = 1; // 까닭이 없어진 것이 나가는 데 걸리는 가장 긴 동안이다(패스)
@@ -1988,6 +2104,10 @@ void Add(Seen& all, const Seen& one) noexcept {
     all.shortages += one.shortages;
     all.lost += one.lost;
     all.large += one.large;
+    all.sharedFields += one.sharedFields;
+    all.keptFields += one.keptFields;
+    all.manyJobs += one.manyJobs;
+    all.manyBatches += one.manyBatches;
     all.slowestQuiet = math::Max(all.slowestQuiet, one.slowestQuiet);
 }
 
@@ -1997,10 +2117,20 @@ constexpr uint32 Steps = 250;
 TEST(NetServerWhole_RandomChangesKeepThePromises) {
     ReplicationTypes types;
     LogCounter logs(types.allocator);
+    NetJobWorkers workers(4);
+    NetJobRunner judges;
+    judges.SetWorkers(&workers.scheduler);
     Seen all;
     for (uint32 seed = 1; seed <= Seeds; ++seed) {
-        auto scene =
-            UniquePtr<WholeScene>::TryMake(types.allocator, types, SceneDesc{.seed = seed * 7'919});
+        if (seed % 2 == 0) {
+            judges.SetParallel();
+        } else {
+            judges.SetShuffled(seed, 3);
+        }
+
+        auto scene = UniquePtr<WholeScene>::TryMake(
+            types.allocator, types,
+            SceneDesc{.seed = seed * 7'919, .judges = seed % 3 == 0 ? nullptr : &judges});
         REQUIRE(scene);
         if (!scene.Value()->Run(Steps)) {
             printf("  seed %u\n", seed);
@@ -2018,6 +2148,8 @@ TEST(NetServerWhole_RandomChangesKeepThePromises) {
     CHECK((all.rejoined > 25 && all.shortages > 120 && all.lost > 2'400 && all.large > 780));
     CHECK((all.blocks > 17'000 && all.stays > 4'000 && all.stops > 11'000));
     CHECK((all.asks > 3'000 && all.levels > 8'500));
+    CHECK((all.manyJobs > 150 && all.manyBatches > 50));
+    CHECK((all.sharedFields > 3'000 && all.keptFields > 1'500));
     // 조용해진 뒤 끝나는 데 걸리는 패스다. 한도(QuietLimit)는 넉넉하므로 따로 본다.
     CHECK(all.slowestQuiet < 80);
 }
@@ -2039,6 +2171,52 @@ TEST(NetServerWhole_SameSeedsSendTheSameBytes) {
 
         CHECK((digests[0] != 0 && digests[0] == digests[1] && digests[0] == digests[2]));
     }
+}
+
+// 연결을 판정하고 쓰는 작업을 번호 순으로, 섞은 순서와 worker 번호 여럿으로, 다른 스레드에서 돈다.
+// 패킷과 센 것과 로그가 모두 같다.
+TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
+    // 0은 번호 순, 1–3은 섞은 순서, 4는 다른 스레드, 5–7은 worker 1·4·8이다.
+    constexpr uint32 Turns = 8;
+    constexpr uint32 Elsewhere = 4;
+    NetJobWorkers workers[] = {NetJobWorkers(1), NetJobWorkers(4), NetJobWorkers(8)};
+    ReplicationTypes types;
+    usize written = 0;
+    for (uint32 seed = 1; seed <= 12; ++seed) {
+        uint64 digests[Turns] = {};
+        uint64 stats[Turns] = {};
+        String logs[Turns] = {String(types.allocator), String(types.allocator),
+                              String(types.allocator), String(types.allocator),
+                              String(types.allocator), String(types.allocator),
+                              String(types.allocator), String(types.allocator)};
+        for (uint32 turn = 0; turn < Turns; ++turn) {
+            LogCounter counter(types.allocator, &logs[turn]);
+            NetJobRunner jobs;
+            if (turn > Elsewhere) {
+                jobs.SetWorkers(&workers[turn - Elsewhere - 1].scheduler);
+            } else if (turn == Elsewhere) {
+                jobs.SetElsewhere();
+            } else if (turn != 0) {
+                jobs.SetShuffled(uint64{seed} * 31 + turn, turn * 2 - 1);
+            }
+
+            auto scene = UniquePtr<WholeScene>::TryMake(types.allocator, types,
+                                                        SceneDesc{.seed = seed * 15'485'863,
+                                                                  .asks = false,
+                                                                  .jobs = &jobs,
+                                                                  .checksumInterval = seed % 3,
+                                                                  .measuresFields = seed % 2 == 0});
+            REQUIRE(scene);
+            CHECK(scene.Value()->Run(120));
+            digests[turn] = scene.Value()->digest;
+            stats[turn] = scene.Value()->DigestStats();
+            CHECK((digests[turn] != 0 && digests[turn] == digests[0] && stats[turn] == stats[0]));
+            CHECK(logs[turn].View() == logs[0].View());
+            written += logs[turn].View().ByteCount();
+        }
+    }
+
+    CHECK(written != 0); // 견줄 로그가 있었다
 }
 
 } // namespace net_server_whole_random_tests_file

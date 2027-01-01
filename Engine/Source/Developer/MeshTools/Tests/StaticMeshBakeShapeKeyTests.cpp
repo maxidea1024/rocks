@@ -112,6 +112,18 @@ struct ShapeKeyScene {
         return key;
     }
 
+    ContentHash UvKey(ObjectHandle mesh) noexcept {
+        ContentHash key;
+        const bool computed = Edit(mesh, [&](StaticMesh& value) noexcept {
+            auto made = ComputeStaticMeshLightmapUvKey(*editor, editor->OwnerAccess(), value,
+                                                       StaticMeshLodAdjustment{});
+            key = made ? made.Value() : ContentHash{};
+            return static_cast<bool>(made);
+        });
+        CHECK(computed);
+        return key;
+    }
+
     // edit 뒤의 키가 앞과 같은지다.
     template <class Fn>
     bool KeepsKey(Fn&& edit) noexcept {
@@ -137,6 +149,35 @@ struct ShapeKeyScene {
 };
 
 } // namespace
+
+// 구운 자리가 맞는지는 해상도와 좌표 번호에 닿지 않는다.
+TEST(StaticMeshBakeShapeKey_UvKeyIgnoresResolution) {
+    ShapeKeyScene scene;
+    REQUIRE(scene.ready);
+    const ContentHash first = scene.UvKey(scene.first);
+    CHECK((!(first == ContentHash{}) && first == scene.UvKey(scene.second)));
+    REQUIRE(scene.Edit(scene.first, [](StaticMesh& mesh) noexcept {
+        mesh.lightMapResolution = NewResolution;
+        mesh.lightMapCoordinateIndex = 1;
+        // 정점과 UV에 닿지 않는 빌드 설정이다.
+        MeshBuildSettings& build = mesh.sourceLods[0].build;
+        build.distanceFieldResolutionScale = 2.0f;
+        build.generateDistanceFieldAsIfTwoSided = true;
+        build.maxRadiaMeshCards = 4;
+        build.buildReversedIndexBuffer = false;
+        build.useHighPrecisionTangentBasis = true;
+        build.supportFaceRemap = true;
+        return true;
+    }));
+    CHECK(scene.UvKey(scene.first) == first);
+    CHECK(!(scene.Key(scene.first) == scene.Key(scene.second)));
+
+    REQUIRE(scene.Edit(scene.first, [](StaticMesh& mesh) noexcept {
+        mesh.sourceLods[0].build.minLightmapResolution = NewResolution;
+        return true;
+    }));
+    CHECK(!(scene.UvKey(scene.first) == first));
+}
 
 TEST(StaticMeshBakeShapeKey_Values) {
     ShapeKeyScene scene;

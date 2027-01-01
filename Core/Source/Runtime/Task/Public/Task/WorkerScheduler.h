@@ -163,6 +163,18 @@ struct WorkerSchedulerConfig {
     uint32 maxDependencies = 16;
     WorkerThreadLauncher launch = nullptr;
     void* launchContext = nullptr;
+    // 작업 기록의 자리를 Start가 이만큼 미리 잡고, 끝난 작업의 자리를 다시 쓴다(65,536 이하). 살아
+    // 있는 기록이 이 수를 넘지 않는 동안 Submit과 TryCreateEvent는 할당하지 않는다. 넘은 것은 그때
+    // 할당하고 끝나면 돌려준다. 0이면 언제나 할당한다.
+    //
+    // 살아 있는 기록은 끝나지 않은 작업과, 끝났어도 handle이 남은 작업이다. worker는 끝을 알린 뒤에
+    // 기록을 놓으므로 worker마다 하나를 더 센다. body의 capture는 Function을 만든 쪽이 할당한다.
+    //
+    // 사용 예(프레임마다 ParallelFor를 부르는 scheduler):
+    //   WorkerSchedulerConfig config;
+    //   config.workerCount = 8;
+    //   config.keptRecords = 8 + 8; // helper 여덟과, worker가 아직 놓지 않은 여덟
+    uint32 keptRecords = 0;
 };
 // Submit의 추가 옵션이다.
 //

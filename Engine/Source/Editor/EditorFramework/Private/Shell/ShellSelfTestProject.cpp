@@ -1,5 +1,7 @@
 #include "ShellSelfTestProject.h"
 
+#include "ShellOutputFolder.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/AtomicFileWrite.h>
@@ -12,7 +14,6 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView SelfTestProjectFileName = "SelfTestProject.rocksproject";
-constexpr StringView SelfTestContentDirectory = "Saved/RocksStrata/SelfTestProject/Content";
 // 최소 프로젝트 기술자다(엔진 프로젝트 파일과 같은 필드 — 모듈 없음).
 constexpr StringView SelfTestProjectText =
     "{\n"
@@ -27,7 +28,7 @@ constexpr StringView SelfTestProjectText =
 
 Result<void> PrepareSelfTestProject(Allocator& allocator) noexcept {
     platform::FileSystem& files = platform::PhysicalFileSystem();
-    const StringView directory = SelfTestProjectDirectory;
+    const StringView directory = SelfTestProjectFolder();
     bool exists = false;
     if (auto status = files.DirectoryExists(directory.Data(), directory.ByteCount(), exists);
         !status) {
@@ -49,7 +50,7 @@ Result<void> PrepareSelfTestProject(Allocator& allocator) noexcept {
         }
     }
 
-    const StringView content = SelfTestContentDirectory;
+    const StringView content = SelfTestContentFolder();
     if (auto status = platform::MakeDirectoryTree(files, content.Data(), content.ByteCount());
         !status) {
         Log::Error(LogEditorFramework,

@@ -34,7 +34,7 @@ internal sealed class CompileFreshness
     {
         try
         {
-            return store.IsCurrent(action, action.Key(toolchainKey, inputs), inputs);
+            return store.Judge(action, action.Keys(toolchainKey, inputs), inputs).Current;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

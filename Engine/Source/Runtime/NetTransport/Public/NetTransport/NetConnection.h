@@ -7,8 +7,10 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetBitReader.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetBase/NetTick.h>
+#include <NetSocket/NetSocket.h>
 #include <NetTransport/NetAck.h>
 #include <NetTransport/NetByteWindow.h>
 #include <NetTransport/NetCapture.h>
@@ -24,6 +26,10 @@
 #include <NetTransport/NetSendLedger.h>
 
 namespace rocks::net {
+
+namespace detail {
+struct NetConnectionTestAccess;
+} // namespace detail
 
 class NetConnection;
 class NetHandshakeClient;
@@ -59,9 +65,13 @@ enum class NetFrameOutcome : uint8 {
     Retry,
 };
 
-// 연결 위의 계층이다. 끝점 하나가 이 객체 하나를 모든 연결에 쓴다. 모든 함수는 끝점의
-// Receive·Send를 부른 스레드에서 불린다. 이 안에서 NetConnection::Close는 되지만 끝점의
-// Receive·Send를 다시 부르지 않는다.
+// 연결 위의 계층이다. 끝점 하나가 이 객체 하나를 모든 연결에 쓴다. WriteFrames와 WantsWholePacket
+// 말고는 끝점의 Receive·Send를 부른 스레드에서 불린다. 이 안에서 NetConnection::Close는 되지만
+// 끝점의 Receive·Send를 다시 부르지 않는다.
+//
+// WriteFrames와 WantsWholePacket은 NetJobRunner의 작업에서 불린다. 다른 스레드일 수 있고, 여러
+// 연결의 것이 함께 불릴 수 있다. 그 연결의 것과 worker마다의 것만 고친다. 연결을 닫거나 끝점의
+// 함수를 부르면 Fatal이다.
 class NetConnectionClient {
 public:
     // 연결이 직접 처리하지 않는 frame(State 이상) 하나다. Accepted가 아니면 그 패킷을 ACK하지
@@ -71,9 +81,16 @@ public:
     }
 
     // 보낼 frame을 packet에 채운다. 이 송신에서 더 보낼 것이 남았으면 참이다(다음 패킷으로 다시
-    // 불린다).
-    virtual bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept {
+    // 불린다). worker는 NetEndpoint::Jobs의 WorkerCount보다 작고, 같은 번호로 둘이 함께 불리지
+    // 않는다.
+    virtual bool WriteFrames(NetConnection&, NetPacketWriter&, uint32 /*worker*/) noexcept {
         return false;
+    }
+
+    // 한 송신의 WriteFrames가 모두 끝났다. 송신마다 한 번, 끝점의 스레드에서 불린다. 이 송신에서
+    // 끝나는 연결은 이미 Closed를 알렸고, 통계는 아직 게시하지 않았다. worker마다 센 것을 여기서
+    // 합친다.
+    virtual void OnFramesWritten() noexcept {
     }
 
     // 다음 패킷에서 신뢰 메시지보다 WriteFrames를 먼저 부를지다. 빈 패킷에만 들어가는 것이 메시지에
@@ -142,7 +159,7 @@ public:
     }
 
     // 닫기를 시작한다. 이어지는 송신 세 번에 Close frame을 싣고 닫힌다. Connecting이면 바로 닫힌다.
-    // 이미 닫는 중이면 아무것도 하지 않는다.
+    // 이미 닫는 중이면 아무것도 하지 않는다. WriteFrames 안에서 부르면 Fatal이다.
     void Close(NetCloseReason reason, StringView text = {}) noexcept;
 
     // 신뢰 메시지를 보낸다. 상대는 보낸 순서대로 OnMessage를 받는다. 내용은 복사한다. 순번을
@@ -302,6 +319,7 @@ public:
 
 private:
     friend class NetEndpoint;
+    friend struct detail::NetConnectionTestAccess;
     // UniquePtr가 비공개 생성자를 부르게 하는 열쇠다.
     struct ConstructionKey {};
 
@@ -339,19 +357,27 @@ private:
 
     // 시간이 지나 생기는 일이다: 손실 시한, timeout, 불안정, 통계.
     void UpdateTime(uint64 nowNs, NetTick tick) noexcept;
-    // 패킷 하나를 datagram에 만들고 길이를 돌려준다. 보낼 것이 없으면 0이다. more는 이어서 더 만들
-    // 것이 있는지다.
-    usize BuildPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane, Span<uint8> datagram,
-                      bool& more) noexcept;
-    // 경로를 확인하는 패킷(Ping이나 그 답) 하나를 만들고 받을 주소를 target에 쓴다. 없으면 0이다.
-    usize BuildPathPacket(uint64 nowNs, NetTick tick, NetStatBlock& lane, Span<uint8> datagram,
-                          NetAddress& target) noexcept;
-    // 채운 본문을 봉인하고 적는다. shouldRecord가 거짓이면 장부에 적지 않는다. 실패하면 연결을
-    // 끝내고 0이다.
-    usize SealPacket(const NetPacketWriter& packet, uint64 nowNs, NetTick tick, NetStatBlock& lane,
-                     Span<uint8> datagram, bool hasAck, bool eliciting, bool shouldRecord) noexcept;
+    // 이번 송신의 패킷을 모두 만들어 봉인한 채 둔다. 작업에서 불리므로 이 연결의 것만 고친다.
+    // 끝점이 연결 순으로 소켓에 낸다. isDetailed면 봉인의 시간을 가끔 잰다.
+    void BuildPackets(uint32 worker, bool isDetailed) noexcept;
+    // 패킷 하나를 만든다. 보낼 것이 없으면 거짓이다. more는 이어서 더 만들 것이 있는지다.
+    bool BuildPacket(uint32 worker, bool isDetailed, bool& more) noexcept;
+    // 경로를 확인하는 패킷(Ping이나 그 답) 하나를 만든다. 없으면 거짓이다.
+    bool BuildPathPacket(bool isDetailed) noexcept;
+    struct SealOptions {
+        bool hasAck = false;
+        bool eliciting = false;
+        // 거짓이면 장부에 적지 않는다.
+        bool shouldRecord = true;
+        bool isDetailed = false;
+    };
+    // 다음에 봉인할 datagram의 자리다.
+    Span<uint8> NextDatagram() noexcept;
+    // NextDatagram에 채운 본문을 봉인하고 적는다. 실패하면 연결을 끝내기로 하고 거짓이다.
+    bool SealPacket(const NetPacketWriter& packet, const NetAddress& target,
+                    const SealOptions& options) noexcept;
     // 신뢰 메시지와 위 계층의 frame을 쓴다. 더 보낼 것이 남았으면 참이다.
-    bool WriteContent(NetPacketWriter& packet) noexcept;
+    bool WriteContent(NetPacketWriter& packet, uint32 worker) noexcept;
     // 이번 송신이 끝났다. 예산 때문에 남긴 것을 센다.
     void FinishSend() noexcept;
     void UpdateRate(uint64 nowNs) noexcept;
@@ -366,8 +392,9 @@ private:
     // UTF-8이 아니면 비우고 제어 문자는 공백으로 바꾼다.
     void StoreCloseText(StringView text) noexcept;
     void FinishClose() noexcept;
-    // 더 보낼 수 없어 Close 없이 끝낸다.
-    void Abandon() noexcept;
+    // Close를 더 보내지 않고 끝내기로 적는다. 닫는 중이었으면 까닭은 그대로다. 남은 항목의 결말과
+    // 알림은 끝점이 이 송신의 끝에서 연결 순으로 한다(FinishClose).
+    void FinishLater(NetCloseReason reason) noexcept;
     void ReportViolation(NetViolation violation, uint32 detail) noexcept;
     void AddEvent(NetConnectionEventKind kind, uint32 first = 0, uint32 second = 0) noexcept;
 
@@ -397,6 +424,20 @@ private:
     NetConnectionEventLog events_;
     NetCaptureRing capture_;
     Array<NetReceivedPacket*> queue_; // 끝점의 pool에서 빌린 것
+
+    // 봉인했고 아직 소켓에 내지 않은 것이다.
+    struct SealedDatagram {
+        NetSendDatagram datagram;
+        uint64 number = 0;
+    };
+
+    Array<SealedDatagram> sealed_; // 한 번의 송신이 만드는 만큼 미리 잡는다
+    Array<uint8> sealedBytes_;
+    uint32 sealedCount_ = 0;
+    // 작업이 잰 것이다. 끝점이 연결 순으로 모은다. 재지 않았으면 0이다.
+    uint64 sealSampleNs_ = 0;
+    uint64 buildNs_ = 0;
+    NetJobClaim claim_; // 이 연결의 패킷을 만드는 작업이다
 
     uint64 nowNs_ = 0; // 지금 처리의 시각과 tick. 이벤트에 적는다
     NetTick tick_;
@@ -430,7 +471,8 @@ private:
     bool recordsFull_ = false;
     bool unstable_ = false;
     bool closedByPeer_ = false;
-    bool dropping_ = false; // 닫느라 남은 항목을 놓는 중이다. 손실이 아니다
+    bool dropping_ = false;    // 닫느라 남은 항목을 놓는 중이다. 손실이 아니다
+    bool isFinishing_ = false; // 이 송신의 끝에서 끝난다. 더 만들지 않는다
     NetCloseReason closeReason_ = NetCloseReason::None;
     NetRejectReason rejectReason_ = NetRejectReason::None;
     uint8 closeTextBytes_ = 0;

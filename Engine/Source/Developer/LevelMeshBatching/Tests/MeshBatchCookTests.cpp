@@ -3,7 +3,6 @@
 
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
-#include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PrefabEditor/PrefabRebase.h>
 #include <Serialization/Archive.h>
@@ -30,7 +29,6 @@ constexpr uint64 PlacedLevelId = 5881;
 constexpr const char* PlacedLevelPath = "/Game/Maps/BatchPlaced";
 constexpr ContextId LoadContext{0x4d42434bull, 1};
 constexpr ContextId GameContext{0x4d42434bull, 2};
-constexpr ContextId MeshContext{0x4d42434bull, 3};
 constexpr double CookSpacing = 500.0;
 constexpr double PlacedY = 4000.0;
 // 메시 상자의 반 길이와 세로 trace의 높이(cm)다.
@@ -117,41 +115,6 @@ struct CookedPrefab {
     SharedPtr<const PrefabArchetype> archetype;
 };
 
-// 상자 충돌이 있는 ±10 정육면체를 컴포넌트에 로드된 메시로 넣는다.
-bool ApplyCubeMesh(PlacementScene& scene, World& world, ObjectHandle component) noexcept {
-    ObjectRegistry registry(scene.env.allocator, scene.env.types, MeshContext);
-    bool applied = false;
-    {
-        auto made = registry.NewObject<StaticMesh>(registry.OwnerAccess(), TypeIdOf<StaticMesh>());
-        if (!made) {
-            return false;
-        }
-
-        auto borrow =
-            registry.ResolveForWrite<StaticMesh>(registry.OwnerAccess(), made.Value().Handle());
-        auto mesh = borrow ? borrow.Value().Get()
-                           : Result<StaticMesh*>::Failure(ErrorCode::InvalidArgument);
-        if (mesh) {
-            StaticMesh& cube = *mesh.Value();
-            cube.renderData.box.min = Vec3d(-MeshHalf, -MeshHalf, -MeshHalf);
-            cube.renderData.box.max = Vec3d(MeshHalf, MeshHalf, MeshHalf);
-            cube.renderData.sphereRadius = MeshHalf;
-            CollisionBox box;
-            box.size = Vec3d(MeshHalf, MeshHalf, MeshHalf) * 2.0;
-            StaticMeshLoadInfo info(scene.env.allocator);
-            applied = cube.simpleCollision.boxes.TryPushBack(box) &&
-                      ReadStaticMeshLoadInfo(cube, nullptr, info) &&
-                      world.With<StaticMeshComponent>(
-                          component, [&](StaticMeshComponent& value) noexcept {
-                              return value.ApplyLoadedMeshInfo(FixedId(ChairMesh), info);
-                          });
-        }
-    }
-
-    CHECK(registry.Shutdown(registry.OwnerAccess()));
-    return applied;
-}
-
 } // namespace
 
 TEST(MeshBatchCook_SourceLevelIsNotCooked) {
@@ -235,7 +198,7 @@ TEST(MeshBatchCook_InstancesCollideInGame) {
             prefab_level_cook_test::FindComponent<InstancedStaticMeshComponent>(
                 world, spawned.Value().actors[0]);
         REQUIRE(!batch.IsNull());
-        REQUIRE(ApplyCubeMesh(scene.scene, world, batch));
+        REQUIRE(ApplyCubeMesh(scene.scene, world, batch, MeshHalf));
         for (int32 index = 0; index < 3; ++index) {
             const double x = CookSpacing * double(index);
             HitResult hit;

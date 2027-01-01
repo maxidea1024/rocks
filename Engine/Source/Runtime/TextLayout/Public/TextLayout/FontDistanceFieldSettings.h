@@ -46,6 +46,16 @@ struct FontRasterModeOverride {
                                      const FontRasterModeOverride&) noexcept = default;
 };
 
+// face 하나의 최종 래스터 방식이다(GlyphKey::mode·distanceFieldPpem에 넣는다).
+struct FontFaceRaster {
+    FontRasterMode mode = FontRasterMode::Bitmap;
+    // Bitmap이면 0이다.
+    uint32 distanceFieldPpem = 0;
+
+    friend constexpr bool operator==(const FontFaceRaster&,
+                                     const FontFaceRaster&) noexcept = default;
+};
+
 // face의 거리장 설정이다(글꼴 설계 4.2절 FontDistanceFieldSettings — 기본값은 UE UFontFace).
 struct FontDistanceFieldSettings {
     // 거짓이면 이 face는 늘 비트맵이다(UE bEnableDistanceFieldRendering).
@@ -57,6 +67,10 @@ struct FontDistanceFieldSettings {
     // 참이면 기기 모드를 modeOverride 표로 바꾼다(UE PlatformRasterizationModeOverrides 있음).
     bool overrideModes = false;
     FontRasterModeOverride modeOverride{};
+    // 참이면 기기 정책과 위의 값을 보지 않고 fixedRaster로만 그린다(글꼴 설계 17.9절 — 글꼴
+    // 편집기가 방식과 해상도를 나란히 비교한다). 에셋에는 저장하지 않는다.
+    bool isFixed = false;
+    FontFaceRaster fixedRaster{};
 
     friend constexpr bool operator==(const FontDistanceFieldSettings&,
                                      const FontDistanceFieldSettings&) noexcept = default;
@@ -73,22 +87,14 @@ struct FontRasterPolicy {
                                      const FontRasterPolicy&) noexcept = default;
 };
 
-// face 하나의 최종 래스터 방식이다(GlyphKey::mode·distanceFieldPpem에 넣는다).
-struct FontFaceRaster {
-    FontRasterMode mode = FontRasterMode::Bitmap;
-    // Bitmap이면 0이다.
-    uint32 distanceFieldPpem = 0;
-
-    friend constexpr bool operator==(const FontFaceRaster&,
-                                     const FontFaceRaster&) noexcept = default;
-};
-
 // 설정이 쓸 수 있는 값인지다(ppem이 8–256, 재정의 표가 아는 모드). enabled가 거짓이어도 본다(저장
-// 값 검사 — 꺼진 설정도 켜는 순간 쓰인다).
+// 값 검사 — 꺼진 설정도 켜는 순간 쓰인다). isFixed면 fixedRaster도 본다: 아는 모드이고, ppem은
+// Bitmap이면 0, 아니면 8–256이다.
 ROCKS_TEXTLAYOUT_API bool
 IsValidFontDistanceFieldSettings(const FontDistanceFieldSettings& settings) noexcept;
 
 // face 설정과 기기 정책으로 최종 방식을 정한다(UE UFontFace::UpdateDeviceRasterizationSettings).
+// isFixed면 정책과 enabled를 보지 않고 fixedRaster다. 아래는 그 밖의 규칙이다.
 // face 설정이 꺼졌거나 정책이 꺼졌거나 정책 모드가 Bitmap이면 Bitmap이다. 아니면 정책 모드를
 // (overrideModes면 재정의 표로 바꿔) 쓰고, ppem은 최종 모드가 Msdf면 msdfPpem, 아니면 sdfPpem에서
 // level로 고른다. 재정의가 Bitmap이면 Bitmap이다. 잘못된 설정(IsValidFontDistanceFieldSettings

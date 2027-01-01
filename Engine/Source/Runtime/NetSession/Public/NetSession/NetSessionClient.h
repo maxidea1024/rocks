@@ -82,7 +82,7 @@ public:
         return NetFrameOutcome::Rejected;
     }
 
-    virtual bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept {
+    virtual bool WriteFrames(NetConnection&, NetPacketWriter&, uint32 /*worker*/) noexcept {
         return false;
     }
 
@@ -173,7 +173,8 @@ private:
 
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;

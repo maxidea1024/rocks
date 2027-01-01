@@ -185,7 +185,8 @@ public:
     bool IsSettled() const noexcept;
 
     // self-test 검사다: 메시가 로드돼 장면이 다 그려질 때까지 프레임을 돌리고 창을 캡처한다
-    // (StaticMeshPreview.ppm·SkeletalMeshPreview.ppm). context에 프레임·캡처 함수가 없으면 아무것도
+    // (StaticMeshPreview.ppm·SkeletalMeshPreview.ppm). context.waitsOnly면 기다리기만 하고, 장면이
+    // 없으면 거짓이다. 그 밖에 context에 프레임·캡처 함수가 없으면 아무것도
     // 보지 않고 참이다.
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
 

@@ -293,7 +293,7 @@ TEST(RaySceneTerrain_MovingMaterialUpdatesNearLods) {
     CHECK(cache.Updates().IsEmpty());
 }
 
-// view마다 칸과 기록이 다르다. view가 없어지면 기록을 바로 놓고 칸은 요청이 끊긴 뒤 놓인다.
+// view마다 칸과 기록이 다르다. view가 없어지면 칸과 기록 모두 RayGeometryKeepFrames 뒤에 놓인다.
 TEST(RaySceneTerrain_ViewsOwnTheirGeometry) {
     Bench bench;
     REQUIRE(bench.ready);
@@ -324,6 +324,47 @@ TEST(RaySceneTerrain_ViewsOwnTheirGeometry) {
     bench.viewCount = 2;
     REQUIRE(bench.Apply());
     CHECK(bench.instances.Candidates().Size() == 4);
+    CHECK(bench.instances.Records().Size() == records);
+}
+
+// 잠깐 광선을 쏘지 않은 view는 있던 칸을 이어 쓴다. 쉬는 동안 바뀐 모양은 갱신이고, 상한까지 쉬면
+// 새로 빌드한다.
+TEST(RaySceneTerrain_KeepsTheGeometryOfAPausedView) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.AddPair());
+    RayGeometryCache& cache = bench.geometries;
+    bench.BuildAll();
+    const uint32 first = bench.SlotOf(0);
+    const uint32 second = bench.SlotOf(1);
+    const uint32 record = bench.RecordOf(0);
+    bench.viewCount = 0;
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    desc.heightmapRevision = 7;
+    REQUIRE(bench.Change(0, desc));
+    CHECK(bench.instances.Candidates().IsEmpty() && cache.Pending().IsEmpty());
+    for (uint64 frame = 1; frame + 1 < RayGeometryKeepFrames; ++frame) {
+        REQUIRE(bench.Apply());
+    }
+
+    bench.viewCount = 1;
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK(bench.SlotOf(0) == first && bench.SlotOf(1) == second && bench.RecordOf(0) == record);
+    CHECK(cache.Pending().IsEmpty() && cache.Updates().Size() == 1 && cache.Updates()[0] == first);
+    bench.BuildAll();
+
+    const usize records = bench.instances.Records().Size();
+    bench.viewCount = 0;
+    for (uint64 frame = 0; frame <= RayGeometryKeepFrames; ++frame) {
+        REQUIRE(bench.Apply());
+    }
+
+    CHECK(cache.Slot(first).state == RayGeometryState::Free);
+    CHECK(cache.Slot(second).state == RayGeometryState::Free);
+    bench.viewCount = 1;
+    REQUIRE(bench.Apply());
+    CHECK(cache.Pending().Size() == 2 && cache.Updates().IsEmpty());
     CHECK(bench.instances.Records().Size() == records);
 }
 

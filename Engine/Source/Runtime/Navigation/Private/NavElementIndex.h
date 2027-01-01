@@ -4,10 +4,17 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <SpatialIndex/LooseOctree.h>
+
+namespace rocks {
+
+struct NavInstancedSurface;
+
+} // namespace rocks
 
 namespace rocks::navigation {
 
@@ -37,6 +44,8 @@ struct NavIndexedElement {
     bool hasLocalBounds = false;
     // 낸 modifier 가운데 agent 높이 포함이 있다(dirty 영역 UseAgentHeight — 2.7.2절).
     bool usesAgentHeight = false;
+    // 인스턴스마다 놓은 형상이다(13.2절). 있으면 tile을 모을 때 World에서 다시 모으지 않는다.
+    SharedPtr<const NavInstancedSurface> instanced;
 };
 
 // 컴포넌트 handle → (월드 AABB, 종류)와 AABB 질의다. 프록시 사용자 값은 항목 자리 번호다.

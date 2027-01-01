@@ -46,6 +46,11 @@ public:
     // 않는다 (누적값은 줄지 않아야 한다).
     void Clear() noexcept;
 
+    // from이 센 것을 더하고 from을 비운다. from은 같은 범위의 블록이고 이 스레드만 쓴다. 함께 도는
+    // 작업이 따로 센 것을 모을 때 쓴다. 단계가 꺼진 통계는 버린다. Counter만 옮기므로 from에 다른
+    // 종류의 값이 있으면 Fatal이다. 초기화하지 않은 블록이면 아무것도 하지 않는다.
+    void Take(NetStatBlock& from) noexcept;
+
     NetStatScope Scope() const noexcept {
         return scope_;
     }
