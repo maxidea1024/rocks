@@ -463,6 +463,11 @@ public:
         return leases_.Size();
     }
 
+    // 사라진 선언 부분을 뺀 원형이 앞 원형을 붙잡아 그 lease를 잇는지다.
+    bool HoldsLeaseSource() const noexcept {
+        return leaseSource_.Get() != nullptr;
+    }
+
     // 펼친 주소 별칭이다(from 순서는 정하지 않는다 — 평범한 원형은 asset 별칭 순). 대상이 지워진
     // 별칭과 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드가 있음)은 없다.
     Span<const PrefabArchetypeAlias> Aliases() const noexcept {
@@ -578,6 +583,8 @@ private:
     SharedPtr<const PrefabArchetype> layeredBase_;
     // 층 원형이 쥔 상주 lease다(기준·층 prefab — AssetManager가 이 원형보다 오래 산다).
     Array<AssetLease> leases_;
+    // 사라진 선언 부분을 뺀 원형이면 그 앞 원형이다. 앞 원형이 쥔 lease를 잇는다(없으면 null).
+    SharedPtr<const PrefabArchetype> leaseSource_;
     // 본문 타입 lease다(모든 그래프 표 — 원형이 사는 동안 타입 등록이 풀리지 않게, 에셋 lease는
     // 쥐지 않는다).
     Array<TypeLease> types_;

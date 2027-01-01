@@ -474,7 +474,7 @@ public abstract class TestsModule : ModuleRules
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
         // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
         // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).
-        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
+        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "ReflectionTestFixtures", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
         // The level mesh batching tests author levels with static mesh actors on the prefab placement scene, cook the batched prefab and trace
         // against it in a game world (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6).
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",

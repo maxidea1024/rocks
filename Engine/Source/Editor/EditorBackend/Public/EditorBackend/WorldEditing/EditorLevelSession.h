@@ -146,6 +146,20 @@ public:
     // 열린 레벨 없음 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), SaveLevel의 오류.
     Result<LevelSaveResult> Save(AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 스크립트를 다시 올려 객체를 새로 만든 뒤 놓인 prefab의 원형을 지금 클래스에
+    // 맞춘다(Docs/Design/ Prefab/39-VanishedSubobjects.ko.md 16.46.6절). 클래스가 지운 부분을
+    // 원형에서 뺀다. 열린 레벨이 없거나 바뀐 것이 없으면 아무것도 하지 않는다. 저장 여부(dirty)는
+    // 바꾸지 않는다.
+    //
+    // 프로그램을 적용하고 세대를 바꾼 뒤에 부른다(PrefabWorld::RefreshVanishedInstances와 같다).
+    //
+    // 사용 예(셸):
+    //   (void)session.ApplyPendingReload();
+    //   ...
+    //   host->Collect();
+    //   level->FinishScriptReload();
+    void FinishScriptReload() noexcept;
+
     bool IsOpen() const noexcept override {
         return document_ != nullptr;
     }

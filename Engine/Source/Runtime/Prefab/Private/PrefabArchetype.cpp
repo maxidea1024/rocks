@@ -1551,6 +1551,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.layered_ = Move(parts.layered);
     archetype.layeredBase_ = Move(parts.layeredBase);
     archetype.leases_ = Move(parts.leases);
+    archetype.leaseSource_ = Move(parts.leaseSource);
     archetype.maxNestingHeight_ = height;
     archetype.layerChangedDefaults_ = parts.layerChangedDefaults;
     archetype.emptiedRequired_ = parts.emptiedRequired;

@@ -405,6 +405,10 @@ Result<bool> MoveRoot(Allocator& allocator, TypeRegistry& types,
 
 } // namespace
 
+bool IsRootPlacementPath(Span<const Guid> path) noexcept {
+    return !path.IsEmpty() && IsPlacementField(path[0]);
+}
+
 Result<bool> MoveReplacedRootOverrides(Allocator& allocator, TypeRegistry& types,
                                        Span<const OverridePlanLayer> layers,
                                        const PrefabOverrideSet& set,

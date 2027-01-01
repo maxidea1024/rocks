@@ -110,7 +110,13 @@ UE가 C++ 부분에서 하듯 가장 가까운 살아 있는 조상에 붙이는
 
 **사라진 root의 override.** 배치나 변형이 사라진 root의 상대 transform이나 부착을 override했으면, 그대로 두면 따로 옮겨 둔 Actor가 prefab의 기본 자리로 돌아간다. 원형이 `(사라진 root의 주소 → 새 root)` 표를 가지고, 옛 스키마 항목을 올리는 단계(`MigrateOverrideSet`)가 그 네 필드(`relativeTransform`, `attachParent`, `attachSocket`, 절대 플래그)의 항목만 새 root 주소로 옮긴다. 옛 주소에 다른 항목이 남지 않으면 주소를 바꾸고, 남으면 새 주소를 끼워 추가 노드의 번호를 민다. 새 root에 같은 항목이 이미 있으면 그것이 이긴다. 사라진 부분의 다른 항목은 지금처럼 고아로 보관한다(16.6절). 저장하면 옮긴 주소로 적힌다.
 
-**이미 펼친 인스턴스.** 스크립트를 다시 올리면 기록은 옛 원형을 쥐고 있다. 재생성 listener(`PrefabWorld::OnRegenerationRemap`)가 잃은 선언 노드가 있는 기록의 원형을 같은 방법으로 정리해 바꾸고, `nodes`와 `lostNodes`를 주소로 옮긴다. 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 추가 중첩을 가진 원형은 층마다 정리해 다시 쌓는다. 정리에 실패하면 옛 원형을 두고 Error를 남기며, V8이 저장을 거부한다.
+**이미 펼친 인스턴스.** 스크립트를 다시 올리면 기록은 옛 원형을 쥐고 있다. 재생성 listener(`PrefabWorld::OnRegenerationRemap`)는 표시만 남기고, 프로그램을 적용하고 세대를 바꾼 뒤에 `PrefabWorld::RefreshVanishedInstances`가 정리한다. 적용하는 도중에는 임시 Registry에 묶을 프로그램의 세대가 정해지지 않는다. 편집기는 `ScriptProgramHost::Collect` 뒤에 `EditorLevelSession::FinishScriptReload`로 부른다.
+
+- 원형: `RefreshVanishedPrefabArchetype`이 옛 원형을 기준으로 둔 빈 집합을 지금 클래스로 다시 펼친다. 자리 옮기기(16.46.5절)와 빈 필수 필드 표지는 입력 정리와 같다. 에셋, 해석 키, 경로 표, 진단은 그대로이고, 같은 reload에서 새로 생긴 선언 부분은 뒤에 붙는다. 사라진 것이 없으면 새로 생긴 부분만으로는 바꾸지 않는다.
+- 공유와 층: 같은 원형은 한 번만 정리한다. 추가 중첩을 가진 원형은 층 재료(`LayeredBase`, `LayeredNested`)도 정리한다.
+- 기록: `nodes`와 `lostNodes`를 주소로 옮긴다. 새로 생긴 부분은 소유자의 살아 있는 선언 부분을 가리킨다. 사라진 부분의 override는 `unapplied`에 남는다. 사라진 root의 자리를 고친 것은 살아 있는 새 root가 이미 이어받았으므로 남기지 않는다.
+- 실패: 옛 원형과 기록을 그대로 두고 Error를 남긴다. 그 인스턴스의 저장은 V8이 거부하고, 레벨을 다시 열면 풀린다.
+- 한계: 노드가 `MaxPrefabNodes`를 넘어 그래프가 나뉜 원형에서 다른 그래프의 사라진 부분에 붙어 있던 것은 자리를 옮기지 않는다. Tryout World는 PF10b의 시뮬레이션 변경 유지와 함께 부르고, 그때까지는 V8이 막는다.
 
 **해석 키와 타입.** 원형 키 계산과 원형 마무리의 타입 lease는 등록되지 않은 타입에서 실패한다. 사라진 부분이 있는 Editor 본문이면 키에는 미등록 표지를 넣고 lease는 건너뛴다. 객체 노드가 그 타입을 쓰면 원형을 만들 때 `NotFound`로 거부한다(V7).
 

@@ -1,4 +1,9 @@
+#include "PrefabOverrideMigrate.h"
+#include "PrefabVanishedArchetype.h"
+
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabSpawn.h>
@@ -75,12 +80,119 @@ Result<void> SortedInsertEntry(Array<PrefabOverrideEntryRef>& refs, PrefabOverri
     return Result<void>::Success();
 }
 
+// 원형마다 정리한 결과를 기억한다. 바꿀 것이 없으면 원형 그대로이고, 실패했으면 null이다.
+class VanishedArchetypes {
+public:
+    using Archetype = SharedPtr<const PrefabArchetype>;
+
+    VanishedArchetypes(Allocator& allocator, TypeRegistry& types, NamePool* names) noexcept
+        : allocator_(allocator), types_(types), names_(names), known_(allocator) {
+    }
+
+    Result<Archetype> Refresh(const Archetype& source) noexcept {
+        for (const Entry& entry : known_) {
+            if (entry.source.Get() == source.Get()) {
+                return Result<Archetype>::Success(entry.fresh);
+            }
+        }
+
+        Entry made;
+        made.source = source;
+        if (auto fresh = Make(source); fresh) {
+            made.fresh = Move(fresh.Value());
+        } else {
+            Log::Error(LogPrefabRegeneration,
+                       "Prefab {Prefab} could not drop the class subobjects its classes no longer "
+                       "declare ({Error}); its instances cannot be saved until the level is opened "
+                       "again",
+                       source->Asset().value, ErrorCodeName(fresh.Error()));
+        }
+
+        Archetype result = made.fresh;
+        if (!known_.TryPushBack(Move(made))) {
+            return Result<Archetype>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<Archetype>::Success(Move(result));
+    }
+
+private:
+    struct Entry {
+        Archetype source;
+        Archetype fresh;
+    };
+
+    Result<Archetype> Make(const Archetype& source) noexcept {
+        // 층 원형이면 층 재료도 같은 규칙으로 바꾼다(층 재료는 층 원형이 아니다).
+        Archetype base = source->LayeredBase();
+        Array<PrefabLayeredNested> layered(allocator_);
+        bool changed = false;
+        const auto refreshLayer = [&](Archetype& layer) noexcept -> Result<void> {
+            if (layer.Get() == nullptr) {
+                return Result<void>::Success();
+            }
+
+            auto fresh = Refresh(layer);
+            if (!fresh || fresh.Value().Get() == nullptr) {
+                return Result<void>::Failure(fresh ? ErrorCode::InvalidArgument : fresh.Error());
+            }
+
+            changed = changed || fresh.Value().Get() != layer.Get();
+            layer = Move(fresh.Value());
+            return Result<void>::Success();
+        };
+        if (auto done = refreshLayer(base); !done) {
+            return Result<Archetype>::Failure(done.Error());
+        }
+
+        if (!layered.TryAppend(source->LayeredNested())) {
+            return Result<Archetype>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (PrefabLayeredNested& nested : layered) {
+            if (auto done = refreshLayer(nested.archetype); !done) {
+                return Result<Archetype>::Failure(done.Error());
+            }
+        }
+
+        auto vanished = HasVanishedPrefabNodes(types_, *source);
+        if (!vanished) {
+            return Result<Archetype>::Failure(vanished.Error());
+        }
+
+        if (!changed && !vanished.Value()) {
+            return Result<Archetype>::Success(source);
+        }
+
+        return RefreshVanishedPrefabArchetype(allocator_, types_, names_, source, base,
+                                              layered.View(), nullptr);
+    }
+
+    Allocator& allocator_;
+    TypeRegistry& types_;
+    NamePool* names_ = nullptr;
+    Array<Entry> known_;
+};
+
+// archetype에서 address 번호(set의 원형 노드 주소)가 가리키는 노드다(없으면 노드 수).
+uint32 NodeOfAddress(const PrefabArchetype& archetype, const PrefabOverrideSet& set,
+                     uint32 address) noexcept {
+    if (address == 0 || address > set.archetypeNodes || address > set.addresses.Size()) {
+        return archetype.NodeCount();
+    }
+
+    const PrefabNodeAddress& target = set.addresses[address - 1];
+    auto node = archetype.FindNode(target.instancePath.View(), target.node);
+    return node ? node.Value() : archetype.NodeCount();
+}
+
 } // namespace
 
 uint32 PrefabWorld::OnRegenerationRemap(void* owner, ActorRegenerationRemap remap,
                                         void* user) noexcept {
     auto* prefabs = static_cast<PrefabWorld*>(owner);
     uint32 changed = 0;
+    prefabs->regenerated_ = true;
     for (InstanceSlot& slot : prefabs->instances_) {
         if (slot.record.Get() != nullptr) {
             changed += prefabs->RemapInstance(*slot.record, remap, user);
@@ -218,6 +330,175 @@ uint32 PrefabWorld::RemapInstance(PrefabInstanceRecord& record, ActorRegeneratio
                  record.asset.value, record.instanceGuid,
                  static_cast<uint32>(lostArchetype.Size() + lostAdded.Size()), orphaned);
     return changed;
+}
+
+uint32 PrefabWorld::RefreshVanishedInstances() noexcept {
+    if (!regenerated_) {
+        return 0;
+    }
+
+    regenerated_ = false;
+    if (configuration_ != ClassDefaultsConfiguration::Editor) {
+        return 0;
+    }
+
+    ObjectRegistry& registry = world_->Objects();
+    VanishedArchetypes archetypes(allocator_, registry.Types(), registry.Names());
+    uint32 changed = 0;
+    for (InstanceSlot& slot : instances_) {
+        if (slot.record.Get() == nullptr || slot.record->archetype.Get() == nullptr) {
+            continue;
+        }
+
+        PrefabInstanceRecord& record = *slot.record;
+        auto fresh = archetypes.Refresh(record.archetype);
+        // 정리하지 못한 원형은 이미 알렸다.
+        if (fresh &&
+            (fresh.Value().Get() == nullptr || fresh.Value().Get() == record.archetype.Get())) {
+            continue;
+        }
+
+        const Result<void> adopted = fresh ? AdoptRefreshedArchetype(record, fresh.Value())
+                                           : Result<void>::Failure(fresh.Error());
+        if (!adopted) {
+            Log::Error(LogPrefabRegeneration,
+                       "Prefab {Prefab} instance {Instance} still refers to class subobjects its "
+                       "classes no longer declare ({Error}); it cannot be saved until the level is "
+                       "opened again",
+                       record.asset.value, record.instanceGuid, ErrorCodeName(adopted.Error()));
+            continue;
+        }
+
+        ++changed;
+    }
+
+    return changed;
+}
+
+Result<void>
+PrefabWorld::AdoptRefreshedArchetype(PrefabInstanceRecord& record,
+                                     const SharedPtr<const PrefabArchetype>& fresh) noexcept {
+    const PrefabArchetype& before = *record.archetype;
+    const PrefabArchetype& after = *fresh;
+    const auto outOfMemory = []() noexcept {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    };
+    Array<ObjectHandle> nodes(allocator_);
+    Array<uint32> lost(allocator_);
+    Array<uint8> kept(allocator_);
+    if (!nodes.TryResize(after.NodeCount()) || !kept.TryResize(before.NodeCount())) {
+        return outOfMemory();
+    }
+
+    for (uint8& mark : kept) {
+        mark = 0;
+    }
+
+    ObjectRegistry& registry = world_->Objects();
+    const ObjectAccessContext access = world_->Access();
+    for (uint32 node = 0; node < after.NodeCount(); ++node) {
+        const Span<const Guid> path = after.Paths()[after.NodePaths()[node]].path.View();
+        nodes[node] = ObjectHandle{};
+        bool missing = false;
+        if (auto found = before.FindNode(path, after.NodeInfo()[node].node); found) {
+            nodes[node] = record.nodes[found.Value()];
+            kept[found.Value()] = 1;
+            missing = SortedContains(record.lostNodes.View(), found.Value());
+        } else {
+            // 클래스에 새로 생긴 부분이다. 재생성이 만든 것을 소유자에서 찾는다. 없으면 잃은 노드로
+            // 두어 수집이 사용자가 지운 것으로 적지 않게 한다.
+            const PrefabArchetypeNodeType type = after.NodeType(node);
+            const ObjectHandle owner =
+                type.type == TypeId{} && type.owner < node ? nodes[type.owner] : ObjectHandle{};
+            if (!owner.IsNull()) {
+                DeclaredSubobjectValue parts[MaxClassSubobjects];
+                auto read = registry.ReadDeclaredSubobjects(access, owner, parts);
+                for (usize index = 0; read && index < read.Value(); ++index) {
+                    if (parts[index].id == type.subobject) {
+                        nodes[node] = parts[index].object;
+                    }
+                }
+            }
+
+            missing = nodes[node].IsNull();
+        }
+
+        if (missing && !lost.TryPushBack(node)) {
+            return outOfMemory();
+        }
+    }
+
+    Array<PrefabOverrideEntryRef> unapplied(allocator_);
+    if (!unapplied.TryAppend(record.unapplied.View())) {
+        return outOfMemory();
+    }
+
+    const PrefabOverrideSet& set = record.overrides;
+    const auto isGone = [&](uint32 address) noexcept {
+        const uint32 node = NodeOfAddress(before, set, address);
+        return node < before.NodeCount() && kept[node] == 0;
+    };
+    const auto isReplacedRoot = [&](uint32 address) noexcept {
+        const PrefabNodeAddress& target = set.addresses[address - 1];
+        for (const PrefabReplacedRoot& row : after.ReplacedRoots()) {
+            auto from = before.FindNode(row.from);
+            if (from && from.Value() == NodeOfAddress(before, set, address) &&
+                row.from.node == target.node) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    uint32 added = 0;
+    const auto keepEntry = [&](PrefabOverrideEntryKind kind, usize entry) noexcept {
+        return SortedInsertEntry(unapplied,
+                                 PrefabOverrideEntryRef{kind, static_cast<uint32>(entry)}, added)
+            .IsOk();
+    };
+    for (usize index = 0; index < set.values.Size(); ++index) {
+        const PrefabValueOverride& value = set.values[index];
+        if (!isGone(value.address)) {
+            continue;
+        }
+
+        if (!prefab_override_apply::IsRootPlacementPath(value.path.View()) ||
+            !isReplacedRoot(value.address)) {
+            if (!keepEntry(PrefabOverrideEntryKind::Value, index)) {
+                return outOfMemory();
+            }
+
+            continue;
+        }
+
+        // 살아 있는 새 root가 그 자리를 이어받았다. 수집이 새 root의 값으로 적는다.
+        const PrefabOverrideEntryRef moved{PrefabOverrideEntryKind::Value,
+                                           static_cast<uint32>(index)};
+        for (usize at = 0; at < unapplied.Size(); ++at) {
+            if (unapplied[at] == moved) {
+                (void)unapplied.TryRemoveAt(at); // 줄이기는 할당하지 않는다
+                break;
+            }
+        }
+    }
+
+    for (usize index = 0; index < set.keys.Size(); ++index) {
+        if (isGone(set.keys[index].address) && !keepEntry(PrefabOverrideEntryKind::Key, index)) {
+            return outOfMemory();
+        }
+    }
+
+    for (usize index = 0; index < set.removed.Size(); ++index) {
+        if (isGone(set.removed[index]) && !keepEntry(PrefabOverrideEntryKind::Removed, index)) {
+            return outOfMemory();
+        }
+    }
+
+    record.nodes = Move(nodes);
+    record.lostNodes = Move(lost);
+    record.unapplied = Move(unapplied);
+    record.archetype = fresh;
+    return Result<void>::Success();
 }
 
 } // namespace rocks

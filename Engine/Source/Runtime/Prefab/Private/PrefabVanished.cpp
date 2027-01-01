@@ -2,12 +2,13 @@
 
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
+#include "PrefabEmptiedRequiredHooks.h"
+#include "PrefabVanishedArchetype.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ConstructionContext.h>
-#include <Object/FieldCodecHooks.h>
 #include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Atomics.h>
@@ -43,17 +44,6 @@ Result<void> VanishedFail(AssetDiagnostic* failure, AssetId asset, ErrorCode err
 
     return Result<void>::Failure(error);
 }
-
-// 빈 필수 필드가 있었는지 본다. 저장은 빈 필수 필드를 거부하므로 사라진 부분을 가리키던 것이다.
-class EmptiedRequiredHooks final : public FieldCodecHooks {
-public:
-    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
-        emptied = emptied || diagnostic.kind == FieldDiagnosticKind::RequiredMissing;
-        return Result<void>::Success();
-    }
-
-    bool emptied = false;
-};
 
 // 입력 하나의 정리다. 모두 지역에 만든 뒤 마지막에 입력을 바꾼다.
 class VanishedRefresh {
@@ -179,7 +169,7 @@ private:
     Result<void> Load(ObjectRegistry& registry, const ObjectAccessContext& access,
                       Array<RootRef<Object>>& held) noexcept {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        EmptiedRequiredHooks hooks;
+        PrefabEmptiedRequiredHooks hooks;
         WorldBodyLoadOptions load;
         load.limits = MakePrefabGraphLimits();
         load.configuration = ClassDefaultsConfiguration::Editor;
@@ -422,6 +412,18 @@ Result<bool> HasVanishedPrefabSubobjects(TypeRegistry& types,
 
         if (!declared) {
             return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<bool> HasVanishedPrefabNodes(TypeRegistry& types,
+                                    const PrefabArchetype& archetype) noexcept {
+    for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+        auto vanished = HasVanishedPrefabSubobjects(types, graph.subobjects.View());
+        if (!vanished || vanished.Value()) {
+            return vanished;
         }
     }
 

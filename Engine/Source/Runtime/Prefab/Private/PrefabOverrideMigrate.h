@@ -30,6 +30,10 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
 // set의 값 항목을 집합 규칙의 순서(주소, 경로 사전 순)로 놓는다.
 void SortOverrideValues(PrefabOverrideSet& set) noexcept;
 
+// 값 항목의 경로 path가 root의 배치 필드(relativeTransform·attachParent·attachSocket·절대 플래그)나
+// 그 멤버를 고친 것인지다.
+bool IsRootPlacementPath(Span<const Guid> path) noexcept;
+
 // set에서 사라진 root의 배치(relativeTransform·attachParent·attachSocket·절대 플래그)를 고친 값
 // 항목을 그 자리를 이어받은 root의 주소로 옮긴다(Docs/Design/Prefab/39-VanishedSubobjects.ko.md
 // 16.46.6절). 새 root에 같은 자리를 고친 항목이 이미 있으면 그것이 이기고 옛 항목은 버린다. 옛
