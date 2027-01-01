@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include "AttachRecord.h"
 #include "RootLinks.h"
+#include "SnapshotParts.h"
 
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectRefs.h>
@@ -35,21 +36,13 @@ void CollectNow(World& world, const char* what) noexcept;
 // Actor·Component·Actor에 닿지 않는 사슬은 InvalidArgument다.
 Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept;
 
-// 부분 트리 안 SceneComponent 하나의 자식 순서다(스냅샷 때 — 17.11절 c3 리뷰). 자식은
-// SubtreeEntry::orderedChildren[start, start + count)다.
-struct ChildOrder {
-    ObjectHandle parent{};
-    uint32 start = 0;
-    uint32 count = 0;
-};
-
 // 구조 기록의 루트 하나다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 c2). 없앨 때
 // 노드 목록·Level·위치·스냅샷을 채우고 강한 import를 고정한다. 되살리면 스냅샷·외부 handle·고정을
 // 버리고 hold를 놓는다.
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
         : nodes(allocator), snapshot(allocator), nativeData(allocator), imports(allocator),
-          strongImports(allocator), pins(allocator), orders(allocator), orderedChildren(allocator) {
+          pins(allocator), orders(allocator) {
     }
 
     ObjectHandle root{};
@@ -65,15 +58,11 @@ struct SubtreeEntry {
     // NP1 — 형 hook 짝, nodes 순서. hook 있는 노드가 없으면 비었다).
     Array<uint8> nativeData;
     Array<ObjectHandle> imports;
-    // imports 중 강한 것이다(덮던 단계를 버린 뒤 다시 고정 — RefreshPins).
-    Array<ObjectHandle> strongImports;
-    // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은 기록부가
-    // 놓게 한다).
-    Array<RootRef<Object>> pins;
+    // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰).
+    ImportPins pins;
     // 자식이 둘 이상인 노드의 자식 순서다(되살리기는 노드 순서로 다시 링크한다 — 되살린 뒤
     // 맞춘다).
-    Array<ChildOrder> orders;
-    Array<ObjectHandle> orderedChildren;
+    ChildOrders orders;
     // 일반 하위 객체 루트의 있음 고정이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 3 —
     // World 장부가 살리지 않으므로 "있음" 동안 기록이 쥔다. UE 트랜잭션 버퍼가 기록한 객체를 쥐는
     // 몫). Actor·Component 루트는 비었다.
@@ -174,7 +163,7 @@ public:
     // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정하고, 있는 일반 하위 객체 항목의
     // 있음 고정을 지금 상태에 맞춘다.
     void RefreshPins(const TransactionHistory& history) noexcept override;
-    // 항목의 root·owner·imports·strongImports·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
+    // 항목의 root·owner·imports·강한 import·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
     // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
     // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
     // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
@@ -212,10 +201,6 @@ private:
     // 스냅샷이 다른 항목의 노드를 강하게 가리키면(만든 루트들) 그 참조를 끊고 다시 찍는다. 끊을 수
     // 없으면 Warning을 남기고 그대로 둔다(redo가 그 항목을 되살리지 못할 수 있다).
     void CutRootLinks() noexcept;
-    // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
-    Result<void> CaptureOrders(SubtreeEntry& entry) noexcept;
-    // 되살린 entry 노드의 자식 순서를 남긴 대로 맞춘다(실패는 Warning — 순서만 다르다).
-    void RestoreOrders(const SubtreeEntry& entry) noexcept;
     // 스냅샷·import·고정·자식 순서를 버린다.
     static void DropSnapshot(SubtreeEntry& entry) noexcept;
     // entry의 강한 import를 고정한다(실패는 Warning — 되살리기가 그 import의 실패로 알린다).

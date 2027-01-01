@@ -31,12 +31,6 @@ namespace rocks::editor::detail {
 
 namespace {
 
-// 회수가 끝나 붙잡힌 노드인지다(아니면 회수 대기 — 외부 Borrow 등).
-bool IsReclaimed(World& world, ObjectHandle node) noexcept {
-    auto state = world.Objects().InspectLifecycle(world.Access(), node);
-    return state && state.Value() == ObjectLifecycle::Retired;
-}
-
 // 되살리는 항목 하나의 native 편집 데이터 읽기 문맥이다(WorldRestoreLoaded user).
 struct SubtreeNativeRestore {
     World& world;
@@ -329,69 +323,9 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.snapshot.Empty();
     entry.nativeData.Empty();
     entry.imports.Empty();
-    entry.strongImports.Empty();
     entry.pins.Empty();
     entry.orders.Empty();
-    entry.orderedChildren.Empty();
     entry.hiddenInEditor = false;
-}
-
-Result<void> SubtreeRecord::CaptureOrders(SubtreeEntry& entry) noexcept {
-    entry.orders.Clear();
-    entry.orderedChildren.Clear();
-    // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
-    if (roots_ == Roots::Subobject) {
-        return Result<void>::Success();
-    }
-
-    for (const ObjectHandle node : entry.nodes) {
-        // SceneComponent가 아닌 노드(Actor·일반 Component)는 TypeMismatch로 건너뛴다.
-        auto captured = world_.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
-            const Span<const ObjectHandle> children = scene.Children();
-            if (children.Size() < 2) {
-                return Result<void>::Success();
-            }
-
-            if (auto room = entry.orders.TryReserve(entry.orders.Size() + 1); !room) {
-                return room;
-            }
-
-            ChildOrder order;
-            order.parent = node;
-            order.start = static_cast<uint32>(entry.orderedChildren.Size());
-            order.count = static_cast<uint32>(children.Size());
-            if (auto appended = entry.orderedChildren.TryAppend(children); !appended) {
-                return appended;
-            }
-
-            (void)entry.orders.TryPushBack(order);
-            return Result<void>::Success();
-        });
-        if (!captured && captured.Error() != ErrorCode::TypeMismatch) {
-            return captured;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-void SubtreeRecord::RestoreOrders(const SubtreeEntry& entry) noexcept {
-    for (const ChildOrder& order : entry.orders) {
-        for (uint32 index = 0; index < order.count; ++index) {
-            const ObjectHandle child = entry.orderedChildren[order.start + index];
-            auto placed = world_.With<SceneComponent>(
-                order.parent, [child, index](SceneComponent& scene) noexcept {
-                    return scene.ReorderChild(child, index);
-                });
-            if (!placed) {
-                Log::Warning(LogEditorBackend,
-                             "The order of the children of scene component #{Slot} could not be "
-                             "restored ({Error})",
-                             order.parent.slot, ErrorCodeName(placed.Error()));
-                break;
-            }
-        }
-    }
 }
 
 Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
@@ -418,8 +352,11 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
         (void)entry.imports.TryPushBack(external.target);
     }
 
-    if (auto captured = CaptureOrders(entry); !captured) {
-        return captured;
+    // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
+    if (roots_ != Roots::Subobject) {
+        if (auto captured = entry.orders.Capture(world_, entry.nodes.View()); !captured) {
+            return captured;
+        }
     }
 
     // 리플렉션 밖 데이터는 형 hook 짝이 직접 쓴다(40장 40.6절 3 — 실패는 스냅샷 실패).
@@ -440,48 +377,12 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
 }
 
 void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
-    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
-    // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
-    entry.pins.Clear();
-    entry.strongImports.Clear();
-    usize strong = 0;
-    for (const GraphExternal& external : externals) {
-        strong += external.weakOnly ? 0 : 1;
-    }
-
-    usize failed = 0;
-    ErrorCode firstError = ErrorCode::None;
-    Result<void> reserved = entry.pins.TryReserve(strong);
-    if (reserved) {
-        reserved = entry.strongImports.TryReserve(strong);
-    }
-
-    if (!reserved) {
-        failed = strong;
-        firstError = reserved.Error();
-    }
-
-    for (usize index = 0; failed == 0 && index < externals.Size(); ++index) {
-        if (externals[index].weakOnly) {
-            continue;
-        }
-
-        (void)entry.strongImports.TryPushBack(externals[index].target);
-        auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
-        if (!pin) {
-            ++failed;
-            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
-            continue;
-        }
-
-        (void)entry.pins.TryPushBack(Move(pin.Value()));
-    }
-
-    if (failed != 0) {
+    const PinFailures failures = entry.pins.Pin(world_, externals);
+    if (failures.count != 0) {
         Log::Warning(LogEditorBackend,
                      "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
                      "alive ({Error}); restoring it may fail",
-                     failed, RootNoun(), entry.root.slot, ErrorCodeName(firstError));
+                     failures.count, RootNoun(), entry.root.slot, ErrorCodeName(failures.error));
     }
 }
 
@@ -560,7 +461,7 @@ void SubtreeRecord::CutRootLinks() noexcept {
     bool linked = false;
     for (usize index = 0; cut && index < entries_.Size(); ++index) {
         const SubtreeEntry& entry = *entries_[index];
-        for (const ObjectHandle target : entry.strongImports) {
+        for (const ObjectHandle target : entry.pins.Targets()) {
             const uint32 root = RootOf(nodes.View(), target);
             linked = linked || (entry.present && !entry.lost && root != OutsideRoots &&
                                 root != static_cast<uint32>(index));
@@ -820,7 +721,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
         // 노드 순서로 다시 링크한 자식 목록을 원래 순서로 맞춘다(부착 기록보다 먼저 — 17.11절 c3
         // 리뷰).
-        RestoreOrders(*entry);
+        entry->orders.Restore(world_);
         // native 편집 데이터는 등록 전 콜백에서 읽었다. 실패해도 객체는 되살아난 채다(native
         // 상태만 형이 정한 빈 상태) — 구조 실패가 아니라 LastNativeData로 센다(40.6절 3).
         if (native.error != ErrorCode::None) {
@@ -961,12 +862,7 @@ Span<const ObjectHandle> SubtreeRecord::CreatedObjects() const noexcept {
 
 void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        for (usize index = entry->pins.Size(); index > 0; --index) {
-            if (covering.Covers(entry->pins[index - 1].Handle())) {
-                (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
-            }
-        }
-
+        entry->pins.ReleaseCovered(covering);
         // covering이 이 루트를 없앴으면 놓고 되살렸으면 다시 쥔다(40.13절 3).
         if (roots_ == Roots::Subobject && covering.Covers(entry->root)) {
             SyncPresentPinOrWarn(*entry);
@@ -981,35 +877,13 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
             continue;
         }
 
-        entry->pins.Clear();
-        usize failed = 0;
-        ErrorCode firstError = ErrorCode::None;
-        if (auto reserved = entry->pins.TryReserve(entry->strongImports.Size()); !reserved) {
-            failed = entry->strongImports.Size();
-            firstError = reserved.Error();
-        }
-
-        for (usize index = 0; failed == 0 && index < entry->strongImports.Size(); ++index) {
-            const ObjectHandle target = entry->strongImports[index];
-            if (history.IsCovered(target)) {
-                continue;
-            }
-
-            auto pin = world_.Objects().TryPin<Object>(world_.Access(), target);
-            if (!pin) {
-                ++failed;
-                firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
-                continue;
-            }
-
-            (void)entry->pins.TryPushBack(Move(pin.Value()));
-        }
-
-        if (failed != 0) {
+        const PinFailures failures = entry->pins.Refresh(world_, history);
+        if (failures.count != 0) {
             Log::Warning(LogEditorBackend,
                          "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
                          "alive again ({Error}); restoring it may fail",
-                         failed, RootNoun(), entry->root.slot, ErrorCodeName(firstError));
+                         failures.count, RootNoun(), entry->root.slot,
+                         ErrorCodeName(failures.error));
         }
     }
 }
