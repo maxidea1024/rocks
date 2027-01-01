@@ -165,6 +165,7 @@ dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll policy -
 | Release(ThinLTO) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Release -p:RocksTarget=Foundation` |
 | AddressSanitizer | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Asan -p:RocksTarget=Foundation` |
 | Modular(모듈마다 공유 라이브러리 — export 누락 확인, native 시험과 크래시·Launch 하니스, [빌드 타깃](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md) 3.8절 BS8d5·BS8d6) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=FoundationModular` |
+| 지은 EngineTests에서 모듈 export 누락 찾기(Modular 빌드 없이, 3.8절 BS8d9) | `dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll modular-exports --root . --compile-commands out/dotnet-windows-enginetests-debug/compile_commands.json` |
 | Engine 층 Modular(엔진 플러그인 시험 제외, 3.8절 BS8e) | `dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=EngineModular` |
 | CI처럼 검증 도구 모음만 받기 | 명령 뒤에 `-p:RequireVerifiedToolchain=on` |
 
