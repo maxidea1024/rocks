@@ -1,6 +1,7 @@
 #include "PlumeSystemBindings.h"
 
 #include "PlumeCompilerAllocator.h"
+#include "PlumeSystemCollections.h"
 
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
@@ -37,14 +38,17 @@ struct BindScript {
 };
 
 // 결합 메시지다. 자리는 그 메시지를 낸 스크립트(role·이미터 — uniform 읽기는 스크립트 단위라
-// callPath는 빔)이고, 같은 자리의 같은 메시지는 한 번이다. ParameterNotProvided는 원인이 선언
-// 하나라 subject당 하나(처음 읽은 스크립트 자리)다. false는 할당 실패뿐이다.
+// callPath는 빔)이고, 같은 자리의 같은 메시지(code·subject·detail·suggestion)는 한 번이다.
+// ParameterNotProvided는 원인이 선언 하나라 subject당 하나(처음 읽은 스크립트 자리)다. false는 할당
+// 실패뿐이다.
 bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, StringView subject,
-                    const BindScript& at) noexcept {
+                    const BindScript& at, StringView messageDetail = StringView(),
+                    StringView suggestion = StringView()) noexcept {
     const bool perSubject = code == PlumeCompileMessageCode::ParameterNotProvided;
     for (usize index = at.firstMessage; index < result.messages.Size(); ++index) {
         const PlumeCompileMessage& earlier = result.messages[index];
         if (earlier.code == code && earlier.subject.View() == subject &&
+            earlier.detail.View() == messageDetail && earlier.suggestion.View() == suggestion &&
             (perSubject || (earlier.role == at.role && earlier.emitter == at.emitterId))) {
             return true;
         }
@@ -55,7 +59,8 @@ bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, S
     message.code = code;
     message.role = at.role;
     message.emitter = at.emitterId;
-    return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
+    return message.subject.TryAppend(subject) && message.detail.TryAppend(messageDetail) &&
+           message.suggestion.TryAppend(suggestion) && result.messages.TryPushBack(Move(message));
 }
 
 // 이미터 이름의 slot 번호다(대소문자 무시 — 이미터 이름 규칙). 없으면 -1이다.
@@ -227,6 +232,44 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request, StringView name
     return Result<int32>::Success(BindUserMissing);
 }
 
+// 컬렉션 매개변수 근원이다(규칙 3a — Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절). 찾으면 컬렉션 매개변수 표 번호, 찾지 못하거나
+// 타입이 다르면 메시지(ParameterCollectionNotFound·ParameterCollectionParameterMissing — Error)를
+// 더하고 -1이다.
+Result<int32> BindCollection(const PlumeSystemCompileRequest& request, StringView name,
+                             PlumeTypeId type, const BindScript& at,
+                             PlumeCompiledSystem& result) noexcept {
+    using Out = Result<int32>;
+    NamePool& names = request.registry.Names();
+    auto found = detail::LookupPlumeCollection(request.collections, names, name);
+    if (!found) {
+        return Out::Failure(found.Error());
+    }
+
+    const detail::PlumeCollectionLookup& lookup = found.Value();
+    if (lookup.status == detail::PlumeCollectionLookupStatus::Found &&
+        lookup.parameter->type == type) {
+        return detail::AddPlumeCollectionParameter(names, lookup, result);
+    }
+
+    bool added = false;
+    if (lookup.status == detail::PlumeCollectionLookupStatus::Found ||
+        lookup.status == detail::PlumeCollectionLookupStatus::ParameterMissing) {
+        auto collection = names.Acquire(lookup.collection.collectionNamespace);
+        if (!collection) {
+            return Out::Failure(collection.Error());
+        }
+
+        added = BindAddMessage(result, PlumeCompileMessageCode::ParameterCollectionParameterMissing,
+                               name, at, collection.Value().View(), PlumeTypeRegistry::Name(type));
+    } else {
+        added = BindAddMessage(result, PlumeCompileMessageCode::ParameterCollectionNotFound, name,
+                               at, detail::PlumeCollectionProblemDetail(lookup.status));
+    }
+
+    return added ? Out::Success(-1) : Out::Failure(ErrorCode::OutOfMemory);
+}
+
 // 외부 값 하나(uniform 또는 시스템 단계 인스턴스 매개변수 — 8.15.3절)의 근원이다(규칙 1–3·5 —
 // 즉시 상수는 BindUniform이 먼저 가른다). 근원이 없으면 Unbound이고, 오류 메시지를 이미 낸 것이
 // 아니면 ParameterNotProvided Warning을 더한다.
@@ -278,6 +321,21 @@ Result<PlumeUniformSource> BindExternal(const PlumeSystemCompileRequest& request
         if (user.Value() == BindUserMismatch) {
             return Out::Success(PlumeUniformSource{});
         }
+    }
+
+    // 3a. 매개변수 컬렉션(메시지는 모두 Error라 ParameterNotProvided를 더하지 않는다).
+    if (detail::IsPlumeCollectionName(text)) {
+        auto collection = BindCollection(request, text, type, at, result);
+        if (!collection) {
+            return Out::Failure(collection.Error());
+        }
+
+        if (collection.Value() < 0) {
+            return Out::Success(PlumeUniformSource{});
+        }
+
+        return Out::Success(
+            PlumeUniformSource{PlumeUniformSourceKind::Collection, collection.Value(), context});
     }
 
     // 5. 근원 없음(UE는 매개변수 저장소 0으로 조용히 돈다 — PUD83).
@@ -390,9 +448,21 @@ Result<void> BindScriptSources(const PlumeSystemCompileRequest& request, const B
         }
     }
 
-    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절).
+    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절). 컬렉션
+    // 값은 시스템 단계에서도 uniform이라(UE NiagaraHlslTranslator.cpp:6739) 인스턴스 매개변수
+    // 이름이 NPC.면 번역 모순이다(12.11.5절).
     script.parameterSources.Clear();
     for (const PlumeCompiledParameter& parameter : script.parameters) {
+        if (detail::IsPlumeCollectionName(parameter.name.View())) {
+            if (!BindAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                parameter.name.View(), entry) ||
+                !script.parameterSources.TryPushBack(PlumeUniformSource{})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
         auto source = BindExternal(request, parameter.name.View(), parameter.type, entry, result);
         if (!source) {
             return Result<void>::Failure(source.Error());

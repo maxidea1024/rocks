@@ -712,6 +712,7 @@ Result<void> BuildPlumeSystemCompileRequest(ObjectRegistry& objects, ObjectHandl
     // 실패하면 out을 쓰지 않는다(새 입력에 만들고 성공하면 옮긴다).
     PlumeSystemCompileInputs built(*out.registry);
     built.scripts = out.scripts;
+    built.collections = out.collections;
     built.renderDefaults = out.renderDefaults;
     if (auto result = AssetRequestBuild(objects, system, forCook, built); !result) {
         return result;

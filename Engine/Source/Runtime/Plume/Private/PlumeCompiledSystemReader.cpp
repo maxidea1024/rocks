@@ -60,6 +60,8 @@ constexpr int32 CompiledReadFirstEventDataSet = 1;
 constexpr int32 CompiledReadNone = -1;
 // 이름 표 첫 마디다: 엔진 상수 표 이름은 Engine.·Emitter.(이미터가 주는 값)로 시작한다.
 constexpr StringView CompiledReadEnginePrefix = "Engine.";
+// 매개변수 컬렉션 읽기 이름 접두다(12.11.5절 — 대소문자 구분).
+constexpr StringView CompiledReadCollectionPrefix = "NPC.";
 constexpr StringView CompiledReadEmitterPrefix = "Emitter.";
 // 이미터 값 엔진 이름의 첫 마디다(활성 이미터 번호가 있어야 한다 — Emitter.도 이미터 값이다).
 constexpr StringView CompiledReadEmitterEnginePrefix = "Engine.Emitter.";
@@ -1078,17 +1080,19 @@ Result<bool> CompiledReadUniforms(CompiledReadCursor& cursor, const PlumeCompile
         }
 
         slotEnd = static_cast<uint64>(uniform.firstSlot) + uniform.slotCount;
-        if (kind > static_cast<uint32>(PlumeUniformSourceKind::Unbound)) {
+        if (kind > static_cast<uint32>(PlumeUniformSourceKind::Collection)) {
             return Result<bool>::Success(cursor.Fail("a uniform source kind is unknown"));
         }
 
         uniform.source.kind = static_cast<PlumeUniformSourceKind>(kind);
-        // 이전 값 근원은 보간 생성 스크립트의 Engine·User·InstanceAttribute만이다(08.18.3절).
+        // 이전 값 근원은 보간 생성 스크립트의 Engine·User·InstanceAttribute·Collection만이다
+        // (08.18.3절, 12.11.5절 PUD532).
         if (uniform.source.previous &&
             (script.role != PlumeScriptRole::ParticleSpawnInterpolated ||
              (uniform.source.kind != PlumeUniformSourceKind::Engine &&
               uniform.source.kind != PlumeUniformSourceKind::User &&
-              uniform.source.kind != PlumeUniformSourceKind::InstanceAttribute))) {
+              uniform.source.kind != PlumeUniformSourceKind::InstanceAttribute &&
+              uniform.source.kind != PlumeUniformSourceKind::Collection))) {
             return Result<bool>::Success(
                 cursor.Fail("a previous-frame uniform source is not allowed here"));
         }
@@ -1339,6 +1343,132 @@ Result<bool> CompiledReadResolveName(CompiledReadCursor& cursor, Span<const Comp
     return Result<bool>::Success(true);
 }
 
+// 이름 표 뒤의 컬렉션 표와 컬렉션 매개변수 표다(Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.7절). 컬렉션 표는 매개변수 표에서 처음 나온 차례이고
+// 모든 컬렉션을 어떤 매개변수가 가리킨다.
+Result<bool> CompiledReadCollections(CompiledReadCursor& cursor,
+                                     PlumeCompiledSystemData& data) noexcept {
+    uint32 count = 0;
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeCompiledCollectionData collection(detail::PlumeAllocator());
+        StringView space;
+        if (!cursor.GuidValue(collection.asset.value) || !cursor.Text(space)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (collection.asset.IsNull()) {
+            return Result<bool>::Success(cursor.Fail("a parameter collection asset is null"));
+        }
+
+        if (space.IsEmpty() || space.Contains(".", StringComparison::CaseSensitive)) {
+            return Result<bool>::Success(
+                cursor.Fail("a parameter collection namespace is empty or has a dot"));
+        }
+
+        for (const PlumeCompiledCollectionData& earlier : data.collections) {
+            if (earlier.asset == collection.asset) {
+                return Result<bool>::Success(
+                    cursor.Fail("a parameter collection asset appears twice"));
+            }
+
+            if (EqualsIgnoringAsciiCase(earlier.collectionNamespace.View(), space)) {
+                return Result<bool>::Success(
+                    cursor.Fail("a parameter collection namespace appears twice"));
+            }
+        }
+
+        if (!collection.collectionNamespace.TryAppend(space) ||
+            !data.collections.TryPushBack(Move(collection))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!cursor.U32(count)) {
+        return Result<bool>::Success(false);
+    }
+
+    int32 nextCollection = 0;
+    for (uint32 index = 0; index < count; ++index) {
+        PlumeCompiledCollectionParameterData parameter(detail::PlumeAllocator());
+        uint32 collection = 0;
+        StringView name;
+        if (!cursor.U32(collection) || !cursor.Text(name) || !cursor.Type(parameter.type)) {
+            return Result<bool>::Success(false);
+        }
+
+        if (collection >= data.collections.Size()) {
+            return Result<bool>::Success(
+                cursor.Fail("a collection parameter collection is out of range"));
+        }
+
+        parameter.collection = static_cast<int32>(collection);
+        if (parameter.collection > nextCollection) {
+            return Result<bool>::Success(
+                cursor.Fail("parameter collections are not in first use order"));
+        }
+
+        nextCollection += parameter.collection == nextCollection ? 1 : 0;
+        // 이름은 NPC.<namespace>.<이름>이다(namespace는 ASCII 대소문자 무시 — 12.11.4절).
+        const StringView space = data.collections[collection].collectionNamespace.View();
+        const usize prefix = CompiledReadCollectionPrefix.ByteCount();
+        const usize head = prefix + space.ByteCount() + 1;
+        if (!name.StartsWith(CompiledReadCollectionPrefix, StringComparison::CaseSensitive) ||
+            name.ByteCount() <= head ||
+            !EqualsIgnoringAsciiCase(name.SliceBytes(prefix, space.ByteCount()), space) ||
+            name.Data()[head - 1] != '.') {
+            return Result<bool>::Success(
+                cursor.Fail("a collection parameter name is not in its collection namespace"));
+        }
+
+        for (const PlumeCompiledCollectionParameterData& earlier : data.collectionParameters) {
+            if (NameTextEquals(earlier.name.View(), name)) {
+                return Result<bool>::Success(
+                    cursor.Fail("a collection parameter name appears twice"));
+            }
+        }
+
+        if (!parameter.name.TryAppend(name) ||
+            !data.collectionParameters.TryPushBack(Move(parameter))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (static_cast<usize>(nextCollection) != data.collections.Size()) {
+        return Result<bool>::Success(cursor.Fail("a parameter collection is not used"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// uniform 하나의 Collection 근원 검사다(12.11.7절 — index 범위, 이름은 Name 규칙으로 그 매개변수
+// 이름과 같음(이전 값 uniform은 PREV_를 뗀 이름), 타입이 같음).
+bool CompiledReadCollectionSource(CompiledReadCursor& cursor, const PlumeCompiledSystemData& data,
+                                  const PlumeCompiledUniformData& uniform) noexcept {
+    const int32 index = uniform.source.index;
+    if (index < 0 || static_cast<usize>(index) >= data.collectionParameters.Size()) {
+        return cursor.Fail("a uniform source index is out of range (collection parameter)");
+    }
+
+    StringView name = uniform.name.View();
+    if (uniform.source.previous) {
+        const usize prefix = PlumePreviousUniformPrefix.ByteCount();
+        name = name.SliceBytes(prefix, name.ByteCount() - prefix);
+    }
+
+    const PlumeCompiledCollectionParameterData& parameter =
+        data.collectionParameters[static_cast<usize>(index)];
+    if (!NameTextEquals(parameter.name.View(), name)) {
+        return cursor.Fail("a collection source name differs from its collection parameter");
+    }
+
+    return parameter.type == uniform.type ||
+           cursor.Fail("a collection source type differs from its collection parameter");
+}
+
 Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSystemData& data,
                                     Span<PlumeCompiledScriptData* const> scripts) noexcept {
     uint32 count = 0;
@@ -1369,6 +1499,11 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
         return names;
     }
 
+    auto collections = CompiledReadCollections(cursor, data);
+    if (!collections || !collections.Value()) {
+        return collections;
+    }
+
     Array<uint8> used(detail::PlumeAllocator());
     if (!used.TryResize(table.Size())) {
         return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -1380,6 +1515,14 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
 
     for (PlumeCompiledScriptData* script : scripts) {
         for (PlumeCompiledUniformData& uniform : script->uniforms) {
+            if (uniform.source.kind == PlumeUniformSourceKind::Collection) {
+                if (!CompiledReadCollectionSource(cursor, data, uniform)) {
+                    return Result<bool>::Success(false);
+                }
+
+                continue;
+            }
+
             auto resolved =
                 CompiledReadResolveName(cursor, table.View(), used, uniform.type, uniform.source);
             if (!resolved || !resolved.Value()) {
@@ -1908,7 +2051,8 @@ Result<bool> CompiledReadPortSource(CompiledReadCursor& cursor,
     }
 
     if (kind != static_cast<uint8>(PlumePortSourceKind::User) &&
-        kind != static_cast<uint8>(PlumePortSourceKind::Object)) {
+        kind != static_cast<uint8>(PlumePortSourceKind::Object) &&
+        kind != static_cast<uint8>(PlumePortSourceKind::Collection)) {
         return Result<bool>::Success(cursor.Fail("a port source kind is unknown"));
     }
 
@@ -1935,6 +2079,32 @@ Result<bool> CompiledReadPortSource(CompiledReadCursor& cursor,
             if (earlier.kind == PlumePortSourceKind::User &&
                 EqualsIgnoringAsciiCase(earlier.name.View(), name)) {
                 return Result<bool>::Success(cursor.Fail("a user port source appears twice"));
+            }
+        }
+    }
+
+    // 컬렉션 근원은 같은 이름(Name 규칙)·타입의 컬렉션 매개변수를 가리킨다(12.11.7절).
+    if (source.kind == PlumePortSourceKind::Collection) {
+        if (source.script != CompiledReadNone || source.element != CompiledReadNone) {
+            return Result<bool>::Success(
+                cursor.Fail("a collection port source has an origin element"));
+        }
+
+        bool declared = false;
+        for (const PlumeCompiledCollectionParameterData& parameter : data.collectionParameters) {
+            declared = declared || (parameter.type == source.type &&
+                                    NameTextEquals(parameter.name.View(), name));
+        }
+
+        if (!declared) {
+            return Result<bool>::Success(
+                cursor.Fail("a collection port source has no collection parameter"));
+        }
+
+        for (const PlumeCompiledPortSourceData& earlier : data.portSources) {
+            if (earlier.kind == PlumePortSourceKind::Collection &&
+                NameTextEquals(earlier.name.View(), name)) {
+                return Result<bool>::Success(cursor.Fail("a collection port source appears twice"));
             }
         }
     }
@@ -2056,8 +2226,15 @@ bool CompiledReadPortElementSource(CompiledReadCursor& cursor, const PlumeCompil
     }
 
     const StringView read = port.mapRead.View();
+    if (read.StartsWith(CompiledReadCollectionPrefix, StringComparison::CaseSensitive) &&
+        (source.kind != PlumePortSourceKind::Collection ||
+         !NameTextEquals(source.name.View(), read))) {
+        return cursor.Fail("an NPC. parameter port source is not that collection parameter");
+    }
+
     if (read.StartsWith(PlumeUserPrefix)) {
-        const bool user = !object && EqualsIgnoringAsciiCase(source.name.View(), read);
+        const bool user = source.kind == PlumePortSourceKind::User &&
+                          EqualsIgnoringAsciiCase(source.name.View(), read);
         if (!user && !CompiledReadSystemWriteSource(scripts, read, port.source)) {
             return cursor.Fail("a User. parameter port source is not that user parameter");
         }
@@ -2233,6 +2410,50 @@ Result<bool> CompiledReadPortSources(CompiledReadCursor& cursor, PlumeCompiledSy
     }
 
     return Result<bool>::Success(true);
+}
+
+// 컬렉션 매개변수 표의 정규 차례다(12.11.7절): 형식 순회(스크립트마다 uniform, 그다음 포트 근원
+// Collection)에서 처음 가리킨 차례이고, 모든 줄을 무언가가 가리킨다. 어긋나면 원인 글, 맞으면
+// null이다.
+const char* CompiledReadCollectionOrder(const PlumeCompiledSystemData& data,
+                                        Span<PlumeCompiledScriptData* const> scripts) noexcept {
+    int32 next = 0;
+    for (const PlumeCompiledScriptData* script : scripts) {
+        for (const PlumeCompiledUniformData& uniform : script->uniforms) {
+            if (uniform.source.kind != PlumeUniformSourceKind::Collection) {
+                continue;
+            }
+
+            if (uniform.source.index > next) {
+                return "collection parameters are not in first use order";
+            }
+
+            next += uniform.source.index == next ? 1 : 0;
+        }
+    }
+
+    for (const PlumeCompiledPortSourceData& source : data.portSources) {
+        if (source.kind != PlumePortSourceKind::Collection) {
+            continue;
+        }
+
+        int32 index = 0;
+        while (static_cast<usize>(index) < data.collectionParameters.Size() &&
+               !NameTextEquals(data.collectionParameters[static_cast<usize>(index)].name.View(),
+                               source.name.View())) {
+            ++index;
+        }
+
+        if (index > next) {
+            return "collection parameters are not in first use order";
+        }
+
+        next += index == next ? 1 : 0;
+    }
+
+    return static_cast<usize>(next) == data.collectionParameters.Size()
+               ? nullptr
+               : "a collection parameter is not used";
 }
 
 // GPU kernel 표지 bit다(08.27.3절).
@@ -2535,8 +2756,8 @@ Result<bool> CompiledReadGpuStage(CompiledReadCursor& cursor,
     uint8 flags = 0;
     uint8 reserved8 = 0;
     if (!cursor.GuidValue(stage.id) || !cursor.Text(name) || !cursor.U8(source) ||
-        !cursor.U8(behavior) || !cursor.U8(dispatch) || !cursor.U8(element) ||
-        !cursor.U8(flags) || !cursor.U8(reserved8) || !cursor.Zero16()) {
+        !cursor.U8(behavior) || !cursor.U8(dispatch) || !cursor.U8(element) || !cursor.U8(flags) ||
+        !cursor.U8(reserved8) || !cursor.Zero16()) {
         return Out::Success(false);
     }
 
@@ -2601,8 +2822,8 @@ Result<bool> CompiledReadGpuStage(CompiledReadCursor& cursor,
         return enabled;
     }
 
-    auto iterations = CompiledReadStageCount(cursor, CompiledReadMaxStageCount,
-                                             stage.numIterations, stage.numIterationsBinding);
+    auto iterations = CompiledReadStageCount(cursor, CompiledReadMaxStageCount, stage.numIterations,
+                                             stage.numIterationsBinding);
     if (!iterations || !iterations.Value()) {
         return iterations;
     }
@@ -2668,8 +2889,7 @@ Result<bool> CompiledReadGpuStage(CompiledReadCursor& cursor,
     }
 
     const uint32 variables = static_cast<uint32>(emitter.particleLayout.VariableCount());
-    if (stage.partialParticleUpdate ? attributes == 0 || attributes > variables
-                                    : attributes != 0) {
+    if (stage.partialParticleUpdate ? attributes == 0 || attributes > variables : attributes != 0) {
         return Out::Success(
             cursor.Fail("simulation stage partial write variables do not match its flags"));
     }
@@ -2714,8 +2934,8 @@ Result<bool> CompiledReadGpuStages(CompiledReadCursor& cursor,
 
     for (uint32 index = 0; index < count; ++index) {
         PlumeCompiledSimStageData stage;
-        auto read = CompiledReadGpuStage(cursor, emitter, emitter.simStageScripts[index], own,
-                                         stage);
+        auto read =
+            CompiledReadGpuStage(cursor, emitter, emitter.simStageScripts[index], own, stage);
         if (!read || !read.Value()) {
             return read;
         }
@@ -2758,8 +2978,8 @@ Result<bool> CompiledReadGpuStages(CompiledReadCursor& cursor,
             return Out::Success(false);
         }
 
-        if (loop.start != next || loop.end < loop.start || loop.end > count ||
-            loop.numLoops < 0 || loop.numLoops > CompiledReadMaxStageCount) {
+        if (loop.start != next || loop.end < loop.start || loop.end > count || loop.numLoops < 0 ||
+            loop.numLoops > CompiledReadMaxStageCount) {
             return Out::Success(cursor.Fail("a simulation stage loop range is not valid"));
         }
 
@@ -2774,7 +2994,8 @@ Result<bool> CompiledReadGpuStages(CompiledReadCursor& cursor,
     }
 
     if (next != count + 1) {
-        return Out::Success(cursor.Fail("simulation stage loop ranges do not reach the last stage"));
+        return Out::Success(
+            cursor.Fail("simulation stage loop ranges do not reach the last stage"));
     }
 
     return Out::Success(true);
@@ -2851,16 +3072,16 @@ Result<bool> CompiledReadGpuKernels(CompiledReadCursor& cursor,
         kernel.usesNoise = (flags & CompiledReadGpuNoise) != 0;
         kernel.usesRandom = (flags & CompiledReadGpuRandom) != 0;
         const int32 own = static_cast<int32>(emitterIndex);
-        auto spawn = CompiledReadGpuThreads(cursor, emitter.particleSpawn, own,
-                                            CompiledReadThreadSide::Spawn,
-                                            kernel.spawnThreadUniforms);
+        auto spawn =
+            CompiledReadGpuThreads(cursor, emitter.particleSpawn, own,
+                                   CompiledReadThreadSide::Spawn, kernel.spawnThreadUniforms);
         if (!spawn || !spawn.Value()) {
             return spawn;
         }
 
-        auto update = CompiledReadGpuThreads(cursor, emitter.particleUpdate, own,
-                                             CompiledReadThreadSide::Update,
-                                             kernel.updateThreadUniforms);
+        auto update =
+            CompiledReadGpuThreads(cursor, emitter.particleUpdate, own,
+                                   CompiledReadThreadSide::Update, kernel.updateThreadUniforms);
         if (!update || !update.Value()) {
             return update;
         }
@@ -3039,6 +3260,10 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
     }
 
     if (portBytes.IsEmpty()) {
+        if (const char* cause = CompiledReadCollectionOrder(data, scripts.View())) {
+            return CompiledReadCorrupt(PlumeCompiledSection::ParameterLayouts, cause);
+        }
+
         return CompiledReadGpuSection(sections, data);
     }
 
@@ -3059,6 +3284,10 @@ Result<void> CompiledReadAll(const PlumeCompiledSections& sections,
             CompiledReadPortSources(sources, data, scripts.View(), slots.View()), sources);
         !read) {
         return read;
+    }
+
+    if (const char* cause = CompiledReadCollectionOrder(data, scripts.View())) {
+        return CompiledReadCorrupt(PlumeCompiledSection::ParameterLayouts, cause);
     }
 
     return CompiledReadGpuSection(sections, data);

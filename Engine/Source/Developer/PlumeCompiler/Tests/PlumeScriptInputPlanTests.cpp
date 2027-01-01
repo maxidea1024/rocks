@@ -595,6 +595,13 @@ TEST(PlumeCompiler_InputPlanRejectsCorruptSources) {
     REQUIRE(!instance);
     CHECK(instance.Error() == ErrorCode::CorruptData);
 
+    // Collection 근원은 값 채우기(PU11a2) 전이라 0으로 돌지 않고 Unsupported다(PUD530).
+    uniform.source.kind = PlumeUniformSourceKind::Collection;
+    uniform.source.index = 0;
+    auto collection = PlumeScriptInputPlan::Build(script, data, PlanEmitter);
+    REQUIRE(!collection);
+    CHECK(collection.Error() == ErrorCode::Unsupported);
+
     // User 근원인데 타입 layout 성분 수가 slot 수와 다르다(matrix 16 ≠ slot 수).
     uniform.source.kind = PlumeUniformSourceKind::User;
     uniform.source.index = 0;

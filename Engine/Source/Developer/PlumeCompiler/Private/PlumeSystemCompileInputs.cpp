@@ -38,6 +38,7 @@ PlumeSystemCompileRequest PlumeSystemCompileInputs::Request() const noexcept {
 
     PlumeSystemCompileRequest request{*systemGraph, *registry};
     request.scripts = scripts;
+    request.collections = collections;
     request.spawnOutput = spawnOutput;
     request.updateOutput = updateOutput;
     request.emitters = emitters.View();

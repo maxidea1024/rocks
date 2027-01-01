@@ -23,6 +23,8 @@
 #include <Plume/PlumeEmitterSlot.h>
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
+#include <Plume/PlumeParameterCollection.generated.h>
+#include <Plume/PlumeParameterCollection.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
@@ -42,10 +44,14 @@
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeSchemaCatalog.h>
 #include <PlumeTools/PlumeMeshLodCache.h>
+#include <PlumeSchema/PlumeCollectionTags.h>
 #include <PlumeSchema/PlumeCookOutTags.h>
 #include <PlumeVm/PlumeVmProgram.h>
 #include <TargetProfiles/TargetProfile.h>
 
+#include "PlumeCookCollectionReads.h"
+#include "PlumeCookCollectionResolver.h"
+#include "PlumeCookCollectionUse.h"
 #include "PlumeCookLog.h"
 #include "PlumeCookScriptResolver.h"
 #include "PlumeCutoutCook.h"
@@ -235,13 +241,47 @@ Result<void> SwapSystemPortObjects(ObjectRegistry& registry, const ObjectAccessC
     return Result<void>::Success();
 }
 
+// 쓰기 Borrow 안에서 parameterCollections를 held와 교환한다(12.11.9절 — 형식 컬렉션 표 차례 ↔
+// 에디터 값).
+Result<void> SwapSystemCollections(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle handle, Array<ObjectHandle>& held) noexcept {
+    auto borrowed = registry.ResolveForWrite<PlumeSystem>(access, handle);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    PlumeSystem& system = *value.Value();
+    Array<ObjectHandle> previous(held.GetAllocator());
+    for (usize index = 0; index < system.parameterCollections.Size(); ++index) {
+        if (auto pushed = previous.TryPushBack(system.parameterCollections[index]); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto assigned =
+            registry.AssignReferences(access, handle, system.parameterCollections, held.View());
+        !assigned) {
+        return assigned;
+    }
+
+    held = Move(previous);
+    return Result<void>::Success();
+}
+
 // 포트 객체 사본의 주인 찾기다(9.9.6절): 시스템, slot 이미터의 고른 판(찾을 때마다 빌리고 놓음),
-// 해석기가 푼 스크립트 판 기록.
+// 해석기가 푼 스크립트 판 기록, 컬렉션 찾기가 모은 컬렉션 포트 객체(12.11.6절).
 class SystemCookOwners final : public PlumePortOwnerLookup {
 public:
     SystemCookOwners(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle system, Span<const PlumeCookResolvedVersion> versions) noexcept
-        : registry_(&registry), access_(&access), system_(system), versions_(versions) {
+                     ObjectHandle system, Span<const PlumeCookResolvedVersion> versions,
+                     Span<const PlumeCookCollectionPort> collectionPorts) noexcept
+        : registry_(&registry), access_(&access), system_(system), versions_(versions),
+          collectionPorts_(collectionPorts) {
     }
 
     Result<ObjectHandle> FindSystem() const noexcept override {
@@ -298,11 +338,22 @@ public:
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
 
+    Result<ObjectHandle> FindCollectionPortObject(StringView name) const noexcept override {
+        for (const PlumeCookCollectionPort& port : collectionPorts_) {
+            if (EqualsIgnoringAsciiCase(port.name.View(), name)) {
+                return Result<ObjectHandle>::Success(port.object);
+            }
+        }
+
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
 private:
     ObjectRegistry* registry_;
     const ObjectAccessContext* access_;
     ObjectHandle system_;
     Span<const PlumeCookResolvedVersion> versions_;
+    Span<const PlumeCookCollectionPort> collectionPorts_;
 };
 
 // 사본을 모두 Discard한다(이름을 바로 비워 같은 Registry의 다음 쿠킹이 같은 이름을 쓴다).
@@ -511,6 +562,91 @@ Result<void> SystemCookCheckUserPorts(const CookContext& context, ObjectHandle a
         }
 
         if (auto pushed = userPorts.TryPushBack(object); !pushed) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Collection 포트 근원의 실제 객체가 포트 class인지 본다(12.11.6절 — User 포트 검사와 같은 자리·
+// 같은 진단 PlumeUserPortParameterInvalid, detail 1 객체 없음·2 class 다름).
+Result<void> SystemCookCheckCollectionPorts(const CookContext& context,
+                                            const PlumeCompiledSystemData& compiled,
+                                            Span<const PlumeCookCollectionPort> ports) noexcept {
+    ObjectRegistry& registry = *context.registry;
+    for (const PlumeCompiledPortSourceData& source : compiled.portSources) {
+        if (source.kind != PlumePortSourceKind::Collection) {
+            continue;
+        }
+
+        const PlumePortClassDesc* desc = PlumePortRegistry::Find(source.type);
+        if (desc == nullptr) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        ObjectHandle object;
+        for (const PlumeCookCollectionPort& port : ports) {
+            if (EqualsIgnoringAsciiCase(port.name.View(), source.name.View())) {
+                object = port.object;
+                break;
+            }
+        }
+
+        uint64 problem = 0;
+        if (object.IsNull()) {
+            problem = UserPortParameterNull;
+        } else {
+            auto objectType = registry.AcquireType(context.access, object);
+            if (!objectType) {
+                const ErrorCode error = objectType.Error();
+                if (error != ErrorCode::StaleHandle && error != ErrorCode::Destroyed) {
+                    return SystemCookFail(context, AssetDiagnosticCode::None, error);
+                }
+
+                problem = UserPortParameterNull;
+            } else if (objectType.Value().Id() != desc->objectType) {
+                problem = UserPortParameterClassMismatch;
+            }
+        }
+
+        if (problem != 0) {
+            Log::Error(LogPlumeCook,
+                       "Plume system cook of {Asset}: parameter collection port parameter {Name} "
+                       "has no object of its port class ({Problem})",
+                       SystemCookAsset(context), source.name.View(), problem);
+            return SystemCookFail(context, AssetDiagnosticCode::PlumeUserPortParameterInvalid,
+                                  ErrorCode::InvalidArgument, problem);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 형식 컬렉션 표 차례의 컬렉션 대표 객체를 held에 둔다(12.11.9절 — 찾기가 찾지 않은 컬렉션이 표에
+// 있으면 내부 불일치 CorruptData).
+Result<void> SystemCookCollectionObjects(const CookContext& context,
+                                         const PlumeCompiledSystemData& compiled,
+                                         Span<const PlumeCookCollectionAsset> assets,
+                                         Array<ObjectHandle>& held) noexcept {
+    for (const PlumeCompiledCollectionData& collection : compiled.collections) {
+        ObjectHandle found;
+        for (const PlumeCookCollectionAsset& asset : assets) {
+            if (asset.asset == collection.asset) {
+                found = asset.collection;
+                break;
+            }
+        }
+
+        if (found.IsNull()) {
+            Log::Error(LogPlumeCook,
+                       "Plume system cook of {Asset}: compiled parameter collection {Collection} "
+                       "was not opened by the cook",
+                       SystemCookAsset(context), collection.asset);
+            return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::CorruptData);
+        }
+
+        if (auto pushed = held.TryPushBack(found); !pushed) {
             return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
         }
     }
@@ -837,12 +973,14 @@ Result<void> SystemCookCollectLods(const CookContext& context, ObjectHandle asse
 Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocator,
                                         ObjectHandle asset, const PlumeCompiledSystemData& compiled,
                                         Span<const PlumeCookResolvedVersion> versions,
+                                        Span<const PlumeCookCollectionPort> collectionPorts,
                                         const PlumeSystemCompileInputs& inputs,
                                         Array<Array<Guid>>& dependencies, Array<bool>& reads,
                                         bool merge, bool& changed) noexcept {
     changed = false;
     const bool readsMatter = inputs.trimAttributes && !inputs.ignoreParticleReadsForTrim;
-    const SystemCookOwners owners(*context.registry, context.access, asset, versions);
+    const SystemCookOwners owners(*context.registry, context.access, asset, versions,
+                                  collectionPorts);
     PlumePortEmitterDependencies found(allocator);
     if (auto collected = PlumeCollectPortEmitterDependencies(*context.registry, context.access,
                                                              compiled, owners, found);
@@ -918,12 +1056,30 @@ Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocat
 Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
                                const nodegraph::NodeTypeRegistry& types, ObjectHandle asset,
                                Span<const Guid> roots, Array<uint8>& format,
-                               Array<PlumeCookResolvedVersion>& versions) noexcept {
+                               Array<PlumeCookResolvedVersion>& versions,
+                               PlumeCookCollectionUse& collections) noexcept {
     ObjectRegistry& registry = *context.registry;
     const AssetId id = SystemCookAsset(context);
     PlumeCookScriptResolver resolver(allocator, registry, context.access, *context.dependencies, id,
                                      context.index);
     if (auto opened = resolver.Open(roots); !opened) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, opened.Error());
+    }
+
+    // 읽는 컬렉션을 미리 연다(12.11.9절 — 요청이 자산을 빌리기 전, 색인 따라가기와 같은 목록).
+    PlumeCookCollectionReads collectionReads(allocator);
+    if (context.index != nullptr && context.entry != nullptr) {
+        if (auto walked =
+                CollectPlumeCookCollectionReads(*context.entry, *context.index, collectionReads);
+            !walked) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, walked.Error());
+        }
+    }
+
+    PlumeCookCollectionResolver collectionResolver(allocator, registry, context.access,
+                                                   *context.dependencies, id, context.index,
+                                                   context.entry, context.excluded);
+    if (auto opened = collectionResolver.Open(collectionReads); !opened) {
         return SystemCookFail(context, AssetDiagnosticCode::None, opened.Error());
     }
 
@@ -933,6 +1089,7 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
     }
 
     inputs.scripts = &resolver;
+    inputs.collections = &collectionResolver;
     PlumeNoStoreCompileCache none;
     Optional<PlumeNuggetCompileCache> nuggets;
     if (context.nuggets != nullptr) {
@@ -976,9 +1133,9 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
         }
 
         bool added = false;
-        if (auto merged = SystemCookPortDependencies(context, allocator, asset, first,
-                                                     resolver.ResolvedVersions(), inputs,
-                                                     dependencies, reads, true, added);
+        if (auto merged = SystemCookPortDependencies(
+                context, allocator, asset, first, resolver.ResolvedVersions(),
+                collectionResolver.Ports(), inputs, dependencies, reads, true, added);
             !merged) {
             return merged;
         }
@@ -1003,9 +1160,9 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
 
                 // 근원·객체가 같으니 의존·읽기가 늘지 않는다. 늘면 내부 불일치다.
                 bool grew = false;
-                if (auto checked = SystemCookPortDependencies(context, allocator, asset, second,
-                                                              resolver.ResolvedVersions(), inputs,
-                                                              dependencies, reads, false, grew);
+                if (auto checked = SystemCookPortDependencies(
+                        context, allocator, asset, second, resolver.ResolvedVersions(),
+                        collectionResolver.Ports(), inputs, dependencies, reads, false, grew);
                     !checked) {
                     return checked;
                 }
@@ -1063,6 +1220,11 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
         if (auto pushed = versions.TryPushBack(resolved); !pushed) {
             return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
         }
+    }
+
+    // 찾은 컬렉션도 옮긴다(parameterCollections·컬렉션 포트 검사 — 12.11.9절).
+    if (auto copied = collectionResolver.CopyUse(collections); !copied) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, copied.Error());
     }
 
     format = Move(compiled.Value().format);
@@ -1141,6 +1303,40 @@ CookDependencyRule PlumeSystemCookProcessor::ClassifyCookDependency(
     return CookDependencyRule::Skip;
 }
 
+Result<void> PlumeSystemCookProcessor::AppendIndexedCookDependencies(
+    const AssetIndexEntry& entry, const AssetIndex& index, Array<AssetId>& out) const noexcept {
+    Allocator& allocator = out.GetAllocator();
+    PlumeCookCollectionReads reads(allocator);
+    if (auto walked = CollectPlumeCookCollectionReads(entry, index, reads); !walked) {
+        return walked;
+    }
+
+    // 겹친 namespace면 모두 더한다 — 컴파일이 Error를 내도 키·대상은 완전해야 다시 쿠킹이 맞다.
+    Array<const AssetIndexEntry*> found(allocator);
+    for (const String& space : reads.spaces) {
+        found.Clear();
+        if (auto listed = index.FindByTag(PlumeCollectionNamespaceTagKey, space.View(), found);
+            !listed) {
+            return listed;
+        }
+
+        for (const AssetIndexEntry* collection : found) {
+            bool seen = false;
+            for (const AssetId earlier : out) {
+                seen = seen || earlier == collection->id;
+            }
+
+            if (!seen) {
+                if (auto pushed = out.TryPushBack(collection->id); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 namespace {
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -1150,7 +1346,8 @@ namespace {
 // versions에 해석기가 푼 스크립트 판을 둔다.
 Result<void> SystemCookCompileAsset(CookContext& context, Allocator& processorAllocator,
                                     ObjectHandle& asset, Array<uint8>& format,
-                                    Array<PlumeCookResolvedVersion>& versions) noexcept {
+                                    Array<PlumeCookResolvedVersion>& versions,
+                                    PlumeCookCollectionUse& collections) noexcept {
     Allocator& allocator = *context.allocator;
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext& access = context.access;
@@ -1201,8 +1398,8 @@ Result<void> SystemCookCompileAsset(CookContext& context, Allocator& processorAl
                                       0, check.related);
         } else {
             // 4–6) 해석기 미리 열기·요청·컴파일·메시지.
-            compiled =
-                SystemCookCompile(context, allocator, types, asset, roots.View(), format, versions);
+            compiled = SystemCookCompile(context, allocator, types, asset, roots.View(), format,
+                                         versions, collections);
         }
     }
 
@@ -1231,8 +1428,9 @@ Result<void> PlumeSystemCookProcessor::Compile(CookContext& context,
 
     ObjectHandle asset;
     Array<PlumeCookResolvedVersion> versions(*context.allocator);
+    PlumeCookCollectionUse collections(*context.allocator);
     format.Clear();
-    return SystemCookCompileAsset(context, *allocator_, asset, format, versions);
+    return SystemCookCompileAsset(context, *allocator_, asset, format, versions, collections);
 #else
     (void)format;
     return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::Unsupported);
@@ -1252,7 +1450,9 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     ObjectHandle system;
     Array<uint8> format(allocator);
     Array<PlumeCookResolvedVersion> versions(allocator);
-    if (auto compiled = SystemCookCompileAsset(context, *allocator_, system, format, versions);
+    PlumeCookCollectionUse collections(allocator);
+    if (auto compiled =
+            SystemCookCompileAsset(context, *allocator_, system, format, versions, collections);
         !compiled) {
         return compiled;
     }
@@ -1273,7 +1473,8 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
     // 사본은 이 함수의 모든 반환 길에서 Discard한다.
     PlumePortObjects portObjects(allocator);
     {
-        const SystemCookOwners owners(registry, access, system, versions.View());
+        const SystemCookOwners owners(registry, access, system, versions.View(),
+                                      collections.ports.View());
         if (auto made =
                 PlumeMakePortObjects(registry, access, compiledData, owners, system, portObjects);
             !made) {
@@ -1291,6 +1492,22 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         !checked) {
         SystemCookDiscardPorts(registry, access, portObjects);
         return checked;
+    }
+
+    // 컬렉션 포트 객체 검사와 parameterCollections 값(12.11.6절·12.11.9절).
+    if (auto checked =
+            SystemCookCheckCollectionPorts(context, compiledData, collections.ports.View());
+        !checked) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return checked;
+    }
+
+    Array<ObjectHandle> heldCollections(allocator);
+    if (auto made = SystemCookCollectionObjects(context, compiledData, collections.assets.View(),
+                                                heldCollections);
+        !made) {
+        SystemCookDiscardPorts(registry, access, portObjects);
+        return made;
     }
 
     Array<ObjectHandle> heldPorts(allocator);
@@ -1417,6 +1634,20 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return exchanged;
     }
 
+    if (auto exchanged = SwapSystemCollections(registry, access, system, heldCollections);
+        !exchanged) {
+        auto switchesRestored = switches.Restore(context);
+        auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
+        auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
+        (void)switchesRestored;
+        (void)loadsRestored;
+        (void)lods.Restore(context);
+        (void)cutouts.Restore(context);
+        (void)SwapSystemCompiled(registry, access, system, held);
+        SystemCookReleasePorts(registry, access, system, portsRestored.IsOk(), portObjects);
+        return SystemCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
     CookContext write = context;
     write.bulkSource = &bulk;
     write.excludedObjects = exclusion.Excluded();
@@ -1441,6 +1672,7 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
 
     // 역순으로 모두 되돌린 뒤 사본을 놓는다. 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라
     // 쓰기 오류보다 먼저 알린다.
+    auto collectionsRestored = SwapSystemCollections(registry, access, system, heldCollections);
     auto switchesRestored = switches.Restore(context);
     auto loadsRestored = SwapSystemLoadDependencies(registry, access, system, heldLoads);
     auto portsRestored = SwapSystemPortObjects(registry, access, system, heldPorts);
@@ -1459,6 +1691,10 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
 
     if (!compiledRestored) {
         return SystemCookFail(context, AssetDiagnosticCode::None, compiledRestored.Error());
+    }
+
+    if (!collectionsRestored) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, collectionsRestored.Error());
     }
 
     if (!portsRestored) {

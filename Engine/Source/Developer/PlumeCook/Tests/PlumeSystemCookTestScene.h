@@ -106,6 +106,16 @@ struct SystemCookShape {
     Span<const AssetId> systemCalls{};
     Span<const AssetId> scriptCalls{};
     Span<const AssetId> inlineCalls{};
+    // 컬렉션 태그 시험의 이어지지 않은 읽기 노드다(이름마다 float MapGet 하나 — 시스템 그래프·
+    // 이미터 버전 그래프·스크립트 버전 그래프·이미터 버전 인라인 스크립트 그래프,
+    // Docs/Design/Plume/ 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.12절).
+    Span<const StringView> systemReads{};
+    Span<const StringView> emitterReads{};
+    Span<const StringView> scriptReads{};
+    Span<const StringView> inlineReads{};
+    // 비지 않으면 입자 갱신이 이 float 매개변수(NPC.<namespace>.<이름>)를 읽어
+    // Particles.Collected에 쓴다(컬렉션 쿠킹 끝에서 끝 시험 — 쿠킹 attribute 다듬기를 끈다).
+    StringView collectionRead{};
     // 시스템 패키지 id 아래 값이다(로드 시험이 한 매니페스트에 시스템 둘을 둔다).
     uint64 systemLow = SystemCookSystemLow;
     // slot의 이미터 참조를 비워 두는가다(이미터 없음 진단).
@@ -406,6 +416,13 @@ inline void SystemCookLooseCalls(ScriptDoc& doc, Span<const AssetId> calls) noex
     }
 }
 
+// 이어지지 않은 float 읽기 노드들이다(컬렉션 태그 시험).
+inline void SystemCookLooseReads(ScriptDoc& doc, Span<const StringView> reads) noexcept {
+    for (const StringView read : reads) {
+        (void)doc.MapGet({{read, "float"}});
+    }
+}
+
 struct SystemCookScene {
     SystemCookScene() noexcept
         : bulk(env.allocator), profile(env.allocator), entry(env.allocator),
@@ -537,6 +554,7 @@ struct SystemCookScene {
         }
 
         SystemCookLooseCalls(accel, shape.scriptCalls);
+        SystemCookLooseReads(accel, shape.scriptReads);
         scriptVersion =
             AddScriptVersion(script, "V1", SystemCookVersion(SystemCookScriptVersionLow), accel);
         At<PlumeScript>(script).exposedVersion = SystemCookVersion(SystemCookScriptVersionLow);
@@ -623,9 +641,20 @@ struct SystemCookScene {
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
             shape.userExportPort || shape.userStaticMesh || shape.userSkeletalMesh ||
-            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA) {
+            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA ||
+            !shape.collectionRead.IsEmpty()) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
+            if (!shape.collectionRead.IsEmpty()) {
+                const Guid get = emitterDoc.doc.MapGet({{shape.collectionRead, "float"}});
+                const Guid set = emitterDoc.doc.MapSet({{"Particles.Collected", "float"}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                emitterDoc.doc.Connect(get, shape.collectionRead, set, "Particles.Collected");
+                emitterDoc.doc.Connect(front, frontPin, set, "Source");
+                front = set;
+                frontPin = "Dest";
+            }
+
             if (shape.emitterPort) {
                 emitterPortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
                 emitterBareNode = PortInput(emitterDoc.doc, SystemCookEmitterBareName);
@@ -745,14 +774,16 @@ struct SystemCookScene {
             Need(version.simStages.TryPushBack(Move(stage)).IsOk(), "stage was not added");
         }
 
+        SystemCookLooseReads(emitterDoc.doc, shape.emitterReads);
         emitterDoc.doc.Canonicalize();
         At<PlumeEmitterVersion>(emitterVersion).graph = Move(emitterDoc.doc.document);
 
-        if (!shape.inlineCalls.IsEmpty()) {
+        if (!shape.inlineCalls.IsEmpty() || !shape.inlineReads.IsEmpty()) {
             const ObjectHandle inlineScript = NewInner<PlumeScript>(emitterVersion, "Inline");
             AddRef(emitterVersion, &PlumeEmitterVersion::inlineScripts, inlineScript);
             ScriptDoc inlineDoc(env);
             SystemCookLooseCalls(inlineDoc, shape.inlineCalls);
+            SystemCookLooseReads(inlineDoc, shape.inlineReads);
             (void)AddScriptVersion(inlineScript, "V1",
                                    SystemCookVersion(SystemCookInlineVersionLow), inlineDoc);
         }
@@ -778,6 +809,7 @@ struct SystemCookScene {
             }
 
             SystemCookLooseCalls(systemDoc.doc, shape.systemCalls);
+            SystemCookLooseReads(systemDoc.doc, shape.systemReads);
             systemDoc.doc.Canonicalize();
             At<PlumeSystem>(system).graph = Move(systemDoc.doc.document);
         }
@@ -864,7 +896,7 @@ struct SystemCookScene {
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
             shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh ||
-            shape.userSkeletalMesh || shape.userCollisionQuery) {
+            shape.userSkeletalMesh || shape.userCollisionQuery || !shape.collectionRead.IsEmpty()) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }

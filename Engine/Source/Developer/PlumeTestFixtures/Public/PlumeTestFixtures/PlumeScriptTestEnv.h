@@ -19,6 +19,7 @@
 #include <Platform/Memory.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeCollectionResolver.h>
 #include <PlumeCompiler/PlumeIrText.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
 #include <PlumeCompiler/PlumeSpawnLink.h>
@@ -257,6 +258,7 @@ struct ScriptDoc {
         request.discardedAttributes = discardedAttributes;
         request.staticValues = statics;
         request.scripts = scripts;
+        request.collections = collections;
         request.emitterName = emitterName;
         request.emitters = emitters;
         request.localSpace = localSpace;
@@ -299,6 +301,8 @@ struct ScriptDoc {
     PlumeGraphBuilder builder;
     // 호출 대상 해석기다(PU4c — 없으면 호출은 ScriptNotFound).
     const PlumeScriptResolver* scripts = nullptr;
+    // 요청 collections다(PU11a1 — 코드 노드의 NPC. 낱말 타입).
+    const PlumeCollectionResolver* collections = nullptr;
     // 즉시 상수 요청 값이다(PU4c2 — 6.12.7절 요청 더함).
     StringView emitterName;
     bool rapidIteration = true;

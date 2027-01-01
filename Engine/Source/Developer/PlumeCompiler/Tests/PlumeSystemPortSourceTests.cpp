@@ -1,3 +1,4 @@
+#include <PlumeTestFixtures/PlumeCollectionTestTable.h>
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
@@ -197,6 +198,7 @@ struct SourceScene {
         request.emitters = emitters;
         request.userParameters = users;
         request.scripts = &scripts;
+        request.collections = collections;
         auto compiled = CompilePlumeSystem(request);
         Need(static_cast<bool>(compiled), "port source compile failed");
         return Move(compiled.Value());
@@ -207,6 +209,8 @@ struct SourceScene {
     ScriptDoc doc;
     ScriptDoc callee;
     ScriptLibrary scripts;
+    // 요청 collections다(PU11a1 컬렉션 포트 근원 — 12.11.6절).
+    const PlumeCollectionResolver* collections = nullptr;
     bool calleeReady = false;
     Guid spawnMap;
     Guid spawn;
@@ -454,6 +458,74 @@ TEST(PlumeCompiler_PortSourcesUser) {
     PlumeCompiledSystemData data;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
     CHECK(SourceSameTable(data, compiled));
+}
+
+TEST(PlumeCompiler_PortSourcesCollection) {
+    // 컬렉션 근원(12.11.6절): 시스템 갱신과 입자 갱신의 NPC.Wind.Fx·NPC.wind.FX 읽기는 한 근원
+    // (kind Collection, 컬렉션 철자 이름, script·element -1)이고, 시스템 갱신이 그것을 System.Fx에
+    // 쓰면 입자의 System.Fx 읽기도 그 근원이다(묶음 System.Fx → NPC.Wind.Fx). 컬렉션 매개변수
+    // 표에 든다. 형식 왕복도 같다.
+    PortScriptEnv env;
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Fx"), env.ports.port}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    SourceScene scene(env);
+    scene.collections = &table;
+    scene.ReadPort(false, "NPC.Wind.Fx");
+    scene.Forward(false, "NPC.Wind.Fx", "System.Fx");
+    scene.ReadParticlePort("NPC.wind.FX");
+    scene.ReadParticlePort("System.Fx");
+    const PlumeCompiledSystem compiled = scene.Compile();
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    const uint32 source = SourceOf(compiled, SourceSystemUpdate, "NPC.Wind.Fx");
+    REQUIRE(source < compiled.portSources.Size());
+    CHECK(compiled.portSources[source].kind == PlumePortSourceKind::Collection);
+    CHECK(compiled.portSources[source].name.View() == "NPC.Wind.Fx");
+    CHECK(compiled.portSources[source].script == -1 && compiled.portSources[source].element == -1);
+    CHECK(SourceOf(compiled, SourceParticleUpdate, "NPC.wind.FX") == source);
+    CHECK(SourceOf(compiled, SourceParticleUpdate, "System.Fx") == source);
+    CHECK(compiled.portSources.Size() == 1);
+    REQUIRE(compiled.collectionParameters.Size() == 1);
+    CHECK(compiled.collectionParameters[0].name.View() == "NPC.Wind.Fx");
+    CHECK(compiled.collectionParameters[0].type == env.ports.port);
+
+    const Array<uint8> bytes = SourceWrite(compiled);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    CHECK(SourceSameTable(data, compiled));
+    REQUIRE(data.collectionParameters.Size() == 1);
+    CHECK(data.collectionParameters[0].name.View() == "NPC.Wind.Fx");
+}
+
+TEST(PlumeCompiler_PortSourcesCollectionErrors) {
+    // 포트 타입이 다르면 ParameterCollectionParameterMissing, 컬렉션이 없으면
+    // ParameterCollectionNotFound다(규칙 3a와 같은 메시지 — 12.11.6절). 근원은 생기지 않는다.
+    PortScriptEnv env;
+    const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Fx"), env.ports.other}};
+    CollectionTestTable table;
+    table.Add("wind", CollectionTestAsset(1), env.Intern("Wind"), wind);
+    {
+        SourceScene scene(env);
+        scene.collections = &table;
+        scene.ReadPort(false, "NPC.Wind.Fx");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::ParameterCollectionParameterMissing,
+                         "NPC.Wind.Fx"));
+        CHECK(compiled.portSources.IsEmpty());
+    }
+
+    {
+        SourceScene scene(env);
+        scene.collections = &table;
+        scene.ReadPort(false, "NPC.Rain.Fx");
+        const PlumeCompiledSystem compiled = scene.Compile();
+        CHECK(!compiled.succeeded);
+        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::ParameterCollectionNotFound,
+                         "NPC.Rain.Fx"));
+        CHECK(compiled.portSources.IsEmpty());
+    }
 }
 
 TEST(PlumeCompiler_PortSourcesNonUserDecl) {

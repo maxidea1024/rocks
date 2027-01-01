@@ -76,6 +76,8 @@ namespace rocks {
 //     함수, 메시지 code 셋).
 // 33: 시뮬레이션 단계 kernel·형식(08.32절 PU10a2b·PU10a2c — 단계 함수·퍼뮤테이션 블록 원문, 형식 판
 //     14 단계 스크립트·단계·묶음 구역, 단계 UnsupportedFeature 없앰, 묶음 binding 검사).
-inline constexpr uint32 PlumeCompilerVersion = 33;
+// 34: 매개변수 컬렉션 컴파일(12.11절 PU11a1 — 결합 규칙 3a, 메시지 code 둘, 코드 노드의 컬렉션
+//     타입, 보간 대상, 포트 근원 Collection, 형식 판 15, 컴파일 키의 읽는 컬렉션).
+inline constexpr uint32 PlumeCompilerVersion = 34;
 
 } // namespace rocks

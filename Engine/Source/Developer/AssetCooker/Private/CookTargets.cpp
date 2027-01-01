@@ -1330,8 +1330,8 @@ private:
     // 처리기가 entry에 더하는 Hard 의존을 따라가고 기억한다(Finish가 대상에 나눠 준다).
     void FollowAdded(const CookProcessor& processor, const AssetIndexEntry& entry) noexcept {
         Array<AssetId> assets(allocator_);
-        if (auto collected =
-                CollectAddedCookDependencies(*request_.processors, processor, entry, assets);
+        if (auto collected = CollectAddedCookDependencies(*request_.processors, processor, entry,
+                                                          *request_.index, assets);
             !collected) {
             Keep(collected);
             return;
@@ -1834,10 +1834,14 @@ Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTab
 
 Result<void> CollectAddedCookDependencies(const CookProcessorTable& processors,
                                           const CookProcessor& processor,
-                                          const AssetIndexEntry& entry,
+                                          const AssetIndexEntry& entry, const AssetIndex& index,
                                           Array<AssetId>& out) noexcept {
     out.Clear();
     if (auto appended = processor.AppendCookDependencies(entry, out); !appended) {
+        return appended;
+    }
+
+    if (auto appended = processor.AppendIndexedCookDependencies(entry, index, out); !appended) {
         return appended;
     }
 

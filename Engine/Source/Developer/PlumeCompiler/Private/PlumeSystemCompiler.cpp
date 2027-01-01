@@ -286,6 +286,7 @@ PlumeScriptCompileRequest SystemCompileStageRequest(const PlumeSystemCompileRequ
     stage.attributes = attributes;
     stage.staticValues = request.staticValues;
     stage.scripts = request.scripts;
+    stage.collections = request.collections;
     stage.emitters = emitters;
     stage.rapidIteration = request.rapidIteration;
     stage.rapidIterationValues = request.rapidIterationValues;
@@ -308,6 +309,7 @@ PlumeScriptCompileRequest SystemCompileParticleRequest(const PlumeSystemCompileR
     stage.discardedAttributes = discarded;
     stage.staticValues = request.staticValues;
     stage.scripts = request.scripts;
+    stage.collections = request.collections;
     stage.emitterName = emitter.name;
     stage.localSpace = emitter.localSpace;
     stage.determinism = emitter.determinism;

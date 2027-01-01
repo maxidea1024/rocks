@@ -199,10 +199,19 @@ enum class PlumeCompileMessageCode : uint16 {
     // iteration…"): subject는 단계 이름(비면 id 글).
     ParticleStateIterationInvalid,
     // 상태 반복 속성이 이미터 입자 layout에 없거나 int가 아님(8.32.4절 8항): subject는 속성 이름.
-    ParticleStateAttributeMissing
+    ParticleStateAttributeMissing,
+    // "NPC." 이름의 매개변수 컬렉션을 쓸 수 없음(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절 — PUD525): subject는 읽은 이름, detail은 이유
+    // ("the name has no collection namespace"·"no parameter collection has this namespace"·"more
+    // than one parameter collection has this namespace"·"the parameter collection is invalid").
+    ParameterCollectionNotFound,
+    // 찾은 컬렉션에 그 이름·타입의 매개변수가 없음(12.11.5절, UE "Parameter named {0} of type {1}
+    // was not found in Parameter Collection {2}"): subject는 읽은 이름, detail은 컬렉션 namespace,
+    // suggestion은 읽은 타입 이름.
+    ParameterCollectionParameterMissing
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 116;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 118;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

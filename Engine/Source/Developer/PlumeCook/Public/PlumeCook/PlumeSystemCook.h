@@ -77,6 +77,14 @@ public:
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
                            const PackageDependencyEntry& dependency) const noexcept override;
 
+    // 색인 따라가기(entry와 Build로 닿는 PlumeScript의 PlumeCollectionRead 태그)가 모은
+    // namespace마다 색인 태그 PlumeCollectionNamespace로 찾은 컬렉션 id를 더한다(Docs/Design/Plume/
+    // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.9절 — 겹친 namespace면
+    // 모두).
+    Result<void> AppendIndexedCookDependencies(const AssetIndexEntry& entry,
+                                               const AssetIndex& index,
+                                               Array<AssetId>& out) const noexcept override;
+
     Result<void> Cook(CookContext& context) const noexcept override;
 
     // 시스템을 쿠킹과 같은 길(이미터 검사·해석기·컴파일·메시지 로그)로 컴파일해 결과 형식 byte를

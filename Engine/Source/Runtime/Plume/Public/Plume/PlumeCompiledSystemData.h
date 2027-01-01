@@ -2,6 +2,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Plume/PlumeCompiledCollectionData.h>
+#include <Plume/PlumeCompiledCollectionParameterData.h>
 #include <Plume/PlumeCompiledEmitterData.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptData.h>
@@ -24,6 +26,9 @@
 // - portSources: 포트 근원이다(처음 쓰인 차례 — Docs/Design/Plume/09-DataPorts/
 //   09.9-Pu8cPortCook.ko.md 9.9.4절 PortSources 구역, 포트 원소가 없으면 비어 있다). 스크립트
 //   ports의 source가 이 번호다.
+// - collections·collectionParameters: 읽는 매개변수 컬렉션과 그 매개변수다(처음 쓴 차례 —
+//   Docs/Design/Plume/12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.7절). 근원
+//   Collection의 index가 collectionParameters 번호다.
 //
 // 사용 예:
 //   PlumeCompiledSystemData data;
@@ -49,6 +54,8 @@ struct ROCKS_PLUME_API PlumeCompiledSystemData {
     Array<int32> emitterOrder;
     Array<PlumeCompiledStaticVariable> staticVariables;
     Array<PlumeCompiledPortSourceData> portSources;
+    Array<PlumeCompiledCollectionData> collections;
+    Array<PlumeCompiledCollectionParameterData> collectionParameters;
 };
 
 // data.staticVariables에서 이름이 name(ASCII 대소문자 무시)인 기록을 이진 탐색으로 찾는다. 없으면

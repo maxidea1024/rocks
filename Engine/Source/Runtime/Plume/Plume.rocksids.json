@@ -3286,6 +3286,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::parameterCollections",
+      "id": "6180152afc834cfcb9c7f45c758cdc9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::portDefaults",
       "id": "9635f9dad7204d1eac8a2e428d9723f0",
       "aliases": [],

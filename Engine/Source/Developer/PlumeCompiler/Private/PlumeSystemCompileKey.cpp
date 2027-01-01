@@ -24,6 +24,7 @@
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCollectionReads.h>
 #include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumePinType.h>
 #include <PlumeVm/PlumeVmProgram.h>
@@ -45,6 +46,12 @@ constexpr uint32 CompileKeyDocumentMissing = 0;
 constexpr uint32 CompileKeyDocumentPresent = 1;
 // 이름 기록의 이름 길이 칸 크기다(기록은 이름 문자열로 시작한다).
 constexpr usize CompileKeyLengthBytes = sizeof(uint32);
+// 읽는 컬렉션의 찾기 답 종류다(Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.8절).
+constexpr uint32 CompileKeyCollectionFound = 0;
+constexpr uint32 CompileKeyCollectionMissing = 1;
+constexpr uint32 CompileKeyCollectionAmbiguous = 2;
+constexpr uint32 CompileKeyCollectionInvalid = 3;
 
 // 키 byte를 쌓는다. 쓰기는 할당 실패면 거짓이다.
 struct CompileKeyWriter {
@@ -190,6 +197,12 @@ struct CompileKeyRecords {
     Array<uint32> order;
 };
 
+// 읽는 컬렉션 namespace 하나와 그 찾기 답이다(found는 status가 Found일 때만 뜻이 있다).
+struct CompileKeyCollection {
+    uint32 status = CompileKeyCollectionMissing;
+    PlumeResolvedCollection found;
+};
+
 // 키에 넣는 문서 하나다(의미 해시는 한 번만 계산한다).
 struct CompileKeyDocument {
     const nodegraph::GraphDocument* document = nullptr;
@@ -201,7 +214,9 @@ class CompileKeyBuilder {
 public:
     explicit CompileKeyBuilder(const PlumeSystemCompileRequest& request) noexcept
         : request_(request), documents_(detail::PlumeCompilerAllocator()),
-          types_(detail::PlumeCompilerAllocator()) {
+          types_(detail::PlumeCompilerAllocator()),
+          collectionSpaces_(detail::PlumeCompilerAllocator()),
+          collections_(detail::PlumeCompilerAllocator()) {
     }
 
     Result<void> Write(Array<uint8>& out) noexcept {
@@ -231,6 +246,10 @@ public:
             return walked;
         }
 
+        if (auto resolved = ResolveCollections(); !resolved) {
+            return resolved;
+        }
+
         if (auto collected = CollectRequestTypes(); !collected) {
             return collected;
         }
@@ -247,7 +266,8 @@ public:
         if (!writer.Hash(system.Value()) || !writer.Id(request_.spawnOutput) ||
             !writer.Id(request_.updateOutput) || !WriteEmitters(writer) ||
             !WriteUserParameters(writer) || !WriteStaticValues(writer) ||
-            !WriteLiveConstants(writer) || !scripts_.Write(writer, false, true)) {
+            !WriteLiveConstants(writer) || !scripts_.Write(writer, false, true) ||
+            !WriteCollections(writer)) {
             return Result<void>::Failure(failure_);
         }
 
@@ -307,6 +327,13 @@ private:
         const Name call = callType ? callType.Value() : Name();
         for (usize index = 0; index < documents_.Size(); ++index) {
             const nodegraph::GraphDocument& document = *documents_[index].document;
+            // 읽는 컬렉션 namespace(12.11.8절 — 태그 hook과 같은 모으기).
+            if (auto reads = CollectPlumeCollectionReads(document, detail::PlumeCompilerAllocator(),
+                                                         collectionSpaces_);
+                !reads) {
+                return reads;
+            }
+
             for (const nodegraph::Graph& graph : document.graphs) {
                 for (const nodegraph::GraphNode& node : graph.nodes) {
                     if (auto pins = CollectPinTypes(document, graph, node); !pins) {
@@ -406,6 +433,11 @@ private:
 
                 hash = called.Value();
                 variables = resolved.Value().variables;
+                // 변수 binding 이름의 컬렉션 읽기(12.11.8절).
+                if (auto bound = CollectBindingReads(variables); !bound) {
+                    return bound;
+                }
+
                 keyVersion = resolved.Value().version;
                 deprecated = resolved.Value().deprecated;
                 deprecationNote = resolved.Value().deprecationNote;
@@ -459,6 +491,116 @@ private:
                 if (!NameText(variable.binding, bindingLease, binding) || !writer.Text(binding)) {
                     return false;
                 }
+            }
+        }
+
+        return true;
+    }
+
+    // Binding 모드 변수의 binding 이름에서 컬렉션 읽기를 모은다(12.11.8절).
+    Result<void> CollectBindingReads(Span<const PlumeCompileVariable> variables) noexcept {
+        for (const PlumeCompileVariable& variable : variables) {
+            if (variable.mode != PlumeDefaultMode::Binding || variable.binding.IsNone()) {
+                continue;
+            }
+
+            NameLease lease;
+            StringView binding;
+            if (!NameText(variable.binding, lease, binding)) {
+                return Result<void>::Failure(failure_);
+            }
+
+            if (auto added = AddPlumeCollectionRead(binding, detail::PlumeCompilerAllocator(),
+                                                    collectionSpaces_);
+                !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 모은 namespace마다 찾기 답을 얻고(byte 순) 매개변수 타입을 타입 목록에 넣는다. 찾기가
+    // null이면 모두 "없음"이다. 오류: 찾기의 OutOfMemory·할당 실패.
+    Result<void> ResolveCollections() noexcept {
+        SortPlumeCollectionReads(collectionSpaces_);
+        for (const String& space : collectionSpaces_) {
+            CompileKeyCollection answer;
+            if (request_.collections != nullptr) {
+                auto resolved = request_.collections->ResolveCollection(space.View());
+                if (resolved) {
+                    answer.status = CompileKeyCollectionFound;
+                    answer.found = resolved.Value();
+                } else if (resolved.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                } else if (resolved.Error() == ErrorCode::NotFound) {
+                    answer.status = CompileKeyCollectionMissing;
+                } else if (resolved.Error() == ErrorCode::AlreadyExists) {
+                    answer.status = CompileKeyCollectionAmbiguous;
+                } else {
+                    answer.status = CompileKeyCollectionInvalid;
+                }
+            }
+
+            if (answer.status == CompileKeyCollectionFound) {
+                for (const PlumeUserParameterDecl& parameter : answer.found.parameters) {
+                    if (!AddType(parameter.type)) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
+            }
+
+            if (!collections_.TryPushBack(answer)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 읽는 컬렉션이다: namespace(소문자, byte 순)마다 답 종류, 찾았으면 asset id·컬렉션 namespace
+    // 글·매개변수 (이름, 타입) 목록(이름 byte 순). 값은 넣지 않는다(PUD529).
+    bool WriteCollections(CompileKeyWriter& writer) noexcept {
+        if (!writer.U32(static_cast<uint32>(collections_.Size()))) {
+            return false;
+        }
+
+        for (usize index = 0; index < collections_.Size(); ++index) {
+            const CompileKeyCollection& answer = collections_[index];
+            if (!writer.Text(collectionSpaces_[index].View()) || !writer.U32(answer.status)) {
+                return false;
+            }
+
+            if (answer.status != CompileKeyCollectionFound) {
+                continue;
+            }
+
+            NameLease spaceLease;
+            StringView space;
+            if (!NameText(answer.found.collectionNamespace, spaceLease, space) ||
+                !writer.Id(answer.found.asset.value) || !writer.Text(space)) {
+                return false;
+            }
+
+            CompileKeyRecords records;
+            for (const PlumeUserParameterDecl& parameter : answer.found.parameters) {
+                Array<uint8>* record = records.Open();
+                if (record == nullptr) {
+                    return false;
+                }
+
+                CompileKeyWriter recordWriter(*record);
+                NameLease lease;
+                StringView name;
+                StringView type;
+                if (!NameText(parameter.name, lease, name) || !TypeText(parameter.type, type) ||
+                    !recordWriter.Text(name) || !recordWriter.Text(type)) {
+                    return false;
+                }
+            }
+
+            if (!records.Write(writer, true, false)) {
+                return false;
             }
         }
 
@@ -1013,6 +1155,9 @@ private:
     Array<CompileKeyDocument> documents_;
     Array<PlumeTypeId> types_;
     CompileKeyRecords scripts_;
+    // 읽는 컬렉션 namespace(소문자)와 같은 차례의 찾기 답이다.
+    Array<String> collectionSpaces_;
+    Array<CompileKeyCollection> collections_;
 };
 
 } // namespace

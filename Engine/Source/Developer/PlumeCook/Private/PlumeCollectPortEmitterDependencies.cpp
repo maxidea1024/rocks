@@ -220,9 +220,30 @@ Result<void> SourceNames(ObjectRegistry& registry, const ObjectAccessContext& ac
     }
 
     const PlumeCompiledPortSourceData& entry = compiled.portSources[source];
-    auto port = entry.kind == PlumePortSourceKind::User
-                    ? UserSourcePort(registry, access, lookup, entry)
-                    : ObjectSourcePort(registry, access, compiled, lookup, entry);
+    Result<ObjectHandle> port = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    switch (entry.kind) {
+    case PlumePortSourceKind::User:
+        port = UserSourcePort(registry, access, lookup, entry);
+        break;
+    case PlumePortSourceKind::Object:
+        port = ObjectSourcePort(registry, access, compiled, lookup, entry);
+        break;
+    case PlumePortSourceKind::Collection:
+        // 컬렉션 포트 객체는 쿠킹 찾기가 준다(12.11.6절 — override 우선).
+        port = lookup.FindCollectionPortObject(entry.name.View());
+        if (!port) {
+            return CollectFail(port.Error(), "a collection port object could not be found");
+        }
+
+        if (port.Value().IsNull()) {
+            return CollectFail(ErrorCode::NotFound, "a collection port object is empty");
+        }
+
+        break;
+    default:
+        return CollectFail(ErrorCode::CorruptData, "a port source kind is unknown");
+    }
+
     if (!port) {
         return Result<void>::Failure(port.Error());
     }

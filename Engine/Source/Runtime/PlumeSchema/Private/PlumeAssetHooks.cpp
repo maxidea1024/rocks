@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Meta/GeneratedType.h>
@@ -17,6 +18,8 @@
 #include <Plume/PlumeMeshRendererProperties.generated.h>
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeMeshStaticSwitchMaterials.h>
+#include <Plume/PlumeParameterCollection.generated.h>
+#include <Plume/PlumeParameterCollection.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererMaterialAccess.h>
 #include <Plume/PlumeRendererMaterialParameters.h>
@@ -24,12 +27,15 @@
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeScriptVersion.generated.h>
+#include <Plume/PlumeScriptVariable.h>
 #include <Plume/PlumeScriptVersion.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeSystemRenderers.h>
+#include <PlumeSchema/PlumeCollectionReads.h>
+#include <PlumeSchema/PlumeCollectionTags.h>
 #include <PlumeSchema/PlumeCookOutTags.h>
 #include <PlumeSchema/PlumeSavedStaticSwitches.h>
 #include <PlumeSchema/PlumeStaticSwitchRecipe.h>
@@ -95,39 +101,112 @@ Result<void> CollectInline(const AssetTypeHookContext& context,
     return Result<void>::Success();
 }
 
-Result<void> CollectSystem(const AssetTypeHookContext& context, Allocator& allocator,
-                           Array<Guid>& out) noexcept {
-    return WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
-        if (auto collected = CollectPlumeCallScripts(value.graph, allocator, out); !collected) {
-            return collected;
+// emitter 모든 버전 그래프와 인라인 스크립트의 호출 대상을 더한다.
+Result<void> CollectEmitterScripts(const AssetTypeHookContext& context, ObjectHandle emitter,
+                                   Allocator& allocator, Array<Guid>& out) noexcept {
+    return WithValue<PlumeEmitter>(context, emitter, [&](const PlumeEmitter& value) noexcept {
+        for (usize index = 0; index < value.versions.Size(); ++index) {
+            auto collected = WithValue<PlumeEmitterVersion>(
+                context, value.versions[index], [&](const PlumeEmitterVersion& version) noexcept {
+                    if (auto graph = CollectPlumeCallScripts(version.graph, allocator, out);
+                        !graph) {
+                        return graph;
+                    }
+
+                    return CollectInline(context, version.inlineScripts, allocator, out);
+                });
+            if (!collected) {
+                return collected;
+            }
         }
 
-        return CollectInline(context, value.inlineScripts, allocator, out);
+        return Result<void>::Success();
     });
 }
 
-Result<void> CollectEmitter(const AssetTypeHookContext& context, Allocator& allocator,
-                            Array<Guid>& out) noexcept {
-    return WithValue<PlumeEmitter>(
-        context, context.object, [&](const PlumeEmitter& value) noexcept {
-            for (usize index = 0; index < value.versions.Size(); ++index) {
-                auto collected = WithValue<PlumeEmitterVersion>(
-                    context, value.versions[index],
-                    [&](const PlumeEmitterVersion& version) noexcept {
-                        if (auto graph = CollectPlumeCallScripts(version.graph, allocator, out);
-                            !graph) {
-                            return graph;
-                        }
+// 시스템 패키지 안 slot 이미터 사본을 모은다 — 시스템 처리기가 굽고 컴파일하는 범위다(10.13.4절).
+// 다른 패키지의 이미터와 빈 slot은 뺀다. Borrow는 slot 핸들을 모으는 동안만 쥔다.
+Result<void> GatherOwnSlotEmitters(const AssetTypeHookContext& context,
+                                   Array<ObjectHandle>& out) noexcept {
+    SystemAllocator scratch;
+    Array<ObjectHandle> emitters(scratch);
+    auto gathered =
+        WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
+            for (usize index = 0; index < value.emitters.Size(); ++index) {
+                const ObjectHandle emitter = value.emitters[index].emitter.Handle();
+                if (emitter.IsNull()) {
+                    continue;
+                }
 
-                        return CollectInline(context, version.inlineScripts, allocator, out);
-                    });
-                if (!collected) {
-                    return collected;
+                if (auto pushed = emitters.TryPushBack(emitter); !pushed) {
+                    return pushed;
                 }
             }
 
             return Result<void>::Success();
         });
+    if (!gathered) {
+        return gathered;
+    }
+
+    auto self = context.registry.GetOutermost(context.access, context.object);
+    if (!self) {
+        return Result<void>::Failure(self.Error());
+    }
+
+    for (const ObjectHandle emitter : emitters) {
+        auto outermost = context.registry.GetOutermost(context.access, emitter);
+        if (!outermost) {
+            return Result<void>::Failure(outermost.Error());
+        }
+
+        if (outermost.Value() != self.Value()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(emitter); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 시스템 그래프·인라인 스크립트와 패키지 안 slot 사본(모든 버전 그래프·인라인 스크립트)의 호출
+// 대상이다. 사본은 시스템 컴파일이 함께 컴파일하므로 그 호출 대상도 시스템의 Build 의존이다
+// (Docs/Design/Plume/12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md PUD533).
+Result<void> CollectSystem(const AssetTypeHookContext& context, Allocator& allocator,
+                           Array<Guid>& out) noexcept {
+    auto own =
+        WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
+            if (auto collected = CollectPlumeCallScripts(value.graph, allocator, out); !collected) {
+                return collected;
+            }
+
+            return CollectInline(context, value.inlineScripts, allocator, out);
+        });
+    if (!own) {
+        return own;
+    }
+
+    SystemAllocator scratch;
+    Array<ObjectHandle> emitters(scratch);
+    if (auto gathered = GatherOwnSlotEmitters(context, emitters); !gathered) {
+        return gathered;
+    }
+
+    for (const ObjectHandle emitter : emitters) {
+        if (auto collected = CollectEmitterScripts(context, emitter, allocator, out); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CollectEmitter(const AssetTypeHookContext& context, Allocator& allocator,
+                            Array<Guid>& out) noexcept {
+    return CollectEmitterScripts(context, context.object, allocator, out);
 }
 
 Result<void> CollectOwnScript(const AssetTypeHookContext& context, Allocator& allocator,
@@ -179,47 +258,16 @@ Result<void> CollectOwnEmitterCutouts(const AssetTypeHookContext& context,
     return CollectEmitterCutouts(context, context.object, out);
 }
 
-// 시스템 패키지 안 slot 이미터 사본마다 cutout 텍스처를 더한다(Borrow는 slot 핸들을 모으는
-// 동안만).
+// 시스템 패키지 안 slot 이미터 사본마다 cutout 텍스처를 더한다.
 Result<void> CollectSystemCutouts(const AssetTypeHookContext& context,
                                   Array<ObjectHandle>& out) noexcept {
     SystemAllocator scratch;
     Array<ObjectHandle> emitters(scratch);
-    auto gathered =
-        WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
-            for (usize index = 0; index < value.emitters.Size(); ++index) {
-                const ObjectHandle emitter = value.emitters[index].emitter.Handle();
-                if (emitter.IsNull()) {
-                    continue;
-                }
-
-                if (auto pushed = emitters.TryPushBack(emitter); !pushed) {
-                    return pushed;
-                }
-            }
-
-            return Result<void>::Success();
-        });
-    if (!gathered) {
+    if (auto gathered = GatherOwnSlotEmitters(context, emitters); !gathered) {
         return gathered;
     }
 
-    // 시스템 패키지 안 사본만 본다 — 시스템 처리기가 굽는 범위와 같다(10.13.4절).
-    auto self = context.registry.GetOutermost(context.access, context.object);
-    if (!self) {
-        return Result<void>::Failure(self.Error());
-    }
-
     for (const ObjectHandle emitter : emitters) {
-        auto outermost = context.registry.GetOutermost(context.access, emitter);
-        if (!outermost) {
-            return Result<void>::Failure(outermost.Error());
-        }
-
-        if (outermost.Value() != self.Value()) {
-            continue;
-        }
-
         if (auto collected = CollectEmitterCutouts(context, emitter, out); !collected) {
             return collected;
         }
@@ -490,6 +538,197 @@ Result<void> DeclareMeshStaticSwitchMaterials(const AssetTypeHookContext& contex
     return Result<void>::Success();
 }
 
+// 스크립트 모든 버전의 그래프와 Binding 모드 변수의 defaultBinding 이름에서 컬렉션 읽기를 모은다
+// (12.11.8절 — 컴파일 키와 같은 규칙).
+Result<void> ReadScriptCollections(const AssetTypeHookContext& context, ObjectHandle script,
+                                   NamePool& names, Allocator& allocator,
+                                   Array<String>& out) noexcept {
+    return WithValue<PlumeScript>(context, script, [&](const PlumeScript& value) noexcept {
+        for (usize index = 0; index < value.versions.Size(); ++index) {
+            auto read = WithValue<PlumeScriptVersion>(
+                context, value.versions[index], [&](const PlumeScriptVersion& version) noexcept {
+                    if (auto graph = CollectPlumeCollectionReads(version.graph, allocator, out);
+                        !graph) {
+                        return graph;
+                    }
+
+                    for (const PlumeScriptVariable& variable : version.variables) {
+                        if (variable.defaultMode != PlumeDefaultMode::Binding ||
+                            variable.defaultBinding.IsNone()) {
+                            continue;
+                        }
+
+                        auto lease = names.Acquire(variable.defaultBinding);
+                        if (!lease) {
+                            return Result<void>::Failure(lease.Error());
+                        }
+
+                        if (auto added =
+                                AddPlumeCollectionRead(lease.Value().View(), allocator, out);
+                            !added) {
+                            return added;
+                        }
+                    }
+
+                    return Result<void>::Success();
+                });
+            if (!read) {
+                return read;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+// 인라인 스크립트 목록의 컬렉션 읽기를 모은다.
+Result<void> ReadInlineCollections(const AssetTypeHookContext& context,
+                                   const ObjectRefArray<PlumeScript>& scripts, NamePool& names,
+                                   Allocator& allocator, Array<String>& out) noexcept {
+    for (usize index = 0; index < scripts.Size(); ++index) {
+        if (auto read = ReadScriptCollections(context, scripts[index], names, allocator, out);
+            !read) {
+            return read;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 모은 namespace를 byte 순으로 PlumeCollectionRead 태그로 내고 표지 PlumeCollectionReadVersion을
+// 낸다(읽기가 없어도 — 12.11.3절).
+Result<void> AddCollectionReadTags(AssetTagSink& sink, Array<String>& spaces) noexcept {
+    SortPlumeCollectionReads(spaces);
+    for (const String& space : spaces) {
+        if (auto added = sink.Add(PlumeCollectionReadTagKey, space.View()); !added) {
+            return added;
+        }
+    }
+
+    return sink.Add(PlumeCollectionReadVersionTagKey, PlumeCollectionReadVersionValue);
+}
+
+// 시스템이 읽을 수 있는 컬렉션 태그다. 범위: 시스템 그래프, 인라인 스크립트(모든 버전), 패키지 안
+// slot 사본(모든 버전 그래프와 그 인라인 스크립트) — 시스템 컴파일이 보는 문서 전부. 호출하는
+// 외부 스크립트는 그 스크립트 자신의 태그가 맡는다(쿠킹 걷기가 Build 의존을 따라간다).
+Result<void> AddSystemCollectionReads(const AssetTypeHookContext& context,
+                                      AssetTagSink& sink) noexcept {
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<String> spaces(scratch);
+    auto own =
+        WithValue<PlumeSystem>(context, context.object, [&](const PlumeSystem& value) noexcept {
+            if (auto graph = CollectPlumeCollectionReads(value.graph, scratch, spaces); !graph) {
+                return graph;
+            }
+
+            return ReadInlineCollections(context, value.inlineScripts, *names, scratch, spaces);
+        });
+    if (!own) {
+        return own;
+    }
+
+    Array<ObjectHandle> emitters(scratch);
+    if (auto gathered = GatherOwnSlotEmitters(context, emitters); !gathered) {
+        return gathered;
+    }
+
+    for (const ObjectHandle emitter : emitters) {
+        auto read =
+            WithValue<PlumeEmitter>(context, emitter, [&](const PlumeEmitter& value) noexcept {
+                for (usize index = 0; index < value.versions.Size(); ++index) {
+                    auto version = WithValue<PlumeEmitterVersion>(
+                        context, value.versions[index],
+                        [&](const PlumeEmitterVersion& emitterVersion) noexcept {
+                            if (auto graph = CollectPlumeCollectionReads(emitterVersion.graph,
+                                                                         scratch, spaces);
+                                !graph) {
+                                return graph;
+                            }
+
+                            return ReadInlineCollections(context, emitterVersion.inlineScripts,
+                                                         *names, scratch, spaces);
+                        });
+                    if (!version) {
+                        return version;
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+        if (!read) {
+            return read;
+        }
+    }
+
+    return AddCollectionReadTags(sink, spaces);
+}
+
+// 스크립트 에셋 태그다: 모든 버전의 컬렉션 읽기와 표지(12.11.3절).
+Result<void> ScriptTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<String> spaces(scratch);
+    if (auto read = ReadScriptCollections(context, context.object, *names, scratch, spaces);
+        !read) {
+        return read;
+    }
+
+    return AddCollectionReadTags(sink, spaces);
+}
+
+// 컬렉션 에셋 태그다: PlumeCollectionNamespace = ASCII 소문자 namespace(비면 내지 않는다 —
+// 12.11.3절). 잘못된 namespace('.' 포함 등)도 그대로 낸다 — 쿠킹 찾기가 검사해 거부한다.
+Result<void> CollectionTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<String> spaces(scratch);
+    auto read = WithValue<PlumeParameterCollection>(
+        context, context.object, [&](const PlumeParameterCollection& value) noexcept {
+            if (value.collectionNamespace.IsNone()) {
+                return Result<void>::Success();
+            }
+
+            auto lease = names->Acquire(value.collectionNamespace);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            return AddPlumeCollectionSpace(lease.Value().View(), scratch, spaces);
+        });
+    if (!read) {
+        return read;
+    }
+
+    for (const String& space : spaces) {
+        if (auto added = sink.Add(PlumeCollectionNamespaceTagKey, space.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 렌더러 쿠킹 제외 판정에 쓰는 렌더러 값이다.
 struct SystemTagRenderer {
     ObjectHandle handle{};
@@ -511,6 +750,7 @@ struct SystemTagRenderer {
 //   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이). 남는 Mesh 렌더러의 static bool
 //   레시피 원본은 빼지 않는다(쿠킹이 Hard 참조 — 10.21.6절 PU7e5b).
 // - PlumeCookOutVersion: 늘 낸다.
+// - PlumeCollectionRead·PlumeCollectionReadVersion: AddSystemCollectionReads(12.11.3절).
 Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -647,6 +887,10 @@ Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink)
         }
     }
 
+    if (auto reads = AddSystemCollectionReads(context, sink); !reads) {
+        return reads;
+    }
+
     return sink.Add(PlumeCookOutVersionTagKey, PlumeCookOutVersionValue);
 }
 #endif
@@ -717,8 +961,9 @@ Result<void> RegisterPlumeAssetHooks(AssetTypeHookTable& table,
          &CallBuildDependencies<&CollectSystem, &CollectSystemCutouts>},
         {GeneratedType<PlumeEmitter>::Id(), nullptr,
          &CallBuildDependencies<&CollectEmitter, &CollectOwnEmitterCutouts>},
-        {GeneratedType<PlumeScript>::Id(), nullptr,
+        {GeneratedType<PlumeScript>::Id(), &ScriptTags,
          &CallBuildDependencies<&CollectOwnScript, &CollectNoCutouts>},
+        {GeneratedType<PlumeParameterCollection>::Id(), &CollectionTags, nullptr},
     };
 
     const usize first = out.Size();

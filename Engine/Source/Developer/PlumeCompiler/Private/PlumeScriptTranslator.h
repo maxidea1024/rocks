@@ -967,8 +967,8 @@ private:
     bool CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
                        const PlumeCodeNode& root, const FrontCodeValue* assigned,
                        FrontCodeTarget& out) noexcept;
-    // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수 순)이다. 모르면 무효
-    // 타입, 근원 값이 오류면 erroneous가 참이다.
+    // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수·매개변수 컬렉션 순)이다.
+    // 모르면 무효 타입, 근원 값이 오류면 erroneous가 참이다.
     PlumeTypeId CodeMapKnownType(FrontCodeContext& context, Name name, StringView text,
                                  bool& isStatic, bool& erroneous) noexcept;
     // first부터 새로 남은 이 노드의 위치 없는 메시지에 at의 시작 자리를 붙인다(읽기 규칙 메시지).

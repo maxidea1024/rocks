@@ -83,7 +83,8 @@ struct CookTarget {
     bool primary = false;
     // PrimaryAsset의 bundle(이름 순)이다.
     Array<CookTargetBundle> bundles;
-    // 처리기가 더한 Hard 의존(AssetId 순, 중복 없음 — CookProcessor::AppendCookDependencies)이다.
+    // 처리기가 더한 Hard 의존(AssetId 순, 중복 없음 — CookProcessor::AppendCookDependencies·
+    // AppendIndexedCookDependencies)이다.
     // 저장한 Hard 의존은 없다. 키와 쿠킹 순서가 저장한 Hard 간선과 함께 쓴다.
     Array<AssetId> added;
 };
@@ -221,19 +222,21 @@ ROCKS_ASSETCOOKER_API Result<const CookProcessor*>
 FindCookDependencyClassifier(const CookProcessorTable* processors,
                              const AssetIndexEntry& entry) noexcept;
 
-// entry가 저장하지 않은 Hard 의존이다: 처리기가 더하는 것(CookProcessor::AppendCookDependencies)과
-// entry가 고른 Sparks 클래스가 쓰는 에셋(CookProcessorTable::AppendScriptClassAssets)에서 저장한
-// Hard와 null·entry 자신·중복을 뺀 것을 AssetId 순으로 out에 담는다(들어올 때 비운다). processor는
-// processors에서 찾은 entry의 처리기다. 예:
+// entry가 저장하지 않은 Hard 의존이다: 처리기가 더하는 것(CookProcessor::AppendCookDependencies,
+// 색인에서 유도한 것 AppendIndexedCookDependencies — Docs/Design/AssetSystem 10.7절)과 entry가 고른
+// Sparks 클래스가 쓰는 에셋(CookProcessorTable::AppendScriptClassAssets)에서 저장한 Hard와
+// null·entry 자신·중복을 뺀 것을 AssetId 순으로 out에 담는다(들어올 때 비운다). processor는
+// processors에서 찾은 entry의 처리기이고 index는 entry가 든 쿠킹 색인이다. 예:
 //   Array<AssetId> added(allocator);
-//   if (auto collected = CollectAddedCookDependencies(processors, processor, entry, added);
+//   if (auto collected = CollectAddedCookDependencies(processors, processor, entry, index, added);
 //       !collected) {
 //       return collected;
 //   }
-// 오류: AppendCookDependencies의 오류, 할당 실패.
+// 오류: 두 처리기 함수의 오류, 할당 실패.
 ROCKS_ASSETCOOKER_API Result<void>
 CollectAddedCookDependencies(const CookProcessorTable& processors, const CookProcessor& processor,
-                             const AssetIndexEntry& entry, Array<AssetId>& out) noexcept;
+                             const AssetIndexEntry& entry, const AssetIndex& index,
+                             Array<AssetId>& out) noexcept;
 
 // 의존 간선 하나를 어디까지 따라가는지다.
 enum class CookDependencyReach : uint8 {

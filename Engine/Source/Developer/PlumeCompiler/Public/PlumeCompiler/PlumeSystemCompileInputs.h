@@ -16,6 +16,7 @@
 #include <Plume/PlumeRenderDefaults.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeSystem.h>
+#include <PlumeCompiler/PlumeCollectionResolver.h>
 #include <PlumeCompiler/PlumeSystemCompileRequest.h>
 
 // 자산에서 만든 시스템 합성 입력이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -52,6 +53,8 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     const nodegraph::GraphDocument* systemGraph = nullptr;
     // 호출 해석기다(호출자가 둔다 — 자산 해석기는 편집기).
     const PlumeScriptResolver* scripts = nullptr;
+    // 컬렉션 해석기다(호출자가 둔다 — 쿠킹은 PlumeCookCollectionResolver).
+    const PlumeCollectionResolver* collections = nullptr;
     Guid spawnOutput;
     Guid updateOutput;
     Array<PlumeSystemCompileEmitter> emitters;

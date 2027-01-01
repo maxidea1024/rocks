@@ -14,6 +14,9 @@ namespace {
 constexpr StringView CompileMessageNameArgument = "{Name}";
 // {Detail}이 있는 틀은 {Name}도 함께 가진다(ScriptDeprecated 밖 — InvalidSimStageLoop).
 constexpr StringView CompileMessageDetailArgument = "{Detail}";
+// {Suggestion}이 있는 틀은 {Name}·{Detail}도 함께 가진다(ScriptDeprecated 밖 —
+// ParameterCollectionParameterMissing).
+constexpr StringView CompileMessageSuggestionArgument = "{Suggestion}";
 
 // code의 문구다(키 Plume.Compile.<code>, 원문은 영어 틀 — ICU 서식이라 '{Name}'은 ''{Name}''로
 // 쓴다). 모르는 code면 빈 값이다.
@@ -477,6 +480,18 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.ParticleStateAttributeMissing",
                    "Particle state attribute {Name} is not an int attribute of this emitter",
                    {.note = "Plume compile message. Name is the particle attribute name."});
+    case PlumeCompileMessageCode::ParameterCollectionNotFound:
+        return Loc("Plume.Compile.ParameterCollectionNotFound",
+                   "Parameter {Name} can't be read from a parameter collection: {Detail}",
+                   {.note = "Plume compile message. Name is the NPC. parameter name; Detail is the "
+                            "reason in English."});
+    case PlumeCompileMessageCode::ParameterCollectionParameterMissing:
+        return Loc("Plume.Compile.ParameterCollectionParameterMissing",
+                   "Parameter named {Name} of type {Suggestion} was not found in parameter "
+                   "collection {Detail}",
+                   {.note =
+                        "Plume compile message. Name is the NPC. parameter name, Suggestion its "
+                        "type name and Detail the collection namespace."});
     case PlumeCompileMessageCode::StaticVariableScriptsDiffer:
         return Loc("Plume.Compile.StaticVariableScriptsDiffer",
                    "Static variable {Name} has different values in system spawn and system update; "
@@ -655,6 +670,13 @@ Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
 
     if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
         return FormatScriptDeprecated(*literal, message);
+    }
+
+    if (literal->Source().Contains(CompileMessageSuggestionArgument,
+                                   StringComparison::CaseSensitive)) {
+        return literal->Format({{"Name", Text::FromValue(message.subject.View())},
+                                {"Detail", Text::FromValue(message.detail.View())},
+                                {"Suggestion", Text::FromValue(message.suggestion.View())}});
     }
 
     if (literal->Source().Contains(CompileMessageDetailArgument, StringComparison::CaseSensitive)) {
