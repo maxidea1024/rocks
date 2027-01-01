@@ -38,7 +38,6 @@ Result<void> AppendPlacedFoliage(World& world, Span<const AssetId> types,
     auto listed = foliage->AppendCells(cells);
     for (usize index = 0; listed && index < cells.Size(); ++index) {
         const ObjectHandle cell = cells[index];
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
         (void)world.With<FoliageCellComponent>(
             cell, [&](const FoliageCellComponent& value) noexcept {
                 const usize blocks = math::Min(value.Types().Size(), value.Blocks().Size());

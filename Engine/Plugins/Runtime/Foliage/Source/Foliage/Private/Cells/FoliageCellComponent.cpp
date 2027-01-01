@@ -657,6 +657,10 @@ Result<void> FoliageCellComponent::WriteNativeEditData(NativeEditDataWriter& out
         return Result<void>::Success();
     }
 
+    // Tryout은 본문을 쿠킹처럼 다시 쓰므로 편집 전용인 바닥 표가 가지 않는다.
+    const FoliageEditTables tables = out.Purpose() == NativeEditDataPurpose::Tryout
+                                         ? FoliageEditTables::Left
+                                         : FoliageEditTables::Moved;
     if (blocks_.Size() != types_.Size()) {
         // 등록하지 않아 빈 묶음을 아직 만들지 않은 칸은 채운 것과 같게 쓴다.
         if (!blocks_.IsEmpty()) {
@@ -677,7 +681,7 @@ Result<void> FoliageCellComponent::WriteNativeEditData(NativeEditDataWriter& out
     }
 
     Array<uint8> bytes(FoliageAllocator());
-    if (auto written = FoliageEditDataFormat::TryWrite(blocks_.View(), bytes); !written) {
+    if (auto written = FoliageEditDataFormat::TryWrite(blocks_.View(), bytes, tables); !written) {
         return written;
     }
 

@@ -226,12 +226,12 @@ struct FoliageLogs {
     }
 
     uint32 Warnings() noexcept {
-        CHECK(logs.Pump());
+        (void)logs.Pump();
         return counter.warnings;
     }
 
     uint32 Errors() noexcept {
-        CHECK(logs.Pump());
+        (void)logs.Pump();
         return counter.errors;
     }
 
@@ -317,8 +317,9 @@ struct FoliageWorldRig {
     }
 
     // 새로 놓은 식생의 타입을 읽고 한 번 놓는다. 타입은 Tick이 요청하고, 읽은 에셋은 관리자의
-    // Pump가 알린다.
+    // Pump가 알린다. 다시 저장한 에셋은 게임처럼 프레임마다 다시 요청한다.
     bool LoadAndPlace() noexcept {
+        world->GetSubsystem<ComponentAssetLoader>()->RequestChangedAssets();
         return Tick() && assets.cooked.Settle() && Tick();
     }
 

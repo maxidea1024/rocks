@@ -72,6 +72,9 @@ inline ObjectHandle SpawnTerrain(World& world, bool weighted, uint8 grassElsewhe
             .With<TerrainComponent>(
                 shown.Value(),
                 [&](TerrainComponent& component) noexcept -> Result<void> {
+                    component.componentSizeQuads = TerrainQuads;
+                    component.subsectionSizeQuads = TerrainQuads;
+                    component.numSubsections = 1;
                     if (auto placed = component.SetRelativeTransform(local); !placed || !weighted) {
                         return placed;
                     }

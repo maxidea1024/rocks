@@ -173,7 +173,10 @@ Result<void> FoliageWorldSubsystem::AppendCells(Array<ObjectHandle>& out) const 
     }
 
     for (const UniquePtr<FoliageDisplayCell>& cell : state_->cells) {
-        (void)out.TryPushBack(cell->component);
+        // 지운 칸은 World가 정리할 때까지 등록되어 있다.
+        if (!state_->world.IsPendingDestroy(cell->component)) {
+            (void)out.TryPushBack(cell->component);
+        }
     }
 
     return Result<void>::Success();

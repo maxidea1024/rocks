@@ -70,10 +70,6 @@ TEST(FoliageTools_FillCoversAMeshWithoutCollision) {
 // 정점 색, 높이, 기울기, radius의 규칙이다. 색이 없는 메시는 흰색이다.
 TEST(FoliageTools_FillFollowsTheRules) {
     FillBench bench;
-    const ObjectHandle painted = bench.AddFloor<StaticMeshComponent>(PaintedFloor);
-    const ObjectHandle plain =
-        bench.AddFloor<StaticMeshComponent>(PlainFloor, At(Vec3d(2000.0, 0.0, 0.0)));
-    REQUIRE(bench.surface.rig.Settle());
     const auto masked = [&](bool invert) noexcept {
         return bench.Capture([invert](FoliageTypeStaticMesh& type) noexcept {
             FillDense(type);
@@ -81,17 +77,9 @@ TEST(FoliageTools_FillFollowsTheRules) {
             type.vertexColorMasks.red.invert = invert;
         });
     };
+    // 종류를 쓰는 식생이 없으면 에셋은 다음 Settle에 내려간다. 먼저 모두 만든다.
     const auto red = masked(false);
     const auto dark = masked(true);
-    REQUIRE(red && dark);
-    const usize onRed = bench.FillOnce(*red, painted);
-    CHECK(math::Abs(static_cast<double>(onRed) - FloorCount * 0.525) < FloorTolerance);
-    for (const FoliageFoundInstance& found : bench.Find(Vec3d::Zero(), 1000.0)) {
-        CHECK(found.position.x > -static_cast<double>(SquareSide));
-    }
-
-    CHECK(IsFull(bench.FillOnce(*red, plain)) && bench.FillOnce(*dark, plain) == 0);
-
     const auto steep = bench.Capture([](FoliageTypeStaticMesh& type) noexcept {
         FillDense(type);
         type.groundSlopeAngle = Interval<float>(10.0f, 90.0f);
@@ -100,7 +88,18 @@ TEST(FoliageTools_FillFollowsTheRules) {
         FillDense(type);
         type.height = Interval<float>(1.0f, 100.0f);
     });
-    REQUIRE(steep && high);
+    REQUIRE(red && dark && steep && high);
+    const ObjectHandle painted = bench.AddFloor<StaticMeshComponent>(PaintedFloor);
+    const ObjectHandle plain =
+        bench.AddFloor<StaticMeshComponent>(PlainFloor, At(Vec3d(2000.0, 0.0, 0.0)));
+    REQUIRE(bench.surface.rig.Settle());
+    const usize onRed = bench.FillOnce(*red, painted);
+    CHECK(math::Abs(static_cast<double>(onRed) - FloorCount * 0.525) < FloorTolerance);
+    for (const FoliageFoundInstance& found : bench.Find(Vec3d::Zero(), 1000.0)) {
+        CHECK(found.position.x > -static_cast<double>(SquareSide));
+    }
+
+    CHECK(IsFull(bench.FillOnce(*red, plain)) && bench.FillOnce(*dark, plain) == 0);
     CHECK(bench.FillOnce(*steep, plain) == 0 && bench.FillOnce(*high, plain) == 0);
 }
 

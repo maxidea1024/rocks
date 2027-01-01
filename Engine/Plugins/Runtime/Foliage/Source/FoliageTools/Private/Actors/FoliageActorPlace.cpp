@@ -73,7 +73,8 @@ Result<void> CopyFoliageLayers(Span<const SoftObjectRef<Object>> layers,
 }
 
 bool IsSavedFoliageActor(World& world, ObjectHandle actor) noexcept {
-    if (world.IsTransientActor(actor) || world.IsEditorPreviewActor(actor)) {
+    if (world.IsTransientActor(actor) || world.IsEditorPreviewActor(actor) ||
+        world.IsPendingDestroy(actor)) {
         return false;
     }
 

@@ -60,9 +60,16 @@ struct ActorGarden {
         SpawnParams params;
         params.entityGuid = ActorId(number);
         auto actor = rig.world->SpawnActorDeferred<Actor>(params);
-        CHECK(actor && rig.world->AddComponent<SceneComponent>(actor.Value()) &&
-              rig.world->FinishSpawning(actor.Value()));
-        return actor ? actor.Value() : ObjectHandle{};
+        if (!actor) {
+            CHECK(actor);
+            return {};
+        }
+
+        auto root = rig.world->AddComponent<SceneComponent>(actor.Value());
+        CHECK(root && rig.world->With<Actor>(actor.Value(), [&root](Actor& value) noexcept {
+            return value.SetRootComponent(root.Value());
+        }) && rig.world->FinishSpawning(actor.Value()));
+        return actor.Value();
     }
 
     void Link(uint32 block, uint32 id, Guid actor) noexcept {

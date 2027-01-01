@@ -86,8 +86,9 @@ void DestroyAndRestore(World& world, ObjectHandle actor, Between&& between) noex
     ObjectSlotHold hold;
     REQUIRE(world.DestroyActor(actor, hold));
     REQUIRE(world.Settle());
-    between();
+    // between의 Tick이 수거를 시작하면 여기서는 수거할 수 없다.
     REQUIRE(world.Objects().Collect(world.Access()));
+    between();
     // 0번은 WorldSettings다.
     auto restored =
         world.RestoreActor(world.PersistentLevel(), saved.Value().Bytes(), imports.View(), hold, 1);
@@ -376,8 +377,9 @@ TEST(Foliage_DisplaySurvivesDeletingAndRestoringCell) {
     CHECK(garden.logs.Warnings() == 0 && garden.logs.Errors() == 0);
 }
 
+// 게임의 칸은 움직이지 않으므로 편집 World에서 옮긴다.
 TEST(Foliage_DisplayFollowsMovedAndHiddenCell) {
-    Garden garden;
+    Garden garden(WorldKind::Editor);
     FoliageWorldRig& rig = garden.rig;
     const ObjectHandle cell = rig.AddCell(IntVec2(0, 0));
     const uint32 grass = rig.AddPlants(cell, GrassType, 2);

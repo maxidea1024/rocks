@@ -40,11 +40,14 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
     }
 
     retiredActors.Clear();
-    hasPending = false;
+    // 이 Tick이 끝내지 못한 일이 있는지다. 아래의 일은 스스로 hasPending을 세우지만 대부분은 이
+    // Tick에 끝난다.
+    bool isWaiting = false;
 #if ROCKS_WITH_EDITOR_DATA
-    SyncLiveTypes();
+    isWaiting = !SyncLiveTypes();
 #endif
     if (cells.IsEmpty()) {
+        hasPending = isWaiting;
 #if ROCKS_WITH_EDITOR_DATA
         actorLinks.Sync(world, cells.View());
 #endif
@@ -76,7 +79,7 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
                 block.needsNewParts = false;
             }
 
-            hasPending = hasPending || block.state == FoliageDisplayState::Loading;
+            isWaiting = isWaiting || block.state == FoliageDisplayState::Loading;
             if (block.state != FoliageDisplayState::Ready || !block.isStale) {
                 continue;
             }
@@ -84,7 +87,7 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
             // 캐릭터가 아직 없는 나무를 지나가지 않게 게임의 결과를 바꾸는 식생은 기다리지 않는다.
             const bool isImmediate = IsGameWorld() && block.AffectsPlay();
             if (!isImmediate && placed >= budget) {
-                hasPending = true;
+                isWaiting = true;
                 continue;
             }
 
@@ -93,6 +96,7 @@ void FoliageWorldSubsystem::State::Tick() noexcept {
         }
     }
 
+    hasPending = isWaiting;
 #if ROCKS_WITH_EDITOR_DATA
     if (world.Kind() == WorldKind::Editor) {
         actorLinks.Sync(world, cells.View());

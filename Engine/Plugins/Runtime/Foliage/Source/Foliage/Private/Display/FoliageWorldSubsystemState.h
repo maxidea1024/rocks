@@ -68,8 +68,8 @@ struct FoliageWorldSubsystem::State {
     void ShowType(FoliageDisplayBlock& block, FoliageDisplayState state,
                   SharedPtr<const FoliageTypeValues> values) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
-    // 편집하는 타입이 바뀐 묶음을 고친다.
-    void SyncLiveTypes() noexcept;
+    // 편집하는 타입이 바뀐 묶음을 고친다. 메모리가 없어 다음 Tick에 다시 해야 하면 거짓이다.
+    bool SyncLiveTypes() noexcept;
 #endif
     void WarnType(const AssetId& type, const FoliageTypeReadFailure& failure) noexcept;
 

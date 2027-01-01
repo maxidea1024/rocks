@@ -307,6 +307,7 @@ TEST(Foliage_PiecesRoundTripWithHardMeshes) {
         CHECK(contents.Value().dependencies[0].asset == asset_test::FixedId(PlantMesh));
         CHECK(contents.Value().dependencies[0].kind == PackageDependencyKind::Hard);
         // 이름을 다음 판이 쓰게 비운다.
+        REQUIRE(registry.Discard(access, package.Value().Handle()));
         package.Value().Reset();
         REQUIRE(registry.Collect(access));
     }

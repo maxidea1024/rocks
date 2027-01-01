@@ -225,18 +225,15 @@ TEST(FoliageTools_SurfaceBaseIsTheSavedComponent) {
     CHECK(MakeFoliageBaseRef(world, FoliageSurfaceBase{}, world.PersistentLevel()).Error() ==
           ErrorCode::InvalidArgument);
 
-    // 저장하지 않는 Actor에는 바닥 없이 놓는다.
+    // 저장하지 않는 Actor에는 바닥 없이 놓는다. 미리보기 Actor는 지나친다.
     SpawnParams transient;
     transient.transient = true;
     SpawnParams preview;
     preview.editorPreview = true;
-    double height = 60.0;
-    for (const SpawnParams* params : {&transient, &preview}) {
-        const ObjectHandle shown = bench.AddPlate(height, 0.0, 200.0, bench.AddActor(*params));
-        const Optional<FoliageSurfaceHit> found = bench.Look(10.0, 0.0);
-        CHECK(found && found->surface.component == shown && found->base.component.IsNull());
-        height += 20.0;
-    }
+    const ObjectHandle shown = bench.AddPlate(60.0, 0.0, 200.0, bench.AddActor(transient));
+    (void)bench.AddPlate(80.0, 0.0, 200.0, bench.AddActor(preview));
+    const Optional<FoliageSurfaceHit> found = bench.Look(10.0, 0.0);
+    CHECK(found && found->surface.component == shown && found->base.component.IsNull());
 }
 
 // 식생 위에 놓으면 그 식생의 바닥과 그 식생이 기억하는 변환을 물려받는다.
@@ -287,13 +284,14 @@ TEST(FoliageTools_SurfaceVisitorSkipsAndStops) {
     const FoliageSurfaceVerdict second[] = {FoliageSurfaceVerdict::Skip,
                                             FoliageSurfaceVerdict::Accept};
     ScriptedVisitor skips{Span<const FoliageSurfaceVerdict>(second)};
-    auto found = tracer.Trace(SurfaceBench::Down(0.0, 0.0), &skips);
+    // 판은 삼각형 둘이다. 둘이 만나는 대각선에서는 같은 판이 두 번 맞는다.
+    auto found = tracer.Trace(SurfaceBench::Down(10.0, 0.0), &skips);
     CHECK(found && found.Value() && IsNear(found.Value()->position.z, 20.0));
     CHECK(skips.count == 2 && IsNear(skips.heights[0], 40.0));
 
     const FoliageSurfaceVerdict none[] = {FoliageSurfaceVerdict::Skip, FoliageSurfaceVerdict::Stop};
     ScriptedVisitor stops{Span<const FoliageSurfaceVerdict>(none)};
-    found = tracer.Trace(SurfaceBench::Down(0.0, 0.0), &stops);
+    found = tracer.Trace(SurfaceBench::Down(10.0, 0.0), &stops);
     CHECK(found && !found.Value() && stops.count == 2);
 }
 

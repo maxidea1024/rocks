@@ -47,7 +47,8 @@ Quaternion<float> ReadFoliageRotation(ByteReader& reader) noexcept {
     return value;
 }
 
-void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexcept {
+void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block,
+                       FoliageEditTables tables) noexcept {
     writer.WriteU32LE(block.nextId);
     writer.WriteU32LE(static_cast<uint32>(block.instances.Size()));
     for (const FoliageInstance& instance : block.instances) {
@@ -79,7 +80,8 @@ void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexce
     }
 
     for (const FoliageInstance& instance : block.instances) {
-        writer.WriteU32LE(instance.base);
+        writer.WriteU32LE(tables == FoliageEditTables::Moved ? instance.base
+                                                             : FoliageInstance::NoBase);
     }
 }
 
@@ -148,8 +150,8 @@ Result<void> ReadFoliageBlock(ByteReader& reader, usize baseCount,
 
 } // namespace
 
-Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks,
-                                             Array<uint8>& out) noexcept {
+Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks, Array<uint8>& out,
+                                             FoliageEditTables tables) noexcept {
     constexpr usize MaxCount = static_cast<usize>(NumericLimits<uint32>::Max());
     const usize start = out.Size();
     usize bytes = FoliageEditHeaderBytes;
@@ -172,7 +174,7 @@ Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks
     writer.WriteU16LE(Version);
     writer.WriteU32LE(static_cast<uint32>(blocks.Size()));
     for (const FoliageEditBlock& block : blocks) {
-        WriteFoliageBlock(writer, block);
+        WriteFoliageBlock(writer, block, tables);
     }
 
     if (auto status = writer.Status(); !status) {
