@@ -1,4 +1,5 @@
 // 줄기 단면 에셋(Docs/Design/Foliage 20.2절).
+#include <Base/Compiler.h>
 #include <PlantGraph/PlantProfile.h>
 
 namespace rocks {
