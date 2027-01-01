@@ -330,11 +330,17 @@ TEST(GpuScene_BufferGrowsOverTwoFrames) {
     CHECK(bench.gpu.GroupRowsOf(0).count == 64);
     CHECK(bench.SlotRow(0, 5)[render::GpuSceneCurrentMatrixFloat4].w == -5.0f);
 
-    // 다음 프레임에 다른 묶음의 자리가 움직여도 새 버퍼에 모든 행이 지금 값으로 있다.
+    // 다음 프레임에 다른 묶음의 자리가 움직여도 새 버퍼에 모든 행이 지금 값으로 있다. 옮겨 온 행은
+    // 다시 올리지 않는다: 묶음 1에서 올리는 것은 움직인 자리 63뿐이다.
     GroupUpdate other(bench.allocator, GroupId(1), GroupValues(64));
     other.Place(63, GroupLocalAt(-63.0, 0.0, 0.0));
     REQUIRE(bench.ApplyUpdate(other.View()));
     CHECK(bench.bufferRows >= before + 1000 && bench.bufferRows == bench.gpu.Capacity());
+    const uint32 still = bench.gpu.GroupRowsOf(1).first;
+    for (const render::GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+        CHECK(range.firstRow >= still + 63 || range.firstRow + range.rowCount <= still);
+    }
+
     CHECK(bench.gpu.GroupRowsOf(0).count >= 1000 && bench.gpu.WaitingRows().IsEmpty());
     CHECK(IsLineRow(bench, 0, 999) && IsLineRow(bench, 0, 4) && IsLineRow(bench, 1, 62));
     CHECK(bench.SlotRow(0, 5)[render::GpuSceneCurrentMatrixFloat4].w == -5.0f);

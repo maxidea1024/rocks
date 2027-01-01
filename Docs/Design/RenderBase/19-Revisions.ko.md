@@ -186,3 +186,4 @@
 - 개정 129(2027-01-02): 8절 RG2 풀의 버퍼 크기. 그래프는 버퍼의 크기를 64 KiB 단위로 올려 풀에서 찾는다(UE `GetAlignedBufferDesc`). 전체 view는 만든 크기까지만 보고, export하는 버퍼는 만든 크기 그대로다.
 - 개정 130(2027-01-02): 4.4절 GX8 업로드 ring의 크기. 꽉 차면 앞 묶음의 fence를 기다리는 대신 ring을 두 배로 키운다(처음 4 MiB, 상한 64 MiB). `DeviceDesc::uploadRingBytes`를 주면 전처럼 그 크기로 고정한다.
 - 개정 131(2027-01-02): 4.4절. ring보다 큰 업로드 하나도 상한 안이면 ring을 그만큼 키운다. 8절 RG2의 버퍼 크기: Immediate에서 내보낸 버퍼의 크기를 바로잡아 적는다.
+- 개정 132(2027-01-02): 4.4절 GX8. 0을 올리지 않고 버퍼를 만드는 `Device::CreateZeroedBuffer`와, 업로드 기록에 쌓는 버퍼 복사 `Device::UploadBufferFromBuffer`를 더한다. 그래프 풀의 버퍼(8절 RG2)와 GPU Scene 버퍼(Renderer 55.4절)가 쓴다.

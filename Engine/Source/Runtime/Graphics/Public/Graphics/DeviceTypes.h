@@ -696,6 +696,18 @@ ROCKS_GRAPHICS_API Result<TextureRegionLayout>
 CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
                    uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
 
+// 버퍼 구간 복사 규칙이다(Device::UploadBufferFromBuffer — 모든 backend가 같은 검사를 쓴다). 같은
+// 버퍼인지는 backend가 따로 본다. 실패는 모두 InvalidArgument다:
+// - size 0, 어느 쪽이든 버퍼 밖
+// - 시작이나 크기가 4 byte의 배수가 아님(Metal blit 규칙)
+// - 가속 구조 저장소, 상수 버퍼(D3D11은 상수 버퍼의 일부만 바꿀 수 없다)
+// 사용 예:
+//   auto valid = CheckBufferCopy(to->desc, toOffset, from->desc, fromOffset, size);
+//   if (!valid) { return valid; }
+ROCKS_GRAPHICS_API Result<void> CheckBufferCopy(const BufferDesc& destination,
+                                                uint64 destinationOffset, const BufferDesc& source,
+                                                uint64 sourceOffset, uint64 size) noexcept;
+
 // mip 구간 복사 규칙이다(Device::CopyTextureMips — 모든 backend가 같은 검사를 쓴다).
 // destination의 mip [destinationMip, + mipCount)에 source의 mip [sourceMip, + mipCount)를 모든
 // slice·깊이 면과 함께 옮길 수 있는가다. view인지와 같은 텍스처인지는 backend가 따로 본다.

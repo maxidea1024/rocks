@@ -201,6 +201,9 @@ struct BufferRecord {
     D3D12_GPU_VIRTUAL_ADDRESS address = 0;
     uint64 size = 0;
     BufferDesc desc;
+    // 복사 대상으로 마지막에 쓴 업로드 기록의 번호다(uploadBatch_). 지금 기록의 번호와 같으면 이
+    // 버퍼는 COPY_DEST로 승격돼 있다.
+    uint64 uploadWriteBatch = 0;
     // placed 버퍼(CreatePlacedBuffer)면 그 transient heap이다. 메모리는 heap 소유이고, 회수 뒤
     // heap의 placed 수를 줄인다(GX12).
     SlotHandle heap;
@@ -707,6 +710,7 @@ public:
     // 복사를 기록한다. 소유 스레드의 다음 제출이 실행한다.
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
 
     // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). descriptor는 CPU 전용 SRV
     // heap 칸 하나다(SRV·UAV 모두, GX2 — 그리기 때 shader-visible ring으로 복사한다).
@@ -814,6 +818,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
 
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
@@ -956,8 +963,9 @@ private:
     // CreateTextureIn의 잠금 안 본체다. desc는 CheckTextureDesc를 통과한 것이다.
     Result<TextureHandle> CreateTextureLocked(const TextureDesc& desc, Span<const uint8> pixels,
                                               const Placement* placement) noexcept;
+    // zeroed면 초기 데이터 없이 만든다. committed 자원은 런타임이 0으로 채운다.
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                        const Placement* placement) noexcept;
+                                        const Placement* placement, bool zeroed = false) noexcept;
 
     // placement 구간을 확인하고 heap 기록을 돌려준다(잠금 안). heap이 없거나 회수 대기면
     // StaleHandle, 종류가 다르거나 offset이 정렬·범위 밖이면 InvalidArgument다. 성공하면 bytes에
@@ -1654,6 +1662,8 @@ private:
     // 열린 업로드 기록 list와 그 저장소다. 소유 스레드의 다음 제출이 실행한다.
     uint32 uploadAllocator_ = 0;
     bool uploadOpen_ = false;
+    // 지금 여는(또는 연) 업로드 기록의 번호다. 제출할 때마다 는다.
+    uint64 uploadBatch_ = 1;
     uint64 dedicatedUploads_ = 0;
     D3D12StagingSource stagingSource_;
     UniquePtr<StagingPool> staging_;

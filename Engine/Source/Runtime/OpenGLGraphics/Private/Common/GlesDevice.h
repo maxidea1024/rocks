@@ -366,6 +366,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle handle) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     Result<PipelineHandle> CreatePipeline(const PipelineDesc& desc) noexcept override;
@@ -423,6 +424,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,

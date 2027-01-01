@@ -3855,15 +3855,29 @@ RendererGpu::SceneBuffers* RendererGpu::FindScene(RenderSceneId scene) noexcept 
 Result<RenderHandle> RendererGpu::CreateInstanceDataBuffer(graphics::Device& device,
                                                            RenderHandleTable& handles,
                                                            uint32 rows) const noexcept {
-    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). 장치에 0 초기화
-    // 생성이 없어 초기 자료로 넘긴다. rows 뒤의 한 행은 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
-    Array<uint8> zeros(*allocator_);
-    if (auto sized = zeros.TryResize((usize{rows} + 1) * GpuSceneEntryBytes); !sized) {
-        return Result<RenderHandle>::Failure(sized.Error());
+    // 빈 행은 0이다(아직 배정된 적 없는 행은 InstanceIndices에 나오지 않는다). rows 뒤의 한 행은
+    // 볼륨 라이트맵 행이다(30.6.10절 RS7e4).
+    graphics::BufferDesc desc;
+    desc.size = (uint64{rows} + 1) * GpuSceneEntryBytes;
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    return CreateOwnedZeroedBuffer(device, handles, desc, InstanceDataLabel);
+}
+
+Result<void> RendererGpu::CopyInstanceData(graphics::Device& device,
+                                           const RenderHandleTable& handles,
+                                           const SceneBuffers& buffers) const noexcept {
+    auto current = handles.Buffer(buffers.instanceData);
+    if (!current) {
+        return Result<void>::Failure(current.Error());
     }
 
-    return CreateOwnedBuffer(device, handles, graphics::BufferUsage::ShaderRead, zeros.View(),
-                             InstanceDataLabel);
+    auto next = handles.Buffer(buffers.nextInstanceData);
+    if (!next) {
+        return Result<void>::Failure(next.Error());
+    }
+
+    return device.UploadBufferFromBuffer(next.Value(), 0, current.Value(), 0,
+                                         uint64{buffers.capacity} * GpuSceneEntryBytes);
 }
 
 void RendererGpu::GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
@@ -6237,8 +6251,14 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     }
 
     if (gpuScene->Capacity() > buffers->capacity) {
-        // 직전 프레임에 만든 버퍼로 바꾼다. 이번 업로드가 살아 있는 모든 행을 담는다(용량은 그
-        // 버퍼를 알린 뒤에만 커진다). 옛 버퍼는 AddScenePasses가 지연 해제로 넘긴다.
+        // 직전 프레임에 만든 버퍼로 바꾼다(용량은 그 버퍼를 알린 뒤에만 커진다). 옛 행은 GPU가
+        // 복사하고, 뒤따르는 업로드가 이번에 바뀐 행을 덮는다. 볼륨 라이트맵 행은 자리가 달라
+        // 아래에서 다시 쓴다. 복사하지 못하면 바꾸지 않고 실패한다. 이번 구간을 올리지 않았으므로
+        // 다음 프레임은 모든 행을 다시 맞춘다. 옛 버퍼는 AddScenePasses가 지연 해제로 넘긴다.
+        if (auto copied = CopyInstanceData(device, handles, *buffers); !copied) {
+            return copied;
+        }
+
         if (auto kept = buffers->replacedInstanceData.TryPushBack(buffers->instanceData); !kept) {
             return kept;
         }

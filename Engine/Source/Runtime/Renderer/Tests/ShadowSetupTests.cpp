@@ -586,6 +586,12 @@ TEST(ShadowSetup_CascadeReceiverPlanesParallelEdges) {
             setup.axisX = Vec3d(1.0, 0.0, 0.0);
             setup.axisY = Cross(axisZ, setup.axisX);
             setup.origin = setup.cascade.center;
+            // 카메라가 정확히 수평이면 위아래 꼭짓점의 x와 y가 같아 오차가 생기지 않는다. 행렬을
+            // 거친 좌표처럼 1e-9 cm의 오차를 넣는다. 나란한 모서리를 버리지 않으면 여기서 실패한다.
+            for (Vec3d& corner : setup.cascade.corners) {
+                corner += Vec3d(next(), next(), next()) * 1.0e-9;
+            }
+
             render::SetCascadeReceiverPlanes(setup);
             CHECK(setup.receiverPlaneCount > 0);
             for (const Vec3d& corner : setup.cascade.corners) {

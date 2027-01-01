@@ -573,6 +573,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     PixelFormatCaps GetPixelFormatCaps(PixelFormat format) const noexcept override;
@@ -620,6 +621,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -890,8 +894,9 @@ private:
     // 할당기 메모리에 둔다.
     Result<TextureHandle> CreateTextureIn(const TextureDesc& desc, Span<const uint8> pixels,
                                           const Placement* placement) noexcept;
+    // zeroed면 초기 데이터 대신 0으로 채우는 기록을 쌓는다.
     Result<BufferHandle> CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                        const Placement* placement) noexcept;
+                                        const Placement* placement, bool zeroed = false) noexcept;
 
     // --- VulkanAccelerationStructures.cpp ---
     // 검사를 마친 BLAS 빌드 하나다.
@@ -1138,6 +1143,12 @@ private:
                                     Span<const uint8> data) noexcept;
     void RecordBufferCopy(VkBuffer source, uint64 sourceOffset, VkBuffer target,
                           uint64 targetOffset, uint64 size) noexcept;
+    // target [offset, + size)를 쓰기 전에 부른다. 같은 묶음의 앞 쓰기와 겹치면 barrier를 두고 이
+    // 쓰기를 적는다. source가 있으면 그 읽는 구간도 본다.
+    void TrackBufferWrite(VkBuffer target, uint64 offset, uint64 size, VkBuffer source,
+                          uint64 sourceOffset) noexcept;
+    // 새 버퍼 전체를 0으로 채우는 기록을 쌓는다(잠금 안).
+    Result<void> RecordBufferZero(VkBuffer target, uint64 size) noexcept;
     Result<void> RecordTextureUpload(const TextureRecord& record, uint32 firstMip, uint32 count,
                                      Span<const uint8> pixels, bool initial) noexcept;
     void RecordTextureCopy(const TextureRecord& record, uint32 mipLevel, VkBuffer source,

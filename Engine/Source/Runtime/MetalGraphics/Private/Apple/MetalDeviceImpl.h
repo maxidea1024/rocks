@@ -236,6 +236,8 @@ struct UploadOp {
         BufferToTexture,
         // texture(slice, level, extent) → buffer(bufferOffset, bytesPerRow, bytesPerImage)
         TextureToBuffer,
+        // target[targetOffset, + size)를 0으로 채운다
+        BufferZero,
         // texture(sourceSlice 0부터, level부터) → targetTexture(targetLevel부터), 모든 slice와
         // mipCount개의 mip
         TextureToTexture
@@ -318,6 +320,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     Result<PipelineHandle> CreatePipeline(const PipelineDesc& desc) noexcept override;
@@ -365,6 +368,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -642,6 +648,11 @@ private:
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
     void DropPendingWithoutRecords() noexcept;
+    // CreateBuffer와 CreateZeroedBuffer의 본체다. zeroed면 initial은 비어 있다.
+    Result<BufferHandle> CreateBufferWith(const BufferDesc& desc, Span<const uint8> initial,
+                                          bool zeroed) noexcept;
+    // 새 버퍼 전체를 0으로 채우는 blit을 쌓는다(잠금 안).
+    Result<void> RecordBufferZero(id<MTLBuffer> target, uint64 size) noexcept;
     Result<void> RecordBufferUpload(id<MTLBuffer> target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // mip 하나(모든 slice·깊이 면, TextureDesc 초기 픽셀 배치)를 slice·plane마다 blit으로 올리는

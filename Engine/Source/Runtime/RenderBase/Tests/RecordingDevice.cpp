@@ -17,15 +17,16 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       computeTimeline_(allocator, timeline_.DeviceEpoch(), QueueKind::AsyncCompute),
       textureUses_(allocator), bufferUses_(allocator), heaps_(allocator),
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
-      bufferStrides_(allocator), bufferMemory_(allocator), allocator_(allocator),
+      bufferDescs_(allocator), bufferMemory_(allocator), allocator_(allocator),
       textures_(allocator), transitions_(allocator), structureBuilds_(allocator),
-      textureRegionCopies_(allocator), bufferUpdates_(allocator), splits_(allocator),
-      pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
-      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      drawInputs_(allocator), dispatchInputs_(allocator), indirectDispatchInputs_(allocator),
-      passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
-      shaders_(allocator), bufferViews_(allocator), bufferViewLog_(allocator),
-      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
+      textureRegionCopies_(allocator), bufferUpdates_(allocator), bufferUploadCopies_(allocator),
+      splits_(allocator), pendingSplits_(allocator), pipelines_(allocator),
+      pipelineFormats_(allocator), boundPipelineFormats_(allocator), copyTargetFormats_(allocator),
+      drawDepthStates_(allocator), drawInputs_(allocator), dispatchInputs_(allocator),
+      indirectDispatchInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
+      pacedPresents_(allocator), shaders_(allocator), bufferViews_(allocator),
+      bufferViewLog_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       mipCopies_(allocator), stagingUploads_(allocator), lastRegionPixels_(allocator),
       timestamps_(allocator), timestampPool_(allocator) {
@@ -302,6 +303,39 @@ Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint6
     pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, size);
     return marked;
+}
+
+Result<void> RecordingDevice::UploadBufferFromBuffer(BufferHandle destination,
+                                                     uint64 destinationOffset, BufferHandle source,
+                                                     uint64 sourceOffset, uint64 size) noexcept {
+    if (bufferCopyError_ != ErrorCode::None) {
+        return Result<void>::Failure(bufferCopyError_);
+    }
+
+    if (!buffers_.IsValid(destination.slot) || !buffers_.IsValid(source.slot)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(bufferDescs_[destination.slot.index], destinationOffset,
+                                 bufferDescs_[source.slot.index], sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    // 앞선 UpdateBuffer 몇 번 뒤의 복사인지 함께 남긴다.
+    auto pushed = bufferUploadCopies_.TryPushBack(BufferUploadCopy{
+        destination, destinationOffset, source, sourceOffset, size, bufferUpdates_.Size()});
+    if (!pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    pendingUpload_ = true;
+    Record(Op::UploadBufferFromBuffer, bufferUploadCopies_.Size() - 1);
+    return Result<void>::Success();
 }
 
 void RecordingDevice::ReleaseStaging(StagingHandle staging) noexcept {
@@ -652,13 +686,13 @@ Result<BufferHandle> RecordingDevice::CreatePlacedBuffer(TransientHeapHandle hea
         return Result<BufferHandle>::Failure(added.Error());
     }
 
-    while (bufferStrides_.Size() <= added.Value().index) {
-        if (!bufferStrides_.TryPushBack(0u)) {
+    while (bufferDescs_.Size() <= added.Value().index) {
+        if (!bufferDescs_.TryPushBack(BufferDesc{})) {
             return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    bufferStrides_[added.Value().index] = desc.stride;
+    bufferDescs_[added.Value().index] = desc;
     Record(Op::CreateBuffer, desc.size);
     auto marked =
         MarkPlaced(placedBuffers_, added.Value().index, heap.slot, offset, placement.Value().bytes);
@@ -1012,6 +1046,25 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    return AddBuffer(desc);
+}
+
+Result<BufferHandle> RecordingDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<BufferHandle>::Failure(owner.Error());
+    }
+
+    if (desc.size == 0 || !graphics::AllowsBufferTransfer(desc.usage)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto created = AddBuffer(desc);
+    zeroedBuffers_ += created ? 1u : 0u;
+    return created;
+}
+
+Result<BufferHandle> RecordingDevice::AddBuffer(const BufferDesc& desc) noexcept {
     if (createBufferError_ != ErrorCode::None) {
         return Result<BufferHandle>::Failure(createBufferError_);
     }
@@ -1021,15 +1074,15 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(added.Error());
     }
 
-    while (bufferStrides_.Size() <= added.Value().index) {
-        if (!bufferStrides_.TryPushBack(0u)) {
+    while (bufferDescs_.Size() <= added.Value().index) {
+        if (!bufferDescs_.TryPushBack(BufferDesc{})) {
             return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    bufferStrides_[added.Value().index] = desc.stride;
-    if (bufferMemory_.Size() < bufferStrides_.Size() &&
-        !bufferMemory_.TryResize(bufferStrides_.Size())) {
+    bufferDescs_[added.Value().index] = desc;
+    if (bufferMemory_.Size() < bufferDescs_.Size() &&
+        !bufferMemory_.TryResize(bufferDescs_.Size())) {
         return Result<BufferHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1689,8 +1742,8 @@ Result<BufferViewHandle> RecordingDevice::CreateBufferView(BufferHandle buffer,
                            ? GetPixelFormatInfo(desc.format).shaderType
                            : PixelShaderType::None;
     state.stride =
-        desc.kind == BufferViewKind::Structured && buffer.slot.index < bufferStrides_.Size()
-            ? bufferStrides_[buffer.slot.index]
+        desc.kind == BufferViewKind::Structured && buffer.slot.index < bufferDescs_.Size()
+            ? bufferDescs_[buffer.slot.index].stride
             : 0u;
     if (auto logged = bufferViewLog_.TryPushBack(desc); !logged) {
         return Result<BufferViewHandle>::Failure(logged.Error());

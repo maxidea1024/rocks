@@ -298,6 +298,35 @@ Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     return pushed;
 }
 
+Result<void> D3D11Device::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                 BufferHandle source, uint64 sourceOffset,
+                                                 uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    const BufferRecord* to = buffers_.Find(destination.slot);
+    const BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    UploadOp op;
+    op.kind = UploadOp::Kind::CopyRegion;
+    op.destination = to->buffer.Get();
+    op.destinationX = static_cast<uint32>(destinationOffset);
+    op.copySource = from->buffer.Get();
+    op.hasBox = true;
+    op.box = {static_cast<UINT>(sourceOffset), 0, 0, static_cast<UINT>(sourceOffset + size), 1, 1};
+    return PushUpload(op);
+}
+
 Result<void> D3D11Device::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                           TextureHandle source, uint32 sourceMip,
                                           uint32 mipCount) noexcept {
@@ -714,7 +743,7 @@ Result<uint64> D3D11Device::FlushUploadsLocked() noexcept {
 
     for (const UploadOp& op : uploadOps_) {
         if (op.kind == UploadOp::Kind::CopyRegion) {
-            immediate_->CopySubresourceRegion(op.destination, op.subresource, 0, 0, 0,
+            immediate_->CopySubresourceRegion(op.destination, op.subresource, op.destinationX, 0, 0,
                                               op.copySource, op.sourceSubresource,
                                               op.hasBox ? &op.box : nullptr);
         } else {

@@ -492,29 +492,40 @@ void RunRingGrowth(Bench& bench, bool ring) noexcept {
 }
 
 // 이미 제출해 GPU가 읽고 있을 수 있는 묶음을 둔 채, 지금 ring보다 큰 갱신 하나로 ring을 키운다. 옛
-// 버퍼는 그 묶음의 fence 뒤에 놓여야 한다. GPU가 벌써 끝냈든 아니든 결과가 같다.
+// 버퍼는 그 묶음의 fence 뒤에 놓여야 한다. 제출 바로 뒤에 키우므로 GPU가 대개 아직 읽는 중이지만,
+// 벌써 끝냈을 수도 있다. 어느 쪽이든 결과는 같아야 하고, 어느 쪽이었는지는 단언하지 않는다.
 void RunRingGrowthAfterSubmit(Bench& bench, bool ring) noexcept {
-    const UploadStats before = bench.device->UploadStatistics();
-    uint32 size = WrapTextureSize;
-    while (uint64{size} * size * 4 <= before.ringCapacity) {
-        size *= 2;
-    }
-
-    if (!ring || uint64{size} * size * 4 > MaxUploadRingBytes) {
+    // 큰 갱신은 ring보다 한 행 크다. ring이 그 두 배로 자랄 수 있을 때만 본다.
+    constexpr uint32 LargeWidth = 2048;
+    const uint64 capacity = bench.device->UploadStatistics().ringCapacity;
+    if (!ring || capacity > MaxUploadRingBytes / 2) {
         return;
     }
 
+    // 텍스처와 픽셀을 모두 제출 전에 준비한다. 큰 텍스처는 초기 픽셀이 없는 렌더 타깃이라 만들 때
+    // ring을 쓰지 않는다.
+    TextureDesc desc;
+    desc.width = LargeWidth;
+    desc.height = static_cast<uint32>(capacity / (uint64{LargeWidth} * 4)) + 1;
+    desc.usage = TextureUsage::RenderTarget;
+    desc.sampler.filter = Filter::Point;
     auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
-    Array<uint8> pixels(bench.pixels.GetAllocator());
-    bool ok = first.IsOk() && Fill(pixels, WrapTextureSize, WrapTextureSize, Green) &&
-              bench.device->UpdateTexture(first.Value(), 0, pixels.View()).IsOk() &&
-              bench.device->SubmitUploads().IsOk();
-    const UploadStats submitted = bench.device->UploadStatistics();
-    auto large = bench.Texture(size, size, Blue);
+    auto large = bench.device->CreateTexture(desc, {});
+    Array<uint8> green(bench.pixels.GetAllocator());
+    Array<uint8> blue(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && large.IsOk() &&
+              Fill(green, WrapTextureSize, WrapTextureSize, Green) &&
+              Fill(blue, desc.width, desc.height, Blue) && bench.device->WaitIdle().IsOk() &&
+              bench.device->UpdateTexture(first.Value(), 0, green.View()).IsOk();
+    const UploadStats before = bench.device->UploadStatistics();
+    ok = ok && bench.device->SubmitUploads().IsOk() &&
+         bench.device
+             ->UpdateTextureRegion(large.Value(), 0, TextureRegion2D{0, 0, desc.width, desc.height},
+                                   uint64{desc.width} * 4, blue.View())
+             .IsOk();
     const UploadStats after = bench.device->UploadStatistics();
-    ok = ok && large.IsOk();
-    Check(ok && !submitted.pending && after.ringCapacity > submitted.ringCapacity &&
-              after.dedicatedUploads == submitted.dedicatedUploads,
+    Check(ok && before.ringCapacity == capacity && after.ringCapacity == capacity * 2 &&
+              after.dedicatedUploads == before.dedicatedUploads,
           "one upload larger than the ring grows it after a submit");
     Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
           "an update submitted before the ring grew keeps its content");
@@ -544,6 +555,7 @@ void RunRingLimit(Bench& bench, bool ring) noexcept {
               Fill(blue, WrapTextureSize, WrapTextureSize, Blue);
     // 자라는 동안 옛 버퍼에 쓴 몫까지 더해도 이 횟수 안에 상한에 닿고, 그 뒤로 한 바퀴를 더 돈다.
     const uint32 updates = static_cast<uint32>(MaxUploadRingBytes / WrapUpdateBytes) * 3;
+    const UploadStats before = bench.device->UploadStatistics();
     ok = ok && bench.device->UpdateTexture(first.Value(), 0, green.View()).IsOk();
     for (uint32 index = 0; ok && index < updates; ++index) {
         const bool isBlue = index + 1 == updates || index % 2 == 1;
@@ -553,6 +565,9 @@ void RunRingLimit(Bench& bench, bool ring) noexcept {
     const UploadStats after = bench.device->UploadStatistics();
     Check(ok && after.ringCapacity == MaxUploadRingBytes,
           "the upload ring grows to its limit and stops");
+    // 기다려 자리를 만든 것이지 전용 staging으로 빠진 것이 아니다.
+    Check(ok && after.dedicatedUploads == before.dedicatedUploads,
+          "a full upload ring at its limit waits instead of using dedicated staging");
     Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
           "the first update survives a full upload ring at its limit");
     Check(ok && bench.Draw(last.Value()) && CenterIs(bench.pixels, Blue),

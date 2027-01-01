@@ -212,7 +212,7 @@
   - import 자원에는 올리지 않는다(렌더 lane `UpdateBuffer`·`UpdateTexture` 경로). UE는 한 그래프에서 버퍼마다 업로드 하나지만 Rocks는 같은 버퍼의 여러 구간 업로드를 선언 순서대로 올린다.
   - 진단: `GraphStats::uploads`(버퍼 업로드 하나, 텍스처 mip 하나가 1).
 - 풀 키에 버퍼 `stride`를 더했다(GX2의 구조화 버퍼).
-- **버퍼 크기 올리기(개정 129).** 그래프는 버퍼의 크기를 64 KiB 단위로 올린 desc로 풀에서 찾는다(`GraphResourcePool::PooledBufferDesc`, UE `RenderCore/Private/RenderGraphResourcePool.cpp:32`·`RenderGraphBuilder.cpp:3192`). 보이는 인스턴스 목록처럼 프레임마다 크기가 바뀌는 버퍼는 크기가 정확히 같아야 다시 쓰면 매 프레임 새로 만들고, 만들 때마다 그 크기만큼 0을 올려 업로드 ring까지 넘친다.
+- **버퍼 크기 올리기(개정 129).** 그래프는 버퍼의 크기를 64 KiB 단위로 올린 desc로 풀에서 찾는다(`GraphResourcePool::PooledBufferDesc`, UE `RenderCore/Private/RenderGraphResourcePool.cpp:32`·`RenderGraphBuilder.cpp:3192`). 보이는 인스턴스 목록처럼 프레임마다 크기가 바뀌는 버퍼는 크기가 정확히 같아야 다시 쓰면 매 프레임 새로 만든다. 새 버퍼는 0을 올리지 않고 만든다(`Device::CreateZeroedBuffer`, 개정 132).
   - 구조화 버퍼는 올린 크기 안에 드는 원소 수로 맞춘다. 상수 버퍼, 가속 구조, 규칙에 어긋난 desc는 올리지 않는다.
   - 원소 수를 정하지 않은 전체 view는 그래프가 만든 크기로 원소 수를 정한다. 그래서 셰이더의 `GetDimensions`는 그대로다.
   - export하는 버퍼는 만든 크기 그대로다. 다음 그래프가 크기를 모르는 채 import해 전체를 view로 보기 때문이다. Immediate 모드는 예외다(개정 131). 내보낸다는 선언보다 버퍼를 먼저 만들므로 올린 크기다. 내보낸 버퍼의 원소 수가 필요한 셰이더는 `GetDimensions` 대신 수를 따로 받는다.

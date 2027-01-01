@@ -158,26 +158,16 @@ Result<GraphResourcePool::Acquired> GraphResourcePool::Acquire(const Key& key,
         entry.device = created.Value().slot;
         entry.bytes = TextureBytes(key.textureDesc);
     } else {
-        // 장치 계약이 생성 때 초기 내용을 요구하므로 0으로 채워 만든다. 가속 구조 저장소만 초기
-        // 내용을 받지 않는다(BufferUsage::AccelerationStructure).
-        const usize size = static_cast<usize>(key.bufferDesc.size);
-        const bool fills = graphics::AllowsBufferTransfer(key.bufferDesc.usage);
-        auto zeros = allocator_.Allocate(fills ? size : 1, alignof(uint64));
-        if (!zeros) {
-            return Result<Acquired>::Failure(zeros.Error());
-        }
-
-        platform::MemoryZero(zeros.Value(), fills ? size : 1);
-        auto created = device_.CreateBuffer(
-            key.bufferDesc,
-            Span<const uint8>(static_cast<const uint8*>(zeros.Value()), fills ? size : 0));
-        (void)allocator_.Deallocate(zeros.Value());
+        // 내용이 0인 버퍼로 만든다. 크기만큼의 0을 올리지 않는다. 가속 구조 저장소는 빌드가 채운다.
+        auto created = graphics::AllowsBufferTransfer(key.bufferDesc.usage)
+                           ? device_.CreateZeroedBuffer(key.bufferDesc)
+                           : device_.CreateBuffer(key.bufferDesc, {});
         if (!created) {
             return Result<Acquired>::Failure(created.Error());
         }
 
         entry.device = created.Value().slot;
-        entry.bytes = size;
+        entry.bytes = static_cast<usize>(key.bufferDesc.size);
     }
 
     auto added = entries_.TryAdd(entry);

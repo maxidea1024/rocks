@@ -51,9 +51,11 @@ constexpr uint32 AllFeatures =
     shader::ShaderFeatureSampleRateShading | shader::ShaderFeaturePixelStorage;
 
 struct Bench {
-    explicit Bench(uint32 features = AllFeatures) noexcept
+    // growthRows는 GPU Scene 버퍼의 처음 행 수이자 늘리는 단위다.
+    explicit Bench(uint32 features = AllFeatures, uint32 growthRows = GpuSceneGrowthRows) noexcept
         : shaders(graphs.allocator, graphs.device, registry, &frame_shader_layouts::FillFrameLayout,
                   features),
+          renderer(graphs.allocator, DescWith(scheduler, growthRows)),
           surface(graphs.allocator, {}) {
         graphs.device.SetRecordsCalls(false);
         graphs.device.SetPixelFormatCaps(static_cast<graphics::PixelFormatCaps>(0xffff));
@@ -85,6 +87,14 @@ struct Bench {
 
     ~Bench() {
         gpu.Close(graphs.device, retired);
+    }
+
+    static RendererDesc DescWith(WorkerScheduler& scheduler, uint32 growthRows) noexcept {
+        RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = DefaultFrameSlots;
+        desc.gpuSceneGrowthRows = growthRows;
+        return desc;
     }
 
     static bool Register(shader::ShaderTypeRegistry& registry) noexcept {
@@ -208,7 +218,7 @@ struct Bench {
     SharedConstantSlotTable slots;
     Array<RenderHandle> retired{graphs.allocator};
     WorkerScheduler scheduler{graphs.allocator};
-    Renderer renderer{graphs.allocator, {&scheduler, DefaultFrameSlots}};
+    Renderer renderer;
     RendererGpu gpu{graphs.allocator, renderer, RendererGpuDesc{}};
     renderer_test::TestMaterialContext context;
     renderer_test::TestMaterial surface;
@@ -221,8 +231,9 @@ struct Bench {
 
 // 렌더러가 커서 스택에 두지 않는다.
 struct HeapBench {
-    explicit HeapBench(uint32 features = AllFeatures) noexcept {
-        auto made = UniquePtr<Bench>::TryMake(allocator, features);
+    explicit HeapBench(uint32 features = AllFeatures,
+                       uint32 growthRows = GpuSceneGrowthRows) noexcept {
+        auto made = UniquePtr<Bench>::TryMake(allocator, features, growthRows);
         if (made) {
             bench = Move(made.Value());
         }

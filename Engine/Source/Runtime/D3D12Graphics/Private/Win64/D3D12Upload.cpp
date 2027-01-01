@@ -241,7 +241,7 @@ Result<void> D3D12Device::ReadPixels(TextureHandle handle, Span<uint8> out) noex
 Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
                                        Span<const uint8> data) noexcept {
     platform::LockGuard lock(gate_);
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
@@ -250,7 +250,13 @@ Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
         data.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
-    return RecordBufferUpload(record->resource.Get(), offset, data);
+
+    auto recorded = RecordBufferUpload(record->resource.Get(), offset, data);
+    if (recorded) {
+        record->uploadWriteBatch = uploadBatch_;
+    }
+
+    return recorded;
 }
 
 Result<void> D3D12Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
@@ -478,7 +484,7 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
                                                   StagingHandle staging, uint64 sourceOffset,
                                                   uint64 size) noexcept {
     platform::LockGuard lock(gate_);
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     auto memory = staging_->Find(staging);
     if (record == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -500,6 +506,51 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     uploadList_->CopyBufferRegion(record->resource.Get(), destinationOffset,
                                   static_cast<ID3D12Resource*>(memory.Value().resource),
                                   sourceOffset, size);
+    record->uploadWriteBatch = uploadBatch_;
+    return Result<void>::Success();
+}
+
+Result<void> D3D12Device::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                 BufferHandle source, uint64 sourceOffset,
+                                                 uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    BufferRecord* to = buffers_.Find(destination.slot);
+    BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    // 버퍼는 COMMON에서 암묵 승격된다. 이 기록에서 이미 COPY_DEST로 승격된 원본은 다시 승격할 수
+    // 없으므로 직접 바꾼다.
+    ID3D12Resource* sourceResource = from->resource.Get();
+    if (from->uploadWriteBatch == uploadBatch_) {
+        const D3D12_RESOURCE_BARRIER toSource = TransitionBarrier(
+            sourceResource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        uploadList_->ResourceBarrier(1, &toSource);
+    }
+
+    uploadList_->CopyBufferRegion(to->resource.Get(), destinationOffset, sourceResource,
+                                  sourceOffset, size);
+    // 같은 기록의 뒤에서 이 원본에 다시 올릴 수 있게 COMMON으로 되돌린다.
+    const D3D12_RESOURCE_BARRIER back = TransitionBarrier(
+        sourceResource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+    uploadList_->ResourceBarrier(1, &back);
+    from->uploadWriteBatch = 0;
+    to->uploadWriteBatch = uploadBatch_;
     return Result<void>::Success();
 }
 
@@ -857,6 +908,7 @@ Result<uint64> D3D12Device::FlushUploadsLocked() noexcept {
         return Result<uint64>::Success(0);
     }
     uploadOpen_ = false;
+    ++uploadBatch_;
     AllocatorRecord& record = allocators_[uploadAllocator_];
     record.inUse = false;
     if (FAILED(uploadList_->Close())) {

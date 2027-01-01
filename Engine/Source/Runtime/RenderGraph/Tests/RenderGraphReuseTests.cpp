@@ -193,6 +193,8 @@ TEST(RenderGraph_ReusedBufferStartsFromDiscard) {
 
     CHECK(graph.Lifetime(second.Value()).reusedWithinGraph);
     CHECK(bench.Count(Op::CreateBuffer) == 1);
+    // 그래프 버퍼는 크기만큼의 0을 올리지 않고 만든다.
+    CHECK(bench.device.ZeroedBufferCount() == 1);
     const GraphTransitionRecord record = FindTransition(graph, 3, second.Value().index);
     CHECK(record.before == ResourceAccess::Discard && record.after == ResourceAccess::UavCompute &&
           !record.attachment);

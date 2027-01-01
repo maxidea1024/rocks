@@ -496,6 +496,23 @@ Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
 }
 
+// ES에는 버퍼를 0으로 채우는 명령이 없고, 자료 없이 만든 내용은 정해져 있지 않다.
+Result<BufferHandle> GlesDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 원소는 0이다. 장치 한도보다 큰 메모리는 잡지 않는다(오류는 CreateBuffer가 낸다).
+    Array<uint8> zeros(allocator_);
+    if (desc.size <= caps_.limits.bufferBytes) {
+        if (auto sized = zeros.TryResize(static_cast<usize>(desc.size)); !sized) {
+            return Result<BufferHandle>::Failure(sized.Error());
+        }
+    }
+
+    return CreateBuffer(desc, zeros.View());
+}
+
 PixelFormatCaps GlesDevice::GetPixelFormatCaps(PixelFormat format) const noexcept {
     // 장치 생성 때 대응 표(GlesFormats.cpp)와 확장으로 채운 표다(Docs/Design/PixelFormat 7·8.6절).
     const auto number = static_cast<uint32>(format);

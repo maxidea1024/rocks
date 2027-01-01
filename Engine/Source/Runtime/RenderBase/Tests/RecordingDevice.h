@@ -68,6 +68,8 @@ public:
         UploadFromStaging,
         // value는 MipCopies()의 순번이다.
         CopyTextureMips,
+        // value는 BufferUploadCopies()의 순번이다.
+        UploadBufferFromBuffer,
         RequestReadback,
         WriteTimestamp,
         PushMarker,
@@ -469,6 +471,9 @@ public:
                                      uint64 inputTime) noexcept override;
     Result<graphics::BufferHandle> CreateBuffer(const graphics::BufferDesc& desc,
                                                 Span<const uint8> initial) noexcept override;
+    // CreateBuffer와 같이 기록하고 ZeroedBufferCount를 올린다.
+    Result<graphics::BufferHandle>
+    CreateZeroedBuffer(const graphics::BufferDesc& desc) noexcept override;
     Result<graphics::TextureSubresources>
     GetTextureSubresources(graphics::TextureHandle texture) const noexcept override;
     Result<graphics::TextureViewInfo>
@@ -558,6 +563,9 @@ public:
     Result<void> UploadBufferFromStaging(graphics::BufferHandle buffer, uint64 destinationOffset,
                                          graphics::StagingHandle staging, uint64 sourceOffset,
                                          uint64 size) noexcept override;
+    Result<void> UploadBufferFromBuffer(graphics::BufferHandle destination,
+                                        uint64 destinationOffset, graphics::BufferHandle source,
+                                        uint64 sourceOffset, uint64 size) noexcept override;
     void ReleaseStaging(graphics::StagingHandle staging) noexcept override;
     graphics::StagingStats StagingStatistics() const noexcept override;
     Result<graphics::ReadbackRequest> RequestReadback(graphics::TextureHandle target,
@@ -568,6 +576,31 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 받아들인 UploadBufferFromBuffer 하나다(부른 순서). updatesBefore는 그 앞에 받은 UpdateBuffer
+    // 수다(복사와 갱신의 순서를 본다).
+    struct BufferUploadCopy {
+        graphics::BufferHandle destination;
+        uint64 destinationOffset = 0;
+        graphics::BufferHandle source;
+        uint64 sourceOffset = 0;
+        uint64 size = 0;
+        usize updatesBefore = 0;
+    };
+
+    Span<const BufferUploadCopy> BufferUploadCopies() const noexcept {
+        return bufferUploadCopies_.View();
+    }
+
+    // CreateZeroedBuffer로 만든 버퍼 수다.
+    uint32 ZeroedBufferCount() const noexcept {
+        return zeroedBuffers_;
+    }
+
+    // None이 아니면 UploadBufferFromBuffer가 이 오류로 실패한다.
+    void SetBufferUploadCopyError(ErrorCode error) noexcept {
+        bufferCopyError_ = error;
+    }
 
     // 받아들인 CopyTextureMips 하나다(부른 순서).
     struct MipCopy {
@@ -1190,6 +1223,8 @@ private:
     void CheckPendingOverlap(Span<const graphics::ResourceTransition> transitions) noexcept;
 
     void Record(Op op, uint64 value = 0) noexcept;
+    // 검사를 마친 버퍼를 표에 넣고 생성을 기록한다.
+    Result<graphics::BufferHandle> AddBuffer(const graphics::BufferDesc& desc) noexcept;
     void CheckDeclared(graphics::ResourceAccess tracked,
                        graphics::ResourceAccess declared) noexcept;
     void Defer(graphics::CountedDeviceMemory counted = {}) noexcept;
@@ -1214,6 +1249,8 @@ private:
     platform::ManualResetEvent* createTextureEntered_ = nullptr;
     platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
+    ErrorCode bufferCopyError_ = ErrorCode::None;
+    uint32 zeroedBuffers_ = 0;
     ErrorCode stagingUploadError_ = ErrorCode::None;
     ErrorCode copyTextureMipsError_ = ErrorCode::None;
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
@@ -1250,8 +1287,8 @@ private:
     Array<PlacedState> placedBuffers_;
     graphics::DeviceOwnership ownership_;
     SlotArray<graphics::ResourceAccess> buffers_;
-    // 버퍼 slot 번호마다 BufferDesc::stride다(구조화 view의 GetBufferViewInfo).
-    Array<uint32> bufferStrides_;
+    // 버퍼 slot 번호마다의 설정이다(구조화 view의 GetBufferViewInfo, 복사 규칙 검사).
+    Array<graphics::BufferDesc> bufferDescs_;
     // 버퍼 slot 번호마다 센 메모리다.
     Array<graphics::CountedDeviceMemory> bufferMemory_;
     Allocator& allocator_;
@@ -1260,6 +1297,7 @@ private:
     Array<StructureBuild> structureBuilds_;
     Array<TextureRegionCopy> textureRegionCopies_;
     Array<BufferUpdateCall> bufferUpdates_;
+    Array<BufferUploadCopy> bufferUploadCopies_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;
     struct PendingTransition {

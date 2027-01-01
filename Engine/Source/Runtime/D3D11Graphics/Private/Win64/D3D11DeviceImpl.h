@@ -229,8 +229,10 @@ struct UploadOp {
     enum class Kind : uint8 {
         // UpdateSubresource(destination, subresource, box, source, rowPitch, depthPitch)
         Update,
-        // CopySubresourceRegion(destination, subresource, copySource, sourceSubresource, box) —
-        // 깊이·비디오 staging 업로드와 readback(hasBox면 원본 구간 — 3D의 깊이 면, 버퍼 구간)
+        // CopySubresourceRegion(destination, subresource, destinationX, copySource,
+        // sourceSubresource, box) —
+        // 깊이·비디오 staging 업로드와 readback, 버퍼끼리의 복사(hasBox면 원본 구간 — 3D의 깊이 면,
+        // 버퍼 구간)
         CopyRegion
     };
 
@@ -240,6 +242,8 @@ struct UploadOp {
     ID3D11Resource* copySource = nullptr;
     uint32 subresource = 0;
     uint32 sourceSubresource = 0;
+    // CopyRegion 대상 버퍼의 시작 byte다.
+    uint32 destinationX = 0;
     bool hasBox = false;
     D3D11_BOX box = {};
     const uint8* source = nullptr;
@@ -316,6 +320,7 @@ public:
     Result<SwapChainDisplay> QuerySwapChainDisplay(SwapChainHandle swapChain) noexcept override;
     Result<BufferHandle> CreateBuffer(const BufferDesc& desc,
                                       Span<const uint8> initial) noexcept override;
+    Result<BufferHandle> CreateZeroedBuffer(const BufferDesc& desc) noexcept override;
     Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                         Span<const uint8> pixels) noexcept override;
     Result<PipelineHandle> CreatePipeline(const PipelineDesc& desc) noexcept override;
@@ -367,6 +372,9 @@ public:
     Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                  TextureHandle source, uint32 sourceMip,
                                  uint32 mipCount) noexcept override;
+    Result<void> UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                        BufferHandle source, uint64 sourceOffset,
+                                        uint64 size) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,

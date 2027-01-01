@@ -395,12 +395,26 @@ void MetalDevice::ConfigureLayer(SwapChainRecord& record) noexcept {
 // GPU가 모르는 Shared 버퍼).
 Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
                                                Span<const uint8> initial) noexcept {
+    return CreateBufferWith(desc, initial, false);
+}
+
+Result<BufferHandle> MetalDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreateBufferWith(desc, {}, true);
+}
+
+Result<BufferHandle> MetalDevice::CreateBufferWith(const BufferDesc& desc,
+                                                   Span<const uint8> initial,
+                                                   bool zeroed) noexcept {
     auto valid = ValidateBufferDesc(desc);
     if (valid && HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
         return Result<BufferHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!valid || initial.Size() != desc.size) {
+    if (!valid || initial.Size() != (zeroed ? 0u : desc.size)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -432,10 +446,20 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
             return FailWith<BufferHandle>("newBufferWithLength (private)");
         }
 
-        auto uploaded = RecordBufferUpload(record.buffer.Get(), 0, initial);
+        auto uploaded = zeroed ? RecordBufferZero(record.buffer.Get(), desc.size)
+                               : RecordBufferUpload(record.buffer.Get(), 0, initial);
         if (!uploaded) {
             return Result<BufferHandle>::Failure(uploaded.Error());
         }
+    } else if (zeroed) {
+        record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
+            newBufferWithLength:static_cast<NSUInteger>(desc.size)
+                        options:MTLResourceStorageModeShared]);
+        if (!record.buffer) {
+            return FailWith<BufferHandle>("newBufferWithLength (shared)");
+        }
+
+        platform::MemoryZero([record.buffer.Get() contents], static_cast<usize>(desc.size));
     } else {
         record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
             newBufferWithBytes:initial.Data()

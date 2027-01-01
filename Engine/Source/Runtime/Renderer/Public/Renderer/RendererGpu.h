@@ -3097,10 +3097,14 @@ private:
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
 
-    // rows행을 담는 빈 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
+    // rows행을 담고 내용이 0인 GPU Scene 버퍼를 만든다. 오류: 할당 실패, 장치 오류.
     Result<RenderHandle> CreateInstanceDataBuffer(graphics::Device& device,
                                                   RenderHandleTable& handles,
                                                   uint32 rows) const noexcept;
+
+    // 지금 버퍼의 모든 행을 다음 버퍼로 옮기는 GPU 복사를 업로드 기록에 쌓는다. 오류: 장치 오류.
+    Result<void> CopyInstanceData(graphics::Device& device, const RenderHandleTable& handles,
+                                  const SceneBuffers& buffers) const noexcept;
 
     // GPU Scene이 더 큰 버퍼를 원하면 만들어 두고 알린다. 다음 프레임이 바꿔 쓴다. 만들지 못하면
     // Error를 남기고 옛 버퍼로 계속 그린다.

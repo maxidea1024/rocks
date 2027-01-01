@@ -296,6 +296,23 @@ Result<BufferHandle> D3D11Device::CreateBuffer(const BufferDesc& desc,
     return Result<BufferHandle>::Success(BufferHandle{added.Value()});
 }
 
+// D3D11은 읽기 전용 버퍼를 0으로 채우는 명령이 없고, 초기 데이터 없이 만든 내용은 정해져 있지 않다.
+Result<BufferHandle> D3D11Device::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 원소는 0이다. 장치 한도보다 큰 메모리는 잡지 않는다(오류는 CreateBuffer가 낸다).
+    Array<uint8> zeros(allocator_);
+    if (desc.size <= caps_.limits.bufferBytes) {
+        if (auto sized = zeros.TryResize(static_cast<usize>(desc.size)); !sized) {
+            return Result<BufferHandle>::Failure(sized.Error());
+        }
+    }
+
+    return CreateBuffer(desc, zeros.View());
+}
+
 // 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 초기 픽셀은 생성 호출이 올린다.
 Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
                                                  Span<const uint8> pixels) noexcept {

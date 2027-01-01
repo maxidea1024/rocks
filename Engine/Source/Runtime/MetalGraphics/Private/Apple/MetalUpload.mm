@@ -328,6 +328,35 @@ Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 de
     return pushed;
 }
 
+Result<void> MetalDevice::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                 BufferHandle source, uint64 sourceOffset,
+                                                 uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    const BufferRecord* to = buffers_.Find(destination.slot);
+    const BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    UploadOp op;
+    op.kind = UploadOp::Kind::BufferToBuffer;
+    op.buffer = from->buffer.Get();
+    op.bufferOffset = sourceOffset;
+    op.target = to->buffer.Get();
+    op.targetOffset = destinationOffset;
+    op.size = size;
+    return PushUpload(op);
+}
+
 Result<void> MetalDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                           TextureHandle source, uint32 sourceMip,
                                           uint32 mipCount) noexcept {
@@ -396,8 +425,8 @@ bool MetalDevice::GrowUploadRing(uint64 size) noexcept {
 }
 
 // size byte 업로드 원본 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
-// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용 Shared
-// 버퍼를 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 Shared 버퍼를 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<MetalDevice::UploadSpace> MetalDevice::StageUpload(uint64 size) noexcept {
     for (;;) {
         ring_.Reclaim(CompletedFence());
@@ -471,6 +500,28 @@ Result<void> MetalDevice::PushUpload(const UploadOp& op) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> MetalDevice::RecordBufferZero(id<MTLBuffer> target, uint64 size) noexcept {
+    // macOS의 fillBuffer는 4 byte 단위다. 끝에 남는 것은 복사로 채운다.
+    const uint64 filled = size - size % 4;
+    if (filled != 0) {
+        UploadOp op;
+        op.kind = UploadOp::Kind::BufferZero;
+        op.target = target;
+        op.size = filled;
+        if (auto pushed = PushUpload(op); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (filled == size) {
+        return Result<void>::Success();
+    }
+
+    const uint8 zeros[4] = {};
+    return RecordBufferUpload(target, filled,
+                              Span<const uint8>(zeros, static_cast<usize>(size - filled)));
 }
 
 // 버퍼 구간 갱신을 업로드 기록에 쌓는다(잠금 안).
@@ -747,6 +798,12 @@ Result<uint64> MetalDevice::FlushUploadsLocked() noexcept {
                                  toBuffer:op.target
                         destinationOffset:static_cast<NSUInteger>(op.targetOffset)
                                      size:static_cast<NSUInteger>(op.size)];
+                    break;
+                case UploadOp::Kind::BufferZero:
+                    [blit fillBuffer:op.target
+                               range:NSMakeRange(static_cast<NSUInteger>(op.targetOffset),
+                                                 static_cast<NSUInteger>(op.size))
+                               value:0];
                     break;
                 case UploadOp::Kind::BufferToTexture:
                     [blit copyFromBuffer:op.buffer
