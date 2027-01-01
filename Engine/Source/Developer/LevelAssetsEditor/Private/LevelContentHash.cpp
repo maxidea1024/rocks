@@ -53,9 +53,17 @@ Result<ContentHash> HashLevelContent(const LevelContent& content) noexcept {
         writer.WriteU32(static_cast<uint32>(type));
     }
 
-    writer.WriteList(content.cells.Size());
+    // HLOD 셀은 수에서도 뺀다. 그래서 서버의 쿠킹과 같고, HLOD가 없는 레벨의 해시도 그대로다.
+    usize count = 0;
+    for (const StreamingCellRecord& cell : content.cells) {
+        count += cell.hlod ? 0 : 1;
+    }
+
+    writer.WriteList(count);
     for (usize index = 0; index < content.cells.Size(); ++index) {
-        WriteCell(writer, content.cells[index], content.parts[index]);
+        if (!content.cells[index].hlod) {
+            WriteCell(writer, content.cells[index], content.parts[index]);
+        }
     }
 
     return writer.Finish();
