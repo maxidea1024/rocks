@@ -18,8 +18,8 @@ constexpr uint64 AckNumberSpan = uint64{1} << 16;
 
 NetReportModel::NetReportModel(uint32 connectionFilter) noexcept
     : connections(NetAllocator()), packets(NetAllocator()), events(NetAllocator()),
-      seconds(NetAllocator()), sent_(NetAllocator()), names_(NetAllocator()),
-      filter_(connectionFilter) {
+      seconds(NetAllocator()), sent_(NetAllocator()), nameTables_(NetAllocator()),
+      names_(NetAllocator()), filter_(connectionFilter) {
 }
 
 Result<void> NetReportModel::TryRead(Span<const uint8> file) noexcept {
@@ -56,6 +56,47 @@ Result<void> NetReportModel::TryRead(Span<const uint8> file) noexcept {
 
     FinishLosses();
     return outOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory) : Result<void>::Success();
+}
+
+Result<void> NetReportModel::TryReadNames() noexcept {
+    HashMap<StringView, uint32> slots(NetAllocator());
+    usize total = 0;
+    for (const NetCapturedPacket& packet : packets) {
+        if (packet.namesNumber == 0 || packet.namesNumber > nameTables_.Size() ||
+            nameTables_[packet.namesNumber - 1].isSeen) {
+            continue;
+        }
+
+        NameTable& table = nameTables_[packet.namesNumber - 1];
+        table.isSeen = true;
+        const StringView content(reinterpret_cast<const char*>(table.content.Data()),
+                                 table.content.Size());
+        auto known = slots.FindOrAdd(content, 0u);
+        if (!known) {
+            return Result<void>::Failure(known.Error());
+        }
+
+        uint32& slot = *known.Value().value;
+        if (known.Value().outcome == InsertOutcome::Inserted &&
+            table.content.Size() <= MaxNamesBytes - total) {
+            total += table.content.Size();
+            NetSchemaNames names;
+            if (auto read = names.TryRead(table.content); read) {
+                if (auto added = names_.TryPushBack(Move(names)); !added) {
+                    return added;
+                }
+
+                slot = static_cast<uint32>(names_.Size());
+            } else if (read.Error() == ErrorCode::OutOfMemory) {
+                return read;
+            }
+        }
+
+        table.slot = slot;
+        unreadableNames += slot == 0 ? 1 : 0;
+    }
+
+    return Result<void>::Success();
 }
 
 double NetReportModel::Seconds() const noexcept {
@@ -97,11 +138,7 @@ void NetReportModel::OnConnection(const NetCaptureConnection& connection) noexce
 }
 
 void NetReportModel::OnNames(uint32, Span<const uint8> content) noexcept {
-    // 틀린 표면 빈 채로 둔다. 그 표의 번호는 모르는 이름이 되고 나머지 보고는 이어진다.
-    NetSchemaNames names;
-    const auto read = names.TryRead(content);
-    Check(read || read.Error() != ErrorCode::OutOfMemory);
-    Check(static_cast<bool>(names_.TryPushBack(Move(names))));
+    Check(static_cast<bool>(nameTables_.TryPushBack(NameTable{.content = content})));
 }
 
 void NetReportModel::OnPacket(const NetCapturedPacket& packet) noexcept {

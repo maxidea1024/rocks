@@ -10,33 +10,7 @@ constexpr double ReportNanosecondsToSeconds = 1e-9;
 
 } // namespace
 
-void AppendPrintable(StringBuilderBase& out, StringView text) noexcept {
-    if (!text.IsValidUtf8()) {
-        (void)out.TryAppend("(invalid text)");
-        return;
-    }
-
-    // 바꾸는 문자는 모두 ASCII라 그 앞뒤에서 잘라도 UTF-8이 깨지지 않는다.
-    usize begin = 0;
-    for (usize index = 0; index < text.ByteCount(); ++index) {
-        const uint8 value = static_cast<uint8>(text.Data()[index]);
-        const bool isControl = value < 0x20 || value == 0x7F;
-        if (isControl || value == '"') {
-            (void)out.TryAppend(text.SliceBytes(begin, index - begin));
-            (void)out.TryAppendAscii(isControl ? ' ' : '\'');
-            begin = index + 1;
-        }
-    }
-
-    (void)out.TryAppend(text.SliceBytes(begin, text.ByteCount() - begin));
-}
-
-String Printable(StringView text) noexcept {
-    StringBuilder<> safe(NetAllocator());
-    AppendPrintable(safe, text);
-    String result(NetAllocator());
-    (void)result.TryAssign(safe.View());
-    return result;
+ReportText::ReportText() noexcept : text_(NetAllocator()) {
 }
 
 double PercentOf(uint64 part, uint64 whole) noexcept {
@@ -73,3 +47,52 @@ void BoolField(JsonWriter& json, StringView key, bool value) noexcept {
 }
 
 } // namespace rocks::net
+
+namespace rocks {
+
+Result<void> Formatter<net::PrintableText>::Format(StringBuilderBase& out,
+                                                   const net::PrintableText& value,
+                                                   StringView spec) noexcept {
+    if (!spec.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const StringView text = value.text;
+    if (!text.IsValidUtf8()) {
+        return out.TryAppend("(invalid text)");
+    }
+
+    // 바꾸는 문자는 모두 ASCII라 그 앞뒤에서 잘라도 UTF-8이 깨지지 않는다.
+    usize begin = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const uint8 byte = static_cast<uint8>(text.Data()[index]);
+        const bool isControl = byte < 0x20 || byte == 0x7F;
+        if (!isControl && byte != '"') {
+            continue;
+        }
+
+        if (auto written = out.TryAppend(text.SliceBytes(begin, index - begin)); !written) {
+            return written;
+        }
+
+        if (auto written = out.TryAppendAscii(isControl ? ' ' : '\''); !written) {
+            return written;
+        }
+
+        begin = index + 1;
+    }
+
+    return out.TryAppend(text.SliceBytes(begin, text.ByteCount() - begin));
+}
+
+Result<void> Formatter<net::OptionalNumber>::Format(StringBuilderBase& out,
+                                                    const net::OptionalNumber& value,
+                                                    StringView spec) noexcept {
+    if (!spec.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return value.has ? out.TryAppendFormat("{:.1f}", value.value) : out.TryAppend("-");
+}
+
+} // namespace rocks

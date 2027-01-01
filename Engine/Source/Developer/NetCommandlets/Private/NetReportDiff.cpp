@@ -14,6 +14,7 @@ constexpr double ShortestSeconds = 1.0;
 constexpr double PercentScale = 100.0;
 constexpr usize Before = 0;
 constexpr usize Now = 1;
+constexpr StringView Utf8Mark = "\xEF\xBB\xBF";
 
 // 견주는 한쪽이다. 이름이 document나 읽은 파일의 글을 빌리므로 옮기지 않는다.
 struct Side {
@@ -21,10 +22,19 @@ struct Side {
     }
 
     Result<void> TryLoad(Span<const uint8> bytes, uint32 connection) noexcept {
-        const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        // Windows의 셸이 저장한 JSON은 이것으로 시작하기도 한다.
+        if (text.StartsWith(Utf8Mark)) {
+            text = text.SliceBytes(Utf8Mark.ByteCount(), text.ByteCount() - Utf8Mark.ByteCount());
+        }
+
         if (!text.TrimAsciiStart().StartsWith("{")) {
             NetReportModel model(connection);
             if (auto read = model.TryRead(bytes); !read) {
+                return read;
+            }
+
+            if (auto read = model.TryReadNames(); !read) {
                 return read;
             }
 
@@ -78,11 +88,22 @@ struct Row {
     bool isRpc = false;
     bool has[2] = {};
     double rate[2] = {};
-    double each[2] = {};
+    OptionalNumber each[2] = {};
+
+    // 두 쪽에 다 있으나 평균은 한쪽이라도 없다.
+    bool LacksEach() const noexcept {
+        return has[Before] && has[Now] && !(each[Before].has && each[Now].has);
+    }
+
+    double EachChange() const noexcept;
 };
 
 double Magnitude(double left, double right) noexcept {
     return left < right ? right - left : left - right;
+}
+
+double Row::EachChange() const noexcept {
+    return LacksEach() ? 0.0 : Magnitude(each[Before].value, each[Now].value);
 }
 
 class Diff {
@@ -152,10 +173,10 @@ private:
 
     void SortRows(Array<Row>& rows) const noexcept {
         algo::Sort(rows.View(), [this](const Row& left, const Row& right) noexcept {
-            const double first = hasRate_ ? Magnitude(left.rate[Before], left.rate[Now])
-                                          : Magnitude(left.each[Before], left.each[Now]);
-            const double second = hasRate_ ? Magnitude(right.rate[Before], right.rate[Now])
-                                           : Magnitude(right.each[Before], right.each[Now]);
+            const double first =
+                hasRate_ ? Magnitude(left.rate[Before], left.rate[Now]) : left.EachChange();
+            const double second =
+                hasRate_ ? Magnitude(right.rate[Before], right.rate[Now]) : right.EachChange();
             if (first != second) {
                 return first > second;
             }
@@ -217,17 +238,20 @@ void Diff::ForEachWarning(Warn&& warn) const noexcept {
     }
 }
 
-// "+12.5%"나 "new"나 "gone"이다.
-void AppendChange(StringBuilderBase& out, const Row& row, const double (&values)[2]) noexcept {
+// "+12.5%"나 "new"나 "gone"이다. 견줄 수 없으면 "unknown"이다.
+void AppendChange(ReportText& out, const Row& row, double before, double now,
+                  bool isKnown) noexcept {
     if (!row.has[Before] || !row.has[Now]) {
-        (void)out.TryAppend(row.has[Now] ? "new" : "gone");
-    } else if (values[Before] == values[Now]) {
-        (void)out.TryAppend("same");
-    } else if (values[Before] == 0.0) {
-        (void)out.TryAppend("from 0");
+        out.Append(row.has[Now] ? "new" : "gone");
+    } else if (!isKnown) {
+        out.Append("unknown");
+    } else if (before == now) {
+        out.Append("same");
+    } else if (before == 0.0) {
+        out.Append("from 0");
     } else {
-        const double change = (values[Now] / values[Before] - 1.0) * PercentScale;
-        (void)out.TryAppendFormat("{}{:.1f}%", change < 0.0 ? "" : "+", change);
+        const double change = (now / before - 1.0) * PercentScale;
+        out.Add("{}{:.1f}%", change < 0.0 ? "" : "+", change);
     }
 }
 
@@ -238,21 +262,21 @@ void Diff::WriteRows(StringView title, const Array<Row>& rows, uint32 top,
                 hasRate_ ? "B per connection second: earlier, later, change; " : "");
     for (usize index = 0; index < rows.Size() && index < top; ++index) {
         const Row& row = rows[index];
-        StringBuilder<> text(NetAllocator());
+        ReportText text;
         if (!row.type.IsEmpty()) {
-            AppendPrintable(text, row.type);
-            (void)text.TryAppend(" ");
+            text.Add("{} ", Printable(row.type));
         }
 
-        AppendPrintable(text, row.name);
+        text.Add("{}", Printable(row.name));
         if (hasRate_) {
-            (void)text.TryAppendFormat(" {:.1f} {:.1f} ", row.rate[Before], row.rate[Now]);
-            AppendChange(text, row, row.rate);
-            (void)text.TryAppend(";");
+            text.Add(" {:.1f} {:.1f} ", row.rate[Before], row.rate[Now]);
+            AppendChange(text, row, row.rate[Before], row.rate[Now], true);
+            text.Append(";");
         }
 
-        (void)text.TryAppendFormat(" {:.1f} {:.1f} ", row.each[Before], row.each[Now]);
-        AppendChange(text, row, row.each);
+        text.Add(" {} {} ", row.each[Before], row.each[Now]);
+        AppendChange(text, row, row.each[Before].value, row.each[Now].value, !row.LacksEach());
+        report.Check(text);
         report.Line("  {}", text.View());
     }
 
@@ -279,26 +303,30 @@ void Diff::WriteText(uint32 top, TextReport& report) const noexcept {
 void Diff::WriteCsv(TextReport& report) const noexcept {
     report.Line("kind,type,name,earlier_bytes_per_second,later_bytes_per_second,earlier_bits_each,"
                 "later_bits_each");
+    ForEachWarning(
+        [&](const char* warning) noexcept { report.Line("warning,\"{}\",\"\",,,,", warning); });
     for (const Array<Row>* rows : {&types_, &members_}) {
         const bool isType = rows == &types_;
         for (const Row& row : *rows) {
             // 그 쪽에 없거나 낼 수 없는 값은 빈 칸이다.
-            StringBuilder<> cells(NetAllocator());
+            ReportText cells;
             for (const usize side : {Before, Now}) {
                 if (row.has[side] && hasRate_) {
-                    (void)cells.TryAppendFormat(",{:.3f}", row.rate[side]);
+                    cells.Add(",{:.3f}", row.rate[side]);
                 } else {
-                    (void)cells.TryAppend(",");
+                    cells.Append(",");
                 }
             }
 
             for (const usize side : {Before, Now}) {
-                if (row.has[side]) {
-                    (void)cells.TryAppendFormat(",{:.3f}", row.each[side]);
+                if (row.each[side].has) {
+                    cells.Add(",{:.3f}", row.each[side].value);
                 } else {
-                    (void)cells.TryAppend(",");
+                    cells.Append(",");
                 }
             }
+
+            report.Check(cells);
 
             const StringView type = isType ? row.name : row.type;
             const StringView name = isType ? StringView() : row.name;
@@ -339,7 +367,9 @@ void Diff::WriteRows(JsonWriter& json, StringView key, const Array<Row>& rows) c
                 Field(json, "earlierBytesPerSecond", row.rate[Before]);
             }
 
-            Field(json, "earlierBitsEach", row.each[Before]);
+            if (row.each[Before].has) {
+                Field(json, "earlierBitsEach", row.each[Before].value);
+            }
         }
 
         if (row.has[Now]) {
@@ -347,7 +377,9 @@ void Diff::WriteRows(JsonWriter& json, StringView key, const Array<Row>& rows) c
                 Field(json, "laterBytesPerSecond", row.rate[Now]);
             }
 
-            Field(json, "laterBitsEach", row.each[Now]);
+            if (row.each[Now].has) {
+                Field(json, "laterBitsEach", row.each[Now].value);
+            }
         }
 
         (void)json.EndObject();

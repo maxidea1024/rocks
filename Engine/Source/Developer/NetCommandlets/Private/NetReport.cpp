@@ -180,50 +180,47 @@ void WriteSummaryJson(const NetReportModel& model, const NetReportNotes& notes,
 }
 
 // frame 하나의 내용을 한 줄로 덧붙인다.
-void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame, bool isGuarded) noexcept {
+void DescribeFrame(ReportText& out, const NetFrameView& frame, bool isGuarded) noexcept {
     switch (frame.kind) {
     case NetFrameKind::Ack: {
-        (void)out.TryAppendFormat("largest {} late {} delay {} us mask", frame.ack.largest,
-                                  frame.ack.late, frame.ack.delayUs);
+        out.Add("largest {} late {} delay {} us mask", frame.ack.largest, frame.ack.late,
+                frame.ack.delayUs);
         for (uint32 word = 0; word < frame.ack.maskWords; ++word) {
-            (void)out.TryAppendFormat(" {:016x}", frame.ack.mask[word]);
+            out.Add(" {:016x}", frame.ack.mask[word]);
         }
 
         break;
     }
     case NetFrameKind::Open:
-        (void)out.TryAppendFormat("receiver index {:08x} protocol {}", frame.receiverIndex,
-                                  frame.protocolVersion);
+        out.Add("receiver index {:08x} protocol {}", frame.receiverIndex, frame.protocolVersion);
         break;
     case NetFrameKind::Close: {
-        (void)out.TryAppendFormat(
-            "{} '", NetCloseReasonName(static_cast<NetCloseReason>(frame.closeReason)));
-        AppendPrintable(out, StringView(reinterpret_cast<const char*>(frame.closeText.Data()),
-                                        frame.closeText.Size()));
-        (void)out.TryAppend("'");
+        out.Add("{} '", NetCloseReasonName(static_cast<NetCloseReason>(frame.closeReason)));
+        out.Add("{}", Printable(StringView(reinterpret_cast<const char*>(frame.closeText.Data()),
+                                           frame.closeText.Size())));
+        out.Append("'");
         break;
     }
     case NetFrameKind::Message: {
         NetBitReader content(frame.content);
         NetMessageHead head;
         if (!head.Read(content)) {
-            (void)out.TryAppendFormat("{} content bytes, malformed head", frame.content.Size());
+            out.Add("{} content bytes, malformed head", frame.content.Size());
         } else {
-            (void)out.TryAppendFormat("sequence {} part {}/{}, {} content bytes", head.sequence,
-                                      head.fragment + 1, head.fragmentCount,
-                                      content.RemainingBits() / NetBitsPerByte);
+            out.Add("sequence {} part {}/{}, {} content bytes", head.sequence, head.fragment + 1,
+                    head.fragmentCount, content.RemainingBits() / NetBitsPerByte);
         }
 
         // 캡처가 지운 0을 상대가 보낸 0으로 읽지 않게 한다.
-        (void)out.TryAppend(isGuarded || head.isSecret ? ", hidden" : "");
+        out.Append(isGuarded || head.isSecret ? ", hidden" : "");
         break;
     }
     case NetFrameKind::Ping:
     case NetFrameKind::Pong:
-        (void)out.TryAppendFormat("nonce {:016x}", frame.nonce);
+        out.Add("nonce {:016x}", frame.nonce);
         break;
     default:
-        (void)out.TryAppendFormat("{} content bytes", frame.content.Size());
+        out.Add("{} content bytes", frame.content.Size());
         break;
     }
 }
@@ -232,7 +229,7 @@ void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame, bool isGua
 void WriteFrameNotes(const NetReportModel& model, const NetCapturedPacket& packet,
                      const NetReportFrames& frames, NetReportFormat format, TextReport& report,
                      JsonWriter& json) noexcept {
-    if (!frames.hasNote) {
+    if (!frames.hasNote && !frames.isNoteBad) {
         return;
     }
 
@@ -243,15 +240,17 @@ void WriteFrameNotes(const NetReportModel& model, const NetCapturedPacket& packe
     }
 
     const NetSchemaNames* names = model.NamesOf(packet);
-    NetStateNoteReader items(frames.note, frames.contentBits);
+    NetStateNoteReader items(frames.hasNote ? frames.note : Span<const uint8>(),
+                             frames.contentBits);
     for (NetStateNote item; items.Next(item);) {
         if (asJson) {
-            WriteNoteItem(names, frames, item, json);
+            WriteNoteItem(names, frames, item, json, report);
             continue;
         }
 
-        StringBuilder<> detail(NetAllocator());
+        ReportText detail;
         DescribeNoteItem(names, frames, item, detail);
+        report.Check(detail);
         if (format == NetReportFormat::Csv) {
             report.Line("{},{},{},{},,{},\"{}+{} {}\"", packet.connection,
                         DirectionName(packet.direction), packet.number, frames.frame.byteOffset,
@@ -262,11 +261,16 @@ void WriteFrameNotes(const NetReportModel& model, const NetCapturedPacket& packe
         }
     }
 
+    const bool isDamaged = frames.isNoteBad || items.HasFailed();
     if (asJson) {
         (void)json.EndArray();
-        BoolField(json, "notesUnreadable", items.HasFailed());
-    } else if (items.HasFailed() && format == NetReportFormat::Text) {
-        report.Line("    the rest of the notes is unreadable");
+        BoolField(json, "notesUnreadable", isDamaged);
+    } else if (isDamaged && format == NetReportFormat::Text) {
+        report.Line("    {}", DamagedNotesText);
+    } else if (isDamaged) {
+        report.Line("{},{},{},{},,damaged,\"{}\"", packet.connection,
+                    DirectionName(packet.direction), packet.number, frames.frame.byteOffset,
+                    DamagedNotesText);
     }
 }
 
@@ -315,8 +319,9 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
         NetReportFrames frames(packet);
         const NetFrameView& frame = frames.frame;
         while (frames.Next()) {
-            StringBuilder<> detail(NetAllocator());
+            ReportText detail;
             DescribeFrame(detail, frame, packet.isGuarded);
+            report.Check(detail);
             const char* name = NetFrameKindName(frame.kind);
             if (asJson) {
                 (void)json.BeginObject();
@@ -327,7 +332,7 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
                 WriteFrameNotes(model, packet, frames, options.format, report, json);
                 (void)json.EndObject();
             } else if (options.format == NetReportFormat::Csv) {
-                // 닫기 문구에 쉼표가 있을 수 있다. 큰따옴표는 AppendPrintable이 바꿨다.
+                // 닫기 문구에 쉼표가 있을 수 있다. 큰따옴표는 Printable이 바꿨다.
                 report.Line("{},{},{},{},{},{},\"{}\"", packet.connection, direction, packet.number,
                             frame.byteOffset, frame.byteCount, name, detail.View());
             } else {
@@ -344,6 +349,9 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
             (void)json.EndArray();
             BoolField(json, "malformed", frames.HasFailed());
             (void)json.EndObject();
+        } else if (frames.HasFailed() && options.format == NetReportFormat::Csv) {
+            report.Line("{},{},{},,,malformed,\"after {}\"", packet.connection, direction,
+                        packet.number, NetFrameKindName(frame.kind));
         } else if (frames.HasFailed()) {
             report.Line("  malformed after {}", NetFrameKindName(frame.kind));
         }
@@ -355,7 +363,8 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
 
     if (asJson) {
         (void)json.EndArray();
-        return json.Finish();
+        const auto written = json.Finish();
+        return written ? report.Finish() : written;
     }
 
     return report.Finish();
@@ -414,22 +423,28 @@ Result<void> WriteNetReport(Span<const uint8> file, const NetReportOptions& opti
         return read;
     }
 
+    if (options.showEvents) {
+        return WriteEvents(model, options.format, out);
+    }
+
+    TextReport report(out);
+    if (options.format == NetReportFormat::Csv && !options.showNotes && !options.showPacket &&
+        !options.showObject) {
+        WriteSummaryCsv(model, report);
+        return report.Finish();
+    }
+
+    // 나머지는 쪽지를 이름으로 보인다.
+    if (auto read = model.TryReadNames(); !read) {
+        return read;
+    }
+
     if (options.showPacket) {
         return WritePacket(model, options, out);
     }
 
     if (options.showObject) {
         return WriteObject(model, options, out);
-    }
-
-    if (options.showEvents) {
-        return WriteEvents(model, options.format, out);
-    }
-
-    TextReport report(out);
-    if (options.format == NetReportFormat::Csv && !options.showNotes) {
-        WriteSummaryCsv(model, report);
-        return report.Finish();
     }
 
     NetReportNotes notes;

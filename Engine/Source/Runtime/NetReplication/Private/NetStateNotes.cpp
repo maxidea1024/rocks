@@ -178,7 +178,8 @@ uint32 NetStateNoteReader::TakeSchema() noexcept {
 void NetStateNoteReader::Place(NetStateNote& note, uint64 from, uint32 gap, uint32 bits,
                                uint64 end) noexcept {
     const uint64 start = from + gap;
-    if (start + bits > end) {
+    // 자리는 32 bit다. 넘는 것을 자르면 앞의 것과 겹친다.
+    if (start + bits > end || start + bits > NumericLimits<uint32>::Max()) {
         hasFailed_ = true;
         return;
     }

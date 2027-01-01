@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetMessageHead.h>
+#include <NetTransport/NetReliableChannel.h>
 
 namespace rocks::net {
 namespace {
@@ -49,6 +50,7 @@ constexpr CountColumn TotalColumns[] = {
     {"cutPackets", &NetReportNoteTotals::cutPackets},
     {"guardedPackets", &NetReportNoteTotals::guardedPackets},
     {"unreadableNotes", &NetReportNoteTotals::unreadableNotes},
+    {"unreadableNames", &NetReportNoteTotals::unreadableNames},
     {"stateBytes", &NetReportNoteTotals::stateBytes},
     {"explainedStateBytes", &NetReportNoteTotals::explainedStateBytes},
     {"messageBytes", &NetReportNoteTotals::messageBytes},
@@ -68,6 +70,7 @@ constexpr TypeColumn TypeColumns[] = {
 
 bool NetReportFrames::Next() noexcept {
     hasNote = false;
+    isNoteBad = false;
     note = {};
     message = {};
     fragment = 0;
@@ -75,11 +78,15 @@ bool NetReportFrames::Next() noexcept {
     content = {};
     contentBits = 0;
     if (!frames_.Next(frame)) {
+        for (; hasPending_; Advance()) {
+            ++strayNotes;
+        }
+
         return false;
     }
 
-    while (hasPending_ && pendingOffset_ < frame.byteOffset) {
-        Advance();
+    for (; hasPending_ && pendingOffset_ < frame.byteOffset; Advance()) {
+        ++strayNotes;
     }
 
     if (hasPending_ && pendingOffset_ == frame.byteOffset) {
@@ -91,12 +98,16 @@ bool NetReportFrames::Next() noexcept {
     content = frame.content;
     contentBits = content.Size() * NetBitsPerByte;
     if (!IsMessage()) {
+        // 캡처는 다른 frame에 쪽지를 적지 않는다.
+        isNoteBad = hasNote && frame.kind != NetFrameKind::State && frame.kind != NetFrameKind::Rpc;
+        hasNote = hasNote && !isNoteBad;
         return true;
     }
 
     NetBitReader bits(frame.content);
     NetMessageHead head;
     if (!head.Read(bits)) {
+        isNoteBad = hasNote;
         hasNote = false;
         return true;
     }
@@ -105,7 +116,8 @@ bool NetReportFrames::Next() noexcept {
     fragmentCount = head.fragmentCount;
     const usize rest = bits.RemainingBits() / NetBitsPerByte;
     content = frame.content.Slice(frame.content.Size() - rest, rest);
-    hasNote = hasNote && message.Read(note);
+    isNoteBad = hasNote && (!message.Read(note) || message.byteCount > NetMaxReliableMessageBytes);
+    hasNote = hasNote && !isNoteBad;
     contentBits = hasNote ? usize{message.byteCount} * NetBitsPerByte : rest * NetBitsPerByte;
     return true;
 }
@@ -134,7 +146,8 @@ StringView NetReportMemberName(const NetSchemaNames* names, const NetStateNote& 
 
 NetReportNotes::NetReportNotes() noexcept
     : types(NetAllocator()), members(NetAllocator()), typeRows_(NetAllocator()),
-      memberRows_(NetAllocator()), seen_(NetAllocator()), periods_(NetAllocator()) {
+      memberRows_(NetAllocator()), seen_(NetAllocator()), periods_(NetAllocator()),
+      periodRows_(NetAllocator()) {
 }
 
 Result<void> NetReportNotes::TryCollect(const NetReportModel& model) noexcept {
@@ -147,6 +160,7 @@ Result<void> NetReportNotes::TryCollect(const NetReportModel& model) noexcept {
         totalNs += period.lastNs - period.firstNs;
     }
 
+    totals.unreadableNames = model.unreadableNames;
     totals.connections = periods_.Size();
     totals.connectionSeconds = RelativeSeconds(totalNs, 0);
     Sort();
@@ -171,17 +185,19 @@ void NetReportNotes::AddPacket(const NetReportModel& model,
     while (frames.Next()) {
         AddFrame(model.NamesOf(packet), packet.connection, frames);
     }
+
+    totals.unreadableNotes += frames.strayNotes;
 }
 
 void NetReportNotes::NoteTime(const NetCapturedPacket& packet) noexcept {
-    for (Period& period : periods_) {
-        if (period.connection == packet.connection) {
-            period.lastNs = packet.timeNs; // 시각 차례로 온다
-            return;
-        }
+    const auto row = periodRows_.FindOrAdd(packet.connection, static_cast<uint32>(periods_.Size()));
+    if (row && row.Value().outcome == InsertOutcome::AlreadyPresent) {
+        periods_[*row.Value().value].lastNs = packet.timeNs; // 시각 차례로 온다
+        return;
     }
 
-    if (!periods_.TryPushBack(Period{packet.connection, packet.timeNs, packet.timeNs})) {
+    if (!row || !periods_.TryPushBack(Period{packet.timeNs, packet.timeNs})) {
+        periodRows_.Erase(packet.connection);
         isOutOfMemory_ = true;
     }
 }
@@ -196,6 +212,7 @@ void NetReportNotes::AddFrame(const NetSchemaNames* names, uint32 connection,
         totals.stateBytes += byteCount;
     }
 
+    totals.unreadableNotes += frames.isNoteBad ? 1 : 0;
     if (!frames.hasNote) {
         return;
     }
@@ -465,13 +482,19 @@ void WriteNoteTables(const NetReportNotes& notes, uint32 top, TextReport& report
                 totals.resentMessageBytes);
     report.Line("  {} connections, {:.3f} connection seconds", totals.connections,
                 totals.connectionSeconds);
+    if (totals.unreadableNames != 0) {
+        report.Line("  {} name tables are damaged or beyond the size limit: what they name is "
+                    "(unknown)",
+                    totals.unreadableNames);
+    }
+
     report.Line("");
     report.Line("types (records, creates, destroys, bits, field bits, RPC bits, head bits, bits "
                 "each, bits sent again)");
     report.Line("  RPC bits are apart from head bits here. net.top counts them in the head");
     for (usize index = 0; index < notes.types.Size() && index < top; ++index) {
         const NetReportType& type = notes.types[index];
-        report.Line("  {} {} {} {} {} {} {} {} {:.1f} {}", Printable(type.name), type.records,
+        report.Line("  {} {} {} {} {} {} {} {} {} {}", Printable(type.name), type.records,
                     type.creates, type.destroys, type.bits, type.fieldBits, type.rpcBits,
                     type.headBits, type.BitsEach(), type.resentBits);
     }
@@ -484,9 +507,9 @@ void WriteNoteTables(const NetReportNotes& notes, uint32 top, TextReport& report
     report.Line("fields and RPCs (count, bits, bits each), part of the records above");
     for (usize index = 0; index < notes.members.Size() && index < top; ++index) {
         const NetReportMember& member = notes.members[index];
-        report.Line("  {} {}{}{} {} {} {:.1f}", member.isRpc ? "rpc" : "field",
-                    Printable(member.type), member.type.IsEmpty() ? "" : " ",
-                    Printable(member.name), member.count, member.bits, member.BitsEach());
+        report.Line("  {} {}{}{} {} {} {}", member.isRpc ? "rpc" : "field", Printable(member.type),
+                    member.type.IsEmpty() ? "" : " ", Printable(member.name), member.count,
+                    member.bits, member.BitsEach());
     }
 
     if (notes.members.Size() > top) {

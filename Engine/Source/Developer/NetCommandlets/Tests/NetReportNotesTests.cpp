@@ -145,9 +145,20 @@ public:
         ack.mask[0] = mask;
         ack.Write(body.packet.BeginFrame(NetFrameKind::Ack));
         CHECK(body.packet.EndFrame());
-        NetCapturedPacket packet = Next(body);
+        NetCapturedPacket packet = Next(body.packet.Body());
         packet.direction = NetCaptureDirection::Received;
         packet.number = received_++;
+        writer.AddPacket(packet);
+    }
+
+    // 본문과 쪽지를 그대로 담는다. 틀린 것을 만들 때 쓴다.
+    void Raw(Span<const uint8> body, Span<const uint8> notes) noexcept {
+        NetCapturedPacket packet = Next(body);
+        packet.direction = NetCaptureDirection::Sent;
+        packet.number = number++;
+        packet.isNotesCut = isCut;
+        packet.notes = isCut ? Span<const uint8>() : notes;
+        packet.names = isCut ? nullptr : names == nullptr ? &worlds_[world] : names;
         writer.AddPacket(packet);
     }
 
@@ -167,6 +178,8 @@ public:
     uint32 connection = 4;
     // 이름 표다. 0이나 1이다.
     uint32 world = 0;
+    // 있으면 world 대신 쓴다. Finish까지 살아 있어야 한다.
+    const NetCaptureNames* names = nullptr;
     uint64 timeMs = 100;
     uint64 number = 0;
     bool isCut = false;
@@ -177,25 +190,19 @@ private:
         NetPacketWriter packet{Span<uint8>(bytes), NetMaxPacketItems};
     };
 
-    NetCapturedPacket Next(const Body& body) noexcept {
+    NetCapturedPacket Next(Span<const uint8> body) noexcept {
         NetCapturedPacket packet;
         packet.connection = connection;
         packet.timeNs = timeMs * Millisecond;
         packet.tick = static_cast<uint32>(timeMs);
-        packet.body = body.packet.Body();
+        packet.body = body;
         packet.datagramBytes = static_cast<uint16>(packet.body.Size() + 29);
         timeMs += 10;
         return packet;
     }
 
     void Send(const Body& body, Span<const uint8> notes) noexcept {
-        NetCapturedPacket packet = Next(body);
-        packet.direction = NetCaptureDirection::Sent;
-        packet.number = number++;
-        packet.isNotesCut = isCut;
-        packet.notes = isCut ? Span<const uint8>() : notes;
-        packet.names = isCut ? nullptr : &worlds_[world];
-        writer.AddPacket(packet);
+        Raw(body.packet.Body(), notes);
     }
 
     NetCaptureNames worlds_[2];
@@ -347,6 +354,163 @@ TEST(NetReportNotes_TellsWhatIsMissing) {
     silent.State([](NetStateNoteWriter&) noexcept {});
     const String none = Report(silent.Finish(), {.showNotes = true});
     CHECK(Holds(none.View(), "does not tell objects, fields and RPCs apart"));
+}
+
+// 읽지 못한 쪽지는 모두 센다. 상태 frame이 아닌 것의 쪽지를 상태의 설명으로 세지 않는다.
+TEST(NetReportNotes_EveryDamagedNoteIsCounted) {
+    Recorder recorder;
+    recorder.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items); });
+    uint8 bytes[64] = {};
+    NetPacketWriter message{Span<uint8>(bytes), NetMaxPacketItems};
+    NetBitWriter& bits = message.BeginFrame(NetFrameKind::Message);
+    NetMessageHead{.sequence = 5, .fragment = 0, .fragmentCount = 1}.Write(bits);
+    bits.WriteBits(0xFF, 8);
+    REQUIRE(message.EndFrame());
+    Array<uint8> record(NetAllocator());
+    NetStateNoteWriter items(record);
+    items.AddRecord({.start = 0, .bits = 0, .object = NetObjectId(7, 3), .schema = Door});
+    const auto add = [&](const NetPacketWriter& body, uint32 offset,
+                         Span<const uint8> note) noexcept {
+        NetPacketNotes notes;
+        notes.Add(offset, note);
+        recorder.Raw(body.Body(), notes.View());
+    };
+    add(message, 0, Span<const uint8>(bytes, 4)); // 메시지의 머리가 잘렸다
+    add(message, 1, record.View());               // frame의 시작이 아니다
+    uint8 head[NetMessageNoteHead::ByteCount];
+    NetMessageNoteHead{.sequence = 5, .byteCount = 0x2000'0002}.Write(head);
+    Array<uint8> huge(NetAllocator());
+    REQUIRE((huge.TryAppend(Span<const uint8>(head)) && huge.TryAppend(record.View())));
+    add(message, 0, huge.View()); // 메시지가 낼 수 없는 크기다
+    uint8 ackBytes[64] = {};
+    NetPacketWriter ack{Span<uint8>(ackBytes), NetMaxPacketItems};
+    NetAckFrame{}.Write(ack.BeginFrame(NetFrameKind::Ack));
+    REQUIRE(ack.EndFrame());
+    add(ack, 0, record.View()); // 쪽지를 적지 않는 frame이다
+    const Span<const uint8> file = recorder.Finish();
+    const String text = Report(file, {.showNotes = true});
+    CHECK(Holds(text.View(), "0 cut, 4 unreadable frames"));
+    CHECK(Holds(text.View(), "explained: 33 of 33 state B (100.00%), 0 of "));
+    CHECK(Holds(text.View(), "  Door 1 0 0 100 "));
+    for (const uint64 number : {uint64{1}, uint64{3}, uint64{4}}) {
+        CHECK(Holds(Report(file, {.showPacket = true, .packetNumber = number}).View(),
+                    "    the rest of the notes is unreadable\n"));
+    }
+}
+
+// 앞부분을 온전한 것처럼 보이지 않는다.
+TEST(NetReportNotes_AnObjectTellsItsDamagedNotes) {
+    Recorder recorder;
+    recorder.State([](NetStateNoteWriter& items) noexcept {
+        UpdateDoor(items);
+        items.AddRecord({.start = 200, .bits = 999, .object = NetObjectId(1, 0), .schema = Door});
+    });
+    const Span<const uint8> file = recorder.Finish();
+    NetReportOptions options;
+    options.showObject = true;
+    options.objectIndex = 7;
+    CHECK(Holds(Report(file, options).View(), "    the rest of the notes is unreadable\n"));
+    options.format = NetReportFormat::Csv;
+    CHECK(Holds(Report(file, options).View(),
+                "4,1,0.000,100,0,unknown,,,,damaged,,,\"the rest of the notes is unreadable\"\n"));
+    options.format = NetReportFormat::Json;
+    const String json = Report(file, options);
+    JsonDocument document(NetAllocator());
+    REQUIRE(document.Parse(json.View()).Succeeded());
+    CHECK(document.Root().At(0).Find("notesUnreadable").GetBool());
+    CHECK(Holds(Report(file, {.format = NetReportFormat::Csv, .showPacket = true}).View(),
+                "4,sent,0,0,,damaged,\"the rest of the notes is unreadable\"\n"));
+
+    Recorder broken;
+    const uint8 garbage[] = {0xFF, 0xFF, 0xFF};
+    broken.isCut = true;
+    broken.Raw(Span<const uint8>(garbage), {});
+    CHECK(
+        Holds(Report(broken.Finish(), {.format = NetReportFormat::Csv, .showPacket = true}).View(),
+              "4,sent,0,,,malformed,\"after "));
+}
+
+// 클라이언트가 비운 순번도 그 객체의 것이다.
+TEST(NetReportNotes_AnObjectShowsItsEmptySequences) {
+    Recorder recorder;
+    recorder.State(
+        [](NetStateNoteWriter& items) noexcept {
+            items.AddRpc({.start = 4,
+                          .bits = 12,
+                          .object = NetObjectId(7, 3),
+                          .isLoose = true,
+                          .isReliable = true,
+                          .isEmpty = true});
+        },
+        NetFrameKind::Rpc);
+    const Span<const uint8> file = recorder.Finish();
+    CHECK(Holds(Report(file, {.showObject = true, .objectIndex = 7}).View(),
+                "    4+12 reliable (empty sequence) on 7.3\n"));
+    const String json =
+        Report(file, {.format = NetReportFormat::Json, .showObject = true, .objectIndex = 7});
+    JsonDocument document(NetAllocator());
+    REQUIRE(document.Parse(json.View()).Succeeded());
+    const JsonValue item = document.Root().At(0).Find("notes").At(0);
+    CHECK(item.Find("object").TryGetUInt64().Value() == 7);
+    CHECK(!document.Root().At(0).Find("notesUnreadable").GetBool());
+}
+
+// 이름 표의 번호는 월드의 차례가 아니다. 연결의 월드는 시각 차례로 나온다.
+TEST(NetReportNotes_WorldsComeInTimeOrder) {
+    Recorder recorder;
+    recorder.world = 1; // 이 월드의 표가 파일의 1번이 된다
+    recorder.timeMs = 500;
+    recorder.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items, 1); });
+    recorder.AddConnection(6);
+    recorder.connection = 6;
+    recorder.world = 0;
+    recorder.timeMs = 100;
+    recorder.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items); });
+    recorder.world = 1;
+    recorder.timeMs = 600;
+    recorder.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items, 1); });
+    const String text = Report(recorder.Finish(), {.showObject = true, .objectIndex = 7});
+    const usize early = text.View().Find("connection #6 world 2", StringComparison::CaseSensitive);
+    const usize late = text.View().Find("connection #6 world 1", StringComparison::CaseSensitive);
+    CHECK((early != IndexNone && late != IndexNone && early < late));
+}
+
+// 푸는 이름 표의 합에 상한이 있고, 같은 내용은 하나로 친다.
+TEST(NetReportNotes_NameTablesHaveALimit) {
+    const auto garbageOf = [](uint8 first) noexcept {
+        Array<uint8> bytes(NetAllocator());
+        CHECK(bytes.TryResize(NetMaxCaptureNamesBytes));
+        bytes[0] = first;
+        bytes[3] = 0xFF; // 타입의 수가 틀렸다
+        return bytes;
+    };
+    const NetCaptureNames first(garbageOf(1));
+    const NetCaptureNames second(garbageOf(2));
+    const NetCaptureNames same(MakeNames(false));
+    const NetCaptureNames late(MakeNames(true));
+    Recorder recorder;
+    const auto update = [](NetStateNoteWriter& items) noexcept { UpdateDoor(items); };
+    recorder.State(update);
+    for (const NetCaptureNames* names : {&first, &second, &same}) {
+        recorder.names = names;
+        recorder.State(update);
+    }
+
+    const String text = Report(recorder.Finish(), {.showNotes = true});
+    // 첫 표와 상한 안의 틀린 표 뒤에 둘째는 넘치지만, 첫 표와 같은 것은 읽힌다.
+    CHECK(Holds(text.View(), "  2 name tables are damaged or beyond the size limit"));
+    CHECK(Holds(text.View(), "  Door 2 0 0 200 "));
+    CHECK(Holds(text.View(), "  (unknown) 2 0 0 200 "));
+
+    Recorder full;
+    for (const NetCaptureNames* names : {&first, &second, &late}) {
+        full.names = names;
+        full.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items, 1); });
+    }
+
+    const String beyond = Report(full.Finish(), {.showNotes = true});
+    CHECK(Holds(beyond.View(), "  3 name tables are damaged or beyond the size limit"));
+    CHECK(Holds(beyond.View(), "  (unknown) 3 0 0 300 "));
 }
 
 // 이름 표가 틀려도 나머지는 읽는다.
@@ -609,6 +773,38 @@ TEST(NetReportNotes_DifferencesAreExplained) {
               .Error() == ErrorCode::InvalidArgument);
 }
 
+// 조각 0이 밀려난 메시지만 있으면 수를 모르므로 평균도 모른다. 0으로 견주지 않는다.
+TEST(NetReportNotes_UnknownAveragesAreNotZero) {
+    Recorder first;
+    first.Chunk(5, 1, 2, 80);
+    first.State([](NetStateNoteWriter& items) noexcept { UpdateDoor(items); });
+    Recorder second;
+    second.Chunk(5, 0, 2, 120);
+    second.State([](NetStateNoteWriter& items) noexcept {
+        items.AddRecord({.start = 0, .bits = 90, .object = NetObjectId(7, 3), .schema = Door});
+    });
+    const Span<const uint8> before = first.Finish();
+    const Span<const uint8> now = second.Finish();
+    CHECK(Holds(Report(before, {.showNotes = true}).View(), "  Lamp 0 0 0 640 0 0 0 - 0\n"));
+    const String text = Report(now, {.showDiff = true, .before = before});
+    CHECK(Holds(text.View(), "  Lamp - 1500.0 unknown\n"));
+    // 모르는 것이 달라진 것보다 앞에 오지 않는다.
+    CHECK(text.View().Find("  Door 100.0 90.0 -10.0%", StringComparison::CaseSensitive) <
+          text.View().Find("  Lamp - ", StringComparison::CaseSensitive));
+    const String csv =
+        Report(now, {.format = NetReportFormat::Csv, .showDiff = true, .before = before});
+    CHECK(Holds(csv.View(), "type,\"Lamp\",\"\",,,,1500.000\n"));
+    CHECK(Holds(csv.View(), "warning,\"a capture is shorter than one connection second: bytes per "
+                            "second are not compared\",\"\",,,,\n"));
+    const String json =
+        Report(now, {.format = NetReportFormat::Json, .showDiff = true, .before = before});
+    JsonDocument document(NetAllocator());
+    REQUIRE(document.Parse(json.View()).Succeeded());
+    const JsonValue lamp = document.Root().Find("types").At(1);
+    CHECK(lamp.Find("name").GetString() == StringView("Lamp"));
+    CHECK((!lamp.Find("earlierBitsEach").IsValid() && lamp.Find("laterBitsEach").IsValid()));
+}
+
 // 남이 준 JSON도 읽는다. 빠지거나 틀린 것은 오류고, 메모리가 없으면 그렇다고 한다.
 TEST(NetReportNotes_WrongReportsAreErrors) {
     Recorder recorder;
@@ -624,6 +820,9 @@ TEST(NetReportNotes_WrongReportsAreErrors) {
         return written ? ErrorCode::None : written.Error();
     };
     CHECK(errorOf(json.View()) == ErrorCode::None);
+    StringBuilder<> marked(NetAllocator()); // Windows의 셸이 저장한 것이다
+    REQUIRE((marked.TryAppend("\xEF\xBB\xBF") && marked.TryAppend(json.View())));
+    CHECK(errorOf(marked.View()) == ErrorCode::None);
     for (const StringView wrong :
          {StringView("{"), StringView("{}"), StringView("{\"notes\": 3}"),
           StringView("{\"notes\": {}}"), StringView("  "), StringView("")}) {
@@ -652,13 +851,17 @@ TEST(NetReportNotes_WrongReportsAreErrors) {
     }
 
     SystemAllocator system;
-    const NetReportOptions kinds[] = {{},
-                                      {.format = NetReportFormat::Json},
-                                      {.showObject = true, .objectIndex = 7},
-                                      {.showPacket = true, .packetNumber = 0},
-                                      {.showDiff = true, .before = BytesOf(json)},
-                                      {.showDiff = true, .before = file}};
+    const NetReportOptions kinds[] = {
+        {},
+        {.format = NetReportFormat::Json},
+        {.showObject = true, .objectIndex = 7},
+        {.showPacket = true, .packetNumber = 0},
+        {.format = NetReportFormat::Json, .showPacket = true},
+        {.format = NetReportFormat::Csv, .showDiff = true, .before = file},
+        {.showDiff = true, .before = BytesOf(json)},
+        {.showDiff = true, .before = file}};
     for (const NetReportOptions& options : kinds) {
+        const String whole = Report(file, options);
         bool isDone = false;
         for (uint64 attempt = 1; !isDone; ++attempt) {
             REQUIRE(attempt < 2'000);
@@ -668,7 +871,10 @@ TEST(NetReportNotes_WrongReportsAreErrors) {
             failing.FailOnAttempt(attempt);
             const auto written = WriteNetReport(file, options, ignored);
             isDone = failing.Attempts() < attempt;
-            CHECK((written || (!isDone && written.Error() == ErrorCode::OutOfMemory)));
+            failing.DisableFailure();
+            // 잘린 보고를 온전한 것처럼 내지 않는다.
+            CHECK((written ? ignored.View() == whole.View()
+                           : !isDone && written.Error() == ErrorCode::OutOfMemory));
         }
     }
 }

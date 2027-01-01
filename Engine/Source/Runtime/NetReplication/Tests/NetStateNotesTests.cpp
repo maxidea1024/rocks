@@ -269,6 +269,14 @@ TEST(NetStateNotes_WrongNotesAreRefused) {
     }
 }
 
+// 내용이 아무리 길다고 해도 자리는 32 bit를 넘지 않는다.
+TEST(NetStateNotes_PlacesDoNotWrap) {
+    const uint8 note[] = {0x81, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1, 5, 1, 1};
+    NetStateNoteReader reader(Span<const uint8>(note), usize{1} << 33);
+    NetStateNote item;
+    CHECK((!reader.Next(item) && reader.HasFailed()));
+}
+
 TEST(NetStateNotes_WithoutMemoryTheWriterSaysSo) {
     SystemAllocator system;
     NFailAllocator failing(system);

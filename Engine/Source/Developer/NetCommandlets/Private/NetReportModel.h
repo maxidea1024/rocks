@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Text/StringView.h>
 #include <NetReplication/NetSchemaNames.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetFrameReader.h>
@@ -47,10 +49,18 @@ public:
     static constexpr uint32 SizeBucketBytes = 100;
     static constexpr uint32 SizeBucketCount = 12;
 
+    // 푸는 이름 표의 합이다. 푼 표는 몇십 배가 되므로 틀린 파일이 메모리를 다 쓰지 않게 한다.
+    // 내용이 같은 표는 하나로 친다.
+    static constexpr usize MaxNamesBytes = 2 * NetMaxCaptureNamesBytes;
+
     explicit NetReportModel(uint32 connectionFilter) noexcept;
 
     // 오류는 TryReadNetCapture와 같고, OutOfMemory.
     Result<void> TryRead(Span<const uint8> file) noexcept;
+
+    // TryRead 뒤에, 쪽지의 번호를 이름으로 푸는 보고만 부른다. 패킷이 가리키는 표만 푼다. 틀렸거나
+    // MaxNamesBytes를 넘긴 표는 unreadableNames에 세고 이어진다. 오류: OutOfMemory.
+    Result<void> TryReadNames() noexcept;
 
     uint64 StartNs() const noexcept {
         return startNs_;
@@ -60,11 +70,12 @@ public:
 
     NetReportConnection* FindConnection(uint32 id) noexcept;
 
-    // 쪽지의 번호를 푸는 표다. 쪽지가 없는 패킷이면 null이고, 틀린 표면 비어 있다.
+    // 쪽지의 번호를 푸는 표다. 쪽지가 없는 패킷이거나 풀지 못한 표면 null이다.
     const NetSchemaNames* NamesOf(const NetCapturedPacket& packet) const noexcept {
-        return packet.namesNumber != 0 && packet.namesNumber <= names_.Size()
-                   ? &names_[packet.namesNumber - 1]
-                   : nullptr;
+        const uint32 slot = packet.namesNumber != 0 && packet.namesNumber <= nameTables_.Size()
+                                ? nameTables_[packet.namesNumber - 1].slot
+                                : 0;
+        return slot == 0 ? nullptr : &names_[slot - 1];
     }
 
     // packets 가운데 index번째로 보낸 것의 결말이다.
@@ -84,6 +95,7 @@ public:
     uint64 frameCounts[2][NetFrameKindCount] = {};
     uint64 sizeBuckets[2][SizeBucketCount] = {};
     uint64 malformedPackets = 0;
+    uint64 unreadableNames = 0; // 패킷이 가리키는데 풀지 못한 표
 
 private:
     // 보낸 패킷 하나의 결말이다.
@@ -94,6 +106,13 @@ private:
         bool eliciting = false;
         bool delivered = false;
         bool isCovered = false; // ACK가 이 번호를 말했다
+    };
+
+    // 파일의 이름 표 하나다.
+    struct NameTable {
+        Span<const uint8> content;
+        bool isSeen = false;
+        uint32 slot = 0; // names_의 자리 + 1. 0이면 풀지 않았다
     };
 
     void OnBegin(const NetCaptureInfo& value) noexcept override;
@@ -113,7 +132,8 @@ private:
     void Check(bool stored) noexcept;
 
     Array<Sent> sent_;
-    Array<NetSchemaNames> names_; // 번호는 자리 + 1이다
+    Array<NameTable> nameTables_; // 번호는 자리 + 1이다
+    Array<NetSchemaNames> names_;
     uint64 startNs_ = 0;
     uint64 endNs_ = 0;
     uint32 filter_ = 0;

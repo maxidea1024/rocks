@@ -13,16 +13,19 @@ namespace rocks::net {
 //   NetStateNoteReader items(frames.note, frames.contentBits);
 //   for (NetStateNote item; items.Next(item);) { DescribeNoteItem(names, frames, item, text); }
 void DescribeNoteItem(const NetSchemaNames* names, const NetReportFrames& frames,
-                      const NetStateNote& item, StringBuilderBase& out) noexcept;
+                      const NetStateNote& item, ReportText& out) noexcept;
 
-// 같은 것을 객체 하나로 쓴다.
+// 같은 것을 JSON 객체 하나로 쓴다. 값을 만들다 난 오류는 report에 남는다.
 void WriteNoteItem(const NetSchemaNames* names, const NetReportFrames& frames,
-                   const NetStateNote& item, JsonWriter& json) noexcept;
+                   const NetStateNote& item, JsonWriter& json, TextReport& report) noexcept;
 
 const char* NoteKindName(NetNoteKind kind) noexcept;
 
-// 객체 하나의 레코드와 RPC를 연결과 월드마다 시각 차례로 쓴다(Docs/Design/GameNetworking 7.67절).
-// 오류: 그 객체의 쪽지가 없으면 NotFound, OutOfMemory.
+// 쪽지가 도중에 깨졌음을 알리는 글이다.
+inline constexpr const char* DamagedNotesText = "the rest of the notes is unreadable";
+
+// 객체 하나의 레코드와 RPC를 연결마다 시각 차례로 쓰고 월드가 바뀌면
+// 나눈다(Docs/Design/GameNetworking 7.67절). 오류: 그 객체의 쪽지가 없으면 NotFound, OutOfMemory.
 Result<void> WriteObject(const NetReportModel& model, const NetReportOptions& options,
                          StringBuilderBase& out) noexcept;
 

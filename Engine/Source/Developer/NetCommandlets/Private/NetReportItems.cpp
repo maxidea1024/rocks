@@ -20,19 +20,19 @@ const char* FateName(NetReportFate fate) noexcept {
 }
 
 // "0", 실행 중에 더한 것이면 "added 5", 모르면 "?"다.
-void AppendPart(StringBuilderBase& out, uint32 part) noexcept {
+void AppendPart(ReportText& out, uint32 part) noexcept {
     if (part == NetStateNote::Unknown) {
-        (void)out.TryAppend("?");
+        out.Append("?");
     } else if (part >= NetObjectReference::AddedPart) {
-        (void)out.TryAppendFormat("added {}", part - NetObjectReference::AddedPart);
+        out.Add("added {}", part - NetObjectReference::AddedPart);
     } else {
-        (void)out.TryAppendFormat("{}", part);
+        out.Add("{}", part);
     }
 }
 
 // 필드의 값이다. 이 조각에 없으면 거짓이고 아무것도 쓰지 않는다.
 bool AppendValue(const NetSchemaNames* names, const NetReportFrames& frames,
-                 const NetStateNote& item, StringBuilderBase& out) noexcept {
+                 const NetStateNote& item, ReportText& out) noexcept {
     const usize heldBits = frames.content.Size() * NetBitsPerByte;
     if (item.kind != NetNoteKind::Field || frames.fragment != 0 || item.start > heldBits ||
         item.bits > heldBits - item.start) {
@@ -41,9 +41,10 @@ bool AppendValue(const NetSchemaNames* names, const NetReportFrames& frames,
 
     const NetNamedType* type = names == nullptr ? nullptr : names->TypeAt(item.schema);
     if (type != nullptr && item.number < type->fields.Size()) {
-        (void)DescribeNetNoteValue(type->fields[item.number], item, frames.content, out);
+        out.Take(
+            DescribeNetNoteValue(type->fields[item.number], item, frames.content, out.Builder()));
     } else {
-        (void)DescribeNetNoteBits(item, frames.content, out);
+        out.Take(DescribeNetNoteBits(item, frames.content, out.Builder()));
     }
 
     return true;
@@ -66,8 +67,7 @@ bool IsAsked(const NetReportOptions& options, NetObjectId object) noexcept {
 bool HasObject(const NetReportOptions& options, const NetReportFrames& frames) noexcept {
     NetStateNoteReader items(frames.note, frames.contentBits);
     for (NetStateNote item; items.Next(item);) {
-        // 빈 순번에는 객체가 없다.
-        if (!(item.isEmpty && item.isLoose) && IsAsked(options, item.object)) {
+        if (IsAsked(options, item.object)) {
             return true;
         }
     }
@@ -100,12 +100,10 @@ Result<void> FindHits(const NetReportModel& model, const NetReportOptions& optio
         }
     }
 
+    // 패킷은 시각 차례고, 연결의 월드도 그 차례로 바뀐다. 표의 번호는 시각과 무관하다.
     algo::Sort(hits.View(), [](const Hit& left, const Hit& right) noexcept {
-        if (left.connection != right.connection) {
-            return left.connection < right.connection;
-        }
-
-        return left.world != right.world ? left.world < right.world : left.packet < right.packet;
+        return left.connection != right.connection ? left.connection < right.connection
+                                                   : left.packet < right.packet;
     });
     return Result<void>::Success();
 }
@@ -140,7 +138,8 @@ public:
 
         if (options_.format == NetReportFormat::Json) {
             (void)json_.EndArray();
-            return json_.Finish();
+            const auto written = json_.Finish();
+            return written ? report_.Finish() : written;
         }
 
         return report_.Finish();
@@ -161,7 +160,7 @@ private:
                     const NetReportFrames& frames) noexcept {
         const double second = RelativeSeconds(packet.timeNs, model_.StartNs());
         const bool isMessage = frames.IsMessage();
-        StringBuilder<64> message(NetAllocator());
+        ReportText message;
         if (options_.format == NetReportFormat::Json) {
             (void)json_.BeginObject();
             Field(json_, "connection", uint64{hit.connection});
@@ -180,33 +179,35 @@ private:
             (void)json_.BeginArray();
         } else if (options_.format == NetReportFormat::Text) {
             if (isMessage) {
-                (void)message.TryAppendFormat(", message {} part {}/{}", frames.message.sequence,
-                                              frames.fragment + 1, frames.fragmentCount);
+                message.Add(", message {} part {}/{}", frames.message.sequence, frames.fragment + 1,
+                            frames.fragmentCount);
             }
 
             report_.Line("  {:.3f} s tick {} packet {} {}{}", second, packet.tick, packet.number,
                          FateName(hit.fate), message.View());
         } else if (isMessage) {
-            (void)message.TryAppendFormat("{},{},{}", frames.message.sequence, frames.fragment + 1,
-                                          frames.fragmentCount);
+            message.Add("{},{},{}", frames.message.sequence, frames.fragment + 1,
+                        frames.fragmentCount);
         } else {
-            (void)message.TryAppend(",,");
+            message.Append(",,");
         }
 
+        report_.Check(message);
         const NetSchemaNames* names = model_.NamesOf(packet);
         NetStateNoteReader items(frames.note, frames.contentBits);
         for (NetStateNote item; items.Next(item);) {
-            if ((item.isEmpty && item.isLoose) || !IsAsked(options_, item.object)) {
+            if (!IsAsked(options_, item.object)) {
                 continue;
             }
 
             if (options_.format == NetReportFormat::Json) {
-                WriteNoteItem(names, frames, item, json_);
+                WriteNoteItem(names, frames, item, json_, report_);
                 continue;
             }
 
-            StringBuilder<> detail(NetAllocator());
+            ReportText detail;
             DescribeNoteItem(names, frames, item, detail);
+            report_.Check(detail);
             if (options_.format == NetReportFormat::Text) {
                 report_.Line("    {}+{} {}", item.start, item.bits, detail.View());
             } else {
@@ -218,7 +219,14 @@ private:
 
         if (options_.format == NetReportFormat::Json) {
             (void)json_.EndArray();
+            BoolField(json_, "notesUnreadable", items.HasFailed());
             (void)json_.EndObject();
+        } else if (items.HasFailed() && options_.format == NetReportFormat::Text) {
+            report_.Line("    {}", DamagedNotesText);
+        } else if (items.HasFailed()) {
+            report_.Line("{},{},{:.3f},{},{},{},{},damaged,,,\"{}\"", hit.connection, hit.world,
+                         second, packet.tick, packet.number, FateName(hit.fate), message.View(),
+                         DamagedNotesText);
         }
     }
 
@@ -244,37 +252,40 @@ const char* NoteKindName(NetNoteKind kind) noexcept {
 }
 
 void DescribeNoteItem(const NetSchemaNames* names, const NetReportFrames& frames,
-                      const NetStateNote& item, StringBuilderBase& out) noexcept {
+                      const NetStateNote& item, ReportText& out) noexcept {
     switch (item.kind) {
     case NetNoteKind::Record:
-        (void)out.TryAppendFormat("{} {}.{} ", ActionName(item.action), item.object.Index(),
-                                  item.object.Generation());
-        AppendPrintable(out, NetReportTypeName(names, item.schema));
-        (void)out.TryAppend(item.isController ? ", to its controller" : "");
+        out.Add("{} {}.{} ", ActionName(item.action), item.object.Index(),
+                item.object.Generation());
+        out.Add("{}", Printable(NetReportTypeName(names, item.schema)));
+        out.Append(item.isController ? ", to its controller" : "");
         break;
     case NetNoteKind::Part:
-        (void)out.TryAppend("part ");
+        out.Append("part ");
         AppendPart(out, item.part);
-        (void)out.TryAppend(" ");
-        AppendPrintable(out, NetReportTypeName(names, item.schema));
+        out.Append(" ");
+        out.Add("{}", Printable(NetReportTypeName(names, item.schema)));
         break;
     case NetNoteKind::Field: {
-        AppendPrintable(out, NetReportMemberName(names, item));
-        StringBuilder<> value(NetAllocator());
+        out.Add("{}", Printable(NetReportMemberName(names, item)));
+        ReportText value;
         if (AppendValue(names, frames, item, value)) {
-            (void)out.TryAppend(" = ");
-            AppendPrintable(out, value.View());
+            out.Add(" = {}", Printable(value.View()));
+            out.Take(value.Error() == ErrorCode::None ? Result<void>::Success()
+                                                      : Result<void>::Failure(value.Error()));
         }
 
         break;
     }
     default:
-        (void)out.TryAppend(item.isReliable ? "reliable " : "unreliable ");
-        AppendPrintable(out, NetReportMemberName(names, item));
-        if (item.isLoose && !item.isEmpty) {
-            (void)out.TryAppendFormat(" on {}.{} part ", item.object.Index(),
-                                      item.object.Generation());
-            AppendPart(out, item.part);
+        out.Append(item.isReliable ? "reliable " : "unreliable ");
+        out.Add("{}", Printable(NetReportMemberName(names, item)));
+        if (item.isLoose) {
+            out.Add(" on {}.{}", item.object.Index(), item.object.Generation());
+            if (!item.isEmpty) {
+                out.Append(" part ");
+                AppendPart(out, item.part);
+            }
         }
 
         break;
@@ -282,15 +293,13 @@ void DescribeNoteItem(const NetSchemaNames* names, const NetReportFrames& frames
 }
 
 void WriteNoteItem(const NetSchemaNames* names, const NetReportFrames& frames,
-                   const NetStateNote& item, JsonWriter& json) noexcept {
+                   const NetStateNote& item, JsonWriter& json, TextReport& report) noexcept {
     (void)json.BeginObject();
     Field(json, "kind", StringView(NoteKindName(item.kind)));
     Field(json, "startBit", uint64{item.start});
     Field(json, "bits", uint64{item.bits});
-    if (!(item.isEmpty && item.isLoose)) {
-        Field(json, "object", uint64{item.object.Index()});
-        Field(json, "generation", uint64{item.object.Generation()});
-    }
+    Field(json, "object", uint64{item.object.Index()});
+    Field(json, "generation", uint64{item.object.Generation()});
 
     if (!item.isEmpty) {
         Field(json, "type", NetReportTypeName(names, item.schema));
@@ -314,10 +323,12 @@ void WriteNoteItem(const NetSchemaNames* names, const NetReportFrames& frames,
         BoolField(json, "reliable", item.isReliable);
     }
 
-    StringBuilder<> value(NetAllocator());
+    ReportText value;
     if (AppendValue(names, frames, item, value)) {
         Field(json, "value", value.View());
     }
+
+    report.Check(value);
 
     (void)json.EndObject();
 }

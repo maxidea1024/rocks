@@ -28,7 +28,10 @@ public:
     // frame 하나와 그것의 쪽지다. 쪽지에서 메시지의 머리는 떼어 message에 둔다.
     NetFrameView frame;
     bool hasNote = false;
+    bool isNoteBad = false; // 쪽지가 있으나 이 frame의 것으로 읽을 수 없다
     Span<const uint8> note;
+    // 지금까지 지나친, 어느 frame의 시작도 아닌 자리의 쪽지다.
+    uint32 strayNotes = 0;
     NetMessageNoteHead message{};
     uint32 fragment = 0;
     uint32 fragmentCount = 1;
@@ -71,10 +74,12 @@ struct NetReportType {
     uint64 headBits = 0;
     uint64 resentBits = 0;
 
-    double BitsEach() const noexcept {
-        return records == 0 ? 0.0
-                            : static_cast<double>(fieldBits + rpcBits + headBits) /
-                                  static_cast<double>(records);
+    // 조각 0이 캡처에서 밀려난 메시지의 것만 있으면 수를 몰라 평균이 없다.
+    OptionalNumber BitsEach() const noexcept {
+        return records == 0
+                   ? OptionalNumber{}
+                   : OptionalNumber{true, static_cast<double>(fieldBits + rpcBits + headBits) /
+                                              static_cast<double>(records)};
     }
 };
 
@@ -86,8 +91,10 @@ struct NetReportMember {
     uint64 count = 0;
     uint64 bits = 0;
 
-    double BitsEach() const noexcept {
-        return count == 0 ? 0.0 : static_cast<double>(bits) / static_cast<double>(count);
+    OptionalNumber BitsEach() const noexcept {
+        return count == 0
+                   ? OptionalNumber{}
+                   : OptionalNumber{true, static_cast<double>(bits) / static_cast<double>(count)};
     }
 };
 
@@ -96,7 +103,8 @@ struct NetReportNoteTotals {
     uint64 notedPackets = 0;
     uint64 cutPackets = 0;
     uint64 guardedPackets = 0;  // 받은 것도 센다
-    uint64 unreadableNotes = 0; // frame의 수
+    uint64 unreadableNotes = 0; // 쪽지 하나가 frame 하나의 것이다
+    uint64 unreadableNames = 0; // 풀지 못한 이름 표의 수
     // State와 Rpc frame, Message frame의 byte와 그 가운데 쪽지가 설명하는 것이다.
     uint64 stateBytes = 0;
     uint64 explainedStateBytes = 0;
@@ -161,7 +169,6 @@ private:
     };
 
     struct Period {
-        uint32 connection = 0;
         uint64 firstNs = 0;
         uint64 lastNs = 0;
     };
@@ -179,6 +186,7 @@ private:
     HashMap<MemberKey, uint32, MemberHash> memberRows_;
     HashSet<FragmentKey, FragmentHash> seen_;
     Array<Period> periods_;
+    HashMap<uint32, uint32> periodRows_;
     bool isOutOfMemory_ = false;
 };
 
