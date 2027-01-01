@@ -1646,6 +1646,31 @@ TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
                   (sameManager ? lease->Object() : ObjectHandle{}));
             auto* scene = game.world->GetSubsystem<RenderSceneSubsystem>();
             CHECK(scene->PendingPrimitives() == 0 && scene->LivePrimitives() == 1);
+
+            // 입자 메시 칸도 같은 규칙이다(Docs/Design/Plume/10-Renderers/
+            // 10.21-Pu7eRenderConnection.ko.md 10.21.3절): 같은 manager면 lease 판으로 메시 행과
+            // 같은 캐시 항목, 아니면 lease를 줘도 장면이 null 판으로 바꾼다.
+            auto box = game.world->AddComponent<BoxComponent>(actor);
+            REQUIRE(box);
+            render::RenderLocalBounds bounds;
+            bounds.extent = Vec3d(1.0, 1.0, 1.0);
+            bounds.sphereRadius = 2.0;
+            auto particles = scene->AddParticlePrimitive(box.Value(), bounds);
+            REQUIRE(particles);
+            REQUIRE(!particles.Value().IsNull());
+            resources.lastMeshKey = RenderMeshKey{};
+            const ParticleMeshKey meshes[] = {{FixedId(MeshA), 0, lease}};
+            const ParticleResourceGroup groups[] = {{{}, {}, meshes}};
+            REQUIRE(scene->SetParticleResources(particles.Value(), groups));
+            CHECK(resources.lastMeshKey.asset == FixedId(MeshA));
+            CHECK(resources.lastMeshKey.version ==
+                  (sameManager ? lease->Object() : ObjectHandle{}));
+            scene->RemovePrimitive(particles.Value());
+            (void)arena.Reset();
+            connection.Update();
+            RenderSceneFrame frame;
+            REQUIRE(connection.BuildFrame(arena, nullptr, nullptr, frame));
+            connection.Commit(true);
             game.CloseWorld();
         }
 

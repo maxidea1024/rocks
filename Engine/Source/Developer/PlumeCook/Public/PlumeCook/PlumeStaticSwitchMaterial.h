@@ -13,7 +13,7 @@ namespace rocks {
 //
 // - Describe: 대표 타입 MaterialInstance, 원본 Hard·Build 의존, 태그 MaterialParentTagKey·
 //   MaterialStaticVariantTagKey(DescribeMaterialDerivedInstance). 값이 정규형이 아니거나 정점
-//   입력을 모르면(지금은 PlumeSprite만 — PU7e가 Ribbon·Mesh를 더한다) InvalidArgument다.
+//   입력을 모르면(PlumeSprite·PlumeRibbon·PlumeMesh가 아니면) InvalidArgument다.
 // - Build: 부모를 잇고, 원본의 static switch 매개변수 가운데 이름이 같은 것(ASCII 대소문자
 // 무시)마다
 //   값을 덮는다(기본값과 같아도 덮는다). 머티리얼에 없는 이름은 Warning 로그 한 줄이다(UE는 말없이

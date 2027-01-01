@@ -66,11 +66,12 @@ public:
 
     // values는 포트 객체 값의 사본이다. allocator는 인스턴스 수정 사본을 잡는다(모듈 기본 — 시험은
     // 실패 할당자). typeName은 경고 글의 class 이름(정적 글), atomics는 Int32 원자 함수 셋이
-    // 있는가.
+    // 있는가. syncCpuToGpu는 gpuSyncMode가 SyncCpuToGpu·SyncBoth인가(GPU에 수정 사본을 보냄 —
+    // 08.30.2절, UE bShouldSyncToGpu).
     PlumeArrayPortRuntime(Allocator& allocator, Array<T> values, int32 maxElements,
-                          StringView typeName, bool atomics) noexcept
+                          StringView typeName, bool atomics, bool syncCpuToGpu) noexcept
         : allocator_(&allocator), values_(Move(values)), maxElements_(maxElements),
-          typeName_(typeName), atomics_(atomics) {
+          typeName_(typeName), atomics_(atomics), syncCpuToGpu_(syncCpuToGpu) {
     }
 
     Result<void> InitInstance(void* data,
@@ -114,6 +115,57 @@ public:
         const Instance* state = static_cast<const Instance*>(data);
         const Array<T>& values = state != nullptr && state->modified ? state->values : values_;
         return PlumeArrayPortValues{values.Data(), values.Size()};
+    }
+
+    // GPU 포트 word 둘(Docs/Design/Plume/08-Simulation/08.30-Pu9g3ArrayPortsGpuRead.ko.md
+    // 8.30.2절): 원소 수 N, 첫 원소의 data 번호. 원소 N개와 원소 기본값 하나의 bit(원소마다 C개)를
+    // data 끝에 더한다. 읽는 배열은 syncCpuToGpu면 읽기 배열(수정 사본이 있으면 그것), 아니면 실행
+    // 객체 배열이다. 오류: InvalidArgument(instanceData null·words 길이가 2가 아님·data 번호나
+    // 끝이 uint32 밖 — Error 로그), OutOfMemory.
+    Result<void> WriteGpuWords(const void* instanceData, Span<uint32> words,
+                               Array<uint32>& data) const noexcept override {
+        if (instanceData == nullptr) {
+            Log::Error(LogPlume, "Plume array port {Class} has no instance data for GPU words",
+                       typeName_);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (words.Size() != plume_array_port::GpuWords) {
+            Log::Error(LogPlume,
+                       "Plume array port {Class} got {Count} GPU words instead of {Words}",
+                       typeName_, words.Size(), plume_array_port::GpuWords);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Instance& state = *static_cast<const Instance*>(instanceData);
+        const Array<T>& values = syncCpuToGpu_ ? Readable(state) : values_;
+        // 원소 N개와 기본값 하나다. 시작과 끝이 uint32 안이어야 한다(N의 int32 범위도 덮음).
+        const usize start = data.Size();
+        const usize limit = NumericLimits<uint32>::Max();
+        if (start > limit || values.Size() >= limit / C ||
+            (values.Size() + 1) * C > limit - start) {
+            Log::Error(LogPlume, "Plume array port {Class} GPU data is too large", typeName_);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!data.TryReserve(start + (values.Size() + 1) * C)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 여유를 잡았으므로 더하기는 실패하지 않는다.
+        uint32 bits[C] = {};
+        for (usize index = 0; index <= values.Size(); ++index) {
+            Element::GpuBits(index < values.Size() ? values[index] : Element::Default(), bits);
+            for (uint32 component = 0; component < C; ++component) {
+                if (!data.TryPushBack(bits[component])) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+
+        words[0] = static_cast<uint32>(static_cast<int32>(values.Size()));
+        words[1] = static_cast<uint32>(start);
+        return Result<void>::Success();
     }
 
     // 실행 객체 배열이다(읽기 배열 — 수정 사본이 없을 때).
@@ -458,6 +510,7 @@ private:
     int32 maxElements_;
     StringView typeName_;
     bool atomics_;
+    bool syncCpuToGpu_;
 };
 
 } // namespace rocks::detail

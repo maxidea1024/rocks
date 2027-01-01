@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SandboxConversation.h"
+#include "SandboxLevelCheck.h"
 #include "SandboxShowcase.h"
 #include "SandboxSky.h"
 #include "ScreenHost.h"
@@ -106,6 +107,12 @@ struct EngineHostOptions {
     // 레벨에서 이 태그를 가진 Actor를 첫 플레이어의 시점으로 삼는다(`--view-tag=<태그>`). 여럿이면
     // 먼저 만든 것이다. 비면 플레이어 Pawn이 보는 대로다. 없으면 실행 실패다(종료 1).
     rocks::StringView viewTag{};
+    // 열린 레벨에 돌릴 레벨 검사다(`--level-check=<이름>` — Docs/Design/Plume/10-Renderers/
+    // 10.20-Pu6eSandboxScene.ko.md 10.20.4절). levelPath·창 렌더 경로·capturePath·frames·
+    // fixedFrameDelta가 있어야 하고 다른 캡처 프레임 인자와 같이 쓰지 않는다(Main이 확인한다).
+    // 검사가 단계마다 카메라·활성을 바꾸고 화면을 남겨 판정한다. 판정이 실패하거나 단계를 다 돌지
+    // 못하면 종료 1이다.
+    SandboxLevelCheck levelCheck = SandboxLevelCheck::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
     // 투어를 시작하는 시각(초)이다(`--showcase-tour-start <seconds>` — 뒤쪽 장면 확인용).

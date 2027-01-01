@@ -124,6 +124,11 @@ struct PrepScene {
     bool ready = false;
 };
 
+// 가짜 메시 LOD l의 화면 크기다(LOD마다 다른 값 — 구간 복사 시험).
+float FakeScreenSize(int32 lod) noexcept {
+    return 1.0f / static_cast<float>(lod + 2);
+}
+
 // handle마다 정한 그리기 정보를 돌려주는 찾기다(모르는 handle은 NotFound).
 struct FakeMesh {
     ObjectHandle mesh;
@@ -142,9 +147,7 @@ public:
     Result<PlumeMeshRenderInfoStatus> Find(ObjectHandle mesh,
                                            PlumeMeshRenderInfo& out) const noexcept override {
         ++calls;
-        out.lodCount = 0;
-        out.minLod = 0;
-        out.slots.Clear();
+        out.Clear();
         if (!failing.IsNull() && mesh == failing) {
             return Result<PlumeMeshRenderInfoStatus>::Failure(ErrorCode::Busy);
         }
@@ -160,9 +163,14 @@ public:
                 // 실제 lookup처럼 할당 실패를 전한다(OutOfMemory 시험).
                 for (const PlumeMeshSlotMaterial& slot : entry.slots) {
                     if (auto pushed = out.slots.TryPushBack(slot); !pushed) {
-                        out.slots.Clear();
+                        out.Clear();
                         return Result<PlumeMeshRenderInfoStatus>::Failure(pushed.Error());
                     }
+                }
+
+                if (auto filled = FillLods(entry.lodCount, out); !filled) {
+                    out.Clear();
+                    return Result<PlumeMeshRenderInfoStatus>::Failure(filled.Error());
                 }
             }
 
@@ -182,10 +190,32 @@ public:
         return false;
     }
 
+    // 표에 있는 handle이 살아 있는 메시다(장면 시험이 쓴다).
+    bool IsLiveMesh(ObjectHandle mesh) const noexcept override {
+        for (const FakeMesh& entry : meshes_) {
+            if (!mesh.IsNull() && entry.mesh == mesh) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     ObjectHandle failing{};
     mutable int32 calls = 0;
 
 private:
+    // LOD마다 FakeScreenSize 값이다(실제 lookup처럼 할당 실패를 전한다).
+    static Result<void> FillLods(int32 lodCount, PlumeMeshRenderInfo& out) noexcept {
+        for (int32 lod = 0; lod < lodCount; ++lod) {
+            if (auto pushed = out.lodScreenSizes.TryPushBack(FakeScreenSize(lod)); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Span<const FakeMesh> meshes_;
     Span<const ObjectHandle> materials_;
 };
@@ -283,6 +313,7 @@ PlumeMeshEntry ResolveOne(const PlumeMeshEntrySettings& source, int32 lodCount,
         result.lodCount = out[0].lodCount;
         result.perParticleOpenEnds = out[0].perParticleOpenEnds;
         result.lodDistanceFactor = out[0].lodDistanceFactor;
+        result.screenSizes = Move(out[0].screenSizes);
     }
 
     return result;
@@ -653,6 +684,13 @@ TEST(Plume_MeshResolveLod) {
         CHECK(entry.firstLod == test.first);
         CHECK(entry.lodCount == test.count);
         CHECK(entry.perParticleOpenEnds == (test.selection == Selection::PerParticle));
+        // 구간 LOD마다 화면 크기를 복사한다(10.21.5절).
+        const usize count = test.count > 0 ? static_cast<usize>(test.count) : 0;
+        REQUIRE(entry.screenSizes.Size() == count);
+        for (usize index = 0; index < count; ++index) {
+            CHECK(entry.screenSizes[index] ==
+                  FakeScreenSize(test.first + static_cast<int32>(index)));
+        }
     }
 
     PlumeMeshEntrySettings far = LodEntry(Mode::ByComponentBounds);
@@ -720,6 +758,50 @@ TEST(Plume_MeshResolveMaterials) {
         // 같은 객체의 경고는 warned로 한 번이다.
         CHECK(logs.Count(NotMaterialWarning) == 1);
     }
+}
+
+// PU7e5b static bool 바꿈(10.21-Pu7eRenderConnection.ko.md 10.21.6절): 덮어쓰기를 푼 뒤 원본이
+// 같은 슬롯만 바꾸고(User 덮어쓰기 머티리얼도 원본과 같으면 바뀜), 빈 슬롯·쌍에 없는 머티리얼은
+// 그대로다. 같은 원본이 둘이면 앞 쌍이다.
+TEST(Plume_MeshResolveStaticSwitches) {
+    const ObjectHandle slotMaterial = Fake(30);
+    const ObjectHandle other = Fake(31);
+    const ObjectHandle glow = Fake(32);
+    const ObjectHandle swapped = Fake(33);
+    const ObjectHandle second = Fake(34);
+    const ObjectHandle glowSwapped = Fake(35);
+    const PlumeMeshSlotMaterial slots[] = {
+        {true, slotMaterial}, {true, other}, {true, ObjectHandle{}}, {true, slotMaterial}};
+    const FakeMesh meshes[] = {{Fake(1), PlumeMeshRenderInfoStatus::Found, 1, 0, slots}};
+    const ObjectHandle materials[] = {slotMaterial, other, glow, swapped, second, glowSwapped};
+    const FakeLookup lookup(meshes, materials);
+    PlumeMeshRendererSettings settings(Alloc());
+    AddMesh(settings, Fake(1));
+    REQUIRE(
+        settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{slotMaterial, swapped}));
+    REQUIRE(
+        settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{slotMaterial, second}));
+    REQUIRE(settings.staticSwitchMaterials.TryPushBack(PlumeMeshMaterialSwap{glow, glowSwapped}));
+    Array<PlumeMeshEntry> out(Alloc());
+
+    REQUIRE(PlumeResolveMeshEntries(ResolveInput(settings, lookup, nullptr), out));
+    REQUIRE(out.Size() == 1);
+    REQUIRE(out[0].materials.Size() == 4);
+    CHECK(out[0].materials[0] == swapped);
+    CHECK(out[0].materials[1] == other);
+    CHECK(out[0].materials[2].IsNull());
+    CHECK(out[0].materials[3] == swapped);
+
+    // 덮어쓰기 뒤에 바꾼다: 슬롯 3을 glow로 덮으면 glow의 쌍이 걸린다.
+    settings.enableMaterialOverrides = true;
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, ObjectHandle{});
+    AddOverride(settings, glow);
+    REQUIRE(PlumeResolveMeshEntries(ResolveInput(settings, lookup, nullptr), out));
+    REQUIRE(out[0].materials.Size() == 4);
+    CHECK(out[0].materials[0] == swapped);
+    CHECK(out[0].materials[3] == glowSwapped);
 }
 
 // Emitter 판정: 보이기 tag Value(같음·다름·음수의 부호 없는 비교)·Zero·Default, 메시 번호 Value·
@@ -835,6 +917,27 @@ TEST(Plume_MeshPrepOutOfMemory) {
     REQUIRE(!resolved);
     CHECK(resolved.Error() == ErrorCode::OutOfMemory);
     CHECK(out.IsEmpty());
+
+    // LOD 값 복사(찾기 결과·원소 배열)까지 모든 할당 자리에서 실패를 전하고 out은 빈다.
+    const FakeMesh lodMeshes[] = {{Fake(1), PlumeMeshRenderInfoStatus::Found, 3, 0, slots}};
+    const FakeLookup lodLookup(lodMeshes, {});
+    bool succeeded = false;
+    for (uint32 attempt = 1; attempt < 64 && !succeeded; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto again = PlumeResolveMeshEntries(ResolveInput(settings, lodLookup, nullptr), out);
+        failing.DisableFailure();
+        if (again) {
+            succeeded = true;
+            REQUIRE(out.Size() == 1);
+            CHECK(out[0].screenSizes.Size() == 3);
+            continue;
+        }
+
+        CHECK(again.Error() == ErrorCode::OutOfMemory);
+        CHECK(out.IsEmpty());
+    }
+
+    CHECK(succeeded);
 
     PrepScene scene;
     REQUIRE(scene.ready);

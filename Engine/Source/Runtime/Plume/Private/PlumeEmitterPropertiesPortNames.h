@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Text/StringView.h>
 
 // 이미터 속성 포트의 이름 글이다(Docs/Design/Plume/09-DataPorts/09.12-Pu8fDataPorts.ko.md 9.12.3절
@@ -17,5 +18,15 @@ inline constexpr StringView SetFixedBounds = "SetFixedBounds";
 inline constexpr uint32 LocalSpaceOutputs = 1;
 inline constexpr uint32 BoundsOutputs = 7;
 inline constexpr uint32 SetFixedBoundsInputs = 8;
+
+// GPU
+// 함수(Docs/Design/Plume/08-Simulation/08.31-Pu9g4EmitterPropertiesGpu.ko.md 8.31.1·8.31.2절)다.
+// word: 0 IsLocalSpace, 1–7 경계(Valid, Min xyz, Max xyz), 8–14 고정 경계(같은 차례).
+inline constexpr StringView GpuInclude =
+    "/Engine/Private/Plume/Ports/PlumeEmitterPropertiesPort.rsh";
+inline constexpr uint16 GpuWords = 15;
+inline constexpr uint32 GpuLocalSpaceWord = 0;
+inline constexpr uint32 GpuBoundsWord = 1;
+inline constexpr uint32 GpuFixedBoundsWord = 8;
 
 } // namespace rocks::plume_emitter_properties_port

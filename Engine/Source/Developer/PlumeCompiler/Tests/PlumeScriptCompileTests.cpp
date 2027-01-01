@@ -273,12 +273,12 @@ TEST(PlumeCompiler_ScriptRequestErrors) {
     const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
     doc.Connect(map, "Output", set, "Source");
     doc.Connect(set, "Dest", output, "Source");
-    // 입자 생성·갱신 밖 역할, CPU 밖 대상은 그래프를 보지 않는다.
+    // 입자 생성·갱신 밖 역할은 그래프를 보지 않는다. GPU 대상 입자 단계는 같은 IR로 번역한다
+    // (08.27.1절 — GPU kernel은 시스템 합성이 만든다).
     CHECK(OnlyMessage(doc.Compile(output, PlumeScriptRole::Module),
                       PlumeCompileMessageCode::UnsupportedRole, ""));
-    CHECK(OnlyMessage(
-        doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu),
-        PlumeCompileMessageCode::UnsupportedTarget, ""));
+    CHECK(doc.Compile(output, PlumeScriptRole::ParticleUpdate, {}, {}, PlumeSimTarget::Gpu)
+              .succeeded);
     // 없는 노드·출력 노드가 아닌 노드.
     CHECK(OnlyMessage(
         doc.Compile(Guid{ScriptNodeIdHigh, CompileMissingNode}, PlumeScriptRole::ParticleUpdate),

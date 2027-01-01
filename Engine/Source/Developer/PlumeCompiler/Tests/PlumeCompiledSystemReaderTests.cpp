@@ -102,6 +102,7 @@ enum class ReaderFault : uint32 {
     StatsBytecodeSize,
     MissingSystemScripts,
     MissingEmitterScripts,
+    DisabledStageScripts,
     MissingParticleLayouts,
     MissingSystemLayout,
     MissingParameterLayouts,
@@ -154,7 +155,30 @@ enum class ReaderFault : uint32 {
     PreviousUnpaired,
     PreviousNoPrefix,
     PreviousPairMismatch,
+    // PU11a1 컬렉션 표(형식 15 — 12.11.7절). CollectionUniform은 받는 변형이다: 이미터 A 생성의
+    // 셋째 uniform이 컬렉션 Wind(표 하나)의 NPC.Wind.Speed를 읽는 Collection 근원이다. 그 뒤는
+    // 그 변형에 넣는 결함이다.
+    CollectionUniform,
+    CollectionNullAsset,
+    CollectionDotted,
+    CollectionEmptyNamespace,
+    CollectionAssetTwice,
+    CollectionNamespaceTwice,
+    CollectionParameterRange,
+    CollectionParameterPrefix,
+    CollectionParameterTwice,
+    CollectionFirstUse,
+    CollectionNotUsed,
+    CollectionParameterUnused,
+    CollectionParameterOrder,
+    CollectionSourceRange,
+    CollectionSourceName,
+    CollectionSourceType,
 };
+
+// 컬렉션 시험 asset id다.
+constexpr Guid ReaderCollectionWind{0xC011EC7100000000ull, 1};
+constexpr Guid ReaderCollectionRain{0xC011EC7100000000ull, 2};
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
 struct ReaderSection {
@@ -240,6 +264,7 @@ uint32 ReaderKind(PlumeUniformSourceKind kind) noexcept {
 Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     using F = ReaderFault;
     const auto is = [fault](F expected) noexcept { return fault == expected; };
+    const bool collection = static_cast<uint32>(fault) >= static_cast<uint32>(F::CollectionUniform);
 
     // SystemScripts: 시스템 생성·갱신.
     ReaderSection scripts;
@@ -312,6 +337,9 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleSpawn
                                           : PlumeScriptRole::ParticleUpdate);
     emitters.Code(ReaderCodeBytes);
+    // 단계 스크립트 수(형식 14 — 08.32.9.1절, 단계는 GPU 시스템 시험이 본다).
+    emitters.U32(0);
+
     emitters.I32(is(F::EmitterStateRange)   ? 5
                  : is(F::EmitterStateType)  ? 1
                  : is(F::EmitterStateBound) ? 0
@@ -333,6 +361,7 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.Text(is(F::EmitterNameTwice) ? "a" : "B");
     emitters.U32(is(F::DisabledPersistentIds) ? ReaderPersistentIdsFlag : 0);
     emitters.U32(0);
+    emitters.U32(is(F::DisabledStageScripts) ? 1 : 0);
     emitters.I32(is(F::DisabledExecutionState) ? 0 : ReaderNone);
     emitters.U32(is(F::DisabledSpawnInfo) ? 1 : 0);
     if (is(F::DisabledSpawnInfo)) {
@@ -453,6 +482,14 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
                                                          : "PREV_A.Rate",
                            "float", 2, 1, ReaderKind(PlumeUniformSourceKind::InstanceAttribute), 1,
                            0, PlumeUniformSourcePreviousFlag);
+    } else if (collection) {
+        parameters.Uniform(is(F::CollectionSourceName) ? "NPC.Wind.Calm" : "NPC.Wind.Speed",
+                           is(F::CollectionSourceType) ? "int" : "float", 2, 1,
+                           ReaderKind(PlumeUniformSourceKind::Collection),
+                           is(F::CollectionSourceRange)      ? 3
+                           : is(F::CollectionParameterOrder) ? 1
+                                                             : 0,
+                           0);
     } else {
         parameters.Uniform(
             "User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
@@ -476,6 +513,50 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
 
     if (is(F::UnusedNameEntry)) {
         parameters.Text("User.Other");
+    }
+
+    // 컬렉션 표와 컬렉션 매개변수 표(형식 15 — 변형이 아니면 둘 다 비었다).
+    if (!collection) {
+        parameters.U32(0);
+        parameters.U32(0);
+    } else {
+        const bool two = is(F::CollectionAssetTwice) || is(F::CollectionNamespaceTwice) ||
+                         is(F::CollectionFirstUse) || is(F::CollectionNotUsed);
+        parameters.U32(two ? 2 : 1);
+        const Guid first = is(F::CollectionNullAsset) ? Guid{} : ReaderCollectionWind;
+        parameters.U64(first.high);
+        parameters.U64(first.low);
+        parameters.Text(is(F::CollectionDotted)           ? "Wi.nd"
+                        : is(F::CollectionEmptyNamespace) ? ""
+                                                          : "Wind");
+        if (two) {
+            const Guid second =
+                is(F::CollectionAssetTwice) ? ReaderCollectionWind : ReaderCollectionRain;
+            parameters.U64(second.high);
+            parameters.U64(second.low);
+            parameters.Text(is(F::CollectionNamespaceTwice) ? "WIND" : "Rain");
+        }
+
+        const bool twoParameters = is(F::CollectionParameterTwice) ||
+                                   is(F::CollectionParameterUnused) ||
+                                   is(F::CollectionParameterOrder);
+        parameters.U32(twoParameters ? 2 : 1);
+        if (is(F::CollectionParameterOrder)) {
+            parameters.U32(0);
+            parameters.Text("NPC.Wind.Gust");
+            parameters.Text("float");
+        }
+
+        parameters.U32(is(F::CollectionParameterRange) ? 5 : is(F::CollectionFirstUse) ? 1 : 0);
+        parameters.Text(is(F::CollectionParameterPrefix) ? "NPC.Rain.Speed"
+                        : is(F::CollectionFirstUse)      ? "NPC.Rain.Speed"
+                                                         : "NPC.Wind.Speed");
+        parameters.Text("float");
+        if (is(F::CollectionParameterTwice) || is(F::CollectionParameterUnused)) {
+            parameters.U32(0);
+            parameters.Text(is(F::CollectionParameterTwice) ? "NPC.wind.SPEED" : "NPC.Wind.Gust");
+            parameters.Text("float");
+        }
     }
 
     // Stats: 활성 스크립트마다 다섯 칸.
@@ -845,6 +926,9 @@ TEST(PlumeCompiler_CompiledReaderMoreChecks) {
     // 가리킴, 즉시 상수의 모르는 타입, 첫 마디 대소문자 다름(user.).
     using F = ReaderFault;
     CHECK(ReaderRejects(F::EmitterUnknownRole, "EmitterScripts", "a script role is unknown"));
+    // 단계 스크립트(형식 14): 비활성 이미터는 0개다.
+    CHECK(ReaderRejects(F::DisabledStageScripts, "EmitterScripts",
+                        "a disabled emitter has simulation stage scripts"));
     CHECK(ReaderRejects(F::NameIndexNegative, "ParameterLayouts",
                         "a source index is out of range (name table)"));
     CHECK(ReaderRejects(F::UserToEngine, "ParameterLayouts",
@@ -881,6 +965,65 @@ TEST(PlumeCompiler_CompiledReaderControlColumnCase) {
     CHECK(a.executionState == 2);
     REQUIRE(a.spawnInfos.Size() == 1);
     CHECK(a.spawnInfos[0] == 3);
+}
+
+TEST(PlumeCompiler_CompiledReaderCollections) {
+    // 형식 15 컬렉션 표(12.11.7절): 받는 변형은 컬렉션 하나·매개변수 하나와 Collection 근원
+    // uniform이고, 표·근원 검사마다 ParameterLayouts 구역의 CorruptData다.
+    using F = ReaderFault;
+    {
+        const Array<uint8> bytes = ReaderBuild(F::CollectionUniform);
+        PlumeCompiledSystemData data;
+        PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+        REQUIRE(data.collections.Size() == 1);
+        CHECK(data.collections[0].asset.value == ReaderCollectionWind);
+        CHECK(data.collections[0].collectionNamespace.View() == "Wind");
+        REQUIRE(data.collectionParameters.Size() == 1);
+        CHECK(data.collectionParameters[0].collection == 0);
+        CHECK(data.collectionParameters[0].name.View() == "NPC.Wind.Speed");
+        CHECK(data.collectionParameters[0].type == PlumeTypes::Float);
+    }
+
+    {
+        // 기준 byte(컬렉션 없음)는 빈 표 둘이다.
+        const Array<uint8> bytes = ReaderBuild(F::None);
+        PlumeCompiledSystemData data;
+        REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+        CHECK(data.collections.IsEmpty());
+        CHECK(data.collectionParameters.IsEmpty());
+    }
+
+    const StringView section = "ParameterLayouts";
+    CHECK(ReaderRejects(F::CollectionNullAsset, section, "a parameter collection asset is null"));
+    CHECK(ReaderRejects(F::CollectionDotted, section,
+                        "a parameter collection namespace is empty or has a dot"));
+    CHECK(ReaderRejects(F::CollectionEmptyNamespace, section,
+                        "a parameter collection namespace is empty or has a dot"));
+    CHECK(ReaderRejects(F::CollectionAssetTwice, section,
+                        "a parameter collection asset appears twice"));
+    CHECK(ReaderRejects(F::CollectionNamespaceTwice, section,
+                        "a parameter collection namespace appears twice"));
+    CHECK(ReaderRejects(F::CollectionParameterRange, section,
+                        "a collection parameter collection is out of range"));
+    CHECK(ReaderRejects(F::CollectionParameterPrefix, section,
+                        "a collection parameter name is not in its collection namespace"));
+    CHECK(ReaderRejects(F::CollectionParameterTwice, section,
+                        "a collection parameter name appears twice"));
+    CHECK(ReaderRejects(F::CollectionFirstUse, section,
+                        "parameter collections are not in first use order"));
+    CHECK(ReaderRejects(F::CollectionNotUsed, section, "a parameter collection is not used"));
+    CHECK(
+        ReaderRejects(F::CollectionParameterUnused, section, "a collection parameter is not used"));
+    CHECK(ReaderRejects(F::CollectionParameterOrder, section,
+                        "collection parameters are not in first use order"));
+    CHECK(ReaderRejects(F::CollectionSourceRange, section,
+                        "a uniform source index is out of range (collection parameter)"));
+    CHECK(ReaderRejects(F::CollectionSourceName, section,
+                        "a collection source name differs from its collection parameter"));
+    CHECK(ReaderRejects(F::CollectionSourceType, section,
+                        "a collection source type differs from its collection parameter"));
 }
 
 } // namespace rocks::plume_compiler_test

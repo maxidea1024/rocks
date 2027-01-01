@@ -7,11 +7,14 @@
 // - User: 포트 타입 User 매개변수 선언 하나다(실행 객체는 시스템 userParameterObjects 원소와
 //   컴포넌트 override — PU8d).
 // - Object: Node 원소(origin 원소)의 그래프 기본값 객체다(쿠킹 사본 — 9.9.6절).
+// - Collection: 매개변수 컬렉션의 포트 타입 매개변수 하나다(실행 객체는 컬렉션 인스턴스 — PU11a2,
+//   Docs/Design/Plume/12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md, 형식 판 15).
 namespace rocks {
 
 enum class PlumePortSourceKind : uint8 {
     User = 1,
     Object = 2,
+    Collection = 3,
 };
 
 } // namespace rocks

@@ -6,9 +6,10 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ContentHashing/ContentHasher.h>
 
-// 저장하지 않은 의존의 시험이다(Docs/Design/SparksRelease.ko.md 4.1절): 처리기가 더한 Hard 의존은
-// 저장한 Hard처럼 대상이 되고(그 너머도), 없거나 쿠킹에서 뺀 에셋이면 오류이며, 쿠킹 키에 든다.
-// 함께 싣는 Sparks 프로그램의 에셋은 전체·부분 쿠킹 모두 뿌리다.
+// 저장하지 않은 의존의 시험이다(Docs/Design/SparksRelease.ko.md 4.1절, 색인에서 유도한 것은
+// Docs/Design/AssetSystem 10.7절): 처리기가 더한 Hard 의존은 저장한 Hard처럼 대상이 되고(그
+// 너머도), 없거나 쿠킹에서 뺀 에셋이면 오류이며, 쿠킹 키에 든다. 함께 싣는 Sparks 프로그램의
+// 에셋은 전체·부분 쿠킹 모두 뿌리다.
 using namespace rocks;
 
 namespace cook_targets_added_tests_file {
@@ -133,6 +134,85 @@ struct AddedScene {
     CookScene scene;
     DefaultCookProcessor fallback;
     UseProcessor uses;
+    CookProcessorTable table;
+    TargetProfile profile;
+    bool ready = false;
+};
+
+constexpr StringView NeedTagKey = "Need.Name";
+constexpr StringView ProvideTagKey = "Provide.Name";
+
+// 색인에서 유도한 의존만 더하는 처리기다(Docs/Design/AssetSystem 10.7절): 태그 `Need.Name`의
+// 값마다 색인에서 태그 `Provide.Name`이 같은 에셋을 모두 더한다.
+class IndexProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x494E444558505243ull, 1}, Guid{0x494E444558505243ull, 2}};
+    }
+
+    Result<void> AppendIndexedCookDependencies(const AssetIndexEntry& entry,
+                                               const AssetIndex& index,
+                                               Array<AssetId>& out) const noexcept override {
+        if (failure != ErrorCode::None) {
+            return Result<void>::Failure(failure);
+        }
+
+        for (const PackageTag& tag : entry.tags) {
+            if (tag.key.View() != NeedTagKey) {
+                continue;
+            }
+
+            Array<const AssetIndexEntry*> found(out.GetAllocator());
+            if (auto listed = index.FindByTag(ProvideTagKey, tag.value.View(), found); !listed) {
+                return listed;
+            }
+
+            for (const AssetIndexEntry* const provider : found) {
+                if (!out.TryPushBack(provider->id)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    ErrorCode failure = ErrorCode::None;
+};
+
+// 장면: Q(Need/Q — 태그 Need = alpha, Hard → E), E·F(Provide = alpha), G(Provide = beta). Q만 시험
+// 처리기 타입이다.
+constexpr uint64 NeedId = 820;
+constexpr uint64 EastId = 821;
+constexpr uint64 FarId = 822;
+constexpr uint64 GammaId = 823;
+const Dep NeedDeps[] = {{EastId, K::Hard}};
+
+struct IndexScene {
+    explicit IndexScene(AssetEnv& sceneEnv) noexcept
+        : scene(sceneEnv), table(sceneEnv.allocator, sceneEnv.types, fallback),
+          profile(sceneEnv.allocator) {
+        const PackageTagInput needTags[] = {{NeedTagKey, "alpha"}};
+        const PackageTagInput alphaTags[] = {{ProvideTagKey, "alpha"}};
+        const PackageTagInput betaTags[] = {{ProvideTagKey, "beta"}};
+        const Node game[] = {{"Need/Q.rasset", NeedId, NodeType::Test, NeedDeps, needTags},
+                             {"Lit/E.rasset", EastId, NodeType::Base, {}, alphaTags},
+                             {"Lit/F.rasset", FarId, NodeType::Base, {}, alphaTags},
+                             {"Lit/G.rasset", GammaId, NodeType::Base, {}, betaTags}};
+        ready = scene.Build(game) && table.Register(IdOf<TestAsset>(), finds) &&
+                profile.id.TryAssign("Windows");
+    }
+
+    CookTargetRequest Request(Span<const StringView> paths) noexcept {
+        CookTargetRequest request = scene.Request(paths);
+        request.processors = &table;
+        request.profile = &profile;
+        return request;
+    }
+
+    CookScene scene;
+    DefaultCookProcessor fallback;
+    IndexProcessor finds;
     CookProcessorTable table;
     TargetProfile profile;
     bool ready = false;
@@ -267,6 +347,54 @@ TEST(CookTargets_AddedDependencyKeys) {
     REQUIRE(level != nullptr && second != nullptr && secondBefore != nullptr);
     CHECK(level->cookKey != before->cookKey && level->buildKey == before->buildKey);
     CHECK(second->cookKey == secondBefore->cookKey);
+}
+
+// 색인에서 유도한 의존(AppendIndexedCookDependencies — AssetSystem 10.7절)은 더한 의존과 같다:
+// 대상이 되고 added에 들며(저장한 Hard E는 빠진다) 쿠킹 키에 든다. 색인이 바뀌어 더하는 집합이
+// 바뀌면 cookKey가 바뀐다. 처리기 오류는 함수 실패다.
+TEST(CookTargets_IndexedDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    IndexScene scene(env);
+    REQUIRE(scene.ready);
+    const StringView paths[] = {"/Game/Need/Q"};
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), out));
+    const uint64 targets[] = {NeedId, EastId, FarId};
+    const uint64 added[] = {FarId};
+    CHECK(SameTargets(out, targets) && out.diagnostics.IsEmpty());
+    CHECK(AddedAre(out, NeedId, added));
+
+    CookKeyRequest keys;
+    keys.index = &scene.scene.index;
+    keys.files = &scene.scene.files;
+    keys.types = &scene.scene.env.types;
+    keys.processors = &scene.table;
+    keys.targets = &out;
+    keys.profileSettings = ContentHasher::Hash(Span<const uint8>());
+    CookKeySet before(env.allocator);
+    REQUIRE(ComputeCookKeys(env.allocator, keys, before));
+    const CookKey* first = KeyOf(before, NeedId);
+    REQUIRE(first != nullptr);
+
+    // G가 alpha를 내놓으면 Q가 G도 더한다(Q의 내용은 그대로).
+    const PackageTagInput alphaTags[] = {{ProvideTagKey, "alpha"}};
+    REQUIRE(scene.scene.Replace({"Lit/G.rasset", GammaId, NodeType::Base, {}, alphaTags}));
+    CookTargetSet grown(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(paths), grown));
+    const uint64 grownTargets[] = {NeedId, EastId, FarId, GammaId};
+    const uint64 grownAdded[] = {FarId, GammaId};
+    CHECK(SameTargets(grown, grownTargets) && AddedAre(grown, NeedId, grownAdded));
+    keys.targets = &grown;
+    CookKeySet after(env.allocator);
+    REQUIRE(ComputeCookKeys(env.allocator, keys, after));
+    const CookKey* second = KeyOf(after, NeedId);
+    REQUIRE(second != nullptr);
+    CHECK(second->cookKey != first->cookKey && second->buildKey == first->buildKey);
+
+    scene.finds.failure = ErrorCode::OutOfMemory;
+    CHECK(ComputeCookTargets(env.allocator, scene.Request(paths), out).Error() ==
+          ErrorCode::OutOfMemory);
 }
 
 // 프로그램의 에셋은 전체·부분 쿠킹 모두 뿌리이고 의존도 따라간다. 색인에 없음·같은 id 둘·쿠킹에서

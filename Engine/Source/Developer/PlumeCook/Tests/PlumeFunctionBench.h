@@ -333,14 +333,17 @@ struct BenchFunctionEmitter {
               std::initializer_list<plume_compiler_test::ScriptPin> inputs,
               std::initializer_list<plume_compiler_test::ScriptPin> outputs) noexcept {
         const PlumeEngineScriptEntry& entry = BenchEntry(function);
-        PlumeCallNodeProperties properties(emitter.doc.env.allocator);
-        properties.name = emitter.doc.env.Intern(name);
-        properties.script = entry.id;
-        properties.scriptVersion = entry.versionId;
-        emitter.doc.env.Pins(properties.inputs, inputs);
-        BenchAppendPortPins(emitter.doc.env, properties.inputs, entry.id);
-        emitter.doc.env.Pins(properties.outputs, outputs);
-        return emitter.doc.Add(PlumeNodeKind::Call, properties);
+        Array<PlumeGraphPinSpec> pins(emitter.doc.env.allocator);
+        plume_compiler_test::Need(
+            pins.TryAppend(Span<const PlumeGraphPinSpec>(inputs.begin(), inputs.size())).IsOk(),
+            "function call pins failed");
+        BenchAppendPortPins(pins, entry.id);
+        return plume_compiler_test::ScriptDoc::Made(
+            emitter.doc.builder.Call(
+                name, entry.id, entry.versionId,
+                Span<const PlumeGraphPinSpec>(pins.Data(), pins.Size()),
+                Span<const PlumeGraphPinSpec>(outputs.begin(), outputs.size())),
+            "function call failed");
     }
 
     // 연산 노드다(pinTypes는 리터럴 핀 타입 — 6.12.5절).

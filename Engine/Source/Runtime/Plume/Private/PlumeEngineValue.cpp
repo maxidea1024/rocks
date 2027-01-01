@@ -70,12 +70,15 @@ constexpr EngineValueName EngineValueNames[] = {
     {"Emitter.SpawnGroup", PlumeEngineValue::EmitterSpawnGroup},
     {"Emitter.SpawnInterval", PlumeEngineValue::EmitterSpawnInterval},
     {"Emitter.InterpSpawnStartDt", PlumeEngineValue::EmitterInterpSpawnStartDt},
+    {"Engine.SimulationStage.IterationIndex", PlumeEngineValue::SimStageIterationIndex},
+    {"Engine.SimulationStage.NumIterations", PlumeEngineValue::SimStageNumIterations},
+    {"Engine.SimulationStage.LoopIndex", PlumeEngineValue::SimStageLoopIndex},
+    {"Engine.SimulationStage.NumLoops", PlumeEngineValue::SimStageNumLoops},
 };
 
 static_assert(sizeof(EngineValueNames) / sizeof(EngineValueNames[0]) == PlumeEngineValueCount);
 static_assert(PlumeEngineValueCount == PlumeEngineConstantCount);
-static_assert(static_cast<usize>(PlumeEngineValue::EmitterInterpSpawnStartDt) + 1 ==
-              PlumeEngineValueCount);
+static_assert(static_cast<usize>(PlumeEngineValue::SimStageNumLoops) + 1 == PlumeEngineValueCount);
 
 constexpr uint32 Vec3Components = 3;
 constexpr uint32 Vec4Components = 4;
@@ -193,6 +196,13 @@ uint32 EmitterValueBits(PlumeEngineValue value, const PlumeEngineValueContext& c
         return ScalarFloat(emitter->spawnInterval, component);
     case PlumeEngineValue::EmitterInterpSpawnStartDt:
         return ScalarFloat(emitter->interpStartDt, component);
+    case PlumeEngineValue::SimStageIterationIndex:
+    case PlumeEngineValue::SimStageNumIterations:
+    case PlumeEngineValue::SimStageLoopIndex:
+    case PlumeEngineValue::SimStageNumLoops:
+        // 단계 스크립트만 읽고 CPU는 단계를 돌리지 않는다(형식 읽기가 CPU 이미터의 단계를 거부 —
+        // 08.32.6절). GPU는 thread 값이 고른다.
+        return 0u;
     default:
         return 0u;
     }

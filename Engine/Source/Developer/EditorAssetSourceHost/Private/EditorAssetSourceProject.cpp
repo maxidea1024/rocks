@@ -9,6 +9,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/BuildInfo.h>
+#include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <EditorAssetSourceHost/EditorAssetSourceProject.h>
 #include <Platform/Fatal.h>
@@ -22,15 +23,18 @@ namespace rocks {
 
 struct EditorAssetSourceProject::Impl {
     Impl(Allocator& owner, ModuleLoader& modules, StringView typeModule) noexcept
-        : allocator(owner), modules(modules), layout(owner), plugins(owner),
+        : allocator(owner), modules(modules), layout(owner), plugins(owner), extraModules(owner),
           types(owner, modules, typeModule), hooks(owner, types.Types()), hookTokens(owner) {
     }
 
     Allocator& allocator;
     ModuleLoader& modules;
     ProjectLayout layout;
-    // 프로젝트가 켠 플러그인 모듈이다(types가 이름을 빌린다 — 먼저 선언한다).
+    // 프로젝트가 켠 플러그인 모듈이다(extraModules가 이름을 빌린다 — 먼저 선언한다).
     ProjectPluginModules plugins;
+    // 에셋 타입 모듈 다음에 시작할 모듈이다: 레벨 타입 모듈(LevelTypeModules — PUD457), 그다음
+    // 링크한 플러그인 모듈(types가 빌린다 — 먼저 선언한다).
+    Array<StringView> extraModules;
     AssetTypeSession types;
     // hook 등록 토큰이 표보다, 서비스가 둘보다 먼저 사라진다(선언 순서).
     AssetTypeHookTable hooks;
@@ -139,7 +143,21 @@ Result<void> ProjectOpen(EditorAssetSourceProject::Impl& impl, StringView projec
                   name);
     }
 
-    impl.types.SetExtraModules(impl.plugins.Linked());
+    // 레벨에 놓는 타입의 모듈도 시작한다(PUD457 — 빠지면 그 타입이 있는 레벨이 읽기 전용으로
+    // 열려 원천 호스트가 저장하지 못한다). 에셋 명령의 StartLevelTypeModules와 같은 목록이다.
+    impl.extraModules.Clear();
+    const Span<const StringView> lists[] = {Span<const StringView>(LevelTypeModules),
+                                            impl.plugins.Linked()};
+    for (const Span<const StringView> list : lists) {
+        for (const StringView name : list) {
+            if (auto added = impl.extraModules.TryPushBack(name); !added) {
+                return added;
+            }
+        }
+    }
+
+    impl.types.SetExtraModules(
+        Span<const StringView>(impl.extraModules.Data(), impl.extraModules.Size()));
     if (auto started = impl.types.Start(); !started) {
         return started;
     }

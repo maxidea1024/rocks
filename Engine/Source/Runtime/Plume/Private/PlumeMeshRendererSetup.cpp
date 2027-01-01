@@ -1,5 +1,6 @@
 #include <Plume/PlumeMeshRendererSetup.h>
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Fatal.h>
@@ -111,6 +112,17 @@ Result<void> MeshCopyLists(const PlumeMeshRendererProperties& renderer, uint32 r
         }
     }
 
+    if (auto reserved = out.staticSwitchMaterials.TryReserve(renderer.staticSwitchMaterials.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (usize element = 0; element < renderer.staticSwitchMaterials.Size(); ++element) {
+        const PlumeMeshStaticSwitchMaterial& source = renderer.staticSwitchMaterials[element];
+        (void)out.staticSwitchMaterials.TryPushBack(
+            PlumeMeshMaterialSwap{source.original.Handle(), source.replacement.Handle()});
+    }
+
     return Result<void>::Success();
 }
 
@@ -136,10 +148,12 @@ Result<void> PlumeMakeMeshRendererSettings(const PlumeMeshRendererProperties& re
                                            PlumeMeshRendererSettings& out) noexcept {
     out.meshes.Clear();
     out.overrides.Clear();
+    out.staticSwitchMaterials.Clear();
     if (auto copied = MeshCopyLists(renderer, rendererIndex, emitterName, label, names, out);
         !copied) {
         out.meshes.Clear();
         out.overrides.Clear();
+        out.staticSwitchMaterials.Clear();
         return copied;
     }
 
@@ -176,6 +190,12 @@ Result<void> PlumeMakeMeshRendererSettings(const PlumeMeshRendererProperties& re
     out.minCameraDistance = renderer.minCameraDistance;
     out.maxCameraDistance = renderer.maxCameraDistance;
     out.castShadows = renderer.castShadows;
+#if ROCKS_WITH_EDITOR_DATA
+    out.includeInHitProxy = renderer.includeInHitProxy;
+#else
+    out.includeInHitProxy = true;
+#endif
+    out.motionVectorSetting = renderer.motionVectorSetting;
     out.meshBoundsScale = Vec3(renderer.meshBoundsScale);
     return Result<void>::Success();
 }

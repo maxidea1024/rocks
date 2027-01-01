@@ -4,12 +4,14 @@
 #include "PlumeCompilerLog.h"
 
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledPortSourceData.h>
 #include <Plume/PlumeCompiledScriptPorts.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
@@ -62,6 +64,11 @@ void CompiledWriteBytecode(ByteWriter& writer, Span<const uint8> bytecode) noexc
 }
 
 // 타입 등록표 이름이다. 모르는 타입이면 거짓이다.
+void CompiledWriteGuid(ByteWriter& writer, Guid id) noexcept {
+    writer.WriteU64LE(id.high);
+    writer.WriteU64LE(id.low);
+}
+
 bool CompiledWriteType(ByteWriter& writer, PlumeTypeId type) noexcept {
     const StringView name = PlumeTypeRegistry::Name(type);
     if (name.IsEmpty()) {
@@ -106,11 +113,50 @@ Result<int32> CompiledWriteNameIndex(Array<StringView>& names, StringView name) 
     return Result<int32>::Success(static_cast<int32>(names.Size() - 1));
 }
 
-// 근원 하나의 형식 번호다(엔진·User는 이름 표 번호, 인스턴스 속성·즉시 상수는 그 번호, Unbound는
-// -1). name은 근원을 읽는 이름이다(User 근원의 이름).
+// 컬렉션 매개변수 표의 형식 차례다(Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.7절 — 형식 순회에서 처음 가리킨 차례로 번호를 다시
+// 매긴다). formatOf는 compiled.collectionParameters 번호 → 형식 번호(-1은 아직 안 씀), order는 형식
+// 번호 → compiled 번호다. 가리키지 않은 줄은 쓰지 않는다.
+struct CompiledWriteCollectionOrder {
+    CompiledWriteCollectionOrder() noexcept
+        : formatOf(detail::PlumeCompilerAllocator()), order(detail::PlumeCompilerAllocator()) {
+    }
+
+    Array<int32> formatOf;
+    Array<int32> order;
+};
+
+// compiled 컬렉션 매개변수 index의 형식 번호다(처음이면 더한다).
+Result<int32> CompiledWriteCollectionIndex(const PlumeCompiledSystem& compiled, int32 index,
+                                           CompiledWriteCollectionOrder& collections) noexcept {
+    if (index < 0 || static_cast<usize>(index) >= compiled.collectionParameters.Size()) {
+        return Result<int32>::Failure(
+            CompiledWriteInvalid("collection parameter source is out of range").Error());
+    }
+
+    while (collections.formatOf.Size() < compiled.collectionParameters.Size()) {
+        if (!collections.formatOf.TryPushBack(-1)) {
+            return Result<int32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    int32& format = collections.formatOf[static_cast<usize>(index)];
+    if (format < 0) {
+        if (!collections.order.TryPushBack(index)) {
+            return Result<int32>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        format = static_cast<int32>(collections.order.Size() - 1);
+    }
+
+    return Result<int32>::Success(format);
+}
+
+// 근원 하나의 형식 번호다(엔진·User는 이름 표 번호, 인스턴스 속성·즉시 상수는 그 번호, 컬렉션은
+// 컬렉션 매개변수 표의 형식 번호, Unbound는 -1). name은 근원을 읽는 이름이다(User 근원의 이름).
 Result<int32> CompiledWriteSourceIndex(const PlumeCompiledSystem& compiled, StringView name,
-                                       const PlumeUniformSource& source,
-                                       Array<StringView>& names) noexcept {
+                                       const PlumeUniformSource& source, Array<StringView>& names,
+                                       CompiledWriteCollectionOrder& collections) noexcept {
     const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
     switch (source.kind) {
     case PlumeUniformSourceKind::InstanceAttribute:
@@ -136,6 +182,18 @@ Result<int32> CompiledWriteSourceIndex(const PlumeCompiledSystem& compiled, Stri
         }
 
         return Result<int32>::Success(source.index);
+    case PlumeUniformSourceKind::Collection: {
+        auto format = CompiledWriteCollectionIndex(compiled, source.index, collections);
+        if (format &&
+            !NameTextEquals(
+                compiled.collectionParameters[static_cast<usize>(source.index)].name.View(),
+                name)) {
+            return Result<int32>::Failure(
+                CompiledWriteInvalid("collection source does not match its parameter").Error());
+        }
+
+        return format;
+    }
     case PlumeUniformSourceKind::Unbound:
         return Result<int32>::Success(-1);
     default:
@@ -146,8 +204,8 @@ Result<int32> CompiledWriteSourceIndex(const PlumeCompiledSystem& compiled, Stri
 
 // 스크립트 하나의 uniform 표다(근원 index는 형식 뜻으로 바꾼다).
 Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem& compiled,
-                                   const PlumeCompiledScript& script,
-                                   Array<StringView>& names) noexcept {
+                                   const PlumeCompiledScript& script, Array<StringView>& names,
+                                   CompiledWriteCollectionOrder& collections) noexcept {
     if (script.uniformSources.Size() != script.uniforms.Size()) {
         return CompiledWriteInvalid("uniform sources do not match the uniforms");
     }
@@ -162,7 +220,8 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
             const bool allowed = script.role == PlumeScriptRole::ParticleSpawnInterpolated &&
                                  (source.kind == PlumeUniformSourceKind::Engine ||
                                   source.kind == PlumeUniformSourceKind::User ||
-                                  source.kind == PlumeUniformSourceKind::InstanceAttribute);
+                                  source.kind == PlumeUniformSourceKind::InstanceAttribute ||
+                                  source.kind == PlumeUniformSourceKind::Collection);
             if (!allowed || !sourceName.StartsWith(PlumePreviousUniformPrefix,
                                                    StringComparison::CaseSensitive)) {
                 return CompiledWriteInvalid("previous uniform source is not allowed");
@@ -173,7 +232,7 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
                                                    PlumePreviousUniformPrefix.ByteCount());
         }
 
-        auto written = CompiledWriteSourceIndex(compiled, sourceName, source, names);
+        auto written = CompiledWriteSourceIndex(compiled, sourceName, source, names, collections);
         if (!written) {
             return Result<void>::Failure(written.Error());
         }
@@ -199,7 +258,8 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
 Result<void> CompiledWriteInstanceParameters(ByteWriter& writer,
                                              const PlumeCompiledSystem& compiled,
                                              const PlumeCompiledScript& script,
-                                             Array<StringView>& names) noexcept {
+                                             Array<StringView>& names,
+                                             CompiledWriteCollectionOrder& collections) noexcept {
     if (script.parameterSources.Size() != script.parameters.Size()) {
         return CompiledWriteInvalid("parameter sources do not match the parameters");
     }
@@ -209,11 +269,13 @@ Result<void> CompiledWriteInstanceParameters(ByteWriter& writer,
         const PlumeCompiledParameter& parameter = script.parameters[index];
         const PlumeUniformSource& source = script.parameterSources[index];
         if (source.kind == PlumeUniformSourceKind::InstanceAttribute ||
-            source.kind == PlumeUniformSourceKind::LiveConstant) {
+            source.kind == PlumeUniformSourceKind::LiveConstant ||
+            source.kind == PlumeUniformSourceKind::Collection) {
             return CompiledWriteInvalid("parameter source kind is not allowed");
         }
 
-        auto written = CompiledWriteSourceIndex(compiled, parameter.name.View(), source, names);
+        auto written =
+            CompiledWriteSourceIndex(compiled, parameter.name.View(), source, names, collections);
         if (!written) {
             return Result<void>::Failure(written.Error());
         }
@@ -246,7 +308,7 @@ struct CompiledWriteSections {
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
           emitterOrder(allocator), staticVariables(allocator), portBindings(allocator),
-          portSources(allocator), compileTags(allocator) {
+          portSources(allocator), compileTags(allocator), gpuKernels(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -263,6 +325,7 @@ struct CompiledWriteSections {
     Array<uint8> portBindings;
     Array<uint8> portSources;
     Array<uint8> compileTags;
+    Array<uint8> gpuKernels;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -302,6 +365,21 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
             }
         }
 
+        // 단계 스크립트는 처리기 뒤에 따로 센다(08.32.9.1절 — 비활성 이미터는 0). 단계는 GPU
+        // kernel의 단계 구역과 짝이라 kernel 없는 단계 스크립트는 쓰지 않는다.
+        if (!emitter.simStageScripts.IsEmpty() && (!emitter.enabled || !emitter.hasGpuKernel)) {
+            return CompiledWriteInvalid("simulation stage scripts belong to an emitter without a "
+                                        "GPU kernel");
+        }
+
+        scripts.WriteU32LE(emitter.enabled ? static_cast<uint32>(emitter.simStageScripts.Size())
+                                           : 0u);
+        if (emitter.enabled) {
+            for (const PlumeCompiledScript& stage : emitter.simStageScripts) {
+                CompiledWriteScript(scripts, PlumeScriptRole::ParticleSimulationStage, stage);
+            }
+        }
+
         scripts.WriteU32LE(static_cast<uint32>(emitter.executionState));
         scripts.WriteU32LE(static_cast<uint32>(emitter.spawnInfos.Size()));
         for (const int32 variable : emitter.spawnInfos) {
@@ -322,7 +400,8 @@ Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
     return layouts.Status();
 }
 
-// 형식 스크립트 차례다(시스템 생성·갱신, 활성 이미터 slot 차례로 입자 생성·갱신·처리기).
+// 형식 스크립트 차례다(시스템 생성·갱신, 활성 이미터 slot 차례로 입자 생성·갱신·처리기·단계 —
+// 08.32.9.1절).
 Result<void> CompiledWriteScriptList(const PlumeCompiledSystem& compiled,
                                      Array<const PlumeCompiledScript*>& scripts) noexcept {
     if (!scripts.TryPushBack(&compiled.systemSpawn) ||
@@ -346,6 +425,88 @@ Result<void> CompiledWriteScriptList(const PlumeCompiledSystem& compiled,
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
+
+        for (const PlumeCompiledScript& stage : emitter.simStageScripts) {
+            if (!scripts.TryPushBack(&stage)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 이름 표 뒤의 컬렉션 표와 컬렉션 매개변수 표다(12.11.7절). 포트 근원 Collection(이름·타입으로
+// 가리킴)도 스크립트 다음 차례로 번호를 정한다. 컬렉션 표는 매개변수 표에서 처음 나온 차례다.
+Result<void> CompiledWriteCollections(ByteWriter& writer, const PlumeCompiledSystem& compiled,
+                                      CompiledWriteCollectionOrder& collections) noexcept {
+    for (const PlumeCompiledPortSourceData& source : compiled.portSources) {
+        if (source.kind != PlumePortSourceKind::Collection) {
+            continue;
+        }
+
+        int32 found = -1;
+        for (usize index = 0; index < compiled.collectionParameters.Size() && found < 0; ++index) {
+            const PlumeCompiledCollectionParameterData& parameter =
+                compiled.collectionParameters[index];
+            if (parameter.type == source.type &&
+                NameTextEquals(parameter.name.View(), source.name.View())) {
+                found = static_cast<int32>(index);
+            }
+        }
+
+        if (found < 0) {
+            return CompiledWriteInvalid("collection port source has no collection parameter");
+        }
+
+        if (auto written = CompiledWriteCollectionIndex(compiled, found, collections); !written) {
+            return Result<void>::Failure(written.Error());
+        }
+    }
+
+    Array<int32> collectionFormat(detail::PlumeCompilerAllocator());
+    Array<int32> collectionOrder(detail::PlumeCompilerAllocator());
+    while (collectionFormat.Size() < compiled.collections.Size()) {
+        if (!collectionFormat.TryPushBack(-1)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const int32 index : collections.order) {
+        const int32 collection =
+            compiled.collectionParameters[static_cast<usize>(index)].collection;
+        if (collection < 0 || static_cast<usize>(collection) >= compiled.collections.Size()) {
+            return CompiledWriteInvalid("collection parameter collection is out of range");
+        }
+
+        if (collectionFormat[static_cast<usize>(collection)] < 0) {
+            if (!collectionOrder.TryPushBack(collection)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            collectionFormat[static_cast<usize>(collection)] =
+                static_cast<int32>(collectionOrder.Size() - 1);
+        }
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(collectionOrder.Size()));
+    for (const int32 index : collectionOrder) {
+        const PlumeCompiledCollectionData& collection =
+            compiled.collections[static_cast<usize>(index)];
+        CompiledWriteGuid(writer, collection.asset.value);
+        CompiledWriteText(writer, collection.collectionNamespace.View());
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(collections.order.Size()));
+    for (const int32 index : collections.order) {
+        const PlumeCompiledCollectionParameterData& parameter =
+            compiled.collectionParameters[static_cast<usize>(index)];
+        writer.WriteU32LE(
+            static_cast<uint32>(collectionFormat[static_cast<usize>(parameter.collection)]));
+        CompiledWriteText(writer, parameter.name.View());
+        if (!CompiledWriteType(writer, parameter.type)) {
+            return CompiledWriteInvalid("collection parameter type is not registered");
+        }
     }
 
     return Result<void>::Success();
@@ -359,16 +520,19 @@ Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
     }
 
     Array<StringView> names(detail::PlumeCompilerAllocator());
+    CompiledWriteCollectionOrder collections;
     ByteWriter parameters(sections.parameterLayouts);
     ByteWriter stats(sections.stats);
     parameters.WriteU32LE(static_cast<uint32>(scripts.Size()));
     stats.WriteU32LE(static_cast<uint32>(scripts.Size()));
     for (const PlumeCompiledScript* script : scripts) {
-        if (auto written = CompiledWriteUniforms(parameters, compiled, *script, names); !written) {
+        if (auto written = CompiledWriteUniforms(parameters, compiled, *script, names, collections);
+            !written) {
             return written;
         }
 
-        if (auto written = CompiledWriteInstanceParameters(parameters, compiled, *script, names);
+        if (auto written =
+                CompiledWriteInstanceParameters(parameters, compiled, *script, names, collections);
             !written) {
             return written;
         }
@@ -379,6 +543,10 @@ Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
     parameters.WriteU32LE(static_cast<uint32>(names.Size()));
     for (const StringView name : names) {
         CompiledWriteText(parameters, name);
+    }
+
+    if (auto written = CompiledWriteCollections(parameters, compiled, collections); !written) {
+        return written;
     }
 
     if (auto status = parameters.Status(); !status) {
@@ -441,21 +609,17 @@ Result<void> CompiledWriteStaticVariables(const PlumeCompiledSystem& compiled,
 }
 
 // 형식 스크립트 수다(ParameterLayouts 차례 — 시스템 생성·갱신, 활성 이미터의 입자 생성·갱신·
-// 처리기).
+// 처리기·단계).
 usize CompiledWriteScriptCount(const PlumeCompiledSystem& compiled) noexcept {
     usize count = CompiledWriteSystemScripts;
     for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
         if (emitter.enabled) {
-            count += CompiledWriteEmitterScripts + emitter.eventHandlerScripts.Size();
+            count += CompiledWriteEmitterScripts + emitter.eventHandlerScripts.Size() +
+                     emitter.simStageScripts.Size();
         }
     }
 
     return count;
-}
-
-void CompiledWriteGuid(ByteWriter& writer, Guid id) noexcept {
-    writer.WriteU64LE(id.high);
-    writer.WriteU64LE(id.low);
 }
 
 // 포트 원소 하나다(09.8.8절 형식).
@@ -563,6 +727,169 @@ Result<void> CompiledWriteCompileTags(const PlumeCompiledSystem& compiled,
                 CompiledWriteBytes(writer, tag.value.View());
             }
         }
+    }
+
+    return writer.Status();
+}
+
+// GPU kernel 표지 bit다(08.27.3절).
+constexpr uint16 CompiledWriteGpuIds = 1u << 0;
+constexpr uint16 CompiledWriteGpuCompaction = 1u << 1;
+constexpr uint16 CompiledWriteGpuNoise = 1u << 2;
+constexpr uint16 CompiledWriteGpuRandom = 1u << 3;
+
+void CompiledWriteGpuThreads(ByteWriter& writer,
+                             Span<const PlumeGpuThreadUniform> threads) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(threads.Size()));
+    for (const PlumeGpuThreadUniform& thread : threads) {
+        writer.WriteU16LE(thread.slot);
+        writer.WriteU8(static_cast<uint8>(thread.value));
+        writer.WriteU8(0);
+    }
+}
+
+// 켜진 단계 수 상한이다(UE SimulationStageBodyMax — 08.32.9.4절).
+constexpr usize CompiledWriteMaxStages = 100;
+// 단계 표지 bit다(08.32.9.3절).
+constexpr uint8 CompiledWriteStageWritesParticles = 1u << 0;
+constexpr uint8 CompiledWriteStagePartial = 1u << 1;
+constexpr uint8 CompiledWriteStageWritesAlive = 1u << 2;
+constexpr uint8 CompiledWriteStageState = 1u << 3;
+
+// kernel의 단계 구역과 묶음 구역이다(08.32.9.3절 — 포트 구역 뒤, 원문 앞).
+Result<void> CompiledWriteGpuStages(ByteWriter& writer,
+                                    const PlumeCompiledEmitter& emitter) noexcept {
+    const usize count = emitter.simStageScripts.Size();
+    if (emitter.simStageInfos.Size() != count || emitter.gpuStageThreads.Size() != count ||
+        emitter.gpuKernel.stageUniformSlots.Size() != count) {
+        return CompiledWriteInvalid("simulation stage results do not match the stage scripts");
+    }
+
+    if (emitter.simStageLoops.IsEmpty()) {
+        return CompiledWriteInvalid("a GPU kernel has no simulation stage loop ranges");
+    }
+
+    // 읽기가 거절할 꼴(단계 수 상한·uniform slot 수 — 08.32.9.4절)은 쓰지 않는다.
+    if (count > CompiledWriteMaxStages) {
+        return CompiledWriteInvalid("a GPU kernel has too many simulation stages");
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        if (emitter.gpuKernel.stageUniformSlots[index] !=
+            emitter.simStageScripts[index].vm.uniformCount) {
+            return CompiledWriteInvalid(
+                "simulation stage uniform slots do not match the stage script");
+        }
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(count));
+    for (usize index = 0; index < count; ++index) {
+        const PlumeCompiledSimStageInfo& info = emitter.simStageInfos[index];
+        const uint8 flags = (info.writesParticles ? CompiledWriteStageWritesParticles : 0) |
+                            (info.partialParticleUpdate ? CompiledWriteStagePartial : 0) |
+                            (info.writesAlive ? CompiledWriteStageWritesAlive : 0) |
+                            (info.stateIteration ? CompiledWriteStageState : 0);
+        writer.WriteU64LE(info.id.high);
+        writer.WriteU64LE(info.id.low);
+        CompiledWriteText(writer, info.name.View());
+        writer.WriteU8(static_cast<uint8>(info.source));
+        writer.WriteU8(static_cast<uint8>(info.executeBehavior));
+        writer.WriteU8(static_cast<uint8>(info.dispatchType));
+        writer.WriteU8(static_cast<uint8>(info.elementType));
+        writer.WriteU8(flags);
+        writer.WriteU8(0);
+        writer.WriteU16LE(0);
+        writer.WriteU32LE(info.threadX);
+        writer.WriteU32LE(info.threadY);
+        writer.WriteU32LE(info.threadZ);
+        CompiledWriteText(writer, info.enabledBinding.View());
+        writer.WriteU32LE(static_cast<uint32>(info.numIterations));
+        CompiledWriteText(writer, info.numIterationsBinding.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountX));
+        CompiledWriteText(writer, info.elementCountBindingX.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountY));
+        CompiledWriteText(writer, info.elementCountBindingY.View());
+        writer.WriteU32LE(static_cast<uint32>(info.elementCountZ));
+        CompiledWriteText(writer, info.elementCountBindingZ.View());
+        CompiledWriteText(writer, info.iterationPort.View());
+        writer.WriteU32LE(static_cast<uint32>(info.stateComponent));
+        writer.WriteU32LE(static_cast<uint32>(info.stateMin));
+        writer.WriteU32LE(static_cast<uint32>(info.stateMax));
+        writer.WriteU32LE(emitter.gpuKernel.stageUniformSlots[index]);
+        CompiledWriteGpuThreads(writer, emitter.gpuStageThreads[index].View());
+        writer.WriteU32LE(static_cast<uint32>(info.setAttributes.Size()));
+        for (const uint16 variable : info.setAttributes) {
+            writer.WriteU16LE(variable);
+        }
+
+        if (info.setAttributes.Size() % 2 != 0) {
+            writer.WriteU16LE(0);
+        }
+    }
+
+    writer.WriteU32LE(static_cast<uint32>(emitter.simStageLoops.Size()));
+    for (const PlumeCompiledSimStageLoop& loop : emitter.simStageLoops) {
+        writer.WriteU32LE(static_cast<uint32>(loop.numLoops));
+        CompiledWriteText(writer, loop.numLoopsBinding.View());
+        writer.WriteU32LE(loop.start);
+        writer.WriteU32LE(loop.end);
+    }
+
+    return Result<void>::Success();
+}
+
+// GPU kernel 구역이다(Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절 —
+// 이미터 차례, kernel이 하나도 없으면 쓰지 않는다).
+Result<void> CompiledWriteGpuKernels(const PlumeCompiledSystem& compiled,
+                                     CompiledWriteSections& sections) noexcept {
+    uint32 count = 0;
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        count += emitter.hasGpuKernel ? 1u : 0u;
+    }
+
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(sections.gpuKernels);
+    writer.WriteU32LE(count);
+    for (usize index = 0; index < compiled.emitters.Size(); ++index) {
+        const PlumeCompiledEmitter& emitter = compiled.emitters[index];
+        if (!emitter.hasGpuKernel) {
+            continue;
+        }
+
+        const PlumeGpuKernelInfo& info = emitter.gpuKernel.info;
+        const uint16 flags = (info.usesIds ? CompiledWriteGpuIds : 0) |
+                             (info.usesCompaction ? CompiledWriteGpuCompaction : 0) |
+                             (info.usesNoise ? CompiledWriteGpuNoise : 0) |
+                             (info.usesRandom ? CompiledWriteGpuRandom : 0);
+        writer.WriteU32LE(static_cast<uint32>(index));
+        writer.WriteU16LE(info.floatComponents);
+        writer.WriteU16LE(info.intComponents);
+        writer.WriteU16LE(info.halfComponents);
+        writer.WriteU16LE(flags);
+        writer.WriteU32LE(info.spawnUniformSlots);
+        writer.WriteU32LE(info.updateUniformSlots);
+        CompiledWriteGpuThreads(writer, emitter.gpuSpawnThreads.View());
+        CompiledWriteGpuThreads(writer, emitter.gpuUpdateThreads.View());
+        // 포트 구역(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.6절).
+        writer.WriteU32LE(info.portWords);
+        writer.WriteU32LE(static_cast<uint32>(emitter.gpuPorts.Size()));
+        for (const PlumeGpuKernelPort& port : emitter.gpuPorts) {
+            writer.WriteU8(port.side);
+            writer.WriteU8(0);
+            writer.WriteU16LE(port.slot);
+            writer.WriteU16LE(port.base);
+            writer.WriteU16LE(port.words);
+            writer.WriteU16LE(0);
+        }
+
+        if (auto stages = CompiledWriteGpuStages(writer, emitter); !stages) {
+            return stages;
+        }
+
+        CompiledWriteText(writer, emitter.gpuKernel.source.View());
     }
 
     return writer.Status();
@@ -706,6 +1033,10 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWriteGpuKernels(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
@@ -720,7 +1051,8 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         {PlumeCompiledSection::EmitterOrder, sections.emitterOrder.View()},
         {PlumeCompiledSection::StaticVariables, sections.staticVariables.View()},
         {PlumeCompiledSection::PortSources, sections.portSources.View()},
-        {PlumeCompiledSection::CompileTags, sections.compileTags.View()}};
+        {PlumeCompiledSection::CompileTags, sections.compileTags.View()},
+        {PlumeCompiledSection::GpuKernels, sections.gpuKernels.View()}};
     if (auto written = WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
         !written) {
         return written;

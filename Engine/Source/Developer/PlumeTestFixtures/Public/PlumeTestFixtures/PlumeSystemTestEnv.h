@@ -4,6 +4,7 @@
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <PlumeCompiler/PlumeCollectionResolver.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
 
 // PU4e2 시스템 합성 시험 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -200,6 +201,7 @@ struct SystemDoc {
         request.rapidIterationValues = rapidIterationValues;
         request.userParameters = userParameters;
         request.staticValues = staticValues;
+        request.collections = collections;
         return request;
     }
 
@@ -237,6 +239,8 @@ struct SystemDoc {
     Span<const PlumeUserParameterDecl> userParameters;
     // 요청 staticValues다(PU4e4 키 시험).
     Span<const PlumeStaticValue> staticValues;
+    // 요청 collections다(PU11a1 — 12.11.12절).
+    const PlumeCollectionResolver* collections = nullptr;
 };
 
 // layout 변수 이름이 names와 같은 순서로 같은가.
