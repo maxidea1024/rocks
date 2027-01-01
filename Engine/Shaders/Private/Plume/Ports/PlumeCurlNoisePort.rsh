@@ -134,9 +134,11 @@ void PlumeCurlNoisePortJacobian(float3 v, out float4 j0, out float4 j1, out floa
     const float3 g = float3(f.x >= f.y ? 1.0f : 0.0f, f.y >= f.z ? 1.0f : 0.0f,
                             f.z >= f.x ? 1.0f : 0.0f);
     precise const float3 h = 1.0f - g.zxy;
-    // 0·1뿐이라 NaN이 없다(CPU math::Min·Max와 같음).
-    precise const float3 low = min(g, h) - PlumeCurlCornerOffset1;
-    precise const float3 high = max(g, h) - PlumeCurlCornerOffset2;
+    // CPU math::Min·Max와 같은 VM 규칙의 함수다(내장 min·max는 쓰지 않는다 — 8.26.4절).
+    const float3 smaller = float3(PlumeMinF(g.x, h.x), PlumeMinF(g.y, h.y), PlumeMinF(g.z, h.z));
+    const float3 larger = float3(PlumeMaxF(g.x, h.x), PlumeMaxF(g.y, h.y), PlumeMaxF(g.z, h.z));
+    precise const float3 low = smaller - PlumeCurlCornerOffset1;
+    precise const float3 high = larger - PlumeCurlCornerOffset2;
     j0 = float4(0.0f, 0.0f, 0.0f, 0.0f);
     j1 = float4(0.0f, 0.0f, 0.0f, 0.0f);
     j2 = float4(0.0f, 0.0f, 0.0f, 0.0f);

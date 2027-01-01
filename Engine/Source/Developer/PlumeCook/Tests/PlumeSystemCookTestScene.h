@@ -365,7 +365,8 @@ struct SystemCookOut {
 // 이미 연 패키지를 돌려주는 의존 열기다(그 밖 id는 NotFound).
 class SystemCookOpener final : public CookDependencyOpener {
 public:
-    static constexpr uint32 MaxEntries = 4;
+    // 가장 많이 쓰는 시험은 Mesh static bool 쌍(머티리얼 둘·메시·파생 instance 둘 = 5)이다.
+    static constexpr uint32 MaxEntries = 8;
 
     void Add(AssetId asset, ObjectHandle package) noexcept {
         Need(count_ < MaxEntries, "opener is full");

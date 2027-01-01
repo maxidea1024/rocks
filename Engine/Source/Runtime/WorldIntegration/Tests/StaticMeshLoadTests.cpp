@@ -1649,7 +1649,8 @@ TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
 
             // 입자 메시 칸도 같은 규칙이다(Docs/Design/Plume/10-Renderers/
             // 10.21-Pu7eRenderConnection.ko.md 10.21.3절): 같은 manager면 lease 판으로 메시 행과
-            // 같은 캐시 항목, 아니면 lease를 줘도 장면이 null 판으로 바꾼다.
+            // 같은 캐시 항목, 아니면 lease를 줘도 장면이 null 판으로 바꾼다. 두 경우 모두 키(판
+            // 포함)가 메시 행과 같아 그 항목을 함께 쓰므로 캐시에 다시 묻지 않고 항목 수도 같다.
             auto box = game.world->AddComponent<BoxComponent>(actor);
             REQUIRE(box);
             render::RenderLocalBounds bounds;
@@ -1659,12 +1660,12 @@ TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
             REQUIRE(particles);
             REQUIRE(!particles.Value().IsNull());
             resources.lastMeshKey = RenderMeshKey{};
+            const uint32 meshesBefore = connection.LiveMeshes();
             const ParticleMeshKey meshes[] = {{FixedId(MeshA), 0, lease}};
             const ParticleResourceGroup groups[] = {{{}, {}, meshes}};
             REQUIRE(scene->SetParticleResources(particles.Value(), groups));
-            CHECK(resources.lastMeshKey.asset == FixedId(MeshA));
-            CHECK(resources.lastMeshKey.version ==
-                  (sameManager ? lease->Object() : ObjectHandle{}));
+            CHECK(connection.LiveMeshes() == meshesBefore);
+            CHECK(resources.lastMeshKey.IsNull());
             scene->RemovePrimitive(particles.Value());
             (void)arena.Reset();
             connection.Update();

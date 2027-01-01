@@ -837,8 +837,8 @@ TEST(PlumeStaticSwitch_MeshCookPairs) {
     CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), fixture.materialId) == 1);
     CHECK(meshScene.Renderer().staticSwitchMaterials.IsEmpty());
     CHECK(meshScene.Renderer().materialParameters.staticBoolParameters.Size() == 1);
-    CHECK(logs.Count(LogLevel::Warning, "binds user meshes") == 1);
-    CHECK(logs.Count(LogLevel::Warning, "has no static switch recipe") == 0);
+    CHECK(logs.CountContaining(LogLevel::Warning, "binds user meshes") == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "has no static switch recipe") == 0);
 }
 
 // PU7e5b: 메시가 저장 뒤 바뀌어(여기서는 B 레시피 선언이 없음) 레시피 없는 머티리얼은 Warning이고
@@ -857,14 +857,14 @@ TEST(PlumeStaticSwitch_MeshStaleRecipes) {
     const AssetId declared[] = {first};
     REQUIRE(fixture.Cook(out, declared));
     CHECK(SwitchHardCount(scene.env.allocator, out.sink.Bytes(), first) == 1);
-    CHECK(logs.Count(LogLevel::Warning, "has no static switch recipe") == 1);
+    CHECK(logs.CountContaining(LogLevel::Warning, "has no static switch recipe") == 1);
 
     SwitchMeshScene oldScene;
     REQUIRE(oldScene.ready);
     SwitchMarker(oldScene.fixture.scene, "1");
     SystemCookOut oldOut(oldScene.fixture.scene.env.allocator);
     REQUIRE(oldScene.fixture.Cook(oldOut, {}));
-    CHECK(logs.Count(LogLevel::Warning, "has no static switch recipe") == 3);
+    CHECK(logs.CountContaining(LogLevel::Warning, "has no static switch recipe") == 3);
     CHECK(oldScene.Renderer().materialParameters.staticBoolParameters.Size() == 1);
 }
 

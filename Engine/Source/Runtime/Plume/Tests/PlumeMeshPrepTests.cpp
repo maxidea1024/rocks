@@ -918,7 +918,9 @@ TEST(Plume_MeshPrepOutOfMemory) {
     CHECK(resolved.Error() == ErrorCode::OutOfMemory);
     CHECK(out.IsEmpty());
 
-    // LOD 값 복사(찾기 결과·원소 배열)까지 모든 할당 자리에서 실패를 전하고 out은 빈다.
+    // LOD 값 복사(찾기 결과·원소 배열)까지 모든 할당 자리에서 실패를 전하고 out은 빈다. 입자마다
+    // 고르기라 세 LOD를 모두 복사한다(기본 LodLevel은 한 LOD).
+    settings.meshes[0].lodMode = PlumeMeshLodMode::PerParticle;
     const FakeMesh lodMeshes[] = {{Fake(1), PlumeMeshRenderInfoStatus::Found, 3, 0, slots}};
     const FakeLookup lodLookup(lodMeshes, {});
     bool succeeded = false;

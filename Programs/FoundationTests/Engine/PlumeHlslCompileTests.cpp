@@ -252,9 +252,10 @@ void CompileEverywhere(const ShaderToolSet& tools, const ShaderSourceTree& tree,
         PreprocessedShader shader(CompileTestAllocator());
         REQUIRE(Preprocess(tree, "D3D12_SM6", source, format, shader));
         const StringView arguments[] = {"-E", entry, "-T", "cs_6_0", "-HV", "2021", "-WX", "-Gis"};
+        // 엔진 DXIL 컴파일(D3DShaderFormat)처럼 주 파일 이름을 주지 않는다. 전처리한 원문이라
+        // include가 없고, "/Engine/…" 이름은 DXC가 /E 옵션으로 읽어 엔트리를 덮는다.
         DxcCompileRequest request;
         request.source = shader.text.View();
-        request.sourceName = KernelEntry;
         request.arguments = arguments;
         DxcCompileResult result(CompileTestAllocator());
         const ShaderToolLoadStatus ran = CompileWithDxc(tools.Dxc(), request, result);

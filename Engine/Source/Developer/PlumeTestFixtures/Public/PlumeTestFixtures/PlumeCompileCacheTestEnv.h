@@ -9,6 +9,8 @@
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
 
+#include <stdio.h>
+
 // PU4e4b 캐시 시험 장면이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e4b): 이미터 A의 입자 생성·갱신이 Gravity 호출을, 갱신이 Drag 호출을 더 부른다(두 즉시
 // 상수 Constants.A.Gravity.Accel·Constants.A.Drag.Accel — float, 기본값 SystemAccelDefault).
@@ -87,13 +89,31 @@ inline bool CacheSameBytes(Span<const uint8> left, Span<const uint8> right) noex
     return true;
 }
 
+// 두 목록이 같은가. 다르면 첫 차이(개수, 또는 그 자리의 code·subject)를 찍는다(시험 실패의 원인).
 inline bool CacheSameMessages(const Array<PlumeCompileMessage>& left,
                               const Array<PlumeCompileMessage>& right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
+    const auto report = [&](usize index) noexcept {
+        printf("CacheSameMessages: %zu vs %zu messages, first difference at %zu\n", left.Size(),
+               right.Size(), index);
+        for (const Array<PlumeCompileMessage>* list : {&left, &right}) {
+            if (index < list->Size()) {
+                const PlumeCompileMessage& message = (*list)[index];
+                printf("  code %u role %u subject '%.*s' detail '%.*s'\n",
+                       static_cast<uint32>(message.code), static_cast<uint32>(message.role),
+                       static_cast<int>(message.subject.View().ByteCount()),
+                       message.subject.View().Data(),
+                       static_cast<int>(message.detail.View().ByteCount()),
+                       message.detail.View().Data());
+            }
+        }
+    };
 
-    for (usize index = 0; index < left.Size(); ++index) {
+    for (usize index = 0; index < left.Size() || index < right.Size(); ++index) {
+        if (index >= left.Size() || index >= right.Size()) {
+            report(index);
+            return false;
+        }
+
         const PlumeCompileMessage& a = left[index];
         const PlumeCompileMessage& b = right[index];
         if (a.severity != b.severity || a.code != b.code || a.subject.View() != b.subject.View() ||
@@ -101,11 +121,13 @@ inline bool CacheSameMessages(const Array<PlumeCompileMessage>& left,
             !(a.emitter == b.emitter) || a.role != b.role ||
             a.callPath.Size() != b.callPath.Size() || a.detail.View() != b.detail.View() ||
             a.suggestion.View() != b.suggestion.View()) {
+            report(index);
             return false;
         }
 
         for (usize step = 0; step < a.callPath.Size(); ++step) {
             if (!(a.callPath[step] == b.callPath[step])) {
+                report(index);
                 return false;
             }
         }

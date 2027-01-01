@@ -511,6 +511,9 @@ TEST(EnginePlume_EffectDedicatedServerWorld) {
     CHECK(server.plume == nullptr);
     CHECK(server.world->GetSubsystem<PlumeWorldSubsystem>() == nullptr);
     const ObjectHandle component = server.Spawn();
+    // 준비가 낸 경고(시험 시스템 자료의 bounds 경고, profile 표 없는 World의 충돌 profile 경고)는
+    // 세지 않는다. 아래 로드 적용·활성·tick이 경고를 더하지 않는지 본다.
+    const uint32 setupWarnings = logs.WarningCount();
     REQUIRE(
         server.On(component, [](EffectComponent& value) noexcept { CHECK(value.autoActivate); }));
     REQUIRE(server.Load(component, SystemAsset, server.data));
@@ -523,7 +526,7 @@ TEST(EnginePlume_EffectDedicatedServerWorld) {
     CHECK(server.Tick());
     CHECK(!server.IsActive(component));
     CHECK(!server.world->IsPendingDestroy(component));
-    CHECK(logs.WarningCount() == 0);
+    CHECK(logs.WarningCount() == setupWarnings);
 }
 
 // 아직 쓰지 않는 필드를 바꾸면 필드마다 한 번 경고하고, 실행 중 setter는 Unsupported다. 그리기

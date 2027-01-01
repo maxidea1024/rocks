@@ -29,7 +29,8 @@ Result<void> CollectionCopyName(NamePool& names, Name name, String& out) noexcep
 } // namespace
 
 bool IsPlumeCollectionName(StringView text) noexcept {
-    return text.StartsWith(CollectionReadPrefix);
+    // 접두는 대소문자를 구분한다(12.11.5절 — 번역기의 외부 이름 규칙 MapConstantNamespaces와 같다).
+    return text.StartsWith(CollectionReadPrefix, StringComparison::CaseSensitive);
 }
 
 Result<PlumeCollectionLookup> LookupPlumeCollection(const PlumeCollectionResolver* resolver,

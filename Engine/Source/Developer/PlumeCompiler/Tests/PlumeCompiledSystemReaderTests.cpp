@@ -28,7 +28,8 @@ constexpr uint32 ReaderCodeBytes = 8;
 constexpr uint8 ReaderCodeFill = 0x11;
 constexpr uint32 ReaderHugeLength = 1000;
 constexpr uint32 ReaderUnknownRole = 13;
-constexpr uint32 ReaderUnknownKind = 5;
+// 모르는 uniform 근원 종류다(마지막 종류 다음 — 종류가 늘어도 모르는 값으로 남는다).
+constexpr uint32 ReaderUnknownKind = static_cast<uint32>(PlumeUniformSourceKind::Collection) + 1;
 constexpr uint32 ReaderEmitterFlags = 3;
 constexpr uint32 ReaderUnknownFlagBit = 1u << 2;
 constexpr uint32 ReaderPersistentIdsFlag = 1u << 1;
