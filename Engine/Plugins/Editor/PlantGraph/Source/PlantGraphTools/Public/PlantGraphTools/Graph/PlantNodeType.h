@@ -28,8 +28,8 @@ struct PlantSettingsSource {
     Span<const uint8> record;
     // 설정이 가리키는 메시를 주는 곳이다. 없어도 된다.
     PlantMeshSource* meshes = nullptr;
-    // 실패한 까닭이 설정이 아니면 그것을 적는다. 없어도 된다.
-    PlantGraphProblemKind* problem = nullptr;
+    // 실패한 까닭이 설정이 아니면 그것(kind와 count)을 적는다. 없어도 된다.
+    PlantGraphProblem* problem = nullptr;
     // 설정이 가리키는 줄기 단면과 높이 그림을 주는 곳이다. 없어도 된다.
     PlantSurfaceSource* surfaces = nullptr;
     // 이은 입력 핀의 비트다(0번 핀이 가장 낮은 비트). 이은 값이 대신하는 설정은 읽지 않아도 된다.

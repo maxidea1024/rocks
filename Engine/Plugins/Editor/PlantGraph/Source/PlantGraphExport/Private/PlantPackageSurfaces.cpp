@@ -96,6 +96,31 @@ PlantPackageSurfaces::FindHeights(const SoftObjectRef<Texture2D>& texture) noexc
     return kept ? Out::Success(Move(heights)) : Out::Failure(kept.Error());
 }
 
+Result<PlantImageSize>
+PlantPackageSurfaces::FindSize(const SoftObjectRef<Texture2D>& texture) noexcept {
+    using Out = Result<PlantImageSize>;
+    auto object = OpenPlantAsset(packages_, texture);
+    if (!object) {
+        return Out::Failure(object.Error());
+    }
+
+    PlantImageSize size;
+    auto read = ReadPlantAsset<Texture2D>(packages_.Registry(), packages_.Access(), object.Value(),
+                                          [&]([[maybe_unused]] const Texture2D& value) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+                                              size = {.width = value.source.sizeX,
+                                                      .height = value.source.sizeY};
+#endif
+                                              return Result<void>::Success();
+                                          });
+    if (!read) {
+        return Out::Failure(read.Error());
+    }
+
+    return size.width > 0 && size.height > 0 ? Out::Success(size)
+                                             : Out::Failure(ErrorCode::NotFound);
+}
+
 Result<SharedPtr<const PlantProfileShape>>
 PlantPackageSurfaces::FindProfile(const SoftObjectRef<PlantProfile>& profile) noexcept {
     using Out = Result<SharedPtr<const PlantProfileShape>>;

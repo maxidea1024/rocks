@@ -43,6 +43,8 @@ TEST(PlantPackageSurfaces_ReadsAndNoticesEdits) {
     CHECK(shape.Value()->At(0.0) == 1.0f && shape.Value()->At(2.0 / 3.0) == 3.0f);
     CHECK(math::IsNearlyEqual(map.Value()->Sample(Vec2(0.375f, 0.5f), 0), 0.2f, 1.0e-5f));
     CHECK(!map.Value()->IsSrgb());
+    auto size = surfaces.FindSize(texture);
+    CHECK(size && size.Value().width == 4 && size.Value().height == 1);
     // 고치지 않았으면 같은 것을 나눠 쥔다.
     CHECK(surfaces.FindProfile(profile).Value().Get() == shape.Value().Get());
     CHECK(surfaces.FindHeights(texture).Value().Get() == map.Value().Get());

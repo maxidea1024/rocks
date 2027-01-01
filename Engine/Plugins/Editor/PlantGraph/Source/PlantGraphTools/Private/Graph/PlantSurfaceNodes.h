@@ -3,6 +3,7 @@
 #include "PlantNodeWorks.h"
 
 #include <PlantGraph/Body/PlantDisplacementSettings.h>
+#include <PlantGraph/Nodes/PlantBarkSheetSettings.h>
 #include <PlantGraph/Nodes/PlantProfileNodeSettings.h>
 #include <PlantGraphTools/Graph/PlantBodyLayer.h>
 
@@ -10,7 +11,7 @@
 // 읽는다.
 namespace rocks::plant {
 
-// settings의 그림을 heights에 얻는다. 미는 일이 없으면 비운다. 오류: 읽을 수 없는 그림의 오류.
+// settings의 그림을 heights에 얻는다. 읽을 그림이 없으면 비운다. 오류: 읽을 수 없는 그림의 오류.
 // source.problem에 까닭을 적는다.
 Result<void> TakePlantHeights(const PlantSettingsSource& source,
                               const PlantDisplacementSettings& settings,
@@ -34,6 +35,30 @@ public:
 
 private:
     SharedPtr<const PlantProfileShape> shape_;
+};
+
+// Bark Sheet 노드다.
+class PlantBarkSheetWork final : public PlantNodeWork {
+public:
+    explicit PlantBarkSheetWork(Allocator& allocator) noexcept
+        : allocator_(allocator), warnings_(allocator) {
+    }
+
+    Result<void> Load(const PlantSettingsSource& source) noexcept;
+    Result<PlantValue> Run(PlantNodeCall& call) const noexcept override;
+
+    ContentHash OutsideHash() const noexcept override {
+        return hash_;
+    }
+
+private:
+    Result<void> ReadStrip(const PlantSettingsSource& source, const PlantBarkStrip& strip,
+                           uint32 number, PlantBarkSlice& slice, PlantImageSize& size) noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<const PlantBarkSheet> sheet_;
+    Array<PlantGraphProblem> warnings_;
+    ContentHash hash_{};
 };
 
 // Displacement 노드다.

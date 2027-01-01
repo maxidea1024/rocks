@@ -51,6 +51,24 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "A plant profile or height map of the node could not be read";
     case PlantGraphProblemKind::SrgbHeights:
         return "The height map has sRGB turned on, but heights are read as they are stored";
+    case PlantGraphProblemKind::BarkNoStrips:
+        return "The bark sheet has no strips";
+    case PlantGraphProblemKind::BarkEmptyStrip:
+        return "A strip of the bark sheet has no textures";
+    case PlantGraphProblemKind::BarkRepeatedChannel:
+        return "A strip of the bark sheet has two textures for the same channel";
+    case PlantGraphProblemKind::BarkUnnamedChannel:
+        return "A custom channel of the bark sheet has no name";
+    case PlantGraphProblemKind::BarkTooNarrow:
+        return "A strip of the bark sheet is too narrow for its texture";
+    case PlantGraphProblemKind::BarkTooWide:
+        return "The strips do not fit in the bark sheet; lower their Width";
+    case PlantGraphProblemKind::BarkMixedShapes:
+        return "The textures of a strip have different shapes, so some of them are stretched";
+    case PlantGraphProblemKind::MissingBarkSheet:
+        return "The node uses a bark sheet, but none is connected";
+    case PlantGraphProblemKind::MissingBarkStrip:
+        return "A material uses the bark sheet, but the sheet has no strip for it";
     }
 
     return StringView();

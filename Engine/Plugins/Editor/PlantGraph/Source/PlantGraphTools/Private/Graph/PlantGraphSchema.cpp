@@ -35,7 +35,8 @@ constexpr nodegraph::PinTypeInfo PlantPinTypeInfos[] = {{"Seeds"},
                                                         {"GraftPalette"},
                                                         {"PlantProfile"},
                                                         {"ProfileDetails"},
-                                                        {"Displacement"}};
+                                                        {"Displacement"},
+                                                        {"BarkSheet"}};
 static_assert(sizeof(PlantPinTypeInfos) / sizeof(PlantPinTypeInfos[0]) == PlantPinTypeCount,
               "every plant pin type needs a name");
 

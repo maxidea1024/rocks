@@ -52,7 +52,21 @@ enum class PlantGraphProblemKind : uint8 {
     // 노드가 쓰는 줄기 단면이나 높이 그림을 읽을 수 없다.
     BadSurface,
     // 경고: 높이 그림에 sRGB가 켜져 있다. 값은 적힌 그대로 쓴다.
-    SrgbHeights
+    SrgbHeights,
+    // 나무껍질 시트를 놓을 수 없다: 띠가 없다, 빈 띠다, 한 띠에 같은 채널이 둘이다, 이름이 빈
+    // Custom이다, 띠가 너무 좁다, 띠들이 시트보다 넓다. 띠의 것이면 count가 1부터 센 띠의 번호다.
+    BarkNoStrips,
+    BarkEmptyStrip,
+    BarkRepeatedChannel,
+    BarkUnnamedChannel,
+    BarkTooNarrow,
+    BarkTooWide,
+    // 경고: 한 띠의 그림들이 비율이 다르다. count가 띠의 번호다.
+    BarkMixedShapes,
+    // 경고: 시트를 쓰는 Mesh Builder에 시트를 잇지 않았다.
+    MissingBarkSheet,
+    // 경고: 시트에 그 번호의 띠가 없다. count가 머티리얼 항목의 번호다.
+    MissingBarkStrip
 };
 
 struct PlantGraphProblem {
@@ -65,14 +79,22 @@ struct PlantGraphProblem {
     PlantSkeletonFault fault = PlantSkeletonFault::None;
     // BadSettings, BadMesh, BadSurface의 까닭이다.
     ErrorCode error = ErrorCode::None;
-    // FewerSeeds의 모자란 수다.
+    // FewerSeeds의 모자란 수나 띠의 번호다. BadSurface와 SrgbHeights는 띠의 그림일 때만 적는다.
     uint32 count = 0;
 
     // 결과는 나오는 문제인지다.
     bool IsWarning() const noexcept {
-        return kind == PlantGraphProblemKind::FewerSeeds ||
-               kind == PlantGraphProblemKind::EmptyPalette ||
-               kind == PlantGraphProblemKind::SrgbHeights;
+        switch (kind) {
+        case PlantGraphProblemKind::FewerSeeds:
+        case PlantGraphProblemKind::EmptyPalette:
+        case PlantGraphProblemKind::SrgbHeights:
+        case PlantGraphProblemKind::BarkMixedShapes:
+        case PlantGraphProblemKind::MissingBarkSheet:
+        case PlantGraphProblemKind::MissingBarkStrip:
+            return true;
+        default:
+            return false;
+        }
     }
 };
 

@@ -170,6 +170,7 @@ Result<void> PlantMaterialLayer::TryCopyFrom(const PlantMaterialLayer& other) no
         return copied;
     }
 
+    usesBarkSheet = other.usesBarkSheet;
     vMode = other.vMode;
     vScale = other.vScale;
     vOffset = other.vOffset;
@@ -251,6 +252,7 @@ PlantDisplacementSettings::TryCopyFrom(const PlantDisplacementSettings& other) n
         return copied;
     }
 
+    source = other.source;
     strength = other.strength;
     midpoint = other.midpoint;
     uvScale = other.uvScale;

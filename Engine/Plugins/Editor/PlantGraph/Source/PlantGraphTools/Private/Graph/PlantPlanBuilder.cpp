@@ -22,16 +22,19 @@ PlantPlanBuilder::PlantPlanBuilder(const Settings& settings) noexcept
       passed_(settings.allocator), found_(settings.allocator), stack_(settings.allocator) {
 }
 
-Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index,
-                                      ErrorCode error) noexcept {
+Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index, ErrorCode error,
+                                      uint32 count) noexcept {
     NodeState& state = nodes_[index];
     if (state.isReported) {
         return Result<void>::Success();
     }
 
     state.isReported = true;
-    return settings_.problems.TryPushBack(
-        {.kind = kind, .node = state.node->id, .graph = state.graph, .error = error});
+    return settings_.problems.TryPushBack({.kind = kind,
+                                           .node = state.node->id,
+                                           .graph = state.graph,
+                                           .error = error,
+                                           .count = count});
 }
 
 Result<void> PlantPlanBuilder::Index() noexcept {
@@ -274,7 +277,7 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     state.visit = Visit::Done;
     const PlantNodeType& type = *state.type;
     const Span<const uint8> record = state.node->properties.bytes.View();
-    auto problem = PlantGraphProblemKind::BadSettings;
+    PlantGraphProblem problem{.kind = PlantGraphProblemKind::BadSettings};
     uint32 connectedPins = 0;
     for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
         connectedPins |= 1u << inputs_[at].pin;
@@ -289,8 +292,9 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
                                .surfaces = settings_.surfaces,
                                .connectedPins = connectedPins});
     if (!work) {
-        return IsCallerError(work.Error()) ? Result<void>::Failure(work.Error())
-                                           : Report(problem, index, work.Error());
+        return IsCallerError(work.Error())
+                   ? Result<void>::Failure(work.Error())
+                   : Report(problem.kind, index, work.Error(), problem.count);
     }
 
     state.places = work.Value()->Places();

@@ -64,8 +64,8 @@ Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkele
     StageRunner stages(work.cancel);
     // 줄이면 빠진 점의 굵기가 바뀐다. 머티리얼은 그 전의 굵기로 고른다.
     stages.Run([&]() noexcept {
-        return ChooseTrunkMaterials(settings.materials, body.skeleton, body.baseRadii.View(),
-                                    materials, body.materials);
+        return ChooseTrunkMaterials(settings.materials, surface.sheet, body.skeleton,
+                                    body.baseRadii.View(), materials, body.materials);
     });
     stages.Run(
         [&]() noexcept { return values.Measure(settings.details, body.skeleton, tree, work); });

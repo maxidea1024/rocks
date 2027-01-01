@@ -5,6 +5,7 @@
 #include <Object/SoftObjectRef.h>
 #include <PlantGraph/PlantProfile.h>
 #include <PlantGraphTools/Surface/PlantHeightMap.h>
+#include <PlantGraphTools/Surface/PlantImageSize.h>
 #include <PlantGraphTools/Surface/PlantProfileShape.h>
 #include <Texture/Texture.h>
 
@@ -24,6 +25,9 @@ public:
     // texture는 null이 아니다.
     virtual Result<SharedPtr<const PlantHeightMap>>
     FindHeights(const SoftObjectRef<Texture2D>& texture) noexcept = 0;
+
+    // texture의 원본의 크기다. 둘 다 1 이상이다. texture는 null이 아니다.
+    virtual Result<PlantImageSize> FindSize(const SoftObjectRef<Texture2D>& texture) noexcept = 0;
 
     // profile은 null이 아니다.
     virtual Result<SharedPtr<const PlantProfileShape>>

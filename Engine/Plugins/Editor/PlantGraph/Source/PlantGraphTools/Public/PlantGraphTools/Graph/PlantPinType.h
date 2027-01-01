@@ -40,10 +40,11 @@ enum class PlantPinType : uint8 {
     // 아래도 Mesh Builder에 거는 설정 묶음이다(PlantBodyLayer — 20장).
     PlantProfile,
     ProfileDetails,
-    Displacement
+    Displacement,
+    BarkSheet
 };
 
-inline constexpr uint32 PlantPinTypeCount = 25;
+inline constexpr uint32 PlantPinTypeCount = 26;
 
 // Grower에 거는 설정 묶음인지다.
 constexpr bool IsPlantGrowthSettingsPin(PlantPinType type) noexcept {
@@ -53,7 +54,7 @@ constexpr bool IsPlantGrowthSettingsPin(PlantPinType type) noexcept {
 // Mesh Builder에 거는 설정 묶음인지다.
 constexpr bool IsPlantBodySettingsPin(PlantPinType type) noexcept {
     return (type >= PlantPinType::MeshDetails && type <= PlantPinType::SkeletonShaping) ||
-           (type >= PlantPinType::PlantProfile && type <= PlantPinType::Displacement);
+           (type >= PlantPinType::PlantProfile && type <= PlantPinType::BarkSheet);
 }
 
 // 가지에 놓는 노드에 거는 설정 묶음인지다.

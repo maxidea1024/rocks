@@ -5,6 +5,7 @@
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.h>
 #include <PlantGraphTools/Body/PlantBody.h>
 #include <PlantGraphTools/Skeleton/PlantSkeleton.h>
+#include <PlantGraphTools/Surface/PlantBarkSheet.h>
 #include <PlantGraphTools/Surface/PlantHeightMap.h>
 #include <PlantGraphTools/Surface/PlantProfileShape.h>
 #include <Task/WorkerScheduler.h>
@@ -16,8 +17,10 @@ namespace rocks::plant {
 struct PlantBodySurface {
     // 없으면 단면 설정은 듣지 않는다.
     const PlantProfileShape* shape = nullptr;
-    // displacement.texture의 그림이다. 없으면 변위 설정은 듣지 않는다.
+    // displacement.texture의 그림이다. 없으면 밀지 않는다. source가 BarkSheet면 읽지 않는다.
     const PlantHeightMap* heights = nullptr;
+    // 없거나 모자라면 시트를 쓰는 머티리얼 항목은 자기 머티리얼을 통째로 쓴다.
+    const PlantBarkSheet* sheet = nullptr;
 };
 
 // skeleton에서 메시가 된 나무를 만들어 body에 넣는다. 같은 입력이면 스레드의 수와 상관없이 비트까지

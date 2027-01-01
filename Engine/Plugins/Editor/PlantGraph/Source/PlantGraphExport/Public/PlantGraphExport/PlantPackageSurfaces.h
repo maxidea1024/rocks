@@ -33,6 +33,9 @@ public:
     ROCKS_PLANTGRAPHEXPORT_API Result<SharedPtr<const PlantHeightMap>>
     FindHeights(const SoftObjectRef<Texture2D>& texture) noexcept override;
 
+    ROCKS_PLANTGRAPHEXPORT_API Result<PlantImageSize>
+    FindSize(const SoftObjectRef<Texture2D>& texture) noexcept override;
+
     ROCKS_PLANTGRAPHEXPORT_API Result<SharedPtr<const PlantProfileShape>>
     FindProfile(const SoftObjectRef<PlantProfile>& profile) noexcept override;
 

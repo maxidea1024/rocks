@@ -56,14 +56,19 @@ TEST(PlantGraphCatalog_DescribesEveryNode) {
         Array<uint8> bytes(env.allocator);
         CHECK(schema->WriteNewNodeProperties(view, registered->descriptor, nullptr, env.allocator,
                                              bytes));
-        auto problem = PlantGraphProblemKind::BadSettings;
+        PlantGraphProblem problem{.kind = PlantGraphProblemKind::BadSettings};
         auto work = type.makeWork({env.allocator, env.objects, env.objects.OwnerAccess(),
                                    bytes.View(), nullptr, &problem});
-        // 단면 노드는 에셋을 고르기 전에는 계산할 것이 없다.
-        const bool needsAsset = type.output == PlantPinType::PlantProfile;
-        CHECK(work.IsOk() != needsAsset);
-        CHECK(problem == (needsAsset ? PlantGraphProblemKind::BadSurface
-                                     : PlantGraphProblemKind::BadSettings));
+        // 에셋을 고르기 전에는 계산할 것이 없는 노드다. 까닭을 알린다.
+        auto expected = PlantGraphProblemKind::BadSettings;
+        if (type.output == PlantPinType::PlantProfile) {
+            expected = PlantGraphProblemKind::BadSurface;
+        } else if (type.output == PlantPinType::BarkSheet) {
+            expected = PlantGraphProblemKind::BarkNoStrips;
+        }
+
+        CHECK(work.IsOk() == (expected == PlantGraphProblemKind::BadSettings));
+        CHECK(problem.kind == expected);
     }
 
     CHECK(catalog.Find(env.Intern("Plant.Missing")) == nullptr);

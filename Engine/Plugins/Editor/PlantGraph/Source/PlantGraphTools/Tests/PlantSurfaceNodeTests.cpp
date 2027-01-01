@@ -4,6 +4,7 @@
 
 #include <PlantGraph/Body/PlantDisplacementSettings.generated.h>
 #include <PlantGraph/Body/PlantProfileDetailSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBarkSheetSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraph/Nodes/PlantProfileNodeSettings.generated.h>
@@ -31,6 +32,14 @@ public:
         CHECK(values.TryPushBack(static_cast<float>(texture.asset.value.low) + extraHeight));
         CHECK(made && made.Value()->Fill(1, 1, Move(values), isSrgb));
         return Out::Success(SharedPtr<const PlantHeightMap>(Move(made.Value())));
+    }
+
+    // 번호가 가로이고 세로는 64다.
+    Result<PlantImageSize> FindSize(const SoftObjectRef<Texture2D>& texture) noexcept override {
+        return failure != ErrorCode::None
+                   ? Result<PlantImageSize>::Failure(failure)
+                   : Result<PlantImageSize>::Success(
+                         {.width = static_cast<uint32>(texture.asset.value.low), .height = 64});
     }
 
     Result<SharedPtr<const PlantProfileShape>>
@@ -198,6 +207,126 @@ TEST(PlantSurfaceNodes_TellWhatIsWrong) {
     REQUIRE(bench.output.problems.Size() == 1);
     CHECK(bench.output.problems[0].kind == PlantGraphProblemKind::SrgbHeights &&
           bench.output.problems[0].node == bench.builder && bench.output.problems[0].IsWarning());
+}
+
+namespace {
+
+// 띠에 폭이 width인 그림을 더한다.
+void AddBark(PlantBarkStrip& strip, PlantBarkChannel channel, uint64 width) noexcept {
+    PlantBarkTexture texture(strip.textures.GetAllocator());
+    texture.channel = channel;
+    CHECK(texture.texture.TryAssign(AssetId{Guid{0x4241524b, width}}, StringView()));
+    CHECK(strip.textures.TryPushBack(Move(texture)));
+}
+
+void OneStrip(PlantBarkSheetSettings& settings) noexcept {
+    PlantBarkStrip strip(settings.strips.GetAllocator());
+    AddBark(strip, PlantBarkChannel::BaseColor, 32);
+    AddBark(strip, PlantBarkChannel::Displacement, 32);
+    strip.tilesAround = 3;
+    CHECK(settings.strips.TryPushBack(Move(strip)));
+}
+
+void UseSheet(PlantMeshBuilderSettings& settings) noexcept {
+    settings.materials.layers[0].usesBarkSheet = true;
+    settings.displacement.source = PlantDisplacementSource::BarkSheet;
+}
+
+} // namespace
+
+TEST(PlantSurfaceNodes_BarkSheetReachesTheMesh) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    SurfaceBench bench(env);
+    const PlantValue plain = bench.Built();
+    SetPlantSettings<PlantMeshBuilderSettings>(bench.document, bench.builder, UseSheet);
+    const PlantValue unconnected = bench.Built();
+    REQUIRE(!plain.IsEmpty() && !unconnected.IsEmpty());
+    CHECK(plant_body::IsSameMesh(plain.Body().mesh, unconnected.Body().mesh));
+    REQUIRE(bench.output.problems.Size() == 1);
+    CHECK(bench.output.problems[0].kind == PlantGraphProblemKind::MissingBarkSheet &&
+          bench.output.problems[0].IsWarning());
+
+    const Guid sheet =
+        bench.AddLayer<PlantBarkSheetSettings>("Plant.BarkSheet", "BarkSheet", OneStrip);
+    const PlantValue built = bench.Built();
+    REQUIRE(!built.IsEmpty() && bench.output.problems.IsEmpty());
+    const PlantTrunkMesh& mesh = built.Body().mesh;
+    CHECK(!plant_body::IsSameMesh(mesh, plain.Body().mesh));
+    // 여유 0.1을 뺀 반 폭이다: 51과 461픽셀.
+    CHECK(math::IsNearlyEqual(mesh.vertices[0].uvs[0].x, 461.0f / 1024.0f, 1.0e-6f));
+    // 그림이 가로로 세 번 들고 세로가 두 배로 길다.
+    usize last = mesh.parts[0].firstVertex + mesh.parts[0].vertexCount - 1;
+    CHECK(math::IsNearlyEqual(mesh.vertices[last].uvs[0].y,
+                              (mesh.vertices[last].uvs[1].y - 1.0f) * 1.5f, 1.0e-3f));
+
+    // 높이가 바뀌면 다시 계산한다.
+    bench.surfaces.extraHeight = 1.0f;
+    const PlantValue pushed = bench.Built();
+    REQUIRE(!pushed.IsEmpty());
+    CHECK(!plant_body::IsSameMesh(pushed.Body().mesh, mesh));
+
+    SetPlantSettings<PlantMeshBuilderSettings>(
+        bench.document, bench.builder, [](PlantMeshBuilderSettings& settings) noexcept {
+            PlantMaterialLayer layer(settings.materials.layers.GetAllocator());
+            layer.usesBarkSheet = true;
+            CHECK(settings.materials.layers.TryPushBack(Move(layer)));
+        });
+    CHECK(!bench.Built().IsEmpty());
+    REQUIRE(bench.output.problems.Size() == 1);
+    CHECK(bench.output.problems[0].kind == PlantGraphProblemKind::MissingBarkStrip &&
+          bench.output.problems[0].count == 2 && bench.output.problems[0].node == bench.builder);
+
+    SetPlantSettings<PlantBarkSheetSettings>(
+        bench.document, sheet, [](PlantBarkSheetSettings& settings) noexcept {
+            OneStrip(settings);
+            OneStrip(settings);
+            AddBark(settings.strips[1], PlantBarkChannel::Normal, 40);
+        });
+    bench.surfaces.isSrgb = true;
+    CHECK(!bench.Built().IsEmpty());
+    REQUIRE(bench.output.problems.Size() == 3);
+    CHECK(bench.output.problems[0].kind == PlantGraphProblemKind::SrgbHeights &&
+          bench.output.problems[0].count == 1);
+    CHECK(bench.output.problems[1].kind == PlantGraphProblemKind::SrgbHeights &&
+          bench.output.problems[1].count == 2);
+    CHECK(bench.output.problems[2].kind == PlantGraphProblemKind::BarkMixedShapes &&
+          bench.output.problems[2].count == 2 && bench.output.problems[2].node == sheet);
+}
+
+TEST(PlantSurfaceNodes_BarkSheetTellsWhichStripIsWrong) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    SurfaceBench bench(env);
+    const Guid sheet = bench.AddLayer<PlantBarkSheetSettings>(
+        "Plant.BarkSheet", "BarkSheet", [](PlantBarkSheetSettings&) noexcept {});
+    const auto fails = [&](PlantGraphProblemKind kind, uint32 strip) noexcept {
+        return bench.document.FailsWith(bench.builder, kind, sheet) &&
+               bench.document.problems[0].count == strip;
+    };
+    CHECK(fails(PlantGraphProblemKind::BarkNoStrips, 0));
+    SetPlantSettings<PlantBarkSheetSettings>(
+        bench.document, sheet, [](PlantBarkSheetSettings& settings) noexcept {
+            OneStrip(settings);
+            CHECK(settings.strips.TryPushBack(PlantBarkStrip(settings.strips.GetAllocator())));
+        });
+    CHECK(fails(PlantGraphProblemKind::BarkEmptyStrip, 2));
+    SetPlantSettings<PlantBarkSheetSettings>(
+        bench.document, sheet, [](PlantBarkSheetSettings& settings) noexcept {
+            OneStrip(settings);
+            OneStrip(settings);
+            CHECK(settings.strips[1].textures.TryPushBack(
+                PlantBarkTexture(settings.strips.GetAllocator())));
+            settings.strips[1].textures[2].channel = PlantBarkChannel::Normal;
+        });
+    CHECK(fails(PlantGraphProblemKind::BadSurface, 2));
+    SetPlantSettings<PlantBarkSheetSettings>(bench.document, sheet,
+                                             [](PlantBarkSheetSettings& settings) noexcept {
+                                                 OneStrip(settings);
+                                                 OneStrip(settings);
+                                                 OneStrip(settings);
+                                             });
+    CHECK(fails(PlantGraphProblemKind::BarkTooWide, 3));
 }
 
 } // namespace rocks::test::plant_surface_nodes_file

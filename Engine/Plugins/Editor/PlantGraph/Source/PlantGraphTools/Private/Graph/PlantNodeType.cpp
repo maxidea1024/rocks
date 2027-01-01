@@ -24,6 +24,7 @@
 #include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
 #include <PlantGraph/Growth/PlantLightSenescenceSettings.generated.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBarkSheetSettings.generated.h>
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantBoneReductionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
@@ -158,6 +159,7 @@ constexpr PlantNodePin MeshBuilderInputs[] = {
     LayerPin("Profile", PlantPinType::PlantProfile),
     LayerPin("ProfileDetails", PlantPinType::ProfileDetails),
     LayerPin("Displacement", PlantPinType::Displacement),
+    LayerPin("BarkSheet", PlantPinType::BarkSheet),
 };
 static_assert(MeshBuilderInputs[MeshBuilderDisplacementPin].type == PlantPinType::Displacement);
 
@@ -363,6 +365,16 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .output = PlantPinType::Displacement,
      .settings = &PlantSettingsSchema<PlantDisplacementSettings>,
      .makeWork = &MakeLoadedPlantWork<PlantDisplacementWork>},
+    {.type = "Plant.BarkSheet",
+     .displayName = "Bark Sheet",
+     .category = MeshSettingsCategory,
+     .keywords = "trunk texture atlas bake strip trim",
+     .tooltip = "Packs the bark of every generation into one set of textures, so that the whole "
+                "plant uses one material.",
+     .inputs = {},
+     .output = PlantPinType::BarkSheet,
+     .settings = &PlantSettingsSchema<PlantBarkSheetSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantBarkSheetWork>},
     {.type = "Plant.BoneReduction",
      .displayName = "Bone Reduction",
      .category = MeshCategory,

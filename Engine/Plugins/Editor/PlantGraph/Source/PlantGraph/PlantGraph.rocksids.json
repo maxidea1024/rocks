@@ -178,6 +178,97 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::assetName",
+      "id": "841485337d0046bea75d5c6ff58f46c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::folder",
+      "id": "b16f6a1bb5d0463398bcf0188a899226",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::material",
+      "id": "4d6689f88f15400ebb7d5626ca1c87b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::resolution",
+      "id": "853868b36ea445a99c846d566be1fb59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkSheetSettings::strips",
+      "id": "97424c7d4abe46cf9e93beaf10ecc2ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::padding",
+      "id": "4607d8ff7b4449059ad6d1e95ea87d2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::textures",
+      "id": "cdb460edf9ff4790907498c86b0da29d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::tilesAlong",
+      "id": "db717998add441e1a594564ea5b5a13b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::tilesAround",
+      "id": "227dd8186f424246879ec6c6d06085fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkStrip::width",
+      "id": "19f093d8f9de47ceaff0ab5b5ca12775",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::channel",
+      "id": "cdda77ee77534a6ea6fa0eb5e352c757",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::customName",
+      "id": "ae8a377918e04501a08b38bae103a7ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkTexture::texture",
+      "id": "32772218bc9c422ea20e09f1b7486a1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantBifurcationNodeSettings::isOnBranches",
       "id": "6edd12174597469792b442bb38cd84bd",
       "aliases": [],
@@ -523,6 +614,13 @@
       "kind": "field",
       "name": "rocks::plant::PlantDisplacementSettings::midpoint",
       "id": "3a87053d54154be4b2f419ccd93e0aa6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::source",
+      "id": "579c7c319df14f7faf629e368cbc65a8",
       "aliases": [],
       "retired": false
     },
@@ -1489,6 +1587,13 @@
       "kind": "field",
       "name": "rocks::plant::PlantMaterialLayer::uRange",
       "id": "0d86f8dc8d1c4da2a28832c151758de3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantMaterialLayer::usesBarkSheet",
+      "id": "dd25afb6f8ec4b6ea9cd67401661c801",
       "aliases": [],
       "retired": false
     },
@@ -2495,6 +2600,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantBarkChannel",
+      "id": "98ee095c094c4f4287b5e1024de236b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkResolution",
+      "id": "d01bb9f4d2eb461bbeaad8bed291ffb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkSheetSettings",
+      "id": "af10de0544fc4240bb212bd7a8061fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkStrip",
+      "id": "c5556441bbd44b9098e0c8e6d488fd39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkTexture",
+      "id": "cc40f4fdf31c4d539960d7007caa3278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantBendMode",
       "id": "45355af9618c490a8d2fc8728b10298b",
       "aliases": [],
@@ -2602,6 +2742,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantDisplacementSettings",
       "id": "fb41508537784171bc81973617c1118d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantDisplacementSource",
+      "id": "f78e58cfc02c492bb3bf5976774475c3",
       "aliases": [],
       "retired": false
     },

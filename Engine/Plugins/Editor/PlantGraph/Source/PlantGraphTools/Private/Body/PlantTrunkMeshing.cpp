@@ -35,7 +35,7 @@ public:
           material_(inputs.materials[branch]), rings_(rings), firstVertex_(part.firstVertex),
           vertices_(vertices), indices_(indices), normals_(normals),
           generation_(TipGeneration(inputs.skeleton, branch_)),
-          reach_(inputs.surface, branch_, generation_,
+          reach_(inputs.surface, material_, branch_, generation_,
                  Interval<float>(rings[0].lengthFromRoot, rings[rings.Size() - 1].lengthFromRoot)) {
     }
 
@@ -90,7 +90,9 @@ private:
         }
 
         const float width = material_.uRange.Size();
-        vScale_ = material_.vScale * (width < NarrowestRange ? 1.0f : width);
+        const float ownScale = width < NarrowestRange ? 1.0f : width;
+        vScale_ =
+            material_.vScale * (material_.slice != nullptr ? material_.slice->vPerTurn : ownScale);
         vOffset_ = material_.vOffset;
     }
 
@@ -147,7 +149,7 @@ private:
         const Vec3 across = Cross(tangent, up_);
         const usize first = vertexCount_;
         const float thickest = inputs_.values.ThickestRadius();
-        reach_.OpenRing(ring.radius, ring.lengthFromRoot, ring.divisions, material_.uRange.Size());
+        reach_.OpenRing(ring.radius, ring.lengthFromRoot, ring.divisions);
         const Vec2 baseUv(static_cast<float>(generation_) - 1.0f, (vOffset_ - along) * vScale_);
         for (uint32 division = 0; division <= ring.divisions; ++division) {
             const float around = static_cast<float>(division) / static_cast<float>(ring.divisions);
@@ -157,10 +159,8 @@ private:
             const Vec3 outward = up_ * static_cast<float>(deterministic::CosPi(turn)) +
                                  across * static_cast<float>(deterministic::SinPi(turn));
             PlantTrunkVertex& vertex = vertices_[vertexCount_++];
-            const Vec2 placedUv(baseUv.x +
-                                    material_.uRange.Interpolate(1.0f - static_cast<float>(placed)),
-                                baseUv.y);
-            vertex.position = ring.position + outward * reach_.At(turn * 0.5, placedUv);
+            const float reach = reach_.At(turn * 0.5, 1.0f - static_cast<float>(placed), baseUv.y);
+            vertex.position = ring.position + outward * reach;
             // 삼각형에서 법선을 얻지 못할 때 쓴다.
             vertex.normal = ring.radius > 0.0f ? outward : tangent;
             vertex.uvs[0] = Vec2(baseUv.x + material_.uRange.Interpolate(1.0f - around), baseUv.y);
