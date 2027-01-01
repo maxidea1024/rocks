@@ -1,173 +1,17 @@
 // Polyte 소프트웨어 래스터다(엔진 셰이더 타입 PolyteRasterSoftwareCompute — Docs/Design/Polyte 5.5.2절, UE
-// NaniteRasterizer.usf MicropolyRasterize). 그룹 하나가 cluster 하나를 그린다. 정점을 1/256 픽셀 격자로 옮기고, 왼쪽 위
-// 채움 규칙의 정수 모서리식으로 픽셀 중심을 고른다. voxel cluster면 brick마다 덮는 픽셀에서 광선을 쏜다(10.6.3절).
+// NaniteRasterizer.usf MicropolyRasterize). 그룹 하나가 cluster 하나를 그린다. 채우는 식은 PolyteRasterTriangle.rsh와
+// PolyteRasterVoxels.rsh이고 가상 그림자의 것과 같다.
 #include "/Engine/Private/Common/ComputeDispatch.rsh"
 #include "/Engine/Private/Polyte/PolyteRaster.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterBrick.rsh"
 
-// brick의 사각형을 부풀리는 픽셀 수다.
-static const float PolyteBrickRounding = 1.0 / 16.0;
-
-groupshared int2 PolyteGroupPoints[PolyteLayoutMaxVertices];
-groupshared float PolyteGroupDepths[PolyteLayoutMaxVertices];
-
-// 화면에 옮긴 삼각형이다. 세 모서리식은 모두 0 이상인 곳이 안쪽이다.
-struct PolyteScreenTriangle {
-    // 픽셀 범위(양 끝을 포함한다)다.
-    int2 first;
-    int2 last;
-    // 첫 픽셀 중심에서의 값과, 한 픽셀마다의 변화다.
-    int3 edges;
-    int3 stepX;
-    int3 stepY;
-    // 첫 픽셀 중심에서의 깊이와, 한 픽셀마다의 변화다.
-    float depth;
-    float2 depthStep;
-};
-
-// 왼쪽과 위 모서리가 아니면 −1이다. 넓이가 양수인(화면에서 시계 방향) 차례의 모서리다.
-int PolyteFillBias(int2 edge) {
-    return edge.y < 0 || (edge.y == 0 && edge.x > 0) ? 0 : -1;
+// word는 표면 번호(PolyteSurfaceCode)다.
+void WritePolyteRasterPixel(int2 pixel, float depth, uint word) {
+    InterlockedMax(polyteVisibility[uint2(pixel)], EncodePolyteSurface(depth, word));
 }
 
-// 모서리 from → from + edge의 식을 point에서 구한다.
-int PolyteEdgeValue(int2 edge, int2 from, int2 position) {
-    return edge.x * (position.y - from.y) - edge.y * (position.x - from.x);
-}
-
-// 그리지 않을 삼각형이면 거짓이다.
-bool SetupPolyteTriangle(uint3 corners, bool flipped, bool twoSided, out PolyteScreenTriangle result) {
-    const int2 a = PolyteGroupPoints[corners.x];
-    int2 b = PolyteGroupPoints[corners.y];
-    int2 c = PolyteGroupPoints[corners.z];
-    const float depthA = PolyteGroupDepths[corners.x];
-    float depthB = PolyteGroupDepths[corners.y];
-    float depthC = PolyteGroupDepths[corners.z];
-    const int half_pixel = int(PolyteSubpixels) / 2;
-    const int2 lowest = min(a, min(b, c));
-    const int2 highest = max(a, max(b, c));
-    // 중심이 [lowest, highest]에 드는 픽셀이다.
-    result.first = max((lowest + half_pixel - 1) >> int(PolyteSubpixelBits), int2(0, 0));
-    result.last = min((highest - half_pixel) >> int(PolyteSubpixelBits), int2(PolyteRaster.polyteRasterSize.xy) - 1);
-    // culling이 고른 삼각형은 이 한계를 넘지 않는다. 넘어도 반복이 끝나게 한다.
-    result.last = min(result.last, result.first + int(PolyteSoftwareMaxPixels));
-    const int2 ab = b - a;
-    const int2 ac = c - a;
-    int area = ab.x * ac.y - ab.y * ac.x;
-    // 앞면은 화면에서 반시계 방향이다.
-    const bool front = (area < 0) != flipped;
-    if (area < 0) {
-        const int2 point_ = b;
-        const float depth = depthB;
-        b = c;
-        c = point_;
-        depthB = depthC;
-        depthC = depth;
-        area = -area;
-    }
-
-    const int2 edgeAb = b - a;
-    const int2 edgeBc = c - b;
-    const int2 edgeCa = a - c;
-    const int2 origin = result.first * int(PolyteSubpixels) + half_pixel;
-    const int2 values = int2(PolyteEdgeValue(edgeCa, c, origin), PolyteEdgeValue(edgeAb, a, origin));
-    result.edges = int3(values.y + PolyteFillBias(edgeAb), PolyteEdgeValue(edgeBc, b, origin) + PolyteFillBias(edgeBc),
-                        values.x + PolyteFillBias(edgeCa));
-    result.stepX = -int3(edgeAb.y, edgeBc.y, edgeCa.y) * int(PolyteSubpixels);
-    result.stepY = int3(edgeAb.x, edgeBc.x, edgeCa.x) * int(PolyteSubpixels);
-    // b의 무게는 모서리 ca, c의 무게는 모서리 ab의 값이다.
-    const float2 slopes = float2(depthB - depthA, depthC - depthA) / float(max(area, 1));
-    result.depth = depthA + dot(slopes, float2(values));
-    result.depthStep = float2(dot(slopes, float2(int2(result.stepX.z, result.stepX.x))),
-                              dot(slopes, float2(int2(result.stepY.z, result.stepY.x))));
-    return area != 0 && (front || twoSided) && all(result.first <= result.last);
-}
-
-void WritePolytePixel(PolyteScreenTriangle tri, int2 offset, uint surfaceCode) {
-    const float depth = tri.depth + dot(tri.depthStep, float2(offset));
-    InterlockedMax(polyteVisibility[uint2(tri.first + offset)], EncodePolyteSurface(depth, surfaceCode));
-}
-
-// 모서리값이 0 이상인 첫 칸이다. 오른쪽으로 갈수록 커지는 모서리다.
-int PolyteSpanBegin(int value, int step_) {
-    return value >= 0 ? 0 : (-value + step_ - 1) / step_;
-}
-
-void FillPolyteTriangle(PolyteScreenTriangle tri, uint surfaceCode) {
-    const int2 extent = tri.last - tri.first;
-    int3 row = tri.edges;
-    [loop]
-    for (int y = 0; y <= extent.y; ++y) {
-        int begin = 0;
-        int end = extent.x;
-        if (extent.x > 4) {
-            // 줄마다 안쪽 구간을 나눗셈으로 구한다.
-            [unroll]
-            for (uint edge = 0u; edge < 3u; ++edge) {
-                const int value = row[edge];
-                const int stepX = tri.stepX[edge];
-                if (stepX > 0) {
-                    begin = max(begin, PolyteSpanBegin(value, stepX));
-                } else if (value < 0) {
-                    end = -1;
-                } else if (stepX < 0) {
-                    end = min(end, value / -stepX);
-                }
-            }
-
-            [loop]
-            for (int x = begin; x <= end; ++x) {
-                WritePolytePixel(tri, int2(x, y), surfaceCode);
-            }
-        } else {
-            int3 values = row;
-            [loop]
-            for (int x = 0; x <= end; ++x) {
-                if (all(values >= 0)) {
-                    WritePolytePixel(tri, int2(x, y), surfaceCode);
-                }
-
-                values += tri.stepX;
-            }
-        }
-
-        row += tri.stepY;
-    }
-}
-
-// 숨긴 섹션만 뺀다. 머티리얼이 깊이를 정하는 섹션도 voxel은 여기서 그린다(10.6.4절).
-void FillPolyteBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint visible, uint index) {
-    const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
-    const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
-    const PolyteBrickProjection projection = LoadPolyteBrickProjection(draw.view);
-    const PolyteBrickFrame frame = LoadPolyteBrickFrame(draw, cluster, brick, index, voxels.size, projection);
-    const PolyteBrickBounds bounds = BoundPolyteBrick(brick, frame, projection);
-    const float2 size = float2(PolyteRaster.polyteRasterSize.xy);
-    // 중심이 사각형에 드는 픽셀이다. 반올림으로 스치는 픽셀이 빠지지 않게 조금 부풀린다.
-    const float2 low = float2(bounds.low.x * 0.5 + 0.5, bounds.high.y * -0.5 + 0.5) * size - 0.5 - PolyteBrickRounding;
-    const float2 high = float2(bounds.high.x * 0.5 + 0.5, bounds.low.y * -0.5 + 0.5) * size - 0.5 + PolyteBrickRounding;
-    const int2 first = int2(ceil(clamp(low, 0.0.xx, size)));
-    // culling이 고른 brick은 이 한계를 넘지 않는다. 넘어도 반복이 끝나게 한다.
-    const int2 last = min(int2(floor(clamp(high, -1.0.xx, size - 1.0))), first + int(PolyteSoftwareMaxPixels));
-    if (frame.isSolid && PolyteBrickDeviceDepth(frame, projection, bounds.nearest) >= 0.0) {
-        const uint noiseFrame = LoadPolyteNoiseFrame(draw.view);
-        const uint surfaceCode = PolyteSurfaceCode(visible, index);
-        [loop]
-        for (int y = first.y; y <= last.y; ++y) {
-            [loop]
-            for (int x = first.x; x <= last.x; ++x) {
-                const uint2 pixel = uint2(int2(x, y));
-                const PolyteBrickRay ray = MakePolyteBrickRay(frame, projection, PolytePixelNdc(pixel, size));
-                const PolyteBrickHit hit = TracePolyteBrick(polytePages, voxels, brick, ray, frame.nearest, index, pixel,
-                                                            noiseFrame, draw.place);
-                const float device = PolyteBrickDeviceDepth(frame, projection, hit.depth);
-                if (hit.found && device >= 0.0) {
-                    InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(device, surfaceCode));
-                }
-            }
-        }
-    }
-}
+#include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
 
 [numthreads(64, 1, 1)]
 void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex) {
@@ -203,25 +47,34 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
 
     GroupMemoryBarrierWithGroupSync();
     if (used) {
+        const int4 clip = int4(0, 0, int2(PolyteRaster.polyteRasterSize.xy) - 1);
         const bool flipped =
             PolyteIsFlipped(draw.row, deform,
                             PolyteAttachmentIsMirrored(polyteScene, polyteAttachments, draw.row, draw.attachment));
         [loop]
         for (uint index = thread; index < cluster.triangleCount; index += PolyteRasterGroupSize) {
-            const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, index));
             const uint3 corners = LoadPolyteTriangle(polytePages, cluster, index);
             PolyteScreenTriangle tri;
             if (IsPolyteSectionFixedRaster(state) &&
-                SetupPolyteTriangle(corners, flipped, (state & PolyteSectionTwoSided) != 0u, tri)) {
+                SetupPolyteTriangle(corners, flipped, (state & PolyteSectionTwoSided) != 0u, clip, tri)) {
                 FillPolyteTriangle(tri, PolyteSurfaceCode(visible, index));
             }
         }
 
+        // 숨긴 섹션만 뺀다. 머티리얼이 깊이를 정하는 섹션도 voxel은 여기서 그린다(10.6.4절).
+        PolyteBrickScreen screen;
+        screen.transform = LoadPolyteTransform(draw);
+        screen.projection = LoadPolyteBrickProjection(draw.view);
+        screen.size = float2(PolyteRaster.polyteRasterSize.xy);
+        screen.clip = clip;
+        screen.origin = int2(0, 0);
+        screen.noiseFrame = LoadPolyteNoiseFrame(draw.view);
         [loop]
         for (uint brick = thread; brick < cluster.brickCount; brick += PolyteRasterGroupSize) {
-            const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, brick));
+            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
             if ((state & PolyteSectionHidden) == 0u) {
-                FillPolyteBrick(draw, cluster, visible, brick);
+                FillPolyteBrick(draw, cluster, brick, screen, PolyteSurfaceCode(visible, brick));
             }
         }
     }

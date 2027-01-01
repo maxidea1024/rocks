@@ -62,10 +62,10 @@ struct MeshPassPolyteCorner {
 };
 
 // 섹션 하나의 상태다(PolyteInstance.rsh의 PolyteSectionState와 같다 — 메시 pass의 GPU Scene을 읽는다).
-uint MeshPassPolyteSectionState(uint row, uint section) {
+uint MeshPassPolyteSectionState(uint row, uint clusterFlags, uint section) {
     const uint start =
         (uint)sceneResources_instanceData[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].w;
-    return start != 0u ? polyteSections[start - 1u + section] : 0u;
+    return start != 0u ? PolyteDrawnSectionState(polyteSections[start - 1u + section], clusterFlags) : 0u;
 }
 
 // 섹션을 이 pass의 bin이 그리는가다.
@@ -169,7 +169,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = patch.x & PolyteVisibilityTriangleMask;
     const uint section = LoadPolyteSection(polytePages, cluster, index);
-    const uint state = MeshPassPolyteSectionState(draw.row, section);
+    const uint state = MeshPassPolyteSectionState(draw.row, draw.flags, section);
     const bool flipped = IsMeshPassPolyteFlipped(draw);
     const float3 weights = PolytePatchWeights(PolyteMicroCorner(
         patch.yzw, factors, PolytePatchCount(factors), micro & PolyteMicroTriangleMask, vertexId % 3u));
@@ -209,7 +209,7 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
     if (index < cluster.triangleCount) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
-        const uint state = MeshPassPolyteSectionState(draw.row, section);
+        const uint state = MeshPassPolyteSectionState(draw.row, draw.flags, section);
         if (IsMeshPassPolyteSection(state, bin)) {
             const bool flipped = IsMeshPassPolyteFlipped(draw);
             result.visible = true;

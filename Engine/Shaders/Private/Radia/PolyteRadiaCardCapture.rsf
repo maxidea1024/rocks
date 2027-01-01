@@ -43,7 +43,7 @@ void PlacePolyteRadiaCardBrick(PolyteDrawCluster draw, PolyteCluster cluster, ui
         return;
     }
 
-    const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+    const uint state = MeshPassPolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, index));
     const MeshPassPolyteBrick brick = LoadMeshPassPolyteBrick(draw, cluster, index);
     const PolyteBrickBounds bounds = BoundPolyteBrick(brick.brick, brick.frame, brick.projection);
     const float depth = PolyteBrickDeviceDepth(brick.frame, brick.projection, bounds.nearest);

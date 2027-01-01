@@ -1,198 +1,24 @@
-#include "ShaderPreprocessorInternal.h"
-#include <ShaderCompiler/ShaderSourceCache.h>
+#include "ShaderPreprocessorRun.h"
 
-#include <ContentHashing/ContentHasher.h>
 #include <Platform/Memory.h>
 
-// 전처리 진행이다: 파일 읽기·include 폐포, 지시문, 조건 상태, 출력(#line). 규칙은 공개 헤더
-// ShaderPreprocessor.h 주석을 따른다.
+// 전처리 진행이다: include 폐포, 지시문, 조건 상태. 파일은 나눈 원문(ShaderLexedSource.h)으로 읽고
+// 출력은 OutputWriter가 쓴다. 규칙은 공개 헤더 ShaderPreprocessor.h 주석을 따른다.
 namespace rocks::shader {
 
 namespace preprocess_detail {
 
 namespace preprocess_driver_detail {
 
-// 출력 #line의 줄 번호 최대 자릿수(uint32)다.
-constexpr usize MaxLineNumberDigits = 10;
-// 두 토큰이 붙어 하나가 되는지 볼 때 앞 토큰 끝·뒤 토큰 앞에서 보는 byte 수(가장 긴 구두점
-// 길이)다.
-constexpr usize PasteWindowBytes = 3;
-
 constexpr StringView EntryExtension(".rsf");
 
-// 출력 쓰기다. 토큰을 원문 줄 위치에 놓는다(파일 주석의 출력 규칙).
-class OutputWriter final : public TokenSink {
-public:
-    OutputWriter(Context& context, String& out) noexcept : context_(context), out_(out) {
-    }
-
-    bool Put(const Token& token) noexcept override {
-        if (!MoveTo(context_.path, token.line)) {
-            return false;
-        }
-
-        if (atLineStart_) {
-            if (!Write(token.space)) {
-                return false;
-            }
-        } else if (!token.space.IsEmpty()) {
-            if (!Write(token.space)) {
-                return false;
-            }
-        } else if ((token.leadingSpace || WouldMerge(token)) && !Write(StringView(" "))) {
-            return false;
-        }
-
-        if (!Write(token.text)) {
-            return false;
-        }
-
-        atLineStart_ = false;
-        previous_ = token.text;
-        previousKind_ = token.kind;
-        return true;
-    }
-
-    // #pragma 줄을 원문 그대로(끝 공백 제외) 그 줄 위치에 쓴다.
-    bool WriteLine(uint32 line, StringView text) noexcept {
-        if (!MoveTo(context_.path, line)) {
-            return false;
-        }
-
-        if (!atLineStart_ && !Write(StringView("\n"))) {
-            return false;
-        }
-
-        usize bytes = text.ByteCount();
-        while (bytes > 0 && (text.Data()[bytes - 1] == ' ' || text.Data()[bytes - 1] == '\t')) {
-            --bytes;
-        }
-
-        if (!Write(StringView(text.Data(), bytes))) {
-            return false;
-        }
-
-        atLineStart_ = false;
-        previous_ = StringView();
-        return true;
-    }
-
-    bool Finish() noexcept {
-        return atLineStart_ || Write(StringView("\n"));
-    }
-
-private:
-    bool Write(StringView text) noexcept {
-        if (text.IsEmpty()) {
-            return true;
-        }
-
-        if (out_.ByteCount() + text.ByteCount() > context_.limits.outputBytes) {
-            return context_.Fail(ShaderSourceError::OutputTooLarge, line_,
-                                 "preprocessed shader exceeds the output limit");
-        }
-
-        if (!out_.TryAppend(text)) {
-            return context_.OutOfMemory(line_);
-        }
-
-        return true;
-    }
-
-    bool WriteLineDirective(StringView path, uint32 line) noexcept {
-        char digits[MaxLineNumberDigits];
-        usize count = 0;
-        uint32 value = line;
-        do {
-            digits[MaxLineNumberDigits - 1 - count] = static_cast<char>('0' + value % 10);
-            value /= 10;
-            ++count;
-        } while (value != 0);
-
-        return (atLineStart_ || Write(StringView("\n"))) && Write(StringView("#line ")) &&
-               Write(StringView(digits + MaxLineNumberDigits - count, count)) &&
-               Write(StringView(" \"")) && Write(path) && Write(StringView("\"\n"));
-    }
-
-    // 출력 위치를 path의 line으로 옮긴다. 이미 그 줄이거나 지나쳤으면(매크로 호출이 여러 줄에
-    // 걸친 경우) 그대로 둔다.
-    bool MoveTo(StringView path, uint32 line) noexcept {
-        if (path != path_) {
-            if (!WriteLineDirective(path, line)) {
-                return false;
-            }
-
-            path_ = path;
-            line_ = line;
-            atLineStart_ = true;
-            previous_ = StringView();
-            return true;
-        }
-
-        if (line <= line_) {
-            return true;
-        }
-
-        const uint32 gap = line - line_;
-        if (gap <= MaxShaderBlankLineRun) {
-            for (uint32 index = 0; index < gap; ++index) {
-                if (!Write(StringView("\n"))) {
-                    return false;
-                }
-            }
-        } else if (!WriteLineDirective(path, line)) {
-            return false;
-        }
-
-        line_ = line;
-        atLineStart_ = true;
-        previous_ = StringView();
-        return true;
-    }
-
-    // 공백 없이 붙이면 다른 토큰이 되는가(매크로 전개 결과가 옆 토큰과 붙는 경우).
-    bool WouldMerge(const Token& token) const noexcept {
-        if (previous_.IsEmpty() || token.text.IsEmpty()) {
-            return false;
-        }
-
-        const char last = previous_.Data()[previous_.ByteCount() - 1];
-        const char first = token.text.Data()[0];
-        if (last == '/' && (first == '/' || first == '*')) {
-            return true;
-        }
-
-        if ((previousKind_ == TokenKind::String || previousKind_ == TokenKind::Character ||
-             previousKind_ == TokenKind::Number || previousKind_ == TokenKind::Identifier) &&
-            (token.kind == TokenKind::Identifier || token.kind == TokenKind::Number)) {
-            return true;
-        }
-
-        char window[PasteWindowBytes * 2];
-        const usize tail =
-            previous_.ByteCount() < PasteWindowBytes ? previous_.ByteCount() : PasteWindowBytes;
-        const usize head =
-            token.text.ByteCount() < PasteWindowBytes ? token.text.ByteCount() : PasteWindowBytes;
-        platform::MemoryCopy(window, previous_.Data() + previous_.ByteCount() - tail, tail);
-        platform::MemoryCopy(window + tail, token.text.Data(), head);
-        return FirstTokenLength(StringView(window, tail + head)) > tail;
-    }
-
-    Context& context_;
-    String& out_;
-    StringView path_;
-    uint32 line_ = 0;
-    bool atLineStart_ = true;
-    StringView previous_;
-    TokenKind previousKind_ = TokenKind::Other;
-};
-
-// 읽은 원문 파일 하나다. path·text는 persistent arena를 빌린다.
+// 읽은 원문 파일 하나다. source는 캐시를 빌린다.
 struct SourceFile {
-    StringView path;
-    StringView text;
-    ContentHash hash;
+    const CachedSource* source = nullptr;
+    // 이번 전처리에서 #pragma once를 만났다.
     bool once = false;
+    // 캐시가 상한을 넘어 이 전처리만 쓰는 원문이다(끝날 때 돌려준다).
+    bool transient = false;
 };
 
 struct Conditional {
@@ -206,63 +32,74 @@ struct Conditional {
     bool sawElse = false;
 };
 
-class Preprocessor;
-
-// 함수형 매크로 호출이 줄을 넘을 때 같은 파일의 다음 원문 줄을 더 읽는다. 지시문 줄을 만나면
-// lookahead에 두고 멈춘다.
+// 함수형 매크로 호출이 줄을 넘을 때 같은 파일의 다음 원문 줄을 더 읽는다. 지시문 줄 앞에서 멈춘다.
 class FileFeeder final : public TokenFeeder {
 public:
-    FileFeeder(Context& context, LineReader& reader) noexcept : context_(context), reader_(reader) {
+    FileFeeder(Context& context, const LexedSource& source) noexcept
+        : context_(context), source_(source) {
     }
 
     Outcome More(Array<Token>& tokens) noexcept override {
-        while (!hasLookahead) {
-            LogicalLine line;
-            ShaderSourceStatus status;
-            if (!reader_.Next(line, context_.scratch, context_.path, status)) {
-                if (!status) {
-                    context_.status = status;
-                    return Outcome::Failed;
-                }
-
+        while (next < source_.lines.Size()) {
+            const LexedLine& line = source_.lines[next];
+            if (line.directive != DirectiveKind::None) {
                 return Outcome::End;
             }
 
-            if (line.directive) {
-                lookahead = line;
-                hasLookahead = true;
-                return Outcome::End;
-            }
-
-            const usize before = tokens.Size();
-            if (const ShaderSourceStatus tokenized = Tokenize(line, context_.path, tokens);
-                !tokenized) {
-                context_.status = tokenized;
+            ++next;
+            ++context_.serial;
+            if (line.error != NoLexedIndex) {
+                context_.status = source_.errors[line.error];
                 return Outcome::Failed;
             }
 
-            if (tokens.Size() > before) {
-                return Outcome::Added;
+            if (line.tokenCount == 0) {
+                continue;
             }
+
+            if (!source_.AppendTokens(line, context_.serial, tokens)) {
+                (void)context_.OutOfMemory(line.firstLine);
+                return Outcome::Failed;
+            }
+
+            return Outcome::Added;
+        }
+
+        if (!source_.end) {
+            context_.status = source_.end;
+            return Outcome::Failed;
         }
 
         return Outcome::End;
     }
 
-    LogicalLine lookahead;
-    bool hasLookahead = false;
+    // 다음에 읽을 줄의 색인이다.
+    usize next = 0;
 
 private:
     Context& context_;
-    LineReader& reader_;
+    const LexedSource& source_;
 };
 
 class Preprocessor final {
 public:
-    Preprocessor(Context& context, String& text) noexcept
-        : context_(context), writer_(context, text), files_(context.allocator),
-          fileIndex_(context.allocator), conditionals_(context.allocator) {
+    Preprocessor(Context& context, String& text, ShaderSourceLayout layout,
+                 Array<OutputPosition>* positions) noexcept
+        : context_(context), writer_(context, text, layout, positions), files_(context.allocator),
+          fileIndex_(context.allocator), conditionals_(context.allocator),
+          tokens_(context.allocator) {
     }
+
+    ~Preprocessor() noexcept {
+        for (const SourceFile& file : files_) {
+            if (file.transient) {
+                context_.cache.Release(file.source);
+            }
+        }
+    }
+
+    Preprocessor(const Preprocessor&) = delete;
+    Preprocessor& operator=(const Preprocessor&) = delete;
 
     // path를 읽어 처리한다. includeLine은 include 지시문 줄(0이면 엔트리·강제 include — 읽기
     // 오류를 그 파일 위치로 보고한다).
@@ -277,7 +114,7 @@ public:
         }
 
         const StringView previousPath = context_.path;
-        context_.path = files_[index].path;
+        context_.path = files_[index].source->path;
         if (!ProcessFile(index, depth)) {
             return false;
         }
@@ -301,7 +138,6 @@ private:
             return true;
         }
 
-        Array<uint8> bytes(context_.allocator);
         const ShaderGeneratedInclude* memory = nullptr;
         for (const ShaderGeneratedInclude& generated : context_.generated) {
             if (!generated.contents.IsEmpty() && generated.virtualPath == path) {
@@ -310,78 +146,46 @@ private:
             }
         }
 
-        // 트리 파일은 캐시가 있으면 캐시로 읽는다(16.6절 SSD98 — 읽기·SHA-256·정규화를 한 번만).
-        const ShaderSourceCacheEntry* cached = nullptr;
-        if (memory == nullptr && context_.cache != nullptr) {
-            cached = context_.cache->Get(path);
-            if (cached == nullptr) {
-                return context_.OutOfMemory(includeLine);
-            }
-
-            if (!cached->loadStatus) {
-                if (includeLine == 0) {
-                    context_.status = cached->loadStatus;
-                    return false;
-                }
-
-                return context_.Fail(cached->loadStatus.code, includeLine,
-                                     StringView(cached->loadStatus.message), path);
-            }
-        }
-
-        // 캐시로 읽었으면(cached) 아래 두 갈래를 건너뛴다.
-        if (cached == nullptr && memory != nullptr) {
-            // 메모리 원문이다(16.2절 SSD52 — 트리의 <루트>/Generated/ 자리).
-            if (memory->contents.ByteCount() > context_.limits.fileBytes ||
-                !bytes.TryResize(memory->contents.ByteCount())) {
-                return context_.Fail(ShaderSourceError::FileTooLarge, includeLine,
-                                     "generated shader source is too large", path);
-            }
-
-            if (!bytes.IsEmpty()) {
-                platform::MemoryCopy(bytes.Data(), memory->contents.Data(), bytes.Size());
-            }
-        } else if (cached == nullptr) {
-            if (const ShaderSourceStatus loaded =
-                    context_.tree.Load(path, bytes, context_.limits.fileBytes);
-                !loaded) {
-                if (includeLine == 0) {
-                    context_.status = loaded;
-                    return false;
-                }
-
-                return context_.Fail(loaded.code, includeLine, StringView(loaded.message), path);
-            }
+        // 메모리 원문(16.2절 SSD52 — 트리의 <루트>/Generated/ 자리)의 크기도 파일과 같은 한도다.
+        if (memory != nullptr && memory->contents.ByteCount() > context_.limits.fileBytes) {
+            return context_.Fail(ShaderSourceError::FileTooLarge, includeLine,
+                                 "generated shader source is too large", path);
         }
 
         SourceFile file;
-        if (!context_.persistent.Copy(path, file.path)) {
+        file.source = memory != nullptr
+                          ? context_.cache.GetGenerated(path, memory->contents, file.transient)
+                          : context_.cache.GetFile(path, file.transient);
+        if (file.source == nullptr) {
             return context_.OutOfMemory(includeLine);
-        }
-
-        if (cached != nullptr) {
-            // 캐시 원문은 캐시가 사는 동안 그대로다(전처리는 캐시보다 먼저 끝난다).
-            if (!cached->normalizeStatus) {
-                context_.status = cached->normalizeStatus;
-                return false;
-            }
-
-            file.hash = cached->hash;
-            file.text = cached->text;
-        } else {
-            file.hash = ContentHasher::Hash(bytes.View());
-            if (const ShaderSourceStatus normalized =
-                    NormalizeSource(bytes.View(), file.path, context_.persistent, file.text);
-                !normalized) {
-                context_.status = normalized;
-                return false;
-            }
         }
 
         index = files_.Size();
-        if (!files_.TryPushBack(file) ||
-            !fileIndex_.Insert(file.path, static_cast<uint32>(index))) {
+        if (!files_.TryPushBack(file)) {
+            if (file.transient) {
+                context_.cache.Release(file.source);
+            }
+
             return context_.OutOfMemory(includeLine);
+        }
+
+        if (!fileIndex_.Insert(file.source->path, static_cast<uint32>(index))) {
+            return context_.OutOfMemory(includeLine);
+        }
+
+        const ShaderSourceStatus& loaded = file.source->loadStatus;
+        if (!loaded) {
+            if (includeLine == 0) {
+                context_.status = loaded;
+                return false;
+            }
+
+            return context_.Fail(loaded.code, includeLine, StringView(loaded.message), path);
+        }
+
+        if (!file.source->normalizeStatus) {
+            context_.status = file.source->normalizeStatus;
+            return false;
         }
 
         return true;
@@ -391,34 +195,37 @@ private:
         return conditionals_.IsEmpty() || conditionals_[conditionals_.Size() - 1].active;
     }
 
-    bool ProcessFile(usize fileIndex, uint32 depth) noexcept {
-        LineReader reader(context_.allocator, files_[fileIndex].text);
-        FileFeeder feeder(context_, reader);
-        const usize base = conditionals_.Size();
-        while (true) {
-            LogicalLine line;
-            if (feeder.hasLookahead) {
-                line = feeder.lookahead;
-                feeder.hasLookahead = false;
-            } else {
-                // 남은 토큰이 없으므로 한 줄 동안의 텍스트·숨김 집합을 비운다.
-                context_.scratch.Reset();
-                context_.hideSets.Reset();
-                context_.expandedBytes = 0;
-                ShaderSourceStatus status;
-                if (!reader.Next(line, context_.scratch, context_.path, status)) {
-                    if (!status) {
-                        context_.status = status;
-                        return false;
-                    }
-
-                    break;
-                }
+    // 줄의 식별자 가운데 지금 정의된 매크로가 있는가. 없으면 전개가 글을 바꾸지 않는다.
+    bool UsesMacro(const LexedSource& source, const LexedLine& line) const noexcept {
+        const uint32* names = source.names.Data() + line.firstName;
+        const uint32* defined = context_.macroBySymbol.Data();
+        const usize size = context_.macroBySymbol.Size();
+        for (uint32 index = 0; index < line.nameCount; ++index) {
+            if (names[index] < size && defined[names[index]] != 0) {
+                return true;
             }
+        }
 
-            if (line.directive) {
-                if (!Directive(line, fileIndex, depth, base)) {
+        return false;
+    }
+
+    bool ProcessFile(usize fileIndex, uint32 depth) noexcept {
+        // files_는 안쪽 include가 늘릴 수 있으므로 원문만 잡는다.
+        const LexedSource& source = files_[fileIndex].source->lexed;
+        FileFeeder feeder(context_, source);
+        const usize base = conditionals_.Size();
+        while (feeder.next < source.lines.Size()) {
+            const LexedLine& line = source.lines[feeder.next++];
+            const uint32 serial = ++context_.serial;
+            if (line.directive != DirectiveKind::None) {
+                if (!Directive(source, line, serial, fileIndex, depth, base)) {
                     return false;
+                }
+
+                // 비활성 구역은 같은 깊이의 다음 갈래로 건너뛴다.
+                if (!Active() && source.balanced && IsConditional(line.directive) &&
+                    line.link != NoLexedIndex) {
+                    feeder.next = line.link;
                 }
 
                 continue;
@@ -428,16 +235,40 @@ private:
                 continue;
             }
 
-            Array<Token> tokens(context_.allocator);
-            if (const ShaderSourceStatus tokenized = Tokenize(line, context_.path, tokens);
-                !tokenized) {
-                context_.status = tokenized;
+            if (line.error != NoLexedIndex) {
+                context_.status = source.errors[line.error];
                 return false;
             }
 
-            if (!ExpandTokens(context_, tokens, writer_, &feeder, 0)) {
+            if (line.tokenCount == 0) {
+                continue;
+            }
+
+            if (!line.expand && !UsesMacro(source, line)) {
+                bool written = false;
+                if (!writer_.PutWholeLine(source, line, serial, written)) {
+                    return false;
+                }
+
+                if (written) {
+                    continue;
+                }
+            }
+
+            context_.BeginLine();
+            tokens_.Clear();
+            if (!source.AppendTokens(line, serial, tokens_)) {
+                return context_.OutOfMemory(line.firstLine);
+            }
+
+            if (!ExpandTokens(context_, tokens_, writer_, &feeder, 0)) {
                 return false;
             }
+        }
+
+        if (!source.end) {
+            context_.status = source.end;
+            return false;
         }
 
         if (conditionals_.Size() > base) {
@@ -449,33 +280,24 @@ private:
         return true;
     }
 
-    // 지시문 이름(# 뒤 첫 식별자)이다. 없으면 빈 값.
-    static StringView DirectiveName(StringView text) noexcept {
-        usize cursor = 0;
-        const usize size = text.ByteCount();
-        const auto skipSpace = [&text, &cursor, size]() noexcept {
-            while (cursor < size && (text.Data()[cursor] == ' ' || text.Data()[cursor] == '\t' ||
-                                     text.Data()[cursor] == '\f' || text.Data()[cursor] == '\v')) {
-                ++cursor;
-            }
-        };
-        skipSpace();
-        ++cursor;
-        skipSpace();
-        const usize start = cursor;
-        while (cursor < size && IsIdentifierContinue(text.Data()[cursor])) {
-            ++cursor;
-        }
-
-        return StringView(text.Data() + start, cursor - start);
+    static bool IsConditional(DirectiveKind kind) noexcept {
+        return kind >= DirectiveKind::If && kind <= DirectiveKind::Endif;
     }
 
-    bool Directive(const LogicalLine& line, usize fileIndex, uint32 depth, usize base) noexcept {
-        const StringView name = DirectiveName(line.text);
-        const bool conditional =
-            name == StringView("if") || name == StringView("ifdef") || name == StringView("ifndef");
+    static StringView BranchName(DirectiveKind kind) noexcept {
+        return kind == DirectiveKind::Elif   ? StringView("elif")
+               : kind == DirectiveKind::Else ? StringView("else")
+                                             : StringView("endif");
+    }
+
+    bool Directive(const LexedSource& source, const LexedLine& line, uint32 serial, usize fileIndex,
+                   uint32 depth, usize base) noexcept {
+        const DirectiveKind kind = line.directive;
+        const bool opens = kind == DirectiveKind::If || kind == DirectiveKind::Ifdef ||
+                           kind == DirectiveKind::Ifndef;
+        const bool branch = IsConditional(kind) && !opens;
         if (!Active()) {
-            if (conditional) {
+            if (opens) {
                 Conditional skipped;
                 skipped.line = line.firstLine;
                 skipped.taken = true;
@@ -486,70 +308,66 @@ private:
                 return true;
             }
 
-            if (name == StringView("elif") || name == StringView("else") ||
-                name == StringView("endif")) {
-                return Branch(line, name, base);
-            }
-
             // 비활성 구역의 다른 지시문은 보지 않는다.
-            return true;
+            return !branch || Branch(source, line, base);
         }
 
-        Array<Token> tokens(context_.allocator);
-        if (const ShaderSourceStatus tokenized = Tokenize(line, context_.path, tokens);
-            !tokenized) {
-            context_.status = tokenized;
+        if (line.error != NoLexedIndex) {
+            context_.status = source.errors[line.error];
             return false;
         }
 
-        if (tokens.Size() == 1) {
+        if (line.tokenCount == 1) {
             return true;
         }
 
+        const uint32 at = line.firstLine;
+        if (kind == DirectiveKind::Define) {
+            const LexedDefine& define = source.defines[line.link];
+            if (define.error != NoLexedIndex) {
+                context_.status = source.errors[define.error];
+                return false;
+            }
+
+            return RegisterMacro(context_, define.definition, at);
+        }
+
+        Array<Token> tokens(context_.allocator);
+        if (!source.AppendTokens(line, serial, tokens)) {
+            return context_.OutOfMemory(at);
+        }
+
         if (tokens[1].kind != TokenKind::Identifier) {
-            return context_.Fail(ShaderSourceError::InvalidDirective, line.firstLine,
+            return context_.Fail(ShaderSourceError::InvalidDirective, at,
                                  "invalid preprocessing directive", tokens[1].text);
         }
 
         const Span<const Token> rest = tokens.View().Mid(2);
-        const uint32 at = line.firstLine;
-        if (name == StringView("define")) {
-            return DefineMacro(context_, rest, at);
-        }
-
-        if (name == StringView("undef")) {
+        switch (kind) {
+        case DirectiveKind::Undef:
             return UndefineMacro(context_, rest, at);
-        }
-
-        if (name == StringView("include")) {
+        case DirectiveKind::Include:
             return Include(rest, at, depth);
-        }
-
-        if (name == StringView("include_next")) {
+        case DirectiveKind::IncludeNext:
             return context_.Fail(ShaderSourceError::UnsupportedInclude, at,
                                  "#include_next is not supported");
-        }
-
-        if (name == StringView("pragma")) {
+        case DirectiveKind::Pragma:
             if (rest.Size() == 1 && rest[0].kind == TokenKind::Identifier &&
                 rest[0].text == StringView("once")) {
                 files_[fileIndex].once = true;
                 return true;
             }
 
-            return writer_.WriteLine(at, line.text);
-        }
-
-        if (conditional) {
-            return OpenConditional(name, rest, at);
-        }
-
-        if (name == StringView("elif") || name == StringView("else") ||
-            name == StringView("endif")) {
-            return Branch(line, name, base);
-        }
-
-        if (name == StringView("error")) {
+            return writer_.PutPragma(at, line.text, serial);
+        case DirectiveKind::If:
+        case DirectiveKind::Ifdef:
+        case DirectiveKind::Ifndef:
+            return OpenConditional(kind, rest, at);
+        case DirectiveKind::Elif:
+        case DirectiveKind::Else:
+        case DirectiveKind::Endif:
+            return Branch(source, line, base);
+        case DirectiveKind::Error: {
             StringView message;
             if (rest.Size() > 0) {
                 const char* begin = rest[0].text.Data();
@@ -560,14 +378,19 @@ private:
 
             return context_.Fail(ShaderSourceError::ErrorDirective, at, "#error", message);
         }
+        case DirectiveKind::None:
+        case DirectiveKind::Define:
+        case DirectiveKind::Other:
+            break;
+        }
 
         return context_.Fail(ShaderSourceError::InvalidDirective, at,
-                             "unsupported preprocessing directive", name);
+                             "unsupported preprocessing directive", tokens[1].text);
     }
 
-    bool OpenConditional(StringView name, Span<const Token> rest, uint32 line) noexcept {
+    bool OpenConditional(DirectiveKind kind, Span<const Token> rest, uint32 line) noexcept {
         bool value = false;
-        if (name == StringView("if")) {
+        if (kind == DirectiveKind::If) {
             if (!EvaluateCondition(context_, rest, line, value)) {
                 return false;
             }
@@ -584,8 +407,8 @@ private:
                                      rest[0].text);
             }
 
-            const bool defined = context_.FindMacro(rest[0].text) != nullptr;
-            value = name == StringView("ifdef") ? defined : !defined;
+            const bool defined = context_.FindMacro(rest[0].symbol) != nullptr;
+            value = kind == DirectiveKind::Ifdef ? defined : !defined;
         }
 
         Conditional conditional;
@@ -600,7 +423,9 @@ private:
         return true;
     }
 
-    bool Branch(const LogicalLine& line, StringView name, usize base) noexcept {
+    bool Branch(const LexedSource& source, const LexedLine& line, usize base) noexcept {
+        const DirectiveKind kind = line.directive;
+        const StringView name = BranchName(kind);
         const uint32 at = line.firstLine;
         if (conditionals_.Size() <= base) {
             return context_.Fail(ShaderSourceError::UnbalancedConditional, at,
@@ -608,7 +433,7 @@ private:
         }
 
         Conditional& current = conditionals_[conditionals_.Size() - 1];
-        if (name == StringView("endif")) {
+        if (kind == DirectiveKind::Endif) {
             (void)conditionals_.TryPopBack();
             return true;
         }
@@ -618,7 +443,7 @@ private:
                                  "conditional directive after #else", name);
         }
 
-        if (name == StringView("else")) {
+        if (kind == DirectiveKind::Else) {
             current.sawElse = true;
             current.active = current.parentActive && !current.taken;
             current.taken = true;
@@ -631,11 +456,14 @@ private:
             return true;
         }
 
-        Array<Token> tokens(context_.allocator);
-        if (const ShaderSourceStatus tokenized = Tokenize(line, context_.path, tokens);
-            !tokenized) {
-            context_.status = tokenized;
+        if (line.error != NoLexedIndex) {
+            context_.status = source.errors[line.error];
             return false;
+        }
+
+        Array<Token> tokens(context_.allocator);
+        if (!source.AppendTokens(line, context_.serial, tokens)) {
+            return context_.OutOfMemory(at);
         }
 
         bool value = false;
@@ -815,6 +643,8 @@ private:
     Array<SourceFile> files_;
     HashMap<StringView, uint32> fileIndex_;
     Array<Conditional> conditionals_;
+    // 펼칠 줄의 토큰이다(줄마다 다시 쓴다).
+    Array<Token> tokens_;
 };
 
 // 정의를 이름 byte 순으로 적용한다(같은 이름은 DuplicateDefine).
@@ -838,8 +668,13 @@ bool ApplyDefines(Context& context, Span<const ShaderDefine> defines) noexcept {
     return true;
 }
 
-bool Run(Context& context, StringView entryPath, Span<const ShaderDefine> defines,
-         PreprocessedShader& out) noexcept {
+} // namespace preprocess_driver_detail
+
+bool RunPreprocessor(Context& context, StringView entryPath, Span<const ShaderDefine> defines,
+                     ShaderSourceLayout layout, PreprocessedShader& out,
+                     Array<OutputPosition>* positions) noexcept {
+    using namespace preprocess_driver_detail;
+    context.path = entryPath;
     if (const ShaderSourceStatus valid = ValidateShaderVirtualPath(entryPath); !valid) {
         context.status = valid;
         return false;
@@ -854,7 +689,7 @@ bool Run(Context& context, StringView entryPath, Span<const ShaderDefine> define
         return false;
     }
 
-    Preprocessor preprocessor(context, out.text);
+    Preprocessor preprocessor(context, out.text, layout, positions);
     if (!preprocessor.Process(StringView(ShaderPlatformHeaderPath), 1, 0) ||
         !preprocessor.Process(entryPath, 0, 0) || !preprocessor.Finish()) {
         return false;
@@ -869,8 +704,8 @@ bool Run(Context& context, StringView entryPath, Span<const ShaderDefine> define
             return context.OutOfMemory(0);
         }
 
-        entry->hash = file.hash;
-        if (!entry->virtualPath.TryAssign(file.path)) {
+        entry->hash = file.source->hash;
+        if (!entry->virtualPath.TryAssign(file.source->path)) {
             return context.OutOfMemory(0);
         }
     }
@@ -881,15 +716,13 @@ bool Run(Context& context, StringView entryPath, Span<const ShaderDefine> define
     return true;
 }
 
-} // namespace preprocess_driver_detail
-
 } // namespace preprocess_detail
 
 ShaderSourceStatus PreprocessShader(const ShaderSourceTree& tree, StringView entryPath,
                                     Span<const ShaderDefine> defines, PreprocessedShader& out,
                                     const ShaderPreprocessLimits& limits,
                                     Span<const ShaderGeneratedInclude> generated,
-                                    ShaderSourceCache* cache) noexcept {
+                                    ShaderSourceCache* cache, ShaderSourceLayout layout) noexcept {
     using namespace preprocess_detail;
     out.Reset();
     if (cache != nullptr && (&cache->Tree() != &tree || cache->FileBytes() != limits.fileBytes)) {
@@ -898,11 +731,20 @@ ShaderSourceStatus PreprocessShader(const ShaderSourceTree& tree, StringView ent
             "the shader source cache belongs to another tree or file size limit");
     }
 
-    Context context(out.text.GetAllocator(), tree, limits);
+    if (cache == nullptr) {
+        // 캐시를 주지 않은 호출도 같은 길을 탄다(이번 호출 동안만 사는 캐시).
+        ShaderSourceCache own(tree, out.text.GetAllocator(), limits.fileBytes);
+        return PreprocessShader(tree, entryPath, defines, out, limits, generated, &own, layout);
+    }
+
+    if (!cache->IsValid()) {
+        return source_detail::MakeSourceStatus(ShaderSourceError::OutOfMemory, entryPath, 0,
+                                               "out of memory");
+    }
+
+    Context context(out.text.GetAllocator(), *cache, limits);
     context.generated = generated;
-    context.cache = cache;
-    context.path = entryPath;
-    if (!preprocess_driver_detail::Run(context, entryPath, defines, out)) {
+    if (!RunPreprocessor(context, entryPath, defines, layout, out, nullptr)) {
         out.Reset();
         return context.status;
     }

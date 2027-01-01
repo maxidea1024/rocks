@@ -39,8 +39,11 @@ RenderMaterialId SectionMaterialOf(const RenderScene& scene, const RenderMateria
 // 구획의 flag다. 그리지 않는 구획은 RayGeometryHidden이다.
 uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& materials, uint32 row,
                       uint32 section, bool pathTraced) noexcept {
-    return RayGeometryFlagsOf(materials.Find(SectionMaterialOf(scene, materials, row, section)),
-                              pathTraced);
+    const RenderScene::SectionState& state = scene.SectionStates(row)[section];
+    return RaySectionFlagsOf(
+        RayGeometryFlagsOf(materials.Find(SectionMaterialOf(scene, materials, row, section)),
+                           pathTraced),
+        state.IsInRayScene(), state.CastsShadow());
 }
 
 // 정적 메시나 스플라인 메시 행의 켜진 WPO를 평가하는가다: 설정이 평가이고 어느 view에서든 가깝다.

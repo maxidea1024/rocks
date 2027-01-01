@@ -144,6 +144,15 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 늦게 run에 disocclusion을 끄는 거리 0이다(44.5g절 VC8c 9 — 합성의 가까운 물체 갈래가 없어 UE
     // 경계 갈래를 대조한다).
     CloudFogLateNoDisable,
+    // 늦게 run의 가림 상자를 다른 면으로 바꾼 Deferred run과 그 구름 없는 배경이다(44.5g절 VC8c 16,
+    // 개정 928 — 가까운 구름 뒤에 먼 면이 있을 때의 늦은 안개 깊이). 물 run은 구름 층 위 5 km에 물
+    // 판을 두고 끄는 거리를 물보다 멀게 둔다(물 픽셀이 이웃 거리와 상관없이 bilinear인가). 판 run은
+    // 구름 층 안에 불투명 판의 비스듬한 끝을 두고 끄는 거리를 0으로 둔다(경계 갈래의 두 쪽 — 하늘
+    // 쪽은 앞 깊이가 고른 깊이보다 가깝고, 판 쪽 closest는 앞 깊이가 더 멀다).
+    CloudFogLateWater,
+    NoCloudFogWater,
+    CloudFogLatePlate,
+    NoCloudFogPlate,
     // 장면 CL capture(44.5f절 VC6c2): 장면 CL 구름 run(위를 보는 카메라)에 반사 capture를 원점에
     // 둔다(위를 보는 face가 구름 층을 본다). capture, 구름 renderInMainPass 끔, height fog
     // renderInMainPass 끔(안개 있음), 해가 구름 그림자 맵을 만들고 주 카메라를 옆으로 30 km 옮긴
@@ -280,6 +289,17 @@ constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept
            mode == VolumetricCloudSceneMode::NoCloudAboveWater;
 }
 
+// 늦은 안개 깊이 run(44.5g절 VC8c 16)의 물 판·불투명 판 run인가다.
+constexpr bool VolumetricCloudSceneFogWater(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudFogLateWater ||
+           mode == VolumetricCloudSceneMode::NoCloudFogWater;
+}
+
+constexpr bool VolumetricCloudSceneFogPlate(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudFogLatePlate ||
+           mode == VolumetricCloudSceneMode::NoCloudFogPlate;
+}
+
 // 장면 CL 추적 CS run 수다(44.5g절 VC8a — PS 강제 run 하나).
 inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
 
@@ -338,8 +358,18 @@ inline const rocks::Vec3d VolumetricCloudSceneCloudBackingCenter(2000000.0, 0.0,
 inline const rocks::Vec3d VolumetricCloudSceneCloudBackingHalf(2000000.0, 2000000.0, 5000.0);
 inline const rocks::Vec3d VolumetricCloudOnTranslucentEmissive(0.2, 0.3, 0.4);
 inline constexpr double VolumetricCloudOnTranslucentOpacity = 0.5;
-// 장면 CL 안개 run 수다(44.5f절 VC6b).
-inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 14;
+// 늦은 안개 깊이 run(44.5g절 VC8c 16)의 판이다: 물 판은 반투명 위 구름 판과 같은 자리이고, 끄는
+// 거리(km)는 물보다 멀다. 불투명 판은 아랫면 높이(cm — 층 안, 하늘 쪽 앞 깊이 평균 1.34 km보다
+// 가깝다), 반 크기(cm), 판이 놓인 쪽을 가리키는 수평 축(화면 격자와 비스듬해 1/2 텍셀이 판과 하늘을
+// 섞는다)과 그 축 위 끝의 자리(cm — 카메라가 판 아래라 옆면이 보이지 않는다)다.
+inline constexpr float VolumetricCloudFogWaterDisableKm = 20.0f;
+inline constexpr double VolumetricCloudFogPlateBottom = 120000.0;
+inline const rocks::Vec3d VolumetricCloudFogPlateHalf(2000000.0, 2000000.0, 5000.0);
+inline const rocks::Vec3d VolumetricCloudFogPlateAxis =
+    rocks::Vec3d(0.94, 0.34, 0.0).TryNormalize().Value();
+inline constexpr double VolumetricCloudFogPlateEdge = -3000.0;
+// 장면 CL 안개 run 수다(44.5f절 VC6b, 44.5g절 VC8c 16).
+inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 18;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 // 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
 inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
@@ -658,12 +688,13 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
 // (5) 상자 경계 띠에서 상자 픽셀은 그대로이고 하늘 픽셀은 이웃 하늘 텍셀 휘도다(깊이 가중 업샘플),
 // (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 끄는 거리 0인
 // 시간 run의 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로
-// 계산한 CPU 참조와 같다, (8) 기본 시간 run은 이웃 추적 텍셀의 평균 ± 표준편차(CPU 복제)
+// 계산한 CPU 참조와 같다(min/max 갈래는 그 뒤 프레임이 history를 옮긴 양을 CPU 재구성으로 더한다),
+// (8) 기본 시간 run은 이웃 추적 텍셀의 평균 ± 표준편차(CPU 복제)
 // 안이고(이번에 추적한 자리는 거기에 추적 값을 섞은 값) 합성 하늘이 재구성 휘도다. 모든 추적 대조는
 // 셰이더와 같은 파란 잡음 jitter(CPU 테이블)를 쓴다.
 void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
-    VolumetricCloudSceneCheck check) noexcept;
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
 // 최종 맵(mapSize)이 추적 맵(tracedSize)에 CPU 복제(1/2 추적이면)·2×2 축소 한 번을 한 값과 같은가다
 // (두 맵은 RGBA16Float 행 우선 byte). 크기가 맵 공간과 맞지 않으면 거짓이다.
@@ -771,7 +802,7 @@ void CheckVolumetricCloudSkyScene(
 // 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의 상대 10% + fp16 반올림 안에서 같고
 // 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가 휘도를 5% 넘게 바꾸는 텍셀이 있다.
 // 장면 CL 안개 run을 대조한다(44.5f절 VC6b — runs는 VolumetricCloudSceneMode의 CloudFogTrace부터
-// CloudFogLateNoDisable까지 순서, tilted·temporal은 장면 CL 기운·시간 run): (1) 기운 안개 run의
+// NoCloudFogPlate까지 순서, tilted·temporal은 장면 CL 기운·시간 run): (1) 기운 안개 run의
 // 추적 텍셀이 기운 run에서 바뀐 몫이 tAP 점 CPU height fog를 덮은 몫(L = fog × 노출 × (1 − T) +
 // fog.a × L)과 맞고 투과율·앞 깊이는 같다, (2) 모든 픽셀 run은 (1)과 byte 같다(덮개 0인 텍셀은 안개
 // 몫 0), (3) 늦게 끔 run의 재구성 텍셀이 시간 run 재구성 텍셀에 같은 식으로 맞는다, (4) 늦게 run의
@@ -779,7 +810,9 @@ void CheckVolumetricCloudSkyScene(
 // run) × T + (rgb × fog.a + (1 − T) × fog × 노출)이다(재구성 텍셀·앞 깊이와 그 픽셀 방향의 CPU 안개
 // — 합성 허용), (5) 볼륨 안개 추적 안 run은 (1)의 안개에 CPU 볼륨 안개 열을 얹은 값이고 지역 안개
 // 볼륨을 더한 run은 그것과 byte 같다, (6) 볼륨 안개·지역 안개 주입·비주입 늦은 run은 (4)와 같은
-// 식이고, 지역 안개 두 run은 순서를 바꾼 기대값과 허용 밖으로 갈리는 픽셀이 있다.
+// 식이고, 지역 안개 두 run은 순서를 바꾼 기대값과 허용 밖으로 갈리는 픽셀이 있다, (7) 물 판·불투명
+// 판 run(Deferred)도 (4)와 같은 식이고, 불투명 판 run은 앞 깊이가 고른 깊이보다 가까운 경계 픽셀과
+// 먼 경계 픽셀을 모두 대조한다.
 void CheckVolumetricCloudFogScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudFogSceneRunCount],
     const VolumetricCloudSceneReadback& tilted, const VolumetricCloudSceneReadback& temporal,
@@ -813,10 +846,9 @@ void CheckVolumetricCloudCaptureScene(
 // 실시간 sky light capture run인가다(44.5f절 VC6d1).
 bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept;
 
-// 추적 픽셀 (x, y)의 파란 잡음 jitter다(셰이더 BlueNoiseScalar 복제 — scale은 추적 → 장면 픽셀
-// 배율, 첫 프레임).
+// 추적 픽셀 (x, y)의 파란 잡음 jitter다(셰이더 BlueNoiseScalar 복제 — 첫 프레임).
 double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
-                                           rocks::int32 y, double scale) noexcept;
+                                           rocks::int32 y) noexcept;
 
 // 장면 CL 직교 run(44.5f절 VC6e)을 대조한다: 장면 색 격자 텍셀 가운데 광선 원점(픽셀 근평면 점)이
 // 층 꼭대기 구 밖인 것은 그 원점·view forward 광선의 CPU 층 참조(주 표본 수, 파란 잡음 jitter,

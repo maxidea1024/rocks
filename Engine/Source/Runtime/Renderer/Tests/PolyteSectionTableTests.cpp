@@ -173,6 +173,26 @@ TEST(PolyteSectionTable_SectionStates) {
     CHECK(sections.BinsOf(0)[0] != 0);
 }
 
+// 그림자를 끈 섹션은 bit 하나만 다르다. 화면에서 숨겨도 bit가 남고, 다시 보여도 그대로다.
+TEST(PolyteSectionTable_SectionsWithoutShadow) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
+    REQUIRE(bench.Add(1, DrawMaterialId, PlainInstanceFlags, PolyteSceneBench::UnshadowedMesh));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const uint32 shadowed = sections.States()[sections.StartOf(0) - 1] & StateBits;
+    const uint32 element = sections.StartOf(1) - 1;
+    CHECK((shadowed & polyte_layout::PolyteSectionNoShadow) == 0);
+    CHECK((sections.States()[element] & StateBits) ==
+          (shadowed | polyte_layout::PolyteSectionNoShadow));
+    CHECK(sections.IsDrawable(1));
+    REQUIRE(SetSectionState(bench, 1, RenderSectionHidden));
+    CHECK(sections.States()[element] ==
+          (polyte_layout::PolyteSectionNoShadow | polyte_layout::PolyteSectionHidden));
+    REQUIRE(SetSectionState(bench, 1, 0));
+    CHECK((sections.States()[element] & StateBits) ==
+          (shadowed | polyte_layout::PolyteSectionNoShadow));
+}
+
 // Polyte 데이터가 있는 메시의 행만 줄을 갖고, 지금 대체 메시로 그리는 행도 줄을 잃지 않는다.
 TEST(PolyteSectionTable_RowsComeFromTheMesh) {
     PolyteSceneBench bench;

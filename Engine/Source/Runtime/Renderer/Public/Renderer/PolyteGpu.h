@@ -41,6 +41,8 @@ struct PolyteBinding {
     // voxel cluster를 가진 메시가 있다. 없으면 voxel을 그리는 pass와 목록을 만들지
     // 않는다(10.6.1절).
     bool hasVoxels = false;
+    // 여기까지 올라온 page의 번호(PolytePageStreaming::Revision의 아래 32 bit)다.
+    uint32 revision = 0;
 };
 
 // Polyte의 GPU 버퍼다: page 버퍼와 계층·메시·잎 bit·붙임 표를 갖고 CPU 상태(RendererPolyte)를 따라

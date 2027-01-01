@@ -70,7 +70,8 @@ RenderSceneSubsystem::FindParticleRow(RenderPrimitiveId primitive) const noexcep
 
 Result<RenderPrimitiveId>
 RenderSceneSubsystem::AddParticlePrimitive(ObjectHandle component,
-                                           const render::RenderLocalBounds& bounds) noexcept {
+                                           const render::RenderLocalBounds& bounds,
+                                           render::RenderOcclusionTest occlusionTest) noexcept {
     if (buildingParticles_) {
         Log::Fatal(LogRenderSceneParticles,
                    "A particle primitive was added inside the particle source");
@@ -105,6 +106,7 @@ RenderSceneSubsystem::AddParticlePrimitive(ObjectHandle component,
     // 칸을 다시 쓰면 지난 행 값이 남지 않게 새로 둔다(FreePrimitive가 표에서 뺀다).
     *row.Value().value = ParticleRow(allocator_);
     row.Value().value->bounds = bounds;
+    row.Value().value->occlusionTest = occlusionTest;
     if (hasVirtualTextures) {
         row.Value().value->virtualTextureReported = true;
         Log::Warning(LogRenderSceneParticles,

@@ -37,8 +37,8 @@ public:
         : views_(allocator), candidates_(allocator) {
     }
 
-    // lights의 next부터 view 번호가 허락하는 만큼 담는다. 그릴 것이 없는 광원은 건너뛴다. 오류:
-    // 할당 실패.
+    // lights의 next부터 view 번호가 허락하는 만큼 담는다. 그릴 것이 없는 광원은 건너뛴다. 돌아올 때
+    // next는 lights의 끝이거나 그릴 것이 있는 광원을 가리킨다. 오류: 할당 실패.
     ROCKS_RENDERER_API Result<void> Build(const VirtualShadowMapList& maps,
                                           Span<const PolyteVirtualShadowLight> lights,
                                           usize& next) noexcept;

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Shared/VirtualShadowLayout.h>
+#include <Shared/VirtualShadowPageLayout.h>
 
 namespace rocks::render {
 
@@ -26,6 +27,16 @@ uint32 VirtualShadowPoolRowPages(uint32 pageCount) noexcept {
     }
 
     return row;
+}
+
+VirtualShadowPageWindow VirtualShadowLodWindowOf(uint32 poolPages, uint64 serial) noexcept {
+    using namespace virtual_shadow_layout;
+    const auto partsOf = [poolPages](uint32 size) noexcept {
+        return (poolPages + size - 1) / size;
+    };
+    const uint32 count = math::Max(partsOf(VirtualShadowLodTurns), VirtualShadowLodMinPages);
+    const uint32 turns = math::Max(partsOf(count), 1u);
+    return {static_cast<uint32>(serial % turns) * count, count};
 }
 
 } // namespace rocks::render

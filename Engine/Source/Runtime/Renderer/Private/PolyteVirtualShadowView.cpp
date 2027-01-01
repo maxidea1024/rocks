@@ -44,7 +44,6 @@ PolyteCullView PolyteVirtualShadowViewOf(const VirtualShadowMap& map, uint32 num
                                         static_cast<float>(projection.axisZ.z)};
     view.nearPlane = projection.orthographic ? 1.0f : static_cast<float>(projection.nearZ);
     view.nearClip = !projection.orthographic;
-    view.raster = PolyteRasterMode::Hardware;
     view.shadowMap = number;
     view.shadowMip = mip;
     float cameraCount = 0.0f;

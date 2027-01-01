@@ -39,8 +39,9 @@ ROCKS_RENDERER_API void FillInstanceCullStarts(const InstanceCullRange& range,
                                                Span<uint32> starts) noexcept;
 
 // 후보마다 판정할 GPU Scene 행 | 늘 보임 비트를 out에 쓴다. 번호는 AppendInstanceBatches가
-// candidates에 적는 후보 번호와 같다(CandidatesOfRow). 변위 한도가 없는 WPO와 아직 GPU 행이 없는
-// 인스턴스는 늘 보인다. out은 CountCandidates(scene, rows) 칸이다.
+// candidates에 적는 후보 번호와 같다(CandidatesOfRow). 판정에서 빼는
+// 행(RenderScene::OcclusionExempt)과 아직 GPU 행이 없는 인스턴스는 늘 보인다. out은
+// CountCandidates(scene, rows) 칸이다.
 //
 // 사용 예:
 //   Array<uint32> candidates(scratch);

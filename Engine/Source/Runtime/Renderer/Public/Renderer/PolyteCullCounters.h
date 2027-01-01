@@ -45,11 +45,16 @@ struct PolyteCullCounters {
     // 보이는 cluster에 든 삼각형 수다. voxel cluster는 세지 않는다.
     uint32 softwareTriangles = 0;
     uint32 hardwareTriangles = 0;
+    // 가상 그림자에서 막는 물체에 가려져 버린 (인스턴스, 맵, mip), 노드, cluster의 수다. 버린 것의
+    // 아래는 세지 않는다. 다른 view에서는 0이다.
+    uint32 hiddenInstances = 0;
+    uint32 hiddenNodes = 0;
+    uint32 hiddenClusters = 0;
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 24;
+inline constexpr uint32 PolyteCullCountersWidth = 27;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 

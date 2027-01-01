@@ -183,6 +183,9 @@ constexpr Choice TsrQualities[] = {{"Low", "quality.anti_aliasing=0"},
 // 만들고(directional) 세 번 튄 빛까지 모은다: 조명 확인 방에서 기준 그림과 가장 가깝다.
 constexpr const char* DiffuseCompanions =
     "render.voxel_gi.cone_max_length=5000 render.voxel_gi.bounces=3";
+// Ray Traced는 UE가 하드웨어 광선을 켰을 때 쓰는 조합이다: 화면 probe가 삼각형에 광선을 쏘고 맞은
+// 자리에서 머티리얼을 비춘다. Radia와 post.gi가 같으므로 먼저 둔다(앞에서부터 맞는 값을 찾는다).
+// Radia를 고르면 Radia Hit Lighting을 되돌려 둘을 가른다.
 constexpr Choice GlobalIllumination[] = {
     {"Off", "post.gi=0"},
     {"SVOTI Occlusion", "post.gi=1 render.voxel_gi.integration_mode=0"},
@@ -194,8 +197,12 @@ constexpr Choice GlobalIllumination[] = {
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
      "render.voxel_gi.directional=1",
      DiffuseCompanions},
-    {"Radia", "post.gi=2"},
-    {"Ray Traced (Experimental)", "post.gi=3"}};
+    {"Ray Traced",
+     "post.gi=2 render.radia.hardware_ray_tracing=true "
+     "render.radia.hardware_ray_tracing.lighting_mode=1",
+     "render.radia.hardware_ray_tracing=true render.radia.hardware_ray_tracing.lighting_mode=1", "",
+     "Ray Traced (Experimental)"},
+    {"Radia", "post.gi=2", "render.radia.hardware_ray_tracing.lighting_mode=0"}};
 constexpr Choice RadiaQualities[] = {{"Low", "quality.global_illumination=1"},
                                      {"Medium", "quality.global_illumination=2"},
                                      {"High", "quality.global_illumination=3"},
@@ -268,16 +275,6 @@ constexpr Choice ReflectionBounces[] = {{"Default", "render.radia.reflection.max
                                         {"2", "render.radia.reflection.max_bounces=2"},
                                         {"4", "render.radia.reflection.max_bounces=4"},
                                         {"8", "render.radia.reflection.max_bounces=8"}};
-constexpr Choice RayTracedDetails[] = {{"Half Resolution", "render.ray_traced_gi.downsample=2"},
-                                       {"Full Resolution", "render.ray_traced_gi.downsample=1"}};
-constexpr Choice RayTracedBounces[] = {{"Default", "render.ray_traced_gi.max_bounces=-1"},
-                                       {"1", "render.ray_traced_gi.max_bounces=1"},
-                                       {"2", "render.ray_traced_gi.max_bounces=2"},
-                                       {"3", "render.ray_traced_gi.max_bounces=3"},
-                                       {"4", "render.ray_traced_gi.max_bounces=4"},
-                                       {"8", "render.ray_traced_gi.max_bounces=8"}};
-constexpr Choice RayTracedNoiseFilter[] = {{"Off", "render.ray_traced_gi.filter=false"},
-                                           {"On", "render.ray_traced_gi.filter=true"}};
 constexpr Choice RadiaRays[] = {{"Distance Fields", "render.radia.hardware_ray_tracing=false"},
                                 {"Hardware", "render.radia.hardware_ray_tracing=true"}};
 constexpr Choice RadiaHitLighting[] = {
@@ -488,7 +485,7 @@ constexpr Option Options[] = {
      TsrQualities, "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
 
     {Tab::Lighting, "Global Illumination",
-     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination, "",
+     "Light that bounces between surfaces. Ray Traced is the slowest.", GlobalIllumination, "",
      Tab::RayTracing},
     {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes,
      "post.gi=1"},
@@ -518,12 +515,6 @@ constexpr Option Options[] = {
      ReflectionDetails, "debug.path_tracing=0 post.reflections!=0 post.reflections!=1"},
     {Tab::RayTracing, "Reflection Bounces", "2 and more show reflections inside reflections.",
      ReflectionBounces, "debug.path_tracing=0 post.reflections=3"},
-    {Tab::RayTracing, "Ray Traced Detail", "Rays for every pixel, or for every second one.",
-     RayTracedDetails, "debug.path_tracing=0 post.gi=3"},
-    {Tab::RayTracing, "Ray Traced Bounces", "Number of times light bounces.", RayTracedBounces,
-     "debug.path_tracing=0 post.gi=3"},
-    {Tab::RayTracing, "Ray Traced Noise Filter", "Blends each pixel with its neighbors.",
-     RayTracedNoiseFilter, "debug.path_tracing=0 post.gi=3"},
     {Tab::RayTracing, "Radia Rays", "Hardware rays hit the real triangles of the scene.", RadiaRays,
      "debug.path_tracing=0 post.gi=2"},
     {Tab::RayTracing, "Radia Hit Lighting",

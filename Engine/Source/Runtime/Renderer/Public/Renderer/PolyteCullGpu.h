@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -25,7 +26,8 @@ struct VirtualShadowPageBuffers;
 
 // 가상 그림자의 풀에 그릴 cluster를 고르는 입력이다(Docs/Design/VirtualShadows 5.4절).
 struct PolyteVirtualShadowInputs {
-    // VirtualShadowPagesGpu::BeginView의 결과다. FinishView 뒤의 pass로 넣는다.
+    // VirtualShadowPagesGpu::BeginView의 결과다. FinishView 뒤의 pass로 넣는다. hzb가 있으면 막는
+    // 물체에 가려진 것을 거르고(11장) Post도 있다. 없으면 모두 고른다.
     const VirtualShadowPageBuffers* pages = nullptr;
     // 풀의 가로 페이지 수(VirtualShadowPoolRowPages)다.
     uint32 rowPages = 0;
@@ -152,6 +154,12 @@ public:
         capacity_ = capacity;
     }
 
+    // 가상 그림자가 보류하는 인스턴스의 수를 1 이상의 limit으로 제한한다(시험 — 자리가 없는 것을
+    // 만든다). 자리가 없으면 보류하지 않고 그린다.
+    void SetDeferredLimit(uint32 limit) noexcept {
+        deferredLimit_ = limit;
+    }
+
 private:
     // view를 보는 CS들이다. 가상 그림자의 것이 따로 있다.
     struct ViewShaders {
@@ -189,13 +197,16 @@ private:
         GraphBuffer shadowRecords;
         uint32 shadowRowPages = 0;
         uint32 candidateCount = 0;
+        // 보류할 수 있는 인스턴스의 수다.
+        uint32 postCapacity = 0;
         bool needsPost = false;
     };
 
     Result<void> OpenViewShaders(ShaderSet& shaders, uint32 permutation, ViewShaders& out) noexcept;
 
+    // mapInstances는 가상 그림자의 후보들이 펴진 수다. 다른 view에서는 보지 않는다.
     Result<void> CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
-                             const PolyteCullInputs& inputs) noexcept;
+                             const PolyteCullInputs& inputs, uint64 mapInstances) noexcept;
     Result<void> AddPhase(const SceneGpuFrame& frame, uint32 phase, GraphTextureView hzb) noexcept;
     void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings) noexcept;
 
@@ -204,6 +215,7 @@ private:
     ViewShaders virtualShadow_;
     Lists lists_;
     PolyteCullCapacity capacity_;
+    uint32 deferredLimit_ = NumericLimits<uint32>::Max();
     PolyteCullCounters counters_;
     uint64 overflows_ = 0;
     // 카운터를 옮긴 판과 진행 readback이다.
