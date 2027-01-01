@@ -475,6 +475,32 @@ TEST(PlumeCompiler_CompileKeyCalledScripts) {
     CHECK(key.Error() == ErrorCode::OutOfMemory);
 }
 
+TEST(PlumeCompiler_CompileKeyEmptyScriptNotResolved) {
+    // 빈 script의 호출(포트 함수 호출 자리 — 9.8.5절)은 해석기에 묻지 않는다: 할당에 실패하는
+    // 해석기여도 키는 나온다(전에는 쿠킹 해석기가 "script 0 not a cook dependency" 헛경고를 냈다).
+    ScriptEnv env;
+    SystemEmitterDoc emitter(env);
+    emitter.Pass(emitter.emitterSpawn);
+    emitter.Pass(emitter.emitterUpdate);
+    (void)ModuleCall(emitter.doc, "Empty", AssetId{});
+    emitter.Pass(emitter.particleSpawn);
+    emitter.Pass(emitter.particleUpdate);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+
+    ScriptLibrary failing;
+    failing.outOfMemory = true;
+    system.scripts = &failing;
+    auto key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    CHECK(static_cast<bool>(key));
+
+    // 빈 script가 아닌 호출은 그대로 묻는다(할당 실패가 키 실패다).
+    (void)ModuleCall(emitter.doc, "Named", CallScriptId(KeyLooseScript));
+    auto named = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!named);
+    CHECK(named.Error() == ErrorCode::OutOfMemory);
+}
+
 TEST(PlumeCompiler_CompileKeyBytesHoldTypesAndTables) {
     // 키 byte에 쓰는 사용자 struct의 정의(성분 이름)와 엔진 상수 표가 있고, 쓰지 않는 사용자
     // struct는 없다. 타입 번호가 아니라 이름이라 등록 순서와 무관하다.
