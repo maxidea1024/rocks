@@ -636,8 +636,12 @@ struct GraphNodeSummary {
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;
-    // skipNodes로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — skipped도 참이다).
+    // skipNodes나 skipMissingSubobjects로 건너뛴 노드인지다(그 노드와 Outer 자손 — skipped도
+    // 참이다).
     bool removed = false;
+    // 소유 클래스가 더는 선언하지 않는 선언 subobject 노드인지다(skipMissingSubobjects — removed도
+    // 참이다). 그 Outer 자손은 거짓이다. type은 비어 있고 version은 0이다.
+    bool vanished = false;
     // 이 노드 값 중 removed 노드를 가리키는 노드 참조 값 수다(배열 원소는 원소마다, 약한 참조
     // 포함 — 그 값은 null로 쓴다). 건너뛴 노드·삭제 표지 없는 Stage는 0이다. 프리팹 spawn이 삭제
     // 노드 참조 진단을 낸다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.2절).

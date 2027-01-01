@@ -716,7 +716,7 @@ BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
 
 // 1단계: 선언 subobject 노드(graph 형식 3 — Docs/Design/Prefab 10.4절)의 타입·이름을 소유 노드
 // 타입의 펼친 subobject 표에서 채운다. 소유 노드는 앞의 객체 노드여야 하고(아니면 CorruptData),
-// 표에 SubobjectGuid가 없으면(클래스에서 사라졌다 — 하위호환 없음, 다시 저장한다) InvalidArgument다
+// 표에 SubobjectGuid가 없으면(클래스에서 사라졌다) InvalidArgument다
 // (같은 (소유 노드, SubobjectGuid) 두 번은 형제 유일성이 CorruptData로 거부한다). 이름은 소유 필드
 // 도구 이름이다(소유 노드의 lease가 Stage 수명 동안 그 byte를 붙잡는다). 객체 노드는 무동작이다.
 Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) noexcept {
@@ -1218,6 +1218,7 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
     usize references = 0;
     usize nameBytes = 0;
     usize declaredSubobjects = 0;
+    Array<uint32> vanished(allocator);
     for (usize index = 0; index < nodes.Size(); ++index) {
         // 삭제 건너뛰기(skipNodes — Docs/Design/Prefab 13.5절 P4-D5): 표지 노드와 Outer가 삭제로
         // 건너뛴 노드인 노드. 진단은 내지 않는다(호출자가 고른 것이다). 선언 subobject 노드를 직접
@@ -1284,6 +1285,11 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
             }
 
             remove();
+            nodes[index].vanished = true;
+            if (auto noted = vanished.TryPushBack(static_cast<uint32>(index)); !noted) {
+                return Output::Failure(noted.Error());
+            }
+
             if (options.hooks != nullptr) {
                 FieldDiagnostic diagnostic;
                 diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
@@ -1309,6 +1315,27 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         // 생성 몫이다(노드마다 MaxClassSubobjects 이하).
         if (nodes[index].kind == NodeKindObject) {
             declaredSubobjects += nodes[index].lease.Schema().subobjects.Size();
+        }
+    }
+
+    // 사라진 노드는 이름이 없어 형제 유일성 검사를 지나간다. 같은 (소유 노드, SubobjectGuid)가
+    // 둘이면 클래스가 바뀐 것이 아니라 손상이다.
+    if (vanished.Size() > 1) {
+        if (auto spent = data.budget.Spend(uint64{vanished.Size()} * 64); !spent) {
+            return Output::Failure(spent.Error());
+        }
+
+        algo::Sort(vanished.View(), [&nodes](uint32 left, uint32 right) noexcept {
+            return nodes[left].outer != nodes[right].outer
+                       ? nodes[left].outer < nodes[right].outer
+                       : GuidLess(nodes[left].subobjectId, nodes[right].subobjectId);
+        });
+        for (usize index = 1; index < vanished.Size(); ++index) {
+            const LoadNode& previous = nodes[vanished[index - 1]];
+            const LoadNode& current = nodes[vanished[index]];
+            if (previous.outer == current.outer && previous.subobjectId == current.subobjectId) {
+                return Output::Failure(ErrorCode::CorruptData);
+            }
         }
     }
 
