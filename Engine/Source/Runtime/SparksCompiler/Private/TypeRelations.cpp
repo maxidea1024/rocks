@@ -41,8 +41,8 @@ TypeChecker::TypeChecker(NameBinder& binder) noexcept
       engineImplementations_(binder.allocator_), dispatchPairs_(binder.allocator_),
       resourceWaits_(binder.allocator_), authorityHandlers_(binder.allocator_),
       replicatedAuthorityHandlers_(binder.allocator_), stripMarks_(binder.allocator_),
-      storable_(binder.allocator_), dispatchFirst_(binder.allocator_),
-      dispatchBodies_(binder.allocator_) {
+      storable_(binder.allocator_), netStructs_(binder.allocator_),
+      dispatchFirst_(binder.allocator_), dispatchBodies_(binder.allocator_) {
 }
 
 uint32 TypeFacts::SymbolOf(uint32 type) const noexcept {

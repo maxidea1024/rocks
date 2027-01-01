@@ -351,19 +351,24 @@ Result<void> VmSession::NoteExternalWrite(uint32 instance, const VmEventKey& key
 
 VmFaultKind VmSession::RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
                                    uint32 slots, ErrorCode& error) noexcept {
+    // 활성 instance의 필드만 Changed를 낸다(초기화·Awake·Enable 중이면 아직 활성이 아니다).
+    const bool publishes = !suppressWrites_ && instances_[instance].enabled;
     for (const Write& write : writes_) {
-        if (write.instance == instance && write.bank == bank && write.at == at) {
-            return VmFaultKind::None; // 조각에서 처음 쓴 것만(시작 값)
+        // 조각에서 처음 쓴 것만 남긴다(시작 값). 앞 기록이 Changed를 낼 수 없는 문맥(중첩 Disable
+        // 등)의 쓰기였으면 지금 값을 시작 값으로 새로 남긴다.
+        if (write.instance == instance && write.bank == bank && write.at == at &&
+            (write.reserved || !publishes)) {
+            return VmFaultKind::None;
         }
     }
 
     Write write;
     VmFaultKind fault = VmFaultKind::None;
     // Changed 자리를 첫 쓰기에서 확보한다(SL 5.3절 — 순서는 첫 쓰기 시점, 큐 상한·연쇄 상한은 이
-    // 쓰기의 fault). 활성 instance이고 억제 문맥(초기화·Awake·Enable·Disable·Destroy)이 아닐 때만.
+    // 쓰기의 fault).
     // 상한 fault여도 시작 값은 기록한다(원천 다시 연결은 상한과 상관없다 — 18절 e2-D3; SETF는
     // fault로 조각이 끝나고 기록은 그 끝에서 판정된다).
-    if (!suppressChanged_ && instances_[instance].enabled) {
+    if (publishes) {
         const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
         currentRoot_ = root;
         fault = Enqueue(instances_[instance].handle, key, nullptr, NoBytecodeIndex,
@@ -440,6 +445,34 @@ void VmSession::DropWrites(uint32 instance) noexcept {
     }
 
     static_cast<void>(writes_.TryResize(kept));
+}
+
+void VmSession::DropUnpublishedWrites(uint32 instance) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < writes_.Size(); ++index) {
+        const Write write = writes_[index];
+        if (write.instance != instance || write.reserved) {
+            writes_[kept++] = write;
+            continue;
+        }
+
+        if (write.bank == VmEventBufBank) {
+            execution_.Release(writeBuffers_[write.firstValue]);
+            writeBuffers_[write.firstValue] = nullptr;
+        }
+    }
+
+    static_cast<void>(writes_.TryResize(kept));
+}
+
+bool VmSession::IsChangedSlot(usize index) const noexcept {
+    for (const Write& write : writes_) {
+        if (write.reserved && write.item == index) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> VmSession::Reconnect(uint32 instance, const VmEventKey& field, uint8 phases) noexcept {
@@ -551,7 +584,14 @@ Result<void> VmSession::EndFragment() noexcept {
     for (const uint8 phase : phases) {
         for (usize index = 0; index < writes_.Size() && status; ++index) {
             const Write& write = writes_[index];
-            if (write.changed && write.instance < instances_.Size() &&
+            // 같은 필드의 기록이 둘이면(RecordWrite) 한 번만 다시 푼다.
+            bool repeated = false;
+            for (usize at = 0; at < index && !repeated; ++at) {
+                repeated = writes_[at].changed && writes_[at].instance == write.instance &&
+                           writes_[at].bank == write.bank && writes_[at].at == write.at;
+            }
+
+            if (write.changed && !repeated && write.instance < instances_.Size() &&
                 instances_[write.instance].attached && instances_[write.instance].enabled) {
                 status = Reconnect(write.instance, write.key, phase);
             }

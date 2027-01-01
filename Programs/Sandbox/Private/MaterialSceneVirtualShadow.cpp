@@ -667,6 +667,14 @@ VirtualShadowSceneSettings(VirtualShadowSceneShadow shadow) noexcept {
     settings.volumetricFog.jitter = false;
     settings.volumetricFog.conservativeDepth = false;
     settings.volumetricFog.gridPixelSize = 4;
+    // 칸은 중심 한 점에서 그림자를 읽으므로 경계에 걸린 칸은 통째로 빛과 그늘로 갈린다. 기본 깊이
+    // 칸은 바닥 근처에서 35 cm라 칸 하나가 화소의 몫을 0.1 넘게 바꾼다. 거리의 분포는 그대로 두고
+    // 넷으로 더 나눈다.
+    settings.volumetricFog.gridSizeZ = render::VolumetricFogMaxGridSizeZ;
+    settings.volumetricFog.depthDistributionScale =
+        render::VolumetricFogDefaultDepthDistributionScale *
+        static_cast<float>(render::VolumetricFogMaxGridSizeZ /
+                           render::VolumetricFogDefaultGridSizeZ);
     settings.heterogeneousVolume.jitter = false;
     settings.heterogeneousVolume.continuousLod = false;
     settings.translucencyLightingVolume.dim = 128;

@@ -1,0 +1,65 @@
+class Squad : ScriptableComponent {
+    var Count = 0;
+    var Guest: Recruit?;
+
+    fn Add(amount: int) {
+        Count += amount;
+    }
+
+    fn Invite(recruit: Recruit) {
+        Guest = recruit;
+    }
+
+    on Guest.Ready() {
+        Log.Info("ready");
+    }
+
+    on Count.Changed() {
+        Log.Info("count ${Count}");
+    }
+}
+
+class Soldier : ScriptableComponent {
+    var Home: Squad?;
+    var Rank = 0;
+
+    fn Join(squad: Squad) {
+        Home = squad;
+    }
+
+    on Enable() {
+        Rank += 1;
+        if (let squad = Home) {
+            squad.Add(1);
+        }
+    }
+
+    on Disable() {
+        Rank += 1;
+        if (let squad = Home) {
+            squad.Add(-1);
+        }
+    }
+
+    on Rank.Changed() {
+        Log.Info("rank ${Rank}");
+    }
+}
+
+class Recruit : ScriptableComponent {
+    var Home: Squad?;
+    event Ready();
+
+    fn Join(squad: Squad) {
+        Home = squad;
+    }
+
+    on Awake() {
+        if (let squad = Home) {
+            squad.Add(10);
+        }
+
+        emit Ready();
+        Assert(false, "recruit awake");
+    }
+}

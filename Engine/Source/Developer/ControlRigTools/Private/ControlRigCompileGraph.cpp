@@ -9,7 +9,7 @@
 namespace rocks {
 
 Result<void> ControlRigCompileGraph::Prepare(const nodegraph::NodeTypeRegistry& registry,
-                                             nodegraph::FlattenProblem& problem) noexcept {
+                                             Array<nodegraph::FlattenProblem>& problems) noexcept {
     const nodegraph::GraphDocument& document = document_.Document();
     view_.Emplace(document, registry);
     graph_ = view_->FindGraph(id_);
@@ -20,7 +20,7 @@ Result<void> ControlRigCompileGraph::Prepare(const nodegraph::NodeTypeRegistry& 
     NamePool& names = registry.Names();
     nodegraph::Graph flat(allocator_);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document, *graph_, names, flat, owners_, problem);
+        nodegraph::FlattenCollapsedGraphs(document, *graph_, names, flat, owners_, problems);
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }

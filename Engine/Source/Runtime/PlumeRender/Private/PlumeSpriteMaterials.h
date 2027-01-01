@@ -37,8 +37,8 @@ Result<void> PlumeCollectSpriteMaterialResources(const PlumeSystemRuntimeData& d
 
 // 렌더러 상태마다 텍스처 항목 칸 번호를 sent(장면이 가진 행 텍스처 목록)에서 다시 찾는다. 항목이
 // 푼 에셋이 sent에 없으면 −1이다(덮지 않음 — 다른 텍스처를 싣지 않는다).
-void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
-                                       Span<const AssetId> sent) noexcept;
+ROCKS_PLUMERENDER_API void PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState> states,
+                                                             Span<const AssetId> sent) noexcept;
 
 // 머티리얼 렌더 정보의 실효 blend를 out에 두고 참이다(첫 artifact의 셰이더 특성 — 장치 형식과
 // 상관없는 값). desc가 없거나 특성을 읽지 못하면 거짓이다.

@@ -78,10 +78,10 @@ Result<void> AnimationGraphCompilation::AddInputPose(uint32 index) noexcept {
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
-               ? Result<void>::Success()
-               : ReportFormat(Code::DuplicateInputPose, index, Name(),
-                              "Another input pose is also named '{}'", text.Value());
+    const uint32 first = *added.Value().value;
+    return first == index ? Result<void>::Success()
+                          : ReportSameName(Code::DuplicateInputPose, first, index,
+                                           "Another input pose is also named '{}'", text.Value());
 }
 
 Result<void> AnimationGraphCompilation::CheckCallName(uint32 index, bool& isValid) noexcept {
@@ -118,10 +118,11 @@ Result<void> AnimationGraphCompilation::CheckCallName(uint32 index, bool& isVali
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
+    const uint32 first = *added.Value().value;
+    return first == index
                ? Result<void>::Success()
-               : ReportFormat(Code::DuplicateCall, index, Name(),
-                              "Another node that calls a graph is also named '{}'", text.Value());
+               : ReportSameName(Code::DuplicateCall, first, index,
+                                "Another node that calls a graph is also named '{}'", text.Value());
 }
 
 // 노드의 핀과 불린 그래프의 서명을 견준다. 핀의 이름이 입력 pose와 파라미터의 이름이다.

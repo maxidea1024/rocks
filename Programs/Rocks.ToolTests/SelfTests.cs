@@ -14,6 +14,7 @@ internal static partial class SelfTests
     public static void Register(TestSuite suite, Options options)
     {
         BoundedFileTests.Register(suite);
+        LaunchProgramSelectionTests.Register(suite);
         ApplePropertyLocationTests.Register(suite);
         IdentityInventoryTests.Register(suite, options);
         StableIdManifestTests.Register(suite, options);
@@ -26,6 +27,7 @@ internal static partial class SelfTests
         ProcessReviewTests.Register(suite, options);
         ProcessHardTimeoutReviewTests.Register(suite, options);
         ProcessTimeLimitTests.Register(suite, options);
+        WindowsBuildEnvironmentTests.Register(suite, options);
         FileHashCacheTests.Register(suite);
         SourceFreshnessTests.Register(suite, options);
         Json5ReaderTests.Register(suite, options);

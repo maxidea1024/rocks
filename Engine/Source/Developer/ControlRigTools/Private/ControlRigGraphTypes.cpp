@@ -18,8 +18,8 @@ Result<nodegraph::PinTypeId> ControlRigGraphTypes::TypeOf(Guid node, Name pin) n
             return Found::Failure(document.Error());
         }
 
-        nodegraph::FlattenProblem problem;
-        auto graph = library_.OpenGraph(*document.Value(), context_, problem);
+        Array<nodegraph::FlattenProblem> problems(scratch_);
+        auto graph = library_.OpenGraph(*document.Value(), context_, problems);
         if (!graph) {
             return Found::Failure(graph.Error());
         }

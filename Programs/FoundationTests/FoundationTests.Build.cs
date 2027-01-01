@@ -803,7 +803,8 @@ public abstract class TestsModule : ModuleRules
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
         ["ShaderCompiler"] = ["DeterministicMath", "DevelopmentShaderProvider", "RenderBase", "ShaderParameterTestFixtures"],
-        ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
+        // The replication size tests compare the compiler limits with the engine schema (NetReplication — Docs/Design/ScriptRuntime/56-EI7b.ko.md).
+        ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "NetReplication", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
         // compiler reader (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D3).
         ["SparksDictionaryExport"] = ["SparksCompiler", "ConfigTestFixtures"],
