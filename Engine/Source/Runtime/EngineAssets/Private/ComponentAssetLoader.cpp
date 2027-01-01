@@ -147,11 +147,11 @@ Result<LoadTicket> ComponentAssetLoader::RequestTicket(Key key, uint64 serial, A
     }
 
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_,
-        [inbox = inbox_, key, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        allocator_, [inbox = inbox_, key, serial](Result<AssetLease> lease,
+                                                  const AssetDiagnostic& diagnostic) noexcept {
             // loader가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다(33.3절 5).
             if (inbox->owner != nullptr) {
-                inbox->owner->OnReady(key, serial, Move(lease));
+                inbox->owner->OnReady(key, serial, Move(lease), diagnostic.reported);
             }
         });
     if (!callback) {
@@ -205,18 +205,19 @@ void ComponentAssetLoader::RequestNext(const Key& key, Entry& entry) noexcept {
     auto ticket = RequestTicket(key, entry.nextSerial, entry.asset, entry.expectedType);
     if (!ticket) {
         entry.nextTicket = LoadTicket();
-        FailNext(entry, ticket.Error(), "requested");
+        FailNext(entry, ticket.Error(), "requested", false);
         return;
     }
 
     entry.nextTicket = Move(ticket.Value());
 }
 
-void ComponentAssetLoader::FailNext(Entry& entry, ErrorCode error, const char* reason) noexcept {
+void ComponentAssetLoader::FailNext(Entry& entry, ErrorCode error, const char* reason,
+                                    bool reported) noexcept {
     entry.nextSerial = 0;
     entry.nextFailed = true;
     --stats_.refreshing;
-    ReportFailedVersion(entry, error, reason);
+    ReportFailedVersion(entry, error, reason, reported);
 }
 
 void ComponentAssetLoader::KeepCurrentVersion(const ComponentAssetReady& ready,
@@ -227,7 +228,20 @@ void ComponentAssetLoader::KeepCurrentVersion(const ComponentAssetReady& ready,
 }
 
 void ComponentAssetLoader::ReportFailedVersion(const Entry& entry, ErrorCode error,
-                                               const char* reason) const noexcept {
+                                               const char* reason, bool reported) const noexcept {
+    // 그만둔 새 판은 실패가 아니다.
+    if (error == ErrorCode::Cancelled) {
+        return;
+    }
+
+    if (reported) {
+        Log::Info(LogComponentAssetLoader,
+                  "The new version of asset {Asset} could not be {Reason}: {Error}; components "
+                  "keep the current version",
+                  entry.asset, StringView(reason), ErrorCodeName(error));
+        return;
+    }
+
     Log::Error(LogComponentAssetLoader,
                "The new version of asset {Asset} could not be {Reason}: {Error}; components keep "
                "the current version",
@@ -466,7 +480,8 @@ ComponentAssetLoaderStats ComponentAssetLoader::Stats() const noexcept {
     return stats;
 }
 
-void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept {
+void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> lease,
+                                   bool reported) noexcept {
     Entry* entry = entries_.Find(key);
     // 교체·해제된 옛 요청의 callback(Cancelled·늦은 성공)은 버린다(받은 lease는 여기서 놓인다).
     const bool refreshed = entry != nullptr && entry->nextSerial == serial;
@@ -485,7 +500,7 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
         LoadTicket ticket = Move(entry->nextTicket);
         entry->nextTicket = LoadTicket();
         if (!lease) {
-            FailNext(*entry, lease.Error(), "loaded");
+            FailNext(*entry, lease.Error(), "loaded", reported);
             return;
         }
 
@@ -533,7 +548,7 @@ void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> le
     Entry* unread = unreadError_ != ErrorCode::None ? entries_.Find(key) : nullptr;
     if (unread != nullptr && unread->serial == serial) {
         // 컴포넌트가 옛 사본을 뒀으므로 옛 판으로 돌아간다(앞이 실패였으면 다시 실패다).
-        ReportFailedVersion(*unread, unreadError_, "read");
+        ReportFailedVersion(*unread, unreadError_, "read", false);
         ReleaseHolder(unread->object);
         unread->nextFailed = true;
         unread->object = oldObject;

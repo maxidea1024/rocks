@@ -253,6 +253,19 @@ TEST(DebugDraw_ChoosesBatchersAndExpires) {
     REQUIRE(world.Shutdown());
 }
 
+// 미리보기 World에도 있다. 스켈레톤 섬네일이 뼈를 이것으로 그린다.
+TEST(LineBatchSubsystem_ExistsInPreviewWorlds) {
+    LineWorld preview(WorldKind::Preview);
+    REQUIRE(preview.registered && preview.world && preview.world->Initialize());
+    CHECK(preview.world->GetSubsystem<LineBatchSubsystem>() != nullptr);
+    REQUIRE(preview.world->Shutdown());
+
+    LineWorld inactive(WorldKind::Inactive);
+    REQUIRE(inactive.registered && inactive.world && inactive.world->Initialize());
+    CHECK(inactive.world->GetSubsystem<LineBatchSubsystem>() == nullptr);
+    REQUIRE(inactive.world->Shutdown());
+}
+
 #if ROCKS_DEBUG_DRAWING
 // Tick하지 않는 편집 World에서도 한 프레임 선과 수명이 있는 선이 빠진다.
 TEST(DebugDraw_ExpiresInEditorWorlds) {

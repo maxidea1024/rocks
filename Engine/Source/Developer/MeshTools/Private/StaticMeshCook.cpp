@@ -143,6 +143,10 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
         mesh_cook::WriteStaticMeshShapeKey(writer, mesh.virtualGeometry, displacement, assembly);
     }
 
+    if (!displacement.IsEmpty()) {
+        writer.WriteU32(mesh_cook::ReferencedMeshVersion);
+    }
+
     return writer.Finish();
 }
 
@@ -1073,9 +1077,22 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                 CookedLod moved(allocator);
                 const bool usesShape = index == 0 && pushed.displaced && pushed.hasFallback;
                 if (usesShape) {
-                    if (auto packed = PackStaticMeshLod(pushed.fallback, inputs[0].build,
-                                                        packSections[0].View(), color, moved.bytes,
-                                                        moved.lod);
+                    // 충돌의 모서리 UV를 삼각형 번호로 찾으므로 삼각형 순서가 그리는 대체 메시와
+                    // 같아야 한다. pushed.fallback은 뒤 LOD가 줄이는 바탕이라 사본의 순서를 바꾼다.
+                    StaticMeshBuildResult shape(allocator);
+                    if (auto copied =
+                            ReduceStaticMeshLod(pushed.fallback, MeshReductionSettings{}, shape);
+                        !copied) {
+                        return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+                    }
+
+                    if (auto ordered = OptimizeStaticMeshOrder(shape, allocator); !ordered) {
+                        return CookFail(context, AssetDiagnosticCode::None, ordered.Error());
+                    }
+
+                    if (auto packed =
+                            PackStaticMeshLod(shape, inputs[0].build, packSections[0].View(), color,
+                                              moved.bytes, moved.lod);
                         !packed) {
                         return CookFail(context, AssetDiagnosticCode::None, packed.Error());
                     }

@@ -22,6 +22,8 @@ namespace {
 constexpr uint32 InstanceItem = 1;
 constexpr uint32 LightItem = 2;
 constexpr uint32 SkyOnlyLightItem = 3;
+// 인스턴스 뒤에 붙는 bounds 확장이다.
+constexpr uint32 BoundsExtensionItem = 4;
 // 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
 constexpr uint32 SkyCaptureVersion = 3;
 // 그림자 채널을 나누는 규칙이 바뀌면 올린다. 채널 후보가 있는 Level만 다시 굽게 된다. 2는 위치의
@@ -459,6 +461,14 @@ private:
             }
 
             WriteCustomPrimitiveData(writer, reads, component.customPrimitiveData);
+        }
+
+        // 물체 경계를 읽는 머티리얼의 결과가 확장을 따른다. 확장이 없는 메시는 적지 않아, 이 값이
+        // 없던 때 구운 레벨의 지문이 그대로다.
+        if (mesh.hasBoundsExtension) {
+            writer.WriteU32(BoundsExtensionItem);
+            WriteReals(writer, mesh.materialBounds.boxMin);
+            WriteReals(writer, mesh.materialBounds.boxMax);
         }
     }
 

@@ -67,6 +67,9 @@ public:
     // tick 하나를 돈다: 모두 받고, 모두 보내고, 시각이 한 tick(서버의 tick rate) 나아간다.
     void Step() noexcept;
 
+    // 서버가 멈춘 동안의 tick이다. 클라이언트만 돈다. 서버에 온 것은 소켓에 쌓인다.
+    void StallServer(uint32 ticks) noexcept;
+
     void Run(uint32 ticks) noexcept {
         for (uint32 index = 0; index < ticks; ++index) {
             Step();
@@ -88,6 +91,8 @@ public:
     }
 
 private:
+    void EndTick() noexcept;
+
     struct Client {
         NetSessionClient session;
         bool stalled = false;

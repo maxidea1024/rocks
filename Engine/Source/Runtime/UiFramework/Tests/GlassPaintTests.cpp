@@ -90,6 +90,8 @@ TEST(UiFramework_GlassStyleValidates) {
     CHECK(invalid([](GlassStyle& s) noexcept { s.dispersion = 0.3f; }));
     CHECK(invalid([](GlassStyle& s) noexcept { s.saturation = -0.1f; }));
     CHECK(invalid([](GlassStyle& s) noexcept { s.brightness = -1; }));
+    CHECK(invalid([](GlassStyle& s) noexcept { s.highlightLimit = -0.1f; }));
+    CHECK(invalid([nan](GlassStyle& s) noexcept { s.highlightLimit = nan; }));
     CHECK(invalid([](GlassStyle& s) noexcept { s.tint.a = 1.5f; }));
     CHECK(invalid([nan](GlassStyle& s) noexcept { s.tint.r = nan; }));
     CHECK(invalid([](GlassStyle& s) noexcept { s.cornerSmoothing = 1.2f; }));

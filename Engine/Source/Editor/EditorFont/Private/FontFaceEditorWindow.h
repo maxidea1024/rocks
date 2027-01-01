@@ -91,10 +91,12 @@ public:
     }
 
     // 셸 self-test 내용 검사다: 탭 둘이 열려 있고, 미리보기가 글이나 그릴 수 없는 까닭을 보인다.
-    // 실패는 Error 로그와 거짓이다.
+    // scratchProject면 거리장을 켜 미리보기가 따르는지도 본다(고친 글꼴은 저장하지 않는다). 실패는
+    // Error 로그와 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) const noexcept;
 
 private:
+    bool SelfCheckEdit(const PanelSelfCheckContext& context) const noexcept;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
 
     Result<void> BuildPreview(const FontFaceEditorWindowArgs& args, AssetId asset) noexcept;
@@ -104,6 +106,8 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     EditDocument* document_ = nullptr;
+    EditCommands* edits_ = nullptr;
+    ObjectHandle face_{};
     AssetWindowReimport* reimport_ = nullptr;
     // 세부 보기가 부른다 — 세부 내용보다 먼저 선언해 나중에 부순다.
     FontFaceDetailsLayout detailsLayout_;

@@ -162,7 +162,7 @@ Result<void> LoadBaseDisplacement(CookContext& context, const StaticMeshBuildRes
 Result<void> BuildStaticMeshShape(CookContext& context, const StaticMeshBuildResult& mesh,
                                   const VirtualGeometrySettings& settings,
                                   Span<const MeshDisplacementSource> displacement,
-                                  MeshPolyteBuild& out) noexcept {
+                                  MeshPolyteBuild& out, StaticMeshBuildResult* finest) noexcept {
     MeshDisplacementMaps maps(*context.allocator);
     if (auto loaded = LoadBaseDisplacement(context, mesh, settings, displacement, maps); !loaded) {
         return loaded;
@@ -171,7 +171,7 @@ Result<void> BuildStaticMeshShape(CookContext& context, const StaticMeshBuildRes
     const bool threaded = context.scheduler != nullptr && context.scratch != nullptr;
     auto built = BuildStaticMeshPolyte(mesh, settings, threaded ? context.scheduler : nullptr,
                                        threaded ? context.scratch : context.allocator, out,
-                                       maps.slots.View());
+                                       maps.slots.View(), finest);
     return built ? Result<void>::Success()
                  : CookFail(context, AssetDiagnosticCode::None, built.Error());
 }

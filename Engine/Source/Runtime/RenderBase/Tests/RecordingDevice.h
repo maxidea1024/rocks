@@ -628,6 +628,11 @@ public:
         return lastRegionPitch_;
     }
 
+    // 그 호출이 받은 원본 byte다(보관하지 못했으면 빈 목록).
+    Span<const uint8> LastTextureRegionPixels() const noexcept {
+        return lastRegionPixels_.View();
+    }
+
     // 마지막 ClearRenderTexture의 색이다.
     graphics::ClearColor LastRenderTextureClear() const noexcept {
         return lastClear_;
@@ -1286,6 +1291,7 @@ private:
     uint32 lastReadbackMip_ = 0;
     uint32 lastReadbackLayer_ = 0;
     uint64 lastRegionPitch_ = 0;
+    Array<uint8> lastRegionPixels_;
     graphics::TimestampRing timestamps_;
     Array<uint64> timestampPool_;
     TickSource tickSource_;

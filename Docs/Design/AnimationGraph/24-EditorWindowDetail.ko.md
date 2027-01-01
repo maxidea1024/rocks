@@ -34,7 +34,7 @@ Viewport와 Preview Parameters 탭은 AG9c가 더한다. AG9b의 배치는 21.3�
 | `AnimationGraphCommands` | 창 명령의 목록: Find, Home, 연결선 모양 | AG9b1 |
 | `AnimationGraphChecker` | 문서나 가리키는 에셋이 바뀌면 다음 프레임에 한 번 배열을 맞추고 컴파일해 진단과 대응표를 낸다 | AG9b2 |
 | `AnimationGraphApplying` | `AppliedEditsHold`를 쥔다. Compile, 미리 보기 맞추기, 저장된 때 알기, 닫기 전의 물음 | AG9b2 |
-| `AnimationGraphQuestion` | 닫기 전의 물음, Members의 물음, 실패의 알림을 띄우는 대화상자 하나. 창 위에 띄우고 답을 받는 일은 컴포지션 편집기와 함께 쓰는 `EditorQuestion`이 한다 | AG9b2 |
+| `AnimationGraphQuestion` | 닫기 전의 물음, Members의 물음, 실패의 알림을 띄우는 대화상자 하나. 창 위에 띄우고 답을 받는 일은 컴포지션 편집기와 함께 쓰는 `EditorQuestion`(`EditorFramework`)이 한다 | AG9b2 |
 | `AnimationGraphSignatures` | 열린 창마다 적용한 서명 하나. 등록이 갖고 창과 hook이 함께 쓴다 | AG9b2 |
 | `AnimationGraphMessages` | Messages 탭의 목록(`MessageLogListView`가 보인다) | AG9b2 |
 | `AnimationGraphMembersView` | Members 탭(`Members` 폴더). 목록, 이름 칸, 명령과 메뉴, 물음, 끌어 놓기 | AG9b3b |

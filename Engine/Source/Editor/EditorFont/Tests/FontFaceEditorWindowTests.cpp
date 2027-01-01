@@ -4,6 +4,7 @@
 #include "../Private/FontFaceEditorWindow.h"
 #include "../Private/FontFacePreviewPanel.h"
 #include "FontFaceTestBench.h"
+#include "PlainDetails.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -12,10 +13,13 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
 
@@ -30,6 +34,7 @@ using asset_test::AssetEnv;
 using editor::AssetReimportMode;
 using font_face_test::FontFaceBench;
 using font_face_test::ShellText;
+using font_test::PlainDetails;
 
 namespace {
 
@@ -58,34 +63,6 @@ public:
     bool enabled = true;
     int recorded = 0;
     int newFile = 0;
-};
-
-// 세부 자리의 빈 요소와, 놓인 수다.
-struct PlainDetails {
-    editor::AssetDetailsExtension Extension(Allocator& allocator) noexcept {
-        PlainDetails* self = this;
-        Allocator* memory = &allocator;
-        return {.make = editor::AssetDetailsFactory::CreateLambda(
-                    [self, memory](const editor::AssetDetailsArgs& args) noexcept {
-                        using Made = Result<editor::AssetDetailsContent>;
-                        auto element = SharedPtr<ui::Overlay>::TryMake(*memory, *memory);
-                        if (!element) {
-                            return Made::Failure(element.Error());
-                        }
-
-                        self->layouts = args.instanceLayouts;
-                        editor::AssetDetailsContent content;
-                        content.element = SharedPtr<ui::Element>(element.Value());
-                        content.release =
-                            Delegate<void()>::CreateLambda([self]() noexcept { ++self->released; });
-                        return Made::Success(Move(content));
-                    }),
-                .lease = {}};
-    }
-
-    // 보기처럼 빌려 두고 창을 다 지은 뒤에 읽는다.
-    Span<const editor::InspectorInstanceLayout> layouts{};
-    int released = 0;
 };
 
 struct WindowBench {
@@ -200,6 +177,44 @@ TEST(FontFaceEditorWindow_SharesOneFontSource) {
 
     kept.Value().release.Execute();
     CHECK(source.AttachedWindows() == 0 && source.RowCount() == 0 && at.details.released == 11);
+}
+
+// self-test 프로젝트에서는 거리장을 켜고 미리보기가 따르는지까지 본다.
+TEST(FontFaceEditorWindow_SelfCheckEditsTheSample) {
+    AssetEnv env;
+    WindowBench at(env, "font-window-check", "font-window-check-engine");
+    REQUIRE(at.ready);
+    auto content = at.Open();
+    auto root = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(content && root && root.Value()->TryAddChild(content.Value().element));
+    ui::ManualClock clock;
+    ui::Application app(env.allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(SharedPtr<ui::Element>(root.Value()));
+    const auto draw = [&]() noexcept {
+        for (int frame = 0; frame < 4; ++frame) {
+            clock.Advance(0.016);
+            (void)at.text.font.BeginFrame();
+            app.BeginFrame();
+            if (!app.PrepareLayout(ui::Geometry::Root({1200, 1200}, {}), 1)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    editor::PanelSelfCheckContext context;
+    context.drawFrames = Delegate<bool()>::CreateLambda([&draw]() noexcept { return draw(); });
+    const TypeId type = ObjectTypeIdOf<FontFace>();
+    CHECK(at.extensions.RunAssetEditorSelfCheck(type, *content.Value().element, context) &&
+          !at.bench.Face()->distanceField.enabled);
+    context.scratchProject = true;
+    CHECK(at.extensions.RunAssetEditorSelfCheck(type, *content.Value().element, context) &&
+          at.bench.Face()->distanceField.enabled);
+
+    content.Value().release.Execute();
+    app.SetRoot({});
+    app.Shutdown();
 }
 
 // 재료가 모자라면 만들지 않고, 만들던 것도 남기지 않는다.

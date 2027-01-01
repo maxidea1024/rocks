@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
 namespace rocks::editor {

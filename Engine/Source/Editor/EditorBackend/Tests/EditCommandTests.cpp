@@ -5,6 +5,7 @@
 #include <EditorBackend/Commands/CommandScope.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Transactions/ReversalPlan.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
@@ -551,6 +552,55 @@ TEST(EditCommand_SetPropertyUndoRedo) {
                                                "Edit Count");
     CHECK(titled.IsSuccess() && fixture.Count(probe) == 6);
     CHECK(fixture.History().NextUndoTitle() == StringView("Edit Count"));
+}
+
+// 뒤의 거래를 남기고 고른 거래만 되돌린다(RocksStrata 15.16절).
+TEST(EditCommand_ReverseKeepsLaterEdits) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe();
+    const ObjectHandle second = fixture.MakeProbe();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(first, "count", path));
+    const ObjectHandle both[] = {first, second};
+    const FieldValue five = Int32Value(fixture.allocator, 5);
+    const auto chosen = fixture.commands.BeginTransaction(fixture.Header(), "Chosen");
+    REQUIRE(chosen.IsSuccess() && chosen.transactionId != 0);
+    CommandHeader inside = fixture.Header();
+    inside.transactionId = chosen.transactionId;
+    REQUIRE(fixture.commands.SetProperty(inside, both, path.View(), five).IsSuccess());
+    REQUIRE(fixture.commands.EndTransaction(inside).IsSuccess());
+    const ObjectHandle one[] = {second};
+    const FieldValue six = Int32Value(fixture.allocator, 6);
+    REQUIRE(fixture.commands.SetProperty(fixture.Header(), one, path.View(), six).IsSuccess());
+
+    // 본 뒤에 바뀐 문서면 하지 않는다.
+    const uint64 ids[] = {chosen.transactionId};
+    const uint64 seen = fixture.document->Revision();
+    rocks::editor::ReversalOutcome outcome;
+    const auto stale =
+        fixture.commands.Reverse(fixture.Header(seen - 1), ids, {}, "Undo Chosen", &outcome);
+    CHECK(!stale.IsSuccess() && outcome.transaction == 0);
+    CHECK(fixture.document->Revision() == seen && fixture.Count(first) == 5);
+
+    const auto reversed =
+        fixture.commands.Reverse(fixture.Header(seen), ids, {}, "Undo Chosen", &outcome);
+    CHECK(reversed.IsSuccess());
+    CHECK(reversed.transactionId != 0 && reversed.transactionId == outcome.transaction);
+    CHECK(outcome.reversed == 1 && outcome.kept == 1);
+    CHECK(reversed.revision == fixture.document->Revision() && reversed.revision > seen);
+    CHECK(fixture.Count(first) == 0 && fixture.Count(second) == 6);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Undo Chosen"));
+
+    // 되돌릴 것이 남지 않았으면 기록을 더하지 않는다.
+    const usize undos = fixture.History().UndoCount();
+    const auto again = fixture.commands.Reverse(fixture.Header(), ids, {}, "Undo Chosen", &outcome);
+    CHECK(again.IsSuccess() && again.transactionId == 0);
+    CHECK(fixture.History().UndoCount() == undos);
+
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Count(first) == 5 && fixture.Count(second) == 6);
 }
 
 // 기대 revision이 다르면 아무것도 바꾸지 않고 지금 revision과 대상별 지금 값을 돌려준다.

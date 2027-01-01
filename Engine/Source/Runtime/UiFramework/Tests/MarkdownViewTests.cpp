@@ -6,6 +6,7 @@
 #include <UiCore/LinkService.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Text/Markdown/MarkdownView.h>
 
@@ -99,7 +100,177 @@ public:
     uint32 calls = 0;
 };
 
+// 표 안 링크의 주소를 한 줄로 적어 두고 요소를 하나 준다. 링크가 둘보다 적으면 주지 않는다.
+struct FooterMaker {
+    explicit FooterMaker(MarkdownTestBench& bench) noexcept : allocator(bench.allocator) {
+        bench.view->SetTableFooter(MarkdownView::TableFooter::CreateRaw(this, &FooterMaker::Make));
+    }
+
+    Result<SharedPtr<Element>> Make(Span<const StringView> links) noexcept {
+        ++calls;
+        seen.Clear();
+        for (const StringView link : links) {
+            seen.Append(link).Append(" ");
+        }
+
+        if (links.Size() < 2) {
+            return Result<SharedPtr<Element>>::Success({});
+        }
+
+        auto made = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!made) {
+            return Result<SharedPtr<Element>>::Failure(made.Error());
+        }
+
+        made.Value()->SetDesiredSize({50, 16});
+        return Result<SharedPtr<Element>>::Success(made.Value());
+    }
+
+    Allocator& allocator;
+    StringBuilder<128> seen{allocator};
+    uint32 calls = 0;
+};
+
 } // namespace
+
+// 표 아래 요소는 표 바로 아래에 놓이고 뒤 블록을 민다. 표 밖의 링크는 받지 않는다.
+TEST(UiFramework_MarkdownTableFooterFollowsTheTable) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    FooterMaker maker(bench);
+    REQUIRE(bench.Set("[out](app:0)\n\n| a |\n|---|\n| [x](app:1) |\n| [y](app:2&3) |\n\nend"));
+    REQUIRE(bench.Layout(200));
+    CHECK(maker.seen.View() == "app:1 app:2&3 ");
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    const usize end = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    REQUIRE(table != MaxSize && end != MaxSize);
+    const SharedPtr<Element> footer = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(footer));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const float top = footer->GetGeometry().layout.Apply({}).y;
+    CHECK(top == bench.Bounds(table).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(end).min.y == top + 16 + style.blockSpacing);
+}
+
+// 빽빽한 목록은 앞 문단에 붙지만, 바탕이나 선이 있는 표·코드 뒤에서는 블록 간격만큼 떨어진다.
+TEST(UiFramework_MarkdownTightListLeavesFramedBlocks) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("| a |\n|---|\n| b |\n\n- one\n- two\n\ntext\n\n- three\n\n```\nc\n```\n\n"
+                      "1. four"));
+    REQUIRE(bench.Layout(200));
+    const MarkdownStyle& style = DefaultMarkdownStyle();
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    const usize one = bench.Find(MarkdownBlockKind::Paragraph);
+    const usize two = bench.Find(MarkdownBlockKind::Paragraph, 1);
+    const usize text = bench.Find(MarkdownBlockKind::Paragraph, 2);
+    const usize three = bench.Find(MarkdownBlockKind::Paragraph, 3);
+    const usize code = bench.Find(MarkdownBlockKind::CodeBlock);
+    const usize four = bench.Find(MarkdownBlockKind::Paragraph, 4);
+    REQUIRE(table != MaxSize && code != MaxSize && four != MaxSize);
+    CHECK(bench.Bounds(one).min.y == bench.Bounds(table).max.y + style.blockSpacing);
+    CHECK(bench.Bounds(two).min.y == bench.Bounds(one).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(three).min.y == bench.Bounds(text).max.y + style.itemSpacing);
+    CHECK(bench.Bounds(four).min.y == bench.Bounds(code).max.y + style.blockSpacing);
+}
+
+// 답이 흘러오는 동안: 줄이 더 붙은 표만 아래 요소를 다시 만들고 앞의 것은 뗀다. 끝난 표는 그대로다.
+TEST(UiFramework_MarkdownTableFooterKeepsUpWithNewRows) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    FooterMaker maker(bench);
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |"));
+    const usize table = bench.Find(MarkdownBlockKind::Table);
+    REQUIRE(table != MaxSize);
+    CHECK(!bench.view->TableFooterElement(table));
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |"));
+    const SharedPtr<Element> two = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(two));
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |\n| [z](app:3) |"));
+    const SharedPtr<Element> three = bench.view->TableFooterElement(table);
+    REQUIRE(static_cast<bool>(three));
+    CHECK(three.Get() != two.Get());
+    CHECK(two->Parent() == nullptr && three->Parent() == bench.view.Get());
+    const uint32 calls = maker.calls;
+    REQUIRE(bench.Set("| a |\n|---|\n| [x](app:1) |\n| [y](app:2) |\n| [z](app:3) |\n\nend"));
+    CHECK(maker.calls == calls);
+    CHECK(bench.view->TableFooterElement(table).Get() == three.Get());
+}
+
+// 언어가 적힌 코드 블록만 칠한다. 언어만 바뀌어도 다시 칠하고, 앞쪽의 같은 블록은 다시 부르지
+// 않는다.
+TEST(UiFramework_MarkdownViewColorsCodeBlocks) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    usize calls = 0;
+    bool fails = false;
+    const ColorRef key = ColorRef::FromTheme(ThemeSlot::Primary);
+    bench.view->SetCodeColorizer(MarkdownView::CodeColorizer::CreateLambda(
+        [&](StringView language, StringView code, Array<RichTextColorRange>& colors) noexcept {
+            ++calls;
+            CHECK(code == "a <b>");
+            return fails              ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : language == "js" ? colors.TryPushBack({2, 5, key})
+                                      : Result<void>::Success();
+        }));
+    const auto colorAt = [&](usize block, usize cluster) noexcept {
+        return bench.view->BlockElement(block)->Label()->Decorations()[cluster].color;
+    };
+    const Optional<ColorRef> colored(key);
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("```js\na <b>\n```\n\n```\na <b>\n```")));
+    CHECK(calls == 1);
+    CHECK(!(colorAt(0, 1) == colored));
+    CHECK(colorAt(0, 2) == colored);
+    CHECK(!(colorAt(1, 2) == colored));
+
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("```js\na <b>\n```\n\n```json\na <b>\n```")));
+    CHECK(calls == 2);
+    CHECK(colorAt(0, 2) == colored);
+
+    // 색을 못 만들어도 글은 보인다.
+    fails = true;
+    REQUIRE(bench.view->Refresh());
+    CHECK(calls == 4);
+    CHECK(bench.view->BlockElement(0)->GetPlainText() == "a <b>");
+    CHECK(!(colorAt(0, 2) == colored));
+}
+
+// 문장 안 코드는 둥근 바탕이고, 표 머리의 굵기와 색은 스타일이 정한다.
+TEST(UiFramework_MarkdownViewStylesInlineCodeAndTableHeader) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    MarkdownStyle style;
+    style.inlineCode = ColorRef::FromTheme(ThemeSlot::Header);
+    style.inlineCodeRadius = 5;
+    style.tableHeaderText = ColorRef::FromTheme(ThemeSlot::Success);
+    style.tableText = ColorRef::FromTheme(ThemeSlot::Warning);
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("a`b`\n\n| h |\n|---|\n| c |")));
+    bench.view->SetStyle(style);
+    const LabelDecoration& code = bench.view->BlockElement(0)->Label()->Decorations()[1];
+    CHECK(code.highlight == Optional<ColorRef>(style.inlineCode));
+    CHECK(code.highlightRadius == 5.0f);
+    CHECK(!bench.view->BlockElement(0)->Label()->Decorations()[0].highlight.HasValue());
+
+    usize header = 0;
+    usize cell = 0;
+    for (usize i = 0; i < bench.view->BlockCount(); ++i) {
+        const MarkdownBlock& block = bench.view->Document()->Blocks()[i];
+        if (block.kind == MarkdownBlockKind::TableCell) {
+            (block.header ? header : cell) = i;
+        }
+    }
+
+    REQUIRE(header != 0 && cell != 0);
+    CHECK(bench.view->BlockElement(header)->Label()->GetColor() == *style.tableHeaderText);
+    CHECK(bench.view->BlockElement(cell)->Label()->GetColor() == *style.tableText);
+    CHECK(bench.view->BlockElement(0)->Label()->GetColor() != *style.tableText);
+    // 머리 칸만 있는 표로 마지막에 셰이핑한 글꼴을 본다.
+    REQUIRE(bench.view->SetMarkdown(Text::FromValue("| h |\n|---|")));
+    CHECK(bench.shaper->runs.Last().font.typeface == Typeface::Bold);
+    style.tableHeaderBold = false;
+    bench.view->SetStyle(style);
+    CHECK(bench.shaper->runs.Last().font.typeface == Typeface::Regular);
+}
 
 // 블록은 위에서 아래로 쌓이고(블록 간격·제목 위 간격), 코드 바탕·구분선은 줄 끝까지다.
 TEST(UiFramework_MarkdownViewStacksBlocks) {
@@ -178,6 +349,40 @@ TEST(UiFramework_MarkdownViewTableColumns) {
     REQUIRE(bench.Layout(5));
     CHECK(bench.Bounds(second).max.x - bench.Bounds(second).min.x == 5 + pad);
     CHECK(bench.Bounds(second).max.x > 5);
+}
+
+// 줄마다 바탕을 그리는 표는 한 덩어리로 보인다. 첫 줄의 위와 마지막 줄의 아래 모서리만 둥글고,
+// 머리 줄은 바탕이 없다. 줄이 하나면 네 모서리가 둥글다.
+TEST(UiFramework_MarkdownViewRoundsTheTableRowsTogether) {
+    MarkdownTestBench bench;
+    REQUIRE(bench.Make());
+    MarkdownStyle style;
+    style.tableRows = true;
+    style.tableRowRadius = 8;
+    style.tableRowGap = 1;
+    bench.view->SetStyle(style);
+    const auto radii = [&bench](StringView markdown, usize count,
+                                const Vec4* expected) noexcept -> bool {
+        PaintList list(bench.allocator);
+        if (!bench.Set(markdown) || !bench.Layout(200) || !bench.view->OnPaint(list, 0) ||
+            list.Boxes().Size() != count) {
+            return false;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            if (list.Boxes()[index].cornerRadius != expected[index]) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const Vec4 three[] = {{8, 8, 0, 0}, {}, {0, 0, 8, 8}};
+    CHECK(radii("| h |\n|---|\n| a |\n| b |\n| c |", 3, three));
+    // 뒤에 다른 글과 표가 와도 저마다 센다.
+    const Vec4 apart[] = {{8, 8, 8, 8}, {8, 8, 0, 0}, {0, 0, 8, 8}};
+    CHECK(radii("| h |\n|---|\n| a |\n\ntext\n\n| h |\n|---|\n| b |\n| c |\n\nend", 3, apart));
+    CHECK(radii("| h |\n|---|", 0, nullptr));
 }
 
 // 빈 셀과 이스케이프한 \|는 표 셀이 된다.

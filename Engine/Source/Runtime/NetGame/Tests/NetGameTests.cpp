@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetSocket/NetSocketStats.h>
 
 // GameInstance와 세션을 잇는 NetHost의 시험이다(Docs/Design/GameNetworking 5.11절).
 using namespace rocks;
@@ -102,6 +103,9 @@ TEST(NetGame_ServerAnswersStatusQueries) {
     }));
     CHECK(query.name.View() == StringView("Night Arena"));
     CHECK(query.world.View() == StringView("Arena") && query.mode.View() == StringView("ctf"));
+    // 설정이 수신 lane을 켜도 메모리 망에서는 받는 단계에서 바로 읽는다.
+    const NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    CHECK(endpoint.LaneStats().Total(StatSocketRecvDatagrams) != 0);
 }
 
 // 들어오지 못하는 사람은 까닭을 받고, 서버에는 아무것도 남지 않는다.

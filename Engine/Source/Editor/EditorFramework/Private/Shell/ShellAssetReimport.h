@@ -60,9 +60,14 @@ public:
     bool CanReimport() const noexcept override;
     bool IsBusy() const noexcept override;
     Result<void> Request(AssetReimportMode mode, DoneCallback&& done = {}) noexcept override;
+    Result<void> Import(const AssetWindowImport& import,
+                        DoneCallback&& done = {}) noexcept override;
     Result<void> SourceFile(String& out, bool& exists) const noexcept override;
 
 private:
+    // 이 창에서 임포트할 수 있는 상태면 그 패키지다. 임포트할 수 없는 세션이거나, 재임포트
+    // 중이거나, 읽기 전용이면 null이다.
+    const EditorPackageInfo* WritablePackage() const noexcept;
     // 기록이 이 에셋의 것인지다(패키지 세대가 바뀔 때만 다시 읽는다).
     bool OwnsRecord(const EditorPackageInfo& info) const noexcept;
     // 기록이 없고 이 타입을 채우는 임포터가 있어 처음 넣을 수
@@ -75,8 +80,8 @@ private:
     // 창이고 거짓이다.
     bool AskFile(StringView directory, const Text& title) noexcept;
     void OnPicked(const Result<bool>& chosen, Span<const String> files) noexcept;
-    // 재임포트한다. newSource가 비면 기록된 원본이다. 고쳤으면 참이다.
-    bool Run(StringView newSource) noexcept;
+    // 재임포트한다. import.source가 비면 기록된 원본이다. 고쳤으면 참이다.
+    bool Run(const AssetWindowImport& import) noexcept;
     // 청한 쪽에 끝났음을 알린다. 콜백이 창을 닫을 수 있으므로 부른 뒤에는 이 객체를 쓰지 않는다.
     void Finish(bool reimported) noexcept;
     void NotifySuccess(usize warnings) noexcept;

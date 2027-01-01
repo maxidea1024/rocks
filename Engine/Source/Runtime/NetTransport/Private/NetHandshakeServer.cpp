@@ -168,11 +168,17 @@ usize NetHandshakeServer::Screen(Span<const uint8> hello, const NetAddress& addr
         return WriteReject(NetRejectReason::UnknownServerKey, hello, reply);
     }
 
-    // 재전송이나 재생이다. 저장한 응답을 그대로 보낸다.
+    // 재전송이나 재생이다. 저장한 응답을 그대로 보낸다. 다른 주소에는 답하지 않는다: 두 주소로
+    // 보내면 어느 쪽이 받았는지 알 수 없어, 남의 주소로 연결을 열 수 있다.
     const uint8* ephemeral = hello.Data() + NetHelloMessageOffset;
     if (NetHalfOpen* const* known = byEphemeral_.Find(KeyOf(ephemeral))) {
         if (!platform::MemoryEquals((*known)->ephemeral, ephemeral, crypto::ChannelKeyBytes)) {
             stats.Add(StatHandshakeDroppedFormat);
+            return 0;
+        }
+
+        if (!((*known)->address == address)) {
+            stats.Add(StatHandshakeDroppedAddress);
             return 0;
         }
 
@@ -217,6 +223,7 @@ usize NetHandshakeServer::Screen(Span<const uint8> hello, const NetAddress& addr
     ++agreementCount_;
     accepted = entries_.Last().Get();
     accepted->startNs = nowNs;
+    accepted->address = address;
     platform::MemoryCopy(accepted->ephemeral, ephemeral, crypto::ChannelKeyBytes);
     return 0;
 }
@@ -294,10 +301,10 @@ void NetHandshakeServer::Remove(NetHalfOpen& entry) noexcept {
     pendingCount_ -= entry.completed ? 0 : 1;
 }
 
-void NetHandshakeServer::Update(uint64 nowNs) noexcept {
+void NetHandshakeServer::Update(uint64 nowNs, NetWatchedTime watched) noexcept {
     usize expired = 0;
     while (expired < entries_.Size() &&
-           nowNs >= entries_[expired]->startNs + NetMsToNs(limits_.halfOpenMs)) {
+           watched.NsSince(entries_[expired]->startedAt) >= NetMsToNs(limits_.halfOpenMs)) {
         Remove(*entries_[expired]);
         ++expired;
     }

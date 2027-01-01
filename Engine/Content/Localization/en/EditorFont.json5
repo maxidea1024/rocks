@@ -11,8 +11,461 @@
     "AssetKind.FontFace": {
       "source": "Font Face"
     },
+    "FontEditor.AddFamily": {
+      "source": "Add Sub-Font Family"
+    },
+    "FontEditor.AddFamilyToolTip": {
+      "source": "Add a sub-font family to this composite font"
+    },
+    "FontEditor.Bake.Bake": {
+      "source": "Bake"
+    },
+    "FontEditor.Bake.BakeToolTip": {
+      "source": "Draw the characters into texture pages"
+    },
+    "FontEditor.Bake.BrowseTitle": {
+      "source": "Choose Font File"
+    },
+    "FontEditor.Bake.BrowseToolTip": {
+      "source": "Choose a font file."
+    },
+    "FontEditor.Bake.EditedPages": {
+      "source": "Some texture pages were edited after baking. Baking again replaces those edits."
+    },
+    "FontEditor.Bake.Failed": {
+      "source": "The font could not be changed ({Error})."
+    },
+    "FontEditor.Bake.FailedTitle": {
+      "source": "Font Error"
+    },
+    "FontEditor.Bake.FileMissing": {
+      "source": "{Path} was not found. Choose a font file."
+    },
+    "FontEditor.Bake.FileNeeded": {
+      "source": "Choose a font file to bake."
+    },
+    "FontEditor.Bake.FontFile": {
+      "source": "Font File"
+    },
+    "FontEditor.Bake.FontFileToolTip": {
+      "source": "The font file whose characters are baked."
+    },
+    "FontEditor.Bake.InvalidRange": {
+      "source": "Item {Index} of {Option} ends before it starts or is outside Unicode."
+    },
+    "FontEditor.Bake.NoFile": {
+      "source": "None"
+    },
+    "FontEditor.Bake.OutOfRange": {
+      "source": "{Option} must be between {Minimum} and {Maximum}."
+    },
+    "FontEditor.Bake.PickFailed": {
+      "source": "The font file could not be chosen ({Error})."
+    },
+    "FontEditor.Bake.ScaleTooLarge": {
+      "source": "{Option} is too large for this font height. The largest scale is {Maximum}."
+    },
+    "FontEditor.Bake.Title": {
+      "source": "Bake Settings"
+    },
+    "FontEditor.Bake.UnknownValue": {
+      "source": "{Option} has an unknown value."
+    },
+    "FontEditor.Commands.Background": {
+      "source": "Background"
+    },
+    "FontEditor.Commands.BackgroundToolTip": {
+      "source": "Changes the background color of the font preview"
+    },
+    "FontEditor.Commands.BakeSettings": {
+      "source": "Bake Settings..."
+    },
+    "FontEditor.Commands.BakeSettingsToolTip": {
+      "source": "Changes the font file and the bake settings, and bakes the font again"
+    },
+    "FontEditor.Commands.Category": {
+      "source": "Font Editor"
+    },
+    "FontEditor.Commands.Export": {
+      "source": "Export"
+    },
+    "FontEditor.Commands.ExportAll": {
+      "source": "Export All"
+    },
+    "FontEditor.Commands.ExportAllToolTip": {
+      "source": "Writes every texture page to a PNG file"
+    },
+    "FontEditor.Commands.ExportToolTip": {
+      "source": "Writes the selected texture page to a PNG file"
+    },
+    "FontEditor.Commands.Foreground": {
+      "source": "Foreground"
+    },
+    "FontEditor.Commands.ForegroundToolTip": {
+      "source": "Changes the foreground color of the font preview"
+    },
+    "FontEditor.Commands.Reimport": {
+      "source": "Reimport"
+    },
+    "FontEditor.Commands.ReimportToolTip": {
+      "source": "Bakes the font again from its font file with the recorded settings"
+    },
+    "FontEditor.Commands.Update": {
+      "source": "Update"
+    },
+    "FontEditor.Commands.UpdateAll": {
+      "source": "Update All"
+    },
+    "FontEditor.Commands.UpdateAllToolTip": {
+      "source": "Replaces every texture page with the image files in a folder"
+    },
+    "FontEditor.Commands.UpdateToolTip": {
+      "source": "Replaces the selected texture page with an image file"
+    },
     "FontEditor.CreateFailed": {
       "source": "{Name} could not be created"
+    },
+    "FontEditor.DefaultStyleNote": {
+      "source": "This font uses the default font of the engine. The fonts below are ignored."
+    },
+    "FontEditor.Entry.ChooseFileToolTip": {
+      "source": "Choose a font file from this computer"
+    },
+    "FontEditor.Entry.NameToolTip": {
+      "source": "The name of this font within the font family (click to edit)"
+    },
+    "FontEditor.Entry.RemoveToolTip": {
+      "source": "Remove this font from the font family"
+    },
+    "FontEditor.Entry.SubFaceToolTip": {
+      "source": "The face of the font file to use"
+    },
+    "FontEditor.EntryName.Empty": {
+      "source": "The font name cannot be empty or \"None\"."
+    },
+    "FontEditor.EntryName.Repeated": {
+      "source": "Another font of this font family already uses this name."
+    },
+    "FontEditor.Family.AddFont": {
+      "source": "Add Font"
+    },
+    "FontEditor.Family.AddFontToolTip": {
+      "source": "Add a new font to this font family"
+    },
+    "FontEditor.Family.AddOverride": {
+      "source": "Add Font Override"
+    },
+    "FontEditor.Family.AddOverrideToolTip": {
+      "source": "Overrides a font of the default font family, so that the characters of this font family use the font chosen here"
+    },
+    "FontEditor.Family.AddRange": {
+      "source": "Add Character Range"
+    },
+    "FontEditor.Family.AddRangeToolTip": {
+      "source": "Add a new character range to this sub-font family"
+    },
+    "FontEditor.Family.Cultures": {
+      "source": "Cultures:"
+    },
+    "FontEditor.Family.CulturesToolTip": {
+      "source": "An optional list of cultures that this sub-font family should be used with, separated by semicolons. Those cultures favor it and the others ignore it."
+    },
+    "FontEditor.Family.Default": {
+      "source": "Default Font Family"
+    },
+    "FontEditor.Family.DefaultToolTip": {
+      "source": "The font family that will be used as the primary font source. All sub-font families should match the size and style of this one."
+    },
+    "FontEditor.Family.Fallback": {
+      "source": "Fallback Font Family"
+    },
+    "FontEditor.Family.FallbackToolTip": {
+      "source": "The font family that will be used for characters that neither the default font family nor any sub-font family supports."
+    },
+    "FontEditor.Family.RemoveToolTip": {
+      "source": "Remove this sub-font family from the composite font"
+    },
+    "FontEditor.Family.Scaling": {
+      "source": "Scaling Factor:"
+    },
+    "FontEditor.Family.ScalingToolTip": {
+      "source": "Scales the characters of this font family so that their size matches the default font family.\nOnly scalable fonts are scaled, not bitmap fonts."
+    },
+    "FontEditor.Family.Sub": {
+      "source": "Sub-Font Family #{Number, number}",
+      "args": {
+        "Number": "number"
+      }
+    },
+    "FontEditor.Family.SubToolTip": {
+      "source": "The name of this font family (click to edit)"
+    },
+    "FontEditor.Import.AskFailed": {
+      "source": "The font file could not be chosen ({Error})."
+    },
+    "FontEditor.Import.AssignFailed": {
+      "source": "{Path} was created, but it could not be used in the typeface entry ({Error})."
+    },
+    "FontEditor.Import.Failed": {
+      "source": "{File} could not be imported to {Path}: {Reason}."
+    },
+    "FontEditor.Import.FileTitle": {
+      "source": "Choose Font File"
+    },
+    "FontEditor.Import.NotAssigned": {
+      "source": "{Path} was created, but the font changed in the meantime. Choose the new font face in the typeface entry."
+    },
+    "FontEditor.Import.PathTaken": {
+      "source": "{Path} already exists. Choose another name."
+    },
+    "FontEditor.Import.PathTitle": {
+      "source": "Choose Where to Create the Font Face"
+    },
+    "FontEditor.Issue.CharacterMetricNotFinite": {
+      "source": "The advance of a character is not a number."
+    },
+    "FontEditor.Issue.CharacterOutsidePage": {
+      "source": "A character is outside of the page texture."
+    },
+    "FontEditor.Issue.CharacterPageOutOfRange": {
+      "source": "A character is on a page that does not exist."
+    },
+    "FontEditor.Issue.DefaultSizeOutOfRange": {
+      "source": "The default size must be between 1 and 1000."
+    },
+    "FontEditor.Issue.EmptyCulture": {
+      "source": "A culture name is empty."
+    },
+    "FontEditor.Issue.EmptyDefaultTypeface": {
+      "source": "The default font family needs at least one font."
+    },
+    "FontEditor.Issue.EmptySubTypeface": {
+      "source": "This sub-font family needs at least one font."
+    },
+    "FontEditor.Issue.InvalidCharacterRange": {
+      "source": "The first character must not come after the last one, and both must be U+10FFFF or lower."
+    },
+    "FontEditor.Issue.InvalidCodePointMapping": {
+      "source": "A code point has no character, or is above U+10FFFF."
+    },
+    "FontEditor.Issue.InvalidDistanceFieldRadius": {
+      "source": "The distance field radius must be 0 or greater."
+    },
+    "FontEditor.Issue.MetricNotFinite": {
+      "source": "A font metric is not a number."
+    },
+    "FontEditor.Issue.NegativeCharacterBox": {
+      "source": "A character has a negative position or size."
+    },
+    "FontEditor.Issue.PageContentChanged": {
+      "source": "The page texture was edited after the font was baked."
+    },
+    "FontEditor.Issue.PageInfoMismatch": {
+      "source": "The page information does not match the pages. Bake the font again."
+    },
+    "FontEditor.Issue.PageSizeChanged": {
+      "source": "The size of the page texture changed after the font was baked. Another font may use the same texture. Bake the font again."
+    },
+    "FontEditor.Issue.RepeatedCulture": {
+      "source": "A culture is listed more than once."
+    },
+    "FontEditor.Issue.RepeatedEntryName": {
+      "source": "Another font of this font family already uses this name."
+    },
+    "FontEditor.Issue.ScalingNotPositive": {
+      "source": "The scaling factor must be greater than 0."
+    },
+    "FontEditor.Issue.SubFaceCountUnknown": {
+      "source": "The number of faces in the font file is not known. Reimport the font face to check the face number."
+    },
+    "FontEditor.Issue.SubFaceOutOfRange": {
+      "source": "The font file has no face with this number."
+    },
+    "FontEditor.Issue.Unknown": {
+      "source": "This font has an invalid setting."
+    },
+    "FontEditor.Issue.UnreadableFace": {
+      "source": "Choose a font face. The font face is empty or could not be read."
+    },
+    "FontEditor.Issue.UnreadablePage": {
+      "source": "The page texture is empty or could not be read."
+    },
+    "FontEditor.Issues.FaceErrors": {
+      "source": "This font face has errors. Open it to fix them."
+    },
+    "FontEditor.Issues.RepeatedReason": {
+      "source": "{Reason} ({Count, plural, one {# place} other {# places}})",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.Issues.TwoReasons": {
+      "source": "{First}\n{Second}"
+    },
+    "FontEditor.Name": {
+      "source": "Font Editor"
+    },
+    "FontEditor.PageDetails.NoPage": {
+      "source": "Select a texture page to see its details."
+    },
+    "FontEditor.PageFiles.ExportFailed": {
+      "source": "{File} could not be written ({Error})."
+    },
+    "FontEditor.PageFiles.ExportNotReady": {
+      "source": "The texture pages could not be exported ({Error})."
+    },
+    "FontEditor.PageFiles.ExportTitle": {
+      "source": "Export Texture Pages"
+    },
+    "FontEditor.PageFiles.Exported": {
+      "source": "{Count, plural, one {# texture page was exported} other {# texture pages were exported}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.Filter": {
+      "source": "Images"
+    },
+    "FontEditor.PageFiles.NoAlpha": {
+      "source": "{File} has no transparency. The characters of a page are in its alpha channel. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.NotFound": {
+      "source": "{File} was not found. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.Replace": {
+      "source": "{Count, plural, one {# file already exists} other {# files already exist}} in this folder. Do you want to replace them?",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.Unreadable": {
+      "source": "{File} is not a PNG or TGA image that can be read. No texture pages were changed."
+    },
+    "FontEditor.PageFiles.UpdateFailed": {
+      "source": "The texture pages could not be updated ({Error})."
+    },
+    "FontEditor.PageFiles.UpdateTitle": {
+      "source": "Update Texture Pages"
+    },
+    "FontEditor.PageFiles.Updated": {
+      "source": "{Count, plural, one {# texture page was updated} other {# texture pages were updated}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "FontEditor.PageFiles.WrongSize": {
+      "source": "{File} is {Width} x {Height} pixels, but the page is {PageWidth} x {PageHeight}. No texture pages were changed."
+    },
+    "FontEditor.Pages.ListName": {
+      "source": "Texture pages"
+    },
+    "FontEditor.Pages.MissingPage": {
+      "source": "Missing page"
+    },
+    "FontEditor.Pages.NoPages": {
+      "source": "This font has no texture pages. Bake the font again."
+    },
+    "FontEditor.Pages.PageName": {
+      "source": "Page {Number}"
+    },
+    "FontEditor.Pages.PageToolTip": {
+      "source": "Page {Number}\n{Width} x {Height}"
+    },
+    "FontEditor.Pages.UndrawablePage": {
+      "source": "This page could not be shown ({Error})."
+    },
+    "FontEditor.Pages.Unreadable": {
+      "source": "The texture pages could not be read ({Error})."
+    },
+    "FontEditor.Preview.BaselineKey": {
+      "source": "Baseline"
+    },
+    "FontEditor.Preview.DrawFontMetrics": {
+      "source": "Draw Font Metrics"
+    },
+    "FontEditor.Preview.DrawFontMetricsToolTip": {
+      "source": "Draws the line height, the glyph bounds and the baseline over the preview text"
+    },
+    "FontEditor.Preview.GlyphBoundsKey": {
+      "source": "Glyph Bounds"
+    },
+    "FontEditor.Preview.GraphemeClusterBoundsKey": {
+      "source": "Grapheme Cluster Bounds"
+    },
+    "FontEditor.Preview.LineBoundsKey": {
+      "source": "Line Bounds"
+    },
+    "FontEditor.Preview.NoRenderer": {
+      "source": "The preview is not available here."
+    },
+    "FontEditor.Preview.NotBaked": {
+      "source": "This font has no characters. Bake the font again."
+    },
+    "FontEditor.Preview.SampleText": {
+      "source": "The quick brown fox jumps over the lazy dog"
+    },
+    "FontEditor.Preview.ScaleToolTip": {
+      "source": "How many times the default size to draw the text"
+    },
+    "FontEditor.Preview.Undrawable": {
+      "source": "The text could not be drawn with this font ({Error})."
+    },
+    "FontEditor.Preview.UnreadableFont": {
+      "source": "The font could not be read ({Error})."
+    },
+    "FontEditor.Range.Custom": {
+      "source": "Custom"
+    },
+    "FontEditor.Range.FirstCharacterToolTip": {
+      "source": "The first character of this range, as the character itself.\nFor A-Z, enter A."
+    },
+    "FontEditor.Range.FirstDecimalToolTip": {
+      "source": "The first character of this range, as a decimal number.\nFor A-Z, enter 65."
+    },
+    "FontEditor.Range.FirstHexToolTip": {
+      "source": "The first character of this range, as a hexadecimal number.\nFor A-Z, enter 0x41."
+    },
+    "FontEditor.Range.LastCharacterToolTip": {
+      "source": "The last character of this range, as the character itself.\nFor A-Z, enter Z."
+    },
+    "FontEditor.Range.LastDecimalToolTip": {
+      "source": "The last character of this range, as a decimal number.\nFor A-Z, enter 90."
+    },
+    "FontEditor.Range.LastHexToolTip": {
+      "source": "The last character of this range, as a hexadecimal number.\nFor A-Z, enter 0x5A."
+    },
+    "FontEditor.Range.RemoveToolTip": {
+      "source": "Remove this character range from the sub-font family"
+    },
+    "FontEditor.Reimport.EditedPages": {
+      "source": "Some texture pages were edited after baking. Reimporting this font replaces those edits. Do you want to continue?"
+    },
+    "FontEditor.Reimport.Title": {
+      "source": "Reimport Font"
+    },
+    "FontEditor.Tab.CompositeFont": {
+      "source": "Composite Font"
+    },
+    "FontEditor.Tab.Details": {
+      "source": "Details"
+    },
+    "FontEditor.Tab.PageDetails": {
+      "source": "Page Details"
+    },
+    "FontEditor.Tab.Preview": {
+      "source": "Preview"
+    },
+    "FontEditor.Tab.TexturePages": {
+      "source": "Texture Pages"
+    },
+    "FontEditor.Type.Title": {
+      "source": "Change Font Type"
+    },
+    "FontEditor.Type.ToOnDemand": {
+      "source": "Changing this font to On Demand discards its baked characters. The texture pages stay in their folder. You can undo this change. Do you want to continue?"
+    },
+    "FontEditor.Type.ToPrebaked": {
+      "source": "Changing this font to Prebaked discards its composite font. You can undo this change. Do you want to continue?"
     },
     "FontFaceEditor.Commands.Category": {
       "source": "Font Face Editor"

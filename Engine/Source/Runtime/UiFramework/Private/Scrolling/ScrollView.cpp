@@ -41,6 +41,18 @@ Vec2 ScrollView::ComputeDesiredSize(float) const noexcept {
     return desired;
 }
 
+Vec2 ScrollView::MeasureForWidth(float width) noexcept {
+    Element* child = ChildAt(0);
+    if (direction_ != StackDirection::Vertical || !child ||
+        child->GetVisibility() == Visibility::Collapsed) {
+        return GetDesiredSize();
+    }
+
+    const float reserved = ReservedBarExtent(overflowing_);
+    const Vec2 size = child->MeasureForWidth(math::Max(0.0f, width - reserved));
+    return {size.x + reserved, size.y};
+}
+
 float ScrollView::ReservedBarExtent(bool overflowing) const noexcept {
     if (!showBar_ || thickness_ <= 0 || GetScrollBarPlacement() != ScrollBarPlacement::Reserve ||
         (!overflowing && visibility_ != ScrollBarVisibility::Always)) {
@@ -68,12 +80,30 @@ Result<void> ScrollView::Arrange(const Geometry& geometry) noexcept {
     }
 
     const bool vertical = direction_ == StackDirection::Vertical;
-    const Vec2 desired = child->GetDesiredSize();
     const float viewport = vertical ? geometry.size.y : geometry.size.x;
-    const float content = math::Max(viewport, vertical ? desired.y : desired.x);
     const float before = padBefore_ ? viewport : 0;
-    maxOffset_ = math::Max(0.0f, (vertical ? desired.y : desired.x) + before +
-                                     (padAfter_ ? viewport : 0) - viewport);
+    const float padding = before + (padAfter_ ? viewport : 0);
+    // 세로면 내용이 놓일 폭에서의 높이다. 원하는 크기는 앞 배치의 폭으로 접은 것이라, 처음 보이거나
+    // 폭이 바뀐 프레임에 없는 넘침을 보인다.
+    const auto measure = [&](bool withBar) noexcept {
+        return vertical ? child
+                              ->MeasureForWidth(
+                                  math::Max(0.0f, geometry.size.x - ReservedBarExtent(withBar)))
+                              .y
+                        : child->GetDesiredSize().x;
+    };
+    float length = measure(overflowing_);
+    const bool overflows = length + padding > viewport;
+    if (vertical && overflows != overflowing_ &&
+        ReservedBarExtent(overflows) != ReservedBarExtent(overflowing_)) {
+        // 막대 칸이 생기거나 없어져 폭이 달라졌다. 좁을수록 낮아지는 내용(비율을 지키는 그림)은
+        // 칸을 두면 맞고 빼면 넘치므로 넘치는 쪽으로 정한다.
+        const float again = measure(overflows);
+        length = overflows ? math::Max(length, again) : again;
+    }
+
+    const float content = math::Max(viewport, length);
+    maxOffset_ = math::Max(0.0f, length + padding - viewport);
     offset_ = endRequested_ ? maxOffset_ : math::Clamp(offset_, 0.0f, maxOffset_);
     endRequested_ = false;
     // 넘침이 바뀌면 원하는 크기(Reserve 칸)가 바뀐다 — 부모가 다시 재게 한다.

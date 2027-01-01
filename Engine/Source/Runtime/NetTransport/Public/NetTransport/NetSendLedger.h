@@ -29,6 +29,8 @@ struct NetPacketFate {
     bool delivered = false;
     // ACK를 부르는 패킷이었는지다. 아닌 패킷의 손실은 알 수 없으므로 세지 않는다.
     bool eliciting = false;
+    // 재는 구간에 드는지다(StartMeasuring). 아니면 손실률에 넣지 않는다.
+    bool isMeasured = true;
     Span<const NetPacketItem> items;
 };
 
@@ -64,11 +66,15 @@ struct NetAckResult {
     // 빼면 지연이 손실 시한보다 길어졌을 때 시한이 영영 늘지 않는다.
     bool hasRttSample = false;
     uint64 largestSentNs = 0;
+    // 그 표본이 재는 구간에 드는지다(StartMeasuring).
+    bool isSampleMeasured = false;
+    // 처음 확인된 것이 하나라도 있다. 손실로 처리한 것과 ACK를 부르지 않는 것도 든다.
+    bool hasNewlyConfirmed = false;
     // 손실로 세었는데 도착이 확인된 수다. ACK를 부르지 않는 패킷은 손실로 세지 않으므로 빠진다.
     uint32 unknownCount = 0;
-    // 그 가운데 지금 경로로 보낸 수다(StartPath).
+    // 그 가운데 재는 구간에 드는 수다(StartMeasuring).
     uint32 lateCount = 0;
-    // 이번에 처음 확인된 것(손실로 처리한 것도 든다) 가운데 지금 경로로 보낸, ACK를 부르는 패킷을
+    // 이번에 처음 확인된 것(손실로 처리한 것도 든다) 가운데 확인 시간을 재는, ACK를 부르는 패킷을
     // 가장 먼저 보낸 때다.
     bool hasConfirmation = false;
     uint64 earliestSentNs = 0;
@@ -130,9 +136,14 @@ public:
     // deadlineNs 이전에 보냈고 결말이 없는 패킷을 손실로 정한다.
     void ExpireBefore(uint64 deadlineNs, NetPacketFateSink& sink) noexcept;
 
-    // 다른 경로로 옮겼다. 전에 보낸 것의 늦은 ACK는 lateCount와 isForgotten에 들지 않는다.
-    void StartPath() noexcept {
-        pathFirst_ = next_;
+    // 재는 구간을 새로 시작한다. 앞에 보낸 것의 결말은 그대로 오지만 표본, 손실률, lateCount,
+    // isForgotten에 들지 않는다. 다른 경로로 옮겼거나 이쪽이 멈췄다 풀렸을 때 부른다(3.10·7.54절).
+    //
+    // 상대가 멈췄다 풀린 것이면 keepsConfirmations를 참으로 준다. 그 확인에 걸린 시간은 다음부터
+    // 그만큼 기다리게 하는 값이다.
+    void StartMeasuring(bool keepsConfirmations) noexcept {
+        measuredFirst_ = next_;
+        confirmedFirst_ = keepsConfirmations ? confirmedFirst_ : next_;
     }
 
     // 항목의 자리를 4분의 1 넘게 쓰고 있으면 두 배로 늘린다(itemCapacity까지). 줄이지 않는다.
@@ -178,7 +189,8 @@ private:
     uint64 itemBegin_ = 0; // 항목 ring의 누적 위치
     uint64 itemEnd_ = 0;
     uint64 largestAcked_ = 0;
-    uint64 pathFirst_ = 0; // 지금 경로로 보낸 첫 번호
+    uint64 measuredFirst_ = 0;  // 재는 구간의 첫 번호
+    uint64 confirmedFirst_ = 0; // 확인 시간을 재는 첫 번호
     uint64 inFlightBytes_ = 0;
     uint32 inFlightCount_ = 0;
     bool hasAcked_ = false;

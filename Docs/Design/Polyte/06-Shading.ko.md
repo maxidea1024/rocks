@@ -122,7 +122,7 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 
 숨김과 외곽선 bit는 `RenderScene::SectionStates`에서 온다. 숨긴 섹션은 보통 메시의 그리기 항목이 없지만 cluster는 메시 전체에서 고르므로, 표의 `PolyteSectionHidden`이 있어야 빠진다. 외곽선 bit만 바뀐 행도 `ChangedSectionRows()`에 넣는다(그리기 항목과 그림자 캐시는 그대로다).
 
-**섹션의 그림자(개정 89).** 그림자는 래스터 bin을 따로 두지 않는다. `castShadow`를 끈 섹션의 상태에 `PolyteSectionNoShadow`를 켜고, 그림자의 후보(그림자 atlas와 가상 그림자)에는 `PolyteDrawsShadow`를 붙인다. 후보의 bit는 `PolyteDrawsTwoSided`처럼 보이는 cluster까지 그대로 간다. 셰이더는 섹션 상태를 늘 cluster의 bit와 함께 읽는다(`PolyteSectionState`): 둘 다 서 있으면 `PolyteSectionHidden`을 더해 준다. 그래서 고정 기능 칸, 머티리얼 목록, 변위 patch, voxel이 모두 같은 판정으로 빠지고 셰이더 조합도 늘지 않는다. UE Nanite는 그림자 pass에서 `bCastShadow`가 없는 래스터 bin을 건너뛴다(`NaniteCullRaster.cpp:5665`).
+**섹션의 그림자(개정 92).** 그림자는 래스터 bin을 따로 두지 않는다. `castShadow`를 끈 섹션의 상태에 `PolyteSectionNoShadow`를 켜고, 그림자의 후보(그림자 atlas와 가상 그림자)에는 `PolyteDrawsShadow`를 붙인다. 후보의 bit는 `PolyteDrawsTwoSided`처럼 보이는 cluster까지 그대로 간다. 셰이더는 섹션 상태를 늘 cluster의 bit와 함께 읽는다(`PolyteSectionState`): 둘 다 서 있으면 `PolyteSectionHidden`을 더해 준다. 그래서 고정 기능 칸, 머티리얼 목록, 변위 patch, voxel이 모두 같은 판정으로 빠지고 셰이더 조합도 늘지 않는다. UE Nanite는 그림자 pass에서 `bCastShadow`가 없는 래스터 bin을 건너뛴다(`NaniteCullRaster.cpp:5665`).
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 

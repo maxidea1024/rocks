@@ -230,9 +230,10 @@ ROCKS_POLYTE_CONSTANT PolyteRequestPrimary = 1u << 30u;
 ROCKS_POLYTE_CONSTANT PolyteStreamingPageUnits = 4u;
 ROCKS_POLYTE_CONSTANT PolytePlaceUnitShift = 12u;
 ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
-// PolyteLeaves: 자리 하나에 PolyteLeafUnitWords개의 word를 둔다. 앞의 PolyteLeafWordsPerUnit개가 "지금은 잎" bit이고
-// cluster의 bit는 page 안 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다. 나머지
-// word는 같은 차례의 "더 자세한 cluster는 오지 않는다" bit다. 읽지 못해 포기한 page를 기다리는 cluster에 선다.
+// PolyteLeaves: 자리 하나에 PolyteLeafUnitWords개의 word를 둔다. 앞의 PolyteLeafWordsPerUnit개가
+// "지금은 잎" bit이고 cluster의 bit는 page 안 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와
+// 있지 않으므로 오차가 커도 그린다. 나머지 word는 같은 차례의 "더 자세한 cluster는 오지 않는다"
+// bit다. 읽지 못해 포기한 page를 기다리는 cluster에 선다.
 ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
 ROCKS_POLYTE_CONSTANT PolyteLeafUnitWords = 22u;
 // PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 대체 메시의

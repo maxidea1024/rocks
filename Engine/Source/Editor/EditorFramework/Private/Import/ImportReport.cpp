@@ -35,6 +35,9 @@ constexpr TextLiteral UnknownImporterReasonText =
 constexpr TextLiteral SourceNotPickableReasonText =
     Loc("Import.Failure.SourceNotPickable",
         "its importer ({Importer}) reads a set of files written by a tool, not one chosen file");
+constexpr TextLiteral FontNotPrebakedReasonText =
+    Loc("Import.Failure.FontNotPrebaked",
+        "this font is On Demand; change its Font Type to Prebaked to bake it again");
 constexpr TextLiteral WarningsText =
     Loc("Import.Succeeded.Warnings",
         "{Count, plural, one {# warning. See the log.} other {# warnings. See the log.}}");
@@ -63,6 +66,11 @@ Text ImportLockedReasonText() noexcept {
 Text ImportFailureReasonText(ErrorCode error, AssetDiagnosticCode diagnostic) noexcept {
     if (diagnostic == AssetDiagnosticCode::None) {
         return Text::Format(FailedReasonText, {{"Error", Text::FromValue(ErrorCodeName(error))}});
+    }
+
+    // 사용자가 스스로 풀 수 있는 까닭은 할 일을 알린다.
+    if (diagnostic == AssetDiagnosticCode::FontNotPrebaked) {
+        return FontNotPrebakedReasonText;
     }
 
     return Text::Format(FailedDiagnosticReasonText,

@@ -191,7 +191,7 @@ Result<TransactionOutcome> TransactionHistory::RestoreObject(ObjectCapture& capt
         return Outcome::Failure(entered.Error());
     }
 
-    auto step = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+    auto step = SharedPtr<TransactionStep>::TryMake(allocator_, allocator_);
     if (!step) {
         return Outcome::Failure(step.Error());
     }

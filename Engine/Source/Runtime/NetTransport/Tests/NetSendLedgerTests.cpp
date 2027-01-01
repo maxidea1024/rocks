@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetSendLedger.h>
@@ -27,6 +28,7 @@ struct FateRecorder final : public NetPacketFateSink {
         }
 
         ++count;
+        ownPathCount += fate.isMeasured ? 1 : 0;
     }
 
     usize CountOf(bool delivered) const noexcept {
@@ -40,6 +42,7 @@ struct FateRecorder final : public NetPacketFateSink {
 
     Row rows[4096];
     usize count = 0;
+    usize ownPathCount = 0;
     bool areItemsRight = true;
 };
 
@@ -210,7 +213,7 @@ TEST(NetSendLedger_LateAcksBelongToTheirPath) {
     REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
     for (uint64 number = 0; number < 6; ++number) {
         if (number == 3) {
-            ledger.StartPath();
+            ledger.StartMeasuring(false);
         }
 
         Send(ledger, number, 10 + number);
@@ -218,11 +221,63 @@ TEST(NetSendLedger_LateAcksBelongToTheirPath) {
 
     ledger.ExpireBefore(100, fates);
     REQUIRE(fates.CountOf(false) == 6);
+    CHECK(fates.ownPathCount == 3);
     // 옛 경로의 0–2와 새 경로의 3–5가 함께 확인된다.
     const NetAckResult late = ledger.ProcessAck(AckOf(5, 0b11111), 6, fates);
     CHECK((late.unknownCount == 6 && late.lateCount == 3 && late.hasConfirmation &&
            late.earliestSentNs == 13));
-    CHECK((late.hasRttSample && !late.isForgotten && fates.count == 6));
+    CHECK((late.hasRttSample && late.isSampleMeasured && !late.isForgotten && fates.count == 6));
+
+    // 옮긴 때와 보낸 때가 같은 시각이어도 번호로 가른다.
+    NetSendLedger same;
+    REQUIRE(same.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    Send(same, 0, 10);
+    same.StartMeasuring(false);
+    Send(same, 1, 10);
+    CHECK(!same.ProcessAck(AckOf(0), 2, fates).isSampleMeasured);
+    CHECK(same.ProcessAck(AckOf(1), 2, fates).isSampleMeasured);
+    CHECK(fates.ownPathCount == 4);
+}
+
+// 상대가 멈췄다 풀린 것이면 확인에 걸린 시간은 이어서 잰다.
+TEST(NetSendLedger_ConfirmationsCanOutliveTheMeasuring) {
+    for (const bool keeps : {false, true}) {
+        NetSendLedger ledger;
+        FateRecorder fates;
+        REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+        Send(ledger, 0, 10);
+        Send(ledger, 1, 11);
+        ledger.StartMeasuring(keeps);
+        Send(ledger, 2, 12);
+        const NetAckResult first = ledger.ProcessAck(AckOf(1, 0b1), 3, fates);
+        CHECK((first.hasNewlyConfirmed && first.hasRttSample && !first.isSampleMeasured));
+        CHECK((first.hasConfirmation == keeps && fates.ownPathCount == 0));
+        CHECK((!keeps || first.earliestSentNs == 10));
+        const NetAckResult second = ledger.ProcessAck(AckOf(2, 0b11), 3, fates);
+        CHECK((second.isSampleMeasured && second.hasConfirmation && second.earliestSentNs == 12));
+        CHECK(fates.ownPathCount == 1);
+
+        // 다른 경로로 옮기면 붙잡아 둔 것도 버린다.
+        Send(ledger, 3, 13);
+        ledger.StartMeasuring(true);
+        ledger.StartMeasuring(false);
+        CHECK(!ledger.ProcessAck(AckOf(3, 0b111), 4, fates).hasConfirmation);
+    }
+}
+
+// 소식이 이어지는지는 처음 확인된 것이 있는지로 본다. ACK를 부르지 않는 것과 손실로 처리한 것도
+// 소식이다.
+TEST(NetSendLedger_TellsWhenSomethingIsNewlyConfirmed) {
+    NetSendLedger ledger;
+    FateRecorder fates;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 64, .itemCapacity = 64}));
+    Send(ledger, 0, 10, 0, false);
+    Send(ledger, 1, 11);
+    CHECK(ledger.ProcessAck(AckOf(0), 2, fates).hasNewlyConfirmed);
+    CHECK(!ledger.ProcessAck(AckOf(0), 2, fates).hasNewlyConfirmed);
+    ledger.ExpireBefore(100, fates);
+    CHECK(ledger.ProcessAck(AckOf(1, 0b1), 2, fates).hasNewlyConfirmed);
+    CHECK(!ledger.ProcessAck(AckOf(1, 0b1), 2, fates).hasNewlyConfirmed);
 }
 
 TEST(NetSendLedger_ReportsAcksOlderThanItsPlaces) {
@@ -246,7 +301,7 @@ TEST(NetSendLedger_ReportsAcksOlderThanItsPlaces) {
     REQUIRE(moved.TryInitialize({.packetCapacity = 8, .itemCapacity = 8}));
     for (uint64 number = 0; number < 20; ++number) {
         if (number == 5) {
-            moved.StartPath();
+            moved.StartMeasuring(false);
         }
 
         Send(moved, number);

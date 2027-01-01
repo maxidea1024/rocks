@@ -5,6 +5,7 @@
 #include "FontFaceEditorWindow.h"
 
 #include "EditorFontLog.h"
+#include "FontEditorSelfCheck.h"
 #include "FontFaceEditorCommands.h"
 #include "FontFaceExport.h"
 #include "FontFacePreviewPanel.h"
@@ -77,6 +78,8 @@ Result<void> FontFaceEditorWindow::Build(const FontFaceEditorWindowArgs& args) n
 
     shaper_ = editor.details.shaper;
     document_ = editor.details.document;
+    edits_ = editor.details.commands;
+    face_ = editor.details.object;
     reimport_ = editor.reimport;
     Result<void> built = BuildPreview(args, asset->GetAssetId());
     if (built) {
@@ -113,12 +116,11 @@ Result<void> FontFaceEditorWindow::Build(const FontFaceEditorWindowArgs& args) n
 Result<void> FontFaceEditorWindow::BuildPreview(const FontFaceEditorWindowArgs& args,
                                                 AssetId asset) noexcept {
     const AssetEditorArgs& editor = *args.editor;
-    const EditorPackageSet* const packages = &editor.details.assets->Packages();
+    EditorPackageSet* const packages = &editor.details.assets->Packages();
     auto preview = SharedPtr<FontFacePreviewPanel>::TryMake(
         allocator_, allocator_, shaper_,
         FontFacePreviewPanelArgs{.document = document_,
                                  .face = editor.details.object,
-                                 .asset = asset,
                                  .packages = packages,
                                  .text = editor.preview.text,
                                  .source = args.source,
@@ -236,6 +238,7 @@ void FontFaceEditorWindow::Release() noexcept {
     }
 
     reimport_ = nullptr;
+    edits_ = nullptr;
     document_ = nullptr;
 }
 
@@ -291,8 +294,27 @@ bool FontFaceEditorWindow::SelfCheck(const PanelSelfCheckContext& context) const
         SelfExpect(context.drawFrames.Execute(), "the window draws", passed);
         SelfExpect(preview_->ShownRows() != 0 || !preview_->Problem().IsEmpty(),
                    "the preview shows text or why it cannot", passed);
+        if (context.scratchProject) {
+            passed = SelfCheckEdit(context) && passed;
+        }
     }
 
+    return passed;
+}
+
+bool FontFaceEditorWindow::SelfCheckEdit(const PanelSelfCheckContext& context) const noexcept {
+    const auto edited = EnableSelfCheckDistanceField(allocator_, *document_, *edits_, face_);
+    if (!edited) {
+        Log::Error(LogEditorFont, "The font face self check could not edit the face ({Error})",
+                   ErrorCodeName(edited.Error()));
+        return false;
+    }
+
+    bool passed = true;
+    SelfExpect(context.drawFrames.Execute(), "the edited window draws", passed);
+    SelfExpect(preview_->Problem().IsEmpty() &&
+                   (preview_->CanChooseRows() || preview_->ShowsProjectNote()),
+               "the preview follows the distance field setting", passed);
     return passed;
 }
 

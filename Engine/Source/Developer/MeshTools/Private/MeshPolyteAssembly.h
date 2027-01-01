@@ -41,4 +41,13 @@ ROCKS_MESHTOOLS_API Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShape
                                                          Allocator* scratch, MeshPolyteBuild& out,
                                                          StaticMeshBuildResult& expanded) noexcept;
 
+// 펼친 메시만 만든다. voxel을 끈 계층 하나만 만들므로 인코딩과 대체 메시가 없다. expanded는
+// BuildAssemblyMeshPolyte의 것과 bit까지 같다. 돌려준 값이 TooManyMaterials나 Empty면 expanded가
+// 비고, 그 밖에는 늘 None이다. voxel을 켠 메시는 voxel 계층을 보지 않는다. scheduler가 있으면
+// scratch는 여러 스레드가 함께 쓸 수 있어야 한다. 오류는 BuildAssemblyMeshPolyte와 같다.
+Result<PolyteCookIssue> ExpandAssemblyMesh(const MeshAssemblyShapeInput& input,
+                                           const VirtualGeometrySettings& settings,
+                                           WorkerScheduler* scheduler, Allocator& scratch,
+                                           StaticMeshBuildResult& expanded) noexcept;
+
 } // namespace rocks::mesh_cook

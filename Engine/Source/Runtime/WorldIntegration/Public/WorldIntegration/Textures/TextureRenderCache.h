@@ -438,7 +438,8 @@ private:
 
     // 에셋을 요청하고 준비 callback을 건다(version은 옮겨도 된다 — callback은 순번으로 찾는다).
     Result<void> Request(AssetId texture, Version& version) noexcept;
-    void OnReady(AssetId texture, uint64 serial, Result<AssetLease> lease) noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void OnReady(AssetId texture, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
     void StartNext(AssetId texture, Entry& entry) noexcept;
     void DropNext(const RenderTargetRef& texture, Entry& entry) noexcept;
@@ -502,9 +503,9 @@ private:
                                        const RenderTargetTextureDesc& desc,
                                        ErrorCode error) noexcept;
 
-    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
+    // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error, 원인을 이미 남겼으면 Info).
     void Fail(const RenderTargetRef& texture, const Entry& entry, Version& version, ErrorCode error,
-              render::CookedTextureIssue issue, const char* reason) noexcept;
+              render::CookedTextureIssue issue, const char* reason, bool reported = false) noexcept;
     void RetireHandle(const RenderTargetRef& texture, Version& version) noexcept;
     bool IsPublishable(const Entry& entry) const noexcept;
 

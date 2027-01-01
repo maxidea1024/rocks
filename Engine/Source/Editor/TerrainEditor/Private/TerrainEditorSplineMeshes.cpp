@@ -62,7 +62,7 @@ Result<void> TerrainEditorSplineMeshes::Read(const SoftObjectRef<StaticMesh>& me
     EditorPackageSet& set = *opened.Value().set;
     auto borrowed = set.Registry().Resolve<StaticMesh>(set.Access(), opened.Value().representative);
     if (!borrowed) {
-        return Found::Failure(TerrainEditorAssetClassError(borrowed.Error()));
+        return Found::Failure(TerrainAssetClassError(borrowed.Error()));
     }
 
     auto value = borrowed.Value().Get();

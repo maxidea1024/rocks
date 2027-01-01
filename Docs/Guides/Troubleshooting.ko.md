@@ -183,8 +183,11 @@
 | 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
 | `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
 | 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
+| 배치가 틀린 화면이 1초쯤 남았다가 저절로 맞거나, 마우스를 움직이면 맞는다 | 7.88 |
+| 글꼴 기준선 표시가 글자 아래에 떨어져 있거나 `Baseline()`이 줄 높이와 같다 | 7.89 |
 | EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
 | 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
+| 새 worktree의 첫 빌드가 컴파일을 시작하기 전에 몇 분씩 멈춰 있다 | 7.94 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -210,6 +213,8 @@
 | 깨진 참조를 가진 객체를 지웠는데도 에셋 저장이 `MissingDependency`로 거부된다 | 8.23 |
 | 액터나 하위 객체의 삭제를 실행 취소해도 가끔 되살아나지 않거나, 지운 객체가 파일에 남는다 | 8.24 |
 | 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
+| 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다 | 8.26 |
+| 이모지가 어느 크기부터 더 커지지 않는다. 글자 사이만 벌어진다 | 8.27 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1178,7 +1183,7 @@
 - **증상:** `--graphics=d3d12-warp`로 띄운 창에서 `render.frame_generation=1`이면 첫 생성 프레임에서 접근 위반(`0xC0000005`)으로 끝난다. 앞에 Error도 없고 검증 계층도 조용하다.
 - **원인:** WARP의 셰이더 컴파일러 결함이다. 보간의 pyramid pass 둘(`FrameInterpolationMotionPyramid`, `FrameInterpolationFillPyramid`)을 CPU 코드로 바꾸다가 `D3D10Warp!ComputeShaderTransformer::CompactThreadLoopVariables`에서 죽는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 하드웨어 장치는 이 컴파일러를 쓰지 않는다.
 - **확인한 방법:** 디버거로 pass의 묶음 수를 0으로 바꿔 하나씩 껐다. 두 pyramid를 함께 끄면 끝까지 돌고, 하나만 켜도 죽는다. 덤프의 함수 이름은 Microsoft 공개 심볼(`srv*<폴더>*https://msdl.microsoft.com/download/symbols`)로 보았다.
-- **피하는 법:** 쿠킹한 셰이더로 창에서 프레임 생성을 보는 일은 실제 그래픽 카드로 한다.
+- **고침:** WARP 1.0.23에서는 죽지 않는다. Sandbox는 이 판을 받아 고정해 쓴다([고정한 WARP](../Design/PinnedWarp.ko.md)). 파일이 없다는 오류가 나오면 `bootstrap --library Direct3DWarp`를 실행한다.
 
 ### 7.63 `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다
 
@@ -1246,7 +1251,7 @@
 - **증상:** 광선의 시작 거리(TMin)를 늘려 가까운 면을 건너뛰게 했는데도 일부 픽셀이 그 면에 막힌다. 픽셀마다 맞기도 틀리기도 한다. 장면 RS의 `Subsurface` 구에서 1,461픽셀 중 12개가 어두웠다.
 - **원인:** WARP의 inline ray query가 삼각형 판정에서 TMin을 지키지 않는다. `D3D10Warp.dll` 10.0.26100.10248에서 보았다. 엔진 코드가 없는 D3D12 프로그램에서도 같다: 구의 안쪽에서 광선 4,096개를 TMin 16으로 쏘면 정답은 1,003개인데 1,903개가 맞았고, 900개가 TMin보다 가까웠다. opaque, non-opaque와 인스턴스 배율 1, 2.5에서 모두 같다. 하드웨어 장치는 확인하지 않았다.
 - **가려내는 법:** TMin을 0으로 두고 시작점을 `방향 × TMin`만큼 옮겨 쏜 결과와 견준다. 장치 결함이면 옮긴 쪽만 정답과 같다. Sandbox에서는 `ProbeRayNearLimit`(`AccelerationStructureSelfTest.h`)가 장치를 검사한다.
-- **고침:** 엔진의 추적 코드는 바꾸지 않는다. 식은 맞고 WARP는 시험용 장치다. 시작점을 옮기면 원점에서 먼 곳의 정밀도가 달라지고 정상 장치까지 그 값을 떠안는다. TMin에 기대는 확인은 검사를 통과한 장치에서만 돌린다.
+- **고침:** 엔진의 추적 코드는 바꾸지 않는다. 식은 맞고 WARP는 시험용 장치다. 시작점을 옮기면 원점에서 먼 곳의 정밀도가 달라지고 정상 장치까지 그 값을 떠안는다. TMin에 기대는 확인은 검사를 통과한 장치에서만 돌린다. 시험이 쓰는 WARP는 1.0.23으로 고정했고([고정한 WARP](../Design/PinnedWarp.ko.md)), 이 판은 같은 프로그램에서 어긴 광선이 0개다(옛 판은 4,096개 중 919개).
 
 ### 7.72 lavapipe에서 Polyte 장면이 접근 위반으로 끝난다
 
@@ -1271,7 +1276,7 @@
 - **조건:** 광선이 두 삼각형이 공유하는 모서리에 정확히 놓일 때다. 장면 W는 카메라와 바닥의 자리 때문에 픽셀 36개의 광선이 바닥의 대각선 위에 있었다.
 - **원인:** WARP가 그런 광선을 가끔 두 삼각형 모두에서 놓친다. DXR 규격의 "Watertightness" 절은 모서리를 공유하는 삼각형 사이에 틈이 보이면 안 된다고 정하므로 장치의 결함이다. 옛 판에도 있다. 놓치는 자리가 달라 이 장면에서 드러나지 않았을 뿐이다.
 - **확인한 방법:** 엔진 코드가 없는 D3D12 프로그램에서 같은 평면에 광선을 쏘았다. 새 판은 같은 픽셀 (83,162)를 놓쳤고, 옛 판은 대각선을 반대로 그으면 (172,162)를 놓쳤다. 공유 모서리에 놓인 광선 200,000개 가운데 옛 판은 9,199개, 새 판은 9,285개를 놓쳤다. 삼각형 안쪽을 지나는 200,000개는 두 판 모두 하나도 놓치지 않았다. 하드웨어 장치는 확인하지 않았다.
-- **고침:** 시험 장면의 바닥을 Y로 10 cm 옮겼다(`SkinnedSceneFloorY`). 모든 픽셀의 광선이 대각선에서 0.07 cm 넘게 떨어진다. 고친 뒤 장면 W는 WARP 두 판에서 모두 실패 없이 끝난다. 허용 오차는 그대로 0이고, 검사는 모든 장치에서 돈다. 엔진의 추적 코드는 바꾸지 않는다.
+- **고침:** 시험 장면의 바닥을 Y로 10 cm 옮겼다(`SkinnedSceneFloorY`). 모든 픽셀의 광선이 대각선에서 0.07 cm 넘게 떨어진다. 고친 뒤 장면 W는 WARP 두 판에서 모두 실패 없이 끝난다. 허용 오차는 그대로 0이고, 검사는 모든 장치에서 돈다. 엔진의 추적 코드는 바꾸지 않는다. **이 결함은 시험용으로 고정한 WARP 1.0.23에도 남아 있다**([고정한 WARP](../Design/PinnedWarp.ko.md)). 판을 고정하면 놓치는 자리가 컴퓨터마다 달라지지 않을 뿐이다.
 - **주의:** 광선과 래스터를 픽셀마다 견주는 장면을 만들 때는 바닥의 대각선이 픽셀 중심의 광선과 겹치지 않게 놓는다.
 
 ### 7.75 잎사귀 카드가 많은 메시를 줄이면 카드가 메시의 한쪽에만 남는다
@@ -1386,6 +1391,21 @@
 - **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
 - **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
 
+### 7.88 배치가 틀린 화면이 1초쯤 남았다가 저절로 맞는다
+
+- **증상:** 스크롤 막대 칸이 바뀌거나 숨어 있던 단추가 나타난 뒤, 요소의 크기나 자리가 틀린 채로 잠깐 남는다. 입력이 오면 바로 맞고, 입력이 없으면 최대 1초 뒤에 맞는다.
+- **원인:** `Arrange` 안에서 생긴 측정 요청은 다음 프레임이 처리한다. 그런데 창의 유휴 대기는 남은 요청을 보지 않고 쉬었다.
+- **고침:** 그리는 창에 요청이 남아 있으면(`Application::HasPendingLayout`) 한 프레임만 기다린다.
+- **주의:** 같은 프레임에 맞아야 하는 자식은 `Arrange` 안에서 `Collapsed`를 `Visible`로 바꾸지 말고 `Hidden`을 쓴다. 접힌 자식은 재 두지 않아 그 프레임에는 크기가 0이다.
+- **스펙:** [UiToolkit 33.29절](../Design/UiToolkit/33-WindowHost.ko.md)
+
+### 7.89 글자의 기준선을 읽으면 줄 바닥이 나온다
+
+- **증상:** 글꼴 미리보기의 기준선 표시가 글자 아래에 떨어져 그려진다. 한 양식으로 놓은 레이블의 `Baseline()`이 `LineHeight()`와 같다. 빈칸 자리에도 글리프 상자가 있다. 리치 텍스트의 말줄임표는 글자보다 조금 위에 놓인다.
+- **원인:** `FontText`의 한 양식 경로가 `SetShapedText`에 기준선을 넘기지 않아 기본값(줄 높이)이 쓰였다. 빈칸은 잉크가 없지만 atlas 여백 때문에 2×2 칸을 얻어 투명한 사각형으로 그려졌다.
+- **고침:** 두 경로가 같은 식(`ascender`, 줄 높이 안)으로 기준선을 넘긴다. 글리프 캐시는 잉크가 없는 글리프에 칸을 주지 않는다.
+- **스펙:** [UiToolkit 27.5절](../Design/UiToolkit/27-RichText.ko.md)
+
 ### 7.90 EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다
 
 - **증상:** 컴파일은 모두 통과하고 `EngineModularTests.dll`을 링크할 때 `lld-link : error : undefined symbol`이 나온다. 찾지 못한 이름은 시험이 부르는 비공개 헤더(`Private/`)의 함수나 클래스다.
@@ -1407,6 +1427,14 @@
 - **증상:** 도구 빌드가 `D:\nugetmicrosoft.visualstudio.solutionpersistence\...\NOTICE`처럼 폴더 이름이 붙은 경로를 찾다가 `MSB3030`으로 실패한다. 또는 LLVM 항목이 `check failed`로 끝나고 설치를 시작하지 않는다.
 - **원인:** 앞의 것은 환경 변수 `NUGET_PACKAGES`를 끝의 `\` 없이 정했을 때 생긴다. `NuGetPackageRoot`는 적은 값을 그대로 쓰는데 `Rocks.Build.Cli.csproj`가 구분자 없이 이어 붙였다. 뒤의 것은 PATH에 지금 없는 드라이브의 폴더가 남아 있을 때 생긴다. PowerShell의 `Join-Path`는 없는 드라이브에서 오류를 낸다.
 - **고침:** 프로젝트 파일이 `EnsureTrailingSlash`로 구분자를 맞추고, `Build/Setup.ps1`은 PATH를 훑을 때 `Join-Path`를 쓰지 않는다. 최신 코드를 받아 Setup을 다시 실행하면 된다. 시험은 `Setup.ps1 -SelfTest`의 `path search` 항목에 있다.
+
+### 7.94 새 worktree의 첫 빌드가 컴파일을 시작하기 전에 몇 분씩 멈춰 있다
+
+- **증상:** 빌드가 출력 없이 오래 멈춰 있고, 끝의 `Build time:` 줄에 `prepare.source-snapshot`이 수백 초, `finish.source-snapshot`이 약 60초로 나온다. CPU는 거의 쓰지 않는다.
+- **원인:** 빌드는 시작과 끝에 저장소의 모든 소스를 훑고 해시한다. 이 일을 한 줄로 하고 같은 폴더를 두 번 훑어서, 파일마다의 기다림이 그대로 쌓였다.
+- **확인한 방법:** 새로 체크아웃한 파일은 처음 읽을 때 15–17 ms, 폴더는 열 때마다 2–10 ms가 들었다. 8개씩 나란히 읽으면 파일당 2.3 ms였다. 파일마다의 지연이 백신 검사 때문인지는 관리자 권한이 없어 확인하지 못했다.
+- **고침:** `SourceSnapshot.Capture`가 나란히 읽고 폴더를 한 번만 훑는다. 같은 트리에서 변경이 없을 때 50초가 약 3초로 줄었다. 이 고침을 받은 뒤에도 길면 백신이 켜져 있는지, 다른 빌드가 여럿 도는지 먼저 본다.
+- **스펙:** [BuildReuse 9.4절](../Design/BuildReuse/09-PlanReuse.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
@@ -1583,6 +1611,22 @@
 - **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
 - **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
 - **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
+
+### 8.26 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다
+
+- **증상:** 열린 에셋을 다시 임포트해 새 출력(예: 새 머티리얼)이 생겼다. 레벨에서 그것을 쓰고, 레벨의 편집과 재임포트를 차례로 실행 취소한다. 그 뒤 레벨의 편집만 다시 하고 저장하면, 새 머티리얼은 저장 물음에 나오지 않고 파일도 생기지 않는다. 레벨을 다시 열면 그 참조가 비어 있다.
+- **원인:** 재임포트를 되돌리는 순간에 아무도 새 출력을 쓰지 않으면 dirty만 껐다. 다른 실행 취소 기록이 나중에 그것을 다시 가리켜도 dirty가 돌아오지 않았다.
+- **확인한 방법:** 리뷰가 찾았고 코드를 읽어 확인했다. 시험 `EditorAssetReimportOpen_KeepsUsedNewOutputs`와 `_KeepsOutputsUsedByFiles`, `_OutputsUsingEachOther`, `_EditedNewOutput`, `_UsedOutputImportedAgain`을 더했다. 이 시험들은 아직 실행하지 않았다.
+- **고침:** 되돌린 새 출력을 `EditorPackageInfo::withdrawn`으로 기억한다. 저장할 것인지는 `SyncReferences`가 지금 참조로 다시 정한다. 저장된 파일이 가리키면 계속 저장할 것이다. 저장할 것을 모으는 새 코드는 `dirty`를 읽기 전에 `SyncReferences`를 부른다.
+- **스펙:** [AssetSystem 7.1절 32의 3.2](../Design/AssetSystem/07.32-FirstImport.ko.md)
+
+### 8.27 이모지가 어느 크기부터 더 커지지 않는다
+
+- **증상:** 글꼴 크기를 키우면 이모지의 간격은 벌어지는데 그림은 약 109화소에서 멈춘다. 정해진 크기의 비트맵(strike)만 가진 글꼴이 모두 그렇다.
+- **원인:** strike보다 큰 글자는 atlas에 원래 크기로 넣고 `bitmapRenderScale`만큼 키워 그리기로 되어 있다. `FontText`가 글자를 놓을 때 그 값을 쓰지 않았다. 간격은 셰이핑이 맞게 키우므로 그림만 작았다.
+- **확인한 방법:** 코드를 읽어 찾았다. 시험 `UiWindowHost_FontTextEnlargesBitmapStrikes`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **고침:** `PlaceFontBitmap`이 그릴 크기와 bearing에 그 배율을 곱한다. 셰이핑과 배율을 바꿔 다시 놓는 길이 모두 이것을 쓴다.
+- **스펙:** [Font 6장](../Design/Font/06-TextLayoutCore.ko.md)
 
 ## 3. 항목을 더하는 방법
 

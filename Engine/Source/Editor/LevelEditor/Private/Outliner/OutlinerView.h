@@ -30,7 +30,6 @@ namespace rocks::ui {
 class Button;
 class CommandList;
 class HeaderRow;
-class HorizontalStack;
 class MenuAnchor;
 class MenuBuilder;
 class MessageDialog;
@@ -40,6 +39,7 @@ class TextShaper;
 class TreeView;
 class UiTimer;
 class VerticalStack;
+class WrapStack;
 struct Platform;
 } // namespace rocks::ui
 
@@ -681,7 +681,7 @@ private:
     OutlinerPreferences preferences_;
     // 레벨이 없을 때 가운데에 보이는 자리다(안내 글 + 단추 줄).
     SharedPtr<ui::VerticalStack> emptyArea_;
-    SharedPtr<ui::HorizontalStack> emptyRow_;
+    SharedPtr<ui::WrapStack> emptyRow_;
     SharedPtr<const ui::CommandList> mainFrameCommands_;
     // 문맥 메뉴 채우기 문맥에 넣는 레벨 편집 메뉴 문맥이다.
     LevelEditorMenuContext menuContext_{};

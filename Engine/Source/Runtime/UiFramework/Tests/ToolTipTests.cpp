@@ -559,11 +559,11 @@ TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
     REQUIRE(anchor.Value()->Open());
     REQUIRE(frame());
     CHECK(!app.IsToolTipOpen(0));
-    // 메뉴가 열린 동안 anchor 위 이동은 anchor를 건너뛰고 부모 툴팁을 띄운다(UE 빈 툴팁 — 부모로).
+    // 메뉴가 열린 동안에는 anchor도, anchor를 품은 부모도 툴팁이 없다. 메뉴를 가리기 때문이다.
     REQUIRE(app.RoutePointer({PointerEventType::Move, {6, 5}}));
     REQUIRE(elapse());
-    CHECK(app.IsToolTipOpen(0));
-    CHECK(anchorMade == 1 && holderMade == 1);
+    CHECK(!app.IsToolTipOpen(0));
+    CHECK(anchorMade == 1 && holderMade == 0);
     // 메뉴가 닫히면 다음 이동부터 anchor가 다시 소유자다(지연은 처음부터).
     anchor.Value()->Close();
     REQUIRE(app.RoutePointer({PointerEventType::Move, {7, 5}}));
@@ -571,7 +571,7 @@ TEST(UiFramework_ToolTipSkipsOpenMenuAnchor) {
     CHECK(anchorMade == 1);
     REQUIRE(elapse());
     CHECK(app.IsToolTipOpen(0));
-    CHECK(anchorMade == 2 && holderMade == 1);
+    CHECK(anchorMade == 2 && holderMade == 0);
     app.SetClock({});
 }
 
