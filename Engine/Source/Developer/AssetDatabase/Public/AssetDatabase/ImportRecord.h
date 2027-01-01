@@ -87,9 +87,9 @@ inline constexpr usize MaxImportOutputKeyBytes = 64;
 // 소유 기록의 원본·출력 개수 상한이다(하한은 원본 0, 출력 1). 원본 상한은 프레임마다 파일 하나인
 // 시퀀스를 담는다. 임포터 하나의 상한은 AssetImporterInfo::maxSources다(7.1절 28 A2m 4항).
 inline constexpr usize MaxImportSources = 8192;
-// 출력 상한은 레벨 하나가 만드는 HLOD 에셋 수로 정했다(Docs/Design/AssetSystem 7.1절 15). 출력이
-// 이만큼 많으면 기록의 byte가 패키지 섹션 상한(PackageMaxSectionBytes)에 먼저 걸릴 수 있다. 출력
-// 하나는 outputKey를 빼고 168 byte다.
+// 출력 상한은 레벨 하나가 만드는 HLOD 에셋 수로 정했다(Docs/Design/AssetSystem 7.1절 15). 출력
+// 하나는 168 byte와 outputKey라, key가 모두 가장 길어도 목록이 약 58 MiB로 패키지 섹션 상한 64 MiB
+// (PackageMaxSectionBytes) 안이다. 원본 목록과 옵션까지 커서 전체가 넘으면 쓰기가 실패한다.
 inline constexpr usize MaxImportOutputs = 262144;
 // 임포트 옵션 Record의 byte 상한이다.
 inline constexpr usize MaxImportOptionsBytes = 4 * 1024 * 1024;
