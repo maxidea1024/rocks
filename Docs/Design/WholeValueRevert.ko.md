@@ -129,6 +129,7 @@ decode 문맥은 `PartialRecord.cpp`의 `PartialDecodeContext`를 비공개 헤�
 ### 3.8 프리팹
 
 - **`SoftEntityId`**: 지금은 `Write` 연산의 끝 필드만 보고 원형 Entity를 인스턴스 Entity로 바꾼다. payload 안의 값은 `RewriteWireValueGuids`(ObjectRecord)로 고친다. 크기가 같은 Guid라 제자리에서 바꾸고 InstancedStruct와 PropertyBag 안으로도 내려간다. 바꾸는 규칙은 같다: 살아 있는 Actor 노드면 파생 ID, 지운 노드면 빈 값, 표에 없으면 그대로다. 빠뜨리면 배열 안의 Actor 지정이 조용히 원형 ID로 남는다.
+- **수집의 판정**: 배열·Map·InstancedStruct 통째 값은 원형 값 안의 지운 Actor를 같은 규칙으로 비운 뒤 견준다. 그래서 되돌리거나 새로 놓은 값은 지운 Actor를 가리키던 자리가 비어 있어도 override가 아니다.
 - **제자리 갱신**: [Prefab 16장](Prefab/16-Pf7bInPlace.ko.md) C3의 "재생하지 못하는 값"은 Registry 컨테이너, 강한 참조를 담은 정적 배열, 복사할 수 없는 NATIVE 멤버를 담은 값, 형식이 등록되지 않은 값만 남는다. 묶음 저장 배열(PackedStructArray)도 제자리에서 갱신된다.
 
 ### 3.9 실패를 사용자에게 알리기

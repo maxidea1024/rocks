@@ -330,6 +330,8 @@ TEST(ExternalFieldRevert_StructArrays) {
                 }
 
                 CHECK(failures > 0);
+                // 준비한 뒤에 실패한 적용은 준비한 값을 버린다. 아래의 성공은 더 버리지 않는다.
+                const uint32 discards = world.host.discards;
                 CHECK(Holds(instance->points, 3, 10));
                 CHECK(Holds(instance->checked, 1, 80));
                 CHECK(world.host.commits == 1);
@@ -348,7 +350,7 @@ TEST(ExternalFieldRevert_StructArrays) {
                 CHECK(revert("Checked.points") == ErrorCode::None);
                 CHECK(Holds(instance->checked, static_cast<usize>(Wide), 20));
                 CHECK(world.host.commits == 3);
-                CHECK(world.host.discards == 0);
+                CHECK(world.host.discards == discards);
             }
 
             REQUIRE(registry.Shutdown(access));
