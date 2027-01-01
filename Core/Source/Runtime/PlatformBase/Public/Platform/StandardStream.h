@@ -48,4 +48,12 @@ ROCKS_PLATFORMBASE_API FileTransfer ReadStandardInput(void* buffer, usize capaci
 ROCKS_PLATFORMBASE_API FileTransfer ReadStandardInput(void* buffer, usize capacity,
                                                       uint32 timeoutMilliseconds) noexcept;
 
+// 표준 입력이 pipe인지다(Posix에서는 소켓도 참이다). 콘솔, 파일, null 장치, 없는 입력은 거짓이다.
+// 부모가 죽은 것을 입력의 끝으로 아는 프로그램이 시작할 때 본다. 파일과 null 장치는 바로 끝이라,
+// 확인하지 않으면 뜨자마자 끝난다.
+//
+// 사용 예:
+//   if (exitsOnInputEnd && !IsStandardInputPipe()) { /* 인자 오류로 끝낸다 */ }
+ROCKS_PLATFORMBASE_API bool IsStandardInputPipe() noexcept;
+
 } // namespace rocks::platform

@@ -1,6 +1,7 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
+#include <Platform/OpenFileLimit.h>
 #include <Platform/Path.h>
 #include <Platform/Process.h>
 #include <Platform/StandardStream.h>
@@ -520,6 +521,33 @@ TEST(StandardStream_TimedInputReportsNoProgressDataAndEof) {
         ProcessExit exit;
         CHECK(child.GetExit(exit) && exit.kind == ProcessExitKind::Exited && exit.code == 0);
     }
+}
+
+// 부모가 pipe로 준 입력만 pipe다. null 장치는 바로 끝이라 가려야 한다.
+TEST(StandardStream_TellsAPipeFromOtherInput) {
+    for (uint32 kind = 0; kind < 2; ++kind) {
+        const bool isPipe = kind == 0;
+        Probe probe;
+        probe.Add("input-kind");
+        ProcessStartInfo info = probe.Info();
+        info.input = isPipe ? ProcessStreamMode::Pipe : ProcessStreamMode::Null;
+        Process child;
+        const FileStatus started = child.Start(info);
+        if (!SkipUnsupported(started)) {
+            REQUIRE(started);
+            CHECK(child.Wait() == WaitResult::Signaled);
+            ProcessExit exit;
+            CHECK(child.GetExit(exit) && exit.kind == ProcessExitKind::Exited);
+            CHECK(exit.code == (isPipe ? 41 : 42));
+        }
+    }
+}
+
+// 이미 되는 수는 언제나 성공이고, 두 번 불러도 같다.
+TEST(OpenFileLimit_AcceptsSmallCounts) {
+    CHECK(platform::RaiseOpenFileLimit(0));
+    CHECK(platform::RaiseOpenFileLimit(128));
+    CHECK(platform::RaiseOpenFileLimit(128));
 }
 
 TEST(StandardStream_RejectsBadArguments) {

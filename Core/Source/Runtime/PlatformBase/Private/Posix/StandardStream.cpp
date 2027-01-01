@@ -2,6 +2,7 @@
 #include "PosixFileError.h"
 #include <errno.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // POSIX 표준 스트림이다(SparksTools T2): descriptor 0·1·2에 read·write(EINTR 재시도)로 byte
@@ -38,6 +39,11 @@ FileTransfer WriteStandardStream(StandardStream stream, const char* bytes, usize
     }
 
     return result;
+}
+
+bool IsStandardInputPipe() noexcept {
+    struct stat info{};
+    return fstat(STDIN_FILENO, &info) == 0 && (S_ISFIFO(info.st_mode) || S_ISSOCK(info.st_mode));
 }
 
 FileTransfer ReadStandardInput(void* buffer, usize capacity) noexcept {
