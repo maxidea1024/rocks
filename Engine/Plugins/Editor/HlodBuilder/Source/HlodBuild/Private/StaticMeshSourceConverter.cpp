@@ -1,9 +1,9 @@
 #include <HlodBuild/StaticMeshSourceConverter.h>
 
+#include "HlodBuildLog.h"
 #include "HlodResetFields.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Diagnostics/LogCategory.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
@@ -17,8 +17,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogHlodBuild{"HlodBuild"};
 
 // 인스턴스 하나를 더한다. 0 scale이나 비유한 값처럼 그려지지 않는 것은 뺀다. custom은 그 인스턴스의
 // 값이다.
