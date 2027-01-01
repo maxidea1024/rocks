@@ -19,7 +19,7 @@ struct FoliagePaintSettings {
     // 종류의 밀도에 곱해 그만큼만 남기고 지운다(0–1). 0이면 모두 지운다.
     float eraseDensity = 0.0f;
     FoliageSurfaceFilter filter;
-    // 새 식생을 둘 Level이다. null이면 바닥의 Level이고, 바닥이 없으면 영구 Level이다.
+    // 새 식생을 둘 Level이다. null이면 바닥의 Level이고, 바닥이 없으면 FoliageDefaultLevel이다.
     ObjectHandle level;
     // 새 식생을 받을 칸의 값이다(FoliageCellKey). gridSize는 프로젝트 설정(FoliageSettings)의
     // 것이다.

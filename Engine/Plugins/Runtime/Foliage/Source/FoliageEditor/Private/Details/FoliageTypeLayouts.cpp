@@ -39,8 +39,41 @@ namespace rocks {
 namespace {
 
 constexpr StringView TypeCategories[] = {
-    "Mesh",        "Actor",          "Painting", "Placement", "Instance Settings",
-    "Scalability", "Virtual Texture"};
+    "Mesh",        "Actor",           "Painting",  "Placement", "Instance Settings",
+    "Scalability", "Virtual Texture", "Collision", "Physics"};
+// 인스턴스는 움직이지 않으므로 쓰지 않는 body의 값이다. UE도 이 가운데 아무것도 보이지 않는다.
+constexpr StringView UnusedBodyFields[] = {"bodySettings.simulatePhysics",
+                                           "bodySettings.startAwake",
+                                           "bodySettings.enableGravity",
+                                           "bodySettings.overrideMass",
+                                           "bodySettings.massInKgOverride",
+                                           "bodySettings.massScale",
+                                           "bodySettings.centerOfMassOffset",
+                                           "bodySettings.inertiaTensorScale",
+                                           "bodySettings.updateMassWhenScaleChanges",
+                                           "bodySettings.linearDamping",
+                                           "bodySettings.angularDamping",
+                                           "bodySettings.gyroscopicTorque",
+                                           "bodySettings.overrideMaxAngularVelocity",
+                                           "bodySettings.maxAngularVelocity",
+                                           "bodySettings.continuousCollision",
+                                           "bodySettings.smoothEdgeCollisions",
+                                           "bodySettings.overrideSolverIterations",
+                                           "bodySettings.positionIterations",
+                                           "bodySettings.velocityIterations",
+                                           "bodySettings.autoWeld",
+                                           "bodySettings.notifyRigidBodyCollision",
+                                           "bodySettings.generateWakeEvents",
+                                           "bodySettings.dofMode",
+                                           "bodySettings.lockTranslation",
+                                           "bodySettings.lockRotation",
+                                           "bodySettings.lockXTranslation",
+                                           "bodySettings.lockYTranslation",
+                                           "bodySettings.lockZTranslation",
+                                           "bodySettings.lockXRotation",
+                                           "bodySettings.lockYRotation",
+                                           "bodySettings.lockZRotation",
+                                           "bodySettings.customDofPlaneNormal"};
 constexpr float PieceButtonGap = 4.0f;
 
 constexpr TextLiteral PiecesName = Loc("Foliage.Details.Pieces", "Foliage Meshes");
@@ -152,7 +185,18 @@ Result<void> LayoutFoliageType(editor::InspectorLayoutBuilder& layout) noexcept 
 
 Result<void> SortFoliageTypeCategories(editor::InspectorLayoutBuilder& layout) noexcept {
     auto shown = layout.SortCategories(TypeCategories);
-    return shown ? layout.HideCategory("Reapply") : Move(shown);
+    shown = shown ? layout.HideCategory("Reapply") : Move(shown);
+    for (const StringView field : UnusedBodyFields) {
+        if (!shown) {
+            return shown;
+        }
+
+        editor::InspectorFieldEdit edit;
+        edit.hidden = true;
+        shown = layout.EditField(field, Move(edit));
+    }
+
+    return shown;
 }
 
 FoliageTypeLayouts::~FoliageTypeLayouts() noexcept {

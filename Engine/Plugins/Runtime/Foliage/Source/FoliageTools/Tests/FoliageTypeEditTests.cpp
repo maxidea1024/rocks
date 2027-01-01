@@ -7,6 +7,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <FoliageTools/Actors/FoliageActorEdits.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <FoliageTools/Edit/FoliageCleanup.h>
 #include <FoliageTools/Edit/FoliageInvalidSearch.h>
 #include <FoliageTools/Edit/FoliageTypeEdits.h>
@@ -333,7 +334,8 @@ TEST(FoliageTools_DetachedPlantsAreInvalidWithABase) {
     CHECK(FindInvalid(rig.Current(), *rig.Bush()).IsEmpty());
     rig.source.attachToBase = false;
     CHECK(FindInvalid(rig.Current(), *rig.Bush()).Size() == BrushCount);
-    REQUIRE(RespawnFoliageActors(rig.Current(), rig.bench.type, rig.source, rig.bench.sink));
+    REQUIRE(RespawnFoliageActors(rig.Current(), rig.bench.type, FoliageActorTraits::Of(rig.source),
+                                 rig.bench.sink));
     CHECK(FindInvalid(rig.Current(), *rig.Bush()).IsEmpty());
 }
 

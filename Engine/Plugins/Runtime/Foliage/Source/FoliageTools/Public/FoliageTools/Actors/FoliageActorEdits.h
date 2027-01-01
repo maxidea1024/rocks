@@ -16,7 +16,7 @@
 namespace rocks {
 
 class FoliageChangeSink;
-class FoliageTypeActor;
+struct FoliageActorTraits;
 class World;
 
 // 액터 식생(FoliageTypeActor)과 그 Actor를 맞추는 일들이다(Docs/Design/Foliage 9.9절). 모두 편집
@@ -29,10 +29,10 @@ class World;
 // 다시 만들거나 바닥이나 Actor를 지운 식생의 수를 돌려준다. 오류: 빈 클래스 InvalidArgument.
 //
 // 사용 예(에셋의 클래스를 바꾼 뒤):
-//   auto renewed = RespawnFoliageActors(world, bushRef, *bushAsset, sink);
+//   auto renewed = RespawnFoliageActors(world, bushRef, FoliageActorTraits::Of(*bushAsset), sink);
 ROCKS_FOLIAGETOOLS_API Result<usize> RespawnFoliageActors(World& world,
                                                           const SoftObjectRef<FoliageType>& type,
-                                                          const FoliageTypeActor& source,
+                                                          const FoliageActorTraits& traits,
                                                           FoliageChangeSink& sink) noexcept;
 
 // 위의 함수가 다시 만들거나 바닥이나 Actor를 지울 식생의 수다. 아무것도 바꾸지 않는다. 고칠 수
@@ -40,7 +40,7 @@ ROCKS_FOLIAGETOOLS_API Result<usize> RespawnFoliageActors(World& world,
 // 할당 실패.
 ROCKS_FOLIAGETOOLS_API Result<usize>
 CountStaleFoliageActors(World& world, const SoftObjectRef<FoliageType>& type,
-                        const FoliageTypeActor& source) noexcept;
+                        const FoliageActorTraits& traits) noexcept;
 
 // keys의 식생을 지우고 그 Actor를 보통 Actor로 남긴다(UE Exclude Actors). Actor가 없는 식생은
 // 그대로 둔다. 뺀 수를 돌려준다.
@@ -49,12 +49,12 @@ ROCKS_FOLIAGETOOLS_API Result<usize> ExcludeFoliageActors(World& world,
                                                           FoliageChangeSink& sink) noexcept;
 
 // 레벨에 놓인 actors를 type의 식생으로 넣는다(UE Include Actors). Actor는 그대로다. 클래스가
-// source.actorClass와 다르거나, 이미 식생이거나, 저장하지 않거나, 뿌리가 없는 것은 지나간다. 칸은
+// traits.actorClass와 다르거나, 이미 식생이거나, 저장하지 않거나, 뿌리가 없는 것은 지나간다. 칸은
 // Actor의 Level, 스트리밍 격자, 월드 층을 따른다. gridSize는 칸의 크기다. 넣은 수를 돌려준다. 오류:
 // 빈 참조, 빈 클래스, staticMeshOnly, 범위 밖의 gridSize InvalidArgument.
 ROCKS_FOLIAGETOOLS_API Result<usize>
 IncludeFoliageActors(World& world, Span<const ObjectHandle> actors,
-                     const SoftObjectRef<FoliageType>& type, const FoliageTypeActor& source,
+                     const SoftObjectRef<FoliageType>& type, const FoliageActorTraits& traits,
                      FoliageChangeSink& sink,
                      int32 gridSize = FoliageSettings::DefaultGridSize) noexcept;
 

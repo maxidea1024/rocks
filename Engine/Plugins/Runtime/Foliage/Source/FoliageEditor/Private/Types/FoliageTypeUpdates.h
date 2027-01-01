@@ -1,7 +1,5 @@
 #pragma once
 
-#include "FoliageActorTraits.h"
-
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -11,6 +9,7 @@
 #include <Core/Optional.h>
 #include <EditorBackend/WorldEditing/PackagesChangeCause.h>
 #include <Foliage/FoliageAllocator.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <Object/AssetId.h>
 
 namespace rocks {

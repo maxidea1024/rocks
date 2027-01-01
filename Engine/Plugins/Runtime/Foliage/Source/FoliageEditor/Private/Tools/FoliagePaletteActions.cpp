@@ -6,18 +6,17 @@
 
 #include "../Palette/FoliagePalette.h"
 #include "../Selection/FoliagePlacedKeys.h"
+#include "../Types/FoliageActorTraitsReader.h"
 #include "FoliageToolContext.h"
 #include "FoliageTypeOpener.h"
 
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Foliage/FoliageTypeActor.generated.h>
-#include <Foliage/FoliageTypeActor.h>
 #include <FoliageTools/Actors/FoliageActorEdits.h>
+#include <FoliageTools/Actors/FoliageActorTraits.h>
 #include <FoliageTools/Edit/FoliageTypeEdits.h>
 #include <FoliageTools/Placement/FoliagePaintType.h>
-#include <Object/ObjectAccessContext.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -31,7 +30,7 @@ constexpr StringView UpdateTitle = "Update Foliage Actors";
 constexpr StringView IncludeTitle = "Include Actors in Foliage";
 constexpr StringView ExcludeTitle = "Exclude Actors from Foliage";
 
-// types 가운데 목록에 있고 클래스를 고른 액터 타입마다 work(type, source)를 부른다. work는
+// types 가운데 목록에 있고 클래스를 고른 액터 타입마다 work(type, traits)를 부른다. work는
 // Result<usize>를 준다. 합을 돌려준다. 여럿을 골랐을 때 아직 다 만들지 않은 타입이 나머지를 막지
 // 않는다.
 template <class Work>
@@ -50,20 +49,21 @@ Result<usize> ForEachActorType(FoliageToolContext& context, Span<const AssetId> 
             return Out::Failure(source.Error());
         }
 
-        ObjectAccessScope scope(source.Value().registry->OwnerAccess());
-        auto done = WithOpenFoliageType<FoliageTypeActor>(
-            source.Value(), [&](const FoliageTypeActor& value) noexcept -> Result<void> {
-                if (value.actorClass.IsNull()) {
-                    return Result<void>::Success();
-                }
-
-                auto count = work(entry->type, value);
-                total += count ? count.Value() : 0;
-                return count ? Result<void>::Success() : Result<void>::Failure(count.Error());
-            });
-        if (!done) {
-            return Out::Failure(done.Error());
+        const auto traits = ReadFoliageActorTraits(source.Value());
+        if (!traits) {
+            return Out::Failure(traits.Error());
         }
+
+        if (!traits.Value().HasClass()) {
+            continue;
+        }
+
+        const auto count = work(entry->type, traits.Value());
+        if (!count) {
+            return Out::Failure(count.Error());
+        }
+
+        total += count.Value();
     }
 
     return Out::Success(total);
@@ -268,8 +268,8 @@ void FoliagePaletteActions::UpdateActors(Span<const AssetId> types) noexcept {
     (void)Run(UpdateTitle, "updated", [&]() noexcept {
         return IsAnyChanged(ForEachActorType(
             context_, types,
-            [&](const SoftObjectRef<FoliageType>& type, const FoliageTypeActor& source) noexcept {
-                return RespawnFoliageActors(context_.world, type, source, context_.sink);
+            [&](const SoftObjectRef<FoliageType>& type, const FoliageActorTraits& traits) noexcept {
+                return RespawnFoliageActors(context_.world, type, traits, context_.sink);
             }));
     });
 }
@@ -290,10 +290,10 @@ void FoliagePaletteActions::IncludeActors(Span<const AssetId> types) noexcept {
         // 클래스가 다른 것과 이미 식생인 것은 IncludeFoliageActors가 지나간다.
         return IsAnyChanged(ForEachActorType(
             context_, types,
-            [&](const SoftObjectRef<FoliageType>& type, const FoliageTypeActor& source) noexcept {
+            [&](const SoftObjectRef<FoliageType>& type, const FoliageActorTraits& traits) noexcept {
                 // 메시만 그리는 타입은 Actor를 갖지 않는다.
-                return source.PlacesActors()
-                           ? IncludeFoliageActors(context_.world, actors.View(), type, source,
+                return traits.PlacesActors()
+                           ? IncludeFoliageActors(context_.world, actors.View(), type, traits,
                                                   context_.sink, context_.gridSize)
                            : Result<usize>::Success(0);
             }));

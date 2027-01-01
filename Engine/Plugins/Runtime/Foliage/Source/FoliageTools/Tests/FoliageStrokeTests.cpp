@@ -292,5 +292,24 @@ TEST(FoliageTools_StrokeFillsFullyPaintedLayers) {
     CHECK(painted && painted.Value().added == 1005);
 }
 
+// 지운 칸은 World가 정리하기 전에도 목록과 검색에 없다.
+TEST(FoliageTools_DestroyedCellsAreGoneAtOnce) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount && bench.CountCells() == 4);
+    const Array<FoliageFoundInstance> all = bench.Find(Vec3d::Zero(), 100000.0);
+    const ObjectHandle cell = all[0].key.cell;
+    usize left = 0;
+    for (const FoliageFoundInstance& found : all) {
+        left += found.key.cell != cell ? 1 : 0;
+    }
+
+    REQUIRE(left > 0 && left < all.Size());
+    REQUIRE(bench.Current().DestroyActor(bench.surface.rig.OwnerOf(cell)));
+    Array<ObjectHandle> cells(FoliageAllocator());
+    CHECK(bench.surface.rig.Foliage().AppendCells(cells) && cells.Size() == 3);
+    CHECK(bench.CountAll() == left);
+}
+
 } // namespace rocks::test::foliage_stroke_tests_file
 #endif

@@ -179,11 +179,14 @@ TEST(FoliageEditor_AssetWindowSortsTheDetails) {
         return FindRow(scene.window->Grid()->Source(), field) != 0;
     };
     constexpr StringView ActorCategories[] = {
-        "Actor", "Painting", "Placement", "Instance Settings", "Scalability", "Virtual Texture"};
+        "Actor",       "Painting",        "Placement", "Instance Settings",
+        "Scalability", "Virtual Texture", "Collision", "Physics"};
     CHECK(matches(ActorCategories));
     CHECK(has("actorClass") && has("density") && has("scaleX") && !has("scaleY"));
+    CHECK(has("objectType") && has("physMaterialOverride") && has("walkableSlope"));
     for (const StringView hidden :
-         {"densityAdjustmentFactor", "reapplyDensity", "pieces", "pieceMaterials"}) {
+         {"densityAdjustmentFactor", "reapplyDensity", "pieces", "pieceMaterials",
+          "simulatePhysics", "massScale", "dofMode", "notifyRigidBodyCollision"}) {
         CHECK(!has(hidden));
     }
 
@@ -191,7 +194,8 @@ TEST(FoliageEditor_AssetWindowSortsTheDetails) {
     const AssetId grass = scene.MakeAsset(GrassPath, GeneratedType<FoliageTypeStaticMesh>::Id());
     REQUIRE(scene.OpenWindow(Span<const AssetId>(&grass, 1)));
     constexpr StringView MeshCategories[] = {
-        "Mesh", "Painting", "Placement", "Instance Settings", "Scalability", "Virtual Texture"};
+        "Mesh",        "Painting",        "Placement", "Instance Settings",
+        "Scalability", "Virtual Texture", "Collision", "Physics"};
     CHECK(matches(MeshCategories));
     CHECK(has("mesh") && !has("densityAdjustmentFactor") && !has("reapplyDensity"));
 }
@@ -267,8 +271,10 @@ TEST(FoliageEditor_PiecesRowFollowsEveryChosenType) {
     CHECK(one.IsShown() && !one.HasWarning() && one.Says("0 static meshes"));
 
     const auto setMeshOnly = [&scene, &oak](bool isOn) noexcept {
-        return scene.EditActorType(
-            oak, [isOn](FoliageTypeActor& type) noexcept { type.staticMeshOnly = isOn; });
+        return scene.EditActorType(oak, [isOn](FoliageTypeActor& type) noexcept {
+            type.actorClass = ClassRef<Actor>::Of<TriggerBox>();
+            type.staticMeshOnly = isOn;
+        });
     };
     REQUIRE(setMeshOnly(true) && scene.UpdateWindow());
     REQUIRE(scene.AddWrongPiece(oak) && scene.UpdateWindow());
@@ -298,13 +304,18 @@ TEST(FoliageEditor_PiecesRowNeedsALevel) {
     CHECK(closed.IsShown() && !closed.HasWarning() && !closed.item.enabled);
     CHECK(scene.service.UpdatePieces(Span<const AssetId>(&Bush, 1)).Error() == ErrorCode::NotReady);
     const auto says = [&scene](StringView text) noexcept {
-        // 첫 번째가 달라진 수를 읽고 두 번째가 줄을 다시 짓는다.
+        // 첫 번째가 달라진 수를 읽고 두 번째가 줄을 다시 짓는다. 새 줄은 화면을 배치할 때 놓인다.
         scene.window->FlushPending();
         scene.window->FlushPending();
-        return PiecesRow(*scene.window).Says(text);
+        return scene.Show() && PiecesRow(*scene.window).Says(text);
     };
-    CHECK(says("1 static mesh") && scene.assetEditing->History().Undo());
-    CHECK(says("0 static meshes") && scene.assetEditing->History().Redo());
+    // 레벨을 닫으면 에셋의 되돌리기 기록도 비므로, 손으로 지우고 다시 넣는다.
+    CHECK(says("1 static mesh"));
+    ObjectRegistry& assets = scene.level.base.session.Packages().Registry();
+    REQUIRE(scene.EditBush([&](FoliageTypeActor& type) noexcept {
+        CHECK(assets.ClearElements(assets.OwnerAccess(), scene.Bush(), type.pieces));
+    }));
+    CHECK(says("0 static meshes") && scene.AddWrongPiece());
 
     REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
     REQUIRE(scene.UpdateWindow());

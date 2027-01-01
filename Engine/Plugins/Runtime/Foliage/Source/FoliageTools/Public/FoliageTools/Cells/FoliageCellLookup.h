@@ -14,7 +14,7 @@ namespace rocks {
 // 새 식생을 받을 칸을 정하는 값이다(Docs/Design/Foliage 8.4절). 스트리밍 값이 다른 식생은 함께
 // 읽히고 내려갈 수 없으므로 같은 자리라도 칸이 다르다.
 struct FoliageCellKey {
-    // 칸 Actor를 둘 Level이다. null이면 영구 Level이다.
+    // 칸 Actor를 둘 Level이다. null이면 FoliageDefaultLevel이다.
     ObjectHandle level;
     IntVec2 cell{};
     int32 gridSize = FoliageSettings::DefaultGridSize;
@@ -23,6 +23,14 @@ struct FoliageCellKey {
     // 월드 층 에셋이다(Actor::WorldLayers). 순서는 보지 않는다.
     Span<const SoftObjectRef<Object>> worldLayers;
 };
+
+// 레벨을 따로 정하지 않은 식생을 둘 Level이다. 주 Level이고, 주 Level이 없는 World면 영구
+// Level이다. 편집기가 연 레벨은 주 Level이고 그때 영구 Level은 저장되지 않으므로, 영구 Level을 바로
+// 쓰면 안 된다.
+//
+// 사용 예:
+//   if (level == FoliageDefaultLevel(world)) { ... }
+ROCKS_FOLIAGETOOLS_API ObjectHandle FoliageDefaultLevel(const World& world) noexcept;
 
 // key에 맞고 제자리에 있는 칸 Actor(FoliageCellActor)를 찾는다. 복제나 레벨 합치기로 여럿이면
 // entityGuid가 가장 작은 것이라 언제 불러도 같다. 없으면 null이다. 저장하지 않는 Actor와 prefab이

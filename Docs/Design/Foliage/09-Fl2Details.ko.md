@@ -132,7 +132,7 @@ UE의 1은 옮긴 자리에서 쏘면서 높이를 `지역 z − zOffset`으로 
 | `Reapply(type, brush)` | 9.8절 |
 | `EstimateFill(type, actor)`, `Fill(type, actor)`, `EraseOnActor(type, actor)` | 9.8절 |
 
-`FoliageBrush`는 가운데, 법선, 반지름, 압력(0–1)이다. `FoliagePaintSettings`는 칠하기 밀도, 지우기 밀도, 면 필터, 놓을 레벨(비면 바닥의 레벨), 새 칸의 `gridSize`, `runtimeGrid`, `worldLayers`다. 뒤의 넷은 FL3이 프로젝트 설정과 지금 편집하는 레벨, 층에서 채운다. 바닥이 없으면 영구 Level이다. 고칠 수 없는 레벨(읽기 전용)인지는 sink의 `CanEdit(level)`이 답한다. 그 레벨에 놓일 후보는 버리고 결과에 적는다.
+`FoliageBrush`는 가운데, 법선, 반지름, 압력(0–1)이다. `FoliagePaintSettings`는 칠하기 밀도, 지우기 밀도, 면 필터, 놓을 레벨(비면 바닥의 레벨), 새 칸의 `gridSize`, `runtimeGrid`, `worldLayers`다. 뒤의 넷은 FL3이 프로젝트 설정과 지금 편집하는 레벨, 층에서 채운다. 바닥이 없으면 주 Level이고, 주 Level이 없는 World면 영구 Level이다(`FoliageDefaultLevel`). 고칠 수 없는 레벨(읽기 전용)인지는 sink의 `CanEdit(level)`이 답한다. 그 레벨에 놓일 후보는 버리고 결과에 적는다.
 
 UE는 단추를 누르고 있는 동안 붓이 멈춰 있어도 매 Tick 찍는다. FL3도 같게 한다. 한 번에 다 차지 않는 칠하기와 지우기가 이 되풀이로 채워진다.
 
@@ -241,7 +241,7 @@ UE의 결함 가운데 고치는 것:
 - **면 찾기.** 미리보기 액터는 면이 되지 않는다. 저장되지 않아 바닥이 될 수 없기 때문이다. 식생으로 놓은 액터의 컴포넌트는 종류가 식생이다. 겹침 검사(`collisionWithWorld`)는 미리보기에 막히고, 편집기에서 숨긴 액터에는 막히지 않는다. 다시 적용할 때는 그 액터 자신을 질의에서 뺀다.
 - **격자와 층.** 액터는 칸 액터의 스트리밍 격자와 월드 층을 물려받는다(`PrepareFoliageActor`).
 
-**따라 하기.** `ApplyFoliageChange`가 인스턴스를 바꿀 때 액터의 변환도 맞춘다. 그래서 액터의 이동을 따로 기록하지 않는다. 타입의 `actorClass`가 바뀌거나 표의 액터가 없으면 `RespawnFoliageActors(world, type, source, sink)`가 다시 만든다(`source`는 편집하는 타입 에셋이다). 레벨을 닫아 둔 동안 바뀐 것도 액터의 클래스를 타입과 견주어 안다. UE의 `UpdateGuid`는 필요 없다. 부르는 때는 FL3이 정한다. `attachToBase`를 끈 타입이면 놓인 인스턴스의 바닥도 이때 지운다.
+**따라 하기.** `ApplyFoliageChange`가 인스턴스를 바꿀 때 액터의 변환도 맞춘다. 그래서 액터의 이동을 따로 기록하지 않는다. 타입의 `actorClass`가 바뀌거나 표의 액터가 없으면 `RespawnFoliageActors(world, type, traits, sink)`가 다시 만든다. `traits`(`FoliageActorTraits`)는 편집하는 타입 에셋에서 옮겨 적은 클래스, `attachToBase`, `staticMeshOnly`다. 에셋과 World는 Registry가 달라서, 에셋을 읽는 접근 범위 안에서는 World의 Actor를 기록하며 만들 수 없다. 그래서 에셋을 그대로 받지 않는다. 레벨을 닫아 둔 동안 바뀐 것도 액터의 클래스를 타입과 견주어 안다. UE의 `UpdateGuid`는 필요 없다. 부르는 때는 FL3이 정한다. `attachToBase`를 끈 타입이면 놓인 인스턴스의 바닥도 이때 지운다.
 
 **모양 재기.** 낭떠러지와 겹침 검사와 평균 법선에 액터의 크기가 필요하다. `FoliageActorProbe`가 숨긴 미리보기 액터 하나를 만들어 뿌리 아래 컴포넌트의 경계를 합친다. 편집 전용이거나 게임에서 숨기는 컴포넌트는 뺀다. 밑동은 그 상자의 바닥이다(UE `UFoliageType_Actor::UpdateBounds`와 같다). 메시를 다 읽기 전에는 크기를 모르므로 `NotReady`를 주고, 팔레트가 다시 묻는다. UE는 메시를 함께 읽어 두므로 기다릴 일이 없다. 잰 모양은 `FoliagePaintType::CaptureActor`에 넘긴다.
 

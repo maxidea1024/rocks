@@ -23,6 +23,32 @@ bool FoliageKeyLess(const FoliageInstanceKey& left, const FoliageInstanceKey& ri
     return left.block != right.block ? left.block < right.block : left.id < right.id;
 }
 
+// 차례로 놓인 keys 가운데 지금 world에 있는 것마다 visit(key)을 부른다. visit이 거짓이면 멈춘다.
+template <class Visit>
+void VisitPresent(World& world, Span<const FoliageInstanceKey> keys, Visit&& visit) noexcept {
+    bool isStopped = false;
+    for (usize first = 0; !isStopped && first < keys.Size();) {
+        usize last = first;
+        while (last < keys.Size() && keys[last].cell == keys[first].cell) {
+            ++last;
+        }
+
+        // 지워진 칸이면 읽지 못한다. 그 칸의 식생은 지금 없는 것이다.
+        (void)world.With<FoliageCellComponent>(
+            keys[first].cell, [&](const FoliageCellComponent& cell) noexcept {
+                for (usize index = first; !isStopped && index < last; ++index) {
+                    const FoliageInstanceKey& key = keys[index];
+                    if (key.block < cell.Blocks().Size() &&
+                        cell.Blocks()[key.block].Find(key.id) <
+                            cell.Blocks()[key.block].instances.Size()) {
+                        isStopped = !visit(key);
+                    }
+                }
+            });
+        first = last;
+    }
+}
+
 } // namespace
 
 Result<FoliageSelection> FoliageSelection::MakeSorted(Array<FoliageInstanceKey>&& keys) noexcept {
@@ -143,28 +169,20 @@ Result<void> FoliageSelection::AppendPresent(World& world,
         return reserved;
     }
 
-    for (usize first = 0; first < keys.Size();) {
-        usize last = first;
-        while (last < keys.Size() && keys[last].cell == keys[first].cell) {
-            ++last;
-        }
-
-        // 지워진 칸이면 읽지 못한다. 그 칸의 식생은 지금 없는 것이다.
-        (void)world.With<FoliageCellComponent>(
-            keys[first].cell, [&](const FoliageCellComponent& cell) noexcept {
-                for (usize index = first; index < last; ++index) {
-                    const FoliageInstanceKey& key = keys[index];
-                    if (key.block < cell.Blocks().Size() &&
-                        cell.Blocks()[key.block].Find(key.id) <
-                            cell.Blocks()[key.block].instances.Size()) {
-                        (void)out.TryPushBack(key);
-                    }
-                }
-            });
-        first = last;
-    }
-
+    VisitPresent(world, keys, [&out](const FoliageInstanceKey& key) noexcept {
+        (void)out.TryPushBack(key);
+        return true;
+    });
     return Result<void>::Success();
+}
+
+bool FoliageSelection::HasPresent(World& world) const noexcept {
+    bool isFound = false;
+    VisitPresent(world, Keys(), [&isFound](const FoliageInstanceKey&) noexcept {
+        isFound = true;
+        return false;
+    });
+    return isFound;
 }
 
 bool FoliageSelection::operator==(const FoliageSelection& other) const noexcept {
