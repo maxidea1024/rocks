@@ -38,10 +38,13 @@ struct Fixture {
     FontText font{allocator, renderer};
 
     bool Initialize() noexcept {
+        if (!textlayouttest::EnsureTextLibraries()) {
+            return false;
+        }
+
         auto backend = text::CreateTextBackend({.allocator = &allocator});
         Array<uint8> bytes(allocator);
-        if (!textlayouttest::EnsureTextLibraries() || !backend ||
-            !textlayouttest::ReadTestFile(EmojiPath, bytes)) {
+        if (!backend || !textlayouttest::ReadTestFile(EmojiPath, bytes)) {
             return false;
         }
 

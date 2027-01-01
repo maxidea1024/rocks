@@ -591,6 +591,12 @@ Result<CachedGlyph> GlyphCache::Place(const GlyphBitmap& bitmap) noexcept {
     entry.supportsOutline = bitmap.supportsOutline;
     const uint32 width = static_cast<uint32>(bitmap.width);
     const uint32 height = static_cast<uint32>(bitmap.height);
+    // 빈칸처럼 잉크가 없는 글리프는 atlas 칸을 얻지 않는다. 그리는 쪽은 빈 rect를 건너뛴다.
+    if (width == 0 || height == 0) {
+        entry.valid = true;
+        return Result<CachedGlyph>::Success(entry);
+    }
+
     const uint32 atlasSize = AtlasSizeOf(bitmap.content);
 
     // 한 변이 atlas보다 크면 atlas 밖 텍스처다(UE FontCache.cpp 1100–1143행).

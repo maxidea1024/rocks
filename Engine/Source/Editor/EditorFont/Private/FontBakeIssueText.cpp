@@ -23,8 +23,6 @@ constexpr TextLiteral UnknownValueText =
 constexpr TextLiteral ScaleTooLargeText =
     Loc("FontEditor.Bake.ScaleTooLarge",
         "{Option} is too large for this font height. The largest scale is {Maximum}.");
-constexpr TextLiteral InvalidCharactersText =
-    Loc("FontEditor.Bake.InvalidCharacters", "{Option} is not valid text.");
 constexpr TextLiteral InvalidRangeText =
     Loc("FontEditor.Bake.InvalidRange",
         "Item {Index} of {Option} ends before it starts or is outside Unicode.");
@@ -69,8 +67,6 @@ Text FontBakeIssueText(const PrebakedFontOptionIssue& issue) noexcept {
     case Kind::ScaleTooLarge:
         return Text::Format(ScaleTooLargeText,
                             {{"Option", OptionName(issue.option)}, {"Maximum", issue.maximum}});
-    case Kind::InvalidCharacters:
-        return Text::Format(InvalidCharactersText, {{"Option", OptionName(issue.option)}});
     case Kind::InvalidRange:
         return Text::Format(InvalidRangeText,
                             {{"Option", OptionName(issue.option)}, {"Index", issue.item}});
