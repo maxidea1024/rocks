@@ -78,6 +78,8 @@ namespace rocks {
 //     14 단계 스크립트·단계·묶음 구역, 단계 UnsupportedFeature 없앰, 묶음 binding 검사).
 // 34: 매개변수 컬렉션 컴파일(12.11절 PU11a1 — 결합 규칙 3a, 메시지 code 둘, 코드 노드의 컬렉션
 //     타입, 보간 대상, 포트 근원 Collection, 형식 판 15, 컴파일 키의 읽는 컬렉션).
-inline constexpr uint32 PlumeCompilerVersion = 34;
+// 35: 시스템 단계가 읽는데 아무 스크립트도 쓰지 않는 자기 인스턴스 속성은 처음 값 0이고 메시지가
+//     없음(06.12.11절 uniform 근원 4a, PUD553).
+inline constexpr uint32 PlumeCompilerVersion = 35;
 
 } // namespace rocks

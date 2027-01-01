@@ -21,6 +21,7 @@ constexpr StringView BindEnginePrefix = "Engine.";
 constexpr StringView BindEngineEmitterPrefix = "Engine.Emitter.";
 constexpr StringView BindEmitterPrefix = "Emitter.";
 constexpr StringView BindUserPrefix = "User.";
+constexpr StringView BindSystemPrefix = "System.";
 constexpr int32 BindNoEmitter = -1;
 // BindUser 결과다(0 이상은 userParameters 번호).
 constexpr int32 BindUserMissing = -1;
@@ -72,6 +73,33 @@ int32 BindFindEmitter(Span<const PlumeSystemCompileEmitter> emitters, StringView
     }
 
     return BindNoEmitter;
+}
+
+// 시스템 단계가 읽는 자기 인스턴스 속성이면 참이다(06.12.11 uniform 근원 4a — System.이나 첫
+// 마디가 켠 이미터 이름인 이름). 번역기가 인스턴스 이름을 가르는 규칙(IsInstanceName)과 같이
+// 대소문자를 구별한다. 별칭 없는 Emitter.는 시스템 틀에서 아무도 쓸 수 없는 이름이라 아니다.
+bool BindIsOwnInstanceAttribute(PlumeScriptRole role,
+                                Span<const PlumeSystemCompileEmitter> emitters,
+                                StringView text) noexcept {
+    if (role != PlumeScriptRole::SystemSpawn && role != PlumeScriptRole::SystemUpdate &&
+        role != PlumeScriptRole::EmitterSpawn && role != PlumeScriptRole::EmitterUpdate) {
+        return false;
+    }
+
+    if (text.StartsWith(BindSystemPrefix, StringComparison::CaseSensitive)) {
+        return true;
+    }
+
+    for (const PlumeSystemCompileEmitter& emitter : emitters) {
+        const usize length = emitter.name.ByteCount();
+        if (emitter.enabled && length > 0 && text.ByteCount() > length + 1 &&
+            text.StartsWith(emitter.name, StringComparison::CaseSensitive) &&
+            text.Data()[length] == '.') {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 엔진 상수 표 번호다.
@@ -350,6 +378,12 @@ Result<PlumeUniformSource> BindExternal(const PlumeSystemCompileRequest& request
 
         return Out::Success(
             PlumeUniformSource{PlumeUniformSourceKind::Collection, collection.Value(), context});
+    }
+
+    // 4a. 아무 스크립트도 쓰지 않는 자기 인스턴스 속성은 처음 값 0이다(UE도 데이터셋 속성으로 읽어
+    // 0 — PUD553). 근원 없는 값이 아니라 메시지가 없다.
+    if (BindIsOwnInstanceAttribute(at.role, request.emitters, text)) {
+        return Out::Success(PlumeUniformSource{});
     }
 
     // 5. 근원 없음(UE는 매개변수 저장소 0으로 조용히 돈다 — PUD83).
