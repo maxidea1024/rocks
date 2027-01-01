@@ -1582,7 +1582,7 @@
 
 - **증상:** D3D12에서 하늘과 구름만 남는다. 로그에 `Ray hit lists could not be cleared (CapacityExceeded)`가 프레임마다 수십 줄 찍힌다.
 - **원인:** 경로 추적은 튕길 때마다 머티리얼 묶음 수만큼 dispatch를 한다. 그 table들이 기록 하나의 shader-visible descriptor ring(131,072칸)을 다 썼고, 장치는 그 뒤의 그리기와 dispatch를 경고 한 번만 남기고 버렸다.
-- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::RollOverOnline`, RenderBase 9.11절). 몇 개까지 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N extra descriptor heaps in one recording`에 있다.
+- **고침:** ring이 모자라면 새 descriptor heap으로 갈아탄다(`D3D12Device::SwitchOnlineHeap`, RenderBase 9.11절). 얼마나 썼는지는 장치를 닫을 때의 로그 `D3D12 used up to N shader-visible descriptors in one recording`에 있다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

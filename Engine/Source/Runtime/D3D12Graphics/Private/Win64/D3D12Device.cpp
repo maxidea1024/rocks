@@ -59,11 +59,13 @@ D3D12Device::~D3D12Device() {
                   computeAllocatorWaits_);
     }
 
-    if (onlineHeaps_.Created() != 0) {
+    if (mostOnlineUsed_ != 0) {
         Log::Info(LogGraphicsD3D12,
-                  "D3D12 used up to {Heaps} extra descriptor heaps in one recording and created "
-                  "{Created}",
-                  onlineHeaps_.MostPerRecording(), onlineHeaps_.Created());
+                  "D3D12 used up to {Descriptors} shader-visible descriptors in one recording (the "
+                  "shared ring has {Ring}), and kept up to {Heaps} extra heaps; {Created} extra "
+                  "heaps were created",
+                  mostOnlineUsed_, OnlineDescriptorsPerQueue, onlineHeaps_.MostHeld(),
+                  onlineHeaps_.Created());
     }
 
     // 모든 제출이 끝났거나(WaitIdle) 장치가 제거되어 관찰 스레드가 곧 빠져나온다.
