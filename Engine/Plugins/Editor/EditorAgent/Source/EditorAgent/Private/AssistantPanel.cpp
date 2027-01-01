@@ -3,7 +3,6 @@
 #include "AgentChatMarkdown.h"
 #include "AssistantComposer.h"
 #include "AssistantFindBar.h"
-#include "AssistantInput.h"
 #include "AssistantMentionList.h"
 #include "AssistantRequestCard.h"
 #include "AssistantSetupCard.h"
@@ -661,18 +660,11 @@ AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column)
     const auto measure = [&](ui::Element& element) noexcept {
         return isShown(element) ? element.MeasureForWidth(column).y : 0.0f;
     };
-    AssistantInput& input = composer_->Input();
-    const float line = input.LineHeight();
-    // 창이 낮으면 입력 칸이 덜 커진다. 한 줄일 때의 높이에서 센다.
-    input.SetMaxLines(1);
-    const float oneLine = composer_->MeasureForWidth(column).y;
     const bool hasFloats = isShown(*setup_) || isShown(*asks_) || isShown(*waiting_);
-    input.SetMaxLines(AssistantLayout::InputLines(size.y, oneLine, line, hasFloats));
-
     AssistantLayout::Heights heights;
     heights.fresh = fresh_;
     heights.glass = parts_.IsGlass();
-    heights.composer = composer_->MeasureForWidth(column).y;
+    heights.composer = composer_->FitHeight(column, size.y, hasFloats);
     if (fresh_) {
         // 좁으면 제목도 줄을 바꾼다. 자리가 없어 감춘 동안에도 잰다.
         heights.heading = heading_->MeasureForWidth(column).y;
