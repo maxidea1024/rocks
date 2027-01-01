@@ -19,12 +19,12 @@
 //   [--set <CVar>=<값>]... (--set=<CVar>=<값>도 같다)
 // --scene이 없으면 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
 //
-// 사용: NetBench --serve [--scene steady|crowd|mixed] [--bind <IP>] [--port N]
-//   [--exit-on-input-end] [장면의 인자와 --set]
+// 사용: NetBench --serve [--scene steady|crowd|mixed] [--bind <IP>] [--exit-on-input-end]
+//   [장면의 인자와 --set]
 // 재는 대신 장면 하나의 서버를 OS 소켓과 실제 시계로 띄운다(7.59절). 접속자는 NetBot이 붙인다.
-// --connections는 정원이다. --scene이 없으면 steady, --bind가 없으면 127.0.0.1, --port가 없으면
-// 7777이다. --exit-on-input-end는 표준 입력인 pipe가 끝나면 서버를 끝낸다. --runs, --json,
-// --warm, --ticks는 함께 줄 수 없다.
+// --connections는 정원이다. --scene이 없으면 steady, --bind가 없으면 127.0.0.1이다. 포트는
+// 다른 서버처럼 --set net.server.port=N으로 바꾼다. --exit-on-input-end는 표준 입력인 pipe가 끝나면
+// 서버를 끝낸다. --runs, --json, --warm, --ticks는 함께 줄 수 없다.
 namespace {
 
 using namespace rocks;
@@ -38,12 +38,6 @@ constexpr const char* BuildName = ROCKS_BUILD_DEBUG         ? "debug"
                                   : ROCKS_BUILD_DEVELOPMENT ? "development"
                                                             : "release";
 
-constexpr const char* StageNames[] = {
-    "receive.socket", "receive.process", "send.prepare", "send.capture", "send.judge",
-    "send.apply",     "send.share",      "send.write",   "send.flush",   "send.finish",
-};
-static_assert(sizeof(StageNames) / sizeof(StageNames[0]) == NetStageCount);
-
 struct BenchOptions {
     NetLoadDesc load;
     bool scenes[NetLoadSceneCount] = {};
@@ -54,7 +48,6 @@ struct BenchOptions {
     bool hasServeOption = false;
     bool isServing = false;
     bool exitsOnInputEnd = false;
-    uint32 port = NetDefaultGamePort;
     NetAddress address = NetAddress::Ipv4Loopback(0);
     NetLoadSetting settings[MaxSettings];
     usize settingCount = 0;
@@ -94,7 +87,7 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
     printf("  %-22s %9s %9s %9s %9s\n", "ms per tick", "mean", "median", "p99", "max");
     PrintRow("network", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
-        PrintRow(StageNames[stage], result.stages[stage]);
+        PrintRow(NetStageNames[stage].Data(), result.stages[stage]);
     }
 
     PrintRow("longest connection", result.longest);
@@ -167,7 +160,7 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
     PrintSpread("network_ms", result.network);
     for (usize stage = 0; stage < NetStageCount; ++stage) {
         char name[64];
-        (void)snprintf(name, sizeof(name), "%s.ms", StageNames[stage]);
+        (void)snprintf(name, sizeof(name), "%s.ms", NetStageNames[stage].Data());
         PrintSpread(name, result.stages[stage]);
     }
 
@@ -282,30 +275,29 @@ bool ParseFlag(StringView name, BenchOptions& options) noexcept {
 }
 
 bool ParseNumber(StringView name, StringView value, BenchOptions& options) noexcept {
-    enum class Use : uint8 {
-        Both,
-        Run,
-        Serve
-    };
-
     NetLoadDesc& load = options.load;
     const struct {
         StringView name;
         uint32* value;
-        Use use = Use::Both;
+        bool isForRuns = false;
     } numbers[] = {
-        {"--runs", &options.runs, Use::Run},  {"--port", &options.port, Use::Serve},
-        {"--connections", &load.connections}, {"--actors", &load.actors},
-        {"--movers", &load.movers},           {"--neighbors", &load.neighbors},
-        {"--burst", &load.burstActors},       {"--burst-level", &load.burstLevelActors},
-        {"--crowd", &load.crowdActors},       {"--crowd-movers", &load.crowdMovers},
-        {"--tick-rate", &load.tickRate},      {"--warm", &load.warmTicks, Use::Run},
-        {"--ticks", &load.ticks, Use::Run},   {"--send-rate", &load.sendRate},
+        {"--runs", &options.runs, true},
+        {"--connections", &load.connections},
+        {"--actors", &load.actors},
+        {"--movers", &load.movers},
+        {"--neighbors", &load.neighbors},
+        {"--burst", &load.burstActors},
+        {"--burst-level", &load.burstLevelActors},
+        {"--crowd", &load.crowdActors},
+        {"--crowd-movers", &load.crowdMovers},
+        {"--tick-rate", &load.tickRate},
+        {"--warm", &load.warmTicks, true},
+        {"--ticks", &load.ticks, true},
+        {"--send-rate", &load.sendRate},
     };
     for (const auto& number : numbers) {
         if (number.name == name) {
-            options.hasRunOption = options.hasRunOption || number.use == Use::Run;
-            options.hasServeOption = options.hasServeOption || number.use == Use::Serve;
+            options.hasRunOption = options.hasRunOption || number.isForRuns;
             auto parsed = TryParseUInt32(value);
             *number.value = parsed ? parsed.Value() : 0;
             return parsed.IsOk();
@@ -380,7 +372,7 @@ bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
     }
 
     if (options.isServing) {
-        return !options.hasRunOption && options.port <= 65'535 && ChooseServedScene(options);
+        return !options.hasRunOption && ChooseServedScene(options);
     }
 
     return !options.hasServeOption && options.runs != 0 && options.runs <= NetLoadMaxRuns;
@@ -401,9 +393,7 @@ int RunMain(launch::ApplicationContext& context) noexcept {
 
     options.load.settings = Span<const NetLoadSetting>(options.settings, options.settingCount);
     if (options.isServing) {
-        return ServeScene(context, options.load,
-                          options.address.WithPort(static_cast<uint16>(options.port)),
-                          options.exitsOnInputEnd);
+        return ServeScene(context, options.load, options.address, options.exitsOnInputEnd);
     }
 
     bool hasScene = false;

@@ -3,7 +3,6 @@
 #include <Core/Result.h>
 #include <NetBase/NetAddress.h>
 #include <NetLoad/NetLoadRun.h>
-#include <NetSession/NetServerBrowser.h>
 
 namespace rocks {
 class ModuleLoader;
@@ -18,8 +17,10 @@ namespace rocks::net {
 class NetHost;
 
 struct NetLoadServeDesc {
-    // 서버가 들을 IP 주소와 포트다. 포트가 0이면 OS가 고른다.
-    NetAddress address = NetAddress::Ipv4Loopback(NetDefaultGamePort);
+    // 서버가 들을 IP 주소다. 포트는 보지 않는다.
+    NetAddress address = NetAddress::Ipv4Loopback(0);
+    // 음수면 net.server.port다. 0이면 OS가 고른다.
+    int32 port = -1;
     // 엔진을 시작하기 앞에 한 번 부른다. frame의 간격을 지키고 끝낼 때를 정하는 hook을 여기서
     // 넣는다(ServerLoop::Configure). 넣지 않으면 쉬지 않고 돌고 서버가 죽을 때만 끝난다.
     void (*configure)(void* context, EngineConfig& engine,

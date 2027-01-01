@@ -26,6 +26,8 @@ struct NetBotArguments {
     StringView tokenPath;
     StringView levelsPath;
     NetBotLevels levels = NetBotLevels::None;
+    // 0이 아니면 이 실행의 서버에만 붙는다. 서버의 지표와 명단 파일의 run이고 16진수 16자다.
+    uint64 instance = 0;
     NetSimulationPreset simulation = NetSimulationPreset::None;
     StringView reportPath;
     // 표준 입력이 끝나면 나간다.
@@ -33,6 +35,22 @@ struct NetBotArguments {
 };
 
 ROCKS_NETBOTTOOL_API StringView NetBotUsage() noexcept;
+
+// 봇을 붙이는 대신 용량을 재는 명령줄이다(7.59절).
+struct NetSweepArguments {
+    // 측정 파일과, 결과를 쓸 폴더다.
+    StringView planPath;
+    StringView outputPath;
+    // 결과에 적을 커밋이다. 주지 않아도 된다.
+    StringView commit;
+};
+
+// 인자에 --sweep이 있는지다. 있으면 ParseNetBotArguments가 아니라 아래로 읽는다.
+ROCKS_NETBOTTOOL_API bool IsNetSweep(Span<const StringView> arguments) noexcept;
+
+// 오류는 InvalidArgument이고 rejected가 그 인자의 이름이다.
+ROCKS_NETBOTTOOL_API Result<NetSweepArguments>
+ParseNetSweepArguments(Span<const StringView> arguments, StringView& rejected) noexcept;
 
 // 인자를 읽는다. 오류는 InvalidArgument이고 rejected가 그 인자의 이름이다. 값은 담지 않는다.
 // 비밀번호일 수 있다. 인자끼리 어긋나면(비밀번호나

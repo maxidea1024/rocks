@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/StringView.h>
 #include <NetBase/NetJobRunner.h>
 #include <Platform/Clock.h>
 
@@ -25,6 +26,12 @@ enum class NetStage : uint8 {
 };
 
 inline constexpr usize NetStageCount = static_cast<usize>(NetStage::Count);
+
+// 지표와 보고에 쓰는 이름이다. NetStage의 차례다.
+inline constexpr StringView NetStageNames[] = {
+    "receive.socket", "receive.process", "send.prepare", "send.capture", "send.judge",
+    "send.apply",     "send.share",      "send.write",   "send.flush",   "send.finish"};
+static_assert(sizeof(NetStageNames) / sizeof(NetStageNames[0]) == NetStageCount);
 
 // tick 하나의 값이다.
 struct NetStageTimes {

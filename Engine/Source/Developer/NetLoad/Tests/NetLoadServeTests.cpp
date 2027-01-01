@@ -36,7 +36,7 @@ public:
         desc.neighbors = 10;
         desc.crowdActors = 20;
         desc.crowdMovers = 5;
-        serve.address = NetAddress::Ipv4Loopback(0);
+        serve.port = 0;
         serve.context = this;
         serve.configure = [](void* context, EngineConfig& engine, TimeStepPolicy&) noexcept {
             engine.hooks = static_cast<Scene*>(context);
@@ -230,7 +230,7 @@ TEST(NetLoad_ServeFailsWithoutItsPort) {
     auto taken = NetSocket::TryOpen(desc);
     REQUIRE(taken);
     Unused scene(NetLoadScene::Steady);
-    scene.serve.address = taken.Value().LocalAddress();
+    scene.serve.port = taken.Value().LocalAddress().Port();
     CHECK(!scene.Serve());
     CHECK(scene.host == nullptr);
 }

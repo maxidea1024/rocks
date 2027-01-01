@@ -25,6 +25,9 @@ struct NetBotRunDesc {
     String password{NetAllocator()};
     // 서버의 net.levels.file이다.
     String levelsPath{NetAllocator()};
+    // 0이 아니면 서버가 답한 NetServerStatus::instance가 이것이어야 붙는다. 그 포트에 있던 다른
+    // 서버에 붙지 않게 한다.
+    uint64 instance = 0;
     // 접속을 시작한 때부터다. 0이면 끝내라고 할 때까지 돈다. 이때까지 한 번도 시작하지 못한 봇이
     // 있으면 실패다.
     uint32 durationMs = 0;

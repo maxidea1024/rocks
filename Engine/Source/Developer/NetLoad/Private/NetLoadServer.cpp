@@ -325,7 +325,7 @@ Result<void> NetLoadServer::TryConfigureHost(NetHost& host) noexcept {
         desc.memoryNetwork = &network_;
     } else {
         desc.bindAddress = serve_->address;
-        desc.port = serve_->address.Port();
+        desc.port = serve_->port;
     }
 
     // 쿠킹한 콘텐츠가 없다. 봇은 이 값을 세션에서 읽어 그대로 낸다.

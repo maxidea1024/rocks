@@ -1,3 +1,5 @@
+#include "SweepMain.h"
+
 #include <Core/AtomicFileWrite.h>
 #include <Core/Move.h>
 #include <Launch/EntryPoint.h>
@@ -11,8 +13,8 @@
 #include <Platform/Thread.h>
 
 // 돌고 있는 서버에 봇들을 붙여 부하를 거는 도구다(Docs/Design/GameNetworking 7.58절). 표준 출력에는
-// 상태가 바뀔 때와 1초마다 JSON 한 줄을, --report에는 마지막 보고를 쓴다. 인자는 NetBotUsage에
-// 있다.
+// 상태가 바뀔 때와 1초마다 JSON 한 줄을, --report에는 마지막 보고를 쓴다. --sweep이면 서버와 봇을
+// 띄워 용량을 잰다(7.59절). 인자는 NetBotUsage에 있다.
 //
 // 종료 코드: 0 정상, 1 붙지 못했거나 Travel 밖의 까닭으로 끊긴 봇이 있음, 2 인자.
 namespace {
@@ -54,6 +56,7 @@ Result<void> TryDescribe(const NetBotArguments& arguments, NetBotRunDesc& desc) 
         desc.key[index] = arguments.key[index];
     }
 
+    desc.instance = arguments.instance;
     desc.durationMs = arguments.durationSeconds * 1'000;
     desc.files = &platform::PhysicalFileSystem();
     desc.crowd.count = arguments.count;
@@ -114,6 +117,10 @@ bool WriteReport(const NetBotRun& run, StringView path) noexcept {
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {
+    if (IsNetSweep(context.Arguments())) {
+        return RunSweepMain(context.Arguments());
+    }
+
     StringView rejected;
     auto parsed = ParseNetBotArguments(context.Arguments(), rejected);
     if (!parsed) {
