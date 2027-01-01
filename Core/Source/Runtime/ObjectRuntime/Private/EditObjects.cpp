@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "EditRestore.h"
 #include "EditUndoReferences.h"
 #include "PropertyPathInternal.h"
 
@@ -21,11 +22,10 @@
 // 되쓰기.
 namespace rocks {
 
-namespace {
-
-inline constexpr LogCategory LogObjectEdit{"Object.Edit"};
-
-} // namespace
+using detail::ApplyFields;
+using detail::LogObjectEdit;
+using detail::PreparedSlots;
+using detail::SwapTarget;
 
 EditObservers::EditObservers(Allocator& allocator) noexcept : entries_(allocator) {
 }
@@ -498,183 +498,6 @@ Result<void> FilterObjects(const EditRequest& request, EditDiffersFunction diffe
     return Result<void>::Success();
 }
 
-// PreparedAttach 작업 배열이다(이동할 수 없는 형식이라 Array 대신 — 할당은 Reserve 한 번). Fresh가
-// 앞 자리를 빈 준비로 되돌려 준다(대상마다 다시 쓴다).
-class PreparedSlots {
-public:
-    explicit PreparedSlots(Allocator& allocator) noexcept : allocator_(&allocator) {
-    }
-
-    PreparedSlots(const PreparedSlots&) = delete;
-    PreparedSlots& operator=(const PreparedSlots&) = delete;
-
-    ~PreparedSlots() {
-        for (usize index = count_; index > 0; --index) {
-            slots_[index - 1].~PreparedAttach();
-        }
-
-        if (slots_) {
-            (void)allocator_->Deallocate(slots_);
-        }
-    }
-
-    // count 자리를 확보한다(한 번만 부른다 — 할당 실패 OutOfMemory).
-    Result<void> Reserve(usize count) noexcept {
-        if (count == 0) {
-            return Result<void>::Success();
-        }
-
-        auto memory = allocator_->Allocate(sizeof(PreparedAttach) * count, alignof(PreparedAttach));
-        if (!memory) {
-            return Result<void>::Failure(memory.Error());
-        }
-
-        slots_ = static_cast<PreparedAttach*>(memory.Value());
-        for (; count_ < count; ++count_) {
-            ::new (slots_ + count_) PreparedAttach();
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 처음 count 자리(확보한 수 이하)를 빈 준비로 되돌린 view다.
-    Span<PreparedAttach> Fresh(usize count) noexcept {
-        for (usize index = 0; index < count; ++index) {
-            slots_[index].~PreparedAttach();
-            ::new (slots_ + index) PreparedAttach();
-        }
-
-        return Span<PreparedAttach>(slots_, count);
-    }
-
-private:
-    Allocator* allocator_;
-    PreparedAttach* slots_ = nullptr;
-    usize count_ = 0;
-};
-
-// 대상 하나를 원자 교환한다(CN-D19·CN-D28 — undo·Interactive 취소의 setter 없는 되쓰기): 모든
-// 최상위 필드 자리를 준비(기록 상자 — CaptureUndoValue가 되쓰기 표시를 켰다: ReadOnly 허용, 검증
-// hook 없이 — 기록 당시 유효했던 값)한 뒤 묶음 게시 하나에서 상자와 맞바꾼다. 참조 기록(plan이
-// 있으면 — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절)은 같은 묶음에 간선 변경과 새
-// 대상 재확인을 선언하고 함께 바꾼다. 실패는 준비 단계와 구간 열기(새 대상이 죽었거나 기대 타입이
-// 아님)에서만 나고 그때 아무것도 바꾸지 않는다(게시는 무할당 교환이고 서로 다른 최상위 필드의
-// 자리는 겹치지 않는다 — 기록도 그대로다). 성공하면 상자·참조 기록에는 바꾸기 전 객체 값이
-// 남는다. Apply·통지는 부르지 않는다(ApplyFields — 모든 교환 뒤).
-Result<void> SwapTarget(ObjectRegistry& registry, const ObjectAccessContext& access,
-                        ObjectHandle object, Span<const Guid> fields,
-                        Span<DetachedValue* const> boxes, Span<PreparedAttach> prepared,
-                        Span<const Guid> referenceFields = {},
-                        Span<UndoReferenceValue* const> references = {},
-                        detail::UndoReferencePlan* plan = nullptr) noexcept {
-    auto stamp = registry.MutationStamp(access, object);
-    if (!stamp) {
-        return Result<void>::Failure(stamp.Error());
-    }
-
-    for (usize index = 0; index < fields.Size(); ++index) {
-        const PathStep step{fields[index], 0, PathSelector::None};
-        const PropertyPath unit{Span<const PathStep>(&step, 1), {}};
-        if (auto located = PathPrepareAttach(registry, access, object, unit, *boxes[index],
-                                             prepared[index], nullptr, false);
-            !located) {
-            return located;
-        }
-    }
-
-    const bool referencing = !referenceFields.IsEmpty();
-    if (referencing) {
-        if (auto planned = plan->Prepare(registry, access, object, referenceFields, references);
-            !planned) {
-            plan->Abandon();
-            return planned;
-        }
-    }
-
-    // 게시 구간 동안 owner를 빌려 둔다(경로 쓰기의 게시와 같다 — PathRunner의 Attach).
-    auto owner = registry.Resolve(access, object);
-    if (!owner) {
-        if (referencing) {
-            plan->Abandon();
-        }
-
-        return Result<void>::Failure(owner.Error());
-    }
-
-    auto batch =
-        registry.BeginBatchPublish(access, object, stamp.Value(),
-                                   referencing ? plan->Targets() : Span<const BatchTargetCheck>(),
-                                   referencing ? plan->Edges() : Span<const BatchEdgeChange>());
-    if (!batch) {
-        if (referencing) {
-            plan->Abandon();
-        }
-
-        return Result<void>::Failure(batch.Error());
-    }
-
-    for (usize index = 0; index < fields.Size(); ++index) {
-        prepared[index].Publish(batch.Value());
-    }
-
-    if (referencing) {
-        plan->Publish(batch.Value());
-    }
-
-    batch.Value().End();
-    if (referencing) {
-        plan->Commit();
-    }
-
-    return Result<void>::Success();
-}
-
-// 교환된 대상의 필드마다 Apply(CN-D13)를 부르고 notify면 필드 통지를 예약한다(열린 통지 묶음이면
-// 묶음이 닫힐 때 — 모든 교환 뒤에 부른다, CN-D28). 교환 뒤라 객체 조회 실패는 계약 밖이다 — 원인을
-// 남긴다.
-void ApplyFields(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-                 Span<const Guid> fields, bool notify = true) noexcept {
-    if (fields.IsEmpty()) {
-        return;
-    }
-
-    auto lease = registry.AcquireType(access, object);
-    auto borrowed = registry.Resolve<Object>(access, object);
-    ErrorCode failed = !lease ? lease.Error() : (!borrowed ? borrowed.Error() : ErrorCode::None);
-    for (usize index = 0; failed == ErrorCode::None && index < fields.Size(); ++index) {
-        const usize position = lease.Value().FieldIndex(fields[index]);
-        const RuntimeFieldOps* ops =
-            position != TypeLease::NoField ? lease.Value().FieldOps(position) : nullptr;
-        if (!ops || !ops->apply) {
-            continue;
-        }
-
-        // Apply가 객체를 파괴 요청할 수 있으므로 필드마다 다시 꺼낸다(조회는 객체마다 한 번).
-        auto target = borrowed.Value().Get();
-        if (!target) {
-            failed = target.Error();
-            break;
-        }
-
-        ObjectAccessScope scope(access);
-        ops->apply(*target.Value());
-    }
-
-    if (failed != ErrorCode::None) {
-        Log::Error(LogObjectEdit, "Restored fields could not run Apply: {Error}",
-                   StringView(ErrorCodeName(failed)));
-    }
-
-    for (const Guid& field : fields) {
-        // 통지하지 않는 되쓰기도 값은 바뀌었으므로 복제 표시는 세운다.
-        if (notify) {
-            (void)registry.NotifyIfTarget(access, object, field);
-        } else {
-            (void)registry.MarkNetDirty(access, object, field);
-        }
-    }
-}
-
 // 되쓴 대상 하나의 AfterUndo다(UE PostEditUndo — hook이 없거나 객체가 죽었으면 부르지 않는다).
 void AfterUndoObject(ObjectRegistry& registry, const ObjectAccessContext& access,
                      const UndoEvent& event) noexcept {
@@ -824,13 +647,11 @@ struct InteractiveEdit::State {
           const EditRequest& request) noexcept
         : registry(registry_), access(access_), items(request.items), origin(request.origin),
           objects(registry_.ObjectAllocator()), requests(registry_.ObjectAllocator()),
-          companions(registry_.ObjectAllocator()), boxFields(registry_.ObjectAllocator()),
+          companions(registry_.ObjectAllocator()), values(registry_.ObjectAllocator()),
           boxStarts(registry_.ObjectAllocator()), open(registry_.ObjectAllocator()),
           succeeded(registry_.ObjectAllocator()), results(registry_.ObjectAllocator()),
-          prepared(registry_.ObjectAllocator()), boxes(registry_.ObjectAllocator()),
-          boxPointers(registry_.ObjectAllocator()), referenceFields(registry_.ObjectAllocator()),
-          referenceStarts(registry_.ObjectAllocator()), records(registry_.ObjectAllocator()),
-          recordPointers(registry_.ObjectAllocator()), plan(registry_.ObjectAllocator()) {
+          prepared(registry_.ObjectAllocator()), referenceStarts(registry_.ObjectAllocator()),
+          plan(registry_.ObjectAllocator()) {
     }
 
     ~State() {
@@ -850,19 +671,19 @@ struct InteractiveEdit::State {
     }
 
     Span<const Guid> BoxFields(uint32 object) const noexcept {
-        return Span<const Guid>(boxFields.Data() + boxStarts[object], BoxCount(object));
+        return Span<const Guid>(values.boxFields.Data() + boxStarts[object], BoxCount(object));
     }
 
     // 객체 하나의 참조 기록 필드와 기록이다(BoxFields와 같은 규칙).
     Span<const Guid> ReferenceFields(uint32 object) const noexcept {
-        return Span<const Guid>(referenceFields.Data() + referenceStarts[object],
+        return Span<const Guid>(values.referenceFields.Data() + referenceStarts[object],
                                 referenceStarts[object + 1] - referenceStarts[object]);
     }
 
     Span<UndoReferenceValue* const> References(uint32 object) const noexcept {
-        return Span<UndoReferenceValue* const>(recordPointers.Data() + referenceStarts[object],
-                                               referenceStarts[object + 1] -
-                                                   referenceStarts[object]);
+        return Span<UndoReferenceValue* const>(
+            values.recordPointers.Data() + referenceStarts[object],
+            referenceStarts[object + 1] - referenceStarts[object]);
     }
 
     // 갱신·취소가 hook·관찰자를 부르는 동안 켜 둔다(같은 편집의 재진입 Busy).
@@ -898,7 +719,8 @@ struct InteractiveEdit::State {
     Array<uint32> requests;
     // Begin에서 모은 동반 필드다(Commit·Cancel까지 같은 목록 — EditBatch::companions).
     Array<EditCompanion> companions;
-    Array<Guid> boxFields;
+    // 모든 객체의 시작 값이다.
+    detail::EditStartValues values;
     // 객체마다 boxFields 시작 자리다(객체 수 + 1 — 끝은 boxFields 크기).
     Array<usize> boxStarts;
     Array<uint32> open;
@@ -906,16 +728,8 @@ struct InteractiveEdit::State {
     Array<EditObjectResult> results;
     // Cancel의 원자 교환 준비 자리다(객체 하나의 상자 수 중 가장 큰 수 — Begin에서 확보).
     PreparedSlots prepared;
-    Array<UniquePtr<DetachedValue>> boxes;
-    // boxes 원소의 주소 목록이다(Cancel이 객체마다 UndoTarget과 같은 포인터 view로 넘긴다).
-    Array<DetachedValue*> boxPointers;
-    // 값 상자에 담을 수 없는 필드의 시작 내용이다(강한 참조 — undo와 같은 참조 기록).
-    Array<Guid> referenceFields;
     // 객체마다 referenceFields 시작 자리다(객체 수 + 1).
     Array<usize> referenceStarts;
-    Array<UniquePtr<UndoReferenceValue>> records;
-    // records 원소의 주소 목록이다(UndoTarget::references와 같은 포인터 view).
-    Array<UndoReferenceValue*> recordPointers;
     // Cancel의 참조 되쓰기 준비다(자리는 객체 하나의 기록 수 중 가장 큰 수 — Begin에서 확보).
     detail::UndoReferencePlan plan;
     // Begin의 관찰자 목록과 발행 한도다(After·Cancelled는 Begin의 Before를 받은 관찰자에게만).
@@ -951,55 +765,14 @@ void LogCompanionCaptureFailure(const InteractiveEdit::State& state, uint32 obje
                field, type, state.objects[object].slot, StringView(ErrorCodeName(error)));
 }
 
-// object의 field의 지금 값을 시작 값 목록에 넣는다: 값 상자에, 강한 참조를 담아 상자가 거절하면
-// 참조 기록에 둔다(기록부 RecordBefore와 같은 순서). 어느 쪽도 담지 못하는 모양은 Unsupported다.
+// object의 field의 지금 값을 시작 값 목록에 넣는다.
 Result<void> AddStartField(InteractiveEdit::State& state, uint32 object, Guid field) noexcept {
-    Allocator& allocator = state.registry.ObjectAllocator();
-    auto box = UniquePtr<DetachedValue>::TryMake(allocator, allocator);
-    if (!box) {
-        return Result<void>::Failure(box.Error());
+    auto added = state.values.Add(state.registry, state.access, state.objects[object], field);
+    if (!added) {
+        LogCompanionCaptureFailure(state, object, field, added.Error());
     }
 
-    auto captured =
-        CaptureUndoValue(state.registry, state.access, state.objects[object], field, *box.Value());
-    if (captured) {
-        if (auto pushed = state.boxFields.TryPushBack(field); !pushed) {
-            return pushed;
-        }
-
-        if (auto pushed = state.boxPointers.TryPushBack(box.Value().Get()); !pushed) {
-            return pushed;
-        }
-
-        return state.boxes.TryPushBack(Move(box.Value()));
-    }
-
-    if (captured.Error() != ErrorCode::Unsupported) {
-        LogCompanionCaptureFailure(state, object, field, captured.Error());
-        return captured;
-    }
-
-    auto record = UniquePtr<UndoReferenceValue>::TryMake(allocator, allocator);
-    if (!record) {
-        return Result<void>::Failure(record.Error());
-    }
-
-    if (auto recorded = CaptureUndoReferences(state.registry, state.access, state.objects[object],
-                                              field, *record.Value());
-        !recorded) {
-        LogCompanionCaptureFailure(state, object, field, recorded.Error());
-        return recorded;
-    }
-
-    if (auto pushed = state.referenceFields.TryPushBack(field); !pushed) {
-        return pushed;
-    }
-
-    if (auto pushed = state.recordPointers.TryPushBack(record.Value().Get()); !pushed) {
-        return pushed;
-    }
-
-    return state.records.TryPushBack(Move(record.Value()));
+    return added;
 }
 
 // 객체마다 항목 최상위 필드와 그 객체의 동반 필드(CN-D31)의 시작 값(메모리 — getter를 거치지
@@ -1009,11 +782,11 @@ Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
     usize widestReferences = 0;
     usize companion = 0;
     for (uint32 object = 0; object < state.objects.Size(); ++object) {
-        if (auto pushed = state.boxStarts.TryPushBack(state.boxFields.Size()); !pushed) {
+        if (auto pushed = state.boxStarts.TryPushBack(state.values.boxFields.Size()); !pushed) {
             return pushed;
         }
 
-        if (auto pushed = state.referenceStarts.TryPushBack(state.referenceFields.Size());
+        if (auto pushed = state.referenceStarts.TryPushBack(state.values.referenceFields.Size());
             !pushed) {
             return pushed;
         }
@@ -1042,17 +815,19 @@ Result<void> DetachStartValues(InteractiveEdit::State& state) noexcept {
             }
         }
 
-        const usize width = state.boxFields.Size() - state.boxStarts[object];
+        const usize width = state.values.boxFields.Size() - state.boxStarts[object];
         widest = width > widest ? width : widest;
-        const usize references = state.referenceFields.Size() - state.referenceStarts[object];
+        const usize references =
+            state.values.referenceFields.Size() - state.referenceStarts[object];
         widestReferences = references > widestReferences ? references : widestReferences;
     }
 
-    if (auto pushed = state.boxStarts.TryPushBack(state.boxFields.Size()); !pushed) {
+    if (auto pushed = state.boxStarts.TryPushBack(state.values.boxFields.Size()); !pushed) {
         return pushed;
     }
 
-    if (auto pushed = state.referenceStarts.TryPushBack(state.referenceFields.Size()); !pushed) {
+    if (auto pushed = state.referenceStarts.TryPushBack(state.values.referenceFields.Size());
+        !pushed) {
         return pushed;
     }
 
@@ -1283,8 +1058,8 @@ Result<void> InteractiveEdit::Cancel() noexcept {
             result.cancelled = true;
             auto swapped = SwapTarget(
                 state.registry, state.access, state.objects[object], state.BoxFields(object),
-                Span<DetachedValue* const>(state.boxPointers.Data() + state.boxStarts[object],
-                                           boxes),
+                Span<DetachedValue* const>(
+                    state.values.boxPointers.Data() + state.boxStarts[object], boxes),
                 state.prepared.Fresh(boxes), state.ReferenceFields(object),
                 state.References(object), &state.plan);
             if (swapped) {
