@@ -5,12 +5,14 @@
 
 #include "EditorFontLog.h"
 #include "FontEditorRegistration.h"
+#include "TextRenderDetails.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFont/FontEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -18,8 +20,9 @@ namespace rocks::editor {
 
 namespace {
 
-// 글꼴 편집기 모듈 객체다(Docs/Design/Font 17.3절): Startup이 셸에 글꼴 종류와 편집기를 올리고
-// Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다(EditorTexture 뒤 — StrataFeatureModules).
+// 글꼴 편집기 모듈 객체다(Docs/Design/Font 17.3절): Startup이 셸에 글꼴 종류와 편집기를,
+// Inspector에 월드 글자의 배치(18.9절)를 올리고 Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능
+// 모듈이다(EditorTexture 뒤 — StrataFeatureModules).
 class EditorFontModule final : public ModuleImplementation {
 public:
     // 글꼴 편집기 사용자 설정(Editor branch FontEditor 절)을 등록한다.
@@ -38,21 +41,44 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return registration_.Register({.extensions = shell->Extensions(),
-                                       .kinds = shell->AssetKinds(),
-                                       .menus = shell->Menus(),
-                                       .commands = shell->Commands(),
-                                       .notifications = &shell->Notifications()},
-                                      context.Lease());
+        auto* inspector = context.Loader().Find<InspectorModuleApi>(InspectorModuleApi::ModuleName);
+        if (inspector == nullptr) {
+            Log::Error(LogEditorFont, "The font editor needs the module {Module}",
+                       StringView(InspectorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto laidOut = RegisterTextRenderLayout(inspector->ClassLayouts()); !laidOut) {
+            return laidOut;
+        }
+
+        auto registered = registration_.Register({.extensions = shell->Extensions(),
+                                                  .kinds = shell->AssetKinds(),
+                                                  .menus = shell->Menus(),
+                                                  .commands = shell->Commands(),
+                                                  .notifications = &shell->Notifications()},
+                                                 context.Lease());
+        if (!registered) {
+            (void)inspector->ClassLayouts().UnregisterOwner(TextRenderLayoutOwner);
+            return registered;
+        }
+
+        inspector_ = inspector;
+        return registered;
     }
 
     void Shutdown() noexcept override {
         registration_.Release();
+        if (inspector_ != nullptr) {
+            (void)inspector_->ClassLayouts().UnregisterOwner(TextRenderLayoutOwner);
+            inspector_ = nullptr;
+        }
     }
 
 private:
     SystemAllocator allocator_;
     FontEditorRegistration registration_;
+    InspectorModuleApi* inspector_ = nullptr;
 };
 
 } // namespace

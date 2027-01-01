@@ -291,7 +291,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 레벨 스크립트 levelScript(LevelScript LS1) + Actor 사이 연결 entityLinks(ScriptRuntime
         // 54장).
         {ObjectTypeIdOf<Level>(), TypeId{}, 7 + LevelEditorFields},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 20 + ActorEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 21 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 4 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
@@ -300,7 +300,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 네트워킹
         // 6.35절)도 필드다.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 17 + ComponentEditorFields},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 24 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 25 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
          19 + ComponentEditorFields},
     };

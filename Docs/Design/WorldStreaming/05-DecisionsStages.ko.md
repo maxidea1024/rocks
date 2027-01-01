@@ -168,3 +168,4 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 25(2026-12-28): 에셋의 크기를 읽는 `AssetBoundsReader`를 공개함(2.5.1절 — 가상 텍스처 VT7a).
 - 개정 26(2026-12-30): 전용 서버만 남기는 결정에 맞춰 `WorldStreamingMode::AllCells`를 지움(4.9절, 게임 네트워킹 NWD3·NWD146). 자리에서 셀을 찾는 질의 `IStreamingCellLocator`를 더함(4장, 게임 네트워킹 NW8e3). Pawn이 없는 플레이어는 `StreamingOrigin`의 둘레를 읽음(2.6.3절).
 - 개정 27(2026-12-30): 고른 `StreamingSourceComponent`의 범위를 편집기 화면에 그린다(2.6.4절). 고른 컴포넌트의 선을 그리는 가상 함수를 `SceneComponent`에서 `Component`로 올렸다.
+- 개정 28(2027-01-01): 저장이 아직 읽지 않은 글꼴의 크기도 셈함(2.5.1절 `AssetBoundsData`·`FindData`). 옮겨 놓은 레벨을 저장할 때 지역 bounds만 답하는 Component가 점으로 셈해져 행의 상자에서 빠지던 결함을 고침(규칙 4, `SceneComponent::CalcBounds`의 기본 구현).

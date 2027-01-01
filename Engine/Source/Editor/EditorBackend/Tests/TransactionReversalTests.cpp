@@ -666,6 +666,33 @@ TEST(TransactionReversal_RemovedLater) {
     CHECK(!fixture.IsAlive(actor));
 }
 
+// 되살린 Actor를 남겨도, 지울 때 떼었던 자식을 옮긴 것은 되돌린다. 자식은 그 거래가 만든 객체가
+// 아니다.
+TEST(TransactionReversal_KeptRestoreLeavesDetachedChildren) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ObjectHandle parent;
+    ObjectHandle other;
+    const ObjectHandle parentRoot = fixture.Place(parent);
+    const ObjectHandle child = fixture.Place(other);
+    REQUIRE(fixture.Attach(child, parentRoot) != 0);
+    const uint64 removal = fixture.Delete(parent);
+    REQUIRE(removal != 0);
+    auto restored = fixture.Reverse({removal});
+    REQUIRE(restored);
+    REQUIRE((fixture.IsAlive(parent) && fixture.ParentOf(child) == parentRoot));
+    const double before = fixture.X(child);
+    const uint64 move = fixture.Move(child, before + 5.0);
+    REQUIRE((move != 0 && fixture.Hide(parentRoot, false) != 0));
+
+    auto reversed = fixture.Reverse({restored.Value().transaction, move});
+    REQUIRE(reversed);
+    CHECK(reversed.Value().transaction != 0 && !reversed.Value().canceled);
+    CHECK(fixture.X(child) == before);
+    CHECK(fixture.IsAlive(parent) && !fixture.Visible(parentRoot));
+    CHECK(fixture.ParentOf(child) == parentRoot);
+}
+
 // 붙인 뒤 사용자가 옮겼으면 부착을 남긴다. 부착이 자리도 함께 되돌리기 때문이다.
 TEST(TransactionReversal_AttachmentOwnsPlacement) {
     Fixture fixture;

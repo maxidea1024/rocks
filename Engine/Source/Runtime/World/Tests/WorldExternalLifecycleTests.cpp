@@ -95,6 +95,8 @@ struct Control {
     char errorEnable = '\0';
     char faultConstruct = '\0';
     char pendStart = '\0';
+    // 통로가 Start를 받아 놓고 아직 부르지 않는다(pause에 붙잡힌 스크립트의 Start).
+    char heldStart = '\0';
     char errorTick = '\0';
     char pendTick = '\0';
     // C++ hook 동작.
@@ -117,6 +119,9 @@ struct Control {
     double lastTickDelta = 0.0;
     // 마지막 Start·Tick 호출의 프레임 인자다.
     ExternalLifecycleCall lastStart;
+    // 통로가 Start를 받았을 때와 BeginExternalStart 바로 뒤의 WaitsForStartHook이다.
+    bool waitedInStart = false;
+    bool waitedAfterBegin = true;
     ExternalLifecycleCall lastTick;
     // 참이면 C++ 생성자가 무효한 interval을 둔다(클래스 Tick 기본값의 무효 결과 시험).
     bool invalidCtorInterval = false;
@@ -295,6 +300,13 @@ Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps&, Ob
     case ExternalLifecycleHook::Start:
         Record(tag, 'S');
         control.lastStart = call;
+        control.waitedInStart = control.world->WaitsForStartHook(handle);
+        if (control.heldStart == tag) {
+            return Result<Outcome>::Success(Outcome::Pending);
+        }
+
+        control.world->BeginExternalStart(handle);
+        control.waitedAfterBegin = control.world->WaitsForStartHook(handle);
         return Result<Outcome>::Success(control.pendStart == tag ? Outcome::Pending
                                                                  : Outcome::Done);
     case ExternalLifecycleHook::Tick:
@@ -1430,6 +1442,59 @@ TEST(ExternalLifecycle_StartHoldActor) {
     ResetLog();
     REQUIRE(fixture.Tick());
     CHECK(LogIs("auaU"));
+    REQUIRE(world.Shutdown());
+}
+
+// WaitsForStartHook은 시작 함수를 부르기 시작했으면 거짓이다. 시작이 끝나지 않아 WaitsToStart가
+// 참인 동안에도 그렇다. 통로가 아직 부르지 않았으면 참이고, BeginExternalStart가 알린 때부터
+// 거짓이다. 통로의 시작 함수가 없으면 World가 OnStart 앞에서 알린다.
+TEST(ExternalLifecycle_WaitsForStartHook) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.pendStart = 'a';
+    control.heldStart = 'h';
+    auto running = fixture.SpawnWith(Kind::ActorTick, 'a', WantTick);
+    REQUIRE(running);
+    CHECK(world.WaitsForStartHook(running.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK((control.waitedInStart && !control.waitedAfterBegin));
+    CHECK((world.WaitsToStart(running.Value()) && !world.WaitsForStartHook(running.Value())));
+
+    auto held = fixture.SpawnWith(Kind::ActorTick, 'h', WantTick);
+    REQUIRE(held);
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('h', 'S'));
+    CHECK((world.WaitsToStart(held.Value()) && world.WaitsForStartHook(held.Value())));
+    world.BeginExternalStart(held.Value());
+    CHECK((world.WaitsToStart(held.Value()) && !world.WaitsForStartHook(held.Value())));
+    world.BeginExternalStart(held.Value()); // 다시 알려도 된다
+    REQUIRE(world.CompleteExternalStart(held.Value()));
+    CHECK(!world.WaitsForStartHook(held.Value()));
+
+    // Component의 답은 소유 Actor와 따로다.
+    control.heldStart = 'c';
+    auto component = fixture.AddComponent(running.Value(), Kind::ComponentTick, 'c');
+    REQUIRE(component);
+    REQUIRE(fixture.Tick());
+    CHECK(
+        (world.WaitsForStartHook(component.Value()) && !world.WaitsForStartHook(running.Value())));
+    world.BeginExternalStart(component.Value());
+    CHECK(!world.WaitsForStartHook(component.Value()));
+
+    // 끝나는 것은 기다리지 않는다. 없는 객체는 알려도 할 일이 없다.
+    control.heldStart = 'd';
+    auto doomed = fixture.SpawnWith(Kind::ActorTick, 'd', WantTick);
+    REQUIRE(doomed);
+    REQUIRE(fixture.Tick());
+    CHECK(world.WaitsForStartHook(doomed.Value()));
+    REQUIRE(world.DestroyActor(doomed.Value()));
+    CHECK(!world.WaitsForStartHook(doomed.Value()));
+    REQUIRE(fixture.Tick());
+    world.BeginExternalStart(doomed.Value());
+    world.BeginExternalStart({});
+    CHECK(!world.WaitsForStartHook(doomed.Value()));
     REQUIRE(world.Shutdown());
 }
 

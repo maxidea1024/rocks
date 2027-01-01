@@ -26,7 +26,8 @@ struct ROCKS_UICORE_API SlotPlacement {
     // LayoutPaddingWithFlow — Docs/Design/UiToolkit 47.3.2절). 흐름 방향을 읽지 않는 호스트(UE
     // SBox·SGridPanel)는 LeftToRight를 넘긴다.
     Geometry PlaceChild(Vec2 natural, const Geometry& area, FlowDirection flow) const noexcept;
-    // child를 area 안에 놓아 배치한다(child의 원하는 크기 — slot 배치는 보지 않는다).
+    // child를 area 안에 놓아 배치한다(child의 slot 배치는 보지 않는다). 늘리지 않는 축이 있으면
+    // 칸이 주는 폭에서 잰 크기를 쓴다(Docs/Design/UiToolkit 20.19절).
     Result<void> ArrangeChild(Element& child, const Geometry& area,
                               FlowDirection flow) const noexcept;
     bool operator==(const SlotPlacement&) const noexcept = default;

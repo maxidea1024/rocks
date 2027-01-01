@@ -44,6 +44,7 @@ using static Rocks.Build.PackageText;
 // LevelAssets and Terrain: --level=<path> opens a cooked level package the way a game does (LevelPackageMap, Docs/Design/EngineRuntime section 40
 // ERD230), and the levels saved from the showcases have terrains (Docs/Design/Terrain section 9.7.7). The game World takes its subsystems from the
 // catalogs that the linked modules fill, so linking these modules is enough.
+// WorldText: the levels of the game can hold a TextRenderComponent (Docs/Design/Font chapter 18); its subsystem comes from the World catalog.
 // TerrainTools: the renderer self-test scene TW and the terrain showcases create terrains in a World (Docs/Design/Terrain sections 3.10.4 and
 // 14.7); creating and merging a terrain needs editor data, so only SandboxSource has it. AssetDatabase and LevelAssetsEditor save such a scene as a
 // level package (--save-level=<path>).
@@ -132,7 +133,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_PINNED_WARP={(pinnedWarp ? 1 : 0)}",
                 $"SANDBOX_WINDOW_TEST_FIXTURES={(windowTestFixtures ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "TextureStreaming", "WorldIntegration", "AnimationDebug", "WorldSave", "WorldStreaming", "WorldText", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "SubtitleUi", "UiWindowHost", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "GameFonts", "UiInventorySample", "UiConversationSample", "InputActions", "LevelAssets", "Terrain", "RendererShaders", "Renderer", "StaticLighting", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "AudioAssets", "SoundGraph", "EngineAudio", "GameplayAudio", "RasterCodec",
                 "EnginePlume", "PlumeRender",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),

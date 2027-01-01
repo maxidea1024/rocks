@@ -75,6 +75,84 @@ TEST(AssetPackage_MergeDependencyUsesRules) {
     CHECK(empty.IsEmpty());
 }
 
+// 기본값이 바뀐 패키지의 느슨한 대조다. 규칙마다 받는 줄과 거부하는 줄을 둔다. 901과 902는 다른
+// 에셋이다.
+TEST(AssetPackage_StaleDefaultsCoverRules) {
+    using Kind = PackageDependencyKind;
+    constexpr Kind Hard = Kind::Hard;
+    constexpr Kind Soft = Kind::Soft;
+    constexpr Kind Editor = Kind::EditorOnly;
+    struct Case {
+        PackageDependencyEntry stored[2];
+        usize storedCount;
+        PackageDependencyEntry decoded[2];
+        usize decodedCount;
+        // 보통 열기와 읽기 전용 열기의 결과다.
+        bool covers;
+        bool coversReadOnly;
+    };
+    PackageDependencyEntry resident = Entry(901, Hard, false);
+    resident.resident = true;
+    const PackageDependencyEntry none{};
+    const Case cases[] = {
+        {{none, none}, 0, {none, none}, 0, true, true},
+        // 옛 기본값의 대상만 남았다.
+        {{Entry(901, Soft, true), Entry(902, Editor, false)}, 2, {none, none}, 0, true, true},
+        // 같은 항목이고, required는 목록 쪽에 더 있을 수만 있다.
+        {{Entry(901, Soft, true), none}, 1, {Entry(901, Soft, false), none}, 1, true, true},
+        {{Entry(901, Soft, false), none}, 1, {Entry(901, Soft, true), none}, 1, false, true},
+        {{Entry(901, Editor, false), none}, 1, {Entry(901, Editor, true), none}, 1, false, true},
+        // 옛 기본값의 일반 쓰임이 EditorOnly 쓰임을 삼켰다. Soft의 required는 그 쓰임의 것이
+        // 아니다.
+        {{Entry(901, Soft, false), none}, 1, {Entry(901, Editor, true), none}, 1, true, true},
+        // 반대는 있을 수 없다.
+        {{Entry(901, Editor, true), none}, 1, {Entry(901, Soft, false), none}, 1, false, false},
+        // 한 에셋에 Soft와 EditorOnly가 함께 있다.
+        {{Entry(901, Soft, false), Entry(901, Editor, true)},
+         2,
+         {Entry(901, Editor, true), none},
+         1,
+         true,
+         true},
+        {{Entry(901, Soft, false), Entry(901, Editor, true)},
+         2,
+         {Entry(901, Soft, false), Entry(901, Editor, true)},
+         2,
+         true,
+         true},
+        // 다른 에셋은 채우지 못한다.
+        {{Entry(902, Soft, false), none}, 1, {Entry(901, Soft, false), none}, 1, false, false},
+        {{Entry(901, Soft, false), none}, 1, {Entry(902, Soft, false), none}, 1, false, false},
+        // Hard는 required까지 같다.
+        {{Entry(901, Hard, true), none}, 1, {Entry(901, Hard, true), none}, 1, true, true},
+        {{Entry(901, Hard, true), none}, 1, {Entry(901, Hard, false), none}, 1, false, true},
+        {{Entry(901, Hard, false), none}, 1, {Entry(901, Hard, true), none}, 1, false, true},
+        {{Entry(901, Hard, false), none}, 1, {Entry(901, Soft, false), none}, 1, false, false},
+        {{Entry(901, Soft, false), none}, 1, {Entry(901, Hard, false), none}, 1, false, false},
+        // 남는 Hard는 읽기 전용에서만 받는다.
+        {{Entry(901, Hard, false), Entry(902, Hard, false)},
+         2,
+         {Entry(901, Hard, false), none},
+         1,
+         false,
+         true},
+        // 상주 의존은 값의 것이 아니다.
+        {{resident, none}, 1, {none, none}, 0, true, true},
+        {{resident, none}, 1, {Entry(901, Hard, false), none}, 1, false, false},
+    };
+    for (const Case& one : cases) {
+        const Span<const PackageDependencyEntry> stored(one.stored, one.storedCount);
+        const Span<const PackageDependencyEntry> decoded(one.decoded, one.decodedCount);
+        usize at = 0;
+        CHECK(package_detail::CoversDecodedWithStaleDefaults(stored, decoded, false, at) ==
+              one.covers);
+        CHECK(at <= stored.Size());
+        CHECK(package_detail::CoversDecodedWithStaleDefaults(stored, decoded, true, at) ==
+              one.coversReadOnly);
+        CHECK(at <= stored.Size());
+    }
+}
+
 // 같은 bulk ref가 EditorOnly 위치(대표의 source)에 먼저, 일반 위치(하위 객체 data)에 나중에 쓰이면
 // entry는 EditorOnly가 아니다(모든 위치가 EditorOnly일 때만 표시). 쿠킹은 일반 위치만 남는다.
 TEST(AssetPackage_SharedBulkEditorOnlyFlag) {

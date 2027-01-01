@@ -185,6 +185,9 @@
 | EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
 | 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
 | 새 worktree의 첫 빌드가 컴파일을 시작하기 전에 몇 분씩 멈춰 있다 | 7.94 |
+| 증분 빌드에서만 헤더 변경이 반영되지 않거나 알 수 없는 실패가 나고, 처음부터 다시 빌드하면 사라진다 | 7.95 |
+| 처음 보이거나 폭이 바뀐 프레임에만 줄바꿈 글이나 칩 줄 아래의 내용이 밀리거나 잘린다 | 7.96 |
+| 클래스의 기본 에셋(Soft 기본값)을 바꾼 뒤 그 클래스를 쓰는 에셋이 `CorruptPackage`로 열리지 않는다 | 7.97 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -212,6 +215,7 @@
 | 에셋을 임포트하거나 복제하거나 새로 만들면 열려 있던 모든 창의 실행 취소 기록이 사라진다 | 8.25 |
 | 재임포트를 실행 취소한 뒤 레벨을 저장했더니 레벨이 없는 에셋을 가리킨다 | 8.26 |
 | 이모지가 어느 크기부터 더 커지지 않는다. 글자 사이만 벌어진다 | 8.27 |
+| 임포트가 열려 있는 에셋을 덮어썼는데 그 에셋의 창이나 그것을 보이는 창, 레벨이 옛 값을 계속 보인다 | 8.28 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -953,7 +957,7 @@
 
 - **증상:** 컴파일 오류는 없는데 네이티브 빌드가 실패한다. 확실한 위반이면 아무것도 컴파일하지 않고 처음에 실패하고(`Not run: the include ownership check failed first.`), 전처리 조건 안의 include처럼 미리 알 수 없는 위반이면 컴파일이 끝난 뒤 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
 - **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 검사는 컴파일 전에 소스의 `#include`를 따라가며 한 번, 컴파일 뒤에 실제 include 기록으로 한 번 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b·BS1c).
-- **확인한 방법:** `build ... --plan-only on`이 위반을 `note: Include ownership: ...`으로 알린다(컴파일하지 않고 미리 볼 수 있다). 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
+- **확인한 방법:** `build ... --plan-only on`이 같은 위반에서 `Plan only: FAIL`과 종료 코드 1로 끝난다(컴파일하지 않고 미리 볼 수 있다). 2027-01-01 전의 도구는 `note:`로만 알리고 0으로 끝났다. 조건 안의 include는 네이티브 빌드에서만 나온다. 문법 검사와 policy는 이 위반을 보지 않는다.
 - **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
@@ -1407,6 +1411,33 @@
 - **고침:** `SourceSnapshot.Capture`가 나란히 읽고 폴더를 한 번만 훑는다. 같은 트리에서 변경이 없을 때 50초가 약 3초로 줄었다. 이 고침을 받은 뒤에도 길면 백신이 켜져 있는지, 다른 빌드가 여럿 도는지 먼저 본다.
 - **스펙:** [BuildReuse 9.4절](../Design/BuildReuse/09-PlanReuse.ko.md)
 
+### 7.95 증분 빌드에서만 헤더 변경이 반영되지 않고, 처음부터 빌드하면 사라진다
+
+- **증상:** 헤더를 더하거나 지우거나 병합한 뒤의 증분 빌드에서만 이상하다. 바꾼 값이나 매크로가 어떤 소스에서는 옛 값이다. 같은 타입의 크기나 필드 자리가 파일마다 달라서 엉뚱한 값이 나오거나 충돌한다. 링크가 까닭 없이 실패하기도 한다. 새 출력 폴더에 빌드하면 사라진다.
+- **조건:** 정밀 include 검증이 기본인 `on`일 때다. 빌드 끝의 `Include check (on):` 줄로 안다. 이런 결함이 실제 빌드에서 나온 적은 아직 없다. 낡은 오브젝트가 의심될 때 이 원인인지 가려내는 방법이다.
+- **원인:** `on`은 디렉터리의 헤더 이름 목록 대신 번역 단위마다 찾은 헤더가 달라졌는지를 본다. 그 판정이 틀리면 다시 컴파일해야 할 오브젝트를 그대로 쓴다.
+- **확인하는 방법:** 같은 타깃을 같은 출력 폴더에 환경 변수 `ROCKS_INCLUDE_CHECK=shadow`로 한 번 빌드한다(PowerShell: `$env:ROCKS_INCLUDE_CHECK='shadow'`). `on`이 새 판정만으로 다시 쓴 것을 모두 다시 컴파일하고 결과를 견준다. 그래서 평소보다 오래 걸린다. 출력 폴더를 먼저 지우면 확인할 수 없다.
+  - `wrong=`이 0이 아니면 이 결함이다. 로그에 나온 액션과 파일을 남기고 빌드 담당 세션에 알린다. 그때까지 `shadow`로 빌드한다.
+  - `wrong=0`인데 증상이 사라지지 않으면 원인은 다른 곳에 있다.
+- **되돌리는 방법:** 위의 `shadow` 빌드가 낡은 오브젝트도 바로잡는다. `off`도 바로잡지만 무엇이 틀렸는지 알리지 않는다. 그 타깃을 처음부터 다시 컴파일하려면 출력 폴더의 `native-cache.json`을 지운다.
+- **스펙:** [정밀 include 검증 10.6절](../Design/BuildReuse/10-IncludeCheck.ko.md)
+
+### 7.96 처음 보이거나 폭이 바뀐 프레임에만 아래 내용이 밀리거나 잘린다
+
+- **증상:** 세로로 쌓은 내용에서 줄바꿈 글이나 칩 줄의 칸이 한 프레임 동안 너무 높거나 낮다. 그 아래가 밀리거나 잘렸다가 다음 프레임에 맞는다. 화면을 프레임마다 찍으면 보인다.
+- **원인:** `StackPanel`은 부모에게는 그 폭에서 잰 높이를 알리고, 칸을 나눌 때는 앞 측정의 원하는 크기를 썼다.
+- **고침:** 칸을 나눌 때도 자식을 놓을 폭에서 잰다(`Element::MeasureInSlot`).
+- **주의:** 폭에 따라 높이가 바뀌는 요소를 새로 만들면 `MeasureForWidth`를 재정의한다. 재정의하지 않으면 한 프레임 늦게 맞는다. 재정의는 크기만 돌려주고 줄이나 자식 자리를 바꾸지 않는다. 바꾸면 잰 폭과 놓는 폭이 다를 때 배치가 매 프레임 되풀이된다.
+- **스펙:** [UiToolkit 20.19절](../Design/UiToolkit/20-ElementBehavior.ko.md)
+
+### 7.97 클래스의 기본 에셋을 바꾼 뒤 그 클래스를 쓰는 에셋이 열리지 않는다
+
+- **증상:** 컴포넌트나 에셋 클래스의 생성자에서 Soft 참조의 기본값을 바꾸면, 전에 저장한 에디터 패키지가 Dependencies 섹션의 `CorruptPackage`로 열리지 않는다. 파일은 멀쩡하다.
+- **원인:** 의존 목록에는 저장할 때 기본값의 대상이 들어 있다. 로더는 이 목록을 지금 기본값으로 계산한 것과 똑같은지 견줬다.
+- **고침:** 기본값의 지문이 바뀐 타입이 있으면 옛 기본값의 Soft와 EditorOnly 항목은 남아 있어도 받는다. 파일에 적힌 값의 대상과 Hard는 전처럼 맞아야 한다(`CoversDecodedWithStaleDefaults`). 쿠킹 패키지는 전처럼 다시 쿠킹한다.
+- **다시 볼 때:** 기본 에셋을 바꾸면 그 클래스를 쓰는 에셋을 다시 저장한다. 저장하기 전까지 색인의 의존은 옛 대상을 가리켜서, 새 기본 에셋을 다른 것이 가리키지 않으면 쿠킹에서 빠질 수 있다.
+- **스펙:** [AssetSystem 5.8절](../Design/AssetSystem/05.8-DeclaredSubobjects.ko.md)
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -1562,7 +1593,7 @@
 
 - **증상:** 대상 파일이 없는 참조를 가진 객체를 에셋에서 지웠다. 파일에 남는 깨진 참조는 없는데 저장이 계속 거부된다.
 - **원인:** 저장 전 검사(`EditorPackageSet`)가 읽을 수 없는 자리를 모두 "아직 깨져 있다"로 셌다. 지운 객체의 자리도 읽을 수 없는 자리였다.
-- **확인한 방법:** 코드를 읽고 찾았다. 시험 `EditorPackageUnresolved_DestroyedPartAsksAgainWhenRevived`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `EditorPackageUnresolved_DestroyedPartAsksAgainWhenRevived`를 더해 통과를 확인했다.
 - **고침:** `IsObjectGone`을 더해 지운 객체의 자리는 세지 않는다. 자리의 기록은 남긴다. 실행 취소로 객체가 돌아오면 저장이 다시 막히고 원래 대상을 알려 준다.
 - **스펙:** [AssetSystem 7.33절](../Design/AssetSystem/07.33-UnresolvedSave.ko.md)
 
@@ -1571,7 +1602,7 @@
 - **증상:** 삭제의 실행 취소나 생성의 다시 실행이 일부 객체를 되살리지 못한다. 그 뒤 실행 취소와 다시 실행을 되풀이하면, 지워졌어야 할 객체가 남는다.
 - **조건:** 첫째는 증분 회수가 끝나기 전에 실행 취소할 때다. 둘째는 한 편집에서 만들고 지운 객체의 되살리기가 한 번 실패한 뒤다.
 - **원인:** 둘이다. `InspectLifecycle`은 회수를 기다리는 객체와 회수가 끝난 슬롯을 모두 `Retired`로 주는데, 기록은 이것을 회수가 끝난 것으로 보았다. 그리고 한 번 없다고 본 객체를 뒤의 모든 적용에서 건너뛰었다.
-- **확인한 방법:** 코드를 읽고 찾았다. 시험 `SubobjectEdit_UndoDuringDeferredReclaim`과 `SubobjectEdit_FailedRestoreRecovers`를 더했다. 두 시험은 아직 실행하지 않았다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `SubobjectEdit_UndoDuringDeferredReclaim`과 `SubobjectEdit_FailedRestoreRecovers`를 더해 통과를 확인했다.
 - **고침:** `HasRunningReclaim`이 참이면 되살리기 전에 회수를 끝낸다. 객체가 있는지는 적용할 때마다 다시 본다.
 - **스펙:** [RocksStrata 63.3절](../Design/RocksStrata/63-AssetSubobjects.ko.md)
 
@@ -1579,7 +1610,7 @@
 
 - **증상:** 에셋 창에서 값을 고친 뒤 다른 에셋을 임포트, 복제, 고급 복사하거나 새로 만든다. 그러면 고친 창에서 실행 취소를 할 수 없다. 에셋 창이나 레벨을 열다가 실패해도 같다.
 - **원인:** 이 동작들은 패키지를 잠깐 열었다가 닫는다. 닫을 때 부른 `Close`와 `CloseOpened`가 닫기 guard(`AssetEditing`)에 알리고, guard는 무엇이 닫히든 실행 취소 기록을 모두 비운다.
-- **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더했다. 이 시험들은 아직 실행하지 않았다.
+- **확인한 방법:** 코드를 읽고 찾았다. 시험 `AssetUndoKept_*` 넷과 `EditorPackageSave_DiscardOpened`, `EditorPackageSave_OpenedPackages`를 더해 통과를 확인했다.
 - **고침:** 한 호출이 연 패키지는 범위 객체 `OpenedPackages`가 닫는다. 이 객체는 guard에 묻지 않는 `DiscardOpened`를 부른다. 사용자가 볼 수 있는 패키지를 닫을 때는 지금처럼 묻는다. 임포트가 열려 있던 에셋을 직접 고쳤을 때는 앞의 기록이 맞지 않으므로 기록을 비운다(`OnContentReplaced`).
 - **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
 
@@ -1587,7 +1618,7 @@
 
 - **증상:** 열린 에셋을 다시 임포트해 새 출력(예: 새 머티리얼)이 생겼다. 레벨에서 그것을 쓰고, 레벨의 편집과 재임포트를 차례로 실행 취소한다. 그 뒤 레벨의 편집만 다시 하고 저장하면, 새 머티리얼은 저장 물음에 나오지 않고 파일도 생기지 않는다. 레벨을 다시 열면 그 참조가 비어 있다.
 - **원인:** 재임포트를 되돌리는 순간에 아무도 새 출력을 쓰지 않으면 dirty만 껐다. 다른 실행 취소 기록이 나중에 그것을 다시 가리켜도 dirty가 돌아오지 않았다.
-- **확인한 방법:** 리뷰가 찾았고 코드를 읽어 확인했다. 시험 `EditorAssetReimportOpen_KeepsUsedNewOutputs`와 `_KeepsOutputsUsedByFiles`, `_OutputsUsingEachOther`, `_EditedNewOutput`, `_UsedOutputImportedAgain`을 더했다. 이 시험들은 아직 실행하지 않았다.
+- **확인한 방법:** 리뷰가 찾았고 코드를 읽어 확인했다. 시험 `EditorAssetReimportOpen_KeepsUsedNewOutputs`와 `_KeepsOutputsUsedByFiles`, `_OutputsUsingEachOther`, `_EditedNewOutput`, `_UsedOutputImportedAgain`을 더해 통과를 확인했다.
 - **고침:** 되돌린 새 출력을 `EditorPackageInfo::withdrawn`으로 기억한다. 저장할 것인지는 `SyncReferences`가 지금 참조로 다시 정한다. 저장된 파일이 가리키면 계속 저장할 것이다. 저장할 것을 모으는 새 코드는 `dirty`를 읽기 전에 `SyncReferences`를 부른다.
 - **스펙:** [AssetSystem 7.1절 32의 3.2](../Design/AssetSystem/07.32-FirstImport.ko.md)
 
@@ -1595,9 +1626,16 @@
 
 - **증상:** 글꼴 크기를 키우면 이모지의 간격은 벌어지는데 그림은 약 109화소에서 멈춘다. 정해진 크기의 비트맵(strike)만 가진 글꼴이 모두 그렇다.
 - **원인:** strike보다 큰 글자는 atlas에 원래 크기로 넣고 `bitmapRenderScale`만큼 키워 그리기로 되어 있다. `FontText`가 글자를 놓을 때 그 값을 쓰지 않았다. 간격은 셰이핑이 맞게 키우므로 그림만 작았다.
-- **확인한 방법:** 코드를 읽어 찾았다. 시험 `UiWindowHost_FontTextEnlargesBitmapStrikes`를 더했다. 이 시험은 아직 실행하지 않았다.
+- **확인한 방법:** 코드를 읽어 찾았다. 시험 `UiWindowHost_FontTextEnlargesBitmapStrikes`를 더해 통과를 확인했다.
 - **고침:** `PlaceFontBitmap`이 그릴 크기와 bearing에 그 배율을 곱한다. 셰이핑과 배율을 바꿔 다시 놓는 길이 모두 이것을 쓴다.
 - **스펙:** [Font 6장](../Design/Font/06-TextLayoutCore.ko.md)
+
+### 8.28 임포트가 열린 에셋을 덮어썼는데 창이 옛 값을 보인다
+
+- **증상:** 에셋 창을 연 채 다른 에셋을 임포트했고, 그 임포트가 열린 에셋도 함께 고쳤다. 실행 취소 기록은 비었는데 창의 값은 그대로다. 그 에셋을 보이는 다른 창(Font 창이 보이는 FontFace)과 레벨도 마찬가지다. 창을 다시 열면 새 값이 보인다.
+- **원인:** `AssetEditing::OnContentReplaced`가 기록만 비웠다. 그때 나가는 `HistoryChanged`는 내용이 바뀌었다는 통지가 아니어서 문서 revision이 오르지 않았다.
+- **고침:** 비운 뒤 `TransactionHistory::NoteReplaced(id)`로 그 패키지를 실은 `Unrecorded`를 낸다. 시험은 `AssetUndoKept_ImportEditsOpenAsset`이다.
+- **스펙:** [RocksStrata 19.5절](../Design/RocksStrata/19-EditDocuments.ko.md)
 
 ## 3. 항목을 더하는 방법
 

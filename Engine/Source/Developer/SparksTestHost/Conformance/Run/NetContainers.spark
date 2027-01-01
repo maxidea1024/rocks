@@ -1,0 +1,240 @@
+struct Item {
+    var Id: int = 0;
+    var Count: int = 0;
+}
+
+class Bag : ScriptableComponent {
+    @net let Items = NetArray<Item>();
+    @net(MaxCount: 3) let Order = NetList<string>();
+    @net(MaxCount: 2) let Score = NetMap<string, int>();
+    @net(MaxCount: 2) let Marks = NetSet<int>();
+    @net let Near = NetArray<Actor>();
+
+    fn Fill() {
+        Items.Add(Item(Id: 1, Count: 10));
+        Items.Add(Item(Id: 2, Count: 20));
+        Items.Add(Item(Id: 3, Count: 30));
+    }
+
+    fn Touch() {
+        Items[1].Count += 1;
+    }
+
+    fn RemoveFirst() {
+        Items.RemoveAt(0);
+    }
+
+    fn CancelOut() {
+        Items.Add(Item(Id: 9));
+        Items.RemoveAt(Items.Count - 1);
+    }
+
+    fn Replace() {
+        Items.RemoveAt(0);
+        Items.Add(Item(Id: 8, Count: 80));
+        Items[0].Count = 0;
+    }
+
+    fn SameValue() {
+        if (let held = Items[0]) {
+            Items[0] = held;
+        }
+    }
+
+    fn ClearItems() {
+        Items.Clear();
+    }
+
+    fn Line(text: string) {
+        Order.Add(text);
+    }
+
+    fn First(text: string) {
+        Order.Insert(0, text);
+    }
+
+    fn DropLine(text: string): bool {
+        return Order.Remove(text);
+    }
+
+    fn SetScore(name: string, value: int) {
+        Score[name] = value;
+    }
+
+    fn PutBack(name: string) {
+        if (let value = Score[name]) {
+            _ = Score.Remove(name);
+            Score[name] = value;
+        }
+    }
+
+    fn Mark(value: int): bool {
+        return Marks.Add(value);
+    }
+
+    fn Unmark(value: int): bool {
+        return Marks.Remove(value);
+    }
+
+    fn Meet(other: Actor) {
+        Near.Add(other);
+    }
+
+    fn Lose(other: Actor) {
+        Near.Add(other);
+        other.RequestDestroy();
+    }
+
+    fn Part() {
+        Near.Clear();
+    }
+
+    fn Sum(): int {
+        var total = 0;
+        for (item in Items) {
+            total += item.Count;
+        }
+
+        for (_, value in Score) {
+            total += value;
+        }
+
+        for (value in Marks) {
+            total += value;
+        }
+
+        return total;
+    }
+
+    on Items.ItemAdded(item: Item) {
+        Log.Info("added ${item.Id}");
+    }
+
+    on Items.ItemChanged(item: Item) {
+        Log.Info("changed ${item.Id} ${item.Count}");
+    }
+
+    on Items.ItemRemoved(item: Item) {
+        Log.Info("removed ${item.Id} ${item.Count}");
+    }
+
+    on Items.Changed() {
+        Log.Info("items");
+    }
+
+    on Items.Reset() {
+        Log.Info("reset ${Items.Count}");
+    }
+
+    on Order.ItemRemoved(text: string) {
+        Log.Info("line removed ${text}");
+    }
+
+    on Order.ItemAdded(text: string) {
+        Log.Info("line ${text}");
+    }
+
+    on Score.ItemAdded(name: string, value: int) {
+        Log.Info("score ${name} ${value}");
+    }
+
+    on Score.ItemChanged(name: string, value: int) {
+        Log.Info("score now ${name} ${value}");
+    }
+
+    on Score.ItemRemoved(name: string) {
+        Log.Info("score removed ${name}");
+    }
+
+    on Marks.ItemAdded(value: int) {
+        Log.Info("mark ${value}");
+    }
+
+    on Marks.ItemRemoved() {
+        Log.Info("mark removed");
+    }
+
+    on Near.ItemAdded(other: Actor?) {
+        Log.Info("near ${other != null}");
+    }
+
+    on Near.ItemRemoved(other: Actor?) {
+        Log.Info("far ${other != null}");
+    }
+}
+
+class Viewer : ScriptableComponent {
+    var Target: Bag?;
+
+    fn Watch(bag: Bag?) {
+        Target = bag;
+    }
+
+    on Target.Items.ItemAdded(item: Item) {
+        Log.Info("viewer added ${item.Id}");
+    }
+
+    on Target.Items.Reset() {
+        Log.Info("viewer reset");
+    }
+}
+
+class Starter : ScriptableComponent {
+    @net let Items = NetArray<int>();
+
+    on Awake() {
+        if (Owner.HasAuthority) {
+            Items.Add(1);
+        }
+    }
+
+    on Enable() {
+        if (Owner.HasAuthority) {
+            Items.Add(2);
+        }
+    }
+
+    on Disable() {
+        if (Owner.HasAuthority) {
+            Items.Add(3);
+        }
+    }
+
+    on Items.ItemAdded(item: int) {
+        Log.Info("starter ${item}");
+    }
+
+    fn Push(item: int) {
+        Items.Add(item);
+    }
+}
+
+class Crowd : ScriptableComponent {
+    @net(MaxCount: 5000) let Items = NetArray<int>();
+    @net let Few = NetList<bool>();
+    var Added = 0;
+
+    fn Fill(count: int) {
+        for (index in 0..<count) {
+            Items.Add(index);
+        }
+    }
+
+    fn Clear() {
+        Items.Clear();
+    }
+
+    fn FillFew(count: int) {
+        for (_ in 0..<count) {
+            Few.Add(true);
+        }
+    }
+
+    on Items.ItemAdded(item: int) {
+        Added += item;
+    }
+
+    on Items.Reset() {
+        Log.Info("crowd reset ${Items.Count}");
+    }
+}

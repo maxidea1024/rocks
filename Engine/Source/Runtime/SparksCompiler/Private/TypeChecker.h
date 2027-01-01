@@ -2,6 +2,7 @@
 
 #include <Core/Text/Json.h>
 
+#include "LanguageNames.h"
 #include "NameBinder.h"
 #include "TypeFacts.h"
 
@@ -222,6 +223,11 @@ private:
     // package가 dependency에 (전이로) 의존하는지다.
     bool DependsOn(uint32 package, uint32 dependency) noexcept;
     bool HasChanged(uint32 field) const noexcept;
+    // 필드 field의 이벤트 이름 name이 원소 이벤트(`ItemAdded` 등, SL 14.5절)이면 그 종류다. 표준
+    // 복제 컨테이너 필드에만 있다.
+    BytecodeElementEvent ElementEventOf(uint32 field, StringView name) const noexcept;
+    // 검사를 마친 handler 경로의 원소 이벤트 종류다(다른 이벤트는 None).
+    BytecodeElementEvent HandlerElementEvent(uint32 module, uint32 path) const noexcept;
     // handler 경로 마디 segment가 이벤트 멤버가 있는 prelude 값(`CVars`)인지다. 그 원천의
     // `Changed`는 필드 바뀜이 아니라 언어 이벤트다(21-EI5d 25.6절 d3-D1).
     bool IsPreludeEventSource(uint32 module, uint32 segment) const noexcept;
@@ -310,6 +316,19 @@ private:
                         NetFieldAttribute& out) noexcept;
     void CheckRpcArguments(const CheckContext& context, uint32 attribute,
                            Span<const uint32> arguments) noexcept;
+    // `@rpc` 인자의 값이다(쓰지 않은 칸은 기본값). validator는 검증 함수의 이름이다. readable이
+    // false면 읽지 못한 값이 있다(검사가 이미 알렸다).
+    struct RpcFunctionAttribute {
+        BytecodeRpcTarget target = BytecodeRpcTarget::Server;
+        bool reliable = false;
+        bool skipOwner = false;
+        bool readable = true;
+        double rateLimit = 0.0;
+        uint32 burst = 0;
+        StringView validator;
+    };
+    // 함수(재정의면 처음 선언)의 `@rpc` 인자를 out에 읽는다. RPC가 아니면 false다.
+    bool RpcAttributeOf(uint32 function, RpcFunctionAttribute& out) noexcept;
     // 함수 선언의 `@rpc(Server, Validate: F)`에서 이름 F의 노드다(없으면 NoNode).
     uint32 RpcValidateArgument(uint32 module, uint32 function) const noexcept;
 
@@ -408,6 +427,9 @@ private:
     uint32 OverriddenEngineFunction(uint32 function) const noexcept;
     // 재정의 사슬이 schema `const` 엔진 함수에 닿는지다(const 재정의 문맥 — 33.8.6).
     bool OverridesConstEngineFunction(uint32 function) const noexcept;
+    // 함수에 적용되는 `@rpc` attribute 노드와 그 모듈이다. 재정의는 처음 선언의 것이다. RPC가
+    // 아니면 NoNode다.
+    uint32 RpcAttribute(uint32 function, uint32& module) const noexcept;
     // `@rpc` 함수의 대상 접두 이름(`Server` 등)이다. 재정의는 기반의 것을 잇는다. RPC가 아니면
     // 빈 글자, 대상을 모르면 "?".
     StringView RpcTarget(uint32 function) const noexcept;
@@ -436,10 +458,10 @@ private:
         NetStructState state = NetStructState::Unknown; // netStructs_의 기억 표지
         uint32 culprit = NoType;                        // obstacle을 만든 타입
     };
-    bool IsNetContainer(uint32 value) const noexcept;
     bool IsNetKey(uint32 type) const noexcept;
     // null을 스스로 나타내는 참조인지다(`T?`여도 따로 보내는 bit가 없다).
     bool IsNullableReference(uint32 value) const noexcept;
+    // 표준 복제 컨테이너는 기록 하나의 크기를 돌려준다(전체는 CheckNetCollection).
     // count는 type이 컨테이너일 때의 원소 상한, textBytes는 문자열 하나의 byte 상한이다.
     // predicted는 `Predicted` 필드 안인지다(엔진이 실수를 온전한 정밀도로 둔다 — struct 멤버까지
     // 이어진다).
@@ -455,7 +477,16 @@ private:
     // 저장 가능 판정을 지난 `@net` 필드의 모양(S1002)과 컨테이너 크기(S1012)다.
     void CheckNetField(const CheckContext& context, uint32 declaration, uint32 at,
                        uint32 type) noexcept;
-    // 클래스 사슬의 `@net` 필드 수와 그룹 수다(S1012 — 넘게 만든 클래스에서 한 번).
+    // 표준 복제 컨테이너 필드의 원소 하나와 전체의 크기다(S1012).
+    void CheckNetCollection(const CheckContext& context, uint32 at, uint32 type,
+                            const NetFieldAttribute& attribute, bool readable) noexcept;
+    // 표준 복제 컨테이너 필드가 빈 생성식으로 시작하지 않는다(S1011).
+    void ReportNetStart(const CheckContext& context, uint32 at, uint32 type) noexcept;
+    // 표준 복제 컨테이너를 쓸 수 있는 자리(S1011 — CheckNetContainers.cpp)다.
+    void CheckNetContainers(uint32 module) noexcept;
+    // RPC 매개변수에 든 컨테이너의 크기다(S1012 — ScriptRuntime 58장 rp-D13).
+    void CheckRpcArgumentSize(const CheckContext& context, uint32 at, uint32 type) noexcept;
+    // 클래스 사슬의 `@net` 필드 수와 그룹 수, `@rpc` 함수 수다(S1012 — 넘게 만든 클래스에서 한 번).
     void CheckNetClassLimits(const CheckContext& context, uint32 symbol) noexcept;
     // 권한 시험(`Owner.HasAuthority`, Actor의 `HasAuthority`, 그것을 한 항으로 둔 `&&`)인지다.
     bool IsAuthorityTest(uint32 module, uint32 expression) const noexcept;
@@ -584,6 +615,15 @@ private:
     bool IsEnumType(uint32 type) const noexcept;
     bool IsVector(uint32 type) const noexcept;
     bool IsLanguage(uint32 type, StringView name) const noexcept;
+    // 컨테이너 타입의 모양이다(`?` 여부는 보지 않는다. 다른 타입은 kind가 None이다).
+    CollectionInfo CollectionOf(uint32 type) const noexcept;
+    bool IsCollection(uint32 type) const noexcept {
+        return CollectionOf(type).kind != CollectionKind::None;
+    }
+    // 원소마다 복제하는 컨테이너(`NetArray<T>` 등)인지다.
+    bool IsNetCollection(uint32 type) const noexcept {
+        return CollectionOf(type).net;
+    }
     bool IsDerived(uint32 type, uint32 base) const noexcept;
     bool IsAssignable(uint32 from, uint32 to) noexcept;
     bool IsEquatable(uint32 type) const noexcept;
@@ -689,6 +729,11 @@ private:
     void ReportMismatch(const CheckContext& context, uint32 node, uint32 from, uint32 to) noexcept;
 
     // ---- 멤버·호출(CheckCalls.cpp) ----
+    // 후위 사슬 spine(바깥 → 안쪽)의 spine[at - 1]이 container의 원소를 읽어 그 안을 쓰는지다: 대입
+    // 대상이거나 변경 메서드의 수신자이고, 원소부터 값 타입만 지난다(SL 4.4절). 쓰는 경로의
+    // 원소는 있어야 하므로(없으면 IndexOutOfRange) `T?`가 아니라 T로 이어진다.
+    bool WritesInsideElement(const CheckContext& context, Span<const uint32> spine, usize at,
+                             uint32 container) noexcept;
     // 받는 값을 검사한 뒤의 멤버 판정이다(CheckPostfix가 사슬마다 부른다).
     ExpressionValue MemberOf(const CheckContext& context, uint32 node,
                              const ExpressionValue& receiver) noexcept;
@@ -810,6 +855,8 @@ private:
     // 지금 Check하는 이름이 `?.` 아닌 멤버 읽기의 받는 쪽인지다(CheckPostfix가 잎 이름 하나에만
     // 세운다 — 문맥 `Time`은 그 자리에서만 쓴다, 3.10절·ScriptRuntime 22장 e-D1).
     bool memberReceiver_ = false;
+    // 검사 중인 대입의 대상 노드다(`Items[0].Count = 1` — WritesInsideElement).
+    uint32 writeTarget_ = NoNode;
     // 확장 이벤트 심볼(심볼 번호 순)이다.
     Array<uint32> extensionEvents_;
     // 효과 분석(3.13절)의 본문·자리와 함수 심볼 → 본문 번호(NoLocalIndex 없음)다.

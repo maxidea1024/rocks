@@ -9,7 +9,7 @@ Progress.Load(#1) -> suspended (23 steps)
 load #2 #3 -> ok
 advance 0 -> ok (0 suspended)
   host release #2
-  resume #1 Progress.Load -> ok (7 steps)
+  resume #1 Progress.Load -> ok (8 steps)
   log info "loaded"
 fields #1 -> Progress(Data: #3)
 Progress.Store(#1) -> suspended (9 steps)

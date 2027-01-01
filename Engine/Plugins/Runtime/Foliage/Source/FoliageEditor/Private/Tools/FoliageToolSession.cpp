@@ -271,6 +271,11 @@ void FoliageToolSession::Tick(const FoliageToolInput& input) noexcept {
     if (isPressed_) {
         brush_.SetHeld(input);
         brush_.Stamp();
+        if (brush_.IsActive()) {
+            // 누르고 있는 동안에도 팔레트의 수가 는다(UE). 세지 못해도 뗀 뒤에 다시 센다.
+            (void)context_.types.RecountPlaced();
+        }
+
         StampLasso();
     }
 

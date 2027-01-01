@@ -171,11 +171,11 @@ internal sealed class IncrementalStore
         // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
         IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
         bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
-        if (refreshed || migrated || !listed)
+        if (refreshed || migrated)
         {
+            // Key는 컴파일한 때의 값으로 둔다. 지금 값으로 고치면 새 판정이 틀렸을 때 shadow나 off로 되돌려도 낡은 출력이 남는다(10.5절).
             actions[action.Id] = cached with
             {
-                Key = keys.Listing,
                 Outputs = verified,
                 PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
                 Includes = migrated ? taken : cached.Includes
@@ -290,18 +290,27 @@ internal sealed class IncrementalStore
 internal static class AtomicFiles
 {
     // 같은 디렉터리에서 replace한다. 실패한 compiler의 임시 출력은 이 경로에 도달하지 않는다.
-    public static void Write(string path, string content) => Write(path, content, (_, action) => action());
+    public static void Write(string path, string content) => Write(path, Text(content), (_, action) => action());
 
     // 다른 프로그램이 흔히 읽는 파일에 쓴다: 공유 위반이면 정해진 횟수로 짧게 다시 시도한다(SharingRetry). wait는 시험이 바꾼다.
-    public static void WriteShared(string path, string content, Action<TimeSpan>? wait = null) =>
+    public static void WriteShared(string path, string content, Action<TimeSpan>? wait = null) => WriteShared(path, Text(content), wait);
+
+    public static void WriteShared(string path, Utf8Content content, Action<TimeSpan>? wait = null) =>
         Write(path, content, (file, action) => SharingRetry.Run(file, action, wait ?? Thread.Sleep));
 
+    private static Utf8Content Text(string content)
+    {
+        var text = new Utf8Content();
+        text.Append(content);
+        return text;
+    }
+
     // access는 path를 열거나 바꾸는 일을 감싼다. 임시 파일은 한 번만 쓴다.
-    private static void Write(string path, string content, Action<string, Action> access)
+    private static void Write(string path, Utf8Content content, Action<string, Action> access)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         bool same = false;
-        access(path, () => same = File.Exists(path) && File.ReadAllText(path) == content);
+        access(path, () => same = content.EqualsFile(path));
         if (same)
         {
             return;
@@ -310,7 +319,11 @@ internal static class AtomicFiles
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, content, new UTF8Encoding(false));
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                content.WriteTo(stream);
+            }
+
             access(path, () => FileReplace.Move(temporary, path));
         }
         finally

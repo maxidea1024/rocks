@@ -81,6 +81,8 @@ struct ScriptFieldRecord {
     bool hostValueRequired = false;
     bool elementHostValueRequired = false;
     bool keyHostValueRequired = false;
+    // 원소마다 ID를 가진 목록(`NetArray`·`NetList`)인지다(56장 7b-D29 — 엔진 값 종류는 Array).
+    bool elementIds = false;
 };
 
 // Sparks 태그 필드의 종류다(18장 22.5절 a2-D5): `Tag`(Scalar 1 — 이름 번호, 없음이 없다),

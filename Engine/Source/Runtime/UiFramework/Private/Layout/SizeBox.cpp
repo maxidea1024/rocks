@@ -110,6 +110,17 @@ Vec2 SizeBox::MeasureForWidth(float width) noexcept {
                 math::Clamp(heightOverride_ ? overrideSize_.y : size.y, minimum_.y, maximum_.y));
 }
 
+Vec2 SizeBox::MeasureFillingWidth(float width) noexcept {
+    Element* child = ChildAt(0);
+    if (!child || child->GetVisibility() == Visibility::Collapsed) {
+        return GetDesiredSize();
+    }
+
+    const Vec2 size = child->MeasureInSlot(width);
+    return Vec2(math::Clamp(widthOverride_ ? overrideSize_.x : size.x, minimum_.x, maximum_.x),
+                math::Clamp(heightOverride_ ? overrideSize_.y : size.y, minimum_.y, maximum_.y));
+}
+
 Result<void> SizeBox::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     Element* child = ChildAt(0);

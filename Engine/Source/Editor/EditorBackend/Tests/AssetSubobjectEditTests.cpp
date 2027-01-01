@@ -84,6 +84,39 @@ bool HasDeclaredLevel(SubobjectScene& scene, ObjectHandle declared, int32 level)
         [&](EditableSubobjectPart& value) noexcept { return value.level == level; });
 }
 
+// 저장한 파일을 새 집합으로 읽어, 대표 에셋 아래 name이 선언으로 가진 객체의 level을 준다. 선언으로
+// 생긴 객체가 없으면 -1이다.
+int32 DeclaredLevelInFile(SubobjectScene& scene, StringView name) noexcept {
+    EditorPackageSet reader(scene.env.allocator, SaveConfig(scene.env, scene.project, scene.hooks));
+    if (!scene.project.Rebuild() || !reader.Initialize() || !reader.Open(FixedId(OwnerId))) {
+        return -1;
+    }
+
+    ObjectRegistry& registry = reader.Registry();
+    auto part = registry.FindChild(reader.Access(), RepresentativeOf(reader, OwnerId), name);
+    if (!part) {
+        return -1;
+    }
+
+    ObjectHandle declared{};
+    (void)WithBorrow<EditableSubobjectWithPart>(registry, part.Value(),
+                                                [&](EditableSubobjectWithPart& value) noexcept {
+                                                    declared = value.part.Handle();
+                                                    return true;
+                                                });
+    auto origin = registry.GetOrigin(reader.Access(), declared);
+    int32 level = -1;
+    if (origin && origin.Value() == ObjectOrigin::ClassSubobject) {
+        (void)WithBorrow<EditableSubobjectPart>(registry, declared,
+                                                [&](EditableSubobjectPart& value) noexcept {
+                                                    level = value.level;
+                                                    return true;
+                                                });
+    }
+
+    return level;
+}
+
 } // namespace
 
 // 만들기: 같은 편집의 목록 넣기와 함께 왕복한다. 선언 subobject도 함께 생긴다.
@@ -754,25 +787,29 @@ TEST(AssetSubobjectEdit_DeclaredObjectsFollowTheirOwner) {
     }
 }
 
-// 패키지는 선언 subobject를 아직 쓰지 못한다. 조용히 빼고 저장하지 않고 거부하며, 파일과 연 에셋은
-// 그대로다. 지우면 다시 저장된다.
-TEST(AssetSubobjectEdit_SaveRefusesDeclaredObjects) {
+// 타입이 선언한 객체를 가진 하위 객체도 저장된다. 값까지 파일에 있고, 만들기를 되돌리고 다시 하는
+// 것이 저장에 그대로 나타난다.
+TEST(AssetSubobjectEdit_SavesDeclaredObjects) {
     AssetEnv env;
     REQUIRE(env.Ready());
     SubobjectScene scene(env);
     REQUIRE(scene.Start());
-    REQUIRE(!scene.Add("Plain").IsNull() && scene.Save());
     const ObjectHandle part = scene.Add<EditableSubobjectWithPart>("Part");
     REQUIRE(!part.IsNull());
     const ObjectHandle declared = DeclaredOf(scene, part);
-    REQUIRE(!declared.IsNull());
-    CHECK(ErrorOf(scene.Save()) == ErrorCode::InvalidArgument);
-    CHECK(scene.Info().dirty && scene.IsAlive(part) && scene.IsAlive(declared));
-    CHECK(scene.InFile("Plain") && !scene.InFile("Part"));
-
-    REQUIRE(scene.Remove(part));
+    REQUIRE(!declared.IsNull() && SetDeclaredLevel(scene, declared, FilledLevel));
     REQUIRE(scene.Save());
-    CHECK(!scene.Info().dirty && scene.InFile("Plain") && !scene.InFile("Part"));
+    CHECK(!scene.Info().dirty);
+    CHECK(DeclaredLevelInFile(scene, "Part") == FilledLevel);
+
+    REQUIRE(scene.History().Undo());
+    REQUIRE(scene.Save());
+    CHECK(!scene.InFile("Part"));
+
+    REQUIRE(scene.History().Redo());
+    CHECK(scene.IsAlive(part) && DeclaredOf(scene, part) == declared);
+    REQUIRE(scene.Save());
+    CHECK(DeclaredLevelInFile(scene, "Part") == FilledLevel);
 }
 
 // 만들기와 지우기의 할당을 하나씩 실패시킨다. 실패하면 앞 상태 그대로다.
