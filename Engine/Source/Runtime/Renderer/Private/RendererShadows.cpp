@@ -202,6 +202,12 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
                                   cascades[cascade], shadowSettings_);
             setup.unbuiltCasters = rule.unbuiltCasters;
             setup.forMaskedViews = rule.usesMask;
+            // 캐시는 카메라가 조금 돌아도 저장한 그림자를 다시 쓴다. 그래서 캐시를 켠 단은 지금
+            // 화면에 보이는 곳으로 좁히지 않는다.
+            if (!shadowSettings_.cache.csmCaching) {
+                SetCascadeReceiverPlanes(setup);
+            }
+
             if (auto pushed = PushShadowView(setup, firstView); !pushed) {
                 return pushed;
             }

@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -180,7 +181,13 @@ struct CsmCascade {
     // world 공간 단 경계 구다.
     Vec3d center;
     double radius = 1.0;
+    // 이 단이 덮는 카메라 절두체 구간의 world 꼭짓점이다. 앞 넷이 가까운 면, 뒤 넷이 먼 면이고
+    // 면마다 오른쪽 위, 오른쪽 아래, 왼쪽 위, 왼쪽 아래 순서다.
+    Vec3d corners[8];
 };
+
+// 카메라 절두체를 광원 쪽으로 늘린 볼록 영역의 평면 수 상한이다(광원을 등진 면과 윤곽선 면).
+inline constexpr uint32 MaxShadowReceiverPlanes = 12;
 
 enum class ShadowViewKind : uint8 {
     Cascade,
@@ -251,6 +258,11 @@ struct ShadowViewSetup {
     float fadeAlpha = 1.0f;
     // cascade 분할(view 깊이)이다. VoxelSun은 center·radius만 쓴다(창 외접구 — snap 전 중심).
     CsmCascade cascade;
+    // 그림자를 받는 곳을 광원 쪽으로 늘린 볼록 영역이다(normal은 안쪽, world). 이 밖의 물체는
+    // 타일 안에 있어도 화면에 그림자를 드리우지 못한다. 0개면 타일 전체가 받는다
+    // (SetCascadeReceiverPlanes).
+    Plane<double> receiverPlanes[MaxShadowReceiverPlanes];
+    uint32 receiverPlaneCount = 0;
     // atlas 타일 왼쪽 위(texel)와 배치 여부다.
     uint32 atlasX = 0;
     uint32 atlasY = 0;
@@ -369,6 +381,11 @@ ROCKS_RENDERER_API ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& ligh
                                                      uint32 viewIndex, uint32 cascadeIndex,
                                                      const CsmCascade& cascade,
                                                      const ShadowSettings& settings) noexcept;
+
+// cascade의 receiverPlanes를 cascade.corners와 광원 축으로 채운다(UE ComputeShadowCullingVolume).
+// 단의 타일은 경계 구를 덮는 정사각형이라 카메라가 보지 않는 곳이 넓다. 거기에만 그림자를 드리우는
+// 물체를 그리지 않게 한다. ComputeCsmCascades가 준 단으로 만든 view에 부른다.
+ROCKS_RENDERER_API void SetCascadeReceiverPlanes(ShadowViewSetup& setup) noexcept;
 
 // voxel 전용 태양 그림자 view다(Renderer 36.6e절 BW5e — VoxelSun). camera의 clipmap 단계 level 창
 // (VoxelPageOf(camera) − P/2 페이지부터 P 페이지)의 외접구를 덮는 직교 투영이다: 반폭 R = 창 한 변
@@ -498,7 +515,8 @@ ROCKS_RENDERER_API double ShadowLinearDepth(const ShadowViewSetup& setup,
                                             const Vector4<double>& clip) noexcept;
 
 // world bounds 구(center, radius)가 그림자 view의 caster 볼륨과 겹치는가(보수 판정 — 26.5절):
-// cascade는 광원 쪽으로 무한히 늘린 각기둥, spot·point 면은 border까지 넓힌 frustum.
+// cascade는 광원 쪽으로 무한히 늘린 각기둥(receiverPlanes가 있으면 그 안만), spot·point 면은
+// border까지 넓힌 frustum.
 ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
                                              double radius) noexcept;
 

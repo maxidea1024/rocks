@@ -492,6 +492,75 @@ TEST(ShadowSetup_CasterOverlapIsConservative) {
         cascade, cascade.origin + cascade.axisZ * (cascade.depthRange + 100.0), 10.0));
 }
 
+// 받는 곳으로 좁힌 판정: 카메라 절두체 안의 점에 그림자를 드리울 수 있는 구는 언제나 남고, 타일
+// 안이지만 절두체에 드리우지 못하는 구는 빠진다. 광원이 카메라 축이나 옆면과 나란한 때도 본다.
+TEST(ShadowSetup_CascadeReceiverPlanes) {
+    const ShadowSettings settings;
+    const render::RenderView view = PerspectiveView(Vec3d(1000.0, -2000.0, 300.0), 0.0);
+    const Vec3d directions[] = {Vec3d(0.3, 0.2, -1.0), Vec3d(1.0, 0.0, 0.0),
+                                Vec3d(-1.0, 0.0, 0.0), Vec3d(0.0, 0.0, -1.0),
+                                Vec3d(0.0, 1.0, 0.0),  Vec3d(0.7, -0.7, -0.1)};
+    uint32 seed = 777;
+    const auto next = [&seed]() noexcept {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+    };
+    CsmCascade cascades[render::MaxShadowCascades];
+    for (const Vec3d& direction : directions) {
+        const RenderLightDesc sun = Sun();
+        REQUIRE(render::ComputeCsmCascades(view, sun, settings, cascades) == 4);
+        for (uint32 index = 0; index < 4; ++index) {
+            ShadowViewSetup setup =
+                render::MakeCascadeShadow(sun, 0, 0, index, cascades[index], settings);
+            // 광원 축을 direction으로 바꾼다.
+            const Vec3d axisZ = direction.NormalizedOr(Vec3d(0.0, 0.0, -1.0));
+            const Vec3d side =
+                math::Abs(axisZ.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+            setup.axisZ = axisZ;
+            setup.axisX = Cross(side, axisZ).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+            setup.axisY = Cross(axisZ, setup.axisX);
+            setup.origin = setup.cascade.center;
+            ShadowViewSetup whole = setup;
+            render::SetCascadeReceiverPlanes(setup);
+            CHECK(setup.receiverPlaneCount > 0 &&
+                  setup.receiverPlaneCount <= render::MaxShadowReceiverPlanes);
+            const Vec3d(&corners)[8] = setup.cascade.corners;
+            uint32 rejected = 0;
+            for (uint32 sample = 0; sample < 1000; ++sample) {
+                // 절두체 안의 점: 가까운 면과 먼 면의 같은 자리를 잇는다.
+                const double u = next();
+                const double v = next();
+                const double depth = next();
+                Vec3d ends[2];
+                for (uint32 end = 0; end < 2; ++end) {
+                    const Vec3d top = corners[end * 4] * (1.0 - u) + corners[end * 4 + 2] * u;
+                    const Vec3d bottom =
+                        corners[end * 4 + 1] * (1.0 - u) + corners[end * 4 + 3] * u;
+                    ends[end] = top * (1.0 - v) + bottom * v;
+                }
+
+                const Vec3d receiver = ends[0] * (1.0 - depth) + ends[1] * depth;
+                const double radius = next() * setup.halfWidth * 0.05;
+                // 빛을 거슬러 간 곳에서 radius 안만큼 옆으로 비켜 있어도 그 점을 가릴 수 있다.
+                const Vec3d caster = receiver - axisZ * (next() * setup.halfWidth * 3.0) +
+                                     setup.axisX * (radius * (next() * 1.4 - 0.7)) +
+                                     setup.axisY * (radius * (next() * 1.4 - 0.7));
+                CHECK(render::ShadowCasterOverlaps(setup, caster, radius));
+
+                const Vec3d anywhere = setup.origin +
+                                       setup.axisX * ((next() * 2.0 - 1.0) * setup.halfWidth) +
+                                       setup.axisY * ((next() * 2.0 - 1.0) * setup.halfWidth) -
+                                       axisZ * (next() * setup.halfWidth);
+                CHECK(render::ShadowCasterOverlaps(whole, anywhere, 1.0));
+                rejected += render::ShadowCasterOverlaps(setup, anywhere, 1.0) ? 0u : 1u;
+            }
+
+            // 타일의 정사각형은 절두체의 그림자보다 늘 넓다.
+            CHECK(rejected > 100);
+        }
+    }
+}
+
 // atlas: 겹침 없음·크기 안, 2의 거듭제곱 한 변, 넘치면 뒤(낮은 우선)부터 반씩 강등, 최소 아래면
 // 생략, point 면 여섯은 함께.
 TEST(ShadowSetup_AtlasPacking) {

@@ -282,7 +282,7 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
 
         // UE GetShadowSplitBoundsDepthRange(원근 분기).
         const double boundsNear = nearOverride && index + 1 == count ? nearPlane : splitNear;
-        Vec3d corners[8];
+        Vec3d(&corners)[8] = cascade.corners;
         const double depths[2] = {boundsNear, splitFar};
         for (uint32 side = 0; side < 2; ++side) {
             const double depth = depths[side];
@@ -359,6 +359,59 @@ ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
     setup.fadeAlpha = 1.0f;
     ApplyShadowResolution(light, settings, setup);
     return setup;
+}
+
+void SetCascadeReceiverPlanes(ShadowViewSetup& setup) noexcept {
+    // UE ComputeShadowCullingVolume(DirectionalLightComponent.cpp:108). 면은 가까운 면, 왼쪽,
+    // 오른쪽, 위, 아래, 먼 면 순서이고 꼭짓점 셋으로 정한다.
+    constexpr uint32 FaceCount = 6;
+    constexpr uint32 EdgeCount = 12;
+    constexpr uint8 FaceCorners[FaceCount][3] = {{3, 2, 0}, {7, 6, 2}, {0, 4, 5},
+                                                 {2, 6, 4}, {5, 7, 3}, {4, 6, 7}};
+    // 모서리마다 만나는 두 면과 양 끝 꼭짓점이다.
+    constexpr uint8 EdgeFaces[EdgeCount][2] = {{0, 2}, {0, 4}, {0, 1}, {0, 3}, {2, 3}, {4, 2},
+                                               {1, 4}, {3, 1}, {2, 5}, {4, 5}, {1, 5}, {3, 5}};
+    constexpr uint8 EdgeCorners[EdgeCount][2] = {{0, 1}, {1, 3}, {3, 2}, {2, 0}, {0, 4}, {1, 5},
+                                                 {3, 7}, {2, 6}, {4, 5}, {5, 7}, {7, 6}, {6, 4}};
+    const Vec3d(&corners)[8] = setup.cascade.corners;
+    Vec3d middle;
+    for (const Vec3d& corner : corners) {
+        middle = middle + corner * 0.125;
+    }
+
+    setup.receiverPlaneCount = 0;
+    // 절두체의 가운데가 안쪽이 되도록 방향을 맞춰 넣는다. 납작해서 평면을 만들 수 없으면 넣지
+    // 않는다(판정이 느슨해질 뿐이다).
+    const auto add = [&](const Vec3d& point, const Vec3d& normal) noexcept {
+        auto plane = Plane<double>::TryFromPointNormal(
+            point, Dot(normal, middle - point) < 0.0 ? normal * -1.0 : normal);
+        if (plane && setup.receiverPlaneCount < MaxShadowReceiverPlanes) {
+            setup.receiverPlanes[setup.receiverPlaneCount++] = plane.Value();
+        }
+    };
+
+    bool facesAway[FaceCount];
+    for (uint32 face = 0; face < FaceCount; ++face) {
+        const Vec3d& point = corners[FaceCorners[face][0]];
+        Vec3d normal =
+            Cross(corners[FaceCorners[face][1]] - point, corners[FaceCorners[face][2]] - point);
+        if (Dot(normal, middle - point) < 0.0) {
+            normal = normal * -1.0;
+        }
+
+        // 안쪽 normal이 빛을 거스르면 빛이 그 면으로 나간다. 그 너머는 그림자를 받지 않는다.
+        facesAway[face] = Dot(normal, setup.axisZ) < 0.0;
+        if (facesAway[face]) {
+            add(point, normal);
+        }
+    }
+
+    for (uint32 edge = 0; edge < EdgeCount; ++edge) {
+        if (facesAway[EdgeFaces[edge][0]] != facesAway[EdgeFaces[edge][1]]) {
+            const Vec3d& start = corners[EdgeCorners[edge][0]];
+            add(start, Cross(corners[EdgeCorners[edge][1]] - start, setup.axisZ));
+        }
+    }
 }
 
 ShadowViewSetup MakeVoxelSunShadow(const RenderLightDesc& light, uint32 lightRow, uint32 viewIndex,
@@ -764,8 +817,21 @@ bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
     if (IsOrthographicShadow(setup.kind)) {
         // 타일 전체(border 포함)가 덮는 반폭 R/scale, 광원 쪽(−Z)은 무한하다.
         const double half = setup.halfWidth / scale;
-        return math::Abs(x) <= half + slack && math::Abs(y) <= half + slack &&
-               z <= setup.depthRange + slack;
+        if (math::Abs(x) > half + slack || math::Abs(y) > half + slack ||
+            z > setup.depthRange + slack) {
+            return false;
+        }
+
+        // 받는 곳의 가장자리도 필터가 읽는 이웃 texel까지 그려야 한다.
+        const double filter =
+            2.0 * setup.halfWidth / math::Max(setup.innerResolution, 1u) * ShadowBorder;
+        for (uint32 plane = 0; plane < setup.receiverPlaneCount; ++plane) {
+            if (setup.receiverPlanes[plane].SignedDistance(center) < -(slack + filter)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     if (z > setup.farZ + slack || z < -slack) {
