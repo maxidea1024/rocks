@@ -16,7 +16,7 @@ public:
     D3D12QueueGate(const D3D12QueueGate&) = delete;
     D3D12QueueGate& operator=(const D3D12QueueGate&) = delete;
 
-    // D3D12 장치가 아니거나 fence를 만들지 못하면 거짓이고 queue는 그대로다.
+    // D3D12 장치가 아니거나(Windows 밖에서는 늘) fence를 만들지 못하면 거짓이고 queue는 그대로다.
     bool Close(rocks::graphics::Device& device) noexcept;
     void Open() noexcept;
 

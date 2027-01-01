@@ -1,6 +1,6 @@
 #include "CommandSelfTest.h"
+#include "D3D12QueueGate.h"
 #include "SandboxShaders.h"
-#include "Win64/D3D12QueueGate.h"
 
 #include <Core/Containers/Array.h>
 #include <Graphics/DeviceCaps.h>
@@ -1501,11 +1501,7 @@ uint32 RunCommandChecks(const char* name, Device& device, Allocator& allocator) 
 
     bench.target = target.Value();
     RunComputeWrites(bench);
-    if constexpr (IsWindows) {
-        // D3D12QueueGate가 Windows에만 있다.
-        RunDescriptorRollOver(bench);
-    }
-
+    RunDescriptorRollOver(bench);
     RunIndirect(bench);
     RunMultipleTargets(bench);
     RunDualSourceBlend(bench);
