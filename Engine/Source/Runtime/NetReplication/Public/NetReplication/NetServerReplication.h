@@ -1283,7 +1283,7 @@ private:
         usize fieldsEnd = 0;
         // NetStateWriter::calls에서 이 레코드의 RPC가 끝나는 곳이다.
         usize callsEnd = 0;
-        DeltaCounts delta;
+        DeltaCounts delta{};
     };
 
     // 레코드 하나에 싣는 부분 하나다. 값을 찾고 고르는 일은 부분마다 한 번만 한다.

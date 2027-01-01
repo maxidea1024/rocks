@@ -695,7 +695,8 @@ TEST(NetDelta_PlainFieldsHaveALimit) {
     CHECK(schema.UnitCount() == 2 * (NetMaxPlainDeltaFields + 1));
 }
 
-// 지연과 손실이 섞여도 받는 쪽의 값은 언제나 서버가 가졌던 값 하나이고, 끝에는 같다.
+// 지연과 손실에 소유, 조종, 범위, 닫힌 필드가 바뀌는 것이 섞여도 받는 쪽의 값은 언제나 서버가
+// 가졌던 값 하나이고, 끝에는 같다.
 TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
     struct Value {
         uint8 mode = 0;
@@ -707,10 +708,12 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
     };
     constexpr uint32 Steps = 600;
     constexpr uint32 Waiting = 6;
-    for (const bool leavesOut : {true, false}) {
+    uint32 absent = 0;
+    for (uint32 seed = 1; seed <= 8; ++seed) {
+        const bool leavesOut = seed % 4 != 0;
         MoverRig rig;
         rig.server.replication.SetSendSettings({.leavesOutKnownMembers = leavesOut});
-        RandomStream random(leavesOut ? 11 : 12);
+        RandomStream random(uint64{seed} * 7'919);
         Value now{.place = 10};
         const auto put = [&]() noexcept {
             ReplicatedPose& pose = rig.Mover().pose;
@@ -727,12 +730,35 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
                 .place = static_cast<int32>(pose.location.x / 10.0 + 0.5),
                 .turn = static_cast<int32>(4.0 * math::Atan2(pose.facing.z, pose.facing.w) + 0.5)};
         };
+        NetServerReplication& server = rig.server.replication;
+        const Guid pose = rig.server.FieldId(rig.root.Handle(), "pose");
+        bool isOwned = false;
+        bool isControlled = false;
+        bool isOwnerOnly = false;
+        bool isOpen = true;
+        const auto apply = [&]() noexcept {
+            REQUIRE(server.SetOwner(rig.id, isOwned ? rig.connection : 0));
+            REQUIRE(server.SetController(rig.id, isControlled ? rig.connection : 0));
+            REQUIRE(server.SetFilter(
+                rig.id, isOwnerOnly ? NetObjectFilter::OwnerOnly : NetObjectFilter::Always,
+                seed % 2 == 0, Name{}));
+            REQUIRE(server.SetFieldReplicated(rig.root.Handle(), pose, isOpen));
+        };
         put();
         Array<Value> history(rig.types.allocator);
         REQUIRE(history.TryPushBack(now));
         Array<TestPacket> waiting(rig.types.allocator);
         uint32 lost = 0;
         for (uint32 step = 0; step < Steps; ++step) {
+            const uint32 rule = random.NextUInt32Below(60);
+            isOwned = isOwned != (rule == 0);
+            isControlled = isControlled != (rule == 1);
+            isOwnerOnly = isOwnerOnly != (rule == 2);
+            isOpen = isOpen != (rule == 3);
+            if (rule < 4) {
+                apply();
+            }
+
             switch (random.NextUInt32Below(6)) {
             case 0:
                 now.mode = static_cast<uint8>(random.NextUInt32Below(8));
@@ -762,7 +788,9 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
                 lost += arrives ? 0 : 1;
                 if (arrives) {
                     REQUIRE(ReadPacket(rig.client, waiting[0].Body()) == ErrorCode::None);
-                    const Value value = got();
+                    const bool isHere = rig.client.Get<ReplicatedMover>(rig.id) != nullptr;
+                    absent += isHere ? 0 : 1;
+                    const Value value = isHere ? got() : now;
                     bool isReal = false;
                     for (const Value& past : history) {
                         isReal = isReal || past == value;
@@ -780,11 +808,21 @@ TEST(NetDelta_ReceivedValuesWereAlwaysReal) {
             Resolve(rig.server, rig.connection, packet, false);
         }
 
-        (void)Deliver(rig.server, rig.client, rig.connection);
+        isOwnerOnly = false;
+        isOpen = true;
+        apply();
+        for (uint32 pass = 0; pass < 3; ++pass) {
+            rig.server.Pass();
+            (void)Deliver(rig.server, rig.client, rig.connection);
+        }
+
+        REQUIRE(rig.client.Get<ReplicatedMover>(rig.id) != nullptr);
         CHECK((lost > Steps / 10 && got() == now && rig.HasSameState()));
         CHECK(rig.client.stats.Total(StatReplChecksumMismatch) == 0);
         CHECK((rig.Skipped() != 0) == leavesOut);
     }
+
+    CHECK(absent != 0);
 }
 
 } // namespace net_delta_tests_file

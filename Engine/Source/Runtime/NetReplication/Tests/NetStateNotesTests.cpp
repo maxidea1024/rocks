@@ -397,8 +397,14 @@ TEST(NetStateNotes_ValuesAreWhatTheClientRead) {
         StringBuilder<256> noted(system);
         if (!named.fields[field].isReadable ||
             named.fields[field].form == NetValueForm::Enumeration ||
-            !DescribeField(server, packet, schema.Fields()[field].name, noted) ||
-            noted.View().Contains("0x")) { // 풀지 않는 멤버가 있다
+            !DescribeField(server, packet, schema.Fields()[field].name, noted)) {
+            continue;
+        }
+
+        // 컨테이너가 든 struct만 도중부터 풀지 않는다.
+        const bool isCut = noted.View().Contains("0x");
+        CHECK(isCut == (named.fields[field].name == StringView("lastHit")));
+        if (isCut) {
             continue;
         }
 

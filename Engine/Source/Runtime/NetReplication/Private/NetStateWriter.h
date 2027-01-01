@@ -35,7 +35,7 @@ struct NetStateWriter {
     // 없다.
     Array<NetServerReplication::WrittenPart> parts;
     // 지금 쓰는 레코드의 것이다. 되돌린 레코드는 세지 않는다.
-    NetServerReplication::DeltaCounts delta;
+    NetServerReplication::DeltaCounts delta{};
     // 필드의 합을 구하는 자리다.
     Array<uint8> sums;
     NetSumReferences sumReferences;
