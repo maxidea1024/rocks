@@ -200,7 +200,7 @@
 | NWD190–199 | 봇, 운영 지표, 로컬 용량 측정(NW9g). 하나씩은 7.61절에 있다 |
 | NWD200 | 매치메이킹은 유니티(Unity Matchmaker)와 구글(Open Match)의 시스템을 기준으로 만든다. 12장에 없는 풀·단계 완화·팀의 모양·규칙의 종류·매치 함수를 더한다 | **사용자 결정(2027-01-01)**. 차이와 따르지 않는 것은 13.9절 |
 | NWD201–205 | 캡처의 비밀 가림과 bit 주석(NW9g4). 하나씩은 7.69절에 있다 | [7i장](07i-CaptureNotes.ko.md) |
-| NWD206–210 | delta 압축과 enum의 순번(NW10). 하나씩은 7.76절에 있다 | [7j장](07j-DeltaDesign.ko.md) |
+| NWD206–212 | delta 압축, enum의 순번, 수평 회전(NW10). 하나씩은 7.77절에 있다 | [7j장](07j-DeltaDesign.ko.md) |
 
 ## 11.2 UE와 다른 점
 
@@ -247,7 +247,7 @@
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md)·[7g장](07g-ReceiveLane.ko.md)·[7h장](07h-BotsMetrics.ko.md)·[7i장](07i-CaptureNotes.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(캡처의 주석, 7i장), 운영 지표, 단계별 비용 측정 |
-| NW10 | 대역 줄이기([7j장](07j-DeltaDesign.ko.md)). NW10a 재는 도구와 enum의 순번, NW10b `NetDelta` 필드의 바뀌지 않은 멤버 빼기, NW10c 수의 낮은 bit(재고 정함) | `delta.*` |
+| NW10 | 대역 줄이기([7j장](07j-DeltaDesign.ko.md)). NW10a 재는 줄, enum의 순번, 수평 회전의 짧은 형식, NW10b `NetDelta` 필드의 바뀌지 않은 멤버 빼기, NW10c 수의 낮은 bit(재고 정함) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달, `draw_grid`, `draw_scope` |
