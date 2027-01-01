@@ -1,6 +1,6 @@
 # Spawn scope (ScriptRuntime 25 29.18 b-D3-b-D5): `World.Spawn()` opens a spawn scope and runs the new
 # instance's `$init`, Awake and Enable nested inside the calling fragment (logs in order, fields visible at
-# once, budget and call depth shared). Nested writes raise no Changed and nested emits are delivered after
+# once, budget and call depth shared). The new instance's own writes raise no Changed and nested emits are delivered after
 # the calling fragment; a nested fault fails the spawn (null) and drops only that entry's emits; the
 # nesting limit faults the caller with BudgetExceeded.
 new #1 Maker -> ok (0 steps)

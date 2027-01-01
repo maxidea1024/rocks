@@ -9,6 +9,11 @@ namespace {
 // 넘침으로 보지 않는다.
 constexpr float OverflowTolerance = 0.01f;
 
+// 흐려지는 끝(TextOverflow::Fade)의 폭이다. 줄 높이에 곱한다.
+constexpr float FadeLineShare = 1.25f;
+// 칸의 폭에서 흐려지는 부분이 차지할 수 있는 몫이다.
+constexpr float FadeWidthShare = 0.6f;
+
 // 한 줄을 자른 결과다: 시각 순서 왼쪽 앞부분 leftCount개와 오른쪽 뒷부분 rightCount개를 남기고 그
 // 사이에 표지를 둔다(둘 중 하나는 0일 수 있다).
 struct LineCut {
@@ -166,12 +171,13 @@ Result<void> TextLabel::PlanElision() noexcept {
     elided_ = false;
     elisionWaitsForMarker_ = false;
     // 표지를 쓰는 넘침 정책이고 영역을 넘쳤을 때만 자른다(Clip은 그대로 — UE Clip).
-    if (!ellipsisMarker_ || overflow_ == TextOverflow::Clip || !IsTruncated()) {
+    const bool fades = overflow_ == TextOverflow::Fade;
+    if ((!ellipsisMarker_ && !fades) || overflow_ == TextOverflow::Clip || !IsTruncated()) {
         return Result<void>::Success();
     }
 
     // 표지의 폭을 아직 모르면 자르기만 한다(Docs/Design/UiToolkit 53.21.4절).
-    if (ellipsisMarker_->textPending_) {
+    if (!fades && ellipsisMarker_->textPending_) {
         elisionWaitsForMarker_ = true;
         return Result<void>::Success();
     }
@@ -192,6 +198,10 @@ Result<void> TextLabel::PlanElision() noexcept {
     usize visible = 1;
     while (visible < lines.Size() && lines[visible].y + lines[visible].height <= bottom) {
         ++visible;
+    }
+
+    if (fades) {
+        return PlanFade(left, width, visible);
     }
 
     const auto visual = layout_.VisualClusters();
@@ -266,6 +276,53 @@ Result<void> TextLabel::PlanElision() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> TextLabel::PlanFade(float left, float width, usize visibleLines) noexcept {
+    const auto lines = layout_.Lines();
+    const auto visual = layout_.VisualClusters();
+    // 글자 몇 개만 들어가는 칸에서도 앞 글자는 또렷하다.
+    const float fadeWidth =
+        math::Max(1.0f, math::Min(lineHeight_ * FadeLineShare, width * FadeWidthShare));
+    for (usize row = 0; row < visibleLines; ++row) {
+        const text::TextLine& line = lines[row];
+        if (line.justifyWidth <= width || line.visualCount == 0) {
+            if (auto added = visibleRuns_.TryPushBack({row, 0, line.visualCount}); !added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        // 논리 시작이 보이게 놓는다. LTR은 왼쪽 끝, RTL은 오른쪽 끝에 맞춘다.
+        const text::VisualCluster& last = visual[line.firstVisual + line.visualCount - 1];
+        const float shift = rightToLeft_ ? left + width - (last.x + last.advance)
+                                         : left - visual[line.firstVisual].x;
+        for (usize index = 0; index < line.visualCount; ++index) {
+            const text::VisualCluster& cluster = visual[line.firstVisual + index];
+            const float center = cluster.x + shift + cluster.advance * 0.5f - left;
+            const float room = rightToLeft_ ? center : width - center;
+            const float opacity = math::Clamp(room / fadeWidth, 0.0f, 1.0f);
+            if (opacity <= 0) {
+                continue;
+            }
+
+            // 흐리지 않은 이웃은 한 구간으로 모은다.
+            LabelVisibleRun* const before =
+                visibleRuns_.IsEmpty() ? nullptr : &visibleRuns_[visibleRuns_.Size() - 1];
+            if (opacity == 1 && before != nullptr && before->line == row && before->opacity == 1 &&
+                before->first + before->count == index) {
+                ++before->count;
+                continue;
+            }
+
+            if (auto added = visibleRuns_.TryPushBack({row, index, 1, shift, opacity}); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 usize TextLabel::FirstElidedCluster(const text::TextLine& line, usize firstRun) const noexcept {
     const auto visual = layout_.VisualClusters();
     usize first = MaxSize;
@@ -293,7 +350,8 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
     const auto lines = layout_.Lines();
     const LinearColor color = color_.Resolve(list.Theme(), list.ColorContext());
     // 표지는 그 줄 기준선에 맞춘다(표지 글꼴 기준선 — 27.9절).
-    const auto markerLines = ellipsisMarker_->layout_.Lines();
+    const auto markerLines =
+        ellipsisMarker_ ? ellipsisMarker_->layout_.Lines() : Span<const text::TextLine>();
     const float markerBaseline = markerLines.IsEmpty() ? 0.0f : markerLines[0].baseline;
     // 그림자는 한 번에, 글자는 단계(바탕 → 외곽선 → 채움)마다 모든 구간·표지를 그린다(45.2절
     // 7항). phase는 글자 pass에서만 쓴다.
@@ -311,8 +369,8 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
             auto content =
                 area.MakeChild(area.size, {1, 0, 0, 1, run.shift + offset.x, offset.y}, {}, {});
             if (!isShadow) {
-                auto drawn =
-                    PaintSpan(list, content, layer, line, run.first, run.count, color, phase);
+                auto drawn = PaintSpan(list, content, layer, line, run.first, run.count, color,
+                                       run.opacity, phase);
                 if (!drawn) {
                     return drawn;
                 }
@@ -320,7 +378,9 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
                 continue;
             }
 
-            auto drawn = PaintShadowSpan(list, content, line, run.first, run.count, tint, layer);
+            LinearColor shade = tint;
+            shade.a *= run.opacity;
+            auto drawn = PaintShadowSpan(list, content, line, run.first, run.count, shade, layer);
             if (!drawn) {
                 return drawn;
             }
@@ -328,7 +388,7 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
 
         // 표지는 이 레이블의 외곽선·그림자 규칙으로 그린다(UE는 같은 글꼴로 표지를 셰이핑한다 —
         // 45.2절 7항).
-        if (!isShadow && phase == SpanPhase::Background) {
+        if (markers_.IsEmpty() || (!isShadow && phase == SpanPhase::Background)) {
             return Result<void>::Success();
         }
 
@@ -345,7 +405,7 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
                                          {}, {});
             auto drawn = isShadow ? PaintShadowGlyphs(list, marker, markerGlyphs, tint, layer)
                          : phase == SpanPhase::Outline
-                             ? PaintOutlineGlyphs(list, marker, markerGlyphs, layer)
+                             ? PaintOutlineGlyphs(list, marker, markerGlyphs, 1, layer)
                              : list.TryAddGlyphRun(marker, markerGlyphs, tint, layer);
             if (!drawn) {
                 return drawn;

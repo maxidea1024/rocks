@@ -1,5 +1,7 @@
 #include "ShellCapture.h"
 
+#include "ShellOutputFolder.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/AtomicFileWrite.h>
@@ -56,11 +58,11 @@ bool WriteShellCapture(Allocator& allocator, const ShellImage& image,
     }
 
     auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator,
-                                       ShellSnapshotDirectory, fileName, ppm.View());
+                                       ShellOutputFolder(), fileName, ppm.View());
     if (!written) {
         Log::Error(LogEditorFramework,
                    "The capture could not be written to {Directory}/{File} ({Error})",
-                   ShellSnapshotDirectory, fileName, ErrorCodeName(written.Error()));
+                   ShellOutputFolder(), fileName, ErrorCodeName(written.Error()));
         return false;
     }
 
@@ -71,7 +73,7 @@ bool WriteShellCapture(Allocator& allocator, const ShellImage& image,
     }
 
     Log::Info(LogEditorFramework, "Capture written to {Directory}/{File} ({Width}x{Height})",
-              ShellSnapshotDirectory, fileName, image.width, image.height);
+              ShellOutputFolder(), fileName, image.width, image.height);
     return true;
 }
 

@@ -8,6 +8,7 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <MaterialCompiler/MaterialIrType.h>
 #include <MaterialRuntime/MaterialTextureExtent.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Texture/TextureBuildSettings.h>
 #include <Texture/TextureSource.h>
@@ -21,7 +22,7 @@ struct TargetProfile;
 
 // 굽기 텍스처 검사 결과다(Docs/Design/Ignis 14.9.4절 "검사와 빌드를 나눈다", 결정 IGD58). byte는
 // 없다: 무엇을 어떻게 빌드할지와 크기만 정한다. 게임 스레드에서 한 번 만들고, 빌드가 필요할 때
-// ReadBakeTextureInput(게임 스레드)과 BuildBakeTexture(작업 스레드)에 넘긴다.
+// LocateBakeTexture(게임 스레드)와 ReadBakeTextureInput·BuildBakeTexture(작업 스레드)에 넘긴다.
 //
 // 사용 예:
 //   BakeTextureSource source(allocator);
@@ -54,13 +55,14 @@ struct ROCKS_IGNIS_API BakeTextureSource {
     graphics::PixelFormat format = graphics::PixelFormat::Unknown;
     BakeTextureSampler sampler;
     // 텍스처 패키지다(bulk를 여기서 읽는다).
-    ObjectHandle package{};
+    AssetId package;
     // 원본이 있는 텍스처의 유효 빌드 설정과 원본 bulk다.
     TextureBuildSettings settings;
     BulkDataRef sourceBulk{};
-    // 합성 참조가 있으면(composite) 그 패키지와 원본 bulk다.
+    // 합성하면(composite) 참조의 원본 bulk다. compositePackage는 참조의 패키지다. 참조에 원본이
+    // 없어 합성하지 않을 때도 있다.
     bool composite = false;
-    ObjectHandle compositePackage{};
+    AssetId compositePackage;
     BulkDataRef compositeBulk{};
     // cooked일 때 쿠킹 데이터의 사본이다.
     TexturePlatformData platform;

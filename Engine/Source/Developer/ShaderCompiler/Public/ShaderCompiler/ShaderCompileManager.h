@@ -183,6 +183,8 @@ struct ShaderCompileManagerConfig {
     uint32 maxBatchJobs = DefaultShaderBatchJobs;
     usize maxBatchSourceBytes = DefaultShaderBatchSourceBytes;
     bool keepInput = false;
+    // 멈춘 워커로 보는 시간이다(ShaderWorkerLaunch::hungJobMilliseconds). 0이면 판정하지 않는다.
+    uint32 hungJobMilliseconds = DefaultShaderHungJobMilliseconds;
     // 시험 hook job(ShaderCompileJob::testHook)을 받는 워커다(SC7).
     bool testHooks = false;
     // 모든 채널에 거는 시험 hook이다(SC7 held — 제품 코드는 걸지 않는다).

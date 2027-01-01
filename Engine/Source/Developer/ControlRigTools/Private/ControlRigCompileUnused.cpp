@@ -88,16 +88,14 @@ Result<void> ControlRigCompilation::CheckFunction(Guid function, Array<Guid>& ch
                              "Function Output");
     }
 
-    nodegraph::FlattenProblem problem;
-    auto graph = library_.OpenGraph(document, function, problem);
+    Array<nodegraph::FlattenProblem> problems(allocator_);
+    auto graph = library_.OpenGraph(document, function, problems);
     if (!graph) {
         return Result<void>::Failure(graph.Error());
     }
 
     if (graph.Value() == nullptr) {
-        return AddDiagnostic(Code::CollapsedInvalid, nodegraph::GraphDiagnosticSeverity::Warning,
-                             function, problem.node, Name(),
-                             "The collapsed graph cannot be expanded");
+        return ReportFlattenProblems(problems.View(), nodegraph::GraphDiagnosticSeverity::Warning);
     }
 
     auto properties =
@@ -120,7 +118,7 @@ Result<void> ControlRigCompilation::CheckFunction(Guid function, Array<Guid>& ch
     // 핀은 이미 함수의 것이라 문서를 고칠 것이 없다.
     const ControlRigCompileDocument prepared(source, Guid{}, allocator_);
     ControlRigCompileGraph main(prepared, ProbeGraphId, allocator_);
-    if (auto opened = main.Prepare(input_.registry, problem); !opened) {
+    if (auto opened = main.Prepare(input_.registry, problems); !opened) {
         return opened;
     }
 

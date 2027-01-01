@@ -21,6 +21,10 @@ public sealed class ShaderCompiler : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
+    // Optimized even in Debug, like the third party modules: cooking preprocesses every shader job to compute its key, and an unoptimized
+    // preprocessor makes up most of a cook whose shaders are all cached. Assertions and job keys do not depend on this setting.
+    protected override CodeOptimization Optimization => CodeOptimization.Always;
+
     protected override string[] PublicDependencies => ["ContentHashing", "ShaderCore", "ShaderCompilerCommon", "AssetNugget", "AssetCooker", "Progress", "PlatformBase", "Core"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).

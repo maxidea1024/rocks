@@ -408,8 +408,20 @@ TEST(NavExport_CollectWorld) {
     REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), obstacle));
     CHECK(obstacle.TriangleCount() == 0u);
     CHECK(obstacle.modifiers.Size() == 1u);
+    // 형상을 내지 않게 해도 장애물 area는 낸다. 장애물이 아니면 아무것도 내지 않는다.
     REQUIRE(world.With<BoxComponent>(box, [](BoxComponent& value) noexcept {
-        value.SetDynamicObstacle(false);
+        CHECK(value.SetNavigationGeometryExport(NavigationGeometryExport::Never));
+    }));
+    NavGeometry kept;
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), kept));
+    CHECK(kept.TriangleCount() == 0u && kept.modifiers.Size() == 1u);
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(false); }));
+    NavGeometry never;
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), never));
+    CHECK(never.TriangleCount() == 0u && never.modifiers.IsEmpty());
+    REQUIRE(world.With<BoxComponent>(box, [](BoxComponent& value) noexcept {
+        CHECK(value.SetNavigationGeometryExport(NavigationGeometryExport::WhenCollidable));
         value.SetCanEverAffectNavigation(false);
     }));
     NavGeometry irrelevant;

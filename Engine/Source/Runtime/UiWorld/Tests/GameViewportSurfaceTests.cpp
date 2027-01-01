@@ -125,7 +125,7 @@ TEST(UiWorld_GameViewportRecordsRetainedSurfaces) {
     REQUIRE(bench.Frame());
     CHECK(bench.buffer.Passes().Size() == 1);
     // 렌더 lane이 대상을 버렸으면 한 번 다시 캡처한다.
-    bench.renderer.NoteDroppedTarget();
+    bench.renderer.NoteDroppedTargets(1);
     REQUIRE(bench.Frame());
     CHECK(bench.buffer.Passes().Size() == 1);
     REQUIRE(bench.Frame());
@@ -149,7 +149,7 @@ TEST(UiWorld_GameViewportBacksOffWhenTargetsKeepFailing) {
         usize count = 0;
         for (uint32 frame = 0; frame < frames; ++frame) {
             if (dropping) {
-                bench.renderer.NoteDroppedTarget();
+                bench.renderer.NoteDroppedTargets(1);
             }
 
             if (!bench.Frame()) {

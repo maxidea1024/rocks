@@ -93,18 +93,21 @@ struct SplineCookScene {
     // 열린 메시를 고쳐 저장한다. 색인의 지문이 바뀐다.
     template <class Fn>
     bool EditMesh(uint64 id, Fn&& fn) noexcept {
+        return EditAsset<StaticMesh>(id, fn);
+    }
+
+    // id의 대표 에셋(타입 T)을 고쳐 저장한다.
+    template <class T, class Fn>
+    bool EditAsset(uint64 id, Fn&& fn) noexcept {
         if (set->Find(FixedId(id)) == nullptr && !set->Open(FixedId(id))) {
             return false;
         }
 
         const ObjectHandle asset = RepresentativeOf(*set, id);
-        return !asset.IsNull() &&
-               WithBorrow<StaticMesh>(set->Registry(), asset,
-                                      [&](StaticMesh& mesh) noexcept {
-                                          fn(mesh);
-                                          return true;
-                                      }) &&
-               set->Save(FixedId(id), lock, EditorSaveOptions{}).IsOk();
+        return !asset.IsNull() && WithBorrow<T>(set->Registry(), asset, [&](T& value) noexcept {
+            fn(value);
+            return true;
+        }) && set->Save(FixedId(id), lock, EditorSaveOptions{}).IsOk();
     }
 
     // 메시 id를 비탈로 휘는 컴포넌트를 게임 World에 둔다.

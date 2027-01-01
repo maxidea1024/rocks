@@ -83,12 +83,6 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
-    "AssetKind.Font": {
-      "source": "Font"
-    },
-    "AssetKind.FontFace": {
-      "source": "Font Face"
-    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
@@ -146,6 +140,9 @@
     "AssetWindow.Error.Open": {
       "source": "The asset could not be opened ({Error}, {Diagnostic})."
     },
+    "AssetWindow.Error.Rebuild": {
+      "source": "The asset window could not be updated and was closed ({Error}). Your changes are kept. Open the asset again to continue."
+    },
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
     },
@@ -154,6 +151,18 @@
     },
     "AssetWindow.Error.Title": {
       "source": "Asset"
+    },
+    "AssetWindow.Import.Failed": {
+      "source": "''{Name}'' could not be imported: {Reason}."
+    },
+    "AssetWindow.Import.FailedTitle": {
+      "source": "Import"
+    },
+    "AssetWindow.Import.SucceededFrom": {
+      "source": "Successfully Imported: {Name} ({Type}) from file ({File})"
+    },
+    "AssetWindow.Import.Title": {
+      "source": "Import ''{Name}''"
     },
     "AssetWindow.Reimport.Failed": {
       "source": "''{Name}'' could not be reimported: {Reason}."
@@ -265,6 +274,9 @@
     },
     "Import.Failure.FailedDiagnostic": {
       "source": "{Error}: {Diagnostic}"
+    },
+    "Import.Failure.FontNotPrebaked": {
+      "source": "this font is On Demand; change its Font Type to Prebaked to bake it again"
     },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
@@ -464,6 +476,12 @@
     "Shell.Commands.DuplicateToolTip": {
       "source": "Duplicates the current selection"
     },
+    "Shell.Commands.Explain": {
+      "source": "Explain This"
+    },
+    "Shell.Commands.ExplainToolTip": {
+      "source": "Asks the Assistant about the item under the mouse cursor"
+    },
     "Shell.Commands.MainFrameCategory": {
       "source": "Main Frame"
     },
@@ -556,6 +574,12 @@
     },
     "Shell.Commands.SelectAllToolTip": {
       "source": "Selects everything in the current scope"
+    },
+    "Shell.Commands.SidePanel": {
+      "source": "Toggle Side Panel"
+    },
+    "Shell.Commands.SidePanelToolTip": {
+      "source": "Opens or closes the panel at the right side of this window"
     },
     "Shell.Commands.Simulate": {
       "source": "Simulate"
@@ -695,6 +719,12 @@
     "Shell.Lighting.Completed": {
       "source": "Lighting build completed"
     },
+    "Shell.Lighting.EditBlocked": {
+      "source": "The edited level cannot be built"
+    },
+    "Shell.Lighting.EditBlockedDetail": {
+      "source": "The lighting is not saved until the problems are fixed or the edit is undone."
+    },
     "Shell.Lighting.Failed": {
       "source": "Lighting build failed"
     },
@@ -719,6 +749,9 @@
         "Time": "duration"
       }
     },
+    "Shell.Lighting.Unreadable": {
+      "source": "The edited level could not be read ({Error}). The build tries again by itself."
+    },
     "Shell.MajorTab.Home": {
       "source": "Home"
     },
@@ -742,6 +775,12 @@
     },
     "Shell.Menu.Build.CancelLightingTip": {
       "source": "Stops the lighting build that is running."
+    },
+    "Shell.Menu.Build.FollowEdits": {
+      "source": "Update While Editing"
+    },
+    "Shell.Menu.Build.FollowEditsTip": {
+      "source": "Starts the build over with the new scene when you edit the level during the build. Turn it off to finish a long build with the scene it started with."
     },
     "Shell.Menu.Build.High": {
       "source": "High"
@@ -1235,6 +1274,28 @@
     },
     "Shell.SaveContent.Title": {
       "source": "Save Content"
+    },
+    "Shell.SidePanel.Close": {
+      "source": "Close"
+    },
+    "Shell.SidePanel.CloseKeyToolTip": {
+      "source": "Closes the side panel. {Key} opens it again.",
+      "note": "Key is a keyboard shortcut such as Alt+F1."
+    },
+    "Shell.SidePanel.CloseToolTip": {
+      "source": "Closes the side panel."
+    },
+    "Shell.SidePanel.DockAsTab": {
+      "source": "Dock as Tab"
+    },
+    "Shell.SidePanel.DockAsTabToolTip": {
+      "source": "Moves this panel into the layout as a tab."
+    },
+    "Shell.SidePanel.MoveToSide": {
+      "source": "Move to Side Panel"
+    },
+    "Shell.SidePanel.MoveToSideToolTip": {
+      "source": "Moves this panel next to the layout, at the right side of the window."
     },
     "Shell.SourceCode.Editor.SystemDefault": {
       "source": "the default application"

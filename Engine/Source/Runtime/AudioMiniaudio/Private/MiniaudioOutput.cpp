@@ -284,6 +284,14 @@ public:
         return native_;
     }
 
+    // miniaudio가 열 때 읽어 둔 이름이다. WASAPI는 기본 장치로 열어도 그 장치의 이름이고,
+    // AAudio는 이름을 주지 않아 늘 "Default Playback Device"다.
+    usize DeviceName(Span<char> out) const noexcept override {
+        return deviceOpen_
+                   ? CopyDeviceName(device_.playback.name, sizeof(device_.playback.name), out)
+                   : AudioOutputBackend::DeviceName(out);
+    }
+
     // 장치 이벤트(3.50.8절): miniaudio 알림·OS 감시자 표지와, Rocks가 멈추지 않았는데 장치가 돌지
     // 않는지의 상태 확인이다(자동 reroute를 끈 miniaudio는 장치를 뽑아도 정지 알림을 내지 않을 수
     // 있다).

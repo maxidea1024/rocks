@@ -314,7 +314,7 @@ Result<void> AnimationGraphCompilation::CheckStateValue(uint32 index) noexcept {
                                 "The graph has no state machine named '{}'", machineText.Value());
         }
 
-        machine = &machines_[*found];
+        machine = &machines_[nodes_[*found].machineItem];
     } else {
         if (scopes_[node.scope].role != AnimationGraphRole::Condition &&
             !IsInTransitionGraph(index)) {

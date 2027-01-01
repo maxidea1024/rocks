@@ -7,11 +7,11 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Graphics/DeviceTypes.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneVolumeLightmaps.h>
-
-#include "LightmapPreviewSettings.h"
 
 namespace rocks {
 
@@ -36,8 +36,8 @@ graphics::TextureDesc MakeTextureDesc(uint32 width, uint32 height,
 } // namespace render_scene_lightmap_preview_cpp
 
 RenderSceneLightmapPreview::RenderSceneLightmapPreview(Allocator& allocator) noexcept
-    : atlases_(allocator), levels_(allocator), blocked_(allocator), lightAnswers_(allocator),
-      scratch_(allocator) {
+    : atlases_(allocator), leaving_(allocator), levels_(allocator), blocked_(allocator),
+      lightAnswers_(allocator), scratch_(allocator) {
 }
 
 RenderSceneLightmapPreview::~RenderSceneLightmapPreview() noexcept {
@@ -45,57 +45,120 @@ RenderSceneLightmapPreview::~RenderSceneLightmapPreview() noexcept {
     ROCKS_ASSERT(atlases_.IsEmpty());
 }
 
-bool RenderSceneLightmapPreview::Prepare(LightmapPreview* source, RenderSceneConnection& connection,
-                                         RenderSceneVolumeLightmaps& volumes) noexcept {
-    using namespace render_scene_lightmap_preview_cpp;
-    const bool wasShown = isShown_;
-    const uint64 serial = source != nullptr ? source->Serial() : 0;
-    const bool isReplaced = serial != serial_;
-    if (isReplaced) {
-        ReleaseAtlases(connection);
+void RenderSceneLightmapPreview::Follow(const LightmapPreview* source,
+                                        RenderSceneConnection& connection,
+                                        RenderSceneVolumeLightmaps& volumes) noexcept {
+    if (const uint64 serial = source != nullptr ? source->Serial() : 0; serial != serial_) {
+        Restart(connection, volumes);
         serial_ = serial;
-        error_ = ErrorCode::None;
-        if (source != nullptr) {
-            // 새 텍스처의 내용은 정해지지 않았으므로 빈 자리까지 모두 올린다.
-            source->MarkAllChanged();
-        }
+        changedMeshesRevision_ = 0;
+    }
+}
+
+void RenderSceneLightmapPreview::Prepare(LightmapPreview* source, RenderSceneConnection& connection,
+                                         RenderSceneVolumeLightmaps& volumes, uint64& uploadBytes,
+                                         bool canCreate) noexcept {
+    if (source == nullptr || HasFailed()) {
+        return;
     }
 
-    if (source == nullptr) {
-        volumes.PreparePreview(nullptr, connection);
-        return wasShown;
+    const Result<bool> prepared = PrepareImages(*source, connection, uploadBytes, canCreate);
+    if (!prepared) {
+        volumes.RemovePreviews(serial_, connection);
+        ReleaseAtlases(connection);
+        error_ = prepared.Error();
+        return;
     }
 
-    bool isReady = false;
-    if (error_ == ErrorCode::None) {
-        const Result<bool> prepared = PrepareImages(*source, connection);
-        isReady = prepared && prepared.Value();
-        if (!prepared) {
-            error_ = prepared.Error();
-            ReleaseAtlases(connection);
-            Log::Warning(LogRenderLightmapPreview,
-                         "The lightmaps of the bake in progress cannot be shown ({Error})",
-                         ErrorCodeName(error_));
-        }
+    areImagesReady_ = prepared.Value();
+    // 그림을 다 올린 뒤에 올린다. 먼저 준비되어도 켤 수 없고, 그동안 화면의 것과 자리를 다툰다.
+    if (isUploaded_ && source->Volume().Get() != volume_.Get()) {
+        volume_ = source->Volume();
+        volumes.AddPreview(serial_, volume_, connection);
     }
+}
 
-    const bool isUsable = error_ == ErrorCode::None;
-    volumes.PreparePreview(isUsable ? source->Volume() : SharedPtr<const LightmapPreviewVolume>{},
-                           connection);
+void RenderSceneLightmapPreview::Show(LightmapPreview* source,
+                                      RenderSceneVolumeLightmaps& volumes) noexcept {
+    using namespace render_scene_lightmap_preview_cpp;
     // 볼륨은 켤 때만 기다린다. 켜진 뒤에 처음 온 볼륨을 기다리면 World 전체가 꺼졌다 켜진다.
-    isShown_ = isReady && !source->IsHidden() && (isShown_ || volumes.IsPreviewSettled());
-    volumes.UsePreview(isShown_);
-    NoteDisplay(*source);
-    return wasShown != isShown_ || (wasShown && isReplaced);
+    isShown_ = source != nullptr && areImagesReady_ && !source->IsHidden() &&
+               (isShown_ || volumes.IsPreviewSettled(serial_));
+    volumes.UsePreview(isShown_ ? serial_ : 0);
+    if (HasFailed() && !isFailureReported_) {
+        isFailureReported_ = true;
+        Log::Warning(LogRenderLightmapPreview,
+                     "The lightmaps of the bake in progress cannot be shown ({Error})",
+                     ErrorCodeName(error_));
+    }
+
+    if (source != nullptr) {
+        NoteDisplay(*source);
+    }
+}
+
+bool RenderSceneLightmapPreview::IsReady(const RenderSceneVolumeLightmaps& volumes) const noexcept {
+    return areImagesReady_ && volumes.IsPreviewSettled(serial_);
+}
+
+void RenderSceneLightmapPreview::Restart(RenderSceneConnection& connection,
+                                         RenderSceneVolumeLightmaps& volumes) noexcept {
+    if (serial_ != 0) {
+        volumes.RemovePreviews(serial_, connection);
+    }
+
+    ReleaseAtlases(connection);
+    error_ = ErrorCode::None;
+    isFailureReported_ = false;
+}
+
+void RenderSceneLightmapPreview::RetryVolume(RenderSceneConnection& connection,
+                                             RenderSceneVolumeLightmaps& volumes) noexcept {
+    if (volumes.HasFreedPlace(serial_)) {
+        volumes.AddPreview(serial_, volume_, connection);
+    }
+}
+
+bool RenderSceneLightmapPreview::HasLeavingTextures(
+    const RenderSceneConnection& connection) noexcept {
+    const auto isLeaving = [&connection](render::RenderHandle texture) noexcept {
+        return !texture.IsNull() &&
+               connection.LaneTextureState(texture) != render::RenderResourceState::Retired;
+    };
+    while (!leaving_.IsEmpty()) {
+        const Atlas& atlas = leaving_[leaving_.Size() - 1];
+        if (isLeaving(atlas.coefficients) || isLeaving(atlas.skyOcclusion)) {
+            return true;
+        }
+
+        (void)leaving_.TryPopBack();
+    }
+
+    return false;
+}
+
+Result<void> RenderSceneLightmapPreview::CopyLevels(const LightmapPreview& source) noexcept {
+    const Span<const ObjectHandle> levels = source.Levels();
+    bool isSame = levels.Size() == levels_.Size();
+    for (usize index = 0; isSame && index < levels.Size(); ++index) {
+        isSame = levels[index] == levels_[index];
+    }
+
+    if (isSame) {
+        return Result<void>::Success();
+    }
+
+    levels_.Clear();
+    return levels_.TryAppend(levels);
 }
 
 Result<bool> RenderSceneLightmapPreview::PrepareImages(LightmapPreview& source,
-                                                       RenderSceneConnection& connection) noexcept {
+                                                       RenderSceneConnection& connection,
+                                                       uint64& uploadBytes,
+                                                       bool canCreate) noexcept {
     const usize atlasCount = source.Desc().atlases.Size();
-    if (levels_.IsEmpty()) {
-        if (auto copied = levels_.TryAppend(source.Desc().levels.View()); !copied) {
-            return Result<bool>::Failure(copied.Error());
-        }
+    if (auto copied = CopyLevels(source); !copied) {
+        return Result<bool>::Failure(copied.Error());
     }
 
     if (blocked_.Size() != source.Desc().entries.Size()) {
@@ -105,7 +168,12 @@ Result<bool> RenderSceneLightmapPreview::PrepareImages(LightmapPreview& source,
     }
 
     // 한 프레임에 하나씩 만든다. 큰 텍스처 여럿을 한꺼번에 만들면 화면이 멈춘다.
-    if (atlases_.Size() < atlasCount) {
+    if (canCreate && atlases_.Size() < atlasCount) {
+        if (atlases_.IsEmpty()) {
+            // 새 텍스처의 내용은 정해지지 않았으므로 빈 자리까지 모두 올린다.
+            source.MarkAllChanged();
+        }
+
         if (auto created = CreateNextAtlas(source, connection); !created) {
             return Result<bool>::Failure(created.Error());
         }
@@ -125,7 +193,7 @@ Result<bool> RenderSceneLightmapPreview::PrepareImages(LightmapPreview& source,
         uploadStart_ = source.PassedBlocks();
     }
 
-    Upload(source, connection);
+    Upload(source, connection, uploadBytes);
     isUploaded_ = isUploaded_ ||
                   (isInitialSeen_ && (source.ChangedBlocks() == 0 ||
                                       source.PassedBlocks() - uploadStart_ >= source.BlockCount()));
@@ -207,21 +275,20 @@ Result<bool> RenderSceneLightmapPreview::FinishAtlases(const LightmapPreview& so
     return Result<bool>::Success(isFinished);
 }
 
-void RenderSceneLightmapPreview::Upload(LightmapPreview& source,
-                                        RenderSceneConnection& connection) noexcept {
+void RenderSceneLightmapPreview::Upload(LightmapPreview& source, RenderSceneConnection& connection,
+                                        uint64& uploadBytes) noexcept {
     using namespace render_scene_lightmap_preview_cpp;
     const usize texelBytes = LightmapPreview::CoefficientTexelBytes * Halves +
                              (source.Desc().hasSkyOcclusion ? SkyTexelBytes : 0);
-    const uint64 budget = lightmap_preview_settings::UploadBytes();
     LightmapPreviewRegion region;
-    for (uint64 sent = 0; sent < budget && source.TakeChanged(region);
-         sent += region.TexelCount() * texelBytes) {
+    while (uploadBytes != 0 && source.TakeChanged(region)) {
         if (!UploadRegion(source, region, connection)) {
             source.ReturnChanged(region);
             uploadStart_ = source.PassedBlocks();
             return;
         }
 
+        uploadBytes -= math::Min<uint64>(uploadBytes, region.TexelCount() * texelBytes);
         hasNewTexels_ = hasNewTexels_ || isShown_;
     }
 }
@@ -275,7 +342,15 @@ void RenderSceneLightmapPreview::ReleaseAtlases(RenderSceneConnection& connectio
         }
     }
 
+    if (leaving_.IsEmpty()) {
+        leaving_ = Move(atlases_);
+    } else {
+        // 적지 못한 것은 기다리지 않는다.
+        (void)leaving_.TryAppend(atlases_.View());
+    }
+
     atlases_.Reset();
+    volume_.Reset();
     levels_.Reset();
     blocked_.Reset();
     lightAnswers_.Reset();
@@ -283,6 +358,7 @@ void RenderSceneLightmapPreview::ReleaseAtlases(RenderSceneConnection& connectio
     blockedEntries_ = 0;
     isInitialSeen_ = false;
     isUploaded_ = false;
+    areImagesReady_ = false;
     hasNewTexels_ = false;
     isShown_ = false;
 }
@@ -290,12 +366,16 @@ void RenderSceneLightmapPreview::ReleaseAtlases(RenderSceneConnection& connectio
 void RenderSceneLightmapPreview::Clear(LightmapPreview* source,
                                        RenderSceneConnection& connection) noexcept {
     ReleaseAtlases(connection);
-    if (source != nullptr && source->Serial() == serial_) {
+    // 텍스처는 연결과 함께 회수된다.
+    leaving_.Reset();
+    if (Holds(source)) {
         source->NoteDisplay(LightmapPreviewDisplay{});
     }
 
     serial_ = 0;
+    changedMeshesRevision_ = 0;
     error_ = ErrorCode::None;
+    isFailureReported_ = false;
 }
 
 void RenderSceneLightmapPreview::NoteDisplay(LightmapPreview& source) const noexcept {
@@ -325,7 +405,7 @@ void RenderSceneLightmapPreview::KeepAnswer(const LightBakeKey& light, bool isBa
 }
 
 bool RenderSceneLightmapPreview::Find(const LightmapPreview& source, const LightBakeKey& key,
-                                      uint32 lod, uint32 texCoordIndex,
+                                      uint32 lod, const AssetId& mesh, uint32 texCoordIndex,
                                       RenderSceneInstanceLighting& out) const noexcept {
     out = RenderSceneInstanceLighting{};
     const usize index = source.FindEntry(key, lod);
@@ -333,11 +413,12 @@ bool RenderSceneLightmapPreview::Find(const LightmapPreview& source, const Light
         return false;
     }
 
-    if (blocked_[index]) {
+    const LightmapPreviewEntry& entry = source.Desc().entries[index];
+    if (blocked_[index] || entry.mesh != mesh || entry.texCoordIndex != texCoordIndex ||
+        source.IsChangedMesh(mesh)) {
         return true;
     }
 
-    const LightmapPreviewEntry& entry = source.Desc().entries[index];
     out.serial = InstanceSerialBit | serial_;
     out.isBaked = true;
     out.desc.atlas = atlases_[entry.atlas].id;

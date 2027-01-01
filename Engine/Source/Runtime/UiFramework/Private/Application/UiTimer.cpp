@@ -68,6 +68,10 @@ bool Application::HasPendingHostActions() const noexcept {
            (host_->PendingFrameActionCount() != 0 || host_->PendingLayoutActionCount() != 0);
 }
 
+bool Application::HasPendingLayout() const noexcept {
+    return root_ && root_->IsLayoutPending();
+}
+
 double Application::SecondsUntilNextTimer() const noexcept {
     // 보낼 합성 이동이 남았으면 바로 깨운다(20.14절 — 바뀐 grid를 그린 뒤 hover가 낡지 않게).
     if (HasPendingPointerSynthesis()) {

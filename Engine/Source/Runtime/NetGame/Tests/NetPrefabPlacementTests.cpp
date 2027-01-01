@@ -436,7 +436,7 @@ TEST(NetPrefab_ChildrenOfUnusableAssets) {
     const ObjectHandle child = link.Add();
     AttachActor(link.Server(), child, RootOf(link.Server(), spawned.Value().actors[0]));
     link.Settle();
-    link.client.nowNs += 6'000'000'000;
+    link.client.Elapse(6'000'000'000);
     link.Settle();
     CHECK(link.Remote(spawned.Value().actors[0]).IsNull());
     DetachActor(link.Server(), child);

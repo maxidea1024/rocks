@@ -7,7 +7,7 @@ namespace rocks::editor {
 // 셸 종료 코드다(호스트가 그대로 돌려준다 — Docs/Design/RocksStrata 16.6절, 모두 255 이하).
 enum class ShellExit : int32 {
     Success = 0,
-    InvalidArguments = 2,
+    InvalidArguments = ShellInvalidArgumentsExitCode,
     DeviceFailed = 3,
     LaneFailed = 4,
     WindowFailed = 5,

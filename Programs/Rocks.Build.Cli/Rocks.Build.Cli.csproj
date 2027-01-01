@@ -14,7 +14,8 @@
   <ItemGroup>
     <!-- The installed SDK copies this output folder (Tools/Rocks.Build.Cli), so the package license and notices ship with it. -->
     <None Include="Licenses/Microsoft.VisualStudio.SolutionPersistence/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(NuGetPackageRoot)microsoft.visualstudio.solutionpersistence/1.0.52/NOTICE" Link="Licenses/Microsoft.VisualStudio.SolutionPersistence/NOTICE"
+    <!-- NuGetPackageRoot repeats NUGET_PACKAGES as written, so it may lack the trailing slash the default folder has. -->
+    <None Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.visualstudio.solutionpersistence/1.0.52/NOTICE" Link="Licenses/Microsoft.VisualStudio.SolutionPersistence/NOTICE"
           CopyToOutputDirectory="PreserveNewest" Condition="'$(NuGetPackageRoot)' != ''" />
   </ItemGroup>
 </Project>

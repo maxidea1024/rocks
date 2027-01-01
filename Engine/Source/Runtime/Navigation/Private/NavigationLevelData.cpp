@@ -49,6 +49,11 @@ void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
 
     // 편입 창을 닫는다(5.5절 NV5d — 그 뒤 BeginPlay·게임 갱신의 바뀜은 실행 중 바뀜이다).
     if (dynamic_) {
+        // 고정할 인스턴스 메시는 BeginPlay가 바꾸기 전의 형상을 쓴다(13.3절).
+        if (dynamic_->index.IsActive()) {
+            (void)ProcessPendingInstances(true);
+        }
+
         (void)dynamic_->adoptingLevels.Erase(level);
     }
 }
@@ -154,6 +159,11 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
 
         if (!dynamic_->index.IsActive()) {
             return Result<uint32>::Failure(ErrorCode::NotReady);
+        }
+
+        // 색인으로 고르기 전에 대기 중인 인스턴스 메시를 넣는다(13.3절).
+        if (!ProcessPendingInstances(false)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -945,12 +955,19 @@ bool NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
             return false;
         }
 
-        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile).
-        if (!taken.Value().IsEmpty()) {
-            if (layers.IsEmpty()) {
-                (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
-            }
+        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile). 실행 중에 통째로
+        // 비운 좌표도 남긴다. 위 레벨을 뗄 때 되돌려 다시 지을 좌표다.
+        if (layers.IsEmpty() &&
+            (!taken.Value().IsEmpty() ||
+             (agentState.hasBase &&
+              navigation::InBoundsTiles(
+                  agentState.baseBounds.View(), navMesh.Origin(),
+                  static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth),
+                  coord)))) {
+            (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
+        }
 
+        if (!layers.IsEmpty()) {
             layers[layers.Size() - 1].tile = Move(taken.Value());
         }
 
@@ -1048,8 +1065,9 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
                 restored = false;
             }
 
-            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
-            if (!returns) {
+            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 남은 레벨이 저장할 때 비어 있던 좌표도 그
+            // 뒤 막은 것이 사라졌을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
+            if (!returns || (!cell && !levelData_->levels.IsEmpty())) {
                 QueueRestoredTile(part.agent, coord);
             }
 

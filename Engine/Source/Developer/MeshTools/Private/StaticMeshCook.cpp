@@ -24,13 +24,12 @@
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
-#include <PolyteBuild/PolyteDag.h>
-#include <PolyteBuild/PolyteEncode.h>
 
 #include "CookPhysicsSettings.h"
 #include "MeshBuildInternal.h"
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "MeshCookVersions.h"
 #include "MeshUvDensityCook.h"
 #include "StaticMeshCookAssembly.h"
 #include "StaticMeshCookCards.h"
@@ -142,6 +141,10 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
 
     if (!displacement.IsEmpty() || !assembly.IsEmpty()) {
         mesh_cook::WriteStaticMeshShapeKey(writer, mesh.virtualGeometry, displacement, assembly);
+    }
+
+    if (!displacement.IsEmpty()) {
+        writer.WriteU32(mesh_cook::ReferencedMeshVersion);
     }
 
     return writer.Finish();
@@ -1074,9 +1077,22 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
                 CookedLod moved(allocator);
                 const bool usesShape = index == 0 && pushed.displaced && pushed.hasFallback;
                 if (usesShape) {
-                    if (auto packed = PackStaticMeshLod(pushed.fallback, inputs[0].build,
-                                                        packSections[0].View(), color, moved.bytes,
-                                                        moved.lod);
+                    // 충돌의 모서리 UV를 삼각형 번호로 찾으므로 삼각형 순서가 그리는 대체 메시와
+                    // 같아야 한다. pushed.fallback은 뒤 LOD가 줄이는 바탕이라 사본의 순서를 바꾼다.
+                    StaticMeshBuildResult shape(allocator);
+                    if (auto copied =
+                            ReduceStaticMeshLod(pushed.fallback, MeshReductionSettings{}, shape);
+                        !copied) {
+                        return CookFail(context, AssetDiagnosticCode::None, copied.Error());
+                    }
+
+                    if (auto ordered = OptimizeStaticMeshOrder(shape, allocator); !ordered) {
+                        return CookFail(context, AssetDiagnosticCode::None, ordered.Error());
+                    }
+
+                    if (auto packed =
+                            PackStaticMeshLod(shape, inputs[0].build, packSections[0].View(), color,
+                                              moved.bytes, moved.lod);
                         !packed) {
                         return CookFail(context, AssetDiagnosticCode::None, packed.Error());
                     }
@@ -1575,14 +1591,7 @@ void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     (void)entry;
     // 너겟 키에 넣는 빌드 규칙의 버전들이다. 여기에도 있어야 버전만 올렸을 때 이미 쿠킹한 패키지를
     // 다시 만든다.
-    writer.WriteU32(StaticMeshBuildVersion);
-    writer.WriteU32(MeshMikkTSpacePatchVersion);
-    writer.WriteU32(MeshBuildThresholdVersion);
-    writer.WriteU32(MeshLightmapUvLayoutVersion);
-    writer.WriteU32(StaticMeshReductionVersion);
-    writer.WriteU32(StaticMeshVertexOrderVersion);
-    writer.WriteU32(PolyteBuildVersion);
-    writer.WriteU32(PolytePageLayoutVersion);
+    mesh_cook::WriteMeshCookVersions(writer, mesh_cook::StaticMeshCookVersions());
     WriteCookedShapeFormatKey(writer, physics_);
     writer.WriteBool(physics_.supportUvFromHitResults);
 }

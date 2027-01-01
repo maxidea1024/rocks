@@ -6233,6 +6233,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::navigationGeometryExport_",
+      "id": "70adfb34b4194ea7a5a6508269cbf4bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::neverDistanceCull_",
       "id": "a04b7ba841e843709c244c795e97e653",
       "aliases": [],
@@ -9056,6 +9063,13 @@
       "kind": "type",
       "name": "rocks::NavQueryFilter",
       "id": "53c120fcb420473a8639b54e61d548ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationGeometryExport",
+      "id": "f07dde4f43ce44159ab9049622810c6f",
       "aliases": [],
       "retired": false
     },

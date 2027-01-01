@@ -341,6 +341,7 @@ public:
             out.containerKind = tagsContainer;
             out.arrayCount = tagCount;
             out.displayName = Loc("Test.PropertyGrid.Tags", "Tags");
+            out.undetermined = tagsMixed;
             out.readOnly = tagsReadOnly;
             out.fixedCount = tagsFixed;
             out.valueWidth = tagsWidth;
@@ -574,6 +575,8 @@ public:
     Text notesToggleToolTip{};
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
+    // 여러 대상의 원소 수가 갈린 섞임이다("Multiple Values").
+    bool tagsMixed = false;
     // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
     bool tagsFixed = false;
     PropertyGridContainerKind tagsContainer = PropertyGridContainerKind::Array;
@@ -2607,6 +2610,132 @@ TEST(ToolElements_PropertyGridWarningFollowsTheRow) {
     bench.Click(geometry.render.Apply(geometry.size * 0.5f), input::MouseButton::Right);
     bench.Frame(0);
     CHECK(grid.RowMenu()->IsOpen() && bench.MenuEntry("Copy Display Name"));
+    bench.app.Shutdown();
+}
+
+// 접으면 경고 줄도 행과 함께 없어지고 아래 행이 올라온다. 다시 펴면 같은 높이로 하나씩만 돌아온다.
+// 접힌 동안 경고가 없어졌으면 다시 쓴 행에 옛 글이 남지 않는다(35.21절).
+TEST(ToolElements_PropertyGridWarningFollowsCollapsing) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    bench.source.warningText =
+        "This one needs a light in the level, and the light has to be allowed to move";
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    constexpr uint64 Keys[] = {LocationKey, NotesKey, TagsKey, FirstTagKey, CastShadowKey};
+    float heights[] = {0, 0, 0, 0, 0};
+    for (usize i = 0; i < 5; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(Keys[i]);
+        REQUIRE(row);
+        const TextLabel* warning = FindGridLabel(*row, bench.source.warningText);
+        REQUIRE(warning);
+        REQUIRE(warning->Layout().Lines().Size() > 1);
+        heights[i] = row->GetGeometry().size.y;
+    }
+
+    Element* rendering = grid.RowElement(RenderingKey);
+    REQUIRE(rendering);
+    const float renderingTop = WindowTopLeft(*rendering).y;
+
+    // 묶음을 접어도 묶음 자신의 경고는 남는다.
+    REQUIRE(grid.SetExpanded(TagsKey, false));
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(FirstTagKey));
+    Element* transform = grid.RowElement(TransformKey);
+    rendering = grid.RowElement(RenderingKey);
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    REQUIRE(transform && rendering && tags);
+    CHECK(SameEdge(WindowTopLeft(*rendering).y, WindowBottomRight(*transform).y));
+    CHECK(CountGridLabels(*tags, bench.source.warningText) == 1);
+    CHECK(tags->GetGeometry().size.y == heights[2]);
+
+    REQUIRE(grid.SetExpanded(TransformKey, true));
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    for (usize i = 0; i < 5; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(Keys[i]);
+        REQUIRE(row && row->Columns());
+        const TextLabel* warning = FindGridLabel(*row, bench.source.warningText);
+        REQUIRE(warning);
+        CHECK(CountGridLabels(*row, bench.source.warningText) == 1);
+        CHECK(row->GetGeometry().size.y == heights[i]);
+        CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*row->Columns()).y);
+    }
+
+    rendering = grid.RowElement(RenderingKey);
+    REQUIRE(rendering);
+    CHECK(SameEdge(WindowTopLeft(*rendering).y, renderingTop));
+
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    bench.source.warnsEveryRow = false;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    REQUIRE(grid.SetExpanded(TransformKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location && location->Columns());
+    CHECK(CountGridLabels(*bench.root, bench.source.warningText) == 0);
+    CHECK(location->GetGeometry().size.y ==
+          location->Columns()->GetGeometry().size.y + PropertyGridRowSeparator);
+    bench.app.Shutdown();
+}
+
+// 여러 대상의 값이 갈린 행도 경고를 이름에 맞춰 열 아래에 보인다. 편집 조건이 갈린 행은 편집할 수
+// 있으므로 경고도 흐리지 않고, 값을 하나로 맞춰도 그대로다(35.12·35.21절).
+TEST(ToolElements_PropertyGridWarningShowsWithMixedValues) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    bench.source.notesMixed = true;
+    bench.source.tagsMixed = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    bench.Frame(0);
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    REQUIRE(tags);
+    CHECK(FindGridLabel(*tags, "Multiple Values"));
+    constexpr uint64 Keys[] = {NotesKey, TagsKey};
+    for (const uint64 key : Keys) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(key);
+        REQUIRE(row && row->NameLabel() && row->Columns());
+        const TextLabel* warning = FindGridLabel(*row, RowWarning);
+        REQUIRE(warning);
+        const Element* icon = FindElementBefore(*row, *warning);
+        REQUIRE(icon);
+        CHECK(CountGridLabels(*row, RowWarning) == 1);
+        CHECK(warning->GetRenderOpacity() == 1.0f && icon->GetRenderOpacity() == 1.0f);
+        CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*row->NameLabel()).x));
+        CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*row->Columns()).y);
+    }
+
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Indeterminate);
+    const float height = notes->GetGeometry().size.y;
+    bench.ClickElement(*notes->EditCondition());
+    REQUIRE(grid.UpdateItemStates());
+    bench.Frame(0);
+    notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
+    const TextLabel* warning = FindGridLabel(*notes, RowWarning);
+    REQUIRE(warning);
+    CHECK(warning->GetRenderOpacity() == 1.0f);
+    CHECK(notes->GetGeometry().size.y == height);
     bench.app.Shutdown();
 }
 

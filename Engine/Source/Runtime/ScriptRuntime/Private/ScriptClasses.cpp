@@ -5686,6 +5686,7 @@ struct ScriptClassOps {
             !record.inners.TryReserve(type.fieldCount) ||
             !record.leases.TryReserve(type.fieldCount) || !members.TryReserve(type.fieldCount) ||
             !placed.TryReserve(type.fieldCount) || !fieldOps.TryResize(type.fieldCount) ||
+            !record.fieldNets.TryReserve(type.fieldCount) ||
             (runtime.valueRevision_ != nullptr
                  ? !runtime.valueRevision_->values.TryReserve(
                        runtime.valueRevision_->values.Size() + 1)
@@ -5879,6 +5880,20 @@ struct ScriptClassOps {
                 schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
             }
 #endif
+
+            // 복제 값 지정자(56장 7b-D10): 이 struct를 복제하는 필드가 읽는다.
+            if ((field.attributes & sparks::BytecodeFieldNet) != 0) {
+                const sparks::BytecodeNetField* const net = FindScriptFieldEntry(
+                    bytecode.netFields, sparks::BytecodeEditOwner::StructMember, at);
+                FieldNetMeta meta;
+                if (net == nullptr || !MakeScriptNetMeta(bytecode, *net, value, element, meta)) {
+                    return owner.Refuse(ErrorCode::InvalidArgument,
+                                        "its '@net' arguments do not match the member value kind");
+                }
+
+                static_cast<void>(record.fieldNets.TryPushBack(meta)); // 예약했다
+                schema.net = &record.fieldNets[record.fieldNets.Size() - 1];
+            }
 
             ScriptHost::StructMember slot;
             slot.field = schema.id;
@@ -6307,7 +6322,9 @@ struct ScriptClassOps {
             !record.toolName.TryAssign(toolName.View()) ||
             !record.fields.TryReserve(baseSchema.fields.Size() + entry.fieldCount + 1) ||
             !record.fieldOps.TryReserve(baseOps.fields.Size() + entry.fieldCount + 1) ||
-            !record.scriptFields.TryReserve(entry.fieldCount)) {
+            !record.scriptFields.TryReserve(entry.fieldCount) ||
+            !record.netFields.TryReserve(entry.fieldCount) ||
+            !record.netGroups.TryReserve(entry.fieldCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -6880,6 +6897,35 @@ struct ScriptClassOps {
                 schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
             }
 #endif
+
+            // 복제 지정자(56장 7b-D6·D7): 기록에만 둔다 — schema.net은 NW15가 잇는다.
+            if ((field.attributes & sparks::BytecodeFieldNet) != 0) {
+                const sparks::BytecodeNetField* const net = FindScriptFieldEntry(
+                    bytecode.netFields, sparks::BytecodeEditOwner::ClassField, at);
+                ScriptNetField entryNet;
+                entryNet.field = script.id;
+                if (net == nullptr ||
+                    !MakeScriptNetMeta(bytecode, *net, value, element, entryNet.net)) {
+                    reason.AppendFormat("Sparks class '{}' field '{}': its '@net' arguments do not "
+                                        "match the field value kind",
+                                        className, name);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                entryNet.net.order = static_cast<uint32>(record.netFields.Size());
+                if (entryNet.net.group.Size() != 0) {
+                    String group(*runtime.allocator_);
+                    if (!group.TryAssign(bytecode.String(net->group))) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    static_cast<void>(record.netGroups.TryPushBack(Move(group))); // 예약했다
+                    const StringView kept = record.netGroups[record.netGroups.Size() - 1].View();
+                    entryNet.net.group = Span<const char>(kept.Data(), kept.ByteCount());
+                }
+
+                static_cast<void>(record.netFields.TryPushBack(entryNet)); // 예약했다
+            }
 
             RuntimeFieldOps ops;
             ops.fieldId = script.id;

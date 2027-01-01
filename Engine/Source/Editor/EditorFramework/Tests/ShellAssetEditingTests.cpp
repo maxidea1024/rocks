@@ -5,9 +5,11 @@
 #include <Core/Time/DateTime.h>
 #include <Core/Time/TimeSpan.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Object/PropertyPath.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
 
@@ -194,6 +196,62 @@ TEST(ShellAssetEditing_GraphEditing) {
     CHECK(set.CloseGuard() == nullptr);
     editor::AssetEditing after(env.allocator, set, levels.Documents());
     CHECK(after.Start());
+}
+
+// 값을 끄는 도중 창이 닫힌다: 끌던 값은 시작 값으로 돌아가고 열린 Transaction과 끌기가 남지 않는다.
+// 기록이 없으므로 패키지도 깨끗하고, 다른 문서를 바로 고칠 수 있다.
+TEST(ShellAssetEditing_CloseCancelsDrags) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "shell-asset-drags-project", "shell-asset-drags-engine");
+    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
+    REQUIRE(scene.CreateSaved(HeroShellEditPath, HeroShellEditId));
+    EditorPackageSet& set = scene.session.Packages();
+    EditorLevelSessionConfig levelConfig;
+    levelConfig.assets = &scene.session;
+    levelConfig.types = &env.types;
+    EditorLevelSession levels(env.allocator, levelConfig);
+    ShellAssetEditing editing(env.allocator, scene.session, levels);
+    REQUIRE(editing.Start());
+    auto opened = editing.Open(FixedId(HeroShellEditId));
+    REQUIRE(opened);
+    AssetDocument& hero = *opened.Value();
+
+    ObjectRegistry& registry = set.Registry();
+    auto object = registry.FindChild(set.Access(), hero.Package(), "");
+    REQUIRE(object);
+    const auto level = [&]() noexcept {
+        int32 value = -1;
+        (void)WithBorrow<EditableAsset>(registry, object.Value(),
+                                        [&](EditableAsset& asset) noexcept {
+                                            value = asset.level;
+                                            return true;
+                                        });
+        return value;
+    };
+    const int32 start = level();
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(registry, set.Access(), object.Value(), "level", path));
+    editor::CommandHeader header;
+    header.requestId = 1;
+    header.document = hero.Id();
+    header.expectedRevision = editor::AnyRevision;
+    const ObjectHandle targets[] = {object.Value()};
+    auto begun = editing.Commands().BeginInteractive(header, targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    header.transactionId = begun.transactionId;
+    FieldValue value(env.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = start + 9;
+    REQUIRE(editing.Commands().UpdateInteractive(header, value).IsSuccess());
+    CHECK(level() == start + 9 && hero.OpenDrags() == 1);
+
+    editor::TransactionHistory& history = editing.Editing().History();
+    REQUIRE(editing.CloseDocument(hero));
+    CHECK(level() == start && !history.IsOpen() && history.UndoCount() == 0);
+    CHECK(!set.Find(FixedId(HeroShellEditId))->dirty);
+    CHECK(editing.Editing().FindDocument(FixedId(HeroShellEditId)) == nullptr &&
+          editing.Editing().CheckIdle());
 }
 
 // 셸이 사는 동안 세션이 그 편집 기반으로 열린 채 재임포트한다(Docs/Design/Font 14.6절 4).

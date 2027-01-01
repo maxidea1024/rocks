@@ -199,8 +199,15 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
         }
     };
 
+    ++remapPass_;
     for (UniquePtr<Transaction>& transaction : transactions_) {
-        for (UniquePtr<TransactionStep>& step : transaction->steps_) {
+        for (TransactionStepLink& step : transaction->steps_) {
+            // 되돌리기 거래가 함께 쥔 단계는 이미 바꿨다(15.16절 10).
+            if (step->remapPass == remapPass_) {
+                continue;
+            }
+
+            step->remapPass = remapPass_;
             if (step->IsStructural()) {
                 auto remapped = step->structural->RemapObjects(table);
                 if (!remapped) {

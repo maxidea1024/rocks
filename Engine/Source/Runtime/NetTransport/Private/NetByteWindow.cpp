@@ -5,6 +5,10 @@ namespace rocks::net {
 void NetByteWindow::Add(uint64 nowNs, usize byteCount) noexcept {
     const uint64 index = nowNs / BucketNs;
     Bucket& bucket = buckets_[index % BucketCount];
+    if (bucket.index > index) {
+        return; // 창보다 오래된 도착이다
+    }
+
     if (bucket.index != index) {
         bucket = Bucket{.index = index};
     }

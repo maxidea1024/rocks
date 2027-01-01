@@ -1,11 +1,10 @@
 #pragma once
 
-#include "../EditorQuestion.h"
-
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <EditorFramework/Dialogs/EditorQuestion.h>
 #include <Localization/Text.h>
 #include <ToolElements/Dialogs/AppReturnType.h>
 

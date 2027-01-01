@@ -346,12 +346,22 @@ bool AudioInspectorRegistration::SelfCheck(ui::Element& content,
 
     expect(!panel->Playbacks().IsHintShown(), "the filled Audio Inspector hides its hint");
     if (drawn) {
-        const AudioInspectorTableRow* playing = panel->Playbacks().FindShownRow(1);
-        const AudioInspectorTableRow* ended = panel->Playbacks().FindShownRow(SampleEnded + 1);
+        // 목록은 보이는 행만 만들고, 작은 화면에서는 한두 행만 들어간다. 볼 행을 굴려 들인 뒤 본다.
+        const auto reveal = [panel,
+                             &context](usize index) noexcept -> const AudioInspectorTableRow* {
+            const AudioInspectorPlaybacksView& view = panel->Playbacks();
+            const bool shown =
+                view.List()->ScrollIndexIntoView(static_cast<uint32>(index)).IsOk() &&
+                (context.drawFrames.IsBound() ? context.drawFrames.Execute()
+                                              : context.capture.Execute(AudioInspectorCapture));
+            return shown ? view.FindShownRow(index + 1) : nullptr;
+        };
+        const AudioInspectorTableRow* playing = reveal(0);
         expect(playing != nullptr && !playing->IsFaded() &&
                    playing->CellText(static_cast<usize>(AudioInspectorColumn::Name)) ==
                        SamplePlaybacks[0].name,
                "the Audio Inspector shows a playing sound");
+        const AudioInspectorTableRow* ended = reveal(SampleEnded);
         expect(ended != nullptr && ended->IsFaded(), "the Audio Inspector fades an ended sound");
     }
 

@@ -31,6 +31,22 @@ TEST(NetStageClock_StagesAddUpToTheWhole) {
     CHECK(clock.Last().TotalNs() == 90 && clock.Last().ElapsedNs(NetStage::SendWrite) == 32);
 }
 
+// 나눠 돈 일은 단계마다 더하고, 함께 돈 스레드는 가장 많은 때의 것이다.
+TEST(NetStageClock_AddsTheSharedWork) {
+    NetStageClock clock;
+    clock.NoteWork(NetStage::SendJudge, {.workNs = 9, .workers = 9, .repaired = 9}); // 구간 밖이다
+    clock.Begin(NetStage::SendPrepare, 0);
+    clock.NoteWork(NetStage::SendCapture, {.workNs = 5, .workers = 2, .repaired = 1});
+    clock.NoteWork(NetStage::SendWrite, {.workNs = 7, .workers = 4, .repaired = 2});
+    clock.NoteWork(NetStage::SendWrite, {.workNs = 8, .workers = 3});
+    clock.End(10);
+    clock.FinishTick();
+    CHECK((clock.Last().WorkNs(NetStage::SendCapture) == 5 &&
+           clock.Last().WorkNs(NetStage::SendWrite) == 15));
+    CHECK((clock.Last().WorkNs(NetStage::SendJudge) == 0 && clock.Last().workers == 4));
+    CHECK((clock.Last().repaired == 3 && clock.Current().repaired == 0));
+}
+
 // 구간 밖에서는 재지 않는다. 끝점만 쓰는 도구와 시험이 그렇다.
 TEST(NetStageClock_IgnoresStagesOutsideASpan) {
     NetStageClock clock;

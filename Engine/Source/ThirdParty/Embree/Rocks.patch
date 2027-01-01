@@ -674,7 +674,7 @@ index e2ac7ec..aa4685d 100644
      uint8x16x2_t _ab = {(uint8x16_t)a.v, (uint8x16_t)b.v};
      uint8x16_t _shuffle = _MF_SHUFFLE(i0, i1, i2, i3);
 diff --git a/common/sys/alloc.cpp b/common/sys/alloc.cpp
-index c92bb99..e5fb74b 100644
+index c92bb99..cf6a03f 100644
 --- a/common/sys/alloc.cpp
 +++ b/common/sys/alloc.cpp
 @@ -123,7 +123,9 @@ namespace embree
@@ -687,6 +687,33 @@ index c92bb99..e5fb74b 100644
  #include <windows.h>
  #include <malloc.h>
  
+@@ -160,7 +162,7 @@ namespace embree
+     return true;
+   }
+ 
+-  bool os_init(bool hugepages, bool verbose) 
++  bool os_init(bool hugepages, bool verbose [[maybe_unused]]) 
+   {
+     Lock<MutexSys> lock(os_init_mutex);
+ 
+@@ -221,7 +223,7 @@ namespace embree
+     return bytesNew;
+   }
+ 
+-  void os_free(void* ptr, size_t bytes, bool hugepages) 
++  void os_free(void* ptr, size_t bytes, bool hugepages [[maybe_unused]]) 
+   {
+     if (bytes == 0) 
+       return;
+@@ -230,7 +232,7 @@ namespace embree
+       throw std::bad_alloc();
+   }
+ 
+-  void os_advise(void *ptr, size_t bytes)
++  void os_advise(void *ptr [[maybe_unused]], size_t bytes [[maybe_unused]])
+   {
+   }
+ }
 @@ -255,7 +257,7 @@ namespace embree
  
  namespace embree

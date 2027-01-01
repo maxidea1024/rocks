@@ -196,9 +196,9 @@ Result<void> TextureEditorWindow::BuildPanel(const TextureEditorWindowArgs& args
 
 Result<void> TextureEditorWindow::BuildDetails(const TextureEditorWindowArgs& args) noexcept {
     detailsLayout_.Attach(*panel_);
-    const InspectorInstanceLayout layouts[] = {detailsLayout_.MakeLayout()};
+    detailsLayouts_[0] = detailsLayout_.MakeLayout();
     AssetDetailsArgs detailsArgs = args.editor->details;
-    detailsArgs.instanceLayouts = layouts;
+    detailsArgs.instanceLayouts = detailsLayouts_;
     auto details = args.extensions->MakeAssetDetails(detailsArgs);
     if (!details) {
         return Result<void>::Failure(details.Error());

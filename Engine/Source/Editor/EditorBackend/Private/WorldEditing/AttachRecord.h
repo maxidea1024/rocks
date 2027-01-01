@@ -107,6 +107,8 @@ public:
     Span<const ObjectHandle> Objects() const noexcept override;
     // 항목마다 child와 전·뒤 부모다(19장 19.3절 — 부모 null은 건너뛴다).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // 항목마다 child의 부착 자리와 relativeTransform을 쓰고 전·뒤 부모에 기댄다.
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
     // entry.child의 지금 부착을 전 상태로, World 자리를 지켜 뗀 것을 뒤 상태로 읽는다.

@@ -45,11 +45,11 @@ public:
     Result<const ControlRigCompileDocument*> Open(Guid rig,
                                                   const ControlRigCompileDocument& from) noexcept;
 
-    // 문서의 그래프를 준비한다. 펼 수 없으면 problem에 까닭이 있고 nullptr이다. 오류: 없는 그래프
+    // 문서의 그래프를 준비한다. 펼 수 없으면 problems에 까닭이 있고 nullptr이다. 오류: 없는 그래프
     // NotFound, 이름과 할당의 오류.
-    Result<const ControlRigCompileGraph*> OpenGraph(const ControlRigCompileDocument& document,
-                                                    Guid graph,
-                                                    nodegraph::FlattenProblem& problem) noexcept;
+    Result<const ControlRigCompileGraph*>
+    OpenGraph(const ControlRigCompileDocument& document, Guid graph,
+              Array<nodegraph::FlattenProblem>& problems) noexcept;
 
     const ControlRigCompileInput& Input() const noexcept {
         return input_;

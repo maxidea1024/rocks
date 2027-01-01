@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/LogCategory.h>
 #include <Platform/DynamicLibrary.h>
 #include <ShaderToolTable/ShaderToolTable.h>
+#include <ThirdPartyStore/ThirdPartyStore.h>
 
 // 셰이더 도구 열기 계층이다(Docs/Design/ShaderSystem 9절). 사용자 단위 저장소(bootstrap이
 // 채우는 내용 주소 저장소, Rocks.Tooling.Common ThirdPartyStore)의 도구 파일을 도구 표
@@ -31,9 +32,7 @@
 // 4. 첫 runtime 파일을 DynamicLibrary::Open으로 연다(의존 라이브러리는 같은 디렉터리와 OS
 // 디렉터리만
 //    찾는다).
-//
-// 검사와 열기 사이에 저장소 파일을 바꾸는 경우는 막지 않는다. 저장소는 그 사용자만 쓰는
-// 디렉터리이고, 거기에 쓸 수 있는 프로세스는 이미 그 사용자 권한으로 실행 중이다.
+// 저장소의 위치와 파일 대조는 ThirdPartyStore 모듈이 맡는다.
 //
 // 사용 예(워커):
 //   char root[shader::MaxShaderToolPathBytes];
@@ -54,7 +53,7 @@ namespace rocks::shader {
 inline constexpr LogCategory LogShaderTool{"Shader.Tool"};
 
 // 저장소 경로·도구 경로의 최대 byte 수(NUL 포함)다.
-inline constexpr usize MaxShaderToolPathBytes = 4096;
+inline constexpr usize MaxShaderToolPathBytes = third_party::MaxStorePathBytes;
 
 enum class ShaderToolLoadCode : uint8 {
     Success,
@@ -98,18 +97,10 @@ struct [[nodiscard]] ShaderToolLoadStatus {
 ROCKS_SHADERTOOLLOADER_API const char* ShaderToolLoadCodeName(ShaderToolLoadCode code) noexcept;
 
 // 사용자에게 보일 영어 안내문이다(정적 수명). NotBootstrapped·DigestMismatch는 bootstrap 명령
-// (ShaderToolBootstrapCommand)을 담는다.
+// (third_party::BootstrapCommand)을 담는다.
 ROCKS_SHADERTOOLLOADER_API const char* ShaderToolLoadMessage(ShaderToolLoadCode code) noexcept;
 
-// 저장소를 채우는 명령이다(저장소 루트에서 실행).
-inline constexpr const char ShaderToolBootstrapCommand[] =
-    "dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap";
-
-// 기본 저장소 루트(UTF-8 절대 경로, 끝 구분자 없음)를 buffer에 쓰고 길이를 bytes에 둔다(NUL도
-// 쓴다). bootstrap(Rocks.Tooling.Common ThirdPartyStore.DefaultRoot)과 같은 위치다: Windows
-// %LOCALAPPDATA%\Rocks\ThirdParty, macOS ~/Library/Application Support/Rocks/ThirdParty. 디렉터리가
-// 있는지는 보지 않는다. 실패: buffer 부족 Overflow(bytes에 필요한 길이, NUL 제외), 개발 호스트가
-// 아닌 플랫폼(Android) Unsupported, 그 밖은 GetStandardDirectory의 오류다.
+// 도구 저장소의 루트다. third_party::GetStoreRoot와 같다(위치와 오류는 그 주석을 따른다).
 ROCKS_SHADERTOOLLOADER_API platform::FileStatus GetShaderToolStoreRoot(char* buffer, usize capacity,
                                                                        usize& bytes) noexcept;
 

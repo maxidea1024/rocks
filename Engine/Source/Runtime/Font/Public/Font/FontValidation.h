@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Font/FontFaceIssue.h>
@@ -21,6 +22,10 @@
 namespace rocks {
 
 class ObjectRegistry;
+
+// Font::defaultSize가 들어야 하는 범위다(FontIssue::Kind::DefaultSizeOutOfRange).
+inline constexpr int32 MinDefaultFontSize = 1;
+inline constexpr int32 MaxDefaultFontSize = 1000;
 
 // Font 에셋 font의 잘못을 모두 out 끝에 더한다. 잘못이 있어도 끝까지 본다. 지금 종류(cacheType·
 // runtimeSource)가 쓰는 칸만 본다. face 자신의 잘못은 보지 않는다(ValidateFontFace). 오류: font를

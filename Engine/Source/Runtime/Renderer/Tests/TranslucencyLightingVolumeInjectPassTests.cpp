@@ -85,7 +85,8 @@ bool FillLayout(const shader::ShaderTypeDesc& type, shader::ShaderBindingLayout&
 struct Bench {
     Bench() noexcept
         : shaders(graphs.allocator, graphs.device, registry, &FillLayout,
-                  shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad) {
+                  shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad,
+                  shader::ShaderRenderPathDeferred) {
         graphs.device.SetPixelFormatCaps(static_cast<graphics::PixelFormatCaps>(0xffff));
         graphs.device.SetAcceptsBufferCommands(true);
         opened = registered && shaders.ready && RegisterRendererSharedConstantSlots(slots);

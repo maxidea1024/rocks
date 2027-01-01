@@ -128,7 +128,8 @@ Result<void> NetHost::DescribeWhy(StringView target, uint32 connectionId,
         return written;
     }
 
-    if (link != 0) {
+    // 판정하는 중이면 위에서 그렇다고만 적었다.
+    if (link != 0 && !server->Replication().IsSending()) {
         server_->Views()->Describe(link, id, out);
     }
 

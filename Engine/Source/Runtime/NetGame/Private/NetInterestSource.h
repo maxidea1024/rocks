@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetServerLevelId.h>
 #include <Object/ObjectHandle.h>
@@ -49,18 +50,19 @@ public:
     // 스스로 복제하는 actor나, 따를 것이 없는 딸린 것의 묶음을 붙은 곳에서 다시 구한다. Custom이면
     // 판정을 빌려 오는 곳이다.
     Followed FollowRoot(ObjectHandle actor, NetObjectId object) noexcept;
-    // MovedActor::isLoose인 actor의 묶음이 그대로인지다. 참이면 FollowRoot를 부르지 않아도 된다:
-    // 부모가 없고, 앞에 붙어 있던 것도 아니다. 딸린 것에는 쓰지 않는다.
-    bool StandsAlone(ObjectHandle actor, NetObjectId object) const noexcept;
+    // FollowRoot를 불러도 바뀔 것이 없는지다. 부르는 것만큼 든다. 디버그 빌드의 확인에 쓴다.
+    bool IsFollowing(ObjectHandle actor, NetObjectId object) const noexcept;
     // 딸린 것을 leader의 묶음에 넣는다. leader의 묶음이 아직 없으면 그대로 둔다.
     Followed FollowLeader(NetObjectId object, NetObjectId leader) noexcept;
+    // FollowLeader를 불러도 바뀔 것이 없는지다. 디버그 빌드의 확인에 쓴다.
+    bool IsFollowingLeader(NetObjectId object, NetObjectId leader) const noexcept;
 
     // 배치에 필요 없어도 부모의 이동까지 보아야 하는지다. 묶음을 정한 뒤에 부른다.
     bool NeedsParentMoves(ObjectHandle actor, NetObjectId object) const noexcept;
 
-    // actor가 움직였다. 월드 자리를 읽어 적는다. ActorTransformTracking::WithParent의 다음 이동은
-    // 이것이 읽은 뒤에야 적히므로, 추적을 바꾼 뒤에 부른다. known은 이미 읽은 루트의 월드 위치다.
-    // null이면 읽는다.
+    // actor가 움직였다. 월드 자리를 읽어 적는다. 묶음의 구성원이면 Finish가 거리와 함께 읽는다.
+    // ActorTransformTracking::WithParent의 다음 이동은 읽은 뒤에야 적히므로, 추적을 바꾼 뒤에
+    // 부른다. known은 이미 읽은 루트의 월드 위치다. null이면 읽는다.
     void NoteMoved(const MovedActor& moved, NetObjectId object,
                    const Vec3d* known = nullptr) noexcept;
 
@@ -68,7 +70,23 @@ public:
     // 메모리가 없어 찾지 못한 것은 다음 패스에 다시 찾는다.
     void Finish() noexcept;
 
+    // NetPlacementWriter::SetReadsAtOnce와 같다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        readsAtOnce_ = atOnce;
+    }
+
+    // 묶음의 구성원(뿌리가 아닌 것)의 월드 자리를 읽으려 한 횟수다. 시험이 센다.
+    uint64 MembersRead() const noexcept {
+        return membersRead_;
+    }
+
 private:
+    // 구성원의 거리를 재는 뿌리다. center가 없으면 읽지 못한 것이다.
+    struct Hub {
+        uint32 root = 0;
+        Optional<Vec3d> center;
+    };
+
     bool IsSpatial(NetObjectId object) const noexcept;
     ObjectHandle ActorAt(uint32 index) const noexcept;
     // component가 따라가는 것 가운데 처음 만나는 Actor의 루트로 component를 옮긴다. 그 Actor가
@@ -81,6 +99,13 @@ private:
     // actor의 루트의 월드 위치다. known이 있으면 그 값이다.
     Result<Vec3d> PlaceOf(ObjectHandle actor, const Vec3d* known) const noexcept;
     void Place(ObjectHandle actor, uint32 index, bool isTeleport, const Vec3d* known) noexcept;
+    // 셀 수 없는 자리로 갔다고 타입마다 한 번 알린다.
+    void TellLost(ObjectHandle actor) noexcept;
+    // roots[i]의 구성원 members[i]의 자리를 읽어 적고 거리를 다시 잰다. 함께 빌릴 수 있는 만큼이다.
+    void Measure(Span<const uint32> members, Span<const uint32> roots, Hub& hub) noexcept;
+    // actor는 member의 것이다. place가 없으면 읽지 못한 것이다.
+    void MeasureMember(ObjectHandle actor, uint32 member, const Optional<Vec3d>& place,
+                       const Hub& hub) noexcept;
     void PlaceCustom(ObjectHandle actor, NetObjectId object, bool isTeleport,
                      const Vec3d* known) noexcept;
     // 이 타입을 처음 알리는 것이면 참이다.
@@ -97,6 +122,8 @@ private:
 
     World& world_;
     NetServerReplication& replication_;
+    bool readsAtOnce_ = true;
+    uint64 membersRead_ = 0;
     // FindCells가 잠시 쓴다.
     Array<ObjectHandle> cellLevels_;
     Array<NetServerLevelId> cells_;

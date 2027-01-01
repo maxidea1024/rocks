@@ -16,7 +16,7 @@
 //   options.channels = TextureLinearChannels::Swizzled;
 //   options.firstMipOnly = true;
 //   // 게임 스레드
-//   ReadBakeTextureInput(packages, source, options, input, failure);
+//   ReadBakeTextureInput(reader, source, options, bulks, input, failure);
 //   // 작업 스레드
 //   BuildBakeTexture(allocator, source, input, options, texture, failure);
 namespace rocks::bake_texture {

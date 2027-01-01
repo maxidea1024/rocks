@@ -126,6 +126,8 @@ Result<void> ListEntries(const BakeScene& scene, BakePreviewLayout& layout,
         entry.key = instance.key;
         entry.lod = instance.lod;
         entry.atlas = placement.atlas;
+        entry.mesh = scene.meshes[instance.mesh].asset;
+        entry.texCoordIndex = allocation.lightmapUvChannel;
         ignis::LightmapAtlasSize atlas;
         atlas.width = size.width;
         atlas.height = size.height;

@@ -1,3 +1,5 @@
+#include "InstancedStaticMeshSlots.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <World/Physics/BodyCreateDesc.h>
@@ -14,15 +16,8 @@ namespace {
 constexpr LogCategory LogInstancedStaticMeshPhysics{"WorldIntegration.InstancedStaticMesh"};
 // 진단 이름이다(43.10절 — weld 거부).
 constexpr char DiagInstancedStaticMeshWeldUnsupported[] = "InstancedStaticMeshWeldUnsupported";
-// UE FVector::IsNearlyZero 기본 허용 오차다(UE_KINDA_SMALL_NUMBER — 빈 자리, Bodies.cpp:95–98).
-constexpr double EmptySlotScale = 1.0e-4;
 // 재구성 실패 Warning의 인스턴스 번호다(13.3절 4 — 특정 인스턴스가 아니다).
 constexpr int32 AllInstances = -1;
-
-bool IsEmptySlotScale(const Vec3d& scale) noexcept {
-    return math::Abs(scale.x) <= EmptySlotScale && math::Abs(scale.y) <= EmptySlotScale &&
-           math::Abs(scale.z) <= EmptySlotScale;
-}
 
 bool SameMaterials(Span<const BodyMaterial> left, Span<const BodyMaterial> right) noexcept {
     if (left.Size() != right.Size()) {

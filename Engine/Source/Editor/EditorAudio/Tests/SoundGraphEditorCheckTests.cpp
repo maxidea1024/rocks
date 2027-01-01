@@ -270,7 +270,8 @@ TEST(EditorAudio_SoundGraphErrorsTurnOffPlay) {
 
     REQUIRE(scene.AddFromMenu(SecondOutput));
     REQUIRE(scene.Tick() == SoundGraphCheckState::Errors);
-    CHECK(scene.ErrorMarkers() == 1);
+    // 출력 노드 둘 모두에 표시한다.
+    CHECK(scene.ErrorMarkers() == 2);
     CHECK(!commands.IsEnabled(editor::SoundGraphEditorPlayCommand));
     CHECK(!commands.IsEnabled(editor::SoundGraphEditorTogglePlaybackCommand));
     String expected(scene.allocator);
@@ -500,7 +501,7 @@ TEST(EditorAudio_SoundGraphSelfCheckCapturesErrors) {
         });
     CHECK(scene.preview.extensions.RunAssetEditorSelfCheck(ObjectTypeIdOf<SoundGraph>(),
                                                            *scene.content.element, context));
-    CHECK(clean == 0 && members == 1 && details == 2 && errors == 1 && markers == 1);
+    CHECK(clean == 0 && members == 1 && details == 2 && errors == 1 && markers == 2);
     REQUIRE(scene.Paint());
     CHECK(scene.Checker().State() == SoundGraphCheckState::Valid && scene.ErrorMarkers() == 0);
 }

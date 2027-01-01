@@ -1,6 +1,7 @@
 // CapturedScene 하늘의 먼 기하 시험이다(Docs/Design/Ignis 14.12.5·14.12.6·14.12.8절): 문턱, 덮은
 // 비율, 빛을 받는 벽, 대상 고르기, 하늘 전용 물체 떼어 내기, 대기·안개 너머의 표면, 레벨 지문,
 // 취소, 스케줄러와 무관함.
+#include "ExtractBothWays.h"
 #include "IgnisSkyDomeFixture.h"
 #include "IgnisSplineMeshFixture.h"
 
@@ -50,7 +51,7 @@ bool ExtractsTo(SkyFixture& fixture, const Vec3d& expected) noexcept {
 bool ExtractLevels(SkyFixture& fixture, bool evaluateSurfaces, BakeExtractResult& out) noexcept {
     BakeExtractOptions options = fixture.Options();
     options.evaluateSurfaces = evaluateSurfaces;
-    return ExtractBakeScene(fixture.GetWorld(), options, out).IsOk() &&
+    return ExtractBothWays(fixture.GetWorld(), options, out, fixture.cache).IsOk() &&
            out.status == BakeExtractStatus::Ok && out.levelFingerprints.Size() == 1;
 }
 
@@ -690,7 +691,7 @@ TEST(BakeSkyGeometry_Cancel) {
     BakeExtractOptions options = fixture.Options();
     options.cancel = source.Value().Token();
     BakeExtractResult result;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
     REQUIRE(CapturedSky(result) != nullptr);
     const BakeSky first = Move(result.scene.sky.Value());
 
@@ -732,7 +733,7 @@ TEST(BakeSkyGeometry_Scheduler) {
     BakeExtractOptions options = fixture.Options();
     options.scheduler = &workers;
     BakeExtractResult split;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, split).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, split, fixture.cache).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE((CapturedSky(serial) != nullptr && CapturedSky(split) != nullptr));
     CHECK(SameFaces(*CapturedSky(serial), *CapturedSky(split)));

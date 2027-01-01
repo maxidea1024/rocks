@@ -99,21 +99,26 @@ enum class PolyteSceneMeshKind : rocks::uint8 {
     Assembly,
     // 그 조립 메시를 PolyteScenePose로 굽힌 스킨 메시다. 붙임도 본을 따라간다.
     SkinnedAssembly,
-    // 성긴 구들의 조립 메시에 Displaced의 머티리얼을 쓴다. 보통 메시는 펼친 뒤에 민 것이다.
+    // 성긴 구들의 조립 메시에 Displaced의 머티리얼을 쓴다. 보통 메시는 펼친 뒤에 민 것이다. 부품은
+    // UV를 줄여 물결이 바탕의 것과 비슷한 길이다. 같은 픽셀 수로 나눈 물결이 비슷한 점을 갖는다.
     DisplacedAssembly,
     // 잎 다발에 작은 잎 다발들을 붙인 조립 메시다. Leaves처럼 voxel로 그린다.
     LeavesAssembly,
     // 카드 그림의 성긴 구다. 카드는 화면 설정과 상관없이 오차가 1 texel이 되는 단계를
     // 고른다(Docs/Design/Polyte 5.8.4절). 다음 단계의 오차(약 4.7 cm)가 texel(약 1.4 cm)보다 커서
     // 늘 원래 삼각형이므로 보통 메시와 texel마다 견줄 수 있다.
-    Coarse
+    Coarse,
+    // 카드 그림의 조립 메시다. 부품은 cluster 하나라 더 거친 단계가 없고, 바탕과 붙임을 합치는 첫
+    // 단계의 오차(약 7 cm)가 texel보다 크다.
+    CoarseAssembly
 };
 
 constexpr bool PolyteSceneIsAssembly(PolyteSceneMeshKind meshes) noexcept {
     return meshes == PolyteSceneMeshKind::Assembly ||
            meshes == PolyteSceneMeshKind::SkinnedAssembly ||
            meshes == PolyteSceneMeshKind::DisplacedAssembly ||
-           meshes == PolyteSceneMeshKind::LeavesAssembly;
+           meshes == PolyteSceneMeshKind::LeavesAssembly ||
+           meshes == PolyteSceneMeshKind::CoarseAssembly;
 }
 
 // 그릴 때 미는 메시인가다. Baked는 빌드할 때 민다.
@@ -240,7 +245,7 @@ inline constexpr PolyteSceneRun PolyteSceneRuns[] = {
     {PolyteSceneCase::Editor, false, true, "assembly, custom depth, picking and selection", false,
      false, false, PolyteSceneRaster::Auto, PolyteSceneMeshKind::Assembly},
     {PolyteSceneCase::Cards, false, true, "assembly, Radia cards", false, false, false,
-     PolyteSceneRaster::Auto, PolyteSceneMeshKind::Assembly},
+     PolyteSceneRaster::Auto, PolyteSceneMeshKind::CoarseAssembly},
     {PolyteSceneCase::Baked, false, true, "assembly, volume lightmap", false, false, false,
      PolyteSceneRaster::Auto, PolyteSceneMeshKind::Assembly},
     {PolyteSceneCase::Still, false, true, "skinned assembly", false, false, false,
@@ -348,10 +353,7 @@ constexpr rocks::uint32 PolyteSceneMeshesOf(const PolyteSceneRun& run) noexcept 
 rocks::Mat4d PolyteSceneTransform(PolyteSceneCase scene, rocks::uint32 object,
                                   rocks::uint32 phase) noexcept;
 // 스킨 그림에서 구의 pose다. 위쪽 절반을 굽히고 들어 올리며, Moving에서는 굽힌 각이 phase마다
-// 다르다. 그림자를 받는 벽은 bind pose다. 서 있는 그림의 오른쪽 구만 굽히지 않고 통째로 돌려
-// 옮긴다: 이 그림은 굽히는 섹션에 tangent 공간 법선을 쓰는데, 오른쪽 구는 tangent를 자세가 정해진
-// 삼각형의 위치와 UV에서 만든다. 굽는 자리의 삼각형은 늘어나므로 그 tangent가 본이 옮긴 tangent와
-// 다르다(UE도 같다). 통째로 옮긴 구에서는 둘이 같다.
+// 다르다. 그림자를 받는 벽은 bind pose다.
 struct PolyteScenePose {
     rocks::render::RenderSkinBone bones[PolyteTestShape::BoneCount];
 };

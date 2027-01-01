@@ -3,6 +3,7 @@
 #include "NetServerInterestTestSupport.h"
 
 #include <NetReplication/NetFilter.h>
+#include <Platform/Sync.h>
 
 // 게임이 정하는 필터의 시험 도구다(Docs/Design/GameNetworking 7.25–7.27절).
 namespace rocks::net::test::server_filter {
@@ -28,9 +29,13 @@ public:
     bool Allows(const NetFilterConnection& connection,
                 const NetFilterObject& object) const noexcept override {
         CHECK((!isDead && connection.connectionId < MaxConnections));
-        ++asked;
-        lastObject = object;
-        lastConnection = connection;
+        {
+            const platform::LockGuard lock(gate);
+            ++asked;
+            lastObject = object;
+            lastConnection = connection;
+        }
+
         switch (rule) {
         case Rule::Team:
             return object.filterData != 0 && object.filterData == connection.filterData;
@@ -60,6 +65,7 @@ public:
     bool usesDelay;
     bool isDead = false;
     uint64 shown[MaxConnections] = {};
+    mutable platform::Mutex gate; // 여러 연결의 작업이 함께 묻는다
     mutable uint32 asked = 0;
     mutable NetFilterObject lastObject{};
     mutable NetFilterConnection lastConnection{}; // views는 보지 않는다

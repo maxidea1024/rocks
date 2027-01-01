@@ -32,18 +32,9 @@ struct Session final : public NetConnectionClient {
                                                                : NetFrameOutcome::Rejected;
     }
 
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (sendRemaining == 0) {
             return false;
-        }
-
-        if (rawEndpoint != nullptr) {
-            const uint8 raw[] = {RawTestKind, 1, 2, 3};
-            CHECK(rawEndpoint->TrySendRaw(rawTarget, Span<const uint8>(raw)));
-        }
-
-        if (closeWhileWriting != NetCloseReason::None) {
-            connection.Close(closeWhileWriting);
         }
 
         --sendRemaining;
@@ -58,6 +49,11 @@ struct Session final : public NetConnectionClient {
     }
 
     void OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept override {
+        if (rawEndpoint != nullptr) {
+            const uint8 raw[] = {RawTestKind, 1, 2, 3};
+            CHECK(rawEndpoint->TrySendRaw(rawTarget, Span<const uint8>(raw)));
+        }
+
         for (const NetPacketItem& item : fate.items) {
             fatesValid = fatesValid && item.kind == ItemNumber && item.id == 1;
         }
@@ -97,7 +93,6 @@ struct Session final : public NetConnectionClient {
     StringView expectedText;
     NetCloseReason reason = NetCloseReason::None;
     NetRejectReason reject = NetRejectReason::None;
-    NetCloseReason closeWhileWriting = NetCloseReason::None;
     bool byPeer = false;
     bool textMatches = false;
     bool ordered = true;
@@ -168,8 +163,8 @@ TEST(NetConnection_OpensAndExchangesFrames) {
     CHECK(server->Stats().Total(StatConnViolations) == 0);
 }
 
-// 패킷을 만드는 도중에 보낸 raw datagram이 그 패킷의 buffer를 건드리지 않는다.
-TEST(NetConnection_RawDatagramsCanBeSentWhileWriting) {
+// 결말을 듣는 도중에 보낸 raw datagram도 나가고, 연결의 패킷과 섞이지 않는다.
+TEST(NetConnection_RawDatagramsCanBeSentFromCallbacks) {
     Pair pair;
     REQUIRE(pair.Open());
     RawCounter raw;
@@ -323,25 +318,6 @@ TEST(NetConnection_ClosingIsNotLoss) {
     CHECK(pair.client.delivered + pair.client.lost == pair.client.written);
 }
 
-TEST(NetConnection_ClosingWhileWritingKeepsEveryFate) {
-    const NetCloseReason reasons[] = {NetCloseReason::Quit, NetCloseReason::Timeout};
-    for (const NetCloseReason reason : reasons) {
-        Pair pair;
-        REQUIRE(pair.Open());
-        pair.client.sendRemaining = 1;
-        pair.bed.Run(3);
-        pair.client.closeWhileWriting = reason;
-        pair.client.sendRemaining = 1;
-        pair.bed.Run(10);
-        CHECK(pair.client.closed == 1 && pair.client.reason == reason);
-        // Timeout이면 두 번째 것은 나가지 않았다. 나간 것은 모두 결말이 있다.
-        const uint32 sent = reason == NetCloseReason::Quit ? 2 : 1;
-        CHECK(pair.client.delivered + pair.client.lost == sent);
-        CHECK(pair.server.frames == sent);
-        CHECK(pair.server.closed == (reason == NetCloseReason::Quit ? 1U : 0U));
-    }
-}
-
 TEST(NetConnection_SlowServerTicksAreNotLoss) {
     Pair pair;
     NetConnectionBedDesc desc;
@@ -465,6 +441,211 @@ TEST(NetConnection_SilenceMakesItUnstableThenTimesOut) {
     CHECK(pair.client.closed == 1 && pair.client.reason == NetCloseReason::Timeout);
     CHECK(pair.server.closed == 1 && pair.server.reason == NetCloseReason::Timeout);
     CHECK(!pair.server.byPeer);
+}
+
+// 시각을 마음대로 옮기며 끝점 하나씩 돌린다. bed의 Step과 섞지 않는다.
+struct ManualClock {
+    explicit ManualClock(NetConnectionBed& target) noexcept : bed(target), tick(target.Tick()) {
+    }
+
+    void Advance(uint64 milliseconds) noexcept {
+        bed.Network().SetTime(bed.NowNs() + milliseconds * Millisecond);
+        ++tick;
+    }
+
+    void Turn(NetEndpoint& endpoint) noexcept {
+        CHECK(endpoint.Receive(tick));
+        CHECK(endpoint.Send(tick));
+    }
+
+    NetConnectionBed& bed;
+    NetTick tick;
+};
+
+// 가장 나중의 그 사건에 적힌 첫 값이다. 없으면 0이다.
+uint32 LastEventValue(const NetConnection& connection, NetConnectionEventKind kind) noexcept {
+    const NetConnectionEventLog& events = connection.Events();
+    for (uint32 index = events.Count(); index-- > 0;) {
+        if (events.At(index).kind == kind) {
+            return events.At(index).first;
+        }
+    }
+
+    return 0;
+}
+
+// 서버가 30초 멈추는 두 자리다: 받기 앞, 받기와 보내기 사이.
+void CheckStall(bool isBetweenReceiveAndSend) noexcept {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.timeoutMs = 1'000; // 1초로만 세어도 닫힌다
+    REQUIRE(pair.Open(desc));
+    NetConnection* connection = pair.ServerConnection();
+    NetConditionSimulator* simulator = pair.bed.Server().Simulator();
+    REQUIRE(connection != nullptr);
+    if (simulator == nullptr) {
+        return;
+    }
+
+    // 서버의 소켓이 붙잡았다가 내주면 받은 시각이 도착한 때로 적힌다. 수신 lane과 같다.
+    NetSimulationConditions arriving;
+    arriving.delayMs = 5.0F;
+    simulator->SetConditions(arriving);
+    ManualClock clock(pair.bed);
+    clock.Turn(pair.bed.Server());
+    clock.Advance(20);
+    clock.Turn(pair.bed.Server()); // 받은 것이 없는 갱신이다
+    pair.client.sendRemaining = 1;
+    clock.Turn(pair.bed.Client(0));
+    CHECK(pair.bed.Server().Receive(clock.tick)); // 소켓이 붙잡는다
+    if (isBetweenReceiveAndSend) {
+        CHECK(simulator->HeldCount() != 0);
+        clock.Advance(30'000);
+        CHECK(pair.bed.Server().Send(clock.tick));
+        CHECK((pair.server.closed == 0 && pair.server.unstableCount == 0));
+        clock.Advance(16);
+    } else {
+        CHECK(pair.bed.Server().Send(clock.tick));
+        clock.Advance(30'000);
+    }
+
+    const uint32 frames = pair.server.frames;
+    clock.Turn(pair.bed.Server());
+    REQUIRE((pair.server.closed == 0 && pair.server.frames > frames));
+    CHECK((pair.server.unstableCount == 0 && connection->SilenceNs() == 0));
+    CHECK(connection->LastReceiveNs() + 29'000 * Millisecond < pair.bed.NowNs());
+    // 그 뒤로 정말 조용하면 그때부터 세고, 갱신 하나만큼 늦게 안다.
+    for (uint32 turn = 0; turn < 10; ++turn) {
+        clock.Advance(100);
+        clock.Turn(pair.bed.Server());
+    }
+
+    REQUIRE(pair.server.closed == 0);
+    CHECK(connection->SilenceNs() == 900 * Millisecond);
+    clock.Advance(100);
+    clock.Turn(pair.bed.Server());
+    CHECK((pair.server.closed == 1 && pair.server.reason == NetCloseReason::Timeout));
+}
+
+TEST(NetConnection_StallsAreNotTheSilenceOfThePeer) {
+    CheckStall(false);
+    CheckStall(true);
+}
+
+TEST(NetConnection_OpeningCountsAsHearing) {
+    // 클라이언트가 Welcome을 읽고 보내기 앞에서 멈췄다. 서버는 아직 보낼 수도 없던 때다.
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.timeoutMs = 1'000;
+    REQUIRE(pair.Start(desc));
+    ManualClock clock(pair.bed);
+    NetEndpoint& client = pair.bed.Client(0);
+    for (uint32 turn = 0; turn < 20 && pair.client.opened == 0; ++turn) {
+        clock.Turn(pair.bed.Server());
+        clock.Advance(20);
+        CHECK(client.Receive(clock.tick));
+        if (pair.client.opened == 0) {
+            CHECK(client.Send(clock.tick));
+        }
+    }
+
+    REQUIRE(pair.client.opened == 1);
+    clock.Advance(30'000);
+    CHECK(client.Send(clock.tick));
+    clock.Advance(16);
+    CHECK(client.Send(clock.tick));
+    CHECK((pair.client.closed == 0 && pair.client.unstableCount == 0));
+}
+
+TEST(NetConnection_AStallCountsAsOneSecondOfSilence) {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.timeoutMs = 3'000;
+    REQUIRE(pair.Open(desc));
+    NetConnection* connection = pair.ServerConnection();
+    REQUIRE(connection != nullptr);
+    ManualClock clock(pair.bed);
+    clock.Advance(300);
+    clock.Turn(pair.bed.Client(0));
+    clock.Turn(pair.bed.Server());
+    REQUIRE(connection->SilenceNs() == 0);
+    // 아무것도 오지 않은 채 멈출 때마다 1초로 세고, 다음 갱신에서 더한다. 네 번째에 시한이 된다.
+    for (uint32 stall = 1; stall <= 4; ++stall) {
+        CHECK(pair.server.closed == 0);
+        clock.Advance(60'000);
+        clock.Turn(pair.bed.Server());
+        CHECK(pair.server.unstableCount == (stall == 1 ? 0U : 1U));
+        // 네 번째에는 닫혀 연결이 없다. 1초째부터 불안정했던 것으로 센다.
+        CHECK((stall == 4 || connection->SilenceNs() == (stall - 1) * 1'000 * Millisecond));
+        CHECK((stall == 4 || connection->Stats().Total(StatConnUnstableSeconds) == stall - 1));
+    }
+
+    CHECK((pair.server.closed == 1 && pair.server.reason == NetCloseReason::Timeout));
+}
+
+TEST(NetConnection_LatePacketsDoNotEndTheSilence) {
+    Pair pair;
+    REQUIRE(pair.Open());
+    NetConnection* connection = pair.ServerConnection();
+    NetConditionSimulator* simulator = pair.bed.Server().Simulator();
+    REQUIRE(connection != nullptr);
+    if (simulator == nullptr) {
+        return;
+    }
+
+    // 앞에 보낸 것이 뒤에 보낸 것보다 늦게 온다.
+    ManualClock clock(pair.bed);
+    clock.Turn(pair.bed.Server());
+    NetSimulationConditions reordered;
+    reordered.reorderPercent = 100.0F;
+    simulator->SetConditions(reordered);
+    pair.client.sendRemaining = 1;
+    clock.Turn(pair.bed.Client(0));
+    clock.Turn(pair.bed.Server());
+    simulator->SetConditions({});
+    clock.Advance(10);
+    pair.client.sendRemaining = 1;
+    clock.Turn(pair.bed.Client(0));
+    clock.Turn(pair.bed.Server());
+    CHECK((simulator->HeldCount() != 0 && connection->SilenceNs() == 0));
+    const uint64 lateBefore = connection->Stats().Total(StatPacketLate);
+    for (uint32 turn = 0; turn < 14; ++turn) {
+        clock.Advance(100);
+        clock.Turn(pair.bed.Server());
+    }
+
+    CHECK(connection->Stats().Total(StatPacketLate) > lateBefore);
+    // 늦은 것이 온 때가 아니라 앞지른 것이 온 때부터 센다(마지막 갱신의 몫은 아직이다).
+    CHECK((connection->SilenceNs() == 1'300 * Millisecond && connection->IsUnstable()));
+    CHECK((pair.server.unstableCount == 1 && pair.server.stableCount == 0));
+}
+
+TEST(NetConnection_HearingAgainEndsTheSilence) {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.timeoutMs = 3'000;
+    REQUIRE(pair.Open(desc));
+    NetConnection* connection = pair.ServerConnection();
+    REQUIRE(connection != nullptr);
+    ManualClock clock(pair.bed);
+    // 2.5초 조용했다가 하나 받는 것을 되풀이해도 닫히지 않는다.
+    for (uint32 round = 1; round <= 4; ++round) {
+        clock.Advance(300); // 클라이언트가 keep-alive를 보낼 만큼 지난다
+        clock.Turn(pair.bed.Client(0));
+        clock.Turn(pair.bed.Server());
+        CHECK((connection->SilenceNs() == 0 && !connection->IsUnstable()));
+        CHECK(LastEventValue(*connection, NetConnectionEventKind::Stable) ==
+              (round == 1 ? 0U : 2'400U));
+        for (uint32 turn = 0; turn < 25; ++turn) {
+            clock.Advance(100);
+            clock.Turn(pair.bed.Server());
+        }
+
+        CHECK((connection->IsUnstable() && pair.server.unstableCount == round));
+        CHECK(LastEventValue(*connection, NetConnectionEventKind::Unstable) == 1'000);
+        CHECK(connection->Stats().Total(StatConnUnstableSeconds) == 2ULL * round);
+        CHECK((pair.server.stableCount == round - 1 && pair.server.closed == 0));
+    }
 }
 
 TEST(NetConnection_ZeroTimeoutNeverCloses) {

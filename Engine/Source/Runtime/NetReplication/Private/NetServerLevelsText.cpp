@@ -1,5 +1,6 @@
 #include "NetStateTextParts.h"
 
+#include <NetBase/NetTime.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetServerLevels.h>
 
@@ -38,6 +39,10 @@ void NetServerLevels::AppendEntry(StringBuilderBase& out, uint32 shown,
 
 Result<void> NetServerLevels::Describe(const NetObjectTextOptions& options,
                                        StringBuilderBase& out) const noexcept {
+    if (owner_->IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     const auto shown = [&](uint32 connection) noexcept {
         return ShownConnection(options, connection);
     };
@@ -199,7 +204,7 @@ void NetServerLevels::AppendCell(StringBuilderBase& out, uint32 connection,
     if (peer.awaited[id.number - 1]) {
         // 판정이 시작을 적기 앞이면 아직 하나도 지나지 않았다.
         const uint64 waited =
-            level->hasWaitStart ? owner_->interest_.NowMs() - level->waitStartMs : 0;
+            level->hasWaitStart ? watched_.NsSince(level->waitStart) / NetMsToNs(1) : 0;
         const uint32 limit = owner_->interest_.CellWaitMs();
         out.AppendFormat(" but is awaited for {} ms more, so what is near already stays",
                          waited < limit ? limit - waited : uint64{0});

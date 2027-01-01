@@ -3,6 +3,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetWatchedClock.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetRpcStallLimit.h>
 
@@ -39,17 +40,20 @@ public:
     static constexpr uint64 LimitNs = 5'000'000'000;
 
     // head는 지금 맨 앞의 것의 순번이다. 그것이 맨 앞이 된 지 LimitNs가 지났으면 참이다. 같은
-    // 앞에는 한 번만 참이다. nowNs는 줄지 않는다.
+    // 앞에는 한 번만 참이다. nowNs는 줄지 않는다. 자기 차례마다 부른다: 이쪽이 멈춰 있던 시간은
+    // LimitNs에 세지 않는다.
     bool Note(uint16 head, uint64 nowNs) noexcept {
+        clock_.Update(nowNs);
         if (!watching_ || head != head_) {
             watching_ = true;
             told_ = false;
             head_ = head;
             sinceNs_ = nowNs;
+            since_ = clock_.Now();
             return false;
         }
 
-        const bool stuck = !told_ && nowNs - sinceNs_ >= LimitNs;
+        const bool stuck = !told_ && clock_.Now().NsSince(since_) >= LimitNs;
         told_ = told_ || stuck;
         return stuck;
     }
@@ -59,13 +63,16 @@ public:
         watching_ = false;
     }
 
-    // head가 맨 앞이 된 지 얼마나 되었는지다. 그 뒤로 Note가 보지 않았으면 0이다.
+    // head가 맨 앞이 된 지 얼마나 되었는지다. 멈춰 있던 시간도 든다(표시용). 그 뒤로 Note가 보지
+    // 않았으면 0이다.
     uint64 WaitedNs(uint16 head, uint64 nowNs) const noexcept {
         return watching_ && head == head_ && nowNs > sinceNs_ ? nowNs - sinceNs_ : 0;
     }
 
 private:
-    uint64 sinceNs_ = 0;
+    NetWatchedClock clock_;
+    NetWatchedTime since_;
+    uint64 sinceNs_ = 0; // 표시에 쓴다
     uint16 head_ = 0;
     bool watching_ = false;
     bool told_ = false;

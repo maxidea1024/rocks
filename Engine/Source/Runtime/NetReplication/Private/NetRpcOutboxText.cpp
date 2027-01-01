@@ -122,6 +122,10 @@ void NetRpcOutbox::DescribeStream(uint32 connection, uint32 index,
 
 Result<void> NetRpcOutbox::DescribeWaiting(const Guid& rpc, const NetObjectTextOptions& options,
                                            StringBuilderBase& out) const noexcept {
+    if (replication_->IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     NetRpcWaitingStreams streams(out);
     for (const UniquePtr<Peer>& peer : peers_) {
         for (usize busy = 0; peer && busy < peer->busy.Size(); ++busy) {
@@ -160,6 +164,10 @@ Result<void> NetRpcOutbox::DescribeWaiting(const Guid& rpc, const NetObjectTextO
 
 Result<void> NetRpcOutbox::DescribePending(uint32 connection,
                                            StringBuilderBase& out) const noexcept {
+    if (replication_->IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     NetRpcNameCounts names;
     const Peer* peer = FindPeer(connection);
     for (usize at = 0; peer != nullptr && at < peer->busy.Size(); ++at) {

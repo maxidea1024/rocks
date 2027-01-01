@@ -8,6 +8,9 @@
 #include "../Publish/VisitLightingData.h"
 
 #include <Ignis/BakeExtractResult.h>
+#include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks::bake_session {
 
@@ -100,7 +103,7 @@ Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult&
     bake_publish::PublishTarget target(detail::IgnisAllocator());
     auto resolved =
         bake_publish::ResolvePublishTarget(packages, extracted.publishLevels[level], target);
-    if (!resolved || target.isNewData || !target.isLinked) {
+    if (!resolved || (!target.isShared && (target.isNewData || !target.isLinked))) {
         // 한 번도 굽지 않은 Level에는 지울 조명이 없다.
         const bool isCurrent =
             extracted.status == BakeExtractStatus::Disabled && resolved && !target.isLinked;
@@ -109,7 +112,11 @@ Result<bool> IsLevelCurrent(EditorPackageSet& packages, const BakeExtractResult&
                    : Result<bool>::Success(isCurrent);
     }
 
-    return TestData(packages, target.data, false, [&](const LevelLightingData& data) noexcept {
+    // 다른 Level과 함께 쓰는 자료도 지금 장면의 것이면 화면의 조명이 맞다.
+    const AssetId linked =
+        target.isShared ? bake_publish::FindLinkedData(packages, extracted.publishLevels[level])
+                        : target.data;
+    return TestData(packages, linked, false, [&](const LevelLightingData& data) noexcept {
         return IsDataCurrent(data, extracted, level, workerVersion, isStreaming);
     });
 }
@@ -181,6 +188,20 @@ Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& 
     }
 
     return current;
+}
+
+Result<bool> IsSceneCurrent(World& world, EditorPackageSet& packages,
+                            const BakeExtractResult& extracted, StringView workerVersion) noexcept {
+    bool isStreaming = false;
+    if (auto read =
+            world.WithWorldSettings<WorldSettings>([&](const WorldSettings& settings) noexcept {
+                isStreaming = settings.streaming.enabled;
+            });
+        !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    return IsBakeCurrent(packages, extracted, workerVersion, isStreaming);
 }
 
 Result<void> ListStaleLevels(EditorPackageSet& packages, const BakeExtractResult& extracted,

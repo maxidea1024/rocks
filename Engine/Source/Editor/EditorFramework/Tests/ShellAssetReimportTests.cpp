@@ -452,6 +452,149 @@ TEST(ShellAssetReimport_Availability) {
               ErrorCode::InvalidArgument);
 }
 
+// 기록 없는 에셋은 그 타입을 채우는 임포터가 있을 때만 켜지고, 어느 방식으로 청해도 넣을 파일을
+// 묻는다. 넣기는 실행 취소 하나이고, 되돌리면 다시 처음 넣기다.
+TEST(ShellAssetReimport_FirstImport) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetImporterInfo info = TestImporterInfo();
+    info.id = PlainImporterId;
+    info.name = "Filler";
+    info.extensions = {};
+    info.fillsExistingAsset = true;
+    TestImporter filler(info);
+    ReimportBench bench(env, "shell-reimport-first-project", "shell-reimport-first-engine");
+    REQUIRE(bench.ready);
+    const AssetId plain = FixedId(0x5EE);
+    {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Plain");
+        auto scope = bench.Session().BeginWrite();
+        REQUIRE(path && scope);
+        EditorPackageSet& packages = bench.Session().Packages();
+        REQUIRE(packages.Create(path.Value(), IdOf<TestAsset>(), plain) &&
+                packages.Save(plain, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    REQUIRE(bench.editing->Open(plain));
+    auto made = bench.MakeReimport(plain);
+    REQUIRE(made);
+    ShellAssetReimport& reimport = *made.Value();
+    reimport.SetElement(SharedPtr<ui::Element>(bench.root));
+    reimport.SetPresenter(bench.script.Presenter());
+    CHECK(!reimport.CanReimport());
+    auto token = bench.scene.importers.Register(filler);
+    REQUIRE(token);
+    CHECK(reimport.CanReimport());
+
+    const int32 before = bench.scene.ValueOf(plain);
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.script.shown == 1 && bench.script.title.View() == "Import 'Plain'" &&
+          filler.calls == 0 && bench.errors.count == 0 && bench.scene.ValueOf(plain) == before);
+    bench.script.fail = ErrorCode::IoError;
+    REQUIRE(reimport.Request(AssetReimportMode::NewFile));
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.errors.count == 1 && bench.errors.title.View() == "Import" &&
+          bench.errors.message.View() == "'Plain' could not be imported: IoError.");
+    bench.script.fail = ErrorCode::None;
+
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=12\n"));
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    REQUIRE(bench.Pick("Plain.trock"));
+    editor::TransactionHistory& history = bench.editing->Editing().History();
+    CHECK(filler.calls == 1 && bench.scene.ValueOf(plain) == 12 && history.UndoCount() == 1);
+    REQUIRE(bench.list->Count() == 1);
+    CHECK(NoticeText(*bench.list, 0) ==
+          "Successfully Imported: Plain (TestAsset) from file (Plain.trock)");
+
+    // 이제 기록이 있어 묻지 않는다.
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=13\n"));
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 0 && bench.scene.ValueOf(plain) == 13);
+    REQUIRE(bench.list->Count() == 2);
+    CHECK(NoticeText(*bench.list, 1) ==
+          "Successfully Reimported: Plain (TestAsset) from file (Plain.trock)");
+
+    REQUIRE(history.Undo());
+    REQUIRE(history.Undo());
+    CHECK(bench.scene.ValueOf(plain) == before && reimport.CanReimport());
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 1);
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.script.title.View() == "Import 'Plain'");
+}
+
+// 편집기가 원본·옵션·임포터를 정해 바로 넣는다(Docs/Design/Font 17.6절): 묻지 않고, 채우는 임포터가
+// 없는 타입에도 처음 넣는다. 기록이 생긴 뒤에는 원본 없이 다시 한다.
+TEST(ShellAssetReimport_Import) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-import-project", "shell-reimport-import-engine");
+    REQUIRE(bench.ready);
+    const AssetId plain = FixedId(0x5EE);
+    {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Plain");
+        auto scope = bench.Session().BeginWrite();
+        REQUIRE(path && scope);
+        EditorPackageSet& packages = bench.Session().Packages();
+        REQUIRE(packages.Create(path.Value(), IdOf<TestAsset>(), plain) &&
+                packages.Save(plain, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    REQUIRE(bench.editing->Open(plain));
+    auto made = bench.MakeReimport(plain);
+    REQUIRE(made);
+    ShellAssetReimport& reimport = *made.Value();
+    reimport.SetElement(SharedPtr<ui::Element>(bench.root));
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=4\n"));
+    const String source = bench.scene.SourcePath("Plain.trock");
+    int ended = 0;
+    int reimported = 0;
+    const auto done = [&]() noexcept {
+        return editor::AssetWindowReimport::DoneCallback::CreateLambda(
+            [&ended, &reimported](bool changed) noexcept {
+                ++ended;
+                reimported += changed ? 1 : 0;
+            });
+    };
+
+    // 기록이 없으면 원본과 임포터를 모두 정해야 한다.
+    CHECK(!reimport.CanReimport());
+    CHECK(ErrorOf(reimport.Import({.source = source.View()}, done())) ==
+          ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(reimport.Import({.change = {.importer = "TestImporter"}}, done())) ==
+          ErrorCode::InvalidArgument);
+    CHECK(ended == 0);
+
+    reflection_text::TextAssignment scale;
+    scale.path = "scale";
+    scale.value = "3";
+    editor::AssetWindowImport import{.source = source.View(),
+                                     .options =
+                                         Span<const reflection_text::TextAssignment>(&scale, 1),
+                                     .change = {.importer = "TestImporter", .title = "Set Up"}};
+    REQUIRE(reimport.Import(import, done()));
+    editor::TransactionHistory& history = bench.editing->Editing().History();
+    CHECK(ended == 1 && reimported == 1 && bench.scene.ValueOf(plain) == 12 &&
+          bench.modal->Count() == 0 && bench.errors.count == 0 &&
+          history.NextUndoTitle() == "Set Up");
+    REQUIRE(bench.list->Count() == 1);
+    CHECK(NoticeText(*bench.list, 0) ==
+          "Successfully Imported: Plain (TestAsset) from file (Plain.trock)");
+
+    // 기록한 옵션이 남는다.
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=5\n"));
+    REQUIRE(reimport.Import({}, done()));
+    CHECK(ended == 2 && reimported == 2 && bench.scene.ValueOf(plain) == 15);
+
+    // 시작한 뒤의 실패는 창으로 알린다.
+    REQUIRE(reimport.Import({.change = {.importer = "NoSuchImporter"}}, done()));
+    CHECK(ended == 3 && reimported == 2 && bench.errors.count == 1 &&
+          bench.errors.title.View() == "Reimport" && bench.scene.ValueOf(plain) == 15);
+    reimport.Release();
+    CHECK(ErrorOf(reimport.Import({}, done())) == ErrorCode::NotReady && ended == 3);
+}
+
 // 끝 알림은 시작한 재임포트마다 한 번이다: 고쳤으면 참, 실패·취소·대화상자 오류면 거짓이고, 그
 // 안에서 다시 청할 수 있다. 시작하지 못했거나 놓았으면 부르지 않는다.
 TEST(ShellAssetReimport_Done) {

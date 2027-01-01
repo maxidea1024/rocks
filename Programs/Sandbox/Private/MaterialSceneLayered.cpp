@@ -91,8 +91,13 @@ constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
 constexpr double MinimumBrightness = 0.01;
 constexpr double MinimumContrast = 0.2;
-// Rect 실행의 상자가 Dynamic 실행과 적어도 이만큼 다르다. 두 저장을 견주는 평균 한도보다 크다.
-constexpr double MinimumRectContrast = 0.05;
+// Rect 실행의 rect light는 같은 자리의 point보다 이만큼 밝다. 그래서 rect light가 비춘 상자는
+// Dynamic 실행보다 밝고, 비추지 못하면 point의 몫이 빠져 어둡다. 밝기가 같으면 비춘 상자와 그러지
+// 못한 상자를 가를 수 없다.
+constexpr double RectBrightness = 4.0;
+// 상자가 밝아진 몫이 Rect 실행의 밝기에서 차지하는 비율의 하한이다. 두 저장을 견주는 평균 한도보다
+// 크다.
+constexpr double MinimumRectGain = 0.05;
 // Rect 실행의 rect light가 향하는 곳과 반너비·반높이(cm)다.
 constexpr Vec3d RectTarget(BoxDistance, 0.0, 60.0);
 constexpr double RectHalfWidth = 40.0;
@@ -810,8 +815,8 @@ render::RenderLightDesc LayeredSceneLight(uint32 index, LayeredSceneLighting lig
                 .Value();
         desc.sourceRadius = static_cast<float>(RectHalfWidth);
         desc.sourceLength = static_cast<float>(RectHalfHeight);
-        // 같은 밝기의 point를 면적으로 나눈 휘도다.
-        desc.color = desc.color * (1.0 / (0.5 * 4.0 * RectHalfWidth * RectHalfHeight));
+        // point의 밝기에 배율을 곱하고 면적으로 나눈 휘도다.
+        desc.color = desc.color * (RectBrightness / (0.5 * 4.0 * RectHalfWidth * RectHalfHeight));
     }
 
     return desc;
@@ -857,7 +862,7 @@ void CheckRectLayeredScene(const LayeredSceneImages& point, const LayeredSceneIm
         return;
     }
 
-    bool differs = true;
+    bool lit = true;
     for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
         const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
         if (box == LayeredSceneBox::Unlit) {
@@ -867,12 +872,20 @@ void CheckRectLayeredScene(const LayeredSceneImages& point, const LayeredSceneIm
         const Region region = BoxRegion(box);
         const Difference difference =
             CompareRegion(region, rect.walls[0], ColorsOf(point.walls[0]));
-        printf("    scene LS rect light changes %s by %.4f, %u pixels\n", region.name,
-               difference.mean, difference.pixels);
-        differs = differs && difference.pixels != 0 && difference.mean >= MinimumRectContrast;
+        double before = 0.0;
+        double after = 0.0;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            before += difference.expectedMean[channel];
+            after += difference.actualMean[channel];
+        }
+
+        const double gain = after > 0.0 ? (after - before) / after : 0.0;
+        printf("    scene LS rect light adds %.4f of the brightness of %s, %u pixels\n", gain,
+               region.name, difference.pixels);
+        lit = lit && difference.pixels != 0 && gain >= MinimumRectGain;
     }
 
-    check(differs, "scene LS rect light changes every lit shading model");
+    check(lit, "scene LS rect light lights every lit shading model");
 }
 
 void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,

@@ -1,11 +1,20 @@
+#include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 #include <TestSupport/Test.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetStatPublisher.h>
 #include <Platform/Memory.h>
+#include <Platform/Process.h>
 #include <TraceCapture/TraceCounter.h>
+#include <string.h>
+
+namespace rocks::test {
+bool RegisterProcessProbe(const char* mode,
+                          int (*function)(int, const char* const*) noexcept) noexcept;
+} // namespace rocks::test
 
 namespace rocks::net::test {
 namespace net_stat_tests_file {
@@ -39,6 +48,38 @@ bool RegisterTestStats() noexcept {
                               &TestSize,       &TestDetailed,  &TestSchema};
     return NetStatRegistry::TryRegister(Span<NetStat* const>(stats)).IsOk();
 }
+
+constexpr char TakeCounterProbe[] = "net-stat-take-counter";
+constexpr char TakeGaugeProbe[] = "net-stat-take-gauge";
+constexpr char TakeHistogramProbe[] = "net-stat-take-histogram";
+// 끝까지 갔다. 준비하다 실패하면 0으로 끝난다.
+constexpr int TakeProbeFinished = 3;
+
+int TakeProbe(int argc, const char* const* argv) noexcept {
+    rocks::test::PrepareFatalTestProcess();
+    NetStatBlock all;
+    NetStatBlock job;
+    if (!RegisterTestStats() || !all.TryInitialize(NetStatScope::Connection) ||
+        !job.TryInitialize(NetStatScope::Connection)) {
+        return 0;
+    }
+
+    job.Add(TestBytes);
+    for (int argument = 0; argument < argc; ++argument) {
+        if (strcmp(argv[argument], TakeGaugeProbe) == 0) {
+            job.Set(TestRtt, 0.0);
+        } else if (strcmp(argv[argument], TakeHistogramProbe) == 0) {
+            job.Record(TestSize, 64.0);
+        }
+    }
+
+    all.Take(job);
+    return all.Total(TestBytes) == 1 ? TakeProbeFinished : 0;
+}
+
+const bool TakeProbesRegistered = rocks::test::RegisterProcessProbe(TakeCounterProbe, &TakeProbe) &&
+                                  rocks::test::RegisterProcessProbe(TakeGaugeProbe, &TakeProbe) &&
+                                  rocks::test::RegisterProcessProbe(TakeHistogramProbe, &TakeProbe);
 
 } // namespace
 
@@ -141,6 +182,74 @@ TEST(NetStat_BlockCountsOnlyWhatIsEnabled) {
     CHECK(block.Total(TestDetailed) == 1);
     block.Add(TestNeverRegistered);
     CHECK(block.Total(TestNeverRegistered) == 0);
+}
+
+// 작업이 센 것을 모은다. 옮긴 것은 비고, 다시 옮겨도 두 번 세지 않는다.
+TEST(NetStat_TakenCountsMoveOnce) {
+    REQUIRE(RegisterTestStats());
+    NetStatBlock all;
+    NetStatBlock job;
+    REQUIRE((all.TryInitialize(NetStatScope::Connection) &&
+             job.TryInitialize(NetStatScope::Connection)));
+    all.Add(TestBytes, 5);
+    all.Set(TestRtt, 12.0);
+    job.Add(TestBytes, 3);
+    job.Add(TestDetailed, 2);
+    all.Take(job);
+    all.Take(job);
+    CHECK((all.Total(TestBytes) == 8 && all.Total(TestDetailed) == 2));
+    CHECK((job.Total(TestBytes) == 0 && job.Total(TestDetailed) == 0));
+    CHECK(all.Value(TestRtt) == 12.0);
+
+    // 받는 쪽이 세지 않는 단계의 것은 버린다. 나중에 켜도 나타나지 않는다.
+    all.SetDetail(NetStatAlways);
+    job.Add(TestDetailed, 7);
+    job.Add(TestBytes);
+    all.Take(job);
+    all.SetDetail(NetStatDetailed);
+    all.Take(job);
+    CHECK((all.Total(TestBytes) == 9 && all.Total(TestDetailed) == 2));
+
+    // 초기화하지 않은 블록은 어느 쪽이든 세지 않는다.
+    NetStatBlock empty;
+    all.Take(empty);
+    job.Add(TestBytes, 4);
+    empty.Take(job);
+    CHECK((all.Total(TestBytes) == 9 && empty.Total(TestBytes) == 0));
+}
+
+// Counter가 아닌 것을 조용히 잃지 않는다.
+TEST(NetStat_TakingOtherKindsIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(TakeProbesRegistered);
+    char executable[4096];
+    usize executableBytes = 0;
+    REQUIRE(platform::GetExecutablePath(executable, sizeof(executable), executableBytes));
+    constexpr char ProbeSwitch[] = "--process-probe";
+    for (const char* mode : {TakeCounterProbe, TakeGaugeProbe, TakeHistogramProbe}) {
+        const platform::ProcessArgument arguments[] = {{ProbeSwitch, sizeof(ProbeSwitch) - 1},
+                                                       {mode, strlen(mode)}};
+        platform::ProcessStartInfo info;
+        info.executable = executable;
+        info.executableBytes = executableBytes;
+        info.arguments = arguments;
+        info.argumentCount = 2;
+        info.output = platform::ProcessStreamMode::Null;
+        info.error = platform::ProcessStreamMode::Pipe;
+        char error[4096] = {};
+        platform::ProcessRunOptions options;
+        options.error = error;
+        options.errorCapacity = sizeof(error) - 1;
+        const platform::ProcessRunResult run = platform::RunProcess(info, options);
+        REQUIRE((run.status && !run.timedOut));
+        const bool finished = run.exit.kind == platform::ProcessExitKind::Exited &&
+                              run.exit.code == TakeProbeFinished;
+        const bool reported = strstr(error, "can only take counters") != nullptr;
+        CHECK((finished == (mode == TakeCounterProbe) && reported != finished));
+    }
 }
 
 TEST(NetStat_PublisherAggregatesRatesAndDistributions) {

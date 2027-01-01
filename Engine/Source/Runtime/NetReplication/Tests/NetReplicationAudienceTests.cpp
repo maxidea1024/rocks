@@ -132,6 +132,102 @@ TEST(NetReplication_AudienceChangesAtOnce) {
     }
 }
 
+// 받는 연결을 정하는 것이 바뀐 객체는 어느 함수로 바꿨든 한 번씩 나온다. 새로 등록한 것과, 같은
+// 값을 준 것과, 그사이 등록이 풀린 것은 나오지 않는다.
+TEST(NetReplication_AudienceChangesAreTold) {
+    AudienceScene scene;
+    NetServerReplication& server = scene.server.replication;
+    const NetObjectId first = scene.Add({});
+    const NetObjectId second = scene.Add({});
+    REQUIRE(first.Index() < second.Index());
+    CHECK(server.TakeAudienceChanged().IsNull());
+    const auto tells = [&](NetObjectId id, auto&& change) noexcept {
+        for (const bool again : {false, true}) {
+            const uint64 marks = server.AudienceMarks();
+            change();
+            // 두 번째는 같은 값이다.
+            CHECK((server.AudienceMarks() == marks) == again);
+            const NetObjectId told = server.TakeAudienceChanged();
+            CHECK((again ? told.IsNull() : told == id));
+            CHECK(server.TakeAudienceChanged().IsNull());
+        }
+    };
+    tells(first, [&]() noexcept { CHECK(server.SetOwner(first, scene.connections[0])); });
+    tells(first, [&]() noexcept { CHECK(server.SetObjectGroup(first, scene.groups[1])); });
+    tells(first, [&]() noexcept { CHECK(server.SetObjectFilterData(first, 7)); });
+    tells(first,
+          [&]() noexcept { CHECK(server.SetFilter(first, NetObjectFilter::OwnerOnly, true)); });
+    tells(second, [&]() noexcept { CHECK(server.SetAudience(second, scene.At(5))); });
+    tells(second, [&]() noexcept { CHECK(server.CopyAudience(second, first)); });
+    for (const NetObjectId id : {first, second}) {
+        tells(id, [&]() noexcept { CHECK(server.SetFilter(id, NetObjectFilter::Custom, false)); });
+    }
+
+    // 값이 같아야 판정을 빌린다.
+    CHECK((server.SetObjectFilterData(first, 3) && server.SetObjectFilterData(second, 3)));
+    CHECK((server.SetOwner(second, scene.connections[1])));
+    while (!server.TakeAudienceChanged().IsNull()) {
+    }
+
+    tells(second, [&]() noexcept { (void)server.FollowJudgement(second, first); });
+    CHECK(server.JudgeOf(second) == first);
+
+    // 꺼내는 도중에 앞의 것이 다시 바뀌어도 잃지 않는다.
+    CHECK((server.SetObjectFilterData(first, 4) && server.SetObjectFilterData(second, 4)));
+    CHECK(server.TakeAudienceChanged() == first);
+    CHECK(server.SetObjectFilterData(first, 5));
+    uint32 told = 0;
+    for (NetObjectId id = server.TakeAudienceChanged(); !id.IsNull();
+         id = server.TakeAudienceChanged()) {
+        CHECK((id == first || id == second));
+        told += id == first ? 1 : 16;
+    }
+
+    CHECK(told == 17);
+
+    // 연결이 떠나면 그것이 소유하던 것만 나온다.
+    server.RemoveConnection(scene.connections[1]);
+    CHECK((server.TakeAudienceChanged() == second && server.TakeAudienceChanged().IsNull()));
+    CHECK(server.OwnerOf(second) == 0);
+
+    CHECK((server.SetObjectFilterData(first, 6) && server.SetObjectFilterData(second, 6)));
+    server.Unregister(first);
+    CHECK((server.TakeAudienceChanged() == second && server.TakeAudienceChanged().IsNull()));
+}
+
+// 멀리 떨어진 번호도 저마다 나온다. 다 꺼내기 전에 앞쪽을 다시 바꾼 것도 그렇다.
+TEST(NetReplication_AudienceChangesReachEveryWord) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    constexpr uint32 Count = 200;
+    RootRef<ReplicatedWriter> roots[Count];
+    NetObjectId ids[Count];
+    for (uint32 index = 0; index < Count; ++index) {
+        roots[index] = server.Make<ReplicatedWriter>();
+        auto added = server.replication.Register({.root = roots[index].Handle()}, server.context);
+        REQUIRE(added);
+        ids[index] = added.Value();
+    }
+
+    for (uint32 index = 0; index < Count; index += 3) {
+        REQUIRE(server.replication.SetObjectFilterData(ids[index], 1));
+    }
+
+    uint32 told = 0;
+    for (NetObjectId id = server.replication.TakeAudienceChanged(); !id.IsNull();
+         id = server.replication.TakeAudienceChanged()) {
+        if (told == 0) {
+            CHECK(id == ids[0]);
+        } else if (told == 50) {
+            REQUIRE(server.replication.SetObjectFilterData(ids[1], 1)); // 지나온 자리다
+        }
+
+        ++told;
+    }
+
+    CHECK(told == (Count + 2) / 3 + 1);
+}
+
 // 없는 연결과 그룹은 거절하고, 메모리가 없으면 바꾸지 않는다. 놓은 그룹은 지울 수 있다.
 TEST(NetReplication_AudienceFailuresChangeNothing) {
     SystemAllocator system;

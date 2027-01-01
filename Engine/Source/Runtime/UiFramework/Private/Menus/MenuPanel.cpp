@@ -1,3 +1,5 @@
+#include "../Effects/GlassBackground.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuPanel.h>
@@ -545,13 +547,16 @@ Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> MenuPanel::OnPaint(PaintList& list, int32 layer) const noexcept {
-    const StyleBrush& background = context_->Style().background;
-    if (background.mode == BrushMode::None) {
+    const MenuStyle& style = context_->Style();
+    if (style.background.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
+    const Brush background = style.background.Resolve(list.Theme(), list.ColorContext());
+    const LinearColor white{1, 1, 1, 1};
+    return style.glass
+               ? AddGlassBackground(list, GetGeometry(), background, *style.glass, white, layer)
+               : list.TryAddBrush(GetGeometry(), background, white, layer);
 }
 
 Result<void> MenuPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetSocket/NetSocketStats.h>
 
 // GameInstance와 세션을 잇는 NetHost의 시험이다(Docs/Design/GameNetworking 5.11절).
 using namespace rocks;
@@ -102,6 +103,9 @@ TEST(NetGame_ServerAnswersStatusQueries) {
     }));
     CHECK(query.name.View() == StringView("Night Arena"));
     CHECK(query.world.View() == StringView("Arena") && query.mode.View() == StringView("ctf"));
+    // 설정이 수신 lane을 켜도 메모리 망에서는 받는 단계에서 바로 읽는다.
+    const NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    CHECK(endpoint.LaneStats().Total(StatSocketRecvDatagrams) != 0);
 }
 
 // 들어오지 못하는 사람은 까닭을 받고, 서버에는 아무것도 남지 않는다.
@@ -696,7 +700,7 @@ TEST(NetGame_StagesFollowTheTick) {
         NetStage::SendFlush,      NetStage::ReceiveProcess, NetStage::SendPrepare,
         NetStage::SendCapture,    NetStage::SendApply,      NetStage::SendJudge,
         NetStage::SendApply,      NetStage::SendWrite,      NetStage::SendFlush,
-        NetStage::SendWrite,      NetStage::SendFinish,
+        NetStage::SendFinish,
     };
     REQUIRE(trace.Size() == sizeof(Expected) / sizeof(Expected[0]));
     for (usize index = 0; index < trace.Size(); ++index) {
@@ -791,7 +795,7 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
             REQUIRE(table.engine->RunFrame().IsOk());
             ++tick;
             REQUIRE(server.session.Receive(tick));
-            REQUIRE(server.session.Send(tick));
+            CHECK(server.session.Send(tick));
             platform::YieldThread();
         }
 

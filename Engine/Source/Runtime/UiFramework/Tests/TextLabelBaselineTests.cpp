@@ -200,6 +200,40 @@ TEST(UiFramework_TextLabelClusterDecorationsAndObjectMetrics) {
     CHECK(label.SetDecorations({decorations, 2}).Error() == ErrorCode::InvalidArgument);
 }
 
+// 밑줄과 취소선은 화면 픽셀의 정수 두께다. 1보다 얇으면 놓인 자리에 따라 사라졌다.
+TEST(UiFramework_TextLabelLinesAreWholePixels) {
+    SystemAllocator allocator;
+    TextLabel label(allocator);
+    const text::TextCluster cluster[] = {
+        {.byteEnd = 1, .advance = BaselineAdvance, .hasMetrics = true, .ascent = 8, .descent = 2}};
+    const LabelGlyph glyph[] = {BaselineGlyph(0)};
+    REQUIRE(label.SetShapedText("a", cluster, glyph, BaselineLineHeight, false));
+    const auto pixels = [&](float thickness, float scale) noexcept {
+        const LabelDecoration line[] = {{.underline = LabelUnderline::Solid,
+                                         .strikeThrough = true,
+                                         .underlineOffset = 1,
+                                         .lineThickness = thickness}};
+        PaintList paint(allocator);
+        CHECK(label.SetDecorations(line));
+        CHECK(label.Arrange(Geometry::Root({100, 40}, {scale, 0, 0, scale, 0, 0})));
+        CHECK(label.OnPaint(paint, 0));
+        float height = 0;
+        usize lines = 0;
+        for (const PaintBox& box : paint.Boxes()) {
+            if (box.resource.IsNull()) {
+                ++lines;
+                height = box.geometry.size.y * scale;
+            }
+        }
+
+        CHECK(lines == 2);
+        return height;
+    };
+    CHECK(BaselineNear(pixels(0.68f, 1), 1) && BaselineNear(pixels(0.68f, 1.5f), 1));
+    CHECK(BaselineNear(pixels(0.68f, 2.5f), 2) && BaselineNear(pixels(1.2f, 1), 1));
+    CHECK(BaselineNear(pixels(1, 2), 2));
+}
+
 // 말줄임 표는 배치에서 만든다: 보이는 구간·이동량을 공개하고, 히트도 그 자리로 판정한다. 표지는
 // 줄 기준선에 맞춘다.
 TEST(UiFramework_TextLabelElisionPlanDrivesPaintAndHits) {

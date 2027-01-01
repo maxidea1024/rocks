@@ -12,11 +12,14 @@ namespace rocks::net {
 struct NetConnectionSettings {
     // 이 시간 동안 보낸 것이 없으면 Ping을 보낸다(net.conn.keep_alive).
     uint32 keepAliveMs = 250;
-    // 이 시간 동안 받은 것이 없으면 닫는다. 0이면 닫지 않는다(net.conn.timeout).
+    // 이 시간 동안 받은 것이 없으면 닫는다. 0이면 닫지 않는다(net.conn.timeout). 이쪽이 지켜본
+    // 시간으로 잰다(NetConnection::SilenceNs). 갱신이 1초보다 드물면 한 번을 1초로 세어 그만큼
+    // 늦다.
     uint32 timeoutMs = 10'000;
     // 클라이언트가 응답을 기다리는 시간이다(net.conn.handshake_timeout).
     uint32 handshakeTimeoutMs = 5'000;
-    // 이 시간 동안 받은 것이 없으면 불안정하다고 알린다(net.conn.unstable_after).
+    // 이 시간 동안 받은 것이 없으면 불안정하다고 알린다(net.conn.unstable_after). timeoutMs처럼
+    // 잰다.
     uint32 unstableAfterMs = 1'000;
     // 보낼 것이 없을 때 ACK를 미루는 시간이다. 양쪽이 같다고 보고 손실을 판정한다.
     uint32 ackDelayMs = 25;

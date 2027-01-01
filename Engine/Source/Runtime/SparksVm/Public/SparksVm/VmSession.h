@@ -1431,6 +1431,11 @@ private:
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).
     void DropWrites(uint32 instance) noexcept;
+    // 중첩 Enable이 끝났다: 활성이 되기 전의 쓰기 기록(Changed 자리가 없는 것)만 지운다. 바로 뒤의
+    // Connect가 지금 값으로 경로를 풀므로 조각 끝에서 다시 풀 것이 없다.
+    void DropUnpublishedWrites(uint32 instance) noexcept;
+    // 큐의 index번째 항목이 이 조각의 쓰기가 확보한 Changed 자리다.
+    bool IsChangedSlot(usize index) const noexcept;
     // instance의 field key를 경로 첫 마디로 쓰는 handler 연결을 다시 풀고, `on A.B.Changed`면 한 번
     // 전달할 항목을 넣는다(SL 5.3·5.5절).
     // phases는 ConnectRemove·ConnectAdd 조합이다(조각 끝은 바뀐 모든 필드를 지우기 전부 → 더하기
@@ -1587,7 +1592,11 @@ private:
     uint32 currentDepth_ = 0; // 실행 중인 조각의 깊이(0은 단계를 시작한 조각)
     uint64 currentRoot_ = 0;
     uint32 deliveredInPhase_ = 0;
-    bool suppressChanged_ = false; // 초기화·Awake·Enable·Disable·Destroy 문맥
+    bool suppressChanged_ = false; // 초기화·Awake·Enable·Disable·Destroy 문맥(host 필드의 판정)
+    // Disable·Destroy 문맥이다: 누구의 Sparks 필드든 Changed를 내지 않는다(SL 5.3절). 초기화·Awake·
+    // Enable은 그 instance가 아직 활성이 아니어서 자기 필드만 내지 않는다 — 다른 instance의 필드는
+    // 낸다.
+    bool suppressWrites_ = false;
     // host 조각 끝 hook(OnFragmentEnded) 안이다 — PostNative가 실행 중 길을 탄다(18절 e1b).
     bool fragmentHook_ = false;
     // async(LC6c).

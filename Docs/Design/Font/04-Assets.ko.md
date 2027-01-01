@@ -79,7 +79,7 @@ FontCodePointRange  { uint32 first; uint32 last; }     // 닫힌 구간, first �
 - face 참조는 Hard 참조다(UE `FontFaceAsset`이 `TObjectPtr`). Font를 로드하면 face 객체도 로드된다. 원본 byte를 언제 올리는지는 face의 `loadingPolicy`가 정한다.
 - UE `FFontData`의 파일 이름 경로(`FontFilename` — face 에셋 없이 디스크 파일을 가리킴)는 두지 않는다(FD6, 예외는 7.5절 내장 글꼴).
 - UE `FCompositeSubFont::Cultures`는 `;`로 이은 문자열이다. Rocks는 `Array<Name>`이다.
-- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlockRanges` — TextLayout 데이터 표)를 쓴다. 저장 형식은 `FontCodePointRange`뿐이다.
+- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlocks` — `Core/Text/UnicodeBlocks.h`)를 쓴다. 저장 형식은 `FontCodePointRange`뿐이다.
 - 검사는 `ValidateFont`·`ValidateFontFace`가 하고 잘못을 목록으로 준다. **저장은 막지 않는다.** 값을 채우는 중인 글꼴을 저장하지 못하면 작업을 잃기 때문이다(UE도 막지 않는다). 쿠킹(FT4)과 Resolve(FT3d)가 거부하고, 편집기는 목록으로 칸을 표시한다. 능력 에셋(`ValidateAbilityKit`)과 같은 방식이다.
 - OnDemand이고 `runtimeSource` = Asset일 때 보는 것: 빈 기본 typeface, 빈 보조 typeface(비거나 없는 객체 포함), 같은 typeface 안 entry 이름 중복, 없는 face, `subFaceIndex` 음수 또는 ≥ face의 하위 face 수, 0 이하이거나 유한하지 않은 배율, 구간 범위 밖·역전, 빈 culture와 중복 culture. 하위 face 수를 모르면(`subFaceCount` = 0) 잘못이 아니라 알림 `SubFaceCountUnknown`이다.
 - Prebaked일 때 보는 것: 빈 페이지, 없는 페이지를 가리키는 문자, 음수인 문자 칸, 없는 문자를 가리키거나 U+10FFFF를 넘는 `codePointMap`, 유한하지 않은 metric, 0 이하이거나 유한하지 않은 `scalingFactor`, 16.3절의 검사 여섯. 늘 보는 것: `defaultSize` 1–1000.

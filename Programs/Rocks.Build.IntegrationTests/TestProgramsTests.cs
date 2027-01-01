@@ -42,13 +42,21 @@ internal static class TestProgramsTests
 
         Expect("has no rules", () => BuildCommand.TestPrograms(Runner("Missing"), Load));
 
+        // 하니스에 넘기는 목록(3.8절 BS8d7)은 타깃이 직접 적은 실행 파일에서 시험 실행 파일을 뺀 것이다. 라이브러리와, 규칙에만 있고 타깃이 적지
+        // 않은 실행 파일은 넘기지 않는다.
+        var outputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["Tests"] = "bin/Tests.exe", ["Probe"] = "bin/Probe.exe", ["Library"] = "lib/Library.lib" };
+        Require(BuildCommand.TargetProgramArguments(Runner(), outputs).SequenceEqual(["--target-programs"]), "a target that builds only its tests");
+        LoadedRules together = new(modules, new Probe("Together", ["Tests", "Library", "probe"]) { Tests = "Tests" });
+        Require(BuildCommand.TargetProgramArguments(together, outputs).SequenceEqual(["--target-programs", "--program", "Probe=bin/Probe.exe"]),
+            "programs of a target: " + string.Join(' ', BuildCommand.TargetProgramArguments(together, outputs)));
+
         string root = Path.GetFullPath("rocks-root");
         Require(BuildCommand.SeparateTargetOutput(null, root, "windows", "LaunchProbeModular", NativeConfiguration.Debug) ==
             EnginePlanning.DefaultOutput(root, "windows", "LaunchProbeModular", NativeConfiguration.Debug), "default companion output");
         string custom = Path.Combine(root, "out", "ci-modular");
         Require(BuildCommand.SeparateTargetOutput(custom, root, "windows", "LaunchProbeModular", NativeConfiguration.Debug) ==
             Path.Combine(root, "out", "ci-modular-launchprobemodular"), "companion output next to a custom test output");
-        Console.WriteLine("PASS test programs: selection, duplicates, invalid companion targets, companion output");
+        Console.WriteLine("PASS test programs: selection, duplicates, invalid companion targets, programs of the target, companion output");
     }
 
     private static void Expect(string message, Action action)

@@ -17,9 +17,6 @@
 // 11.7절). 정적 메시(MeshPolyteAssembly)와 스킨 메시(SkinnedMeshPolyteAssembly)가 함께 쓴다.
 namespace rocks::mesh_cook {
 
-// 대체 메시와 펼친 메시의 삼각형 상한이다. 붙임이 수천 개면 다 편 원본은 수천만 개다.
-inline constexpr uint32 MeshAssemblyMaxTriangles = 2'000'000;
-
 // 펼친 메시의 상대 오차다. 거리장의 칸은 이보다 훨씬 크다.
 inline constexpr float MeshAssemblyExpandedError = 0.1f;
 

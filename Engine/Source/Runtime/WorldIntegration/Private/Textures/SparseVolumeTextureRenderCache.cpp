@@ -103,9 +103,9 @@ Result<void> SparseVolumeTextureRenderCache::Request(AssetId svt, Version& versi
     version.serial = nextSerial_++;
     version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_, [this, svt, serial = version.serial](Result<AssetLease> lease,
-                                                         const AssetDiagnostic&) noexcept {
-            OnReady(svt, serial, Move(lease));
+        allocator_, [this, svt, serial = version.serial](
+                        Result<AssetLease> lease, const AssetDiagnostic& diagnostic) noexcept {
+            OnReady(svt, serial, Move(lease), diagnostic.reported);
         });
     if (!callback) {
         return Result<void>::Failure(callback.Error());
@@ -141,8 +141,8 @@ void SparseVolumeTextureRenderCache::ReleaseSource(Version& version) noexcept {
     version.source = nullptr;
 }
 
-void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial,
-                                             Result<AssetLease> lease) noexcept {
+void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial, Result<AssetLease> lease,
+                                             bool reported) noexcept {
     // Release·Shutdown 뒤 늦게 온 callback은 무시한다.
     if (shutDown_) {
         return;
@@ -166,7 +166,7 @@ void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial,
 
     if (!lease) {
         // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
-        Fail(svt, *entry, *version, lease.Error(), "loaded");
+        Fail(svt, *entry, *version, lease.Error(), "loaded", reported);
         return;
     }
 
@@ -174,9 +174,17 @@ void SparseVolumeTextureRenderCache::OnReady(AssetId svt, uint64 serial,
 }
 
 void SparseVolumeTextureRenderCache::Fail(AssetId svt, const Entry& entry, Version& version,
-                                          ErrorCode error, const char* reason) noexcept {
+                                          ErrorCode error, const char* reason,
+                                          bool reported) noexcept {
     version.info.state = SparseVolumeTextureRenderState::Failed;
     version.info.error = error;
+    if (reported) {
+        Log::Info(LogSparseVolumeTextureRenderCache,
+                  "Sparse volume texture {Asset} could not be {Reason}: {Error}", svt,
+                  StringView(reason), ErrorCodeName(error));
+        return;
+    }
+
     if (&version == entry.next.Get()) {
         Log::Error(LogSparseVolumeTextureRenderCache,
                    "The new version of sparse volume texture {Asset} could not be {Reason}: "

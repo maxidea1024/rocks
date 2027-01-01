@@ -731,7 +731,8 @@ TEST(PolyteAssembly_KeepsPartsWithManyRoots) {
              [&](const PolyteCutView&, const PolyteCut& cut) { CheckCovers(dag, cut, allocator); });
 }
 
-// 거친 붙임은 자세한 붙임이 그만큼 거칠어진 뒤에 끼운다. 함께 묶으면 자세한 것이 갑자기 거칠어진다.
+// 거친 붙임은 자세한 붙임이 그만큼 거칠어진 뒤에 끼운다. 바로 함께 묶으면 자세한 것이 갑자기
+// 거칠어진다.
 TEST(PolyteAssembly_FineAttachmentsMergeFirst) {
     SystemAllocator allocator;
     TestMesh ball(allocator);
@@ -770,27 +771,59 @@ TEST(PolyteAssembly_FineAttachmentsMergeFirst) {
     }
 
     CHECK(mixed == 0);
+}
 
-    // 거친 붙임과 함께 묶인 cluster는 이미 그만큼 거칠다. 묶는 이웃은 자리로 고르므로 몇은 더
-    // 자세할 수 있다.
-    const float partError = dag.set.clusters[dag.parts[0].clusterCount - 1].lodError;
-    REQUIRE(partError > 0.0f);
-    uint32 together = 0;
-    uint32 coarse = 0;
-    for (uint32 number = dag.FirstMeshGroup(); number < dag.groups.Size(); ++number) {
-        const PolyteClusterGroup& group = dag.groups[number];
-        if (group.attachmentCount == 0) {
-            continue;
+// 이미 묶던 cluster와 함께 묶이는 붙임은 그 cluster가 붙임만큼 거칠어진 뒤에 끼운다.
+TEST(PolyteAssembly_AttachmentsJoinCoarseClusters) {
+    SystemAllocator allocator;
+    TestMesh ball(allocator);
+    MakeSphere(ball, 24, 48);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
+    // 크기가 조금씩 이어져야 단계마다 새 붙임이 앞 단계의 cluster와 만난다.
+    constexpr uint32 Count = 160;
+    constexpr float Largest = 30.0f;
+    const uint64 seeds[] = {57, 58, 59, 60};
+    for (const uint64 seed : seeds) {
+        Array<PolyteAttachment> attachments(allocator);
+        RandomStream random(seed);
+        for (uint32 index = 0; index < Count; ++index) {
+            PolyteAttachment attachment;
+            attachment.transform = RandomPlacement(random, 3000.0f, PlacementShape::Rotated);
+            const float size =
+                1.0f + (Largest - 1.0f) * static_cast<float>(index) / static_cast<float>(Count);
+            attachment.transform.axisX = attachment.transform.axisX * size;
+            attachment.transform.axisY = attachment.transform.axisY * size;
+            attachment.transform.axisZ = attachment.transform.axisZ * size;
+            CHECK(attachments.TryPushBack(attachment));
         }
 
-        const PolyteAttachment& first = dag.attachments[dag.Attachments(group)[0]];
-        for (const uint32 child : dag.Children(group)) {
-            ++together;
-            coarse += dag.set.clusters[child].lodError > partError * first.stretch * 0.5f ? 1 : 0;
+        PolyteAssemblyInput input;
+        input.parts = Span<const PolyteAssemblyPartInput>(&part, 1);
+        input.attachments = attachments.View();
+        PolyteDag dag(allocator);
+        REQUIRE(BuildPolyteAssembly(input, dag));
+        CheckHierarchy(dag);
+        const float partError = dag.set.clusters[dag.parts[0].clusterCount - 1].lodError;
+        REQUIRE(partError > 0.0f);
+        uint32 together = 0;
+        uint32 coarse = 0;
+        for (uint32 number = dag.FirstMeshGroup(); number < dag.groups.Size(); ++number) {
+            const PolyteClusterGroup& group = dag.groups[number];
+            if (group.attachmentCount == 0) {
+                continue;
+            }
+
+            const PolyteAttachment& first = dag.attachments[dag.Attachments(group)[0]];
+            for (const uint32 child : dag.Children(group)) {
+                ++together;
+                coarse +=
+                    dag.set.clusters[child].lodError > partError * first.stretch * 0.5f ? 1 : 0;
+            }
         }
+
+        // 묶는 이웃은 자리로 고르므로 몇은 더 자세할 수 있다.
+        CHECK(together >= 4 && coarse * 2 > together);
     }
-
-    CHECK(together > 0 && coarse * 2 > together);
 }
 
 // 뿌리가 여럿인 부품은 뿌리의 수만큼 자리를 차지한다: 한 묶음에서 펴는 cluster가 상한을 넘지
