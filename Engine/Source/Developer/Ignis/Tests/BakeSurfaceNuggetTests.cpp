@@ -351,4 +351,39 @@ TEST(BakeSurfaceNugget_KeyInputs) {
     }
 }
 
+// 머티리얼이 읽는 custom primitive data만 키에 든다: 읽는 번호를 바꾼 물체 하나만 다시 평가한다.
+TEST(BakeSurfaceNugget_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    const struct {
+        CornellPart part;
+        usize index;
+        uint32 evaluated;
+    } cases[] = {{CornellPart::Floor, DataIndex, 1},
+                 {CornellPart::Floor, DataIndex + 1, 0},
+                 {CornellPart::Floor, DataIndex - 1, 0},
+                 {CornellPart::Ceiling, DataIndex, 0}};
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, id) &&
+            UseMaterial(fixture, CornellPart::Back, id));
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    for (const auto& item : cases) {
+        REQUIRE(fixture.EditPart(item.part, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(item.index, 0.25f);
+        }));
+        BakeExtractResult cached;
+        REQUIRE(ExtractCached(fixture, nuggets, cached));
+        BakeExtractResult plain;
+        REQUIRE(fixture.Extract(plain).IsOk());
+        CHECK(cached.surfaceStats.surfaces - cached.surfaceStats.cached == item.evaluated);
+        CHECK(RevisionOf(cached) == RevisionOf(plain));
+    }
+}
+
 } // namespace bake_surface_nugget_tests_file

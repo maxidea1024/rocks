@@ -26,6 +26,7 @@
 #include <IgnisCore/Scene/BakeScene.h>
 #include <Material/MaterialLightBakeSettings.h>
 #include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <MeshTools/LightmapUvCheck.h>
 #include <MeshTools/StaticMeshBuilder.h>
@@ -152,6 +153,8 @@ struct MeshComponent {
     int32 overriddenResolution = 0;
     // 굽기 집합 Level의 컴포넌트인지다.
     bool inBuildSet = true;
+    // 컴포넌트의 custom primitive data다(없는 번호, 비유한 값, −0은 0).
+    float customPrimitiveData[material::MaxCustomPrimitiveDataFloats] = {};
     // 슬롯마다 컴포넌트 override 머티리얼이다(빈 값 = override 없음).
     Array<AssetId> overrides;
     BakeTargetLevel level;

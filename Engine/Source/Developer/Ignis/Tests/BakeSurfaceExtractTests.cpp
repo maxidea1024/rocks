@@ -164,6 +164,57 @@ TEST(BakeSurfaceExtract_InstanceSpace) {
     CHECK(vertices == 1);
 }
 
+// custom primitive data를 읽는 머티리얼은 물체마다 자기 값의 표면을 갖는다. 값을 주지 않은 물체는
+// 0이다.
+TEST(BakeSurfaceExtract_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    const struct {
+        CornellPart part;
+        float value;
+    } cases[] = {
+        {CornellPart::Floor, 0.25f}, {CornellPart::Back, 0.5f}, {CornellPart::Ceiling, 0.0f}};
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    for (const auto& item : cases) {
+        REQUIRE(UseMaterial(fixture, item.part, id));
+        REQUIRE(fixture.EditPart(item.part, [&](StaticMeshComponent& mesh) noexcept {
+            return item.value == 0.0f ? Result<void>::Success()
+                                      : mesh.SetCustomPrimitiveDataFloat(DataIndex, item.value);
+        }));
+    }
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    REQUIRE(result.status == BakeExtractStatus::Ok);
+    REQUIRE(result.scene.instanceSurfaces.Size() == 3);
+    for (const auto& item : cases) {
+        const LightBakeKey key = fixture.PartKey(item.part);
+        usize matched = 0;
+        usize texels = 1;
+        for (const BakeInstanceSurface& surface : result.scene.instanceSurfaces) {
+            if (!(result.scene.instances[surface.instance].key == key)) {
+                continue;
+            }
+
+            const BakeSurfaceImage& albedo = surface.channels.albedo;
+            texels = albedo.values.Size() / ColorComponents;
+            for (usize texel = 0; texel < texels; ++texel) {
+                matched +=
+                    albedo.values[texel * ColorComponents] == StoredBakeChannelValue(item.value)
+                        ? 1
+                        : 0;
+            }
+        }
+
+        // 육면체 여섯 면이 격자의 1/4 넘게 덮는다.
+        CHECK(matched * 4 > texels);
+    }
+}
+
 // 메시에 그리지 않는 도메인은 엔진 기본 머티리얼의 값이고(원래 색이 아니다), Volume은 빛이 그대로
 // 지나간다.
 TEST(BakeSurfaceExtract_Domains) {

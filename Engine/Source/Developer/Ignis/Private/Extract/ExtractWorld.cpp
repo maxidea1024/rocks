@@ -193,6 +193,15 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
             const LightBakePrimitiveSettings& bake = value.LightBakeSettings();
             snapshot.diffuseBoost = bake.diffuseBoost;
             snapshot.emissiveBoost = bake.emissiveBoost;
+            static_assert(PrimitiveComponent::MaxCustomPrimitiveDataFloats ==
+                          static_cast<usize>(material::MaxCustomPrimitiveDataFloats));
+            const Span<const float> custom = value.CustomPrimitiveData();
+            for (usize index = 0; index < custom.Size(); ++index) {
+                // 런타임(RowCustomPrimitiveData)과 같이 비유한 값은 0이다.
+                const bool isKept = math::IsFinite(custom[index]) && custom[index] != 0.0f;
+                snapshot.customPrimitiveData[index] = isKept ? custom[index] : 0.0f;
+            }
+
             uint32 flags = 0;
             if (value.CastsShadow() && value.CastsStaticShadow()) {
                 flags |= BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
