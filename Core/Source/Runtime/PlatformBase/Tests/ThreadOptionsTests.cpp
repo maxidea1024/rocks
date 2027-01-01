@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/Compiler.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <Platform/Sync.h>
@@ -187,9 +188,7 @@ TEST(Thread_ChangesItsOwnPriority) {
     REQUIRE(thread.Start(&OwnPriority::Run, &own) == ThreadStatus::Success);
     JoinOrFatal(thread);
     CHECK(own.lowered && own.whileLow == ThreadPriority::BelowNormal);
-#if ROCKS_PLATFORM_WINDOWS
-    CHECK(own.raised);
-#endif
+    CHECK(own.raised || !IsWindows);
     CHECK(!own.raised || own.after == ThreadPriority::Normal);
     CHECK(!TrySetCurrentThreadPriority(static_cast<ThreadPriority>(9)));
 }

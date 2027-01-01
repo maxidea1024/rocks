@@ -1,7 +1,7 @@
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "../../RenderBase/Tests/ParameterLayoutFill.h"
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
-#include "CapturedLogs.h"
 #include "FrameShaderLayouts.h"
 
 #include <Core/Containers/Array.h>
