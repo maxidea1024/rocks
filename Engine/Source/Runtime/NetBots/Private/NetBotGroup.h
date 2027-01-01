@@ -28,21 +28,21 @@ public:
     static constexpr uint32 LeastReturns = 3;
     static constexpr uint64 SampleNs = 1'000'000'000;
 
-    explicit NetBotGroup(const NetBotGroupDesc& desc) noexcept;
-    ~NetBotGroup() noexcept;
+    ROCKS_NETBOTS_API explicit NetBotGroup(const NetBotGroupDesc& desc) noexcept;
+    ROCKS_NETBOTS_API ~NetBotGroup() noexcept;
 
     NetBotGroup(const NetBotGroup&) = delete;
     NetBotGroup& operator=(const NetBotGroup&) = delete;
 
     // 자리를 잡는다. 오류: OutOfMemory.
-    Result<void> TryInitialize() noexcept;
+    ROCKS_NETBOTS_API Result<void> TryInitialize() noexcept;
 
     void Retarget(const NetBotTarget& target) noexcept {
         target_ = target;
     }
 
-    void FollowLevels(const SharedPtr<const NetLevelRoster>& roster) noexcept;
-    void Leave() noexcept;
+    ROCKS_NETBOTS_API void FollowLevels(const SharedPtr<const NetLevelRoster>& roster) noexcept;
+    ROCKS_NETBOTS_API void Leave() noexcept;
 
     // 봇마다, 또 다시 붙을 때마다 다른 난수의 씨다.
     static uint64 SeedOf(const NetBotCrowdDesc& crowd, uint32 number, uint32 attempt) noexcept {
@@ -50,9 +50,9 @@ public:
     }
 
     // 차례 하나를 돈다.
-    void Step(const NetBotTurn& turn, uint64 nowNs) noexcept;
+    ROCKS_NETBOTS_API void Step(const NetBotTurn& turn, uint64 nowNs) noexcept;
 
-    NetBotCrowdStatus Status() const noexcept;
+    ROCKS_NETBOTS_API NetBotCrowdStatus Status() const noexcept;
 
 private:
     enum class Stage : uint8 {
