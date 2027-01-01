@@ -49,7 +49,7 @@ TEST(PlantGraphCatalog_DescribesEveryNode) {
         REQUIRE(registered != nullptr);
         // 설정을 따르는 입력 핀은 노드마다 다르다.
         const usize inputs = type.openInputs == nullptr ? type.inputs.Size() : 0;
-        CHECK(registered->descriptor.staticPins.Size() == inputs + 1);
+        CHECK(registered->descriptor.staticPins.Size() == inputs + (type.hasOutput ? 1 : 0));
         CHECK((registered->descriptor.dynamicPins == nullptr) == (type.openInputs == nullptr));
 
         // 새 노드의 설정은 읽을 수 있는 기본값이다.

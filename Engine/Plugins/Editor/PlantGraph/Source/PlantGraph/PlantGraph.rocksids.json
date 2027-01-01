@@ -241,6 +241,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantBoneReductionSettings::strength",
+      "id": "4a0fc359364543ee8de1428c1ca97d77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantBranchRadiusSettings::daVinciStrength",
       "id": "7f06ccbca96746309257033561153d20",
       "aliases": [],
@@ -530,6 +537,62 @@
       "kind": "field",
       "name": "rocks::plant::PlantDistributionSettings::randomSeed",
       "id": "e3a6556353ea4f44859dd72cfceb710a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::assetName",
+      "id": "4d82ae3c14a641dc8efe3df2f1e57a9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::collision",
+      "id": "95f62d2d2b644506b8354b56131eb3bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::createAssembly",
+      "id": "88f57b81d8f24e86b06da8b64315293a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::existingAsset",
+      "id": "bf7ee4154af64e64bad16a5a8c1068e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::exportFoliage",
+      "id": "498c3a3b39904877a12d7e0535532e4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::folder",
+      "id": "f224fa97e949463db242cf9174e4fc15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::meshType",
+      "id": "9d975a5852164b71899916407ae7e018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportSettings::shapePreservation",
+      "id": "397ec19b589a417bbfe63b393eac3db7",
       "aliases": [],
       "retired": false
     },
@@ -2292,6 +2355,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantBoneReductionSettings",
+      "id": "15dde78b70cb4c02adfb9a87ccb7e5ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantBranchRadiusSettings",
       "id": "b949e80e11ba4f868e72cc814515bf09",
       "aliases": [],
@@ -2322,6 +2392,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantColliderSettings",
       "id": "5bbf16efc5f04883a9199c8bbe968f69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantCollisionMode",
+      "id": "ad6d3e26381445618ea4328fda2b5fbe",
       "aliases": [],
       "retired": false
     },
@@ -2378,6 +2455,27 @@
       "kind": "type",
       "name": "rocks::plant::PlantDistributionSettings",
       "id": "c9f26dfecdaf4e61938f472af755bb38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportMeshType",
+      "id": "c6cc59f85f4f4081a8b5f83dcf413ea3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportPolicy",
+      "id": "7fb6b87a341b416ebf4891822d5aa69f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportSettings",
+      "id": "8974d356dc7b4290b417bad6271e5e04",
       "aliases": [],
       "retired": false
     },

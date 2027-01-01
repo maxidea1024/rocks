@@ -146,8 +146,10 @@ Result<void> PlantGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
             }
         }
 
-        pins[pinCount++] = nodegraph::OutputPin(
-            output_, static_cast<nodegraph::PinTypeId>(type.output), PlantNodeOutputPin);
+        if (type.hasOutput) {
+            pins[pinCount++] = nodegraph::OutputPin(
+                output_, static_cast<nodegraph::PinTypeId>(type.output), PlantNodeOutputPin);
+        }
 
         nodegraph::NodeTypeDescriptor descriptor;
         descriptor.type = entry.type;

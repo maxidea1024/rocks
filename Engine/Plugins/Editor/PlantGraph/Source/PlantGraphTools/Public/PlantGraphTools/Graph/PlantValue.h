@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <PlantGraphTools/Body/PlantBody.h>
 #include <PlantGraphTools/Body/PlantFoliage.h>
+#include <PlantGraphTools/Bones/PlantBones.h>
 #include <PlantGraphTools/Distribution/PlantPalette.h>
 #include <PlantGraphTools/Graph/PlantBodyLayer.h>
 #include <PlantGraphTools/Graph/PlantDistributionLayer.h>
@@ -58,6 +59,10 @@ public:
     // 이 값의 나무에 foliage를 단 값이다. 나무는 나눠 쓰고, 앞의 잎은 바꾼다. Is(Mesh)일 때만
     // 부른다. 오류: 할당 실패.
     Result<PlantValue> WithFoliage(Allocator& allocator, PlantFoliage&& foliage) const noexcept;
+
+    // 이 값의 나무에 bones를 단 값이다. 나무와 잎은 나눠 쓰고, 앞의 본은 바꾼다. bones는 이 나무로
+    // 만든 것이다. Is(Mesh)일 때만 부른다. 오류: 할당 실패.
+    Result<PlantValue> WithBones(Allocator& allocator, PlantBones&& bones) const noexcept;
 
     // layer는 비지 않았다.
     static PlantValue FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept;
@@ -117,6 +122,11 @@ public:
         return foliage_ ? &*foliage_ : nullptr;
     }
 
+    // 나무의 본이다. 정하지 않았으면 null이다. 이 값이 사는 동안 유효하다.
+    const PlantBones* Bones() const noexcept {
+        return bones_ ? &*bones_ : nullptr;
+    }
+
     // Is(FoliagePalette)일 때만 부른다.
     const PlantPalette& Palette() const noexcept {
         return *palette_;
@@ -168,6 +178,7 @@ private:
     SharedPtr<const Grown> grown_;
     SharedPtr<const Built> built_;
     SharedPtr<const PlantFoliage> foliage_;
+    SharedPtr<const PlantBones> bones_;
     SharedPtr<const PlantPalette> palette_;
     SharedPtr<const PlantGraftPalette> grafts_;
     SharedPtr<const PlantGrowthLayer> layer_;

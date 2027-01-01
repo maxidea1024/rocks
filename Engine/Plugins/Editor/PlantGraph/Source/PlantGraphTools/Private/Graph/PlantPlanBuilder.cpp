@@ -166,7 +166,8 @@ Result<void> PlantPlanBuilder::TakeInputs(uint32 consumer, uint32 pin) noexcept 
     }
 
     for (const uint32 source : found_) {
-        auto taken = nodes_[source].type->output == expected.type
+        const PlantNodeType& given = *nodes_[source].type;
+        auto taken = given.hasOutput && given.output == expected.type
                          ? inputs_.TryPushBack(Input{pin, source})
                          : Report(PlantGraphProblemKind::BadConnection, consumer);
         if (!taken) {

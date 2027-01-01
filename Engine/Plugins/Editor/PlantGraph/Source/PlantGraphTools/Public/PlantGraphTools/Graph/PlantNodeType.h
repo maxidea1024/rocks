@@ -59,6 +59,8 @@ struct PlantNodeType {
     Result<uint32> (*openInputs)(Allocator& allocator, Span<const uint8> record) noexcept = nullptr;
     // 출력은 하나이고 이름은 PlantNodeOutputPin이다.
     PlantPinType output = PlantPinType::Skeleton;
+    // 거짓이면 출력 핀이 없다. output은 그 노드를 계산한 값의 형식이다.
+    bool hasOutput = true;
     // 계산의 판이다. 같은 설정과 입력이 다른 결과를 내게 고치면 올린다.
     uint32 revision = 1;
     // 설정 struct다.

@@ -12,7 +12,7 @@
 | FL9b | 잎: Foliage Palette, Foliage Distributor와 그 설정 노드 |
 | FL9c | 접붙이기: Graft Palette, Graft Distributor |
 | FL9d | 본과 가중치, 바람 묶음, Bone Reduction |
-| FL9e | 정적 메시와 펼친 스킨 메시로 내보내기, 다시 내보내기, 명령줄 |
+| FL9e | 정적 메시와 스킨 메시로 내보내기(조립하거나 펼쳐서), 다시 내보내기, 명령줄. 상세는 [19장](19-Fl9Export.ko.md) |
 | FL9f | 줄기 단면 에셋(Plant Profile), 변위 텍스처, Trunk Texture Setup |
 
 FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의 다섯으로 나무 하나가 끝까지 만들어지기 때문이다. FL9b의 상세는 17.11절, FL9c는 17.17절부터다. 그 뒤의 상세는 단계를 시작할 때 더한다.

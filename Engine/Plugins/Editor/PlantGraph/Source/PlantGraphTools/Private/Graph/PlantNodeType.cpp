@@ -1,3 +1,5 @@
+#include "PlantBoneNode.h"
+#include "PlantExportNode.h"
 #include "PlantFoliageNodes.h"
 #include "PlantGraftNodes.h"
 #include "PlantGrowthNodes.h"
@@ -20,8 +22,10 @@
 #include <PlantGraph/Growth/PlantLightSenescenceSettings.generated.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBoneReductionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantExportSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliageDistributorSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliagePaletteSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGraftDistributorSettings.generated.h>
@@ -148,6 +152,8 @@ constexpr PlantNodePin MeshBuilderInputs[] = {
     LayerPin("BranchRadius", PlantPinType::BranchRadius),
     LayerPin("SkeletonShaping", PlantPinType::SkeletonShaping),
 };
+
+constexpr PlantNodePin MeshInput[] = {{"Mesh", PlantPinType::Mesh}};
 
 constexpr PlantNodePin FoliageDistributorInputs[] = {
     {"Mesh", PlantPinType::Mesh},
@@ -328,6 +334,25 @@ constexpr PlantNodeType PlantNodeRows[] = {
     LayerRow<PlantShapingSettings, PlantPinType::SkeletonShaping>(
         "Plant.SkeletonShaping", "Skeleton Shaping", "noise bend smooth crooked",
         "Bends or smooths branches before a Mesh Builder builds them."),
+    {.type = "Plant.BoneReduction",
+     .displayName = "Bone Reduction",
+     .category = MeshCategory,
+     .keywords = "skeleton joint rig wind bend reduce",
+     .tooltip = "Decides how many bones bend a plant in the wind.",
+     .inputs = MeshInput,
+     .output = PlantPinType::Mesh,
+     .settings = &PlantSettingsSchema<PlantBoneReductionSettings>,
+     .makeWork = &MakePlantWork<PlantBoneReductionSettings, &RunBoneReduction>},
+    {.type = "Plant.Export",
+     .displayName = "Export",
+     .category = MeshCategory,
+     .keywords = "save asset static skeletal mesh bake write",
+     .tooltip = "Makes a mesh asset from a plant when the graph is exported.",
+     .inputs = MeshInput,
+     .output = PlantPinType::Mesh,
+     .hasOutput = false,
+     .settings = &PlantSettingsSchema<PlantExportSettings>,
+     .makeWork = &MakePlantWork<PlantExportSettings, &RunExport>},
     {.type = "Plant.FoliagePalette",
      .displayName = "Foliage Palette",
      .category = FoliageCategory,

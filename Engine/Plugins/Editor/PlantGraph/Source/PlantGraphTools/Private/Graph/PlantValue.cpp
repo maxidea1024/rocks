@@ -85,6 +85,17 @@ Result<PlantValue> PlantValue::WithFoliage(Allocator& allocator,
     return Result<PlantValue>::Success(Move(value));
 }
 
+Result<PlantValue> PlantValue::WithBones(Allocator& allocator, PlantBones&& bones) const noexcept {
+    auto shared = SharedPtr<PlantBones>::TryMake(allocator, Move(bones));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    PlantValue value = *this;
+    value.bones_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
 PlantValue PlantValue::FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept {
     PlantValue value;
     value.layer_ = Move(layer);
@@ -109,6 +120,7 @@ usize PlantValue::ByteSize() const noexcept {
     bytes += bodyLayer_ ? sizeof(PlantMeshBuilderSettings) : 0;
     bytes += distributionLayer_ ? sizeof(PlantDistributionSettings) : 0;
     bytes += foliage_ ? foliage_->ByteSize() : 0;
+    bytes += bones_ ? bones_->ByteSize() : 0;
     bytes += palette_
                  ? sizeof(PlantPalette) + palette_->entries.Capacity() * sizeof(PlantPaletteEntry)
                  : 0;
