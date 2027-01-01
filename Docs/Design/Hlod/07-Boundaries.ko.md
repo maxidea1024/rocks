@@ -8,7 +8,7 @@
 - 머티리얼은 region의 격자 UV로 4.6절의 텍스처에 굽는다. layer 무게는 저장된 값을 쓴다. 큰 텍스처의 상한은 프로젝트 설정 `hlodMaxTextureSize`(지형 7장이 미뤄 둔 값, UE처럼 기본 1024)다. 평가기가 지형 머티리얼 노드를 읽어야 하며, Ignis의 지형 조합(IG3e2, IGD40)과 같은 코드를 쓴다.
 - 지형의 `hlodMaterialOverride`가 있으면 굽지 않고 그것을 쓴다. 지형 공유 속성의 HLOD 묶음(UE `LandscapeProxy.h:958-975`: 텍스처 크기 방식과 크기, 머티리얼, 메시 LOD 방식과 LOD)은 TN14가 지형에 더한다.
 - 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `ProxyComponentBases`·`ProxyLOD`로 section을 등록하는 것). Polyte로 만들면 맞출 수 없으므로 치마만 쓴다.
-- key에는 그 region의 높이, 구멍, layer 무게의 내용 해시와 머티리얼의 폐포가 든다.
+- `TerrainHlod::WriteKey`가 적는 것: 그 region의 높이·구멍·layer 무게의 내용 해시, 지형 머티리얼의 내용 해시(3.5절), 공유 속성의 HLOD 묶음 전부(텍스처 크기 방식과 크기, 메시 LOD 방식과 LOD), `hlodMaterialOverride`의 에셋 id, 프로젝트 설정 `hlodMaxTextureSize`.
 - 지형은 땅 높이 조회(`HlodGroundSource`, 4.1절)도 등록한다.
 - 풀(grass)은 HLOD에 넣지 않는다. 풀은 카메라 가까이에만 심긴다.
 - HL7 전까지 지형의 먼 모습은 HLOD에 없다. 굽기 보고의 `HlodSourceSkipped`에 지형이 수로 남는다.

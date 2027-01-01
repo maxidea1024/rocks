@@ -137,7 +137,8 @@ class LevelHlodData final : public Asset {
     Array<HlodActorRecord> actors;            // (단계, 소스 셀, 층) 순
 };
 
-struct HlodGridRecord  { StreamingGrid grid; Name sourceGrid; uint8 stage; bool spatiallyLoaded; };
+struct HlodGridRecord  { StreamingGrid grid; Name sourceGrid; int32 sourceLoadingRange;
+                         uint8 stage; bool spatiallyLoaded; };   // 범위는 굽던 때의 값이다
 struct HlodCellRecord  { Guid cell; String name; uint8 stage; ContentHash rows; };
 struct HlodActorRecord { Guid entity; Guid sourceCell; SoftObjectRef<Object> layer;
                          uint8 stage; uint16 grid; Box<double> bounds;
