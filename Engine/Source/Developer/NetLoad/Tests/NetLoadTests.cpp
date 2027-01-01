@@ -198,7 +198,7 @@ TEST(NetLoad_ConditionsApplyToEveryScene) {
     CHECK(report.totals.droppedDatagrams > 0);
 
     // 끄면 모두 통째로 간다.
-    const NetLoadSetting settings[] = {{"net.delta.enabled", "0"}};
+    const NetLoadSetting settings[] = {{"net.delta.enabled", "false"}};
     desc.settings = settings;
     RunTwice(desc, report);
     CHECK(report.totals.deltaPartial == 0 && report.totals.deltaUnitsSkipped == 0);

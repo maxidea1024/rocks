@@ -1,6 +1,5 @@
 #include <TestSupport/Test.h>
 #include <Base/InitializerList.h>
-#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
@@ -10,8 +9,10 @@
 #include <NetTransport/NetFrameReader.h>
 #include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace rocks::net::test {
 namespace net_report_tests_file {
@@ -105,6 +106,31 @@ struct Output {
     String out;
     String error;
     CommandletOutput sink;
+};
+
+// 작업 디렉터리 아래의 폴더다. 소멸할 때 지운다.
+class ScratchFolder {
+public:
+    ScratchFolder() noexcept {
+        const int count =
+            snprintf(path_, sizeof(path_), "rocks-net-report-%llu",
+                     static_cast<unsigned long long>(platform::MonotonicNanoseconds()));
+        REQUIRE(platform::PhysicalFileSystem().MakeDirectory(path_, static_cast<usize>(count)));
+    }
+
+    ~ScratchFolder() noexcept {
+        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), path_, strlen(path_));
+    }
+
+    ScratchFolder(const ScratchFolder&) = delete;
+    ScratchFolder& operator=(const ScratchFolder&) = delete;
+
+    StringView Path() const noexcept {
+        return StringView(path_);
+    }
+
+private:
+    char path_[64] = {};
 };
 
 } // namespace
@@ -308,8 +334,7 @@ TEST(NetReport_CommandChecksItsArguments) {
 
 // 파일 둘을 읽는 길과, 무엇이 잘못됐는지 알리는 글이다.
 TEST(NetReport_CommandReadsFiles) {
-    rocks::test::config::ScratchTree scratch;
-    REQUIRE(scratch.Make());
+    const ScratchFolder scratch;
     NetCaptureWriter writer;
     const Span<const uint8> file = WriteSample(writer);
     String paths[3] = {String(NetAllocator()), String(NetAllocator()), String(NetAllocator())};
@@ -323,8 +348,7 @@ TEST(NetReport_CommandReadsFiles) {
         file.Slice(0, file.Size() / 2)};
     for (usize index = 0; index < 3; ++index) {
         StringBuilder<> path(NetAllocator());
-        REQUIRE(
-            path.TryAppendFormat("{}/{}", StringView(scratch.root, scratch.length), names[index]));
+        REQUIRE(path.TryAppendFormat("{}/{}", scratch.Path(), names[index]));
         REQUIRE(paths[index].TryAssign(path.View()));
         REQUIRE(WriteFileAtomically(platform::PhysicalFileSystem(), NetAllocator(), path.View(),
                                     contents[index]));
