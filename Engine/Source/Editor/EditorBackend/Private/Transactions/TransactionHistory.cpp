@@ -423,6 +423,23 @@ void TransactionHistory::NoteUnrecorded() noexcept {
          unknown ? Span<const AssetId>() : packages.View());
 }
 
+void TransactionHistory::NoteReplaced(AssetId package) noexcept {
+    AddUnrecordedPackage(package);
+    NoteUnrecorded();
+}
+
+void TransactionHistory::AddUnrecordedPackage(AssetId package) noexcept {
+    for (const AssetId& existing : unrecordedPackages_) {
+        if (existing == package) {
+            return;
+        }
+    }
+
+    if (!unrecordedPackages_.TryPushBack(package)) {
+        unrecordedUnknown_ = true;
+    }
+}
+
 bool TransactionHistory::TrackerPackageOf(ObjectHandle object, AssetId& package) noexcept {
     ++trackerCalls_;
     const bool found = tracker_->PackageOf(object, package);
@@ -486,14 +503,7 @@ void TransactionHistory::MarkPackages(Span<const ObjectHandle> objects) noexcept
 
         TrackerSetDirty(package, true);
         MarkRecordsDirty(package);
-        bool listed = false;
-        for (const AssetId& existing : unrecordedPackages_) {
-            listed = listed || existing == package;
-        }
-
-        if (!listed && !unrecordedPackages_.TryPushBack(package)) {
-            unrecordedUnknown_ = true;
-        }
+        AddUnrecordedPackage(package);
     }
 }
 

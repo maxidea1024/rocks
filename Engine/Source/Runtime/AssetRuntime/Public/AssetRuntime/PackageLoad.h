@@ -132,7 +132,9 @@ struct PackageLoadOptions {
 //   BulkDataRef(bulkId 0)는 rawBytes·SHA-256도 0이다(AS 5.7절 14 — 이것은 Objects 손상).
 // - Dependencies의 Hard·Soft·EditorOnly 항목 = 디코딩 결과(외부 참조 쓰임 + Soft 참조)를
 //   writer와 같은 규칙(MergeDependencyUses)으로 합친 것. 에디터 패키지의 읽기 전용 열기는 "디코딩
-//   결과 ⊆ Dependencies"만 본다(AS 5.3절). 모든 import의 에셋(outer import만 있는 에셋 포함)은
+//   결과 ⊆ Dependencies"만 본다(AS 5.3절). 저장 뒤에 기본값이 바뀐 타입이 있는 에디터 패키지는
+//   옛 기본값의 Soft 참조가 남아 있을 수 있어, Hard는 같은지 보고 나머지는 디코딩한 대상이 모두
+//   있는지만 본다. 모든 import의 에셋(outer import만 있는 에셋 포함)은
 //   Hard 또는 EditorOnly 의존이어야 하고, Hard 의존 에셋의 대표 에셋 import 타입은 그 의존의
 //   expectedType과 같다.
 // - 모든 import는 Objects가 가리키거나 뒤 import의 outer다(AS 5.7절 15 — 읽기 전용 열기는 보지
@@ -270,12 +272,24 @@ private:
                                                                    AssetDiagnostic*) noexcept;
 
     Result<void> CrossCheck(AssetDiagnostic* failure, const TypeLease& representativeType) noexcept;
-    // export i의 레코드 Soft 참조를 exportSoft_에 둔다(그 패키지 종류 구성 — 레코드 없음·실패는
-    // 빈 목록). 하나라도 있으면 present 수집을 켠다. leases는 CrossCheck까지 레코드를 붙잡는다.
+    // export i의 기준이 가진 Soft 참조를 exportSoft_에 둔다(그 패키지 종류 구성). 기준은 타입의
+    // 기본값 레코드이고, 선언 subobject면 소유 클래스가 정한 레코드다. 레코드가 없거나 만들 수
+    // 없거나 저장 뒤에 바뀌었으면 빈 목록이다. 하나라도 있으면 present 수집을 켠다. leases는
+    // CrossCheck까지 레코드를 붙잡는다.
     Result<void> NoteRecordSoftReferences(Array<TypeLease>& leases,
                                           AssetDiagnostic* failure) noexcept;
+    // type의 기본값 레코드다. 없거나 만들 수 없으면 null이다.
+    Result<const ClassDefaults*> RecordDefaults(const TypeLease& type) const noexcept;
+    // entry(선언 subobject)에 소유 클래스 owner가 정한 기본값 레코드다. 없으면 null이다.
+    Result<const ClassDefaults*> DeclaredDefaults(const TypeLease& owner,
+                                                  const PackageExportEntry& entry) const noexcept;
     // node의 present 경로 가운데 fieldIds의 앞부분(같음 포함)이 있는지다.
     bool PresentCovers(uint32 node, Span<const Guid> fieldIds) const noexcept;
+    // Exports의 선언 subobject를 지금 클래스의 표와 견준다(AS 5.8절 4 —
+    // PackageDeclaredSubobjects.cpp). 표에서 사라졌거나 지금 이름이 같은 Outer의 보통 객체와 겹치면
+    // UnsupportedVersion이고 진단의 detail은 그 export 번호다. 소유 타입과 이름은 로그에 적는다.
+    // graph에 넘기면 파일이 깨진 것과 가릴 수 없어 먼저 본다.
+    Result<void> CheckDeclaredSubobjects(AssetDiagnostic* failure) noexcept;
     // contents_를 채운 뒤의 Prepare 공통 단계다.
     Result<void> PrepareContents(AssetDiagnostic* failure) noexcept;
 
@@ -294,7 +308,7 @@ private:
     // import i가 그 에셋의 첫 항목이고 그 에셋이 Hard 의존이면 expectedType, 아니면 0이다
     // (CrossCheck가 채운다 — InstantiatePackages가 대상 대표 에셋 타입과 대조한다).
     Array<TypeId> hardTypes_;
-    // export i 클래스 레코드의 non-null Soft 참조다(로드 대조의 기준 값 의존 — PrepareContents
+    // export i의 기준 레코드가 가진 non-null Soft 참조다(로드 대조의 기준 값 의존 — PrepareContents
     // 안에서만 쓴다, 레코드는 그동안 leases가 붙잡는다).
     Array<Span<const ClassDefaultsSoftReference>> exportSoft_;
     // 압축을 푼 bulk(상태 allocator로 할당 — Package가 복사 없이 이어받는다).

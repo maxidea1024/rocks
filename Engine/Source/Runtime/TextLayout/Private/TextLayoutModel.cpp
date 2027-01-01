@@ -77,6 +77,9 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
 
     const double horizontal = static_cast<double>(metrics.margin.x) + metrics.margin.z;
     const double innerWrap = math::Max(0.0, wrapWidth - horizontal);
+    // 원하는 폭은 float이고 부모가 여백을 더하고 뺀다. 자기 원하는 폭에 놓인 글이 반올림 때문에 한
+    // 번 더 나뉘지 않게 한다.
+    constexpr double WrapTolerance = 1.0 / 64.0;
     const double paragraphBaseline = baseline > 0 ? baseline : lineHeight;
     const ClusterExtent paragraph{paragraphBaseline, lineHeight - paragraphBaseline};
     // 줄마다 기준선 위·아래 최대다(UE FTextLayout MaxAboveBaseline·MaxBelowBaseline).
@@ -96,8 +99,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             const double next = width + clusters[end].advance;
             // 공백은 폭을 넘어도 줄 끝에 걸친다(UE는 줄 끝 공백을 뺀 TrimmedWidth로 맞춤을 본다 —
             // TextLayout.cpp 623행). 공백 뒤 글자가 넘치면 그 공백 뒤에서 나눈다.
-            if (wrapWidth > 0 && !clusters[end].whitespace && next > innerWrap && end > begin &&
-                (lastBreak > begin || policy == TextWrapPolicy::WordOrCluster)) {
+            if (wrapWidth > 0 && !clusters[end].whitespace && next > innerWrap + WrapTolerance &&
+                end > begin && (lastBreak > begin || policy == TextWrapPolicy::WordOrCluster)) {
                 if (lastBreak > begin) {
                     end = lastBreak;
                     width = breakWidth;

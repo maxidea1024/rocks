@@ -636,6 +636,8 @@ void AssetEditing::OnContentReplaced(AssetId id) noexcept {
               "An import changed the open asset {Asset}; the asset undo history is cleared", id);
     // 기록 중이거나 적용 중이면 끝난 뒤에 비운다.
     History().RequestReset();
+    // 그 에셋의 창과 그것을 보이는 다른 창, 레벨이 새 값을 읽게 한다.
+    History().NoteReplaced(id);
 }
 
 void AssetEditing::OnClosed(Span<const AssetId> ids) noexcept {

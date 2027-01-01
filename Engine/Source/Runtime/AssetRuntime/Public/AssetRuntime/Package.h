@@ -189,11 +189,12 @@ NewPackage(ConstructionContext& transaction, AssetId id,
            PackageKind kind = PackageKind::Editor) noexcept;
 
 // transaction의 공개 전 Package(NewPackage(transaction, ...))에 대표 에셋(type — Asset 파생
-// 클래스)을 만들고 Id()를 그 패키지 id로 둔다. 반환은 공개 전 에셋 handle이다.
+// 클래스)을 만들고 Id()를 그 패키지 id로 둔다. 클래스가 선언한 subobject도 함께 만든다. 반환은 공개
+// 전 에셋 handle이다.
 //
 // 오류: package가 이 트랜잭션의 Package가 아니면 transaction.Get의 오류(StaleHandle·TypeMismatch
-// 등), type이 Asset 파생이 아니거나 대표 자식이 이미 있으면 transaction.Create의 오류(트랜잭션이
-// 오류 상태로 고정된다).
+// 등), type이 Asset 파생이 아니거나 대표 자식이 이미 있으면 transaction.Create의 오류, 선언
+// subobject를 만들지 못하면 CreateDeclaredSubobjects의 오류(모두 트랜잭션이 오류 상태로 고정된다).
 ROCKS_ASSETRUNTIME_API Result<ObjectHandle> NewRepresentativeAsset(ConstructionContext& transaction,
                                                                    ObjectHandle package,
                                                                    TypeId type) noexcept;

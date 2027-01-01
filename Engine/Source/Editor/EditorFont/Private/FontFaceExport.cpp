@@ -68,7 +68,7 @@ StringView KnownExtension(StringView file) noexcept {
 using namespace font_face_export_file;
 
 FontFaceExport::FontFaceExport(Allocator& allocator, const FontFaceExportArgs& args) noexcept
-    : allocator_(allocator), args_(args) {
+    : allocator_(allocator), args_(args), dialog_(args.dialog) {
 }
 
 void FontFaceExport::Release() noexcept {

@@ -154,7 +154,7 @@ Result<void> DrawLine(NameLines& lines, const text::FontFaceDesc& face, Canvas& 
             return Result<void>::Failure(drawn.Error());
         }
 
-        // 손상된 글리프는 자리만 비운다. 줄의 나머지는 그린다.
+        // 손상된 글리프는 빼고 줄의 나머지를 그린다. 셰이핑이 준 폭도 0이다.
         hasGlyph = hasGlyph || drawn;
         problem = drawn ? problem : drawn.Error();
         if (drawn && bitmap.width > 0 && bitmap.height > 0) {
