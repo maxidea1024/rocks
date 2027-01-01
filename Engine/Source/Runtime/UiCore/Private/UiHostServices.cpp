@@ -203,6 +203,18 @@ const SharedPtr<TextInputService>& UiHostServices::TextInput() const noexcept {
     return textInput_;
 }
 
+void UiHostServices::SetTextInputOwner(Optional<uint32> user) noexcept {
+    textInputOwner_ = user;
+}
+
+const Optional<uint32>& UiHostServices::TextInputOwner() const noexcept {
+    return textInputOwner_;
+}
+
+bool UiHostServices::AllowsTextInput(uint32 user) const noexcept {
+    return !textInputOwner_ || *textInputOwner_ == user;
+}
+
 void UiHostServices::SetCursorService(SharedPtr<CursorService> service) noexcept {
     cursor_ = Move(service);
 }

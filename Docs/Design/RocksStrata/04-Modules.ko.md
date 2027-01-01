@@ -26,6 +26,7 @@ Programs/RocksStrata              호스트 실행 파일: 부트, 모듈 적재
 | 모듈 | 그룹 | UE 5.8 대응 | 직접 의존(주요) | 책임 | 금지 | 만드는 단계 |
 |---|---|---|---|---|---|---|
 | `ToolElements` | Developer | `Developer/ToolWidgets`, `Runtime/AppFramework`, `Runtime/Slate`의 독·멀티박스 | UiFramework, UiCore, TextLayout | 도구 화면용 Element: 독과 배치 저장, 메뉴 막대·툴바, 색 선택, 차트, 이름·값 격자의 겉모습, 알림 목록 | Object·World·에셋 의존 | ST2 |
+| `ConsoleUi` | Runtime(ClientOnly) | `Developer/OutputLog`의 `SOutputLog`, `FConsoleCommandExecutor`, `FConsoleHistory` | UiFramework, Config, Localization | 로그 목록, 콘솔 한 줄 실행, 콘솔 이력. 에디터와 [게임 안 콘솔](../GameConsole.ko.md)이 함께 쓴다 | 에디터 모듈 의존 | GC1 |
 | `EditorBackend` | Editor | `UnrealEd`의 `UTransactor`·`UTransBuffer`·`FScopedTransaction`·`USelection`, `EditorSubsystem`, `PlayLevel.cpp` | ObjectRuntime, ObjectSerialization, World, WorldIntegration, AssetRuntime, AssetDatabase | Transaction과 undo/redo, 선택 집합, 편집 명령과 검증기, 편집 문서(열린 World·에셋)와 revision, 저장·자동 저장, Tryout session 제어 | Ui*·UiRender·PlatformWindow·그래픽 backend 모듈 의존(정책으로 막는다). 장치를 만들지 않는다 | ST4 |
 | `EditorFramework` | Editor | `MainFrame`, `EditorFramework`, `EditorStyle`, `StatusBar`, `WorkspaceMenuStructure`, `Developer/ToolMenus`, `UnrealEd`의 Toolkits | EditorBackend, ToolElements, UiFramework, UiWidget, Config | 주 창과 셸, 패널 등록과 기본 배치, 메뉴 등록(`MenuRegistry`), 에셋 편집기 host, 에디터 스타일 집합, 에디터 설정, 알림, 로그 패널 | 기능 패널 모듈 의존 | ST3 |
 | `Inspector` | Editor | `PropertyEditor`, `DetailCustomizations` | EditorFramework, EditorBackend | 속성 편집: 다중 객체, 범주, 형식별 편집기, 클래스별 배치, `FieldHandle`, 행 생성기 | 특정 에셋 종류 지식 | ST6 |

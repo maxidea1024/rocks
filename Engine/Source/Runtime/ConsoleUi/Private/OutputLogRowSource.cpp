@@ -1,6 +1,6 @@
 #include "OutputLogRowSource.h"
 
-#include <ToolElements/Logs/OutputLog.h>
+#include <ConsoleUi/OutputLog.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 

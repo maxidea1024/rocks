@@ -787,7 +787,9 @@ struct ConsoleText final : public config::ConsoleSink {
 
 // 엔진에 줄 설정 문맥이다.
 struct SettingsTable {
-    SettingsTable() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
+    explicit SettingsTable(const config::ConfigContextOptions& options =
+                               rocks::test::config::DevelopmentRules()) noexcept
+        : fixture(options) {
         config::ConfigContext& settings = fixture.Context();
         REQUIRE(input::RegisterInputSettings(settings));
         REQUIRE(RegisterNetTransportSettings(settings));

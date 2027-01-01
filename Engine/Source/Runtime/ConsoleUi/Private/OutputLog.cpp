@@ -1,11 +1,11 @@
 #include "OutputLogRowSource.h"
 
+#include <ConsoleUi/ConsoleUiLog.h>
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
-#include <ToolElements/Logs/OutputLog.h>
-#include <ToolElements/ToolElementsLog.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -44,34 +44,31 @@ constexpr uint32 OutputLogLineKeyBits = 20;
 constexpr usize OutputLogMaxLinesPerMessage = usize{1} << OutputLogLineKeyBits;
 // 탭 하나를 바꾸는 공백 수다(UE SOutputLog 1560행 — 탭은 공백 넷).
 constexpr StringView OutputLogTabSpaces = "    ";
-constexpr TextLiteral OutputLogSearchHint = Loc("ToolElements.OutputLog.SearchHint", "Search Log");
-constexpr TextLiteral OutputLogFiltersLabel = Loc("ToolElements.OutputLog.Filters", "Filters");
+constexpr TextLiteral OutputLogSearchHint = Loc("ConsoleUi.OutputLog.SearchHint", "Search Log");
+constexpr TextLiteral OutputLogFiltersLabel = Loc("ConsoleUi.OutputLog.Filters", "Filters");
 constexpr TextLiteral OutputLogFiltersToolTip =
-    Loc("ToolElements.OutputLog.FiltersToolTip", "Add an output log filter.");
+    Loc("ConsoleUi.OutputLog.FiltersToolTip", "Add an output log filter.");
 // Filters 메뉴 문구다(UE SOutputLog.cpp 1944–2063행).
-constexpr TextLiteral OutputLogVerbosityHeading =
-    Loc("ToolElements.OutputLog.Verbosity", "Verbosity");
+constexpr TextLiteral OutputLogVerbosityHeading = Loc("ConsoleUi.OutputLog.Verbosity", "Verbosity");
 constexpr TextLiteral OutputLogCategoriesHeading =
-    Loc("ToolElements.OutputLog.Categories", "Categories");
+    Loc("ConsoleUi.OutputLog.Categories", "Categories");
 constexpr TextLiteral OutputLogCategoryFiltersLabel =
-    Loc("ToolElements.OutputLog.CategoryFilters", "Category Filters");
-constexpr TextLiteral OutputLogShowAllLabel = Loc("ToolElements.OutputLog.ShowAll", "Show All");
+    Loc("ConsoleUi.OutputLog.CategoryFilters", "Category Filters");
+constexpr TextLiteral OutputLogShowAllLabel = Loc("ConsoleUi.OutputLog.ShowAll", "Show All");
 // 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
 constexpr TextLiteral OutputLogCopyLabel = ui::CommonText::Copy;
 constexpr TextLiteral OutputLogSelectAllLabel = ui::CommonText::SelectAll;
-constexpr TextLiteral OutputLogClearLabel = Loc("ToolElements.OutputLog.Clear", "Clear Log");
+constexpr TextLiteral OutputLogClearLabel = Loc("ConsoleUi.OutputLog.Clear", "Clear Log");
 // 줄 높이를 재는 글자다(위·아래로 긴 글자).
 constexpr StringView OutputLogProbeText = "Wg[]";
 
 constexpr TextLiteral VerbosityLabels[OutputLogVerbosityCount] = {
-    Loc("ToolElements.OutputLog.Messages", "Messages"),
-    Loc("ToolElements.OutputLog.Warnings", "Warnings"),
-    Loc("ToolElements.OutputLog.Errors", "Errors")};
+    Loc("ConsoleUi.OutputLog.Messages", "Messages"),
+    Loc("ConsoleUi.OutputLog.Warnings", "Warnings"), Loc("ConsoleUi.OutputLog.Errors", "Errors")};
 // UE 세그먼트 순서(None·Filtered·All)의 글자다.
-constexpr TextLiteral FilterNoneLabel = Loc("ToolElements.OutputLog.FilterNone", "None");
-constexpr TextLiteral FilterFilteredLabel =
-    Loc("ToolElements.OutputLog.FilterFiltered", "Filtered");
-constexpr TextLiteral FilterAllLabel = Loc("ToolElements.OutputLog.FilterAll", "All");
+constexpr TextLiteral FilterNoneLabel = Loc("ConsoleUi.OutputLog.FilterNone", "None");
+constexpr TextLiteral FilterFilteredLabel = Loc("ConsoleUi.OutputLog.FilterFiltered", "Filtered");
+constexpr TextLiteral FilterAllLabel = Loc("ConsoleUi.OutputLog.FilterAll", "All");
 
 OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     switch (level) {
@@ -211,7 +208,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     }
 
     if (!built) {
-        Log::Error(LogToolElements, "The output log could not build its {Step}: {Error}", step,
+        Log::Error(LogConsoleUi, "The output log could not build its {Step}: {Error}", step,
                    ErrorCodeName(built.Error()));
         return built;
     }
@@ -240,7 +237,7 @@ Result<void> OutputLog::UpdateRowHeight() noexcept {
     if (!(height > 0)) {
         // 셰이퍼가 줄 높이를 주지 않았다 — 목록 행 높이를 정할 수 없다(조용히 기본값을 쓰지
         // 않는다).
-        Log::Error(LogToolElements, "The output log font has no line height ({Height})", height);
+        Log::Error(LogConsoleUi, "The output log font has no line height ({Height})", height);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -265,7 +262,7 @@ void OutputLog::ApplyTextContext(const UiHostServices& host) noexcept {
     // 다시 시도한다(행은 그래도 새 글리프로 다시 셰이핑한다).
     const Optional<uint64> anchor = list_->RangeAnchorKey();
     if (auto measured = UpdateRowHeight(); !measured) {
-        Log::Warning(LogToolElements,
+        Log::Warning(LogConsoleUi,
                      "The output log row height could not be measured in the new font language: "
                      "{Error}",
                      ErrorCodeName(measured.Error()));
@@ -294,7 +291,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
          .onTextChanged =
              Delegate<void(StringView)>::CreateLambda([self](StringView text) noexcept {
                  if (auto set = self->SetSearchText(text); !set) {
-                     Log::Warning(LogToolElements, "The output log search could not apply: {Error}",
+                     Log::Warning(LogConsoleUi, "The output log search could not apply: {Error}",
                                   ErrorCodeName(set.Error()));
                  }
              })});
@@ -370,7 +367,8 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
 
     OutputLog* self = this;
     auto built = input.Value()->Initialize(
-        {.onShowingSuggestions = Move(args.onSuggestions),
+        {.listPlacement = args.suggestionPlacement,
+         .onShowingSuggestions = Move(args.onSuggestions),
          .onShowingHistory = Move(args.onHistory),
          .onTextCommitted = SuggestionTextBox::CommitHandler::CreateLambda(
              [self](StringView text, TextCommitReason reason) noexcept {
@@ -381,15 +379,13 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
                  // 비우기 전에 복사한다(콜백이 받는 글자는 상자 버퍼다).
                  String command(self->allocator_);
                  if (auto copied = command.TryAssign(text); !copied) {
-                     Log::Warning(LogToolElements,
-                                  "The console command could not be copied: {Error}",
+                     Log::Warning(LogConsoleUi, "The console command could not be copied: {Error}",
                                   ErrorCodeName(copied.Error()));
                      return;
                  }
 
                  if (auto cleared = self->input_->SetText(""); !cleared) {
-                     Log::Warning(LogToolElements,
-                                  "The console input could not be cleared: {Error}",
+                     Log::Warning(LogConsoleUi, "The console input could not be cleared: {Error}",
                                   ErrorCodeName(cleared.Error()));
                  }
 
@@ -420,7 +416,7 @@ void OutputLog::Refresh() noexcept {
     auto read = sink_->ReadSince(lastSequence_, clearEpoch_, entries_);
     if (!read) {
         // ReadSince는 실패하면 entries_를 바꾸지 않는다 — 옛 줄 그대로 두고 다음에 다시 읽는다.
-        Log::Warning(LogToolElements, "The output log could not read its sink: {Error}",
+        Log::Warning(LogConsoleUi, "The output log could not read its sink: {Error}",
                      ErrorCodeName(read.Error()));
         return;
     }
@@ -436,7 +432,7 @@ void OutputLog::Refresh() noexcept {
         entryFront_ = 0;
         if (auto rebuilt = RebuildLines(); !rebuilt) {
             // 줄 자리가 새 항목을 가리키지 않게 비우고 다음 읽기에서 다시 짓게 한다.
-            Log::Warning(LogToolElements, "The output log lines could not be rebuilt: {Error}",
+            Log::Warning(LogConsoleUi, "The output log lines could not be rebuilt: {Error}",
                          ErrorCodeName(rebuilt.Error()));
             ResetLines();
             clearEpoch_ = 0;
@@ -454,7 +450,7 @@ void OutputLog::Refresh() noexcept {
     }
 
     if (auto appended = AppendLines(before); !appended) {
-        Log::Warning(LogToolElements, "The output log lines could not be appended: {Error}",
+        Log::Warning(LogConsoleUi, "The output log lines could not be appended: {Error}",
                      ErrorCodeName(appended.Error()));
         ResetLines();
         clearEpoch_ = 0;
@@ -595,8 +591,8 @@ Result<void> OutputLog::AppendLines(usize from) noexcept {
     }
 
     if (failures > 0) {
-        Log::Warning(LogToolElements, "{Count} output log lines could not be shown: {Error}",
-                     failures, ErrorCodeName(lastFailure));
+        Log::Warning(LogConsoleUi, "{Count} output log lines could not be shown: {Error}", failures,
+                     ErrorCodeName(lastFailure));
     }
 
     return Result<void>::Success();
@@ -610,7 +606,7 @@ void OutputLog::ReportTruncation(uint64 truncated) noexcept {
     }
 
     truncationReported_ = truncated;
-    Log::Warning(LogToolElements,
+    Log::Warning(LogConsoleUi,
                  "An output log message has more than {Count} lines; the rest is not shown",
                  OutputLogMaxLinesPerMessage);
 }
@@ -780,8 +776,8 @@ void OutputLog::Refilter(bool forceTail) noexcept {
 
     // 실패는 모아 한 번만 남긴다(같은 sink로 돌아와 다시 실패하는 되먹임을 줄인다).
     if (failures > 0) {
-        Log::Warning(LogToolElements, "{Count} output log lines could not be shown: {Error}",
-                     failures, ErrorCodeName(lastFailure));
+        Log::Warning(LogConsoleUi, "{Count} output log lines could not be shown: {Error}", failures,
+                     ErrorCodeName(lastFailure));
     }
 
     // 거르기를 바꿨거나 사용자가 위로 스크롤하지 않았으면 끝으로 간다(UE RequestForceScroll·
@@ -804,14 +800,14 @@ void OutputLog::RefreshRows(Optional<uint64> anchor, bool keepRows) noexcept {
     if (anchor && !keepRows) {
         if (auto kept = list_->SetRangeAnchorKey(*anchor); !kept) {
             // 그 줄이 거르기로 빠졌다 — 다음 Shift+누름은 새 기준에서 시작한다(UE와 같다).
-            Log::Debug(LogToolElements, "The output log range anchor was filtered out: {Error}",
+            Log::Debug(LogConsoleUi, "The output log range anchor was filtered out: {Error}",
                        ErrorCodeName(kept.Error()));
         }
     }
 
     if (followTail_) {
         if (auto scrolled = list_->ScrollToEnd(); !scrolled) {
-            Log::Warning(LogToolElements, "The output log could not follow its tail: {Error}",
+            Log::Warning(LogConsoleUi, "The output log could not follow its tail: {Error}",
                          ErrorCodeName(scrolled.Error()));
         } else {
             tailRequested_ = true;
@@ -943,7 +939,7 @@ void OutputLog::ClearLog() noexcept {
     }
 
     if (auto rebuilt = RebuildLines(); !rebuilt) {
-        Log::Warning(LogToolElements, "The output log could not be cleared: {Error}",
+        Log::Warning(LogConsoleUi, "The output log could not be cleared: {Error}",
                      ErrorCodeName(rebuilt.Error()));
         ResetLines();
         return;
@@ -954,7 +950,7 @@ void OutputLog::ClearLog() noexcept {
 
 void OutputLog::SelectAllLines() noexcept {
     if (auto selected = list_->SelectAll(); !selected) {
-        Log::Warning(LogToolElements, "The output log lines could not be selected: {Error}",
+        Log::Warning(LogConsoleUi, "The output log lines could not be selected: {Error}",
                      ErrorCodeName(selected.Error()));
     }
 }
@@ -987,7 +983,7 @@ Result<void> OutputLog::SelectedText(String& out) const noexcept {
 void OutputLog::CopySelection() noexcept {
     String text(allocator_);
     if (auto made = SelectedText(text); !made) {
-        Log::Warning(LogToolElements, "The output log selection could not be copied: {Error}",
+        Log::Warning(LogConsoleUi, "The output log selection could not be copied: {Error}",
                      ErrorCodeName(made.Error()));
         return;
     }
@@ -997,12 +993,12 @@ void OutputLog::CopySelection() noexcept {
     }
 
     if (!platform_.writeClipboardText) {
-        Log::Warning(LogToolElements, "The output log has no clipboard to copy to");
+        Log::Warning(LogConsoleUi, "The output log has no clipboard to copy to");
         return;
     }
 
     if (auto written = platform_.writeClipboardText(text.View()); !written) {
-        Log::Warning(LogToolElements, "The output log could not write the clipboard: {Error}",
+        Log::Warning(LogConsoleUi, "The output log could not write the clipboard: {Error}",
                      ErrorCodeName(written.Error()));
     }
 }
@@ -1061,12 +1057,10 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
     // 다시 시도). 여백을 먼저 넣고, 글꼴 행 높이가 실패하면 옛 여백을 다시 넣는다.
     if (initialized_) {
         if (auto spaced = ApplySpacing(style); !spaced) {
-            Log::Warning(LogToolElements,
-                         "The output log style spacing could not be applied: {Error}",
+            Log::Warning(LogConsoleUi, "The output log style spacing could not be applied: {Error}",
                          ErrorCodeName(spaced.Error()));
             if (auto restored = ApplySpacing(style_); !restored) {
-                Log::Warning(LogToolElements,
-                             "The output log spacing could not be restored: {Error}",
+                Log::Warning(LogConsoleUi, "The output log spacing could not be restored: {Error}",
                              ErrorCodeName(restored.Error()));
             }
 
@@ -1079,12 +1073,11 @@ void OutputLog::ApplyOutputStyle(const OutputLogStyle& style) noexcept {
     style_ = style;
     if (initialized_ && !(previous.text.font == style.text.font)) {
         if (auto measured = UpdateRowHeight(); !measured) {
-            Log::Warning(LogToolElements, "The output log style could not be applied: {Error}",
+            Log::Warning(LogConsoleUi, "The output log style could not be applied: {Error}",
                          ErrorCodeName(measured.Error()));
             style_ = previous;
             if (auto restored = ApplySpacing(previous); !restored) {
-                Log::Warning(LogToolElements,
-                             "The output log spacing could not be restored: {Error}",
+                Log::Warning(LogConsoleUi, "The output log spacing could not be restored: {Error}",
                              ErrorCodeName(restored.Error()));
             }
 
@@ -1203,15 +1196,13 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
                 const StringView name = self->categories_[c].name.View();
                 String captured(self->allocator_);
                 if (!captured.TryAssign(name)) {
-                    Log::Warning(LogToolElements,
-                                 "An output log category entry could not be built");
+                    Log::Warning(LogConsoleUi, "An output log category entry could not be built");
                     break;
                 }
 
                 auto shared = SharedPtr<String>::TryMake(self->allocator_, Move(captured));
                 if (!shared) {
-                    Log::Warning(LogToolElements,
-                                 "An output log category entry could not be built");
+                    Log::Warning(LogConsoleUi, "An output log category entry could not be built");
                     break;
                 }
 
@@ -1260,7 +1251,7 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
                                             [self]() noexcept { self->ClearLog(); })});
     if (fillRowMenu_.IsBound()) {
         if (auto filled = fillRowMenu_.Execute(menu, *this); !filled) {
-            Log::Warning(LogToolElements, "The output log menu could not be extended: {Error}",
+            Log::Warning(LogConsoleUi, "The output log menu could not be extended: {Error}",
                          ErrorCodeName(filled.Error()));
         }
     }
@@ -1291,7 +1282,7 @@ PointerReply OutputLog::OnPointerEvent(const PointerEvent& event) noexcept {
             if (auto opened = rowMenu_->OpenAt(inverse.Apply(event.position), event.userId,
                                                FocusCause::Pointer);
                 !opened) {
-                Log::Warning(LogToolElements, "The output log menu could not open: {Error}",
+                Log::Warning(LogConsoleUi, "The output log menu could not open: {Error}",
                              ErrorCodeName(opened.Error()));
             }
 
@@ -1314,7 +1305,7 @@ void OutputLog::OnUiHostServicesChanged() noexcept {
     auto timer = app->StartTimer(self, OutputLogRefreshSeconds,
                                  Delegate<void()>::CreateLambda([this]() noexcept { Refresh(); }));
     if (!timer) {
-        Log::Warning(LogToolElements, "The output log refresh timer could not start: {Error}",
+        Log::Warning(LogConsoleUi, "The output log refresh timer could not start: {Error}",
                      ErrorCodeName(timer.Error()));
         return;
     }

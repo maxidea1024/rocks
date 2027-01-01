@@ -131,6 +131,11 @@ struct ConfigContextOptions {
     // 출시 규칙(DevelopmentOnly 값 고정)이다. 기본은 Release 구성이다. 시험은 개발 빌드에서도 켜서
     // 출시 동작을 확인한다.
     bool releaseRules = ROCKS_BUILD_RELEASE != 0;
+    // 출시 규칙에서도 콘솔 입력(ExecuteConsoleLine·ConsoleInputPort)을 받는다(UE
+    // ALLOW_CONSOLE_IN_SHIPPING, Docs/Design/GameConsole.ko.md 3장). 개발 규칙은 늘 받으므로 보지
+    // 않는다. 치트와 DevelopmentOnly 값은 켜도 열리지 않고 UsesReleaseRules도 참 그대로다. 타깃이
+    // 자기 코드에서만 켠다(명령줄·파일로는 켤 수 없다). 네트워크 게임에서는 켜지 않는다.
+    bool allowConsoleInRelease = false;
     // 플랫폼 이름(`Windows`·`Android` — 플랫폼 층 파일 폴더)이다. 비어 있으면 플랫폼 층을 읽지
     // 않는다.
     StringView platform{};
@@ -677,12 +682,28 @@ public:
     // Fatal.
     const FieldValue& ConsoleValue(ConsoleSettingId id) const noexcept;
 
+    // 콘솔 설정(CVar·독립 콘솔 설정·설정 struct 필드의 콘솔 이름)의 출처 스택을 out에 쓴다(약한
+    // 것부터 — 마지막이 현재 값의 출처, cvar.explain이 보이는 것과 같은 자료다). 기본값뿐이면 빈
+    // 목록이다. 마지막 Sync의 결과라 아직 적용하지 않은 쓰기는 없다. out은 먼저 비운다. view는 다음
+    // Sync까지 유효하다.
+    //
+    // 사용 예(지금 값을 콘솔에서 정했는지 본다):
+    //   Array<ConfigSourceRef> sources(allocator);
+    //   REQUIRE(config.GetConsoleSettingSources(id, sources));
+    //   const bool fromConsole = !sources.IsEmpty() &&
+    //                            sources[sources.Size() - 1].layer == ConfigLayer::Console;
+    //
+    // 오류: 초기화 전·무효 id InvalidArgument, 출시 규칙에서 숨긴 설정 NotFound, 다른 스레드
+    // WrongThread, 할당 실패.
+    Result<void> GetConsoleSettingSources(ConsoleSettingId id,
+                                          Array<ConfigSourceRef>& out) const noexcept;
+
     // 등록한 콘솔 명령(Register)에 실행 대상을 묶는다(명령 함수가 CommandContext::Target<T>()로
     // 받는다 — 다른 타입으로 꺼내면 Fatal, CVar 13·15절). 앞 대상이 있으면 바꾼다. 수명: 문맥은
     // 묶인 대상보다 오래 살아야 하고, 대상은 없어지기 전에 UnbindCommand로 풀어야 한다(묶인 대상이
     // 남은 채 문맥을 없애면 Fatal). 묶기·풀기는 게임 lane 전용이다(다른 스레드면 Fatal — 대상의
-    // 파괴도 게임 lane에서 한다). 출시 빌드의 `Cheat()` 명령은 등록되지 않으므로 성공하는
-    // 무동작이다. 오류: 등록하지 않은 명령 NotFound.
+    // 파괴도 게임 lane에서 한다). 출시 빌드와 출시 규칙의 `Cheat()` 명령은 등록되지 않으므로
+    // 성공하는 무동작이다. 오류: 등록하지 않은 명령 NotFound.
     //
     // 사용 예:
     //   REQUIRE(config.Register(TraceEnableCommand));
@@ -734,6 +755,13 @@ public:
     // 규칙에서 아무것도 만들지 않는다).
     bool UsesReleaseRules() const noexcept {
         return options_.releaseRules;
+    }
+
+    // 콘솔 입력을 받는 문맥인지다(개발 규칙이거나 ConfigContextOptions::allowConsoleInRelease).
+    // 거짓이면 ExecuteConsoleLine과 ConsoleInputPort::Execute가 Unsupported다 — 콘솔 화면은 입력
+    // 줄을 보이기 전에 이것을 본다.
+    bool AcceptsConsoleInput() const noexcept {
+        return !options_.releaseRules || options_.allowConsoleInRelease;
     }
 
     // 범위 scope에서 치트가 허용되는지다(CVar 13.1절 판정 — Global 실효값 AND 범위 사슬에서 처음
@@ -794,8 +822,8 @@ public:
     //   인자를 검사해 큐에 넣고 다음 Sync 5단계에 실행한다.
     // 거부한 입력은 사유를 sink에 쓰고 Rejected다(`<이름> <사유>` 한 줄). 큐에 넣은 일은 sink를
     // 쥐고 있다(ConsoleSink). 인자와 값의 구분은 공백·탭이고 따옴표 묶음은 없다. 오류: 초기화 전·빈
-    // 줄 InvalidArgument, 출시 규칙(출시 빌드에는 콘솔 입력이 없다) Unsupported, 다른 스레드
-    // WrongThread, sink 쓰기 오류, 할당 실패.
+    // 줄 InvalidArgument, 콘솔 입력을 받지 않는 문맥(AcceptsConsoleInput — 출시 규칙의 기본)
+    // Unsupported, 다른 스레드 WrongThread, sink 쓰기 오류, 할당 실패.
     Result<ConsoleLineResult> ExecuteConsoleLine(StringView line,
                                                  SharedPtr<ConsoleSink> sink) noexcept;
 

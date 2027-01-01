@@ -1,6 +1,6 @@
-#include "ConsoleHistory.h"
+#include <ConsoleUi/ConsoleHistory.h>
 
-#include <EditorFramework/EditorFrameworkLog.h>
+#include <ConsoleUi/ConsoleUiLog.h>
 
 #include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
@@ -9,7 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 namespace {
 
@@ -74,7 +74,7 @@ Result<void> ConsoleHistory::Read() noexcept {
         }
 
         unreadable_ = true;
-        Log::Warning(LogEditorFramework,
+        Log::Warning(LogConsoleUi,
                      "The console history '{Path}' could not be read ({Error}); this run starts "
                      "with an empty history and does not save over that file",
                      path.View(), ErrorCodeName(read.Error()));
@@ -91,7 +91,7 @@ Result<void> ConsoleHistory::Read() noexcept {
     if (parsed && rejected) {
         rejected_ = Move(bytes);
         hasRejected_ = true;
-        Log::Warning(LogEditorFramework,
+        Log::Warning(LogConsoleUi,
                      "The console history '{Path}' was rejected; it needs an object with "
                      "\"version\": {Version} and a \"lines\" array. It starts empty and the "
                      "rejected file is kept as {File} on the next save",
@@ -124,8 +124,8 @@ Result<void> ConsoleHistory::Parse(StringView text, bool& rejected) noexcept {
     for (usize index = 0; index < lines.Size(); ++index) {
         const JsonValue line = lines.At(index);
         if (!line.IsString() || line.GetString().TrimAscii().IsEmpty()) {
-            Log::Warning(LogEditorFramework,
-                         "Console history line {Index} is not text; it is ignored", index);
+            Log::Warning(LogConsoleUi, "Console history line {Index} is not text; it is ignored",
+                         index);
             continue;
         }
 
@@ -250,4 +250,4 @@ Result<void> ConsoleHistory::Save() noexcept {
     return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
 }
 
-} // namespace rocks::editor
+} // namespace rocks::ui

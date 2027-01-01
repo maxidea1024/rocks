@@ -158,6 +158,7 @@ Result<void> HostSettings::Initialize(const HostSettingsOptions& options) noexce
         contextOptions.projectName = options.projectName;
         contextOptions.userDataDir = options.userDataDir;
         contextOptions.savedDir = options.savedDir;
+        contextOptions.allowConsoleInRelease = options.allowConsoleInRelease;
         contextOptions.platform =
             options.platform.IsEmpty() ? HostPlatformName() : options.platform;
         auto made = UniquePtr<config::ConfigContext>::TryMake(allocator_, allocator_, objects_,

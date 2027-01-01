@@ -1,4 +1,4 @@
-#include "../Private/Console/ConsoleHistory.h"
+#include <ConsoleUi/ConsoleHistory.h>
 
 #include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
@@ -15,7 +15,7 @@
 namespace console_history_tests_file {
 
 using namespace rocks;
-using namespace rocks::editor;
+using namespace rocks::ui;
 
 namespace {
 

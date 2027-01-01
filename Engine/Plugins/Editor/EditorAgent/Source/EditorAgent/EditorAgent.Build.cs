@@ -20,6 +20,6 @@ public sealed class EditorAgent : PluginModuleRules
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "EditorViewport", "AssetDatabase", "ObjectSerialization",
         "ReflectionText", "World", "PlatformWindow", "PlatformBase", "Projects", "ContentHashing", "Config", "Localization", "UiCore", "UiFramework",
-        "DesktopDialogs", "LevelEditor", "ImageCodec", "RasterCodec", "SettingsEditor", "ToolElements", "TextLayout", "Input"
+        "DesktopDialogs", "LevelEditor", "ImageCodec", "RasterCodec", "SettingsEditor", "ToolElements", "TextLayout", "Input", "ConsoleUi"
     ];
 }
