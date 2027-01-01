@@ -195,6 +195,57 @@ TEST(Terrain_PolyteGroupsNeedOneDrawSetting) {
     CHECK(rig.rig.logs.Warnings() == 0 && rig.rig.logs.Errors() == 0);
 }
 
+// 묶음의 custom primitive data가 모두 같으면 메시가 그 값을 받는다. 다르면 0이고 지형마다 한 번
+// 알린다(Renderer 58.7절).
+TEST(Terrain_PolyteMeshTakesSharedCustomPrimitiveData) {
+    PolyteRig rig;
+    REQUIRE(rig.Start(PairBases));
+    REQUIRE(rig.Save());
+    REQUIRE(rig.MakeReady());
+    PolyteShown shown;
+    REQUIRE(ShownOnce(rig, shown));
+    const auto valueOf = [&](usize index) noexcept {
+        float value = 0.0f;
+        SendMust(rig.GetWorld().With<TerrainPolyteComponent>(
+            shown.component, [&](const TerrainPolyteComponent& mesh) noexcept {
+                const Span<const float> values = mesh.CustomPrimitiveData();
+                value = index < values.Size() ? values[index] : 0.0f;
+            }));
+        return value;
+    };
+    REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
+        return value.SetCustomPrimitiveDataFloat(1, 3.0f);
+    }));
+    CHECK(rig.Subsystem().WantsEditorFrame());
+    REQUIRE(rig.Tick());
+    CHECK(valueOf(0) == 0.0f && valueOf(1) == 3.0f);
+    CHECK(rig.AllAre(State::Ready) && !rig.Subsystem().WantsEditorFrame());
+    CHECK(rig.rig.logs.Warnings() == 0);
+
+    for (const float value : {5.0f, 6.0f}) {
+        REQUIRE(rig.rig.On(rig.components[0], [value](TerrainComponent& component) noexcept {
+            return component.SetCustomPrimitiveDataFloat(1, value);
+        }));
+        REQUIRE(rig.Tick());
+        CHECK(valueOf(1) == 0.0f && rig.rig.logs.Warnings() == 1);
+    }
+
+    REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
+        return value.SetCustomPrimitiveDataFloat(1, 6.0f);
+    }));
+    REQUIRE(rig.Tick());
+    CHECK(valueOf(1) == 6.0f);
+
+    // 새로 만든 메시도 지금 값을 받는다.
+    REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept { value.SetVisibility(false); }));
+    REQUIRE(rig.Tick(2));
+    REQUIRE(rig.Meshes().IsEmpty());
+    REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept { value.SetVisibility(true); }));
+    REQUIRE(rig.Tick(2));
+    REQUIRE(ShownOnce(rig, shown));
+    CHECK(valueOf(1) == 6.0f && rig.rig.logs.Warnings() == 1 && rig.rig.logs.Errors() == 0);
+}
+
 // 양면 그림자와 custom depth 설정이 메시로 간다. stencil 쓰기 마스크만 달라도 다른 설정이다.
 TEST(Terrain_PolyteMeshTakesCustomDepthAndTwoSidedShadow) {
     PolyteRig rig;

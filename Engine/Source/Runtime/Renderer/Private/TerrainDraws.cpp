@@ -1,5 +1,6 @@
 #include <Renderer/TerrainDraws.h>
 
+#include <Core/Hash/TypeHash.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -488,6 +489,13 @@ bool ChooseTerrainShadowItem(const RenderTerrainTable& table, const RenderMateri
     return true;
 }
 
+uint64 TerrainShadowMaterialRevision(const RenderTerrainTable& table, const TerrainDrawItem& item,
+                                     uint64 shadowRevision) noexcept {
+    const uint64 values =
+        item.pass == MeshPass::ShadowMaterial ? table.CustomPrimitiveDataHash(item.row) : 0;
+    return values != 0 ? HashCombine(shadowRevision, values) : shadowRevision;
+}
+
 Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
                                       const RenderMaterialTable& materials,
                                       const ShadowViewSetup& setup, Span<const float> lodBlock,
@@ -518,7 +526,7 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
                 TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, item.lod),
-                shadowRevision};
+                TerrainShadowMaterialRevision(table, item, shadowRevision)};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

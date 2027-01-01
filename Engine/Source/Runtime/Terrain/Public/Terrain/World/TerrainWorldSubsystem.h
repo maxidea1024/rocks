@@ -592,6 +592,9 @@ private:
     // 아니다. 색인에 없으면 할 일이 없다: 들어올 때 새 번호를 준다.
     void ComponentRenderStateChanged(const TerrainComponent& component) noexcept;
 
+    // Polyte 메시에 이어진 component의 custom primitive data가 바뀌었다. 다음 Tick에 메시에 옮긴다.
+    void ComponentCustomPrimitiveDataChanged(const TerrainComponent& component) noexcept;
+
     // proxy의 머티리얼 값 하나가 바뀌었다(TerrainProxy가 부른다). canApply면 메시의 머티리얼에 바로
     // 넣고, 아니면 새로 만들게 한다.
     void ProxyMaterialParameterChanged(ObjectHandle proxy,

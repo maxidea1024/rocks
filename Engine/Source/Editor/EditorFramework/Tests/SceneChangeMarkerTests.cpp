@@ -110,6 +110,7 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainEditorFlagUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainCustomPrimitiveDataUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainPolyteUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainEditorDisplayUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeRemoves));

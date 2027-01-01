@@ -838,6 +838,11 @@ void TerrainWorldSubsystem::ComponentRenderStateChanged(
     }
 }
 
+void TerrainWorldSubsystem::ComponentCustomPrimitiveDataChanged(
+    const TerrainComponent& component) noexcept {
+    polyte_.CustomPrimitiveDataChanged(component.PolyteMesh());
+}
+
 void TerrainWorldSubsystem::ProxyMaterialParameterChanged(
     ObjectHandle proxy, const TerrainMaterialParameterValue& value, bool canApply,
     uint64 previousRevision, uint64 revision) noexcept {

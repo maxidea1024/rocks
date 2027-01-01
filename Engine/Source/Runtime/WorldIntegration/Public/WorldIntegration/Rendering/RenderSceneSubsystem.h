@@ -549,6 +549,8 @@ public:
                                  Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
                                   Span<const SceneTerrainOverlay> overlays) noexcept override;
+    Result<void> SetCustomPrimitiveData(SlotHandle component,
+                                        Span<const float> values) noexcept override;
     Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     Result<uint32> RequestGrassMap(SlotHandle component,
@@ -1703,9 +1705,15 @@ private:
         uint32 selectionSent = 0;
         uint32 selectionInFlight = 0;
         bool selectionLoaded = false;
+        // 머티리얼이 번호로 읽는 값이다(Renderer 58.7절). 렌더러가 가진 것과 다르면 dirty이고, 이번
+        // packet에 실었으면 inFlight다. 추가를 보내기 전의 값은 추가에 실린다.
+        float customPrimitiveData[render::RenderMaxCustomPrimitiveData] = {};
+        uint32 customPrimitiveDataCount = 0;
+        bool customPrimitiveDataDirty = false;
+        bool customPrimitiveDataInFlight = false;
         // 이 component를 대신 그리는 Polyte 메시다(Terrain 16.7절).
         TerrainPolyteLink polyte;
-        // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
+        // 마지막으로 받은 값(Span은 비운다 — 이 자리의 배열들이 사본)이다.
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
@@ -1760,6 +1768,7 @@ private:
 
     // 다음 packet에 값을 싣게 한다.
     static void MarkTerrainDirty(TerrainEntry& entry) noexcept;
+    static void CopyCustomPrimitiveData(TerrainEntry& entry, Span<const float> values) noexcept;
     // 가상 텍스처에 그리는 component의 고친 자리를 모은다. scaleBias는 그 텍스처의 것이다.
     static void AddVirtualTextureEdit(TerrainEntry& entry, const Vec4& scaleBias,
                                       const TerrainTextureEdit& edit, bool movesSurface) noexcept;

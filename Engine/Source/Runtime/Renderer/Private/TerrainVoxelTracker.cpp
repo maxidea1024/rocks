@@ -1,5 +1,6 @@
 #include <Renderer/TerrainVoxelTracker.h>
 
+#include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -154,7 +155,8 @@ Result<void> TerrainVoxelTracker::UpdateRows(const RenderTerrainTable& table,
                 current.lods[level] = static_cast<uint8>(lod);
                 current.materials[level] = pick.id;
                 current.materialStructures[level] = pick.material->structureRevision;
-                current.materialValues[level] = pick.material->revision;
+                current.materialValues[level] =
+                    HashCombine(pick.material->revision, table.CustomPrimitiveDataHash(row));
             }
 
             current.bounds = VoxelBounds{desc.bounds.origin - desc.bounds.boxExtent,

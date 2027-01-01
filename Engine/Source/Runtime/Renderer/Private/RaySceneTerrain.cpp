@@ -64,6 +64,7 @@ uint64 RayTerrainShapeStamp(const RenderTerrainTable& table, uint32 row, Span<co
     if (moves) {
         hash = HashCombine(hash, (uint64{pick.id.slot.generation} << 32) | pick.id.slot.index);
         hash = HashCombine(hash, pick.material->revision);
+        hash = HashCombine(hash, table.CustomPrimitiveDataHash(row));
     }
 
     return hash != 0 ? hash : 1;

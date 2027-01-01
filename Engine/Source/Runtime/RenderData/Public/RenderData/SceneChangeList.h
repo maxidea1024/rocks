@@ -497,6 +497,9 @@ struct SceneChangeList {
     // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
     // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
     Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component의 custom primitive data만 바꾼다(값 교체 다음에 적용한다). 행 revision은
+    // 오르지 않는다. 깊이가 머티리얼을 읽는 지형만 그림자를 다시 그린다(Renderer 58.6절).
+    Span<const RenderTerrainCustomPrimitiveDataUpdate> terrainCustomPrimitiveDataUpdates;
     // 지형 component를 대신 그리는 Polyte 메시만 바꾼다(값 교체 다음에 적용한다). 행 revision은
     // 오르지 않는다: 무엇으로 그리는지가 바뀌면 그림자의 정적 caster 목록이 바뀐다(지형 16.6절).
     Span<const RenderTerrainPolyteUpdate> terrainPolyteUpdates;
@@ -592,12 +595,13 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.virtualTextureVolumeUpdates.IsEmpty() ||
         !changes.virtualTextureInvalidates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
-        !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
-        !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
-        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
-        !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainCustomPrimitiveDataUpdates.IsEmpty() ||
+        !changes.terrainPolyteUpdates.IsEmpty() || !changes.terrainEditorDisplayUpdates.IsEmpty() ||
+        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty() ||
+        !changes.lightmapAtlasRemoves.IsEmpty() || !changes.volumeLightmapAdds.IsEmpty() ||
+        !changes.volumeLightmapUses.IsEmpty() || !changes.volumeLightmapRemoves.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
            changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||

@@ -409,6 +409,7 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
     void OnTransformUpdated() noexcept override;
+    void OnCustomPrimitiveDataChanged() noexcept override;
 
 private:
     // types에서 만든 테이블이다. 비었거나 World 밖이면 null이다. 오류는 SetGrassTypes와 같다.
