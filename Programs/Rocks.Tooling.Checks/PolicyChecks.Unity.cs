@@ -44,10 +44,10 @@ public static partial class PolicyChecks
 
         var failures = new List<CheckFailure>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var examined = new HashSet<string>(StringComparer.Ordinal);
         foreach ((NativePlatform platform, NativeArchitecture architecture) in UnityPlatforms)
         {
-            var context = new BuildContext(root, Path.Combine(root, "out", "policy-unity"), platform, architecture, NativeConfiguration.Debug);
-            foreach (NativeModuleInput module in RuleLoader.LoadAll(rulesAssembly, context).Modules)
+            foreach (NativeModuleInput module in PolicySources.Rules(root, rulesAssembly, platform, architecture, NativeConfiguration.Debug).Modules)
             {
                 if (!(enabled ?? UnityRules.ModuleEnabled)(module))
                 {
@@ -56,6 +56,12 @@ public static partial class PolicyChecks
 
                 var excluded = module.UnityExclude.Select(path => Path.GetFullPath(path, root)).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 string[] sources = module.Sources.Select(path => Path.GetFullPath(path, root)).Where(path => !excluded.Contains(path)).ToArray();
+                // 소스가 같으면 결과도 같다. 대부분의 모듈은 플랫폼이 달라도 소스가 같다.
+                if (!examined.Add(module.Name + '|' + string.Join('|', sources)))
+                {
+                    continue;
+                }
+
                 foreach (CheckFailure failure in UnityModuleCollisions(root, module.Name, sources))
                 {
                     if (seen.Add(failure.ToString()))
@@ -79,7 +85,7 @@ public static partial class PolicyChecks
         var names = new Dictionary<string, (string Path, int Line, string? Same)>(StringComparer.Ordinal);
         foreach (string source in sources.Order(StringComparer.Ordinal))
         {
-            if (!UnitySourceExtensions.Contains(Path.GetExtension(source)) || !File.Exists(source))
+            if (!UnitySourceExtensions.Contains(Path.GetExtension(source)) || !PolicySources.FileExists(source))
             {
                 continue;
             }
