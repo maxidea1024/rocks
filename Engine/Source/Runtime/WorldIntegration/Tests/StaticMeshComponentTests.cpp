@@ -704,13 +704,15 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     // alwaysCreatePhysicsState PhysicsModule 9.9.10절·접촉 쌍 시작·끝 PH10 포함).
     // MeshComponent가 4,
     // StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
-    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 일곱 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
     // — RocksStrata 46.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
+    // HLOD 값 둘(includeInHlod·hlodLayer — Hlod 2.3절)도 편집 전용이다.
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 7 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
-    constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+    // 에디터 데이터 빌드의 HLOD 값 둘(includeInHlod·hlodBatching — Hlod 2.3절)도 여기서 센다.
+    constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 3 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
