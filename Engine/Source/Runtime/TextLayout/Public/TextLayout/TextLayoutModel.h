@@ -55,6 +55,8 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
     bool scaleLastLine = true;
     // 참이면 줄 높이 배율로 늘어난 공간을 줄의 위아래에 반씩 둔다(CSS half-leading — Docs/Design/
     // UiToolkit 27.5a절). 글이 상자 안에서 가운데로 보인다. 거짓이면 모두 기준선 아래다(UE).
+    // 이때 배율은 문단 글꼴의 줄 높이에만 걸린다(CSS strut). 다른 글꼴과 글 안의 객체는 제 높이
+    // 그대로라, 칩이 있는 줄도 옆줄과 높이가 같다.
     bool centersLines = false;
 
     bool IsValid() const noexcept;

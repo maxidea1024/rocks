@@ -17,6 +17,7 @@
 namespace rocks::net::test::net_interest_source_tests_file {
 
 using world_fixture::PlacedActor;
+using world_fixture::PlacedArm;
 
 namespace {
 
@@ -703,6 +704,208 @@ TEST(NetInterestSource_LostPlacesKeepTheReach) {
     MoveActor(bed.world, dock, Vec3d(0.0, 0.0, 0.0));
     bed.Pass();
     CHECK(reach() == Range + 2'000.0);
+    // 구성원이 셀 수 없는 자리로 가면 앞의 자리와 거리를 두고 한 번 알린다.
+    const uint32 member = bed.server.Find(turret).Index();
+    const Vec3d last = bed.Interest().PlaceOf(member);
+    CHECK(
+        bed.world.With<SceneComponent>(RootOf(bed.world, dock), [](SceneComponent& scene) noexcept {
+            return scene.SetRelativeScale(Vec3d(1.0e200, 1.0, 1.0));
+        }));
+    bed.logs.errors = 0;
+    MoveActor(bed.world, turret, Vec3d(1.0e200, 0.0, 0.0));
+    bed.Pass(4);
+    CHECK((reach() == Range + 2'000.0 && bed.Interest().PlaceOf(member) == last));
+    CHECK((bed.IsWith(turret, ship) && bed.logs.errors == 0));
+}
+
+// 구성원의 자리를 읽다가 게임이 뒤 차례의 구성원의 루트를 바꾸거나 없앤다. 뒤의 것은 바뀐 루트의
+// 자리에 있다.
+TEST(NetInterestSource_SocketsMayChangeLaterMembers) {
+    for (const bool atOnce : {true, false}) {
+        for (const bool destroys : {false, true}) {
+            RangeBed bed;
+            bed.server.replication->SetReadsAtOnce(atOnce);
+            World& world = bed.world;
+            const ObjectHandle ship = bed.Spawn(0.0);
+            const ObjectHandle riders[] = {bed.Spawn(0.0), bed.Spawn(0.0)};
+            const ObjectHandle seats[] = {MountOf(world, ship), ArmOf(world, ship)};
+            for (const uint32 index : {0u, 1u}) {
+                AttachActor(world, riders[index], seats[index], "Grip");
+            }
+
+            bed.Pass(2);
+            struct Change {
+                World& world;
+                const NetInterestSource& source;
+                const ObjectHandle (&riders)[2];
+                const ObjectHandle (&seats)[2];
+                bool destroys;
+                uint64 read = 0;
+                ObjectHandle changed{};
+            } change{.world = world,
+                     .source = bed.server.replication->InterestSource(),
+                     .riders = riders,
+                     .seats = seats,
+                     .destroys = destroys,
+                     .read = bed.server.replication->InterestSource().MembersRead()};
+            for (const ObjectHandle rider : riders) {
+                MoveActor(world, rider, Vec3d(100.0, 0.0, 0.0));
+            }
+
+            PlacedArm::SetSocketHook(
+                [](const PlacedArm& arm, void* user) noexcept {
+                    auto& change = *static_cast<Change*>(user);
+                    // 구성원 가운데 먼저 읽는 것의 자리를 묻는 때다. 나머지 하나를 바꾼다.
+                    if (!change.changed.IsNull() ||
+                        change.source.MembersRead() != change.read + 1) {
+                        return;
+                    }
+
+                    change.changed = change.riders[arm.Handle() == change.seats[0] ? 1 : 0];
+                    if (change.destroys) {
+                        CHECK(change.world.DestroyActor(change.changed));
+                        return;
+                    }
+
+                    const ObjectHandle root = MountOf(change.world, change.changed);
+                    CHECK(change.world.With<Actor>(change.changed, [root](Actor& actor) noexcept {
+                        return actor.SetRootComponent(root);
+                    }));
+                },
+                &change);
+            bed.Pass();
+            PlacedArm::SetSocketHook(nullptr, nullptr);
+            REQUIRE(!change.changed.IsNull());
+            if (!destroys) {
+                CHECK(bed.Interest().PlaceOf(bed.server.Find(change.changed).Index()) ==
+                      LocationOf(world, change.changed));
+            }
+
+            bed.Pass(2);
+            CHECK(bed.logs.errors == 0);
+        }
+    }
+}
+
+// 구성원만 셀 수 없는 자리로 가도 알린다. 여러 패스 머물러도 한 번이다.
+TEST(NetInterestSource_LostMembersAreTold) {
+    for (const bool atOnce : {true, false}) {
+        RangeBed bed;
+        bed.server.replication->SetReadsAtOnce(atOnce);
+        const ObjectHandle dock = bed.Spawn(0.0, false);
+        const ObjectHandle ship = bed.Spawn(0.0);
+        const ObjectHandle turret = bed.Spawn(0.0);
+        AttachActor(bed.world, ship, RootOf(bed.world, dock));
+        AttachActor(bed.world, turret, RootOf(bed.world, ship));
+        MoveActor(bed.world, turret, Vec3d(100.0, 0.0, 0.0));
+        CHECK(bed.world.With<SceneComponent>(
+            RootOf(bed.world, dock), [](SceneComponent& scene) noexcept {
+                return scene.SetRelativeScale(Vec3d(1.0e200, 1.0, 1.0));
+            }));
+        bed.Pass(2);
+        const Vec3d last = bed.Interest().PlaceOf(bed.server.Find(turret).Index());
+        CHECK((last.IsFinite() && bed.logs.errors == 0));
+        MoveActor(bed.world, turret, Vec3d(1.0e200, 0.0, 0.0)); // 곱하면 넘친다
+        bed.Pass(4);
+        CHECK(bed.Interest().PlaceOf(bed.server.Find(turret).Index()) == last);
+        CHECK((bed.IsWith(turret, ship) && bed.logs.errors == 1));
+    }
+}
+
+// 묶음의 거리를 다시 잴 때 구성원의 자리를 하나에 한 번만 읽는다. 함께 빌리는 수를 넘거나 묶음이
+// 여럿이어도 저마다의 뿌리에서 잰다.
+TEST(NetInterestSource_MembersAreReadOnce) {
+    constexpr uint32 Count = 90;
+    for (const bool atOnce : {true, false}) {
+        RangeBed bed;
+        bed.server.replication->SetReadsAtOnce(atOnce);
+        const NetInterestSource& source = bed.server.replication->InterestSource();
+        const ObjectHandle ships[] = {bed.Spawn(0.0), bed.Spawn(10'000.0), bed.Spawn(20'000.0)};
+        Array<ObjectHandle> riders(bed.server.allocator);
+        const auto shipOf = [](uint32 index) noexcept {
+            return index < 70 ? 0U : index < 75 ? 1U : 2U;
+        };
+        for (uint32 index = 0; index < Count; ++index) {
+            REQUIRE(riders.TryPushBack(bed.Spawn(0.0)));
+            AttachActor(bed.world, riders[index], RootOf(bed.world, ships[shipOf(index)]));
+        }
+
+        bed.Pass(2);
+        uint64 seen = source.MembersRead();
+        const auto read = [&]() noexcept {
+            bed.Pass();
+            const uint64 since = source.MembersRead() - seen;
+            seen = source.MembersRead();
+            return since;
+        };
+        CHECK(read() == 0);
+        for (uint32 index = 0; index < Count; ++index) {
+            MoveActor(bed.world, riders[index], Vec3d(10.0 * index, 0.0, 0.0));
+        }
+
+        CHECK(read() == Count);
+        for (uint32 index = 0; index < Count; ++index) {
+            CHECK(bed.Interest().PlaceOf(bed.server.Find(riders[index]).Index()) ==
+                  Vec3d(10'000.0 * shipOf(index) + 10.0 * index, 0.0, 0.0));
+        }
+
+        // 100 cm로 올린다.
+        const auto reach = [&](uint32 ship) noexcept {
+            return bed.Interest().ReachOf(bed.server.Find(ships[ship]).Index());
+        };
+        CHECK(
+            (reach(0) == Range + 700.0 && reach(1) == Range + 800.0 && reach(2) == Range + 900.0));
+        // 하나가 움직이면 그 묶음만 모두 잰다.
+        MoveActor(bed.world, riders[72], Vec3d(2'000.0, 0.0, 0.0));
+        CHECK((read() == 5 && reach(1) == Range + 2'000.0 && read() == 0));
+        // 뿌리만 움직이면 거리는 그대로다.
+        MoveActor(bed.world, ships[0], Vec3d(500.0, 0.0, 0.0));
+        CHECK((read() == 0 && reach(0) == Range + 700.0));
+    }
+}
+
+// 자리를 쓰는 동안 게임이 뿌리의 루트를 비울 수 있다. 그 패스에 구성원의 거리는 앞의 것이고 자리는
+// 지금 것이다. 다음 패스에는 스스로 뿌리다.
+TEST(NetInterestSource_MembersOutliveTheirRoot) {
+    for (const bool atOnce : {true, false}) {
+        RangeBed bed;
+        bed.server.replication->SetReadsAtOnce(atOnce);
+        const ObjectHandle ship = bed.Spawn(0.0);
+        const ObjectHandle rider = bed.Spawn(0.0);
+        AttachActor(bed.world, rider, RootOf(bed.world, ship));
+        MoveActor(bed.world, rider, Vec3d(300.0, 0.0, 0.0));
+        bed.Pass(2);
+        const auto reach = [&](ObjectHandle actor) noexcept {
+            return bed.Interest().ReachOf(bed.server.Find(actor).Index());
+        };
+        const auto place = [&]() noexcept {
+            return bed.Interest().PlaceOf(bed.server.Find(rider).Index());
+        };
+        REQUIRE((bed.IsWith(rider, ship) && reach(ship) == Range + 300.0));
+        struct Change {
+            World& world;
+            ObjectHandle ship;
+            ObjectHandle rider;
+        } change{.world = bed.world, .ship = ship, .rider = rider};
+        PlacedActor::SetVelocityHook(
+            [](const PlacedActor& actor, void* user) noexcept {
+                auto& change = *static_cast<Change*>(user);
+                if (actor.Handle() == change.rider) {
+                    CHECK(change.world.With<Actor>(change.ship, [](Actor& value) noexcept {
+                        return value.SetRootComponent({});
+                    }));
+                }
+            },
+            &change);
+        MoveActor(bed.world, rider, Vec3d(700.0, 0.0, 0.0));
+        bed.Pass();
+        PlacedActor::SetVelocityHook(nullptr, nullptr);
+        CHECK((bed.IsWith(rider, ship) && reach(ship) == Range + 300.0));
+        CHECK(place() == Vec3d(700.0, 0.0, 0.0));
+        bed.Pass();
+        CHECK((bed.IsWith(rider, rider) && reach(rider) == Range));
+        CHECK(place() == Vec3d(700.0, 0.0, 0.0));
+    }
 }
 
 // 필터를 바꾸어도 묶음과 자리가 맞는다. 옆에 있는 연결에서는 없어지지 않는다.

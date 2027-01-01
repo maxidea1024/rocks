@@ -10,6 +10,14 @@ namespace rocks {
 
 class Object;
 
+// 값 하나를 쓰기 전의 누계다(FieldEncodeContext::Mark).
+struct FieldEncodeMark {
+    // 외부 참조 위치와 weak 지연 항목의 수다.
+    usize references = 0;
+    // 쓴 묶음 배열의 수다.
+    usize packedArrays = 0;
+};
+
 // 저장 문맥이다(그래프 저장이 구현한다). 그래프 로드의 Required 실효 값 검사(Docs/Design/
 // ObjectFoundations.ko.md 4절)도 이 문맥의 검사 모드로 같은 encode 경로를 쓴다.
 class FieldEncodeContext : public FieldCodecContext {
@@ -22,6 +30,16 @@ public:
     // 문맥만 참이다 — 바뀐 필드 판정·클래스 기본값처럼 값만 보는 문맥은 이벤트 필드를 건너뛴다.
     virtual bool WritesEventBindings() const noexcept {
         return false;
+    }
+
+    // 필드가 Packed를 지정한 숫자 struct 배열을 묶음(WireType::PackedRecords)으로 쓰는지다(Docs/
+    // Design/PackedStructArray.ko.md 2.1절). 형식 버전이 있는 그래프를 쓰는 문맥만 참이다.
+    virtual bool PacksStructArrays() const noexcept {
+        return false;
+    }
+
+    // 묶음 배열 하나를 다 썼다. 그래프 저장이 형식 버전을 정하려고 센다.
+    virtual void NotePackedArray() noexcept {
     }
 
     // 이 유효 플래그의 필드를 저장하지 않는지다(Transient는 항상).
@@ -80,14 +98,15 @@ public:
     virtual void EndStructBaseline() noexcept {
     }
 
-    // 지금 위치(필드·멤버)에 방금 쓴 값(wire, payload)을 생략할지다: 기준과 byte가 같고, override
-    // 단위가 아니고, 그 값을 쓰는 동안 참조 표지(ReferenceMark)가 그대로일 때 참이다. 멤버 비교로
-    // 쓴 struct 값은 남은 멤버가 없을 때 참이다. referenceMark는 그 값을 쓰기 전의 ReferenceMark다.
+    // 지금 위치(필드·멤버)에 방금 쓴 값(wire, payload)을 생략할지다: 기준과 값이 같고, override
+    // 단위가 아니고, 그 값을 쓰는 동안 참조 누계(Mark().references)가 그대로일 때 참이다. 값은
+    // byte로 견주고, 쓰는 동안 묶음 배열이 들어갔으면 형식 차이를 풀어 견준다. 멤버 비교로 쓴
+    // struct 값은 남은 멤버가 없을 때 참이다. mark는 그 값을 쓰기 전의 Mark()다.
     virtual Result<bool> OmitCurrent(uint32 wire, Span<const uint8> payload,
-                                     usize referenceMark) noexcept {
+                                     const FieldEncodeMark& mark) noexcept {
         (void)wire;
         (void)payload;
-        (void)referenceMark;
+        (void)mark;
         return Result<bool>::Success(false);
     }
 
@@ -100,10 +119,9 @@ public:
         return Result<bool>::Success(false);
     }
 
-    // 외부 참조 위치·weak 지연 항목의 누계다(생략 판정 — 그 값을 쓰는 동안 늘었으면 생략하지
-    // 않는다).
-    virtual usize ReferenceMark() const noexcept {
-        return 0;
+    // 지금까지의 누계다(생략 판정 — 값 하나를 쓰기 전에 읽어 OmitCurrent에 준다).
+    virtual FieldEncodeMark Mark() const noexcept {
+        return {};
     }
 
     // 지금 위치가 Required이고 값이 null일 때: 검사 모드면 RequiredMissing을 보고한 뒤 성공(hook

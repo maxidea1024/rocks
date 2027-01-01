@@ -1,0 +1,19 @@
+// 고른 항목을 자기 (그리기, 창 크기) 자리로 옮긴다(엔진 셰이더 타입 VirtualShadowMeshSortCompute — Docs/Design/VirtualShadows
+// 5.5절). 한 자리 안의 차례는 정해져 있지 않다. 풀에는 가장 가까운 깊이만 남으므로 그림은 차례와 상관없다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshes.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowMeshSortCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, VirtualShadowMeshGroupSize);
+    if (index < VirtualShadowMeshItemCount()) {
+        const uint4 item = virtualShadowMeshItems.Load4(index * VirtualShadowMeshItemWords * 4u);
+        // 세어 둔 수를 하나씩 줄이며 뒤에서부터 채운다.
+        uint left = 0u;
+        virtualShadowMeshCounts.InterlockedAdd(item.x * 4u, ~0u, left);
+        const uint place = virtualShadowOffsets[item.x] + left - 1u;
+        virtualShadowMeshInstances.Store3((VirtualShadowMeshes.virtualShadowMeshSizes.y * VirtualShadowMeshHeadWords +
+                                           place * VirtualShadowMeshInstanceWords) *
+                                              4u,
+                                          item.yzw);
+    }
+}

@@ -76,6 +76,8 @@ view는 float4 스물한 행이다(`Shared/PolyteCullLayout.h`): 현재와 이�
 
 노드 목록과 cluster 후보 목록은 저마다 버퍼 하나이고 Main은 앞에서부터, Post는 뒤에서부터 쓴다. 넣을 때는 합계 카운터를 먼저 올려 용량 안일 때만 자기 쪽 카운터를 올린다. 그래서 두 쪽이 만나지 않고, 합계 카운터의 마지막 값이 필요한 용량이 된다. 보이는 cluster 목록도 같은 방식으로 소프트웨어 래스터 것은 앞에서부터, 하드웨어 것은 뒤에서부터 쓴다. Post는 Main의 뒤에 이어 쓰고, Post가 시작할 때의 두 카운터 값을 적어 두어 래스터가 Post에서 더해진 것만 그린다.
 
+목록에는 쓰지 않은 자리가 남는다. 버퍼는 재사용한 메모리라 그 자리에는 다른 pass의 옛 값이 있을 수 있고, 소프트웨어 cluster가 없는 프레임에는 0번도 그렇다. 그래서 할 일이 없는 스레드는 목록에서 읽은 값을 주소로 쓰지 않는다. 범위를 확인한 뒤에 읽거나, 항목을 통째로 0으로 바꾼 뒤에 page를 읽는다. 0번 page 자리는 cluster가 있는 프레임이면 늘 버퍼 안이다. D3D는 버퍼 밖 읽기에 0을 주어 잘못이 드러나지 않지만, Vulkan은 `robustBufferAccess` 없이는 결과를 정하지 않는다.
+
 ### 5.4.3 pass
 
 | 차례 | CS | 일 |
@@ -247,7 +249,7 @@ voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막
 | 칸 | 셰이더 |
 |---|---|
 | 0 | `PolyteShadowDepthVertex`·`PolyteShadowDepthPixel`. 정점은 page에서 읽고, 깊이는 `ShadowDepthCommon.rsh`의 식이다 |
-| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다 |
+| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다. 가상 그림자의 풀에도 같은 셰이더로 그린다(PYD90) |
 
 view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `ShadowDepth`)는 보통 메시의 그 그림자 view와 같은 것이다. 뒷면은 5.5.3절처럼 PS가 섹션마다 버린다. 보통 메시의 그림자 항목도 base pass와 같은 cull을 쓰므로 섹션 상태의 양면 bit 하나로 같아진다.
 

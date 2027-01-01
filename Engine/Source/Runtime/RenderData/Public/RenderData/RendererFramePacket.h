@@ -8,6 +8,7 @@
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderPolyteReport.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <RenderData/SceneChangeList.h>
@@ -36,6 +37,9 @@ struct RendererFramePacket {
     // grass map을 그릴 지형 component다(55.7절 TNR10 — 결과는 요청마다 readback 통지 하나). view가
     // 없는 packet도 싣는다.
     Span<const RenderTerrainGrassMapRequest> terrainGrassMaps;
+    // 표면의 물리 재질을 물을 광선이다(Docs/Design/MaterialSystem 21.6절 — 결과는 요청마다 readback
+    // 통지 하나). 이 packet의 장면 변경을 적용한 뒤에 그린다. view가 없는 packet도 싣는다.
+    Span<const RenderSurfaceMaterialTraceRequest> surfaceMaterialTraces;
     // render target에 그릴 머티리얼과 지울 render target이다(Docs/Design/RenderTargetTexture 7.4절
     // — 결과는 요청마다 readback 통지 하나). view와 grass map보다 먼저 그린다. view가 없는 packet도
     // 싣는다.

@@ -240,9 +240,9 @@ TEST(ShaderToolLoader_RejectsInvalidArguments) {
 
     // 안내문은 bootstrap 명령을 담는다.
     CHECK(strstr(ShaderToolLoadMessage(ShaderToolLoadCode::NotBootstrapped),
-                 ShaderToolBootstrapCommand) != nullptr);
+                 third_party::BootstrapCommand) != nullptr);
     CHECK(strstr(ShaderToolLoadMessage(ShaderToolLoadCode::DigestMismatch),
-                 ShaderToolBootstrapCommand) != nullptr);
+                 third_party::BootstrapCommand) != nullptr);
     CHECK(strcmp(ShaderToolLoadCodeName(ShaderToolLoadCode::DigestMismatch), "DigestMismatch") ==
           0);
 }

@@ -141,7 +141,7 @@ Result<void> TerrainEditorWorldService::CollectMaterialLayers(const AssetId& mat
     auto collected = CollectTerrainMaterialLayers(*opened.Value().set,
                                                   opened.Value().representative, names, out);
     return collected ? Result<void>::Success()
-                     : Result<void>::Failure(TerrainEditorAssetClassError(collected.Error()));
+                     : Result<void>::Failure(TerrainAssetClassError(collected.Error()));
 }
 
 usize TerrainEditorWorldService::IndexOf(const World& world) const noexcept {

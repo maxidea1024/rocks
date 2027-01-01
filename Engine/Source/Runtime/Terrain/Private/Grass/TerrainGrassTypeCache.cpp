@@ -243,12 +243,14 @@ bool TerrainGrassTypeCache::RefreshRecord(World& world, TerrainGrassTypeRecord& 
     if (open && !open.Value()) {
         // 닫힌 에셋이다. 편집을 버렸거나 저장된 내용이 바뀌었을 수 있어 저장된 것을 읽는다. 같은
         // 내용이면 Receive가 거른다.
-        if (record.state == TerrainGrassTypeState::Failed) {
+        const bool wasFailed = record.state == TerrainGrassTypeState::Failed;
+        if (wasFailed) {
             record.state = TerrainGrassTypeState::Loading;
         }
 
         Request(world, record, ready);
-        return record.state == TerrainGrassTypeState::Failed;
+        // 실패를 다시 읽기 시작한 것도 알린다. 그러지 않으면 읽는 동안 실패로 남는다.
+        return wasFailed || record.state == TerrainGrassTypeState::Failed;
     }
 
     const bool isSame = open && record.values && record.state == TerrainGrassTypeState::Ready &&

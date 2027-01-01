@@ -133,7 +133,9 @@ private:
         uint32 users = 0;
     };
 
-    void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease) noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease,
+                 bool reported) noexcept;
     void Upload(const RenderMeshKey& key, Entry& entry) noexcept;
     // 쿠킹한 Polyte의 표와 루트 page를 entry.polyte로 옮기고 desc가 그것을 가리키게 한다. parts는
     // 스트리밍할 page다(AssetManager::With를 나온 뒤 OpenPolyteSource가 소스를 연다). 오류: 기록이

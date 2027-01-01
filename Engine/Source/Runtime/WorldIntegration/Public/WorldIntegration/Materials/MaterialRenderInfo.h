@@ -102,6 +102,10 @@ struct MaterialRenderInfo {
     // sparseVolumeTextures는 비워 두므로, SVT가 있는 머티리얼의 desc를 그대로 렌더러에 넘기면
     // InvalidArgument(수 불일치)다 — id를 채운 복사본을 넘긴다. 수명은 textureAssets와 같다.
     Span<const AssetId> sparseVolumeTextureAssets;
+    // 물리 재질 출력 번호마다의 재질 에셋이다(Docs/Design/MaterialSystem 21.5절). 렌더러가 답한
+    // 출력 번호를 재질로 바꾸는 쪽이 쓴다. 그런 출력이 없는 머티리얼은 빈다. 수명은 textureAssets와
+    // 같다.
+    Span<const AssetId> physicalMaterialOutputs;
     // 가장 나중의 새 판을 보이지 못했는가다(Docs/Design/RocksStrata 50.4절 — 로드·셰이더 실패. 이
     // 값들은 마지막으로 성공한 판이다). 다음 새 판이 보이면 거짓이 된다. 새 판이 없으면 거짓이다.
     bool refreshFailed = false;
@@ -121,6 +125,10 @@ struct MaterialRenderInfo {
     // 이 머티리얼의 섹션을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절). desc가 있을 때만
     // 뜻이 있다.
     material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+    // Polyte로 그릴 때 대신 쓸 머티리얼이다(ResolveMaterialPolyteOverride — Docs/Design/Polyte
+    // 12.4절). 없거나 자기 자신이면 null이다. 이 캐시는 그 머티리얼을 로드하지 않는다. 쓰는 쪽이
+    // 따로 잡는다.
+    AssetId polyteOverride;
     // 텍스처를 읽어 표면의 모양을 정할 수 있는가다(마스크, WPO, PDO, 변위). 텍스처의 큰 mip이
     // 올라오면 모양을 그려 둔 것(그림자 캐시, voxel)을 다시 그려야 한다(Docs/Design/
     // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. 쿠킹한

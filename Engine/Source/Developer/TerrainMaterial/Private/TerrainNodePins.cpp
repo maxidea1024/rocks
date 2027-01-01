@@ -27,7 +27,6 @@ using nodegraph::PinList;
 constexpr StringView LayerPinPrefix = "L_";
 constexpr StringView HeightPinPrefix = "H_";
 constexpr StringView GrassPinPrefix = "G_";
-constexpr StringView PhysicalMaterialPinPrefix = "M_";
 constexpr StringView NewGrassName = "Grass";
 
 // 연결만 받는 입력 핀을 더한다. id가 0이거나 겹치면 InvalidArgument다.
@@ -136,6 +135,7 @@ Result<void> PhysicalMaterialOutputPins(const DynamicPinsInput& input, PinList& 
             }
 
             // 물리 재질의 이름은 에셋을 읽어야 안다. 핀 계산은 에셋을 읽지 않으므로 번호로 쓴다.
+            // 편집기는 에셋의 이름을 보인다(MaterialPinElementField::assetField).
             SystemAllocator scratch;
             StringBuilder<> number(scratch);
             number << static_cast<uint32>(index + 1);
@@ -144,7 +144,7 @@ Result<void> PhysicalMaterialOutputPins(const DynamicPinsInput& input, PinList& 
             }
 
             const StringView parts[] = {"Input ", number.View()};
-            return AddTerrainPin(input, out, PhysicalMaterialPinPrefix, id.Value(),
+            return AddTerrainPin(input, out, TerrainPhysicalMaterialPinPrefix, id.Value(),
                                  MaterialPinType::Float1, parts);
         });
 }

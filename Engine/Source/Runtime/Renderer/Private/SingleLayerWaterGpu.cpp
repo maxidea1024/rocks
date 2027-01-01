@@ -25,11 +25,13 @@ TraceScopeName SingleLayerWaterCompositePassName("Renderer.SingleLayerWaterCompo
 // 광원 자원의 버퍼 view 이름 자리다(조명 pass와 같은 HLSL 이름).
 constexpr uint32 WaterCompositeLightDataSlot = 0;
 constexpr uint32 WaterCompositeLightGridSlot = 1;
+constexpr uint32 WaterCompositeVirtualShadowPagesSlot = 2;
 
 graphics::PipelineBindingNames WaterCompositeBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[WaterCompositeLightDataSlot] = "forwardLight_lightData";
     names.bufferViews[WaterCompositeLightGridSlot] = "forwardLight_lightGrid";
+    names.bufferViews[WaterCompositeVirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
     return names;
 }
 
@@ -102,7 +104,7 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
                                               const DeferredLightingInputs& lighting,
                                               GraphTexture depthWithoutWater) noexcept {
     if (opened.resourceMap == nullptr || lighting.bindings == nullptr ||
-        depthWithoutWater.IsNull()) {
+        depthWithoutWater.IsNull() || lighting.virtualShadows.pages.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -147,6 +149,8 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
     parameters->forwardLight.lightData.view = lighting.lightData;
     parameters->forwardLight.lightGrid.view = lighting.lightGrid;
     parameters->forwardLight.shadowAtlas.texture = lighting.shadowAtlas;
+    parameters->forwardLight.virtualShadowPages.view = lighting.virtualShadows.pages;
+    parameters->forwardLight.virtualShadowPool.texture = lighting.virtualShadows.pool;
     parameters->forwardLight.skyLightCube.texture = lighting.skyLightCube;
     parameters->forwardLight.skyLightCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
     parameters->forwardLight.skyIrradiance.texture = lighting.skyIrradiance;
@@ -185,6 +189,8 @@ Result<void> AddSingleLayerWaterCompositePass(RenderGraph& graph, PipelineCache&
         .Texture(lighting.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
         .Texture(lighting.rectLightAtlas, graphics::ResourceAccess::SrvGraphics);
+    DeclareVirtualShadowReads(lighting.virtualShadows, graphics::ResourceAccess::SrvGraphics,
+                              accesses);
 
     WaterCompositeRecord record{*lighting.bindings,
                                 opened.slotMap,

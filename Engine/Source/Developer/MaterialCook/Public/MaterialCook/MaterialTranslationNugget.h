@@ -11,7 +11,7 @@
 #include <MaterialCook/MaterialTranslationValue.h>
 
 // 번역 너겟 값의 부호화와 셰이더 집합 id다(Docs/Design/MaterialSystem 12.8절 MS3c "값"·"셰이더 집합
-// id", 8.6절). 값은 part 0(헤더 — 형식 버전·part 수·진단 수)과 part 1–12(MaterialTranslationValue
+// id", 8.6절). 값은 part 0(헤더 — 형식 버전·part 수·진단 수)과 part 1–15(MaterialTranslationValue
 // 순서)이고 각 part는 little-endian 고정 배치다. 해석은 형식 버전·part 수·크기·열거 범위가 맞지
 // 않으면 손상(CorruptData — 처리기는 적중을 미적중으로 다룬다).
 //
@@ -24,9 +24,9 @@
 namespace rocks {
 
 // 값 형식 버전이다(배치가 바뀌면 올린다 — MaterialTranslationNuggetId 버전도 바꾼다).
-inline constexpr uint32 MaterialTranslationValueVersion = 9;
+inline constexpr uint32 MaterialTranslationValueVersion = 10;
 // 값 part 수다(헤더 포함).
-inline constexpr uint32 MaterialTranslationValueParts = 15;
+inline constexpr uint32 MaterialTranslationValueParts = 16;
 // 셰이더 집합 형식 버전이다(8.6절 — 바꾸면 모든 셰이더 집합 id가 바뀐다).
 inline constexpr uint32 MaterialShaderSetFormatVersion = 3;
 
@@ -40,7 +40,7 @@ MakeMaterialTranslationValue(NamePool& names, const material::MaterialTranslatio
                              material::MaterialShaderTraits&& traits, Guid rootAsset,
                              MaterialTranslationValue& out) noexcept;
 
-// 값을 너겟 part(ValueId 0–12 순)로 쓴다(out을 비우고 채운다). 오류: 크기가 u32를 넘음
+// 값을 너겟 part(ValueId 0–15 순)로 쓴다(out을 비우고 채운다). 오류: 크기가 u32를 넘음
 // CapacityExceeded, 할당 실패.
 ROCKS_MATERIALCOOK_API Result<void>
 WriteMaterialTranslationNugget(const MaterialTranslationValue& value,

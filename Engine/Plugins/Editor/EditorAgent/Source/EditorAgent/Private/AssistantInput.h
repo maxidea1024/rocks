@@ -47,7 +47,15 @@ public:
 
     // 이만큼 커지고 그 뒤는 안에서 스크롤한다.
     void SetMaxLines(usize lines) noexcept;
+    usize MaxLines() const noexcept {
+        return maxLines_;
+    }
+
     float LineHeight() const noexcept;
+    // 마지막 MeasureForWidth가 낸 높이다.
+    float MeasuredHeight() const noexcept {
+        return measuredHeight_;
+    }
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
@@ -60,6 +68,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::EditableTextBox> box_;
     float arrangedHeight_ = 0;
+    float measuredHeight_ = 0;
     usize maxLines_ = AssistantStyle::ComposerLines;
 };
 

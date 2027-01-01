@@ -9,12 +9,11 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
-#include <MeshTools/StaticMeshReduction.h>
-#include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshCookCommon.h"
+#include "MeshCookVersions.h"
 #include "StaticMeshCookReference.h"
 
 // 쿠킹 중 정적 메시 충돌 소스(Docs/Design/EngineRuntime 46.6절).
@@ -190,10 +189,13 @@ Result<void> Build(CookContext& mesh, AssetId id, StaticMeshCollisionBuild& out)
     }
 
     // 자기 자신도 대상으로 풀려고 self에 null을 준다. 정적 메시 쿠킹과 같은 LOD(축소 LOD 포함)다.
+    // 삼각형을 쓰면 충돌 LOD가 LOD 0일 때 이 결과를 다시 쓴다.
     mesh_cook::ReferencedMeshInput baseInput;
     if (auto resolved = mesh_cook::ResolveReferencedMesh(
             mesh, *names, profileName, ObjectHandle{}, asset.Value(),
-            mesh_cook::ReferencedMeshLod::First, baseInput);
+            inputs.usesTriangles ? mesh_cook::ReferencedMeshLod::Cooked
+                                 : mesh_cook::ReferencedMeshLod::Bounds,
+            baseInput);
         !resolved) {
         return resolved;
     }
@@ -263,11 +265,7 @@ Result<void> BuildStaticMeshCollision(CookContext& context, AssetId mesh,
 }
 
 void WriteStaticMeshCollisionBuildKey(NuggetKeyWriter& writer) noexcept {
-    writer.WriteU32(StaticMeshBuildVersion);
-    writer.WriteU32(MeshMikkTSpacePatchVersion);
-    writer.WriteU32(MeshBuildThresholdVersion);
-    writer.WriteU32(StaticMeshReductionVersion);
-    writer.WriteU32(StaticMeshVertexOrderVersion);
+    mesh_cook::WriteMeshCookVersions(writer, mesh_cook::StaticMeshCollisionVersions());
 }
 
 } // namespace rocks

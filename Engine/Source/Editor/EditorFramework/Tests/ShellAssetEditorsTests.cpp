@@ -416,6 +416,10 @@ struct HostEditorLog {
     // None이 아니면 물음을 열지 못한다. answerNow면 묻지 않고 바로 참을 답한다.
     ErrorCode askFail = ErrorCode::None;
     bool answerNow = false;
+    // 있으면 이 목록을 딸린 패키지로 준다. companionFail이 None이 아니면 그 오류다.
+    const Array<AssetId>* companions = nullptr;
+    ErrorCode companionFail = ErrorCode::None;
+    int companionAsks = 0;
     // 참이면 내용이 치던 칸이다(HostTypingField — 확정하면 unapplied가 켜진다). withDocks면 목록에
     // 없는 탭의 내용이 그 칸이고, 연 칸을 field에 남긴다.
     bool typing = false;
@@ -627,6 +631,16 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                     }
 
                     return Result<void>::Success();
+                });
+        }
+
+        if (self->companions != nullptr) {
+            content.companions = Delegate<Result<void>(Array<AssetId>&)>::CreateLambda(
+                [self](Array<AssetId>& out) noexcept -> Result<void> {
+                    ++self->companionAsks;
+                    return self->companionFail == ErrorCode::None
+                               ? out.TryAppend(self->companions->View())
+                               : Result<void>::Failure(self->companionFail);
                 });
         }
 
@@ -2324,6 +2338,259 @@ TEST(AssetEditorHost_LayoutVariants) {
     CHECK(docks->IsOpen(HostTabA) && !docks->IsOpen(HostTabB));
 }
 
+// 창 내용 다시 만들기(Font 17.4절): 다음 Tick에 한 번 다시 만들고, 배치는 묶음마다 남으며 창·문서·
+// 실행 취소 기록은 그대로다. 메뉴·툴바·단축키·탭 목록은 새 내용의 것이다.
+TEST(AssetEditorHost_RebuildContent) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withDocks = true;
+    log.withElementCommands = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(bench.windows.Step());
+    ui::UiWindow* window = host.FindWindow(graph);
+    editor::AssetDocument* document = host.FindDocument(graph);
+    editor::ShellMenuBar* bar = host.FindMenuBar(graph);
+    REQUIRE(window != nullptr && document != nullptr && bar != nullptr);
+    const usize lists = bar->FillContext().CommandListCount();
+    const auto oldDocks = log.docks;
+    const auto oldCommands = log.commands;
+    {
+        auto docks = log.docks.Lock();
+        REQUIRE(docks && docks->CloseTab(HostTabB));
+    }
+
+    // 청한 자리에서는 아무것도 바뀌지 않는다. 두 번 청해도 한 번이다.
+    log.layoutVariant = "Function";
+    log.window->RequestContentRebuild();
+    log.window->RequestContentRebuild();
+    CHECK(log.calls == 1 && log.releases == 0);
+    host.Tick();
+    CHECK(log.calls == 2 && log.releases == 1);
+    CHECK(HostPathExists(file.View()));
+    CHECK(host.Count() == 1 && host.FindWindow(graph) == window);
+    CHECK(host.FindDocument(graph) == document);
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    CHECK(log.calls == 2);
+    // 앞 내용은 다음 Tick에 모두 놓인다.
+    CHECK(!oldDocks.Lock() && !oldCommands.Lock());
+
+    // 새 묶음은 저장한 배치가 없어 공장의 기본 배치다.
+    auto docks = log.docks.Lock();
+    auto commands = log.commands.Lock();
+    auto elementCommands = log.elementCommands.Lock();
+    REQUIRE(docks && commands && elementCommands);
+    CHECK(host.FindContent(graph) == docks.Get() && docks->Parent() != nullptr);
+    CHECK(docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+    const AssetEditorMenuContext* context = bar->FillContext().Find<AssetEditorMenuContext>();
+    REQUIRE(context != nullptr);
+    CHECK(context->docks == docks.Get() && context->commands == commands.Get());
+    CHECK(bar->IsShown() && bar->Current() != nullptr);
+    CHECK(bar->FillContext().CommandListCount() == lists);
+    CHECK(bar->FillContext().FindCommands(HostProbeCommand) == commands.Get());
+    CHECK(bar->FillContext().FindCommands(HostElementCommand) == elementCommands.Get());
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(graph);
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr);
+    CHECK(toolBar->FillContext().FindCommands(HostProbeCommand) == commands.Get());
+    CHECK(window->App().AddWindowCommands(commands).Error() == ErrorCode::AlreadyExists);
+
+    // 되돌아온 묶음은 앞에서 저장한 배치(B 닫힘)다.
+    docks.Reset();
+    commands.Reset();
+    elementCommands.Reset();
+    log.layoutVariant = {};
+    log.window->RequestContentRebuild();
+    host.Tick();
+    docks = log.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabA) && !docks->IsOpen(HostTabB));
+    CHECK(log.calls == 3 && log.releases == 2);
+
+    // 다시 만든 창도 보통 창처럼 닫힌다.
+    docks.Reset();
+    REQUIRE(host.Close(graph));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0 && log.releases == 3 && !log.docks.Lock());
+    CHECK(bench.editing->Editing().FindDocument(graph) == nullptr);
+}
+
+// 다시 만들기는 고친 값과 실행 취소 기록을 그대로 둔다. 열린 그래프 편집은 취소된다.
+TEST(AssetEditorHost_RebuildContentKeepsHistory) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.beginInteraction = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(log.interactionBegun);
+    REQUIRE(bench.editing->GraphCommandsOf()->InteractionOpen());
+    log.beginInteraction = false;
+    log.window->RequestContentRebuild();
+    host.Tick();
+    CHECK(log.calls == 2);
+    CHECK(!bench.editing->GraphCommandsOf()->InteractionOpen());
+
+    // 기록은 셸에 하나다. 다른 문서의 편집을 적고 다시 만든다.
+    const AssetId plain = FixedId(PlainHostId);
+    REQUIRE(host.Open(plain));
+    editor::AssetDocument* edited = host.FindDocument(plain);
+    REQUIRE(edited != nullptr);
+    EditorPackageSet& set = bench.scene.session.Packages();
+    const ObjectHandle targets[] = {RepresentativeOf(set, PlainHostId)};
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(set.Registry(), set.Access(), targets[0], "level", path));
+    editor::CommandHeader header;
+    header.requestId = 1;
+    header.document = edited->Id();
+    header.expectedRevision = editor::AnyRevision;
+    auto begun = bench.editing->Commands().BeginInteractive(header, targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    header.transactionId = begun.transactionId;
+    FieldValue value(bench.env.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = 41;
+    REQUIRE(bench.editing->Commands().UpdateInteractive(header, value).IsSuccess());
+    REQUIRE(bench.editing->Commands().CommitInteractive(header, value).IsSuccess());
+    editor::TransactionHistory& history = bench.editing->Editing().History();
+    REQUIRE(history.UndoCount() == 1);
+    REQUIRE(set.MarkDirty(graph));
+    log.window->RequestContentRebuild();
+    host.Tick();
+    CHECK(log.calls == 3 && history.UndoCount() == 1 && history.CanUndo().allowed);
+    CHECK(bench.scene.session.Packages().Find(graph)->dirty);
+    CHECK(host.FindTitle(graph).EndsWith("*"));
+}
+
+// 툴바 줄의 오른쪽 칸은 새 내용을 따라 생기고 없어진다.
+TEST(AssetEditorHost_RebuildContentToolBarEnd) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(bench.windows.Step());
+
+    log.toolBarEndSize = Vec2(120.0f, 10.0f);
+    log.window->RequestContentRebuild();
+    host.Tick();
+    REQUIRE(bench.windows.Step());
+    {
+        const SharedPtr<ui::Element> end = log.toolBarEnd.Lock();
+        REQUIRE(end && end->Parent() != nullptr);
+        const auto shown = end->GetGeometry().WindowBounds();
+        REQUIRE(shown);
+        CHECK(shown.Value().max.x - shown.Value().min.x == 120.0f);
+    }
+
+    log.toolBarEndSize = {};
+    log.window->RequestContentRebuild();
+    host.Tick();
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    CHECK(!log.toolBarEnd.Lock());
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(graph);
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr);
+    CHECK(toolBar->Current()->Parent() != nullptr);
+}
+
+// 띄운 탭의 창은 앞 내용과 함께 빠지고, 거기서 치던 칸은 먼저 확정된다.
+TEST(AssetEditorHost_RebuildContentClosesFloatingTabs) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withDocks = true;
+    log.typing = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    ui::UiWindow* floating = HostFloatTab(bench);
+    REQUIRE(floating != nullptr && bench.windows.Step());
+    const auto field = log.field;
+    REQUIRE(floating->App().SetFocus(0, field.Lock()));
+    CHECK(!log.unapplied);
+
+    log.window->RequestContentRebuild();
+    host.Tick();
+    CHECK(log.unapplied && log.calls == 2 && log.releases == 1);
+    ui::UiWindow* window = host.FindWindow(graph);
+    REQUIRE(window != nullptr);
+    CHECK(bench.docks.FloatingWindowCount(*window) == 0);
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    CHECK(!field.Lock());
+    Array<ui::UiWindow*> left(bench.env.allocator);
+    REQUIRE(bench.windows.CollectWindows(left));
+    CHECK(left.Size() == 2);
+
+    // 새 내용의 탭도 띄울 수 있다.
+    CHECK(HostFloatTab(bench) != nullptr);
+}
+
+// 공장이 실패하면 문서를 닫고 창을 닫는다. 고친 패키지는 남고, 창이 빠지기 전에도 다시 열 수 있다.
+TEST(AssetEditorHost_RebuildContentFails) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.scene.session.Packages().MarkDirty(graph));
+
+    log.fail = ErrorCode::NotReady;
+    log.window->RequestContentRebuild();
+    host.Tick();
+    CHECK(log.calls == 2 && log.releases == 1);
+    CHECK(host.FindWindow(graph) == nullptr);
+    CHECK(bench.editing->Editing().FindDocument(graph) == nullptr);
+    CHECK(bench.scene.session.Packages().Find(graph)->dirty);
+
+    log.fail = ErrorCode::None;
+    REQUIRE(host.Open(graph));
+    CHECK(host.Count() == 2 && host.FindWindow(graph) != nullptr);
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    CHECK(host.Count() == 1 && host.FindWindow(graph) != nullptr);
+    CHECK(log.calls == 3 && log.releases == 1);
+}
+
+// 닫기를 묻는 동안에는 답을 기다린다. 닫기로 했으면 다시 만들지 않는다.
+TEST(AssetEditorHost_RebuildContentWaitsForQuestion) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    log.withCloseHooks = true;
+    log.unapplied = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    const AssetId graph = FixedId(GraphHostId);
+    REQUIRE(host.Open(graph));
+    REQUIRE(HostPressClose(bench, graph));
+    REQUIRE(host.IsPrompting());
+    log.window->RequestContentRebuild();
+    host.Tick();
+    CHECK(log.calls == 1 && log.releases == 0 && host.IsPrompting());
+    REQUIRE(HostAnswer(log, false));
+    host.Tick();
+    CHECK(log.calls == 2 && log.releases == 1);
+
+    REQUIRE(HostPressClose(bench, graph));
+    log.window->RequestContentRebuild();
+    REQUIRE(HostAnswer(log, true));
+    host.Tick();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0 && log.calls == 2 && log.releases == 2);
+}
+
 // 띄운 탭의 창도 편집기 배치에 남는다(MeshEditor 12.3절 5): 창을 띄운 채 닫은 편집기를 다시 열면
 // 떠 있던 창이 다시 열리고, 거기서도 편집기 명령이 듣는다.
 TEST(AssetEditorHost_LayoutsKeepFloatingTabs) {
@@ -2786,6 +3053,85 @@ TEST(AssetEditorHost_SaveAnotherAsset) {
     // 자기 에셋도 묻지 않고 저장한다.
     REQUIRE(log.window->SaveAsset(graph));
     CHECK(log.saveAsks == 0 && !set.Find(graph)->dirty);
+}
+
+// 딸린 패키지(Docs/Design/Font 17.4절): 딸린 것만 고쳐도 제목에 표시되고 Save가 함께 저장한다. 자기
+// 자신, 겹친 것, 열리지 않은 것은 건너뛴다. 고치지 않은 것은 저장하지 않는다.
+TEST(AssetEditorHost_SaveCompanions) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    const AssetId plain = FixedId(PlainHostId);
+    Array<AssetId> companions(bench.env.allocator);
+    REQUIRE(companions.TryPushBack(graph) && companions.TryPushBack(link) &&
+            companions.TryPushBack(link) && companions.TryPushBack(plain));
+    log.companions = &companions;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(set.Close(plain));
+    REQUIRE(host.Open(graph));
+    host.Tick();
+    // 견본 그래프를 넣은 것은 dirty를 바꾸지 않는다.
+    CHECK(!set.Find(graph)->dirty && !host.FindTitle(graph).EndsWith("*"));
+
+    REQUIRE(set.MarkDirty(link));
+    host.Tick();
+    CHECK(host.FindTitle(graph).EndsWith("*"));
+    REQUIRE(HostSave(host, graph));
+    CHECK(!set.Find(link)->dirty && set.Find(plain) == nullptr);
+    host.Tick();
+    CHECK(!host.FindTitle(graph).EndsWith("*"));
+
+    // 다른 창이 이 에셋을 저장해도 같다.
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(log.window->SaveAsset(graph));
+    CHECK(!set.Find(link)->dirty && !set.Find(graph)->dirty);
+
+    // 딸린 것을 저장하는 것은 이 에셋을 저장하지 않는다.
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+    REQUIRE(log.window->SaveAsset(link));
+    CHECK(!set.Find(link)->dirty && set.Find(graph)->dirty);
+}
+
+// 딸린 것을 저장하지 못하거나 목록을 얻지 못하면 에셋도 저장하지 않는다. 창이 닫히면 목록을 다시
+// 묻지 않는다.
+TEST(AssetEditorHost_SaveCompanionsFails) {
+    HostBench bench;
+    HostEditorLog& log = bench.editorLog;
+    const AssetId graph = FixedId(GraphHostId);
+    const AssetId link = FixedId(LinkHostId);
+    Array<AssetId> companions(bench.env.allocator);
+    REQUIRE(companions.TryPushBack(link));
+    log.companions = &companions;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(host.Open(graph));
+    REQUIRE(set.MarkDirty(link));
+    REQUIRE(set.MarkDirty(graph));
+
+    log.companionFail = ErrorCode::OutOfMemory;
+    CHECK(!log.window->SaveAsset(graph));
+    CHECK(set.Find(link)->dirty && set.Find(graph)->dirty);
+    log.companionFail = ErrorCode::None;
+
+    // 파일이 밖에서 바뀌면 저장은 덮어쓰지 않고 거절한다.
+    constexpr uint8 Changed[] = {'c', 'h', 'a', 'n', 'g', 'e', 'd'};
+    REQUIRE(WriteContentFile(bench.env.allocator, bench.scene.project, "HostEdit/Link.rasset",
+                             Changed));
+    CHECK(!log.window->SaveAsset(graph));
+    CHECK(set.Find(link)->dirty && set.Find(graph)->dirty);
+
+    log.window->RequestClose();
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+    const int asked = log.companionAsks;
+    host.Tick();
+    CHECK(log.companionAsks == asked);
 }
 
 // 치던 칸은 묻기 전에 확정된다.
@@ -3367,6 +3713,42 @@ TEST(AssetEditorHost_SaveAnotherAssetAsksAboutMissing) {
     REQUIRE(press(Button::Remove));
     CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty);
     CHECK(scene.log.window->SaveAsset(hero));
+    missing.CloseQuestion();
+    scene.bench.host->SetMissingReferences(nullptr);
+}
+
+// 딸린 패키지가 끊긴 참조에 막히면 그것을 묻고, 지우고 저장한다고 답하면 창의 에셋까지 저장한다.
+TEST(AssetEditorHost_SaveCompanionsAsksAboutMissing) {
+    HostExitBench scene;
+    scene.bench.withBrokenAsset = true;
+    const AssetId hero = FixedId(HeroId);
+    const AssetId graph = FixedId(GraphHostId);
+    Array<AssetId> companions(scene.bench.env.allocator);
+    REQUIRE(companions.TryPushBack(hero));
+    scene.log.companions = &companions;
+    REQUIRE(scene.Start());
+    editor::ShellMissingReferences missing(scene.bench.env.allocator, *scene.bench.editing,
+                                           scene.bench.shaper);
+    scene.bench.host->SetMissingReferences(&missing);
+    EditorPackageSet& set = scene.bench.scene.session.Packages();
+    REQUIRE(set.Open(hero));
+    REQUIRE(set.MarkDirty(hero));
+    REQUIRE(scene.MarkDirty());
+
+    using Button = editor::MissingReferencesButton;
+    const auto press = [&](Button button) noexcept {
+        ui::CustomDialog* dialog = missing.Dialog();
+        return dialog != nullptr && dialog->PressButton(static_cast<usize>(button)) &&
+               scene.bench.windows.Step();
+    };
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    CHECK(missing.IsPrompting() && missing.FindAsset(hero) != nullptr);
+    REQUIRE(press(Button::Cancel));
+    CHECK(set.Find(hero)->dirty && set.Find(graph)->dirty);
+
+    REQUIRE(HostSave(*scene.bench.host, graph));
+    REQUIRE(press(Button::Remove));
+    CHECK(!missing.IsPrompting() && !set.Find(hero)->dirty && !set.Find(graph)->dirty);
     missing.CloseQuestion();
     scene.bench.host->SetMissingReferences(nullptr);
 }

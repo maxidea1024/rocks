@@ -40,6 +40,7 @@ Result<void> AddTilePass(RenderGraph& graph, TraceScopeName& scope, const TilePa
 
     radia_lighting::GraphViews views(graph);
     polyte->polytePages.view = inputs.view->meshes->pages;
+    polyte->polyteAttachments.view = inputs.view->meshes->attachments;
     polyte->polyteVisibleRead.view = views.Read(inputs.drawn->culled.visible);
     polyte->polyteBinStateRead.view = views.Read(inputs.tiles->state);
     polyte->polyteTileListRead.view = views.Read(inputs.tiles->tiles);

@@ -27,6 +27,10 @@ constexpr double VelocityOutlierRatio = 0.04;
 // 보통 메시의 미분은 삼각형 밖으로 이은 값을 2 × 2 묶음에서 뺀 것이라, 삼각형의 경계마다 다를 수
 // 있다.
 constexpr double DerivativeOutlierRatio = 0.03;
+// 조립 메시의 부품은 반지름이 보통 구의 0.18–0.28배라 UV가 픽셀마다 3.6–5.6배 빨리 변하고, 위의
+// 차이도 그만큼 커서 한도를 넘는 픽셀이 많다. 같은 장면을 CPU로 그려 두 미분을 견주면 4.3%다(보통
+// 구는 2.5%). WARP에서는 4.4%와 2.3%였다.
+constexpr double AssemblyDerivativeOutlierRatio = 0.05;
 // 왼쪽 구의 한 프레임 이동(cm)이다.
 constexpr double SceneMoveStep = 4.0;
 constexpr float SceneFrameTime = 0.1f;
@@ -97,6 +101,9 @@ constexpr ValueRule StaticNormalRule = {"scene PY Polyte writes the normals of t
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
+constexpr ValueRule AssemblyEmissiveRule = {
+    "scene PY Polyte writes the emissive derivatives of the ordinary mesh", 0.05, 0.01,
+    AssemblyDerivativeOutlierRatio};
 constexpr ValueRule BakedColorRule = {
     "scene PY Polyte adds the baked lighting of the ordinary mesh", 0.15, 0.02, 0.03};
 constexpr ValueRule IndirectIrradianceRule = {
@@ -245,6 +252,10 @@ const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
         if (PolyteSceneIsBaked(run.scene)) {
             return BakedColorRule;
         }
+
+        if (PolyteSceneIsAssembly(run.meshes)) {
+            return AssemblyEmissiveRule;
+        }
     }
 
     return ValueRules[value];
@@ -270,7 +281,7 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
 bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
     return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
            run.scene == PolyteSceneCase::Cards ||
-           (run.scene == PolyteSceneCase::Still && run.meshes == PolyteSceneMeshKind::Displaced);
+           (run.scene == PolyteSceneCase::Still && PolyteSceneIsDisplaced(run.meshes));
 }
 
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
@@ -342,10 +353,6 @@ PolyteScenePose PolyteScenePoseOf(PolyteSceneCase scene, uint32 object, uint32 p
                 Mat4d::Translation(Vec3d(0.0, 0.0, PoseLift));
         // 맨 위 두 본은 제 축으로도 돈다.
         top = MakeRotation(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), angle * 0.5)) * upper;
-        if (scene == PolyteSceneCase::Still && object != 0) {
-            lower = upper;
-            top = upper;
-        }
     }
 
     PolyteScenePose pose;
@@ -576,7 +583,7 @@ render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
         PolyteSceneHasLeaves(run.meshes) ? LeavesPixelsPerEdge : FinestPixelsPerEdge;
     settings.polyte.loadAllPages = !run.streamed;
     settings.polyte.tessellation = run.tessellation;
-    if (run.meshes == PolyteSceneMeshKind::Displaced) {
+    if (PolyteSceneIsDisplaced(run.meshes)) {
         // 두 값의 곱이 작은 삼각형의 변 길이다.
         const float pixels =
             run.scene == PolyteSceneCase::Shadowed ? DisplacedShadowPixels : DisplacedPixels;

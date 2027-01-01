@@ -1,5 +1,7 @@
 #include "EngineHostChild.h"
 
+#include "GraphicsSelfTest.h"
+
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/StringBuilder.h>
@@ -118,6 +120,23 @@ const char* ListedScreenGraphics(const char* listed) noexcept {
     return IsWindows ? listed : nullptr;
 }
 
+const char* ListedScreenSkipReason(const char* listed) noexcept {
+    const char* const here = ListedScreenGraphics(listed);
+    return here == nullptr                                 ? "not on this platform"
+           : !SelfTestRunsScreenGraphics(StringView(here)) ? "not the selected device"
+                                                           : nullptr;
+}
+
+bool RunsOnMainScreenGraphics(const char* what) noexcept {
+    if (SelfTestRunsScreenGraphics(StringView(MainScreenGraphics()))) {
+        return true;
+    }
+
+    printf("  [NOT RUN] engine host: %s (%s is not the selected device)\n", what,
+           MainScreenGraphics());
+    return false;
+}
+
 ListedScreenRun ResolveListedScreenRun(const char* name, const char* graphics) noexcept {
     constexpr StringView Prefix = "--graphics=";
     ListedScreenRun run;
@@ -125,8 +144,8 @@ ListedScreenRun ResolveListedScreenRun(const char* name, const char* graphics) n
     const char* const listed = graphics + Prefix.ByteCount();
     const usize listedBytes = argument.ByteCount() - Prefix.ByteCount();
     const char* const here = ListedScreenGraphics(listed);
-    run.isHere = here != nullptr;
-    const char* const backend = run.isHere ? here : listed;
+    run.skipReason = ListedScreenSkipReason(listed);
+    const char* const backend = here != nullptr ? here : listed;
     FixedStringBuilder nameText{Span<char>(run.name)};
     FixedStringBuilder graphicsText{Span<char>(run.graphics)};
     (void)nameText.TryAppendFormat("{}{}", StringView(backend), StringView(name + listedBytes));

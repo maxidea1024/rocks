@@ -310,6 +310,59 @@ TEST(PrefabOverride_ArrayHasNoIndexOverride) {
     CHECK(read && read.Value());
 }
 
+// 묶어 저장하는 배열(Packed — Docs/Design/PackedStructArray.ko.md 6.2절): 원형 본문은 묶음이고
+// 인스턴스 값은 태그형으로 수집하지만 값이 같으면 override가 아니다. 원소 하나를 고치면 배열 통째
+// 하나가 태그형으로 남고 다시 spawn하면 그 값이다.
+TEST(PrefabOverride_PackedArrayComparesByValue) {
+    CollectScene scene(47);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    auto filled =
+        scene.source->With<PrefabOverrideActor>(actor, [](PrefabOverrideActor& value) noexcept {
+            for (int32 number = 1; number <= 3; ++number) {
+                if (!value.points.TryPushBack(PrefabOverridePoint{number, -number})) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+    REQUIRE((filled && filled.Value()));
+    const ObjectHandle roots[] = {actor};
+    PrefabBodyEncodeResult encoded(scene.allocator);
+    REQUIRE(EncodePrefabBody(scene.allocator, scene.source->Objects(), scene.types,
+                             scene.source->Access(), roots, {}, encoded));
+    auto packs = PrefabBodyPacksArrays(encoded.bytes.View());
+    REQUIRE(packs);
+    REQUIRE(packs.Value());
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    PrefabOverrideSet same(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), same));
+    ExpectEmpty(same, *archetype);
+
+    REQUIRE(scene.target->With<PrefabOverrideActor>(
+        nodes[0], [](PrefabOverrideActor& value) noexcept { value.points[1].y = ArrayOverride; }));
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    REQUIRE(set.values.Size() == 1);
+    const Guid path[] = {FieldOf<PrefabOverrideActor>("points")};
+    CHECK(SameGuids(set.values[0].path, path));
+    CHECK(set.values[0].wireType == static_cast<uint32>(WireType::RecordList));
+    Array<ObjectHandle> again(scene.allocator);
+    REQUIRE(scene.Spawn(archetype, again, &set));
+    auto read =
+        scene.target->With<PrefabOverrideActor>(again[0], [](PrefabOverrideActor& value) noexcept {
+            return value.points.Size() == 3 && value.points[0].x == 1 && value.points[0].y == -1 &&
+                   value.points[1].x == 2 && value.points[1].y == ArrayOverride &&
+                   value.points[2].x == 3 && value.points[2].y == -3;
+        });
+    CHECK((read && read.Value()));
+}
+
 // 소유 목록(Actor components) 차이는 값으로 기록하지 않는다(P4-D9) — 지운 Component는 removed다.
 TEST(PrefabOverride_OwnedContainerNotOverridable) {
     CollectScene scene(6);

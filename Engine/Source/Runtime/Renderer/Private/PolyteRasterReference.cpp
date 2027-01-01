@@ -1,5 +1,6 @@
 #include <Renderer/PolyteRasterReference.h>
 
+#include "PolyteAttachmentReference.h"
 #include "PolyteBrickReference.h"
 #include "PolyteReferenceTransform.h"
 #include "PolyteSkinReference.h"
@@ -197,7 +198,7 @@ Result<const PolytePageView*> Walker::FindPage(uint32 unit) noexcept {
     const usize count =
         math::Min(usize{layout::PolyteStreamingPageWords}, inputs_.pages.Size() - first);
     auto page = PolytePageView::Open(inputs_.pages.Slice(first, count), inputs_.sectionCount,
-                                     inputs_.boneCount);
+                                     inputs_.boneCount, inputs_.assembly);
     if (!page) {
         return Out::Failure(page.Error());
     }
@@ -240,7 +241,6 @@ Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangl
 
     const bool negative = (static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w) &
                            GpuSceneInstanceFlagNegativeDeterminant) != 0;
-    const bool flipped = negative != bend.Value().IsMirrored();
     const uint32 table = static_cast<uint32>(entry[GpuSceneWorldOffsetFloat4].w);
     const PolyteCullCamera& camera = inputs_.view->current;
     const auto pose = polyte_reference::SkinPose::Open(entry, inputs_.skin);
@@ -248,6 +248,20 @@ Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangl
         return Result<void>::Failure(pose.Error());
     }
 
+    const auto attachment = polyte_reference::AttachmentReference::Open(
+        entry, inputs_.attachments,
+        item[2] >> layout::PolyteItemAttachmentShift & layout::PolyteItemAttachmentMask);
+    if (!attachment) {
+        return Result<void>::Failure(attachment.Error());
+    }
+
+    const bool placed = attachment.Value().IsPlaced();
+    const auto matrix = attachment.Value().Posed(pose.Value());
+    if (!matrix) {
+        return Result<void>::Failure(matrix.Error());
+    }
+
+    const bool flipped = (negative != bend.Value().IsMirrored()) != attachment.Value().IsMirrored();
     const PolytePageCluster cluster = view.Cluster(number);
     const bool voxels = cluster.brickCount != 0;
     // 머티리얼이 깊이를 정하는 섹션도 voxel은 고정 기능이 그린다(10.6.4절).
@@ -268,8 +282,9 @@ Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangl
         const uint32 end = section.firstTriangle + section.triangleCount;
         for (uint32 index = section.firstTriangle; voxels && index < end; ++index) {
             const auto brick =
-                BrickReference::Open({*inputs_.view, transform, pose.Value(), bend.Value()}, view,
-                                     cluster, index, item[1]);
+                BrickReference::Open({*inputs_.view, transform, pose.Value(), bend.Value(),
+                                      placed ? &matrix.Value() : nullptr},
+                                     view, cluster, index, item[1]);
             if (!brick) {
                 return Result<void>::Failure(brick.Error());
             }
@@ -282,7 +297,9 @@ Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangl
             view.Triangle(cluster, index, vertices);
             ClipPosition corners[3];
             for (uint32 corner = 0; corner < 3; ++corner) {
-                const auto posed = pose.Value().Position(view, cluster, vertices[corner]);
+                const auto posed = placed ? Result<Vec3d>::Success(matrix.Value().Point(
+                                                Vec3d(view.Position(cluster, vertices[corner]))))
+                                          : pose.Value().Position(view, cluster, vertices[corner]);
                 if (!posed) {
                     return Result<void>::Failure(posed.Error());
                 }

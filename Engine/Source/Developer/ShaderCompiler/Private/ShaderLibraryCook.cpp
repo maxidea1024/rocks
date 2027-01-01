@@ -27,6 +27,8 @@ constexpr usize FileShaPrefixHex = 16;
 constexpr usize TemporarySuffixBytes = 32;
 // 묶음 id 16 hex와 NUL의 byte 수다.
 constexpr usize BundleIdHexBytes = 2 * sizeof(uint64) + 1;
+// ns → ms 변환이다.
+constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
 
 // 항목 하나의 값 목록이다.
 struct EntryValues {
@@ -784,6 +786,23 @@ Result<void> RunLibraries(const ShaderLibraryCookDesc& desc, ShaderLibraryCookRe
                          plans[index].type->name, static_cast<uint64>(plans[index].vertexInputType),
                          static_cast<uint64>(plans[index].permutationId), snapshot->definition.Id(),
                          result.diagnostics.View());
+        }
+
+        // 오래 걸린 job의 이름을 남긴다(SSD111 — 실패한 job도 시간은 썼으므로 함께 남긴다).
+        for (usize index = 0; index < results.Size(); ++index) {
+            const uint64 elapsed = results[index].compileNanoseconds;
+            if (elapsed == 0 || elapsed / NanosecondsPerMillisecond < desc.slowJobMilliseconds) {
+                continue;
+            }
+
+            const usize bundle = planBundles[index];
+            Log::Info(LogShaderLibraryBuild,
+                      "Shader {Type} (vertex input {VertexInput}, permutation {Permutation}, "
+                      "material {Material}) for {Format} took {Milliseconds} ms to compile",
+                      plans[index].type->name, static_cast<uint64>(plans[index].vertexInputType),
+                      static_cast<uint64>(plans[index].permutationId),
+                      bundle != IndexNone ? bundles[bundle].asset : AssetId{},
+                      snapshot->definition.Id(), elapsed / NanosecondsPerMillisecond);
         }
 
         // 실패를 모은다.

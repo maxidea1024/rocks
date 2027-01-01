@@ -492,12 +492,10 @@ void VulkanDevice::SetTexture(ShaderStage stage, uint32 binding, TextureHandle h
     TextureRecord* record = textures_.Find(handle.slot);
     SlotHandle slot = handle.slot;
     if (record == nullptr || record->view == VK_NULL_HANDLE || record->writable) {
-        record = textures_.Find(white_.slot);
-        slot = white_.slot;
+        // 그리기 때 대체 텍스처로 푼다(BoundTexture).
+        boundTextures_[stageIndex][binding] = {};
+        descriptorsDirty_ = true;
         ++nullTextureBindings_;
-    }
-
-    if (record == nullptr) {
         return;
     }
 
@@ -552,7 +550,7 @@ void VulkanDevice::ClearTexture(ShaderStage stage, uint32 binding) noexcept {
         return;
     }
 
-    // 기록 시작 때와 같은 빈 칸이다. 다음 그리기의 descriptor는 BoundTexture가 흰 텍스처로 풀어
+    // 기록 시작 때와 같은 빈 칸이다. 다음 그리기의 descriptor는 BoundTexture가 대체 텍스처로 풀어
     // 다시 쓴다(세지 않는다 — 전이 없음).
     boundTextures_[stageIndex][binding] = {};
     descriptorsDirty_ = true;
@@ -584,14 +582,24 @@ Result<void> VulkanDevice::SetSampler(ShaderStage stage, uint32 slot,
     return Result<void>::Success();
 }
 
-const TextureRecord* VulkanDevice::BoundTexture(uint32 stage, uint32 slot) const noexcept {
+const TextureRecord* VulkanDevice::ReadableTexture(uint32 stage, uint32 slot) const noexcept {
     const TextureRecord* texture =
         slot < MaxResourceSlots ? textures_.Find(boundTextures_[stage][slot]) : nullptr;
-    if (texture == nullptr || texture->view == VK_NULL_HANDLE || texture->writable) {
-        texture = textures_.Find(white_.slot);
-    }
+    return texture != nullptr && texture->view != VK_NULL_HANDLE && !texture->writable ? texture
+                                                                                       : nullptr;
+}
 
-    return texture;
+const TextureRecord* VulkanDevice::BoundTexture(uint32 stage,
+                                                const PipelineBinding& binding) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, binding.binding);
+    return texture != nullptr
+               ? texture
+               : textures_.Find(substitutes_.Find(binding.shape, binding.component).slot);
+}
+
+const TextureRecord* VulkanDevice::SamplerTexture(uint32 stage, uint32 pair) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, pair);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.ForSampler().slot);
 }
 
 Result<TextureViewInfo> VulkanDevice::GetTextureViewInfo(TextureHandle texture) noexcept {

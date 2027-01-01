@@ -453,6 +453,32 @@ void SuperResolutionUpscaler::RemoveContextAt(usize index) noexcept {
     (void)contexts_.TryRemoveAtSwap(index);
 }
 
+void SuperResolutionUpscaler::DropLostSlots(const RenderGraph& graph, Context& context) noexcept {
+    for (uint32 index = 0; index < SuperResolutionMaxSlotCount; ++index) {
+        Slot& slot = context.slots[index];
+        bool lost = false;
+        for (const RenderHandle handle : slot.textures) {
+            lost = lost || (!handle.IsNull() && !graph.CanImport(handle));
+        }
+
+        if (!lost) {
+            continue;
+        }
+
+        Log::Warning(LogRenderer,
+                     "Renderer super resolution history slot {Slot} has no device resources (the "
+                     "frame that wrote it failed); {Consequence}",
+                     index,
+                     index == context.current ? "the view's history restarts"
+                                              : "it is not used until it is written again");
+        for (RenderHandle& handle : slot.textures) {
+            Retire(handle);
+        }
+
+        slot = Slot{};
+    }
+}
+
 void SuperResolutionUpscaler::RestartSequence(Context& context,
                                               const SuperResolutionRetention& retention) noexcept {
     if (context.current != 1) {
@@ -522,10 +548,12 @@ Result<void> SuperResolutionUpscaler::CreateTextures(RenderGraph& graph, const S
         const char* name = SuperResolutionWrittenNames[index];
         GraphTexture& texture = frame.written[index];
         if (!SuperResolutionRecreates(frame.history, index)) {
-            // 불러오지 못하면(장치가 놓은 텍스처) 새로 만든다. 옛 handle은 StoreHistory가 놓는다.
-            if (auto imported = graph.ImportTexture(write.textures[index], name); imported) {
-                texture = imported.Value();
+            auto imported = graph.ImportTexture(write.textures[index], name);
+            if (!imported) {
+                return Result<void>::Failure(imported.Error());
             }
+
+            texture = imported.Value();
         }
 
         if (texture.IsNull()) {
@@ -712,6 +740,7 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         RestartSequence(*context, retention);
     }
 
+    DropLostSlots(graph, *context);
     const Slot& read = context->slots[context->current];
     SuperResolutionFrame planInputs;
     planInputs.renderSize = inputs.renderSize;
@@ -762,20 +791,10 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
     if (auto imported =
             ImportSlot(graph, read, frame, SuperResolutionPreviousNames, frame.previous);
         !imported) {
-        Log::Warning(LogRenderer,
-                     "Renderer super resolution history could not be imported ({Error}); the "
-                     "view's history restarts",
-                     ErrorCodeName(imported.Error()));
-        frame.request.reset = true;
-        frame.history = PlanSuperResolutionHistory(read.state, write.state, frame.request);
-        if (auto cleared =
-                ImportSlot(graph, read, frame, SuperResolutionPreviousNames, frame.previous);
-            !cleared) {
-            return ResultType::Failure(cleared.Error());
-        }
+        return ResultType::Failure(imported.Error());
     }
 
-    Slot& older = context->slots[frame.slots.resurrected];
+    const Slot& older = context->slots[frame.slots.resurrected];
     frame.resurrects = frame.slots.resurrects && !frame.history.reset &&
                        (!older.lensDistortion.enabled || inputs.lensDistortionShaders != nullptr) &&
                        CanReadSuperResolutionHistory(older.state, frame.request);
@@ -783,12 +802,7 @@ Result<GraphTexture> SuperResolutionUpscaler::AddPasses(RenderGraph& graph, Pipe
         if (auto imported =
                 ImportSlot(graph, older, frame, SuperResolutionResurrectedNames, frame.resurrected);
             !imported) {
-            Log::Warning(LogRenderer,
-                         "Renderer super resolution could not import a kept frame ({Error}); it "
-                         "is not used until it is written again",
-                         ErrorCodeName(imported.Error()));
-            older.state.valid = false;
-            frame.resurrects = false;
+            return ResultType::Failure(imported.Error());
         }
     }
 

@@ -36,7 +36,7 @@ constexpr StringView GrassMaterialComputedFields[] = {
     "layerCollections",          "layerSubsurfaceProfiles",
     "layerSparseVolumeTextures", "layerVirtualTextures",
     "layerToonProfiles",         "layerSpecularProfiles",
-    "staticPermutation",
+    "layerPhysicalMaterials",    "staticPermutation",
 };
 
 // 객체 참조를 패키지의 AssetId와 객체 경로로 쓴다.

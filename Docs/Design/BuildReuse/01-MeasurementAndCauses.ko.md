@@ -43,7 +43,7 @@
 | ID 검사 | `MetadataRunner.cs:227–236`, 239–251 | 모듈마다 `dotnet … ids verify` 프로세스 하나, 그다음 `ids verify-set` 하나 |
 | 게시 | `MetadataRunner.cs:254`, `MetadataOutputTransaction.cs:163` | 바뀐 파일만 쓴다(같은 byte면 쓰지 않는다 — 게시는 이미 증분이다) |
 | 셰이더 파라미터 | `Program.cs:356`, `ShaderParameterRunner.cs:28–72` | 셰이더 파라미터 모듈마다 `dotnet … shader-parameters`(65행). MetaCompiler 안에서 clang AST(`ShaderParameterGenerator.cs:267`)와 탐침(662행)을 돈다 |
-| MetaCompiler 한 번 | `Rocks.MetaCompiler/CompilerDriver.cs` | 환경 탐색(35행 — 넘겨받은 환경에 `VCToolsInstallDir`가 있어 VsDevCmd는 건너뛰지만 `clang -print-resource-dir` 탐침은 돈다), 모듈의 리플렉션 헤더 전체를 한 TU로 `-ast-dump=json`(100행), 게임 조합으로 다시(139행), 정규 형식·closure·Binds·Within 탐침(157–179행), native 멤버 탐침(240행), `clang-format --version`(266행)과 생성 파일마다 `clang-format` 프로세스(274–285행 — 차례로), 생성 헤더마다 검증 컴파일(348–362행, `--jobs` 만큼 병렬) |
+| MetaCompiler 한 번 | `Rocks.MetaCompiler/CompilerDriver.cs` | 환경 탐색(35행 — 넘겨받은 환경에 `VCToolsInstallDir`가 있어 Visual Studio 환경 만들기는 건너뛰지만 `clang -print-resource-dir` 탐침은 돈다), 모듈의 리플렉션 헤더 전체를 한 TU로 `-ast-dump=json`(100행), 게임 조합으로 다시(139행), 정규 형식·closure·Binds·Within 탐침(157–179행), native 멤버 탐침(240행), `clang-format --version`(266행)과 생성 파일마다 `clang-format` 프로세스(274–285행 — 차례로), 생성 헤더마다 검증 컴파일(348–362행, `--jobs` 만큼 병렬) |
 
 - 정리: 입력(리플렉션 헤더와 그 include, 정의 헤더, 인자, 도구 판, 안정 ID 명세)이 그대로여도 25개 모듈 × (clang 수 회 + clang-format 수십 회 + 검증 컴파일 수십 회)와 ID 검사 26회가 매 빌드 돈다. 출력은 byte가 같으므로 게시는 아무것도 바꾸지 않는다 — 결과적으로 버리는 일이다.
 - [리플렉션 기반](../ReflectionFoundations.ko.md) 118행이 "탐색은 빌드마다 한다 … 필요해지면 캐시"라고 미뤄 둔 것이 지금 비용의 대부분이 되었다.

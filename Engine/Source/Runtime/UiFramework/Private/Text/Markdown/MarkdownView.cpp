@@ -205,7 +205,8 @@ void MarkdownView::ChangeStyle(const MarkdownStyle& style) noexcept {
                        style.inlineCodeRadius != style_.inlineCodeRadius ||
                        !(style.inlineCodeText == style_.inlineCodeText) ||
                        style.tableHeaderBold != style_.tableHeaderBold ||
-                       !(style.tableHeaderText == style_.tableHeaderText);
+                       !(style.tableHeaderText == style_.tableHeaderText) ||
+                       !(style.tableText == style_.tableText);
     for (usize i = 0; i < MarkdownStyle::HeadingLevels; ++i) {
         textChanged = textChanged || style.headingScale[i] != style_.headingScale[i];
     }
@@ -407,8 +408,10 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
         alignment = CellAlignment(block.alignment);
         if (block.header) {
             style.font.typeface = style_.tableHeaderBold ? Typeface::Bold : style.font.typeface;
-            style.color = style_.tableHeaderText.ValueOr(style.color);
         }
+
+        style.color =
+            (block.header ? style_.tableHeaderText : style_.tableText).ValueOr(style.color);
 
         break;
     default:

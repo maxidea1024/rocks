@@ -1,12 +1,18 @@
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <MeshReduction/MeshVertexOrder.h>
 #include <PolyteData/PolytePageView.h>
 #include <Platform/PlatformMath.h>
+#include <PolyteBuild/PolyteFallback.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 #include "../Private/MeshPolyteBuild.h"
+#include "../Private/MeshPolyteSettings.h"
+#include "../Private/MeshPolyteSource.h"
 
 // 정적 메시 빌드 결과에서 Polyte와 대체 메시를 만드는 시험이다(Docs/Design/Polyte 3.5절).
 using namespace rocks;
@@ -86,6 +92,90 @@ bool MakeHill(StaticMeshBuildResult& mesh, bool uv = true, bool colors = true) n
     MeshBuildSection empty;
     empty.materialIndex = 9;
     return mesh.sections.TryPushBack(empty).IsOk();
+}
+
+// 정점이 경도 이음매와 극점에서 나뉜 구다. skewed면 이음매 양쪽과 아래 극점의 위치가 계산 오차만큼
+// 어긋난다(도구가 만든 메시에 흔하다).
+bool MakeSphere(uint32 rings, uint32 slices, bool skewed, StaticMeshBuildResult& mesh) noexcept {
+    constexpr float Radius = 50.0f;
+    mesh.texCoordChannels = 1;
+    for (uint32 ring = 0; ring <= rings; ++ring) {
+        const float v = static_cast<float>(ring) / static_cast<float>(rings);
+        const float across = math::Sin(v * math::Pi<float>);
+        for (uint32 slice = 0; slice <= slices; ++slice) {
+            const float u = static_cast<float>(slice) / static_cast<float>(slices);
+            const float angle = u * 2.0f * math::Pi<float>;
+            const Vec3 around(math::Cos(angle), math::Sin(angle), 0.0f);
+            const Vec3 normal(around.x * across, around.y * across, math::Cos(v * math::Pi<float>));
+            Vec3 position = normal * Radius;
+            if (!skewed && (ring == 0 || ring == rings)) {
+                position = Vec3(0.0f, 0.0f, ring == 0 ? Radius : -Radius);
+            } else if (!skewed && slice == slices) {
+                position = mesh.positions[static_cast<usize>(ring) * (slices + 1)];
+            }
+
+            if (!mesh.positions.TryPushBack(position) || !mesh.normals.TryPushBack(normal) ||
+                !mesh.tangents.TryPushBack(Vec3(-around.y, around.x, 0.0f)) ||
+                !mesh.binormalSigns.TryPushBack(1.0f) || !mesh.texCoords.TryPushBack(Vec2(u, v))) {
+                return false;
+            }
+        }
+    }
+
+    const uint32 side = slices + 1;
+    for (uint32 ring = 0; ring < rings; ++ring) {
+        for (uint32 slice = 0; slice < slices; ++slice) {
+            const uint32 a = ring * side + slice;
+            const uint32 b = a + side;
+            const uint32 lower[] = {a, b, b + 1};
+            const uint32 upper[] = {a, b + 1, a + 1};
+            if ((ring + 1 != rings && !mesh.indices.TryAppend(Span<const uint32>(lower, 3))) ||
+                (ring != 0 && !mesh.indices.TryAppend(Span<const uint32>(upper, 3)))) {
+                return false;
+            }
+        }
+    }
+
+    MeshBuildSection section;
+    section.triangleCount = static_cast<uint32>(mesh.indices.Size() / 3);
+    section.maxVertex = mesh.VertexCount() - 1;
+    return mesh.sections.TryPushBack(section).IsOk();
+}
+
+// 한 삼각형만 쓰는 변의 수다. 위치가 똑같은 정점만 붙은 것으로 본다.
+usize OpenEdges(Span<const Vec3> positions, Span<const uint32> indices, Allocator& allocator) {
+    Array<uint32> places(allocator);
+    CHECK(places.TryResize(positions.Size()));
+    CHECK(FindSharedPositions(positions, places.View()));
+    Array<uint64> edges(allocator);
+    for (usize corner = 0; corner < indices.Size(); ++corner) {
+        const usize next = corner % 3 == 2 ? corner - 2 : corner + 1;
+        const uint32 from = places[indices[corner]];
+        const uint32 to = places[indices[next]];
+        const uint64 low = math::Min(from, to);
+        const uint64 high = math::Max(from, to);
+        // 방향을 끝 bit에 적는다.
+        CHECK(edges.TryPushBack(low << 33 | high << 1 | (from < to ? 1 : 0)));
+    }
+
+    algo::Sort(edges.View());
+    usize open = 0;
+    for (usize begin = 0; begin < edges.Size();) {
+        usize end = begin;
+        int32 balance = 0;
+        for (; end < edges.Size() && edges[end] >> 1 == edges[begin] >> 1; ++end) {
+            balance += (edges[end] & 1) != 0 ? 1 : -1;
+        }
+
+        open += balance != 0 ? 1 : 0;
+        begin = end;
+    }
+
+    return open;
+}
+
+usize OpenEdges(const StaticMeshBuildResult& mesh, Allocator& allocator) {
+    return OpenEdges(mesh.positions.View(), mesh.indices.View(), allocator);
 }
 
 template <class T>
@@ -183,6 +273,59 @@ TEST(MeshPolyteBuild_FallbackKeepsTheMeshShape) {
 }
 
 // 정점 색은 sRGB byte로 저장한 것과 같은 값으로 돌아온다. 줄이지 않는 정점의 색을 본다.
+// 이음매와 아래 극점이 조금 어긋난 구다. 떨어진 것으로 보면 대체 메시의 이음매가 벌어지고, 목표가
+// 작으면 모두 없어져 말없이 원본이 쓰였다. 위치를 맞춘 구와 똑같이 줄어야 한다.
+TEST(MeshPolyteBuild_NearlyClosedSeamsStayClosed) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult skewed(allocator);
+    StaticMeshBuildResult exact(allocator);
+    REQUIRE(MakeSphere(128, 512, true, skewed) && MakeSphere(128, 512, false, exact));
+    constexpr uint32 Triangles = 130048;
+    REQUIRE(skewed.indices.Size() / 3 == Triangles);
+    CHECK(OpenEdges(skewed, allocator) != 0 && OpenEdges(exact, allocator) == 0);
+    VirtualGeometrySettings settings = Settings();
+    settings.shapePreservation = VirtualGeometryShapePreservation::PreserveArea;
+    const uint32 targets[] = {1000, 200, 64};
+    for (const uint32 target : targets) {
+        settings.fallbackPercentTriangles =
+            static_cast<float>(target) / static_cast<float>(Triangles);
+        MeshPolyteBuild built(allocator);
+        MeshPolyteBuild wanted(allocator);
+        REQUIRE(BuildStaticMeshPolyte(skewed, settings, nullptr, nullptr, built));
+        REQUIRE(BuildStaticMeshPolyte(exact, settings, nullptr, nullptr, wanted));
+        REQUIRE(built.hasFallback && wanted.hasFallback);
+        const usize triangles = built.fallback.indices.Size() / 3;
+        CHECK(triangles <= target + 1 && triangles + 8 >= target);
+        CHECK(OpenEdges(built.fallback, allocator) == 0);
+        CHECK(built.fallbackError > 0.0f && built.fallbackError < 1.5f * wanted.fallbackError);
+        CHECK(built.leafTriangles == Triangles && built.rootClusters == wanted.rootClusters);
+    }
+}
+
+// 계층의 거친 단계에도 이음매가 벌어지지 않는다.
+TEST(MeshPolyteBuild_NearlyClosedSeamsStayClosedInTheHierarchy) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeSphere(96, 192, true, mesh));
+    PolyteSourceArrays source(allocator);
+    REQUIRE(FillPolyteSource(mesh, {}, source));
+    PolyteDagInput input = MeshPolyteDagInput(Settings(), nullptr, &allocator);
+    input.vertices = PolyteVerticesOf(mesh, source);
+    input.indices = mesh.indices.View();
+    input.triangleSections = source.sections.View();
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteDag(input, dag));
+    const uint32 targets[] = {40000, 10000, 3000, 1000, 200};
+    for (const uint32 triangles : targets) {
+        PolyteCutTarget target;
+        target.triangles = triangles;
+        PolyteFallbackMesh cut(allocator);
+        REQUIRE(ExpandPolyteMesh(dag, target, nullptr, cut));
+        CHECK(!cut.indices.IsEmpty());
+        CHECK(OpenEdges(cut.positions.View(), cut.indices.View(), allocator) == 0);
+    }
+}
+
 TEST(MeshPolyteBuild_ColorsRoundTrip) {
     SystemAllocator allocator;
     StaticMeshBuildResult mesh(allocator);
@@ -537,6 +680,46 @@ TEST(MeshPolyteBuild_DisplacesTheSections) {
     settings.trimRelativeError = 0.0f;
     CHECK(!BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, unused,
                                  Span<const PolyteHeightMap* const>(left, 4)));
+}
+
+// 펼친 메시는 voxel을 켜도 상한에서 멈춘다. 상한 안이면 자른 계층의 잎 그대로다.
+TEST(MeshPolyteBuild_FinestStaysUnderTheLimit) {
+    SystemAllocator allocator;
+    StaticMeshBuildResult mesh(allocator);
+    REQUIRE(MakeHill(mesh));
+    PolyteHeightMapSettings mapSettings;
+    mapSettings.width = 1;
+    mapSettings.height = 1;
+    mapSettings.magnitude = 10.0f;
+    Array<float> texels(allocator);
+    REQUIRE(texels.TryPushBack(1.0f));
+    PolyteHeightMap flat(allocator);
+    REQUIRE(flat.Build(mapSettings, Move(texels)));
+    const PolyteHeightMap* const maps[] = {nullptr, nullptr, nullptr, &flat, &flat};
+    constexpr usize Limit = 1000;
+    for (const auto preservation :
+         {VirtualGeometryShapePreservation::None, VirtualGeometryShapePreservation::Voxelize}) {
+        VirtualGeometrySettings settings = Settings();
+        settings.trimRelativeError = 0.02f;
+        settings.shapePreservation = preservation;
+        settings.voxelLevel = 1;
+        settings.numRays = 16;
+        MeshPolyteBuild whole(allocator);
+        StaticMeshBuildResult leaves(allocator);
+        REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, whole, maps, &leaves));
+        REQUIRE(whole.displaced);
+        CHECK(leaves.indices.Size() / 3 == whole.leafTriangles);
+        MeshPolyteBuild limited(allocator);
+        StaticMeshBuildResult cut(allocator);
+        REQUIRE(BuildStaticMeshPolyte(mesh, settings, nullptr, nullptr, limited, maps, &cut,
+                                      static_cast<uint32>(Limit)));
+        // 묶음 단위로 펼치므로 조금 넘는다.
+        CHECK(cut.indices.Size() / 3 >= Limit && cut.indices.Size() / 3 < Limit * 2);
+        CHECK(cut.sections.Size() == mesh.sections.Size());
+        // 상한은 펼친 메시만 바꾼다.
+        CHECK(SameValues(limited.encoded.pageWords, whole.encoded.pageWords));
+        CHECK(limited.leafTriangles == whole.leafTriangles);
+    }
 }
 
 } // namespace mesh_polyte_build_tests_file

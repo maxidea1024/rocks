@@ -12,13 +12,9 @@ namespace {
 // 글 안에 놓인 칩이나 아이콘의 자리다(U+FFFC).
 constexpr StringView ObjectMark = "\xEF\xBF\xBC";
 
-// 찾은 곳의 바탕은 어둡게 둔다. 지금 보는 하나는 고른 글의 밝은 바탕이 겹쳐 눈에 띈다.
-constexpr float FoundBrightness = 0.4f;
-
+// 찾은 곳은 회색이다. 지금 보는 하나만 고른 글의 파란 바탕이 겹쳐 눈에 띈다.
 ui::ColorRef FoundColor() noexcept {
-    const auto color =
-        ui::ColorRef::FromThemeScaled(ui::ThemeSlot::Highlight, 1.0f, FoundBrightness);
-    return color ? color.Value() : ui::ColorRef::FromTheme(ui::ThemeSlot::Highlight);
+    return ui::ColorRef::FromTheme(ui::ThemeSlot::Hover);
 }
 
 // from부터 처음 나오는 자리다. 끝을 넘은 from은 없음이다: StringView::Find는 그런 시작 위치를

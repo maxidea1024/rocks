@@ -199,8 +199,9 @@ TEST(TerrainMaterialCook_CompilesPerFormat) {
 
 namespace {
 
-// 출력 노드의 참조 asset은 Build 의존이고 쿠킹 입력에 역할 role로 모인다. 쿠킹도 된다(번역은 에셋의
-// 내용을 읽지 않는다). object는 모인 참조가 가리켜야 하는 객체다.
+// 출력 노드의 참조 asset은 쿠킹 입력에 역할 role로 모인다. 쿠킹도 된다(번역은 에셋의 내용을 읽지
+// 않는다). 물리 재질은 머티리얼의 테이블이 Hard로 쥐므로 Build 의존이 아니고, 그 밖의 역할은 Build
+// 의존이다. object는 모인 참조가 가리켜야 하는 객체다.
 void CheckOutputReference(TerrainMaterialScene& scene, AssetId asset,
                           material::MaterialAssetReferenceRole role, ObjectHandle object) noexcept {
     ProcessorScene& base = scene.variants.scene;
@@ -212,9 +213,19 @@ void CheckOutputReference(TerrainMaterialScene& scene, AssetId asset,
     REQUIRE(table.CollectBuildDependencies(registry, registry.OwnerAccess(), base.material,
                                            TypeIdOf<Material>(),
                                            asset_test::FixedId(MaterialIdValue), dependencies));
-    REQUIRE(dependencies.Dependencies().Size() == 1);
-    CHECK(dependencies.Dependencies()[0].asset == asset);
-    CHECK(dependencies.Dependencies()[0].kind == PackageDependencyKind::Build);
+    if (role == material::MaterialAssetReferenceRole::PhysicalMaterial) {
+        CHECK(dependencies.Dependencies().IsEmpty());
+        REQUIRE(base.Sync());
+        REQUIRE(asset_test::WithBorrow<Material>(
+            registry, base.material, [&](Material& value) noexcept {
+                const auto& table = value.referencedPhysicalMaterials;
+                return object.IsNull() ? table.IsEmpty() : table.Size() == 1 && table[0] == object;
+            }));
+    } else {
+        REQUIRE(dependencies.Dependencies().Size() == 1);
+        CHECK(dependencies.Dependencies()[0].asset == asset);
+        CHECK(dependencies.Dependencies()[0].kind == PackageDependencyKind::Build);
+    }
 
     auto nodes = material::MaterialNodeLibrary::Get().Current();
     REQUIRE(nodes);

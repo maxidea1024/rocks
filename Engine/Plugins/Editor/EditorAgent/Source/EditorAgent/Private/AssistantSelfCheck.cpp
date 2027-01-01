@@ -213,6 +213,8 @@ bool CheckAssistantPanel(EditorAgentService& service, AssistantPanel& panel,
                panel.Setup().GetVisibility() == ui::Visibility::Collapsed,
            "the answer and its actions are shown");
     expect(fits(), "the answer stays inside the Assistant");
+    // 배치하면서 배치를 다시 요청하는 것이 있으면 가만히 둔 창이 끝없이 다시 그려진다.
+    expect(!panel.IsLayoutPending(), "the Assistant rests once the answer is shown");
     expect(capture(ChatFileName), "the Assistant is captured with an answer");
 
     // 도구가 찍은 그림은 끝난 도구에도 붙는다. 펼친 줄의 자세한 내용이 그 아래에 있다.

@@ -58,6 +58,10 @@ public:
     // 마지막으로 가져간 뒤 바뀐 사각형을 out에 쓰고 비운다. 바뀐 것이 없으면 false다.
     bool TakeDirtyRegion(AtlasRect& out) noexcept;
 
+    // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다. 그 뒤에 바뀐 것과 합쳐져 다음
+    // TakeDirtyRegion이 준다. 빈 사각형과 페이지를 넘는 사각형은 무시한다.
+    void RestoreDirtyRegion(const AtlasRect& region) noexcept;
+
     uint32 Width() const noexcept {
         return width_;
     }

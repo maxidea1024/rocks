@@ -23,6 +23,8 @@ enum class BakeRefusal : uint8 {
     // 프로젝트가 정적 조명을 껐다(대상 프로필 shaderSettings.allowStaticLighting). 구워도 읽는
     // 셰이더가 없다. 특정 Level의 일이 아니라 level은 null이다.
     StaticLightingNotAllowed = 4,
+    // 굽던 Level이 World에 하나도 남지 않았다. 다시 넣으면 이어 굽는다. level은 null이다.
+    NoLevels = 5,
 };
 
 // IGN039 하나를 더한다. 실패: OutOfMemory.

@@ -10,8 +10,13 @@
 #include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
 
+#include "MeshBuildInternal.h"
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "MeshSourceCopy.h"
+#include "ReferencedMeshBuild.h"
+#include "StaticMeshCookAssembly.h"
+#include "StaticMeshCookPolyte.h"
 #include "StaticMeshLodBuild.h"
 
 namespace rocks::mesh_cook {
@@ -40,9 +45,321 @@ void ChooseChain(Span<const LodInput> inputs, uint32 selected, bool lightmapUvs,
     }
 }
 
+// 대상 때문에 실패했는데 원인 에셋이 없으면 대상을 적는다.
+Result<void> NameTarget(const CookContext& context, const ReferencedMeshInput& target,
+                        Result<void> result) noexcept {
+    if (!result && context.failure != nullptr && context.failure->related.IsNull()) {
+        context.failure->related = target.asset;
+    }
+
+    return result;
+}
+
+// 대상의 모양을 정하는 입력을 읽는다. 오류의 진단은 context.failure에 있다.
+Result<void> CollectShape(CookContext& context, NamePool& names, Name profileName,
+                          const ReferencedMeshInput& target) noexcept {
+    ReferencedMeshBuild& build = *target.build;
+    if (target.assembly) {
+        if (auto collected =
+                CollectMeshAssembly(context, names, profileName, target.mesh, build.assembly);
+            !collected) {
+            return collected;
+        }
+    }
+
+    if (!build.settings.enabled) {
+        return Result<void>::Success();
+    }
+
+    // 높이 그림의 경고는 대상을 쿠킹할 때 나온다.
+    CookContext quiet = context;
+    quiet.warnings = nullptr;
+    return CollectMeshDisplacement(quiet, target.mesh, build.settings, build.displacement);
+}
+
+// 대상의 모양을 정하는 입력을 읽고 키에 더한다.
+Result<void> AddShape(CookContext& context, NamePool& names, Name profileName,
+                      ReferencedMeshInput& out) noexcept {
+    if (auto collected = CollectShape(context, names, profileName, out); !collected) {
+        return NameTarget(context, out, Move(collected));
+    }
+
+    const ReferencedMeshBuild& build = *out.build;
+    NuggetKeyWriter writer;
+    writer.WriteDigest(out.key);
+    WriteStaticMeshShapeKey(writer, build.settings, build.displacement.View(), build.assembly);
+    auto key = writer.Finish();
+    if (!key) {
+        return ReferencedAssetFail(context, out.asset, AssetDiagnosticCode::None, key.Error());
+    }
+
+    out.key = key.Value();
+    return Result<void>::Success();
+}
+
+// 바탕의 빌드 결과를 쿠킹한 LOD 0의 모양(부품까지 펼친 메시, 민 대체 메시)으로 바꾼다.
+Result<void> ShapeTarget(CookContext& context, NamePool& names, const ReferencedMeshInput& target,
+                         StaticMeshBuildResult& mesh) noexcept {
+    const ReferencedMeshBuild& build = *target.build;
+    if (!build.assembly.IsEmpty()) {
+        StaticMeshBuildResult expanded(*context.allocator);
+        if (auto built =
+                ExpandStaticMeshAssembly(context, names, mesh, build.settings,
+                                         build.displacement.View(), build.assembly, expanded);
+            !built) {
+            return built;
+        }
+
+        mesh = Move(expanded);
+        return Result<void>::Success();
+    }
+
+    if (build.displacement.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    MeshPolyteBuild polyte(*context.allocator);
+    if (auto built =
+            BuildStaticMeshShape(context, mesh, build.settings, build.displacement.View(), polyte);
+        !built) {
+        return built;
+    }
+
+    // 계층을 만들지 못한 메시는 밀기 전 모양으로 쿠킹한다. 그 경고도 대상을 쿠킹할 때 나온다.
+    if (polyte.issue != PolyteCookIssue::None || !polyte.displaced) {
+        return Result<void>::Success();
+    }
+
+    const MeshBuildBounds bounds =
+        target.wantsCookedBounds ? mesh_build::MergeBounds(mesh.bounds, polyte.displacedBounds)
+                                 : mesh.bounds;
+    if (target.displaced && polyte.hasFallback) {
+        mesh = Move(polyte.fallback);
+    }
+
+    if (target.wantsCookedBounds) {
+        mesh.bounds = bounds;
+    }
+
+    return Result<void>::Success();
+}
+
+// 만든 메시의 모양을 정하는 값만의 키다. 섹션의 그림자와 충돌은 모양을 바꾸지 않는다.
+Result<ContentHash> ModelKey(CookContext& context, NamePool& names, const LodInput& input,
+                             const ReferencedMeshBuild& build) noexcept {
+    NuggetKeyWriter writer;
+    writer.WriteBool(input.baked);
+    writer.WriteBool(input.empty);
+    if (!input.empty) {
+        if (auto written = WriteSourceKey(writer, names, build.source); !written) {
+            return Result<ContentHash>::Failure(written.Error());
+        }
+    }
+
+    if (auto written = WriteBuildSettingsKey(*context.registry, context.access, *context.allocator,
+                                             writer, input.build);
+        !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    if (input.reduces) {
+        WriteReductionKey(writer, input);
+    }
+
+    // 슬롯이 높이 그림을 고르고 섹션의 경계를 정한다.
+    const Array<MeshBuildSectionInfo>& sections = build.sections[0];
+    writer.WriteList(sections.Size());
+    for (const MeshBuildSectionInfo& section : sections) {
+        writer.WriteU32(section.materialIndex);
+    }
+
+    writer.WriteList(build.slotNames.Size());
+    for (const String& name : build.slotNames) {
+        writer.WriteString(name.View());
+    }
+
+    return writer.Finish();
+}
+
+// chain을 빌드하는 데 드는 값을 메시에서 옮긴다.
+Result<void> CopyBuild(NamePool& names, const StaticMesh& mesh, Span<const LodInput> chain,
+                       ReferencedMeshBuild& out) noexcept {
+    // chain의 첫 입력만 원본을 빌드한다. 나머지는 바로 앞 결과를 줄인다.
+    if (!chain[0].empty) {
+        if (auto copied = CopyMeshSource(InputData(mesh, chain[0]), out.source); !copied) {
+            return copied;
+        }
+    }
+
+    if (auto copied = CopySlotNames(mesh, names, out.slotNames); !copied) {
+        return copied;
+    }
+
+    for (const LodInput& input : chain) {
+        Array<MeshBuildSectionInfo> sections(out.sections.GetAllocator());
+        // 마지막 LOD의 것만 남는다.
+        out.pack.Clear();
+        if (auto chosen = ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
+                                         InputGroupCount(mesh, input), sections, out.pack);
+            !chosen) {
+            return chosen;
+        }
+
+        if (auto pushed = out.sections.TryPushBack(Move(sections)); !pushed) {
+            return pushed;
+        }
+    }
+
+    out.settings = mesh.virtualGeometry;
+    out.usesLodGroup = !mesh.lodGroup.IsNone();
+    return Result<void>::Success();
+}
+
+// 대상을 푼다. 모양을 정하는 입력과 그 키만 빠져 있다(out.assembly, out.displaced).
+Result<void> ReadTarget(CookContext& context, NamePool& names, Name profileName, ObjectHandle self,
+                        ObjectHandle other, ReferencedMeshLod lod,
+                        ReferencedMeshInput& out) noexcept {
+    const bool own = lod == ReferencedMeshLod::Own;
+    if (other.IsNull() || (other == self && !own)) {
+        return Result<void>::Success();
+    }
+
+    auto opened = OpenReferencedAsset(context, other);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    const AssetId target = opened.Value().asset;
+    auto type = registry.AcquireType(access, other);
+    if (!type || type.Value().Id() != TypeIdOf<StaticMesh>()) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
+                                   type ? ErrorCode::TypeMismatch : type.Error());
+    }
+
+    auto borrowed = registry.Resolve<StaticMesh>(access, other);
+    if (!borrowed) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
+                                   borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, value.Error());
+    }
+
+    const StaticMesh& mesh = *value.Value();
+    Array<LodInput> inputs(*context.allocator);
+    if (mesh.sourceLods.Size() > StaticMeshMaxLods) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSetting,
+                                   ErrorCode::InvalidArgument, mesh.sourceLods.Size());
+    }
+
+    auto adjustment = FindStaticMeshLodAdjustment(*context.profile, names, mesh);
+    if (!adjustment) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, adjustment.Error());
+    }
+
+    if (auto chosen = SelectLodInputs(mesh, profileName, adjustment.Value(), inputs, nullptr);
+        !chosen) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, chosen.Error());
+    }
+
+    if (lod == ReferencedMeshLod::Part && !inputs.IsEmpty() && inputs[0].empty) {
+        return Result<void>::Success();
+    }
+
+    if (inputs.IsEmpty()) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSource,
+                                   ErrorCode::InvalidArgument);
+    }
+
+    const uint32 selected =
+        lod == ReferencedMeshLod::Collision
+            ? StaticMeshCollisionLod(MapLod(inputs.View(), mesh.lodForCollision), inputs.Size())
+            : 0;
+    // 라이트맵 UV의 이음매는 정점을 나눠 축소의 결과와 삼각형 순서를 바꾸고, 높이 그림의 UV 채널은
+    // 만든 라이트맵 UV일 수도 있다. 삼각형이 쿠킹한 LOD와 같아야 하거나 미는 메시면 그것까지
+    // 만든다.
+    const bool cooksTriangles =
+        lod == ReferencedMeshLod::Collision || lod == ReferencedMeshLod::Cooked;
+    const bool cooksShape = cooksTriangles || lod == ReferencedMeshLod::Bounds;
+    const bool assembled =
+        (cooksShape || lod == ReferencedMeshLod::First) && !mesh.assembly.IsEmpty();
+    const bool pushes = (cooksShape || assembled) && MayDisplace(mesh);
+    ChooseChain(inputs.View(), selected, own || cooksTriangles || pushes, out);
+    NuggetKeyWriter writer;
+    writer.WriteGuid(target.value);
+    for (const LodInput& input : Span<const LodInput>(out.chain, out.chainCount)) {
+        writer.WriteBool(input.baked);
+        if (auto written = input.empty ? Result<void>::Success()
+                                       : WriteSourceKey(writer, names, InputData(mesh, input));
+            !written) {
+            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
+        }
+
+        if (auto written = WriteBuildSettingsKey(*context.registry, context.access,
+                                                 *context.allocator, writer, input.build);
+            !written) {
+            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
+        }
+
+        WriteSectionKey(writer, mesh.sectionInfo.View(), input.sectionLod,
+                        InputGroupCount(mesh, input));
+        WriteReductionKey(writer, input);
+    }
+
+    writer.WriteI64(lod == ReferencedMeshLod::Collision ? mesh.lodForCollision : 0);
+    if (cooksTriangles) {
+        writer.WriteU32(ReferencedMeshVersion);
+    }
+
+    auto key = writer.Finish();
+    if (!key) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, key.Error());
+    }
+
+    auto build = UniquePtr<ReferencedMeshBuild>::TryMake(*context.allocator, *context.allocator);
+    if (!build) {
+        return CookFail(context, AssetDiagnosticCode::None, build.Error());
+    }
+
+    if (auto copied =
+            CopyBuild(names, mesh, Span<const LodInput>(out.chain, out.chainCount), *build.Value());
+        !copied) {
+        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, copied.Error());
+    }
+
+    if (lod == ReferencedMeshLod::First || lod == ReferencedMeshLod::Part) {
+        auto model = ModelKey(context, names, out.chain[0], *build.Value());
+        if (!model) {
+            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, model.Error());
+        }
+
+        build.Value()->modelKey = model.Value();
+    }
+
+    out.mesh = other;
+    out.asset = target;
+    out.bulk = opened.Value().bulk;
+    out.key = key.Value();
+    out.build = Move(build.Value());
+    const bool fromFirst = out.chain[0].sourceLod == inputs[0].sourceLod;
+    out.assembly = assembled && fromFirst;
+    out.displaced = pushes && !assembled && fromFirst;
+    out.wantsCookedBounds = lod == ReferencedMeshLod::Cooked || lod == ReferencedMeshLod::Bounds;
+    return Result<void>::Success();
+}
+
 } // namespace static_mesh_cook_reference
 
 } // namespace
+
+ReferencedMeshInput::ReferencedMeshInput() noexcept = default;
+ReferencedMeshInput::~ReferencedMeshInput() = default;
+ReferencedMeshInput::ReferencedMeshInput(ReferencedMeshInput&& other) noexcept = default;
+ReferencedMeshInput& ReferencedMeshInput::operator=(ReferencedMeshInput&& other) noexcept = default;
 
 Result<void> ReferencedAssetFail(const CookContext& context, AssetId target,
                                  AssetDiagnosticCode code, ErrorCode error,
@@ -101,146 +418,61 @@ Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name p
                                    ObjectHandle self, ObjectHandle other, ReferencedMeshLod lod,
                                    ReferencedMeshInput& out) noexcept {
     out = ReferencedMeshInput{};
-    const bool own = lod == ReferencedMeshLod::Own;
-    if (other.IsNull() || (other == self && !own)) {
-        return Result<void>::Success();
+    if (auto read = static_mesh_cook_reference::ReadTarget(context, names, profileName, self, other,
+                                                           lod, out);
+        !read || !(out.assembly || out.displaced)) {
+        return read;
     }
 
-    auto opened = OpenReferencedAsset(context, other);
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
+    return static_mesh_cook_reference::AddShape(context, names, profileName, out);
+}
+
+void DetachBulk(ReferencedMeshInput& target) noexcept {
+    target.bulk = nullptr;
+    if (target.build.Get() == nullptr) {
+        return;
     }
 
-    ObjectRegistry& registry = *context.registry;
-    const ObjectAccessContext& access = context.access;
-    const AssetId target = opened.Value().asset;
-    auto type = registry.AcquireType(access, other);
-    if (!type || type.Value().Id() != TypeIdOf<StaticMesh>()) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                   type ? ErrorCode::TypeMismatch : type.Error());
+    for (MeshDisplacementSource& source : target.build->displacement) {
+        source.bulk = nullptr;
     }
 
-    auto borrowed = registry.Resolve<StaticMesh>(access, other);
-    if (!borrowed) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::MissingDependency,
-                                   borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, value.Error());
-    }
-
-    const StaticMesh& mesh = *value.Value();
-    Array<LodInput> inputs(*context.allocator);
-    if (mesh.sourceLods.Size() > StaticMeshMaxLods) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSetting,
-                                   ErrorCode::InvalidArgument, mesh.sourceLods.Size());
-    }
-
-    auto adjustment = FindStaticMeshLodAdjustment(*context.profile, names, mesh);
-    if (!adjustment) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, adjustment.Error());
-    }
-
-    if (auto chosen = SelectLodInputs(mesh, profileName, adjustment.Value(), inputs, nullptr);
-        !chosen) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, chosen.Error());
-    }
-
-    if (inputs.IsEmpty()) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::InvalidSource,
-                                   ErrorCode::InvalidArgument);
-    }
-
-    const uint32 selected =
-        lod == ReferencedMeshLod::Collision
-            ? StaticMeshCollisionLod(MapLod(inputs.View(), mesh.lodForCollision), inputs.Size())
-            : 0;
-    static_mesh_cook_reference::ChooseChain(inputs.View(), selected, own, out);
-    NuggetKeyWriter writer;
-    writer.WriteGuid(target.value);
-    for (const LodInput& input : Span<const LodInput>(out.chain, out.chainCount)) {
-        writer.WriteBool(input.baked);
-        const MeshSourceData& data = InputData(mesh, input);
-        if (auto written = WriteSourceKey(writer, names, data); !written) {
-            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
+    for (MeshAssemblyPartInput& part : target.build->assembly.parts) {
+        DetachBulk(part.staticMesh);
+        for (MeshDisplacementSource& source : part.displacement) {
+            source.bulk = nullptr;
         }
-
-        if (auto written = WriteBuildSettingsKey(*context.registry, context.access,
-                                                 *context.allocator, writer, input.build);
-            !written) {
-            return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, written.Error());
-        }
-
-        WriteSectionKey(writer, mesh.sectionInfo.View(), input.sectionLod, data.polygonGroupCount);
-        WriteReductionKey(writer, input);
     }
-
-    writer.WriteI64(lod == ReferencedMeshLod::Collision ? mesh.lodForCollision : 0);
-    auto key = writer.Finish();
-    if (!key) {
-        return ReferencedAssetFail(context, target, AssetDiagnosticCode::None, key.Error());
-    }
-
-    out.mesh = other;
-    out.asset = target;
-    out.bulk = opened.Value().bulk;
-    out.key = key.Value();
-    return Result<void>::Success();
 }
 
 Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
                                 const ReferencedMeshInput& target, StaticMeshBuildResult& out,
                                 Array<MeshSectionInfo>& pack) noexcept {
     Allocator& allocator = *context.allocator;
-    ObjectRegistry& registry = *context.registry;
-    const ObjectAccessContext& access = context.access;
+    const ReferencedMeshBuild& build = *target.build;
     const Span<const LodInput> chain(target.chain, target.chainCount);
     MeshSource source(allocator);
-    Array<Array<MeshBuildSectionInfo>> builds(allocator);
-    Array<NameLease> leases(allocator);
-    Array<StringView> slots(allocator);
-    {
-        auto borrowed = registry.Resolve<StaticMesh>(access, target.mesh);
-        if (!borrowed) {
-            return ReferencedAssetFail(context, target.asset,
-                                       AssetDiagnosticCode::MissingDependency, borrowed.Error());
-        }
-
-        auto value = borrowed.Value().Get();
-        if (!value) {
-            return ReferencedAssetFail(context, target.asset, AssetDiagnosticCode::None,
-                                       value.Error());
-        }
-
-        const StaticMesh& mesh = *value.Value();
-        // chain의 첫 입력만 원본을 빌드한다. 나머지는 바로 앞 결과를 줄인다.
+    if (!chain[0].empty) {
+        PackageBulkSource& bulk = target.bulk != nullptr ? *target.bulk : *context.bulkSource;
         MeshDiagnostic failure;
-        if (auto loaded = source.Load(InputData(mesh, chain[0]), *target.bulk, names, &failure);
-            !loaded) {
+        if (auto loaded = source.Load(build.source, bulk, names, &failure); !loaded) {
             return ReferencedAssetFail(context, target.asset, AssetDiagnosticCode::InvalidSource,
                                        loaded.Error(), chain[0].sourceLod);
         }
+    }
 
-        if (auto acquired = AcquireSlotNames(names, mesh.materialSlots, leases, slots); !acquired) {
-            return CookFail(context, AssetDiagnosticCode::None, acquired.Error());
-        }
+    Array<StringView> slots(allocator);
+    if (auto reserved = slots.TryReserve(build.slotNames.Size()); !reserved) {
+        return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+    }
 
-        for (const LodInput& input : chain) {
-            Array<MeshBuildSectionInfo> build(allocator);
-            // 마지막 LOD의 것만 남는다.
-            pack.Clear();
-            if (auto chosen = ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
-                                             InputData(mesh, input).polygonGroupCount, build, pack);
-                !chosen) {
-                return CookFail(context, AssetDiagnosticCode::None, chosen.Error());
-            }
+    for (const String& name : build.slotNames) {
+        (void)slots.TryPushBack(name.View());
+    }
 
-            if (auto pushed = builds.TryPushBack(Move(build)); !pushed) {
-                return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
-            }
-        }
+    pack.Clear();
+    if (auto copied = pack.TryAppend(build.pack.View()); !copied) {
+        return CookFail(context, AssetDiagnosticCode::None, copied.Error());
     }
 
     StaticMeshBuildResult built(allocator);
@@ -250,7 +482,7 @@ Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
         args.source = &source;
         args.base = &built;
         args.slotNames = slots.View();
-        args.sectionInfo = builds[index].View();
+        args.sectionInfo = build.sections[index].View();
         args.scratch = &allocator;
         if (context.scheduler != nullptr && context.scratch != nullptr) {
             args.scheduler = context.scheduler;
@@ -265,6 +497,13 @@ Result<void> BuildReferencedLod(CookContext& context, NamePool& names,
         }
 
         built = Move(next);
+        if (index == 0 && (target.assembly || target.displaced)) {
+            if (auto shaped =
+                    static_mesh_cook_reference::ShapeTarget(context, names, target, built);
+                !shaped) {
+                return static_mesh_cook_reference::NameTarget(context, target, Move(shaped));
+            }
+        }
     }
 
     out = Move(built);

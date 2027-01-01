@@ -35,7 +35,7 @@ public:
           byKey(allocator) {
     }
 
-    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> payload;
+    ROCKS_PROPERTY(MaxElements = 16777216) Array<uint8> payload;
     ROCKS_PROPERTY(MaxElements = 8) Array<uint8> small;
     ROCKS_PROPERTY() BytesBlob blob;
     ROCKS_PROPERTY() Array<BytesBlob> blobs;

@@ -1,6 +1,9 @@
+#include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/Nodes/Decals/DecalsNodeEnums.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
+#include <RenderData/MaterialEnums.h>
 
+#include "DeferredModelCondition.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "Translator.h"
@@ -51,11 +54,39 @@ Result<void> Complain(LoweringContext& context, StringView message,
     return context.Error(MaterialDiagnosticCode::UnsupportedCapability, StringView(), message);
 }
 
-// Single Layer Water 셰이딩 모델을 쓰는가다. 셰이딩 모델 집합은 MS2d BSDF 트리가 정하므로 그 전에는
-// 없는 것으로 본다(6.10절 MS2c4).
-bool UsesSingleLayerWater(const LoweringContext& context) noexcept {
-    (void)context;
-    return false;
+// SceneDepthWithoutWater가 PostProcess 밖에서 지킬 조건이다(UE HT:12435–12451 — 문구와 순서).
+// Surface의 셰이딩 모델 집합은 BSDF 트리를 다 번역한 뒤에 정해지므로 depth에 묶어 번역 끝에 본다.
+// 다른 영역의 집합은 traits가 정한다.
+Result<void> CheckDepthWithoutWater(LoweringContext& context, IrValueId depth) noexcept {
+    constexpr uint32 Water = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    constexpr StringView NotWater =
+        "Can only read scene depth below water when material Shading Model is Single Layer Water "
+        "or when material Domain is PostProcess.";
+    const MaterialTraitsDesc& traits = context.Traits();
+    if (traits.domain == MaterialDomain::PostProcess) {
+        return Result<void>::Success();
+    }
+
+    if (traits.domain != MaterialDomain::Surface) {
+        const bool water =
+            MaterialShadingModelsForDomain(traits, {}).Has(ShadingModelPreset::SingleLayerWater);
+        return Complain(context,
+                        water ? StringView("Can only read scene depth below water when material "
+                                           "Domain is set to Surface or PostProcess.")
+                              : NotWater,
+                        depth);
+    }
+
+    if (auto deferred = context.DeferError(depth, MaterialDiagnosticCode::UnsupportedCapability,
+                                           NotWater, DeferredModelCondition{.absent = Water});
+        !deferred || !IsSceneTranslucent(traits.blendMode)) {
+        return deferred;
+    }
+
+    return context.DeferError(depth, MaterialDiagnosticCode::UnsupportedCapability,
+                              "Can only read scene depth below water when material Blend Mode "
+                              "isn't translucent.",
+                              DeferredModelCondition{.present = Water});
 }
 
 // scene depth를 읽는 노드의 머티리얼 조건이다(UE HT:1796–1799·SceneDepth). 문제가 없으면 true다.
@@ -233,30 +264,10 @@ Result<void> LowerDepthFade(LoweringContext& context) noexcept {
         context.Binary(IrOp::Multiply, opacity.Value(), saturated.Value(), NumberRule::Arithmetic));
 }
 
-// UE SceneDepthWithoutWater(ME:21805–21831, HT:12424–12466). 셰이딩 모델 집합은 MS2d BSDF 트리가
-// 정하므로 그 전에는 Single Layer Water가 없는 것으로 본다(6.10절 MS2c4).
+// UE SceneDepthWithoutWater(ME:21805–21831, HT:12424–12466)다.
 Result<void> LowerSceneDepthWithoutWater(LoweringContext& context) noexcept {
     if (context.Context() != EvaluationContext::Pixel) {
         return Complain(context, "Cannot read scene depth without water from the vertex shader.");
-    }
-
-    const MaterialTraitsDesc& traits = context.Traits();
-    if (traits.domain != MaterialDomain::PostProcess) {
-        if (!UsesSingleLayerWater(context)) {
-            return Complain(context, "Can only read scene depth below water when material Shading "
-                                     "Model is Single Layer Water or when material Domain is "
-                                     "PostProcess.");
-        }
-
-        if (traits.domain != MaterialDomain::Surface) {
-            return Complain(context, "Can only read scene depth below water when material Domain "
-                                     "is set to Surface or PostProcess.");
-        }
-
-        if (IsSceneTranslucent(traits.blendMode)) {
-            return Complain(context, "Can only read scene depth below water when material Blend "
-                                     "Mode isn't translucent.");
-        }
     }
 
     float fallback = 0.0f;
@@ -276,8 +287,14 @@ Result<void> LowerSceneDepthWithoutWater(LoweringContext& context) noexcept {
     }
 
     const IrValueId arguments[] = {uv.Value(), depth.Value()};
-    return EmitScene(context, "Result",
-                     context.ContextValue("SceneDepthWithoutWaterAt", arguments));
+    auto without = context.ContextValue("SceneDepthWithoutWaterAt", arguments);
+    if (without) {
+        if (auto checked = CheckDepthWithoutWater(context, without.Value()); !checked) {
+            return checked;
+        }
+    }
+
+    return EmitScene(context, "Result", Move(without));
 }
 
 // scene color를 읽는 노드의 FinalCompileValidation 조건이다(MaterialShared.cpp

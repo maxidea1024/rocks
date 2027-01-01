@@ -22,7 +22,7 @@ struct EditorPackageStamp {
     uint64 generation = 0;
     // 저장된 파일의 지문이다(색인에 없으면 빈 값).
     PackageFingerprint saved{};
-    // 저장하지 않은 편집이 있는지다.
+    // 저장하지 않은 편집이 있는지다(EditorPackageInfo::HasUnsavedContent).
     bool edited = false;
 };
 

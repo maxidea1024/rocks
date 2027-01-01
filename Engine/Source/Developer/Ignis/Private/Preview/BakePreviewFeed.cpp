@@ -9,11 +9,8 @@
 #include <Ignis/BakeWorkerRunDesc.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
 #include <IgnisCore/Preview/BakePriority.h>
-#include <Platform/PlatformMath.h>
-#include <StaticLighting/Lightmap/LightmapConstants.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/World.h>
-#include <WorldIntegration/Rendering/LightmapPreviewLimits.h>
 
 namespace rocks::bake_preview {
 
@@ -23,12 +20,8 @@ namespace {
 
 constexpr LogCategory LogIgnisPreview{"Ignis"};
 
-// 밝기 1의 초록이다(UE GPU Lightmass의 진행 막대). 색은 √UVW와 LogL, 방향은 상수 항뿐이다.
-void SetBarTexel(LightmapPreviewDesc& desc) noexcept {
-    desc.barTexel[0][1] = Float16::FromFloat(1.0f);
-    desc.barTexel[0][3] =
-        Float16::FromFloat(platform::PlatformMath::Log2(1.0f + LightmapHqLogBlackPoint));
-    desc.barTexel[1][3] = Float16::FromFloat(0.5f);
+LevelLightingRegistry* RegistryOf(World* world) noexcept {
+    return world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
 }
 
 } // namespace
@@ -41,11 +34,12 @@ BakePreviewFeed::BakePreviewFeed() noexcept
 
 void BakePreviewFeed::Begin(World& world, const BakeExtractResult& extracted,
                             const ContentHash& sceneRevision, StringView outDirectory,
-                            const CancelToken& cancel) noexcept {
+                            PreparedBakePreview&& prepared, CancelSource& cancel) noexcept {
     using namespace BakePreviewFeed_cpp;
     extracted_ = &extracted;
+    cancel_ = &cancel;
     status_ = LightBakePreviewStatus{};
-    if (auto started = Start(world, sceneRevision, outDirectory, cancel); !started) {
+    if (auto started = Start(world, sceneRevision, outDirectory, Move(prepared)); !started) {
         status_.state = LightBakePreviewState::Stopped;
         status_.error = started.Error();
         Log::Warning(LogIgnisPreview,
@@ -59,63 +53,60 @@ void BakePreviewFeed::Begin(World& world, const BakeExtractResult& extracted,
 }
 
 Result<void> BakePreviewFeed::Start(World& world, const ContentHash& sceneRevision,
-                                    StringView outDirectory, const CancelToken& cancel) noexcept {
+                                    StringView outDirectory,
+                                    PreparedBakePreview&& prepared) noexcept {
+    if (prepared.preview.Get() == nullptr) {
+        return Result<void>::Failure(prepared.error);
+    }
+
     auto* registry = world.GetSubsystem<LevelLightingRegistry>();
     if (registry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    LightmapPreviewDesc desc(detail::IgnisAllocator());
-    if (auto laidOut = LayOutBakePreview(*extracted_, desc, layout_); !laidOut) {
-        return laidOut;
-    }
-
-    if (auto listed = ListLevels(world, desc); !listed) {
-        return listed;
-    }
-
+    layout_ = Move(prepared.layout);
     if (auto sized = isReceived_.TryResize(layout_.units.Size()); !sized) {
         return sized;
     }
 
-    auto linked = CancelSource::CreateLinked(detail::IgnisAllocator(), cancel);
-    if (!linked) {
-        return Result<void>::Failure(linked.Error());
-    }
-
     if (auto opened = receiver_.Open(extracted_->scene, sceneRevision, layout_, outDirectory,
-                                     linked.Value().Token());
+                                     cancel_->Token());
         !opened) {
         return opened;
     }
 
-    BakePreviewFeed_cpp::SetBarTexel(desc);
-    desc.maximumBytes = MaximumLightmapPreviewBytes();
-    desc.cancel = linked.Value().Token();
-    auto begun = registry->BeginPreview(Move(desc));
+    LightmapPreview& preview = *prepared.preview;
+    if (auto listed = SetLevels(world, preview); !listed) {
+        return listed;
+    }
+
+    preview.SetHidden(isHidden_);
+    preview.ShowBars(areBarsShown_);
+    const uint64 serial = preview.Serial();
+    auto begun = registry->BeginNextPreview(Move(prepared.preview));
     if (!begun) {
         return Result<void>::Failure(begun.Error());
     }
 
-    cancel_ = Move(linked.Value());
-    serial_ = begun.Value()->Serial();
+    serial_ = serial;
     targetSamples_ = ignis::BakeTargetSamples(extracted_->scene.settings);
     return Result<void>::Success();
 }
 
-Result<void> BakePreviewFeed::ListLevels(World& world, LightmapPreviewDesc& desc) const noexcept {
+Result<void> BakePreviewFeed::SetLevels(World& world, LightmapPreview& preview) const noexcept {
+    Array<ObjectHandle> levels(detail::IgnisAllocator());
     for (const AssetId& asset : extracted_->publishLevels) {
         const ObjectHandle level = bake_session::FindLevelByAsset(world, asset);
         if (level.IsNull()) {
             continue;
         }
 
-        if (auto pushed = desc.levels.TryPushBack(level); !pushed) {
+        if (auto pushed = levels.TryPushBack(level); !pushed) {
             return pushed;
         }
     }
 
-    return Result<void>::Success();
+    return preview.SetLevels(levels.View());
 }
 
 void BakePreviewFeed::Connect(BakeWorkerRunDesc& desc) noexcept {
@@ -130,9 +121,38 @@ void BakePreviewFeed::Connect(BakeWorkerRunDesc& desc) noexcept {
 }
 
 LightmapPreview* BakePreviewFeed::Find(World* world) const noexcept {
-    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
-    LightmapPreview* preview = registry != nullptr ? registry->Preview() : nullptr;
-    return preview != nullptr && preview->Serial() == serial_ ? preview : nullptr;
+    LevelLightingRegistry* registry = BakePreviewFeed_cpp::RegistryOf(world);
+    return registry != nullptr ? registry->FindPreview(serial_) : nullptr;
+}
+
+void BakePreviewFeed::UpdateLevels(World& world) noexcept {
+    LightmapPreview* preview = IsActive() ? Find(&world) : nullptr;
+    if (preview == nullptr) {
+        return;
+    }
+
+    if (auto listed = SetLevels(world, *preview); !listed) {
+        End(&world, listed.Error());
+    }
+}
+
+void BakePreviewFeed::StopReceiving(World* world) noexcept {
+    if (!IsActive()) {
+        return;
+    }
+
+    isReceiving_ = false;
+    CloseReceiver();
+    if (LightmapPreview* preview = Find(world)) {
+        preview->ShowBars(false);
+    }
+}
+
+void BakePreviewFeed::CloseReceiver() noexcept {
+    receiver_.Close();
+    batch_ = BakePreviewBatch();
+    nextTile_ = 0;
+    volume_ = {};
 }
 
 void BakePreviewFeed::Update(World* world) noexcept {
@@ -140,13 +160,25 @@ void BakePreviewFeed::Update(World* world) noexcept {
         return;
     }
 
-    LightmapPreview* preview = Find(world);
-    if (preview == nullptr || cancel_.IsCancellationRequested()) {
+    if (cancel_->IsCancellationRequested()) {
         End(world);
         return;
     }
 
-    preview->SetHidden(isHidden_);
+    if (LevelLightingRegistry* registry = BakePreviewFeed_cpp::RegistryOf(world)) {
+        UpdateDisplay(*registry);
+    }
+
+    if (!isReceiving_) {
+        return;
+    }
+
+    LightmapPreview* preview = Find(world);
+    if (preview == nullptr) {
+        End(world);
+        return;
+    }
+
     preview->ShowBars(areBarsShown_);
     if (nextTile_ == batch_.tiles.Size()) {
         receiver_.Take(batch_);
@@ -163,12 +195,23 @@ void BakePreviewFeed::Update(World* world) noexcept {
         return;
     }
 
-    const LightmapPreviewDisplay& display = preview->Display();
-    status_.isShown = display.isShown;
-    status_.blockedEntries = display.blockedEntries;
     // 까닭은 렌더 장면이 이미 로그에 남겼다.
-    if (display.error != ErrorCode::None) {
-        End(world, display.error);
+    if (const ErrorCode error = preview->Display().error; error != ErrorCode::None) {
+        End(world, error);
+    }
+}
+
+void BakePreviewFeed::UpdateDisplay(LevelLightingRegistry& registry) noexcept {
+    // 앞의 시도가 남긴 것이 화면에 있을 수 있다. 함께 숨긴다.
+    LightmapPreview* shown = registry.Preview();
+    if (LightmapPreview* next = registry.NextPreview()) {
+        next->SetHidden(isHidden_);
+    }
+
+    status_.isShown = shown != nullptr && shown->Display().isShown;
+    status_.blockedEntries = shown != nullptr ? shown->Display().blockedEntries : 0;
+    if (shown != nullptr) {
+        shown->SetHidden(isHidden_);
     }
 }
 
@@ -243,9 +286,7 @@ void BakePreviewFeed::Finish(World* world, Span<const BakePublishLevelResult> pu
         }
     }
 
-    receiver_.Close();
-    batch_ = BakePreviewBatch();
-    nextTile_ = 0;
+    CloseReceiver();
     status_ = LightBakePreviewStatus{};
     world->GetSubsystem<LevelLightingRegistry>()->FinishPreview(levels.View());
 }
@@ -255,11 +296,8 @@ void BakePreviewFeed::End(World* world, ErrorCode error) noexcept {
         return;
     }
 
-    receiver_.Close();
-    cancel_.Cancel();
-    batch_ = BakePreviewBatch();
-    nextTile_ = 0;
-    volume_ = {};
+    CloseReceiver();
+    cancel_->Cancel();
     status_ = LightBakePreviewStatus{};
     status_.state = LightBakePreviewState::Stopped;
     status_.error = error;

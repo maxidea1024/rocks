@@ -143,6 +143,9 @@ private:
     struct Frame;
 
     Result<void> OpenShaders(ShaderSet& set) noexcept;
+    // 장치 자원이 없는 텍스처를 가진 벌을 비운다. 그 벌을 쓴 그래프가 실패한 것이다. 들이려고 하면
+    // 이번 그래프도 실패한다(RenderGraph::CanImport).
+    void DropLostSlots(const RenderGraph& graph, Context& context) noexcept;
     // 벌의 차례를 처음부터 센다. 지난 프레임의 벌은 1로 옮겨 계속 읽고, 남는 벌은 놓는다.
     void RestartSequence(Context& context, const SuperResolutionRetention& retention) noexcept;
     // 벌의 텍스처를 가져온다. 없거나 쓰지 않는 자리는 frame.black이다. names는 그래프 이름이다.

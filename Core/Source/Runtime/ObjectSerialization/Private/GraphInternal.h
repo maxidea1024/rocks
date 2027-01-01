@@ -13,6 +13,8 @@ namespace rocks::graph_detail {
 // × {Guid type, u32 outer, String name}, nodeCount × Bytes(Record)가 오며 남는 byte가 없다.
 inline constexpr uint8 Magic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
 inline constexpr uint32 FormatVersion = ObjectGraphFormatVersion;
+// 묶음 배열이 든 그래프의 버전이다.
+inline constexpr uint32 PackedFormatVersion = PackedObjectGraphFormatVersion;
 inline constexpr usize HeaderBytes = 24;
 // flags 비트다. BaseOuter는 NodeTable과만 쓰고 outer 0 노드의 Outer가 기준 Outer임을 뜻한다.
 inline constexpr uint32 NodeTableFlag = 1;
@@ -182,6 +184,25 @@ private:
 // 크기도 maxValueBytes라 같은 값이다). 1단계는 여기에 남은 원소 누계를 항목 수 한도로 더 건다.
 inline RecordListLimits ArrayLoadLimits(const ObjectGraphLimits& limits) noexcept {
     return detail::ArrayRecordListLimits(limits.maxValueBytes);
+}
+
+// 묶음 배열을 읽는 codec에 내줄 한도다(Docs/Design/PackedStructArray.ko.md 4.3절). 이관의 임시
+// Record와 모은 값은 값 한도와 남은 이관 보관 한도(migrationBytes) 안이고, 원소 수는 남은 원소
+// 누계(elements) 안이다.
+inline PackedDecodeSpace MakePackedDecodeSpace(Allocator& allocator,
+                                               const ObjectGraphLimits& limits,
+                                               usize migrationBytes, uint32 elements) noexcept {
+    PackedDecodeSpace space;
+    space.allocator = &allocator;
+    space.archive.maxTotalBytes =
+        limits.maxBytes < migrationBytes ? limits.maxBytes : migrationBytes;
+    space.archive.maxValueBytes = limits.maxValueBytes;
+    space.archive.maxWork = NumericLimits<uint64>::Max();
+    space.archive.maxOperations = NumericLimits<uint64>::Max();
+    space.maxFields = limits.maxTotalFields;
+    space.maxTotalBytes = limits.maxBytes;
+    space.maxElements = elements;
+    return space;
 }
 
 // ObjectHandle 전체(registry domain·slot·generation)를 키로 쓰는 해시다(저장 쪽 handle → local ID

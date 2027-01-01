@@ -627,4 +627,19 @@ ParticleSceneCase SpriteSceneCase() noexcept {
     return result;
 }
 
+bool AppendMaskedSceneSprite(render::RenderInstanceId object, render::RenderMaterialId material,
+                             const Vec3d& center, float size, ParticleSceneFrame& frame) noexcept {
+    Sprite sprite;
+    sprite.size = Vec2(size, size);
+    sprite.color = MaskedColor;
+    // 남는 반쪽은 u가 0.5 이상인 쪽이다.
+    sprite.pivot = Vec2(0.75f, 0.5f);
+    RenderParticleBatch batch;
+    batch.object = object;
+    batch.material = material;
+    batch.castShadow = true;
+    batch.sprite.worldOrigin = center;
+    return AppendBatch(frame, batch, Span<const Sprite>(&sprite, 1));
+}
+
 } // namespace sandbox

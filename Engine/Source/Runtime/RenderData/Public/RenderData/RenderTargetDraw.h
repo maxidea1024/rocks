@@ -70,10 +70,11 @@ struct RenderTargetDrawRequest {
     RenderTargetDrawTarget source;
     RenderMaterialId material;
     LinearColor color;
-    // 부른 때의 장면 시간이다(초 — ViewDesc의 time, realTime, deltaTime과 같다).
+    // 부른 때의 장면 시간이다(초 — ViewDesc의 time, realTime, deltaTime, realDeltaTime과 같다).
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
+    float realDeltaTime = 0.0f;
 };
 
 struct RenderTargetDrawList {

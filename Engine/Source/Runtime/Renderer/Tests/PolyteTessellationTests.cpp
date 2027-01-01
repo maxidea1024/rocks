@@ -456,6 +456,35 @@ TEST(Renderer_PolyteDisplacementRowFades) {
     CHECK(IsNear(PolyteDisplacementRangeOf(displacement).Reach(), 12.0f, 1.0e-6f));
 }
 
+// 여러 view가 줄 하나를 함께 쓸 때는 픽셀이 하나인 view의 값을 두고 셰이더가 두 깊이에 픽셀 수를
+// 곱한다(PolyteDisplacementInView, Docs/Design/Polyte 9.4절). view마다 만든 줄과 같아야 한다.
+TEST(Renderer_PolyteDisplacementRowScalesToView) {
+    const float fadeSizes[][2] = {{4.0f, 1.0f}, {0.5f, 1.0f}, {2.0f, 2.0f}, {0.0f, 0.0f}};
+    const float viewPixels[] = {0.02f, 1.0f, 37.5f, 1000.0f, 16384.0f};
+    for (const auto& sizes : fadeSizes) {
+        RenderMaterialDisplacement displacement;
+        displacement.magnitude = 8.0f;
+        displacement.center = 0.25f;
+        displacement.fadeStartSizePixels = sizes[0];
+        displacement.fadeEndSizePixels = sizes[1];
+        const PolyteDisplacementRow shared = MakePolyteDisplacementRow(displacement, 1.0f);
+        for (const float pixels : viewPixels) {
+            const PolyteDisplacementRow expected = MakePolyteDisplacementRow(displacement, pixels);
+            CHECK(shared.magnitude == expected.magnitude && shared.center == expected.center);
+            if (sizes[1] > 0.0f) {
+                CHECK(IsNear(shared.fadeStart * pixels / expected.fadeStart, 1.0, 1.0e-5));
+                CHECK(IsNear(shared.fadeEnd * pixels / expected.fadeEnd, 1.0, 1.0e-5));
+                continue;
+            }
+
+            // 약해지지 않는 변위는 픽셀 수를 곱해도 아주 멀고 유한하다.
+            CHECK(shared.fadeStart * pixels > 1.0e20f && shared.fadeEnd * pixels > 1.0e20f);
+            CHECK(math::IsFinite(shared.fadeStart * pixels));
+            CHECK(math::IsFinite(shared.fadeEnd * pixels));
+        }
+    }
+}
+
 // 밀린 자리에서 무게와 길이가 되돌아온다.
 TEST(Renderer_PolyteDisplacedPlaceInverts) {
     Random random(11);

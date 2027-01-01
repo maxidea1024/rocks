@@ -119,6 +119,6 @@ POSIX(macOS·Android)는 덤프가 없다. `CrashInfo.json`만 쓰고 이전 신
 ## 7. 시험
 
 - C++: `FoundationTests.exe --filter CrashReporting_`·`--filter Launch_`·`--filter ProcessCommandLine`, `EngineTests.exe --filter Engine_`.
-- 자식 프로세스 시험(C#): `Rocks.ToolTests native --native-executable <FoundationTests> ... --filter Native.Crash,Native.Launch,Native.Logger.Crash`. 크래시 probe(`--negative-control crash-<mode> <폴더>`)와 Launch 시험 실행 파일(`LaunchProbe`·`LaunchWindowedProbe`·`LaunchEmbeddedHost`)을 띄워 종료 코드·stderr·`CrashInfo.json`·덤프(cdb)를 단언한다. cdb(Windows Kits 10 Debuggers)가 필요하다(`ROCKS_CDB`로 경로 지정).
+- 자식 프로세스 시험(C#): `Rocks.ToolTests native --native-executable <FoundationTests> ... --filter Native.Crash,Native.Launch,Native.Logger.Crash`. 크래시 probe(`--negative-control crash-<mode> <폴더>`)와 Launch 시험 실행 파일(`LaunchProbe`·`LaunchWindowedProbe`·`LaunchEmbeddedHost`)을 띄워 종료 코드·stderr·`CrashInfo.json`·덤프(cdb)를 단언한다. cdb(Windows Kits 10 Debuggers)가 필요하다(`ROCKS_CDB`로 경로 지정). `/t:Test`는 그 타깃이 만드는 프로그램 목록(`--target-programs`)을 함께 넘기므로 `EditorTests`에서는 `Native.Launch.*`가 등록되지 않는다([빌드 타깃](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md) BS8d7).
 - Android는 C# 시험을 돌리지 않는다. 같은 probe를 adb로 직접 돌려 대조한다(설계 25절 LC7).
 - 실행하지 않은 환경(macOS·POSIX Asan·Android 실기기·Windows arm64)은 설계 24.2절에 있다.

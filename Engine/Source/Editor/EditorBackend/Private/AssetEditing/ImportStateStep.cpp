@@ -6,11 +6,18 @@
 namespace rocks::editor {
 
 ImportStateStep::ImportStateStep(Allocator& allocator, EditorPackageSet& set) noexcept
-    : set_(set), changes_(allocator), spare_(allocator), allocator_(allocator) {
+    : set_(set), changes_(allocator), spare_(allocator), newOutputs_(allocator),
+      withdrawnBefore_(allocator), allocator_(allocator) {
 }
 
-void ImportStateStep::Assign(Array<AssetImportStateChange>&& changes) noexcept {
-    changes_ = rocks::Move(changes);
+Result<void> ImportStateStep::KeepWithdrawn(Span<const WithdrawnPackage> packages) noexcept {
+    withdrawnBefore_.Clear();
+    return withdrawnBefore_.TryAppend(packages);
+}
+
+void ImportStateStep::Assign(AssetReimportOpenResult& result) noexcept {
+    changes_ = rocks::Move(result.states);
+    newOutputs_ = rocks::Move(result.newOutputs);
     redoSide_ = false;
 }
 
@@ -56,6 +63,16 @@ Result<void> ImportStateStep::Prepare() noexcept {
     return Result<void>::Success();
 }
 
+bool ImportStateStep::WasEdited(AssetId id) const noexcept {
+    for (const WithdrawnPackage& each : withdrawnBefore_) {
+        if (each.id == id) {
+            return each.edited;
+        }
+    }
+
+    return false;
+}
+
 Result<void> ImportStateStep::Apply(bool toRedoSide) noexcept {
     changed_ = 0;
     if (redoSide_ == toRedoSide) {
@@ -75,6 +92,12 @@ Result<void> ImportStateStep::Apply(bool toRedoSide) noexcept {
         (void)set_.SetImportState(change.id,
                                   rocks::Move(toRedoSide ? change.before : change.after));
         ++changed_;
+    }
+
+    // 기록부가 패키지의 dirty를 정한 뒤에 부른다. 그래서 여기서 정한 것이 남는다. 저장해서 파일이
+    // 생긴 것은 집합이 거절한다. 쓰이는지는 다음 SyncReferences가 정한다(값 단계가 아직 남았다).
+    for (const AssetId id : newOutputs_) {
+        (void)(toRedoSide ? set_.WithdrawUnsaved(id, WasEdited(id)) : set_.RestoreUnsaved(id));
     }
 
     spare_.Clear();

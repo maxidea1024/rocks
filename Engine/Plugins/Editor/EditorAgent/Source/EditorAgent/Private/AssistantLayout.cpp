@@ -120,6 +120,7 @@ AssistantLayout::AssistantLayout(Vec2 size, const Columns& columns,
         math::Max(0.0f, math::Min(FindWidth, columns.width - FindMargin * 2 - FindScrollBar));
     findLeft = columns.left + columns.width - findWidth - FindMargin - FindScrollBar;
     findTop = Top + FindMargin;
+    findRoom = heights.find > 0 ? FindMargin + heights.find : 0.0f;
     PlaceMentions(*this, height, heights);
 }
 

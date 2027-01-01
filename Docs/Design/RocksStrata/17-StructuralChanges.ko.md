@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 24(2026-12-29 — 17.8절 스냅샷 예산 256 MiB, 혼자서 넘은 Transaction을 버릴 때 Warning, Terrain 19.4절). 개정 23(2026-12-16 — 17.9절 일반 하위 객체 진입점, 세부는 40장 40.13절 SO1). 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
+상태: 개정 27(2027-01-01 — 17.11절 ST4c3a4). 개정 24(2026-12-29 — 17.8절 스냅샷 예산 256 MiB, 혼자서 넘은 Transaction을 버릴 때 Warning, Terrain 19.4절). 개정 23(2026-12-16 — 17.9절 일반 하위 객체 진입점, 세부는 40장 40.13절 SO1). 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -304,13 +304,25 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 배열이 아닌 struct 필드 하나가 강한 참조를 담은 경우다(예: `AnimationClip::additive`). 에셋을 통째로 기록하는 재임포트(MeshEditor 10.9절)의 선행이다.
 
-- **대상:** 최상위 필드가 struct 값 하나이고, 그 struct가 강한 참조를 담고, 멤버가 모두 ST4c3a2의 규칙을 지키고, 값 멤버를 무할당으로 맞바꿀 수 있어야 한다. weak 참조나 Registry 컨테이너를 담은 struct와 객체 밖 필드는 `Unsupported`다. 정적 배열 필드도 그대로 `Unsupported`다.
+- **대상:** 최상위 필드가 struct 값 하나이고, 그 struct가 강한 참조를 담고, 멤버가 모두 ST4c3a2의 규칙을 지키고, 값 멤버를 무할당으로 맞바꿀 수 있어야 한다. weak 참조를 담은 struct와 객체 밖 필드는 `Unsupported`다. 정적 배열 필드도 그대로 `Unsupported`다. 배열 멤버(ObjectRefArray·StructRefArray)는 ST4c3a4가 더한다.
 - **기록:** struct 사본 하나를 Registry의 객체 allocator로 만들고 멤버마다 복사한다. ST4c3a2의 원소 복사와 같은 함수다. NATIVE 멤버는 담지 않는다.
 - **자리 찾기:** 경로 실행기의 Detach에 내부 전용 출력(`PathRunner::BindPlace`)을 걸어 살아 있는 값의 주소를 얻는다. 값은 복사하지 않는다. 공개 경로 연산은 그대로 `NotCopyable`이다.
 - **적용:** 배열과 달리 블록을 바꿔 끼울 수 없으므로 멤버마다 맞바꾼다. 값 멤버는 무할당 교환, bit 멤버는 읽고 쓰기, 강한 참조는 같은 묶음 게시의 간선 교체다. 게시가 끝나면 사본이 적용 전 내용을 담는다. 게시 전에는 기록을 건드리지 않으므로 실패해도 되돌릴 것이 없다. NATIVE 멤버는 객체의 지금 값이 남는다.
 - **간선·재확인:** 자리마다 견준다. handle이 같은 자리는 선언하지 않고 대상이 죽어 있어도 받는다. 달라지는 자리의 새 대상은 생존과 기대 타입을 본다. 배열처럼 다중집합으로 견주지 않으므로, 죽은 대상이 다른 멤버로 옮겨 가는 적용은 실패한다.
 - **형식 대조:** struct 등록이 다르면(다시 적재됨) `TypeMismatch`, 다른 Registry의 기록이면 `InvalidArgument`다. 다시 묶기(`RebindUndoReferences`)도 struct 등록이 같을 때만 된다.
 - **참조자 찾기·끊기·교체:** `CollectStrongReferrers`가 모양 `Struct`를 낸다. 맞은 멤버나 필드가 Required면 `required`다. 끊기와 교체는 기록을 고쳐 적용하는 같은 길이라 따로 할 일이 없다. `RevertCut`은 `StructArray`처럼 변경 표지도 비교한다.
+
+**ST4c3a4 — 코어: struct 필드가 담은 참조 배열 기록(개정 27)**
+
+struct 필드의 멤버가 `ObjectRefArray<T>`나 `StructRefArray<S>`인 경우다(예: 메시의 `assembly`가 담은 `MeshAssembly::parts`). ST4c3a3은 이 struct를 받지 않았다. 그래서 그 필드가 있는 객체는 통째로 기록할 수 없었고(`RecordObject`), 메시의 이름 바꾸기처럼 객체를 통째로 기록하는 편집이 거절됐다. UE `FTransaction`은 객체 전체를 직렬화하므로 이런 제한이 없다.
+
+- **대상:** ST4c3a3의 struct가 담은 `ObjectRefArray<T>` 멤버와, 원소가 ST4c3a2의 규칙을 지키는 `StructRefArray<S>` 멤버다. 중첩 struct 안의 것도 같다. `ObjectRefMap` 멤버를 담은 struct는 그대로 `Unsupported`다(키 형식을 모르고 복사할 연산이 없다). 받지 않는 멤버가 하나라도 있으면 일부만 기록하지 않고 필드 전체를 거절한다.
+- **기록:** 사본 struct의 같은 배열 멤버에 handle과 원소를 복사한다. handle은 값일 뿐이다(GC root도 간선도 아니다). 원소의 NATIVE 멤버는 ST4c3a2처럼 담지 않는다. 되살린 원소의 NATIVE 멤버는 기본값이다.
+- **적용:** 배열 객체는 제자리에 두고 버퍼(원소 블록·색인·크기·용량)만 맞바꾼다. 할당하지 않는다. 게시가 끝나면 사본의 배열이 적용 전 원소를 담으므로 같은 기록을 다시 적용하면 redo다. 원소 주소는 무효가 된다.
+- **간선·재확인:** 배열 멤버마다 옛·새 handle의 다중집합 차이를 선언한다(ST4c3a2와 같은 규칙). 원소가 자리를 옮겨도 그대로 남는 대상은 죽어 있어도 받는다. 새로 들어오는 죽은 대상은 `StaleHandle`, 기대 타입이 아니면 `TypeMismatch`다. 다른 멤버의 배열에서 옮겨 오는 것은 새로 들어오는 것으로 본다.
+- **형식 대조:** ST4c3a3과 같다. 배열의 allocator가 사본과 다르면 `InvalidArgument`다.
+- **참조자 찾기·끊기·교체:** 배열 안 간선도 모양 `Struct`의 간선 수에 든다. 전에는 모양 `None`으로 남아 강제 끊기와 교체가 거절됐다.
+- 시험: `UndoStructArray_*`(왕복·원소 수 변화·빈 배열, GC, 죽은 대상, 기대 타입, 다른 Registry, 참조 교체, 할당 실패, `ObjectRefMap` 거절), EditorTests `NameReplacer_ChangesSharedMaterialsOnce`.
 
 **ST4c3b — EditorBackend: 참조 기록·순번·봉인**
 
@@ -502,6 +514,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 27 | 2027-01-01 | 17.11절 ST4c3a4: struct 필드가 담은 `ObjectRefArray`·`StructRefArray`의 undo 기록. 참조 끊기·교체도 그 배열 안 참조를 처리한다. 메시의 `assembly` 필드(Polyte PY15e)가 있는 객체를 통째로 기록하지 못하던 문제의 수정 |
 | 26 | 2026-12-25 | 17.6절: 열린 Transaction이 새로 만든 객체를 묻는 `StructuralStep::CreatedObjects`와 `TransactionHistory::AppendCreated`(지형 TN15a3c) |
 | 25 | 2026-12-23 | 17.11절 ST4c3a3: 강한 참조를 담은 struct 필드 하나의 undo 기록(사본 하나, 적용은 멤버마다 교환). 참조 끊기·교체도 struct 안 참조를 처리한다. MeshEditor MX2d2b의 선행 |
 | 24 | 2026-12-22 | 17.11절 ST4c3a2: `StructRefArray` 필드의 undo 기록(원소 블록을 멤버마다 복사, 적용은 블록 소유 교환). 참조 끊기·교체도 원소 안 참조를 처리한다. MeshEditor MX2b1 머티리얼 슬롯 편집의 선행 |

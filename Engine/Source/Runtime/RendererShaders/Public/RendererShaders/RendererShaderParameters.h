@@ -277,6 +277,12 @@ struct alignas(16) ForwardLightResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaTranslucency;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaWorldProbeTable;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
+    // 가상 그림자의 페이지 표와 그 끝에 이어진 맵 자료, 그리고 깊이의
+    // 풀이다(Docs/Design/VirtualShadows 8.3절). 가상 그림자를 읽는 조명·반투명·물·안개·구름만
+    // 읽는다. 쓰지 않는 화면은 맵 하나보다 작은 버퍼와 1×1 풀이고, 풀에 그리지 않는 형식은 읽지
+    // 않는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowPages;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
 };
 
 // rect light atlas 채우기·필터 PS의 draw 상수다(64 byte, Renderer 32.14.5절 RS9e2c — 셰이더는
@@ -407,6 +413,9 @@ struct alignas(16) ShadowDepthConstants {
     // 정점 셰이더가 쓰는 카메라 위치다. 수가 0이면 거리로 버리지 않는다. 크기는
     // MaxShadowCullCameras다.
     shader::ShaderFloat4 shadowCullCameras[4];
+    // 가상 그림자의 풀에 그리면 (1, 보이는 목록의 창이 시작하는 word, 0,
+    // 0)이다(Docs/Design/VirtualShadows 5.6절). 이때 위의 값은 읽지 않는다.
+    shader::ShaderUint4 shadowPool;
 };
 
 // VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —
@@ -495,6 +504,11 @@ struct alignas(16) VolumetricCloudConstants {
     // 데이터의 광원 데이터 float4 위치, 거리 fade 배율, 거리 fade 오프셋, 켬 1·0)이다. 렌더러
     // 그림자 frame이 채운다(끄면 0).
     shader::ShaderFloat4 cloudOpaqueShadow;
+    // 가상 그림자로 읽을 때 표본 위치에 더하는 값(cm, w는 0)이다: 단계를 고르는 점, 투영하는
+    // 점(Docs/Design/VirtualShadows 8.4절). 지금 화면의 구름은 둘 다 0이다. 하늘빛 capture의 구름은
+    // capture의 위치에서 재므로 화면의 카메라와 지난 맵 자료의 카메라까지의 차이다.
+    shader::ShaderFloat4 cloudOpaqueShadowLevelOffset;
+    shader::ShaderFloat4 cloudOpaqueShadowMapOffset;
     // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
     // 대기가 없거나 표면 AP 마커가 꺼졌으면(SkyAerialPerspectiveOnSurfaces 거짓) 셰이더가 AP를 읽지
     // 않는다.
@@ -575,6 +589,9 @@ struct alignas(16) CloudShadowSamplingConstants {
     // 끄면 0이고 렌더러가 view 그림자를 만든 뒤 채운다(셰이더 Lighting/AtmosphereOpaqueShadow.rsh).
     shader::ShaderFloat4 skyOpaqueShadow0;
     shader::ShaderFloat4 skyOpaqueShadow1;
+    // 대기의 표본 위치에서 가상 그림자의 맵 자료를 잰 카메라까지의 차이(cm, w는 0)다. 화면의 표를
+    // 만들기 전에 도는 대기 LUT만 0이 아니다(Docs/Design/VirtualShadows 8.4절).
+    shader::ShaderFloat4 skyOpaqueShadowMapOffset;
 };
 
 // 구름 sky AO 맵을 읽는 쪽 상수 slot `CloudSkyAoSampling`이다(Renderer 44.5e절 VC5b — view마다 블록
@@ -2616,6 +2633,9 @@ struct alignas(16) SkyAtmosphereLutParameters {
     // atlas(Load)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
     GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 페이지 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> opaqueShadowPages;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> opaqueShadowPool;
 };
 
 // sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
@@ -2719,6 +2739,9 @@ struct alignas(16) SkyAtmospherePassParameters {
     // skyOpaqueShadow0·1)가 읽는 view 광원 데이터와 그림자 atlas다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
     GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 페이지 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> opaqueShadowPages;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> opaqueShadowPool;
 };
 
 // 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -2735,6 +2758,9 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
     GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 페이지 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> opaqueShadowPages;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> opaqueShadowPool;
 };
 
 // 구름 위 고품질 공중 원근 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입
@@ -2753,6 +2779,9 @@ struct alignas(16) VolumetricCloudAerialPerspectiveParameters {
     // 대기 광원의 불투명 그림자(53.6절)가 읽는 view 광원 데이터와 그림자 atlas다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> opaqueShadowLightData;
     GraphTextureParameter<shader::ShaderTexture2D<float>> opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 페이지 표와 풀이다(Docs/Design/VirtualShadows 8.8절).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> opaqueShadowPages;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> opaqueShadowPool;
 };
 
 // 구름 위 안개 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입 VolumetricCloudFogPixel, 공유 slot

@@ -79,7 +79,7 @@ Result<void> AssistantPlanCard::Refresh(const AgentChat& chat) noexcept {
 
         auto text = parts.Paragraph(Text::FromValue(step.text.View()),
                                     isActive ? AssistantStyle::Strong() : AssistantStyle::Body(),
-                                    isDone ? AssistantStyle::Dim()
+                                    isDone ? AssistantStyle::Faint()
                                            : ui::ColorRef{ui::ColorSource::Foreground});
         parts.AddBeside(row, mark, AssistantStyle::IconSize, text);
         parts.Add(row, text, ui::Fill(1));

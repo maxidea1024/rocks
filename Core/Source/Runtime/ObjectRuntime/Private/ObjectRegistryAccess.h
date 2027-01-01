@@ -13,7 +13,8 @@ struct RegistryWorkCounters {
     uint64 reclaimProbes = 0;  // 회수 대상 목록에서 본 슬롯 수(회수한 것과 지연으로 분류한 것)
 };
 
-// ObjectRegistry 내부 계수를 읽는 시험 통로다(friend). 제품 코드는 쓰지 않는다.
+// ObjectRegistry 내부에 닿는 통로다(friend). 계수와 저장소 시작은 시험만 읽는다. Batch 함수는
+// undo의 struct 기록(UndoStructElements.cpp)이 묶음 게시 구간 안에서 쓴다.
 struct ObjectRegistryAccess {
     static RegistryWorkCounters WorkCounters(const ObjectRegistry& registry) noexcept {
         platform::LockGuard lock(registry.gate_);
@@ -31,6 +32,25 @@ struct ObjectRegistryAccess {
     static uptr RecordedStorageStart(const ObjectRegistry& registry, ObjectHandle handle) noexcept {
         platform::LockGuard lock(registry.gate_);
         return reinterpret_cast<uptr>(registry.ColdOf(*registry.FindSlot(handle)).storage);
+    }
+
+    // 구간 owner의 컨테이너에서 빠지는 간선 하나를 적는다.
+    static void NoteBatchRemoved(ObjectRegistry& registry, ObjectHandle removed) noexcept {
+        registry.NoteBatchRemoved(removed);
+    }
+
+    // 구간 owner의 컨테이너에 들어가는 간선 하나를 게시한다. retained는 옛 내용이 쥐고 있던
+    // 대상인지다(그런 대상은 죽어 있어도 받는다).
+    static void PublishBatchTarget(ObjectRegistry& registry, ObjectHandle& value,
+                                   bool (*retained)(const void*, ObjectHandle) noexcept,
+                                   const void* state) noexcept {
+        registry.PublishBatchTarget(value, nullptr, retained, state);
+    }
+
+    // live의 원소 버퍼를 recorded와 맞바꾼다(기대 타입은 준비가 이미 보았다).
+    static void SwapBatchArray(ObjectRegistry& registry, ObjectRefArrayStorage& live,
+                               ObjectRefArrayStorage& recorded) noexcept {
+        registry.PublishBatchArray(live, recorded, nullptr);
     }
 };
 

@@ -1,9 +1,11 @@
 #include "MeshCookPolyte.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Math/MathUtility.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -11,6 +13,7 @@
 #include <MeshTools/StaticMeshCook.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
+#include <PolyteBuild/PolyteAssembly.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <PolyteData/PolytePageView.h>
 
@@ -24,7 +27,7 @@ namespace mesh_cook_polyte {
 
 constexpr LogCategory LogPolyteCook{"MeshCookPolyte"};
 // 너겟 머리의 형식 버전이다(배치가 바뀌면 올린다).
-constexpr uint32 PolyteHeaderVersion = 6;
+constexpr uint32 PolyteHeaderVersion = 8;
 // 이보다 오래 걸린 빌드를 로그에 남긴다.
 constexpr uint64 PolyteSlowBuildNs = 1'000'000'000;
 // 변위를 끝까지 나누지 못한 경고의 setting이다(앞 번호는 MeshDisplacementInput.cpp가 쓴다).
@@ -58,6 +61,9 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     to.nodeCount = from.nodeCount;
     to.nodeBoneWordCount = from.nodeBoneWordCount;
     to.boneCount = from.boneCount;
+    to.subtreeCount = from.subtreeCount;
+    to.attachmentCount = from.attachmentCount;
+    to.influenceRowCount = from.influenceRowCount;
     to.hierarchyDepth = from.hierarchyDepth;
     to.clusterCount = from.clusterCount;
     to.voxelClusterCount = from.voxelClusterCount;
@@ -69,8 +75,8 @@ Result<void> CopyShape(const MeshPolyte& from, MeshPolyte& to) noexcept {
     return to.uvDensities.TryAppend(from.uvDensities.View());
 }
 
-// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, shape의 수들과 UV 밀도, page마다 byte
-// 수, 대체 메시가 있는지와 그 배치다.
+// 머리: 버전, 까닭, 루트 cluster 수, 민 메시인지와 그 bounds, 조립 메시와 대체 메시의 경고, shape의
+// 수들과 UV 밀도, page마다 byte 수, 대체 메시가 있는지와 그 배치다.
 Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) noexcept {
     out.Clear();
     ByteWriter writer(out);
@@ -81,6 +87,15 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU8(cooked.displaced ? 1 : 0);
     writer.WriteU8(cooked.displacementTruncated ? 1 : 0);
     PutHeaderBounds(writer, cooked.displacedBox, cooked.displacedRadius);
+    writer.WriteU8(cooked.keptSmallParts ? 1 : 0);
+    writer.WriteU32LE(cooked.limitedFallbackTriangles);
+    writer.WriteU8(cooked.lostFallback ? 1 : 0);
+    writer.WriteU32LE(static_cast<uint32>(cooked.unmergedParts.Size()));
+    for (const MeshUnmergedPart& part : cooked.unmergedParts) {
+        writer.WriteU32LE(part.part);
+        writer.WriteU32LE(part.attachments);
+    }
+
     writer.WriteU32LE(static_cast<uint32>(shape.positionPrecision));
     writer.WriteU32LE(shape.normalBits);
     writer.WriteU32LE(shape.tangentBits);
@@ -95,6 +110,9 @@ Result<void> WritePolyteHeader(const CookedPolyte& cooked, Array<uint8>& out) no
     writer.WriteU32LE(shape.nodeCount);
     writer.WriteU32LE(shape.nodeBoneWordCount);
     writer.WriteU32LE(shape.boneCount);
+    writer.WriteU32LE(shape.subtreeCount);
+    writer.WriteU32LE(shape.attachmentCount);
+    writer.WriteU32LE(shape.influenceRowCount);
     writer.WriteU32LE(shape.hierarchyDepth);
     writer.WriteU32LE(shape.clusterCount);
     writer.WriteU32LE(shape.voxelClusterCount);
@@ -132,12 +150,32 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     ByteReader reader(bytes);
     bool valid = reader.ReadU32LE() == PolyteHeaderVersion;
     const uint8 issue = reader.ReadU8();
-    valid = valid && issue <= static_cast<uint8>(PolyteCookIssue::PositionRange);
+    valid = valid && issue <= static_cast<uint8>(PolyteCookIssue::TooDeep);
     out.issue = static_cast<PolyteCookIssue>(issue);
     out.rootClusters = reader.ReadU32LE();
     out.displaced = ReadFlag(reader, valid);
     out.displacementTruncated = ReadFlag(reader, valid);
     ReadHeaderBounds(reader, out.displacedBox, out.displacedRadius);
+    out.keptSmallParts = ReadFlag(reader, valid);
+    out.limitedFallbackTriangles = reader.ReadU32LE();
+    out.lostFallback = ReadFlag(reader, valid);
+    const uint32 unmerged = reader.ReadU32LE();
+    if (!valid || reader.Failed() ||
+        reader.Remaining() < uint64{unmerged} * sizeof(MeshUnmergedPart)) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reserved = out.unmergedParts.TryReserve(unmerged); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (uint32 index = 0; index < unmerged; ++index) {
+        MeshUnmergedPart part;
+        part.part = reader.ReadU32LE();
+        part.attachments = reader.ReadU32LE();
+        (void)out.unmergedParts.TryPushBack(part);
+    }
+
     MeshPolyte& shape = out.shape;
     shape.positionPrecision = static_cast<int32>(reader.ReadU32LE());
     shape.normalBits = reader.ReadU32LE();
@@ -153,6 +191,9 @@ Result<bool> ReadPolyteHeader(Span<const uint8> bytes, CookedPolyte& out) noexce
     shape.nodeCount = reader.ReadU32LE();
     shape.nodeBoneWordCount = reader.ReadU32LE();
     shape.boneCount = reader.ReadU32LE();
+    shape.subtreeCount = reader.ReadU32LE();
+    shape.attachmentCount = reader.ReadU32LE();
+    shape.influenceRowCount = reader.ReadU32LE();
     shape.hierarchyDepth = reader.ReadU32LE();
     shape.clusterCount = reader.ReadU32LE();
     shape.voxelClusterCount = reader.ReadU32LE();
@@ -239,7 +280,7 @@ bool ValidPages(const CookedPolyte& cooked, const PolyteTablesView& tables) noex
 
         auto opened = PolytePageView::Open(
             cooked.pageWords.View().Slice(static_cast<usize>(first), static_cast<usize>(words)),
-            cooked.shape.sectionCount, cooked.shape.boneCount);
+            cooked.shape.sectionCount, cooked.shape.boneCount, cooked.shape.IsAssembly());
         if (!opened || opened.Value().ClusterCount() != tables.Page(page).clusterCount) {
             return false;
         }
@@ -415,6 +456,63 @@ void LogBuild(const CookContext& context, const CookedPolyte& cooked, const Mesh
               built.hasFallback ? built.fallback.indices.Size() / 3 : 0);
 }
 
+// 조립 메시의 경고다(11.3절).
+Result<void> WarnAssembly(const CookContext& context, const CookedPolyte& cooked) noexcept {
+    for (const MeshUnmergedPart& part : cooked.unmergedParts) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: {Attachments} attachments of part {Part} stay at the root of the "
+                     "part and do not merge into coarser levels. A distant view draws all of them",
+                     context.entry->path.View(), part.attachments, part.part);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteAssemblyPart, part.part);
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.keptSmallParts) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: the parts of {Triangles} or fewer triangles add up to more than "
+                     "{Limit} triangles. Group them into larger parts",
+                     context.entry->path.View(), PolyteBakedPartTriangles, PolyteMaxBakedTriangles);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteAssemblyPart,
+                                   NumericLimits<uint32>::Max());
+            !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 대체 메시를 설정대로 만들지 못했다는 경고다(3.5절). 값은 남긴 비율(%)이고, 0이면 비어서 원본을
+// 쓴다.
+Result<void> WarnFallback(const CookContext& context, const CookedPolyte& cooked) noexcept {
+    if (cooked.lostFallback) {
+        Log::Warning(LogPolyteCook,
+                     "{Path}: no triangle of the fallback mesh is left after the reduction. LOD 0 "
+                     "keeps all {Triangles} triangles of the source. Raise the fallback target",
+                     context.entry->path.View(), cooked.shape.triangleCount);
+        if (auto warned = CookWarn(context, AssetDiagnosticCode::PolyteFallbackLimited, 0);
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.limitedFallbackTriangles == 0) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogPolyteCook,
+                 "{Path}: the fallback mesh keeps {Kept} of {Triangles} triangles, fewer than the "
+                 "settings ask for",
+                 context.entry->path.View(), cooked.limitedFallbackTriangles,
+                 cooked.shape.triangleCount);
+    const uint64 percent = uint64{cooked.limitedFallbackTriangles} * 100 /
+                           math::Max(cooked.shape.triangleCount, uint32{1});
+    return CookWarn(context, AssetDiagnosticCode::PolyteFallbackLimited,
+                    static_cast<uint32>(percent));
+}
+
 Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexcept {
     Result<void> warned = Result<void>::Success();
     switch (cooked.issue) {
@@ -426,6 +524,9 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
         break;
     case PolyteCookIssue::PositionRange:
         warned = CookWarn(context, AssetDiagnosticCode::PolyteTooLarge, 1);
+        break;
+    case PolyteCookIssue::TooDeep:
+        warned = CookWarn(context, AssetDiagnosticCode::PolyteTooLarge, 2);
         break;
     case PolyteCookIssue::None:
     case PolyteCookIssue::Empty:
@@ -439,6 +540,14 @@ Result<void> Warn(const CookContext& context, const CookedPolyte& cooked) noexce
     if (warned && cooked.displacementTruncated) {
         warned = CookWarn(context, AssetDiagnosticCode::PolyteDisplacement,
                           TruncatedDisplacementWarning);
+    }
+
+    if (warned) {
+        warned = WarnAssembly(context, cooked);
+    }
+
+    if (warned) {
+        warned = WarnFallback(context, cooked);
     }
 
     return warned ? Result<void>::Success()
@@ -469,6 +578,10 @@ void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& sett
     writer.WriteF32(settings.keepPercentTriangles);
     writer.WriteF32(settings.trimRelativeError);
     writer.WriteF32(settings.maxEdgeLengthFactor);
+    WriteVoxelKey(writer, settings);
+}
+
+void WriteVoxelKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept {
     const PolyteVoxelSettings voxels = MeshVoxelSettings(settings);
     if (voxels.enabled) {
         writer.WriteU32(voxels.level);
@@ -489,8 +602,7 @@ Result<void> CheckPolyteSettings(const CookContext& context,
     Log::Error(mesh_cook_polyte::LogPolyteCook,
                "{Path} cannot be voxelized: voxelLevel ({Level}), numRays ({Rays}) and rayBackUp "
                "({BackUp}) must be finite and not negative",
-               context.entry->path.View(), settings.voxelLevel, settings.numRays,
-               settings.rayBackUp);
+               CookEntryPath(context), settings.voxelLevel, settings.numRays, settings.rayBackUp);
     return CookFail(context, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument);
 }
 
@@ -514,17 +626,26 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.nodeCount = counts.nodes;
     shape.nodeBoneWordCount = counts.nodeBoneWords;
     shape.boneCount = counts.bones;
+    shape.subtreeCount = counts.subtrees;
+    shape.attachmentCount = counts.attachments;
+    shape.influenceRowCount = counts.influenceRows;
     shape.hierarchyDepth = encoded.hierarchyDepth;
     shape.clusterCount = encoded.clusterCount;
     shape.voxelClusterCount = encoded.voxelClusterCount;
     shape.brickCount = encoded.brickCount;
     shape.voxelCount = encoded.voxelCount;
-    shape.triangleCount = built.leafTriangles;
+    // 통계다. 붙임을 센 수는 32 bit를 넘을 수 있다.
+    shape.triangleCount =
+        static_cast<uint32>(math::Min<uint64>(built.leafTriangles, NumericLimits<uint32>::Max()));
     shape.fallbackError = built.fallbackError;
     shape.uvDensities = Move(built.uvDensities);
     out.rootClusters = built.rootClusters;
     out.displaced = built.displaced;
     out.displacementTruncated = built.displacementTruncated;
+    out.keptSmallParts = built.keptSmallParts;
+    out.limitedFallbackTriangles = built.limitedFallbackTriangles;
+    out.lostFallback = built.lostFallback;
+    out.unmergedParts = Move(built.unmergedParts);
     out.displacedBox = Box<double>(built.displacedBounds.boxMin, built.displacedBounds.boxMax);
     out.displacedRadius = built.displacedBounds.sphereRadius;
     if (auto appended = AppendPolyteTables(encoded, out.tables); !appended) {

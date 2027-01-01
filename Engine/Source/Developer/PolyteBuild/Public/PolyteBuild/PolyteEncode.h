@@ -12,14 +12,14 @@ namespace rocks {
 
 // page와 표의 배치 판이다(Engine/Shaders/Shared/PolyteLayout.h의 PolyteLayoutVersion과 같다). 쿠킹
 // 캐시의 키에 넣는다.
-inline constexpr uint32 PolytePageLayoutVersion = 3;
+inline constexpr uint32 PolytePageLayoutVersion = 4;
 
 // positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
 inline constexpr int32 PolyteAutoPositionPrecision = NumericLimits<int32>::Min();
 
 struct PolyteEncodeSettings {
     // 위치 격자의 간격이 2^-positionPrecision cm다. −20–43으로 자르고, 한 cluster가 축마다 21 bit에
-    // 들지 않으면 낮춘다.
+    // 들지 않으면 낮춘다. 조립 메시의 부품은 가장 크게 놓인 배율만큼 더 촘촘한 격자를 따로 쓴다.
     int32 positionPrecision = PolyteAutoPositionPrecision;
     // 법선 축마다의 bit 수(2–15)와 tangent 각의 bit 수(1–12)다. 음수면 8과 7이다.
     int32 normalPrecision = -1;
@@ -53,7 +53,8 @@ struct PolyteEncodedMesh {
     explicit PolyteEncodedMesh(Allocator& allocator) noexcept
         : pageWords(allocator), pages(allocator), pageDependencies(allocator), parts(allocator),
           groups(allocator), groupParents(allocator), hierarchyWords(allocator),
-          nodeBones(allocator) {
+          nodeBones(allocator), subtrees(allocator), attachments(allocator),
+          attachmentWords(allocator) {
     }
 
     Span<const uint32> PageWords(const PolyteEncodedPage& page) const noexcept {
@@ -61,6 +62,7 @@ struct PolyteEncodedMesh {
     }
 
     PolyteVertexFormat format;
+    // 바탕 메시와 거친 단계의 것이다. 부품은 cluster 머리에 자기 값을 적는다.
     int32 positionPrecision = 0;
     uint32 normalBits = 0;
     uint32 tangentBits = 0;
@@ -78,7 +80,13 @@ struct PolyteEncodedMesh {
     Array<uint32> hierarchyWords;
     // 노드 칸의 본 목록이다(word마다 본 둘 — 8.3절).
     Array<uint32> nodeBones;
-    // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다.
+    // 조립 메시의 부품마다의 노드 트리다(11장).
+    Array<PolyteSubtreeRecord> subtrees;
+    // 적은 차례의 붙임마다 PolyteDag::attachments의 번호다. 노드에서 만나는 차례로 다시 매긴다.
+    Array<uint32> attachments;
+    // 붙임 표다(PolyteAttachmentTable.h).
+    Array<uint32> attachmentWords;
+    // 뿌리에서 붙임을 지나 가장 깊은 잎 칸까지의 노드 수다.
     uint32 hierarchyDepth = 0;
     uint32 clusterCount = 0;
     // clusterCount 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다.
@@ -94,7 +102,9 @@ enum class PolyteEncodeIssue : uint8 {
     // page나 계층 노드가 65536개를 넘는다.
     TooLarge,
     // 가장 낮은 정밀도에서도 위치가 격자에 들지 않는다.
-    PositionRange
+    PositionRange,
+    // 붙임을 지난 노드의 깊이가 PolyteMaxHierarchyDepth를 넘는다.
+    TooDeep
 };
 
 // 계층을 인코딩한다. 같은 입력은 스레드 수와 기계에 관계없이 같은 결과다. out의 앞 내용은 버린다.
@@ -107,7 +117,7 @@ enum class PolyteEncodeIssue : uint8 {
 //   }
 //
 // 오류: 할당 실패, 빈 계층이면 InvalidArgument, issue가 TooLarge면 CapacityExceeded,
-// PositionRange면 Overflow다.
+// PositionRange면 Overflow, TooDeep이면 Unsupported다.
 ROCKS_POLYTEBUILD_API Result<void> EncodePolyteDag(const PolyteDag& dag,
                                                    const PolyteEncodeSettings& settings,
                                                    PolyteEncodedMesh& out,

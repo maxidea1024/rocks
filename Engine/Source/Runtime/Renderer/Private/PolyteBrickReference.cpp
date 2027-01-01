@@ -53,8 +53,11 @@ Result<BrickReference> BrickReference::Open(const Placement& placement, const Po
     }
 
     SkinMatrix bone;
-    const bool moves = placement.pose.Moves() && cluster.influences != 0;
-    if (moves) {
+    const bool attached = placement.attachment != nullptr;
+    const bool moves = attached || (placement.pose.Moves() && cluster.influences != 0);
+    if (attached) {
+        bone = *placement.attachment;
+    } else if (moves) {
         const uint32 number = page.Influence(cluster, index, 0).bone;
         if (number >= placement.pose.BoneCount()) {
             return Out::Failure(ErrorCode::CorruptData);

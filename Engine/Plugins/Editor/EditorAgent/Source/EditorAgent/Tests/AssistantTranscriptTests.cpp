@@ -313,6 +313,31 @@ TEST(AssistantTranscript_KeepsThePlaceWhenTheLookChanges) {
     CHECK(step > 0 && step < ViewSize.y - CoveredTop - CoveredBottom);
 }
 
+// 찾기 칸을 열면 맨 위의 글이 칸 밑으로 내려오고, 닫으면 돌아간다. 막대의 길은 그대로다.
+TEST(AssistantTranscript_MovesOutFromUnderTheFindBar) {
+    constexpr float FindRoom = 41;
+    TranscriptScene scene;
+    REQUIRE(TranscriptScene::Talk(scene.chat, 40));
+    scene.DrawGlass();
+    scene.transcript->ScrollToStart();
+    scene.DrawGlass();
+    REQUIRE(scene.transcript->BlockAt(0) != nullptr);
+    const float start = TranscriptScene::Top(*scene.transcript->BlockAt(0));
+    const Vec4 padding = scene.List().GetScrollbarPadding();
+
+    scene.transcript->SetInsets(CoveredTop, CoveredBottom, FindRoom);
+    scene.Draw();
+    scene.Draw();
+    REQUIRE(scene.transcript->BlockAt(0) != nullptr);
+    CHECK(IsNear(TranscriptScene::Top(*scene.transcript->BlockAt(0)), start + FindRoom));
+    CHECK(scene.List().GetScrollbarPadding() == padding);
+
+    scene.DrawGlass();
+    scene.DrawGlass();
+    REQUIRE(scene.transcript->BlockAt(0) != nullptr);
+    CHECK(IsNear(TranscriptScene::Top(*scene.transcript->BlockAt(0)), start));
+}
+
 // 찾은 말은 떠 있는 것에 가려지지 않은 자리에 보인다.
 TEST(AssistantTranscript_FindsClearOfWhatFloats) {
     TranscriptScene scene;

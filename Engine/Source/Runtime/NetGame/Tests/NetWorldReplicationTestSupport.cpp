@@ -47,7 +47,8 @@ GameLogCounter::GameLogCounter(Allocator& allocator) noexcept : logs_(allocator,
 
 Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
-    if (ours && event.level == LogLevel::Warning && !expectedText.IsEmpty() &&
+    const bool isProblem = event.level == LogLevel::Warning || event.level == LogLevel::Error;
+    if (ours && isProblem && !expectedText.IsEmpty() &&
         event.message.Contains(expectedText, StringComparison::CaseSensitive)) {
         ++expected;
         Keep(event.message, lastExpected);
@@ -108,13 +109,13 @@ WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, All
 }
 
 void WorldTypeSet::Hold(Result<TypeRegistrationToken> token) noexcept {
-    REQUIRE((token && !late_));
-    late_ = token.Value();
+    REQUIRE((token && lateCount_ < MaxLate));
+    late_[lateCount_++] = token.Value();
 }
 
 WorldTypeSet::~WorldTypeSet() {
-    if (late_) {
-        CHECK(types_.Unregister(*late_));
+    while (lateCount_ != 0) {
+        CHECK(types_.Unregister(*late_[--lateCount_]));
     }
 
     CHECK(modules_.Unregister());

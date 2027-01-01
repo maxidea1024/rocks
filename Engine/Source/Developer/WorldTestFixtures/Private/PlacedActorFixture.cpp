@@ -11,6 +11,8 @@ namespace {
 struct PlacementHooks {
     PlacedRoot::MovedHook moved = nullptr;
     void* movedUser = nullptr;
+    PlacedArm::SocketHook socket = nullptr;
+    void* socketUser = nullptr;
     PlacedMount::AwakeHook mount = nullptr;
     void* mountUser = nullptr;
     PlacedMount::RegisterHook mountRegister = nullptr;
@@ -44,6 +46,11 @@ Transform PlacedArm::Grip() noexcept {
                      Vec3d::One());
 }
 
+void PlacedArm::SetSocketHook(SocketHook hook, void* user) noexcept {
+    placementHooks.socket = hook;
+    placementHooks.socketUser = user;
+}
+
 bool PlacedArm::HasSocket(StringView socket) const noexcept {
     return socket == StringView("Grip");
 }
@@ -52,6 +59,10 @@ Result<Transform> PlacedArm::GetSocketTransform(StringView socket,
                                                 TransformSpace space) const noexcept {
     if (!HasSocket(socket)) {
         return SceneComponent::GetSocketTransform(socket, space);
+    }
+
+    if (placementHooks.socket != nullptr) {
+        placementHooks.socket(*this, placementHooks.socketUser);
     }
 
     if (space == TransformSpace::Component) {

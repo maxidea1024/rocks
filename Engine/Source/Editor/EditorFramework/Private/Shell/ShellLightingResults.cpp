@@ -30,10 +30,18 @@ constexpr TextLiteral BuildingText =
 constexpr TextLiteral ShowText = Loc("Shell.MessageLog.LightingShow", "Go to Object or Asset");
 constexpr TextLiteral StoppedText =
     Loc("Shell.Lighting.Stopped", "The lighting build stopped ({Error}). See the Output Log.");
+constexpr TextLiteral UnreadableText =
+    Loc("Shell.Lighting.Unreadable",
+        "The edited level could not be read ({Error}). The build tries again by itself.");
 constexpr TextLiteral StaleLevelText =
     Loc("Shell.Lighting.StaleLevel",
         "The baked lighting of this level does not match the current scene. Build it again.");
 constexpr usize NameBytes = 128;
+
+// 보이는 차례다.
+constexpr IgnisDiagnosticSeverity SeverityOrder[] = {IgnisDiagnosticSeverity::Error,
+                                                     IgnisDiagnosticSeverity::Warning,
+                                                     IgnisDiagnosticSeverity::Info};
 
 MessageLogSeverity SeverityOf(IgnisDiagnosticSeverity severity) noexcept {
     switch (severity) {
@@ -57,6 +65,13 @@ TextContextSnapshot TextContext() noexcept {
 
 } // namespace ShellLightingResults_cpp
 
+bool ShellLightingResults::Message::operator==(const Message& other) const noexcept {
+    return severity == other.severity && code.View() == other.code.View() &&
+           text.View() == other.text.View() && location.View() == other.location.View() &&
+           entity == other.entity && asset == other.asset &&
+           isWorldSettings == other.isWorldSettings;
+}
+
 ShellLightingResults::ShellLightingResults(Allocator& allocator, EditorLevelSession& levels,
                                            EditorAssetSession& assets,
                                            AssetKindRegistry& kinds) noexcept
@@ -71,6 +86,32 @@ void ShellLightingResults::Start() noexcept {
     messages_.Clear();
     problems_ = 0;
     isBuilding_ = true;
+    ++version_;
+}
+
+void ShellLightingResults::ShowBlocked(Span<const BakeDiagnostic> diagnostics,
+                                       ErrorCode error) noexcept {
+    Array<Message> shown(Move(messages_));
+    const uint32 shownProblems = problems_;
+    messages_ = Array<Message>(allocator_);
+    problems_ = 0;
+    if (auto added = AddBlocked(diagnostics, error); !added) {
+        ReportIncomplete(added.Error());
+    }
+
+    // 고치지 않아도 풀릴 수 있는 까닭은 조금 뒤에 다시 온다. 그때마다 고른 줄을 잃지 않게 한다.
+    bool isSame = shown.Size() == messages_.Size();
+    for (usize index = 0; index < shown.Size() && isSame; ++index) {
+        isSame = shown[index] == messages_[index];
+    }
+
+    if (isSame) {
+        // Version이 그대로면 앞에 준 글의 view도 그대로여야 한다(MessageLogListing).
+        messages_ = Move(shown);
+        problems_ = shownProblems;
+        return;
+    }
+
     ++version_;
 }
 
@@ -98,18 +139,9 @@ Result<void> ShellLightingResults::AddOutcome(const LightBakeOutcome& outcome) n
         }
     }
 
-    constexpr IgnisDiagnosticSeverity Order[] = {IgnisDiagnosticSeverity::Error,
-                                                 IgnisDiagnosticSeverity::Warning,
-                                                 IgnisDiagnosticSeverity::Info};
-    for (const IgnisDiagnosticSeverity severity : Order) {
-        for (const BakeDiagnostic& diagnostic : outcome.diagnostics) {
-            if (diagnostic.severity != severity) {
-                continue;
-            }
-
-            if (auto added = AddDiagnostic(diagnostic); !added) {
-                return added;
-            }
+    for (const IgnisDiagnosticSeverity severity : SeverityOrder) {
+        if (auto added = AddDiagnostics(outcome.diagnostics.View(), severity); !added) {
+            return added;
         }
 
         if (severity != IgnisDiagnosticSeverity::Warning) {
@@ -120,6 +152,43 @@ Result<void> ShellLightingResults::AddOutcome(const LightBakeOutcome& outcome) n
             if (auto added = AddStaleLevel(level); !added) {
                 return added;
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellLightingResults::AddBlocked(Span<const BakeDiagnostic> diagnostics,
+                                              ErrorCode error) noexcept {
+    using namespace ShellLightingResults_cpp;
+    if (error != ErrorCode::None) {
+        Message message(allocator_);
+        message.severity = MessageLogSeverity::Error;
+        const Text text =
+            Text::Format(UnreadableText, {{"Error", Text::FromValue(ErrorCodeName(error))}});
+        if (auto added = Add(Move(message), text); !added) {
+            return added;
+        }
+    }
+
+    for (const IgnisDiagnosticSeverity severity : SeverityOrder) {
+        if (auto added = AddDiagnostics(diagnostics, severity); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellLightingResults::AddDiagnostics(Span<const BakeDiagnostic> diagnostics,
+                                                  IgnisDiagnosticSeverity severity) noexcept {
+    for (const BakeDiagnostic& diagnostic : diagnostics) {
+        if (diagnostic.severity != severity) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(diagnostic); !added) {
+            return added;
         }
     }
 

@@ -276,6 +276,12 @@ Result<void> ReadHeaderLodIndices(ByteReader& reader, Lod& lod) noexcept {
     return Result<void>::Success();
 }
 
+// 로그에 적을, 쿠킹하는 에셋의 경로다. 쿠킹하지 않고 메시만 빌드하는 문맥에는 색인 항목이 없다
+// (BuildStaticMeshBounds).
+inline StringView CookEntryPath(const CookContext& context) noexcept {
+    return context.entry != nullptr ? context.entry->path.View() : StringView("(no cooked asset)");
+}
+
 // 실패 진단을 채우고 error로 실패한다.
 inline Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, ErrorCode error,
                              uint64 detail = 0) noexcept {

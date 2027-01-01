@@ -18,11 +18,12 @@
 | 밀도 | `grassDensity`(품질 수준별, 10 m × 10 m당 수, 0–1000, 기본 400), `allowedDensityRange`(0–1 — 벗어나면 검사가 거부한다) |
 | 배치 | `useGrid`(참), `placementJitter`(0–1, 기본 1), `scaling`(Uniform·Free·LockXY), `scaleX`·`scaleY`·`scaleZ`(최소·최대, 1–1. 0과 음수도 받는다), `weightAttenuatesMaxScale`(끔), `maxScaleWeightAttenuation`(0.5), `randomRotation`(참), `alignToSurface`(참), `alignToTriangleNormals`(참) |
 | 거리 | `startCullDistance`·`endCullDistance`(품질 수준별, cm, 0–1,000,000, 기본 10000) |
-| 그리기 | `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
+| 그리기 | `worldPositionOffsetDisableDistance`(cm, 0 이상, 기본 0 = 끄지 않음), `receivesDecals`(참), `affectDistanceFieldLighting`(끔), `castDynamicShadow`(참), `castContactShadow`(참), `lightingChannels` |
 
 - `alignToTriangleNormals`는 `alignToSurface`와 `useGrid`가 모두 켜졌을 때만 뜻이 있다(편집 조건). Halton 배치는 늘 삼각형 법선을 쓴다.
 - UE의 `bKeepInstanceBufferCPUCopy`는 두지 않는다. Rocks 컴포넌트는 CPU 데이터를 늘 갖는다. `ShadowCacheInvalidationBehavior`는 가상 그림자 맵이 생기는 단계에 더한다.
-- UE 필드 둘은 읽는 쪽이 생기는 단계에 더한다: `bUseLandscapeLightmap`(인스턴스가 지형 lightmap을 읽는 길 — Ignis), `InstanceWorldPositionOffsetDisableDistance`(렌더러가 그 거리를 읽을 때). 읽지 않는 필드를 먼저 저장하지 않는다.
+- `worldPositionOffsetDisableDistance`(개정 315)는 UE `InstanceWorldPositionOffsetDisableDistance`다. 그 거리 밖의 인스턴스는 머티리얼의 WPO를 계산하지 않는다. 컴포넌트의 같은 이름 값에 그대로 넣고, 컬링 거리와 달리 거리 배율과 품질 수준을 곱하지 않는다(UE `LandscapeGrass.cpp:3192`). UE의 `uint32` 대신 컴포넌트와 같은 `int32`다.
+- UE `bUseLandscapeLightmap`(인스턴스가 지형 lightmap을 읽는 길)은 읽는 쪽이 생기는 Ignis 단계에 더한다. 읽지 않는 필드를 먼저 저장하지 않는다.
 - 그림자: 인스턴스 컴포넌트의 `castShadow`는 `castDynamicShadow`나 `castContactShadow` 가운데 하나라도 켜졌는지다(UE `LandscapeGrass.cpp:3186`). shadow map에는 `castDynamicShadow`가 켜졌을 때만 들어간다.
 - 품질별 값은 지금의 `TerrainPerQualityFloat`를 쓴다. 품질 수준은 CVar 묶음 `quality.terrain`이다.
 - 상태 해시 `StateHash()`는 모든 필드의 해시다. 에셋을 고치면 그 type의 인스턴스만 다시 만든다. grass map은 그대로다.
@@ -143,7 +144,7 @@ seed는 이름 키, grass type 에셋의 id, component 자리, 구역, variety �
 **Tick 한 번.**
 1. component마다 가장 먼 끝 거리로 먼저 거른다. 놓은 것도 도는 작업도 없는 component의 상자가 유지 거리 밖이면 구역을 보지 않는다. 그 뒤 component → 이름 → variety → 구역 순서로 본다.
 2. 필요 거리 = 끝 거리 × `cull_distance_scale`. 구역 상자까지 거리가 필요 거리 × `guard_band_multiplier` 안이면 만들고, `guard_band_discard_multiplier` 안이면 유지한다.
-3. 만들 것은 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켠다(6.8.2절 "우선 모드"). 작업 스레드가 없는 World는 그 자리에서 계산하고(그때는 다시 놓는 것도 `max_create_per_frame`에 센다), 대기열이 찼으면 다음 Tick에 다시 넣는다. 구역 하나에 도는 작업은 늘 하나다. 작업이 도는 동안 입력이 또 바뀌어도 새로 만들지 않는다.
+3. 만들 것은 빈 구역부터 가까운 순으로 프레임당 `max_create_per_frame`개, 동시에 `max_async_tasks`개다. `TerrainGrassSystem::SetPrioritized(true)`인 동안에는 4배다(UE `SetGrassCreationPrioritized`). 에디터의 지형 모드가 켠다(6.8.2절 "우선 모드"). 작업 스레드가 없는 World는 그 자리에서 계산하고(그때는 다시 놓는 것도 `max_create_per_frame`에 센다), 대기열이 찼으면 다음 Tick에 다시 넣는다. 구역 하나에 도는 작업은 늘 하나다. 작업이 도는 동안 입력이 또 바뀌어도 새로 만들지 않는다.
 4. 작업이 끝나면 게임 스레드가 프레임당 하나씩(우선할 때는 넷) 받아 컴포넌트에 넣는다. 받을 때 구역이 이미 없어졌거나 구역 수가 달라졌으면 결과를 버린다. 그사이 입력만 바뀌었으면 결과를 넣고 새 입력으로 다시 놓는다. 넣는 결과는 화면에 있던 것보다 늘 새것이다. 버리면 입력이 프레임마다 바뀌는 동안(움직이는 제외 상자, 칠하기) 화면이 멈춘다.
 5. 유지 거리 밖에 `min_time_to_keep`초와 `min_frames_to_keep` 프레임이 모두 지난 것을 프레임당 하나씩 지운다.
 
@@ -199,3 +200,139 @@ TN11d2 앞의 단계는 렌더러를 기다리지 않는다. 시험은 손으로
    - 해의 그림자는 첫 cascade가 발밑 30 m쯤을 덮게 둔다(`ShowcaseSunShadow`). 그림자 거리 5 km를 기본 배분으로 나누면 텍셀이 10 cm를 넘는다. 그러면 돌의 그림자가 사라져 돌이 떠 보인다.
    - grass 출력이 있는 머티리얼을 쓰는 레벨은 grass map이 없으면 쿠킹되지 않는다. 그래서 다른 장면이 쓰는 `M_TerrainMountain`은 그대로 두고 따로 만든다.
    - 풀과 돌은 `make_terrain.py`가 만든 메시다. 사라지는 거리에서 `PerInstanceFadeAmount`만큼 뿌리 쪽으로 줄어드므로 불투명 머티리얼로 사라진다.
+
+#### 6.8.8 미리 심기(`TerrainGrassHold`, 개정 314 — TN11g1·TN11g2 구현, 빌드와 화면 확인 전)
+
+카메라가 순간에 다른 곳으로 옮겨 가는 컷 전에, 그 자리의 풀을 심어 두는 핸들이다. 풀은 지난 프레임에 그린 카메라 둘레에만 프레임당 한 구역씩 심으므로(6.8.4절), 컷 직후에는 땅이 드러난다. 실제 예: 항모 데모의 꽃밭 컷은 처음 0.2초쯤 땅이 갈색이고 0.8초쯤 뒤에 다 찬다(30 fps, 화면으로 확인).
+
+UE는 `ULandscapeSubsystem::RegenerateGrass(…, InOptionalCameraLocations)`로 다음 위치를 넘긴다(`LandscapeSubsystem.cpp:613`). 부른 때 한 번만 도는 함수라, 동기가 아니면 다 찰 때까지 되풀이해 불러야 하고 다 찼는지 묻는 길이 없다. Rocks는 쥐는 동안 이어지는 핸들로 한다(TND74). 모양과 상태 이름은 머티리얼 미리 쥐기(MaterialHold, 브랜치 `feature/material-hold`)의 `RenderMaterialHold`와 맞춘다. 뜻을 견준 것은 아래 "MaterialHold와 함께"다.
+
+```cpp
+// 컷 몇 초 전
+auto held = terrains->Grass().HoldAround(nextCamera);
+if (!held) { return held.Error(); }
+flowers_ = Move(held.Value());
+
+// 컷 직전(선택): 아직이면 컷을 미룬다. 미루는 데는 게임이 상한을 둔다.
+if (!flowers_.IsSettled() && waited < MaxWait) { return; }
+
+// 컷 뒤, 새 자리에서 한 프레임 이상 그린 다음
+flowers_.Reset();
+```
+
+**핸들.** `Result<TerrainGrassHold> TerrainGrassSystem::HoldAround(const Vec3d& viewLocation)`. 이동만 되고, 사라지거나 `Reset`하면 놓는다. 함수는 `IsValid`, `State`, `IsSettled`, `Error`, `Reset`이다. 위치 하나에 핸들 하나이고 여럿을 함께 쥘 수 있다. 움직이는 카메라면 길의 몇 자리를 쥔다. 오류: 유한하지 않은 위치 `InvalidArgument`, World에 붙기 전이나 끝난 뒤 `NotReady`, 할당 실패. 게임 스레드 전용이다. 핸들은 시스템의 목록을 약하게 가리키고, 목록에서 지워도 밀리지 않는 고유 번호를 갖는다. `NoRenderer`는 Tick이 돈 적 없는 World(서버)에서도 바로 나온다.
+
+| 상태 | 뜻 |
+|---|---|
+| `Empty` | 쥔 것이 없다. World가 끝난 핸들도 이것이다 |
+| `NoRenderer` | 그리지 않는 World다(서버). 기다림이 아니다. 렌더 연결이 붙으면 `Loading`이 된다 |
+| `Loading` | 심거나 메시를 준비하는 중이다. 쥔 뒤 첫 Tick까지도 이것이다 |
+| `Ready` | 마지막 Tick에 본 대로면, 카메라를 그 자리로 옮긴 프레임에 풀이 보인다. 더 기다려도 나아질 것이 없다 |
+
+`Failed`는 두지 않는다. 구역 하나나 종류 하나의 실패가 나머지를 막지 않으므로, 할 수 있는 것을 다 하면 `Ready`이고 빠진 것은 `Error()`가 알린다. `IsSettled()`는 `Loading`이 아니라는 뜻이고 기다리는 쪽은 이것을 본다.
+
+**심기.** 쥔 자리는 카메라의 목록(`TerrainGrassFrame::views`)에 섞지 않고 따로 둔다(`holdViews`). 거리도 따로 잰다. 위치는 world 값이고 Tick마다 지형 공간으로 바꾸므로 지형이 움직여도 맞다.
+- 만드는 거리와 유지 거리의 규칙은 카메라와 같다. 둘 가운데 하나라도 필요하면 만들고 유지한다. 쥔 동안에는 지우지 않고, 놓은 때부터 `min_time_to_keep`과 `min_frames_to_keep`을 센다. 놓기 전에 새 자리를 한 프레임 그리면 끊기지 않는다.
+- **몫을 따로 준다(TND75).** 카메라 몫을 먼저 쥔 것이 없을 때와 똑같이 돈다: 빈 구역 먼저, 그 안에서 카메라까지의 거리순, 프레임당 `max_create_per_frame`개 시작, 동시에 `max_async_tasks`개, 결과는 하나씩. 그다음 쥔 몫을 같은 상한으로 따로 돈다: 쥔 자리가 필요한 **모든** 구역 가운데 아직 시작하지 않은 것을 빈 구역부터 쥔 자리까지의 거리순으로 한다. 카메라도 필요한 구역이라고 빼지 않는다. 빼면 카메라 쪽 줄의 맨 뒤에서 차례가 오지 않을 수 있다. 한쪽이 상한에 닿아도 다른 쪽은 돈다. 핸들이 여럿이어도 쥔 몫은 하나다.
+- **빈 구역이 먼저다.** 앞의 풀이 보이는 구역을 다시 놓는 것은 빈 구역을 모두 시작한 뒤다. 거리만 보면, 매 프레임 움직이는 제외 상자가 닿은 가까운 구역들이 동시 작업 수를 다 차지해 먼 빈 구역의 차례가 오지 않는다. 빈 구역은 놓으면 줄어들므로 다시 놓기의 차례는 온다.
+- 작업은 시작한 몫을 끝까지 갖는다(`TerrainGrassJob`에 적는다). 그 사이에 필요한 쪽이 바뀌거나 구역이 없어져도 동시 수와 받기를 그 몫에 센다.
+- 한 줄에 세우는 방법은 쓰지 않는다. 쥔 자리의 가까운 구역이 먼저라 빠르게 움직이는 카메라 앞에 빈 곳이 생긴다. 카메라가 보는 것을 늘 앞세우면 그 카메라가 움직이는 동안 쥔 자리가 굶는다. 대가로 쥔 동안에는 프레임마다 구역 하나를 더 넣는다(시험 11이 잰다).
+- 아직 한 번도 그리지 않은 World에서도 쥔 자리는 심는다. 그때 지우지는 않는다.
+- 쥔 것이 있으면 `tick_interval`을 무시하고 매 Tick 돈다. 답이 늦거나, 놓은 직후 오래된 것으로 보고 지우는 일을 막는다.
+- 편집 World: `Loading`인 핸들이 있거나 핸들이 새로 생겼으면 `HasPendingWork()`가 참이다. 화면이 쉬는 동안에도 끝까지 간다.
+
+**묶음 교체의 결함을 함께 고친다.** 구역 수나 종류가 바뀌면 새 구역을 숨긴 채 놓고 다 놓인 프레임에 바꾼다. 전에는 "다 놓였다"가 최신 제외 상자까지 맞아야 참이라, 상자가 매 프레임 움직이면 영영 바뀌지 않았다. 나눈 뒤 한 번이라도 놓았으면(`placedRevision != 0`) 다 놓인 것으로 본다. 그 뒤의 다시 놓기는 보통 때처럼 뒤따른다. 카메라가 있으면 카메라가 필요한 구역만 센다. 쥔 자리의 구역 때문에 지금 화면의 교체가 늦어지지 않는다. 그때 아직 놓이지 않은 쥔 구역은 보이는 채로 놓인다.
+
+**판정(TND76).** 도는 Tick의 끝에서 핸들마다 본다. 쥔 위치에서 `endCullDistance` 안의 구역만 센다. 그 밖의 여유 띠(`guard_band_multiplier`)는 심되 기다리지 않는다. 구역은 아래를 모두 채우면 끝난 것이다.
+1. 한 번이라도 놓았거나, 마지막 시도가 실패했다. 비었음도 놓은 것이다. 입력이 바뀌어 다시 놓는 중이면 앞의 것이 보이므로 기다리지 않는다.
+2. 그 묶음이 앞 구역을 대신하려고 숨어 있지 않다. 숨어 있어도, 교체가 기다리는 구역이 모두 실패한 것뿐이면 그 오류로 끝난 것이다.
+3. 컴포넌트가 있으면 렌더 장면이 그것을 남김없이 그리거나(`Drawn`이고 `lodsPending`이 아님), 올 것이 없다고 정했다(아래 "메시"). 장면에 들 컴포넌트가 아니면(`WantsRenderScenePrimitive`가 거짓 — 숨긴 지형) 묻지 않는다. 들어야 하는데 id가 없고 다시 만들기로 한 것도 아니면 만들지 못한 것이므로 `DependencyFailed`로 끝난다.
+
+셀 것을 다 알 수 없으면 `Loading`이다: 그 지형이 쓰는 grass 종류를 읽는 중(거리를 모른다), 다시 읽을 component가 남음, 묶음을 아직 입력에 맞추지 않음(하다가 실패한 것은 아래 표). 다 아는데 셀 것이 없으면(풀이 없는 자리, 끈 풀) `Ready`다.
+
+**오류.** 아래는 끝난 것으로 보고 `Error()`로 알린다. 구역마다 놓기의 마지막 오류(`error`)와 이번 Tick에 시작하지 못한 까닭(`startError`)을 따로 적는다. 할당 실패로 작업을 시작하지 못하면 그 Tick에 시도하지 못한 나머지 후보에도 같은 `startError`를 적는다. `startError`는 Tick마다 새로 정한다. 다시 시작할 수 있게 되면 차례를 기다리는 구역은 오류가 아니라 `Loading`이다. 놓기의 오류는 작업을 다시 시작해도 지우지 않는다. 되풀이해 실패하는 구역이 영영 `Loading`이 되기 때문이다. 유지 거리 밖으로 떠났다가 돌아온 빈 구역은 옛 오류를 버린다.
+
+| 일 | `Error()` | 그 뒤 |
+|---|---|---|
+| 놓기, 작업 시작, 묶음이나 지형 frame 맞추기가 실패했다 | 그 오류 | `OutOfMemory`·`NotReady`·취소는 Tick마다 다시 한다. 그 밖에는 입력이 바뀔 때까지 두고, 성공하면 오류가 없어진다 |
+| 종류를 읽지 못했다 | `DependencyFailed` | `terrain.grass.flush`나 종류가 바뀌었다는 통지까지 다시 읽지 않는다. 다시 읽는 동안은 `Loading`이다 |
+| 메시나 머티리얼이 실패했다 | `DependencyFailed` | 고쳐 저장하면 다시 준비한다 |
+
+스케줄러가 찬 것(`CapacityExceeded`)은 실패가 아니라 기다림이다. 창을 최소화해 프레임을 그리지 않는 동안에는 메시가 끝나지 않으므로 `Loading`으로 남는다. 그래서 미루는 쪽이 상한을 둔다.
+
+**숨긴 지형.** 숨긴 지형에도 풀은 심는다. 게임에서는 grass Actor도 함께 숨어 렌더 장면에 들지 않으므로, 메시 에셋은 읽지만 GPU에는 올리지 않는다. 숨긴 지형은 놓기까지만 보고 메시(3)는 묻지 않는다. 물으면 숨긴 채로 두는 지형 때문에 영영 끝나지 않는다. 지형을 보이면 다음 Tick에 `Loading`으로 돌아가 메시를 마저 준비한다. 그러므로 **지형을 보인 뒤 Tick이 한 번 지난 다음부터** `IsSettled()`를 믿는다. 보인 프레임에 물으면 앞 Tick의 답이다. 이 말을 공개 주석과 예제에 적는다. `terrain.grass.flush`와 종류 편집도 같다.
+
+**메시(TND77).** 풀 메시와 머티리얼은 그것을 쓰는 첫 컴포넌트가 생긴 뒤에 읽는다. 놓은 것만 보고 `Ready`라 하면 컷에서 비어 보인다. 렌더 장면이 컴포넌트를 그리는지는 지금 밖에서 물을 수 없으므로 `RenderSceneSubsystem`에 묻는 함수를 하나 더한다(Rendering과 합의).
+
+```cpp
+// WorldIntegration/Rendering/RenderPrimitiveReadiness.h
+RenderPrimitiveReadiness RenderSceneSubsystem::PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept;
+```
+
+컴포넌트의 id는 `MeshComponent::RenderPrimitiveSlot()`으로 만든다. null과 지운 id는 `NotInScene`이다.
+
+| `state` | 뜻 |
+|---|---|
+| `NotInScene` | 숨었거나 아직 넣지 않았다 |
+| `Waiting` | 메시, 머티리얼, 셰이더, 렌더러의 받아들임 가운데 하나를 기다린다 |
+| `Drawn` | 지금 그릴 수 있다. 다시 시작하거나 바꾸는 중이어도 앞 모습이 보이면 이것이다 |
+| `Unavailable` | 더 올 것이 없다. 메시가 없거나 비었으면 `error`가 `None`이고, 실패했으면 까닭이 있다 |
+
+| 함께 주는 값 | 뜻 |
+|---|---|
+| `error` | 컴포넌트가 바라는 모습을 준비하지 못한 까닭. `Drawn`이어도 앞 모습으로 그리는 중이거나 LOD 목록이 모자라면 있다 |
+| `usesDefaultMaterial` | 준비하지 못한 머티리얼 자리를 엔진 기본 머티리얼로 그린다. 원래 머티리얼이 없는 자리는 세지 않는다 |
+| `lodsPending` | 인스턴스 묶음이 준비된 LOD만으로 그리고 있고 나머지가 오는 중이다 |
+| `overridesPending` | Polyte 메시가 대신 쓸 머티리얼([Polyte](../Polyte/README.ko.md) 12장)을 기다리며 원래 머티리얼이나 앞의 대체로 그린다(개정 316) |
+
+- 렌더러가 추가를 받아들인 것(`Primitive::addSent`)만으로는 `Drawn`이 아니다. 새 컴포넌트는 메시 버퍼가 올라가는 중에도, 셰이더를 컴파일하는 중에도 보내지고 그동안 그리기를 건너뛰거나 기본 머티리얼로 그린다. 메시가 `MeshRenderState::Ready`이고 머티리얼의 셰이더가 `Waiting`이 아니어야 한다. 앞 모습도 같은 규칙으로 본다: 보냈지만 아직 올라가는 중인 앞 모습은 화면에 없다.
+- 구운 조명이 바뀌어 새 id를 받은 것(`relit`)은 `addSent`가 거짓이어도 옛 id의 모습이 화면에 있다.
+- 받아들인 뒤 버퍼가 실패한 것도 `Unavailable`이다. 메시를 잡지 못해 매 프레임 다시 하는 것(할당, id 한도)도 오류와 함께 `Unavailable`로 답하고, 나중에 되면 `Drawn`이 되고 오류가 없어진다. 그래서 프리미티브에 마지막 준비의 오류를 적는 필드를 더한다. `stalled`는 없음과 실패를 가르지 못한다.
+- 셰이더를 공급자가 만들지 못했거나(`ProviderFailed`) 모르거나(`ProviderUnknown`) 쿠킹에 없는 것(`NoArtifact`)은 기다리지 않는다. 기본 머티리얼로 그리므로 `usesDefaultMaterial`이다.
+- 인스턴스 묶음은 첫 LOD만 준비되면 보내고 나머지는 준비되는 대로 더 보낸다. 다 보낼 때까지 `lodsPending`이고, 풀을 쥔 핸들은 이것도 기다린다. 목록을 만들지 못했으면 기다림이 아니라 `error`다. 실패해서 목록에서 빠진 LOD는 캐시가 Warning을 남기고, 나머지로 그리므로 기다리지 않는다.
+- Polyte 대체 머티리얼은 물체보다 늦게 와도 되고, 오면 모습이 바뀐다. 컷 뒤에 바뀌지 않도록 렌더러가 대체를 받아들일 때까지 `overridesPending`이다. 대체를 읽지 못했거나 고르다가 메모리가 모자랐으면 원래 머티리얼로 그리므로 기다리지 않고 `error`가 `DependencyFailed`다. 대체의 셰이더를 만들지 못했으면 `usesDefaultMaterial`이다.
+- 실행 중 만든 메시(`SceneMesh`)는 버퍼를 올리는 일이 추가를 실은 packet보다 먼저 끝나므로, 받아들여지면 `Drawn`이다. 장치가 그 버퍼를 만들지 못한 것은 게임 쪽이 모른다(업로드 작업이 오류를 남긴다). 입자 행은 받아들여지면 `Drawn`이고 묶음의 머티리얼은 보지 않는다(`ParticleMaterialOf`로 묻는다). 이 둘을 공개 주석에 적는다.
+
+**MaterialHold와 함께.** 한 컷에서 둘을 함께 기다릴 수 있다. 둘 다 `IsSettled()`가 참이면 컷한다.
+
+| 견줄 것 | `TerrainGrassHold` | `RenderMaterialHold` |
+|---|---|---|
+| `Empty`·`NoRenderer`·`Loading` | 같다 | 같다 |
+| `Ready` | 옮긴 프레임에 풀이 보인다 | 지정한 프레임에 그 머티리얼로 그린다 |
+| 셰이더, 렌더러의 받아들임, Polyte 대체 머티리얼 | 기다린다 | 기다린다 |
+| 실패 | `Ready`이고 `Error()`가 있다. 일부가 실패해도 나머지 풀은 보인다 | 머티리얼을 쓸 수 없으면 `Failed`, 텍스처나 대체만 실패하면 `Ready`이고 `Error()`가 있다 |
+| 텍스처의 큰 mip | 기다리지 않는다 | 모두 올리고 쥔 동안 남긴다 |
+| 답이 바뀌는 때 | World Tick의 끝 | 장면 프레임을 만들 때 |
+
+- 풀의 텍스처까지 선명해야 하면 풀 머티리얼을 `HoldMaterial`로 함께 쥔다.
+- `State() == Ready`로 견주지 않는다. 실패했을 때 두 핸들의 상태가 다르다.
+- `RenderPrimitiveReadiness`는 장면에 든 물체 하나의 답이다. `RenderMaterialHold`는 물체가 생기기 전의 머티리얼을 보므로 이 타입을 쓰지 않는다. 셰이더 판정(`JudgeMaterialShaderReadiness`)은 둘이 같은 함수를 쓴다.
+
+**약속하지 않는 것.**
+- 파이프라인: 처음 그리는 프레임은 드라이버 컴파일로 길어질 수 있다. 다른 곳에서 같은 조합을 이미 그렸으면 없다.
+- 텍스처의 큰 mip: 쥔 자리는 화면에서 멀어 작은 mip만 올라와 있을 수 있다. 머티리얼을 `HoldMaterial`로 함께 쥐면 모든 mip이 올라온다.
+- 읽지 않은 region과 만드는 중인 grass map(에디터): 시스템은 아직 오지 않은 것을 모르므로 그동안에도 `Ready`일 수 있다. 스트리밍하는 레벨이면 그 자리의 지형을 먼저 읽는다.
+- `render.view_distance_scale`이 1보다 클 때 늘어난 거리의 풀: 심는 거리는 지금도 이 값을 보지 않는다. 1.3(여유 띠)까지는 심지만 기다리지 않고, 그 밖은 심지 않는다.
+- **인스턴스 한도**(`render.gpu_scene.max_instances`와 장치 상한): 쥔 풀도 한도를 쓴다. 넘으면 렌더러가 Error를 남기고 그 묶음은 자리가 날 때까지 그리지 않는다. 한도 안에서 버퍼를 늘리는 몇 프레임도 그리지 않는데 이때는 Error가 없다. 렌더러 안의 일이라 핸들은 모르고 `Ready`가 된다. 기다림에 빠지지는 않는다. 오래 쥐지 말고 필요한 구간 직전에 쥐도록 공개 주석에 적는다.
+
+**넣지 않는 것.** 끝까지 멈춰 기다리는 동기 심기(UE `bInForceSync`)는 쓰는 곳이 생기면 더한다.
+
+**시험(TN11g).**
+1. 쥐면 카메라가 먼 채로 그 자리에 심기고 `Loading` → `Ready`가 된다. 쥔 직후의 답은 `Loading`이다. 카메라를 옮긴 Tick에 새로 시작하는, 끝 거리 안의 작업이 0개다. 쥐지 않으면 0개가 아니다(견줌).
+2. 카메라와 쥔 자리에 모두 빈 곳이 있을 때 카메라 몫이 시작하는 차례와 수가 쥐지 않았을 때와 같다. 쥔 자리가 카메라 앞에 겹칠 때, 핸들이 둘일 때, 작업 스레드가 없을 때도 본다. 카메라가 계속 움직여도 쥔 자리가 끝난다.
+3. 쥔 동안 시간과 프레임이 지나도 남고, 놓으면 그때부터 세어 지운다. 두 핸들이 겹치면 둘 다 놓아야 지운다. `tick_interval`이 커도 같다.
+4. 매 프레임 움직이는 제외 상자가 닿아도 `Ready`가 된다. 구역 교체 중이어도 교체가 끝난다(핸들이 없을 때도 — 지금의 결함). 동시 작업이 하나일 때와 작업 스레드가 없을 때도 본다. 쥔 자리가 있어도 카메라 쪽 교체는 늦어지지 않는다.
+5. 놓기, 작업 시작, 묶음 맞추기, 종류 읽기, 메시, 머티리얼의 실패마다 끝나고 `Error()`가 맞다. 고치면 오류가 없어진다. 놓지 못한 채 떠났던 자리를 다시 쥐면 옛 오류가 보이지 않는다.
+6. 숨긴 지형만 있으면 놓은 뒤 `Ready`, 보이면 다음 Tick에 `Loading`을 거쳐 `Ready`다. 숨긴 지형과 보이는 지형이 겹친 자리도 본다.
+7. 풀이 없는 자리, 끈 풀, 종류를 읽는 중, `terrain.grass.flush`, 회전하고 scale이 있고 움직이는 지형.
+8. 아직 그리지 않은 World에서 심고 지우지 않는다. 서버는 `NoRenderer`, 연결이 붙으면 이어진다. 편집 World가 쉬는 동안에도 끝난다.
+9. World가 먼저 끝난 핸들(작업이 도는 중), 이동, 자기 자신에 이동, 쥔 핸들에 덮어쓰기, 먼저 만든 핸들부터 놓기, 유한하지 않은 위치.
+10. 컷: 카메라가 먼 채로 쥐고 기다렸다가 옮기면 그 첫 프레임에 렌더러로 더 보낼 인스턴스가 없고 풀이 장면에 있다. 쥐지 않으면 그 프레임에 풀이 없다. 놓으면 프레임에 시작하는 구역이 다시 하나이고, 유지 시간 뒤에 메모리가 돌아오며 되풀이해도 쌓이지 않는다.
+11. 화면: 항모 데모의 꽃밭 컷(Showcase가 확인)에서 첫 프레임부터 풀이 있다. 쥔 동안 1060의 프레임 시간을 쥐지 않았을 때와 견준다.
+12. 묻는 함수(TN11g1): 메시가 올라가는 중과 셰이더를 기다리는 중은 `Waiting`, 추가한 뒤 버퍼가 실패하면 `Unavailable`, 빈 메시는 오류 없는 `Unavailable`, 다시 시작·조명 교체·LOD 교체 중에는 앞 모습이 보이면 `Drawn`. 앞 모습도 올라가는 중이면 `Waiting`. 묶음의 첫 LOD만 준비되면 `lodsPending`. Polyte 대체 머티리얼을 기다리면 `overridesPending`, 읽지 못하면 오류. 메시를 잡지 못했다가 되면 오류가 없어진다. 만들지 못한 셰이더, 실행 중 메시, 입자 행, null·지운 id.
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| TN11g1 | `RenderSceneSubsystem::PrimitiveReadiness`와 시험 12 | 구현(빌드 전), Rendering 리뷰 통과 |
+| TN11g2 | `TerrainGrassHold`, 몫 나누기, 판정, 묶음 교체 고침, 시험 1–10 | TN11g1. 구현(빌드 전) |
+| TN11g3 | 항모 데모 적용과 화면 확인(Showcase) | TN11g2 |

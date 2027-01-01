@@ -3,7 +3,6 @@
 #include "AgentChatMarkdown.h"
 #include "AssistantComposer.h"
 #include "AssistantFindBar.h"
-#include "AssistantInput.h"
 #include "AssistantMentionList.h"
 #include "AssistantRequestCard.h"
 #include "AssistantSetupCard.h"
@@ -78,7 +77,7 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
       attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
                    context.types),
       navigator_(context, args.tools.Ids(), *this), painted_(context.allocator),
-      shownChat_(context.allocator), selection_(context.allocator) {
+      shownChat_(context.allocator), selection_(context.allocator), repeated_(context.allocator) {
 }
 
 AssistantPanel::~AssistantPanel() noexcept = default;
@@ -122,6 +121,7 @@ SharedPtr<AssistantTitleBar> AssistantPanel::MakeTitleBar() noexcept {
              })}));
     parts_.Check(
         ui::EnableEllipsis(*title_->Label(), allocator_, parts_.Shaper(), AssistantStyle::Body()));
+    title_->Label()->SetColor(AssistantStyle::Bright());
     parts_.Check(bar->Build(parts_, toggle_, title_, end));
     return bar;
 }
@@ -133,9 +133,8 @@ SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
     }
 
     parts_.Check(tip->Initialize({.font = AssistantStyle::Body(), .color = AssistantStyle::Dim()}));
-    parts_.Check(
-        tip->Styles().Set("Strong", {.typeface = ui::Typeface::Bold,
-                                     .color = AssistantStyle::Slot(ui::ThemeSlot::White)}));
+    parts_.Check(tip->Styles().Set(
+        "Strong", {.typeface = ui::Typeface::Bold, .color = AssistantStyle::Bright()}));
     // 키 모양의 밝은 배지다.
     parts_.Check(tip->Styles().Set("Key", {.color = AssistantStyle::Slot(ui::ThemeSlot::Recessed),
                                            .highlight = AssistantStyle::Dim(),
@@ -157,7 +156,7 @@ SharedPtr<ui::Element> AssistantPanel::MakeHeading() noexcept {
     auto heading =
         parts_.Paragraph(Loc("EditorAgent.Start.Heading", "Let’s get started"),
                          {.typeface = ui::Typeface::Bold, .size = AssistantStyle::HeadingSize},
-                         AssistantStyle::Slot(ui::ThemeSlot::White));
+                         AssistantStyle::Bright());
     if (heading) {
         parts_.Check(
             heading->SetLayoutOptions(0, rocks::text::TextAlignment::Center, WrapsToWidth));
@@ -256,6 +255,10 @@ Result<void> AssistantPanel::Initialize() noexcept {
     if (parts_.IsGood()) {
         parts_.SetGlass(WantsGlass());
         ApplyLook();
+        // 옆 칸과 탭 사이를 옮기면 창을 새로 만든다. 첫 프레임부터 대화가 보이게 채운다.
+        Refresh();
+        // 본 것으로 적고 프로그램을 미리 띄우는 일은 화면에 붙은 뒤라야 한다.
+        dirty_ = true;
     }
 
     return parts_.Take();
@@ -407,6 +410,7 @@ void AssistantPanel::ReadSelection() noexcept {
     attachesSelection_ = attaches;
     selectionSeen_ = serial;
     selection_.Clear();
+    repeated_.Clear();
     if (attaches) {
         attachments_.AddSelection(selection_);
     }
@@ -414,8 +418,16 @@ void AssistantPanel::ReadSelection() noexcept {
 
 void AssistantPanel::DropRepeatedSelection() noexcept {
     if (const Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
-        AssistantAttachments::DropRepeated(selection_, attached->View());
+        AssistantAttachments::DropRepeated(selection_, attached->View(), &repeated_);
     }
+}
+
+void AssistantPanel::RestoreRepeatedSelection() noexcept {
+    for (AgentChatAttachment& hidden : repeated_) {
+        static_cast<void>(selection_.TryPushBack(Move(hidden)));
+    }
+
+    repeated_.Clear();
 }
 
 void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
@@ -648,18 +660,11 @@ AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column)
     const auto measure = [&](ui::Element& element) noexcept {
         return isShown(element) ? element.MeasureForWidth(column).y : 0.0f;
     };
-    AssistantInput& input = composer_->Input();
-    const float line = input.LineHeight();
-    // 창이 낮으면 입력 칸이 덜 커진다. 한 줄일 때의 높이에서 센다.
-    input.SetMaxLines(1);
-    const float oneLine = composer_->MeasureForWidth(column).y;
     const bool hasFloats = isShown(*setup_) || isShown(*asks_) || isShown(*waiting_);
-    input.SetMaxLines(AssistantLayout::InputLines(size.y, oneLine, line, hasFloats));
-
     AssistantLayout::Heights heights;
     heights.fresh = fresh_;
     heights.glass = parts_.IsGlass();
-    heights.composer = composer_->MeasureForWidth(column).y;
+    heights.composer = composer_->FitHeight(column, size.y, hasFloats);
     if (fresh_) {
         // 좁으면 제목도 줄을 바꾼다. 자리가 없어 감춘 동안에도 잰다.
         heights.heading = heading_->MeasureForWidth(column).y;
@@ -677,6 +682,7 @@ AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column)
     const float asks = measure(*asks_);
     heights.floats = setup + asks + waiting > 0 ? floatStack_->MeasureForWidth(column).y : 0.0f;
     heights.firstFloat = setup > 0 ? setup : asks > 0 ? asks : waiting;
+    heights.find = IsFinding() ? find_->GetDesiredSize().y : 0.0f;
     heights.mentions = composer_->Mentions()->Count();
     heights.mentionRow = AssistantMentionList::RowHeight;
     heights.mentionPadding = AssistantMentionList::Padding;
@@ -703,7 +709,7 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
 
     const SharedPtr<AssistantMentionList>& mentions = composer_->Mentions();
     mentions->SetRoom(layout.mentions);
-    transcript_->SetInsets(layout.coveredTop, layout.coveredBottom);
+    transcript_->SetInsets(layout.coveredTop, layout.coveredBottom, layout.findRoom);
     struct Spot {
         const SharedPtr<ui::Element> element;
         Vec2 at;

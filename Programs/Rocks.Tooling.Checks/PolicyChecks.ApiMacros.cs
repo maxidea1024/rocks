@@ -57,6 +57,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
         // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
         "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshCookVersions.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Patch/TerrainPatchBase.h",
         "Engine/Source/Developer/TerrainTools/Private/ScriptBrush/TerrainBrushStageInputs.h",
@@ -103,6 +104,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetReceiveLane.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacementWriter.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
@@ -255,6 +257,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
+        // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
+        "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
@@ -348,6 +352,11 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
         "Engine/Source/Developer/IgnisRunner/Private/WorkerPreviewLink.h",
         // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Bulk/BakeBulk.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/Cache/BakeAssetStamps.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/Cache/BakeExtractCache.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractGameLane.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractScene.h",
         "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
         "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
         "Engine/Source/Developer/Ignis/Private/Lightmap/SplitBakedVolume.h",
@@ -371,9 +380,16 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
         "Engine/Source/Developer/Ignis/Private/Preview/BakePreviewFeed.h",
         "Engine/Source/Developer/Ignis/Private/Preview/MakePreviewVolume.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/PreparedBakePreview.h",
         "Engine/Source/Developer/Ignis/Private/Preview/PreviewTileWriter.h",
         "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeRevisionFolder.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeSessionFolder.h",
         "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/AdoptSceneValues.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakeEdits.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakeFollowStep.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakedMeshWatch.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridTriangle.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceEvaluate.h",

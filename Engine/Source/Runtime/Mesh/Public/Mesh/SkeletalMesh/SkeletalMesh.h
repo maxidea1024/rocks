@@ -7,6 +7,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
+#include <Mesh/Common/MeshAssembly.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/Common/MeshPolyte.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
@@ -54,6 +55,7 @@ public:
         : bones(allocator), clothing(allocator),
 #if ROCKS_WITH_EDITOR_DATA
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
+          assembly(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), curves(allocator),
           skinWeightProfiles(allocator), minLod(allocator), samplingRegions(allocator),
@@ -123,10 +125,14 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
-    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 쓰지
-    // 않는다(Docs/Design/Polyte 8.1절).
+    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 assembly의 부품에만 쓴다: LOD 0은
+    // 원본 그대로 두고 부품만 줄인다(Docs/Design/Polyte 8.1절·11.6.2절).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
+    // 이 메시에 더 붙이는 부품이다(UE NaniteSettings.NaniteAssemblyData — Build 의존,
+    // Docs/Design/Polyte 11.6절). 붙임마다 따라갈 본이 있다. 원본은 비어도 된다. 붙임은 수천 개일
+    // 수 있어 속성 창에 펼치지 않는다.
+    ROCKS_PROPERTY(EditorOnly) MeshAssembly assembly;
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----

@@ -51,7 +51,8 @@ constexpr uint32 KnownFieldFlags =
     static_cast<uint32>(FieldFlags::Notify) | static_cast<uint32>(FieldFlags::ScriptReadOnly) |
     static_cast<uint32>(FieldFlags::ScriptWritable) |
     static_cast<uint32>(FieldFlags::ScriptAssignable) | BindingUsageFieldFlags |
-    static_cast<uint32>(FieldFlags::BindOptional) | static_cast<uint32>(FieldFlags::LooseReference);
+    static_cast<uint32>(FieldFlags::BindOptional) |
+    static_cast<uint32>(FieldFlags::LooseReference) | static_cast<uint32>(FieldFlags::Packed);
 
 // Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
 constexpr uint32 ScriptFieldExposureFlags = static_cast<uint32>(FieldFlags::ScriptReadOnly) |
@@ -251,6 +252,13 @@ Result<void> ValidateFieldList(Span<const FieldSchema> fields, bool structMember
         if (HasFlag(field.flags, FieldFlags::LooseReference) &&
             (field.value.kind == ValueKind::Array ? field.element.kind : field.value.kind) !=
                 ValueKind::WeakObjectReference) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 묶음 저장은 struct 원소의 가변 배열만 고를 수 있다. 원소 struct의 조건은 대상 레코드를
+        // 아는 ResolveValueTypes가 본다.
+        if (HasFlag(field.flags, FieldFlags::Packed) &&
+            (!array || field.element.kind != ValueKind::Struct)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

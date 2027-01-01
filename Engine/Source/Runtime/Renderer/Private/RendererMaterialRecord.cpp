@@ -250,6 +250,7 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
+    bound.passMap = shaders.passMap.Get();
     bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
     bound.constants = overrides.constants.IsNull() ? material.constants : overrides.constants;
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {

@@ -242,6 +242,49 @@ TEST(AssistantComposer_AlignsTheTextWithTheFirstIcon) {
     CHECK(ComposerScene::Left(*bar) + bar->GetGeometry().size.x == 388);
 }
 
+// 창은 배치할 때마다 입력 칸의 높이를 다시 정한다. 바뀐 것이 없는데 배치를 다시 요청하면 가만히 둔
+// 창도 끝없이 다시 그려진다.
+TEST(AssistantComposer_RestsWhenNothingChanges) {
+    ComposerScene scene;
+    REQUIRE(scene.Build());
+    auto composer = scene.scene.parts.Make<AssistantComposer>(scene.scene.parts, scene.actions);
+    REQUIRE(composer && composer->Build());
+    REQUIRE(composer->Refresh({.chat = &scene.chat.chat, .selection = {}, .open = true}));
+    float height = 0;
+    const auto layOut = [&](float panelHeight, bool hasFloats) noexcept {
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            REQUIRE(composer->Prepass(1));
+            height = composer->FitHeight(400, panelHeight, hasFloats);
+            REQUIRE(composer->ArrangeIfNeeded(ui::Geometry::Root({400, height}, {})));
+        }
+
+        CHECK(!composer->IsLayoutPending());
+        CHECK(composer->FitHeight(400, panelHeight, hasFloats) == height);
+        CHECK(!composer->IsLayoutPending());
+    };
+    layOut(1000, false);
+    layOut(200, true);
+
+    // 한 줄에 72글자다. 긴 글은 높은 창에서 정한 줄까지, 뜬 것이 있는 낮은 창에서 한 줄까지만
+    // 커진다.
+    REQUIRE(composer->Input().SetText("a"));
+    layOut(1000, false);
+    const float oneLine = height;
+    const float line = composer->Input().LineHeight();
+    char letters[72 * 12];
+    for (char& letter : letters) {
+        letter = 'a';
+    }
+
+    REQUIRE(composer->Input().SetText(StringView(letters, sizeof(letters))));
+    layOut(1000, false);
+    CHECK(height == oneLine + line * static_cast<float>(AssistantStyle::ComposerLines - 1));
+    layOut(200, true);
+    CHECK(height == oneLine);
+    layOut(1000, false);
+    CHECK(height == oneLine + line * static_cast<float>(AssistantStyle::ComposerLines - 1));
+}
+
 // 고른 것과 붙인 것은 한 줄에 이어진다. ×의 순서도 이어진 순서다.
 TEST(AssistantComposer_ShowsTheSelectionAndTheAttachmentsInOneLine) {
     ComposerScene scene;

@@ -116,7 +116,7 @@ Result<void> AssistantDiffView::Build(const AgentChatFileChange& change,
         parts.Check(label->SetFullTextToolTip(false));
     }
 
-    auto name = parts.ButtonOf(label, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+    auto name = parts.ButtonOf(label, AssistantStyle::RowButton(AssistantStyle::ChipRadius),
                                // 단추는 이 요소의 자식이라 이 요소보다 오래 살지 않는다.
                                Delegate<void()>::CreateLambda(
                                    [this]() noexcept { view_.actions.OpenFile(path_.View()); }));

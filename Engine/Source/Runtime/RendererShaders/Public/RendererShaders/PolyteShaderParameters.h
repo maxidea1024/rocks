@@ -25,6 +25,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteCandidates;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     // 메시의 page와 표다(PolyteGpu).
@@ -36,6 +38,11 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceGroups;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    // 가상 그림자의 맵 자료, 페이지 플래그, 페이지 표다(Shared/VirtualShadowPageLayout.h). 가상
+    // 그림자의 view를 고를 때만 있다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowFlags;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
     // Main은 이전 프레임의, Post는 현재의 furthest 피라미드다.
     GraphTextureSrvParameter<shader::ShaderTexture2D<float>> polyteHzb;
     // 카운터, 노드 목록, cluster 후보 목록, 보이는 cluster 목록, 보류한 인스턴스, 간접 dispatch
@@ -46,6 +53,8 @@ struct alignas(16) PolyteCullParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteVisible;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polytePostInstances;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> polyteArguments;
+    // 가상 그림자의 페이지 기록이다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRecords;
     // 카운터를 CPU로 보내는 판이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
@@ -55,11 +64,12 @@ struct alignas(16) PolyteCullParameters {
         polytePageRequests;
 };
 
-// 그 상수다(32 byte — 뜻은 Polyte/PolyteCull.rsh).
+// 그 상수다(48 byte — 뜻은 Polyte/PolyteCull.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteCull", RootConstants)
 struct alignas(16) PolyteCullConstants {
     shader::ShaderUint4 polyteControl;
     shader::ShaderUint4 polyteCapacity;
+    shader::ShaderUint4 polyteShadowPool;
 };
 
 // 래스터 셰이더들의 자원이다(5.5절). 셰이더마다 저마다 일부만 쓴다.
@@ -69,6 +79,8 @@ struct alignas(16) PolyteRasterParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
@@ -119,6 +131,8 @@ struct alignas(16) PolyteTessellateParameters {
     // culling과 같은 GPU Scene 항목, skin 자료, 스플라인 메시 값, view 표다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteViews;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
@@ -149,6 +163,8 @@ struct alignas(16) PolyteTessellateConstants {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteMaterialRasterResources")
 struct alignas(16) PolyteMaterialRasterParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     // bin마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
@@ -165,6 +181,8 @@ struct alignas(16) PolyteMaterialRasterParameters {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteClusterListResources")
 struct alignas(16) PolyteClusterListParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     // 줄마다의 상태와 cluster 목록이다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
@@ -172,6 +190,12 @@ struct alignas(16) PolyteClusterListParameters {
     // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
+    // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가
+    // 자리를 가지므로 빈 자원을 묶는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
 };
 
 // 엔진 셰이더가 같은 목록을 그리는 자원이다(고정 기능 칸 — 5.8절).
@@ -180,6 +204,8 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
@@ -189,7 +215,28 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
 };
 
-// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf와 Polyte/PolyteListBrick.rsh).
+// 같은 목록을 가상 그림자의 풀에 그리는 자원이다(Docs/Design/VirtualShadows 5.4절).
+ROCKS_SHADER_PARAMETERS(Name = "PolyteVirtualShadowResources")
+struct alignas(16) PolyteVirtualShadowParameters {
+    // PolyteListDrawParameters와 같은 것이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
+    // 맵 자료와 페이지 표(Shared/VirtualShadowPageLayout.h), 깊이의 풀이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
+};
+
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteListItem.rsh와 Polyte/PolyteListBrick.rsh,
+// Polyte/PolyteVirtualShadow.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
 struct alignas(16) PolyteListDrawConstants {
     shader::ShaderUint4 polyteListDrawControl;
@@ -202,6 +249,8 @@ struct alignas(16) PolyteExportParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
     // skin 자료(RGBA32Float — Renderer SkinRecords.h)다. 스킨 메시가 없으면 0 하나다(8.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteSkin;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     // 스플라인 메시의 값이다(Shared/SplineMeshLayout.h).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteInstanceCustomData;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
@@ -249,6 +298,8 @@ struct alignas(16) PolyteShadingConstants {
 ROCKS_SHADER_PARAMETERS(Name = "PolyteSurfaceResources")
 struct alignas(16) PolyteSurfaceParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    // 조립 메시의 붙임 표다(RGBA32Float — 11.4.1절). 조립 메시가 없으면 0 하나다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     // bin마다의 상태와 타일 목록이다(VS가 읽는다).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteBinStateRead;
@@ -267,6 +318,7 @@ struct alignas(16) PolyteVisualizeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
     // 칠하기 전의 화면과 장면 깊이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;

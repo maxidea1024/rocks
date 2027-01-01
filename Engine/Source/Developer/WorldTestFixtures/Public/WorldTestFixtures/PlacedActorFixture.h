@@ -23,6 +23,11 @@ public:
     // 이 component에서 본 Grip의 자리다: 위로 50 cm, Yaw 90도.
     ROCKS_WORLDTESTFIXTURES_API static Transform Grip() noexcept;
 
+    // Grip의 자리를 물을 때마다 부르고 그 뒤에 답한다. 게임이 재정의한 GetSocketTransform이 다른
+    // 것을 바꾸는 일을 만든다. 끝나면 null로 돌려놓는다.
+    using SocketHook = void (*)(const PlacedArm& arm, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetSocketHook(SocketHook hook, void* user) noexcept;
+
     ROCKS_WORLDTESTFIXTURES_API bool HasSocket(StringView socket) const noexcept override;
     ROCKS_WORLDTESTFIXTURES_API Result<Transform>
     GetSocketTransform(StringView socket, TransformSpace space) const noexcept override;
@@ -46,7 +51,7 @@ protected:
 
 // 부모와 함께 복제되는 component다.
 ROCKS_CLASS()
-class PlacedMount final : public PlacedArm {
+class PlacedMount : public PlacedArm {
     ROCKS_GENERATED_BODY()
 
 public:

@@ -16,8 +16,8 @@ namespace rocks::mesh_cook {
 
 struct CookedPolyte {
     explicit CookedPolyte(Allocator& allocator) noexcept
-        : shape(allocator), pageBytes(allocator), tables(allocator), pageWords(allocator),
-          fallback(allocator), fallbackBytes(allocator) {
+        : unmergedParts(allocator), shape(allocator), pageBytes(allocator), tables(allocator),
+          pageWords(allocator), fallback(allocator), fallbackBytes(allocator) {
     }
 
     PolyteCookIssue issue = PolyteCookIssue::None;
@@ -25,6 +25,12 @@ struct CookedPolyte {
     // 민 메시인지와 그 bounds다(MeshPolyteBuild의 같은 이름).
     bool displaced = false;
     bool displacementTruncated = false;
+    // 조립 메시의 경고다(MeshPolyteBuild의 같은 이름).
+    bool keptSmallParts = false;
+    uint32 limitedFallbackTriangles = 0;
+    // 대체 메시가 비어 원본을 쓴다(MeshPolyteBuild의 같은 이름).
+    bool lostFallback = false;
+    Array<MeshUnmergedPart> unmergedParts;
     Box<double> displacedBox{};
     double displacedRadius = 0.0;
     // 수만 채운다. bulk 참조는 StoreStaticMeshPolyte가 만든다.
@@ -68,6 +74,9 @@ bool CooksMeshPolyte(const TargetProfile& profile,
 
 // 두 종류의 메시가 함께 쓰는 설정과 버전을 키에 적는다. voxel 값은 Voxelize일 때만 적는다.
 void WritePolyteKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept;
+
+// 빌드가 쓰는 voxel 설정을 키에 적는다. 꺼져 있으면 아무것도 적지 않는다.
+void WriteVoxelKey(NuggetKeyWriter& writer, const VirtualGeometrySettings& settings) noexcept;
 
 // 빌드할 수 없는 설정을 거른다. 어느 값이 틀렸는지 로그에 남긴다. 오류(진단은 context.failure):
 // 음수인 voxelLevel이나 numRays, 음수이거나 유한하지 않은 rayBackUp은 InvalidSetting.

@@ -5,6 +5,7 @@
 
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
+#include "RequestViewTime.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/IntVector.h>
@@ -451,14 +452,9 @@ RendererGpu::BindTargetDrawView(TargetDrawFrame& frame, const RenderTargetDrawRe
 
     const uint32 width = request.target.width;
     const uint32 height = request.target.height;
-    ViewConstants time;
-    time.time = request.time;
-    time.realTime = request.realTime;
-    time.deltaTime = request.deltaTime;
-    time.prevTime = request.time - request.deltaTime;
-    time.prevRealTime = request.realTime - request.deltaTime;
     ViewConstants constants;
-    MakeRadiaCardViewConstants(MakeTargetDrawView(width, height), width, 1.0f, time, constants);
+    MakeRadiaCardViewConstants(MakeTargetDrawView(width, height), width, 1.0f,
+                               MakeRequestViewTime(request), constants);
     constants.invBufferSize = {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)};
     if (auto set = block.Value()->SetStruct(constants); !set) {
         return Bound::Failure(set.Error());

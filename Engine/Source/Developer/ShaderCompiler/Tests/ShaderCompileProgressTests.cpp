@@ -309,6 +309,8 @@ TEST(ShaderCompileProgress_CancelRunningBatch) {
 
     Array<ShaderCompileJob> jobs(TestAllocator());
     test.Jobs(jobs);
+    // 원문이 큰 job이 먼저 가므로, 원문 크기가 같은 둘만 남겨 붙들 job이 늘 먼저 가게 한다.
+    REQUIRE(jobs.TryRemoveAt(2, jobs.Size() - 2));
     jobs[0].testHook = ShaderWorkerJobKind::Hold;
     auto source = CancelSource::Create(TestAllocator());
     REQUIRE(source);

@@ -11,6 +11,7 @@
 #include "../Sockets/MeshSocketEditing.h"
 #include "../Sockets/MeshSocketTools.h"
 #include "../Sockets/SocketViewState.h"
+#include "LightmapUvMarks.h"
 #include "PreviewMeshReader.h"
 #include "StaticMeshUvRemoval.h"
 #include "StaticMeshViewTool.h"
@@ -32,6 +33,7 @@
 #include <EditorViewport/EditorViewportView.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/LightmapUvTexels.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 
@@ -45,6 +47,7 @@ constexpr StringView GizmoCaptureName = "StaticMeshViewportGizmo.ppm";
 constexpr StringView ShapesCaptureName = "StaticMeshViewportShapes.ppm";
 constexpr StringView ShowMenuCaptureName = "StaticMeshViewportShowMenu.ppm";
 constexpr StringView UvCaptureName = "StaticMeshViewportUv.ppm";
+constexpr StringView LightmapUvCaptureName = "StaticMeshViewportLightmapUv.ppm";
 constexpr StringView CheckSocketName = "SelfTestSocket";
 // 이동 축의 화살표가 원점에서 떨어진 거리(gizmo 단위)와, 그것을 끄는 거리(픽셀)다.
 constexpr double ArrowUnits = 79.0;
@@ -199,6 +202,38 @@ bool CheckGizmo(const EditorPreviewViewport& viewport, StaticMeshViewTool& tool,
     return passed;
 }
 
+// 라이트맵이 쓰는 채널을 편 화면을 캡처한다(잘못된 texel이 있으면 빨갛다).
+bool CheckLightmapUv(const PreviewMeshReader& reader, StaticMeshViewTool& tool,
+                     Allocator& allocator, const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const Optional<MeshDrawInfo> info = reader.Info();
+    if (!ExpectView(info.HasValue() && info.Value().lightmap.HasValue(),
+                    "the mesh has a lightmap channel", passed)) {
+        return false;
+    }
+
+    tool.Views().SetUvChannel(Optional<uint32>(info.Value().lightmap.Value().channel));
+    ExpectView(DrawViewportScene(context) && !tool.Overlay()->UvEdges().IsEmpty() &&
+                   context.capture.Execute(LightmapUvCaptureName),
+               "the capture of the lightmap UV channel is written", passed);
+    // 칠한 자리는 그 메시에서 따로 찾은 것과 같다.
+    const MeshDrawLightmap& lightmap = info.Value().lightmap.Value();
+    MeshDrawGeometry geometry(allocator);
+    LightmapUvTexels texels(allocator);
+    Array<LightmapUvMark> marks(allocator);
+    ExpectView(reader.ReadGeometry(geometry).IsOk() &&
+                   FindLightmapUvTexels({.positions = geometry.positions.View(),
+                                         .uvs = geometry.Uvs(lightmap.channel),
+                                         .indices = geometry.triangles.View()},
+                                        lightmap.resolution, texels)
+                       .IsOk() &&
+                   CollectLightmapUvMarks(texels, marks).IsOk() &&
+                   tool.Overlay()->UvMarks().Size() == marks.Size(),
+               "the wrong lightmap texels are painted", passed);
+    tool.Views().SetUvChannel({});
+    return passed;
+}
+
 // UV 채널 0을 펴고 변 하나를 눌러 고른 화면을 캡처한다.
 bool CheckUvAndEdge(const EditorPreviewViewport& viewport, const PreviewMeshReader& reader,
                     StaticMeshViewTool& tool, Allocator& allocator,
@@ -286,6 +321,7 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     tool->Views().Toggle(StaticMeshView::Normals);
     tool->Views().Toggle(StaticMeshView::Sockets);
     passed = CheckUvAndEdge(viewport, reader, *tool, sockets.GetAllocator(), context) && passed;
+    passed = CheckLightmapUv(reader, *tool, sockets.GetAllocator(), context) && passed;
     tool->Views().Toggle(StaticMeshView::Sockets);
 
     {

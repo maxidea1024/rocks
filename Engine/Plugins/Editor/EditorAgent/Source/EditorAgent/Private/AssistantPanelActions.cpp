@@ -749,6 +749,7 @@ void AssistantPanel::Submit() noexcept {
 
     draft.text.Clear();
     draft.attachments.Clear();
+    RestoreRepeatedSelection();
     composer_->ReadDraft();
     transcript_->Follow();
 }
@@ -814,7 +815,7 @@ void AssistantPanel::AttachSelection(Array<AgentChatAttachment>& attached) noexc
     ReadSelection();
     attachments_.AddSelection(attached);
     // 저절로 붙은 것과 두 번 보내지 않는다.
-    selection_.Clear();
+    DropRepeatedSelection();
     dirty_ = true;
 }
 
@@ -983,7 +984,10 @@ void AssistantPanel::RemoveAttachment(usize index) noexcept {
         static_cast<void>(selection_.TryRemoveAt(index));
     } else if (Array<AgentChatAttachment>* const attached = Attached();
                attached != nullptr && index - selection_.Size() < attached->Size()) {
-        static_cast<void>(attached->TryRemoveAt(index - selection_.Size()));
+        const usize at = index - selection_.Size();
+        // 사용자가 뺀 것이므로 보낸 뒤에도 선택으로 돌아오지 않는다.
+        AssistantAttachments::DropRepeated(repeated_, {&(*attached)[at], 1});
+        static_cast<void>(attached->TryRemoveAt(at));
     }
 
     dirty_ = true;

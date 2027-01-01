@@ -20,7 +20,11 @@
 // `<work-dir>/worker.log`다.
 //
 // 시험 hook(--test-hooks로 띄운 워커만, SC7): Hold(`held <seq>`를 쓰고 다음 입력 줄까지 막힘),
-// SpawnChild(자식을 띄우고 `child <pid>`를 쓴 뒤 Hold), Crash(접근 위반), Assert(Fatal).
+// SpawnChild(자식을 띄우고 `child <pid>`를 쓴 뒤 Hold), Crash(접근 위반), Assert(Fatal). 그 워커는
+// 원문의 표지(worker_test_marker)를 보고도 죽는다.
+//
+// Compile job마다 `start <seq> <index>`와 `job <seq> <index>`를 쓰고, 0이 아닌 코드로 뜻하고 끝낼
+// 때는 `fail <code>`를 쓴다(ShaderSystem 16.8절 SSD114 — 채널이 충돌과 가른다).
 //
 // 사용 예(워커 프로그램 본문):
 //   ShaderWorkerArguments arguments;

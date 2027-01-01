@@ -633,7 +633,7 @@ public:
     template <class... Handles>
     Result<void> Register(const Handles&... handles) noexcept {
         static_assert(sizeof...(Handles) != 0, "ConfigContext::Register needs at least one handle");
-        constexpr bool handlesOnly = (cvar::detail::IsHandle<Handles> && ...);
+        constexpr bool handlesOnly = cvar::detail::AreHandles<Handles...>();
         static_assert(
             handlesOnly,
             "ConfigContext::Register takes CVar, BootCVar, CVarGroup or ConsoleCommand handles "

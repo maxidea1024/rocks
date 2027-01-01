@@ -83,8 +83,9 @@ public:
     }
 
     // 위와 아래에서 떠 있는 것에 가려지는 높이다(1.12.3절). 맨 위와 맨 아래로 가면 글이 가려지지
-    // 않고, 보던 글은 창에서 제자리에 있다. 배치하기 전에 부른다.
-    void SetInsets(float top, float bottom) noexcept;
+    // 않고, 보던 글은 창에서 제자리에 있다. find는 그 밑에서 찾기 칸이 더 가리는 높이다. 칸은
+    // 스크롤 막대를 비켜 있으므로 막대는 줄지 않는다. 배치하기 전에 부른다.
+    void SetInsets(float top, float bottom, float find = 0) noexcept;
     // 떠 있는 단추를 지금 모양에 맞춘다(AssistantParts::IsGlass).
     void ApplyLook() noexcept;
 

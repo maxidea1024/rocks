@@ -30,6 +30,7 @@
 #include "MaterialSceneMeshUpdate.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePolyte.h"
+#include "MaterialScenePolyteOverride.h"
 #include "MaterialScenePostMaterials.h"
 #include "MaterialSceneDynamicMesh.h"
 #include "MaterialSceneProceduralMesh.h"
@@ -63,6 +64,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneSurfaceTrace.h"
 #include "MaterialSceneTargetDraw.h"
 #include "MaterialSceneTerrain.h"
 #include "MaterialSceneTerrainBlend.h"
@@ -77,6 +79,7 @@
 #include "MaterialSceneSkyTimeSlice.h"
 #include "MaterialSceneBakedTranslucency.h"
 #include "MaterialSceneVirtualTexture.h"
+#include "MaterialSceneVirtualShadow.h"
 #include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -100,10 +103,12 @@
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneSuperResolution.h"
 #include "MaterialSceneTransmission.h"
+#include "AccelerationStructureSelfTest.h"
 #include "AmbientCubemapSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
 
 #include "CookedSelfTestShaders.h"
+#include "PolyteTestAssembly.h"
 #include "PolyteTestMesh.h"
 #include "PolyteTestShape.h"
 #include "SandboxGame.h"
@@ -466,6 +471,8 @@ enum class TestMaterial : uint8 {
     // 장면 PY의 변위 그림(Docs/Design/Polyte 9.9절)이 쓴다.
     PolyteDisplaced,
     PolyteDisplacedTexture,
+    // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절)의 뷰 공간으로 미는 물체다.
+    ViewOffset,
     Count
 };
 
@@ -642,7 +649,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PathWhite",
     "/Game/Materials/M_PathRoughGlass",
     "/Game/Materials/M_PolyteDisplaced",
-    "/Game/Materials/M_PolyteDisplacedTexture"};
+    "/Game/Materials/M_PolyteDisplacedTexture",
+    "/Game/Materials/M_ViewOffset"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -686,7 +694,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.5f, 0.25f, 1.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.1f, 0.5f, 0.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.3f, 0.6f, 0.2f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1882,10 +1891,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 156, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 157, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -5533,6 +5543,10 @@ constexpr uint32 SkinnedSceneMaxExports = SkinnedSceneRasterExports + 2;
 constexpr double SkinnedSceneColumnX = 400.0;
 constexpr double SkinnedSceneFloorZ = -60.0;
 constexpr double SkinnedSceneFloorScale = 4.0;
+// 바닥은 삼각형 둘이다. 0이면 픽셀 36개의 중심을 지나는 광선이 두 삼각형이 공유하는 대각선에 정확히
+// 놓이고, WARP는 그런 광선을 드물게 놓친다(Troubleshooting 7.74). 10이면 모든 픽셀의 광선이
+// 대각선에서 0.07 cm 넘게, 바닥의 가장자리에서 0.13 cm 넘게 떨어진다.
+constexpr double SkinnedSceneFloorY = 10.0;
 // 광선만 보는 평면이다. 카메라를 마주 보고, GPU run은 M_Wpo가 올리고 CPU run은 올려 둔다.
 constexpr double SkinnedSceneWpoPlaneScale = 0.6;
 constexpr Vec3d SkinnedSceneWpoPlaneOffset{150.0, -90.0, 0.0};
@@ -5882,7 +5896,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     instanceAdds[1].desc.mesh = meshAdds[1].id;
     instanceAdds[1].desc.localToWorld =
         Mat4d::Scale(Vec3d(SkinnedSceneFloorScale, SkinnedSceneFloorScale, 1.0)) *
-        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, SkinnedSceneFloorY, SkinnedSceneFloorZ));
     instanceAdds[2].id = render::RenderInstanceId{SlotHandle{2, 1}};
     instanceAdds[2].desc.mesh = meshAdds[2].id;
     instanceAdds[2].desc.localToWorld =
@@ -12720,8 +12734,11 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
         printf("    scene LS: this device has no layered surface storage\n");
     }
 
+    // Dynamic 실행의 GBuffer 저장이다(Rect 실행과 견준다).
+    LayeredSceneImages point(allocator);
+    bool pointDrawn = false;
     for (const LayeredSceneLighting lighting :
-         {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Baked}) {
+         {LayeredSceneLighting::Dynamic, LayeredSceneLighting::Rect, LayeredSceneLighting::Baked}) {
         LayeredSceneImages gbuffer(allocator);
         LayeredSceneImages forward(allocator);
         LayeredSceneImages layered(allocator);
@@ -12740,6 +12757,15 @@ void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
 
         if (layeredSupported && run(LayeredSceneRun::Layered, layered)) {
             CheckLayeredScene(gbuffer, layered, lighting, &Check);
+        }
+
+        if (lighting == LayeredSceneLighting::Rect && pointDrawn) {
+            CheckRectLayeredScene(point, gbuffer, &Check);
+        }
+
+        if (lighting == LayeredSceneLighting::Dynamic) {
+            point = Move(gbuffer);
+            pointDrawn = true;
         }
     }
 }
@@ -13598,6 +13624,9 @@ enum class PolyteScenePushed : uint8 {
     Baked
 };
 
+// 민 보통 메시에서 성긴 삼각형의 변을 나누는 토막 수다.
+constexpr uint32 PolyteSceneDisplacedParts = 8;
+
 // 장면 PY의 구 하나다. 보통 메시의 정점은 PolyteTestShape의 값을 그대로 담는다.
 struct PolyteSceneVertex {
     Vec3 position;
@@ -13623,31 +13652,84 @@ struct PolyteSceneMesh {
     PolyteTestMesh polyte;
 };
 
-// ordinaryScale은 보통 메시(대체 메시)의 위치에만 곱한다.
-bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                         Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
-                         PolyteScenePushed ordinary, PolyteSceneMesh& out,
-                         float ordinaryScale = 1.0f) noexcept {
-    const bool skinned = PolyteSceneIsSkinned(kind);
+// 조립 메시를 빌드하고, 견줄 보통 메시의 모양을 만든다. 부품은 바탕의 표면에 걸쳐 놓인다.
+bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                             PolyteTestMesh& polyte, PolyteTestShape& ordinary) noexcept {
+    constexpr float BaseScale = 0.75f;
+    constexpr uint32 Attachments = 14;
+    constexpr PolyteTestPlacement Placement{0.18f, 0.28f, 50.0f, 72.0f};
     const bool leaves = PolyteSceneHasLeaves(kind);
-    const bool baked = kind == PolyteSceneMeshKind::Baked;
-    const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
-    // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
-    // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
-    PolyteTestShape coarse(allocator);
-    PolyteTestShape shape(allocator);
-    PolyteTestShape pushed(allocator);
-    constexpr uint32 DisplacedParts = 8;
-    const bool isCoarse = kind == PolyteSceneMeshKind::Coarse;
-    if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts) ||
-                      (baked && !BakePolyteDisplacement(coarse, pushed)))) {
+    const bool displaced = PolyteSceneIsDisplaced(kind);
+    const bool coarse = kind == PolyteSceneMeshKind::CoarseAssembly;
+    PolyteTestShape base(allocator);
+    PolyteTestShape first(allocator);
+    PolyteTestShape second(allocator);
+    const bool made =
+        leaves ? base.MakeLeaves(3000, 14.0f) && first.MakeLeaves(1000, 20.0f) &&
+                     second.MakeLeaves(700, 24.0f)
+        : displaced
+            ? base.MakeSphere(16, 32) && first.MakeSphere(8, 16) && second.MakeSphere(10, 12)
+        : coarse
+            ? base.MakeSphere(10, 20) && first.MakeSphere(6, 10) && second.MakeSphere(6, 8)
+            : base.MakeSphere(64, 128) && first.MakeSphere(32, 64) && second.MakeSphere(24, 40);
+    base.Shrink(BaseScale);
+    if (displaced) {
+        // 둘레의 물결 여섯을 둘로, 위아래의 둘을 하나로 줄인다. 이음매와 적도는 그대로 밀리지
+        // 않는다.
+        const Vec2 partWaves(1.0f / 3.0f, 0.5f);
+        first.ScaleFirstTexCoords(partWaves);
+        second.ScaleFirstTexCoords(partWaves);
+    }
+
+    PolyteVoxelSettings voxels;
+    voxels.enabled = leaves;
+    voxels.level = 1;
+    const PolyteTestShape* const parts[] = {&first, &second};
+    PolyteTestAssembly assembly(allocator, base, parts);
+    PolyteTestShape expanded(allocator);
+    if (!made || (PolyteSceneIsSkinned(kind) && !base.AddBones()) ||
+        !assembly.Place(Attachments, Placement) ||
+        !polyte.BuildAssembly(assembly, explicitTangents, voxels) || !assembly.Expand(expanded)) {
         return false;
     }
 
-    Array<PolyteSceneVertex> vertices(allocator);
+    if (leaves) {
+        return ordinary.MakeTwoSided(expanded);
+    }
+
+    if (displaced) {
+        return ordinary.MakeDisplaced(expanded, PolyteSceneDisplacedParts);
+    }
+
+    ordinary = Move(expanded);
+    return true;
+}
+
+// Polyte 메시를 빌드하고, 견줄 보통 메시의 모양을 만든다.
+bool MakePolyteSceneShape(Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                          PolyteScenePushed ordinary, PolyteTestMesh& polyte,
+                          PolyteTestShape& shape) noexcept {
+    if (PolyteSceneIsAssembly(kind)) {
+        return MakePolyteSceneAssembly(allocator, explicitTangents, kind, polyte, shape);
+    }
+
+    const bool leaves = PolyteSceneHasLeaves(kind);
+    const bool baked = kind == PolyteSceneMeshKind::Baked;
+    const bool displaced = baked || PolyteSceneIsDisplaced(kind);
+    // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
+    // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
+    PolyteTestShape coarse(allocator);
+    PolyteTestShape pushed(allocator);
+    const bool isCoarse = kind == PolyteSceneMeshKind::Coarse;
+    if (displaced &&
+        (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, PolyteSceneDisplacedParts) ||
+         (baked && !BakePolyteDisplacement(coarse, pushed)))) {
+        return false;
+    }
+
     if ((leaves && !shape.MakeLeaves(3000, 12.0f)) ||
         (!leaves && !displaced && !shape.MakeSphere(isCoarse ? 10 : 64, isCoarse ? 20 : 128)) ||
-        (skinned && !shape.AddBones())) {
+        (PolyteSceneIsSkinned(kind) && !shape.AddBones())) {
         return false;
     }
 
@@ -13657,17 +13739,32 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
         voxels.level = 1;
         // 보통 메시에는 잎의 뒷면을 더한다. voxel은 어느 쪽에서 보아도 잎을 덮는다.
         PolyteTestShape faces(allocator);
-        if (!out.polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
+        if (!polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
             return false;
         }
 
         shape = Move(faces);
-    } else if (!out.polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
+    } else if (!polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
         return false;
     }
 
     if (baked && ordinary == PolyteScenePushed::Baked) {
         shape = Move(pushed);
+    }
+
+    return true;
+}
+
+// ordinaryScale은 보통 메시(대체 메시)의 위치에만 곱한다.
+bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
+                         Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                         PolyteScenePushed ordinary, PolyteSceneMesh& out,
+                         float ordinaryScale = 1.0f) noexcept {
+    const bool skinned = PolyteSceneIsSkinned(kind);
+    PolyteTestShape shape(allocator);
+    Array<PolyteSceneVertex> vertices(allocator);
+    if (!MakePolyteSceneShape(allocator, explicitTangents, kind, ordinary, out.polyte, shape)) {
+        return false;
     }
 
     const uint32 count = shape.VertexCount();
@@ -13763,7 +13860,7 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     desc.sections =
         Span<const render::RenderMeshSection>(mesh.sections, PolyteTestShape::SectionCount);
     const bool pushed = mesh.kind == PolyteSceneMeshKind::Baked ||
-                        (mesh.kind == PolyteSceneMeshKind::Displaced && !drawsPolyte);
+                        (PolyteSceneIsDisplaced(mesh.kind) && !drawsPolyte);
     const double radius = 100.0 + (skinned  ? PolyteScenePoseReach
                                    : pushed ? PolyteTestShape::DisplacementReach
                                             : 0.0);
@@ -13793,7 +13890,7 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
                    : EngineDefaultMaterialId;
     }
 
-    if (meshes == PolyteSceneMeshKind::Displaced && section == 0) {
+    if (PolyteSceneIsDisplaced(meshes) && section == 0) {
         return MaterialIdOf(object == 0 ? TestMaterial::PolyteDisplaced
                                         : TestMaterial::PolyteDisplacedTexture);
     }
@@ -14326,9 +14423,10 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
     PolyteSceneMesh meshes[PolyteSceneMeshCount] = {
         PolyteSceneMesh(allocator), PolyteSceneMesh(allocator), PolyteSceneMesh(allocator)};
     bool built = true;
-    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 구는 둘 다 저장한다.
+    // 왼쪽 물체는 tangent를 저장하고 오른쪽은 삼각형의 UV에서 만든다. 성긴 것은 둘 다 저장한다.
     // 삼각형이 18도를 차지해, 만든 tangent가 정점의 것과 9도까지 다르기 때문이다.
-    const bool storesTangents = kind == PolyteSceneMeshKind::Coarse;
+    const bool storesTangents =
+        kind == PolyteSceneMeshKind::Coarse || kind == PolyteSceneMeshKind::CoarseAssembly;
     for (uint32 index = 0; built && index < PolyteSceneObjects; ++index) {
         built = MakePolyteSceneMesh(device, handles, allocator, index == 0 || storesTangents, kind,
                                     PolyteScenePushed::Formula, meshes[index]);
@@ -14393,7 +14491,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (drawn && !skipped && run.scene == PolyteSceneCase::Still &&
-            kind == PolyteSceneMeshKind::Displaced) {
+            PolyteSceneIsDisplaced(kind)) {
             PolyteSceneRun flatRun = run;
             flatRun.tessellation = false;
             PolyteSceneImages flat(allocator);
@@ -14420,6 +14518,282 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         const render::RenderHandle buffers[] = {mesh.vertices, mesh.indices, same.vertices,
                                                 same.indices};
         for (const render::RenderHandle handle : buffers) {
+            if (!handle.IsNull()) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+    }
+}
+
+// 장면 PO의 물체가 섹션마다 쓰는 머티리얼이다(MaterialScenePolyteOverride.h). null이면 대체가 없다.
+render::RenderMaterialId PolyteOverrideMaterial(uint32 object, uint32 section,
+                                                bool replacement) noexcept {
+    if (object == 0) {
+        return MaterialIdOf(replacement ? TestMaterial::PolyteAttributes
+                                        : TestMaterial::Translucent);
+    }
+
+    if (object < PolyteSceneObjects && section == 0) {
+        return MaterialIdOf(replacement ? TestMaterial::PolyteMotion : TestMaterial::PolyteMasked);
+    }
+
+    return replacement ? render::RenderMaterialId{} : EngineDefaultMaterialId;
+}
+
+// 장면 PO를 한 가지 머티리얼 목록으로 그려 읽는다. lists가 Both이면 이어서 대체를 쓰지 않게 하고
+// 그린 그림을 disabled에 읽는다. 장치가 Polyte를 그리지 못하면 skipped가 참이다.
+bool DrawPolyteOverrideScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             PolyteSceneMesh (&meshes)[PolyteSceneObjects],
+                             const PolyteOverrideRun& run, PolyteOverrideLists lists,
+                             Array<render::RenderHandle>& removals, PolyteOverrideImages& images,
+                             PolyteOverrideImages& disabled, bool& skipped) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene PO renderer opens with its material context");
+    const auto close = [&](bool result) noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        return result;
+    };
+    if (!opened) {
+        return close(false);
+    }
+
+    render::PolyteCaps caps = render::PolyteCapsOf(device);
+    caps.deferredShaders = gpu.HasDeferredShaders();
+    if (!caps.supported || !caps.deferredShaders) {
+        skipped = true;
+        return close(true);
+    }
+
+    renderer.SetDistanceFieldCaps(gpu.DistanceFieldCapsFor(device));
+    renderer.SetPolyteCaps(caps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    render::RenderMeshPolyteDesc polyteDescs[PolyteSceneObjects];
+    render::RenderMeshAdd meshAdds[PolyteSceneObjects];
+    uint32 pageCount = 0;
+    for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
+        polyteDescs[index] = meshes[index].polyte.Desc();
+        pageCount += meshes[index].polyte.PageCount();
+        meshAdds[index].id = render::RenderMeshId{SlotHandle{index, 1}};
+        meshAdds[index].desc = PolyteSceneMeshDescOf(meshes[index], polyteDescs[index], true);
+    }
+
+    render::RenderInstanceAdd instances[PolyteOverrideSceneInstances];
+    render::RenderMaterialId sectionMaterials[PolyteOverrideSceneInstances]
+                                             [PolyteTestShape::SectionCount];
+    render::RenderMaterialId polyteMaterials[PolyteOverrideSceneInstances]
+                                            [PolyteTestShape::SectionCount];
+    for (uint32 index = 0; index < PolyteOverrideSceneInstances; ++index) {
+        render::RenderInstanceAdd& instance = instances[index];
+        instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.desc.mesh = meshAdds[index % PolyteSceneObjects].id;
+        instance.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instance.desc.localToWorld = PolyteSceneTransform(PolyteSceneCase::Still, index, 0);
+        instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
+        for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
+            const render::RenderMaterialId original = PolyteOverrideMaterial(index, section, false);
+            const render::RenderMaterialId replacement =
+                PolyteOverrideMaterial(index, section, true);
+            const bool replaces =
+                lists == PolyteOverrideLists::Replacement && !replacement.IsNull();
+            sectionMaterials[index][section] = replaces ? replacement : original;
+            polyteMaterials[index][section] = replacement;
+        }
+
+        instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
+            sectionMaterials[index], PolyteTestShape::SectionCount);
+        if (lists == PolyteOverrideLists::Both) {
+            instance.desc.polyteSectionMaterials = Span<const render::RenderMaterialId>(
+                polyteMaterials[index], PolyteTestShape::SectionCount);
+        }
+    }
+
+    render::RenderLightAdd light;
+    light.id = render::RenderLightId{SlotHandle{0, 1}};
+    light.desc = PolyteSceneLight(0, run.shadows);
+    render::ViewDesc views[2];
+    const uint32 viewCount = PolyteOverrideViewCount(run);
+    for (uint32 index = 0; index < viewCount; ++index) {
+        views[index] = MakePolyteOverrideView(run, index);
+    }
+
+    // 머티리얼 셰이더의 잡음과 page를 올리는 프레임이 그림을 가르지 않게, 주기의 마지막 프레임에
+    // 읽는다.
+    constexpr uint32 MaxFrames = 32;
+    const usize imageBytes =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y) * 8;
+    const uint32 pictures = lists == PolyteOverrideLists::Both ? 2 : 1;
+    uint64 frame = FirstFrame;
+    bool ok = true;
+    for (uint32 picture = 0; ok && picture < pictures; ++picture) {
+        const bool usesOverrides = picture == 0;
+        PolyteOverrideImages& target = usesOverrides ? images : disabled;
+        const render::RendererSystemSettings settings = PolyteOverrideSettings(usesOverrides);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        bool finished = false;
+        for (uint32 step = 0; ok && !finished && step < MaxFrames; ++step) {
+            ++frame;
+            gpu.CollectSceneReadbacks(device, PolyteOverrideSceneId);
+            render::RendererFramePacket packet;
+            packet.scene = PolyteOverrideSceneId;
+            packet.views = Span<const render::ViewDesc>(views, viewCount);
+            if (picture == 0 && step == 0) {
+                packet.changes.materialAdds =
+                    Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+                packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+                packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+                packet.changes.meshAdds =
+                    Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
+                packet.changes.adds =
+                    Span<const render::RenderInstanceAdd>(instances, PolyteOverrideSceneInstances);
+                packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+            }
+
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            Array<render::RenderHandle> frameRetired(allocator);
+            render::RenderHandle exported[2];
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                     gpu.UploadScene(device, handles, PolyteOverrideSceneId).IsOk() &&
+                     gpu.AddScenePasses(device, handles, graph, cache, PolyteOverrideSceneId,
+                                        outputs, frameRetired)
+                         .IsOk() &&
+                     outputs.Size() == viewCount;
+                Check(ok, "scene PO applies, uploads and adds the scene passes");
+                const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
+                const bool loaded = stats.rootPages + stats.streamingPages == pageCount;
+                finished = ok && step % PolyteScenePhases == PolyteScenePhases - 1 &&
+                           (!run.deferred || loaded);
+                for (uint32 index = 0; finished && ok && index < viewCount; ++index) {
+                    const bool deferred = views[index].renderPath == render::RenderPath::Deferred;
+                    Check(renderer.Views()[index].polyte.candidates.Size() ==
+                              PolyteOverrideCandidates(deferred, lists, usesOverrides),
+                          "scene PO draws with Polyte the objects whose chosen materials allow it");
+                    auto handle = graph.ExportTexture(outputs[index].sceneColor);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                    Check(ok, "scene PO exports the scene color");
+                }
+
+                auto executed =
+                    ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+                Check(executed.IsOk(), "the scene PO graph executes");
+                if (!executed && ok) {
+                    printf("    graph error: %.*s\n",
+                           static_cast<int>(graph.LastError().ByteCount()),
+                           graph.LastError().Data());
+                }
+
+                ok = executed.IsOk();
+            }
+
+            Check(device.WaitIdle().IsOk(), "the device finishes the scene PO frame");
+            for (uint32 index = 0; finished && ok && index < viewCount; ++index) {
+                const bool deferred = views[index].renderPath == render::RenderPath::Deferred;
+                ok = ReadExported(device, handles, exported[index], imageBytes,
+                                  deferred ? target.deferred : target.forward);
+                Check(ok, "scene PO the scene color reads back");
+            }
+
+            for (const render::RenderHandle handle : exported) {
+                if (!handle.IsNull()) {
+                    RetireHandle(device, handles, handle, removals);
+                }
+            }
+
+            for (const render::RenderHandle handle : frameRetired) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        Check(finished || !ok, "scene PO loads every Polyte page");
+        ok = ok && finished;
+    }
+
+    return close(ok);
+}
+
+// 장면 PO(Polyte 대체 머티리얼 — Docs/Design/Polyte 12.7절)의 그림을 모두 대조한다.
+void RunPolyteOverrideScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            Array<render::RenderHandle>& removals) noexcept {
+    PolyteSceneMesh meshes[PolyteSceneObjects] = {PolyteSceneMesh(allocator),
+                                                  PolyteSceneMesh(allocator)};
+    bool built = true;
+    for (PolyteSceneMesh& mesh : meshes) {
+        built = built &&
+                MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                                    PolyteScenePushed::Formula, mesh);
+    }
+
+    Check(built, "the scene PO meshes are built");
+    bool skipped = false;
+    for (const PolyteOverrideRun& run : PolyteOverrideRuns) {
+        PolyteOverrideImages images[] = {PolyteOverrideImages(allocator),
+                                         PolyteOverrideImages(allocator),
+                                         PolyteOverrideImages(allocator)};
+        static_assert(sizeof(images) / sizeof(images[0]) ==
+                      static_cast<usize>(PolyteOverrideLists::Count));
+        PolyteOverrideImages disabled(allocator);
+        bool drawn = built;
+        for (uint32 list = 0;
+             drawn && !skipped && list < static_cast<uint32>(PolyteOverrideLists::Count); ++list) {
+            drawn = DrawPolyteOverrideScene(device, allocator, handles, engineShaders,
+                                            projectShaders, slots, content, meshes, run,
+                                            static_cast<PolyteOverrideLists>(list), removals,
+                                            images[list], disabled, skipped);
+        }
+
+        if (skipped) {
+            printf("    scene PO: skipped, the device cannot draw Polyte\n");
+            break;
+        }
+
+        if (drawn) {
+            CheckPolyteOverrideScene(images[static_cast<uint32>(PolyteOverrideLists::Original)],
+                                     images[static_cast<uint32>(PolyteOverrideLists::Replacement)],
+                                     images[static_cast<uint32>(PolyteOverrideLists::Both)],
+                                     disabled, run, &Check);
+        }
+    }
+
+    for (const PolyteSceneMesh& mesh : meshes) {
+        for (const render::RenderHandle handle : {mesh.vertices, mesh.indices}) {
             if (!handle.IsNull()) {
                 RetireHandle(device, handles, handle, removals);
             }
@@ -15411,15 +15785,10 @@ struct SplineSceneMesh {
     render::RenderMeshDesc desc;
 };
 
-// 메시 index를 만들어 올린다. desc는 out의 배열을 가리키므로 out을 옮기지 않는다. 실패해도 만든
+// 메시를 만들어 올린다. desc는 out의 배열을 가리키므로 out을 옮기지 않는다. 실패해도 만든
 // handle은 out에 남는다(부르는 쪽이 돌려준다).
 bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                           Allocator& allocator, uint32 index, SplineSceneMesh& out) noexcept {
-    SplineMeshSceneGeometry geometry(allocator);
-    if (!MakeSplineMeshSceneMesh(index, FrontSign(), geometry)) {
-        return false;
-    }
-
+                           const SplineMeshSceneGeometry& geometry, SplineSceneMesh& out) noexcept {
     auto vertices =
         MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
                    Span<const uint8>(reinterpret_cast<const uint8*>(geometry.vertices.Data()),
@@ -15452,6 +15821,13 @@ bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& 
     out.desc.texCoordCount = 1;
     out.desc.vertexCount = static_cast<uint32>(geometry.vertices.Size());
     return true;
+}
+
+bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
+                           Allocator& allocator, uint32 index, SplineSceneMesh& out) noexcept {
+    SplineMeshSceneGeometry geometry(allocator);
+    return MakeSplineMeshSceneMesh(index, FrontSign(), geometry) &&
+           UploadSplineSceneMesh(device, handles, geometry, out);
 }
 
 #if SANDBOX_POLYTE_BUILD
@@ -17481,6 +17857,7 @@ void RunPathTracingScenes(bool layered, graphics::Device& device, Allocator& all
         }
 
         if (drawn && PathTracingSceneIsLayered(sceneContent) == layered) {
+            BeginMaterialSceneItem("PA", PathTracingSceneName(sceneContent));
             RunPathTracingScene(sceneContent, device, allocator, handles, engineShaders,
                                 projectShaders, slots, content, cube, removals);
         }
@@ -18002,7 +18379,17 @@ void RunRayShadowPolyteScene(graphics::Device& device, Allocator& allocator,
     if (ok && draws) {
         Check(next == ImageCount, "scene RS Polyte loads every page and draws every image");
         if (next == ImageCount) {
-            CheckRayShadowPolyteScene(images, &Check);
+            const RayNearLimit limit = ProbeRayNearLimit(device, allocator);
+            Check(limit != RayNearLimit::Unknown,
+                  "scene RS Polyte knows whether the device keeps the near limit of a ray");
+            if (limit == RayNearLimit::Ignored) {
+                const StringView adapter = device.Info().adapterName;
+                printf("  [NOT RUN] %s material scene: scene RS Polyte spheres are lit with the "
+                       "widened distance (%.*s reports hits closer than the near limit of a ray)\n",
+                       backendName, static_cast<int>(adapter.ByteCount()), adapter.Data());
+            }
+
+            CheckRayShadowPolyteScene(images, limit != RayNearLimit::Ignored, &Check);
         }
     }
 
@@ -18228,6 +18615,643 @@ void RunMeshUpdateScene(graphics::Device& device, Allocator& allocator,
 
     for (const render::RenderHandle buffer : buffers) {
         RetireHandle(device, handles, buffer, removals);
+    }
+}
+
+// 장면 VS의 메시와 텍스처다. 모든 부분이 나눠 쓴다.
+struct VirtualShadowSceneAssets {
+    explicit VirtualShadowSceneAssets(Allocator& allocator) noexcept
+        : column(allocator)
+#if SANDBOX_POLYTE_BUILD
+          ,
+          polyte(allocator)
+#endif
+    {
+    }
+
+    VirtualShadowSceneAssets(const VirtualShadowSceneAssets&) = delete;
+    VirtualShadowSceneAssets& operator=(const VirtualShadowSceneAssets&) = delete;
+
+    MeshUpdateSceneColumn column;
+    render::RenderHandle columnBuffers[2];
+    render::RenderMeshDesc columnDesc;
+    SplineSceneMesh tube;
+    SplineSceneMesh plate;
+#if SANDBOX_POLYTE_BUILD
+    PolyteSceneMesh polyte;
+    render::RenderMeshPolyteDesc polyteDesc;
+#endif
+    // 평평한 것과 산마루다.
+    render::RenderHandle heightmaps[2];
+};
+
+bool MakeVirtualShadowSceneAssets(graphics::Device& device, render::RenderHandleTable& handles,
+                                  Allocator& allocator, VirtualShadowSceneAssets& out) noexcept {
+    if (!out.column.Build(false, FrontSign())) {
+        return false;
+    }
+
+    auto vertices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
+                   out.column.vertices.View());
+    auto indices =
+        MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                   Span<const uint8>(reinterpret_cast<const uint8*>(out.column.indices.Data()),
+                                     out.column.indices.Size() * sizeof(uint16)));
+    out.columnBuffers[0] = vertices ? vertices.Value() : render::RenderHandle{};
+    out.columnBuffers[1] = indices ? indices.Value() : render::RenderHandle{};
+    if (!vertices || !indices) {
+        return false;
+    }
+
+    out.columnDesc = out.column.Describe(render::RenderBufferRef{out.columnBuffers[0].slot},
+                                         render::RenderBufferRef{out.columnBuffers[1].slot});
+    SplineMeshSceneGeometry plate(allocator);
+    if (!UploadSplineSceneMesh(device, handles, allocator, 0, out.tube) ||
+        !MakeVirtualShadowScenePlate(FrontSign(), plate) ||
+        !UploadSplineSceneMesh(device, handles, plate, out.plate)) {
+        return false;
+    }
+
+#if SANDBOX_POLYTE_BUILD
+    if (!MakePolyteSceneMesh(device, handles, allocator, true, PolyteSceneMeshKind::Static,
+                             PolyteScenePushed::Formula, out.polyte)) {
+        return false;
+    }
+
+    out.polyteDesc = out.polyte.polyte.Desc();
+#endif
+
+    Array<uint8> pixels(allocator);
+    for (uint32 index = 0; index < 2; ++index) {
+        const bool isFilled = index == 0 ? FillTerrainSceneFlatHeightmap(pixels)
+                                         : FillTerrainSceneRidgeHeightmap(pixels);
+        auto handle = isFilled ? handles.Reserve(render::RenderResourceKind::Texture)
+                               : Result<render::RenderHandle>::Failure(ErrorCode::OutOfMemory);
+        if (!handle) {
+            return false;
+        }
+
+        auto texture = device.CreateTexture(TerrainSceneHeightmapDesc(), pixels.View());
+        if (!texture || !handles.BindTexture(handle.Value(), texture.Value())) {
+            if (texture) {
+                device.Retire(texture.Value());
+            }
+
+            AbandonHandle(handles, handle.Value());
+            return false;
+        }
+
+        out.heightmaps[index] = handle.Value();
+    }
+
+    return true;
+}
+
+void RetireVirtualShadowSceneAssets(graphics::Device& device, render::RenderHandleTable& handles,
+                                    const VirtualShadowSceneAssets& assets,
+                                    Array<render::RenderHandle>& removals) noexcept {
+    const render::RenderHandle all[] = {assets.columnBuffers[0], assets.columnBuffers[1],
+                                        assets.tube.vertices,    assets.tube.indices,
+                                        assets.plate.vertices,   assets.plate.indices,
+#if SANDBOX_POLYTE_BUILD
+                                        assets.polyte.vertices,  assets.polyte.indices,
+#endif
+                                        assets.heightmaps[0],    assets.heightmaps[1]};
+    for (const render::RenderHandle handle : all) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 부분 하나의 첫 packet이다. packet이 가리키는 배열을 모두 가지므로 렌더러가 적용할 때까지 산다.
+class VirtualShadowSceneContent {
+public:
+    VirtualShadowSceneContent(Allocator& allocator, const LoadedContent& content,
+                              const MaterialMesh& cube, const VirtualShadowSceneAssets& assets,
+                              VirtualShadowScenePart part) noexcept
+        : content_(&content), particles_(allocator), part_(part) {
+        materialCount_ = FillMaterialAdds(content, materials_);
+        const render::RenderMeshDesc descs[MeshCount] = {
+            MeshDescOf(cube, false),
+            MeshDescOf(cube, false),
+            assets.columnDesc,
+            assets.tube.desc,
+#if SANDBOX_POLYTE_BUILD
+            PolyteSceneMeshDescOf(assets.polyte, assets.polyteDesc, true),
+#else
+            MeshDescOf(cube, false),
+#endif
+            assets.plate.desc};
+        for (uint32 index = 0; index < MeshCount; ++index) {
+            meshes_[index] = render::RenderMeshAdd{MeshId(index), descs[index]};
+        }
+
+        // 머티리얼이 정점을 미는 거리(40 cm)만큼 넓은 상자다.
+        constexpr double Reach = 100.0;
+        meshes_[OffsetCube].desc.bounds.extent = Vec3d::Splat(Reach);
+        meshes_[OffsetCube].desc.bounds.sphereRadius = Reach * 2.0;
+        if (IsWideVirtualShadowScenePart(part)) {
+            AddWide();
+            return;
+        }
+
+        AddFloor(assets);
+        for (uint32 index = 0; index < VirtualShadowSceneObjects; ++index) {
+            if (part == VirtualShadowScenePart::Layered) {
+                // 여러 겹 콘텐츠에는 상자의 머티리얼이 없어 엔진 기본으로 그린다.
+                AddBox(CubeMesh, VirtualShadowSceneBox(part, index), render::RenderMaterialId{},
+                       true);
+            } else if (part == VirtualShadowScenePart::Objects) {
+                AddObject(static_cast<VirtualShadowSceneObject>(index));
+            } else if (part != VirtualShadowScenePart::Terrain ||
+                       !IsVirtualShadowSceneRidge(index)) {
+                AddBox(CubeMesh, VirtualShadowSceneBox(part, index),
+                       MaterialIdOf(TestMaterial::UnlitConstant), true);
+            }
+        }
+
+        AddReceiver();
+    }
+
+    VirtualShadowSceneContent(const VirtualShadowSceneContent&) = delete;
+    VirtualShadowSceneContent& operator=(const VirtualShadowSceneContent&) = delete;
+
+    // 자리를 얻지 못해 입자를 넣지 못했으면 거짓이다.
+    bool IsReady() const noexcept {
+        return isReady_;
+    }
+
+    void FillChanges(render::SceneChangeList& changes) const noexcept {
+        changes.materialAdds = Span<const render::RenderMaterialAdd>(materials_, materialCount_);
+        changes.engineDefaultMaterial = EngineDefaultMaterialId;
+        changes.subsurfaceProfileAdds = content_->profileAdds.View();
+        changes.meshAdds = meshes_;
+        changes.adds = Span<const render::RenderInstanceAdd>(instances_, instanceCount_);
+        changes.skinPoses = Span<const render::RenderSkinPose>(&pose_, hasPose_ ? 1u : 0u);
+        changes.terrainAdds = Span<const render::RenderTerrainAdd>(terrains_, terrainCount_);
+        changes.heterogeneousVolumeAdds = Span<const render::RenderHeterogeneousVolumeAdd>(
+            &volume_, part_ == VirtualShadowScenePart::Volume ? 1u : 0u);
+        if (part_ == VirtualShadowScenePart::Fog) {
+            changes.fogChanged = true;
+            changes.fog = VirtualShadowSceneFog();
+        }
+
+        changes.toonProfileAdds = content_->toonProfileAdds.View();
+        changes.specularProfileAdds = content_->specularProfileAdds.View();
+        changes.volumetricCloudChanged =
+            part_ == VirtualShadowScenePart::Cloud || part_ == VirtualShadowScenePart::CloudCapture;
+        if (changes.volumetricCloudChanged) {
+            changes.volumetricCloud =
+                VirtualShadowSceneCloud(part_, MaterialIdOf(TestMaterial::VolumeConstantRayMarch));
+        }
+
+        changes.skyAtmosphereChanged =
+            part_ == VirtualShadowScenePart::Sky || part_ == VirtualShadowScenePart::SkyView;
+        if (changes.skyAtmosphereChanged) {
+            changes.skyAtmosphere = VirtualShadowSceneAtmosphere(part_);
+        }
+
+        changes.skyLightChanged = part_ == VirtualShadowScenePart::CloudCapture;
+        if (changes.skyLightChanged) {
+            changes.skyLight = VirtualShadowSceneSkyLight();
+        }
+    }
+
+    // 입자는 프레임마다 준다.
+    render::RenderParticleFrame Particles() const noexcept {
+        return particles_.Packet();
+    }
+
+private:
+    static constexpr uint32 CubeMesh = 0;
+    // 같은 cube이고 bounds만 넓다.
+    static constexpr uint32 OffsetCube = 1;
+    static constexpr uint32 ColumnMesh = 2;
+    static constexpr uint32 TubeMesh = 3;
+    static constexpr uint32 PolyteMesh = 4;
+    static constexpr uint32 PlateMesh = 5;
+    static constexpr uint32 MeshCount = 6;
+    static constexpr uint32 MaxInstances = VirtualShadowSceneObjects + 1 + VirtualShadowScenePlates;
+    static constexpr uint32 MaxSections = 4;
+
+    static render::RenderMeshId MeshId(uint32 mesh) noexcept {
+        return render::RenderMeshId{SlotHandle{mesh, 1}};
+    }
+
+    // 물체를 넣는다. mesh와 섹션 수만큼의 머티리얼을 채운다.
+    render::RenderInstanceId Add(const render::RenderInstanceDesc& desc, uint32 mesh,
+                                 render::RenderMaterialId material, bool castsShadow,
+                                 uint32 sections = 1) noexcept {
+        const uint32 index = instanceCount_++;
+        for (render::RenderMaterialId& section : sections_[index]) {
+            section = material;
+        }
+
+        render::RenderInstanceAdd& add = instances_[index];
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc = desc;
+        add.desc.flags =
+            render::RenderInstanceVisible | (castsShadow ? render::RenderInstanceCastShadow : 0u);
+        if (desc.kind != render::RenderInstanceKind::Particles) {
+            add.desc.mesh = MeshId(mesh);
+            add.desc.sectionMaterials =
+                Span<const render::RenderMaterialId>(sections_[index], sections);
+        }
+
+        return add.id;
+    }
+
+    void AddBox(uint32 mesh, const Mat4d& localToWorld, render::RenderMaterialId material,
+                bool castsShadow) noexcept {
+        render::RenderInstanceDesc desc;
+        desc.localToWorld = localToWorld;
+        desc.actorWorldPosition = localToWorld.GetTranslation();
+        Add(desc, mesh, material, castsShadow);
+    }
+
+    // 구름과 하늘의 부분이다: 해를 막는 판과, capture 부분에서는 하늘빛을 받는 기둥이다.
+    void AddWide() noexcept {
+        AddBox(CubeMesh, VirtualShadowSceneRoof(part_), MaterialIdOf(TestMaterial::UnlitConstant),
+               true);
+        // 화면에 나오면 하늘을 가린다.
+        instances_[instanceCount_ - 1].desc.flags |= render::RenderInstanceNoMainPass;
+        if (part_ == VirtualShadowScenePart::CloudCapture) {
+            AddBox(CubeMesh, VirtualShadowSceneCapturePillar(),
+                   MaterialIdOf(TestMaterial::LitConstant), false);
+        }
+    }
+
+    void AddFloor(const VirtualShadowSceneAssets& assets) noexcept {
+        if (part_ == VirtualShadowScenePart::Layered) {
+            constexpr TestMaterial Materials[2] = {TestMaterial::LayerMix, TestMaterial::ToonLit};
+            for (uint32 side = 0; side < 2; ++side) {
+                AddBox(CubeMesh, VirtualShadowSceneHalfFloor(side), MaterialIdOf(Materials[side]),
+                       false);
+            }
+
+            return;
+        }
+
+        if (part_ != VirtualShadowScenePart::Terrain) {
+            AddBox(CubeMesh, VirtualShadowSceneFloor(part_),
+                   MaterialIdOf(part_ == VirtualShadowScenePart::Objects
+                                    ? TestMaterial::LitConstant
+                                    : TestMaterial::UnlitConstant),
+                   false);
+            return;
+        }
+
+        terrainMaterial_ = MaterialIdOf(TestMaterial::LitConstant);
+        for (uint32 index = 0; index < 2; ++index) {
+            render::RenderTerrainAdd& terrain = terrains_[index];
+            terrain.id = render::RenderTerrainId{SlotHandle{index, 1}};
+            terrain.desc = TerrainSceneFlatDesc(
+                assets.heightmaps[index],
+                Span<const render::RenderMaterialId>(&terrainMaterial_, 1), FlatTerrainLods);
+        }
+
+        PlaceVirtualShadowSceneGround(terrains_[0].desc);
+        PlaceVirtualShadowSceneRidge(terrains_[1].desc);
+        terrainCount_ = 2;
+    }
+
+    void AddObject(VirtualShadowSceneObject object) noexcept {
+        const uint32 index = static_cast<uint32>(object);
+        const Vec3d center = VirtualShadowSceneCenter(part_, index);
+        const Mat4d box = VirtualShadowSceneBox(part_, index);
+        render::RenderInstanceDesc desc;
+        desc.localToWorld = Mat4d::Translation(center);
+        desc.actorWorldPosition = center;
+        // 스킨 메시와 Polyte는 엔진 기본 머티리얼로 그린다(시험 머티리얼에는 그 정점 입력이 없다).
+        const render::RenderMaterialId engineDefault{};
+        switch (object) {
+        case VirtualShadowSceneObject::Masked:
+            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::Masked), true);
+            break;
+        case VirtualShadowSceneObject::WorldOffset:
+            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::Wpo), true);
+            break;
+        case VirtualShadowSceneObject::ViewOffset:
+            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::ViewOffset), true);
+            break;
+        case VirtualShadowSceneObject::Skinned:
+            desc.kind = render::RenderInstanceKind::SkinnedMesh;
+            desc.localToWorld =
+                Mat4d::Translation(center - Vec3d(0.0, 0.0, SkinnedSceneHeight * 0.5));
+            SkinnedScenePose(1.0, bones_);
+            pose_.id = Add(desc, ColumnMesh, engineDefault, true);
+            pose_.bones = bones_;
+            pose_.teleport = true;
+            hasPose_ = true;
+            break;
+        case VirtualShadowSceneObject::Spline:
+            Add(SplineMeshSceneTube(center), TubeMesh, MaterialIdOf(TestMaterial::LitConstant),
+                true);
+            break;
+        case VirtualShadowSceneObject::Polyte: {
+#if SANDBOX_POLYTE_BUILD
+            // 반지름 100 cm 구다.
+            constexpr double SphereScale = 0.5;
+            static_assert(PolyteTestShape::SectionCount <= MaxSections);
+            desc.localToWorld = Mat4d::Scale(Vec3d::Splat(SphereScale)) * desc.localToWorld;
+            Add(desc, PolyteMesh, engineDefault, true, PolyteTestShape::SectionCount);
+#else
+            AddBox(PolyteMesh, box, engineDefault, true);
+#endif
+            break;
+        }
+
+        case VirtualShadowSceneObject::Particles: {
+            constexpr float SpriteSize = 130.0f;
+            desc = particle_scene::ParticleObject(center, SpriteSize);
+            const render::RenderInstanceId id = Add(desc, 0, engineDefault, true);
+            isReady_ = AppendMaskedSceneSprite(id, MaterialIdOf(TestMaterial::ParticleMasked),
+                                               center, SpriteSize, particles_);
+            break;
+        }
+
+        default:
+            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::LitConstant), true);
+            break;
+        }
+    }
+
+    // 빛을 받는 것이다.
+    void AddReceiver() noexcept {
+        if (part_ == VirtualShadowScenePart::Water) {
+            AddBox(CubeMesh, VirtualShadowSceneWater(), MaterialIdOf(TestMaterial::Water), false);
+        } else if (part_ == VirtualShadowScenePart::Translucent) {
+            constexpr TestMaterial Materials[VirtualShadowScenePlates] = {
+                TestMaterial::ThinTranslucent, TestMaterial::TranslucentVolumePerVertexDirectional,
+                TestMaterial::TranslucentVolumeNonDirectional};
+            for (uint32 plate = 0; plate < VirtualShadowScenePlates; ++plate) {
+                AddBox(PlateMesh, VirtualShadowScenePlateTransform(plate),
+                       MaterialIdOf(Materials[plate]), false);
+            }
+        } else if (part_ == VirtualShadowScenePart::Volume) {
+            volume_.id = render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}};
+            volume_.desc = VirtualShadowSceneVolume(MaterialIdOf(TestMaterial::VolumeConstant));
+        }
+    }
+
+    const LoadedContent* content_;
+    ParticleSceneFrame particles_;
+    VirtualShadowScenePart part_;
+    render::RenderMaterialAdd materials_[TestMaterialCount + 1];
+    uint32 materialCount_ = 0;
+    render::RenderMeshAdd meshes_[MeshCount];
+    render::RenderInstanceAdd instances_[MaxInstances];
+    render::RenderMaterialId sections_[MaxInstances][MaxSections];
+    uint32 instanceCount_ = 0;
+    render::RenderSkinBone bones_[SkinnedSceneBones];
+    render::RenderSkinPose pose_;
+    bool hasPose_ = false;
+    render::RenderMaterialId terrainMaterial_;
+    render::RenderTerrainAdd terrains_[2];
+    uint32 terrainCount_ = 0;
+    render::RenderHeterogeneousVolumeAdd volume_;
+    bool isReady_ = true;
+};
+
+// 이 콘텐츠에 부분의 머티리얼이 있는가다.
+bool HasVirtualShadowScenePart(const LoadedContent& content, VirtualShadowScenePart part) noexcept {
+    const TestMaterial needed =
+        part == VirtualShadowScenePart::Layered ? TestMaterial::LayerMix : TestMaterial::ViewOffset;
+    return content.materials[static_cast<uint32>(needed)] != nullptr;
+}
+
+// 장면 VS의 부분 하나를 그려 대조한다. 가상 그림자를 쓰지 못하는 장치면 skipped를 참으로 한다.
+void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                               const MaterialMesh& cube, const VirtualShadowSceneAssets& assets,
+                               VirtualShadowScenePart part, Array<render::RenderHandle>& removals,
+                               bool& skipped) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
+    desc.volumetricCloud = VirtualShadowSceneCloudSettings();
+    render::Renderer renderer(allocator, desc);
+    renderer.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.layeredSurfaceStorage = part == VirtualShadowScenePart::Layered;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool ok = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+              gpu.InstallMaterialContext(handles).IsOk();
+    Check(ok, "the scene VS renderer opens with its material context");
+    render::VirtualShadowCaps caps = render::VirtualShadowCapsOf(device);
+    caps.supported = caps.supported && gpu.HasVirtualShadowShaders();
+    skipped = !caps.supported;
+    renderer.SetVirtualShadowCaps(caps);
+    render::PolyteCaps polyteCaps = render::PolyteCapsOf(device);
+    polyteCaps.deferredShaders = gpu.HasDeferredShaders();
+    renderer.SetPolyteCaps(polyteCaps);
+    UniquePtr<VirtualShadowSceneContent> scene;
+    if (ok && !skipped) {
+        auto made = UniquePtr<VirtualShadowSceneContent>::TryMake(allocator, allocator, content,
+                                                                  cube, assets, part);
+        if (made) {
+            scene = Move(made.Value());
+        }
+
+        ok = static_cast<bool>(scene) && scene->IsReady();
+        Check(ok, "scene VS builds its content");
+    }
+
+    VirtualShadowSceneImages images(allocator);
+    uint64 frame = FirstFrame;
+    uint32 imageCount = 0;
+    const usize bytes = static_cast<usize>(VirtualShadowSceneSize.x) *
+                        static_cast<usize>(VirtualShadowSceneSize.y) * 4 * sizeof(uint16);
+    // 그림 하나를 frames번 그려 마지막을 out에 읽는다. replaced와 added는 첫 프레임의 광원
+    // 변경이다.
+    const auto draw = [&](VirtualShadowSceneShadow shadow, uint32 frames,
+                          Span<const render::RenderLightId> replaced,
+                          Span<const render::RenderLightAdd> added, Array<uint8>& out) noexcept {
+        const render::RendererSystemSettings settings = VirtualShadowSceneSettings(shadow);
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        const uint32 image = imageCount++;
+        // 구름을 추적하는 첫 자리는 프레임 번호를 8로 나눈 나머지로 고른 잡음이 정한다. 그림마다
+        // 같은 나머지로 시작해야 그림 사이의 차이가 그림자뿐이다.
+        constexpr uint64 NoiseFrames = 8;
+        if (image != 0) {
+            frame = (frame + NoiseFrames - 1) / NoiseFrames * NoiseFrames;
+        }
+
+        bool isDrawn = true;
+        for (uint32 step = 0; isDrawn && step < frames; ++step) {
+            ++frame;
+            const render::ViewDesc view =
+                MakeVirtualShadowSceneView(part, image, frames - 1 - step);
+            gpu.CollectSceneReadbacks(device, VirtualShadowSceneId);
+            render::RendererFramePacket packet;
+            packet.scene = VirtualShadowSceneId;
+            packet.views = Span<const render::ViewDesc>(&view, 1);
+            packet.particles = scene->Particles();
+            if (frame == FirstFrame + 1) {
+                scene->FillChanges(packet.changes);
+            }
+
+            if (step == 0) {
+                packet.changes.lightRemoves = replaced;
+                packet.changes.lightAdds = added;
+            }
+
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            Array<render::RenderHandle> frameRetired(allocator);
+            render::RenderHandle exported;
+            const bool isLast = step + 1 == frames;
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                isDrawn = renderer.ApplyFrame(packet, frame).IsOk() &&
+                          gpu.UploadScene(device, handles, VirtualShadowSceneId).IsOk() &&
+                          gpu.AddScenePasses(device, handles, graph, cache, VirtualShadowSceneId,
+                                             outputs, frameRetired)
+                              .IsOk() &&
+                          outputs.Size() == 1;
+                if (isDrawn && isLast) {
+                    auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                    isDrawn = handle.IsOk();
+                    exported = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                isDrawn = isDrawn && graph.Execute().IsOk();
+                if (!isDrawn) {
+                    printf("    graph error: %.*s\n",
+                           static_cast<int>(graph.LastError().ByteCount()),
+                           graph.LastError().Data());
+                }
+            }
+
+            isDrawn = device.WaitIdle().IsOk() && isDrawn;
+            if (isDrawn && isLast) {
+                isDrawn = ReadExported(device, handles, exported, bytes, out);
+            }
+
+            RetireHandle(device, handles, exported, removals);
+            for (const render::RenderHandle handle : frameRetired) {
+                RetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        Check(isDrawn, "scene VS draws and reads back its image");
+        if (isDrawn && !added.IsEmpty()) {
+            // 장면의 광원은 하나이고, 넣고 빼는 동안 앞쪽 행만 쓴다.
+            constexpr uint32 LightRows = 2;
+            const render::RendererVirtualShadows& shadows = renderer.VirtualShadows();
+            bool isRead = false;
+            for (uint32 row = 0; row < LightRows; ++row) {
+                isRead = isRead || shadows.IsRead(row);
+            }
+
+            const bool isVirtual = shadow == VirtualShadowSceneShadow::Virtual;
+            Check(isRead == isVirtual && renderer.Shadows().views.IsEmpty() !=
+                                             (shadow == VirtualShadowSceneShadow::Atlas),
+                  "scene VS shadows its light the requested way");
+            Check(!isVirtual || shadows.IsUsable(), "scene VS virtual shadows stay available");
+        }
+
+        return isDrawn;
+    };
+
+    // Polyte의 page가 올라올 시간을 준다. 다 올라오지 않아도 모양은 같고 거칠 뿐이다.
+    constexpr uint32 UnlitFrames = 6;
+    const uint32 frames = VirtualShadowSceneFrames(part);
+    ok = ok && (skipped || draw(VirtualShadowSceneShadow::None, UnlitFrames, {}, {}, images.unlit));
+    render::RenderLightId present;
+    for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLightCount(part); ++light) {
+        for (uint32 index = 0; ok && index < VirtualShadowSceneShadows; ++index) {
+            const VirtualShadowSceneShadow shadow = static_cast<VirtualShadowSceneShadow>(index);
+            const render::RenderLightId previous = present;
+            // 그림마다 새 광원이라 앞 그림의 그림자 이력을 받지 않는다.
+            present =
+                render::RenderLightId{SlotHandle{0, light * VirtualShadowSceneShadows + index + 1}};
+            const render::RenderLightAdd add{present, VirtualShadowSceneLight(part, light, shadow)};
+            ok =
+                draw(shadow, frames,
+                     Span<const render::RenderLightId>(&previous, previous.slot.IsNull() ? 0u : 1u),
+                     Span<const render::RenderLightAdd>(&add, 1), images.Of(shadow));
+        }
+
+        if (ok) {
+            CheckVirtualShadowScene(part, light, images, allocator, &Check);
+        }
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절, MaterialSceneVirtualShadow.h)다.
+void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
+                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                           render::ShaderSet& projectShaders,
+                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                           const MaterialMesh& cube,
+                           Array<render::RenderHandle>& removals) noexcept {
+    // 여러 겹 저장이 있는 장치만 Layered 부분을 그린다.
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
+    const bool hasLayeredStorage =
+        render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
+                                      true) == render::DeferredStorage::LayeredSurface;
+    bool runs[VirtualShadowSceneParts];
+    bool runsAny = false;
+    for (uint32 index = 0; index < VirtualShadowSceneParts; ++index) {
+        const VirtualShadowScenePart part = static_cast<VirtualShadowScenePart>(index);
+        const bool isLayered = part == VirtualShadowScenePart::Layered;
+        runs[index] = HasVirtualShadowScenePart(content, part) && (!isLayered || hasLayeredStorage);
+        runsAny = runsAny || runs[index];
+        if (HasVirtualShadowScenePart(content, part) && !runs[index]) {
+            printf("    scene VS layered: skipped, this device has no layered surface storage\n");
+        }
+    }
+
+    if (!runsAny) {
+        // 이 콘텐츠에는 장면의 머티리얼이 없다.
+        return;
+    }
+
+    auto made = UniquePtr<VirtualShadowSceneAssets>::TryMake(allocator, allocator);
+    bool isReady = made.IsOk();
+    isReady = isReady && MakeVirtualShadowSceneAssets(device, handles, allocator, *made.Value());
+    Check(isReady, "scene VS creates its meshes and heightmaps");
+    bool skipped = false;
+    for (uint32 part = 0; isReady && !skipped && part < VirtualShadowSceneParts; ++part) {
+        if (runs[part]) {
+            RunVirtualShadowScenePart(device, allocator, handles, engineShaders, projectShaders,
+                                      slots, content, cube, *made.Value(),
+                                      static_cast<VirtualShadowScenePart>(part), removals, skipped);
+        }
+    }
+
+    if (skipped) {
+        printf("    scene VS: skipped, this device has no virtual shadows\n");
+    }
+
+    if (made) {
+        RetireVirtualShadowSceneAssets(device, handles, *made.Value(), removals);
     }
 }
 
@@ -26286,6 +27310,36 @@ void RunTargetDrawContent(const char* name, graphics::Device& device, Allocator&
     RunTargetDrawScene(input, &Check);
 }
 
+// 장면 SP(MaterialSceneSurfaceTrace.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다. 머티리얼은
+// 장면이 manager에서 스스로 읽는다.
+void RunSurfaceTraceContent(graphics::Device& device, Allocator& allocator,
+                            render::RenderLane& lane, render::EngineRenderResources& resources,
+                            const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                            AssetManager& manager, const CookedManifest& manifest,
+                            Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    SurfaceTraceSceneInput input;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.removals = &removals;
+    RunSurfaceTraceScene(input, &Check);
+}
+
 // 장면 VT(MaterialSceneVirtualTexture.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
 // 머티리얼은 장면이 manager에서 스스로 읽는다.
 void RunVirtualTextureContent(const char* name, graphics::Device& device, Allocator& allocator,
@@ -28160,7 +29214,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.irisNormal = content.irisNormal;
     out.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        out.lights[index] = ShadingModelLight(index, false, out.kind);
+        out.lights[index] =
+            ShadingModelLight(index, false, out.rectLight ? ShadingModelSceneKind::Rect : out.kind);
         ApplyRectSceneTexture(content, out.kind, out.lights[index]);
         ApplyIesSceneProfile(content, out, out.lights[index]);
         ApplyLightFunctionScene(out, out.lights[index]);
@@ -32469,6 +33524,8 @@ constexpr uint32 IndirectMinimumCubePixels = 100;
 constexpr uint32 WaterRefractionMinimumPixels = 256;
 // 장면 M Deferred sky 프레임에서 합성 반사(32.13절 RS9d3c)가 허용 오차보다 큰 픽셀 하한이다.
 constexpr uint32 WaterCompositeMinimumPixels = 256;
+// 재질이 물 없는 깊이를 읽은 것이 눈에 보이는 최소 픽셀 수다(32.13.6절).
+constexpr uint32 WaterDepthMinimumPixels = 256;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
@@ -32700,6 +33757,7 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     uint32 behindVisible = 0;
     uint32 refractionVisible = 0;
     uint32 compositeVisible = 0;
+    uint32 depthVisible = 0;
     const int32 width = run.size.x;
     const int32 height = run.size.y;
     const auto viewDepthOf = [&](const Vec3d& position) noexcept {
@@ -32802,6 +33860,14 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
             water.envBrdf = SkyEnvBrdf(gf.View(), run.preintegratedGfFormat, Vec3d(f0, f0, f0),
                                        surface.roughness, noV);
             ++compared[cube - WaterCubeBackdropCount];
+            // 굴절 큐브의 emissive는 재질이 읽은 물 두께다(32.13.6절 — SceneDepthWithoutWater −
+            // PixelDepth). 재질은 굴절하지 않은 픽셀 자리를 읽는다.
+            const double depthRead =
+                cube == WaterCubeRefract
+                    ? (pixelBehindDepth - water.waterDepth) * WaterCubeDepthEmissiveScale
+                    : 0.0;
+            const Vec3d emissive(depthRead, depthRead, depthRead);
+            depthVisible += depthRead > 0.05 ? 1u : 0u;
             for (uint32 frame = 0; frame < 2; ++frame) {
                 Vec3d diffuse;
                 Vec3d specular;
@@ -32894,7 +33960,7 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
                                 : 0u;
                     }
 
-                    const Vec3d lit = diffuse * WaterCubeCoverage + specular +
+                    const Vec3d lit = diffuse * WaterCubeCoverage + specular + emissive +
                                       ExpectedWaterVolume(water) +
                                       (path == 0 ? skySpecular : composite);
                     const Vec3d want = lit * preExposure;
@@ -32922,13 +33988,15 @@ void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdro
     }
 
     printf("    %s scene M: compared %u %u, background %u, refraction moved %u, composite %u, "
-           "direct mismatches %u/%u, sky mismatches %u/%u\n",
+           "depth read %u, direct mismatches %u/%u, sky mismatches %u/%u\n",
            label, compared[0], compared[1], behindVisible, refractionVisible, compositeVisible,
-           mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
+           depthVisible, mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
     Check(refractionVisible >= WaterRefractionMinimumPixels,
           "scene M refraction moves the background behind the refracting water cube");
     Check(compositeVisible >= WaterCompositeMinimumPixels,
           "scene M deferred water composite adds a visible reflection");
+    Check(depthVisible >= WaterDepthMinimumPixels,
+          "scene M water material reads the scene depth behind the water");
     Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels &&
               behindVisible >= IndirectMinimumCubePixels,
           "scene M compares both water cubes over a lit background");
@@ -34721,6 +35789,23 @@ UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noex
     return Move(made.Value());
 }
 
+// 장면 comparison(H·I·J·K)의 point 자리를 rect light로 바꾼 판을 그려 CPU 식과 대조한다(셰이더
+// 시스템 16.7절 SSD113 — 장면 O에 없는 셰이딩 모델).
+void RunRectLightModels(const char* label, graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, Span<const SceneInstance> cubes,
+                        const ShadingModelSceneReadback& comparison,
+                        Array<render::RenderHandle>& removals) noexcept {
+    const UniquePtr<ShadingModelSceneReadback> rectRun = NewSceneReadback(allocator);
+    rectRun->kind = comparison.kind;
+    rectRun->rectLight = true;
+    RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                         cube, cubes, false, false, removals, *rectRun);
+    CheckRectLightModels(label, comparison, *rectRun, &Check);
+}
+
 // 장면 U(35.4절 RS11a)를 그려 대조한다: 간접광 세기 1·0.5·0 판과 GI 요청 판 셋(세기 1)이다.
 // readback이 커서 heap에 둔다(RunContactShadowScenes와 같다).
 ROCKS_NOINLINE void RunIndirectLightingScenes(const char* name, graphics::Device& device,
@@ -35456,7 +36541,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 MakeMaterialMesh(device, handles, allocator, render::BuiltinMesh::Plane, plane)
                     .IsOk();
             Check(!loaded || meshes, "the material scene meshes are created");
-            if (meshes && testContent && MaterialSceneSelected("A")) {
+            if (meshes && testContent && BeginMaterialScene("A")) {
                 // 실행 셋(30.5절 개정 149): prepass 켬, prepass 끔 + DBuffer 켬(Forward+ view는
                 // prepass 강제 — Deferred만 base pass가 깊이를 쓴다), prepass·DBuffer 끔(Forward+도
                 // base pass가 깊이를 쓰고 DBuffer decal을 그리지 않는다)이다.
@@ -35511,7 +36596,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행을 대조한다(31.9절 RS8b3).
-            if (meshes && testContent && MaterialSceneSelected("E")) {
+            if (meshes && testContent && BeginMaterialScene("E")) {
                 MsaaSceneReadback msaaSingle(allocator);
                 MsaaSceneReadback msaaRun(allocator);
                 const uint32 msaaSamples[] = {1, MsaaSceneSampleCount};
@@ -35527,7 +36612,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 F(masked coverage)를 렌더러 표본 수 1·2·4로 그려 대조한다(31.10절 RS8c1).
-            if (meshes && testContent && MaterialSceneSelected("F")) {
+            if (meshes && testContent && BeginMaterialScene("F")) {
                 CoverageSceneReadback coverageRuns[CoverageSceneRunCount] = {
                     CoverageSceneReadback(allocator), CoverageSceneReadback(allocator),
                     CoverageSceneReadback(allocator)};
@@ -35542,7 +36627,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 S(반투명 scene 공급)를 렌더러 표본 수 1과 4로 그려 대조한다(28.7절 RS5f1).
-            if (meshes && testContent && MaterialSceneSelected("S")) {
+            if (meshes && testContent && BeginMaterialScene("S")) {
                 const uint32 supplySamples[] = {1, MsaaSceneSampleCount};
                 for (const uint32 supplySampleCount : supplySamples) {
                     SceneSupplyReadback supplyRun(allocator);
@@ -35556,7 +36641,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 W(skinned 메시 — 38.5a절 RS12a): 영향 4·8 메시를 GPU skinning(pose·bind)과 CPU
             // skinning 정적 메시로 그려 대조한다.
-            if (meshes && testContent && MaterialSceneSelected("W")) {
+            if (meshes && testContent && BeginMaterialScene("W")) {
                 const uint32 skinnedInfluences[] = {4, 8};
                 const char* const skinnedLabels[] = {"4 influences", "8 influences"};
                 for (uint32 variant = 0; variant < 2; ++variant) {
@@ -35660,7 +36745,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 X(단순 요소 일반 경로 — 39.5a절 RS13a): 가림·Foreground·두께·점 크기.
-            if (meshes && testContent && MaterialSceneSelected("X")) {
+            if (meshes && testContent && BeginMaterialScene("X")) {
                 SimpleSceneReadback simpleRun(allocator);
                 RunSimpleElementScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
@@ -35688,7 +36773,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
             // 선택 없음·선형 출력·섹션(49.10절 SP-RN2d)·묶음 LOD(55.6절) run.
-            if (meshes && testContent && MaterialSceneSelected("PK")) {
+            if (meshes && testContent && BeginMaterialScene("PK")) {
                 EditorPickSceneReadback pickRuns[] = {
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
@@ -35712,7 +36797,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름
             // 그림자.
-            if (meshes && testContent && MaterialSceneSelected("Y")) {
+            if (meshes && testContent && BeginMaterialScene("Y")) {
                 VolumetricFogSceneReadback fogRuns[] = {
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
@@ -35757,14 +36842,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2): 볼륨 하나·겹침·우선순위·빈
             // tile·height fog 위·볼륨 안개 주입.
-            if (testContent && MaterialSceneSelected("LF")) {
+            if (testContent && BeginMaterialScene("LF")) {
                 RunLocalFogVolumeScenes(device, allocator, handles, *resources.Shaders(),
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, removals);
             }
 
             // 장면 LS(광선 축 — 40.5g절 LS1b): 가림·bloom·카메라 뒤·설정 끔·Unlit.
-            if (meshes && testContent && MaterialSceneSelected("LS")) {
+            if (meshes && testContent && BeginMaterialScene("LS")) {
                 RunLightShaftScenes(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(),
                                     cooked.Host().SharedConstantSlots(), content, cube, removals);
@@ -35772,7 +36857,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5, 입자는 53.13d절 FU13d): 상자
             // 없음·상자·숨긴 상자·sprite 입자·mesh 입자·지형.
-            if (meshes && testContent && MaterialSceneSelected("VV")) {
+            if (meshes && testContent && BeginMaterialScene("VV")) {
                 VolumeMaterialSceneReadback volumeRuns[] = {
                     VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
                     VolumeMaterialSceneReadback(allocator), VolumeMaterialSceneReadback(allocator),
@@ -35799,12 +36884,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // HV 머티리얼 CS는 typed UAV load 형식(D3D12_SM6)만 있다(47.5b절 — 다른 형식은 볼륨을
             // 그리지 않고 Warning을 남긴다).
             const bool heterogeneousFormat = device.Info().backend == graphics::Backend::D3D12;
-            if (meshes && testContent && !heterogeneousFormat && MaterialSceneSelected("HV")) {
+            if (meshes && testContent && !heterogeneousFormat && BeginMaterialScene("HV")) {
                 printf("    scene HV: not run (the shader format has no typed UAV load for the "
                        "heterogeneous volume compute shaders)\n");
             }
 
-            if (meshes && testContent && heterogeneousFormat && MaterialSceneSelected("HV")) {
+            if (meshes && testContent && heterogeneousFormat && BeginMaterialScene("HV")) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -35865,7 +36950,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 SVT(sparse volume texture 머티리얼 — MaterialSystem 6.14절 11항): 이종 볼륨과
             // 같은 형식에서만 돈다. 자기 에셋을 스스로 읽는다.
-            if (loaded && testContent && MaterialSceneSelected("SVT")) {
+            if (loaded && testContent && BeginMaterialScene("SVT")) {
                 if (heterogeneousFormat) {
                     RunSparseVolumeScene(SparseVolumeSceneContext{
                         device, allocator, handles, *resources.Shaders(),
@@ -35880,14 +36965,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 CL·CS(볼륨 구름 — 44.5b–44.5d절): readback 배열이 커서 따로 부른다(이 함수의
             // stack frame에 남으면 뒤 장면의 깊은 호출 — lavapipe shader JIT — 에서 stack이
             // 넘친다).
-            if (meshes && testContent && MaterialSceneSelected("CL")) {
+            if (meshes && testContent && BeginMaterialScene("CL")) {
                 RunVolumetricCloudScenes(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.
-            if (meshes && testContent && MaterialSceneSelected("Z")) {
+            if (meshes && testContent && BeginMaterialScene("Z")) {
                 ViewportTargetReadback viewportRun(allocator);
                 RunViewportTargetScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -35915,7 +37000,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                                {render::RenderPath::ForwardPlus, 4}};
 
                 // 장면 VM(편집 보기 모드 — 42.5a절 RN6a).
-                if (MaterialSceneSelected("VM")) {
+                if (BeginMaterialScene("VM")) {
                     ViewModeSceneReadback viewModeRun(allocator);
                     RunViewModeScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
@@ -35926,7 +37011,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 VO(보기 모드 재정의 — 42.5b절 RN6b): Detail Lighting·Lighting
                 // Only·Reflections.
-                if (MaterialSceneSelected("VO")) {
+                if (BeginMaterialScene("VO")) {
                     ViewOverrideSceneReadback viewOverrideRun(allocator);
                     RunViewOverrideScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
@@ -35936,7 +37021,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 VW(편집 Wireframe — 42.5c절 RN6c).
-                if (MaterialSceneSelected("VW")) {
+                if (BeginMaterialScene("VW")) {
                     WireframeSceneReadback wireframeRun(allocator);
                     RunWireframeScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
@@ -35949,7 +37034,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 // run 둘: prepass 켬 + GBuffer D 없음(stamp PS 넷 대상), prepass 끔 + ClearCoat
                 // (GBuffer D — 다섯 대상). GBuffer D가 없는 형식(결정 RN4)은 ClearCoat을 Deferred
                 // view에 그리지 않으므로 둘째 run도 LitConstant다.
-                if (MaterialSceneSelected("IM")) {
+                if (BeginMaterialScene("IM")) {
                     const bool illuminanceCustomData =
                         resources.ProjectShaders()->Library().Facts().limits.renderTargets >=
                         render::GBufferPassTargetsWithCustomData;
@@ -35974,7 +37059,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 IL(illuminance 노출 — 51.4.6절 PP1f4): 1표본, MSAA 4(Forward+ view만).
-                if (MaterialSceneSelected("IL")) {
+                if (BeginMaterialScene("IL")) {
                     const uint32 illuminanceSamples[] = {1, 4};
                     for (const uint32 samples : illuminanceSamples) {
                         RunIlluminanceExposureScene(
@@ -35985,7 +37070,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 DF(피사계 심도 — 51.5.9절 PP2d): 1표본, MSAA 4(Forward+ view만).
-                if (MaterialSceneSelected("DF")) {
+                if (BeginMaterialScene("DF")) {
                     const uint32 depthOfFieldSamples[] = {1, 4};
                     for (const uint32 samples : depthOfFieldSamples) {
                         RunDepthOfFieldScene(device, allocator, handles, *resources.Shaders(),
@@ -35997,7 +37082,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 MB(motion blur·움직임 가시화 — 51.6.7·51.6.8절): 1표본, MSAA 4(Forward+
                 // view만).
-                if (MaterialSceneSelected("MB")) {
+                if (BeginMaterialScene("MB")) {
                     const uint32 motionBlurSamples[] = {1, 4};
                     for (const uint32 samples : motionBlurSamples) {
                         RunMotionBlurScene(device, allocator, handles, *resources.Shaders(),
@@ -36008,7 +37093,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 CD(custom depth·stencil — 51.9.5절 PP6b): 1표본, MSAA 4(Forward+ view만).
-                if (MaterialSceneSelected("CD")) {
+                if (BeginMaterialScene("CD")) {
                     for (const uint32 samples : customDepthSamples) {
                         RunCustomDepthScene(device, allocator, handles, *resources.Shaders(),
                                             *resources.ProjectShaders(),
@@ -36018,7 +37103,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 SK(하늘 메시 — 53.2절 FU2): 두 렌더 경로다.
-                if (MaterialSceneSelected("SK")) {
+                if (BeginMaterialScene("SK")) {
                     for (const render::RenderPath skyPath : skyPaths) {
                         RunSkyScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(),
@@ -36028,7 +37113,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 SV(재질의 하늘 값과 대기 보정 — 53.6절 FU6): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("SV")) {
+                if (BeginMaterialScene("SV")) {
                     for (const render::RenderPath valuePath : skyPaths) {
                         RunSkyValueScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
@@ -36038,7 +37123,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 DS(decal과 굴절 pass의 장면 텍스처 — 53.7절 FU7): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("DS")) {
+                if (BeginMaterialScene("DS")) {
                     for (const render::RenderPath supplyPath : skyPaths) {
                         RunDecalSupplyScene(device, allocator, handles, *resources.Shaders(),
                                             *resources.ProjectShaders(),
@@ -36048,7 +37133,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RA(반응 AA 스텐실 — 53.8절 FU8): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("RA")) {
+                if (BeginMaterialScene("RA")) {
                     for (const render::RenderPath responsivePath : skyPaths) {
                         RunResponsiveScene(device, allocator, handles, *resources.Shaders(),
                                            *resources.ProjectShaders(),
@@ -36058,7 +37143,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TS(temporal super resolution — 54.2절 TS2): 두 렌더 경로가 view로 함께 돈다.
-                if (MaterialSceneSelected("TS")) {
+                if (BeginMaterialScene("TS")) {
                     RunSuperResolutionScene(device, allocator, handles, *resources.Shaders(),
                                             *resources.ProjectShaders(),
                                             cooked.Host().SharedConstantSlots(), content, cube,
@@ -36066,7 +37151,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RR(거친 굴절 — 53.10절 FU10): 두 렌더 경로와 Forward+ 4표본이다.
-                if (MaterialSceneSelected("RR")) {
+                if (BeginMaterialScene("RR")) {
                     for (const render::RenderPath refractionPath : skyPaths) {
                         RunRoughRefractionScene(device, allocator, handles, *resources.Shaders(),
                                                 *resources.ProjectShaders(),
@@ -36081,7 +37166,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RC(실행 중 반사 capture 갱신 — 53.9절 FU9): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("RC")) {
+                if (BeginMaterialScene("RC")) {
                     for (const render::RenderPath refreshPath : skyPaths) {
                         RunCaptureRefreshScene(device, allocator, handles, *resources.Shaders(),
                                                *resources.ProjectShaders(),
@@ -36092,7 +37177,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 SC(지정 cube 반사 capture의 준비·거부·배열 키움 — 53.12절 FU12): 같은 두
                 // 렌더 경로다.
-                if (MaterialSceneSelected("SC")) {
+                if (BeginMaterialScene("SC")) {
                     for (const render::RenderPath capturePath : skyPaths) {
                         RunSpecifiedCaptureScene(device, allocator, handles, *resources.Shaders(),
                                                  *resources.ProjectShaders(),
@@ -36103,7 +37188,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 LM(구운 라이트맵 — 30.6.5절 RS7e1): 같은 두 렌더 경로에서 voxel 설정이 맞을
                 // 때와 잘못됐을 때다.
-                if (MaterialSceneSelected("LM")) {
+                if (BeginMaterialScene("LM")) {
                     const bool voxelSettingsValid[] = {true, false};
                     for (const render::RenderPath lightmapPath : skyPaths) {
                         for (const bool validVoxelSettings : voxelSettingsValid) {
@@ -36117,7 +37202,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 LO(먼 원점의 Stationary Light Overlap — Ignis 14.19.4절): 같은 두 렌더
                 // 경로다.
-                if (MaterialSceneSelected("LO")) {
+                if (BeginMaterialScene("LO")) {
                     for (const render::RenderPath overlapPath : skyPaths) {
                         RunLightOverlapScene(device, allocator, handles, *resources.Shaders(),
                                              *resources.ProjectShaders(),
@@ -36128,7 +37213,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 VL(볼륨 라이트맵 — 30.6.10절 RS7e4c): 같은 두 렌더 경로를 원점과 먼 자리에서
                 // 그린다. 먼 자리의 좌표는 float의 한 칸이 화소보다 큰 크기다.
-                if (MaterialSceneSelected("VL")) {
+                if (BeginMaterialScene("VL")) {
                     const Vec3d volumeOrigins[] = {Vec3d(0.0, 0.0, 0.0),
                                                    Vec3d(1.0e6, -5.0e5, 2.0e5)};
                     for (const render::RenderPath volumePath : skyPaths) {
@@ -36142,7 +37227,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 BT(투명과 물의 구운 조명 — 30.7절 RS7e5b): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("BT")) {
+                if (BeginMaterialScene("BT")) {
                     for (const render::RenderPath bakedPath : skyPaths) {
                         RunBakedTranslucencyScene(device, allocator, handles, *resources.Shaders(),
                                                   *resources.ProjectShaders(),
@@ -36152,7 +37237,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 VR(원점이 아닌 view 사각형 — 53.12절 FU12): 두 렌더 경로를 같이 그린다.
-                if (MaterialSceneSelected("VR")) {
+                if (BeginMaterialScene("VR")) {
                     RunViewRectScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, plane,
@@ -36160,7 +37245,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 OS(그림자 품질과 물체별 그림자 — 53.3절 FU3): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("OS")) {
+                if (BeginMaterialScene("OS")) {
                     for (const render::RenderPath shadowPath : skyPaths) {
                         RunShadowQualityScene(device, allocator, handles, *resources.Shaders(),
                                               *resources.ProjectShaders(),
@@ -36171,7 +37256,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 WV(머티리얼 velocity와 WPO 제한·끄기 — 53.5절 FU5): 두 렌더 경로, 변위
                 // 제한이 없는 것과 있는 것이다.
-                if (MaterialSceneSelected("WV")) {
+                if (BeginMaterialScene("WV")) {
                     const render::RenderMaterialId velocityMaterials[] = {
                         MaterialIdOf(TestMaterial::Masked),
                         MaterialIdOf(TestMaterial::WaveOffset),
@@ -36192,7 +37277,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 TV(반투명 velocity와 temporal 반응성 — 54.6절 TS5a): Deferred, Forward+,
                 // Forward+ MSAA 4.
-                if (MaterialSceneSelected("TV")) {
+                if (BeginMaterialScene("TV")) {
                     const render::RenderMaterialId translucentVelocityMaterials[] = {
                         MaterialIdOf(TestMaterial::TranslucentVelocity),
                         MaterialIdOf(TestMaterial::TranslucentVelocityFromDepth),
@@ -36208,7 +37293,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 MV(motion vector offset — 54.7절 TS5b): 같은 세 view다.
-                if (MaterialSceneSelected("MV")) {
+                if (BeginMaterialScene("MV")) {
                     const render::RenderMaterialId motionVectorOffsetMaterials[] = {
                         MaterialIdOf(TestMaterial::MotionVectorOffset),
                         MaterialIdOf(TestMaterial::UnlitConstant),
@@ -36223,7 +37308,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RD(Radia 카드 캡처 — 37.5g절 RD3c).
-                if (MaterialSceneSelected("RD")) {
+                if (BeginMaterialScene("RD")) {
                     for (uint32 mode = 0; mode < static_cast<uint32>(RadiaCardSceneMode::Count);
                          ++mode) {
                         RunRadiaCardScene(device, allocator, handles, *resources.Shaders(),
@@ -36236,18 +37321,33 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 #if SANDBOX_POLYTE_BUILD
                 // 장면 PY(Polyte 셰이딩 — Docs/Design/Polyte 6.2.3절)와 그 스킨 그림(8.9절), 변위
                 // 그림(9.9절).
-                if (MaterialSceneSelected("PY")) {
+                if (BeginMaterialScene("PY")) {
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
-                        PolyteSceneMeshKind::Static,    PolyteSceneMeshKind::Skinned,
-                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked,
-                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves,
-                        PolyteSceneMeshKind::Coarse};
+                        PolyteSceneMeshKind::Static,
+                        PolyteSceneMeshKind::Skinned,
+                        PolyteSceneMeshKind::Displaced,
+                        PolyteSceneMeshKind::Baked,
+                        PolyteSceneMeshKind::Leaves,
+                        PolyteSceneMeshKind::SkinnedLeaves,
+                        PolyteSceneMeshKind::Assembly,
+                        PolyteSceneMeshKind::SkinnedAssembly,
+                        PolyteSceneMeshKind::DisplacedAssembly,
+                        PolyteSceneMeshKind::LeavesAssembly,
+                        PolyteSceneMeshKind::Coarse,
+                        PolyteSceneMeshKind::CoarseAssembly};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),
                                        cooked.Host().SharedConstantSlots(), content, kind,
                                        removals);
                     }
+                }
+
+                // 장면 PO(Polyte 대체 머티리얼 — Docs/Design/Polyte 12.7절).
+                if (BeginMaterialScene("PO")) {
+                    RunPolyteOverrideScene(device, allocator, handles, *resources.Shaders(),
+                                           *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content, removals);
                 }
 
 #endif
@@ -36259,16 +37359,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           cooked.Host().SharedConstantSlots(), content, cube, floor,
                                           removals);
                 };
-                if (MaterialSceneSelected("RL")) {
+                if (BeginMaterialScene("RL")) {
                     runRadiaLighting(radia_test::RadiaRoomFloor::Mesh);
                 }
 
-                if (MaterialSceneSelected("GT")) {
+                if (BeginMaterialScene("GT")) {
                     runRadiaLighting(radia_test::RadiaRoomFloor::Terrain);
                 }
 
                 // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8): 두 렌더 경로다.
-                if (MaterialSceneSelected("RG")) {
+                if (BeginMaterialScene("RG")) {
                     for (const render::RenderPath gatherPath : skyPaths) {
                         RunRadiaGatherScene(device, allocator, handles, *resources.Shaders(),
                                             *resources.ProjectShaders(),
@@ -36278,7 +37378,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 GT의 화면 간접광(37.5s절 7).
-                if (MaterialSceneSelected("GT")) {
+                if (BeginMaterialScene("GT")) {
                     RunRadiaGatherScene(device, allocator, handles, *resources.Shaders(),
                                         *resources.ProjectShaders(),
                                         cooked.Host().SharedConstantSlots(), content, cube,
@@ -36287,14 +37387,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절).
-                if (MaterialSceneSelected("RK")) {
+                if (BeginMaterialScene("RK")) {
                     RunRadiaLeakScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
                 }
 
                 // 장면 RS(광선 추적 그림자 — RayScene 7장).
-                if (MaterialSceneSelected("RS")) {
+                if (BeginMaterialScene("RS")) {
                     RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
@@ -36306,8 +37406,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 #endif
                 }
 
+                // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절).
+                if (BeginMaterialScene("VS")) {
+                    RunVirtualShadowScene(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, cube,
+                                          removals);
+                }
+
                 // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14).
-                if (MaterialSceneSelected("MU")) {
+                if (BeginMaterialScene("MU")) {
                     RunMeshUpdateScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),
                                        cooked.Host().SharedConstantSlots(), content, cube,
@@ -36315,21 +37423,21 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절).
-                if (MaterialSceneSelected("RM")) {
+                if (BeginMaterialScene("RM")) {
                     RunRayMaskScene(device, allocator, handles, *resources.Shaders(),
                                     *resources.ProjectShaders(),
                                     cooked.Host().SharedConstantSlots(), content, plane, removals);
                 }
 
                 // 장면 RH(히트의 표면 — RayScene 8.3절).
-                if (MaterialSceneSelected("RH")) {
+                if (BeginMaterialScene("RH")) {
                     RunRayHitScene(device, allocator, handles, *resources.Shaders(),
                                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                    content, plane, false, removals);
                 }
 
                 // 장면 RI(히트에서 조명 — RayScene 8.4절).
-                if (MaterialSceneSelected("RI")) {
+                if (BeginMaterialScene("RI")) {
                     RunRadiaHitLightingScene(device, allocator, handles, *resources.Shaders(),
                                              *resources.ProjectShaders(),
                                              cooked.Host().SharedConstantSlots(), content, cube,
@@ -36337,7 +37445,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 PA(경로 추적 렌더 모드 — RayScene 10장).
-                if (MaterialSceneSelected("PA")) {
+                if (BeginMaterialScene("PA")) {
                     RunPathTracingScenes(false, device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube,
@@ -36346,7 +37454,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.
-                if (MaterialSceneSelected("PT")) {
+                if (BeginMaterialScene("PT")) {
                     const ParticleSceneCase particleScenes[] = {SpriteSceneCase(),
                                                                 RibbonSceneCase(), MeshSceneCase()};
                     for (const ParticleSceneCase& particleScene : particleScenes) {
@@ -36361,7 +37469,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 IG(인스턴스 묶음 — 55.8절 RSI2c): 같은 두 렌더 경로다.
                 for (const render::RenderPath groupPath : skyPaths) {
-                    if (MaterialSceneSelected("IG")) {
+                    if (BeginMaterialScene("IG")) {
                         RunInstanceGroupScenes(groupPath, device, allocator, handles,
                                                *resources.Shaders(), *resources.ProjectShaders(),
                                                cooked.Host().SharedConstantSlots(), content, cube,
@@ -36369,7 +37477,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     }
 
                     // 장면 SM(스플라인 메시 — 56.11절).
-                    if (MaterialSceneSelected("SM")) {
+                    if (BeginMaterialScene("SM")) {
                         RunSplineMeshScene(groupPath, device, allocator, handles,
                                            *resources.Shaders(), *resources.ProjectShaders(),
                                            cooked.Host().SharedConstantSlots(), content, plane,
@@ -36379,7 +37487,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 PM(후처리 머티리얼 — 51.9.6절 PP6c): Deferred, Forward+ 1표본, Forward+
                 // MSAA 4.
-                if (MaterialSceneSelected("PM")) {
+                if (BeginMaterialScene("PM")) {
                     RunPostMaterialScene(device, allocator, handles, *resources.Shaders(),
                                          *resources.ProjectShaders(),
                                          cooked.Host().SharedConstantSlots(), content, cube,
@@ -36393,7 +37501,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TL(반투명 조명 볼륨 temporal·ambient cubemap — 52.10절 TLV5a).
-                if (MaterialSceneSelected("TL")) {
+                if (BeginMaterialScene("TL")) {
                     RunTranslucencyVolumeTemporalScene(
                         device, allocator, handles, *resources.Shaders(),
                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
@@ -36401,7 +37509,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TM(반투명 조명 볼륨 voxel 표지 — 52.11절 TLV5b2).
-                if (MaterialSceneSelected("TM")) {
+                if (BeginMaterialScene("TM")) {
                     RunTranslucencyVolumeMarkScene(device, allocator, handles, *resources.Shaders(),
                                                    *resources.ProjectShaders(),
                                                    cooked.Host().SharedConstantSlots(), content,
@@ -36409,7 +37517,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TM 표지 소비(52.11절 TLV5b3 — 설정 A·B·C 볼륨 대조).
-                if (MaterialSceneSelected("TM")) {
+                if (BeginMaterialScene("TM")) {
                     RunTranslucencyVolumeMarkConsumeScenes(
                         device, allocator, handles, *resources.Shaders(),
                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
@@ -36417,7 +37525,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TV(볼륨 조명 반투명 — 52.12절 TLV6a).
-                if (MaterialSceneSelected("TV")) {
+                if (BeginMaterialScene("TV")) {
                     RunTranslucentVolumeScene(device, allocator, handles, *resources.Shaders(),
                                               *resources.ProjectShaders(),
                                               cooked.Host().SharedConstantSlots(), content, plane,
@@ -36425,7 +37533,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TX(반투명 조명 볼륨 voxel 구 시각화 — 52.12절 TLV7a).
-                if (MaterialSceneSelected("TX")) {
+                if (BeginMaterialScene("TX")) {
                     RunTranslucencyVisualizeScene(device, allocator, handles, *resources.Shaders(),
                                                   *resources.ProjectShaders(),
                                                   cooked.Host().SharedConstantSlots(), content,
@@ -36433,7 +37541,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TY(반투명 조명 볼륨 debug 출력·셰이더 print — 52.12절 TLV7b).
-                if (MaterialSceneSelected("TY")) {
+                if (BeginMaterialScene("TY")) {
                     RunTranslucencyDebugScene(device, allocator, handles, *resources.Shaders(),
                                               *resources.ProjectShaders(),
                                               cooked.Host().SharedConstantSlots(), content, plane,
@@ -36441,7 +37549,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 TW(물체별 반투명 그림자 — 52.12절 TLV6c).
-                if (MaterialSceneSelected("TW")) {
+                if (BeginMaterialScene("TW")) {
                     RunTranslucentShadowScene(device, allocator, handles, *resources.Shaders(),
                                               *resources.ProjectShaders(),
                                               cooked.Host().SharedConstantSlots(), content, plane,
@@ -36449,14 +37557,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 // 장면 PR(Project 집합 교체 — MaterialSystem 11.6절 MDS-3 세부).
-                if (MaterialSceneSelected("PR")) {
+                if (BeginMaterialScene("PR")) {
                     RunProjectSwapScene(device, allocator, handles, *resources.Shaders(),
                                         *resources.ProjectShaders(), cooked.Host(),
                                         resources.FormatId(), content, cube, removals);
                 }
 
                 // 장면 ES(엔진 집합 교체 — Renderer 23.10절 RS0b6).
-                if (MaterialSceneSelected("ES")) {
+                if (BeginMaterialScene("ES")) {
                     RunEngineSwapScene(device, allocator, handles, *resources.ProjectShaders(),
                                        cooked.Host(), resources.FormatId(), content, cube,
                                        removals);
@@ -36464,7 +37572,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 SC(whole-scene 그림자 캐시 — 43.5c절 BW3a): 캐시 켬·끔 run의 atlas·화면이 같다.
-            if (meshes && testContent && MaterialSceneSelected("SC")) {
+            if (meshes && testContent && BeginMaterialScene("SC")) {
                 ShadowCacheSceneReadback cachedRun(allocator);
                 ShadowCacheSceneReadback uncachedRun(allocator);
                 ShadowCacheSceneReadback* const shadowRuns[] = {&cachedRun, &uncachedRun};
@@ -36480,7 +37588,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TR(지형 그리기 기록 — 45.2.10절 TNR1b3b2): heightmap Pending fallback·상한 초과
             // 뒤 그림자 캐시가 다시 그리고, 캐시 켬·끔 run의 화면이 같다.
-            if (testContent && MaterialSceneSelected("TR")) {
+            if (testContent && BeginMaterialScene("TR")) {
                 TerrainSceneReadback cachedTerrain(allocator);
                 TerrainSceneReadback uncachedTerrain(allocator);
                 TerrainSceneReadback* const terrainRuns[] = {&cachedTerrain, &uncachedTerrain};
@@ -36495,7 +37603,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 RT(광선 추적 장면의 지형 — RayScene 4.8절): 광선이 본 법선이 CPU 추적과 같다.
-            if (testContent && MaterialSceneSelected("RT")) {
+            if (testContent && BeginMaterialScene("RT")) {
                 TerrainRaySceneReadback rayRun(allocator);
                 RunTerrainRayScene(device, allocator, handles, *resources.Shaders(),
                                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
@@ -36505,7 +37613,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TO(지형 HZB 가림과 holdout — 45.2.12절 TNR1d1): 벽과 산 뒤 지형은 그리지 않고,
             // 그림은 가림을 끈 run과 같다.
-            if (meshes && testContent && MaterialSceneSelected("TO")) {
+            if (meshes && testContent && BeginMaterialScene("TO")) {
                 Array<TerrainOcclusionSceneReadback> occlusionRuns(allocator);
                 bool reserved = true;
                 for (uint32 index = 0; reserved && index < TerrainOcclusionSceneRunCount; ++index) {
@@ -36524,7 +37632,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 TB(투명·굴절·물 지형 — 45.2.12절 TNR1d2): 투명 메시와 섞은 순서, holdout, 물.
-            if (meshes && testContent && MaterialSceneSelected("TB")) {
+            if (meshes && testContent && BeginMaterialScene("TB")) {
                 Array<TerrainBlendSceneReadback> blendRuns(allocator);
                 RunTerrainBlendScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -36534,7 +37642,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TP(지형 picking·선택 외곽선 — 45.2.13절 TNR1e): 화면에 보이는 component의 id,
             // 구멍 뒤 벽, 외곽선은 지형 윤곽에만.
-            if (meshes && testContent && MaterialSceneSelected("TP")) {
+            if (meshes && testContent && BeginMaterialScene("TP")) {
                 TerrainPickSceneReadback pickRun(allocator);
                 RunTerrainPickScene(
                     device, allocator, lane, *resources.Shaders(), *resources.ProjectShaders(),
@@ -36544,7 +37652,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TE(지형 편집 표시 — 45.2.14절 TNR5): 바꾼 바탕, 덧그리기 순서, wireframe,
             // 그대로인 그림자와 게임 view.
-            if (meshes && testContent && MaterialSceneSelected("TE")) {
+            if (meshes && testContent && BeginMaterialScene("TE")) {
                 Array<TerrainDisplaySceneReadback> displayRuns(allocator);
                 RunTerrainDisplayScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
@@ -36554,7 +37662,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TV(지형 voxel — 45.2.12절 TNR1d3): voxel이 CPU 참조와 같고, 메시가 없어도 재질을
             // 갖고, 아래 바닥에 voxel 태양 그림자를 드리운다.
-            if (meshes && testContent && MaterialSceneSelected("TV")) {
+            if (meshes && testContent && BeginMaterialScene("TV")) {
                 TerrainVoxelSceneReadback terrainOnly(allocator);
                 TerrainVoxelSceneReadback floorShadow(allocator);
                 const TerrainVoxelSceneMode voxelModes[] = {TerrainVoxelSceneMode::TerrainOnly,
@@ -36572,21 +37680,28 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 TG(지형 grass map — 55.7절 TNR10): 머티리얼의 weight와 옮긴 높이가 CPU 식과
             // 같다.
-            if (testContent && MaterialSceneSelected("TG")) {
+            if (testContent && BeginMaterialScene("TG")) {
                 RunTerrainGrassContent(name, device, allocator, lane, resources, cooked.Host(),
                                        content, removals);
             }
 
             // 장면 TD(render target에 머티리얼 그리기 — RenderTargetTexture 7.6절 RT6c): 대상의
             // 픽셀이 CPU 식과 같고, 같은 프레임의 view가 그린 대상을 읽는다.
-            if (meshes && testContent && MaterialSceneSelected("TD")) {
+            if (meshes && testContent && BeginMaterialScene("TD")) {
                 RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
                                      content, plane, manager, manifest, removals);
             }
 
+            // 장면 SP(광선이 맞은 표면의 물리 재질 — MaterialSystem 21.11절): 맞은 그리기와 물리
+            // 재질 출력의 번호가 CPU로 아는 답과 같다.
+            if (testContent && BeginMaterialScene("SP")) {
+                RunSurfaceTraceContent(device, allocator, lane, resources, cooked.Host(), content,
+                                       manager, manifest, removals);
+            }
+
             // 장면 VT(런타임 가상 텍스처 — Docs/Design/VirtualTexture 7.9절 VT5e): 판마다 가상
             // 텍스처에서 읽은 값과 고른 mip level이 CPU 식과 같다.
-            if (meshes && testContent && MaterialSceneSelected("VT")) {
+            if (meshes && testContent && BeginMaterialScene("VT")) {
                 RunVirtualTextureContent(name, device, allocator, lane, resources, cooked.Host(),
                                          content, plane, manager, manifest, removals);
             }
@@ -36606,7 +37721,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 SK(실시간 sky light capture 시간 분할 — 43.5e절 BW4): 한 바퀴 뒤 시간 분할
             // cube가 한 프레임 capture와 같다.
-            if (testContent && MaterialSceneSelected("SK")) {
+            if (testContent && BeginMaterialScene("SK")) {
                 SkyTimeSliceSceneReadback slicedRun(allocator);
                 SkyTimeSliceSceneReadback wholeRun(allocator);
                 SkyTimeSliceSceneReadback* const skyRuns[] = {&slicedRun, &wholeRun};
@@ -36622,7 +37737,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 VR(voxel 시간 분할 재조명 — 36.6b절 BW5b): 예산만큼 나눠 다시 주입하고, 대기가
             // 빈 프레임의 radiance가 CPU 주입 참조와 맞는다.
-            if (meshes && testContent && MaterialSceneSelected("VR")) {
+            if (meshes && testContent && BeginMaterialScene("VR")) {
                 // 정적 run과 동적 run(옮기는 상자가 Movable — 36.6c절 BW5c)이다.
                 // 셋째는 전파 run(bounce 2 — 36.7.7절)이다.
                 struct RelightRun {
@@ -36641,7 +37756,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
-            if (meshes && testContent && MaterialSceneSelected("NOISE")) {
+            if (meshes && testContent && BeginMaterialScene("NOISE")) {
                 NoiseSceneReadback noiseRun(allocator);
                 RunNoiseScene(device, allocator, handles, *resources.Shaders(),
                               *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
@@ -36650,7 +37765,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).
-            if (meshes && testContent && MaterialSceneSelected("G")) {
+            if (meshes && testContent && BeginMaterialScene("G")) {
                 CheckShadingModelReferenceGolden(&Check);
                 CheckSubsurfaceShrunkPositionGolden(&Check);
                 CheckPointCrossFaceGolden(&Check);
@@ -36902,7 +38017,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
             // RS9b1b4b).
-            if (meshes && testContent && MaterialSceneSelected("I")) {
+            if (meshes && testContent && BeginMaterialScene("I")) {
                 const UniquePtr<ShadingModelSceneReadback> profileRunOwned =
                     NewSceneReadback(allocator);
                 ShadingModelSceneReadback& profileRun = *profileRunOwned;
@@ -36918,11 +38033,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
                 CheckSubsurfaceSeparable(name, profileRun, allocator, &Check);
                 CheckSubsurfaceBurley(name, profileRun, allocator, &Check);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(SubsurfaceProfileCubes, SubsurfaceProfileCubeCount),
+                    profileRun, removals);
             }
 
             // 장면 J(Eye — TangentOutput 출력 큐브와 출력 없는 큐브, 그림자 프레임)를 그려 대조한다
             // (32.10절 RS9b5a).
-            if (meshes && testContent && MaterialSceneSelected("J")) {
+            if (meshes && testContent && BeginMaterialScene("J")) {
                 const UniquePtr<ShadingModelSceneReadback> eyeRunOwned =
                     NewSceneReadback(allocator);
                 ShadingModelSceneReadback& eyeRun = *eyeRunOwned;
@@ -36934,6 +38054,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      removals, eyeRun);
                 CheckEyeScene(name, eyeRun, &Check);
                 CheckShadingModelIndirect(name, eyeRun, allocator);
+                RunRectLightModels(name, device, allocator, handles, *resources.Shaders(),
+                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                   content, cube, Span<const SceneInstance>(EyeCubes, EyeCubeCount),
+                                   eyeRun, removals);
                 // 장면 K(Hair — 큐브 둘, 그림자 프레임, 32.11절 RS9c)다.
                 const UniquePtr<ShadingModelSceneReadback> hairRunOwned =
                     NewSceneReadback(allocator);
@@ -36946,6 +38070,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      true, removals, hairRun);
                 CheckHairScene(name, hairRun, &Check);
                 CheckShadingModelIndirect(name, hairRun, allocator);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(HairCubes, HairCubeCount), hairRun, removals);
                 // 장면 L(ThinTranslucent — 배경만 한 번, 배경 + ThinTranslucent 큐브 한 번, 32.12절
                 // RS9d2)이다.
                 const UniquePtr<ShadingModelSceneReadback> thinBackdropOwned =
@@ -36996,7 +38124,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
             // RS9a2b2).
-            if (meshes && kind == SceneContent::ClearCoatNormal && MaterialSceneSelected("H")) {
+            if (meshes && kind == SceneContent::ClearCoatNormal && BeginMaterialScene("H")) {
                 const UniquePtr<ShadingModelSceneReadback> normalRunOwned =
                     NewSceneReadback(allocator);
                 ShadingModelSceneReadback& normalRun = *normalRunOwned;
@@ -37008,6 +38136,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     false, false, removals, normalRun);
                 CheckClearCoatNormalScene(name, normalRun, &Check);
                 CheckShadingModelIndirect(name, normalRun, allocator);
+                RunRectLightModels(
+                    name, device, allocator, handles, *resources.Shaders(),
+                    *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ClearCoatNormalCubes, ClearCoatNormalCubeCount),
+                    normalRun, removals);
                 // 장면 J 켬 갈래(32.10.4절 RS9b5b — 같은 프로젝트가 Eye 홍채 법선도 켠다)다.
                 const UniquePtr<ShadingModelSceneReadback> irisRunOwned =
                     NewSceneReadback(allocator);
@@ -37028,7 +38161,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // view TAA(추적 색 TAA history)와 AA 없음(장면 색 추출 — 세기 ≤ 0.4, noise 0)이다.
             const bool forwardTemporalModes[] = {true, false};
             for (const bool forwardTemporal : forwardTemporalModes) {
-                if (!meshes || !forwardSsrContent || !MaterialSceneSelected("R")) {
+                if (!meshes || !forwardSsrContent || !BeginMaterialScene("R")) {
                     break;
                 }
 
@@ -37050,7 +38183,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 LS(같은 장면을 GBuffer 저장과 다층 저장으로 — LayeredSurface 8.1절 LS2g4)다.
-            if (meshes && kind == SceneContent::Layered && MaterialSceneSelected("LS")) {
+            if (meshes && kind == SceneContent::Layered && BeginMaterialScene("LS")) {
                 CheckLayeredStorages(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
@@ -37063,13 +38196,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           resources.ProjectShaders()->Library().Facts().renderPaths,
                                           device.Caps().features.pixelStores,
                                           true) == render::DeferredStorage::LayeredSurface;
-            if (drawsLayered && MaterialSceneSelected("LM")) {
+            if (drawsLayered && BeginMaterialScene("LM")) {
                 RunLightmapScene(device, allocator, handles, *resources.Shaders(),
                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                  content, cube, render::RenderPath::Deferred, true, true, removals);
             }
 
-            if (drawsLayered && MaterialSceneSelected("VL")) {
+            if (drawsLayered && BeginMaterialScene("VL")) {
                 RunVolumeLightmapScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube,
@@ -37077,28 +38210,28 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절 LS7)다.
-            if (meshes && kind == SceneContent::Layered && MaterialSceneSelected("LG")) {
+            if (meshes && kind == SceneContent::Layered && BeginMaterialScene("LG")) {
                 RunLayeredRadiaScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
             }
 
             // 장면 RH(다층 표면의 히트 — RayScene 8.3절)다.
-            if (meshes && kind == SceneContent::Layered && MaterialSceneSelected("RH")) {
+            if (meshes && kind == SceneContent::Layered && BeginMaterialScene("RH")) {
                 RunRayHitScene(device, allocator, handles, *resources.Shaders(),
                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                content, plane, true, removals);
             }
 
             // 장면 PA(여러 겹 표면의 경로 추적 — RayScene 12.8절)다.
-            if (meshes && kind == SceneContent::Layered && MaterialSceneSelected("PA")) {
+            if (meshes && kind == SceneContent::Layered && BeginMaterialScene("PA")) {
                 RunPathTracingScenes(true, device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube, removals);
             }
 
             // 장면 TN(Toon — ToonShading TO5)이다.
-            if (meshes && kind == SceneContent::Layered && MaterialSceneSelected("TN")) {
+            if (meshes && kind == SceneContent::Layered && BeginMaterialScene("TN")) {
                 CheckToonScenes(device, allocator, handles, *resources.Shaders(),
                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                 content, cube, removals);

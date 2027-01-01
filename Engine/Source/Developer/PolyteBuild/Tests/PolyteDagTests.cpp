@@ -201,8 +201,8 @@ TEST(PolyteDag_SphereHierarchyIsWatertight) {
     CheckHierarchy(dag);
     CHECK(dag.rootClusters == 1);
     CHECK(dag.leafTriangles == 160u * 2 * 79);
-    uint32 most = 0;
-    uint32 fewest = ~0u;
+    uint64 most = 0;
+    uint64 fewest = NumericLimits<uint64>::Max();
     ForViews(dag, allocator, [&](const PolyteCut& cut) {
         CHECK(OpenEdgeCount(dag, cut, allocator) == 0);
         most = math::Max(most, cut.triangleCount);

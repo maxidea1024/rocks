@@ -26,6 +26,9 @@ constexpr float InlineCodeRadius = 4.0f;
 constexpr float TextBoxRadius = 6.0f;
 constexpr Vec4 TextBoxPadding{10, 6, 10, 6};
 constexpr float DoneShade = 0.6f;
+// 테마의 Foreground(#C0C0C0)에서 #DEDEDE와 #A9A9A9가 되는 선형 배율이다.
+constexpr float BrightShade = 1.4f;
+constexpr float DimShade = 0.753f;
 constexpr float GlassBlur = 8.0f;
 constexpr float GlassEdge = 12.0f;
 constexpr float GlassThickness = 13.0f;
@@ -49,8 +52,15 @@ ui::ButtonStyle AssistantStyle::PlainButton(float radius) noexcept {
     style.disabled = ui::StyleBrush::None();
     style.normalPadding = {};
     style.pressedPadding = {};
+    style.normalForeground = Dim();
     style.hoveredForeground = Slot(ui::ThemeSlot::White);
     style.pressedForeground = Slot(ui::ThemeSlot::White);
+    return style;
+}
+
+ui::ButtonStyle AssistantStyle::RowButton(float radius) noexcept {
+    ui::ButtonStyle style = PlainButton(radius);
+    style.normalForeground = Slot(ui::ThemeSlot::Foreground);
     return style;
 }
 
@@ -62,6 +72,7 @@ ui::ButtonStyle AssistantStyle::FilledButton(ui::ThemeSlot fill, ui::ThemeSlot h
     style.pressed = style.hovered;
     style.disabled = style.normal;
     style.disabled.opacity = PlainFade;
+    style.normalForeground = Bright();
     return style;
 }
 
@@ -132,10 +143,13 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd, bool glass) noexcept {
 
     style.row.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Hover, MenuRowRadius);
     style.row.pressed = style.row.hovered;
+    style.row.normalForeground = Bright();
     style.iconSize = MenuIconSize;
     style.iconPadding = MenuIconPadding;
     style.label.font.size = BodySize;
     style.description.font.size = CaptionSize;
+    style.description.color = Dim();
+    style.keybinding.color = Dim();
     style.descriptionPadding = MenuDescriptionPadding;
     style.heading.font = Caption();
     style.heading.color = Dim();
@@ -156,6 +170,18 @@ ui::EditableTextBoxStyle AssistantStyle::TextBox() noexcept {
     style.readOnly = style.normal;
     style.padding = TextBoxPadding;
     return style;
+}
+
+ui::ColorRef AssistantStyle::Bright() noexcept {
+    ui::ColorRef color = Slot(ui::ThemeSlot::Foreground);
+    color.valueScale = BrightShade;
+    return color;
+}
+
+ui::ColorRef AssistantStyle::Dim() noexcept {
+    ui::ColorRef color = Slot(ui::ThemeSlot::Foreground);
+    color.valueScale = DimShade;
+    return color;
 }
 
 ui::ColorRef AssistantStyle::Done() noexcept {
@@ -182,6 +208,7 @@ ui::MarkdownStyle AssistantStyle::Markdown() noexcept {
     style.inlineCodeRadius = InlineCodeRadius;
     style.tableHeaderBold = false;
     style.tableHeaderText = Dim();
+    style.tableText = Slot(ui::ThemeSlot::White);
     style.cellPadding = {14, 14, 14, 14};
     style.tableRows = true;
     style.tableRowRadius = TableRowRadius;

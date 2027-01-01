@@ -16,14 +16,13 @@ void NetBitWriter::WriteBytes(Span<const uint8> bytes) noexcept {
     }
 
     usize index = 0;
-    for (; bytes.Size() - index >= sizeof(uint64); index += sizeof(uint64)) {
-        PutBits(bitPosition_, LoadLittleEndian<uint64>(bytes.Data() + index), NetMaxFieldBits);
-        bitPosition_ += NetMaxFieldBits;
+    constexpr uint32 HalfBits = sizeof(uint32) * NetBitsPerByte;
+    for (; bytes.Size() - index >= sizeof(uint32); index += sizeof(uint32)) {
+        AppendBits(LoadLittleEndian<uint32>(bytes.Data() + index), HalfBits);
     }
 
     for (; index < bytes.Size(); ++index) {
-        PutBits(bitPosition_, bytes[index], NetBitsPerByte);
-        bitPosition_ += NetBitsPerByte;
+        AppendBits(bytes[index], NetBitsPerByte);
     }
 }
 
@@ -50,6 +49,14 @@ void NetBitWriter::PatchBits(usize bitPosition, uint64 value, uint32 bitCount) n
 
 void NetBitWriter::ClearBits(usize begin, usize end) noexcept {
     while (begin < end) {
+        // 레코드 하나를 통째로 되돌리는 일이 많다.
+        if (begin % NetBitsPerByte == 0 && end - begin >= NetBitsPerByte) {
+            const usize bytes = (end - begin) / NetBitsPerByte;
+            platform::MemoryZero(data_ + begin / NetBitsPerByte, bytes);
+            begin += bytes * NetBitsPerByte;
+            continue;
+        }
+
         const uint32 offset = static_cast<uint32>(begin % NetBitsPerByte);
         const usize room = NetBitsPerByte - offset;
         const uint32 count = static_cast<uint32>(end - begin < room ? end - begin : room);

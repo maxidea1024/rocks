@@ -1,7 +1,10 @@
+#include "../Private/RequestViewTime.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderData/EditorPicking.h>
+#include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <Renderer/RenderTargetDrawBlend.h>
@@ -115,6 +118,26 @@ TEST(Renderer_RenderTargetDrawTagRoundTrip) {
     CHECK(!render::DecodeRenderTargetDrawTag(
         render::EncodeTerrainGrassMapTag({5, ErrorCode::NotReady}), tag));
     CHECK(tag.number == 7 && tag.error == ErrorCode::NotFound);
+}
+
+// 시간 배율이 0.5인 프레임의 요청이다. 이전 프레임의 두 시간은 저마다의 간격만큼 앞이다.
+TEST(Renderer_RequestViewTimeKeepsBothClocks) {
+    render::RenderTargetDrawRequest draw;
+    draw.time = 4.0f;
+    draw.realTime = 9.0f;
+    draw.deltaTime = 0.125f;
+    draw.realDeltaTime = 0.25f;
+    const render::ViewConstants drawn = render::MakeRequestViewTime(draw);
+    CHECK(drawn.time == 4.0f && drawn.realTime == 9.0f && drawn.deltaTime == 0.125f);
+    CHECK(drawn.prevTime == 3.875f && drawn.prevRealTime == 8.75f);
+
+    render::RenderSurfaceMaterialTraceRequest trace;
+    trace.time = 4.0f;
+    trace.realTime = 9.0f;
+    trace.deltaTime = 0.125f;
+    trace.realDeltaTime = 0.25f;
+    const render::ViewConstants traced = render::MakeRequestViewTime(trace);
+    CHECK(traced.prevTime == 3.875f && traced.prevRealTime == 8.75f);
 }
 
 // 명령을 적은 요청은 그래프가 실패했어도 NotReady로 돌려주지 않는다. 다시 그리면 Additive가 두 번

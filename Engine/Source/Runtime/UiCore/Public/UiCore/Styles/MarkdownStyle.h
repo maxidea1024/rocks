@@ -23,8 +23,10 @@ namespace rocks::ui {
 // - inlineCodeText: 문장 안 코드의 글자색. 없으면 둘레 글의 색이다.
 // - cellPadding·tableHeader: 표 셀 안쪽 여백(왼쪽·위·오른쪽·아래), 머리 줄 바탕.
 // - tableHeaderBold·tableHeaderText: 머리 줄의 굵기와 글자색. 색이 없으면 본문의 색이다.
-// - tableRows: 켜면 칸의 선 대신 줄마다 둥근 바탕(tableRow, tableRowRadius)을 그리고 표를 줄 끝까지
-//   넓힌다. 머리 줄은 바탕이 없다. tableRowGap은 줄 사이 간격이다.
+// - tableText: 나머지 칸의 글자색. 없으면 본문의 색이다.
+// - tableRows: 켜면 칸의 선 대신 줄마다 바탕(tableRow)을 그리고 표를 줄 끝까지 넓힌다. 줄들이 한
+//   덩어리로 보이게 첫 줄의 위와 마지막 줄의 아래 모서리만 둥글다(tableRowRadius). 머리 줄은 바탕이
+//   없다. tableRowGap은 줄 사이 간격이다.
 struct MarkdownStyle {
     // 제목 수준 수다(H1–H6).
     static constexpr usize HeadingLevels = 6;
@@ -55,6 +57,7 @@ struct MarkdownStyle {
     ColorRef tableHeader = ColorRef::FromTheme(ThemeSlot::Header);
     bool tableHeaderBold = true;
     Optional<ColorRef> tableHeaderText{};
+    Optional<ColorRef> tableText{};
     bool tableRows = false;
     ColorRef tableRow = ColorRef::FromTheme(ThemeSlot::Panel);
     float tableRowRadius = 0.0f;

@@ -3,9 +3,17 @@
 // 쓴다. 색 출력은 파이프라인 쓰기 마스크 0으로 버린다. C++ 거울은 PixelStorageSelfTest.cpp다.
 ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Marks;
 
-float4 MarkPS(float4 position : SV_Position) : SV_Target0 {
-    const uint2 pixel = uint2(position.xy);
+void WriteMarks(uint2 pixel) {
     Marks[uint3(pixel, 0u)] = pixel.x + 4u * pixel.y + 1u;
     Marks[uint3(pixel, 1u)] = 100u + pixel.x;
+}
+
+float4 MarkPS(float4 position : SV_Position) : SV_Target0 {
+    WriteMarks(uint2(position.xy));
     return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// 렌더 타깃 없는 패스(RenderBase GX15)용이다. 색 출력이 없다.
+void MarkOnlyPS(float4 position : SV_Position) {
+    WriteMarks(uint2(position.xy));
 }

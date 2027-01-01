@@ -996,18 +996,12 @@ Result<void> VulkanDevice::CreateSharedObjects(const DeviceDesc& desc) noexcept 
         InitializeCalibration();
     }
 
-    // 텍스처를 묶지 않은 그리기가 쓸 1x1 흰색 텍스처다(CreateTexture가 장치 잠금을 잡는다).
-    const uint8 white[4] = {255, 255, 255, 255};
-    TextureDesc whiteDesc;
-    whiteDesc.width = 1;
-    whiteDesc.height = 1;
-    whiteDesc.format = PixelFormat::RGBA8Unorm;
-    auto whiteTexture = CreateTexture(whiteDesc, Span<const uint8>(white, 4));
-    if (!whiteTexture) {
-        return Result<void>::Failure(whiteTexture.Error());
+    // 묶지 않은 텍스처 자리가 읽을 1x1 텍스처다(CreateTexture가 장치 잠금을 잡는다).
+    auto substitutes = substitutes_.Create(*this);
+    if (!substitutes) {
+        return substitutes;
     }
 
-    white_ = whiteTexture.Value();
     return Result<void>::Success();
 }
 

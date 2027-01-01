@@ -1,8 +1,9 @@
 #include <Renderer/PolyteCullCounters.h>
 
 #include <Base/Endian.h>
-#include <Core/Math/MathUtility.h>
 #include <Shared/PolyteCullLayout.h>
+
+#include "ListCapacity.h"
 
 namespace rocks::render {
 
@@ -11,17 +12,6 @@ namespace {
 namespace layout = polyte_layout;
 
 static_assert(PolyteCullCountersWidth == layout::PolyteStateWords);
-
-// 담을 항목 수에 맞춘 용량이다. 상한보다 크면 full을 세운다.
-uint32 GrownPolyteCapacity(uint32 capacity, uint32 wanted, uint32 limit, bool& full) noexcept {
-    uint64 grown = math::Max(capacity, 1u);
-    while (grown < wanted) {
-        grown *= 2;
-    }
-
-    full = full || wanted > limit;
-    return static_cast<uint32>(math::Min(grown, uint64{math::Max(limit, 1u)}));
-}
 
 } // namespace
 
@@ -53,16 +43,16 @@ PolyteCullGrowth GrowPolyteCullCapacity(const PolyteCullCapacity& capacity,
                                         const PolyteSettings& settings) noexcept {
     PolyteCullGrowth out;
     out.capacity.nodes =
-        GrownPolyteCapacity(capacity.nodes, counters.nodes, settings.maxNodes, out.overflow);
-    out.capacity.clusters = GrownPolyteCapacity(capacity.clusters, counters.clusters,
-                                                settings.maxCandidateClusters, out.overflow);
-    out.capacity.visible = GrownPolyteCapacity(capacity.visible, counters.visible,
-                                               settings.maxVisibleClusters, out.overflow);
-    out.capacity.material = GrownPolyteCapacity(capacity.material, counters.materialClusters,
-                                                settings.maxMaterialClusters, out.overflow);
+        GrownListCapacity(capacity.nodes, counters.nodes, settings.maxNodes, out.overflow);
+    out.capacity.clusters = GrownListCapacity(capacity.clusters, counters.clusters,
+                                              settings.maxCandidateClusters, out.overflow);
+    out.capacity.visible = GrownListCapacity(capacity.visible, counters.visible,
+                                             settings.maxVisibleClusters, out.overflow);
+    out.capacity.material = GrownListCapacity(capacity.material, counters.materialClusters,
+                                              settings.maxMaterialClusters, out.overflow);
     out.capacity.patches =
-        GrownPolyteCapacity(capacity.patches, counters.patches, settings.maxPatches, out.overflow);
-    out.capacity.microTriangles = GrownPolyteCapacity(
+        GrownListCapacity(capacity.patches, counters.patches, settings.maxPatches, out.overflow);
+    out.capacity.microTriangles = GrownListCapacity(
         capacity.microTriangles, counters.microTriangles, settings.maxMicroTriangles, out.overflow);
     return out;
 }

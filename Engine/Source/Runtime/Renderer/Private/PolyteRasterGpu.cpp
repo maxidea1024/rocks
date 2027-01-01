@@ -55,6 +55,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[5] = PolyteVisibleReadName;
     names.bufferViews[6] = PolyteInstanceCustomDataName;
     names.bufferViews[7] = PolyteSkinName;
+    names.bufferViews[8] = PolyteAttachmentsName;
     names.writableTextures[0] = PolyteVisibilityName;
     return names;
 }
@@ -293,6 +294,7 @@ Result<GraphBuffer> PolyteRasterGpu::AddRaster(const SceneGpuFrame& frame,
     radia_lighting::GraphViews views(graph);
     draw->polyteScene.view = culled.scene;
     draw->polyteSkin.view = culled.skin;
+    draw->polyteAttachments.view = culled.attachments;
     draw->polyteInstanceCustomData.view = culled.instanceCustomData;
     draw->polyteViews.view = culled.views;
     draw->polytePages.view = inputs.meshes->pages;

@@ -273,7 +273,7 @@ ContentHash Fingerprint(ClassDefaultsConfiguration configuration,
     hasher.Update(Span<const uint8>(&configurationByte, 1));
     uint8 version[VersionBytes];
     for (usize index = 0; index < VersionBytes; ++index) {
-        version[index] = static_cast<uint8>(ObjectGraphFormatVersion >> (8 * index));
+        version[index] = static_cast<uint8>(ClassDefaultsFormatVersion >> (8 * index));
     }
 
     hasher.Update(Span<const uint8>(version, VersionBytes));

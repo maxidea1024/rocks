@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
@@ -28,7 +29,8 @@ struct MaterialTranslationValue {
         : source(allocator), members(allocator), steps(allocator), parameters(allocator),
           textures(allocator), traits(allocator), textureSamples(allocator),
           textureSampleFactors(allocator), locations(allocator), diagnostics(allocator),
-          userSceneTextures(allocator), origins(allocator), collections(allocator) {
+          userSceneTextures(allocator), origins(allocator), collections(allocator),
+          physicalMaterialOutputs(allocator) {
     }
 
     // part 1 — 생성 원문(/Engine/Generated/Material.rsh 텍스트).
@@ -63,6 +65,8 @@ struct MaterialTranslationValue {
     Array<material::IrParameterOrigin> origins;
     // part 14 — 컬렉션(모듈 순 — MaterialCollection<k>).
     Array<material::IrCollection> collections;
+    // part 15 — 물리 재질 출력마다의 재질 에셋(출력 번호 순 — MaterialTranslation).
+    Array<Guid> physicalMaterialOutputs;
 };
 
 } // namespace rocks

@@ -20,6 +20,7 @@
 #include <IgnisCore/Preview/BakePriority.h>
 #include <IgnisCore/Volume/BakedVolumeFile.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <WorldIntegration/Rendering/LightmapPreviewLimits.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -93,7 +94,9 @@ struct FeedRig {
     }
 
     void Begin() noexcept {
-        feed.Begin(scene.GetWorld(), extracted, revision, folder.Out(), cancel.Token());
+        bake_preview::PreparedBakePreview prepared;
+        PrepareBakePreview(extracted, MaximumLightmapPreviewBytes(), cancel.Token(), prepared);
+        feed.Begin(scene.GetWorld(), extracted, revision, folder.Out(), Move(prepared), cancel);
         feed.Connect(desc);
     }
 
@@ -531,8 +534,51 @@ TEST(BakePreviewFeed_StopsForEveryReason) {
         CHECK(rig.State() == LightBakePreviewState::Stopped);
         REQUIRE(rig.scene.Registry()->UpdateValidity());
         CHECK((rig.scene.Preview() != nullptr) == (reason == Reason::NewPreview));
-        CHECK(rig.cancel.IsCancellationRequested() == (reason == Reason::Cancel));
+        // 이 세션의 다른 미리보기도 놓게 한다.
+        CHECK(rig.cancel.IsCancellationRequested());
     }
+}
+
+// 새 장면 때문에 물러난 뒤에는 받지 않고, 받은 그림은 막대만 끈 채 화면에 둔다. 새것을 끝내면 앞의
+// 것도 함께 놓는다.
+TEST(BakePreviewFeed_StopsReceivingForNewScene) {
+    FeedRig rig("BakePreviewFeedRetire");
+    REQUIRE(rig.Prepare());
+    World& world = rig.scene.GetWorld();
+    LevelLightingRegistry& registry = *rig.scene.Registry();
+    rig.extracted.scene.settings.giSamples = 8;
+    rig.target = ignis::BakeTargetSamples(rig.extracted.scene.settings);
+    REQUIRE(rig.target > 2);
+    rig.feed.SetBars(true);
+    rig.Begin();
+    rig.SendTiles(1, 0, rig.units.Size(), 0, rig.target / 2);
+    rig.Send(BakePreviewEventKind::Initial);
+    rig.feed.Update(&world);
+    REQUIRE((rig.State() == LightBakePreviewState::Ready && rig.LooksLike(0, rig.target / 2)));
+    rig.scene.NoteShown();
+    const uint64 first = rig.feed.Serial();
+    rig.feed.StopReceiving(&world);
+    rig.SendTiles(2, 0, rig.units.Size(), 1);
+    rig.feed.Update(&world);
+    CHECK((rig.State() == LightBakePreviewState::Ready && rig.feed.Status().isShown));
+    CHECK(rig.LooksLike(0));
+
+    bake_preview::PreparedBakePreview prepared;
+    PrepareBakePreview(rig.extracted, MaximumLightmapPreviewBytes(), rig.cancel.Token(), prepared);
+    BakePreviewFeed next;
+    next.Begin(world, rig.extracted, rig.revision, rig.folder.Out(), Move(prepared), rig.cancel);
+    REQUIRE((next.Status().state == LightBakePreviewState::Preparing && next.Serial() != first));
+    REQUIRE((registry.Preview() != nullptr && registry.NextPreview() != nullptr));
+    CHECK((registry.Preview()->Serial() == first &&
+           registry.NextPreview()->Serial() == next.Serial()));
+    // 화면이 넘어가 앞의 것이 없어져도 물러난 쪽은 새것을 끝내지 않는다.
+    registry.SwitchPreview();
+    rig.feed.Update(&world);
+    CHECK((registry.Preview() != nullptr && !rig.cancel.IsCancellationRequested()));
+    next.Update(&world);
+    CHECK((next.Status().state == LightBakePreviewState::Preparing && !next.Status().isShown));
+    next.End(&world);
+    CHECK((registry.Preview() == nullptr && rig.cancel.IsCancellationRequested()));
 }
 
 // 한 번에 옮기는 양에 상한이 있다. 남은 것은 다음에 이어 옮기고, 그사이에 온 같은 단위의 새 그림이
@@ -668,7 +714,10 @@ TEST(BakePreviewFeed_StartsOnlyWithinLimits) {
     SessionScene plain("BakePreviewFeedPlain");
     REQUIRE(plain.ready);
     BakePreviewFeed feed;
-    feed.Begin(plain.GetWorld(), rig.extracted, rig.revision, rig.folder.Out(), rig.cancel.Token());
+    bake_preview::PreparedBakePreview prepared;
+    PrepareBakePreview(rig.extracted, 0, rig.cancel.Token(), prepared);
+    feed.Begin(plain.GetWorld(), rig.extracted, rig.revision, rig.folder.Out(), Move(prepared),
+               rig.cancel);
     CHECK((feed.Status().state == LightBakePreviewState::Stopped &&
            feed.Status().error == ErrorCode::NotFound));
 }

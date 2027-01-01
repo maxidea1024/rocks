@@ -164,6 +164,20 @@ inline Result<uint32> FieldWireType(const FieldSchema& field, uint32 referenceWi
     return Result<uint32>::Success(static_cast<uint32>(WireType::ValueArray));
 }
 
+// 저장된 wire tag가 이 필드의 값으로 읽을 수 있는 것인지다. 필드의 tag와 같거나, struct 원소의 가변
+// 배열이면 묶음(PackedRecords)도 받는다(Docs/Design/PackedStructArray.ko.md 4.6절). 정적 배열은
+// 묶음을 쓰지 않으므로 받지 않는다. 스크립트 배열은 schema로 가릴 수 없어 그 decode가 거부한다.
+inline bool FieldAcceptsWire(const FieldSchema& field, uint32 wire, uint32 referenceWire) noexcept {
+    auto expected = FieldWireType(field, referenceWire);
+    if (!expected) {
+        return false;
+    }
+
+    return wire == expected.Value() ||
+           (wire == static_cast<uint32>(WireType::PackedRecords) &&
+            field.value.kind == ValueKind::Array && field.element.kind == ValueKind::Struct);
+}
+
 // 좁은 정수 종류의 상한이다(그 밖은 0 — 검사하지 않는다).
 constexpr uint64 UnsignedLimit(ValueKind kind) noexcept {
     return kind == ValueKind::UInt8    ? uint64{NumericLimits<uint8>::Max()}

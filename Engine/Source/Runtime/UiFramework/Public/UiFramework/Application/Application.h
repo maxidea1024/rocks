@@ -357,6 +357,11 @@ public:
     // 사용 예(호스트 루프):
     //   const uint32 cap = app.HasPendingHostActions() ? FrameWaitMilliseconds : IdleCap;
     bool HasPendingHostActions() const noexcept;
+    // 루트에 아직 처리하지 않은 측정 요청이 있는가다. 배치하는 중에 생긴 요청(스크롤 막대 칸,
+    // Arrange가 보이게 한 접힌 자식)은 다음 PrepareLayout에서 처리된다. 유휴 호스트 루프는 그리는
+    // 창에서 참이면 약 한 프레임까지만 기다린다(Docs/Design/UiToolkit 33.29절). 루트가 없으면
+    // 거짓이다.
+    bool HasPendingLayout() const noexcept;
 
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;

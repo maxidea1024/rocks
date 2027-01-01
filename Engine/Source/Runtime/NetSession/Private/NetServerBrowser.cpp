@@ -104,6 +104,7 @@ Result<void> NetServerBrowser::TryInitialize(const NetServerBrowserDesc& desc,
     buffers_ = Move(buffers.Value());
     desc_ = desc;
     handler_ = &handler;
+    reads_.Start(NowNs());
     return Result<void>::Success();
 }
 
@@ -229,7 +230,7 @@ Result<uint32> NetServerBrowser::TryStart(UniquePtr<Query> query) noexcept {
     }
 
     query->id = nextId_;
-    query->startNs = NowNs();
+    query->startedAt = reads_.Clock().At(NowNs());
     const uint32 id = query->id;
     if (auto added = queries_.TryPushBack(Move(query)); !added) {
         return Result<uint32>::Failure(added.Error());
@@ -261,15 +262,23 @@ Result<void> NetServerBrowser::Update() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const uint64 beginNs = NowNs();
+    const bool isAfterStall = reads_.BeginReceive(beginNs);
+    bool isDrained = true;
     for (UniquePtr<NetSocket>& socket : sockets_) {
         if (socket) {
-            if (auto received = Receive(*socket); !received) {
-                return received;
+            auto received = Receive(*socket, isAfterStall);
+            if (!received) {
+                return Result<void>::Failure(received.Error());
             }
+
+            isDrained = received.Value() && isDrained;
         }
     }
 
     const uint64 nowNs = NowNs();
+    reads_.EndReceive(isDrained ? beginNs : 0, true, nowNs);
+    const NetWatchedTime watched = reads_.Clock().Now();
     // 콜백이 질의를 더할 수 있어 번호로 돈다.
     for (usize index = 0; index < queries_.Size(); ++index) {
         Query& query = *queries_[index];
@@ -277,9 +286,8 @@ Result<void> NetServerBrowser::Update() noexcept {
             continue;
         }
 
-        if (nowNs >= query.startNs + NetMsToNs(desc_.timeoutMs)) {
-            query.finished = true;
-            handler_->OnQueryFinished(query.id, static_cast<uint32>(query.found.Size()));
+        if (watched.NsSince(query.startedAt) >= NetMsToNs(desc_.timeoutMs)) {
+            Finish(query);
         } else if (auto sent = SendDue(query, nowNs); !sent) {
             return sent;
         }
@@ -300,7 +308,7 @@ Result<void> NetServerBrowser::Update() noexcept {
 Result<void> NetServerBrowser::SendDue(Query& query, uint64 nowNs) noexcept {
     static_assert(sizeof(BrowserSendTimesNs) / sizeof(BrowserSendTimesNs[0]) == AttemptCount);
     if (query.sentCount == AttemptCount ||
-        nowNs < query.startNs + BrowserSendTimesNs[query.sentCount]) {
+        reads_.Clock().Now().NsSince(query.startedAt) < BrowserSendTimesNs[query.sentCount]) {
         return Result<void>::Success();
     }
 
@@ -332,26 +340,29 @@ Result<void> NetServerBrowser::SendDue(Query& query, uint64 nowNs) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> NetServerBrowser::Receive(NetSocket& socket) noexcept {
+Result<bool> NetServerBrowser::Receive(NetSocket& socket, bool isAfterStall) noexcept {
+    bool isDrained = false;
     for (uint32 batch = 0; batch < BrowserMaxReceiveBatches; ++batch) {
         auto received = socket.TryReceive(Span<NetReceiveSlot>(buffers_->slots), lane_);
         if (!received) {
-            return Result<void>::Failure(received.Error());
+            return Result<bool>::Failure(received.Error());
         }
 
-        if (received.Value() == 0) {
+        const uint32 count = received.Value().count;
+        for (uint32 index = 0; index < count; ++index) {
+            HandleReply(buffers_->slots[index], isAfterStall);
+        }
+
+        isDrained = received.Value().isDrained;
+        if (count == 0) {
             break;
-        }
-
-        for (uint32 index = 0; index < received.Value(); ++index) {
-            HandleReply(buffers_->slots[index]);
         }
     }
 
-    return Result<void>::Success();
+    return Result<bool>::Success(isDrained);
 }
 
-void NetServerBrowser::HandleReply(const NetReceiveSlot& slot) noexcept {
+void NetServerBrowser::HandleReply(const NetReceiveSlot& slot, bool isAfterStall) noexcept {
     uint64 nonce = 0;
     NetServerStatus status;
     if (!ReadStatusReply(Span<const uint8>(slot.buffer.Data(), slot.byteCount), nonce, status)) {
@@ -369,28 +380,80 @@ void NetServerBrowser::HandleReply(const NetReceiveSlot& slot) noexcept {
             continue;
         }
 
-        // 여러 망이나 다시 보낸 질의로 같은 서버가 또 답했다.
+        const Found server{status.instance, status.publicKey};
+        const auto isSame = [&](const Found& known) noexcept {
+            return known.instance == server.instance && known.key == server.key;
+        };
+        bool isKnown = false;
         for (const Found& known : query.found) {
-            if (known.instance == status.instance && known.key == status.publicKey) {
-                return;
-            }
+            isKnown = isKnown || isSame(known);
         }
 
-        if (query.found.Size() == BrowserMaxFoundServers ||
-            !query.found.TryPushBack(Found{status.instance, status.publicKey})) {
+        usize held = 0;
+        while (held < query.held.Size() && !isSame(query.held[held].server)) {
+            ++held;
+        }
+
+        // 여러 망이나 다시 보낸 질의로 같은 서버가 또 답했다. 들고 있는 것이면 이번 왕복 시간이
+        // 맞을 때만 쓴다.
+        const bool isHeld = held != query.held.Size();
+        if (isKnown && (!isHeld || isAfterStall)) {
+            return;
+        }
+
+        if (!isKnown &&
+            (query.found.Size() == BrowserMaxFoundServers || !query.found.TryPushBack(server))) {
             return;
         }
 
         const uint64 rttNs =
             slot.receiveTimeNs > attempt->sentNs ? slot.receiveTimeNs - attempt->sentNs : 0;
-        // 콜백이 Cancel을 부르거나 질의를 더해도 query는 Update의 끝까지 살아 있다.
-        query.finished = !query.searchesLan;
-        handler_->OnServerFound(query.id, NetFoundServer{status, slot.address, rttNs});
-        if (!query.searchesLan && !query.cancelled) {
-            handler_->OnQueryFinished(query.id, 1);
+        if (isAfterStall && query.sentCount != AttemptCount &&
+            TryHold(query, server, slot, rttNs)) {
+            return;
         }
 
+        if (isHeld) {
+            (void)query.held.TryRemoveAt(held);
+        }
+
+        Report(query, NetFoundServer{status, slot.address, rttNs});
         return;
+    }
+}
+
+bool NetServerBrowser::TryHold(Query& query, const Found& server, const NetReceiveSlot& slot,
+                               uint64 rttNs) noexcept {
+    Held held;
+    held.server = server;
+    held.address = slot.address;
+    held.rttNs = rttNs;
+    return held.reply.TryAppend(Span<const uint8>(slot.buffer.Data(), slot.byteCount)) &&
+           query.held.TryPushBack(Move(held));
+}
+
+void NetServerBrowser::Report(Query& query, const NetFoundServer& server) noexcept {
+    // 콜백이 Cancel을 부르거나 질의를 더해도 query는 Update의 끝까지 살아 있다.
+    query.finished = !query.searchesLan;
+    handler_->OnServerFound(query.id, server);
+    if (!query.searchesLan && !query.cancelled) {
+        handler_->OnQueryFinished(query.id, 1);
+    }
+}
+
+void NetServerBrowser::Finish(Query& query) noexcept {
+    for (usize index = 0; index < query.held.Size() && !query.finished; ++index) {
+        const Held& held = query.held[index];
+        uint64 nonce = 0;
+        NetServerStatus status;
+        if (ReadStatusReply(held.reply.View(), nonce, status)) {
+            Report(query, NetFoundServer{status, held.address, held.rttNs});
+        }
+    }
+
+    if (!query.finished) {
+        query.finished = true;
+        handler_->OnQueryFinished(query.id, static_cast<uint32>(query.found.Size()));
     }
 }
 

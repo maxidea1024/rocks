@@ -20,6 +20,7 @@
 // 정의해야 묶음 값을 읽는다.
 #pragma once
 
+#include "/Engine/Private/BasePass/MaterialPassView.rsh"
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Math/ExtendedPrecision.rsh"
 #include "/Engine/Private/Math/MatrixMath.rsh"
@@ -124,10 +125,12 @@ float4x4 MaterialPassAffine(float3x3 localToWorld3x3, float3 translation) {
     MaterialPassDoubleFromParts(-prevCameraPositionHigh, -prevCameraPositionLow)
 
 // view·카메라 공간 변환(UE TransformBase — View는 overridden view, Camera는 카메라 view).
-#define MaterialPassTransformTranslatedWorldPositionToView(c, a0) TransformPosition((a0), translatedWorldToView)
+#define MaterialPassTransformTranslatedWorldPositionToView(c, a0)                                            \
+    TransformPosition((a0), MaterialPassTranslatedWorldToView)
 #define MaterialPassPreviousTransformTranslatedWorldPositionToView(c, a0)                                    \
     TransformPosition((a0), prevTranslatedWorldToView)
-#define MaterialPassTransformTranslatedWorldVectorToView(c, a0) TransformDirection((a0), translatedWorldToView)
+#define MaterialPassTransformTranslatedWorldVectorToView(c, a0)                                              \
+    TransformDirection((a0), MaterialPassTranslatedWorldToView)
 #define MaterialPassPreviousTransformTranslatedWorldVectorToView(c, a0)                                      \
     TransformDirection((a0), prevTranslatedWorldToView)
 #define MaterialPassTransformTranslatedWorldPositionToCamera(c, a0)                                          \
@@ -138,10 +141,12 @@ float4x4 MaterialPassAffine(float3x3 localToWorld3x3, float3 translation) {
     TransformDirection((a0), translatedWorldToCameraView)
 #define MaterialPassPreviousTransformTranslatedWorldVectorToCamera(c, a0)                                    \
     TransformDirection((a0), prevTranslatedWorldToCameraView)
-#define MaterialPassTransformViewPositionToTranslatedWorld(c, a0) TransformPosition((a0), viewToTranslatedWorld)
+#define MaterialPassTransformViewPositionToTranslatedWorld(c, a0)                                            \
+    TransformPosition((a0), MaterialPassViewToTranslatedWorld)
 #define MaterialPassPreviousTransformViewPositionToTranslatedWorld(c, a0)                                    \
     TransformPosition((a0), prevViewToTranslatedWorld)
-#define MaterialPassTransformViewVectorToTranslatedWorld(c, a0) TransformDirection((a0), viewToTranslatedWorld)
+#define MaterialPassTransformViewVectorToTranslatedWorld(c, a0)                                              \
+    TransformDirection((a0), MaterialPassViewToTranslatedWorld)
 #define MaterialPassPreviousTransformViewVectorToTranslatedWorld(c, a0)                                      \
     TransformDirection((a0), prevViewToTranslatedWorld)
 #define MaterialPassTransformCameraPositionToTranslatedWorld(c, a0)                                          \
@@ -182,7 +187,7 @@ bool MaterialPassIsOrthographicView() {
 #define MaterialPassIsOrthographic(c) (MaterialPassIsOrthographicView() ? 1.0 : 0.0)
 
 // view 공간 깊이(cm)다. 원근의 clip w·직교의 device z 역변환과 같은 값이다(UE GetScreenPositionDepth).
-#define MaterialPassPixelDepth(c) TransformPosition((c).translatedWorldPosition, translatedWorldToView).z
+#define MaterialPassPixelDepth(c) TransformPosition((c).translatedWorldPosition, MaterialPassTranslatedWorldToView).z
 
 // 정점: clip 위치에서(UE BufferUVToViewportUV(ScreenAlignedPosition)), 픽셀: SV_Position에서(UE
 // SvPositionToViewportUV·GetPixelPosition).
@@ -192,15 +197,15 @@ float2 MaterialPassViewportUvOf(MaterialVertexInputs c) {
 }
 
 float2 MaterialPassViewportUvOf(MaterialInputs c) {
-    return (c.svPosition.xy - viewRectMin) * invRenderSize;
+    return (c.svPosition.xy - MaterialPassViewRectMin) * MaterialPassInvRenderSize;
 }
 
 float2 MaterialPassPixelPositionOf(MaterialVertexInputs c) {
-    return MaterialPassViewportUvOf(c) * renderSize;
+    return MaterialPassViewportUvOf(c) * MaterialPassRenderSize;
 }
 
 float2 MaterialPassPixelPositionOf(MaterialInputs c) {
-    return c.svPosition.xy - viewRectMin;
+    return c.svPosition.xy - MaterialPassViewRectMin;
 }
 
 #define MaterialPassViewportUv(c) MaterialPassViewportUvOf((c))
@@ -560,19 +565,20 @@ float3 MaterialPassInstanceCustomData3(uint index, float3 defaultValue) {
     (inputs).deltaTime = deltaTime;                                                                          \
     (inputs).cameraViewToTranslatedWorld = cameraViewToTranslatedWorld;                                      \
     (inputs).translatedWorldToCameraView = translatedWorldToCameraView;                                      \
-    (inputs).translatedWorldToView = translatedWorldToView;                                                  \
-    (inputs).viewToTranslatedWorld = viewToTranslatedWorld;                                                  \
+    (inputs).translatedWorldToView = MaterialPassTranslatedWorldToView;                                      \
+    (inputs).viewToTranslatedWorld = MaterialPassViewToTranslatedWorld;                                      \
     (inputs).time = time;                                                                                    \
     (inputs).realTime = realTime;                                                                            \
     (inputs).cameraPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow);            \
-    (inputs).viewSize = renderSize;                                                                          \
+    (inputs).viewSize = MaterialPassRenderSize;                                                              \
     (inputs).sceneTexelSize = invBufferSize;                                                                 \
     (inputs).stateFrameIndexMod8 = frameIndexMod8;                                                           \
     (inputs).viewFieldOfView = fieldOfView;                                                                  \
     (inputs).viewTanHalfFieldOfView = tanAndInvTanHalfFov.xy;                                                \
     (inputs).viewCotanHalfFieldOfView = tanAndInvTanHalfFov.zw;                                              \
-    (inputs).worldViewOrigin = MaterialPassDoubleFromParts(cameraPositionHigh,                               \
-                                                           cameraPositionLow + viewToTranslatedWorld[3].xyz); \
+    (inputs).worldViewOrigin =                                                                               \
+        MaterialPassDoubleFromParts(cameraPositionHigh,                                                      \
+                                    cameraPositionLow + MaterialPassViewToTranslatedWorld[3].xyz);           \
     (inputs).temporalSampleCount = temporalAaParams.y;                                                       \
     (inputs).temporalSampleIndex = temporalAaParams.x;                                                       \
     (inputs).temporalSampleOffset = temporalAaParams.zw;                                                     \

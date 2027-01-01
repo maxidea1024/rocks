@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::followEdits",
+      "id": "599712bd3e264702b662c8e947356368",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LightingBuildUserSettings::quality",
       "id": "c7410bddb22843809d0462d56bed025e",
       "aliases": [],

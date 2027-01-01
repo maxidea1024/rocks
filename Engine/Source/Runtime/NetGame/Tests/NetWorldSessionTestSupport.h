@@ -56,8 +56,14 @@ struct SessionWorld final : public NetSessionServerHandler {
         }
     }
 
-    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet) noexcept override {
-        return link != 0 && server.replication->WriteState(link, packet);
+    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet, uint32 worker) noexcept override {
+        return link != 0 && server.replication->WriteStateAs(worker, link, packet);
+    }
+
+    void OnFramesWritten() noexcept override {
+        if (server.replication) {
+            server.replication->FinishWrites();
+        }
     }
 
     NetFrameOutcome OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {

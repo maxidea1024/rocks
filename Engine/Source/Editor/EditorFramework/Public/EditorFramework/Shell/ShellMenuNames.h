@@ -26,6 +26,7 @@ inline constexpr StringView ShellLightingQualitySection = "QualityLevel";
 inline constexpr StringView ShellBuildLightingEntry = "BuildLighting";
 inline constexpr StringView ShellLightingQualityEntry = "LightingQuality";
 inline constexpr StringView ShellPreviewLightingEntry = "PreviewLighting";
+inline constexpr StringView ShellFollowEditsEntry = "UpdateWhileEditing";
 inline constexpr StringView ShellLightingBarsEntry = "LightingProgressBars";
 inline constexpr StringView ShellCancelLightingEntry = "CancelLighting";
 inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";

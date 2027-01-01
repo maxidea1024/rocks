@@ -5,7 +5,7 @@
 namespace rocks::graph_detail {
 
 // header·NodeTable·Record 경계를 읽는다(Docs/Design/ObjectFoundations.ko.md 5.1절). 순서와 오류:
-// magic CorruptData → formatVersion이 FormatVersion이 아니면 Unsupported(옛 형식은 읽지 않는다) →
+// magic CorruptData → formatVersion이 FormatVersion·PackedFormatVersion이 아니면 Unsupported →
 // 정의되지 않은 flags·NodeTable 없는 BaseOuter CorruptData → nodeCount 0 CorruptData·maxObjects
 // 초과 CapacityExceeded → externalCount가 maxExternalReferences 초과 CapacityExceeded → 노드 수에
 // 비해 짧은 입력 CorruptData(할당 전) → NodeTable 항목(타입 0·모르는 종류·이름 있거나 소유 노드
@@ -33,7 +33,7 @@ Result<Envelope> ReadEnvelope(Allocator& allocator, Span<const uint8> source,
         return Result<Envelope>::Failure(version.Error());
     }
 
-    if (version.Value() != FormatVersion) {
+    if (version.Value() != FormatVersion && version.Value() != PackedFormatVersion) {
         return Result<Envelope>::Failure(ErrorCode::Unsupported);
     }
 

@@ -5,6 +5,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerReplication.h>
@@ -49,7 +50,7 @@ void NetServerReplication::PutCustom(uint32 index, bool isCustom) noexcept {
 }
 
 template <typename Fn>
-void NetServerReplication::VisitCustoms(Fn&& fn) noexcept {
+void NetServerReplication::VisitCustoms(Fn&& fn) const noexcept {
     for (usize word = 0; word < customs_.Size(); ++word) {
         for (uint64 bits = customs_[word]; bits != 0; bits &= bits - 1) {
             fn(static_cast<uint32>(word * net_filters_detail::WordBits) +
@@ -103,6 +104,10 @@ Result<void> NetServerReplication::SetObjectFilterData(NetObjectId id, uint32 da
 
     const bool isChanged = slot->customData != data;
     slot->customData = data;
+    if (isChanged) {
+        NoteAudience(id.Index());
+    }
+
     if (slot->filter != NetObjectFilter::Custom) {
         return Result<void>::Success();
     }
@@ -142,26 +147,29 @@ void NetServerReplication::NotePlace(NetObjectId id, const Vec3d* place, bool is
 
 bool NetServerReplication::FollowJudgement(NetObjectId id, NetObjectId above) noexcept {
     RequireNotSending();
-    Slot* slot = SlotOf(id);
-    if (slot == nullptr || slot->filter != NetObjectFilter::Custom) {
-        return false;
-    }
-
-    NetObjectId judge = id;
-    if (IsRegistered(above) && !IsCompanion(above)) {
-        const Slot& outer = slots_[above.Index()];
-        if (outer.filter == NetObjectFilter::Custom && outer.custom == slot->custom &&
-            outer.customData == slot->customData) {
-            judge = outer.judgeAs;
-        }
-    }
-
-    if (judge == slot->judgeAs) {
+    const NetObjectId judge = JudgeUnder(id, above);
+    if (judge == JudgeOf(id)) {
         return false;
     }
 
     SetJudge(id.Index(), judge);
     return true;
+}
+
+NetObjectId NetServerReplication::JudgeUnder(NetObjectId id, NetObjectId above) const noexcept {
+    if (FilterOf(id) != NetObjectFilter::Custom) {
+        return NetObjectId{};
+    }
+
+    if (!IsRegistered(above) || IsCompanion(above)) {
+        return id;
+    }
+
+    const Slot& slot = slots_[id.Index()];
+    const Slot& outer = slots_[above.Index()];
+    const bool isAlike = outer.filter == NetObjectFilter::Custom && outer.custom == slot.custom &&
+                         outer.customData == slot.customData;
+    return isAlike ? outer.judgeAs : id;
 }
 
 NetObjectId NetServerReplication::JudgeOf(NetObjectId id) const noexcept {
@@ -195,6 +203,7 @@ void NetServerReplication::SetJudge(uint32 index, NetObjectId judge) noexcept {
     const bool wasBorrowing = slot.judgeAs.Index() != index;
     slot.awaitsPlace = judge.Index() == index && (slot.awaitsPlace || wasBorrowing);
     slot.judgeAs = judge;
+    NoteAudience(index);
     AskAgain(index);
 }
 
@@ -268,20 +277,57 @@ NetFilterObject NetServerReplication::FilterObjectOf(uint32 index) const noexcep
     return object;
 }
 
-void NetServerReplication::JudgeFilters(uint64 nowMs) noexcept {
+bool NetServerReplication::StartFilters() noexcept {
     ++filterPass_;
-    {
-        const Sending sending(*this);
-        VisitCustoms([&](uint32 index) noexcept {
-            if (slots_[index].judgeAs.Index() == index) {
-                AskFilter(index, nowMs);
-            }
-        });
-    }
-
+    bool hasCustoms = false;
     VisitCustoms([&](uint32 index) noexcept {
-        if (slots_[index].judgeAs.Index() != index) {
-            BorrowAnswers(index);
+        hasCustoms = true;
+        const Slot& slot = slots_[index];
+        if (slot.judgeAs.Index() != index) {
+            return;
+        }
+
+        if (filters_.At(slot.custom).filter == nullptr) {
+            CloseFilter(index);
+        } else {
+            // 자리를 모르는 채 물으면, 자리로 거르는 필터가 감춘 것을 내보낸다.
+            interest_.SetHeld(index, slot.awaitsPlace);
+        }
+    });
+
+    // 빌려주는 것이 묻는지를 모두 정한 뒤다.
+    VisitCustoms([&](uint32 index) noexcept {
+        const Slot& slot = slots_[index];
+        if (slot.judgeAs.Index() == index) {
+            return;
+        }
+
+        if (filters_.At(slot.custom).filter == nullptr) {
+            CloseFilter(index);
+        } else {
+            // 빌릴 것이 바뀌었는데 아직 다시 구하지 못했으면 받던 연결을 그대로 두고 기다린다.
+            interest_.SetHeld(index, !CanBorrow(slot) || interest_.IsHeld(slot.judgeAs.Index()));
+        }
+    });
+    return hasCustoms;
+}
+
+void NetServerReplication::FollowFilters(Connection& connection, uint32 worker,
+                                         uint64 nowMs) const noexcept {
+    NetJobRunner::RequireWorker(
+        worker, "NetServerReplication::FollowFilters was given the number of another worker");
+    AskFilters(connection, worker, nowMs);
+    BorrowAnswers(connection);
+}
+
+void NetServerReplication::FinishFilters() noexcept {
+    VisitCustoms([&](uint32 index) noexcept {
+        Slot& slot = slots_[index];
+        // 기다리는 동안에는 새 필터의 답을 아직 듣지 못했다.
+        const bool isHeld = interest_.IsHeld(index);
+        slot.isFilterNew = slot.isFilterNew && isHeld;
+        if (slot.judgeAs.Index() == index) {
+            slot.asksFilter = slot.asksFilter && isHeld;
         }
     });
     for (const UniquePtr<Connection>& connection : connections_) {
@@ -290,61 +336,69 @@ void NetServerReplication::JudgeFilters(uint64 nowMs) noexcept {
         }
     }
 
+    filters_.FinishPass(filterPass_);
     isCustomStale_ = false;
 }
 
-void NetServerReplication::AskFilter(uint32 index, uint64 nowMs) noexcept {
-    Slot& slot = slots_[index];
-    const NetFilterSet::Entry& entry = filters_.At(slot.custom);
-    if (entry.filter == nullptr) {
-        CloseFilter(index);
-        return;
-    }
-
-    // 자리를 모르는 채 물으면, 자리로 거르는 필터가 감춘 것을 내보낸다.
-    interest_.SetHeld(index, slot.awaitsPlace);
-    if (slot.awaitsPlace) {
-        return;
-    }
-
-    const NetFilterObject object = FilterObjectOf(index);
-    const bool hasDelay =
-        entry.usesLeaveDelay && !slot.isFilterNew && interest_.LeaveDelayMs() != 0;
-    const bool isTimed = filters_.IsTimed(slot.custom);
-    uint32 asked = 0;
+void NetServerReplication::AskFilters(Connection& connection, uint32 worker,
+                                      uint64 nowMs) const noexcept {
+    const uint32 number = connection.number;
+    const bool asksAll =
+        connection.asksFilters || !interest_.HasJudged(number) || interest_.HasJumped(number);
+    const bool isTimed = NetFilterSet::IsTimed(filterPass_, number);
+    // 재는 동안 이어서 물은 필터 하나와 그 수다. 필터가 바뀌거나 묻지 않는 객체를 만날 때만 시계를
+    // 읽는다. 묻지 않고 지나는 시간은 필터의 것이 아니다.
+    uint32 timed = 0;
+    uint32 timedAsked = 0;
     uint64 startNs = 0;
-    for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        Connection* connection = ConnectionOf(number);
-        if (connection == nullptr || HasFailed(number)) {
-            continue;
+    const auto stopTimer = [&]() noexcept {
+        if (timedAsked != 0) {
+            NetFilterSet::Tally& tally = filters_.TallyOf(worker, timed);
+            tally.timedAsked += timedAsked;
+            tally.timedNs += platform::MonotonicNanoseconds() - startNs;
+            timedAsked = 0;
+        }
+    };
+
+    VisitCustoms([&](uint32 index) noexcept {
+        const Slot& slot = slots_[index];
+        const NetFilterSet::Entry& entry = filters_.At(slot.custom);
+        if (slot.judgeAs.Index() != index || entry.filter == nullptr || interest_.IsHeld(index) ||
+            HasFailed(number)) {
+            stopTimer();
+            return;
         }
 
-        const bool isDue = slot.asksFilter || connection->asksFilters ||
-                           !interest_.HasJudged(number) || interest_.HasJumped(number) ||
-                           interest_.HasLeft(number, index, nowMs) ||
+        const bool isDue = asksAll || slot.asksFilter || interest_.HasLeft(number, index, nowMs) ||
                            SlicePassesLeft(filterPass_, number, index, entry.slicePasses) == 0;
-        if (isDue) {
-            if (asked++ == 0 && isTimed) {
-                startNs = platform::MonotonicNanoseconds();
+        if (!isDue) {
+            stopTimer();
+            return;
+        }
+
+        if (isTimed) {
+            if (timed != slot.custom) {
+                stopTimer();
+                timed = slot.custom;
             }
 
-            TakeAnswer(*connection, index,
-                       entry.filter->Allows(FilterConnectionOf(*connection), object), hasDelay,
-                       nowMs);
+            if (timedAsked++ == 0) {
+                startNs = platform::MonotonicNanoseconds();
+            }
         }
-    }
 
-    if (asked != 0) {
-        filters_.NoteAsked(slot.custom, filterPass_, asked,
-                           isTimed ? platform::MonotonicNanoseconds() - startNs : 0);
-    }
-
-    slot.asksFilter = false;
-    slot.isFilterNew = false;
+        ++filters_.TallyOf(worker, slot.custom).asked;
+        const bool hasDelay =
+            entry.usesLeaveDelay && !slot.isFilterNew && interest_.LeaveDelayMs() != 0;
+        TakeAnswer(connection, index,
+                   entry.filter->Allows(FilterConnectionOf(connection), FilterObjectOf(index)),
+                   hasDelay, nowMs);
+    });
+    stopTimer();
 }
 
 void NetServerReplication::TakeAnswer(Connection& connection, uint32 index, bool allows,
-                                      bool hasDelay, uint64 nowMs) noexcept {
+                                      bool hasDelay, uint64 nowMs) const noexcept {
     const uint32 number = connection.number;
     const bool wasAllowed = IsAllowed(connection, index);
     const bool wasLeaving = interest_.IsLeaving(number, index);
@@ -373,7 +427,7 @@ void NetServerReplication::TakeAnswer(Connection& connection, uint32 index, bool
 }
 
 void NetServerReplication::SetAllowed(Connection& connection, uint32 index,
-                                      bool isAllowed) noexcept {
+                                      bool isAllowed) const noexcept {
     PutAllowed(connection, index, isAllowed);
     interest_.Mark(connection.number, index);
     if (isAllowed) {
@@ -384,41 +438,38 @@ void NetServerReplication::SetAllowed(Connection& connection, uint32 index,
     }
 }
 
-void NetServerReplication::BorrowAnswers(uint32 index) noexcept {
-    Slot& slot = slots_[index];
-    if (filters_.At(slot.custom).filter == nullptr) {
-        CloseFilter(index);
-        return;
-    }
-
-    // 빌릴 것이 바뀌었는데 아직 다시 구하지 못했으면 받던 연결을 그대로 두고 기다린다.
-    const bool canBorrow = CanBorrow(slot);
-    const uint32 judge = slot.judgeAs.Index();
-    interest_.SetHeld(index, !canBorrow || interest_.IsHeld(judge));
-    for (uint32 number = 1; number <= connections_.Size(); ++number) {
-        Connection* connection = ConnectionOf(number);
-        if (connection == nullptr) {
-            continue;
+void NetServerReplication::BorrowAnswers(Connection& connection) const noexcept {
+    const uint32 number = connection.number;
+    VisitCustoms([&](uint32 index) noexcept {
+        const Slot& slot = slots_[index];
+        const uint32 judge = slot.judgeAs.Index();
+        if (judge == index || filters_.At(slot.custom).filter == nullptr) {
+            return;
         }
 
-        if (!canBorrow) {
+        if (!CanBorrow(slot)) {
             interest_.SetLeaving(number, index, false);
-            continue;
+            return;
         }
 
         if (interest_.IsHeld(judge)) {
-            continue;
+            return;
         }
 
-        const bool isAllowed = IsAllowed(*connection, judge);
+        const bool isAllowed = IsAllowed(connection, judge);
         interest_.CopyLeaving(number, judge, index);
-        if (isAllowed != IsAllowed(*connection, index)) {
-            SetAllowed(*connection, index, isAllowed);
+        if (isAllowed != IsAllowed(connection, index)) {
+            SetAllowed(connection, index, isAllowed);
         }
+    });
+}
+
+Result<void> NetServerReplication::TryReserveJudges(uint32 workers) noexcept {
+    if (auto reserved = interest_.TryReserveJudges(workers); !reserved) {
+        return reserved;
     }
 
-    // 기다리는 동안에는 새 필터의 답을 아직 듣지 못했다.
-    slot.isFilterNew = slot.isFilterNew && interest_.IsHeld(index);
+    return filters_.TryReserveWorkers(workers);
 }
 
 void NetServerReplication::CloseFilter(uint32 index) noexcept {
@@ -454,20 +505,17 @@ void NetServerReplication::SetPrioritizer(const NetPrioritizer* prioritizer) noe
     prioritizer_ = prioritizer;
 }
 
-double NetServerReplication::Weigh(const Connection& connection, uint32 index,
-                                   const NetPriorityObject& of) noexcept {
-    const Sending sending(*this);
+double NetServerReplication::Weigh(Connection& connection, uint32 index,
+                                   const NetPriorityObject& of) const noexcept {
     const double weight = prioritizer_->Weigh(FilterConnectionOf(connection), of);
     if (math::IsFinite(weight)) {
         return weight;
     }
 
-    if (!isWeightTold_) {
-        isWeightTold_ = true;
-        Log::Error(LogNetRepl,
-                   "The NetPrioritizer gave object {Index} of {Type} a weight that is not finite; "
-                   "the engine's own weight is used",
-                   index, table_->At(slots_[index].parts[0].schema)->Schema().Name());
+    // 함께 도는 다른 연결도 같은 것을 볼 수 있다. 알리는 것은 TakeNotes가 연결 순으로 한다.
+    if (connection.oddWeight == 0) {
+        connection.oddWeight = index;
+        connection.oddWeightSchema = slots_[index].parts[0].schema;
     }
 
     return of.engineWeight;

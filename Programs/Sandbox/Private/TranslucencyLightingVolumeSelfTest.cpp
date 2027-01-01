@@ -26,6 +26,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -1285,12 +1286,15 @@ bool MakeInjectFactorInputs(render::RenderGraph& graph, const InjectFactors& fac
         render::UploadFloat4Buffer(graph, noVolumeRow, "TranslucencyVolumeInjectNoLightmap");
     auto emptyVolume = UploadInjectUniform(graph, graphics::TextureDimension::Texture3D, 1, 1,
                                            black, "TranslucencyVolumeInjectEmptyLightmap");
-    if (!atlas || !cloud0 || !cloud1 || !heterogeneous || !avsm || !volumeRow || !emptyVolume) {
+    const auto virtualShadows = render::CreateEmptyVirtualShadowReads(graph);
+    if (!atlas || !cloud0 || !cloud1 || !heterogeneous || !avsm || !volumeRow || !emptyVolume ||
+        !virtualShadows) {
         return false;
     }
 
     inputs.volumeLightmapConstants = volumeRow.Value();
     inputs.volumeLightmapStack = emptyVolume.Value();
+    inputs.virtualShadows = virtualShadows.Value();
 
     inputs.lightProfileAtlas = atlas.Value();
     inputs.cloudShadowMaps[0] = cloud0.Value();

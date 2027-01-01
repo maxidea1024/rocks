@@ -30,8 +30,13 @@ constexpr float ContentGap = 7.0f;
 constexpr float NarrowContentGap = 3.0f;
 constexpr Vec4 ToolPadding{6, 0, 7, 0};
 // 접힌 옆줄에서 글자가 줄의 앞 글자와 나란하고, 넘치는 끝은 줄의 바탕이 끝나는 자리에서 흐려진다.
-constexpr Vec4 HeadingPadding{11, 18, AssistantStyle::NarrowRowMargin, 4};
-constexpr Vec4 NothingPadding{14, 18, Margin, 4};
+constexpr Vec4 HeadingPadding{11, 15.5f, AssistantStyle::NarrowRowMargin, 2};
+constexpr Vec4 NothingPadding{14, 15.5f, Margin, 4};
+constexpr float ToolIcon = 18.0f;
+// 펼친 옆줄의 찾기 칸은 단추의 간격보다 이만큼 내려온다. 접힌 옆줄은 같은 만큼을 찾기 단추의 밑에
+// 두어, 펼치거나 접을 때 대화 줄이 오르내리지 않는다.
+constexpr float SearchDrop = 4.0f;
+constexpr float SearchRest = SearchDrop + AssistantStyle::SearchHeight - ToolHeight;
 constexpr float RowGap = 2.0f;
 constexpr float SearchRadius = AssistantStyle::SearchHeight * 0.5f;
 // 둥근 끝에 돋보기가 닿지 않게 한다.
@@ -57,12 +62,9 @@ SharedPtr<ui::Button> AssistantSidebar::ToolRow(ui::VectorImageKey icon, const T
     wide.alignment = ui::StackAlignment::Center;
     label = parts_.Label(name, AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
     // 단추의 글자색을 따른다. 평소에는 흐리고 올리면 밝다.
-    parts_.Add(
-        row, parts_.Icon(icon, AssistantStyle::IconSize, ui::ColorRef{ui::ColorSource::Foreground}),
-        middle);
+    parts_.Add(row, parts_.Icon(icon, ToolIcon, ui::ColorRef{ui::ColorSource::Foreground}), middle);
     parts_.Add(row, label, wide);
     ui::ButtonStyle style = AssistantStyle::PlainButton(AssistantStyle::ChipRadius);
-    style.normalForeground = AssistantStyle::Dim();
     auto button = parts_.ButtonOf(parts_.Sized(0, ToolHeight, row), style, Move(onClicked));
     if (button) {
         parts_.Check(button->SetContentPadding(ToolPadding));
@@ -148,8 +150,12 @@ Result<void> AssistantSidebar::Build() noexcept {
     const ui::StackSlot next{.before = ToolGap, .crossBefore = Margin, .crossAfter = Margin};
     parts_.Add(column, agent_, first);
     parts_.Add(column, new_, next);
-    parts_.Add(column, searchButton_, next);
-    parts_.Add(column, searchBar_, next);
+    ui::StackSlot searchButton = next;
+    searchButton.after = SearchRest;
+    ui::StackSlot searchBar = next;
+    searchBar.before += SearchDrop;
+    parts_.Add(column, searchButton_, searchButton);
+    parts_.Add(column, searchBar_, searchBar);
     parts_.Add(column, scroll_, ui::Fill(1));
     if (!parts_.IsGood()) {
         return parts_.Take();

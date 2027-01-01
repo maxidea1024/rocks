@@ -68,6 +68,43 @@ bool IsTextField(const TypeSchema& schema, StringView name) noexcept {
     return false;
 }
 
+const FieldSchema* FindSchemaField(const TypeSchema& schema, StringView name) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (SameText(field.name, name)) {
+            return &field;
+        }
+    }
+
+    return nullptr;
+}
+
+// 핀 원소 선언이 schema의 struct 배열과 그 원소의 필드를 가리키는지다(MaterialPinElementField의
+// 규칙).
+bool IsPinElementField(const TypeSchema& schema, const MaterialPinElementField& declared) noexcept {
+    if (declared.elementSchema == nullptr ||
+        declared.nameField.IsEmpty() != declared.emptyName.IsEmpty() ||
+        declared.assetField.IsEmpty() != declared.pinPrefix.IsEmpty()) {
+        return false;
+    }
+
+    const TypeSchema& element = declared.elementSchema();
+    const FieldSchema* array = FindSchemaField(schema, declared.field);
+    const FieldSchema* id = FindSchemaField(element, MaterialPinElementIdField);
+    if (array == nullptr || array->value.kind != ValueKind::Array ||
+        array->element.kind != ValueKind::Struct || array->element.type != element.id ||
+        id == nullptr || id->value.kind != ValueKind::Guid) {
+        return false;
+    }
+
+    if (!declared.nameField.IsEmpty() && !IsTextField(element, declared.nameField)) {
+        return false;
+    }
+
+    const MaterialAssetReferenceField asset{declared.assetField};
+    return declared.assetField.IsEmpty() ||
+           static_cast<bool>(ResolveMaterialAssetReference(element, asset));
+}
+
 bool HasPin(Span<const MaterialPinDefinition> pins, StringView key,
             nodegraph::PinDirection direction) noexcept {
     for (const MaterialPinDefinition& pin : pins) {
@@ -222,6 +259,24 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
             }
+        }
+    }
+
+    // 핀 원소 선언은 원소로 핀을 만드는 노드만 갖고 같은 배열은 한 번이다.
+    if (!definition.pinElements.IsEmpty() &&
+        (definition.propertiesSchema == nullptr || definition.dynamicPins == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < definition.pinElements.Size(); ++index) {
+        const MaterialPinElementField& declared = definition.pinElements[index];
+        bool isValid = IsPinElementField(definition.propertiesSchema(), declared);
+        for (usize earlier = 0; isValid && earlier < index; ++earlier) {
+            isValid = !(definition.pinElements[earlier].field == declared.field);
+        }
+
+        if (!isValid) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 

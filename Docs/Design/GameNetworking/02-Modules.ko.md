@@ -83,17 +83,17 @@ GameInstance
 | 수신 lane(`DedicatedLane` 하나, `net.recv.inline 0`일 때) | 일괄 수신 → 도착 시각과 주소를 적어 받은 그대로 줄에 넣기. 게임 스레드가 멈춘 동안의 keep-alive(7.40절) | 소켓의 읽기, 줄(쓰는 쪽), lane 지역 통계. keep-alive는 송신 문을 잡은 동안만 연결의 봉인 상태 |
 | 게임 스레드 | 받은 datagram의 종류 분기, 접속 절차(DH 포함), 연결 조회, 열기(복호), frame 처리, 세션 처리, 상태 적용, RPC 실행, 송신 준비(dirty 병합·범위 밖 전역 단계), 봉인한 datagram의 일괄 송신, 연결의 끝냄과 추가·제거 | 게임 객체, 등록부, 상태 저장소(쓰기), 소켓의 쓰기 |
 | 연결 작업(worker, `ParallelFor`) | 연결 하나의 범위 갱신·우선순위·패킷 쓰기·봉인 | 그 연결의 상태만 쓰고, 상태 저장소·격자는 읽기만 |
-| 양자화 작업(worker) | dirty 객체를 chunk 단위로 양자화 | 자기 chunk만 쓰고, 게임 객체는 읽기만 |
+| 양자화 작업(worker) | dirty 객체 64개씩 평범한 필드를 양자화(7.37절) | 자기 객체들의 상태와 결과 bit만 쓰고, 게임 객체는 읽기만 |
 
 규칙:
 
 - **게임 객체를 worker가 읽는 구간은 `NetSend` 단계뿐이다.** 이 구간에는 게임 스레드가 게임 객체를 바꾸지 않는다. 연결 작업은 게임 객체를 읽지 않고 상태 저장소만 읽는다(1.3절 원칙 4).
 - 수신 시각은 수신 lane이 패킷마다 찍는다. 게임 스레드가 늦어도 RTT와 tick 시계 추정이 흐려지지 않는다.
-- 연결 조회 테이블은 게임 스레드만 읽고 쓴다. lane은 연결을 모른다(NWD166).
-- 줄(`net.recv.queue`, 기본 4,096 datagram)과 연결별 수신 queue(`net.conn.recv_queue`, 기본 256 패킷)에는 상한이 있다. 차면 새 것을 버리고 센다(`net.socket.recv_queue_full`, `net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
-- **연결의 봉인(`DatagramSealer`의 counter)과 소켓 쓰기는 끝점의 송신 문을 쥐고만 한다.** 게임 스레드가 연결 작업의 앞부터 소켓에 다 쓸 때까지 쥐고, 그 안에서 연결 하나의 봉인은 작업 하나만 한다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 수신 lane이 같은 문을 잡아 보고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 문 밖 봉인은 금지이고 개발 빌드는 소유 검사로 잡는다. lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다. 자세한 규칙은 7.40절이다.
+- 연결 조회 테이블은 게임 스레드만 읽고 쓴다. lane은 연결을 모르고, 끝점이 문 안에서 적어 준 살릴 목록만 keep-alive에 쓴다(NWD166·NWD188).
+- 줄(`net.recv.queue`, 기본 4,096 datagram)과 연결별 수신 queue(`net.conn.recv_queue`, 기본 256 패킷)에는 상한이 있다. 줄이 차면 lane이 읽기를 멈추고 센다(`net.socket.recv_queue_full`). 그 뒤의 것은 OS 버퍼에 쌓이다 거기서 버려진다. 연결의 queue가 차면 새 것을 버리고 센다(`net.conn.recv_queue_full`). 버려진 패킷은 ACK되지 않으므로 상대가 손실로 처리한다.
+- **연결의 봉인(`DatagramSealer`의 counter)과 소켓 쓰기는 끝점의 송신 문을 쥐고만 한다.** 게임 스레드가 연결 작업의 앞부터 소켓에 다 쓸 때까지 쥐고, 그 안에서 연결 하나의 봉인은 작업 하나만 한다. 게임 스레드가 멈춘 동안의 keep-alive(3.9절)만 수신 lane이 같은 문을 잡아 보고 쓴다. 두 스레드가 같은 counter로 봉인하면 nonce가 겹쳐 암호가 깨지므로 연결의 봉인은 문 밖에서 금지다. 정원 초과로 거절하는 세션은 연결이 아니고 lane이 모르므로 예외다. lane의 keep-alive는 ACK를 싣지 않고 기록을 남기지 않는다. 자세한 규칙은 7.40·7.53절이다.
 - 병렬을 끄는 디버그 스위치: `net.send.parallel 0`(연결 작업을 게임 스레드에서 차례로), `net.recv.inline 1`(수신 lane 없이 `NetReceive` 단계에서 직접 수신). 결과는 같아야 하고 시험이 둘을 비교한다(11.4절).
-- 클라이언트도 같은 구조다. 연결이 하나라 연결 작업은 게임 스레드에서 바로 돈다.
+- 클라이언트는 수신 lane을 두지 않는다(`NetReceive`에서 바로 읽는다). 연결이 하나라 연결 작업도 게임 스레드에서 바로 돈다.
 - 단계 나눔: NW2–NW9e의 끝점은 `net.recv.inline 1`과 같은 구성이다. 수신 lane과 keep-alive는 NW9f에서 더한다.
 
 ## 2.5 고정 tick
@@ -124,7 +124,7 @@ GameInstance
 
 - 수신에서 송신까지가 한 frame 안이므로 서버는 입력을 받은 tick에 그 결과를 내보낸다(추가 지연 0 tick).
 - 엔진의 frame은 가변 Tick(PrePhysics) → Physics 단계의 고정 스텝들 → 나머지 가변 Tick → PreRender 순이다(엔진 런타임 15.4절). `NetInterpolate`는 첫 가변 Tick 앞이라 그 frame의 게임 코드가 보간된 관찰 객체를 본다. `NetSend`는 `LevelStreaming`(레벨 편입) 뒤라 그 frame에 편입된 레벨의 복제 객체가 같은 frame에 등록되고 클라이언트의 셀 보고(7.4절)도 그 frame에 나간다.
-- 서버의 `NetReceive`가 끝난 뒤 도착한 패킷은 다음 frame에 처리한다. 수신 lane이 찍은 도착 시각은 통계와 시계 추정에만 쓴다.
+- 서버의 `NetReceive`가 끝난 뒤 도착한 패킷은 다음 frame에 처리한다. 수신 lane이 찍은 도착 시각은 재는 것(왕복 시간, 받은 양, 초당 한도)과 시계 추정에만 쓴다. 시한과 경계는 처리한 시각으로 적는다(7.52절).
 - pause: 서버가 세션을 멈추면 고정 스텝이 돌지 않고 tick 번호가 멈춘다. `NetReceive`·`NetSend`는 계속 돈다. 멈춘 동안 바뀐 복제 값도 나간다(변경 도장이 tick이 아니라 복제 순번이다 — 2.5절). 받은 RPC는 고정 스텝을 기다리지 않고 `NetReceive` 끝에서 실행한다(8.4절 — pause를 푸는 RPC가 실행돼야 한다). 서버는 `Clock` frame의 paused 표시로 알리고 클라이언트는 tick 진행을 멈춘다(9.1절). 클라이언트 혼자 멈추는 pause는 네트워크 세션에 없다.
 
 ## 2.7 실행 형태

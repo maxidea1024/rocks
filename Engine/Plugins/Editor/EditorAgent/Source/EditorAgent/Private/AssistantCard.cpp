@@ -27,6 +27,7 @@ ui::ButtonStyle HeadStyle(bool open) noexcept {
     const ui::ThemeSlot fill = open ? ui::ThemeSlot::Dropdown : ui::ThemeSlot::Panel;
     ui::ButtonStyle style = AssistantStyle::FilledButton(
         fill, open ? ui::ThemeSlot::DropdownOutline : ui::ThemeSlot::Dropdown, InnerRadius);
+    style.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::Foreground);
     if (open) {
         const Vec4 top{InnerRadius, InnerRadius, 0, 0};
         style.normal.cornerRadii = top;
@@ -56,7 +57,7 @@ Result<void> AssistantCard::Build(Delegate<void()>&& onToggled) noexcept {
     end_ = parts_.Row(HeadGap);
     detail_ = parts_.Label(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
     chevron_ =
-        parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim());
+        parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Bright());
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     ui::StackSlot wide = ui::Fill(1);
     wide.alignment = ui::StackAlignment::Center;
@@ -114,7 +115,7 @@ void AssistantCard::SetOpen(bool open) noexcept {
     open_ = open;
     body_->SetVisibility(open ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     parts_.SetIcon(chevron_, open ? ui::icons::ChevronUp : ui::icons::ChevronDown,
-                   AssistantStyle::ChevronSize, AssistantStyle::Dim());
+                   AssistantStyle::ChevronSize, AssistantStyle::Bright());
     parts_.Check(head_->SetStyle(HeadStyle(open)));
 }
 

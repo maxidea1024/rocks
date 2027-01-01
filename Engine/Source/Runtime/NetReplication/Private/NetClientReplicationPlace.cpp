@@ -506,12 +506,12 @@ void NetClientReplication::TryHold(uint32 index, Slot& slot) noexcept {
     }
 }
 
-void NetClientReplication::ReleaseOverdue(uint64 nowNs, const NetValueContext& context) noexcept {
+void NetClientReplication::ReleaseOverdue(const NetValueContext& context) noexcept {
     bool any = false;
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         slot.forced = slot.detaching && IsParentWait(slot.waitReason) &&
-                      nowNs - slot.waitCountedFromNs >= WaitLimitNs;
+                      waitClock_.Now().NsSince(slot.waitCountedFrom) >= WaitLimitNs;
         any = any || slot.forced;
     }
 

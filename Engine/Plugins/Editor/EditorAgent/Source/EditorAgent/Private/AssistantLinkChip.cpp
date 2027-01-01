@@ -63,8 +63,7 @@ Result<void> AssistantLinkChip::Build(StringView href, StringView name) noexcept
                          AssistantStyle::Dim()),
               middle);
     parts.Add(row,
-              parts.Label(Text::FromValue(name), AssistantStyle::Small(),
-                          AssistantStyle::Slot(ui::ThemeSlot::White)),
+              parts.Label(Text::FromValue(name), AssistantStyle::Small(), AssistantStyle::Bright()),
               middle);
     parts.Add(row, parts.Icon(assistant_icons::External, ChipEndIcon, AssistantStyle::Dim()),
               middle);

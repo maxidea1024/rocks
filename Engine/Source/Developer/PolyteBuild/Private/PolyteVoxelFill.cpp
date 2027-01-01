@@ -207,6 +207,32 @@ Result<void> VoxelFill::AddCell(const VoxelCell& cell, double childSize) noexcep
     return Result<void>::Success();
 }
 
+Result<void> VoxelFill::AddPlacedCell(const VoxelCell& cell, double childSize,
+                                      const Placement& placement) noexcept {
+    Vec3 corners[8];
+    for (uint32 corner = 0; corner < 8; ++corner) {
+        const Vec3d place(cell.x + ((corner & 1) != 0 ? 1.0 : 0.0),
+                          cell.y + ((corner & 2) != 0 ? 1.0 : 0.0),
+                          cell.z + ((corner & 4) != 0 ? 1.0 : 0.0));
+        corners[corner] = Vec3(placement.Point(place * childSize));
+    }
+
+    // 면마다 네 꼭짓점이다. 두 삼각형으로 나눈다.
+    constexpr uint8 Faces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4},
+                                   {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
+    for (const auto& face : Faces) {
+        for (uint32 half = 0; half < 2 && !IsFull(); ++half) {
+            if (auto added =
+                    AddTriangle(corners[face[0]], corners[face[half + 1]], corners[face[half + 2]]);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return AddPoint(Vec3((Vec3d(corners[0]) + Vec3d(corners[7])) * 0.5));
+}
+
 Result<void> VoxelFill::AddPoint(const Vec3& position) noexcept {
     const Vec3d place = Vec3d(position) / size_;
     return Add(VoxelCell{polyte_voxel_fill::CellOf(place.x), polyte_voxel_fill::CellOf(place.y),
