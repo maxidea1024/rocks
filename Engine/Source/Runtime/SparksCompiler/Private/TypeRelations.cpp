@@ -345,6 +345,13 @@ bool TypeChecker::IsLanguage(uint32 type, StringView name) const noexcept {
     return TypeFacts(compilation_).IsLanguage(type, name);
 }
 
+CollectionInfo TypeChecker::CollectionOf(uint32 type) const noexcept {
+    const uint32 symbol = SymbolOf(type);
+    return symbol == NoSymbol || compilation_.symbols_[symbol].kind != SymbolKind::PreludeType
+               ? CollectionInfo{}
+               : CollectionOfName(compilation_.symbols_[symbol].name);
+}
+
 bool TypeChecker::IsReference(uint32 type) const noexcept {
     return TypeFacts(compilation_).IsReference(type);
 }

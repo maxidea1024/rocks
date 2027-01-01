@@ -522,7 +522,9 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
         runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
         runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
         runtime_->Host().SetRandomSeedQuery(nullptr, nullptr);
+        runtime_->Host().SetStartWaitQuery(nullptr, nullptr);
         runtime_->SetStartObserver(nullptr, nullptr);
+        runtime_->SetStartBeginObserver(nullptr, nullptr);
         runtime_->SetTickStateObserver(nullptr, nullptr);
         runtime_->SetRevisionObserver(nullptr, nullptr);
         runtime_->SetRegenerationHandler(nullptr);
@@ -534,6 +536,7 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     }
 
     runtime_->SetStartObserver(&OnStartCompleted, world);
+    runtime_->SetStartBeginObserver(&OnStartBegins, world);
     // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 빼고(EI3b2 D5 — C++ Tick은 남는다),
     // reload의 Tick 중지 해제는 되살린다(a-D7).
     runtime_->SetTickStateObserver(&OnTickState, world);
@@ -565,6 +568,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
     runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, world);
     // Random은 World seed와 객체의 안정 key에서 시작한다(SL 6.3절).
     runtime_->Host().SetRandomSeedQuery(&QueryRandomSeed, world);
+    // 시작 전 객체의 RPC는 시작 hook 뒤까지 기다린다(58장 rp-D4).
+    runtime_->Host().SetStartWaitQuery(&QueryStartWait, world);
 }
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
@@ -835,6 +840,10 @@ void ScriptSession::OnStartCompleted(void* user, ObjectHandle handle) noexcept {
     }
 }
 
+void ScriptSession::OnStartBegins(void* user, ObjectHandle handle) noexcept {
+    static_cast<World*>(user)->BeginExternalStart(handle);
+}
+
 void ScriptSession::OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept {
     World& world = *static_cast<World*>(user);
     // 이미 파괴·회수된 객체는 바꿀 Tick이 없다. 그 밖은 bridge 버그이거나 다른 World의 handle이다.
@@ -887,6 +896,13 @@ bool ScriptSession::QueryPendingDestroy(void* user, ObjectHandle object) noexcep
 
 ObjectHandle ScriptSession::QueryOwningActor(void* user, ObjectHandle object) noexcept {
     return static_cast<const World*>(user)->GetOwningActor(object);
+}
+
+bool ScriptSession::QueryStartWait(void* user, ObjectHandle object, ObjectHandle& root) noexcept {
+    World& world = *static_cast<World*>(user);
+    root = world.GetOwningActor(object);
+    // 편집 World에는 시작 처리가 없어 기다리면 끝나지 않는다.
+    return world.Kind() != WorldKind::Editor && world.WaitsForStartHook(object);
 }
 
 uint64 ScriptSession::QueryRandomSeed(void* user, ObjectHandle object) noexcept {

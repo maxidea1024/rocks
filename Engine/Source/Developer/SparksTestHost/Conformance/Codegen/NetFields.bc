@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.8.0"
 profile full
 content 2948c6709eaebd0dc81c987431f9a67752205439cf6d9f4436243ecdf6d8aa91
 interface 2a559f79f09a078b2d49c213f8e5549c3af23ad2d3f3b9f40693089b723facc6
@@ -58,7 +58,7 @@ t50 = "Note"
 t51 = "string?"
 t52 = "Held"
 t53 = "Gear{Label:string,Weight:int,Fill:float32}"
-t54 = "sparks 0.5.0"
+t54 = "sparks 0.8.0"
 t55 = "Main"
 ref0 = field Netted.Plain args ">i64"
 ref1 = field Netted.Local args ">i64"
@@ -104,7 +104,7 @@ net10 = Gear.Fill everyone min=0 max=1 precision=0.5
 
 function Netted.$init  scalar=4/4 ref=1/1 buf=2/2 params=0/1/0 returns sx0
   body d8db17508ff3b72d9612a6c8d56701869b2b2004f20dbe056375750fd8202cc4
-  param this: Netted  r0  0000..0049
+  param this: Netted  r0  0000..0050
   @10:14
   0000  LOADI  s0, 0    ; 10:5
   0001  SETF.S  r0, s0, ref0    ; 10:5
@@ -127,30 +127,31 @@ function Netted.$init  scalar=4/4 ref=1/1 buf=2/2 params=0/1/0 returns sx0
   @16:48
   0019  NEWM  b0, ref6    ; 16:5
   0020  SETF.B  r0, b0, ref7    ; 16:5
+  0022  LOADNULL.B  b0    ; 16:5
   @17:43
-  0022  LOADK  s0, k0    ; 17:5
-  0023  LOADK  s1, k0    ; 17:5
-  0024  LOADK  s2, k0    ; 17:5
-  0025  LOADK  s3, k0    ; 17:5
-  0026  MOV.S  s0, s3    ; 17:5
-  0027  LOADK  s3, k0    ; 17:5
-  0028  MOV.S  s1, s3    ; 17:5
-  0029  LOADK  s3, k0    ; 17:5
-  0030  MOV.S  s2, s3    ; 17:5
-  0031  SETF.S  r0, s0, ref8    ; 17:5
+  0023  LOADK  s0, k0    ; 17:5
+  0024  LOADK  s1, k0    ; 17:5
+  0025  LOADK  s2, k0    ; 17:5
+  0026  LOADK  s3, k0    ; 17:5
+  0027  MOV.S  s0, s3    ; 17:5
+  0028  LOADK  s3, k0    ; 17:5
+  0029  MOV.S  s1, s3    ; 17:5
+  0030  LOADK  s3, k0    ; 17:5
+  0031  MOV.S  s2, s3    ; 17:5
+  0032  SETF.S  r0, s0, ref8    ; 17:5
   @18:28
-  0033  LOADNULL.B  b0    ; 18:5
-  0034  SETF.B  r0, b0, ref9    ; 18:5
+  0034  LOADNULL.B  b0    ; 18:5
+  0035  SETF.B  r0, b0, ref9    ; 18:5
   @19:14
-  0036  LOADSTR  b0, t19    ; 19:5
-  0037  LOADI  s0, 0    ; 19:5
-  0038  LOADK  s1, k0    ; 19:5
-  0039  NEWS  b1, ref10    ; 19:5
-  0040  SETSF.B  b1, b0, ref11    ; 19:5
-  0042  SETSF.S  b1, s0, ref12    ; 19:5
-  0044  SETSF.S  b1, s1, ref13    ; 19:5
-  0046  SETF.B  r0, b1, ref14    ; 19:5
-  0048  RET  -    ; 20:1
+  0037  LOADSTR  b0, t19    ; 19:5
+  0038  LOADI  s0, 0    ; 19:5
+  0039  LOADK  s1, k0    ; 19:5
+  0040  NEWS  b1, ref10    ; 19:5
+  0041  SETSF.B  b1, b0, ref11    ; 19:5
+  0043  SETSF.S  b1, s0, ref12    ; 19:5
+  0045  SETSF.S  b1, s1, ref13    ; 19:5
+  0047  SETF.B  r0, b1, ref14    ; 19:5
+  0049  RET  -    ; 20:1
 
 function Gear.$default  scalar=2/2 ref=0/0 buf=2/2 params=0/0/0 returns bx1
   body 982dd276756df6aef6fccc33b7af73a1acd114e41adfd0271b3c7a776c34824b
