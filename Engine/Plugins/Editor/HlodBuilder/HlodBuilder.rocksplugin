@@ -1,0 +1,12 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "HLOD Builder",
+  "description": "Bakes the distant stand-ins of streamed level cells.",
+  "category": "Editor",
+  "enabledByDefault": true,
+  "modules": [
+    { "name": "HlodBuild", "type": "Developer", "requiresEditorData": true }
+  ]
+}

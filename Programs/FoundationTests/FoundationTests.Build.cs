@@ -47,7 +47,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter", "Samples/UiInventorySample/UiInventorySample", "Samples/UiInventorySample/UiInventorySampleTools", "Samples/UiConversationSample/UiConversationSample", "Samples/UiConversationSample/UiConversationSampleTools", "Runtime/RenderTrace/RenderTrace", "Runtime/RenderTrace/RenderTraceMaterial", "Samples/PlumeMousePositionSample/PlumeMousePositionSample", "Runtime/Foliage/Foliage", "Runtime/Foliage/FoliageTools", "Editor/HlodBuilder/HlodBuild"];
 
     // Editor plugin modules whose tests EditorTests runs, spelled like PluginTestModules. The EditorTests target enables these plugins.
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor"];
@@ -495,6 +495,11 @@ public abstract class TestsModule : ModuleRules
         // against it in a game world (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6).
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",
             "LevelMeshBatchingTestFixtures", "Mesh", "Physics", "PrefabEditor", "WorldIntegration", "WorldTestFixtures"],
+        // The HLOD source tests author levels with the mesh batching test scene and give its meshes material slots and a size
+        // (Docs/Design/Hlod/04-Builders.ko.md section 4.1).
+        ["HlodBuild"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets",
+            "LevelAssetsEditor", "LevelMeshBatching", "LevelMeshBatchingTestFixtures", "Material", "Mesh", "Physics", "PrefabEditor", "WorldIntegration",
+            "WorldTestFixtures"],
         // The level-mesh-batch tests author levels in a project on disk (AssetCommandlets/Tests) with the product asset hooks.
         ["LevelMeshBatchingCommandlets"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Gameplay", "LevelAssets",
             "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "ProductAssetHooks", "WorldIntegration"],
@@ -910,6 +915,7 @@ public abstract class TestsModule : ModuleRules
         ["LevelAssetsEditor"] = ["AssetRuntime"],
         ["MeshComponentCook"] = ["AssetRuntime"],
         ["LevelMeshBatching"] = ["AssetRuntime"],
+        ["HlodBuild"] = ["AssetRuntime"],
         // SavedWorldFormat.h: the prefab streaming tests read the saved world state (Docs/Design/SaveGame.ko.md section 7).
         ["PrefabEditor"] = ["AssetRuntime", "WorldSave"],
         ["ScriptLevelHooks"] = ["AssetRuntime"],

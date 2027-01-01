@@ -43,8 +43,8 @@ struct HlodSource {
     Array<AssetId> materials;
     // 그리는 설정이다. 값이 같으면 byte가 같아야 한다. 자리, 이름, 인스턴스 값은 담지 않는다.
     Array<uint8> settings;
-    // 인스턴스마다의 월드 행렬이다. 비틀린 부모 아래의 물체는 shear가 있어 Transform에 담기지
-    // 않는다. 인스턴스가 없는 종류는 하나다.
+    // 인스턴스마다의 월드 행렬이다. 그려지지 않는 것(0 scale)은 없다. 비틀린 부모 아래의 물체는
+    // shear가 있어 Transform에 담기지 않는다. 인스턴스가 없는 종류는 하나다.
     Array<Mat4d> instances;
     // 인스턴스마다 customFloats개씩 이은 값이다.
     Array<float> customData;
@@ -57,6 +57,9 @@ struct HlodSource {
     bool instanced = false;
     // 다른 소스와 함께 인스턴스로 그릴 수 있는지다. shear가 없는 정적 메시와 그 인스턴스만 그렇다.
     bool canInstance = false;
+    // 다른 Component와 한 묶음이 되지 않아야 하는지다. Component 거리가 있는 인스턴스 묶음이
+    // 그렇다.
+    bool standsAlone = false;
     // 주 화면에 보이는지다. 거짓이면 기하를 합치는 빌더가 뺀다.
     bool drawnInMainPass = true;
     // 이 종류가 스스로 정한 층이다(식생 타입). 비면 Actor의 층을 따른다.
