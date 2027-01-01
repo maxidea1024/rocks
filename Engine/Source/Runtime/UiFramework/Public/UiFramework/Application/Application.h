@@ -258,8 +258,8 @@ public:
     Result<void> SetCommands(const SharedPtr<Element>& scope,
                              const SharedPtr<CommandList>& commands) noexcept;
     // 창 단위 명령 목록을 더한다(Docs/Design/UiToolkit 9.1절 UW7c R4). 초점 경로·전역 목록이
-    // 처리하지 않은 키를 본다 — 메뉴 막대 가속키처럼 그 창에만 있는 명령이다. 같은 목록을 다시
-    // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
+    // 처리하지 않은 키를 더한 차례로 본다. 같은 목록을 다시 더하면 AlreadyExists다. 목록 소유자가
+    // 사라지기 전에 RemoveWindowCommands로 뗀다.
     //
     // scope를 주면 그 요소가 창에 보이는 동안만 키를 받는다(보이지 않는 탭 안이거나 숨었거나
     // 사라졌으면 받지 않는다 — Docs/Design/RocksStrata 43장 STD394). 요소를 쥐지 않는다.
@@ -268,10 +268,20 @@ public:
     //   (void)app.AddWindowCommands(levelCommands, levelContent);
     Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands,
                                    const SharedPtr<Element>& scope = {}) noexcept;
+    // 메뉴 막대의 가속키(Alt+글자, F10) 목록을 더한다. 더한 차례와 상관없이 AddWindowCommands의
+    // 목록이 모두 본 뒤에 키를 받는다. 전역 목록이나 듣고 있는 창 명령에 묶인 키는 그 명령이 꺼져
+    // 있어도 받지 않는다 — 단축키를 눌렀는데 메뉴가 열리는 일이 없다(Docs/Design/UiToolkit
+    // 33.21절 3). 이미 AddWindowCommands로 더한 목록도 AlreadyExists다. 떼기는
+    // RemoveWindowCommands다.
+    //
+    // 사용 예(Alt+S가 명령이면 명령이, 아니면 Select 메뉴가 받는다):
+    //   (void)app.AddWindowCommands(playCommands, levelContent);
+    //   (void)app.AddWindowAccelerators(menuAccelerators);
+    Result<void> AddWindowAccelerators(const SharedPtr<CommandList>& commands) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
     // 명령 id를 매핑한 창 명령 목록 가운데 element에 듣는 첫 번째다(범위가 없거나 element를 담은
-    // 범위). 그 탭이 지금 앞에 있는지는 보지 않는다. 없으면 null이다. element에서 연 다른 창이
-    // 같은 명령을 부를 때 쓴다(Docs/Design/UiToolkit 33.27절 8).
+    // 범위). 가속키 목록은 보지 않는다. 그 탭이 지금 앞에 있는지는 보지 않는다. 없으면 null이다.
+    // element에서 연 다른 창이 같은 명령을 부를 때 쓴다(Docs/Design/UiToolkit 33.27절 8).
     SharedPtr<CommandList> FindWindowCommands(const Element& element, Guid id) const noexcept;
     // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
     // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
@@ -1250,8 +1260,14 @@ private:
         WeakPtr<Element> scope;
         // scope를 받은 목록이다(요소가 사라진 뒤에도 창 전체 목록이 되지 않게 한다).
         bool scoped = false;
+        // 메뉴 막대의 가속키 목록이다(다른 목록이 모두 본 뒤에 받는다).
+        bool accelerators = false;
     };
     Array<WindowCommands> windowCommands_;
+    Result<void> StoreWindowCommands(WindowCommands&& entry) noexcept;
+    // 목록이 지금 이 창의 키를 듣는지다(범위가 없거나 범위 요소가 보인다).
+    bool IsListening(const WindowCommands& entry) const noexcept;
+    bool ProcessWindowCommands(KeyChord chord, bool repeat) const noexcept;
     Array<UserNavigation> navigationConfigs_;
     String appStyleName_;
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;
