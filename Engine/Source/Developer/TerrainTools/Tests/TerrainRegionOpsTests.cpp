@@ -263,10 +263,20 @@ TEST(Terrain_RegionTakesOwnerValues) {
     REQUIRE(scene.ready);
     World& world = scene.GetWorld();
     const Name runtimeGrid = scene.fixture.Intern("Mountains");
+    SoftObjectRef<Object> hlodLayer(TerrainAllocator());
+    REQUIRE(hlodLayer.TryAssign(AssetId{Guid{0x4c41, 1}}, ""));
     REQUIRE(world.With<Terrain>(scene.owner, [&](Terrain& owner) noexcept -> Result<void> {
         owner.newRegionsSpatiallyLoaded = false;
         owner.castShadow = false;
         if (auto set = owner.SetRuntimeGrid(runtimeGrid); !set) {
+            return set;
+        }
+
+        if (auto set = owner.SetIncludeInHlod(false); !set) {
+            return set;
+        }
+
+        if (auto set = owner.SetHlodLayer(hlodLayer); !set) {
             return set;
         }
 
@@ -280,6 +290,7 @@ TEST(Terrain_RegionTakesOwnerValues) {
         CHECK(value.componentSizeQuads == PartsQuads && value.subsectionSizeQuads == PartsQuads);
         CHECK(value.numSubsections == 1 && !value.castShadow);
         CHECK(!value.IsSpatiallyLoaded() && value.RuntimeGrid() == runtimeGrid);
+        CHECK(!value.IncludesInHlod() && value.HlodLayer() == hlodLayer);
         CHECK(value.Label() == StringView("Alps_Region_X1_Y0"));
         auto reference = value.terrain.ToRef(TerrainAllocator());
         REQUIRE(reference);

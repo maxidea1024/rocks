@@ -49,7 +49,7 @@ struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
           references(allocator), componentData(allocator), cells(allocator), layerTypes(allocator),
-          lightingData(allocator), lighting(allocator) {
+          lightingData(allocator), lighting(allocator), hlodData(allocator) {
     }
 
     BulkDataRef body{};
@@ -78,6 +78,8 @@ struct LevelCookValues {
     // 14.17.4절).
     SoftObjectRef<LevelLightingData> lightingData;
     level_detail::LevelMainLighting lighting;
+    // HLOD 자료 참조다. 늘 비운다(Docs/Design/Hlod 2.4절).
+    SoftObjectRef<LevelHlodData> hlodData;
 };
 
 template <class T>
@@ -147,6 +149,7 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.lightingRawBytes, values.lighting.part.rawBytes);
     SwapValue(level.lightingTextures, values.lighting.textures);
     SwapValue(level.lightingBulk, values.lighting.bulk);
+    SwapValue(level.hlodData, values.hlodData);
     return Result<void>::Success();
 }
 
@@ -233,6 +236,16 @@ CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
     }
 
     for (const PackageTag& tag : entry.tags) {
+        // HLOD 자료는 쿠킹 패키지로 나가지 않는다.
+        if (tag.key.View() == LevelHlodDataTagKey) {
+            auto hlod = AssetId::TryParse(tag.value.View());
+            if (hlod && hlod.Value() == dependency.asset) {
+                return CookDependencyRule::Skip;
+            }
+
+            continue;
+        }
+
         // 굽는 레벨은 스트리밍 레벨이 아닌 바깥 레벨에서도 따라간다: 그 레벨이 다시 스트리밍 레벨에
         // 구워질 수 있고, 그때 안쪽 레벨의 에셋이 대상에 있어야
         // 한다(Docs/Design/WorldStreaming 3.8절 7). 따로 읽는 레벨은 실행 때 자기 쿠킹 패키지가

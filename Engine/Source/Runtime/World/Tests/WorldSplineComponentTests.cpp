@@ -640,7 +640,8 @@ TEST(Spline_ReflectionAndSaveRoundTrip) {
         // fillCollisionUnderneathForNavigation, visibleInRayTracing, navigationGeometryExport) +
         // 스플라인 10 + 굽기 필드 (lightmapType, 에디터 데이터 빌드의 lightBakeSettings —
         // Ignis 14.8.1절).
-        constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
+        // 에디터 데이터 빌드의 HLOD 값 둘(includeInHlod·hlodBatching — Hlod 2.3절)도 여기서 센다.
+        constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 3 : 0);
         // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
         // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
         constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
