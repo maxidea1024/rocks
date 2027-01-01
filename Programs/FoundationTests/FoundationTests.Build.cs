@@ -497,7 +497,7 @@ public abstract class TestsModule : ModuleRules
             "LevelMeshBatchingTestFixtures", "Mesh", "Physics", "PrefabEditor", "WorldIntegration", "WorldTestFixtures"],
         // The HLOD source tests author levels with the mesh batching test scene and give its meshes material slots and a size
         // (Docs/Design/Hlod/04-Builders.ko.md section 4.1).
-        ["HlodBuild"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets",
+        ["HlodBuild"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Hlod", "LevelAssets",
             "LevelAssetsEditor", "LevelMeshBatching", "LevelMeshBatchingTestFixtures", "Material", "Mesh", "Physics", "PrefabEditor", "WorldIntegration",
             "WorldTestFixtures"],
         // The level-mesh-batch tests author levels in a project on disk (AssetCommandlets/Tests) with the product asset hooks.

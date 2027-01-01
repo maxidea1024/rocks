@@ -19,7 +19,8 @@ inline constexpr StringView BatchNamePrefix = "MeshBatch_";
 // 묶음 하나다. 결과 InstancedStaticMeshComponent 하나가 된다.
 struct MeshBatch {
     explicit MeshBatch(Allocator& allocator) noexcept
-        : name(allocator), record(allocator), transforms(allocator), customData(allocator) {
+        : name(allocator), record(allocator), transforms(allocator), customData(allocator),
+          firstName(allocator) {
     }
 
     // prefab 노드 번호다. 기준이 같으면 인스턴스가 늘거나 줄어도 같다.
@@ -29,6 +30,10 @@ struct MeshBatch {
     Array<Transform> transforms;
     Array<float> customData;
     int32 customFloats = 0;
+    // 원본 순서로 첫 원본의 Actor와 컴포넌트 이름, 그리고 원본의 수다.
+    Guid firstActor;
+    String firstName;
+    uint32 sources = 0;
 };
 
 struct MeshBatchSet {

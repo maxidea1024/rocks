@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <HlodBuildInterface/HlodBuilderTable.h>
 #include <HlodBuildInterface/HlodSourceTable.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -12,11 +13,11 @@ namespace {
 
 constexpr LogCategory LogHlodBuildInterface{"Hlod"};
 
-// 소스 변환의 표를 호스트 서비스로 올린다. 변환을 등록하는 모듈은 이 모듈에 의존하므로 뒤에
+// 소스 변환과 빌더의 표를 호스트 서비스로 올린다. 등록하는 모듈은 이 모듈에 의존하므로 뒤에
 // 시작하고 먼저 내려간다.
 class HlodBuildInterfaceModule final : public ModuleImplementation {
 public:
-    HlodBuildInterfaceModule() noexcept : sources_(allocator_) {
+    HlodBuildInterfaceModule() noexcept : sources_(allocator_), builders_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -28,11 +29,20 @@ public:
             return registered;
         }
 
+        if (auto registered = context.Services().Register(builders_); !registered) {
+            (void)context.Services().Unregister(sources_);
+            Log::Error(LogHlodBuildInterface,
+                       "The HLOD builders could not be offered as a host service ({Error})",
+                       ErrorCodeName(registered.Error()));
+            return registered;
+        }
+
         services_ = &context.Services();
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        (void)services_->Unregister(builders_);
         (void)services_->Unregister(sources_);
         services_ = nullptr;
     }
@@ -40,7 +50,8 @@ public:
 private:
     SystemAllocator allocator_;
     HlodSourceTable sources_;
-    // 표를 올린 서비스 표다(로더 수명).
+    HlodBuilderTable builders_;
+    // 두 표를 올린 서비스 표다(로더 수명).
     HostServices* services_ = nullptr;
 };
 
