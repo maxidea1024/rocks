@@ -13,6 +13,10 @@ Result<StreamingCellInfo> MakeStreamingCellInfo(Allocator& allocator,
         return Result<StreamingCellInfo>::Failure(copied.Error());
     }
 
+    if (auto copied = info.hlodSources.TryAppend(record.hlodSources.View()); !copied) {
+        return Result<StreamingCellInfo>::Failure(copied.Error());
+    }
+
     info.grid = record.grid;
     info.spatial = record.spatial;
     info.hierarchyLevel = record.hierarchyLevel;
@@ -21,6 +25,7 @@ Result<StreamingCellInfo> MakeStreamingCellInfo(Allocator& allocator,
     info.priority = record.priority;
     info.blockOnSlowStreaming = record.blockOnSlowStreaming;
     info.clientOnlyVisible = record.clientOnlyVisible;
+    info.hlod = record.hlod;
     return Result<StreamingCellInfo>::Success(Move(info));
 }
 

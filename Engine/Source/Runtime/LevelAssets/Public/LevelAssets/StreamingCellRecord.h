@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
+#include <LevelAssets/HlodCellSource.h>
 #include <LevelAssets/LevelComponentData.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -25,7 +26,7 @@ struct StreamingCellRecord {
     explicit StreamingCellRecord(Allocator& allocator) noexcept
         : name(allocator), layers(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           assets(allocator), softReferences(allocator), componentData(allocator),
-          lightingTextures(allocator) {
+          lightingTextures(allocator), hlodSources(allocator) {
     }
 
     // 로그와 디버그 화면이 쓰는 이름이다(StreamingCellPlan::name).
@@ -53,7 +54,8 @@ struct StreamingCellRecord {
     // 격자의 같은 이름 설정이다.
     ROCKS_PROPERTY() bool blockOnSlowStreaming = false;
     ROCKS_PROPERTY() bool clientOnlyVisible = false;
-    // 먼 거리에서 대신 그리는 셀인지다(HLOD — 만드는 기능이 아직 없어 늘 거짓이다).
+    // 내려간 먼 셀을 대신 그리는 셀인지다(Docs/Design/Hlod 5.3절). 표의 뒤쪽에 모여 있다. 격자는
+    // LevelAsset::hlodStreamingGrids의 것이고, 클라이언트의 쿠킹에만 있다.
     ROCKS_PROPERTY() bool hlod = false;
 
     // 셀 본문이다. LevelAsset의 같은 이름 필드와 뜻이 같고, Level 하나에 셀 Actor만 든다
@@ -90,6 +92,9 @@ struct StreamingCellRecord {
     // 이 셀에 놓인 볼륨 라이트맵 벽돌의 byte다(LightingPart::packedVolume — Docs/Design/Ignis
     // 14.17.7절). 비면 벽돌이 없다. 압축하지 않은 sidecar bulk이고, 셀을 읽은 뒤에 따로 읽는다.
     ROCKS_PROPERTY() BulkDataRef lightingVolume;
+    // 든 HlodActor마다의 소스 셀이다(entity 순·중복 없음). hlod가 아니면 비어 있다. 저장하는 칸은
+    // 셀 표의 새 형식(WorldStreaming 3.12절)이 더한다. 그때까지는 쿠킹 단계 사이에서만 쓴다.
+    ROCKS_NATIVE() Array<HlodCellSource> hlodSources;
 };
 
 } // namespace rocks

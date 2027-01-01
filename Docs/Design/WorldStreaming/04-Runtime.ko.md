@@ -19,6 +19,8 @@ public:
     virtual Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept = 0;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 시작할 때 한 번 불린다.
     virtual Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept = 0;
+    // HLOD 셀의 격자. 설정의 격자 뒤에 이어진다(HLOD 5.3절). 기본은 빈 표.
+    virtual Result<Array<StreamingGrid>> MakeHlodGrids(Allocator& allocator) noexcept;
     // 디버그 그리기에 쓸 층 색이다. 모르면(쿠킹 레벨) 빈 값이다.
     virtual Optional<Color> DebugLayerColor(uint16 layer) const noexcept;
     // cell 준비를 건다. 우선순위가 같으면 건 순서대로 준비한다.
@@ -38,7 +40,7 @@ public:
 };
 ```
 
-`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 판정에 쓰지 않는 칸(본문·의존·칸 번호·`hlod`)을 뺀 값이다.
+`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 판정에 쓰지 않는 칸(본문·의존·칸 번호)을 뺀 값이다. `hlod`와 `hlodSources`는 든다. `StreamingCellIndex::Build`는 HLOD 셀이 HLOD 격자에만 있는지와 소스 셀이 자기보다 앞의 셀인지를 본다.
 
 ### 4.1.2 시작
 

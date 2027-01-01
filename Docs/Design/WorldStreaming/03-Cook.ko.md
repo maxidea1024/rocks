@@ -40,7 +40,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 ## 3.4 격자 고르기와 다른 기능의 격자
 
 - Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `additionalGrids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
-- HLOD 격자(UE HLOD partition)는 CR36이 더한다. 지금 셀 표의 `hlod`는 늘 거짓이다.
+- HLOD 격자(UE HLOD partition)의 셀은 보통 셀 뒤에 잇는다([HLOD](../Hlod/README.ko.md) 5장). 보통 셀의 번호와 내용은 HLOD가 있어도 그대로다.
 
 ## 3.5 항상 로드
 
@@ -56,6 +56,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | --- | --- | --- |
 | `streamingCells` | `Array<StreamingCellRecord>` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적) |
 | `streamingLayerTypes` | `Array<WorldLayerType>` | `WorldStreamingSettings::layers`와 같은 순서의 층 종류. 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다. 색인에 없는 층은 `Editor`다 |
+| `hlodStreamingGrids` | `Array<StreamingGrid>` | HLOD 셀의 격자. 셀의 `grid`가 설정의 격자 수 + i면 이 표의 i다(HLOD 5.3절) |
 
 기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
 
@@ -72,7 +73,8 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `cellMin`·`cellMax`·`contentMin`·`contentMax` | `Vec3d` | 3.3절 칸 상자와 내용 상자(cm). 스트리밍 판정은 내용 상자를 쓴다 |
 | `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
 | `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
-| `hlod` | `bool` | 늘 거짓(CR36 자리) |
+| `hlod` | `bool` | 내려간 먼 셀을 대신 그리는 셀인지다 |
+| `hlodSources` | `Array<HlodCellSource>` | 든 `HlodActor`마다의 소스 셀 번호(entity 순). 셀 표의 새 형식이 오기 전에는 저장하지 않는다(HLOD 5.3절) |
 | `body`·`bodyCodec`·`bodyRawBytes`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount` | 주 본문과 같은 형 | 셀 본문(레벨 본문 인코딩 그대로 — 셀 Actor만) |
 | `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |

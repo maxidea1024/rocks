@@ -30,6 +30,7 @@ public:
 
     Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept override;
     Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept override;
+    Result<Array<StreamingGrid>> MakeHlodGrids(Allocator& allocator) noexcept override;
     Result<void> StartPrepare(uint32 cell, LoadPriority priority) noexcept override;
     void SetPreparePriority(uint32 cell, LoadPriority priority) noexcept override;
     void CancelPrepare(uint32 cell) noexcept override;

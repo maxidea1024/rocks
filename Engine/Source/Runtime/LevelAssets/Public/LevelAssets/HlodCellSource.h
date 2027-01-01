@@ -9,7 +9,7 @@ namespace rocks {
 struct HlodCellSource {
     // HlodActor의 entity다.
     Guid actor;
-    // 대신하는 셀의 번호다. 보통 셀 뒤에 HLOD 셀을 이은 표의 번호다.
+    // 대신하는 셀의 번호다(LevelAsset::streamingCells의 원소 번호). 이 HLOD 셀보다 앞에 있다.
     uint32 sourceCell = 0;
 };
 

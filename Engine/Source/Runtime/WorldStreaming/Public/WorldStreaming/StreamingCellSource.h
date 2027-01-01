@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/WorldLayerType.h>
+#include <World/Streaming/StreamingGrid.h>
 #include <WorldStreaming/StreamingCellInfo.h>
 
 namespace rocks {
@@ -27,6 +28,12 @@ public:
 
     // WorldStreamingSettings::layers와 같은 순서의 층 종류를 만든다. MakeCells 다음에 한 번 불린다.
     virtual Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept = 0;
+
+    // HLOD 셀의 격자를 만든다(Docs/Design/Hlod 5.3절). 셀의 격자 번호는 설정의 격자 수부터 이 표의
+    // 순서다. MakeCells 다음에 한 번 불린다. HLOD 셀이 없는 공급자는 재정의하지 않는다.
+    virtual Result<Array<StreamingGrid>> MakeHlodGrids(Allocator& allocator) noexcept {
+        return Result<Array<StreamingGrid>>::Success(Array<StreamingGrid>(allocator));
+    }
 
     // 디버그 그리기가 쓰는 층의 색이다(WorldStreamingSettings::layers 번호). 층 색은 편집 데이터라
     // 쿠킹한 맵에는 없다. 없으면 값이 없다.

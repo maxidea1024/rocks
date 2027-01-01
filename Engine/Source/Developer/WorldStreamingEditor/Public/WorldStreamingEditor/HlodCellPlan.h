@@ -4,7 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
-#include <WorldStreamingEditor/HlodCellSource.h>
+#include <LevelAssets/HlodCellSource.h>
 #include <WorldStreamingEditor/StreamingCellPlan.h>
 
 namespace rocks {
