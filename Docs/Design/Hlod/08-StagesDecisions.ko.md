@@ -6,8 +6,8 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| HL1 | 데이터: `HlodLayerAsset`과 설정 struct, `WorldStreamingSettings`·`Actor`·`PrimitiveComponent`의 칸, `LevelHlodData`, `HlodActor`, `LevelAsset::hlodData`와 복제 때 비우기, 저장 검사, 자료 id와 셀 id 함수, `StreamingCellRecord::hlodSources` | 설계 리뷰(9.1절) |
-| HL2 | 쿠킹: HLOD 레벨 합치기, 단계별 셀 나누기, 소스 표, `hlodStreamingGrids`, 간선 규칙, 콘텐츠 해시, 낡음 경고, 쿠킹 키, Tryout | HL1, R11 |
+| HL1 | 데이터: `HlodLayerAsset`과 설정 struct, `WorldStreamingSettings`·`Actor`·`PrimitiveComponent`의 칸, `LevelHlodData`, `HlodActor`, `LevelAsset::hlodData`와 복제 때 비우기, 저장 검사, 자료 id와 셀 id 함수 | 설계 리뷰(9.1절) |
+| HL2 | 쿠킹: HLOD 레벨 합치기, 단계별 셀 나누기, 소스 표(`StreamingCellRecord::hlodSources`. 저장은 WorldStreaming 3.12.3절의 평평한 배열로 한다), `hlodStreamingGrids`, 간선 규칙, 콘텐츠 해시, 낡음 경고, 쿠킹 키, Tryout | HL1, R11 |
 | HL3 | 런타임: 렌더 대기 상태, `ComponentReadiness`, `IStreamingCellHold`, `HlodSubsystem`, 완료 질의, net key, CVar, 통계, 디버그 | HL2, R2, R9 |
 | HL4 | 굽기 바탕: 소스 모으기, key, 게시, `HlodBuildInterface`, `bake-hlod`와 명령 등록, 인스턴스 빌더(스플라인 메시 포함), `CreateRuntimeMaterial`의 대입 차례, `--run=` 명령의 Ctrl-C. **여기서 처음으로 레벨 하나가 처음부터 끝까지 돈다** | HL2, R4, R6의 선행 조건, R8 |
 | HL5 | 합치기와 줄이기, `MaterialEvaluation`과 새 채널, `UnwrapMesh`, 엔진 머티리얼 | HL4, R1 |
@@ -74,7 +74,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | R8 | 메시(`MeshTools`·`EditorProceduralMesh`), Ignis | `LayoutLightmapUvs`와 `StaticMeshDraft`·`WriteStaticMeshDraft`를 공개 헤더로. 레벨 굽기 잠금(`BakeSessionFolder`의 잠금 부분)을 다른 굽기가 쥘 수 있게 내놓기 |
 | R9 | Networking | HLOD 셀의 Level에 net key를 주지 않기(7.5절) |
 | R10 | 에셋 시스템 | 소유 기록의 출력 상한(`MaxImportOutputs`)을 262,144로, 패키지의 import와 쿠킹 의존의 상한(`PackageMaxObjectImports`, 그래프의 `maxExternalReferences`, `CookedManifestMaxDependencies`)과 `LevelAsset::assetReferences`의 `MaxElements`를 131,072로 올리기. 기록을 쓰고 읽는 Record 한도도 함께 올린다: 출력 목록의 `RecordListLimits`(지금 65,536개, 4 MiB)와 부모 Record의 `ArchiveLimits`(값 4 MiB, 전체 16 MiB, 처리 수). 출력 하나가 약 200 byte라 52 MB쯤이다. 색인 캐시가 읽는 상한과 비용도 본다(3.6절). 에셋 여럿의 저장과 삭제를 묶어 색인을 한 번에 고치게 하기: 지금은 하나마다 색인 전체를 다시 정렬하고(`AssetIndex::PlanPublish`), 삭제는 모든 간선도 훑어(`AssetIndex::Referencers`) 에셋 수의 제곱으로 는다. 먼저 목표 크기에서 잰다 |
-| R11 | Components(맡기로 했다. 2027-01-01) | 쿠킹한 레벨의 셀 표(`LevelAsset::streamingCells`)를 레벨 본문처럼 bulk에 두고 본문의 한도(`MaxLevelTotalFields`, `MaxLevelBodyBytes`)로 쓰고 읽기. 지금은 패키지 그래프의 기본 한도라 HLOD 없이도 셀 약 10,500–15,000개에서 쿠킹이 실패한다(어림, 3.6절). HLOD와 상관없는 엔진의 문제라 먼저 고친다. HL2의 선행 조건이고 16 km 완료 조건(8.5절)이 이것에 기댄다. 먼저 셀 수를 늘린 시험으로 재현한다 |
+| R11 | Components(맡기로 했다. 2027-01-01) | 쿠킹한 레벨의 셀 표(`LevelAsset::streamingCells`)를 평평한 배열로 펴서 쓰고 읽기(WorldStreaming 3.12절. bulk에 두면 저장기가 그 안의 bulk 번호와 Soft 의존을 보지 못한다). 지금은 패키지 그래프의 기본 한도라 HLOD 없이도 셀 약 10,500–15,000개에서 쿠킹이 실패한다(어림, 3.6절). HLOD와 상관없는 엔진의 문제라 먼저 고친다. HL2의 선행 조건이고 16 km 완료 조건(8.5절)이 이것에 기댄다. 먼저 셀 수를 늘린 시험으로 재현한다 |
 
 `DynamicMesh`는 쓰지 않는다. 사람이 고치는 메시의 연산(면 밀기, 불리언)이 그 모듈의 일이고, 여기서 필요한 합치기는 삼각형 이어 붙이기라 `StaticMeshDraft`에 바로 쓰는 것이 단순하다. 위치가 같은 정점을 잇는 일과 닫힌 메시 검사는 그 모듈의 함수를 쓸 수 있는지 HL5에서 먼저 본다.
 
