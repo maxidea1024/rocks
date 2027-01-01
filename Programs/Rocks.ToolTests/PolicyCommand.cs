@@ -145,6 +145,8 @@ internal static class PolicyCommand
             () => new(PolicyChecks.MaterialNodeCatalog(root)),
             () => new(PolicyChecks.Sha256Usage(root)),
             () => new(PolicyChecks.StructConstructCalls(root)),
+            // 다른 모듈 함수의 주소를 담은 상수(Docs/Design/BuildTargets 3.8절 BS8d8). Modular를 빌드하기 전에는 드러나지 않는다.
+            () => new(PolicyChecks.ModularConstantAddresses(root)),
             // 현지화 정책 LP1–LP3(Docs/Design/Localization 3.5절). LP2는 경고라 종료 코드에 넣지 않고 출력한다.
             () =>
             {
