@@ -29,7 +29,7 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
         bool entryChanged = MapHandle(entry->root, table);
         entryChanged = MapHandle(entry->owner, table) || entryChanged;
         entryChanged = MapHandles(entry->imports, table) || entryChanged;
-        entryChanged = entry->pins.RemapObjects(table) || entryChanged;
+        entryChanged = entry->pins.Remap(table) || entryChanged;
         entryChanged = entry->orders.RemapObjects(table) || entryChanged;
 
         // 없음 쪽 노드는 hold 슬롯이라 살아 있지 않아 표에 없다(바꿀 것이 없다).
@@ -38,9 +38,8 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
         }
 
         // 바뀐 항목만 옛 객체 고정을 놓는다 — 기록부가 끝에 RefreshAllPins로 새 handle에 다시
-        // 잡는다(바뀌지 않은 항목의 고정은 그대로 둔다).
+        // 잡는다(바뀌지 않은 항목의 고정은 그대로 둔다). import 고정은 Remap이 놓았다.
         if (entryChanged) {
-            entry->pins.ReleaseAll();
             entry->presentPin.Reset();
         }
 

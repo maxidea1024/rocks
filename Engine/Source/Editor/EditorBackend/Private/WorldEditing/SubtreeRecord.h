@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include "../Transactions/ImportPins.h"
 #include "AttachRecord.h"
 #include "RootLinks.h"
 #include "SnapshotParts.h"
@@ -14,7 +15,6 @@
 namespace rocks {
 class TypeRegistry;
 class World;
-struct GraphExternal;
 } // namespace rocks
 
 namespace rocks::editor::detail {
@@ -207,8 +207,6 @@ private:
     void CutRootLinks() noexcept;
     // 스냅샷·import·고정·자식 순서를 버린다.
     static void DropSnapshot(SubtreeEntry& entry) noexcept;
-    // entry의 강한 import를 고정한다(실패는 Warning — 되살리기가 그 import의 실패로 알린다).
-    void PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept;
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
     // 둔다).
     Result<void> RebuildObjects() noexcept;

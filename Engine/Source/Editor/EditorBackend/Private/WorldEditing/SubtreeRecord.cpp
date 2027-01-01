@@ -310,7 +310,7 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.snapshot.Empty();
     entry.nativeData.Empty();
     entry.imports.Empty();
-    entry.pins.Empty();
+    entry.pins.Clear();
     entry.orders.Empty();
     entry.hiddenInEditor = false;
 }
@@ -358,19 +358,15 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     entry.hiddenInEditor = HasActorRoots() && world_.IsActorTemporarilyHiddenInEditor(entry.root);
 #endif
 
-    PinImports(entry, saved.Value().Externals());
+    // 고정하지 못한 대상은 Warning이고 되살리기가 그 import의 실패로 알린다.
+    if (auto pinned = entry.pins.Pin(world_.Objects(), world_.Access(), saved.Value().Externals(),
+                                     entry.root);
+        !pinned) {
+        return pinned;
+    }
+
     entry.snapshot = saved.Value().TakeBytes();
     return Result<void>::Success();
-}
-
-void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
-    const PinFailures failures = entry.pins.Pin(world_, externals);
-    if (failures.count != 0) {
-        Log::Warning(LogEditorBackend,
-                     "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
-                     "alive ({Error}); restoring it may fail",
-                     failures.count, RootNoun(), entry.root.slot, ErrorCodeName(failures.error));
-    }
 }
 
 Result<void> SubtreeRecord::RebuildObjects() noexcept {
@@ -864,14 +860,7 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
             continue;
         }
 
-        const PinFailures failures = entry->pins.Refresh(world_, history);
-        if (failures.count != 0) {
-            Log::Warning(LogEditorBackend,
-                         "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
-                         "alive again ({Error}); restoring it may fail",
-                         failures.count, RootNoun(), entry->root.slot,
-                         ErrorCodeName(failures.error));
-        }
+        entry->pins.Refresh(history, entry->root);
     }
 }
 

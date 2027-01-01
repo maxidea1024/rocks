@@ -2,23 +2,18 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
-#include <Core/Error.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
-#include <Object/ObjectRefs.h>
 
 namespace rocks {
 
 class World;
-struct GraphExternal;
 
 } // namespace rocks
 
 namespace rocks::editor {
 
 class ObjectRemapTable;
-class StructuralStep;
-class TransactionHistory;
 
 } // namespace rocks::editor
 
@@ -54,39 +49,6 @@ private:
 
     Array<Order> orders_;
     Array<ObjectHandle> children_;
-};
-
-// 고정하지 못한 수와 첫 오류다.
-struct PinFailures {
-    usize count = 0;
-    ErrorCode error = ErrorCode::None;
-};
-
-// "없음" 동안 쥐는 강한 import다. 바깥 대상이 없앤 객체의 강한 참조로만 살던 것이어도 되살릴 때까지
-// 회수되지 않게 한다(UE FTransaction::AddReferencedObjects). 약한 import는 쥐지 않는다. 다른 구조
-// 단계가 덮는 대상은 기록부가 놓게 한다.
-class ImportPins {
-public:
-    explicit ImportPins(Allocator& allocator) noexcept;
-
-    // externals의 강한 대상을 새로 쥔다.
-    PinFailures Pin(World& world, Span<const GraphExternal> externals) noexcept;
-    // covering이 덮는 대상의 고정을 놓는다.
-    void ReleaseCovered(const StructuralStep& covering) noexcept;
-    // history가 덮지 않는 대상만 다시 쥔다.
-    PinFailures Refresh(World& world, const TransactionHistory& history) noexcept;
-    // 고정만 놓는다(대상 목록은 남아 Refresh가 다시 쥔다).
-    void ReleaseAll() noexcept;
-    void Empty() noexcept;
-    bool RemapObjects(const ObjectRemapTable& table) noexcept;
-
-    Span<const ObjectHandle> Targets() const noexcept {
-        return targets_.View();
-    }
-
-private:
-    Array<ObjectHandle> targets_;
-    Array<RootRef<Object>> pins_;
 };
 
 } // namespace rocks::editor::detail

@@ -56,6 +56,11 @@ public:
     // 끝에 Refresh로 다시 잡는다. 끝난 대상은 부르는 쪽이 먼저 거른다.
     bool Remap(const ObjectRemapTable& table) noexcept;
 
+    // 강한 import 목록이다(고정하지 못했거나 놓은 것도 든다. remap에서 끝난 것은 null이다).
+    Span<const ObjectHandle> Targets() const noexcept {
+        return targets_.View();
+    }
+
     // handle이 강한 import인지다(고정하지 못했거나 놓은 것도 센다).
     bool Has(ObjectHandle handle) const noexcept;
 
@@ -63,7 +68,7 @@ public:
     void Clear() noexcept;
 
 private:
-    // targets_ 가운데 history(null이면 거르지 않는다)가 덮지 않는 것을 고정한다.
+    // targets_ 가운데 history(null이면 거르지 않는다)가 덮지 않는 것을 고정한다(null은 건너뛴다).
     void PinTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
                     const TransactionHistory* history, ObjectHandle root) noexcept;
 

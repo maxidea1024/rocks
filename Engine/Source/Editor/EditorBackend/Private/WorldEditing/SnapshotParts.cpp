@@ -3,12 +3,9 @@
 #include "RemapHandles.h"
 
 #include <EditorBackend/EditorBackendLog.h>
-#include <EditorBackend/Transactions/StructuralStep.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
-#include <ObjectSerialization/ObjectGraph.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -108,97 +105,6 @@ bool ChildOrders::RemapObjects(const ObjectRemapTable& table) noexcept {
     }
 
     return changed;
-}
-
-ImportPins::ImportPins(Allocator& allocator) noexcept : targets_(allocator), pins_(allocator) {
-}
-
-PinFailures ImportPins::Pin(World& world, Span<const GraphExternal> externals) noexcept {
-    pins_.Clear();
-    targets_.Clear();
-    usize strong = 0;
-    for (const GraphExternal& external : externals) {
-        strong += external.weakOnly ? 0 : 1;
-    }
-
-    PinFailures failures;
-    Result<void> reserved = pins_.TryReserve(strong);
-    if (reserved) {
-        reserved = targets_.TryReserve(strong);
-    }
-
-    if (!reserved) {
-        failures.count = strong;
-        failures.error = reserved.Error();
-        return failures;
-    }
-
-    for (const GraphExternal& external : externals) {
-        if (external.weakOnly) {
-            continue;
-        }
-
-        (void)targets_.TryPushBack(external.target);
-        auto pin = world.Objects().TryPin<Object>(world.Access(), external.target);
-        if (!pin) {
-            ++failures.count;
-            failures.error = failures.error == ErrorCode::None ? pin.Error() : failures.error;
-            continue;
-        }
-
-        (void)pins_.TryPushBack(Move(pin.Value()));
-    }
-
-    return failures;
-}
-
-void ImportPins::ReleaseCovered(const StructuralStep& covering) noexcept {
-    for (usize index = pins_.Size(); index > 0; --index) {
-        if (covering.Covers(pins_[index - 1].Handle())) {
-            (void)pins_.TryRemoveAtSwap(index - 1, 1);
-        }
-    }
-}
-
-PinFailures ImportPins::Refresh(World& world, const TransactionHistory& history) noexcept {
-    pins_.Clear();
-    PinFailures failures;
-    if (auto reserved = pins_.TryReserve(targets_.Size()); !reserved) {
-        failures.count = targets_.Size();
-        failures.error = reserved.Error();
-        return failures;
-    }
-
-    for (const ObjectHandle target : targets_) {
-        // remap이 끝난 대상을 null로 바꿨을 수 있다.
-        if (target.IsNull() || history.IsCovered(target)) {
-            continue;
-        }
-
-        auto pin = world.Objects().TryPin<Object>(world.Access(), target);
-        if (!pin) {
-            ++failures.count;
-            failures.error = failures.error == ErrorCode::None ? pin.Error() : failures.error;
-            continue;
-        }
-
-        (void)pins_.TryPushBack(Move(pin.Value()));
-    }
-
-    return failures;
-}
-
-void ImportPins::ReleaseAll() noexcept {
-    pins_.Clear();
-}
-
-void ImportPins::Empty() noexcept {
-    targets_.Empty();
-    pins_.Empty();
-}
-
-bool ImportPins::RemapObjects(const ObjectRemapTable& table) noexcept {
-    return MapHandles(targets_, table);
 }
 
 } // namespace rocks::editor::detail
