@@ -1,6 +1,10 @@
+#include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetIndexCache.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageTags.h>
@@ -27,9 +31,15 @@
 // Rebuild를 직렬· 병렬(worker 수별)·캐시 재사용으로 rounds번 재 중앙값을 보고한다. 첫 round는 OS
 // 파일 캐시를 데우므로 중앙값은 따뜻한 캐시 기준이다(차가운 디스크는 재부팅 뒤 첫 실행으로 따로
 // 잰다). 끝에 저장과 삭제가 색인에 내는 비용을 잰다: 파일 하나 고치기, 파일 BatchFiles개를 한 번에
-// 고치기, 한 에셋을 가리키는 에셋 찾기. 합성 패키지에는 의존이 없어 찾기는 항목을 훑는 비용뿐이다.
+// 고치기, 한 에셋을 가리키는 에셋 찾기(가리키는 것이 없는 에셋 — 삭제가 늘 하는 일이다). 이어서
+// 에셋 서비스로 새 에셋 ServiceAssets개를 하나씩 저장하고 하나씩 지워 한 번의 시간을 잰다(끝나면
+// 프로젝트는 처음과 같다).
 //
-// 사용: AssetIndexBench <프로젝트 디렉터리> [count(기본 50000)] [rounds(기본 5)]
+// 합성 패키지는 첫 에셋을 Build 의존으로 가리킨다(의존의 합이 에셋 수와 같다). flat이면 모든
+// 에셋을 한 폴더에 둔다(HLOD 굽기의 모양 — 7.1절 34). 배치와 count는 만들 때 정해지므로 바꾸려면
+// 다른 디렉터리를 쓴다.
+//
+// 사용: AssetIndexBench <프로젝트 디렉터리> [count(기본 50000)] [rounds(기본 5)] [flat]
 // Release로 빌드해 같은 기기에서 비교한다:
 //   dotnet msbuild Rocks.proj -t:Build -p:RocksTarget=AssetIndexBench -p:Configuration=Release
 namespace {
@@ -44,6 +54,8 @@ constexpr uint32 MaxRounds = 50;
 constexpr usize DirectoryFanout = 5;
 // 한 번에 고치는 파일 수다.
 constexpr uint64 BatchFiles = 1000;
+// 서비스로 저장하고 지우는 에셋 수다.
+constexpr uint32 ServiceAssets = 50;
 constexpr EngineVersion BenchEngineVersion{1, 0, 0};
 constexpr uint64 BenchIdHigh = 0xbe9c0000a55e7000ull;
 
@@ -96,8 +108,14 @@ bool WriteFile(StringView path, Span<const uint8> bytes) noexcept {
 }
 
 // at번째 패키지의 Content 상대 이름을 out에 쓴다.
-bool AssetFileName(uint64 at, String& out) noexcept {
+bool AssetFileName(uint64 at, bool flat, String& out) noexcept {
     char relative[96] = {};
+    if (flat) {
+        (void)snprintf(relative, sizeof(relative), "Bench/Asset%llu.rasset",
+                       static_cast<unsigned long long>(at));
+        return static_cast<bool>(out.TryAssign(StringView(relative)));
+    }
+
     (void)snprintf(relative, sizeof(relative), "Bench%llu/Group%llu/Asset%llu.rasset",
                    static_cast<unsigned long long>(at % DirectoryFanout),
                    static_cast<unsigned long long>((at / DirectoryFanout) % DirectoryFanout),
@@ -106,7 +124,7 @@ bool AssetFileName(uint64 at, String& out) noexcept {
 }
 
 // Content 아래 패키지 count개를 쓴다(타입 등록·Registry는 여기서만 쓴다).
-bool Generate(Allocator& allocator, StringView content, uint64 count) noexcept {
+bool Generate(Allocator& allocator, StringView content, uint64 count, bool flat) noexcept {
     TypeRegistry types(allocator);
     ModuleRegistration modules(types, allocator);
     NamePool names(allocator);
@@ -132,6 +150,9 @@ bool Generate(Allocator& allocator, StringView content, uint64 count) noexcept {
         return false;
     }
 
+    PackageDependencyEntry shared;
+    shared.asset = AssetId{Guid{BenchIdHigh, 1}};
+    shared.kind = PackageDependencyKind::Build;
     ObjectRegistry& objects = *registry.Value();
     const ObjectAccessContext access = objects.OwnerAccess();
     bool ok = true;
@@ -151,6 +172,10 @@ bool Generate(Allocator& allocator, StringView content, uint64 count) noexcept {
         write.kind = PackageKind::Editor;
         write.engineVersion = BenchEngineVersion;
         write.tags = tags.Value().View();
+        if (at != 0) {
+            write.extraDependencies = Span<const PackageDependencyEntry>(&shared, 1);
+        }
+
         MemoryPackageSink sink(allocator);
         ok = static_cast<bool>(
             WritePackage(allocator, objects, access, package.Value().Handle(), write, sink));
@@ -161,7 +186,7 @@ bool Generate(Allocator& allocator, StringView content, uint64 count) noexcept {
         const Array<uint8> bytes = sink.Take();
         String relative(allocator);
         String path(allocator);
-        ok = AssetFileName(at, relative) && path.TryAppend(content) && path.TryAppend("/") &&
+        ok = AssetFileName(at, flat, relative) && path.TryAppend(content) && path.TryAppend("/") &&
              path.TryAppend(relative.View()) && WriteFile(path.View(), bytes.View());
     }
 
@@ -184,7 +209,7 @@ bool Measure(const char* label, uint32 rounds, Run&& run) noexcept {
     for (uint32 round = 0; round < rounds; ++round) {
         const uint64 start = platform::MonotonicTicks();
         if (!run()) {
-            fprintf(stderr, "%s: rebuild failed\n", label);
+            fprintf(stderr, "%s: failed\n", label);
             return false;
         }
 
@@ -192,14 +217,14 @@ bool Measure(const char* label, uint32 rounds, Run&& run) noexcept {
     }
 
     algo::Sort(Span<double>(samples, count));
-    printf("%-22s median %8.3f s  min %8.3f s  max %8.3f s\n", label, samples[count / 2],
+    printf("%-22s median %9.4f s  min %9.4f s  max %9.4f s\n", label, samples[count / 2],
            samples[0], samples[count - 1]);
     return true;
 }
 
 // 저장과 삭제가 색인에 내는 비용이다. index는 packages개를 담은 색인이다.
 bool MeasureUpdates(Allocator& allocator, platform::FileSystem& files, AssetIndex& index,
-                    uint32 rounds) noexcept {
+                    uint32 rounds, bool flat) noexcept {
     const uint64 packages = index.Count();
     const uint64 batch = packages < BatchFiles ? packages : BatchFiles;
     Array<String> names(allocator);
@@ -212,7 +237,7 @@ bool MeasureUpdates(Allocator& allocator, platform::FileSystem& files, AssetInde
     for (uint64 at = 0; at < batch; ++at) {
         // 색인 전체에 고르게 퍼진 파일이다.
         String name(allocator);
-        if (!AssetFileName(at * (packages / batch), name) || !names.TryPushBack(Move(name))) {
+        if (!AssetFileName(at * (packages / batch), flat, name) || !names.TryPushBack(Move(name))) {
             return false;
         }
     }
@@ -237,24 +262,95 @@ bool MeasureUpdates(Allocator& allocator, platform::FileSystem& files, AssetInde
            Measure("find referencers", rounds, [&]() noexcept {
                Array<const AssetIndexEntry*> found(allocator);
                return static_cast<bool>(
-                   index.Referencers(AssetId{Guid{BenchIdHigh, 1}}, AllDependencyKinds, found));
+                   index.Referencers(AssetId{Guid{BenchIdHigh, 2}}, AllDependencyKinds, found));
            });
+}
+
+// 이름이 모두 다른 새 에셋의 논리 경로를 out에 쓴다.
+bool NewAssetPath(uint32 at, bool flat, String& out) noexcept {
+    char path[96] = {};
+    (void)snprintf(path, sizeof(path), flat ? "/Game/Bench/New%u" : "/Game/Bench0/Group0/New%u",
+                   at);
+    return static_cast<bool>(out.TryAssign(StringView(path)));
+}
+
+// 서비스의 저장 한 번과 삭제 한 번의 시간이다. 만든 에셋은 모두 지운다.
+bool MeasureService(Allocator& allocator, platform::FileSystem& files, const ProjectLayout& layout,
+                    bool flat) noexcept {
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    NamePool names(allocator);
+    if (!RegisterAssetRuntimeTypes(modules) ||
+        !generated::AssetTestFixtures::RegisterModuleTypes(modules) || !names.Initialize()) {
+        fprintf(stderr, "cannot register the fixture types\n");
+        return false;
+    }
+
+    bool ok = false;
+    {
+        AssetTypeHookTable hooks(allocator, types);
+        AssetDatabaseLock lock;
+        AssetServiceConfig config;
+        config.packages.types = &types;
+        config.packages.files = &files;
+        config.packages.hooks = &hooks;
+        config.packages.writeEngineVersion = BenchEngineVersion;
+        config.packages.read = ReadOptions();
+        config.packages.registryContext = ContextId{0x42454e4348ull, 2};
+        config.packages.registryOptions.names = &names;
+        AssetService service(allocator, layout, config);
+        ok = lock.Acquire(layout, 0) && service.Initialize();
+        if (!ok) {
+            fprintf(stderr, "cannot open the project\n");
+        }
+
+        uint32 next = 0;
+        ok = ok && Measure("save 1 new asset", ServiceAssets, [&]() noexcept {
+                 String text(allocator);
+                 if (!NewAssetPath(next++, flat, text)) {
+                     return false;
+                 }
+
+                 auto path = ParseLogicalPath(allocator, text.View());
+                 const AssetId id{Guid{BenchIdHigh + 1, next}};
+                 return path &&
+                        service.Packages().Create(path.Value(), GeneratedType<TestAsset>::Id(),
+                                                  id) &&
+                        service.Packages().Save(id, lock, EditorSaveOptions{}) &&
+                        service.Packages().Close(id);
+             });
+        next = 0;
+        ok = ok && Measure("delete 1 asset", ServiceAssets, [&]() noexcept {
+                 String text(allocator);
+                 AssetDeleteResult result(allocator);
+                 return NewAssetPath(next++, flat, text) &&
+                        service.Delete(lock, text.View(), false, result);
+             });
+        ok = ok && Measure("write the cache", 1,
+                           [&]() noexcept { return static_cast<bool>(service.FlushCache(lock)); });
+    }
+
+    (void)names.Shutdown();
+    (void)modules.Unregister();
+    return ok;
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {
     const Span<const StringView> arguments = context.Arguments();
     uint64 count = DefaultCount;
     uint64 rounds = DefaultRounds;
-    if (arguments.IsEmpty() || arguments.Size() > 3 ||
+    if (arguments.IsEmpty() || arguments.Size() > 4 ||
         (arguments.Size() >= 2 && !ParseCount(arguments[1], MaxCount, count)) ||
-        (arguments.Size() == 3 && !ParseCount(arguments[2], MaxRounds, rounds))) {
+        (arguments.Size() >= 3 && !ParseCount(arguments[2], MaxRounds, rounds)) ||
+        (arguments.Size() == 4 && arguments[3] != StringView("flat"))) {
         fprintf(stderr,
                 "usage: AssetIndexBench <project directory> [count (1-%llu)] [rounds "
-                "(1-%u)]\n",
+                "(1-%u)] [flat]\n",
                 static_cast<unsigned long long>(MaxCount), MaxRounds);
         return 2;
     }
 
+    const bool flat = arguments.Size() == 4;
     SystemAllocator allocator;
     ProjectLayout layout(allocator);
     if (!platform::MakeDirectoryTree(platform::PhysicalFileSystem(), arguments[0].Data(),
@@ -270,7 +366,7 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     if (!files.FileExists(content.Data(), content.ByteCount(), exists) || !exists) {
         printf("generating %llu packages...\n", static_cast<unsigned long long>(count));
         const uint64 start = platform::MonotonicTicks();
-        if (!Generate(allocator, content, count)) {
+        if (!Generate(allocator, content, count, flat)) {
             fprintf(stderr, "cannot generate the project\n");
             return 1;
         }
@@ -328,7 +424,8 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         (void)scheduler.Shutdown();
     }
 
-    ok = ok && MeasureUpdates(allocator, files, probe, rounds32);
+    ok = ok && MeasureUpdates(allocator, files, probe, rounds32, flat);
+    ok = ok && MeasureService(allocator, files, layout, flat);
     return ok ? 0 : 1;
 }
 
