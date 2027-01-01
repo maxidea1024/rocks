@@ -16,6 +16,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
 #include <Shared/SplineMeshLayout.h>
+#include <TraceCapture/TraceCpuScope.h>
 
 #include "RayGroupCulling.h"
 #include "RaySceneSections.h"
@@ -146,6 +147,7 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                                        Span<const RaySceneViewDesc> views,
                                        const RaySceneSettings& settings, uint64 frame,
                                        RayHitBins* hitBins) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("Renderer.RaySceneInstances");
     ++update_;
     pathTraced_ = false;
     for (const RaySceneViewDesc& view : views) {
@@ -315,6 +317,7 @@ Result<void> RaySceneInstances::PickRows(const RenderScene& scene, const GpuScen
             return Result<void>::Success();
         }
 
+        ROCKS_TRACE_CPU_SCOPE("Renderer.RayGroupRows");
         return PickRayGroupRows(*group, mesh.bounds, scene.LocalToWorld(row), culling,
                                 gpuScene.GroupRowsOf(row), pickedRows_, culled);
     }
