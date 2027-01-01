@@ -288,19 +288,21 @@ Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcep
 | 단계 | 내용 | 끝났다고 보는 기준 |
 |---|---|---|
 | PF10-0 | 옮겨 놓은 Level에서 다시 펼치기의 자리(지금 있는 결함) | 고치기 전 코드에서 실패하는 시험이 통과한다 |
-| PF10a | 보기. 편집 World와 Tryout의 펼치기(E2). 저장 동기화는 켜지 않는다. 인스턴스의 값 편집, 지우기, 부착, 옮기기는 EditorBackend가 거부한다 | 배치가 든 레벨이 펼쳐 보이고, 고치지 않은 배치 기록의 저장 byte가 그대로다 |
+| PF10a | 보기. 편집 World와 Tryout의 펼치기(E2). 저장 동기화는 켜지 않는다. 인스턴스의 값 편집, 지우기, 부착, 옮기기는 EditorBackend가 거부하고 까닭을 화면에 알린다 | 배치가 든 레벨이 펼쳐 보이고, 고치지 않고 저장한 레벨 파일의 byte가 그대로다. Tryout에서 펼친 것이 쿠킹한 게임과 같고 편집 World에 남지 않는다 |
 | PF10b | 편집. 동기화, 명시 표지(E9), 막기(E8), 물려받은 글 hook(`FindPrefabInheritedTextId`), 놓기와 지우기(E1, E3, E5), 옮기기(E4), 이름과 폴더(E10). 이 모두가 된 뒤에 PF10a의 거부를 푼다 | 16.45.7절에서 원형 저장이 없는 줄이 모두 통과한다 |
 | PF10c | 원형 저장 뒤 전파와 기록 잇기(E6, E7). 그때까지 원형을 저장하면 인스턴스에 "낡음"을 적고 레벨을 다시 열 때 맞춘다 | 16.45.7절의 원형 저장 줄이 통과한다 |
 | PF10d | 복제(AD2) | 섞인 목록의 참조가 사본을 가리킨다 |
 | PF10e | Strata 화면: 끌어 놓기, 선택, Outliner, 메뉴 | Strata가 맡는다 |
+| PF10g | 선택한 Actor를 prefab으로 만들기(16.45.14절). PF10d 뒤에 한다. 기록과 undo는 이 장이, 메뉴와 저장할 자리를 고르는 창은 Strata가 맡는다 | 만든 뒤 undo하면 원래 Actor가 같은 handle로 돌아온다 |
 | PF10f | 저장할 수 있는 부착, 밖을 가리키는 객체 참조, 이벤트 바인딩(E8을 푼다). 배치 형식이 바뀌므로 따로 설계하고 교차 검증한다 | E8 표의 다섯 줄이 저장하고 다시 열어도 남는다 |
 
 - PF10a만 먼저 넣어도 쓸모가 있다. 지금은 배치가 든 레벨을 Strata에서 볼 수 없다.
 - PF10b는 안에서 나눠 구현하되 트렁크에는 함께 들어간다. 동기화만 켜고 E8이나 E9가 없으면 저장이 막히거나 값을 잃고, 옮기기가 없으면 옮길 때마다 override가 생긴다.
+- PF10a가 편집을 거부할 때 아무 일도 없는 것처럼 보이면 안 된다. 거부한 명령마다 까닭을 알림으로 보인다. 글은 `Loc`의 영어 원문이고 "이 Actor는 prefab 인스턴스의 것이며 아직 레벨에서 고칠 수 없다"는 뜻을 담는다. Inspector의 값 칸은 읽기 전용으로 보이고 같은 까닭을 툴팁에 쓴다.
 - PF10a부터 펼치기가 성공해도 고아 참조가 있으면 레벨을 읽기 전용으로 연다. 지금 규칙은 펼치지 못한 배치가 함께 있을 때만이라, 그대로 두면 저장이 고아 참조를 지운다.
 
 이 장 밖의 일이다.
-- 선택한 Actor를 prefab으로 만들기와 prefab 편집 창. 이것이 없으면 놓을 prefab을 Strata에서 만들 수 없다.
+- prefab 편집 창. 창은 Strata가 만들고, 이 장은 그 창에 빠진 API를 적는다(16.45.15절). 시기는 PF10b가 트렁크에 든 뒤에 정한다.
 - 안쪽 Actor의 구조 override(지우기, 더하기)와 Apply·Revert 화면.
 - 다른 Level로 복사.
 
@@ -310,8 +312,11 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 
 | 시험 | 보는 것 |
 |---|---|
-| 열기 | 세션과 Tryout에서 펼친 Actor의 수와 자리, 고치지 않은 배치 기록의 저장 byte, Tryout에서 `PrefabSubsystem` 조회, 고아 참조가 있으면 읽기 전용 |
-| 거부(PF10a) | 값 편집, 지우기, 부착, 옮기기가 거부되고 Fatal이 나지 않음 |
+| 열기 | 세션과 Tryout에서 펼친 Actor의 수와 자리, Tryout에서 `PrefabSubsystem` 조회, 고아 참조가 있으면 읽기 전용 |
+| 그대로 저장(PF10a) | 배치가 든 레벨을 열고 고치지 않은 채 저장하면 파일 byte가 처음과 같음. 원형과 같은 값의 override, 펼치지 못한 배치, 인스턴스를 가리키는 본문 참조가 든 레벨로 본다 |
+| Tryout(PF10a) | Tryout에서 펼치고 움직인 뒤 끝내도 편집 World의 Actor 수, 배치 기록, dirty가 그대로임. 같은 레벨을 쿠킹해 연 것과 Actor 수, Entity ID, 자리, 값이 같음 |
+| 거부(PF10a) | 값 편집, 지우기, 부착, 옮기기, 복제가 거부되고 Fatal이 나지 않음. 거부마다 알림이 하나 나오고 까닭이 맞음 |
+| 만들기(PF10g) | 16.45.14절 규칙의 줄마다 하나 |
 | 동기화 | 원형과 같은 값의 override가 열고 저장한 뒤에도 남고, 원형을 바꿔도 그 값이다. 편집의 undo가 표지도 되돌린다 |
 | 놓기 | 자리, 열쇠, undo와 redo 뒤 같은 handle, 저장하고 다시 열기, 루트가 여럿이고 서로 강하게 참조하는 prefab, 중첩과 variant |
 | 지우기 | undo 뒤 같은 handle·값·출처·앵커·추적 항목, 뜻이 같은 저장 결과, Actor 하나만 준 경우, 인스턴스 둘, 기록하지 않는 길, 지운 노드와 더한 노드가 있는 인스턴스, 펼치지 못한 배치 |
@@ -376,3 +381,59 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 그래서 저장된 레벨을 고치는 일은 하지 않는다. PF10c가 전파를 켜기 전에 이 고침이 트렁크에 있어야 한다.
 
 시험은 `PrefabRespawnLevelTransformTests.cpp`의 `PrefabRespawn_LevelTransform*` 셋이다. Level은 이동만, 이동과 회전, 이동·회전·scale이고, 배치는 원점이 아니며 회전과 scale이 있다. 전파와 그 undo, 실패한 전파의 되돌림, 추가 중첩 더하기와 빼기 뒤의 자리를 보고, 저장한 레벨을 다시 열어 배치 기록이 처음 값인지 본다. 고치기 전 코드에서는 셋 모두 실패해야 한다.
+
+#### 16.45.14 PF10g 선택한 Actor를 prefab으로 만들기
+
+상태: 설계 초안. 구현 전에 교차 검증한다.
+
+UE의 Level Instance 만들기(`ULevelInstanceSubsystem::CreateLevelInstanceFrom`, `LevelInstanceSubsystem.cpp:1343`)에 대응한다. UE는 고른 Actor를 새 레벨로 옮기고 그 자리에 인스턴스 하나를 둔다. 기준점은 넷이다(`ELevelInstancePivotType`: 바닥 가운데, 가운데, 고른 Actor, World 원점). 기본은 바닥 가운데다. UE에서는 되돌릴 수 없지만 Rocks는 레벨 쪽을 되돌린다.
+
+```cpp
+// prefab의 원점을 어디에 둘지다.
+enum class PrefabPivot : uint8 { CenterMinZ, Center, Actor, WorldOrigin };
+
+struct MakePrefabRequest {
+    Span<const ObjectHandle> actors;      // 고른 Actor(같은 Level)
+    StringView path;                      // 새 에셋의 논리 경로
+    PrefabPivot pivot = PrefabPivot::CenterMinZ;
+    ObjectHandle pivotActor{};            // pivot이 Actor일 때
+};
+
+// 만들 수 있는지와 까닭이다. 메뉴가 누르기 전에 묻는다. 에셋을 만들지 않는다.
+MakePrefabRefusal CheckMakePrefab(World& world, Span<const ObjectHandle> actors) noexcept;
+
+// prefab을 저장하고, 고른 Actor를 그 인스턴스 하나로 바꾸고, 구조 단계 하나로 기록한다.
+Result<Guid> MakePrefabFromActorsRecorded(TransactionHistory& history, World& world,
+                                          const MakePrefabRequest& request,
+                                          AssetDiagnostic* failure = nullptr) noexcept;
+```
+
+1. 고른 Actor에 부착된 Actor는 함께 들어간다. 부모가 고른 것 밖에 있으면 그 Actor의 부착을 떼고 World 자리를 지킨다.
+2. 기준점은 회전하지 않고 scale이 1이다. 원형의 루트는 기준점에서 잰 자리를 갖고, 인스턴스는 기준점에 놓는다. 그래서 보이는 자리는 바뀌지 않는다.
+3. 고른 것에 prefab 인스턴스의 Actor가 있으면 인스턴스 전체가 중첩 prefab으로 들어간다(E3). 명시 표지도 함께 옮긴다.
+4. 에셋을 먼저 저장한다. 저장이 실패하면 레벨은 그대로다. 레벨을 바꾸다 실패하면 레벨을 되돌리고, 만든 에셋은 남긴 채 그 경로를 알린다. 저장한 에셋을 몰래 지우지 않는다.
+5. 레벨 쪽은 "고른 Actor 지우기 + 인스턴스 놓기"인 구조 단계 하나다. undo는 원래 Actor를 같은 handle로 되살리고 에셋은 지우지 않는다(에셋 저장은 레벨의 undo 대상이 아니다, E6).
+6. 밖에서 고른 Actor를 가리키던 참조는 새 노드를 가리킨다. 객체 참조는 옛 handle → 새 handle 표로, `SoftEntityId`는 옛 `entityGuid` → `DerivePrefabEntityId(새 instanceGuid, NodeGuid)`로 고치고 같은 기록에 넣는다. 복제(16.45.6절 3)의 대응표를 쓴다.
+7. 고른 Actor가 밖을 가리키는 객체 참조는 E8이 풀릴 때까지 거부한다. 몇 개인지와 첫 자리를 알린다. 안에서 안으로는 그대로 들어간다.
+
+거부하는 경우: 빈 목록, 다른 Level이 섞임, WorldSettings나 레벨 스크립트 Actor, 저장하지 않는 Actor, 읽기 전용 레벨, 인스턴스를 편집 세션이 열고 있음, 밖을 가리키는 객체 참조, 경로에 이미 에셋이 있음.
+
+#### 16.45.15 prefab 편집 창에 빠진 API
+
+창은 Strata가 만든다. 아래는 지금 `PrefabEditor` 라이브러리에 있는 것과 창이 쓰기에 빠진 것이다(2027-01-01, 코드를 읽어 확인).
+
+있는 것: 열기(`OpenPrefabAssetForEditing`), 저장(`SavePrefab`), 안쪽 인스턴스의 추가 중첩 더하기와 빼기, 기준 prefab이 바뀐 뒤 맞추기(`RebasePrefabEditInstance`), 풀기, Apply, variant 만들기.
+
+| 빠진 것 | 지금 | 쓰는 곳 |
+|---|---|---|
+| 편집 문서. 편집 World, `PrefabWorld`, 배치 서비스, 세션, 기록부를 함께 쥐고 열기·저장·닫기·dirty·읽기 전용을 준다. 레벨의 `EditorLevelSession`에 대응한다 | 부르는 쪽이 하나씩 만들고 부순다. `EditorBackend`에 `PrefabEditSession`을 쓰는 코드가 없다 | 창을 열고 닫기 |
+| Actor 목록 따라가기. 더하거나 지운 최상위 Actor를 세션이 안다 | `Actors()`는 열 때 값으로 고정된다. 저장하려면 부르는 쪽이 Level에서 다시 모은다 | Actor 더하기, 지우기, 저장 |
+| 중첩 prefab을 최상위에 더하고 빼기 | `Nested()`도 열 때 값으로 고정된다 | prefab을 끌어 놓기 |
+| 세션 편집의 기록. 추가 중첩, 풀기, Apply가 바꾸기 전 상태를 돌려주기만 한다 | 기록부 단계가 없어 undo를 부르는 쪽이 만들어야 한다 | undo와 redo |
+| 명시 표지의 저장소(E9의 세션 판) | 부르는 쪽이 준다 | 원형과 같은 값의 override |
+| 사본 저장(자동 저장과 복구). `SaveLevelCopy`에 대응한다 | 없다 | 자동 저장 |
+| 저장 알림. 저장한 prefab을 쓰는 열린 레벨과 다른 prefab 창이 맞춘다 | `QueueRebase`(E6)는 레벨만 본다 | 창 여럿 |
+| 기준이나 중첩 prefab이 다른 창에서 저장됐을 때 이 창의 기록을 새 객체에 잇기 | E6의 handle 표를 세션 인스턴스에도 내야 한다 | 창 여럿 |
+| 빈 prefab 만들기와 부모를 골라 variant 만들기의 기록 없는 명령 | 라이브러리 함수만 있다 | 에셋 메뉴 |
+
+앞의 넷이 먼저다. PF10b의 서비스(`PrefabEditService`)와 구조 기록을 세션 인스턴스에도 쓸 수 있게 만들면 셋째와 넷째, 다섯째가 함께 풀린다. 그래서 PF10b를 구현할 때 서비스가 "레벨 배치"만 안다고 가정하지 않는다.
