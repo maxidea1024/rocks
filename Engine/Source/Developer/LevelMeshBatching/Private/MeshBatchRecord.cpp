@@ -1,4 +1,4 @@
-#include "MeshBatchRecord.h"
+#include <LevelMeshBatching/MeshBatchRecord.h>
 
 #include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>

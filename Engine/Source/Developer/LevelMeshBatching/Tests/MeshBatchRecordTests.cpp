@@ -1,6 +1,6 @@
-#include "../Private/MeshBatchRecord.h"
 #include "MeshBatchTestScene.h"
 
+#include <LevelMeshBatching/MeshBatchRecord.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>

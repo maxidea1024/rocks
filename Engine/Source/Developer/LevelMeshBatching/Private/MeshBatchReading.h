@@ -1,8 +1,8 @@
 #pragma once
 
-#include "MeshBatchGroups.h"
-
 #include <AssetDatabase/EditorPackageSet.h>
+#include <LevelMeshBatching/MeshBatchGroups.h>
+#include <LevelMeshBatching/MeshBatchReport.h>
 #include <PrefabEditor/EditorLevelWorld.h>
 
 // 원본 레벨을 임시 World에 열어 나눈 내용으로 만드는 일이다. prefab 저장과 제자리 다시 묶기가 같이

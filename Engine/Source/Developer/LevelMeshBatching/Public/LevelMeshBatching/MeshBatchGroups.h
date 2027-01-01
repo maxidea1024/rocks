@@ -1,9 +1,20 @@
 #pragma once
 
-#include "MeshBatchSources.h"
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <LevelMeshBatching/SourceMesh.h>
 
 // 모은 메시를 같은 것끼리 나누는 일이다(Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md 16.43.3절 4–7).
 namespace rocks::mesh_batch {
+
+// 구운 묶음 컴포넌트(InstancedStaticMeshComponent)의 이름 앞부분이다.
+inline constexpr StringView BatchNamePrefix = "MeshBatch_";
 
 // 묶음 하나다. 결과 InstancedStaticMeshComponent 하나가 된다.
 struct MeshBatch {

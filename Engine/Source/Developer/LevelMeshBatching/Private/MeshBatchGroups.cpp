@@ -1,4 +1,4 @@
-#include "MeshBatchGroups.h"
+#include <LevelMeshBatching/MeshBatchGroups.h>
 
 #include "MeshBatchLog.h"
 

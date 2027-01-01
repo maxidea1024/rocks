@@ -40,7 +40,7 @@ PF9c는 레벨 하나에 놓인 정적 메시들을 모아, 같은 메시끼리 
 | MB12 | HISM은 만들지 않는다. | Rocks에는 ISM 하나뿐이고, 인스턴스 컬링은 렌더러가 GPU에서 한다(EngineRuntime 43장). |
 | MB13 | `batchKey`는 묶음 내용의 해시에서 유도한 Guid다. 저장된 값과 같고 원본 레벨도 같으면 prefab을 쓰지 않는다. 원본만 다르면 다시 쓴다(그러지 않으면 새 원본의 편집을 놓친다). 패키지가 저장되지 않은 상태면 같다고 보지 않는다. 묶는 규칙을 바꾸면 규칙 버전 상수를 올려 모든 key를 바꾼다. 저장된 의존 목록이 지금 저장할 때의 분류(`ClassifyWorldBodyReferences`)와 다르면 같은 내용이어도 다시 쓴다(개정 194). 묶을 때 없던 메시는 Soft 의존으로 남는데(AssetSystem 7.1절 33), 뒤에 그 메시가 생기면 Hard여야 한다. 그대로 두면 쿠킹이 다시 저장하라며 실패한다. 에셋은 있는데 안쪽 객체가 없으면 다시 저장해도 Soft이므로 같다고 본다. 묶은 prefab을 손으로 고친 것은 알아보지 못한다. `force`(명령은 `--force`)가 같아도 다시 쓴다. | 원본을 다시 저장만 해도 prefab 파일이 바뀌는 일을 막는다. UE `PackedHash`와 같은 목적이다. |
 | MB14 | pivot은 원본 레벨의 원점이다. | `LevelInstancePivotOffset`에 해당하는 칸이 Rocks에 없다(16.42.3절 I8). |
-| MB15 | 코드는 새 Developer 모듈 `LevelMeshBatching`에 둔다(의존: PrefabEditor, LevelAssetsEditor, WorldIntegration). 편집기 메뉴("Batch Level Meshes…", 다시 묶기)는 Strata가 이 API로 붙인다. | PrefabEditor가 WorldIntegration에 기대지 않게 한다. |
+| MB15 | 코드는 새 Developer 모듈 `LevelMeshBatching`에 둔다(의존: PrefabEditor, LevelAssetsEditor, WorldIntegration). 편집기 메뉴("Batch Level Meshes…", 다시 묶기)는 Strata가 이 API로 붙인다. 묶는 기준을 적는 `ComponentRecorder`와 나누는 `GroupMeshes`는 공개 헤더에 있다. HLOD의 인스턴스 빌더가 함께 쓴다([HLOD](../Hlod/README.ko.md) 4.2절). | PrefabEditor가 WorldIntegration에 기대지 않게 한다. |
 | MB16 | 대상 prefab은 비었거나 이 도구가 만든 것이어야 한다: 본문이 `LevelMeshBatchActor` 하나와 그 root, `MeshBatch_` 이름의 ISM뿐이고, variant·중첩·별칭이 없으며, Actor와 root에 이벤트 바인딩이나 다른 객체를 가리키는 값이 없다. 아니면 `InvalidArgument`다. 대상 패키지가 dirty면 `Busy`다. 두 경우 모두 Error 로그를 남기고 아무것도 쓰지 않는다. | 다른 prefab이나 사용자가 더한 내용, 저장하지 않은 편집을 덮어쓰지 않는다. |
 
 #### 16.43.3 묶는 기준과 값 옮기기
