@@ -231,7 +231,8 @@ void PolyteTessellateClustersCompute(uint3 groupId : SV_GroupID, uint groupIndex
     const uint ranges =
         added.used && added.cluster.brickCount == 0u ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
-        const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+        const uint section = LoadPolyteRangeSection(polytePages, added.cluster, range);
+        const uint state = PolyteSectionState(added.row, added.flags, section);
         if (PolyteTessellationRowOf(state, added.view) != PolyteNoTessellationRow) {
             uint at = 0u;
             polyteTessellation.InterlockedAdd(PolyteTessellationClusters * 4u, 1u, at);
@@ -290,7 +291,7 @@ void PolyteTessellateTrianglesCompute(uint3 groupId : SV_GroupID, uint groupInde
         return;
     }
 
-    const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, triangleIndex));
+    const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, triangleIndex));
     const uint row = PolyteTessellationRowOf(state, draw.view);
     if (row != PolyteNoTessellationRow) {
         const PolyteBaseTriangle base =
@@ -318,7 +319,7 @@ void PolyteTessellateSplitCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
                 LoadPolyteDrawCluster((pending.x >> PolyteVisibilityTriangleBits) - 1u);
             const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
             const uint state = PolyteSectionState(
-                draw.row, LoadPolyteSection(polytePages, cluster, pending.x & PolyteVisibilityTriangleMask));
+                draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, pending.x & PolyteVisibilityTriangleMask));
             const PolyteBaseTriangle base =
                 LoadPolyteBaseTriangle(draw, cluster, pending.x, PolyteTessellationRowOf(state, draw.view));
             const uint3 factors = PolytePatchFactors(base, PolytePlacesOf(base, pending.yzw));

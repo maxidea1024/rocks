@@ -77,6 +77,30 @@ Result<void> FoliageToolTypes::Refresh() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> FoliageToolTypes::RecountPlaced() noexcept {
+    Array<usize> before(FoliageAllocator());
+    if (auto reserved = before.TryReserve(types_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const UniquePtr<FoliageToolType>& each : types_) {
+        (void)before.TryPushBack(each->placed);
+    }
+
+    for (UniquePtr<FoliageToolType>& each : types_) {
+        each->placed = 0;
+    }
+
+    auto listed = ListPlaced();
+    bool isSame = before.Size() == types_.Size();
+    for (usize index = 0; isSame && index < before.Size(); ++index) {
+        isSame = types_[index]->placed == before[index];
+    }
+
+    revision_ += isSame ? 0 : 1;
+    return listed;
+}
+
 Result<void> FoliageToolTypes::ListPlaced() noexcept {
     const auto* foliage = world_.GetSubsystem<FoliageWorldSubsystem>();
     if (foliage == nullptr) {

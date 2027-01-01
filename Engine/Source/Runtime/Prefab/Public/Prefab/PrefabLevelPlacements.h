@@ -44,7 +44,16 @@ struct PrefabPlacementArchetypes {
     // 배치의 실패이고 진단은 failure(null 가능)에 담는다.
     Result<PrefabPlacementSource> (*resolve)(AssetId asset, AssetDiagnostic* failure,
                                              void* user) noexcept = nullptr;
-    // resolve에 그대로 넘긴다. PrefabLevelPlacements보다 오래 산다.
+    // 펼칠 배치의 사본을 resolve가 줄 원형에 맞춘다(null이면 그대로). SpawnPrefabPlacement가
+    // 원형을 찾기 전에 부른다. 보관하는 원소와 저장하는 기록은 바꾸지 않는다. 오류는 그 배치의
+    // 실패다. Tryout이 편집 레벨의 배치를 쿠킹 모양으로 바꿀 때 쓴다(Docs/Design/Prefab
+    // 16.45.16절).
+    Result<void> (*adapt)(PrefabPlacement& placement, AssetDiagnostic* failure,
+                          void* user) noexcept = nullptr;
+    // 참이면 쿠킹 구성에서도 맞지 않는 override를 진단만 남기고 펼친다
+    // (SpawnPrefabParams::acceptStaleOverrides).
+    bool acceptStaleOverrides = false;
+    // resolve와 adapt에 그대로 넘긴다. PrefabLevelPlacements보다 오래 산다.
     void* user = nullptr;
 };
 
@@ -110,6 +119,11 @@ public:
     const PrefabPlacementArchetypes& Archetypes() const noexcept {
         return archetypes_;
     }
+
+    // 원형 공급을 바꾼다. 펼친 추적 인스턴스나 보관한 배치가 없을 때만 된다(앞 공급의 원형과
+    // 섞이지 않게). 성공한 뒤에는 앞 공급을 부르지 않는다. 오류: resolve null InvalidArgument,
+    // 인스턴스·보관 배치가 있거나 배치를 펼치는 중·sync 몫 실행 중 Busy.
+    Result<void> ReplaceArchetypes(const PrefabPlacementArchetypes& archetypes) noexcept;
 
     const PrefabPlacementStats& Stats() const noexcept {
         return stats_;
@@ -195,6 +209,8 @@ private:
     uint32 syncing_ = 0;
     // RetryFailedPrefabPlacements 깊이다(0이 아니면 KeepFailed Fatal).
     uint32 retrying_ = 0;
+    // 배치를 펼치는 깊이다(0이 아니면 ReplaceArchetypes Busy — 공급을 부르는 중이다).
+    uint32 spawning_ = 0;
     bool bound_ = false;
 };
 
@@ -208,7 +224,8 @@ private:
 // (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다. overrides에 NestedInstance
 // 추가 노드가 있으면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로 spawn한다
 // (Docs/Design/Prefab 15.29.15절 — 편집 undo·배치 sync·복사·중첩 열기가 한 곳, Cooked 구성은
-// 29-Pf8Cook.ko.md 16.37.3절 B9 4 — 게임 형태면 층 원형이 기준·층 lease를 쥔다).
+// 29-Pf8Cook.ko.md 16.37.3절 B9 4 — 게임 형태면 층 원형이 기준·층 lease를 쥔다). 공급에 adapt가
+// 있으면 placement의 사본을 맞춘 뒤 그 사본으로 펼친다.
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
@@ -216,7 +233,7 @@ private:
 // 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, 공급 lease·원형의 에셋이
 // 배치 에셋과 다름 InvalidArgument(공급 계약 위반), Level의 레벨 Transform 조회 오류(이 World의
 // Level이 아님 StaleHandle — 배치 transform은 레벨 좌표라 레벨 Transform을 씌워 spawn한다,
-// Docs/Design/Prefab 16.42절 T4), resolve 오류 그대로, 층 원형 만들기 오류
+// Docs/Design/Prefab 16.42절 T4), adapt·resolve 오류 그대로, 층 원형 만들기 오류
 // (MakePlacementLayeredArchetype), SpawnPrefab·SpawnPrefabArchetype의 오류(같은 열쇠의 추적
 // 인스턴스 AlreadyExists, Level StaleHandle·Destroyed 등), 추적 id가 무효(인스턴스 hook 구간 실패)
 // InvalidArgument.

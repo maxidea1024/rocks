@@ -87,7 +87,8 @@ struct PrefabGraphPeers {
 // (16.38.1절 E7 — 그래프 하나일 때 null로 쓰는 것과 같은 결과). softUses가 있으면 들어올 때 비우고
 // 그래프마다 나온 Soft 쓰임을 MergeWorldBodySoftUses로 합친다(실패하면 빈다). classUses(본문 값이
 // 고른 클래스)도 같다(TypeId 순·중복 없음). profileId(쿠킹 — 대상 프로파일 id)를 주면 플랫폼별 값을
-// 그 프로파일의 값으로 쓴다(WorldBodyEncodeOptions::profileId).
+// 그 프로파일의 값으로 쓴다(WorldBodyEncodeOptions::profileId). allowEmptyRequired면 빈 필수 필드를
+// 거부하지 않는다(층 원형이 EmptiedRequired인 Editor 펼치기만 켠다).
 //
 // 사용 예(펼치기 — 노드 순서를 그래프 순으로 놓은 뒤):
 //   Array<PrefabArchetypeGraph> graphs(allocator);
@@ -109,6 +110,21 @@ EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& 
                    Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
                    const PrefabOmittedNodes* omitted = nullptr,
                    Array<WorldBodySoftUse>* softUses = nullptr, Array<TypeId>* classUses = nullptr,
-                   StringView profileId = {}) noexcept;
+                   StringView profileId = {}, bool allowEmptyRequired = false) noexcept;
+
+// 사라진 선언 부분 없이 다시 올린 본문의 nodes(Outer가 앞)를 Editor 본문 하나로 다시 쓴다(Docs/
+// Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절). known은 앞쪽 노드의 저장된 노드 정보이고,
+// 그 뒤의 노드는 클래스에 새로 생긴 선언 부분이라 노드 정보를 만든다. 빈 필수 필드와 본문 밖
+// Actor를 가리키는 SoftEntityId를 거부하지 않는다. 소유 스레드 전용이다. failure는 들어올 때
+// 비운다.
+//
+// 오류: known이 nodes보다 김, 뒤쪽 노드가 선언 부분이 아님 InvalidArgument(Error 로그), 그 밖은
+// EncodePrefabNodes와 같다.
+Result<void> EncodeRefreshedPrefabBody(Allocator& allocator, ObjectRegistry& objects,
+                                       TypeRegistry& types, const ObjectAccessContext& access,
+                                       Span<const ObjectHandle> nodes,
+                                       Span<const PrefabNodeInfo> known,
+                                       PrefabBodyEncodeResult& out,
+                                       AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks

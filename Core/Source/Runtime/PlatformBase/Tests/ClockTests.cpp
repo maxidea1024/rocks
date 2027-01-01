@@ -1,5 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Platform/Clock.h>
+#include <Platform/Memory.h>
+#include <Platform/ProcessMemory.h>
 
 using namespace rocks;
 namespace clock_tests_file {
@@ -68,4 +70,49 @@ TEST(PlatformMonotonicElapsedAgreesBetweenTicksAndNanoseconds) {
     CHECK(elapsed >=
           TicksToNanoseconds(innerEnd, frequency) - TicksToNanoseconds(innerStart, frequency));
 }
+// 프로세스의 CPU 시간은 이 스레드가 일한 만큼 이상 는다. 벽시계의 문턱을 두지 않고 늘 때까지 돈다.
+TEST(PlatformProcessCpuTimeGrowsWithWork) {
+    uint64 before = 0;
+    REQUIRE(TryProcessCpuTime(before));
+    uint64 after = before;
+    uint64 spin = 0;
+    while (after < before + 20'000'000) {
+        for (uint64 index = 0; index < 100'000; ++index) {
+            spin += index * spin + 1;
+        }
+
+        uint64 now = 0;
+        REQUIRE(TryProcessCpuTime(now));
+        REQUIRE(now >= after);
+        after = now;
+    }
+
+    CHECK(spin != 0);
+    CpuTimes times;
+    if (QueryCpuTimes(times) == CpuTimesQuery::Ok) {
+        CHECK(times.process * 100 >= after); // 같은 값을 뒤에 읽었다
+    }
+}
+
+// 쓴 만큼 는다. 쓰지 않은 예약은 들지 않으므로 쪽마다 쓴다.
+TEST(PlatformProcessResidentMemoryGrowsWithTouchedPages) {
+    uint64 before = 0;
+    REQUIRE((TryProcessResidentMemory(before) && before > 0));
+    constexpr usize Bytes = usize{64} << 20;
+    auto* const block = static_cast<uint8*>(AlignedAllocate(Bytes, 4096));
+    REQUIRE(block != nullptr);
+    bool isRead = true;
+    bool isGrown = false;
+    // 메모리가 모자란 기계에서는 OS가 그사이 쪽을 거둘 수 있다. 그러면 다시 쓴다.
+    for (int32 attempt = 0; attempt < 1'000 && isRead && !isGrown; ++attempt) {
+        MemorySet(block, attempt, Bytes);
+        uint64 after = 0;
+        isRead = TryProcessResidentMemory(after);
+        isGrown = after >= before + Bytes / 2;
+    }
+
+    AlignedFree(block);
+    CHECK((isRead && isGrown));
+}
+
 } // namespace clock_tests_file

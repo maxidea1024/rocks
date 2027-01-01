@@ -114,6 +114,7 @@ TerrainSharedRenderSettings TerrainProxy::SharedRenderSettings() const noexcept 
     settings.castFarShadow = castFarShadow;
     settings.castHiddenShadow = castHiddenShadow;
     settings.castShadowAsTwoSided = castShadowAsTwoSided;
+    settings.shadowCacheBehavior = shadowCacheBehavior;
     settings.affectDistanceFieldLighting = affectDistanceFieldLighting;
     settings.affectDynamicIndirectLighting = affectDynamicIndirectLighting;
     settings.lightingChannels = lightingChannels;

@@ -4,7 +4,7 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelStreamingOwners.h>
 #include <World/WorldSettings.generated.h>
@@ -13,6 +13,7 @@
 #include "LevelRecode.h"
 #include "LevelStreamingDescriptors.h"
 #include "LevelStreamingSplit.h"
+#include "TryoutHlodSplit.h"
 #include "TryoutLevelEmbed.h"
 #include "TryoutLevelNavigation.h"
 #include "TryoutLevelPrepare.h"
@@ -155,11 +156,12 @@ Result<void> SplitNativeNodes(const TryoutLevelBody& body,
     return Result<void>::Success();
 }
 
-// body를 셀로 나눈다. parts가 null이면 셀 번호(state)만 정하고 본문은 만들지 않는다. 실패하면
-// code에 진단을 둔다.
+// body를 셀로 나눈다. parts가 null이면 셀 번호(state)만 정하고 본문은 만들지 않는다. hlod가 null이
+// 아니면 그 HLOD를 보통 셀 뒤에 잇는다. 실패하면 code에 진단을 둔다.
 Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
                          const TryoutLevelBody& body, Array<level_detail::LevelRecodePart>* parts,
-                         level_detail::LevelStreamingSplitState& state, SplitBody& out,
+                         level_detail::LevelStreamingSplitState& state,
+                         level_detail::TryoutHlodSplit* hlod, SplitBody& out,
                          AssetDiagnosticCode& code) noexcept {
     TryoutSplitHost host(body.streaming);
     state.level = body.level;
@@ -176,6 +178,11 @@ Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
     level_detail::LevelRecodeCells cells;
     cells.split = &level_detail::SplitLevelForStreaming;
     cells.user = &state;
+    if (hlod != nullptr) {
+        cells.split = &level_detail::SplitLevelWithHlod;
+        cells.user = &hlod->split;
+    }
+
     cells.parts = parts;
     cells.splitOnly = parts == nullptr;
     auto split = level_detail::RecodeLevelBodyCooked(
@@ -189,24 +196,34 @@ Result<void> RecodeSplit(Allocator& allocator, ObjectRegistry& registry,
     return split;
 }
 
-Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
-                             SplitBody& out, AssetDiagnosticCode* diagnostic) noexcept {
-    if (diagnostic != nullptr) {
-        *diagnostic = AssetDiagnosticCode::None;
-    }
-
-    if (tryout.Kind() != WorldKind::Tryout || !body.streaming.enabled) {
-        Log::Error(LogTryoutLevelCells,
-                   "Level {Level} cannot be split into streaming cells for a {Kind} world; a "
-                   "tryout world and a level copied with its streaming data are needed",
-                   body.level.value, WorldKindName(tryout.Kind()));
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
+// body를 한 번 나눈다. withHlod면 떠 둔 HLOD도 잇고, 그 HLOD 때문에 실패했을 수 있으면
+// hlodReached가 참이다.
+Result<void> SplitOnce(Allocator& allocator, ObjectRegistry& registry, const TryoutLevelBody& body,
+                       bool withHlod, bool reports, SplitBody& out, AssetDiagnosticCode& code,
+                       bool& hlodReached) noexcept {
+    hlodReached = false;
     level_detail::LevelStreamingSplitState state(allocator);
+    level_detail::TryoutHlodSplit hlod(allocator, body.level, body.streaming.hlod, state);
+    hlod.split.reports = reports;
+    if (withHlod) {
+        NamePool* const names = registry.Names();
+        if (names == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        if (auto opened = hlod.Open(*names); !opened) {
+            return opened;
+        }
+    }
+
     Array<level_detail::LevelRecodePart> parts(allocator);
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    auto split = RecodeSplit(allocator, tryout.Objects(), body, &parts, state, out, code);
+    auto split = RecodeSplit(allocator, registry, body, &parts, state, withHlod ? &hlod : nullptr,
+                             out, code);
+    hlodReached = hlod.split.reached;
+    if (split && withHlod) {
+        split = level_detail::CheckHlodParts(hlod.split, parts.View());
+    }
+
     if (split) {
         split = TakeCells(allocator, state, parts, out.cells);
     }
@@ -221,7 +238,45 @@ Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLe
 
     if (split) {
         out.cells.layerTypes = Move(state.layerTypes);
-        return Result<void>::Success();
+        out.cells.hlodGrids = Move(state.hlodGrids);
+    }
+
+    return split;
+}
+
+// reports가 거짓이면 굽지 않았거나 낡은 HLOD를 알리지 않는다.
+Result<void> SplitTryoutBody(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                             bool reports, SplitBody& out,
+                             AssetDiagnosticCode* diagnostic) noexcept {
+    if (diagnostic != nullptr) {
+        *diagnostic = AssetDiagnosticCode::None;
+    }
+
+    if (tryout.Kind() != WorldKind::Tryout || !body.streaming.enabled) {
+        Log::Error(LogTryoutLevelCells,
+                   "Level {Level} cannot be split into streaming cells for a {Kind} world; a "
+                   "tryout world and a level copied with its streaming data are needed",
+                   body.level.value, WorldKindName(tryout.Kind()));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    bool hlodReached = false;
+    auto split = SplitOnce(allocator, tryout.Objects(), body, body.streaming.hlod.looked, reports,
+                           out, code, hlodReached);
+    // 구운 결과가 상했어도 플레이는 막지 않는다. 나누기는 처음부터 다시 한다.
+    if (!split && hlodReached && split.Error() != ErrorCode::OutOfMemory) {
+        Log::Warning(LogTryoutLevelCells,
+                     "HLOD of level {Level} could not be split into streaming cells ({Error}); the "
+                     "level is played without it",
+                     body.level.value, ErrorCodeName(split.Error()));
+        out = SplitBody(allocator);
+        split =
+            SplitOnce(allocator, tryout.Objects(), body, false, reports, out, code, hlodReached);
+    }
+
+    if (split) {
+        return split;
     }
 
     if (diagnostic != nullptr) {
@@ -285,10 +340,12 @@ Result<void> ReadLayers(Allocator& allocator, World& edit, ObjectHandle level,
 
 #endif
 
-// EncodeLevelStreamingForTryout의 본문이다. source는 바깥 레벨의 스트리밍 행을 얻는 곳이다.
+// EncodeLevelStreamingForTryout의 본문이다. source는 바깥 레벨의 스트리밍 행을 얻는 곳이고,
+// withHlod면 구운 HLOD도 뜬다.
 Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle level,
                              const AssetTypeHookTable& hooks, EditorPackageSet& packages,
-                             LevelStreamingRowSource source, TryoutLevelBody& body) noexcept {
+                             LevelStreamingRowSource source, bool withHlod,
+                             TryoutLevelBody& body) noexcept {
     body.streaming.Clear();
     // 셀은 레벨 에셋을 가리켜야 하고(LevelAdoptOptions::streamingCell), 주 Level만 스트리밍한다.
     if (!body.main || body.level == AssetId{}) {
@@ -351,6 +408,11 @@ Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle lev
                                                      body.streaming, body.streaming.navigation);
     }
 
+    if (drafted && withHlod) {
+        drafted = level_detail::ReadTryoutHlod(allocator, packages, hooks, body.level,
+                                               body.streaming.hlod);
+    }
+
     // 읽은 값은 모두 body에 옮겼다. 열어 두면 다음 Tryout이 파일의 새 저장을 보지 못한다.
     if (auto closed = packages.CloseTemporary(opened.View()); !closed && drafted) {
         drafted = Move(closed);
@@ -373,6 +435,7 @@ Result<void> EncodeStreaming(Allocator& allocator, World& edit, ObjectHandle lev
     (void)hooks;
     (void)packages;
     (void)source;
+    (void)withHlod;
 #endif
     return Result<void>::Success();
 }
@@ -391,7 +454,8 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
         return encoded;
     }
 
-    if (auto encoded = EncodeStreaming(allocator, edit, level, hooks, packages, source, body);
+    if (auto encoded =
+            EncodeStreaming(allocator, edit, level, hooks, packages, source, false, body);
         !encoded) {
         return encoded;
     }
@@ -404,7 +468,8 @@ Result<void> SplitForOwners(Allocator& allocator, World& edit, ObjectHandle leve
     level_detail::LevelStreamingSplitState state(allocator);
     SplitBody unused(allocator);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    if (auto split = RecodeSplit(allocator, edit.Objects(), body, nullptr, state, unused, code);
+    if (auto split =
+            RecodeSplit(allocator, edit.Objects(), body, nullptr, state, nullptr, unused, code);
         !split) {
         Log::Error(LogTryoutLevelCells,
                    "Level {Level} could not be split into streaming cells: {Error} (diagnostic "
@@ -466,7 +531,7 @@ Result<void> EncodeLevelStreamingForTryout(Allocator& allocator, World& edit, Ob
                                            EditorPackageSet& packages,
                                            TryoutLevelBody& body) noexcept {
     return tryout_level_cells::EncodeStreaming(allocator, edit, level, hooks, packages,
-                                               LevelStreamingRowSource::World, body);
+                                               LevelStreamingRowSource::World, true, body);
 }
 
 Result<PreparedLevel> PrepareTryoutStreamingLevel(Allocator& allocator, World& tryout,
@@ -477,7 +542,8 @@ Result<PreparedLevel> PrepareTryoutStreamingLevel(Allocator& allocator, World& t
     report = TryoutLevelAdoption{};
     cells = TryoutLevelCells(allocator);
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, diagnostic);
+    if (auto done =
+            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, true, split, diagnostic);
         !done) {
         return Result<PreparedLevel>::Failure(done.Error());
     }
@@ -510,7 +576,8 @@ Result<PreparedLevel> PrepareTryoutStreamingLevel(Allocator& allocator, World& t
 Result<void> RefreshTryoutCells(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
                                 TryoutLevelCells& cells) noexcept {
     tryout_level_cells::SplitBody split(allocator);
-    if (auto done = tryout_level_cells::SplitTryoutBody(allocator, tryout, body, split, nullptr);
+    if (auto done =
+            tryout_level_cells::SplitTryoutBody(allocator, tryout, body, false, split, nullptr);
         !done) {
         return done;
     }
@@ -550,6 +617,8 @@ Result<PreparedLevel> PrepareTryoutCell(Allocator& allocator, World& tryout,
     adopt.levelAsset = body.level;
     adopt.streamingCell = static_cast<int32>(cell);
     adopt.baseNavigation = record.baseNavigation;
+    // 쿠킹한 셀과 같다(Docs/Design/Hlod 7.5절).
+    adopt.hasNetKey = !record.hlod;
     // 원인은 읽은 자리에서 로그로 남긴다.
     ErrorCode nativeError = ErrorCode::None;
     auto prepared = level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked,

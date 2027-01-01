@@ -7,13 +7,15 @@
 #include <Core/Containers/Array.h>
 #include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/LevelComponentData.h>
+#include <LevelAssets/LevelHlodData.h>
 #include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
-#include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/StreamingCellTable.h>
 #include <LevelAssets/WorldLayerType.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <StaticLighting/LevelLightingData.h>
+#include <World/Streaming/StreamingGrid.h>
 #include <WorldBody/WorldBodyTypes.h>
 
 // 레벨 패키지의 대표 에셋이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.1·2.2절, UE UWorld
@@ -55,7 +57,8 @@ public:
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator),
-          lightingTextures(allocator), lightingBulk(allocator) {
+          hlodStreamingGrids(allocator), lightingTextures(allocator), lightingBulk(allocator),
+          hlodData(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -101,6 +104,9 @@ public:
     // 레벨의 크기로 바꾼다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
     Array<LevelInstanceRow> standaloneLevels;
+    // navigationData가 이 레벨보다 낡았는지다(Docs/Design/Navigation 15.6절). 덜 지었거나 지을 수
+    // 없던 때의 저장이 적는다. 편집기가 열 때 다시 짓기를 권하고, 쿠킹은 Warning을 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) bool navigationOutdated = false;
 #endif
     // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
     // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은
@@ -132,11 +138,15 @@ public:
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
     // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
-    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 상한은 Level::actors와 같다.
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
+    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 셀 하나는 ReadStreamingCell로 꺼낸다.
+    ROCKS_PROPERTY(ReadOnly) StreamingCellTable streamingCells;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;
+    // HLOD 셀의 격자다(Docs/Design/Hlod 5.3절). StreamingCellRecord::grid가
+    // WorldStreamingSettings::GridCount() + i면 이 표의 i다. 굽던 때의 값이고, HLOD 셀이 있는
+    // 클라이언트 쿠킹 패키지에만 있다.
+    ROCKS_PROPERTY(ReadOnly) Array<StreamingGrid> hlodStreamingGrids;
     // 늘 읽는 Actor의 구운 조명과 레벨 전체의 광원·거친 볼륨이다(LightingPart byte —
     // Docs/Design/Ignis 14.17.4절). 고운 벽돌은 StreamingCellRecord::lightingVolume에 있다.
     // 스트리밍 레벨의 쿠킹 패키지에만 있다. 뜻은 StreamingCellRecord의 같은 이름 칸과 같다.
@@ -147,6 +157,10 @@ public:
     // lightingPart의 깊이 맵과 볼륨 층이 번호로 가리키는 bulk다(ReadLightingPart의 bulk). 레벨과
     // 함께 읽지 않고 쓸 때 읽는다.
     ROCKS_PROPERTY(ReadOnly) Array<BulkDataRef> lightingBulk;
+    // HLOD 굽기 결과다(Docs/Design/Hlod 2.4절). id는 LevelHlodDataId(이 레벨)다. HLOD 굽기만
+    // 바꾼다. 편집 저장은 그대로 두고 복제는 비운다. 쿠킹 패키지에서는 늘 비어 있다. 쿠킹이 자료를
+    // 읽어 셀로 나눠 싣는다. 에셋 색인에는 태그 Hlod.LevelData로 적는다.
+    ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelHlodData> hlodData;
 };
 
 } // namespace rocks

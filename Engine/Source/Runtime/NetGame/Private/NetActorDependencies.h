@@ -30,9 +30,9 @@ public:
     // 이미 있으면 그대로 성공이다. 오류: 어느 쪽이든 없거나 파괴를 요청한 Actor면 NotFound, 둘이
     // 같으면 InvalidArgument, source의 것이 NetMaxInterestTargets개를 넘으면 CapacityExceeded,
     // OutOfMemory. 실패하면 아무것도 바뀌지 않는다.
-    Result<void> TryAdd(ObjectHandle source, ObjectHandle target) noexcept;
+    ROCKS_NETGAME_API Result<void> TryAdd(ObjectHandle source, ObjectHandle target) noexcept;
     // 없으면 아무것도 하지 않는다.
-    void Remove(ObjectHandle source, ObjectHandle target) noexcept;
+    ROCKS_NETGAME_API void Remove(ObjectHandle source, ObjectHandle target) noexcept;
 
     // actor를 등록했다. 메모리가 없으면 Advance가 다시 한다.
     void NoteRegistered(ObjectHandle actor) noexcept;

@@ -22,6 +22,8 @@
 #include <Plume/PlumeMeshRendererProperties.h>
 #include <Plume/PlumeRendererProperties.generated.h>
 #include <Plume/PlumeRendererProperties.h>
+#include <Plume/PlumeRibbonRendererProperties.generated.h>
+#include <Plume/PlumeRibbonRendererProperties.h>
 #include <Plume/PlumeSpriteRendererProperties.generated.h>
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystemRenderers.h>
@@ -75,17 +77,40 @@ Array<PackageTag> SystemTags(SystemCookScene& scene) noexcept {
     return out;
 }
 
-// tags에 VertexInputType=PlumeSprite가 몇 번 있는가.
-usize SpriteTagCount(Span<const PackageTag> tags) noexcept {
+// tags에 key=value가 몇 번 있는가.
+usize TagValueCount(Span<const PackageTag> tags, StringView key, StringView value) noexcept {
     usize count = 0;
     for (const PackageTag& tag : tags) {
-        if (tag.key.View() == material::VertexInputTypeTagKey &&
-            tag.value.View() == material::PlumeSpriteVertexInputName) {
+        if (tag.key.View() == key && tag.value.View() == value) {
             ++count;
         }
     }
 
     return count;
+}
+
+// tags에 VertexInputType=PlumeSprite가 몇 번 있는가.
+usize SpriteTagCount(Span<const PackageTag> tags) noexcept {
+    return TagValueCount(tags, material::VertexInputTypeTagKey,
+                         material::PlumeSpriteVertexInputName);
+}
+
+usize RibbonTagCount(Span<const PackageTag> tags) noexcept {
+    return TagValueCount(tags, material::VertexInputTypeTagKey,
+                         material::PlumeRibbonVertexInputName);
+}
+
+usize MeshTagCount(Span<const PackageTag> tags) noexcept {
+    return TagValueCount(tags, material::MeshVertexInputTypeTagKey,
+                         material::PlumeMeshVertexInputName);
+}
+
+// version에 Ribbon·Mesh 렌더러를 더한다.
+template <class T>
+ObjectHandle AddRenderer(SystemCookScene& scene, ObjectHandle version, StringView name) noexcept {
+    const ObjectHandle made = scene.NewInner<T>(version, name);
+    scene.AddRef(version, &PlumeEmitterVersion::renderers, made);
+    return made;
 }
 
 // 패키지를 에디터 패키지로 써 files에 더한다(tags는 저장 태그 hook이 낸 것).
@@ -212,6 +237,43 @@ TEST(PlumeMaterialContract_NonSpriteNoTag) {
     CHECK(SpriteTagCount(SystemTags(scene).View()) == 1);
 }
 
+// PU7e5a(10.21.6절): 켜진 Ribbon은 VertexInputType=PlumeRibbon, 켜진 Mesh는
+// MeshVertexInputType=PlumeMesh를 종류마다 한 번 낸다. 꺼진 렌더러만 있으면 없고, 다른 종류의
+// 태그를 내지 않는다.
+TEST(PlumeMaterialContract_RibbonMeshUsageTags) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    SystemCookShape shape;
+    shape.callScript = false;
+    scene.Build(shape);
+
+    const ObjectHandle offRibbon =
+        AddRenderer<PlumeRibbonRendererProperties>(scene, scene.emitterVersion, "OffRibbon");
+    scene.At<PlumeRibbonRendererProperties>(offRibbon).enabled = false;
+    const ObjectHandle offMesh =
+        AddRenderer<PlumeMeshRendererProperties>(scene, scene.emitterVersion, "OffMesh");
+    scene.At<PlumeMeshRendererProperties>(offMesh).enabled = false;
+    Array<PackageTag> tags = SystemTags(scene);
+    CHECK(RibbonTagCount(tags.View()) == 0);
+    CHECK(MeshTagCount(tags.View()) == 0);
+
+    (void)AddRenderer<PlumeRibbonRendererProperties>(scene, scene.emitterVersion, "Ribbon");
+    (void)AddRenderer<PlumeRibbonRendererProperties>(scene, scene.emitterVersion, "Ribbon2");
+    tags = SystemTags(scene);
+    CHECK(RibbonTagCount(tags.View()) == 1);
+    CHECK(MeshTagCount(tags.View()) == 0);
+    CHECK(SpriteTagCount(tags.View()) == 0);
+
+    (void)AddRenderer<PlumeMeshRendererProperties>(scene, scene.emitterVersion, "Mesh");
+    tags = SystemTags(scene);
+    CHECK(RibbonTagCount(tags.View()) == 1);
+    CHECK(MeshTagCount(tags.View()) == 1);
+    CHECK(SpriteTagCount(tags.View()) == 0);
+    // 메시 정점 입력은 VertexInputType 키로 내지 않는다(그건 메시 에셋 자신의 태그다).
+    CHECK(TagValueCount(tags.View(), material::VertexInputTypeTagKey,
+                        material::PlumeMeshVertexInputName) == 0);
+}
+
 // 시스템 패키지를 태그와 함께 저장하면 렌더러 머티리얼의 유도 목록에 PlumeSprite가 있고, 선언 없는
 // 머티리얼도 색인을 주면 정점 입력 판정이 참이다(유도만). 꺼진 Sprite만 있으면 없다.
 TEST(PlumeMaterialContract_UsageReachesDerivation) {
@@ -268,6 +330,70 @@ TEST(PlumeMaterialContract_UsageReachesDerivation) {
     CHECK(derived.IsEmpty());
 }
 
+// PU7e5a(10.21.6절): Ribbon 렌더러 머티리얼은 PlumeRibbon을 유도로 얻고, 켜진 Mesh 렌더러가 있으면
+// 시스템이 Hard로 참조하는 머티리얼 모두가 PlumeMesh도 얻는다(MeshVertexInputType은 패키지 단위 —
+// 메시 슬롯 머티리얼은 MaterialCook이 메시를 따라간다). Mesh를 끄면 PlumeMesh가 빠진다.
+TEST(PlumeMaterialContract_RibbonMeshReachDerivation) {
+    SystemCookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(RegisterMaterialTypes(scene.env.modules));
+    SystemCookShape shape;
+    shape.callScript = false;
+    scene.Build(shape);
+    RootRef<Package> materialPackage;
+    const AssetId materialId = SystemCookId(ContractMaterialLow);
+    const ObjectHandle material =
+        scene.NewRepresentative(materialId, TypeIdOf<Material>(), materialPackage);
+    const ObjectHandle ribbon =
+        AddRenderer<PlumeRibbonRendererProperties>(scene, scene.emitterVersion, "Ribbon");
+    REQUIRE(scene.Objects().SetReference(scene.Access(), ribbon,
+                                         scene.At<PlumeRibbonRendererProperties>(ribbon).material,
+                                         material));
+    const ObjectHandle mesh =
+        AddRenderer<PlumeMeshRendererProperties>(scene, scene.emitterVersion, "Mesh");
+
+    Allocator& allocator = scene.env.allocator;
+    const auto derive = [&](bool meshEnabled, Array<String>& derived) noexcept {
+        scene.At<PlumeMeshRendererProperties>(mesh).enabled = meshEnabled;
+        ProjectLayout layout(allocator);
+        if (!layout.Initialize(asset_database_test::MemoryRoot, StringView())) {
+            return false;
+        }
+
+        asset_database_test::MemoryFileSystem files(allocator,
+                                                    layout.ContentDirectory(AssetMount::Game));
+        AssetIndex index(allocator, layout);
+        const Array<PackageTag> tags = SystemTags(scene);
+        return files.Ready() &&
+               AddPackageFile(scene, files, "Material.rasset", materialPackage.Handle(), {}) &&
+               AddPackageFile(scene, files, "System.rasset", scene.systemPackage.Handle(),
+                              tags.View()) &&
+               index.Rebuild(files, PackageReadOptions{}) &&
+               DeriveMaterialVertexInputs(index, materialId, derived);
+    };
+
+    const auto has = [](const Array<String>& derived, StringView name) noexcept {
+        for (const String& one : derived) {
+            if (one.View() == name) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    Array<String> derived(allocator);
+    REQUIRE(derive(true, derived));
+    CHECK(has(derived, material::PlumeRibbonVertexInputName));
+    CHECK(has(derived, material::PlumeMeshVertexInputName));
+    CHECK(!has(derived, material::PlumeSpriteVertexInputName));
+
+    derived.Clear();
+    REQUIRE(derive(false, derived));
+    CHECK(has(derived, material::PlumeRibbonVertexInputName));
+    CHECK(!has(derived, material::PlumeMeshVertexInputName));
+}
+
 // tags의 key 값 가운데 AssetId로 읽히는 것들이다(태그 순).
 Array<AssetId> TagAssets(SystemCookScene& scene, Span<const PackageTag> tags,
                          StringView key) noexcept {
@@ -305,7 +431,7 @@ bool HasAsset(Span<const AssetId> ids, AssetId id) noexcept {
 
 // PU6d2 쿠킹 제외 태그(10.19.4.2절): 꺼진 렌더러만 쓰던 머티리얼은 PlumeCookOutDisabled와
 // PlumeCookOutStatic에, 저장 칸이 거짓인 렌더러만 쓰던 머티리얼은 PlumeCookOutStatic에만 든다. 남는
-// 렌더러가 함께 쓰는 머티리얼은 어디에도 없다. 표지 PlumeCookOutVersion=1은 늘 한 번이다. static
+// 렌더러가 함께 쓰는 머티리얼은 어디에도 없다. 표지 PlumeCookOutVersion=2는 늘 한 번이다. static
 // 거짓 Sprite만 남아도 사용 대상 태그는 낸다(보수적 — 프로파일 설정이 거짓이면 남는다).
 TEST(PlumeMaterialContract_CookOutTags) {
     SystemCookScene scene;

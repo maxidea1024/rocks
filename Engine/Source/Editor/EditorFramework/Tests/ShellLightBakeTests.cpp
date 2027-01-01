@@ -6,8 +6,6 @@
 #include "ShellLightingTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
-#include <Progress/ProgressHub.h>
-#include <Progress/ProgressSnapshot.h>
 
 // 셸의 조명 굽기 시험이다(Docs/Design/Ignis 14.16.7절): 시작하지 못하는 까닭, 쓰기 잠금을 기다렸다
 // 저장, 고친 것을 따라가는 굽기, Tryout 동안 미룸, 굽는 동안의 거부와 취소, 시작 실패의 보고.
@@ -32,40 +30,6 @@ constexpr StringView FailedNotice = "Lighting build failed";
 void TickWhileNotifying(void* owner, World&, ObjectHandle, LevelChange) noexcept {
     static_cast<ShellLightBake*>(owner)->Tick();
 }
-
-// 진행 중계를 켠다.
-struct LightingProgressHub {
-    explicit LightingProgressHub(Allocator& allocator) noexcept
-        : snapshot(allocator), ready(ProgressHub::Get().Initialize(allocator, {}).IsOk()) {
-    }
-
-    ~LightingProgressHub() {
-        if (ready) {
-            ProgressHub::Get().Shutdown();
-        }
-    }
-
-    // 상태 표시줄의 취소처럼 보이는 작업을 하나씩 취소한다. RequestCancelAllTopLevel은 뒤에
-    // 시작하는 작업도 취소한다.
-    bool CancelShownTasks() noexcept {
-        if (!ProgressHub::Get().Snapshot(snapshot, cursor)) {
-            return false;
-        }
-
-        bool cancelled = false;
-        for (const ProgressTaskView& task : snapshot.tasks) {
-            if (task.parent == NoProgressTask) {
-                cancelled = ProgressHub::Get().RequestCancel(task.id).IsOk() || cancelled;
-            }
-        }
-
-        return cancelled;
-    }
-
-    ProgressSnapshot snapshot;
-    uint64 cursor = 0;
-    bool ready;
-};
 
 } // namespace
 

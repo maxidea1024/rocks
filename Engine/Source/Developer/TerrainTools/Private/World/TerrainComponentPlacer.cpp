@@ -135,6 +135,14 @@ private:
                     return set;
                 }
 
+                if (auto set = region.SetIncludeInHlod(source.IncludesInHlod()); !set) {
+                    return set;
+                }
+
+                if (auto set = region.SetHlodLayer(source.HlodLayer()); !set) {
+                    return set;
+                }
+
                 if (auto set = region.SetSpatiallyLoaded(source.newRegionsSpatiallyLoaded); !set) {
                     return set;
                 }

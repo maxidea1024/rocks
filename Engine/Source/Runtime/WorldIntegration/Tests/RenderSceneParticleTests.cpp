@@ -37,6 +37,14 @@ constexpr AssetId ParticleTexture{Guid{0x5253505458000000ull, 23}};
 constexpr AssetId ThirdMaterial{Guid{0x5253504d41540000ull, 24}};
 constexpr AssetId SecondTexture{Guid{0x5253505458000000ull, 25}};
 
+// 묶음 하나로 행 자원을 바꾼다(머티리얼·텍스처 — 메시 칸 없음).
+Result<void> SetParticleGroup(RenderSceneSubsystem& scene, RenderPrimitiveId primitive,
+                              Span<const SceneMaterialRef> materials,
+                              Span<const AssetId> textures) noexcept {
+    const ParticleResourceGroup group{materials, textures, {}};
+    return scene.SetParticleResources(primitive, Span<const ParticleResourceGroup>(&group, 1));
+}
+
 render::RenderLocalBounds MakeBounds(double half) noexcept {
     render::RenderLocalBounds bounds;
     bounds.center = Vec3d(1.0, 2.0, 3.0);
@@ -78,8 +86,8 @@ public:
         }
 
         instance = scene->ParticleInstanceOf(primitive);
-        material = scene->ParticleMaterialOf(primitive, 0);
-        hasTexture = scene->FindParticleTexture(primitive, 0, texture);
+        material = scene->ParticleMaterialOf(primitive, 0, 0);
+        hasTexture = scene->FindParticleTexture(primitive, 0, ParticleTexture, texture);
         if (instance.slot.IsNull()) {
             return Result<void>::Success();
         }
@@ -115,10 +123,12 @@ public:
         const StringView message(event.message);
         constexpr StringComparison Exact = StringComparison::CaseSensitive;
         materialFailed += message.Contains("could not be used for the particles", Exact) ? 1 : 0;
+        meshEmpty += message.Contains("has no LODs to draw for the particles", Exact) ? 1 : 0;
         return Result<void>::Success();
     }
 
     uint32 materialFailed = 0;
+    uint32 meshEmpty = 0;
 };
 
 struct ParticleLogCapture {
@@ -168,7 +178,8 @@ TEST(WorldIntegration_RenderSceneParticle_AddCarriesRowValues) {
         (void)component.SetTranslucencySortDistanceOffset(-12.5f);
         component.SetRenderCustomDepth(true);
     }));
-    auto added = rig.scene->AddParticlePrimitive(host, MakeBounds(10.0));
+    auto added =
+        rig.scene->AddParticlePrimitive(host, MakeBounds(10.0), render::RenderOcclusionTest::Never);
     REQUIRE(added);
     REQUIRE(!added.Value().IsNull());
     CHECK(rig.scene->ParticleInstanceOf(added.Value()).slot.IsNull());
@@ -186,6 +197,7 @@ TEST(WorldIntegration_RenderSceneParticle_AddCarriesRowValues) {
     CHECK(desc.translucencySortPriority == 7);
     CHECK(desc.translucencySortDistanceOffset == -12.5f);
     CHECK(desc.customDepth.enabled);
+    CHECK(desc.occlusionTest == render::RenderOcclusionTest::Never);
     CHECK(desc.wireframeColor == Color(255, 255, 255, 255));
     // 정적 물체라도 입자에는 구운 조명이 없다.
     CHECK((desc.flags &
@@ -216,6 +228,8 @@ TEST(WorldIntegration_RenderSceneParticle_BoundsUpdates) {
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.adds.Size() == 1);
     CHECK(SameBounds(frame.packets[0].changes.adds[0].desc.localBounds, MakeBounds(2.0)));
+    CHECK(frame.packets[0].changes.adds[0].desc.occlusionTest ==
+          render::RenderOcclusionTest::Automatic);
     CHECK(frame.packets[0].changes.boundsUpdates.IsEmpty());
     const render::RenderInstanceId instance = frame.packets[0].changes.adds[0].id;
     REQUIRE(Accept(rig));
@@ -304,7 +318,7 @@ TEST(WorldIntegration_RenderSceneParticle_AddArguments) {
     auto detached = rig.scene->AddParticlePrimitive(host, MakeBounds(1.0));
     REQUIRE(detached);
     CHECK(detached.Value().IsNull());
-    CHECK(rig.scene->SetParticleResources(detached.Value(), {}, {}));
+    CHECK(SetParticleGroup(*rig.scene, detached.Value(), {}, {}));
 }
 
 // 묶음 머티리얼은 Ready가 되고 추가가 packet에 실려야 쓴다. 옛 목록은 새 목록 뒤의 packet이
@@ -322,8 +336,8 @@ TEST(WorldIntegration_RenderSceneParticle_MaterialResources) {
     rig.scene->SetParticleSource(&source);
 
     const SceneMaterialRef first[] = {SceneMaterialRef(MaterialAsset)};
-    REQUIRE(rig.scene->SetParticleResources(id, first, {}));
-    CHECK(rig.scene->ParticleMaterialOf(id, 0).state == ParticleResourceState::Pending);
+    REQUIRE(SetParticleGroup(*rig.scene, id, first, {}));
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 0).state == ParticleResourceState::Pending);
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     CHECK(source.material.state == ParticleResourceState::Pending);
@@ -336,15 +350,15 @@ TEST(WorldIntegration_RenderSceneParticle_MaterialResources) {
     REQUIRE(frame.packets[0].particles.batches.Size() == 1);
     CHECK(frame.packets[0].particles.batches[0].material == source.material.id);
     MaterialRenderInfo info;
-    CHECK(rig.scene->FindParticleMaterial(id, 0, info));
-    CHECK(!rig.scene->FindParticleMaterial(id, 1, info));
-    CHECK(rig.scene->ParticleMaterialOf(id, 1).state == ParticleResourceState::Pending);
+    CHECK(rig.scene->FindParticleMaterial(id, 0, 0, info));
+    CHECK(!rig.scene->FindParticleMaterial(id, 0, 1, info));
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 1).state == ParticleResourceState::Pending);
     REQUIRE(Accept(rig));
 
     // 바꾸는 동안 옛 머티리얼은 렌더 id를 지킨다.
     rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
     const SceneMaterialRef second[] = {SceneMaterialRef(SecondMaterial)};
-    REQUIRE(rig.scene->SetParticleResources(id, second, {}));
+    REQUIRE(SetParticleGroup(*rig.scene, id, second, {}));
     CHECK(!rig.connection->MaterialIdOf(MaterialAsset).IsNull());
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(false);
@@ -366,10 +380,10 @@ TEST(WorldIntegration_RenderSceneParticle_MaterialResources) {
     // 요청 실패도 Failed다. null 참조는 머티리얼 없음(Ready·null id)이다.
     rig.resources.missingMaterial = BrokenMaterial;
     const SceneMaterialRef broken[] = {SceneMaterialRef(BrokenMaterial), SceneMaterialRef()};
-    REQUIRE(rig.scene->SetParticleResources(id, broken, {}));
-    CHECK(rig.scene->ParticleMaterialOf(id, 0).state == ParticleResourceState::Failed);
-    CHECK(rig.scene->ParticleMaterialOf(id, 1).state == ParticleResourceState::Ready);
-    CHECK(rig.scene->ParticleMaterialOf(id, 1).id.IsNull());
+    REQUIRE(SetParticleGroup(*rig.scene, id, broken, {}));
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 0).state == ParticleResourceState::Failed);
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 1).state == ParticleResourceState::Ready);
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 1).id.IsNull());
 
     // 행을 지우면 사용을 놓는다.
     REQUIRE(rig.Frame(frame));
@@ -393,18 +407,23 @@ TEST(WorldIntegration_RenderSceneParticle_TexturesAndConnectionSwap) {
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     const SceneMaterialRef materials[] = {SceneMaterialRef(MaterialAsset)};
     const AssetId textures[] = {ParticleTexture};
-    REQUIRE(rig.scene->SetParticleResources(id, materials, textures));
+    REQUIRE(SetParticleGroup(*rig.scene, id, materials, textures));
     TextureRenderInfo info;
-    CHECK(!rig.scene->FindParticleTexture(id, 0, info));
+    CHECK(!rig.scene->FindParticleTexture(id, 0, ParticleTexture, info));
     rig.resources.Ensure(ParticleTexture).textureState = TextureRenderState::Ready;
-    CHECK(rig.scene->FindParticleTexture(id, 0, info));
+    CHECK(rig.scene->FindParticleTexture(id, 0, ParticleTexture, info));
     CHECK(info.state == TextureRenderState::Ready);
-    CHECK(!rig.scene->FindParticleTexture(id, 1, info));
+    // 묶음에 없는 텍스처·null·모르는 묶음은 거짓이다.
+    rig.resources.Ensure(SecondTexture).textureState = TextureRenderState::Ready;
+    CHECK(!rig.scene->FindParticleTexture(id, 0, SecondTexture, info));
+    CHECK(!rig.scene->FindParticleTexture(id, 0, AssetId(), info));
+    CHECK(!rig.scene->FindParticleTexture(id, 1, ParticleTexture, info));
+    rig.resources.Ensure(SecondTexture).textureState = TextureRenderState::Loading;
     CHECK(rig.resources.Ensure(ParticleTexture).users == 1);
 
     // 바꾼 옛 텍스처는 새 목록이 실린 packet이 받아들여진 다음 Prepare에서 놓는다.
     const AssetId nextTextures[] = {SecondTexture};
-    REQUIRE(rig.scene->SetParticleResources(id, materials, nextTextures));
+    REQUIRE(SetParticleGroup(*rig.scene, id, materials, nextTextures));
     CHECK(rig.resources.Ensure(ParticleTexture).users == 1);
     CHECK(rig.resources.Ensure(SecondTexture).users == 1);
     RenderSceneFrame frame;
@@ -426,8 +445,8 @@ TEST(WorldIntegration_RenderSceneParticle_TexturesAndConnectionSwap) {
     REQUIRE(Accept(rig));
     CHECK(rig.resources.Ensure(MaterialAsset).users == 0);
     CHECK(rig.resources.Ensure(SecondTexture).users == 0);
-    CHECK(rig.scene->ParticleMaterialOf(id, 0).state == ParticleResourceState::Pending);
-    CHECK(rig.scene->SetParticleResources(id, materials, textures).Error() == ErrorCode::NotFound);
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 0).state == ParticleResourceState::Pending);
+    CHECK(SetParticleGroup(*rig.scene, id, materials, textures).Error() == ErrorCode::NotFound);
 
     // 다른 연결에서 다시 만든 행의 사용은 그 연결에만 센다.
     FakeResources otherResources;
@@ -437,7 +456,7 @@ TEST(WorldIntegration_RenderSceneParticle_TexturesAndConnectionSwap) {
     auto again = rig.scene->AddParticlePrimitive(host, MakeBounds(1.0));
     REQUIRE(again);
     REQUIRE(!again.Value().IsNull());
-    REQUIRE(rig.scene->SetParticleResources(again.Value(), materials, textures));
+    REQUIRE(SetParticleGroup(*rig.scene, again.Value(), materials, textures));
     CHECK(otherResources.Ensure(ParticleTexture).users == 1);
     // 입자 행은 텍스처 크기를 재지 않는 사용자 하나다(연결은 그 밖에 상주 사용자 하나를 더 잡는다).
     CHECK(otherResources.Ensure(MaterialAsset).unmeasuredUsers == 1);
@@ -475,7 +494,7 @@ TEST(WorldIntegration_RenderSceneParticle_PendingSwapKeepsOldMaterial) {
     rig.scene->SetParticleSource(&source);
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     const SceneMaterialRef first[] = {SceneMaterialRef(MaterialAsset)};
-    REQUIRE(rig.scene->SetParticleResources(id, first, {}));
+    REQUIRE(SetParticleGroup(*rig.scene, id, first, {}));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     REQUIRE(Accept(rig));
@@ -483,13 +502,13 @@ TEST(WorldIntegration_RenderSceneParticle_PendingSwapKeepsOldMaterial) {
     REQUIRE(!oldId.IsNull());
 
     const SceneMaterialRef third[] = {SceneMaterialRef(ThirdMaterial)};
-    REQUIRE(rig.scene->SetParticleResources(id, third, {}));
+    REQUIRE(SetParticleGroup(*rig.scene, id, third, {}));
     for (int frameIndex = 0; frameIndex < 2; ++frameIndex) {
         REQUIRE(rig.Frame(frame));
         CHECK(source.material.state == ParticleResourceState::Ready);
         CHECK(source.material.id == oldId);
         MaterialRenderInfo info;
-        CHECK(rig.scene->FindParticleMaterial(id, 0, info));
+        CHECK(rig.scene->FindParticleMaterial(id, 0, 0, info));
         REQUIRE(Accept(rig));
         CHECK(rig.resources.Ensure(MaterialAsset).unmeasuredUsers == 1);
     }
@@ -505,7 +524,7 @@ TEST(WorldIntegration_RenderSceneParticle_PendingSwapKeepsOldMaterial) {
 
     // 실패는 기본 머티리얼(null id)과 Warning 한 번이다. 바꾸기 전 머티리얼도 그때 놓는다.
     const SceneMaterialRef second[] = {SceneMaterialRef(SecondMaterial)};
-    REQUIRE(rig.scene->SetParticleResources(id, second, {}));
+    REQUIRE(SetParticleGroup(*rig.scene, id, second, {}));
     rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Failed;
     for (int frameIndex = 0; frameIndex < 3; ++frameIndex) {
         REQUIRE(rig.Frame(frame));
@@ -668,6 +687,171 @@ TEST(WorldIntegration_RenderSceneParticle_WantsRenderScenePrimitive) {
     CHECK(wants());
     REQUIRE(rig.scene->AttachConnection(nullptr));
     CHECK(!wants());
+}
+
+// PU7e2(Plume 10.21.3절, PUR25): 행 자원은 렌더러별 묶음이다. 한 묶음의 칸 수가 바뀌어도 다른
+// 묶음의 칸 번호·답은 그대로이고, 바꾼 묶음은 새 칸이 다 정해질 때까지 옛 묶음을 답한다(머티리얼과
+// 메시가 섞여도 한 묶음으로). 메시 칸은 추가가 packet에 실려야 Ready이고, 빈 키는 Ready·null id다.
+// Empty 메시는 Failed와 Warning 한 번(캐시 항목마다)이다. 묶음을 줄이면 옛 사용을 놓는다.
+TEST(WorldIntegration_RenderSceneParticle_ResourceGroups) {
+    ParticleLogCapture capture;
+    REQUIRE(capture.ready);
+    SceneRig rig;
+    REQUIRE((rig.Begin() && Prime(rig)));
+    const ObjectHandle host = AddHost(rig);
+    auto added = rig.scene->AddParticlePrimitive(host, MakeBounds(1.0));
+    REQUIRE(added);
+    const RenderPrimitiveId id = added.Value();
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(SecondMaterial).state = MaterialRenderState::Ready;
+    const SceneMaterialRef sprite[] = {SceneMaterialRef(MaterialAsset)};
+    const SceneMaterialRef meshMaterials[] = {SceneMaterialRef(SecondMaterial)};
+    const ParticleMeshKey meshes[] = {{MeshAsset, 0, nullptr}};
+    const ParticleResourceGroup first[] = {{sprite, {}, {}}, {meshMaterials, {}, meshes}, {}};
+    REQUIRE(rig.scene->SetParticleResources(id, first));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    const ParticleMaterialState spriteMaterial = rig.scene->ParticleMaterialOf(id, 0, 0);
+    CHECK(spriteMaterial.state == ParticleResourceState::Ready);
+    CHECK(!spriteMaterial.id.IsNull());
+    ParticleMeshView view;
+    CHECK(rig.scene->ParticleMeshOf(id, 1, 0, view) == ParticleResourceState::Ready);
+    CHECK(!view.id.IsNull());
+    CHECK(view.info.desc != nullptr);
+    CHECK(rig.scene->ParticleGroupOf(id, 1).state == ParticleResourceState::Ready);
+    CHECK(!rig.scene->ParticleGroupOf(id, 1).showsPrevious);
+    // 빈 묶음은 Ready이고, 모르는 묶음·칸은 Pending이다.
+    CHECK(rig.scene->ParticleGroupOf(id, 2).state == ParticleResourceState::Ready);
+    CHECK(rig.scene->ParticleGroupOf(id, 3).state == ParticleResourceState::Pending);
+    CHECK(rig.scene->ParticleMeshOf(id, 1, 1, view) == ParticleResourceState::Pending);
+    CHECK(rig.scene->ParticleMaterialOf(id, 2, 0).state == ParticleResourceState::Pending);
+    CHECK(rig.resources.Ensure(MeshAsset).users == 1);
+
+    // 묶음 1을 바꾼다(새 머티리얼은 아직 준비 중, 메시 칸 둘 — 다른 LOD 하나와 빈 키): 묶음 0은
+    // 같은 답, 묶음 1은 옛 묶음(SecondMaterial·LOD 0)을 답한다.
+    const SceneMaterialRef thirdMaterials[] = {SceneMaterialRef(ThirdMaterial)};
+    const ParticleMeshKey twoMeshes[] = {{MeshAsset, 1, nullptr}, {}};
+    const ParticleResourceGroup second[] = {{sprite, {}, {}}, {thirdMaterials, {}, twoMeshes}};
+    REQUIRE(rig.scene->SetParticleResources(id, second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.scene->ParticleMaterialOf(id, 0, 0).id == spriteMaterial.id);
+    CHECK(!rig.scene->ParticleGroupOf(id, 0).showsPrevious);
+    const ParticleGroupState swapping = rig.scene->ParticleGroupOf(id, 1);
+    CHECK(swapping.showsPrevious);
+    CHECK(swapping.state == ParticleResourceState::Ready);
+    CHECK(rig.scene->ParticleMaterialOf(id, 1, 0).id ==
+          rig.connection->MaterialIdOf(SecondMaterial));
+    CHECK(rig.scene->ParticleMeshOf(id, 1, 0, view) == ParticleResourceState::Ready);
+    // 옛 묶음은 메시 칸이 하나뿐이다.
+    CHECK(rig.scene->ParticleMeshOf(id, 1, 1, view) == ParticleResourceState::Pending);
+    REQUIRE(Accept(rig));
+    // 옛 묶음이 LOD 0 사용을 쥔 채 새 묶음이 LOD 1을 잡았다(캐시 항목 둘).
+    CHECK(rig.resources.Ensure(SecondMaterial).unmeasuredUsers == 1);
+    CHECK(rig.resources.Ensure(MeshAsset).users == 2);
+
+    // 새 머티리얼이 준비되면 새 묶음을 답하고, 받아들여진 packet 뒤에 옛 묶음을 놓는다.
+    rig.resources.Ensure(ThirdMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    CHECK(!rig.scene->ParticleGroupOf(id, 1).showsPrevious);
+    CHECK(rig.scene->ParticleMaterialOf(id, 1, 0).id ==
+          rig.connection->MaterialIdOf(ThirdMaterial));
+    CHECK(rig.scene->ParticleMeshOf(id, 1, 1, view) == ParticleResourceState::Ready);
+    CHECK(view.id.IsNull());
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    CHECK(rig.resources.Ensure(SecondMaterial).users == 0);
+    CHECK(rig.resources.Ensure(MeshAsset).users == 1);
+
+    // Empty 메시는 Failed와 Warning 한 번이다(같은 캐시 항목을 쓰는 다른 행도 겹쳐 알리지 않는다).
+    rig.resources.meshEmpty = true;
+    const ParticleMeshKey emptyMeshes[] = {{MeshAsset, 2, nullptr}};
+    const ParticleResourceGroup empty[] = {{{}, {}, emptyMeshes}};
+    REQUIRE(rig.scene->SetParticleResources(id, empty));
+    auto other = rig.scene->AddParticlePrimitive(AddHost(rig), MakeBounds(1.0));
+    REQUIRE(other);
+    REQUIRE(rig.scene->SetParticleResources(other.Value(), empty));
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.scene->ParticleMeshOf(id, 0, 0, view) == ParticleResourceState::Failed);
+    CHECK(rig.scene->ParticleMeshOf(other.Value(), 0, 0, view) == ParticleResourceState::Failed);
+    CHECK(rig.scene->ParticleGroupOf(id, 0).state == ParticleResourceState::Failed);
+    REQUIRE(Accept(rig));
+    CHECK(capture.Pumped().meshEmpty == 1);
+
+    // 묶음을 비우면 남은 사용을 받아들여진 packet 뒤에 놓는다.
+    REQUIRE(rig.scene->SetParticleResources(id, {}));
+    REQUIRE(rig.scene->SetParticleResources(other.Value(), {}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    CHECK(rig.resources.Ensure(MaterialAsset).users == 0);
+    CHECK(rig.resources.Ensure(ThirdMaterial).users == 0);
+    CHECK(rig.resources.Ensure(MeshAsset).users == 0);
+
+    // 메시 칸을 쓰는 행을 지우면 그 사용도 받아들여진 packet 뒤에 놓는다.
+    rig.resources.meshEmpty = false;
+    auto held = rig.scene->AddParticlePrimitive(AddHost(rig), MakeBounds(1.0));
+    REQUIRE(held);
+    const ParticleResourceGroup heldGroups[] = {{{}, {}, meshes}};
+    REQUIRE(rig.scene->SetParticleResources(held.Value(), heldGroups));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    CHECK(rig.scene->ParticleMeshOf(held.Value(), 0, 0, view) == ParticleResourceState::Ready);
+    CHECK(rig.resources.Ensure(MeshAsset).users == 1);
+    rig.scene->RemovePrimitive(held.Value());
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    CHECK(rig.resources.Ensure(MeshAsset).users == 0);
+    rig.scene->RemovePrimitive(id);
+    rig.scene->RemovePrimitive(other.Value());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+}
+
+// 옛 묶음을 보여 주는 동안 텍스처는 옛 칸에서 에셋으로 찾는다: 새 묶음의 텍스처 수가 달라도 다른
+// 텍스처를 답하지 않고, 새 묶음으로 넘어가면 빠진 텍스처는 더 답하지 않는다(10.21.3절).
+TEST(WorldIntegration_RenderSceneParticle_SwapFindsTexturesByAsset) {
+    SceneRig rig;
+    REQUIRE((rig.Begin() && Prime(rig)));
+    auto added = rig.scene->AddParticlePrimitive(AddHost(rig), MakeBounds(1.0));
+    REQUIRE(added);
+    const RenderPrimitiveId id = added.Value();
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    rig.resources.Ensure(ParticleTexture).textureState = TextureRenderState::Ready;
+    rig.resources.Ensure(SecondTexture).textureState = TextureRenderState::Ready;
+    const SceneMaterialRef first[] = {SceneMaterialRef(MaterialAsset)};
+    const AssetId both[] = {ParticleTexture, SecondTexture};
+    REQUIRE(SetParticleGroup(*rig.scene, id, first, both));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(Accept(rig));
+    TextureRenderInfo info;
+    CHECK(rig.scene->FindParticleTexture(id, 0, ParticleTexture, info));
+    CHECK(rig.scene->FindParticleTexture(id, 0, SecondTexture, info));
+
+    // 새 묶음은 머티리얼이 준비 중이고 텍스처가 SecondTexture 하나다(칸 0이 옛 묶음과 다르다).
+    const SceneMaterialRef next[] = {SceneMaterialRef(ThirdMaterial)};
+    const AssetId one[] = {SecondTexture};
+    REQUIRE(SetParticleGroup(*rig.scene, id, next, one));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(rig.scene->ParticleGroupOf(id, 0).showsPrevious);
+    CHECK(rig.scene->FindParticleTexture(id, 0, ParticleTexture, info));
+    CHECK(rig.scene->FindParticleTexture(id, 0, SecondTexture, info));
+    REQUIRE(Accept(rig));
+
+    rig.resources.Ensure(ThirdMaterial).state = MaterialRenderState::Ready;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(!rig.scene->ParticleGroupOf(id, 0).showsPrevious);
+    CHECK(!rig.scene->FindParticleTexture(id, 0, ParticleTexture, info));
+    CHECK(rig.scene->FindParticleTexture(id, 0, SecondTexture, info));
+    REQUIRE(Accept(rig));
+    rig.scene->RemovePrimitive(id);
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
 }
 
 } // namespace render_scene_particle_tests_file

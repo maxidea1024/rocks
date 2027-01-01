@@ -10,7 +10,7 @@
    - `Placement` 행의 `entity` 집합 = 본문 배치 기록의 instanceGuid 집합.
    - `LevelAsset::streaming` = 본문 `WorldSettings::streaming.enabled`.
    - 본문에 있는 Actor 사이 강한·weak 참조는 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
-   - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다.
+   - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다. 없으면 저장할 때 그 노드를 찾지 못해 편집기가 지켜 둔 참조다([Prefab 16.45.16절](../Prefab/38-Pf10Stages.ko.md)). 다시 저장해도 같으므로 오류가 아니라 Warning `UnresolvedEntityReference`다 — 레벨마다 한 줄이고 수와 첫 Actor를 적는다.
    - 인스턴스 Guid를 읽는 hook이 없거나 Guid가 빈 배치 원소는 행이 없고 주 본문에 남는다.
    - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다 — 레벨마다 한 줄이고 수와 첫 배치(인스턴스와 에셋 — 진단의 `related`도 그 에셋)를 적는다. 배치 쿠커의 `LevelPlacementCooker::FindStalePlacement`가 답한다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
 3. 배치는 묶음·셀 규칙에서 Actor와 같게 다룬다.
@@ -40,7 +40,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 ## 3.4 격자 고르기와 다른 기능의 격자
 
 - Actor의 `runtimeGrid`가 격자를 고른다(2.3절). 지형 region은 지형이 정한 격자 이름을 `runtimeGrid`로 적는다(지형 격자 크기는 region 크기 — Terrain 9장, 셀 크기와 따로). 지형이 자기 격자를 쓰려면 맵 `additionalGrids`에 그 이름이 있어야 한다(없으면 기본 격자 + Warning — 2.3절).
-- HLOD 격자(UE HLOD partition)는 CR36이 더한다. 지금 셀 표의 `hlod`는 늘 거짓이다.
+- HLOD 격자(UE HLOD partition)의 셀은 보통 셀 뒤에 잇는다([HLOD](../Hlod/README.ko.md) 5장). 보통 셀의 번호와 내용은 HLOD가 있어도 그대로다.
 
 ## 3.5 항상 로드
 
@@ -54,8 +54,9 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 
 | 필드 | 형 | 뜻 |
 | --- | --- | --- |
-| `streamingCells` | `Array<StreamingCellRecord>` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적) |
+| `streamingCells` | `StreamingCellTable` | 셀 표(열쇠 순 — 3.3절 열쇠 비교, 결정적). 저장하는 모양은 3.12절이고, 셀 하나는 `ReadStreamingCell`이 `StreamingCellRecord`로 꺼낸다 |
 | `streamingLayerTypes` | `Array<WorldLayerType>` | `WorldStreamingSettings::layers`와 같은 순서의 층 종류. 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다. 색인에 없는 층은 `Editor`다 |
+| `hlodStreamingGrids` | `Array<StreamingGrid>` | HLOD 셀의 격자. 셀의 `grid`가 설정의 격자 수 + i면 이 표의 i다(HLOD 5.3절) |
 
 기존 본문 필드(`body`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount`·`assetReferences`·`softReferences`·`entityLevels`·`componentData`·`navigationData`·`lightingData`)는 **주 본문**의 것이다.
 
@@ -72,7 +73,8 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `cellMin`·`cellMax`·`contentMin`·`contentMax` | `Vec3d` | 3.3절 칸 상자와 내용 상자(cm). 스트리밍 판정은 내용 상자를 쓴다 |
 | `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
 | `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
-| `hlod` | `bool` | 늘 거짓(CR36 자리) |
+| `hlod` | `bool` | 내려간 먼 셀을 대신 그리는 셀인지다 |
+| `hlodSources` | `Array<HlodCellSource>` | 든 `HlodActor`마다의 소스 셀 번호(entity 순, HLOD 5.3절) |
 | `body`·`bodyCodec`·`bodyRawBytes`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount` | 주 본문과 같은 형 | 셀 본문(레벨 본문 인코딩 그대로 — 셀 Actor만) |
 | `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
@@ -92,7 +94,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 4. `entityLevels`(SoftEntityId가 가리키는 레벨 — Prefab 14.8절)는 주 Level 것 그대로다(셀은 같은 레벨 에셋의 일부다 — 4.8절).
 5. navigation 자료는 셀에 나눠 싣는다(3.11절). 구운 조명도 셀에 나눠 싣고 `lightingData`는 비운다. 조명 자료 패키지는 함께 쿠킹하지 않고 그 텍스처만 대상이다(Ignis 14.17.4절 IG13b). 유도 키에 조명 자료의 id와 콘텐츠 해시를 넣는다.
 6. 쿠킹 키: 본문·기술자 표·WorldSettings 값은 이미 패키지 콘텐츠 해시에 든다. 처리기 버전 Guid를 올린다(출력 모양이 바뀜). 층 에셋은 Soft 의존이라 콘텐츠 해시에 들지 않는데 셀 나누기는 층의 종류(`layerType`)를 읽는다. 그래서 레벨 처리기의 유도 키에 저장한 의존 가운데 지금 색인에 있는 `WorldLayerAsset`의 수와 층마다 (id, 색인의 패키지 지문)을 쓴다. 층을 고치면 지문이, 지우면 수가 바뀌어 레벨을 다시 쿠킹한다. 저장할 때 없던 층은 의존 표에 없으므로, 나중에 만들면 레벨을 다시 저장해야 한다.
-7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(`Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
+7. 상한: `streamingDescriptors`·`streamingCells`·`componentData`(레벨과 셀)는 원소 1,048,576개까지다(셀 표는 셀과 데이터 행 배열의 상한이다 — `Level::actors`·`MaxLevelObjects`와 같다). 배열 필드의 기본 상한 65,536이면 그보다 Actor가 많은 레벨을 저장하지 못한다.
 
 셀 본문의 로드 검증: 지금 쿠킹 로드 검증(`CheckLevelActors`)은 모든 `Level`에 WorldSettings 하나를 요구한다. 셀 본문용 검증 지점 `LevelCheckPoint::CookedCell`을 더해 WorldSettings 0개·레벨 스크립트 0개를 요구한다(하나라도 있으면 진단 `DuplicateWorldSettings`·`DuplicateLevelScript` — 주 본문에 이미 있다 — 이고 로드는 `CorruptData`). 쿠킹도 셀 본문을 쓰기 전에 같은 검증을 돌린다. 편입 쪽은 주가 아닌 `Level`의 WorldSettings 0개를 이미 받는다.
 
@@ -158,9 +160,11 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 | `StreamingDescriptorsStale` | 오류(CorruptData) | 기술자 표와 본문이 다름 — 다시 저장 |
 | `StreamingClusterFixed` | Warning | 묶음 어긋남 고침(3.2절 2) |
 | `StreamingPlacementStale` | Warning | 배치의 prefab이 레벨 저장 뒤 바뀜(3.1절 2) |
+| `UnresolvedEntityReference` | Warning | 저장할 때 prefab 노드를 찾지 못한 참조가 있음(3.1절 2) |
 | `StreamingUnknownGrid` | Warning | 없는 격자 이름(격자마다 한 번) |
 | `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
 | `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |
+| `HlodOutOfDate` | Warning(쿠킹 설정 `failOnStaleHlod`면 오류) | HLOD를 구운 뒤 레벨이 바뀜 — 다시 굽는다([HLOD](../Hlod/README.ko.md) 5.4절) |
 | `UnsupportedCycle` | 오류(InvalidArgument) | 굽기 순환 |
 | `StaleIndexTags` | Warning | 본문의 노드가 선언한 파생 에셋이 저장 태그에 없음 — 그 노드가 있는 레벨을 다시 저장(3.6절 1). 구운 레벨이 있으면 로그가 그 id도 적는다 |
 | `NeverCookReferenced` | 오류(InvalidArgument) | 쿠킹에서 뺀 레벨을 굽는 인스턴스(3.6절 1) |
@@ -203,3 +207,81 @@ Actor는 아니지만 자리가 있어 셀에 나눠 실을 자료다. 첫 사�
 5. 상자가 유효하지 않거나 격자에 놓을 수 없으면 issue(`InvalidRegion`·`RegionOutOfRange`)를 남기고 `InvalidArgument`다. issue는 행 번호(`row`)가 아니라 새 칸 `region`에 자료 번호를 적는다. 진단을 만드는 쪽은 기술자 행을 읽기 전에 이 둘을 가른다.
 6. 자료의 byte는 공간 자료를 넣은 기능이 셀마다 만들어 `StreamingCellRecord`의 자기 칸에 둔다. 셀 나누기는 내용을 모른다.
 7. 넣는 기능은 둘이다: navigation 묶음(NV9)과 볼륨 라이트맵 벽돌(Ignis IG13e). 레벨 쿠킹이 이 순서로 한 입력에 잇고, 번호의 구간은 `LevelStreamingSplitState`(`NavigationRegions`·`VolumeRegions`)가 가른다. 기능은 `StreamingCellPlan::regions`를 바로 읽지 않는다.
+
+## 3.12 셀 표의 저장 모양(WS9, 코드 작성 — 빌드와 재현 확인 전)
+
+쿠킹한 레벨의 셀 표는 에셋 패키지의 그래프에 든다. 그 그래프의 한도는 레벨 본문의 한도보다 작아서, 셀이 많은 맵은 쿠킹에 실패한다. 셀의 뜻(3.6절)은 그대로 두고 저장하는 모양만 바꾼다.
+
+### 3.12.1 문제
+
+`StreamingCellRecord`는 struct 배열의 원소라 태그형 Record로 저장된다. 기본값도 적으므로 빈 목록만 든 셀도 필드를 59개 쓴다. 자기 칸 35개, `Vec3d` 넷의 12개, `BulkDataRef` 넷의 12개다. 여기에 타입 행마다 3개, subobject 행마다 3개, componentData 행마다 11개가 더해진다.
+
+| 패키지 한도 | 값 | 걸리는 셀 수(계산) |
+| --- | --- | --- |
+| 그래프 필드 누계(`ObjectGraphLimits::maxTotalFields`) | 1,048,576 | 타입 4종인 셀(71개)이면 약 14,700 |
+| 섹션 하나의 byte(`PackageMaxSectionBytes`) | 64 MiB | 같은 셀(에셋 6, Soft 참조 2)이 약 3.4 KB라 약 19,500 |
+| 그래프 배열 원소 누계(`maxTotalElements`) | 4,194,304 | 셀마다 목록 원소 200개일 때 약 20,900 |
+
+128 m 셀로 16 km 사방을 덮는 맵은 보통 셀 15,625개이고 HLOD 셀을 더하면 약 20,800개다(HLOD 설계의 요청 R11). 위 값은 코드로 계산한 것이다. 시험 `StreamingCellTable_LargeMapRoundTrip`이 실제로 실패하는 것을 먼저 확인하고 이 표를 잰 값으로 고친다.
+
+### 3.12.2 견준 안
+
+| 안 | 내용 | 판단 |
+| --- | --- | --- |
+| A. 한도 올리기 | 패키지 그래프의 필드 한도를 키운다 | 쓰지 않는다. 필드 한도를 풀어도 약 19,500개에서 섹션 64 MiB에 걸린다. 모든 에셋의 한도도 느슨해진다 |
+| B. 셀 표를 bulk에 두기 | 레벨 본문처럼 따로 인코딩한 byte를 bulk 하나에 넣고 본문 한도로 읽는다(R11이 적은 안) | 쓰지 않는다. 패키지 저장기는 필드를 돌며 bulk 번호를 새로 매기고 Soft 의존을 모은다. bulk byte 안의 `BulkDataRef`와 `SoftObjectRef`는 보지 못하므로 둘은 어차피 그래프에 남겨야 한다. 읽을 때 푸는 단계도 새로 생긴다 |
+| C. 셀 표를 평평한 배열로 펴기 | 숫자는 `Packed` struct 배열로, 목록은 모든 셀의 것을 이은 배열과 구간으로 저장한다 | **고른다.** 새 형식이나 읽기 단계가 없고 이미 있는 저장 방식([숫자 struct 배열](../PackedStructArray.ko.md))만 쓴다. 셀 수에 따라 느는 필드는 `BulkDataRef`뿐이다 |
+
+UE는 셀의 내용을 셀마다 만든 패키지에 두고 맵 쪽에는 셀 목록만 둔다(`WorldPartitionRuntimeLevelStreamingCell.h`, `WorldPartitionRuntimeSpatialHash.h`의 `GridCells`). Rocks는 레벨 하나가 쿠킹 패키지 하나라는 결정(WSD3)을 지킨다.
+
+### 3.12.3 모양
+
+`LevelAsset::streamingCells`의 형을 `StreamingCellTable`(`ROCKS_STRUCT`)로 바꾼다.
+
+| 칸 | 형 | 내용 |
+| --- | --- | --- |
+| `cells` | `Array<StreamingCellRow>`, `Packed` | 셀의 숫자 칸 전부, bulk 번호 넷, 목록마다의 시작과 수. 순서는 지금과 같다 |
+| `names` | `Array<String>` | 셀 이름(셀과 같은 수) |
+| `layers` | `Array<uint16>` | 셀의 층 번호를 이은 것 |
+| `types`, `subobjects` | `Array<WorldBodyType>`, `Array<WorldBodySubobject>` | 모든 셀 본문의 타입 행과 subobject 행. 같은 행은 하나만 둔다 |
+| `typeIndices`, `subobjectIndices` | `Array<uint32>` | 셀마다 쓰는 행의 번호(셀 안 순서 그대로) |
+| `assets` | `Array<SoftObjectRef<>>` | 셀의 `assets`, `softReferences`, `lightingTextures`가 가리키는 값. 같은 값은 하나만 둔다 |
+| `assetIndices`, `softIndices`, `textureIndices` | `Array<uint32>` | 셀마다의 `assets` 번호 |
+| `bulks` | `Array<BulkDataRef>` | 비지 않은 bulk 참조. 셀마다 본문, componentData 행, navigation, 조명, 벽돌 순으로 넣는다 |
+| `dataRows` | `Array<StreamingCellDataRow>`, `Packed` | componentData 행의 숫자 칸(`codec`, `rawBytes`, bulk 번호, 타입 번호) |
+| `dataEntities`, `dataTypes`, `dataHashes`, `dataSubPaths` | `Array<Guid>`, `Array<Guid>`, `Array<ContentHash>`, `Array<String>` | 행의 나머지 칸. `dataTypes`는 같은 타입을 하나만 둔다 |
+| `hlodActors`, `hlodSourceCells` | `Array<Guid>`, `Array<uint32>` | HLOD 셀의 `hlodSources`(HlodActor의 entity와 소스 셀 번호). 같은 수다 |
+
+규칙:
+
+1. 번호는 0부터이고 "없음"은 `uint32` 최댓값이다. bulk 번호는 `bulks`의 자리다. 패키지 안 번호(`bulkId`)를 숫자로 옮겨 적지 않는다. 저장기가 다시 매기기 때문이다. `bulks`를 셀 순으로 넣으므로 한 셀의 번호는 지금처럼 이어진다.
+2. 중복을 없애는 배열의 순서는 처음 나온 순이다. 같은 입력이면 같은 byte다.
+3. 구간은 셀 순서대로 빈틈없이 잇는다. 시작은 앞 셀의 끝과 같다.
+4. `StreamingCellRecord`는 리플렉션 없는 보통 struct로 남는다. 쿠킹 단계들이 셀을 만드는 값이고 저장하지 않는다. 쿠킹은 지금처럼 `Array<StreamingCellRecord>`를 채우고, 콘텐츠 해시와 모든 단계가 끝난 뒤 `LevelAsset`과 맞바꾸기 직전에 `BuildStreamingCellTable`로 바꾼다. 편집 Tryout의 공급자도 그대로 쓴다. componentData 행의 `head`는 쿠킹 행에서 늘 비므로 싣지 않고, 비어 있지 않으면 `InvalidArgument`다.
+5. 읽는 쪽은 `ReadStreamingCell(table, index, record)`로 셀 하나를 꺼낸다. 로더의 셀 읽기, 조명, 시험이 이것을 쓴다. 로더는 셀 하나를 한 번만 꺼내 본문과 조명에 넘긴다. 셀 목록을 만드는 쪽은 `StreamingCellRow`와 이름, 층만 본다. `MakeStreamingCellInfo`는 Record를 받는 것(Tryout)과 표의 행을 받는 것 둘이다.
+6. 상한은 배열마다 적는다. 셀과 componentData 행은 1,048,576개다(3.6절 규칙 7). 나머지 배열도 기본값 65,536으로 남기지 않고 `MaxArrayElements`를 적는다. 실제로는 원소 누계가 먼저 막는다.
+7. 저장 모양이 바뀌므로 레벨 쿠킹 처리기의 버전을 올린다. 쿠킹 키에는 네이티브 타입 전체의 해시가 들어가므로(`CookKeys.cpp`의 `HashTypeTable`) 레벨만이 아니라 모든 쿠킹 패키지가 한 번 다시 만들어진다. 네이티브 타입을 바꾸는 다른 변경과 같은 묶음에 넣는다.
+8. HLOD 셀의 소스 목록은 `hlodActors`, `hlodSourceCells`와 행의 구간 `hlodSources`로 싣는다. `Guid`는 `Packed`에 넣을 수 없어 행에 두지 않는다. 셀 목록을 만드는 쪽은 `ReadStreamingCellSources`로 이 목록만 꺼낸다.
+
+검사: `CheckStreamingCellTable`이 배열 길이의 짝, 구간(규칙 3), 모든 번호의 범위, `bulks`의 빈 값과 아무 행도 쓰지 않는 항목, 시작과 수의 합이 넘치는지를 본다. 어긋나면 `CorruptData`이고 Error 로그에 처음 어긋난 셀과 칸을 적는다. 주 레벨을 읽을 때 한 번 돌리고, 셀을 꺼낼 때는 그 셀의 범위만 다시 본다.
+
+남는 한도(코드의 Record 머리 44, 필드 머리 28 byte로 계산한 값):
+
+| 셀 구성 | 20,800개의 byte: 지금 | 새 모양 |
+| --- | --- | --- |
+| 타입 4, 에셋 6, Soft 참조 2, bulk 1 | 68 MiB | 약 10 MiB |
+| 타입 10, subobject 15, 에셋 40, Soft 참조 5, 행 4, bulk 4 | 211 MiB | 약 46 MiB |
+
+- 무거운 쪽 구성에서는 행이 셀마다 약 7개를 넘으면 64 MiB에 걸린다. 행을 내는 쿠커는 지형과 스플라인 메시 충돌이다.
+- 그래프 배열 원소 누계는 줄지 않는다. 목록 원소가 셀마다 200개면 약 20,000셀이 끝이다.
+- 레벨 하나의 의존 대상은 65,536개까지다(`CookedManifestMaxDependencies`). 서로 다른 대상의 수라 이 설계로 늘지 않는다.
+- 행의 byte를 셀마다 bulk 하나로 이으면 `bulks`가 셀마다 다섯 이하로 묶여 여유가 더 생긴다. 로더의 행 읽기가 바뀌고 지금 목표(16 km)에는 필요하지 않아 하지 않는다. 행이 셀마다 7개를 넘는 맵이 나오면 그때 한다.
+
+### 3.12.4 시험
+
+- `StreamingCellTable_LargeMapRoundTrip`: 셀 20,800개(타입 4, 에셋 6, Soft 참조 2)를 쓰고 읽어 값이 같다. 고치기 전에는 `CapacityExceeded`로 실패한다.
+- `StreamingCellTable_HeavyCellsRoundTrip`: 위 표의 무거운 구성으로 셀 20,800개를 쓰고 읽는다.
+- 표 만들기와 꺼내기: 빈 표, 모든 칸이 찬 셀, 빈 목록, 셀끼리 같은 타입과 에셋, componentData 행, 결정성(두 번 만들면 같은 byte).
+- 검사: 길이의 짝, 구간의 틈과 겹침, 번호마다의 범위 밖을 하나씩 어긋내 `CorruptData`.
+- 의존: 셀만 쓰는 에셋이 패키지의 Soft 의존으로 남는다(3.6절 규칙 1).
+- 지금 있는 셀 쿠킹·읽기·조명·navigation 시험은 뜻을 바꾸지 않고 통과한다.

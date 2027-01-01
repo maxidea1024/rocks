@@ -199,7 +199,7 @@ float TranslucencyVolumeSeparateShadowFactors(uint lightIndex, ForwardLight ligh
 float TranslucencyVolumeVirtualShadow(ForwardLight light, float3 P) {
 #if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
     return ForwardVirtualShadowTerms(light, P, float3(0.0, 0.0, 0.0), 0.0, ShadowNoSubsurfaceDensity,
-                                     (ForwardProfileTransmission)0, false)
+                                     (ForwardProfileTransmission)0, false, false)
         .x;
 #else
     return 1.0;

@@ -5,7 +5,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssets/StreamingCellRecord.h>
 #include <World/WorldTypes.h>
 #include <WorldBody/WorldBody.h>
 
@@ -22,10 +21,8 @@ LevelLoaderLighting::LevelLoaderLighting(Allocator& allocator) noexcept
       decoded_(allocator) {
 }
 
-Result<void> LevelLoaderLighting::Open(AssetId asset, const LevelAsset& level,
-                                       int32 cell) noexcept {
-    const StreamingCellRecord* record =
-        cell == NoStreamingCell ? nullptr : &level.streamingCells[static_cast<usize>(cell)];
+Result<void> LevelLoaderLighting::Open(AssetId asset, const LevelAsset& level, int32 cell,
+                                       const StreamingCellRecord* record) noexcept {
     const BulkDataRef& part = record != nullptr ? record->lightingPart : level.lightingPart;
     if (part.IsEmpty()) {
         return Result<void>::Success();

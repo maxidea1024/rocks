@@ -4,6 +4,7 @@
 
 #include "NavCrowdManager.h"
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
@@ -11,6 +12,7 @@
 #include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -504,6 +506,16 @@ void NavigationWorldSubsystem::DropNavigation() noexcept {
     if (dynamic_) {
         StopFollowingChanges();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (editor_) {
+        editor_->ForgetBuild();
+        // 편입하는 중이면 저장본을 아직 쓰지 않았다.
+        if (editor_->storedLevel.IsNull()) {
+            editor_->Forget();
+        }
+    }
+#endif
 
     for (NavMesh& navMesh : navMeshes_) {
         navMesh = NavMesh();

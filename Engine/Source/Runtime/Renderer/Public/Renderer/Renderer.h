@@ -328,8 +328,9 @@ struct ShadowViewBatches {
 inline constexpr uint32 MaxPolyteShadowViews = 2048;
 
 // 변환이 그대로여도 프레임마다 그림자가 달라질 수 있는 물체인가다: skinned 인스턴스와 입자, 켜진
-// WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스
-// 묶음(DependsOnViewDistance — 55.5절). row는 살아 있는 행이다.
+// WPO 머티리얼 section이 있는 행(RenderScene::WorldOffsetActive), 화소의 모양이 달라지는
+// 행(RenderScene::AnimatesPixelShape), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
+// 55.5절). row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept;
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
@@ -1168,6 +1169,12 @@ public:
     // 찍을 지형 카드가 없거나, 블록까지 넣으면 자료 상한을 넘으면 NoRadiaTerrainLodBlock이다.
     uint32 TerrainCardLodBlock() const noexcept {
         return terrainCardLodBlock_;
+    }
+
+    // 화면마다 그린 입자의 차례를 기록할지다(53.13절 5.4 — 시험·도구용). 렌더 lane에서 부른다. 다음
+    // ApplyFrame부터 듣고, 결과는 Particles().Orders()다. 끄면(기본) 비용이 없다.
+    void SetRecordsParticleOrder(bool records) noexcept {
+        particles_.SetRecordsOrder(records);
     }
 
     // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).

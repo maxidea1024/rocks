@@ -98,8 +98,14 @@ enum class PackageSectionFlags : uint32 {
 
 inline constexpr uint32 PackageSectionFlagsMask = 3;
 
-// 이 엔진이 쓰고 읽는 섹션 schemaVersion이다(모든 알려진 섹션이 1 — AS 5.3절 섹션 축).
+// 이 엔진이 쓰고 읽는 섹션 schemaVersion이다(AS 5.3절 섹션 축). Exports만 2도 있다.
 inline constexpr uint32 PackageSectionSchemaVersion = 1;
+
+// 선언 subobject 항목이 든 Exports 섹션의 schemaVersion이다(AS 5.8절). 없는 패키지는 1로 써서
+// byte가 그대로이고, 이 형식을 모르는 엔진은 이 값으로 손상이 아니라 더 새 버전임을 안다. 쿠커
+// 키에는 PackageSectionSchemaVersion만 들어간다. 이 값을 다시 올리면 다른 입력이 그대로인 에셋은
+// 다시 쿠킹되지 않으므로, 그때는 CookerVersion(AssetCooker/CookKeys.h)도 올린다.
+inline constexpr uint32 PackageExportsSubobjectSchemaVersion = 2;
 
 // Exports 항목 flags다.
 enum class PackageExportFlags : uint32 {
@@ -109,7 +115,10 @@ enum class PackageExportFlags : uint32 {
     // 객체 단위 EditorOnly(쿠킹 패키지에 없다). v1은 이 비트를 쓰지 않는다 — 객체를 EditorOnly로
     // 표시하는 클래스 지정자가 아직 없어 writer는 0을 쓰고 reader는 켜진 비트를 CorruptPackage로
     // 거부한다(구현에서 정한 점, AS 5.2절).
-    EditorOnly = 2
+    EditorOnly = 2,
+    // 소유 객체(outerIndex의 export)의 클래스가 선언한 subobject다. 항목 끝에 SubobjectGuid가 있다
+    // (AS 5.8절).
+    DeclaredSubobject = 4
 };
 
 // Dependencies 항목 종류다(AS 6.2절). 정렬 키 (assetId, kind)의 kind 순서도 이 값이다.
@@ -240,6 +249,12 @@ struct PackageSectionEntry {
     uint32 crc32 = 0;
     uint32 schemaVersion = PackageSectionSchemaVersion;
 };
+
+// 이 엔진이 읽는 가장 높은 섹션 schemaVersion이다(가장 낮은 값은 PackageSectionSchemaVersion).
+constexpr uint32 PackageSectionMaxSchemaVersion(PackageSectionKind kind) noexcept {
+    return kind == PackageSectionKind::Exports ? PackageExportsSubobjectSchemaVersion
+                                               : PackageSectionSchemaVersion;
+}
 
 // 섹션 종류별로 고정된 표 flags다(AS 5.2절 표). 모르는 종류는 0이다.
 constexpr uint32 PackageSectionRequiredFlags(PackageSectionKind kind) noexcept {

@@ -49,6 +49,9 @@ public:
     // 값을 그대로 둔다. 오류: 할당 실패. 그때는 아무것도 빼지 않는다.
     Result<void> Refresh() noexcept;
 
+    // 놓인 수만 다시 센다. 붓을 누르고 있는 동안 부른다. 타입은 빼지 않는다. 오류: 할당 실패.
+    Result<void> RecountPlaced() noexcept;
+
     usize Count() const noexcept {
         return types_.Size();
     }

@@ -34,18 +34,18 @@ RecordLimits DefaultsReadLimits() noexcept {
     return limits;
 }
 
-// 레코드 전용 hook이다: Soft 수집은 references가 있으면 목록에 담고(클래스 레코드 —
-// Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3), 없으면 거부다(선언 subobject 레코드 —
-// 경로를 남기고 NonNullReference). 치환은 값 그대로(기본 구현).
+// 레코드 전용 hook이다: Soft 수집은 목록에 담는다(클래스 레코드와 선언 subobject 레코드 —
+// Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.27절 c-D3). 치환은 값 그대로(기본 구현).
 class DefaultsHooks final : public FieldCodecHooks {
 public:
     DefaultsHooks(ClassDefaultsDiagnostic& diagnostic,
-                  Array<ClassDefaultsSoftReference>* references) noexcept
+                  Array<ClassDefaultsSoftReference>& references) noexcept
         : diagnostic_(diagnostic), references_(references) {
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
-        if (references_ == nullptr || info.path.Size() > MaxPropertyPathSteps) {
+        // 목록에 담지 못할 만큼 깊은 경로다(잘라 담으면 로드 대조가 다른 값을 가리킨다).
+        if (info.path.Size() > MaxPropertyPathSteps) {
             diagnostic_.reason = ClassDefaultsReason::NonNullReference;
             diagnostic_.SetFieldPath(info.path);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -59,12 +59,12 @@ public:
             reference.fieldIds[index] = info.path[index].fieldId;
         }
 
-        return references_->TryPushBack(reference);
+        return references_.TryPushBack(reference);
     }
 
 private:
     ClassDefaultsDiagnostic& diagnostic_;
-    Array<ClassDefaultsSoftReference>* references_ = nullptr;
+    Array<ClassDefaultsSoftReference>& references_;
 };
 
 // 레코드 문맥이다(원본 모드 — Registry 밖 임시 인스턴스를 읽는다). 강한·weak 참조는 null만 쓰고
@@ -180,11 +180,11 @@ private:
 
 // 객체 하나를 policy로 인코딩한 클래스 Record다(그래프 저장 기본 한도 — 객체 하나는 그래프 전체
 // 한도 안에 든다).
-// references가 있으면 레코드의 non-null Soft 참조를 담는다(없으면 non-null Soft는 거부다).
+// references에는 레코드의 non-null Soft 참조를 담는다.
 Result<Array<uint8>> EncodeDefaults(Allocator& scratch, const TypeLease& lease, TypeRegistry& types,
                                     const Object& source, const FieldEncodePolicy& policy,
                                     ClassDefaultsDiagnostic& diagnostic,
-                                    Array<ClassDefaultsSoftReference>* references) noexcept {
+                                    Array<ClassDefaultsSoftReference>& references) noexcept {
     using Out = Result<Array<uint8>>;
     auto budget = Budget::Create(scratch, ObjectGraphLimits{});
     if (!budget) {
@@ -326,7 +326,7 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
 
     const FieldEncodePolicy editorPolicy{};
     auto editor = EncodeDefaults(scratch, lease, types, first.Get(), editorPolicy, diagnostic,
-                                 input.editorSoft);
+                                 *input.editorSoft);
     if (!editor) {
         return Result<void>::Failure(editor.Error());
     }
@@ -334,7 +334,7 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
     // 결정성 비교용 두 번째 인코딩의 Soft 목록은 버린다(byte가 같으면 목록도 같다).
     Array<ClassDefaultsSoftReference> discarded(scratch);
     auto again =
-        EncodeDefaults(scratch, lease, types, second.Get(), editorPolicy, diagnostic, &discarded);
+        EncodeDefaults(scratch, lease, types, second.Get(), editorPolicy, diagnostic, discarded);
     if (!again) {
         return Result<void>::Failure(again.Error());
     }
@@ -351,7 +351,7 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
     FieldEncodePolicy cookedPolicy;
     cookedPolicy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
     auto cooked = EncodeDefaults(scratch, lease, types, first.Get(), cookedPolicy, diagnostic,
-                                 input.cookedSoft);
+                                 *input.cookedSoft);
     if (!cooked) {
         return Result<void>::Failure(cooked.Error());
     }
@@ -367,11 +367,12 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
     return Result<void>::Success();
 }
 
-// 선언 subobject 기본값 레코드의 입력이다(초안 byte는 항목마다 editor·cooked 배열 — 게시가
-// 복사한다).
+// 선언 subobject 기본값 레코드의 입력이다. records와 softReferences는 항목마다 editor·cooked
+// 차례로 두 칸이고, 초안이 그 배열을 빌린다(게시가 복사한다).
 struct SubobjectBuildInput {
     Allocator* scratch = nullptr;
     Array<Array<uint8>>* records = nullptr;
+    Array<Array<ClassDefaultsSoftReference>>* softReferences = nullptr;
 };
 
 // 소유 객체와 펼친 표의 subobject를 Registry 밖 임시 인스턴스로 만들고 기본값 덮기를 기록 모드로
@@ -471,7 +472,12 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
     }
 
     Array<Array<uint8>>& records = *input.records;
+    Array<Array<ClassDefaultsSoftReference>>& softReferences = *input.softReferences;
     if (auto reserved = records.TryReserve(2 * table.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = softReferences.TryReserve(2 * table.Size()); !reserved) {
         return reserved;
     }
 
@@ -480,14 +486,17 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
     cookedPolicy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
     for (usize index = 0; index < table.Size(); ++index) {
         diagnostic.type = table[index].type;
+        Array<ClassDefaultsSoftReference> editorSoft(scratch);
+        Array<ClassDefaultsSoftReference> cookedSoft(scratch);
+        Array<ClassDefaultsSoftReference> discarded(scratch);
         auto editor = EncodeDefaults(scratch, leases[index], types, first.Get(index), editorPolicy,
-                                     diagnostic, nullptr);
+                                     diagnostic, editorSoft);
         if (!editor) {
             return Result<void>::Failure(editor.Error());
         }
 
         auto again = EncodeDefaults(scratch, leases[index], types, second.Get(index), editorPolicy,
-                                    diagnostic, nullptr);
+                                    diagnostic, discarded);
         if (!again) {
             return Result<void>::Failure(again.Error());
         }
@@ -501,19 +510,23 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
         }
 
         auto cooked = EncodeDefaults(scratch, leases[index], types, first.Get(index), cookedPolicy,
-                                     diagnostic, nullptr);
+                                     diagnostic, cookedSoft);
         if (!cooked) {
             return Result<void>::Failure(cooked.Error());
         }
 
         (void)records.TryPushBack(Move(editor.Value()));
         (void)records.TryPushBack(Move(cooked.Value()));
+        (void)softReferences.TryPushBack(Move(editorSoft));
+        (void)softReferences.TryPushBack(Move(cookedSoft));
         drafts[index].editorRecord = records[records.Size() - 2].View();
         drafts[index].cookedRecord = records[records.Size() - 1].View();
         drafts[index].editorFingerprint =
             Fingerprint(ClassDefaultsConfiguration::Editor, drafts[index].editorRecord);
         drafts[index].cookedFingerprint =
             Fingerprint(ClassDefaultsConfiguration::Cooked, drafts[index].cookedRecord);
+        drafts[index].editorSoftReferences = softReferences[softReferences.Size() - 2].View();
+        drafts[index].cookedSoftReferences = softReferences[softReferences.Size() - 1].View();
     }
 
     return Result<void>::Success();
@@ -529,7 +542,8 @@ AcquireSubobjectDefaults(const TypeLease& lease, Allocator& scratch,
     }
 
     Array<Array<uint8>> records(scratch);
-    SubobjectBuildInput input{&scratch, &records};
+    Array<Array<ClassDefaultsSoftReference>> softReferences(scratch);
+    SubobjectBuildInput input{&scratch, &records, &softReferences};
     return lease.ResolveSubobjectDefaults(&BuildSubobjectDefaults, &input, diagnostic);
 }
 

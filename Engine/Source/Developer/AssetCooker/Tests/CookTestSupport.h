@@ -5,6 +5,7 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
 #include <AssetCooker/CookTargets.h>
+#include <AssetDatabase/ImportRecord.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageTags.h>
@@ -46,6 +47,8 @@ struct Node {
     NodeType type = NodeType::Test;
     Span<const Dep> deps{};
     Span<const PackageTagInput> tags{};
+    // 참이면 도구가 원본 없이 만든 소유 기록을 쓴다.
+    bool generated = false;
 };
 
 // id 패키지 byte를 만든다: 대표 에셋 하나와 태그로 쓰고, Dependencies 섹션을 deps로 바꾼다(색인은
@@ -78,6 +81,24 @@ inline Array<uint8> GraphPackage(AssetEnv& env, ObjectRegistry& registry,
 
     PackageWriteOptions options = EditorOptions();
     options.tags = tags.Value().View();
+    Array<uint8> record(env.allocator);
+    if (node.generated) {
+        const ImportOutputInput outputs[] = {{"", FixedId(node.id), TestAssetType()}};
+        ImportRecordInput input;
+        input.owner = FixedId(node.id);
+        input.importerId = Guid{0x434f4f4b47454eull, 1};
+        input.importerName = "TestBake";
+        input.importerVersion = 1;
+        input.outputs = outputs;
+        auto written = WriteImportRecord(env.allocator, FixedId(node.id), input);
+        if (!written) {
+            return none;
+        }
+
+        record = Move(written.Value());
+        options.importRecord = record.View();
+    }
+
     Array<uint8> bytes = Write(env.allocator, registry, package.Handle(), options);
     if (bytes.IsEmpty() || node.deps.IsEmpty()) {
         return bytes;

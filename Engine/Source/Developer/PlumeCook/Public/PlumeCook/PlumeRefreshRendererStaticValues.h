@@ -16,7 +16,7 @@ struct ObjectAccessContext;
 // 10.19-Pu6dMaterialContract.ko.md 10.19.4.4·10.19.5절). 범위는 쿠킹 제외·저장 태그와 같다
 // (CollectPlumeSystemRenderers — 켜진 slot의 고른 판, 시스템 패키지 안 사본).
 // - resolvedStaticEnabled: enabledBinding이 묶였고 static 값이 Resolved면 그 값, 아니면 빈 칸이다.
-// - Sprite static bool binding의 resolvedStaticValue: 변수 모드(staticValue 없음,
+// - Sprite·Ribbon·Mesh static bool binding의 resolvedStaticValue: 변수 모드(staticValue 없음,
 //   staticVariableName 있음)이고 풀리면 그 값, 아니면 빈 칸이다(PlumeResolveStaticSwitchVariables).
 // - 같은 렌더러 객체가 여러 slot에 있고 slot마다 값이 다르면 빈 칸이다(Conflict).
 // 저장 값과 다른 칸마다 changes 끝에 바뀜 하나를 더하고(같은 렌더러 객체는 한 번), apply가 참이면

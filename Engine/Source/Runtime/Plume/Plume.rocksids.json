@@ -731,6 +731,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::simStageLoops",
+      "id": "5be48dd848e543a6919fe2eb1bb419c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeEmitterVersion::simStages",
+      "id": "2be5b03abc394249aef4b0f5f16c343b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeEmitterVersion::simTarget",
       "id": "8ddff55eb673463891841c1639ac2dd5",
       "aliases": [],
@@ -1543,6 +1557,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeMeshRendererProperties::staticSwitchMaterials",
+      "id": "c6c25494c45849538bdafb672316e787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeMeshRendererProperties::subImageBlend",
       "id": "e57a3a9463df4bb489debc5131fe09fa",
       "aliases": [],
@@ -1566,6 +1587,20 @@
       "kind": "field",
       "name": "rocks::PlumeMeshRendererProperties::velocityBinding",
       "id": "b46c34ca33b0453cbacf6fa2d3b3168d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial::original",
+      "id": "eb6dfd0400ca4e4b9004a7e27428294b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial::replacement",
+      "id": "7f0f910514f545aabab778a019b673c9",
       "aliases": [],
       "retired": false
     },
@@ -2579,6 +2614,195 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSimStageLoop::enabled",
+      "id": "5060c13239814be8b85b8d258ff54844",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimStageLoop::numLoops",
+      "id": "557effd3a5fe49fabec24393fb3b4780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimStageLoop::numLoopsBinding",
+      "id": "fa3eacdf32c54f0894e7a0fbc52f02e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimStageLoop::stageNameEnd",
+      "id": "0cb21d7f95154982b80231b2a921f754",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimStageLoop::stageNameStart",
+      "id": "16fd24b3ce44464c9ae9da44358e8a9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::dataPort",
+      "id": "57c9a94bc5204b9e8118b8d234887593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::directDispatchElementType",
+      "id": "d026ae1924554f4fab3239342a052c6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::directDispatchType",
+      "id": "4ed5182b2fb44349a7566d914c2afe7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::disablePartialParticleUpdate",
+      "id": "a2156f554c604f5f9d69c4e5cdf17b9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::elementCountX",
+      "id": "99b79d023dd44c0d95a1b1c3066f6dd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::elementCountY",
+      "id": "0757316bd008422885ec175be6467152",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::elementCountZ",
+      "id": "79c5bd3c6c62478a9d224d15cfbc3dbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::enabled",
+      "id": "4b5909938222407eb084074491544d23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::enabledBinding",
+      "id": "34ed69b8504743ebba27f81f3e5668cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::executeBehavior",
+      "id": "292d0d9e6d1f4aae974f1ed0107e4a5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::gpuDispatchForceLinear",
+      "id": "9ecda05aca1e4d6584c390b965b3d439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::id",
+      "id": "768f6e63410c492dbd7a39f9467c1cdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::iterationSource",
+      "id": "f8847100b90949e39ef07db4f5acf7af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::name",
+      "id": "649da476275745088d03dd979c4992d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::numIterations",
+      "id": "351ef7a76dfb40d2952a615d20495db0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreads",
+      "id": "8f0ae68f98fe4d0ab95297c0eab08487",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsX",
+      "id": "88f16b43bca5409e8434ee281125d828",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsY",
+      "id": "0f5944d21e8d4aaa9c092953bdef274f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::overrideGpuDispatchNumThreadsZ",
+      "id": "06fa17ececc34480b4bb1807e0f94105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::particleIterationStateBinding",
+      "id": "868268cab8d9477298ebc798cf6aefba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::particleIterationStateEnabled",
+      "id": "d7a3658296e543f6bd45145a4f9273dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSimulationStage::particleIterationStateRange",
+      "id": "c433374b47cd40938cdca3528d5bd708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSpriteRendererProperties::alignment",
       "id": "d24b9b5a9e8649a2ad2925b289a72833",
       "aliases": [],
@@ -3057,6 +3281,13 @@
       "kind": "field",
       "name": "rocks::PlumeSystem::maxPoolSize",
       "id": "878181b427024914ac07e47a29aab990",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeSystem::parameterCollections",
+      "id": "6180152afc834cfcb9c7f45c758cdc9c",
       "aliases": [],
       "retired": false
     },
@@ -3545,6 +3776,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeDirectDispatchElementType",
+      "id": "9439cd99ecb742a49e6e8291221e6487",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeEmitter",
       "id": "2ee268beeff9435dab4718c1b0cdb93a",
       "aliases": [],
@@ -3601,6 +3839,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeGpuDispatchType",
+      "id": "7748f033230c444996a320dc027f2219",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeGpuSyncMode",
       "id": "c97c0227b54a471984e0bd61b8760673",
       "aliases": [],
@@ -3631,6 +3876,13 @@
       "kind": "type",
       "name": "rocks::PlumeInterpolatedSpawnMode",
       "id": "431ba59a47c44965a52287c28a1690bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeIterationSource",
+      "id": "3602977e1d1941a38b18abd2f33b579e",
       "aliases": [],
       "retired": false
     },
@@ -3743,6 +3995,13 @@
       "kind": "type",
       "name": "rocks::PlumeMeshRendererProperties",
       "id": "a3a1916c17b24f17b5f19ce9f9925d4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeMeshStaticSwitchMaterial",
+      "id": "2804edba6cd94b2d80d2f56b7abcce86",
       "aliases": [],
       "retired": false
     },
@@ -4014,8 +4273,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeSimStageExecuteBehavior",
+      "id": "670939e34e3045479bf709003d6c0929",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSimStageLoop",
+      "id": "6cc35c478a2640358d1f440fc7870186",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeSimTarget",
       "id": "641462b3bd4941c48c54e59b195cf789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSimulationStage",
+      "id": "09250bb630e84ceeb312e60e7126a00e",
       "aliases": [],
       "retired": false
     },

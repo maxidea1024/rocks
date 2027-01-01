@@ -326,7 +326,7 @@ internal sealed class Options
     {
         Options result = new();
         HashSet<string> allowed = new(StringComparer.Ordinal) { "root", "json", "seed", "native-executable",
-            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "host-module", "engine", "work", "rules" };
+            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "output", "host-module", "engine", "work", "rules" };
         for (int index = 0; index < arguments.Length; ++index)
         {
             string argument = arguments[index];
@@ -407,7 +407,7 @@ internal static class SelfProcess
         }
 
         actual.AddRange(arguments);
-        return new(executable, actual, workingDirectory, StandardInput: input, Timeout: timeout ?? TimeSpan.FromSeconds(15));
+        return new(executable, actual, workingDirectory, StandardInput: input, Timeout: timeout ?? TimeSpan.FromSeconds(60));
     }
 
     // 자식이 ReportReady를 부른 뒤부터 deadline을 재며 실행한다. 제한이 지난 뒤의 동작을 보는 시험이 쓴다: 바쁜 컴퓨터에서는 자식이 켜지는 데만 제한을

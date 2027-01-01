@@ -7,6 +7,8 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <PlumeRender/PlumeRendererState.h>
+#include <PlumeRender/PlumeResourceGroupRange.h>
+#include <PlumeRender/PlumeSentMeshKey.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
@@ -21,7 +23,8 @@ struct PlumeSystemRuntimeData;
 // 수명: PlumeSceneSubsystem이 가진다(옮길 수 있고 복사하지 않는다).
 struct EffectSceneProxy {
     explicit EffectSceneProxy(Allocator& allocator) noexcept
-        : renderers(allocator), sentMaterials(allocator), sentTextures(allocator) {
+        : renderers(allocator), sentMaterials(allocator), sentTextures(allocator),
+          sentMeshes(allocator), sentGroups(allocator) {
     }
 
     // 효과 컴포넌트다(키 — 한 컴포넌트에 표현 하나).
@@ -36,17 +39,22 @@ struct EffectSceneProxy {
     // 렌더러 상태를 만든 실행 설정이다(컴포넌트 SystemData — 바뀌면 다음 tick 알림에서 다시
     // 만든다). 쥐고 있어 상태가 가리키는 리더·설정이 사라지지 않는다.
     SharedPtr<const PlumeSystemRuntimeData> data;
-    // data의 Sprite 렌더러마다 상태다(10.18.5절).
+    // data의 렌더러마다 상태다(10.18.5절 — 실행 설정 rendererDrawOrder 차례, 10.21.2절).
     Array<PlumeRendererState> renderers;
     // renderers 값을 읽은 때의 인스턴스 tick 표지다(0은 읽은 적 없음). 지금 인스턴스의 표지와
     // 다르면(다시 만든 인스턴스가 아직 알림을 받지 않음) 옛 값이라 묶음을 내지 않는다.
     uint64 readTickSerial = 0;
-    // 행 자원 목록으로 마지막에 받아들여진 머티리얼(렌더러 상태 차례)·텍스처 칸이다(10.18.6절 —
-    // 다를 때만 SetParticleResources를 다시 부른다). 비었으면 보낸 적 없음이다.
+    // 마지막에 받아들여진 행 자원 묶음의 사본이다(10.21.3절 — 다를 때만 SetParticleResources를 다시
+    // 부른다). sentGroups는 렌더러 상태마다 묶음이 평평한 세 목록에서 차지하는 범위다(메시 칸은
+    // 비교 키 — 10.21.5절). 모두 비었으면 보낸 적 없음이다.
     Array<SceneMaterialRef> sentMaterials;
     Array<AssetId> sentTextures;
+    Array<PlumeSentMeshKey> sentMeshes;
+    Array<PlumeResourceGroupRange> sentGroups;
     // 행 자원 모으기·보내기 실패를 알렸는가(성공하면 내린다 — 실패가 이어지는 동안 경고 한 줄).
     bool resourcesWarned = false;
+    // Mesh 렌더러 메시 목록 풀이 실패를 알렸는가(성공하면 내린다).
+    bool meshEntriesWarned = false;
 };
 
 } // namespace rocks

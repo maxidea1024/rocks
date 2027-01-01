@@ -11,6 +11,7 @@
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TypedText.h>
 #include <UiFramework/Text/WordAt.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -588,7 +589,7 @@ float EditableText::MeasureContentHeight(float width) noexcept {
     }
 
     // Arrange와 같은 글자 폭으로 줄을 나눈다.
-    (void)label_->MeasureForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
+    (void)label_->ArrangeForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
     return label_->Layout().DesiredSize().y;
 }
 
@@ -716,6 +717,12 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
     // 문맥 메뉴에서 돌아오는 초점이다 — 초점을 잃은 적이 없는 것처럼 둔다(UE HandleFocusReceived
     // ActiveContextMenu 검사, 22.7a절).
     if (contextMenu_.IsOpen() && focused_) {
+        // 메뉴가 초점을 쥔 동안에는 텍스트 입력의 주인이 바뀌어도 알림을 받지 못했다.
+        const bool allowed = static_cast<bool>(FindTextInputService(user));
+        if (allowed || textInput_) {
+            OnTextInputOwnerChanged(user, allowed);
+        }
+
         return;
     }
 
@@ -734,7 +741,7 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
         RequestCaretInView();
     }
 
-    textInput_ = FindTextInputService();
+    textInput_ = FindTextInputService(user);
     if (textInput_) {
         textInput_->Activate(*this);
     }
@@ -770,7 +777,30 @@ void EditableText::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexce
     }
 
     if (!textInput_) {
-        textInput_ = FindTextInputService();
+        textInput_ = FindTextInputService(user);
+        if (textInput_) {
+            textInput_->Activate(*this);
+        }
+    }
+}
+
+void EditableText::OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    if (!allowed) {
+        // 초점을 잃을 때처럼 만들던 글자를 확정하고 끈다. 초점은 쥔 채라 Commit은 하지 않는다.
+        if (auto service = Move(textInput_)) {
+            service->Deactivate(*this);
+        }
+
+        EndComposition();
+        return;
+    }
+
+    if (!textInput_) {
+        textInput_ = FindTextInputService(user);
         if (textInput_) {
             textInput_->Activate(*this);
         }
@@ -1766,7 +1796,8 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
 
             // 조합 점선이다(공용 1 px 점선 — 27.7절과 같은 무늬). 무늬 위상은 줄 왼쪽 끝 기준이라
             // 클러스터 경계에서 끊기지 않는다.
-            const float thickness = CompositionUnderlineThickness;
+            const float thickness =
+                WholePixels(label_->GetGeometry(), CompositionUnderlineThickness);
             const float y = line.y + label_->LineHeight() - thickness;
             auto added = PaintDottedLine(list, label_->GetGeometry(), visual.x,
                                          visual.x + visual.advance, y, thickness, 0, color, layer);

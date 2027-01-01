@@ -56,7 +56,8 @@ class ModuleLoader;
 // MotionWarpingWorld는 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/MotionWarping 2.1, 4.3절).
 // AnimationBudget도 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/AnimationBudget 3.2절).
 // VirtualTextureTypes는 런타임 가상 텍스처(Docs/Design/VirtualTexture 5.1절)다.
-// Font는 글꼴 에셋(FontFace·Font — Docs/Design/Font 4장)이다.
+// Font는 글꼴 에셋(FontFace·Font — Docs/Design/Font 4장), Hlod는 HLOD 층 에셋(HlodLayerAsset —
+// Docs/Design/Hlod 2.1절)이다.
 // TextureGraph는 텍스처를 만드는 그래프(Docs/Design/TextureGraph.ko.md 3장)다.
 // 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다).
@@ -94,7 +95,17 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "MotionWarpingWorld",
                                                   "AnimationBudget",
                                                   "VirtualTextureTypes",
-                                                  "Font"};
+                                                  "Font",
+                                                  "Hlod"};
+
+// 레벨에 놓는 타입을 가졌지만 에셋 타입 모듈(AssetTypeModules)만으로는 올라온다고 볼 수 없는
+// 모듈이다(Docs/Design/Ignis 14.16.5절, Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md
+// PUD457). 레벨을 여는 호스트가 쓴다: 에셋 명령(AssetCommandlets StartLevelTypeModules)과 원천
+// 호스트의 프로젝트 세션(EditorAssetSourceProject). 레벨에 놓는 Actor나 Component를 가진 모듈을
+// 새로 만들면 여기와 두 모듈의 Build.cs 의존에 더한다. 빠지면 그 타입이 있는 레벨이 읽기 전용으로
+// 열려, 레벨을 여는 명령이 거절하고 원천 호스트는 레벨을 저장하지 못한다.
+inline constexpr StringView LevelTypeModules[] = {"Ai", "EnginePlume", "ScriptWorld",
+                                                  "WorldStreaming"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

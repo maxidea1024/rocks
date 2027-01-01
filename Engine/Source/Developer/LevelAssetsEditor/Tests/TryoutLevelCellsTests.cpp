@@ -70,7 +70,9 @@ TEST(TryoutLevelCells_MatchTheCook) {
     REQUIRE(tryout.cells.records.Size() == 3);
     CHECK(tryout.cells.bodies.Size() == 3 && tryout.cells.nativeNodes.Size() == 3);
     for (usize index = 0; index < 3; ++index) {
-        CHECK(SameCell(tryout.cells.records[index], asset->streamingCells[index]));
+        StreamingCellRecord cell(scene.env.allocator);
+        REQUIRE(ReadStreamingCell(asset->streamingCells, index, cell));
+        CHECK(SameCell(tryout.cells.records[index], cell));
         CHECK(tryout.cells.records[index].bodyRawBytes == tryout.cells.bodies[index].Size());
         CHECK(!tryout.cells.bodies[index].IsEmpty());
     }

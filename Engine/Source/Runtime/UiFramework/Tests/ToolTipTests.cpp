@@ -368,11 +368,14 @@ TEST(UiFramework_ToolTipWrapsToWindowWidthInSameFrame) {
     // 줄, 세 줄이다.
     REQUIRE(ShapeWords(*label.Value(), "aaaa bbbb cccc", 12));
     REQUIRE(tip.Value()->Construct({.text = label.Value()}));
-    const Vec2 measured = tip.Value()->MeasureForWidth(50 + 2 * ToolTipPadding);
+    constexpr float Width = 50 + 2 * ToolTipPadding;
+    const Vec2 measured = tip.Value()->MeasureForWidth(Width);
+    CHECK(measured.y == 3 * label.Value()->LineHeight() + 2 * ToolTipPadding);
+    // 재기만 하면 줄은 그대로이고, 잰 크기로 놓으면 바로 그 줄이다.
+    CHECK(label.Value()->Layout().Lines().Size() == 1);
+    REQUIRE(tip.Value()->ArrangeIfNeeded(Geometry::Root({Width, measured.y}, {})));
     CHECK(label.Value()->Layout().Lines().Size() == 3);
-    CHECK(measured.y == label.Value()->GetDesiredSize().y + 2 * ToolTipPadding ||
-          measured.y == label.Value()->ComputeDesiredSize(1).y + 2 * ToolTipPadding);
-    CHECK(measured.y > 2 * label.Value()->LineHeight() + 2 * ToolTipPadding);
+    CHECK(label.Value()->ComputeDesiredSize(1).y == label.Value()->GetGeometry().size.y);
 }
 
 TEST(UiFramework_ToolTipPartsApiAndForeground) {

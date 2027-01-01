@@ -18,23 +18,32 @@ VirtualShadowDrawnPages NoVirtualShadowDrawnPages() {
 }
 
 // 페이지에 무엇인가 그린다고 적는다(3.6절). 아무것도 그리지 않은 페이지는 합치기와 다음 프레임의 초기화를 건너뛴다. entry는
-// 표의 칸, clean은 VirtualShadow*Clean, rowPages는 풀의 가로 페이지 수다.
-void ClearVirtualShadowClean(uint entry, uint clean, uint rowPages) {
+// 표의 칸, clean은 VirtualShadow*Clean, rowPages는 풀의 가로 페이지 수다. changesHzb이면 HZB를 다시 만들어야 한다고도
+// 적는다(11.2절).
+void NoteVirtualShadowDraw(uint entry, uint clean, bool changesHzb, uint rowPages) {
     const uint2 place = uint2(entry >> VirtualShadowTablePageXShift, entry >> VirtualShadowTablePageYShift) &
                         VirtualShadowTablePageMask;
     const uint page = place.y * rowPages + place.x;
-    const uint at = (page * VirtualShadowRecordWords + VirtualShadowRecordState) * 4u;
+    const uint record = page * VirtualShadowRecordWords;
+    const uint at = (record + VirtualShadowRecordState) * 4u;
     // 대부분 이미 꺼져 있다.
     if ((virtualShadowRecords.Load(at) & clean) != 0u) {
         virtualShadowRecords.InterlockedAnd(at, ~clean);
     }
+
+    const uint hzb = (record + VirtualShadowRecordHzb) * 4u;
+    if (changesHzb && (virtualShadowRecords.Load(hzb) & VirtualShadowHzbChanged) == 0u) {
+        virtualShadowRecords.InterlockedOr(hzb, VirtualShadowHzbChanged);
+    }
 }
 
-// pages(양 끝을 포함한다)에서 그 층을 그려도 되는 것을 drawn에 더하고, 그린다고 적는다.
+// pages(양 끝을 포함한다)에서 그 층을 그려도 되는 것을 drawn에 더하고, 그린다고 적는다. polyte는 그리는 것이 Polyte인가다.
+// HZB에는 Polyte만 들어가므로 다른 것은 HZB를 다시 만들게 하지 않는다.
 void AddVirtualShadowDrawnPages(inout VirtualShadowDrawnPages drawn, VirtualShadowPageMap map, uint mip, uint4 pages,
-                                bool toStatic, uint rowPages) {
+                                bool toStatic, bool polyte, uint rowPages) {
     const uint draws = toStatic ? VirtualShadowTableDrawStatic : VirtualShadowTableDrawDynamic;
     const uint clean = toStatic ? VirtualShadowStaticClean : VirtualShadowDynamicClean;
+    const bool changesHzb = polyte && (toStatic || (map.flags & VirtualShadowMapStaticLayer) == 0u);
     const uint side = VirtualShadowMapPages >> mip;
     const uint table = map.table + VirtualShadowCellOf(map.firstMip, mip, uint2(0u, 0u));
     [loop] for (uint y = pages.y; y <= pages.w; ++y) {
@@ -43,7 +52,7 @@ void AddVirtualShadowDrawnPages(inout VirtualShadowDrawnPages drawn, VirtualShad
             if ((entry & draws) != 0u) {
                 drawn.low = min(drawn.low, uint2(x, y));
                 drawn.high = max(drawn.high, uint2(x, y));
-                ClearVirtualShadowClean(entry, clean, rowPages);
+                NoteVirtualShadowDraw(entry, clean, changesHzb, rowPages);
             }
         }
     }

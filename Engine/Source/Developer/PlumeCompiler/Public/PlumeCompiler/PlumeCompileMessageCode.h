@@ -170,10 +170,48 @@ enum class PlumeCompileMessageCode : uint16 {
     // 09.21.14-Pu8g4fEngineSourceLibrary.ko.md PUD393 — UE NiagaraNodeFunctionCall Compile의
     // Warning): subject는 호출 이름, detail은 폐기 이유, suggestion은 추천 스크립트 경로다(문구는
     // 둘의 유무에 따라 UE 넷 중 하나).
-    ScriptDeprecated
+    ScriptDeprecated,
+    // GPU 이미터는 kernel까지 컴파일되지만 GPU 실행(PU9c) 전이라 런타임이 Disabled로 둔다
+    // (Docs/Design/Plume/08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md 8.27.1절 8항 — subject는
+    // 이미터 이름, Warning). PU9c가 GPU 실행을 열 때 이 code를 내지 않는다.
+    GpuSimulationNotAvailable,
+    // CPU 이미터에 켜진 시뮬레이션 단계가 있음(Docs/Design/Plume/08-Simulation/
+    // 08.32-Pu10aSimulationStages.ko.md 8.32.4절 1항, PUD501 — UE 스택 Error "Simulation stages are
+    // not supported on CPU"): subject는 단계 이름(비면 id 글).
+    SimulationStagesNotSupportedOnCpu,
+    // 켜진 시뮬레이션 단계가 100을 넘음(8.32.4절 3항 — UE SimulationStageBodyMax): subject는
+    // 이미터 이름.
+    TooManySimulationStages,
+    // DataPort 원천 단계에 반복 포트 이름이 없음(8.32.4절 5항 — UE "An data interface must be bound
+    // to a data interface iteration stage"): subject는 단계 이름(비면 id 글).
+    IterationPortMissing,
+    // DataPort 원천 단계의 포트가 반복을 서술하지 않거나 없음(8.32.4절 5항, PUD503): subject는
+    // 포트 매개변수 이름, detail은 없을 때 "not found".
+    IterationPortUnsupported,
+    // 단계 묶음 반복이 잘못됨(8.32.5절, PUD502): subject는 묶음 시작 이름, detail은 "not found"·
+    // "end before start"·"overlap"·"ambiguous"·"loop count" 가운데 하나.
+    InvalidSimStageLoop,
+    // DirectSet 단계의 thread 수 override binding이 static 변수를 찾지 못함(8.32.4절 7항 — UE
+    // GetStaticVariableValue는 기본값으로 대신함, PUD504): subject는 풀린 binding 이름.
+    StageStaticBindingNotFound,
+    // 상태 반복 단계가 입자를 쓰되 제자리 부분 쓰기가 아님(Alive를 씀·부분 쓰기 끔·포트가 자기
+    // 입자를 읽음 — 8.32.6절, UE "Simulation stage '{0}' is incompatible with particle state
+    // iteration…"): subject는 단계 이름(비면 id 글).
+    ParticleStateIterationInvalid,
+    // 상태 반복 속성이 이미터 입자 layout에 없거나 int가 아님(8.32.4절 8항): subject는 속성 이름.
+    ParticleStateAttributeMissing,
+    // "NPC." 이름의 매개변수 컬렉션을 쓸 수 없음(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절 — PUD525): subject는 읽은 이름, detail은 이유
+    // ("the name has no collection namespace"·"no parameter collection has this namespace"·"more
+    // than one parameter collection has this namespace"·"the parameter collection is invalid").
+    ParameterCollectionNotFound,
+    // 찾은 컬렉션에 그 이름·타입의 매개변수가 없음(12.11.5절, UE "Parameter named {0} of type {1}
+    // was not found in Parameter Collection {2}"): subject는 읽은 이름, detail은 컬렉션 namespace,
+    // suggestion은 읽은 타입 이름.
+    ParameterCollectionParameterMissing
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 107;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 118;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -183,8 +221,8 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
 // LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle·
-// StaticVariableScriptsDiffer·ScriptDeprecated는 Warning(결과는 성공할 수 있다),
-// OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
+// StaticVariableScriptsDiffer·ScriptDeprecated·GpuSimulationNotAvailable은 Warning(결과는 성공할 수
+// 있다), OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
 // Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;

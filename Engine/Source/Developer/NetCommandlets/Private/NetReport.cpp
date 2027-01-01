@@ -1,6 +1,8 @@
 #include <Core/Text/Json.h>
 #include <NetBase/NetMemory.h>
 #include <NetCommandlets/NetReportCommandlet.h>
+#include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 
 #include "NetReportModel.h"
 
@@ -262,7 +264,7 @@ void WriteSummaryJson(const NetReportModel& model, JsonWriter& json) noexcept {
 }
 
 // frame 하나의 내용을 한 줄로 덧붙인다.
-void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame) noexcept {
+void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame, bool isGuarded) noexcept {
     switch (frame.kind) {
     case NetFrameKind::Ack: {
         (void)out.TryAppendFormat("largest {} late {} delay {} us mask", frame.ack.largest,
@@ -283,6 +285,21 @@ void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame) noexcept {
         AppendPrintable(out, StringView(reinterpret_cast<const char*>(frame.closeText.Data()),
                                         frame.closeText.Size()));
         (void)out.TryAppend("'");
+        break;
+    }
+    case NetFrameKind::Message: {
+        NetBitReader content(frame.content);
+        NetMessageHead head;
+        if (!head.Read(content)) {
+            (void)out.TryAppendFormat("{} content bytes, malformed head", frame.content.Size());
+        } else {
+            (void)out.TryAppendFormat("sequence {} part {}/{}, {} content bytes", head.sequence,
+                                      head.fragment + 1, head.fragmentCount,
+                                      content.RemainingBits() / NetBitsPerByte);
+        }
+
+        // 캡처가 지운 0을 상대가 보낸 0으로 읽지 않게 한다.
+        (void)out.TryAppend(isGuarded || head.isSecret ? ", hidden" : "");
         break;
     }
     case NetFrameKind::Ping:
@@ -322,20 +339,24 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
             Field(json, "tick", uint64{packet.tick});
             Field(json, "second", RelativeSeconds(packet.timeNs, model.StartNs()));
             Field(json, "datagramBytes", uint64{packet.datagramBytes});
+            // 읽지 못한 frame부터 0으로 지웠을 수 있다. 그러면 malformed가 거짓으로 나온다.
+            (void)json.Key("guarded");
+            (void)json.Bool(packet.isGuarded);
             (void)json.Key("frames");
             (void)json.BeginArray();
         } else if (options.format == NetReportFormat::Text) {
-            report.Line("#{} {} packet {} at {:.3f} s tick {} datagram {} B body {} B",
-                        packet.connection, direction, packet.number,
-                        RelativeSeconds(packet.timeNs, model.StartNs()), packet.tick,
-                        packet.datagramBytes, packet.body.Size());
+            report.Line(
+                "#{} {} packet {} at {:.3f} s tick {} datagram {} B body {} B{}", packet.connection,
+                direction, packet.number, RelativeSeconds(packet.timeNs, model.StartNs()),
+                packet.tick, packet.datagramBytes, packet.body.Size(),
+                packet.isGuarded ? " guarded (received before the join, contents hidden)" : "");
         }
 
         NetFrameReader frames(packet.body);
         NetFrameView frame;
         while (frames.Next(frame)) {
             StringBuilder<> detail(NetAllocator());
-            DescribeFrame(detail, frame);
+            DescribeFrame(detail, frame, packet.isGuarded);
             const char* name = NetFrameKindName(frame.kind);
             if (asJson) {
                 (void)json.BeginObject();

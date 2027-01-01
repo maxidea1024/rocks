@@ -11,12 +11,15 @@
 
 namespace rocks::render {
 
+class InstanceLodSelection;
 class ParticleDrawTable;
 class RenderMaterialTable;
 class RenderScene;
 class VirtualShadowCasters;
 class VirtualShadowMapList;
+struct InstanceGroupLods;
 struct RenderViewResult;
+struct VirtualShadowMeshRow;
 
 // 가상 그림자에 그릴 보통 메시의 인스턴스 하나와 광원 하나의 짝이다. 셰이더가 읽는 배치다
 // (Shared/VirtualShadowMeshLayout.h의 VirtualShadowMeshCandidate*).
@@ -87,7 +90,7 @@ struct VirtualShadowViewRow {
 //   draws.Begin(cameraLocation);
 //   for (광원마다) {
 //       (void)casters.Collect(...);
-//       (void)draws.AddLight(maps, light, contextView, distanceViews, casters);
+//       (void)draws.AddLight(maps, light, contextView, distanceViews, casters, lods);
 //   }
 //   (void)draws.Finish(scene, {views, &materials, &particles});
 //   ... draws.Candidates()가 비지 않았으면 draws.View()를 VirtualShadowMeshGpu에 준다 ...
@@ -101,11 +104,13 @@ public:
     // 광원 하나의 물체를 더한다. casters는 이 광원의 맵으로 고른 것이고 부르는 동안만 읽는다.
     // light는 maps.Add가 준 번호, view는 지형의 LOD와 입자의 목록을 정하는 화면의 번호(방향광은
     // 자기 화면, 지역 광원은 함께 보는 화면 가운데 처음 — atlas의 contextView), cameras는
-    // ShadowInstanceDistanceViews의 결과다. 그릴 것이 없으면 무동작이다. 오류: 할당 실패(Begin부터
-    // 다시 한다).
+    // ShadowInstanceDistanceViews의 결과다. lods는 인스턴스마다의 LOD(방향광은 자기 화면의 것, 지역
+    // 광원은 함께 보는 화면들의 것 — 9.7절)이고 부르는 동안만 읽는다. null이면 모두 첫 LOD다. 그릴
+    // 것이 없으면 무동작이다. 오류: 할당 실패(Begin부터 다시 한다).
     ROCKS_RENDERER_API Result<void> AddLight(const VirtualShadowMapList& maps, uint32 light,
                                              uint32 view, Span<const RenderViewResult> cameras,
-                                             const VirtualShadowCasters& casters) noexcept;
+                                             const VirtualShadowCasters& casters,
+                                             const InstanceLodSelection* lods = nullptr) noexcept;
 
     // 그리기를 묶고 후보에 목록을 적는다. 그릴 섹션이 없는 인스턴스는 뺀다. sources에 없는 화면의
     // 지형과 입자는 그리지 않는다. 오류: 할당 실패(결과가 빈다).
@@ -131,8 +136,8 @@ public:
         return lights_.View();
     }
 
-    // 장면 행(오름차순)마다 드는 그리기다(목록은 DrawLists의 범위). 그리지 못한 그리기를 쓰는
-    // 물체의 상자를 무효화할 때 쓴다(5.8절).
+    // 장면 행의 LOD((행, 순번)의 오름차순)마다 드는 그리기다(목록은 DrawLists의 범위). 그리지 못한
+    // 그리기를 쓰는 물체의 상자를 무효화할 때 쓴다(5.8절).
     Span<const ShadowRowDraws> Rows() const noexcept {
         return rows_.View();
     }
@@ -158,7 +163,8 @@ public:
     }
 
 private:
-    // 물체 하나의 후보다. Finish가 물체의 목록을 적는다.
+    // 물체 하나의 후보다. Finish가 물체의 목록을 적는다. 그때까지 후보의 firstDraw는 LOD의
+    // 순번이다.
     struct Part {
         // 지형이면 RenderTerrainTable의 행이다.
         uint32 row = 0;
@@ -167,7 +173,14 @@ private:
         uint32 first = 0;
         uint32 upright = 0;
         uint32 mirrored = 0;
+        // 인스턴스마다 LOD를 고른 묶음인가다.
+        bool selectsLods = false;
     };
+
+    // 광원 하나의 물체에서 후보마다의 LOD 순번을 적는다.
+    void SetLodOrders(const VirtualShadowMeshRow& row, uint32 first,
+                      const InstanceLodSelection& lods, const InstanceGroupLods& group) noexcept;
+    Result<void> AppendRows(const Part& part) noexcept;
 
     Result<void> BuildRows(const RenderScene& scene) noexcept;
     Result<void> BuildViewRows(const RenderScene& scene,

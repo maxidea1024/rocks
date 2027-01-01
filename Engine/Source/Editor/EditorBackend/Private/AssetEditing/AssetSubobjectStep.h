@@ -88,6 +88,9 @@ public:
     void RefreshPins(const TransactionHistory& history) noexcept override;
     // 항목마다 owner다.
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // 항목의 객체들(있음이면 기록한 뒤 안에 더한 것도)의 있음, owner의 안, 담는 목록의 쓰기다.
+    // 목록을 함께 내야 목록과 객체가 같이 되돌아가거나 같이 남는다(63.4절).
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
     // 루트·owner·import가 끝났거나 없음인 항목의 owner가 바뀌었으면 아무것도 바꾸지 않고
     // Destroyed다(붙잡은 슬롯은 옛 Outer 아래에서만 되살아난다).
     Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;

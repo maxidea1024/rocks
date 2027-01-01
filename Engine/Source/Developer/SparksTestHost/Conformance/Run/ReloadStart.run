@@ -14,7 +14,7 @@ stats -> waits 1, suspended 1, skipped 0
 load #3 #4 -> ok
 advance 0 -> ok (0 suspended)
   host release #3
-  resume #1 Door.on Start -> ok (10 steps)
+  resume #1 Door.on Start -> ok (11 steps)
   log info "fetch v2"
   log info "ready v1"
 fields #1 -> Door(Icon: ?, Got: #4)

@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <LevelAssets/HlodCellSource.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/WorldLayerType.h>
@@ -14,6 +15,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Level.h>
+#include <World/Streaming/StreamingGrid.h>
 #include <WorldStreamingEditor/StreamingPartition.h>
 
 #include "LevelMapNavigation.h"
@@ -45,7 +47,7 @@ struct LevelStreamingSplitState {
           navigation(allocator), volumes(allocator), embeddedInstances(allocator),
           partition(allocator), actorCells(allocator), placementCells(allocator),
           blockingGrids(allocator), clientOnlyGrids(allocator), layerTypes(allocator),
-          baseLayers(allocator) {
+          baseLayers(allocator), hlodGrids(allocator), hlodSources(allocator) {
     }
 
     Allocator& allocator;
@@ -78,6 +80,16 @@ struct LevelStreamingSplitState {
     Array<WorldLayerType> layerTypes;
     // 맵 층 번호마다, 그 층의 Actor가 저장한 navmesh에 드는지다.
     Array<bool> baseLayers;
+    // HLOD 셀의 격자다(AppendHlodCells). 격자 번호는 설정의 격자 뒤에 이어지고, blockingGrids와
+    // clientOnlyGrids에도 값이 있다.
+    Array<StreamingGrid> hlodGrids;
+    // HLOD 셀마다의 소스다(entity 순). HLOD 셀은 partition.cells의 뒤쪽에 이 크기만큼 있다.
+    Array<Array<HlodCellSource>> hlodSources;
+
+    // 첫 HLOD 셀의 번호다. HLOD 셀이 없으면 셀 수다.
+    usize FirstHlodCell() const noexcept {
+        return partition.cells.Size() - hlodSources.Size();
+    }
 
     // 셀 cell에 든 navigation 묶음의 번호다(navigation.Regions의 번호, 오름차순). 셀 나누기의 공간
     // 자료는 navigation 묶음 뒤에 볼륨의 벽돌이 이어진 것이다.

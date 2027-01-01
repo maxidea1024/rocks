@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.5.0"
+compiler "sparks 0.8.0"
 profile full
 content 57efa38a2a8dd16e06fce30ab9321633fbb92c84006682d54bc3d35d5ea539e3
 interface 2de9d6894378784a5f1729f1091c36728a2f30718dae6ca30d2368a5d9dc6f64
@@ -23,26 +23,31 @@ t16 = "Chest.GoneAnnounce"
 t17 = "level"
 t18 = "Chest.GoneTell"
 t19 = "Chest.on Tick"
-t20 = "Chest.$init"
-t21 = "ScriptableComponent"
-t22 = "Open"
-t23 = "bool"
-t24 = "Local"
-t25 = "sparks 0.5.0"
-t26 = "Main"
+t20 = "x,i64>void"
+t21 = "Chest.$init"
+t22 = "ScriptableComponent"
+t23 = "Open"
+t24 = "bool"
+t25 = "Local"
+t26 = "KeptCheck"
+t27 = "sparks 0.8.0"
+t28 = "Main"
 ref0 = field Component.Owner args ">x" id 5a7e0000000000000000000000000131 owner 5a7e0000000000000000000000000005
 ref1 = field Actor.HasAuthority args ">b" id 5a7e0000000000000000000000000102 owner 5a7e0000000000000000000000000001
 ref2 = function KeptRate #1
 ref3 = field Chest.Local args ">i64"
 ref4 = field Chest.Open args ">b"
-ref5 = rpc Chest.GoneAnnounce
-ref6 = rpc Chest.GoneTell
+ref5 = rpc Chest.GoneAnnounce signature "int" args "x,i64>void"
+ref6 = rpc Chest.GoneTell signature "int" args "x,i64>void"
 class0 = Chest : ScriptableComponent s2 r0 b0 init Chest.$init base 5a7e0000000000000000000000000007
   field Open s0 x1 bool net
   field Local s1 x1 int
   hook Enable Chest.on Enable
   hook Tick Chest.on Tick
 net0 = Chest.Open everyone
+rpc0 = Chest.KeptRequest Server validate=KeptCheck (int)
+rpc1 = Chest.GoneAnnounce AllClients (int)
+rpc2 = Chest.GoneTell OwnerClient (int)
 
 function GoneSound  scalar=0/1 ref=0/0 buf=0/0 params=0/0/0 returns sx1
   body ff52fab003c11fd6b1d5ee3b0f2670402d473caa6ac10fd3e42dceb7225b2ef5

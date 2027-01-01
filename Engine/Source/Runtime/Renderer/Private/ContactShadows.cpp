@@ -29,7 +29,6 @@ constexpr double ContactDepthFloatError = 1.0e-6;
 constexpr uint32 ContactLightPositionRow = 0;
 constexpr uint32 ContactLightDirectionRow = 2;
 
-constexpr uint32 ContactLightContactRow = 9;
 constexpr double ContactSubsurfaceDensityScale = 0.05;
 constexpr double ContactSubsurfaceMaxOpacity = 0.99;
 
@@ -344,7 +343,7 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
 
 ContactShadowLight ContactShadowLightFromPacked(const shader::ShaderFloat4* lightData) noexcept {
     ContactShadowLight light;
-    const shader::ShaderFloat4& contact = lightData[ContactLightContactRow];
+    const shader::ShaderFloat4& contact = lightData[ForwardLightContactRow];
     light.length = contact.x;
     light.castingIntensity = contact.y;
     light.nonCastingIntensity = contact.z;

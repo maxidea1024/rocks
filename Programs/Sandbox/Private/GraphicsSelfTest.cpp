@@ -84,6 +84,7 @@
 #include "SwapChainShareSelfTest.h"
 #include "WindowTextInputSelfTest.h"
 #include "ViewDimensionSelfTest.h"
+#include "VirtualShadowMaskSelfTest.h"
 #include "VirtualShadowMeshSelfTest.h"
 #include "VirtualShadowPagesSelfTest.h"
 #include "VirtualShadowRequestSelfTest.h"
@@ -739,6 +740,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunVirtualShadowPagesChecks(name, device, result.triangle.GetAllocator());
         failures += RunVirtualShadowRequestChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowMaskChecks(name, device, result.triangle.GetAllocator());
         failures += RunVirtualShadowMeshChecks(name, device, result.triangle.GetAllocator());
         failures += RunVirtualShadowTerrainChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteChecks(name, device, result.triangle.GetAllocator());

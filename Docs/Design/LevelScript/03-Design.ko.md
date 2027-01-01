@@ -168,7 +168,7 @@ class Stage01 : LevelScript {
 | `LevelScriptSpawnRejected` | InvalidArgument | `World::SpawnActor`·`SpawnPrefab`에 LevelScript 파생 클래스 | World 로그 |
 | `LevelScriptDestroyRejected` | InvalidArgument(World API)·Sparks는 무시 후 보고·우회 파괴 복구는 Error 기록 | LevelScript 파괴 요청(4.4절) | World 로그 |
 | `PrefabUnsaveableNode`(재사용) | Unsupported | prefab 본문에 LevelScript 파생 노드 | PF 3.11절 |
-| `PrefabPlacementReferenceOrphaned`(새) | null로 두고 계수(편집기 Warning, cooked Error) | 펼친 노드 참조 행의 대상 노드가 없다(PF D22) | PF 3.11절 |
+| `PrefabPlacementReferenceOrphaned`(새) | null로 두고 계수(Warning) | 펼친 노드 참조 행의 대상 노드가 없다(PF D22) | PF 3.11절 |
 | S0413 | Sparks 컴파일 오류 | LevelScript의 `@edit` 객체 필드에 `?`가 없다 | SL 8.1절 |
 | S0801 | Sparks 컴파일 오류 | LevelScript가 물리 hook을 선언했다 | SL 8.1절 |
 | S0802 | Sparks 컴파일 오류 | LevelScript가 `let` PrimitiveComponent 필드를 선언했다 | SL 8.1절 |

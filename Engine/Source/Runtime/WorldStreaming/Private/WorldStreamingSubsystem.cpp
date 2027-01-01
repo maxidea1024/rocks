@@ -318,13 +318,19 @@ Result<void> WorldStreamingSubsystem::Begin(World& world, ObjectHandle settings)
         return Result<void>::Failure(layerTypes.Error());
     }
 
+    auto hlodGrids = source_->MakeHlodGrids(*allocator_);
+    if (!hlodGrids) {
+        return Result<void>::Failure(hlodGrids.Error());
+    }
+
     auto read = world.With<WorldSettings>(settings, [&](WorldSettings& value) noexcept {
         auto mainName = MainGridName(world, value.streaming.mainGrid);
         if (!mainName) {
             return Result<void>::Failure(mainName.Error());
         }
 
-        if (auto built = index_.Build(value.streaming, mainName.Value(), Move(cells.Value()));
+        if (auto built = index_.Build(value.streaming, mainName.Value(), Move(cells.Value()),
+                                      hlodGrids.Value().View());
             !built) {
             return built;
         }

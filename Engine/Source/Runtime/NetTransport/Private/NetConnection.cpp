@@ -199,14 +199,15 @@ void NetConnection::Close(NetCloseReason reason, StringView text) noexcept {
     SetState(NetConnectionState::Closing);
 }
 
-Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message) noexcept {
+Result<uint32> NetConnection::TrySendMessage(Span<const uint8> message,
+                                             const NetMessageOptions& options) noexcept {
     NetJobRunner::RequireOutsideJob(
         "NetConnection::TrySendMessage was called while packets are written");
     if (state_ != NetConnectionState::Open || dropping_ || closeAfterMessages_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
-    auto queued = reliable_.TryQueue(message);
+    auto queued = reliable_.TryQueue(message, options);
     if (!queued && queued.Error() == ErrorCode::CapacityExceeded) {
         // 하나라도 빠지면 순서 보장이 깨지므로 이어 갈 수 없다.
         Close(NetCloseReason::ReliableOverflow);
@@ -471,6 +472,7 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, uint64 nowNs,
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(packet.datagramBytes);
         captured.direction = NetCaptureDirection::Received;
+        captured.isGuarded = !keepsCapturedMessages_;
         captured.body = body;
         capture_.Add(captured);
     }

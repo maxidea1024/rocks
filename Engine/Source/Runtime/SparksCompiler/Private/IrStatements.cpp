@@ -321,7 +321,7 @@ bool IrBuilder::PreparePath(uint32 node, Array<PathStep>& path) noexcept {
         }
 
         uint32 keyType = checker_.intType_;
-        if (objectType != NoType && checker_.IsLanguage(objectType, "Map")) {
+        if (checker_.CollectionOf(objectType).kind == CollectionKind::Map) {
             keyType = checker_.Argument(objectType, 0);
         }
 
@@ -594,10 +594,7 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
     if (range) {
         MoveValue(a, index, node);
     } else {
-        const uint32 sourceType = function_.registers[source].type;
-        const bool map = checker_.IsLanguage(checker_.NonOptional(sourceType), "Map");
-        const bool set = checker_.IsLanguage(checker_.NonOptional(sourceType), "Set");
-        if (map || set) {
+        if (checker_.CollectionOf(function_.registers[source].type).kind != CollectionKind::List) {
             // Map: (key[, 값]), Set: 원소.
             if (a != NoIrRegister) {
                 Add(IrOp::GetEntry, a, source, index, 0, first, IrEntryKey);

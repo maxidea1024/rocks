@@ -12,6 +12,7 @@
 #include <Plume/PlumePortLimits.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemBatch.h>
 #include <PlumeVm/PlumeVmExternal.h>
@@ -59,6 +60,16 @@ Result<void> PlumeSystemBatch::InitializePorts(Span<const PlumePortRuntime* cons
     usize users = 0;
     for (usize index = 0; index < ports.Size(); ++index) {
         const PlumeCompiledPortSourceData& compiledSource = data.portSources[index];
+        // 컬렉션 포트 객체는 PU11a2가 컬렉션 인스턴스에서 준다(Docs/Design/Plume/
+        // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530).
+        if (compiledSource.kind == PlumePortSourceKind::Collection) {
+            Log::Error(LogPlume,
+                       "Plume port {Name} reads a parameter collection; parameter "
+                       "collection values are bound in PU11a2",
+                       compiledSource.name.View());
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
         const PlumePortClassDesc* desc = PlumePortRegistry::Find(compiledSource.type);
         if (desc == nullptr) {
             return Result<void>::Failure(ErrorCode::CorruptData);

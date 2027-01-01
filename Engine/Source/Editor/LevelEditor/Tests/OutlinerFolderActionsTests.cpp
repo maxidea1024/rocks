@@ -1,3 +1,4 @@
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
 #include "../Private/Outliner/OutlinerFolderActions.h"
 
 #include <Base/Compiler.h>
@@ -510,6 +511,16 @@ TEST(OutlinerFolderActions_DropChecks) {
     const OutlinerFolderDropCheck second = check(props, both, mixed);
     CHECK(second.issue == ActorFolderMoveIssue::NameExists);
     CHECK(second.isFolder && second.subject == 1u);
+
+    // 레벨에 놓은 prefab 인스턴스가 섞이면 그 Actor가 까닭이다.
+    {
+        placed_prefab_test::PlacedPrefabMark mark(world);
+        REQUIRE(mark.Place(loose));
+        const OutlinerFolderDropCheck placed = check(other, both, {});
+        CHECK(placed.issue == ActorFolderMoveIssue::PlacedPrefab);
+        CHECK(!placed.isFolder && placed.subject == 1u);
+        REQUIRE(mark.Release(loose));
+    }
 
     // 없는 폴더·지운 Actor·빈 끌기다.
     CHECK(check(Guid{9, 9}, {}, smallOnly).issue == ActorFolderMoveIssue::UnknownFolder);

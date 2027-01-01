@@ -1323,19 +1323,13 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
 
     if (map.populate != nullptr) {
         // 이 동안 Spawn한 Pawn은 배치다(20.8절).
-        if (gameplay != nullptr) {
-            gameplay->populating_ = true;
-        }
-
+        world->SetPopulating(true);
         auto populated = [&]() noexcept {
             ObjectAccessScope access(world->Access());
             return map.populate(*world, prepared.HasValue() ? &*prepared : nullptr,
                                 map.populateContext);
         }();
-        if (gameplay != nullptr) {
-            gameplay->populating_ = false;
-        }
-
+        world->SetPopulating(false);
         if (!populated) {
             return fail("Populate", populated.Error());
         }

@@ -53,6 +53,8 @@ struct ClusterInstance {
     // 0은 촘촘한 구(voxel 경우는 잎 다발), 1은 삼각형이 커서 하드웨어로 가는 구다.
     uint32 mesh = 0;
     uint32 states[ClusterSections] = {};
+    // culling 후보에 붙는 플래그다.
+    uint32 flags = 0;
 };
 
 constexpr ClusterInstance ClusterInstances[] = {
@@ -64,11 +66,24 @@ constexpr ClusterInstance ClusterInstances[] = {
     {700.0, 30.0, 1, {FixedState(1), FixedState(1)}},
     // 미는 섹션의 삼각형은 다른 목록이 그린다(9.4절). voxel은 밀지 않으므로 여기에 든다.
     {680.0, -260.0, 0, {MaterialState(6, layout::PolyteSectionDisplaced), MaterialState(3)}},
-    {1000.0, 300.0, 0, {MaterialState(6), MaterialState(3)}},
-    {1200.0, -500.0, 1, {MaterialState(2), MaterialState(3)}},
+    // 깊이만 그리는 view에 셰이더가 없는(칸이 0인) 미는 섹션이다. 그런 view에서는 고정 기능이 밀지
+    // 않고 그린다.
+    {760.0, 180.0, 0, {MaterialState(4, layout::PolyteSectionDisplaced), MaterialState(3)}},
+    {720.0,
+     -80.0,
+     0,
+     {MaterialState(4, layout::PolyteSectionDisplaced),
+      MaterialState(4, layout::PolyteSectionDisplaced)}},
+    // 그림자를 끈 섹션은 그림자를 그리는 후보에서만 빠진다.
+    {1000.0,
+     300.0,
+     0,
+     {MaterialState(6, layout::PolyteSectionNoShadow), MaterialState(3)},
+     layout::PolyteDrawsShadow},
+    {1200.0, -500.0, 1, {MaterialState(2, layout::PolyteSectionNoShadow), MaterialState(3)}},
     {4000.0, 100.0, 0, {MaterialState(6), MaterialState(6)}}};
 constexpr usize ClusterInstanceCount = sizeof(ClusterInstances) / sizeof(ClusterInstances[0]);
-// 4와 5는 아무 섹션도 쓰지 않는다.
+// 5는 아무 섹션도 쓰지 않는다.
 constexpr uint32 ClusterBinLimit = 7;
 // 깊이만 그리는 view의 칸이다(5.8.1절). bin 2와 6은 칸 하나를 함께 쓴다.
 constexpr uint32 ClusterColumns = 3;
@@ -93,6 +108,9 @@ struct ClusterCase {
     bool everyBin = false;
     // 촘촘한 구 대신 voxel로 줄인 잎 다발을 고른다.
     bool voxels = false;
+    // 두 view가 줄을 함께 쓰고, 고정 기능과 voxel의 칸에는 하드웨어로 그릴 cluster만 든다(가상
+    // 그림자). columns와 함께 쓴다.
+    bool sharedRows = false;
 
     // view의 마지막 칸이 voxel이다.
     constexpr bool HasVoxelColumn() const noexcept {
@@ -117,7 +135,7 @@ struct ClusterCase {
     }
 
     constexpr uint32 Rows() const noexcept {
-        return columns ? ClusterViews * ColumnCount() : ClusterBinLimit;
+        return columns ? (sharedRows ? 1u : ClusterViews) * ColumnCount() : ClusterBinLimit;
     }
 
     // 목록 앞의 상태다. 목록의 끝을 세는 줄이 하나 더 있다.
@@ -169,9 +187,17 @@ public:
             const uint32 state = ClusterInstances[instance].states[section];
             const uint32 bin = state >> layout::PolyteSectionBinShift;
             const bool material = (state & layout::PolyteSectionMaterialRaster) != 0;
-            const bool displaced = (state & layout::PolyteSectionDisplaced) != 0;
+            // 그리는 pass에 머티리얼 셰이더가 있는가다.
+            const bool shaded = !drawn_.columns || drawn_.Remap()[bin] != 0;
+            const bool displaced = (state & layout::PolyteSectionDisplaced) != 0 && shaded;
+            // 작은 삼각형을 채우는 compute가 그리는 섹션이다(VirtualShadows 12.2절).
+            const bool computed = drawn_.sharedRows &&
+                                  (item[2] & layout::PolyteItemHardware) == 0 &&
+                                  (voxels || !material || !shaded);
             // 메인 view의 voxel은 고정 기능 래스터가 이미 그렸다(10.6.4절).
-            if ((state & layout::PolyteSectionHidden) != 0 ||
+            const bool noShadow = (state & layout::PolyteSectionNoShadow) != 0 &&
+                                  (item[0] & layout::PolyteDrawsShadow) != 0;
+            if ((state & layout::PolyteSectionHidden) != 0 || noShadow || computed ||
                 (!drawn_.columns && (!material || voxels)) ||
                 (displaced && !voxels && !drawn_.everyBin)) {
                 continue;
@@ -181,7 +207,8 @@ public:
             const uint32 column = voxels && !drawn_.everyBin    ? count - 1
                                   : material || drawn_.everyBin ? drawn_.Remap()[bin]
                                                                 : 0u;
-            visit(drawn_.columns ? view * count + column : bin);
+            const uint32 firstRow = drawn_.sharedRows ? 0u : view * count;
+            visit(drawn_.columns ? firstRow + column : bin);
         }
 
         return true;
@@ -296,7 +323,7 @@ bool PolyteMaterialClusterRun::AddScene() noexcept {
         if (!AppendPolyteInstance(scene_, Mat4d::Identity(),
                                   PolytePlace(instance.ahead, instance.side),
                                   renderer_.MeshRow(instance.mesh)) ||
-            !candidates_.TryPushBack(render::PolyteCullCandidate{row, 0}) ||
+            !candidates_.TryPushBack(render::PolyteCullCandidate{row | instance.flags, 0}) ||
             !sections_.TryAppend(Span<const uint32>(instance.states))) {
             return false;
         }
@@ -351,6 +378,7 @@ bool PolyteMaterialClusterRun::AddColumns(const render::SceneGpuFrame& frame,
     inputs.viewCount = ClusterViews;
     inputs.binRemap = remap.Value();
     inputs.everyBin = drawn.everyBin;
+    inputs.sharedRows = drawn.sharedRows;
     inputs.voxels = draw.culled->hasVoxels;
     return ExportClusters(frame, inputs, 0, out);
 }
@@ -648,7 +676,8 @@ uint32 RunPolyteMaterialClusterChecks(const char* name, graphics::Device& device
                                          {"in two stages", true, ClusterListCapacity},
                                          {"with a short list", false, 50},
                                          {"for two depth views", false, 50, true},
-                                         {"for two color views", false, 50, true, true}};
+                                         {"for two color views", false, 50, true, true},
+                                         {"for shared rows", false, 50, true, false, false, true}};
             for (const ClusterCase& drawn : cases) {
                 run.Run(drawn);
             }
@@ -664,7 +693,8 @@ uint32 RunPolyteMaterialClusterChecks(const char* name, graphics::Device& device
                 {"with voxels", false, ClusterListCapacity, false, false, true},
                 {"with voxels in two stages", true, ClusterListCapacity, false, false, true},
                 {"with voxels for two depth views", false, 50, true, false, true},
-                {"with voxels for two color views", false, 50, true, true, true}};
+                {"with voxels for two color views", false, 50, true, true, true},
+                {"with voxels for shared rows", false, 50, true, false, true, true}};
             for (const ClusterCase& drawn : cases) {
                 run.Run(drawn);
             }

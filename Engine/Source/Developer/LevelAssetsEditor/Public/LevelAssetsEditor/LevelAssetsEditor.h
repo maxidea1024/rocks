@@ -28,6 +28,13 @@ inline constexpr StringView LevelBodyTypeTagKey = "Level.BodyType";
 // Docs/Design/Ignis 14.6.9절 IG1c2). 레벨 쿠킹 처리기가 그 Soft 간선을 Follow로 판정한다(조명
 // 자료를 레벨과 늘 함께 쿠킹 — UE ULevel::MapBuildData).
 inline constexpr StringView LevelLightingDataTagKey = "LightBake.LevelData";
+// 레벨 HLOD 자료 태그 키다(값 = LevelAsset.hlodData 대상 AssetId 표준 문자열, 비면 태그 없음 —
+// Docs/Design/Hlod 2.4절). 닫힌 레벨의 자료를 패키지를 열지 않고 안다.
+inline constexpr StringView LevelHlodDataTagKey = "Hlod.LevelData";
+
+// HLOD 자료가 가리키는 HLOD 레벨의 태그 키다(값 = LevelHlodData.hlodLevel 대상 AssetId 표준 문자열,
+// 비면 태그 없음 — Docs/Design/Hlod 5.5절). 쿠킹이 자료를 열지 않고 그 레벨로 이어 간다.
+inline constexpr StringView HlodLevelTagKey = "Hlod.HlodLevel";
 // 스트리밍 레벨 태그 키다(값 "1", 스트리밍을 켜지 않은 레벨에는 없다 — Docs/Design/WorldStreaming
 // 3.8절 7). 레벨 쿠킹 키가 패키지를 열지 않고 레벨 인스턴스를 굽는지 안다.
 inline constexpr StringView LevelStreamingTagKey = "Level.Streaming";
@@ -42,10 +49,10 @@ inline constexpr StringView LevelStandaloneLevelTagKey = "Level.StandaloneLevel"
 
 // LevelAsset의 hook을 table에 등록한다: 값 본문 대표 에셋 표지(경로 있는 Soft 참조 거부 — 4.3절)와
 // 태그(Level.Objects = objectCount, Level.Actors = actorCount, bodyTypes 행마다 Level.BodyType,
-// lightingData가 비지 않으면 LightBake.LevelData, 스트리밍 레벨이면 Level.Streaming,
-// embeddedLevels의 레벨마다 Level.EmbeddedLevel, standaloneLevels의 레벨마다
-// Level.StandaloneLevel).
-// 반환 handle을 모듈 수명 동안 쥔다. 오류: table.Register의 오류(이미 등록 AlreadyExists 등).
+// lightingData가 비지 않으면 LightBake.LevelData, hlodData가 비지 않으면 Hlod.LevelData, 스트리밍
+// 레벨이면 Level.Streaming, embeddedLevels의 레벨마다 Level.EmbeddedLevel, standaloneLevels의
+// 레벨마다 Level.StandaloneLevel). 반환 handle을 모듈 수명 동안 쥔다. 오류: table.Register의
+// 오류(이미 등록 AlreadyExists 등).
 //
 // 사용 예:
 //   auto hooks = RegisterLevelAssetHooks(table);
@@ -132,6 +139,10 @@ struct LevelPlacementTypesHook {
     // 등록한 클래스만 남긴다 — 클래스가 아닌 Guid가 섞여도 된다). null이면 고른 클래스가 없다.
     Result<void> (*collectClassUses)(Allocator& allocator, const InstancedStruct<>& element,
                                      Array<Guid>& out) noexcept = nullptr;
+    // element가 펼치는 에셋(prefab과 더한 중첩 prefab)을 out 끝에 더한다. 그 에셋이 만드는 클래스는
+    // 위의 둘에 없다. 쿠킹하지 않는 Tryout이 그 클래스를 따로 모은다. null이면 펼치는 에셋이 없다.
+    Result<void> (*collectSources)(const InstancedStruct<>& element,
+                                   Array<AssetId>& out) noexcept = nullptr;
 };
 
 // 레벨 저장이 배치 원소 타입의 노드 타입 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
@@ -179,6 +190,14 @@ ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelPlacementClassUses(Allocator& allocator, const AssetTypeHookTable* table,
                                TypeRegistry& types, Span<const InstancedStruct<>> placements,
                                Array<TypeId>& out) noexcept;
+
+// placements의 원소마다 hook의 collectSources를 불러 펼치는 에셋을 out에 합친다(out은 들어올 때
+// 비우지 않고, 나갈 때 id 순·중복 없음이다). hook이 없는 타입은 건너뛴다(경고는
+// CollectLevelPlacementTypes가 남긴다). 오류: hook의 오류(Error 로그), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementSources(const AssetTypeHookTable* table,
+                             Span<const InstancedStruct<>> placements,
+                             Array<AssetId>& out) noexcept;
 
 // types를 TypeId 순·중복 없이 맞춘다.
 ROCKS_LEVELASSETSEDITOR_API void SortLevelTypes(Array<TypeId>& types) noexcept;

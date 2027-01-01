@@ -1363,6 +1363,23 @@ constexpr Span<const char> EffectiveToolName(const FieldSchema& field) noexcept 
     return field.toolName.Size() != 0 ? field.toolName : field.name;
 }
 
+// 클래스가 선언한 subobject의 객체 이름이다 — id(SubobjectGuid = 소유 필드의 FieldId)인 필드의 실효
+// 도구 이름이다. 그런 필드가 없으면 빈 뷰다. 반환 뷰는 schema의 수명을 따른다.
+//
+// 사용 예:
+//   for (const SubobjectSchema& entry : schema.subobjects) {
+//       const Span<const char> name = SubobjectObjectName(schema, entry.id);
+//   }
+constexpr Span<const char> SubobjectObjectName(const TypeSchema& schema, Guid id) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.id == id) {
+            return EffectiveToolName(field);
+        }
+    }
+
+    return {};
+}
+
 // 도구 이름으로 열거자를 찾는다. ASCII 대소문자를 무시하고, toolPrefix가 있으면 접두가 붙은
 // 이름("TEXTUREGROUP_8BitData")과 뗀 이름("8BitData")을 모두 받는다. 없으면 nullptr이다. 반환
 // 포인터는 schema의 수명을 따른다. Hidden 열거자도 찾는다(설정 값으로 받을지는 호출자가 flags로

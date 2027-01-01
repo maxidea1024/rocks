@@ -201,6 +201,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->streamingCell = options.streamingCell;
     levelEntry.Value()->baseNavigation =
         options.streamingCell == NoStreamingCell || options.baseNavigation;
+    levelEntry.Value()->hasNetKey = options.hasNetKey;
     levelEntry.Value()->lightingData = options.lightingData;
     // 허용 오차 안의 값은 정확한 항등으로 둔다(GetLevelTransform을 보는 쪽 판정이 갈리지 않게).
     levelEntry.Value()->levelTransform = moved ? options.levelTransform : Transform{};
@@ -876,7 +877,7 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
         usize first = 0;
         for (usize group = 0; group < batch.groups.Size(); ++group) {
             const usize count = batch.groups[group].actorCount;
-            const bool finished = FinishActorGroup(batch, first, count);
+            const bool finished = FinishActorGroup(batch, group, first, count);
             if (!finished) {
                 ++failedGroups;
             }

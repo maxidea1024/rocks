@@ -268,10 +268,11 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         usize fields;
     };
 
-    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 일곱 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
     // — RocksStrata 46.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
+    // HLOD 값 둘(includeInHlod·hlodLayer — Hlod 2.3절)도 편집 전용이다.
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 7 : 0;
     // Component에도 편집 전용 이름(componentLabel)이 하나 더 있다(Docs/Design/RocksStrata 47장
     // CT3).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
@@ -291,7 +292,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 레벨 스크립트 levelScript(LevelScript LS1) + Actor 사이 연결 entityLinks(ScriptRuntime
         // 54장).
         {ObjectTypeIdOf<Level>(), TypeId{}, 7 + LevelEditorFields},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 20 + ActorEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 21 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 4 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
@@ -300,7 +301,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // 네트워킹
         // 6.35절)도 필드다.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 17 + ComponentEditorFields},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 24 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 25 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
          19 + ComponentEditorFields},
     };

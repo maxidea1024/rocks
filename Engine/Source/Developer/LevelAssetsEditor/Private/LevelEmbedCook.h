@@ -48,6 +48,15 @@ struct LevelEmbedSource {
     LevelComponentCookState components;
 };
 
+// 에디터 패키지에서 레벨 level의 값과 본문을 source에 읽는다(source.context의
+// entry·package·bulkSource도 이 레벨의 것이 된다). cookComponents면 componentData 표의 사본을
+// componentRows에 둔다(행 byte는 ReadLevelComponentCookRows가 읽는다). 아니면 행을 읽지 않고 Info만
+// 남긴다. 오류(opened에 진단 코드를 둔다): 색인에 없음 NotFound, LevelAsset이 아님 TypeMismatch,
+// 패키지 열기·bulk 읽기·본문 풀기 오류, 할당 실패.
+Result<void> ReadLevelEmbedSource(AssetId level, bool cookComponents, LevelEmbedSource& source,
+                                  Array<LevelComponentData>& componentRows,
+                                  AssetDiagnostic& opened) noexcept;
+
 // 레벨 하나에 굽는 상태다. 쿠킹 패키지를 다 쓸 때까지 산다.
 struct LevelEmbedCookState {
     LevelEmbedCookState(Allocator& allocator, CookContext& cookContext,

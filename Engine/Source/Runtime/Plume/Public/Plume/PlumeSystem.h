@@ -17,6 +17,7 @@
 #include <Plume/PlumeGraphPortDefault.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
+#include <Plume/PlumeParameterCollection.h>
 #include <Plume/PlumeRenderOverrides.h>
 #include <Plume/PlumeScaleProfile.h>
 #include <Plume/PlumeScript.h>
@@ -48,7 +49,7 @@ class ROCKS_PLUME_API PlumeSystem final : public Asset {
 public:
     explicit PlumeSystem(Allocator& allocator) noexcept
         : emitters(allocator), userParameters(allocator), userParameterObjects(allocator),
-          portObjects(allocator), portLoadDependencies(allocator)
+          portObjects(allocator), portLoadDependencies(allocator), parameterCollections(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           graph(allocator), graphLayout(allocator), portDefaults(allocator),
@@ -94,6 +95,11 @@ public:
     // 9.20.4절). 쿠킹이 채우는 Hard 의존이라 시스템 lease가 있는 동안 상주한다(UE DI 하드 참조와
     // 같다 — 같은 객체는 한 번, 모은 차례). 에디터 객체에서는 비어 있다.
     ROCKS_PROPERTY() ObjectRefArray<Object> portLoadDependencies;
+    // 컴파일 결과 컬렉션 표(형식 15) 차례의 매개변수 컬렉션이다(Docs/Design/Plume/
+    // 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.9절, UE
+    // CachedParameterCollectionReferences). 쿠킹이 채우는 Hard 의존이라 시스템 lease 동안 상주한다.
+    // 에디터 객체에서는 비어 있다.
+    ROCKS_PROPERTY() ObjectRefArray<PlumeParameterCollection> parameterCollections;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 쿠킹 때 컴파일 결과를 다듬는 선택이다(UE bBakeOutRapidIteration 등 — 편집 전용).

@@ -142,6 +142,7 @@ struct WriteChannel {
     bool open = true;
     // 문맥 옵션의 사본(다른 스레드의 쓰기 검사가 읽는다 — 만든 뒤 바뀌지 않는다).
     bool releaseRules = false;
+    bool consoleInput = true;
     // 네트워크 역할(NetworkRole 값 — 원자, 소유 스레드가 SetNetworkRole로 쓴다).
     uint8 networkRole = 0;
     // 살아 있는 cvar::SnapshotBinding 수(원자 — 문맥 파괴 때 0이어야 한다).
@@ -366,6 +367,8 @@ struct ConfigState {
     uint64 owner = 0;
     ConfigMode mode = ConfigMode::Sealed;
     bool releaseRules = false;
+    // 콘솔 입력을 받는지다(ConfigContext::AcceptsConsoleInput).
+    bool consoleInput = true;
     String platform;
     Array<String> platformParents;
     // ConfigPathToken 순서의 디렉터리 값.
@@ -532,6 +535,10 @@ inline bool HasBootFlags(uint32 consoleFlags) noexcept {
     return HasFlag(consoleFlags, ConsoleSettingFlags::StartupOnly) ||
            HasFlag(consoleFlags, ConsoleSettingFlags::RestartRequired);
 }
+
+// 입력 순번 목록(출처 스택, 약한 것부터)을 공개 모양으로 out에 더한다. 이미 빠진 입력은 건너뛴다.
+Result<void> AppendSources(const ConfigState& state, Span<const uint64> sequences,
+                           Array<ConfigSourceRef>& out) noexcept;
 
 // 콘솔 이름으로 쓰는 값의 층 허용 판정이다(콘솔 플래그 — 읽기 전용·품질 구성원·개발 전용·사용자
 // 설정). code에 거부 진단 종류를 쓴다. 쓸 수 있으면 빈 view다. sealedWrite면(봉인 뒤 쓰기 — 넣을

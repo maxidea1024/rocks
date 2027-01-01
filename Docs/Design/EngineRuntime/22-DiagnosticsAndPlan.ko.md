@@ -51,7 +51,7 @@ S14 구현:
 | ERD17 | World EndPlay | `World::EndPlay(reason)` 분리, Level마다 LevelScript 먼저, Shutdown이 먼저 부름 | UE `UWorld::EndPlay`, LD8·LD16 |
 | ERD18 | Component 시작 준비 | `IsReadyToStart`, Actor는 켜진 Component 모두 준비까지 대기 | CR4·SE-W2 |
 | ERD19 | 프레임워크 내부 hook | `OnFrameworkPreAwake`·`OnFrameworkPostAwake`·`OnFrameworkEndPlay`(프레임워크 클래스만, final, 17.8절) | Super 호출 의존 제거, UE Pre/PostInitializeComponents 자리 |
-| ERD20 | PlayerStart 선택 | Spawn 순번 첫 번째(결정적), 겹침 판정은 물리 뒤 | 재현성 — UE는 무작위, Level 배열은 무순서 |
+| ERD20 | PlayerStart 선택 | Spawn 순번 차례의 첫 빈자리(결정적, 겹침 판정은 ERD277) | 재현성 — UE는 무작위, Level 배열은 무순서 |
 | ERD21 | 경기 상태 기계·seamless travel·입력 스택 | 후속 | 각각 AGameMode·네트워크·InputComponent 단계 |
 | ERD22 | Engine 변경 | `EngineClient::OnEngineReady`(Running 뒤 맵 열기), `DestroyWorld`는 World Tick 중에만 미룸, `DestroyWorld(reason)`, `WorldCreateDesc`의 `kind`·바깥 조회 창 | `OnEngineStart`는 Initializing이라 World를 못 만든다, 전환 때 이전 World 정리가 새 World보다 먼저 |
 | ERD23 | 전환·종료 정리 | PlayerController·spawn한 Pawn을 `DestroyActor`로(Logout), 배치 Pawn은 남김, 종료도 `EndPlay(Quit)` 전에 같은 정리 | UE LoadMap, LD8, Director가 살아 있을 때 Logout |

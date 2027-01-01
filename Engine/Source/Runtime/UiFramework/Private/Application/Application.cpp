@@ -516,6 +516,45 @@ Result<void> Application::SetTextInputService(SharedPtr<TextInputService> servic
     return Result<void>::Success();
 }
 
+Result<void> Application::SetTextInputOwner(Optional<uint32> user) noexcept {
+    if (focusChanging_ || cancelling_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const Optional<uint32> previous = host->TextInputOwner();
+    const auto allowedBefore = [&previous](uint32 of) noexcept {
+        return !previous || *previous == of;
+    };
+    host->SetTextInputOwner(user);
+    // 초점 알림처럼 처리하는 동안 초점을 바꾸지 못하게 한다. 그래서 focus_의 순서가 그대로다.
+    focusChanging_ = true;
+    constexpr bool NotifyOrder[] = {false, true};
+    for (const bool gains : NotifyOrder) {
+        for (usize index = 0; index < focus_.Size(); ++index) {
+            const uint32 holder = focus_[index].userId;
+            const bool allowed = host->AllowsTextInput(holder);
+            if (allowed != gains || allowed == allowedBefore(holder) ||
+                focus_[index].holderDisabled) {
+                continue;
+            }
+
+            // 확정의 처리기가 요소를 떼어도 알림이 끝날 때까지 살아 있게 쥔다.
+            if (const SharedPtr<Element> target = focus_[index].target.Lock()) {
+                target->OnTextInputOwnerChanged(holder, allowed);
+            }
+        }
+    }
+
+    focusChanging_ = false;
+    DrainDeferredReleases();
+    return Result<void>::Success();
+}
+
 Result<void> Application::SetCursorService(SharedPtr<CursorService> service) noexcept {
     UiHostServices* host = EnsureHostServices();
     if (!host) {
@@ -1632,6 +1671,25 @@ void Application::CancelGamepadKeys(uint32 user) noexcept {
     auto target = GetFocus(user);
     for (Element* node = target.Get(); node; node = node->Parent()) {
         node->OnKeyCancelled(user, input::Key::None);
+    }
+}
+
+void Application::SuspendUserInput(uint32 user) noexcept {
+    // 어느 키를 누르고 있는지는 요소만 안다. 모든 키를 취소로 알린다(None은 패드 누름이다).
+    for (uint32 key = 0; key < static_cast<uint32>(input::KeyCount); ++key) {
+        const SharedPtr<Element> target = GetFocus(user);
+        for (Element* node = target.Get(); node; node = node->Parent()) {
+            node->OnKeyCancelled(user, static_cast<input::Key>(key));
+        }
+    }
+
+    ClearHover(user);
+    ForgetPointer(user);
+    for (usize index = 0; index < modifiers_.Size(); ++index) {
+        if (modifiers_[index].userId == user) {
+            (void)modifiers_.TryRemoveAt(index);
+            break;
+        }
     }
 }
 

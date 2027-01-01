@@ -1,6 +1,7 @@
 #include "../../ShaderCompiler/Tests/ShaderManagerTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -1574,9 +1575,11 @@ struct CompileBench {
         return true;
     }
 
-    // jobs를 컴파일한다(결과는 jobs 순서).
+    // jobs를 컴파일한다(결과는 jobs 순서). 결과의 전처리한 글을 읽는 시험은 retainedBytes로 상한을
+    // 푼다(넘긴 job은 글을 버린다).
     bool Compile(Span<const shader::ShaderCompileJob> jobs,
-                 Array<shader::ShaderCompileJobResult>& results) noexcept {
+                 Array<shader::ShaderCompileJobResult>& results,
+                 usize retainedBytes = shader::MaxRetainedShaderSourceBytes) noexcept {
         char workRoot[manager_test::ManagerPathBytes];
         const int bytes = snprintf(workRoot, sizeof(workRoot), "%s/Work", work.Path());
         if (bytes <= 0 || static_cast<usize>(bytes) >= sizeof(workRoot)) {
@@ -1589,6 +1592,7 @@ struct CompileBench {
         config.reflection = keys.Reflection();
         config.workerExecutable = StringView(worker);
         config.workRoot = StringView(workRoot);
+        config.maxRetainedSourceBytes = retainedBytes;
         shader::ShaderCompileManager manager(config);
         return manager.Start() && manager.Compile(jobs, results);
     }
@@ -2213,7 +2217,7 @@ TEST(MaterialParticleSupply_Compile) {
 
     REQUIRE(formatBegins.TryPushBack(jobs.Size()));
     Array<shader::ShaderCompileJobResult> results(allocator);
-    REQUIRE(bench.Compile(jobs.View(), results));
+    REQUIRE(bench.Compile(jobs.View(), results, NumericLimits<usize>::Max()));
     REQUIRE(results.Size() == jobs.Size());
     for (usize format = 0; format < bench.snapshots.Size(); ++format) {
         const StringView id = manager_test::ShaderFormatIds[format];

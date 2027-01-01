@@ -373,6 +373,7 @@ bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, Pa
     expect(thumbnails != nullptr && shellLevels.SaveLevel() &&
                StepUntilThumbnailReady(windows, *thumbnails, levels.LevelId()),
            "saving the level takes its thumbnail from the viewport");
+    expect(!levels.IsDirty() && shellLevels.CanSave(), "a saved level can be saved again");
 
     ui::UiWindow* primary = windows.Primary();
     ShellImage shown(allocator);
