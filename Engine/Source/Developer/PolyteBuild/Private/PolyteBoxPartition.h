@@ -58,7 +58,8 @@ struct BoxPartition {
 //   BoxPartition parts(allocator);
 //   auto split = PartitionBoxes(boxes.View(), limits, parts);
 //   if (split && split.Value()) { UseParts(parts); }
-Result<bool> PartitionBoxes(Span<const PartitionBox> boxes, const BoxPartitionLimits& limits,
-                            BoxPartition& out) noexcept;
+ROCKS_POLYTEBUILD_API Result<bool> PartitionBoxes(Span<const PartitionBox> boxes,
+                                                  const BoxPartitionLimits& limits,
+                                                  BoxPartition& out) noexcept;
 
 } // namespace rocks::polyte_build

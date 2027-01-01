@@ -23,6 +23,7 @@ struct Voxel {
 // 남은 수가 가림의 합과 같아질 때까지 가장 덜 가리는 voxel을 빼고, 그 가림을 이웃에 나눈다.
 // voxels는 칸 차례로 정렬되어 있고, 끝난 뒤에도 그렇다. 뺀 칸은 dropped 끝에 더한다. voxels가 비어
 // 있지 않으면 하나는 남는다. 오류: 할당 실패.
-Result<void> ThinVoxels(Array<Voxel>& voxels, Array<VoxelCell>& dropped) noexcept;
+ROCKS_POLYTEBUILD_API Result<void> ThinVoxels(Array<Voxel>& voxels,
+                                              Array<VoxelCell>& dropped) noexcept;
 
 } // namespace rocks::polyte_build

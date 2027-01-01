@@ -806,6 +806,44 @@ TEST(Process_TerminateEndsDescendants) {
     process.Close();
 }
 
+// CPU 시간은 끝난 손자의 몫까지 센다. 직접 자식은 손자를 기다리기만 한다.
+TEST(Process_CpuTimeIncludesDescendants) {
+    Process process;
+    uint64 used = 7;
+    CHECK(process.CpuTime(used).code == FileCode::NotOpen && used == 7);
+    Probe probe;
+    probe.Add("burn-in-child");
+    ProcessStartInfo info = probe.Info();
+    info.output = ProcessStreamMode::Pipe;
+    const auto started = process.Start(info);
+    if (SkipUnsupported(started)) {
+        return;
+    }
+
+    REQUIRE(started);
+    char line[6];
+    usize received = 0;
+    while (received < sizeof(line)) {
+        const auto read = process.Read(ProcessStream::Output, line + received,
+                                       sizeof(line) - received, ProbeWait);
+        REQUIRE(read.status && read.bytes != 0);
+        received += read.bytes;
+    }
+
+    CHECK(memcmp(line, "ready\n", sizeof(line)) == 0);
+    REQUIRE(process.CpuTime(used));
+    // 2억 번의 곱셈은 어떤 기계에서도 20 ms보다 오래 걸린다.
+    constexpr uint64 LeastBurnNanoseconds = 20'000'000;
+    CHECK(used >= LeastBurnNanoseconds);
+    uint64 later = 0;
+    REQUIRE(process.CpuTime(later));
+    CHECK(later >= used);
+    REQUIRE(process.Terminate());
+    REQUIRE(process.Wait(ProbeWait) == WaitResult::Signaled);
+    process.Close();
+    CHECK(process.CpuTime(used).code == FileCode::NotOpen);
+}
+
 TEST(Process_CloseAfterNaturalExitEndsDescendants) {
     // 직접 자식이 스스로 끝난 뒤에도 남은 자손은 Terminate·Close가 끝낸다.
     const bool viaTerminate[] = {true, false};

@@ -4,6 +4,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
@@ -15,6 +17,8 @@ constexpr StringView PanelGroup = "Panels";
 // 패널은 Window 메뉴 목록에 보이고 닫을 수 있다.
 constexpr bool PanelListed = true;
 constexpr bool PanelClosable = true;
+// 옆 칸으로 옮기는 단추 줄 둘레의 여백이다.
+constexpr float SideRowGap = 4.0f;
 
 } // namespace
 
@@ -75,6 +79,8 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
 
     entry.makeContent = Move(desc.makeContent);
     entry.windowSize = desc.windowSize;
+    entry.icon = desc.icon;
+    entry.side = desc.side;
     // 이 id의 spawner가 이미 독 영역에 있으면(뺐다가 다시 등록) 그대로 쓴다.
     const String* spawnedId = nullptr;
     for (const UniquePtr<String>& spawned : spawned_) {
@@ -157,13 +163,16 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
         }
     }
 
+    // 옆 칸에 열려 있던 내용은 새로 만들지 않고 옮긴다(20.13절 5).
+    SharedPtr<ui::Element> moved =
+        sideHost_ != nullptr ? sideHost_->TakeFromSide(id) : SharedPtr<ui::Element>();
     // 탭 내용은 등록부가 든 자리다(id는 spawner가 쥔 고정 문자열이다).
-    auto content = Build(*entry, allocator, this, id, {});
+    auto content = moved ? Result<SharedPtr<ui::Element>>::Success(Move(moved))
+                         : MakeHosted(*entry, allocator, id);
     if (!content) {
         return Result<ui::DockTabViews>::Failure(content.Error());
     }
 
-    entry->content = WeakPtr<ui::Element>(content.Value());
     entry->header = WeakPtr<ui::TextLabel>(header.Value());
     return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
 }
@@ -223,6 +232,78 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
     return content;
 }
 
+StringView PanelRegistry::StableId(StringView id) const noexcept {
+    for (const UniquePtr<String>& spawned : spawned_) {
+        if (spawned->View() == id) {
+            return spawned->View();
+        }
+    }
+
+    return {};
+}
+
+Result<SharedPtr<ui::Element>> PanelRegistry::MakeHosted(Entry& entry, Allocator& allocator,
+                                                         StringView id) noexcept {
+    SharedPtr<ui::Element> button;
+    if (sideHost_ != nullptr && entry.side.IsUsed()) {
+        auto made = sideHost_->MakeMoveToSideButton(id);
+        if (!made) {
+            Log::Error(LogEditorFramework,
+                       "The side panel button of '{Panel}' could not be created ({Error})", id,
+                       ErrorCodeName(made.Error()));
+            return made;
+        }
+
+        button = Move(made.Value());
+    }
+
+    auto content = Build(entry, allocator, this, id, button);
+    if (!content) {
+        return content;
+    }
+
+    entry.content = WeakPtr<ui::Element>(content.Value());
+    if (button && button->Parent() == nullptr) {
+        content = AddButtonRow(allocator, button, content.Value());
+    }
+
+    if (content) {
+        entry.hosted = WeakPtr<ui::Element>(content.Value());
+    }
+
+    return content;
+}
+
+Result<SharedPtr<ui::Element>>
+PanelRegistry::AddButtonRow(Allocator& allocator, const SharedPtr<ui::Element>& button,
+                            const SharedPtr<ui::Element>& content) noexcept {
+    auto row = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
+    if (!row || !column) {
+        return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : column.Error());
+    }
+
+    // 여백도 단추와 함께 사라진다.
+    const ui::Element* shown = button.Get();
+    row.Value()->SetContentAlignment(ui::StackAlignment::End, ui::StackAlignment::Center);
+    const Result<void> steps[] = {
+        row.Value()->SetStyleBrush(ui::StyleBrush::None()),
+        row.Value()->SetPadding({SideRowGap, SideRowGap, SideRowGap, SideRowGap}),
+        row.Value()->TryAddChild(button),
+        row.Value()->BindVisibility(Delegate<ui::Visibility()>::CreateLambda(
+            [shown]() noexcept { return shown->GetVisibility(); })),
+        column.Value()->TryAddSlot(row.Value(), {}),
+        column.Value()->TryAddSlot(content, ui::Fill(1)),
+    };
+    for (const Result<void>& step : steps) {
+        if (!step) {
+            return Result<SharedPtr<ui::Element>>::Failure(step.Error());
+        }
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(Move(column.Value()));
+}
+
 SharedPtr<ui::Element> PanelRegistry::Content(StringView id) const noexcept {
     const Entry* entry = Find(id);
     return entry != nullptr ? entry->content.Lock() : SharedPtr<ui::Element>();
@@ -255,6 +336,11 @@ Result<void> PanelRegistry::Close(StringView id) noexcept {
         return area_.CloseTab(id);
     }
 
+    if (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)) {
+        (void)sideHost_->TakeFromSide(id);
+        return Result<void>::Success();
+    }
+
     if (windowHost_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -274,6 +360,11 @@ void PanelRegistry::ClosePanel(StringView id) noexcept {
                          ErrorCodeName(closed.Error()));
         }
 
+        return;
+    }
+
+    if (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)) {
+        (void)sideHost_->TakeFromSide(id);
         return;
     }
 
@@ -303,11 +394,110 @@ void PanelRegistry::ClosePanel(StringView id) noexcept {
 }
 
 Result<void> PanelRegistry::Open(StringView id) noexcept {
-    const Entry* entry = Find(id);
+    Entry* entry = Find(id);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 옆 칸은 열린 탭과 떠 있는 창 다음이고 닫힌 자리보다 앞이다(20.13절 4).
+    const bool isPlaced =
+        area_.IsOpen(id) || (windowHost_ != nullptr && windowHost_->IsOpenInWindow(id));
+    if (sideHost_ != nullptr && entry->side.IsUsed() && !isPlaced) {
+        if (sideHost_->IsOpenInSide(id)) {
+            return sideHost_->RevealInSide(id);
+        }
+
+        if (sideHost_->PrefersSide(id)) {
+            return OpenInSide(*entry, {});
+        }
+    }
+
+    return OpenInLayout(*entry);
+}
+
+Result<void> PanelRegistry::OpenInSide(Entry& entry, SharedPtr<ui::Element> hosted) noexcept {
+    const StringView id = StableId(entry.id.View());
+    if (!hosted) {
+        auto made = MakeHosted(entry, allocator_, id);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        hosted = Move(made.Value());
+    }
+
+    auto name = makeLabel_.IsBound()
+                    ? makeLabel_.Execute(entry.TabName(), ui::FontStyle{})
+                    : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    // 이름을 바꾸면 이 레이블도 바뀐다(SetTitle).
+    entry.header = WeakPtr<ui::TextLabel>(name.Value());
+    return sideHost_->OpenInSide(id, entry.side, entry.icon, name.Value(), hosted);
+}
+
+Result<void> PanelRegistry::MoveToTab(StringView id) noexcept {
+    const Entry* entry = Find(id);
+    if (entry == nullptr || sideHost_ == nullptr || !sideHost_->IsOpenInSide(id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 탭을 만드는 쪽(Spawn)이 옆 칸의 내용을 가져간다.
+    sideHost_->SetPrefersSide(id, false);
+    auto opened = OpenInLayout(*entry);
+    if (!opened) {
+        sideHost_->SetPrefersSide(id, true);
+    }
+
+    return opened;
+}
+
+Result<void> PanelRegistry::MoveToSide(StringView id) noexcept {
+    Entry* entry = Find(id);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (sideHost_ == nullptr || !entry->side.IsUsed()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (sideHost_->IsOpenInSide(id)) {
+        return sideHost_->RevealInSide(id);
+    }
+
+    SharedPtr<ui::Element> hosted;
+    if (IsOpen(id)) {
+        // 탭이 닫히는 동안 내용을 쥔다.
+        hosted = entry->hosted.Lock();
+        if (auto closed = Close(id); !closed) {
+            return closed;
+        }
+
+        // 자리가 아직 놓지 않은 내용은 옮길 수 없다. 새로 만든다.
+        if (hosted && hosted->Parent() != nullptr) {
+            hosted.Reset();
+        }
+    }
+
+    sideHost_->SetPrefersSide(id, true);
+    return OpenInSide(*entry, Move(hosted));
+}
+
+StringView PanelRegistry::FirstSidePanel() const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->side.IsUsed()) {
+            return entry->id.View();
+        }
+    }
+
+    return {};
+}
+
+Result<void> PanelRegistry::OpenInLayout(const Entry& entry) noexcept {
+    const StringView id = entry.id.View();
     // UE FTabManager::InvokeTab 순서다(20.12절 STD167): 열린 탭 앞으로 → 떠 있는 창의 탭과 창
     // 앞으로 → 닫힌 자리 되살림 → 새 창.
     if (area_.IsOpen(id)) {
@@ -330,12 +520,17 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
         return area_.OpenTab(id);
     }
 
-    return windowHost_->OpenInNewWindow(id, entry->windowSize);
+    return windowHost_->OpenInNewWindow(id, entry.windowSize);
 }
 
 Result<void> PanelRegistry::OpenWithAttention(StringView id) noexcept {
     if (auto opened = Open(id); !opened) {
         return opened;
+    }
+
+    // 옆 칸은 여는 것으로 창과 초점이 온다(깜빡일 탭이 없다).
+    if (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)) {
+        return Result<void>::Success();
     }
 
     if (windowHost_ == nullptr) {
@@ -405,7 +600,26 @@ Result<void> PanelRegistry::DockAtEdge(StringView id, ui::DockSide side, float s
 
 bool PanelRegistry::IsOpen(StringView id) const noexcept {
     return Find(id) != nullptr &&
-           (area_.IsOpen(id) || (windowHost_ != nullptr && windowHost_->IsOpenInWindow(id)));
+           (area_.IsOpen(id) || (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)) ||
+            (windowHost_ != nullptr && windowHost_->IsOpenInWindow(id)));
+}
+
+bool PanelRegistry::IsShown(StringView id) const noexcept {
+    return Find(id) != nullptr &&
+           (area_.IsActive(id) || (sideHost_ != nullptr && sideHost_->IsOpenInSide(id)));
+}
+
+bool PanelRegistry::IsShownInUsedWindow(StringView id) const noexcept {
+    if (Find(id) == nullptr) {
+        return false;
+    }
+
+    if (sideHost_ == nullptr) {
+        return area_.IsActive(id);
+    }
+
+    return sideHost_->IsShownInUsedWindow(id) ||
+           (area_.IsActive(id) && sideHost_->IsMainWindowInUse());
 }
 
 bool PanelRegistry::IsRegistered(StringView id) const noexcept {

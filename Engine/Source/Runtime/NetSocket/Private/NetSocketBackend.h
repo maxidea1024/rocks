@@ -10,7 +10,8 @@ class NetSocketBackend {
 public:
     virtual ~NetSocketBackend() noexcept = default;
 
-    virtual Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept = 0;
+    virtual Result<NetReceived> Receive(Span<NetReceiveSlot> slots,
+                                        NetStatBlock& stats) noexcept = 0;
     virtual Result<uint32> Send(Span<const NetSendDatagram> datagrams,
                                 NetStatBlock& stats) noexcept = 0;
     virtual Result<NetWaitOutcome> Wait(uint32 timeoutMs) noexcept = 0;

@@ -20,8 +20,8 @@ struct ROCKS_IGNIS_API BakePublishLevelResult {
     bool isPublished = false;
     // 저장한 자료의 LevelLightingData::publishId다. 저장하지 않았으면 비어 있다.
     Guid publishId;
-    // 처음 구운 Level이라 LevelAsset.lightingData를 채웠다. Level 패키지가 열려 있고 바뀐 상태다.
-    // 저장은 부르는 쪽이 한다.
+    // 처음 구웠거나 다른 Level과 자료를 함께 가리키고 있어 LevelAsset.lightingData를 바꿨다.
+    // Level 패키지가 열려 있고 바뀐 상태다. 저장은 부르는 쪽이 한다.
     bool isLevelModified = false;
     // None이 아니면 실패했다. failedPath는 실패한 패키지의 논리 경로다.
     ErrorCode error = ErrorCode::None;

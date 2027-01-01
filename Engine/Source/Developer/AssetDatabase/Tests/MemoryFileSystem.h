@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -268,6 +269,10 @@ public:
 
     platform::FileStatus Open(const char* path, usize pathBytes, platform::FileOpenMode mode,
                               platform::FileHandle*& out) noexcept override {
+        if (beforeOpen.IsBound()) {
+            beforeOpen.Execute();
+        }
+
         const StringView target(path, pathBytes);
         Node* node = Find(target);
         const bool create = mode == platform::FileOpenMode::CreateNew ||
@@ -673,6 +678,8 @@ public:
     }
 
     MemoryFaults faults;
+    // 파일을 열 때마다 먼저 부른다(다른 스레드가 읽는 순간을 붙드는 시험용 — 비면 없음).
+    Delegate<void()> beforeOpen;
     // 모든 수정 시각에 더하는 값이다(크기는 같고 시각만 바뀐 파일 — 감시의 관찰).
     int64 modifiedShift = 0;
     uint32 opens = 0;

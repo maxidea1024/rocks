@@ -63,22 +63,25 @@ struct NavTileWork {
     }
 };
 
-// Recast 좌표로 바꾼 입력이다. triangleBounds·heightfieldBounds는 삼각형·heightfield마다 Recast
-// x·z 경계(minX, minZ, maxX, maxZ)다.
+// Recast 좌표로 바꾼 입력이다. triangleBounds·heightfieldBounds·cellBounds는 삼각형·heightfield·
+// 인스턴스 칸마다 Recast x·z 경계(minX, minZ, maxX, maxZ)다.
 struct NavRecastInput {
     NavRecastInput() noexcept
         : vertices(NavigationAllocator()), triangles(NavigationAllocator()),
           triangleBounds(NavigationAllocator()), heightfieldBounds(NavigationAllocator()),
-          linkVerts(NavigationAllocator()), linkRadii(NavigationAllocator()),
-          linkFlags(NavigationAllocator()), linkAreas(NavigationAllocator()),
-          linkDirections(NavigationAllocator()), linkUserIds(NavigationAllocator()),
-          linkOwners(NavigationAllocator()), linkSkips(NavigationAllocator()) {
+          cellBounds(NavigationAllocator()), linkVerts(NavigationAllocator()),
+          linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
+          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
+          linkUserIds(NavigationAllocator()), linkOwners(NavigationAllocator()),
+          linkSkips(NavigationAllocator()) {
     }
 
     Array<float> vertices;
     Array<int> triangles;
     Array<float> triangleBounds;
     Array<float> heightfieldBounds;
+    // 칸 번호는 instancedSurfaces의 칸을 차례로 이어 센다(13.2절).
+    Array<float> cellBounds;
     // 이 agent의 off-mesh link다(6.3.1절 NV6a1 — Detour 인자 배열 꼴, 입력 차례). linkVerts는
     // link마다 시작·끝 Recast 점(6 float), linkOwners는 NavOffMeshLink::owner다.
     Array<float> linkVerts;
@@ -117,25 +120,27 @@ struct NavItemRange {
     usize count = 0;
 };
 
-// 지을 tile 하나다. triangles·heightfields는 NavTileList의 같은 이름 배열에서 이 tile 번호
+// 지을 tile 하나다. triangles·heightfields·cells는 NavTileList의 같은 이름 배열에서 이 tile 번호
 // 범위다. data는 지은 Detour tile 데이터다(addTile이 넘겨받기 전까지 NavTileList가 푼다).
 struct NavTileTask {
     int tx = 0;
     int ty = 0;
     NavItemRange triangles;
     NavItemRange heightfields;
+    NavItemRange cells;
     unsigned char* data = nullptr;
     int dataSize = 0;
     // 짓는 데 걸린 시간이다(ROCKS_DEBUG_DRAWING이 0이면 0).
     uint64 buildNanoseconds = 0;
 };
 
-// 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형·heightfield 번호다.
+// 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형·heightfield·인스턴스 칸
+// 번호다.
 struct NavTileList {
     NavTileList() noexcept
         : tasks(NavigationAllocator()), triangles(NavigationAllocator()),
-          heightfields(NavigationAllocator()), linkOwners(NavigationAllocator()),
-          linkOwnerEnds(NavigationAllocator()) {
+          heightfields(NavigationAllocator()), cells(NavigationAllocator()),
+          linkOwners(NavigationAllocator()), linkOwnerEnds(NavigationAllocator()) {
     }
 
     NavTileList(const NavTileList&) = delete;
@@ -150,6 +155,7 @@ struct NavTileList {
     Array<NavTileTask> tasks;
     Array<uint32> triangles;
     Array<uint32> heightfields;
+    Array<uint32> cells;
     // tile마다 담긴 off-mesh 연결의 owner다(연결 차례 — task i는 linkOwnerEnds[i - 1]부터
     // linkOwnerEnds[i] 앞까지). link가 없는 빌드면 둘 다 비어 있다.
     Array<uint32> linkOwners;
@@ -386,6 +392,38 @@ Result<void> ConvertHeightfields(const NavGeometry& geometry, const Vec3d& origi
         bounds[1] -= cellSize;
         bounds[2] += cellSize;
         bounds[3] += cellSize;
+    }
+
+    return Result<void>::Success();
+}
+
+// 인스턴스 칸마다 월드 상자의 Recast x·z 경계를 구한다. heightfield처럼 한 cell 넓힌다. 상자는
+// NavInstancedSurface가 유한하고 float에 드는 것만 남겼다. 실패: OutOfMemory.
+Result<void> ConvertInstanceCells(const NavGeometry& geometry, const Vec3d& origin, float cellSize,
+                                  NavRecastInput& input) noexcept {
+    usize count = 0;
+    for (const SharedPtr<const NavInstancedSurface>& surface : geometry.instancedSurfaces) {
+        count += surface->cells.Size();
+    }
+
+    if (count > static_cast<usize>(NumericLimits<uint32>::Max()) ||
+        !input.cellBounds.TryResize(count * NavBoundsFloats)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize next = 0;
+    for (const SharedPtr<const NavInstancedSurface>& surface : geometry.instancedSurfaces) {
+        for (const NavInstanceCell& cell : surface->cells) {
+            // Recast 축은 Rocks와 부호가 반대라 최소와 최대가 바뀐다.
+            float low[NavPointFloats];
+            float high[NavPointFloats];
+            navigation::ToRecastPoint(cell.bounds.max, origin, low);
+            navigation::ToRecastPoint(cell.bounds.min, origin, high);
+            input.cellBounds[next++] = low[0] - cellSize;
+            input.cellBounds[next++] = low[2] - cellSize;
+            input.cellBounds[next++] = high[0] + cellSize;
+            input.cellBounds[next++] = high[2] + cellSize;
+        }
     }
 
     return Result<void>::Success();
@@ -731,7 +769,8 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
                     const NavAgentSettings& agent, NavRegionPartitioning partitioning,
                     const navigation::NavMarkPlan& marks, const NavAreaTable& areaTable,
                     rcContext& context, NavTileBuffers& buffers) noexcept {
-    if (surface.triangleNumbers.IsEmpty() && surface.heightfieldNumbers.IsEmpty()) {
+    if (surface.triangleNumbers.IsEmpty() && surface.heightfieldNumbers.IsEmpty() &&
+        surface.cellNumbers.IsEmpty()) {
         return ErrorCode::None;
     }
 
@@ -1172,6 +1211,17 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
         return bucketed;
     }
 
+    if (Result<void> converted = ConvertInstanceCells(geometry, origin, plan.config.cs, input);
+        !converted) {
+        return converted;
+    }
+
+    if (Result<void> bucketed = BucketItems(plan, input.cellBounds.View(), tiles.tasks,
+                                            &NavTileTask::cells, tiles.cells);
+        !bucketed) {
+        return bucketed;
+    }
+
     navigation::NavMarkPlan marks;
     if (Result<void> prepared = navigation::PrepareAreaModifiers(
             geometry, areas, origin, agent.radius, agent.height, generation.cellHeight, marks);
@@ -1190,7 +1240,8 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
                 input.vertices.View(),
                 input.triangles.View(),
                 tiles.triangles.View().Slice(task.triangles.first, task.triangles.count),
-                tiles.heightfields.View().Slice(task.heightfields.first, task.heightfields.count)};
+                tiles.heightfields.View().Slice(task.heightfields.first, task.heightfields.count),
+                tiles.cells.View().Slice(task.cells.first, task.cells.count)};
 #if ROCKS_DEBUG_DRAWING
             const uint64 started = platform::MonotonicNanoseconds();
 #endif

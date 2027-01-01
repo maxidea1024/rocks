@@ -66,15 +66,16 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteWritesVelocity = 1u << 30u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsTwoSided = 1u << 29u;
 // 움직이지 않는 물체라 가상 그림자의 정적 층에 그린다(Docs/Design/VirtualShadows 4.1절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsStatic = 1u << 28u;
-// 변환이 그대로여도 모양이 늘 바뀐다. 덮는 가상 그림자 페이지를 다음 프레임에 다시 그린다(Docs/Design/VirtualShadows
-// 9.4절).
+// 변환이 그대로여도 모양이 늘 바뀐다. 덮는 가상 그림자 페이지를 다음 프레임에 다시
+// 그린다(Docs/Design/VirtualShadows 9.4절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteDeforms = 1u << 27u;
-// 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은 단계)다. 맵마다
-// view가 mip의 수만큼 이어져 있다.
+// 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은
+// 단계)다. 맵마다 view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMapScale = 8u;
-// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호(0) | 붙임 번호 + 1(12) |
-// 플래그다. 붙임은 조립 메시의 부품 하나를 놓은 자리이고(11장), 바탕 메시나 위 단계의 것이면 0이다.
+// 노드, cluster 후보, 보이는 cluster: GPU Scene 행 | 플래그, 가리키는 것, view 번호(0) | 붙임 번호
+// + 1(12) | 플래그다. 붙임은 조립 메시의 부품 하나를 놓은 자리이고(11장), 바탕 메시나 위 단계의
+// 것이면 0이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemWords = 3u;
 // 노드 항목이 가리키는 것: 노드 번호 | 볼 자식의 bit(28)다. cluster 항목은 cluster 자리다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteItemNodeMask = (1u << 28u) - 1u;
@@ -89,8 +90,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteItemHardware = 1u << 31u;
 // 하드웨어로 그릴 voxel cluster의 목록(Docs/Design/Polyte 10.6.2절)이다. 보이는 cluster 목록 뒤에
 // 이어지며 항목은 그 목록의 번호다. voxel을 가진 메시가 없으면 자리가 없다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteVoxelDrawWords = 1u;
-// 가상 그림자의 페이지 창이다. 보이는 목록과 voxel 목록(늘 자리가 있다) 뒤에 보이는 목록의 번호 차례로 이어진다.
-// 첫 word는 처음 페이지 x(0) y(7), 페이지 수 − 1의 가로(14) 세로(16), 층(18), mip(20)이고 둘째는 맵 번호다.
+// 가상 그림자의 페이지 창이다. 보이는 목록과 voxel 목록(늘 자리가 있다) 뒤에 보이는 목록의 번호
+// 차례로 이어진다. 첫 word는 처음 페이지 x(0) y(7), 페이지 수 − 1의 가로(14) 세로(16), 층(18),
+// mip(20)이고 둘째는 맵 번호다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteWindowWords = 2u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteWindowPageYShift = 7u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteWindowPageMask = 127u;

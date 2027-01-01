@@ -12,6 +12,7 @@
 #include <Material/MaterialModule.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <MeshTools/StaticMeshBoundsBuild.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ModuleRegistration.h>
@@ -518,5 +519,39 @@ public:
 private:
     CookScene& scene_;
 };
+
+// 장면의 메시 패키지도 여는 의존 opener다. 나머지는 others가 연다.
+class SceneMeshDependencies final : public CookDependencyOpener {
+public:
+    SceneMeshDependencies(CookScene& scene, CookDependencyOpener& others) noexcept
+        : scene_(scene), others_(others) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        return id == scene_.asset ? Result<ObjectHandle>::Success(scene_.package.Handle())
+                                  : others_.Open(id, failure);
+    }
+
+    PackageBulkSource* BulkSource(AssetId id) noexcept override {
+        return id == scene_.asset ? &scene_.sourceBulk : others_.BulkSource(id);
+    }
+
+private:
+    CookScene& scene_;
+    CookDependencyOpener& others_;
+};
+
+// 장면의 메시를 쿠킹하지 않고 상자만 구한다. 쿠킹하는 에셋이 없는 문맥이다(entry가 null).
+inline Result<MeshBuildBounds> BuildSceneBounds(CookScene& scene, CookDependencyOpener& opener,
+                                                AssetDiagnostic* failure = nullptr) noexcept {
+    CookContext context;
+    context.allocator = &scene.allocator;
+    context.registry = scene.editor.Get();
+    context.access = scene.EditorAccess();
+    context.profile = &scene.profile;
+    context.failure = failure;
+    context.dependencies = &opener;
+    return BuildStaticMeshBounds(context, scene.asset);
+}
 
 } // namespace rocks::test::static_mesh_cook_test

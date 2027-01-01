@@ -9,7 +9,7 @@
 namespace rocks {
 
 // 축소의 결과 bit가 바뀌면 올린다(쿠킹 키가 쓴다).
-inline constexpr uint32 SkinnedMeshReductionVersion = 3;
+inline constexpr uint32 SkinnedMeshReductionVersion = 4;
 
 // 줄이지 않는 하한이다(UE — SkeletalMeshReductionPlugin.cpp SimplifyMesh).
 inline constexpr uint32 SkinnedMeshReductionMinTriangles = 4;

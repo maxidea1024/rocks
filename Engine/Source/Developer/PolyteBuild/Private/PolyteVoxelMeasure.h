@@ -20,8 +20,9 @@ struct VoxelMeasure {
 };
 
 // 광선이 칸에 고르게 가도록 칸 번호로 섞은 표본을 쓴다. 같은 입력이면 결과가 같다.
-VoxelMeasure MeasureVoxel(const VoxelSource& source, const PolyteVoxelSettings& settings,
-                          const VoxelCell& cell, double size) noexcept;
+ROCKS_POLYTEBUILD_API VoxelMeasure MeasureVoxel(const VoxelSource& source,
+                                                const PolyteVoxelSettings& settings,
+                                                const VoxelCell& cell, double size) noexcept;
 
 // 칸 번호와 seed로 정한 [0, 1) 값이다.
 double VoxelRandom(const VoxelCell& cell, uint32 seed) noexcept;

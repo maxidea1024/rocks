@@ -211,7 +211,7 @@ void CheckRayHitScene(const RayHitSceneReadback& run, RayHitSceneCheck check) no
     check(DrawsEveryMaterial(ImagesOf(run, 0)), "scene RH draws every material");
     for (uint32 kind = 0; kind < RaySurfaceKindCount; ++kind) {
         const RaySurfaceImages images = ImagesOf(run, kind);
-        const RaySurfaceFilter filter{&IsDerivativeChannel};
+        const RaySurfaceFilter filter{&IsDerivativeChannel, {}};
         const RaySurfaceDifference difference = CompareRaySurface(
             images, static_cast<RaySurfaceKind>(kind),
             static_cast<RaySurfaceKind>(kind) == RaySurfaceKind::Emissive ? filter

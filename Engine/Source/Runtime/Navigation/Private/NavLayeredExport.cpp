@@ -12,6 +12,7 @@
 #include <World/World.h>
 
 #include "NavBoundsTiles.h"
+#include "NavElementValues.h"
 #include "NavMeshState.h"
 
 namespace rocks::navigation {
@@ -38,9 +39,14 @@ Result<void> AddExcludedComponent(const NavElementIndex& index, const NavLinkTab
     }
 
     if (element != nullptr) {
-        if (auto added = out.areas.TryPushBack(
-                NavExcludedElements::Area{element->bounds, element->usesAgentHeight});
-            !added) {
+        Result<void> added = Result<void>::Success();
+        ForEachArea(*element, [&](const Box<double>& bounds) noexcept {
+            if (added) {
+                added = out.areas.TryPushBack(
+                    NavExcludedElements::Area{bounds, element->usesAgentHeight});
+            }
+        });
+        if (!added) {
             return added;
         }
     }

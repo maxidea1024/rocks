@@ -9,18 +9,25 @@ namespace rocks::net {
 inline constexpr uint32 NetAckMaskWordBits = 64;
 inline constexpr uint32 NetAckMaxMaskWords = 4;
 inline constexpr uint32 NetAckMaxLate = 15;
+inline constexpr uint32 NetAckStallCounts = 4;
+// 표본 없이 재는 구간을 이만큼 이어서 시작했으면 표본을 얻을 때까지 시작하지 않는다. 왕복 시간보다
+// 자주 멈추는 상대와도 언젠가 재야 한다.
+inline constexpr uint32 NetAckMaxStartsWithoutSample = 8;
 
 // Ack frame의 내용이다(Docs/Design/GameNetworking 3.4절).
 //
 // 배치(종류 byte 뒤): largest 16, late 4, mask 묶음 수 − 1 2, delayUs 가변 길이, mask 64 × 묶음 수,
-// byte 정렬. 앞서 보낸 ACK의 도착에 기대는 부호화를 쓰지 않는다. 하나가 빠져도 다음 것만으로 뜻이
-// 통한다.
+// stallCount 2. byte의 경계에서 끝난다. 앞서 보낸 ACK의 도착에 기대는 부호화를 쓰지 않는다. 하나가
+// 빠져도 다음 것만으로 뜻이 통한다.
 struct ROCKS_NETTRANSPORT_API NetAckFrame {
     // 받은 가장 큰 번호의 하위 16 bit다.
     uint16 largest = 0;
     // 지난 ACK 뒤에 늦게 와서 버린, ACK를 부르는 패킷의 수다(NetAckMaxLate에서 멈춘다).
     uint8 late = 0;
     uint8 maskWords = 1;
+    // 보낸 쪽이 멈췄다 풀린 횟수를 NetAckStallCounts로 나눈 나머지다. 앞의 ACK와 다르면 이 ACK가
+    // 확인하는 것은 상대의 소켓에서 기다렸을 수 있으므로 재는 데 쓰지 않는다(7.54절).
+    uint8 stallCount = 0;
     // largest를 받고 이 ACK를 쓰기까지의 시간이다.
     uint32 delayUs = 0;
     // i번 bit는 largest − 1 − i를 받았는지다. 낮은 번호의 단어가 앞이다.
@@ -76,6 +83,10 @@ public:
     // 만든 ACK를 보냈다. 밀린 표시와 늦은 수를 지운다.
     void MarkAcked() noexcept;
 
+    // 이쪽이 멈췄다 풀렸다. 다음 ACK부터 횟수를 하나 올려 상대에게 알린다. 앞의 횟수를 실은 ACK를
+    // 낸 적이 없으면 그대로다: 보내지 않는 사이에 네 번 멈춰 제자리로 돌아오지 않게 한다.
+    void NoteStall() noexcept;
+
     // 상대가 largest까지 실은 우리 ACK를 받았다. 이보다 앞의 번호는 다시 알리지 않아도 된다.
     void ConfirmAck(uint64 largest) noexcept;
 
@@ -88,6 +99,8 @@ private:
     uint64 mask_[NetAckMaxMaskWords] = {};
     uint32 pendingCount_ = 0; // ACK하지 않은, ACK를 부르는 패킷 수
     uint32 late_ = 0;
+    uint8 stallCount_ = 0;
+    bool isStallTold_ = true; // 지금 횟수를 상대에게 보냈다. 0은 처음부터 안다
     bool received_ = false;
 };
 

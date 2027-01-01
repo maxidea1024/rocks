@@ -392,6 +392,27 @@ TEST(NetServerCell_LoadingEndsTheWait) {
     CHECK(!bed.Has(id));
 }
 
+// 서버가 멈춘 동안에는 보고를 읽지 못했다. 그 시간은 기다린 것이 아니다.
+TEST(NetServerCell_StallsDoNotEndTheWait) {
+    ReplicationTypes types;
+    CellBed bed(types);
+    bed.Interest().SetSettings({.cellWaitMs = 1'000});
+    const NetObjectId id = bed.Spawn(10.0);
+    bed.SetTick(100.0);
+    bed.Pass();
+    (void)bed.Open(1);
+    bed.Pass(5);
+    bed.SetTick(30'000.0);
+    bed.Pass();
+    CHECK(bed.Has(id));
+    // 400 ms와 멈춤의 250 ms를 썼다.
+    bed.SetTick(100.0);
+    bed.Pass(3);
+    CHECK(bed.Has(id));
+    bed.Pass();
+    CHECK(!bed.Has(id));
+}
+
 // 레벨마다 켠 때가 다르다. 시한이 지난 연결은 전체 판정의 차례가 아니어도 판정한다.
 TEST(NetServerCell_WaitsEndOneByOne) {
     ReplicationTypes types;

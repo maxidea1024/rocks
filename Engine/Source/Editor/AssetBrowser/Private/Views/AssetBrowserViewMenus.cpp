@@ -51,8 +51,9 @@ Delegate<bool()> AssetMenuEnabled(bool enabled) noexcept {
     return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
 }
 
-// 메뉴의 묶음 이름 차례가 expected와 같은지다(Outline — 목록을 못 얻으면 거짓).
-bool AssetMenuSectionsAre(MenuRegistry& registry, Allocator& allocator, StringView menu,
+// expected의 묶음이 모두 그 차례로 있는지다(Outline — 목록을 못 얻으면 거짓). 다른 모듈이 더한
+// 묶음이 사이에 있어도 된다.
+bool AssetMenuHasSections(MenuRegistry& registry, Allocator& allocator, StringView menu,
                           const StringView* expected, usize count) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     if (!registry.Outline(menu, outline)) {
@@ -61,15 +62,10 @@ bool AssetMenuSectionsAre(MenuRegistry& registry, Allocator& allocator, StringVi
 
     usize found = 0;
     for (const MenuOutlineItem& item : outline) {
-        if (item.kind != MenuOutlineKind::Section) {
-            continue;
+        if (found < count && item.kind == MenuOutlineKind::Section &&
+            item.name == expected[found]) {
+            ++found;
         }
-
-        if (found == count || item.name != expected[found]) {
-            return false;
-        }
-
-        ++found;
     }
 
     return found == count;
@@ -302,7 +298,7 @@ bool AssetBrowserView::CheckContextMenus() noexcept {
     const StringView folderSections[] = {AssetBrowserFolderNewSection,
                                          AssetBrowserFolderOptionsSection,
                                          AssetBrowserFolderBulkSection};
-    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserFolderContextMenuName,
+    expect(AssetMenuHasSections(*menus_, allocator_, AssetBrowserFolderContextMenuName,
                                 folderSections, sizeof(folderSections) / sizeof(folderSections[0])),
            "the folder context menu has the new folder, folder options and bulk sections");
     const StringView addSections[] = {AssetBrowserNewFolderSection, AssetBrowserGetContentSection,
@@ -312,13 +308,13 @@ bool AssetBrowserView::CheckContextMenus() noexcept {
                                        AssetBrowserNewBasicAssetSection,
                                        AssetBrowserNewAdvancedAssetSection,
                                        AssetBrowserHistorySection};
-    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserItemContextMenuName, itemSections,
+    expect(AssetMenuHasSections(*menus_, allocator_, AssetBrowserItemContextMenuName, itemSections,
                                 sizeof(itemSections) / sizeof(itemSections[0])),
            "the asset context menu has the edit, reimport and explore sections");
-    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAreaContextMenuName, areaSections,
+    expect(AssetMenuHasSections(*menus_, allocator_, AssetBrowserAreaContextMenuName, areaSections,
                                 sizeof(areaSections) / sizeof(areaSections[0])),
            "the empty-space context menu inherits the Add menu and ends with history");
-    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAddNewContextMenuName, addSections,
+    expect(AssetMenuHasSections(*menus_, allocator_, AssetBrowserAddNewContextMenuName, addSections,
                                 sizeof(addSections) / sizeof(addSections[0])),
            "the Add menu has the folder, get content, basic and advanced sections");
     return passed;

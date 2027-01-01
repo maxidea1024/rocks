@@ -209,9 +209,9 @@ Result<CommandContext*> MetalDevice::BeginPass(const PassDesc& pass) noexcept {
     }
 
     const char* emptyDetail = nullptr;
-    if (auto empty = CheckEmptyPass(caps_.limits, pass.emptyExtent,
-                                    pass.colorCount != 0 || !pass.depth.texture.IsNull(),
-                                    emptyDetail);
+    if (auto empty =
+            CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                           pass.colorCount != 0 || !pass.depth.texture.IsNull(), emptyDetail);
         !empty) {
         return fail(empty.Error(), emptyDetail);
     }

@@ -29,7 +29,8 @@
 namespace rocks {
 namespace skeletal_mesh_cloth_cook {
 
-// 지역 키의 천 항목 형식 버전이다(Docs/Design/ClothSimulation 8.10절 — 항목이 바뀌면 올린다).
+// 천 쿠킹의 버전이다(Docs/Design/ClothSimulation 8.10절). 지역 키의 천 항목이나 천 계산의 결과가
+// 바뀌면 올린다(너겟 키와 설정 키).
 inline constexpr uint32 ClothCookVersion = 1;
 
 // 쿠킹 천 값이다(8.9절 1·2). cloths는 원본 천의 깊은 복사본이다(ClothingData는 ObjectRef를 담아

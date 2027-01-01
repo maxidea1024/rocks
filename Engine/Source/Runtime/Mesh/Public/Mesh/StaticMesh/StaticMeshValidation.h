@@ -76,4 +76,16 @@ ValidateStaticMesh(const StaticMesh& mesh, const Package& package, Allocator& sc
 // 스레드: mesh를 읽기만 한다.
 ROCKS_MESH_API MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept;
 
+// bounds를 같은 규칙으로 넓힌다. 아직 쿠킹하지 않아 renderData가 없는 에디터 메시의 bounds에 쓴다.
+//
+// 인자: positiveExtension과 negativeExtension은 StaticMesh의 positiveBoundsExtension과
+// negativeBoundsExtension이다(cm).
+//
+// 사용 예:
+//   const MeshBounds extended = ExtendStaticMeshBounds(built, mesh.positiveBoundsExtension,
+//                                                      mesh.negativeBoundsExtension);
+ROCKS_MESH_API MeshBounds ExtendStaticMeshBounds(const MeshBounds& bounds,
+                                                 const Vec3d& positiveExtension,
+                                                 const Vec3d& negativeExtension) noexcept;
+
 } // namespace rocks

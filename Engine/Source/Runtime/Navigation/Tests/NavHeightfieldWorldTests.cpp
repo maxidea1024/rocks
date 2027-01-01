@@ -243,6 +243,14 @@ public:
         return Write(written);
     }
 
+    bool Set(NavigationGeometryExport value) noexcept {
+        FieldValue written(fixture_.allocator);
+        written.kind = ValueKind::Enum;
+        written.type = TypeIdOf<NavigationGeometryExport>();
+        written.signedInteger = static_cast<int64>(value);
+        return Write(written);
+    }
+
     bool Set(Name value) noexcept {
         FieldValue written(fixture_.allocator);
         written.kind = ValueKind::Name;
@@ -393,7 +401,7 @@ TEST(NavHeightfieldWorld_FillAndMask) {
 #if ROCKS_WITH_EDITOR_DATA
 TEST(NavHeightfieldWorld_EditAndUndoNotify) {
     // 편집 명령과 undo로 바꾼 값도 navmesh에 든다(필드를 바로 쓰는 길이라 실행 중 setter를 지나지
-    // 않는다): 컴포넌트의 채우기와 관여, volume의 막기와 area.
+    // 않는다): 컴포넌트의 채우기·관여·형상 내보내기, volume의 막기와 area.
     FieldWorld fixture(DynamicLayer);
     REQUIRE(fixture.registered);
     REQUIRE(fixture.world->Initialize());
@@ -442,6 +450,16 @@ TEST(NavHeightfieldWorld_EditAndUndoNotify) {
     REQUIRE(fixture.SettleTiles());
     CHECK(fixture.HasNavAt(Center) && !fixture.HasNavAt(upper));
     REQUIRE(relevant.Undo());
+    REQUIRE(fixture.SettleTiles());
+    CHECK(!fixture.HasNavAt(Center) && fixture.HasNavAt(upper));
+
+    // 형상 내보내기: Never도 위 층과 그 아래 채우기를 뺀다.
+    FieldEdit exported(fixture, roof, ObjectTypeIdOf<BoxComponent>(), "navigationGeometryExport");
+    REQUIRE(exported.Set(NavigationGeometryExport::Never));
+    REQUIRE(fixture.SettleTiles());
+    CHECK(fixture.HasNavAt(Center) && !fixture.HasNavAt(upper));
+    CHECK(fixture.MatchesFullBuild());
+    REQUIRE(exported.Undo());
     REQUIRE(fixture.SettleTiles());
     CHECK(!fixture.HasNavAt(Center) && fixture.HasNavAt(upper));
 

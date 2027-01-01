@@ -30,4 +30,16 @@ bool RendererChecksSelected() noexcept;
 // 고르지 않은 실행이거나 name을 골랐는가다.
 bool MaterialSceneSelected(rocks::StringView name) noexcept;
 
+// MaterialSceneSelected와 같고, 참이면 그 장면을 시작한다고 로그에 남긴다. 장면을 그리기 직전에
+// 부른다. 셰이더 준비가 길면 첫 결과까지 몇 분씩 출력이 없으므로, 멈춘 실행이 어느 장면에 있는지와
+// 장면마다 걸린 시간을 이 줄의 시각으로 안다. 돌지 고르기만 할 때는 MaterialSceneSelected를 쓴다.
+//
+// 사용 예:
+//   if (meshes && BeginMaterialScene("RS")) { RunRayShadowScene(...); }
+bool BeginMaterialScene(rocks::StringView name) noexcept;
+
+// 장면 안의 항목(예: 장면 PA의 "a thin lens")을 시작한다고 로그에 남긴다. 항목 하나가 몇 분씩
+// 걸리는 장면에서 항목을 그리기 직전에 부른다.
+void BeginMaterialSceneItem(rocks::StringView scene, rocks::StringView item) noexcept;
+
 } // namespace sandbox

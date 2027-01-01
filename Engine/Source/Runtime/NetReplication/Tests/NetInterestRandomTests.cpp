@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 
 // 만들고, 없애고, 옮기고, 붙이고, 소유·문·의존·필터·셀·시점·접속을 아무렇게나 바꾸며 단순한 계산과
 // 견준다. 단순한 계산은 격자도 목록도 없이 패스마다 모든 쌍을 7.13–7.17절의 글대로 구한다.
@@ -40,11 +41,12 @@ struct Expected {
 
 class Simulation {
 public:
-    Simulation(uint64 seed, double tickMs, uint32 count, Seen& seen) noexcept
+    Simulation(uint64 seed, double tickMs, uint32 count, Seen& seen, NetJobRunner* judges) noexcept
         : random_(seed), seen_(seen), count_(count), rig_(count, Connections),
           isFullEveryPass_(tickMs > 50.0) {
         rig_.tickMs = tickMs;
         rig_.keepsPages = seed % 4 == 0;
+        rig_.judges = judges;
         for (uint32 number = 1; number <= Connections; ++number) {
             rig_.View(number, Place());
         }
@@ -665,10 +667,37 @@ private:
     bool wanted_[MaxCount] = {};
 };
 
+// seed에 따라 혼자, 섞은 순서로, worker 셋과 나눠 판정한다.
+class Judges {
+public:
+    Judges() noexcept {
+        runner_.SetWorkers(&workers_.scheduler);
+    }
+
+    NetJobRunner* For(uint64 seed) noexcept {
+        if (seed % 3 == 0) {
+            return nullptr;
+        }
+
+        if (seed % 3 == 1) {
+            runner_.SetShuffled(seed, 3);
+        } else {
+            runner_.SetParallel();
+        }
+
+        return &runner_;
+    }
+
+private:
+    NetJobWorkers workers_{3};
+    NetJobRunner runner_;
+};
+
 TEST(NetInterest_MatchesThePlainCalculation) {
+    Judges judges;
     Seen seen;
     for (uint64 seed = 1; seed <= 60; ++seed) {
-        Simulation(seed, 100.0, seed % 5 == 0 ? MaxCount : 17, seen).Run(200);
+        Simulation(seed, 100.0, seed % 5 == 0 ? MaxCount : 17, seen, judges.For(seed)).Run(200);
     }
 
     // 견준 것이 비어 있지 않았는지 본다.
@@ -680,10 +709,11 @@ TEST(NetInterest_MatchesThePlainCalculation) {
 // 패스마다 전체 판정을 하지 않는 rate다. 바로 들어와야 할 것과 까닭 없는 것을 패스마다 보고, 멈추면
 // 단순한 계산과 같은지 본다.
 TEST(NetInterest_InstantJudgingFollowsTheRules) {
+    Judges judges;
     Seen seen;
     for (uint64 seed = 1; seed <= 120; ++seed) {
         const double tickMs = seed % 2 == 0 ? 1'000.0 / 60.0 : 7.0;
-        Simulation(seed, tickMs, seed % 5 == 0 ? MaxCount : 17, seen).Run(100);
+        Simulation(seed, tickMs, seed % 5 == 0 ? MaxCount : 17, seen, judges.For(seed)).Run(100);
     }
 
     CHECK((seen.instant > 5'000 && seen.left > 1'000 && seen.ungrouped > 50));

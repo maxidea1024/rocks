@@ -1,10 +1,14 @@
 #include <NetReplication/NetFilterSet.h>
 
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetCapacity.h>
 
 namespace rocks::net {
 
-NetFilterSet::NetFilterSet() noexcept : entries_(NetAllocator()) {
+NetFilterSet::NetFilterSet() noexcept : entries_(NetAllocator()), tallies_(NetAllocator()) {
+}
+
+NetFilterSet::Tallies::Tallies() noexcept : items(NetAllocator()) {
 }
 
 uint32 NetFilterSet::Find(Name name) const noexcept {
@@ -23,6 +27,17 @@ Result<uint32> NetFilterSet::TryIntern(Name name) noexcept {
     }
 
     const usize count = entries_.IsEmpty() ? 2 : entries_.Size() + 1;
+    if (auto reserved = TryReserveWorkers(1); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
+    }
+
+    // 여기서 늘고 entries_가 늘지 못하면 남는 자리는 다음에 쓴다.
+    for (UniquePtr<Tallies>& tallies : tallies_) {
+        if (auto grown = NetTryGrowTo(tallies->items, count); !grown) {
+            return Result<uint32>::Failure(grown.Error());
+        }
+    }
+
     if (auto grown = entries_.TryResize(count); !grown) {
         return Result<uint32>::Failure(grown.Error());
     }
@@ -55,17 +70,49 @@ Result<uint32> NetFilterSet::TryAdd(Name name, const NetFilter& filter) noexcept
     return number;
 }
 
-void NetFilterSet::NoteAsked(uint32 number, uint32 pass, uint32 asked, uint64 elapsedNs) noexcept {
-    Entry& entry = entries_[number];
-    if (IsTimed(number)) {
-        entry.timedAsked = asked;
-        entry.timedNs = elapsedNs;
+Result<void> NetFilterSet::TryReserveWorkers(uint32 workers) noexcept {
+    while (tallies_.Size() < workers) {
+        auto made = UniquePtr<Tallies>::TryMake(NetAllocator());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto grown = NetTryGrowTo(made.Value()->items, entries_.Size()); !grown) {
+            return grown;
+        }
+
+        if (auto added = tallies_.TryPushBack(Move(made.Value())); !added) {
+            return added;
+        }
     }
 
-    ++entry.rounds;
-    entry.asked += asked;
-    entry.askedInPass = (entry.askedPass == pass ? entry.askedInPass : 0) + asked;
-    entry.askedPass = pass;
+    return Result<void>::Success();
+}
+
+void NetFilterSet::FinishPass(uint32 pass) noexcept {
+    for (uint32 number = 1; number < entries_.Size(); ++number) {
+        Tally sum;
+        for (UniquePtr<Tallies>& tallies : tallies_) {
+            Tally& tally = tallies->items[number];
+            sum.asked += tally.asked;
+            sum.timedAsked += tally.timedAsked;
+            sum.timedNs += tally.timedNs;
+            tally = Tally{};
+        }
+
+        if (sum.asked == 0) {
+            continue;
+        }
+
+        Entry& entry = entries_[number];
+        entry.asked += sum.asked;
+        entry.askedInPass = sum.asked;
+        entry.askedPass = pass;
+        if (sum.timedAsked != 0) {
+            entry.timedAsked = sum.timedAsked;
+            entry.timedNs = sum.timedNs;
+        }
+    }
 }
 
 uint32 NetFilterSet::Remove(Name name) noexcept {

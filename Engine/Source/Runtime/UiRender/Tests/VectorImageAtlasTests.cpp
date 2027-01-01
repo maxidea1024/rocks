@@ -80,6 +80,39 @@ TEST(UiRender_VectorImageAtlasRasterizesAndReuses) {
     CHECK(AlphaAt(atlas, wide.Value(), 14, 8) == 255 && AlphaAt(atlas, wide.Value(), 18, 8) == 0);
 }
 
+// 첫 업로드는 페이지 전체이고(텍스처를 화소 없이 만든다), 그 뒤에는 새 래스터의 칸만 올린다. 올리지
+// 못한 칸은 다음에 다시 올린다(Docs/Design/UiToolkit 49.7절).
+TEST(UiRender_VectorImageAtlasUploadsOnlyTheChangedRegion) {
+    AtlasBench bench;
+    VectorImageAtlas atlas(bench.allocator, bench.renderer);
+    auto full = atlas.Register("Test/Full", Bytes(FullSquare));
+    REQUIRE(full);
+    REQUIRE(atlas.Resolve(full.Value(), 16, 16));
+    // 첫 업로드가 실패해도 다음은 여전히 전체다.
+    bench.renderer.FailNextTextureUpdate(ErrorCode::OutOfMemory);
+    CHECK(atlas.Upload().Error() == ErrorCode::OutOfMemory);
+    REQUIRE(atlas.Upload());
+    constexpr uint64 PageBytes = uint64{VectorAtlasPageSize} * VectorAtlasPageSize * 4;
+    CHECK(bench.renderer.Statistics().textureRegionUpdates == 0);
+    CHECK(bench.renderer.Statistics().textureUpdateBytes == PageBytes);
+
+    auto next = atlas.Resolve(full.Value(), 24, 24);
+    REQUIRE(next);
+    bench.renderer.FailNextTextureUpdate(ErrorCode::OutOfMemory);
+    CHECK(!atlas.Upload());
+    REQUIRE(atlas.Upload());
+    CHECK(bench.renderer.Statistics().textureRegionUpdates == 1);
+    // 칸은 그림 둘레의 여백을 포함한다.
+    constexpr uint32 CellSize = 24 + 2 * text::FontAtlasPadding;
+    const UiTextureRegion region = bench.renderer.LastTextureRegion();
+    const float page = static_cast<float>(VectorAtlasPageSize);
+    CHECK(region.width == CellSize && region.height == CellSize);
+    CHECK(static_cast<float>(region.x + text::FontAtlasPadding) == next.Value().uv.min.x * page);
+    CHECK(static_cast<float>(region.y + text::FontAtlasPadding) == next.Value().uv.min.y * page);
+    CHECK(bench.renderer.Statistics().textureUpdateBytes ==
+          PageBytes + uint64{CellSize} * CellSize * 4);
+}
+
 TEST(UiRender_VectorImageAtlasRejectsBadInput) {
     AtlasBench bench;
     VectorImageAtlas atlas(bench.allocator, bench.renderer);

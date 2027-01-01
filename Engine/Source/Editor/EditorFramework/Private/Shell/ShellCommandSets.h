@@ -26,6 +26,9 @@ inline constexpr ui::KeyChord ContentDrawerChord{.key = input::Key::Space, .cont
 inline constexpr ui::KeyChord OutputLogDrawerChord{.key = input::Key::Grave, .alt = true};
 // 콘솔 입력이다(UE OpenConsoleCommandBox — `~`).
 inline constexpr ui::KeyChord ConsoleChord{.key = input::Key::Grave};
+// 옆 칸을 여닫는 키와 커서 밑의 것을 묻는 키다(RocksStrata 20.13절 8).
+inline constexpr ui::KeyChord SidePanelChord{.key = input::Key::F1, .alt = true};
+inline constexpr ui::KeyChord ExplainChord{.key = input::Key::F1};
 // Tryout Play·Stop 기본 단축키다(UE FPlayWorldCommands RepeatLastPlay Alt+P·StopPlaySession Esc).
 inline constexpr ui::KeyChord PlayWorldPlayChord{.key = input::Key::P, .alt = true};
 inline constexpr ui::KeyChord PlayWorldStopChord{.key = input::Key::Escape};

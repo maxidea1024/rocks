@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <ToolElements/ToolBars/IconAttribute.h>
+#include <ToolElements/ToolBars/OverlayAttribute.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarKind.h>
 #include <UiCore/ElementAttribute.h>
@@ -74,6 +75,7 @@ private:
     ElementAttribute<bool, InvalidateReason::Paint> checked_;
     LabelAttribute label_;
     IconAttribute icon_;
+    OverlayAttribute overlay_;
 };
 
 } // namespace rocks::ui

@@ -1,6 +1,5 @@
 #include "OutlinerView.h"
 
-#include "OutlinerDragOperation.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 
@@ -8,6 +7,7 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>

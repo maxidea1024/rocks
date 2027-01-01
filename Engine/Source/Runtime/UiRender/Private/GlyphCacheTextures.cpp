@@ -1,3 +1,5 @@
+#include "AtlasUpload.h"
+
 #include <Core/ScopeExit.h>
 #include <TraceCapture/TraceCounter.h>
 #include <UiRender/GlyphCacheTextures.h>
@@ -63,8 +65,13 @@ Result<void> GlyphCacheTextures::Upload(text::GlyphCache& cache) noexcept {
         const bool changed = cache.TakeDirtyRegion(index, dirty);
         if (index < textures_.Size()) {
             if (changed) {
-                if (auto updated = renderer_.UpdateTexture(textures_[index], texture.pixels);
+                const AtlasPixels source{texture.width, texture.height,
+                                         text::FontAtlasBytesPerPixel(texture.content),
+                                         texture.pixels};
+                if (auto updated = UploadAtlasRegion(renderer_, textures_[index], source, dirty);
                     !updated) {
+                    // 다음 Upload가 다시 올린다.
+                    cache.RestoreDirtyRegion(index, dirty);
                     return updated;
                 }
             }

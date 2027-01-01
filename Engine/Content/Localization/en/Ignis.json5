@@ -5,6 +5,9 @@
   "domain": "Ignis",
   "use": "tools",
   "texts": {
+    "Ignis.Diagnostic.AssemblyWithoutLightmap": {
+      "source": "A static mesh assembled from other meshes cannot have a lightmap, because its parts share the same lightmap UVs. It uses the volume lightmap instead. Set the component's lightmap type to Force Volumetric to hide this message."
+    },
     "Ignis.Diagnostic.BakeRefused": {
       "source": "Lighting cannot be built for the level."
     },
@@ -136,6 +139,9 @@
     },
     "Ignis.Diagnostic.MeshUnavailable": {
       "source": "The static mesh could not be read."
+    },
+    "Ignis.Diagnostic.NoLevels": {
+      "source": "None of the levels whose lighting is being built are open. Open them again to continue."
     },
     "Ignis.Diagnostic.NothingToBake": {
       "source": "There is no light to bake. Add a static or stationary light, a sky light or an emissive surface."
@@ -298,6 +304,9 @@
     },
     "Ignis.Progress.Publish": {
       "source": "Updating levels"
+    },
+    "Ignis.Progress.UpdateScene": {
+      "source": "Updating the scene"
     }
   }
 }

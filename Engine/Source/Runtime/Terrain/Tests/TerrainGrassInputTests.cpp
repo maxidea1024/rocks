@@ -283,6 +283,33 @@ TEST(Terrain_GrassVarietiesDoNotShareTheirPlaces) {
     CHECK(same == 0);
 }
 
+// variety의 WPO 끄기 거리가 그대로 컴포넌트에 들어간다. 에셋을 고치면 새 값으로 다시 놓는다.
+TEST(Terrain_GrassPassesTheWpoDisableDistance) {
+    GrassRig grass;
+    REQUIRE(grass.Start(OneBase));
+    REQUIRE(grass.LookFrom(NearView));
+    REQUIRE(grass.Tick(4));
+    const auto distance = [&]() noexcept {
+        const Array<GrassShown> shown = grass.Shown();
+        if (shown.Size() != 1) {
+            return -1;
+        }
+
+        auto read = grass.rig.GetWorld().With<GrassInstancedStaticMeshComponent>(
+            shown[0].component, [](GrassInstancedStaticMeshComponent& value) noexcept {
+                return value.WorldPositionOffsetDisableDistance();
+            });
+        return read ? read.Value() : -1;
+    };
+    CHECK(distance() == 0);
+
+    REQUIRE(grass.type != nullptr && grass.type->varieties.Size() == 1);
+    grass.type->varieties[0].worldPositionOffsetDisableDistance = 2500;
+    grass.Grass().TypesChanged(Span<const AssetId>(&MeadowId, 1));
+    REQUIRE(grass.Tick(4));
+    CHECK(distance() == 2500 && grass.VisibleInstances() == GrassInstances);
+}
+
 // 다른 Level의 지형은 그 Level과 함께 사라진다. 도는 작업의 결과는 버리고 다른 지형은 그대로다.
 TEST(Terrain_GrassGoesWithItsLevel) {
     GrassRig grass;

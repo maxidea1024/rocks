@@ -13,8 +13,12 @@ public static class NativeToolchains
     /// </summary>
     public const string NoDefaultConfig = "--no-default-config";
 
+    /// <summary>
+    /// 이 호스트 대상(Windows·macOS)의 도구 모음을 찾는다. compiler가 null이면 <c>PATH</c>의 <c>clang-cl</c>(macOS는 <c>clang++</c>)이다. phases를 주면
+    /// 구간별 시간을 <c>prepare.toolchain.*</c>로 적는다(Docs/Design/UnityBuildPch.ko.md 13.2절).
+    /// </summary>
     public static Task<NativeToolchain> DiscoverAsync(string? compiler = null,
-        CancellationToken cancellationToken = default) => DiscoverHostOrAppleAsync(compiler, null, cancellationToken);
+        CancellationToken cancellationToken = default, BuildPhases? phases = null) => DiscoverHostOrAppleAsync(compiler, null, cancellationToken, phases);
 
     /// <summary>
     /// iOS 최소 배포 대상의 기본값이다(Docs/Design/IosPlatform.ko.md 3.1절 ND1). <c>IPHONEOS_DEPLOYMENT_TARGET</c>으로 더 높게만 바꿀 수 있다.
@@ -27,24 +31,24 @@ public static class NativeToolchains
     /// 컴파일러는 macOS 빌드와 같은 Apple clang이다(compiler를 주면 그것).
     /// </summary>
     public static Task<NativeToolchain> DiscoverIosAsync(bool simulator, string? compiler = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, BuildPhases? phases = null)
     {
         if (!OperatingSystem.IsMacOS())
         {
             throw new PlatformNotSupportedException("iOS builds require a macOS host with Xcode.");
         }
 
-        return DiscoverHostOrAppleAsync(compiler, simulator, cancellationToken);
+        return DiscoverHostOrAppleAsync(compiler, simulator, cancellationToken, phases);
     }
 
     // iosSimulator가 null이면 이 host 대상(Windows·macOS), 아니면 iOS(값이 시뮬레이터 여부)다. iOS는 macOS 경로와 같고 SDK·대상 인자만 다르다.
     private static async Task<NativeToolchain> DiscoverHostOrAppleAsync(string? compiler, bool? iosSimulator,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, BuildPhases? phases)
     {
         bool ios = iosSimulator is not null;
         NativePlatform targetPlatform = ios ? NativePlatform.IOS : OperatingSystem.IsWindows() ? NativePlatform.Windows : NativePlatform.MacOS;
         string? sdkName = iosSimulator switch { true => "iphonesimulator", false => "iphoneos", null => null };
-        var reported = await NativeEnvironment.CreateReportedAsync(compiler, cancellationToken);
+        var reported = await NativeEnvironment.CreateReportedAsync(compiler, cancellationToken, phases);
         var environment = reported.Variables;
         bool windows = OperatingSystem.IsWindows();
         if (!windows && !OperatingSystem.IsMacOS())
@@ -53,7 +57,7 @@ public static class NativeToolchains
         }
 
         // PATH나 인자에 적힌 철자가 아니라 디스크의 철자를 쓴다(Docs/Design/UnityBuildPch.ko.md 4.4절). 옆에서 찾는 도구도 따라온다.
-        string compilerPath = PathSpelling.OnDisk(NativeEnvironment.FindExecutable(compiler ?? (windows ? "clang-cl" : "clang++"), environment));
+        string compilerPath = PathSpelling.OnDisk(NativeEnvironment.FindCompiler(compiler, environment));
         (ProcessResult version, string[] config) = await ProbeVersionAsync(compilerPath, environment, cancellationToken);
         string compilerVersion = ParseCompilerVersion(version.StdOut);
         // archiver·linker는 compiler와 같은 LLVM 설치에서 먼저 찾는다. Release의 ThinLTO bitcode는 같은 LLVM
@@ -73,7 +77,7 @@ public static class NativeToolchains
             windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).Value ?? "";
         var resource = await ProcessRunner.RunAsync(new ProcessSpec(compilerPath,
             [.. config, windows ? "/clang:-print-resource-dir" : "-print-resource-dir"],
-            Directory.GetCurrentDirectory(), environment), cancellationToken);
+            Directory.GetCurrentDirectory(), environment, Purpose: "asking the compiler for its resource directory"), cancellationToken);
         if (resource.ExitCode != 0)
         {
             throw new InvalidOperationException("Cannot identify the compiler resource directory.");
@@ -203,6 +207,7 @@ public static class NativeToolchains
         // 대상은 실제 compile 인자(배포 대상·sysroot 포함)를 준 effective triple이다. `--version`의 Target: 줄은 Apple clang에서
         // 호스트 커널 버전을 담으므로 쓰지 않는다.
         string triple = await ProbeTargetTripleAsync(compilerPath, compile, windows, environment, cancellationToken);
+        phases?.Mark("prepare.toolchain.compiler");
         string compilerDigest;
         string linkerDigest;
         if (windows)
@@ -215,6 +220,7 @@ public static class NativeToolchains
             (compilerDigest, linkerDigest) = await MacBinaryDigestsAsync(compilerPath, xcrun!, environment, cancellationToken);
         }
 
+        phases?.Mark("prepare.toolchain.digests");
         (string? stlHeader, string? stlProblem) = windows ? ReadStlHeader(EnvironmentValue("VCToolsInstallDir")) : (null, null);
         var abi = new List<string> { "rocks-native-abi-v2", targetPlatform.ToString(), RuntimeInformation.ProcessArchitecture.ToString() };
         abi.AddRange(AbiVersionLines(version.StdOut, compilerVersion, triple));
@@ -466,10 +472,10 @@ public static class NativeToolchains
         IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken)
     {
         var probed = await ProcessRunner.RunAsync(new ProcessSpec(compiler, [NoDefaultConfig, "--version"],
-            Directory.GetCurrentDirectory(), environment), cancellationToken);
+            Directory.GetCurrentDirectory(), environment, Purpose: "asking the compiler for its version"), cancellationToken);
         bool accepted = probed.ExitCode == 0 && !probed.StdErr.Contains(NoDefaultConfig, StringComparison.Ordinal);
         ProcessResult version = accepted ? probed : await ProcessRunner.RunAsync(new ProcessSpec(compiler, ["--version"],
-            Directory.GetCurrentDirectory(), environment), cancellationToken);
+            Directory.GetCurrentDirectory(), environment, Purpose: "asking the compiler for its version"), cancellationToken);
         if (version.ExitCode != 0 || !version.StdOut.Contains("clang", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("A working Clang compiler is required.");
@@ -492,7 +498,7 @@ public static class NativeToolchains
     {
         var result = await ProcessRunner.RunAsync(new ProcessSpec(compiler,
             [.. compileArguments, clangCl ? "/clang:-print-effective-triple" : "-print-effective-triple"],
-            Directory.GetCurrentDirectory(), environment), cancellationToken);
+            Directory.GetCurrentDirectory(), environment, Purpose: "asking the compiler for its target"), cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException("Cannot identify the effective target triple: " + result.StdErr);

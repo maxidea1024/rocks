@@ -562,6 +562,16 @@ float EditableText::CaretWidth() const noexcept {
     return CaretWidthFor(line);
 }
 
+float EditableText::TextTop() const noexcept {
+    if (multiline_ || !label_) {
+        return padding_.y;
+    }
+
+    const float line = label_->LineHeight() > 0 ? label_->LineHeight() : font_.size;
+    const float spare = GetGeometry().size.y - padding_.y - padding_.w - line;
+    return padding_.y + math::Max(0.0f, spare * 0.5f);
+}
+
 void EditableText::RequestCaretInView() noexcept {
     followCaret_ = true;
     InvalidateArrangement();
@@ -629,7 +639,7 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         auto placed = label_->CopyParagraphTo(*hint_);
         if (placed) {
             placed = hint_->ArrangeIfNeeded(
-                GetGeometry().MakeChild(area, {1, 0, 0, 1, padding_.x, padding_.y}, {}, {}));
+                GetGeometry().MakeChild(area, {1, 0, 0, 1, padding_.x, TextTop()}, {}, {}));
         }
 
         if (!placed) {
@@ -676,7 +686,7 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         ClampScroll();
     }
 
-    const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, padding_.y - scroll_.y};
+    const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, TextTop() - scroll_.y};
     auto arranged = label_->ArrangeIfNeeded(GetGeometry().MakeChild(area, offset, {}, {}));
     if (arranged) {
         arranged = contextMenu_.Arrange(*this);
@@ -1108,8 +1118,8 @@ bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& windo
     // 글꼴을 기다리는 동안 조합 창은 글자 영역의 왼쪽 위에 둔다.
     if (IsTextPending()) {
         const auto& render = GetGeometry().render;
-        const Vec2 a = render.Apply({padding_.x, padding_.y});
-        const Vec2 b = render.Apply({padding_.x, padding_.y + font_.size});
+        const Vec2 a = render.Apply({padding_.x, TextTop()});
+        const Vec2 b = render.Apply({padding_.x, TextTop() + font_.size});
         window = {{math::Min(a.x, b.x), math::Min(a.y, b.y)},
                   {math::Max(a.x, b.x), math::Max(a.y, b.y)}};
         return true;
@@ -1317,7 +1327,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
             const auto at = label_->CaretPosition(caret_, false);
             const Vec2 point = at ? at.Value() : Vec2{};
             (void)OpenContextMenu({padding_.x - scroll_.x + point.x,
-                                   padding_.y - scroll_.y + point.y + label_->LineHeight()},
+                                   TextTop() - scroll_.y + point.y + label_->LineHeight()},
                                   FocusCause::Navigation);
         }
 

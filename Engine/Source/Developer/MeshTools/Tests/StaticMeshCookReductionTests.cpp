@@ -198,8 +198,8 @@ TEST(StaticMeshCookReduction_Nuggets) {
     CHECK(processor.LastNuggetKey() != key);
 }
 
-// complex 충돌 메시의 충돌 LOD가 줄인 LOD면 기준부터 차례로 만든다. 그 메시를 직접 쿠킹한
-// 삼각형과 byte가 같다.
+// complex 충돌 메시의 충돌 LOD가 줄인 LOD면 기준부터 차례로 만든다. 라이트맵 UV의 이음매가 축소의
+// 결과를 바꾸므로 그것까지 만들고, 그 메시를 직접 쿠킹한 삼각형과 byte가 같다.
 TEST(StaticMeshCookReduction_ReferencedMeshChain) {
     CookScene scene;
     REQUIRE(scene.ready);
@@ -222,11 +222,6 @@ TEST(StaticMeshCookReduction_ReferencedMeshChain) {
     REQUIRE(direct.ready && MakeReduced(direct, 47));
     REQUIRE(direct.Edit([](StaticMesh& value) noexcept {
         value.lodForCollision = 2;
-        // 다른 메시를 만들 때는 라이트맵 UV를 만들지 않는다.
-        for (StaticMeshSourceLod& lod : value.sourceLods) {
-            lod.build.generateLightmapUVs = false;
-        }
-
         return true;
     }));
     CookOut own(direct.allocator);

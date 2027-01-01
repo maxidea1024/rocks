@@ -72,7 +72,7 @@ Result<void> TransactionHistory::CollectOpenFields(Array<RecordedFieldId>& out) 
         return Result<void>::Success();
     }
 
-    for (const UniquePtr<TransactionStep>& step : transactions_[transactions_.Size() - 1]->steps_) {
+    for (const TransactionStepLink& step : transactions_[transactions_.Size() - 1]->steps_) {
         for (const UniquePtr<TransactionTarget>& target : step->targets) {
             for (const TransactionField& field : target->fields) {
                 if (!field.confirmed) {
@@ -132,7 +132,7 @@ Result<void> TransactionHistory::RecordCaptured(uint64 id, Span<ObjectCapture> c
     }
 
     Transaction& transaction = *Open();
-    auto made = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+    auto made = SharedPtr<TransactionStep>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -234,7 +234,7 @@ Result<TransactionOutcome> TransactionHistory::RevertCaptured(Span<ObjectCapture
     }
 
     Transaction& transaction = *made.Value();
-    auto opened = UniquePtr<TransactionStep>::TryMake(allocator_, allocator_);
+    auto opened = SharedPtr<TransactionStep>::TryMake(allocator_, allocator_);
     if (!opened) {
         return Outcome::Failure(opened.Error());
     }

@@ -174,6 +174,7 @@ internal static class ProcessReviewTests
             string? oldValue = Environment.GetEnvironmentVariable(key);
             string? oldOutside = Environment.GetEnvironmentVariable(outside);
             string? oldVc = Environment.GetEnvironmentVariable("VCToolsInstallDir");
+            string? oldInclude = Environment.GetEnvironmentVariable("INCLUDE");
             try
             {
                 Environment.SetEnvironmentVariable(key, expected);
@@ -181,9 +182,18 @@ internal static class ProcessReviewTests
                 if (OperatingSystem.IsWindows())
                 {
                     Environment.SetEnvironmentVariable("VCToolsInstallDir", null);
+                    Environment.SetEnvironmentVariable("INCLUDE", expected);
                 }
 
-                Dictionary<string, string?> environment = await NativeEnvironment.CreateAsync();
+                NativeEnvironmentResult reported = await NativeEnvironment.CreateReportedAsync();
+                Dictionary<string, string?> environment = reported.Variables;
+                if (OperatingSystem.IsWindows())
+                {
+                    // 셸에 남은 검색 경로는 빌드에 들어가지 않고, 버렸다고 알린다(Docs/Design/WindowsBuildEnvironment.ko.md 4.3절).
+                    Verify.That(!environment["INCLUDE"]!.Contains(expected, StringComparison.Ordinal), "An inherited INCLUDE reached the build");
+                    Verify.That(reported.Removed.Contains("INCLUDE"), "A dropped INCLUDE was not reported");
+                }
+
                 Verify.Equal(expected, environment[key], "Native environment corrupted Unicode or equals in value");
                 Verify.That(!environment.ContainsKey(outside), "Native environment passed a variable outside the allowlist");
             }
@@ -192,6 +202,7 @@ internal static class ProcessReviewTests
                 Environment.SetEnvironmentVariable(key, oldValue);
                 Environment.SetEnvironmentVariable(outside, oldOutside);
                 Environment.SetEnvironmentVariable("VCToolsInstallDir", oldVc);
+                Environment.SetEnvironmentVariable("INCLUDE", oldInclude);
             }
         });
     }

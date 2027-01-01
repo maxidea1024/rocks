@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Endian.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -56,6 +57,14 @@ public:
         if (failed_ || bitCount > NetMaxFieldBits || bitCount > bitCount_ - bitPosition_) {
             failed_ = true;
             return 0;
+        }
+
+        const usize byte = bitPosition_ / NetBitsPerByte;
+        const uint32 shift = static_cast<uint32>(bitPosition_ % NetBitsPerByte);
+        if (shift + bitCount <= sizeof(uint64) * NetBitsPerByte &&
+            bitCount_ / NetBitsPerByte - byte >= sizeof(uint64)) {
+            bitPosition_ += bitCount;
+            return (LoadLittleEndian<uint64>(data_ + byte) >> shift) & NetLowBitMask(bitCount);
         }
 
         uint64 value = 0;

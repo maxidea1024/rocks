@@ -127,6 +127,60 @@ private:
     Array<Item> items_{TerrainAllocator()};
 };
 
+// type에 variety 하나를 더한다.
+inline bool AddGrassVariety(Allocator& allocator, TerrainGrassType& type, float density,
+                            float endCull, bool useGrid) noexcept {
+    TerrainGrassVariety variety(allocator);
+    if (!variety.grassMesh.TryAssign(GrassMeshId, StringView())) {
+        return false;
+    }
+
+    variety.grassDensity.defaultValue = density;
+    variety.startCullDistance.defaultValue = endCull * 0.5f;
+    variety.endCullDistance.defaultValue = endCull;
+    variety.useGrid = useGrid;
+    // 배치가 상자 시험의 자리와 어긋나지 않게 칸 가운데에 둔다.
+    variety.placementJitter = 0.0f;
+    return type.varieties.TryPushBack(Move(variety)).IsOk();
+}
+
+// component의 "Meadow" weight를 모든 곳에서 weight로 한다.
+inline bool SetGrassMapOf(World& world, ObjectHandle component, uint8 weight) noexcept {
+    GrassMapInput input(SendQuads);
+    if (!input.ok || !input.Add("Meadow", weight)) {
+        return false;
+    }
+
+    auto made = input.Make();
+    return made && world
+                       .With<TerrainComponent>(component,
+                                               [&](TerrainComponent& value) noexcept {
+                                                   return value.SetGrassMap(Move(made.Value()));
+                                               })
+                       .IsOk();
+}
+
+// types에 이름 하나를 더한다.
+inline bool NameGrassType(Array<TerrainNamedGrassType>& types, const Name& name,
+                          const AssetId& id) noexcept {
+    TerrainNamedGrassType named(TerrainAllocator());
+    named.name = name;
+    return named.grassType.TryAssign(id, StringView()) && types.TryPushBack(Move(named)).IsOk();
+}
+
+// component의 종류를 name 하나로 한다.
+inline bool SetGrassTypeOf(World& world, ObjectHandle component, const Name& name,
+                           const AssetId& id) noexcept {
+    Array<TerrainNamedGrassType> types(TerrainAllocator());
+    return NameGrassType(types, name, id) &&
+           world
+               .With<TerrainComponent>(component,
+                                       [&](TerrainComponent& value) noexcept {
+                                           return value.SetGrassTypes(Move(types));
+                                       })
+               .IsOk();
+}
+
 // 지형 하나와 그 component마다의 grass다. 바탕은 "Meadow" 하나이고 모든 곳의 weight가 1이다.
 struct GrassRig {
     explicit GrassRig(WorkerScheduler* scheduler = nullptr, WorldKind kind = WorldKind::Editor,
@@ -181,49 +235,21 @@ struct GrassRig {
 
     // 마지막으로 SetType한 종류에 variety 하나를 더한다. 쓰려면 TypesChanged를 부른다.
     bool AddVariety(float density, float endCull, bool useGrid) noexcept {
-        TerrainGrassVariety variety(env.allocator);
-        if (!variety.grassMesh.TryAssign(GrassMeshId, StringView())) {
-            return false;
-        }
-
-        variety.grassDensity.defaultValue = density;
-        variety.startCullDistance.defaultValue = endCull * 0.5f;
-        variety.endCullDistance.defaultValue = endCull;
-        variety.useGrid = useGrid;
-        // 배치가 상자 시험의 자리와 어긋나지 않게 칸 가운데에 둔다.
-        variety.placementJitter = 0.0f;
-        return type->varieties.TryPushBack(Move(variety)).IsOk();
+        return AddGrassVariety(env.allocator, *type, density, endCull, useGrid);
     }
 
     bool SetMap(ObjectHandle component, uint8 weight) noexcept {
-        GrassMapInput input(SendQuads);
-        if (!input.ok || !input.Add("Meadow", weight)) {
-            return false;
-        }
-
-        auto made = input.Make();
-        return made && rig.On(component,
-                              [&](TerrainComponent& value) noexcept {
-                                  return value.SetGrassMap(Move(made.Value()));
-                              })
-                           .IsOk();
+        return SetGrassMapOf(rig.GetWorld(), component, weight);
     }
 
     bool SetTypes(ObjectHandle component, const AssetId& id) noexcept {
-        Array<TerrainNamedGrassType> types(TerrainAllocator());
-        return NameType(types, "Meadow", id) && rig.On(component,
-                                                       [&](TerrainComponent& value) noexcept {
-                                                           return value.SetGrassTypes(Move(types));
-                                                       })
-                                                    .IsOk();
+        return SetGrassTypeOf(rig.GetWorld(), component, rig.fixture.Intern("Meadow"), id);
     }
 
     // types에 이름 하나를 더한다.
     bool NameType(Array<TerrainNamedGrassType>& types, const char* name,
                   const AssetId& id) noexcept {
-        TerrainNamedGrassType named(TerrainAllocator());
-        named.name = rig.fixture.Intern(name);
-        return named.grassType.TryAssign(id, StringView()) && types.TryPushBack(Move(named)).IsOk();
+        return NameGrassType(types, rig.fixture.Intern(name), id);
     }
 
     // 지형 root를 고친다.
@@ -267,6 +293,31 @@ struct GrassRig {
             }
         });
         return found;
+    }
+
+    // location에 놓인 grass가 보이는지다. location은 component나 구역의 원점이다.
+    bool ShowsAt(const Vec3d& location) noexcept {
+        for (const GrassShown& item : Shown()) {
+            if (item.visible && item.count > 0 && item.location == location) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // hold가 끝날 때까지 Tick한 수다. limit까지 끝나지 않으면 limit + 1이다.
+    int32 TicksUntilSettled(const TerrainGrassHold& hold, int32 limit = 32) noexcept {
+        int32 ticks = 0;
+        while (!hold.IsSettled() && ticks <= limit) {
+            if (!Tick()) {
+                return limit + 1;
+            }
+
+            ++ticks;
+        }
+
+        return ticks;
     }
 
     // 만들어진 grass를 추가 순서로 읽는다.

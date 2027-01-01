@@ -63,6 +63,17 @@ public:
     // 상자·아이콘·버튼을 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니거나
     // 늦춤이 음수·비유한이면 InvalidArgument다.
     Result<void> Initialize(Args&& args) noexcept;
+    // 이 칸만의 모양이다. 정하면 테마의 "SearchBox" 스타일을 따르지 않는다. Initialize 뒤에 부른다
+    // (NotReady). 쓸 수 없는 값이면 InvalidArgument이고 앞 모양이 남는다. Box의 SetStyle은 아이콘
+    // 칸의 여백을 덮으므로 쓰지 않는다.
+    //
+    // 사용 예(알약 모양):
+    //   SearchBoxStyle style = search->GetStyle();
+    //   style.textBox.normal = StyleBrush::Pill(ThemeSlot::Input);
+    //   style.imagePadding.x = 10;
+    //   (void)search->SetStyle(style);
+    Result<void> SetStyle(const SearchBoxStyle& style) noexcept;
+    const SearchBoxStyle& GetStyle() const noexcept;
     EditableTextBox* Box() const noexcept;
     StringView GetText() const noexcept;
     // 글자를 바꾼다(알리지 않는다 — 앱이 넣는 값). 글자가 달라지면 아직 알리지 않은 바뀜은
@@ -90,7 +101,9 @@ public:
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    void ApplyBoxStyle() noexcept;
+    Result<void> ApplyBoxStyle() noexcept;
+    // 고칠 곳이 없는 자리(테마·결과 표시)에서 부른다. 실패는 경고 로그다.
+    void RefreshBoxStyle() noexcept;
     void HandleChanged(StringView text) noexcept;
     void HandleCommitted(StringView text, TextCommitReason reason) noexcept;
     void FlushPending() noexcept;
@@ -105,6 +118,7 @@ private:
     bool delayChanges_ = true;
     double delaySeconds_ = SearchBoxChangeDelaySeconds;
     SearchBoxStyle style_;
+    bool styleExplicit_ = false;
     // 왼쪽 칸 테마 값(결과 글자·결과 단추 내용 여백)이다.
     Vec4 resultTextPadding_ = DefaultMetricValue(SearchBoxResultTextPaddingMetric);
     float resultButtonPadding_ = DefaultMetricValue(SearchBoxResultButtonPaddingMetric);

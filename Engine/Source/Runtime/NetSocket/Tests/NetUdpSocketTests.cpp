@@ -21,7 +21,7 @@ bool ReceiveOne(NetSocket& socket, Span<uint8> buffer, NetReceiveSlot& slot,
     slot.buffer = buffer;
     while (true) {
         auto received = socket.TryReceive(Span<NetReceiveSlot>(&slot, 1), stats);
-        if (!received || received.Value() == 1) {
+        if (!received || received.Value().count == 1) {
             return received.IsOk();
         }
 

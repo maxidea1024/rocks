@@ -25,6 +25,7 @@
 #include "ShellCapture.h"
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
+#include "ShellOutputFolder.h"
 #include "ShellProjectSwitch.h"
 #include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
@@ -37,11 +38,13 @@
 #include "ShellSelfTestCurves.h"
 #include "ShellSelfTestEditorSamples.h"
 #include "ShellSelfTestMissing.h"
+#include "ShellSelfTestPlan.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
+#include "ShellSelfTestSidePanel.h"
 #include "ShellSelfTestSidebar.h"
 #include "ShellSparksMessageLog.h"
 #include "ShellSparksRetire.h"
@@ -149,7 +152,7 @@ constexpr usize SparksSelfTestCVarNameBytes = 128;
 constexpr uint32 UiPumpSettleCount = 2;
 // 배치 오차를 받아 주는 거리(창 픽셀)다.
 constexpr float LayoutTolerance = 0.5f;
-// 스냅샷 파일 이름이다(ShellSnapshotDirectory 안).
+// 스냅샷 파일 이름이다(ShellOutputFolder() 안).
 constexpr StringView SnapshotFileName = "Shell.ppm";
 // Output Log 검사가 남기는 마커 로그다(21.4절).
 constexpr StringView OutputLogMarker = "Shell self-test log marker";
@@ -264,6 +267,7 @@ constexpr float NewMaterialMovedX = 256.0f;
 constexpr float NewMaterialMovedY = -128.0f;
 // 편집 검사용 머티리얼 사본을 둘 폴더다(MaterialEditor 5.7절 ME1b4 세부 5 — self-test 프로젝트만).
 constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
+constexpr StringView SaveContentCopyDirectory = "/Game/SelfTest/SaveContent";
 // 만든 에셋을 다시 보는 패널이다(AssetBrowser 모듈의 패널 id — 그 모듈에 의존하지 않는다).
 constexpr StringView SampleAssetPanelId = "AssetBrowser";
 // 문맥 메뉴를 캡처할 레벨과 캡처 파일이다.
@@ -273,6 +277,8 @@ constexpr StringView LevelMenuFileName = "AssetBrowserLevelMenu.ppm";
 // SoundGraph 편집기 — AudioSystem 3.60a.4절). self-test 프로젝트의 /Game에 만든다. 도구 이름으로
 // 타입을 찾는다(EditorFramework는 그 모듈들에 의존하지 않는다).
 struct EditorWindowSelfTestRow {
+    // 검사 이름이다(16.15절).
+    StringView check;
     StringView toolName;
     StringView path;
     StringView editorName;
@@ -294,59 +300,67 @@ constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 // 방금 연 창의 콘텐츠를 기다리는 상한(초)이다(실패 판정만 — 로드가 끝난 신호로 끝난다).
 constexpr double EditorWindowContentSeconds = 300.0;
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
-    {"StaticMesh",
+    {"NewAsset.StaticMesh",
+     "StaticMesh",
      "/Game/SelfTest/SM_SelfTestMesh",
      "StaticMeshEditor",
      "StaticMeshWindow.ppm",
      "StaticMeshReimport.ppm",
      {},
      true},
-    {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
-     "SkeletalMeshWindow.ppm", "SkeletalMeshReimport.ppm", "SkeletalMeshReimportSources.ppm",
-     false},
-    {"SoundGraph",
+    {"NewAsset.SkeletalMesh", "SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh",
+     "SkeletalMeshEditor", "SkeletalMeshWindow.ppm", "SkeletalMeshReimport.ppm",
+     "SkeletalMeshReimportSources.ppm", false},
+    {"NewAsset.SoundGraph",
+     "SoundGraph",
      "/Game/SelfTest/SG_SelfTest",
      "SoundGraphEditor",
      "SoundGraphWindow.ppm",
      {},
      {},
      false},
-    {"TextureGraph",
+    {"NewAsset.TextureGraph",
+     "TextureGraph",
      "/Game/SelfTest/TG_SelfTest",
      "TextureGraphEditor",
      "TextureGraphWindow.ppm",
      {},
      {},
      false},
-    {"SoundGraphPatch",
+    {"NewAsset.SoundGraphPatch",
+     "SoundGraphPatch",
      "/Game/SelfTest/SGP_SelfTest",
      "SoundGraphPatchEditor",
      "SoundGraphPatchWindow.ppm",
      {},
      {},
      false},
-    {"MaterialInstance",
+    {"NewAsset.MaterialInstance",
+     "MaterialInstance",
      "/Game/SelfTest/MI_SelfTest",
      "MaterialInstanceEditor",
      "MaterialInstanceWindow.ppm",
      {},
      {},
      false},
-    {"MaterialFunctionInstance",
+    {"NewAsset.MaterialFunctionInstance",
+     "MaterialFunctionInstance",
      "/Game/SelfTest/MFI_SelfTest",
      "MaterialInstanceEditor",
      "MaterialFunctionInstanceWindow.ppm",
      {},
      {},
      false},
-    {"MaterialFunction",
+    {"NewAsset.MaterialFunction",
+     "MaterialFunction",
      "/Game/SelfTest/MF_SelfTest",
      "MaterialEditor",
      "MaterialFunctionWindow.ppm",
      {},
      {},
      false},
-    {"MaterialFunction",
+    {"NewAsset.MaterialLayer",
+     "MaterialFunction",
      "/Game/SelfTest/ML_SelfTest",
      "MaterialEditor",
      "MaterialLayerWindow.ppm",
@@ -355,7 +369,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      false,
      true,
      "NewMaterialLayer"},
-    {"ControlMix",
+    {"NewAsset.ControlMix",
+     "ControlMix",
      "/Game/SelfTest/CM_SelfTest",
      "ControlMixEditor",
      "ControlMixWindow.ppm",
@@ -363,7 +378,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"ControlLfo",
+    {"NewAsset.ControlLfo",
+     "ControlLfo",
      "/Game/SelfTest/LFO_SelfTest",
      "ControlLfoEditor",
      "ControlLfoWindow.ppm",
@@ -371,7 +387,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"ControlAdEnvelope",
+    {"NewAsset.ControlAdEnvelope",
+     "ControlAdEnvelope",
      "/Game/SelfTest/ADE_SelfTest",
      "ControlAdEnvelopeEditor",
      "ControlAdEnvelopeWindow.ppm",
@@ -379,7 +396,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"ControlPatch",
+    {"NewAsset.ControlPatch",
+     "ControlPatch",
      "/Game/SelfTest/CP_SelfTest",
      "ControlPatchEditor",
      "ControlPatchWindow.ppm",
@@ -387,21 +405,24 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"AnimationBlend",
+    {"NewAsset.AnimationBlend",
+     "AnimationBlend",
      "/Game/SelfTest/AB_SelfTest",
      "AnimationBlendEditor",
      "AnimationBlendWindow.ppm",
      {},
      {},
      false},
-    {"AnimationComposition",
+    {"NewAsset.AnimationComposition",
+     "AnimationComposition",
      "/Game/SelfTest/AC_SelfTest",
      "AnimationCompositionEditor",
      "AnimationCompositionWindow.ppm",
      {},
      {},
      false},
-    {"InputAction",
+    {"NewAsset.InputAction",
+     "InputAction",
      "/Game/SelfTest/IA_SelfTest",
      "InputActionEditor",
      "InputActionWindow.ppm",
@@ -409,7 +430,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"InputContext",
+    {"NewAsset.InputContext",
+     "InputContext",
      "/Game/SelfTest/IC_SelfTest",
      "InputContextEditor",
      "InputContextWindow.ppm",
@@ -417,7 +439,8 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      false,
      false},
-    {"HapticEffectAsset",
+    {"NewAsset.HapticEffect",
+     "HapticEffectAsset",
      "/Game/SelfTest/HE_SelfTest",
      "HapticEffectEditor",
      "HapticEffectWindow.ppm",
@@ -432,15 +455,17 @@ constexpr StringView StaticMeshPreviewSelfTestSource = "/Engine/BasicShapes/Cube
 constexpr StringView StaticMeshPreviewSelfTestDirectory = "/Game/SelfTest";
 // 미리보기 창 검사가 여는 엔진 에셋과 그 편집기 이름이다.
 struct PreviewWindowSelfTest {
+    // 검사 이름이다(16.15절).
+    StringView check;
     StringView path;
     StringView editorName;
 };
 constexpr PreviewWindowSelfTest PreviewWindowSelfTests[] = {
     // TextureEditor 7.4절 — 2D 하나와 cube 하나.
-    {"/Engine/Editor/Preview/T_PreviewGrid", "TextureEditor"},
-    {"/Engine/Editor/Preview/T_PreviewStudio", "TextureEditor"},
+    {"Preview.Texture", "/Engine/Editor/Preview/T_PreviewGrid", "TextureEditor"},
+    {"Preview.TextureCube", "/Engine/Editor/Preview/T_PreviewStudio", "TextureEditor"},
     // MaterialEditor 6.5절.
-    {EngineTestMaterialPath, MaterialWindowEditorName},
+    {"Preview.Material", EngineTestMaterialPath, MaterialWindowEditorName},
 };
 // 스킨 메시 미리보기 검사가 self-test 프로젝트에 쓰고 임포트하는 원본과 그 에셋이다(MeshEditor
 // 13.9절 — 엔진 콘텐츠에는 스킨 메시가 없다).
@@ -549,8 +574,8 @@ bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
     return areaSized && statusSized && menu != nullptr && headers;
 }
 
-// 픽셀 표본 검사다(16.14절): 메뉴 막대·독 영역·상태 표시줄을 그렸고(가운데가 창 바탕이 아님), 메뉴
-// 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
+// 픽셀 표본 검사다(16.14절): 독 영역과 상태 표시줄의 서랍 단추를 그렸고(가운데가 창 바탕이 아님),
+// 메뉴 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
 void CheckPixels(const ShellImageView& image, Color background, const ShellContent& content,
                  const ui::MenuBar& menu, const auto& expect) noexcept {
     const auto rectOf = [&image](const ui::Element& element) noexcept {
@@ -563,10 +588,13 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     // 메뉴 막대는 제목 줄 위에 제 바탕 없이 놓인다(20장 — 가운데 화소가 창 바탕일 수 있다). 막대는
     // 아래 메뉴 이름 글자 검사로 본다.
     expect(IsPaintedOver(image, areaRect, background), "the dock area is painted");
-    expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
     expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
     expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
+    // 상태 표시줄의 바탕은 창 바탕과 같은 색이고 다른 색은 구획이다. 막대 한가운데는 창 폭에 따라
+    // 창 바탕과 거의 같은 색인 콘솔 입력 칸일 수 있어, 폭과 상관없이 제자리인 서랍 단추에서 본다.
     const ui::Button* logButton = content.drawers->FindButton(OutputLogDrawerId);
+    expect(logButton != nullptr && IsPaintedOver(image, rectOf(*logButton), background),
+           "the status bar is painted");
     expect(logButton != nullptr && HasMarksOnOwnBackground(image, rectOf(*logButton)),
            "the Output Log drawer button is drawn");
     expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ShellViewportPanelId))),
@@ -2428,12 +2456,16 @@ void CheckMaterialReadOnly(ui::UiWindowSet& windows, ui::UiWindow& window, ui::E
 // 머티리얼을 `/Game/Materials`로 복사해 열면 읽기 전용이 아니고 표시도 없다. 그 창에서 에셋 칸 메뉴
 // 검사(AssetFieldMenu.ppm), 그래프 편집·undo, 편집기 내용 검사(Home·연결선·Auto Arrange·클립보드)를
 // 한다. 끝으로 Ctrl+A·Delete로 고치면 창 Save 명령이 켜지고, 실행하면 저장되어 dirty가 풀린다(Save
-// Content 검사가 dirty 없음에서 시작한다). 창을 닫는다(패키지는 열린 채 — Save Content 검사가
-// 쓴다). 반환은 사본 id다(만들지 못했으면 null).
-AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                          AssetKindRegistry& kinds, ShellAssetEditors& assetEditors,
-                          const ShellExtensions& extensions, TypeId type,
-                          const auto& expect) noexcept {
+// Content 검사가 dirty 없음에서 시작한다). 창을 닫는다(패키지는 열린 채다).
+void CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                       AssetKindRegistry& kinds, ShellAssetEditors* editors,
+                       const ShellExtensions& extensions, const auto& expect) noexcept {
+    if (editors == nullptr) {
+        expect(false, "the material copy has its editor host");
+        return;
+    }
+
+    ShellAssetEditors& assetEditors = *editors;
     AssetOperationReport report(allocator);
     auto made =
         assets.Session().Copy(MaterialWindowSelfTestPath, MaterialWindowCopyDirectory, report);
@@ -2443,13 +2475,14 @@ AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellA
                    ErrorCodeName(made.Error()), AssetDiagnosticName(report.diagnostic.code));
     }
 
-    const bool copied = made && !(report.id == AssetId{});
-    expect(copied, "the engine material copies into /Game for the material edit checks");
-    if (!copied) {
-        return AssetId{};
+    auto entry = assets.Session().Service().Index().FindById(report.id);
+    expect(made && entry, "the engine material copies into /Game for the material edit checks");
+    if (!made || !entry) {
+        return;
     }
 
     const AssetId copy = report.id;
+    const TypeId type = entry.Value()->type;
     const bool opened = kinds.Open(type, copy).IsOk();
     ui::UiWindow* window = assetEditors.FindWindow(copy);
     ui::Element* content = assetEditors.FindContent(copy);
@@ -2459,7 +2492,7 @@ AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellA
     if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
         (void)assetEditors.Close(copy);
         (void)DrawShellFrames(windows);
-        return AssetId{};
+        return;
     }
 
     CheckAssetFieldMenu(allocator, windows, *window, *content, expect);
@@ -2503,21 +2536,18 @@ AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellA
                assetEditors.FindWindow(copy) == nullptr &&
                assets.Session().Packages().Find(copy) != nullptr,
            "the /Game material copy window closes and keeps the package");
-    return copy;
 }
 
 // 머티리얼 창 검사다(MaterialEditor 5.8절 ME1c1·5.10절, 5.7절 ME1b4 세부 5): 엔진 머티리얼을 종류
 // 등록부로 열면 EditorMaterial 편집기 창(독 영역 — Viewport·Details·Graph)이 읽기 전용으로 열린다.
 // 내용과 Read Only 표시가 그려졌는지 보고 캡처를 MaterialWindow.ppm에 쓴 뒤, 읽기 전용 검사와
-// 편집기 내용 검사(읽기 전용 갈래)를 하고 닫는다. 패키지는 열린 채다(Save Content 검사가 쓴다).
-// self-test 프로젝트면 이어서 `/Game` 사본으로 편집 검사를 한다(사용자 프로젝트는 쓰지 않는다 —
-// STD58). 반환은 열린 채 남은 `/Game` 사본 id다(없으면 null — Save Content 검사 대상).
-AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                            AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
-                            const ShellExtensions& extensions, bool scratchProject,
-                            const auto& expect) noexcept {
+// 편집기 내용 검사(읽기 전용 갈래)를 하고 닫는다. 패키지는 열린 채다.
+void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                         const ShellExtensions& extensions, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
-        return AssetId{};
+        expect(false, "the material window has its editor host");
+        return;
     }
 
     auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
@@ -2525,7 +2555,7 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     if (!found) {
         expect(false, "the engine material for the material window is in the index");
-        return AssetId{};
+        return;
     }
 
     const AssetIndexEntry& entry = *found.Value();
@@ -2540,7 +2570,7 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
         expect(false, "the material editor window is shown");
         (void)assetEditors->Close(entry.id);
         (void)DrawShellFrames(windows);
-        return AssetId{};
+        return;
     }
 
     ShellImage image(allocator);
@@ -2583,12 +2613,6 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
                assetEditors->FindWindow(entry.id) == nullptr &&
                assets.Session().Packages().Find(entry.id) != nullptr,
            "the material editor window closes and keeps the package");
-    if (!scratchProject) {
-        return AssetId{};
-    }
-
-    return CheckMaterialCopy(allocator, windows, assets, kinds, *assetEditors, extensions,
-                             entry.type, expect);
 }
 
 // 머티리얼 창 그래프의 단 하나뿐인 노드와 그 자리다(새 머티리얼 저장 왕복 — ME1d 세부 6).
@@ -2667,6 +2691,7 @@ void CheckEngineTestMaterial(Allocator& allocator, ui::UiWindowSet& windows, She
                              AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                              GraphEditing* graphs, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
+        expect(false, "the engine test material has its editor host");
         return;
     }
 
@@ -2723,6 +2748,7 @@ void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
                       AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                       GraphEditing* graphs, const auto& expect) noexcept {
     if (assetEditors == nullptr) {
+        expect(false, "the new material has its editor host");
         return;
     }
 
@@ -2958,12 +2984,17 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                         const ShellExtensions& extensions, ShellExitPrompts& exits,
                         ShellSaveContent* saveContent, const ShellSceneRendering& scenes,
-                        const auto& expect) noexcept {
-    if (assetEditors == nullptr) {
-        return;
-    }
-
+                        ShellSelfTestPlan& plan, const auto& expect) noexcept {
     for (const EditorWindowSelfTestRow& row : EditorWindowSelfTestRows) {
+        if (!plan.Begin(row.check)) {
+            continue;
+        }
+
+        if (assetEditors == nullptr) {
+            expect(false, "the asset editor windows have their host");
+            continue;
+        }
+
         auto lease = assets.Types().AcquireByToolName(
             Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
         if (!lease) {
@@ -3736,15 +3767,16 @@ void CheckLightingValidity(ui::UiWindowSet& windows, World& world, const auto& e
 
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
-// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
-// viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
-// 닫는다(끝 검사는 열린 레벨이 없음을 본다).
+// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) plan이 고른
+// 만큼 레벨이 열려 있어야 하는 검사를 이어서 한다. 레벨 viewport 장면 검사(RunViewportSceneSelfTest
+// — 37.13절 8)는 끝에 레벨을 닫으므로 맨 뒤다. 남아 있으면 닫는다(끝 검사는 열린 레벨이 없음을
+// 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ShellAssets& assets, ShellLevels& levels, PanelRegistry& panels,
                          ShellExtensions& extensions, ShellTryout& tryout,
                          ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
-                         const config::ConfigContext* settings, const NamePool& names,
-                         RecentProjects& recent, ShellMajorTabs& majorTabs,
+                         config::ConfigContext* settings, const NamePool& names,
+                         RecentProjects& recent, ShellMajorTabs& majorTabs, ShellSelfTestPlan& plan,
                          const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
@@ -3785,20 +3817,29 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
         };
         // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다). 패널 검사는
         // 조종을 놓은 동안에도 한 번 부른다.
-        auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
-        const auto box = boxPath ? assets.Session().Service().Index().FindByPath(boxPath.Value())
+        if (plan.Begin("Level.Tryout")) {
+            auto boxPath = ParseLogicalPath(allocator, TryoutFloorMeshPath);
+            const auto box = boxPath
+                                 ? assets.Session().Service().Index().FindByPath(boxPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(boxPath.Error());
-        expect(scenes.SceneConnection() != nullptr &&
-                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, *world,
-                                         box ? box.Value()->id : AssetId{},
-                                         ViewportPanelCheck::CreateLambda(checkViewport)),
-               "the Tryout game view checks pass");
-        expect(RunProjectPictureSelfTest(allocator, windows, primary, levels, extensions, scenes,
-                                         recent, majorTabs),
-               "the project thumbnail checks pass");
-        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels, scenes, thumbnails,
-                                        ViewportPanelCheck::CreateLambda(checkViewport)),
-               "the level viewport scene checks pass");
+            expect(scenes.SceneConnection() != nullptr &&
+                       RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes, settings,
+                                             *world, box ? box.Value()->id : AssetId{},
+                                             ViewportPanelCheck::CreateLambda(checkViewport)),
+                   "the Tryout game view checks pass");
+        }
+
+        if (plan.Begin("Level.Picture")) {
+            expect(RunProjectPictureSelfTest(allocator, windows, primary, levels, extensions,
+                                             scenes, recent, majorTabs),
+                   "the project thumbnail checks pass");
+        }
+
+        if (plan.Begin("Level.Viewport")) {
+            expect(RunViewportSceneSelfTest(allocator, windows, panels, levels, scenes, thumbnails,
+                                            ViewportPanelCheck::CreateLambda(checkViewport)),
+                   "the level viewport scene checks pass");
+        }
     } else {
         expect(false, "the new self-test level has an editor World");
     }
@@ -3852,11 +3893,17 @@ void CheckMeshPreview(Allocator& allocator, ui::UiWindowSet& windows, AssetKindR
 // 메시 미리보기 검사다(48장 48.7절 AP4, MeshEditor 13.9절 — 에셋 원천과 장면 연결이 준비된 뒤):
 // 엔진 큐브의 사본을 정적 메시 편집기로 열고(StaticMeshPreview.ppm), 프로젝트에 임포트한 스킨
 // 메시를 스킨 메시 편집기로 연다(SkeletalMeshPreview.ppm). 이어서 그 메시로 메시가 필요한
-// 편집기들을 본다(AnimationGraph 24.9절). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+// 편집기들을 본다(AnimationGraph 24.9절). plan이 고른 것만 한다. /Game에 쓰므로 self-test
+// 프로젝트에서만 부른다.
 void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                        AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
                        const ShellExtensions& extensions, ShellSceneRendering& scenes,
-                       const auto& expect) noexcept {
+                       ShellSelfTestPlan& plan, const auto& expect) noexcept {
+    // 다른 검사는 모두 MeshPreview.Import에 기댄다.
+    if (!plan.IsChosen("MeshPreview.StaticMesh") && !plan.IsChosen("MeshPreview.Import")) {
+        return;
+    }
+
     RenderSceneConnection* connection = scenes.SceneConnection();
     if (assetEditors == nullptr || connection == nullptr) {
         expect(false, "the mesh previews have their editor host and scene connection");
@@ -3875,14 +3922,20 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
         CheckMeshPreview(allocator, windows, kinds, *assetEditors, extensions, *connection,
                          found.Value()->type, found.Value()->id, expect);
     };
-    AssetOperationReport copied(allocator);
-    const bool copy =
-        assets.Session()
-            .Copy(StaticMeshPreviewSelfTestSource, StaticMeshPreviewSelfTestDirectory, copied)
-            .IsOk();
-    expect(copy, "the engine cube is copied into the self-test project");
-    if (copy) {
-        check(copied.path.View());
+    if (plan.Begin("MeshPreview.StaticMesh")) {
+        AssetOperationReport copied(allocator);
+        const bool copy =
+            assets.Session()
+                .Copy(StaticMeshPreviewSelfTestSource, StaticMeshPreviewSelfTestDirectory, copied)
+                .IsOk();
+        expect(copy, "the engine cube is copied into the self-test project");
+        if (copy) {
+            check(copied.path.View());
+        }
+    }
+
+    if (!plan.Begin("MeshPreview.Import")) {
+        return;
     }
 
     StringBuilder<> source(allocator);
@@ -3910,9 +3963,12 @@ void CheckMeshPreviews(Allocator& allocator, ui::UiWindowSet& windows, ShellAsse
                 .Copy(SkeletalMeshPreviewSelfTestPath, StaticMeshPreviewSelfTestDirectory, sibling)
                 .IsOk(),
             "the skinned mesh is copied beside itself");
-        check(SkeletalMeshPreviewSelfTestPath);
+        if (plan.Begin("MeshPreview.SkeletalMesh")) {
+            check(SkeletalMeshPreviewSelfTestPath);
+        }
+
         expect(RunEditorSampleSelfTests(allocator, windows, assets, kinds, *assetEditors,
-                                        extensions, report.id),
+                                        extensions, report.id, plan),
                "the editors that need a mesh pass their checks");
     }
 }
@@ -4002,40 +4058,49 @@ void CheckPreviewWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
            "the preview window closes");
 }
 
-// Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
-// dirty로 표시해도 물음에 들지 않음을 본다(쓰기 보호 — MaterialEditor 5.7절 ME1b4 세부 8). 이어서
-// 머티리얼 창 검사가 열어 둔 `/Game` 사본(copy — self-test 프로젝트만)을 dirty로 표시하고(저장하지
-// 않는다) 나가기 사슬을 부른다. 물음이 활성 모달이고 행 하나(고름 켬)를 보이는지 보고 캡처를
-// SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고, 고름을 끈 Save Selected는 아무것도
-// 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty 그대로임을 본 뒤 깨끗한 표시로
-// 되돌린다. 사본이 없으면(사용자 프로젝트) 물음 검사는 하지 않는다(Info — STD58).
+// Save Content 물음 검사다(33.10절 10 ST8d2c). 엔진 머티리얼 패키지를 열어 dirty로 표시해도 물음에
+// 들지 않음을 본다(쓰기 보호 — MaterialEditor 5.7절 ME1b4 세부 8). 이어서 그 머티리얼의 `/Game`
+// 사본(self-test 프로젝트만)을 만들어 열고 dirty로 표시하고(저장하지 않는다) 나가기 사슬을 부른다.
+// 물음이 활성 모달이고 행 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은
+// 다음 할 일을 부르지 않고, 고름을 끈 Save Selected는 아무것도 저장하지 않고 부르며, Don't Save도
+// 부른다. 패키지는 dirty 그대로임을 본 뒤 깨끗한 표시로 되돌린다. 사용자 프로젝트면 물음 검사는
+// 하지 않는다(Info — STD58).
 void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
-                      ShellExitPrompts& exits, ShellSaveContent& saveContent, AssetId copy,
+                      ShellExitPrompts& exits, ShellSaveContent& saveContent, bool scratchProject,
                       const auto& expect) noexcept {
     auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     EditorPackageSet& packages = assets.Session().Packages();
-    if (!found || packages.Find(found.Value()->id) == nullptr) {
-        expect(false, "the engine material package stays open for the Save Content prompt");
+    const AssetId engine = found ? found.Value()->id : AssetId{};
+    if (!found || !packages.Open(engine)) {
+        expect(false, "the engine material package opens for the Save Content prompt");
         return;
     }
 
-    const AssetId engine = found.Value()->id;
     expect(!saveContent.HasDirty() && packages.SetDirty(engine, true).IsOk() &&
                !saveContent.HasDirty(),
            "a dirty engine material stays out of Save Content (write-protected)");
     (void)packages.SetDirty(engine, false);
-    if (copy.IsNull()) {
+    if (!scratchProject) {
         Log::Info(LogEditorFramework,
                   "The Save Content prompt checks need the /Game material copy and run only in "
                   "the self-test project");
         return;
     }
 
-    const AssetId id = copy;
-    expect(packages.Find(id) != nullptr && packages.SetDirty(id, true).IsOk() &&
-               saveContent.HasDirty(),
+    AssetOperationReport report(allocator);
+    const bool copied = assets.Session()
+                            .Copy(MaterialWindowSelfTestPath, SaveContentCopyDirectory, report)
+                            .IsOk() &&
+                        packages.Open(report.id).IsOk();
+    expect(copied, "the engine material copies into /Game for the Save Content prompt");
+    if (!copied) {
+        return;
+    }
+
+    const AssetId id = report.id;
+    expect(packages.SetDirty(id, true).IsOk() && saveContent.HasDirty(),
            "marking the /Game material copy dirty makes Save Content dirty");
     ROCKS_ON_SCOPE_EXIT {
         (void)packages.SetDirty(id, false);
@@ -4120,15 +4185,15 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     }
 
     expect(recentOutlined && dynamic, "Recent Projects is filled from the recent list");
-    auto loaded = recent.Load(SelfTestRecentDirectory);
+    auto loaded = recent.Load(SelfTestRecentFolder());
     expect(loaded && loaded.Value() == UserListState::Missing,
            "the self-test recent list starts empty");
     String existing(allocator);
     String missing(allocator);
     const bool made =
-        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
+        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectFolder(),
                                                SelfTestProjectName, existing) &&
-        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectDirectory,
+        ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectFolder(),
                                                SelfTestMissingProjectName, missing);
     const DateTime now = DateTime::UtcNow();
     const bool added = made && recent.Add(missing.View(), now) && recent.Add(existing.View(), now);
@@ -4186,7 +4251,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 
     view.RemoveSelected();
     RecentProjects saved(allocator);
-    auto reloaded = saved.Load(SelfTestRecentDirectory);
+    auto reloaded = saved.Load(SelfTestRecentFolder());
     expect(view.Count() == 1 && recent.Count() == 1 && reloaded &&
                reloaded.Value() == UserListState::Loaded && saved.Count() == 1 &&
                RecentProjects::IsSamePath(saved.At(0).path.View(), existing.View()),
@@ -4703,8 +4768,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home,
-    ShellAssetBrowsing& browsing) noexcept {
+    const ShellLightingParts& lighting, const ShellHomeParts& home, ShellAssetBrowsing& browsing,
+    ShellSelfTestPlan& plan) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -4721,138 +4786,296 @@ int32 RunShellSelfTest(
         return ExitCode(ShellExit::SelfTestFailed);
     }
 
-    ShellImage image(allocator);
-    if (!CaptureShellWindow(windows, primary, image)) {
-        return ExitCode(ShellExit::SelfTestFailed);
+    if (plan.Begin("Shell.Pixels")) {
+        ShellImage image(allocator);
+        if (!CaptureShellWindow(windows, primary, image)) {
+            return ExitCode(ShellExit::SelfTestFailed);
+        }
+
+        // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
+        const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
+        CheckPixels(image.View(), background, content, *menu, expect);
     }
 
-    // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
-    const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
-    CheckPixels(image.View(), background, content, *menu, expect);
     // 장면 렌더(37장 ST9b1): 그리기 앞 갱신이 보낸 시험 장면 프레임을 같은 Step 뒤 캡처로 본다.
-    expect(RunSceneRenderingSelfTest(allocator, windows, scenes),
-           "the scene rendering checks pass");
-    CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
-    CheckOutputLog(content, panels, outputLog, logs, expect);
-    CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
-    CheckMessageLog(allocator, windows, primary, panels, expect);
-    CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
-    expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
-           "the sidebar checks pass");
-    expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
-           "the Home tab checks pass");
-    CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
-    CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
-    CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
-    CheckSettingsMenu(allocator, windows, primary, panels, toolBar, expect);
-    CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
-    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetEditors,
-                scratchProject, selfTestType, hasScripts, expect);
-    CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
-    CheckCommands(commands, menuBar, menus, levels, allocator, expect);
-    CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,
-                           expect);
-    CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
-    CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
-    CheckNotifications(allocator, windows, primary, content, panels, layout, notifications, expect);
-    CheckFileNotices(content, fileNotices, expect);
-    FinishEnginePendingWork(modules, progress, expect);
-    CheckProgress(allocator, windows, primary, content, progress, expect);
-    CheckProgressList(allocator, windows, primary, content, progress, expect);
-    CheckProgressWindow(allocator, windows, content, progress, expect);
-    CheckUiPump(windows, progress, expect);
-    CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
-    CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
-    CheckSettings(allocator, settings, scratchProject, expect);
-    CheckAssetWindows(
-        allocator, windows, primary, assets, kinds, assetEditors,
-        {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
-    const AssetId materialCopy = CheckMaterialWindow(
-        allocator, windows, assets, kinds, assetEditors, extensions, scratchProject, expect);
-    CheckEngineTestMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
-                            expect);
-    if (scratchProject) {
-        CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
-                         expect);
-        CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
-                           saveContent, scenes, expect);
-        CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
-        CheckNewAssetQuestions(allocator, windows, primary, content, kinds, browsing, expect);
+    if (plan.Begin("Shell.SceneRendering")) {
+        expect(RunSceneRenderingSelfTest(allocator, windows, scenes),
+               "the scene rendering checks pass");
     }
 
-    CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
-    CheckNewLevelDialog(allocator, windows, primary, levels, expect);
-    CheckPluginImporters(assets, expect);
-    CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
-    if (saveContent != nullptr) {
-        CheckSaveContent(allocator, windows, assets, exits, *saveContent, materialCopy, expect);
-    } else {
-        expect(false, "the Save Content prompt exists (asset editing started)");
+    if (plan.Begin("Shell.Layout")) {
+        CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     }
+
+    if (plan.Begin("Shell.OutputLog")) {
+        CheckOutputLog(content, panels, outputLog, logs, expect);
+    }
+
+    if (plan.Begin("Shell.PanelPlaces")) {
+        CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
+    }
+
+    if (plan.Begin("Shell.MessageLog")) {
+        CheckMessageLog(allocator, windows, primary, panels, expect);
+    }
+
+    if (plan.Begin("Shell.Drawers")) {
+        CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
+    }
+
+    if (plan.Begin("Shell.Sidebar")) {
+        expect(RunSidebarSelfTest(allocator, windows, primary, content, panels, layout),
+               "the sidebar checks pass");
+    }
+
+    if (plan.Begin("Shell.SidePanel")) {
+        expect(RunSidePanelSelfTest(allocator, windows, primary, content, panels),
+               "the side panel checks pass");
+    }
+
+    if (plan.Begin("Shell.HomeTab")) {
+        expect(RunHomeTabSelfTest(allocator, windows, primary, content, panels, levels, home),
+               "the Home tab checks pass");
+    }
+
+    if (plan.Begin("Shell.ToolBar")) {
+        CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    }
+
+    if (plan.Begin("Shell.StatusBar")) {
+        CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
+    }
+
+    if (plan.Begin("Shell.AddMenu")) {
+        CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
+    }
+
+    if (plan.Begin("Shell.SettingsMenu")) {
+        CheckSettingsMenu(allocator, windows, primary, panels, toolBar, expect);
+    }
+
+    if (plan.Begin("Shell.SparksDictionary")) {
+        CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
+    }
+
+    if (plan.Begin("Panels")) {
+        CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetEditors,
+                    scratchProject, selfTestType, hasScripts, expect);
+    }
+
+    if (plan.Begin("Shell.Menus")) {
+        CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
+    }
+
+    if (plan.Begin("Shell.Commands")) {
+        CheckCommands(commands, menuBar, menus, levels, allocator, expect);
+    }
+
+    if (plan.Begin("Shell.Shortcuts")) {
+        CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,
+                               expect);
+    }
+
+    if (plan.Begin("Shell.ElementTree")) {
+        CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
+        CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
+    }
+
+    if (plan.Begin("Shell.Notifications")) {
+        CheckNotifications(allocator, windows, primary, content, panels, layout, notifications,
+                           expect);
+    }
+
+    if (plan.Begin("Shell.FileNotices")) {
+        CheckFileNotices(content, fileNotices, expect);
+    }
+
+    // 시작 때 남은 일이 뒤 검사의 진행 표시와 섞이지 않게 고르기와 관계없이 끝낸다.
+    FinishEnginePendingWork(modules, progress, expect);
+    if (plan.Begin("Shell.Progress")) {
+        CheckProgress(allocator, windows, primary, content, progress, expect);
+        CheckProgressList(allocator, windows, primary, content, progress, expect);
+        CheckProgressWindow(allocator, windows, content, progress, expect);
+        CheckUiPump(windows, progress, expect);
+    }
+
+    if (plan.Begin("Shell.ProjectRebuild")) {
+        CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
+    }
+
+    if (plan.Begin("Shell.AutosaveRestore")) {
+        CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
+    }
+
+    if (plan.Begin("Shell.Settings")) {
+        CheckSettings(allocator, settings, scratchProject, expect);
+    }
+
+    if (plan.Begin("AssetWindows")) {
+        CheckAssetWindows(
+            allocator, windows, primary, assets, kinds, assetEditors,
+            {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers},
+            expect);
+    }
+
+    if (plan.Begin("MaterialWindow")) {
+        CheckMaterialWindow(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    }
+
+    if (scratchProject && plan.Begin("MaterialWindow.Edit")) {
+        CheckMaterialCopy(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    }
+
+    if (plan.Begin("MaterialWindow.Example")) {
+        CheckEngineTestMaterial(allocator, windows, assets, kinds, assetEditors,
+                                extensions.Graphs(), expect);
+    }
+
+    if (scratchProject) {
+        if (plan.Begin("NewMaterial")) {
+            CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
+                             expect);
+        }
+
+        CheckEditorWindows(allocator, windows, assets, kinds, assetEditors, extensions, exits,
+                           saveContent, scenes, plan, expect);
+        if (plan.Begin("SampleAssets")) {
+            CheckSampleAssetPanels(allocator, windows, primary, panels, extensions, expect);
+        }
+
+        if (plan.Begin("NewAssetQuestions")) {
+            CheckNewAssetQuestions(allocator, windows, primary, content, kinds, browsing, expect);
+        }
+    }
+
+    if (plan.Begin("Dialogs.OpenLevel")) {
+        CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
+    }
+
+    if (plan.Begin("Dialogs.NewLevel")) {
+        CheckNewLevelDialog(allocator, windows, primary, levels, expect);
+    }
+
+    if (plan.Begin("Dialogs.ImportContent")) {
+        CheckPluginImporters(assets, expect);
+        CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
+    }
+
+    if (plan.Begin("SaveContent")) {
+        if (saveContent != nullptr) {
+            CheckSaveContent(allocator, windows, assets, exits, *saveContent, scratchProject,
+                             expect);
+        } else {
+            expect(false, "the Save Content prompt exists (asset editing started)");
+        }
+    }
+
     // Open Project 창 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만
     // 한다(23장 STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
     if (scratchProject) {
-        CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
-                      expect);
-        expect(CheckNewProjectWindow(allocator, windows, projectsWindow) &&
-                   CheckNewProjectCreate(allocator, windows, projectsWindow),
-               "the New Project checks pass");
+        if (plan.Begin("Projects")) {
+            CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
+                          expect);
+        }
+
+        if (plan.Begin("NewProject")) {
+            expect(CheckNewProjectWindow(allocator, windows, projectsWindow) &&
+                       CheckNewProjectCreate(allocator, windows, projectsWindow),
+                   "the New Project checks pass");
+        }
+
         // 에디터 에셋 소스가 self-test 프로젝트에서 돈다(39.3절 4 ES4a — 사용자 프로젝트는 프로필에
         // 따라 실패할 수 있어 보지 않는다).
-        CheckAssetSource(assetSource, modules, expect);
-        expect(GetLightingValidityProvider() != nullptr,
-               "the shell installs the baked lighting validity check");
+        if (plan.Begin("AssetSource")) {
+            CheckAssetSource(assetSource, modules, expect);
+            expect(GetLightingValidityProvider() != nullptr,
+                   "the shell installs the baked lighting validity check");
+        }
+
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
         // Play 전에 Sparks 콤보로 World override Director를 고른다(41장 41.6절 1).
-        auto pickDirector = TryoutDirectorPick::TryCreateLambda(
-            allocator,
-            [&allocator, &windows, &primary, &toolBar, &menus, &levels, &expect]() noexcept {
-                return PickSparksDirector(allocator, windows, primary, toolBar, menus, levels,
-                                          expect);
-            });
-        expect(static_cast<bool>(pickDirector), "the Sparks Director pick is prepared");
-        const TryoutDirectorPick noPick;
-        const TryoutDirectorPick& pick = pickDirector ? pickDirector.Value() : noPick;
-        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
-                                 settings, pick),
-               "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, primary, assets, levels, panels, extensions, tryout,
-                            scenes, assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
-                            settings, assets.Names(), recent, home.majorTabs, expect);
+        if (plan.Begin("Tryout")) {
+            auto pickDirector = TryoutDirectorPick::TryCreateLambda(
+                allocator,
+                [&allocator, &windows, &primary, &toolBar, &menus, &levels, &expect]() noexcept {
+                    return PickSparksDirector(allocator, windows, primary, toolBar, menus, levels,
+                                              expect);
+                });
+            expect(static_cast<bool>(pickDirector), "the Sparks Director pick is prepared");
+            const TryoutDirectorPick noPick;
+            const TryoutDirectorPick& pick = pickDirector ? pickDirector.Value() : noPick;
+            expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout,
+                                     extensions, settings, pick),
+                   "the Tryout checks pass");
+        }
+
+        if (plan.Begin("Level")) {
+            CheckNewLevelCreate(allocator, windows, primary, assets, levels, panels, extensions,
+                                tryout, scenes,
+                                assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
+                                settings, assets.Names(), recent, home.majorTabs, plan, expect);
+        }
+
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).
-        expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
-                   RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,
-                                           extensions, scenes),
-               "saved assets update the open viewports");
+        if (plan.Begin("AssetRefresh")) {
+            expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
+                       RunAssetRefreshSelfTest(allocator, windows, assets, kinds, *assetEditors,
+                                               extensions, scenes),
+                   "saved assets update the open viewports");
+        }
+
         // 끊긴 참조가 있는 에셋의 저장 물음이다(60장).
-        expect(assetEditors != nullptr && saveContent != nullptr &&
-                   saveContent->MissingReferences() != nullptr &&
-                   RunMissingReferencesSelfTest(allocator, windows, assets, *assetEditors,
-                                                *saveContent->MissingReferences()),
-               "saving an asset with missing references asks first");
+        if (plan.Begin("MissingReferences")) {
+            expect(assetEditors != nullptr && saveContent != nullptr &&
+                       saveContent->MissingReferences() != nullptr &&
+                       RunMissingReferencesSelfTest(allocator, windows, assets, *assetEditors,
+                                                    *saveContent->MissingReferences()),
+                   "saving an asset with missing references asks first");
+        }
+
         // 디테일의 곡선 값 칸과 떨어진 곡선 창이다(29.8 세부 ST6d23).
-        expect(assetEditors != nullptr &&
-                   RunCurveCellSelfTest(allocator, windows, assets, kinds, *assetEditors),
-               "the curve cells edit a curve in the details and its own window");
+        if (plan.Begin("CurveCells")) {
+            expect(assetEditors != nullptr &&
+                       RunCurveCellSelfTest(allocator, windows, assets, kinds, *assetEditors),
+                   "the curve cells edit a curve in the details and its own window");
+        }
+
         // 저장하지 않은 변경도 보이는지다(50.6절 AP3b2).
-        expect(
-            assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
-                RunUnsavedEditsSelfTest(allocator, windows, assets, kinds, *assetEditors, scenes),
-            "unsaved changes show in the open viewports");
-        // 레벨 viewport 검사 뒤라 장면 연결이 에셋을 읽을 준비가 되어 있다.
-        expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
-               "the lighting build checks pass");
-        CheckLevelAssetMenu(allocator, windows, primary, assets, panels, extensions, expect);
-        CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes,
+        if (plan.Begin("UnsavedEdits")) {
+            expect(assetEditors != nullptr && scenes.SceneConnection() != nullptr &&
+                       RunUnsavedEditsSelfTest(allocator, windows, assets, kinds, *assetEditors,
+                                               scenes),
+                   "unsaved changes show in the open viewports");
+        }
+
+        if (plan.Begin("Lighting")) {
+            expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
+                   "the lighting build checks pass");
+        }
+
+        if (plan.Begin("LevelAssetMenu")) {
+            CheckLevelAssetMenu(allocator, windows, primary, assets, panels, extensions, expect);
+        }
+
+        CheckMeshPreviews(allocator, windows, assets, kinds, assetEditors, extensions, scenes, plan,
                           expect);
         for (const PreviewWindowSelfTest& test : PreviewWindowSelfTests) {
-            CheckPreviewWindow(allocator, windows, assets, kinds, assetEditors, extensions, test,
-                               expect);
+            if (plan.Begin(test.check)) {
+                CheckPreviewWindow(allocator, windows, assets, kinds, assetEditors, extensions,
+                                   test, expect);
+            }
         }
+
+        // 섬네일이 실패해도 종류 아이콘이 보이므로 화면만으로는 알아채기 어렵다.
+        expect(assetEditors == nullptr || assetEditors->Thumbnails() == nullptr ||
+                   assetEditors->Thumbnails()->FailureCount() == 0,
+               "every thumbnail that was asked for is made");
     } else {
         Log::Info(LogEditorFramework,
-                  "The Open Project window checks are skipped on a user project");
+                  "The checks that change content are skipped on a user project");
     }
+
+    expect(plan.Finish(), "every chosen check ran");
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

@@ -457,6 +457,7 @@ TEST(LightBakeSession_ReportsWorkerFailure) {
     CHECK(scene.PumpUntil(session, LightBakeState::Finished));
     CHECK(session.Outcome().result == LightBakeResult::ComputeFailed);
     CHECK(session.Outcome().error == ErrorCode::None);
+    CHECK((session.Outcome().extractNanoseconds > 0 && session.Outcome().bakeNanoseconds > 0));
     CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::WorkerFailed,
                         static_cast<uint64>(ignis::BakeWorkerFailure::Exited)));
     CHECK(scene.IntermediateCount() == 1);
@@ -656,6 +657,53 @@ TEST(LightBakeSession_ClearsDisabledLevels) {
 
     REQUIRE(session.Start(scene.GetWorld(), request));
     CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+}
+
+// 다른 레벨의 자료를 가리켜도 그 조명이 이 레벨의 것과 같으면 다시 굽지 않는다.
+TEST(LightBakeSession_SharedDataCanBeCurrent) {
+    SessionScene scene("LightBakeSessionSharedCurrent");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const AssetId data = scene.LightingOf(scene.mainLevel);
+    LevelAsset* sub = OpenValue<LevelAsset>(scene.service, FixedId(SubLevelId));
+    REQUIRE(sub != nullptr && sub->lightingData.TryAssign(data, ""));
+    REQUIRE(scene.service.Packages().MarkDirty(FixedId(SubLevelId)));
+
+    LightBakeRequest request = scene.Request();
+    request.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(session.Outcome().result == LightBakeResult::UpToDate);
+    CHECK(scene.LightingOf(scene.mainLevel) == data);
+}
+
+// 구운 조명을 끈 레벨이 다른 레벨의 자료를 가리키면, 그 자료는 두고 빈 자료로 연결을 바꾼다.
+TEST(LightBakeSession_DisabledLevelLeavesSharedData) {
+    SessionScene scene("LightBakeSessionDisabledShared");
+    REQUIRE(scene.ready);
+    LightBakeSession session;
+    REQUIRE(session.Start(scene.GetWorld(), scene.Request()));
+    REQUIRE(scene.Finish(session) == LightBakeResult::Succeeded);
+    const AssetId data = scene.LightingOf(scene.mainLevel);
+    REQUIRE(!data.IsNull());
+    LevelAsset* sub = OpenValue<LevelAsset>(scene.service, FixedId(SubLevelId));
+    REQUIRE(sub != nullptr && sub->lightingData.TryAssign(data, ""));
+    REQUIRE(scene.service.Packages().MarkDirty(FixedId(SubLevelId)));
+    REQUIRE(scene.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+
+    LightBakeRequest request = scene.Request();
+    request.skipIfCurrent = true;
+    REQUIRE(session.Start(scene.GetWorld(), request));
+    CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
+    REQUIRE(session.Outcome().levels.Size() == 1);
+    const AssetId emptied = session.Outcome().levels[0].data;
+    CHECK(!(emptied == data));
+    CHECK(scene.LightingOf(scene.mainLevel) == emptied);
+    const auto* kept = OpenValue<LevelLightingData>(scene.service, data);
+    REQUIRE(kept != nullptr);
+    CHECK(!kept->instances.IsEmpty());
 }
 
 // 결과를 폴더에만 쓰면 에셋과 World는 그대로다.

@@ -2,6 +2,7 @@
 // byte 같음, Validate 경계, 상태 해시가 모든 필드를 따르는지.
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Platform/Memory.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
@@ -120,6 +121,10 @@ constexpr GrassEdit GrassEdits[] = {
         return true;
     },
     [](TerrainGrassVariety& value) noexcept {
+        value.worldPositionOffsetDisableDistance = 2500;
+        return true;
+    },
+    [](TerrainGrassVariety& value) noexcept {
         value.maxScaleWeightAttenuation = 0.125f;
         return true;
     },
@@ -210,6 +215,7 @@ TEST(Terrain_GrassTypeDefaultsMatchUe) {
     CHECK(value.startCullDistance.defaultValue == 10000.0f);
     CHECK(value.endCullDistance.defaultValue == 10000.0f);
     CHECK(value.useGrid && value.placementJitter == 1.0f && value.minLod == -1);
+    CHECK(value.worldPositionOffsetDisableDistance == 0);
     CHECK(value.allowedDensityRange.min == 0.0f && value.allowedDensityRange.max == 1.0f);
     CHECK(value.scaling == TerrainGrassScaling::Uniform);
     for (const Interval<float>& scale : {value.scaleX, value.scaleY, value.scaleZ}) {
@@ -320,6 +326,15 @@ TEST(Terrain_GrassTypeValidateBounds) {
     checkFloat(value.endCullDistance.defaultValue, distanceInside, distanceOutside);
     REQUIRE(value.endCullDistance.levels.TryPushBack(TerrainQualityValue{1, 0.0f}));
     checkFloat(value.endCullDistance.levels[0].value, distanceInside, distanceOutside);
+
+    for (const int32 distance : {0, 1, NumericLimits<int32>::Max()}) {
+        value.worldPositionOffsetDisableDistance = distance;
+        CHECK(rig.type->Validate());
+    }
+
+    value.worldPositionOffsetDisableDistance = -1;
+    CHECK(rejected());
+    value.worldPositionOffsetDisableDistance = 0;
 
     for (const int32 lod : {-1, 0, 8}) {
         value.minLod = lod;

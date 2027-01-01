@@ -34,11 +34,20 @@ constexpr TextLiteral LockWaitText =
 constexpr TextLiteral CompletedText = Loc("Shell.Lighting.Completed", "Lighting build completed");
 constexpr TextLiteral FailedText = Loc("Shell.Lighting.Failed", "Lighting build failed");
 constexpr TextLiteral CancelledText = Loc("Shell.Lighting.Cancelled", "Lighting build cancelled");
+constexpr TextLiteral EditBlockedText =
+    Loc("Shell.Lighting.EditBlocked", "The edited level cannot be built");
+constexpr TextLiteral EditBlockedDetailText =
+    Loc("Shell.Lighting.EditBlockedDetail",
+        "The lighting is not saved until the problems are fixed or the edit is undone.");
 constexpr TextLiteral TimeText = Loc("Shell.Lighting.Time", "Build time: {Time, duration}");
 
 constexpr float NoticeSeconds = 5.0f;
 constexpr uint64 NanosecondsPerMillisecond = 1000000;
 constexpr uint64 NanosecondsPerTick = 100;
+
+double Milliseconds(uint64 nanoseconds) noexcept {
+    return static_cast<double>(nanoseconds) / static_cast<double>(NanosecondsPerMillisecond);
+}
 
 bool SupportsLowQualityLightmaps(config::ConfigContext* settings) noexcept {
     const void* found = settings == nullptr
@@ -59,7 +68,7 @@ Text FormatTime(uint64 nanoseconds) noexcept {
 } // namespace ShellLightBake_cpp
 
 ShellLightBake::ShellLightBake(Allocator& allocator, const ShellLightBakeDesc& desc) noexcept
-    : allocator_(allocator), desc_(desc), priority_(allocator) {
+    : allocator_(allocator), desc_(desc), priority_(allocator), edits_(*desc.levels, *desc.tryout) {
 }
 
 ShellLightBake::~ShellLightBake() = default;
@@ -128,9 +137,20 @@ Result<void> ShellLightBake::StartSession() noexcept {
     request.overrides.quality = desc_.preferences->Quality();
     request.preview = desc_.preferences->ShowsPreview();
     request.showsPreviewBars = desc_.preferences->ShowsProgressBars();
-    priority_.Reset();
+    request.followEdits = FollowsEdits();
+    request.editDelayMilliseconds = desc_.editDelayMilliseconds;
     request.extraWorkerArguments = desc_.extraWorkerArguments;
-    return session_.Start(*desc_.levels->GetWorld(), request);
+    priority_.Reset();
+    prioritySent_ = 0;
+    editStatus_ = {};
+    auto started = session_.Start(*desc_.levels->GetWorld(), request);
+    // Start가 끝낸 미룬 편집은 이미 장면에 있다.
+    edits_.Start();
+    return started;
+}
+
+bool ShellLightBake::FollowsEdits() const noexcept {
+    return desc_.preferences->ShowsPreview() && desc_.preferences->FollowsEdits();
 }
 
 void ShellLightBake::Cancel() noexcept {
@@ -167,6 +187,7 @@ void ShellLightBake::Tick() noexcept {
         }
     }
 
+    NoteEdits();
     // 실패는 보고에 있다.
     (void)session_.Update(desc_.levels->GetWorld());
     if (!session_.IsRunning()) {
@@ -174,7 +195,52 @@ void ShellLightBake::Tick() noexcept {
         return;
     }
 
+    ShowEditStatus();
     UpdatePreview();
+}
+
+void ShellLightBake::NoteEdits() noexcept {
+    session_.SetFollowingEdits(FollowsEdits());
+    if (edits_.TakeEdited()) {
+        session_.NoteEdited();
+    }
+
+    session_.SetEditing(edits_.IsEditing());
+}
+
+void ShellLightBake::ShowEditStatus() noexcept {
+    const LightBakeEditStatus status = session_.EditStatus();
+    if (status.restarts != editStatus_.restarts) {
+        // 물체의 목록이 바뀌었다.
+        priority_.Reset();
+    }
+
+    const bool wasBlocked = editStatus_.state == LightBakeEditState::Blocked;
+    if (status.state == LightBakeEditState::Blocked) {
+        if (!wasBlocked || status.blocks != editStatus_.blocks) {
+            desc_.results->ShowBlocked(session_.EditDiagnostics(), status.error);
+        }
+
+        // 고쳐도 여전히 구울 수 없는 동안에는 다시 알리지 않는다.
+        if (!wasBlocked) {
+            NotifyBlocked();
+        }
+    } else if (wasBlocked) {
+        desc_.results->Start();
+    }
+
+    editStatus_ = status;
+}
+
+void ShellLightBake::NotifyBlocked() noexcept {
+    using namespace ShellLightBake_cpp;
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(EditBlockedText);
+    info.subText = Text(EditBlockedDetailText);
+    info.expireDuration = NoticeSeconds;
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    (void)desc_.notifications->AddShowMessageLogLink(info, LightingResultsLogId);
+    (void)desc_.notifications->Add(Move(info));
 }
 
 void ShellLightBake::UpdatePreview() noexcept {
@@ -187,8 +253,13 @@ void ShellLightBake::UpdatePreview() noexcept {
         return;
     }
 
-    if (priority_.Update(session_.PreviewObjects(), camera) &&
-        !session_.SetPreviewPriority(priority_.Keys())) {
+    if (!priority_.Update(session_.PreviewObjects(), camera)) {
+        return;
+    }
+
+    if (session_.SetPreviewPriority(priority_.Keys())) {
+        ++prioritySent_;
+    } else {
         // 메모리가 모자랐다. 순서일 뿐이므로 다음 프레임에 다시 한다.
         priority_.Reset();
     }
@@ -235,9 +306,19 @@ void ShellLightBake::FailToSave(ErrorCode error) noexcept {
 }
 
 void ShellLightBake::Finish(const LightBakeOutcome& outcome) noexcept {
+    using namespace ShellLightBake_cpp;
     scope_.End();
     inputs_.Reset();
     failedTask_ = outcome.failedTask;
+    if (outcome.longestJob.nanoseconds != 0) {
+        Log::Info(LogEditorFramework,
+                  "The lighting build restarted {Restarts} times for edits. The longest job on the "
+                  "main thread was {Job}: {Ms:.1f} ms, of which {OpenMs:.1f} ms opened assets",
+                  outcome.restarts, outcome.longestJob.name,
+                  Milliseconds(outcome.longestJob.nanoseconds),
+                  Milliseconds(outcome.longestJob.openNanoseconds));
+    }
+
     desc_.results->Finish(outcome);
     ++finished_;
     // 진행 작업이 실패로 끝났으면 진행 표시가 닫을 때까지 남는 알림을 낸다.

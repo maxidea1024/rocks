@@ -1,6 +1,7 @@
 // 다시 구워야 하는 물체 세기 시험이다(Docs/Design/Ignis 14.16.7절 "다시 구워야 함" — IG7f1): 굽지
 // 않은 레벨, 올린 자료, 라이트맵을 받지 않는 물체, 월드 설정, 나눠 세기, 자료를 기다리는 동안.
 #include "../../../Runtime/StaticLightingWorld/Tests/LevelLightingRegistryFixture.h"
+#include "IgnisAssemblyMeshFixture.h"
 #include "IgnisExtractFixture.h"
 
 #include <Ignis/FindBakedObjectTexelMark.h>
@@ -341,6 +342,24 @@ TEST(UnbuiltLighting_SkipsPrimitivesWithoutLightmaps) {
     scene.counter.Request();
     REQUIRE(scene.Count());
     CHECK(scene.HasCount(PartCount - 3, 0));
+}
+
+// 조립 메시는 구워도 라이트맵이 생기지 않으므로 세지 않는다. 해상도를 정해도 같다.
+TEST(UnbuiltLighting_SkipsAssemblyMeshes) {
+    UnbuiltScene scene;
+    REQUIRE(scene.ready);
+    AssemblyMeshAssets assets;
+    REQUIRE(MakeAssemblyMesh(scene.fixture, assets));
+    SoftObjectRef<StaticMesh> mesh(scene.fixture.env.allocator);
+    REQUIRE(mesh.TryAssign(assets.root, ""));
+    REQUIRE(scene.EditPart(CornellPart::Floor, [&](StaticMeshComponent& value) noexcept {
+        value.SetOverrideLightMapRes(true);
+        return value.SetStaticMesh(mesh);
+    }));
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount - 1, 1));
+    CHECK(FindUnbuiltLightmapResolution(scene.GetWorld(), scene.provider,
+                                        scene.lit.FindComponent(scene.floorKey)) == 0u);
 }
 
 // 스플라인으로 휘는 메시도 정적 메시처럼 센다(EngineRuntime 46.7절). 메시가 없으면 세지 않는다.

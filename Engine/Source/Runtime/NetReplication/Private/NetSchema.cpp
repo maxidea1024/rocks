@@ -1,5 +1,6 @@
 #include <NetReplication/NetSchema.h>
 
+#include "NetExactReals.h"
 #include "NetReplicationLog.h"
 #include "NetSchemaBuilder.h"
 #include "NetSchemaHash.h"
@@ -8,11 +9,12 @@
 #include <Core/Error.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::net {
 namespace {
 
-// 새 값을 만드는 칸이다. 대부분의 필드는 할당 없이 여기에 든다.
+// 새 값을 만드는 칸이다. 대부분의 필드는 할당 없이 여기에 든다. 이보다 큰 필드는 평범하지 않다.
 class ScratchCell {
 public:
     ScratchCell(Allocator& allocator, usize size) noexcept : large_(allocator), size_(size) {
@@ -32,7 +34,7 @@ public:
     }
 
 private:
-    alignas(NetStateAlignment) uint8 small_[256] = {};
+    alignas(NetStateAlignment) uint8 small_[NetPlainStateBytes] = {};
     Array<uint64> large_;
     usize size_;
 };
@@ -56,12 +58,13 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
         return schema;
     }
 
-    NetSchemaBuilder builder(*schema.Value(), reported);
-    if (auto built = builder.Build(source); !built) {
+    NetSchema& made = *schema.Value();
+    auto built = Result<void>::Success();
+    WithExactReals([&]() noexcept { built = NetSchemaBuilder(made, reported).Build(source); });
+    if (!built) {
         return Made::Failure(built.Error());
     }
 
-    NetSchema& made = *schema.Value();
     if (auto sized = made.initialState_.TryResize(made.stateSize_ / sizeof(uint64)); !sized) {
         return Made::Failure(sized.Error());
     }
@@ -69,17 +72,21 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
     const NetValueContext context;
     NetValueOps ops(made.nodes_.View(), allocator, context);
     auto* initial = reinterpret_cast<uint8*>(made.initialState_.Data());
-    for (const NetSchemaField& field : made.fields_) {
-        const NetValueNode& node = made.nodes_[field.node];
-        ops.Initialize(node, initial + node.stateOffset);
-    }
+    WithExactReals([&]() noexcept {
+        for (const NetSchemaField& field : made.fields_) {
+            const NetValueNode& node = made.nodes_[field.node];
+            ops.Initialize(node, initial + node.stateOffset);
+        }
+    });
 
-    made.hash_ = HashNetSchema(made);
+    WithExactReals([&]() noexcept { made.hash_ = HashNetSchema(made); });
     return schema;
 }
 
 uint32 NetSchema::FieldHash(usize field) const noexcept {
-    return ShortSchemaHash(HashNetSchemaField(*this, field));
+    uint32 hash = 0;
+    WithExactReals([&]() noexcept { hash = ShortSchemaHash(HashNetSchemaField(*this, field)); });
+    return hash;
 }
 
 void NetSchema::InitializeState(Span<uint8> state) const noexcept {
@@ -134,12 +141,47 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
     }
 
     if (ops.Clamped()) {
-        ReportClamped(field, context);
+        NoteClamped(field, context);
     }
 
     uint8* target = state.Data() + node.stateOffset;
     return IsKeyedForm(node.form) ? ops.AdoptKeyed(node, target, cell.Value())
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
+}
+
+bool NetSchema::QuantizePlain(usize field, const void* value, const NetReferenceCodec* known,
+                              NetPlainCell& made) const noexcept {
+    ROCKS_ASSERT(field < 64 && (plainFields_ >> field & 1) != 0);
+    const NetValueNode& node = FieldNode(field);
+    platform::MemoryZero(made.bytes, node.stateSize);
+    made.targets.Clear();
+    made.clamped = false;
+    const NetValueContext context{.targets = &made.targets};
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    ops.ReadTablesOnly(known);
+    if (!ops.Quantize(node, MemberOf(fields_[field], value), made.bytes)) {
+        if (!ops.NeedsTables()) {
+            platform::Fatal("A network field marked as plain could not be quantized");
+        }
+
+        return false;
+    }
+
+    made.clamped = ops.Clamped();
+    return true;
+}
+
+bool NetSchema::AdoptPlain(usize field, const NetPlainCell& made,
+                           Span<uint8> state) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    uint8* target = state.Data() + node.stateOffset;
+    if (platform::MemoryCompare(target, made.bytes, node.stateSize) == 0) {
+        return false;
+    }
+
+    platform::MemoryCopy(target, made.bytes, node.stateSize);
+    return true;
 }
 
 bool NetSchema::DropObjects(usize field, Span<uint8> state,
@@ -156,8 +198,11 @@ Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* v
     const NetValueNode& node = FieldNode(field);
     const NetSchemaField& target = fields_[field];
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    return ops.Dequantize(node, state.Data() + node.stateOffset,
-                          target.memberAddress != nullptr ? target.memberAddress(value) : value);
+    void* const member = target.memberAddress != nullptr ? target.memberAddress(value) : value;
+    auto done = Result<void>::Success();
+    WithExactReals(
+        [&]() noexcept { done = ops.Dequantize(node, state.Data() + node.stateOffset, member); });
+    return done;
 }
 
 void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer,
@@ -165,7 +210,8 @@ void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    ops.Write(node, state.Data() + node.stateOffset, writer, audience);
+    WithExactReals(
+        [&]() noexcept { ops.Write(node, state.Data() + node.stateOffset, writer, audience); });
 }
 
 void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, NetBitWriter& writer,
@@ -174,11 +220,13 @@ void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, N
     const NetValueNode& node = FieldNode(field);
     const uint8* cell = state.Data() + node.stateOffset;
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    if (IsKeyedForm(node.form)) {
-        ops.WriteKeyed(node, cell, since, writer, audience);
-    } else {
-        ops.Write(node, cell, writer, audience);
-    }
+    WithExactReals([&]() noexcept {
+        if (IsKeyedForm(node.form)) {
+            ops.WriteKeyed(node, cell, since, writer, audience);
+        } else {
+            ops.Write(node, cell, writer, audience);
+        }
+    });
 }
 
 void NetSchema::ResendWhole(usize field, Span<uint8> state, uint32 revision) const noexcept {
@@ -195,7 +243,10 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
     const NetValueNode& node = FieldNode(field);
     NetValueOps ops(nodes_.View(), *allocator_, context);
     if (IsKeyedForm(node.form)) {
-        auto changed = ops.ReadKeyed(node, reader, state.Data() + node.stateOffset, audience);
+        auto changed = Result<bool>::Success(false);
+        WithExactReals([&]() noexcept {
+            changed = ops.ReadKeyed(node, reader, state.Data() + node.stateOffset, audience);
+        });
         if (changed && reader.HasFailed()) {
             return Result<bool>::Failure(ErrorCode::CorruptData);
         }
@@ -214,7 +265,8 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
         return Result<bool>::Failure(cell.Error());
     }
 
-    const auto done = ops.Read(node, reader, cell.Value(), audience);
+    auto done = Result<void>::Success();
+    WithExactReals([&]() noexcept { done = ops.Read(node, reader, cell.Value(), audience); });
     if (!done || reader.HasFailed()) {
         ops.Release(node, cell.Value());
         reader.MarkFailed(); // 할당 실패도 값 중간에 멈춘 것이라 이어 읽을 수 없다
@@ -265,7 +317,7 @@ uint64 NetSchema::RejectedCount(usize field) const noexcept {
         .Load<platform::MemoryOrder::Relaxed>();
 }
 
-void NetSchema::ReportClamped(usize field, const NetValueContext& context) const noexcept {
+void NetSchema::NoteClamped(usize field, const NetValueContext& context) const noexcept {
     const uint64 before = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
         &counters_[field * CounterCount], 1);
     if (context.stats != nullptr) {
