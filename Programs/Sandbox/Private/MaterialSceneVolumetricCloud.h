@@ -28,6 +28,10 @@ inline constexpr rocks::uint32 VolumetricCloudSceneRunCount = 6;
 inline constexpr float VolumetricCloudSceneGoneBottomKm = 2000.0f;
 // 시간 run의 프레임 수(첫 프레임은 cut — 2 × 2 오프셋 넷을 한 바퀴 돌고 하나 더)다.
 inline constexpr rocks::uint32 VolumetricCloudSceneTemporalFrames = 5;
+// 끄는 거리 0인 시간 run에서 마지막 프레임 앞의 해 밝기(마지막 프레임 대비)다. 구름이 함께 밝아져야
+// 재구성이 history를 옮기는 것이 허용 오차보다 크게 드러난다(44.5g절 VC8c 15). 밝기가 그대로면 옮길
+// 것은 추적 잡음뿐이고, 고른 층에서는 0.001도 되지 않는다.
+inline constexpr double VolumetricCloudSceneDimLight = 0.5;
 
 // run 종류다: 구름 없음(기준), 구름(위를 봄), 구름(기운 카메라·비스듬한 해), 구름(Mode 0 시간
 // 재구성).
@@ -543,6 +547,8 @@ struct VolumetricCloudSceneReadback {
     // RG16Float로 다시 묶은 것이라 다른 대조가 그대로 읽는다.
     bool minMax = false;
     bool minMaxExpected = false;
+    // 마지막 프레임에 해가 밝아졌는가다(VolumetricCloudSceneDimLight).
+    bool brightens = false;
     // 주 view 추적을 CS로 기대하는가다(44.5g절 VC8a·VC8d — OpenGL 아닌 backend ∧ CS를 끄지 않음;
     // 추적 텍스처 갈래만 뜻이 있다). CS면 추적 안 안개가 지역 안개 볼륨을 덮는다.
     bool traceComputeExpected = false;

@@ -9634,9 +9634,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     localLight.cosOuterCone = render::RenderPointLightCosOuterCone;
     localLight.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
     localLight.volumetricScatteringIntensity = 1.0f;
-    const render::RenderLightAdd lights[] = {
-        {render::RenderLightId{SlotHandle{0, 1}}, VolumetricCloudSceneSun(mode)},
-        {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
+    // 밝아지는 해(VolumetricCloudSceneDimLight)는 min/max 재구성을 하는 backend에서만 쓴다. 다른
+    // backend는 history를 옮기지 않아 기본 시간 run과 같아야 한다.
+    out.brightens = mode == VolumetricCloudSceneMode::CloudTemporalNoDisable &&
+                    device.Info().backend == graphics::Backend::D3D12;
+    const render::RenderLightUpdate fullSun{render::RenderLightId{SlotHandle{0, 1}},
+                                            VolumetricCloudSceneSun(mode)};
+    render::RenderLightDesc firstSun = fullSun.desc;
+    if (out.brightens) {
+        firstSun.color = firstSun.color * VolumetricCloudSceneDimLight;
+    }
+
+    const render::RenderLightAdd lights[] = {{fullSun.id, firstSun},
+                                             {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
     const usize lightCount = VolumetricCloudSceneLocalLight(mode) ? 2 : 1;
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -9809,6 +9819,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (frameIndex > 0) {
             framePacket.changes =
                 skyCapture && frameIndex == 1 ? cloudChanges : render::SceneChangeList{};
+            if (last && out.brightens) {
+                framePacket.changes.lightUpdates =
+                    Span<const render::RenderLightUpdate>(&fullSun, 1);
+            }
+
             if (last && mode == VolumetricCloudSceneMode::CloudTemporalGone) {
                 framePacket.changes.volumetricCloudChanged = true;
                 framePacket.changes.volumetricCloud = packet.changes.volumetricCloud;
