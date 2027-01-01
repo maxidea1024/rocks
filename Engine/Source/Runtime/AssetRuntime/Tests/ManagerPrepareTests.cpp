@@ -393,7 +393,7 @@ TEST(AssetManagerPrepare_FailureReportsDiagnostic) {
 
 // 준비자가 원인을 이미 남긴 실패는 Error로 되풀이하지 않는다. 받는 쪽의 결과는 같다(22.11절).
 TEST(AssetManagerPrepare_ReportedFailureIsNotRepeated) {
-    PrepareLogs logs;
+    ErrorLogCapture logs;
     AssetEnv env;
     REQUIRE(env.Ready());
     PrepareRig prepare(env);
