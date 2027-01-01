@@ -29,11 +29,16 @@ int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) no
                                         component.overriddenResolution);
 }
 
-// 컴포넌트가 라이트맵을 받을 수 있는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
-bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
+// 컴포넌트가 라이트맵을 원하는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
+bool WantsLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
     return !component.skyOnly && !component.instanced && component.inBuildSet &&
            CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
                               ResolutionOf(state, component));
+}
+
+// 원하면 받는지다. 조립 메시는 부품들이 UV를 나눠 써서 받지 않는다(14.8.9절).
+bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
+    return WantsLightmap(state, component) && !state.meshes[component.mesh].isAssembly;
 }
 
 // 굽기 집합과 관계없이 컴포넌트의 LOD 하나가 받을 수 있는 라이트맵의 해상도다. 받을 수 없으면
@@ -42,7 +47,8 @@ uint32 ReceivableResolution(const ExtractState& state, const MeshComponent& comp
                             uint32 lod) noexcept {
     const MeshAsset& mesh = state.meshes[component.mesh];
     const int32 resolution = ResolutionOf(state, component);
-    if (!CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
+    if (mesh.isAssembly ||
+        !CanReceiveLightmap(component.lightmapType, state.settings.forceVolumeLightmapsOnly,
                             resolution) ||
         mesh.lightmapChannel >= mesh.lods[lod].texCoordChannels) {
         return 0;
@@ -62,8 +68,10 @@ struct MeshTask {
 ErrorCode RunTask(ExtractState& state, const MeshTask& task) noexcept {
     MeshAsset& mesh = state.meshes[task.mesh];
     if (task.compare) {
-        auto mismatch = CompareSharedLodLightmapUvs(mesh.lods[0], mesh.lods[task.lod],
-                                                    mesh.lightmapChannel, mesh.resolution);
+        const StaticMeshBuildResult& base =
+            mesh.reductionBase.indices.IsEmpty() ? mesh.lods[0] : mesh.reductionBase;
+        auto mismatch = CompareSharedLodLightmapUvs(base, mesh.lods[task.lod], mesh.lightmapChannel,
+                                                    mesh.resolution);
         if (!mismatch) {
             // 채널이 없는 LOD는 대조하지 않는다(검사가 Missing으로 알린다).
             if (mismatch.Error() != ErrorCode::InvalidArgument) {
@@ -174,6 +182,42 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
     return Result<void>::Success();
 }
 
+// 라이트맵을 원하는 컴포넌트가 쓰는 조립 메시마다 IGN046을 한 번 낸다. object는 그 가운데 키가 가장
+// 작은 것이다. 휘는 컴포넌트를 휜 메시로 바꾸기 전에 불러, 휜 모양도 곧은 메시로 센다.
+Result<void> AddAssemblyDiagnostics(ExtractState& state) noexcept {
+    Array<const MeshComponent*> first(state.allocator);
+    if (auto resized = first.TryResize(state.meshes.Size()); !resized) {
+        return resized;
+    }
+
+    for (const MeshComponent& component : state.meshComponents) {
+        const MeshAsset& mesh = state.meshes[component.mesh];
+        if (!mesh.usable || !mesh.isAssembly || !WantsLightmap(state, component)) {
+            continue;
+        }
+
+        const MeshComponent*& smallest = first[component.mesh];
+        if (smallest == nullptr || LightBakeKeyLess(component.key, smallest->key)) {
+            smallest = &component;
+        }
+    }
+
+    for (const MeshComponent* component : first) {
+        if (component == nullptr) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::AssemblyWithoutLightmap,
+                                       IgnisDiagnosticSeverity::Warning, component->component,
+                                       component->key, 0);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 하늘 capture가 찍는 인스턴스의 플래그다(아니면 0). 하늘은 LOD 0만 찍는다.
 uint32 SkyCaptureFlag(const ExtractState& state, const MeshComponent& component,
                       uint32 subIndex) noexcept {
@@ -270,13 +314,14 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
 
     uint32 flags = component.flags;
     // 1) 굽기 집합 밖: 가림·반사만(할당 없음, 라이트맵 진단 없음).
-    // 2) 볼륨 라이트맵 강제: 할당 없음, 라이트맵 진단 없음.
+    // 2) 볼륨 라이트맵 강제, 조립 메시: 할당 없음, 라이트맵 진단 없음(조립 메시의 IGN046은
+    //    AddAssemblyDiagnostics가 낸다).
     bool receives = true;
     if (!component.inBuildSet) {
         flags |= BakeInstanceFlagBit(BakeInstanceFlags::OccluderOnly);
         receives = false;
     } else if (component.lightmapType == LightmapType::ForceVolumetric ||
-               state.settings.forceVolumeLightmapsOnly) {
+               state.settings.forceVolumeLightmapsOnly || mesh.isAssembly) {
         flags |= BakeInstanceFlagBit(BakeInstanceFlags::ForceVolumetric);
         receives = false;
     }
@@ -407,6 +452,10 @@ Result<void> ResolveMeshes(ExtractState& state) noexcept {
     }
 
     if (auto added = extract_meshes::AddMeshDiagnostics(state); !added) {
+        return added;
+    }
+
+    if (auto added = extract_meshes::AddAssemblyDiagnostics(state); !added) {
         return added;
     }
 

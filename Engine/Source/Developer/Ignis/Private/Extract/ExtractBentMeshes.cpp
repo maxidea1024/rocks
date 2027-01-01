@@ -69,11 +69,12 @@ ComponentBounds ToComponentBounds(const MeshBuildBounds& bounds) noexcept {
     return box;
 }
 
-// 컴포넌트의 곡선이다. 런타임처럼 단면은 메시의 경계(확장 포함), 맞춤은 LOD 0 정점의 상자다.
+// 컴포넌트의 곡선이다. 런타임처럼 단면은 메시의 경계(확장 포함), 맞춤은 확장 없는 경계다. 둘 다
+// 쿠킹한 상자와 같다.
 Result<SplineMeshCurve> CurveOf(ExtractState& state, const MeshComponent& component) noexcept {
-    const StaticMeshBuildResult& lod = state.meshes[component.mesh].lods[0];
-    const ComponentBounds mesh = ToComponentBounds(lod.bounds);
-    const ComponentBounds source = ToComponentBounds(BoundsOf(lod.positions));
+    const MeshAsset& straight = state.meshes[component.mesh];
+    const ComponentBounds mesh = ToComponentBounds(straight.materialBounds);
+    const ComponentBounds source = ToComponentBounds(straight.lods[0].bounds);
     Optional<SplineMeshCurve> curve;
     auto read = state.lane.Run(ExtractJobKind::ReadBentMesh, [&](ExtractGame& game) noexcept {
         auto found = game.world.With<SplineMeshComponent>(
@@ -186,7 +187,9 @@ Result<uint32> AddBentMesh(ExtractState& state, uint32 straight, const ContentHa
     bent.straightMesh = straight;
     bent.curveHash = built.curveHash;
     bent.lods = Move(built.lods);
+    bent.isAssembly = source.isAssembly;
     bent.materialBounds = built.materialBounds;
+    bent.hasBoundsExtension = source.hasBoundsExtension;
     bent.usable = true;
     bent.resolution = source.resolution;
     bent.lightmapChannel = source.lightmapChannel;

@@ -28,4 +28,14 @@ Result<void> BuildStaticMeshAssembly(CookContext& context, NamePool& names,
                                      const MeshAssemblyInput& assembly, MeshPolyteBuild& out,
                                      StaticMeshBuildResult& expanded) noexcept;
 
+// 펼친 메시만 만든다. BuildStaticMeshAssembly의 expanded와 bit까지 같다. 계층을 인코딩하지 않고
+// voxel 계층도 만들지 않으므로, voxel을 켠 계층에서만 머티리얼이 넘치는 메시는 성공한다. Registry를
+// 보지 않는다. 계약과 오류는 BuildStaticMeshAssembly와 같다.
+Result<void> ExpandStaticMeshAssembly(CookContext& context, NamePool& names,
+                                      const StaticMeshBuildResult& mesh,
+                                      const VirtualGeometrySettings& settings,
+                                      Span<const MeshDisplacementSource> displacement,
+                                      const MeshAssemblyInput& assembly,
+                                      StaticMeshBuildResult& out) noexcept;
+
 } // namespace rocks::mesh_cook
