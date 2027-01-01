@@ -298,7 +298,11 @@ Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) n
         auto moved = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
             auto placed = scene.SetRelativeLocation(toward * LoadDeckRadius +
                                                     Vec3d(0.0, 0.0, LoadDeckHeight));
-            return placed ? scene.SetRelativeRotation(FacingAlongCircle(angle)) : placed;
+            if (!placed) {
+                return placed;
+            }
+
+            return scene.SetRelativeRotation(FacingAlongCircle(angle));
         });
         if (!moved) {
             return moved;
