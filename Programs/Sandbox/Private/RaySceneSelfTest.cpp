@@ -32,7 +32,6 @@
 #include <Shared/RaySceneLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <stdio.h>
-#include <string.h>
 
 namespace sandbox {
 
@@ -715,14 +714,12 @@ private:
                    wrongSections, wrongSurfaces);
         }
 
-        // WARP는 드물게(8192개에 하나쯤) 시작 거리보다 가까운 삼각형을 답한다.
-        const uint32 allowedEarly = strstr(backend_, "WARP") != nullptr ? RayTestRays / 1000 : 0u;
         if (early != 0) {
             printf("    %s: %u of %u rays hit before their start distance\n", step_, early,
                    RayTestRays);
         }
 
-        Expect(early <= allowedEarly, "rays do not hit before their start distance");
+        Expect(early == 0, "rays do not hit before their start distance");
         // 값이 달라도 뒤의 단계를 마저 본다.
         const bool usable = hits * 5 > RayTestRays && doubts * 5 < RayTestRays;
         if (!usable) {

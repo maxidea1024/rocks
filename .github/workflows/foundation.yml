@@ -108,6 +108,10 @@ jobs:
             dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library $library
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      # Software Direct3D device for tests (Docs/Design/PinnedWarp.ko.md): EngineTests loads the pinned d3d10warp.dll, not the one of the runner.
+      - name: Download the pinned WARP (Windows)
+        if: matrix.leg == 'windows' && matrix.suite == 'main'
+        run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . --library Direct3DWarp
       # Shader tools: Rocks Strata compiles its shaders when it starts. On Windows the compile worker opens all four together, also when the only
       # format is D3D12.
       - name: Download the shader tools (Windows)

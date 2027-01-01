@@ -140,6 +140,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.PluginModuleRules(root)),
             () => new(PolicyChecks.ModuleTypeForwarding(root)),
             () => new(PolicyChecks.ShaderToolReferences(root)),
+            () => new(PolicyChecks.PinnedWarpUse(root)),
             () => new(PolicyChecks.ProcessEntryPoints(root)),
             () => new(PolicyChecks.NodeGraphBoundary(root)),
             () => new(PolicyChecks.MaterialNodeCatalog(root)),
