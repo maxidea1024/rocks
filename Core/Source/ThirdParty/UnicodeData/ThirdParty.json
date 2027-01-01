@@ -31,6 +31,7 @@
   "consumerDefines": [],
   "adapterHeaders": [],
   "files": {
+    "Blocks.txt": "a58f8d322f3c5e254f9f97b1cbf76a454a7e02de6ac35619a5e4f27aaabfd553",
     "CaseFolding.txt": "a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d",
     "CompositionExclusions.txt": "c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e",
     "DerivedCoreProperties.txt": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9",
@@ -45,10 +46,11 @@
   },
   "pragmaDirectives": [],
   "notes": [
-    "Only the files used to generate and test the Unicode normalization, simple case folding, case mapping, General_Category, Default_Ignorable and Script tables were extracted byte for byte from UCD.zip (unused UCD files are not kept). Design: Docs/Design/CoreDataFoundations.ko.md section 1.",
+    "Only the files used to generate and test the Unicode normalization, simple case folding, case mapping, General_Category, Default_Ignorable, Script and block tables were extracted byte for byte from UCD.zip (unused UCD files are not kept). Design: Docs/Design/CoreDataFoundations.ko.md section 1.",
     "Scripts.txt and PropertyValueAliases.txt were added on 2026-12-16 (Localization LZ4d2a) from the same UCD.zip: the archive matched source.sha256 and its UnicodeData.txt matched the listed hash.",
     "SpecialCasing.txt and PropList.txt were added on 2026-12-26 (Localization LZ12) from the same UCD.zip: the archive matched source.sha256 and its UnicodeData.txt matched the listed hash.",
+    "Blocks.txt was added on 2026-12-31 (font editor character ranges) from the same UCD.zip: the archive matched source.sha256.",
     "license.txt was downloaded from outside the UCD directory (https://www.unicode.org/license.txt) (licenseSource).",
-    "The generated table (Core/Source/Runtime/Core/Private/Text/UnicodeTables.generated.h) goes into Core, so embeddedIn = Core; an SDK that contains Core distributes this license."
+    "The generated tables (UnicodeTables.generated.h and UnicodeBlockTable.generated.h in Core/Source/Runtime/Core/Private/Text) go into Core, so embeddedIn = Core; an SDK that contains Core distributes this license."
   ]
 }

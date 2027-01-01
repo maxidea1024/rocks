@@ -12,7 +12,7 @@
 | `FontFaceCache` · `FontFaceId` | `FCompositeFontCache::FontFaceMap` · `TWeakPtr<FFreeTypeFace>` | TextLayout |
 | `FontInfo` · `FontOutline` | `FSlateFontInfo` · `FFontOutlineSettings` | TextLayout |
 | `TextBackend`(표) · `TextLayoutBackend`(모듈) | `WITH_FREETYPE`·`WITH_HARFBUZZ` 분기의 SlateCore Private 구현 | TextLayout · ClientOnly 모듈 |
-| `UnicodeBlockRanges` | `FUnicodeBlockRange` | TextLayout |
+| `UnicodeBlock`·`UnicodeBlocks` | `FUnicodeBlockRange` | Core |
 | `FontDistanceFieldSettings` | `UFontFace` 거리장 필드 + `FFontFacePlatformRasterizationOverrides` | Font |
 | `PrebakedFontData` · `FontCharacter` | `UFont` Offline 필드 · `FFontCharacter` | Font |
 | `PrebakedFontImportOptions` | `FFontImportOptionsData` | Font(임포트 기록에 저장) |

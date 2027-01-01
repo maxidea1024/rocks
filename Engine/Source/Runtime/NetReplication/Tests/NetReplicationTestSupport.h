@@ -310,6 +310,8 @@ struct ServerSide {
     ObjectAccessContext access;
     NetServerReplication replication;
     uint32 tick = 0;
+    // 있으면 판정을 이것의 작업으로 나눈다. 어느 방식이든 결과가 같아야 한다.
+    NetJobRunner* judges = nullptr;
     // 패스 사이의 시간이다. 100이면 모든 패스가 전체 판정을 한다.
     double tickMs = 100.0;
     double nowMs = 0.0;
@@ -419,6 +421,9 @@ private:
 // 패킷 하나를 만든다. 보낼 것이 없으면 bytes가 0이다.
 void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet,
                  usize capacity = TestPacketBytes, usize ledgerItems = TestLedgerItems) noexcept;
+// NetJobRunner의 작업 안에서 부르는 것이다. TryReserveWriters를 먼저, FinishWrites를 뒤에 부른다.
+void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,
+                   usize capacity = TestPacketBytes) noexcept;
 
 // 받는 쪽에 넣는다. 오류가 없으면 None이다.
 ErrorCode ReadPacket(ClientSide& client, Span<const uint8> body) noexcept;

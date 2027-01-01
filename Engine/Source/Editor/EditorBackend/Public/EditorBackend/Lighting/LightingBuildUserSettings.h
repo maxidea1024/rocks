@@ -8,7 +8,8 @@ namespace rocks::editor {
 // 조명 굽기의 편집기 사용자 설정이다(Docs/Design/Ignis 14.16.7절 — UE
 // EditorPerProjectUserSettings의 [LightingBuildOptions]). Editor branch의 설정 struct이고 값은
 // 사용자 층에 저장된다. EditorFramework 모듈이 등록한다. 셸의 Build 메뉴가 quality,
-// showPreview, showProgressBars를 읽고 쓰고, 레벨 viewport가 showUnbuiltMessage를 따른다.
+// showPreview, followEdits, showProgressBars를 읽고 쓰고, 레벨 viewport가 showUnbuiltMessage를
+// 따른다.
 //
 // 예:
 //   const auto* lighting = static_cast<const LightingBuildUserSettings*>(
@@ -31,6 +32,13 @@ struct LightingBuildUserSettings {
                    Help = "Whether the level viewport shows the lighting while it is being built. "
                           "If this is off when a build starts, that build has no preview.")
     bool showPreview = true;
+
+    // 굽는 동안 레벨이나 쓰는 에셋을 고치면 고친 장면으로 다시 굽는다. 처음부터 다시 하므로 오래
+    // 걸리는 굽기에서는 끈다. 미리보기가 꺼져 있으면 따라가지 않는다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Build", DisplayName = "Update While Editing",
+                   Help = "Whether a lighting build starts over with the new scene when you edit "
+                          "the level during the build. This needs Preview While Building.")
+    bool followEdits = true;
 
     // 미리보기의 라이트맵마다 얼마나 구웠는지 초록 막대로 보인다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Build", DisplayName = "Show Progress Bars",

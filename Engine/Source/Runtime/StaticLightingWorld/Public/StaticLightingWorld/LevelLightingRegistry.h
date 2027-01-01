@@ -270,25 +270,44 @@ public:
     // 준비되는 대로 켠다. 앞의 미리보기가 있으면 놓는다. FindValid…의 답은 바뀌지 않는다. 오류:
     // LightmapPreview::Create의 오류, 등록부가 닫혔으면 ShuttingDown(앞의 것이 그대로다).
     // desc.cancel이 취소되면 다음 UpdateValidity가 놓는다.
-    //
-    // 사용 예(굽기 세션):
-    //   auto begun = registry->BeginPreview(Move(desc));
-    //   ... registry->Preview()->Write(...), CompleteInitial(...) ...
-    //   registry->FinishPreview(published.View());   // 취소나 실패면 EndPreview()
     Result<LightmapPreview*> BeginPreview(LightmapPreviewDesc desc) noexcept;
 
-    // 지금 미리보기다(없으면 null).
+    // 만들어 둔 미리보기를 시작한다. 굽는 동안 장면을 고쳐 다시 굽는 때에 쓴다(Docs/Design/Ignis
+    // 14.20.9절). 화면이 앞의 것을 쓰고 있으면 그것을 두고 새것을 준비하며, 새것이 켤 수 있게 되면
+    // 렌더 장면이 한 packet에서 바꾼다. 앞에 준비하던 것은 놓는다. 화면이 쓰고 있지 않거나, 게시한
+    // 판을 기다리는 중이거나, 둘의 그림이 preview의 maximumBytes를 넘으면 앞의 것을 바로 놓는다.
+    // 오류: preview가 비었으면 InvalidArgument, 등록부가 닫혔으면 ShuttingDown(앞의 것이 그대로다).
+    //
+    // 사용 예(굽기 세션):
+    //   auto created = LightmapPreview::Create(allocator, Move(desc));   // 어느 스레드에서나
+    //   auto begun = registry->BeginNextPreview(Move(created.Value()));
+    //   ... registry->FindPreview(serial)->Write(...), CompleteInitial(...) ...
+    //   registry->FinishPreview(published.View());   // 취소나 실패면 EndPreview()
+    Result<LightmapPreview*> BeginNextPreview(UniquePtr<LightmapPreview> preview) noexcept;
+
+    // 화면에 있거나 처음으로 켤 미리보기다(없으면 null).
     LightmapPreview* Preview() noexcept {
         return preview_.Get();
     }
 
+    // Preview()가 화면에 있는 동안 준비하는 다음 것이다(없으면 null).
+    LightmapPreview* NextPreview() noexcept {
+        return nextPreview_.Get();
+    }
+
+    // 둘 가운데 LightmapPreview::Serial이 serial인 것이다(없으면 null).
+    LightmapPreview* FindPreview(uint64 serial) noexcept;
+
+    // 화면의 것을 놓고 준비하던 것을 그 자리에 둔다. 준비하던 것이 있을 때 렌더 장면이 부른다.
+    void SwitchPreview() noexcept;
+
     // 굽기가 published를 게시하고 끝났다. 화면이 미리보기를 쓰고 있으면 그 판들의 텍스처와 볼륨이
     // 모두 준비되거나 오지 않는 것으로 정해질 때까지 두고, 그 뒤 렌더 장면이 EndPreview를 부른다.
-    // 쓰고 있지 않으면 바로 놓는다. 그래서 굽지 않은 모습이 중간에 보이지 않는다. 미리보기가
-    // 없으면 할 일이 없다.
+    // 쓰고 있지 않으면 바로 놓는다. 그래서 굽지 않은 모습이 중간에 보이지 않는다. 아직 켜지지 않은
+    // 다음 것은 놓는다. 미리보기가 없으면 할 일이 없다.
     void FinishPreview(Span<const PublishedLevelLighting> published) noexcept;
 
-    // 미리보기를 바로 놓는다. 화면은 다음 프레임에 게시된 조명으로 돌아간다.
+    // 미리보기를 둘 다 바로 놓는다. 화면은 다음 프레임에 게시된 조명으로 돌아간다.
     void EndPreview() noexcept;
 
     // FinishPreview를 받고 게시한 판을 기다리는 중인지다.
@@ -549,6 +568,8 @@ private:
     void NotifyValidity() noexcept;
     PublishedLightingState FindPublishState(const PreviewPublish& publish,
                                             uint64& serial) const noexcept;
+    // 취소된 굽기의 미리보기를 놓는다.
+    void DropCancelledPreviews() noexcept;
     // 게시한 판을 기다린 수를 센다.
     void UpdatePreviewPublishes() noexcept;
 #endif
@@ -598,6 +619,8 @@ private:
     // 그 뒤로 Level이나 올린 자료가 들고 났다.
     bool levelsChanged_ = false;
     UniquePtr<LightmapPreview> preview_;
+    // preview_가 있을 때만 있다.
+    UniquePtr<LightmapPreview> nextPreview_;
     Array<PreviewPublish> previewPublishes_;
     bool isPreviewFinishing_ = false;
 #endif

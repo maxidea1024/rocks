@@ -238,7 +238,7 @@ struct hb_sanitize_context_t :
 
     DEBUG_MSG_LEVEL (SANITIZE, start, 0, +1,
 		     "start [%p..%p] (%lu bytes)",
-		     this->start, this->end,
+		     (const void *) this->start, (const void *) this->end,
 		     (unsigned long) (this->end - this->start));
   }
 
@@ -246,7 +246,7 @@ struct hb_sanitize_context_t :
   {
     DEBUG_MSG_LEVEL (SANITIZE, this->start, 0, -1,
 		     "end [%p..%p]",
-		     this->start, this->end);
+		     (const void *) this->start, (const void *) this->end);
 
     hb_blob_destroy (this->blob);
     this->blob = nullptr;
@@ -280,8 +280,8 @@ struct hb_sanitize_context_t :
     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
 		     "check_range [%p..%p]"
 		     " (%u bytes) in [%p..%p] -> %s",
-		     p, p + len, len,
-		     this->start, this->end,
+		     (const void *) p, (const void *) (p + len), len,
+		     (const void *) this->start, (const void *) this->end,
 		     ok ? "OK" : "OUT-OF-RANGE");
 
     return likely (ok);
@@ -299,8 +299,8 @@ struct hb_sanitize_context_t :
     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
 		     "check_range_fast [%p..%p]"
 		     " (%u bytes) in [%p..%p] -> %s",
-		     p, p + len, len,
-		     this->start, this->end,
+		     (const void *) p, (const void *) (p + len), len,
+		     (const void *) this->start, (const void *) this->end,
 		     ok ? "OK" : "OUT-OF-RANGE");
 
     return likely (ok);
@@ -317,8 +317,8 @@ struct hb_sanitize_context_t :
     DEBUG_MSG_LEVEL (SANITIZE, p, this->debug_depth+1, 0,
 		     "check_point [%p]"
 		     " in [%p..%p] -> %s",
-		     p,
-		     this->start, this->end,
+		     (const void *) p,
+		     (const void *) this->start, (const void *) this->end,
 		     ok ? "OK" : "OUT-OF-RANGE");
 
     return likely (ok);

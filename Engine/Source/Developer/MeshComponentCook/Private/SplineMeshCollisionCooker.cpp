@@ -46,6 +46,8 @@ struct SplineComponentValues {
     bool hasObjectPath = false;
     bool neverNeedsCookedData = false;
     bool alwaysCreatesPhysics = false;
+    // 충돌이 꺼져 있어도 navmesh에 형상을 낸다(Docs/Design/Navigation 13.4절).
+    bool alwaysExportsNavigation = false;
     bool usesMeshCollision = false;
     CollisionEnabled enabled = CollisionEnabled::QueryAndPhysics;
     String profile;
@@ -67,6 +69,9 @@ Result<SplineComponentValues> ReadSplineComponent(const LevelComponentCookInput&
     values.hasObjectPath = component.GetStaticMesh().objectPath.ByteCount() != 0;
     values.neverNeedsCookedData = component.NeverNeedsCookedCollisionData();
     values.alwaysCreatesPhysics = component.AlwaysCreatesPhysicsState();
+    values.alwaysExportsNavigation =
+        component.CanEverAffectNavigation() &&
+        component.NavigationGeometryExport() == NavigationGeometryExport::Always;
     values.usesMeshCollision = component.UsesDefaultCollision();
     values.enabled = component.GetBodySettings().collisionEnabled;
     if (auto assigned = values.profile.TryAssign(component.CollisionProfileName()); !assigned) {
@@ -94,10 +99,15 @@ bool IsSplineCollisionOff(StringView profile, CollisionEnabled enabled) noexcept
             enabled == CollisionEnabled::NoCollision);
 }
 
+// 충돌이 꺼져 있어도 형상을 쓰는지다.
+bool KeepsSplineShapes(const SplineComponentValues& values) noexcept {
+    return values.alwaysCreatesPhysics || values.alwaysExportsNavigation;
+}
+
 // 메시를 읽지 않고도 행이 없음을 아는지다.
 bool SkipsSplineCollision(const SplineComponentValues& values) noexcept {
     return values.mesh.IsNull() || values.hasObjectPath || values.neverNeedsCookedData ||
-           (!values.alwaysCreatesPhysics && !values.usesMeshCollision &&
+           (!KeepsSplineShapes(values) && !values.usesMeshCollision &&
             IsSplineCollisionOff(values.profile.View(), values.enabled));
 }
 
@@ -297,6 +307,7 @@ SplineMeshCollisionCooker::WriteComponentKey(NuggetKeyWriter& writer,
     writer.WriteBool(values.hasObjectPath);
     writer.WriteBool(values.neverNeedsCookedData);
     writer.WriteBool(values.alwaysCreatesPhysics);
+    writer.WriteBool(values.alwaysExportsNavigation);
     writer.WriteBool(values.usesMeshCollision);
     writer.WriteU32(static_cast<uint32>(values.enabled));
     writer.WriteString(values.profile.View());
@@ -379,7 +390,7 @@ Result<void> SplineMeshCollisionCooker::CookComponent(CookContext& context,
 
     const SplineMeshCollisionSource& source = *found.Value();
     const BodyCollisionDefaults& meshCollision = source.build.defaultCollision;
-    if (values.usesMeshCollision && !values.alwaysCreatesPhysics &&
+    if (values.usesMeshCollision && !KeepsSplineShapes(values) &&
         IsSplineCollisionOff(EffectiveProfileName(meshCollision), meshCollision.collisionEnabled)) {
         return Result<void>::Success();
     }

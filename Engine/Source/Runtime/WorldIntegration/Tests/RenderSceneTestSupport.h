@@ -193,6 +193,10 @@ struct FakeResources final : public RenderSceneResources {
             }
         }
 
+        if (mesh.lod == refusedLod) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         lastMeshKey = mesh;
         if (mesh.kind == RenderMeshKind::Skinned && mesh.lod < MaxSkinnedLods) {
             ++skinnedLodUsers[mesh.lod];
@@ -236,10 +240,14 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
-        out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
+        out.state = meshFailed      ? MeshRenderState::Failed
+                    : meshUploading ? MeshRenderState::Uploading
+                                    : MeshRenderState::Ready;
+        out.error = meshFailed ? ErrorCode::DependencyFailed : ErrorCode::None;
         // 실패한 LOD는 기술도 없다.
         if (waits) {
             out.state = MeshRenderState::Failed;
+            out.error = ErrorCode::CorruptData;
             return true;
         }
 
@@ -611,6 +619,10 @@ struct FakeResources final : public RenderSceneResources {
     bool meshEmpty = false;
     // 메시의 장치 버퍼를 만들지 못했다(meshReady일 때).
     bool meshFailed = false;
+    // 메시의 기술은 왔고 장치 버퍼는 올라가는 중이다(meshReady일 때).
+    bool meshUploading = false;
+    // 이 LOD를 잡는 요청은 OutOfMemory다. 이미 잡은 것은 그대로다.
+    uint32 refusedLod = NumericLimits<uint32>::Max();
     // 메시 섹션마다의 머티리얼 슬롯이다(기본은 섹션 하나 → 슬롯 0만 쓴다).
     static constexpr usize MaxSections = 4;
     uint32 sectionSlots[MaxSections] = {0, 1};

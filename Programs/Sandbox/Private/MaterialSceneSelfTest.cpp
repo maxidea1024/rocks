@@ -5551,6 +5551,10 @@ constexpr uint32 SkinnedSceneMaxExports = SkinnedSceneRasterExports + 2;
 constexpr double SkinnedSceneColumnX = 400.0;
 constexpr double SkinnedSceneFloorZ = -60.0;
 constexpr double SkinnedSceneFloorScale = 4.0;
+// 바닥은 삼각형 둘이다. 0이면 픽셀 36개의 중심을 지나는 광선이 두 삼각형이 공유하는 대각선에 정확히
+// 놓이고, WARP는 그런 광선을 드물게 놓친다(Troubleshooting 7.74). 10이면 모든 픽셀의 광선이
+// 대각선에서 0.07 cm 넘게, 바닥의 가장자리에서 0.13 cm 넘게 떨어진다.
+constexpr double SkinnedSceneFloorY = 10.0;
 // 광선만 보는 평면이다. 카메라를 마주 보고, GPU run은 M_Wpo가 올리고 CPU run은 올려 둔다.
 constexpr double SkinnedSceneWpoPlaneScale = 0.6;
 constexpr Vec3d SkinnedSceneWpoPlaneOffset{150.0, -90.0, 0.0};
@@ -5900,7 +5904,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     instanceAdds[1].desc.mesh = meshAdds[1].id;
     instanceAdds[1].desc.localToWorld =
         Mat4d::Scale(Vec3d(SkinnedSceneFloorScale, SkinnedSceneFloorScale, 1.0)) *
-        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+        Mat4d::Translation(Vec3d(SkinnedSceneColumnX, SkinnedSceneFloorY, SkinnedSceneFloorZ));
     instanceAdds[2].id = render::RenderInstanceId{SlotHandle{2, 1}};
     instanceAdds[2].desc.mesh = meshAdds[2].id;
     instanceAdds[2].desc.localToWorld =

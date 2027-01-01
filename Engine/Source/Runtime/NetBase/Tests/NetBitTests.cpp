@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/MathUtility.h>
 #include <NetBase/NetBitReader.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetBase/NetTick.h>
@@ -306,6 +307,127 @@ TEST(NetBits_RandomInputNeverReadsOutside) {
             CHECK(reader.BitPosition() <= size * NetBitsPerByte);
         }
     }
+}
+
+// bit 하나를 byte 하나에 둔 것과 견준다. 여러 byte를 한꺼번에 읽고 쓰는 길이 buffer의 끝과 되돌린
+// 자리에서 어긋나지 않는지 본다.
+TEST(NetBits_RandomWritesMatchPlainBits) {
+    constexpr usize MaxBytes = 40;
+    constexpr uint8 Guard = 0xC9;
+    RandomStream random(rocks::test::CurrentSeed());
+    uint32 filled = 0;
+    uint32 overflowed = 0;
+    for (uint32 round = 0; round < 3000; ++round) {
+        const usize size = random.NextUInt32Below(MaxBytes + 1);
+        uint8 bytes[MaxBytes + sizeof(uint64)];
+        platform::MemorySet(bytes, Guard, sizeof(bytes));
+        uint8 plain[MaxBytes * NetBitsPerByte] = {};
+        usize count = 0;
+        NetBitWriter writer{Span<uint8>(bytes, size)};
+        NetBitMark mark = writer.Mark();
+        const auto add = [&](uint64 value, uint32 width) noexcept {
+            for (uint32 bit = 0; bit < width; ++bit) {
+                plain[count++] = static_cast<uint8>(value >> bit & 1);
+            }
+        };
+        for (uint32 step = 0; step < 24; ++step) {
+            const uint64 value = uint64{random.NextUInt32()} << 32 | random.NextUInt32();
+            const usize room = size * NetBitsPerByte - count;
+            switch (random.NextUInt32Below(6)) {
+            case 0: {
+                uint8 source[MaxBytes];
+                for (uint8& byte : source) {
+                    byte = static_cast<uint8>(random.NextUInt32());
+                }
+
+                const usize length =
+                    random.NextUInt32Below(static_cast<uint32>(room / NetBitsPerByte) + 1);
+                writer.WriteBytes(Span<const uint8>(source, length));
+                for (usize index = 0; index < length; ++index) {
+                    add(source[index], NetBitsPerByte);
+                }
+
+                break;
+            }
+            case 1:
+                mark = writer.Mark();
+                break;
+            case 2:
+                writer.RollBack(mark);
+                while (count > mark.bitPosition) {
+                    plain[--count] = 0;
+                }
+
+                break;
+            case 3: {
+                const uint32 width = random.NextUInt32Below(NetMaxFieldBits + 1);
+                if (width <= count) {
+                    const usize at = random.NextUInt32Below(static_cast<uint32>(count - width) + 1);
+                    writer.PatchBits(at, value, width);
+                    for (uint32 bit = 0; bit < width; ++bit) {
+                        plain[at + bit] = static_cast<uint8>(value >> bit & 1);
+                    }
+                }
+
+                break;
+            }
+            default: {
+                const uint32 width = random.NextUInt32Below(NetMaxFieldBits + 1);
+                if (width <= room) {
+                    writer.WriteBits(value, width); // 위의 bit는 버린다
+                    add(value, width);
+                    break;
+                }
+
+                // 레코드가 패킷에 들어가지 않은 때다. 여러 값을 쓴 뒤에 넘치고 통째로 되돌린다.
+                writer.WriteBits(value, width);
+                writer.WriteBytes(Span<const uint8>(bytes, 1));
+                REQUIRE((writer.HasOverflowed() && writer.BitPosition() == count));
+                writer.RollBack(mark);
+                while (count > mark.bitPosition) {
+                    plain[--count] = 0;
+                }
+
+                ++overflowed;
+                break;
+            }
+            }
+
+            REQUIRE((!writer.HasOverflowed() && writer.BitPosition() == count));
+        }
+
+        filled += count + NetBitsPerByte > size * NetBitsPerByte ? 1 : 0;
+        // 쓴 것의 뒤는 0이고, buffer의 밖은 그대로다.
+        bool isSame = true;
+        for (usize bit = 0; bit < size * NetBitsPerByte; ++bit) {
+            isSame = isSame && (bytes[bit / NetBitsPerByte] >> (bit % NetBitsPerByte) & 1) ==
+                                   (bit < count ? plain[bit] : 0);
+        }
+
+        for (usize index = size; index < sizeof(bytes); ++index) {
+            isSame = isSame && bytes[index] == Guard;
+        }
+
+        REQUIRE(isSame);
+        NetBitReader reader(Span<const uint8>(bytes, size));
+        for (usize at = 0; at < size * NetBitsPerByte;) {
+            const usize left = size * NetBitsPerByte - at;
+            const uint32 width =
+                math::Min(random.NextUInt32Below(NetMaxFieldBits + 1), static_cast<uint32>(left));
+            uint64 expected = 0;
+            for (uint32 bit = 0; bit < width; ++bit) {
+                expected |= uint64{plain[at + bit]} << bit;
+            }
+
+            isSame = isSame && reader.ReadBits(width) == expected;
+            at += width;
+        }
+
+        REQUIRE((isSame && !reader.HasFailed() && reader.RemainingBits() == 0));
+    }
+
+    // 끝까지 채운 것이 있어야 한꺼번에 쓰지 못하는 자리를 본 것이다.
+    CHECK((filled > 300 && overflowed > 3000));
 }
 
 TEST(NetTick_ArithmeticAndWire) {

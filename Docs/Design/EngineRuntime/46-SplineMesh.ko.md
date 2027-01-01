@@ -107,7 +107,7 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 **행을 만드는 컴포넌트.** 이 컴포넌트에는 편집 소스가 없으므로 편집 행 없이 쿠킹하는 쿠커를 쓴다(`LevelComponentDataCooker::CooksWithoutEditData`, 레벨 패키지 7.4절). 빈 편집 데이터를 저장하게 하지 않는다(ERD239). 다음은 행이 없다.
 - 메시가 없다(에셋 안의 다른 객체를 가리키는 참조도 컴포넌트가 읽지 않으므로 같다).
 - `neverNeedsCookedCollisionData`가 켜져 있다.
-- 충돌이 꺼져 있다: 실효 profile이 `NoCollision`이거나, `Custom`이고 충돌 켬이 `NoCollision`이다. `useDefaultCollision`이면 메시의 기본 충돌 값으로 같은 판정을 한다. `alwaysCreatePhysicsState`가 켜져 있으면 충돌이 꺼져 있어도 행을 만든다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
+- 충돌이 꺼져 있다: 실효 profile이 `NoCollision`이거나, `Custom`이고 충돌 켬이 `NoCollision`이다. `useDefaultCollision`이면 메시의 기본 충돌 값으로 같은 판정을 한다. `alwaysCreatePhysicsState`가 켜져 있거나 navmesh에 늘 형상을 내면(`navigationGeometryExport`가 `Always`이고 `canEverAffectNavigation`이 참, Navigation 13.4절) 충돌이 꺼져 있어도 행을 만든다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
 - 휜 뒤 껍질이 될 원소도 삼각형도 없다. 구와 캡슐은 실행 중에 휜다.
 
 **쿠커** `SplineMeshCollisionCooker`(Developer 모듈 `MeshComponentCook`).
@@ -123,7 +123,7 @@ Release는 실행 중 convex 껍질과 메시 삼각형 형상을 만들지 않�
 - 원소는 휜 뒤의 값 전부다(종류, 중심, 회전, 크기, 충돌 켬, 질량). 껍질은 물리 형상을 함께 담는다. 메시의 원소 번호와 짝짓지 않고 배열 전체를 갖는 까닭은, Release의 메시 사본이 쿠킹하지 못한 convex를 빼서 번호가 어긋날 수 있기 때문이다.
 - 물리 형상의 byte(형식, 해시, 내용, 슬롯)는 지형 충돌 행과 같은 함수 `<World/Physics/CookedShapeBytes.h>`로 쓰고 읽는다.
 
-**키.** `WriteLevelKey`는 행의 판, 물리 형상 형식, 메시 빌드 판들을 쓴다. `WriteComponentKey`는 결과를 정하는 값을 모두 쓴다: 곡선 필드, 충돌 판정에 쓰는 값, 메시 id와 지문, 메시가 의존하는 `StaticMesh`의 id와 지문(복잡 충돌 메시). `WriteEmbeddedLevelKey`는 굽는 안쪽 레벨이 의존하는 정적 메시마다 메시와 복잡 충돌 메시의 지문을 쓴다. 본문 타입 태그로는 파생 컴포넌트를 알 수 없으므로 이 컴포넌트가 있는지 보지 않는다. 자기 레벨은 메시가 Hard 의존이고 복잡 충돌 메시는 그 메시의 Build 의존이라 cookKey가 이미 따른다.
+**키.** `WriteLevelKey`는 행의 판, 물리 형상 형식, 메시 빌드 판들을 쓴다. 조립 메시의 펼친 삼각형은 Polyte 축소가 정하므로 Polyte와 조립 메시의 판도 든다([메시 에셋](../MeshAnimationAssets/05-StaticMesh.ko.md) 5.5.2절 10). `WriteComponentKey`는 결과를 정하는 값을 모두 쓴다: 곡선 필드, 충돌 판정에 쓰는 값, 메시 id와 지문, 메시가 의존하는 `StaticMesh`의 id와 지문(복잡 충돌 메시). `WriteEmbeddedLevelKey`는 굽는 안쪽 레벨이 의존하는 정적 메시마다 메시와 복잡 충돌 메시의 지문을 쓴다. 본문 타입 태그로는 파생 컴포넌트를 알 수 없으므로 이 컴포넌트가 있는지 보지 않는다. 자기 레벨은 메시가 Hard 의존이고 복잡 충돌 메시는 그 메시의 Build 의존이라 cookKey가 이미 따른다.
 
 **읽기.** `ReadCookedLevelData`가 행을 쥔다. 휜 형상을 만들 때 지금 값의 변형 해시가 행과 같으면 **구성과 관계없이** 행의 원소와 형상을 쓴다. 개발 구성은 메시의 소스 점과 삼각형이 있으면 휜 소스를 함께 붙여, 물리 형상 형식이 다를 때 다시 만들 수 있게 한다. 개발 구성의 전용 서버처럼 메시에 쿠킹 삼각형만 있는 경우도 행으로 부딪힌다. 물리가 거부한 빈 자리는 소스 점이 있어도 붙이지 않는다. 다시 만들면 그 껍질 하나 때문에 body 전체가 실패한다. 해시가 다르면(실행 중에 곡선이나 메시를 바꿈) 행이 없는 것과 같다. 행은 버리지 않으므로 값을 되돌리면 다시 쓴다.
 

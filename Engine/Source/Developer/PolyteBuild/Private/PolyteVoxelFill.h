@@ -18,7 +18,7 @@ namespace rocks::polyte_build {
 //   if (fill.IsFull()) { UseLargerSize(); }
 //   VoxelCells cells(allocator);
 //   if (auto taken = fill.TakeSorted(cells); !taken) { return taken; }
-class VoxelFill {
+class ROCKS_POLYTEBUILD_API VoxelFill {
 public:
     VoxelFill(Allocator& allocator, double size, usize maxCells) noexcept
         : cells_(allocator), size_(size), maxCells_(maxCells) {

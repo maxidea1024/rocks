@@ -190,8 +190,8 @@ struct alignas(16) PolyteClusterListParameters {
     // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
-    // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가 자리를 가지므로
-    // 빈 자원을 묶는다.
+    // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가
+    // 자리를 가지므로 빈 자원을 묶는다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
     GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>

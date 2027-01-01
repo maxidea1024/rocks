@@ -3,6 +3,7 @@
 #include "ExtractInstanceSurface.h"
 #include "ExtractState.h"
 #include "ExtractSurfaceKeys.h"
+#include "SkyCaptureKey.h"
 
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Algorithms.h>
@@ -211,6 +212,74 @@ public:
             return ready;
         }
 
+        if (auto digested = DigestGroups(); !digested) {
+            return digested;
+        }
+
+        if (auto finished = FinishLevels(); !finished) {
+            return finished;
+        }
+
+        if (auto finished = FinishBake(); !finished) {
+            return finished;
+        }
+
+        return ListInstances();
+    }
+
+    // SkyCaptureKey다. Run과 함께 부르지 않는다.
+    Result<ContentHash> SkyKey(bool hasTargets) noexcept {
+        using Out = Result<ContentHash>;
+        if (auto ready = keys_.Initialize(); !ready) {
+            return Out::Failure(ready.Error());
+        }
+
+        const BakeSky& sky = out_.scene.sky.Value();
+        NuggetKeyWriter writer;
+        if (auto written = WriteSkyCapture(writer); !written) {
+            return Out::Failure(written.Error());
+        }
+
+        writer.WriteU32(sky.resolution);
+        writer.WriteBool(sky.lowerHemisphereIsBlack);
+        WriteColor(writer, sky.lowerHemisphereColor);
+        WriteReals(writer, out_.scene.origin);
+        // 상한이 모자라면 찍지 않고 IGN019다.
+        writer.WriteU32(state_.cpuMemoryBudgetMiB);
+        writer.WriteBool(hasTargets);
+        if (!hasTargets) {
+            return writer.Finish();
+        }
+
+        // 물체를 찍는 광선이 쓰는 값이다. 레벨 지문은 seed를 품질로 보아 넣지 않는다.
+        writer.WriteU64(state_.settings.seed);
+        WriteReal(writer, state_.settings.maxRayDistance);
+        WriteKey(writer, sky.key);
+
+        if (auto digested = DigestGroups(); !digested) {
+            return Out::Failure(digested.Error());
+        }
+
+        writer.WriteList(groups_.Size());
+        // 레벨 지문에는 굽기 집합 판정 전의 값만 들지만, 표면의 색은 실제로 할당한 라이트맵의
+        // 칸마다 평가한 것이다.
+        writer.WriteList(state_.instanceOrder.Size());
+        for (const uint32 number : state_.instanceOrder) {
+            writer.WriteU32(state_.instances[number].flags);
+            writer.WriteU32(state_.instances[number].resolution);
+        }
+
+        writer.WriteList(groups_.Size());
+        for (const UniquePtr<LevelGroup>& group : groups_) {
+            writer.WriteDigest(group->digest);
+        }
+
+        return writer.Finish();
+    }
+
+private:
+    // Level마다 인스턴스와 광원의 해시를 낸다.
+    Result<void> DigestGroups() noexcept {
         if (auto grouped = MakeGroups(); !grouped) {
             return grouped;
         }
@@ -244,18 +313,9 @@ public:
             group->digest = digest.Value();
         }
 
-        if (auto finished = FinishLevels(); !finished) {
-            return finished;
-        }
-
-        if (auto finished = FinishBake(); !finished) {
-            return finished;
-        }
-
-        return ListInstances();
+        return Result<void>::Success();
     }
 
-private:
     // 대상 Level마다 묶음 하나다((에셋 id, 인스턴스 Guid) 순, 겹치지 않음).
     Result<void> MakeGroups() noexcept {
         algo::Sort(state_.levels.View(),
@@ -682,6 +742,11 @@ private:
 } // namespace
 
 } // namespace extract_fingerprints
+
+Result<ContentHash> SkyCaptureKey(ExtractState& state, BakeExtractResult& out,
+                                  bool hasTargets) noexcept {
+    return extract_fingerprints::LevelFingerprints(state, out).SkyKey(hasTargets);
+}
 
 Result<void> FingerprintLevels(ExtractState& state, BakeExtractResult& out) noexcept {
     if (HasError(state)) {

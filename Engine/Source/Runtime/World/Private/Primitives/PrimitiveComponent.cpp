@@ -962,6 +962,10 @@ Result<void> PrimitiveComponent::BuildNavigationGeometry(BodyGeometry& geometry)
     return BuildBodyGeometry(geometry);
 }
 
+Result<void> PrimitiveComponent::AppendNavigationInstances(Array<Transform>&) const noexcept {
+    return Result<void>::Success();
+}
+
 bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
@@ -1643,14 +1647,34 @@ Result<void> PrimitiveComponent::CollectVisualizerLines(RenderVisualizerLines& o
     return Result<void>::Success();
 }
 
+Result<void>
+PrimitiveComponent::SetNavigationGeometryExport(rocks::NavigationGeometryExport value) noexcept {
+    if (static_cast<uint8>(value) > static_cast<uint8>(rocks::NavigationGeometryExport::Never)) {
+        return component_checks::Invalid();
+    }
+
+    if (navigationGeometryExport_ != value) {
+        ChangeFieldNow(EditEffect::Navigation, &PrimitiveComponent::AssignNavigationGeometryExport,
+                       value);
+        NotifyNavigationDataChanged();
+    }
+
+    return Result<void>::Success();
+}
+
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
-    if (!canEverAffectNavigation_) {
+    if (!canEverAffectNavigation_ ||
+        navigationGeometryExport_ == rocks::NavigationGeometryExport::Never) {
         return false;
     }
 
     Result<ResolvedCollision> resolved = TryResolveCollision();
     if (!resolved) {
         return false;
+    }
+
+    if (navigationGeometryExport_ == rocks::NavigationGeometryExport::Always) {
+        return true;
     }
 
     const ResolvedCollision& collision = resolved.Value();
@@ -1661,6 +1685,17 @@ bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
 
 void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
     SendNavigationElementChange(NavElementChange::DataChanged);
+}
+
+void PrimitiveComponent::NotifyNavigationInstancesChanged(
+    Span<const Transform> transforms) noexcept {
+    if (!HasWorld() || !IsRegistered()) {
+        return;
+    }
+
+    if (NavigationSystem* navigation = GetWorld().GetNavigationSystem(); navigation != nullptr) {
+        navigation->OnNavigationInstancesChanged(*this, transforms);
+    }
 }
 
 void PrimitiveComponent::SendNavigationElementChange(NavElementChange change) noexcept {

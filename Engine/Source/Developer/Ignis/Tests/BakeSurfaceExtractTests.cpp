@@ -1,6 +1,7 @@
 // 추출한 장면의 표면 시험이다(Docs/Design/Ignis 14.9.7절 "표면 데이터" — IG4a5c): Cornell box의
 // 재질 공간 표면이 머티리얼 상수 색과 같음, emissive, 라이트맵 격자와 정점 평가(UV1을 색으로 쓰는
 // 머티리얼), 도메인 대체·Volume 값, 막힌 추출의 빈 표면, 나누는 방법(worker·상한)과 관계없는 byte.
+#include "ExtractBothWays.h"
 #include "../Private/Surface/BakeSurfacePlan.h"
 #include "../Private/Surface/BakeSurfaceTexel.h"
 #include "IgnisMaterialExtractFixture.h"
@@ -300,7 +301,7 @@ TEST(BakeSurfaceExtract_SameBytesHoweverSplit) {
         }
 
         BakeExtractResult result;
-        CHECK(ExtractBakeScene(fixture.GetWorld(), options, result).IsOk());
+        CHECK(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
         CHECK(result.status == BakeExtractStatus::Ok);
         CHECK(RevisionOf(result) == revision);
     }

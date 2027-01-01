@@ -52,6 +52,20 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::net::NetLoadCarrier::base",
+      "id": "8d0c494ac4c74d5d85cb0e567abe5823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::net::NetLoadCarrier::turret",
+      "id": "ad6e13e0a9234b9887f73069ba401a8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::net::NetLoadPawn::base",
       "id": "c84c0d7c2a404e5aa363c93aa44413a3",
       "aliases": [],
@@ -61,6 +75,13 @@
       "kind": "type",
       "name": "rocks::net::NetLoadActor",
       "id": "a84c62625d9543a3b2ae868fdc5a978d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetLoadCarrier",
+      "id": "3f721db46f33489d95cec68d0e7aba52",
       "aliases": [],
       "retired": false
     },

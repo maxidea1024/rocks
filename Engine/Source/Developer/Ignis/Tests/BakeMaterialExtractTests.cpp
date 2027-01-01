@@ -2,6 +2,7 @@
 // variantHash·재질 공간), 번역 공유(같은 루트의 인스턴스 — 진단 한 번), IGN033 detail 1·4·100+,
 // 상태 검사(미지원 IGN005·근사 IGN021·LightBakePassSwitch 통과), 공간 판정(UV0·UV1·정점 색·world
 // 위치·TwoSidedSign·PerInstanceFadeAmount·world 노멀 Opaque·Translucent), 연산·문맥 값 규칙 테이블.
+#include "ExtractBothWays.h"
 #include "../Private/Material/BakeMaterialContextValues.h"
 #include "../Private/Material/BakeMaterialOperations.h"
 #include "../Private/Material/BakeMaterialScan.h"
@@ -134,7 +135,7 @@ TEST(BakeMaterialExtract_FormatFactsMissing) {
     options.packages = &fixture.set;
     options.profile = &fixture.profile;
     BakeExtractResult result;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
     CHECK(result.status == BakeExtractStatus::Blocked);
     REQUIRE(CountCode(result, IgnisDiagnosticCode::MaterialTranslationFailed) == 1);
     const BakeDiagnostic* failed = FindCode(result, IgnisDiagnosticCode::MaterialTranslationFailed);

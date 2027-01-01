@@ -169,7 +169,7 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         }
     }
 
-    terrain_.BeginUpdate(scene.Terrains(), views, records_);
+    terrain_.BeginUpdate(scene.Terrains(), views, records_, frame);
     const RaySceneTerrain::Input terrain{scene.Id(),
                                          scene.Terrains(),
                                          scene.TerrainVirtualTextures().Rows(),

@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Crypto/Channel.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStageClock.h>
 #include <NetBase/NetStatPublisher.h>
 #include <NetSocket/NetSocket.h>
@@ -129,9 +130,10 @@ public:
     }
 
     // 연결 없이 datagram 하나를 보낸다. 실제로 나가는 것은 진행 중이거나 다음인 Receive나 Send의
-    // 끝이다. 이 끝점이 부르는 어느 콜백에서나 부를 수 있다(WriteFrames 포함). 송신 버퍼가 차
-    // 있으면 손실로 두고 센다. 오류: 초기화 전이거나, 비었거나 NetMaxDatagramBytes보다 길거나, 첫
-    // byte가 NetFirstRawDatagramKind보다 작으면 InvalidArgument.
+    // 끝이다. 이 끝점이 부르는 콜백에서도 부를 수 있다. NetJobRunner의 작업 안(WriteFrames, 필터,
+    // 우선순위기)에서는 Fatal이다. 송신 버퍼가 차 있으면 손실로 두고 센다. 오류: 초기화 전이거나,
+    // 비었거나 NetMaxDatagramBytes보다 길거나, 첫 byte가 NetFirstRawDatagramKind보다 작으면
+    // InvalidArgument.
     Result<void> TrySendRaw(const NetAddress& address, Span<const uint8> datagram) noexcept;
 
     // 모든 연결을 닫기 시작한다.
@@ -189,6 +191,11 @@ public:
         return stages_;
     }
 
+    // 연결마다의 일을 돌리는 실행기다. 송신하는 동안에는 방식을 바꾸지 않는다.
+    NetJobRunner& Jobs() noexcept {
+        return jobs_;
+    }
+
     // 한 번에 하나다. null이면 뗀다.
     void SetObserver(NetEndpointObserver* observer) noexcept {
         observer_ = observer;
@@ -219,7 +226,12 @@ private:
     NetReceivedPacket* BorrowPacket() noexcept;
     void ReturnPacket(NetReceivedPacket* packet) noexcept;
 
-    void SendConnection(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept;
+    // 송신 앞에 시간이 지나 생기는 일을 한다. 접속 중이면 Hello를 보낸다.
+    void UpdateConnection(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept;
+    // 연결들이 봉인해 둔 것을 연결 순으로 소켓에 낸다.
+    void FlushSealed() noexcept;
+    // 이 송신에서 끝내기로 한 연결을 연결 순으로 끝내고 알린다.
+    void FinishConnections(bool isTimed) noexcept;
     // 다음 송신 묶음의 buffer다. 가득 찼으면 먼저 내보낸다.
     Span<uint8> NextSendBuffer() noexcept;
     void CommitSend(const NetAddress& address, usize byteCount) noexcept;
@@ -246,6 +258,7 @@ private:
     NetStatPublisher publisher_;
     NetStatBlock lane_;
     NetStageClock stages_;
+    NetJobRunner jobs_;
     Array<UniquePtr<NetConnection>> connections_;
     HashMap<uint32, NetConnection*, SeededHash<uint32>> byIndex_;
     Array<UniquePtr<NetReceivedPacket>> packets_;
@@ -256,7 +269,6 @@ private:
     uint32 backlogCount_ = 0;
     uint32 sentThisCall_ = 0;
     uint32 welcomeCount_ = 0; // 이번 Receive에서 읽어 본 Welcome
-    bool isBuilding_ = false; // 연결이 NextSendBuffer에 패킷을 쓰는 중이다
     ErrorCode socketError_ = ErrorCode::None;
 };
 

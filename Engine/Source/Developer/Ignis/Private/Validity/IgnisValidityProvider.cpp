@@ -4,6 +4,7 @@
 #include "../IgnisAllocator.h"
 #include "../OpenPackages.h"
 #include "AssetStamp.h"
+#include "PassingFailure.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -63,18 +64,7 @@ IgnisValidityProvider::IgnisValidityProvider(EditorPackageSet& packages,
 IgnisValidityProvider::~IgnisValidityProvider() = default;
 
 bool IgnisValidityProvider::IsPassingFailure(ErrorCode error) noexcept {
-    // 다른 프로그램이 파일을 쥐고 있으면 Busy나 DependencyFailed(FileErrorCode)로 온다.
-    // StaleHandle은 색인이 아직 새 파일을 모른다는 뜻이다.
-    switch (error) {
-    case ErrorCode::OutOfMemory:
-    case ErrorCode::Busy:
-    case ErrorCode::DependencyFailed:
-    case ErrorCode::IoError:
-    case ErrorCode::StaleHandle:
-        return true;
-    default:
-        return false;
-    }
+    return bake_validity::IsPassingFailure(error);
 }
 
 void IgnisValidityProvider::Update(uint32 reads, uint32 checks) noexcept {
@@ -283,31 +273,9 @@ bool IgnisValidityProvider::Read(AssetState& state) noexcept {
 }
 
 Result<void> IgnisValidityProvider::ReadValue(AssetState& state) noexcept {
-    using namespace ignis_validity_provider;
-    if (const EditorPackageInfo* info = packages_.Find(state.id)) {
-        return ReadPackage(state, info->package);
-    }
-
-    Array<AssetId> before(detail::IgnisAllocator());
-    if (auto listed = detail::ListOpenPackages(packages_, before); !listed) {
-        return listed;
-    }
-
-    auto opened = packages_.Open(state.id);
-    if (!opened) {
-        return Result<void>::Failure(opened.Error());
-    }
-
-    auto read = ReadPackage(state, opened.Value());
-    // 닫지 못해도 읽은 값은 맞다. 남은 패키지는 열린 채로 있을 뿐이다.
-    if (auto closed = packages_.CloseTemporary(before.View()); !closed) {
-        Log::Warning(LogIgnisValidity,
-                     "A package opened for the lighting validity check could not be closed: "
-                     "{Error}; it stays open",
-                     ErrorCodeName(closed.Error()));
-    }
-
-    return read;
+    return detail::ReadPackage(packages_, state.id, [&](ObjectHandle package) noexcept {
+        return ReadPackage(state, package);
+    });
 }
 
 Result<void> IgnisValidityProvider::ReadPackage(AssetState& state, ObjectHandle package) noexcept {

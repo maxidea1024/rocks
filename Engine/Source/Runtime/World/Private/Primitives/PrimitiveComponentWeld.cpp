@@ -282,7 +282,7 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
                 child.weldRoot_ = {};
                 child.weldBody_ = {};
                 if (!child.WeldInto(root, rootBody, rootWorld)) {
-                    child.MarkWeldChanged(); // 합친 것이 풀린 채로 남는다
+                    child.MarkRelinked(); // 합친 것이 풀린 채로 남는다
                 }
             }
         };
@@ -299,7 +299,7 @@ bool PrimitiveComponent::WeldInto(ObjectHandle root, PhysicsBodyHandle rootBody,
         SetWeldAuthority(WeldAuthority::Local);
     }
 
-    MarkWeldChanged();
+    MarkRelinked();
     return true;
 }
 
@@ -377,7 +377,7 @@ void PrimitiveComponent::UnWeldInternal(bool recreateBody) noexcept {
 
     weldRoot_ = {};
     weldBody_ = {};
-    MarkWeldChanged();
+    MarkRelinked();
     // 자기 body를 다시 만든다(UE InitBody — 상태 파괴·파괴 대기·World 정리 중이 아니면).
     if (recreateBody) {
         EnsureOwnBody(); // 기다리던 자손은 아래에서 다시 본다

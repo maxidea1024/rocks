@@ -149,7 +149,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |
 | `IGN038` 하늘의 구름 일부를 뺌 | Warning | detail 1 구름 머티리얼의 도메인이 Volume이 아님(구름 없음), 2 불투명 장면이 구름에 만드는 그림자를 넣지 않음(14.13.8절) |
-| `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level(detail로 구분 — 14.16.1절). IG7e가 낸다 |
+| `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level, 다른 곳에서 굽는 Level, 정적 조명을 끈 프로젝트, 굽던 Level이 모두 없어짐(detail로 구분 — `BakeRefusal`, 14.16.1·14.20.9절) |
 | `IGN040` 게시 실패 | Error·Warning | Error: Level 하나를 저장하지 못함(asset = Level, detail = 오류 코드). Warning: 저장했지만 옛 텍스처를 지우지 못함(asset = 자료, values 0 = 남은 수 — 14.16.2절) |
 | `IGN041` 스트리밍 셀을 알아내지 못함 | Warning | 레벨을 셀로 나누지 못해 셀들이 라이트맵 텍스처를 나눠 쓴다(asset = 주 Level, detail = 오류 코드 — 14.17.3절). 결과의 값은 맞다. 원인은 로그에 있다 |
 | `IGN042` 볼륨의 셀을 키움 | Warning | 색인이나 거친 벽돌이 상한을 넘어 셀 크기를 두 배씩 키움. 까닭, 설정한 크기, 쓴 크기(14.18.3절) |

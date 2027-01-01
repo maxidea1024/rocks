@@ -6,6 +6,7 @@
 #include <NetBase/NetStatBlock.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <Object/NetContainers.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 원소 단위 컨테이너의 상태와 delta 시험이다(Docs/Design/GameNetworking 6.16절).
@@ -161,6 +162,36 @@ TEST(NetKeyedValue_ContainersRoundTrip) {
         CHECK(received.IdAt(0) == 2 && received.IdAt(2) == 4);
         CHECK(sent.TryModify(0, [](int32& value) noexcept { value = 40; }));
         CHECK(rig.Send(&sent, &received) && received[2] == 40);
+    }
+}
+
+// 다른 라이브러리가 반올림을 바꿔 놓은 쪽도 원소를 그대로 받는다.
+TEST(NetKeyedValue_IgnoresTheFloatingPointSettings) {
+    SystemAllocator system;
+    using Map = NetMap<int32, Vec3d>;
+    const FieldNetMeta scale{.quantize = NetQuantizeMode::Scale, .maxCount = 8};
+    const NetValueShape parts[] = {IntPart,
+                                   {.kind = ValueKind::Struct, .math = NetMathType::Vec3d}};
+    FieldRig rig(KeyedShape<Map>(ValueKind::Map, parts, &scale));
+    REQUIRE(rig.schema);
+    REQUIRE(rig.schema->FieldNode(0).form == NetValueForm::KeyedMap);
+    StateCell server(*rig.schema);
+    Map map(system);
+    REQUIRE(map.InsertOrAssign(1, Vec3d(1.0e-39, 1.0e-39, 3.0e-39)));
+    CHECK(Quantize(rig, &map, server, 1));
+    REQUIRE(map.InsertOrAssign(2, Vec3d(2.0e-39, 5.0e-39, 1.0)));
+    CHECK(Quantize(rig, &map, server, 2));
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    for (const uint64 change :
+         {platform::detail::FlushToZeroBit(), platform::detail::RoundTowardZeroBits()}) {
+        StateCell client(*rig.schema);
+        platform::detail::WriteFloatingPointControl(usual | change);
+        const Sent whole = SendSince(rig, server, client, 0);
+        const Sent since = SendSince(rig, server, client, 1);
+        platform::detail::WriteFloatingPointControl(usual);
+        CHECK(whole.read && whole.changed);
+        CHECK(since.read && since.delta && !since.changed);
+        CHECK(rig.schema->IsSame(0, server.View(), client.View()));
     }
 }
 

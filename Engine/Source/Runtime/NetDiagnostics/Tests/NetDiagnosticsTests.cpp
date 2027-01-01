@@ -23,7 +23,7 @@ struct Quiet final : public NetConnectionClient {
         return NetFrameOutcome::Rejected;
     }
 
-    bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter&, uint32) noexcept override {
         return false;
     }
 };

@@ -12,7 +12,8 @@ BakeExtractResult::BakeExtractResult() noexcept
       levelFingerprints(detail::IgnisAllocator()), bakedObjects(detail::IgnisAllocator()),
       allocationObjects(detail::IgnisAllocator()), allocationGroups(detail::IgnisAllocator()),
       bakedLevels(detail::IgnisAllocator()), bakedLevelInstances(detail::IgnisAllocator()),
-      publishLevels(detail::IgnisAllocator()), levels(detail::IgnisAllocator()) {
+      publishLevels(detail::IgnisAllocator()), levels(detail::IgnisAllocator()),
+      lightmapMeshes(detail::IgnisAllocator()) {
 }
 
 } // namespace rocks

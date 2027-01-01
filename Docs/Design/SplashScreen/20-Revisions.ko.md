@@ -16,3 +16,4 @@
 - 개정 9(2026-11-27): 진행 보고 PG5(렌더 세션) — Sandbox가 창 렌더 경로에서 `Shaders` 단계에 들어가고 엔진 셰이더 준비를 단계 계수로 보고한다(8.1절·8.3절 PG5 연결).
 - 개정 11(2026-12-18): 사용자 요구 "셰이더 남은 개수 문구도" — 소스 문구에 구간 계수 남은 수를 붙임(7.2절 3·4, UE "Compiling Shaders (N)"), Sandbox Shaders 단계 "Loading shaders (N)"(7.2a절), 시험 8c. ProgressReporting 개정 9(스냅샷 `stepDone`·`stepTotal`)가 선행이다.
 - 개정 12(2026-12-18): 사용자 보고 "스플래시가 5–7%에서 한참 멈춰 보인다". Strata Shaders 단계가 셰이더 타입 등록만 덮고 실제 컴파일(셸의 렌더 lane 시작)은 FirstFrame 안에 있었다. 단계 순서를 HostServices → Content → Shaders → FirstFrame으로 바꾸고, 셸이 `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders·lane 시작 뒤 FirstFrame을 알리며, 호스트가 셰이더 준비 진행을 단계 계수("Loading shaders (N)")에 잇는다(7.2a절). 7.2a절 끝의 "완료 수는 후속" 문장을 개정 11에 맞춰 정정했다.
+- 개정 13(2026-12-31): 사용자 보고 "처음 실행하면 단추 바탕만 나오고 0.5초쯤 글자가 안 보이며 멈춘 듯하다". Sandbox가 첫 프레임이 아니라 첫 화면의 준비(컴포넌트·장면·UI가 읽는 것이 없는 프레임이 이어지고 그 첫 프레임이 GPU에서 끝남)를 보고 주 창으로 넘긴다. 상한은 10초다(9.4절).

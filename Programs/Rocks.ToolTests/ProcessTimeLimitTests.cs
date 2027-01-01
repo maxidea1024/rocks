@@ -67,6 +67,15 @@ internal static class ProcessTimeLimitTests
             Verify.That(message.Contains(measured ? "(it used no CPU time and no I/O for 1 s)" : "(it exceeded its time limit of 0.001 s)", StringComparison.Ordinal), message);
             Verify.Equal(measured ? 1 : 0, extended, "The extension must be announced once");
         });
+        suite.Add("ProcessTimeLimit.ExpiredDeadlineNamesTheWork", async () =>
+        {
+            string message = await StopAsync(SelfProcess.Command(["child", "--hang"], options.Root) with
+            {
+                Timeout = TimeSpan.FromMilliseconds(500),
+                Purpose = "asking for a value"
+            });
+            Verify.Contains(" while asking for a value (0.5 s)", message, "what the process was doing and its limit");
+        });
         if (OperatingSystem.IsWindows())
         {
             // 띄운 프로세스는 기다리기만 하고 손자가 계산한다. 자손을 세지 않으면 이 CPU 시간에 닿지 못하고 멈춘 것으로 끊긴다.
@@ -105,11 +114,14 @@ internal static class ProcessTimeLimitTests
         return null;
     }
 
-    private static async Task<string> StopAsync(Options options, string child, ProcessTimeLimit limit)
+    private static Task<string> StopAsync(Options options, string child, ProcessTimeLimit limit) =>
+        StopAsync(SelfProcess.Command(["child", child], options.Root) with { TimeLimit = limit });
+
+    private static async Task<string> StopAsync(ProcessSpec spec)
     {
         try
         {
-            await ProcessRunner.RunAsync(SelfProcess.Command(["child", child], options.Root) with { TimeLimit = limit });
+            await ProcessRunner.RunAsync(spec);
         }
         catch (TimeoutException error)
         {

@@ -91,8 +91,10 @@ public:
     // 없으면 더한다. 표가 찼거나 메모리가 없으면 0이다.
     uint32 FindOrAdd(const NetToken& token) noexcept;
 
-    bool Contains(const NetToken& token) const noexcept {
-        return numbers_.Contains(token);
+    // 없으면 0이다.
+    uint32 Find(const NetToken& token) const noexcept {
+        const uint32* number = numbers_.Find(token);
+        return number != nullptr ? *number : 0;
     }
 
     uint32 Count() const noexcept {

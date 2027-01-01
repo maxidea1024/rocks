@@ -18,6 +18,7 @@ struct VoxelBricks {
 };
 
 // 섹션이 다른 voxel은 다른 brick에 든다. 오류: 할당 실패.
-Result<void> BuildVoxelBricks(Span<const Voxel> voxels, VoxelBricks& out) noexcept;
+ROCKS_POLYTEBUILD_API Result<void> BuildVoxelBricks(Span<const Voxel> voxels,
+                                                    VoxelBricks& out) noexcept;
 
 } // namespace rocks::polyte_build

@@ -17,6 +17,7 @@ constexpr uint32 DefaultMsdfHigh = 56;
 constexpr int32 BelowLowLevel = -3;
 constexpr int32 AboveHighLevel = 9;
 constexpr uint8 UnknownRasterMode = 0xFF;
+constexpr uint32 FixedPpem = 48;
 
 text::FontDistanceFieldSettings EnabledSettings() noexcept {
     text::FontDistanceFieldSettings settings;
@@ -30,6 +31,13 @@ text::FontRasterPolicy Policy(text::FontRasterMode mode,
     policy.mode = mode;
     policy.level = level;
     return policy;
+}
+
+text::FontDistanceFieldSettings FixedSettings(text::FontRasterMode mode, uint32 ppem) noexcept {
+    text::FontDistanceFieldSettings settings;
+    settings.isFixed = true;
+    settings.fixedRaster = {mode, ppem};
+    return settings;
 }
 
 } // namespace
@@ -84,6 +92,56 @@ TEST(TextLayout_FontFaceRasterAppliesModeOverrides) {
     settings.overrideModes = false;
     CHECK(text::ResolveFontFaceRaster(settings, Policy(text::FontRasterMode::Sdf)).mode ==
           text::FontRasterMode::Sdf);
+}
+
+// 고정한 방식은 기기 정책, face의 켬·끔, 재정의 표보다 앞선다(글꼴 설계 17.9절).
+TEST(TextLayout_FontFaceRasterCanBeFixed) {
+    const text::FontFaceRaster expected{text::FontRasterMode::Sdf, FixedPpem};
+    text::FontDistanceFieldSettings settings = FixedSettings(text::FontRasterMode::Sdf, FixedPpem);
+    CHECK(text::ResolveFontFaceRaster(settings, {}) == expected);
+    CHECK(text::ResolveFontFaceRaster(settings, Policy(text::FontRasterMode::Msdf)) == expected);
+    text::FontRasterPolicy disabled = Policy(text::FontRasterMode::Msdf);
+    disabled.enabled = false;
+    CHECK(text::ResolveFontFaceRaster(settings, disabled) == expected);
+
+    settings.enabled = true;
+    settings.overrideModes = true;
+    settings.modeOverride.sdf = text::FontRasterMode::Bitmap;
+    CHECK(text::ResolveFontFaceRaster(settings, Policy(text::FontRasterMode::Sdf)) == expected);
+
+    // 켜진 face를 비트맵으로 고정한다.
+    text::FontDistanceFieldSettings bitmap = EnabledSettings();
+    bitmap.isFixed = true;
+    CHECK((text::ResolveFontFaceRaster(bitmap, Policy(text::FontRasterMode::Msdf)) ==
+           text::FontFaceRaster{}));
+
+    // 고정하지 않았으면 fixedRaster는 듣지 않는다.
+    settings = EnabledSettings();
+    settings.fixedRaster = expected;
+    CHECK((text::ResolveFontFaceRaster(settings, {}) == text::FontFaceRaster{}));
+}
+
+TEST(TextLayout_FixedFontRasterIsValidatedAndCompared) {
+    const auto valid = [](text::FontRasterMode mode, uint32 ppem) noexcept {
+        return text::IsValidFontDistanceFieldSettings(FixedSettings(mode, ppem));
+    };
+    CHECK(valid(text::FontRasterMode::Bitmap, 0));
+    CHECK(!valid(text::FontRasterMode::Bitmap, FixedPpem));
+    CHECK(valid(text::FontRasterMode::Msdf, text::MinFontDistanceFieldPpem));
+    CHECK(valid(text::FontRasterMode::Msdf, text::MaxFontDistanceFieldPpem));
+    CHECK(!valid(text::FontRasterMode::Msdf, text::MinFontDistanceFieldPpem - 1));
+    CHECK(!valid(text::FontRasterMode::Msdf, text::MaxFontDistanceFieldPpem + 1));
+    CHECK(!valid(static_cast<text::FontRasterMode>(UnknownRasterMode), FixedPpem));
+
+    // 잘못된 고정 값은 비트맵이다.
+    CHECK((text::ResolveFontFaceRaster(FixedSettings(text::FontRasterMode::Sdf, 1), {}) ==
+           text::FontFaceRaster{}));
+
+    // ppem이 같은 근사와 SDF도 다른 설정이다. 같으면 두 face가 글리프를 나눠 쓴다.
+    CHECK(!(FixedSettings(text::FontRasterMode::Sdf, FixedPpem) ==
+            FixedSettings(text::FontRasterMode::SdfApproximation, FixedPpem)));
+    CHECK(!(FixedSettings(text::FontRasterMode::Sdf, FixedPpem) ==
+            FixedSettings(text::FontRasterMode::Sdf, FixedPpem + 1)));
 }
 
 TEST(TextLayout_FontDistanceFieldSettingsValidation) {

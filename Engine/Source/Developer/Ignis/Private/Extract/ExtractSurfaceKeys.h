@@ -18,12 +18,6 @@ struct BakeSurfacePlan;
 
 } // namespace rocks::bake_surface
 
-namespace rocks::bake_texture {
-
-struct BakeTextureSource;
-
-} // namespace rocks::bake_texture
-
 namespace rocks::bake_extract {
 
 struct ExtractState;
@@ -40,7 +34,8 @@ struct MaterialRecord;
 //   auto key = keys.MaterialKey(combo, plan);          // 재질 공간
 //   auto other = keys.InstanceKey(combo, plan, input); // 인스턴스 공간
 //
-// 스레드: 게임 스레드에서 부른다(텍스처 설정을 반영 정보로 쓴다).
+// 스레드: 추출이 도는 스레드에서 부른다. 텍스처의 해시는 텍스처 검사가 미리 만들어 둔다
+// (ExtractState::materialTextureDigests).
 class SurfaceKeys {
 public:
     explicit SurfaceKeys(ExtractState& state) noexcept;
@@ -49,7 +44,7 @@ public:
     Result<void> Initialize() noexcept;
 
     // combo는 평가할 수 있는(값과 상수 블록이 있는) ExtractState::materials 번호다. 오류: 할당
-    // 실패, 텍스처 설정의 반영 정보를 읽지 못함.
+    // 실패.
     Result<ContentHash> MaterialKey(uint32 combo,
                                     const bake_surface::BakeSurfacePlan& plan) noexcept;
     Result<ContentHash> InstanceKey(uint32 combo, const bake_surface::BakeSurfacePlan& plan,
@@ -73,17 +68,13 @@ public:
 private:
     Result<ContentHash> ComboDigest(uint32 combo) noexcept;
     Result<ContentHash> RecordDigest(const MaterialRecord& record) noexcept;
-    Result<ContentHash> TextureDigest(uint32 source) noexcept;
     Result<void> WriteTextures(NuggetKeyWriter& writer, const MaterialRecord& record) noexcept;
-    Result<void> WriteTextureBuild(NuggetKeyWriter& writer,
-                                   const bake_texture::BakeTextureSource& source) noexcept;
     Result<void> WriteHead(NuggetKeyWriter& writer, uint32 combo,
                            const bake_surface::BakeSurfacePlan& plan) noexcept;
 
     ExtractState& state_;
-    // ExtractState::materials·materialTextures 번호마다의 해시다(아직 계산하지 않았으면 빈다).
+    // ExtractState::materials 번호마다의 해시다(아직 계산하지 않았으면 빈다).
     Array<Optional<ContentHash>> combos_;
-    Array<Optional<ContentHash>> textures_;
     // (메시 번호 << 32 | LOD)마다의 빌드 자료 해시다.
     HashMap<uint64, ContentHash> meshes_;
 };

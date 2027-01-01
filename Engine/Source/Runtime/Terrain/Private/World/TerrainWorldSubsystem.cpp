@@ -94,7 +94,7 @@ WorldSubsystemType TerrainWorldSubsystem::Type() noexcept {
 }
 
 Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
-    if (auto started = grass_.Initialize(); !started) {
+    if (auto started = grass_.Initialize(world); !started) {
         return started;
     }
 

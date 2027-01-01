@@ -208,8 +208,12 @@ public:
         return NetFrameOutcome::Rejected;
     }
 
-    virtual bool WriteFrames(NetSessionPlayer&, NetPacketWriter&) noexcept {
+    virtual bool WriteFrames(NetSessionPlayer&, NetPacketWriter&, uint32 /*worker*/) noexcept {
         return false;
+    }
+
+    // NetConnectionClient::OnFramesWritten과 같다. 접속자가 없어도 불린다.
+    virtual void OnFramesWritten() noexcept {
     }
 
     // NetConnectionClient::WantsWholePacket과 같다.
@@ -334,7 +338,9 @@ public:
 private:
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
+    void OnFramesWritten() noexcept override;
     bool WantsWholePacket(NetConnection& connection) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;

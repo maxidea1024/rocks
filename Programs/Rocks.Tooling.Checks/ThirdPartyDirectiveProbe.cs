@@ -132,7 +132,8 @@ public static class ThirdPartyDirectiveProbe
                 continue;
             }
 
-            string[] lines = Encoding.UTF8.GetString(File.ReadAllBytes(file)).Split('\n');
+            // Latin-1은 byte를 그대로 되돌린다. UTF-8로 읽으면 UTF-8이 아닌 파일(#embed가 읽는 이진 데이터 등)의 내용이 바뀐다.
+            string[] lines = Encoding.Latin1.GetString(File.ReadAllBytes(file)).Split('\n');
             for (int index = 0; index < lines.Length; ++index)
             {
                 int start = index;
@@ -142,7 +143,7 @@ public static class ThirdPartyDirectiveProbe
                     logical = logical[..^1] + lines[++index];
                 }
 
-                if (!DiagnosticDirective.IsMatch(logical.TrimStart('﻿')))
+                if (!DiagnosticDirective.IsMatch(logical.TrimStart('\u00EF', '\u00BB', '\u00BF')))
                 {
                     continue;
                 }
@@ -155,7 +156,7 @@ public static class ThirdPartyDirectiveProbe
                 ++stripped;
             }
 
-            File.WriteAllBytes(target, Encoding.UTF8.GetBytes(string.Join('\n', lines)));
+            File.WriteAllBytes(target, Encoding.Latin1.GetBytes(string.Join('\n', lines)));
         }
 
         return stripped;

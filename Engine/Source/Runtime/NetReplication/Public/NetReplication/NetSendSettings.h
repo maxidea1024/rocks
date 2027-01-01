@@ -16,6 +16,9 @@ struct NetSendSettings {
     double rpcBoost = 2.0;
     // 이보다 오래 기다린 객체의 점수는 제곱으로 오른다. 1 이상이다.
     uint32 starvePasses = 30;
+
+    friend constexpr bool operator==(const NetSendSettings&,
+                                     const NetSendSettings&) noexcept = default;
 };
 
 } // namespace rocks::net

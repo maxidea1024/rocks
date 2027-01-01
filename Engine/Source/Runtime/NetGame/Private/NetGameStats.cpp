@@ -48,6 +48,50 @@ constinit NetStat StatTickStageMs[NetStageCount] = {
     {"net.tick.stage.send.finish.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
      NetStatUnit::Milliseconds, "Removing closed connections and publishing statistics"},
 };
+constinit NetStat StatTickCaptureWorkMs{
+    "net.tick.stage.send.capture.work_ms",
+    NetStatKind::Histogram,
+    NetStatScope::Host,
+    NetStatDetailed,
+    NetStatUnit::Milliseconds,
+    "Time all threads together took to quantize changed values"};
+constinit NetStat StatTickJudgeWorkMs{"net.tick.stage.send.judge.work_ms",
+                                      NetStatKind::Histogram,
+                                      NetStatScope::Host,
+                                      NetStatDetailed,
+                                      NetStatUnit::Milliseconds,
+                                      "Time all threads together took to judge the connections"};
+constinit NetStat StatTickPrepareWorkMs{
+    "net.tick.stage.send.prepare.work_ms",
+    NetStatKind::Histogram,
+    NetStatScope::Host,
+    NetStatDetailed,
+    NetStatUnit::Milliseconds,
+    "Time all threads together took to read the places of moved actors"};
+constinit NetStat StatTickApplyWorkMs{
+    "net.tick.stage.send.apply.work_ms",
+    NetStatKind::Histogram,
+    NetStatScope::Host,
+    NetStatDetailed,
+    NetStatUnit::Milliseconds,
+    "Time all threads together took to queue changed objects for the connections"};
+constinit NetStat StatTickWriteWorkMs{"net.tick.stage.send.write.work_ms",
+                                      NetStatKind::Histogram,
+                                      NetStatScope::Host,
+                                      NetStatDetailed,
+                                      NetStatUnit::Milliseconds,
+                                      "Time all threads together took to write the packets"};
+constinit NetStat StatTickWorkers{
+    "net.tick.stage.workers", NetStatKind::Histogram,
+    NetStatScope::Host,       NetStatDetailed,
+    NetStatUnit::Count,       "Most threads that worked on the sending of a tick at once"};
+constinit NetStat StatTickRepaired{
+    "net.tick.stage.repaired",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Times a job ran on a thread whose floating point settings had been changed"};
 constinit NetStat StatTickWriteLongestMs{"net.tick.stage.send.write.longest_ms",
                                          NetStatKind::Histogram,
                                          NetStatScope::Host,
@@ -62,9 +106,12 @@ constinit NetStat StatMemTotalBytes{
     "net.mem.total_bytes", NetStatKind::Gauge, NetStatScope::Host,
     NetStatDetailed,       NetStatUnit::Bytes, "Memory held by all networking of the process"};
 constinit NetStat StatMemStoreBytes{
-    "net.mem.store_bytes", NetStatKind::Gauge,
-    NetStatScope::Host,    NetStatDetailed,
-    NetStatUnit::Bytes,    "Memory of the quantized states of replicated objects"};
+    "net.mem.store_bytes",
+    NetStatKind::Gauge,
+    NetStatScope::Host,
+    NetStatDetailed,
+    NetStatUnit::Bytes,
+    "Memory of the quantized states of replicated objects and of the lists that read them"};
 constinit NetStat StatMemConnectionBytes{
     "net.mem.connection_bytes", NetStatKind::Gauge,
     NetStatScope::Host,         NetStatDetailed,
@@ -213,7 +260,10 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
         &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
         &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
-        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes};
+        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
+        &StatTickJudgeWorkMs,     &StatTickWriteWorkMs,      &StatTickWorkers,
+        &StatTickCaptureWorkMs,   &StatTickRepaired,         &StatTickApplyWorkMs,
+        &StatTickPrepareWorkMs};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

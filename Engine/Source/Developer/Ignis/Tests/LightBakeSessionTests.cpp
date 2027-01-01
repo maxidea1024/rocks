@@ -457,6 +457,7 @@ TEST(LightBakeSession_ReportsWorkerFailure) {
     CHECK(scene.PumpUntil(session, LightBakeState::Finished));
     CHECK(session.Outcome().result == LightBakeResult::ComputeFailed);
     CHECK(session.Outcome().error == ErrorCode::None);
+    CHECK((session.Outcome().extractNanoseconds > 0 && session.Outcome().bakeNanoseconds > 0));
     CHECK(HasDiagnostic(session.Outcome(), IgnisDiagnosticCode::WorkerFailed,
                         static_cast<uint64>(ignis::BakeWorkerFailure::Exited)));
     CHECK(scene.IntermediateCount() == 1);

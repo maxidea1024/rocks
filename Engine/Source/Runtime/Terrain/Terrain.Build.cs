@@ -12,7 +12,8 @@ using Rocks.Build.Rules;
 // TerrainRegion) and the component (TerrainComponent) with its registration rules. Stage TN11a adds the grass type asset (TerrainGrassType) and stage TN11b
 // the grass map of a component (TerrainGrassMap) with the placement of its instances (TerrainGrassPlacement). Stage TN11c
 // adds the grass of a World (TerrainGrassSystem): what the last views see is placed on worker threads and shown by transient grass actors
-// (TerrainGrassActor, GrassInstancedStaticMeshComponent). Stage TN10a1 adds the editor only splines
+// (TerrainGrassActor, GrassInstancedStaticMeshComponent). Stage TN11g2 plants the grass around a place the camera is about to
+// move to (TerrainGrassHold). Stage TN10a1 adds the editor only splines
 // (TerrainSplinesComponent, its points and segments, and the World independent curve math in TerrainSplineGeometry). Generated headers
 // are <Terrain/*.generated.h>, module registration is rocks::RegisterTerrainTypes, and the identity spec is Terrain.rocksids.json.
 public sealed class Terrain : EngineModuleRules

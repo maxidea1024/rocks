@@ -33,6 +33,7 @@
 #include <WorldIntegration/Rendering/MeshPrepareRequest.h>
 #include <WorldIntegration/Rendering/ParticleMaterialState.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
+#include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <WorldIntegration/Rendering/ReadbackRequestQueue.h>
 #include <WorldIntegration/Rendering/SceneSurfaceMaterialTrace.h>
@@ -49,6 +50,7 @@
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PolyteOverrideSections.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderMaterialHold.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
@@ -215,6 +217,23 @@ public:
         return renderTargets_;
     }
 
+    // 곧 쓸 머티리얼을 미리 올려 쥔다(Docs/Design/MaterialHold). 에셋과 이 World의 런타임
+    // 머티리얼을 받는다. 준비는 다음 프레임부터 시작하고, 핸들의 State가 어디까지 갔는지를 준다.
+    // 읽기 실패도 여기가 아니라 State가 알린다. 같은 머티리얼을 여러 번 쥐면 핸들마다 따로 센다.
+    //
+    // 쥔 동안 그 머티리얼의 텍스처는 모든 mip이 메모리에 남고, 놓은 뒤에도 최대 120프레임 남는다.
+    // 큰 텍스처를 쓰는 머티리얼을 오래 쥐면 다른 텍스처의 스트리밍 예산이 준다. 런타임 머티리얼은
+    // 값을 모두 정한 뒤에 쥐는 것이 좋다.
+    //
+    // 오류: null이면 InvalidArgument, 이 World의 것이 아닌 런타임 머티리얼이면 NotFound, World가
+    // 끝났으면 ShuttingDown, 할당 실패. 게임 스레드에서만 부른다.
+    //
+    // 사용 예(컷 3초 전):
+    //   auto held = scene->HoldMaterial(valleyClouds);
+    //   if (!held) { return held.Error(); }
+    //   valleyCloudsHold_ = Move(held.Value());     // 사라지거나 Reset하면 놓는다
+    Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexcept;
+
     // 이 World의 가상 텍스처 볼륨을 렌더러로 보내는 곳이다(Docs/Design/VirtualTexture 5.3절).
     const VirtualTextureVolumeSender& VirtualTextureVolumes() const noexcept {
         return virtualTextureVolumes_;
@@ -298,6 +317,13 @@ public:
     // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
     // 무동작이다.
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
+    // 프리미티브를 지금 그릴 수 있는가다. 마지막으로 만들고 Commit한 프레임까지의 답이므로 막 넣은
+    // 것은 Waiting이다. 화면에 들어오는지(컬링)와 렌더러의 인스턴스 한도는 보지 않는다. 메시와
+    // 머티리얼을 모두 찾아보므로 프레임마다 모든 물체에 부르지 않는다.
+    // 실행 중 만든 메시(MeshComponent::RuntimeMesh)는 받아들여지면 Drawn이다. 장치가 그 버퍼를
+    // 만들지 못한 것은 여기서 알 수 없고 업로드 작업이 오류를 남긴다. 입자 행도 받아들여지면
+    // Drawn이고, 묶음의 머티리얼은 ParticleMaterialOf로 묻는다.
+    RenderPrimitiveReadiness PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept;
 
     // --- 입자 행(Docs/Design/Renderer 23.7절, Docs/Design/Plume 10.18.3절) ---
     // 입자 물체 하나(RenderInstanceKind::Particles)를 장면에 넣는다. 메시·머티리얼을 기다리지 않아
@@ -660,7 +686,7 @@ public:
     bool DeliverSurfaceMaterialTrace(uint32 request, ErrorCode error,
                                      Span<const uint8> pixel) noexcept;
     // 장치를 잃었다. 끝나지 않은 grass map 요청을 NotReady로, 표면 물리 재질과 render target 그리기
-    // 요청을 Destroyed로 끝낸다.
+    // 요청을 Destroyed로 끝낸다. 미리 쥔 머티리얼은 다른 연결이 붙을 때까지 Failed다.
     void LoseDevice() noexcept;
     // lane이 통지를 잃었다. 보낸 grass map, 표면 물리 재질, render target 그리기 요청을 끝낸다.
     void NoteNoticesLost() noexcept;
@@ -916,6 +942,8 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // 마지막 준비가 실패한 까닭이다. Pending일 때만 본다. 다음 준비가 지우고 다시 적는다.
+        ErrorCode prepareError = ErrorCode::None;
         // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
         TextureUserRecord textures;
         // textures를 적을 때의 간접 메시(RevisionOf)다. 뒤는 렌더러가 갖고 있는 것이 앞과 다를 때만
@@ -948,6 +976,8 @@ private:
         bool instanceLodsWhole = false;
         // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
         bool instanceLodsStale = false;
+        // 목록을 만들거나 준비하지 못한 까닭이다. 다음 프레임에 다시 해서 되면 없어진다.
+        ErrorCode instanceLodsError = ErrorCode::None;
         // 간접 조명이 표면을 읽을 때 그릴 LOD(EngineRuntime 30.9.7절 ML5d)다. 위와 같이 쓰려는 것과
         // 렌더러가 갖고 있는 것이고 LOD는 하나다.
         uint32 indirectMesh = InstanceLodLists::None;
@@ -1185,6 +1215,13 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // PrimitiveReadiness의 판정에서 앞 모습(predecessor)을 뺀 것이다.
+    RenderPrimitiveReadiness JudgePrimitive(const Primitive& primitive) const noexcept;
+    // 그리고 있는 프리미티브의 답에 Polyte 대체 머티리얼의 상태를 더한다.
+    void JudgePolyteOverrides(const Primitive& primitive,
+                              RenderPrimitiveReadiness& out) const noexcept;
+    // 렌더러가 고를 LOD 가운데 아직 준비하거나 보낼 것이 있는가다.
+    bool AwaitsInstanceLods(const Primitive& primitive) const noexcept;
 
     // 입자 행의 머티리얼 칸이다. used면 연결 사용자를 잡았다(요청이 실패한 칸은 잡지 않고 failed).
     struct ParticleMaterialSlot {
@@ -1847,6 +1884,8 @@ private:
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
+    // 미리 쥔 머티리얼이다. 처음 쥘 때 만든다(HoldMaterial).
+    SharedPtr<detail::RenderMaterialHoldList> materialHolds_;
     RenderSceneStaticLighting staticLighting_;
     // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
     RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;

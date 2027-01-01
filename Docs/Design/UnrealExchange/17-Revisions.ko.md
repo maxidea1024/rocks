@@ -112,3 +112,4 @@
 - 개정 112(2026-12-30): 머티리얼과 인스턴스의 `NaniteOverrideMaterial`을 `virtualizedGeometryOverride`로 옮긴다(8.7절 7번과 14번 UX4b2 6, Polyte 12장). 머티리얼은 UE처럼 `bEnableOverride`를 보지 않는다. `Flatten`의 멤버 행에 `Reference`와 `Ignore`를 쓸 수 있다(10.6절). 두 임포터의 버전 4.
 - 개정 113(2026-12-30): 물리 재질 마스크의 시험 목록에 층이나 UDIM 블록이 둘 이상인 그림의 거부를 더했다(19.7절). 동작은 그대로다.
 - 개정 114(2026-12-31): UE RenderTrace 플러그인의 `MaterialExpressionPhysicalMaterialOutput`을 옮긴다(8.7절 15번 — `Inputs`는 원소가 핀을 만드는 배열). 머티리얼 설정 `RenderTracePhysicalMaterialOutputs`는 노드의 사본이라 `Ignore`다(19.3절 2번). 시험 `UnrealExchange_RenderTraceMaterial*`.
+- 개정 115(2026-12-31): grass 종류의 `InstanceWorldPositionOffsetDisableDistance`를 `worldPositionOffsetDisableDistance`로 옮긴다(24.2절). 임포터의 버전 2.

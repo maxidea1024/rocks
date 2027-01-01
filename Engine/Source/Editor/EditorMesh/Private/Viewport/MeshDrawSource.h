@@ -38,6 +38,16 @@ struct MeshDrawPolyte {
     friend bool operator==(const MeshDrawPolyte&, const MeshDrawPolyte&) noexcept = default;
 };
 
+// 굽기가 그리는 LOD에 쓰는 라이트맵이다. 컴포넌트가 해상도를 바꾼 것은 모른다.
+struct MeshDrawLightmap {
+    // 라이트맵이 읽는 UV 채널이다.
+    uint32 channel = 0;
+    // 라이트맵의 한 변(texel)이다. 1–4096이다.
+    uint32 resolution = 0;
+
+    friend bool operator==(const MeshDrawLightmap&, const MeshDrawLightmap&) noexcept = default;
+};
+
 // 그리는 LOD의 크기와 메시 경계다.
 struct MeshDrawInfo {
     MeshDrawKey key{};
@@ -51,6 +61,8 @@ struct MeshDrawInfo {
     double boundsRadius = 0.0;
     // 있으면 위의 정점과 삼각형 수는 대체 메시의 것이다.
     Optional<MeshDrawPolyte> polyte{};
+    // 굽기가 받지 않는 해상도(0 이하, 4096 초과)면 없다.
+    Optional<MeshDrawLightmap> lightmap{};
 };
 
 // 충돌에 쓰는 삼각형이다(메시 공간 cm).
