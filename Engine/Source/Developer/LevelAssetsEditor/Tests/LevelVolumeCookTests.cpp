@@ -210,7 +210,7 @@ TEST(LevelVolumeCook_SharesCellsWithNavigation) {
         CheckWhole(cooked, sources);
         CHECK(FineCount(cooked) == FineBricks);
         usize withTiles = 0;
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             if (cell.navigationData.IsEmpty()) {
                 continue;
             }
@@ -343,7 +343,7 @@ TEST(LevelVolumeCook_KeepsVolumesWithoutIndirection) {
                 source, brick));
         }
 
-        CHECK(level.asset->streamingCells.Size() == 3);
+        CHECK(level.cells.Size() == 3);
     }
 }
 
@@ -373,7 +373,7 @@ TEST(LevelVolumeCook_RefusesDamagedIndirection) {
             CookedStreamingLevel level(scene, cook, 55);
             REQUIRE(level.asset != nullptr);
             CHECK(level.asset->lightingData.asset == FixedId(LightingId));
-            CHECK((level.asset->streamingCells.IsEmpty() && level.asset->lightingPart.IsEmpty() &&
+            CHECK((level.cells.IsEmpty() && level.asset->lightingPart.IsEmpty() &&
                    level.asset->lightingBulk.IsEmpty()));
         }
     }
@@ -398,14 +398,14 @@ TEST(LevelVolumeCook_ActorCellsMatchTheBake) {
     REQUIRE(split.asset != nullptr);
     usize found = 0;
     usize moved = 0;
-    const Array<StreamingCellRecord>& cells = split.asset->streamingCells;
+    const Array<StreamingCellRecord>& cells = split.cells;
     for (uint32 index = 0; index < cells.Size(); ++index) {
         CellBody body(scene.env.allocator);
         REQUIRE(split.Body(cells[index], body));
         for (const Guid& actor : body.actors) {
             const uint32* owner = owners.actors.Find(actor);
-            REQUIRE((owner != nullptr && *owner < plain.asset->streamingCells.Size()));
-            const StreamingCellRecord& expected = plain.asset->streamingCells[*owner];
+            REQUIRE((owner != nullptr && *owner < plain.cells.Size()));
+            const StreamingCellRecord& expected = plain.cells[*owner];
             CHECK((expected.grid == cells[index].grid && expected.x == cells[index].x &&
                    expected.y == cells[index].y && expected.z == cells[index].z &&
                    expected.hierarchyLevel == cells[index].hierarchyLevel &&

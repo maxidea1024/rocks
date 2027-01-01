@@ -852,7 +852,6 @@
     {symbol: "StateTreeScriptReference", name: "name", reason: "script class member that names the property reference the node uses (identifier shown as written in the script), not display text"},
     {symbol: "StateTreeScriptStateLink", name: "name", reason: "script class member that names the state link (identifier shown as written in the script), not display text"},
     {symbol: "StreamingActorDescriptor", name: "runtimeGrid", reason: "identifier (id or lookup key), not shown as text"},
-    {symbol: "StreamingCellRecord", name: "name", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "SubtitleEntry", name: "comment", reason: "author note shown only in the editor (UE FString Comment), not translated"},
     {symbol: "SubtitleUiSettings", name: "widget", reason: "path or URL, not translated"},
     {symbol: "SwitchProperties", name: "description", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

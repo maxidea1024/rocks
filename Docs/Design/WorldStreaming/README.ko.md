@@ -1,6 +1,6 @@
 # WorldStreaming
 
-기준일: 2027-01-01 · 개정 29 · 상태: **WS1–WS7 구현**, WS8 설계 중
+기준일: 2027-01-01 · 개정 30 · 상태: **WS1–WS7 구현**, WS8 설계 중, WS9 코드 작성(빌드 전)
 
 큰 월드를 공간 셀로 나눠, 셀을 플레이어 둘레에서만 읽고 편입하는 기능이다. UE World Partition의 런타임 스트리밍(셀·스트리밍 소스·data layer·항상 로드 Actor·쿠킹 때 셀 나누기)에 해당한다. 컴포넌트 카탈로그 CR22(World Partition)와 Sparks 연동 SE-W7(스트리밍 셀·data layer·셀 사이 SoftEntityId)이 이 문서다. Prefab PF9d(레벨 인스턴스를 바깥 셀에 굽기 — UE Partitioned)가 이것을 기다린다.
 
@@ -10,7 +10,7 @@
 | [2. 데이터](02-DataModel.ko.md) | 스트리밍 설정(WorldSettings), 격자, Actor 칸, WorldLayer 에셋, 저장 때 Actor 기술자 표, StreamingSource 데이터 모양 |
 | [3. 쿠킹](03-Cook.ko.md) | 묶음(cluster)·어긋남 규칙, 느슨한 계층 격자 배치, 층 조합별 셀, 항상 로드, 셀 표·셀 본문·셀 의존, 레벨 인스턴스 굽기(PF9d) |
 | [4. 런타임](04-Runtime.ko.md) | WorldStreaming Subsystem, 셀 상태, 프레임마다 판정(LevelStreaming 자리), 정렬·예산, 층 상태, 완료 질의·막고 기다리기, 서버, 종료 |
-| [5. 결정·단계](05-DecisionsStages.ko.md) | 결정 WSD1–, UE와 다른 점, 단계 WS1–WS8, 시험, 다른 문서 개정·요청, 개정 기록 |
+| [5. 결정·단계](05-DecisionsStages.ko.md) | 결정 WSD1–, UE와 다른 점, 단계 WS1–WS9, 시험, 다른 문서 개정·요청, 개정 기록 |
 
 ## 용어
 

@@ -307,7 +307,7 @@ public:
             }
         }
 
-        for (const StreamingCellRecord& cell : asset.streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             if (!cell.lightingVolume.IsEmpty() && !ReadCell(level, cell)) {
                 return false;
             }
