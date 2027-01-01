@@ -167,6 +167,21 @@ Vec2 Overlay::ComputeDesiredSize(float) const noexcept {
     return size;
 }
 
+Vec2 Overlay::MeasureForWidth(float width) noexcept {
+    Vec2 size{};
+    for (usize i = 0; i < ChildCount(); ++i) {
+        Element* child = ChildAt(i);
+        if (child->GetVisibility() != Visibility::Collapsed) {
+            const Vec2 wanted =
+                IsHostedPopupLayer(*child) ? child->SlotDesiredSize() : child->MeasureInSlot(width);
+            size.x = math::Max(size.x, wanted.x);
+            size.y = math::Max(size.y, wanted.y);
+        }
+    }
+
+    return size;
+}
+
 void Overlay::SyncPopupVisibility() noexcept {
     // 닫기가 다른 팝업(하위 메뉴)을 함께 닫을 수 있어 뒤에서부터 보고, 닫은 뒤 크기를 다시 읽는다.
     usize index = popups_.Size();

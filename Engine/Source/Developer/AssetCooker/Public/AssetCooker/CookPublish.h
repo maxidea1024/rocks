@@ -212,8 +212,9 @@ private:
     // 쿠킹 루트 아래 folder가 아직 없으면 루트도 동기화하게 기억한다(새 이름이 루트에 남게).
     Result<void> RememberNewFolder(StringView folder) noexcept;
     Result<void> Warn(AssetDiagnosticCode code, AssetId asset, ErrorCode error) noexcept;
-    Result<void> Refuse(AssetDiagnosticCode code, AssetId asset, AssetId related,
-                        ErrorCode error) noexcept;
+    // reported: 원인을 이미 Error 로그로 남겼다(22.11절).
+    Result<void> Refuse(AssetDiagnosticCode code, AssetId asset, AssetId related, ErrorCode error,
+                        bool reported = false) noexcept;
 
     Allocator* allocator_;
     CookPublishConfig config_;

@@ -6,13 +6,11 @@
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
-#include <MeshTools/StaticMeshBakeLods.h>
-#include <MeshTools/StaticMeshBakeShapeKey.h>
-#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Platform/Memory.h>
 
 // 조립 메시 쿠킹 시험이다(Docs/Design/Polyte 11.2절·11.7절·11.9절): 펼친 메시에서 나오는 자료(LOD,
-// bounds, 충돌, 거리장), 슬롯 대응, 중첩, 틀린 값, 너겟, 경고, 굽기.
+// bounds, 충돌, 거리장), 슬롯 대응, 중첩, 틀린 값, 너겟, 경고. 굽기는
+// StaticMeshBakeOccluderTests.cpp다.
 using namespace rocks;
 namespace static_mesh_cook_assembly_tests_file {
 
@@ -47,16 +45,6 @@ bool SamePackage(const CookOut& left, const CookOut& right) noexcept {
     const Span<const uint8> a = left.sink.Bytes();
     const Span<const uint8> b = right.sink.Bytes();
     return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size());
-}
-
-// 자기 삼각형을 정점의 x로 센 것이다: x가 split보다 큰 삼각형의 수.
-uint32 TrianglesBeyond(const StaticMeshBuildResult& mesh, float split) noexcept {
-    uint32 count = 0;
-    for (usize corner = 0; corner < mesh.indices.Size(); corner += 3) {
-        count += mesh.positions[mesh.indices[corner]].x > split ? 1 : 0;
-    }
-
-    return count;
 }
 
 } // namespace
@@ -337,26 +325,7 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     const float heights[] = {1.0f, 1.0f, 1.0f, 1.0f};
     REQUIRE(!part.IsNull() && scene.MakeHeightTexture(95, 2, 2, heights) &&
             scene.Attach(scene.mesh, part, At(100.0)));
-    const auto displace = [&](ObjectHandle target, int32 channel) noexcept {
-        return scene.EditMesh(target, [&](StaticMesh& value) noexcept {
-            value.virtualGeometry.enabled = true;
-            value.virtualGeometry.trimRelativeError = 0.02f;
-            value.virtualGeometry.displacementUvChannel = channel;
-            if (value.displacementMaps.IsEmpty() &&
-                !scene.editor->AddElement(scene.EditorAccess(), target, value.displacementMaps)) {
-                return false;
-            }
-
-            MeshDisplacementMap& map = value.displacementMaps[0];
-            map.magnitude = 5.0f;
-            map.center = 0.0f;
-            return scene.editor
-                ->SetElementReference(scene.EditorAccess(), target, value.displacementMaps, 0,
-                                      map.texture, scene.otherTexture)
-                .IsOk();
-        });
-    };
-    REQUIRE(displace(part, 0));
+    REQUIRE(scene.Displace(part, 0));
     StaticMeshCookProcessor processor;
     CookOut out(scene.allocator);
     Loaded loaded;
@@ -365,7 +334,7 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     CHECK(SpansX(mesh->renderData.box, -50.0, 100.0 + PartRadius + 5.0));
 
     // 바탕 메시도 자기 높이 맵으로 민다.
-    REQUIRE(displace(scene.mesh, 0));
+    REQUIRE(scene.Displace(scene.mesh, 0));
     CookOut both(scene.allocator);
     mesh = scene.CookRoot(processor, both, loaded);
     REQUIRE(mesh != nullptr);
@@ -373,7 +342,7 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     CHECK(Near(box.min.x, -55.0) && Near(box.max.x, 100.0 + PartRadius + 5.0));
     CHECK(Near(box.min.y, -55.0) && Near(box.max.z, 55.0));
 
-    REQUIRE(displace(part, 3));
+    REQUIRE(scene.Displace(part, 3));
     CookOut wrong(scene.allocator);
     CHECK(!scene.Cook(processor, wrong, nullptr, false, &scene.opener));
     CHECK(wrong.failure.code == AssetDiagnosticCode::InvalidSetting &&
@@ -836,68 +805,6 @@ TEST(StaticMeshCookAssembly_WarningsSurviveTheNugget) {
 
         CHECK(cooked.shape.attachmentCount == 1);
     }
-}
-
-// 굽기는 부품까지 펼친 메시로 빛을 가린다. 라이트맵 LOD는 바탕뿐이고 라이트맵 UV가 없다.
-TEST(StaticMeshCookAssembly_BakesWithTheParts) {
-    AssemblyScene scene;
-    REQUIRE(scene.ready && scene.MakeRoot(150));
-    const ObjectHandle part = scene.AddMesh(151, PartRadius);
-    REQUIRE(!part.IsNull());
-    const auto shapeKey = [&]() noexcept {
-        ContentHash key{};
-        CHECK(scene.Edit([&](StaticMesh& value) noexcept {
-            auto made =
-                ComputeStaticMeshBakeShapeKey(*scene.editor, scene.EditorAccess(), value, {});
-            if (made) {
-                key = made.Value();
-            }
-
-            return made.IsOk();
-        }));
-        return key;
-    };
-    const auto occluder = [&](StaticMeshBuildResult& out) noexcept {
-        CookOut diagnostics(scene.allocator);
-        CookContext context = scene.MakeContext(diagnostics, &scene.opener);
-        return BuildStaticMeshBakeOccluder(context, scene.mesh, out).IsOk();
-    };
-    StaticMeshBuildResult plain(scene.allocator);
-    REQUIRE(occluder(plain));
-    CHECK(plain.indices.Size() / 3 == RootTriangles && plain.texCoordChannels == 1);
-
-    const ContentHash alone = shapeKey();
-    REQUIRE(scene.Attach(scene.mesh, part, At(100.0)));
-    const ContentHash attached = shapeKey();
-    CHECK(attached != alone);
-    StaticMeshBuildResult whole(scene.allocator);
-    REQUIRE(occluder(whole));
-    CHECK(TrianglesBeyond(plain, 60.0f) == 0);
-    CHECK(TrianglesBeyond(whole, 60.0f) != 0 && TrianglesBeyond(whole, 60.0f) <= PartTriangles);
-    CHECK(Near(whole.bounds.boxMax.x, 110.0));
-
-    Array<StaticMeshBuildResult> lods(scene.allocator);
-    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
-        return BuildStaticMeshBakeLods(value, scene.sourceBulk, scene.names, {}, lods).IsOk();
-    }));
-    REQUIRE(lods.Size() == 1);
-    CHECK(lods[0].indices.Size() / 3 == RootTriangles && lods[0].texCoordChannels == 1);
-
-    REQUIRE(scene.EditMesh(part, [](StaticMesh& value) noexcept {
-        value.sourceLods[0].build.buildScale = Vec3d(2.0, 2.0, 2.0);
-        return true;
-    }));
-    CHECK(shapeKey() != attached);
-    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
-        value.assembly.attachments[0].transform.translation.y = 1.0;
-        return true;
-    }));
-    const ContentHash moved = shapeKey();
-    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
-        value.assembly.attachments[0].transform.translation.y = 2.0;
-        return true;
-    }));
-    CHECK(shapeKey() != moved);
 }
 
 } // namespace static_mesh_cook_assembly_tests_file

@@ -6,7 +6,7 @@ namespace Rocks.Tooling.Common;
 /// binary manifest(<c>ThirdParty.json</c>) 원문의 <c>hosts</c> 파일 항목에 <c>blake3</c> 칸을 넣는다(Docs/Design/ContentHash.ko.md 4.1.3절).
 /// <list type="bullet">
 /// <item>입력은 파일 SHA-256 → BLAKE3 대응이다. BLAKE3는 내용의 함수이므로 같은 SHA-256 항목은 모두 같은 값을 받는다.</item>
-/// <item><c>"hosts"</c> 키 뒤에서, 바로 앞 줄이 <c>"path"</c>·<c>"sdkPath"</c>인 <c>"sha256": "&lt;hex&gt;"</c> 줄(파일 항목)만 본다.
+/// <item><c>"hosts"</c> 키 뒤에서, 바로 앞 줄이 <c>"path"</c>·<c>"sdkPath"</c>·<c>"packagePath"</c>인 <c>"sha256": "&lt;hex&gt;"</c> 줄(파일 항목)만 본다.
 /// <c>build.source</c>·<c>dependencies</c>와 호스트 <c>archive</c>(앞 줄이 <c>"url"</c>)의 SHA-256은 건드리지 않는다.</item>
 /// <item>바로 다음 줄이 <c>"blake3"</c>면 값을 바꾸고, 아니면 같은 들여쓰기로 새 줄을 넣는다. 다른 줄은 byte 단위로 그대로다
 /// (JSON을 다시 쓰지 않는다 — <c>notes</c> 등의 표기를 지킨다).</item>
@@ -17,7 +17,7 @@ public static class ThirdPartyBlake3Record
 {
     private static readonly Regex Sha256Line = new("^(?<indent>[ \\t]*)\"sha256\": \"(?<hex>[0-9a-f]{64})\",?\\r?$", RegexOptions.CultureInvariant);
 
-    private static readonly Regex FileKeyLine = new("^[ \\t]*\"(path|sdkPath)\": \"", RegexOptions.CultureInvariant);
+    private static readonly Regex FileKeyLine = new("^[ \\t]*\"(path|sdkPath|packagePath)\": \"", RegexOptions.CultureInvariant);
 
     // 바꿀 기존 blake3 줄이다(공백 모양과 값 형식은 가리지 않는다 — 다시 읽기 검사가 결과를 확인한다).
     private static readonly Regex Blake3Line = new("^[ \\t]*\"blake3\"\\s*:", RegexOptions.CultureInvariant);

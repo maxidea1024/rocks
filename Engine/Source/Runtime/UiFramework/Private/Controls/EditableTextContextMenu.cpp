@@ -36,16 +36,25 @@ void EditableText::CopySelection(bool cut) noexcept {
 }
 
 void EditableText::PasteClipboard() noexcept {
-    if (readOnly_ || !platform_.readClipboardText) {
+    if (readOnly_) {
         return;
     }
 
     const usize begin = anchor_ < caret_ ? anchor_ : caret_;
     const usize end = anchor_ < caret_ ? caret_ : anchor_;
     String clipboard(allocator_);
-    if (platform_.readClipboardText(clipboard)) {
+    const bool read = platform_.readClipboardText && platform_.readClipboardText(clipboard);
+    if (read && !clipboard.IsEmpty()) {
         Paste(begin, end, clipboard.View());
+    } else {
+        pasteOther_.ExecuteIfBound();
     }
+}
+
+void EditableText::SetPasteFallback(Delegate<bool()>&& canPaste,
+                                    Delegate<void()>&& paste) noexcept {
+    canPasteOther_ = Move(canPaste);
+    pasteOther_ = Move(paste);
 }
 
 void EditableText::DeleteSelection() noexcept {
@@ -136,7 +145,8 @@ EditContextMenu::State EditableText::MenuState() noexcept {
     return {.canEdit = !readOnly_,
             .canUndo = !readOnly_ && !composing_,
             .canCopy = !password_,
-            .hasSelection = anchor_ != caret_};
+            .hasSelection = anchor_ != caret_,
+            .canPasteOther = canPasteOther_.IsBound() && canPasteOther_.Execute()};
 }
 
 void EditableText::RunMenuCommand(EditMenuCommand command) noexcept {

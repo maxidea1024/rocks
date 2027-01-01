@@ -3,6 +3,7 @@
 #include <PolyteBuild/PolyteDisplace.h>
 #include <PolyteBuild/PolyteFallback.h>
 
+#include "MeshAssemblyHierarchy.h"
 #include "MeshPolyteEncode.h"
 #include "MeshPolyteMesh.h"
 #include "MeshPolyteSettings.h"
@@ -58,10 +59,11 @@ Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& me
     return Result<void>::Success();
 }
 
-// 계층을 만들고 적는다. 만들 수 없는 메시면 out.issue를 채우고 성공이다.
-Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const PolyteSkinArrays& skin,
-                            const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
-                            Allocator& temporary, PolyteDag& dag, MeshPolyteBuild& out) noexcept {
+// 계층을 만들고 설정대로 자른다. 만들 수 없는 메시면 issue를 채우고 성공이다.
+Result<void> BuildTrimmedDag(const StaticMeshBuildResult& mesh, const PolyteSkinArrays& skin,
+                             const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
+                             Allocator& temporary, PolyteDag& dag,
+                             PolyteCookIssue& issue) noexcept {
     if (!HasPolyteSections(mesh) || !AreMeshVoxelSettingsValid(settings)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -82,17 +84,25 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const PolyteSkinA
             return built;
         }
 
-        out.issue = PolyteCookIssue::TooManyMaterials;
+        issue = PolyteCookIssue::TooManyMaterials;
         return Result<void>::Success();
     }
 
     if (dag.leafTriangles == 0) {
-        out.issue = PolyteCookIssue::Empty;
+        issue = PolyteCookIssue::Empty;
         return Result<void>::Success();
     }
 
-    if (auto trimmed = TrimMeshPolyte(settings, dag); !trimmed) {
-        return trimmed;
+    return TrimMeshPolyte(settings, dag);
+}
+
+// 계층을 만들고 적는다. 만들 수 없는 메시면 out.issue를 채우고 성공이다.
+Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const PolyteSkinArrays& skin,
+                            const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
+                            Allocator& temporary, PolyteDag& dag, MeshPolyteBuild& out) noexcept {
+    if (auto built = BuildTrimmedDag(mesh, skin, settings, scheduler, temporary, dag, out.issue);
+        !built || out.issue != PolyteCookIssue::None) {
+        return built;
     }
 
     if (auto encoded = EncodeMeshPolyte(dag, settings, scheduler, temporary, out);
@@ -101,6 +111,46 @@ Result<void> BuildHierarchy(const StaticMeshBuildResult& mesh, const PolyteSkinA
     }
 
     return MeasurePolyteUvDensities(mesh, out.uvDensities);
+}
+
+// 자른 계층 dag의 잎을 maxTriangles에서 멈추며 메시로 펼친다.
+Result<void> ExpandFinest(const PolyteDag& dag, const StaticMeshBuildResult& mesh,
+                          const VirtualGeometrySettings& settings, WorkerScheduler* scheduler,
+                          uint32 maxTriangles, Allocator& scratch,
+                          StaticMeshBuildResult& out) noexcept {
+    // 절단면은 voxel cluster를 목표와 상관없이 모두 펼친다.
+    PolyteDag triangles(scratch);
+    const bool isRebuilt = MeshVoxelSettings(settings).enabled && dag.leafTriangles > maxTriangles;
+    if (isRebuilt) {
+        PolyteCookIssue issue = PolyteCookIssue::None;
+        if (auto built = BuildTrimmedDag(mesh, PolyteSkinArrays(scratch), WithoutVoxels(settings),
+                                         scheduler, scratch, triangles, issue);
+            !built) {
+            return built;
+        }
+
+        // voxel을 켠 계층은 만들었으므로 삼각형과 머티리얼의 수는 이미 맞다.
+        if (issue != PolyteCookIssue::None) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    PolyteCutTarget target;
+    target.triangles = maxTriangles;
+    PolyteFallbackMesh expanded(scratch);
+    if (auto built = ExpandPolyteMesh(isRebuilt ? triangles : dag, target, &scratch, expanded);
+        !built) {
+        return built;
+    }
+
+    StaticMeshBuildResult taken(out.positions.GetAllocator());
+    if (auto done = TakePolyteMesh(expanded, mesh.sections.View(), scratch, taken); !done) {
+        return done;
+    }
+
+    taken.maxDeviation = expanded.error;
+    out = Move(taken);
+    return Result<void>::Success();
 }
 
 } // namespace mesh_polyte_build
@@ -167,7 +217,8 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
                                    const VirtualGeometrySettings& settings,
                                    WorkerScheduler* scheduler, Allocator* scratch,
                                    MeshPolyteBuild& out,
-                                   Span<const PolyteHeightMap* const> heightMaps) noexcept {
+                                   Span<const PolyteHeightMap* const> heightMaps,
+                                   StaticMeshBuildResult* finest, uint32 finestTriangles) noexcept {
     using namespace mesh_polyte_build;
     Allocator& allocator = out.fallback.positions.GetAllocator();
     Allocator& temporary = scratch != nullptr ? *scratch : allocator;
@@ -190,6 +241,14 @@ Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
                                     temporary, dag, out);
         !built || out.issue != PolyteCookIssue::None) {
         return built;
+    }
+
+    if (finest != nullptr && out.displaced) {
+        if (auto expanded =
+                ExpandFinest(dag, shape, settings, scheduler, finestTriangles, temporary, *finest);
+            !expanded) {
+            return expanded;
+        }
     }
 
     PolyteFallbackSettings fallback;

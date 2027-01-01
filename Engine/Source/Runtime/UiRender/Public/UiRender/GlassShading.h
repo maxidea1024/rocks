@@ -109,6 +109,11 @@ ROCKS_UIRENDER_API float GlassRimLight(float distance, Vec2 screenNormal, Vec2 l
                                        float rimWidth, float intensity,
                                        float backIntensity) noexcept;
 
+// 배경 색에 곱해 밝기를 상한 안으로 누르는 배율이다(43.12절). color는 채도·밝기를 적용한 배경(대상
+// 값, premultiplied)이고 그 alpha가 a다. 밝기는 색마다 제곱해 Rec.709로 더한 것의 제곱근이라 대상
+// 값에서도 색의 차이가 눈에 보이는 밝기와 맞는다. limit이 0이면 1이다.
+ROCKS_UIRENDER_API float GlassHighlightScale(LinearColor color, float limit) noexcept;
+
 // UiGlass.rsf UiGlassConstants다(128 byte — Graphics MaxDrawConstantBytes).
 struct GlassShaderConstants {
     // 화면 변환(xy 배율, zw 더함)이다.
@@ -117,7 +122,8 @@ struct GlassShaderConstants {
     Vec4 resultRect{};
     // x = 결과 줄인 배율 D, yz = 빛 방향, w = 반사광 띠 폭이다.
     Vec4 light{};
-    // x = 모서리 매끄러움 s, y = 모양 수, z = 합칠 거리 k다(불투명도는 모양마다 — 43.7절 4).
+    // x = 모서리 매끄러움 s, y = 모양 수, z = 합칠 거리 k, w = 밝기 상한이다(불투명도는 모양마다
+    // — 43.7절 4).
     Vec4 shape{};
     // x = 턱 폭, y = 두께, z = 굴절률, w = 분산이다.
     Vec4 optics{};

@@ -36,7 +36,7 @@ ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& bu
 
 ToolBarButton::ToolBarButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Button(allocator), allocator_(allocator), shaper_(Move(shaper)), checked_(*this, false),
-      label_(*this), icon_(*this) {
+      label_(*this), icon_(*this), overlay_(*this) {
 }
 
 Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
@@ -53,6 +53,8 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     const ToolBarStyle& style = *args.style;
     SharedPtr<TextLabel> label;
     SharedPtr<Frame> icon;
+    SharedPtr<Frame> overlay;
+    const bool hasLiveOverlay = args.block->liveOverlay.IsBound();
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
@@ -61,7 +63,8 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
                                        .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel,
                                        .madeLabel = &label,
-                                       .madeIcon = &icon});
+                                       .madeIcon = &icon,
+                                       .madeOverlay = hasLiveOverlay ? &overlay : nullptr});
     if (!content) {
         return Result<void>::Failure(content.Error());
     }
@@ -114,6 +117,12 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
         icon_.Bind(Move(icon), Vec2{style.iconSize, style.iconSize}, block->icon,
                    Delegate<VectorImageKey()>::CreateLambda(
                        [block]() noexcept { return block->ShownIcon(); }));
+    }
+
+    if (hasLiveOverlay) {
+        overlay_.Bind(Move(overlay), Vec2{style.iconSize, style.iconSize},
+                      Delegate<ToolBarOverlay()>::CreateLambda(
+                          [block]() noexcept { return block->ShownOverlay(); }));
     }
 
     // 툴팁은 보일 때 만든다(바인딩이 실행 중에 바뀐다). 설명도 명령도 없으면 툴팁이 없다(UE와

@@ -18,9 +18,10 @@ constexpr uint32 AgentAcceptRetryMilliseconds = 100;
 
 AgentServer::AgentServer(Allocator& allocator, void (*queued)() noexcept) noexcept
     : allocator_(allocator), queued_(queued),
-      slots_{Slot(allocator), Slot(allocator), Slot(allocator), Slot(allocator)},
+      slots_{Slot(allocator), Slot(allocator), Slot(allocator), Slot(allocator), Slot(allocator),
+             Slot(allocator), Slot(allocator), Slot(allocator), Slot(allocator), Slot(allocator)},
       incoming_(allocator) {
-    static_assert(MaxConnections == 4, "the slots_ initializer lists every slot");
+    static_assert(MaxConnections == 10, "the slots_ initializer lists every slot");
     for (Slot& slot : slots_) {
         slot.server = this;
     }
@@ -129,6 +130,16 @@ Result<void> AgentServer::Send(uint64 connection, StringView line) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void AgentServer::Disconnect(uint64 connection) noexcept {
+    platform::LockGuard<platform::Mutex> lock(mutex_);
+    for (Slot& slot : slots_) {
+        if (slot.phase == Phase::Active && slot.number == connection) {
+            // 읽는 스레드가 깨어나 정리한다.
+            slot.connection.Shutdown();
+        }
+    }
 }
 
 void AgentServer::AcceptThread(void* server) noexcept {

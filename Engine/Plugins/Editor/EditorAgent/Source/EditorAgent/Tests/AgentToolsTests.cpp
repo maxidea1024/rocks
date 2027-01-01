@@ -70,7 +70,8 @@ struct Scene {
         out.Clear();
         JsonDocument json(allocator);
         CHECK(json.Parse(arguments).Succeeded());
-        return tools.Call(agent, name, json.Root(), out);
+        return tools.Call(
+            {.connection = agent, .ticket = ++ticket, .name = name, .arguments = json.Root()}, out);
     }
 
     bool Did(StringView name, StringView arguments = "{}", uint64 agent = Agent) noexcept {
@@ -146,6 +147,7 @@ struct Scene {
     LevelScene level;
     AgentTools tools;
     StringBuilder<4096> out;
+    uint64 ticket = 0;
 };
 
 } // namespace
@@ -161,7 +163,7 @@ TEST(AgentTools_ToolTextIsShortAndSchemasParse) {
         bytes += tool.name.ByteCount() + tool.description.ByteCount() + tool.schema.ByteCount();
     }
 
-    CHECK(tools.Tools().Size() == 8);
+    CHECK(tools.Tools().Size() == 9);
     CHECK(bytes < MaxToolTextBytes);
 }
 
@@ -169,11 +171,12 @@ TEST(AgentTools_WithoutLevelSaysSo) {
     SystemAllocator allocator;
     AgentTools tools(allocator);
     StringBuilder<512> out(allocator);
-    CHECK(tools.Call(Agent, "state", {}, out) == AgentCallStatus::Done);
+    CHECK(tools.Call({.connection = Agent, .name = "state"}, out) == AgentCallStatus::Done);
     CHECK(out.View().Contains("no level is open"));
     out.Clear();
-    CHECK(tools.Call(Agent, "edit", {}, out) == AgentCallStatus::Failed);
-    CHECK(tools.Call(Agent, "nothing", {}, out) == AgentCallStatus::UnknownTool);
+    CHECK(tools.Call({.connection = Agent, .name = "edit"}, out) == AgentCallStatus::Failed);
+    CHECK(tools.Call({.connection = Agent, .name = "nothing"}, out) ==
+          AgentCallStatus::UnknownTool);
 }
 
 TEST(AgentTools_ConnectingGivesState) {
@@ -228,6 +231,10 @@ TEST(AgentTools_FailedEditChangesNothing) {
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp","as":"a"},)"
                              R"({"id":"a","values":{"nothing":1}}]})") == AgentCallStatus::Failed);
     CHECK(scene.Says("ops[1] failed"));
+    // 없는 필드면 있는 이름을 알려 준다.
+    CHECK(scene.Says("nothing: no such field. SaveActor has "));
+    CHECK(scene.Says("label, folderId, runtimeGrid"));
+    CHECK(!scene.Says("score"));
     CHECK(scene.ActorNamed("Lamp").IsNull());
     CHECK(!scene.level.levels->Document()->History().CanUndo().allowed);
 
@@ -235,11 +242,44 @@ TEST(AgentTools_FailedEditChangesNothing) {
           AgentCallStatus::Failed);
     CHECK(scene.Says("Similar: SaveActor"));
 
+    // 비슷한 이름이 있으면 그것만 알려 준다.
+    CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
+                             R"("values":{"grid":1}}]})") == AgentCallStatus::Failed);
+    CHECK(scene.Says("grid: no such field. Similar: runtimeGrid (SaveActor)"));
+    CHECK(!scene.Says("folderId"));
+
     // 인스펙터에서 고칠 수 없는 필드(Edit 지정자가 없는 필드)는 에이전트도 고치지 못한다.
     CHECK(scene.Call("edit", R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp",)"
                              R"("values":{"score":3}}]})") == AgentCallStatus::Failed);
     CHECK(scene.Says("score: Rejected NotEditable"));
     CHECK(scene.ActorNamed("Lamp").IsNull());
+}
+
+// 모르는 인자를 넘겨 버리면 에이전트는 시킨 대로 됐다고 여긴다.
+TEST(AgentTools_RefusesArgumentsItDoesNotKnow) {
+    AssetEnv env;
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const auto refuses = [&](StringView name, StringView arguments, StringView reason) noexcept {
+        return scene.Call(name, arguments) == AgentCallStatus::Failed && scene.Says(reason);
+    };
+    CHECK(refuses("view", R"({"from":[0,0,0],"size":256})",
+                  "no argument \"from\"; use focus, at, rot, size"));
+    CHECK(refuses("view", R"({"size":[900,900]})", "size must be an integer"));
+    CHECK(refuses("view", R"({"focus":["Ball"]})", "focus must be an object ID"));
+    CHECK(refuses("log", R"({"level":"fatal"})", "level must be one of info, warning, error"));
+    CHECK(refuses("get", R"({"ids":[1,true]})", "ids[1] must be an object ID"));
+    const uint64 before = scene.level.levels->Document()->Revision();
+    CHECK(refuses("edit",
+                  R"({"ops":[{"op":"spawn","type":"SaveActor","label":"Lamp"},)"
+                  R"({"op":"spawn","type":"SaveActor","position":[0,0,9]}]})",
+                  "ops[1]: no argument \"position\"; use op, "));
+    CHECK(refuses("edit", R"({"ops":[{"op":"move","id":1}]})", "ops[0].op must be one of set, "));
+    CHECK(scene.level.levels->Document()->Revision() == before);
+
+    // null은 주지 않은 것과 같고, 인자가 없는 도구는 무엇이 와도 답한다.
+    CHECK(scene.Did("find", R"({"name":null,"limit":100000})"));
+    CHECK(scene.Did("state", R"({"detail":"all"})"));
 }
 
 TEST(AgentTools_GetShowsOnlyChangedValues) {
@@ -523,6 +563,29 @@ TEST(AgentTools_AnotherLevelForgetsNumbers) {
     CHECK(scene.Call("find") == AgentCallStatus::Failed);
 }
 
+TEST(AgentTools_ActorKeepsNumberWhenLevelReopens) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const ObjectHandle placed = scene.level.Spawn();
+    REQUIRE(!placed.IsNull() && scene.level.SaveSettled());
+    REQUIRE(scene.Did("find", R"({"type":"SaveActor"})"));
+    StringBuilder<64> ask(scene.allocator);
+    ask.AppendFormat("{{\"ids\":[\"{}\"]}}",
+                     scene.out.View().SliceBytes(0, scene.out.View().Find(" ")));
+    REQUIRE(scene.Did("get", ask.View()));
+
+    REQUIRE(scene.level.levels->Open(FixedId(OtherLevelId)));
+    CHECK(!scene.Did("get", ask.View()));
+    CHECK(scene.Says("does not exist"));
+
+    // 다시 찾지 않고 옛 번호로 바로 부른다.
+    REQUIRE(scene.level.levels->Open(FixedId(MainLevelId)));
+    CHECK(scene.Did("get", ask.View()));
+    CHECK(scene.Says("SaveActor"));
+}
+
 TEST(AgentTools_SearchesAssets) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -544,7 +607,7 @@ TEST(AgentTools_ReadsNewLogLines) {
     AgentTools tools(allocator);
     tools.SetEditor({.log = log.Value().Get()});
     StringBuilder<1024> out(allocator);
-    CHECK(tools.Call(Agent, "log", {}, out) == AgentCallStatus::Done);
+    CHECK(tools.Call({.connection = Agent, .name = "log"}, out) == AgentCallStatus::Done);
     CHECK(out.View().Contains("no log lines"));
     CHECK(static_cast<bool>(logs.RemoveSink(*log.Value())));
 }

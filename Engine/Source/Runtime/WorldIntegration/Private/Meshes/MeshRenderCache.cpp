@@ -125,8 +125,9 @@ Result<void> MeshRenderCache::Acquire(const RenderMeshKey& key, const AssetLease
 
     Entry* stored = entries_.Find(key);
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_, [this, key, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
-            OnReady(key, serial, Move(lease));
+        allocator_,
+        [this, key, serial](Result<AssetLease> lease, const AssetDiagnostic& diagnostic) noexcept {
+            OnReady(key, serial, Move(lease), diagnostic.reported);
         });
     if (!callback) {
         (void)entries_.Erase(key);
@@ -160,8 +161,8 @@ Result<void> MeshRenderCache::Release(const RenderMeshKey& key) noexcept {
     return Result<void>::Success();
 }
 
-void MeshRenderCache::OnReady(const RenderMeshKey& key, uint64 serial,
-                              Result<AssetLease> lease) noexcept {
+void MeshRenderCache::OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease,
+                              bool reported) noexcept {
     // Release·Shutdown 뒤 늦게 온 callback은 무시한다.
     if (shutDown_) {
         return;
@@ -175,8 +176,14 @@ void MeshRenderCache::OnReady(const RenderMeshKey& key, uint64 serial,
     if (!lease) {
         entry->info.state = MeshRenderState::Failed;
         entry->info.error = lease.Error();
-        Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} could not be loaded: {Error}",
-                     MeshKindName(key.kind), key.asset, ErrorCodeName(lease.Error()));
+        if (reported) {
+            Log::Info(LogMeshRenderCache, "{Kind} mesh {Asset} could not be loaded: {Error}",
+                      MeshKindName(key.kind), key.asset, ErrorCodeName(lease.Error()));
+        } else {
+            Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} could not be loaded: {Error}",
+                         MeshKindName(key.kind), key.asset, ErrorCodeName(lease.Error()));
+        }
+
         return;
     }
 

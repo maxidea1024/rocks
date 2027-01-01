@@ -72,7 +72,9 @@ Result<void> ValidateRuns(const FontFaceCache& faces, StringView utf8,
                 !math::IsFinite(run.objectDescent) || run.objectAscent + run.objectDescent < 0) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
-        } else if (!(run.size > 0.0f) || !math::IsFinite(run.size)) {
+        } else if (!(run.size > 0.0f) || !math::IsFinite(run.size) || !(run.spaceBefore >= 0.0f) ||
+                   !math::IsFinite(run.spaceBefore) || !(run.spaceAfter >= 0.0f) ||
+                   !math::IsFinite(run.spaceAfter)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         } else if (run.font != nullptr && &run.font->Faces() != &faces) {
             // face 번호와 "잃은 face 다시 하기"가 cache 단위라 섞을 수 없다.
@@ -84,6 +86,36 @@ Result<void> ValidateRuns(const FontFaceCache& faces, StringView utf8,
 
     return previous == utf8.ByteCount() ? Result<void>::Success()
                                         : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// run의 양 끝 클러스터에 빈 폭을 둔다(ParagraphRun::spaceBefore). 글리프를 놓기 전에 부른다.
+void PlaceRunSpaces(Span<const ParagraphRun> runs, ShapedParagraph& out,
+                    Span<float> pens) noexcept {
+    usize first = 0;
+    while (first < out.clusters.Size()) {
+        const ParagraphRun& run = runs[out.clusterRuns[first]];
+        usize last = first;
+        while (last + 1 < out.clusters.Size() &&
+               out.clusterRuns[last + 1] == out.clusterRuns[first]) {
+            ++last;
+        }
+
+        const auto place = [&](usize index, float space, bool before) noexcept {
+            TextCluster& cluster = out.clusters[index];
+            if (run.object || cluster.hardBreak || space == 0.0f) {
+                return;
+            }
+
+            const bool rightToLeft = (cluster.bidiLevel & 1) != 0;
+            const bool left = before != rightToLeft;
+            (left ? cluster.spaceLeft : cluster.spaceRight) = space;
+            cluster.advance += space;
+            pens[index] += left ? space : 0.0f;
+        };
+        place(first, run.spaceBefore, true);
+        place(last, run.spaceAfter, false);
+        first = last + 1;
+    }
 }
 
 // 글자 run을 셰이핑할 조합 글꼴이다.
@@ -298,6 +330,8 @@ Result<void> ShapeParagraphOnce(TextBackend& backend, ResolvedCompositeFont& fon
     for (float& pen : pens) {
         pen = 0.0f;
     }
+
+    PlaceRunSpaces(runs, out, pens.View());
 
     usize first = 0;
     while (first < ends.Size()) {

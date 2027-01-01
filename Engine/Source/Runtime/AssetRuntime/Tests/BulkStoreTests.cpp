@@ -1,6 +1,7 @@
 #include "StoreTestSupport.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/DetachedBulk.h>
 #include <AssetRuntime/PackageBulkFile.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <Core/FileError.h>
@@ -761,6 +762,46 @@ TEST(FilePackageBulkStore_LocateFile) {
     auto detached = store.LocateFile(RefOf(attached.bulk.entries[0]), where);
     REQUIRE(detached);
     CHECK(!detached.Value());
+}
+
+// 떼어 낸 bulk(7.1절 15): 파일에 있던 것도 메모리에만 있던 것도 저장소가 사라진 뒤에 같은 byte를
+// 준다. 쥔 것이 없으면 NotFound, 실패한 Take는 앞에 쥔 것도 놓는다.
+TEST(DetachedBulk_ReadsWithoutTheStore) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StoreScene scene(env.allocator);
+    REQUIRE(MakeStoreScene(env, scene, 2519));
+    MemoryPackageFiles files(env.allocator);
+    REQUIRE(files.Set(ScenePath, scene.zstd.View()));
+    DetachedBulk saved(env.allocator);
+    DetachedBulk unsaved(env.allocator);
+    DetachedBulk failed(env.allocator);
+    Array<uint8> scratch(env.allocator);
+    CHECK(saved.Read(files, scratch).Error() == ErrorCode::NotFound);
+    {
+        AttachedStore attached(env, scene.zstd.View());
+        REQUIRE(attached.ready);
+        REQUIRE(saved.Take(attached.store, RefOf(attached.bulk.entries[0])));
+        CHECK(attached.files.opens == 0);
+        auto added = attached.store.AddUnsaved(Copy(env.allocator, scene.data.View()));
+        REQUIRE(added && unsaved.Take(attached.store, added.Value()));
+        REQUIRE(failed.Take(attached.store, added.Value()));
+        CHECK(failed.Take(attached.store, BulkDataRef{}).Error() == ErrorCode::InvalidArgument);
+    }
+
+    const auto fromFile = saved.Read(files, scratch);
+    REQUIRE(fromFile);
+    CHECK(fromFile.Value().Size() == scene.pixels.Size() &&
+          memcmp(fromFile.Value().Data(), scene.pixels.Data(), scene.pixels.Size()) == 0);
+    const auto fromMemory = unsaved.Read(files, scratch);
+    REQUIRE(fromMemory);
+    CHECK(fromMemory.Value().Size() == scene.data.Size() &&
+          memcmp(fromMemory.Value().Data(), scene.data.Data(), scene.data.Size()) == 0);
+    CHECK(failed.Read(files, scratch).Error() == ErrorCode::NotFound);
+
+    // 그 사이 바뀐 파일이다.
+    REQUIRE(files.Set(ScenePath, scene.raw.View()));
+    CHECK(saved.Read(files, scratch).Error() == ErrorCode::StaleHandle);
 }
 
 // Package에 잇기(7.1절 15): 새 패키지에 저장소를 이으면 BulkBytes가 저장소에 묻는다(진단 포함).

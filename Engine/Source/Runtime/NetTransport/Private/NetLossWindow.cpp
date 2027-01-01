@@ -35,6 +35,25 @@ void NetLossWindow::Reset() noexcept {
     *this = NetLossWindow();
 }
 
+void NetLossWindow::Mark(uint64 nowNs) noexcept {
+    marked_ = At(nowNs);
+}
+
+uint32 NetLossWindow::ForgiveSinceMark() noexcept {
+    uint32 forgiven = 0;
+    for (Bucket& bucket : buckets_) {
+        if (bucket.index >= marked_.index) {
+            const bool isMarked = bucket.index == marked_.index;
+            const uint32 kept = isMarked ? marked_.lost : 0;
+            forgiven += bucket.lost - kept;
+            bucket.lost = kept;
+            bucket.late = isMarked ? marked_.late : 0;
+        }
+    }
+
+    return forgiven;
+}
+
 NetLossWindow::Bucket NetLossWindow::Sum(uint64 nowNs, uint32 bucketCount) const noexcept {
     ROCKS_ASSERT(bucketCount <= LongBuckets);
     const uint64 newest = nowNs / BucketNs;

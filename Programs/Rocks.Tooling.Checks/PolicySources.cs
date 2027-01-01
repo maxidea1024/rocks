@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Rocks.Build;
+using Rocks.Build.Rules;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
@@ -22,11 +24,24 @@ public sealed class PolicySources : IDisposable
 
     private readonly ConcurrentDictionary<string, Lazy<IReadOnlyList<string>>> lists = new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<(string Assembly, NativePlatform Platform, NativeArchitecture Architecture, NativeConfiguration Configuration),
+        Lazy<LoadedRuleSet>> rules = new();
+
+    // 규칙 평가들이 같은 소스 폴더를 다시 읽지 않게 한다.
+    private readonly SourceTreeSnapshot tree = new();
+
+    // 소스 최상위 폴더에 있는 모든 파일이다. 대소문자는 파일 시스템처럼 본다.
+    private readonly Lazy<HashSet<string>> files;
+
+    // 목록을 만들다가 링크를 건너뛰었는지다.
+    private volatile bool linked;
+
     private readonly Task preload;
 
     private PolicySources(string root)
     {
         this.root = root;
+        files = new(() => PolicyChecks.OwnedFiles(root).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
         preload = Task.Run(Preload);
     }
 
@@ -81,6 +96,56 @@ public sealed class PolicySources : IDisposable
         shared is PolicySources sources && Path.GetFullPath(scanRoot) == sources.root
             ? sources.lists.GetOrAdd(key, _ => new(create)).Value
             : create();
+
+    /// <summary>
+    /// 저장소 규칙을 한 플랫폼과 구성으로 평가한다. 켜져 있으면 같은 평가를 한 번만 한다. 결과는 여러 검사가 함께 쓰므로 바꾸지 않는다.
+    /// </summary>
+    /// <param name="scanRoot">저장소 루트.</param>
+    /// <param name="assembly">규칙 어셈블리의 경로.</param>
+    /// <param name="platform">평가할 플랫폼.</param>
+    /// <param name="architecture">평가할 아키텍처.</param>
+    /// <param name="configuration">평가할 구성.</param>
+    /// <exception cref="ArgumentException">규칙 평가 실패(<see cref="RuleLoader.LoadAll"/>).</exception>
+    internal static LoadedRuleSet Rules(string scanRoot, string assembly, NativePlatform platform, NativeArchitecture architecture, NativeConfiguration configuration)
+    {
+        var context = new BuildContext(scanRoot, Path.Combine(scanRoot, "out", "policy"), platform, architecture, configuration);
+        return shared is PolicySources sources && Path.GetFullPath(scanRoot) == sources.root
+            ? sources.rules.GetOrAdd((Path.GetFullPath(assembly), platform, architecture, configuration),
+                key => new(() => RuleLoader.LoadAll(key.Assembly, context with { Snapshot = sources.tree }))).Value
+            : RuleLoader.LoadAll(assembly, context);
+    }
+
+    /// <summary>
+    /// <c>File.Exists(path)</c>와 같은 답이다. 켜져 있으면 읽어 둔 목록에서 찾는다. include 찾기는 없는 경로를 수십만 번 물어서, 디스크에 물으면
+    /// 그 대기가 검사 시간의 대부분이 된다.
+    /// </summary>
+    /// <param name="path">정규화한 절대 경로.</param>
+    internal static bool FileExists(string path)
+    {
+        if (shared is not PolicySources sources)
+        {
+            return File.Exists(path);
+        }
+
+        if (sources.files.Value.Contains(path))
+        {
+            return true;
+        }
+
+        // 목록에 없어도 링크 너머나 훑지 않은 폴더의 파일일 수 있다. Windows 밖에서는 대소문자를 무시하는 파일 시스템인지 모르므로 디스크에 묻는다.
+        bool listed = OperatingSystem.IsWindows() && !sources.linked && PolicyChecks.IsListed(sources.root, path);
+        return !listed && File.Exists(path);
+    }
+
+    /// <summary>scanRoot의 목록을 만들다가 링크를 건너뛰었음을 적는다.</summary>
+    /// <param name="scanRoot">목록을 만드는 루트.</param>
+    internal static void SkippedLink(string scanRoot)
+    {
+        if (shared is PolicySources sources && Path.GetFullPath(scanRoot) == sources.root)
+        {
+            sources.linked = true;
+        }
+    }
 
     private static StreamReader Open(string path)
     {

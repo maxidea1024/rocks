@@ -9,12 +9,16 @@ namespace {
 constexpr uint32 AckNumberBits = 16;
 constexpr uint32 AckLateBits = 4;
 constexpr uint32 AckMaskCountBits = 2;
+constexpr uint32 AckStallBits = 2;
 constexpr uint64 AckNanosecondsPerMicrosecond = 1000;
 // 이만큼 쌓이면 시간을 기다리지 않는다.
 constexpr uint32 AckPendingLimit = 2;
 
 static_assert(NetLowBitMask(AckLateBits) == NetAckMaxLate);
 static_assert((1U << AckMaskCountBits) == NetAckMaxMaskWords);
+static_assert((1U << AckStallBits) == NetAckStallCounts);
+// 가변 길이와 mask는 8의 배수다. 끝을 byte로 맞추면 언제나 남는 자리에 횟수를 싣는다.
+static_assert((AckNumberBits + AckLateBits + AckMaskCountBits + AckStallBits) % 8 == 0);
 
 } // namespace
 
@@ -27,7 +31,7 @@ void NetAckFrame::Write(NetBitWriter& writer) const noexcept {
         writer.WriteBits(mask[word], NetAckMaskWordBits);
     }
 
-    writer.AlignToByte();
+    writer.WriteBits(stallCount, AckStallBits);
 }
 
 NetAckFrame NetAckFrame::Read(NetBitReader& reader) noexcept {
@@ -45,7 +49,7 @@ NetAckFrame NetAckFrame::Read(NetBitReader& reader) noexcept {
         frame.mask[word] = reader.ReadBits(NetAckMaskWordBits);
     }
 
-    reader.AlignToByte();
+    frame.stallCount = static_cast<uint8>(reader.ReadBits(AckStallBits));
     return frame;
 }
 
@@ -107,6 +111,7 @@ NetAckFrame NetReceiveHistory::MakeAck(uint64 nowNs) const noexcept {
     NetAckFrame frame;
     frame.largest = static_cast<uint16>(largest_);
     frame.late = static_cast<uint8>(late_);
+    frame.stallCount = stallCount_;
     const uint64 delayUs =
         nowNs > largestTimeNs_ ? (nowNs - largestTimeNs_) / AckNanosecondsPerMicrosecond : 0;
     frame.delayUs = delayUs < NumericLimits<uint32>::Max() ? static_cast<uint32>(delayUs)
@@ -126,6 +131,14 @@ NetAckFrame NetReceiveHistory::MakeAck(uint64 nowNs) const noexcept {
 void NetReceiveHistory::MarkAcked() noexcept {
     pendingCount_ = 0;
     late_ = 0;
+    isStallTold_ = true;
+}
+
+void NetReceiveHistory::NoteStall() noexcept {
+    if (isStallTold_) {
+        stallCount_ = static_cast<uint8>((stallCount_ + 1) % NetAckStallCounts);
+        isStallTold_ = false;
+    }
 }
 
 void NetReceiveHistory::ConfirmAck(uint64 largest) noexcept {

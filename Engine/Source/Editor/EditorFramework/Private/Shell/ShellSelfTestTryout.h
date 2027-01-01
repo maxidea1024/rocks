@@ -57,11 +57,12 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 // 상자 메시(box)와 하늘을 놓는다. Play하면 레벨 viewport 자리에 게임 화면이 붙고 플레이어 카메라를
 // 찾는다. 게임 World의 에셋과 장면 로드가 끝난 뒤(상태로 판정하고 시간은 실패 판정만) 게임 화면
 // 타깃이 거의 검지 않은지 보고 창을 찍는다. Stop 뒤에는 게임 화면과 그 view 등록·렌더 타깃이 남지
-// 않는다. 레벨은 열린 채 둔다. 실패한 검사마다 Error 로그를 남기고 거짓이다. checkEjected는
-// Simulate가 조종을 놓은 채 돌 때 한 번 부르는 레벨 viewport 패널의 검사다(고르기와 기즈모 —
-// 54.5절).
+// 않는다. 레벨은 열린 채 둔다. settings는 셸의 설정 문맥이고 검사하는 동안만 바꾼다. 실패한
+// 검사마다 Error 로그를 남기고 거짓이다. checkEjected는 Simulate가 조종을 놓은 채 돌 때 한 번
+// 부르는 레벨 viewport 패널의 검사다(고르기와 기즈모 — 54.5절).
 bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                           ShellTryout& tryout, ShellSceneRendering& scenes, World& level,
-                           AssetId box, const Delegate<bool()>& checkEjected) noexcept;
+                           ShellTryout& tryout, ShellSceneRendering& scenes,
+                           config::ConfigContext* settings, World& level, AssetId box,
+                           const Delegate<bool()>& checkEjected) noexcept;
 
 } // namespace rocks::editor

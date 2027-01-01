@@ -138,7 +138,9 @@ public:
     virtual FileStatus Open(const char* path, usize pathBytes, FileOpenMode mode,
                             FileHandle*& out) noexcept = 0;
     // link를 따라간 대상이 일반 파일이면 exists = true다(디렉터리·없음·대상 없는 link는 false — UE
-    // IPlatformFile::FileExists). 오류: 잘못된 경로 InvalidArgument·Unsupported, 그 밖 OS 오류.
+    // IPlatformFile::FileExists). Windows의 앱 실행 별칭(WindowsApps의 python.exe 등)은 열 수
+    // 없어도 실행할 수 있으므로 true다. 오류: 잘못된 경로 InvalidArgument·Unsupported, 그 밖 OS
+    // 오류.
     virtual FileStatus FileExists(const char* path, usize pathBytes, bool& exists) noexcept = 0;
     // 파일 또는 link(대상이 아니라 link 자체, 대상이 없어도)를 지운다. 실제 디렉터리는
     // WrongType이다(Windows에서 link가 아닌 reparse point가 붙은 디렉터리 포함).

@@ -8,6 +8,7 @@
 #include "EditorFontLog.h"
 #include "FontFaceEditorWindow.h"
 #include "FontFaceSource.h"
+#include "FontFileCell.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Delegate.h>
@@ -20,10 +21,7 @@
 #include <Inspector/InspectorValueIconButton.h>
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
-#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Layout/HorizontalStack.h>
-#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -247,8 +245,6 @@ FontFaceDetailsLayout::MakeSourceValue(Allocator& allocator) noexcept {
     using Made = Result<SharedPtr<ui::Element>>;
     const WeakPtr<FontFaceEditorWindow> window =
         args_.window != nullptr ? args_.window->WeakFromThis() : WeakPtr<FontFaceEditorWindow>{};
-    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    auto label = ui::MakePlainLabel(allocator, rowUi_.shaper, sourceText_, rowUi_.fontSize);
     auto browse = MakeValueIconButton(allocator, rowUi_.shaper, BrowseIcon, Text(BrowseToolTipText),
                                       Delegate<void()>::CreateLambda([window]() noexcept {
                                           if (const auto live = window.Lock()) {
@@ -261,11 +257,8 @@ FontFaceDetailsLayout::MakeSourceValue(Allocator& allocator) noexcept {
                                             live->RequestExport();
                                         }
                                     }));
-    if (!row || !label || !browse || !save) {
-        return Made::Failure(!row      ? row.Error()
-                             : !label  ? label.Error()
-                             : !browse ? browse.Error()
-                                       : save.Error());
+    if (!browse || !save) {
+        return Made::Failure(!browse ? browse.Error() : save.Error());
     }
 
     // 도는 중의 재임포트는 곧 끝난다. 그동안 꺼진 채로 지으면 다시 켤 계기가 없다.
@@ -275,38 +268,8 @@ FontFaceDetailsLayout::MakeSourceValue(Allocator& allocator) noexcept {
                                (reimport->CanReimport() || reimport->IsBusy()));
     save.Value()->SetEnabled(!source_.IsEmpty());
 
-    // 줄여 보일 때도 도움말은 이름이 아니라 전체 경로다.
-    Result<void> ready =
-        ui::EnableEllipsis(*label.Value(), allocator, rowUi_.shaper, rowUi_.fontSize);
-    if (ready) {
-        ready = label.Value()->SetFullTextToolTip(false);
-    }
-
-    if (ready) {
-        ready = ui::SetTextToolTip(*label.Value(), allocator, rowUi_.shaper, sourceToolTip_);
-    }
-
-    if (ready) {
-        ready = row.Value()->SetSpacing(ui::DefaultStyleMetrics().spacing.xxSmall);
-    }
-
-    const ui::StackSlot centered{.alignment = ui::StackAlignment::Center};
-    if (ready) {
-        ready = row.Value()->TryAddSlot(
-            SharedPtr<ui::Element>(label.Value()),
-            {.rule = ui::StackSizeRule::Fill, .alignment = ui::StackAlignment::Center});
-    }
-
-    if (ready) {
-        ready = row.Value()->TryAddSlot(SharedPtr<ui::Element>(browse.Value()), centered);
-    }
-
-    if (ready) {
-        ready = row.Value()->TryAddSlot(SharedPtr<ui::Element>(save.Value()), centered);
-    }
-
-    return ready ? Made::Success(SharedPtr<ui::Element>(row.Value()))
-                 : Made::Failure(ready.Error());
+    const SharedPtr<ui::Button> buttons[] = {browse.Value(), save.Value()};
+    return MakeFontFileCell(allocator, rowUi_, sourceText_, sourceToolTip_, buttons);
 }
 
 } // namespace rocks::editor

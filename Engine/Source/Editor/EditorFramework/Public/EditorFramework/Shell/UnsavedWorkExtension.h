@@ -15,6 +15,10 @@ namespace rocks::editor {
 // - owner: 등록한 쪽 이름이다(등록을 놓을 때까지 산다 — 모듈 상수).
 // - question: 물을 말이다. 저장할 것이 없으면 빈 Text를 돌려준다(묻지 않는다).
 // - save: Save를 누르면 부른다. 실패하면 에디터가 끝나지 않는다. 까닭은 save가 사용자에게 보인다.
+// - confirm: 저장이 아니라 그만두어도 되는지 묻는 일이면 그 단추의 글이다(예: 일하는 에이전트의
+//   "Stop and Continue"). 단추가 confirm / Cancel 둘이 되고 confirm이 save를 부른다. 비면
+//   Save / Don't Save / Cancel이다.
+// - title: 창의 제목이다. 비면 "Save Changes"다.
 // - lease: 등록한 모듈의 코드 lease다.
 //
 // Don't Save는 아무 함수도 부르지 않는다. 뒤 물음에서 취소할 수 있으므로 그 일을 버리면 안 된다.
@@ -30,6 +34,8 @@ struct UnsavedWorkExtension {
     StringView owner{};
     Delegate<Text()> question{};
     Delegate<Result<void>()> save{};
+    Text confirm{};
+    Text title{};
     ModuleLease lease{};
 };
 

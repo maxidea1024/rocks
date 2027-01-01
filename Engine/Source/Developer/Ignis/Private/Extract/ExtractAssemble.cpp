@@ -118,7 +118,7 @@ Result<void> FillMesh(const MeshAsset& asset, uint32 variant, uint32 lod, BakeMe
     out.asset = asset.asset;
     out.variant = variant;
     out.lod = lod;
-    const bool hasLightmapUvs = asset.lightmapChannel < built.texCoordChannels;
+    const bool hasLightmapUvs = !asset.isAssembly && asset.lightmapChannel < built.texCoordChannels;
     if (!out.positions.TryReserve(vertices) || !out.normals.TryReserve(vertices) ||
         !out.tangents.TryReserve(vertices) || !out.uv0.TryReserve(vertices) ||
         !out.lightmapUvs.TryReserve(hasLightmapUvs ? vertices : 0) ||

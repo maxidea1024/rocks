@@ -23,7 +23,7 @@ Result<TerrainHoleMasking> TerrainEditorHoleMaterials::Find(const AssetId& mater
     auto masking =
         ResolveTerrainHoleMasking(set.Registry(), set.Access(), opened.Value().representative);
     if (!masking) {
-        return Result<TerrainHoleMasking>::Failure(TerrainEditorAssetClassError(masking.Error()));
+        return Result<TerrainHoleMasking>::Failure(TerrainAssetClassError(masking.Error()));
     }
 
     return masking;

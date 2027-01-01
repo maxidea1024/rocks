@@ -92,7 +92,8 @@ struct CachedGlyph {
     FontAtlasContent content = FontAtlasContent::Alpha;
     // Texture(index)의 번호다.
     uint32 texture = 0;
-    // 텍스처 안의 사각형이다(atlas면 여백 포함 칸).
+    // 텍스처 안의 사각형이다(atlas면 여백 포함 칸). 빈칸처럼 잉크가 없는 글리프는 비어 있고, 그때
+    // texture는 뜻이 없다.
     AtlasRect rect = {};
     // 펜 위치에서 rect 왼쪽 위까지의 거리다(y는 위가 양수, 여백만큼 보정 — UE와 같다).
     int32 bearingX = 0;
@@ -200,6 +201,11 @@ public:
 
     // 텍스처의 마지막으로 가져간 뒤 바뀐 사각형이다(새 텍스처는 전체). 없으면 false다.
     bool TakeDirtyRegion(uint32 index, AtlasRect& out) noexcept;
+
+    // TakeDirtyRegion이 준 사각형을 올리지 못했을 때 되돌린다(다음 TakeDirtyRegion이 그 뒤에 바뀐
+    // 것과 함께 다시 준다). 비우기(AdvanceFrame) 전에 부른다. atlas 밖 텍스처는 전체를 되돌리고,
+    // 범위 밖 번호는 무시한다.
+    void RestoreDirtyRegion(uint32 index, const AtlasRect& region) noexcept;
 
     // 다음 AdvanceFrame에서 비우게 한다(ui.font.flush_cache — UE Slate.FlushFontCache).
     void RequestFlush() noexcept;

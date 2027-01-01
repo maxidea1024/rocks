@@ -1,15 +1,10 @@
-#include <ContentHashing/ContentHasher.h>
-#include <Platform/File.h>
-#include <Platform/Path.h>
 #include <ShaderToolLoader/ShaderToolLoader.h>
+#include <ThirdPartyStore/ThirdPartyStore.h>
 #include <string.h>
 
 namespace rocks::shader {
 
 namespace {
-
-// 파일 해시(BLAKE3)를 계산할 때 한 번에 읽는 byte 수다.
-constexpr usize DigestReadBytes = 64 * 1024;
 
 ShaderToolLoadStatus Failure(ShaderToolLoadCode code, const ShaderTool* tool,
                              platform::FileStatus file = {}) noexcept {
@@ -20,106 +15,32 @@ ShaderToolLoadStatus Failure(ShaderToolLoadCode code, const ShaderTool* tool,
     return status;
 }
 
-// 호스트 경로 문법의 절대 경로인지다. Windows는 "X:\"·"X:/"·"\\"로, POSIX는 '/'로 시작한다.
-bool IsAbsolute(const char* path, usize bytes) noexcept {
-    if (platform::HostPathStyle() == platform::PathStyle::Windows) {
-        const bool drive =
-            bytes >= 3 &&
-            ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
-            path[1] == ':' && (path[2] == '\\' || path[2] == '/');
-        const bool unc = bytes >= 2 && path[0] == '\\' && path[1] == '\\';
-        return drive || unc;
-    }
-
-    return bytes >= 1 && path[0] == '/';
-}
-
-// out에 <root>/<storeKey>/<relative>를 호스트 구분자로 쓴다('/'를 바꾼다). NUL로 끝난다.
-bool ComposePath(const char* root, usize rootBytes, const char* storeKey, const char* relative,
-                 char* out, usize capacity, usize& bytes) noexcept {
-    const char separator = platform::NativePathSeparator();
-    usize length = rootBytes;
-    while (length > 1 && (root[length - 1] == '/' || root[length - 1] == '\\')) {
-        --length;
-    }
-
-    const usize keyBytes = strlen(storeKey);
-    const usize relativeBytes = strlen(relative);
-    const usize total = length + 1 + keyBytes + 1 + relativeBytes;
-    if (total + 1 > capacity) {
-        return false;
-    }
-
-    memcpy(out, root, length);
-    out[length] = separator;
-    memcpy(out + length + 1, storeKey, keyBytes);
-    out[length + 1 + keyBytes] = separator;
-    char* tail = out + length + 2 + keyBytes;
-    for (usize index = 0; index < relativeBytes; ++index) {
-        tail[index] = relative[index] == '/' ? separator : relative[index];
-    }
-
-    out[total] = '\0';
-    bytes = total;
-    return true;
-}
-
-// path 파일의 크기와 SHA-256을 file과 대조한다.
-ShaderToolLoadStatus VerifyFile(const ShaderTool& tool, const ShaderToolFile& file,
-                                const char* path, usize pathBytes) noexcept {
-    platform::File stream;
-    const platform::FileStatus opened = stream.Open(platform::PhysicalFileSystem(), path, pathBytes,
-                                                    platform::FileOpenMode::ReadExisting);
-    if (!opened) {
-        return Failure(opened.code == platform::FileCode::NotFound
-                           ? ShaderToolLoadCode::NotBootstrapped
-                           : ShaderToolLoadCode::ReadFailed,
-                       &tool, opened);
-    }
-
-    uint64 size = 0;
-    if (const platform::FileStatus sized = stream.Size(size); !sized) {
-        (void)stream.Close();
-        return Failure(ShaderToolLoadCode::ReadFailed, &tool, sized);
-    }
-
-    if (size != file.size) {
-        (void)stream.Close();
+// 저장소 파일의 대조 결과를 도구 열기 결과로 옮긴다.
+ShaderToolLoadStatus FromStoredFile(const ShaderTool& tool,
+                                    const third_party::StoredFileStatus& status) noexcept {
+    switch (status.code) {
+    case third_party::StoredFileCode::Success:
+        return {};
+    case third_party::StoredFileCode::InvalidArgument:
+        return Failure(ShaderToolLoadCode::InvalidArgument, &tool);
+    case third_party::StoredFileCode::PathTooLong:
+        return Failure(ShaderToolLoadCode::PathTooLong, &tool);
+    case third_party::StoredFileCode::NotBootstrapped:
+        return Failure(ShaderToolLoadCode::NotBootstrapped, &tool, status.file);
+    case third_party::StoredFileCode::DigestMismatch:
         return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
+    case third_party::StoredFileCode::ReadFailed:
+        return Failure(ShaderToolLoadCode::ReadFailed, &tool, status.file);
     }
 
-    ContentHasher hasher;
-    static constexpr usize BufferBytes = DigestReadBytes;
-    uint8 buffer[BufferBytes];
-    uint64 total = 0;
-    while (true) {
-        const platform::FileTransfer read = stream.Read(buffer, BufferBytes);
-        if (!read.status) {
-            (void)stream.Close();
-            return Failure(ShaderToolLoadCode::ReadFailed, &tool, read.status);
-        }
-
-        if (read.bytes == 0) {
-            break;
-        }
-
-        total += read.bytes;
-        hasher.Update(Span<const uint8>(buffer, read.bytes));
-    }
-
-    if (const platform::FileStatus closed = stream.Close(); !closed) {
-        return Failure(ShaderToolLoadCode::ReadFailed, &tool, closed);
-    }
-
-    // 크기를 본 뒤 파일이 바뀌었으면 읽은 양이 다르다.
-    if (total != file.size || !(hasher.Finish() == file.hash)) {
-        return Failure(ShaderToolLoadCode::DigestMismatch, &tool);
-    }
-
-    return {};
+    return Failure(ShaderToolLoadCode::ReadFailed, &tool, status.file);
 }
 
 } // namespace
+
+platform::FileStatus GetShaderToolStoreRoot(char* buffer, usize capacity, usize& bytes) noexcept {
+    return third_party::GetStoreRoot(buffer, capacity, bytes);
+}
 
 const char* ShaderToolLoadCodeName(ShaderToolLoadCode code) noexcept {
     switch (code) {
@@ -202,9 +123,7 @@ ShaderToolLoadStatus ShaderToolLibrary::Open(const ShaderTool& tool, const char*
         return Failure(ShaderToolLoadCode::WrongState, &tool);
     }
 
-    if (storeRoot == nullptr || storeRootBytes == 0 ||
-        memchr(storeRoot, '\0', storeRootBytes) != nullptr ||
-        !IsAbsolute(storeRoot, storeRootBytes)) {
+    if (!third_party::IsStoreRoot(storeRoot, storeRootBytes)) {
         return Failure(ShaderToolLoadCode::InvalidArgument, &tool);
     }
 
@@ -233,14 +152,11 @@ ShaderToolLoadStatus ShaderToolLibrary::Open(const ShaderTool& tool, const char*
             return Failure(ShaderToolLoadCode::InvalidArgument, &tool);
         }
 
-        if (!ComposePath(storeRoot, storeRootBytes, tool.storeKey, file.path, path, sizeof(path),
-                         pathBytes)) {
-            return Failure(ShaderToolLoadCode::PathTooLong, &tool);
-        }
-
-        if (const ShaderToolLoadStatus verified = VerifyFile(tool, file, path, pathBytes);
+        const third_party::StoredFile stored{tool.storeKey, file.path, file.hash, file.size};
+        if (const third_party::StoredFileStatus verified = third_party::VerifyStoredFile(
+                stored, storeRoot, storeRootBytes, path, sizeof(path), pathBytes);
             !verified) {
-            return verified;
+            return FromStoredFile(tool, verified);
         }
 
         if (first == nullptr) {
