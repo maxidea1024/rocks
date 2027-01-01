@@ -10,7 +10,8 @@ public:
     virtual StringView Name() const noexcept = 0;
     virtual uint32 Version() const noexcept = 0;             // 결과가 달라지는 변경마다 올린다
     // 층에서 이 빌더가 읽는 설정이다. Build는 층 대신 이것을 받고, key에는 모든 칸이 든다.
-    virtual Result<void> ReadSettings(const HlodLayerAsset& layer, HlodSettingsWriter& out) const noexcept = 0;
+    virtual Result<void> ReadSettings(const HlodLayerAsset& layer, TypeRegistry& types,
+                                      Allocator& allocator, InstancedStruct<>& out) const noexcept = 0;
     virtual Result<void> Build(Allocator& allocator, const HlodBuildInput& input,
                                HlodBuildOutput& out) const noexcept = 0;
 };
@@ -57,8 +58,8 @@ public:
 1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다). 다음 둘은 옮기면 화면이 틀리므로 역시 기본값으로 바꾼다. UE는 옮긴다.
    - 숨어도 장면에 남는 설정(`castHiddenShadow`, `affectIndirectLightingWhileHidden`): 숨긴 대신이 그림자와 간접광을 계속 낸다(6.2절의 `Hidden`은 장면에 없어야 한다).
    - 가상 텍스처 설정 전부: 가상 텍스처에만 그리는 도로는 지형의 먼 모습이 가상 텍스처를 읽지 않아 사라진다. 비우면 메시로 그려진다.
-2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시, shear가 있는 것)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. shear가 있으면 부모 `SceneComponent` 하나를 사이에 둔다. 행렬을 회전 · 크기 · 회전으로 나눠(SVD) 자식이 앞 회전을, 부모가 크기와 뒤 회전을 가진다. 빼면 원본이 내려간 뒤 그 물체가 없어진다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
-3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD(`forcedLodModel`에 `StaticMeshMaxLods`를 적는다. 그릴 때 메시의 LOD 수로 잘리므로 메시의 LOD 수가 바뀌어도 맞다), `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
+2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 합친 묶음의 씨앗은 묶음의 번호에서 정한다. 0으로 두면 실행할 때마다 달라진다. 인스턴스로 그릴 수 없는 소스(스플라인 메시, shear가 있는 것)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. shear가 있으면 부모 `SceneComponent` 하나를 사이에 둔다. 행렬을 회전 · 크기 · 회전으로 나눠(SVD) 자식이 앞 회전을, 부모가 크기와 뒤 회전을 가진다. 소스가 인스턴스 Component이고 shear가 있는 인스턴스가 하나라도 있으면 인스턴스마다 Component 하나로 옮긴다. shear는 Component의 자리로만 나타낼 수 있기 때문이다. 이때 인스턴스의 번호가 모두 0이 되어 `PerInstanceRandom`은 원래와 달라진다. 빼면 원본이 내려간 뒤 그 물체가 없어진다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
+3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD(`forcedLodModel`에 `StaticMeshMaxLods`를 적는다. 그릴 때 메시의 LOD 수로 잘리므로 메시의 LOD 수가 바뀌어도 맞다), `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다(묶음은 LOD 하나로 그리므로 가장 큰 인스턴스에 맞춘다). 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
 | 칸 | 기본 | 뜻 |
