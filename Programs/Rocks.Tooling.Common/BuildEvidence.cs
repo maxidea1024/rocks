@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Security.Cryptography;
@@ -24,13 +25,17 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         "Programs/UiDemo/GalleryContent/Intermediate"
     ];
 
+    // 내용을 모두 세는 최상위 폴더다.
+    private static readonly string[] SourceDirectories = ["Core", "Engine", "Programs", "Build", "Templates", ".github"];
+
     /// <summary>
     /// 스캔하던 폴더가 사라져서 난 오류인지다. Windows는 지우는 중인 폴더를 열면 접근 거부를 준다. 폴더가 남아 있으면 진짜 오류이므로 false다.
     /// </summary>
     public static bool VanishedDuringScan(Exception error, string directory) =>
         error is (DirectoryNotFoundException or UnauthorizedAccessException) && !Directory.Exists(directory);
 
-    public static SourceSnapshot Capture(string root)
+    /// <summary>저장소 입력의 snapshot을 찍는다. phase가 있으면 안쪽 구간이 끝날 때마다 그 이름(files·hashes)으로 부른다.</summary>
+    public static SourceSnapshot Capture(string root, Action<string>? phase = null)
     {
         root = Path.GetFullPath(root);
         if (!Directory.Exists(root))
@@ -40,46 +45,74 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
         // 디렉터리 열거가 주는 속성·크기·수정 시각을 그대로 쓴다 — 항목마다 GetAttributes·FileInfo를 부르면 저장소 전체(파일 약 1.6만 개)를
         // 빌드 시작·끝마다 두 번씩 stat했다(Docs/Design/BuildReuse 9.4절). stamp는 FileInfo의 크기·UTC 수정 시각과 같은 값이다.
-        List<(string Path, FileStamp? Stamp)> files = [];
-        foreach (string directory in new[] { "Core", "Engine", "Programs", "Build", "Templates", ".github" })
-        {
-            if (Directory.Exists(Path.Combine(root, directory)))
-            {
-                Visit(Path.Combine(root, directory));
-            }
-        }
-
+        ConcurrentQueue<(string Path, FileStamp? Stamp)> sources = [];
+        ParallelReads.Walk(SourceDirectories.Select(directory => Path.Combine(root, directory)).Where(Directory.Exists), Visit);
+        List<(string Path, FileStamp? Stamp)> named = [];
         foreach (string name in new[] { ".clang-format", ".editorconfig",
             "global.json", "NuGet.Config", "NuGet.config", "Rocks.slnx", "Rocks.proj", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp" })
         {
             if (File.Exists(Path.Combine(root, name)))
             {
-                files.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
+                named.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
             }
         }
+
         // 일반 소스 목록 밖의 프로젝트 하위 디렉터리에 둔 identity 명세도 감시한다.
-        VisitIdentities(root);
-        files = files.DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToList();
+        ConcurrentQueue<(string Path, FileStamp? Stamp)> identities = [];
+        ParallelReads.Walk([root], VisitIdentities);
+        (string Path, FileStamp? Stamp)[] files = sources.Concat(named).Concat(identities)
+            .DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToArray();
+        phase?.Invoke("files");
         // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
         FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
-        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach ((string path, FileStamp? listed) in files)
+        string[] hashes = new string[files.Length];
+        ParallelReads.For(files.Length, index =>
         {
-            digest.AppendData(Encoding.UTF8.GetBytes(Relative(path) + "\0"));
-            string hash = listed is FileStamp stamp
+            (string path, FileStamp? listed) = files[index];
+            hashes[index] = listed is FileStamp stamp
                 ? FileHashCache.SourceSnapshots.Get(path, stamp, Sha256Hex, SnapshotStamp) : Sha256Hex(path);
-            digest.AppendData(Convert.FromHexString(hash));
+        });
+        // digest는 읽은 순서가 아니라 정렬한 경로 순서로 만든다.
+        using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (int index = 0; index < files.Length; index++)
+        {
+            digest.AppendData(Encoding.UTF8.GetBytes(Relative(files[index].Path) + "\0"));
+            digest.AppendData(Convert.FromHexString(hashes[index]));
         }
 
-        return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Count);
+        phase?.Invoke("hashes");
+        return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Length);
 
-        void VisitIdentities(string directory)
+        List<string> VisitIdentities(string directory)
         {
+            // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
+            // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
+            bool isRoot = directory == root;
+            try
+            {
+                return ListIdentities(directory, isRoot);
+            }
+            catch (Exception error) when (!isRoot && VanishedDuringScan(error, directory))
+            {
+                return [];
+            }
+        }
+
+        List<string> ListIdentities(string directory, bool isRoot)
+        {
+            List<string> directories = [];
+            List<(string, FileStamp?)> manifests = [];
             foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
                 string name = Path.GetFileName(entry);
+                // 루트 아래에 둔 다른 작업 사본(.claude/worktrees의 worktree 등)은 이 저장소의 입력이 아니다.
+                if (name == ".git" && !isRoot)
+                {
+                    return [];
+                }
+
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     if (!isDirectory && name.EndsWith(".rocksids.json", StringComparison.Ordinal))
@@ -97,26 +130,26 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                         continue;
                     }
 
-                    if (Relative(entry) is "Build/Artifacts" or "Build/Cache" || IsRunOutput(Relative(entry)))
+                    // 앞에서 모두 센 폴더는 다시 훑지 않는다.
+                    if ((isRoot && SourceDirectories.Contains(name)) || IsRunOutput(Relative(entry)))
                     {
                         continue;
                     }
 
-                    // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
-                    // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
-                    try
-                    {
-                        VisitIdentities(entry);
-                    }
-                    catch (Exception error) when (VanishedDuringScan(error, entry))
-                    {
-                    }
+                    directories.Add(entry);
                 }
                 else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal))
                 {
-                    files.Add((entry, stamp));
+                    manifests.Add((entry, stamp));
                 }
             }
+
+            foreach ((string, FileStamp?) manifest in manifests)
+            {
+                identities.Enqueue(manifest);
+            }
+
+            return directories;
         }
 
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -145,8 +178,10 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         // 소스 폴더(예: Public/Engine/Saved)는 그대로 센다.
         static bool IsRunOutput(string relative) =>
             RunOutputDirectories.Any(directory => relative == directory || relative.StartsWith(directory + "/", StringComparison.Ordinal));
-        void Visit(string directory)
+
+        List<string> Visit(string directory)
         {
+            List<string> directories = [];
             foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 string relative = Relative(entry);
@@ -164,13 +199,15 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
-                    Visit(entry);
+                    directories.Add(entry);
                 }
                 else
                 {
-                    files.Add((entry, stamp));
+                    sources.Enqueue((entry, stamp));
                 }
             }
+
+            return directories;
         }
     }
 }
@@ -253,11 +290,14 @@ public sealed class BuildEvidence
     private string? runnerReport;
     private long testsStartedUnixNs;
     private bool finished;
+    // 상태를 받지 못해도 빌드는 계속한다(증거에 까닭을 남긴다). 그래서 오래 기다리지 않는다.
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
     private BuildEvidence(string root, string preset, IReadOnlyDictionary<string, string?>? environment,
-        SourceSnapshot source, GitSnapshot git)
+        SourceSnapshot source, GitSnapshot git, string? gitStatus)
     {
+        GitStatusAtStart = gitStatus;
         this.root = root;
         this.environment = environment;
         OutputDirectory = Path.Combine(root, "out", preset);
@@ -278,10 +318,20 @@ public sealed class BuildEvidence
     /// <summary>실행을 시작할 때 찍은 저장소 소스 snapshot이다(여러 빌드가 같은 입력으로 돌았는지 비교한다 — 다중 구성 SDK 내보내기).</summary>
     public SourceSnapshot SourceBefore => document.SourceBefore;
 
+    /// <summary>
+    /// 실행을 시작할 때 받은 <c>git status --porcelain=v1 -z --untracked-files=all</c> 출력이다. 받지 못했으면(git 작업 사본이 아님, 제한 시간 등)
+    /// null이다. 같은 실행이 작업 파일을 구할 때 git을 다시 부르지 않게 한다.
+    /// </summary>
+    public string? GitStatusAtStart { get; }
+
+    /// <summary>있으면 <see cref="FinishAsync"/>가 구간별 시간을 한 줄로 알린다(<see cref="BuildPhases.Summary"/>).</summary>
+    public BuildPhases? Phases { get; set; }
+
     public string EvidencePath => Path.Combine(OutputDirectory, "build-evidence.json");
 
+    // phases가 있으면 소스 snapshot의 안쪽 구간(prepare.source-snapshot.*)을 거기에 적는다.
     public static async Task<BuildEvidence> StartAsync(string root, string preset,
-        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default)
+        IReadOnlyDictionary<string, string?>? environment = null, CancellationToken cancellationToken = default, BuildPhases? phases = null)
     {
         if (string.IsNullOrEmpty(preset) || Path.IsPathRooted(preset) ||
             preset.Replace('\\', '/').Split('/').Any(part => part is "" or "." or ".." ||
@@ -309,7 +359,7 @@ public sealed class BuildEvidence
             testsStatus = "NOT RUN",
             startedUnixNs = started
         }, Json));
-        SourceSnapshot source = SourceSnapshot.Capture(root);
+        SourceSnapshot source = SourceSnapshot.Capture(root, name => phases?.Mark("prepare.source-snapshot." + name));
         AtomicFile.WriteIfChanged(Path.Combine(output, "build-evidence.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
             schema = 2,
@@ -319,8 +369,9 @@ public sealed class BuildEvidence
             sourceBefore = source,
             startedUnixNs = started
         }, Json));
-        GitSnapshot git = await CaptureGitAsync(root, environment, cancellationToken);
-        return new(root, preset, environment, source, git);
+        (GitSnapshot git, string? gitStatus) = await CaptureGitAsync(root, environment, cancellationToken);
+        phases?.Mark("prepare.source-snapshot.git");
+        return new(root, preset, environment, source, git, gitStatus);
     }
 
     public void SetConfiguration(string configuration, string target, string? sanitizer,
@@ -426,9 +477,10 @@ public sealed class BuildEvidence
         EnsureOpen();
         finished = true;
         string? snapshotError = null;
+        Phases?.Skip();
         try
         {
-            document.SourceAfter = SourceSnapshot.Capture(root);
+            document.SourceAfter = SourceSnapshot.Capture(root, name => Phases?.Mark("finish.source-snapshot." + name));
             document.SourceStableDuringRun = document.SourceBefore == document.SourceAfter;
         }
         catch (Exception captureError) when (captureError is IOException or UnauthorizedAccessException)
@@ -437,8 +489,15 @@ public sealed class BuildEvidence
             snapshotError = "Cannot capture final source inputs: " + captureError.Message;
         }
 
-        document.GitAfter = await CaptureGitAsync(root, environment, cancellationToken);
+        (document.GitAfter, _) = await CaptureGitAsync(root, environment, cancellationToken);
         document.FinishedUnixNs = UnixNanoseconds(DateTime.UtcNow);
+        if (Phases is not null)
+        {
+            Phases.Mark("finish.source-snapshot.git");
+            document.Steps.AddRange(Phases.Take());
+            Console.WriteLine(BuildPhases.Summary(Phases.Elapsed, document.Steps));
+        }
+
         List<EvidenceStep> testSteps = document.Steps.Where(step => step.Tests).ToList();
         document.TestsStatus = testSteps.Count == 0 ? "NOT RUN" : testSteps.All(step => step.Status == "PASS") ? "PASS" : "FAIL";
         document.Error = snapshotError ?? (!document.SourceStableDuringRun ? "Source inputs changed during the build/test interval" : error);
@@ -509,53 +568,40 @@ public sealed class BuildEvidence
 
     private static long UnixNanoseconds(DateTime value) => checked((value.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100);
 
-    private static async Task<GitSnapshot> CaptureGitAsync(string root,
+    // git 상태와, status를 받았으면 그 출력(-z)이다. 항목은 git이 -z 없이 내는 것과 같은 모양이되 경로를 따옴표로 감싸지 않는다(한글 경로를 읽을 수 있다).
+    private static async Task<(GitSnapshot Snapshot, string? Status)> CaptureGitAsync(string root,
         IReadOnlyDictionary<string, string?>? environment, CancellationToken cancellationToken)
     {
-        string? head = null, headError = null, statusError = null;
-        bool? dirty = null;
+        (string? head, string? headError) = await RunGitAsync(["rev-parse", "HEAD"]);
+        (string? status, string? statusError) = await RunGitAsync(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
         string[] entries = [];
-        foreach (bool status in new[] { false, true })
+        if (status is not null)
         {
             try
             {
-                ProcessResult result = await ProcessRunner.RunAsync(new("git", status ?
-                    ["-C", root, "status", "--porcelain=v1", "--untracked-files=all"] : ["-C", root, "rev-parse", "HEAD"],
-                    root, environment, Timeout: TimeSpan.FromSeconds(30)), cancellationToken);
-                if (result.ExitCode != 0)
-                {
-                    if (status)
-                    {
-                        statusError = result.StdErr.Trim();
-                    }
-                    else
-                    {
-                        headError = result.StdErr.Trim();
-                    }
-                }
-                else if (status)
-                {
-                    entries = result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-                    dirty = entries.Length != 0;
-                }
-                else
-                {
-                    head = result.StdOut.Trim();
-                }
+                entries = [.. GitStatus.Parse(status).Select(entry => $"{entry.Staged}{entry.Unstaged} " +
+                    (entry.OriginalPath is null ? entry.Path : $"{entry.OriginalPath} -> {entry.Path}"))];
             }
-            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or TimeoutException)
+            catch (InvalidDataException error)
             {
-                if (status)
-                {
-                    statusError = error.Message;
-                }
-                else
-                {
-                    headError = error.Message;
-                }
+                (status, statusError) = (null, error.Message);
             }
         }
 
-        return new(head, dirty, entries, headError, statusError);
+        return (new(head?.Trim(), status is null ? null : entries.Length != 0, entries, headError, statusError), status);
+
+        async Task<(string? Output, string? Error)> RunGitAsync(string[] arguments)
+        {
+            try
+            {
+                ProcessResult result = await ProcessRunner.RunAsync(new("git", ["-C", root, .. arguments], root, environment, Timeout: GitTimeout),
+                    cancellationToken);
+                return result.ExitCode == 0 ? (result.StdOut, null) : (null, result.StdErr.Trim());
+            }
+            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or TimeoutException)
+            {
+                return (null, error.Message);
+            }
+        }
     }
 }

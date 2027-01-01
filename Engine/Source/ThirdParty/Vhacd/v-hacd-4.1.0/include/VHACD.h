@@ -914,6 +914,25 @@ IVHACD* CreateVHACD_ASYNC();    // Create an asynchronous (non-blocking) impleme
 #include <vector>
 
 #ifdef _MSC_VER
+#include <share.h>
+#endif // _MSC_VER
+#include <stdio.h>
+
+namespace VHACD {
+
+// Rocks modification: _fsopen with _SH_DENYNO shares the file like fopen, which the Microsoft CRT marks deprecated.
+inline FILE* RocksOpenFile(const char* name, const char* mode)
+{
+#ifdef _MSC_VER
+    return _fsopen(name, mode, _SH_DENYNO);
+#else
+    return fopen(name, mode);
+#endif // _MSC_VER
+}
+
+} // namespace VHACD
+
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable:4100 4127 4189 4244 4456 4701 4702 4996)
 #endif // _MSC_VER
@@ -3842,7 +3861,7 @@ public:
     {
         bool ret = false;
 
-        FILE* fph = fopen(fname, "wb");
+        FILE* fph = RocksOpenFile(fname, "wb");
         if (fph)
         {
             ret = true;
@@ -6645,8 +6664,8 @@ void VoxelHull::SaveVoxelMesh(const SimpleMesh &inputMesh,
              sizeof(scratch),
              "voxel-mesh-%03d.obj",
              m_index);
-    FILE *fph = fopen(scratch,
-                      "wb");
+    FILE *fph = RocksOpenFile(scratch,
+                              "wb");
     if ( fph )
     {
         uint32_t baseIndex = 1;
@@ -6672,7 +6691,7 @@ void VoxelHull::SaveVoxelMesh(const SimpleMesh &inputMesh,
 void VoxelHull::SaveOBJ(const char* fname,
                         const VoxelHull* h)
 {
-    FILE *fph = fopen(fname,"wb");
+    FILE *fph = RocksOpenFile(fname,"wb");
     if ( fph )
     {
         uint32_t baseIndex = 1;
@@ -6693,7 +6712,7 @@ void VoxelHull::SaveOBJ(const char* fname,
 
 void VoxelHull::SaveOBJ(const char *fname)
 {
-    FILE *fph = fopen(fname, "wb");
+    FILE *fph = RocksOpenFile(fname, "wb");
     if ( fph )
     {
         printf("Saving '%s' with %d vertices and %d triangles\n",

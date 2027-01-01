@@ -4,6 +4,7 @@
 #include <Animation/ClipSource.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetImportBulk.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Text/NamePool.h>

@@ -14,8 +14,10 @@ internal static partial class SelfTests
     public static void Register(TestSuite suite, Options options)
     {
         BoundedFileTests.Register(suite);
+        LaunchProgramSelectionTests.Register(suite);
         ApplePropertyLocationTests.Register(suite);
         IdentityInventoryTests.Register(suite, options);
+        PolicySourcesTests.Register(suite);
         StableIdManifestTests.Register(suite, options);
         SparksVSCodeTests.Register(suite, options);
         StableIdMergeTests.Register(suite);
@@ -25,6 +27,11 @@ internal static partial class SelfTests
         CSharpMemberSpacingTests.Register(suite, options);
         ProcessReviewTests.Register(suite, options);
         ProcessHardTimeoutReviewTests.Register(suite, options);
+        ProcessTimeLimitTests.Register(suite, options);
+        WindowsBuildEnvironmentTests.Register(suite, options);
+        FileHashCacheTests.Register(suite);
+        Utf8ContentTests.Register(suite);
+        SourceFreshnessTests.Register(suite, options);
         Json5ReaderTests.Register(suite, options);
         UeUiParityDifferenceTableTests.Register(suite, options);
         // rocks::Array 인스턴스화 실패의 RMC2304 변환 위치: Core Array.h 오류에 딸린 note 중 이 모듈 입력의 첫 위치를 clang

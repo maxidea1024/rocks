@@ -1,6 +1,7 @@
 #include "../Private/CookedManifestFileInternal.h"
 #include "ManifestTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/FileError.h>
 #include <Core/Memory/SystemAllocator.h>

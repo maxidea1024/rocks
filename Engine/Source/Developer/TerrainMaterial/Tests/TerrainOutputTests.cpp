@@ -168,6 +168,8 @@ TEST(TerrainOutputs_PhysicalMaterials) {
     REQUIRE(out.succeeded);
     CHECK(OutputConstant(out, "PhysicalMaterial0") == OutputValue);
     CHECK(OutputConstant(out, "PhysicalMaterial1") == OutputValue);
+    // 출력마다의 물리 재질은 RenderTrace 출력의 것이다. 지형의 목록은 충돌 쿠킹이 노드에서 읽는다.
+    CHECK(out.physicalMaterialOutputs.IsEmpty());
     CHECK(out.diagnostics.items.IsEmpty());
 
     GraphFixture open(scene.env);

@@ -52,6 +52,11 @@ public:
     // splitter로 안쪽을 나눈다. scratch는 스레드 여럿이 함께 쓴다.
     virtual ErrorCode Denoise(const BakeDenoiseImage& image, BakeWorkSplitter& splitter,
                               Allocator& scratch) noexcept = 0;
+
+    // PrepareBatch가 잡은 메모리를 상한에 돌려준다. 도는 Denoise가 없을 때 부르고, 다시 거르려면
+    // PrepareBatch부터 부른다. 거르는 사이에 메모리를 많이 쓰는 계산을 할 때 쓴다.
+    virtual void ReleaseBatch() noexcept {
+    }
 };
 
 // 장면 설정이 고른 방법을 만든다. denoise가 None이면 아무것도 하지 않는 것이다. budget에는 할당자를

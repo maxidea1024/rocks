@@ -33,7 +33,8 @@ constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4 + 4 + 4 + 4 + 4;
 // 형식 14: `@tick` 표지·phase·interval·priority, 18: 재진입 정책.
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4 + 1;
-constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
+// 형식 28: 원소 이벤트 종류.
+constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4 + 1;
 constexpr usize HandlerPathBytes = 4;
 // 형식 15: FieldId, 16: 매개변수 이름.
 constexpr usize EventBytes = 4 + 4 + 16 + 4;
@@ -47,6 +48,10 @@ constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4 + 4;
 constexpr usize ClassInterfaceBytes = 16;
 // 형식 26: 클래스, 함수, FunctionId.
 constexpr usize EditorButtonBytes = 4 + 4 + 16;
+// 형식 27: owner·조건·표지·범위 종류, 필드, 그룹, Min·Max, 정밀도, 상한 둘.
+constexpr usize NetFieldBytes = 4 + 4 + 4 + 8 + 8 + 8 + 4 + 4;
+// 형식 29: 클래스·함수, 대상·표지, burst, 초당 횟수, 검증 함수·서명, null 금지 bit.
+constexpr usize RpcBytes = 4 + 4 + 1 + 1 + 4 + 8 + 4 + 4 + BytecodeFrameSlots / 8;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2 + 4 * 2;
@@ -73,11 +78,14 @@ bool CarriesTarget(const BytecodeModule& module, const BytecodeTypeField& field,
             module.String(field.type).EndsWith(">?"));
 }
 
-// 값 대상 TypeId를 실을 수 있는 필드인지다: Map 필드(Buf 1 slot, 표기 `Map<…>` — 형식 11).
+// 값 대상 TypeId를 실을 수 있는 필드인지다: Map 필드(Buf 1 slot, 표기 `Map<…>`·`NetMap<…>` — 형식
+// 11).
 bool CarriesValueTarget(const BytecodeModule& module, const BytecodeTypeField& field,
                         usize strings) noexcept {
     return field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-           field.type < strings && module.String(field.type).StartsWith("Map<");
+           field.type < strings &&
+           (module.String(field.type).StartsWith("Map<") ||
+            module.String(field.type).StartsWith("NetMap<"));
 }
 constexpr usize LocationBytes = 8;
 constexpr usize StatementBytes = 12;
@@ -165,6 +173,20 @@ bool EditRangeValueFits(BytecodeEditNumberKind kind, uint32 bits, uint64 raw) no
                (bits >= 64 || (value < Float32RoundingLimit && value > -Float32RoundingLimit));
     }
     }
+}
+
+// ASCII 식별자인지다(`@net` 그룹 이름 — 엔진 등록의 규칙).
+bool IsAsciiIdentifier(StringView text) noexcept {
+    for (usize at = 0; at < text.ByteCount(); ++at) {
+        const char byte = text.Data()[at];
+        const bool letter =
+            (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_';
+        if (!letter && (at == 0 || byte < '0' || byte > '9')) {
+            return false;
+        }
+    }
+
+    return !text.IsEmpty();
 }
 
 } // namespace
@@ -351,6 +373,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(handler.firstPath);
             writer.WriteU32LE(handler.pathCount);
             writer.WriteU32LE(handler.eventRef);
+            writer.WriteU8(static_cast<uint8>(handler.element));
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.handlerPaths.Size()));
@@ -418,6 +441,36 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(button.function);
             writer.WriteU64LE(button.id.high);
             writer.WriteU64LE(button.id.low);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.netFields.Size()));
+        for (const BytecodeNetField& net : module.netFields) {
+            writer.WriteU8(static_cast<uint8>(net.owner));
+            writer.WriteU8(static_cast<uint8>(net.condition));
+            writer.WriteU8(net.flags);
+            writer.WriteU8(static_cast<uint8>(net.rangeKind));
+            writer.WriteU32LE(net.field);
+            writer.WriteU32LE(net.group);
+            writer.WriteU64LE(net.min);
+            writer.WriteU64LE(net.max);
+            writer.WriteF64LE(net.precision);
+            writer.WriteU32LE(net.maxCount);
+            writer.WriteU32LE(net.maxElementBytes);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.rpcs.Size()));
+        for (const BytecodeRpc& rpc : module.rpcs) {
+            writer.WriteU32LE(rpc.classIndex);
+            writer.WriteU32LE(rpc.function);
+            writer.WriteU8(static_cast<uint8>(rpc.target));
+            writer.WriteU8(rpc.flags);
+            writer.WriteU32LE(rpc.burst);
+            writer.WriteF64LE(rpc.rateLimit);
+            writer.WriteU32LE(rpc.validator);
+            writer.WriteU32LE(rpc.signature);
+            for (const uint64 bits : rpc.requiredRefs) {
+                writer.WriteU64LE(bits);
+            }
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -856,6 +909,12 @@ private:
             handler.firstPath = reader.ReadU32LE();
             handler.pathCount = reader.ReadU32LE();
             handler.eventRef = reader.ReadU32LE();
+            const uint8 element = reader.ReadU8();
+            if (element >= static_cast<uint8>(BytecodeElementEvent::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            handler.element = static_cast<BytecodeElementEvent>(element);
         }
 
         if (!Count(reader, HandlerPathBytes, count) || !Resize(out_.handlerPaths, count)) {
@@ -962,6 +1021,56 @@ private:
             button.function = reader.ReadU32LE();
             button.id.high = reader.ReadU64LE();
             button.id.low = reader.ReadU64LE();
+        }
+
+        if (!Count(reader, NetFieldBytes, count) || !Resize(out_.netFields, count)) {
+            return Failure();
+        }
+
+        for (BytecodeNetField& net : out_.netFields) {
+            const uint8 owner = reader.ReadU8();
+            const uint8 condition = reader.ReadU8();
+            net.flags = reader.ReadU8();
+            const uint8 kind = reader.ReadU8();
+            if (owner >= static_cast<uint8>(BytecodeEditOwner::Count) ||
+                condition >= static_cast<uint8>(BytecodeNetCondition::Count) ||
+                kind >= static_cast<uint8>(BytecodeEditNumberKind::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            net.owner = static_cast<BytecodeEditOwner>(owner);
+            net.condition = static_cast<BytecodeNetCondition>(condition);
+            net.rangeKind = static_cast<BytecodeEditNumberKind>(kind);
+            net.field = reader.ReadU32LE();
+            net.group = reader.ReadU32LE();
+            net.min = reader.ReadU64LE();
+            net.max = reader.ReadU64LE();
+            net.precision = reader.ReadF64LE();
+            net.maxCount = reader.ReadU32LE();
+            net.maxElementBytes = reader.ReadU32LE();
+        }
+
+        if (!Count(reader, RpcBytes, count) || !Resize(out_.rpcs, count)) {
+            return Failure();
+        }
+
+        for (BytecodeRpc& rpc : out_.rpcs) {
+            rpc.classIndex = reader.ReadU32LE();
+            rpc.function = reader.ReadU32LE();
+            const uint8 target = reader.ReadU8();
+            if (target >= static_cast<uint8>(BytecodeRpcTarget::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            rpc.target = static_cast<BytecodeRpcTarget>(target);
+            rpc.flags = reader.ReadU8();
+            rpc.burst = reader.ReadU32LE();
+            rpc.rateLimit = reader.ReadF64LE();
+            rpc.validator = reader.ReadU32LE();
+            rpc.signature = reader.ReadU32LE();
+            for (uint64& bits : rpc.requiredRefs) {
+                bits = reader.ReadU64LE();
+            }
         }
 
         return Result<void>::Success();
@@ -1278,10 +1387,13 @@ public:
 
         for (const BytecodeRef& ref : module_.refs) {
             // 보조 번호: 리터럴은 글자, 같은 모듈 함수는 함수 표, Type은 TYPE 표, StructField는
-            // TYPE 필드 표(Sparks struct — 형식 버전 2), 그 밖(타입 인자를 단 호출)은 Type 참조다.
+            // TYPE 필드 표(Sparks struct — 형식 버전 2), RPC는 매개변수 형태의 글(꼭 있다), 그
+            // 밖(타입 인자를 단 호출)은 Type 참조다.
             const bool detailOk =
                 ref.kind == BytecodeRefKind::StructField
                     ? ref.detail == NoBytecodeIndex || ref.detail < module_.typeFields.Size()
+                : ref.kind == BytecodeRefKind::RpcFunction
+                    ? ref.detail < strings
                     : ref.detail == NoBytecodeIndex ||
                           (ref.kind == BytecodeRefKind::Literal ? ref.detail < strings
                            : ref.kind == BytecodeRefKind::Function
@@ -1290,7 +1402,7 @@ public:
                                ? ref.detail < module_.types.Size()
                                : ref.detail < module_.refs.Size() &&
                                      module_.refs[ref.detail].kind == BytecodeRefKind::Type);
-            // 리터럴 인자 표·언어 함수·native·import·가상·필드 서술자(SparksVm 6a·6.1·6.5절)는
+            // 리터럴 인자 표·언어 함수·native·import·가상·RPC·필드 서술자(SparksVm 6a·6.1·6.5절)는
             // 문자열이다.
             const bool argumentsOk =
                 ref.arguments == NoBytecodeIndex ||
@@ -1300,8 +1412,8 @@ public:
                   ref.kind == BytecodeRefKind::NativeBaseFunction ||
                   ref.kind == BytecodeRefKind::ImportedFunction ||
                   ref.kind == BytecodeRefKind::VirtualFunction ||
-                  ref.kind == BytecodeRefKind::Event || ref.kind == BytecodeRefKind::Field ||
-                  ref.kind == BytecodeRefKind::StructField) &&
+                  ref.kind == BytecodeRefKind::RpcFunction || ref.kind == BytecodeRefKind::Event ||
+                  ref.kind == BytecodeRefKind::Field || ref.kind == BytecodeRefKind::StructField) &&
                  ref.arguments < strings);
             // 같은 모듈 함수 참조는 함수 표 번호가 있어야 한다(CALL이 그 함수로 간다).
             const bool functionOk =
@@ -1623,6 +1735,10 @@ public:
                         return Reject(BytecodeLoadError::BadTable);
                     }
                 }
+
+                if (!ValidElementHandler(handler)) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
             }
 
             for (uint32 at = entry.firstEvent; at < entry.firstEvent + entry.eventCount; ++at) {
@@ -1713,6 +1829,10 @@ public:
             }
         }
 
+        if (!ValidNetFields() || !ValidRpcs()) {
+            return Reject(BytecodeLoadError::BadTable);
+        }
+
         return BytecodeRejection{};
     }
 
@@ -1781,6 +1901,233 @@ private:
              ++handler) {
             if (module_.handlers[handler].function == function) {
                 return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5)다: owner 다음 필드 번호 오름차순(중복
+    // 없음)이고, `@net` bit가 있는 클래스 필드·선언 struct 멤버와 하나씩 짝이 맞는다. 항목마다 그
+    // bit를 보므로 수까지 같으면 짝이 맞는 것이다.
+    bool ValidNetFields() const noexcept {
+        for (usize at = 0; at < module_.netFields.Size(); ++at) {
+            const BytecodeNetField& net = module_.netFields[at];
+            const BytecodeNetField* last = at > 0 ? &module_.netFields[at - 1] : nullptr;
+            if (last != nullptr &&
+                (static_cast<uint8>(last->owner) > static_cast<uint8>(net.owner) ||
+                 (last->owner == net.owner && last->field >= net.field))) {
+                return false;
+            }
+
+            if (!ValidNetField(net)) {
+                return false;
+            }
+        }
+
+        usize marked = 0;
+        for (const BytecodeTypeField& field : module_.classFields) {
+            marked += (field.attributes & BytecodeFieldNet) != 0 ? 1 : 0;
+        }
+
+        for (const BytecodeType& type : module_.types) {
+            if (type.kind != BytecodeTypeKind::Struct || (type.flags & BytecodeTypeDeclared) == 0) {
+                continue;
+            }
+
+            for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
+                marked += (module_.typeFields[at].attributes & BytecodeFieldNet) != 0 ? 1 : 0;
+            }
+        }
+
+        return marked == module_.netFields.Size();
+    }
+
+    // RPC 표(형식 29 — ScriptRuntime 58장 rp-D11)다: 클래스 번호, 함수 번호 오름차순(중복
+    // 없음)이다.
+    bool ValidRpcs() const noexcept {
+        for (usize at = 0; at < module_.rpcs.Size(); ++at) {
+            const BytecodeRpc& rpc = module_.rpcs[at];
+            const BytecodeRpc* last = at > 0 ? &module_.rpcs[at - 1] : nullptr;
+            if (last != nullptr &&
+                (last->classIndex > rpc.classIndex ||
+                 (last->classIndex == rpc.classIndex && last->function >= rpc.function))) {
+                return false;
+            }
+
+            if (!ValidRpc(rpc)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // RPC 항목 하나의 규칙이다. 컴파일러의 `@rpc` 인자 검사와 같다.
+    bool ValidRpc(const BytecodeRpc& rpc) const noexcept {
+        constexpr uint32 ScalarBank = static_cast<uint32>(BytecodeBank::Scalar);
+        constexpr uint32 RefBank = static_cast<uint32>(BytecodeBank::Ref);
+        constexpr uint32 WordBits = 64;
+        if (rpc.classIndex >= module_.classes.Size() || rpc.target >= BytecodeRpcTarget::Count ||
+            (rpc.flags & ~BytecodeRpcFlagMask) != 0 ||
+            !IsMethodOf(module_.classes[rpc.classIndex], rpc.function) ||
+            rpc.signature >= module_.stringOffsets.Size()) {
+            return false;
+        }
+
+        // 본문은 this와 매개변수를 받고 돌려주는 값이 없다. 정지하지 않는다.
+        const BytecodeFunction& body = module_.functions[rpc.function];
+        if (body.returnSlots != 0 || body.awaitCount != 0 || body.parameters[RefBank] == 0 ||
+            body.parameters[ScalarBank] > BytecodeFrameSlots ||
+            body.parameters[RefBank] > BytecodeFrameSlots) {
+            return false;
+        }
+
+        for (uint32 at = body.parameters[RefBank] - 1u; at < BytecodeFrameSlots; ++at) {
+            if (((rpc.requiredRefs[at / WordBits] >> (at % WordBits)) & 1u) != 0) {
+                return false;
+            }
+        }
+
+        const bool server = rpc.target == BytecodeRpcTarget::Server;
+        const bool limited = rpc.rateLimit != 0.0;
+        const bool checks = rpc.validator != NoBytecodeIndex;
+        if ((rpc.flags & BytecodeRpcSkipOwner) != 0 &&
+            rpc.target != BytecodeRpcTarget::AllClients) {
+            return false;
+        }
+
+        return (server || (!limited && !checks)) &&
+               (!limited || (math::IsFinite(rpc.rateLimit) && rpc.rateLimit > 0.0)) &&
+               (limited || rpc.burst == 0) && rpc.burst <= uint32(NumericLimits<int32>::Max()) &&
+               (!checks || (rpc.validator < module_.stringOffsets.Size() &&
+                            IsAsciiIdentifier(module_.String(rpc.validator))));
+    }
+
+    // 복제 필드 항목 하나의 규칙이다. 컴파일러의 `@net` 인자 검사와 같다(7b-D1·D2·D10).
+    bool ValidNetField(const BytecodeNetField& net) const noexcept {
+        const bool member = net.owner == BytecodeEditOwner::StructMember;
+        if (net.owner >= BytecodeEditOwner::Count || net.condition >= BytecodeNetCondition::Count ||
+            net.rangeKind >= BytecodeEditNumberKind::Count ||
+            (net.flags & ~BytecodeNetFlagMask) != 0 ||
+            (member ? !DeclaredStructMember(net.field) : net.field >= module_.classFields.Size())) {
+            return false;
+        }
+
+        const BytecodeTypeField& field =
+            member ? module_.typeFields[net.field] : module_.classFields[net.field];
+        if ((field.attributes & BytecodeFieldNet) == 0 ||
+            field.type >= module_.stringOffsets.Size()) {
+            return false;
+        }
+
+        const bool predicted = (net.flags & BytecodeNetPredicted) != 0;
+        const bool ranged = (net.flags & BytecodeNetRange) != 0;
+        const bool grouped = net.group != NoBytecodeIndex;
+        if (grouped && (net.group >= module_.stringOffsets.Size() ||
+                        !IsAsciiIdentifier(module_.String(net.group)))) {
+            return false;
+        }
+
+        if (predicted && (grouped || (net.condition != BytecodeNetCondition::None &&
+                                      net.condition != BytecodeNetCondition::OwnerOnly))) {
+            return false;
+        }
+
+        if (member &&
+            (predicted || grouped || net.condition != BytecodeNetCondition::None ||
+             (!ranged && net.precision == 0.0 && net.maxCount == 0 && net.maxElementBytes == 0))) {
+            return false;
+        }
+
+        // `T?`는 `T`의 규칙이다.
+        StringView type = module_.String(field.type);
+        if (type.EndsWith("?")) {
+            type = StringView(type.Data(), type.ByteCount() - 1);
+        }
+
+        return ValidNetNumber(net, type, ranged) && ValidNetLimits(net, type);
+    }
+
+    static bool ValidNetNumber(const BytecodeNetField& net, StringView type, bool ranged) noexcept {
+        BytecodeEditNumberKind kind = BytecodeEditNumberKind::Count;
+        uint32 bits = 0;
+        const bool number = EditRangeFieldShape(type, kind, bits);
+        const bool real = number && kind == BytecodeEditNumberKind::Float;
+        if (!math::IsFinite(net.precision) || net.precision < 0.0 ||
+            (net.precision != 0.0 && !real && type != "vec3")) {
+            return false;
+        }
+
+        if (!ranged) {
+            return net.rangeKind == BytecodeEditNumberKind::Int && net.min == 0 && net.max == 0;
+        }
+
+        if (!number || kind != net.rangeKind || !EditRangeValueFits(kind, bits, net.min) ||
+            !EditRangeValueFits(kind, bits, net.max)) {
+            return false;
+        }
+
+        switch (kind) {
+        case BytecodeEditNumberKind::Int:
+            return static_cast<int64>(net.min) < static_cast<int64>(net.max);
+        case BytecodeEditNumberKind::UInt:
+            return net.min < net.max;
+        default:
+            return BytecodeNetRangeFits(platform::BitCast<double>(net.min),
+                                        platform::BitCast<double>(net.max), net.precision);
+        }
+    }
+
+    static bool ValidNetLimits(const BytecodeNetField& net, StringView type) noexcept {
+        const BytecodeNetContainer kind = BytecodeNetContainerOf(type);
+        const bool map = type.StartsWith("Map<") || kind == BytecodeNetContainer::Map;
+        const bool container = map || kind != BytecodeNetContainer::None ||
+                               type.StartsWith("Array<") || type.StartsWith("Set<");
+        const bool holdsText =
+            container &&
+            (type.EndsWith("<string>") ||
+             (map && (type.StartsWith("Map<string, ") || type.StartsWith("NetMap<string, ") ||
+                      type.EndsWith(", string>"))));
+        return net.maxCount <= BytecodeNetMaxCount && net.maxElementBytes <= BytecodeNetMaxCount &&
+               (net.maxCount == 0 || container || type == "string") &&
+               (net.maxElementBytes == 0 || holdsText);
+    }
+
+    // 원소 이벤트 handler의 규칙이다(형식 28 — ScriptRuntime 56장 7b-D27). 부르는 쪽이 문자열·참조
+    // 번호를 봤다. 다른 모듈의 필드는 LinkImports가, 엔진 필드는 LinkModule이 거부한다.
+    bool ValidElementHandler(const BytecodeHandler& handler) const noexcept {
+        if (handler.element == BytecodeElementEvent::None) {
+            return true;
+        }
+
+        if (handler.element >= BytecodeElementEvent::Count || handler.eventRef != NoBytecodeIndex ||
+            handler.awaits != 0 || handler.reentry != BytecodeReentry::None ||
+            handler.pathCount == 0 ||
+            module_.String(handler.event) !=
+                StringView(BytecodeElementEventName(handler.element))) {
+            return false;
+        }
+
+        const BytecodeRef& watched =
+            module_.refs[module_.handlerPaths[handler.firstPath + handler.pathCount - 1]];
+        if (watched.kind != BytecodeRefKind::Field) {
+            return false;
+        }
+
+        const StringView name = module_.String(watched.name);
+        for (const BytecodeClass& owner : module_.classes) {
+            const StringView className = module_.String(owner.name);
+            for (uint32 at = owner.firstField; at < owner.firstField + owner.fieldCount; ++at) {
+                const BytecodeTypeField& field = module_.classFields[at];
+                const StringView fieldName = module_.String(field.name);
+                if (name.ByteCount() != className.ByteCount() + 1 + fieldName.ByteCount() ||
+                    !name.StartsWith(className) || name.Data()[className.ByteCount()] != '.' ||
+                    !name.EndsWith(fieldName)) {
+                    continue;
+                }
+
+                return BytecodeHasElementEvent(module_.String(field.type), handler.element);
             }
         }
 
@@ -2302,6 +2649,7 @@ private:
         case Opcode::NewA:
         case Opcode::NewSet:
         case Opcode::NewM:
+        case Opcode::NewNa:
             return !Tuple(bankOf(info.a), a, 1)      ? BytecodeLoadError::BadRegister
                    : !Ref(bx, BytecodeRefKind::Type) ? BytecodeLoadError::BadReference
                                                      : BytecodeLoadError::None;

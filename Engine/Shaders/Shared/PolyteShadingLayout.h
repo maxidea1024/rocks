@@ -42,8 +42,8 @@ ROCKS_POLYTE_SHADING_CONSTANT PolyteListEveryBin = 1u << 31u;
 // voxel을 가진 메시가 있다(10.6.5절). 보통은 view의 마지막 칸이 voxel이고, PolyteListEveryBin이면
 // 자기 bin의 칸에 삼각형과 섞여 든다.
 ROCKS_POLYTE_SHADING_CONSTANT PolyteListVoxels = 1u << 30u;
-// 모든 view가 줄을 함께 쓴다: 줄 번호가 칸 번호다. 가상 그림자는 어느 view든 풀 하나에 그리므로 view마다 나누지
-// 않는다(VirtualShadows 5.4절).
+// 모든 view가 줄을 함께 쓴다: 줄 번호가 칸 번호다. 가상 그림자는 어느 view든 풀 하나에 그리므로
+// view마다 나누지 않는다(VirtualShadows 5.4절).
 ROCKS_POLYTE_SHADING_CONSTANT PolyteListSharedRows = 1u << 29u;
 
 // ---- bin의 플래그(PolyteBinFlags) ----

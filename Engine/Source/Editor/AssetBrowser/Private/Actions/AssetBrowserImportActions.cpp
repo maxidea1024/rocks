@@ -11,6 +11,7 @@
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <AssetDatabase/DuplicateNameSequence.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Import/ImportProgress.h>
@@ -113,6 +114,10 @@ StringView ReasonName(AssetBrowserImportFailureReason reason) noexcept {
         return "failed";
     case AssetBrowserImportFailureReason::LeftInTrash:
         return "left in trash";
+    case AssetBrowserImportFailureReason::MissingImporter:
+        return "missing importer";
+    case AssetBrowserImportFailureReason::SourceNotPickable:
+        return "source cannot be picked";
     }
 
     return "failed";
@@ -814,7 +819,9 @@ void AssetBrowserActions::AddImportFailure(StringView source, ErrorCode error) n
     AddImportFailure(source,
                      report_.editInProgress ? AssetBrowserImportFailureReason::EditInProgress
                      : locked               ? AssetBrowserImportFailureReason::Locked
-                                            : AssetBrowserImportFailureReason::Failed,
+                     : report_.missingImporter.isMissing
+                         ? AssetBrowserImportFailureReason::MissingImporter
+                         : AssetBrowserImportFailureReason::Failed,
                      error, report_.diagnostic.code);
 }
 
@@ -832,6 +839,12 @@ void AssetBrowserActions::AddImportFailure(StringView source,
     failure.reason = reason;
     failure.error = error;
     failure.diagnostic = diagnostic;
+    if (reason == AssetBrowserImportFailureReason::MissingImporter) {
+        LogMissingImporter(source, report_.missingImporter);
+        // 옮기지 못하면 이름 없이 알린다.
+        (void)failure.missingImporter.TryAssign(report_.missingImporter);
+    }
+
     if (!failure.source.TryAssign(source) || !failure.detail.TryAssign(detail) ||
         !importFailures_.TryPushBack(rocks::Move(failure))) {
         Log::Warning(LogAssetBrowser, "The failure of '{Source}' could not be listed", source);
@@ -888,6 +901,27 @@ Result<void> AssetBrowserActions::Reimport(Span<const StringView> paths,
 Result<void> AssetBrowserActions::ReimportWithFile(StringView path, StringView file,
                                                    DoneCallback&& onDone) noexcept {
     return ReadFileInto(AssetBrowserActionKind::Reimport, path, file, rocks::Move(onDone));
+}
+
+Result<bool> AssetBrowserActions::CheckNewSource(StringView path) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::Reimport, {}); !begun) {
+        return Result<bool>::Failure(begun.Error());
+    }
+
+    AssetImportStatus status(allocator_);
+    const bool known = static_cast<bool>(session_.ReimportStatus(path, status, report_));
+    const bool missing = report_.missingImporter.isMissing;
+    const bool usable = !known || (!missing && session_.CanPickSource(status));
+    if (!usable) {
+        AddImportFailure(path,
+                         missing ? AssetBrowserImportFailureReason::MissingImporter
+                                 : AssetBrowserImportFailureReason::SourceNotPickable,
+                         ErrorCode::Unsupported, AssetDiagnosticCode::UnsupportedSourceFormat,
+                         status.importerName.View());
+    }
+
+    FinishImports();
+    return Result<bool>::Success(usable);
 }
 
 Result<void> AssetBrowserActions::ImportInto(StringView path, StringView file,

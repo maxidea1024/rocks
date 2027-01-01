@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Rocks.Build;
 using Rocks.Tooling.Checks;
@@ -88,6 +89,7 @@ internal static partial class SelfTests
         ThirdPartyKindTests.Register(suite);
         ThirdPartyStoreTests.Register(suite, options);
         ShaderToolPolicyTests.Register(suite, options);
+        PinnedWarpTests.Register(suite, options);
         suite.Add("Policy.RepositoryPlatform", () => NoFailures(PolicyChecks.PlatformBoundary(options.Root)));
         suite.Add("Policy.RepositoryTargetMacros", () => NoFailures(PolicyChecks.TargetMacros(options.Root)));
         suite.Add("Policy.RepositoryTargetIntrinsics", () => NoFailures(PolicyChecks.TargetIntrinsics(options.Root)));
@@ -160,6 +162,12 @@ internal static partial class SelfTests
             NoFailures(UnicodeTables.Check(options.Root));
             // 생성기는 결정적이다(두 번 만든 결과가 같은 byte).
             Verify.Equal(UnicodeTables.Generate(options.Root), UnicodeTables.Generate(options.Root), "Unicode table generator is not deterministic");
+        });
+        suite.Add("Policy.RepositoryUnicodeBlockTable", () =>
+        {
+            NoFailures(UnicodeBlockTableGenerator.Check(options.Root));
+            Verify.Equal(UnicodeBlockTableGenerator.Generate(options.Root), UnicodeBlockTableGenerator.Generate(options.Root),
+                "Unicode block table generator is not deterministic");
         });
         suite.Add("Policy.RepositoryMathTables", () =>
         {
@@ -437,6 +445,57 @@ internal static partial class SelfTests
             File.AppendAllText(temporary.FilePath(UnicodeTables.OutputPath), "// edited\n");
             Verify.That(UnicodeTables.Check(temporary.Root).Count == 1, "edited generated tables escaped audit");
         });
+        suite.Add("Policy.UnicodeBlockTableDetectsEditsAndContractBreaks", () =>
+        {
+            // 없는 파일과 손으로 고친 파일, 그리고 형식 계약을 어긴 원본(manifest 해시는 맞춘다)을 잡는다.
+            string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, UnicodeTables.LibraryName);
+            using TemporaryDirectory temporary = new();
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
+                Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(relative))!);
+                File.Copy(file, temporary.FilePath(relative));
+            }
+
+            Verify.That(UnicodeBlockTableGenerator.Check(temporary.Root).Count == 1, "a missing block table escaped audit");
+            Verify.That(UnicodeBlockTableGenerator.Run(temporary.Root, write: true), "generator must write a missing block table");
+            NoFailures(UnicodeBlockTableGenerator.Check(temporary.Root));
+            File.AppendAllText(temporary.FilePath(UnicodeBlockTableGenerator.OutputPath), "// edited\n");
+            Verify.That(UnicodeBlockTableGenerator.Check(temporary.Root).Count == 1, "an edited block table escaped audit");
+
+            string blocks = temporary.FilePath(Path.Combine(library, "ucd-18.0.0", "Blocks.txt"));
+            string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
+            string original = File.ReadAllText(blocks);
+            string originalManifest = File.ReadAllText(manifest);
+            string originalHash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(blocks)));
+
+            void Expect(string expected)
+            {
+                IReadOnlyList<CheckFailure> failures = UnicodeBlockTableGenerator.Check(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Message.Contains(expected, StringComparison.Ordinal),
+                    $"the check must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
+            }
+
+            File.WriteAllText(blocks, original + "\n");
+            Expect("differs from the manifest SHA-256");
+
+            void ExpectBroken(string line, string replacement, string expected)
+            {
+                Verify.That(original.Contains(line, StringComparison.Ordinal), $"Blocks.txt has no line '{line}'");
+                File.WriteAllText(blocks, original.Replace(line, replacement, StringComparison.Ordinal));
+                string hash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(blocks)));
+                File.WriteAllText(manifest, originalManifest.Replace(originalHash, hash, StringComparison.Ordinal));
+                Expect(expected);
+            }
+
+            const string supplement = "0080..00FF; Latin-1 Supplement";
+            ExpectBroken(supplement, "0070..00FF; Latin-1 Supplement", "overlaps or precedes");
+            ExpectBroken(supplement, "0080..00FE; Latin-1 Supplement", "does not cover whole columns");
+            ExpectBroken(supplement, "00FF..0080; Latin-1 Supplement", "is reversed");
+            ExpectBroken(supplement, "0080..00FF; Basic Latin", "is listed twice");
+            ExpectBroken(supplement, "0080..00FF; Latin\"1", "unexpected character");
+            ExpectBroken(supplement, "0080..00FF", "is not a 'first..last; name' line");
+        });
         suite.Add("Policy.UnicodeScriptsRejectContractBreaks", () =>
         {
             // Script 원본(LZ4d2a, CoreDataFoundations 1.3절): manifest 해시와 다른 원본, 그리고 원본을 고친 복사본(manifest 해시도
@@ -661,7 +720,26 @@ internal static partial class SelfTests
             temporary.Write("Core/Source/Runtime/Core/Tests/ProbeTests.cpp", "uint32 x = 0xffffffffu; usize y = SIZE_MAX;\n");
             temporary.Write("Core/Source/Runtime/PlatformBase/Public/Platform/Math/VectorRegisterSse.h",
                 "return _mm_and_ps(a, _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff)));\n");
+            // HLSL과 함께 쓰는 헤더: 엔진과 엔진 플러그인의 Shaders/Shared.
+            temporary.Write("Engine/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
+            temporary.Write("Engine/Plugins/Editor/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
+            temporary.Write("Engine/Plugins/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;\n");
             NoFailures(PolicyChecks.RawLimitLiterals(temporary.Root));
+
+            // 그 폴더라도 ~0u만 된다. 이름이 비슷한 폴더와 플러그인 모듈의 소스는 보통 소스다.
+            foreach ((string file, string source) in new[]
+            {
+                ("Engine/Plugins/Editor/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = 0xffffffffu;"),
+                ("Engine/Plugins/Editor/Paint/Shaders/Private/Layout.h", "ROCKS_CONST uint None = ~0u;"),
+                ("Engine/Plugins/Editor/Paint/Source/Paint/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;"),
+                ("Programs/Sandbox/Shaders/Shared/Layout.h", "ROCKS_CONST uint None = ~0u;")
+            })
+            {
+                temporary.Write(file, source + "\n");
+                var failures = PolicyChecks.RawLimitLiterals(temporary.Root);
+                Verify.That(failures.Count == 1 && failures[0].Path == file, $"raw limit literal escaped audit in {file}: {source}");
+                temporary.Write(file, "// clean\n");
+            }
 
             // 날 철자는 런타임·도구 소스 어디서든 위반이다. 허용 파일이라도 등록하지 않은 철자는 위반이다. &&·||의
             // 피연산자는 비트 마스크가 아니다.
@@ -734,6 +812,9 @@ internal static partial class SelfTests
         RegisterLocalizationPolicy(suite, options);
         RegisterPluginPolicy(suite, options);
         RegisterModuleTypePolicy(suite, options);
+        RegisterModularConstantPolicy(suite, options);
+        RegisterTestOnlyPolicy(suite, options);
+        RegisterTargetReachPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",
             () => NoFailures(PolicyChecks.InitializerListDeductions(options.Root)));
         suite.Add("Policy.InitializerListDeductionControls", () =>
@@ -1263,6 +1344,51 @@ internal static partial class SelfTests
                 ("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h", 2)
             ];
             Verify.That(Check().SetEquals(expected), "thread_local in public headers: " + string.Join(", ", Check()));
+        });
+        // 진단 코드 목록(Docs/Design/AssetSystem 4.6.1절): 공개 헤더는 목록에 기대지 않고, 이름을 쓰는 파일은 목록 헤더를 직접 include한다.
+        suite.Add("Policy.DiagnosticCodeListStaysOutOfPublicHeaders", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            HashSet<(string Path, int Line)> Check()
+            {
+                var failures = PolicyChecks.DiagnosticCodeList(temporary.Root);
+                Verify.That(failures.All(failure => failure.Rule == "diagnostic-code-list"), "rule name");
+                return failures.Select(failure => (failure.Path, failure.Line)).ToHashSet();
+            }
+
+            const string module = "Engine/Source/Runtime/Probe/";
+            const string list = "#include <AssetRuntime/AssetDiagnosticCode.h>\n";
+            // 통과: 목록 헤더 자신, {}만 쓰는 공개 헤더와 주석·문자열 속 이름, 목록을 직접 include한 소스·내부 헤더·별칭.
+            temporary.Write("Engine/Source/Runtime/AssetRuntime/Public/AssetRuntime/AssetDiagnosticCode.h",
+                "#pragma once\nenum class AssetDiagnosticCode : unsigned short { None };\nstatic_assert(AssetDiagnosticCode{} == AssetDiagnosticCode::None);\n");
+            temporary.Write(module + "Public/Probe/Clean.h",
+                "#pragma once\n#include <AssetRuntime/AssetDiagnostic.h>\n// AssetDiagnosticCode::InvalidPath\n" +
+                "const char* text = \"AssetDiagnosticCode::InvalidPath\";\nstruct S {\n    AssetDiagnosticCode code{};\n};\n");
+            temporary.Write(module + "Private/Probe.cpp", list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Private/ProbeCommon.h", "#pragma once\n" + list + "inline auto code = AssetDiagnosticCode::None;\n");
+            temporary.Write(module + "Tests/ProbeAlias.h", "#pragma once\n" + list + "using C = AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/Both.cpp",
+                "#include \"AssetRuntime/AssetDiagnosticCode.h\"\n" + list + "auto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Private/Forward.cpp", "#include <AssetRuntime/AssetDiagnostic.h>\nvoid Report(AssetDiagnosticCode code);\n");
+            Verify.That(Check().Count == 0, "allowed uses were rejected: " + string.Join(", ", Check()));
+            // 위반: 공개 헤더의 include와 이름(None도), 플러그인의 공개 헤더, 목록을 include하지 않은 소스와 별칭.
+            temporary.Write(module + "Public/Probe/Bad.h",
+                "#pragma once\n" + list + "struct S {\n    AssetDiagnosticCode code = AssetDiagnosticCode::None;\n};\n");
+            temporary.Write("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h",
+                "#pragma once\ninline auto code = rocks::AssetDiagnosticCode::InvalidSource;\n");
+            temporary.Write(module + "Private/Missing.cpp", "#include <AssetRuntime/AssetDiagnostic.h>\nauto code = AssetDiagnosticCode::InvalidPath;\n");
+            temporary.Write(module + "Tests/MissingAlias.h", "#pragma once\nusing C = rocks::AssetDiagnosticCode;\n");
+            temporary.Write(module + "Public/Probe/Quoted.h",
+                "#pragma once\n#include \"AssetRuntime/AssetDiagnosticCode.h\"\nusing C = AssetDiagnosticCode;\nusing enum AssetDiagnosticCode;\n");
+            temporary.Write(module + "Private/MissingEnum.cpp", "using enum ::rocks::AssetDiagnosticCode;\n");
+            HashSet<(string, int)> expected =
+            [
+                (module + "Public/Probe/Bad.h", 2), (module + "Public/Probe/Bad.h", 4), (module + "Public/Probe/Quoted.h", 2),
+                (module + "Public/Probe/Quoted.h", 3), (module + "Public/Probe/Quoted.h", 4), (module + "Private/MissingEnum.cpp", 1),
+                ("Engine/Plugins/Importers/Fake/Source/FakeImporter/Public/FakeImporter/Bad.h", 2),
+                (module + "Private/Missing.cpp", 2), (module + "Tests/MissingAlias.h", 2)
+            ];
+            Verify.That(Check().SetEquals(expected), "diagnostic code list: " + string.Join(", ", Check()));
         });
         // 공개 헤더 타입 표지(Docs/Design/BuildTargets 3.8절 BD29·BS8e): 변수 템플릿의 주소를 타입 키로 쓰지 않는다(Core/TypeKey.h만 예외).
         suite.Add("Policy.PublicHeaderRejectsVariableTemplateTypeTags", () =>

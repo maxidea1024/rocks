@@ -458,13 +458,24 @@ void JoltPhysicsScene::UnweldBody(PhysicsBodyHandle root, ObjectHandle child) no
 
         if (!applied) {
             Log::Warning(LogPhysics,
-                         "Physics body #{Slot} kept a welded part; rebuilding its shape without "
-                         "the part failed: {Error} ({Code})",
+                         "Physics body #{Slot} turned off a part it could not remove; rebuilding "
+                         "its shape without the part failed: {Error} ({Code})",
                          root.index, ErrorCodeName(applied.Error()), DiagBodyShapeRebuildFailed);
+            DetachPart(slot, index);
         }
 
         return;
     }
+}
+
+void JoltPhysicsScene::DetachPart(BodySlot& slot, usize index) noexcept {
+    // 뗀 컴포넌트는 곧 자기 body를 만든다. 남은 원소가 함께 부딪치지 않게, 할당하지 않고 끈다.
+    BodyPart& part = slot.parts[index];
+    part.detached = true;
+    part.collisionEnabled = CollisionEnabled::NoCollision;
+    part.notifyContacts = false;
+    RefreshPartLayers(slot);
+    RebuildMass(slot, slot.mass);
 }
 
 const JoltPhysicsScene::BodyPart& JoltPhysicsScene::PartOf(const BodySlot& slot,
@@ -478,7 +489,7 @@ usize JoltPhysicsScene::QueryPartIndex(const BodySlot& slot, ObjectHandle part) 
     }
 
     for (usize index = 0; index < slot.parts.Size(); ++index) {
-        if (slot.parts[index].component == part) {
+        if (slot.parts[index].component == part && !slot.parts[index].detached) {
             return index;
         }
     }

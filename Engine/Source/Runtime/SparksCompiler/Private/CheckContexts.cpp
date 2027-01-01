@@ -109,7 +109,7 @@ struct AttributePlace {
 enum class AttributeArguments : uint8 {
     None,
     EditRange, // Min:·Max:
-    Net,       // 조건, Predicted, Group:·Min:·Max:·Precision:·MaxCount:
+    Net,       // 조건, Predicted, Group:·Min:·Max:·Precision:·MaxCount:·MaxElementBytes:
     OneString, // "..."
     AssetLiteral,
     Rpc,
@@ -130,7 +130,8 @@ constexpr AttributeRule AttributeRules[] = {
     {"edit", AttributePlace::ClassField | AttributePlace::StructField,
      AttributeArguments::EditRange, false, false, false},
     {"save", AttributePlace::ClassField, AttributeArguments::None, true, false, false},
-    {"net", AttributePlace::ClassField, AttributeArguments::Net, true, false, false},
+    {"net", AttributePlace::ClassField | AttributePlace::StructField, AttributeArguments::Net, true,
+     false, false}, // 표준 복제 컨테이너는 거꾸로 `let` 필드만이다
     {"authorityOnly", AttributePlace::Event, AttributeArguments::None, false, false, false},
     {"formerly",
      AttributePlace::ClassField | AttributePlace::StructField | AttributePlace::EnumCase |
@@ -451,7 +452,7 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
         break;
     }
     case AttributeArguments::Net:
-        CheckNetArguments(context, declaration, arguments);
+        CheckNetArguments(context, declaration, attribute, arguments);
         break;
     case AttributeArguments::OneString:
         if (arguments.Size() != 1 || !oneString(arguments[0])) {
@@ -772,6 +773,15 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
     }
 
     const Span<const uint32> list = tree.Children(attributes);
+    // 표준 복제 컨테이너 필드인지다(SL 14.5절 — `@net let`만, 편집기의 초기값은 없다).
+    const uint32 field = tree.Node(declaration).kind == SyntaxKind::Field
+                             ? compilation_.NodeSymbol(context.module, tree.Child(declaration, 2))
+                             : NoSymbol;
+    const bool netCollection =
+        field != NoSymbol && IsNetCollection(compilation_.symbols_[field].type);
+    // 타입을 해석하지 못한 필드는 앞에서 알렸다. `let`이 맞는지 알 수 없다.
+    const bool netLet =
+        netCollection || (field != NoSymbol && compilation_.symbols_[field].type == NoType);
     bool contextSeen = false;
     for (usize index = 0; index < list.Size(); ++index) {
         const uint32 attribute = list[index];
@@ -841,7 +851,8 @@ void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declara
                                  (!noParameters || !HasButtonShape(context.module, declaration));
         const bool allowed =
             !rpcOverride && !wrongButton && (rule->places & place) != 0 &&
-            (!rule->varOnly || isVar) && !(rule->context && contextSeen) &&
+            (!rule->varOnly || isVar || (netLet && name == "net")) &&
+            !(netCollection && name == "edit") && !(rule->context && contextSeen) &&
             ((name != "cheat" && name != "test") || noParameters) &&
             (name != "cvar" || worldServiceVar) &&
             (name != "rpc" || (tree.Node(declaration).flags & SyntaxFlags::Async) == 0);
@@ -1112,13 +1123,16 @@ uint32 TypeChecker::WriteEffect(uint32 module, uint32 target) noexcept {
         bits |= EffectBits::Write;
         if (kind == SymbolKind::Field && !crosses) {
             const Symbol& field = c.symbols_[symbol];
+            // struct 멤버의 `@net`은 값을 줄이는 인자일 뿐이다. 쓰기 규칙은 담은 필드가 정한다.
+            const bool net =
+                HasAttribute(field.module, field.node, "net") &&
+                (field.owner == NoSymbol || c.symbols_[field.owner].kind != SymbolKind::Struct);
             if (HasAttribute(field.module, field.node, "edit") ||
-                HasAttribute(field.module, field.node, "save") ||
-                HasAttribute(field.module, field.node, "net")) {
+                HasAttribute(field.module, field.node, "save") || net) {
                 bits |= EffectBits::EditWrite;
             }
 
-            if (HasAttribute(field.module, field.node, "net")) {
+            if (net) {
                 bits |= EffectBits::NetWrite;
             }
         }
@@ -1986,6 +2000,9 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         } else if (name == "Changed" && !IsPreludeEventSource(body.module, tree.Child(path, 0))) {
             forbidden = Await;
             where.Append("A 'Changed' handler");
+        } else if (HandlerElementEvent(body.module, path) != BytecodeElementEvent::None) {
+            forbidden = Await;
+            where.AppendFormat("{} '{}' handler", name == "Reset" ? "A" : "An", name);
         }
     } else if (probe) {
         forbidden = EffectBits::PureForbidden;

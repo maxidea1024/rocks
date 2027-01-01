@@ -18,6 +18,7 @@
 #include <Platform/Memory.h>
 
 #include "../FindWholeResidentTextures.h"
+#include "ExpandedGuid.h"
 #include "LoweringContext.h"
 #include "LoweringTable.h"
 #include "MergeCollapsedGraphs.h"
@@ -224,20 +225,20 @@ Translator::Translator(Allocator& allocator, const MaterialTranslationInput& inp
                        MaterialTranslation& out) noexcept
     : allocator_(allocator), input_(input), out_(out), builder_(allocator), preview_(allocator),
       flattened_(allocator), flattenedGraphs_(allocator), flattenedSources_(allocator),
-      collapsedOwners_(allocator), expanded_(allocator), origins_(allocator), calls_(allocator),
-      staleInputs_(allocator), callOutputs_(allocator), functionInputs_(allocator),
-      snapshots_(allocator), syntheticOwners_(allocator), staticAlternatives_(allocator),
-      staticRoots_(allocator), syntheticLayers_(allocator), layers_(allocator),
-      layerDiagnostics_(allocator), nodes_(allocator), edges_(allocator), outputsVertex_(allocator),
-      outputsPrevious_(allocator), outputsPixel_(allocator), statesVertex_(allocator),
-      statesPrevious_(allocator), statesPixel_(allocator), outputsVirtualTexture_(allocator),
-      statesVirtualTexture_(allocator), lowerings_(allocator), lazyNodes_(allocator),
-      incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator), results_(allocator),
-      collections_(allocator), samplers_(allocator), deferred_(allocator), surfaces_(allocator),
-      attributeEntries_(allocator), attributeRanges_(allocator), attributeOutputs_(allocator),
-      aggregateLayouts_(allocator), aggregateSlots_(allocator), aggregateRecords_(allocator),
-      aggregateValues_(allocator), defines_(allocator), customOutputs_(allocator),
-      slotTexts_(allocator) {
+      snapshotProblems_(allocator), reportedLoops_(allocator), collapsedOwners_(allocator),
+      expanded_(allocator), origins_(allocator), calls_(allocator), staleInputs_(allocator),
+      callOutputs_(allocator), functionInputs_(allocator), snapshots_(allocator),
+      syntheticOwners_(allocator), staticAlternatives_(allocator), staticRoots_(allocator),
+      syntheticLayers_(allocator), layers_(allocator), layerDiagnostics_(allocator),
+      nodes_(allocator), edges_(allocator), outputsVertex_(allocator), outputsPrevious_(allocator),
+      outputsPixel_(allocator), statesVertex_(allocator), statesPrevious_(allocator),
+      statesPixel_(allocator), outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator),
+      lowerings_(allocator), lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator),
+      cutInputs_(allocator), results_(allocator), collections_(allocator), samplers_(allocator),
+      deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
+      attributeRanges_(allocator), attributeOutputs_(allocator), aggregateLayouts_(allocator),
+      aggregateSlots_(allocator), aggregateRecords_(allocator), aggregateValues_(allocator),
+      defines_(allocator), customOutputs_(allocator), slotTexts_(allocator) {
 }
 
 namespace {
@@ -352,12 +353,12 @@ Result<bool> Translator::ReferenceUserSceneTexture(StringView name, uint32& inde
 }
 
 Result<void> Translator::DeferError(IrValueId value, MaterialDiagnosticCode code, Guid node,
-                                    StringView message) noexcept {
+                                    StringView message, DeferredModelCondition models) noexcept {
     if (value == NoIrValue) {
         return Result<void>::Success();
     }
 
-    return deferred_.TryPushBack(DeferredError{value, code, node, message});
+    return deferred_.TryPushBack(DeferredError{value, code, node, message, models});
 }
 
 Result<void> Translator::CheckDeferred() noexcept {
@@ -392,7 +393,8 @@ Result<void> Translator::CheckDeferred() noexcept {
     }
 
     for (const DeferredError& error : deferred_) {
-        if (error.value >= values.Size() || !reached[error.value]) {
+        if (error.value >= values.Size() || !reached[error.value] ||
+            !error.models.Holds(shadingModels_)) {
             continue;
         }
 
@@ -756,15 +758,30 @@ Result<void> Translator::BuildIndex() noexcept {
         }
     }
 
-    const Span<const LoweringEntry> groups[] = {
-        ConstantLowerings(),        MathLowerings(),          FlowLowerings(),
-        ContextValueLowerings(),    CoordinateLowerings(),    TransformLowerings(),
-        SwitchLowerings(),          InterpolatorLowerings(),  SupplyLowerings(),
-        ParameterLowerings(),       TextureLowerings(),       SparseVolumeTextureLowerings(),
-        VirtualTextureLowerings(),  SceneLowerings(),         SurfaceLowerings(),
-        SurfaceOperatorLowerings(), SurfaceHelperLowerings(), OutputInputLowerings(),
-        AttributeLowerings(),       FunctionLowerings(),      AdvancedLowerings(),
-        NoiseLowerings(),           CustomLowerings()};
+    const Span<const LoweringEntry> groups[] = {ConstantLowerings(),
+                                                MathLowerings(),
+                                                FlowLowerings(),
+                                                ContextValueLowerings(),
+                                                CoordinateLowerings(),
+                                                TransformLowerings(),
+                                                SwitchLowerings(),
+                                                InterpolatorLowerings(),
+                                                SupplyLowerings(),
+                                                ParameterLowerings(),
+                                                TextureLowerings(),
+                                                SparseVolumeTextureLowerings(),
+                                                VirtualTextureLowerings(),
+                                                FontLowerings(),
+                                                SceneLowerings(),
+                                                SurfaceLowerings(),
+                                                SurfaceOperatorLowerings(),
+                                                SurfaceHelperLowerings(),
+                                                OutputInputLowerings(),
+                                                AttributeLowerings(),
+                                                FunctionLowerings(),
+                                                AdvancedLowerings(),
+                                                NoiseLowerings(),
+                                                CustomLowerings()};
     for (Span<const LoweringEntry> group : groups) {
         for (const LoweringEntry& entry : group) {
             if (auto added = AddLowering(entry.type, NodeLowering{entry.fn, nullptr},
@@ -1270,6 +1287,12 @@ Result<void> Translator::PlanOrder(Span<const usize> starts, Array<usize>& order
                     // 순환 간선이다: 진단하고 그 입력을 끊는다.
                     if (auto cut = cutInputs_.Insert(dependency.input, true); !cut) {
                         return Result<void>::Failure(cut.Error());
+                    }
+
+                    // 펼치지 못한 접힌 노드의 고리는 이미 알렸다(PrepareGraph).
+                    if (reportedLoops_.Contains(dependency.input.node) &&
+                        reportedLoops_.Contains(graph_->nodes[dependency.source].id)) {
+                        continue;
                     }
 
                     if (auto reported = Report(nodegraph::GraphDiagnosticSeverity::Error,
@@ -2314,6 +2337,11 @@ Result<void> Translator::CheckPending() noexcept {
                 }
             }
 
+            // 펼치지 못해 남은 접힌 노드는 그 까닭을 이미 알렸다.
+            if (IsReportedCollapsed(node)) {
+                continue;
+            }
+
             if (auto reported = Report(severity, MaterialDiagnosticCode::UnknownNode, node, Name(),
                                        "Node type is not registered");
                 !reported) {
@@ -2362,22 +2390,36 @@ Result<bool> Translator::PrepareGraph() noexcept {
 
     // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
     Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
-    nodegraph::FlattenProblem problem;
+    Array<nodegraph::FlattenProblem> problems(allocator_);
     auto flattened = use_ == GraphUse::List
                          ? MergeCollapsedGraphs(input_.document, *graph_, input_.names, flattened_)
                          : nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
-                                                             flattened_, owners, problem);
+                                                             flattened_, owners, problems);
     if (!flattened) {
         return Result<bool>::Failure(flattened.Error());
     }
 
     const bool isPreview = !(input_.previewNode == Guid{});
-    if (problem.kind != nodegraph::FlattenProblemKind::None) {
+    if (!problems.IsEmpty()) {
         hasFlattenProblem_ = true;
+        for (const nodegraph::FlattenProblem& problem : problems) {
+            if (auto inserted = collapsedOwners_.InsertOrAssign(problem.node, problem.graph);
+                !inserted) {
+                return Result<bool>::Failure(inserted.Error());
+            }
+
+            if (!isPreview && problem.kind == nodegraph::FlattenProblemKind::Loop) {
+                if (auto added = reportedLoops_.Add(Guid(problem.node)); !added) {
+                    return Result<bool>::Failure(added.Error());
+                }
+            }
+        }
+
         // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
         // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
         if (!isPreview) {
-            if (auto reported = ReportFlattenProblem(problem); !reported) {
+            hasReportedMainProblem_ = true;
+            if (auto reported = ReportFlattenProblems(problems.View()); !reported) {
                 return Result<bool>::Failure(reported.Error());
             }
         }
@@ -2392,7 +2434,7 @@ Result<bool> Translator::PrepareGraph() noexcept {
     }
 
     if (isPreview) {
-        auto selected = SelectPreviewNode(problem);
+        auto selected = SelectPreviewNode(problems.View());
         if (!selected || !selected.Value()) {
             return selected;
         }
@@ -2436,6 +2478,7 @@ Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
     out_.userSceneTextures.Clear();
+    out_.physicalMaterialOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
@@ -2845,22 +2888,119 @@ Result<void> Translator::CheckThinTranslucentRules() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Translator::ReportFlattenProblem(const nodegraph::FlattenProblem& problem) noexcept {
-    switch (problem.kind) {
-    case nodegraph::FlattenProblemKind::Disabled:
-        return Report(nodegraph::GraphDiagnosticSeverity::Error,
-                      MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
-                      "Collapsed graph nodes cannot be disabled");
-    case nodegraph::FlattenProblemKind::MultipleEdges:
-        return Report(nodegraph::GraphDiagnosticSeverity::Error,
-                      MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
-                      "A collapsed graph input has more than one connection");
+namespace {
+
+MaterialDiagnosticCode CodeOf(nodegraph::FlattenProblemKind kind) noexcept {
+    switch (kind) {
     case nodegraph::FlattenProblemKind::TooDeep:
-        return Report(nodegraph::GraphDiagnosticSeverity::Error,
-                      MaterialDiagnosticCode::GraphTooDeep, problem.node, Name(),
-                      "Collapsed graphs nest deeper than the document has graphs");
+        return MaterialDiagnosticCode::GraphTooDeep;
+    case nodegraph::FlattenProblemKind::Loop:
+        return MaterialDiagnosticCode::Cycle;
+    case nodegraph::FlattenProblemKind::Disabled:
+    case nodegraph::FlattenProblemKind::MultipleEdges:
     case nodegraph::FlattenProblemKind::None:
         break;
+    }
+
+    return MaterialDiagnosticCode::InvalidProperty;
+}
+
+} // namespace
+
+Result<void> Translator::ReportSnapshotProblems(Guid call, uint32 snapshot) noexcept {
+    const MaterialGraphSnapshot& source = *snapshots_[snapshot];
+    for (SnapshotProblem& item : snapshotProblems_) {
+        if (item.document != source.document) {
+            continue;
+        }
+
+        item.isReported = true;
+
+        const nodegraph::FlattenProblem& problem = item.problem;
+        if (problem.kind == nodegraph::FlattenProblemKind::Loop) {
+            const Guid parts[] = {call, problem.node};
+            if (auto added = reportedLoops_.Add(DeriveExpandedGuid(parts)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        SystemAllocator scratch;
+        String text(scratch);
+        Guid outer = call;
+        if (auto moved = DescribeOrigin(call, snapshot, outer, text); !moved) {
+            return Result<void>::Failure(moved.Error());
+        }
+
+        if (auto built = text.TryAppend(nodegraph::FlattenProblemMessage(problem.kind)); !built) {
+            return built;
+        }
+
+        if (auto reported =
+                ReportAt(nodegraph::GraphDiagnosticSeverity::Error, CodeOf(problem.kind), outer,
+                         Name(), text.View(), MaterialInnerSite{GraphOwner(source), problem.node});
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void Translator::NoteProblemCall(Guid call) noexcept {
+    for (SnapshotProblem& item : snapshotProblems_) {
+        if (item.call == Guid{}) {
+            item.call = call;
+        }
+    }
+}
+
+Result<void> Translator::ReportUnexpandedProblems() noexcept {
+    for (const SnapshotProblem& item : snapshotProblems_) {
+        for (usize at = 0; !item.isReported && at < snapshots_.Size(); ++at) {
+            if (snapshots_[at]->document != item.document) {
+                continue;
+            }
+
+            if (auto reported = ReportSnapshotProblems(item.call, static_cast<uint32>(at));
+                !reported) {
+                return reported;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool Translator::IsReportedCollapsed(Guid node) const noexcept {
+    const nodegraph::GraphNode* found = FindNode(node);
+    const auto collapsed = input_.names.TryFind(nodegraph::CollapsedNodeTypeName);
+    if (found == nullptr || !collapsed || !(found->type == collapsed.Value())) {
+        return false;
+    }
+
+    const ExpandedOrigin* origin = origins_.Find(node);
+    if (origin == nullptr) {
+        return hasReportedMainProblem_;
+    }
+
+    for (const SnapshotProblem& item : snapshotProblems_) {
+        if (item.isReported && item.document == snapshots_[origin->snapshot]->document) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void>
+Translator::ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems) noexcept {
+    for (const nodegraph::FlattenProblem& problem : problems) {
+        if (auto reported =
+                Report(nodegraph::GraphDiagnosticSeverity::Error, CodeOf(problem.kind),
+                       problem.node, Name(), nodegraph::FlattenProblemMessage(problem.kind));
+            !reported) {
+            return reported;
+        }
     }
 
     return Result<void>::Success();

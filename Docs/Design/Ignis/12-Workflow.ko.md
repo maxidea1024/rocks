@@ -54,7 +54,7 @@ Commandlet bake-lighting --project=<폴더> --level=<레벨 경로>[,<레벨 경
 | --- | --- | --- |
 | Lightmap Density | texel 밀도 색(이상값 기준 `idealLightmapDensity`) + 격자 | `LightMapDensityShader.usf`(엔진 셰이더 A20) |
 | Lighting Only·Detail Lighting | 라이트맵 결과만 | 같은 이름 view mode |
-| Lightmap UV 겹침 | chart 겹침·padding 부족 texel을 빨강으로 | 메시 에디터 UV 보기 |
+| Lightmap UV 겹침 | chart 겹침·여백 부족 texel을 빨강으로(14.19.7절) | 메시 에디터 UV 보기 |
 | Texel 유효성 | 뒷면 hit 비율로 무효 texel 표시(7.7절) | GPU Lightmass "Visualize irradiance cache"는 다름 — Rocks 추가 |
 | Volume Lightmap | 볼륨 표본점 구와 SH 색 | `VisualizeVolumetricLightmap.usf` |
 | Stationary 채널 | 광원별 채널 번호와 넘침 광원 | UE "Stationary Light Overlap" view mode |
@@ -65,17 +65,19 @@ view mode 자리는 렌더러 RN6 view mode 표(Renderer 42장)에 행을 더한
 
 ### 12.7 진행 중 미리보기(progressive, IG-V)
 
+구현 단위의 세부와, 아래에서 바뀐 점은 [14.20절](14-Stages/14.20-IGVPreview.ko.md)이다. 다르면 14.20절이 맞다.
+
 계획 14.10절 "progressive preview와 최종 품질을 구분"을 따른다. GPU Lightmass의 대화형 굽기(2.2절)와 같은 동작을 두 백엔드 모두에서 낸다(결정 IGD21).
 
-- **보이는 방식**: worker는 tile의 누적 표본 수가 1, 2, 4, …(2의 거듭제곱)에 처음 닿은 구간이 끝날 때와 다 쌓였을 때 그 tile의 스냅샷을 낸다. 그래서 viewport에서 잡음이 점점 줄어드는 그림이 보인다. 스냅샷은 tile마다 많아야 log2(목표 표본 수) + 1개다.
-- **전달**: 스냅샷은 `<결과 폴더>/preview/<단위 ID>.tile`에 임시 파일 + rename으로 쓰고, 진행 JSONL 확장 사건 `ignis.previewTile`(단위 ID, 표본 수, 경로)로 알린다(3.6절). 에디터의 `IgnisPreviewReceiver`가 읽어 미리보기 텍스처를 고친다. 이미 있는 자식 프로세스 경계(파일 + JSONL)를 쓰고, tile 스냅샷(64² texel × 항)은 파일로 충분해 공유 메모리를 새로 만들지 않는다.
-- **표시**: 미리보기는 저장하지 않는 등록부 층이다(11.2절). 할당마다 첫 스냅샷이 오기 전에는 그 primitive가 이전 상태(유효한 게시 결과 또는 미구움 정책)를 그대로 쓰고, 첫 스냅샷부터 미리보기 텍스처를 쓴다. 미리보기 텍스처는 할당마다 한 장이다. 9.1절 HQ 인코딩을 고정 범위 scale·add(LogL −16…16)로 해서 tile 단위로만 고친다(할당 전체를 다시 인코딩하지 않음). 렌더러는 최종 결과와 같은 정책·셰이더로 그린다(새 퍼뮤테이션 없음).
-  - Stationary 그림자는 할당 하나가 작업 단위다(14.11.4절). 저해상도 가시성(7.5절 1단계)이 끝나면 할당 전체를 반그림자 폭 1로 보여 주고, 거리장이 끝나면 바꾼다.
-  - 볼륨 라이트맵은 벽돌 묶음이 다 쌓일 때 바꾼다.
+- **보이는 방식**: worker는 모든 할당을 적은 표본으로 한 번 돈 초벌을 먼저 내고, 본 계산에서는 표본 구간이 끝날 때마다 그 tile의 스냅샷을 낸다. 구간은 네 배씩 커진다(14.20.3절). 그래서 viewport에서 잡음이 점점 줄어드는 그림이 보인다.
+- **전달**: 스냅샷은 표본 구간마다 묶음 파일 하나로 `<결과 폴더>/preview/`에 임시 파일 + rename으로 쓰고, 진행 JSONL 확장 사건 `ignis.preview`(번호, 종류)로 알린다(3.6절). 에디터가 읽어 미리보기 텍스처를 고친다. 이미 있는 자식 프로세스 경계(파일 + JSONL)를 쓰고, 스냅샷은 파일로 충분해 공유 메모리를 새로 만들지 않는다.
+- **표시**: 미리보기는 저장하지 않는 등록부 층이다(11.2절). 초벌이 모두 온 뒤 World 전체를 한 번에 미리보기로 바꾼다(14.20.6절). 미리보기 텍스처는 최종과 같은 배치의 atlas이고, 9.1절의 양자화 전 값을 half로 담아 tile 단위로만 고친다(할당 전체를 다시 인코딩하지 않음). 렌더러는 최종 결과와 같은 정책·셰이더로 그린다(새 퍼뮤테이션 없음).
+  - Stationary 그림자는 미리보지 않는다. 굽지 않은 Stationary 광원처럼 동적 그림자로 그린다.
+  - 볼륨 라이트맵은 초벌과 완성, 두 번 바꾼다.
 - **진행 막대**: `showProgressBars`(기본 참, UE `bShowProgressBars`)면 tile 아래쪽에 표본 진행 비율만큼 초록 막대를 미리보기 텍스처에만 그린다. 최종 결과에는 들어가지 않는다.
-- **보이는 것 먼저**: 에디터는 활성 viewport에서 보이는 primitive(렌더러 가시성 결과)의 할당을 화면 크기 내림차순으로 모아 control 확장 명령 `ignis.priority`로 보낸다. 카메라가 움직이면 다시 보낸다. worker는 그 할당의 작업 단위를 먼저, 나머지를 ID 순으로 돈다. 순서는 결과를 바꾸지 않는다(3.4·3.5절).
+- **보이는 것 먼저**: 에디터는 활성 viewport에서 시야 안에 있는 primitive의 할당을 화면 크기 내림차순으로 모아 control 확장 명령 `ignis.priority`로 보낸다. 카메라가 움직이면 다시 보낸다. worker는 그 할당의 작업 단위를 먼저, 나머지를 ID 순으로 돈다. 순서는 결과를 바꾸지 않는다(3.4·3.5절).
 - **viewport 부하**: viewport가 Realtime이면 `realtimeWorkloadFactor`(기본 1, UE `TilePassesInSlowMode`), 아니면 `nonRealtimeWorkloadFactor`(기본 8, UE `TilePassesInFullSpeedMode`)만큼 GPU 백엔드가 한 번에 tile pass를 돈다. 에디터가 `ignis.viewportRealtime`으로 알린다. CPU 백엔드는 worker 프로세스 우선순위를 보통보다 낮게 두어 에디터 반응을 지킨다. 부하 설정은 결과를 바꾸지 않는다(구간 분할 규칙 — 8.3.2절).
-- **굽기 중 편집**: 입력이 바뀌면(12.5절 지문 입력과 같은 변경 알림) 에디터는 편집이 멈춘 뒤(마지막 변경 뒤 0.5 초 — 끌기 중 반복 재시작을 막음) 검사·추출·배치·머티리얼 굽기를 다시 해 새 `BakeScene` revision을 만들고 `ignis.restart`로 보낸다. 바뀌지 않은 머티리얼 표면 데이터·라이트맵 UV는 캐시(6.4·5.3절)를 다시 쓴다. worker는 누적을 모두 버리고 새 revision으로 처음부터 쌓는다(UE `BumpRevision`과 같다 — 2.2절). 화면은 새 스냅샷이 올 때까지 앞 미리보기를 유지한다. 시험은 시간 대신 명시 flush 명령으로 재시작을 일으킨다.
+- **굽기 중 편집**: 입력이 바뀌면(12.5절 지문 입력과 같은 변경 알림) 에디터는 편집이 멈춘 뒤(마지막 변경 뒤 0.5 초 — 끌기 중 반복 재시작을 막음) 검사·추출·배치·머티리얼 굽기를 다시 해 새 `BakeScene` revision을 만들고 worker를 다시 띄운다. 바뀌지 않은 머티리얼 표면 데이터·라이트맵 UV는 캐시(6.4·5.3절)를 다시 쓴다. 새 worker는 새 revision으로 처음부터 쌓는다(UE `BumpRevision`과 같다 — 2.2절). 화면은 새 스냅샷이 올 때까지 앞 미리보기를 유지한다. 시험은 시간 대신 명시 flush 명령으로 재시작을 일으킨다.
 - **최종과의 관계**: 미리보기는 최종 결과를 바꾸지 않는다. 미리보기를 켠 굽기, 우선순위를 바꾼 굽기, 중간에 재시작한 뒤 끝난 굽기는 마지막 revision을 처음부터 한 번에 구운 것과 checksum이 같다(13.11절). denoise는 `DuringInteractivePreview`일 때만 tile마다 걸린다(10.3절).
-- **headless**: 미리보기를 내지 않는다(`ignis.previewTile` 사건·스냅샷 파일 없음).
+- **headless**: 미리보기를 내지 않는다(`ignis.preview` 사건·스냅샷 파일 없음).
 - **`BakeWhatYouSee`**(보이는 가상 텍스처 tile만 굽고 Save로 저장): 가상 텍스처 feedback이 기반이라 가상 텍스처 라이트맵과 함께 단계로 더한다(1.3절).

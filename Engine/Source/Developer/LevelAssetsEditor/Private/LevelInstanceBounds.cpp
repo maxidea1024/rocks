@@ -1,5 +1,6 @@
 #include "LevelInstanceBounds.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #include <Core/Containers/HashSet.h>

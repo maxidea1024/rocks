@@ -36,9 +36,9 @@ struct CacheBench {
     // changedType의 코드만 다른 라이브러리로 연다(0이면 모두 같다).
     bool Open(ShaderSet& set, uint64 changedType = 0) noexcept {
         Array<uint8> bytes(Heap());
-        return RegistryShaderSet::BuildLibrary(Heap(), registry, bytes,
-                                               shader::ShaderLibraryKind::Engine, 0, false, nullptr,
-                                               0, changedType) &&
+        return RegistryShaderSet::BuildLibrary(
+                   Heap(), registry, bytes, shader::ShaderLibraryKind::Engine, 0, false, nullptr, 0,
+                   shader::ShaderRenderPathForwardPlus, changedType) &&
                set.OpenCooked(Move(bytes));
     }
 

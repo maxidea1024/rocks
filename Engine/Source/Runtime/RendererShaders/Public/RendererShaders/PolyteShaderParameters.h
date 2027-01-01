@@ -190,8 +190,8 @@ struct alignas(16) PolyteClusterListParameters {
     // 표면을 미는 머티리얼만 읽는다: 작은 삼각형의 목록과 줄마다의 변위 값이다(9.4절).
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteTessellationRead;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteDisplacement;
-    // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가 자리를 가지므로
-    // 빈 자원을 묶는다.
+    // 그림자만 읽고 쓴다(PolyteVirtualShadowParameters의 것과 같다). 풀에 그리지 않아도 셰이더가
+    // 자리를 가지므로 빈 자원을 묶는다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
     GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
@@ -235,8 +235,8 @@ struct alignas(16) PolyteVirtualShadowParameters {
         virtualShadowDepths;
 };
 
-// 작은 삼각형을 그 풀에 직접 채우는 CS의 자원이다(VirtualShadows 12장). 목록 대신 보이는 cluster의 앞쪽을
-// 차례로 읽는다.
+// 작은 삼각형을 그 풀에 직접 채우는 CS의 자원이다(VirtualShadows 12장). 목록 대신 보이는 cluster의
+// 앞쪽을 차례로 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "PolyteVirtualShadowRasterResources")
 struct alignas(16) PolyteVirtualShadowRasterParameters {
     // PolyteVirtualShadowParameters와 같은 것이다.

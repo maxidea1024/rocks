@@ -20,6 +20,7 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialModule.h>
+#include <Platform/Thread.h>
 #include <Projects/EngineDirectory.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -41,7 +42,8 @@
 
 // 셸 조명 굽기 시험의 장면이다(Docs/Design/Ignis 14.16.7절): 디스크 임시 프로젝트, 등록부가 있는
 // 편집 World, 알림 목록. 레벨은 구운 조명을 끄고 빈 자료에 이어 두어, 굽기가 worker 없이 바로
-// 저장할 차례가 된다. worker를 돌리는 굽기는 Ignis의 세션 시험과 RocksStrata self-test가 본다.
+// 저장할 차례가 된다. 고친 것을 따라가지 않게 해서 Build가 바로 그 차례까지 간다. worker를 돌리는
+// 굽기는 Ignis의 세션 시험과 RocksStrata self-test가 본다.
 namespace rocks::shell_lighting_test {
 
 using namespace rocks::editor;
@@ -141,14 +143,16 @@ struct LightingNotices {
 //   scene.bake->Build();
 //   REQUIRE(scene.Finish());
 struct LightingScene {
-    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true) noexcept
+    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true,
+                  uint32 editDelayMilliseconds = DefaultLightBakeEditDelayMilliseconds) noexcept
         : base(env, projectTag, engineTag), catalog(env.allocator),
           notices(env.allocator, notifications), kinds(env.allocator, &env.types),
-          preferences(env.allocator, nullptr, nullptr) {
+          preferences(nullptr, nullptr) {
+        preferences.SetFollowsEdits(false);
         ready = env.Ready() && catalog.ready && notices.ready && RegisterTypes() &&
                 base.Prepare(env, nullptr) && (!withProfile || CopyProfiles()) &&
                 RegisterLevelAssetHooks(base.hooks) && base.Open(env) && MakeFiles() &&
-                MakeSessions();
+                MakeSessions(editDelayMilliseconds);
     }
 
     ~LightingScene() {
@@ -238,7 +242,7 @@ struct LightingScene {
         return value && value.Value()->lightingData.TryAssign(FixedId(LightingDataId), "");
     }
 
-    bool MakeSessions() noexcept {
+    bool MakeSessions(uint32 editDelayMilliseconds) noexcept {
         EditorLevelSessionConfig config;
         config.assets = &base.session;
         config.types = &env.types;
@@ -273,6 +277,7 @@ struct LightingScene {
         desc.results = results.Get();
         desc.notifications = &notifications;
         desc.lockRetryMilliseconds = 0;
+        desc.editDelayMilliseconds = editDelayMilliseconds;
         auto madeBake = UniquePtr<ShellLightBake>::TryMake(env.allocator, env.allocator, desc);
         if (!madeBake) {
             return false;
@@ -311,6 +316,14 @@ struct LightingScene {
         }
 
         return !bake->IsBuilding();
+    }
+
+    // 뒤 스레드가 장면을 읽는 굽기를 끝까지 돌린다.
+    void FinishFollowing() noexcept {
+        while (bake->IsBuilding()) {
+            bake->Tick();
+            platform::SleepFor(1);
+        }
     }
 
     bool HasResult(StringView code) const noexcept {

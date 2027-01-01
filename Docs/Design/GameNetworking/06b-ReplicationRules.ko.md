@@ -83,7 +83,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 파괴 요청됐지만 아직 해제하지 않은 객체는 양자화하지 않는다(마지막 상태가 남는다).
 - 빈 pool은 `ReleaseEmptyPools`가 놓는다. pool이 schema를, schema가 타입 lease를 쥐므로 모듈을 내리기 전에 부른다.
 - 타입 revision이 바뀐 객체는 새 schema의 칸으로 옮기고 새로 생긴 객체처럼 다룬다(모든 필드가 다음 패스에서 바뀐 것이 된다). 새 schema를 만들 수 없으면 등록을 풀고 오류를 남긴다. 객체 안 필드의 복제 지정자가 다른 판으로 바꾸는 것은 Registry가 `TypeMismatch`로 거절하므로, 복제 번호가 달라지는 것은 객체 밖 필드(Sparks)를 복제하는 NW15부터다.
-- 계수: `net.repl.objects`(gauge), `net.repl.dirty_objects`, `net.repl.quantized`(양자화한 필드), `net.repl.unchanged_after_quantize`.
+- 계수: `net.repl.objects`(gauge), `net.repl.dirty_objects`, `net.repl.quantized`(양자화한 필드), `net.repl.quantized_shared`(그 가운데 worker가 할 수 있던 것 — 7.37절), `net.repl.unchanged_after_quantize`.
 
 **놓친 표시 찾기**(NW5d1). 양자화한 결과를 비교하므로 정밀도보다 작은 차이는 알리지 않는다.
 

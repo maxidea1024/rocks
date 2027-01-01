@@ -321,9 +321,9 @@ internal static class IspcTests
         NativeBuildResult included = await Build(kernel);
         Check(Ran(included, "Ispc", "Kernel") && !Ran(included, "Compile", "Kernel"), "an included .isph change reruns Ispc only");
 
-        // 원본 디렉터리에 새 .isph가 생기면(이름 목록) 다시 돈다.
+        // 원본 디렉터리에 새 .isph가 생기면(이름 목록) 다시 돈다. 정밀 include 검증을 켜면 아무도 찾지 않는 이름이라 돌지 않는다.
         Write(fixture, "kernel/extra.isph", "// new include file\n");
-        Check(Ran(await Build(kernel), "Ispc", "Kernel"), "a new .isph in the ISPC source directory reruns Ispc");
+        Check(Ran(await Build(kernel), "Ispc", "Kernel") != (kernel.IncludeCheck == NativeIncludeCheck.On), "a new .isph in the ISPC source directory reruns Ispc");
 
         // 버전 문자열이 다르면(같은 실행 파일이라도) 다시 돈다.
         Check(Ran(await Build(kernel with { Ispc = tool with { Version = tool.Version + "-other" } }), "Ispc", "Kernel"), "an ISPC version change reruns Ispc");
@@ -338,6 +338,19 @@ internal static class IspcTests
             "export uniform int Thrice(uniform int value) { return value * 3; }\n");
         NativeBuildResult exported = await Build(kernel);
         Check(Ran(exported, "Ispc", "Kernel") && Ran(exported, "Compile", "Kernel"), "a changed generated header recompiles the C++ consumer");
+
+        // 생성 헤더는 의존 기록에 없다. 정밀 include 검증(Docs/Design/BuildReuse 10장)은 선언 입력으로 받은 생성 헤더를 연 파일로 보고, 소스 옆에 같은
+        // 이름이 생기면 다시 컴파일한다.
+        NativeBuildRequest precise = kernel with { IncludeCheck = NativeIncludeCheck.On };
+        await Build(precise);
+        Write(fixture, "kernel/unrelated.h", "#pragma once\n");
+        Check((await Build(precise)).ExecutedActions == 0, "an unrelated header beside the source ran actions");
+        Write(fixture, "kernel/k_ispc.h", headerText);
+        Check(Ran(await Build(precise), "Compile", "Kernel"), "a header that hides the generated one recompiles the C++ consumer");
+        File.Delete(Path.Combine(fixture, "kernel", "k_ispc.h"));
+        File.Delete(Path.Combine(fixture, "kernel", "unrelated.h"));
+        Check(Ran(await Build(precise), "Compile", "Kernel"), "deleting it recompiles the consumer again");
+        await Build(kernel);
 
         // 낡은 생성 헤더는 성공한 빌드가 지운다(이름을 바꾼 원본의 옛 헤더가 증분 빌드에서만 include되지 않게).
         string stale = Path.Combine(IspcTools.HeaderDirectory(kernel.OutputDirectory, "Kernel"), "old_ispc.h");
@@ -365,7 +378,7 @@ internal static class IspcTests
                 File.WriteAllText(file.Path, file.Content);
             }
 
-            return BuildInfoGenerator.Manifest(request, plan, "Game", new string('0', 64), new FileDigests());
+            return BuildInfoGenerator.Manifest(request, plan, "Game", new string('0', 64), new FileDigests()).ToString();
         }
 
         string text = Manifest(kernel);

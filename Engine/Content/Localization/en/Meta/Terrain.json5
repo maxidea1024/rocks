@@ -20,6 +20,10 @@
       "source": "Falloff",
       "context": "rocks::TerrainCircleHeightPatch::falloff_ DisplayName"
     },
+    "0179f8a3-54f4-bf95-5dd1-7ab362246832": {
+      "source": "When false, the brush does not change the terrain.",
+      "context": "rocks::TerrainBrush::isBrushVisible_ Help"
+    },
     "01a26692-0838-d283-643b-23a764708d5a": {
       "source": "Whether the terrain renders into the far shadow cascades.",
       "context": "rocks::TerrainProxy::castFarShadow Help"
@@ -67,6 +71,10 @@
     "04302d9b-cfc0-cb9a-5ab0-8bcb5001ec25": {
       "source": "Vertical offset of the segment meshes at this point.",
       "context": "rocks::TerrainSplinePoint::meshOffset Help"
+    },
+    "04759538-07d7-cbb5-79d6-09e3de499fd6": {
+      "source": "Scene Root",
+      "context": "rocks::TerrainBrush::sceneRoot DisplayName"
     },
     "052b9498-a395-5ade-a2c8-c6b8d1167a4f": {
       "source": "Weight Patches",
@@ -143,6 +151,10 @@
     "0bda127c-ee8d-27e2-25e7-a9e5c5980ef7": {
       "source": "Raise Terrain",
       "context": "rocks::TerrainSplineSegment::raisesTerrain DisplayName"
+    },
+    "0c1d699e-0700-f4f5-e386-44595e27e6bd": {
+      "source": "Order",
+      "context": "rocks::TerrainBrush::order_ DisplayName"
     },
     "0c26a08c-fa1a-c85c-a380-ebb0f281840c": {
       "source": "Rotation of the texture.",
@@ -240,6 +252,10 @@
       "source": "Mask used for stencil buffer writes in the custom depth pass.",
       "context": "rocks::TerrainProxy::customDepthStencilWriteMask Help"
     },
+    "1435722f-3469-08bf-6b8c-c37f4d8778aa": {
+      "source": "Terrain Brush",
+      "context": "rocks::TerrainBrush DisplayName"
+    },
     "14871620-fcf0-ec9d-067b-9fd4630b223b": {
       "source": "Hidden in Game",
       "context": "rocks::TerrainSplineMeshSettings::hiddenInGame DisplayName"
@@ -247,6 +263,10 @@
     "14b60827-acd5-fced-82ad-3b1ba97a7395": {
       "source": "Data",
       "context": "rocks::TerrainPatchAlphaSettings::data DisplayName"
+    },
+    "159da358-42f3-178a-758e-e5ac964dfd1f": {
+      "source": "Streaming Distance Multiplier",
+      "context": "rocks::TerrainProxy::streamingDistanceMultiplier DisplayName"
     },
     "15e25512-9de7-9939-c915-d868933cf7ba": {
       "source": "Disable painting startup slowdown.",
@@ -316,6 +336,10 @@
       "source": "Bake the vertical world position offset of the terrain material into the collision heightfield. Only vertical (Z) offsets are supported.",
       "context": "rocks::TerrainProxy::bakeMaterialPositionOffsetIntoCollision Help"
     },
+    "1d0eebee-be5b-bc35-9212-4c4b2101f78d": {
+      "source": "Terrain Brush Layer",
+      "context": "rocks::TerrainBrushLayer DisplayName"
+    },
     "1dc84f07-1238-5eb6-c865-f903da21cc79": {
       "source": "Quality",
       "context": "Category Quality"
@@ -384,6 +408,10 @@
       "source": "Standard",
       "context": "rocks::TerrainStandardLayer DisplayName"
     },
+    "22e7e60d-01a6-644e-3bae-c5d3ff6d9e96": {
+      "source": "Terrain Brush Area",
+      "context": "rocks::TerrainBrushArea DisplayName"
+    },
     "2350337f-42a4-c703-ad50-a4f19d520792": {
       "source": "Grass Type",
       "context": "rocks::TerrainNamedGrassType::grassType DisplayName"
@@ -432,6 +460,10 @@
       "source": "Terrain Grass Scaling",
       "context": "rocks::TerrainGrassScaling DisplayName"
     },
+    "2881917c-22a6-03bd-61a3-d948396057fc": {
+      "source": "Affect Visibility",
+      "context": "rocks::TerrainBrush::affectVisibility_ DisplayName"
+    },
     "289d43fe-329e-9ba6-0eb8-4804f6e0a1ab": {
       "source": "Source Mode",
       "context": "rocks::TerrainTexturePatch::heightSource_ DisplayName"
@@ -451,6 +483,14 @@
     "2979a3f9-e58f-a177-8085-fac840a63dee": {
       "source": "Texture Asset",
       "context": "rocks::TerrainWeightPatch::texture DisplayName"
+    },
+    "29c324bb-38f4-9e60-a160-b0764cd7189e": {
+      "source": "Is Placed",
+      "context": "rocks::TerrainBrush::isPlaced_ DisplayName"
+    },
+    "29cd9307-bec3-9b44-8bcd-a4f49a51c2bf": {
+      "source": "Size X",
+      "context": "rocks::TerrainBrushArea::sizeX DisplayName"
     },
     "2a6f4c2e-da77-4965-7430-e91569c3c9b3": {
       "source": "Weight Alpha",
@@ -476,6 +516,10 @@
       "source": "Terrain Z",
       "context": "rocks::TerrainPatchZeroHeight::TerrainZ DisplayName"
     },
+    "2d2b3221-353f-99a5-c8b3-41b848f9cecf": {
+      "source": "Distance beyond which materials no longer move the vertices, for example to sway in the wind. 0 always moves them.",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance Help"
+    },
     "2d2f9b6e-9a5d-96d2-7f41-585b0a2848cc": {
       "source": "Edit Layers",
       "context": "Category Edit Layers"
@@ -495,6 +539,10 @@
     "2e9795c9-14c7-5f43-a722-217e3333850d": {
       "source": "Falloff Mode",
       "context": "rocks::TerrainTexturePatch::falloffMode_ DisplayName"
+    },
+    "2ebeeec1-262a-d61a-4a4a-e469d75900e1": {
+      "source": "Whether the brush changes the weights of the paint layers in Affected Layers.",
+      "context": "rocks::TerrainBrush::affectWeights_ Help"
     },
     "313bebfa-ccd9-e2d8-9bdf-659adf95d867": {
       "source": "Material",
@@ -664,6 +712,10 @@
       "source": "Origin",
       "context": "rocks::TerrainSplineMeshesActor::origin DisplayName"
     },
+    "42832b23-86d4-0cc5-2f1a-e97f012fff3d": {
+      "source": "Texture Streaming",
+      "context": "Category Texture Streaming"
+    },
     "42900c1b-781c-c451-9a9c-5e793f7edee7": {
       "source": "Value used at this quality level.",
       "context": "rocks::TerrainQualityValue::value Help"
@@ -671,6 +723,10 @@
     "42f68b7c-c303-59fb-e1b5-c9a7457b97d8": {
       "source": "Connection at the end of the segment.",
       "context": "rocks::TerrainSplineSegment::end Help"
+    },
+    "430ed41c-b764-430b-9cb0-4b54eb750cc9": {
+      "source": "Affected Layers",
+      "context": "rocks::TerrainBrush::affectedLayers_ DisplayName"
     },
     "446320d9-8884-b53e-1d44-4eba04bb3634": {
       "source": "Unscaled Patch Coverage",
@@ -924,6 +980,10 @@
       "source": "Size of the Terrain spline control point icon in the viewport.",
       "context": "rocks::TerrainSettings::splineIconScale Help"
     },
+    "5b5ba3db-a566-184f-d427-bc2244d14a2f": {
+      "source": "Scales the distance at which the textures of the terrain material are streamed in. Higher values keep sharper textures at a distance.",
+      "context": "rocks::TerrainProxy::streamingDistanceMultiplier Help"
+    },
     "5bccc4a8-02af-9170-bf8c-e3a12d45d2fc": {
       "source": "If true, the weight patch uses its own alpha settings instead of the ones of the terrain patch.",
       "context": "rocks::TerrainWeightPatch::overrideAlpha Help"
@@ -1020,6 +1080,10 @@
       "source": "Maximum size of the import image cache in MB.",
       "context": "rocks::TerrainSettings::maxImageImportCacheSizeMegaBytes Help"
     },
+    "64d557a1-5270-6f36-8afa-58d727333ecd": {
+      "source": "Redraws the terrain when a value of the brush changes. When false, the terrain is redrawn only after the brush moves, its settings here change, or an update is requested.",
+      "context": "rocks::TerrainBrush::updateOnPropertyChange_ Help"
+    },
     "65d5aa4a-1bf1-869c-45c0-52f46e94de3b": {
       "source": "How the heights are combined with the terrain below the patch.",
       "context": "rocks::TerrainTexturePatch::blendMode_ Help"
@@ -1095,10 +1159,6 @@
     "6b18ca25-0dda-c471-bd4a-bc90a05e956f": {
       "source": "Is Cell",
       "context": "rocks::TerrainSplineMeshesActor::isCell DisplayName"
-    },
-    "6b23f658-fa42-afc8-28ae-5596b139a8aa": {
-      "source": "Spline",
-      "context": "Category Spline"
     },
     "6b4c68f9-7b27-28b4-0900-4c669145fc73": {
       "source": "Scalable LOD 0",
@@ -1368,6 +1428,10 @@
       "source": "Source",
       "context": "rocks::TerrainSplineMeshRecord::source DisplayName"
     },
+    "839d539c-1ef5-af55-551a-3428fbf144a2": {
+      "source": "Area",
+      "context": "rocks::TerrainBrushLayer::area DisplayName"
+    },
     "83b498ba-7371-770d-ebc6-7121b61e3bc6": {
       "source": "When true, temporal anti-aliasing will be inactive while in Terrain mode.",
       "context": "rocks::TerrainSettings::disableTemporalAntiAliasingInTerrainMode Help"
@@ -1436,6 +1500,10 @@
       "source": "Edit Layer",
       "context": "Category Edit Layer"
     },
+    "8acd3769-67d6-6c57-e571-571470b7413e": {
+      "source": "Brush Visible",
+      "context": "rocks::TerrainBrush::isBrushVisible_ DisplayName"
+    },
     "8b3d2e9c-6e75-faa0-c9b3-9b4a0a097fdc": {
       "source": "Simple Collision Mip Level",
       "context": "rocks::TerrainProxy::simpleCollisionMipLevel DisplayName"
@@ -1499,6 +1567,10 @@
     "8fb262f0-78a2-f862-f1b0-7e1e6c07f6fc": {
       "source": "Target layers the patch paints.",
       "context": "rocks::TerrainTexturePatch::weightPatches_ Help"
+    },
+    "905ca1f8-a396-d361-bf3c-38abcd37abb5": {
+      "source": "Affect Weights",
+      "context": "rocks::TerrainBrush::affectWeights_ DisplayName"
     },
     "90966b65-6378-10af-93cb-bfbd477996bd": {
       "source": "The screen size for the first LOD to use.",
@@ -1612,6 +1684,10 @@
       "source": "Connection at the start of the segment.",
       "context": "rocks::TerrainSplineSegment::start Help"
     },
+    "9e6807e8-2494-3cc0-552f-d612a7b86cd6": {
+      "source": "Target",
+      "context": "rocks::TerrainBrushLayer::target DisplayName"
+    },
     "a02b8847-7dff-136d-4332-4c40e5747c9d": {
       "source": "Spline Falloff Modulation",
       "context": "Category Spline Falloff Modulation"
@@ -1668,6 +1744,10 @@
       "source": "Weight Attenuates Max Scale",
       "context": "rocks::TerrainGrassVariety::weightAttenuatesMaxScale DisplayName"
     },
+    "a61d2e54-3f26-0c56-0f68-a696d5cba52f": {
+      "source": "Update On Property Change",
+      "context": "rocks::TerrainBrush::updateOnPropertyChange_ DisplayName"
+    },
     "a6e9cd7a-5f3d-9d2e-edbe-3cb45feee96c": {
       "source": "CustomDepth Stencil Value",
       "context": "rocks::TerrainProxy::customDepthStencilValue DisplayName"
@@ -1708,6 +1788,10 @@
       "source": "Texture Transform",
       "context": "rocks::TerrainWeightPatch::transform DisplayName"
     },
+    "ab6df843-add6-ec90-259e-49a69f0a9e1b": {
+      "source": "Height",
+      "context": "rocks::TerrainBrushTarget::Height DisplayName"
+    },
     "acd485c8-c824-be1e-946a-708298f58216": {
       "source": "Generate Overlap Events",
       "context": "rocks::TerrainProxy::generateOverlapEvents DisplayName"
@@ -1723,6 +1807,10 @@
     "adc3a9ac-2891-daff-38eb-e255dc1dbe36": {
       "source": "Where the alpha comes from.",
       "context": "rocks::TerrainPatchAlphaSettings::source Help"
+    },
+    "ade1021d-2582-7b56-52d2-852b2f425f85": {
+      "source": "Edit Layer",
+      "context": "rocks::TerrainBrush::editLayer_ DisplayName"
     },
     "ae923893-5200-605a-37ba-1d207f8bc431": {
       "source": "Scale of the side falloff of the painted layer on the left side.",
@@ -1788,9 +1876,17 @@
       "source": "Allows the Terrain to be updated when performing an interactive change (e.g. when changing an edit layer's alpha).",
       "context": "rocks::TerrainSettings::updateEditLayersDuringInteractiveChanges Help"
     },
+    "b3d2d5a2-d509-35f7-f962-f852fe33b04e": {
+      "source": "Whether the brush changes the holes of the terrain.",
+      "context": "rocks::TerrainBrush::affectVisibility_ Help"
+    },
     "b3d4f422-9172-9cff-1ead-5698acd12e00": {
       "source": "Forward Axis",
       "context": "rocks::TerrainSplineSegmentMesh::forwardAxis DisplayName"
+    },
+    "b3ec50e2-49b7-9484-1cbb-fec884783a4f": {
+      "source": "To World",
+      "context": "rocks::TerrainBrushArea::toWorld DisplayName"
     },
     "b48d19ed-7f0c-4294-7faf-cdb6be64026f": {
       "source": "Point",
@@ -1835,6 +1931,10 @@
     "b789a8ef-0c08-e0db-ebd7-11c249f0b31f": {
       "source": "Affects Visibility Layer",
       "context": "rocks::TerrainWeightPatch::editVisibility DisplayName"
+    },
+    "b81818bf-1534-398c-d4de-cd85493d5c99": {
+      "source": "Terrain",
+      "context": "rocks::TerrainBrush::terrain_ DisplayName"
     },
     "b8a1588f-7c7b-af72-1b43-590f4a61398c": {
       "source": "Grass name in the terrain material.",
@@ -1916,6 +2016,10 @@
       "source": "What makes virtual shadows redraw the terrain. Rigid ignores world position offset.",
       "context": "rocks::TerrainProxy::shadowCacheBehavior Help"
     },
+    "bfd0a0ca-024d-80db-f065-18016c988869": {
+      "source": "Size Y",
+      "context": "rocks::TerrainBrushArea::sizeY DisplayName"
+    },
     "bfdab673-f0bd-ee52-91ed-2fe8fbd68574": {
       "source": "Patch Z",
       "context": "rocks::TerrainPatchZeroHeight::PatchZ DisplayName"
@@ -1939,6 +2043,10 @@
     "c2398751-02c2-75e7-81cf-88998f0cbd1e": {
       "source": "Paint layers that may be painted on this component when the paint tool's Painting Restriction is Component Allow List.",
       "context": "rocks::TerrainComponent::layerAllowList Help"
+    },
+    "c3221832-bcb2-cace-7355-0533117cc901": {
+      "source": "The edit layer of the terrain the brush belongs to.",
+      "context": "rocks::TerrainBrush::editLayer_ Help"
     },
     "c38dae2d-149d-8aa4-29e2-474525e0d8f8": {
       "source": "Lighting channels of the instances.",
@@ -1999,6 +2107,10 @@
     "c80e3ef9-b052-26fe-bac8-c39fbbf75f13": {
       "source": "End Falloff",
       "context": "rocks::TerrainSplinePoint::endFalloff DisplayName"
+    },
+    "c864b6b6-655f-59c1-be9d-b813a22714b3": {
+      "source": "Names of the paint layers the brush changes when Affect Weights is on.",
+      "context": "rocks::TerrainBrush::affectedLayers_ Help"
     },
     "c8786be1-caeb-e334-e674-a86813e4bf89": {
       "source": "Add a skirt that hangs down from the borders of the Polyte meshes.",
@@ -2104,6 +2216,10 @@
       "source": "Distance in centimeters where instances begin to fade out. The material decides how it uses the per instance fade amount.",
       "context": "rocks::TerrainGrassVariety::startCullDistance Help"
     },
+    "d0127c02-dc17-f5ed-a787-173ad44608b8": {
+      "source": "Weight",
+      "context": "rocks::TerrainBrushTarget::Weight DisplayName"
+    },
     "d1488426-c2e3-6873-89e2-d10b6c7e6adb": {
       "source": "How to initialize the priority when the patch is placed or copied.",
       "context": "rocks::TerrainPatchComponent::priorityInitialization_ Help"
@@ -2176,6 +2292,10 @@
       "source": "Texture Channel",
       "context": "rocks::TerrainWeightPatch::channel DisplayName"
     },
+    "d7c08543-bd24-b287-ca0c-11ba8521dc51": {
+      "source": "The terrain the brush changes.",
+      "context": "rocks::TerrainBrush::terrain_ Help"
+    },
     "d82573bd-a1a7-9715-ae77-d6ab64aaa967": {
       "source": "Subsection Size Quads",
       "context": "rocks::TerrainProxy::subsectionSizeQuads DisplayName"
@@ -2220,6 +2340,10 @@
       "source": "Half-Width",
       "context": "rocks::TerrainSplinePoint::width DisplayName"
     },
+    "dad64a5c-e21b-6456-4e1e-60af3efb9fec": {
+      "source": "World Position Offset Disable Distance",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance DisplayName"
+    },
     "db456075-96d9-46dc-adbb-d541e977fac1": {
       "source": "Terrain Target Layer Settings",
       "context": "rocks::TerrainTargetLayerSettings DisplayName"
@@ -2239,6 +2363,10 @@
     "dc606575-7ab1-419a-11d2-34df0af76b10": {
       "source": "Paint Strength Gamma",
       "context": "rocks::TerrainSettings::paintStrengthGamma DisplayName"
+    },
+    "dc8e0109-cf75-3238-75d2-7fe215693e31": {
+      "source": "Visibility",
+      "context": "rocks::TerrainBrushTarget::Visibility DisplayName"
     },
     "dcc15547-a96e-ba3b-9401-e22f4affcbc0": {
       "source": "Whether the instances receive decals.",
@@ -2344,6 +2472,10 @@
       "source": "Draw In Virtual Textures",
       "context": "rocks::TerrainProxy::virtualTextures DisplayName"
     },
+    "e5aa5499-f10c-f6f4-a5d3-90cccdadb327": {
+      "source": "Affect Height",
+      "context": "rocks::TerrainBrush::affectHeight_ DisplayName"
+    },
     "e5b1f4ec-9e77-c356-4f36-e1dbc99152fe": {
       "source": "Use World Unit Tiling",
       "context": "rocks::TerrainPatchTextureTransform::useWorldUnitTiling DisplayName"
@@ -2351,6 +2483,10 @@
     "e6143045-41a1-211f-d718-af48b39c0a53": {
       "source": "Radius of the flat circle.",
       "context": "rocks::TerrainCircleHeightPatch::radius_ Help"
+    },
+    "e6bc786d-f810-7716-8b62-c89736d47d77": {
+      "source": "Layer Name",
+      "context": "rocks::TerrainBrushLayer::layerName DisplayName"
     },
     "e6cde752-dc3d-99f0-f450-6c79f1e75e96": {
       "source": "Negative ZBounds Extension",
@@ -2367,6 +2503,10 @@
     "e8063016-5bc5-11e9-2b39-3078a7fe9cf8": {
       "source": "Terrain Grass Type",
       "context": "rocks::TerrainGrassType DisplayName"
+    },
+    "e81376f3-c207-7d4b-144d-c7f83faa9366": {
+      "source": "Whether the brush changes the height of the terrain.",
+      "context": "rocks::TerrainBrush::affectHeight_ Help"
     },
     "e816989a-64bc-beda-7436-ff55e91585f6": {
       "source": "Material overrides of the mesh. An empty entry keeps the material of the mesh.",
@@ -2451,6 +2591,10 @@
     "f243e783-f2de-5c20-6343-dceeeda86433": {
       "source": "Target layer blend method to use for newly created Terrain Layer Info assets. Only used when the default layer info object isn't set.",
       "context": "rocks::TerrainSettings::targetLayerDefaultBlendMethod Help"
+    },
+    "f28e7412-e4bc-a797-2358-86409fdfad3d": {
+      "source": "Terrain Brush Target",
+      "context": "rocks::TerrainBrushTarget DisplayName"
     },
     "f2aea059-272b-4b84-64d7-665516332d60": {
       "source": "LOD 0",

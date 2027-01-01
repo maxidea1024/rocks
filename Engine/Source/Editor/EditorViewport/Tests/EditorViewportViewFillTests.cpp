@@ -17,6 +17,7 @@ using editor::EditorViewportCamera;
 using editor::EditorViewportFocusPadding;
 using editor::EditorViewportType;
 using editor::EditorViewportViewInput;
+using editor::FillEditorViewportCamera;
 using editor::FillEditorViewportView;
 using editor::FrameEditorViewportBox;
 
@@ -43,6 +44,24 @@ EditorViewportViewInput SampleInput() noexcept {
 }
 
 } // namespace
+
+// 카메라만 채우면 카메라와 투영, 크기가 같고 나머지 칸은 그대로다.
+TEST(EditorViewport_FillCameraOnly) {
+    const EditorViewportCamera camera;
+    render::ViewDesc whole;
+    REQUIRE(FillEditorViewportView(camera, SampleInput(), whole));
+    render::ViewDesc view;
+    view.frameIndex = 5;
+    CHECK(!FillEditorViewportCamera(camera, IntVec2(800, 0), view));
+    CHECK(view.renderSize == IntVec2());
+    REQUIRE(FillEditorViewportCamera(camera, IntVec2(800, 600), view));
+    CHECK((view.cameraLocation == whole.cameraLocation &&
+           view.cameraRotation == whole.cameraRotation && view.projection == whole.projection));
+    CHECK((view.horizontalFov == whole.horizontalFov && view.nearPlane == whole.nearPlane));
+    CHECK((view.renderSize == whole.renderSize && view.bufferSize == whole.bufferSize));
+    CHECK((view.frameIndex == 5 && !view.cut && !view.editorView && !(view.id == whole.id)));
+    CHECK(view.outputTargetSize == IntVec2());
+}
 
 TEST(EditorViewport_FillPerspective) {
     const EditorViewportCamera camera;

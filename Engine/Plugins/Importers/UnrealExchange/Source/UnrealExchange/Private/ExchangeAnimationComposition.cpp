@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeAnimMontageSettings.h>
 #include <UnrealExchange/ExchangeAnimationComposition.h>
 #include <Core/Diagnostics/Log.h>

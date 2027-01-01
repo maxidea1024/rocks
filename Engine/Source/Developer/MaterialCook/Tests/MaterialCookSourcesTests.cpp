@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -867,8 +868,8 @@ TEST(MaterialCook_GatherFunctionInstanceOverrides) {
                                  value.textureOverrides[index.Value()].value, texture)
             .IsOk();
     };
-    // 부모: Scalar 0.5(중첩 호출 callPath), StaticSwitch 참, 텍스처 벽돌, 글꼴(대기 종류 —
-    // Warning).
+    // 부모: Scalar 0.5(중첩 호출 callPath), StaticSwitch 참, 텍스처 벽돌, 글꼴을 고르지 않은 글꼴
+    // 칸(override가 아니다).
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, parent, [&](MaterialFunctionInstance& value) noexcept {
             material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
@@ -880,13 +881,12 @@ TEST(MaterialCook_GatherFunctionInstanceOverrides) {
             material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
             flag.key.parameterId = switchId;
             flag.value = true;
-            material::FontParameterOverride font(value.fontOverrides.GetAllocator());
             return source.SetReference(access, parent, value.parent, base).IsOk() &&
                    value.scalarOverrides.TryPushBack(Move(scalar)).IsOk() &&
                    nested.key.scope.callPath.TryPushBack(nestedCall).IsOk() &&
                    value.scalarOverrides.TryPushBack(Move(nested)).IsOk() &&
                    value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk() &&
-                   value.fontOverrides.TryPushBack(Move(font)).IsOk() &&
+                   source.AddElement(access, parent, value.fontOverrides).IsOk() &&
                    setTexture(parent, value, brick);
         }));
     // 잎: Scalar 0.75 두 번(처음 것), StaticSwitch 거짓.

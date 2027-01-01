@@ -2,8 +2,8 @@
 #include "TypeChecker.h"
 
 // 권한·RPC·저장 타입 규칙이다(Docs/Design/SparksLanguage 3.15절): 저장 가능 타입(S1001), 복제
-// 타입(S1002), RPC 호출(S1004). 권한 구역 밖의 `@net` 쓰기(S1003)는 효과 분석(CheckContexts.cpp)이
-// 본다. Rules 단계(LC3)에서만 돈다.
+// 타입(S1002 — 모양과 상한은 CheckNetLimits.cpp), RPC 호출(S1004). 권한 구역 밖의 `@net`
+// 쓰기(S1003)는 효과 분석(CheckContexts.cpp)이 본다. Rules 단계(LC3)에서만 돈다.
 
 namespace rocks::sparks::detail {
 
@@ -14,7 +14,6 @@ namespace {
 constexpr StringView StorablePreludeTypes[] = {"Rotator", "Color",       "Transform", "Tag",
                                                "TagSet",  "InputAction", "Soft",      "Row",
                                                "Clock",   "Class",       "mat4"};
-constexpr StringView StorableContainers[] = {"Array", "Map", "Set"};
 
 // 타입별 판정 기억 표의 상태다(타입마다 객체 허용 여부 둘).
 enum StorableState : uint8 {
@@ -72,11 +71,7 @@ bool TypeChecker::ComputeStorable(uint32 value, bool objects) noexcept {
             }
         }
 
-        for (const StringView name : StorableContainers) {
-            if (entry.name != name) {
-                continue;
-            }
-
+        if (CollectionOfName(entry.name).kind != CollectionKind::None) {
             const TypeEntry& shape = c.types_[value];
             for (uint32 index = 0; index < shape.argumentCount; ++index) {
                 if (!IsStorableType(c.typeArguments_[shape.firstArgument + index], objects)) {
@@ -205,14 +200,14 @@ bool TypeChecker::OverridesConstEngineFunction(uint32 function) const noexcept {
     return c.schemas_[target.index].schema.Functions()[target.item].isConst;
 }
 
-StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
+uint32 TypeChecker::RpcAttribute(uint32 function, uint32& module) const noexcept {
     // 자기 `@rpc`, 재정의면 기반 함수 사슬의 것(UE처럼 재정의는 RPC 구현만 바꾼다). 재정의에 쓴
     // `@rpc`는 S0621이고 대상을 바꾸지 않는다.
     const Compilation& c = compilation_;
     for (uint32 step = 0; step < c.symbols_.Size() && function != NoSymbol; ++step) {
         const Symbol& entry = c.symbols_[function];
         if (entry.kind != SymbolKind::Method || entry.module >= c.modules_.Size()) {
-            return StringView();
+            return NoNode;
         }
 
         const SyntaxTree& tree = c.trees_[entry.module];
@@ -220,27 +215,37 @@ StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
         if ((entry.flags & SymbolFlags::Override) == 0 && attributes != NoNode &&
             tree.Node(attributes).kind == SyntaxKind::List) {
             for (const uint32 attribute : tree.Children(attributes)) {
-                if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
-                    TokenText(entry.module, attribute) != "rpc") {
-                    continue;
+                if (tree.Node(attribute).kind == SyntaxKind::Attribute &&
+                    TokenText(entry.module, attribute) == "rpc") {
+                    module = entry.module;
+                    return attribute;
                 }
-
-                const uint32 list = tree.Child(attribute, 0);
-                if (list == NoNode || tree.Node(list).childCount == 0) {
-                    return "?"; // 대상이 없는 `@rpc`(S0623)
-                }
-
-                const uint32 value = tree.Child(tree.Child(list, 0), 1);
-                return value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier
-                           ? TokenText(entry.module, value)
-                           : StringView("?");
             }
         }
 
         function = OverriddenMember(function);
     }
 
-    return StringView();
+    return NoNode;
+}
+
+StringView TypeChecker::RpcTarget(uint32 function) const noexcept {
+    uint32 module = 0;
+    const uint32 attribute = RpcAttribute(function, module);
+    if (attribute == NoNode) {
+        return StringView();
+    }
+
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 list = tree.Child(attribute, 0);
+    if (list == NoNode || tree.Node(list).childCount == 0) {
+        return "?"; // 대상이 없는 `@rpc`(S0623)
+    }
+
+    const uint32 value = tree.Child(tree.Child(list, 0), 1);
+    return value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier
+               ? TokenText(module, value)
+               : StringView("?");
 }
 
 ExpressionValue TypeChecker::RpcMember(const CheckContext& context, uint32 node, uint32 prefix,
@@ -320,6 +325,10 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
 
             const uint32 at =
                 tree.Child(node, 3) != NoNode ? tree.Child(node, 3) : tree.Child(node, 2);
+            if (net && IsStorableType(type, true)) {
+                CheckNetField(context, node, at, type);
+            }
+
             if (save && !IsStorableType(type, false)) {
                 StringBuilder<CompilationMessageInlineBytes> message(allocator_);
                 message.Append("A '@save' field cannot hold '");
@@ -375,6 +384,15 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
             continue;
         }
 
+        if (entry.kind == SyntaxKind::Class) {
+            const uint32 symbol = c.NodeSymbol(module, tree.Child(node, 2));
+            if (symbol != NoSymbol) {
+                CheckNetClassLimits(context, symbol);
+            }
+
+            continue;
+        }
+
         if (entry.kind != SyntaxKind::Function) {
             continue;
         }
@@ -390,7 +408,12 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
             for (const uint32 parameter : tree.Children(parameters)) {
                 const uint32 typeNode = tree.Child(parameter, 1);
                 const uint32 type = typeNode == NoNode ? NoType : c.NodeType(module, typeNode);
-                if (type == NoType || ContainsHeldType(type) || IsStorableType(type, true)) {
+                if (type == NoType || ContainsHeldType(type)) {
+                    continue;
+                }
+
+                if (IsStorableType(type, true)) {
+                    CheckRpcArgumentSize(context, typeNode, type);
                     continue;
                 }
 

@@ -191,6 +191,18 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
+        auto migrated = MigrateDetached(type, fromVersion, toVersion, record,
+                                        frame->structure.StructOps().migrate);
+        if (!migrated) {
+            return Result<Span<const uint8>>::Failure(migrated.Error());
+        }
+
+        return KeepMigratedField(type, fromVersion, Move(migrated.Value()));
+    }
+
+    Result<Array<uint8>> MigrateDetached(TypeId type, uint32 fromVersion, uint32 toVersion,
+                                         Span<const uint8> record,
+                                         RecordMigration own) noexcept override {
         // 로드 옵션 override를 먼저 묻고(Unsupported면 다음), 타입이 등록한 마이그레이션을 쓴다.
         Result<Array<uint8>> migrated = Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
         if (options_.migrateStruct) {
@@ -198,16 +210,16 @@ public:
                                               options_.migrationUser);
         }
 
-        const RecordMigration own = frame->structure.StructOps().migrate;
         if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
-            migrated = own(allocator_, type, fromVersion, toVersion, record);
+            return own(allocator_, type, fromVersion, toVersion, record);
         }
 
-        if (!migrated) {
-            return Result<Span<const uint8>>::Failure(migrated.Error());
-        }
+        return migrated;
+    }
 
-        const usize bytes = migrated.Value().Size();
+    Result<Span<const uint8>> KeepMigratedField(TypeId type, uint32 fromVersion,
+                                                Array<uint8>&& content) noexcept override {
+        const usize bytes = content.Size();
         if (bytes > budget_.limits.maxBytes ||
             bytes > budget_.limits.maxMigrationBytes - budget_.migrationBytes) {
             return Result<Span<const uint8>>::Failure(ErrorCode::CapacityExceeded);
@@ -225,13 +237,19 @@ public:
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
-        stored.bytes = Move(migrated.Value());
+        stored.bytes = Move(content);
         if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
         return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
+    }
+
+    Result<PackedDecodeSpace> OpenPackedSpace() noexcept override {
+        return Result<PackedDecodeSpace>::Success(MakePackedDecodeSpace(
+            allocator_, budget_.limits, budget_.limits.maxMigrationBytes - budget_.migrationBytes,
+            budget_.limits.maxTotalElements - budget_.elements));
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -684,6 +702,7 @@ BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
     if (!stored) {
         if (stored.Error() == ErrorCode::NotFound && options.skipUnknownNodeTypes) {
             node.storedType = header.Value().schema;
+            node.version = header.Value().schemaVersion;
             return Out::Success(StoredSubobjectType::Unregistered);
         }
 
@@ -723,13 +742,8 @@ Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) n
 
         node.type = owner.subobjects[entry].type;
         node.subobjectIndex = static_cast<uint32>(entry);
-        for (const FieldSchema& field : owner.fields) {
-            if (field.id == node.subobjectId) {
-                const Span<const char> name = EffectiveToolName(field);
-                node.name = StringView(name.Data(), name.Size());
-            }
-        }
-
+        const Span<const char> name = SubobjectObjectName(owner, node.subobjectId);
+        node.name = StringView(name.Data(), name.Size());
         return Result<void>::Success();
     }
 
@@ -1122,6 +1136,17 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
             node.type = desc.type;
             node.outer = desc.outer;
             node.name = desc.name;
+            // 타입과 이름은 ResolveDeclaredSubobjectNode가 소유 타입의 표에서 다시 정한다. 저장한
+            // 타입은 Record 헤더에도 있고 둘이 달라서는 안 된다(보통 노드는 Record를 열 때 본다).
+            if (desc.subobjectId != Guid{}) {
+                auto header = ReadRecordHeader(node.source);
+                if (header && header.Value().schema != desc.type) {
+                    return Output::Failure(ErrorCode::CorruptData);
+                }
+
+                node.kind = NodeKindDeclaredSubobject;
+                node.subobjectId = desc.subobjectId;
+            }
         }
     }
 

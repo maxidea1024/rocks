@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
@@ -454,6 +455,11 @@ TEST(StaticMeshValidation_ExtendedBounds) {
     // 반 크기 (1.5, 2, 3.5) → √(2.25 + 4 + 12.25) = √18.5.
     const double expected = 4.301162633521313;
     CHECK(extended.sphereRadius > expected - 1e-12 && extended.sphereRadius < expected + 1e-12);
+
+    const MeshBounds given =
+        ExtendStaticMeshBounds(same, Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    CHECK(given.box.min == extended.box.min && given.box.max == extended.box.max &&
+          given.sphereRadius == extended.sphereRadius);
 }
 
 // 진단 이름(렌더 데이터 규칙).

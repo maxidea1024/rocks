@@ -149,8 +149,10 @@ public:
 
     // 이미 상주한 asset의 항목을 기다리지 않고 만든다(Docs/Design/EngineRuntime 33.3절 7). 로드를
     // 시작하지 않는다. 상주했으면 참이고, out은 준비 통지와 같은 값이다(FindShared·AddShared에
-    // 쓴다). 상주하지 않았으면 거짓이고 항목이 없다. 그때 Request를 부른다. ready는 지금 부르지
-    // 않는다. 항목의 통지 함수로 기억하기만 한다. 같은 키의 옛 항목은 먼저 놓는다.
+    // 쓴다). 상주하지 않았으면 거짓이고 항목이 없다. 그때 Request를 부른다. 매니페스트에 없는
+    // id도 거짓이다. 편집기에서는 처음 쓰는 에셋이 아직 매니페스트에 없기 때문이고, 정말 없는
+    // 에셋은 Request가 NotFound로 알린다. ready는 지금 부르지 않는다. 항목의 통지 함수로
+    // 기억하기만 한다. 같은 키의 옛 항목은 먼저 놓는다.
     //
     // 사용 예(재생 요청을 받은 자리에서 바로 시작):
     //   ComponentAssetReady ready;
@@ -158,7 +160,8 @@ public:
     //   if (resident && resident.Value()) { shared = Read(ready); }
     //
     // out은 이 loader의 다음 Request·AcquireResident·Release·ReleaseAll까지 유효하다.
-    // 오류(항목을 만들지 않는다): Request와 같다. 대표 에셋의 타입은 읽는 쪽이 확인한다.
+    // 오류(항목을 만들지 않는다): NotFound를 빼면 Request와 같다. 대표 에셋의 타입은 읽는 쪽이
+    // 확인한다.
     Result<bool> AcquireResident(ObjectHandle component, uint32 slot, AssetId asset,
                                  ComponentAssetReadyFn ready, ComponentAssetReady& out) noexcept;
 
@@ -304,12 +307,13 @@ private:
     Result<LoadTicket> RequestTicket(Key key, uint64 serial, AssetId asset,
                                      TypeId expectedType) noexcept;
     void RequestNext(const Key& key, Entry& entry) noexcept;
-    void FailNext(Entry& entry, ErrorCode error, const char* reason) noexcept;
-    void ReportFailedVersion(const Entry& entry, ErrorCode error,
-                             const char* reason) const noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void FailNext(Entry& entry, ErrorCode error, const char* reason, bool reported) noexcept;
+    void ReportFailedVersion(const Entry& entry, ErrorCode error, const char* reason,
+                             bool reported) const noexcept;
 
     // 준비 callback이다(inbox가 열려 있을 때 owner가 부른다).
-    void OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept;
+    void OnReady(Key key, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 항목 하나를 놓는다(관측 값 갱신, Held면 공유 값 holder 해제).
     void Drop(const Entry& entry) noexcept;
 

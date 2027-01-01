@@ -1,11 +1,19 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Platform/Process.h>
 #include <Progress/ProgressTaskHandle.h>
 
 namespace rocks {
+
+class ChildControlSender;
+
+// 제어 줄의 byte를 자식에게 쓴다. 기다리지 않고 받아들인 byte 수를 돌려준다. 더 받을 자리가 없으면
+// NoProgress, 더 쓸 수 없으면 그 밖의 오류다(platform::Process::WriteInput과 같다).
+using ChildControlWriter = platform::FileTransfer (*)(void* context, const void* data,
+                                                      usize bytes) noexcept;
 
 struct ChildProgressReaderDesc {
     // 자식의 최상위 작업을 붙일 부모 작업이다(필수 — 살아 있어야 한다).
@@ -17,6 +25,13 @@ struct ChildProgressReaderDesc {
     // 일이 나아가지 않아도 기다리는 시간(밀리초)이다. 넘으면 강제 종료한다. 0이면 재지 않는다.
     // 자식이 alive 줄을 낼 때만 쓴다(ProgressJsonlWriterDesc::workCounter).
     uint32 stallLimitMilliseconds = 0;
+    // 자식의 확장 사건(10.4절) 처리기다(선택). Run을 부른 스레드에서 받은 순서로 부른다. null이면
+    // 버린다.
+    ProgressExtensionHandler extension = nullptr;
+    void* extensionContext = nullptr;
+    // 자식에게 보낼 확장 명령이다(선택). Run이 읽기 반복마다 한 줄씩 자식의 표준 입력에 쓴다.
+    // 자식의 입력이 Pipe이고 자식이 --parent-control일 때만 준다.
+    ChildControlSender* control = nullptr;
 };
 
 // 자식 프로세스의 JSONL 진행(9.3절)을 부모 작업 아래 하위 작업으로 다시 만든다(Docs/Design/
@@ -65,6 +80,11 @@ public:
     // 보임).
     Result<void> FeedLine(StringView line) noexcept;
 
+    // 취소되었는지 보고, 쓰다 만 제어 줄을 이어 쓴 뒤 다음 줄을 쓴다. cancel이 확장 명령보다
+    // 먼저이고, 새 확장 명령은 한 번에 하나까지다. Run이 반복마다 부른다. 시험·다른 전송은 직접
+    // 부른다.
+    void WriteControl(ChildControlWriter write, void* context) noexcept;
+
     // 자식이 끝났다: 남은 하위 작업을 exitedNormally면 Abandoned, 아니면 Failed로 닫는다.
     void Finish(bool exitedNormally) noexcept;
 
@@ -76,7 +96,7 @@ public:
     // 지금 살아 있는 하위 작업 수다(시험·진단).
     usize LiveSubtasks() const noexcept;
 
-    // cancel 줄을 보냈는지·강제 종료했는지다(시험·진단).
+    // 취소를 보았는지(그때부터 cancel 줄을 쓴다)·강제 종료했는지다(시험·진단).
     bool SentCancel() const noexcept {
         return sentCancel_;
     }
@@ -104,7 +124,11 @@ private:
     Result<void> HandleEnd(const void* object) noexcept;
     void WarnOnce(uint32 bit, const char* message) noexcept;
     Result<void> HandleAlive(const void* object) noexcept;
+    Result<void> HandleExtension(const void* object) noexcept;
+    // 제어 줄을 쓰고, 취소 유예가 지났으면 강제 종료한다.
     void CheckCancel(platform::Process& child) noexcept;
+    // 다음에 쓸 제어 줄을 controlLine_에 놓는다. 없으면 false다.
+    bool NextControlLine() noexcept;
     // 흐른 시간을 재고 한도를 넘었으면 강제 종료한다.
     void CheckStall(platform::Process& child) noexcept;
 
@@ -119,6 +143,14 @@ private:
     bool sentCancel_ = false;
     bool terminated_ = false;
     uint64 cancelSentNanoseconds_ = 0;
+    // 지금 쓰는 제어 줄과 이미 쓴 byte 수다. 확장 명령의 글자는 controlText_가 쥔다.
+    StringView controlLine_;
+    usize controlWritten_ = 0;
+    String controlText_;
+    // cancel 줄을 controlLine_에 놓았다.
+    bool isCancelQueued_ = false;
+    // 자식의 입력에 더 쓸 수 없다(자식이 닫았거나 Pipe가 아니다).
+    bool isInputClosed_ = false;
     bool stalled_ = false;
     // 마지막 소식 뒤로 흐른 시간과 마지막으로 잰 시각이다(0이면 아직 재지 않음).
     uint64 stallNanoseconds_ = 0;

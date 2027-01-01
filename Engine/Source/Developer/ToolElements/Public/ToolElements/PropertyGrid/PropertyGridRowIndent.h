@@ -21,12 +21,16 @@ public:
     // 한 단계 띠 폭이다(기본 PropertyGridIndentWidth). 유한이 아니거나 음수면 InvalidArgument다.
     Result<void> SetLevelWidth(float width) noexcept;
     float LevelWidth() const noexcept;
+    // 위에 있는 띠에서 이어지는가다. 이어지면 띠 위의 그림자를 그리지 않는다(기본은 거짓).
+    void SetContinued(bool continued) noexcept;
+    bool IsContinued() const noexcept;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
     uint32 depth_ = 0;
     float levelWidth_ = PropertyGridIndentWidth;
+    bool continued_ = false;
 };
 
 // 깊이 depth 행 바탕을 sRGB로 밝힌 색이다(UE PropertyEditorConstants::GetRowBackgroundColor — 0→3→0

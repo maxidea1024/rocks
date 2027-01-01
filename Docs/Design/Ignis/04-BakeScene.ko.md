@@ -89,6 +89,7 @@
 ### 4.4 기하
 
 - 메시마다 굽기에 쓰는 LOD(4.1절 LOD 규칙)의 위치·정점 법선·접선·UV0·라이트맵 UV·정점 색과 section(삼각형 범위·머티리얼 조합 번호)을 한 번 담고, 인스턴스는 변환(3 × 4, double에서 float로 — 장면 원점은 Static 기하 경계 중심으로 옮겨 정밀도를 지킨다)·플래그·라이트맵 할당 번호를 가진다.
+- 부품을 붙인 조립 메시는 부품까지 펼친 메시 하나다. 라이트맵 UV는 없다(14.8.9절).
 - 스플라인으로 휘는 메시는 컴포넌트의 곡선대로 휜 정점을 따로 담는다(14.8.8절). 같은 에셋에서 나온 다른 모양은 `variant` 번호로 가른다.
 - 음수 행렬식 변환은 감김을 뒤집어 앞·뒷면 판정이 맞게 한다.
 - CPU는 Embree instancing, GPU는 BLAS(메시) + TLAS(인스턴스)다. 두 쪽 모두 같은 지역 좌표 + 같은 변환이라 hit 위치 계산 순서가 같다.
@@ -149,9 +150,11 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN036` 하늘 capture에서 뺀 대상 | Warning | detail 1 문턱 밖에 보이는 다른 종류(스키닝 메시 등), 2 하늘 전용 메시를 열거나 빌드할 수 없음(14.12.5절). 컴포넌트마다 |
 | `IGN037` 하늘 환경 여럿 | Warning | detail 1 대기, 2 안개, 3 구름. 굽기 키가 가장 작은 것만 씀. 쓰지 않은 쪽마다(14.12.4절) |
 | `IGN038` 하늘의 구름 일부를 뺌 | Warning | detail 1 구름 머티리얼의 도메인이 Volume이 아님(구름 없음), 2 불투명 장면이 구름에 만드는 그림자를 넣지 않음(14.13.8절) |
-| `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level(detail로 구분 — 14.16.1절). IG7e가 낸다 |
+| `IGN039` 굽기를 시작하지 않음 | Error | 저장하지 않은 Level, 읽기 전용 Level, 다른 곳에서 굽는 Level, 정적 조명을 끈 프로젝트, 굽던 Level이 모두 없어짐(detail로 구분 — `BakeRefusal`, 14.16.1·14.20.9절) |
 | `IGN040` 게시 실패 | Error·Warning | Error: Level 하나를 저장하지 못함(asset = Level, detail = 오류 코드). Warning: 저장했지만 옛 텍스처를 지우지 못함(asset = 자료, values 0 = 남은 수 — 14.16.2절) |
 | `IGN041` 스트리밍 셀을 알아내지 못함 | Warning | 레벨을 셀로 나누지 못해 셀들이 라이트맵 텍스처를 나눠 쓴다(asset = 주 Level, detail = 오류 코드 — 14.17.3절). 결과의 값은 맞다. 원인은 로그에 있다 |
 | `IGN042` 볼륨의 셀을 키움 | Warning | 색인이나 거친 벽돌이 상한을 넘어 셀 크기를 두 배씩 키움. 까닭, 설정한 크기, 쓴 크기(14.18.3절) |
 | `IGN043` 주 Level의 볼륨과 맞지 않음 | Warning | detail 1 격자가 달라 게시하지 않음, 2 닿은 벽돌이 달라 이음매가 보일 수 있음, 3 주 Level을 다시 구워 그 Level의 옛 조각을 쓸 수 없음(14.18.8절). Level마다 |
 | `IGN044` texel 상태 파일을 쓰지 못함 | Warning | detail은 ErrorCode. 게시는 성공이다(14.19.6절). Level마다 |
+| `IGN045` 미리보기를 멈춤 | Warning | detail은 ErrorCode, values 0이 1이면 볼륨만 멈춤. 굽기는 계속한다(14.20.3절) |
+| `IGN046` 라이트맵을 원하는 조립 메시 | Warning | 부품을 붙인 메시는 라이트맵을 받지 않고 볼륨 라이트맵을 받는다(14.8.9절). 메시마다 한 번 |

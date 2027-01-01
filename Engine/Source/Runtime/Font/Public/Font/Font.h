@@ -1,14 +1,12 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
-#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Font/CompositeFontDesc.h>
 #include <Font/FontEnums.h>
 #include <Font/PrebakedFontData.h>
-#include <Font/PrebakedFontImportOptions.h>
 #include <Meta/Annotations.h>
 
 namespace rocks {
@@ -24,18 +22,12 @@ namespace rocks {
 //   (void)registry.SetElementReference(access, handle, entries, index, entries[index].face, face);
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다.
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_FONT_API Font final : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit Font(Allocator& allocator) noexcept
-        : compositeFont(allocator), prebaked(allocator)
-#if ROCKS_WITH_EDITOR_DATA
-          ,
-          importOptions(allocator)
-#endif
-    {
+    explicit Font(Allocator& allocator) noexcept : compositeFont(allocator), prebaked(allocator) {
     }
 
     // UE의 enum 0번은 Offline이지만 새 글꼴을 만드는 UFontFactory가 Runtime으로 둔다. 그 값이다.
@@ -71,11 +63,6 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Prebaked Font", Min = 0, ExclusiveMin,
                    ShowIf = "cacheType == FontCacheType::Prebaked")
     float scalingFactor = 1.0f;
-#if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Prebaked Font",
-                   ShowIf = "cacheType == FontCacheType::Prebaked")
-    PrebakedFontImportOptions importOptions;
-#endif
 };
 
 } // namespace rocks

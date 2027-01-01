@@ -3,6 +3,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Animation/AnimationClip.generated.h>
 #include <AnimationTools/AnimationClipImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 
 #include "MeshLodImportSections.h"

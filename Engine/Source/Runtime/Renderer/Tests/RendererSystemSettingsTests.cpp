@@ -113,7 +113,8 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.volumeLightmapSamples.radiusScale == gpuDesc.volumeLightmapSamples.radiusScale);
     CHECK(system.volumeLightmapSamples.minScreenFraction ==
           gpuDesc.volumeLightmapSamples.minScreenFraction);
-    CHECK(system.polyte.enabled && system.polyte.allowMasked && system.polyte.allowSkinned);
+    CHECK(system.polyte.enabled && system.polyte.allowMasked && system.polyte.allowSkinned &&
+          system.polyte.materialOverrides);
     CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb &&
           !system.polyte.loadAllPages && system.polyte.streamingQuality == 1.0f);
     CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
@@ -234,6 +235,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.polyte.enabled", "0"));
     REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
     REQUIRE(Assign(context, "render.polyte.skinned", "0"));
+    REQUIRE(Assign(context, "render.polyte.material_overrides", "0"));
     REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
     REQUIRE(Assign(context, "render.polyte.streaming.load_all_pages", "1"));
     REQUIRE(Assign(context, "render.polyte.compute_raster", "0"));
@@ -491,7 +493,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
     CHECK(!system.polyte.enabled && !system.polyte.allowMasked && !system.polyte.allowSkinned &&
-          system.polyte.streamingPoolMb == 64 && system.polyte.loadAllPages);
+          !system.polyte.materialOverrides && system.polyte.streamingPoolMb == 64 &&
+          system.polyte.loadAllPages);
     CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
           system.polyte.minPixelsPerEdgeHardware == 16.0f && !system.polyte.computeRaster);
     CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&

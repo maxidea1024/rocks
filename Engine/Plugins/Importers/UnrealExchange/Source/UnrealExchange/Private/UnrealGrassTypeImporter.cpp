@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Terrain/Grass/TerrainGrassType.generated.h>
 #include <Terrain/Grass/TerrainGrassType.h>
 #include <UnrealExchange/ExchangeGrassTypeSettings.h>
@@ -15,7 +16,7 @@ namespace unreal_grass_type_import {
 
 // 임포터 id·버전이다(24.2절 1번 — 명세에 적은 값).
 constexpr Guid ImporterId{0x3f6c1c5e8a274d0bull, 0x9e5371b4d2a8c960ull};
-constexpr uint32 ImporterVersion = 1;
+constexpr uint32 ImporterVersion = 2;
 constexpr StringView AssetRoles[] = {UnrealExchangeAssetRole};
 constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 // UE가 품질 수준별 필드를 쓰는지다(24.1절 3번).

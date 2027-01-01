@@ -9,7 +9,8 @@ namespace rocks::editor {
 // 추적 패키지 하나의 dirty 상태다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절).
 struct PackageDirtyState {
     bool dirty = false;
-    // 파일이 아직 없는 새 패키지다(늘 dirty — 디스크와 같아질 수 없다).
+    // 파일이 아직 없는 새 패키지다(늘 dirty — 디스크와 같아질 수 없다). 되돌린 재임포트의 출력
+    // (EditorPackageInfo::withdrawn)은 거짓이고 dirty는 그 뒤 고쳤는지다.
     bool unsaved = false;
     // 저장 수(dirty fence)다: 자동 저장이 아닌 저장이 성공할 때마다 오른다. 기록 뒤 이 값이
     // 바뀌었으면 그 기록으로 undo한 상태는 디스크와 다르다(UE

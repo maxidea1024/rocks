@@ -81,6 +81,8 @@ struct ScriptFieldRecord {
     bool hostValueRequired = false;
     bool elementHostValueRequired = false;
     bool keyHostValueRequired = false;
+    // 원소마다 ID를 가진 목록(`NetArray`·`NetList`)인지다(56장 7b-D29 — 엔진 값 종류는 Array).
+    bool elementIds = false;
 };
 
 // Sparks 태그 필드의 종류다(18장 22.5절 a2-D5): `Tag`(Scalar 1 — 이름 번호, 없음이 없다),
@@ -115,7 +117,7 @@ struct ScriptEnumRecord {
 struct ScriptStructRecord {
     explicit ScriptStructRecord(Allocator& allocator) noexcept
         : toolName(allocator), leases(allocator), inners(allocator), boxes(allocator),
-          layout(allocator), fields(allocator)
+          layout(allocator), fields(allocator), fieldNets(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator)
@@ -137,6 +139,8 @@ struct ScriptStructRecord {
     Array<UniquePtr<ScriptFieldRecord>> boxes;
     ErasedStructLayout layout;
     Array<FieldSchema> fields;
+    // `@net` 멤버의 값 지정자다(56장 7b-D10): fields의 net이 가리킨다 — 멤버 수만큼 미리 잡는다.
+    Array<FieldNetMeta> fieldNets;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 블록(35장 32.109절 f3b2-D1): fields의 editor가 가리킨다 — 멤버 수만큼 미리 잡아 주소가
     // 바뀌지 않는다. editorOrder는 typeEditor.fieldOrder의 저장소다.
@@ -223,7 +227,8 @@ struct ScriptClassRecord {
           overridePlans(allocator), reportedNesting(allocator), reportedMissing(allocator),
           interfaces(allocator), interfaceSlots(allocator), fields(allocator), fieldOps(allocator),
           scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
-          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator)
+          events(allocator), chainEvents(allocator), eventOps(allocator), netFields(allocator),
+          netGroups(allocator), initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator), editorButtons(allocator)
@@ -293,6 +298,11 @@ struct ScriptClassRecord {
     Array<UniquePtr<ScriptEventRecord>> events;
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
+    // 자기 `@net` 필드의 복제 지정자(56장 7b-D6·D7 — ScriptRuntime::NetFields)와 그 그룹 이름의
+    // 사본이다. 본문만 바뀐 reload는 기록을 두고 모듈을 바꾸므로 모듈 문자열을 가리키지 않는다.
+    // 둘 다 자기 필드 수만큼 미리 잡아 이름의 주소가 바뀌지 않는다.
+    Array<ScriptNetField> netFields;
+    Array<String> netGroups;
     sparks::VmInitialValues initial;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 블록(35장 32.109절 f3b2-D1·D3): 자기 `@edit` 값 필드의 블록(fields의 editor가 가리킨다 —
@@ -618,6 +628,43 @@ struct ScriptValueRevision {
 // b4-D3·35장 32.109절 f3b2-D4 — ScriptReload.cpp).
 Result<void> AppendDeclaredTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
                                          const sparks::BytecodeType& type) noexcept;
+
+// owner 다음 field 번호 오름차순인 필드 표(`@edit` 범위·복제 필드 — verifier가 순서를 지킨다)에서
+// 항목을 이분 탐색으로 찾는다. 없으면 null이다.
+template <typename Entry>
+const Entry* FindScriptFieldEntry(const Array<Entry>& table, sparks::BytecodeEditOwner owner,
+                                  uint32 field) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        const Entry& entry = table[middle];
+        if (static_cast<uint8>(entry.owner) < static_cast<uint8>(owner) ||
+            (entry.owner == owner && entry.field < field)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].owner == owner && table[low].field == field
+               ? &table[low]
+               : nullptr;
+}
+
+// 복제 필드 항목 하나를 엔진 지정자로 바꾼다(56장 7b-D6). value·element는 등록한 필드 형식이고
+// order는 채우지 않는다. group은 module의 글을 가리키므로 module보다 오래 쥘 쪽이 사본으로 바꾼다.
+// 값이 형식과 맞지 않으면 false다(verifier가 지키는 계약의 위반 — 부르는 쪽이 원인과
+// InvalidArgument).
+bool MakeScriptNetMeta(const sparks::BytecodeModule& module, const sparks::BytecodeNetField& net,
+                       const ValueType& value, const ValueType& element,
+                       FieldNetMeta& out) noexcept;
+
+// 두 모듈의 복제 필드 항목이 같은 지정자인지다(56장 7b-D8 — 둘 다 null이면 같다).
+bool SameScriptNetField(const sparks::BytecodeModule& leftModule,
+                        const sparks::BytecodeNetField* left,
+                        const sparks::BytecodeModule& rightModule,
+                        const sparks::BytecodeNetField* right) noexcept;
 
 // module의 `@edit` 범위 표에서 (owner, field 번호) 항목을 찾는다(35장 32.107절 f3b-D1 — 정렬된
 // 표의 이분 탐색). 범위 없는 필드면 null이다(ScriptEditorBlocks.cpp).

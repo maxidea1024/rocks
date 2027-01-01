@@ -66,6 +66,7 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         return Result<void>::Success();
     }
 
+    DropCancelledPreviews();
     ++stats_.validityUpdates;
     LightingValidityProvider* provider = GetLightingValidityProvider();
     const uint64 serial = LightingValiditySerial();
@@ -89,6 +90,7 @@ Result<void> LevelLightingRegistry::UpdateValidity() noexcept {
         UpdateLightAnswers(*provider);
     }
 
+    UpdatePreviewPublishes();
     NotifyValidity();
 #endif
     return Result<void>::Success();

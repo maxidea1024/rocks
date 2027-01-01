@@ -3,6 +3,7 @@
 #include "ExchangeJsonRead.h"
 #include "ExchangeSettingValues.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
@@ -577,21 +578,15 @@ struct OverrideWriter {
                        ? Result<void>::Success()
                        : Result<void>::Failure(ErrorCode::OutOfMemory);
         case ValueShape::AssetReference:
-        case ValueShape::Font: {
-            const bool font = array.shape == ValueShape::Font;
-            if (!writer.Key(font ? FontField : ValueField) || !writer.BeginObject() ||
-                !writer.Key(AssetIdField) || !WriteGuid(asset->value) || !writer.EndObject()) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            if (font && (!writer.Key(PageField) ||
-                         !writer.Value(exchange_detail::Member(item, FontPageKey)))) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            return Result<void>::Success();
-        }
-
+            return writer.Key(ValueField) && writer.BeginObject() && writer.Key(AssetIdField) &&
+                           WriteGuid(asset->value) && writer.EndObject()
+                       ? Result<void>::Success()
+                       : Result<void>::Failure(ErrorCode::OutOfMemory);
+        case ValueShape::Font:
+            return writer.Key(FontField) && writer.String(assetPath) && writer.Key(PageField) &&
+                           writer.Value(exchange_detail::Member(item, FontPageKey))
+                       ? Result<void>::Success()
+                       : Result<void>::Failure(ErrorCode::OutOfMemory);
         case ValueShape::Switch:
             return writer.Key(ValueField) &&
                            writer.Value(exchange_detail::Member(item, SwitchValueKey))

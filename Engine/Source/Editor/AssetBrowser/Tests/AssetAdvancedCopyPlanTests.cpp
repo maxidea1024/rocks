@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>

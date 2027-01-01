@@ -660,8 +660,8 @@ TEST(MaterialParameter_StaticSwitch) {
 
     GraphFixture fixture(env);
     const Guid node = fixture.Add("Material.StaticSwitchParameter", env.Save(properties));
-    const Guid broken = fixture.Add("Material.FontSample");
-    fixture.Connect(broken, "R", node, "A");
+    const Guid broken = fixture.Add("Material.TextureCollection");
+    fixture.Connect(broken, "TextureCount", node, "A");
     fixture.Connect(AddConstant(fixture, 0.25f), "Result", node, "B");
     fixture.Connect(node, "Result", OutputNodeId, "AmbientOcclusion");
     REQUIRE(fixture.ready);

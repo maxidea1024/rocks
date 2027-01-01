@@ -7,6 +7,7 @@
 #include "ShellLightingTestSupport.h"
 
 #include <Config/ConfigContext.h>
+#include <Config/UserConfig.h>
 #include <Config/ConfigLoader.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
@@ -259,6 +260,56 @@ TEST(ShellLightingResults_ListsAndNames) {
     results.Open(1);
 }
 
+// 굽는 동안 고친 장면을 구울 수 없는 까닭이다. 같은 까닭이 다시 와도 목록은 그대로다.
+TEST(ShellLightingResults_ShowsBlockedEdits) {
+    LightingScene scene("shell-lighting-blocked", "shell-lighting-blocked-engine");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.levels->Open(FixedId(LightingLevelId)));
+    ShellLightingResults& results = *scene.results;
+    Array<BakeDiagnostic> diagnostics(scene.env.allocator);
+    constexpr IgnisDiagnosticSeverity Severities[] = {IgnisDiagnosticSeverity::Warning,
+                                                      IgnisDiagnosticSeverity::Error};
+    for (const IgnisDiagnosticSeverity severity : Severities) {
+        BakeDiagnostic diagnostic(scene.env.allocator);
+        diagnostic.code = IgnisDiagnosticCode::PublishFailed;
+        diagnostic.severity = severity;
+        diagnostic.asset = FixedId(LightingDataId);
+        REQUIRE(diagnostics.TryPushBack(Move(diagnostic)));
+    }
+
+    results.Start();
+    results.ShowBlocked(diagnostics.View(), ErrorCode::None);
+    REQUIRE(results.Count() == 2);
+    CHECK(results.At(0).severity == MessageLogSeverity::Error);
+    CHECK(results.At(0).location.path == LightingDataPath);
+    CHECK(results.At(1).severity == MessageLogSeverity::Warning);
+    CHECK(results.ProblemCount() == 2);
+    // 굽기는 아직 돈다.
+    CHECK(!results.StatusText().SourcePattern().IsEmpty());
+
+    // 까닭이 같으면 앞에 준 글도 그대로 쓸 수 있다.
+    uint64 version = results.Version();
+    const StringView path = results.At(0).location.path;
+    results.ShowBlocked(diagnostics.View(), ErrorCode::None);
+    CHECK((results.Version() == version && results.Count() == 2 && results.ProblemCount() == 2));
+    CHECK((results.At(0).location.path.Data() == path.Data() && path == LightingDataPath));
+    diagnostics[0].asset = FixedId(LightingLevelId);
+    results.ShowBlocked(diagnostics.View(), ErrorCode::None);
+    CHECK(results.Version() != version);
+    CHECK(results.At(1).location.path == LightingLevelPath);
+
+    // 진단이 없는 실패는 오류를 적는다.
+    version = results.Version();
+    results.ShowBlocked({}, ErrorCode::OutOfMemory);
+    CHECK(results.Version() != version);
+    REQUIRE(results.Count() == 1);
+    CHECK(results.At(0).severity == MessageLogSeverity::Error);
+    CHECK(!results.CanOpen(0));
+
+    results.Start();
+    CHECK((results.Count() == 0 && results.ProblemCount() == 0));
+}
+
 TEST(ShellLightingPreferences_SavesQuality) {
     SystemAllocator allocator;
     TempProject project("shell-lighting-preferences");
@@ -266,8 +317,7 @@ TEST(ShellLightingPreferences_SavesQuality) {
     REQUIRE(project.made && engine.made);
     {
         LightingConfig first(allocator, project.Root(), engine.Root());
-        ShellLightingPreferences preferences(allocator, first.config.Get(),
-                                             &platform::PhysicalFileSystem());
+        ShellLightingPreferences preferences(first.config.Get(), &platform::PhysicalFileSystem());
         CHECK(preferences.Quality() == LightBakeQuality::Preview);
         CHECK(preferences.ShowsUnbuiltMessage());
         preferences.SetQuality(LightBakeQuality::High);
@@ -277,20 +327,60 @@ TEST(ShellLightingPreferences_SavesQuality) {
     {
         LightingConfig second(allocator, project.Root(), engine.Root());
         // 파일을 쓰지 않는 실행의 값은 그 실행에만 남는다.
-        ShellLightingPreferences preferences(allocator, second.config.Get(), nullptr);
+        ShellLightingPreferences preferences(second.config.Get(), nullptr);
         CHECK(preferences.Quality() == LightBakeQuality::High);
         preferences.SetQuality(LightBakeQuality::Medium);
         CHECK(preferences.Quality() == LightBakeQuality::Medium);
     }
 
     LightingConfig third(allocator, project.Root(), engine.Root());
-    const ShellLightingPreferences preferences(allocator, third.config.Get(), nullptr);
+    const ShellLightingPreferences preferences(third.config.Get(), nullptr);
     CHECK(preferences.Quality() == LightBakeQuality::High);
 
     // 설정 문맥이 없어도 고른 값을 기억한다.
-    ShellLightingPreferences own(allocator, nullptr, nullptr);
+    ShellLightingPreferences own(nullptr, nullptr);
     own.SetQuality(LightBakeQuality::Production);
+    own.SetShowsPreview(false);
+    own.SetShowsProgressBars(false);
+    CHECK(own.FollowsEdits());
+    own.SetFollowsEdits(false);
+    CHECK(!own.FollowsEdits());
     CHECK(own.Quality() == LightBakeQuality::Production);
+    CHECK((!own.ShowsPreview() && !own.ShowsProgressBars()));
+}
+
+// 칸 하나를 바꿔도 다른 칸의 사용자 값이 남는다. 메뉴에 없는 칸도 그렇다.
+TEST(ShellLightingPreferences_KeepsOtherValues) {
+    SystemAllocator allocator;
+    TempProject project("shell-lighting-values");
+    TempProject engine("shell-lighting-values-engine");
+    REQUIRE(project.made && engine.made);
+    {
+        LightingConfig first(allocator, project.Root(), engine.Root());
+        REQUIRE(config::SetUserValue(*first.config, "Editor.LightingBuild.showUnbuiltMessage",
+                                     "false"));
+        REQUIRE(first.config->Sync());
+        ShellLightingPreferences preferences(first.config.Get(), &platform::PhysicalFileSystem());
+        CHECK((preferences.ShowsPreview() && preferences.ShowsProgressBars()));
+        CHECK(preferences.FollowsEdits());
+        preferences.SetShowsPreview(false);
+        preferences.SetQuality(LightBakeQuality::High);
+        preferences.SetShowsProgressBars(false);
+        preferences.SetFollowsEdits(false);
+        CHECK(!preferences.FollowsEdits());
+        CHECK((!preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
+        CHECK(!preferences.ShowsUnbuiltMessage());
+    }
+
+    LightingConfig second(allocator, project.Root(), engine.Root());
+    ShellLightingPreferences preferences(second.config.Get(), &platform::PhysicalFileSystem());
+    CHECK(preferences.Quality() == LightBakeQuality::High);
+    CHECK((!preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
+    CHECK(!preferences.ShowsUnbuiltMessage());
+    CHECK(!preferences.FollowsEdits());
+    preferences.SetShowsPreview(true);
+    CHECK((preferences.ShowsPreview() && !preferences.ShowsProgressBars()));
+    CHECK(!preferences.FollowsEdits());
 }
 
 TEST(ShellLightingSettingsNotice_TellsWhenTurnedOn) {

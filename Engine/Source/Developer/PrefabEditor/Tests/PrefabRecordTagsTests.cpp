@@ -1,5 +1,6 @@
 #include "../../LevelAssetsEditor/Tests/LevelRecordTagsTestHook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
 #include <Base/InitializerList.h>
 #include <Core/Move.h>

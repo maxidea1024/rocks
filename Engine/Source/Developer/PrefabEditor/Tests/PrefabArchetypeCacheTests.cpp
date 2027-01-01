@@ -1,5 +1,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabBody.h>

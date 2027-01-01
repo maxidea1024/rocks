@@ -841,19 +841,38 @@ TEST(RendererVirtualShadowsGpu_MasksFollowTheLightsAndTheRayCounts) {
             CHECK(graph.PassCount() == before);
         }
 
+        // 직접광은 null인 마스크를 받지 않는다. 만들지 않은 쪽만 폭이 1인 텍스처로 채운다.
+        VirtualShadowMaskTargets filled = masks.Value();
+        REQUIRE(FillEmptyVirtualShadowMasks(graph, filled));
+        REQUIRE(!filled.directional.IsNull() && !filled.local.IsNull());
+        CHECK(directionalPasses == 0 || filled.directional == masks.Value().directional);
+        CHECK(localPasses == 0 || filled.local == masks.Value().local);
+
         // 조명 대신 마스크를 읽는 pass다. 읽는 곳이 없으면 그래프가 마스크를 만들지 않는다.
         GraphPassAccesses reads(graph);
-        const GraphTexture made[] = {masks.Value().directional, masks.Value().local};
-        for (const GraphTexture mask : made) {
-            if (!mask.IsNull()) {
-                reads.Texture(mask, graphics::ResourceAccess::SrvCompute);
-            }
-        }
+        reads.Texture(filled.directional, graphics::ResourceAccess::SrvCompute)
+            .Texture(filled.local, graphics::ResourceAccess::SrvCompute);
 
-        REQUIRE(graph.AddPass(readName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
-                              reads, [](GraphPassContext&) noexcept {}));
+        graphics::TextureDesc sunDesc;
+        graphics::TextureDesc lampDesc;
+        const auto& device = bench.graphs.device;
+        REQUIRE(graph.AddPass(
+            readName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects, reads,
+            [&device, &sunDesc, &lampDesc, filled](GraphPassContext& pass) noexcept {
+                const auto* const sun = device.TextureDescOf(pass.Texture(filled.directional));
+                const auto* const lamp = device.TextureDescOf(pass.Texture(filled.local));
+                sunDesc = sun != nullptr ? *sun : graphics::TextureDesc{};
+                lampDesc = lamp != nullptr ? *lamp : graphics::TextureDesc{};
+            }));
         const usize first = bench.graphs.device.DispatchInputs().Size();
         CHECK(graph.Execute());
+        // 셰이더는 폭이 1인 것을 마스크가 없는 것으로 본다.
+        CHECK((sunDesc.width == 1) == (directionalPasses == 0));
+        CHECK((lampDesc.width == 1) == (localPasses == 0));
+        CHECK(sunDesc.dimension == graphics::TextureDimension::Texture2DArray &&
+              sunDesc.format == VirtualShadowDirectionalMaskFormat);
+        CHECK(lampDesc.dimension == graphics::TextureDimension::Texture2D &&
+              lampDesc.format == VirtualShadowLocalMaskFormat);
         const auto dispatches = bench.graphs.device.DispatchInputs();
         REQUIRE(dispatches.Size() == first + directionalPasses + localPasses);
         // 시간 누적이 없는 화면은 잡음이 멈춰 있다.

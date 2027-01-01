@@ -24,6 +24,7 @@ using rocks::asset_fixture::SimpleAsset;
 
 // Name 칸을 가진 에셋(SimpleAsset)이다.
 constexpr uint64 NamedId = 2960;
+constexpr uint64 NamedPreviewId = 2961;
 constexpr StringView NamedPath = "Content/Named.rasset";
 constexpr StringView SharedTag = "Dual.SharedTag";
 // 저장하지 않은 편집본의 값과 파일이다(22.10절).
@@ -344,9 +345,10 @@ struct DualRig {
     DualSide second;
 };
 
-// asset(SimpleAsset)의 tag를 text로 바꿔 relative에 쓴다(쓰기 Registry의 이름 pool).
+// asset(SimpleAsset)의 tag를 text로 바꿔 relative에 쓴다(쓰기 Registry의 이름 pool). alias가 있으면
+// 그 id의 사본으로 쓴다(미리보기 사본).
 bool WriteNamed(SourceScene& scene, const RootRef<Package>& package, ObjectHandle asset,
-                StringView relative, StringView text) noexcept {
+                StringView relative, StringView text, AssetId alias = {}) noexcept {
     ObjectRegistry& registry = *scene.env.source;
     SimpleAsset* value = Pointer<SimpleAsset>(registry, asset);
     auto tag = scene.env.names.TryIntern(text);
@@ -355,8 +357,9 @@ bool WriteNamed(SourceScene& scene, const RootRef<Package>& package, ObjectHandl
     }
 
     value->tag = tag.Value();
-    const Array<uint8> bytes =
-        Write(scene.env.allocator, registry, package.Handle(), EditorOptions());
+    PackageWriteOptions options = EditorOptions();
+    options.duplicateId = alias;
+    const Array<uint8> bytes = Write(scene.env.allocator, registry, package.Handle(), options);
     return !bytes.IsEmpty() && scene.project.files.AddFile(relative, bytes.View());
 }
 
@@ -507,6 +510,81 @@ TEST(EditorAssetSource_DualEditedCopy) {
     REQUIRE(rig.source->ClearEditedCopy(FixedId(NamedId)));
     CHECK(RefreshNamed(rig, SharedTag));
     CHECK(!rig.source->IsReadingEditedCopy(path.View()));
+}
+
+// 머티리얼 편집기를 저장하고 바로 닫는 순서다(22.10절 EPS22): 미리보기 사본을 새로 고친 요청이 남은
+// 채 사본을 거두면 그 요청은 Cancelled로 끝나고 Error 로그가 없다. 다시 열면 같은 id가 새 사본을
+// 읽고, 원본도 저장된 값을 읽는다. 정말 사라진 파일은 여전히 Error 하나다.
+TEST(EditorAssetSource_ClosedPreviewLeavesNoError) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetEnv otherEnv;
+    REQUIRE(otherEnv.Ready());
+    SourceLogs logs;
+    ThreadScene thread(env, "source-preview-closed");
+    SourceScene& scene = thread.scene;
+    REQUIRE(scene.ready && scene.EnsureDirectory("Saved") &&
+            scene.EnsureDirectory(NamedCopyDirectory));
+    RootRef<Package> package;
+    const ObjectHandle asset = MakeAsset<SimpleAsset>(*env.source, NamedId, package);
+    REQUIRE(WriteNamed(scene, package, asset, NamedPath, SharedTag) && scene.Reindex());
+    REQUIRE(WriteNamed(scene, package, asset, NamedCopyPath, EditedTag, FixedId(NamedPreviewId)));
+    DualRig rig(thread, otherEnv, EditorPrepareMode::Thread);
+    REQUIRE(rig.Open(nullptr));
+    StringBuilder path(env.allocator);
+    const StringView pieces[] = {scene.project.layout.Root(), "/", NamedCopyPath};
+    REQUIRE(path.TryAppendJoin(pieces, ""));
+    const AssetId preview = FixedId(NamedPreviewId);
+    const AssetId changed[] = {preview};
+
+    // 연다.
+    REQUIRE(rig.source->SetPreviewCopy(preview, FixedId(NamedId), path.View()));
+    ManagerReady opened(env.allocator);
+    LoadTicket openedTicket = rig.first.Request(NamedPreviewId, opened);
+    REQUIRE(openedTicket.IsValid() && rig.first.Drive(*rig.source, opened));
+    REQUIRE(opened.leases.Size() == 1);
+    CHECK(TagMatches(rig.first, opened.leases[0], EditedTag));
+
+    // 저장: 새 사본을 읽게 하고 새 판을 요청한다. 그 요청이 남은 채 닫는다.
+    logs.Clear();
+    REQUIRE(rig.source->SetPreviewCopy(preview, FixedId(NamedId), path.View()));
+    REQUIRE(rig.first.manager->RefreshAssets(changed) && rig.first.manager->Pump());
+    ManagerReady saved(env.allocator);
+    LoadTicket savedTicket = rig.first.Request(NamedPreviewId, saved);
+    REQUIRE(savedTicket.IsValid() && saved.calls == 0);
+    REQUIRE(rig.source->ClearEditedCopy(preview));
+    REQUIRE(rig.first.Drive(*rig.source, saved));
+    CHECK(saved.leases.IsEmpty() && saved.error == ErrorCode::Cancelled);
+    REQUIRE(CookTick(*rig.source));
+    CHECK(logs.Count(LogLevel::Error, "") == 0);
+
+    // 다시 연다. 원본은 저장된 값이다.
+    REQUIRE(rig.source->SetPreviewCopy(preview, FixedId(NamedId), path.View()));
+    REQUIRE(rig.first.manager->RefreshAssets(changed) && rig.first.manager->Pump());
+    ManagerReady again(env.allocator);
+    LoadTicket againTicket = rig.first.Request(NamedPreviewId, again);
+    REQUIRE(againTicket.IsValid() && rig.first.Drive(*rig.source, again));
+    REQUIRE(again.leases.Size() == 1);
+    CHECK(TagMatches(rig.first, again.leases[0], EditedTag));
+    ManagerReady original(env.allocator);
+    LoadTicket originalTicket = rig.first.Request(NamedId, original);
+    REQUIRE(originalTicket.IsValid() && rig.first.Drive(*rig.source, original));
+    REQUIRE(original.leases.Size() == 1);
+    CHECK(TagMatches(rig.first, original.leases[0], SharedTag));
+    CHECK(logs.Count(LogLevel::Error, "") == 0);
+
+    // 요청한 뒤 파일이 정말 사라졌다.
+    ManagerReady missing(env.allocator);
+    LoadTicket missingTicket = rig.second.Request(NamedId, missing);
+    REQUIRE(missingTicket.IsValid());
+    scene.project.files.Remove(NamedPath);
+    REQUIRE(scene.Reindex());
+    REQUIRE(rig.second.Drive(*rig.source, missing));
+    CHECK(missing.leases.IsEmpty() && missing.error == ErrorCode::NotFound);
+    // 원인을 아는 소스만 Error를 남긴다. AssetManager는 Info다(22.11절).
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "MissingFile") == 1);
+    CHECK(logs.Count(LogLevel::Error, "") == 1);
+    CHECK(logs.Count(LogLevel::Info, "Preparing asset", "MissingFile") == 1);
 }
 
 TEST(EditorAssetSource_DualManagersLoadOnce) {

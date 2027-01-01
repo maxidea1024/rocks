@@ -1,5 +1,6 @@
 #include "SoundClipImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AudioTools/SoundClipImporter.h>
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>

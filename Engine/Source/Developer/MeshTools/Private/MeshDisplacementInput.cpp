@@ -1,5 +1,6 @@
 #include "MeshDisplacementInput.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Object/ObjectRegistry.h>
@@ -127,6 +128,21 @@ Result<void> ReadTexture(CookContext& context, const SlotMap& map,
 
 } // namespace
 
+bool MayDisplace(const StaticMesh& mesh) noexcept {
+    if (!mesh.virtualGeometry.enabled || !(mesh.virtualGeometry.trimRelativeError > 0.0f)) {
+        return false;
+    }
+
+    for (usize slot = 0; slot < mesh.displacementMaps.Size(); ++slot) {
+        const MeshDisplacementMap& map = mesh.displacementMaps[slot];
+        if (!map.texture.Handle().IsNull() && map.magnitude != 0.0f) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> CollectMeshDisplacement(CookContext& context, ObjectHandle mesh,
                                      const VirtualGeometrySettings& settings,
                                      Array<MeshDisplacementSource>& out) noexcept {
@@ -201,7 +217,8 @@ Result<void> LoadMeshDisplacement(CookContext& context, Span<const MeshDisplacem
                                        error, source.slot);
         };
         Array<uint8> scratch(allocator);
-        auto bytes = source.bulk->ReadTransientBulk(source.source.bulk, scratch);
+        PackageBulkSource& bulk = source.bulk != nullptr ? *source.bulk : *context.bulkSource;
+        auto bytes = bulk.ReadTransientBulk(source.source.bulk, scratch);
         if (!bytes) {
             return fail(bytes.Error());
         }

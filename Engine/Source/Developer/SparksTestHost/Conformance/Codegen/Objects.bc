@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.8.0"
 profile full
 content 96d448765379452a17aedccf64c1d3438d3a8de29f858c800b84ae0cd8b60e8d
 interface b9d0c2b2c62248c13aa278299d8daad01b45500c57337982c102d7d15b1f04f8
@@ -23,12 +23,12 @@ t14 = "Offset"
 t15 = "vec3"
 t16 = "Stats.Level"
 t17 = "Stats.Offset"
-t18 = ">A<s>"
-t19 = "Door.Names"
-t20 = "front"
-t21 = ">M<s,i64>"
-t22 = "Door.Scores"
-t23 = "a"
+t18 = "front"
+t19 = ">A<s>"
+t20 = "Door.Names"
+t21 = "a"
+t22 = ">M<s,i64>"
+t23 = "Door.Scores"
 t24 = "this"
 t25 = "Door"
 t26 = "Door.on Disable"
@@ -91,7 +91,7 @@ t82 = "x,f64>void"
 t83 = "Actor.Damaged"
 t84 = "Owner"
 t85 = "Damaged"
-t86 = "sparks 0.4.0"
+t86 = "sparks 0.8.0"
 t87 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
@@ -135,8 +135,8 @@ class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init base 5a7e0000000000
   event Opened args "x" params "by"
 
 function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
-  body e213c7b502b75d72b3cc5d2ba1728ede765a2737b94a879a7a4ac31ee9b68a62
-  param this: Door  r0  0000..0045
+  body 20776e4c6e0c42a021861d3b3c19b22eb9cdf15e32c6f40b5682220e9a78bf4e
+  param this: Door  r0  0000..0048
   @24:9
   0000  GETCTX  r1, ref0    ; 24:15
   0001  GETF.R  r1, r1, ref1    ; 24:15
@@ -147,31 +147,34 @@ function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
   0008  MOV.R  r1, r3    ; 24:15
   0009  SETF.R  r0, r1, ref4    ; 24:9
   @25:9
-  0011  GETF.B  b0, r0, ref5    ; 25:9
-  0013  LOADI  s0, 2    ; 25:22
+  0011  LOADI  s0, 2    ; 25:22
+  0012  GETF.B  b0, r0, ref5    ; 25:9
   0014  SETSF.S  b0, s0, ref6    ; 25:9
   0016  SETF.B  r0, b0, ref5    ; 25:9
+  0018  LOADNULL.B  b0    ; 25:9
   @26:9
-  0018  GETF.B  b0, r0, ref5    ; 26:9
-  0020  GETSF.S  s0, b0, ref7    ; 26:9
-  0022  LOADK  s3, k0    ; 26:25
-  0023  MOV.S  s0, s3    ; 26:9
-  0024  SETSF.S  b0, s0, ref7    ; 26:9
-  0026  SETF.B  r0, b0, ref5    ; 26:9
+  0019  LOADK  s0, k0    ; 26:25
+  0020  GETF.B  b0, r0, ref5    ; 26:9
+  0022  GETSF.S  s1, b0, ref7    ; 26:9
+  0024  MOV.S  s1, s0    ; 26:9
+  0025  SETSF.S  b0, s1, ref7    ; 26:9
+  0027  SETF.B  r0, b0, ref5    ; 26:9
+  0029  LOADNULL.B  b0    ; 26:9
   @27:9
-  0028  GETF.B  b0, r0, ref8    ; 27:9
   0030  LOADI  s0, 0    ; 27:15
-  0031  LOADSTR  b1, t20    ; 27:20
-  0032  SETE  b0, s0, b1 [bx1 key sx1]    ; 27:9
-  0034  SETF.B  r0, b0, ref8    ; 27:9
+  0031  LOADSTR  b0, t18    ; 27:20
+  0032  GETF.B  b1, r0, ref8    ; 27:9
+  0034  SETE  b1, s0, b0 [bx1 key sx1]    ; 27:9
+  0036  SETF.B  r0, b1, ref8    ; 27:9
+  0038  LOADNULL.B  b1    ; 27:9
   @28:9
-  0036  GETF.B  b0, r0, ref9    ; 28:9
-  0038  LOADSTR  b1, t23    ; 28:16
-  0039  LOADI  s0, 1    ; 28:23
-  0040  SETE  b0, b1, s0 [sx1 key bx1]    ; 28:9
-  0042  SETF.B  r0, b0, ref9    ; 28:9
+  0039  LOADSTR  b0, t21    ; 28:16
+  0040  LOADI  s0, 1    ; 28:23
+  0041  GETF.B  b1, r0, ref9    ; 28:9
+  0043  SETE  b1, b0, s0 [sx1 key bx1]    ; 28:9
+  0045  SETF.B  r0, b1, ref9    ; 28:9
   @29:5
-  0044  RET  -    ; 29:5
+  0047  RET  -    ; 29:5
 
 function Door.on Disable  scalar=1/1 ref=2/3 buf=0/0 params=0/1/0 returns sx0
   body 81cbadcfbf42a34ce663c91a05c46feba2ca987e8840127591a48acf3d4495c9
@@ -225,12 +228,12 @@ function Door.Describe  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns bx1
 
 function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
   body f4e5ece407759bae6451a190143f4d7e213edb99b24450cd3a479eb9516d1fd8
-  param this: Door  r0  0000..0037
-  local sum: int  s0  0001..0037
+  param this: Door  r0  0000..0039
+  local sum: int  s0  0001..0039
   local score: int  s3  0011..0012
-  local index: int  s3  0025..0032
-  local name: string  b1  0025..0027
-  local index: int  s3  0033..0035
+  local index: int  s3  0026..0033
+  local name: string  b1  0026..0028
+  local index: int  s3  0035..0037
   @55:9
   0000  LOADI  s0, 0    ; 55:19
   @56:9
@@ -247,30 +250,32 @@ function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
   0013  LOADI  s3, 1    ; 56:9
   0014  ADD.I64  s1, s1, s3    ; 56:9
   0015  JMP  0005    ; 56:9
+  0016  LOADNULL.B  b0    ; 61:29
   @61:9
-  0016  GETF.B  b0, r0, ref8    ; 61:29
-  0018  LOADI  s1, 0    ; 61:9
-  0019  LEN  s2, b0    ; 61:9
-  0020  LT.I  s3, s1, s2    ; 61:9
-  0021  BRF  s3, 0032    ; 61:9
-  0022  MOV.S  s3, s1    ; 61:9
-  0023  GETVAL  b1, b0, s1 [bx1 key sx0]    ; 61:21
+  0017  GETF.B  b0, r0, ref8    ; 61:29
+  0019  LOADI  s1, 0    ; 61:9
+  0020  LEN  s2, b0    ; 61:9
+  0021  LT.I  s3, s1, s2    ; 61:9
+  0022  BRF  s3, 0033    ; 61:9
+  0023  MOV.S  s3, s1    ; 61:9
+  0024  GETVAL  b1, b0, s1 [bx1 key sx0]    ; 61:21
   @62:13
-  0025  LOADSTR  b2, t42    ; 62:25
-  0026  EQ.STR  s4, b1, b2    ; 62:17
-  0027  BRT  s4, 0033    ; 62:17
-  0028  JMP  0034    ; 62:17
-  0029  LOADI  s4, 1    ; 61:9
-  0030  ADD.I64  s1, s1, s4    ; 61:9
-  0031  JMP  0020    ; 61:9
+  0026  LOADSTR  b2, t42    ; 62:25
+  0027  EQ.STR  s4, b1, b2    ; 62:17
+  0028  BRT  s4, 0034    ; 62:17
+  0029  JMP  0036    ; 62:17
+  0030  LOADI  s4, 1    ; 61:9
+  0031  ADD.I64  s1, s1, s4    ; 61:9
+  0032  JMP  0021    ; 61:9
   @69:9
-  0032  RET  s0 x1    ; 69:9
+  0033  RET  s0 x1    ; 69:9
+  0034  LOADNULL.B  b0    ; 63:17
   @63:17
-  0033  JMP  0032    ; 63:17
+  0035  JMP  0033    ; 63:17
   @66:13
-  0034  ADD.I64  s3, s0, s3    ; 66:13
-  0035  MOV.S  s0, s3    ; 66:13
-  0036  JMP  0029    ; 61:9
+  0036  ADD.I64  s3, s0, s3    ; 66:13
+  0037  MOV.S  s0, s3    ; 66:13
+  0038  JMP  0030    ; 61:9
 
 function Door.on Owner.Damaged  scalar=2/2 ref=4/6 buf=0/0 params=1/1/0 returns sx0
   body 8371bb211d95a59605c4cc07ae0cef306ce245aaab61ad459e0e4b3d0af545e1
@@ -327,7 +332,7 @@ function Door.Find  scalar=1/1 ref=2/2 buf=0/0 params=0/1/0 returns rx1
 
 function Door.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
   body 60aade490e4097abd913d9887910267a4e986d56960fc3d8475d85f0c6a1551d
-  param this: Door  r0  0000..0019
+  param this: Door  r0  0000..0021
   @14:9
   0000  LOADI  s0, 0    ; 14:5
   0001  SETF.S  r0, s0, ref11    ; 14:5
@@ -336,16 +341,18 @@ function Door.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
   0004  NEWS  b0, ref17    ; 15:5
   0005  SETSF.S  b0, s0, ref6    ; 15:5
   0007  SETF.B  r0, b0, ref5    ; 15:5
+  0009  LOADNULL.B  b0    ; 15:5
   @16:9
-  0009  LOADI  s0, 0    ; 16:5
-  0010  SETF.S  r0, s0, ref13    ; 16:5
+  0010  LOADI  s0, 0    ; 16:5
+  0011  SETF.S  r0, s0, ref13    ; 16:5
   @17:9
-  0012  NEWA  b0, ref18    ; 17:5
-  0013  SETF.B  r0, b0, ref8    ; 17:5
+  0013  NEWA  b0, ref18    ; 17:5
+  0014  SETF.B  r0, b0, ref8    ; 17:5
+  0016  LOADNULL.B  b0    ; 17:5
   @18:9
-  0015  NEWM  b0, ref19    ; 18:5
-  0016  SETF.B  r0, b0, ref9    ; 18:5
-  0018  RET  -    ; 88:1
+  0017  NEWM  b0, ref19    ; 18:5
+  0018  SETF.B  r0, b0, ref9    ; 18:5
+  0020  RET  -    ; 88:1
 
 function Stats.$default  scalar=1/1 ref=0/0 buf=1/1 params=0/0/0 returns bx1
   body 68fa693923aa12f7da16eb6852a131cbf4ee7b9c7af4abe56e27415f0627eb77

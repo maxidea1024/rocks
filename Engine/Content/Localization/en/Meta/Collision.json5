@@ -44,6 +44,10 @@
       "source": "Name",
       "context": "rocks::CollisionChannelSetup::name DisplayName"
     },
+    "0a24b212-94ff-7631-a44b-819498adbfb6": {
+      "source": "Profile",
+      "context": "rocks::CollisionTraceFilter::Profile DisplayName"
+    },
     "0a680601-fa7d-37a9-6ae7-89a7a2e15f04": {
       "source": "Stiffness",
       "context": "rocks::ConstraintSoftLimit::stiffness DisplayName"
@@ -135,6 +139,10 @@
     "1e90e495-0af4-e82a-0bd1-c8652cb773c5": {
       "source": "Lock ZRotation",
       "context": "rocks::BodySettings::lockZRotation DisplayName"
+    },
+    "1e964268-c74b-5093-b956-a5f1106ae2ba": {
+      "source": "Object Types",
+      "context": "rocks::CollisionTraceFilter::ObjectTypes DisplayName"
     },
     "2022c50d-dc6f-06f6-3d17-3865a9f4268b": {
       "source": "Degrees of freedom the body may move in.",
@@ -503,6 +511,10 @@
     "708809d0-0edf-bb51-0a47-0ac1c1d39cb8": {
       "source": "Surface type number from 1 to 62. 0 is the fixed Default surface.",
       "context": "rocks::PhysicalSurfaceName::type Help"
+    },
+    "714f56d0-317c-1757-8de7-5683513402df": {
+      "source": "Collision Trace Filter",
+      "context": "rocks::CollisionTraceFilter DisplayName"
     },
     "71755a0c-4c69-75fc-ac58-3a66801d160e": {
       "source": "Game Trace Channel 30",
@@ -911,6 +923,10 @@
     "c462560a-2907-7d18-8049-96cd38eae7cb": {
       "source": "Continuous collision detection for fast bodies.",
       "context": "rocks::BodySettings::continuousCollision Help"
+    },
+    "c66aa07a-164d-ad33-22e4-7d66c6706669": {
+      "source": "Channel",
+      "context": "rocks::CollisionTraceFilter::Channel DisplayName"
     },
     "cb0cd0f9-1301-d784-419e-fc04e272dbcb": {
       "source": "Game Trace Channel 47",

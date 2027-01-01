@@ -6341,6 +6341,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::SubobjectSoftOwner::parts",
+      "id": "13cdfca348df4d6184a73938896e85b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::SubobjectSoftPart::preview",
+      "id": "e352e3aad07b4ee1b1418799561ca123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::SubobjectSoftPart::target",
+      "id": "4c8d0ff921d34968a251cec45f2dac3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::TextFieldCaption::label",
       "id": "bbc703355f21404a8611caaedf0f880f",
       "aliases": [],
@@ -6875,6 +6896,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ValidRefElement::range",
       "id": "5e2b90ac263542f3b4a2a3cd55f31abd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ValidSpan::note",
+      "id": "d900b90246dc445d9f3794fe0f7a78b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ValidSpan::range",
+      "id": "93e339afdf3d4e04a060a6f8e02d1377",
       "aliases": [],
       "retired": false
     },
@@ -8170,6 +8205,27 @@
       "kind": "subobject",
       "name": "rocks::reflection_fixture::SubobjectOwnerChild::hand_",
       "id": "c0edf57fe030463abe3fa3ca33d5b620",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::reflection_fixture::SubobjectSoftOwner::cleared",
+      "id": "727c1d84a9e2431a860461391d5802a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::reflection_fixture::SubobjectSoftOwner::kept",
+      "id": "a4e0d1e327604cb28523c454af0ef743",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::reflection_fixture::SubobjectSoftOwner::moved",
+      "id": "952115007f8e4b90b8b3f976745bf171",
       "aliases": [],
       "retired": false
     },
@@ -10431,6 +10487,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::SubobjectSoftOwner",
+      "id": "6083ab16df53470085493ebf443b15b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::SubobjectSoftPart",
+      "id": "d864211657774ca5b6e63994d3ff2e89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::TextChannels",
       "id": "64809b28e07346eda59ea8bb2dbf374c",
       "aliases": [],
@@ -10573,6 +10643,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ValidRefElement",
       "id": "aa585e1ecdb6464285a54f99dcaaf047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ValidSpan",
+      "id": "bf481d31cdd9441fba71e20c2dfe4595",
       "aliases": [],
       "retired": false
     },

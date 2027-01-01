@@ -61,6 +61,28 @@ VirtualShadowMaskConstants MakeConstants(const VirtualShadowMaskInputs& inputs,
     return constants;
 }
 
+// 폭이 1인 0 텍스처다.
+Result<GraphTexture> CreateEmptyMask(RenderGraph& graph, graphics::TextureDimension dimension,
+                                     graphics::PixelFormat format, Span<const uint8> zero,
+                                     const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.dimension = dimension;
+    desc.format = format;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded = graph.UploadTexture(texture.Value(), 0, zero); !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
 // D를 쓰지 않는 화면은 1 × 1을 묶는다. 셰이더는 투과하는 화소에서만 읽고, 그런 화소가 없다.
 Result<GraphTexture> OpacityOf(RenderGraph& graph, const VirtualShadowMaskInputs& inputs) noexcept {
     if (!inputs.gbufferD.IsNull()) {
@@ -155,6 +177,36 @@ Result<GraphTexture> AddLocal(RenderGraph& graph, PipelineCache& cache, ShaderSe
 }
 
 } // namespace virtual_shadow_mask_gpu
+
+Result<void> FillEmptyVirtualShadowMasks(RenderGraph& graph,
+                                         VirtualShadowMaskTargets& targets) noexcept {
+    // 두 형식의 texel 가운데 큰 쪽이다(RGBA16Uint).
+    constexpr uint8 Zero[8] = {};
+    constexpr usize DirectionalTexelBytes = 2;
+    if (targets.directional.IsNull()) {
+        auto empty = virtual_shadow_mask_gpu::CreateEmptyMask(
+            graph, graphics::TextureDimension::Texture2DArray, VirtualShadowDirectionalMaskFormat,
+            Span<const uint8>(Zero, DirectionalTexelBytes), "NoVirtualShadowDirectionalMask");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        targets.directional = empty.Value();
+    }
+
+    if (targets.local.IsNull()) {
+        auto empty = virtual_shadow_mask_gpu::CreateEmptyMask(
+            graph, graphics::TextureDimension::Texture2D, VirtualShadowLocalMaskFormat,
+            Span<const uint8>(Zero), "NoVirtualShadowLocalMask");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        targets.local = empty.Value();
+    }
+
+    return Result<void>::Success();
+}
 
 Result<void> OpenVirtualShadowMask(Allocator& allocator, ShaderSet& shaders,
                                    const SharedConstantSlotTable& slots,

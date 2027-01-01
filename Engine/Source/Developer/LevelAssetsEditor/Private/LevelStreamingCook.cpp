@@ -1,5 +1,6 @@
 #include "LevelStreamingCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
@@ -94,6 +95,11 @@ Result<void> MakeStreamingCellRecords(LevelStreamingCookState& state, Array<Leve
         if (auto merged = MergeWorldBodySoftUses(part.placementSoft.View(), part.body.softUses);
             !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
+        }
+
+        if (auto added = AppendCookedBodyTypes(context, part.placementTypes.View(), part.body);
+            !added) {
+            return added;
         }
 
         if (auto added =

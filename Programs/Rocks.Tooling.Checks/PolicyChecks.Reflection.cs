@@ -37,7 +37,7 @@ public static partial class PolicyChecks
         List<CheckFailure> failures = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             string code = WithoutPreprocessorLines(WithoutCommentsAndLiterals(text));
             MatchCollection matches = ReflectionAnnotation.Matches(code);
             if (matches.Count == 0)
@@ -121,7 +121,7 @@ public static partial class PolicyChecks
 
             string relative = Relative(root, path);
             int line = 0;
-            foreach (string text in WithoutComments(File.ReadAllText(path, StrictUtf8)).Split('\n'))
+            foreach (string text in WithoutComments(PolicySources.ReadText(path)).Split('\n'))
             {
                 ++line;
                 if (ModuleGeneratedHeaderInclude.IsMatch(text))

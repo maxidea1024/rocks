@@ -29,6 +29,7 @@ Result<void> TakeFallback(const PolyteDag& dag, const MeshAssemblySources& sourc
     out.fallback.maxDeviation = fallback.error;
     out.fallbackError = fallback.error;
     out.hasFallback = !fallback.indices.IsEmpty();
+    out.lostFallback = fallback.indices.IsEmpty();
     return Result<void>::Success();
 }
 
@@ -48,6 +49,77 @@ Result<void> TakeExpanded(const PolyteDag& dag, const MeshAssemblySources& sourc
     return Result<void>::Success();
 }
 
+// 계층을 만드는 데 드는 배열들이다. dag가 나머지를 가리키므로 옮기지 않는다.
+struct AssemblySource {
+    explicit AssemblySource(Allocator& scratch) noexcept
+        : displaced(scratch), arrays(scratch), sources(scratch) {
+    }
+
+    AssemblySource(const AssemblySource&) = delete;
+    AssemblySource& operator=(const AssemblySource&) = delete;
+
+    // 민 바탕이다. 밀지 않으면 비어 있다.
+    StaticMeshBuildResult displaced;
+    // 밀었으면 displaced, 아니면 받은 바탕이다.
+    const StaticMeshBuildResult* mesh = nullptr;
+    bool truncated = false;
+    PolyteSourceArrays arrays;
+    MeshAssemblySources sources;
+    MeshAssemblyDagInput dag;
+};
+
+// 바탕을 밀고 바탕과 부품을 계층의 입력으로 옮긴다.
+Result<void> Prepare(const MeshAssemblyShapeInput& input, const VirtualGeometrySettings& settings,
+                     WorkerScheduler* scheduler, Allocator& scratch, AssemblySource& out) noexcept {
+    if (!AreMeshVoxelSettingsValid(settings) ||
+        !HasMeshAssemblyParts(input.parts, input.attachments)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto moved = DisplaceStaticMesh(*input.mesh, settings, input.heightMaps, scheduler, scratch,
+                                    out.displaced);
+    if (!moved) {
+        return Result<void>::Failure(moved.Error());
+    }
+
+    out.truncated = moved.Value().truncated;
+    out.mesh = moved.Value().displaced ? &out.displaced : input.mesh;
+    const StaticMeshBuildResult& mesh = *out.mesh;
+    if (!HasPolyteSections(mesh)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto filled = FillPolyteSource(mesh, {}, out.arrays); !filled) {
+        return filled;
+    }
+
+    if (auto filled =
+            FillMeshAssemblySources(mesh.sections.View(), input.parts, 0, scratch, out.sources);
+        !filled) {
+        return filled;
+    }
+
+    out.dag.vertices = PolyteVerticesOf(mesh, out.arrays);
+    out.dag.indices = mesh.indices.View();
+    out.dag.triangleSections = out.arrays.sections.View();
+    out.dag.sources = &out.sources;
+    out.dag.attachments = input.attachments;
+    return Result<void>::Success();
+}
+
+// voxel이 없는 계층에서 펼친 메시를 얻고 그 bounds를 잰다.
+Result<void> TakeExpandedMesh(const MeshAssemblyShapeInput& input, const AssemblySource& source,
+                              const PolyteDag& dag, Allocator& scratch,
+                              StaticMeshBuildResult& out) noexcept {
+    if (auto made = TakeExpanded(dag, source.sources, input.maxTriangles, scratch, out); !made) {
+        return made;
+    }
+
+    out.bounds =
+        MeasureMeshAssemblyBounds(source.mesh->positions.View(), input.parts, input.attachments);
+    return Result<void>::Success();
+}
+
 } // namespace mesh_polyte_assembly
 
 } // namespace
@@ -62,44 +134,15 @@ Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
     Allocator& temporary = scratch != nullptr ? *scratch : allocator;
     out = MeshPolyteBuild(allocator);
     expanded = StaticMeshBuildResult(expanded.positions.GetAllocator());
-    if (!AreMeshVoxelSettingsValid(settings) ||
-        !HasMeshAssemblyParts(input.parts, input.attachments)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    AssemblySource source(temporary);
+    if (auto prepared = Prepare(input, settings, scheduler, temporary, source); !prepared) {
+        return prepared;
     }
 
-    StaticMeshBuildResult displaced(temporary);
-    auto moved = DisplaceStaticMesh(*input.mesh, settings, input.heightMaps, scheduler, temporary,
-                                    displaced);
-    if (!moved) {
-        return Result<void>::Failure(moved.Error());
-    }
-
-    out.displacementTruncated = moved.Value().truncated;
-    const StaticMeshBuildResult& mesh = moved.Value().displaced ? displaced : *input.mesh;
-    if (!HasPolyteSections(mesh)) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    PolyteSourceArrays arrays(temporary);
-    if (auto filled = FillPolyteSource(mesh, {}, arrays); !filled) {
-        return filled;
-    }
-
-    MeshAssemblySources sources(temporary);
-    if (auto filled =
-            FillMeshAssemblySources(mesh.sections.View(), input.parts, 0, temporary, sources);
-        !filled) {
-        return filled;
-    }
-
-    MeshAssemblyDagInput source;
-    source.vertices = PolyteVerticesOf(mesh, arrays);
-    source.indices = mesh.indices.View();
-    source.triangleSections = arrays.sections.View();
-    source.sources = &sources;
-    source.attachments = input.attachments;
+    out.displacementTruncated = source.truncated;
     PolyteDag dag(temporary);
-    if (auto built = BuildMeshAssemblyDag(source, settings, scheduler, temporary, dag, out.issue);
+    if (auto built =
+            BuildMeshAssemblyDag(source.dag, settings, scheduler, temporary, dag, out.issue);
         !built || out.issue != PolyteCookIssue::None) {
         return built;
     }
@@ -115,8 +158,8 @@ Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
     if (MeshVoxelSettings(settings).enabled) {
         dag = PolyteDag(temporary);
         PolyteCookIssue issue = PolyteCookIssue::None;
-        if (auto built = BuildMeshAssemblyDag(source, WithoutVoxels(settings), scheduler, temporary,
-                                              dag, issue);
+        if (auto built = BuildMeshAssemblyDag(source.dag, WithoutVoxels(settings), scheduler,
+                                              temporary, dag, issue);
             !built) {
             return built;
         }
@@ -127,12 +170,10 @@ Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
         }
     }
 
-    if (auto made = TakeExpanded(dag, sources, input.maxTriangles, temporary, expanded); !made) {
+    if (auto made = TakeExpandedMesh(input, source, dag, temporary, expanded); !made) {
         return made;
     }
 
-    expanded.bounds =
-        MeasureMeshAssemblyBounds(mesh.positions.View(), input.parts, input.attachments);
     if (out.issue != PolyteCookIssue::None) {
         return Result<void>::Success();
     }
@@ -141,7 +182,36 @@ Result<void> BuildAssemblyMeshPolyte(const MeshAssemblyShapeInput& input,
         return measured;
     }
 
-    return TakeFallback(dag, sources, settings, input.maxTriangles, temporary, out);
+    return TakeFallback(dag, source.sources, settings, input.maxTriangles, temporary, out);
+}
+
+Result<PolyteCookIssue> ExpandAssemblyMesh(const MeshAssemblyShapeInput& input,
+                                           const VirtualGeometrySettings& settings,
+                                           WorkerScheduler* scheduler, Allocator& scratch,
+                                           StaticMeshBuildResult& expanded) noexcept {
+    using namespace mesh_polyte_assembly;
+    using IssueResult = Result<PolyteCookIssue>;
+    expanded = StaticMeshBuildResult(expanded.positions.GetAllocator());
+    AssemblySource source(scratch);
+    if (auto prepared = Prepare(input, settings, scheduler, scratch, source); !prepared) {
+        return IssueResult::Failure(prepared.Error());
+    }
+
+    PolyteDag dag(scratch);
+    PolyteCookIssue issue = PolyteCookIssue::None;
+    if (auto built = BuildMeshAssemblyDag(source.dag, WithoutVoxels(settings), scheduler, scratch,
+                                          dag, issue);
+        !built) {
+        return IssueResult::Failure(built.Error());
+    }
+
+    if (issue == PolyteCookIssue::None) {
+        if (auto made = TakeExpandedMesh(input, source, dag, scratch, expanded); !made) {
+            return IssueResult::Failure(made.Error());
+        }
+    }
+
+    return IssueResult::Success(issue);
 }
 
 } // namespace rocks::mesh_cook

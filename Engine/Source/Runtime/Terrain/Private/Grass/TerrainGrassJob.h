@@ -26,6 +26,8 @@ struct TerrainGrassJob {
     int32 section = 0;
     // 제외 상자만 바뀌어 다시 놓는다(TerrainGrassCandidate::refresh).
     bool refresh = false;
+    // 쥔 자리의 몫으로 시작했다. 그 사이에 필요한 쪽이 바뀌어도 끝까지 이 몫에 센다.
+    bool isHeld = false;
 
     TerrainGrassPlacement placement;
     Optional<ComponentBounds> meshBounds;

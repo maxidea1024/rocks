@@ -2,6 +2,7 @@
 
 #include <Animation/Skeleton.generated.h>
 #include <AnimationTools/SkeletonImport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <UnrealExchange/ExchangeSkeleton.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>

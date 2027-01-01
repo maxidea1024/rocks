@@ -606,6 +606,53 @@ Result<void> AppendModifier(const BodyShapeElement& element, const Transform& to
                          "the obstacle convex was rejected");
 }
 
+// 형상을 인스턴스마다 놓는 Primitive다(13.2절). geometry의 원소를 형상 공간 삼각형으로 펴고
+// 인스턴스 transform과 함께 표면 하나로 더한다. 할당 실패만 돌려준다.
+Result<void> CollectInstances(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
+                              const BodyGeometry& geometry, NavGeometry& out,
+                              const NavWarnTarget& target) noexcept {
+    const Transform identity = Transform::Identity();
+    NavGeometry shape;
+    for (const BodyShapeElement& element : geometry.View()) {
+        Result<void> appended = AppendTriangles(element, identity, physics, false, shape, target);
+        if (!appended && appended.Error() == ErrorCode::OutOfMemory) {
+            return appended;
+        }
+    }
+
+    // 형상이 없으면(메시를 아직 읽지 못함 등) 인스턴스를 훑지 않는다.
+    if (shape.indices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<Transform> instances(NavigationAllocator());
+    if (Result<void> listed = primitive.AppendNavigationInstances(instances); !listed) {
+        return listed;
+    }
+
+    usize skipped = 0;
+    auto surface =
+        NavInstancedSurface::Create(Move(shape.vertices), Move(shape.indices), Move(instances),
+                                    primitive.FillsCollisionUnderneathForNavigation(), &skipped);
+    if (!surface) {
+        if (surface.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(surface.Error());
+        }
+
+        WarnCollect(target, NavCollectWarningKind::Geometry, "the instanced shape was rejected",
+                    surface.Error());
+        return Result<void>::Success();
+    }
+
+    if (skipped != 0) {
+        WarnCollect(target, NavCollectWarningKind::Geometry,
+                    "some instances have transforms that are not finite or too large",
+                    ErrorCode::InvalidArgument);
+    }
+
+    return surface.Value() ? out.AddInstancedSurface(surface.Value()) : Result<void>::Success();
+}
+
 // 등록된 내비 관여 Primitive 하나의 원소를 더한다. 할당 실패만 돌려주고, 원소 오류는 Warning 뒤
 // 건너뛴다.
 Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
@@ -618,6 +665,10 @@ Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const Physics
     geometry.Clear();
     if (auto built = primitive.BuildNavigationGeometry(geometry); !built) {
         return built;
+    }
+
+    if (primitive.HasNavigationInstances()) {
+        return CollectInstances(primitive, physics, geometry, out, target);
     }
 
     const Transform toWorld(primitive.WorldQuaternion(), primitive.WorldLocation(),
@@ -873,7 +924,22 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
     return Result<void>::Success();
 }
 
-Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out) noexcept {
+namespace {
+
+// actor가 levels에 든 레벨의 것인지다.
+bool IsInLevels(World& world, ObjectHandle actor, const HashSet<ObjectHandle>* levels) noexcept {
+    if (levels == nullptr) {
+        return false;
+    }
+
+    const Result<ObjectHandle> level = world.GetActorLevel(actor);
+    return level && levels->Contains(level.Value());
+}
+
+} // namespace
+
+Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out,
+                                        const HashSet<ObjectHandle>* skippedLevels) noexcept {
     Array<ObjectHandle> actors(NavigationAllocator());
     bool listed = true;
     world.ForEachActor(
@@ -886,7 +952,7 @@ Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out) 
     // 질의와 같은 순서라 증분 tile = 전체 빌드 tile).
     const usize start = out.Size();
     for (const ObjectHandle actor : actors) {
-        if (world.IsPendingDestroy(actor)) {
+        if (world.IsPendingDestroy(actor) || IsInLevels(world, actor, skippedLevels)) {
             continue;
         }
 
@@ -973,11 +1039,13 @@ Result<void> AppendBoundsBoxes(World& world, Span<const ObjectHandle> boxes,
 
 } // namespace
 
-Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
+Result<void> CollectNavBounds(World& world, Array<Box<double>>& out,
+                              const HashSet<ObjectHandle>* skippedLevels) noexcept {
     Array<ObjectHandle> boxes(NavigationAllocator());
     bool listed = true;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
-        listed = listed && ListBoundsBox(world, actor, boxes);
+        listed = listed &&
+                 (IsInLevels(world, actor, skippedLevels) || ListBoundsBox(world, actor, boxes));
     });
     if (!listed) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);

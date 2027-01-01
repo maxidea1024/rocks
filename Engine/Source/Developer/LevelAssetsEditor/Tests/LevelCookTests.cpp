@@ -3,6 +3,8 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/CookUnavailableType.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -532,7 +534,9 @@ TEST(LevelCook_CooksLevelPackage) {
 // 다음 실행 — 에서 보인다. 시험은 등록마다 새 AssetEnv로 그 실행을 흉내 낸다.
 namespace {
 
-bool DeriveTunableKey(int32 level, ContentHash& out) noexcept {
+// unavailable이 있으면 게임이 모르는 타입 목록으로 건다.
+bool DeriveTunableKey(int32 level, ContentHash& out,
+                      const CookUnavailableType* unavailable = nullptr) noexcept {
     world_fixture::TunableActor::SetTunedLevel(level);
     AssetEnv env;
     if (!env.Ready() || !RegisterWorldTypes(env.modules) ||
@@ -558,6 +562,10 @@ bool DeriveTunableKey(int32 level, ContentHash& out) noexcept {
     LevelCookProcessor processor(env.allocator);
     DefaultCookProcessor fallback;
     CookProcessorTable table(env.allocator, env.types, fallback);
+    if (unavailable != nullptr) {
+        table.SetUnavailableTypes(Span<const CookUnavailableType>(unavailable, 1));
+    }
+
     if (!RegisterLevelCookProcessor(&processor, table)) {
         return false;
     }
@@ -585,6 +593,25 @@ TEST(LevelCook_DerivedKeyReactsToDefaults) {
     world_fixture::TunableActor::SetTunedLevel(0);
     CHECK(tuned != original);
     CHECK(restored == original);
+}
+
+// 게임이 모르는 타입이 본문에 있으면 유도 키가 바뀐다(플러그인을 켜고 게시한 결과를 끈 뒤에 다시
+// 쓰지 않는다 — Docs/Design/BuildTargets 3.15절 BD66). 본문에 없는 타입이면 그대로다.
+TEST(LevelCook_DerivedKeyFollowsUnavailableTypes) {
+    SystemAllocator allocator;
+    CookUnavailableType row{.type = GeneratedType<world_fixture::TunableActor>::Id(),
+                            .typeName = String(allocator),
+                            .plugin = String(allocator),
+                            .module = String(allocator)};
+    ContentHash original{};
+    ContentHash blocked{};
+    ContentHash unrelated{};
+    REQUIRE(DeriveTunableKey(0, original));
+    REQUIRE(DeriveTunableKey(0, blocked, &row));
+    row.type = GeneratedType<SaveActor>::Id();
+    REQUIRE(DeriveTunableKey(0, unrelated, &row));
+    CHECK(blocked != original);
+    CHECK(unrelated == original);
 }
 
 namespace {

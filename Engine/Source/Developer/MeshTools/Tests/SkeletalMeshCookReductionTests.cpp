@@ -4,6 +4,7 @@
 #include "MeshCookNuggetScene.h"
 #include "SkeletalMeshBakeScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <MeshTools/MeshSectionEditing.h>
 

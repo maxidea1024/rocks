@@ -1,8 +1,13 @@
 #include <UnrealExchange/ExchangeCommand.h>
 
+#include <AssetDatabase/AssetImporter.h>
+#include <AssetDatabase/DisabledPluginImporters.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
+#include <Projects/ProjectPluginSet.h>
 #include <UnrealExchange/ExchangeIndexLookup.h>
+#include <UnrealExchange/UnrealStaticMeshImporter.h>
 
 #include "ExchangeResultSummary.h"
 #include "ExchangeRigUsers.h"
@@ -328,6 +333,27 @@ Result<int32> StageFailure(CommandletOutput& output, Allocator& allocator,
                                  "{}: {}: {}", ErrorCodeName(error), target, stage);
 }
 
+// 이 명령이 쓰는 임포터가 세션에 있는지 본다(Docs/Design/BuildTargets 3.15절 BD69). 없으면 이미
+// 있는 에셋을 다시 가져오지 못하고 건너뛰므로 시작하지 않는다. 임포터는 한 묶음으로 등록되므로
+// 하나만 본다. 거짓이면 까닭을 썼고 failure에 종료 코드(쓰기 실패는 그 오류)를 두었다.
+bool CheckImporters(CommandletOutput& output, Allocator& allocator, const EditSession& session,
+                    Result<int32>& failure) noexcept {
+    if (session.importers.FindByName(UnrealStaticMeshImporterName) != nullptr) {
+        return true;
+    }
+
+    const ProjectPluginSet* plugins = session.plugins.Plugins();
+    const auto disabled = session.disabledImporters.FindByName(UnrealStaticMeshImporterName);
+    failure = disabled.HasValue() && plugins != nullptr
+                  ? commandlet_host::Fail(output, allocator, AssetImportUnrealName, FailureExitCode,
+                                          "PluginDisabled: the {} plugin is turned off in {}",
+                                          disabled->pluginTitle, plugins->ProjectFile())
+                  : commandlet_host::Fail(output, allocator, AssetImportUnrealName, FailureExitCode,
+                                          "NotReady: the UnrealExchange importers are not "
+                                          "available; see the log");
+    return false;
+}
+
 } // namespace
 
 Result<int32> RunAssetImportUnrealCommand(void* context, Span<const StringView> args,
@@ -354,7 +380,8 @@ Result<int32> RunAssetImportUnrealCommand(void* context, Span<const StringView> 
     Result<int32> failure = Result<int32>::Success(FailureExitCode);
     if (!commandlet_host::OpenSession(output, allocator, AssetImportUnrealName, parsed.project,
                                       command.assets->engineDirectory, parsed.wait, !parsed.dryRun,
-                                      session, failure)) {
+                                      session, failure) ||
+        !CheckImporters(output, allocator, session, failure)) {
         return failure;
     }
 

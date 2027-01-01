@@ -1,0 +1,20 @@
+const Low: int = -5;
+
+struct Gear {
+    @net(MaxCount: 16) var Label: string = "";
+    var Weight: int = 0;
+    @net(Min: 0, Max: 1, Precision: 0.5) var Fill: float32 = 0.0;
+}
+
+class Netted : WorldService {
+    @net var Plain: int = 0;
+    var Local: int = 0;
+    @net(OwnerOnly, Predicted) var Charge: float = 0.0;
+    @net(SkipOwner, Group: "Team") var Marked: bool = false;
+    @net(Min: Low, Max: 10) var Small: int8 = 0;
+    @net(Min: 1, Max: 9) var Count: uint64? = null;
+    @net(MaxCount: 4, MaxElementBytes: 24) var Names: Map<int, string> = [];
+    @net(InitialOnly, Precision: 0.1) var Spot: vec3 = vec3(0.0, 0.0, 0.0);
+    @net(MaxCount: 32) var Note: string? = null;
+    @net var Held: Gear = Gear();
+}

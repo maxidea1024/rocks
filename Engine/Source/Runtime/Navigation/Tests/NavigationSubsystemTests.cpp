@@ -6,6 +6,7 @@
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
@@ -343,11 +344,11 @@ bool Contains(StringView text, const char* needle) noexcept {
     return false;
 }
 
-// 이름 pool 불일치 Warning 수다.
+// 이름 pool이 달라 이름을 옮긴 로그 수다.
 class AreaLogCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Warning && Contains(event.message, "different name pool")) {
+        if (Contains(event.message, "different name pool")) {
             ++mismatches;
         }
 
@@ -730,6 +731,71 @@ TEST(NavSubsystem_SelectNavAgentRules) {
     const NavAgentSelection fallback = SelectNavAgent(view, unknown, false);
     CHECK(fallback.index == 1u);
     CHECK(fallback.unknownName);
+}
+
+// 맵이 끈 agent는 후보가 아니다(12.3절).
+TEST(NavSubsystem_SelectNavAgentSkipsDisabledAgents) {
+    AgentNames names;
+    REQUIRE(names.ready);
+    const NavAgentConfig agents[] = {Agent(names.small, 20.0f, 100.0f),
+                                     Agent(names.other, 60.0f, 150.0f),
+                                     Agent(names.large, 120.0f, 200.0f)};
+    const Span<const NavAgentConfig> view(agents);
+    NavAgentProperties named = Sized(10.0f, 90.0f);
+    named.preferredAgent = names.small;
+    constexpr uint32 onlyLarge = 0b100;
+    constexpr uint32 withoutSmall = 0b110;
+    constexpr usize large = 2;
+
+    // 켜진 agent가 없으면 고르지 못한다.
+    const NavAgentSelection nothing = SelectNavAgent(view, named, false, 0);
+    CHECK(nothing.none);
+    CHECK(nothing.index == 0u);
+    CHECK(SelectNavAgent({}, named, false).none);
+
+    // 하나만 켜졌으면 무엇을 물어도 그것이고 표지가 없다.
+    const NavAgentSelection lone = SelectNavAgent(view, named, false, onlyLarge);
+    CHECK(lone.index == large);
+    CHECK(!lone.none);
+    CHECK(!lone.unknownName);
+    CHECK(!lone.unknownSize);
+
+    // 꺼진 agent의 이름은 모르는 이름이고, 켜진 것 가운데 크기로 고른다.
+    const NavAgentSelection disabledName = SelectNavAgent(view, named, false, withoutSmall);
+    CHECK(disabledName.index == 1u);
+    CHECK(disabledName.unknownName);
+    named.preferredAgent = names.large;
+    CHECK(SelectNavAgent(view, named, false, withoutSmall).index == large);
+
+    // 기본 agent는 크기도 이름도 모르는 질의에만 답한다.
+    const NavAgentSelection unsized =
+        SelectNavAgent(view, NavAgentProperties{}, false, withoutSmall, large);
+    CHECK(unsized.index == large);
+    CHECK(!unsized.unknownSize);
+    CHECK(SelectNavAgent(view, Sized(10.0f, 90.0f), false, withoutSmall, large).index == 1u);
+    NavAgentProperties unknown;
+    unknown.preferredAgent = names.small;
+    const NavAgentSelection unknownPair = SelectNavAgent(view, unknown, false, withoutSmall, large);
+    CHECK(unknownPair.index == 1u);
+    CHECK(unknownPair.unknownName);
+    CHECK(unknownPair.unknownSize);
+
+    // 꺼진 기본 agent는 없는 것과 같다.
+    const NavAgentSelection disabledDefault =
+        SelectNavAgent(view, NavAgentProperties{}, false, withoutSmall, 0);
+    CHECK(disabledDefault.index == 1u);
+    CHECK(disabledDefault.unknownSize);
+
+    // 비유한 크기는 켜진 첫 agent로 간다.
+    const float notANumber = platform::PlatformMath::QuietNaN<float>();
+    CHECK(SelectNavAgent(view, Sized(notANumber, notANumber), false, withoutSmall).index == 1u);
+
+    // 모두 켠 마스크는 마스크를 주지 않은 것과 같다.
+    for (const float radius : {-1.0f, 10.0f, 60.0f, 90.0f, 500.0f}) {
+        const NavAgentProperties sized = Sized(radius, radius);
+        CHECK(SelectNavAgent(view, sized, false, 0b111).index ==
+              SelectNavAgent(view, sized, false).index);
+    }
 }
 
 TEST(NavSubsystem_SettingsValidate) {
@@ -1197,8 +1263,8 @@ TEST(NavSubsystem_SettingsAreasReachFilters) {
     CHECK(blocked.partial);
 }
 
-TEST(NavSubsystem_NamePoolMismatchWarns) {
-    // 설정 문맥과 World registry의 이름 pool이 다르면 Warning 한 번이다.
+TEST(NavSubsystem_MovesAreaNamesToTheWorldPool) {
+    // 설정 문맥과 World registry의 이름 pool이 다르면 이름을 World pool로 옮긴다.
     AreaLogCounter counter;
     SystemAllocator logAllocator;
     LogSystemConfig logConfig;
@@ -1231,6 +1297,25 @@ TEST(NavSubsystem_NamePoolMismatchWarns) {
     auto settingsRoad = fixture.settings.names.TryIntern("Road");
     REQUIRE(settingsRoad);
     CHECK(navigation->Areas().Find(settingsRoad.Value()) < 0);
+}
+
+TEST(NavSubsystem_PicksAgentsByWorldNames) {
+    // 설정 문맥의 이름 pool이 달라도 게임이 World pool로 만든 이름이 agent를 고른다.
+    AgentNames names;
+    REQUIRE(names.ready);
+    SubsystemFixture fixture{StringView(TwoAgentsLayer), WorldKind::Game, &names.pool};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    REQUIRE(fixture.world->Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+    NavAgentProperties named = Sized(10.0f, 90.0f);
+    named.preferredAgent = names.large;
+    const NavAgentSelection selected = navigation->FindAgent(named);
+    CHECK(selected.index == 1u);
+    CHECK(!selected.unknownName);
+    CHECK(navigation->AgentNameFor(named) == names.large);
 }
 
 TEST(NavSubsystem_ObstacleAreaReachesNavMesh) {

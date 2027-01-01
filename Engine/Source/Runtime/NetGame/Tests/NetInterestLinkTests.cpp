@@ -240,6 +240,20 @@ TEST(NetInterestLink_CompanionsNeitherWidenNorCarry) {
     link.Settle();
     CHECK((interest.RootOf(indexOf(1)) == indexOf(0) && interest.ReachOf(indexOf(0)) == reach));
 
+    // 딸린 것이 움직여도 묶음의 거리를 다시 재지 않는다. 스스로 복제하는 것이 움직이면 잰다.
+    const ObjectHandle rider = AddSpatial(link, 0.0);
+    AttachActor(link.Server(), rider, RootOf(link.Server(), link.There(0)));
+    link.Settle();
+    const NetInterestSource& source = link.server.replication->InterestSource();
+    const uint64 read = source.MembersRead();
+    MoveActor(link.Server(), link.There(1), Vec3d(30.0, 0.0, 0.0));
+    link.Settle();
+    CHECK(source.MembersRead() == read + 1); // 자기 자리만 읽는다
+    CHECK(interest.PlaceOf(indexOf(1)) == LocationOf(link.Server(), link.There(1)));
+    MoveActor(link.Server(), rider, Vec3d(40.0, 0.0, 0.0));
+    link.Settle();
+    CHECK((source.MembersRead() == read + 2 && link.Matches(rider)));
+
     const ObjectHandle bird = AddSpatial(link, 0.0);
     AttachActor(link.Server(), bird, RootOf(link.Server(), link.There(1)));
     link.Settle();

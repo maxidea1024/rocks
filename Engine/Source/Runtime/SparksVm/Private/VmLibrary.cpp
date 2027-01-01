@@ -120,9 +120,10 @@ private:
             return false;
         }
 
-        // 묶음 타입: A<…> S<…> M<…,…> R<…> ?<…>.
+        // 묶음 타입: A<…> S<…> N<…> M<…,…> R<…> ?<…>.
         const char head = at_ < text_.ByteCount() ? text_.Data()[at_] : '\0';
-        if ((head == 'A' || head == 'S' || head == 'M' || head == 'R' || head == '?') &&
+        if ((head == 'A' || head == 'S' || head == 'N' || head == 'M' || head == 'R' ||
+             head == '?') &&
             at_ + 1 < text_.ByteCount() && text_.Data()[at_ + 1] == '<') {
             at_ += 2;
             uint32 first = 0;
@@ -151,6 +152,11 @@ private:
                 break;
             case 'S':
                 node.code = VmTypeCode::Set;
+                node.bank = VmBufBankCode;
+                node.slots = 1;
+                break;
+            case 'N':
+                node.code = VmTypeCode::NetArray;
                 node.bank = VmBufBankCode;
                 node.slots = 1;
                 break;
@@ -299,8 +305,8 @@ bool VmMatchPattern(StringView pattern, StringView descriptor) noexcept {
     }
 
     // 자리표시(대문자 I F N V O T U)는 서술자의 타입 하나를 받고, 같은 글자는 같은 글자열이어야
-    // 한다. 그 밖의 글자는 그대로 같아야 한다(`A<`·`M<`·`R<`·`S<`의 대문자는 뒤가 `<`라 자리표시가
-    // 아니다).
+    // 한다. 그 밖의 글자는 그대로 같아야 한다(`A<`·`M<`·`N<`·`R<`·`S<`의 대문자는 뒤가 `<`라
+    // 자리표시가 아니다).
     constexpr StringView Placeholders = "IFNVOTU";
     StringView bound[sizeof("IFNVOTU") - 1] = {};
     usize at = 0;
@@ -374,9 +380,13 @@ VmLibraryFunction VmLibrary::Find(StringView name, StringView descriptor) noexce
 
 bool VmLanguageMutates(StringView name) noexcept {
     constexpr StringView Names[] = {
-        "Array.Add",    "Array.Insert", "Array.RemoveAt", "Array.Clear",  "Array.Reverse",
-        "Array.Remove", "Array.Sort",   "Map.Remove",     "Map.Clear",    "Set.Add",
-        "Set.Remove",   "Set.Clear",    "TagSet.Add",     "TagSet.Remove"};
+        "Array.Add",       "Array.Insert",      "Array.RemoveAt",   "Array.Clear",
+        "Array.Reverse",   "Array.Remove",      "Array.Sort",       "Array.Compact",
+        "Map.Remove",      "Map.Clear",         "Set.Add",          "Set.Remove",
+        "Set.Clear",       "TagSet.Add",        "TagSet.Remove",    "NetArray.Add",
+        "NetArray.Clear",  "NetArray.RemoveAt", "NetArray.Remove",  "NetArray.Compact",
+        "NetList.Add",     "NetList.Clear",     "NetList.RemoveAt", "NetList.Remove",
+        "NetList.Compact", "NetList.Insert"};
     for (const StringView entry : Names) {
         if (entry == name) {
             return true;
@@ -451,7 +461,18 @@ void VmLibrary::Put(VmLibraryContext& context, uint32 at, VmBuffer* value) noexc
 
 VmFaultKind VmLibrary::Reserve(VmLibraryContext& context, VmBuffer*& slot, uint64 needed,
                                uint32 marker) noexcept {
-    return context.execution->Reserve(slot, needed, marker, context.budget, context.error);
+    VmBuffer* written[VmMaxOperands] = {};
+    const VmSignature& signature = *context.signature;
+    for (uint32 index = 1; index < signature.operandCount; ++index) {
+        const VmTypeNode& operand = context.Operand(index);
+        written[index] =
+            operand.bank == static_cast<uint8>(BytecodeBank::Buf) ? context.Buffer(index) : nullptr;
+    }
+
+    VmExecution::WriteInputs inputs;
+    inputs.buffers = Span<VmBuffer* const>(written, signature.operandCount);
+    inputs.window = true;
+    return context.execution->Reserve(slot, needed, marker, context.budget, inputs, context.error);
 }
 
 void VmLibrary::FreeShell(VmLibraryContext& context, VmBuffer* buffer) noexcept {
@@ -502,6 +523,12 @@ void VmLibrary::Log(VmLibraryContext& context, VmLogLevel level, StringView mess
     }
 }
 
+bool VmLibrary::FromNetwork(const VmLibraryContext& context) noexcept {
+    const VmExecution& execution = *context.execution;
+    VmHost* host = execution.link_ != nullptr ? execution.link_->Host() : nullptr;
+    return host != nullptr && host->IsRpcFromNetwork();
+}
+
 VmLogSite VmLibrary::LogSite(const VmLibraryContext& context) noexcept {
     // `CALLL`의 위치다(lg-D2 — NoteIgnored와 같은 출처). frame이 없거나 위치 표 밖이면 기본값.
     const VmExecution& execution = *context.execution;
@@ -527,7 +554,7 @@ VmLogSite VmLibrary::LogSite(const VmLibraryContext& context) noexcept {
 }
 
 bool VmLibrary::Capturable(StringView name) noexcept {
-    if (name.StartsWith("Random.") || name.StartsWith("Log.")) {
+    if (name.StartsWith("Random.") || name.StartsWith("Log.") || name == "FromNetwork") {
         return false;
     }
 

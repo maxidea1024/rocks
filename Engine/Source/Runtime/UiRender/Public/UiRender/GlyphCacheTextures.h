@@ -9,9 +9,9 @@
 // Alpha → R8(Mask), Color → BGRA8 sRGB(Image), 거리장 → RGBA8(Image — 거리장 셰이더는 엔진 셰이더
 // SLU).
 //
-// 갱신: cache가 바뀐 텍스처를 알려 주면(TakeDirtyRegion) 그 텍스처 전체를 올린다(영역 갱신은
-// Graphics 업로드 ring GX8 뒤 — 9.1절 UW2). 게임 lane에서 그 프레임의 모든 기록 뒤, DrawWindows
-// 전에 부른다(18.4절 — lane은 자원 작업을 게시 순서대로 처리하므로 그 프레임보다 먼저 올라간다).
+// 갱신: cache가 알려 준 바뀐 사각형(TakeDirtyRegion)만 올린다(49.7절). 게임 lane에서 그 프레임의
+// 모든 기록 뒤, DrawWindows 전에 부른다(18.4절 — lane은 자원 작업을 게시 순서대로 처리하므로 그
+// 프레임보다 먼저 올라간다).
 //
 // 사용 예(게임 lane):
 //   GlyphCacheTextures textures(allocator, renderer);
@@ -31,8 +31,9 @@ public:
     GlyphCacheTextures(const GlyphCacheTextures&) = delete;
     GlyphCacheTextures& operator=(const GlyphCacheTextures&) = delete;
 
-    // cache의 텍스처를 렌더러와 맞춘다: 새 텍스처는 만들고, 바뀐 텍스처는 다시 올린다. 생성·업로드
-    // 실패는 그 오류다(이미 맞춘 텍스처는 남는다).
+    // cache의 텍스처를 렌더러와 맞춘다: 새 텍스처는 만들고, 바뀐 텍스처는 바뀐 사각형을 올린다.
+    // 생성·업로드 실패는 그 오류다(이미 맞춘 텍스처는 남고, 올리지 못한 사각형은 다음 호출이 다시
+    // 올린다).
     Result<void> Upload(text::GlyphCache& cache) noexcept;
 
     // 모든 텍스처를 놓는다(cache가 flush된 뒤 — GlyphCache::AdvanceFrame이 true).

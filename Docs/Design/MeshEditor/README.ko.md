@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-30, 개정 125. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-31, 개정 130. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **구현 중(개정 125)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4(정적 메시의 축소·LOD 수·Polyte 설정)는 구현 중이다. MX4(Details Clothing 콤보와 범주, Clothing 탭, 에셋 창의 떠 있는 탭)는 구현했다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
+상태: **구현 중(개정 130)**. 결정은 모두 권장안이다. MX1·MX3·MX2a·MXR7·MXR8(Strata 29장 ST6d5 — push ee552f912) 끝, MX2b1–MX2b4(Details — 슬롯·LOD 섹션 행·LOD Picker·LOD 설정 행·텍스처 메뉴)와 MXR12(플랫폼별 값 칸), MX2c1–MX2c3(LOD Settings·Apply Changes·닫기 물음·Remove LOD, MXR13·MXR14), MX2d1·MX2d2(에디터 메시 임포터 등록·원본 미리 보기, 제자리 재임포트), MX2d3–MX2d5(툴바 재임포트, LOD 임포트, 스킨 메시의 형상만·스킨 가중치만 재임포트)는 구현했다. MX2c4(정적 메시의 축소·LOD 수·Polyte 설정)는 구현 중이다. MX4(Details Clothing 콤보와 범주, Clothing 탭, 에셋 창의 떠 있는 탭)는 구현했다. MX5a(스킨 메시 미리보기, 두 창의 LOD 메뉴, 정적 메시 고정 LOD MXR17)와 MX5d(Preview Scene Settings 탭)는 구현했다. MX5r(렌더러 섹션)와 MX5b(섹션 고르기·강조·F)는 구현했고 렌더 묶음 575 push 뒤 빌드한다. MX6a(칠하기 순수 함수)는 구현했다.
 
 ## 장
 
@@ -28,9 +28,10 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | [14-MX6ClothPaint](14-MX6ClothPaint.ko.md) | MX6 세부(MX6a–MX6d 구현): 단계 MX6a–MX6d, 칠하기 순수 함수의 식과 UE와 다른 점, 마스크 값 쓰기, 칠하기 토글과 설정 화면, 시험 |
 | [15-MX7ClothPreview](15-MX7ClothPreview.ko.md) | MX7 세부(MX7a–MX7d 구현): 단계 MX7a–MX7d, 마스크 옮기기(Remap Parameters·Rebuild Asset Parameter Masks), 정점 색과 Copy From Vertex Color, Add Clothing과 정점 예산 |
 | [16-MX8StaticMesh](16-MX8StaticMesh.ko.md) | MX8 세부(MX8a–MX8g 구현, MX8h 대기): 단계 MX8a–MX8h, 충돌 맞추기·고치기 함수, convex로 나누기, Collision 메뉴와 탭, Socket Manager, viewport 그리기, gizmo, UV 채널 지우기 |
-| [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a–MX9h 구현, MX9i 대기): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo, 본 자세 미리보기 |
+| [17-MX9SkeletalMesh](17-MX9SkeletalMesh.ko.md) | MX9 세부(MX9a–MX9h 구현, MX9i는 20장): 단계 MX9a–MX9i, 스켈레톤 모델과 고르기 상태, Skeleton 탭, 본과 소켓 그리기, 소켓 편집과 gizmo, 본 자세 미리보기 |
 | [18-MX2c4Reduction](18-MX2c4Reduction.ko.md) | MX2c4 세부: 정적 메시의 축소 묶음과 LOD 수, 줄인 LOD의 섹션 정보, LOD 머리의 삼각형·정점 수, Polyte 설정 모으기와 viewport 통계, 단계 MX2c4a–MX2c4c |
 | [19-MX10SkeletalReduction](19-MX10SkeletalReduction.ko.md) | MX10 세부: 스킨 메시의 축소 묶음, LOD 수, LOD 단추(Remove this LOD, Remove Geometry), 섹션 묶음이 바뀔 때의 규칙, Skeleton 탭의 LOD Bone Reduction, 단계 MX10a–MX10c |
+| [20-MX9iRelatedAssets](20-MX9iRelatedAssets.ko.md) | MX9i 세부(MX9i1·MX9i2 구현): 같은 스켈레톤을 쓰는 에셋으로 가는 툴바 오른쪽 단추 줄, 관련 에셋 찾기와 최근 기록, 창 틀의 오른쪽 툴바 칸(MXR20) |
 
 ## 요약
 
@@ -52,6 +53,10 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 130 | 2026-12-31 | 창 툴바의 오른쪽 칸(`toolBarEnd`)이 툴바와 같은 바탕을 그린다(20.5절 1). self-test 캡처에서 그 자리만 어두웠다. 129는 Showcase의 몫이다 |
+| 128 | 2026-12-31 | MX9i1·MX9i2 구현: 관련 에셋 찾기와 기록, 단추 줄, 스킨 메시 창에 붙임(20.4절 7–9, 20.6절). 빌드와 시험은 다음 묶음에서 한다 |
+| 127 | 2026-12-31 | MX9i 설계(20장): 관련 에셋 줄, 결정 MXD41–MXD44, 요청 MXR20. Toolbox는 모델링 도구가 생길 때까지 기다린다(MX9i4). 126은 Ignis의 몫이다. 설계 리뷰 반영: 창 에셋의 값은 창이 넘김, 연 에셋을 기록에 적음, 기록을 나누는 `SkeletonViewModuleApi`, 셸의 `PhysicsAsset` 종류 |
+| 126 | 2026-12-31 | UV 상자가 라이트맵 채널의 겹친 texel과 여백이 모자란 texel을 칠하고 수를 적는다(16.6절 8, Ignis 14.19.7절 IG7g5c). `MeshDrawInfo`에 라이트맵의 채널과 해상도를 더했다. 자체 시험에 캡처 `StaticMeshViewportLightmapUv.ppm`을 더함 |
 | 125 | 2026-12-30 | self-test의 편집기 창 캡처를 미리보기의 콘텐츠가 다 올라온 뒤에 찍는다(6.9절). 전에는 스킨 메시와 머티리얼 인스턴스의 창이 검게 찍혔다 |
 | 124 | 2026-12-29 | 자체 시험에 펼친 LOD 섹션 줄의 캡처 `StaticMeshLodSections.ppm`을 더함(10장 8). 섹션 줄은 폭에 따라 줄이 바뀌므로 겹침과 잘림을 그림으로 본다 |
 | 123 | 2026-12-29 | 스킨 메시 미리보기의 가까운 평면도 1 cm(16.6절 11), 블렌드 프로필 머리글의 긴 이름을 줄임표로(17.9절 3) |

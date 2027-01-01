@@ -156,6 +156,12 @@ constinit CVar<int32> PolyteSkinnedVar =
               "are drawn as regular skinned meshes (UE r.Nanite.AllowSkinnedMeshes).")
         .Range(0, 1);
 
+constinit CVar<int32> PolyteMaterialOverridesVar =
+    cvar::Var("render.polyte.material_overrides", 1)
+        .Help("Draw Polyte meshes with the Polyte override material of their materials. When it is "
+              "off they use the original materials (UE r.Nanite.MaterialOverrides).")
+        .Range(0, 1);
+
 constinit CVar<int32> PolyteStreamingPoolVar =
     cvar::Var("render.polyte.streaming.pool_mb",
               static_cast<int32>(PolyteSettings{}.streamingPoolMb))
@@ -831,8 +837,9 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::PolyteMaxPixelsPerEdgeVar, cvars::PolyteMinPixelsPerEdgeHardwareVar,
         cvars::PolyteComputeRasterVar, cvars::PolyteMaxNodesVar,
         cvars::PolyteMaxCandidateClustersVar, cvars::PolyteMaxVisibleClustersVar,
-        cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar, cvars::PolyteTessellationVar,
-        cvars::PolyteDicingRateVar, cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
+        cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar,
+        cvars::PolyteMaterialOverridesVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
+        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
         cvars::PipelineHitchThresholdVar, cvars::PipelineReportVar, cvars::PipelinePrewarmVar,
         cvars::PipelinePrewarmThreadsVar, cvars::PipelinePrewarmRetryFailedVar,
         cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
@@ -887,6 +894,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.polyte.enabled = cvars::PolyteEnabledVar.Get() != 0;
     settings.polyte.allowMasked = cvars::PolyteAllowMaskedVar.Get() != 0;
     settings.polyte.allowSkinned = cvars::PolyteSkinnedVar.Get() != 0;
+    settings.polyte.materialOverrides = cvars::PolyteMaterialOverridesVar.Get() != 0;
     settings.polyte.streamingPoolMb = static_cast<uint32>(cvars::PolyteStreamingPoolVar.Get());
     settings.polyte.loadAllPages = cvars::PolyteLoadAllPagesVar.Get() != 0;
     settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();

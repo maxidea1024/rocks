@@ -1,3 +1,4 @@
+#include "AttributeValues.h"
 #include "BcEncoder.h"
 #include "IrBuilder.h"
 #include "LanguageNames.h"
@@ -188,15 +189,15 @@ bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noex
           c_.symbols_[generic].index < c_.schemas_.Size() &&
           c_.schemas_[c_.symbols_[generic].index].schema.Types()[c_.symbols_[generic].item].kind ==
               SchemaTypeKind::Struct));
-    // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
-    // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+    // 목록·Set 필드(`Array<T>`·`Set<T>`와 표준 복제 컨테이너 — Buf 1 slot)는 원소 T의 대상(객체
+    // 클래스· enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+    const CollectionKind collection = checker_.CollectionOf(nonOptional).kind;
     const bool array = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-                       generic != NoSymbol &&
-                       (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
+                       (collection == CollectionKind::List || collection == CollectionKind::Set);
     // Map 필드(`Map<K, V>` — Buf 1 slot)는 키 K의 대상을 targetId에, 값 V의 대상을
     // valueTargetId에 싣는다(형식 11 — 12절 EI2f8d2b1).
     const bool map = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-                     generic != NoSymbol && c_.symbols_[generic].name == "Map";
+                     collection == CollectionKind::Map;
     if (map) {
         if (!FieldTarget(checker_.Argument(nonOptional, 0), field.targetId) ||
             !FieldTarget(checker_.Argument(nonOptional, 1), field.valueTargetId)) {
@@ -429,6 +430,13 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                     return NoBytecodeIndex;
                 }
 
+                // 형식 27(ScriptRuntime 56장 7b-D5): 복제 필드 항목.
+                if ((field.attributes & BytecodeFieldNet) != 0 &&
+                    !AddNetField(memberSymbol, module_, member, BytecodeEditOwner::ClassField,
+                                 static_cast<uint32>(out_.classFields.Size()))) {
+                    return NoBytecodeIndex;
+                }
+
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);
                 if (!out_.classFields.TryPushBack(field)) {
                     Fail(ErrorCode::OutOfMemory);
@@ -584,14 +592,16 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
 
             const uint32 event =
                 names.IsEmpty() ? NoSymbol : c_.NodeSymbol(module_, names[names.Size() - 1]);
+            handler.element = checker_.HandlerElementEvent(module_, tree.Child(body, 2));
             const bool changed =
-                !names.IsEmpty() &&
+                handler.element == BytecodeElementEvent::None && !names.IsEmpty() &&
                 checker_.TokenText(module_, names[names.Size() - 1]) == "Changed" &&
                 !checker_.IsPreludeEventSource(module_, names[0]);
             if (!resolved) {
                 static_cast<void>(out_.handlerPaths.TryResize(handler.firstPath));
                 handler.pathCount = 0;
-            } else if (!changed && event != NoSymbol) {
+            } else if (!changed && handler.element == BytecodeElementEvent::None &&
+                       event != NoSymbol) {
                 handler.eventRef = SymbolRef(BytecodeRefKind::Event, event);
             }
 
@@ -629,7 +639,7 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             out_.cvars[at].classIndex = index;
         }
 
-        if (!AppendEditorButtons(node, index)) {
+        if (!AppendEditorButtons(node, index) || !AppendRpcs(node, index)) {
             return NoBytecodeIndex;
         }
 
@@ -639,6 +649,61 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
     for (usize position = 0;
          position < classes.Size() && checker_.binder_.error_ == ErrorCode::None; ++position) {
         emit(emit, position);
+    }
+
+    return checker_.binder_.error_ == ErrorCode::None;
+}
+
+namespace {
+
+BytecodeEditNumberKind RangeKind(const NumericInfo& numeric) noexcept {
+    return numeric.kind == NumericKind::Signed     ? BytecodeEditNumberKind::Int
+           : numeric.kind == NumericKind::Unsigned ? BytecodeEditNumberKind::UInt
+                                                   : BytecodeEditNumberKind::Float;
+}
+
+// 범위 값의 bit다. 정수는 정확한 값(int64 bit·uint64), 실수는 double bit다(f3b-D3).
+uint64 RangeBits(BytecodeEditNumberKind kind, const ConstantValue& value) noexcept {
+    if (kind != BytecodeEditNumberKind::Float) {
+        return value.negative ? 0 - value.magnitude : value.magnitude;
+    }
+
+    return platform::BitCast<uint64>(BoundOf(value));
+}
+
+} // namespace
+
+bool BytecodeEncoder::AddNetField(uint32 symbol, uint32 module, uint32 declaration,
+                                  BytecodeEditOwner owner, uint32 field) noexcept {
+    const uint32 type = checker_.FieldType(symbol);
+    TypeChecker::NetFieldAttribute attribute;
+    if (!checker_.NetAttributeOf(module, declaration, type, attribute) || !attribute.readable) {
+        return Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+    }
+
+    BytecodeNetField net;
+    net.owner = owner;
+    net.condition = attribute.condition;
+    net.field = field;
+    net.flags = attribute.predicted ? BytecodeNetPredicted : uint8(0);
+    if (attribute.hasRange) {
+        net.flags |= BytecodeNetRange;
+        net.rangeKind = RangeKind(checker_.Numeric(checker_.NonOptional(type)));
+        net.min = RangeBits(net.rangeKind, attribute.minimum);
+        net.max = RangeBits(net.rangeKind, attribute.maximum);
+    }
+
+    net.precision = attribute.precision;
+    net.maxCount = attribute.maxCount;
+    net.maxElementBytes = attribute.maxElementBytes;
+    if (!attribute.group.IsEmpty()) {
+        net.group = AddDecodedString(attribute.group, false);
+    }
+
+    Array<BytecodeNetField>& table =
+        owner == BytecodeEditOwner::ClassField ? out_.netFields : memberNets_;
+    if (auto pushed = table.TryPushBack(net); !pushed) {
+        return Fail(pushed.Error());
     }
 
     return checker_.binder_.error_ == ErrorCode::None;
@@ -664,25 +729,11 @@ bool BytecodeEncoder::AddEditRange(uint32 symbol, uint32 module, uint32 declarat
     BytecodeEditRange range;
     range.owner = owner;
     range.field = field;
-    range.kind = numeric.kind == NumericKind::Signed     ? BytecodeEditNumberKind::Int
-                 : numeric.kind == NumericKind::Unsigned ? BytecodeEditNumberKind::UInt
-                                                         : BytecodeEditNumberKind::Float;
+    range.kind = RangeKind(numeric);
     range.flags = static_cast<uint8>((attribute.hasMin ? BytecodeEditMinSet : 0u) |
                                      (attribute.hasMax ? BytecodeEditMaxSet : 0u));
-    // 정수는 정확한 값(int64 bit·uint64), 실수는 double bit다(f3b-D3).
-    const auto bits = [&](const ConstantValue& value) noexcept -> uint64 {
-        if (range.kind != BytecodeEditNumberKind::Float) {
-            return value.negative ? 0 - value.magnitude : value.magnitude;
-        }
-
-        const double magnitude = static_cast<double>(value.magnitude);
-        const double number = value.kind == ConstantValue::Kind::Integer
-                                  ? (value.negative ? -magnitude : magnitude)
-                                  : value.real;
-        return platform::BitCast<uint64>(number);
-    };
-    range.min = attribute.hasMin ? bits(attribute.min) : 0;
-    range.max = attribute.hasMax ? bits(attribute.max) : 0;
+    range.min = attribute.hasMin ? RangeBits(range.kind, attribute.min) : 0;
+    range.max = attribute.hasMax ? RangeBits(range.kind, attribute.max) : 0;
     Array<BytecodeEditRange>& table =
         owner == BytecodeEditOwner::ClassField ? out_.editRanges : memberRanges_;
     if (auto pushed = table.TryPushBack(range); !pushed) {
@@ -720,6 +771,108 @@ bool BytecodeEncoder::AppendEditorButtons(uint32 node, uint32 index) noexcept {
     return true;
 }
 
+bool BytecodeEncoder::AppendRpcs(uint32 node, uint32 index) noexcept {
+    const SyntaxTree& tree = c_.trees_[module_];
+    const uint32 members = tree.Child(node, 4);
+    const usize first = out_.rpcs.Size();
+    for (const uint32 member : members == NoNode ? Span<const uint32>() : tree.Children(members)) {
+        if (tree.Node(member).kind != SyntaxKind::Function) {
+            continue;
+        }
+
+        const uint32 method = c_.NodeSymbol(module_, tree.Child(member, 2));
+        if (method == NoSymbol || checker_.RpcTarget(method).IsEmpty()) {
+            continue;
+        }
+
+        const uint32* body = functionIndex_.Find(uint64(method));
+        if (body == nullptr) {
+            return Fail(ErrorCode::InvalidArgument); // 검사를 통과한 메서드다(계약 위반)
+        }
+
+        if (!AddRpc(method, *body, index, first)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool BytecodeEncoder::AddRpc(uint32 method, uint32 body, uint32 index, usize first) noexcept {
+    TypeChecker::RpcFunctionAttribute attribute;
+    const Symbol entry = c_.symbols_[method];
+    if (!checker_.RpcAttributeOf(method, attribute) || !attribute.readable ||
+        entry.signature == NoSignature) {
+        return Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+    }
+
+    BytecodeRpc rpc;
+    rpc.classIndex = index;
+    rpc.function = body;
+    rpc.target = attribute.target;
+    rpc.flags =
+        static_cast<uint8>((attribute.reliable ? BytecodeRpcReliable : 0u) |
+                           (attribute.skipOwner ? BytecodeRpcSkipOwner : 0u) |
+                           ((entry.flags & SymbolFlags::Override) != 0 ? BytecodeRpcOverride : 0u));
+    rpc.rateLimit = attribute.rateLimit;
+    rpc.burst = attribute.burst;
+    if (!attribute.validator.IsEmpty()) {
+        rpc.validator = AddString(attribute.validator);
+    }
+
+    const Signature signature = c_.signatures_[entry.signature];
+    uint32 refs = 0;
+    for (uint32 at = 0; at < signature.parameterCount; ++at) {
+        const uint32 type = c_.signatureParameters_[signature.firstParameter + at];
+        const IrLayout layout = IrBuilder::Layout(checker_, type);
+        if (layout.bank != IrBank::Ref) {
+            continue;
+        }
+
+        constexpr uint32 WordBits = 64;
+        for (uint32 slot = 0; slot < layout.slots && refs < BytecodeFrameSlots; ++slot, ++refs) {
+            rpc.requiredRefs[refs / WordBits] |=
+                checker_.IsOptional(type) ? 0 : uint64(1) << (refs % WordBits);
+        }
+    }
+
+    rpc.signature = RpcSignature(method);
+    if (auto pushed = out_.rpcs.TryPushBack(rpc); !pushed) {
+        return Fail(pushed.Error());
+    }
+
+    // 함수 번호 순이다(verifier — 이 클래스의 항목 안에서만 옮긴다).
+    for (usize at = out_.rpcs.Size() - 1; at > first && out_.rpcs[at - 1].function > body; --at) {
+        out_.rpcs[at] = out_.rpcs[at - 1];
+        out_.rpcs[at - 1] = rpc;
+    }
+
+    return checker_.binder_.error_ == ErrorCode::None;
+}
+
+uint32 BytecodeEncoder::RpcSignature(uint32 method) noexcept {
+    const uint32 stored = c_.symbols_[method].signature;
+    if (stored == NoSignature) {
+        Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+        return NoBytecodeIndex;
+    }
+
+    StringBuilder<128> shape(checker_.allocator_);
+    const Signature signature = c_.signatures_[stored];
+    for (uint32 at = 0; at < signature.parameterCount; ++at) {
+        shape.Append(at == 0 ? "" : ", ");
+        Array<uint32> open(checker_.allocator_);
+        AppendFieldShape(shape, c_.signatureParameters_[signature.firstParameter + at], open);
+    }
+
+    if (shape.HasFailed()) {
+        Fail(shape.Status().Error());
+        return NoBytecodeIndex;
+    }
+
+    return AddString(shape.View());
+}
+
 bool BytecodeEncoder::AppendMemberRanges() noexcept {
     if (checker_.binder_.error_ != ErrorCode::None) {
         return false;
@@ -732,12 +885,20 @@ bool BytecodeEncoder::AppendMemberRanges() noexcept {
         }
     }
 
+    for (const BytecodeNetField& net : memberNets_) {
+        if (auto pushed = out_.netFields.TryPushBack(net); !pushed) {
+            Fail(pushed.Error());
+            return false;
+        }
+    }
+
     memberRanges_.Clear();
+    memberNets_.Clear();
     return true;
 }
 
 bool BytecodeEncoder::MemberRangesFlushed() noexcept {
-    if (!memberRanges_.IsEmpty()) {
+    if (!memberRanges_.IsEmpty() || !memberNets_.IsEmpty()) {
         Fail(ErrorCode::InvalidArgument); // AppendMemberRanges 뒤에 붙은 범위다(계약 위반)
         return false;
     }

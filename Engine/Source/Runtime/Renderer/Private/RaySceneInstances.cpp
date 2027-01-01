@@ -50,8 +50,7 @@ uint32 SectionFlagsOf(const RenderScene& scene, const RenderMaterialTable& mater
 bool EvaluatesRayWorldOffset(const RenderScene& scene, uint32 row,
                              Span<const RaySceneViewDesc> views,
                              const RaySceneSettings& settings) noexcept {
-    if (!scene.FirstLodWorldOffsetActive(row) ||
-        settings.worldOffset != RayWorldOffsetMode::Evaluate) {
+    if (!scene.RayWorldOffsetActive(row) || settings.worldOffset != RayWorldOffsetMode::Evaluate) {
         return false;
     }
 
@@ -126,8 +125,7 @@ RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
         return RaySurfaceKind::None;
     }
 
-    if (scene.FirstLodWorldOffsetActive(row) &&
-        settings.worldOffset == RayWorldOffsetMode::Exclude) {
+    if (scene.RayWorldOffsetActive(row) && settings.worldOffset == RayWorldOffsetMode::Exclude) {
         return RaySurfaceKind::None;
     }
 
@@ -171,7 +169,7 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         }
     }
 
-    terrain_.BeginUpdate(scene.Terrains(), views, records_);
+    terrain_.BeginUpdate(scene.Terrains(), views, records_, frame);
     const RaySceneTerrain::Input terrain{scene.Id(),
                                          scene.Terrains(),
                                          scene.TerrainVirtualTextures().Rows(),

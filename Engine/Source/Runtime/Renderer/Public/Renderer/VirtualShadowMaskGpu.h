@@ -25,6 +25,7 @@
 //   inputs.directionalLights = lights; // SelectVirtualShadowMaskLights의 결과
 //   ... // View 상수, GBuffer, 광원 데이터, 파란 잡음, 그리는 크기
 //   auto targets = AddVirtualShadowMaskPasses(graph, cache, shaders, opened, inputs);
+//   ... // FillEmptyVirtualShadowMasks로 만들지 않은 쪽을 채운다
 //   lighting.virtualShadowDirectionalMask = targets.Value().directional;
 //   lighting.virtualShadowLocalMask = targets.Value().local;
 namespace rocks::render {
@@ -98,6 +99,18 @@ struct VirtualShadowMaskTargets {
     // 자리는 Renderer/VirtualShadowMaskBits.h의 규칙으로 센다.
     GraphTexture local;
 };
+
+// targets에 null인 마스크를 폭이 1인 빈 텍스처로 채운다. 직접광 셰이더는 폭이 1이면 마스크가 없는
+// 것으로 보고, 그 종류의 광원은 그림자 맵을 한 번 읽는다. 직접광 pass는 null을 받지 않는다. 오류:
+// 그래프 자원 생성 실패(targets는 일부만 채워졌을 수 있다).
+//
+// 사용 예(가상 그림자를 쓰지 않는 화면):
+//   VirtualShadowMaskTargets masks;
+//   if (auto filled = FillEmptyVirtualShadowMasks(graph, masks); !filled) {
+//       return filled;
+//   }
+ROCKS_RENDERER_API Result<void>
+FillEmptyVirtualShadowMasks(RenderGraph& graph, VirtualShadowMaskTargets& targets) noexcept;
 
 // 셰이더를 연다. 오류: 이 장치의 셰이더 집합에 없으면 NotFound, 장치가 받지 않으면
 // Unsupported(out은 그대로다), 그 밖에는 자원 map 오류다.

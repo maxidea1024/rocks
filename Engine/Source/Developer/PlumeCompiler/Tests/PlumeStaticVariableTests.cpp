@@ -162,11 +162,12 @@ PlumeCompiledSystem StaticCompileOne(ScriptEnv& env, SystemEmitterDoc& emitter,
     return system.Compile(env, emitters);
 }
 
-// StaticVariables 구역 byte다(이름 글·타입 이름·값).
+// StaticVariables 구역 byte다(이름 글·타입 이름·값·표지).
 struct StaticSectionEntry {
     StringView name;
     StringView type;
     int32 value = 0;
+    uint32 flags = 0;
 };
 
 void StaticWriteText(ByteWriter& writer, StringView text) noexcept {
@@ -187,6 +188,7 @@ Array<uint8> StaticSection(std::initializer_list<StaticSectionEntry> entries) no
         StaticWriteText(writer, entry.name);
         StaticWriteText(writer, entry.type);
         writer.WriteU32LE(static_cast<uint32>(entry.value));
+        writer.WriteU32LE(entry.flags);
     }
 
     Need(static_cast<bool>(writer.Status()), "static section write failed");
@@ -407,6 +409,15 @@ TEST(PlumeCompiler_StaticWritesSpawnUpdateDiffer) {
         const bool differ = updateValue != StaticQualitySpawn;
         CHECK(SystemCount(compiled, PlumeCompileMessageCode::StaticVariableScriptsDiffer) ==
               (differ ? 1u : 0u));
+        // 합친 기록의 표지가 메시지와 같고 형식을 왕복한다(10.19.4.3절).
+        REQUIRE(compiled.staticVariables.Size() == 1);
+        CHECK(compiled.staticVariables[0].scriptsDiffer == differ);
+        Array<uint8> bytes(TestAllocator());
+        REQUIRE(static_cast<bool>(WritePlumeCompiledSystemData(compiled, bytes)));
+        PlumeCompiledSystemData read;
+        REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), read)));
+        REQUIRE(read.staticVariables.Size() == 1);
+        CHECK(read.staticVariables[0].scriptsDiffer == differ);
         if (differ) {
             CHECK(SystemOnly(compiled, PlumeCompileMessageCode::StaticVariableScriptsDiffer,
                              "System.Quality"));
@@ -479,15 +490,20 @@ TEST(PlumeCompiler_StaticVariablesReaderChecks) {
                               "a static bool value is not 0 or 1"));
     CHECK(StaticReaderRejects(valid, StaticSection({{"System.Speed", "float", StaticModeValue}}),
                               "a static variable type is not a single int32 value"));
+    CHECK(StaticReaderRejects(valid, StaticSection({{"System.A", "int", StaticModeValue, 2u}}),
+                              "a static variable has unknown flags"));
 
     const Array<uint8> good = StaticSection(
-        {{"System.a", "int", StaticAlphaValue}, {"System.B", "bool", StaticBoolRecordedTrue}});
+        {{"System.a", "int", StaticAlphaValue}, {"System.B", "bool", StaticBoolRecordedTrue, 1u}});
     const Array<uint8> rebuilt = StaticRebuild(valid, good);
     PlumeCompiledSystemData data;
     REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(rebuilt.View(), data)));
     CHECK(StaticMergedAre(data.staticVariables.View(),
                           {{"System.a", "int", true, StaticAlphaValue},
                            {"System.B", "bool", true, StaticBoolRecordedTrue}}));
+    REQUIRE(data.staticVariables.Size() == 2);
+    CHECK(!data.staticVariables[0].scriptsDiffer);
+    CHECK(data.staticVariables[1].scriptsDiffer);
 }
 
 } // namespace rocks::plume_compiler_test

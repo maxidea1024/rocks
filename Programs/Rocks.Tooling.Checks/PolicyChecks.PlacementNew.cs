@@ -43,7 +43,7 @@ public static partial class PolicyChecks
         {
             string relative = Relative(root, path);
             bool newAllowed = IsTestSource(relative) || allowances.ContainsKey(relative);
-            foreach (IncludeLine include in IncludeLines(File.ReadAllText(path, StrictUtf8)))
+            foreach (IncludeLine include in IncludeLines(PolicySources.ReadText(path)))
             {
                 if (include.Kind == IncludeKind.NonLiteral)
                 {

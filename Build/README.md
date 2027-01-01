@@ -19,7 +19,7 @@ dotnet msbuild Rocks.proj /t:Test /p:Configuration=Development /p:RocksTarget=Fo
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Asan /p:RocksTarget=Foundation
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=FoundationModular   # Modular(모듈마다 공유 라이브러리) 시험, native 시험과 크래시·Launch 하니스
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=EngineModular       # Engine 층 Modular 시험(엔진 플러그인 시험 제외)
-dotnet msbuild Rocks.proj /t:Build /p:Configuration=Release /p:RocksTarget=Engine
+dotnet msbuild Rocks.proj /t:Build /p:Configuration=Release /p:RocksTarget=Engine       # 설치 SDK에 담는 라이브러리: 엔진 런타임 모듈 전부
 ```
 
 iOS(macOS 호스트):
@@ -155,7 +155,7 @@ dotnet msbuild Rocks.proj /t:Game /p:SdkDirectory=C:/work/rocks-sdk/0.1.0 /p:Gam
 
 SDK 대상 디렉터리는 새 경로여야 한다. SDK의 파일 목록과 내용, 플랫폼·아키텍처·컴파일러 및 SDK ABI·구성이 일치하지 않거나, 게임 `.rocksproject`의 `engineVersion`이 SDK 엔진 버전의 주·부와 다르면 게임 빌드를 중단한다. 게임 소스와 출력은 SDK 밖에 둔다. `Templates/Game/Foundation`은 C# 모듈·타깃 규칙과 생성된 CLASS/PROPERTY를 사용하는 예제다. 현재 SDK 내보내기는 외부 라이브러리와 임의 컴파일·링크 옵션이 있는 모듈을 지원하지 않으며 해당 선언을 오류로 거부한다.
 
-SDK는 타깃에서 도달하는 모듈만 내보낸다. 고정 버전 외부 라이브러리(`Core/Source/ThirdParty`) 모듈은 정적 라이브러리로 들어가며 manifest `licenses`의 모든 라이선스 원문을 `Licenses/<모듈>/<원본 디렉터리 기준 경로>`에 함께 복사한다(예: `Licenses/Zstd/LICENSE`와 사전 생성기의 MIT 고지 `Licenses/Zstd/lib/dictBuilder/divsufsort.h`). 원본 안 경로를 유지하므로 이름이 같은 원문도 겹치지 않는다. BSD 계열(LZ4·zstd)과 MIT(zstd divsufsort)는 바이너리 배포 시 고지 의무가 있으므로 게임 배포 패키지에도 이 고지를 포함한다.
+SDK는 타깃에서 도달하는 모듈과 엔진 플러그인을 내보낸다. 플러그인은 게임의 `.rocksproject`나 타깃 규칙이 켠 것만 링크되고, Game과 Server 변형에는 플러그인의 `Developer` 모듈이 없다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절). 고정 버전 외부 라이브러리(`Core/Source/ThirdParty`) 모듈은 정적 라이브러리로 들어가며 manifest `licenses`의 모든 라이선스 원문을 `Licenses/<모듈>/<원본 디렉터리 기준 경로>`에 함께 복사한다(예: `Licenses/Zstd/LICENSE`와 사전 생성기의 MIT 고지 `Licenses/Zstd/lib/dictBuilder/divsufsort.h`). 원본 안 경로를 유지하므로 이름이 같은 원문도 겹치지 않는다. BSD 계열(LZ4·zstd)과 MIT(zstd divsufsort)는 바이너리 배포 시 고지 의무가 있으므로 게임 배포 패키지에도 이 고지를 포함한다.
 
 ## 외부 라이브러리(C 원본)
 
@@ -174,13 +174,14 @@ DXC·SPIRV-Cross·SPIRV-Tools처럼 Rocks 빌드가 컴파일하지 않는 도�
 
 ```text
 dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap
-dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . [--library <Lib>] [--mirror <dir>] [--offline true] [--store <dir>] [--windows-sdk <dir>]
+dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll bootstrap --root . [--library <Lib>] [--mirror <dir>] [--offline true] [--check true] [--store <dir>] [--windows-sdk <dir>]
 ```
 
 - 받은 archive는 저장소 아래 임시 디렉터리에서 archive·파일 SHA-256과 크기를 검사한 뒤 최종 디렉터리로 옮긴다. 검사에 실패하거나 끊기면 최종 디렉터리는 생기지 않고, 다음 실행이 남은 임시 디렉터리를 지우고 다시 받는다. macOS는 검사 뒤 quarantine 속성을 지운다. 다른 bootstrap이 저장소를 쓰고 있으면 기다리지 않고 실패한다.
-- 이미 있으면 검사만 하고 받지 않는다. `--offline true`는 받지 않고 저장소만 검사한다. 저장소 파일이 manifest와 다르면 고치지 않고 오류다(그 디렉터리를 지우고 다시 실행한다).
+- 이미 있으면 검사만 하고 받지 않는다. `--offline true`는 받지 않고 저장소만 검사한다. `--check true`는 받지 않고 빠진 것과 받을 양을 알린다(모두 있으면 종료 코드 0, 빠진 것이 있으면 3). 저장소 파일이 manifest와 다르면 고치지 않고 오류다(그 디렉터리를 지우고 다시 실행한다).
 - `--mirror`: asset 이름(`<Lib>-<버전>-r<revision>-<호스트>.tar.gz`)으로 archive를 찾는 디렉터리. 없으면 manifest URL(저장소 GitHub Releases)에서 받고, 인증 없이 받을 수 없으면(비공개 저장소) `gh release download`가 사용자의 `gh` 로그인으로 받는다.
-- FXC(`D3DCompiler`)는 버전을 고정한 Windows SDK의 버전별 사본 `bin/10.0.22621.0/x64/d3dcompiler_47.dll`을(버전 구분 없는 `Redist` 본은 더 새 SDK가 덮어쓴다, [셰이더 시스템](../Docs/Design/ShaderSystem/08-ThirdPartyToolBuild.ko.md) 8절 2항) SHA-256 검사 뒤 저장소로 복사한다. Apple Metal 도구(`MetalToolchain`, `status: system`)는 받지 않는다(최소 버전만 고정).
+- FXC(`D3DCompiler`)는 버전을 고정한 Windows SDK의 버전별 사본 `bin/10.0.22621.0/x64/d3dcompiler_47.dll`을(버전 구분 없는 `Redist` 본은 더 새 SDK가 덮어쓴다, [셰이더 시스템](../Docs/Design/ShaderSystem/08-ThirdPartyToolBuild.ko.md) 8절 2항) SHA-256 검사 뒤 저장소로 복사한다. 그 파일이 없거나 다르면 manifest `sdk.package`의 공식 NuGet 패키지에서 받는다. `--mirror`는 이 패키지도 파일 이름으로 찾는다. Apple Metal 도구(`MetalToolchain`, `status: system`)는 받지 않는다(최소 버전만 고정).
+- 시험용 소프트웨어 Direct3D 장치(`Direct3DWarp`, manifest `package`)는 공식 NuGet 패키지에서 `d3d10warp.dll`만 꺼낸다([고정한 WARP](../Docs/Design/PinnedWarp.ko.md)). Sandbox의 WARP self-test와 `--graphics=d3d12-warp`에 필요하다. 역할이 `test`라 실행 파일 옆이나 SDK에 복사하지 않고, 쓰는 곳은 정책 `pinned-warp-use`가 시험 프로그램으로 제한한다. 이것만 받으려면 `bootstrap --root . --library Direct3DWarp`를 실행한다.
 - 오프라인 도구 빌드: `pwsh Engine/Source/ThirdParty/<Lib>/Build/Build.ps1`(Windows x64), `sh Engine/Source/ThirdParty/<Lib>/Build/Build.sh`(macOS arm64)가 manifest `build`의 고정 원본을 받아 SHA-256을 검사하고 CMake·Ninja로 빌드해 archive와 `<asset>.host.json`(manifest `hosts` 항목)을 만든다. CMake·Ninja·Python 3·Visual Studio C++ 도구(macOS는 Xcode)가 필요하다. 수동 실행 workflow `.github/workflows/third-party-tools.yml`이 두 호스트에서 빌드하고, 입력 `publish`가 true면 Release에 올린다.
 - 도구 표와 열기([셰이더 시스템](../Docs/Design/ShaderSystem/09-ToolLoadingReleaseExclusion.ko.md) 9절): `Developer/ShaderToolTable`은 빌드 대상 호스트의 도구 이름·저장소 디렉터리 이름·파일 SHA-256·role을 생성 TU로 가진다(메타데이터만, 파일을 열지 않는다). `Developer/ShaderToolLoader`(워커 자리)가 저장소 파일의 크기·SHA-256을 표와 대조한 뒤 `DynamicLibrary::Open`으로 절대 경로에서 열고 함수 표(DXC·FXC·SPIRV-Cross·SPIRV-Tools)를 얻는다. 저장소에 없으면 `NotBootstrapped`, 다르면 `DigestMismatch`로 bootstrap을 안내한다. 도구를 여는 EngineTests 시험은 저장소가 없으면 SKIP이다.
 - 정책 검사: 도구 표는 ShaderCompiler·워커·ShaderFormat* 모듈만(`shader-tool-table`), 도구 binary 로드·binary 헤더·`DynamicLibrary::Open`은 워커·ShaderFormat*·ShaderToolLoader만(`shader-tool-binary-load`) 쓴다. Game 타깃(`TargetRules.Type`, 기본 Game, 도구·시험은 Program)은 Release 구성에서 Developer 모듈에 닿거나 d3dcompiler·dxcompiler를 링크하거나 Windows에서 OpenGLGraphics를 링크하면 안 된다(`release-*`). 알려진 예외 세 건(SH2까지 D3D12Graphics의 d3dcompiler와 Sandbox의 Windows OpenGLGraphics, SH5까지 D3D11Graphics의 d3dcompiler)은 `policy` 실행 때 `note: known Release exception until SH2`(또는 `SH5`)로 출력된다.
@@ -212,11 +213,14 @@ Transient 필드는 GC 참조 추적에는 참여하지만 저장 그래프에 �
 ```text
 dotnet run --project Programs/Rocks.Build.Tests
 dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
+dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root . --installed-sdk Game      # 엔진 런타임을 모두 담은 SDK(Game 또는 Server)
 dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
 ```
 
-`Rocks.Build.IntegrationTests`는 엔진 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 엔진 전체 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `Engine` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다.
+시험 DLL을 `dotnet <경로>.dll`로 직접 돌릴 때는 그 시험 프로젝트를 먼저 빌드한다. `Programs/Rocks.Tools.csproj`는 `Rocks.ToolTests`만 함께 빌드한다. 지금 소스로 만든 DLL이 아니면 시험이 시작하지 않는다.
 
-`format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
+`Rocks.Build.IntegrationTests`는 작은 엔진 타깃 `SdkProbe`의 SDK(Debug·Release)를 내보내 견본 게임을 빌드하므로 빌드가 여러 번 들어 있다. 동시 작업 수는 `--jobs <개수>`로 정한다(없으면 빌드 도구의 기본값). 다른 작업과 함께 도는 컴퓨터에서는 `SdkProbe` 타깃을 같은 작업 수로 먼저 빌드해 두면 시험이 그 출력을 이어 쓴다. `--installed-sdk`는 전체 실행에 들어 있지 않다. 엔진 런타임 모듈을 모두 Development로 짓고 내보낸 SDK로 시험 게임(`Programs/SdkGame`)을 짓고 실행한다. 공개 헤더 검사는 `--header-checks off`로 끌 수 있다(타깃마다 8,500개쯤). CI의 `sdk` 작업이 돌린다([빌드 타깃](../Docs/Design/BuildTargets/03-Design/03.14-SdkEnginePlugins.ko.md) 3.14절).
+
+`format`은 C++ 소스를 clang-format 21.1.6으로, C# 소스를 `dotnet format Build/Format/Rocks.Format.slnx --verify-no-changes --severity warn`(규칙은 `.editorconfig`)으로 검사하고, 저장소의 `.cs`가 모두 그 솔루션의 프로젝트에 속하는지 확인한다. 게임 템플릿 규칙(`Templates/**/*.Build.cs`·`*.Target.cs`)과 시험 게임 규칙(`Programs/SdkGame`)은 게임 빌드가 SDK를 참조해 따로 컴파일하므로 `Build/Format/Rocks.Template.Rules.csproj`가 서식 검사에 넣는다. 새 C# 프로젝트는 그 솔루션에 더한다. `--write`를 붙이면 고친다.
 
 이전 CMake/Python 경로는 2026-11-12 저장소 구성 개편 때 제거했다(git 이력에 남아 있다). 빌드와 검증은 C#/.NET 경로만 쓴다. 구현된 기능과 후속 과제는 실제 검증 범위와 구분하여 관리한다.

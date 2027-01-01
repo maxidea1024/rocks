@@ -1,5 +1,6 @@
 #include "ExchangeFieldReader.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 

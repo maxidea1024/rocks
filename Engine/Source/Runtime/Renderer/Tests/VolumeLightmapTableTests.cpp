@@ -25,7 +25,7 @@ using namespace volume_lightmap_table_test;
 TEST(Renderer_VolumeLightmapLayoutGrowsWithinTheDeviceLimit) {
     const auto grow = [](const VolumeLightmapLayout& current, uint32 brickSize, uint32 bricks,
                          uint32 limit) noexcept {
-        return GrowVolumeLightmapLayout(current, brickSize, Cells, bricks, limit);
+        return GrowVolumeLightmapLayout(current, brickSize, CellCount, bricks, limit);
     };
     const auto first = grow({}, 4, 10, 2048);
     REQUIRE(first.IsOk());
@@ -50,10 +50,10 @@ TEST(Renderer_VolumeLightmapLayoutGrowsWithinTheDeviceLimit) {
     CHECK(grow({}, 8, 1, 256).Value().bricks == IntVec3(28, 28, 1));
     // 색인이 z를 차지하면 x를 늘려 자리를 만든다. 200³칸은 160²texel에 313장이라 들지 않고
     // 255 × 160에는 197장이라 벽돌 한 장이 남는다. 256³칸은 가장 넓혀도 259장이다.
-    const auto deep = GrowVolumeLightmapLayout({}, 4, IntVec3(200, 200, 200), 1, 256);
+    const auto deep = GrowVolumeLightmapLayout({}, 4, 200 * 200 * 200, 1, 256);
     REQUIRE(deep.IsOk());
     CHECK(deep.Value().bricks == IntVec3(51, 32, 1) && deep.Value().StackSize().z == 232);
-    CHECK(GrowVolumeLightmapLayout({}, 4, IntVec3(256, 256, 256), 1, 256).Error() ==
+    CHECK(GrowVolumeLightmapLayout({}, 4, 256 * 256 * 256, 1, 256).Error() ==
           ErrorCode::CapacityExceeded);
     CHECK(grow({}, 0, 1, 256).Error() == ErrorCode::InvalidArgument);
     CHECK(grow({}, 4, 0, 256).Error() == ErrorCode::InvalidArgument);
@@ -125,7 +125,7 @@ TEST(Renderer_VolumeLightmapUploadsWithinTheBudgetBeforeReady) {
     CHECK(!fixture.table.IsEnabled() && fixture.table.Indirection().IsEmpty());
     fixture.Use(Id(0), true);
     CHECK(fixture.Frame() == 0 && fixture.table.IsEnabled());
-    CHECK(fixture.table.Bounds().min == VolumeMin);
+    CHECK(fixture.table.Grid().bounds.min == VolumeMin);
     Volume* const order[] = {&base};
     CHECK(MatchesLastVolume(fixture.atlas, order));
     fixture.Use(Id(0), false);
@@ -153,8 +153,8 @@ TEST(Renderer_VolumeLightmapSampleBricksFollowTheUsedVolumes) {
         for (const render::VolumeLightmapSampleBrick& brick : bricks) {
             for (int32 sample = 0; sample < size * size * size; ++sample) {
                 const IntVec3 local(sample % size, sample / size % size, sample / size / size);
-                shown += render::ShowsVolumeLightmapSample(table.Indirection(), table.Layout(),
-                                                           brick, local)
+                shown += render::ShowsVolumeLightmapSample(table.Indirection(), table.Grid(),
+                                                           table.Layout(), brick, local)
                              ? 1u
                              : 0u;
             }
@@ -249,10 +249,11 @@ TEST(Renderer_VolumeLightmapSampleBricksKeepPartlyCoveredCoarseBricks) {
 
         for (int32 sample = 0; sample < 64; ++sample) {
             const IntVec3 local(sample % 4, sample / 4 % 4, sample / 16);
-            shown += render::ShowsVolumeLightmapSample(fixture.table.Indirection(),
-                                                       fixture.table.Layout(), brick, local)
-                         ? 1u
-                         : 0u;
+            shown +=
+                render::ShowsVolumeLightmapSample(fixture.table.Indirection(), fixture.table.Grid(),
+                                                  fixture.table.Layout(), brick, local)
+                    ? 1u
+                    : 0u;
         }
     }
 
@@ -265,15 +266,14 @@ TEST(Renderer_VolumeLightmapSampleBricksKeepPartlyCoveredCoarseBricks) {
 TEST(Renderer_VolumeLightmapSampleSpheresKeepAMinimumScreenSize) {
     VolumeLightmapLayout layout;
     layout.brickSize = 4;
-    layout.indirectionDimensions = Cells;
+    const render::VolumeLightmapGrid grid{BoundsOf(Cells), Cells};
     constexpr uint32 TwoCells = 2u << 24;
     // 첫 칸이 (2, 0, 0)인 두 칸짜리 벽돌이다.
     const render::VolumeLightmapSampleBrick brick{2, TwoCells};
     const IntVec3 sample(1, 2, 3);
     const Vec3d center = VolumeMin + Vec3d(2.5, 1.0, 1.5) * CellSize;
     const auto sphereAt = [&](const render::VolumeLightmapSampleView& view) noexcept {
-        return render::ReferenceVolumeLightmapSampleSphere(BoundsOf(Cells), layout, brick, sample,
-                                                           view, {});
+        return render::ReferenceVolumeLightmapSampleSphere(grid, layout, brick, sample, view, {});
     };
     // 벽돌의 크기 200 cm × 0.01이다.
     constexpr double Radius = 2.0;

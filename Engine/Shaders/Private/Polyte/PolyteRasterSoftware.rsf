@@ -20,7 +20,12 @@ void PolyteRasterSoftwareCompute(uint3 groupId : SV_GroupID, uint thread : SV_Gr
     const uint visible = begin + UnwrapLinearGroupId(groupId);
     // 접은 dispatch의 마지막 줄에는 남는 그룹이 있다.
     const bool used = visible < count;
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster(used ? visible : 0u);
+    PolyteDrawCluster draw = LoadPolyteDrawCluster(used ? visible : 0u);
+    // 목록의 0번을 아무도 쓰지 않았을 수 있다. 그 값을 주소로 쓰면 버퍼 밖을 읽는다.
+    if (!used) {
+        draw = (PolyteDrawCluster)0;
+    }
+
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
     if (used && cluster.brickCount == 0u) {

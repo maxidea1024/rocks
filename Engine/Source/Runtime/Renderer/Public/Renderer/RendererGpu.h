@@ -167,6 +167,7 @@ namespace rocks::render {
 
 struct RayTerrainGeometry;
 struct MaterialVertexLayout;
+struct SurfaceTraceRange;
 struct MaterialTextureBinding;
 struct MaterialPagedTextureBinding;
 class GraphPassAccesses;
@@ -1048,6 +1049,13 @@ public:
                                    Span<const RendererFramePacket> packets,
                                    Array<RenderHandle>& retired) noexcept;
 
+    // 이번 프레임 AddScenePasses가 그린 표면 물리 재질(Docs/Design/MaterialSystem 21.6절)의
+    // readback을 게시한다. 부르는 때와 통지 규칙은 PostTerrainGrassReadbacks와 같다(tag
+    // EncodeSurfaceMaterialTraceTag).
+    void PostSurfaceTraceReadbacks(RenderLane& lane, bool executed,
+                                   Span<const RendererFramePacket> packets,
+                                   Array<RenderHandle>& retired) noexcept;
+
     // 이번 프레임의 render target 그리기 결과를 게시한다(Docs/Design/RenderTargetTexture 7.4절).
     // PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이 빈 blob의 통지를 꼭 하나
     // 받는다(tag EncodeRenderTargetDrawTag, 내용은 RenderTargetDrawTagOf).
@@ -1763,18 +1771,19 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : replacedInstanceData(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
-              terrainGrassViewConstants(allocator), targetDrawViewConstants(allocator),
-              translucentVelocityViewConstants(allocator), shadowConstants(allocator),
-              shadowViewConstants(allocator), translucentShadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), virtualTextureViewConstants(allocator),
-              virtualTexturePassConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              dynamicGiSkyLightConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              terrainGrassViewConstants(allocator), surfaceTraceViewConstants(allocator),
+              targetDrawViewConstants(allocator), translucentVelocityViewConstants(allocator),
+              shadowConstants(allocator), shadowViewConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
+              virtualTextureViewConstants(allocator), virtualTexturePassConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), dynamicGiSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1830,6 +1839,8 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
         Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
+        // 표면 물리 재질 요청 순번마다 View 상수 블록이다(Docs/Design/MaterialSystem 21.6절).
+        Array<UniquePtr<ConstantBlock>> surfaceTraceViewConstants;
         // render target 그리기 요청의 자리마다 View 블록 하나다(Docs/Design/RenderTargetTexture
         // 7.2절).
         Array<UniquePtr<ConstantBlock>> targetDrawViewConstants;
@@ -2599,18 +2610,18 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator),
               lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
               polyteCustomDepth(allocator), voxel(allocator), radia(allocator),
-              frontLayer(allocator), terrainGrass(allocator), targetDraw(allocator),
-              rayDeform(allocator), rayOpacity(allocator), rayHitSurface(allocator),
-              rayDecalSurface(allocator), translucent(allocator), translucentBaked(allocator),
-              translucentVolume(allocator), translucentVolumeBaked(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              waterBaked(allocator), waterGBufferBaked(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              frontLayer(allocator), terrainGrass(allocator), surfaceTrace(allocator),
+              targetDraw(allocator), rayDeform(allocator), rayOpacity(allocator),
+              rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
+              translucentBaked(allocator), translucentVolume(allocator),
+              translucentVolumeBaked(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), waterBaked(allocator), waterGBufferBaked(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               pathTracingClouds{MaterialPassShaders(allocator), MaterialPassShaders(allocator),
@@ -2701,6 +2712,11 @@ private:
         // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
         MaterialPassShaders terrainGrass;
         bool hasTerrainGrass = false;
+        // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절 — 메시 입력만,
+        // RenderTracePhysicalMaterial 출력이 있는 머티리얼, 묶음 필수 pass 아님)이다. 셰이더가
+        // 없으면 요청이 DependencyFailed를 받는다.
+        MaterialPassShaders surfaceTrace;
+        bool hasSurfaceTrace = false;
         // 런타임 가상 텍스처의 페이지를 그리는 pass(Docs/Design/VirtualTexture 6.3절)다. 번호가
         // RuntimeVirtualTexturePassOutput이다. 머티리얼이 내지 않는 출력과 셰이더가 없는 것은
         // null이다. 뒤의 것은 그릴 때 알린다.
@@ -3391,6 +3407,78 @@ private:
     void FailTerrainGrass(uint32 request, ErrorCode error) noexcept;
     // 게시하지 않은 결과를 버린다(handle은 retired로).
     void DropTerrainGrassResults(Array<RenderHandle>& retired) noexcept;
+
+    // 광선이 맞은 표면의 물리 재질이다(Docs/Design/MaterialSystem 21.6절 —
+    // RendererSurfaceTrace.cpp).
+    //
+    // 요청 하나의 결과다. TerrainGrassExport와 같은 규칙이다.
+    struct SurfaceTraceExport {
+        uint32 request = 0;
+        ErrorCode error = ErrorCode::None;
+        RenderHandle handle;
+    };
+
+    // 한 장면 기록 동안 같은 값이다(AddScenePasses가 채운다).
+    struct SurfaceTraceFrame {
+        graphics::Device* device = nullptr;
+        RenderHandleTable* handles = nullptr;
+        RenderGraph* graph = nullptr;
+        PipelineCache* cache = nullptr;
+        SceneBuffers* buffers = nullptr;
+        const RenderScene* scene = nullptr;
+        const GpuScene* gpuScene = nullptr;
+        Array<ImportedBuffer>* imported = nullptr;
+        Array<ImportedTexture>* importedTextures = nullptr;
+        Array<RenderHandle>* retired = nullptr;
+    };
+
+    // 이번 장면의 요청을 모두 그린다. parameters와 bufferReads는 AddTerrainGrassPasses와 같다.
+    // 그리지 못한 요청은 오류를 남기고 넘어간다. 오류: 할당 실패.
+    Result<void> AddSurfaceTracePasses(SurfaceTraceFrame& frame,
+                                       const MeshPassParameters& parameters,
+                                       Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청 하나를 그리고 내보낸 handle을 준다. 오류는 요청의 결과다(21.6절 "실패"). index는 요청의
+    // 자리(View 블록)다.
+    Result<RenderHandle> AddSurfaceTracePass(SurfaceTraceFrame& frame,
+                                             const RenderSurfaceMaterialTraceRequest& request,
+                                             usize index, const MeshPassParameters& parameters,
+                                             Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청을 검사하고 그릴 깊이 범위를 준다. 광선이 닿는 표면이 없으면 비어 있다. 오류:
+    // InvalidArgument(그릴 것이 없거나 너무 많음)·NotFound(행이나 섹션이 없음).
+    static Result<Optional<SurfaceTraceRange>>
+    SurfaceTraceRangeOf(const SurfaceTraceFrame& frame,
+                        const RenderSurfaceMaterialTraceRequest& request) noexcept;
+    // 요청의 섹션을 모두 기록한다. SurfaceTraceRangeOf가 받아들인 요청이어야 한다. indices에는
+    // 그리는 인스턴스의 GPU 행을 담는다. 하나라도 그릴 수 없으면 그 오류다.
+    Result<Span<const DrawBatch>>
+    RecordSurfaceTraceDraws(SurfaceTraceFrame& frame,
+                            const RenderSurfaceMaterialTraceRequest& request,
+                            GraphPassAccesses& accesses, Array<uint32>& indices) noexcept;
+    // 섹션 하나를 기록한다(인스턴스와 그리기 번호는 부르는 쪽이 채운다).
+    Result<void> RecordSurfaceTraceDraw(SurfaceTraceFrame& frame,
+                                        const RenderSurfaceTraceDraw& draw,
+                                        GraphPassAccesses& accesses, Array<GraphTexture>& declared,
+                                        DrawBatch& out) noexcept;
+    // 정점과 index 버퍼를 import해 pass 접근에 선언하고 out에 둔다. 오류: NotReady(업로드를
+    // 기다림)·DependencyFailed(올리지 못함)·import 실패.
+    Result<void> BindSurfaceTraceMesh(SurfaceTraceFrame& frame, const RenderMesh& mesh,
+                                      const MaterialVertexLayout& layout,
+                                      GraphPassAccesses& accesses, DrawBatch& out) noexcept;
+    // 그릴 머티리얼이다. 엔진 기본 머티리얼로 바꾸지 않는다. 오류: NotReady(기다림)·
+    // Unsupported(출력이 없음)·DependencyFailed(그릴 수 없음).
+    Result<MaterialGpu*> SurfaceTraceMaterialOf(SurfaceTraceFrame& frame,
+                                                RenderMaterialId id) noexcept;
+    // 광선을 따라 보는 view의 공유 상수 묶음이다.
+    Result<const SharedConstantBindings*>
+    BindSurfaceTraceView(SurfaceTraceFrame& frame, const RenderSurfaceMaterialTraceRequest& request,
+                         usize index, const SurfaceTraceRange& range) noexcept;
+    Result<ConstantBlock*> SurfaceTraceViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 그래프가 실행되는 동안 그 요청이 실패했다고 적는다.
+    void FailSurfaceTrace(uint32 request, ErrorCode error) noexcept;
+    // 모든 결과의 handle을 retired로 넘기고 비운다.
+    void RetireSurfaceTraceResults(Array<RenderHandle>& retired) noexcept;
+    // 게시하지 않은 결과가 있으면 알리고 버린다.
+    void DropSurfaceTraceResults(Array<RenderHandle>& retired) noexcept;
 
     // render target 그리기다(Docs/Design/RenderTargetTexture 7장 — RendererTargetDraws.cpp).
     //
@@ -4799,6 +4887,10 @@ private:
     // PostTerrainGrassReadbacks가 게시하고 비운다.
     Array<TerrainGrassExport> terrainGrassResults_;
     uint64 terrainGrassResultsFrame_ = 0;
+    // 이번 프레임 AddScenePasses가 남긴 표면 물리 재질 결과와 그 프레임 번호다.
+    // PostSurfaceTraceReadbacks가 게시하고 비운다.
+    Array<SurfaceTraceExport> surfaceTraceResults_;
+    uint64 surfaceTraceResultsFrame_ = 0;
     // 이번 프레임 AddScenePasses가 남긴 render target 그리기 결과와 그 프레임 번호다.
     // PostTargetDrawResults가 게시하고 비운다.
     Array<RenderTargetDrawResult> targetDrawResults_;

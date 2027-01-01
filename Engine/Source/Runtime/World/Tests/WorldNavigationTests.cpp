@@ -274,6 +274,74 @@ TEST(WorldNavigation_PrimitiveRelevance) {
     }));
 }
 
+TEST(WorldNavigation_GeometryExportRelevance) {
+    SystemAllocator navigationAllocator;
+    CountingNavigation navigation(navigationAllocator);
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.SetNavigationSystem(&navigation));
+    const ObjectHandle box = fixture.AddBox();
+    REQUIRE(!box.IsNull());
+
+    struct Case {
+        NavigationGeometryExport value;
+        bool colliding;
+        bool relevant;
+    };
+    const Case cases[] = {
+        {NavigationGeometryExport::WhenCollidable, true, true},
+        {NavigationGeometryExport::WhenCollidable, false, false},
+        {NavigationGeometryExport::Always, true, true},
+        {NavigationGeometryExport::Always, false, true},
+        {NavigationGeometryExport::Never, true, false},
+        {NavigationGeometryExport::Never, false, false},
+    };
+    for (const Case& entry : cases) {
+        CHECK(fixture.WithBox(box, [&](BoxComponent& value) noexcept {
+            const CollisionEnabled enabled =
+                entry.colliding ? CollisionEnabled::QueryAndPhysics : CollisionEnabled::NoCollision;
+            if (!value.SetCollisionEnabled(enabled) ||
+                !value.SetNavigationGeometryExport(entry.value)) {
+                return false;
+            }
+
+            const bool matches = value.NavigationGeometryExport() == entry.value &&
+                                 value.IsNavigationRelevant() == entry.relevant;
+            // 영향을 끄면 어느 값이든 관여가 아니다.
+            value.SetCanEverAffectNavigation(false);
+            const bool off = !value.IsNavigationRelevant();
+            value.SetCanEverAffectNavigation(true);
+            return matches && off;
+        }));
+    }
+
+    // Never는 형상만 막는다. 동적 장애물은 area를 낸다.
+    CHECK(fixture.WithBox(box, [](BoxComponent& value) noexcept {
+        value.SetDynamicObstacle(true);
+        const bool obstacle = value.IsNavigationRelevant();
+        value.SetDynamicObstacle(false);
+        return obstacle && !value.IsNavigationRelevant();
+    }));
+
+    // 바꿀 때만 한 번 알린다. 범위 밖 값은 거부하고 그대로 둔다.
+    const auto changes = [&]() noexcept { return navigation.Count(NavElementChange::DataChanged); };
+    const auto before = changes();
+    CHECK(fixture.WithBox(box, [](BoxComponent& value) noexcept {
+        return value.SetNavigationGeometryExport(NavigationGeometryExport::Always).IsOk() &&
+               value.SetNavigationGeometryExport(NavigationGeometryExport::Always).IsOk();
+    }));
+    CHECK(changes() == before + 1u);
+    CHECK(fixture.WithBox(box, [](BoxComponent& value) noexcept {
+        const Result<void> set =
+            value.SetNavigationGeometryExport(static_cast<NavigationGeometryExport>(3));
+        return !set && set.Error() == ErrorCode::InvalidArgument &&
+               value.NavigationGeometryExport() == NavigationGeometryExport::Always;
+    }));
+    CHECK(changes() == before + 1u);
+}
+
 TEST(WorldNavigation_ElementChangeNotifies) {
     SystemAllocator navigationAllocator;
     CountingNavigation navigation(navigationAllocator);

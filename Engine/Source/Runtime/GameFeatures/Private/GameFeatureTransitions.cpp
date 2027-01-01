@@ -2,6 +2,7 @@
 #include "GameFeatureMachine.h"
 #include "GameFeaturesLog.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>

@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Object/FieldValueWire.h>

@@ -5,6 +5,7 @@
 #include <Base/NumericLimits.h>
 #include <Object/OverrideSet.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <Serialization/TextWire.h>
 #include <Serialization/ValueArray.h>
 
@@ -415,7 +416,17 @@ void GraphEncodeContext::EndStructBaseline() noexcept {
 }
 
 Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payload,
-                                             usize referenceMark) noexcept {
+                                             const FieldEncodeMark& mark) noexcept {
+    auto omitted = MatchesBaseline(wire, payload, mark);
+    if (omitted && omitted.Value()) {
+        packedArrays_ = mark.packedArrays;
+    }
+
+    return omitted;
+}
+
+Result<bool> GraphEncodeContext::MatchesBaseline(uint32 wire, Span<const uint8> payload,
+                                                 const FieldEncodeMark& mark) noexcept {
     const FieldCodecFrame* frame = Current();
     if (baselines_.IsEmpty() || frame == nullptr || frame->field == nullptr ||
         frame->index != FieldCodecFrame::NoIndex) {
@@ -425,7 +436,7 @@ Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payl
     BaselineLevel& top = baselines_[baselines_.Size() - 1];
     // 바로 바깥이 기준 사슬 맨 위인 위치만 비교한다. 그 값을 쓰는 동안 외부 참조 위치·weak 지연
     // 항목이 늘었으면(Include weak 자리값 0 포함) byte가 같아도 쓴다(A5b 교차 검증 필수 1).
-    if (top.frame != frame->parent || ReferenceMark() != referenceMark) {
+    if (top.frame != frame->parent || Mark().references != mark.references) {
         return Result<bool>::Success(false);
     }
 
@@ -464,7 +475,12 @@ Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payl
                                                     : Result<bool>::Failure(found.Error());
     }
 
+    // 기본값 레코드는 묶지 않으므로 묶음이 든 값은 바깥 tag와 무관하게 형식 차이를 풀어 견준다.
     const FieldView& base = found.Value();
+    if (packedArrays_ != mark.packedArrays) {
+        return SameWireValue(allocator_, base.wireType, base.payload, wire, payload);
+    }
+
     if (base.wireType != wire || base.payload.Size() != payload.Size()) {
         return Result<bool>::Success(false);
     }
@@ -608,7 +624,7 @@ Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
         ArchiveLimits fieldLimits = budget.Archive();
         fieldLimits.maxTotalBytes = maxFieldBytes;
         ArchiveWriter encoded(allocator, fieldLimits);
-        const usize referenceMark = context.ReferenceMark();
+        const FieldEncodeMark mark = context.Mark();
         sink.BeginField(encoded);
         bool written = true;
         auto wire = event ? EncodeEventBindings(*eventOps, *registry, access, handle, encoded,
@@ -624,11 +640,12 @@ Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
             continue;
         }
 
-        // codec이 스키마 필드의 wire(배열은 원소에 따라 ValueArray·RecordList)를 썼는지 다시
-        // 확인한다(이벤트 필드는 바인딩 기록 RecordList).
-        auto expected = event ? Result<uint32>::Success(static_cast<uint32>(WireType::RecordList))
-                              : detail::FieldWireType(field, context.ReferenceWireType());
-        if (!expected || expected.Value() != wire.Value()) {
+        // codec이 스키마 필드의 wire(배열은 원소에 따라 ValueArray, RecordList나 PackedRecords)를
+        // 썼는지 다시 확인한다(이벤트 필드는 바인딩 기록 RecordList).
+        const bool accepted =
+            event ? wire.Value() == static_cast<uint32>(WireType::RecordList)
+                  : detail::FieldAcceptsWire(field, wire.Value(), context.ReferenceWireType());
+        if (!accepted) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
@@ -639,7 +656,7 @@ Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
         }
 
         // 차이 쓰기(A5b): 기준과 같으면 Record에 더하지 않는다(위치·지연 항목이 늘지 않은 값만).
-        auto omit = context.OmitCurrent(wire.Value(), encoded.View(), referenceMark);
+        auto omit = context.OmitCurrent(wire.Value(), encoded.View(), mark);
         if (!omit) {
             return Result<void>::Failure(omit.Error());
         }
@@ -758,8 +775,8 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
         }
 
         if (origin.Value() == ObjectOrigin::ClassSubobject) {
-            // 이름은 NodeTable 이름 버퍼(이미 모았다)에서 읽고, NodeTable을 쓰지 않으면
-            // Registry에서 읽는다(선언 subobject는 그때 가리기가 거부하지만 기준은 먼저 정한다).
+            // 이름은 이름 버퍼(이미 모았다)에서 읽고, 이름을 모으지 않는 저장이면 Registry에서
+            // 읽는다(선언 subobject는 그때 가리기가 거부하지만 기준은 먼저 정한다).
             String fetched(allocator);
             StringView name(context.Names().Data() + nodes[nodeIndex].nameOffset,
                             nodes[nodeIndex].nameBytes);
@@ -976,6 +993,10 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
                                                  Span<const ObjectHandle> set,
                                                  ObjectGraphSaveOptions options) noexcept {
     using Output = Result<ObjectGraphSaveResult>;
+    if (options.declaredSubobjects != nullptr) {
+        options.declaredSubobjects->Clear();
+    }
+
     if (options.limits.maxObjects > MaxNodeCount ||
         options.limits.maxExternalReferences > MaxExternalCount) {
         return Output::Failure(ErrorCode::InvalidArgument);
@@ -987,7 +1008,8 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
 
     // 참조만 저장(LP3f)은 byte 출력 형식(차이 쓰기·노드 표)과 함께 쓰지 않는다.
     if (options.referencesOnly &&
-        (options.baseline != GraphBaseline::None || options.writeNodeTable)) {
+        (options.baseline != GraphBaseline::None || options.writeNodeTable ||
+         options.declaredSubobjects != nullptr)) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1082,15 +1104,17 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
         return Output::Failure(resolved.Error());
     }
 
-    // 선언 subobject 가리기는 출력 NodeTable의 노드 종류만 정한다. 참조만 저장(LP3f)은 출력이 없고
-    // 이름 버퍼도 모으지 않으므로 가리지 않는다(레벨 저장 검증이 선언 subobject를 가진 Actor를
-    // 거부하지 않는다 — LevelPackage 02장 2.6절). 한도 청구는 가리기와 같은 양(노드 수)이다.
+    // 선언 subobject 가리기는 NodeTable의 노드 종류와 declaredSubobjects 배열의 값만 정한다. 참조만
+    // 저장(LP3f)은 출력이 없고 이름 버퍼도 모으지 않으므로 가리지 않는다(레벨 저장 검증이 선언
+    // subobject를 가진 Actor를 거부하지 않는다 — LevelPackage 02장 2.6절). 한도 청구는 가리기와
+    // 같은 양(노드 수)이다.
     if (options.referencesOnly) {
         if (auto spent = budget.Value().Spend(nodes.Size()); !spent) {
             return Output::Failure(spent.Error());
         }
-    } else if (auto classified = ClassifyDeclaredSubobjects(nodes, context, registry, access,
-                                                            options.writeNodeTable, budget.Value());
+    } else if (auto classified = ClassifyDeclaredSubobjects(
+                   nodes, context, registry, access,
+                   options.writeNodeTable || options.declaredSubobjects != nullptr, budget.Value());
                !classified) {
         return Output::Failure(classified.Error());
     }
@@ -1156,6 +1180,19 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
 
         if (auto live = alive(external.target); !live) {
             return Output::Failure(live.Error());
+        }
+    }
+
+    // 실패할 수 있는 일이 모두 끝난 뒤에 채운다(실패하면 배열이 비어 있다는 계약).
+    if (options.declaredSubobjects != nullptr) {
+        if (auto reserved = options.declaredSubobjects->TryReserve(nodes.Size()); !reserved) {
+            return Output::Failure(reserved.Error());
+        }
+
+        for (const SaveNode& node : nodes) {
+            if (!options.declaredSubobjects->TryPushBack(node.subobjectId)) {
+                platform::Fatal("Object graph declared subobject reservation failed");
+            }
         }
     }
 

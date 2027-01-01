@@ -52,16 +52,30 @@ constexpr double PenumbraPlateHeight = 300.0;
 constexpr double TransmissionPlateHeight = 20.0;
 constexpr double PlateHalfThickness = 1.0;
 constexpr Vec3d PlateHalf(1500.0, 750.0, PlateHalfThickness);
-// M_Subsurface의 불투명도다.
+// M_Subsurface의 값들이다.
 constexpr double FloorOpacity = 0.5;
+constexpr double FloorRoughness = 0.5;
+constexpr double FloorReflectance = 0.04;
+constexpr Vec3d FloorColor(0.7, 0.6, 0.5);
+constexpr Vec3d FloorSubsurfaceColor(0.9, 0.3, 0.2);
 constexpr double DensityScale = 0.05;
+// Transmission의 등에서 atlas 그림자가 짙어지는 폭은 반경 × 2 × 이 값 ÷ 60이다(UE
+// ComputeTransitionSize). 기본값 0.5면 83 cm라, 바닥에서 20 cm 뜬 판은 반쯤만 막고 그 몫은 투과가
+// 아니라 표면의 빛이다. 판보다 좁은 17 cm로 줄여 투과만 남긴다.
+constexpr float TransmissionShadowBias = 0.1f;
+// Transmission은 너비 1920인 화면과 같은 단계의 그림자 맵을 읽는다. 단계는 화소가 클수록 성기고,
+// 깊이 범위는 단계의 크기에 비례한다. 너비 160에서 바로 고른 단계(13)는 깊이 한 칸(단정밀도)이 2
+// cm라 20 cm의 두께를 재지 못한다. 너비 1920의 단계(9)는 0.12 cm다.
+constexpr double TransmissionScreenWidth = 1920.0;
 
-// ManyLights의 광원 열일곱은 고리에 놓인다. 상자의 그림자도 고리로 지고 이웃끼리 어긋난다.
+// ManyLights의 광원 열일곱은 고리에 놓인다. 상자의 그림자도 고리로 지고 이웃끼리 어긋난다. 상자가
+// 낮거나 크면 그림자들이 가운데에서 겹쳐, 어느 그늘의 안쪽도 다른 그늘의 가장자리가 된다(너비 120,
+// 높이 150이면 견줄 그늘이 한 화소도 없다).
 constexpr uint32 RingLights = VirtualShadowRayMaxLights - 1;
 constexpr double RingRadius = 300.0;
 constexpr double RingHeight = 500.0;
-constexpr Vec3d RingBoxHalf(60.0, 60.0, 10.0);
-constexpr double RingBoxHeight = 150.0;
+constexpr Vec3d RingBoxHalf(40.0, 40.0, 10.0);
+constexpr double RingBoxHeight = 275.0;
 constexpr double RingColorScale = 0.25;
 
 // 부분마다 광원 하나를 그리는 방법들이다.
@@ -106,7 +120,13 @@ constexpr double PenumbraTolerance = 0.07;
 // 기본 설정은 표본이 적어 반그림자가 좁다(10.8절). 지역 광원이 더 거칠다.
 constexpr double DefaultSunTolerance = 0.13;
 constexpr double DefaultLampTolerance = 0.2;
-constexpr double TransmissionTolerance = 0.06;
+constexpr double TransmissionTolerance = 0.03;
+// 열마다 평균한 투과의 허용 오차다. 화소의 잡음이 줄어 더 좁다.
+constexpr double TransmissionMeanTolerance = 0.03;
+// 지역 광원의 마스크는 4 bit다. 정답이 두 값의 경계에서 이만큼(칸의 수) 안이면 그 너머의 값도
+// 맞다. 두께를 1 cm 다르게 재면 그림자 값이 0.02, 칸으로 0.33 달라진다.
+constexpr double LocalMaskSteps = 15.0;
+constexpr double LocalMaskSlack = 0.33;
 constexpr double AtlasTolerance = 0.08;
 // 그늘의 가장자리에서 이만큼 떨어진 화소만 투과를 견준다(cm).
 constexpr double TransmissionMargin = 40.0;
@@ -120,8 +140,9 @@ constexpr double DarkShare = 0.05;
 
 constexpr double SumTolerance = 0.015;
 constexpr double SumOutliers = 0.005;
-// 둘레의 밝기가 이 비율 안에서 고른 화소만 합을 견준다.
-constexpr double Evenness = 0.08;
+// 둘레의 밝기가 이 비율 안에서 고른 화소만 합을 견준다. 그늘이 없어도 하이라이트 둘레는 10%까지
+// 다르다.
+constexpr double Evenness = 0.12;
 
 double HalfWidthTangent() noexcept {
     return PlatformMath::Tan(math::DegreesToRadians(FovDegrees * 0.5));
@@ -157,18 +178,82 @@ double PenumbraShare(uint32 light, double y) noexcept {
     return DiscShare((LampHeight - Height) * y / length / static_cast<double>(LampSourceRadius));
 }
 
+Vec3d ToBasicLight(uint32 light, const Vec3d& ground) noexcept {
+    return light == Sun ? ToSun
+                        : (Vec3d(0.0, 0.0, LampHeight) - ground).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+}
+
 // 투과하는 바닥에서 판까지의 거리로 구한 그림자 값이다. 광선은 화면 광선의 길이만큼 나아간 곳에서
 // 떠난다.
-double TransmissionShare(uint32 light, double x, double y) noexcept {
-    const Vec3d ground(x, y, 0.0);
-    const Vec3d toLight =
-        light == Sun ? ToSun
-                     : (Vec3d(0.0, 0.0, LampHeight) - ground).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+double TransmissionShadow(uint32 light, const Vec3d& ground) noexcept {
+    const Vec3d toLight = ToBasicLight(light, ground);
     const double distance = (TransmissionPlateHeight + PlateHalfThickness) / toLight.z;
     const double pushed = static_cast<double>(render::VirtualShadowSettings{}.screenRayLength) *
                           CameraHeight * HalfWidthTangent() * Size.y / Size.x;
     const double density = -DensityScale * PlatformMath::Log(1.0 - FloorOpacity);
     return PlatformMath::Exp(-2.0 * density * math::Max(distance - pushed, 0.0));
+}
+
+double MaxChannel(const Vec3d& color) noexcept {
+    return math::Max(color.x, math::Max(color.y, color.z));
+}
+
+double ChannelSum(const Vec3d& color) noexcept {
+    return color.x + color.y + color.z;
+}
+
+// 그림자 값이 shadow일 때 화소가 받는 빛의 몫이다(그림자가 없으면 1). 지나온 빛의 색이 두께에 따라
+// 달라 shadow와 꼭 같지 않다(UE SubsurfaceBxDF). 두꺼울수록 짙은 색이라 몫이 조금 더 작다.
+double TransmissionShare(uint32 light, const Vec3d& ground, double shadow) noexcept {
+    const Vec3d up(0.0, 0.0, 1.0);
+    const Vec3d toLight = ToBasicLight(light, ground);
+    const Vec3d toCamera = (Vec3d(0.0, 0.0, CameraHeight) - ground).NormalizedOr(up);
+    const Vec3d half = (toLight + toCamera).NormalizedOr(up);
+    const double NoL = toLight.z;
+    const double NoV = toCamera.z;
+    // 표면에서 되비친 빛이다: Lambert와 GGX.
+    const double alpha = FloorRoughness * FloorRoughness;
+    const double slope = half.z * half.z * (alpha * alpha - 1.0) + 1.0;
+    const double distribution = alpha * alpha / (math::Pi<double> * slope * slope);
+    const double visibility =
+        0.5 / (NoL * (NoV * (1.0 - alpha) + alpha) + NoV * (NoL * (1.0 - alpha) + alpha));
+    const double grazing = 1.0 - math::Max(Dot(toCamera, half), 0.0);
+    const double fresnel = FloorReflectance + (1.0 - FloorReflectance) * grazing * grazing *
+                                                  grazing * grazing * grazing;
+    const Vec3d color = light == Sun ? SunColor : LampColor;
+    const double specular = distribution * visibility * fresnel;
+    const double surface =
+        (Dot(FloorColor, color) / math::Pi<double> + specular * ChannelSum(color)) * NoL;
+    // 바닥을 지나온 빛이다. 빛과 카메라가 같은 쪽이라 시선 방향으로 새는 빛은 없다.
+    constexpr double Wrap = 0.5;
+    constexpr double WrapPower = 1.5;
+    const double wrapped = PlatformMath::Pow((NoL + Wrap) / (1.0 + Wrap), WrapPower) *
+                           ((WrapPower + 1.0) / (1.0 + Wrap));
+    const double scattered = (1.0 + (wrapped - 1.0) * FloorOpacity) / (2.0 * math::Pi<double>);
+    const double metres = 1.0 / render::DefaultSubsurfaceTransmittanceDistance;
+    const Vec3d thick(PlatformMath::Pow(FloorSubsurfaceColor.x, metres),
+                      PlatformMath::Pow(FloorSubsurfaceColor.y, metres),
+                      PlatformMath::Pow(FloorSubsurfaceColor.z, metres));
+    const double thin = scattered * Dot(FloorSubsurfaceColor, color);
+    const double deep =
+        scattered * Dot(thick, color) * MaxChannel(FloorSubsurfaceColor) / MaxChannel(thick);
+    return shadow * (surface + deep + (thin - deep) * shadow) / (surface + thin);
+}
+
+// 화소의 몫이 정답에서 벗어난 만큼이다. 지역 광원의 마스크에는 정답의 바로 아래나 위의 4 bit 값이
+// 들고, 어느 쪽인지는 잡음이 정한다.
+double TransmissionError(uint32 light, const Vec3d& ground, double share) noexcept {
+    const double shadow = TransmissionShadow(light, ground);
+    if (light == Sun) {
+        return math::Abs(share - TransmissionShare(light, ground, shadow));
+    }
+
+    const double steps = shadow * LocalMaskSteps;
+    const double low = TransmissionShare(
+        light, ground, math::FloorToInt32(steps - LocalMaskSlack) / LocalMaskSteps);
+    const double high = TransmissionShare(
+        light, ground, math::CeilToInt32(steps + LocalMaskSlack) / LocalMaskSteps);
+    return math::Max(math::Max(low - share, share - high), 0.0);
 }
 
 Mat4d Place(const Vec3d& half, const Vec3d& center) noexcept {
@@ -280,6 +365,7 @@ void CheckTransmission(const VirtualShadowRayImages& images, VirtualShadowRayChe
     for (uint32 light = 0; light < BasicLights; ++light) {
         const uint32 open = ImageOf(light, 0);
         double rayError = 0.0;
+        double meanError = 0.0;
         double atlasError = 0.0;
         double litError = 0.0;
         double thinnest = 1.0;
@@ -290,6 +376,7 @@ void CheckTransmission(const VirtualShadowRayImages& images, VirtualShadowRayChe
                 continue;
             }
 
+            double mean = 0.0;
             for (int32 y = FirstRow; y < LastRow; ++y) {
                 const double full = images.Light(open, x, y);
                 isLit = isLit && full > 0.0;
@@ -303,18 +390,24 @@ void CheckTransmission(const VirtualShadowRayImages& images, VirtualShadowRayChe
                     continue;
                 }
 
-                const double expected = TransmissionShare(light, FloorX(y), floorY);
-                rayError = math::Max(rayError, math::Abs(shares[0] - expected));
+                const Vec3d ground(FloorX(y), floorY, 0.0);
+                const double expected =
+                    TransmissionShare(light, ground, TransmissionShadow(light, ground));
+                mean += (shares[0] - expected) / (LastRow - FirstRow);
+                rayError = math::Max(rayError, TransmissionError(light, ground, shares[0]));
                 atlasError = math::Max(atlasError, math::Abs(shares[2] - shares[1]));
                 thinnest = math::Min(thinnest, shares[0]);
             }
+
+            meanError = math::Max(meanError, math::Abs(mean));
         }
 
         printf("    scene VS transmission, %s light: %.3f of the light at least comes through, "
-               "largest error %.3f, %.3f against the atlas without rays\n",
-               LightName(light), thinnest, rayError, atlasError);
+               "largest error %.3f, %.3f in a column, %.3f against the atlas without rays\n",
+               LightName(light), thinnest, rayError, meanError, atlasError);
         check(isLit && litError <= 0.02, "scene VS lights the open half of a translucent floor");
-        check(rayError <= TransmissionTolerance && thinnest > 0.1,
+        check(rayError <= TransmissionTolerance && meanError <= TransmissionMeanTolerance &&
+                  thinnest > 0.1,
               "scene VS light through a surface fades with the squared transmittance");
         check(atlasError <= AtlasTolerance,
               "scene VS transmission without rays agrees with the shadow atlas");
@@ -529,6 +622,10 @@ render::RenderLightDesc VirtualShadowRayLight(VirtualShadowRayPart part, uint32 
     desc.attenuationRadius = LampRadius;
     desc.position = Vec3d(0.0, 0.0, LampHeight);
     desc.sourceRadius = isWide ? LampSourceRadius : 0.0f;
+    if (part == VirtualShadowRayPart::Transmission) {
+        desc.shadowBias = TransmissionShadowBias;
+    }
+
     if (isRing) {
         const double turn = static_cast<double>(light - 1) / static_cast<double>(RingLights) *
                             (math::Pi<double> * 2.0);
@@ -563,7 +660,9 @@ render::ViewDesc MakeVirtualShadowRayView(uint32 image) noexcept {
     return view;
 }
 
-render::RendererSystemSettings VirtualShadowRaySettings(VirtualShadowRayMethod method) noexcept {
+render::RendererSystemSettings VirtualShadowRaySettings(VirtualShadowRayPart part,
+                                                        VirtualShadowRayMethod method) noexcept {
+    using namespace virtual_shadow_ray_scene;
     render::RendererSystemSettings settings;
     settings.virtualShadows = PlainVirtualShadowSettings();
     render::VirtualShadowSettings& shadows = settings.virtualShadows;
@@ -574,6 +673,12 @@ render::RendererSystemSettings VirtualShadowRaySettings(VirtualShadowRayMethod m
     } else if (method == VirtualShadowRayMethod::ManyRays) {
         shadows.directionalRays = {32, 32};
         shadows.localRays = {32, 32};
+    }
+
+    if (part == VirtualShadowRayPart::Transmission) {
+        const float finer =
+            static_cast<float>(-PlatformMath::Log2(TransmissionScreenWidth / Size.x));
+        shadows.directionalBias = {finer, finer};
     }
 
     return settings;

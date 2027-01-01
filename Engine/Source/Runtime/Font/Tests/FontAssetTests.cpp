@@ -2,7 +2,9 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Font/FontConversions.h>
+#include <Font/PrebakedFontImportOptions.h>
 #include <Object/ConstructionContext.h>
 #include <TestSupport/Test.h>
 
@@ -68,7 +70,9 @@ void FillEveryField(FontAssetScene& scene, asset_test::TestBulkSource& bulk) noe
     character.sizeU = 3;
     character.sizeV = 4;
     character.pageIndex = 1;
+    character.horizontalOffset = -2;
     character.verticalOffset = -5;
+    character.advance = 3.25f;
     REQUIRE(font.prebaked.characters.TryPushBack(FontCharacter()));
     REQUIRE(font.prebaked.characters.TryPushBack(character));
     // UTF-16 한 단위에 들지 않는 문자다(FD7).
@@ -78,39 +82,13 @@ void FillEveryField(FontAssetScene& scene, asset_test::TestBulkSource& bulk) noe
     font.prebaked.descent = 3.0f;
     font.prebaked.leading = 0.5f;
     font.prebaked.kerning = -1;
+    font.prebaked.distanceFieldRadius = 4.5f;
+    font.prebaked.pageInfos[1].width = 32;
+    font.prebaked.pageInfos[1].height = 16;
     font.scalingFactor = 2.0f;
 #if ROCKS_WITH_EDITOR_DATA
     REQUIRE(subTypeface.editorName.TryAssign("Hangul"));
-    PrebakedFontImportOptions& options = font.importOptions;
-    options.face.asset = asset_test::FixedId(FontAssetScene::FacePackage);
-    REQUIRE(options.sourceFile.TryAssign("Fonts/Pixel.ttf"));
-    options.subFaceIndex = 1;
-    options.height = 24.0f;
-    options.antialiasing = false;
-    options.bold = true;
-    options.italic = true;
-    options.underline = true;
-    options.alphaOnly = true;
-    options.foregroundColor = LinearColor(0.25f, 0.5f, 0.75f, 1.0f);
-    options.dropShadow = true;
-    options.characterSet = FontImportCharacterSet::Symbol;
-    REQUIRE(options.characters.TryAssign("가나"));
-    REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x20, 0x7E)));
-    REQUIRE(options.charactersFile.TryAssign("Fonts/Used.txt"));
-    options.printableOnly = true;
-    options.includeAsciiRange = false;
-    options.pageWidth = 512;
-    options.pageMaxHeight = 1024;
-    options.padding.x = 2;
-    options.padding.y = 3;
-    options.extendBox.top = 1;
-    options.extendBox.bottom = 2;
-    options.extendBox.left = 3;
-    options.extendBox.right = 4;
-    options.kerning = 5;
-    options.distanceFieldAlpha = true;
-    options.distanceFieldScale = 8;
-    options.distanceFieldScanRadiusScale = 0.5f;
+    font.prebaked.pageInfos[1].sourceHash.bytes[31] = 7;
 #endif
 }
 
@@ -182,8 +160,16 @@ TEST(Font_DefaultsMatchUnreal) {
     CHECK(font.prebaked.characters.IsEmpty() && font.prebaked.pages.IsEmpty());
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(face.subFaceCount == 0);
-    const PrebakedFontImportOptions& options = font.importOptions;
-    CHECK(options.height == 16.0f && options.antialiasing && options.includeAsciiRange);
+#endif
+}
+
+// 굽기 옵션의 기본값은 UE와 같다(Docs/Design/Font 5.2절).
+TEST(Font_PrebakedOptionsStartLikeUnreal) {
+    SystemAllocator allocator;
+    const PrebakedFontImportOptions options(allocator);
+    CHECK(options.subFaceIndex == 0 && options.characters.IsEmpty());
+    CHECK(options.unicodeRanges.IsEmpty());
+    CHECK(options.height == 16 && options.antialiasing && options.includeAsciiRange);
     CHECK(!options.bold && !options.italic && !options.underline && !options.alphaOnly);
     CHECK(!options.dropShadow && !options.printableOnly && !options.distanceFieldAlpha);
     CHECK(options.foregroundColor == LinearColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -192,7 +178,6 @@ TEST(Font_DefaultsMatchUnreal) {
     CHECK(options.padding.x == 1 && options.padding.y == 1);
     CHECK(options.extendBox == FontBoxExtension() && options.kerning == 0);
     CHECK(options.distanceFieldScale == 16 && options.distanceFieldScanRadiusScale == 1.0f);
-#endif
 }
 
 TEST(Font_SettingsConvertToTextLayout) {
@@ -216,6 +201,41 @@ TEST(Font_SettingsConvertToTextLayout) {
     CHECK(converted.modeOverride.msdf == text::FontRasterMode::Bitmap);
     CHECK(converted.modeOverride.sdf == text::FontRasterMode::Msdf);
     CHECK(converted.modeOverride.sdfApproximation == text::FontRasterMode::Sdf);
+}
+
+// 게임과 글꼴 편집기가 face의 기술을 만드는 함수다(Docs/Design/Font 17.9절).
+TEST(Font_FaceDescriptionCarriesEverySetting) {
+    FontAssetScene scene;
+    REQUIRE(scene.ready);
+    asset_test::TestBulkSource bulk;
+    FillEveryField(scene, bulk);
+    REQUIRE(scene.ready);
+    SystemAllocator allocator;
+    auto data = text::FontFaceData::TryCreate(allocator, FaceBytes);
+    REQUIRE(data);
+
+    constexpr int32 SubFace = 3;
+    FontFace& face = scene.EditFace();
+    const text::FontFaceDesc desc = MakeFontFaceDesc(face, data.Value(), SubFace, true);
+    CHECK(desc.data.Get() == data.Value().Get());
+    CHECK(desc.subFaceIndex == SubFace);
+    CHECK(desc.hinting == text::FontHinting::Monochrome);
+    CHECK(desc.layoutMethod == text::FontLayoutMethod::BoundingBox);
+    CHECK(desc.overrideAscent && desc.ascentOverride == -100);
+    CHECK(desc.overrideDescent && desc.descentOverride == 100);
+    CHECK(desc.distanceField == ToTextFont(face.distanceField));
+    CHECK(!desc.distanceField.isFixed);
+
+    // 조합 글꼴이 재정의를 끄면 값도 비운다. 남으면 같은 face가 둘로 열린다.
+    const text::FontFaceDesc plain = MakeFontFaceDesc(face, data.Value(), SubFace, false);
+    CHECK(!plain.overrideAscent && plain.ascentOverride == 0);
+    CHECK(!plain.overrideDescent && plain.descentOverride == 0);
+
+    // face의 스위치가 꺼진 값도 비운다.
+    face.overrideAscent = false;
+    const text::FontFaceDesc descentOnly = MakeFontFaceDesc(face, data.Value(), SubFace, true);
+    CHECK(!descentOnly.overrideAscent && descentOnly.ascentOverride == 0);
+    CHECK(descentOnly.overrideDescent && descentOnly.descentOverride == 100);
 }
 
 // 모든 칸이 에디터 패키지와 쿠킹 패키지를 거쳐도 그대로다. 저장하지 않는 칸과 에디터 칸만 다르다.
@@ -288,33 +308,16 @@ TEST(Font_EveryFieldSurvivesPackages) {
         CHECK(prebaked.codePointMap.Count() == 1 && mapped != nullptr && *mapped == 1);
         CHECK(prebaked.emScale == 1.5f && prebaked.ascent == 12.0f);
         CHECK(prebaked.descent == 3.0f && prebaked.leading == 0.5f && prebaked.kerning == -1);
+        CHECK(prebaked.distanceFieldRadius == 4.5f);
+        REQUIRE(prebaked.pageInfos.Size() == 2);
+        CHECK(prebaked.pageInfos[0].width == 64 && prebaked.pageInfos[0].height == 64);
+        CHECK(prebaked.pageInfos[1].width == 32 && prebaked.pageInfos[1].height == 16);
 
 #if ROCKS_WITH_EDITOR_DATA
         const bool editor = kind == PackageKind::Editor;
         CHECK(face->subFaceCount == (editor ? 3 : 0));
         CHECK(sub->editorName.View() == (editor ? StringView("Hangul") : StringView()));
-        const PrebakedFontImportOptions& loaded = font->importOptions;
-        CHECK(loaded.height == (editor ? 24.0f : 16.0f));
-        if (!editor) {
-            continue;
-        }
-
-        CHECK(loaded.face.asset == asset_test::FixedId(FontAssetScene::FacePackage));
-        CHECK(loaded.sourceFile.View() == "Fonts/Pixel.ttf" && loaded.subFaceIndex == 1);
-        CHECK(!loaded.antialiasing && loaded.bold && loaded.italic && loaded.underline);
-        CHECK(loaded.alphaOnly && loaded.dropShadow && loaded.printableOnly);
-        CHECK(!loaded.includeAsciiRange && loaded.distanceFieldAlpha);
-        CHECK(loaded.foregroundColor == LinearColor(0.25f, 0.5f, 0.75f, 1.0f));
-        CHECK(loaded.characterSet == FontImportCharacterSet::Symbol);
-        CHECK(loaded.characters.View() == "가나");
-        CHECK(loaded.unicodeRanges.Size() == 1 &&
-              loaded.unicodeRanges[0] == FontCodePointRange(0x20, 0x7E));
-        CHECK(loaded.charactersFile.View() == "Fonts/Used.txt");
-        CHECK(loaded.pageWidth == 512 && loaded.pageMaxHeight == 1024);
-        CHECK(loaded.padding == scene.EditFont().importOptions.padding);
-        CHECK(loaded.extendBox == scene.EditFont().importOptions.extendBox);
-        CHECK(loaded.kerning == 5 && loaded.distanceFieldScale == 8);
-        CHECK(loaded.distanceFieldScanRadiusScale == 0.5f);
+        CHECK(prebaked.pageInfos[1].sourceHash.bytes[31] == (editor ? 7 : 0));
 #endif
     }
 }

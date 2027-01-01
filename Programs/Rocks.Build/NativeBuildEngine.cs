@@ -17,6 +17,7 @@ public sealed class NativeBuildEngine
     {
         // 단계별 벽시계 시간이다(빌드 증거 native.* — Docs/Design/ReflectionHeaderParser.ko.md HP7c, no-op 빌드의 고정 비용을 재려고).
         var phases = new List<NativeBuildPhase>();
+        DateTime invoked = DateTime.UtcNow;
         long phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
         void Phase(string name)
         {
@@ -72,7 +73,7 @@ public sealed class NativeBuildEngine
         request = GeneratedSources.Write(request);
         // 계획 두 단계(Docs/Design/ReflectionFoundations.ko.md 8.1절): BuildInfo 정의 TU를 만들어 실행 파일 소스에 더한 뒤 액션
         // 그래프를 세운다. 첫 InputSnapshot은 Prepare가 읽은 값의 메모로 만들어 마지막 비교가 Prepare 읽기부터 빌드 끝까지를
-        // 덮는다(ActionGraph.Create는 파일 내용을 읽지 않으므로 메모에 없는 파일은 그 뒤 여기서 처음 읽는다).
+        // 덮는다. 계획(ActionGraph)도 소스를 읽어 묶음과 PCH를 정하므로 Prepare는 그 소스를 계획보다 먼저 메모에 읽어 둔다.
         // 작업 파일 집합(Docs/Design/UnityBuildPch.ko.md 7.1절)은 계획을 세우기 전에 한 번 구한다. git이 끝날 때까지 기다리고 실패는
         // 빌드 오류다(시간으로 포기해 빈 집합으로 진행하면 같은 입력에서 다른 묶음 구성이 나온다).
         Phase("generated-sources");
@@ -80,15 +81,15 @@ public sealed class NativeBuildEngine
         {
             request = request with
             {
-                WorkingSet = await SourceWorkingSet.QueryAsync(request.RootDirectory, request.Toolchain.Environment, cancellationToken)
+                WorkingSet = SourceWorkingSet.WithoutOutputs(await SourceWorkingSet.QueryAsync(request.RootDirectory, request.Toolchain.Environment,
+                    cancellationToken, status: request.WorkingCopyStatus), request.OutputDirectory)
             };
         }
 
         Phase("working-set");
-        var prepared = BuildInfoGenerator.Prepare(request);
+        BuildInfoPreparation prepared = BuildInfoGenerator.Prepare(request, Phase);
         request = prepared.Request;
-        Phase("build-info");
-        var plan = prepared.Plan ?? ActionGraph.Create(request);
+        NativePlan plan = prepared.Plan;
         Phase("action-graph");
         // 묶음 파일을 쓴다(Docs/Design/UnityBuildPch.ko.md 6.3절 — 출력 잠금 아래, 구성이 같으면 다시 쓰지 않는다). compile action의
         // 입력이므로 첫 InputSnapshot 전에 있어야 한다.
@@ -107,15 +108,20 @@ public sealed class NativeBuildEngine
         Phase("plan-files");
         if (request.PlanOnly)
         {
-            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. include 소유 위반은 알림으로만
-            // 낸다(Docs/Design/BuildTargets 3.5절 BS1c — 작업 중인 트리의 compile DB도 얻을 수 있어야 한다).
-            IReadOnlyList<IncludeOwnership.Violation> planned = new IncludePreflight(request, plan.Actions, new IncludeOwnership(request, plan.Actions),
-                new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan)).Run(cancellationToken: cancellationToken);
+            // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. 확실한 include 소유 위반은
+            // 정식 빌드와 같이 실패다(Docs/Design/BuildTargets 3.5절 BS1c). 파일은 이미 썼으므로 실패한 계획의 compile DB도 쓸 수 있다.
+            var planOwnership = new IncludeOwnership(request, plan.Actions);
+            var planInputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan);
+            string? planFailure = planOwnership.Collect(new IncludePreflight(request, plan.Actions, planOwnership, planInputs).Run(cancellationToken: cancellationToken),
+                new HashSet<string>(), false).Failure;
             Phase("include-preflight");
+            string? planChanges = PchChanges.Describe(plan.Actions, planInputs, request.RootDirectory);
+            Phase("pch-changes");
             return new NativeBuildResult
             {
                 IdeCompiles = IdePlanner.Select(plan, request.OutputDirectory),
-                Succeeded = true,
+                Succeeded = planFailure is null,
+                Failure = planFailure,
                 ExecutedActions = 0,
                 SkippedActions = 0,
                 ModuleOutputs = plan.ModuleOutputs,
@@ -125,7 +131,7 @@ public sealed class NativeBuildEngine
                 UnityBatches = plan.UnityBatches.Count,
                 PchActions = plan.Actions.Count(action => action.Kind == "Pch"),
                 AdaptiveSeparated = plan.AdaptiveSeparated,
-                Notices = [.. plan.Notices, .. planned.Select(violation => "Include ownership: " + violation.Text)],
+                Notices = planChanges is null ? plan.Notices : [.. plan.Notices, planChanges],
                 PlanOnly = true,
                 Phases = phases,
                 ToolchainFingerprint = prepared.ToolchainFingerprint
@@ -139,16 +145,32 @@ public sealed class NativeBuildEngine
         string toolchainKey = Fingerprints.Toolchain(request.Toolchain);
         Phase("toolchain-key");
         string initialInputs = InputSnapshot(request, plan, prepared.Digests);
+        // 나란히 도는 다른 빌드가 방금 읽은 입력을 다시 읽지 않게 바로 저장한다(Docs/Design/UnityBuildPch.ko.md 4.8절).
+        FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
+        // 이름 목록은 컴파일을 시작하기 전의 것이어야 한다(Docs/Design/BuildReuse 10.4절).
+        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.OutputDirectory);
+        Phase("include-inventory");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
-        var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo);
+        var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo) { Includes = includes };
         // 다시 컴파일할 소스의 include 소유 위반을 컴파일 전에 찾는다(Docs/Design/BuildTargets 3.5절 BS1c). 있으면 컴파일을 시작하지 않는다.
         CompileFreshness freshness = CompileFreshness.Of(plan.Actions, toolchainKey, store, inputs, request.MaxParallelism, cancellationToken);
         Phase("compile-freshness");
+        if (PchChanges.Describe(plan.Actions, inputs, request.RootDirectory) is string pchChanges)
+        {
+            Console.WriteLine(pchChanges);
+        }
+
+        Phase("pch-changes");
         var ownership = new IncludeOwnership(request, plan.Actions);
         IReadOnlyList<IncludeOwnership.Violation> early = new IncludePreflight(request, plan.Actions, ownership, inputs)
             .Run(action => !freshness.IsCurrent(action), cancellationToken);
         Phase("include-preflight");
+        if (plan.Actions.Any(action => !freshness.IsCurrent(action)))
+        {
+            await Fingerprints.WaitPastClockStepAsync(invoked, cancellationToken);
+        }
+
         int announced = 0;
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
         var slots = new ActionSlots(request.MaxParallelism);
@@ -209,12 +231,17 @@ public sealed class NativeBuildEngine
                 {
                     store.Forget(task.Result.Id);
                 }
+
+                store.ForgetMigrated();
             }
 
-            store.Save();
             Phase("stability-check");
+            store.DropOrphans(plan.Actions.Select(action => action.Id).ToHashSet(StringComparer.Ordinal));
+            store.Save();
+            Phase("save-records");
         }
 
+        includes?.Announce(request.OutputDirectory, stable);
         bool succeeded = stable && results.All(value => value.Succeeded);
         string? moduleManifest = null;
         IReadOnlyList<string> notices = plan.Notices;
@@ -228,15 +255,8 @@ public sealed class NativeBuildEngine
                 results.Where(value => value.Succeeded).Select(value => value.Id).ToHashSet(StringComparer.Ordinal), succeeded);
             Phase("include-ownership");
             notices = [.. notices, .. checkedIncludes.Notices];
-            if (checkedIncludes.ViolationCount != 0)
-            {
-                ownershipFailure = $"Include ownership check failed ({checkedIncludes.ViolationCount} includes of headers the source cannot see; " +
-                    "Docs/Design/BuildTargets section 3.5 BS1b):\n" + string.Join("\n", checkedIncludes.Violations) +
-                    (checkedIncludes.ViolationCount > checkedIncludes.Violations.Count
-                        ? $"\n... and {checkedIncludes.ViolationCount - checkedIncludes.Violations.Count} more" : "") +
-                    "\nAll violations: " + checkedIncludes.ReportPath;
-                succeeded = false;
-            }
+            ownershipFailure = checkedIncludes.Failure;
+            succeeded = succeeded && ownershipFailure is null;
         }
 
         if (succeeded)
@@ -284,6 +304,7 @@ public sealed class NativeBuildEngine
             ToolchainFingerprint = prepared.ToolchainFingerprint,
             ToolBuildIds = toolBuildIds,
             ModuleManifestPath = moduleManifest,
+            IncludeCheck = includes?.Report,
             Phases = phases
         };
 

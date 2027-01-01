@@ -103,7 +103,7 @@
 
 - RS-T11(WPO bounds는 53.5절 FU5에서 끝남): 그림자 view GPU culling, 여러 view 한 dispatch·multi-draw indirect(backend 최적화 — 15.2절), 인스턴스 occlusion query(UE `InstanceOcclusionQueryMask`).
 
-### 27.10 반투명과 입자의 간접 그리기(개정 924)
+### 27.10 반투명과 입자의 간접 그리기(개정 929)
 
 상태: 구현 끝(2026-12-31). 실제 GPU에서는 아직 돌리지 않았다. 엔진 셰이더 둘이 바뀌어 다시 쿠킹해야 한다. 요청은 Plume PUR22다.
 

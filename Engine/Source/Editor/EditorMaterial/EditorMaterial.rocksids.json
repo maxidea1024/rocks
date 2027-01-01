@@ -143,6 +143,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialFontValue::font",
+      "id": "1c261266052c4aa98111f6814db94620",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialFontValue::page",
+      "id": "3ca913d64a25412f9e1246b40c797070",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::blendMode",
       "id": "624679403d0b49d1a5e87501bf3d8640",
       "aliases": [],
@@ -668,6 +682,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::font",
+      "id": "3fefd2b116e24bcd914c72bc30c7a249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialParameterObject::isOverridden",
       "id": "8d92f1395c3c4773ae07073cfc54cc7c",
       "aliases": [],
@@ -803,6 +824,13 @@
       "kind": "type",
       "name": "rocks::editor::MaterialFavoriteSettings",
       "id": "b878f7828c0444888f65b9a40115c3d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialFontValue",
+      "id": "094881a5f1a2413a90fca4eb3e81ee95",
       "aliases": [],
       "retired": false
     },

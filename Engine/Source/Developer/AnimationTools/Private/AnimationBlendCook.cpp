@@ -2,6 +2,7 @@
 
 #include <Animation/Blend/AnimationBlend.generated.h>
 #include <Animation/Blend/AnimationBlendValidation.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Object/ObjectRegistry.h>
 
 // 애니메이션 블렌드 쿠킹 처리기다(Docs/Design/AnimationBlend 3.2절).

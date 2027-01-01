@@ -213,7 +213,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
     const auto arrive = [&](NetObjectId object, bool& late) noexcept -> const Slot* {
         const Slot* slot = FindSlot(object);
         if (slot != nullptr) {
-            trace.loadedAtNs = math::Max(trace.loadedAtNs, slot->loadedAtNs);
+            trace.loadedAt = trace.loadedAt.Later(slot->loadedAt);
         }
 
         if (slot == nullptr || slot->discarded || (slot->spawned && IsEnding(*slot))) {
@@ -450,18 +450,18 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
             IsParentWait(reason) != IsParentWait(slot.waitReason) ||
             (reason == WaitReason::Asset) != (slot.waitReason == WaitReason::Asset)) {
             slot.waitingSinceNs = nowNs;
-            slot.waitCountedFromNs = nowNs;
+            slot.waitCountedFrom = waitClock_.Now();
             slot.waitTold = false;
         }
 
         slot.waitReason = reason;
         // 에셋이 오래 걸리는 것은 host가 에셋마다 알린다.
         if (reason == WaitReason::Asset) {
-            slot.loadedAtNs = nowNs;
+            slot.loadedAt = waitClock_.Now();
         }
 
         if (reason == WaitReason::None || reason == WaitReason::Asset ||
-            !IsWaitOverdue(index, slot, nowNs) || slot.waitTold) {
+            !IsWaitOverdue(index, slot) || slot.waitTold) {
             continue;
         }
 
@@ -485,16 +485,18 @@ void NetClientReplication::NoteWaits(uint64 nowNs) noexcept {
 
 // 부모가 에셋을 읽은 시간은 세지 않는다. 세면 다 읽은 바로 그때 자식의 기한이 지나 있어, 떼어 낼
 // 자식을 부모가 자리를 잡기 전에 놓는다.
-bool NetClientReplication::IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs) noexcept {
-    const auto overdue = [&]() noexcept { return nowNs - slot.waitCountedFromNs >= WaitLimitNs; };
+bool NetClientReplication::IsWaitOverdue(uint32 index, Slot& slot) noexcept {
+    const NetWatchedTime now = waitClock_.Now();
+    const auto overdue = [&]() noexcept {
+        return now.NsSince(slot.waitCountedFrom) >= WaitLimitNs;
+    };
     // 이미 알렸고 놓을 것도 아니면 기한을 더 쓰지 않는다. 수신 단계마다 따라가지 않는다.
     if (!overdue() || !IsParentWait(slot.waitReason) || (slot.waitTold && !slot.detaching)) {
         return overdue();
     }
 
     const WaitTrace trace = TraceWait(index);
-    const uint64 loadedAt = trace.loading ? nowNs : trace.loadedAtNs;
-    slot.waitCountedFromNs = math::Max(slot.waitCountedFromNs, loadedAt);
+    slot.waitCountedFrom = slot.waitCountedFrom.Later(trace.loading ? now : trace.loadedAt);
     return overdue();
 }
 

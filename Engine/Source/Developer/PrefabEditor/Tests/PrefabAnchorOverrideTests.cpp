@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <PrefabEditor/PrefabOverrideRevert.h>
 #include <TestSupport/Test.h>
 #include "PrefabOverrideTestScene.h"

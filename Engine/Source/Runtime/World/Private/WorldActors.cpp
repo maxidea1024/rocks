@@ -289,6 +289,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
+    if (placement == nullptr) {
+        record.spawnCollision = params.spawnCollision;
+    }
+
     record.entityId = entityGuid;
     record.transient = placement != nullptr ? placement->transient : params.transient;
     if (params.transient) {
@@ -993,6 +997,18 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Success(false));
     }
 
+    // 4.5) 막힌 자리면 옮기거나 만들지 않는다(UE PostActorConstruction — InitializeComponents와
+    //      PostInitializeComponents 사이). 모든 body가 있고, 자리를 읽는 Possess는 아직이다.
+    if (auto settled = SettleSpawnedActor(actor, record->spawnCollision); !settled) {
+        FailActor(actor);
+        return finish(Result<bool>::Failure(settled.Error()));
+    }
+
+    record = FindActorRecord(actor);
+    if (record == nullptr || record->state == ActorState::PendingDestroy) {
+        return finish(Result<bool>::Success(false));
+    }
+
     // 5) 프레임워크 PostAwake(UE PostInitializeComponents — 모든 Component OnAwake 뒤). 실패하면
     //    Spawn이 실패하고, OnAwake가 성공했으므로 정리에서 OnDestroy를 받는다.
     auto posted =
@@ -1668,6 +1684,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     record->state = ActorState::PendingDestroy;
     record->endReason = reason;
+    ++moveMarks_;
     placedRevision_ += record->fromLevel ? 1 : 0;
     // 파괴는 프레임 끝까지 미뤄지지만 Entity 색인에서는 요청 때 뺀다 — 같은 값으로 다시 만들기(삭제
     // undo·Unpack 되돌리기)가 그 사이에 와도 겹치지 않게(Docs/Design/WorldEditing.ko.md 2.3절).

@@ -14,13 +14,13 @@ using graphics::ResourceAccess;
 TraceScopeName WritePass("Test.WriteVirtualShadowPool");
 TraceScopeName ReadPass("Test.ReadVirtualShadows");
 
-// 가상 그림자를 쓰지 않는 화면의 자원은 버퍼 하나뿐이고, 그대로 읽을 수 있다.
+// 가상 그림자를 쓰지 않는 화면의 자원도 버퍼와 풀이 모두 있고, 그대로 읽을 수 있다.
 TEST(VirtualShadowReads_EmptyIsReadable) {
     testing::GraphBench bench;
     RenderGraph graph(bench.Next());
     const auto reads = CreateEmptyVirtualShadowReads(graph);
     REQUIRE(reads);
-    CHECK(!reads.Value().pages.IsNull() && reads.Value().pool.IsNull());
+    CHECK(!reads.Value().pages.IsNull() && !reads.Value().pool.IsNull());
     GraphPassAccesses accesses(graph);
     DeclareVirtualShadowReads(reads.Value(), ResourceAccess::SrvCompute, accesses);
     REQUIRE(graph.AddPass(ReadPass, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,

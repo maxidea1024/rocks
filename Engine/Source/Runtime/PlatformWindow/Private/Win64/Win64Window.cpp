@@ -10,6 +10,8 @@
 #include <Input/TouchIndexAllocator.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/MouseLockArea.h>
+#include <PlatformWindow/WindowScaleOverride.h>
+#include <PlatformWindow/WorkAreaLimit.h>
 
 #include "../Common/DisplayFocus.h"
 #include "../Common/DisplayMode.h"
@@ -320,6 +322,29 @@ LONG ScaleUpForDpi(uint32 logical, UINT dpi) noexcept {
                              USER_DEFAULT_SCREEN_DPI);
 }
 
+// monitorDpi인 모니터에 있는 창이 쓸 DPI다. 시험이 정한 배율(WindowScaleOverride)이 있으면
+// 그것이다.
+UINT EffectiveDpi(UINT monitorDpi) noexcept {
+    const float scale = WindowScaleOverride();
+    if (scale > 0) {
+        return static_cast<UINT>(math::Round(scale * static_cast<float>(USER_DEFAULT_SCREEN_DPI)));
+    }
+
+    return monitorDpi != 0 ? monitorDpi : USER_DEFAULT_SCREEN_DPI;
+}
+
+// 창을 놓을 수 있는 작업 영역이다. 시험이 정한 상한(WorkAreaLimit)이 있으면 그만큼만 쓴다.
+RECT UsableWorkArea(const MONITORINFO& monitor) noexcept {
+    RECT work = monitor.rcWork;
+    const IntVec2 limit = WorkAreaLimit();
+    if (limit.x > 0 && limit.y > 0) {
+        work.right = math::Min(work.right, work.left + static_cast<LONG>(limit.x));
+        work.bottom = math::Min(work.bottom, work.top + static_cast<LONG>(limit.y));
+    }
+
+    return work;
+}
+
 // width×height 창을 reference 창 가운데에 놓을 왼쪽 위다(Docs/Design/UiToolkit 41.3절 — 모달 창).
 // reference가 최소화돼 있으면 그 모니터 작업 영역 가운데다. 크기는 작업 영역으로 줄이고 자리는 작업
 // 영역 안으로 밀어 넣는다. 창·모니터 정보를 못 읽으면 거짓이다.
@@ -330,7 +355,7 @@ bool PlaceOverWindow(HWND reference, LONG& width, LONG& height, POINT& placed) n
         return false;
     }
 
-    const RECT& work = monitor.rcWork;
+    const RECT work = UsableWorkArea(monitor);
     RECT rect = work;
     if (!IsIconic(reference) && !GetWindowRect(reference, &rect)) {
         return false;
@@ -690,9 +715,8 @@ public:
 
     // 창 DPI의 커서 크기에 맞는 그림으로 커서를 다시 만든다. 실패면 앞의 커서를 남기고 false다.
     bool RebuildCustomCursor(CustomCursor& custom) noexcept {
-        const UINT dpi = window_ != nullptr ? GetDpiForWindow(window_) : 0;
-        const int target =
-            GetSystemMetricsForDpi(SM_CXCURSOR, dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI);
+        const UINT dpi = EffectiveDpi(window_ != nullptr ? GetDpiForWindow(window_) : 0);
+        const int target = GetSystemMetricsForDpi(SM_CXCURSOR, dpi);
         const WindowIconImage& image = PickIcon(custom.images.View(), target);
         const auto hotspotX =
             static_cast<DWORD>(custom.hotspot.x * static_cast<float>(image.width - 1) + 0.5f);
@@ -839,8 +863,7 @@ public:
         // 모니터로 옮겨도 WM_DPICHANGED를 받지 않는다).
         const bool centerOwner = desc.centerOnOwner && owner && !useDesktopPosition;
         if (centerOwner) {
-            const UINT ownerDpi =
-                GetDpiForWindow(owner) != 0 ? GetDpiForWindow(owner) : USER_DEFAULT_SCREEN_DPI;
+            const UINT ownerDpi = EffectiveDpi(GetDpiForWindow(owner));
             RECT scaled = {0, 0, ScaleUpForDpi(desc.width, ownerDpi),
                            ScaleUpForDpi(desc.height, ownerDpi)};
             if (!customFrame_ && !AdjustWindowRectExForDpi(&scaled, style, FALSE, 0, ownerDpi)) {
@@ -884,8 +907,7 @@ public:
         // 창이 놓인 모니터의 DPI로 크기를 다시 맞춘다(프로세스가 DPI를 인식할 때만 96이 아니다 —
         // WindowDesc 크기는 논리 크기, desktopPosition은 물리 픽셀이다). 아직 보이지 않으므로
         // 깜빡이지 않는다.
-        const UINT windowDpi = GetDpiForWindow(window_);
-        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
+        const UINT dpi = EffectiveDpi(GetDpiForWindow(window_));
         dpiScale_ = static_cast<float>(dpi) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
         ApplyIcons(desc.icons, dpi);
         const bool center = desc.centerInWorkArea && !useDesktopPosition && !centerOwner;
@@ -920,7 +942,7 @@ public:
                     return Fail("GetMonitorInfoW", GetLastError());
                 }
 
-                const RECT& work = monitor.rcWork;
+                const RECT work = UsableWorkArea(monitor);
                 const LONG workWidth = work.right - work.left;
                 const LONG workHeight = work.bottom - work.top;
                 width = width < workWidth ? width : workWidth;
@@ -1262,12 +1284,16 @@ public:
             textInput_.Activate(client);
             // 활성 입력기가 TIP이면 TSF 문서로 받는다(아니면 IMM — 22.13절).
             (void)textServices_.Attach(client);
-        } else if (textServices_.HasDocument() && !client.AllowsInputMethod()) {
-            // 같은 문맥이 비밀번호·읽기 전용이 됐다 — 문서를 뗀다(TIP 조합·평문 거울이 남지 않게).
-            textServices_.Detach(true);
-        } else if (!textServices_.HasDocument() && client.AllowsInputMethod()) {
-            // IME를 다시 허용했다 — TIP이면 문서를 붙인다.
-            (void)textServices_.Attach(client);
+        } else {
+            textInput_.UpdateInputMethodAllowed();
+            if (textServices_.HasDocument() && !textInput_.AcceptsInputMethod()) {
+                // 같은 문맥이 비밀번호·읽기 전용이 됐다 — 문서를 뗀다(TIP 조합·평문 거울이 남지
+                // 않게).
+                textServices_.Detach(true);
+            } else if (!textServices_.HasDocument() && textInput_.AcceptsInputMethod()) {
+                // IME를 다시 허용했다 — TIP이면 문서를 붙인다.
+                (void)textServices_.Attach(client);
+            }
         }
 
         AssociateInputMethod(client.AllowsInputMethod());
@@ -1426,7 +1452,7 @@ public:
         }
 
         // 전체 화면 창은 작업 표시줄을 덮으므로 모니터 전체가 팝업 영역이다.
-        RECT area = fullscreenStyle_ != 0 ? info.rcMonitor : info.rcWork;
+        RECT area = fullscreenStyle_ != 0 ? info.rcMonitor : UsableWorkArea(info);
         POINT corners[2] = {{area.left, area.top}, {area.right, area.bottom}};
         // 창이 화면 원점에 있으면 정상 결과도 0이므로 오류 코드로 구분한다.
         ::SetLastError(0);
@@ -2729,7 +2755,7 @@ private:
         RECT client{};
         if (resizable_ && !IsZoomed(window_) && !fullscreenStyle_ && !lookup.popupOpen &&
             GetClientRect(window_, &client)) {
-            const UINT dpi = GetDpiForWindow(window_);
+            const UINT dpi = EffectiveDpi(GetDpiForWindow(window_));
             const int border = MulDiv(CustomFrameResizeBorder, dpi, USER_DEFAULT_SCREEN_DPI);
             const int corner =
                 border + MulDiv(CustomFrameCornerExtension, dpi, USER_DEFAULT_SCREEN_DPI);
@@ -2866,8 +2892,7 @@ private:
             return;
         }
 
-        const UINT windowDpi = GetDpiForWindow(window_);
-        const UINT dpi = windowDpi != 0 ? windowDpi : USER_DEFAULT_SCREEN_DPI;
+        const UINT dpi = EffectiveDpi(GetDpiForWindow(window_));
         RECT frame = {0, 0, MulDiv(static_cast<int>(minimumWidth_), dpi, USER_DEFAULT_SCREEN_DPI),
                       MulDiv(static_cast<int>(minimumHeight_), dpi, USER_DEFAULT_SCREEN_DPI)};
         if (!customFrame_) {
@@ -2989,8 +3014,8 @@ private:
         case WM_DPICHANGED: {
             // 배율을 먼저 바꾸고 OS가 제안한 사각형으로 옮긴다(UE ProcessDeferredMessage — 이동
             // modal 루프 안이어도 그 WM_SIZE의 live resize가 새 배율로 그린다, 19.2절).
-            dpiScale_ =
-                static_cast<float>(LOWORD(wParam)) / static_cast<float>(USER_DEFAULT_SCREEN_DPI);
+            dpiScale_ = static_cast<float>(EffectiveDpi(LOWORD(wParam))) /
+                        static_cast<float>(USER_DEFAULT_SCREEN_DPI);
             dpiChanged_ = true;
             // 등록한 그림 커서를 새 DPI 크기로 다시 고른다(25.2절).
             for (CustomCursor& custom : customCursors_) {

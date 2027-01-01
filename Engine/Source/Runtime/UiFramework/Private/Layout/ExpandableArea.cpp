@@ -264,9 +264,16 @@ Vec2 ExpandableArea::ComputeDesiredSize(float) const noexcept {
         return {};
     }
 
-    const Vec2 head = header_->SlotDesiredSize();
-    const Vec2 body =
-        rollout_->GetVisibility() == Visibility::Collapsed ? Vec2{} : rollout_->SlotDesiredSize();
+    // 접힌 본문의 크기는 0이다.
+    return CombinedSize(header_->SlotDesiredSize(), rollout_->SlotDesiredSize());
+}
+
+Vec2 ExpandableArea::MeasureForWidth(float width) noexcept {
+    return header_ ? CombinedSize(header_->MeasureInSlot(width), rollout_->MeasureInSlot(width))
+                   : Vec2{};
+}
+
+Vec2 ExpandableArea::CombinedSize(Vec2 head, Vec2 body) const noexcept {
     float height = head.y + body.y;
     if (maxHeight_ > 0) {
         height = math::Min(height, maxHeight_);
@@ -281,11 +288,11 @@ Result<void> ExpandableArea::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    const float head = header_->SlotDesiredSize().y;
+    const float head = header_->MeasureInSlot(geometry.size.x).y;
     auto arranged =
         header_->ArrangeInSlot(GetGeometry().MakeChild({geometry.size.x, head}, {}, {}, {}));
     if (arranged && rollout_->GetVisibility() != Visibility::Collapsed) {
-        const float body = rollout_->SlotDesiredSize().y;
+        const float body = rollout_->MeasureInSlot(geometry.size.x).y;
         arranged = rollout_->ArrangeInSlot(
             GetGeometry().MakeChild({geometry.size.x, body}, {1, 0, 0, 1, 0, head}, {}, {}));
     }

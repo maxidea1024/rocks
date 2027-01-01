@@ -340,6 +340,27 @@ Result<void> QuantizeLightmap(Span<const LightmapTexelValue> texels,
     return Result<void>::Success();
 }
 
+LightmapPreviewTexel EncodeLightmapPreviewTexel(const LightmapTexelValue& texel) noexcept {
+    const LightmapLuvw hq = LightmapGetLuvw(texel.coefficients[LightmapHqCoefficientIndex]);
+    const Vec3& direction = texel.coefficients[LightmapHqCoefficientIndex + 1];
+    LightmapPreviewTexel result;
+    result.color =
+        Vec4(platform::PlatformMath::Sqrt(hq.uvw[0]), platform::PlatformMath::Sqrt(hq.uvw[1]),
+             platform::PlatformMath::Sqrt(hq.uvw[2]), LightmapHqLogL(hq.l));
+    // 셰이더는 (w − 0.5) ÷ 255를 LogL에 더한다.
+    result.direction = Vec4(direction.x, direction.y, direction.z, LightmapHalf);
+    return result;
+}
+
+LightmapQuantization LightmapPreviewQuantization() noexcept {
+    LightmapQuantization result;
+    result.scaleVectors[LightmapHqCoefficientIndex] = Vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    result.scaleVectors[LightmapHqCoefficientIndex + 1] = Vec4(1.0f, 1.0f, 1.0f, 0.0f);
+    result.addVectors[LightmapHqCoefficientIndex + 1] =
+        Vec4(0.0f, 0.0f, 0.0f, LightmapShConstantTerm);
+    return result;
+}
+
 uint8 QuantizeStaticShadow(float normalized) noexcept {
     const float truncated = platform::PlatformMath::Trunc(normalized * LightmapByteMaximum);
     if (!(truncated >= 0.0f)) {

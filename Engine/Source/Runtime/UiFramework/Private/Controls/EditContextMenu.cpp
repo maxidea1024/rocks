@@ -161,7 +161,7 @@ Result<SharedPtr<Element>> EditContextMenu::Make() noexcept {
                   CommandChord(input::Key::C, super));
     menu.AddEntry(CommonText::Paste,
                   {.execute = action(EditMenuCommand::Paste),
-                   .canExecute = Enabled(state.canEdit && canPaste_)},
+                   .canExecute = Enabled(state.canEdit && (canPaste_ || state.canPasteOther))},
                   CommandChord(input::Key::V, super));
     KeyChord deleteChord;
     deleteChord.key = input::Key::Delete;

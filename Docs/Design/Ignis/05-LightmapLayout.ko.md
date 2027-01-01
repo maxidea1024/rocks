@@ -34,7 +34,7 @@ UE `FLayoutUV`(`MUC/Private/LayoutUV.cpp`, `MUC/Public/LayoutUV.h`)와 같은 �
 5. **기록.** 배치 결과를 `dstLightmapIndex` 채널에 쓴다. 빌드는 `lightMapCoordinateIndex`를 바꾸지 않는다(UE와 같다 — 맞추는 것은 임포트, 5.2절).
 
 - 결정성: 같은 입력이면 같은 UV다. UE는 큰 메시(chart 10만 개 이상·해상도 1000 이상)에서 배율 후보를 병렬로 시도하지만 고르는 규칙은 순서와 무관하다. Ignis도 병렬로 돌리되 결과는 UE와 같이 큰 배율부터 차례로 보아 처음 성공한 것을 고른다(실행 순서와 무관).
-- 배치 실패(chart 수 > R², UV 면적 합 0)는 경고 `LightmapUvPackFailed`를 내고 빌드를 계속한다(UE `MeshDescriptionHelper.cpp:123`이 결과를 버리고 계속하는 것과 같다). 결과 채널은 쓰지 않고, 굽기 검사기가 IGN003으로 보고한다(14.7.2절).
+- 배치 실패(chart 수 > R², UV 면적 합 0)는 경고 `LightmapUvPackFailed`를 내고 빌드를 계속한다(UE `MeshDescriptionHelper.cpp:123`이 결과를 버리고 계속하는 것과 같다). 결과 채널은 쓰지 않는다. 채널을 새로 만든 메시는 모든 UV가 0이라 라이트맵이 비고, 굽기 검사기가 IGN002로 보고한다(14.7.4절).
 - 생성 결과는 메시 빌드 결과의 일부라 메시 빌드 캐시 키에 위 설정이 들어간다. 원본 UV(`srcLightmapIndex`)를 그대로 쓰려면 `generateLightmapUVs`를 끄고 `lightMapCoordinateIndex`를 지정한다.
 - UE와 같은 출력인지는 IG-U 비교(13.9절)에서 chart 수·배치 효율·겹침 0을 본다. byte 단위 같음은 요구하지 않는다(자체 구현).
 

@@ -3,7 +3,6 @@
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Lighting/LightingBuildUserSettings.generated.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -13,10 +12,10 @@ namespace ShellLightingPreferences_cpp {
 
 namespace {
 
-constexpr StringView LayerTag = "lighting-build";
-constexpr StringView LayerBranch = "Editor";
-constexpr StringView LayerSource = "<LightingBuild>";
-constexpr usize LayerTextBytes = 128;
+constexpr StringView QualityTarget = "Editor.LightingBuild.quality";
+constexpr StringView ShowPreviewTarget = "Editor.LightingBuild.showPreview";
+constexpr StringView FollowEditsTarget = "Editor.LightingBuild.followEdits";
+constexpr StringView ShowProgressBarsTarget = "Editor.LightingBuild.showProgressBars";
 
 // 설정 파일에 쓰는 이름이다(LightBakeQuality의 열거자 이름).
 StringView QualityToken(LightBakeQuality quality) noexcept {
@@ -34,25 +33,17 @@ StringView QualityToken(LightBakeQuality quality) noexcept {
     return "Preview";
 }
 
-Result<void> WriteLayer(config::ConfigContext& settings, StringView text) noexcept {
-    if (auto replaced = settings.ReplaceLayerText(config::ConfigLayer::User, LayerTag, LayerBranch,
-                                                  LayerSource, text);
-        !replaced) {
-        return Result<void>::Failure(replaced.Error());
-    }
-
-    auto synced = settings.Sync();
-    return synced ? Result<void>::Success() : Result<void>::Failure(synced.Error());
+StringView BoolToken(bool value) noexcept {
+    return value ? StringView("true") : StringView("false");
 }
 
 } // namespace
 
 } // namespace ShellLightingPreferences_cpp
 
-ShellLightingPreferences::ShellLightingPreferences(Allocator& allocator,
-                                                   config::ConfigContext* settings,
+ShellLightingPreferences::ShellLightingPreferences(config::ConfigContext* settings,
                                                    platform::FileSystem* files) noexcept
-    : allocator_(allocator), settings_(settings), files_(files) {
+    : settings_(settings), files_(files) {
 }
 
 const LightingBuildUserSettings& ShellLightingPreferences::Values() const noexcept {
@@ -69,16 +60,56 @@ void ShellLightingPreferences::SetQuality(LightBakeQuality quality) noexcept {
         return;
     }
 
-    if (&Values() == &own_) {
+    if (UsesContext()) {
+        Store(QualityTarget, QualityToken(quality));
+    } else {
         own_.quality = quality;
+    }
+}
+
+void ShellLightingPreferences::SetShowsPreview(bool shows) noexcept {
+    using namespace ShellLightingPreferences_cpp;
+    if (shows == ShowsPreview()) {
         return;
     }
 
-    StringBuilder<LayerTextBytes> text(allocator_);
-    Result<void> written =
-        text.TryAppendFormat(R"({{"LightingBuild":{{"quality":"{}"}}}})", QualityToken(quality));
+    if (UsesContext()) {
+        Store(ShowPreviewTarget, BoolToken(shows));
+    } else {
+        own_.showPreview = shows;
+    }
+}
+
+void ShellLightingPreferences::SetFollowsEdits(bool follows) noexcept {
+    using namespace ShellLightingPreferences_cpp;
+    if (follows == FollowsEdits()) {
+        return;
+    }
+
+    if (UsesContext()) {
+        Store(FollowEditsTarget, BoolToken(follows));
+    } else {
+        own_.followEdits = follows;
+    }
+}
+
+void ShellLightingPreferences::SetShowsProgressBars(bool shows) noexcept {
+    using namespace ShellLightingPreferences_cpp;
+    if (shows == ShowsProgressBars()) {
+        return;
+    }
+
+    if (UsesContext()) {
+        Store(ShowProgressBarsTarget, BoolToken(shows));
+    } else {
+        own_.showProgressBars = shows;
+    }
+}
+
+void ShellLightingPreferences::Store(StringView target, StringView value) noexcept {
+    Result<void> written = config::SetUserValue(*settings_, target, value);
     if (written) {
-        written = WriteLayer(*settings_, text.View());
+        written = settings_->Sync();
     }
 
     if (written && files_ != nullptr) {
@@ -90,8 +121,8 @@ void ShellLightingPreferences::SetQuality(LightBakeQuality quality) noexcept {
     }
 
     if (!written) {
-        Log::Warning(LogEditorFramework, "The lighting quality could not be saved ({Error})",
-                     ErrorCodeName(written.Error()));
+        Log::Warning(LogEditorFramework, "The setting {Setting} could not be saved ({Error})",
+                     target, ErrorCodeName(written.Error()));
     }
 }
 

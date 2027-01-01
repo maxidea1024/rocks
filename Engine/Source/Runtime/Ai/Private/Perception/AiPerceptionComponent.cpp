@@ -1,5 +1,6 @@
 #include <Ai/AiSettings.generated.h>
 #include <Ai/AiSettings.h>
+#include <Ai/AiSystemSwitch.h>
 #include <Ai/Perception/AiPerceptionComponent.generated.h>
 #include <Ai/Perception/AiPerceptionComponent.h>
 #include <Ai/Perception/AiPerceptionSystem.h>
@@ -28,6 +29,16 @@ AiPerceptionComponent::~AiPerceptionComponent() noexcept = default;
 
 AiPerceptionSystem* AiPerceptionComponent::System() const noexcept {
     return HasWorld() ? GetWorld().GetSubsystem<AiPerceptionSystem>() : nullptr;
+}
+
+AiPerceptionSystem* AiPerceptionComponent::ListeningSystem() const noexcept {
+    if (!HasWorld()) {
+        return nullptr;
+    }
+
+    return listenerId_ != InvalidAiPerceptionListenerId
+               ? System()
+               : FindActiveAiSubsystem<AiPerceptionSystem>(GetWorld());
 }
 
 TypeRegistry& AiPerceptionComponent::ConfigTypes() const noexcept {
@@ -63,24 +74,14 @@ Result<void> AiPerceptionComponent::OnAwake() noexcept {
     cleanedUp_ = false;
     awake_ = true;
 
-    AiPerceptionSystem* system = System();
-    if (system == nullptr) {
+    if (AiPerceptionSystem* system = ListeningSystem()) {
+        if (auto registered = RegisterSenses(*system); !registered) {
+            return registered;
+        }
+    } else if (IsAiSystemEnabled(world)) {
+        // AI를 끈 맵에서는 등록하지 않는 것이 정상이다.
         Log::Warning(LogAiPerception, "Perception component #{Slot} found no perception system",
                      Handle().slot);
-    } else {
-        perceptionFilter_.Clear();
-        dominantSenseId_ = system->SenseIdOf(dominantSense);
-        if (!sensesConfig.IsEmpty()) {
-            for (const InstancedStruct<AiSenseConfig>& config : sensesConfig) {
-                if (auto registered = RegisterSenseConfig(*system, config); !registered) {
-                    return registered;
-                }
-            }
-
-            if (auto updated = system->UpdateListener(*this); !updated) {
-                return updated;
-            }
-        }
     }
 
     // owner가 AiController면 그 perception component로 건다(UE OnRegister AIOwner).
@@ -176,16 +177,37 @@ AiPerceptionComponent::RegisterSenseConfig(AiPerceptionSystem& system,
     return SetMaxStimulusAge(sense, base->MaxAge());
 }
 
+Result<void> AiPerceptionComponent::RegisterSenses(AiPerceptionSystem& system) noexcept {
+    perceptionFilter_.Clear();
+    dominantSenseId_ = system.SenseIdOf(dominantSense);
+    if (sensesConfig.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (const InstancedStruct<AiSenseConfig>& config : sensesConfig) {
+        if (auto registered = RegisterSenseConfig(system, config); !registered) {
+            return registered;
+        }
+    }
+
+    return system.UpdateListener(*this);
+}
+
 Result<void> AiPerceptionComponent::ApplyConfiguredSense(usize index, bool added) noexcept {
     // UE ConfigureSense의 등록 뒤 부분(9.11절·9.18절): 깨어난 뒤면 시스템에 알린다.
-    AiPerceptionSystem* system = System();
+    AiPerceptionSystem* system = ListeningSystem();
     if (!awake_ || system == nullptr) {
         return Result<void>::Success();
     }
 
+    // 아직 listener가 아니면(감각 없이 깨어났거나 AI가 꺼진 동안 깨어났다) 감각을 모두 건다.
+    if (listenerId_ == InvalidAiPerceptionListenerId) {
+        return RegisterSenses(*system);
+    }
+
     const InstancedStruct<AiSenseConfig>& config = sensesConfig[index];
     const AiSenseId sense = system->SenseIdOfConfig(config);
-    if (added || listenerId_ == InvalidAiPerceptionListenerId) {
+    if (added) {
         if (auto registered = RegisterSenseConfig(*system, config); !registered) {
             return registered;
         }
@@ -221,7 +243,7 @@ const AiSenseConfig* AiPerceptionComponent::SenseConfig(AiSenseId sense) const n
 }
 
 void AiPerceptionComponent::RequestStimuliListenerUpdate() noexcept {
-    if (AiPerceptionSystem* system = System()) {
+    if (AiPerceptionSystem* system = ListeningSystem()) {
         if (auto updated = system->UpdateListener(*this); !updated) {
             Log::Error(LogAiPerception,
                        "Perception component #{Slot} could not update its listener ({Error})",

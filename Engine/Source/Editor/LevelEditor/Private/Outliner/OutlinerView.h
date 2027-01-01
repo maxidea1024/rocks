@@ -30,7 +30,6 @@ namespace rocks::ui {
 class Button;
 class CommandList;
 class HeaderRow;
-class HorizontalStack;
 class MenuAnchor;
 class MenuBuilder;
 class MessageDialog;
@@ -40,6 +39,7 @@ class TextShaper;
 class TreeView;
 class UiTimer;
 class VerticalStack;
+class WrapStack;
 struct Platform;
 } // namespace rocks::ui
 
@@ -151,6 +151,10 @@ inline constexpr TextLiteral OutlinerCurrentFolderText =
 inline constexpr TextLiteral OutlinerCurrentFolderToolTipText =
     Loc("Outliner.CurrentFolder.Mark.ToolTip",
         "This is your current folder. New actors you create will appear here.");
+// 현재 폴더의 이름에 올리면 보이는 글이다(UE ActorFolderIsCurrentDescription).
+inline constexpr TextLiteral OutlinerCurrentFolderNameToolTipText =
+    Loc("Outliner.CurrentFolder.Name.ToolTip",
+        "{Folder}\nThis is your current folder. New actors you create will appear here.");
 
 // Outliner 본체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·STD64·세부 11 — 견본
 // OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(눈·Item Label·Type),
@@ -384,6 +388,7 @@ private:
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
+    void OnActorListChanged(const EditDocument& document) noexcept override;
     // 현재 폴더가 바뀌었다(명령·undo·redo — 행의 표시를 다시 묶는다).
     void OnCurrentFolderChanged(const EditDocument& document) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,
@@ -681,7 +686,7 @@ private:
     OutlinerPreferences preferences_;
     // 레벨이 없을 때 가운데에 보이는 자리다(안내 글 + 단추 줄).
     SharedPtr<ui::VerticalStack> emptyArea_;
-    SharedPtr<ui::HorizontalStack> emptyRow_;
+    SharedPtr<ui::WrapStack> emptyRow_;
     SharedPtr<const ui::CommandList> mainFrameCommands_;
     // 문맥 메뉴 채우기 문맥에 넣는 레벨 편집 메뉴 문맥이다.
     LevelEditorMenuContext menuContext_{};

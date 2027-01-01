@@ -1,5 +1,6 @@
 #include <MeshTools/Import/PhysicalMaterialMaskImporter.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/MaterialMaskData.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>

@@ -134,7 +134,13 @@ private:
     // looks로 바꾸고 앞과 다르면 참이다.
     bool Replace(const MaterialPinLook (&looks)[material::MaterialOutputPinCount]) noexcept;
 
+    // 에셋마다 만든 핀에 그 에셋의 이름을 보인다(MED123). 모르면 서술 이름 그대로다.
+    void PresentAssetName(const GraphPinPresentationQuery& query,
+                          GraphPinPresentation& out) const noexcept;
+
     Allocator& allocator_;
+    // 핀 키의 pool이다(Initialize 뒤).
+    NamePool* names_ = nullptr;
     EditDocument* document_ = nullptr;
     ObjectHandle asset_{};
     WeakPtr<GraphCanvas> canvas_;

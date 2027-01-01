@@ -241,6 +241,73 @@ TEST(PluginResolution_DescribesDifferenceWithTheBuild) {
         StringComparison::CaseSensitive));
 }
 
+// 켜지 않은 엔진 플러그인 가운데 모듈이 있는 것만 이름 순으로 준다(BuildTargets 3.13절 — C#에 대응
+// 없음). 프로젝트 플러그인은 꺼져 있어도 넣지 않는다.
+TEST(PluginResolution_ListsDisabledEnginePlugins) {
+    SystemAllocator allocator;
+    const PluginResolveContext context{.targetType = DescriptorTargetType::Editor,
+                                       .platform = DescriptorPlatform::Windows,
+                                       .configuration = DescriptorConfiguration::Development};
+    struct Case {
+        StringView project;
+        Span<const StringView> expected;
+    };
+    // Steam은 프로젝트가, Tools는 기본값이 켠다. Art와 Wrapper에는 모듈이 없다.
+    static constexpr StringView Basic[] = {"Desktop", "EditorData", "Mobile", "Net", "ServerKit"};
+    // Tools를 끄고 Steam도 적지 않았다.
+    static constexpr StringView Disables[] = {"Desktop",   "EditorData", "Mobile", "Net",
+                                              "ServerKit", "Steam",      "Tools"};
+    const Case cases[] = {{"Basic", Span<const StringView>(Basic)},
+                          {"Disables", Span<const StringView>(Disables)}};
+    for (const Case& test : cases) {
+        FixtureProject fixture;
+        REQUIRE(LoadFixtureProject(test.project, fixture));
+        EnabledPluginSet enabled;
+        Array<const PluginDescriptor*> disabled(allocator);
+        // 해석하기 전에는 아는 것이 없다.
+        REQUIRE(enabled.AppendDisabledEnginePlugins(disabled));
+        CHECK(disabled.IsEmpty());
+        REQUIRE(enabled.TryResolve(context, "Editor", Span<const PluginReference>(),
+                                   fixture.project, fixture.catalog));
+        REQUIRE(enabled.AppendDisabledEnginePlugins(disabled));
+        REQUIRE(disabled.Size() == test.expected.Size());
+        for (usize index = 0; index < disabled.Size(); ++index) {
+            CHECK(disabled[index]->Name() == test.expected[index]);
+        }
+    }
+
+    FixtureProject fixture;
+    REQUIRE(LoadFixtureProject("ProjectPlugins", fixture));
+    EnabledPluginSet enabled;
+    REQUIRE(enabled.TryResolve(context, "Editor", Span<const PluginReference>(), fixture.project,
+                               fixture.catalog));
+    Array<const PluginDescriptor*> disabled(allocator);
+    REQUIRE(enabled.AppendDisabledEnginePlugins(disabled));
+    for (const PluginDescriptor* plugin : disabled) {
+        CHECK(fixture.catalog.OriginAt(fixture.catalog.Find(plugin->Name())) ==
+              PluginOrigin::Engine);
+    }
+
+    // 타깃 참조가 켠 플러그인은 켜진 것이다. 실패한 해석은 아무것도 주지 않는다.
+    const PluginReference target[] = {PluginReference{
+        .name = "Desktop", .enabled = true, .targets = {}, .platforms = {}, .configurations = {}}};
+    REQUIRE(enabled.TryResolve(context, "Editor", Span<const PluginReference>(target),
+                               fixture.project, fixture.catalog));
+    disabled.Clear();
+    REQUIRE(enabled.AppendDisabledEnginePlugins(disabled));
+    for (const PluginDescriptor* plugin : disabled) {
+        CHECK(plugin->Name() != "Desktop");
+    }
+
+    const PluginReference ghost[] = {PluginReference{
+        .name = "Ghost", .enabled = true, .targets = {}, .platforms = {}, .configurations = {}}};
+    CHECK(!enabled.TryResolve(context, "Editor", Span<const PluginReference>(ghost),
+                              fixture.project, fixture.catalog));
+    disabled.Clear();
+    REQUIRE(enabled.AppendDisabledEnginePlugins(disabled));
+    CHECK(disabled.IsEmpty());
+}
+
 // 호스트 도구 문맥(C#에 대응 없음 — BuildTargets 3.10절 2항): targetPlatforms에 호스트가 없어도
 // 풀리고, 다른 플랫폼 조건으로 꺼진 의존은 뺀다. 기술자가 끈 의존은 그대로 오류다.
 TEST(PluginResolution_HostToolIgnoresShippingPlatforms) {

@@ -1,6 +1,5 @@
 #include "OutlinerView.h"
 
-#include "OutlinerDragOperation.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 
@@ -9,6 +8,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/DragDrop/OutlinerDragOperation.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>

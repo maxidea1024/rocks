@@ -9,7 +9,7 @@
 ### 1.1 버전과 원본 데이터
 
 - Unicode **18.0.0**(2026-09-01 배포, `https://www.unicode.org/Public/18.0.0/ucd/`).
-- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), `SpecialCasing.txt`·`PropList.txt`(대소문자 바꾸기 — 1.6절), `Scripts.txt`(Script 속성 — UAX #24, LZ4d2a 2026-12-16)·`PropertyValueAliases.txt`(Script 값의 ISO 15924 짧은 이름 — `sc` 줄, 같은 날), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
+- 원본 파일: `UnicodeData.txt`(General_Category·정규 분해·결합 등급), `CompositionExclusions.txt`(교차 확인용), `DerivedNormalizationProps.txt`(Full_Composition_Exclusion·NFC_QC·NFD_QC), `CaseFolding.txt`(상태 C·S), `DerivedCoreProperties.txt`(Default_Ignorable_Code_Point), `NormalizationTest.txt`(시험), `SpecialCasing.txt`·`PropList.txt`(대소문자 바꾸기 — 1.6절), `Blocks.txt`(블록 이름 — 1.7절), `Scripts.txt`(Script 속성 — UAX #24, LZ4d2a 2026-12-16)·`PropertyValueAliases.txt`(Script 값의 ISO 15924 짧은 이름 — `sc` 줄, 같은 날), Unicode 라이선스 원문(`https://www.unicode.org/license.txt` — UCD 디렉터리 밖에 있다).
 - 위치: `Core/Source/ThirdParty/UnicodeData/ucd-18.0.0/`(원본 파일 + `license.txt`) + `ThirdParty.json`. 출처는 `UCD.zip`(URL·SHA-256)이고 라이선스 원문은 별도 출처이므로 manifest `licenses` 항목의 선택 필드 `licenseSource { url, sha256 }`에 적는다(라이선스 파일은 원본 디렉터리에 두고 `files`에 등록한다 — 기존 "라이선스 파일은 등록된 원본 파일" 규칙 유지). 처음에는 최상위 선택 필드였고, 2026-11-12에 단일 `license` 객체를 `licenses` 배열로 바꾸며 항목별 필드로 옮겼다([Compression.ko.md](Compression.ko.md) 3.2절).
 - 버전 올리기: 원본 교체 + 생성기 재실행 + 시험 갱신 한 묶음. 정규화·case pair 안정성 정책 덕분에 이미 할당된 문자의 정규화·folding 결과는 바뀌지 않지만 **General_Category·Default_Ignorable·Script는 안정성 정책 대상이 아니다** — 이전 버전에서 유효한 경로 이름이 무효가 될 수 있고, Script가 바뀌면 번역문 문자 체계 경고(Localization 7.9절 규칙 14)와 `IsScriptCode` 결과(새 문자 체계)가 바뀐다. 그래서 버전을 올릴 때 생성기가 경로 허용 집합의 이전·이후 차이를 보고하고, `asset-index-verify`로 프로젝트 이름을 다시 검사하는 절차를 둔다. AssetIndex 캐시 키에 Unicode 버전이 들어가므로 버전을 올리면 캐시가 무효화된다(AS 7절).
 
@@ -92,6 +92,20 @@ Result<void> TryToLower(StringView input, CaseMappingLanguage language, StringBu
 - 원본: 같은 `UCD.zip`에서 `SpecialCasing.txt`와 `PropList.txt`(Soft_Dotted)를 더한다. Cased·Case_Ignorable은 이미 있는 `DerivedCoreProperties.txt`에서 읽는다.
 - 표: 속성 레코드 bit 25–27이 Cased·Case_Ignorable·Soft_Dotted다. 단순 대문자·소문자 대응은 folding과 같은 구간 표 둘, 조건 없는 전체 대응은 (코드 포인트, 시작, 길이) 정렬 표 둘이다. 조건이 있는 줄(Final_Sigma와 lt·tr·az)은 코드로 쓰고, 생성기는 그 줄의 목록이 아는 16줄과 같은지 본다 — 새 조건이 생기면 생성 실패다.
 - 오류와 out 되돌림은 1.4절과 같다. ASCII뿐인 입력은 표를 보지 않는다.
+
+### 1.7 유니코드 블록(`Core/Text/UnicodeBlocks.h`, 2026-12-31 — 글꼴 편집기 [Font 17장](Font/17-FontEditor.ko.md))
+
+```cpp
+struct UnicodeBlock { StringView name; char32_t first; char32_t last; };
+Span<const UnicodeBlock> UnicodeBlocks() noexcept;
+const UnicodeBlock* FindUnicodeBlock(char32_t first, char32_t last) noexcept;
+```
+
+- 사람이 문자 구간을 이름으로 고를 때 쓴다(UE `FUnicodeBlockRange`). 문자 체계의 판정은 블록이 아니라 `GetScript`다.
+- 원본: 같은 `UCD.zip`의 `Blocks.txt`. 이름은 유니코드의 공식 영어 이름 그대로이고 번역하지 않는다.
+- 표: 속성 표와 다른 파일(`Private/Text/UnicodeBlockTable.generated.h`)이다. 이 표를 쓰지 않는 프로그램은 링크에서 빠진다. 명령과 정책 검사는 `unicode-block-table`이다. 생성기는 오름차순, 겹침 없음, 16칸 열에 맞음, 이름 중복 없음을 확인하고 어긋나면 만들지 않는다.
+- `FindUnicodeBlock`은 처음과 끝이 모두 같은 블록만 찾는다(이분 탐색).
+- 시험: `Blocks.txt`의 모든 줄과 표가 같은 차례로 같다. 모든 블록이 양 끝으로 찾아지고, 한쪽만 같은 구간은 없다.
 
 ## 2. 결정적 수학
 

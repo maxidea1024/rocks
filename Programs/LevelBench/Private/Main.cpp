@@ -1,18 +1,17 @@
+#include "BenchAllocator.h"
+#include "BenchTypes.h"
+#include "BenchWorld.h"
+#include "InstanceScene.h"
+
 #include <Compression/Compression.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
-#include <Object/ConstructionContext.h>
-#include <Object/ModuleTypeRegistrations.h>
-#include <Object/TypeRegistry.h>
-#include <Platform/Atomics.h>
 #include <Platform/Clock.h>
-#include <Platform/Memory.h>
 #include <World/Actor.generated.h>
 #include <World/LevelSaveChecks.h>
-#include <World/World.h>
 #include <stdio.h>
 
 // 레벨 본문 규모 측정 도구다(Docs/Design/LevelPackage 2.6절 LevelGraphLimits 확정 — LP2). Actor
@@ -24,122 +23,31 @@
 //   비용 — LP3e)
 // - zstd: Cooked 본문의 기본 Zstd 압축 크기·시간(sidecar 무압축 비용 — LP4)
 // - peak: 해석·편입 동안 늘어난 살아 있는 할당 byte의 최대(이미 쥔 본문 byte 위로 — 할당자 집계)
-// 할당자는 해제가 O(1)이고 살아 있는 byte와 그 최대를 센다.
 //
-// 사용: LevelBench [--actors N]...
+// 인스턴스 메시 장면(Docs/Design/PackedStructArray.ko.md 8절)은 --instances로 재며, 저장 형식 둘을
+// 같은 실행에서 견준다(InstanceScene.h).
+//
+// 사용: LevelBench [--actors N]... [--instances N[xC]]... (N = 인스턴스 합, C = 컴포넌트 수, 기본
+// 1)
+//   LevelBench --instances 60000 --instances 1000000x100
 namespace {
 
 using namespace rocks;
-
-class BenchAllocator final : public Allocator {
-public:
-    Result<void*> Allocate(usize bytes, usize alignment, uint32) noexcept override {
-        if (bytes == 0) {
-            return Result<void*>::Success(nullptr);
-        }
-
-        // 앞자리에 크기와 앞자리 폭을 둔다.
-        const usize header = 2 * sizeof(usize);
-        const usize prefix = alignment > header ? alignment : header;
-        void* base = platform::AlignedAllocate(bytes + prefix, prefix);
-        if (base == nullptr) {
-            return Result<void*>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        uint8* user = static_cast<uint8*>(base) + prefix;
-        reinterpret_cast<usize*>(user)[-1] = prefix;
-        reinterpret_cast<usize*>(user)[-2] = bytes;
-        ++allocations_;
-        live_ += bytes;
-        peak_ = live_ > peak_ ? live_ : peak_;
-        return Result<void*>::Success(user);
-    }
-
-    Result<void> Deallocate(void* address) noexcept override {
-        if (address == nullptr) {
-            return Result<void>::Success();
-        }
-
-        uint8* user = static_cast<uint8*>(address);
-        const usize prefix = reinterpret_cast<usize*>(user)[-1];
-        live_ -= reinterpret_cast<usize*>(user)[-2];
-        --allocations_;
-        platform::AlignedFree(user - prefix);
-        return Result<void>::Success();
-    }
-
-    uint64 Allocations() const noexcept {
-        return allocations_;
-    }
-
-    uint64 Live() const noexcept {
-        return live_;
-    }
-
-    // 최대 값을 지금 살아 있는 byte로 되돌린다(구간 측정의 시작).
-    void ResetPeak() noexcept {
-        peak_ = live_;
-    }
-
-    uint64 Peak() const noexcept {
-        return peak_;
-    }
-
-private:
-    // 측정은 한 스레드다(World·본문 해석 모두 이 스레드 — worker 없음).
-    uint64 allocations_ = 0;
-    uint64 live_ = 0;
-    uint64 peak_ = 0;
-};
-
-constexpr double FrameSeconds = 1.0 / 60.0;
-constexpr double BytesPerMebibyte = 1024.0 * 1024.0;
-
-double Milliseconds(uint64 nanoseconds) noexcept {
-    return static_cast<double>(nanoseconds) * 1e-6;
-}
-
-double Mebibytes(uint64 bytes) noexcept {
-    return static_cast<double>(bytes) / BytesPerMebibyte;
-}
-
-UniquePtr<World> MakeWorld(Allocator& memory, TypeRegistry& types, StringView name,
-                           uint32 salt) noexcept {
-    WorldDesc desc;
-    desc.name = name;
-    desc.context = {0x4c564c424e43ull, salt};
-    desc.timeStep = {FrameSeconds, 0.25, 8};
-    auto created = UniquePtr<World>::TryMake(memory, memory, types, desc);
-    return created ? Move(created.Value()) : UniquePtr<World>();
-}
+using namespace rocks::level_bench;
 
 int Measure(ModuleLoader& modules, uint32 actors) noexcept {
     BenchAllocator memory;
     int status = 0;
     {
-        // LevelAssets(World 포함 의존 폐포)의 리플렉션 타입은 모듈 로더가 등록한다(ModuleLoader
-        // 3.11절). 등록기는 레지스트리보다 먼저 뗀다.
-        if (!modules.Load("LevelAssets").IsOk()) {
+        BenchTypes benchTypes(memory, modules);
+        if (!benchTypes.Open("LevelAssets")) {
             return 2;
         }
 
-        TypeRegistry types(memory);
-        ModuleTypeRegistrations registrations(types, memory);
-        if (!modules.AttachTypeRegistrar(registrations).IsOk()) {
-            return 2;
-        }
-
-        struct DetachTypes {
-            ModuleLoader& loader;
-            ModuleTypeRegistrations& registrations;
-
-            ~DetachTypes() noexcept {
-                loader.DetachTypeRegistrar(registrations);
-            }
-        } detach{modules, registrations};
-
-        UniquePtr<World> source = MakeWorld(memory, types, "LevelBenchSource", 1);
-        UniquePtr<World> target = MakeWorld(memory, types, "LevelBenchTarget", 2);
+        TypeRegistry& types = benchTypes.Registry();
+        UniquePtr<World> source =
+            MakeWorld(memory, types, "LevelBenchSource", 1, WorldKind::Editor);
+        UniquePtr<World> target = MakeWorld(memory, types, "LevelBenchTarget", 2, WorldKind::Game);
         if (source.Get() == nullptr || target.Get() == nullptr || !source->Initialize() ||
             !target->Initialize()) {
             return 3;
@@ -250,7 +158,8 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         const uint64 validate = platform::MonotonicNanoseconds() - started;
         started = platform::MonotonicNanoseconds();
         auto adopted = AdoptLevelBody(memory, *target, *stage.Value());
-        if (!adopted || adopted.Value().actors != actors) {
+        // 레벨의 WorldSettings가 Actor 하나로 함께 편입된다.
+        if (!adopted || adopted.Value().actors != actors + 1) {
             return 11;
         }
 
@@ -283,35 +192,56 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
     return memory.Allocations() == 0 ? status : 13;
 }
 
-// 최대 측정 크기 수다(--actors를 이보다 많이 주면 앞의 것만 쓴다).
-constexpr uint32 MaxSizes = 8;
+// 최대 측정 크기 수다(인자를 이보다 많이 주면 앞의 것만 쓴다).
+constexpr usize MaxSizes = 8;
+
+// text 앞의 십진수를 읽고 그 다음 글자로 옮긴다. 숫자가 없으면 0이다.
+uint32 ReadNumber(const char*& text) noexcept {
+    uint32 value = 0;
+    for (; *text >= '0' && *text <= '9'; ++text) {
+        value = value * 10 + static_cast<uint32>(*text - '0');
+    }
+
+    return value;
+}
 
 // 실행 본문이다(Launch 공통 실행 계층이 크래시 수집·명령줄 캡처 뒤 부른다).
 int RunMain(launch::ApplicationContext& context) noexcept {
     const Span<const StringView> arguments = context.Arguments();
     uint32 sizes[MaxSizes];
-    uint32 count = 0;
+    usize sizeCount = 0;
+    InstanceScene scenes[MaxSizes];
+    usize sceneCount = 0;
     // Launch 인자의 Data()는 NUL로 끝난다.
-    for (usize index = 0; index + 1 < arguments.Size() && count < MaxSizes; ++index) {
-        const char* text = arguments[index].Data();
-        if (text[0] == '-' && text[1] == '-' && text[2] == 'a') {
-            uint32 value = 0;
-            for (const char* digit = arguments[index + 1].Data(); *digit >= '0' && *digit <= '9';
-                 ++digit) {
-                value = value * 10 + static_cast<uint32>(*digit - '0');
+    for (usize index = 0; index + 1 < arguments.Size(); ++index) {
+        const char* value = arguments[index + 1].Data();
+        if (arguments[index] == "--actors" && sizeCount < MaxSizes) {
+            sizes[sizeCount++] = ReadNumber(value);
+        } else if (arguments[index] == "--instances" && sceneCount < MaxSizes) {
+            InstanceScene& scene = scenes[sceneCount++];
+            scene.instances = ReadNumber(value);
+            if (*value == 'x') {
+                ++value;
+                scene.components = ReadNumber(value);
             }
-
-            sizes[count++] = value;
         }
     }
 
-    if (count == 0) {
-        sizes[count++] = 10000;
-        sizes[count++] = 100000;
+    if (sizeCount == 0 && sceneCount == 0) {
+        sizes[sizeCount++] = 10000;
+        sizes[sizeCount++] = 100000;
     }
 
-    for (uint32 index = 0; index < count; ++index) {
+    for (usize index = 0; index < sizeCount; ++index) {
         if (const int status = Measure(context.Modules(), sizes[index]); status != 0) {
+            printf("LevelBench failed with status %d\n", status);
+            return status;
+        }
+    }
+
+    for (usize index = 0; index < sceneCount; ++index) {
+        if (const int status = MeasureInstanceScene(context.Modules(), scenes[index]);
+            status != 0) {
             printf("LevelBench failed with status %d\n", status);
             return status;
         }

@@ -236,7 +236,6 @@ private:
     // 지금까지 올라온 Polyte page의 번호로 넘기는 값과, 성기다고 적혀 다시 그린 층의 수다.
     uint32 polyteRevision_ = 1;
     uint32 refinedLayers_ = 0;
-    render::RenderHandle tableHandle_;
     bool overflowed_ = false;
     bool copied_ = false;
     // 이 프레임에 고쳐 쓴 HZB 상태의 수다.
@@ -633,7 +632,6 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
         out = exported ? exported.Value() : render::RenderHandle{};
         return exported.IsOk();
     };
-    render::GraphBuffer table;
     for (uint32 view = 0; view < viewCount_; ++view) {
         ViewMarks& target = views_[view];
         auto buffers = pages_.BeginView(frame, view, Screen());
@@ -641,7 +639,6 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
             return false;
         }
 
-        table = buffers.Value().table;
         target.numbers = pages_.Numbers();
         bool ok = true;
         if (view == 0 && restoreRecords) {
@@ -669,8 +666,7 @@ bool PagesTest::Record(const CaseDesc& desc, bool restoreRecords, bool fill) noe
     }
 
     hzbWritten_ = 0;
-    const bool ended = pages_.EndFrame(frame).IsOk() && exportBuffer(table, tableHandle_);
-    if (!Check(ended, "the frame ends")) {
+    if (!Check(pages_.EndFrame(frame).IsOk(), "the frame ends")) {
         return false;
     }
 
@@ -1163,7 +1159,8 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
 
     if (ok) {
         CompareRedraw(reference);
-        (void)CompareWords(tableHandle_, reference.Table(), "the page table matches the reference");
+        (void)CompareWords(pages_.Table(), reference.Table(),
+                           "the page table matches the reference");
         CompareRecords(reference);
         CompareOrder(reference);
         if (fill) {
@@ -1174,7 +1171,6 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         }
     }
 
-    Retire(tableHandle_);
     overflowed_ = overflowed_ || stats.failedRequests != 0;
     return ok && Check(expectedStats_.TryPushBack(stats).IsOk(), "the counts are kept");
 }

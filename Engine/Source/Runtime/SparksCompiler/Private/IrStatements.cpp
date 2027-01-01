@@ -172,22 +172,39 @@ enum PathStepKind : uint8 {
 } // namespace
 
 void IrBuilder::LowerAssignment(uint32 node) noexcept {
-    // 평가 순서는 왼쪽에서 오른쪽(SL §3.3): 대상 경로의 객체·key를 먼저 한 번 평가하고, 오른쪽 값을
-    // 계산한 뒤 쓴다. 유지 자원은 새 값 획득(오른쪽) → 이전 값 해제 → 저장 순이다(SL §7.1).
+    // 평가 순서는 왼쪽에서 오른쪽(SL §3.3): 대상 경로의 객체·key를 먼저 한 번 평가하고 오른쪽 값을
+    // 계산한 뒤 쓴다. 바깥 값(컨테이너·struct)은 쓰기 바로 앞에서 읽는다 — 오른쪽이 부른 함수가
+    // 같은 필드를 고쳤으면 그 변경을 지우지 않는다. `await`가 든 대입은 경로 전체를 기다린 뒤에
+    // 평가한다 (SL §3.11 — 기다리는 동안 객체가 사라질 수 있다). 유지 자원은 새 값 획득(오른쪽) →
+    // 이전 값 해제 → 저장 순이다(SL §7.1).
     const uint32 target = tree_->Child(node, 0);
     const uint32 valueNode = tree_->Child(node, 1);
     const StringView op = checker_.TokenText(module_, node);
     const uint32 type = c_.ExpressionType(module_, target);
     Array<PathStep> path(checker_.allocator_);
     if (op == "=") {
-        static_cast<void>(EvaluatePath(target, path, false));
-        StorePath(path.View(), Coerce(Lower(valueNode, type), type, valueNode));
+        const bool waits = checker_.ContainsAwait(module_, valueNode);
+        if (!waits && !PreparePath(target, path)) {
+            return;
+        }
+
+        const uint32 value = Coerce(Lower(valueNode, type), type, valueNode);
+        if (waits && !PreparePath(target, path)) {
+            return;
+        }
+
+        static_cast<void>(LoadPath(path.View(), false));
+        StorePath(path.View(), value);
         return;
     }
 
     // 복합 대입 `a op= b`: 경로의 현재 값을 읽고 연산한 뒤 같은 경로에 쓴다(Scalar 값뿐 — 문자열
     // `+=`는 없다).
-    const uint32 current = EvaluatePath(target, path, true);
+    if (!PreparePath(target, path)) {
+        return;
+    }
+
+    const uint32 current = LoadPath(path.View(), true);
     const uint32 rightType = c_.ExpressionType(module_, valueNode);
     const uint32 right = Lower(valueNode, rightType != NoType ? rightType : type);
     const uint32 result = NewValue(type);
@@ -204,35 +221,59 @@ void IrBuilder::LowerAssignment(uint32 node) noexcept {
         Add(IrOp::Binary, result + slot, current + slot, b, 0, node, static_cast<uint8>(kind));
     }
 
+    if (MayRunCode(valueNode)) {
+        static_cast<void>(LoadPath(path.View(), false)); // 오른쪽이 고친 바깥 값을 다시 읽는다
+    }
+
     StorePath(path.View(), result);
 }
 
-uint32 IrBuilder::EvaluatePath(uint32 node, Array<PathStep>& path, bool readLeaf) noexcept {
+bool IrBuilder::MayRunCode(uint32 node) const noexcept {
+    if (node == NoNode) {
+        return false;
+    }
+
+    if (tree_->Node(node).kind == SyntaxKind::Call) {
+        return true;
+    }
+
+    for (const uint32 child : tree_->Children(node)) {
+        if (MayRunCode(child)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool IrBuilder::PreparePath(uint32 node, Array<PathStep>& path) noexcept {
     while (node != NoNode && tree_->Node(node).kind == SyntaxKind::Parenthesized) {
         node = tree_->Child(node, 0);
     }
 
     if (node == NoNode || Failed()) {
-        return NoIrRegister;
+        return false;
     }
 
     PathStep step;
     step.node = node;
+    step.type = c_.ExpressionType(module_, node);
     const SyntaxNode& entry = tree_->Node(node);
     const uint32 symbol = c_.NodeSymbol(module_, node);
-    const uint32 type = c_.ExpressionType(module_, node);
     auto push = [&]() noexcept {
         if (auto pushed = path.TryPushBack(step); !pushed) {
             Fail(pushed.Error());
+            return false;
         }
+
+        return true;
     };
     const SymbolKind kind = symbol == NoSymbol ? SymbolKind::BuiltinType : c_.symbols_[symbol].kind;
     if (entry.kind == SyntaxKind::Identifier &&
         (kind == SymbolKind::Local || kind == SymbolKind::Parameter)) {
         step.kind = PathLocal;
         step.symbol = symbol;
-        push();
-        return LocalRegister(symbol);
+        return push();
     }
 
     if (entry.kind == SyntaxKind::Identifier &&
@@ -240,14 +281,7 @@ uint32 IrBuilder::EvaluatePath(uint32 node, Array<PathStep>& path, bool readLeaf
         step.kind = PathField;
         step.symbol = symbol;
         step.object = this_;
-        push();
-        if (!readLeaf) {
-            return NoIrRegister;
-        }
-
-        const uint32 value = NewValue(type);
-        Add(IrOp::GetField, value, this_, NoIrRegister, symbol, node);
-        return value;
+        return push();
     }
 
     if (entry.kind == SyntaxKind::Member && symbol != NoSymbol &&
@@ -257,83 +291,111 @@ uint32 IrBuilder::EvaluatePath(uint32 node, Array<PathStep>& path, bool readLeaf
         // 여기서 경로가 시작된다.
         const uint32 objectNode = tree_->Child(node, 0);
         const uint32 objectType = c_.ExpressionType(module_, objectNode);
-        const bool value = objectType != NoType && Layout(checker_, objectType).bank != IrBank::Ref;
-        step.chained = value;
-        step.object = value ? EvaluatePath(objectNode, path, true) : Lower(objectNode, NoType);
+        step.chained = objectType != NoType && Layout(checker_, objectType).bank != IrBank::Ref;
         step.symbol = symbol;
-        if (step.object == NoIrRegister) {
-            return NoIrRegister;
-        }
-
-        if (MathFieldSlots(objectType, c_.symbols_[symbol].name, step.offset, step.count)) {
-            step.kind = PathSlots;
-            push();
-            if (!readLeaf) {
-                return NoIrRegister;
+        if (step.chained) {
+            if (!PreparePath(objectNode, path)) {
+                return false;
             }
-
-            const uint32 copy = NewValue(type);
-            for (uint32 slot = 0; slot < step.count; ++slot) {
-                Add(IrOp::Move, copy + slot, step.object + step.offset + slot, NoIrRegister, 0,
-                    node);
+        } else {
+            step.object = Lower(objectNode, NoType);
+            if (step.object == NoIrRegister) {
+                return false;
             }
-
-            return copy;
         }
 
-        step.kind = PathField;
-        push();
-        if (!readLeaf) {
-            return NoIrRegister;
-        }
-
-        const uint32 read = NewValue(type);
-        Add(IrOp::GetField, read, step.object, NoIrRegister, symbol, node);
-        return read;
+        step.kind = MathFieldSlots(objectType, c_.symbols_[symbol].name, step.offset, step.count)
+                        ? PathSlots
+                        : PathField;
+        return push();
     }
 
     if (entry.kind == SyntaxKind::Index) {
-        // 컨테이너는 값(Buf)이다: 경로를 이어서 평가하고, key는 한 번 계산한다. 읽은 원소(`T?`)는
-        // 꺼낸 T로 다음 단계에 넘긴다(쓰기 경로의 원소는 있는 것으로 본다 — 없으면 실행 중 fault).
+        // 컨테이너는 값(Buf)이다: 경로를 이어서 평가하고, key는 한 번 계산한다.
         const uint32 objectNode = tree_->Child(node, 0);
         const uint32 objectType = c_.ExpressionType(module_, objectNode);
         step.kind = PathElement;
         step.chained = true;
-        step.object = EvaluatePath(objectNode, path, true);
+        if (!PreparePath(objectNode, path)) {
+            return false;
+        }
+
         uint32 keyType = checker_.intType_;
-        if (objectType != NoType && checker_.IsLanguage(objectType, "Map")) {
+        if (checker_.CollectionOf(objectType).kind == CollectionKind::Map) {
             keyType = checker_.Argument(objectType, 0);
         }
 
         const uint32 keyNode = tree_->Child(node, 1);
         step.key = Coerce(Lower(keyNode, keyType), keyType, keyNode);
-        push();
-        if (!readLeaf || step.object == NoIrRegister) {
-            return NoIrRegister;
-        }
-
-        const uint32 read = NewValue(type);
-        Add(IrOp::GetElement, read, step.object, step.key, 0, node);
-        if (type == NoType || !checker_.IsOptional(type)) {
-            return read;
-        }
-
-        // 쓰기 경로의 원소는 있어야 한다: 없으면 FAULT 3(IndexOutOfRange — SparksBytecode 3.1a절).
-        const uint32 present = NewValue(checker_.boolType_);
-        Add(IrOp::IsSome, present, read, NoIrRegister, 0, node);
-        const uint32 found = NewBlock();
-        const uint32 missing = NewBlock();
-        Add(IrOp::Branch, found, present, missing, 0, node);
-        StartBlock(missing);
-        Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultMissingElement, node);
-        StartBlock(found);
-        return Unwrap(read, checker_.NonOptional(type), node);
+        return push();
     }
 
     // 경로가 아닌 값(호출 결과·`this`·문맥 이름): 한 번 평가하고 다시 쓰지 않는다.
     step.kind = PathRoot;
-    push();
-    return Lower(node, type);
+    step.object = Lower(node, step.type);
+    return push();
+}
+
+uint32 IrBuilder::LoadPath(Span<PathStep> path, bool readLeaf) noexcept {
+    uint32 value = NoIrRegister; // 앞 단계까지의 현재 값
+    for (usize index = 0; index < path.Size() && !Failed(); ++index) {
+        PathStep& step = path[index];
+        if (step.chained) {
+            step.object = value;
+            if (value == NoIrRegister) {
+                return NoIrRegister;
+            }
+        }
+
+        if (index + 1 == path.Size() && !readLeaf) {
+            return NoIrRegister;
+        }
+
+        switch (step.kind) {
+        case PathLocal:
+            value = LocalRegister(step.symbol);
+            break;
+        case PathField:
+            value = NewValue(step.type);
+            Add(IrOp::GetField, value, step.object, NoIrRegister, step.symbol, step.node);
+            break;
+        case PathSlots:
+            value = NewValue(step.type);
+            for (uint32 slot = 0; slot < step.count; ++slot) {
+                Add(IrOp::Move, value + slot, step.object + step.offset + slot, NoIrRegister, 0,
+                    step.node);
+            }
+
+            break;
+        case PathElement: {
+            // 읽은 원소(`T?`)는 꺼낸 T로 다음 단계에 넘긴다.
+            value = NewValue(step.type);
+            Add(IrOp::GetElement, value, step.object, step.key, 0, step.node);
+            if (step.type == NoType || !checker_.IsOptional(step.type)) {
+                break;
+            }
+
+            // 쓰기 경로의 원소는 있어야 한다: 없으면 FAULT 3(IndexOutOfRange — SparksBytecode
+            // 3.1a절).
+            const uint32 present = NewValue(checker_.boolType_);
+            Add(IrOp::IsSome, present, value, NoIrRegister, 0, step.node);
+            const uint32 found = NewBlock();
+            const uint32 missing = NewBlock();
+            Add(IrOp::Branch, found, present, missing, 0, step.node);
+            StartBlock(missing);
+            Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultMissingElement,
+                step.node);
+            StartBlock(found);
+            value = Unwrap(value, checker_.NonOptional(step.type), step.node);
+            break;
+        }
+        default:
+            value = step.object; // PathRoot
+            break;
+        }
+    }
+
+    return value;
 }
 
 void IrBuilder::StorePath(Span<const PathStep> path, uint32 value) noexcept {
@@ -532,10 +594,7 @@ void IrBuilder::LowerFor(uint32 node) noexcept {
     if (range) {
         MoveValue(a, index, node);
     } else {
-        const uint32 sourceType = function_.registers[source].type;
-        const bool map = checker_.IsLanguage(checker_.NonOptional(sourceType), "Map");
-        const bool set = checker_.IsLanguage(checker_.NonOptional(sourceType), "Set");
-        if (map || set) {
+        if (checker_.CollectionOf(function_.registers[source].type).kind != CollectionKind::List) {
             // Map: (key[, 값]), Set: 원소.
             if (a != NoIrRegister) {
                 Add(IrOp::GetEntry, a, source, index, 0, first, IrEntryKey);

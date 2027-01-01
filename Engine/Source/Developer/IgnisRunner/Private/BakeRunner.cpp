@@ -29,6 +29,10 @@ namespace BakeRunner_cpp {
 // 한 묶음의 최소 단위 수와 스레드마다의 단위 수다.
 constexpr usize MinBatchUnits = 16;
 constexpr usize BatchUnitsPerThread = 2;
+// 미리보기를 낼 때의 최소 단위 수다. 묶음이 짧아야 먼저 구울 할당이 바뀐 것을 빨리 따라간다.
+constexpr usize MinPreviewBatchUnits = 8;
+// 남겨 두는 삼각형 목록의 수(묶음의 단위 수마다)다.
+constexpr usize TileListsPerBatchUnit = 2;
 constexpr int HookExitCode = 3;
 constexpr uint32 HangSleepMilliseconds = 1000;
 constexpr uint32 CancelPollMilliseconds = 1;
@@ -75,6 +79,7 @@ ErrorCode BakeRunner::RunPieces(usize count, Piece piece, const void* body) noex
 }
 
 void BakeRunner::AddProgress(uint64 work) noexcept {
+    (void)phaseWork_.FetchAdd<platform::MemoryOrder::Relaxed>(work);
     if (counter_.IsActive()) {
         counter_.Add(work);
     }
@@ -111,6 +116,7 @@ ErrorCode BakeRunner::Execute() noexcept {
         return error;
     }
 
+    ClearOldPreviews();
     stage_ = BakeWorkerFailure::SceneUnreadable;
     if (const ErrorCode error = ReadScene(); error != ErrorCode::None) {
         return error;
@@ -145,15 +151,23 @@ ErrorCode BakeRunner::Execute() noexcept {
         return error;
     }
 
+    if (const ErrorCode error = ComputeDraft(); error != ErrorCode::None) {
+        return error;
+    }
+
     if (const ErrorCode error = ComputePending(); error != ErrorCode::None) {
         return error;
     }
 
-    if (const ErrorCode error = FinishAllocations(); error != ErrorCode::None) {
+    // 장면은 단위를 다 계산할 때까지만 백엔드가 쓴다. BVH의 메모리를 먼저 돌려준다.
+    backend_.Reset();
+    // 할당보다 먼저 끝내야 할당을 후처리하는 동안 완성한 볼륨이 미리 보인다.
+    if (const ErrorCode error = FinishVolume(); error != ErrorCode::None) {
         return error;
     }
 
-    if (const ErrorCode error = FinishVolume(); error != ErrorCode::None) {
+    PublishFinishedVolume();
+    if (const ErrorCode error = FinishAllocations(); error != ErrorCode::None) {
         return error;
     }
 
@@ -224,6 +238,8 @@ ErrorCode BakeRunner::ReadScene() noexcept {
     targetSamples_ = BakeTargetSamples(scene_.settings);
     shadowSamples_ = BakeShadowSamples(scene_.settings);
     volumeSamples_ = BakeVolumeSamples(scene_.settings);
+    draftSamples_ = BakeDraftSamples(targetSamples_);
+    draftVolumeSamples_ = BakeDraftSamples(volumeSamples_);
     return ErrorCode::None;
 }
 
@@ -371,7 +387,7 @@ uint64 BakeRunner::WorkOf(const BakeWorkUnit& unit) const noexcept {
     case BakeWorkUnitKind::StaticShadow:
         return MeasureBakeShadowWork(scene_, unit);
     case BakeWorkUnitKind::VolumeBricks:
-        return VolumeWorkOf(uint64{unit.brickCount} * BakeVolumeBrickPoints);
+        return VolumeWorkOf(uint64{unit.brickCount} * BakeVolumeBrickPoints, volumeSamples_);
     case BakeWorkUnitKind::ShadowDepthMap:
         break;
     }
@@ -387,7 +403,10 @@ ErrorCode BakeRunner::StartProgress() noexcept {
     uint64 work = 0;
     for (const uint32 index : pending_) {
         work += WorkOf(units_[index]);
+        draftWork_ += preview_.IsActive() ? DraftWorkOf(units_[index]) : 0;
     }
+
+    work += draftWork_;
 
     for (const BakeAllocation& allocation : scene_.allocations) {
         work += WholeBakeAllocation(allocation).TexelCount() * BakeFinishWorkPerTexel;
@@ -443,24 +462,40 @@ ErrorCode BakeRunner::ComputePending() noexcept {
     return ComputeVolume(pending_.View().Slice(volumes, pending_.Size() - volumes));
 }
 
-ErrorCode BakeRunner::ComputeLightmaps(Span<const uint32> units) noexcept {
+usize BakeRunner::LightmapBatchUnits() const noexcept {
     using namespace BakeRunner_cpp;
-    const usize batchUnits =
-        math::Max(MinBatchUnits, static_cast<usize>(threads_) * BatchUnitsPerThread);
-    for (usize first = 0; first < units.Size(); first += batchUnits) {
-        const usize count = math::Min(batchUnits, units.Size() - first);
-        if (const ErrorCode error = ComputeBatch(units.Slice(first, count));
+    return preview_.IsActive()
+               ? math::Max(MinPreviewBatchUnits, static_cast<usize>(threads_))
+               : math::Max(MinBatchUnits, static_cast<usize>(threads_) * BatchUnitsPerThread);
+}
+
+ErrorCode BakeRunner::ComputeLightmaps(Span<const uint32> units) noexcept {
+    BakeLightmapQueue queue(allocator_);
+    if (const ErrorCode error = queue.Fill(units_.View(), units, scene_.allocations.Size());
+        error != ErrorCode::None) {
+        return error;
+    }
+
+    Array<uint32> batch(allocator_);
+    while (!queue.IsEmpty()) {
+        RefreshPriority();
+        if (const ErrorCode error = queue.Take(priority_.View(), LightmapBatchUnits(), batch);
             error != ErrorCode::None) {
             return error;
         }
 
-        if (const ErrorCode error = FinishUnits(count); error != ErrorCode::None) {
+        if (const ErrorCode error = ComputeBatch(batch.View(), queue); error != ErrorCode::None) {
+            return error;
+        }
+
+        if (const ErrorCode error = FinishUnits(batch.Size()); error != ErrorCode::None) {
             return error;
         }
     }
 
     // 묶음을 모두 끝냈으므로 남길 것이 없다.
     tiles_.Clear();
+    draftPoints_.Empty();
     return ErrorCode::None;
 }
 
@@ -514,33 +549,56 @@ ErrorCode BakeRunner::FinishWhole(uint32 unit, const Result<ContentHash>& hash,
     return FinishUnits(1);
 }
 
-ErrorCode BakeRunner::ComputeBatch(Span<const uint32> batch) noexcept {
-    if (const ErrorCode error = PrepareTiles(batch); error != ErrorCode::None) {
+ErrorCode BakeRunner::ComputeBatch(Span<const uint32> batch,
+                                   const BakeLightmapQueue& queue) noexcept {
+    phaseWork_.Store<platform::MemoryOrder::Relaxed>(0);
+    const ErrorCode error = TryComputeBatch(batch, queue);
+    if (error != ErrorCode::OutOfMemory || !preview_.IsActive()) {
         return error;
     }
 
+    // 미리보기가 쥔 메모리 때문일 수 있다. 모두 놓고 묶음을 처음부터 한 번 더 한다. 그래도
+    // 모자라면 미리보기를 끈 굽기도 모자란다.
+    StopPreview(error);
+    tiles_.Clear();
+    counter_.AddTotal(phaseWork_.Load<platform::MemoryOrder::Relaxed>());
+    stage_ = BakeWorkerFailure::ComputeFailed;
+    return TryComputeBatch(batch, queue);
+}
+
+ErrorCode BakeRunner::TryComputeBatch(Span<const uint32> batch,
+                                      const BakeLightmapQueue& queue) noexcept {
     Array<Optional<BakeUnitData>> data(allocator_);
-    if (!data.TryResize(batch.Size())) {
-        return ErrorCode::OutOfMemory;
+    if (const ErrorCode error = MakeUnits(batch, queue, data); error != ErrorCode::None) {
+        return error;
     }
 
-    const ErrorCode made = Split(batch.Size(), [&](usize slot) noexcept {
-        const BakeWorkUnit& unit = units_[batch[slot]];
-        auto unitData = MakeBakeUnitData(scene_, unit, *TilesOf(unit.allocation), allocator_);
-        if (!unitData) {
-            return unitData.Error();
+    TakeDraftPoints(data);
+    const BakeSampleIntervals intervals = PlanIntervals(data);
+    uint32 firstSample = 0;
+    for (uint32 index = 0; index < intervals.count; ++index) {
+        const uint32 end = intervals.ends[index];
+        if (const ErrorCode error = AccumulateBatch(data, firstSample, end - firstSample);
+            error != ErrorCode::None) {
+            return error;
         }
 
-        data[slot].Emplace(static_cast<BakeUnitData&&>(unitData.Value()));
-        CountWork();
-        return ErrorCode::None;
-    });
-    if (made != ErrorCode::None) {
-        return made;
+        firstSample = end;
+        if (end == targetSamples_) {
+            // 단위 파일을 쓰는 동안 미리보기를 끈 때보다 메모리를 더 쥐지 않게 한다.
+            for (Optional<BakeUnitData>& unit : data) {
+                unit.Value().DropOpenPoints();
+            }
+        }
+
+        if (const ErrorCode error = PublishBatch(data, end); error != ErrorCode::None) {
+            return error;
+        }
     }
 
-    if (const ErrorCode error = AccumulateBatch(data); error != ErrorCode::None) {
-        return error;
+    ++sampledBatches_;
+    if (sampledBatches_ == desc_.hooks.failBatchMemory) {
+        return ErrorCode::OutOfMemory;
     }
 
     stage_ = BakeWorkerFailure::WriteFailed;
@@ -557,24 +615,51 @@ ErrorCode BakeRunner::ComputeBatch(Span<const uint32> batch) noexcept {
     return written;
 }
 
-ErrorCode BakeRunner::PrepareTiles(Span<const uint32> batch) noexcept {
-    // 단위는 할당 순서라 앞 할당의 목록은 다시 쓰지 않는다. 앞 묶음의 마지막 할당만 이어 쓸 수
-    // 있다.
-    const uint32 firstAllocation = units_[batch[0]].allocation;
-    while (!tiles_.IsEmpty() && tiles_[0].Allocation() < firstAllocation) {
-        (void)tiles_.TryRemoveAt(0);
+ErrorCode BakeRunner::MakeUnits(Span<const uint32> batch, const BakeLightmapQueue& queue,
+                                Array<Optional<BakeUnitData>>& data) noexcept {
+    if (const ErrorCode error = PrepareTiles(batch, queue); error != ErrorCode::None) {
+        return error;
     }
 
+    if (!data.TryResize(batch.Size())) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    return Split(batch.Size(), [&](usize slot) noexcept {
+        const BakeWorkUnit& unit = units_[batch[slot]];
+        auto unitData = MakeBakeUnitData(scene_, unit, *TilesOf(unit.allocation), allocator_);
+        if (!unitData) {
+            return unitData.Error();
+        }
+
+        data[slot].Emplace(static_cast<BakeUnitData&&>(unitData.Value()));
+        CountWork();
+        return ErrorCode::None;
+    });
+}
+
+ErrorCode BakeRunner::PrepareTiles(Span<const uint32> batch,
+                                   const BakeLightmapQueue& queue) noexcept {
+    ++tileUse_;
     Array<uint32> missing(allocator_);
     for (const uint32 unit : batch) {
         const uint32 allocation = units_[unit].allocation;
-        const bool isListed = TilesOf(allocation) != nullptr ||
-                              (!missing.IsEmpty() && missing[missing.Size() - 1] == allocation);
-        if (!isListed && !missing.TryPushBack(allocation)) {
+        bool isListed = false;
+        for (TileList& list : tiles_) {
+            if (list.tiles.Allocation() == allocation) {
+                list.lastUse = tileUse_;
+                isListed = true;
+            }
+        }
+
+        // 한 할당의 단위는 묶음 안에서 이어져 있다.
+        isListed = isListed || (!missing.IsEmpty() && missing[missing.Size() - 1] == allocation);
+        if (!isListed && !missing.TryPushBack(uint32{allocation})) {
             return ErrorCode::OutOfMemory;
         }
     }
 
+    DropTiles(batch.Size() * BakeRunner_cpp::TileListsPerBatchUnit - missing.Size(), queue);
     Array<Optional<BakeTileTriangles>> made(allocator_);
     if (!made.TryResize(missing.Size())) {
         return ErrorCode::OutOfMemory;
@@ -595,7 +680,8 @@ ErrorCode BakeRunner::PrepareTiles(Span<const uint32> batch) noexcept {
     }
 
     for (Optional<BakeTileTriangles>& tiles : made) {
-        if (!tiles_.TryPushBack(static_cast<BakeTileTriangles&&>(tiles.Value()))) {
+        if (!tiles_.TryPushBack(
+                TileList{static_cast<BakeTileTriangles&&>(tiles.Value()), tileUse_})) {
             return ErrorCode::OutOfMemory;
         }
     }
@@ -603,17 +689,38 @@ ErrorCode BakeRunner::PrepareTiles(Span<const uint32> batch) noexcept {
     return ErrorCode::None;
 }
 
+void BakeRunner::DropTiles(usize maxCount, const BakeLightmapQueue& queue) noexcept {
+    for (usize index = tiles_.Size(); index > 0; --index) {
+        const TileList& list = tiles_[index - 1];
+        if (list.lastUse != tileUse_ && !queue.Has(list.tiles.Allocation())) {
+            (void)tiles_.TryRemoveAtSwap(index - 1);
+        }
+    }
+
+    // 먼저 구울 할당이 바뀌면 단위가 남은 할당의 목록이 쌓인다. 이번 묶음의 것은 묶음의 단위 수보다
+    // 많지 않아 버리지 않는다.
+    while (tiles_.Size() > maxCount) {
+        usize oldest = 0;
+        for (usize index = 1; index < tiles_.Size(); ++index) {
+            oldest = tiles_[index].lastUse < tiles_[oldest].lastUse ? index : oldest;
+        }
+
+        (void)tiles_.TryRemoveAtSwap(oldest);
+    }
+}
+
 const BakeTileTriangles* BakeRunner::TilesOf(uint32 allocation) const noexcept {
-    for (const BakeTileTriangles& tiles : tiles_) {
-        if (tiles.Allocation() == allocation) {
-            return &tiles;
+    for (const TileList& list : tiles_) {
+        if (list.tiles.Allocation() == allocation) {
+            return &list.tiles;
         }
     }
 
     return nullptr;
 }
 
-ErrorCode BakeRunner::AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexcept {
+ErrorCode BakeRunner::AccumulateBatch(Array<Optional<BakeUnitData>>& data, uint32 firstSample,
+                                      uint32 sampleCount) noexcept {
     // 단위로 나누면 라이트맵이 작은 장면에서 스레드가 논다.
     Array<RowJob> jobs(allocator_);
     for (usize slot = 0; slot < data.Size(); ++slot) {
@@ -627,13 +734,13 @@ ErrorCode BakeRunner::AccumulateBatch(Array<Optional<BakeUnitData>>& data) noexc
     return Split(jobs.Size(), [&](usize index) noexcept {
         const RowJob& job = jobs[index];
         BakeUnitData& unit = data[job.slot].Value();
-        auto done = backend_->Accumulate(BakeRowRange{job.row, job.row + 1}, 0, targetSamples_,
-                                         unit, desc_.cancel);
+        auto done = backend_->Accumulate(BakeRowRange{job.row, job.row + 1}, firstSample,
+                                         sampleCount, unit, desc_.cancel);
         if (!done) {
             return done.Error();
         }
 
-        AddProgress(uint64{unit.unit.rect.width} * targetSamples_);
+        AddProgress(uint64{unit.unit.rect.width} * sampleCount);
         return ErrorCode::None;
     });
 }
@@ -675,8 +782,6 @@ ErrorCode BakeRunner::MakeDenoiser() noexcept {
 }
 
 ErrorCode BakeRunner::FinishAllocations() noexcept {
-    // 장면은 단위를 다 계산할 때까지만 백엔드가 쓴다. BVH의 메모리를 먼저 돌려준다.
-    backend_.Reset();
     BakeFinisher finisher(BakeFinisher::Input{.scene = scene_,
                                               .sceneRevision = sceneRevision_,
                                               .units = units_.View(),

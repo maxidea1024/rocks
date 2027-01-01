@@ -1,4 +1,5 @@
 #include <Animation/Tests/CompositionTestSupport.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <AnimationTools/AnimationCompositionImport.h>
 #include <Base/Compiler.h>

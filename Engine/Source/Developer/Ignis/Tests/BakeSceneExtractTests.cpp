@@ -4,6 +4,7 @@
 // 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
 // 평균·쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3), ISM 가림 인스턴스와 Terrain IGN010(IG3e1).
 // Terrain 가림 메시는 IG3e2 시험이다.
+#include "ExtractBothWays.h"
 #include "AdoptLevelCopy.h"
 #include "IgnisExtractFixture.h"
 
@@ -549,7 +550,8 @@ TEST(BakeSceneExtract_LightmapResolutionDiagnostics) {
 }
 
 // 14.8.7절 라이트맵 UV 진단: UV 채널이 없는 메시는 컴포넌트마다 IGN002 detail 2(할당 없음), 겹친
-// 라이트맵 UV는 (메시, LOD)마다 IGN003 하나, 좌표 번호 3인 UV 1채널 메시는 IGN031 detail 1과 채널
+// 라이트맵 UV는 (메시, LOD)마다 IGN003 하나, UV가 없어 생성에 실패한 채널(모두 0)은 (메시, LOD)마다
+// IGN002 detail 3 하나(할당은 그대로), 좌표 번호 3인 UV 1채널 메시는 IGN031 detail 1과 채널
 // 0 굽기다.
 TEST(BakeSceneExtract_LightmapUvDiagnostics) {
     {
@@ -593,6 +595,42 @@ TEST(BakeSceneExtract_LightmapUvDiagnostics) {
         CHECK(result.status == BakeExtractStatus::Ok);
         CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) == 1);
         CHECK(result.scene.allocations.Size() == CornellInstances);
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.uvs = BakeTestUvs::None;
+        spec.generateLightmapUvs = true;
+        spec.lightMapCoordinateIndex = 1;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        CornellBoxOptions options;
+        options.guidSeed = Seed;
+        REQUIRE(fixture.BuildIn(fixture.scene, options));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvMissing) == 1);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) == 0);
+        const BakeDiagnostic* empty = FindCode(result, IgnisDiagnosticCode::LightmapUvMissing);
+        REQUIRE(empty != nullptr);
+        CHECK(empty->detail == 3);
+        CHECK(result.scene.allocations.Size() == CornellInstances);
+
+        // 메시마다 한 번이라 어느 컴포넌트를 가리키는지는 만든 순서와 무관해야 한다.
+        TestWorld reversed(fixture.env, 2);
+        REQUIRE(reversed.Ready());
+        options.reverseOrder = true;
+        REQUIRE(fixture.BuildIn(reversed, options));
+        BakeExtractResult other;
+        REQUIRE(fixture.ExtractIn(reversed, other).IsOk());
+        const BakeDiagnostic* again = FindCode(other, IgnisDiagnosticCode::LightmapUvMissing);
+        REQUIRE(again != nullptr);
+        CHECK(again->objectKey == empty->objectKey);
     }
 
     Fixture fixture;
@@ -893,6 +931,10 @@ TEST(BakeSceneExtract_LodInstances) {
         CHECK(result.scene.allocations.Size() == CornellInstances * 2);
         // LOD가 달라도 컴포넌트는 하나이므로 객체 참조를 함께 쓴다.
         CHECK(result.bakedObjects.Size() == CornellInstances);
+        // 메시도 LOD와 관계없이 하나다.
+        REQUIRE(result.lightmapMeshes.Size() == 1);
+        CHECK((result.lightmapMeshes[0].mesh == result.scene.meshes[0].asset &&
+               !(result.lightmapMeshes[0].uvKey == ContentHash{})));
         REQUIRE(result.allocationObjects.Size() == CornellInstances * 2);
         for (usize a = 0; a < result.scene.allocations.Size(); ++a) {
             for (usize b = 0; b < a; ++b) {
@@ -2167,7 +2209,7 @@ TEST(BakeSceneExtract_LowQualityFollowsOption) {
     for (const bool isSupported : {true, false}) {
         options.supportLowQualityLightmaps = isSupported;
         BakeExtractResult result;
-        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result));
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache));
         CHECK(result.scene.settings.supportLowQualityLightmaps == isSupported);
     }
 }
@@ -2386,7 +2428,7 @@ TEST(BakeSceneExtract_TextureScheduler) {
     BakeExtractOptions parallel = fixture.Options();
     parallel.scheduler = &workers;
     BakeExtractResult split;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, split).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), parallel, split, fixture.cache).IsOk());
     REQUIRE(workers.Shutdown());
     REQUIRE(serial.scene.sky.HasValue() && split.scene.sky.HasValue());
     const Array<LinearColor>& a = serial.scene.sky.Value().faces;

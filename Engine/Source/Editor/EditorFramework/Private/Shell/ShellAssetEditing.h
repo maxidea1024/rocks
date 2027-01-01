@@ -104,9 +104,14 @@ public:
     // 실패면 빈 view다. 실패 문구가 사용자가 고를 파일을 잘못 가리키지 않게 한다.
     StringView FailedFirstPath(AssetId id, const AssetDiagnostic& failure) const noexcept;
 
-    // 문서를 닫는다(패키지는 열린 채 — 창 닫기). 셸의 유일한 문서 닫기 경로다: 그 문서의 열린
-    // 그래프 bracket을 먼저 취소한다(GraphCommands::CancelDocumentInteractions). 오류: 취소 실패(그
-    // 오류 — 문서는 열린 채다), AssetEditing::CloseDocument의 오류.
+    // 문서의 열린 그래프 bracket(GraphCommands::CancelDocumentInteractions)과 값
+    // 끌기(EditCommands:: CancelDocumentDrags)를 취소한다. 그것을 끝낼 화면을 놓은 뒤에 부른다(창
+    // 내용 다시 만들기). 끌던 값은 시작 값으로 돌아간다. 오류: 취소 실패(그 오류).
+    Result<void> CancelInteractions(const AssetDocument& document) noexcept;
+
+    // 문서를 닫는다(패키지는 열린 채 — 창 닫기). 셸의 유일한 문서 닫기 경로다: 열린 편집을 먼저
+    // 취소한다(CancelInteractions). 오류: 취소 실패(그 오류 — 문서는 열린 채다),
+    // AssetEditing::CloseDocument의 오류.
     Result<void> CloseDocument(AssetDocument& document) noexcept;
 
     // 레벨 세션이 연 레벨 밖의 dirty 패키지 id를 out 끝에 붙인다(집합 순서 — 나가기 물음).

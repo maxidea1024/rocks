@@ -555,7 +555,7 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-    CHECK(schema.fields.Size() == 130 + PrimitiveBakeFields + ComponentEditorFields);
+    CHECK(schema.fields.Size() == 132 + PrimitiveBakeFields + ComponentEditorFields);
 
     World& world = *fixture.world;
     REQUIRE(world.Initialize());

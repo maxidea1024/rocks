@@ -1,5 +1,6 @@
 #include "EditorLevelSessionTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -41,6 +42,7 @@ using editor::EditorWorldEndHook;
 using editor::EditorWorldService;
 using editor::EditorWorldServices;
 using editor::EditorWorldServiceToken;
+using editor::PackagesChangeCause;
 using editor::TransactionClosingListener;
 using editor::TransactionHistory;
 
@@ -986,6 +988,7 @@ struct NoticeProbe {
     uint32 notices = 0;
     AssetId last[MaxNoticePackages] = {};
     usize lastCount = 0;
+    PackagesChangeCause lastCause = PackagesChangeCause::Unknown;
     uint32 ticks = 0;
     uint32 suspends = 0;
     // started·ended 안에서 본 집합이다.
@@ -1042,6 +1045,7 @@ void NoticeChanged(void* context, World& world, Span<const AssetId> packages) no
     probe.service.log->Push(NoticeEventBase + probe.service.id);
     ++probe.notices;
     probe.lastCount = packages.Size();
+    probe.lastCause = probe.service.log->services->ChangeCause();
     for (usize index = 0; index < packages.Size() && index < MaxNoticePackages; ++index) {
         probe.last[index] = packages[index];
     }
@@ -1234,6 +1238,46 @@ TEST(EditorWorldServices_NoticesInsideCallbacksWait) {
     REQUIRE(levels.Close());
 }
 
+// 40.19절 2(개정 51): 모아 둔 알림은 까닭이 같으면 그 까닭이고, 다르면 Unknown이다.
+TEST(EditorWorldServices_MergedNoticesKeepACommonCause) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe probe{.service = {.log = &setup.log, .id = 1}};
+    auto token = setup.services.Add(MakeNoticeService("Cause", probe, false));
+    PackagesChangeCause causes[2] = {PackagesChangeCause::Edited, PackagesChangeCause::Edited};
+    struct Sender {
+        EditorWorldServices& services;
+        const PackagesChangeCause (&causes)[2];
+    } sender{setup.services, causes};
+    auto sending = setup.services.Add(
+        {.name = "Sender",
+         .started = [](void*, World&,
+                       TransactionHistory&) noexcept { return Result<void>::Success(); },
+         .ended = [](void*, World&) noexcept {},
+         .tick =
+             [](void* context, World&) noexcept {
+                 const auto& self = *static_cast<const Sender*>(context);
+                 for (const PackagesChangeCause cause : self.causes) {
+                     const AssetId one[] = {FixedId(PlainAssetId)};
+                     self.services.NotifyPackagesChanged(one, cause);
+                 }
+             },
+         .context = &sender});
+    REQUIRE(token && sending);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.scene.levels->Open(FixedId(MainLevelId)));
+    setup.services.Tick();
+    CHECK(probe.notices == 1 && probe.lastCause == PackagesChangeCause::Edited);
+    causes[1] = PackagesChangeCause::Restored;
+    setup.services.Tick();
+    CHECK(probe.notices == 2 && probe.lastCause == PackagesChangeCause::Unknown);
+    causes[0] = PackagesChangeCause::Restored;
+    setup.services.Tick();
+    CHECK(probe.notices == 3 && probe.lastCause == PackagesChangeCause::Restored);
+    REQUIRE(setup.scene.levels->Close());
+}
+
 // 40.19절 2(WA2, 개정 40): packagesChanged마다 다시 알리는 서비스는 첫 전달 뒤 MaxNoticeRounds
 // 차례에서 끊긴다(남은 알림은 Error 로그와 함께 버린다 — 다음 알림은 다시 전달된다).
 TEST(EditorWorldServices_NoticeLoopStops) {
@@ -1299,10 +1343,14 @@ TEST(EditorWorldAssetNotices_ForwardsAssetChanges) {
                                  NoticeLevelValue(scene.allocator, NoticeRecordedLevel))
                     .IsSuccess());
         CHECK(probe.notices == 1 && LastIs(probe, plain));
+        CHECK(probe.lastCause == PackagesChangeCause::Edited);
+        CHECK(setup.services.ChangeCause() == PackagesChangeCause::Unknown);
         REQUIRE(levels.Commands().Undo(header(document)).IsSuccess());
         CHECK(probe.notices == 2 && LastIs(probe, plain));
+        CHECK(probe.lastCause == PackagesChangeCause::Restored);
         REQUIRE(levels.Commands().Redo(header(document)).IsSuccess());
         CHECK(probe.notices == 3 && LastIs(probe, plain));
+        CHECK(probe.lastCause == PackagesChangeCause::Restored);
 
         {
             auto scope = editing.History().BeginUnrecorded();
@@ -1314,11 +1362,13 @@ TEST(EditorWorldAssetNotices_ForwardsAssetChanges) {
         }
 
         CHECK(probe.notices == 4 && LastIs(probe, plain));
+        CHECK(probe.lastCause == PackagesChangeCause::Edited);
         // 닫기 알림은 닫는 도중이 아니라 다음 Tick에서 전달된다(개정 40).
         REQUIRE(editing.ClosePackage(plain, true));
         CHECK(probe.notices == 4);
         setup.services.Tick();
         CHECK(probe.notices == 5 && LastIs(probe, plain));
+        CHECK(probe.lastCause == PackagesChangeCause::Unknown);
     }
 
     REQUIRE(set.Open(plain));

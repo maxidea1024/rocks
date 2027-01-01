@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -27,6 +28,29 @@ MeshSimplifyInput InputOf(TestMesh& mesh, uint32 targetTriangles) noexcept {
 
 bool SameBits(const Vec3& left, const Vec3& right) noexcept {
     return platform::MemoryCompare(&left, &right, sizeof(Vec3)) == 0;
+}
+
+constexpr uint32 CardColumns = 64;
+constexpr float CardSize = 5.0f;
+
+// 한 변이 5 cm인 똑같은 카드를 spacing(cm)마다 정사각형으로 놓는다.
+bool AppendCards(float spacing, TestMesh& mesh) noexcept {
+    for (uint32 card = 0; card < CardColumns * CardColumns; ++card) {
+        const Vec3 corner(static_cast<float>(card % CardColumns) * spacing,
+                          static_cast<float>(card / CardColumns) * spacing,
+                          static_cast<float>(card * 37 % 100));
+        const auto first = static_cast<uint32>(mesh.positions.Size());
+        const Vec3 corners[] = {corner, corner + Vec3(CardSize, 0.0f, 0.0f),
+                                corner + Vec3(0.0f, CardSize, 0.0f),
+                                corner + Vec3(CardSize, CardSize, 0.0f)};
+        const uint32 indices[] = {first, first + 1, first + 2, first + 2, first + 1, first + 3};
+        if (!mesh.positions.TryAppend(Span<const Vec3>(corners, 4)) ||
+            !mesh.indices.TryAppend(Span<const uint32>(indices, 6))) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -468,6 +492,153 @@ TEST(MeshSimplify_RemovesSmallParts) {
     // 남은 것은 가장 큰 카드들이다.
     for (uint32 index = 0; index < kept * 3; ++index) {
         CHECK(indices[index] / 4 >= Parts - kept / 2);
+    }
+}
+
+// 크기가 같은 카드는 앞 번호나 좌표가 작은 쪽부터 없어지지 않고 메시 전체에서 고르게 남는다. 카드가
+// 메시에 견줘 아주 작아도(1/5000) 그렇다.
+TEST(MeshSimplify_EqualPartsStaySpreadEvenly) {
+    constexpr uint32 Bands = 8;
+    SystemAllocator allocator;
+    const float spacings[] = {40.0f, 400.0f};
+    const uint32 targets[] = {2048, 512};
+    for (const float spacing : spacings) {
+        for (const uint32 target : targets) {
+            TestMesh mesh(allocator);
+            REQUIRE(AppendCards(spacing, mesh));
+            MeshSimplifyInput input = InputOf(mesh, target);
+            input.mode = MeshSimplifyMode::CrossSeams;
+            auto reduced = SimplifyMesh(input);
+            REQUIRE(reduced);
+            const uint32 kept = reduced.Value().triangleCount;
+            CHECK(kept <= target && kept + 8 >= target);
+            uint32 rows[Bands] = {};
+            uint32 columns[Bands] = {};
+            for (uint32 triangle = 0; triangle < kept; ++triangle) {
+                const uint32 card = mesh.indices[static_cast<usize>(triangle) * 3] / 4;
+                ++rows[card / CardColumns / (CardColumns / Bands)];
+                ++columns[card % CardColumns / (CardColumns / Bands)];
+            }
+
+            const uint32 even = target / Bands;
+            for (uint32 band = 0; band < Bands; ++band) {
+                CHECK(rows[band] * 2 >= even && rows[band] * 2 <= even * 3);
+                CHECK(columns[band] * 2 >= even && columns[band] * 2 <= even * 3);
+            }
+        }
+    }
+}
+
+// 줄이는 동안 조각의 차례와 자리를 바꾸지만 결과에는 드러나지 않는다.
+TEST(MeshSimplify_PartsReturnToTheirPlaces) {
+    constexpr uint32 Target = 1024;
+    SystemAllocator allocator;
+    TestMesh source(allocator);
+    REQUIRE(AppendCards(400.0f, source));
+    // 어느 삼각형에도 쓰이지 않는 정점이다.
+    REQUIRE(source.positions.TryPushBack(Vec3(-3.0f, 7.0f, 11.0f)));
+    Array<uint8> flags(allocator);
+    REQUIRE(flags.TryResize(source.positions.Size()));
+    // 100장마다 한 장을 잠근다.
+    for (usize vertex = 0; vertex < flags.Size(); ++vertex) {
+        flags[vertex] = vertex / 4 % 100 == 0 ? MeshSimplifyVertexLocked : uint8{0};
+    }
+
+    for (const MeshSimplifyMode mode :
+         {MeshSimplifyMode::KeepSeams, MeshSimplifyMode::CrossSeams}) {
+        TestMesh mesh(allocator);
+        REQUIRE(mesh.positions.TryAppend(source.positions.View()));
+        REQUIRE(mesh.indices.TryAppend(source.indices.View()));
+        MeshSimplifyInput input = InputOf(mesh, Target);
+        input.mode = mode;
+        input.vertexFlags = flags.View();
+        auto reduced = SimplifyMesh(input);
+        REQUIRE(reduced);
+        const uint32 kept = reduced.Value().triangleCount;
+        CHECK(kept <= Target && kept > Target / 2);
+        uint32 previous = 0;
+        uint32 locked = 0;
+        for (uint32 triangle = 0; triangle < kept; ++triangle) {
+            const uint32* const corners = &mesh.indices[static_cast<usize>(triangle) * 3];
+            const uint32 card = corners[0] / 4;
+            // 조각의 차례는 입력과 같고, 삼각형은 한 조각의 정점만 쓴다.
+            CHECK(card >= previous && corners[1] / 4 == card && corners[2] / 4 == card);
+            previous = card;
+            locked += card % 100 == 0 ? 1 : 0;
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                const Vec3 inside = mesh.positions[corners[corner]] - source.positions[card * 4];
+                CHECK(inside.x > -0.1f && inside.x < CardSize + 0.1f);
+                CHECK(inside.y > -0.1f && inside.y < CardSize + 0.1f);
+                CHECK(math::Abs(inside.z) < 0.1f);
+            }
+        }
+
+        // 잠근 카드는 41장 모두 그대로 남는다.
+        CHECK(locked == 41 * 2);
+        for (usize vertex = 0; vertex < flags.Size(); ++vertex) {
+            if (flags[vertex] != 0) {
+                CHECK(SameBits(mesh.positions[vertex], source.positions[vertex]));
+            }
+        }
+
+        CHECK(SameBits(mesh.positions.Last(), source.positions.Last()));
+    }
+}
+
+// 접을 모서리가 없는 카드 셋을 삼각형 하나까지 줄이라고 하면 조각을 없애다 모두 없어진다.
+// keepLargestPart는 가장 큰 카드를 처음 그대로 남긴다.
+TEST(MeshSimplify_KeepsLargestPart) {
+    constexpr uint32 Parts = 3;
+    constexpr float Sizes[Parts] = {4.0f, 64.0f, 8.0f};
+    constexpr uint32 Corners[6] = {0, 1, 2, 2, 1, 3};
+    Vec3 positions[Parts * 4];
+    float attributes[Parts * 4] = {};
+    uint32 indices[Parts * 6] = {};
+    constexpr float Weights[1] = {1.0f};
+    const auto run = [&](bool keeps, uint32 target, MeshSimplifyMode mode) noexcept {
+        for (uint32 part = 0; part < Parts; ++part) {
+            const float at = static_cast<float>(part) * 100.0f;
+            for (uint32 corner = 0; corner < 4; ++corner) {
+                const float across = (corner & 1) != 0 ? Sizes[part] : 0.0f;
+                const float up = (corner & 2) != 0 ? Sizes[part] : 0.0f;
+                positions[part * 4 + corner] = Vec3(at + across, up, 0.0f);
+                attributes[part * 4 + corner] = static_cast<float>(corner);
+            }
+
+            for (uint32 corner = 0; corner < 6; ++corner) {
+                indices[part * 6 + corner] = part * 4 + Corners[corner];
+            }
+        }
+
+        MeshSimplifyInput input;
+        input.positions = Span<Vec3>(positions, Parts * 4);
+        input.attributes = Span<float>(attributes, Parts * 4);
+        input.attributeWeights = Weights;
+        input.indices = Span<uint32>(indices, Parts * 6);
+        input.targetTriangles = target;
+        input.lockBorders = true;
+        input.mode = mode;
+        input.removeSmallParts = true;
+        input.keepLargestPart = keeps;
+        auto reduced = SimplifyMesh(input);
+        CHECK(reduced);
+        return reduced ? reduced.Value() : MeshSimplifyResult{};
+    };
+    for (const MeshSimplifyMode mode :
+         {MeshSimplifyMode::KeepSeams, MeshSimplifyMode::CrossSeams}) {
+        CHECK(run(false, 1, mode).triangleCount == 0);
+        const MeshSimplifyResult kept = run(true, 1, mode);
+        REQUIRE(kept.triangleCount == 2);
+        // 없앤 조각의 크기가 오차에 든다.
+        CHECK(kept.error > 0.0f && kept.error < 64.0f);
+        for (uint32 corner = 0; corner < 6; ++corner) {
+            CHECK(indices[corner] == 4 + Corners[corner]);
+        }
+
+        CHECK(SameBits(positions[7], Vec3(164.0f, 64.0f, 0.0f)) && attributes[7] == 3.0f);
+        // 모두 없어지지 않는 목표와 0에서는 켜도 같다.
+        CHECK(run(true, 2, mode).triangleCount == run(false, 2, mode).triangleCount);
+        CHECK(run(true, 0, mode).triangleCount == 0);
     }
 }
 

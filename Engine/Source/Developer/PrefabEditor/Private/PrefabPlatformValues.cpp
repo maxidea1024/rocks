@@ -281,7 +281,14 @@ Result<void> PrefabPlatformValues::ResolvePayload(Name profile, uint32 wireType,
     PlatformRecordState state{allocator_, names_, profile};
     auto rewritten =
         RewriteWireRecords(allocator_, wireType, payload.View(), &ResolvePlatformRecord, &state);
-    return rewritten ? Result<void>::Success() : Result<void>::Failure(rewritten.Error());
+    if (!rewritten) {
+        return Result<void>::Failure(rewritten.Error());
+    }
+
+    // 보지 못한 자리에 플랫폼별 값이 있으면 대상과 다른 값이 쿠킹된다. 덮어쓴 값에는 묶음 배열을
+    // 저장하지 않으므로 정상 데이터에는 없다.
+    return rewritten.Value().opaque == 0 ? Result<void>::Success()
+                                         : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> PrefabPlatformValues::Apply(PrefabOverrideSet& set) noexcept {

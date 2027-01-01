@@ -123,13 +123,14 @@ internal static class ProcessReviewTests
         {
             using TemporaryDirectory temporary = new();
             string childId = temporary.FilePath("child.pid");
-            long started = Stopwatch.GetTimestamp();
+            long ready = 0;
             try
             {
                 bool rejected = false;
                 try
                 {
-                    await ProcessRunner.RunAsync(SelfProcess.Command(["child", "--review-fork-pipe", childId], options.Root, TimeSpan.FromSeconds(1)));
+                    await SelfProcess.RunWithDeadlineAfterReadyAsync(["child", "--review-fork-pipe", childId], options.Root,
+                        TimeSpan.FromSeconds(1), onReady: () => ready = Stopwatch.GetTimestamp());
                 }
                 catch (TimeoutException)
                 {
@@ -142,8 +143,8 @@ internal static class ProcessReviewTests
                 }
 
                 Verify.That(rejected, "An open descendant pipe was reported as successful completion");
-                Verify.That(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(9), "Pipe drain ignored its deadline");
-                Verify.That(File.Exists(childId), "Fixture never spawned the pipe-holding child");
+                Verify.That(ready != 0 && File.Exists(childId), "Fixture never spawned the pipe-holding child");
+                Verify.That(Stopwatch.GetElapsedTime(ready) < TimeSpan.FromSeconds(9), "Pipe drain ignored its deadline");
             }
             finally
             {
@@ -174,6 +175,7 @@ internal static class ProcessReviewTests
             string? oldValue = Environment.GetEnvironmentVariable(key);
             string? oldOutside = Environment.GetEnvironmentVariable(outside);
             string? oldVc = Environment.GetEnvironmentVariable("VCToolsInstallDir");
+            string? oldInclude = Environment.GetEnvironmentVariable("INCLUDE");
             try
             {
                 Environment.SetEnvironmentVariable(key, expected);
@@ -181,9 +183,18 @@ internal static class ProcessReviewTests
                 if (OperatingSystem.IsWindows())
                 {
                     Environment.SetEnvironmentVariable("VCToolsInstallDir", null);
+                    Environment.SetEnvironmentVariable("INCLUDE", expected);
                 }
 
-                Dictionary<string, string?> environment = await NativeEnvironment.CreateAsync();
+                NativeEnvironmentResult reported = await NativeEnvironment.CreateReportedAsync();
+                Dictionary<string, string?> environment = reported.Variables;
+                if (OperatingSystem.IsWindows())
+                {
+                    // 셸에 남은 검색 경로는 빌드에 들어가지 않고, 버렸다고 알린다(Docs/Design/WindowsBuildEnvironment.ko.md 4.3절).
+                    Verify.That(!environment["INCLUDE"]!.Contains(expected, StringComparison.Ordinal), "An inherited INCLUDE reached the build");
+                    Verify.That(reported.Removed.Contains("INCLUDE"), "A dropped INCLUDE was not reported");
+                }
+
                 Verify.Equal(expected, environment[key], "Native environment corrupted Unicode or equals in value");
                 Verify.That(!environment.ContainsKey(outside), "Native environment passed a variable outside the allowlist");
             }
@@ -192,6 +203,7 @@ internal static class ProcessReviewTests
                 Environment.SetEnvironmentVariable(key, oldValue);
                 Environment.SetEnvironmentVariable(outside, oldOutside);
                 Environment.SetEnvironmentVariable("VCToolsInstallDir", oldVc);
+                Environment.SetEnvironmentVariable("INCLUDE", oldInclude);
             }
         });
     }
@@ -270,6 +282,7 @@ internal static class ProcessReviewTests
 
             using Process child = Process.Start(start) ?? throw new InvalidOperationException("Could not start child fixture");
             await File.WriteAllTextAsync(arguments[1], child.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SelfProcess.ReportReady();
             return 0;
         }
 

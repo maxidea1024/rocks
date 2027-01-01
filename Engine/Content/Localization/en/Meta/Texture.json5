@@ -2332,10 +2332,6 @@
       "source": "Downscale",
       "context": "rocks::TextureBuildSettings::downscale DisplayName"
     },
-    "f32ad317-f8c5-e1cc-6d0b-4d4443935af1": {
-      "source": "Distance Field",
-      "context": "Category Distance Field"
-    },
     "f34cf2e3-f98f-0dc1-4d56-7d93a9c71bae": {
       "source": "Simple Average",
       "context": "rocks::TextureDownscaleOptions::SimpleAverage DisplayName"

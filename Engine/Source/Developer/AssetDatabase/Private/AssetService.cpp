@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/AssetTextResolver.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
@@ -1573,13 +1574,15 @@ Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
     return Result<void>::Success();
 }
 
-Result<const AssetIndexEntry*> AssetService::FindEntry(const LogicalPath& path) noexcept {
+Result<const AssetIndexEntry*> AssetService::FindEntry(const LogicalPath& path,
+                                                       Array<EditorWarning>* warnings,
+                                                       AssetDiagnostic* failure) noexcept {
     auto entry = Index().FindByPath(path);
     if (entry || entry.Error() != ErrorCode::NotFound) {
         return entry;
     }
 
-    auto aliased = ResolveAliasPath(path, nullptr, nullptr);
+    auto aliased = ResolveAliasPath(path, warnings, failure);
     return aliased ? Index().FindById(aliased.Value())
                    : Result<const AssetIndexEntry*>::Failure(aliased.Error());
 }

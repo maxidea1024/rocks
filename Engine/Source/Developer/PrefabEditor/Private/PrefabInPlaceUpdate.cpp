@@ -367,13 +367,20 @@ Result<void> InPlaceDiff::CompareUnit(Span<const Guid> unit) noexcept {
         return Result<void>::Success();
     }
 
-    const bool sameWire = hasBefore && before.wireType == after.wireType;
-    if (sameWire && prefab_editor_detail::OverrideSameBytes(before.payload, after.payload)) {
+    // 한쪽 본문만 배열을 묶음으로 저장했을 수 있다.
+    auto same = hasBefore ? SameWireValue(allocator_, before.wireType, before.payload,
+                                          after.wireType, after.payload)
+                          : Result<bool>::Success(false);
+    if (!same) {
+        return Result<void>::Failure(same.Error());
+    }
+
+    if (same.Value()) {
         return Result<void>::Success();
     }
 
     const bool keyed = unit.Size() == 1 && IsPrefabKeyField(field);
-    if (keyed && sameWire) {
+    if (keyed && hasBefore && before.wireType == after.wireType) {
         return CompareKeys(unit, field, before, after);
     }
 
@@ -436,7 +443,14 @@ Result<void> InPlaceDiff::CompareKeys(Span<const Guid> unit, const FieldSchema& 
         } else {
             const KeyedEntry& old = left.entries[a++];
             const KeyedEntry& next = right.entries[b++];
-            if (set || prefab_editor_detail::OverrideSameBytes(old.value, next.value)) {
+            auto same = set ? Result<bool>::Success(true)
+                            : SameWireValue(allocator_, left.valueWire, old.value, right.valueWire,
+                                            next.value);
+            if (!same) {
+                return Result<void>::Failure(same.Error());
+            }
+
+            if (same.Value()) {
                 continue;
             }
 

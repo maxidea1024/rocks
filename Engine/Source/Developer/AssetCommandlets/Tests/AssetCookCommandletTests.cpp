@@ -11,6 +11,7 @@
 #include <AssetCooker/CookRootLock.h>
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
+#include <Core/Module/ModuleEntry.h>
 #include <Config/ConfigContext.h>
 #include <HostConfig/HostSettings.h>
 #include <TraceControl/TraceSettings.generated.h>
@@ -23,6 +24,9 @@
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <ProductCookProcessors/ProductCookProcessors.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ContentHashing/ContentHasher.h>
@@ -121,6 +125,7 @@ public:
     }
 
     Result<void> Run(const CookArtifactRequest& request, CookArtifactSink& sink) noexcept override {
+        workerProcesses = request.workerProcesses;
         const TargetProfile& profile = *request.profile;
         for (const String& backend : profile.graphicsBackends) {
             const ShaderFormatList* list = profile.shaderFormats.Find(backend);
@@ -177,6 +182,8 @@ public:
     }
 
     bool badFormat = false;
+    // 마지막 Run이 받은 워커 프로세스 수다.
+    uint32 workerProcesses = 0;
 };
 
 // 프로세스 단계 표 등록 구간이다(다른 시험으로 새지 않게 소멸에서 해제한다).
@@ -284,6 +291,12 @@ TEST(AssetCookCommand_CooksAndReuses) {
 
     CHECK(cook.Cook() == 0);
     CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n"));
+    CHECK(cook.stage.workerProcesses == 0);
+
+    // 워커 수는 셰이더 단계까지 가고 결과를 바꾸지 않는다(모두 재사용).
+    CHECK(cook.Cook({"--workers=2"}) == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n") &&
+          cook.stage.workerProcesses == 2);
 
     CHECK(cook.Cook({"--verify-nuggets"}) == 0);
     CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
@@ -1096,6 +1109,46 @@ TEST(AssetCookCommand_EngineEditorContent) {
           !cook.run.Error("NeverCookReferenced"));
 }
 
+// 게임에 들지 않는 플러그인의 타입(Docs/Design/BuildTargets 3.15절 BD66): 앞서 쿠킹한 에셋의
+// 타입이 꺼진 플러그인 것이 되면 재사용하지 않고 실패한다. 플러그인을 켜면 앞 결과를 다시 쓴다.
+TEST(AssetCookCommand_ReportsTypesOutsideGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-plugin-types");
+    REQUIRE(cook.ready);
+    REQUIRE(cook.Cook() == 0);
+
+    auto types = TryFormat(env.allocator,
+                           "{{ \"schema\": 1, \"entries\": [ {{ \"kind\": \"type\", \"name\": "
+                           "\"rocks::TestAsset\", \"id\": \"{}\" }} ] }}\n",
+                           GeneratedType<TestAsset>::Id());
+    REQUIRE(types);
+    REQUIRE(cook.scene.MakeDirectory("Plugins") && cook.scene.MakeDirectory("Plugins/Stones") &&
+            cook.scene.MakeDirectory("Plugins/Stones/Source") &&
+            cook.scene.MakeDirectory("Plugins/Stones/Source/StoneRuntime"));
+    REQUIRE(cook.scene.WriteFile(
+        "Plugins/Stones/Stones.rocksplugin",
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", \"friendlyName\": "
+        "\"Stones\", \"modules\": [ { \"name\": \"StoneRuntime\", \"type\": \"Runtime\" } ] }\n"));
+    REQUIRE(cook.scene.WriteFile("Plugins/Stones/Source/StoneRuntime/StoneRuntime.rocksids.json",
+                                 types.Value().View()));
+    const auto writeProject = [&](StringView enabled) noexcept {
+        auto text = TryFormat(env.allocator,
+                              "{{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": "
+                              "[ {{ \"name\": \"Stones\", \"enabled\": {} }} ] }}\n",
+                              enabled);
+        return text && cook.scene.WriteFile("Scene.rocksproject", text.Value().View());
+    };
+
+    REQUIRE(writeProject("false"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("TypeNotInGame") && cook.run.Error("/Game/Rock"));
+
+    REQUIRE(writeProject("true"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("published targets 2 cooked 0 reused 2 "));
+}
+
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).
 TEST(AssetCookCommand_CookFailure) {
     AssetEnv env;
@@ -1244,6 +1297,11 @@ TEST(AssetCookCommand_Usage) {
     CHECK(usage({"--profile=Windows", "--verify-nuggets-source=local"}));
     CHECK(usage({"--profile=Windows", "--verify-nuggets", "--verify-nuggets-source=other"}));
     CHECK(usage({"--profile=Windows", "--wait=abc"}));
+    CHECK(usage({"--profile=Windows", "--workers="}));
+    CHECK(usage({"--profile=Windows", "--workers=0"}));
+    CHECK(usage({"--profile=Windows", "--workers=-1"}));
+    CHECK(usage({"--profile=Windows", "--workers=two"}));
+    CHECK(usage({"--profile=Windows", "--workers=2", "--workers=3"}));
     CHECK(usage({"--profile=Windows", "--force"}));
     CHECK(usage({"--profile=Windows", ""}));
     CHECK(usage({"--help", "--profile=Windows"}));
@@ -1293,6 +1351,127 @@ TEST(AssetCookCommand_PreparesProcessors) {
     probe.error = ErrorCode::OutOfMemory;
     CHECK(cook.Cook() == -1);
     CHECK(probe.registered == 1);
+}
+
+namespace {
+
+// 플러그인이 더한 처리기가 한 일을 적는 곳이다.
+struct PluginCookRecord {
+    uint32 registered = 0;
+    uint32 cooked = 0;
+};
+
+// 쿠킹한 수를 세고 기본 쓰기로 쓰는 처리기다.
+class PluginCookProbe final : public CookProcessor {
+public:
+    explicit PluginCookProbe(PluginCookRecord& record) noexcept : record_(&record) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xF01A6E, 1}, Guid{0xF01A6E, 2}};
+    }
+
+    Result<void> Cook(CookContext& context) const noexcept override {
+        ++record_->cooked;
+        return CookProcessor::Cook(context);
+    }
+
+private:
+    PluginCookRecord* record_;
+};
+
+// 플러그인의 처리기 묶음이다(시험 에셋 타입의 처리기 하나).
+class PluginCookProbeSet final : public PluginCookProcessorSet {
+public:
+    explicit PluginCookProbeSet(PluginCookRecord& record) noexcept
+        : record_(&record), probe_(record) {
+    }
+
+    Result<void> Register(ProductCookProcessors& product,
+                          CookProcessorTable& table) noexcept override {
+        (void)product;
+        ++record_->registered;
+        return table.Register(IdOf<TestAsset>(), probe_);
+    }
+
+private:
+    PluginCookRecord* record_;
+    PluginCookProbe probe_;
+};
+
+Result<UniquePtr<PluginCookProcessorSet>> MakePluginCookProbeSet(void* state,
+                                                                 Allocator& allocator) noexcept {
+    using Out = Result<UniquePtr<PluginCookProcessorSet>>;
+    auto made =
+        UniquePtr<PluginCookProbeSet>::TryMake(allocator, *static_cast<PluginCookRecord*>(state));
+    return made ? Out::Success(UniquePtr<PluginCookProcessorSet>(Move(made.Value())))
+                : Out::Failure(made.Error());
+}
+
+const ModuleEntry& PluginCookHostEntry() noexcept {
+    static constexpr ModuleEntry entry =
+        rocks::detail::MakeModuleEntry<DefaultModuleImplementation>("PluginCookHost");
+    return entry;
+}
+
+constexpr ModuleTableRow PluginCookHostRows[] = {
+    {"PluginCookHost", &PluginCookHostEntry, nullptr, 0, LoadingPhase::None, false}};
+
+// 제품 호스트(CommandletHost)처럼 명령마다 새 제품 묶음에 플러그인의 처리기를 등록한다.
+struct PluginCookHost {
+    Allocator* allocator = nullptr;
+    ModuleLoader* modules = nullptr;
+    UniquePtr<ProductCookProcessors> product;
+};
+
+Result<void> RegisterPluginCookHost(void* state, CookProcessorTable& table) noexcept {
+    PluginCookHost& host = *static_cast<PluginCookHost*>(state);
+    auto made =
+        UniquePtr<ProductCookProcessors>::TryMake(*host.allocator, *host.allocator, nullptr);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    host.product = Move(made.Value());
+    return RegisterPluginCookProcessors(*host.modules, *host.product, table);
+}
+
+} // namespace
+
+// 플러그인이 호스트 서비스에 더한 처리기로 쿠킹한다(Docs/Design/BuildTargets 3.13절): 켠
+// 플러그인의 에셋 타입은 그 처리기가 쿠킹하고 두 번째는 재사용한다. 묶음을 빼면(끈 플러그인) 키가
+// 달라져 기본 처리기로 다시 쿠킹한다.
+TEST(AssetCookCommand_CooksWithPluginProcessors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    auto loader = ModuleLoader::TryCreate(env.allocator, ModuleTable(PluginCookHostRows));
+    REQUIRE(loader);
+    PluginCookProcessorRegistry sets(env.allocator);
+    PluginCookRecord record;
+    REQUIRE(sets.Add("Foliage", &MakePluginCookProbeSet, &record));
+    REQUIRE(loader.Value()->Services().Register(sets));
+    ROCKS_ON_SCOPE_EXIT {
+        (void)loader.Value()->Services().Unregister(sets);
+    };
+
+    CookScene cook(env.allocator, "cook-command-plugin-processors");
+    REQUIRE(cook.ready);
+    PluginCookHost host;
+    host.allocator = &env.allocator;
+    host.modules = loader.Value().Get();
+    cook.run.context.cookProcessors = {&RegisterPluginCookHost, &host};
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 1 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
+
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 2 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 0 reused 2 bytes 0\n"));
+
+    REQUIRE(sets.Remove("Foliage"));
+    CHECK(cook.Cook() == 0);
+    CHECK(record.registered == 2 && record.cooked == 2);
+    CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
 }
 
 // Sparks 쿠킹 준비(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10): 빈 값·중복·

@@ -197,6 +197,45 @@ TEST(PolyteFallback_KeepsTheAreaOfCards) {
     CHECK(Area(kept) > 0.7 * wide.surfaceArea);
 }
 
+// 크기가 거의 같은 카드가 많아도 목표 수대로 남는다. 작은 조각을 없애는 한도 하나에 거의 모든
+// 카드가 걸려 한꺼번에 없어지던 것이다.
+TEST(PolyteFallback_ReducesManySimilarCards) {
+    constexpr uint32 Cards = 20000;
+    const float growths[] = {0.0f, 0.001f};
+    for (const float growth : growths) {
+        SystemAllocator allocator;
+        TestMesh mesh(allocator);
+        MakeSimilarCards(mesh, Cards, growth);
+        PolyteDag dag(allocator);
+        BuildDag(mesh, dag);
+        const uint32 targets[] = {1000, 200, PolyteFallbackMinTriangles};
+        for (const uint32 target : targets) {
+            PolyteFallbackSettings settings;
+            settings.targetTriangles = target;
+            PolyteFallbackMesh fallback(allocator);
+            REQUIRE(BuildPolyteFallback(dag, settings, fallback));
+            CheckShape(fallback);
+            CHECK(fallback.indices.Size() / 3 <= target);
+            CHECK(fallback.indices.Size() / 3 >= target / 2);
+            // 한쪽에 몰리지 않고 메시 전체에 남는다.
+            uint32 halves[2] = {};
+            for (usize index = 0; index < fallback.indices.Size(); index += 3) {
+                const Vec3& position = fallback.positions[fallback.indices[index]];
+                ++halves[position.y * 2.0f < dag.boxMin.y + dag.boxMax.y ? 0 : 1];
+            }
+
+            CHECK(halves[0] * 3 >= halves[1] * 2 && halves[1] * 3 >= halves[0] * 2);
+        }
+
+        // 오차만 목표로 주어 카드가 모두 없어도 되는 때에도 비지 않는다.
+        PolyteFallbackSettings loose;
+        loose.targetError = 50.0f;
+        PolyteFallbackMesh coarse(allocator);
+        REQUIRE(BuildPolyteFallback(dag, loose, coarse));
+        CHECK(coarse.indices.Size() / 3 >= 128 && coarse.indices.Size() / 3 <= 256);
+    }
+}
+
 TEST(PolyteFallback_SameInputGivesTheSameBytes) {
     SystemAllocator allocator;
     TestMesh mesh(allocator);

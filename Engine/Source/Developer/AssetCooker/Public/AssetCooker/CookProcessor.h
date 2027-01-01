@@ -3,6 +3,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/CookUnavailableType.h>
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
@@ -126,6 +127,14 @@ struct CookContext {
     // 실행기가 색인과 hook 테이블로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
+    // 쿠킹 패키지에 싣지 않을 객체다(Docs/Design/AssetSystem/10-Cooker/10.6-ExcludedObjects.ko.md —
+    // PackageWriteOptions::excludedObjects 규칙). 처리기가 쓰기 전에 채우고, 기본
+    // 쓰기(WriteCookedPackage)가 writer 옵션으로 넘긴다. handle은 쓰기가 끝날 때까지 살아 있어야
+    // 한다. 뺀 객체의 칸을 담은 목록은 처리기가 쿠킹 사본에서 직접 줄인다(null 칸을 남기지 않는다).
+    Span<const ObjectHandle> excludedObjects{};
+    // 기본 쓰기가 채운다: 뺀 객체를 가리켜 null로 쓴 강한 참조 수다(PackageWriteResult::
+    // excludedReferences). 처리기는 0이 아니면 Warning을 남긴다.
+    uint32 excludedReferences = 0;
     // 에디터 패키지 집합의 타입 hook 테이블이다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋
     // 마커로 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은
     // 테이블을 쓴다.
@@ -134,6 +143,11 @@ struct CookContext {
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
     // OutOfMemory로 돌려준다.
     Array<CookDiagnostic>* warnings = nullptr;
+    // 본문(객체 그래프를 값으로 담는 레벨·prefab)을 쓰는 처리기가, 쿠킹한 본문이 만드는 타입을 끝에
+    // 더한다(순서와 중복은 정하지 않는다). 실행기가 대상의 게임이 모르는 타입을 찾는다
+    // (Docs/Design/BuildTargets 3.15절 BD66). export 타입은 실행기가 패키지에서 읽으므로 넣지
+    // 않는다. 볼 것이 없으면 null이다.
+    Array<TypeId>* bodyTypes = nullptr;
     // 처리기가 채우는 콘텐츠 해시다(CookProcessor::HasContentHash가 참인 처리기만 — 0이면 안 된다).
     ContentHash contentHash{};
 };
@@ -421,6 +435,20 @@ public:
         return settings_;
     }
 
+    // 쿠킹 대상의 게임이 모르는 타입이다(type의 GuidLess 순서 — ProjectCookPluginMounts가 모은다,
+    // Docs/Design/BuildTargets 3.15절 BD66). 이 타입이 든 쿠킹 결과는 오류다. 호스트가 처리기를
+    // 등록하기 전에 건다(본문 처리기가 등록 때 읽어 키에 넣는다). 빌리고, 이 테이블로 하는 쿠킹이
+    // 끝날 때까지 산다. 걸지 않으면 아무 타입도 막지 않는다.
+    //
+    // 사용 예: table.SetUnavailableTypes(pluginMounts.UnavailableTypes());
+    void SetUnavailableTypes(Span<const CookUnavailableType> types) noexcept {
+        unavailable_ = types;
+    }
+
+    Span<const CookUnavailableType> UnavailableTypes() const noexcept {
+        return unavailable_;
+    }
+
 private:
     struct Entry {
         TypeId type{};
@@ -431,6 +459,7 @@ private:
     const CookProcessor* fallback_;
     const ScriptClassCookSource* scriptClasses_ = nullptr;
     const CookSettings* settings_ = nullptr;
+    Span<const CookUnavailableType> unavailable_{};
     Array<Entry> entries_;
     // 거르개가 있는 생성기다.
     struct DerivedFilter {

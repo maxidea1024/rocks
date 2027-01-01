@@ -5,6 +5,7 @@
 #include <Core/Error.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/MessageLog/MessageLogListing.h>
+#include <IgnisCore/IgnisDiagnosticSeverity.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -48,6 +49,10 @@ public:
     // 목록을 비우고 굽는 중이라고 보인다.
     void Start() noexcept;
 
+    // 굽는 동안 고친 장면을 구울 수 없는 까닭을 보인다(14.20.9절). 앞의 줄을 대신한다. 보이던 것과
+    // 같으면 목록은 그대로다. 풀리면 Start로 비운다.
+    void ShowBlocked(Span<const BakeDiagnostic> diagnostics, ErrorCode error) noexcept;
+
     // 끝난 굽기의 진단과 다시 구워야 하는 Level을 넣는다. 메모리가 모자라면 넣은 데까지만 보이고
     // Warning을 남긴다.
     void Finish(const LightBakeOutcome& outcome) noexcept;
@@ -81,6 +86,8 @@ public:
 
 private:
     struct Message {
+        bool operator==(const Message& other) const noexcept;
+
         explicit Message(Allocator& allocator) noexcept
             : code(allocator), text(allocator), location(allocator) {
         }
@@ -98,6 +105,10 @@ private:
     };
 
     Result<void> AddOutcome(const LightBakeOutcome& outcome) noexcept;
+    Result<void> AddBlocked(Span<const BakeDiagnostic> diagnostics, ErrorCode error) noexcept;
+    // 심각도가 severity인 진단만 넣는다.
+    Result<void> AddDiagnostics(Span<const BakeDiagnostic> diagnostics,
+                                IgnisDiagnosticSeverity severity) noexcept;
     Result<void> AddDiagnostic(const BakeDiagnostic& diagnostic) noexcept;
     Result<void> AddStaleLevel(AssetId level) noexcept;
     // 위치 칸의 이름을 정하고 목록에 넣는다.

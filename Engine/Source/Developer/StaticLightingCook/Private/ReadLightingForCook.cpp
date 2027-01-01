@@ -1,5 +1,6 @@
 #include <StaticLightingCook/ReadLightingForCook.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>

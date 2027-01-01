@@ -1956,6 +1956,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::points",
+      "id": "36ec838aa54c4cea948317daeb7180cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::ratios",
       "id": "bc81fed5d2b24cbbb10a95f4abc82b71",
       "aliases": [],
@@ -2084,6 +2091,27 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideTag::level",
       "id": "4bf39c32052245c891cfc429e2639a0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::high",
+      "id": "fae08502da684562afb5377eee3e221c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRange::low",
+      "id": "f6650060ba884ec0be859047bec20eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabRangeComponent::range",
+      "id": "5a8268520b744cc3bc39efa24b169db9",
       "aliases": [],
       "retired": false
     },
@@ -2520,6 +2548,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::SettingsProbeRules::title",
       "id": "fd872699903147c1bad135c5e504339e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeCalls",
+      "id": "64905f5acf3f48d289ab68ff5605163a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeLocation",
+      "id": "8b4670edb39346b4b0a109bb08b9b316",
       "aliases": [],
       "retired": false
     },
@@ -3164,6 +3206,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::ReplicatedPartActor::part",
       "id": "908cade5e6b945d8b22fdc41f0137054",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::box",
+      "id": "232b8073a0c34cd1b36a46856bd45de7",
       "aliases": [],
       "retired": false
     },
@@ -4100,6 +4149,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PrefabRange",
+      "id": "45bd6afcf82c4f6d9b7364a567043c18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabRangeComponent",
+      "id": "7a340c1596074ff7bdbfece4bc730ba6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabSoftActor",
       "id": "04ae1f9b9617404a839ccc26523a1076",
       "aliases": [],
@@ -4333,6 +4396,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SignalWorldSettings",
       "id": "5b9be5177eff49abbf36a859d7259d93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SpawnCollisionCrate",
+      "id": "c8fe5fe4af64456b8eb3ce0d9775bad7",
       "aliases": [],
       "retired": false
     },

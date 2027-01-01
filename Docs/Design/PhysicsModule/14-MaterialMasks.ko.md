@@ -94,7 +94,7 @@ struct MaterialMaskData {
 ## 14.7 머티리얼
 
 - `Material`과 `MaterialInstance`의 `physicalMaterialMask`를 `ObjectRef<PhysicalMaterialMask>`로, `physicalMaterialMap`을 `MaskPhysicalMaterials`로 바꾼다. 색 이름의 필드 여덟(`ObjectRef<PhysicalMaterial>`)을 가진 struct다. 고정 배열은 편집 화면이 칸 번호만 보여 준다. UE는 배열 크기로 쓴 enum의 이름을 보여 준다. hard 참조라 메시와 함께 올라온다(물리 재질과 같은 까닭 — 7.1.32절). 인스턴스 창에는 두 칸이 없다(UE와 같다).
-- `MaterialPrerequisiteCheck`에서 두 항목을 뺀다. `renderTracePhysicalMaterials`는 남는다.
+- `MaterialPrerequisiteCheck`에서 두 항목을 뺀다. `renderTracePhysicalMaterials`는 이때 남았고, MaterialSystem 21.5절이 참조 테이블로 바꿨다.
 - `ResolveMaterialPhysicalMask(registry, access, material) → Result<MaterialPhysicalMask>`를 더한다. 결과는 마스크와 재질 여덟의 handle이다. 받은 머티리얼 하나만 보고 부모로 내려가지 않는다(UE).
 - 마스크만 있고 재질 칸이 모두 비면 마스크가 없는 것과 같다. 셰이더 번역 키에는 들어가지 않는다.
 

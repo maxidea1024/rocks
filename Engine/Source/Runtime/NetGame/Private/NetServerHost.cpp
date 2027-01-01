@@ -275,6 +275,11 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
 
     desc.endpoint.stats.role = NetStatRole::Server;
     desc.endpoint.socket.memoryNetwork = host.memoryNetwork;
+    if (host.memoryNetwork != nullptr) {
+        // 가상 시각으로 도는 망이다. 읽는 스레드가 따로 돌면 결과가 달라진다.
+        desc.endpoint.receiveMode = NetReceiveMode::Inline;
+    }
+
     desc.endpoint.socket.port = host.port >= 0                ? static_cast<uint16>(host.port)
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
@@ -393,7 +398,7 @@ void NetServerHost::StartPlayers(GameInstance& game) noexcept {
             continue;
         }
 
-        if (entry.start.IsLate(session_.Endpoint().NowNs(), timeoutMs)) {
+        if (entry.start.IsLate(session_.Endpoint().Watched(), timeoutMs)) {
             StringBuilder<256> text(NetAllocator());
             (void)entry.start.DescribeWait(*replication_, entry.link, text);
             Log::Warning(LogNetGame,
@@ -619,6 +624,18 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
         host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
     }
 
+    const uint64 prepared = times.WorkNs(NetStage::SendPrepare);
+    host.Record(StatTickPrepareWorkMs, static_cast<double>(prepared) * MsPerNs);
+    const uint64 captured = times.WorkNs(NetStage::SendCapture);
+    host.Record(StatTickCaptureWorkMs, static_cast<double>(captured) * MsPerNs);
+    const uint64 judged = times.WorkNs(NetStage::SendJudge);
+    host.Record(StatTickJudgeWorkMs, static_cast<double>(judged) * MsPerNs);
+    const uint64 applied = times.WorkNs(NetStage::SendApply);
+    host.Record(StatTickApplyWorkMs, static_cast<double>(applied) * MsPerNs);
+    const uint64 written = times.WorkNs(NetStage::SendWrite);
+    host.Record(StatTickWriteWorkMs, static_cast<double>(written) * MsPerNs);
+    host.Record(StatTickWorkers, static_cast<double>(times.workers));
+    host.Add(StatTickRepaired, times.repaired);
     host.Record(StatTickWriteLongestMs, static_cast<double>(times.longestConnectionNs) * MsPerNs);
     host.Record(StatMemTickAllocs, static_cast<double>(times.allocations));
     host.Set(StatMemTotalBytes, static_cast<double>(memory.liveBytes));
@@ -670,12 +687,15 @@ void NetServerHost::SendOnce() noexcept {
     if (replication_) {
         commands_.SendReplies();
         Replicate();
+        ReserveWriters();
     }
 
     if (auto sent = session_.Send(tick_); !sent) {
         HandleSocketFailure(sent.Error());
     }
 
+    // 엔진의 것이다. World가 바뀌거나 끝날 수 있는 동안 쥐고 있지 않는다.
+    session_.Endpoint().Jobs().SetWorkers(nullptr);
     // 예산이 없으면 WriteFrames가 불리지 않는다. 보낸 뒤에야 이번에 막혔는지를 안다.
     for (const Entry& entry : players_) {
         NetSessionPlayer* player = replication_ && entry.link != 0 && !entry.left
@@ -689,8 +709,24 @@ void NetServerHost::SendOnce() noexcept {
     }
 }
 
+void NetServerHost::ReserveWriters() noexcept {
+    const auto reserved =
+        replication_->Replication().TryReserveWriters(session_.Endpoint().Jobs().WorkerCount());
+    canWriteState_ = reserved.IsOk();
+    if (canWriteState_) {
+        isShortageTold_ = false;
+    } else if (!isShortageTold_) {
+        isShortageTold_ = true;
+        Log::Error(LogNetGame,
+                   "There was no memory for the jobs that write the connections: {Error}. No state "
+                   "is sent until there is",
+                   ErrorCodeName(reserved.Error()));
+    }
+}
+
 void NetServerHost::Replicate() noexcept {
     const NetReplicationSettings settings = shared_.Replication();
+    session_.Endpoint().Jobs().SetWorkers(settings.sendParallel ? world_->GcScheduler() : nullptr);
     replication_->Replication().Interest().SetSettings(settings.interest);
     replication_->Replication().SetSendSettings(settings.send);
     replication_->Prepare();
@@ -703,7 +739,10 @@ void NetServerHost::Replicate() noexcept {
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire(),
-                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_});
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1),
+                           .tickMs = tickMs_,
+                           .watched = session_.Endpoint().Watched()},
+                          &session_.Endpoint().Jobs());
     for (const Entry& entry : players_) {
         if (entry.link != 0) {
             NetSessionPlayer* player =
@@ -881,10 +920,21 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
     return 0;
 }
 
-bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
+void NetServerHost::OnFramesWritten() noexcept {
+    if (replication_) {
+        replication_->FinishWrites();
+    }
+}
+
+bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                                uint32 worker) noexcept {
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id() && entry.link != 0) {
-            const bool hasMore = replication_->WriteState(entry.link, packet);
+            if (!canWriteState_) {
+                return false;
+            }
+
+            const bool hasMore = replication_->WriteStateAs(worker, entry.link, packet);
             PublishSending(entry, player.Connection().Stats());
             return hasMore;
         }
@@ -1119,7 +1169,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     for (Entry& known : players_) {
         if (known.player.Handle() == handle) {
             SyncPlayer(known);
-            known.start.Begin(session_.Endpoint().NowNs(),
+            known.start.Begin(session_.Endpoint().NowNs(), session_.Endpoint().Watched(),
                               player.Connection().Stats().Total(StatPacketSentBytes));
         }
     }

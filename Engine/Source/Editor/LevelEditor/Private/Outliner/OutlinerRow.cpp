@@ -155,7 +155,7 @@ Result<void> OutlinerRow::Initialize() noexcept {
     }
 
     ui::TextLabel* name = label_->Label();
-    ui::TextLabel* shortened[] = {name, worldLabel_.Get(), type_.Get()};
+    ui::TextLabel* shortened[] = {name, worldLabel_.Get(), current_.Get(), type_.Get()};
     for (ui::TextLabel* text : shortened) {
         text->SetEllipsisMarker(marker.Value());
         text->SetOverflow(ui::TextOverflow::End);
@@ -163,12 +163,8 @@ Result<void> OutlinerRow::Initialize() noexcept {
 
     // 이름 레이블은 편집 요소 안이라 맞음 대상이 아니다 — 편집 요소가 툴팁을 낸다. 이름을 고치는
     // 동안에는 옛 이름을 띄우지 않는다.
-    const ui::InlineEditableText* editor = label_.Get();
-    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda([editor,
-                                                                                 name]() noexcept {
-        return editor->IsInEditMode() ? Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound)
-                                      : name->MakeFullTextToolTip();
-    }));
+    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda(
+        [self]() noexcept { return self->MakeLabelToolTip(); }));
     if (ready) {
         ready = type_->SetFullTextToolTip(true);
     }
@@ -243,9 +239,13 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
             bound = BindCurrentMark(folder && view_.IsCurrentFolder(entry.folder));
         }
 
-        // 게임이 만든 Actor의 이름이다(54.4절).
-        label_->Label()->SetColor(entry.gameOnly ? ui::ColorRef::Specified(OutlinerGameOnlyColor)
-                                                 : ui::ColorRef{ui::ColorSource::Foreground});
+        // 게임이 만든 Actor의 이름이다(54.4절). 폴더의 이름 색은 BindCurrentMark가 정했다.
+        if (!folder) {
+            label_->Label()->SetColor(entry.gameOnly
+                                          ? ui::ColorRef::Specified(OutlinerGameOnlyColor)
+                                          : ui::ColorRef{ui::ColorSource::Foreground});
+        }
+
         if (bound && !script && !label_->IsInEditMode()) {
             bound = label_->SetText(entry.label.View());
         }
@@ -293,6 +293,10 @@ Result<void> OutlinerRow::BindLevelScript() noexcept {
 
 Result<void> OutlinerRow::BindCurrentMark(bool current) noexcept {
     isCurrent_ = current;
+    // 이름도 같은 색이다(UE SActorFolderTreeLabel::GetForegroundColorInternal). 칸이 좁아 표시가
+    // 들어가지 않아도 현재 폴더를 알아본다.
+    label_->Label()->SetColor(current ? ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen)
+                                      : ui::ColorRef{ui::ColorSource::Foreground});
     if (!current) {
         current_->SetVisibility(ui::Visibility::Collapsed);
         return Result<void>::Success();
@@ -307,6 +311,23 @@ Result<void> OutlinerRow::BindCurrentMark(bool current) noexcept {
 
     return ui::SetTextToolTip(*current_, allocator_, view_.Shaper(),
                               OutlinerCurrentFolderToolTipText);
+}
+
+Result<SharedPtr<ui::Element>> OutlinerRow::MakeLabelToolTip() noexcept {
+    if (label_->IsInEditMode()) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    const OutlinerModel& model = view_.Model();
+    const uint32 index = isCurrent_ ? model.FindByKey(item_.key) : OutlinerNoItem;
+    if (index == OutlinerNoItem) {
+        return label_->Label()->MakeFullTextToolTip();
+    }
+
+    return ui::MakeTextToolTip(
+        *label_, allocator_, view_.Shaper(),
+        Text::Format(OutlinerCurrentFolderNameToolTipText,
+                     {{"Folder", Text::FromValue(model.Item(index).label.View())}}));
 }
 
 void OutlinerRow::UpdateCurrentMark() noexcept {
@@ -384,8 +405,8 @@ Result<void> OutlinerRow::ArrangeLabel(const ui::Geometry& geometry, float x,
         return Result<void>::Success();
     }
 
-    // 표시는 이름 바로 뒤에 두고, 자리가 좁으면 이름이 잘린다(그래도 넘치면 표시를 칸 끝에서
-    // 자른다). 편집하는 동안은 표시를 감추고 상자가 다 쓴다(46.6절).
+    // 이름과 표시는 한 줄의 글처럼 뒤에서부터 잘린다(UE는 표시를 이름에 이어 붙인다): 이름이 먼저
+    // 자리를 갖고 표시는 남은 폭을 쓴다. 편집하는 동안은 표시를 감추고 상자가 다 쓴다(46.6절).
     float labelWidth = width;
     if (isCurrent_) {
         current_->SetVisibility(label_->IsInEditMode() ? ui::Visibility::Hidden
@@ -394,8 +415,7 @@ Result<void> OutlinerRow::ArrangeLabel(const ui::Geometry& geometry, float x,
 
     if (isCurrent_ && !label_->IsInEditMode()) {
         Vec2 mark = current_->GetDesiredSize();
-        const float room = math::Max(width - mark.x - OutlinerCellGap, 0.0f);
-        labelWidth = math::Min(label_->GetDesiredSize().x, room);
+        labelWidth = math::Min(label_->GetDesiredSize().x, width);
         mark.x = math::Min(mark.x, math::Max(width - labelWidth - OutlinerCellGap, 0.0f));
         auto placed =
             PlaceOutlinerCell(*current_, geometry, x + labelWidth + OutlinerCellGap, mark);

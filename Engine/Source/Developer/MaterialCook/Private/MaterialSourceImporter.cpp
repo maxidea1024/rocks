@@ -1,6 +1,7 @@
 #include "MaterialCookLog.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringView.h>
 #include <Material/Material.generated.h>
@@ -38,7 +39,8 @@ constexpr StringView ReservedProperties[] = {"graph",
                                              "parameterCollections",
                                              "subsurfaceProfiles",
                                              "toonProfiles",
-                                             "specularProfiles"};
+                                             "specularProfiles",
+                                             "referencedPhysicalMaterials"};
 
 // 경로의 첫 조각(`.`·`[` 앞)이 예약 칸인가.
 bool IsReserved(StringView path) noexcept {

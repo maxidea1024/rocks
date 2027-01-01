@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.8.0"
 profile full
 content f1776059b537246ed6f0d9fb1f27f8e1e984d5bde141e26c8fe3f389a38bf7aa
 interface 34532d667790972a23fc84ce9b320cd775032a74a0c7db2b13a9a20cc3efc57a
@@ -44,7 +44,7 @@ t36 = "Warden"
 t37 = "Alert"
 t38 = "game.warden.on"
 t39 = "Warden switch"
-t40 = "sparks 0.4.0"
+t40 = "sparks 0.8.0"
 t41 = "Main"
 ref0 = field Keeper.Rate args ">f64"
 ref1 = field Keeper.Zero args ">f64"

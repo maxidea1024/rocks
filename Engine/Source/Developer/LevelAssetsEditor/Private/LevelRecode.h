@@ -18,7 +18,7 @@ namespace rocks::level_detail {
 // 다시 쓰기의 결과 진단이다.
 struct LevelRecodeReport {
     // 실패한 본문 진단이다(해석·검증 실패의 에셋 진단 코드 — 그 밖은 None).
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     // 쿠킹 검증 위반 수다(위반으로 실패했을 때만 0이 아니다).
     uint64 violations = 0;
     // 뺀 EditorOnly 객체 수다(성공했을 때).

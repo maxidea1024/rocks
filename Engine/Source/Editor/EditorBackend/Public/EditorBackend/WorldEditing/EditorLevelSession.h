@@ -171,6 +171,28 @@ public:
         return openResult_;
     }
 
+    // 마지막으로 열 때 등록되지 않아 뺀 타입의 번호다(TypeId 정렬 — 어느 플러그인의 것인지
+    // PluginTypeOwners로 찾는다, Docs/Design/BuildTargets 3.15절). 레벨을 닫으면 빈다.
+    Span<const TypeId> SkippedTypes() const noexcept {
+        return skippedTypes_.View();
+    }
+
+    // 열 때 뺀 객체를 버리고 저장할 수 있는지다(LevelOpenResult::canRemoveSkipped). 이미 버리기로
+    // 했거나 그 뒤 쓰기 보호됐으면 거짓이다.
+    bool CanRemoveSkippedObjects() const noexcept;
+
+    // 열 때 등록되지 않은 타입이라 뺀 객체를 버리기로 한다(Docs/Design/BuildTargets 3.15절 BD65).
+    // 레벨의 읽기 전용을 풀고 dirty로 둔다. 파일은 다음 Save까지 그대로다. 되돌리기 기록에 들지
+    // 않으므로 부르는 쪽이 먼저 사용자에게 묻는다. 그만두는 길은 저장하지 않고 닫는 것이다.
+    // 성공하면 관찰자의 OnLevelReadOnlyChanged를 부른다. 오류: 열린 레벨이 없음 NotReady, 버릴 수
+    // 없음 InvalidArgument, 열린 Transaction이 있음 Busy.
+    //
+    // 사용 예:
+    //   if (levels.CanRemoveSkippedObjects() && userAccepted) {
+    //       (void)levels.RemoveSkippedObjects();
+    //   }
+    Result<void> RemoveSkippedObjects() noexcept;
+
     // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
     // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
     TypeRegistry* Types() const noexcept override {
@@ -283,6 +305,7 @@ private:
     UniquePtr<WorldDocument> document_;
     AssetId levelId_{};
     LevelOpenResult openResult_{};
+    Array<TypeId> skippedTypes_;
     Array<EditorLevelSessionListener*> listeners_;
     AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;

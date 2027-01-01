@@ -41,9 +41,24 @@ void WriteEntry(const FlattenedParameterCollection& flat, usize last, Guid param
     }
 }
 
+// 항목 하나를 이름·단계와 함께 더한다(세 배열의 길이는 늘 같다).
+Result<void> AppendEntry(const material::MaterialCollectionEntry& entry, Name name, uint32 level,
+                         FlattenedParameterCollection& out) noexcept {
+    if (auto pushed = out.entries.TryPushBack(entry); !pushed) {
+        return pushed;
+    }
+
+    if (auto pushed = out.names.TryPushBack(name); !pushed) {
+        return pushed;
+    }
+
+    return out.levels.TryPushBack(level);
+}
+
 // 컬렉션 하나를 이어 쌓는다: 앞서 쌓은 base 항목에 이 컬렉션의 override를 덮고, 자기 항목을 더한다.
 // 깊은 쪽부터 부르므로 잎에 가까운 override가 마지막에 이긴다.
-Result<void> Append(const ParameterCollection& item, FlattenedParameterCollection& out) noexcept {
+Result<void> Append(const ParameterCollection& item, uint32 itemLevel,
+                    FlattenedParameterCollection& out) noexcept {
     const usize inherited = out.entries.Size();
     // 같은 id의 override가 여럿이면 처음 것이 이기도록 뒤에서부터 쓴다(UE는 맵이라 하나다).
     for (usize at = item.scalarBaseOverrides.Size(); at-- > 0;) {
@@ -75,7 +90,7 @@ Result<void> Append(const ParameterCollection& item, FlattenedParameterCollectio
         ComponentOf(out.vectors[vector], component) = item.scalars[index].defaultValue;
         const material::MaterialCollectionEntry entry{
             item.scalars[index].id, static_cast<uint32>(vector), static_cast<uint8>(component)};
-        if (auto pushed = out.entries.TryPushBack(entry); !pushed) {
+        if (auto pushed = AppendEntry(entry, item.scalars[index].name, itemLevel, out); !pushed) {
             return pushed;
         }
     }
@@ -84,7 +99,7 @@ Result<void> Append(const ParameterCollection& item, FlattenedParameterCollectio
         const material::MaterialCollectionEntry entry{parameter.id,
                                                       static_cast<uint32>(out.vectors.Size()),
                                                       material::MaterialCollectionWholeVector};
-        if (auto pushed = out.entries.TryPushBack(entry); !pushed) {
+        if (auto pushed = AppendEntry(entry, parameter.name, itemLevel, out); !pushed) {
             return pushed;
         }
 
@@ -106,6 +121,8 @@ Result<void> FlattenParameterCollection(ObjectRegistry& registry, const ObjectAc
                                         ObjectHandle collection,
                                         FlattenedParameterCollection& out) noexcept {
     out.entries.Clear();
+    out.names.Clear();
+    out.levels.Clear();
     out.vectors.Clear();
     if (collection.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -144,7 +161,8 @@ Result<void> FlattenParameterCollection(ObjectRegistry& registry, const ObjectAc
             return Result<void>::Failure(pointer.Error());
         }
 
-        if (auto appended = parameter_collection_flatten_file::Append(*pointer.Value(), out);
+        if (auto appended = parameter_collection_flatten_file::Append(
+                *pointer.Value(), static_cast<uint32>(depth - 1 - level), out);
             !appended) {
             return appended;
         }

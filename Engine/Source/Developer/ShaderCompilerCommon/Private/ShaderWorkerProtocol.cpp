@@ -65,6 +65,7 @@ constexpr Guid SystemToolsField = FieldId(42);
 constexpr Guid StatusField = FieldId(50);
 constexpr Guid ValuesField = FieldId(51);
 constexpr Guid DiagnosticsField = FieldId(52);
+constexpr Guid CompileTimeField = FieldId(53);
 
 // 워커 메시지의 Record 한도다(파일 하나 1 GiB).
 constexpr uint64 MaxOperations = uint64{64} * 1024 * 1024;
@@ -127,6 +128,11 @@ public:
     Result<void> U32(Guid id, uint32 value) noexcept {
         return Add(id, WireType::U32,
                    [value](ArchiveWriter& w) noexcept { return w.WriteU32(value); });
+    }
+
+    Result<void> U64(Guid id, uint64 value) noexcept {
+        return Add(id, WireType::U64,
+                   [value](ArchiveWriter& w) noexcept { return w.WriteU64(value); });
     }
 
     Result<void> Bool(Guid id, bool value) noexcept {
@@ -212,6 +218,11 @@ Result<T> Single(RecordReader& record, Guid id, WireType type, Read&& read) noex
 Result<uint32> ReadU32(RecordReader& record, Guid id) noexcept {
     return Single<uint32>(record, id, WireType::U32,
                           [](ArchiveReader& r) noexcept { return r.ReadU32(); });
+}
+
+Result<uint64> ReadU64(RecordReader& record, Guid id) noexcept {
+    return Single<uint64>(record, id, WireType::U64,
+                          [](ArchiveReader& r) noexcept { return r.ReadU64(); });
 }
 
 Result<bool> ReadBool(RecordReader& record, Guid id) noexcept {
@@ -523,6 +534,10 @@ Result<void> EncodeResult(Allocator& allocator, const ShaderWorkerJobResult& res
         step = fields.Text(DiagnosticsField, result.diagnostics.View());
     }
 
+    if (step) {
+        step = fields.U64(CompileTimeField, result.compileNanoseconds);
+    }
+
     if (!step) {
         return step;
     }
@@ -547,6 +562,12 @@ Result<void> DecodeResult(RecordReader& item, ShaderWorkerJobResult& result) noe
         return text;
     }
 
+    auto compileTime = ReadU64(item, CompileTimeField);
+    if (!compileTime) {
+        return Failure(compileTime.Error());
+    }
+
+    result.compileNanoseconds = compileTime.Value();
     return ReadPacked(item, ValuesField, [&result](ArchiveReader& r) noexcept -> Result<void> {
         auto id = r.ReadU32();
         auto bytes = r.ReadBytes();

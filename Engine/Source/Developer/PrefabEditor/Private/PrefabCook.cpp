@@ -15,6 +15,7 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <AssetNugget/ScriptClassCookSource.h>
 #include <AssetDatabase/ScriptClassTags.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
@@ -511,6 +512,7 @@ PrefabCookProcessor::PrepareSource(CookContext& context, AssetId prefab) const n
         return Out::Failure(added.Error());
     }
 
+    source.classUses = Move(cooked.classUses);
     source.cooked = Move(cooked.archetype);
     if (!sources_.TryPushBack(Move(source))) {
         (void)Fail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
@@ -575,6 +577,20 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
 
     const PrefabArchetype& archetype = *prepared.Value()->cooked;
     const Span<const AssetId> classAssets = prepared.Value()->classAssets.View();
+
+    if (context.bodyTypes != nullptr) {
+        for (const PrefabArchetypeGraph& graph : archetype.Graphs()) {
+            for (const WorldBodyType& row : graph.types) {
+                if (auto pushed = context.bodyTypes->TryPushBack(row.type); !pushed) {
+                    return Fail(context, AssetDiagnosticCode::None, pushed.Error());
+                }
+            }
+        }
+
+        if (auto added = context.bodyTypes->TryAppend(prepared.Value()->classUses.View()); !added) {
+            return Fail(context, AssetDiagnosticCode::None, added.Error());
+        }
+    }
 
     // C6: Cooked 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다.
     Array<WorldBodyReferenceRow> rows(allocator);
@@ -891,8 +907,9 @@ Result<void> RegisterPrefabCookProcessor(void* state, CookProcessorTable& table)
         processor.archetypes_.Clear();
         processor.sources_.Clear();
         processor.types_ = &table.Types();
-        processor.rows_.Bind(processor.types_);
     }
+
+    processor.rows_.Bind(processor.types_, table.UnavailableTypes());
 
     return Result<void>::Success();
 }

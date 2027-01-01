@@ -24,11 +24,13 @@ VmSession::VmSession(Allocator& allocator, VmHost* host) noexcept
       instances_(allocator), byHandle_(allocator), connections_(allocator), listeners_(allocator),
       queue_(allocator), launches_(allocator), launchValues_(allocator), launchBuffers_(allocator),
       launchScalars_(allocator), launchRefs_(allocator), launchArguments_(allocator),
-      itemValues_(allocator), itemBuffers_(allocator), writes_(allocator), writeValues_(allocator),
-      writeBuffers_(allocator), deliveries_(allocator), suspended_(allocator), waits_(allocator),
-      freeWaits_(allocator), fragmentWaits_(allocator), resumeOrder_(allocator),
-      resumeWaits_(allocator), requests_(allocator), applying_(allocator), destroys_(allocator),
-      inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
+      itemValues_(allocator), itemBuffers_(allocator), waitingRpcs_(allocator),
+      waitingValues_(allocator), waitingBuffers_(allocator), waitingRoots_(allocator),
+      blockedRoots_(allocator), writes_(allocator), writeValues_(allocator),
+      writeBuffers_(allocator), baselines_(allocator), deliveries_(allocator),
+      suspended_(allocator), waits_(allocator), freeWaits_(allocator), fragmentWaits_(allocator),
+      resumeOrder_(allocator), resumeWaits_(allocator), requests_(allocator), applying_(allocator),
+      destroys_(allocator), inbox_(allocator), nativePending_(allocator), inboxValues_(allocator),
       inboxBuffers_(allocator), deferredRemovals_(allocator), reloadAdds_(allocator),
       faults_(allocator), ignored_(allocator), failedTries_(allocator), retired_(allocator) {
     execution_.session_ = this;
@@ -47,6 +49,7 @@ VmSession::~VmSession() noexcept {
         ReleaseItem(queue_[at]);
     }
 
+    ClearWaitingRpcs();
     ClearInbox();
     for (VmBuffer* buffer : writeBuffers_) {
         execution_.Release(buffer);
@@ -54,6 +57,7 @@ VmSession::~VmSession() noexcept {
 
     writes_.Clear();
     writeBuffers_.Clear();
+    DropBaselines(NoBytecodeIndex);
     for (Suspended& entry : suspended_) {
         if (entry.live) {
             ReleaseSuspended(entry);
@@ -489,6 +493,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         bool disable;
         bool keepLogs;
         bool suppress;
+        bool suppressWrites;
         bool start;
         ~KeepLogs() noexcept {
             // 비활성화: Disable hook이 끝난 뒤(fault·ENDEXEC·예산·할당 실패여도) 유지 자원 필드를
@@ -499,6 +504,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
 
             session.execution_.keepLogs_ = keepLogs;
             session.suppressChanged_ = suppress;
+            session.suppressWrites_ = suppressWrites;
             session.currentStart_ = start;
         }
     } keepLogs{*this,
@@ -506,10 +512,13 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                kind == BytecodeHookKind::Disable,
                inner && execution_.keepLogs_,
                inner && suppressChanged_,
+               inner && suppressWrites_,
                inner && currentStart_};
     execution_.keepLogs_ = true;
     suppressChanged_ = kind == BytecodeHookKind::Awake || kind == BytecodeHookKind::Enable ||
                        kind == BytecodeHookKind::Disable || kind == BytecodeHookKind::Destroy;
+    suppressWrites_ = (inner && suppressWrites_) || kind == BytecodeHookKind::Disable ||
+                      kind == BytecodeHookKind::Destroy;
     // 중첩 진입이 큐에 넣는 발행의 시작 자리다(생성 실패면 그 뒤만 버린다).
     const usize queueMark = queue_.Size();
     if (kind == BytecodeHookKind::Disable) {
@@ -660,17 +669,20 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                             result.fault.module != nullptr ? result.fault.module->generation_ : 0;
                     } else if (spawning) {
                         // spawn 실패(host가 Detach): 이 진입이 낸 발행을 전달하지 않는다(SL 8.3절).
-                        // 중첩 진입은 그 진입이 넣은 발행만 버린다(부른 조각의 발행은 남는다).
+                        // 중첩 진입은 그 진입이 넣은 발행만 버린다(부른 조각의 발행은 남는다). 다른
+                        // instance의 필드에 쓴 값은 남으므로 그 Changed 자리는 버리지 않는다.
                         RecordFault(result.fault, instance);
                         if (inner) {
                             for (usize at = queueMark; at < queue_.Size(); ++at) {
-                                DiscardQueued(queue_[at]);
+                                if (!IsChangedSlot(at)) {
+                                    DiscardQueued(queue_[at]);
+                                }
                             }
                         }
 
                         for (usize at = queueHead_;
                              !inner && currentRoot_ != 0 && at < queue_.Size(); ++at) {
-                            if (queue_[at].root == currentRoot_) {
+                            if (queue_[at].root == currentRoot_ && !IsChangedSlot(at)) {
                                 DiscardQueued(queue_[at]);
                             }
                         }
@@ -694,6 +706,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 }
 
                 suppressChanged_ = false;
+                suppressWrites_ = false;
                 if (auto drained = Drain(); !drained) {
                     return Result<VmCallResult>::Failure(drained.Error());
                 }
@@ -715,9 +728,11 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         }
 
         suppressChanged_ = false;
+        suppressWrites_ = false;
     }
 
     if (kind == BytecodeHookKind::Enable && !chainStopped) {
+        DropUnpublishedWrites(instance);
         instances_[instance].enabled = true;
         instances_[instance].enabledOnce = true;
         for (Connection& connection : connections_) {
@@ -734,6 +749,13 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         if (auto connected = Connect(instance, nullptr, NoBytecodeIndex, ConnectAdd); !connected) {
             return Result<VmCallResult>::Failure(connected.Error());
         }
+
+        if (auto listening = StartElementListening(instance); !listening) {
+            return Result<VmCallResult>::Failure(listening.Error());
+        }
+
+        // 꺼져 있는 동안 쓴 표준 복제 컨테이너를 듣는 다른 객체에 Reset을 낸다(7b-D35).
+        missedElements_ = missedElements_ || HasListeners(instances_[instance].handle);
     }
 
     if (inner) {
@@ -1566,6 +1588,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     deliveredInPhase_ = 0; // 다음 World가 앞 World의 전달 수로 시작하지 않는다
     itemValues_.Clear();
     itemBuffers_.Clear();
+    ClearWaitingRpcs();
     ClearInbox(); // native 항목의 버퍼(host 테이블을 지우기 전 — d1-D5)
     nativePending_.Clear();
     for (VmBuffer* buffer : writeBuffers_) {
@@ -1575,6 +1598,7 @@ Result<void> VmSession::ReleaseWorldState() noexcept {
     writes_.Clear();
     writeValues_.Clear();
     writeBuffers_.Clear();
+    DropBaselines(NoBytecodeIndex);
     // DetachAll이 모든 연결을 지웠다 — 남은 것(안전장치)도 통지 짝을 맞춘다.
     for (const Connection& connection : connections_) {
         NoteConnectionRemoved(connection);
@@ -1742,7 +1766,7 @@ void VmSession::RecordIgnored(const VmIgnoredSite& site) noexcept {
     }
 
     VmIgnoredSite record = site;
-    record.instance = CurrentViewer();
+    record.instance = site.instance != 0 ? site.instance : CurrentViewer();
     record.count = 1;
     // 기록 실패는 기록만 버린다(fault 테이블과 같다 — 그때는 알리지 않는다).
     if (!ignored_.TryPushBack(record)) {
@@ -1896,8 +1920,8 @@ Result<void> VmSession::SetBudgets(const VmSessionBudgets& budgets) noexcept {
 namespace {
 
 // 버퍼의 논리 크기(원소 수 × 원소 크기 — SL 9.3절, LC6d4 리뷰 B1): 헤더·여유 용량·해시 색인은 세지
-// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key·값 slot, struct·Result는 slot 수, Text는 slot
-// 하나다.
+// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key(NetArray는 원소 ID)·값 slot, struct·Result는
+// slot 수, Text는 slot 하나다.
 uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     if (buffer == nullptr) {
         return 0;
@@ -1912,9 +1936,15 @@ uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     case VmBufferKind::Struct:
     case VmBufferKind::Result:
         return uint64(buffer->count) * SlotBytes;
-    default:
-        return uint64(buffer->count) * (uint64(buffer->keySlots) + buffer->valueSlots) * SlotBytes;
+    case VmBufferKind::Array:
+    case VmBufferKind::Map:
+    case VmBufferKind::Set:
+    case VmBufferKind::TagSet:
+    case VmBufferKind::NetArray:
+        break;
     }
+
+    return uint64(buffer->count) * (uint64(buffer->keySlots) + buffer->valueSlots) * SlotBytes;
 }
 
 } // namespace
@@ -1925,9 +1955,14 @@ uint64 VmBufferLogicalBytes(const VmBuffer* buffer) noexcept {
 
 bool VmSession::FitsInstanceMemory(uint32 instance, uint32 at,
                                    const VmBuffer* incoming) const noexcept {
+    return FitsInstanceMemory(instance, at, VmLogicalBytes(incoming));
+}
+
+bool VmSession::FitsInstanceMemory(uint32 instance, uint32 at,
+                                   uint64 incomingBytes) const noexcept {
     // instance 필드가 직접 쥔 버퍼의 크기 합(원소 버퍼는 바깥 버퍼에 원소 크기로만 든다 — R22
     // 근사).
-    uint64 total = VmLogicalBytes(incoming);
+    uint64 total = incomingBytes;
     const Array<VmBuffer*>& buffers = instances_[instance].buffers;
     for (usize slot = 0; slot < buffers.Size(); ++slot) {
         if (slot != at) {

@@ -3,7 +3,9 @@
 #include "StrataLog.h"
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -20,30 +22,13 @@ constexpr int FeatureLoadFailed = 25;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
-constexpr StringView StrataFeatureModules[] = {"AssetBrowser",
-                                               "LevelEditor",
-                                               "Inspector",
-                                               "SettingsEditor",
-                                               "GraphView",
-                                               "VirtualTextureEditor",
-                                               "TerrainEditor",
-                                               "EditorMaterial",
-                                               "SkeletonView",
-                                               "EditorMesh",
-                                               "EditorTexture",
-                                               "EditorTextureGraph",
-                                               "EditorAudio",
-                                               "EditorThumbnails",
-                                               "EditorProceduralMesh",
-                                               "EditorAnimation",
-                                               "TranslationEditor",
-                                               "EditorInputActions",
-                                               "LevelMeshBatchingEditor",
-                                               "EditorCurves"};
-
-// 기본으로 켜진 엔진 에디터 플러그인의 모듈이다. 기능 모듈 뒤에 싣고, 플러그인을 끈 빌드에서는(모듈
-// 표에 없다) 건너뛴다. 덧붙는 기능이라 싣지 못해도 에디터는 뜬다.
-constexpr StringView StrataPluginModules[] = {"EditorAgent"};
+constexpr StringView StrataFeatureModules[] = {
+    "AssetBrowser",       "LevelEditor",          "Inspector",          "SettingsEditor",
+    "GraphView",          "VirtualTextureEditor", "TerrainEditor",      "EditorMaterial",
+    "SkeletonView",       "EditorMesh",           "EditorTexture",      "EditorFont",
+    "EditorTextureGraph", "EditorAudio",          "EditorThumbnails",   "EditorProceduralMesh",
+    "EditorAnimation",    "TranslationEditor",    "EditorInputActions", "LevelMeshBatchingEditor",
+    "EditorCurves"};
 
 // 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
 // 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
@@ -68,15 +53,59 @@ constexpr StringView StrataRuntimeModules[] = {
     "UiScreens",         "UiWebBrowser",
     "UiWidget",          "UiWorld",
     "WorldConditions",   "WorldIntegration",
-    "WorldStreaming",
+    "WorldStreaming",    "WorldText",
 };
 
-// 셸, 런타임, 기능, 플러그인 모듈을 싣는다. loads의 칸은 부르는 쪽이 이 수만큼 잡는다.
-constexpr usize StrataEditorModuleCount = 1 + Span<const StringView>(StrataRuntimeModules).Size() +
-                                          Span<const StringView>(StrataFeatureModules).Size() +
-                                          Span<const StringView>(StrataPluginModules).Size();
+// 이름으로 싣는 셸, 런타임, 기능 모듈의 수다. loads의 칸은 부르는 쪽이 이 수에 플러그인 모듈의 수를
+// 더해 잡는다.
+constexpr usize StrataNamedModuleCount = 1 + Span<const StringView>(StrataRuntimeModules).Size() +
+                                         Span<const StringView>(StrataFeatureModules).Size();
 
-int LoadEditorModules(ModuleLoader& modules, splash::StartupModuleLoads& loads) noexcept {
+// 에디터가 이름으로 싣는 모듈인가.
+bool IsNamedModule(StringView module) noexcept {
+    if (module == EditorShell::ModuleName) {
+        return true;
+    }
+
+    for (const StringView runtime : StrataRuntimeModules) {
+        if (module == runtime) {
+            return true;
+        }
+    }
+
+    for (const StringView feature : StrataFeatureModules) {
+        if (module == feature) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 켠 플러그인과 연 프로젝트의 PostEngineInit 모듈을 plugins에 모은다(Docs/Design/BuildTargets
+// 3.13절). 이름으로 싣는 엔진 모듈도 같은 단계의 행일 수 있으므로(셸, 플러그인이 기대는 기능 모듈)
+// 뺀다. 시작 화면이 같은 모듈을 두 번 세지 않는다. 할당에 실패하면 거짓이다.
+bool FindPluginModules(const ModuleLoader& modules, Array<StringView>& plugins) noexcept {
+    auto listed = modules.AppendPhaseModules(LoadingPhase::PostEngineInit, plugins);
+    if (!listed) {
+        Log::Error(LogRocksStrata, "The plugin modules could not be listed ({Error})",
+                   StringView(ErrorCodeName(listed.Error())));
+        return false;
+    }
+
+    for (usize index = plugins.Size(); index > 0; --index) {
+        if (IsNamedModule(plugins[index - 1])) {
+            // index는 늘 범위 안이라 실패하지 않는다.
+            (void)plugins.TryRemoveAt(index - 1);
+        }
+    }
+
+    return true;
+}
+
+// 셸, 런타임, 기능 모듈과 plugins를 차례로 싣는다.
+int LoadEditorModules(ModuleLoader& modules, Span<const StringView> plugins,
+                      splash::StartupModuleLoads& loads) noexcept {
     loads.Loading(EditorShell::ModuleName);
     const ModuleLoadReport loaded = modules.Load(EditorShell::ModuleName);
     if (!loaded.IsOk()) {
@@ -112,11 +141,9 @@ int LoadEditorModules(ModuleLoader& modules, splash::StartupModuleLoads& loads) 
         }
     }
 
-    for (const StringView plugin : StrataPluginModules) {
-        if (!modules.State(plugin).HasValue()) {
-            continue;
-        }
-
+    // 플러그인 모듈은 셸과 기능 모듈을 찾아 창과 모드를 등록하므로 마지막이다. 덧붙는 기능이라 싣지
+    // 못해도 에디터는 뜬다.
+    for (const StringView plugin : plugins) {
         loads.Loading(plugin);
         const ModuleLoadReport pluginLoaded = modules.Load(plugin);
         if (!pluginLoaded.IsOk()) {
@@ -152,19 +179,29 @@ int LoadStrataGraphicsBackend(ModuleLoader& modules, graphics::Backend backend,
 }
 
 int LoadStrataModules(ModuleLoader& modules, graphics::Backend backend,
-                      graphics::GraphicsBackendRegistry& registry) noexcept {
-    splash::StartupModuleLoads loads(1 + StrataEditorModuleCount);
+                      graphics::GraphicsBackendRegistry& registry, Allocator& allocator) noexcept {
+    Array<StringView> plugins(allocator);
+    if (!FindPluginModules(modules, plugins)) {
+        return FeatureLoadFailed;
+    }
+
+    splash::StartupModuleLoads loads(1 + StrataNamedModuleCount + plugins.Size());
     loads.Loading(graphics::BackendModuleName(backend));
     if (const int failed = LoadStrataGraphicsBackend(modules, backend, registry); failed != 0) {
         return failed;
     }
 
-    return LoadEditorModules(modules, loads);
+    return LoadEditorModules(modules, plugins.View(), loads);
 }
 
-int LoadStrataEditorModules(ModuleLoader& modules) noexcept {
-    splash::StartupModuleLoads loads(StrataEditorModuleCount);
-    return LoadEditorModules(modules, loads);
+int LoadStrataEditorModules(ModuleLoader& modules, Allocator& allocator) noexcept {
+    Array<StringView> plugins(allocator);
+    if (!FindPluginModules(modules, plugins)) {
+        return FeatureLoadFailed;
+    }
+
+    splash::StartupModuleLoads loads(StrataNamedModuleCount + plugins.Size());
+    return LoadEditorModules(modules, plugins.View(), loads);
 }
 
 } // namespace rocks::editor

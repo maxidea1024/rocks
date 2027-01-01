@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+class ChildControlSender;
+
 // worker의 일이 이 시간 동안 나아가지 않으면 멈춘 것으로 보고 끝낸다(Docs/Design/Ignis 14.10.12절).
 inline constexpr uint32 DefaultBakeWorkerStallMilliseconds = 120'000;
 
@@ -30,6 +32,15 @@ struct BakeWorkerRunDesc {
     // 취소를 요청한 뒤 worker가 스스로 끝나기를 기다리는 시간(ms)이다. 넘으면 강제로 끝낸다. 끝난
     // 단위 파일은 남으므로 다시 구우면 이어진다.
     uint32 cancelGraceMilliseconds = DefaultChildCancelGraceMilliseconds;
+    // 참이면 worker가 굽는 중의 라이트맵을 outDirectory 아래 preview 폴더에 쓰고 사건으로 알린다
+    // (IgnisCore/Preview/BakePreviewEvent.h). 받은 쪽이 파일을 지운다.
+    bool preview = false;
+    // worker의 확장 사건을 받는다(선택 — ChildProgressReaderDesc의 같은 이름). RunBakeWorker를 부른
+    // 스레드에서 부른다.
+    ProgressExtensionHandler extension = nullptr;
+    void* extensionContext = nullptr;
+    // worker에 보낼 확장 명령이다(선택 — IgnisCore/Preview/BakePriority.h).
+    ChildControlSender* control = nullptr;
     // 비어 있으면 이 실행 파일 옆에서 IgnisWorker를 찾는다.
     StringView workerPath;
     // 명령줄 끝에 더 붙일 인자다(시험용).

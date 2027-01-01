@@ -165,15 +165,19 @@ private:
     Result<void> AddItem(StringView path, StringView key, uint32 folder, uint32 type,
                          AssetId id) noexcept;
     // 타입 id의 형식 칸 번호다(처음이면 types로 풀고 kinds에서 종류를 찾아 만든다 — 못 풀면
-    // Unknown과 Warning 한 번).
-    Result<uint32> FindOrAddType(const TypeId& id, TypeRegistry* types,
+    // Unknown과 Warning 한 번, session이 그 형식의 플러그인을 알면 까닭도 둔다).
+    Result<uint32> FindOrAddType(EditorAssetSession& session, const TypeId& id, TypeRegistry* types,
                                  const AssetKindRegistry* kinds) noexcept;
+    // 풀지 못한 type의 이름과 까닭을 채우고 Warning을 남긴다. 오류: 할당 실패.
+    Result<void> DescribeUnknownType(EditorAssetSession& session, ErrorCode error,
+                                     AssetBrowserType& type) noexcept;
     // 칸의 종류 값(표시 이름·아이콘·색·범주)을 kinds에서 다시 찾고 label을 푼다.
     Result<void> ApplyKind(AssetBrowserType& type, const AssetKindRegistry* kinds) noexcept;
     // 칸의 label을 지금 언어로 푼다(바뀌면 changed를 켠다).
     Result<void> ResolveLabel(AssetBrowserType& type, bool& changed) noexcept;
     // 종류 등록부가 바뀌었으면 캐시된 칸의 종류 값을 다시 찾고 모든 종류의 칸을 만든다.
-    Result<void> SyncKinds(TypeRegistry* types, const AssetKindRegistry* kinds) noexcept;
+    Result<void> SyncKinds(EditorAssetSession& session, TypeRegistry* types,
+                           const AssetKindRegistry* kinds) noexcept;
     // seed 해시에서 시작해 0·All 키·이미 쓴 키를 비킨 목록 부품 키다.
     uint64 UniqueViewKey(uint64 seed) const noexcept;
     // a가 b 앞인지다(폴더 먼저, 열·방향, 같은 값은 경로 비교 키 오름). typeRanks는 형식 열로 정렬할

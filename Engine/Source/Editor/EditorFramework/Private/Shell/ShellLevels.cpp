@@ -1,6 +1,7 @@
 #include "ShellLevels.h"
 
 #include "ShellLevelConfig.h"
+#include "ShellMissingPlugins.h"
 #include "ShellTryout.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -11,6 +12,7 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -376,6 +378,7 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
         return opened;
     }
 
+    NoticeMissingPlugins();
     RevealLevel();
 
     return Result<void>::Success();
@@ -392,6 +395,7 @@ Result<void> ShellLevels::OpenLevelQuiet(AssetId id, AssetDiagnostic* failure) n
 
     auto opened = OpenSession(id, failure);
     if (opened) {
+        NoticeMissingPlugins();
         RevealLevel();
     }
 
@@ -412,43 +416,28 @@ Result<void> ShellLevels::OpenSession(AssetId id, AssetDiagnostic* failure) noex
         return session_.Open(id, failure);
     }
 
-    // 열기 전에 열린 id(id 순)를 적어 둔다 — 실패하면 이 호출이 연 패키지(레벨과 그 의존 닫힘)만
-    // 닫는다(EditorPackageSet::CloseOpened).
-    Array<AssetId> before(allocator_);
-    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
-        return reserved;
+    // 실패하면 이 호출이 연 패키지(레벨과 그 의존 닫힘)만 닫는다.
+    OpenedPackages opening(allocator_, set);
+    if (auto begun = opening.Begin(); !begun) {
+        return begun;
     }
-
-    for (usize at = 0; at < set.Count(); ++at) {
-        (void)before.TryPushBack(set.At(at).id);
-    }
-
-    const auto closeOpened = [&]() noexcept {
-        if (auto closed = set.CloseOpened(before.View()); !closed) {
-            Log::Warning(LogEditorFramework,
-                         "The packages opened for the level {Id} could not be closed after the "
-                         "level failed to open ({Error})",
-                         id, ErrorCodeName(closed.Error()));
-        }
-    };
 
     if (!wasOpen) {
         if (auto opened = set.Open(id, nullptr, failure); !opened) {
-            closeOpened();
             return Result<void>::Failure(opened.Error());
         }
     }
 
     if (auto marked = MarkReadOnlyContent(set, id); !marked) {
-        closeOpened();
         return Result<void>::Failure(marked.Error());
     }
 
     auto opened = session_.Open(id, failure);
     if (!opened) {
-        closeOpened();
         return opened;
     }
+
+    opening.Keep();
 
     // 저장하지 않은 새 패키지는 논리 경로를, 저장된 패키지는 색인 경로를 쓴다(둘 다 비면 id).
     const EditorPackageInfo* info = set.Find(id);
@@ -536,6 +525,21 @@ bool ShellLevels::SaveLevel() noexcept {
     NoticeMissingReferences(saved.Value().missingReferences);
     saved_.ExecuteIfBound(session_.LevelId());
     return true;
+}
+
+void ShellLevels::NoticeMissingPlugins() noexcept {
+    if (missingPlugins_ == nullptr || session_.SkippedTypes().IsEmpty()) {
+        return;
+    }
+
+    String name(allocator_);
+    if (auto named = LevelName(name); !named) {
+        Log::Warning(LogEditorFramework, "The level name could not be built ({Error})",
+                     ErrorCodeName(named.Error()));
+        return;
+    }
+
+    missingPlugins_->ReportLevel(name.View(), session_.SkippedTypes());
 }
 
 void ShellLevels::NoticeMissingReferences(uint32 count) noexcept {

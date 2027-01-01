@@ -51,7 +51,8 @@ void MakeRepository(const CommandScratch& scratch) {
     scratch.Write("Programs/TextBench/Private/Main.cpp", "auto x = Loc(Keys::key, \"x\");\n");
     scratch.Write("Programs/ToolTests/ToolTests.Build.cs", rules);
     scratch.Write("Programs/ToolTests/ToolTests.cpp", "auto s = Loc(\"ToolTests.X\", \"x\");\n");
-    scratch.Write("Engine/Source/Editor/BetaTestFixtures/BetaTestFixtures.Build.cs", rules);
+    scratch.Write("Engine/Source/Editor/BetaTestFixtures/BetaTestFixtures.Build.cs",
+                  "    protected override bool TestOnly => true;\n");
     scratch.Write("Engine/Source/Editor/BetaTestFixtures/Fixture.cpp",
                   "auto f = Loc(\"Fixture.X\", \"x\");\n");
     scratch.Write("Programs/Tool/Tool.Build.cs", rules);
@@ -133,6 +134,65 @@ TEST(TextSyncCommand_FindsModulesAndWritesFiles) {
     CHECK(scratch.Read("Engine/Content/Localization/en/Alpha.json5").View() == before.View());
 }
 
+// 시험 전용 모듈은 이름이 아니라 규칙의 TestOnly 선언으로 가린다(Docs/Design/BuildTargets 3.3절
+// BD62). 주석과 문자열 안의 글자, false, 선언 없음은 보통 모듈이고, 읽을 수 없는 꼴은 오류다.
+TEST(TextSyncCommand_ReadsTestOnlyDeclaration) {
+    struct Case {
+        StringView rules;
+        bool isSkipped;
+    };
+    const Case cases[] = {
+        {"    protected override bool TestOnly => true;\n", true},
+        {"// protected override bool TestOnly => false;\nprotected override bool TestOnly => "
+         "true;\n",
+         true},
+        {"// rules\n", false},
+        {"    protected override bool TestOnly => false;\n", false},
+        {"// protected override bool TestOnly => true;\n", false},
+        {"/*\nprotected override bool TestOnly => true;\n*/\n", false},
+        {"x = \"protected override bool TestOnly => true;\";\n", false},
+        {"x = module.TestOnly;\n", false},
+    };
+    for (const Case& item : cases) {
+        CommandScratch scratch;
+        scratch.MakeFolder("Engine/Config");
+        // 이름은 가리는 기준이 아니다.
+        scratch.Write("Engine/Source/Editor/OneTestFixtures/OneTestFixtures.Build.cs", item.rules);
+        scratch.Write("Engine/Source/Editor/OneTestFixtures/One.cpp",
+                      "auto o = Loc(\"One.X\", \"x\");\n");
+        const String root = RootArgument(scratch);
+        const StringView args[] = {root.View(), Today};
+        CapturedOutput output;
+        CHECK(RunCommand(Span<const StringView>(args), output) == TextSyncCommandSuccess);
+        CHECK(output.err.View().IsEmpty());
+        CHECK(output.out.View() ==
+              (item.isSkipped
+                   ? StringView("text-sync: 0 modules, 0 texts, 0 written, 0 removed\n")
+                   : StringView("wrote Engine/Content/Localization/en/OneTestFixtures.json5\n"
+                                "text-sync: 1 modules, 1 texts, 1 written, 0 removed\n")));
+    }
+
+    const StringView unreadable[] = {
+        "protected override bool TestOnly { get => true; }\n",
+        "protected override bool TestOnly => IsTest;\n",
+        "protected override bool TestOnly => true || Other;\n",
+        "protected sealed override bool TestOnly\n",
+        "public bool TestOnly => true;\n",
+    };
+    for (const StringView rules : unreadable) {
+        CommandScratch scratch;
+        scratch.MakeFolder("Engine/Config");
+        scratch.Write("Engine/Source/Editor/One/One.Build.cs", rules);
+        const String root = RootArgument(scratch);
+        const StringView args[] = {root.View(), Today};
+        CapturedOutput output;
+        CHECK(RunCommand(Span<const StringView>(args), output) == TextSyncCommandFailed);
+        CHECK(output.err.View().StartsWith("Engine/Source/Editor/One/One.Build.cs:1:"));
+        CHECK(output.err.View().Contains("error: TestOnly must be declared as 'protected override "
+                                         "bool TestOnly => true;'\n"));
+    }
+}
+
 // 빌드 규칙의 묶음 문구(6.6절)는 그 모듈의 문구다. 읽지 않는 모듈의 규칙은 보지 않는다.
 TEST(TextSyncCommand_GathersBuildRules) {
     CommandScratch scratch;
@@ -163,6 +223,13 @@ TEST(TextSyncCommand_MarksToolModules) {
                   "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", "
                   "\"friendlyName\": \"Zed\", \"modules\": ["
                   "{\"name\": \"ZedMod\", \"type\": \"Developer\"}]}\n");
+    scratch.Write("Engine/Plugins/Group/Yam/Yam.rocksplugin",
+                  "{\"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", "
+                  "\"friendlyName\": \"Yam\", \"modules\": ["
+                  "{\"name\": \"YamNodes\", \"type\": \"UncookedOnly\"}]}\n");
+    scratch.Write("Engine/Plugins/Group/Yam/Source/YamNodes/YamNodes.Build.cs", rules);
+    scratch.Write("Engine/Plugins/Group/Yam/Source/YamNodes/YamNodes.cpp",
+                  "auto y = Loc(\"YamNodes.X\", \"X\");\n");
     scratch.Write("Proj/Proj.rocksproject",
                   "{\"fileVersion\": 1, \"engineVersion\": \"0.1\", \"modules\": ["
                   "{\"name\": \"Game\", \"type\": \"ClientOnly\"}, "
@@ -181,6 +248,7 @@ TEST(TextSyncCommand_MarksToolModules) {
     const StringView tools[] = {"Engine/Content/Localization/en/Beta.json5",
                                 "Engine/Content/Localization/en/Dev.json5",
                                 "Engine/Content/Localization/en/Tool.json5",
+                                "Engine/Plugins/Group/Yam/Content/Localization/en/YamNodes.json5",
                                 "Engine/Plugins/Group/Zed/Content/Localization/en/ZedMod.json5",
                                 "Proj/Content/Localization/en/GameEditor.json5"};
     for (const StringView path : tools) {

@@ -1,4 +1,5 @@
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/OpenedPackages.h>
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
@@ -48,7 +49,7 @@ EditorLevelSession::EditorLevelSession(Allocator& allocator,
                                        const EditorLevelSessionConfig& config) noexcept
     : EditorWorldSource(allocator), allocator_(allocator), config_(config), documents_(allocator),
       commands_(allocator, documents_), structure_(allocator, documents_),
-      subsystemTypes_(allocator), listeners_(allocator) {
+      subsystemTypes_(allocator), skippedTypes_(allocator), listeners_(allocator) {
 }
 
 EditorLevelSession::~EditorLevelSession() {
@@ -92,13 +93,9 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     // 이 호출 전에 열린 패키지다(실패하면 이 호출이 연 것 — 레벨과 의존 — 을 닫는다).
     EditorPackageSet& set = config_.assets->Packages();
-    Array<AssetId> before(allocator_);
-    if (auto reserved = before.TryReserve(set.Count()); !reserved) {
-        return reserved;
-    }
-
-    for (usize at = 0; at < set.Count(); ++at) {
-        (void)before.TryPushBack(set.At(at).id);
+    OpenedPackages opening(allocator_, set);
+    if (auto begun = opening.Begin(); !begun) {
+        return begun;
     }
 
     auto fail = [&](Result<void> error) noexcept {
@@ -113,12 +110,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         document_.Reset();
         ReleaseWorld();
         subsystemTypes_.Clear();
-        if (auto closed = set.CloseOpened(before.View()); !closed) {
-            Log::Warning(LogEditorBackend,
-                         "Packages opened for a failed level open could not be closed ({Error})",
-                         ErrorCodeName(closed.Error()));
-        }
-
+        opening.Close("a level that failed to open");
         return error;
     };
 
@@ -158,7 +150,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     }
 
     LogSkippedEditorSubsystems(allocator_, *world_);
-    auto opened = OpenLevel(allocator_, set, *world_, id, failure);
+    auto opened = OpenLevel(allocator_, set, *world_, id, failure, true, &skippedTypes_);
     if (!opened) {
         return fail(Result<void>::Failure(opened.Error()));
     }
@@ -201,14 +193,17 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         }
     }
 
+    opening.Keep();
     levelId_ = id;
     openResult_ = opened.Value();
     if (openResult_.readOnly) {
         Log::Warning(LogEditorBackend,
-                     "The level was opened read-only ({Skipped} skipped objects, {Dropped} dropped "
-                     "entries, {Failed} failed actors, {Placements} failed placements)",
-                     openResult_.skippedObjects, openResult_.droppedEntries,
-                     openResult_.failedActors, openResult_.failedPlacements);
+                     "The level was opened read-only ({Skipped} skipped objects, {Records} reset "
+                     "subobjects, {Dropped} dropped entries, {Failed} failed actors, {Placements} "
+                     "failed placements)",
+                     openResult_.skippedObjects, openResult_.skippedRecords,
+                     openResult_.droppedEntries, openResult_.failedActors,
+                     openResult_.failedPlacements);
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -299,6 +294,9 @@ void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
     }
 
     lastWorldFrameError_ = error;
+    if (document_) {
+        document_->SyncActorList();
+    }
 }
 
 bool EditorLevelSession::IsDirty() const noexcept {
@@ -308,6 +306,50 @@ bool EditorLevelSession::IsDirty() const noexcept {
 
     const EditorPackageInfo* info = config_.assets->Packages().Find(levelId_);
     return info != nullptr && info->dirty;
+}
+
+bool EditorLevelSession::CanRemoveSkippedObjects() const noexcept {
+    if (!IsOpen() || !openResult_.canRemoveSkipped || !config_.assets->IsOpen()) {
+        return false;
+    }
+
+    const EditorPackageInfo* info = config_.assets->Packages().Find(levelId_);
+    return info != nullptr && !info->writeProtected;
+}
+
+Result<void> EditorLevelSession::RemoveSkippedObjects() noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!CanRemoveSkippedObjects()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TransactionHistory& history = document_->History();
+    if (history.IsOpen()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto cleared = config_.assets->Packages().ClearReadOnly(levelId_); !cleared) {
+        return cleared;
+    }
+
+    openResult_.readOnly = false;
+    openResult_.canRemoveSkipped = false;
+    // 기록부를 거쳐 dirty로 둔다. 앞서 한 편집을 되돌려도 파일과 다른 채로 남는다.
+    const ObjectHandle level = Level();
+    history.MarkPackages(Span<const ObjectHandle>(&level, 1));
+    history.NoteUnrecorded();
+    Log::Info(LogEditorBackend,
+              "The {Objects} objects and {Records} component values the level was opened without "
+              "are removed from the file at the next save",
+              openResult_.skippedObjects, openResult_.skippedRecords);
+    for (usize at = 0; at < listeners_.Size(); ++at) {
+        listeners_[at]->OnLevelReadOnlyChanged(*this);
+    }
+
+    return Result<void>::Success();
 }
 
 bool EditorLevelSession::IsReadOnly() const noexcept {
@@ -427,6 +469,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};
+    skippedTypes_.Clear();
     if (!config_.assets->IsOpen()) {
         return Result<void>::Success();
     }

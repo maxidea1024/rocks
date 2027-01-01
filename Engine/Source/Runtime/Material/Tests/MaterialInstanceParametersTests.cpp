@@ -1,10 +1,14 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFontParameters.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
@@ -15,6 +19,8 @@
 #include <Material/MaterialStaticPermutation.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
@@ -24,8 +30,8 @@
 #include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 
 // 인스턴스 파라미터 해석 시험이다(Docs/Design/MaterialSystem 12.9절 MS6a·MS6b3): 루트 사본, 잎에
-// 가까운 override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture), 종류가 다른 같은 키·아직
-// 적용하지 않는 종류는 기본값, 루트 표에 없는 키는 무시, 오류(null·종류·부모 없음·순환·텍스처
+// 가까운 override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture·글꼴), 종류가 다른 같은 키·
+// 아직 적용하지 않는 종류는 기본값, 루트 표에 없는 키는 무시, 오류(null·종류·부모 없음·순환·텍스처
 // 번호), 가장 가까운 static 변형이 artifact 주인이고 그 표가 사본이다. SVT 파라미터(6.14절 3항)는
 // 같은 규칙으로 SVT 번호 공간을 쓰고 첫 SVT 파라미터 함수가 같은 값을 고른다.
 using namespace rocks;
@@ -117,6 +123,38 @@ bool AddParameter(Material& value, Guid id, material::MaterialParameterType type
     return value.parameters.TryPushBack(Move(info)).IsOk();
 }
 
+// 글꼴 파라미터다. 표에는 페이지 텍스처를 가리키는 Texture 종류로 적힌다(6.15절 5항).
+bool AddFontParameter(Material& value, Guid id,
+                      uint32 texture = material::NoMaterialReference) noexcept {
+    if (!AddParameter(value, id, material::MaterialParameterType::Texture, RootFont, texture)) {
+        return false;
+    }
+
+    value.parameters.Last().isFont = true;
+    return true;
+}
+
+// owner(Material이 아닌 인스턴스)의 글꼴 override 끝에 하나를 더한다.
+bool AddFontOverride(ObjectRegistry& registry, ObjectHandle owner, Guid id, ObjectHandle font,
+                     int32 page) noexcept {
+    const ObjectAccessContext access = registry.OwnerAccess();
+    return asset_test::WithBorrow<MaterialInstance>(
+        registry, owner, [&](MaterialInstance& value) noexcept {
+            auto index = registry.AddElement(access, owner, value.fontOverrides);
+            if (!index) {
+                return false;
+            }
+
+            FontParameterOverride& item = value.fontOverrides[index.Value()];
+            SetKey(item.key, id);
+            item.page = page;
+            return registry
+                .SetElementReference(access, owner, value.fontOverrides, index.Value(), item.font,
+                                     font)
+                .IsOk();
+        });
+}
+
 } // namespace
 
 TEST(MaterialInstance_ResolvesParameterChain) {
@@ -144,13 +182,13 @@ TEST(MaterialInstance_ResolvesParameterChain) {
                AddParameter(value, ScalarId, MaterialParameterType::Scalar, RootScalar) &&
                AddParameter(value, VectorId, MaterialParameterType::Vector, 0.0) &&
                AddParameter(value, TextureId, MaterialParameterType::Texture, 0.0, 0) &&
-               AddParameter(value, FontId, MaterialParameterType::Font, RootFont) &&
+               AddFontParameter(value, FontId) &&
                AddParameter(value, DoubleId, MaterialParameterType::DoubleVector, 0.0) &&
                AddParameter(value, DynamicId, MaterialParameterType::DynamicBool, 0.0);
     }));
 
     // 중간: Scalar·Texture·DoubleVector override, Scalar 키에 Vector 값(종류 다름 — 무시), 표에
-    // 없는 키(무시), Font(아직 적용하지 않음).
+    // 없는 키(무시), 글꼴이 빈 글꼴 override(override가 아니다).
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, mid, [&](MaterialInstance& value) noexcept {
             material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
@@ -167,14 +205,11 @@ TEST(MaterialInstance_ResolvesParameterChain) {
             SetKey(wide.key, DoubleId);
             wide.x = 1.0;
             wide.w = 4.0;
-            material::FontParameterOverride font(value.fontOverrides.GetAllocator());
-            SetKey(font.key, FontId);
             if (!source.SetReference(access, mid, value.parent, root) ||
                 !value.scalarOverrides.TryPushBack(Move(scalar)) ||
                 !value.scalarOverrides.TryPushBack(Move(missing)) ||
                 !value.vectorOverrides.TryPushBack(Move(wrong)) ||
-                !value.doubleVectorOverrides.TryPushBack(Move(wide)) ||
-                !value.fontOverrides.TryPushBack(Move(font))) {
+                !value.doubleVectorOverrides.TryPushBack(Move(wide))) {
                 return false;
             }
 
@@ -189,6 +224,8 @@ TEST(MaterialInstance_ResolvesParameterChain) {
                                      value.textureOverrides[index.Value()].value, overrideTexture)
                 .IsOk();
         }));
+
+    REQUIRE(AddFontOverride(source, mid, FontId, ObjectHandle{}, 0));
 
     // 잎: Scalar(중간을 덮는다 — 같은 키 둘은 처음 것)·DynamicBool·Vector override, 값 없는
     // 텍스처 override(건너뛴다 — 중간 것이 남는다).
@@ -342,7 +379,7 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     const ObjectAccessContext access = source.OwnerAccess();
     InstanceWarnings warnings;
     REQUIRE(warnings.started);
-    RootRef<Package> packages[8];
+    RootRef<Package> packages[10];
     const ObjectHandle root = MakeAsset<Material>(env, 0x6d0, packages[0]);
     const ObjectHandle upper = MakeAsset<MaterialInstance>(env, 0x6d1, packages[1]);
     const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6d2, packages[2]);
@@ -351,9 +388,11 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     const ObjectHandle overrideTexture = MakeAsset<Texture2D>(env, 0x6d5, packages[5]);
     const ObjectHandle rootProfile = MakeAsset<SubsurfaceProfile>(env, 0x6d6, packages[6]);
     const ObjectHandle layerProfile = MakeAsset<SubsurfaceProfile>(env, 0x6d7, packages[7]);
+    const ObjectHandle rootPhysical = MakeAsset<PhysicalMaterial>(env, 0x6d8, packages[8]);
+    const ObjectHandle layerPhysical = MakeAsset<PhysicalMaterial>(env, 0x6d9, packages[9]);
     REQUIRE(!root.IsNull() && !upper.IsNull() && !variant.IsNull() && !leaf.IsNull() &&
             !rootTexture.IsNull() && !overrideTexture.IsNull() && !rootProfile.IsNull() &&
-            !layerProfile.IsNull());
+            !layerProfile.IsNull() && !rootPhysical.IsNull() && !layerPhysical.IsNull());
 
     REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
         using material::MaterialParameterType;
@@ -511,12 +550,16 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     // profile 번호 공간도 같은 규칙이다(루트 subsurfaceProfiles ++ 사슬의 layerSubsurfaceProfiles
     // — Renderer 32.6.5절): 레이어 override 인스턴스의 새 profile은 루트 표 뒤 번호다.
     REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
-        return source.AddReference(access, root, value.subsurfaceProfiles, rootProfile).IsOk();
+        return source.AddReference(access, root, value.subsurfaceProfiles, rootProfile).IsOk() &&
+               source.AddReference(access, root, value.referencedPhysicalMaterials, rootPhysical)
+                   .IsOk();
     }));
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, variant, [&](MaterialInstance& value) noexcept {
             return source.AddReference(access, variant, value.layerSubsurfaceProfiles, layerProfile)
-                .IsOk();
+                       .IsOk() &&
+                   source.AddReference(access, variant, value.layerPhysicalMaterials, layerPhysical)
+                       .IsOk();
         }));
     MaterialReferenceTables profileTables(env.allocator);
     REQUIRE(ResolveMaterialReferenceTables(source, access, leaf, profileTables));
@@ -524,11 +567,17 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     CHECK(profileTables.subsurfaceProfiles[0] == rootProfile);
     CHECK(profileTables.subsurfaceProfiles[1] == layerProfile);
     CHECK(profileTables.textures.Size() == 2);
+    // 물리 재질 번호 공간도 같다(Docs/Design/MaterialSystem 21.5절).
+    REQUIRE(profileTables.physicalMaterials.Size() == 2);
+    CHECK(profileTables.physicalMaterials[0] == rootPhysical);
+    CHECK(profileTables.physicalMaterials[1] == layerPhysical);
     // 루트에서 풀면 레이어 표가 없다.
     MaterialReferenceTables rootTables(env.allocator);
     REQUIRE(ResolveMaterialReferenceTables(source, access, root, rootTables));
     REQUIRE(rootTables.subsurfaceProfiles.Size() == 1);
     CHECK(rootTables.subsurfaceProfiles[0] == rootProfile);
+    REQUIRE(rootTables.physicalMaterials.Size() == 1);
+    CHECK(rootTables.physicalMaterials[0] == rootPhysical);
     CHECK(rootTables.toonProfiles.IsEmpty());
     CHECK(rootTables.specularProfiles.IsEmpty());
 
@@ -622,6 +671,203 @@ TEST(MaterialInstance_AppliesOverridesOnGivenTable) {
     table[1].texture = 0;
     SetKey(table[1].key, ScalarId);
     CHECK(apply(leaf).Error() == ErrorCode::CorruptData);
+}
+
+// 글꼴 파라미터(6.15절 3항): 인스턴스의 글꼴 override는 고른 페이지의 텍스처로 풀리고 잎에 가까운
+// 것이 이긴다. 쓸 수 없는 override(OnDemand 글꼴, 음수·큰 페이지, 빈 페이지 칸)는 경고 하나를
+// 남기고 그 override만 버려 부모 값이 남는다. 글꼴이 비면 override가 아니라 경고도 없다. 글꼴
+// override는 글꼴 파라미터에만, 텍스처 override는 보통 텍스처 파라미터에만 적용한다.
+TEST(MaterialInstance_ResolvesFontParameters) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[9];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6f0, packages[0]);
+    const ObjectHandle mid = MakeAsset<MaterialInstance>(env, 0x6f1, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6f2, packages[2]);
+    const ObjectHandle rootPage = MakeAsset<Texture2D>(env, 0x6f3, packages[3]);
+    const ObjectHandle firstPage = MakeAsset<Texture2D>(env, 0x6f4, packages[4]);
+    const ObjectHandle secondPage = MakeAsset<Texture2D>(env, 0x6f5, packages[5]);
+    const ObjectHandle prebaked = MakeAsset<Font>(env, 0x6f6, packages[6]);
+    const ObjectHandle onDemand = MakeAsset<Font>(env, 0x6f7, packages[7]);
+    const ObjectHandle emptyPage = MakeAsset<Font>(env, 0x6f8, packages[8]);
+    REQUIRE(!root.IsNull() && !mid.IsNull() && !leaf.IsNull() && !rootPage.IsNull() &&
+            !firstPage.IsNull() && !secondPage.IsNull() && !prebaked.IsNull() &&
+            !onDemand.IsNull() && !emptyPage.IsNull());
+    REQUIRE(asset_test::WithBorrow<Font>(source, prebaked, [&](Font& value) noexcept {
+        value.cacheType = FontCacheType::Prebaked;
+        return source.AddReference(access, prebaked, value.prebaked.pages, firstPage).IsOk() &&
+               source.AddReference(access, prebaked, value.prebaked.pages, secondPage).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<Font>(source, emptyPage, [&](Font& value) noexcept {
+        value.cacheType = FontCacheType::Prebaked;
+        return source.AddReference(access, emptyPage, value.prebaked.pages, ObjectHandle{}).IsOk();
+    }));
+    // 텍스처 파라미터와 글꼴 파라미터가 같은 텍스처를 기본값으로 둔다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.AddReference(access, root, value.referencedTextures, rootPage).IsOk() &&
+               AddParameter(value, TextureId, material::MaterialParameterType::Texture, 0.0, 0) &&
+               AddFontParameter(value, FontId, 0);
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, mid, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, mid, value.parent, root).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, leaf, value.parent, mid).IsOk();
+        }));
+
+    Array<material::MaterialParameterInfo> parameters(env.allocator);
+    Array<ObjectHandle> textures(env.allocator);
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialInstanceParameters(source, access, material, parameters, textures)
+                   .IsOk() &&
+               textures.Size() == 2;
+    };
+    constexpr usize TextureSlot = 0;
+    constexpr usize FontSlot = 1;
+    REQUIRE(resolve(leaf));
+    CHECK(textures[TextureSlot] == rootPage && textures[FontSlot] == rootPage);
+    CHECK(parameters[FontSlot].isFont && !parameters[TextureSlot].isFont);
+    CHECK(warnings.Take() == 0);
+
+    REQUIRE(AddFontOverride(source, mid, FontId, prebaked, 1));
+    REQUIRE(resolve(leaf));
+    CHECK(textures[TextureSlot] == rootPage && textures[FontSlot] == secondPage);
+    CHECK(warnings.Take() == 0);
+
+    // 잎의 override 하나마다의 결과다. 버리면 mid의 값(secondPage)이 남는다.
+    const struct {
+        ObjectHandle font;
+        int32 page;
+        ObjectHandle expected;
+        uint32 warnings;
+    } cases[] = {{prebaked, 0, firstPage, 0},        {ObjectHandle{}, 0, secondPage, 0},
+                 {ObjectHandle{}, 7, secondPage, 0}, {onDemand, 0, secondPage, 1},
+                 {prebaked, -1, secondPage, 1},      {prebaked, 2, secondPage, 1},
+                 {emptyPage, 0, secondPage, 1}};
+    for (const auto& testCase : cases) {
+        REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+            source, leaf, [&](MaterialInstance& value) noexcept {
+                return source.ClearElements(access, leaf, value.fontOverrides).IsOk();
+            }));
+        REQUIRE(AddFontOverride(source, leaf, FontId, testCase.font, testCase.page));
+        REQUIRE(resolve(leaf));
+        CHECK(textures[FontSlot] == testCase.expected);
+        CHECK(textures[TextureSlot] == rootPage);
+        CHECK(warnings.Take() == testCase.warnings);
+    }
+
+    // 종류가 어긋난 override는 둘 다 버린다: 글꼴 값을 텍스처 파라미터에, 텍스처 값을 글꼴
+    // 파라미터에.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            auto index = source.AddElement(access, leaf, value.textureOverrides);
+            if (!index || !source.ClearElements(access, leaf, value.fontOverrides)) {
+                return false;
+            }
+
+            SetKey(value.textureOverrides[index.Value()].key, FontId);
+            return source
+                .SetElementReference(access, leaf, value.textureOverrides, index.Value(),
+                                     value.textureOverrides[index.Value()].value, firstPage)
+                .IsOk();
+        }));
+    REQUIRE(AddFontOverride(source, leaf, TextureId, prebaked, 0));
+    REQUIRE(resolve(leaf));
+    CHECK(textures[TextureSlot] == rootPage && textures[FontSlot] == secondPage);
+    CHECK(warnings.Take() == 2);
+}
+
+// ListMaterialFontParameters(6.15절 5항): 표의 글꼴 파라미터 키만 표 순서로 준다(함수 호출 범위의
+// 것도). 인스턴스를 거치면 표의 주인을 찾고, static 변형이면 그 인스턴스의 표를 본다. 표에 Font
+// 종류가 있거나 텍스처가 아닌 항목에 글꼴 표시가 있으면 CorruptData다.
+TEST(Material_ListFontParameters) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[5];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6fa, packages[0]);
+    const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6fb, packages[1]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6fc, packages[2]);
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x6fd, packages[3]);
+    const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x6fe, packages[4]);
+    REQUIRE(!root.IsNull() && !variant.IsNull() && !leaf.IsNull() && !orphan.IsNull() &&
+            !texture.IsNull());
+    const Guid call{0x6f, 9};
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        using material::MaterialParameterType;
+        if (!AddParameter(value, ScalarId, MaterialParameterType::Scalar, RootScalar) ||
+            !AddParameter(value, TextureId, MaterialParameterType::Texture, 0.0) ||
+            !AddFontParameter(value, FontId) || !AddFontParameter(value, FontId)) {
+            return false;
+        }
+
+        material::ParameterScope& scope = value.parameters.Last().key.scope;
+        scope.kind = material::ParameterScopeKind::FunctionCall;
+        return scope.callPath.TryPushBack(call).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, variant, value.parent, root).IsOk();
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            return source.SetReference(access, leaf, value.parent, variant).IsOk();
+        }));
+
+    Array<material::ParameterKey> keys(env.allocator);
+    const auto list = [&](ObjectHandle material) noexcept {
+        return ListMaterialFontParameters(source, access, material, keys);
+    };
+    for (const ObjectHandle material : {root, variant, leaf}) {
+        REQUIRE(list(material));
+        REQUIRE(keys.Size() == 2);
+        CHECK(keys[0].parameterId == FontId && keys[0].scope.callPath.IsEmpty());
+        CHECK(keys[1].parameterId == FontId && keys[1].scope.callPath.Size() == 1);
+        CHECK(keys[1].scope.callPath[0] == call);
+    }
+
+    // 변형의 표에는 글꼴 파라미터가 하나다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            MaterialStaticPermutation& permutation = value.staticPermutation;
+            material::MaterialParameterInfo info(permutation.parameters.GetAllocator());
+            SetKey(info.key, FontId);
+            info.type = material::MaterialParameterType::Texture;
+            info.isFont = true;
+            material::MaterialArtifact made(permutation.artifacts.GetAllocator());
+            return permutation.parameters.TryPushBack(Move(info)).IsOk() &&
+                   permutation.artifacts.TryPushBack(Move(made)).IsOk();
+        }));
+    REQUIRE(list(leaf));
+    CHECK(keys.Size() == 1);
+    REQUIRE(list(root));
+    CHECK(keys.Size() == 2);
+
+    CHECK(list(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(list(texture).Error() == ErrorCode::TypeMismatch);
+    CHECK(list(orphan).Error() == ErrorCode::NotFound);
+    const auto setLast = [&](material::MaterialParameterType type, bool isFont) noexcept {
+        return asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+            value.parameters.Last().type = type;
+            value.parameters.Last().isFont = isFont;
+            return true;
+        });
+    };
+    REQUIRE(setLast(material::MaterialParameterType::Font, false));
+    CHECK(list(root).Error() == ErrorCode::CorruptData);
+    REQUIRE(setLast(material::MaterialParameterType::Scalar, true));
+    CHECK(list(root).Error() == ErrorCode::CorruptData);
 }
 
 // MS12a2(6.14절 3항): SVT 파라미터는 텍스처와 같은 규칙이다 — 잎에 가까운 null 아닌 override가

@@ -8,13 +8,24 @@ using Rocks.Tooling.Common;
 namespace Rocks.Build;
 
 // 출력 하나의 기록이다: 내용 해시와, 그 해시를 잰 때의 (크기, 수정 시각, 파일 ID)다(Docs/Design/UnityBuildPch.ko.md 4.3절). FileId가 빈
-// 문자열이면 파일 ID를 얻지 못한 것이고 그 출력은 검사 때마다 다시 해시한다.
-internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId);
+// 문자열이면 파일 ID를 얻지 못했거나 정체를 믿을 수 없는 것이고, 그 출력은 검사 때 다시 해시한다. RecordedAt은 해시를 잰 때다(UTC ticks — 옛 기록은 0).
+internal sealed record CachedOutput(string Hash, long Size, long ModifiedTicks, string FileId, long RecordedAt = 0);
 
-internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs);
+// PreciseKey와 Includes는 새 include 판정의 값이다(Docs/Design/BuildReuse 10.5절). 옛 기록과 판정을 끈 빌드의 기록에는 없다.
+internal sealed record CachedAction(string Key, Dictionary<string, CachedOutput> Outputs, string? PreciseKey = null, IncludeState? Includes = null);
+
+/// <summary>
+/// 액션 하나의 증분 판정이다. Current면 실행하지 않는다. Avoidable은 헤더 이름 목록 때문에 다시 돌지만 새 include 판정으로는 다시 쓸 수 있을 때의 지난
+/// 기록이다(실행한 뒤 견준다).
+/// </summary>
+internal readonly record struct ActionVerdict(bool Current, AvoidableRun? Avoidable = null);
+
+/// <summary>다시 쓸 수 있던 액션의 지난 의존 기록과 include 상태다.</summary>
+internal sealed record AvoidableRun(IReadOnlyList<DependencyEntry> Dependencies, IncludeState Includes);
 
 // native-cache.json의 형식이다. Format이 다르거나 읽지 못하면 전부 miss다(검증하지 않은 출력은 재사용하지 않는다).
-internal sealed record CachedIndex(int Format, Dictionary<string, CachedAction> Actions);
+// SavedAt은 저장한 때, BootedAt은 그때 PC를 켠 때다(UTC ticks — 옛 기록은 0). 전원이 끊긴 뒤 막 쓴 출력을 가리는 데 쓴다(4.7절).
+internal sealed record CachedIndex(int Format, Dictionary<string, CachedAction> Actions, long SavedAt = 0, long BootedAt = 0);
 
 /// <summary>
 /// action의 증분 기록이다. hit는 두 단으로 판정한다(Docs/Design/UnityBuildPch.ko.md 4.1절).
@@ -25,6 +36,8 @@ internal sealed record CachedIndex(int Format, Dictionary<string, CachedAction> 
 /// <item>의존 기록이 있는 action은 지난 실행에서 컴파일러가 연 파일의 내용 해시가 지금과 모두 같다. 하나라도 다르거나 없거나 기록이
 /// 깨졌으면 miss다.</item>
 /// </list>
+/// include 결과가 그대로인지는 첫 단의 헤더 이름 목록이 보거나(Listing key), 새 판정이 본다(Precise key와 <see cref="IncludeCheck"/> —
+/// Docs/Design/BuildReuse 10장).
 /// </summary>
 internal sealed class IncrementalStore
 {
@@ -33,6 +46,12 @@ internal sealed class IncrementalStore
 
     private readonly string path;
     private readonly ConcurrentDictionary<string, CachedAction> actions;
+
+    // 이 빌드가 include 상태를 채운 옛 기록의 id다.
+    private readonly ConcurrentDictionary<string, bool> migrations = new(StringComparer.Ordinal);
+
+    // 파일에 있는 기록이다. 같으면 다시 쓰지 않는다(저장한 때만 다른 파일을 빌드마다 쓰지 않는다).
+    private IReadOnlyDictionary<string, CachedAction> saved;
 
     public IncrementalStore(string output)
     {
@@ -46,21 +65,42 @@ internal sealed class IncrementalStore
                 if (index is { Format: Format, Actions: not null } && index.Actions.Values.All(action => action?.Key is not null &&
                         action.Outputs is not null && action.Outputs.Values.All(output => output?.Hash is not null && output.FileId is not null)))
                 {
-                    loaded = index.Actions;
+                    loaded = Doubted(index.Actions, PowerLossCheck.Since(index.SavedAt, index.BootedAt));
                 }
             }
         }
         catch (JsonException) { /* 손상되었거나 이전 형식인 index는 miss이며, 검증하지 않은 출력은 재사용하지 않는다. */ }
 
         actions = new(loaded ?? new Dictionary<string, CachedAction>(), StringComparer.Ordinal);
+        saved = loaded ?? new Dictionary<string, CachedAction>();
+    }
+
+    // 전원이 끊겨 내용이 사라졌을 수 있는 출력의 파일 ID를 비운다. 그런 출력은 검사가 내용을 다시 해시해 대조한다.
+    internal static Dictionary<string, CachedAction> Doubted(Dictionary<string, CachedAction> records, PowerLossCheck check)
+    {
+        bool Doubtful(CachedOutput output) => check.Doubts(output.RecordedAt);
+        return records.ToDictionary(pair => pair.Key, pair => pair.Value.Outputs.Values.Any(Doubtful)
+            ? pair.Value with { Outputs = pair.Value.Outputs.ToDictionary(output => output.Key, output => Doubtful(output.Value) ? output.Value with { FileId = "" } : output.Value) }
+            : pair.Value, StringComparer.Ordinal);
     }
 
     /// <summary>inputs가 null이면(action 하나만 보는 시험) 메모 없이 파일을 직접 읽는다.</summary>
-    public bool IsCurrent(NativeAction action, string key, BuildInputs? inputs = null)
+    public bool IsCurrent(NativeAction action, string key, BuildInputs? inputs = null) => Judge(action, new ActionKeys(key), inputs).Current;
+
+    /// <summary>액션을 다시 돌려야 하는지 판정한다. inputs가 null이면 메모 없이 파일을 직접 읽는다.</summary>
+    public ActionVerdict Judge(NativeAction action, ActionKeys keys, BuildInputs? inputs = null)
     {
-        if (!actions.TryGetValue(action.Id, out var cached) || cached.Key != key || cached.Outputs.Count != action.Outputs.Count)
+        if (!actions.TryGetValue(action.Id, out var cached) || cached.Outputs.Count != action.Outputs.Count)
         {
-            return false;
+            return default;
+        }
+
+        IncludeCheck? check = keys.Precise is null ? null : inputs?.Includes;
+        bool listed = cached.Key == keys.Listing;
+        bool precise = check is not null && cached.Includes is not null && cached.PreciseKey == keys.Precise;
+        if (!listed && !precise)
+        {
+            return default;
         }
 
         var verified = new Dictionary<string, CachedOutput>(StringComparer.Ordinal);
@@ -69,7 +109,7 @@ internal sealed class IncrementalStore
         {
             if (!cached.Outputs.TryGetValue(output, out CachedOutput? record) || !File.Exists(output))
             {
-                return false;
+                return default;
             }
 
             bool identified = FileIdentity.TryGet(output, out FileIdentity identity);
@@ -79,36 +119,72 @@ internal sealed class IncrementalStore
                 continue;
             }
 
-            if (Fingerprints.FileHash(output) != record.Hash)
+            if (Fingerprints.ComputeFileHash(output) != record.Hash)
             {
-                return false;
+                return default;
             }
 
             // 내용은 같고 메타데이터만 바뀌었다(복사·복원 등). 다음 검사가 다시 읽지 않게 기록을 고친다.
-            verified.Add(output, identified ? new(record.Hash, identity.Size, identity.ModifiedTicks, identity.FileId) : record with { FileId = "" });
+            verified.Add(output, identified ? new(record.Hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks) : record with { FileId = "" });
             refreshed = true;
         }
 
+        IReadOnlyList<DependencyEntry>? dependencies = null;
         if (action.DependencyRecord is string dependencyRecord)
         {
-            IReadOnlyList<DependencyEntry>? dependencies = DependencyRecord.Read(dependencyRecord);
+            dependencies = DependencyRecord.Read(dependencyRecord);
             if (dependencies is null)
             {
-                return false;
+                return default;
             }
 
             foreach (DependencyEntry dependency in dependencies)
             {
                 if (!DependencyCurrent(dependency, inputs))
                 {
-                    return false;
+                    return default;
                 }
             }
         }
 
-        if (refreshed)
+        // 여기부터는 출력과 연 파일이 모두 기록대로다. include 결과만 남았다.
+        string? difference = null;
+        if (precise)
         {
-            actions[action.Id] = new CachedAction(key, verified);
+            difference = check!.Difference(action, dependencies!, cached.Includes!);
+            check.Report.Compare(action.Id);
+        }
+
+        if (check is { Mode: NativeIncludeCheck.Shadow } && listed && difference is not null)
+        {
+            check.Report.Strict(action.Id, difference);
+        }
+
+        // 켠 빌드도 새 값이 없는 옛 기록은 이름 목록으로 본다.
+        bool current = check is { Mode: NativeIncludeCheck.On } && cached.Includes is not null ? precise && difference is null : listed;
+        if (!current)
+        {
+            return new(false, precise && difference is null ? new(dependencies!, cached.Includes!) : null);
+        }
+
+        // 옛 기록의 이전이다: 이름 목록까지 같으므로 지금 상태가 컴파일할 때의 상태다. 도는 중에 입력이 바뀐 빌드의 것은 버린다(ForgetMigrated).
+        // 읽지 못해 알 수 없으면 옮기지 않는다. 다음 빌드가 다시 해 본다.
+        IncludeState? taken = check is not null && cached.Includes is null ? check.Capture(action, dependencies!) : null;
+        bool migrated = taken is not null && taken.Names != IncludeState.Unknown;
+        if (refreshed || migrated)
+        {
+            // Key는 컴파일한 때의 값으로 둔다. 지금 값으로 고치면 새 판정이 틀렸을 때 shadow나 off로 되돌려도 낡은 출력이 남는다(10.5절).
+            actions[action.Id] = cached with
+            {
+                Outputs = verified,
+                PreciseKey = migrated ? keys.Precise : cached.PreciseKey,
+                Includes = migrated ? taken : cached.Includes
+            };
+            if (migrated)
+            {
+                migrations[action.Id] = true;
+                check!.Report.Adopt(action.Id);
+            }
         }
 
         foreach ((string output, CachedOutput record) in verified)
@@ -116,7 +192,7 @@ internal sealed class IncrementalStore
             inputs?.RecordProduced(output, record.Hash);
         }
 
-        return true;
+        return new(true);
     }
 
     // 의존 파일이 있고 내용이 기록과 같은가다. 빌드 시작 때 있던 파일이 빌드 중에 지워졌으면(입력 메모는 있다고 기억한다) 읽기가
@@ -135,23 +211,55 @@ internal sealed class IncrementalStore
         }
     }
 
-    public void Publish(NativeAction action, string key, BuildInputs? inputs = null)
+    public void Publish(NativeAction action, string key, BuildInputs? inputs = null) => Publish(action, new ActionKeys(key), inputs);
+
+    /// <summary>방금 게시한 출력을 적는다. <paramref name="includes"/>는 컴파일할 때의 include 상태다(새 판정을 쓰지 않으면 null).</summary>
+    public void Publish(NativeAction action, ActionKeys keys, BuildInputs? inputs = null, IncludeState? includes = null)
     {
         var outputs = new Dictionary<string, CachedOutput>(StringComparer.Ordinal);
         foreach (string output in action.Outputs)
         {
             // 해시를 먼저 재고 그 뒤의 메타데이터를 적는다. 사이에 파일이 바뀌면 다음 검사에서 메타데이터가 같아도 해시는 낡은 값이지만,
             // 출력은 이 빌드의 잠금 아래에서 이 action만 쓴다.
-            string hash = Fingerprints.FileHash(output);
+            // 방금 쓴 파일이라 기억한 해시가 없고, 이 기록이 해시를 지니므로 FileHashCache에도 남기지 않는다.
+            string hash = Fingerprints.ComputeFileHash(output);
             outputs.Add(output, FileIdentity.TryGet(output, out FileIdentity identity)
-                ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId) : new(hash, 0, 0, ""));
+                ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks) : new(hash, 0, 0, ""));
             inputs?.RecordProduced(output, hash);
         }
 
-        actions[action.Id] = new CachedAction(key, outputs);
+        migrations.TryRemove(action.Id, out _);
+        actions[action.Id] = new CachedAction(keys.Listing, outputs, includes is null ? null : keys.Precise, includes);
     }
 
     public void Forget(string id) => actions.TryRemove(id, out _);
+
+    /// <summary>
+    /// 이 빌드가 옛 기록에 채운 include 상태를 지운다. 이름 목록을 확인한 때와 상태를 읽은 때 사이에 파일이 바뀌었을 수 있는 빌드에서 부른다. 기록의
+    /// 나머지는 그대로라 다음 빌드가 다시 옮긴다.
+    /// </summary>
+    public void ForgetMigrated()
+    {
+        foreach (string id in migrations.Keys)
+        {
+            if (migrations.TryRemove(id, out _) && actions.TryGetValue(id, out CachedAction? record))
+            {
+                actions[id] = record with { PreciseKey = null, Includes = null };
+            }
+        }
+    }
+
+    /// <summary>이 계획에 없고 출력이 하나도 남지 않은 액션의 기록을 지운다(다시 쓸 수 없는 기록이 쌓이지 않게 한다).</summary>
+    public void DropOrphans(IReadOnlySet<string> planned)
+    {
+        foreach ((string id, CachedAction record) in actions)
+        {
+            if (!planned.Contains(id) && !record.Outputs.Keys.Any(File.Exists))
+            {
+                actions.TryRemove(id, out _);
+            }
+        }
+    }
 
     /// <summary>지금까지의 기록을 떠 둔 것이다. 액션이 도는 중에 불러도 된다.</summary>
     public FrozenDictionary<string, CachedAction> Snapshot() => actions.ToFrozenDictionary(StringComparer.Ordinal);
@@ -161,18 +269,49 @@ internal sealed class IncrementalStore
 
     public void Save() => Save(Snapshot());
 
-    /// <summary>떠 둔 기록만 파일에 쓴다(<see cref="RecordCheckpoints"/> — 그 뒤에 끝난 액션은 아직 확인되지 않았다).</summary>
-    public void Save(IReadOnlyDictionary<string, CachedAction> records) => AtomicFiles.Write(path, JsonSerializer.Serialize(new CachedIndex(Format,
-        records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value)), new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>
+    /// 떠 둔 기록만 파일에 쓴다(<see cref="RecordCheckpoints"/> — 그 뒤에 끝난 액션은 아직 확인되지 않았다). 파일에 있는 기록과 같으면 쓰지 않는다.
+    /// </summary>
+    public void Save(IReadOnlyDictionary<string, CachedAction> records)
+    {
+        if (File.Exists(path) && saved.Count == records.Count &&
+            records.All(pair => saved.TryGetValue(pair.Key, out CachedAction? kept) && ReferenceEquals(kept, pair.Value)))
+        {
+            return;
+        }
+
+        var index = new CachedIndex(Format, records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value), DateTime.UtcNow.Ticks,
+            PowerLossCheck.BootTime);
+        AtomicFile.WriteDurably(path, stream => JsonSerializer.Serialize(stream, index, new JsonSerializerOptions { WriteIndented = true }));
+        saved = records;
+    }
 }
 
 internal static class AtomicFiles
 {
     // 같은 디렉터리에서 replace한다. 실패한 compiler의 임시 출력은 이 경로에 도달하지 않는다.
-    public static void Write(string path, string content)
+    public static void Write(string path, string content) => Write(path, Text(content), (_, action) => action());
+
+    // 다른 프로그램이 흔히 읽는 파일에 쓴다: 공유 위반이면 정해진 횟수로 짧게 다시 시도한다(SharingRetry). wait는 시험이 바꾼다.
+    public static void WriteShared(string path, string content, Action<TimeSpan>? wait = null) => WriteShared(path, Text(content), wait);
+
+    public static void WriteShared(string path, Utf8Content content, Action<TimeSpan>? wait = null) =>
+        Write(path, content, (file, action) => SharingRetry.Run(file, action, wait ?? Thread.Sleep));
+
+    private static Utf8Content Text(string content)
+    {
+        var text = new Utf8Content();
+        text.Append(content);
+        return text;
+    }
+
+    // access는 path를 열거나 바꾸는 일을 감싼다. 임시 파일은 한 번만 쓴다.
+    private static void Write(string path, Utf8Content content, Action<string, Action> access)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        if (File.Exists(path) && File.ReadAllText(path) == content)
+        bool same = false;
+        access(path, () => same = content.EqualsFile(path));
+        if (same)
         {
             return;
         }
@@ -180,8 +319,12 @@ internal static class AtomicFiles
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, content, new UTF8Encoding(false));
-            FileReplace.Move(temporary, path);
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                content.WriteTo(stream);
+            }
+
+            access(path, () => FileReplace.Move(temporary, path));
         }
         finally
         {
@@ -195,18 +338,48 @@ internal static class AtomicFiles
 
 internal static class Fingerprints
 {
-    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다.
+    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다. 메타 stage의 파일은
+    // 다음 빌드에 다시 나오지 않는 경로라 이 프로세스에서만 기억한다.
     public static string FileHash(string path)
     {
         string full = DirectoryPath.Full(path);
-        return Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
+        FileHashCache cache = full.Contains(Path.DirectorySeparatorChar + FileHashCache.MetadataStage + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            ? FileHashCache.Temporaries : FileHashCache.BuildInputs;
+        return Stamp(full) is FileStamp stamp ? cache.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
     }
 
     // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID)다. 파일 ID를 얻지 못하면 null이다.
     internal static FileStamp? Stamp(string path) =>
         FileIdentity.TryGet(path, out FileIdentity identity) && identity.FileId.Length != 0 ? new FileStamp(identity.Size, identity.ModifiedTicks, identity.FileId) : null;
 
-    private static string ComputeFileHash(string path)
+    // 파일 시각은 시스템 시계보다 성기게 간다(Windows 약 16ms).
+    private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// 파일이나 폴더가 <paramref name="moment"/>(UTC) 뒤에 쓰였는가다(수정 시각). 지금보다 뒤인 시각은 옮겨 온 파일의 것이라 세지 않는다. 없으면 참이다.
+    /// </summary>
+    internal static bool WrittenSince(string path, DateTime moment)
+    {
+        DateTime written = File.GetLastWriteTimeUtc(path);
+        return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!File.Exists(path) && !Directory.Exists(path));
+    }
+
+    /// <summary>
+    /// <paramref name="moment"/>(UTC) 전에 쓰인 파일을, 돌아온 뒤의 시각으로 물은 <see cref="WrittenSince"/>가 거짓으로 답하게 될 때까지 기다린다.
+    /// 기다리지 않으면 저장하자마자 시작한 빌드에서 그 파일을 읽은 액션이 "도는 동안 바뀌었다"며 실패한다. 이미 지났으면(실제 타깃의 빌드는
+    /// 계획에만 몇 초가 든다) 바로 돌아온다.
+    /// </summary>
+    internal static async Task WaitPastClockStepAsync(DateTime moment, CancellationToken cancellationToken)
+    {
+        // 기다리는 동안 시계가 뒤로 가면 남은 시간이 처음보다 길어진다. 그때는 더 기다리지 않는다.
+        for (TimeSpan left = moment + ClockStep - DateTime.UtcNow; left >= TimeSpan.Zero && left <= ClockStep; left = moment + ClockStep - DateTime.UtcNow)
+        {
+            await Task.Delay(left + TimeSpan.FromMilliseconds(1), cancellationToken);
+        }
+    }
+
+    /// <summary>기억한 값을 쓰지 않고 파일을 읽는다.</summary>
+    internal static string ComputeFileHash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexStringLower(SHA256.HashData(stream));

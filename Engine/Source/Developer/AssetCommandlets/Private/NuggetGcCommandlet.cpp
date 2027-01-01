@@ -3,6 +3,7 @@
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <AssetNugget/SharedShaderNuggets.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/NumericLimits.h>
 #include <Platform/File.h>
 

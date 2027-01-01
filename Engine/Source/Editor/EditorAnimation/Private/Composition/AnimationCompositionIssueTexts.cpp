@@ -9,7 +9,7 @@ namespace animation_composition_issue_texts {
 // ---- 클립의 문제 ----
 
 constexpr TextLiteral MissingSkeletonText =
-    Loc("AnimationCompositionEditor.Issue.MissingSkeleton", "The composition has no skeleton.");
+    Loc("AnimationCompositionEditor.Issue.MissingSkeleton", "No skeleton is set.");
 constexpr TextLiteral MissingClipText =
     Loc("AnimationCompositionEditor.Issue.MissingClip", "The animation clip is missing.");
 constexpr TextLiteral DuplicateClipText =

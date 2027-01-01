@@ -40,6 +40,20 @@ struct FontIssue {
         InvalidCodePointMapping,
         // 미리 구운 글꼴의 metric이 유한하지 않다.
         MetricNotFinite,
+        // 문자의 advance가 유한하지 않다.
+        CharacterMetricNotFinite,
+        // pageInfos의 수가 pages와 다르거나(item 0) 크기가 1보다 작다.
+        PageInfoMismatch,
+        // 문자 칸이 페이지를 벗어난다.
+        CharacterOutsidePage,
+        // distanceFieldRadius가 음수이거나 유한하지 않다.
+        InvalidDistanceFieldRadius,
+        // 페이지 텍스처의 원본 크기가 구웠을 때와 다르다. 페이지를 함께 쓰는 다른 글꼴을 다시 구운
+        // 것이다. 원본이 있는 에디터에서만 본다.
+        PageSizeChanged,
+        // 크기는 같고 원본 화소가 구웠을 때와 다르다. 페이지를 손질했을 수도 있으므로 잘못이 아니라
+        // 알림이다.
+        PageContentChanged,
     };
 
     enum class Part : uint8 {
@@ -59,14 +73,16 @@ struct FontIssue {
     Part part = Part::Font;
     // part가 SubTypeface일 때 CompositeFontDesc::subTypefaces의 번호다. 그 밖은 0이다.
     uint32 subTypeface = 0;
-    // 잘못이 있는 목록(entries, characterRanges, cultures, pages, characters) 안의 번호다.
+    // 잘못이 있는 목록(entries, characterRanges, cultures, pages, pageInfos,
+    // characters) 안의 번호다.
     // codePointMap이면 code point다. 목록이 아니면 0이다.
     uint32 item = 0;
 };
 
-// 에셋을 거부해야 하는 잘못인지다. 알림(SubFaceCountUnknown)만 거짓이다.
+// 에셋을 거부해야 하는 잘못인지다. 알림(SubFaceCountUnknown, PageContentChanged)만 거짓이다.
 constexpr bool IsFontError(FontIssue::Kind kind) noexcept {
-    return kind != FontIssue::Kind::SubFaceCountUnknown;
+    return kind != FontIssue::Kind::SubFaceCountUnknown &&
+           kind != FontIssue::Kind::PageContentChanged;
 }
 
 // 영어 설명이다(정적 문자열). 예: "the default typeface has no entries".

@@ -1,9 +1,12 @@
 #include "PackageInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/BulkData.generated.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AssetRuntime/PackageClassDefaults.h>
+#include <AssetRuntime/PackageHardDependencies.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/CompressedBlocks.h>
@@ -11,6 +14,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Guid.h>
@@ -183,8 +187,18 @@ public:
         auto outermost = registry_.GetOutermost(access_, info.target);
         ROCKS_ASSERT(outermost.IsOk());
 
-        // 자기 패키지 객체는 import 대상이 아니다.
+        // 자기 패키지 객체는 import 대상이 아니다. 처리기가 뺀 부분 트리(PackageWriteOptions::
+        // excludedObjects)의 대상만 null로 쓰고 센다(AssetSystem 10.6.1절 — 저장 불가 객체를 뺄
+        // 때와 같은 규칙, 그래프 저장 진단 value 1).
         if (outermost.Value() == package_) {
+            if (IsExcludedTarget(info.target)) {
+                if (excludedReferences_ != NumericLimits<uint32>::Max()) {
+                    ++excludedReferences_;
+                }
+
+                return Result<ExternalAdmission>::Success(ExternalAdmission::Null);
+            }
+
             return Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
         }
 
@@ -207,6 +221,17 @@ public:
 
     void SetSoftCheck(PackageSoftReferenceCheck* check) noexcept {
         softCheck_ = check;
+    }
+
+    // 처리기가 뺀 객체 집합이다(PackageWriteOptions::excludedObjects — 쓰는 동안 산다, 비면 null).
+    void SetExcludedObjects(const HashSet<ObjectHandle>* excluded) noexcept {
+        excluded_ = excluded;
+    }
+
+    // 뺀 부분 트리의 대상이라 null로 쓴 강한 참조 수다(포화 — PackageWriteResult::
+    // excludedReferences).
+    uint32 ExcludedReferences() const noexcept {
+        return excludedReferences_;
     }
 
     void SetBulkReplacement(const PackageBulkReplacement* replacement) noexcept {
@@ -265,11 +290,33 @@ public:
     }
 
 private:
+    // target이나 그 조상(패키지 아래)이 뺀 객체인지다. target은 이 패키지 객체다(호출자가
+    // outermost를 봤다).
+    bool IsExcludedTarget(ObjectHandle target) const noexcept {
+        if (excluded_ == nullptr) {
+            return false;
+        }
+
+        for (ObjectHandle current = target; !(current == package_);) {
+            if (excluded_->Contains(current)) {
+                return true;
+            }
+
+            auto outer = registry_.GetOuter(access_, current);
+            ROCKS_ASSERT(outer.IsOk());
+            current = outer.Value();
+        }
+
+        return false;
+    }
+
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
     ObjectHandle package_;
     AssetId self_;
     AssetId source_;
+    const HashSet<ObjectHandle>* excluded_ = nullptr;
+    uint32 excludedReferences_ = 0;
     Array<DependencyUse> softUses_;
     PackageSoftReferenceCheck* softCheck_ = nullptr;
     const PackageBulkReplacement* replacement_ = nullptr;
@@ -715,7 +762,8 @@ public:
     }
 
     // 비-Bulk 섹션 하나를 8 정렬로 쓴다.
-    Result<void> WriteSection(PackageSectionKind kind, Span<const uint8> bytes) noexcept {
+    Result<void> WriteSection(PackageSectionKind kind, Span<const uint8> bytes,
+                              uint32 schemaVersion = PackageSectionSchemaVersion) noexcept {
         if (bytes.Size() > PackageMaxSectionBytes) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
@@ -730,6 +778,7 @@ public:
         entry.offset = position_;
         entry.bytes = bytes.Size();
         entry.crc32 = Crc32(bytes);
+        entry.schemaVersion = schemaVersion;
         if (auto pushed = sections_.TryPushBack(entry); !pushed) {
             return pushed;
         }
@@ -1219,7 +1268,9 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
     }
 
     if (editor) {
-        if (options.engineVersion.IsEmpty() || options.profileId.ByteCount() != 0) {
+        // 뺄 객체는 쿠킹 쓰기에만 준다(AssetSystem 10.6.1절).
+        if (options.engineVersion.IsEmpty() || options.profileId.ByteCount() != 0 ||
+            !options.excludedObjects.IsEmpty()) {
             return InvalidOption<void>();
         }
     } else if (options.profileId.ByteCount() == 0 ||
@@ -1329,6 +1380,213 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
     }
 
     return Result<void>::Success();
+}
+
+// PackageWriteOptions::excludedObjects를 검사하고 조회 집합으로 만든다(AssetSystem 10.6.1절). 이
+// 패키지 아래 객체(대표 에셋과 패키지 자신 제외)만 받는다. 중복과 겹친 부분 트리는 받는다. 죽은
+// handle·패키지 밖·대표 에셋은 InvalidArgument, 접근 오류(WrongThread·WrongContext)는 그대로다.
+// 선언 subobject는 그것을 품은 객체도 목록에 있을 때만 받는다. 혼자 빼면 읽을 때 소유 객체가
+// 기본값으로 다시 만들므로 InvalidArgument다(AS 5.8절).
+Result<void> BuildExcludedSet(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle package, Span<const ObjectHandle> objects,
+                              HashSet<ObjectHandle>& out) noexcept {
+    for (ObjectHandle object : objects) {
+        auto outer = registry.GetOuter(access, object);
+        if (!outer) {
+            const ErrorCode error = outer.Error();
+            if (error == ErrorCode::WrongThread || error == ErrorCode::WrongContext) {
+                return Result<void>::Failure(error);
+            }
+
+            return InvalidOption<void>();
+        }
+
+        // 패키지 바로 아래 객체는 대표 에셋이다(정체성 규칙 8 — ObjectFoundations 1.5절).
+        if (object == package || outer.Value() == package) {
+            return InvalidOption<void>();
+        }
+
+        auto outermost = registry.GetOutermost(access, object);
+        if (!outermost || !(outermost.Value() == package)) {
+            return InvalidOption<void>();
+        }
+
+        if (auto added = out.Add(object); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 목록의 순서와 상관없게 모두 넣은 뒤에 본다.
+    for (ObjectHandle object : objects) {
+        auto origin = registry.GetOrigin(access, object);
+        if (!origin) {
+            return InvalidOption<void>();
+        }
+
+        ObjectHandle above = object;
+        bool owned = origin.Value() != ObjectOrigin::ClassSubobject;
+        while (!owned) {
+            auto outer = registry.GetOuter(access, above);
+            if (!outer || outer.Value() == package) {
+                return InvalidOption<void>();
+            }
+
+            above = outer.Value();
+            owned = out.Contains(above);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// export 집합이다(AS 5.1절 1단계 — WritePackage와 CollectPackageHardDependencies가 같은 계산을
+// 쓴다, AssetSystem 10.6.3절).
+struct ExportSet {
+    explicit ExportSet(Allocator& allocator) noexcept
+        : exports(allocator), entries(allocator), names(allocator), typeVersions(allocator) {
+    }
+
+    Array<ObjectHandle> exports;
+    // export마다 항목이다(name은 비어 있다 — 호출자가 names로 채운다).
+    Array<PackageExportEntry> entries;
+    Array<String> names;
+    // export마다 (타입, 스키마 버전)이다(정렬·중복 제거 전).
+    Array<PackageTypeVersion> typeVersions;
+};
+
+// CollectInners(DepthFirst)에서 저장 불가 객체(unsaveableMask)·뺀 객체(excluded)와 그 부분 트리를
+// 뺀 export 집합을 만든다. export 1은 대표 에셋(패키지 바로 아래 빈 이름 Asset)이어야 하고,
+// 아니거나 비면 InvalidArgument다.
+Result<void> CollectExportSet(Allocator& allocator, ObjectRegistry& registry,
+                              const ObjectAccessContext& access, ObjectHandle package,
+                              uint32 unsaveableMask, const HashSet<ObjectHandle>& excluded,
+                              ExportSet& out) noexcept {
+    Array<ObjectHandle> inners(allocator);
+    if (auto collected = registry.CollectInners(access, package, InnerOrder::DepthFirst, inners);
+        !collected) {
+        return collected;
+    }
+
+    struct Frame {
+        ObjectHandle handle{};
+        uint32 exportIndex = 0;
+        bool excluded = false;
+    };
+
+    Array<Frame> path(allocator);
+    if (auto reserved = path.TryReserve(inners.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    (void)path.TryPushBack(Frame{package, 0, false});
+    for (ObjectHandle inner : inners) {
+        auto outer = registry.GetOuter(access, inner);
+        ROCKS_ASSERT(outer.IsOk());
+
+        // DepthFirst 순서라 outer는 언제나 경로 위에 있다(맨 아래는 패키지).
+        while (!(path[path.Size() - 1].handle == outer.Value())) {
+            (void)path.TryPopBack();
+            ROCKS_ASSERT(!path.IsEmpty());
+        }
+
+        const Frame parent = path[path.Size() - 1];
+        auto type = registry.AcquireType(access, inner);
+        ROCKS_ASSERT(type.IsOk());
+
+        // 저장 불가 클래스·Runtime 출처 객체와 그 부분 트리를 뺀다(Docs/Design/Prefab 14.4절).
+        // 처리기가 뺀 객체도 같은 자리에서 뺀다(AssetSystem 10.6.1절).
+        bool skipped = parent.excluded || excluded.Contains(inner);
+        if (!skipped) {
+            auto unsaveable =
+                IsUnsaveableObject(registry, access, inner, type.Value(), unsaveableMask);
+            if (!unsaveable) {
+                return Result<void>::Failure(unsaveable.Error());
+            }
+
+            skipped = unsaveable.Value();
+        }
+
+        Frame frame{inner, 0, skipped};
+        if (!skipped) {
+            if (out.exports.Size() >= PackageMaxExports) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            auto name = out.names.TryEmplaceBack(allocator);
+            if (!name) {
+                return Result<void>::Failure(name.Error());
+            }
+
+            if (auto got = registry.GetName(access, inner, *name.Value()); !got) {
+                return got;
+            }
+
+            // 첫 export의 부모는 언제나 패키지다: 저장되는 부모는 DepthFirst에서 자식보다 먼저
+            // export되고, 제외된 부모의 자식은 함께 제외된다.
+            const bool primary = out.exports.IsEmpty();
+            ROCKS_ASSERT(!primary || parent.exportIndex == 0);
+            if (primary && (name.Value()->ByteCount() != 0 ||
+                            !type.Value().IsNativeA(NativeTypeKey<Asset>()))) {
+                // export 1은 패키지 바로 아래 빈 이름 Asset(대표 에셋)이어야 한다.
+                return InvalidOption<void>();
+            }
+
+            // 다른 export는 대표 에셋 아래다: 대표 자식이 있는 Outer(패키지)는 이름 있는 자식을
+            // 가질 수 없다(정체성 규칙 8 — ObjectFoundations 1.5절). reader도 outer 0인 하위
+            // export를 거부한다.
+            ROCKS_ASSERT(primary || parent.exportIndex != 0);
+
+            if (auto pushed = out.exports.TryPushBack(inner); !pushed) {
+                return pushed;
+            }
+
+            PackageExportEntry entry;
+            entry.type = type.Value().Id();
+            entry.outerIndex = parent.exportIndex;
+            entry.flags = primary ? static_cast<uint32>(PackageExportFlags::Primary) : 0;
+            if (auto pushed = out.entries.TryPushBack(entry); !pushed) {
+                return pushed;
+            }
+
+            frame.exportIndex = static_cast<uint32>(out.exports.Size());
+            // 타입 표는 export마다 모은 뒤 정렬·중복 제거한다(export 수 × 타입 수로 찾지 않는다).
+            if (auto pushed = out.typeVersions.TryPushBack(
+                    PackageTypeVersion{entry.type, type.Value().Schema().version});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        (void)path.TryPushBack(frame);
+    }
+
+    if (out.exports.IsEmpty()) {
+        return InvalidOption<void>();
+    }
+
+    return Result<void>::Success();
+}
+
+// 쓰기의 그래프 저장 옵션이다(WritePackage와 CollectPackageHardDependencies 공통 — 미리 보기는
+// referencesOnly로 바꾼다).
+ObjectGraphSaveOptions MakePackageSaveOptions(PackageKind kind, uint32 unsaveableMask,
+                                              bool duplicate, FieldCodecHooks& hooks) noexcept {
+    ObjectGraphSaveOptions save;
+    save.unsaveable = UnsaveablePolicy::Exclude;
+    save.unsaveableTypeFlags = unsaveableMask;
+    save.policy.rejectMissingRequired = true;
+    save.policy.excludedFlags = (kind == PackageKind::Cooked ? PackageWriterEditorOnlyFlag : 0) |
+                                (duplicate ? PackageWriterDuplicateFlags : 0);
+    save.hooks = &hooks;
+    save.externals = GraphExternalPolicy::Admit;
+    save.writeNodeTable = false;
+    return save;
+}
+
+// 쓰기의 저장 불가 클래스 mask다(쿠킹은 EditorOnly 클래스도 저장 불가다, A4e2b).
+uint32 PackageUnsaveableMask(PackageKind kind) noexcept {
+    return UnsaveableTypeFlags |
+           (kind == PackageKind::Cooked ? static_cast<uint32>(TypeFlags::EditorOnly) : 0u);
 }
 
 } // namespace
@@ -1468,6 +1726,59 @@ Result<void> MergeDependencyUses(Allocator& scratch, Span<const DependencyUse> u
     return Result<void>::Success();
 }
 
+bool CoversDecodedWithStaleDefaults(Span<const PackageDependencyEntry> stored,
+                                    Span<const PackageDependencyEntry> decoded, bool readOnly,
+                                    usize& at) noexcept {
+    using Kind = PackageDependencyKind;
+    usize hard = 0;
+    at = 0;
+    for (const PackageDependencyEntry& want : decoded) {
+        hard += want.kind == Kind::Hard ? 1 : 0;
+        while (at < stored.Size() && GuidLess(stored[at].asset.value, want.asset.value)) {
+            ++at;
+        }
+
+        bool found = false;
+        for (usize scan = at; !found && scan < stored.Size() && stored[scan].asset == want.asset;
+             ++scan) {
+            const PackageDependencyEntry& have = stored[scan];
+            if (have.resident) {
+                continue;
+            }
+
+            if (have.kind == want.kind) {
+                const bool sameRequired = want.kind == Kind::Hard ? have.required == want.required
+                                                                  : have.required || !want.required;
+                found = readOnly || sameRequired;
+            } else {
+                found = want.kind == Kind::EditorOnly && have.kind == Kind::Soft;
+            }
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    if (readOnly) {
+        return true;
+    }
+
+    // 디코딩한 Hard는 위에서 모두 찾았고 두 목록에 같은 (에셋, 종류)가 둘 있지 않으므로 수가 같으면
+    // 같다.
+    for (at = 0; at < stored.Size(); ++at) {
+        if (stored[at].kind == Kind::Hard && !stored[at].resident) {
+            if (hard == 0) {
+                return false;
+            }
+
+            --hard;
+        }
+    }
+
+    return true;
+}
+
 } // namespace package_detail
 
 Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& registry,
@@ -1509,116 +1820,28 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     const AssetId sourceId = self.Value();
     const AssetId selfId = options.duplicateId.IsNull() ? sourceId : options.duplicateId;
 
-    // 1. export 집합(깊이 우선, 저장 불가 부분 트리 제외 — 쿠킹은 EditorOnly 클래스도 저장 불가다,
-    // A4e2b).
-    const uint32 unsaveableMask =
-        UnsaveableTypeFlags |
-        (options.kind == PackageKind::Cooked ? static_cast<uint32>(TypeFlags::EditorOnly) : 0u);
-    Array<ObjectHandle> inners(allocator);
-    if (auto collected = registry.CollectInners(access, package, InnerOrder::DepthFirst, inners);
+    // 처리기가 뺀 객체다(AssetSystem 10.6.1절 — 쿠킹 쓰기만, 에디터 쓰기는 ValidateOptions가
+    // 거부했다).
+    HashSet<ObjectHandle> excluded(allocator);
+    if (auto built = BuildExcludedSet(registry, access, package, options.excludedObjects, excluded);
+        !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    // 1. export 집합(깊이 우선, 저장 불가·뺀 부분 트리 제외 — 쿠킹은 EditorOnly 클래스도 저장
+    // 불가다, A4e2b).
+    const uint32 unsaveableMask = PackageUnsaveableMask(options.kind);
+    ExportSet exportSet(allocator);
+    if (auto collected = CollectExportSet(allocator, registry, access, package, unsaveableMask,
+                                          excluded, exportSet);
         !collected) {
         return Result<Out>::Failure(collected.Error());
     }
 
-    struct Frame {
-        ObjectHandle handle{};
-        uint32 exportIndex = 0;
-        bool excluded = false;
-    };
-
-    Array<Frame> path(allocator);
-    Array<ObjectHandle> exports(allocator);
-    Array<PackageExportEntry> exportEntries(allocator);
-    Array<String> names(allocator);
-    Array<PackageTypeVersion> typeVersions(allocator);
-    if (auto reserved = path.TryReserve(inners.Size() + 1); !reserved) {
-        return Result<Out>::Failure(reserved.Error());
-    }
-
-    (void)path.TryPushBack(Frame{package, 0, false});
-    for (ObjectHandle inner : inners) {
-        auto outer = registry.GetOuter(access, inner);
-        ROCKS_ASSERT(outer.IsOk());
-
-        // DepthFirst 순서라 outer는 언제나 경로 위에 있다(맨 아래는 패키지).
-        while (!(path[path.Size() - 1].handle == outer.Value())) {
-            (void)path.TryPopBack();
-            ROCKS_ASSERT(!path.IsEmpty());
-        }
-
-        const Frame parent = path[path.Size() - 1];
-        auto type = registry.AcquireType(access, inner);
-        ROCKS_ASSERT(type.IsOk());
-
-        // 저장 불가 클래스·Runtime 출처 객체와 그 부분 트리를 뺀다(Docs/Design/Prefab 14.4절).
-        bool excluded = parent.excluded;
-        if (!excluded) {
-            auto unsaveable =
-                IsUnsaveableObject(registry, access, inner, type.Value(), unsaveableMask);
-            if (!unsaveable) {
-                return Result<Out>::Failure(unsaveable.Error());
-            }
-
-            excluded = unsaveable.Value();
-        }
-
-        Frame frame{inner, 0, excluded};
-        if (!excluded) {
-            if (exports.Size() >= PackageMaxExports) {
-                return Result<Out>::Failure(ErrorCode::CapacityExceeded);
-            }
-
-            auto name = names.TryEmplaceBack(allocator);
-            if (!name) {
-                return Result<Out>::Failure(name.Error());
-            }
-
-            if (auto got = registry.GetName(access, inner, *name.Value()); !got) {
-                return Result<Out>::Failure(got.Error());
-            }
-
-            // 첫 export의 부모는 언제나 패키지다: 저장되는 부모는 DepthFirst에서 자식보다 먼저
-            // export되고, 제외된 부모의 자식은 함께 제외된다.
-            const bool primary = exports.IsEmpty();
-            ROCKS_ASSERT(!primary || parent.exportIndex == 0);
-            if (primary && (name.Value()->ByteCount() != 0 ||
-                            !type.Value().IsNativeA(NativeTypeKey<Asset>()))) {
-                // export 1은 패키지 바로 아래 빈 이름 Asset(대표 에셋)이어야 한다.
-                return InvalidOption<Out>();
-            }
-
-            // 다른 export는 대표 에셋 아래다: 대표 자식이 있는 Outer(패키지)는 이름 있는 자식을
-            // 가질 수 없다(정체성 규칙 8 — ObjectFoundations 1.5절). reader도 outer 0인 하위
-            // export를 거부한다.
-            ROCKS_ASSERT(primary || parent.exportIndex != 0);
-
-            if (auto pushed = exports.TryPushBack(inner); !pushed) {
-                return Result<Out>::Failure(pushed.Error());
-            }
-
-            PackageExportEntry entry;
-            entry.type = type.Value().Id();
-            entry.outerIndex = parent.exportIndex;
-            entry.flags = primary ? static_cast<uint32>(PackageExportFlags::Primary) : 0;
-            if (auto pushed = exportEntries.TryPushBack(entry); !pushed) {
-                return Result<Out>::Failure(pushed.Error());
-            }
-
-            frame.exportIndex = static_cast<uint32>(exports.Size());
-            // 타입 표는 export마다 모은 뒤 정렬·중복 제거한다(export 수 × 타입 수로 찾지 않는다).
-            if (auto pushed = typeVersions.TryPushBack(
-                    PackageTypeVersion{entry.type, type.Value().Schema().version});
-                !pushed) {
-                return Result<Out>::Failure(pushed.Error());
-            }
-        }
-
-        (void)path.TryPushBack(frame);
-    }
-
-    if (exports.IsEmpty()) {
-        return InvalidOption<Out>();
-    }
+    Array<ObjectHandle>& exports = exportSet.exports;
+    Array<PackageExportEntry>& exportEntries = exportSet.entries;
+    Array<String>& names = exportSet.names;
+    Array<PackageTypeVersion>& typeVersions = exportSet.typeVersions;
 
     for (usize index = 0; index < exportEntries.Size(); ++index) {
         exportEntries[index].name = names[index].View();
@@ -1639,6 +1862,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     // 2. Objects(graph v2).
     WriterHooks hooks(allocator, registry, access, package, selfId, sourceId);
     hooks.SetSoftCheck(options.softReferenceCheck);
+    hooks.SetExcludedObjects(excluded.IsEmpty() ? nullptr : &excluded);
     hooks.SetBulkReplacement(options.bulkReplacement);
     hooks.SetReferenceRemap(options.referenceRemap);
     hooks.SetReissueTextIds(!options.duplicateId.IsNull(), options.reissueTextIds);
@@ -1646,20 +1870,14 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     if (auto named = hooks.SetProfile(options.profileId); !named) {
         return Result<Out>::Failure(named.Error());
     }
-    ObjectGraphSaveOptions save;
-    save.unsaveable = UnsaveablePolicy::Exclude;
-    save.unsaveableTypeFlags = unsaveableMask;
-    save.policy.rejectMissingRequired = true;
-    save.policy.excludedFlags =
-        (options.kind == PackageKind::Cooked ? PackageWriterEditorOnlyFlag : 0) |
-        (options.duplicateId.IsNull() ? 0 : PackageWriterDuplicateFlags);
-    save.hooks = &hooks;
-    save.externals = GraphExternalPolicy::Admit;
-    save.writeNodeTable = false;
+    ObjectGraphSaveOptions save =
+        MakePackageSaveOptions(options.kind, unsaveableMask, !options.duplicateId.IsNull(), hooks);
     // 패키지는 차이 형식이다(A5b — 기준 레코드와 같은 값은 쓰지 않는다, 쿠킹은 집합 없이).
     save.baseline =
         options.kind == PackageKind::Cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     save.overrides = options.kind == PackageKind::Cooked ? nullptr : options.overrides;
+    Array<Guid> declaredSubobjects(allocator);
+    save.declaredSubobjects = &declaredSubobjects;
     auto saved = SaveObjectGraphSet(allocator, registry, access, exports.View(), save);
     if (!saved) {
         if (hooks.RejectedSoft() != AssetDiagnosticCode::None) {
@@ -1686,6 +1904,18 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         return Result<Out>::Failure(saved.Error());
     }
 
+    // 선언 subobject 항목이다(AS 5.8절). 하나라도 있으면 Exports 섹션의 버전이 올라간다.
+    uint32 exportsVersion = PackageSectionSchemaVersion;
+    ROCKS_ASSERT(declaredSubobjects.Size() == exportEntries.Size());
+    for (usize index = 0; index < exportEntries.Size(); ++index) {
+        if (declaredSubobjects[index] != Guid{}) {
+            exportEntries[index].flags |=
+                static_cast<uint32>(PackageExportFlags::DeclaredSubobject);
+            exportEntries[index].subobjectId = declaredSubobjects[index];
+            exportsVersion = PackageExportsSubobjectSchemaVersion;
+        }
+    }
+
     // 클래스 기본값 목록(A5c — RuntimeClassMetadata 'A5c 지문 연결'): 레코드 있는 export 클래스의
     // 지문이다(차이 저장이 이미 만들었으므로 조회). 레코드 없는 타입은 행이 없고, 레코드 실패는
     // 차이 저장이 먼저 실패한다(여기 오면 같은 실패를 돌려준다). typeVersions는 export 타입 정렬
@@ -1704,15 +1934,16 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
             return Result<Out>::Failure(lease.Error());
         }
 
-        auto status = ClassifyClassDefaults(lease.Value(), allocator);
+        auto status = ResolvePackageClassDefaults(registry.Types(), lease.Value(),
+                                                  defaultsConfiguration, allocator);
         if (!status) {
             return Result<Out>::Failure(status.Error());
         }
 
         switch (status.Value().availability) {
         case ClassDefaultsAvailability::Present:
-            (void)classDefaults.TryPushBack(PackageClassDefaults{
-                row.type, status.Value().defaults->Fingerprint(defaultsConfiguration)});
+            (void)classDefaults.TryPushBack(
+                PackageClassDefaults{row.type, status.Value().fingerprint});
             break;
         case ClassDefaultsAvailability::WithoutRecord:
             break;
@@ -1865,6 +2096,10 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         if (written) {
             written = exportsBytes.WriteU32(entry.flags);
         }
+
+        if (written && entry.subobjectId != Guid{}) {
+            written = exportsBytes.WriteGuid(entry.subobjectId);
+        }
     }
 
     ArchiveWriter importsBytes(allocator, SectionLimits());
@@ -2006,7 +2241,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     }
 
     if (step) {
-        step = out.WriteSection(PackageSectionKind::Exports, exportsBytes.View());
+        step = out.WriteSection(PackageSectionKind::Exports, exportsBytes.View(), exportsVersion);
     }
 
     if (step && !drafts.IsEmpty()) {
@@ -2109,7 +2344,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         StoreLittleEndian<uint64>(row + 8, entry.offset);
         StoreLittleEndian<uint64>(row + 16, entry.bytes);
         StoreLittleEndian<uint32>(row + 24, entry.crc32);
-        StoreLittleEndian<uint32>(row + 28, PackageSectionSchemaVersion);
+        StoreLittleEndian<uint32>(row + 28, entry.schemaVersion);
     }
 
     const usize tableBytes = PackageSectionEntryBytes * sections.Size();
@@ -2145,6 +2380,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     result.optionalSidecarBytes = optionalSidecar.fileBytes;
     result.optionalSidecarHash = optionalSidecar.hash;
     result.reissuedTexts = hooks.ReissuedTexts();
+    result.excludedReferences = hooks.ExcludedReferences();
     ContentHasher fingerprint;
     fingerprint.Update(Span<const uint8>(header, PackageHeaderBytes));
     fingerprint.Update(table.View());
@@ -2158,6 +2394,103 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     }
 
     return Result<Out>::Success(Move(result));
+}
+
+Result<void> CollectPackageHardDependencies(Allocator& allocator, ObjectRegistry& registry,
+                                            const ObjectAccessContext& access, ObjectHandle package,
+                                            PackageKind kind,
+                                            Span<const ObjectHandle> excludedObjects,
+                                            Array<AssetId>& out) noexcept {
+    // 검사는 WritePackage와 같다(종류, 에디터 데이터 없는 빌드의 에디터 쓰기, 에디터 쓰기의 뺄
+    // 객체).
+    if (kind != PackageKind::Editor && kind != PackageKind::Cooked) {
+        return InvalidOption<void>();
+    }
+
+    if (kind == PackageKind::Editor && !ROCKS_WITH_EDITOR_DATA) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (kind == PackageKind::Editor && !excludedObjects.IsEmpty()) {
+        return InvalidOption<void>();
+    }
+
+    auto self = PackageIdOf(registry, access, package);
+    if (!self) {
+        return Result<void>::Failure(self.Error());
+    }
+
+    if (self.Value().IsNull()) {
+        return InvalidOption<void>();
+    }
+
+    HashSet<ObjectHandle> excluded(allocator);
+    if (auto built = BuildExcludedSet(registry, access, package, excludedObjects, excluded);
+        !built) {
+        return built;
+    }
+
+    const uint32 unsaveableMask = PackageUnsaveableMask(kind);
+    ExportSet exportSet(allocator);
+    if (auto collected = CollectExportSet(allocator, registry, access, package, unsaveableMask,
+                                          excluded, exportSet);
+        !collected) {
+        return collected;
+    }
+
+    // 참조만 저장한다(AssetSystem 10.6.3절 — baseline None, 프로파일 값 치환 없음). 외부 참조
+    // 집합은 쓰기의 Cooked·Editor 차이 저장과 같다(차이 생략은 외부 참조가 있는 값을 생략하지
+    // 않는다).
+    WriterHooks hooks(allocator, registry, access, package, self.Value(), self.Value());
+    hooks.SetExcludedObjects(excluded.IsEmpty() ? nullptr : &excluded);
+    ObjectGraphSaveOptions save = MakePackageSaveOptions(kind, unsaveableMask, false, hooks);
+    save.referencesOnly = true;
+    auto saved = SaveObjectGraphSet(allocator, registry, access, exportSet.exports.View(), save);
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    const Span<const GraphExternal> externals = saved.Value().Externals();
+    Array<DependencyUse> uses(allocator);
+    if (auto reserved = uses.TryReserve(externals.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const GraphExternal& external : externals) {
+        // 대상은 다른 패키지의 대표 에셋 아래 객체다(writer hook이 Import를 고른 것만 온다).
+        auto outermost = registry.GetOutermost(access, external.target);
+        ROCKS_ASSERT(outermost.IsOk());
+        auto asset = PackageIdOf(registry, access, outermost.Value());
+        ROCKS_ASSERT(asset.IsOk());
+        if (asset.Value().IsNull()) {
+            return InvalidOption<void>();
+        }
+
+        DependencyUse use;
+        use.asset = asset.Value();
+        use.hard = true;
+        use.editorOnly = (external.commonFlags & PackageWriterEditorOnlyFlag) != 0;
+        use.required = external.required;
+        (void)uses.TryPushBack(use);
+    }
+
+    Array<PackageDependencyEntry> dependencies(allocator);
+    if (auto merged = MergeDependencyUses(allocator, uses.View(), self.Value(), dependencies);
+        !merged) {
+        return merged;
+    }
+
+    // 합친 항목은 (assetId, kind) 순이라 Hard만 골라도 정렬돼 있다.
+    out.Clear();
+    for (const PackageDependencyEntry& entry : dependencies) {
+        if (entry.kind == PackageDependencyKind::Hard) {
+            if (auto pushed = out.TryPushBack(entry.asset); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 AssetId RemapPackageAssetId(Span<const PackageAssetRemap> table, AssetId asset) noexcept {

@@ -273,6 +273,21 @@ struct PackageWriteOptions {
     // 쿠킹은 Cooked 기준 레코드와 같은 값을 쓰지 않는다. 쿠킹 패키지는 집합을 쓰지 않는다(무시한다
     // — 런타임은 같은 빌드 레코드로 읽는다).
     const GraphOverrides* overrides = nullptr;
+    // 쿠킹 패키지에 싣지 않을 이 패키지 객체다(Docs/Design/AssetSystem/10-Cooker/
+    // 10.6-ExcludedObjects.ko.md — UE NeedsLoadForTargetPlatform). 그 객체와 부분 트리를 export에서
+    // 빼고(저장 불가 객체와 같은 자리), 남은 객체의 강한 참조가 그 부분 트리를 가리키면 null로
+    // 쓴다(실패가 아니다 — 수는 PackageWriteResult::excludedReferences). weak 참조는 지금처럼
+    // null이다. Required 위치면 Required 규칙으로 거부된다(InvalidArgument). 쿠킹 쓰기만 받는다.
+    // 에디터 쓰기에서 비지 않았거나, 대표 에셋·패키지 자신·패키지 밖·죽은 handle이 있으면
+    // InvalidArgument다. 클래스가 선언한 subobject만 넣어도 그렇다(빼도 읽을 때 소유 객체가 다시
+    // 만든다 — 소유 객체를 뺀다). 같은 handle의 중복, 다른 handle의 부분 트리에 든 handle(소유
+    // 객체와 함께 넣은 선언 subobject도 든다), 이미 저장 불가로 빠지는 객체는 받는다. 비면 지금과
+    // 같은 byte다. 쓰는 동안 살아 있어야 한다.
+    //
+    // 사용 예(쿠킹 처리기 — 끈 렌더러를 뺀다):
+    //   const ObjectHandle excluded[] = {renderer};
+    //   options.excludedObjects = excluded;
+    Span<const ObjectHandle> excludedObjects{};
 };
 
 // 쓰기 결과다.
@@ -296,6 +311,10 @@ struct PackageWriteResult {
     // 하나라도 바꿨는지다(값 그래프 본문 bulk 안 문구는 세지 않는다 — type hook이 바꾼다).
     // 다른 쓰기는 false다.
     bool reissuedTexts = false;
+    // excludedObjects의 부분 트리를 가리켜 null로 쓴 강한 참조 위치 수다(포화 — 같은 대상의
+    // 출현마다 센다, weak는 세지 않는다). 처리기는 0이 아니면 Warning을 남긴다(빈 칸을 처리기가
+    // 직접 줄이지 못한 참조다 — AssetSystem 10.6.2절).
+    uint32 excludedReferences = 0;
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에

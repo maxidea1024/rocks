@@ -2,6 +2,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <AssetCommandlets/AssetCookCommandlet.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
@@ -275,12 +276,13 @@ TEST(UnrealExchange_GoldenClothImport) {
         CHECK(tool.Info(info) == 0 && StringView(tool.captured.out.View()) == before.View());
 
         // 임시 엔진 디렉터리: 셰이더 없는 프로필과 빈 엔진 필수 목록(저장소 Engine/Saved를 건드리지
-        // 않는다).
+        // 않는다). 엔진 플러그인이 없으므로 프로젝트도 플러그인을 켜지 않는다.
         Scene engine(allocator, "ux10a-engine");
         REQUIRE(engine.ready &&
                 engine.WriteText("Config/TargetProfiles/ClothGolden.json5", "{}\n") &&
                 engine.WriteText("Config/EngineContent.json5", "{\"requiredAssets\": []}\n") &&
-                scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n"));
+                scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n") &&
+                scene.WriteText("Scene.rocksproject", PlainProjectDescriptor));
         ClothCook cook;
         tool.assets.engineDirectory = engine.root.Root();
         tool.assets.cookProcessors = {&ClothCook::Register, &cook};

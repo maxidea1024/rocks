@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Text/StringView.h>
+#include <Input/InputEvent.h>
 #include <Object/AssetId.h>
 
 namespace rocks::ui {
@@ -18,6 +19,9 @@ using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
 // PanelSelfCheckCapture와 같되 element가 놓인 창을 캡처한다.
 using PanelSelfCheckElementCapture =
     Delegate<bool(const ui::Element& element, StringView fileName)>;
+// 패널 검사가 연 대화상자(활성 모달 창)에 키를 보내고 셸 프레임을 그리는 함수다. 열린 모달이 없거나
+// 창이 키를 받지 않으면 거짓이다.
+using PanelSelfCheckModalKey = Delegate<bool(const input::InputEvent& key)>;
 // 패널 검사가 에셋 편집 창을 보는 함수다(36장 36.3절 20): id의 창이 열렸는지 답하거나, 그 창을
 // 닫고 셸 프레임을 그린다(닫으면 참). 셸 에셋 편집기 host(ShellAssetEditors)가 없으면 거짓이다.
 using PanelSelfCheckAssetEditor = Delegate<bool(AssetId asset)>;
@@ -48,6 +52,9 @@ struct PanelSelfCheckContext {
     // 활성 모달 창(패널이 연 대화상자)을 그려 캡처한다(36장 36.3절 23 — 열린 모달이 없으면 Error와
     // 거짓). 비어 있으면 캡처하지 않는다.
     PanelSelfCheckCapture captureModal{};
+    // 활성 모달 창에 키를 보낸다(이름 상자의 Enter 등). 비어 있으면 대화상자에 답해야 하는 검사를
+    // 하지 않는다.
+    PanelSelfCheckModalKey sendModalKey{};
     // 창 밖에 띄운 탭의 내용이 놓인 창을 캡처한다(MeshEditor 12.3절). 에셋 창 검사가 채운다. 비어
     // 있으면 캡처하지 않는다.
     PanelSelfCheckElementCapture captureElement{};
@@ -81,6 +88,10 @@ struct PanelSelfCheckContext {
     // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
     // Docs/Design/AudioSystem 3.60.5절).
     bool sampleAssets = false;
+    // 참이면 다른 검사 없이 창이 에셋을 다 보일 때까지 drawFrames로 기다리기만 한다. 화면이 선 뒤를
+    // 보는 검사가 그 창의 검사를 되풀이하지 않게 한다(에셋 편집기 창 — Docs/Design/RocksStrata
+    // 16.15절). 지금은 메시 편집기만 읽는다.
+    bool waitsOnly = false;
     // null이 아니면 다른 검사 없이 이 에셋의 문맥 메뉴를 열어 menuFileName으로 캡처만 한다. 기능
     // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 58.6절).
     AssetId menuAsset{};

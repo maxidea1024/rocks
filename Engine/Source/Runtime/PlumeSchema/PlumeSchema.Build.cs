@@ -16,4 +16,8 @@ public sealed class PlumeSchema : EngineModuleRules
     // NodeGraph for the schema, registry, descriptors and property record reading. Plume for the type ids, type registry, script roles
     // and the stored parameter struct the Assignment node keeps.
     protected override string[] PublicDependencies => ["NodeGraph", "Plume"];
+
+    // MaterialSchema for the vertex input tag key and the PlumeSprite vertex input name the system tag hook writes
+    // (Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md PU6d1).
+    protected override string[] PrivateDependencies => ["MaterialSchema"];
 }

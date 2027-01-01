@@ -1,5 +1,6 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <Platform/Thread.h>
@@ -492,6 +493,11 @@ TEST(EditorAssetSource_DeliverPathBlocked) {
                    AssetDiagnosticCode::DuplicatePath, RefId, DeliverOldId));
     CHECK(sink.addCalls == 1);
     CHECK(logs.Count(LogLevel::Warning, PathWarningText, SpotHint) == 1);
+    // 넘기지 못한 에셋마다 Error 하나다(AssetSystem 22.11절).
+    CHECK(logs.Count(LogLevel::Error, "Editor source preparation of", "Busy") == 2);
+    CHECK(logs.Count(LogLevel::Error, "") == 2);
+    CHECK(rig.client->Status(newHandle.Value()).diagnostic.reported &&
+          rig.client->Status(refHandle.Value()).diagnostic.reported);
     rig.client->Release(refHandle.Value());
     rig.client->Release(newHandle.Value());
 

@@ -56,7 +56,7 @@ bitfield bool은 새 종류가 아니다(`Bool`, wire Bool(1) — 14절).
 
 - 끝에 `ValueType key{}`를 붙인다. Map만 쓴다(그 밖은 Opaque).
 - `element`의 뜻을 넓힌다: Array·StaticArray·Set의 원소, Map의 값, Optional의 내부 형식.
-- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 1,048,576 — 지금과 같다). StaticArray는 **정확한 원소 수 N**이다.
+- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 16,777,216 — 배열과 같다). StaticArray는 **정확한 원소 수 N**이다.
 - `value.type`: 지금의 Enum·Struct·ObjectReference·SoftObjectReference에 더해 WeakObjectReference(기대 대상, 0 = Object)·ClassReference(Base 클래스 ID, 필수)·InstancedStruct(Base struct ID, 0 = 제한 없음).
 - `FieldTargetType`(MS/TypeSchema.h:149-151)은 컨테이너 종류(Array·StaticArray·Set·Map·Optional)면 `element`를 돌려준다. 새 `FieldKeyType`이 Map 키를 돌려준다.
 - 등록 규칙(RF 3.5절) 개정: `kind == ObjectReference` ⇔ value가 ObjectReference이거나, Array·StaticArray의 원소가 ObjectReference이거나, Map의 값이 ObjectReference(ObjectRefMap)다. WeakObjectReference는 `FieldKind::Value`다.
@@ -646,6 +646,7 @@ A5 `Downscale` 플랫폼별 값(AS 451행 계약):
 | `SaveGame` | 64 | 세이브게임 저장은 이 플래그가 있는 필드·멤버만 쓴다 | 세이브게임 계층(후속) |
 | `TextExportTransient` | 128 | 복사 텍스트에서 뺀다 | ReflectionText Copy |
 | `TextMapMergeByKey` | 256 | JSON import가 그 Map을 키별로 병합한다(옵션 Replace여도 — Map 필드만, 아니면 RMC2202) | ReflectionText ImportJson |
+| `Packed` | 524288 | 숫자 struct 배열을 객체 그래프에 묶어 저장한다([PackedStructArray](PackedStructArray.ko.md)). 전파하지 않는다 | 그래프 저장 |
 
 - **복제 저장**: 복제 호출자가 `excludedFlags`를 정한다. 에셋 복제 = DuplicateTransient | NonTryoutDuplicateTransient, Tryout 복제 = DuplicateTransient. 복제본 로드는 정책 없이 읽는다(빠진 필드 = 기준). decode 정책은 지금 제외 필드가 Record에 있으면 거부한다. prefab은 원형 본문에 이 필드를 보존하고 spawn 복원이 건너뛰어야 하므로, PF2가 decode 정책 칸 `skippedFlags`(있으면 건너뛰고 생성자 값을 유지, Required 검사에서도 뺌)를 더한다([Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.3절 7항, D20 — 2026-11-28). 전부 저장(RCM 65행)의 override 집합 기록에서도 이 필드들의 경로를 뺀다.
 - **포함 필터** `includeFlags`(`FieldEncodePolicy`·`FieldDecodePolicy`, 0이면 끔): 0이 아니면 **필드·struct 멤버마다 자기 플래그**에 이 비트가 없으면 쓰지 않는다(UE처럼 멤버마다 표시 — 사용자 결정 U5, PR:1051-1055와 UT:543). SaveGame struct 필드의 멤버도 각각 SaveGame이어야 쓰인다. 배열 원소·Map 값·Optional 내부·InstancedStruct 내용의 struct 멤버에도 같은 규칙을 쓴다.
@@ -1152,6 +1153,7 @@ public:
 | RMC2209(새) | MetaCompiler | Deprecated가 아닌 타입의 필드가 Deprecated 클래스를 가리킴 |
 | RMC2213(새, 2026-12-04 LP1) | MetaCompiler | `SoftObjectRef<T>`(컨테이너 원소·Map 값·Soft Map 키 포함)의 T가 WorldOnly 클래스(상속 포함) — World 객체 참조는 `SoftEntityId`([LevelPackage](LevelPackage/04-CookDuplicateReferences.ko.md) 4.3절) |
 | RMC2214(새, 2026-12-19 StateTree SR2b1) | MetaCompiler | binding 용도 지정자 조합 위반: `BindInput`·`BindOutput`·`BindContext` 중 둘 이상, `BindOptional`이 `BindInput` 없이, EditorOnly 필드의 binding 지정자([StateTree](StateTree/07-PropertyBinding.ko.md) 7.3절 — 등록 `ValidBindingFieldFlags`와 같은 규칙) |
+| RMC2215(새, 2026-12-31 PA4) | MetaCompiler | `Packed` 조건 위반: struct 원소의 `Array`가 아닌 필드, 원소(중첩 포함)에 숫자·bool·enum이 아닌 멤버, `Transient`·`EditorOnly`·`DuplicateTransient`·`NonTryoutDuplicateTransient` 멤버, 멤버 없는 struct, 구성 노드 4,096개 초과([PackedStructArray](PackedStructArray.ko.md) 2.2절 — 런타임 등록도 같은 규칙) |
 | RMC2301(뜻 변경) | MetaCompiler | struct 상속 규칙 위반: 리플렉션 base 둘 이상, 필드 있는 비리플렉션 base, virtual·non-public base, virtual 함수, Binds 미러가 base이거나 base를 가짐 |
 | RMC2303(확장) | MetaCompiler | 깊이 초과에 InstancedStruct<Base>의 위치 깊이 + Base 깊이를 더한다 |
 | RMC2304(확장) | MetaCompiler | 배열 원소로 쓸 수 없는 형식에 Optional·Map·Set·StaticArray를 더한다 |
@@ -1934,7 +1936,21 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
   - 클래스 기본값 되돌리기: 기준 묶음은 늘 비어 있다(생성자는 TypeRegistry 없이 배치를 만들 수 없다 — InstancedStruct와 같은 까닭). 비지 않은 기준은 Unsupported, 연산은 새 종류 `RevertOperation::Kind::ClearPropertyBag`(= `PathSetPropertyBagDescs`에 빈 목록)이고, 판정은 지금 서술이 있으면 다르다. 컨테이너 재생은 묶음 원소·값을 받지 않는다(`IsRevertibleElement` 거짓 — InstancedStruct와 같다).
   - bundle: 필드 bundle 대상 판정(`FieldCarriesBundles`)·등록 검사(`TypeRegistryEditorMeta`의 `carries`)·MetaCompiler `AcceptsAssetBundles`(RMC2202)에 PropertyBag을 더한다. 수집은 값 순회의 `Instanced` 뒤 배치 struct 멤버로 내려간다(배치 struct 멤버의 struct 형식이 bundle 목록을 가질 수 있다). 목록 없는 묶음 필드도 bundle 대상 타입이다(멤버 struct가 자기 목록을 가질 수 있다). `LazyLoad`는 MetaCompiler에서 같은 판정(`AcceptsAssetBundles`)을 쓰므로 묶음 필드에도 붙고, 묶음 codec이 멤버를 `FieldScope`로 쓰므로 `effectiveFlags`로 멤버 SoftObject까지 전해진다(InstancedStruct와 같다).
   - Optional 내부는 성질 표상 PropertyBag이 올 수 없지만, 참조 다시 쓰기의 Optional 갈래는 InstancedStruct처럼 방어로 받는다.
-  - 다른 객체 기준 되돌리기(`PlanRevertTo` — Prefab 13.8.2절)의 비지 않은 묶음은 지금 Unsupported다(InstancedStruct PF5와 같은 결정). 후속: 기준 서술로 `PathSetPropertyBagDescs` 뒤 멤버 Write를 재생한다(UE Reset to Default는 원본 값을 통째 복사한다) — prefab 묶음 override 되돌리기가 필요해질 때(StateTree 매개변수) 연다.
+  - 다른 객체 기준 되돌리기(`PlanRevertTo` — Prefab 13.8.2절)의 비지 않은 묶음은 B9n4에서는 Unsupported였다. 지금은 아래 B9n5가 재생한다.
+  - **B9n5(비지 않은 묶음 기준으로 되돌리기 — 2026-12-31)**: prefab 인스턴스가 바꾼 StateTree 매개변수를 원형 값으로 되돌리는 데 쓴다. UE Reset to Default는 원본 값을 통째 복사하고, Rocks는 기준 값을 경로 연산으로 재생한다.
+    - **계획**: 기준 묶음의 서술이 0개면 전처럼 `ClearPropertyBag` 하나다. 아니면 `ClearPropertyBag`, `SetPropertyBagDescs`(새 종류 — 기준 서술 목록을 연산이 소유한다), 배치 struct 멤버의 재생을 차례로 둔다. 비우기를 앞에 두는 까닭은 `PathSetPropertyBagDescs`가 같은 id의 옛 값을 옮기기 때문이다. 기준 Record에 없는 자리(struct 멤버 안 Transient)는 옛 값이 아니라 기본값이 된다.
+    - **기준 읽기**: 형식 버전, 서술에서 다시 계산한 배치 ID와 Record schema의 일치, 서술 규칙을 decode 1단계와 같이 본다(어긋나면 CorruptData). 배치는 배치 표 `Acquire`로 연다. 서술 대상 타입이 등록되지 않았거나 생성 스레드 밖에서 배치가 없으면 Unsupported다.
+    - **재생하지 못하는 멤버**: 멤버 재생 규칙은 struct와 같다. 참조·struct 원소 컨테이너와 비지 않은 InstancedStruct를 담은 멤버가 있으면 묶음 전체가 Unsupported이고 아무것도 쓰지 않는다. 단일 Object 멤버(weak)는 참조 resolver로 풀고, `SoftEntityId` struct 멤버는 Prefab 되돌리기가 인스턴스 파생 ID로 바꾼다.
+    - **원자성**: 묶음의 연산은 컨테이너 묶음처럼 한 묶음이다. 그 자리만 상자에 분리해 재생하고 한 번 게시한다. 중간에 실패하면(할당 실패, 값 규칙, struct 검증 hook 거부) 객체는 서술까지 그대로다. 묶음 안의 참조는 모두 weak라 간선 변경은 없다. setter 필드는 전처럼 필드 상자 하나에 재생한 뒤 setter를 한 번 부른다.
+    - **검증 hook이 있는 struct 안의 자리**: 묶음이나 컨테이너만 담은 상자는 바깥 struct의 hook을 볼 수 없어 게시가 거부된다(`InsideValidatedStruct`). 그래서 hook이 있는 가장 바깥 struct의 자리를 상자에 담는다(경로 쓰기 `RunThroughHookBox`와 같은 단위). 컨테이너 묶음도 전에는 이 자리에서 Unsupported였고 함께 고친다. 자리를 정하는 방법은 아래 B9n6이다.
+    - **클래스 기본값 되돌리기**(`PlanRevert`)는 기준이 늘 비어 있으므로 비지 않은 기준을 계속 Unsupported로 둔다. `RevertWouldChange`는 새 종류를 참으로 본다(기준 묶음 비교를 하지 않는다).
+  - **B9n6(검증 hook이 있는 struct 되돌리기 — 2026-12-31)**: 전에는 struct 멤버를 하나씩 객체에 쓰고 쓸 때마다 hook을 불렀다. 기준 값이 올바른데 중간 값이 거부될 수 있었다(low ≤ high인 struct를 {0,0}에서 {5,10}으로 되돌리면 {5,0}에서 거부). 사용자는 그 struct를 되돌리지 못했고, prefab 제자리 갱신은 다시 spawn했다. 경로 쓰기 하나를 상자에서 검증하는 규칙(23절)은 그대로다.
+    - **규칙**: 같은 가장 바깥 hook struct의 이어진 연산은 그 struct 자리의 상자 하나에 재생하고, 상자 값 트리를 한 번 검증해 게시한다. 컨테이너·PropertyBag 묶음이 그 안에 있으면 바깥 상자에 함께 들어간다.
+    - **자리**: 계획이 연산마다 `boxSteps`(상자에 담을 자리까지의 단계 수, 없으면 0)를 적는다. 보통은 가장 바깥 hook struct이고, struct 필드·멤버와 `Optional<struct>`가 그 자리다(비우고 만드는 연산도 같은 상자다). 객체 밖 필드(ExternalFieldStorage XF-D7)와 setter 없는 getter 필드(CN-D25)는 경로 실행기가 최상위 값째로만 분리하고 붙이므로 hook과 상관없이 최상위 필드(1)다. 그래서 객체 밖 필드 안쪽의 컨테이너·PropertyBag 되돌리기도 된다(전에는 Unsupported). PropertyBag 안 멤버의 hook은 묶음 상자가 이미 담으므로 묶음 규칙을 따른다.
+    - **연속 보장**: `PlanRevertTo`와 `PlanRevert`는 struct를 깊이 우선으로 펼치므로 한 계획에서 같은 struct의 연산은 늘 이어진다. Prefab 계획기는 같은 최상위 필드의 단위를 스키마 순서(제자리 갱신)나 필드 ID 사슬 순서(직접 되돌리기)로 이어 붙이고, 두 순서 모두 같은 struct의 단위가 이웃한다. 이어지지 않은 연산은 따로 묶고 따로 검증한다(순서를 바꾸지 않는다).
+    - **통지**: 상자를 게시할 때마다 최상위 필드를 한 번 알린다(struct 멤버 수와 무관). 묶이지 않는 연산은 전처럼 연산마다 알린다.
+    - **실패**: 게시 전에 실패하면(할당 실패, hook 거부, 값 규칙) 그 struct는 그대로다. 같은 계획에서 앞서 게시한 연산과 다른 struct는 게시된 채로 남는다(계획 전체는 원자적이지 않다 — setter 필드만 전체가 원자적이다). `ApplyRevertCounted`의 적용 수에는 실패한 struct의 연산이 들어가지 않는다.
+    - **그대로인 것**: 멤버 하나만 되돌려 최종 값이 hook을 어기면 InvalidArgument다. 기준 값 자체가 hook을 어겨도 InvalidArgument이고 값은 그대로다. prefab 제자리 갱신은 이때 전처럼 되돌린 뒤 다시 spawn한다.
   - **B9n4c(후속 — SR0b4a 다음)**: 배치 TypeId는 서술만으로 정해져 revision을 모른다. Sparks enum·struct·클래스가 `RegisterRevision`된 뒤 같은 서술로 Acquire하면 lease 0으로 남은 옛 배치(멤버 lease가 retired 레코드)를 다시 쓴다. 고칠 점: Acquire가 재사용할 배치의 멤버 lease 중 retired가 있으면 그 배치를 쓰지 않고 배치 struct를 `RegisterRevision`으로 새 revision으로 올린다 — 새 묶음은 새 멤버 모양을 쓰고, 옛 묶음이 살아 있으면 옛 배치로 남으며, lease 0이면 옛 레코드가 바로 회수된다. 시험: Sparks struct revision 뒤 같은 서술 묶음이 새 revision 배치를 쓰고, 옛 묶음은 옛 배치로 남는다.
     - 구현에서 정한 점(SR0b4c):
       - 판정: 배치가 쥔 멤버 값 형식·Map 키 형식 lease(`typeLeases_`·`keyLeases_`) 중 하나라도 `IsCurrent()`가 거짓이면 낡은 배치다. 멤버 struct 안쪽 형식의 revision은 host가 그 struct도 다시 등록하므로(TR-D7) 바로 멤버만 본다.
@@ -1967,6 +1983,10 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | B9n4a | 런타임 소비자(28.6절) | SR0b4a |
 | B9n4c | 타입 revision 뒤 배치 재사용(28.6절 B9n4c) | SR0b4c |
 | B9n4b | 에디터 소비자 — Inspector 요약·컨테이너 명령(28.6절) | SR0b4b |
+| B9n5 | 비지 않은 묶음 기준으로 되돌리기(28.6절 B9n5) | — |
+| B9n6 | 검증 hook이 있는 struct를 상자 하나로 되돌리기(28.6절 B9n6) | B9n5 |
+| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md) — 구현 전) | B9n6 |
+| B9n8 | 강한 참조를 담은 컨테이너·정적 배열 되돌리기(같은 문서 5절 — 구현 전) | B9n7 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.
 
@@ -1979,6 +1999,8 @@ MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린�
 - B9n3a: ObjectSerialization `PropertyBagPath_*`(모든 자리의 멤버 읽기·쓰기·문자열 경로 왕복, 통째·형 바꾸기 거부와 원소 삽입·지우기 규칙, 서술 읽기·바꾸기·건너뛴 id·실패 때 불변, 원소·Map 값 자리의 없는 키·범위 밖 index, 묶음 아님·ReadOnly(서술 바꾸기와 멤버 쓰기)·깊이 합, weak 대상 검사, 모든 자리의 묶음 멤버 hook struct와 묶음 Array 멤버 원소의 hook, 생성 스레드 밖 새 배치 WrongThread), `ValidateHookPath_HookBehindStorageBoundary`(값 Array 원소·Map 값·InstancedStruct 내용 뒤의 hook).
 - B9n3b: ReflectionText `TextPropertyBag_*`(명령행 서술·값, 결정적 id, 거부 진단, JSON 왕복), 값 순회의 Text·Soft.
 - B9n4: weak 교체·remap이 묶음 weak 값을 바꿈, 차이 단위, bundle 태그, Inspector 읽기 전용 표시.
+- B9n5: ObjectSerialization `ClassDefaultsRevert_PropertyBagBaseline`(서술·수·문자열·배열·struct·weak 멤버를 기준과 같게, 옛 서술은 남지 않음, struct 멤버 자리의 묶음, 계획 연산 순서), `ClassDefaultsRevert_PropertyBagBaselineIsAtomic`(할당 실패마다와 멤버 struct hook 거부에서 서술·값 불변), `ClassDefaultsRevert_PropertyBagBaselineRejections`(struct 원소 배열 Unsupported, 잘린 payload CorruptData, 클래스 기본값 경로), `ClassDefaultsRevert_ContainerInsideValidatedStruct`(hook struct 안 배열의 되돌리기와 거부). PrefabEditor `PrefabOverride_PropertyBagRoundTrip`(수집 → 적용 → 되돌리기 → 빈 수집), `PrefabInPlace_PropertyBag`(원형 묶음이 바뀌면 다시 spawn하지 않고 제자리에서 갱신).
+- B9n6: ObjectSerialization `ClassDefaultsRevert_ValidatedStruct`({0,0} → {5,10}과 {5,10} → {20,30} 같은 양방향, 중첩 hook struct, `Optional<struct>`, 계획의 `boxSteps`, 멤버 하나만 되돌리면 전처럼 거부), `ClassDefaultsRevert_ValidatedStructIsAtomic`(기준이 hook을 어기면 거부와 값 불변, 할당 실패마다 불변, 앞서 게시한 다른 struct는 남음), `ExternalFieldRevert_NestedValidatedStruct`(객체 밖 필드의 hook struct 멤버는 최상위 값째 한 번에 넣음). PrefabEditor `PrefabInPlace_ValidatedStruct`(다시 spawn하지 않고 통지 한 번), `PrefabOverride_RevertValidatedStruct`(사용자가 struct를 통째로 되돌리기, 멤버 하나는 전처럼 거부). 시험 타입은 ReflectionTestFixtures `ValidSpan`, WorldTestFixtures `PrefabRange`·`PrefabRangeComponent`다.
 
 ### 28.9 UE 대조
 

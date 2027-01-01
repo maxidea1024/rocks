@@ -25,7 +25,7 @@ class CookProcessorTable;
 // 쿠킹 진단이다. 같은 코드가 경고·오류로 쓰이므로(NeverCookReferenced·MissingDependency·
 // InvalidPath) 수준을 따로 둔다.
 struct CookDiagnostic {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     bool warning = false;
     // 대상 에셋(참조자)과 원인 에셋(의존)이다. 모르면 null이다.
     AssetId asset{};
@@ -36,6 +36,9 @@ struct CookDiagnostic {
     uint32 setting = 0;
     // 원인 오류다(콘텐츠 해시의 파일 오류 등 — 없으면 None, A4c).
     ErrorCode error = ErrorCode::None;
+    // 원인을 이미 Error 로그로 남겼다(AssetDiagnostic::reported와 같다 — AssetSystem 22.11절). 순서
+    // 비교에는 넣지 않는다.
+    bool reported = false;
 };
 
 // 진단 순서다((asset, code, related, setting, 오류 먼저, 원인 오류) — 보고서·시험이 결정적으로

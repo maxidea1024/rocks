@@ -343,11 +343,11 @@ Sandbox --engine --window --showcase sky-carrier [--showcase-tour [--showcase-to
 
 | 탭 | 옵션 |
 | --- | --- |
-| Display | 품질 묶음(Low–Ultra), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
+| Display | 품질 묶음(Low–Ultra), 그리는 방식(Real-Time, Path Tracing), 창 모드(Fullscreen, Borderless, Windowed), 모니터(둘 이상 연결된 때만 보인다), 해상도, HDR 출력, 밝기 |
 | FPS | 수직 동기화, 트리플 버퍼(시작은 켬), 미리 보내는 프레임 수(2, 3, 시작은 2), 프레임 상한, 프레임 생성(Off, AMD FSR, 시작은 Off — Renderer 57.7절). 화질이 아니므로 품질 묶음에 들지 않고, 바꿔도 묶음이 Custom이 되지 않는다 |
 | Scaling | 업스케일러(Off, Rocks TSR, Rocks TAA, FSR, DLSS, XeSS), 품질 모드, 렌더 배율, FSR 선명도, DLSS 모델(Auto, DLSS 4의 K, DLSS 4.5의 M·L), 안티에일리어싱(Off, FXAA, SMAA, TAA, TSR, DLAA, FSR Native AA, XeSS Native AA), SMAA 품질, TSR 품질 |
 | Lighting | 간접광(Off, SVOTI 세 방식, Radia, Ray Traced), SVOTI의 voxel 크기·도달 거리·반사 횟수, Radia 품질, 반사(Off, 화면 공간 네 단계, Radia 세 단계, Ray Traced), AO 세기, 그림자 필터, 그림자 해상도, cascade 수, 그림자 거리, 접촉 그림자 |
-| Ray Tracing | 간접광·반사(Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명 |
+| Ray Tracing | 그리는 방식·간접광·반사(Display와 Lighting의 줄을 그대로 다시 보인다), 광선 추적 그림자와 그 광선 수·노이즈 제거, 추적하는 반사의 세밀함·튕김 수, Ray Traced 간접광의 세밀함·튕김 수·노이즈 제거, Radia의 광선(거리장, 하드웨어)과 맞은 자리의 조명, 경로 추적의 표본 수·튕김 수·밝은 점 제거·적응 표본 |
 | Sky | 구름 켬·끔, 구름 표본 수, 구름 해상도, 구름 그림자, 볼륨 안개, 광선 축, 반투명 조명 볼륨 |
 | Effects | bloom, 렌즈 플레어, 모션 블러, 피사계 심도, 필름 그레인, 색수차, 비네트, 자동 노출 |
 | Detail | 텍스처 품질(Low, Medium, High), 텍스처 메모리(400·600·1000·3000 MB), 비등방 필터, 그리기 거리, Polyte 켬·끔, Polyte의 삼각형 크기, 가림 제거, 표면 아래 산란, 거친 굴절 |
@@ -381,19 +381,30 @@ TSR(`render.anti_aliasing.method=4`)은 엔진의 기본 안티에일리어싱�
 
 Radia는 메시 거리장을 쿠킹한 프로젝트에서만 돈다. 그래서 데모의 `TargetProfiles/Windows.json5`가 `meshDistanceFields.generate`를 켠다. 같은 파일의 `shaderSettings.rayHitMaterials`는 광선이 맞은 자리의 머티리얼 셰이더를 함께 굽는다. 광선 추적 간접광·반사와 경로 추적이 쓴다(RayScene 8.3.4절). 품질은 `quality.global_illumination`(1–4)과 `quality.reflections`(2–4) 묶음이다. Radia 반사는 간접광이 Radia일 때만 쓸 수 있으므로, 간접광을 다른 방식으로 바꾸면 렌더러가 화면 공간 반사를 그린다. 옵션은 고른 값을 지우지 않고 실제로 그리는 단계를 보인다(라이팅 룸은 Radia 반사로 시작하지만 간접광을 끄면 Screen High로 보인다). 간접광을 Radia로 되돌리면 창을 닫았거나 다시 시작한 뒤에도 고른 Radia 반사로 돌아온다. 간접광 없이 시작하는 항모 데모에서 시작 인자로 Radia 반사만 고르면 화면 공간 반사로 돈다.
 
-Ray Traced는 간접광(`post.gi=3`)과 반사(`post.reflections=3`)에서 따로 고른다. Radia 반사와 달리 반사만 골라도 된다. 하드웨어 광선 추적이 없는 장치나 맞은 자리의 머티리얼 셰이더 없이 쿠킹한 콘텐츠에서는 창이 이 값들을 막고 이유를 보인다(`ScreenFeature::RayTracing`·`RayHitMaterials`). 막지 않으면 광선 추적은 말없이 Radia로 바뀐다. RTX 장치에서 확인하기 전이라 이름에 Experimental을 붙인다.
+간접광의 Ray Traced는 Radia의 화면 probe가 하드웨어 광선을 쏘고(`render.radia.hardware_ray_tracing=true`) 맞은 자리에서 머티리얼을 비추는(`.lighting_mode=1`) 조합이다. UE 5.8이 하드웨어 광선 추적을 켰을 때의 기본 방식(`r.Lumen.FinalGatherMethod` 1, 화면 probe)과 같은 구조다. Radia를 고르면 `lighting_mode`를 0으로 되돌린다. 표에서 Ray Traced가 Radia보다 앞이어야 창이 지금 값을 바르게 찾는다.
 
-경로 추적(`RenderMode::PathTracing`)은 아직 옵션에 없다. 2026-12-29에 장면 PA를 lavapipe에서 돌리니 속이 찬 유리 상자가 검게 나오고, 유리 안의 카메라와 유리의 그림자도 기준과 다르다(물은 맞는다. 원인은 시험 에셋이 옛 조명 방식으로 임포트된 것이다). 기준 그림이 틀리면 견줄 수 없으므로 그 실패가 없어진 뒤에 넣는다. 데모가 그 값을 view에 전하는 길(`debug.path_tracing`)과 쿠킹한 셰이더는 그대로 둔다. 넣을 때는 카메라가 멈춰 있는 동안 표본을 쌓는 느린 그림이라는 것을 알리고, 저장하지 않는다.
+전에는 픽셀마다 광선을 쏘는 방식(`post.gi=3`, RayScene 9.3절, UE의 `FinalGatherMethod` 2)이었다. 배 밑면과 조명 방에 얼룩이 남아 옵션에서 뺐다(2027-01-01). 엔진의 기능과 CVar는 그대로 있다. 30b를 3070 Ti, 2560×1440, High, DLSS Quality로 잰 값이다. 잡음은 배 밑면을 난수만 바꿔 두 번 찍어 구했다(화면 밝기 0–255).
 
-Ray Tracing 탭은 광선에 관한 것을 한자리에 모은다. 줄 하나를 두 탭에 보일 수 있다(`SkyCarrierGraphicsOption::alsoIn`): 같은 줄이라 어느 탭에서 바꿔도 하나의 값이고 저장도 한 번이다. 튕김 수의 Default는 장면(후처리 볼륨, 광원)이 정한 값이다.
+| 간접광 | 배 밑면의 잡음 | GPU 시간, 배 밑면 | GPU 시간, 조명 방 |
+| --- | --- | --- | --- |
+| Off | | 10.4 ms | 8.9 ms |
+| Radia(하드웨어 광선, surface cache) | 0.10 | 18.0 ms | 13.3 ms |
+| Ray Traced(지금) | 0.10 | 30.7 ms | 19.6 ms |
+| Ray Traced(전의 방식) | 1.07 | 17.3 ms | 12.9 ms |
+
+반사의 Ray Traced(`post.reflections=3`)는 간접광과 상관없이 고를 수 있다. 하드웨어 광선 추적이 없는 장치나 맞은 자리의 머티리얼 셰이더 없이 쿠킹한 콘텐츠에서는 창이 이 값들을 막고 이유를 보인다(`ScreenFeature::RayTracing`·`RayHitMaterials`). 반사는 움직이는 화면으로 다시 확인하기 전이라 이름에 Experimental을 둔다.
+
+경로 추적(`debug.path_tracing=1`, view의 `RenderMode::PathTracing`)은 UE의 Path Tracer와 같은 기준 그림이다. 픽셀마다 경로를 쏘아 표본을 쌓으므로 카메라가 멈춰 있어야 깨끗해지고, 투어처럼 움직이는 동안은 프레임마다 쌓은 것을 버려 점무늬가 보인다. 잡음 제거는 플러그인이 맡는 자리만 있다(RayScene 11.5절). 화질 설정이 아니므로 저장하지 않는다: 다음 실행은 늘 Real-Time으로 시작한다. 경로 추적기 없이 쿠킹한 콘텐츠에서는 창이 이유를 보이고 막는다(`ScreenFeature::PathTracing`). 2026-12-29에 유리가 틀려 옵션에서 뺐다가, 원인이 옛 조명 방식으로 임포트된 시험 에셋으로 밝혀져 되살렸다(RayScene 10.16절). 하드웨어에서 확인하기 전이라 이름에 Experimental을 둔다.
+
+Ray Tracing 탭은 광선에 관한 것을 한자리에 모은다. 줄 하나를 두 탭에 보일 수 있다(`SkyCarrierGraphicsOption::alsoIn`): 같은 줄이라 어느 탭에서 바꿔도 하나의 값이고 저장도 한 번이다. 경로 추적의 줄은 경로 추적일 때만, 나머지 세부는 실시간일 때만 보인다. 표본 수와 튕김 수의 Default는 장면(후처리 볼륨, 광원)이 정한 값이다.
 
 | 줄 | 설정 | 막는 조건 |
 | --- | --- | --- |
 | Ray Traced Shadows | `render.ray_shadows.enabled`. 프로젝트 설정을 따르는 광원의 그림자 맵을 광선으로 바꾼다 | 광선 추적 장치 |
 | Shadow Rays, Shadow Noise Filter | `render.ray_shadows.samples`, `.denoiser.enabled` | |
 | Reflection Detail, Reflection Bounces | `render.radia.reflection.downsample`, `.max_bounces`. Ray Traced 반사도 Radia 반사의 추적을 쓴다 | |
-| Ray Traced Detail, Bounces, Noise Filter | `render.ray_traced_gi.downsample`, `.max_bounces`, `.filter` | |
 | Radia Rays, Radia Hit Lighting | `render.radia.hardware_ray_tracing`, `.lighting_mode`. 장치가 광선 추적을 받지 않으면 렌더러가 거리장을 추적한다 | 광선 추적 장치, 맞은 자리의 머티리얼 셰이더 |
+| Path Samples, Path Bounces, Bright Dot Filter, Adaptive Sampling | `render.path_tracing.samples_per_pixel`, `.max_bounces`, `.max_path_intensity`, `.adaptive_sampling` | |
 
 화면 공간 반사의 단계는 `render.ssr.quality`(1–4)가 정한다. 렌더러는 이 값과 후처리 볼륨의 `screenSpaceReflectionQuality` 가운데 낮은 쪽을 쓰므로, 두 데모의 후처리가 볼륨 값을 100으로 둔다. 볼륨의 기본값 50에서는 High와 Ultra가 Medium으로 돈다. Medium은 광선 1개를 16단계로 쫓는다. High는 광선 4개, Ultra는 12개다. 거칠기가 0.1보다 작은 거울 같은 면에서는 둘 다 광선 1개를 24단계로 쫓는다. 라이팅 룸에서 잰 반사 패스의 GPU 시간은 Low 0.6 ms, Medium 0.6 ms, High 3.5 ms, Ultra 10–14 ms다(GTX 1060 3GB, 1920×1080, Debug, 2026-12-28. 시간 필터 0.5 ms는 따로다). 그래서 두 데모는 단계와 상관없이 반사 전용 시간 필터를 켠다(`render.ssr.temporal=1`). 렌더러의 노이즈 주기 32프레임(Renderer 34.2절)과 함께 바닥의 점무늬를 지운다. AO 세기는 Radia일 때 Radia의 AO에 적용한다(100 %와 140 %가 같다. Radia의 상한이 1이다).
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssetImportOpenWriteGate.h"
 #include "AssetImportOptionsValue.h"
 #include "AssetImportServiceContext.h"
 
@@ -32,18 +33,68 @@ struct AssetService::ImportRun {
         TypeId type{};
         ObjectHandle asset{};
         bool created = false;
+        // 저장할 것에서 빠져 있던 새 패키지다(EditorPackageSet::WithdrawUnsaved).
+        bool withdrawn = false;
     };
 
     ImportRun(Allocator& allocator, const ProjectLayout& layout) noexcept
         : roots(allocator, layout), ordered(allocator), numbers(allocator), resolved(allocator),
           inspection(allocator), recorded(allocator), existing(allocator), read(allocator),
           contextSources(allocator), options(allocator), optionsRecord(allocator),
-          pending(allocator), keptSources(allocator), recordSources(allocator),
-          recordOutputs(allocator), recordTags(allocator), ownedRecord(allocator) {
+          pending(allocator), lostOutputs(allocator), lostReferences(allocator),
+          keptSources(allocator), recordSources(allocator), recordOutputs(allocator),
+          recordTags(allocator), ownedRecord(allocator) {
     }
 
     ImportRun(const ImportRun&) = delete;
     ImportRun& operator=(const ImportRun&) = delete;
+
+    // holder가 잃은 출력(lostOutputs)을 가리키는 참조가 끊긴 것은 쓰기를 막지 않게 한다. holder는
+    // 이미 있는 출력이다. 오류: 할당 실패다.
+    Result<void> AllowLostReferences(AssetId holder) noexcept {
+        for (const EditorApprovedDrop& reference : lostReferences) {
+            if (reference.package == holder) {
+                return Result<void>::Success();
+            }
+        }
+
+        for (const AssetId target : lostOutputs) {
+            if (auto added = lostReferences.TryPushBack({holder, target}); !added) {
+                return added;
+            }
+        }
+
+        if (gate != nullptr) {
+            gate->ApproveDrops(lostReferences.View());
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 이번에 임포터가 다시 만들지 않은 잃은 출력을 가리키던 참조를 out에 더한다. 그 칸은 null로
+    // 저장하는 것이 맞다. 다시 만들었는데도 끊긴 칸은 임포터가 쓰지 않는 칸이라 넣지 않는다.
+    // StageImport 뒤에 부른다. 오류: 할당 실패다.
+    Result<void> CollectGoneReferences(Array<EditorApprovedDrop>& out) const noexcept {
+        for (const EditorApprovedDrop& reference : lostReferences) {
+            bool isMadeAgain = false;
+            for (const ImportOutput& output : recorded.outputs) {
+                for (const asset_database_detail::MadeOutput& made : context->Outputs()) {
+                    isMadeAgain = isMadeAgain || (output.asset == reference.target && made.used &&
+                                                  made.key.View() == output.outputKey.View());
+                }
+            }
+
+            if (isMadeAgain) {
+                continue;
+            }
+
+            if (auto added = out.TryPushBack(reference); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
 
     // 입력(호출자 소유).
     const AssetImportGroupMember* member = nullptr;
@@ -75,6 +126,12 @@ struct AssetService::ImportRun {
     Array<uint8> optionsRecord;
     // 이번 구성원의 경고(절대 경로·임포터 경고·고아 출력 — 성공할 때만 넘긴다).
     Array<EditorWarning> pending;
+    // 재임포트의 기록 출력 가운데 파일을 잃은 것이다(열려 있지도 색인에 있지도 않다).
+    Array<AssetId> lostOutputs;
+    // 이미 있는 출력과 잃은 출력의 짝이다. 이 참조가 끊긴 것은 임포터를 부르기 전에 막지 않는다.
+    // 임포트가 출력을 다시 만들고 참조를 다시 쓰기 때문이다(Docs/Design/AssetSystem 7.1절 18).
+    // 임포트한 뒤에도 끊겨 있으면 아무 파일도 저장하지 않는다.
+    Array<EditorApprovedDrop> lostReferences;
     UniquePtr<asset_database_detail::ImportContext> context;
     // 열린 채 재임포트의 쓰기 문이다(RunImportGroup이 소유한다 — 없으면 보통 임포트).
     asset_database_detail::OpenWriteGate* gate = nullptr;

@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
+#include <MaterialCompiler/MaterialFontFacts.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialSparseVolumeTextureFacts.h>
 #include <MaterialCompiler/MaterialVirtualTextureFacts.h>
@@ -29,6 +30,7 @@
 //   input.textures = sources.Textures();
 //   input.sparseVolumeTextures = sources.SparseVolumeTextures();
 //   input.virtualTextures = sources.VirtualTextures();
+//   input.fonts = sources.Fonts();
 //   input.collections = sources.Collections();
 //
 // 수명: 번역이 끝날 때까지 산다. 스레드: Registry 소유 스레드 전용이다.
@@ -72,12 +74,18 @@ public:
         return virtualTextures_.View();
     }
 
+    // 글꼴 사실이다(참조한 글꼴마다 하나, AssetId 순 — 6.15절 2항). 고른 페이지는 Texture 참조로도
+    // 모은다.
+    Span<const material::MaterialFontFacts> Fonts() const noexcept {
+        return fonts_.View();
+    }
+
     // 파라미터 컬렉션 layout이다(AssetId 순).
     Span<const material::MaterialCollectionLayout> Collections() const noexcept {
         return collections_.View();
     }
 
-    // 모은 참조다((역할, AssetId) 순 — 중복 없음).
+    // 모은 참조다((역할, AssetId, 글꼴 페이지) 순 — 중복 없음).
     Span<const MaterialCookReference> References() const noexcept {
         return references_.View();
     }
@@ -102,6 +110,12 @@ public:
     // asset 가상 텍스처의 사실이다(없으면 nullptr).
     const material::MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
 
+    // asset 글꼴의 사실이다(없으면 nullptr).
+    const material::MaterialFontFacts* FindFont(Guid asset) const noexcept;
+
+    // asset을 PhysicalMaterial 역할로 모았고 그 클래스의 객체를 찾았는가다.
+    bool HasPhysicalMaterial(Guid asset) const noexcept override;
+
     // asset 컬렉션의 layout이다(없으면 nullptr).
     const material::MaterialCollectionLayout* FindCollection(Guid asset) const noexcept;
 
@@ -111,6 +125,7 @@ private:
     struct OwnedAtlas;
     struct OwnedCollection;
     struct OwnedAggregate;
+    struct OwnedFont;
 
     Result<void> Visit(const MaterialCookGatherContext& context, MaterialCookReference& reference,
                        Array<MaterialCookReference>& pending) noexcept;
@@ -134,6 +149,10 @@ private:
                                         ObjectHandle object) noexcept;
     Result<void> AddVirtualTexture(const MaterialCookGatherContext& context, Guid asset,
                                    ObjectHandle object) noexcept;
+    // 글꼴의 사실을 모으고 reference의 페이지가 있으면 그 텍스처를 pending에 넣는다(6.15절 2항).
+    Result<void> AddFont(const MaterialCookGatherContext& context,
+                         const MaterialCookReference& reference,
+                         Array<MaterialCookReference>& pending) noexcept;
     Result<void> AddCollection(const MaterialCookGatherContext& context, Guid asset,
                                ObjectHandle object, MaterialCookReference& reference) noexcept;
     // object의 패키지를 BaseAssets에 더한다(패키지가 없거나 이미 있으면 그대로다).
@@ -149,9 +168,11 @@ private:
     Array<UniquePtr<OwnedAtlas>> atlases_;
     Array<UniquePtr<OwnedCollection>> ownedCollections_;
     Array<UniquePtr<OwnedAggregate>> aggregates_;
+    Array<UniquePtr<OwnedFont>> ownedFonts_;
     Array<material::MaterialTextureFacts> textures_;
     Array<material::MaterialSparseVolumeTextureFacts> sparseVolumeTextures_;
     Array<material::MaterialVirtualTextureFacts> virtualTextures_;
+    Array<material::MaterialFontFacts> fonts_;
     Array<material::MaterialCollectionLayout> collections_;
     Array<MaterialCookReference> references_;
     Array<AssetId> bases_;

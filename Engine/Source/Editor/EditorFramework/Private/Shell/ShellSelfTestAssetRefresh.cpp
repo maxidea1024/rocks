@@ -312,12 +312,11 @@ bool RunAssetRefreshSelfTest(Allocator& allocator, ui::UiWindowSet& windows, She
         return false;
     }
 
-    // 편집기 모듈의 검사가 메시가 처음 보일 때까지 기다린다. 그 검사의 캡처 파일은 엔진 큐브 검사의
-    // 것이라 덮어쓰지 않는다.
+    // 메시가 처음 보일 때까지만 기다린다. 창의 내용은 메시 미리보기 검사가 본다.
     const PanelSelfCheckContext context{
-        .capture = PanelSelfCheckCapture::CreateLambda([](StringView) noexcept { return true; }),
         .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
-            [&windows]() noexcept { return DrawShellFrames(windows); })};
+            [&windows]() noexcept { return DrawShellFrames(windows); }),
+        .waitsOnly = true};
     ShellImage initial(allocator);
     if (expect(extensions.RunAssetEditorSelfCheck(type, *content, context) &&
                    CaptureSettled(allocator, windows, *window, scenes, initial),

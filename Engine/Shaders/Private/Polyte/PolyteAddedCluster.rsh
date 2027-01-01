@@ -31,7 +31,12 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index, uint capacity) {
     added.hardware = index >= software;
     const uint place = index < software ? begins.x + index : capacity - 1u - (begins.y + (index - software));
     added.visible = added.used ? place : 0u;
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
+    PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
+    // 소프트웨어 cluster가 없는 프레임에는 목록의 0번을 아무도 쓰지 않는다. 그 값을 주소로 쓰면 버퍼 밖을 읽는다.
+    if (!added.used) {
+        draw = (PolyteDrawCluster)0;
+    }
+
     added.row = draw.row;
     added.flags = draw.flags;
     added.view = draw.view;

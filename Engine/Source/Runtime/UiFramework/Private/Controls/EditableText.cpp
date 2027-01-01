@@ -11,6 +11,7 @@
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TypedText.h>
 #include <UiFramework/Text/WordAt.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -562,6 +563,16 @@ float EditableText::CaretWidth() const noexcept {
     return CaretWidthFor(line);
 }
 
+float EditableText::TextTop() const noexcept {
+    if (multiline_ || !label_) {
+        return padding_.y;
+    }
+
+    const float line = label_->LineHeight() > 0 ? label_->LineHeight() : font_.size;
+    const float spare = GetGeometry().size.y - padding_.y - padding_.w - line;
+    return padding_.y + math::Max(0.0f, spare * 0.5f);
+}
+
 void EditableText::RequestCaretInView() noexcept {
     followCaret_ = true;
     InvalidateArrangement();
@@ -578,7 +589,7 @@ float EditableText::MeasureContentHeight(float width) noexcept {
     }
 
     // Arrange와 같은 글자 폭으로 줄을 나눈다.
-    (void)label_->MeasureForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
+    (void)label_->ArrangeForWidth(math::Max(1.0f, width - padding_.x - padding_.z));
     return label_->Layout().DesiredSize().y;
 }
 
@@ -629,7 +640,7 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         auto placed = label_->CopyParagraphTo(*hint_);
         if (placed) {
             placed = hint_->ArrangeIfNeeded(
-                GetGeometry().MakeChild(area, {1, 0, 0, 1, padding_.x, padding_.y}, {}, {}));
+                GetGeometry().MakeChild(area, {1, 0, 0, 1, padding_.x, TextTop()}, {}, {}));
         }
 
         if (!placed) {
@@ -676,7 +687,7 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
         ClampScroll();
     }
 
-    const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, padding_.y - scroll_.y};
+    const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, TextTop() - scroll_.y};
     auto arranged = label_->ArrangeIfNeeded(GetGeometry().MakeChild(area, offset, {}, {}));
     if (arranged) {
         arranged = contextMenu_.Arrange(*this);
@@ -1108,8 +1119,8 @@ bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& windo
     // 글꼴을 기다리는 동안 조합 창은 글자 영역의 왼쪽 위에 둔다.
     if (IsTextPending()) {
         const auto& render = GetGeometry().render;
-        const Vec2 a = render.Apply({padding_.x, padding_.y});
-        const Vec2 b = render.Apply({padding_.x, padding_.y + font_.size});
+        const Vec2 a = render.Apply({padding_.x, TextTop()});
+        const Vec2 b = render.Apply({padding_.x, TextTop() + font_.size});
         window = {{math::Min(a.x, b.x), math::Min(a.y, b.y)},
                   {math::Max(a.x, b.x), math::Max(a.y, b.y)}};
         return true;
@@ -1317,7 +1328,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
             const auto at = label_->CaretPosition(caret_, false);
             const Vec2 point = at ? at.Value() : Vec2{};
             (void)OpenContextMenu({padding_.x - scroll_.x + point.x,
-                                   padding_.y - scroll_.y + point.y + label_->LineHeight()},
+                                   TextTop() - scroll_.y + point.y + label_->LineHeight()},
                                   FocusCause::Navigation);
         }
 
@@ -1756,7 +1767,8 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
 
             // 조합 점선이다(공용 1 px 점선 — 27.7절과 같은 무늬). 무늬 위상은 줄 왼쪽 끝 기준이라
             // 클러스터 경계에서 끊기지 않는다.
-            const float thickness = CompositionUnderlineThickness;
+            const float thickness =
+                WholePixels(label_->GetGeometry(), CompositionUnderlineThickness);
             const float y = line.y + label_->LineHeight() - thickness;
             auto added = PaintDottedLine(list, label_->GetGeometry(), visual.x,
                                          visual.x + visual.advance, y, thickness, 0, color, layer);

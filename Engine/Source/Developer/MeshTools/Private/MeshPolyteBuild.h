@@ -18,6 +18,9 @@ class WorkerScheduler;
 // 만든다(Docs/Design/Polyte 2–3장, 스킨 메시는 8장).
 namespace rocks::mesh_cook {
 
+// 대체 메시와 펼친 메시의 삼각형 상한이다. 붙임이 수천 개면 다 편 원본은 수천만 개다.
+inline constexpr uint32 MeshAssemblyMaxTriangles = 2'000'000;
+
 // 계층을 만들지 못한 까닭이다. 이때 메시는 보통 메시로 그린다.
 enum class PolyteCookIssue : uint8 {
     None,
@@ -64,8 +67,10 @@ struct MeshPolyteBuild {
     bool keptSmallParts = false;
     // 삼각형의 상한 때문에 설정보다 더 줄인 대체 메시의 삼각형 수다. 상한에 걸리지 않았으면 0이다.
     uint32 limitedFallbackTriangles = 0;
+    // 줄인 대체 메시에 삼각형이 하나도 남지 않아 원본을 LOD 0으로 쓴다. 쿠킹이 경고한다.
+    bool lostFallback = false;
     // 참이면 fallback이 LOD 0을 대신한다. 거짓이면 스킨 메시이거나, 설정이 줄이지 않고 밀지도 않은
-    // 메시다.
+    // 메시이거나, lostFallback이다.
     bool hasFallback = false;
     // fallback이 원본의 표면에서 벗어난 크기(cm)다. 줄이지 않았으면 0이다.
     float fallbackError = 0.0f;
@@ -110,10 +115,17 @@ Result<MeshDisplacementResult> DisplaceStaticMesh(const StaticMeshBuildResult& m
 // heightMaps는 머티리얼 슬롯 번호마다의 높이 그림이다. 하나라도 쓰이면 계층을 만들기 전에 메시를
 // 나누고 민다. 이때 settings.trimRelativeError가 0보다 크고 displacementUvChannel이 메시에 있어야
 // 한다(아니면 InvalidArgument).
+//
+// finest가 있고 메시를 밀었으면, 자른 계층의 잎을 펼친 메시를 둔다: Polyte가 가장 가까이에서 그리는
+// 모양이다. 잎이 finestTriangles를 넘으면 그 수에서 멈춘 절단면이다. 절단면은 voxel cluster를 모두
+// 삼각형까지 펼쳐 상한을 지키지 못하므로, voxel을 켠 메시는 이때 voxel을 끈 계층에서 얻는다. 상자는
+// 그 정점의 것이다. 밀지 않았거나 계층을 만들지 못했으면 그대로다.
 ROCKS_MESHTOOLS_API Result<void>
 BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh, const VirtualGeometrySettings& settings,
                       WorkerScheduler* scheduler, Allocator* scratch, MeshPolyteBuild& out,
-                      Span<const PolyteHeightMap* const> heightMaps = {}) noexcept;
+                      Span<const PolyteHeightMap* const> heightMaps = {},
+                      StaticMeshBuildResult* finest = nullptr,
+                      uint32 finestTriangles = MeshAssemblyMaxTriangles) noexcept;
 
 // 스킨 메시의 계층을 만든다. 본 번호는 mesh.boneMap 안의 자리로 남고 가중치는 설정의 정밀도로
 // 적는다. 대체 메시는 없고 대체 메시 설정은 보지 않는다. morph target도 보지 않으므로 있는 메시는

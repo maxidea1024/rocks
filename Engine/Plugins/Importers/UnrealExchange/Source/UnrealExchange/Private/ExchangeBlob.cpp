@@ -1,5 +1,6 @@
 #include "ExchangeInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/FileError.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/NameField.h>

@@ -15,7 +15,7 @@ constexpr double FrameOrthoZoomFactor = 15.0;
 
 bool FillEditorViewportView(const EditorViewportCamera& camera,
                             const EditorViewportViewInput& input, render::ViewDesc& view) noexcept {
-    if (input.size.x <= 0 || input.size.y <= 0 || input.target.IsNull()) {
+    if (input.target.IsNull() || !FillEditorViewportCamera(camera, input.size, view)) {
         return false;
     }
 
@@ -27,6 +27,19 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
     // 고정 노출은 편집 view만이다(UE FEditorViewportClient가 자기 ViewFamily에만 싣는다).
     view.fixedExposure = input.editorView && input.exposure.fixed;
     view.fixedExposureEv100 = input.exposure.ev100;
+    view.outputTarget = render::RenderTextureRef{input.target.slot};
+    view.outputTargetSize = input.size;
+    view.frameIndex = input.frameIndex;
+    view.cut = input.cut;
+    return true;
+}
+
+bool FillEditorViewportCamera(const EditorViewportCamera& camera, IntVec2 size,
+                              render::ViewDesc& view) noexcept {
+    if (size.x <= 0 || size.y <= 0) {
+        return false;
+    }
+
     view.cameraRotation = camera.ViewRotation();
     if (camera.IsPerspective()) {
         view.projection = render::ViewProjection::Perspective;
@@ -38,17 +51,13 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
         view.projection = render::ViewProjection::Orthographic;
         view.cameraLocation = camera.ortho.location -
                               view.cameraRotation.Vector() * EditorViewportOrthoDepthHalfRange;
-        view.orthoWidth = camera.OrthoUnitsPerPixel() * static_cast<double>(input.size.x);
+        view.orthoWidth = camera.OrthoUnitsPerPixel() * static_cast<double>(size.x);
         view.orthoNearPlane = 0.0;
         view.orthoFarPlane = EditorViewportOrthoDepthHalfRange * 2.0;
     }
 
-    view.renderSize = input.size;
-    view.bufferSize = input.size;
-    view.outputTarget = render::RenderTextureRef{input.target.slot};
-    view.outputTargetSize = input.size;
-    view.frameIndex = input.frameIndex;
-    view.cut = input.cut;
+    view.renderSize = size;
+    view.bufferSize = size;
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Hash/TypeHash.h>
 
@@ -28,6 +29,7 @@ Result<void> AssetService::CommitOpenReimport(ImportRun& run, Span<const AssetId
     const auto fail = [&](ErrorCode error, AssetId asset) noexcept {
         result.propagated.Clear();
         result.states.Clear();
+        result.newOutputs.Clear();
         return FailImport<void>(failure, AssetDiagnosticCode::None, error, asset);
     };
 
@@ -108,6 +110,10 @@ Result<void> AssetService::CommitOpenReimport(ImportRun& run, Span<const AssetId
     }
 
     if (step) {
+        step = result.newOutputs.TryReserve(outputs.Size());
+    }
+
+    if (step) {
         step = result.propagated.TryAppend(propagated);
     }
 
@@ -160,6 +166,15 @@ Result<void> AssetService::CommitOpenReimport(ImportRun& run, Span<const AssetId
         }
 
         (void)applied.TryPushBack(rocks::Move(one));
+        bool isNew = made.created;
+        for (const ImportRun::Existing& existing : run.existing) {
+            isNew = isNew || (existing.withdrawn && existing.id == made.id);
+        }
+
+        if (isNew) {
+            (void)result.newOutputs.TryPushBack(made.id);
+        }
+
         if (!made.created) {
             (void)result.states.TryPushBack(rocks::Move(change));
         }
@@ -168,7 +183,12 @@ Result<void> AssetService::CommitOpenReimport(ImportRun& run, Span<const AssetId
     // 여기부터 실패하지 않는다(모두 열려 있다).
     for (Applied& one : applied) {
         (void)set_.SetImportState(one.id, rocks::Move(one.state));
-        (void)set_.MarkDirty(one.id);
+        // 빠져 있던 출력은 다시 쓰였으므로 보통의 새 패키지다.
+        if (set_.Find(one.id)->withdrawn) {
+            (void)set_.RestoreUnsaved(one.id);
+        } else {
+            (void)set_.MarkDirty(one.id);
+        }
     }
 
     for (AssetId id : edited) {
@@ -203,8 +223,12 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
         return Result<void>::Failure(opened.Error());
     }
 
+    if (auto allowed = run.AllowLostReferences(id); !allowed) {
+        return FailImport<void>(failure, AssetDiagnosticCode::None, allowed.Error(), id);
+    }
+
     // 이미 있는 출력은 임포터를 부르기 전에 모두 본다(하나라도 저장할 수 없으면 쓰지 않는다).
-    if (auto writable = set_.CheckWritable(id, failure); !writable) {
+    if (auto writable = set_.CheckWritable(id, failure, run.lostReferences.View()); !writable) {
         return writable;
     }
 
@@ -236,6 +260,7 @@ Result<void> AssetService::AddOpenOutput(ImportRun& run, StringView key, AssetId
     existing.id = id;
     existing.type = lease.Value().Id();
     existing.asset = asset;
+    existing.withdrawn = info.withdrawn;
     Result<void> step = existing.key.TryAssign(key);
     if (step && info.unsaved) {
         step = existing.path.TryAssign(info.logicalPath.View());

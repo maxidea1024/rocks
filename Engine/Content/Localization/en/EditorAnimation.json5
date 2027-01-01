@@ -358,7 +358,7 @@
       "source": "The animation clip is missing."
     },
     "AnimationBlendEditor.Issue.MissingSkeleton": {
-      "source": "The blend has no skeleton."
+      "source": "No skeleton is set."
     },
     "AnimationBlendEditor.Issue.NoSamples": {
       "source": "The blend has no samples."
@@ -789,7 +789,7 @@
       "source": "The animation clip is missing."
     },
     "AnimationCompositionEditor.Issue.MissingSkeleton": {
-      "source": "The composition has no skeleton."
+      "source": "No skeleton is set."
     },
     "AnimationCompositionEditor.Issue.NextSection": {
       "source": "The next section does not exist."

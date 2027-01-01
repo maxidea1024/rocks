@@ -101,6 +101,10 @@ const MenuBarStyle* StyleSet::FindValue(StringView name, const MenuBarStyle*) co
 }
 
 Result<void> StyleSet::SetValue(StringView name, const MenuStyle& value) noexcept {
+    if (value.glass && !IsValidGlassStyle(*value.glass)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Store(menus_, name, value);
 }
 
@@ -619,6 +623,22 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     if (added) {
         added = styles.Set<SegmentedControlStyle>(SegmentedControlStyleName,
                                                   detail::MakeSegmentedControlStyle(metrics));
+    }
+
+    // 단추와 좁은 메뉴 단추를 붙인 칸(UE "SegmentedCombo.*")이다.
+    if (added) {
+        added = styles.Set<CheckBoxStyle>(SegmentedComboSoloStyleName,
+                                          detail::MakeSegmentedComboSoloStyle(metrics));
+    }
+
+    if (added) {
+        added = styles.Set<CheckBoxStyle>(SegmentedComboLeftStyleName,
+                                          detail::MakeSegmentedComboLeftStyle(metrics));
+    }
+
+    if (added) {
+        added = styles.Set<ComboBoxStyle>(SegmentedComboRightStyleName,
+                                          detail::MakeSegmentedComboRightStyle(metrics));
     }
 
     // 툴바(UE "ToolBar"·"SlimToolBar" — StarshipCoreStyle.cpp 2362·2460행, 32.2절).

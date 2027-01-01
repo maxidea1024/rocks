@@ -87,14 +87,17 @@ ErrorCode BakeRunner::RecordVolumePlan() noexcept {
     return ErrorCode::None;
 }
 
-uint64 BakeRunner::VolumeWorkOf(uint64 points) const noexcept {
-    return points * volumeSamples_ * BakeVolumeHemisphereCount;
+uint64 BakeRunner::VolumeWorkOf(uint64 points, uint32 samples) const noexcept {
+    return points * samples * BakeVolumeHemisphereCount;
+}
+
+usize BakeRunner::VolumeBatchUnits() const noexcept {
+    using namespace BakeRunnerVolume_cpp;
+    return math::Max(MinBatchUnits, static_cast<usize>(threads_) / ThreadsPerBatchUnit);
 }
 
 ErrorCode BakeRunner::ComputeVolume(Span<const uint32> units) noexcept {
-    using namespace BakeRunnerVolume_cpp;
-    const usize batchUnits =
-        math::Max(MinBatchUnits, static_cast<usize>(threads_) / ThreadsPerBatchUnit);
+    const usize batchUnits = VolumeBatchUnits();
     for (usize first = 0; first < units.Size(); first += batchUnits) {
         const usize count = math::Min(batchUnits, units.Size() - first);
         if (const ErrorCode error = ComputeVolumeBatch(units.Slice(first, count));
@@ -112,20 +115,8 @@ ErrorCode BakeRunner::ComputeVolume(Span<const uint32> units) noexcept {
 
 ErrorCode BakeRunner::ComputeVolumeBatch(Span<const uint32> batch) noexcept {
     Array<Optional<BakeVolumeUnitData>> data(allocator_);
-    if (!data.TryResize(batch.Size())) {
-        return ErrorCode::OutOfMemory;
-    }
-
-    for (usize slot = 0; slot < batch.Size(); ++slot) {
-        auto unit = BakeVolumeUnitData::TryMake(units_[batch[slot]], allocator_);
-        if (!unit) {
-            return unit.Error();
-        }
-
-        data[slot].Emplace(static_cast<BakeVolumeUnitData&&>(unit.Value()));
-    }
-
-    if (const ErrorCode error = AccumulateVolumeBatch(data); error != ErrorCode::None) {
+    if (const ErrorCode error = SampleVolumeUnits(batch, volumeSamples_, data);
+        error != ErrorCode::None) {
         return error;
     }
 
@@ -142,7 +133,26 @@ ErrorCode BakeRunner::ComputeVolumeBatch(Span<const uint32> batch) noexcept {
     return written;
 }
 
-ErrorCode BakeRunner::AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>& data) noexcept {
+ErrorCode BakeRunner::SampleVolumeUnits(Span<const uint32> batch, uint32 samples,
+                                        Array<Optional<BakeVolumeUnitData>>& data) noexcept {
+    if (!data.TryResize(batch.Size())) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    for (usize slot = 0; slot < batch.Size(); ++slot) {
+        auto unit = BakeVolumeUnitData::TryMake(units_[batch[slot]], allocator_);
+        if (!unit) {
+            return unit.Error();
+        }
+
+        data[slot].Emplace(static_cast<BakeVolumeUnitData&&>(unit.Value()));
+    }
+
+    return AccumulateVolumeBatch(data, samples);
+}
+
+ErrorCode BakeRunner::AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>& data,
+                                            uint32 samples) noexcept {
     using namespace BakeRunnerVolume_cpp;
     Array<PointJob> jobs(allocator_);
     for (usize slot = 0; slot < data.Size(); ++slot) {
@@ -167,14 +177,14 @@ ErrorCode BakeRunner::AccumulateVolumeBatch(Array<Optional<BakeVolumeUnitData>>&
         }
 
         auto done = backend_->AccumulateVolume(
-            Span<const BakeVolumePoint>(points), 0, volumeSamples_,
+            Span<const BakeVolumePoint>(points), 0, samples,
             Span<BakeVolumeAccumulator>(unit.points.Data() + job.firstPoint, PointsPerJob),
             desc_.cancel);
         if (!done) {
             return done.Error();
         }
 
-        AddProgress(VolumeWorkOf(PointsPerJob));
+        AddProgress(VolumeWorkOf(PointsPerJob, samples));
         return ErrorCode::None;
     });
 }

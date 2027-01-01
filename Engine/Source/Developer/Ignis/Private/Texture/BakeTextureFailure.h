@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Validity/PassingFailure.h"
+
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Result.h>
 
@@ -16,22 +18,24 @@ struct BakeTextureFailure {
     bool failed = false;
     // 원본도 쿠킹 데이터도 없다.
     bool missing = false;
+    // 잠깐의 실패라 에셋이 그대로여도 다시 읽는다.
+    bool isPassing = false;
     // 원인 진단이다(없으면 None).
-    AssetDiagnosticCode cause = AssetDiagnosticCode::None;
+    AssetDiagnosticCode cause{};
 
-    void Set(AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
+    void Set(AssetDiagnosticCode code = {}) noexcept {
         failed = true;
         cause = code;
     }
 
     // error가 할당 실패면 그대로 돌려주고, 아니면 까닭을 남기고 성공을 돌려준다.
-    Result<void> Report(ErrorCode error,
-                        AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
+    Result<void> Report(ErrorCode error, AssetDiagnosticCode code = {}) noexcept {
         if (error == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(error);
         }
 
         Set(code);
+        isPassing = bake_validity::IsPassingFailure(error);
         return Result<void>::Success();
     }
 };

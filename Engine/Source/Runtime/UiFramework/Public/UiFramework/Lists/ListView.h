@@ -8,6 +8,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Lists/ListPlace.h>
 #include <UiFramework/Lists/ListRowPainting.h>
 #include <UiFramework/Lists/ListViewStats.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -67,10 +68,16 @@ public:
     //   (void)view->SetRowHeight(26);   // 최소 높이
     void SetRowHeightMode(ListRowHeightMode mode) noexcept;
     ListRowHeightMode RowHeightMode() const noexcept;
-    // Measured의 아직 재지 않은 행에 쓰는 추정 높이다(잰 행 평균, 없으면 SetRowHeight).
+    // Measured의 아직 재지 않은 행에 쓰는 추정 높이다(잰 행 평균, 없으면 SetEstimatedRowHeight,
+    // 그것도 없으면 SetRowHeight).
     float EstimatedRowHeight() const noexcept;
+    // 잰 행이 하나도 없을 때 쓸 추정 높이다. 최소 높이가 보통 행보다 훨씬 낮은 목록에서 정한다.
+    // 정하지 않으면 첫 배치가 행을 너무 많이 만든다. 비우면 SetRowHeight를 쓴다. 0 이하이거나
+    // 유한하지 않으면 InvalidArgument다.
+    Result<void> SetEstimatedRowHeight(Optional<float> height) noexcept;
     // 잰 높이를 잊는다(행 내용이 높이를 바꿀 만큼 바뀌었을 때 — 다음 배치에서 다시 잰다).
     void InvalidateRowHeights() noexcept;
+    // 놓을 자리를 정한다. 0은 늘 첫 행의 위 끝이다.
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     double MaxScrollOffset() const noexcept;
@@ -83,6 +90,27 @@ public:
     //   view.RefreshItems();
     //   if (following) { (void)view.ScrollToEnd(); }
     double ScrollDistanceRemaining() const noexcept;
+    // 맨 아래를 보는 동안 항목이 늘거나 행이 커져도 맨 아래에 머문다(채팅과 로그 — 38.7절). 기본은
+    // 거짓이다. 사용자가 위로 올리면 멈추고 맨 아래로 돌아오면 다시 따라간다. ScrollToEnd는 곧바로
+    // 따라가게 한다.
+    //
+    // 사용 예:
+    //   view.SetFollowsEnd(true);
+    //   view.SetOnFollowingEndChanged(Delegate<void(bool)>::CreateLambda(
+    //       [&](bool following) noexcept { toEndButton.SetVisibility(...); }));
+    //   AppendLines();
+    //   view.RefreshItems();   // 맨 아래를 보고 있었으면 새 줄이 보인다
+    void SetFollowsEnd(bool follows) noexcept;
+    bool IsFollowingEnd() const noexcept;
+    // IsFollowingEnd가 바뀌면 배치가 끝난 뒤 부른다.
+    void SetOnFollowingEndChanged(Delegate<void(bool)>&& callback) noexcept;
+    // 다음 배치 한 번은 따라가지 않고 보던 첫 항목을 제자리에 둔다. 사용자가 행을 펼치거나 접을 때
+    // 부르면 누른 자리가 움직이지 않는다.
+    void HoldPlace() noexcept;
+    // 보던 자리를 적어 두었다가 되찾는다(탭을 옮겼다 돌아올 때 — 38.7절). SetPlace는 다음 배치에서
+    // 그 항목을 찾는다. 항목이 없으면 지금 자리다. Measured에서만 쓴다(Fixed는 ScrollOffset).
+    ListPlace GetPlace() const noexcept;
+    void SetPlace(const ListPlace& place) noexcept;
     void SetPointerScrolling(bool enabled) noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
     // 여러 열(타일) 배치에서 줄 끝의 좌우 이동이 앞뒤 줄로 넘어가는지다(UE UTileView
@@ -102,6 +130,16 @@ public:
     void SetSelectOnSpace(bool enabled) noexcept;
     bool IsSelectOnSpace() const noexcept;
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
+    // 휠 한 칸이 옮기는 거리(논리 픽셀)다. 비우면 행 높이의 세 배다. 행마다 높이가 크게 다르면
+    // 정한다. 0 이하이거나 유한하지 않으면 InvalidArgument다.
+    Result<void> SetWheelStep(Optional<float> step) noexcept;
+    // 목록 위에 떠서 위와 아래를 가리는 높이다(논리 픽셀, 기본 0). ScrollIndexIntoView와 키보드로
+    // 옮긴 초점이 이 띠를 피한 자리에 보인다. 스크롤 범위는 바뀌지 않으므로 맨 처음과 끝 행의
+    // 여백은 쓰는 쪽이 둔다. 음수나 유한하지 않은 값은 0으로 본다.
+    //
+    // 사용 예(위에 유리 제목 줄이 떠 있는 목록):
+    //   list.SetRevealInsets(TitleHeight, 0);
+    void SetRevealInsets(float top, float bottom) noexcept;
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
     // 목록 스크롤 막대다(Docs/Design/UiToolkit 38장 LS1 — UE STableViewBase 막대, ScrollView 23.6과
@@ -374,6 +412,9 @@ private:
     Result<void> FinishArrangement() noexcept;
     // 요청 항목(top·bottom)이 보이게 offset_을 맞춘다(정렬 규칙 — ScrollIntoViewAlignment).
     void AlignRequested(double top, double bottom, float viewHeight) noexcept;
+    // 행 안의 child가 보이도록 가장 적게 옮긴다.
+    bool RevealInRow(const Element& child) noexcept;
+    void AlignInView(double top, double bottom, float viewHeight) noexcept;
     // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
     Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
     // Measured에서 키 key 항목의 높이(잰 값 또는 추정)다. 번호 대신 키로 찾아 배치 중 원본이 줄어도
@@ -385,6 +426,12 @@ private:
     void UpdateTop(uint32 index, double heightDelta, bool newlyMeasured) noexcept;
     // 항목 index의 위 y다(앞 항목 높이 합 — 잰 높이 합 + 추정 × 안 잰 수, O(log N)).
     double TopOf(uint32 index, float estimate) const noexcept;
+    // 이번 배치가 맨 아래에 붙는지다.
+    bool IsPinnedToEnd() const noexcept;
+    // 배치가 정한 자리로 IsFollowingEnd를 다시 정한다.
+    void SettleFollowing() noexcept;
+    // 휠과 끌기로 옮긴다. 가까우면 보던 행이 옮긴 만큼만 움직인다.
+    Result<void> MoveScrollOffset(double offset) noexcept;
     // 앞 p개의 높이 합이 limit 이하(strict면 미만)인 가장 큰 p다(0..항목 수 — 트리 내림 O(log N)).
     uint32 CountWithinTop(double limit, float estimate, bool strict) const noexcept;
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
@@ -411,6 +458,10 @@ private:
     ListRowHeightMode heightMode_ = ListRowHeightMode::Fixed;
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;
+    // measured_를 마지막으로 잰 행 폭이다.
+    float measuredWidth_ = 0;
+    float revealTop_ = 0;
+    float revealBottom_ = 0;
     double measuredSum_ = 0;
     // Measured: 항목 번호 위 누적(Fenwick) 트리 둘이다(1부터 — 칸 i는 항목 i−lowbit(i)..i−1을
     // 덮는다). 잰 높이 합 M과 잰 항목 수 C로 항목 i의 위 y = M(i) + 추정 × (i − C(i))다(추정이
@@ -426,6 +477,7 @@ private:
     // anchorKey_ 항목의 지난 번호다(그 번호의 키가 같으면 찾지 않는다).
     uint32 anchorIndex_ = 0;
     double anchorDelta_ = 0;
+    Optional<float> estimatedHeight_;
     uint32 first_ = 0;
     // 지난 고정 높이 배치의 한 줄 항목 수다(KeepTopItemInPlace가 옛 줄을 낸다).
     uint32 arrangedColumns_ = 1;
@@ -448,6 +500,15 @@ private:
     bool barVisible_ = false;
     double offset_ = 0;
     double maxOffset_ = 0;
+    bool followsEnd_ = false;
+    bool following_ = false;
+    // 마지막으로 알린 following_이다.
+    bool toldFollowing_ = false;
+    // 다음 배치는 따라가지 않는다(HoldPlace).
+    bool holdsPlace_ = false;
+    // 지난 배치 뒤에 위로 올렸다.
+    bool scrolledUp_ = false;
+    Delegate<void(bool)> followingChanged_;
     bool refresh_ = true;
     // RefreshItems가 걸렸다(다음 SyncRows가 KeepRows로 맞춘다 — refresh_가 참이면 무시).
     bool refreshItems_ = false;
@@ -469,6 +530,7 @@ private:
     TableRowStyle rowStyle_ = DefaultTableRowStyle();
     bool rowStyleExplicit_ = false;
     float wheelMultiplier_ = 1;
+    Optional<float> wheelStep_;
     Array<uint64> selected_;
     // 선택이 바뀔 때마다 는다(접근성 — AccessibleState::selectionVersion).
     uint32 selectionVersion_ = 0;

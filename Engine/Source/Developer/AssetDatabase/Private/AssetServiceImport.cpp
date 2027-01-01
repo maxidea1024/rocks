@@ -1,10 +1,12 @@
 #include "AssetDatabaseInternal.h"
 #include "AssetImportFailure.h"
 #include "AssetImportRun.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Algorithms.h>
@@ -73,12 +75,14 @@ Result<void> AssetService::ReimportOpen(
     const AssetDatabaseLock& lock, StringView path, Span<const AssetImportSourceInput> overrides,
     Span<const TextAssignment> assignments, AssetReimportObserver& observer,
     TextDiagnostics& diagnostics, AssetReimportOpenResult& result, Array<EditorWarning>* warnings,
-    AssetDiagnostic* failure, bool replaceSources) noexcept {
+    AssetDiagnostic* failure, bool replaceSources, StringView importer) noexcept {
     result.propagated.Clear();
     result.states.Clear();
+    result.newOutputs.Clear();
     AssetImportGroupMember member;
     member.path = path;
     member.sources = overrides;
+    member.importer = importer;
     member.assignments = assignments;
     member.reimport = true;
     member.replaceSources = replaceSources;
@@ -151,7 +155,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     Array<AssetId> edited(allocator);
     usize editedSaved = 0;
     // EditAsset으로 고친, 전부터 열려 있던 대상은 실패하면 메모리 값이 디스크와 다르므로 dirty로
-    // 둔다(이번 실행이 연 대상은 CloseOpened가 버린다). 이미 저장한 대상은 디스크와 같으므로 두지
+    // 둔다(이번 실행이 연 대상은 DiscardOpened가 버린다). 이미 저장한 대상은 디스크와 같으므로 두지
     // 않는다.
     auto markEditedDirty = [&]() noexcept {
         for (const UniquePtr<ImportRun>& run : runs) {
@@ -178,6 +182,32 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
             (void)set_.MarkDirty(id);
         }
     };
+    // 이번 실행이 연 패키지를 닫는다. 이 호출 안에서만 열려 있었으므로 닫기 guard에 묻지 않는다 —
+    // guard는 닫힐 때 에디터의 모든 실행 취소 기록을 지운다. 전부터 열려 있던 에셋을 고쳤으면 그
+    // 기록은 더 맞지 않으므로 따로 알린다.
+    auto closeOpened = [&]() noexcept {
+        (void)set_.DiscardOpened(before.View());
+        EditorPackageCloseGuard* guard = set_.CloseGuard();
+        if (guard == nullptr) {
+            return;
+        }
+
+        for (const UniquePtr<ImportRun>& run : runs) {
+            if (run->context.Get() == nullptr) {
+                continue;
+            }
+
+            for (const EditedAsset& one : run->context->Edited()) {
+                if (one.wasOpen) {
+                    guard->OnContentReplaced(one.id);
+                }
+            }
+        }
+
+        for (AssetId id : propagatedOpen) {
+            guard->OnContentReplaced(id);
+        }
+    };
     auto abandon = [&](const Result<void>& failed) noexcept {
         // 열린 채 재임포트는 부르는 쪽이 값을 되돌린 뒤 닫는다(MeshEditor 10.10절 6).
         if (open != nullptr) {
@@ -193,7 +223,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         markOpenDirty();
         markEditedDirty();
-        (void)set_.CloseOpened(before.View());
+        closeOpened();
         clearResults();
         return mark(failed.Error());
     };
@@ -490,15 +520,9 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
                     diagnostic.error = ErrorCode::PermissionDenied;
                     diagnostic.asset = referencer;
                     step = Result<void>::Failure(ErrorCode::PermissionDenied);
-                } else if (const PackageUnresolvedImport* lost =
-                               step && info != nullptr ? set_.FirstUnresolved(*info) : nullptr;
-                           lost != nullptr) {
-                    diagnostic = AssetDiagnostic{};
-                    diagnostic.code = AssetDiagnosticCode::MissingDependency;
-                    diagnostic.error = ErrorCode::InvalidArgument;
-                    diagnostic.asset = referencer;
-                    diagnostic.related = lost->target;
-                    step = Result<void>::Failure(ErrorCode::InvalidArgument);
+                } else if (step && info != nullptr) {
+                    step = editor_package_detail::CheckReferences(
+                        allocator, set_.Registry(), set_.Access(), *info, {}, diagnostic);
                 }
 
                 if (step) {
@@ -562,6 +586,44 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         return Result<void>::Success();
     }
 
+    // 끊긴 참조가 남아 저장할 수 없는 기존 파일이 있으면 하나도 저장하지 않는다. 저장이 막을 때는
+    // 다른 파일을 이미 바꾼 뒤일 수 있다. 전파한 에셋은 위에서 보았다.
+    Array<EditorApprovedDrop> gone(allocator);
+    for (current = 0; current < runs.Size(); ++current) {
+        if (auto collected = runs[current]->CollectGoneReferences(gone); !collected) {
+            return abandon(FailImport<void>(failure, AssetDiagnosticCode::None, collected.Error()));
+        }
+    }
+
+    const auto checkReferences = [&](AssetId id) noexcept -> Result<void> {
+        AssetDiagnostic diagnostic;
+        auto checked = editor_package_detail::CheckReferences(
+            allocator, set_.Registry(), set_.Access(), *set_.Find(id), gone.View(), diagnostic);
+        if (!checked && failure != nullptr) {
+            *failure = diagnostic;
+        }
+
+        return checked;
+    };
+    for (current = 0; current < runs.Size(); ++current) {
+        for (const MadeOutput& made : runs[current]->context->Outputs()) {
+            if (!made.used || made.created) {
+                continue;
+            }
+
+            if (auto resolved = checkReferences(made.id); !resolved) {
+                return abandon(resolved);
+            }
+        }
+    }
+
+    current = 0;
+    for (const AssetId id : edited) {
+        if (auto resolved = checkReferences(id); !resolved) {
+            return abandon(resolved);
+        }
+    }
+
     // 저장 준비(저장 사이에 할당이 실패하지 않게): 되돌리기의 OS 경로 버퍼·새 파일 이름 표·색인
     // 갱신 이름 표.
     current = 0;
@@ -617,7 +679,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     auto rollback = [&](const AssetDiagnostic& diagnostic) noexcept {
         markOpenDirty();
         markEditedDirty();
-        (void)set_.CloseOpened(before.View());
+        closeOpened();
         for (usize index = 0; index < savedFiles.Size() && !existingSaved; ++index) {
             target.Clear();
             (void)target.TryAppend(layout_->ContentDirectory(savedMounts[index]));
@@ -698,15 +760,17 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         return mark(diagnostic.error);
     };
-    // 저장 직전마다 저장 경고(NotDurable·고아 임시 파일 — 새 패키지는 미해결 import가 없다)와
+    // id를 저장하기 직전마다 저장 경고(NotDurable·고아 임시 파일·null로 저장한 끊긴 참조)와
     // 되돌리기 경고(새 파일마다 하나)·구성원 경고 자리를 잡는다.
     constexpr usize SaveWarnings = 2;
-    auto reserveWarnings = [&]() noexcept {
+    auto reserveWarnings = [&](AssetId id) noexcept {
         return warnings == nullptr ? Result<void>::Success()
                                    : warnings->TryReserve(warnings->Size() + SaveWarnings +
+                                                          set_.Find(id)->openUnresolved.Size() +
                                                           savedFiles.Capacity() + pendingCount);
     };
-    const EditorSaveOptions save{};
+    EditorSaveOptions save;
+    save.approvedDrops = gone.View();
     // 패키지 하나에 기록(record — owner는 ImportOwner 의존, 주 출력은 null)을 두고 저장한다.
     auto saveOne = [&](AssetId id, Span<const uint8> record, AssetId owner,
                        bool created) noexcept -> Result<void> {
@@ -720,7 +784,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         }
 
         if (saved) {
-            saved = reserveWarnings();
+            saved = reserveWarnings(id);
         }
 
         if (!saved) {
@@ -750,7 +814,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
         for (AssetId id : edited) {
             AssetDiagnostic diagnostic;
             (void)set_.MarkDirty(id);
-            Result<void> saved = reserveWarnings();
+            Result<void> saved = reserveWarnings(id);
             if (saved) {
                 saved = set_.Save(id, lock, save, warnings, &diagnostic);
             } else {
@@ -849,7 +913,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
 
         AssetDiagnostic diagnostic;
         (void)set_.MarkDirty(id);
-        Result<void> saved = reserveWarnings();
+        Result<void> saved = reserveWarnings(id);
         if (saved) {
             saved = set_.Save(id, lock, save, warnings, &diagnostic);
         } else {
@@ -877,7 +941,7 @@ Result<void> AssetService::RunImportGroup(const AssetDatabaseLock& lock,
     // 있던 패키지는 그것들을 참조할 수 없다(열기는 기존 패키지의 미해결 import를 다시 묶지 않는다).
     // 열린 채 두면 같은 서비스의 다음 재임포트가 Busy다(7.1절 18 A2f2a). 닫기 실패(할당·Discard)는
     // 성공을 바꾸지 않는다 — 저장은 끝났고, 남은 패키지는 열린 채다(호출자가 Close한다).
-    (void)set_.CloseOpened(before.View());
+    closeOpened();
     for (const UniquePtr<ImportRun>& run : runs) {
         run->result->id = run->mainId;
     }

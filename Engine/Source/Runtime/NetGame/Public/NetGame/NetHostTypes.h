@@ -132,6 +132,9 @@ struct NetReplicationSettings {
     NetRpcSettings rpc{};
     // RPC의 부름과 버림과 실행을 한 줄씩 로그로 남긴다. 출시 빌드에서는 남기지 않는다.
     bool logRpc = false;
+    // 접속자마다의 송신을 엔진의 worker와 나눠 한다. 끄면 게임 스레드가 모두 한다. 나가는 것은
+    // 같으므로, 껐을 때 증상이 없어지면 스레드의 문제다. 도는 동안 바꿔도 된다.
+    bool sendParallel = true;
 };
 
 // net.client.start_timeout_ms의 기본값이다.

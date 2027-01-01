@@ -174,7 +174,8 @@ private:
               textureErrors(allocator), textures(allocator), textureExtents(allocator),
               textureShapes(allocator), textureScales(allocator), profiles(allocator),
               userSceneTextures(allocator), baseValues(allocator),
-              sparseVolumeTextureAssets(allocator), virtualTextures(allocator) {
+              sparseVolumeTextureAssets(allocator), physicalMaterialOutputs(allocator),
+              virtualTextures(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -202,11 +203,15 @@ private:
         bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
+        // MaterialRenderInfo::physicalMaterialOutputs다.
+        Array<AssetId> physicalMaterialOutputs;
         // desc.virtualTextures다.
         Array<render::RenderVirtualTextureId> virtualTextures;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // MaterialRenderInfo::polyteOverride다.
+        AssetId polyteOverride;
         // MaterialRenderInfo::hasTexturedShape다.
         bool hasTexturedShape = false;
         // MaterialRenderInfo::drawsVirtualTextures다.
@@ -252,7 +257,8 @@ private:
 
     // 에셋을 요청하고 준비 callback을 건다.
     Result<void> Request(AssetId material, Version& version) noexcept;
-    void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease) noexcept;
+    // reported: 실패의 원인을 이미 Error로 남겼다(AssetDiagnostic::reported).
+    void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease, bool reported) noexcept;
     // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
     void StartNext(AssetId material, Entry& entry) noexcept;
     void DropNext(Entry& entry) noexcept;

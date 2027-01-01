@@ -86,42 +86,6 @@ bool IsSlugDropped(GeneralCategory category) noexcept {
 
 } // namespace
 
-Result<void> AppendEscaped(StringBuilderBase& out, StringView text) noexcept {
-    usize copied = 0;
-    for (usize i = 0; i < text.ByteCount(); ++i) {
-        StringView replacement;
-        switch (text.Data()[i]) {
-        case '&':
-            replacement = "&amp;";
-            break;
-        case '<':
-            replacement = "&lt;";
-            break;
-        case '>':
-            replacement = "&gt;";
-            break;
-        case '"':
-            replacement = "&quot;";
-            break;
-        default:
-            continue;
-        }
-
-        auto appended = out.TryAppend(text.SliceBytes(copied, i - copied));
-        if (appended) {
-            appended = out.TryAppend(replacement);
-        }
-
-        if (!appended) {
-            return appended;
-        }
-
-        copied = i + 1;
-    }
-
-    return out.TryAppend(text.SliceBytes(copied, text.ByteCount() - copied));
-}
-
 Result<void> AppendEntity(StringBuilderBase& out, StringView entity) noexcept {
     const usize bytes = entity.ByteCount();
     // 숫자 엔티티: &#123; · &#x7B;(md4c는 10진 1–7자리·16진 1–6자리만 엔티티로 넘긴다).

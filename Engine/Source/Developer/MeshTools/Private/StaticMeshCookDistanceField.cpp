@@ -1,5 +1,6 @@
 #include "StaticMeshCookDistanceField.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/InitializerList.h>
 #include <ContentHashing/ContentHasher.h>

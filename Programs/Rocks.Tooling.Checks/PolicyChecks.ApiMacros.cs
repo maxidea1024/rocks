@@ -40,6 +40,7 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/Private/SegmentStreamInternal.h",
         "Core/Source/Runtime/Launch/Private/AutoLoadChoice.h",
         "Core/Source/Runtime/Launch/Private/BuildIdentity.h",
+        "Core/Source/Runtime/Launch/Private/PluginExclusion.h",
         "Core/Source/Runtime/Launch/Private/TerminationRequest.h",
         "Core/Source/Runtime/ModuleLoader/Private/ModuleManifest.h",
         "Core/Source/Runtime/PlatformBase/Private/Common/CrashReportingInternal.h",
@@ -56,6 +57,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
         // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
         "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshCookVersions.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Patch/TerrainPatchBase.h",
         "Engine/Source/Developer/TerrainTools/Private/ScriptBrush/TerrainBrushStageInputs.h",
@@ -98,6 +100,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetReplication/Private/NetTrafficMeter.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeClient.h",
         "Engine/Source/Runtime/NetTransport/Private/NetHandshakeServer.h",
+        "Engine/Source/Runtime/NetTransport/Private/NetReceiveLane.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPlacementWriter.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
@@ -198,6 +201,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawLayout.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawVertices.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawing.h",
+        // 시험이 놓은 글의 메시와 상자를 컴포넌트 없이 만든다(Font 18.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldText/Private/TextRenderGeometry.h",
         // 시험이 IK 목표 기록을 그래프 없이 돌린다(IkRig 5장 — EngineModular 링크).
         "Engine/Source/Runtime/IkRigAnimation/Private/IkGoalRecorder.h",
         // 시험이 솔버를 IK Rig 에셋 없이 하나씩 돌린다(IkRig 3·4장 — EngineModular 링크).
@@ -250,6 +255,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
+        // 시험이 RenderTrace의 CVar를 직접 등록한다(MaterialSystem 21.11절 — EngineModular 링크).
+        "Engine/Plugins/Runtime/RenderTrace/Source/RenderTrace/Private/RenderTraceSettings.h",
         // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
@@ -339,10 +346,18 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeLightmapQueue.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/WorkerPreviewLink.h",
         // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Bulk/BakeBulk.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/Cache/BakeAssetStamps.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/Cache/BakeExtractCache.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractGameLane.h",
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractScene.h",
         "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
         "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Lightmap/SplitBakedVolume.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
@@ -361,8 +376,18 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
         "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/BakePreviewFeed.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/MakePreviewVolume.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/PreparedBakePreview.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/PreviewTileWriter.h",
         "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeRevisionFolder.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeSessionFolder.h",
         "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/AdoptSceneValues.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakeEdits.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakeFollowStep.h",
+        "Engine/Source/Developer/Ignis/Private/Session/Follow/BakedMeshWatch.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeGridTriangle.h",
         "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceEvaluate.h",
@@ -385,6 +410,7 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
+        "Engine/Source/Developer/MeshTools/Private/LightmapUvScan.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
         // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
@@ -418,6 +444,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
         // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
         "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
+        // 시험이 MousePosition 실행 객체와 서술을 직접 쓴다(Plume PU8h2 — 9.23.7절, 위와 같은 까닭).
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortDesc.h",
+        "Engine/Plugins/Samples/PlumeMousePositionSample/Source/PlumeMousePositionSample/Private/MousePositionPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -456,7 +485,41 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
-        "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"
+        "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h",
+        // 시험이 새 글꼴·메시 조립·Polyte 부품·가상 그림자 규칙을 직접 부른다(EngineModular 링크).
+        "Engine/Source/Developer/FontTools/Private/Prebaked/PrebakedCharacterSet.h",
+        "Engine/Source/Developer/FontTools/Private/Prebaked/PrebakedGlyphCells.h",
+        "Engine/Source/Developer/FontTools/Private/Prebaked/PrebakedOptions.h",
+        "Engine/Source/Developer/FontTools/Private/Prebaked/PrebakedPageLayout.h",
+        "Engine/Source/Developer/FontTools/Private/Prebaked/PrebakedPagePixels.h",
+        "Engine/Source/Developer/Ignis/Private/Preview/BakePreviewLayout.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshAssemblyCollect.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshAssemblyPlacement.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshCookPolyte.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteAssembly.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteSettings.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteSource.h",
+        "Engine/Source/Developer/MeshTools/Private/SkinBoneReplacement.h",
+        "Engine/Source/Developer/MeshTools/Private/SkinnedMeshPolyteAssembly.h",
+        "Engine/Source/Developer/MeshTools/Private/StaticMeshCookAssembly.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoxPartition.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoxTree.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteSggx.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelBricks.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelCode.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelFill.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelMeasure.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelSource.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteVoxelThin.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteWorkMesh.h",
+        "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRendererStates.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteFrameBuilder.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteMaterials.h",
+        "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
+        "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",
+        "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumFactory.h",
+        "Engine/Source/Runtime/WorldIntegration/Private/Rendering/VirtualTexturePageTexels.h",
     ];
 
     /// <summary>
@@ -494,7 +557,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
                 RegexLimits.MatchTimeout))
@@ -512,7 +575,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             bool header = relative.EndsWith(".h", StringComparison.Ordinal);
             foreach (Match match in ModuleApiMacroToken.Matches(code))
             {

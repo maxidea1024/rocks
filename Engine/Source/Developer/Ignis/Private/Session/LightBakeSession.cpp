@@ -1,6 +1,7 @@
 #include "../IgnisAllocator.h"
 #include "LightBakeRun.h"
 
+#include <Ignis/LightBakePreviewObject.h>
 #include <Ignis/LightBakeSession.h>
 
 namespace rocks {
@@ -67,12 +68,75 @@ void LightBakeSession::Fail(ErrorCode error) noexcept {
 
 void LightBakeSession::Cancel() noexcept {
     if (run_.Get() != nullptr) {
-        run_->cancelSource.Cancel();
+        run_->Cancel();
     }
 }
 
 bool LightBakeSession::IsCancelRequested() const noexcept {
     return run_.Get() != nullptr && run_->IsCancelRequested();
+}
+
+void LightBakeSession::SetPreviewHidden(bool isHidden) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->SetPreviewHidden(isHidden);
+    }
+}
+
+void LightBakeSession::SetPreviewBars(bool areShown) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->SetPreviewBars(areShown);
+    }
+}
+
+Span<const LightBakePreviewObject> LightBakeSession::PreviewObjects() const noexcept {
+    const bake_preview::BakePreviewFeed* feed = run_.Get() != nullptr ? run_->Preview() : nullptr;
+    return feed != nullptr ? feed->Objects() : Span<const LightBakePreviewObject>();
+}
+
+Result<void> LightBakeSession::SetPreviewPriority(Span<const LightBakeKey> objects) noexcept {
+    bake_preview::BakePreviewFeed* feed = run_.Get() != nullptr ? run_->Preview() : nullptr;
+    return feed != nullptr ? feed->SetPriority(objects) : Result<void>::Success();
+}
+
+LightBakePreviewStatus LightBakeSession::PreviewStatus() const noexcept {
+    const bake_preview::BakePreviewFeed* feed = run_.Get() != nullptr ? run_->Preview() : nullptr;
+    return feed != nullptr ? feed->Status() : LightBakePreviewStatus{};
+}
+
+void LightBakeSession::NoteEdited() noexcept {
+    if (run_.Get() != nullptr) {
+        run_->NoteEdited();
+    }
+}
+
+void LightBakeSession::SetEditing(bool isEditing) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->SetEditing(isEditing);
+    }
+}
+
+Result<void> LightBakeSession::FlushEdits(World& world) noexcept {
+    if (run_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto flushed = run_->FlushEdits(world);
+    CloseIfFinished();
+    return flushed;
+}
+
+void LightBakeSession::SetFollowingEdits(bool isFollowing) noexcept {
+    if (run_.Get() != nullptr) {
+        run_->SetFollowingEdits(isFollowing);
+    }
+}
+
+LightBakeEditStatus LightBakeSession::EditStatus() const noexcept {
+    return run_.Get() != nullptr ? run_->editStatus : LightBakeEditStatus{};
+}
+
+Span<const BakeDiagnostic> LightBakeSession::EditDiagnostics() const noexcept {
+    return run_.Get() != nullptr ? run_->editDiagnostics.View() : Span<const BakeDiagnostic>();
 }
 
 LightBakeState LightBakeSession::State() const noexcept {

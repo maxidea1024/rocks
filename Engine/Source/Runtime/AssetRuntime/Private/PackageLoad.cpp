@@ -1,6 +1,7 @@
 #include "PackageAccess.h"
 #include "PackageInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/BulkData.generated.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>
@@ -43,6 +44,24 @@ ObjectGraphLoadOptions StageOptions(const PackageLoadOptions& options,
     }
 
     return load;
+}
+
+// type의 기본값이 저장 당시와 다르거나 지금 만들 수 없는지다(에디터 패키지만 — 쿠킹은 reader가
+// 거부한다).
+bool DefaultsAreStale(const PackageContents& contents, TypeId type) noexcept {
+    for (TypeId changed : contents.changedDefaults) {
+        if (changed == type) {
+            return true;
+        }
+    }
+
+    for (const PackageUnavailableDefaults& unavailable : contents.unavailableDefaults) {
+        if (unavailable.type == type) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 그래프 단계 오류를 진단으로 분류한다.
@@ -320,6 +339,10 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
                                static_cast<uint32>(PackageSectionKind::Summary), 0);
     }
 
+    if (auto checked = CheckDeclaredSubobjects(failure); !checked) {
+        return checked;
+    }
+
     // 그래프 노드 표·import 타입.
     if (!nodes_.TryReserve(contents_.exports.Size()) ||
         !importTypes_.TryReserve(contents_.imports.Size()) ||
@@ -332,6 +355,7 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
         node.type = entry.type;
         node.outer = entry.outerIndex;
         node.name = entry.name;
+        node.subobjectId = entry.subobjectId;
         (void)nodes_.TryPushBack(node);
     }
 
@@ -416,6 +440,41 @@ Result<void> PackageLoadState::PrepareContents(AssetDiagnostic* failure) noexcep
     return Result<void>::Success();
 }
 
+// 타입의 기본값 레코드다. 레코드 없음·실패는 기준 값이 없다는 뜻이라 null이다(실패의 판정은 reader
+// 몫이다).
+Result<const ClassDefaults*>
+PackageLoadState::RecordDefaults(const TypeLease& type) const noexcept {
+    auto status = ClassifyClassDefaults(type, allocator_);
+    if (!status) {
+        return Result<const ClassDefaults*>::Failure(status.Error());
+    }
+
+    return Result<const ClassDefaults*>::Success(status.Value().defaults);
+}
+
+Result<const ClassDefaults*>
+PackageLoadState::DeclaredDefaults(const TypeLease& owner,
+                                   const PackageExportEntry& entry) const noexcept {
+    using Out = Result<const ClassDefaults*>;
+    ClassDefaultsDiagnostic why;
+    auto declared = AcquireSubobjectDefaults(owner, allocator_, &why);
+    if (!declared) {
+        return IsRememberedClassDefaultsFailure(why) ? Out::Success(nullptr)
+                                                     : Out::Failure(declared.Error());
+    }
+
+    const Span<const SubobjectSchema> table = owner.Schema().subobjects;
+    for (usize index = 0; index < table.Size(); ++index) {
+        if (table[index].id == entry.subobjectId) {
+            // 타입이 다르면 그래프 1단계가 거부한다.
+            return Out::Success(table[index].type == entry.type ? &declared.Value()[index]
+                                                                : nullptr);
+        }
+    }
+
+    return Out::Success(nullptr);
+}
+
 Result<void> PackageLoadState::NoteRecordSoftReferences(Array<TypeLease>& leases,
                                                         AssetDiagnostic* failure) noexcept {
     const AssetId asset = contents_.header.assetId;
@@ -435,18 +494,27 @@ Result<void> PackageLoadState::NoteRecordSoftReferences(Array<TypeLease>& leases
                                    static_cast<uint32>(PackageSectionKind::Exports), index + 1);
         }
 
-        // 레코드 없음·실패는 기준 값이 없다는 뜻이다(실패의 판정은 reader 몫 — 여기서는 목록만).
-        auto status = ClassifyClassDefaults(lease.Value(), allocator_);
-        if (!status) {
-            return FailAsset<void>(failure, AssetDiagnosticCode::None, status.Error(), asset);
+        (void)leases.TryPushBack(Move(lease.Value()));
+        // 선언 subobject의 기준은 타입의 기본값이 아니라 소유 클래스가 정한 값이다. Outer는 언제나
+        // 앞 export라 그 lease가 이미 있다.
+        const PackageExportEntry& entry = contents_.exports[index];
+        const bool declared = entry.subobjectId != Guid{};
+        const usize from = declared ? entry.outerIndex - 1 : index;
+        // 저장 뒤에 바뀐 기본값은 저장 당시의 값이 아니다. 그 참조를 더하면 옳은 파일이 어긋난다.
+        if (DefaultsAreStale(contents_, contents_.exports[from].type)) {
+            continue;
         }
 
-        if (status.Value().availability == ClassDefaultsAvailability::Present) {
-            exportSoft_[index] = status.Value().defaults->SoftReferences(configuration);
+        auto defaults =
+            declared ? DeclaredDefaults(leases[from], entry) : RecordDefaults(leases[from]);
+        if (!defaults) {
+            return FailAsset<void>(failure, AssetDiagnosticCode::None, defaults.Error(), asset);
+        }
+
+        if (defaults.Value() != nullptr) {
+            exportSoft_[index] = defaults.Value()->SoftReferences(configuration);
             any = any || !exportSoft_[index].IsEmpty();
         }
-
-        (void)leases.TryPushBack(Move(lease.Value()));
     }
 
     if (any) {
@@ -598,6 +666,8 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
     }
 
     decoded.Sort(DependencyLess);
+    const bool staleDefaults =
+        !contents_.changedDefaults.IsEmpty() || !contents_.unavailableDefaults.IsEmpty();
     // 파일의 Hard·Soft·EditorOnly 항목만 비교한다(Build·ImportOwner는 대조하지 않는다 —
     // ImportOwner의 ImportRecord 대조는 A2).
     usize cursor = 0;
@@ -609,7 +679,7 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
 
         // 상주 의존은 값에 없다(reader가 쿠킹 Hard인지 보았다). 값이 가리키는 에셋을 상주로 적은
         // 파일이면 그 값의 행이 없으므로 아래에서 손상이다.
-        if (readOnly_ || entry.resident) {
+        if (readOnly_ || staleDefaults || entry.resident) {
             continue;
         }
 
@@ -622,7 +692,12 @@ Result<void> PackageLoadState::CrossCheck(AssetDiagnostic* failure,
     }
 
     const Array<PackageDependencyEntry>& dependencies = contents_.dependencies;
-    if (readOnly_) {
+    if (staleDefaults) {
+        usize at = 0;
+        if (!CoversDecodedWithStaleDefaults(dependencies.View(), decoded.View(), readOnly_, at)) {
+            return corrupt(PackageSectionKind::Dependencies, at);
+        }
+    } else if (readOnly_) {
         // 읽기 전용: 디코딩 결과 ⊆ Dependencies((asset, kind) 기준 — 둘 다 그 순서로 정렬되어
         // 있다).
         usize have = 0;

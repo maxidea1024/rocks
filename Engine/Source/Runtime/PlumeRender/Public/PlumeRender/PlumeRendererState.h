@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Plume/PlumePixelCoverageMode.h>
 #include <Plume/PlumeRendererParameterValue.h>
+#include <PlumeRender/PlumeSpriteMaterialState.h>
 #include <RenderData/RenderParticles.h>
 
 namespace rocks {
@@ -26,11 +27,12 @@ namespace rocks {
 //   지난 build 뒤 tick했을 때만 묶음 deltaSeconds가 그 값, PUD430·PUD435). World 프레임 번호가
 //   아니라 build 번호를 쓰는 까닭은 World pause 중에는 Plume tick이 돌지 않아 프레임 번호도
 //   그대로이기 때문이다.
+// - material: 머티리얼 참조·덮어쓰기 상태(10.18.6절).
 //
 // 수명: EffectSceneProxy가 가진다. 스레드: 게임 lane 전용이다.
 struct PlumeRendererState {
     explicit PlumeRendererState(Allocator& allocator) noexcept
-        : values(allocator), userIndices(allocator) {
+        : values(allocator), userIndices(allocator), material(allocator) {
     }
 
     uint32 sprite = 0;
@@ -50,6 +52,7 @@ struct PlumeRendererState {
     bool hasValues = false;
     float tickDeltaSeconds = 0.0f;
     uint64 tickedBuild = 0;
+    PlumeSpriteMaterialState material;
 };
 
 } // namespace rocks

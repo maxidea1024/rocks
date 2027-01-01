@@ -1,3 +1,5 @@
+#include "NetStateTextParts.h"
+
 #include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Text/StringBuilder.h>
@@ -63,6 +65,7 @@ void NetServerReplication::BeginInitialSync(uint32 connection) noexcept {
 
 NetInitialSync NetServerReplication::InitialSyncOf(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     if (target == nullptr) {
         return {};
     }
@@ -107,6 +110,10 @@ bool NetServerReplication::HasOrAwaits(uint32 connection, NetObjectId id) const 
 
 Result<void> NetServerReplication::DescribeInitialSync(uint32 connection,
                                                        StringBuilderBase& out) const noexcept {
+    if (IsSending()) {
+        return out.TryAppend(NetJudgingText);
+    }
+
     constexpr uint32 MaxTypes = 3;
     struct Counted {
         uint32 schema = 0;

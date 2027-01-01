@@ -1,9 +1,9 @@
 #include "BakeTextureInput.h"
 
+#include "../Bulk/BakeBulkReader.h"
+
 #include <AssetDatabase/EditorPackageSet.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
-#include <Object/ObjectRegistry.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 namespace rocks::bake_texture {
 
@@ -11,74 +11,90 @@ namespace bake_texture_input_file {
 
 namespace {
 
-// 쿠킹 mip 하나의 byte다(스트리밍 mip은 그 bulk의 앞 byteSize, 꼬리 mip은 꼬리 bulk 구간 — padding
-// 제외).
-Result<Span<const uint8>> PlatformMipBytes(const Package& package, const TexturePlatformData& data,
-                                           const TextureMipData& mip) noexcept {
-    if (!mip.bulk.IsEmpty()) {
-        auto bulk = package.BulkBytes(mip.bulk);
-        if (!bulk) {
-            return bulk;
+using bake_bulk::BakeBulk;
+
+// 쓰는 쿠킹 mip 수다.
+uint32 UsedMips(const BakeTextureSource& source, const BakeTextureOptions& options) noexcept {
+    return options.firstMipOnly ? 1 : source.mips;
+}
+
+// 쿠킹 mip의 byte가 든 bulk다. 스트리밍 mip은 제 bulk, 꼬리 mip은 꼬리 bulk다.
+const BulkDataRef& BulkOf(const TexturePlatformData& data, const TextureMipData& mip) noexcept {
+    return mip.bulk.IsEmpty() ? data.tailBulk : mip.bulk;
+}
+
+const BakeBulk* FindBulk(Span<const BakeBulk> bulks, AssetId package,
+                         const BulkDataRef& ref) noexcept {
+    for (const BakeBulk& bulk : bulks) {
+        if (bulk.package == package && bulk.ref == ref) {
+            return &bulk;
+        }
+    }
+
+    return nullptr;
+}
+
+// 이미 찾은 것은 다시 찾지 않는다(꼬리 mip들은 bulk 하나를 나눠 쓴다).
+Result<void> Locate(EditorPackageSet& packages, AssetId package, const BulkDataRef& ref,
+                    Array<BakeBulk>& out) noexcept {
+    if (FindBulk(out.View(), package, ref) != nullptr) {
+        return Result<void>::Success();
+    }
+
+    BakeBulk bulk(out.GetAllocator());
+    bulk.package = package;
+    bulk.ref = ref;
+    if (auto opened = packages.Open(package); !opened) {
+        if (opened.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(opened.Error());
         }
 
-        return bulk.Value().TrySlice(0, static_cast<usize>(mip.byteSize));
+        bulk.error = opened.Error();
+    } else if (auto located = bake_bulk::LocateBakeBulk(packages, bulk); !located) {
+        return located;
     }
 
-    if (data.tailBulk.IsEmpty()) {
-        return Result<Span<const uint8>>::Failure(ErrorCode::CorruptData);
-    }
-
-    auto tail = package.BulkBytes(data.tailBulk);
-    if (!tail) {
-        return tail;
-    }
-
-    return tail.Value().TrySlice(static_cast<usize>(mip.tailOffset),
-                                 static_cast<usize>(mip.byteSize));
+    return out.TryPushBack(Move(bulk));
 }
 
-// 패키지 하나에서 bulk를 통째로 복사한다.
-Result<void> CopyBulk(EditorPackageSet& packages, ObjectHandle package, const BulkDataRef& bulk,
-                      Array<uint8>& out, BakeTextureFailure& failure) noexcept {
-    auto resolved = packages.Registry().Resolve<Package>(packages.Access(), package);
-    if (!resolved) {
-        return failure.Report(resolved.Error(), AssetDiagnosticCode::MissingDependency);
+// bulk 하나를 통째로 읽는다. 못 읽은 까닭은 failure에 남긴다.
+Result<void> ReadBulk(bake_bulk::BakeBulkReader& reader, const BakeBulk* bulk, Array<uint8>& out,
+                      BakeTextureFailure& failure, AssetDiagnosticCode cause) noexcept {
+    auto read =
+        bulk != nullptr ? reader.Read(*bulk, out) : Result<void>::Failure(ErrorCode::NotFound);
+    if (read || read.Error() == ErrorCode::Cancelled) {
+        return read;
     }
 
-    auto value = resolved.Value().Get();
-    if (!value) {
-        return failure.Report(value.Error(), AssetDiagnosticCode::MissingDependency);
-    }
-
-    auto read = value.Value()->BulkBytes(bulk);
-    if (!read) {
-        return failure.Report(read.Error(), AssetDiagnosticCode::InvalidSource);
-    }
-
-    return out.TryAppend(read.Value());
+    return failure.Report(read.Error(), cause);
 }
 
-Result<void> CopyCooked(EditorPackageSet& packages, const BakeTextureSource& source,
-                        const BakeTextureOptions& options, BakeTextureInput& out,
-                        BakeTextureFailure& failure) noexcept {
-    auto resolved = packages.Registry().Resolve<Package>(packages.Access(), source.package);
-    if (!resolved) {
-        return failure.Report(resolved.Error());
-    }
-
-    auto value = resolved.Value().Get();
-    if (!value) {
-        return failure.Report(value.Error());
-    }
-
-    const uint32 mips = options.firstMipOnly ? 1 : source.mips;
+// 쓰는 mip마다 bulk에서 제 구간을 떼어 잇는다(padding은 넣지 않는다).
+Result<void> ReadCooked(bake_bulk::BakeBulkReader& reader, const BakeTextureSource& source,
+                        const BakeTextureOptions& options, Span<const BakeBulk> bulks,
+                        BakeTextureInput& out, BakeTextureFailure& failure) noexcept {
+    Array<uint8> bytes(out.bytes.GetAllocator());
+    const BakeBulk* loaded = nullptr;
+    const uint32 mips = UsedMips(source, options);
     for (uint32 index = 0; index < mips; ++index) {
-        auto read = PlatformMipBytes(*value.Value(), source.platform, source.platform.mips[index]);
-        if (!read) {
-            return failure.Report(read.Error());
+        const TextureMipData& mip = source.platform.mips[index];
+        const BakeBulk* bulk = FindBulk(bulks, source.package, BulkOf(source.platform, mip));
+        if (bulk == nullptr || bulk != loaded) {
+            if (auto read = ReadBulk(reader, bulk, bytes, failure, AssetDiagnosticCode::None);
+                !read || failure.failed) {
+                return read;
+            }
+
+            loaded = bulk;
         }
 
-        if (auto copied = out.bytes.TryAppend(read.Value()); !copied) {
+        const usize offset = mip.bulk.IsEmpty() ? static_cast<usize>(mip.tailOffset) : 0;
+        auto slice = bytes.View().TrySlice(offset, static_cast<usize>(mip.byteSize));
+        if (!slice) {
+            return failure.Report(slice.Error());
+        }
+
+        if (auto copied = out.bytes.TryAppend(slice.Value()); !copied) {
             return copied;
         }
     }
@@ -90,25 +106,57 @@ Result<void> CopyCooked(EditorPackageSet& packages, const BakeTextureSource& sou
 
 } // namespace bake_texture_input_file
 
-Result<void> ReadBakeTextureInput(EditorPackageSet& packages, const BakeTextureSource& source,
-                                  const BakeTextureOptions& options, BakeTextureInput& out,
+Result<void> LocateBakeTexture(EditorPackageSet& packages, const BakeTextureSource& source,
+                               const BakeTextureOptions& options,
+                               Array<bake_bulk::BakeBulk>& out) noexcept {
+    using namespace bake_texture_input_file;
+    out.Clear();
+    if (source.cooked) {
+        const uint32 mips = UsedMips(source, options);
+        for (uint32 index = 0; index < mips; ++index) {
+            if (auto located = Locate(packages, source.package,
+                                      BulkOf(source.platform, source.platform.mips[index]), out);
+                !located) {
+                return located;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (source.composite) {
+        if (auto located = Locate(packages, source.compositePackage, source.compositeBulk, out);
+            !located) {
+            return located;
+        }
+    }
+
+    return Locate(packages, source.package, source.sourceBulk, out);
+}
+
+Result<void> ReadBakeTextureInput(bake_bulk::BakeBulkReader& reader,
+                                  const BakeTextureSource& source,
+                                  const BakeTextureOptions& options,
+                                  Span<const bake_bulk::BakeBulk> bulks, BakeTextureInput& out,
                                   BakeTextureFailure& failure) noexcept {
     using namespace bake_texture_input_file;
     out.bytes.Clear();
     out.compositeBytes.Clear();
     if (source.cooked) {
-        return CopyCooked(packages, source, options, out, failure);
+        return ReadCooked(reader, source, options, bulks, out, failure);
     }
 
     if (source.composite) {
-        if (auto copied = CopyBulk(packages, source.compositePackage, source.compositeBulk,
-                                   out.compositeBytes, failure);
-            !copied || failure.failed) {
-            return copied;
+        const BakeBulk* bulk = FindBulk(bulks, source.compositePackage, source.compositeBulk);
+        if (auto read = ReadBulk(reader, bulk, out.compositeBytes, failure,
+                                 AssetDiagnosticCode::InvalidSource);
+            !read || failure.failed) {
+            return read;
         }
     }
 
-    return CopyBulk(packages, source.package, source.sourceBulk, out.bytes, failure);
+    return ReadBulk(reader, FindBulk(bulks, source.package, source.sourceBulk), out.bytes, failure,
+                    AssetDiagnosticCode::InvalidSource);
 }
 
 } // namespace rocks::bake_texture

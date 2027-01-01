@@ -1,11 +1,17 @@
 #include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+
+#include "LightmapPreviewSettings.h"
 
 namespace rocks {
 
@@ -16,6 +22,18 @@ inline constexpr LogCategory LogRenderStaticLighting{"WorldIntegration.RenderSce
 // 품질마다 계수 쌍의 첫 칸이다(LightmapInstanceEntry::scaleVectors — HQ 0·1, LQ 2·3).
 inline constexpr uint32 HighQualityFirstCoefficient = 0;
 inline constexpr uint32 LowQualityFirstCoefficient = 2;
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 굽는 중에 바꾼 Mobility까지 본다.
+bool IsStaticComponent(World& world, ObjectHandle component) noexcept {
+    ComponentMobility mobility = ComponentMobility::Movable;
+    (void)world.With<SceneComponent>(
+        component, [&mobility](SceneComponent& value) noexcept { mobility = value.Mobility(); });
+    return mobility == ComponentMobility::Static;
+}
+
+#endif
 
 RenderLightmapAtlasKey MakeAtlasKey(const LightingAtlasTextures& textures,
                                     bool highQuality) noexcept {
@@ -44,6 +62,9 @@ bool HasHighQualityCoefficients(Span<const LightingAtlasTextures> atlases) noexc
 
 RenderSceneStaticLighting::RenderSceneStaticLighting(Allocator& allocator) noexcept
     : allocator_(allocator), data_(allocator), dataNumbers_(allocator), volumes_(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+      previews_{RenderSceneLightmapPreview(allocator), RenderSceneLightmapPreview(allocator)},
+#endif
       readyCells_(allocator) {
 }
 
@@ -75,16 +96,33 @@ RenderSceneStaticLighting::Prepare(World& world, RenderSceneConnection& connecti
                                             data.state != DataState::Ready);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    const bool isPreviewSwitched = PreparePreview(world, registry, connection, change);
+#endif
     // 볼륨은 그 자료를 쓰는 동안만 켠다. atlas가 실패해 굽지 않은 것으로 그리는 장면에서 켜면
     // Static 광원의 간접광이 겹친다.
     const bool isVolumeChanged =
         volumes_.UpdateUsed([this](uint64 serial) noexcept { return FindUsed(serial) != nullptr; });
     change.usedLevels = change.usedLevels || isVolumeChanged;
     change.sky = hadUsedLevels != HasUsedLevels() || usedLowQuality != UsesLowQualityLightmaps();
+#if ROCKS_WITH_EDITOR_DATA
+    // 미리보기를 켠 채로도 굽지 않는 Level의 게시 자료는 화면에 있다. 그 변화는 그대로 알린다.
+    change.usedLevels = change.usedLevels || isPreviewSwitched;
+    change.sky = change.sky || isPreviewSwitched;
+#endif
     return change;
 }
 
-void RenderSceneStaticLighting::Clear(RenderSceneConnection& connection) noexcept {
+void RenderSceneStaticLighting::Clear([[maybe_unused]] World* world,
+                                      RenderSceneConnection& connection) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+    ShownPreview().Clear(registry != nullptr ? registry->Preview() : nullptr, connection);
+    NextPreview().Clear(registry != nullptr ? registry->NextPreview() : nullptr, connection);
+    if (registry != nullptr && registry->IsPreviewFinishing()) {
+        registry->EndPreview();
+    }
+#endif
     for (Data& data : data_) {
         Release(data, connection);
     }
@@ -276,6 +314,131 @@ void RenderSceneStaticLighting::Poll(const RenderSceneConnection& connection,
     }
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
+bool RenderSceneStaticLighting::PreparePreview(World& world, LevelLightingRegistry* registry,
+                                               RenderSceneConnection& connection,
+                                               RenderSceneLightingChange& change) noexcept {
+    const bool canShow = registry != nullptr && connection.UsesHighQualityLightmaps();
+    LightmapPreview* source = canShow ? registry->Preview() : nullptr;
+    const bool isEnded =
+        source != nullptr && registry->IsPreviewFinishing() &&
+        (source->IsHidden() || !ShownPreview().IsShowing(source) || IsPublishSettled(*registry));
+    if (isEnded) {
+        registry->EndPreview();
+        source = nullptr;
+    }
+
+    const bool wasShown = ShownPreview().IsShown();
+    const uint64 lastSerial = ShownPreview().Serial();
+    LightmapPreview* next = source != nullptr ? registry->NextPreview() : nullptr;
+    if (NextPreview().Holds(source)) {
+        // 앞의 굽기만 취소되어 등록부가 다음 것을 앞에 두었다.
+        shownPreview_ = 1 - shownPreview_;
+    }
+
+    volumes_.PollPreviews(connection);
+    ShownPreview().Follow(source, connection, volumes_);
+    NextPreview().Follow(next, connection, volumes_);
+    // 놓은 텍스처가 회수된 뒤에 새로 만든다. 상한을 잠깐이라도 넘기지 않는다.
+    const bool isLeaving = ShownPreview().HasLeavingTextures(connection);
+    const bool canCreate = !NextPreview().HasLeavingTextures(connection) && !isLeaving;
+    // 화면의 것이 먼저 올리고, 준비 중인 것은 남은 만큼 올린다.
+    uint64 uploadBytes = lightmap_preview_settings::UploadBytes();
+    ShownPreview().Prepare(source, connection, volumes_, uploadBytes, canCreate);
+    NextPreview().Prepare(next, connection, volumes_, uploadBytes, canCreate);
+    if (next != nullptr && SwitchPreview(*registry, connection)) {
+        source = next;
+    }
+
+    ShownPreview().Show(source, volumes_);
+    ShownPreview().RetryVolume(connection, volumes_);
+    const bool isShown = ShownPreview().IsShown();
+    const bool isSwitched =
+        wasShown != isShown || (wasShown && lastSerial != ShownPreview().Serial());
+    const bool hasChangedMeshes = ShownPreview().TakeChangedMeshes(source) && isShown;
+    const auto isLightBaked = [&](const LightBakeKey& light) noexcept {
+        return IsLightBaked(world, *registry, *source, light);
+    };
+    change.answers = change.answers || isSwitched || hasChangedMeshes ||
+                     ShownPreview().HasChangedLight(isLightBaked);
+    if (change.answers) {
+        ShownPreview().UpdateBlocked(source, isLightBaked);
+    }
+
+    return isSwitched;
+}
+
+bool RenderSceneStaticLighting::SwitchPreview(LevelLightingRegistry& registry,
+                                              RenderSceneConnection& connection) noexcept {
+    const bool hasFailed = NextPreview().HasFailed();
+    if (!hasFailed && !NextPreview().IsReady(volumes_)) {
+        return false;
+    }
+
+    registry.SwitchPreview();
+    shownPreview_ = 1 - shownPreview_;
+    NextPreview().Follow(nullptr, connection, volumes_);
+    if (hasFailed) {
+        // 앞의 것이 비운 메모리로 한 번 더 해 본다.
+        ShownPreview().Restart(connection, volumes_);
+    }
+
+    return true;
+}
+
+bool RenderSceneStaticLighting::IsPublishSettled(
+    const LevelLightingRegistry& registry) const noexcept {
+    bool isSettled = true;
+    registry.ForEachPreviewPublish(
+        [this, &isSettled](PublishedLightingState state, uint64 serial) noexcept {
+            if (state != PublishedLightingState::Registered) {
+                isSettled = isSettled && state == PublishedLightingState::Missing;
+                return;
+            }
+
+            // 적지 못한 자료는 굽지 않은 것으로 남는다.
+            const uint32* number = dataNumbers_.Find(serial);
+            const bool isWaiting = number != nullptr && data_[*number].state == DataState::Waiting;
+            isSettled = isSettled && !isWaiting && volumes_.AreVolumesSettled(serial);
+        });
+    return isSettled;
+}
+
+bool RenderSceneStaticLighting::IsLightBaked(World& world, LevelLightingRegistry& registry,
+                                             const LightmapPreview& source,
+                                             const LightBakeKey& light) const noexcept {
+    using namespace render_scene_static_lighting_cpp;
+    const Result<ObjectHandle> component = registry.FindLightComponent(light);
+    if (!component) {
+        return false;
+    }
+
+    // 구운 뒤 사라진 광원이다.
+    if (component.Value().IsNull()) {
+        return true;
+    }
+
+    // 굽는 중에 Mobility를 바꾼 광원은 동적으로 그린다(FindLight와 같은 규칙).
+    if (source.HasStaticLight(light)) {
+        return IsStaticComponent(world, component.Value());
+    }
+
+    const LightBakeLightFound found = registry.FindValidLight(component.Value());
+    return found.IsFound() && found.entry->hasStaticLighting && FindUsed(found.serial) != nullptr;
+}
+
+#endif
+
+bool RenderSceneStaticLighting::IsPreviewed(
+    [[maybe_unused]] const RenderSceneInstanceLighting& lighting) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return (lighting.serial & RenderSceneLightmapPreview::InstanceSerialBit) != 0;
+#else
+    return false;
+#endif
+}
+
 bool RenderSceneStaticLighting::IsReadyCell(ObjectHandle level) const noexcept {
     return readyCells_.Contains(level);
 }
@@ -286,6 +449,15 @@ void RenderSceneStaticLighting::Release(Data& data, RenderSceneConnection& conne
     }
 
     data.atlases.Clear();
+}
+
+bool RenderSceneStaticLighting::IsHiddenByPreview(
+    [[maybe_unused]] const Data& data) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return ShownPreview().HidesLevel(data.level);
+#else
+    return false;
+#endif
 }
 
 bool RenderSceneStaticLighting::IsUsed(const Data& data) const noexcept {
@@ -300,10 +472,21 @@ RenderSceneStaticLighting::FindUsed(uint64 serial) const noexcept {
 
 RenderSceneInstanceLighting
 RenderSceneStaticLighting::FindInstance(World& world, ObjectHandle component, uint32 lod,
-                                        uint32 texCoordIndex) const noexcept {
+                                        uint32 texCoordIndex,
+                                        [[maybe_unused]] const AssetId& mesh) const noexcept {
     using namespace render_scene_static_lighting_cpp;
     RenderSceneInstanceLighting lighting;
     auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+#if ROCKS_WITH_EDITOR_DATA
+    if (const LightmapPreview* source = registry != nullptr ? registry->Preview() : nullptr;
+        ShownPreview().IsShowing(source)) {
+        const auto key = MakeLightBakeKey(world, allocator_, component);
+        if (key && ShownPreview().Find(*source, key.Value(), lod, mesh, texCoordIndex, lighting)) {
+            return lighting;
+        }
+    }
+#endif
+
     if (registry == nullptr || data_.IsEmpty()) {
         return lighting;
     }
@@ -339,8 +522,29 @@ RenderSceneStaticLighting::FindInstance(World& world, ObjectHandle component, ui
 
 RenderSceneLightLighting
 RenderSceneStaticLighting::FindLight(World& world, ObjectHandle component) const noexcept {
+    using namespace render_scene_static_lighting_cpp;
     RenderSceneLightLighting lighting;
     auto* registry = world.GetSubsystem<LevelLightingRegistry>();
+#if ROCKS_WITH_EDITOR_DATA
+    if (const LightmapPreview* source = registry != nullptr ? registry->Preview() : nullptr;
+        ShownPreview().IsShowing(source)) {
+        // 미리보기에는 구운 그림자가 없다. 구운 그림자를 쓰는 광원은 미리보기 물체에서 모두 가려진
+        // 것으로 읽혀 빛이 사라진다.
+        if (!IsStaticComponent(world, component)) {
+            lighting.isPreviewed = true;
+            return lighting;
+        }
+
+        const auto key = MakeLightBakeKey(world, allocator_, component);
+        if (key && source->HasStaticLight(key.Value())) {
+            lighting.isValid = true;
+            lighting.hasStaticLighting = true;
+            lighting.isPreviewed = true;
+            return lighting;
+        }
+    }
+#endif
+
     if (registry == nullptr || data_.IsEmpty()) {
         return lighting;
     }
@@ -357,6 +561,12 @@ RenderSceneStaticLighting::FindLight(World& world, ObjectHandle component) const
 }
 
 bool RenderSceneStaticLighting::HasUsedLevels() const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (ShownPreview().IsShown()) {
+        return true;
+    }
+#endif
+
     for (const Data& data : data_) {
         if (IsUsed(data)) {
             return true;
@@ -368,7 +578,7 @@ bool RenderSceneStaticLighting::HasUsedLevels() const noexcept {
 
 bool RenderSceneStaticLighting::UsesLowQualityLightmaps() const noexcept {
     for (const Data& data : data_) {
-        if (IsUsed(data) && !data.highQuality) {
+        if (IsUsed(data) && !data.highQuality && !IsHiddenByPreview(data)) {
             return true;
         }
     }

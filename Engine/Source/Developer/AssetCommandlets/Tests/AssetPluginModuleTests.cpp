@@ -4,15 +4,16 @@
 #include <AssetCommandlets/AssetCookCommandlet.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <TestSupport/Test.h>
 
 // 에셋 명령의 프로젝트 플러그인 모듈 시작 시험이다(Docs/Design/UiToolkit/53-Ut6Completion/
 // 53.07-Uh3Design.ko.md 53.7.5절 6항 b — UH3e2): 이 실행 파일이 링크한 플러그인
 // (UiInventorySample)은 모듈이 시작돼 그 타입이 세션 타입 표에 있음, 켠 플러그인의 모듈이 실행
-// 파일에 없으면 경고 줄을 쓰고 계속, 끈 플러그인(기본 꺼짐·기술자에서 끔)·Developer·Editor 모듈·
-// loadingPhase None·엔진 전용 세션은 모으지 않음, 호스트가 출시 플랫폼이 아닌 프로젝트와 조건 있는
-// 참조, 기술자·플러그인 해석이 실패하면 그 경로나 이름이 든 줄과 1, asset-load-cooked <대상>도
-// 같은 규칙.
+// 파일에 없으면 경고 줄(Developer 모듈이면 안내 줄)을 쓰고 계속, 끈 플러그인(기본 꺼짐·기술자에서
+// 끔)·Editor 모듈·loadingPhase None·엔진 전용 세션은 모으지 않음, 호스트가 출시 플랫폼이 아닌
+// 프로젝트와 조건 있는 참조, 기술자·플러그인 해석이 실패하면 그 경로나 이름이 든 줄과 1,
+// asset-load-cooked <대상>도 같은 규칙.
 using namespace rocks;
 namespace asset_plugin_module_tests_file {
 
@@ -26,6 +27,10 @@ constexpr StringView GhostModule = "GhostInventoryModule";
 constexpr StringView GhostWarning =
     "plugin-test: warning: GhostInventoryModule: plugin module is not linked into this host; its "
     "asset types are not available\n";
+// 없는 Developer 모듈의 안내 줄이다.
+constexpr StringView GhostNote =
+    "plugin-test: note: GhostInventoryModule: plugin tool module is not linked into this host; its "
+    "cook processors and asset hooks are not available\n";
 // 호스트와 다른 플랫폼 이름이다(호스트 도구 규칙 시험).
 constexpr StringView ForeignPlatform = "Android";
 
@@ -59,6 +64,24 @@ struct PluginRun {
     AssetCommandContext context;
     Captured captured;
 };
+
+// names에 name이 있는지다.
+bool HasName(Span<const StringView> names, StringView name) noexcept {
+    for (const StringView entry : names) {
+        if (entry == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 이 시험의 플러그인(Ghost)이 어느 목록에도 없는지다. 기본으로 켜진 엔진 플러그인(임포터)의
+// Developer 모듈은 이 실행 파일이 링크하므로 Linked에 늘 있다.
+bool HasNoGhost(const ProjectPluginModules& plugins) noexcept {
+    return !HasName(plugins.Linked(), GhostModule) && plugins.NotLinked().IsEmpty() &&
+           plugins.NotLinkedTools().IsEmpty();
+}
 
 // scene/Plugins/Ghost에 Ghost 플러그인(모듈 GhostInventoryModule — 형식 moduleType, 모듈 항목에
 // 더할 칸 moduleExtra, 기술자에 더할 칸 pluginExtra — 둘 다 ", "로 시작)을 쓴다.
@@ -96,9 +119,16 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     const int32 opened = run.Open(scene.root.Root(), session);
     CHECK(run.Error().IsEmpty());
     REQUIRE(opened == 0);
-    REQUIRE(session.plugins.Linked().Size() == 1);
-    CHECK(session.plugins.Linked()[0] == "UiInventorySample");
-    CHECK(session.plugins.NotLinked().IsEmpty());
+    // 도구 모듈과 기본으로 켜진 임포터 플러그인의 Developer 모듈도
+    // 시작한다(Docs/Design/BuildTargets 3.13절 BD53).
+    const StringView started[] = {"UiInventorySample", "UiInventorySampleTools", "GltfImporter",
+                                  "UsdImporter"};
+    for (const StringView name : started) {
+        CHECK(HasName(session.plugins.Linked(), name));
+        CHECK(run.context.modules->IsStarted(name));
+    }
+
+    CHECK(session.plugins.NotLinked().IsEmpty() && session.plugins.NotLinkedTools().IsEmpty());
 
     const StringView names[] = {"InventoryItemViewModel", "InventoryViewModel", "InventoryScreen",
                                 "InventoryEntryWidget"};
@@ -108,6 +138,31 @@ TEST(AssetPluginModules_StartsEnabledPlugin) {
     }
 }
 
+// UncookedOnly 모듈(머티리얼 노드)도 프로젝트를 여는 명령이 시작한다. 빠지면 그 노드를 쓰는
+// 머티리얼이 출력 없이 쿠킹된다(Docs/Design/MaterialSystem 21.4절).
+TEST(AssetPluginModules_StartsUncookedOnlyModule) {
+    SystemAllocator allocator;
+    CommandScene scene("asset-plugin-uncooked");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.WriteFile("Scene.rocksproject",
+                            "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { "
+                            "\"name\": \"RenderTrace\", \"enabled\": true } ] }\n"));
+    PluginRun run(allocator);
+    run.context.typeModule = StringView();
+    EditSession session(run.context);
+    const int32 opened = run.Open(scene.root.Root(), session);
+    CHECK(run.Error().IsEmpty());
+    REQUIRE(opened == 0);
+    // 기본으로 켜진 임포터 플러그인의 모듈도 함께 시작한다.
+    constexpr StringView Module = "RenderTraceMaterial";
+    CHECK(HasName(session.plugins.Linked(), Module));
+    CHECK(run.context.modules->IsStarted(Module));
+    CHECK(session.plugins.NotLinked().IsEmpty() && session.plugins.NotLinkedTools().IsEmpty());
+    constexpr StringView Properties = "RenderTracePhysicalMaterialOutputProperties";
+    CHECK(static_cast<bool>(session.types.Types().AcquireByToolName(
+        Span<const char>(Properties.Data(), Properties.ByteCount()))));
+}
+
 // 켠 플러그인의 모듈이 실행 파일에 없으면 경고 줄을 쓰고 세션은 열린다(에셋 타입이 없는 플러그인을
 // 켠 프로젝트가 모든 명령에서 막히지 않게).
 TEST(AssetPluginModules_NotLinkedModuleWarns) {
@@ -115,8 +170,8 @@ TEST(AssetPluginModules_NotLinkedModuleWarns) {
     CommandScene scene("asset-plugin-not-linked");
     REQUIRE(scene.ready);
     PluginRun run(allocator);
-    // Runtime뿐 아니라 ClientOnly·ServerOnly 모듈도 모은다(UE 에디터 쿠커와 같다).
-    const StringView kinds[] = {"Runtime", "ClientOnly", "ServerOnly"};
+    // Runtime뿐 아니라 ClientOnly·ServerOnly·UncookedOnly 모듈도 모은다(UE 에디터 쿠커와 같다).
+    const StringView kinds[] = {"Runtime", "ClientOnly", "ServerOnly", "UncookedOnly"};
     for (const StringView kind : kinds) {
         REQUIRE(WriteGhostPlugin(scene, false, kind));
         REQUIRE(scene.WriteFile("Scene.rocksproject",
@@ -126,7 +181,7 @@ TEST(AssetPluginModules_NotLinkedModuleWarns) {
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
         CHECK(run.Error() == GhostWarning);
-        CHECK(session.plugins.Linked().IsEmpty());
+        CHECK(!HasName(session.plugins.Linked(), GhostModule));
         REQUIRE(session.plugins.NotLinked().Size() == 1);
         CHECK(session.plugins.NotLinked()[0] == GhostModule);
     }
@@ -230,7 +285,7 @@ TEST(AssetPluginModules_DisabledAndNonRuntimeNotStarted) {
     {
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
-        CHECK(session.plugins.Linked().IsEmpty() && session.plugins.NotLinked().IsEmpty());
+        CHECK(HasNoGhost(session.plugins));
         CHECK(run.Error().IsEmpty());
     }
 
@@ -243,17 +298,27 @@ TEST(AssetPluginModules_DisabledAndNonRuntimeNotStarted) {
     {
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
-        CHECK(session.plugins.Linked().IsEmpty() && session.plugins.NotLinked().IsEmpty());
+        CHECK(HasNoGhost(session.plugins));
     }
 
-    // 켠 플러그인이라도 Developer·Editor 모듈은 시작하지 않는다(호스트가 등록한다).
-    const StringView kinds[] = {"Developer", "Editor"};
-    for (const StringView kind : kinds) {
-        REQUIRE(WriteGhostPlugin(scene, true, kind));
-        REQUIRE(scene.WriteFile("Scene.rocksproject", MinimalProjectDescriptor));
+    // 켠 플러그인이라도 Editor 모듈은 시작하지 않는다.
+    REQUIRE(scene.WriteFile("Scene.rocksproject", MinimalProjectDescriptor));
+    REQUIRE(WriteGhostPlugin(scene, true, "Editor"));
+    {
         EditSession session(run.context);
         CHECK(run.Open(scene.root.Root(), session) == 0);
-        CHECK(session.plugins.Linked().IsEmpty() && session.plugins.NotLinked().IsEmpty());
+        CHECK(HasNoGhost(session.plugins));
+        CHECK(run.Error().IsEmpty());
+    }
+
+    // Developer 모듈은 모은다. 이 실행 파일에 없으면 경고가 아니라 안내다.
+    REQUIRE(WriteGhostPlugin(scene, true, "Developer"));
+    {
+        EditSession session(run.context);
+        CHECK(run.Open(scene.root.Root(), session) == 0);
+        CHECK(session.plugins.NotLinked().IsEmpty());
+        CHECK(HasName(session.plugins.NotLinkedTools(), GhostModule));
+        CHECK(run.Error() == GhostNote);
     }
 
     // loadingPhase None은 스스로 올릴 때만 뜨는 모듈이다(엔진 단계가 시작하지 않는다).

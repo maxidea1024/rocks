@@ -1310,6 +1310,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 핀을 만드는 배열 원소(7.7절): Details에서 더한 원소가 새 핀을 갖는다.
+    if (!SelfCheckPinElements(context)) {
+        passed = false;
+    }
+
     // Usage(7.6절): 사용 대상마다 체크 상자 한 줄이다.
     if (!SelfCheckUsages(context)) {
         passed = false;

@@ -82,9 +82,11 @@ Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
         return Result<void>::Failure(present.Error());
     }
 
+    // 그 타입의 결과를 바꾸지 않는 비트는 쿠킹하지 않는다(ShaderSystem 16.7절 SSD112).
     const uint32 permutation =
-        (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-        (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation;
+        ((clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
+         (irisNormal ? DeferredLightingIrisNormal : 0u) | typePermutation) &
+        DeferredLightingPermutationMask(type);
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
         Log::Error(
@@ -193,6 +195,13 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     if (!reflection && inputs.virtualShadows.pages.IsNull()) {
         Log::Error(LogRenderer, "Renderer deferred lighting pass needs the virtual shadow pages "
                                 "(empty ones when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!reflection &&
+        (inputs.virtualShadowDirectionalMask.IsNull() || inputs.virtualShadowLocalMask.IsNull())) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass needs both virtual shadow screen "
+                                "masks (empty ones when absent)");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -319,16 +328,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
             .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
             .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics)
-            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.virtualShadowDirectionalMask, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.virtualShadowLocalMask, graphics::ResourceAccess::SrvGraphics);
         DeclareVirtualShadowReads(inputs.virtualShadows, graphics::ResourceAccess::SrvGraphics,
                                   accesses);
-        const GraphTexture masks[] = {inputs.virtualShadowDirectionalMask,
-                                      inputs.virtualShadowLocalMask};
-        for (const GraphTexture mask : masks) {
-            if (!mask.IsNull()) {
-                accesses.Texture(mask, graphics::ResourceAccess::SrvGraphics);
-            }
-        }
     }
 
     if (layered) {

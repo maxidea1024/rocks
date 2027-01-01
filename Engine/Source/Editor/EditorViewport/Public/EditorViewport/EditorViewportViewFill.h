@@ -57,6 +57,18 @@ ROCKS_EDITORVIEWPORT_API bool FillEditorViewportView(const EditorViewportCamera&
                                                      const EditorViewportViewInput& input,
                                                      render::ViewDesc& view) noexcept;
 
+// 위의 함수가 채우는 칸 가운데 카메라와 투영, 크기만 채운다. 그리지 않고 무엇이 보이는지만 볼 때
+// 쓴다. size가 0 이하면 view를 건드리지 않고 거짓이다.
+//
+// 사용 예:
+//   render::ViewDesc view;
+//   if (FillEditorViewportCamera(viewport.Navigation().Camera(), viewport.PixelSize(), view)) {
+//       auto frustum = render::TryMakeViewFrustum(view);
+//   }
+ROCKS_EDITORVIEWPORT_API bool FillEditorViewportCamera(const EditorViewportCamera& camera,
+                                                       IntVec2 size,
+                                                       render::ViewDesc& view) noexcept;
+
 // bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
 // 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다(거리는 UE 값 × EditorViewportFocusPadding —
 // 37.15절 4). 직교는 위치를 중심에 두고, keepOrthoZoom(UE Ctrl)이 아니면 확대를 반경 × 30으로

@@ -9,6 +9,7 @@
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -172,7 +173,7 @@ Result<void> Hyperlink::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 밑줄은 글자 레이블 아래 끝에 그린다(UE 밑줄 brush는 버튼 아래 3/16 테두리).
     const Geometry& text = label_->GetGeometry();
     const float width = text.size.x;
-    const float thickness = style_.underlineThickness;
+    const float thickness = WholePixels(text, style_.underlineThickness);
     const float y = text.size.y - thickness;
     if (width <= 0 || y < 0) {
         return painted;

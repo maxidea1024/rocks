@@ -195,14 +195,19 @@ public:
         return run_.state;
     }
 
-    // 프레임 사이에 남는 페이지 기록, 페이지의 차례, 깊이의 풀이다. EndFrame 뒤에 읽는다. 풀이
-    // 없으면 null이다.
+    // 프레임 사이에 남는 페이지 기록, 페이지의 차례, 페이지 표(끝에 마지막 화면의 맵 자료가
+    // 이어진다), 깊이의 풀이다. EndFrame 뒤에 읽는다. 풀이 없으면 null이다. EndFrame이 이미
+    // 내보냈으므로 부르는 쪽이 같은 버퍼를 다시 내보낼 수 없다.
     RenderHandle Records() const noexcept {
         return recordsHandle_;
     }
 
     RenderHandle Order() const noexcept {
         return orderHandle_;
+    }
+
+    RenderHandle Table() const noexcept {
+        return tableHandle_;
     }
 
     RenderHandle Depths() const noexcept {

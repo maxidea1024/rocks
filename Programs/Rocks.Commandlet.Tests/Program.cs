@@ -8,10 +8,20 @@ if (args.Length is not (2 or 4) || args[0] != "--executable" || !File.Exists(arg
     return 2;
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Commandlet.Tests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 string sparksCli = args.Length == 4 ? Path.GetFullPath(args[3]) : "";
 
 // 시험 프로젝트의 최소 기술자다(필수인 fileVersion과 engineVersion만 — 에셋 명령이 기술자를 읽어 프로젝트가 켠 플러그인을 푼다, UiToolkit 53.7.5절 6항 b).
 const string MinimalProjectDescriptor = "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\" }\n";
+// 교환 임포터는 프로젝트가 플러그인을 켜야 쓴다(Docs/Design/BuildTargets 3.15절 BD68).
+const string ExchangeProjectDescriptor =
+    "{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": [ { \"name\": \"UnrealExchange\", \"enabled\": true } ] }\n";
 
 string executable = Path.GetFullPath(args[1]);
 string workingDirectory = Path.GetDirectoryName(executable)!;
@@ -20,10 +30,6 @@ int failures = 0;
 // Engine/Content의 엔진 기본 머티리얼을 색인·쿠킹하지 않는다 — AssetSystem 10.4절 EC2 세부 5, MaterialSystem 11.3절 EC4b).
 string toolRoot = Path.Combine(Path.GetTempPath(), $"rocks-commandlet-engine-{Environment.ProcessId}");
 string toolExecutable = EngineCookLayout(executable, toolRoot);
-// 실행 파일에 실린 견본 플러그인 하나만 격리한 엔진에 둔다(기술자만 — 모듈은 실행 파일 안에 있다).
-const string SamplePluginFile = "Engine/Plugins/Samples/UiInventorySample/UiInventorySample.rocksplugin";
-Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(toolRoot, SamplePluginFile))!);
-File.Copy(Path.Combine(FindRepositoryRoot(executable).FullName, SamplePluginFile), Path.Combine(toolRoot, SamplePluginFile), true);
 
 async Task Check(string label, string[] arguments, int exit, string stdout, string stderr, string? directory = null)
 {
@@ -56,11 +62,11 @@ async Task CheckScriptModuleAsync(string directory)
     Directory.CreateDirectory(Path.Combine(source, "Racing"));
     File.WriteAllText(password, "module password\n");
     File.WriteAllText(Path.Combine(source, "Game", "SparksPackage.json5"), "{ name: \"Game\", sparks: 1, profile: \"core\" }\n");
-    File.WriteAllText(Path.Combine(source, "Game", "Laps.spark"), "fn Laps(count: int) -> int {\n    return count + 1;\n}\n");
+    File.WriteAllText(Path.Combine(source, "Game", "Laps.spark"), "fn Laps(count: int): int {\n    return count + 1;\n}\n");
     File.WriteAllText(Path.Combine(source, "Racing", "SparksPackage.json5"),
         "{ name: \"Racing\", sparks: 1, profile: \"core\", dependencies: [\"Game\"] }\n");
     File.WriteAllText(Path.Combine(source, "Racing", "Track.spark"),
-        "import Game.Laps;\n\nfn Finish(count: int) -> int {\n    return Laps(count);\n}\n");
+        "import Game.Laps;\n\nfn Finish(count: int): int {\n    return Laps(count);\n}\n");
     ProcessResult built = await ProcessRunner.RunAsync(new(sparksCli, ["build", source, "--out", output, "--program", list],
         directory, Timeout: TimeSpan.FromSeconds(30)));
     Console.WriteLine($"script-module build: {(built.ExitCode == 0 ? "PASS" : "FAIL")}");
@@ -2285,7 +2291,8 @@ try
 {
     string project = Path.Combine(unrealDirectory, "Unreal");
     Directory.CreateDirectory(project);
-    File.WriteAllText(Path.Combine(project, "Unreal.rocksproject"), MinimalProjectDescriptor);
+    string descriptor = Path.Combine(project, "Unreal.rocksproject");
+    File.WriteAllText(descriptor, ExchangeProjectDescriptor);
     string projectOption = $"--project={project}";
     string bundle = Path.Combine(FindRepositoryRoot(executable).FullName, "Engine", "Plugins", "Importers", "UnrealExchange", "Tests",
         "Bundles", "Basic.rxbundle");
@@ -2323,6 +2330,23 @@ try
         reimported);
     ProcessResult plainReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
     ReportUnreal("asset-reimport of an exchange texture", plainReimport.ExitCode == 0, plainReimport);
+
+    // 플러그인을 끈 프로젝트(BuildTargets 3.15절 BD68·BD69): 교환 명령은 아무것도 하지 않고 1, 다시 가져오기와 상태는 플러그인 이름을 알린다.
+    File.WriteAllText(descriptor, MinimalProjectDescriptor);
+    byte[] importedTexture = File.ReadAllBytes(Path.Combine(project, "Content", "Unreal", "Game", "Textures", "T_Rock.rasset"));
+    ProcessResult disabled = await RunUnreal("asset-import-unreal", bundle, textureOnly, projectOption);
+    ReportUnreal("asset-import-unreal with the plugin off", disabled.ExitCode == 1 && disabled.StdOut.Length == 0 &&
+        disabled.StdErr.Contains("asset-import-unreal: PluginDisabled: the Unreal Exchange plugin is turned off in ", StringComparison.Ordinal) &&
+        File.ReadAllBytes(Path.Combine(project, "Content", "Unreal", "Game", "Textures", "T_Rock.rasset")).AsSpan().SequenceEqual(importedTexture),
+        disabled);
+    ProcessResult disabledReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
+    ReportUnreal("asset-reimport of an exchange texture with the plugin off", disabledReimport.ExitCode == 1 &&
+        disabledReimport.StdErr.Contains(" of the Unreal Exchange plugin, which ", StringComparison.Ordinal), disabledReimport);
+    ProcessResult disabledInfo = await RunUnreal("asset-info", "/Game/Unreal/Game/Textures/T_Rock", "--import", "--json", projectOption);
+    ReportUnreal("asset-info --import with the plugin off", disabledInfo.ExitCode == 0 && disabledInfo.StdOut.StartsWith('{') &&
+        disabledInfo.StdErr.Contains(" of the Unreal Exchange plugin, which ", StringComparison.Ordinal), disabledInfo);
+    File.WriteAllText(descriptor, ExchangeProjectDescriptor);
+
     ProcessResult notFound = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Nope.Nope", "--dry-run", projectOption);
     ReportUnreal("asset-import-unreal only not in the bundle", notFound.ExitCode == 1 &&
         notFound.StdErr.Contains("asset-import-unreal: NotFound: /Game/Nope.Nope: not in the bundle", StringComparison.Ordinal), notFound);
@@ -2719,11 +2743,14 @@ static string EngineCookLayout(string executable, string root)
 
     // 빈 엔진 필수 목록이다(저장소 목록의 엔진 기본 머티리얼은 Content 없는 배치에서 찾을 수 없다).
     File.WriteAllText(Path.Combine(root, "Engine", "Config", "EngineContent.json5"), "{\"requiredAssets\": []}\n");
-    // 견본 플러그인의 기술자다(asset-list linked plugin — 모듈은 실행 파일에 링크돼 있고 콘텐츠는 없다).
-    string samplePlugin = Path.Combine("Engine", "Plugins", "Samples", "UiInventorySample");
-    Directory.CreateDirectory(Path.Combine(root, samplePlugin));
-    File.Copy(Path.Combine(repository.FullName, samplePlugin, "UiInventorySample.rocksplugin"),
-        Path.Combine(root, samplePlugin, "UiInventorySample.rocksplugin"), true);
+    // 시험 프로젝트가 켜는 플러그인의 기술자다(asset-list linked plugin, asset-import-unreal). 모듈은 실행 파일에 링크돼 있다.
+    foreach (string plugin in new[] { Path.Combine("Samples", "UiInventorySample"), Path.Combine("Importers", "UnrealExchange") })
+    {
+        string folder = Path.Combine("Engine", "Plugins", plugin);
+        string file = $"{Path.GetFileName(plugin)}.rocksplugin";
+        Directory.CreateDirectory(Path.Combine(root, folder));
+        File.Copy(Path.Combine(repository.FullName, folder, file), Path.Combine(root, folder, file), true);
+    }
 
     string bin = Path.Combine(root, "bin");
     Directory.CreateDirectory(bin);

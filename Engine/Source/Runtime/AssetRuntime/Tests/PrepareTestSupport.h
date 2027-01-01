@@ -2,6 +2,7 @@
 
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <Base/InitializerList.h>
 
@@ -337,6 +338,8 @@ public:
     bool stuck = false;
     // CookAndDeliver의 쿠킹이 이 오류로 실패한다.
     ErrorCode failCook = ErrorCode::None;
+    // 기록 실패의 원인을 준비자가 이미 로그로 남겼다고 적는다(22.11절).
+    bool reportFailures = false;
     // Pump가 이 오류를 돌려준다(넘기기는 한다).
     ErrorCode pumpError = ErrorCode::None;
     // 0이 아니면 다음 Pump 끝에 이 id를 sink로 뺀다(경로 충돌 전이).
@@ -440,6 +443,7 @@ private:
         diagnostic.code = code;
         diagnostic.error = error;
         diagnostic.asset = FixedId(record.closure[0]);
+        diagnostic.reported = reportFailures;
         SetHandles(static_cast<uint32>(&record - records), error, diagnostic);
     }
 

@@ -1,6 +1,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>

@@ -31,8 +31,9 @@ constexpr SlotHandle ShellTestViewSlot{0, 1};
 constexpr float ShellTestFogDensity = 2.0e-3f;
 
 // 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4), 지형
-// grass map(Renderer 55.7절)이나 render target 그리기(RenderTargetTexture 7.4절) 요청이 있는
-// packet(view가 없어도 그린다), 가상 텍스처의 미리 부르기가 있는 packet(한 번만 싣는다).
+// grass map(Renderer 55.7절)이나 표면 물리 재질(MaterialSystem 21.6절)이나 render target
+// 그리기(RenderTargetTexture 7.4절) 요청이 있는 packet(view가 없어도 그린다), 가상 텍스처의 미리
+// 부르기가 있는 packet(한 번만 싣는다).
 bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
                       Span<const render::RenderSceneId> removed) noexcept {
     if (!removed.IsEmpty()) {
@@ -41,8 +42,8 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
 
     for (const render::RendererFramePacket& packet : packets) {
         if (!packet.views.IsEmpty() || !packet.terrainGrassMaps.IsEmpty() ||
-            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes) ||
-            render::HasSceneRequests(packet.changes)) {
+            !packet.surfaceMaterialTraces.IsEmpty() || !packet.targetDraws.requests.IsEmpty() ||
+            render::HasSceneChanges(packet.changes) || render::HasSceneRequests(packet.changes)) {
             return true;
         }
     }
@@ -508,12 +509,16 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 }
 
-void ShellSceneRendering::RedrawAfterTextureWait() noexcept {
+void ShellSceneRendering::RedrawChangedTextures() noexcept {
     // 다 올라온 프레임에는 끝난 전송도 packet의 바뀜도 없을 수 있다. 이번 프레임에 그린 view는 이미
-    // 찍은 capture로 그리므로 등록부가 건너뛴다.
+    // 찍은 capture로 그리므로 등록부가 건너뛴다. 굽는 중의 라이트맵을 고친 것도 packet의 바뀜이
+    // 아니다.
     for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
         RenderSceneSubsystem& scene = connection_->WorldAt(index);
-        if (scene.TakeTextureWaitEnded()) {
+        // 둘 다 지워야 하므로 따로 묻는다.
+        const bool hasWaitEnded = scene.TakeTextureWaitEnded();
+        const bool isPreviewUploaded = scene.TakeLightmapPreviewUploaded();
+        if (hasWaitEnded || isPreviewUploaded) {
             views_.NotifySceneChanged(scene.SceneId());
         }
     }
@@ -575,7 +580,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         } else {
             built = true;
             reportedConnectionError_ = ErrorCode::None;
-            RedrawAfterTextureWait();
+            RedrawChangedTextures();
         }
     }
 
@@ -987,7 +992,18 @@ uint32 ShellSceneRendering::SettlingTextures() const noexcept {
 }
 
 bool ShellSceneRendering::AreTexturesSettled() const noexcept {
-    return connection_ == nullptr || textures_->Streamer().IsSettled();
+    if (connection_ == nullptr) {
+        return true;
+    }
+
+    // 아이콘은 스트리밍하지 않으므로 streamer가 모른다. 쉬면 다 올라온 뒤 다시 그리지 못한다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        if (connection_->WorldAt(index).IsWaitingForVisualizerTextures()) {
+            return false;
+        }
+    }
+
+    return textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {

@@ -1,5 +1,7 @@
 #include "PackageInternal.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Compression/CompressedBlocks.h>
@@ -371,7 +373,8 @@ struct ClassDefaultsJudgement {
 
 // lease 클래스의 저장 당시(summary 행)와 지금 레코드를 맞춘다. 오류는 레코드를 만드는 일시
 // 실패(할당 등)다.
-Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const TypeLease& lease,
+Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, TypeRegistry& types,
+                                                  const TypeLease& lease,
                                                   const PackageSummary& summary,
                                                   bool cooked) noexcept {
     // 행은 TypeId 오름차순이다(ReadClassDefaultsList가 확인했다) — 이진 탐색.
@@ -385,19 +388,19 @@ Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const Ty
             ? &summary.classDefaults[at]
             : nullptr;
 
-    auto status = ClassifyClassDefaults(lease, allocator);
+    auto status = ResolvePackageClassDefaults(types, lease,
+                                              cooked ? ClassDefaultsConfiguration::Cooked
+                                                     : ClassDefaultsConfiguration::Editor,
+                                              allocator);
     if (!status) {
         return Result<ClassDefaultsJudgement>::Failure(status.Error());
     }
 
     ClassDefaultsJudgement judgement;
     switch (status.Value().availability) {
-    case ClassDefaultsAvailability::Present: {
-        const ContentHash now = status.Value().defaults->Fingerprint(
-            cooked ? ClassDefaultsConfiguration::Cooked : ClassDefaultsConfiguration::Editor);
-        judgement.same = stored != nullptr && stored->fingerprint == now;
+    case ClassDefaultsAvailability::Present:
+        judgement.same = stored != nullptr && stored->fingerprint == status.Value().fingerprint;
         break;
-    }
 
     case ClassDefaultsAvailability::WithoutRecord:
         judgement.same = stored == nullptr;
@@ -422,7 +425,10 @@ Result<T> SectionFailure(AssetDiagnostic* failure, ErrorCode error, AssetId asse
     return Corrupt<T>(failure, asset, SectionKindValue(kind), detail);
 }
 
-Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noexcept {
+// schemaVersion이 2면 선언 subobject 항목이 하나 이상 있고, 1이면 하나도 없다(AS 5.8절 — 같은
+// 내용의 byte가 하나로 정해진다).
+Result<void> ReadExports(Span<const uint8> bytes, uint32 schemaVersion,
+                         PackageContents& contents) noexcept {
     ArchiveReader in = OpenTable(bytes);
     auto count = in.ReadU32();
     if (!count || count.Value() == 0 || count.Value() > PackageMaxExports) {
@@ -433,6 +439,7 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
         return reserved;
     }
 
+    bool anyDeclared = false;
     for (uint32 index = 0; index < count.Value(); ++index) {
         auto name = in.ReadStringView();
         auto type = in.ReadGuid();
@@ -447,10 +454,20 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
         entry.type = type.Value();
         entry.outerIndex = outer.Value();
         entry.flags = flags.Value();
+        if ((entry.flags & static_cast<uint32>(PackageExportFlags::DeclaredSubobject)) != 0) {
+            auto subobject = in.ReadGuid();
+            if (!subobject || subobject.Value() == Guid{}) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            entry.subobjectId = subobject.Value();
+            anyDeclared = true;
+        }
+
         (void)contents.exports.TryPushBack(entry);
     }
 
-    if (!in.AtEnd()) {
+    if (!in.AtEnd() || anyDeclared != (schemaVersion == PackageExportsSubobjectSchemaVersion)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -459,7 +476,8 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
 
 // export 표 구조를 검증한다: export 1만 Primary·빈 이름·outer 0, 나머지는 이름 있음·outer ≥
 // 1·자기보다 앞, 정의된 flags만(EditorOnly는 v1 예약), 깊이 우선 순서(outer는 바로 앞 export이거나
-// 그 조상), 같은 Outer 안 이름 byte 오름차순(중복 없음), 타입 0 아님.
+// 그 조상), 같은 Outer 안 이름 byte 오름차순(중복 없음), 타입 0 아님, 선언 subobject의 outer는 보통
+// 객체이고 그 아래 SubobjectGuid가 겹치지 않음(AS 5.8절).
 Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& contents) noexcept {
     const Array<PackageExportEntry>& exports = contents.exports;
     // 깊이 우선 경로(export index, 그 아래 마지막 자식 이름)다.
@@ -474,13 +492,17 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         return Result<uint64>::Failure(reserved.Error());
     }
 
+    constexpr uint32 DeclaredFlag = static_cast<uint32>(PackageExportFlags::DeclaredSubobject);
+    Array<const PackageExportEntry*> declared(allocator);
     (void)path.TryPushBack(PathFrame{});
     for (usize position = 0; position < exports.Size(); ++position) {
         const PackageExportEntry& entry = exports[position];
         const uint32 index = static_cast<uint32>(position + 1);
         const bool primary = (entry.flags & static_cast<uint32>(PackageExportFlags::Primary)) != 0;
-        if ((entry.flags & ~static_cast<uint32>(PackageExportFlags::Primary)) != 0 ||
-            entry.type == TypeId{}) {
+        const bool subobject = (entry.flags & DeclaredFlag) != 0;
+        if ((entry.flags & ~(static_cast<uint32>(PackageExportFlags::Primary) | DeclaredFlag)) !=
+                0 ||
+            (primary && subobject) || entry.type == TypeId{}) {
             return Result<uint64>::Failure(ErrorCode::CorruptData);
         }
 
@@ -491,6 +513,16 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         } else if (primary || entry.name.ByteCount() == 0 || entry.outerIndex == 0 ||
                    entry.outerIndex >= index) {
             return Result<uint64>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (subobject) {
+            if ((exports[entry.outerIndex - 1].flags & DeclaredFlag) != 0) {
+                return Result<uint64>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto pushed = declared.TryPushBack(&entry); !pushed) {
+                return Result<uint64>::Failure(pushed.Error());
+            }
         }
 
         // outer가 경로에 있어야 한다(깊이 우선). 경로를 outer까지 줄인다.
@@ -511,6 +543,18 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         parent.lastChild = entry.name;
         (void)path.TryPushBack(PathFrame{index, {}, false});
         (void)position;
+    }
+
+    declared.Sort([](const PackageExportEntry* left, const PackageExportEntry* right) noexcept {
+        return left->outerIndex != right->outerIndex
+                   ? left->outerIndex < right->outerIndex
+                   : GuidLess(left->subobjectId, right->subobjectId);
+    });
+    for (usize index = 1; index < declared.Size(); ++index) {
+        if (declared[index - 1]->outerIndex == declared[index]->outerIndex &&
+            declared[index - 1]->subobjectId == declared[index]->subobjectId) {
+            return Result<uint64>::Failure(ErrorCode::CorruptData);
+        }
     }
 
     return Result<uint64>::Success(0);
@@ -1075,545 +1119,6 @@ Result<void> ValidateTagsRecord(Allocator& scratch, Span<const uint8> bytes) noe
 
 } // namespace package_detail
 
-const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
-    switch (code) {
-    case AssetDiagnosticCode::None:
-        return "None";
-    case AssetDiagnosticCode::DuplicateAssetId:
-        return "DuplicateAssetId";
-    case AssetDiagnosticCode::DuplicatePath:
-        return "DuplicatePath";
-    case AssetDiagnosticCode::CaseCollision:
-        return "CaseCollision";
-    case AssetDiagnosticCode::InvalidPath:
-        return "InvalidPath";
-    case AssetDiagnosticCode::MissingFile:
-        return "MissingFile";
-    case AssetDiagnosticCode::UnregisteredFile:
-        return "UnregisteredFile";
-    case AssetDiagnosticCode::TypeMismatch:
-        return "TypeMismatch";
-    case AssetDiagnosticCode::MissingDependency:
-        return "MissingDependency";
-    case AssetDiagnosticCode::UnsupportedCycle:
-        return "UnsupportedCycle";
-    case AssetDiagnosticCode::UnpackagedReference:
-        return "UnpackagedReference";
-    case AssetDiagnosticCode::CorruptPackage:
-        return "CorruptPackage";
-    case AssetDiagnosticCode::UnsupportedVersion:
-        return "UnsupportedVersion";
-    case AssetDiagnosticCode::NewerVersion:
-        return "NewerVersion";
-    case AssetDiagnosticCode::ExternalModification:
-        return "ExternalModification";
-    case AssetDiagnosticCode::NotDurable:
-        return "NotDurable";
-    case AssetDiagnosticCode::CorruptEntry:
-        return "CorruptEntry";
-    case AssetDiagnosticCode::IncompatibleCook:
-        return "IncompatibleCook";
-    case AssetDiagnosticCode::NeverCookReferenced:
-        return "NeverCookReferenced";
-    case AssetDiagnosticCode::EventBindingNotCookable:
-        return "EventBindingNotCookable";
-    case AssetDiagnosticCode::ContentNotTrusted:
-        return "ContentNotTrusted";
-    case AssetDiagnosticCode::InvalidMeshData:
-        return "InvalidMeshData";
-    case AssetDiagnosticCode::NonFiniteAttribute:
-        return "NonFiniteAttribute";
-    case AssetDiagnosticCode::UvOutOfRange:
-        return "UvOutOfRange";
-    case AssetDiagnosticCode::NonNormalizedWeights:
-        return "NonNormalizedWeights";
-    case AssetDiagnosticCode::TooManyInfluences:
-        return "TooManyInfluences";
-    case AssetDiagnosticCode::MaterialSlotFallback:
-        return "MaterialSlotFallback";
-    case AssetDiagnosticCode::NegativeBuildScale:
-        return "NegativeBuildScale";
-    case AssetDiagnosticCode::InfluencesTrimmed:
-        return "InfluencesTrimmed";
-    case AssetDiagnosticCode::MissingInfluences:
-        return "MissingInfluences";
-    case AssetDiagnosticCode::InvalidCollisionData:
-        return "InvalidCollisionData";
-    case AssetDiagnosticCode::UnsupportedCollisionShape:
-        return "UnsupportedCollisionShape";
-    case AssetDiagnosticCode::UnsupportedSetting:
-        return "UnsupportedSetting";
-    case AssetDiagnosticCode::InvalidSetting:
-        return "InvalidSetting";
-    case AssetDiagnosticCode::InvalidSkeletonData:
-        return "InvalidSkeletonData";
-    case AssetDiagnosticCode::SkeletonMismatch:
-        return "SkeletonMismatch";
-    case AssetDiagnosticCode::InvalidClipData:
-        return "InvalidClipData";
-    case AssetDiagnosticCode::UnknownBoneTrack:
-        return "UnknownBoneTrack";
-    case AssetDiagnosticCode::EventPropertiesDropped:
-        return "EventPropertiesDropped";
-    case AssetDiagnosticCode::CorruptBundle:
-        return "CorruptBundle";
-    case AssetDiagnosticCode::UnsupportedBundleVersion:
-        return "UnsupportedBundleVersion";
-    case AssetDiagnosticCode::UnknownField:
-        return "UnknownField";
-    case AssetDiagnosticCode::UnsupportedAsset:
-        return "UnsupportedAsset";
-    case AssetDiagnosticCode::UnrealPathRenamed:
-        return "UnrealPathRenamed";
-    case AssetDiagnosticCode::UnrealPathTooLong:
-        return "UnrealPathTooLong";
-    case AssetDiagnosticCode::UnrealPathCollision:
-        return "UnrealPathCollision";
-    case AssetDiagnosticCode::MissingUnrealDependency:
-        return "MissingUnrealDependency";
-    case AssetDiagnosticCode::UnsupportedSourceLayout:
-        return "UnsupportedSourceLayout";
-    case AssetDiagnosticCode::GammaMismatch:
-        return "GammaMismatch";
-    case AssetDiagnosticCode::UnrealNameNormalized:
-        return "UnrealNameNormalized";
-    case AssetDiagnosticCode::RootLost:
-        return "RootLost";
-    case AssetDiagnosticCode::AliasResolved:
-        return "AliasResolved";
-    case AssetDiagnosticCode::AliasInUse:
-        return "AliasInUse";
-    case AssetDiagnosticCode::AliasSearchTruncated:
-        return "AliasSearchTruncated";
-    case AssetDiagnosticCode::CorruptAliasTable:
-        return "CorruptAliasTable";
-    case AssetDiagnosticCode::ReferencedBy:
-        return "ReferencedBy";
-    case AssetDiagnosticCode::OrphanedOutput:
-        return "OrphanedOutput";
-    case AssetDiagnosticCode::MissingSource:
-        return "MissingSource";
-    case AssetDiagnosticCode::SourceChanged:
-        return "SourceChanged";
-    case AssetDiagnosticCode::InvalidSource:
-        return "InvalidSource";
-    case AssetDiagnosticCode::UnsupportedSourceFormat:
-        return "UnsupportedSourceFormat";
-    case AssetDiagnosticCode::AbsoluteSourcePath:
-        return "AbsoluteSourcePath";
-    case AssetDiagnosticCode::ImporterOutdated:
-        return "ImporterOutdated";
-    case AssetDiagnosticCode::InvalidImportOption:
-        return "InvalidImportOption";
-    case AssetDiagnosticCode::UnknownProperty:
-        return "UnknownProperty";
-    case AssetDiagnosticCode::NuggetMismatch:
-        return "NuggetMismatch";
-    case AssetDiagnosticCode::InvalidClassDefaults:
-        return "InvalidClassDefaults";
-    case AssetDiagnosticCode::LossySource:
-        return "LossySource";
-    case AssetDiagnosticCode::NonSrgbSource:
-        return "NonSrgbSource";
-    case AssetDiagnosticCode::IgnoredSourceChannels:
-        return "IgnoredSourceChannels";
-    case AssetDiagnosticCode::IgnoredSourceMips:
-        return "IgnoredSourceMips";
-    case AssetDiagnosticCode::IgnoredSourceImages:
-        return "IgnoredSourceImages";
-    case AssetDiagnosticCode::SrgbIgnored:
-        return "SrgbIgnored";
-    case AssetDiagnosticCode::PreserveBorderWithWrap:
-        return "PreserveBorderWithWrap";
-    case AssetDiagnosticCode::NuggetConflict:
-        return "NuggetConflict";
-    case AssetDiagnosticCode::SourceCleared:
-        return "SourceCleared";
-    case AssetDiagnosticCode::IgnoredSourceChunks:
-        return "IgnoredSourceChunks";
-    case AssetDiagnosticCode::InvalidWidgetAsset:
-        return "InvalidWidgetAsset";
-    case AssetDiagnosticCode::InvalidGameFeatureData:
-        return "InvalidGameFeatureData";
-    case AssetDiagnosticCode::InvalidAbilityEffect:
-        return "InvalidAbilityEffect";
-    case AssetDiagnosticCode::InvalidTagEffectTable:
-        return "InvalidTagEffectTable";
-    case AssetDiagnosticCode::InvalidAbilityDefinition:
-        return "InvalidAbilityDefinition";
-    case AssetDiagnosticCode::InvalidAbilityInputMap:
-        return "InvalidAbilityInputMap";
-    case AssetDiagnosticCode::InvalidAbilityKit:
-        return "InvalidAbilityKit";
-    case AssetDiagnosticCode::InvalidAbilityCue:
-        return "InvalidAbilityCue";
-    case AssetDiagnosticCode::DuplicateAbilityCueTag:
-        return "DuplicateAbilityCueTag";
-    case AssetDiagnosticCode::LevelScriptCollider:
-        return "LevelScriptCollider";
-    case AssetDiagnosticCode::ClothLodMapTrimmed:
-        return "ClothLodMapTrimmed";
-    case AssetDiagnosticCode::ClothPhysicsAssetMissing:
-        return "ClothPhysicsAssetMissing";
-    case AssetDiagnosticCode::StaleIndexTags:
-        return "StaleIndexTags";
-    case AssetDiagnosticCode::LocalizedVariantTypeNotSupported:
-        return "LocalizedVariantTypeNotSupported";
-    case AssetDiagnosticCode::LightmapUvPackFailed:
-        return "LightmapUvPackFailed";
-    case AssetDiagnosticCode::LightmapSettingAdjusted:
-        return "LightmapSettingAdjusted";
-    case AssetDiagnosticCode::InvalidStreamingSettings:
-        return "InvalidStreamingSettings";
-    case AssetDiagnosticCode::StreamingDescriptorsStale:
-        return "StreamingDescriptorsStale";
-    case AssetDiagnosticCode::StreamingCellTooLarge:
-        return "StreamingCellTooLarge";
-    case AssetDiagnosticCode::StreamingClusterFixed:
-        return "StreamingClusterFixed";
-    case AssetDiagnosticCode::StreamingPlacementStale:
-        return "StreamingPlacementStale";
-    case AssetDiagnosticCode::StreamingUnknownGrid:
-        return "StreamingUnknownGrid";
-    case AssetDiagnosticCode::StreamingUnknownLayer:
-        return "StreamingUnknownLayer";
-    case AssetDiagnosticCode::ImportedLodReplaced:
-        return "ImportedLodReplaced";
-    case AssetDiagnosticCode::KeptLodDropped:
-        return "KeptLodDropped";
-    case AssetDiagnosticCode::MissingSourceIgnored:
-        return "MissingSourceIgnored";
-    case AssetDiagnosticCode::RecordedSourceUsed:
-        return "RecordedSourceUsed";
-    case AssetDiagnosticCode::SoundGraphReferencesOutOfSync:
-        return "SoundGraphReferencesOutOfSync";
-    case AssetDiagnosticCode::PlumeSystemCompileFailed:
-        return "PlumeSystemCompileFailed";
-    case AssetDiagnosticCode::PlumeSystemCompileWarning:
-        return "PlumeSystemCompileWarning";
-    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
-        return "PlumeCutoutUnsupportedFormat";
-    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
-        return "PlumeCutoutDegenerateHull";
-    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
-        return "PlumeMeshLodBindingUnresolved";
-    case AssetDiagnosticCode::PlumePortDefaultInvalid:
-        return "PlumePortDefaultInvalid";
-    case AssetDiagnosticCode::PlumeUserPortParameterInvalid:
-        return "PlumeUserPortParameterInvalid";
-    case AssetDiagnosticCode::PlumePortDefaultUnused:
-        return "PlumePortDefaultUnused";
-    case AssetDiagnosticCode::InvalidAnimationComposition:
-        return "InvalidAnimationComposition";
-    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
-        return "AnimationCompositionNotPlayable";
-    case AssetDiagnosticCode::PolyteTooManyMaterials:
-        return "PolyteTooManyMaterials";
-    case AssetDiagnosticCode::PolyteTooLarge:
-        return "PolyteTooLarge";
-    case AssetDiagnosticCode::PolyteUnreducible:
-        return "PolyteUnreducible";
-    case AssetDiagnosticCode::PolyteDisplacement:
-        return "PolyteDisplacement";
-    case AssetDiagnosticCode::InvalidAnimationBlend:
-        return "InvalidAnimationBlend";
-    case AssetDiagnosticCode::AnimationBlendNotPlayable:
-        return "AnimationBlendNotPlayable";
-    case AssetDiagnosticCode::AnimationGraphNoSkeleton:
-        return "AnimationGraphNoSkeleton";
-    case AssetDiagnosticCode::AnimationGraphReferencesOutOfSync:
-        return "AnimationGraphReferencesOutOfSync";
-    case AssetDiagnosticCode::AnimationGraphCompileFailed:
-        return "AnimationGraphCompileFailed";
-    case AssetDiagnosticCode::ControlRigCompileFailed:
-        return "ControlRigCompileFailed";
-    case AssetDiagnosticCode::UntranslatedRigNode:
-        return "UntranslatedRigNode";
-    case AssetDiagnosticCode::RigDisabled:
-        return "RigDisabled";
-    case AssetDiagnosticCode::RigResultChanged:
-        return "RigResultChanged";
-    case AssetDiagnosticCode::RigGraphReplaced:
-        return "RigGraphReplaced";
-    case AssetDiagnosticCode::RigUserBroken:
-        return "RigUserBroken";
-    case AssetDiagnosticCode::HardDependencyBudgetExceeded:
-        return "HardDependencyBudgetExceeded";
-    case AssetDiagnosticCode::EmptyMesh:
-        return "EmptyMesh";
-    case AssetDiagnosticCode::PlumePortRendererOutsideSystem:
-        return "PlumePortRendererOutsideSystem";
-    case AssetDiagnosticCode::InvalidContentHash:
-        return "InvalidContentHash";
-    case AssetDiagnosticCode::ImportedMorphDropped:
-        return "ImportedMorphDropped";
-    case AssetDiagnosticCode::UnknownMaskColors:
-        return "UnknownMaskColors";
-    case AssetDiagnosticCode::InvalidFontAsset:
-        return "InvalidFontAsset";
-    case AssetDiagnosticCode::FontExtensionMismatch:
-        return "FontExtensionMismatch";
-    case AssetDiagnosticCode::FontFaceCountReduced:
-        return "FontFaceCountReduced";
-    case AssetDiagnosticCode::FontFaceNotScalable:
-        return "FontFaceNotScalable";
-    case AssetDiagnosticCode::PolyteAssemblyPart:
-        return "PolyteAssemblyPart";
-    case AssetDiagnosticCode::PolyteFallbackLimited:
-        return "PolyteFallbackLimited";
-    case AssetDiagnosticCode::EncoderUnavailable:
-        return "EncoderUnavailable";
-    case AssetDiagnosticCode::PlatformFormatFallback:
-        return "PlatformFormatFallback";
-    case AssetDiagnosticCode::CurveImportRowSkipped:
-        return "CurveImportRowSkipped";
-    case AssetDiagnosticCode::CurveTableUnusedRows:
-        return "CurveTableUnusedRows";
-    case AssetDiagnosticCode::MaterialTranslationFailed:
-        return "MaterialTranslationFailed";
-    case AssetDiagnosticCode::MaterialReferencesOutOfSync:
-        return "MaterialReferencesOutOfSync";
-    case AssetDiagnosticCode::MaterialDependencyUndeclared:
-        return "MaterialDependencyUndeclared";
-    case AssetDiagnosticCode::MaterialTranslationWarning:
-        return "MaterialTranslationWarning";
-    case AssetDiagnosticCode::MaterialShaderSetMissing:
-        return "MaterialShaderSetMissing";
-    case AssetDiagnosticCode::MaterialDefaultIncomplete:
-        return "MaterialDefaultIncomplete";
-    case AssetDiagnosticCode::MaterialShaderJobsOverLimit:
-        return "MaterialShaderJobsOverLimit";
-    case AssetDiagnosticCode::DownscaleIgnored:
-        return "DownscaleIgnored";
-    case AssetDiagnosticCode::CrossMountReference:
-        return "CrossMountReference";
-    case AssetDiagnosticCode::UntranslatedMaterialNode:
-        return "UntranslatedMaterialNode";
-    case AssetDiagnosticCode::ParameterDefaultConflict:
-        return "ParameterDefaultConflict";
-    case AssetDiagnosticCode::ParameterKindConflict:
-        return "ParameterKindConflict";
-    case AssetDiagnosticCode::ParameterIdCollision:
-        return "ParameterIdCollision";
-    case AssetDiagnosticCode::OnlyFirstMipIgnored:
-        return "OnlyFirstMipIgnored";
-    case AssetDiagnosticCode::NonOptionalMipsNotDuplicated:
-        return "NonOptionalMipsNotDuplicated";
-    case AssetDiagnosticCode::InactiveMaterialPin:
-        return "InactiveMaterialPin";
-    case AssetDiagnosticCode::SubstrateLimitExceeded:
-        return "SubstrateLimitExceeded";
-    case AssetDiagnosticCode::WorldObjectSoftReference:
-        return "WorldObjectSoftReference";
-    case AssetDiagnosticCode::SourceSamplesOutOfRange:
-        return "SourceSamplesOutOfRange";
-    case AssetDiagnosticCode::SourcePrimingUnknown:
-        return "SourcePrimingUnknown";
-    case AssetDiagnosticCode::UnmatchedParameterOverride:
-        return "UnmatchedParameterOverride";
-    case AssetDiagnosticCode::MaterialBakedFallback:
-        return "MaterialBakedFallback";
-    case AssetDiagnosticCode::MaterialResultChanged:
-        return "MaterialResultChanged";
-    case AssetDiagnosticCode::UnresolvedEntityReference:
-        return "UnresolvedEntityReference";
-    case AssetDiagnosticCode::CrossLevelReference:
-        return "CrossLevelReference";
-    case AssetDiagnosticCode::DuplicateLevelScript:
-        return "DuplicateLevelScript";
-    case AssetDiagnosticCode::LevelScriptNotInLevel:
-        return "LevelScriptNotInLevel";
-    case AssetDiagnosticCode::EditorOnlyAttachment:
-        return "EditorOnlyAttachment";
-    case AssetDiagnosticCode::EditorOnlyRoot:
-        return "EditorOnlyRoot";
-    case AssetDiagnosticCode::EditorOnlyStrongReference:
-        return "EditorOnlyStrongReference";
-    case AssetDiagnosticCode::ExpandedPrefabReference:
-        return "ExpandedPrefabReference";
-    case AssetDiagnosticCode::MissingWorldSettings:
-        return "MissingWorldSettings";
-    case AssetDiagnosticCode::DuplicateWorldSettings:
-        return "DuplicateWorldSettings";
-    case AssetDiagnosticCode::WorldSettingsNotFirst:
-        return "WorldSettingsNotFirst";
-    case AssetDiagnosticCode::SoundGraphCompileFailed:
-        return "SoundGraphCompileFailed";
-    case AssetDiagnosticCode::SoundGraphNoFinish:
-        return "SoundGraphNoFinish";
-    case AssetDiagnosticCode::PrefabNodeTableMismatch:
-        return "PrefabNodeTableMismatch";
-    case AssetDiagnosticCode::PrefabDuplicateNodeGuid:
-        return "PrefabDuplicateNodeGuid";
-    case AssetDiagnosticCode::PrefabUnsaveableNode:
-        return "PrefabUnsaveableNode";
-    case AssetDiagnosticCode::PrefabExternalReference:
-        return "PrefabExternalReference";
-    case AssetDiagnosticCode::PrefabNodeLimit:
-        return "PrefabNodeLimit";
-    case AssetDiagnosticCode::PrefabTransformShear:
-        return "PrefabTransformShear";
-    case AssetDiagnosticCode::PrefabOverrideOrphaned:
-        return "PrefabOverrideOrphaned";
-    case AssetDiagnosticCode::PrefabOverrideTypeMismatch:
-        return "PrefabOverrideTypeMismatch";
-    case AssetDiagnosticCode::PrefabOverrideNeedsReview:
-        return "PrefabOverrideNeedsReview";
-    case AssetDiagnosticCode::PrefabAddedNodeParentMissing:
-        return "PrefabAddedNodeParentMissing";
-    case AssetDiagnosticCode::PrefabNodeNameConflict:
-        return "PrefabNodeNameConflict";
-    case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
-        return "PrefabReferenceToRemovedNode";
-    case AssetDiagnosticCode::PrefabRemoveNotAllowed:
-        return "PrefabRemoveNotAllowed";
-    case AssetDiagnosticCode::PrefabOverrideLimit:
-        return "PrefabOverrideLimit";
-    case AssetDiagnosticCode::PrefabOverridePathInvalid:
-        return "PrefabOverridePathInvalid";
-    case AssetDiagnosticCode::PrefabEditScopeViolation:
-        return "PrefabEditScopeViolation";
-    case AssetDiagnosticCode::LostBulk:
-        return "LostBulk";
-    case AssetDiagnosticCode::StaleAutosave:
-        return "StaleAutosave";
-    case AssetDiagnosticCode::PrefabCycle:
-        return "PrefabCycle";
-    case AssetDiagnosticCode::PrefabDepthExceeded:
-        return "PrefabDepthExceeded";
-    case AssetDiagnosticCode::PrefabMissingBase:
-        return "PrefabMissingBase";
-    case AssetDiagnosticCode::PrefabMissingNested:
-        return "PrefabMissingNested";
-    case AssetDiagnosticCode::PrefabCrossReferenceLimit:
-        return "PrefabCrossReferenceLimit";
-    case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
-        return "PrefabAddedNodeAbsorbed";
-    case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:
-        return "PrefabAddedNodeAddressChanged";
-    case AssetDiagnosticCode::PrefabApplySkipped:
-        return "PrefabApplySkipped";
-    case AssetDiagnosticCode::PrefabAliasCollision:
-        return "PrefabAliasCollision";
-    case AssetDiagnosticCode::PrefabDependencyBudget:
-        return "PrefabDependencyBudget";
-    case AssetDiagnosticCode::PrefabCookedRevisionMismatch:
-        return "PrefabCookedRevisionMismatch";
-    case AssetDiagnosticCode::ClothFeatureUnsupported:
-        return "ClothFeatureUnsupported";
-    case AssetDiagnosticCode::ClothBoneMissing:
-        return "ClothBoneMissing";
-    case AssetDiagnosticCode::ClothMappingDegenerate:
-        return "ClothMappingDegenerate";
-    }
-
-    return "Unknown";
-}
-
-bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
-    switch (code) {
-    case AssetDiagnosticCode::NonSrgbSource:
-    case AssetDiagnosticCode::IgnoredSourceChannels:
-    case AssetDiagnosticCode::IgnoredSourceMips:
-    case AssetDiagnosticCode::IgnoredSourceImages:
-    case AssetDiagnosticCode::SrgbIgnored:
-    case AssetDiagnosticCode::PreserveBorderWithWrap:
-    case AssetDiagnosticCode::NuggetConflict:
-    case AssetDiagnosticCode::SourceCleared:
-    case AssetDiagnosticCode::IgnoredSourceChunks:
-    case AssetDiagnosticCode::SourceSamplesOutOfRange:
-    case AssetDiagnosticCode::SourcePrimingUnknown:
-    case AssetDiagnosticCode::UnmatchedParameterOverride:
-    case AssetDiagnosticCode::MaterialBakedFallback:
-    case AssetDiagnosticCode::MaterialResultChanged:
-    case AssetDiagnosticCode::UntranslatedRigNode:
-    case AssetDiagnosticCode::RigDisabled:
-    case AssetDiagnosticCode::RigResultChanged:
-    case AssetDiagnosticCode::RigGraphReplaced:
-    case AssetDiagnosticCode::RigUserBroken:
-    case AssetDiagnosticCode::UnresolvedEntityReference:
-    case AssetDiagnosticCode::SoundGraphNoFinish:
-    case AssetDiagnosticCode::PlumeSystemCompileWarning:
-    case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
-    case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
-    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
-    case AssetDiagnosticCode::PolyteTooManyMaterials:
-    case AssetDiagnosticCode::PolyteTooLarge:
-    case AssetDiagnosticCode::PolyteUnreducible:
-    case AssetDiagnosticCode::PolyteDisplacement:
-    case AssetDiagnosticCode::PlumePortDefaultUnused:
-    case AssetDiagnosticCode::EmptyMesh:
-    case AssetDiagnosticCode::ImportedMorphDropped:
-    case AssetDiagnosticCode::UnknownMaskColors:
-    case AssetDiagnosticCode::FontExtensionMismatch:
-    case AssetDiagnosticCode::FontFaceCountReduced:
-    case AssetDiagnosticCode::FontFaceNotScalable:
-    case AssetDiagnosticCode::PolyteAssemblyPart:
-    case AssetDiagnosticCode::PolyteFallbackLimited:
-    case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
-    case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
-    case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:
-    case AssetDiagnosticCode::PrefabApplySkipped:
-    case AssetDiagnosticCode::EncoderUnavailable:
-    case AssetDiagnosticCode::PlatformFormatFallback:
-    case AssetDiagnosticCode::CurveImportRowSkipped:
-    case AssetDiagnosticCode::CurveTableUnusedRows:
-    case AssetDiagnosticCode::MaterialTranslationWarning:
-    case AssetDiagnosticCode::DownscaleIgnored:
-    case AssetDiagnosticCode::UntranslatedMaterialNode:
-    case AssetDiagnosticCode::ParameterDefaultConflict:
-    case AssetDiagnosticCode::ParameterIdCollision:
-    case AssetDiagnosticCode::OnlyFirstMipIgnored:
-    case AssetDiagnosticCode::NonOptionalMipsNotDuplicated:
-    case AssetDiagnosticCode::InactiveMaterialPin:
-    case AssetDiagnosticCode::SubstrateLimitExceeded:
-    case AssetDiagnosticCode::NotDurable:
-    case AssetDiagnosticCode::NonFiniteAttribute:
-    case AssetDiagnosticCode::UvOutOfRange:
-    case AssetDiagnosticCode::NonNormalizedWeights:
-    case AssetDiagnosticCode::MaterialSlotFallback:
-    case AssetDiagnosticCode::NegativeBuildScale:
-    case AssetDiagnosticCode::InfluencesTrimmed:
-    case AssetDiagnosticCode::MissingInfluences:
-    case AssetDiagnosticCode::UnsupportedCollisionShape:
-    case AssetDiagnosticCode::UnsupportedSetting:
-    case AssetDiagnosticCode::UnknownBoneTrack:
-    case AssetDiagnosticCode::EventPropertiesDropped:
-    case AssetDiagnosticCode::UnknownField:
-    case AssetDiagnosticCode::UnsupportedAsset:
-    case AssetDiagnosticCode::UnrealPathRenamed:
-    case AssetDiagnosticCode::MissingUnrealDependency:
-    case AssetDiagnosticCode::GammaMismatch:
-    case AssetDiagnosticCode::UnrealNameNormalized:
-    case AssetDiagnosticCode::AliasResolved:
-    case AssetDiagnosticCode::AliasInUse:
-    case AssetDiagnosticCode::AliasSearchTruncated:
-    case AssetDiagnosticCode::OrphanedOutput:
-    case AssetDiagnosticCode::AbsoluteSourcePath:
-    case AssetDiagnosticCode::ClothFeatureUnsupported:
-    case AssetDiagnosticCode::ClothBoneMissing:
-    case AssetDiagnosticCode::ClothMappingDegenerate:
-    case AssetDiagnosticCode::ClothLodMapTrimmed:
-    case AssetDiagnosticCode::ClothPhysicsAssetMissing:
-    case AssetDiagnosticCode::StaleIndexTags:
-    case AssetDiagnosticCode::LightmapUvPackFailed:
-    case AssetDiagnosticCode::LightmapSettingAdjusted:
-    case AssetDiagnosticCode::StreamingClusterFixed:
-    case AssetDiagnosticCode::StreamingPlacementStale:
-    case AssetDiagnosticCode::StreamingUnknownGrid:
-    case AssetDiagnosticCode::StreamingUnknownLayer:
-    case AssetDiagnosticCode::ImportedLodReplaced:
-    case AssetDiagnosticCode::KeptLodDropped:
-    case AssetDiagnosticCode::MissingSourceIgnored:
-    case AssetDiagnosticCode::RecordedSourceUsed:
-    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
-    case AssetDiagnosticCode::AnimationBlendNotPlayable:
-        return true;
-    default:
-        return false;
-    }
-}
-
 Result<PackageHeader> ReadPackageHeader(Span<const uint8> headerBytes, uint64 fileBytes,
                                         AssetDiagnostic* failure) noexcept {
     // 1. 크기·magic·headerCrc·flags — 버전 필드를 믿기 전에 본다.
@@ -1921,7 +1426,8 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
             return Corrupt<PackageContents>(failure, asset, kind, 0);
         }
 
-        if (entry.schemaVersion != PackageSectionSchemaVersion) {
+        if (entry.schemaVersion < PackageSectionSchemaVersion ||
+            entry.schemaVersion > PackageSectionMaxSchemaVersion(entry.kind)) {
             if (cooked || entry.schemaVersion < PackageSectionSchemaVersion) {
                 return Unsupported<PackageContents>(failure,
                                                     AssetDiagnosticCode::UnsupportedVersion, asset,
@@ -1958,7 +1464,7 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
             read = ReadSummary(allocator, bytes, contents.header.kind, contents.summary);
             break;
         case PackageSectionKind::Exports:
-            read = ReadExports(bytes, contents);
+            read = ReadExports(bytes, entry.schemaVersion, contents);
             break;
         case PackageSectionKind::ObjectImports:
             read = ReadImports(bytes, contents);
@@ -2089,7 +1595,8 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
 
             // 클래스 기본값 판정(A5c): 저장 쪽(행 + 지문 / 행 없음)과 지금 쪽(그 구성의 레코드
             // 있음 + 지문 / 레코드 없는 타입 / 레코드 실패)을 맞춘다.
-            auto judged = JudgeClassDefaults(allocator, lease.Value(), contents.summary, cooked);
+            auto judged = JudgeClassDefaults(allocator, *options.types, lease.Value(),
+                                             contents.summary, cooked);
             if (!judged) {
                 return Resource<PackageContents>(failure, judged.Error(), asset, 0);
             }

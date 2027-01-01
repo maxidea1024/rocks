@@ -144,6 +144,19 @@ internal static class MetaProbeIdentity
     // RPC 시험(MetaTests.Rpc)의 함수다. 함께 쓰는 Value::Plain은 EditorButtonFunctions가 등록한다(같은 이름은 한 번만).
     private static readonly string[] RpcFunctions = ["probe::Value::Aim", "probe::Value::Blink", "probe::Value::Boom", "probe::Child::Extra"];
 
+    // 숫자 struct 배열 묶음 저장 시험(MetaTests.Packed)의 타입·필드다. PackedLevel 사슬은 노드 수 한도를 넘기는 원본이 쓴다.
+    private static readonly string[] PackedTypes =
+        ["probe::PackedCell", "probe::PackedTile", "probe::PackedLayer", "probe::PackedInner",
+            .. Enumerable.Range(0, 3).Select(level => $"probe::PackedLevel{level}")];
+
+    private static readonly string[] PackedFields =
+        ["probe::Value::tiles", "probe::Value::layer", "probe::Value::shared", "probe::Value::listed", "probe::PackedCell::x", "probe::PackedCell::y", "probe::PackedLayer::inner",
+            "probe::PackedInner::good", "probe::PackedInner::id",
+            .. new[] { "cell", "a", "b", "c", "d", "e", "f", "g", "h", "on", "mode", "id", "name", "codes", "good", "inner", "rest" }
+                .Select(name => "probe::PackedTile::" + name),
+            .. new[] { "PackedTile", "PackedLevel0", "PackedLevel1", "PackedLevel2" }
+                .SelectMany(type => Enumerable.Range(0, 8).Select(index => $"probe::{type}::member{index}"))];
+
     public static void Create(string path)
     {
         StableIdManifest.Update(path, true, manifest =>
@@ -226,12 +239,12 @@ internal static class MetaProbeIdentity
                 manifest.Register("field", name);
             }
 
-            foreach (string name in EditorMetaTypes)
+            foreach (string name in EditorMetaTypes.Concat(PackedTypes))
             {
                 manifest.Register("type", name);
             }
 
-            foreach (string name in EditorMetaFields)
+            foreach (string name in EditorMetaFields.Concat(PackedFields))
             {
                 manifest.Register("field", name);
             }

@@ -14,8 +14,8 @@ namespace rocks::editor {
 
 // 에이전트가 준 JSON 값을 편집 명령으로 쓴다. AgentValueReader가 보이는 꼴을 그대로 받는다: 벡터는
 // `[x,y,z]`, 회전은 `[pitch,yaw,roll]`(도), 레벨 객체는 `"#12"`, 에셋은 `"/Game/..."`, struct는
-// 바꿀 멤버만 든 객체다. Inspector와 같은 명령을 거치므로 고칠 수 없는 필드는 같은 까닭으로
-// 거부된다.
+// 바꿀 멤버만 든 객체다. Optional은 담긴 값의 꼴이고 `null`이면 끈다. Inspector와 같은 명령을
+// 거치므로 고칠 수 없는 필드는 같은 까닭으로 거부된다.
 //
 // 사용 예(부르는 쪽이 연 Transaction 안에서):
 //   AgentValueWriter writer(allocator, world, references, commands, header);
@@ -45,6 +45,12 @@ private:
     };
 
     bool WriteAt(const Target& target, JsonValue value, StringBuilderBase& why) noexcept;
+    // Optional 필드를 켜거나 끈다.
+    bool SetOptional(const Target& target, const reflection_text::TextPath& path, bool set,
+                     StringBuilderBase& why) noexcept;
+    // 꺼진 Optional<struct>를 기본값으로 켠다. 이미 켜졌으면 그대로 둔다.
+    bool TurnOnOptional(const Target& target, const reflection_text::TextPath& path,
+                        StringBuilderBase& why) noexcept;
     bool WriteMembers(const Target& target, StructView view, JsonValue list,
                       StringBuilderBase& why) noexcept;
     bool WriteScalar(const Target& target, const reflection_text::TextPath& path, StringView text,

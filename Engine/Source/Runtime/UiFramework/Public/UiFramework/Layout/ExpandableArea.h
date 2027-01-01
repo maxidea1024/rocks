@@ -78,6 +78,8 @@ public:
     const StyleBrush& Border() const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
+    // 머리와 펼친 본문을 그 폭에서 잰다. 최대 높이와 최소 폭은 원하는 크기와 같이 적용한다.
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
@@ -89,6 +91,8 @@ protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
+    // 머리와 본문의 크기로 전체 크기를 정한다.
+    Vec2 CombinedSize(Vec2 head, Vec2 body) const noexcept;
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다 — 만든 뒤면 머리·본문·화살표 칸에도 적용).
     Result<void> ApplyExpandableStyle(const ExpandableAreaStyle& style) noexcept;
     Result<void> ApplyArrow() noexcept;

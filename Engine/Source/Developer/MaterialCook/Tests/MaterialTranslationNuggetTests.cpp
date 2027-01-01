@@ -375,6 +375,49 @@ TEST(MaterialCook_TranslationKeyFollowsOutputDefinition) {
     }
 }
 
+// 출력마다의 물리 재질을 읽는 경로가 바뀌면 그 노드를 쓰는 그래프의 키만 바뀐다(21.5절). 재질을
+// 바꾸거나 순서를 바꾸면 그래프가 바뀐 것이다.
+TEST(MaterialCook_TranslationKeyFollowsPhysicalMaterials) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr Guid Soil{0x5048ull, 1};
+    constexpr Guid Rock{0x5048ull, 2};
+    const auto keyWith = [&](Span<const Guid> assets, bool listed) noexcept {
+        material_node_test_support::LayerStackDefaults properties(env.allocator);
+        GraphFixture fixture(env);
+        if (!material_node_test_support::MakePhysicalProperties(env.allocator, assets,
+                                                                properties)) {
+            return ContentHash{};
+        }
+
+        fixture.Add(material_node_test_support::PhysicalOutputType, env.Save(properties));
+        MaterialCustomOutputKind kind = material_node_test_support::TestPhysicalKind();
+        kind.assetField = listed ? kind.assetField : StringView();
+        MaterialNodeLibrary library(env.allocator);
+        auto registered = RegisterMaterialNodes(material_node_test_support::PhysicalOutputModule(
+                                                    Span<const MaterialCustomOutputKind>(&kind, 1)),
+                                                library);
+        auto nodes = library.Current();
+        if (!registered || !nodes || !fixture.ready) {
+            return ContentHash{};
+        }
+
+        KeyEnv keys(env, nodes.Value());
+        auto key = keys.ready ? KeyOf(env, keys, fixture.document, Traits())
+                              : Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        return key ? key.Value() : ContentHash{};
+    };
+    const Guid ordered[] = {Soil, Rock};
+    const Guid swapped[] = {Rock, Soil};
+    const ContentHash first = keyWith(ordered, true);
+    const ContentHash other = keyWith(swapped, true);
+    const ContentHash plain = keyWith(ordered, false);
+    CHECK((first != ContentHash{} && other != ContentHash{} && plain != ContentHash{}));
+    CHECK(keyWith(ordered, true) == first);
+    CHECK(!(other == first));
+    CHECK(!(plain == first));
+}
+
 // 등록한 노드의 loweringVersion을 올리면 그 노드를 쓰는 그래프의 키만 바뀐다(지형 14.6.1절).
 TEST(MaterialCook_TranslationKeyFollowsLoweringVersion) {
     TranslatorEnv env;
@@ -662,6 +705,78 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
     MaterialArtifact rejected(env.allocator);
     CHECK(MakeMaterialArtifact(read, env.names, empty, rejected).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// 출력마다의 물리 재질(part 15): 순서와 되풀이가 왕복하고 셰이더 집합 id는 그대로다. 상한을 넘거나
+// 빈 재질은 손상이다. artifact에는 연결한 번호가 같은 순서로 들어가고 수가 다르면
+// InvalidArgument다.
+TEST(MaterialCook_TranslationNuggetPhysicalMaterials) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr Guid Soil{0x5048ull, 1};
+    constexpr Guid Rock{0x5048ull, 2};
+    MaterialTranslationValue value(env.allocator);
+    const Guid assets[] = {Rock, Soil, Rock};
+    REQUIRE(value.physicalMaterialOutputs.TryAppend(assets));
+    Array<NuggetValue> parts(env.allocator);
+    MaterialTranslationValue read(env.allocator);
+    REQUIRE(WriteMaterialTranslationNugget(value, parts));
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    // 다시 읽으면 앞 내용은 남지 않는다.
+    REQUIRE(ReadMaterialTranslationNugget(parts.View(), read));
+    REQUIRE(read.physicalMaterialOutputs.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(read.physicalMaterialOutputs[index] == assets[index]);
+    }
+
+    auto shared = MaterialShaderSetId(value);
+    read.physicalMaterialOutputs[0] = Soil;
+    auto changed = MaterialShaderSetId(read);
+    REQUIRE((shared && changed));
+    CHECK(shared.Value() == changed.Value());
+
+    const auto resized = [&](usize count) noexcept {
+        return ReadEdited(env, parts.View(), [count](MaterialTranslationValue& probe) noexcept {
+            while (probe.physicalMaterialOutputs.Size() < count) {
+                CHECK(probe.physicalMaterialOutputs.TryPushBack(Guid{0x5048ull, 9}));
+            }
+        });
+    };
+    CHECK(resized(MaxPhysicalMaterialOutputs) == ErrorCode::None);
+    CHECK(resized(MaxPhysicalMaterialOutputs + 1) == ErrorCode::CorruptData);
+    CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
+              probe.physicalMaterialOutputs[1] = Guid{};
+          }) == ErrorCode::CorruptData);
+    Array<uint8>& bytes = parts[MaterialTranslationValueParts - 1].bytes;
+    REQUIRE(bytes.TryResize(bytes.Size() - 1));
+    CHECK(ReadMaterialTranslationNugget(parts.View(), read).Error() == ErrorCode::CorruptData);
+
+    const uint32 linked[] = {4, 2, 4};
+    MaterialArtifactLinks links;
+    links.physicalMaterialOutputs = linked;
+    MaterialArtifact artifact(env.allocator);
+    REQUIRE(MakeMaterialArtifact(value, env.names, links, artifact));
+    REQUIRE(artifact.physicalMaterialOutputs.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(artifact.physicalMaterialOutputs[index] == linked[index]);
+    }
+
+    MaterialArtifact rejected(env.allocator);
+    links.physicalMaterialOutputs = Span<const uint32>(linked, 2);
+    CHECK(MakeMaterialArtifact(value, env.names, links, rejected).Error() ==
+          ErrorCode::InvalidArgument);
+    const uint32 missing[] = {4, NoMaterialReference, 4};
+    links.physicalMaterialOutputs = missing;
+    CHECK(MakeMaterialArtifact(value, env.names, links, rejected).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 구조 검사는 수만 본다. 번호의 범위는 번호를 푸는 쪽이 본다.
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{}));
+    REQUIRE(artifact.physicalMaterialOutputs.TryResize(MaxPhysicalMaterialOutputs));
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{}));
+    REQUIRE(artifact.physicalMaterialOutputs.TryPushBack(0));
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{}).Error() ==
+          ErrorCode::CorruptData);
 }
 
 // 전체 상주 표시가 왕복한다. 스트리밍하지 않는 종류에 표시가 있으면 손상이다.
@@ -1159,6 +1274,26 @@ TEST(MaterialCook_ParameterKeyOrder) {
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     CHECK(ValidateMaterialParameterTable(repeated.View()).Error() == ErrorCode::CorruptData);
+
+    // 쿠킹 표에는 Font 종류가 없다. 글꼴 파라미터는 isFont가 켜진 Texture 항목이다(6.15절 5항).
+    const struct {
+        MaterialParameterType type;
+        bool isFont;
+        bool valid;
+    } kinds[] = {{MaterialParameterType::Texture, true, true},
+                 {MaterialParameterType::Texture, false, true},
+                 {MaterialParameterType::Font, false, false},
+                 {MaterialParameterType::Font, true, false},
+                 {MaterialParameterType::Scalar, true, false}};
+    for (const auto& kind : kinds) {
+        Array<MaterialParameterInfo> single(allocator);
+        REQUIRE(single.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+        single[0].type = kind.type;
+        single[0].isFont = kind.isFont;
+        auto valid = ValidateMaterialParameterTable(single.View());
+        CHECK(valid.IsOk() == kind.valid);
+        CHECK(kind.valid || valid.Error() == ErrorCode::CorruptData);
+    }
 }
 
 // 노드 없이 만들어진 출처(지형 14.6.2절)의 왕복이다. 이름·키·종류가 정해진 모양과 다르거나, 그

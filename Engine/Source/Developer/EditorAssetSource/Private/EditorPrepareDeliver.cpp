@@ -1,5 +1,6 @@
 #include "EditorAssetSourceImpl.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <string.h>
@@ -58,6 +59,8 @@ void FailDeliverHandles(EditorAssetSource::Impl& impl, const EditorAssetSourceCl
             slot.diagnostic = diagnostic;
         }
     }
+
+    detail::LogEditorHandleFailures(impl, record);
 }
 
 // 넘기기를 기다리는 이 client handle을 모두 Ready로 둔다.
@@ -636,6 +639,8 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
                                                 slot.asset, plan.blockers[position]);
         }
     }
+
+    detail::LogEditorHandleFailures(impl, recordIndex);
 
     // 5: 남은 묶음을 올린다.
     const usize kept = plan.KeptCount();

@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Material/FontParameterOverride.h>
 #include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialLayerEntry.h>
@@ -17,7 +18,6 @@
 #include <MaterialSchema/AssetParameterOverride.h>
 #include <MaterialSchema/DoubleVectorParameterOverride.h>
 #include <MaterialSchema/DynamicBoolParameterOverride.h>
-#include <MaterialSchema/FontParameterOverride.h>
 #include <MaterialSchema/MaterialTraitOverrides.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 #include <MaterialSchema/StaticComponentMaskOverride.h>
@@ -63,7 +63,7 @@ public:
           layerCollections(allocator), layerSubsurfaceProfiles(allocator),
           layerSparseVolumeTextures(allocator), layerVirtualTextures(allocator),
           layerToonProfiles(allocator), layerSpecularProfiles(allocator),
-          staticPermutation(allocator)
+          layerPhysicalMaterials(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layers(allocator), deletedParentLayerIds(allocator)
@@ -98,7 +98,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
     StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
-    Array<material::FontParameterOverride> fontOverrides;
+    StructRefArray<FontParameterOverride> fontOverrides;
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
     Array<UserSceneTextureOverride> userSceneTextureOverrides;
 
@@ -139,6 +139,9 @@ public:
     ROCKS_PROPERTY() ObjectRefArray<ToonProfile> layerToonProfiles;
     // 같은 규칙의 specular profile 표다(LayeredSurface 12.3절).
     ROCKS_PROPERTY() ObjectRefArray<SpecularProfile> layerSpecularProfiles;
+    // 같은 규칙의 물리 재질 테이블이다(21.5절 — 루트 referencedPhysicalMaterials와 조상의 레이어
+    // 테이블에 없는 것).
+    ROCKS_PROPERTY() ObjectRefArray<PhysicalMaterial> layerPhysicalMaterials;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).

@@ -1,5 +1,6 @@
 #include "SoundClipImportTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AudioAssets/WaveTableBank.generated.h>
 #include <AudioAssets/WaveTableBank.h>
 #include <AudioTools/SoundClipImporter.h>

@@ -143,6 +143,12 @@ ErrorCode AppendVolumeUnits(uint32 brickCount, Array<BakeWorkUnit>& units) noexc
     return ErrorCode::None;
 }
 
+Result<Array<BakeWorkUnit>> TakeUnits(ErrorCode error, Array<BakeWorkUnit>& units) noexcept {
+    return error == ErrorCode::None
+               ? Result<Array<BakeWorkUnit>>::Success(static_cast<Array<BakeWorkUnit>&&>(units))
+               : Result<Array<BakeWorkUnit>>::Failure(error);
+}
+
 } // namespace BakeWorkUnit_cpp
 
 Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene, uint32 brickCount,
@@ -158,9 +164,15 @@ Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene, uint32 bri
     }
 
     error = error == ErrorCode::None ? AppendVolumeUnits(brickCount, units) : error;
-    return error == ErrorCode::None
-               ? Result<Array<BakeWorkUnit>>::Success(static_cast<Array<BakeWorkUnit>&&>(units))
-               : Result<Array<BakeWorkUnit>>::Failure(error);
+    return TakeUnits(error, units);
+}
+
+Result<Array<BakeWorkUnit>> ListBakeLightmapUnits(const BakeScene& scene,
+                                                  Allocator& allocator) noexcept {
+    using namespace BakeWorkUnit_cpp;
+    Array<BakeWorkUnit> units(allocator);
+    const ErrorCode error = AppendLightmapUnits(scene, units);
+    return TakeUnits(error, units);
 }
 
 } // namespace rocks::ignis

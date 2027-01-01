@@ -59,6 +59,24 @@ internal static partial class MetaTests
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
         });
 
+        // 소유 목록과 root 필드가 rocks::Object면 어느 클래스든 선언할 수 있다. Object는 클래스 표에 없는 base다.
+        suite.Add("Meta.SubobjectListOfObjects", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(SubobjectOwner(
+                "ROCKS_PROPERTY(Subobject, Root) rocks::ObjectRef<ScenePart> body;\nROCKS_PROPERTY(Subobject) rocks::ObjectRef<Part> plain;")
+                .Replace("rocks::ObjectRefArray<Part> parts", "rocks::ObjectRefArray<rocks::Object> parts", StringComparison.Ordinal)
+                .Replace("rocks::ObjectRef<ScenePart> root", "rocks::ObjectRef<rocks::Object> root", StringComparison.Ordinal));
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                JsonElement entries = DescriptorType(descriptor, "probe::Owner").GetProperty("subobjects").GetProperty("entries");
+                Verify.Equal(2, entries.GetArrayLength(), "owner table");
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+
         // 지정자 조합(RMC3001): Subobject 없는 Root·AttachParent, Root와 AttachParent 함께, 저장·통지 지정자와 함께, 잘못된 클래스 지정자 값.
         AddRejectGroup(context, "Meta.SubobjectSpecifiers", [
             SubobjectOwner("ROCKS_PROPERTY(Root) rocks::ObjectRef<ScenePart> body;"),

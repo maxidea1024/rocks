@@ -33,6 +33,7 @@ class EditorCommands;
 class EditorNotifications;
 class EditorViewportModuleApi;
 class MenuRegistry;
+class RelatedAssetHistory;
 class ShellExtensions;
 struct PanelSelfCheckContext;
 
@@ -62,6 +63,8 @@ public:
         AnimationSkeletonPreferences& skeletons;
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없어도 된다.
         EditorViewportModuleApi* viewports = nullptr;
+        // 연 에셋의 기록이다. 없으면 창에 관련 에셋 줄이 없다.
+        RelatedAssetHistory* relatedAssets = nullptr;
     };
 
     explicit AnimationGraphEditorRegistration(Allocator& allocator) noexcept;
@@ -124,6 +127,7 @@ private:
     EditorCommands* commands_ = nullptr;
     AnimationGraphPreferences* preferences_ = nullptr;
     EditorViewportModuleApi* viewports_ = nullptr;
+    RelatedAssetHistory* relatedAssets_ = nullptr;
     AnimationSkeletonPreferences* skeletons_ = nullptr;
     AnimationGraphEditorNodes nodes_;
     // 열린 창이 붙잡은 그래프의 적용한 서명이다.

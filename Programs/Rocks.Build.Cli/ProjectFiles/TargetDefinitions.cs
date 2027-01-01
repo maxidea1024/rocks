@@ -33,11 +33,11 @@ internal static class TargetDefinitions
         var result = new Dictionary<string, (string Directory, string Name)>(StringComparer.Ordinal);
         foreach (TargetRules target in targets)
         {
-            var declaration = new Regex(@"\bclass\s+" + Regex.Escape(target.GetType().Name) + @"\b", RegexOptions.CultureInvariant);
+            var declaration = new Regex(@"\bclass\s+" + Regex.Escape(target.RuleType.Name) + @"\b", RegexOptions.CultureInvariant);
             string[] declaring = [.. files.Where(file => declaration.IsMatch(texts[file]))];
             if (declaring.Length != 1)
             {
-                throw new ArgumentException($"Target {target.Name}: rule type {target.GetType().Name} must be declared in exactly one *.Target.cs " +
+                throw new ArgumentException($"Target {target.Name}: rule type {target.RuleType.Name} must be declared in exactly one *.Target.cs " +
                     $"(found {declaring.Length}).");
             }
 

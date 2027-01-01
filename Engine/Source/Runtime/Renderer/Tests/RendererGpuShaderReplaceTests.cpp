@@ -37,7 +37,8 @@ bool Open(Bench& bench, ShaderSet& set, uint64 bundle, uint64 changedType) noexc
     return RegistryShaderSet::BuildLibrary(
                bench.graphs.allocator, bench.registry, bytes,
                bundle != 0 ? shader::ShaderLibraryKind::Project : shader::ShaderLibraryKind::Engine,
-               bundle, false, &frame_shader_layouts::FillFrameLayout, AllFeatures, changedType) &&
+               bundle, false, &frame_shader_layouts::FillFrameLayout, AllFeatures,
+               shader::ShaderRenderPathForwardPlus, changedType) &&
            set.OpenCooked(Move(bytes));
 }
 

@@ -244,6 +244,39 @@ bool IsHostValueType(StringView type) noexcept {
     return type == "InputAction" || type == "InputAction?";
 }
 
+// 클래스 필드 타입 표기의 컨테이너다. kind는 엔진 값 종류(컨테이너가 아니면 Opaque), inner는
+// `<>` 안이다. 표준 복제 컨테이너(56장 7b-D29)는 보통 컨테이너와 같은 종류로 싣고, `NetArray`·
+// `NetList`는 원소 ID가 있다(elementIds).
+struct ContainerNotation {
+    ValueKind kind = ValueKind::Opaque;
+    bool elementIds = false;
+    StringView inner;
+};
+
+ContainerNotation ContainerNotationOf(StringView type) noexcept {
+    struct Entry {
+        StringView head;
+        ValueKind kind;
+        bool elementIds;
+    };
+    constexpr Entry Heads[] = {
+        {"Array<", ValueKind::Array, false},  {"Set<", ValueKind::Set, false},
+        {"Map<", ValueKind::Map, false},      {"NetArray<", ValueKind::Array, true},
+        {"NetList<", ValueKind::Array, true}, {"NetSet<", ValueKind::Set, false},
+        {"NetMap<", ValueKind::Map, false}};
+    if (type.EndsWith(">")) {
+        for (const Entry& entry : Heads) {
+            if (type.StartsWith(entry.head)) {
+                const usize head = entry.head.ByteCount();
+                return {entry.kind, entry.elementIds,
+                        StringView(type.Data() + head, type.ByteCount() - head - 1)};
+            }
+        }
+    }
+
+    return {};
+}
+
 // 원소·키·멤버 칸 분류가 함께 돌려주는 host 값 자리다(25장 29.7절 a2-D2 — Guid 칸의 InputAction,
 // 소프트 참조 칸의 Asset. 같은 칸 종류의 `Soft<T>`와 가른다). required는 `T?`가 아닌 자리다(a2-D5).
 struct HostValueSlot {
@@ -1352,6 +1385,23 @@ struct ScriptClassOps {
         return out.Reserve(count);
     }
 
+    // 목록 필드(`Array`·`NetArray`·`NetList`)의 VM 버퍼 종류다.
+    static sparks::VmBufferKind ListKind(const ScriptFieldRecord& field) noexcept {
+        return field.elementIds ? sparks::VmBufferKind::NetArray : sparks::VmBufferKind::Array;
+    }
+
+    // 원소가 있는 목록 버퍼의 배치가 필드의 원소 모양과 맞는지다(원소 ID는 key 자리의 1 slot이다).
+    static bool ListShaped(const ScriptFieldRecord& field, const sparks::VmBuffer& buffer,
+                           uint8 bank, uint8 slots) noexcept {
+        return buffer.valueBank == bank && buffer.valueSlots == slots &&
+               buffer.keySlots == (field.elementIds ? 1 : 0);
+    }
+
+    // 목록 버퍼의 index번째 원소 값이다(원소 ID를 건너뛴다).
+    static const uint64* ListElement(const sparks::VmBuffer& buffer, uint32 index) noexcept {
+        return sparks::VmContainerElement(&buffer, index) + buffer.keySlots;
+    }
+
     // VM 배열·Set 버퍼 → 상자 C(원소마다 — 버퍼 모양이 원소 모양과 다르면 원인 로그 뒤 load
     // 실패).
     // VM 버퍼 → 상자다(클래스 필드 load와 Sparks struct 상자 멤버가 함께 쓴다 — 12절 EI2f8e3e2).
@@ -1372,8 +1422,8 @@ struct ScriptClassOps {
         // 빈 VM 배열(빈 리터럴)은 원소 배치 표지가 0일 수 있다 — 원소가 있을 때만 모양을 본다.
         const bool shaped =
             set ? buffer->keyBank == bank && buffer->keySlots == slots && buffer->valueSlots == 0
-                : buffer->valueBank == bank && buffer->valueSlots == slots && buffer->keySlots == 0;
-        if (buffer->kind != (set ? sparks::VmBufferKind::Set : sparks::VmBufferKind::Array) ||
+                : ListShaped(field, *buffer, bank, slots);
+        if (buffer->kind != (set ? sparks::VmBufferKind::Set : ListKind(field)) ||
             (buffer->count != 0 && !shaped)) {
             Log::Error(LogScriptClass,
                        "Script field {Field} of {Class} holds a container (kind {Kind}, element "
@@ -1396,7 +1446,8 @@ struct ScriptClassOps {
         }
 
         for (uint32 index = 0; index < buffer->count; ++index) {
-            const uint64* element = sparks::VmContainerElement(buffer, index);
+            const uint64* element =
+                set ? sparks::VmContainerElement(buffer, index) : ListElement(*buffer, index);
             if constexpr (IsSameV<T, String>) {
                 const auto* text =
                     reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(element[0]));
@@ -1532,9 +1583,11 @@ struct ScriptClassOps {
     // 상자 Array<T> → 새 VM 배열 버퍼(원소마다 — VM이 담을 수 없는 원소는 원인 로그 뒤 거부, 예산
     // 검사).
     // 상자 → 새 VM 버퍼다(예산·게시는 호출자 — 클래스 필드 prepare와 Sparks struct 상자 멤버가 함께
-    // 쓴다, 12절 EI2f8e3e2).
+    // 쓴다, 12절 EI2f8e3e2). previous는 바꿀 필드의 지금 버퍼다(56장 7b-D13 — 원소 ID가 있는 목록은
+    // 자리가 같은 원소의 ID를 물려받는다, 다른 필드와 struct 멤버는 보지 않는다).
     template <class C, class T>
     static Result<void> ArrayToVm(const ScriptFieldRecord& field, const void* box,
+                                  const sparks::VmBuffer* previous,
                                   sparks::VmBuffer*& out) noexcept {
         ScriptRuntime& runtime = *field.runtime;
         sparks::VmExecution& execution = runtime.session_.Execution();
@@ -1688,9 +1741,9 @@ struct ScriptClassOps {
         }
 
         // Set은 원소를 값 자리 표지로 주면 VM이 key 자리로 옮긴다(NewContainer — LC5b2).
-        auto made = execution.NewContainer(
-            set ? sparks::VmBufferKind::Set : sparks::VmBufferKind::Array,
-            sparks::EncodeContainerMarker(bank, slots, 0, 0), elements.View());
+        auto made = execution.NewContainer(set ? sparks::VmBufferKind::Set : ListKind(field),
+                                           sparks::EncodeContainerMarker(bank, slots, 0, 0),
+                                           elements.View(), field.elementIds ? previous : nullptr);
         release(); // Buf 원소는 빌려 주었다(컨테이너가 참조를 더했다)
         if (!made) {
             // Set의 InvalidArgument는 원소가 VM 같음으로 겹친 계약 위반이다(엔진 같음과 같아야
@@ -1730,7 +1783,8 @@ struct ScriptClassOps {
         }
 
         sparks::VmBuffer* converted = nullptr;
-        if (auto built = ArrayToVm<C, T>(field, box, converted); !built) {
+        const sparks::VmBuffer* previous = storage.Value().buffers[field.location.at];
+        if (auto built = ArrayToVm<C, T>(field, box, previous, converted); !built) {
             return built;
         }
 
@@ -1776,9 +1830,8 @@ struct ScriptClassOps {
         }
 
         const uint8 bank = structure ? BufBank : ScalarBank;
-        if (buffer->kind != sparks::VmBufferKind::Array ||
-            (buffer->count != 0 &&
-             (buffer->valueBank != bank || buffer->valueSlots != 1 || buffer->keySlots != 0))) {
+        if (buffer->kind != ListKind(field) ||
+            (buffer->count != 0 && !ListShaped(field, *buffer, bank, 1))) {
             Log::Error(LogScriptClass,
                        "Script field {Field} of {Class} holds a container that does not match its "
                        "element type",
@@ -1792,7 +1845,7 @@ struct ScriptClassOps {
 
         ScriptRuntime& runtime = *field.runtime;
         for (uint32 index = 0; index < buffer->count; ++index) {
-            const uint64* element = sparks::VmContainerElement(buffer, index);
+            const uint64* element = ListElement(*buffer, index);
             if (auto appended = out.AppendDefault(); !appended) {
                 return appended;
             }
@@ -1852,8 +1905,9 @@ struct ScriptClassOps {
     }
 
     // 상자 → 새 VM 버퍼다(예산·게시는 호출자 — 클래스 필드 prepare와 Sparks struct 상자 멤버가 함께
-    // 쓴다, 12절 EI2f8e3e2).
+    // 쓴다, 12절 EI2f8e3e2). previous는 ArrayToVm과 같다.
     static Result<void> ErasedArrayToVm(const ScriptFieldRecord& field, const void* box,
+                                        const sparks::VmBuffer* previous,
                                         sparks::VmBuffer*& out) noexcept {
         ScriptRuntime& runtime = *field.runtime;
         sparks::VmExecution& execution = runtime.session_.Execution();
@@ -1912,9 +1966,9 @@ struct ScriptClassOps {
         }
 
         auto made = execution.NewContainer(
-            sparks::VmBufferKind::Array,
+            ListKind(field),
             sparks::EncodeContainerMarker(structure ? BufBank : ScalarBank, 1, 0, 0),
-            elements.View());
+            elements.View(), field.elementIds ? previous : nullptr);
         release(); // Buf 원소는 빌려 주었다(컨테이너가 참조를 더했다)
         if (!made) {
             // Set의 InvalidArgument는 원소가 VM 같음으로 겹친 계약 위반이다(엔진 같음과 같아야
@@ -1953,7 +2007,8 @@ struct ScriptClassOps {
         }
 
         sparks::VmBuffer* converted = nullptr;
-        if (auto built = ErasedArrayToVm(field, box, converted); !built) {
+        const sparks::VmBuffer* previous = storage.Value().buffers[field.location.at];
+        if (auto built = ErasedArrayToVm(field, box, previous, converted); !built) {
             return built;
         }
 
@@ -4675,8 +4730,7 @@ struct ScriptClassOps {
             if (auto clock = ClockTarget(inner, target); !clock) {
                 return clock;
             }
-            if (inner.StartsWith("Array<") || inner.StartsWith("Set<") ||
-                inner.StartsWith("Map<")) {
+            if (ContainerNotationOf(inner).kind != ValueKind::Opaque) {
                 return Refuse(ErrorCode::Unsupported,
                               "nested containers have no engine field type");
             }
@@ -4803,7 +4857,7 @@ struct ScriptClassOps {
     template <class C, class T>
     static Result<void> BoxArrayToVm(const void* context, const void* box,
                                      sparks::VmBuffer*& out) noexcept {
-        return ArrayToVm<C, T>(BoxRecord(context), box, out);
+        return ArrayToVm<C, T>(BoxRecord(context), box, nullptr, out);
     }
 
     static Result<void> BoxErasedArrayFromVm(const void* context, const sparks::VmBuffer* buffer,
@@ -4813,7 +4867,7 @@ struct ScriptClassOps {
 
     static Result<void> BoxErasedArrayToVm(const void* context, const void* box,
                                            sparks::VmBuffer*& out) noexcept {
-        return ErasedArrayToVm(BoxRecord(context), box, out);
+        return ErasedArrayToVm(BoxRecord(context), box, nullptr, out);
     }
 
     static Result<void> BoxErasedMapFromVm(const void* context, const sparks::VmBuffer* buffer,
@@ -5686,6 +5740,7 @@ struct ScriptClassOps {
             !record.inners.TryReserve(type.fieldCount) ||
             !record.leases.TryReserve(type.fieldCount) || !members.TryReserve(type.fieldCount) ||
             !placed.TryReserve(type.fieldCount) || !fieldOps.TryResize(type.fieldCount) ||
+            !record.fieldNets.TryReserve(type.fieldCount) ||
             (runtime.valueRevision_ != nullptr
                  ? !runtime.valueRevision_->values.TryReserve(
                        runtime.valueRevision_->values.Size() + 1)
@@ -5879,6 +5934,20 @@ struct ScriptClassOps {
                 schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
             }
 #endif
+
+            // 복제 값 지정자(56장 7b-D10): 이 struct를 복제하는 필드가 읽는다.
+            if ((field.attributes & sparks::BytecodeFieldNet) != 0) {
+                const sparks::BytecodeNetField* const net = FindScriptFieldEntry(
+                    bytecode.netFields, sparks::BytecodeEditOwner::StructMember, at);
+                FieldNetMeta meta;
+                if (net == nullptr || !MakeScriptNetMeta(bytecode, *net, value, element, meta)) {
+                    return owner.Refuse(ErrorCode::InvalidArgument,
+                                        "its '@net' arguments do not match the member value kind");
+                }
+
+                static_cast<void>(record.fieldNets.TryPushBack(meta)); // 예약했다
+                schema.net = &record.fieldNets[record.fieldNets.Size() - 1];
+            }
 
             ScriptHost::StructMember slot;
             slot.field = schema.id;
@@ -6307,7 +6376,9 @@ struct ScriptClassOps {
             !record.toolName.TryAssign(toolName.View()) ||
             !record.fields.TryReserve(baseSchema.fields.Size() + entry.fieldCount + 1) ||
             !record.fieldOps.TryReserve(baseOps.fields.Size() + entry.fieldCount + 1) ||
-            !record.scriptFields.TryReserve(entry.fieldCount)) {
+            !record.scriptFields.TryReserve(entry.fieldCount) ||
+            !record.netFields.TryReserve(entry.fieldCount) ||
+            !record.netGroups.TryReserve(entry.fieldCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -6478,6 +6549,10 @@ struct ScriptClassOps {
             const ScriptTagField tagField = TagFieldOf(type, field.bank, field.slots);
             // InputAction 필드(23장 27.13절 g5-D1): 엔진 형식은 액션 실효 id Guid다.
             const bool inputAction = ScriptHost::IsInputActionClassField(bytecode, field);
+            // 컨테이너 필드다(표준 복제 컨테이너는 같은 값 종류로 싣는다 — 56장 7b-D29).
+            const ContainerNotation container = field.slots == 1 && field.bank == BufBank
+                                                    ? ContainerNotationOf(type)
+                                                    : ContainerNotation{};
             // 엔진 enum 필드(`E`·`E?` — 12절 EI2f8b): Scalar 1·2 slot에 대상 TypeId가 있다.
             const bool optionalShape = field.slots == 2 && type.EndsWith("?");
             if (tagField != ScriptTagField::None) {
@@ -6539,25 +6614,21 @@ struct ScriptClassOps {
                 }
             } else if (field.slots == 1 && field.bank == ScalarBank) {
                 value.kind = ScalarKindOf(type);
-            } else if (field.slots == 1 && field.bank == BufBank && type.StartsWith("Set<") &&
-                       type.EndsWith(">")) {
+            } else if (container.kind == ValueKind::Set) {
                 // Set 필드(12절 EI2f8d2a — 고정 원소, f8d2b3 — enum 원소는 형식 지움 Set 상자).
-                const StringView inner(type.Data() + 4, type.ByteCount() - 5);
                 if (auto classified =
-                        classify.Key(inner, GuidOf(field.targetId), element, elementHost);
+                        classify.Key(container.inner, GuidOf(field.targetId), element, elementHost);
                     !classified) {
                     return classified;
                 }
 
                 value = ValueType{ValueKind::Set, TypeId{}};
-            } else if (field.slots == 1 && field.bank == BufBank && type.StartsWith("Map<") &&
-                       type.EndsWith(">")) {
+            } else if (container.kind == ValueKind::Map) {
                 // Map 필드(12절 EI2f8d2b3 — 형식 지움 Map 상자, 키 대상은 targetId·값 대상은
                 // valueTargetId — 형식 11).
                 StringView keyText;
                 StringView valueText;
-                if (!SplitMapType(StringView(type.Data() + 4, type.ByteCount() - 5), keyText,
-                                  valueText)) {
+                if (!SplitMapType(container.inner, keyText, valueText)) {
                     return refuse(ErrorCode::InvalidArgument,
                                   "a map field type has no key and value");
                 }
@@ -6598,12 +6669,11 @@ struct ScriptClassOps {
                 }
 
                 value = ValueType{ValueKind::Map, TypeId{}};
-            } else if (field.slots == 1 && field.bank == BufBank && type.StartsWith("Array<") &&
-                       type.EndsWith(">")) {
+            } else if (container.kind == ValueKind::Array) {
                 // 배열 필드(12절 EI2f8d1).
-                const StringView inner(type.Data() + 6, type.ByteCount() - 7);
-                if (auto classified = classify.Element(inner, GuidOf(field.targetId), element,
-                                                       structLayout, structLease, elementHost);
+                if (auto classified =
+                        classify.Element(container.inner, GuidOf(field.targetId), element,
+                                         structLayout, structLease, elementHost);
                     !classified) {
                     return classified;
                 }
@@ -6789,6 +6859,7 @@ struct ScriptClassOps {
             script.tagField = static_cast<uint8>(tagField);
             script.hostValue = fieldHost.kind;
             script.hostValueRequired = fieldHost.required;
+            script.elementIds = container.elementIds;
             if (structLease.IsValid()) {
                 // `S`는 struct 상자, `S?`는 Optional<struct> 상자(공유 값 연산 — 내부는
                 // structValueOps).
@@ -6880,6 +6951,36 @@ struct ScriptClassOps {
                 schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
             }
 #endif
+
+            // 복제 지정자(56장 7b-D6·D7): 기록에만 둔다 — schema.net은 NW15가 잇는다.
+            if ((field.attributes & sparks::BytecodeFieldNet) != 0) {
+                const sparks::BytecodeNetField* const net = FindScriptFieldEntry(
+                    bytecode.netFields, sparks::BytecodeEditOwner::ClassField, at);
+                ScriptNetField entryNet;
+                entryNet.field = script.id;
+                entryNet.container = sparks::BytecodeNetContainerOf(type);
+                if (net == nullptr ||
+                    !MakeScriptNetMeta(bytecode, *net, value, element, entryNet.net)) {
+                    reason.AppendFormat("Sparks class '{}' field '{}': its '@net' arguments do not "
+                                        "match the field value kind",
+                                        className, name);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                entryNet.net.order = static_cast<uint32>(record.netFields.Size());
+                if (entryNet.net.group.Size() != 0) {
+                    String group(*runtime.allocator_);
+                    if (!group.TryAssign(bytecode.String(net->group))) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    static_cast<void>(record.netGroups.TryPushBack(Move(group))); // 예약했다
+                    const StringView kept = record.netGroups[record.netGroups.Size() - 1].View();
+                    entryNet.net.group = Span<const char>(kept.Data(), kept.ByteCount());
+                }
+
+                static_cast<void>(record.netFields.TryPushBack(entryNet)); // 예약했다
+            }
 
             RuntimeFieldOps ops;
             ops.fieldId = script.id;

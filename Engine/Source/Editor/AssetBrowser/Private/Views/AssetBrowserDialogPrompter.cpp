@@ -9,6 +9,7 @@
 #include <AssetDatabase/AssetImportPreview.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Import/ImportReport.h>
 #include <Localization/Loc.h>
@@ -211,6 +212,10 @@ Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
     case AssetBrowserImportFailureReason::LeftInTrash:
         return Text::Format(LeftInTrashReasonText,
                             {{"Trash", Text::FromValue(failure.detail.View())}});
+    case AssetBrowserImportFailureReason::MissingImporter:
+        return MissingImporterReasonText(failure.missingImporter);
+    case AssetBrowserImportFailureReason::SourceNotPickable:
+        return ImportSourceNotPickableReasonText(failure.detail.View());
     case AssetBrowserImportFailureReason::Failed:
         break;
     }

@@ -14,6 +14,7 @@
 #include <World/World.h>
 
 namespace rocks {
+#if ROCKS_WITH_EDITOR_DATA
 namespace {
 
 usize StoredMeshBytes(Span<const DynamicMeshBlock> blocks) noexcept {
@@ -26,6 +27,7 @@ usize StoredMeshBytes(Span<const DynamicMeshBlock> blocks) noexcept {
 }
 
 } // namespace
+#endif
 
 DynamicMeshComponent::DynamicMeshComponent(Allocator& allocator) noexcept
     : RuntimeCollisionMeshComponent(allocator), blocks_(allocator), simpleCollision_(allocator),

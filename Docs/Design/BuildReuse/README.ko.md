@@ -1,6 +1,6 @@
 # 빌드 결과 재사용 설계(메타 단계 증분·공유 compile 결과 저장소)
 
-기준일: 2026-12-04, 개정 5(no-op 빌드 고정 비용과 빌드 계획 재사용 — 9장). 개정 4(메타 단계 증분 `on` 기본 전환 — 2.7절). 개정 1. 같은 기계에서 여러 세션이 하루 종일 빌드하는데 빌드가 매우 느리다는 사용자 보고의 원인을 기존 빌드 기록으로 재고, 입력이 같은 일을 다시 하지 않게 하는 두 가지를 정한다.
+기준일: 2027-01-01, 개정 11(바뀐 모듈만 다시 계획, `git status` 한 번 줄이기, 구간 나누기 — 9.8절, 함께 쓰는 인자 — 9.9절, 계획 기록의 설계 고침 — 9.3절). 개정 10(컴파일이 없는 빌드의 구간별 시간과 다음 후보 — 9.7절). 개정 9(정밀 include 검증을 기본으로 켬 — 10.6절). 개정 8(빌드 도구의 최적화와 계획 단계의 고정 비용 — 9.4절). 개정 7(소스 스냅샷을 나란히 읽기 — 9.4절). 개정 6(정밀 include 검증을 지역 증분에 먼저 — 10장). 개정 5(no-op 빌드 고정 비용과 빌드 계획 재사용 — 9장). 개정 4(메타 단계 증분 `on` 기본 전환 — 2.7절). 개정 1. 같은 기계에서 여러 세션이 하루 종일 빌드하는데 빌드가 매우 느리다는 사용자 보고의 원인을 기존 빌드 기록으로 재고, 입력이 같은 일을 다시 하지 않게 하는 두 가지를 정한다.
 
 1. **메타 단계 증분(1순위)**: 리플렉션 메타 생성(MetaCompiler), 셰이더 파라미터 생성(MetaCompiler `shader-parameters`), 안정 ID 검사(`ids verify`·`ids verify-set`)를 입력이 같으면 건너뛴다. 지금은 입력이 바뀌지 않아도 빌드마다 모두 다시 돈다.
 2. **공유 compile 결과 저장소 `SharedCompileStore`(2순위)**: 한 기계의 여러 작업 사본(worktree)과 여러 빌드 타깃이 native compile 결과(그리고 1의 메타 생성 결과)를 서로 다시 쓴다.
@@ -40,6 +40,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. UBT
 - [7. 근거 세부와 탐침](07-Evidence.ko.md)
 - [8. 다른 문서 개정과 개정 이력](08-Revisions.ko.md)
 - [9. 빌드 계획 재사용(no-op 빌드 고정 비용)](09-PlanReuse.ko.md)
+- [10. 정밀 include 검증(SCS1)](10-IncludeCheck.ko.md)
 
 ## 용어 대응
 
@@ -55,5 +56,5 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. UBT
 | 루트 정규화 | root paths(`UBT/System/CppRootPaths.cs`, `UbaRootPaths.h`) | 작업 사본 루트·출력 폴더를 자리 표시로 바꾼다 |
 | 경로 결속 action | `ArtifactMode.AbsolutePath`(`UBT/Actions/Action.cs:61`) | 출력이 절대 경로에 묶여 루트를 key에 넣는 action |
 | 입력 전파 | `ArtifactMode.PropagateInputs`(`UBT/Actions/Action.cs:69`) | PCH를 저장하지 않고 소비 TU key에 PCH의 입력 key를 넣는다 |
-| 정밀 include 검증 | (없음) | 헤더 이름 목록 대신, 연 헤더마다 앞선 탐색 위치에 같은 이름이 없는지 본다 |
+| 정밀 include 검증 | (없음) | 헤더 이름 목록 대신, 연 헤더마다 앞선 탐색 위치에 같은 이름이 새로 생겼는지 본다 |
 | 경로 독립 object | VFS 모드(`bUseVFS`, `UBT/Platform/Windows/VCToolChain.cs:557–565`) | 절대 경로·시각이 없는 object |

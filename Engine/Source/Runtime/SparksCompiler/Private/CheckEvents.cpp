@@ -69,7 +69,7 @@ bool TypeChecker::IsPreludeEventSource(uint32 module, uint32 segment) const noex
 bool TypeChecker::HasChanged(uint32 field) const noexcept {
     const Symbol& entry = compilation_.symbols_[field];
     if (entry.kind == SymbolKind::Field) {
-        return (entry.flags & SymbolFlags::Let) == 0;
+        return (entry.flags & SymbolFlags::Let) == 0 || IsNetCollection(entry.type);
     }
 
     if (entry.kind == SymbolKind::EngineField) {
@@ -77,6 +77,35 @@ bool TypeChecker::HasChanged(uint32 field) const noexcept {
     }
 
     return false;
+}
+
+BytecodeElementEvent TypeChecker::ElementEventOf(uint32 field, StringView name) const noexcept {
+    const Symbol& entry = compilation_.symbols_[field];
+    const CollectionInfo collection =
+        entry.kind == SymbolKind::Field ? CollectionOf(entry.type) : CollectionInfo{};
+    for (uint8 at = 1; at < static_cast<uint8>(BytecodeElementEvent::Count); ++at) {
+        const auto event = static_cast<BytecodeElementEvent>(at);
+        if (name == BytecodeElementEventName(event) && HasElementEvent(collection, event)) {
+            return event;
+        }
+    }
+
+    return BytecodeElementEvent::None;
+}
+
+BytecodeElementEvent TypeChecker::HandlerElementEvent(uint32 module, uint32 path) const noexcept {
+    const Compilation& c = compilation_;
+    const SyntaxTree& tree = c.trees_[module];
+    const uint32 count = path == NoNode ? 0 : tree.Node(path).childCount;
+    if (count < 2) {
+        return BytecodeElementEvent::None;
+    }
+
+    const uint32 last = tree.Child(path, count - 1);
+    const uint32 field = c.NodeSymbol(module, tree.Child(path, count - 2));
+    return field == NoSymbol || tree.Node(last).kind != SyntaxKind::Name
+               ? BytecodeElementEvent::None
+               : ElementEventOf(field, TokenText(module, last));
 }
 
 uint32 TypeChecker::FindExtensionEvent(uint32 module, uint32 target, StringView name,
@@ -465,10 +494,28 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
         Report(context, DiagnosticCode::UnknownEventSource, at, message, explanation,
                "Use a field, 'Owner', 'World', or 'this' in an actor class.");
     };
+    // 객체 타입 필드 뒤 둘째 마디의 필드와, 그 필드의 원소 이벤트다(`on Target.Items.ItemAdded`).
+    auto innerField = [&](uint32 objectType) noexcept {
+        return tree.Node(segments[1]).kind == SyntaxKind::Name
+                   ? FindMember(NonOptional(objectType), TokenText(context.module, segments[1]))
+                   : NoSymbol;
+    };
+    auto innerElementEvent = [&](uint32 objectType) noexcept {
+        const uint32 inner =
+            IsObjectType(NonOptional(objectType)) ? innerField(objectType) : NoSymbol;
+        if (inner == NoSymbol || c.symbols_[inner].kind != SymbolKind::Field) {
+            return BytecodeElementEvent::None;
+        }
+
+        static_cast<void>(FieldType(inner)); // 추론한 타입까지 정한다
+        return ElementEventOf(inner, name);
+    };
     uint32 event = NoSymbol;
     uint32 hidden = NoModule;
     uint32 other = NoModule;
-    uint32 element = NoType; // 배열 원천의 원소 타입
+    uint32 element = NoType; // 배열 소스의 원소 타입
+    uint32 watched = NoType; // 원소 이벤트가 있는 필드의 타입
+    BytecodeElementEvent elementEvent = BytecodeElementEvent::None;
     // 발행자의 클래스다(14.7절). 자기 묶음(`this`, component의 `Owner`)이면 이 클래스다.
     uint32 publisher = NoSymbol;
     bool changed = false;
@@ -556,8 +603,13 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
                 }
 
                 changed = true;
+            } else if (count == 2 && ElementEventOf(symbol, name) != BytecodeElementEvent::None) {
+                elementEvent = ElementEventOf(symbol, name);
+                watched = fieldType;
+                changed = true;
             } else if (count == 2) {
                 uint32 type = NonOptional(fieldType);
+                // 표준 복제 컨테이너는 원소 객체의 이벤트를 묶어 받지 않는다(SL 14.5절).
                 if (IsLanguage(type, "Array")) {
                     element = Argument(type, 0);
                     type = element;
@@ -567,11 +619,9 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
                                        entry.owner == binder_.component_ && entry.name == "Owner";
                 publisher = ownBundle ? context.owner : SymbolOf(type);
                 event = FindEvent(context.module, type, name, &hidden, &other, false);
-            } else if (count == 3 && name == ChangedEventName) {
-                const uint32 inner =
-                    tree.Node(segments[1]).kind == SyntaxKind::Name
-                        ? FindMember(NonOptional(fieldType), TokenText(context.module, segments[1]))
-                        : NoSymbol;
+            } else if (count == 3 && (name == ChangedEventName ||
+                                      innerElementEvent(fieldType) != BytecodeElementEvent::None)) {
+                const uint32 inner = innerField(fieldType);
                 const SymbolKind innerKind =
                     inner == NoSymbol ? SymbolKind::BuiltinType : c.symbols_[inner].kind;
                 const bool languageField = innerKind == SymbolKind::LanguageField;
@@ -583,6 +633,8 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
                     return;
                 }
 
+                elementEvent = innerElementEvent(fieldType);
+                watched = elementEvent == BytecodeElementEvent::None ? NoType : FieldType(inner);
                 if (!HasChanged(inner)) {
                     StringBuilder<CompilationMessageInlineBytes> message(allocator_);
                     message.AppendFormat("Field '{}' has no 'Changed' event.",
@@ -664,8 +716,25 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
         return;
     }
 
-    // 인자: 배열 원천은 원소 하나가 앞에 온다. Changed는 인자가 없다.
+    // 인자: 배열 소스는 원소 하나가 앞에 온다. Changed와 Reset은 인자가 없다. 그 밖의 원소 이벤트는
+    // 원소(Map이면 키와 값)를 받고, 전달할 때 파괴됐을 수 있는 객체는 `T?`다(56장 7b-D21).
     Array<uint32> expected(allocator_);
+    if (elementEvent != BytecodeElementEvent::None && elementEvent != BytecodeElementEvent::Reset) {
+        const uint32 parts = CollectionOf(watched).kind == CollectionKind::Map ? 2 : 1;
+        for (uint32 part = 0; part < parts; ++part) {
+            const uint32 type = Argument(watched, part);
+            if (type == NoType) {
+                return; // 타입 인자의 오류는 이미 알렸다
+            }
+
+            if (auto pushed = expected.TryPushBack(IsObjectType(type) ? MakeOptional(type) : type);
+                !pushed) {
+                binder_.error_ = pushed.Error();
+                return;
+            }
+        }
+    }
+
     if (element != NoType) {
         if (auto pushed = expected.TryPushBack(element); !pushed) {
             binder_.error_ = pushed.Error();

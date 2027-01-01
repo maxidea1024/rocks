@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookPublish.h>
 #include <AssetCooker/CookLocalizedVariants.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -1204,9 +1205,9 @@ Result<void> CookPublisher::RemoveOwnedFiles(StringView folder, StringView exten
 
 // 게시하지 않는 오류 진단을 남기고 끝낸다(진단 push의 할당 실패는 그 오류다).
 Result<void> CookPublisher::Refuse(AssetDiagnosticCode code, AssetId asset, AssetId related,
-                                   ErrorCode error) noexcept {
-    if (auto pushed =
-            diagnostics_.TryPushBack(CookDiagnostic{code, false, asset, related, 0, error});
+                                   ErrorCode error, bool reported) noexcept {
+    if (auto pushed = diagnostics_.TryPushBack(
+            CookDiagnostic{code, false, asset, related, 0, error, reported});
         !pushed) {
         return pushed;
     }
@@ -1334,7 +1335,7 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
 
     if (wrong != nullptr) {
         return Refuse(AssetDiagnosticCode::InvalidContentHash, wrong->asset, {},
-                      ErrorCode::InvalidArgument);
+                      ErrorCode::InvalidArgument, true);
     }
 
     // 이번에 쿠킹하지 않은 항목까지 넣어야 부분 쿠킹의 해시가 전체 쿠킹과 같다.

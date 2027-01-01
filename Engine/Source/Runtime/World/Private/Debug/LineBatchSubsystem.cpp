@@ -6,6 +6,7 @@
 #include <Core/Time/GameClock.h>
 #include <World/Subsystem.h>
 #include <World/TickScheduler.h>
+#include <World/World.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::LineBatchSubsystem)
 
@@ -25,6 +26,9 @@ WorldSubsystemType LineBatchSubsystem::Type() noexcept {
     WorldSubsystemType type;
     type.key = SubsystemKeyOf<LineBatchSubsystem>();
     type.name = "LineBatch";
+    // 에셋의 미리보기와 섬네일도 선으로 뼈와 도형을 보인다. UE도 전용 서버가 아닌 모든 World에 line
+    // batcher를 만든다(UWorld::UpdateWorldComponents).
+    type.shouldCreate = &WorldSubsystemWithPreview;
     type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
         auto created = UniquePtr<LineBatchSubsystem>::TryMake(allocator, allocator);
         if (!created) {

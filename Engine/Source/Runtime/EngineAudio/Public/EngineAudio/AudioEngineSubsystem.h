@@ -965,10 +965,11 @@ public:
     // 로드한 에셋을 재생할 수 있게 준비한다(3.60.4절): lease의 에셋과 그것이 Hard로 닿는 모든
     // 에셋을 찾아 SoundClip은 LoadCookedClip, SoundGraph는 LoadProgram, WaveTableBank는 LoadTables,
     // ImpulseResponse는 LoadSamples를 부른다. 다른 형식은 지나간다 — 사운드가 아닌 에셋(행동 트리
-    // 등)을 넘기면 그것이 가리키는 사운드가 준비된다. 같은 에셋을 다시 부르면 바로 성공하므로 재생
-    // 때마다 불러도 된다. 준비한 뒤에 바뀐 참조는 이 함수가 다시 보지 않는다(아래 MakeLoaded*
-    // 함수가 다시 준비한다). 로드 뒤 미리 부르면 첫 재생이 기다리지 않는다. Pump callback 안에서도
-    // 부를 수 있다. 게임 스레드 전용이다.
+    // 등)을 넘기면 그것이 가리키는 사운드가 준비된다. 부를 때마다 지금의 하드 참조를 따라가고, 이미
+    // 올린 데이터는 다시 올리지 않는다. 로드한 뒤 바꾼 참조는 다음 AssetManager::Pump부터 보인다.
+    // 로드 뒤 한 번 부르면 첫 재생이 기다리지 않는다. 재생할 때마다 부르지 않는다 — 아래
+    // MakeLoaded*가 필요할 때만 준비한다. Pump callback 안에서도 부를 수 있다. 게임 스레드
+    // 전용이다.
     //
     // 사용 예:
     //   if (auto ready = audio->PrepareAudioData(assets, lease); !ready) { return ready; }
@@ -979,7 +980,7 @@ public:
     // MakePlayable이 NotReady다).
     Result<void> PrepareAudioData(AssetManager& assets, const AssetLease& lease) noexcept;
 
-    // PrepareAudioData 뒤 재생 스냅숏을 만든다(SoundSource::MakePlayable). 에셋으로 재생하는 코드는
+    // 필요하면 준비하고 재생 스냅숏을 만든다(SoundSource::MakePlayable). 에셋으로 재생하는 코드는
     // 이것을 쓴다. 스냅숏은 lease를 놓은 뒤에도 산다. allocator는 스레드 안전해야 하고 스냅숏보다
     // 오래 산다. 준비한 뒤에 하드 참조를 바꿨으면 새 대상을 스스로 준비한다 — 바꾼 뒤 첫
     // AssetManager::Pump부터이고, 그 전에는 NotReady다. 게임 스레드 전용이다.
@@ -1202,8 +1203,8 @@ private:
     // 에셋 하나의 오디오 데이터를 올린다(PrepareAudioData — 형식이 다르면 할 일 없음).
     Result<void> PrepareLoadedAsset(AssetManager& assets, const AssetLease& lease) noexcept;
     // lease의 대표 에셋이 Asset이면 준비한 뒤 make(asset, registry, access)의 값을 준다
-    // (AudioDataPreparation.cpp 안에서만 쓴다). 이미 준비한 에셋인데 make가 NotReady면 한 번 더
-    // 준비하고 다시 만든다(준비한 뒤에 바뀐 참조 — 3.67.5절).
+    // (AudioDataPreparation.cpp 안에서만 쓴다). 준비한 기록이 있으면 먼저 만들어 보고, NotReady일
+    // 때만 다시 준비한다(준비한 뒤에 바뀐 참조 — 3.67.5절).
     template <class Asset, class Value, class Make>
     Result<Value> MakeLoadedValue(AssetManager& assets, const AssetLease& lease,
                                   Make make) noexcept;
@@ -1268,6 +1269,8 @@ private:
     void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
+    // 비활성 창 때문에 음량이 바뀌기 시작하거나 끝난 때를 로그에 남긴다(3.68.2절).
+    void LogUnfocusedVolume(Engine& engine) noexcept;
     // audio.otherapps.interrupt에 맞춰 오디오 포커스를 요청하거나 놓는다(프레임마다).
     void UpdateAudioFocus(Engine& engine) noexcept;
     void ReleaseAudioFocus() noexcept;
@@ -1279,8 +1282,8 @@ private:
     AudioRunTraits traits_;
     AudioEngineHostOptions options_;
     audio::AudioDecoderTable decoders_;
-    // 준비를 마친 대표 에셋이다(PrepareAudioData — 매니저와 객체가 같으면 의존을 다시 찾지
-    // 않는다. 다시 로드한 에셋은 객체가 달라 새로 준비하고 칸을 덮는다).
+    // 준비를 마친 대표 에셋이다(MakeLoaded*는 매니저와 객체가 같으면 의존을 다시 찾지 않고 먼저
+    // 만들어 본다. 다시 로드한 에셋은 객체가 달라 새로 준비하고 칸을 덮는다).
     struct PreparedAudioData {
         const AssetManager* manager = nullptr;
         ObjectHandle object;
@@ -1508,6 +1511,8 @@ private:
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
+    // 비활성 창의 음량을 쓰는 중이라고 알렸는지다.
+    bool unfocusedVolumeLogged_ = false;
     // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
     bool suspended_ = false;
     // 뒤로 간 동안의 저장을 끝내는 중이다. callback이 청한 저장은 바깥 호출이 이어서 끝낸다.

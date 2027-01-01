@@ -6,6 +6,7 @@
 #include "../Projects/RecentProjects.h"
 #include "ProjectsWindow.h"
 #include "ShellCapture.h"
+#include "ShellOutputFolder.h"
 #include "ShellProjectSwitch.h"
 #include "ShellSelfTestProject.h"
 
@@ -166,7 +167,7 @@ NewProjectView* CurrentView(const ProjectsWindow& projects) noexcept {
 bool CheckNewProjectWindow(Allocator& allocator, ui::UiWindowSet& windows,
                            ProjectsWindow& projects) noexcept {
     Checks checks;
-    auto loaded = projects.Args().created.Load(SelfTestRecentDirectory);
+    auto loaded = projects.Args().created.Load(SelfTestRecentFolder());
     checks.Expect(loaded.IsOk(), "the self-test project locations are read");
     const bool opened = projects.Open(ProjectsWindowMode::NewProject).IsOk();
     NewProjectView* view = CurrentView(projects);
@@ -232,7 +233,7 @@ bool CheckNewProjectCreate(Allocator& allocator, ui::UiWindowSet& windows,
 
     // 만들 자리는 self-test 프로젝트 폴더다(가짜 도구라 아무것도 생기지 않는다).
     String descriptor(allocator);
-    const bool made = ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
+    const bool made = ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectFolder(),
                                                              SelfTestNewProjectName, descriptor)
                           .IsOk();
     auto directory = Path::Directory(descriptor.View());

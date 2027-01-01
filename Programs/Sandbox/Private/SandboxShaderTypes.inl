@@ -30,6 +30,8 @@ SANDBOX_COMPUTE_IF(VirtualShadowPoolFillCS, "VirtualShadowPool.rsf", "FillCS", I
 SANDBOX_COMPUTE_IF(VirtualShadowSampleCS, "VirtualShadowSampling.rsf", "SampleCS", Image64Formats)
 SANDBOX_COMPUTE_REQUIRES(AccelerationStructureTraceCS, "AccelerationStructure.rsf", "TraceCS",
                          ::rocks::shader::ShaderFeatureRayQuery)
+SANDBOX_COMPUTE_REQUIRES(RayNearLimitCS, "AccelerationStructure.rsf", "NearLimitCS",
+                         ::rocks::shader::ShaderFeatureRayQuery)
 
 SANDBOX_VERTEX(BufferBlackVS, "Buffer.rsf", "BlackVS")
 SANDBOX_PIXEL(BufferColorPS, "Buffer.rsf", "ColorPS")

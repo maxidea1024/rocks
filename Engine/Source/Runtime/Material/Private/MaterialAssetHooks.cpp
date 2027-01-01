@@ -132,9 +132,9 @@ Result<void> WarnUnknownNodes(const material::MaterialNodeSnapshot& nodes, NameP
 // 커브·CurveAtlasRowParameter atlas — 노드 정의의 참조 선언, 19.4.3절)를
 // 더한다(Docs/Design/MaterialSystem 6.12절 MS2e2·MS2e3 — 번역이 펼치는 그래프다, 6.13절
 // MS2f4·6.10절 MS2c5 — 번역이 읽는 커브·행 목록이다, 4.6.1절). hasReferenceTables면
-// 텍스처·컬렉션·profile·SVT는 에셋이 Hard 필드(referencedTextures 등)로 가지므로 더하지 않는다.
-// 함수에는 그 필드가 없어 모두 더한다(12.8절 개정 184). 자기 참조는 건너뛴다(번역이 그래프면 V3,
-// 커브면 커브 없음으로 진단한다).
+// 텍스처·컬렉션·profile·SVT·물리 재질은 에셋이 Hard 필드(referencedTextures 등)로 가지므로 더하지
+// 않는다. 함수에는 그 필드가 없어 모두 더한다(12.8절 개정 184). 자기 참조는 건너뛴다(번역이
+// 그래프면 V3, 커브면 커브 없음으로 진단한다).
 Result<void> AddGraphReferences(const AssetTypeHookContext& context,
                                 const nodegraph::GraphDocument& document, bool hasReferenceTables,
                                 AssetDependencySink& sink) noexcept {
@@ -168,7 +168,8 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
             reference.role == material::MaterialAssetReferenceRole::ToonProfile ||
             reference.role == material::MaterialAssetReferenceRole::SpecularProfile ||
             reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture ||
-            reference.role == material::MaterialAssetReferenceRole::VirtualTexture;
+            reference.role == material::MaterialAssetReferenceRole::VirtualTexture ||
+            reference.role == material::MaterialAssetReferenceRole::PhysicalMaterial;
         if ((hasReferenceTables && isInTable) || reference.asset == context.asset) {
             continue;
         }
@@ -326,6 +327,14 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
     for (usize index = 0; index < instance.virtualTextureOverrides.Size(); ++index) {
         if (auto added =
                 AddAssetOf(context, instance.virtualTextureOverrides[index].value.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
+    // 번역이 글꼴의 페이지를 고른다. 페이지 텍스처는 글꼴이 자기 Build 의존으로 낸다(6.15절 9항).
+    for (usize index = 0; index < instance.fontOverrides.Size(); ++index) {
+        if (auto added = AddAssetOf(context, instance.fontOverrides[index].font.Handle(), sink);
             !added) {
             return added;
         }

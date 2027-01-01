@@ -12,10 +12,6 @@
       "source": "Property Binding Segment",
       "context": "rocks::PropertyBindingSegment DisplayName"
     },
-    "82dddfdd-d7ee-7e0c-2d72-cd11243ba984": {
-      "source": "Binding",
-      "context": "Category Binding"
-    },
     "a248a1ec-c4a9-06fc-2cde-0c62eab37231": {
       "source": "Field",
       "context": "rocks::PropertyBindingSegment::field DisplayName"

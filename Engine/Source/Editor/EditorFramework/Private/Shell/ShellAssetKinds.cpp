@@ -28,7 +28,7 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 // 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material·
 // MaterialFunction·MaterialInstance·MaterialFunctionInstance는 EditorMaterial 모듈이,
 // StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture 모듈이,
-// 입력 액션·컨텍스트·진동은 EditorInputActions 모듈이
+// Font·FontFace는 EditorFont 모듈이, 입력 액션·컨텍스트·진동은 EditorInputActions 모듈이
 // 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절 — 테이블에 두면 그
 // 등록이 AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
@@ -70,14 +70,12 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"PhysicalMaterialMask", Loc("AssetKind.PhysicalMaterialMask", "Physical Material Mask"),
      KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics,
      true},
+    // 스킨 메시의 몸과 관절이다(UE UPhysicsAsset). 전용 편집기가 생기기 전까지 일반 에셋 창으로
+    // 연다.
+    {"PhysicsAsset", Loc("AssetKind.PhysicsAsset", "Physics Asset"),
+     KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentOrange, AssetCategory::Physics},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),
      ui::ThemeSlot::AccentBlue, AssetCategory::UI},
-    // 글꼴이다(Docs/Design/Font 14.6절). 빈 Font는 만들 수 있고(UE UFontFactory), FontFace는 글꼴
-    // 파일을 가져와야 생긴다.
-    {"Font", Loc("AssetKind.Font", "Font"), KindIcon("AssetBrowser/Font"),
-     ui::ThemeSlot::AccentYellow, AssetCategory::UI, true},
-    {"FontFace", Loc("AssetKind.FontFace", "Font Face"), KindIcon("AssetBrowser/Font"),
-     ui::ThemeSlot::AccentYellow, AssetCategory::UI},
     // 지형 칠하기 층 정보다(UE ULandscapeLayerInfoObject "Landscape Layer Info" — 편집기 없이 일반
     // 에셋 창으로 연다).
     {"TerrainLayerInfo", Loc("AssetKind.TerrainLayerInfo", "Terrain Layer Info"),

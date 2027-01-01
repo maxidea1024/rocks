@@ -13,8 +13,13 @@
 #include <RenderData/TextureStreamingSettings.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <World/Actor.generated.h>
 #include <World/Camera/NearClipPlane.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/BillboardComponent.generated.h>
+#include <WorldIntegration/Components/BillboardComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -218,6 +223,58 @@ TEST(EditorFramework_ShellSceneRedrawsWhenTextureWaitEnds) {
     bench.scenes->Frame();
     CHECK((first.changed == 1 && second.changed == 0));
     CHECK(bench.scenes->FramesSubmitted() == 0);
+    bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
+}
+
+// 아이콘의 텍스처가 다 올라오면 그 장면을 한 번 다시 그린다. 그때까지 셸은 프레임을 이어서 돌린다.
+TEST(EditorFramework_ShellSceneRedrawsWhenIconsArrive) {
+    FrameSettings settings;
+    REQUIRE(settings.Start());
+    test::render_scene_test_support::SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(test::render_scene_test_support::Prime(rig));
+    REQUIRE(rig.Settle());
+    texture_preview_test::TexturePreviewTestBench bench;
+    REQUIRE(bench.Start());
+    bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
+    bench.scenes->AttachConnection(rig.connection.Get(), bench.caches.Get(),
+                                   bench.assets.cache.Get());
+    SceneViewRegistry& views = bench.scenes->Views();
+    RedrawProvider view;
+    auto added = views.Add(*rig.world, view);
+    REQUIRE(added);
+    views.NoteScene(*rig.world, rig.scene->SceneId());
+
+    const AssetId sprite = asset_test::FixedId(StreamedAsset);
+    auto& icon = rig.resources.Ensure(sprite);
+    icon.textureState = TextureRenderState::Loading;
+    icon.dimension = graphics::TextureDimension::Texture2D;
+    icon.textureWidth = 1;
+    icon.textureHeight = 1;
+    auto actor = rig.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto billboard = rig.world->AddComponent<BillboardComponent>(actor.Value());
+    REQUIRE(billboard);
+    REQUIRE(rig.world->With<BillboardComponent>(
+        billboard.Value(), [&](BillboardComponent& value) noexcept {
+            SoftObjectRef<Texture> picture(rig.allocator);
+            value.SetHiddenInGame(false);
+            return picture.TryAssign(sprite, {}) ? value.SetSprite(picture)
+                                                 : Result<void>::Failure(ErrorCode::OutOfMemory);
+        }));
+    REQUIRE(rig.world->Tick(1.0 / 60.0));
+    bench.scenes->Frame();
+    bench.scenes->Frame();
+    const uint32 placed = view.changed;
+    CHECK(!bench.scenes->AreTexturesSettled());
+    bench.scenes->Frame();
+    CHECK(view.changed == placed);
+
+    icon.textureState = TextureRenderState::Ready;
+    bench.scenes->Frame();
+    CHECK((view.changed == placed + 1 && bench.scenes->AreTexturesSettled()));
+    bench.scenes->Frame();
+    CHECK(view.changed == placed + 1);
     bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
 }
 

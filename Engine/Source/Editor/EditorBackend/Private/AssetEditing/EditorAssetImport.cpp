@@ -1,5 +1,6 @@
 #include "EditorAssetImportSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
@@ -547,6 +548,7 @@ Result<void> EditorAssetSession::CheckReimportable(const AssetIndexEntry& main,
 
         importer = importers_->FindById(summary.importerId);
         if (importer == nullptr) {
+            DescribeRefusedImporter(main.path.View(), id, report);
             return refuse(AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported);
         }
 

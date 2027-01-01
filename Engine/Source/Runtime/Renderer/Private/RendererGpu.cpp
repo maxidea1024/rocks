@@ -639,19 +639,19 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       pathTracingGlassEnergy_(allocator), sparseVolumeTextureGpu_(allocator),
       sparseVolumeTextureUpdates_(allocator), outputTargetsWritten_(allocator),
       temporalUpscalerRetired_(allocator), editorPickResults_(allocator),
-      terrainGrassResults_(allocator), targetDrawResults_(allocator), targetDrawOrder_(allocator),
-      editorPickAnswered_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
-      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
-      terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator), distanceFields_(allocator),
-      globalDistanceFields_(allocator), polyte_(allocator), layeredRadiaSurface_(allocator),
-      layeredVisualize_(allocator), polyteViews_(allocator), virtualTextures_(allocator),
-      virtualTextureBindings_(allocator), polyteShadowLists_(allocator),
-      polyteViewLists_(allocator), polyteCardLists_(allocator), virtualShadows_(allocator),
-      rayScenes_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
-      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
-      radiaPlacementCards_(allocator) {
+      terrainGrassResults_(allocator), surfaceTraceResults_(allocator),
+      targetDrawResults_(allocator), targetDrawOrder_(allocator), editorPickAnswered_(allocator),
+      preintegratedGf_(allocator), ltcTable_(allocator), subsurfaceAtlas_(allocator),
+      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      retiringMaterials_(allocator), simpleSpriteFailedReports_(allocator),
+      terrainGeometry_(allocator), terrainRayGrids_(allocator), lastFrameTerrainDraws_(allocator),
+      distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
+      layeredRadiaSurface_(allocator), layeredVisualize_(allocator), polyteViews_(allocator),
+      virtualTextures_(allocator), virtualTextureBindings_(allocator),
+      polyteShadowLists_(allocator), polyteViewLists_(allocator), polyteCardLists_(allocator),
+      virtualShadows_(allocator), rayScenes_(allocator), radiaScenes_(allocator),
+      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
+      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -2383,6 +2383,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.surfaceTraceViewConstants) {
+        block->Release(device);
+    }
+
     for (UniquePtr<ConstantBlock>& block : scene.targetDrawViewConstants) {
         block->Release(device);
     }
@@ -3392,6 +3396,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
     editorPickResults_.Clear();
     DropTerrainGrassResults(retired);
+    DropSurfaceTraceResults(retired);
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     polyte_.Release(device, retired);
@@ -5878,6 +5883,23 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
+        // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절)이다. 메시 입력에만 있다.
+        if (!meshless && meshInput != TerrainVertexInputName.hash &&
+            SurfaceMaterialTraceNeeded(traits)) {
+            auto traceVertex = project_->FindMaterialEntry(
+                found->bundleId, SurfaceMaterialTraceVertexType.hash, meshInput);
+            auto tracePixel = project_->FindMaterialEntry(
+                found->bundleId, SurfaceMaterialTracePixelType.hash, meshInput);
+            if (traceVertex && tracePixel) {
+                if (!OpenMaterialPass(*project_, traceVertex.Value(), *project_, tracePixel.Value(),
+                                      textureCount, target->surfaceTrace)) {
+                    return "surface material trace binding maps could not be built";
+                }
+
+                target->hasSurfaceTrace = true;
+            }
+        }
+
         // 런타임 가상 텍스처의 페이지(Docs/Design/VirtualTexture 6.3절)다. 장치가 픽셀 단계에서
         // 피드백을 적지 못하면 가상 텍스처를 쓰지 않으므로 열지 않는다(VTD14).
         if (!meshless && device.Caps().features.pixelStores &&
@@ -6251,7 +6273,7 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
     SceneConstants sceneConstants = renderer_->LastSceneConstants();
     if (volumes->IsEnabled()) {
         shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count];
-        PackGpuSceneVolumeLightmapRow(volumes->Bounds(), volumes->Layout(), row);
+        PackGpuSceneVolumeLightmapRow(volumes->Grid(), volumes->Layout(), row);
         const Span<const uint8> bytes(reinterpret_cast<const uint8*>(row), sizeof(row));
         if (auto updated = device.UpdateBuffer(deviceBuffer.Value(),
                                                buffers->capacity * GpuSceneEntryBytes, bytes);
@@ -6888,6 +6910,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (terrainGrassResultsFrame_ != renderer_->FrameNumber()) {
         DropTerrainGrassResults(retired);
         terrainGrassResultsFrame_ = renderer_->FrameNumber();
+    }
+
+    if (surfaceTraceResultsFrame_ != renderer_->FrameNumber()) {
+        DropSurfaceTraceResults(retired);
+        surfaceTraceResultsFrame_ = renderer_->FrameNumber();
     }
 
     if (targetDrawResultsFrame_ != renderer_->FrameNumber()) {
@@ -7916,6 +7943,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
             morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
         if (auto added = AddTerrainGrassPasses(terrainDraw, *parameters, grassReads); !added) {
+            return added;
+        }
+    }
+
+    // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절)이다. view가 없어도 그린다.
+    if (!renderer_->SurfaceMaterialTraces().IsEmpty()) {
+        const GraphBufferView traceReads[] = {
+            instanceDataView.Value(), groupViews.groups,       groupViews.custom,
+            skinDataView.Value(),     terrainDataView.Value(), particleDataView.Value(),
+            morphDeltasView,          clothVerticesView,       instanceIndicesView.Value()};
+        SurfaceTraceFrame trace;
+        trace.device = &device;
+        trace.handles = &handles;
+        trace.graph = &graph;
+        trace.cache = &cache;
+        trace.buffers = &buffers;
+        trace.scene = renderScene;
+        trace.gpuScene = gpuScene;
+        trace.imported = &imported;
+        trace.importedTextures = &importedTextures;
+        trace.retired = &retired;
+        if (auto added = AddSurfaceTracePasses(trace, *parameters, traceReads); !added) {
             return added;
         }
     }
@@ -9555,9 +9604,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 못하면 이번 프레임은 그림자 맵을 한 번 읽고, 다음 프레임부터 그림자 atlas를 쓴다.
     const auto addVirtualShadowMasks = [&](const RenderViewResult& view,
                                            const SharedConstantBindings& bindings,
-                                           DeferredLightingInputs& lighting) noexcept {
+                                           const DeferredLightingInputs& lighting) noexcept {
+        VirtualShadowMaskTargets none;
         if (viewVirtualShadowRecords.IsNull()) {
-            return;
+            return none;
         }
 
         VirtualShadowMaskInputs inputs;
@@ -9584,11 +9634,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!masks) {
             renderer_->VirtualShadows().MarkUnavailable(
                 "screen masks", ErrorCodeName(blueNoise ? masks.Error() : blueNoise.Error()));
-            return;
+            return none;
         }
 
-        lighting.virtualShadowDirectionalMask = masks.Value().directional;
-        lighting.virtualShadowLocalMask = masks.Value().local;
+        return masks.Value();
     };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
@@ -10263,8 +10312,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shader::ShaderFloat4 row[GpuSceneInstanceFloat4Count] = {};
         if (hasVolumeLightmap) {
-            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Bounds(), volumeLightmaps->Layout(),
-                                          row);
+            PackGpuSceneVolumeLightmapRow(volumeLightmaps->Grid(), volumeLightmaps->Layout(), row);
             volumeLightmapStack = buffers.volumeLightmap.GraphStack();
             volumeLightmapAmbient = buffers.volumeLightmap.GraphAmbient();
         } else {
@@ -15317,7 +15365,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 lighting.rayShadowMask = rayShadowMask.Value();
-                addVirtualShadowMasks(view, bindings, lighting);
+                VirtualShadowMaskTargets shadowMasks =
+                    addVirtualShadowMasks(view, bindings, lighting);
+                if (auto filled = FillEmptyVirtualShadowMasks(graph, shadowMasks); !filled) {
+                    return filled;
+                }
+
+                lighting.virtualShadowDirectionalMask = shadowMasks.directional;
+                lighting.virtualShadowLocalMask = shadowMasks.local;
                 if (auto added =
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {
@@ -19589,7 +19644,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     virtualShadowVisualizeReported_ = true;
                     Log::Warning(LogRenderer,
                                  "Virtual shadow maps cannot be visualized: the view does not read "
-                                 "them (it needs render.virtual_shadows.enable, the Deferred "
+                                 "them (it needs render.virtual_shadows.enabled, the Deferred "
                                  "render path and a lit view)");
                 }
             }

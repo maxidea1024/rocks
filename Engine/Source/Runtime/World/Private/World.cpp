@@ -657,6 +657,9 @@ Result<void> World::BeginPlay() noexcept {
     }
 
     ObjectAccessScope scope(Access());
+    // Subsystem이 맵을 연 뒤 쓴 WorldSettings 값을 보게 먼저
+    // 읽는다(Docs/Design/WorldSettings 3.4.2절).
+    RefreshWorldSettingsValues();
     HookScope hooks(*this);
     // UE UWorld::BeginPlay: Subsystem OnWorldBeginPlay → GameMode StartPlay(→ Actor BeginPlay).
     for (usize index = 0; index < subsystems_.Count(); ++index) {
@@ -709,6 +712,9 @@ Result<void> World::DispatchBeginPlay() noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // StartPlay까지 쓴 값도 플레이의 처음 값이다. 플레이 중에 고정하는 값(3.5절)은 이 뒤로 바뀌지
+    // 않는다.
+    RefreshWorldSettingsValues();
     beginPlayDispatched_ = true;
     state_ = WorldState::Playing;
     ProcessStarts();

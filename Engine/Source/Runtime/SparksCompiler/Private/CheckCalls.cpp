@@ -1137,6 +1137,65 @@ ExpressionValue TypeChecker::Construct(const CheckContext& context, uint32 node,
         }
     };
 
+    const auto checkArguments = [&]() noexcept {
+        for (const uint32 argument : arguments) {
+            static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
+        }
+    };
+    if (entry.kind == SymbolKind::PreludeType && entry.index < LanguageNames().Size() &&
+        LanguageNames()[entry.index].kind == LanguageNameKind::ReservedType) {
+        binder_.ReportReservedType(compilation_.modules_[context.module].source,
+                                   tree.Node(tree.Child(node, 0)).span, entry.name);
+        checkArguments();
+        return result;
+    }
+
+    // 표준 복제 컨테이너(`NetArray<int>()`): 비어서 시작한다(ScriptRuntime 56장 7b-D15).
+    if (entry.kind == SymbolKind::PreludeType && CollectionOfName(entry.name).net) {
+        if (!arguments.IsEmpty()) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("'{}' takes no arguments.", entry.name);
+            if (binder_.Succeeded(message)) {
+                Report(context, DiagnosticCode::ArgumentCount, node, message.View(),
+                       "It starts empty.", "Add the elements in 'on Start()'.");
+            }
+
+            checkArguments();
+            return result;
+        }
+
+        const uint32 callee = tree.Child(node, 0);
+        const uint32 types =
+            tree.Node(callee).kind == SyntaxKind::Identifier ? tree.Child(callee, 0) : NoNode;
+        uint32 given[2] = {NoType, NoType};
+        const usize count = types == NoNode ? 0 : tree.Children(types).Size();
+        if (count != entry.arity) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("Type '{}' takes {} type argument{}.", entry.name, entry.arity,
+                                 entry.arity == 1 ? "" : "s");
+            StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+            fix.AppendFormat("Write it as in '{}<{}>()'.", entry.name,
+                             entry.arity == 1 ? "int" : "string, int");
+            if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+                Report(context, DiagnosticCode::TypeArgumentCount, callee, message.View(), "",
+                       fix.View());
+            }
+
+            return result;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            given[index] = compilation_.NodeType(context.module, tree.Children(types)[index]);
+            if (given[index] == NoType) {
+                return result; // 이미 알렸다
+            }
+        }
+
+        result.kind = K::Typed;
+        result.type = binder_.InternType(typeSymbol, Span<const uint32>(given, count), false);
+        return result;
+    }
+
     // 위치 인자 생성: 벡터·quat.
     uint32 positional = 0;
     if (entry.kind == SymbolKind::BuiltinType) {

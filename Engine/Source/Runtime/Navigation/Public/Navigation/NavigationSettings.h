@@ -21,6 +21,10 @@ inline constexpr double NavDefaultActiveTilesUpdateInterval = 1.0;
 inline constexpr int32 NavDefaultMaxStreamedTilesPerTick = 512;
 // 설정 agent 수 상한이다(invoker supportedAgents 마스크 bit 수 — UE FNavAgentSelector는 31).
 inline constexpr usize NavMaxSupportedAgents = 32;
+// 모든 지원 agent를 켠 마스크다(bit i가 설정 agent i).
+inline constexpr uint32 AllNavAgents = NumericLimits<uint32>::Max();
+// 기본 agent를 정하지 않았다.
+inline constexpr usize NoDefaultNavAgent = NumericLimits<usize>::Max();
 
 // 내비게이션 설정이다(설정 branch Engine, 섹션 Navigation — UE UNavigationSystemV1 config,
 // Docs/Design/Navigation 4.6절 NV2e). supportedAgents가 비면 기본 agent 하나(이름 없음, 기본
@@ -83,6 +87,14 @@ struct NavigationSettings {
                    Help = "Seconds between navigation invoker updates (0 updates every tick).")
     double activeTilesUpdateInterval = NavDefaultActiveTilesUpdateInterval;
 
+    // 켜면 네트워크 클라이언트의 World도 navmesh를 갖는다(12.6절 — UE bAllowClientSideNavigation).
+    // 클라이언트에서 경로를 찾는 게임(누른 곳으로 이동)이 켠다. 맵은
+    // WorldNavigationSettings::createOnClient로 끌 수만 있다.
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Lets network clients build or load the navmesh. Needed when clients "
+                          "find paths themselves.")
+    bool allowClientSideNavigation = false;
+
     // crowd 설정이다(Docs/Design/Navigation 7.4절 — UE UCrowdManager config).
     ROCKS_PROPERTY(Edit, Category = "Crowd")
     NavCrowdSettings crowd;
@@ -102,13 +114,17 @@ struct NavigationSettings {
 // NavigationSystem.cpp:2341–2420). 설정된 agent가 모두 후보다(UE는 navmesh 생성이 실패해도 등록된
 // navigation data를 고른다 — 고른 navmesh가 비면 질의가 빈 navmesh 결과다). 로그는 남기지 않고
 // 표지로 알린다(NavAgentSelection).
-// - agent가 하나 이하면 0(UE MainNavData).
+//
+// enabledAgents는 이 맵이 켠 agent 마스크이고(12.3절) 꺼진 agent는 후보가 아니다. defaultAgent는
+// 크기도 이름도 모르는 질의가 받을 agent 번호다.
+// - 켜진 agent가 없으면 none이고 번호는 0이다. 하나면 그것이다(UE MainNavData).
 // - preferredAgent 이름이 맞으면 그것. 모르는 이름이면 unknownName 뒤 크기로 고른다.
+// - 크기를 모르고 이름도 비었는데 defaultAgent가 켜져 있으면 그것이다(표지 없음).
 // - 반경·높이를 모르면(−1) unknownSize이고 같은 식으로 고른다(초과분이 크게 나와 가장 작은 agent).
 // - 크기 맞춤은 UE 비교식 그대로다(반경·높이 초과분이 0 → 양수 가장 작음 → 음수 가장 큼, 반경
 //   먼저, 같으면 뒤의 agent). skipHeightCheck면 높이 초과분은 0이다.
-ROCKS_NAVIGATION_API NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
-                                                      const NavAgentProperties& properties,
-                                                      bool skipHeightCheck) noexcept;
+ROCKS_NAVIGATION_API NavAgentSelection SelectNavAgent(
+    Span<const NavAgentConfig> agents, const NavAgentProperties& properties, bool skipHeightCheck,
+    uint32 enabledAgents = AllNavAgents, usize defaultAgent = NoDefaultNavAgent) noexcept;
 
 } // namespace rocks

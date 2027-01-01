@@ -9,7 +9,7 @@
 namespace rocks {
 
 // 축소의 결과 bit가 바뀌면 올린다(쿠킹·굽기 키가 쓴다).
-inline constexpr uint32 StaticMeshReductionVersion = 1;
+inline constexpr uint32 StaticMeshReductionVersion = 3;
 
 // 줄이지 않는 하한이다(UE — 작은 메시가 윤곽을 잃지 않게).
 inline constexpr uint32 StaticMeshReductionMinTriangles = 64;

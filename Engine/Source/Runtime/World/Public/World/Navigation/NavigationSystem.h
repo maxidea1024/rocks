@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -92,6 +93,14 @@ public:
     RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
+
+    // 이 World가 navigation을 갖는지다(Docs/Design/Navigation 12.4절). 거짓이면 맵이나 네트워크
+    // 설정이 끈 것이라 navmesh가 생기지 않는다. 이동을 요청받은 쪽은 navigation system이 없는 것과
+    // 같게 다룬다. 참이어도 navmesh가 아직 없을 수 있다(HasNavMesh). 기본 구현은 참이다. 예: if
+    // (navigation == nullptr || !navigation->HasNavigation()) { return false; }
+    virtual bool HasNavigation() const noexcept {
+        return true;
+    }
 
     // agent가 고르는 navmesh가 있는지다(Docs/Design/Navigation 3.7절 ND55 — UE GetNavDataForProps가
     // null이 아님). 질의 전에 nav 일을 건너뛸지 정하는 쪽(EQS)이 부른다. 기본 구현은 거짓이다.
@@ -293,6 +302,16 @@ public:
     virtual void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                             NavElementChange change) noexcept = 0;
 
+    // 인스턴스마다 형상을 놓는 Primitive(PrimitiveComponent::HasNavigationInstances)의 인스턴스
+    // 일부가 바뀌었다(Docs/Design/Navigation 13.3절). transforms는 바뀐 인스턴스의 앞·뒤 월드
+    // transform이고, 받는 쪽은 그 자리만 다시 지어도 된다. 비었으면 무엇이 바뀌었는지 모른다는
+    // 뜻이다. transforms는 호출 안에서만 유효하다. 기본 구현은 DataChanged로 받는다.
+    virtual void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
+                                              Span<const Transform> transforms) noexcept {
+        (void)transforms;
+        OnNavigationElementChanged(primitive, NavElementChange::DataChanged);
+    }
+
     // 레벨이 편입된다(Docs/Design/Navigation 5.4절 NV5 — 레벨 navigation 데이터).
     // World::AdoptLevel이 편입이 확정된 뒤 Actor를 시작하기 전에 부른다. data는
     // LevelAdoptOptions::navigationData다(비어도 부른다). 호출 뒤에도 읽으려면 옮겨 가진다. 옮긴
@@ -341,6 +360,9 @@ public:
     // excludedActors의 Actor는 데이터에 넣지 않는다(8.8절 — 저장 navmesh에 들지 않는 층의 Actor).
     // 그 Actor가 닿는 tile만 빼고 다시 지어 쓰고, 이 navigation system의 navmesh는 바꾸지 않는다.
     // 순서는 결과에 영향이 없고, 없는 handle은 넘어간다. 경계 volume은 넣어도 빼지 않는다.
+    //
+    // 맵이 navigation을 껐으면(HasNavigation 거짓) out은 비고 값은 0이다. 저장 쪽은 옛 데이터를
+    // 지운다.
     //
     // 사용 예:
     //   Result<uint32> pending = navigation->ExportLevelData(level, excluded.View(), bytes);

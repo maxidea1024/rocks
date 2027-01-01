@@ -3,16 +3,18 @@
 #include "ShaderSourceStatusInternal.h"
 
 #include <Core/Containers/Array.h>
-#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <ShaderCompiler/ShaderPreprocessor.h>
+#include <ShaderCompiler/ShaderSourceCache.h>
 
 // 셰이더 전처리기 내부 형식이다(Docs/Design/ShaderSystem 11.1절 SC3). 파일은 기능별로
 // 나뉜다.
 // - ShaderPreprocessorText.cpp: 원문 정규화(BOM·CRLF·UTF-8), 논리 줄(줄 이음·주석), 토큰 나누기.
 // - ShaderPreprocessorMacros.cpp: 매크로 정의·숨김 집합·전개(#·##·가변 인자).
 // - ShaderPreprocessorExpression.cpp: #if 식 계산.
-// - ShaderPreprocessorDirectives.cpp: 파일·지시문·조건 상태·출력(#line)과 PreprocessShader.
+// - ShaderPreprocessorOutput.cpp: 출력 쓰기(SourceLines·Compact 꼴)와 토큰 위치 기록.
+// - ShaderPreprocessorDirectives.cpp: 파일·지시문·조건 상태와 PreprocessShader.
+// - ShaderLexedSource.cpp: 파일마다 한 번만 나눈 줄·토큰·매크로 정의와 이름 번호(16.10절 SSD123).
 //
 // 매크로 재귀 금지는 숨김 집합(Prosser 알고리즘, C 표준 6.10.3.4의 "다시 펼치지 않음")이다.
 // 토큰마다 자기를 만든 매크로 집합을 달고, 집합에 든 매크로는 그 토큰에서 펼치지 않는다.
@@ -39,6 +41,9 @@ public:
     // 모든 할당을 무효로 한다. 첫 블록 밖의 블록은 돌려준다.
     void Reset() noexcept;
 
+    // 쥔 블록의 byte 합이다.
+    usize Capacity() const noexcept;
+
 private:
     struct Block {
         Block* next;
@@ -47,7 +52,7 @@ private:
     };
 
     // 기본 블록 크기다. 이보다 큰 요청은 그 크기의 블록 하나를 따로 잡는다.
-    static constexpr usize BlockBytes = usize{64} * 1024;
+    static constexpr usize BlockBytes = usize{16} * 1024;
 
     static char* BlockData(Block* block) noexcept {
         return reinterpret_cast<char*>(block + 1);
@@ -83,6 +88,11 @@ struct Token {
     uint32 line = 0;
     // 숨김 집합 번호다(0은 빈 집합, HideSets).
     uint32 hideSet = 0;
+    // 식별자의 이름 번호(SymbolTable)다. 식별자가 아니거나 표에 없는 이름이면 0이다.
+    uint32 symbol = 0;
+    // 전처리가 읽은 논리 줄의 차례(1부터, 파일을 넘어 늘기만 함)다. 매크로 전개 결과는 호출 위치의
+    // 것이다. Compact 꼴의 줄 나눔이 쓴다.
+    uint32 serial = 0;
     TokenKind kind = TokenKind::Other;
     // 앞에 공백(주석 포함)이 있었다.
     bool leadingSpace = false;
@@ -103,7 +113,7 @@ struct LogicalLine {
 ShaderSourceStatus NormalizeSource(Span<const uint8> bytes, StringView path, TextArena& arena,
                                    StringView& out) noexcept;
 
-// 정규화한 텍스트를 논리 줄로 읽는다.
+// 정규화한 텍스트를 논리 줄로 읽는다(원문마다 한 번 — LexSource).
 class LineReader final {
 public:
     LineReader(Allocator& allocator, StringView text) noexcept
@@ -144,6 +154,21 @@ inline bool IsPunctuator(const Token& token, StringView text) noexcept {
 // 이름이 컴파일러 내장 이름(__로 시작, __LINE__·__FILE__ 제외)인가(SC3).
 bool IsCompilerBuiltinName(StringView name) noexcept;
 
+// 결정성을 깨는 내장 이름(__DATE__·__TIME__·__TIMESTAMP__)인가(SC3).
+bool IsNondeterministicName(StringView name) noexcept;
+
+// 두 토큰을 공백 없이 이어 쓰면 다른 토큰이 되는가. 출력에서 공백을 넣을 자리를 정한다.
+bool NeedsSeparator(StringView left, TokenKind leftKind, StringView right,
+                    TokenKind rightKind) noexcept;
+
+// 번호가 늘 같은 이름이다. 이름 표를 만들 때 이 순서로 넣는다.
+inline constexpr StringView FixedSymbolNames[] = {"__LINE__", "__FILE__", "__DATE__", "__TIME__",
+                                                  "__TIMESTAMP__"};
+inline constexpr uint32 LineSymbol = 1;
+inline constexpr uint32 FileSymbol = 2;
+inline constexpr uint32 FirstNondeterministicSymbol = 3;
+inline constexpr uint32 LastNondeterministicSymbol = 5;
+
 // 숨김 집합 표다. 집합은 정렬된 매크로 번호 목록이며 번호 0은 빈 집합이다. 한 줄 처리가 끝나면
 // Reset으로 비운다(토큰이 남지 않을 때).
 class HideSets final {
@@ -180,46 +205,57 @@ enum class MacroKind : uint8 {
     File
 };
 
-// 매크로 정의다. name·parameters·body의 text는 persistent arena를 빌린다.
-struct Macro {
-    explicit Macro(Allocator& allocator) noexcept : parameters(allocator), body(allocator) {
-    }
-
+// 매크로 정의다. 모든 글과 목록은 만든 쪽의 arena를 빌린다: 원문의 #define은 나눈 원문의 것을
+// job마다 다시 만들지 않고 가리키고, job의 정의는 그 전처리의 arena에 있다.
+struct MacroDefinition {
     StringView name;
     // 가변 인자 매크로는 마지막이 "__VA_ARGS__"다.
-    Array<StringView> parameters;
-    Array<Token> body;
-    // 숨김 집합에 쓰는 번호(1부터, 정의마다 새 번호)다.
-    uint32 id = 0;
+    Span<const StringView> parameters;
+    Span<const Token> body;
+    // 이름 번호다.
+    uint32 symbol = 0;
     MacroKind kind = MacroKind::Object;
     bool variadic = false;
 };
 
+// 이번 전처리에 정의한 매크로 하나다.
+struct Macro {
+    const MacroDefinition* definition = nullptr;
+    // 숨김 집합에 쓰는 번호(1부터, 정의마다 새 번호)다.
+    uint32 id = 0;
+};
+
+class SymbolTable;
+
 // 전처리 한 번의 상태다. 지시문·전개·식 계산이 함께 쓴다.
 struct Context {
-    Context(Allocator& allocator, const ShaderSourceTree& sourceTree,
+    Context(Allocator& allocator, ShaderSourceCache& sourceCache,
             const ShaderPreprocessLimits& preprocessLimits) noexcept
-        : allocator(allocator), tree(sourceTree), limits(preprocessLimits), persistent(allocator),
-          scratch(allocator), macros(allocator), macroIndex(allocator), hideSets(allocator) {
+        : allocator(allocator), cache(sourceCache), symbols(sourceCache.Symbols()),
+          limits(preprocessLimits), persistent(allocator), scratch(allocator), macros(allocator),
+          macroBySymbol(allocator), hideSets(allocator) {
     }
 
     Allocator& allocator;
-    const ShaderSourceTree& tree;
+    // 나눈 원문의 캐시다(16.10절 SSD123).
+    ShaderSourceCache& cache;
+    SymbolTable& symbols;
     ShaderPreprocessLimits limits;
     // 생성 include 연결이다(RenderBase 10.6절 2항).
     Span<const ShaderGeneratedInclude> generated;
-    // 트리 파일을 읽는 원문 캐시다(null이면 트리에서 바로 읽는다 — 16.6절 SSD98).
-    ShaderSourceCache* cache = nullptr;
-    // 전처리가 끝날 때까지 사는 텍스트(매크로 정의, 가상 경로, __FILE__ 문자열, 정규화한 원문).
+    // 전처리가 끝날 때까지 사는 텍스트(job의 매크로 정의)다.
     TextArena persistent;
     // 한 줄(여러 줄 매크로 호출이면 그 줄들) 동안 사는 텍스트.
     TextArena scratch;
     Array<Macro> macros;
-    // 정의된 이름 → macros 색인. #undef는 여기서만 지운다.
-    HashMap<StringView, uint32> macroIndex;
+    // 이름 번호 → macros 색인 + 1이다. 0이거나 배열 밖이면 정의되지 않은 이름이다(다른 스레드가
+    // 그사이 이름을 더할 수 있다).
+    Array<uint32> macroBySymbol;
     HideSets hideSets;
     // 한 줄 처리에서 전개가 만든 토큰 byte 합(중간 결과 한도).
     usize expandedBytes = 0;
+    // 마지막으로 읽은 논리 줄의 차례(Token::serial)다.
+    uint32 serial = 0;
     // 지금 처리하는 파일의 가상 경로(오류 위치)다.
     StringView path;
     // 첫 오류다. 오류가 나면 모든 처리가 false로 돌아온다.
@@ -231,14 +267,24 @@ struct Context {
         return false;
     }
 
+    // 줄 하나의 전개를 시작한다. 남은 토큰이 없어야 한다(한 줄 동안의 텍스트·숨김 집합을 비운다).
+    void BeginLine() noexcept {
+        scratch.Reset();
+        hideSets.Reset();
+        expandedBytes = 0;
+    }
+
     bool OutOfMemory(uint32 line) noexcept {
         return Fail(ShaderSourceError::OutOfMemory, line, "out of memory");
     }
 
     // 정의된 매크로다. 없으면 nullptr.
-    const Macro* FindMacro(StringView name) const noexcept {
-        const uint32* index = macroIndex.Find(name);
-        return index == nullptr ? nullptr : &macros[*index];
+    const Macro* FindMacro(uint32 symbol) const noexcept {
+        if (symbol >= macroBySymbol.Size() || macroBySymbol[symbol] == 0) {
+            return nullptr;
+        }
+
+        return &macros[macroBySymbol[symbol] - 1];
     }
 };
 
@@ -267,9 +313,15 @@ protected:
     ~TokenFeeder() = default;
 };
 
-// 매크로 정의를 읽는다(#define 뒤 토큰). 이미 같은 이름이 같은 내용이면 그대로 두고, 다르면
-// MacroRedefined다.
-bool DefineMacro(Context& context, Span<const Token> tokens, uint32 line) noexcept;
+// #define 뒤의 토큰을 매크로 정의로 읽는다. 인자와 본문의 목록은 arena에 두고, 글은 토큰의 글을
+// 빌린다(토큰의 글이 arena보다 먼저 사라지면 안 된다). 잘못된 정의면 false이고 status에 위치와 함께
+// 있다.
+bool ParseMacroDefinition(Span<const Token> tokens, StringView path, uint32 line, TextArena& arena,
+                          MacroDefinition& out, ShaderSourceStatus& status) noexcept;
+
+// 정의를 등록한다. 이미 같은 이름이 같은 내용이면 그대로 두고, 다르면 MacroRedefined다.
+// definition은 전처리가 끝날 때까지 살아 있어야 한다.
+bool RegisterMacro(Context& context, const MacroDefinition& definition, uint32 line) noexcept;
 
 // 정의 값 하나(이름·값)를 객체형 매크로로 정의한다(job 정의).
 bool DefinePredefined(Context& context, StringView name, StringView value) noexcept;

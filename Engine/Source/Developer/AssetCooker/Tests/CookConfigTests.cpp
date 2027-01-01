@@ -9,6 +9,7 @@
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/EditorSourceManifest.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <Core/Memory/SystemAllocator.h>

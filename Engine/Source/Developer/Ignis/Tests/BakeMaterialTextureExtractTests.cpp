@@ -2,13 +2,21 @@
 // 함수(원본·쿠킹 데이터의 mip 사슬·OnlyFirstMip·저장 채널·크기)와 추출 진단(IGN034 이유 2–4와
 // 원인·노드, 조합마다 한 번, IGN023 detail 3은 텍스처마다 한 번). 풀 수 없는 합성 참조는 시험이
 // 없다(시험 패키지로는 끊긴 참조를 만들 수 없다 — 14.8.4절과 같다).
+#include "ExtractBothWays.h"
+#include "../Private/Extract/Cache/BakeExtractCache.h"
+#include "../Private/Extract/ExtractGameLane.h"
 #include "../Private/Texture/BakeTextureBuild.h"
 #include "../Private/Texture/BakeTextureInput.h"
+#include "../Private/Bulk/BakeBulk.h"
+#include "../Private/Bulk/BakeBulkReader.h"
 #include "../Private/Texture/BakeTextureSource.h"
 #include "IgnisMaterialExtractFixture.h"
 #include "IgnisNuggetScene.h"
+#include "SavedAssetFixture.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/InitializerList.h>
 #include <GraphicsTypes/GraphicsPlatform.h>
 #include <Material/TextureParameterOverride.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
@@ -79,7 +87,7 @@ ObjectHandle RepresentativeOf(Fixture& fixture, AssetId id) noexcept {
     return found ? found.Value() : ObjectHandle{};
 }
 
-// 대표 텍스처 객체를 고친다.
+// 대표 텍스처 객체를 고치고, 에디터처럼 저장하지 않은 편집으로 표시한다.
 template <class Fn>
 bool EditTexture(Fixture& fixture, AssetId id, Fn&& fn) noexcept {
     auto borrowed = fixture.set.Registry().ResolveForWrite<Texture>(fixture.set.Access(),
@@ -89,7 +97,7 @@ bool EditTexture(Fixture& fixture, AssetId id, Fn&& fn) noexcept {
     }
 
     auto value = borrowed.Value().Get();
-    return value && fn(*value.Value());
+    return value && fn(*value.Value()) && fixture.set.MarkDirty(id).IsOk();
 }
 
 // 쿠킹 데이터만 있는 텍스처(mip 0은 자기 bulk)에 상주 꼬리 mip을 1 × 1까지 더한다. 꼬리 mip은 bulk
@@ -243,6 +251,20 @@ const BakeDiagnostic* FindFor(const BakeExtractResult& result, IgnisDiagnosticCo
     return nullptr;
 }
 
+// 창구 없이 bulk를 읽는다.
+class FileBulkReader final : public bake_bulk::BakeBulkReader {
+public:
+    explicit FileBulkReader(platform::FileSystem& files) noexcept : files_(files) {
+    }
+
+    Result<void> Read(const bake_bulk::BakeBulk& bulk, Array<uint8>& out) noexcept override {
+        return bake_bulk::ReadBakeBulk(files_, bulk, out);
+    }
+
+private:
+    platform::FileSystem& files_;
+};
+
 // 텍스처 하나를 검사하고 빌드한 결과다.
 struct BuiltTexture {
     explicit BuiltTexture(Allocator& allocator) noexcept : source(allocator), texture(allocator) {
@@ -256,8 +278,22 @@ struct BuiltTexture {
     }
 
     bool Build(Fixture& fixture, const bake_texture::BakeTextureOptions& options = {}) noexcept {
+        Array<bake_bulk::BakeBulk> bulks(fixture.env.allocator);
+        if (!bake_texture::LocateBakeTexture(fixture.set, source, options, bulks)) {
+            return false;
+        }
+
+        for (bake_bulk::BakeBulk& bulk : bulks) {
+            if (bulk.state == bake_bulk::BakeBulkState::Unsaved &&
+                !bake_bulk::CopyBakeBulk(fixture.set, bulk)) {
+                return false;
+            }
+        }
+
+        FileBulkReader reader(fixture.set.Files());
         bake_texture::BakeTextureInput input(fixture.env.allocator);
-        return bake_texture::ReadBakeTextureInput(fixture.set, source, options, input, failure)
+        return bake_texture::ReadBakeTextureInput(reader, source, options, bulks.View(), input,
+                                                  failure)
                    .IsOk() &&
                !failure.failed &&
                bake_texture::BuildBakeTexture(fixture.env.allocator, source, input, options,
@@ -615,7 +651,7 @@ TEST(BakeMaterialTextureExtract_BatchesKeepBytes) {
     BakeExtractOptions options = fixture.Options();
     options.textureWorkingBytes = 1;
     BakeExtractResult apart;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, apart).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, apart, fixture.cache).IsOk());
     REQUIRE(apart.status == BakeExtractStatus::Ok);
     CHECK(RevisionOf(apart) == RevisionOf(together));
     // 두 텍스처의 밝기가 달라 두 표면도 다르다(같은 텍스처를 잘못 이은 것이 아니다).
@@ -732,7 +768,7 @@ TEST(BakeMaterialTextureExtract_NuggetKeys) {
     BakeExtractOptions options = fixture.Options();
     options.nuggets = nuggets.cache.Get();
     BakeExtractResult first;
-    REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, first).IsOk());
+    REQUIRE(ExtractBothWays(fixture.GetWorld(), options, first, fixture.cache).IsOk());
     REQUIRE(first.status == BakeExtractStatus::Ok);
     CHECK(first.surfaceStats.cached == 0);
     for (const Input input : inputs) {
@@ -773,7 +809,7 @@ TEST(BakeMaterialTextureExtract_NuggetKeys) {
 
         REQUIRE(edited);
         BakeExtractResult cached;
-        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, cached).IsOk());
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, cached, fixture.cache).IsOk());
         PrintDiagnostics(cached);
         REQUIRE(cached.status == BakeExtractStatus::Ok);
         const uint32 evaluated = cached.surfaceStats.surfaces - cached.surfaceStats.cached;
@@ -787,6 +823,139 @@ TEST(BakeMaterialTextureExtract_NuggetKeys) {
         BakeExtractResult plain;
         REQUIRE(fixture.Extract(plain).IsOk());
         CHECK(RevisionOf(cached) == RevisionOf(plain));
+    }
+}
+
+// 보관(14.20.9절): 덮어쓴 텍스처나 그 합성 텍스처를 고치면 그 텍스처의 검사만 다시 한다. 그래프가
+// 가리키는 기본 텍스처와 부모를 고치면 그것을 쓰는 조합을 다시 준비한다.
+TEST(BakeMaterialTextureExtract_KeepsUnchanged) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, 1);
+    AssetId textures[3];
+    const StringView paths[] = {"/Game/Ignis/T_First", "/Game/Ignis/T_Second",
+                                "/Game/Ignis/T_Composite"};
+    for (uint32 index = 0; index < 3; ++index) {
+        BakeTestTextureSpec spec = PlaneSpec(paths[index], texels);
+        spec.variant = index;
+        auto made = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        textures[index] = made.Value();
+    }
+
+    const AssetId composite = textures[2];
+    REQUIRE(EditTexture(fixture, textures[0], [&](Texture& texture) noexcept {
+        texture.compositeTextureMode = TextureCompositeMode::NormalRoughnessToRed;
+        return fixture.set.Registry()
+            .SetReference(fixture.set.Access(), RepresentativeOf(fixture, textures[0]),
+                          texture.compositeTexture, RepresentativeOf(fixture, composite))
+            .IsOk();
+    }));
+    REQUIRE(MakeTextureMaterial(fixture, 1));
+    REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_First", textures[0]));
+    REQUIRE(MakeTextureInstance(fixture, SecondInstanceId, "/Game/Ignis/MI_Second", textures[1]));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, SecondInstanceId));
+    const auto remakes = [&](const bake_extract::ExtractMadeCounts& expected) noexcept {
+        return RemakesOnly(fixture.GetWorld(), fixture.Options(), fixture.cache, expected);
+    };
+    const auto darken = [&](AssetId texture) noexcept {
+        return EditTexture(fixture, texture, [](Texture& value) noexcept {
+            value.adjustBrightness *= 0.5f;
+            return true;
+        });
+    };
+    BakeExtractResult first;
+    REQUIRE(MatchesFresh(fixture.GetWorld(), fixture.Options(), fixture.cache, first));
+    REQUIRE(first.status == BakeExtractStatus::Ok);
+    CHECK(fixture.cache.made.materialTextures == 2);
+    CHECK(remakes({}));
+    REQUIRE(darken(textures[1]));
+    CHECK(remakes({.materialTextures = 1}));
+    REQUIRE(darken(composite));
+    CHECK(remakes({.materialTextures = 1}));
+    // 두 인스턴스의 부모가 읽는 기본 텍스처다. 굽기는 덮어쓴 것만 읽는다.
+    REQUIRE(fixture.set.MarkDirty(DefaultTextureId).IsOk());
+    CHECK(remakes({.materials = 2}));
+    REQUIRE(fixture.set.MarkDirty(RootId).IsOk());
+    CHECK(remakes({.materials = 2}));
+    REQUIRE(UseMaterial(fixture, CornellPart::Ceiling, FirstInstanceId));
+    CHECK(remakes({}));
+}
+
+// 인스턴스가 덮어쓴 텍스처의 파일이 읽는 사이나 취소한 뒤에 사라져도 다음 추출은 처음부터 한 것과
+// 같다. 다시 연 인스턴스의 덮어쓴 값은 비어 부모의 텍스처를 쓴다.
+TEST(BakeMaterialTextureExtract_VanishedOverrides) {
+    using ignis_extract_test::BeforeExtractItem;
+    using ignis_extract_test::ExtractInBackground;
+    constexpr StringView LostName = "T_Lost";
+    ignis_extract_test::SavedAssetFixture saved("ignis-override");
+    REQUIRE(saved.ready);
+    Fixture& fixture = saved.fixture;
+    REQUIRE(fixture.Build());
+    const Array<LinearColor> texels = MakeTexels(fixture.env.allocator, 1);
+    const BakeTestTextureSpec spec = PlaneSpec("/Game/Ignis/T_Lost", texels);
+    auto made = MakeBakeTestTexture(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(made));
+    const AssetId texture = made.Value();
+    REQUIRE(MakeTextureMaterial(fixture, 1));
+    REQUIRE(MakeTextureInstance(fixture, FirstInstanceId, "/Game/Ignis/MI_Lost", texture));
+    const AssetId assets[] = {FirstInstanceId, RootId, DefaultTextureId, texture};
+    REQUIRE(saved.Store(assets));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, FirstInstanceId));
+    World& world = fixture.GetWorld();
+    BakeExtractOptions options = fixture.Options();
+    options.evaluateSurfaces = false;
+    for (const bool cancels : {false, true}) {
+        uint32 stopped = 0;
+        bool isDone = false;
+        for (usize stopAt = 0; !isDone; ++stopAt) {
+            BakeExtractCache cache;
+            options.cache = &cache;
+            BakeExtractResult result;
+            if (!cancels) {
+                REQUIRE(ExtractBakeScene(world, options, result).IsOk());
+                REQUIRE(result.status == BakeExtractStatus::Ok);
+                // 고쳐서 텍스처의 검사만 버리게 한다. 인스턴스는 남는다.
+                REQUIRE(EditTexture(fixture, texture, [&](Texture& value) noexcept {
+                    value.adjustBrightness = 1.0f + static_cast<float>(stopAt);
+                    return true;
+                }));
+                REQUIRE(saved.Store({&texture, 1}));
+            }
+
+            isDone = true;
+            const auto extracted = ExtractInBackground(
+                world, options, result,
+                BeforeExtractItem::CreateLambda(
+                    [&](usize item, bake_extract::ExtractGameLane& lane) noexcept {
+                        if (item != stopAt) {
+                            return;
+                        }
+
+                        isDone = false;
+                        if (cancels) {
+                            lane.Close();
+                        } else {
+                            CHECK(saved.RemoveFile(LostName));
+                        }
+                    }));
+            if (!extracted) {
+                ++stopped;
+                CHECK(extracted.Error() == (cancels ? ErrorCode::Cancelled : ErrorCode::NotReady));
+                CHECK(result.diagnostics.IsEmpty());
+            }
+
+            REQUIRE(((!cancels && !isDone) || saved.RemoveFile(LostName)));
+            BakeExtractResult next;
+            CHECK(MatchesFresh(world, options, cache, next));
+            // 끝까지 갔으면 읽기 시작하기 전에 사라진 것이다.
+            CHECK((!extracted || isDone || SameExtraction(result, next)));
+            REQUIRE(saved.RestoreFile(LostName));
+        }
+
+        CHECK(stopped > 0);
     }
 }
 

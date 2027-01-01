@@ -7,6 +7,7 @@
 #include <AssetCooker/CookTargets.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -673,6 +674,46 @@ TEST(LevelStreamingCook_RefusesStaleDescriptors) {
     REQUIRE(EditRow(*editor, scene.world->GetEntityId(held))->references.TryPushBack(holderEntity));
     CellCook cooked(scene.env.allocator);
     CHECK(CookMain(scene, cooked, {}));
+}
+
+// 쿠킹한 본문의 타입을 실행기에 알린다(Docs/Design/BuildTargets 3.15절 BD66 — 게임이 모르는 타입
+// 찾기): 주 본문과 셀 본문의 타입이 모두 들고, 쿠킹에서 빠지는 EditorOnly Actor의 타입은 없다.
+TEST(LevelStreamingCook_ReportsBodyTypes) {
+    DescriptorScene scene("level-streaming-cook-types");
+    REQUIRE(scene.ready);
+    REQUIRE(!PointActor<SaveActor>(scene, Vec3d(5100.0, 100.0, 0.0)).IsNull());
+    REQUIRE(!PointActor<EditorMarkerActor>(scene, Vec3d(100.0, 0.0, 0.0)).IsNull());
+    const auto has = [](const Array<TypeId>& types, TypeId type) noexcept {
+        for (const TypeId& row : types) {
+            if (row == type) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (const bool streaming : {false, true}) {
+        REQUIRE(!streaming || EnableStreaming(scene));
+        REQUIRE(scene.Save());
+        Array<TypeId> types(scene.env.allocator);
+        CellCookOptions options;
+        options.bodyTypes = &types;
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, options));
+        CookedStreamingLevel level(scene, cooked, streaming ? 51 : 50);
+        REQUIRE(level.asset != nullptr);
+        CHECK(level.asset->streamingCells.Size() == (streaming ? 1u : 0u));
+        CHECK(has(types, ObjectTypeIdOf<SaveActor>()));
+        CHECK(has(types, ObjectTypeIdOf<world_fixture::SaveComponent>()));
+        CHECK(!has(types, ObjectTypeIdOf<EditorMarkerActor>()));
+        // 셀로 옮긴 타입은 주 본문의 표에 없다(셀에서도 모았다는 뜻이다).
+        bool isInMain = false;
+        for (const WorldBodyType& row : level.asset->bodyTypes) {
+            isInMain = isInMain || row.type == ObjectTypeIdOf<SaveActor>();
+        }
+
+        CHECK(isInMain == !streaming);
+    }
 }
 
 // 스트리밍을 켜지 않은 레벨은 셀이 없고, 켰지만 모두 늘 읽는 레벨도 셀이 없다.

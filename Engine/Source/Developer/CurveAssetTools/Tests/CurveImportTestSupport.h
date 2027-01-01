@@ -54,7 +54,7 @@ struct CurveEnv {
 };
 
 struct SeenWarning {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    AssetDiagnosticCode code{};
     uint64 detail = 0;
 };
 
@@ -173,7 +173,7 @@ public:
 
     ObjectHandle output{};
     Array<SeenWarning> warnings;
-    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
+    AssetDiagnosticCode failCode{};
     ErrorCode failError = ErrorCode::None;
     uint64 failDetail = 0;
 

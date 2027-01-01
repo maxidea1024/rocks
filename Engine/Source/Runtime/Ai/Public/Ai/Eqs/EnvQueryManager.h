@@ -42,6 +42,9 @@ class ObjectRegistry;
 //   EnvQueryRequest request(allocator, query.Value(), pawn);
 //   const int32 id = eqs->RunQuery(request, EnvQueryRunMode::SingleResult, finished);
 //
+// AI를 끈 맵(WorldSettings::enableAiSystem)에서는 새 질의를 시작하지 않는다: 무효 id나 null을
+// 돌려주고 Info를 World마다 한 번 남긴다. 이미 도는 질의와 중단은 그대로다.
+//
 // 스레드: World의 게임 스레드 전용이다. 완료 delegate는 Tick·AbortQuery·RemoveAllQueriesByQuerier·
 // 정리 안에서 동기로 불리고, 그 안에서 RunQuery·AbortQuery를 다시 불러도 된다(11.9절 재진입).
 class ROCKS_AI_API EnvQueryManager final : public WorldSubsystem {
@@ -227,6 +230,8 @@ private:
     int32 abortedSinceLastUpdate_ = 0;
     // Deinitialize가 켠다 — 그 뒤 RunQuery는 Error 뒤 무효 id다.
     bool shuttingDown_ = false;
+    // AI를 끈 맵이라 질의를 거부한다고 알렸다.
+    bool disabledLogged_ = false;
     double lastQueryCountWarningTime_ = -1.0;
     Array<RunningQuery> running_;
     Array<SharedPtr<EnvQueryInstance>> external_;

@@ -5,6 +5,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -28,7 +29,6 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogSplineMeshCook{"SplineMeshCook"};
-constexpr StringView SplineNoCollisionProfile = "NoCollision";
 
 // 진단이 가리키는 쿠킹하는 레벨이다.
 AssetId CookedSplineLevel(const CookContext& context) noexcept {
@@ -45,6 +45,8 @@ struct SplineComponentValues {
     bool hasObjectPath = false;
     bool neverNeedsCookedData = false;
     bool alwaysCreatesPhysics = false;
+    // 충돌이 꺼져 있어도 navmesh에 형상을 낸다(Docs/Design/Navigation 13.4절).
+    bool alwaysExportsNavigation = false;
     bool usesMeshCollision = false;
     CollisionEnabled enabled = CollisionEnabled::QueryAndPhysics;
     String profile;
@@ -66,6 +68,9 @@ Result<SplineComponentValues> ReadSplineComponent(const LevelComponentCookInput&
     values.hasObjectPath = component.GetStaticMesh().objectPath.ByteCount() != 0;
     values.neverNeedsCookedData = component.NeverNeedsCookedCollisionData();
     values.alwaysCreatesPhysics = component.AlwaysCreatesPhysicsState();
+    values.alwaysExportsNavigation =
+        component.CanEverAffectNavigation() &&
+        component.NavigationGeometryExport() == NavigationGeometryExport::Always;
     values.usesMeshCollision = component.UsesDefaultCollision();
     values.enabled = component.GetBodySettings().collisionEnabled;
     if (auto assigned = values.profile.TryAssign(component.CollisionProfileName()); !assigned) {
@@ -86,18 +91,16 @@ Result<SplineMeshCurve> ReadSplineCurve(const LevelComponentCookInput& input,
                  : Result<SplineMeshCurve>::Failure(found.Error());
 }
 
-// 쿠킹이 확실히 아는 꺼진 충돌이다. 프로젝트가 정한 다른 profile은 켜진 것으로 본다.
-bool IsSplineCollisionOff(StringView profile, CollisionEnabled enabled) noexcept {
-    return EqualsIgnoringAsciiCase(profile, SplineNoCollisionProfile) ||
-           (EqualsIgnoringAsciiCase(profile, CustomCollisionProfileName) &&
-            enabled == CollisionEnabled::NoCollision);
+// 충돌이 꺼져 있어도 형상을 쓰는지다.
+bool KeepsSplineShapes(const SplineComponentValues& values) noexcept {
+    return values.alwaysCreatesPhysics || values.alwaysExportsNavigation;
 }
 
 // 메시를 읽지 않고도 행이 없음을 아는지다.
 bool SkipsSplineCollision(const SplineComponentValues& values) noexcept {
     return values.mesh.IsNull() || values.hasObjectPath || values.neverNeedsCookedData ||
-           (!values.alwaysCreatesPhysics && !values.usesMeshCollision &&
-            IsSplineCollisionOff(values.profile.View(), values.enabled));
+           (!KeepsSplineShapes(values) && !values.usesMeshCollision &&
+            IsCollisionSurelyOff(values.profile.View(), values.enabled));
 }
 
 // 에셋 하나의 지문을 쓴다. 색인에 없으면 그 사실을 쓴다(나중에 생기면 키가 바뀐다).
@@ -114,22 +117,37 @@ const AssetIndexEntry* WriteSplineAssetKey(NuggetKeyWriter& writer, const AssetI
     return entry.Value();
 }
 
-// 충돌을 정하는 메시의 지문이다. 메시가 의존하는 정적 메시는 복잡 충돌 메시일 수 있다.
-void WriteSplineMeshKey(NuggetKeyWriter& writer, const AssetIndex& index,
-                        const AssetId& mesh) noexcept {
-    const AssetIndexEntry* entry = WriteSplineAssetKey(writer, index, mesh);
-    if (entry == nullptr) {
-        return;
+// 충돌을 정하는 메시와, 그 메시를 만들 때 원본을 읽는 에셋을 끝까지 따라간 지문이다: 복잡 충돌
+// 메시, 조립 메시의 부품, 메시를 미는 높이 그림. 실패는 할당 실패뿐이다.
+Result<void> WriteSplineMeshKey(NuggetKeyWriter& writer, const AssetIndex& index,
+                                const AssetId& mesh, Allocator& allocator) noexcept {
+    Array<AssetId> assets(allocator);
+    if (auto pushed = assets.TryPushBack(mesh); !pushed) {
+        return pushed;
     }
 
-    for (const PackageDependencyEntry& dependency : entry->dependencies) {
-        auto target = index.FindById(dependency.asset);
-        if (target && target.Value()->type == GeneratedType<StaticMesh>::Id()) {
-            (void)WriteSplineAssetKey(writer, index, dependency.asset);
+    for (usize at = 0; at < assets.Size(); ++at) {
+        const AssetIndexEntry* entry = WriteSplineAssetKey(writer, index, assets[at]);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        for (const PackageDependencyEntry& dependency : entry->dependencies) {
+            auto target = index.FindById(dependency.asset);
+            const bool isMesh = target && target.Value()->type == GeneratedType<StaticMesh>::Id();
+            if ((!isMesh && dependency.kind != PackageDependencyKind::Build) ||
+                assets.Contains(dependency.asset)) {
+                continue;
+            }
+
+            if (auto pushed = assets.TryPushBack(dependency.asset); !pushed) {
+                return pushed;
+            }
         }
     }
 
     writer.WriteNone();
+    return Result<void>::Success();
 }
 
 // 빠진 형상을 쿠킹 경고로 둔다. setting은 원소 번호, StaticMeshCookedTriangleWarningSetting,
@@ -277,7 +295,10 @@ SplineMeshCollisionCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
     for (const PackageDependencyEntry& dependency : embedded.dependencies) {
         auto target = index.FindById(dependency.asset);
         if (target && target.Value()->type == GeneratedType<StaticMesh>::Id()) {
-            WriteSplineMeshKey(writer, index, dependency.asset);
+            if (auto written = WriteSplineMeshKey(writer, index, dependency.asset, allocator_);
+                !written) {
+                return written;
+            }
         }
     }
 
@@ -296,6 +317,7 @@ SplineMeshCollisionCooker::WriteComponentKey(NuggetKeyWriter& writer,
     writer.WriteBool(values.hasObjectPath);
     writer.WriteBool(values.neverNeedsCookedData);
     writer.WriteBool(values.alwaysCreatesPhysics);
+    writer.WriteBool(values.alwaysExportsNavigation);
     writer.WriteBool(values.usesMeshCollision);
     writer.WriteU32(static_cast<uint32>(values.enabled));
     writer.WriteString(values.profile.View());
@@ -307,7 +329,10 @@ SplineMeshCollisionCooker::WriteComponentKey(NuggetKeyWriter& writer,
 
     writer.WriteDigest(SplineMeshCookedCollision::KeyOf(curve.Value(), values.mesh));
     if (!SkipsSplineCollision(values)) {
-        WriteSplineMeshKey(writer, *input.index, values.mesh);
+        if (auto written = WriteSplineMeshKey(writer, *input.index, values.mesh, allocator_);
+            !written) {
+            return written;
+        }
     }
 
     return writer.Error();
@@ -320,7 +345,10 @@ SplineMeshCollisionCooker::Source(CookContext& context, const AssetIndex& index,
     // 프로파일은 쓸 소스 LOD를 바꾼다.
     NuggetKeyWriter writer;
     writer.WriteDigest(context.profileSettings);
-    WriteSplineMeshKey(writer, index, mesh);
+    if (auto written = WriteSplineMeshKey(writer, index, mesh, allocator_); !written) {
+        return SourceResult::Failure(written.Error());
+    }
+
     auto key = writer.Finish();
     if (!key) {
         return SourceResult::Failure(key.Error());
@@ -378,8 +406,8 @@ Result<void> SplineMeshCollisionCooker::CookComponent(CookContext& context,
 
     const SplineMeshCollisionSource& source = *found.Value();
     const BodyCollisionDefaults& meshCollision = source.build.defaultCollision;
-    if (values.usesMeshCollision && !values.alwaysCreatesPhysics &&
-        IsSplineCollisionOff(EffectiveProfileName(meshCollision), meshCollision.collisionEnabled)) {
+    if (values.usesMeshCollision && !KeepsSplineShapes(values) &&
+        IsCollisionSurelyOff(EffectiveProfileName(meshCollision), meshCollision.collisionEnabled)) {
         return Result<void>::Success();
     }
 

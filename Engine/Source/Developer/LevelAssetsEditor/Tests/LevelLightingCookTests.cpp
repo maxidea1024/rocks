@@ -6,6 +6,7 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <Core/Move.h>

@@ -29,6 +29,13 @@ if (args.Contains("--fake-compiler"))
     return 0;
 }
 
+// 옛 소스로 만든 DLL로는 시험하지 않는다.
+if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.Build.Tests") is { } stale)
+{
+    Console.Error.WriteLine(stale);
+    return 2;
+}
+
 string root = Path.Combine(Path.GetTempPath(), "Rocks Native Tests 한글 " + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 int passed = 0;
@@ -124,6 +131,13 @@ try
             case "step-records":
                 StepRecordTests.Run(root, Pass);
                 break;
+            case "file-identity":
+                FileIdentityTests.Run(root, Pass);
+                break;
+            case "action-limits":
+                await ActionTimeLimitTests.RunAsync(request, root);
+                Pass("action time limits");
+                break;
             case "unity":
                 await UnityTests.RunAsync(request, root, Pass);
                 break;
@@ -146,6 +160,9 @@ try
             case "buildinfo":
                 await BuildInfoTests.RunAsync(request, root, Pass);
                 break;
+            case "plan-reuse":
+                PlanReuseTests.Run(request, root, Pass);
+                break;
             case "ispc":
                 await IspcTests.RunAsync(request, root, Pass);
                 break;
@@ -161,6 +178,9 @@ try
             case "record-checkpoints":
                 await RecordCheckpointTests.RunAsync(request, root, Pass);
                 break;
+            case "include-check":
+                await IncludeCheckTests.RunAsync(request, root, Pass);
+                break;
             case "publish":
                 await ExecutorCleanupTests.RunAsync(request, root);
                 Pass("action output publishing, cleanup and cancellation");
@@ -173,6 +193,7 @@ try
             case "target-kinds":
                 await TargetKindTests.RunAsync(request, root, repository, Pass);
                 ModuleTypeTests.Run(request, Pass);
+                EngineRuntimeModuleTests.Run(Pass);
                 break;
             case "descriptors":
                 CompanionTargetTests.Run();
@@ -189,6 +210,12 @@ try
             case "ide-plan":
                 await IdePlanTests.RunAsync(request, root, Pass);
                 break;
+            case "project-files":
+                await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
+                break;
+            case "windows-environment":
+                await WindowsEnvironmentTests.RunAsync(Pass);
+                break;
             case "android-package":
                 await AndroidPackageTests.RunAsync(request);
                 Pass("Android APK executables");
@@ -199,7 +226,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, file-identity, action-limits, unity, pch, dynamic, module-table, modular, buildinfo, plan-reuse, ispc, plugins, ownership, action-order, record-checkpoints, include-check, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, project-files, windows-environment, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -229,9 +256,6 @@ try
 
     await ExecutorCleanupTests.RunAsync(request, root);
     Pass("cleanup failures preserve diagnostics, cancellation, and cache safety");
-
-    await ActionTimeLimitTests.RunAsync(request, root);
-    Pass("link actions get a longer time limit and a timeout fails the action by name");
 
     await ActionDurationTests.RunAsync(request, root);
     Pass("action durations are recorded for executed actions, zero for cached ones, and stay out of action keys");
@@ -298,13 +322,16 @@ try
     Check(headerChanged.Actions.All(action => action.Module != "Game" || action.Kind != "Compile" || !action.Executed), "Private header leaked to Game compilation");
     Pass("private header invalidation with private boundary");
 
+    // 아무도 찾지 않는 이름이다. 헤더 이름 목록으로 보는 방식은 그 폴더를 보는 번역 단위를 모두 다시 컴파일하고, 정밀 include 검증(Docs/Design/BuildReuse
+    // 10장)을 켜면 하나도 다시 컴파일하지 않는다.
+    int consumers = NativeIncludeChecks.FromEnvironment() == NativeIncludeCheck.On ? 0 : 2;
     string optional = Path.Combine(include, "new_optional.h");
     File.WriteAllText(optional, "#pragma once\n");
     var addedHeader = await Build();
-    Check(addedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == 2, "Added optional header did not invalidate consumers");
+    Check(addedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == consumers, "Added optional header recompiled the wrong consumers");
     File.Delete(optional);
     var deletedHeader = await Build();
-    Check(deletedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == 2, "Deleted optional header did not invalidate consumers");
+    Check(deletedHeader.Actions.Count(action => action.Kind == "Compile" && action.Executed) == consumers, "Deleted optional header recompiled the wrong consumers");
     Pass("header directory membership invalidation");
 
     var database = JsonDocument.Parse(File.ReadAllText(cold.CompilationDatabasePath));
@@ -432,13 +459,19 @@ try
         DependencyScopeTests.Run(request, root, Pass);
         RedistributableFilesTests.Run(request, root, Pass);
         StepRecordTests.Run(root, Pass);
+        FileIdentityTests.Run(root, Pass);
+        await ActionTimeLimitTests.RunAsync(request, root);
+        Pass("link actions get a longer time limit and a timeout fails the action by name");
         await ModularLinkTests.RunAsync(request, root, Pass);
         await ModularManifestTests.RunAsync(request, root, Pass);
+        PlanReuseTests.Run(request, root, Pass);
         await IncludeOwnershipTests.RunAsync(request, root, Pass);
         await ActionOrderTests.RunAsync(request, root, Pass);
         await RecordCheckpointTests.RunAsync(request, root, Pass);
+        await IncludeCheckTests.RunAsync(request, root, Pass);
         await TargetKindTests.RunAsync(request, root, repository, Pass);
         ModuleTypeTests.Run(request, Pass);
+        EngineRuntimeModuleTests.Run(Pass);
 
         // 유니티 묶기(UB1): 구성 결정성, include 앞 #define 판정, 실제 빌드(__FILE__·제외·논리 명령·변형 디렉터리·정리), 리플렉션 생성 소스 묶기.
         await UnityTests.RunAsync(request, root, Pass);
@@ -448,8 +481,10 @@ try
 
         // IDE 계획 모드와 IntelliSense 모델(Docs/Design/ProjectFiles.ko.md PJ0). 하위 묶음마다 PASS를 센다.
         await IdePlanTests.RunAsync(request, root, Pass);
+        await RepositoryProjectFilesTests.RunAsync(request, root, repository, Pass);
 
         await WindowsHeaderPairTests.RunAsync(request, root, repository, Pass);
+        await WindowsEnvironmentTests.RunAsync(Pass);
 
         // 묶음 크기 실측(unity-profile)의 조합·프로세스 계측·행 계산.
         await UnityProfileTests.RunAsync(request, root, Pass);
@@ -530,6 +565,7 @@ finally
     // 작업 시작 시 직접 만든 고유 임시 경로만 정리한다. 실패 시 원인 자료를 보존한다.
     if (allPassed && Directory.Exists(root))
     {
-        Directory.Delete(root, true);
+        // 백신이나 색인이 방금 만든 파일을 잠깐 열고 있을 수 있다.
+        SharingRetry.Run(root, () => Directory.Delete(root, true));
     }
 }

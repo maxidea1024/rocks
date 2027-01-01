@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <GraphicsTypes/CookSampling.h>
 #include <TestSupport/Test.h>

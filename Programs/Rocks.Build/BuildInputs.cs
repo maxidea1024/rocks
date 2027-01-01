@@ -1,7 +1,4 @@
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
@@ -45,10 +42,15 @@ internal sealed class BuildInputs
     // 이번 빌드가 의존 기록에 적은 파일 가운데 엔진의 InputSnapshot(선언 입력·header 디렉터리)이 덮지 않는 것이다.
     private readonly ConcurrentDictionary<string, string> uncoveredDependencies = new(NativeToolchains.PathComparer);
 
-    private readonly string[] coveredDirectories;
+    // 엔진의 InputSnapshot이 내용을 보는 파일이다: 액션의 입력과 선언 입력, include 디렉터리에서 열거하는 헤더. 열거가 들어가지 않는 폴더(점으로 시작하는 폴더,
+    // 중첩 작업 사본)의 헤더는 없다.
+    private readonly Lazy<HashSet<string>> coveredFiles;
 
     // 빌드 호출의 입력 메모다(메타 단계와 함께 쓴다 — Docs/Design/BuildReuse 2.6절). null이면 쓰지 않는다.
     private readonly InputMemo? memo;
+
+    /// <summary>include 결과의 새 판정이다(Docs/Design/BuildReuse 10장). null이면 헤더 이름 목록으로만 판정한다.</summary>
+    public IncludeCheck? Includes { get; init; }
 
     /// <param name="plan">이 빌드의 계획이다. null이면(action 하나만 실행하는 시험) 산출물·header 디렉터리 정보 없이 동작한다.</param>
     /// <param name="seed">BuildInfo Prepare와 첫 InputSnapshot이 읽은 digest다. 같은 파일을 다시 읽지 않는다.</param>
@@ -61,8 +63,22 @@ internal sealed class BuildInputs
         ownedRoots = toolchain is null ? [] : OwnedRoots(toolchain);
         produced = plan is null ? new(NativeToolchains.PathComparer)
             : plan.Actions.SelectMany(action => action.Outputs).ToHashSet(NativeToolchains.PathComparer);
-        coveredDirectories = plan is null ? []
-            : plan.Actions.SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).ToArray();
+        coveredFiles = new(() =>
+        {
+            var covered = new HashSet<string>(NativeToolchains.PathComparer);
+            foreach (NativeAction action in plan?.Actions ?? [])
+            {
+                covered.UnionWith(action.Inputs);
+                covered.UnionWith(action.DeclaredInputs);
+            }
+
+            foreach (string directory in (plan?.Actions ?? []).SelectMany(action => action.HeaderDirectories).Distinct(NativeToolchains.PathComparer).Where(Directory.Exists))
+            {
+                covered.UnionWith(seed?.Tree(directory, true, outputRoot, root) ?? Fingerprints.TreeFiles(directory, true, outputRoot, root));
+            }
+
+            return covered;
+        });
         if (seed is not null)
         {
             foreach ((string path, string hash) in seed.RawEntries())
@@ -72,6 +88,9 @@ internal sealed class BuildInputs
                     contents.TryAdd(path, new Lazy<string>(hash));
                 }
             }
+
+            // seed는 여러 스레드가 함께 쓸 수 없으므로 지금 읽는다. 첫 InputSnapshot이 열거한 것이라 디스크를 다시 보지 않는다.
+            _ = coveredFiles.Value;
         }
     }
 
@@ -160,16 +179,19 @@ internal sealed class BuildInputs
     }
 
     /// <summary>
-    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등)은
-    /// 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다.
+    /// 의존 기록에 적은 파일을 알린다. 엔진의 InputSnapshot이 덮지 않는 파일(header 디렉터리 밖 — 상대 경로로 벗어난 include 등 — 이나 열거가
+    /// 들어가지 않는 폴더의 파일, 헤더 확장자가 아닌 파일)은 빌드 끝에 <see cref="ChangedDependencies"/>가 다시 읽어 대조한다. 돌려주는 값은 InputSnapshot이 덮는가다.
     /// </summary>
-    public void NoteDependency(string path, string hash)
+    public bool NoteDependency(string path, string hash)
     {
         string full = DirectoryPath.Full(path);
-        if (!coveredDirectories.Any(directory => Fingerprints.IsUnder(full, directory)))
+        if (coveredFiles.Value.Contains(full))
         {
-            uncoveredDependencies.TryAdd(full, hash);
+            return true;
         }
+
+        uncoveredDependencies.TryAdd(full, hash);
+        return false;
     }
 
     /// <summary>InputSnapshot 밖의 의존 파일 가운데 기록한 해시와 지금 내용이 다른(또는 없어진) 파일이다.</summary>
@@ -201,98 +223,4 @@ internal sealed class BuildInputs
 
         return roots.Where(Path.IsPathFullyQualified).Select(Path.GetFullPath).Distinct(NativeToolchains.PathComparer).ToArray();
     }
-}
-
-/// <summary>
-/// 파일의 (크기, 수정 시각, 파일 ID)다(Docs/Design/UnityBuildPch.ko.md 4.3절). cache 검사는 셋이 모두 기록과 같을 때만 기록된 해시를
-/// 믿고, 하나라도 다르거나 읽지 못하면 내용을 다시 해시한다. 파일 ID는 Windows에서 볼륨 일련번호와 파일 색인, 그 밖에서는 장치와
-/// inode다. 파일 ID를 얻지 못하는 호스트에서는 <see cref="TryGet"/>이 거짓이라 언제나 다시 해시한다(느릴 뿐 판정은 같다).
-/// </summary>
-internal readonly record struct FileIdentity(long Size, long ModifiedTicks, string FileId)
-{
-    public static bool TryGet(string path, out FileIdentity identity)
-    {
-        identity = default;
-        try
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (!GetFileInformationByHandle(handle, out ByHandleFileInformation information))
-                {
-                    return false;
-                }
-
-                long size = ((long)information.FileSizeHigh << 32) | information.FileSizeLow;
-                long modified = ((long)information.LastWriteTimeHigh << 32) | information.LastWriteTimeLow;
-                identity = new(size, modified, FormattableString.Invariant(
-                    $"{information.VolumeSerialNumber:x8}:{information.FileIndexHigh:x8}{information.FileIndexLow:x8}"));
-                return true;
-            }
-
-            var file = new FileInfo(path);
-            if (!file.Exists || !TryUnixFileId(path, out string fileId))
-            {
-                return false;
-            }
-
-            identity = new(file.Length, file.LastWriteTimeUtc.Ticks, fileId);
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
-        {
-            return false;
-        }
-    }
-
-    // struct stat의 st_dev는 offset 0, st_ino는 offset 8의 64 bit다(Linux x86_64·aarch64, macOS의 64 bit inode 배치). macOS는 st_dev가
-    // 32 bit이고 그 뒤 mode·nlink가 이어지므로 앞 4 byte만 장치로 읽는다. macOS x86_64의 64 bit inode 배치는 기호 stat$INODE64다.
-    private const int StatBufferBytes = 512;
-
-    private const int StatInodeOffset = 8;
-
-    private static bool TryUnixFileId(string path, out string fileId)
-    {
-        fileId = "";
-        byte[] buffer = new byte[StatBufferBytes];
-        bool mac = OperatingSystem.IsMacOS();
-        int result = mac && RuntimeInformation.ProcessArchitecture == Architecture.X64 ? StatInode64(path, buffer) : StatPlain(path, buffer);
-        if (result != 0)
-        {
-            return false;
-        }
-
-        ulong device = mac ? BinaryPrimitives.ReadUInt32LittleEndian(buffer) : BinaryPrimitives.ReadUInt64LittleEndian(buffer);
-        ulong inode = BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(StatInodeOffset));
-        fileId = FormattableString.Invariant($"{device:x}:{inode:x}");
-        return true;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ByHandleFileInformation
-    {
-        public uint FileAttributes;
-        public uint CreationTimeLow;
-        public uint CreationTimeHigh;
-        public uint LastAccessTimeLow;
-        public uint LastAccessTimeHigh;
-        public uint LastWriteTimeLow;
-        public uint LastWriteTimeHigh;
-        public uint VolumeSerialNumber;
-        public uint FileSizeHigh;
-        public uint FileSizeLow;
-        public uint NumberOfLinks;
-        public uint FileIndexHigh;
-        public uint FileIndexLow;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out ByHandleFileInformation information);
-
-    [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
-    private static extern int StatPlain([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
-
-    [DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
-    private static extern int StatInode64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
 }

@@ -47,8 +47,14 @@ private:
 
     enum class Visit : uint8 {
         New,
-        Open,
         Done
+    };
+
+    enum class CycleKind : uint8 {
+        None,
+        Nodes,
+        // 저장한 자세를 거친다.
+        SavedPose
     };
 
     struct Pin {
@@ -190,6 +196,10 @@ private:
         AnimationProgramRange inputs;
         bool opened = false;
         bool reached = false;
+        // ReportClash가 이미 알린 노드다.
+        bool clashReported = false;
+        // 순환에 든 노드다. CheckCycles가 채운다.
+        CycleKind cycle = CycleKind::None;
         // 깊이 우선으로 도는 단계마다 New에서 시작한다.
         Visit visit = Visit::New;
         // 가리키는 클립이나 블렌드다(input_.assets의 번호). 자세가 에셋을 따르는 노드만 갖는다.
@@ -282,9 +292,11 @@ private:
     Result<void> OpenSavedPoseInput(uint32 index) noexcept;
     Result<void> FollowEdge(const nodegraph::GraphEdge& edge, Input& out) noexcept;
     Result<uint32> FindRerouteEnd(uint32 index) noexcept;
+    // last가 놓인 재경유 고리의 노드 모두에 알린다.
+    Result<void> ReportRerouteCycle(uint32 last) noexcept;
     Result<void> CheckCycles() noexcept;
-    Result<void> CheckCyclesFrom(uint32 root) noexcept;
-    Result<void> ReportCycle(uint32 index) noexcept;
+    // members는 서로 닿는 노드 모두다(nodes_의 번호).
+    void MarkCycle(Span<const uint32> members) noexcept;
 
     // --- 상태 기계 읽기 (AnimationGraphCompileMachines.cpp) ---
     // 상태 기계 그래프를 읽고, 상태와 조건의 결과를 닿은 것으로 적는다.
@@ -294,8 +306,8 @@ private:
     Result<void> OpenAlias(Machine& machine, uint32 index) noexcept;
     Result<void> OpenTransition(Machine& machine, uint32 index) noexcept;
     Result<void> ReachOwnedResult(uint32 index, AnimationGraphRole role) noexcept;
-    Result<void> ReadMachineName(uint32 index, HashMap<Name, uint32>& used, uint32 item,
-                                 Name& out) noexcept;
+    // 이름을 읽어 used에 더한다. 같은 이름의 노드가 이미 있으면 둘 다 진단한다.
+    Result<void> ReadMachineName(uint32 index, HashMap<Name, uint32>& used, Name& out) noexcept;
     // 별칭이 가리키는 상태를 찾는다. 상태를 모두 읽은 뒤에 부른다.
     Result<void> ResolveAlias(Machine& machine, uint32 index) noexcept;
     Result<void> ReadMachineEdge(Machine& machine, const nodegraph::GraphEdge& edge) noexcept;
@@ -480,6 +492,17 @@ private:
         return Report(code, node, pin, message.View());
     }
 
+    // 노드 여럿이 함께 만드는 문제를 관련된 노드 모두에 알린다. 노드는 id 순으로 보고 id는 만들 때
+    // 정해지므로, 뒤에 본 것에만 알리면 같은 그래프라도 표시되는 노드가 달라진다(13.11절).
+    // first는 먼저 본 노드다. 셋 이상이면 짝마다 부르고, 노드마다 한 번만 알린다.
+    Result<void> ReportClash(Code code, uint32 first, uint32 second, StringView message,
+                             nodegraph::GraphDiagnosticSeverity severity =
+                                 nodegraph::GraphDiagnosticSeverity::Error) noexcept;
+
+    // 이름이 같은 두 노드에 알린다. format의 자리 하나에 name을 넣는다.
+    Result<void> ReportSameName(Code code, uint32 first, uint32 second, StringView format,
+                                StringView name) noexcept;
+
     // 읽기에 실패했을 때 쓴다. 문서와 상관없는 오류는 그대로 돌려주고 나머지는 진단으로 바꾼다.
     Result<void> ReportUnless(ErrorCode error, Code code, uint32 node, Name pin,
                               StringView message) noexcept {
@@ -532,9 +555,9 @@ private:
     Array<MachineAlias> machineAliases_;
     Array<uint32> aliasStates_;
     Array<uint32> machineOutgoing_;
-    // machines_의 번호다.
+    // 상태 기계 노드다(nodes_의 번호).
     HashMap<Name, uint32> machineNames_;
-    // 상태 기계 하나를 읽는 동안 쓴다.
+    // 상태나 분기점 노드다(nodes_의 번호). 상태 기계 하나를 읽는 동안 쓴다.
     HashMap<Name, uint32> stateNames_;
     Array<MachineLink> links_;
     // 결과가 쓰는 노드다. 닿은 순서다.

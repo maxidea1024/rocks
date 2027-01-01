@@ -30,6 +30,10 @@ bool ExcessIsBetter(float excess, float best) noexcept {
            (excess < 0.0f && best < 0.0f && excess > best);
 }
 
+bool IsEnabledAgent(uint32 enabledAgents, usize agent) noexcept {
+    return agent < NavMaxSupportedAgents && ((enabledAgents >> agent) & 1u) != 0;
+}
+
 } // namespace
 
 Result<void> NavigationSettings::Validate(const NavigationSettings& settings) noexcept {
@@ -97,22 +101,39 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
 }
 
 NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
-                                 const NavAgentProperties& properties,
-                                 bool skipHeightCheck) noexcept {
+                                 const NavAgentProperties& properties, bool skipHeightCheck,
+                                 uint32 enabledAgents, usize defaultAgent) noexcept {
     NavAgentSelection selection;
-    if (agents.Size() <= 1) {
+    usize candidates = 0;
+    for (usize i = 0; i < agents.Size(); ++i) {
+        if (IsEnabledAgent(enabledAgents, i)) {
+            selection.index = candidates == 0 ? i : selection.index;
+            ++candidates;
+        }
+    }
+
+    selection.none = candidates == 0;
+    if (candidates <= 1) {
         return selection;
     }
 
     if (!properties.preferredAgent.IsNone()) {
         for (usize i = 0; i < agents.Size(); ++i) {
-            if (agents[i].name == properties.preferredAgent) {
+            if (IsEnabledAgent(enabledAgents, i) && agents[i].name == properties.preferredAgent) {
                 selection.index = i;
                 return selection;
             }
         }
 
         selection.unknownName = true;
+    }
+
+    const bool usesDefault = !properties.IsKnownSize() && properties.preferredAgent.IsNone() &&
+                             defaultAgent < agents.Size() &&
+                             IsEnabledAgent(enabledAgents, defaultAgent);
+    if (usesDefault) {
+        selection.index = defaultAgent;
+        return selection;
     }
 
     selection.unknownSize = !properties.IsKnownSize();
@@ -124,6 +145,10 @@ NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
     usize best = NumericLimits<usize>::Max();
     const float height = skipHeightCheck ? 0.0f : properties.height;
     for (usize i = 0; i < agents.Size(); ++i) {
+        if (!IsEnabledAgent(enabledAgents, i)) {
+            continue;
+        }
+
         const float excessRadius = agents[i].agent.radius - properties.radius;
         const float excessHeight = skipHeightCheck ? 0.0f : agents[i].agent.height - height;
         const bool radiusBetter = ExcessIsBetter(excessRadius, bestRadius);
@@ -143,7 +168,8 @@ NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
         }
     }
 
-    selection.index = best == NumericLimits<usize>::Max() ? 0 : best;
+    // 비유한 크기처럼 어느 것도 낫지 않으면 켜진 첫 agent다.
+    selection.index = best == NumericLimits<usize>::Max() ? selection.index : best;
     return selection;
 }
 

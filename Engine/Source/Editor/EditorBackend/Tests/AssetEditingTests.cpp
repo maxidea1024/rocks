@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
@@ -114,6 +115,21 @@ public:
     ErrorCode closeError = ErrorCode::None;
     ErrorCode openError = ErrorCode::None;
     ErrorCode packageError = ErrorCode::None;
+};
+
+// 닫기 통지 안에서 자신과 다음 구독자를 푼다.
+class LeavingListener final : public AssetEditingListener {
+public:
+    void OnDocumentClosing(AssetDocument& document) noexcept override {
+        (void)document;
+        ++count;
+        editing->RemoveListener(*this);
+        editing->RemoveListener(*next);
+    }
+
+    AssetEditing* editing = nullptr;
+    AssetEditingListener* next = nullptr;
+    uint32 count = 0;
 };
 
 // level을 InteractiveEdit로 쓴다.
@@ -525,6 +541,38 @@ TEST(AssetEditing_CloseCleansHistoryAndDocuments) {
     REQUIRE(scene.editing->ClosePackage(FixedId(OtherEditId), true));
     CHECK(closing.count == 2 && scene.editing->DocumentCount() == 0 && scene.set->Count() == 0);
     scene.editing->RemoveListener(closing);
+}
+
+// 닫기 통지 안에서 구독을 풀면 바로 듣고, 남은 구독자는 계속 받는다. 푼 구독자는 다시 걸 수 있다.
+TEST(AssetEditing_ListenersMayLeaveDuringTheNotice) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetEditing& editing = *scene.editing;
+    ClosingCounter skipped;
+    ClosingCounter last;
+    LeavingListener leaving;
+    leaving.editing = &editing;
+    leaving.next = &skipped;
+    REQUIRE(editing.AddListener(leaving));
+    REQUIRE(editing.AddListener(skipped));
+    REQUIRE(editing.AddListener(last));
+    AssetDocument* const hero = scene.Open(HeroEditId);
+    AssetDocument* const other = scene.Open(OtherEditId);
+    REQUIRE(hero != nullptr && other != nullptr);
+
+    REQUIRE(editing.CloseDocument(*hero));
+    CHECK(leaving.count == 1 && skipped.count == 0 && last.count == 1);
+    REQUIRE(editing.CloseDocument(*other));
+    CHECK(leaving.count == 1 && skipped.count == 0 && last.count == 2);
+
+    REQUIRE(editing.AddListener(skipped));
+    REQUIRE(scene.Open(HeroEditId) != nullptr);
+    REQUIRE(editing.CloseDocument(*editing.FindDocument(FixedId(HeroEditId))));
+    CHECK(skipped.count == 1 && last.count == 3);
+    editing.RemoveListener(skipped);
+    editing.RemoveListener(last);
 }
 
 // 문서 열기 규칙: 같은 패키지는 같은 문서, 열리지 않은 패키지 NotFound, 레벨 패키지

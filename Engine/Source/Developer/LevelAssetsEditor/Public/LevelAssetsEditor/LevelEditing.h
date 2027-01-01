@@ -89,6 +89,9 @@ struct LevelOpenResult {
     uint32 actors = 0;
     // 모르는 타입이라 건너뛴 객체 수, 편입이 정리한 원소 수, 실패한 Actor 수다.
     uint32 skippedObjects = 0;
+    // 저장한 클래스가 등록되지 않아 값을 읽지 못한 선언 subobject 수다. 객체는 소유 클래스의
+    // 기본값으로 있다. 0이 아니면 읽기 전용이다.
+    uint32 skippedRecords = 0;
     uint32 droppedEntries = 0;
     uint32 failedActors = 0;
     // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절). 혼자서는
@@ -110,11 +113,15 @@ struct LevelOpenResult {
     // 저장 형이 지금 필드 형과 달라 건너뛴 필드 수다(클래스 기본값으로 남는다 — Docs/Design/
     // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4, Sparks 필드 형 바꿈). 0이 아니면 읽기 전용이다.
     uint32 retypedFields = 0;
-    // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·droppedEntries·
-    // failedActors·unkeptPlacements·failedComponentData·retypedFields 가운데 하나가 0이 아니거나,
-    // failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한 배치의 노드를
-    // 가리켰을 수 있다 — Prefab 16.6a절).
+    // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·skippedRecords·
+    // droppedEntries·failedActors·unkeptPlacements·failedComponentData·retypedFields 가운데 하나가
+    // 0이 아니거나, failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한
+    // 배치의 노드를 가리켰을 수 있다 — Prefab 16.6a절).
     bool readOnly = false;
+    // 읽기 전용의 까닭이 등록되지 않은 타입(skippedObjects·skippedRecords)뿐이라, 뺀 것을 버리기로
+    // 하면 저장할 수 있는지다(EditorPackageSet::ClearReadOnly, Docs/Design/BuildTargets 3.15절
+    // BD65). 레벨 인스턴스로 열거나 쓰기 보호된 패키지면 거짓이다.
+    bool canRemoveSkipped = false;
 };
 
 // asset 레벨 패키지를 열어(열려 있지 않으면) world에 편입한다. main이면 주 Level로 편입한다
@@ -125,9 +132,13 @@ struct LevelOpenResult {
 // 오류(진단은 failure): 패키지 열기 오류, LevelAsset이 아님 TypeMismatch, 본문 읽기·해석
 // 오류(CorruptPackage·UnsupportedVersion 등), 수리 오류(그때 열지 않는다 — 객체는 GC가 회수한다),
 // 편입 오류(같은 Entity ID AlreadyExists, 둘째 주 편입 AlreadyExists 등), 할당 실패.
+// skippedTypes가 있으면 등록되지 않아 건너뛴 타입의 번호로 바꾼다(TypeId 정렬, 없으면 빈다 — 실패한
+// 열기에서도 바꿀 수 있다). 어느 플러그인의 타입인지는 PluginTypeOwners로 찾는다
+// (Docs/Design/BuildTargets 3.15절).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
-          AssetDiagnostic* failure = nullptr, bool main = true) noexcept;
+          AssetDiagnostic* failure = nullptr, bool main = true,
+          Array<TypeId>* skippedTypes = nullptr) noexcept;
 
 // OpenLevelInstance 입력이다.
 struct LevelInstanceOpen {

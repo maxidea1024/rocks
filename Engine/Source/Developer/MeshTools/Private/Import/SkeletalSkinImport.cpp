@@ -1,5 +1,6 @@
 #include <MeshTools/Import/SkeletalSkinImport.h>
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <MeshTools/Import/MeshLodImport.h>
 #include <MeshTools/Import/SkinWeightTransfer.h>
 

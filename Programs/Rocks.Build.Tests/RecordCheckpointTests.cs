@@ -6,6 +6,7 @@ using Rocks.Tooling.Common;
 /// 기대지 않는다.
 /// <list type="bullet">
 /// <item>확인: 시작하기 전에 끝난 액션만 남기고, 바뀐 입력·읽지 못한 입력·없어진 입력·취소를 구별하며, 도는 동안 기록을 막지 않는다.</item>
+/// <item>늦은 확인: 우선순위를 낮추지 않고, 끝날 때까지 때마다 알린다.</item>
 /// <item>강제 종료: 도는 중에 남긴 파일만으로 다음 빌드가 끝낸 컴파일을 다시 쓴다.</item>
 /// <item>입력 변경: 확정한 기록은 남고 그 뒤의 기록만 버린다. 바뀌었다가 돌아온 입력도 빌드를 실패시킨다.</item>
 /// </list>
@@ -17,6 +18,8 @@ internal static class RecordCheckpointTests
         string fixture = Directory.CreateDirectory(Path.Combine(root, "record-checkpoints")).FullName;
         await CheckTakesAsync(Directory.CreateDirectory(Path.Combine(fixture, "store")).FullName);
         pass("record checkpoints: only actions finished before a passed check are kept, and a running check blocks nothing");
+        await CheckLateAsync(Directory.CreateDirectory(Path.Combine(fixture, "late")).FullName);
+        pass("record checkpoints: a check keeps its priority, and one that does not finish is reported while it runs");
         await CheckKilledBuildAsync(request, Path.Combine(fixture, "killed"));
         pass("record checkpoints: a killed build keeps its finished compiles");
         await CheckChangedInputsAsync(request, Path.Combine(fixture, "changed"));
@@ -25,9 +28,7 @@ internal static class RecordCheckpointTests
 
     private static async Task CheckTakesAsync(string folder)
     {
-        string output = Path.Combine(folder, "a.obj");
-        File.WriteAllText(output, "object");
-        NativeAction Action(string id) => new(id, "Fixture", "Archive", "tool", [], [output], [], [], [], [], []);
+        NativeAction Action(string id) => FixtureAction(folder, id);
         string[] Saved() => [.. new IncrementalStore(folder).Snapshot().Keys.Order(StringComparer.Ordinal)];
 
         var store = new IncrementalStore(folder);
@@ -86,35 +87,81 @@ internal static class RecordCheckpointTests
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var stop = new CancellationTokenSource();
-        ThreadPriority whileRunning = default;
-        ThreadPriority afterCancel = default;
         var slow = new RecordCheckpoints(store, _ =>
         {
-            whileRunning = Thread.CurrentThread.Priority;
             entered.Set();
             release.Wait();
-            afterCancel = Thread.CurrentThread.Priority;
             return true;
         });
         Task running = slow.RunAsync(new CheckpointSchedule(_ => Task.CompletedTask), stop.Token);
         entered.Wait();
         store.Publish(Action("beside"), "key");
         Check(!running.IsCompleted && store.Snapshot().ContainsKey("beside"), "records are written while a check runs");
-
-        // 확인 도중에 끝난 빌드의 마지막 일이 낮춘 우선순위로 돌면 CPU가 찬 PC에서 거의 진행하지 못한다. 확인을 붙잡은 동안 기다리기 시작하므로
-        // 이어지는 코드는 반드시 확인이 끝난 뒤에 돈다.
-        Task<ThreadPriority> next = PriorityAfterAsync(running);
         stop.Cancel();
         release.Set();
-        ThreadPriority resumed = await next;
-        Check(whileRunning == ThreadPriority.BelowNormal && afterCancel == ThreadPriority.Normal, $"a cancelled check hurries: {whileRunning}, {afterCancel}");
-        Check(resumed == ThreadPriority.Normal, $"the code after the checks runs at normal priority: {resumed}");
+        await running;
     }
 
-    private static async Task<ThreadPriority> PriorityAfterAsync(Task running)
+    // 확인 하나를 붙잡아 두고, 늦었다는 때도 시험이 직접 정한다.
+    private static async Task CheckLateAsync(string folder)
     {
+        var store = new IncrementalStore(folder);
+        store.Publish(FixtureAction(folder, "first"), "key");
+        using var release = new ManualResetEventSlim();
+        using var late = new SemaphoreSlim(0);
+        using var told = new SemaphoreSlim(0);
+        using var taken = new SemaphoreSlim(0);
+        using var stop = new CancellationTokenSource();
+        ThreadPriority priority = default;
+        var notices = new List<string>();
+        var checkpoints = new RecordCheckpoints(store, _ =>
+        {
+            priority = Thread.CurrentThread.Priority;
+            release.Wait();
+            return true;
+        }, notice =>
+        {
+            notices.Add(notice);
+            told.Release();
+        });
+        int turns = 0;
+        var lateWaits = new List<CancellationToken>();
+        Task running = checkpoints.RunAsync(new CheckpointSchedule(token => turns++ == 0 ? Task.CompletedTask : Task.Delay(Timeout.Infinite, token),
+            () => taken.Release(), token =>
+            {
+                lateWaits.Add(token);
+                return late.WaitAsync(token);
+            }), stop.Token);
+        for (int count = 1; count <= 2; count++)
+        {
+            late.Release();
+            await told.WaitAsync();
+            Check(notices.Count == count && notices[^1].StartsWith("Build records: the input check has been running for ", StringComparison.Ordinal),
+                "a check that does not finish is reported each time: " + string.Join(" | ", notices));
+        }
+
+        release.Set();
+        await taken.WaitAsync();
+        // 끝난 확인은 더 알리지 않는다: 알림 둘 뒤의 셋째 기다림이 취소됐고 새로 기다리지 않는다. 신호를 하나 더 주고 남은 수를 세면 안 된다.
+        // SemaphoreSlim은 취소된 대기자를 나중에 빼므로 그 대기자가 신호를 가져갈 때가 있다.
+        Check(notices.Count == 3 && notices[2].StartsWith("Build records: saved 1 action record(s)", StringComparison.Ordinal) && lateWaits.Count == 3 &&
+            lateWaits[2].IsCancellationRequested,
+            "a finished check is reported once and is no longer late: " + string.Join(" | ", notices));
+        // 낮춘 스레드는 CPU가 꽉 찬 PC에서 컴파일러에 밀려 끝나지 않는다(2026-12-31, 25분 동안 CPU 2초).
+        Check(priority == ThreadPriority.Normal, $"a check runs at normal priority: {priority}");
+        stop.Cancel();
         await running;
-        return Thread.CurrentThread.Priority;
+    }
+
+    private static NativeAction FixtureAction(string folder, string id)
+    {
+        string output = Path.Combine(folder, "a.obj");
+        if (!File.Exists(output))
+        {
+            File.WriteAllText(output, "object");
+        }
+
+        return new(id, "Fixture", "Archive", "tool", [], [output], [], [], [], [], []);
     }
 
     // 도는 중에 남긴 파일을 떠 두고, 취소가 쓴 파일 대신 그것을 되돌려 강제로 꺼진 빌드를 흉내 낸다.

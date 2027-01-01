@@ -27,6 +27,13 @@ internal static class Program
                 return Scaffold(args[1..]);
             }
 
+            // 옛 소스로 만든 DLL로는 시험하지 않는다.
+            if (SourceFreshness.StaleMessage(AppContext.BaseDirectory, "Programs/Rocks.ToolTests") is { } stale)
+            {
+                Console.Error.WriteLine(stale);
+                return 2;
+            }
+
             Options options = Options.Parse(args[1..]);
             string root = options.Root;
             if (!Directory.Exists(root))
@@ -95,6 +102,16 @@ internal static class Program
                     }
 
                     return writeTables || !tablesChanged ? 0 : 1;
+                case "unicode-block-table":
+                    // UCD 원본에서 Core의 유니코드 블록 표(UnicodeBlockTableGenerator.OutputPath)를 다시 만든다(기본은 차이만 보고,
+                    // --write면 고친다).
+                    bool blocksChanged = UnicodeBlockTableGenerator.Run(root, options.Write);
+                    if (blocksChanged)
+                    {
+                        Console.WriteLine((options.Write ? "updated " : "stale ") + UnicodeBlockTableGenerator.OutputPath);
+                    }
+
+                    return options.Write || !blocksChanged ? 0 : 1;
                 case "cldr-tables":
                     // CLDR 원본에서 Localization의 언어 태그 표(CldrTables.OutputPath)·언어 규칙·날짜·통화 표(CldrTables.RulesOutputPath·DatesOutputPath·CurrenciesOutputPath)와
                     // TextCatalog의 언어 이름 표(CldrTables.NamesOutputPath)를 다시 만든다(기본은 차이만 보고, --write면 고친다).
@@ -257,6 +274,12 @@ internal static class Program
         if (reviewed.HasValue)
         {
             return reviewed.Value;
+        }
+
+        int? limited = await ProcessTimeLimitTests.TryRunChildAsync(args);
+        if (limited.HasValue)
+        {
+            return limited.Value;
         }
 
         if (args.SequenceEqual(new[] { "--hang" }))

@@ -1,11 +1,12 @@
 #pragma once
 
-#include "../Material/BakeMaterialScan.h"
-#include "../Material/BakeMaterialUse.h"
-#include "../Material/BakeMaterialValues.h"
 #include "../Material/BakeSupplyView.h"
 #include "../Texture/BakeTextureSource.h"
 #include "BakeDiagnosticDetail.h"
+#include "Cache/MaterialBuild.h"
+#include "Cache/MaterialTextureCheck.h"
+#include "Cache/MaterialTranslationRecord.h"
+#include "Cache/MeshBuild.h"
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/NumericLimits.h>
@@ -13,6 +14,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Guid.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/VolumeShape.h>
 #include <Core/Memory/UniquePtr.h>
@@ -24,11 +26,6 @@
 #include <Ignis/BakeSurfaceStats.h>
 #include <Ignis/BakeTargetLevel.h>
 #include <IgnisCore/Scene/BakeScene.h>
-#include <Material/MaterialLightBakeSettings.h>
-#include <MaterialCompiler/MaterialTranslation.h>
-#include <MaterialSchema/MaterialTraitsDesc.h>
-#include <MeshTools/LightmapUvCheck.h>
-#include <MeshTools/StaticMeshBuilder.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderLightDesc.h>
@@ -39,6 +36,7 @@
 // 단계가 메시를 빌드·검사하고, 조립 단계가 원점·정렬·번호를 정해 BakeScene을 채운다.
 namespace rocks {
 
+class BakeExtractCache;
 class EditorPackageSet;
 class NuggetCache;
 class World;
@@ -53,6 +51,8 @@ struct ShaderFormatFacts;
 } // namespace rocks
 
 namespace rocks::bake_extract {
+
+class ExtractGameLane;
 
 // 객체를 아직 EntityRef로 만들지 않은 진단이다(조립 단계가 정렬하고 바꾼다).
 struct PendingDiagnostic {
@@ -69,13 +69,12 @@ struct PendingDiagnostic {
 
 // 컴포넌트가 쓰는 메시 하나다(메시 에셋마다 한 번 빌드·검사한다). 스플라인으로 휜 모양은 곧은
 // 메시에서 만든 원소를 따로 둔다(ExtractBentMeshes.h).
-struct MeshAsset {
+struct MeshAsset : MeshBuild {
     // straightMesh 값이다: 휜 모양이 아니다.
     static constexpr uint32 NotBent = NumericLimits<uint32>::Max();
 
     explicit MeshAsset(Allocator& allocator) noexcept
-        : lods(allocator), slotMaterials(allocator), checks(allocator), checkNeeded(allocator),
-          lodMismatch(allocator) {
+        : MeshBuild(allocator), checkNeeded(allocator) {
     }
 
     MeshAsset(MeshAsset&&) noexcept = default;
@@ -84,42 +83,18 @@ struct MeshAsset {
     AssetId asset;
     // 하늘 전용 컴포넌트만 쓴다(14.12.5절).
     bool skyOnly = false;
-    // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절). 휜 모양은
-    // BentMeshShapeKey 값이다.
-    ContentHash shapeKey{};
     // 휜 모양이면 곧은 메시의 ExtractState::meshes 번호와, 실제 메시 상자로 만든 곡선의 해시다.
     // 둘이 휜 정점을 정한다.
     uint32 straightMesh = NotBent;
     ContentHash curveHash{};
-    // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드 — empty면 0).
-    bool usable = false;
-    // LOD가 하나도 없는 메시다(막 만든 메시). 그릴 것도 구울 것도 없어 진단 없이 뺀다.
-    bool empty = false;
-    uint64 failure = 0;
-    // 쿠킹 LOD 순서의 굽기 LOD 빌드 결과다.
-    Array<StaticMeshBuildResult> lods;
-    // 머티리얼이 읽는 물체 경계다(런타임 컴포넌트의 지역 경계 — 메시는 LOD 0의 경계, 휜 모양은
-    // 곡선의 DeformBounds).
-    MeshBuildBounds materialBounds;
-    // 메시 슬롯 머티리얼이다(빈 값 = 슬롯에 머티리얼 없음).
-    Array<AssetId> slotMaterials;
-    // 제약을 적용한 메시 라이트맵 해상도·좌표 번호와 바뀐 칸 bit(IGN031 detail)다.
-    int32 resolution = 0;
-    uint32 lightmapChannel = 0;
-    uint64 adjusted = 0;
-    // LOD들이 LOD 0의 정적 조명을 나눠 쓰는지다(StaticMeshLodsShareStaticLighting).
-    bool shareLods = true;
-    // LOD마다 라이트맵 UV 검사 결과와 검사가 필요한지(라이트맵을 받을 수 있는 인스턴스가 있음)다.
-    Array<LightmapUvCheck> checks;
+    // LOD마다 라이트맵 UV 검사가 필요한지다(라이트맵을 받을 수 있는 인스턴스가 있음).
     Array<uint8> checkNeeded;
-    // LOD마다 LOD 0과 UV가 맞지 않는지다(공유 LOD — IGN009).
-    Array<uint8> lodMismatch;
     // 이 메시를 쓰는 컴포넌트 가운데 굽기 키가 가장 작은 것이다(메시 단위 진단의 object).
     ObjectHandle firstUser{};
     LightBakeKey firstUserKey;
     bool hasUser = false;
-    // ISM이 아닌 사용자 가운데 키가 가장 작은 것이다(메시 단위 라이트맵 진단 IGN003·IGN009·IGN031의
-    // object — ISM은 할당이 없어 후보가 아니다, IG3e1).
+    // ISM이 아닌 사용자 가운데 키가 가장 작은 것이다(메시 단위 라이트맵 진단 IGN002 detail
+    // 3·IGN003·IGN009·IGN031의 object — ISM은 할당이 없어 후보가 아니다, IG3e1).
     ObjectHandle firstLightmapUser{};
     LightBakeKey firstLightmapUserKey;
     bool hasLightmapUser = false;
@@ -311,22 +286,6 @@ struct SkyRecord {
     render::RenderSkyLightDesc cloudOcclusion;
 };
 
-// 머티리얼 번역 하나다(용도와 variantHash가 같은 조합이 나눈다 — 14.9.1절). IG4a2 해석기가 모듈을
-// 평가한다.
-struct MaterialTranslationRecord {
-    explicit MaterialTranslationRecord(Allocator& allocator) noexcept
-        : translation(allocator), scan(allocator) {
-    }
-
-    bake_material::BakeMaterialUse use = bake_material::BakeMaterialUse::Surface;
-    ContentHash variantHash;
-    material::MaterialTranslation translation;
-    // 번역·상태 검사가 Error 없이 끝났다(거짓이면 평가하지 않는다).
-    bool usable = false;
-    // 훑기 결과다: 공간, 처음 닿은 근사 값(IGN021)·profile 연산·미분 값(정점 평가면 근사).
-    bake_material::BakeMaterialScan scan;
-};
-
 inline constexpr uint32 NoMaterialTranslation = NumericLimits<uint32>::Max();
 // 하늘에 찍는 sky 재질이 아닌 조합의 MaterialRecord::skyMaterial 값이다.
 inline constexpr uint32 NoSkyMaterial = NumericLimits<uint32>::Max();
@@ -337,17 +296,16 @@ constexpr uint64 MaterialTextureFailureDetail(uint64 reason, AssetDiagnosticCode
 }
 
 // 머티리얼 조합 하나다(BakeMaterialCombo — material 순, 14.9.1절).
-struct MaterialRecord {
+struct MaterialRecord : MaterialBuild {
+    explicit MaterialRecord(Allocator& allocator) noexcept : MaterialBuild(allocator) {
+    }
+
+    MaterialRecord(MaterialRecord&&) noexcept = default;
+    MaterialRecord& operator=(MaterialRecord&&) noexcept = default;
+
     AssetId material;
-    // 실제로 번역·평가하는 머티리얼이다. 보통 material이고, 메시에 그릴 수 없는 도메인(decal·UI
-    // 등)이면 엔진 기본 머티리얼이다(렌더러 ChooseSectionMaterial과 같은 대체 — 14.9.9절 "도메인").
-    AssetId evaluated;
-    // evaluated의 유효 속성과 유효 굽기 설정이다(번역 준비 자료는 조합마다 다시 쓰여 사본을 둔다).
-    material::MaterialTraitsDesc traits;
-    MaterialLightBakeSettings lightBake;
-    // Volume 도메인이다: 표면이 없어 번역·평가하지 않는다(transmission 1, emissive 0).
-    bool volume = false;
-    ContentHash variantHash;
+    // BakeExtractCache::materials의 키다(보관이 있을 때만).
+    ContentHash buildKey{};
     BakeMaterialSpace space = BakeMaterialSpace::Material;
     // ExtractState::translations 번호다(NoMaterialTranslation = 열기·조립 실패로 번역 없음).
     uint32 translation = NoMaterialTranslation;
@@ -365,31 +323,29 @@ struct MaterialRecord {
     // 하늘을 찍을 때 점마다 평가하는 기록의 ExtractState::skyMaterials 번호다. 있으면 하늘 광선에
     // 이 조합은 하늘이다(14.14.6절).
     uint32 skyMaterial = NoSkyMaterial;
-
-    // 이 조합의 파라미터·텍스처·컬렉션 값이다(IG4a3b — 번역과 달리 나눠 쓰지 않는다). null이면
-    // 평가할 수 없다(번역을 못 쓰거나 값 만들기 실패 — 진단을 이미 냈다).
-    UniquePtr<bake_material::BakeMaterialValues> values;
     // 레벨 지문에 드는 머티리얼 요약이다(표면 단계가 계획을 만든 뒤 채운다 — 14.9.10절).
     ContentHash digest{};
 };
 
 struct ExtractState {
-    ExtractState(World& extractWorld, const BakeExtractOptions& extractOptions,
+    ExtractState(ExtractGameLane& extractLane, const BakeExtractOptions& extractOptions,
                  Allocator& extractAllocator) noexcept
-        : world(extractWorld), packages(*extractOptions.packages), profile(*extractOptions.profile),
-          scheduler(extractOptions.scheduler), allocator(extractAllocator),
-          meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
-          instances(extractAllocator), lights(extractAllocator), skyOnlyLights(extractAllocator),
-          directionals(extractAllocator), atmospheres(extractAllocator), fogs(extractAllocator),
-          clouds(extractAllocator), skyMeshes(extractAllocator), skySkipped(extractAllocator),
-          importanceVolumes(extractAllocator), densityVolumes(extractAllocator),
-          portals(extractAllocator), skies(extractAllocator), levels(extractAllocator),
-          materials(extractAllocator), skyMaterials(extractAllocator),
-          translations(extractAllocator), materialTextures(extractAllocator),
+        : lane(extractLane), profile(*extractOptions.profile), scheduler(extractOptions.scheduler),
+          allocator(extractAllocator), meshes(extractAllocator), meshIndex(extractAllocator),
+          meshComponents(extractAllocator), instances(extractAllocator), lights(extractAllocator),
+          skyOnlyLights(extractAllocator), directionals(extractAllocator),
+          atmospheres(extractAllocator), fogs(extractAllocator), clouds(extractAllocator),
+          cloudMaterial(extractAllocator), skyMeshes(extractAllocator),
+          skySkipped(extractAllocator), importanceVolumes(extractAllocator),
+          densityVolumes(extractAllocator), portals(extractAllocator), skies(extractAllocator),
+          levels(extractAllocator), materials(extractAllocator), skyMaterials(extractAllocator),
+          translations(extractAllocator), materialTextureChecks(extractAllocator),
+          materialTextures(extractAllocator), materialTextureDigests(extractAllocator),
           diagnostics(extractAllocator), formats(extractOptions.formats),
           instanceOrder(extractAllocator), textureWorkingBytes(extractOptions.textureWorkingBytes),
           surfaceWorkingBytes(extractOptions.surfaceWorkingBytes), nuggets(extractOptions.nuggets),
-          evaluateSurfaces(extractOptions.evaluateSurfaces), cancel(extractOptions.cancel) {
+          evaluateSurfaces(extractOptions.evaluateSurfaces), cancel(extractOptions.cancel),
+          cache(extractOptions.cache), usedAssets(extractAllocator) {
     }
 
     // 고른 하늘이 CapturedScene인지다(SelectSky 뒤).
@@ -397,8 +353,13 @@ struct ExtractState {
         return !skies.IsEmpty() && skies[0].isCaptured && skies[0].usable;
     }
 
-    World& world;
-    EditorPackageSet& packages;
+    // Static sky light가 찍는 하늘인지다. 그 하늘은 시간이 0이라 시간을 읽는 재질도 정확하다.
+    bool CapturesStaticSky() const noexcept {
+        return CapturesSky() && skies[0].sky.mobility == BakeLightMobility::Static;
+    }
+
+    // World와 에디터 패키지는 이것으로만 만진다(14.20.9절 IG-V6a).
+    ExtractGameLane& lane;
     const TargetProfile& profile;
     WorkerScheduler* scheduler = nullptr;
     Allocator& allocator;
@@ -442,9 +403,13 @@ struct ExtractState {
     // 있다(14.14.6절).
     Array<MaterialRecord> skyMaterials;
     Array<UniquePtr<MaterialTranslationRecord>> translations;
-    // 머티리얼이 읽는 텍스처의 검사 결과다(처음 닿은 순 — 텍스처마다 하나). byte는 없다: 표본이
-    // 필요한 표면을 굽을 때 빌드한다(결정 IGD58).
+    // 머티리얼이 읽는 텍스처의 검사다(처음 닿은 순 — 텍스처마다 하나).
+    Array<MaterialTextureCheck> materialTextureChecks;
+    // 그 가운데 검사할 수 있던 것의 결과다. byte는 없다: 표본이 필요한 표면을 굽을 때 빌드한다
+    // (결정 IGD58).
     Array<bake_texture::BakeTextureSource> materialTextures;
+    // 같은 번호의 텍스처 해시다(TextureInputDigest). 쓸 수 없는 텍스처는 빈 해시다.
+    Array<ContentHash> materialTextureDigests;
     Array<PendingDiagnostic> diagnostics;
     // 셰이더 형식 정의 사실 표다(추출 인자).
     Span<const shader::ShaderFormatFacts> formats;
@@ -464,6 +429,12 @@ struct ExtractState {
     CancelToken cancel;
     // 하늘 capture의 BVH 메모리 상한이다(0이면 물리 메모리의 절반 — WorldSettings 값).
     uint32 cpuMemoryBudgetMiB = 0;
+    // 추출 사이에 간직하는 것이다(추출 인자 — null이면 없음). 그것을 쓰면서 기댄 에셋이
+    // usedAssets다.
+    BakeExtractCache* cache = nullptr;
+    Array<AssetId> usedAssets;
+    // 쓰는 에셋을 읽지 못한 까닭에 잠깐의 것이 있다(BakeExtractResult::hasPassingFailure).
+    bool hasPassingFailure = false;
 };
 
 // 섹션의 머티리얼이다: 컴포넌트 override → 메시 슬롯 머티리얼 → 엔진 기본 머티리얼(렌더러와 같은
@@ -536,10 +507,10 @@ Result<void> AssembleScene(ExtractState& state, BakeExtractResult& out) noexcept
 // 만든다(채널이 빈다).
 Result<void> BakeSurfaces(ExtractState& state, BakeScene& scene) noexcept;
 
-// CapturedScene 하늘의 cube를 계산해 scene.sky에 담는다(ExtractSkyCapture.cpp — 14.12.4·14.12.5절).
-// 하늘에 아무것도 없으면 IGN035다. BakeSurfaces 뒤에 부른다. Error 진단이 있거나
-// state.evaluateSurfaces가 거짓이면 cube를 만들지 않는다.
-Result<void> CaptureSky(ExtractState& state, BakeScene& scene) noexcept;
+// CapturedScene 하늘의 cube를 계산해 out.scene.sky에 담는다(ExtractSkyCapture.cpp
+// — 14.12.4·14.12.5절). 하늘에 아무것도 없으면 IGN035다. BakeSurfaces 뒤에 부른다. Error 진단이
+// 있거나 state.evaluateSurfaces가 거짓이면 cube를 만들지 않는다.
+Result<void> CaptureSky(ExtractState& state, BakeExtractResult& out) noexcept;
 
 // 하늘 전용 인스턴스와 그것만 쓰던 메시·조합·표면을 장면에서 뺀다(ExtractSkyRemoval.cpp —
 // 14.12.5절). FingerprintLevels 뒤에 부른다.

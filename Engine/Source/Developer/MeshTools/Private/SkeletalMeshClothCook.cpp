@@ -1,5 +1,6 @@
 #include "SkeletalMeshClothCook.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothUnsupportedSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>

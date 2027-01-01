@@ -1,13 +1,12 @@
+#include "ErrorLogCapture.h"
 #include "ManagerTestSupport.h"
 #include "PrepareTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Base/InitializerList.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/CultureTag.h>
-#include <Platform/Fatal.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
@@ -131,75 +130,6 @@ bool PrepareDrainingSlot(PrepareRig& prepare, uint64 id) noexcept {
     return prepare.rig.manager->Loader().EntryReplaceState(FixedId(id)) ==
            AssetEntryReplaceState::Draining;
 }
-
-// Error 로그 문구를 모은다.
-class PrepareLogCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 8;
-    static constexpr usize TextBytes = 256;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Error && count < MaxRecords) {
-            const usize bytes = event.message.ByteCount() < TextBytes - 1
-                                    ? event.message.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(messages[count], event.message.Data(), bytes);
-            messages[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    char messages[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-// 시험 동안 Manual LogSystem에 capture를 붙여 설치한다(앞 시험이 남긴 알림은 버리는 설치로 비운다).
-struct PrepareLogs {
-    PrepareLogs() noexcept : logs(allocator, MakeConfig()), installed(Started(logs, capture)) {
-    }
-
-    static LogSystem& Started(LogSystem& logs, PrepareLogCapture& capture) noexcept {
-        {
-            SystemAllocator resetAllocator;
-            LogSystem reset(resetAllocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-
-        return logs;
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    bool AnyErrorHas(StringView first, StringView second) noexcept {
-        (void)logs.Pump();
-        for (uint32 index = 0; index < capture.count; ++index) {
-            const StringView message(capture.messages[index]);
-            if (message.Contains(first, StringComparison::CaseSensitive) &&
-                message.Contains(second, StringComparison::CaseSensitive)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    SystemAllocator allocator;
-    PrepareLogCapture capture;
-    LogSystem logs;
-    LogInstallScope installed;
-};
 
 struct PrepareDeferred {
     uint32 runs = 0;
@@ -442,7 +372,7 @@ TEST(AssetManagerPrepare_ResidentAndInFlightSkipPrepare) {
 
 // 준비 실패: 티켓은 준비 진단으로 끝나고 Error 로그를 남긴다(준비 handle은 놓는다).
 TEST(AssetManagerPrepare_FailureReportsDiagnostic) {
-    PrepareLogs logs;
+    ErrorLogCapture logs;
     AssetEnv env;
     REQUIRE(env.Ready());
     PrepareRig prepare(env);
@@ -457,6 +387,27 @@ TEST(AssetManagerPrepare_FailureReportsDiagnostic) {
     CHECK(ready.diagnostic.asset == FixedId(2));
     CHECK(logs.AnyErrorHas("Preparing asset", "CorruptData"));
     CHECK(prepare.preparer.live == 0);
+    CHECK(!prepare.rig.IsLoaded(2));
+    CHECK(ready.diagnostic.reported);
+}
+
+// 준비자가 원인을 이미 남긴 실패는 Error로 되풀이하지 않는다. 받는 쪽의 결과는 같다(22.11절).
+TEST(AssetManagerPrepare_ReportedFailureIsNotRepeated) {
+    ErrorLogCapture logs;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PrepareRig prepare(env);
+    REQUIRE(StartChain(prepare));
+    ReadyRecord ready(env.allocator);
+    LoadTicket ticket = prepare.Watch(2, ready);
+    REQUIRE(ticket.IsValid());
+    prepare.preparer.reportFailures = true;
+    REQUIRE(prepare.preparer.Fail(2, ErrorCode::CorruptData, AssetDiagnosticCode::TypeMismatch));
+    REQUIRE(prepare.SettleUntil(ready));
+    CHECK(ready.error == ErrorCode::CorruptData);
+    CHECK(ready.diagnostic.code == AssetDiagnosticCode::TypeMismatch);
+    CHECK(ready.diagnostic.asset == FixedId(2) && ready.diagnostic.reported);
+    CHECK(!logs.AnyErrorHas("", ""));
     CHECK(!prepare.rig.IsLoaded(2));
 }
 

@@ -221,9 +221,10 @@ Result<uint32> GraphEncodeContext::AddNode(ObjectHandle handle, ObjectHandle out
     return Result<uint32>::Success(local);
 }
 
-// NodeTable을 쓸 때 노드 이름을 이름 버퍼 끝에 붙이고 위치를 기록한다(이름 byte를 청구한다).
+// 이름을 모으는 저장(collectNames_)이면 노드 이름을 이름 버퍼 끝에 붙이고 위치를 기록한다(이름
+// byte를 청구한다).
 Result<void> GraphEncodeContext::AppendName(SaveNode& node) noexcept {
-    if (!writeNodeTable_) {
+    if (!collectNames_) {
         return Result<void>::Success();
     }
 
@@ -277,12 +278,14 @@ Result<bool> ResolveNodeTable(const Array<SaveNode>& nodes, const GraphEncodeCon
 // 선언 subobject 노드를 가린다(Docs/Design/Prefab 10.4절): 생성 출처가 ClassSubobject이고 Outer가
 // 집합 안 노드(소유 객체)인 노드는 소유 노드 타입 표에서 이름(= 소유 필드 도구 이름)이 같은 항목의
 // SubobjectGuid를 subobjectId에 둔다 — 복원이 새로 만들지 않고 소유 노드가 만든 subobject에 묶는다.
-// 소유 객체 없이 저장한 선언 subobject는 객체 노드로 쓴다. NodeTable을 쓰지 않으면(writeNodeTable
-// 거짓) 선언 subobject를 표현할 수 없으므로 소유 객체와 함께 든 선언 subobject는 InvalidArgument다
-// (참조만 저장은 출력이 없어 부르지 않는다).
+// 소유 객체 없이 저장한 선언 subobject는 객체 노드로 쓴다. NodeTable도 declaredSubobjects 배열도
+// 없으면(representable 거짓) 선언 subobject를 표현할 수 없으므로 소유 객체와 함께 든 선언
+// subobject는 InvalidArgument다(참조만 저장은 출력이 없어 부르지 않는다). 소유 노드도 선언
+// subobject면 두 저장이 모두 InvalidArgument다 — 읽기는 소유 노드가 보통 객체인 것만
+// 받는다(ResolveDeclaredSubobjectNode).
 Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncodeContext& context,
                                         ObjectRegistry& registry, const ObjectAccessContext& access,
-                                        bool nodeTable, Budget& budget) noexcept {
+                                        bool representable, Budget& budget) noexcept {
     if (auto spent = budget.Spend(nodes.Size()); !spent) {
         return spent;
     }
@@ -304,7 +307,7 @@ Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncod
             continue;
         }
 
-        if (!nodeTable) {
+        if (!representable) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -329,6 +332,14 @@ Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncod
         }
     }
 
+    // 소유 노드의 종류는 위의 훑기가 끝나야 모두 정해진다(Include는 소유 노드를 뒤에 더할 수 있다).
+    for (const SaveNode& node : nodes) {
+        if (node.subobjectId != Guid{} &&
+            nodes[context.LocalOf(node.outer) - 1].subobjectId != Guid{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -343,7 +354,8 @@ Result<Array<uint8>> WriteGraph(Allocator& allocator, const Array<SaveNode>& nod
     const StringView names = context.Names();
     ArchiveWriter output(allocator, budget.Archive(true));
     auto written = output.WriteRaw(Magic);
-    const uint32 header[] = {FormatVersion, flags, static_cast<uint32>(nodes.Size()),
+    const uint32 header[] = {context.HasPackedArrays() ? PackedFormatVersion : FormatVersion, flags,
+                             static_cast<uint32>(nodes.Size()),
                              static_cast<uint32>(context.Externals().Size())};
     for (uint32 value : header) {
         if (written) {

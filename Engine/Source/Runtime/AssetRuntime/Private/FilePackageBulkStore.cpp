@@ -1,4 +1,5 @@
 #include <AssetRuntime/FilePackageBulkStore.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <Core/Assert.h>
 #include <Core/Hash/Crc32.h>
@@ -18,6 +19,7 @@ Result<void> Fail(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCode 
         failure->asset = asset;
         failure->section = section;
         failure->detail = detail;
+        failure->reported = false;
     }
 
     return Result<void>::Failure(error);

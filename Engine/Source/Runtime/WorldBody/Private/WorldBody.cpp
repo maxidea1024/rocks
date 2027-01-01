@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PerPlatformResolver.h>
 #include <Compression/Compression.h>
@@ -260,6 +261,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
                                                                     : GraphExternalPolicy::Admit;
     graph.weakExternals = options.weakExternals;
     graph.writeNodeTable = true;
+    graph.packStructArrays = options.packStructArrays;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     graph.policy.rejectMissingRequired = true;
     graph.unsaveable = options.unsaveable;
@@ -610,6 +612,7 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                                   WorldBodyTableCheck& out) noexcept {
     out.readOnly = false;
     out.changedDefaults.Clear();
+    out.skippedTypes.Clear();
     out.configuration = options.configuration;
     SetDiagnostic(options.diagnostic, AssetDiagnosticCode::None);
     auto corrupt = [&]() noexcept {
@@ -657,6 +660,10 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
                          "{Label} node type {Type} is not registered; its objects are skipped and "
                          "the body opens without them",
                          options.label, row.type);
+            if (auto noted = out.skippedTypes.TryPushBack(row.type); !noted) {
+                return noted;
+            }
+
             continue;
         }
 
@@ -801,7 +808,8 @@ WorldBodyStage::WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, T
     : allocator_(allocator), bytes_(bytes), label_(label),
       graph_(allocator, registry, types, access,
              WithSkipHooks(options, skipHooks_, skipUnknownTypes, retypedNote_)),
-      types_(allocator), subobjects_(allocator), changedDefaults_(allocator) {
+      types_(allocator), subobjects_(allocator), changedDefaults_(allocator),
+      skippedTypes_(allocator) {
     skipHooks_.user = options.hooks;
 }
 
@@ -880,6 +888,7 @@ struct WorldBodyAccess {
         }
 
         made.changedDefaults_ = Move(judged.changedDefaults);
+        made.skippedTypes_ = Move(judged.skippedTypes);
         made.readOnly_ = judged.readOnly;
         made.diagnostic_ = options.diagnostic;
         made.afterApply_ = options.afterApply;
@@ -962,12 +971,14 @@ struct WorldBodyAccess {
             // 타입이 빈 채 남는 것은 삭제된 선언 subobject 노드뿐이다(소유 노드 schema로 풀지
             // 않는다).
             removed += value.removed && value.declaredSubobject ? 1 : 0;
+            // 표는 저장할 때 만들었으므로 저장한 타입(recordType)으로 찾는다. 그 뒤 소유 클래스의
+            // SubobjectClass 교체가 바뀐 선언 subobject는 지금 타입의 행이 없다.
             // 표는 TypeId 정렬이라 이진 탐색한다(노드는 1M까지).
             usize low = 0;
             usize high = stage.types_.Size();
             while (low < high) {
                 const usize middle = low + (high - low) / 2;
-                if (BodyGuidLess(stage.types_[middle].type, value.type)) {
+                if (BodyGuidLess(stage.types_[middle].type, value.recordType)) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -978,10 +989,10 @@ struct WorldBodyAccess {
             // 건너뛴 노드(LP9)는 Record를 읽지 않아 버전이 없다 — 행 쓰임만 센다(Outer를 따라
             // 건너뛴 선언 subobject 노드는 타입도 없다).
             if (value.skipped) {
-                if (row < stage.types_.Size() && stage.types_[row].type == value.type) {
+                if (row < stage.types_.Size() && stage.types_[row].type == value.recordType) {
                     typeUsed[row] = true;
                 }
-            } else if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
+            } else if (row == stage.types_.Size() || stage.types_[row].type != value.recordType ||
                        stage.types_[row].schemaVersion != value.version) {
                 return corrupt();
             } else {

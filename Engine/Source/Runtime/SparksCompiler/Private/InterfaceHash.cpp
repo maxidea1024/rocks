@@ -70,6 +70,27 @@ void TypeChecker::AppendInterfaceText(StringBuilderBase& out, uint32 module) noe
         for (const uint32 attribute : tree.Children(list)) {
             out.Append(" ");
             text(attribute);
+            // 인자로 쓴 상수의 값이다(ScriptRuntime 56장 7b-D9). 다른 모듈의 상수는 값만 바뀌어도
+            // 이 선언의 뜻이 바뀌지만 원문은 그대로다.
+            const uint32 arguments = tree.Child(attribute, 0);
+            if (arguments == NoNode || tree.Node(arguments).kind != SyntaxKind::List) {
+                continue;
+            }
+
+            for (const uint32 argument : tree.Children(arguments)) {
+                const uint32 value = tree.Child(argument, 1);
+                if (value == NoNode || (tree.Node(value).kind != SyntaxKind::Identifier &&
+                                        tree.Node(value).kind != SyntaxKind::Member)) {
+                    continue;
+                }
+
+                const ConstantValue number = AttributeNumber(module, value, false, false);
+                if (number.kind == ConstantValue::Kind::Integer) {
+                    out.AppendFormat("={}{}", number.negative ? "-" : "", number.magnitude);
+                } else if (number.kind == ConstantValue::Kind::Float) {
+                    out.AppendFormat("=f{:x}", platform::BitCast<uint64>(number.real));
+                }
+            }
         }
     };
     auto signature = [&](uint32 symbol) noexcept {

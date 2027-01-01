@@ -13,6 +13,18 @@ namespace rocks::editor::detail {
 
 namespace {
 
+// SceneComponent::relativeTransform의 필드다. 부착이 함께 쓴다.
+Guid RelativeTransformField() noexcept {
+    constexpr StringView Name("relativeTransform");
+    for (const FieldSchema& field : GeneratedType<SceneComponent>::Schema().fields) {
+        if (StringView(field.toolName.Data(), field.toolName.Size()) == Name) {
+            return field.id;
+        }
+    }
+
+    return {};
+}
+
 StringView SocketOf(const AttachState& state) noexcept {
     return StringView(state.socket.Data(), state.socket.Size());
 }
@@ -347,6 +359,23 @@ void AttachRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noex
             visitor.Visit(entry->after.parent);
         }
     }
+}
+
+Result<void> AttachRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    const Guid transform = RelativeTransformField();
+    for (const UniquePtr<AttachEntry>& entry : entries_) {
+        visitor.Visit(StepClaim{entry->child, AttachmentClaimField, StepClaimKind::Write});
+        visitor.Visit(StepClaim{entry->child, transform, StepClaimKind::Write});
+        if (!entry->before.parent.IsNull()) {
+            visitor.Visit(StepClaim{entry->before.parent, {}, StepClaimKind::Use});
+        }
+
+        if (!entry->after.parent.IsNull()) {
+            visitor.Visit(StepClaim{entry->after.parent, {}, StepClaimKind::Use});
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor::detail

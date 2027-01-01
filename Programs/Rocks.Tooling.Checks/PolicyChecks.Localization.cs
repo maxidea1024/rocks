@@ -141,7 +141,7 @@ public static partial class PolicyChecks
         {
             string relative = Relative(root, path);
             List<int> unparsed = [];
-            foreach (LocalizationSite site in LocalizationDeclarations(File.ReadAllText(path, StrictUtf8), uiSites: true, unparsed))
+            foreach (LocalizationSite site in LocalizationDeclarations(PolicySources.ReadText(path), uiSites: true, unparsed))
             {
                 if (!allowList.Ui.TryGetValue((site.Symbol, site.Name), out LocalizationAllowEntry? entry))
                 {
@@ -167,7 +167,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             bool uiHeader = uiHeaders.Contains(path);
             List<int> unparsed = [];
-            foreach (LocalizationSite site in LocalizationDeclarations(File.ReadAllText(path, StrictUtf8), uiSites: false, unparsed))
+            foreach (LocalizationSite site in LocalizationDeclarations(PolicySources.ReadText(path), uiSites: false, unparsed))
             {
                 // LP1이 보는 헤더의 public 필드는 LP1 항목이 덮는다(LP2로 다시 보지 않는다).
                 if (uiHeader && site.Public)
@@ -234,7 +234,7 @@ public static partial class PolicyChecks
             }
 
             HashSet<string> publicNames = new(StringComparer.Ordinal);
-            foreach (Match list in LocalizationBuildPublicDependencies.Matches(File.ReadAllText(build, StrictUtf8)))
+            foreach (Match list in LocalizationBuildPublicDependencies.Matches(PolicySources.ReadText(build)))
             {
                 foreach (Match quoted in LocalizationQuotedName.Matches(list.Groups[1].Value))
                 {
@@ -262,7 +262,7 @@ public static partial class PolicyChecks
         return modules;
     }
 
-    // LP2 대상 헤더다: Engine 런타임과 템플릿 소스의 헤더에서 시험 소스·시험 fixture 모듈을 뺀 것.
+    // LP2 대상 헤더다: Engine 런타임과 템플릿 소스의 헤더에서 시험 소스·시험 전용 모듈을 뺀 것.
     private static IEnumerable<string> LocalizationPropertyHeaders(string root)
     {
         List<string> folders = [LocalizationPropertyRuntimeRoot];
@@ -273,22 +273,20 @@ public static partial class PolicyChecks
                 .Select(directory => LocalizationTemplatesRoot + "/" + Path.GetFileName(directory) + "/Source"));
         }
 
+        TestOnlyModules testOnly = new(root);
         return Files(root, folders).Where(path =>
         {
             string relative = Relative(root, path);
             return relative.EndsWith(".h", StringComparison.Ordinal) && !relative.EndsWith(".generated.h", StringComparison.Ordinal) &&
-                   !IsTestSource(relative) && !IsLocalizationTestFixture(relative);
+                   !IsTestSource(relative) && !testOnly.Contains(relative);
         });
     }
 
-    private static bool IsLocalizationTestFixture(string relative) =>
-        relative.Split('/').Any(part => part.EndsWith("TestFixtures", StringComparison.Ordinal));
-
-    // LP3 제외: 시험 소스(템플릿 모듈의 Tests/ 포함), 시험 fixture 모듈, 벤치·시험 프로그램(Programs/*Bench·*Tests).
-    private static bool IsLocalizationFromValueExempt(string relative)
+    // LP3 제외: 시험 소스(템플릿 모듈의 Tests/ 포함), 시험 전용 모듈, 벤치·시험 프로그램(Programs/*Bench·*Tests).
+    private static bool IsLocalizationFromValueExempt(string relative, TestOnlyModules testOnly)
     {
         string[] parts = relative.Split('/');
-        return IsTestSource(relative) || IsLocalizationTestFixture(relative) ||
+        return IsTestSource(relative) || testOnly.Contains(relative) ||
                (parts.Length > 1 && parts[0] == "Programs" &&
                 (parts[1].EndsWith("Bench", StringComparison.Ordinal) || parts[1].EndsWith("Tests", StringComparison.Ordinal))) ||
                (parts.Length > 4 && parts[0] == LocalizationTemplatesRoot && parts[2] == "Source" && parts.Contains("Tests"));
@@ -298,15 +296,16 @@ public static partial class PolicyChecks
     private static List<CheckFailure> LocalizationFixedFromValues(string root)
     {
         List<CheckFailure> failures = [];
+        TestOnlyModules testOnly = new(root);
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            if (IsLocalizationFromValueExempt(relative))
+            if (IsLocalizationFromValueExempt(relative, testOnly))
             {
                 continue;
             }
 
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             if (!text.Contains("FromValue", StringComparison.Ordinal))
             {
                 continue;

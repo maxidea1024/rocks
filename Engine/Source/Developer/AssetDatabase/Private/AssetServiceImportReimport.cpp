@@ -2,9 +2,11 @@
 #include "AssetImportFailure.h"
 #include "AssetImportRoles.h"
 #include "AssetImportRun.h"
+#include "EditorPackageReferences.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // 재임포트의 판정이다(Docs/Design/AssetSystem 7.1절 18 A2f2a): 기록 임포터·원본·기존 출력.
 namespace rocks {
@@ -135,14 +137,60 @@ Result<void> AssetService::MakeFirstRecord(ImportRun& run, TypeId type,
                 : FailImport<void>(failure, AssetDiagnosticCode::None, step.Error(), run.mainId);
 }
 
+Result<void> AssetService::CheckRecordedReferences(ImportRun& run,
+                                                   AssetDiagnostic* failure) noexcept {
+    const Span<const ImportOutput> outputs = run.recorded.outputs.View();
+    for (const ImportOutput& target : outputs) {
+        if (set_.Find(target.asset) != nullptr) {
+            continue;
+        }
+
+        if (auto found = index_.FindById(target.asset);
+            found || found.Error() != ErrorCode::NotFound) {
+            continue;
+        }
+
+        if (auto added = run.lostOutputs.TryPushBack(target.asset); !added) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, added.Error(), run.mainId);
+        }
+    }
+
+    for (const ImportOutput& holder : outputs) {
+        if (auto allowed = run.AllowLostReferences(holder.asset); !allowed) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, allowed.Error(),
+                                    run.mainId);
+        }
+    }
+
+    // 그 밖의 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
+    AssetDiagnostic diagnostic;
+    auto checked = editor_package_detail::CheckReferences(*allocator_, set_.Registry(),
+                                                          set_.Access(), *set_.Find(run.mainId),
+                                                          run.lostReferences.View(), diagnostic);
+    if (!checked && failure != nullptr) {
+        *failure = diagnostic;
+    }
+
+    return checked;
+}
+
 Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> before, bool open,
                                            Array<EditorWarning>* warnings,
                                            AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
     const AssetImportGroupMember& member = *run.member;
     const Span<const AssetImportSourceInput> overrides = member.sources;
+    AssetImporter* named = nullptr;
     if (!member.importer.IsEmpty()) {
-        return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        if (!open) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        }
+
+        named = importers_ != nullptr ? importers_->FindByName(member.importer) : nullptr;
+        if (named == nullptr) {
+            return FailImport<void>(failure, AssetDiagnosticCode::UnsupportedSourceFormat,
+                                    ErrorCode::NotFound);
+        }
     }
 
     auto parsed = layout_->ParsePath(member.path);
@@ -209,27 +257,21 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
     }
 
     const EditorPackageInfo* mainInfo = set_.Find(mainId);
-    // 미해결 import가 있으면 저장할 수 없다(asset-set과 같다 — 복제·ID 수정과 같은 규칙).
-    if (const PackageUnresolvedImport* lost = set_.FirstUnresolved(*mainInfo); lost != nullptr) {
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->code = AssetDiagnosticCode::MissingDependency;
-            failure->error = ErrorCode::InvalidArgument;
-            failure->asset = mainId;
-            failure->related = lost->target;
-        }
-
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     // 기록 없는 에셋의 첫 임포트다(7.1절 32). 닫힌 채면 색인이 임포터를 골랐다.
     const bool unrecorded = mainInfo->importRecord.IsEmpty();
     if (open && unrecorded) {
-        importer = !overrides.IsEmpty() && importers_ != nullptr ? importers_->FindFiller(main.type)
-                                                                 : nullptr;
+        if (!overrides.IsEmpty() && importers_ != nullptr) {
+            importer = named != nullptr ? named : importers_->FindFiller(main.type);
+        }
+
         if (importer == nullptr) {
             return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                     mainId);
+        }
+
+        if (importer->Info().outputType != main.type) {
+            return FailImport<void>(failure, AssetDiagnosticCode::TypeMismatch,
+                                    ErrorCode::InvalidArgument, mainId);
         }
     }
 
@@ -277,6 +319,12 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
             !chosen) {
             return chosen;
         }
+
+        // 다른 임포터가 넣은 에셋의 원본과 옵션은 이 임포터의 것이 아니다.
+        if (named != nullptr && named != importer) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, ErrorCode::Unsupported,
+                                    mainId);
+        }
     } else {
         bool same = recorded.importerId == main.importRecord.importerId &&
                     recorded.importerVersion == main.importRecord.importerVersion &&
@@ -289,6 +337,10 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
             return FailImport<void>(failure, AssetDiagnosticCode::ExternalModification,
                                     ErrorCode::StaleHandle, mainId);
         }
+    }
+
+    if (auto resolved = CheckRecordedReferences(run, failure); !resolved) {
+        return resolved;
     }
 
     // 원본(7.1절 18·19 A2f3b): 기록 역할은 임포터 역할 규칙에 맞아야 한다(임포터 버전이 역할을
@@ -536,6 +588,10 @@ Result<void> AssetService::PrepareReimport(ImportRun& run, Span<const AssetId> b
             adopted.id = candidate.id;
             adopted.type = candidate.type;
             adopted.asset = set_.Registry().FindChild(set_.Access(), opened.Value(), "").Value();
+            step = run.AllowLostReferences(candidate.id);
+        }
+
+        if (step) {
             step = run.existing.TryPushBack(rocks::Move(adopted));
         }
 

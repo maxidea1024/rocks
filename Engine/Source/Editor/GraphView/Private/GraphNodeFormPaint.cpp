@@ -5,6 +5,7 @@
 #include <GraphView/GraphNodeElement.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/WholePixels.h>
 
 // 테두리 노드와 연결 노드의 그림이다(Docs/Design/NodeGraph 11.4.23절 GD-V168·GD-V169). 제목·띠·오류
 // 글자는 자식 레이블이다.
@@ -137,8 +138,8 @@ Result<void> GraphNodeElement::PaintBorderNode(ui::PaintList& list, int32 layer,
     // 상자의 제목 띠처럼 본문의 위 가장자리에 종류의 색을 둔다. 외곽선보다 나중에 그려야 축소한
     // 화면에서 가려지지 않는다.
     if (style_.titleStripeHeight > 0.0f) {
-        const float height = math::Min(GraphNodeWholePixels(geometry, style_.titleStripeHeight),
-                                       layout_.title.Size().y);
+        const float height =
+            math::Min(ui::WholePixels(geometry, style_.titleStripeHeight), layout_.title.Size().y);
         const Box2<float> band({0.0f, 0.0f}, {layout_.inside.Size().x, height});
         if (auto painted = list.TryAddBrushRegion(
                 inside, body,

@@ -318,6 +318,17 @@ struct ThumbnailRig {
                set.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
     }
 
+    // Cart가 target을 가리키게 고치고 저장하지 않는다.
+    bool Relink(uint64 target) noexcept {
+        EditorPackageSet& set = scene.session.Packages();
+        const ObjectHandle cart = RepresentativeOf(set, CartId);
+        auto* link = Pointer<EditableLinkAsset>(set.Registry(), cart);
+        return link != nullptr &&
+               set.Registry().SetReference(set.Access(), cart, link->target,
+                                           RepresentativeOf(set, target)) &&
+               set.MarkDirty(FixedId(CartId));
+    }
+
     // id의 새 편집본이 화면에 나왔다.
     void Edit(uint64 id) noexcept {
         edited = FixedId(id);

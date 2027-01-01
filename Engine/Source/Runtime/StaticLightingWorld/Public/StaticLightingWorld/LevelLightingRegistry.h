@@ -23,6 +23,9 @@
 #include <StaticLightingWorld/Found/VolumeLightmapFound.h>
 #include <StaticLightingWorld/LevelLightingChange.h>
 #include <StaticLightingWorld/LevelLightingRegistryStats.h>
+#include <StaticLightingWorld/Preview/LightmapPreview.h>
+#include <StaticLightingWorld/Preview/PublishedLevelLighting.h>
+#include <StaticLightingWorld/Preview/PublishedLightingState.h>
 #include <World/World.h>
 
 // World별 정적 조명 자료 등록부다(Docs/Design/Ignis 11.2·14.6.8절 — UE ULevel::MapBuildData와
@@ -62,6 +65,9 @@
 // 에디터에서는 구운 결과가 지금 편집 상태와 맞는지도 본다(FindValid… — 14.9.10절). 편집기가 보이는
 // World마다 프레임에 한 번 UpdateValidity를 불러 답이 달라진 Level을 알린다. 다시 구운 파일보다 옛
 // 자료가 올라 있는 동안은 그 자료를 지난 자료로 보고 FindValid…가 모두 빈 결과를 준다.
+//
+// 굽는 동안에는 아직 게시하지 않은 라이트맵을 미리보기로 쥔다(BeginPreview — 14.20.6절). 등록부는
+// 자료만 갖고, 언제 켤지는 렌더 장면이 정한다.
 //
 // 스레드: AssetManager 소유 스레드(Game)이자 World의 게임 스레드 전용이다.
 namespace rocks {
@@ -255,6 +261,71 @@ public:
     // 몫이면 비어 있다. 편집기가 자료 옆의 파일(texel 상태 — Docs/Design/Ignis 14.19.6절)을 견주는
     // 데 쓴다.
     Guid RegisteredPublishId(ObjectHandle level) const noexcept;
+
+    // key의 살아 있는 광원 컴포넌트다(없으면 null). 오류: 광원 키 테이블을 만들 수 없으면
+    // OutOfMemory다.
+    Result<ObjectHandle> FindLightComponent(const LightBakeKey& key) noexcept;
+
+    // 굽는 중의 미리보기를 새로 시작한다(Docs/Design/Ignis 14.20.6절). 이 World의 렌더 장면이
+    // 준비되는 대로 켠다. 앞의 미리보기가 있으면 놓는다. FindValid…의 답은 바뀌지 않는다. 오류:
+    // LightmapPreview::Create의 오류, 등록부가 닫혔으면 ShuttingDown(앞의 것이 그대로다).
+    // desc.cancel이 취소되면 다음 UpdateValidity가 놓는다.
+    Result<LightmapPreview*> BeginPreview(LightmapPreviewDesc desc) noexcept;
+
+    // 만들어 둔 미리보기를 시작한다. 굽는 동안 장면을 고쳐 다시 굽는 때에 쓴다(Docs/Design/Ignis
+    // 14.20.9절). 화면이 앞의 것을 쓰고 있으면 그것을 두고 새것을 준비하며, 새것이 켤 수 있게 되면
+    // 렌더 장면이 한 packet에서 바꾼다. 앞에 준비하던 것은 놓는다. 화면이 쓰고 있지 않거나, 게시한
+    // 판을 기다리는 중이거나, 둘의 그림이 preview의 maximumBytes를 넘으면 앞의 것을 바로 놓는다.
+    // 오류: preview가 비었으면 InvalidArgument, 등록부가 닫혔으면 ShuttingDown(앞의 것이 그대로다).
+    //
+    // 사용 예(굽기 세션):
+    //   auto created = LightmapPreview::Create(allocator, Move(desc));   // 어느 스레드에서나
+    //   auto begun = registry->BeginNextPreview(Move(created.Value()));
+    //   ... registry->FindPreview(serial)->Write(...), CompleteInitial(...) ...
+    //   registry->FinishPreview(published.View());   // 취소나 실패면 EndPreview()
+    Result<LightmapPreview*> BeginNextPreview(UniquePtr<LightmapPreview> preview) noexcept;
+
+    // 화면에 있거나 처음으로 켤 미리보기다(없으면 null).
+    LightmapPreview* Preview() noexcept {
+        return preview_.Get();
+    }
+
+    // Preview()가 화면에 있는 동안 준비하는 다음 것이다(없으면 null).
+    LightmapPreview* NextPreview() noexcept {
+        return nextPreview_.Get();
+    }
+
+    // 둘 가운데 LightmapPreview::Serial이 serial인 것이다(없으면 null).
+    LightmapPreview* FindPreview(uint64 serial) noexcept;
+
+    // 화면의 것을 놓고 준비하던 것을 그 자리에 둔다. 준비하던 것이 있을 때 렌더 장면이 부른다.
+    void SwitchPreview() noexcept;
+
+    // 굽기가 published를 게시하고 끝났다. 화면이 미리보기를 쓰고 있으면 그 판들의 텍스처와 볼륨이
+    // 모두 준비되거나 오지 않는 것으로 정해질 때까지 두고, 그 뒤 렌더 장면이 EndPreview를 부른다.
+    // 쓰고 있지 않으면 바로 놓는다. 그래서 굽지 않은 모습이 중간에 보이지 않는다. 아직 켜지지 않은
+    // 다음 것은 놓는다. 미리보기가 없으면 할 일이 없다.
+    void FinishPreview(Span<const PublishedLevelLighting> published) noexcept;
+
+    // 미리보기를 둘 다 바로 놓는다. 화면은 다음 프레임에 게시된 조명으로 돌아간다.
+    void EndPreview() noexcept;
+
+    // FinishPreview를 받고 게시한 판을 기다리는 중인지다.
+    bool IsPreviewFinishing() const noexcept {
+        return isPreviewFinishing_;
+    }
+
+    // FinishPreview가 받은 판마다 visitor(PublishedLightingState state, uint64 serial)을 부른다.
+    // serial은 Registered일 때만 있다(ForEachRegistered의 번호). 기다리는 수는 UpdateValidity가
+    // 세고, MaxOutdatedUpdates를 넘으면 Missing이다(읽는 동안은 세지 않는다).
+    template <class Visitor>
+    void ForEachPreviewPublish(Visitor&& visitor) const noexcept {
+        for (const PreviewPublish& publish : previewPublishes_) {
+            uint64 serial = 0;
+            const PublishedLightingState state = FindPublishState(publish, serial);
+            visitor(state, serial);
+        }
+    }
 #endif
 
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — 등록부가 사라진 뒤 온 callback이 확인한다).
@@ -370,6 +441,8 @@ private:
         uint32 outdatedUpdates = 0;
         // 기다리는 새 판의 LevelLightingData::publishId다.
         Guid awaitedPublishId;
+        // 지금까지 읽지 못한 수다.
+        uint32 readFailures = 0;
 #endif
     };
 
@@ -385,6 +458,19 @@ private:
         LevelLightingChangeListener listener = nullptr;
         void* owner = nullptr;
     };
+
+#if ROCKS_WITH_EDITOR_DATA
+    // FinishPreview가 받은 판 하나다.
+    struct PreviewPublish {
+        PublishedLevelLighting published;
+        // 그 판이 한 번이라도 올라왔다. 다른 판으로 바뀌면 더 기다리지 않는다.
+        bool hasArrived = false;
+        // 읽지도 않으면서 기다린 UpdateValidity 수다.
+        uint32 updates = 0;
+        // FinishPreview를 받은 때의 LevelData::readFailures다. 앞 판의 실패는 이 판의 것이 아니다.
+        uint32 readFailures = 0;
+    };
+#endif
 
     static void OnLevel(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept;
     // 편입된 Level을 맡는다(Adopted·훑기).
@@ -480,6 +566,12 @@ private:
     void UpdateLightAnswers(LightingValidityProvider& provider) noexcept;
     // 표시한 자료의 Level과 편입된 인스턴스 Level에 알린다.
     void NotifyValidity() noexcept;
+    PublishedLightingState FindPublishState(const PreviewPublish& publish,
+                                            uint64& serial) const noexcept;
+    // 취소된 굽기의 미리보기를 놓는다.
+    void DropCancelledPreviews() noexcept;
+    // 게시한 판을 기다린 수를 센다.
+    void UpdatePreviewPublishes() noexcept;
 #endif
     // data에서 (key, lod) 항목을 찾아 found를 채운다. 올리지 않은 자료나 null이면 거짓이다.
     static bool FindInstanceIn(const LevelData* data, const LightBakeKey& key, uint32 lod,
@@ -526,6 +618,11 @@ private:
     uint64 validityRevision_ = 0;
     // 그 뒤로 Level이나 올린 자료가 들고 났다.
     bool levelsChanged_ = false;
+    UniquePtr<LightmapPreview> preview_;
+    // preview_가 있을 때만 있다.
+    UniquePtr<LightmapPreview> nextPreview_;
+    Array<PreviewPublish> previewPublishes_;
+    bool isPreviewFinishing_ = false;
 #endif
     bool listening_ = false;
     bool notifying_ = false;

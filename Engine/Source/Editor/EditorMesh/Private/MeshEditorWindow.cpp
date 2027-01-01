@@ -7,6 +7,7 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ToolBarMenuCheck.h>
 #include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -42,6 +43,7 @@
 #include "FindReplace/NameFindTab.h"
 #include "Morphs/MeshMorphTools.h"
 #include "Morphs/MorphTargetSelfCheck.h"
+#include "RelatedAssets/MeshRelatedAssets.h"
 #include "Skeleton/MeshSkeletonTools.h"
 #include "Skeleton/PreviewSkeletonReader.h"
 #include "Skeleton/SkeletalMeshViewCommands.h"
@@ -78,6 +80,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Clipboard.h>
+#include <SkeletonView/RelatedAssetBar.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -425,6 +428,15 @@ Result<void> MeshEditorWindow::Build(const MeshEditorWindowArgs& args) noexcept 
 
     if (built && args.kind == MeshEditorKind::Skeletal) {
         built = StartSkeletalView(args);
+    }
+
+    if (built && args.kind == MeshEditorKind::Skeletal) {
+        auto related = MakeMeshRelatedAssets(allocator_, editor, args.relatedAssets);
+        if (related) {
+            relatedAssets_ = Move(related.Value());
+        } else {
+            built = Result<void>::Failure(related.Error());
+        }
     }
 
     if (built && args.kind == MeshEditorKind::Static) {
@@ -1226,6 +1238,11 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         return false;
     }
 
+    if (context.waitsOnly) {
+        return MeshEditorSelfExpect(preview_ && preview_->SelfCheck(context),
+                                    "the preview shows its mesh", passed);
+    }
+
     const MeshEditorTabs tabs = MeshEditorTabsOf(kind_);
     const ui::DockManager& area = *docks_;
     MeshEditorSelfExpect(area.IsOpen(tabs.viewport) && area.IsOpen(tabs.details),
@@ -1285,6 +1302,9 @@ bool MeshEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         MeshEditorSelfExpect(document_ != nullptr &&
                                  CheckSkeletonBlendProfiles(*this, document_->History(), context),
                              "the skeleton tree shows a blend profile", passed);
+        MeshEditorSelfExpect(document_ != nullptr &&
+                                 CheckMeshRelatedAssets(*this, document_->History(), context),
+                             "the tool bar shows the related assets", passed);
     }
 
     // 아래 검사는 기하가 없는 원본 LOD와 본이 없는 천을 메시에 일부러 넣는다. 쿠킹이 이를 거부하는
@@ -1365,18 +1385,15 @@ bool MeshEditorWindow::SelfCheckPreview(const PanelSelfCheckContext& context) no
         return passed;
     }
 
-    ui::ToolBarComboButton* combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
-    MeshEditorSelfExpect(combo != nullptr && combo->Open().IsOk() && context.drawFrames.Execute() &&
-                             combo->IsOpen(),
-                         "the preview LOD menu opens", passed);
-    MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
-                                                     ? SkeletalPreviewLodMenuCaptureName
-                                                     : StaticPreviewLodMenuCaptureName),
-                         "the preview LOD menu capture is written", passed);
-    // 그리는 동안 툴바가 다시 지어질 수 있어 콤보를 다시 찾는다.
-    combo = FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
-    if (combo != nullptr) {
-        combo->Close();
+    {
+        ToolBarMenuCheck menu(context, ToolBarMenuCheck::FindCombo::CreateLambda([this]() noexcept {
+                                  return FindSelfCheckToolCombo(viewport_.Get(), "LOD Auto");
+                              }));
+        MeshEditorSelfExpect(menu.Open(), "the preview LOD menu opens", passed);
+        MeshEditorSelfExpect(context.capture.Execute(kind_ == MeshEditorKind::Skeletal
+                                                         ? SkeletalPreviewLodMenuCaptureName
+                                                         : StaticPreviewLodMenuCaptureName),
+                             "the preview LOD menu capture is written", passed);
     }
 
     previewState_.SetLod(0);
@@ -1638,6 +1655,10 @@ void MeshEditorWindow::Release() noexcept {
     }
 
     released_ = true;
+    if (const SharedPtr<RelatedAssetBar> related = Move(relatedAssets_)) {
+        related->Release();
+    }
+
     // 도구는 천 상태와 viewport를 빌린다.
     const UniquePtr<ClothPaintViewportTool> paintTool = Move(paintTool_);
     if (paintTool) {

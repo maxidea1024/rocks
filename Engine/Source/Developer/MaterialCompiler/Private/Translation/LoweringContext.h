@@ -10,6 +10,7 @@
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
+#include <MaterialCompiler/MaterialFontFacts.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialIrBuilder.h>
 #include <MaterialCompiler/MaterialStaticLayerWeight.h>
@@ -27,6 +28,7 @@
 #include <NodeGraph/NodeTypeDescriptor.h>
 
 #include "AggregateLayout.h"
+#include "DeferredModelCondition.h"
 #include "FunctionOverrideHit.h"
 #include "SurfaceBasisVector.h"
 #include "SurfaceRecord.h"
@@ -197,14 +199,14 @@ public:
     StringView ValueTypeName(IrValueId value) const noexcept;
     StringView SlotTypeName(const AggregateSlot& slot) const noexcept;
 
-    // value가 결과에 닿을 때만 이 노드 위치에 낼 오류다(지연 진단 — UE처럼 쓰이는 출력의 검사만
-    // 남긴다, 6.10절 MS2c4). message는 문자열 상수여야 한다(번역 끝까지 산다).
     // texcoord를 조작할 수 있는 노드다(UE SetPotentiallyManipulateTexCoords — 광원 함수 atlas 호환
     // 판정, Renderer 32.14.7절 RS9e4).
     void NoteTexCoordManipulation() noexcept;
 
-    Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code,
-                            StringView message) noexcept;
+    // value가 결과에 닿고 models가 맞을 때만 이 노드 위치에 낼 오류다(지연 진단 — UE처럼 쓰이는
+    // 출력의 검사만 남긴다, 6.10절 MS2c4). message는 문자열 상수여야 한다(번역 끝까지 산다).
+    Result<void> DeferError(IrValueId value, MaterialDiagnosticCode code, StringView message,
+                            DeferredModelCondition models = {}) noexcept;
 
     // UserSceneTexture 이름을 번호로 바꾼다. 상한을 넘으면 UE 문구로 진단하고 false다(6.10절
     // MS2c4).
@@ -219,6 +221,9 @@ public:
     // 번역 입력의 런타임 가상 텍스처 사실이다(Docs/Design/VirtualTexture 7.6절). 없으면
     // nullptr이다.
     const MaterialVirtualTextureFacts* FindVirtualTexture(Guid asset) const noexcept;
+
+    // 번역 입력의 글꼴 사실이다(6.15절 2항). 없으면 nullptr이다.
+    const MaterialFontFacts* FindFont(Guid asset) const noexcept;
 
     // 번역 입력의 원본 공급이다(없으면 nullptr).
     const MaterialSourceProvider* Sources() const noexcept;

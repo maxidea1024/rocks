@@ -8,6 +8,7 @@
 #include <AssetDatabase/AssetSourceRoots.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/TemporaryFiles.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Time/DateTime.h>

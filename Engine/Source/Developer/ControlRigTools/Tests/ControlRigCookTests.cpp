@@ -2,6 +2,7 @@
 #include "ControlRigScaleNode.h"
 
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 // rig 에셋의 컴파일, 저장, 쿠킹, 설정 키의 시험이다(Docs/Design/ControlRig 8.9절).
 namespace control_rig_cook_tests {

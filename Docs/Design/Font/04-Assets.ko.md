@@ -59,7 +59,6 @@ TextLayout은 Object를 모르므로 `FontHinting`·`FontLayoutMethod`·`FontRas
 | `defaultTypeface` | `Name` | typeface를 안 주는 Canvas 호출의 typeface | `LegacyFontName` |
 | `prebaked` | `PrebakedFontData`(Prebaked) | 4.3.2절 | `Characters`·`Textures`·`CharRemap` 외 |
 | `scalingFactor` | float = 1.0 | 미리 구운 글꼴 배율 | `ScalingFactor` |
-| `importOptions` | `PrebakedFontImportOptions`(EditorOnly) | 미리 구운 글꼴 재임포트 설정(5.2절) | `ImportOptions` |
 
 #### 4.3.1 저장 조합 기술(`Font` 모듈 `ROCKS_STRUCT`)
 
@@ -80,25 +79,27 @@ FontCodePointRange  { uint32 first; uint32 last; }     // 닫힌 구간, first �
 - face 참조는 Hard 참조다(UE `FontFaceAsset`이 `TObjectPtr`). Font를 로드하면 face 객체도 로드된다. 원본 byte를 언제 올리는지는 face의 `loadingPolicy`가 정한다.
 - UE `FFontData`의 파일 이름 경로(`FontFilename` — face 에셋 없이 디스크 파일을 가리킴)는 두지 않는다(FD6, 예외는 7.5절 내장 글꼴).
 - UE `FCompositeSubFont::Cultures`는 `;`로 이은 문자열이다. Rocks는 `Array<Name>`이다.
-- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlockRanges` — TextLayout 데이터 표)를 쓴다. 저장 형식은 `FontCodePointRange`뿐이다.
+- 편집기의 구간 선택은 이름 있는 유니코드 블록 표(UE `FUnicodeBlockRange` 대응 `UnicodeBlocks` — `Core/Text/UnicodeBlocks.h`)를 쓴다. 저장 형식은 `FontCodePointRange`뿐이다.
 - 검사는 `ValidateFont`·`ValidateFontFace`가 하고 잘못을 목록으로 준다. **저장은 막지 않는다.** 값을 채우는 중인 글꼴을 저장하지 못하면 작업을 잃기 때문이다(UE도 막지 않는다). 쿠킹(FT4)과 Resolve(FT3d)가 거부하고, 편집기는 목록으로 칸을 표시한다. 능력 에셋(`ValidateAbilityKit`)과 같은 방식이다.
 - OnDemand이고 `runtimeSource` = Asset일 때 보는 것: 빈 기본 typeface, 빈 보조 typeface(비거나 없는 객체 포함), 같은 typeface 안 entry 이름 중복, 없는 face, `subFaceIndex` 음수 또는 ≥ face의 하위 face 수, 0 이하이거나 유한하지 않은 배율, 구간 범위 밖·역전, 빈 culture와 중복 culture. 하위 face 수를 모르면(`subFaceCount` = 0) 잘못이 아니라 알림 `SubFaceCountUnknown`이다.
-- Prebaked일 때 보는 것: 빈 페이지, 없는 페이지를 가리키는 문자, 음수인 문자 칸, 없는 문자를 가리키거나 U+10FFFF를 넘는 `codePointMap`, 유한하지 않은 metric, 0 이하이거나 유한하지 않은 `scalingFactor`. 늘 보는 것: `defaultSize` 1–1000.
+- Prebaked일 때 보는 것: 빈 페이지, 없는 페이지를 가리키는 문자, 음수인 문자 칸, 없는 문자를 가리키거나 U+10FFFF를 넘는 `codePointMap`, 유한하지 않은 metric, 0 이하이거나 유한하지 않은 `scalingFactor`, 16.3절의 검사 여섯. 늘 보는 것: `defaultSize` 1–1000.
 - `ValidateFontFace`가 보는 것: 표의 범위(ascent·descent 재정의, 취소선, ppem). 꺼진 재정의 값도 본다(켜는 순간 쓰인다). 원본이 비었는지는 쿠킹이 본다.
 
 #### 4.3.2 미리 구운 글꼴 데이터(`PrebakedFontData`)
 
 | 필드 | 의미 | UE |
 |---|---|---|
-| `characters: Array<FontCharacter>` | 문자마다 `{ startU, startV, sizeU, sizeV, pageIndex(uint8), verticalOffset }` | `FFontCharacter` |
+| `characters: Array<FontCharacter>` | 문자마다 `{ startU, startV, sizeU, sizeV, pageIndex(uint8), horizontalOffset, verticalOffset, advance }`(16.3절) | `FFontCharacter`(`horizontalOffset`·`advance` 없음) |
 | `pages: ObjectRefArray<Texture2D>` | 페이지 텍스처. **별도 Texture2D 패키지**(아래) | `Textures`(inner) |
-| `codePointMap: Map<uint32, uint16>` | code point → `characters` 번호. 비어 있으면 code point가 곧 번호 | `CharRemap`·`IsRemapped` |
+| `pageInfos: Array<FontPageInfo>` | 페이지마다 구운 크기와 원본 화소의 해시(EditorOnly). UV는 이 크기로 나눈다(16.3절) | `GetImportedSize` |
+| `distanceFieldRadius` | float. 0이면 페이지가 마스크다(16.7절) | `ImportOptions`를 실행 중에 읽음 |
+| `codePointMap: Map<uint32, uint16>` | code point → `characters` 번호. 비어 있으면 code point가 곧 번호(임포터는 늘 채운다) | `CharRemap`·`IsRemapped` |
 | `emScale`·`ascent`·`descent`·`leading` | metric | 같은 이름 |
 | `kerning` | int32, 문자 사이 기본 간격 | `Kerning` |
 
-- **페이지는 별도 패키지다.** UE는 페이지 `UTexture2D`를 UFont의 하위 객체로 둔다. Rocks 에셋 규칙은 "Asset의 Outer는 Package, 패키지당 대표 에셋 하나"라([에셋 시스템](../AssetSystem/06-AssetTypes.ko.md) 6.1절, 4장) Texture2D를 Font 안에 둘 수 없다. 그래서 생성기(5.2절)가 Font 옆에 `<Font이름>_Page<N>` Texture2D 패키지를 만들고, 그 ImportRecord의 소유자(`ownerAssetId`)를 Font로 둔다(에셋 시스템 6.2절 ImportOwner — 다중 출력 임포트의 소유 패키지). Font가 페이지를 Hard로 참조한다. 페이지 텍스처는 텍스처 파이프라인(압축 설정·LOD 그룹·쿠킹)을 그대로 탄다(FD18).
+- **페이지는 별도 패키지다.** UE는 페이지 `UTexture2D`를 UFont의 하위 객체로 둔다. Rocks 에셋 규칙은 "Asset의 Outer는 Package, 패키지당 대표 에셋 하나"라([에셋 시스템](../AssetSystem/06-AssetTypes.ko.md) 6.1절, 4장) Texture2D를 Font 안에 둘 수 없다. 그래서 임포터(16장)가 Font 옆에 `<Font이름>_Page<N>` Texture2D 패키지를 만들고, 그 ImportRecord의 소유자(`ownerAssetId`)를 Font로 둔다(에셋 시스템 6.2절 ImportOwner — 다중 출력 임포트의 소유 패키지). Font가 페이지를 Hard로 참조한다. 페이지 텍스처는 텍스처 파이프라인(압축 설정·LOD 그룹·쿠킹)을 그대로 탄다(FD18).
 - UE `CharRemap`은 `uint16` 키(UTF-16 한 단위)다. Rocks는 **code point(`uint32`) 키**라 보조 평면 문자도 굽는다(FD7).
-- 없는 문자는 UE `NULLCHARACTER`(127)처럼 대체 문자(U+007F가 표에 있으면 그것, 없으면 그리지 않음)로 그린다.
+- 없는 문자는 UE `NULLCHARACTER`(127)처럼 대체 문자(U+007F가 표에 있으면 그것, 없으면 그리지 않음)로 그린다. 임포터는 이 칸에 늘 잉크가 있는 글리프를 굽는다(16.3절). 없는 제어 문자는 그리지 않는다.
 - 로드 뒤 계산(transient): 문자 수, 최대 문자 높이(UE `CacheCharacterCountAndMaxCharHeight`).
 
 ### 4.4 쿠킹 데이터와 저장 위치

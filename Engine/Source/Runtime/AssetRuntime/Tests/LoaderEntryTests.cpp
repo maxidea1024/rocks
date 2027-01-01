@@ -1,5 +1,6 @@
 #include "LoaderTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetTestFixtures/TestAssets.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>

@@ -111,6 +111,55 @@ internal static class ExecutorCleanupTests
                 Check(AtomicFile.WriteIfChanged(report, "finished"), "A report held open with delete sharing must be replaced.");
             }
 
+            // 다른 프로그램이 읽고 있는 컴파일 DB(삭제 공유 없음)는 놓을 때까지 정해진 횟수로 다시 시도한다. 끝내 놓지 않으면 파일 이름을 밝히며
+            // 실패하고 옛 내용이 남는다.
+            string database = Path.Combine(outputRoot, "compile_commands.json");
+            AtomicFiles.WriteShared(database, "first");
+            int waits = 0;
+            var reader = new FileStream(database, FileMode.Open, FileAccess.Read, FileShare.Read);
+            AtomicFiles.WriteShared(database, "second", _ =>
+            {
+                if (++waits == 3)
+                {
+                    reader.Dispose();
+                }
+            });
+            Check(waits == 3 && File.ReadAllText(database) == "second", $"A compile database must be replaced once its reader closes it (waits {waits}).");
+            waits = 0;
+            using (var stuck = new FileStream(database, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                string? failure = null;
+                try
+                {
+                    AtomicFiles.WriteShared(database, "third", _ => ++waits);
+                }
+                catch (IOException error)
+                {
+                    failure = error.Message;
+                }
+
+                Check(waits == SharingRetry.Attempts - 1 && failure is not null && failure.StartsWith(database, StringComparison.Ordinal) &&
+                    failure.Contains("still open in another process", StringComparison.Ordinal), $"A held compile database must fail by name (waits {waits}): {failure}");
+            }
+
+            // 공유 위반이 아닌 실패(읽기 전용 파일)는 다시 시도하지 않는다.
+            waits = 0;
+            File.SetAttributes(database, FileAttributes.ReadOnly);
+            try
+            {
+                AtomicFiles.WriteShared(database, "third", _ => ++waits);
+                throw new InvalidOperationException("A read-only compile database was replaced.");
+            }
+            catch (IOException error)
+            {
+                Check(waits == 0 && error.Message.Contains("Cannot publish", StringComparison.Ordinal), $"Other failures must not be retried (waits {waits}): {error.Message}");
+            }
+            finally
+            {
+                File.SetAttributes(database, FileAttributes.Normal);
+            }
+
+            Check(File.ReadAllText(database) == "second", "A failed replace must keep the previous compile database.");
             Check(File.ReadAllText(report) == "finished" && Directory.GetFiles(outputRoot, "*.tmp").Length == 0,
                 "The replaced report must hold the new contents and leave no temporary file.");
         }

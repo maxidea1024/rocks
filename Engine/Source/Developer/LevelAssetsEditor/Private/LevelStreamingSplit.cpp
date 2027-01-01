@@ -1,5 +1,6 @@
 #include "LevelStreamingSplit.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
@@ -8,6 +9,9 @@
 #include <LevelAssets/StreamingCellLimits.h>
 #include <LevelAssets/StreamingCellRecord.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <World/Actor.generated.h>
 #include <World/ActorReferences.h>
 #include <World/EntityRemap.h>
@@ -219,6 +223,39 @@ private:
         return Result<PlacementFact>::Success(fact);
     }
 
+    // 맵이 쓰는 navigation agent를 글자로 적는다(이름은 임시 Registry의 pool에 있다).
+    Result<void> ReadNavigation(const WorldNavigationSettings& settings) noexcept {
+        LevelMapNavigation& map = state_.mapNavigation;
+        map.enabled = settings.enabled;
+        map.agents.Clear();
+        NamePool* const names = registry_.Names();
+        for (const Name& agent : settings.supportedAgents) {
+            if (agent.IsNone()) {
+                continue;
+            }
+
+            if (names == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotReady);
+            }
+
+            auto lease = names->Acquire(agent);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            String text(map.agents.GetAllocator());
+            if (auto assigned = text.TryAssign(lease.Value().View()); !assigned) {
+                return assigned;
+            }
+
+            if (auto pushed = map.agents.TryPushBack(Move(text)); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 쿠킹 검증이 actors 0번이 WorldSettings임을 보장했다.
     Result<void> ReadSettings() noexcept {
         if (actors_.IsEmpty()) {
@@ -233,6 +270,10 @@ private:
         auto settings = borrowed.Value().Get();
         if (!settings) {
             return Result<void>::Failure(settings.Error());
+        }
+
+        if (auto read = ReadNavigation(settings.Value()->navigation); !read) {
+            return read;
         }
 
         const WorldStreamingSettings& streaming = settings.Value()->streaming;

@@ -31,6 +31,8 @@ public:
     usize BoxCount() const noexcept override;
     // Actor다(19장 19.3절 — 루트는 Actor 패키지 안이다).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // Actor의 루트 자리를 쓰고 전·뒤 루트에 기댄다.
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
     World& world_;

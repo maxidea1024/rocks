@@ -2,6 +2,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <AnimationTools/SkeletonImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>

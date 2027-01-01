@@ -9,6 +9,7 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationTools/AnimationClipAnalysis.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>

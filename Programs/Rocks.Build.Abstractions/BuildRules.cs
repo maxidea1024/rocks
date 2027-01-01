@@ -33,7 +33,8 @@ public sealed record BuildContext(string RootDirectory, string OutputDirectory,
 
     /// <summary>
     /// 플러그인을 찾는 폴더다(Docs/Design/BuildTargets 3.9절 BD32). 엔진 저장소 빌드는 <c>Engine/Plugins</c>, 설치 SDK 게임
-    /// 빌드(<see cref="SdkDirectory"/>가 있음)는 프로젝트의 <c>Plugins</c>다. 설치 SDK는 엔진 플러그인을 싣지 않는다.
+    /// 빌드(<see cref="SdkDirectory"/>가 있음)는 프로젝트의 <c>Plugins</c>다. 설치 SDK가 싣는
+    /// 엔진 플러그인은 규칙이 없어 여기에 들지 않고, 게임 빌드가 SDK에서 따로 찾는다(3.14절).
     /// </summary>
     public string PluginRoot => PathInRoot(SdkDirectory is null ? "Engine/Plugins" : "Plugins");
 
@@ -46,13 +47,66 @@ public sealed record BuildContext(string RootDirectory, string OutputDirectory,
 
 public abstract class ModuleRules
 {
+    /// <summary>
+    /// 시험과 벤치마크만 쓰는 모듈인가다(Docs/Design/BuildTargets 3.3절 BD62). true면 Program 타깃에만 들어가고, 실행 파일이 아닌 보통 모듈은
+    /// 의존할 수 없다. 제품에 요구하는 규칙(에디터에 보이는 필드의 범주, 번역할 문구 모으기)은 이 모듈을 건너뛴다. 규칙을 평가하지 않고 소스로
+    /// 읽는 도구도 있으므로 아래 한 줄 꼴로만 적는다.
+    /// <code>
+    /// protected override bool TestOnly =&gt; true;
+    /// </code>
+    /// </summary>
+    protected virtual bool TestOnly => false;
+
+    /// <summary>
+    /// 이 모듈을 설치 SDK에 싣지 않는 까닭이다(영어 문장, Docs/Design/BuildTargets 3.14절 BD54, UE <c>PrecompileForTargets = None</c> 대응). null(기본)이면
+    /// 싣는다. SDK는 엔진 런타임 모듈을 모두 싣는 것이 기본이므로, 컴파일 오류를 피하려고 빼지 않고 실을 수 없는 까닭이 있을 때만 적는다. 이 모듈에
+    /// 의존한 게임은 이 문장을 본다. 플랫폼마다 다르게 정할 수 있다. 사용 예:
+    /// <code>
+    /// protected override string? SdkExclusionReason(BuildContext context) =&gt; "its redistributable files are not packaged yet";
+    /// </code>
+    /// </summary>
+    protected virtual string? SdkExclusionReason(BuildContext context) => null;
+
     public abstract NativeModuleInput Configure(BuildContext context);
+
+    /// <summary>
+    /// <see cref="Configure"/>의 결과에 규칙의 선언(<see cref="TestOnly"/>, <see cref="SdkExclusionReason"/>)을 더한 모듈 입력이다. <see cref="RuleLoader"/>가 부른다. Configure를
+    /// 새로 쓴 규칙도 선언을 잃지 않는다.
+    /// </summary>
+    /// <exception cref="ArgumentException">Configure가 선언 대신 입력의 칸을 직접 채웠거나, 까닭이 빈 문장이다.</exception>
+    public NativeModuleInput Evaluate(BuildContext context)
+    {
+        NativeModuleInput module = Configure(context);
+        if (module.TestOnly && !TestOnly)
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' sets NativeModuleInput.TestOnly; declare 'protected override bool TestOnly => true;' instead.");
+        }
+
+        string? exclusion = SdkExclusionReason(context);
+        if (module.SdkExclusionReason is not null && module.SdkExclusionReason != exclusion)
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' sets NativeModuleInput.SdkExclusionReason; override 'SdkExclusionReason(BuildContext)' instead.");
+        }
+
+        if (exclusion is not null && string.IsNullOrWhiteSpace(exclusion))
+        {
+            throw new ArgumentException($"Module rule '{module.Name}' declares an empty SdkExclusionReason; say why the installed SDK leaves the module out.");
+        }
+
+        return module with { TestOnly = TestOnly, SdkExclusionReason = exclusion };
+    }
 }
 
 // 리플렉션 메타데이터는 모듈이 소유한다(ModuleDirectory — 리플렉션 헤더는 빌드가 표지로 찾는다, Docs/Design/ReflectionFoundations.ko.md 1.10절). 타깃은 모듈만 고른다.
 public abstract class TargetRules
 {
     public abstract string Name { get; }
+
+    /// <summary>
+    /// 이 타깃을 선언한 규칙 타입이다. 규칙 로드는 모듈 목록을 펼친 타깃을 다른 타입으로 감싸 돌려주므로(<see cref="RuleLoader.WithRuntimeModules"/>,
+    /// <see cref="RuleLoader.WithCompanions"/>) 규칙 타입이 필요한 쪽은 <see cref="object.GetType"/>이 아니라 이것을 쓴다. 규칙은 재정의하지 않는다.
+    /// </summary>
+    public virtual Type RuleType => GetType();
 
     public abstract IReadOnlyList<string> Modules { get; }
 
@@ -77,8 +131,8 @@ public abstract class TargetRules
 
     /// <summary>
     /// 엔진 플러그인의 enabledByDefault를 따르는가다(Docs/Design/BuildTargets 3.9절 개정 42, UE TargetRules.bAllowEnginePluginsEnabledByDefault).
-    /// false면 <see cref="Plugins"/>에 적은 엔진 플러그인(과 그 의존)만 켠다. 설치 SDK·공개 헤더 검사 타깃처럼 엔진 플러그인을 싣지 않는
-    /// 타깃이 끈다. 사용 예:
+    /// false면 <see cref="Plugins"/>에 적은 엔진 플러그인(과 그 의존)만 켠다. 설치 SDK로 내보내는 타깃과 공개 헤더 검사 타깃처럼 엔진 플러그인을
+    /// 켜지 않는 타깃이 끈다. 사용 예:
     /// <code>
     /// public override bool AllowEnginePluginsEnabledByDefault =&gt; false;
     /// </code>
@@ -142,7 +196,28 @@ public abstract class TargetRules
     public virtual ExternalModulesPolicy ExternalModules => ExternalModulesPolicy.DevOnly;
 
     /// <summary>두 Sparks 정책을 묶은 값이다(<see cref="Rocks.Build.ScriptPolicies"/>).</summary>
-    public ScriptPolicies ScriptPolicies => new(ScriptEval, ExternalModules);
+    public ScriptPolicies ScriptPolicies => new(ScriptEval, ExternalModules) { LibrariesOnly = BuildAllRuntimeModules };
+
+    /// <summary>
+    /// 게임이 쓸 수 있는 엔진 모듈(<c>Core/Source/Runtime</c>, <c>Engine/Source/Runtime</c>)을 종류가 맞는 것 모두 짓는 타깃인가다(Docs/Design/BuildTargets
+    /// 3.14절 BD54). 설치 SDK로 내보내는 타깃이 켠다. 규칙 로더가 <see cref="Modules"/>를 펼친 타깃으로 바꾸므로 읽는 쪽은 펼친 목록만 본다. 실행 파일이 없는
+    /// 타깃이라서, 출시 실행 파일에 무엇이 들어가는지를 보는 검사는 이 타깃 대신 SDK로 짓는 게임이 받는다. Game과 Server의 Monolithic 타깃만 켤 수 있고,
+    /// 실행 파일, 동반 타깃, 플러그인을 가질 수 없다. 사용 예:
+    /// <code>
+    /// public override bool BuildAllRuntimeModules =&gt; true;
+    /// </code>
+    /// </summary>
+    public virtual bool BuildAllRuntimeModules => false;
+
+    /// <summary>
+    /// 켜지 않은 엔진 플러그인의 모듈도 짓는 타깃인가다(Docs/Design/BuildTargets 3.14절 BD56). 설치 SDK로 내보내는 타깃이 켠다. 그래야 SDK로 만든
+    /// 프로젝트가 그 플러그인을 켤 수 있다. 짓기만 하고 켜지는 않는다. 종류나 플랫폼이 맞지 않는 모듈과 <c>SdkExclusionReason</c>이 있는 모듈은 짓지 않고,
+    /// Game과 Server 타깃은 Developer 모듈도 짓지 않는다. <see cref="BuildAllRuntimeModules"/>를 켠 타깃과 Editor 타깃만 켤 수 있다. 사용 예:
+    /// <code>
+    /// public override bool CarryAllEnginePlugins =&gt; true;
+    /// </code>
+    /// </summary>
+    public virtual bool CarryAllEnginePlugins => false;
 
     public virtual bool CheckPublicHeaders => false;
 

@@ -1,5 +1,6 @@
 // 지형 충돌 component 쿠킹 시험이다(Docs/Design/Terrain 9.7.4절 TN12a3): 쿠킹한 body의 ray와 질의 =
 // 에디터의 것, 물리 재질과 layer info를 고치면 키와 값이 바뀜, 읽지 못한 재질의 경고, 거부와 손상.
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA

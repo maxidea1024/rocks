@@ -1,6 +1,8 @@
 #include "NetPrefabTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <NetGame/NetComponentState.generated.h>
+#include <NetGame/NetTransform.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -97,6 +99,54 @@ void Attach(World& world, ObjectHandle rider, ObjectHandle carrier, bool weld) n
     CHECK(world.With<SceneComponent>(RootOf(world, rider), [&](SceneComponent& root) noexcept {
         return root.AttachTo(parent, rules);
     }));
+}
+
+// 떨어지지 않는 상자 셋을 나란히 놓는다. 시뮬레이션하는 것은 시작한 뒤에 붙여야 한다.
+void SpawnRow(PhysicsLink& link, ObjectHandle (&crates)[3]) noexcept {
+    double y = 0.0;
+    for (ObjectHandle& crate : crates) {
+        crate = link.AddCrate(Vec3d(0.0, y, Height));
+        ChangeBox(link.Server(), crate,
+                  [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+        y += 3.0 * Apart;
+    }
+
+    link.Settle();
+}
+
+void ForgetMoves(PhysicsLink& link) noexcept {
+    Array<MovedActor> moved(link.server.allocator);
+    CHECK(link.Server().TakeMovedActors(moved));
+}
+
+// actor가 다시 붙은 것으로 적혀 있는지다. 적힌 것은 그대로 둔다.
+bool IsRelinked(PhysicsLink& link, ObjectHandle actor) noexcept {
+    World& world = link.Server();
+    Array<MovedActor> moved(link.server.allocator);
+    CHECK(world.TakeMovedActors(moved));
+    bool isRelinked = false;
+    for (const MovedActor& entry : moved) {
+        isRelinked = isRelinked || (entry.actor == actor && entry.isRelinked);
+        world.MarkActorMoved(entry);
+    }
+
+    return isRelinked;
+}
+
+// 이쪽의 상자들도 서버와 같은 것에 합쳐져 있는지다.
+bool HasSameWelds(PhysicsLink& link, const ObjectHandle (&crates)[3]) noexcept {
+    bool isSame = true;
+    for (const ObjectHandle crate : crates) {
+        const ObjectHandle here = Read(link.Client(), link.Remote(crate)).weldRoot;
+        const ObjectHandle there = Read(link.Server(), crate).weldRoot;
+        const ObjectHandle expected =
+            there.IsNull()
+                ? ObjectHandle{}
+                : RootOf(link.Client(), link.Remote(link.Server().GetOwningActor(there)));
+        isSame = isSame && here == expected;
+    }
+
+    return isSame;
 }
 
 // 이쪽만의 겹침 상자를 놓고, 거기에 들어온 것을 센다. 동시에 하나만 있어야 한다.
@@ -289,6 +339,17 @@ TEST(NetTransform_WeldedCratesStayWelded) {
     CHECK(ActorVelocity(server, rider).x > 200.0);
     CHECK(IsNear(ActorVelocity(client, mine), ActorVelocity(server, rider), 0.6));
 
+    // 합친 것의 속도는 부모의 것이다. 자리만 쓰는 길로 가도 보내지 않는다.
+    const NetPlacementWriter& placements = link.server.replication->Placements();
+    const uint64 before = placements.WrittenAtOnce();
+    server.MarkActorMoved(MovedActor{.actor = rider, .ownMoved = true});
+    REQUIRE(link.Step());
+    CHECK(placements.WrittenAtOnce() > before);
+    CHECK(placements.MovingCount() == 1); // 부모만 다시 읽는다
+    CHECK(server.With<NetTransform>(
+        placements.TransformOf(link.server.Find(rider)),
+        [](NetTransform& value) noexcept { CHECK(value.Velocity() == Vec3d()); }));
+
     OtherClient late(link.server, PhysicsTypes());
     REQUIRE(link.Step());
     late.Receive();
@@ -306,6 +367,254 @@ TEST(NetTransform_WeldedCratesStayWelded) {
     CHECK((link.Matches(carrier) && link.Matches(rider)));
     late.Receive();
     CHECK(Read(second, other).weldRoot.IsNull());
+}
+
+// 이미 합친 것이 있는 상자를 다른 것에 합치다가 어디서 메모리가 모자라도, 이쪽의 용접은 서버의
+// 것과 같다. 합치지 못한 아래의 것이 풀린 채로 남는 때가 있다.
+TEST(NetTransform_FailedWeldsAreTold) {
+    uint32 split = 0;
+    bool isWhole = false;
+    for (uint32 attempt = 1; attempt < 200 && !isWhole; ++attempt) {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            crates[index] = link.AddCrate(Vec3d(0.0, 3.0 * Apart * index, Height));
+            ChangeBox(server, crates[index],
+                      [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+        }
+
+        link.Settle();
+        Attach(server, crates[2], crates[1], true);
+        link.Settle();
+        REQUIRE(Read(server, crates[2]).weldRoot == RootOf(server, crates[1]));
+        MoveActor(server, crates[1], Vec3d(0.0, Apart, Height));
+        AttachmentRules rules = AttachmentRules::KeepWorldTransform();
+        rules.weldSimulatedBodies = true;
+        const ObjectHandle parent = RootOf(server, crates[0]);
+        link.server.objects.FailFromAttempt(attempt);
+        (void)server.With<SceneComponent>(
+            RootOf(server, crates[1]),
+            [&](SceneComponent& root) noexcept { return root.AttachTo(parent, rules); });
+        isWhole = link.server.objects.Attempts() < attempt;
+        link.server.objects.DisableFailure();
+        const Crate middle = Read(server, crates[1]);
+        const Crate last = Read(server, crates[2]);
+        split += !middle.weldRoot.IsNull() && last.weldRoot.IsNull() ? 1 : 0;
+        link.Settle(4);
+        for (uint32 index = 1; index < 3; ++index) {
+            const ObjectHandle here = Read(link.Client(), link.Remote(crates[index])).weldRoot;
+            const ObjectHandle there = Read(server, crates[index]).weldRoot;
+            CHECK(here.IsNull() == there.IsNull());
+            CHECK((there.IsNull() ||
+                   here == RootOf(link.Client(), link.Remote(server.GetOwningActor(there)))));
+        }
+    }
+
+    // 그런 때가 정말 있었고, 끝까지 가 보았다.
+    CHECK((isWhole && split != 0));
+}
+
+// 합친 것이 있는 상자를 떼다가 어디서 메모리가 모자라도, 떼어 낸 것 아래의 것이 앞의 body에 합쳐진
+// 채로 남지 않는다. 이쪽의 용접도 서버의 것과 같다.
+TEST(NetTransform_FailedUnweldsLeaveNothingBehind) {
+    bool isWhole = false;
+    for (uint32 attempt = 1; attempt < 200 && !isWhole; ++attempt) {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        for (uint32 index = 0; index < 3; ++index) {
+            crates[index] = link.AddCrate(Vec3d(0.0, Apart * index, Height));
+            ChangeBox(server, crates[index],
+                      [](BoxComponent& box) noexcept { box.SetEnableGravity(false); });
+        }
+
+        link.Settle();
+        const ObjectHandle first = RootOf(server, crates[0]);
+        Attach(server, crates[1], crates[0], true);
+        Attach(server, crates[2], crates[1], true);
+        link.Settle();
+        REQUIRE((Read(server, crates[1]).weldRoot == first &&
+                 Read(server, crates[2]).weldRoot == first));
+        link.server.objects.FailFromAttempt(attempt);
+        (void)server.With<SceneComponent>(
+            RootOf(server, crates[1]), [](SceneComponent& root) noexcept { return root.Detach(); });
+        isWhole = link.server.objects.Attempts() < attempt;
+        link.server.objects.DisableFailure();
+        const ObjectHandle last = Read(server, crates[2]).weldRoot;
+        CHECK(Read(server, crates[1]).weldRoot.IsNull());
+        CHECK((last.IsNull() || last == RootOf(server, crates[1])));
+        link.Settle(4);
+        for (uint32 index = 1; index < 3; ++index) {
+            const ObjectHandle here = Read(link.Client(), link.Remote(crates[index])).weldRoot;
+            const ObjectHandle there = Read(server, crates[index]).weldRoot;
+            CHECK(here.IsNull() == there.IsNull());
+            CHECK((there.IsNull() ||
+                   here == RootOf(link.Client(), link.Remote(server.GetOwningActor(there)))));
+        }
+    }
+
+    CHECK(isWhole);
+}
+
+// 붙은 채로 용접만 바꾼 것도 다시 붙은 것으로 적힌다. 붙은 곳은 그대로라 다른 데서 드러나지 않는다.
+TEST(NetTransform_WeldsAloneAreTold) {
+    uint32 split = 0;
+    bool isWhole = false;
+    for (uint32 attempt = 1; attempt < 200 && !isWhole; ++attempt) {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        SpawnRow(link, crates);
+        // [0] <- [1]은 붙기만 하고, [2]는 [1]의 body에 합쳐져 있다.
+        Attach(server, crates[1], crates[0], false);
+        Attach(server, crates[2], crates[1], true);
+        link.Settle();
+        const ObjectHandle first = RootOf(server, crates[0]);
+        const ObjectHandle second = RootOf(server, crates[1]);
+        REQUIRE((Read(server, crates[1]).weldRoot.IsNull() &&
+                 Read(server, crates[2]).weldRoot == second));
+        ForgetMoves(link);
+        link.server.objects.FailFromAttempt(attempt);
+        ChangeBox(server, crates[1], [&](BoxComponent& box) noexcept { box.WeldTo(first); });
+        isWhole = link.server.objects.Attempts() < attempt;
+        link.server.objects.DisableFailure();
+        const ObjectHandle middle = Read(server, crates[1]).weldRoot;
+        const ObjectHandle last = Read(server, crates[2]).weldRoot;
+        CHECK(!middle.IsNull() == IsRelinked(link, crates[1]));
+        CHECK((last != second) == IsRelinked(link, crates[2]));
+        split += !middle.IsNull() && last.IsNull() ? 1 : 0;
+        CHECK((!isWhole || (middle == first && last == first)));
+        link.Settle(4);
+        CHECK(HasSameWelds(link, crates));
+        ForgetMoves(link);
+        ChangeBox(server, crates[1], [](BoxComponent& box) noexcept { box.UnWeldFromParent(); });
+        CHECK((Read(server, crates[1]).weldRoot.IsNull() &&
+               Read(server, crates[2]).weldRoot != first));
+        CHECK(!middle.IsNull() == IsRelinked(link, crates[1]));
+        link.Settle(4);
+        CHECK(HasSameWelds(link, crates));
+    }
+
+    CHECK((isWhole && split != 0));
+}
+
+// 복제하는 component가 움직이며 부모의 body에 합쳐지거나 풀려도 그 패스에 나간다.
+TEST(NetTransform_WeldedPartsAreTold) {
+    PhysicsLink link;
+    World& server = link.Server();
+    const ObjectHandle crate = link.AddCrate(Vec3d(0.0, 0.0, Height), false);
+    const ObjectHandle root = RootOf(server, crate);
+    auto added = server.AddComponent<BoxComponent>(crate);
+    REQUIRE(added);
+    const ObjectHandle part = added.Value();
+    // 기본 상자는 겹침만 알리고, 그런 것은 합치지 않는다.
+    CHECK(server.With<BoxComponent>(part, [](BoxComponent& box) noexcept {
+        return box.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics);
+    }));
+    AttachComponent(server, part, root);
+    FlagComponent(server, part);
+    double x = Apart;
+    MoveComponent(server, part, Vec3d(x, 0.0, 0.0));
+    link.Settle();
+    const NetComponentWriter& parts = link.server.replication->Components();
+    const auto placement = [&]() noexcept {
+        auto read = server.With<NetComponentState>(
+            parts.StateOf(part),
+            [](NetComponentState& state) noexcept { return state.Placement(); });
+        CHECK(read);
+        return read ? read.Value() : NetPlacement{};
+    };
+    const auto move = [&]() noexcept {
+        x += 10.0;
+        MoveComponent(server, part, Vec3d(x, 0.0, 0.0));
+    };
+    REQUIRE((placement().mode == NetPlacementMode::Attached && !placement().welded));
+    for (const bool welds : {true, false}) {
+        move();
+        CHECK(server.With<BoxComponent>(part, [&](BoxComponent& box) noexcept {
+            if (welds) {
+                box.WeldTo(root, StringView(), true); // 상자는 물리로 움직이지 않는다
+            } else {
+                box.UnWeldFromParent();
+            }
+
+            CHECK(box.IsWelded() == welds);
+        }));
+        const uint64 before = parts.WrittenAtOnce();
+        link.Settle(1);
+        CHECK((placement().welded == welds && placement().location.x == x));
+        CHECK(parts.WrittenAtOnce() == before);
+        move();
+        link.Settle(1);
+        CHECK((placement().welded == welds && placement().location.x == x));
+        // 합쳐진 것을 옮기면 부모의 body에 다시 합치므로 붙은 곳부터 다시 정한다.
+        CHECK(parts.WrittenAtOnce() == before + (welds ? 0 : 1));
+    }
+}
+
+// 앞의 body에 합쳐져 있던 것은, 사이의 것이 풀리거나 떨어지면 사이의 것이 스스로 움직이지 않아도
+// 풀린다. 떨어진 것 안에서 합쳐진 것은 그대로다.
+TEST(NetTransform_WeldsEndWhereTheLinkEnds) {
+    // 사이의 것이 시뮬레이션하지 않으면 아래의 것을 자기 body에 다시 합치지 않는다.
+    {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        SpawnRow(link, crates);
+        ChangeBox(server, crates[1],
+                  [](BoxComponent& box) noexcept { box.SetSimulatePhysics(false); });
+        const ObjectHandle first = RootOf(server, crates[0]);
+        Attach(server, crates[1], crates[0], true);
+        Attach(server, crates[2], crates[1], true);
+        REQUIRE((Read(server, crates[1]).weldRoot == first &&
+                 Read(server, crates[2]).weldRoot == first));
+        link.Settle();
+        CHECK(HasSameWelds(link, crates));
+        ChangeBox(server, crates[1], [](BoxComponent& box) noexcept { box.UnWeldFromParent(); });
+        CHECK((Read(server, crates[1]).weldRoot.IsNull() &&
+               Read(server, crates[2]).weldRoot.IsNull()));
+        link.Settle();
+        CHECK(HasSameWelds(link, crates));
+    }
+
+    // 사이의 것에 body가 없으면 아래의 것만 합쳐져 있다.
+    {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        SpawnRow(link, crates);
+        ChangeBox(server, crates[1], [](BoxComponent& box) noexcept {
+            CHECK(box.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        });
+        Attach(server, crates[1], crates[0], false);
+        Attach(server, crates[2], crates[1], true);
+        REQUIRE((Read(server, crates[1]).weldRoot.IsNull() &&
+                 Read(server, crates[2]).weldRoot == RootOf(server, crates[0])));
+        link.Settle();
+        DetachActor(server, crates[1]);
+        CHECK(Read(server, crates[2]).weldRoot.IsNull());
+        link.Settle();
+        CHECK(Read(link.Client(), link.Remote(crates[2])).weldRoot.IsNull());
+    }
+
+    // 떨어진 것의 body에 합쳐져 있던 것이다.
+    {
+        PhysicsLink link;
+        World& server = link.Server();
+        ObjectHandle crates[3];
+        SpawnRow(link, crates);
+        const ObjectHandle second = RootOf(server, crates[1]);
+        Attach(server, crates[1], crates[0], false);
+        Attach(server, crates[2], crates[1], true);
+        REQUIRE(Read(server, crates[2]).weldRoot == second);
+        link.Settle();
+        CHECK(HasSameWelds(link, crates));
+        DetachActor(server, crates[1]);
+        CHECK(Read(server, crates[2]).weldRoot == second);
+        link.Settle();
+        CHECK(HasSameWelds(link, crates));
+    }
 }
 
 // 놓은 상자는 받은 속도로 이쪽에서 이어 떨어진다. 용접된 것은 합쳐진 채로 함께 떨어진다.

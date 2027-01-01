@@ -1,9 +1,13 @@
 #include <Base/Compiler.h>
 
 #include <AssetRuntime/OutermostPackage.h>
+#include <AssetRuntime/PackageHardDependencies.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Plume/PlumeEmitter.generated.h>
@@ -11,6 +15,7 @@
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeRendererProperties.generated.h>
+#include <Plume/PlumeRendererMaterialParameters.h>
 #include <Plume/PlumeRendererProperties.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScript.h>
@@ -20,6 +25,10 @@
 #include <Plume/PlumeSpriteRendererProperties.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
+#include <Plume/PlumeSystemRenderers.h>
+#include <PlumeSchema/PlumeCookOutTags.h>
+#include <PlumeSchema/PlumeSavedStaticSwitches.h>
+#include <PlumeSchema/PlumeStaticSwitchRecipe.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
@@ -32,6 +41,8 @@ namespace rocks {
 namespace {
 
 #if ROCKS_WITH_EDITOR_DATA
+constexpr LogCategory LogPlumeAssetHooks{"Plume"};
+
 // handle의 T 값을 빌려 function(const T&)을 부른다.
 template <class T, class Function>
 Result<void> WithValue(const AssetTypeHookContext& context, ObjectHandle handle,
@@ -301,6 +312,210 @@ Result<void> CallBuildDependencies(const AssetTypeHookContext& context,
 
     return Result<void>::Success();
 }
+
+// 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절 PU6d1):
+// 쿠킹 범위(CollectPlumeSystemRenderers)에 켜진 Sprite 렌더러가 있으면 머티리얼 사용 대상 유도
+// 태그 VertexInputType=PlumeSprite를 한 번 낸다(PUD443).
+// all에 있고 kept에 없는 id를 key 값으로 낸다(두 목록 모두 GuidLess 순).
+Result<void> AddDroppedAssets(AssetTagSink& sink, StringView key, Span<const AssetId> all,
+                              Span<const AssetId> kept) noexcept {
+    usize at = 0;
+    for (const AssetId asset : all) {
+        while (at < kept.Size() && GuidLess(kept[at].value, asset.value)) {
+            ++at;
+        }
+
+        if (at < kept.Size() && kept[at] == asset) {
+            continue;
+        }
+
+        if (auto added = sink.AddAsset(key, asset); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 쿠킹에 남는 Sprite 렌더러의 static bool 머티리얼 레시피를 낸다(Docs/Design/Plume/10-Renderers/
+// 10.19-Pu6dMaterialContract.ko.md 10.19.5절 "선언"): material이 비지 않았고 User binding이 없고
+// 저장 값 목록이 비지 않을 때만이다. 같은 레시피는 sink가 하나로 합친다. 레시피에 쓸 수 없는
+// 이름이면 Error 로그 뒤 InvalidArgument로 저장을 거부한다.
+Result<void> DeclareStaticSwitchMaterial(const AssetTypeHookContext& context, AssetTagSink& sink,
+                                         const PlumeSystemRendererEntry& entry,
+                                         const PlumeSpriteRendererProperties& sprite) noexcept {
+    const ObjectHandle material = sprite.material.Handle();
+    const PlumeRendererMaterialParameters& parameters = sprite.materialParameters;
+    if (material.IsNull() || !sprite.materialUserParamBinding.name.IsNone() ||
+        parameters.staticBoolParameters.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeStaticSwitchValue> values(scratch);
+    usize bad = 0;
+    if (auto made = PlumeCollectSavedStaticSwitches(*names, parameters.staticBoolParameters.View(),
+                                                    values, &bad);
+        !made) {
+        if (made.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogPlumeAssetHooks,
+                       "Plume system {Asset}: renderer {Renderer} of slot {Slot} has a static bool "
+                       "binding {Binding} whose material parameter name cannot be used (';', '=', "
+                       "'|', control characters and invalid UTF-8 are not allowed)",
+                       context.asset, entry.renderer, entry.slot, bad);
+        }
+
+        return made;
+    }
+
+    if (values.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto source = OutermostPackageId(context.registry, context.access, material);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    if (source.Value().IsNull() || source.Value() == context.asset) {
+        return Result<void>::Success();
+    }
+
+    String value(scratch);
+    if (auto encoded = EncodePlumeStaticSwitchRecipe(material::PlumeSpriteVertexInputName,
+                                                     values.View(), value);
+        !encoded) {
+        return encoded;
+    }
+
+    return sink.AddDerivedAsset({PlumeStaticSwitchGeneratorName, source.Value(), value.View()});
+}
+
+// 렌더러 쿠킹 제외 판정에 쓰는 렌더러 값이다.
+struct SystemTagRenderer {
+    ObjectHandle handle{};
+    bool enabled = true;
+    bool sprite = false;
+    // enabledBinding이 묶였고 저장 칸 resolvedStaticEnabled가 거짓이다(10.19.4.4절).
+    bool staticFalse = false;
+};
+
+// 시스템 태그다(Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md 10.19.3절·
+// 10.19.4.2절). 범위는 CollectPlumeSystemRenderers(쿠킹 처리기와 같다).
+// - VertexInputType=PlumeSprite: 켜진 Sprite 렌더러가 하나라도 있으면 한 번(프로파일 설정을 모르는
+//   저장 때라, 설정이 거짓이어도 남는 렌더러 기준 — 덜 빼는 쪽).
+// - PlumeCookOutDisabled·PlumeCookOutStatic: 빠지는 렌더러만 참조하는 Hard 의존 id(쿠킹 구성 —
+//   CollectPackageHardDependencies를 제외 없이·제외해 부른 차이).
+// - PlumeCookOutVersion: 늘 낸다.
+Result<void> SystemTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    SystemAllocator scratch;
+    Array<PlumeSystemRendererEntry> renderers(scratch);
+    if (auto collected = CollectPlumeSystemRenderers(context.registry, context.access,
+                                                     context.object, renderers);
+        !collected) {
+        return collected;
+    }
+
+    Array<ObjectHandle> disabled(scratch);
+    Array<ObjectHandle> staticDisabled(scratch);
+    bool sprite = false;
+    for (const PlumeSystemRendererEntry& entry : renderers) {
+        SystemTagRenderer renderer;
+        renderer.handle = entry.handle;
+        auto read = WithValue<PlumeRendererProperties>(
+            context, entry.handle, [&](const PlumeRendererProperties& properties) noexcept {
+                renderer.enabled = properties.enabled;
+                renderer.sprite = properties.AsSprite() != nullptr;
+                renderer.staticFalse = !properties.enabledBinding.rootName.IsEmpty() &&
+                                       properties.resolvedStaticEnabled.HasValue() &&
+                                       !properties.resolvedStaticEnabled.Value();
+                // 레시피는 프로파일 설정이 참인 쪽(조건 2 렌더러가 빠지는 쪽)으로만 낸다(PUD449).
+                if (!renderer.enabled || renderer.staticFalse || !renderer.sprite) {
+                    return Result<void>::Success();
+                }
+
+                return DeclareStaticSwitchMaterial(context, sink, entry, *properties.AsSprite());
+            });
+        if (!read) {
+            return read;
+        }
+
+        sprite = sprite || (renderer.enabled && renderer.sprite);
+        if (!renderer.enabled) {
+            if (auto pushed = disabled.TryPushBack(renderer.handle); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (!renderer.enabled || renderer.staticFalse) {
+            if (auto pushed = staticDisabled.TryPushBack(renderer.handle); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (sprite) {
+        if (auto added =
+                sink.Add(material::VertexInputTypeTagKey, material::PlumeSpriteVertexInputName);
+            !added) {
+            return added;
+        }
+    }
+
+    if (!staticDisabled.IsEmpty()) {
+        auto package = context.registry.GetOutermost(context.access, context.object);
+        if (!package) {
+            return Result<void>::Failure(package.Error());
+        }
+
+        Array<AssetId> all(scratch);
+        if (auto collected =
+                CollectPackageHardDependencies(scratch, context.registry, context.access,
+                                               package.Value(), PackageKind::Cooked, {}, all);
+            !collected) {
+            return collected;
+        }
+
+        Array<AssetId> kept(scratch);
+        if (!disabled.IsEmpty()) {
+            if (auto collected = CollectPackageHardDependencies(
+                    scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
+                    disabled.View(), kept);
+                !collected) {
+                return collected;
+            }
+
+            if (auto added =
+                    AddDroppedAssets(sink, PlumeCookOutDisabledTagKey, all.View(), kept.View());
+                !added) {
+                return added;
+            }
+        }
+
+        if (auto collected = CollectPackageHardDependencies(
+                scratch, context.registry, context.access, package.Value(), PackageKind::Cooked,
+                staticDisabled.View(), kept);
+            !collected) {
+            return collected;
+        }
+
+        if (auto added = AddDroppedAssets(sink, PlumeCookOutStaticTagKey, all.View(), kept.View());
+            !added) {
+            return added;
+        }
+    }
+
+    return sink.Add(PlumeCookOutVersionTagKey, PlumeCookOutVersionValue);
+}
 #endif
 
 } // namespace
@@ -360,21 +575,23 @@ Result<void> RegisterPlumeAssetHooks(AssetTypeHookTable& table,
 #if ROCKS_WITH_EDITOR_DATA
     struct Entry {
         TypeId type;
+        AssetTagHook tags;
         AssetBuildDependencyHook hook;
     };
 
     const Entry entries[] = {
-        {GeneratedType<PlumeSystem>::Id(),
+        {GeneratedType<PlumeSystem>::Id(), &SystemTags,
          &CallBuildDependencies<&CollectSystem, &CollectSystemCutouts>},
-        {GeneratedType<PlumeEmitter>::Id(),
+        {GeneratedType<PlumeEmitter>::Id(), nullptr,
          &CallBuildDependencies<&CollectEmitter, &CollectOwnEmitterCutouts>},
-        {GeneratedType<PlumeScript>::Id(),
+        {GeneratedType<PlumeScript>::Id(), nullptr,
          &CallBuildDependencies<&CollectOwnScript, &CollectNoCutouts>},
     };
 
     const usize first = out.Size();
     for (const Entry& entry : entries) {
         AssetTypeHooks hooks;
+        hooks.tags = entry.tags;
         hooks.buildDependencies = entry.hook;
         auto registered = table.Register(entry.type, hooks);
         Result<void> pushed = registered ? out.TryPushBack(Move(registered.Value()))

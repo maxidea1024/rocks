@@ -1,6 +1,7 @@
 #include "FontEntryNames.h"
 #include "FontFileCheck.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <Font/Font.generated.h>
@@ -200,6 +201,8 @@ FontFaceImporter::FontFaceImporter() noexcept {
     info_.optionsType = TypeIdOf<FontFaceImportOptions>();
     info_.extensions = Span<const StringView>(FontFaceExtensions);
     info_.previewsOptions = true;
+    // 임포트 기록이 없는 face(복제한 것 등)에 글꼴 파일을 넣는다(Docs/Design/Font 17.11절).
+    info_.fillsExistingAsset = true;
 }
 
 Result<void> FontFaceImporter::Import(AssetImportContext& context) noexcept {

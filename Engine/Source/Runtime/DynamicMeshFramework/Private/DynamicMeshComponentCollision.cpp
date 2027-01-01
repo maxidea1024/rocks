@@ -275,9 +275,13 @@ void DynamicMeshComponent::ReportCollisionLimit() const noexcept {
         return;
     }
 
-    // 충돌이 꺼져 있으면 body가 없다. 켜면 body를 만들 때 알린다.
+    // 충돌이 꺼져 있으면 body가 없다. 켜면 body를 만들 때 알린다. navmesh에 늘 형상을 내면 충돌이
+    // 꺼져 있어도 삼각형이 빠진다.
+    const bool exportsNavigation =
+        CanEverAffectNavigation() && NavigationGeometryExport() == NavigationGeometryExport::Always;
     const auto collision = ResolveOwnCollision();
-    if (!collision || !WantsBodyForCollision(collision.Value().collisionEnabled)) {
+    if (!exportsNavigation &&
+        (!collision || !WantsBodyForCollision(collision.Value().collisionEnabled))) {
         return;
     }
 

@@ -13,7 +13,7 @@ Transaction은 코어가 만들어 둔 편집 진입점 위에 기록부만 얹�
 | 편집 진입점 `EditObjects`·`EditField`·`InteractiveEdit` | `ObjectRuntime/Object/EditObjects.h`(CN-D19·CN-D27) | 화면·명령이 값을 바꾸는 유일한 길이다. Transaction은 이것을 부르지 않고 관찰만 한다 |
 | 편집 관찰자 `EditObserver`·`EditObservers` | 같은 파일(CN-D18) | 기록부가 관찰자 하나로 붙는다. `OnBeforeEdit`에서 기록하고 `OnAfterEdit`·`OnEditCancelled`에서 확정·철회한다 |
 | 기록 `CaptureUndoValue` | 같은 파일(CN-D28) | (객체, 최상위 필드)의 메모리 값을 상자로 분리한다 |
-| 참조 기록 `CaptureUndoReferences`·`UndoReferenceValue` | 같은 파일(17.11절 ST4c3a) | 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap)의 handle 내용과 StructRefArray의 원소(17.11절 ST4c3a2)를 기록한다. `UndoTarget::referenceFields`·`references`로 값 자리와 한 묶음에서 맞바꾼다(객체 원자). 정적 배열 안 참조는 `Unsupported`다 |
+| 참조 기록 `CaptureUndoReferences`·`UndoReferenceValue` | 같은 파일(17.11절 ST4c3a) | 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap)의 handle 내용과 StructRefArray의 원소(17.11절 ST4c3a2), 강한 참조를 담은 struct 값(ST4c3a3, 그 안의 참조 배열은 ST4c3a4)을 기록한다. `UndoTarget::referenceFields`·`references`로 값 자리와 한 묶음에서 맞바꾼다(객체 원자). 정적 배열 안 참조는 `Unsupported`다 |
 | 참조자 찾기·강제 끊기 `FindStrongReferrers`·`CollectStrongReferrers`·`UndoReferenceValue::ReplaceTargets`(옛 `NullTargets`)·`TransactionHistory::CutStrongReferences` | `Object/ObjectRegistry.h`·`Object/EditObjects.h`·기록부(17.11절 ST4c3c c1) | 삭제 1단계: 대상을 강한 간선으로 가리키는 필드를 찾고, 끊기 전 내용을 확정 참조 기록으로 남긴 뒤 강제 되쓰기로 null로 끊는다. 기록할 수 없는 자리가 남으면 `Unsupported` |
 | 적용 `ApplyUndo` | 같은 파일(CN-D28) | 상자와 객체 값을 맞바꾼다. 같은 기록을 다시 적용하면 redo다 |
 | 적용 중 표시 `ObjectRegistry::IsApplyingUndo` | ObjectRuntime | 적용 동안의 편집을 새 기록으로 잡지 않는다(UE `GIsTransacting`). 코어는 적용 중의 일반 편집을 막지 않으므로 기록부가 이 표시를 반드시 본다 |
@@ -77,7 +77,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 이미 확정된 (객체, 필드)를 뒤 편집이 다시 바꿔도 새 기록을 만들지 않으므로 철회 대상이 아니다(첫 기록 규칙).
 - **재진입 같은 칸:** 바깥 편집이 (객체, 필드)의 잠정 기록을 만든 뒤 관찰자 안의 편집이 같은 칸을 쓰면, 첫 기록 규칙으로 안쪽 편집은 기록을 만들지 않는다. 그래서 확정 판정은 일련번호만이 아니라 (객체, 항목 최상위 필드)로도 한다: 편집 After에서 쓰인 객체의 같은 필드 잠정 기록은 다른 편집이 만든 것이어도 확정한다(바깥 편집이 그 객체를 쓰지 못해도 안쪽이 쓴 변경이 기록 없이 남지 않게). 철회는 그 편집 번호의 기록만이다.
 
-**기록 실패.** 받지 않는 참조 모양(정적 배열·struct 멤버 안 참조, 복사할 수 없는 StructRefArray 원소 — `Unsupported`), 할당 실패 등으로 상자를 만들지 못하면 그 필드는 대상에 넣지 않는다(빈 상자를 넣으면 `ApplyUndo`가 그 객체 전체를 준비 실패로 처리한다). Transaction에 "기록 불완전" 표지를 붙이고 원인을 로그로 남긴다. 표지가 있는 Transaction도 확정된 기록은 정상으로 undo하고, undo할 때 "일부 변경은 되돌리지 못한다"를 결과와 로그로 알린다. 실패만 있고 확정된 기록이 없는 Transaction은 End에서 빈 Transaction처럼 버리되 표지의 로그는 남는다. 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap·StructRefArray)는 `CaptureUndoValue`가 `Unsupported`일 때 `CaptureUndoReferences`로 기록하고, 기록부가 반대쪽 handle을 고정한다(17.11절 ST4c3b — CN-D28 (c) 해소).
+**기록 실패.** 받지 않는 참조 모양(정적 배열 안 참조, weak 참조나 ObjectRefMap을 담은 struct, 복사할 수 없는 StructRefArray 원소 — `Unsupported`), 할당 실패 등으로 상자를 만들지 못하면 그 필드는 대상에 넣지 않는다(빈 상자를 넣으면 `ApplyUndo`가 그 객체 전체를 준비 실패로 처리한다). Transaction에 "기록 불완전" 표지를 붙이고 원인을 로그로 남긴다. 표지가 있는 Transaction도 확정된 기록은 정상으로 undo하고, undo할 때 "일부 변경은 되돌리지 못한다"를 결과와 로그로 알린다. 실패만 있고 확정된 기록이 없는 Transaction은 End에서 빈 Transaction처럼 버리되 표지의 로그는 남는다. 강한 참조 최상위 필드(ObjectRef·ObjectRefArray·ObjectRefMap·StructRefArray)는 `CaptureUndoValue`가 `Unsupported`일 때 `CaptureUndoReferences`로 기록하고, 기록부가 반대쪽 handle을 고정한다(17.11절 ST4c3b — CN-D28 (c) 해소).
 
 **대상 순서.** 적용 때 하위 객체·component가 owner보다 먼저 `AfterUndo`를 받아야 한다(UE `ChangedObjects.KeyStableSort`). ObjectRuntime은 owner 관계를 모르므로 기록부가 대상 순서를 정한다. 값 단계 하나의 대상을 Outer 사슬이 깊은 것부터 둔다(같은 깊이는 기록 순 — 17.11절 개정 19에서 구현). 순서는 단계 안에서만 보장된다(단계마다 `ApplyUndo`를 따로 부른다).
 
@@ -150,6 +150,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 12 | 뜬 내용을 다른 객체에 쓰기 `CopyCapture`(15.14절 6 — 머티리얼 편집기 ME9d2) |
 | 13 | 뜬 값의 뒤늦은 기록과 직접 되쓰기 `CaptureForRecord`·`RecordCaptured`·`RevertCaptured`(15.15절 — 에디터 버튼) |
 | 14 | 없는 동안 형이 바뀐 대상을 되살린 뒤 묶음(15.13절 3 — `TransactionTarget::needsRebind`, `TransactionOutcome::droppedFields`) |
+| 15 | 고른 거래를 거꾸로 쓰기 `PlanReversal`·`Reverse`(15.16절 — 에디터 에이전트의 Undo), 거래 수 상한 100 → 1000 |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -248,3 +249,33 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
 5. **`HoldOpen(id)`·`HoldRefused()`·`ReleaseHold()`.** 남의 코드를 Transaction 안에서 부르는 동안 그것을 붙잡는다. 깊이 1의 `End`와 모든 `Cancel`이 Busy이고, 거절했는지를 기억한다. 겹쳐 연 범위의 `End`는 된다.
 6. **`CollectOpenFields(out)`.** 열린 Transaction의 확정된 값 기록이 담은 (객체, 필드) 목록이다.
 7. **시험(EditorTests `PressButton_`·`RecordCaptured_`·`RevertCaptured_`·`HoldOpen_`·`PressSparksButton_`).** 직접 쓴 값과 함수 안의 편집이 섞인 기록의 undo·redo 왕복, 참조 대상의 고정, 만들거나 없앤 객체, 패키지의 앞 상태, 실패의 되돌리기, 거부, 할당 실패마다 값과 기록이 어긋나지 않는지, 실제 편집 World의 Sparks 버튼.
+
+### 15.16 고른 거래를 거꾸로 쓰기(개정 15 — 에디터 에이전트의 Undo)
+
+에이전트가 한 차례에 한 일만 되돌리고 그 뒤에 사용자가 한 일은 남긴다. UE의 undo는 끝에서부터만 되돌리므로 대응하는 기능이 없다.
+
+```text
+앞:  [나 A] [차례 1] [차례 2] [나 B]
+뒤:  [나 A] [차례 1] [차례 2] [나 B] [Undo Assistant Changes]
+```
+
+1. **단계를 함께 쥔다.** `Transaction`의 단계는 `TransactionStepLink{SharedPtr<TransactionStep> step; bool reversed;}`이다. 새 거래는 원래 거래의 단계를 `reversed`로 쥐고, 적용할 때 방향을 뒤집는다. 새 거래를 적용하는 것은 원래 단계를 되돌리는 것과 같다. 교환 상태(값의 `redoSide`, 구조 단계의 항목별 표시)는 단계가 하나만 가지므로 둘이 어긋나지 않는다. 기록은 순서대로만 오가므로 원래 거래는 새 거래를 먼저 되돌린 뒤에만 다시 적용된다. 일부만 실패해도 15.5절의 건너뛰기 규칙이 그대로 맞는다.
+2. **일부 필드만 되돌리기.** 값 단계에서 되돌릴 필드와 남길 필드가 섞이면 원래 거래의 단계를 둘로 나누고 한쪽만 함께 쥔다. (객체, 필드)는 한 단계에 한 번만 있으므로 나누어도 뜻이 같다. 구조 단계는 나누지 않는다.
+3. **순서.** 새 거래의 단계는 고른 거래의 가장 늦은 단계부터 적는다.
+4. **충돌은 값이 아니라 기록으로 본다.** 단계가 쓰는 자리는 `StepClaim{object, field, kind}`다.
+   - 값 단계: (객체, 필드)를 쓰고(Write), 참조 기록이 담은 객체에 기댄다(Use). 뒤에 남는 단계는 지금 필드가 가리키는 객체에도 기댄다.
+   - 구조 단계: `StructuralStep::VisitClaims`로 말한다. 만들기와 지우기는 노드의 있음(Exists)을 쓰고 owner 안에 있다(Inside). 부착은 child의 `relativeTransform`과 부착 자리를 쓰고 앞뒤 부모에 기댄다. 루트 지정은 Actor의 루트 자리를 쓰고 두 루트에 기댄다. 재정의하지 않은 내용 단계는 패키지 기준 객체와 만든 객체(`CreatedObjects`)의 있음을 쓴다고 본다. 에셋 안 객체처럼 목록과 함께 되돌아가야 하는 만들기와 지우기는 목록 필드의 쓰기(Write)도 말한다(UI 세션의 63장 AssetSubobjects 63.4절).
+   - 기대는 것(Use, Inside)은 있음하고만 겹친다. 두 자리가 겹치는 때: 같은 객체이고, 어느 한쪽이 있음이거나, 둘 다 쓰면서 필드가 같을 때다.
+   - 늦은 단계부터 걸으며, 되돌리지 않고 남는 단계의 자리를 모은다. 고른 단계가 그것과 겹치면 남기고 그 자리도 더한다.
+   - 내용이 아닌 단계(선택, 숨김, 현재 폴더)는 세지 않고 되돌리지도 않는다.
+5. **이미 되돌린 것.** 앞서 만든 되돌리기 거래와 그것이 뒤집은 단계는 서로 지워진 것으로 보고 둘 다 건너뛴다. 그래서 차례 2를 되돌린 뒤 차례 1도 되돌릴 수 있다. 같은 단계를 두 번 고르면 두 번째는 "이미 되돌림"이다. 한 단계를 여러 거래가 함께 쥐면(앞으로, 거꾸로, 다시 앞으로 …) 고른 거래 가운데 단계가 지금 놓인 방향의 것이 반대 방향의 것보다 많을 때만 되돌린다. 그래서 되돌리기 거래를 골라 다시 적용할 수도 있고, 다시 적용된 차례를 또 되돌릴 수도 있다.
+6. **만든 객체를 남기면 그 안의 편집도 남긴다.** 만들기를 남겨야 하면 그 노드들의 고른 편집과 거기에 더한 Component도 모두 남기고 다시 견준다. 그 만들기가 담는 목록이라고 말한 자리(`StepClaim::holdsObjects`, 에셋 안 객체)의 고른 편집도 남긴다. 그러지 않으면 객체가 어느 목록에도 없이 남는다(63.4절). 거기에 붙인 다른 Actor는 되돌린다. 기본값으로 돌아간 반쪽 Actor를 남기지 않기 위해서다.
+7. **`PlanReversal(ids, filter, plan)`**은 아무것도 쓰지 않는다. (객체, 필드)마다 되돌릴지와 남기는 까닭(`EditedLater`, `AlreadyReversed`, `Excluded`, `CreatedObjectKept`)을 준다. 구조 단계는 필드가 0인 항목이다. 고른 거래가 기록에 없거나(밀려남, Reset), 되돌린 쪽에 있거나, undo 장벽 앞이면 거래마다 그 까닭을 준다.
+8. **`Reverse(ids, filter, title)`**은 같은 계획을 세우고 새 거래 하나로 적용한다. 되돌릴 것이 없으면 거래를 만들지 않는다. 하나라도 쓰지 못하면 취소한다. 결과의 `canceled`가 참이면 아무것도 되돌리지 않은 것이다. 통지는 Started, Finalized(되살린·없앤 객체와 contentChanged를 싣는다), HistoryChanged다. 들어온 패키지는 dirty가 되고 undo하면 앞 상태로 돌아간다.
+   - 명령으로는 `EditCommands::Reverse(header, ids, filter, title, outcome)`다. `Undo`와 같은 검사(문서, 읽기 전용, revision, Remote 허락)를 받는다. 결과의 `transactionId`가 새 거래다.
+   - `AppendReversals(ids, out)`는 고른 거래의 단계를 거꾸로 쥔 채 지금 적용되어 있는 거래의 번호를 준다. 그것을 다시 `Reverse`하면 되돌리기를 취소한다. 기록의 맨 끝이 아니어도 된다.
+9. **예산과 보관.** 함께 쥔 단계는 원래 거래가 기록에 있는 동안 그쪽에서만 센다. 원래 거래가 밀려나도 단계는 산다. 에셋 bulk 보관은 가장 오래된 거래 번호로 정하므로, 되돌리기 거래는 원래 거래 가운데 가장 오래된 번호를 자기 것으로 알린다.
+10. **reload remap.** 함께 쥔 단계는 한 번만 바꾼다.
+11. **거래 수 상한**은 1000이다. 에이전트의 거래가 사용자의 기록을 밀어내지 않게 한다. 상자와 byte 예산은 그대로다.
+12. **한계.** 되돌린 패키지는 디스크와 같아져도 dirty로 남는다. 지운 Actor를 되살릴 때 그 사이 같은 Level의 Actor 수가 바뀌었으면 목록의 자리가 조금 다를 수 있다.
+13. **시험(EditorTests `TransactionReversal_`).** 값·만들기·지우기·붙이기를 섞은 거래와 사용자의 편집을 번갈아 하고 필드마다 견준다. undo·redo로 끝까지 오간다. 부분 필드, 이미 되돌린 것, 만든 객체를 남기는 때, 거부의 까닭, 원래 거래가 밀려난 뒤의 왕복, remap, 할당 실패마다 그대로인지 본다.

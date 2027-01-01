@@ -6,6 +6,7 @@
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
+#include <Core/Graph/StrongComponents.h>
 #include <NodeGraph/NodePropertyReader.h>
 
 // 출력에서 입력을 따라 내려가며 쓰는 노드를 모은다.
@@ -320,9 +321,7 @@ Result<uint32> AnimationGraphCompilation::FindRerouteEnd(uint32 index) noexcept 
             if (!node.graph->inputDefaults.IsEmpty()) {
                 end.value = node.graph->inputDefaults[0].value.bytes.View();
             }
-        } else if (auto reported =
-                       Report(Code::Cycle, last, Name(), "Reroute nodes are connected in a loop");
-                   !reported) {
+        } else if (auto reported = ReportRerouteCycle(last); !reported) {
             // 접힌 그래프를 편 뒤에만 생긴다. 편집한 그래프 하나 안에서는 불변식(GI10)이 막는다.
             return Result<uint32>::Failure(reported.Error());
         }
@@ -346,79 +345,105 @@ Result<uint32> AnimationGraphCompilation::FindRerouteEnd(uint32 index) noexcept 
     return Result<uint32>::Success(found);
 }
 
-Result<void> AnimationGraphCompilation::CheckCycles() noexcept {
-    ResetVisits();
-    if (auto checked = CheckCyclesFrom(output_); !checked) {
-        return checked;
-    }
-
-    // 조건의 값은 자세에서 거슬러 닿지 않는다.
-    for (const uint32 index : reached_) {
-        if (KindOf(index) != AnimationNodeKind::ConditionOutput) {
-            continue;
+// last는 재경유로만 이어진 고리 위에 있다.
+Result<void> AnimationGraphCompilation::ReportRerouteCycle(uint32 last) noexcept {
+    uint32 index = last;
+    do {
+        if (auto reported =
+                Report(Code::Cycle, index, Name(), "Reroute nodes are connected in a loop");
+            !reported) {
+            return reported;
         }
 
-        if (auto checked = CheckCyclesFrom(index); !checked) {
-            return checked;
-        }
-    }
+        index = IndexOf(incoming_[nodes_[index].edges.first]->fromNode);
+    } while (index != last);
 
     return Result<void>::Success();
 }
 
-Result<void> AnimationGraphCompilation::CheckCyclesFrom(uint32 root) noexcept {
-    stack_.Clear();
-    nodes_[root].visit = Visit::Open;
-    if (auto pushed = stack_.TryPushBack(Frame{root, 0}); !pushed) {
+// 고리 위의 노드 모두에 알린다. 고리에 이어지기만 한 노드에는 알리지 않는다. 조건과 전이 그래프의
+// 결과도 reached_에 들어 있다.
+Result<void> AnimationGraphCompilation::CheckCycles() noexcept {
+    const auto count = static_cast<uint32>(nodes_.Size());
+    Array<uint32> first(allocator_);
+    Array<uint32> targets(allocator_);
+    if (auto reserved = first.TryReserve(count + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = targets.TryReserve(inputs_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < count; ++index) {
+        if (auto pushed = first.TryPushBack(static_cast<uint32>(targets.Size())); !pushed) {
+            return pushed;
+        }
+
+        for (const Input& input : InputsOf(index)) {
+            if (input.source == None) {
+                continue;
+            }
+
+            if (auto pushed = targets.TryPushBack(uint32(input.source)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (auto pushed = first.TryPushBack(static_cast<uint32>(targets.Size())); !pushed) {
         return pushed;
     }
 
-    while (!stack_.IsEmpty()) {
-        Frame& frame = stack_[stack_.Size() - 1];
-        const Span<const Input> inputs = InputsOf(frame.node);
-        if (frame.next == inputs.Size()) {
-            nodes_[frame.node].visit = Visit::Done;
-            (void)stack_.TryPopBack();
-            continue;
-        }
-
-        const uint32 source = inputs[frame.next++].source;
-        if (source == None || nodes_[source].visit == Visit::Done) {
-            continue;
-        }
-
-        if (nodes_[source].visit == Visit::Open) {
-            if (auto reported = ReportCycle(source); !reported) {
-                return reported;
+    auto found = algo::ForEachStrongComponent(
+        allocator_, count, first.View(), targets.View(),
+        [this](Span<const uint32> members, bool cyclic) noexcept -> Result<void> {
+            if (cyclic) {
+                MarkCycle(members);
             }
 
+            return Result<void>::Success();
+        });
+    if (!found) {
+        return found;
+    }
+
+    for (const uint32 index : reached_) {
+        const Node& node = nodes_[index];
+        if (node.cycle == CycleKind::None) {
             continue;
         }
 
-        nodes_[source].visit = Visit::Open;
-        if (auto pushed = stack_.TryPushBack(Frame{source, 0}); !pushed) {
-            return pushed;
+        const bool isSaved = node.cycle == CycleKind::SavedPose;
+        StringView message = "The nodes are connected in a loop";
+        if (isSaved) {
+            message = KindOf(index) == AnimationNodeKind::UsePose
+                          ? StringView("The saved pose uses itself, directly or through other "
+                                       "nodes")
+                          : StringView("The node is in a loop that goes through a saved pose");
+        }
+
+        if (auto reported =
+                Report(isSaved ? Code::SavedPoseCycle : Code::Cycle, index, Name(), message);
+            !reported) {
+            return reported;
         }
     }
 
     return Result<void>::Success();
 }
 
-// index에서 시작해 stack_의 끝에서 되돌아온 순환이다.
-Result<void> AnimationGraphCompilation::ReportCycle(uint32 index) noexcept {
-    for (usize at = stack_.Size(); at-- > 0;) {
-        const uint32 node = stack_[at].node;
-        if (nodes_[node].type->kind == AnimationNodeKind::UsePose) {
-            return Report(Code::SavedPoseCycle, node, Name(),
-                          "The saved pose uses itself, directly or through other nodes");
-        }
-
-        if (node == index) {
-            break;
+void AnimationGraphCompilation::MarkCycle(Span<const uint32> members) noexcept {
+    CycleKind kind = CycleKind::Nodes;
+    for (const uint32 index : members) {
+        if (KindOf(index) == AnimationNodeKind::UsePose) {
+            kind = CycleKind::SavedPose;
         }
     }
 
-    return Report(Code::Cycle, index, Name(), "The nodes are connected in a loop");
+    for (const uint32 index : members) {
+        nodes_[index].cycle = kind;
+    }
 }
 
 } // namespace rocks

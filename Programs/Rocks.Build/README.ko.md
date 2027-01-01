@@ -52,6 +52,8 @@ action의 hit는 두 단으로 판정한다([유니티 빌드·PCH](../../Docs/D
 1. **선언 입력 key**(`NativeAction.Key`): 이전 실행 결과에 의존하지 않는다. toolchain key, action 인자, 번역 단위 구성(compile identity — 그 action의 소스이고 모듈의 전체 소스 목록이 아니다), 입력 파일 내용(소스, archive·link의 object·라이브러리), 명시 AdditionalInputs 내용, ContextFingerprint, 그리고 include 디렉터리와 소스 디렉터리의 **헤더 이름 목록**(존재 집합 — 내용이 아니다)을 담는다. 이름 목록의 확장자는 `.h/.hh/.hpp/.hxx/.inl/.inc/.ipp/.tpp/.c`다.
 2. **의존 기록 검증**: compile action은 컴파일러에 depfile을 쓰게 하고(clang-cl `/clang:-MD /clang:-MF<파일>`, clang++ `-MD -MF <파일>`) 실행기가 그것을 읽어 의존 기록 `<object>.deps`(컴파일러가 실제로 연 파일과 각 내용의 SHA-256)를 object와 함께 게시한다. 선언 입력 key가 같으면 기록의 모든 파일을 현재 내용과 대조하고, 하나라도 다르거나 없거나 기록이 깨졌으면 다시 실행한다. 실패·취소한 실행은 기록을 남기지 않는다.
 
+이름 목록만 보면 헤더를 하나만 더해도 그 디렉터리를 보는 번역 단위를 모두 다시 컴파일한다. 그래서 증분 판정은 이름 목록 대신 번역 단위마다 실제로 찾은 헤더가 달라졌는지를 본다(정밀 include 검증, SCS1 — [설계](../../Docs/Design/BuildReuse/10-IncludeCheck.ko.md)). `ROCKS_INCLUDE_CHECK=shadow`는 이름 목록으로 정하면서 두 판정을 견주어 로그에 남기고, `off`는 이름 목록만 쓴다.
+
 그래서 헤더 하나를 고치면 그 헤더를 실제로 연 번역 단위만 다시 컴파일되고, 모듈에 소스를 더하거나 지워도 다른 번역 단위는 그대로다. 툴체인 소유 헤더(`OwnedRoots`, `FingerprintPaths`, keyed 환경 `INCLUDE` 아래)는 의존 기록에 넣지 않는다 — toolchain key가 대신한다. depfile 파서(`Depfile`)는 Make 문법을 따른다(공백 `\ `, 공백 앞 역슬래시 두 배, `\#`, `$$`, 줄 이음, 상대·절대 경로). include로 열지 않는 추가 생성 입력은 지금처럼 AdditionalInputs로 선언한다. 한 빌드 안에서 파일 내용과 디렉터리 이름 목록은 한 번만 읽고(`BuildInputs`), 빌드 중 입력이 바뀌었는지는 빌드 전후 입력 비교(header 디렉터리 내용 포함)와 header 디렉터리 밖 의존 파일의 재확인이 본다.
 
 repository root를 include해도 `out`과 현재 output의 임시 산출물은 탐색하지 않는다. `out/Generated`처럼 출력 tree 내부를 직접 include root로 선언한 경우 그 root는 별도 입력으로 검사한다. include 디렉터리 inventory(headersOnly 열거)는 점으로 시작하는 하위 디렉터리(`.claude`·`.vs`·`.native-tmp` 등), `.git`(파일 또는 디렉터리)을 가진 중첩 작업 사본, `.native-build.lock`을 가진 Rocks 출력 디렉터리를 깊이와 무관하게 뺀다(열거 루트 자신은 빼지 않는다). 새 optional/shadow header의 생성·삭제(`__has_include` 결과 변화 포함)는 헤더 이름 목록을 바꾸므로 의존 기록의 positive include만 믿지 않는다.
@@ -91,7 +93,7 @@ cache hit은 key와 모든 출력 파일이 기록과 일치할 때만 인정한
 - `build --files <;로 나눈 경로>`(게임 `game --files`, [설계](../../Docs/Design/ProjectFiles.ko.md) 7.4절): 메타 생성까지 평소처럼 한 뒤 `SingleFileCompile`이 고른 소스의 논리 명령(IDE 계획 모드)을 `<출력>/SingleFile/<저장소 기준 경로 해시>.obj`로 돌린다(인자는 같은 이름의 `.json`). 증분 기록·action-report·평소 object는 바꾸지 않고, 헤더와 그 타깃이 컴파일하지 않는 소스는 거부한다. Visual Studio Ctrl+F7(`NMakeCompileFileCommandLine`)이 부른다. 게임은 `clean --project <게임> --target <T> --configuration <C>`이고 경계 루트가 게임 디렉터리다(출력 `<게임>/out/<platform>-<target>-<configuration>`).
 - IDE 계획 모드(`NativeBuildRequest.PlanMode = Ide`, 진입점 `IdePlanner.Plan` — [프로젝트 파일 설계](../../Docs/Design/ProjectFiles.ko.md) 8.1절): 손으로 쓴 소스의 논리 compile 명령(`IdeCompile`, PCH 헤더 포함)과 실행 파일 출력 경로만 만든다. 출력 아래 소스를 빼고 include 디렉터리 존재를 보지 않으며 archive·link를 세우지 않고 출력에 아무것도 쓰지 않는다. `BuildAsync`는 이 모드를 거부한다. 논리 명령은 유니티·작업 파일 분리와 무관하다(모듈 PCH 하한은 원본 소스 수로 센다).
 - `--header-checks on|off`(기본 on): `off`면 `CheckPublicHeaders` 타깃의 공개 헤더 단독 컴파일(`PublicHeaderChecks_<모듈>`)을 계획에서 뺀다. 다른 action은 그대로라 켜고 꺼도 다시 컴파일되지 않는다. 켠 빌드는 검사를 맨 뒤에 돌리고(`ActionSlots`), 실행 파일이 나오면 그 경로와 남은 검사 수를 알린다([설계](../../Docs/Design/BuildTargets/03-Design/03.05-DependencyVisibility.ko.md) BS1d).
-- `--plan-only on`(build 전용): 메타 생성과 계획까지만 하고 `compile_commands.json`·묶음 파일·정의 헤더를 쓴 뒤 끝낸다(아무것도 컴파일하지 않는다).
+- `--plan-only on`(build 전용): 메타 생성과 계획까지만 하고 `compile_commands.json`·묶음 파일·정의 헤더를 쓴 뒤 끝낸다(아무것도 컴파일하지 않는다). 확실한 include 소유 위반이 있으면 정식 빌드처럼 종료 코드 1로 끝난다. 그래도 위의 파일은 쓴다. 전처리 조건 안의 include는 정식 빌드만 찾으므로, 계획의 통과가 정식 빌드의 통과를 뜻하지는 않는다.
 
 ## 긴 명령줄(response file)
 

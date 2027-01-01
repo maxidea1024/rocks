@@ -1,6 +1,7 @@
 #include <AnimationTools/CurveInfoImport.h>
 #include <AnimationTools/SkeletonImport.h>
 #include <AnimationTools/SkeletonMergeApply.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 
 #include <Animation/Skeleton.generated.h>
 #include <Base/Compiler.h>

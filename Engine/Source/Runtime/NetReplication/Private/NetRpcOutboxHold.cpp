@@ -48,7 +48,7 @@ void NetRpcOutbox::SetHost(NetRpcOutboxHost* host) noexcept {
 
 NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint32 rpc,
                                 NetRpcArguments&& values, NetRpcLiterals&& literals,
-                                uint64 nowNs) noexcept {
+                                const CallTime& called) noexcept {
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     const bool reliable = schema.Net().reliable;
     // 보낼 수 없는 크기는 부른 자리에서 가린다. 기다리는 객체는 가장 긴 번호로 잰다.
@@ -62,7 +62,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     }
 
     NetBitWriter writer{buffer.Value()};
-    references_->Begin(stats_, literals);
+    references_->Begin(stats_.Get(), literals);
     references_->SetMeasuring(true);
     values.Write(writer, {.references = references_.Get()});
     references_->SetMeasuring(false);
@@ -101,14 +101,15 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
         call.object = object;
         call.type = target.type;
         call.number = rpc;
-        call.calledNs = nowNs;
+        call.calledNs = called.ns;
+        call.calledAt = called.watched;
         call.bytes = bytes;
         call.large = large;
     }
 
     if (made && replication_->RpcLog().IsOn()) {
         NetHeldRpc& call = *made.Value();
-        references_->Begin(stats_, call.literals);
+        references_->Begin(stats_.Get(), call.literals);
         replication_->RpcLog().Write("held:", {.rpc = schema.FullName(),
                                                .object = target.reference,
                                                .handle = object,
@@ -132,7 +133,7 @@ NetRpcSubmit NetRpcOutbox::Hold(const Target& target, ObjectHandle object, uint3
     // 큰 것 하나만으로는 풀지 않는다.
     const bool halfBytes = held + bytes >= most / 2 && (!large || held != 0);
     if (target.rooted && (halfStream || calls + 1 >= MaxHeldCalls / 2 || halfBytes)) {
-        WarnUnjudged(target.root, DeliverHeld(target.root, nowNs,
+        WarnUnjudged(target.root, DeliverHeld(target.root, called.ns,
                                               halfStream ? Release::All : Release::Arguments));
         hold_->Trim();
     }
@@ -150,7 +151,8 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
     const bool reliable = call.Schema().Net().reliable;
     const uint64 lifeNs = NetMsToNs(settings_.unreliableLifeMs);
     const uint64 ageNs = nowNs - call.calledNs;
-    const bool isLast = release == Release::All || ageNs >= NetMsToNs(MaxArgumentWaitMs);
+    const bool isPatient = clock_.Now().NsSince(call.calledAt) < NetMsToNs(MaxArgumentWaitMs);
+    const bool isLast = release == Release::All || !isPatient;
     // 판정을 더 기다리지 않으면 지금 받는 연결에 보낸다.
     if (!target.ready && !(target.captured && isLast)) {
         if (reliable && target.rooted && isLast) {
@@ -160,8 +162,8 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
         return !reliable && call.waited && ageNs >= lifeNs ? Verdict::Expired : Verdict::Wait;
     }
 
-    const uint64 patienceNs = reliable ? NetMsToNs(MaxArgumentWaitMs) : lifeNs;
-    return release == Release::None && ageNs < patienceNs && references_->MustWait(call.literals)
+    const bool waits = reliable ? isPatient : ageNs < lifeNs;
+    return release == Release::None && waits && references_->MustWait(call.literals)
                ? Verdict::Wait
                : Verdict::Send;
 }
@@ -200,7 +202,8 @@ usize NetRpcOutbox::DeliverHeld(ObjectHandle root, uint64 nowNs, Release release
                     : 0;
             result.drop = MissingAudience(target, call.number);
             if (result.drop == NetRpcDrop::None) {
-                result = Deliver(target, call.number, call.values, call.literals, call.calledNs);
+                result = Deliver(target, call.number, call.values, call.literals,
+                                 {.ns = call.calledNs, .watched = call.calledAt});
             }
 
             break;
@@ -249,8 +252,8 @@ usize NetRpcOutbox::HeldCalls() const noexcept {
     return hold_->Count();
 }
 
-void NetRpcOutbox::ReportHeld() const noexcept {
-    if (stats_ != nullptr) {
+void NetRpcOutbox::ReportHeld() noexcept {
+    if (stats_) {
         stats_->Set(StatRpcHolding, static_cast<double>(hold_->Count()));
     }
 }

@@ -196,6 +196,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
     // Polyte로 그린 표면이 광선 추적 장면의 표면과 어긋난 거리를 구하는 CS(RayScene 개정 212)가
     // 더해졌다.
+    // 표면의 물리 재질을 읽는 VS·PS(MaterialSystem 21.6절)가 더해졌다.
     // 가상 그림자의 페이지를 버리는 CS(VirtualShadows 9.3절)가 더해졌다.
     // 가상 그림자의 목록이 넘친 것을 적는 CS와 다시 그릴 페이지를 정하는 CS(VirtualShadows 9.6절)가
     // 더해졌다.
@@ -203,7 +204,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 HZB를 만들 페이지를 고르는 CS와 만드는 CS(VirtualShadows 11장)가 더해졌다.
     // Polyte의 작은 삼각형을 가상 그림자에 채우는 CS(VirtualShadows 12장)가 더해졌다.
     // 가상 그림자의 상태를 화면에 보이는 CS(VirtualShadows 13.6절)가 더해졌다.
-    REQUIRE(types.Size() == 594);
+    REQUIRE(types.Size() == 596);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -781,8 +782,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // illuminance 계 stamp PS(51.4.5절 PP1e4 — GBuffer D 판은 색 대상 다섯이라 GLES에서
         // 빠진다)다.
         usize illuminanceMeterStampCombinations;
-        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 열둘과 조명 PS 넷 둘, 거친 굴절 PS 하나, Radia
-        // 표면 PS 둘이다. adaptiveSurface가 있는 형식에만 있다.
+        // 다층 표면(LayeredSurface 8.7절)의 해독 PS 열둘과 조명·반사 PS 둘씩, 거친 굴절 PS 하나,
+        // Radia 표면 PS 둘이다. adaptiveSurface가 있는 형식에만 있다.
         usize layeredSurfaceCombinations;
         // reflection capture 밝기 CS(30.6.8절 RS7e3)와 볼륨 라이트맵 올리기·옮기기·색인
         // CS(30.6.10절 RS7e4)다. GLES는 올리기와 옮기기가 퍼뮤테이션 하나씩이다.
@@ -790,7 +791,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 42, 18, 13, 2, 23, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 18, 37, 80, 33, 23, 47, 42, 18, 13, 2, 19, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -954,22 +955,22 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
         // RS9b3b), SingleLayerWater 합성 PS 하나(32.13절 RS9d3c), 반사 합성 PS 퍼뮤테이션 넷(34.2절
         // RS10a), SSR PS 품질 넷(34.2절 RS10b)·SSR 시간 필터 PS 하나(RS10c), DefaultLit 전용 조명
-        // PS 퍼뮤테이션 넷(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
+        // PS 하나(43.5b절 BW2), 반투명 조명 볼륨 clear·표본 대조 CS 둘(52.5절 TLV1)과
         // 광원 주입 CS 하나(52.6절 TLV2), 공간 필터 CS 하나(52.9절 TLV4a), ambient cubemap 주입 CS
         // 하나와 합성 PS 퍼뮤테이션 넷(52.9절 TLV4b), temporal CS 하나(52.10절 TLV5a)가
         // 더해진다(정점 입력 축 없음). 표지 소비(52.11절 TLV5b3)가 주입·필터·temporal CS를 Bool
         // 퍼뮤테이션 둘로 늘리고(+3) 표지 CS 넷(dilate·gather·간접 인자·표지 밖 복사)을 더한다.
         // voxel 구 시각화 VS·PS(52.12절 TLV7a), 볼륨 debug CS 둘(TLV7b2)과 illuminance 노출 계산
-        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 여덟씩, 표면 저장
+        // CS 퍼뮤테이션 넷(51.4.6절 PP1f4), Toon 조명·반사 합성 PS 퍼뮤테이션 둘씩, 표면 저장
         // 시각화 PS 하나(LayeredSurface 13.4절), 정적 AO PS(30.6.8절 RS7e3)와 다층 표면 PS를
-        // 더한다.
+        // 더한다. 결과가 같은 퍼뮤테이션은 세지 않는다(DeferredLightingPermutationMask).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        const usize deferredOnlyCount = 78 + expected.layeredSurfaceCombinations;
+        const usize deferredOnlyCount = 63 + expected.layeredSurfaceCombinations;
         if (withDeferred.Size() != combinations.Size() + deferredOnlyCount) {
             PrintRendererShaderCombinationCounts("both paths", withDeferred);
         }
@@ -1307,6 +1308,56 @@ TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
             }
 
             CHECK(terrain == (grass ? 2u : 0u) && other == 0);
+        }
+    }
+}
+
+// 표면 물리 재질 셰이더는 그 출력이 있는 Surface 머티리얼에, 메시 정점 입력마다 있다. 엔진 기본
+// 머티리얼에는 없다.
+TEST(RendererShaders_SurfaceMaterialTraceNeedsTheOutput) {
+    const uint64 meshInputs[] = {
+        render::StaticMeshVertexInputName.hash, render::SkinnedMeshVertexInputName.hash,
+        render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
+        render::SplineMeshVertexInputName.hash};
+    constexpr usize StagesPerInput = 2;
+    constexpr usize MeshInputCount = sizeof(meshInputs) / sizeof(meshInputs[0]);
+    struct Case {
+        bool traced;
+        bool engineDefault;
+        usize expected;
+    };
+    const Case cases[] = {
+        {false, false, 0}, {true, false, StagesPerInput * MeshInputCount}, {false, true, 0}};
+    for (const Case& test : cases) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.usesSurfaceMaterialTrace = test.traced;
+        traits.engineDefaultMaterial = test.engineDefault;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                        StringView("VULKAN_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize mesh = 0;
+            usize other = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                if (plan.type->nameHash != render::SurfaceMaterialTraceVertexType.hash &&
+                    plan.type->nameHash != render::SurfaceMaterialTracePixelType.hash) {
+                    continue;
+                }
+
+                bool isMesh = false;
+                for (const uint64 input : meshInputs) {
+                    isMesh = isMesh || plan.vertexInputType == input;
+                }
+
+                mesh += isMesh ? 1u : 0u;
+                other += isMesh ? 0u : 1u;
+            }
+
+            CHECK(mesh == test.expected && other == 0);
         }
     }
 }
@@ -3198,6 +3249,15 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
 
         return false;
     };
+    // 조합이 요구하는 기능이다. 그림자의 픽셀 셰이더처럼 형식에 따라 더 요구하는 것도 쿠킹처럼
+    // 넣는다.
+    const auto featuresOf = [](const shader::ShaderTypeDesc& type, shader::VertexInputTypeId input,
+                               uint32 permutation,
+                               const shader::ShaderFormatFacts& facts) noexcept {
+        return type.requiredFeatures | (type.materialFeatures != nullptr
+                                            ? type.materialFeatures({}, input, permutation, facts)
+                                            : 0u);
+    };
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -3276,7 +3336,9 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                         job.stage = type->stage;
                         job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                         job.parameterLayouts = type->parameterLayouts;
-                        job.requiredFeatures = type->requiredFeatures;
+                        job.requiredFeatures = featuresOf(
+                            *type, vertexInputAxis ? mainInputType->id : shader::NoVertexInputType,
+                            permutation, facts);
                         job.defines = Span<const shader::ShaderDefine>(&made.Value()->define, 1);
                         if (materialType) {
                             job.materialSource = sources[index]->View();
@@ -3373,7 +3435,7 @@ void CompileMeshPassTypes(StringView formatId) noexcept {
                     job.stage = type->stage;
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                     job.parameterLayouts = type->parameterLayouts;
-                    job.requiredFeatures = type->requiredFeatures;
+                    job.requiredFeatures = featuresOf(*type, mainInput, permutation, facts);
                     if (mainInputType != nullptr) {
                         job.vertexInputSource = mainInputType->sourcePath;
                     }
@@ -3755,6 +3817,49 @@ TEST(RendererShaders_MeshPassSystemTextures) {
         if (found != nullptr) {
             CHECK(found->samplerName == StringView(entry.sampler));
             CHECK(found->shape == entry.shape);
+        }
+    }
+}
+
+// 결과가 같은 퍼뮤테이션은 컴파일하지 않고, 렌더러가 찾는 id는 늘 남긴 퍼뮤테이션이다(ShaderSystem
+// 16.7절 SSD112). 찾는 id는 OpenDeferredLighting과 같은 함수로 만든다.
+TEST(RendererShaders_LightingPermutationsKeepOnlyDistinctResults) {
+    struct Expected {
+        shader::ShaderTypeName type;
+        // 그 타입에만 있는 비트다(없으면 0).
+        uint32 typeBit;
+        uint32 kept;
+    };
+
+    const Expected expectations[] = {
+        {render::DeferredLightingPixelType, 0, 4},
+        {render::ReflectionEnvironmentPixelType, 0, 4},
+        {render::DeferredDefaultLitPixelType, 0, 1},
+        {render::DeferredToonLightingPixelType, render::DeferredToonUnifiedDiffuse, 2},
+        {render::ReflectionEnvironmentToonPixelType, render::ReflectionEnvironmentToonQuantization,
+         2},
+        {render::LayeredClosureLightingPixelType, 0, 2},
+        {render::LayeredClosureReflectionPixelType, 0, 2}};
+    const shader::ShaderFormatFacts format;
+    for (const Expected& expected : expectations) {
+        const shader::ShaderTypeDesc* type = FindType(expected.type.name);
+        REQUIRE(type != nullptr);
+        const auto compiles = [&](uint32 id) noexcept {
+            return type->shouldCompile == nullptr ||
+                   type->shouldCompile(shader::NoVertexInputType, id, format);
+        };
+        const uint32 count = 1u << type->permutation.dimensions.Size();
+        uint32 kept = 0;
+        for (uint32 id = 0; id < count; ++id) {
+            kept += compiles(id) ? 1u : 0u;
+        }
+
+        CHECK(kept == expected.kept);
+        // 설정 네 조합과 타입 비트 둘의 어느 요청도 컴파일한 id로 간다. 뜻 있는 비트는 그대로다.
+        const uint32 mask = render::DeferredLightingPermutationMask(expected.type);
+        for (uint32 id = 0; id < count; ++id) {
+            CHECK(compiles(id & mask));
+            CHECK((id & mask & expected.typeBit) == (id & expected.typeBit));
         }
     }
 }

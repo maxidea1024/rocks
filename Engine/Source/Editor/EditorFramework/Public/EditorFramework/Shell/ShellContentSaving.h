@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 
 namespace rocks::editor {
 
@@ -35,6 +36,14 @@ public:
     // 레벨이 읽기 전용이면 저장하지 않고 Warning을 남긴다(결과에는 들지 않는다). 끊긴 참조 때문에
     // 저장이 거부된 에셋은 나머지와 레벨을 저장한 뒤 한 번에 묻고 거짓이다(RocksStrata 60장).
     virtual bool SaveUnder(Span<const StringView> folders) noexcept = 0;
+    // assets 가운데 바뀐 에셋 패키지를 차례로 저장한다(식생 팔레트의 Save처럼 에셋을 보이는 패널의
+    // 저장). 바뀌지 않았거나 열리지 않은 것은 건너뛴다. 모두 저장했거나 저장할 것이 없으면 참이다.
+    // 실패와 끊긴 참조는 SaveUnder와 같다. 레벨은 대상이 아니다.
+    //
+    // 사용 예:
+    //   const AssetId chosen[] = {asset};
+    //   (void)saving->SaveAssets(chosen);
+    virtual bool SaveAssets(Span<const AssetId> assets) noexcept = 0;
     // 바뀐 레벨·에셋 패키지가 있으면 저장 물음(레벨 물음 → Save Content — 나가기의 저장 물음과
     // 같다)을 거쳐 next를 부른다(Save면 저장 뒤, Don't Save면 저장하지 않고 — 바뀐 것은 메모리에
     // 남는다). 바뀐 것이 없으면 바로 부른다. 어느 물음이든 Cancel이면, 다른 저장 물음이 이미 열려

@@ -4,6 +4,7 @@
 #include "ExchangeMeshSettingTables.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>

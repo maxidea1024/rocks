@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Prefab/PrefabPlacement.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabEditing.h>

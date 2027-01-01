@@ -1,6 +1,6 @@
 # Event delivery (SparksRuntime 2.3): field and array sources, Changed by fragment value, FIFO order, cascade limit.
 new #1 Speaker -> ok (3 steps)
-new #2 Listener -> ok (7 steps)
+new #2 Listener -> ok (8 steps)
 hook #1 Enable -> ok (0 steps)
 hook #2 Enable -> ok (0 steps)
 Listener.Watch(#2, #1) -> void (3 steps)

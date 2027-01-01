@@ -19,6 +19,9 @@
 // 빌드한다(Docs/Design/Polyte 11.2절·11.3.1절·11.6.1절·11.7절).
 namespace rocks::mesh_cook {
 
+// 결과가 바뀌면 올린다(너겟 키와 설정 키). 펼친 메시의 오차와 삼각형 상한도 여기에 든다.
+inline constexpr uint32 MeshAssemblyVersion = 1;
+
 // 부품 하나다. 같은 메시라도 머티리얼 대응이 다르면 따로 있다.
 struct MeshAssemblyPartInput {
     explicit MeshAssemblyPartInput(Allocator& allocator) noexcept
@@ -79,8 +82,9 @@ struct MeshAssemblyInput {
 // 틀린 값은 InvalidSetting, 틀린 본 계층은 InvalidSkeletonData, 열 수 없는 부품은
 // MissingDependency, 원본이 없는 부품은 InvalidSource, 부품의 변위는 CollectMeshDisplacement의
 // 오류, 할당 실패.
-Result<void> CollectMeshAssembly(CookContext& context, NamePool& names, Name profileName,
-                                 ObjectHandle mesh, MeshAssemblyInput& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void> CollectMeshAssembly(CookContext& context, NamePool& names,
+                                                     Name profileName, ObjectHandle mesh,
+                                                     MeshAssemblyInput& out) noexcept;
 
 // 결과를 바꾸는 값을 키에 적는다. 비었으면 아무것도 적지 않는다.
 void WriteMeshAssemblyKey(NuggetKeyWriter& writer, const MeshAssemblyInput& assembly) noexcept;

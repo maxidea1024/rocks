@@ -70,6 +70,24 @@ inline bool SetValue(World& world, ObjectHandle object, int32 value) noexcept {
         .IsOk();
 }
 
+// 묶어 저장하는 배열 points를 (first, 0), (first + 1, 0)로 둔다.
+inline bool SetPoints(World& world, ObjectHandle object, int32 first) noexcept {
+    auto set = world.With<PrefabOverrideActor>(object, [&](PrefabOverrideActor& actor) noexcept {
+        actor.points.Clear();
+        return actor.points.TryPushBack(world_fixture::PrefabOverridePoint{first, 0}).IsOk() &&
+               actor.points.TryPushBack(world_fixture::PrefabOverridePoint{first + 1, 0}).IsOk();
+    });
+    return set && set.Value();
+}
+
+// points가 SetPoints(first)로 둔 값인지다.
+inline bool PointsAre(World& world, ObjectHandle object, int32 first) noexcept {
+    return ReadOverride<bool>(world, object, false, [&](PrefabOverrideActor& actor) noexcept {
+        return actor.points.Size() == 2 && actor.points[0].x == first &&
+               actor.points[1].x == first + 1;
+    });
+}
+
 inline bool SetPartner(World& world, ObjectHandle actor, ObjectHandle partner) noexcept {
     return world
         .With<PrefabOverrideActor>(actor,

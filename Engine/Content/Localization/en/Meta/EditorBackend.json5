@@ -20,6 +20,10 @@
       "source": "The languages the editor uses for its interface and for game previews.",
       "context": "rocks::editor::RegionAndLanguageSettings Help"
     },
+    "0712f0d0-4f43-ee4c-8b51-23933dee22aa": {
+      "source": "Tab Panels",
+      "context": "rocks::editor::SideDrawerSettings::tabPanels DisplayName"
+    },
     "0befc83b-21b8-b9c0-f4db-82c08e29159c": {
       "source": "Accessor",
       "context": "Category Accessor"
@@ -67,6 +71,10 @@
     "2c0a6753-eea5-25c7-e3f8-bf0cf67b61d4": {
       "source": "Send gamepad input to the game after the focused one, so that one person can play with the keyboard and mouse and another with a gamepad.",
       "context": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer Help"
+    },
+    "3266b1c3-b0aa-a342-3e99-fdf65e960a37": {
+      "source": "Whether the level viewport shows the lighting while it is being built. If this is off when a build starts, that build has no preview.",
+      "context": "rocks::editor::LightingBuildUserSettings::showPreview Help"
     },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in Seconds",
@@ -156,6 +164,10 @@
       "source": "Editor Startup",
       "context": "rocks::editor::EditorStartupSettings DisplayName"
     },
+    "6c5f7962-40a7-56e7-d337-cb74b46865bf": {
+      "source": "Preview While Building",
+      "context": "rocks::editor::LightingBuildUserSettings::showPreview DisplayName"
+    },
     "6febaae2-61d4-cce6-a55e-ad41519c7253": {
       "source": "Whether the game plays sound in Tryout. Changes apply to the next Tryout.",
       "context": "rocks::editor::TryoutPlaySettings::enableGameSound Help"
@@ -168,9 +180,17 @@
       "source": "New Viewport Height",
       "context": "rocks::editor::TryoutPlaySettings::newWindowHeight DisplayName"
     },
+    "73e3082b-e488-2514-3a7d-ab2f6ef11012": {
+      "source": "Show Progress Bars",
+      "context": "rocks::editor::LightingBuildUserSettings::showProgressBars DisplayName"
+    },
     "76bd1917-377e-48b4-f264-1b14d200ef58": {
       "source": "Game Gets Mouse Control",
       "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl DisplayName"
+    },
+    "7b959d97-21ea-b9c4-923a-2aa10719f8ef": {
+      "source": "Update While Editing",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits DisplayName"
     },
     "7c6d5a97-0745-fd35-3bb9-bf6884830d4e": {
       "source": "Solo Audio in First Player",
@@ -204,6 +224,10 @@
       "source": "Preview Culture Options",
       "context": "rocks::editor::PreviewCultureOptions DisplayName"
     },
+    "89b585d8-fed5-f6ee-d6e5-76897a5f1a05": {
+      "source": "Width",
+      "context": "rocks::editor::SideDrawerSettings::width DisplayName"
+    },
     "89f1ea6e-58e1-5298-35c4-fbc10faedfbc": {
       "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
@@ -231,6 +255,10 @@
     "96818f44-21ec-5092-6c62-c89f293bcbb1": {
       "source": "Width of the game view of the additional players, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::playerWindowWidth Help"
+    },
+    "981a611e-717d-4191-b4c3-0c58b297fc1c": {
+      "source": "Side Panel",
+      "context": "rocks::editor::SideDrawerSettings DisplayName"
     },
     "9de9aa13-36aa-a473-f863-bbf42a4914e9": {
       "source": "Keep the new window above the editor window.",
@@ -340,13 +368,25 @@
       "source": "Mouse Control Label Position",
       "context": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition DisplayName"
     },
+    "bfa3b73b-ff36-6836-2e5f-9296db3a3664": {
+      "source": "Whether a lighting build starts over with the new scene when you edit the level during the build. This needs Preview While Building.",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits Help"
+    },
     "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
       "source": "Properties",
       "context": "rocks::editor::GraphNodeObject::properties DisplayName"
     },
+    "c443a1a0-da0d-1886-486e-62c02fefc3f9": {
+      "source": "Whether the preview draws a green bar on each lightmap that shows how much of it is done.",
+      "context": "rocks::editor::LightingBuildUserSettings::showProgressBars Help"
+    },
     "c64d8b0e-9321-2995-b44c-4c3985677371": {
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
+    },
+    "c7d97e17-8d58-2d03-066a-f1ccddec5c8f": {
+      "source": "What the side panel of the window shows.",
+      "context": "rocks::editor::SideDrawerSettings Help"
     },
     "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
       "source": "Node Type",
@@ -403,6 +443,10 @@
     "ef595a04-b6fb-625d-eecf-0ec7609699c9": {
       "source": "Top Right",
       "context": "rocks::editor::TryoutMouseHintPosition::TopRight DisplayName"
+    },
+    "efc845bd-471f-1815-374f-a67ef10d664c": {
+      "source": "Open Panel",
+      "context": "rocks::editor::SideDrawerSettings::openPanel DisplayName"
     },
     "f21cdeb0-4bc2-fd43-b099-a2976d2bf16d": {
       "source": "Top Left",

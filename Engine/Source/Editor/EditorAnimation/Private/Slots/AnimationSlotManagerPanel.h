@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../EditorQuestion.h"
 #include "AnimationSlotEdit.h"
 #include "AnimationSlotEditKind.h"
 #include "AnimationSlotEdits.h"
@@ -16,6 +15,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Dialogs/EditorQuestion.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Meta/TypeSchema.h>

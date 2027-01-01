@@ -38,8 +38,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::followEdits",
+      "id": "599712bd3e264702b662c8e947356368",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LightingBuildUserSettings::quality",
       "id": "c7410bddb22843809d0462d56bed025e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showPreview",
+      "id": "671a5af8c02c4aad8d613400f34e6f3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showProgressBars",
+      "id": "1149410ab9524d00bbea25fe88124032",
       "aliases": [],
       "retired": false
     },
@@ -129,6 +150,27 @@
       "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage",
       "id": "edd089369eb049d7b624a05078cff074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::openPanel",
+      "id": "24b1c831b27c4a9f958f09341be32082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::tabPanels",
+      "id": "269d0aaad75e4308b231a7ba03e90ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::width",
+      "id": "2a78c0be23f04e66a9723e726353ea57",
       "aliases": [],
       "retired": false
     },
@@ -334,6 +376,13 @@
       "kind": "type",
       "name": "rocks::editor::RegionAndLanguageSettings",
       "id": "8cc20d415b4448b0bdd621c153e6e605",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SideDrawerSettings",
+      "id": "9dfa94bb7b0648aa8c512a72d485a172",
       "aliases": [],
       "retired": false
     },

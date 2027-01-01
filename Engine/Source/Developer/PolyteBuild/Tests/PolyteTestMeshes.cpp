@@ -295,6 +295,26 @@ void MakeCards(TestMesh& mesh, uint32 count) {
     }
 }
 
+void MakeSimilarCards(TestMesh& mesh, uint32 count, float growth) {
+    constexpr uint32 Columns = 64;
+    constexpr float Spacing = 40.0f;
+    for (uint32 card = 0; card < count; ++card) {
+        const float size = 5.0f + growth * static_cast<float>(card % 97);
+        const Vec3 corner(static_cast<float>(card % Columns) * Spacing,
+                          static_cast<float>(card / Columns) * Spacing,
+                          static_cast<float>(card * 37 % 100));
+        const auto first = static_cast<uint32>(mesh.positions.Size());
+        for (uint32 index = 0; index < 4; ++index) {
+            const Vec2 uv(static_cast<float>(index & 1), static_cast<float>(index >> 1));
+            AddVertex(mesh, corner + Vec3(uv.x * size, uv.y * size, 0.0f), Vec3(0.0f, 0.0f, 1.0f),
+                      uv);
+        }
+
+        AddTriangle(mesh, first, first + 1, first + 2, 0);
+        AddTriangle(mesh, first + 2, first + 1, first + 3, 0);
+    }
+}
+
 void CheckShape(const PolyteFallbackMesh& mesh) {
     CHECK(mesh.attributes.Size() == mesh.positions.Size() * mesh.format.AttributeCount());
     uint32 next = 0;

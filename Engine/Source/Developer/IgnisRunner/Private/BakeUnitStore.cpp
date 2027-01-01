@@ -404,9 +404,51 @@ ErrorCode BakeUnitStore::WriteVolume(Span<const uint8> bytes, Allocator& scratch
                      : directory.Error();
 }
 
+ErrorCode BakeUnitStore::ReadVolume(uint32 maxBricks, Array<uint8>& bytes,
+                                    Allocator& scratch) noexcept {
+    auto path = VolumePath(scratch);
+    if (!path) {
+        return path.Error();
+    }
+
+    bool existed = false;
+    auto read = ReadWholeFile(files_, path.Value().View(), MaxBakedVolumeFileBytes(maxBricks),
+                              bytes, existed);
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    return read && existed ? ErrorCode::None : ErrorCode::CorruptData;
+}
+
 ErrorCode BakeUnitStore::RemoveVolume(Allocator& scratch) noexcept {
     auto path = VolumePath(scratch);
     return path ? Remove(path.Value().View()) : path.Error();
+}
+
+ErrorCode BakeUnitStore::ClearPreviews(Allocator& scratch) noexcept {
+    const ErrorCode error =
+        RemoveStaleIn(BakePreviewFolderName, &MatchBakePreviewTilesFileName, 0, scratch);
+    return error == ErrorCode::None
+               ? RemoveStaleIn(BakePreviewFolderName, &MatchBakePreviewVolumeFileName, 0, scratch)
+               : error;
+}
+
+ErrorCode BakeUnitStore::WritePreview(StringView name, Span<const uint8> bytes,
+                                      Allocator& scratch) noexcept {
+    auto directory = TryFormat(scratch, "{}/{}", directory_, BakePreviewFolderName);
+    return directory ? BakeUnitStore_cpp::WriteFile(files_, directory.Value().View(), name, bytes,
+                                                    scratch)
+                     : directory.Error();
+}
+
+bool BakeUnitStore::HasPreview(StringView name, Allocator& scratch) noexcept {
+    auto path = TryFormat(scratch, "{}/{}/{}", directory_, BakePreviewFolderName, name);
+    bool exists = true;
+    return !path ||
+           !files_.FileExists(path.Value().View().Data(), path.Value().View().ByteCount(),
+                              exists) ||
+           exists;
 }
 
 ErrorCode BakeUnitStore::WriteUnit(uint32 unit, Span<const uint8> bytes,

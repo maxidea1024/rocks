@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -30,7 +31,12 @@ public sealed record ProcessSpec(
     // 표준 출력을 문자열이 아니라 줄 앞 공백과 줄 끝(CR·LF)을 뺀 UTF-8 byte로 받는가(ProcessResult.Utf8StdOut — StdOut은 빈 값이다).
     // 들여쓴 큰 JSON을 받는 실행만 켠다: JSON 문자열 안에는 줄 끝이 그대로 올 수 없으므로 뜻이 같다. clang -ast-dump=json은 약 70%가
     // 들여쓰기라, 문자열로 모으면 실행 하나가 메모리를 몇 GB 쓴다. OnOutputLine과 함께 쓰지 않는다.
-    bool CompactUtf8Output = false);
+    bool CompactUtf8Output = false,
+    // 일하는 중이면 기준 시간을 넘겨도 끊지 않는 제한이다. 있으면 Timeout을 쓰지 않는다.
+    ProcessTimeLimit? TimeLimit = null,
+    // 이 실행이 하는 일이다(영어, 예: "finding Visual Studio"). 제한 시간을 넘긴 오류에 프로그램 이름과 함께 적는다. 같은 프로그램을 여러 일에 쓰는
+    // 호출자가 어느 일이었는지 알리려고 준다.
+    string? Purpose = null);
 
 /// <summary>
 /// 프로세스 하나가 쓴 자원이다. <c>CpuTime</c>은 사용자·커널 CPU 시간의 합이다. <c>PeakWorkingSetBytes</c>는 실행 중 가장 컸던
@@ -61,7 +67,12 @@ public static class ProcessRunner
     public const int MaximumConcurrentProcesses = 64;
     private static readonly ProcessCleanupBudget Budget = new(MaximumConcurrentProcesses);
 
-    public static async Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken = default)
+    public static Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken = default) =>
+        RunAsync(spec, deadlineStart: null, cancellationToken);
+
+    // deadlineStart를 주면 Timeout을 시작할 때가 아니라 그 작업이 끝난 때(실패·취소 포함)부터 잰다. 제한이 지난 뒤의 동작을 보는 시험이 자식의 시작
+    // 시간에 기대지 않으려고 쓴다. deadlineStart가 끝나지 않으면 제한도 없으므로 부르는 쪽이 끝남을 보장한다.
+    internal static async Task<ProcessResult> RunAsync(ProcessSpec spec, Task? deadlineStart, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentException.ThrowIfNullOrWhiteSpace(spec.FileName);
@@ -72,6 +83,12 @@ public static class ProcessRunner
         if (limit <= TimeSpan.Zero || limit.TotalMilliseconds > uint.MaxValue - 1)
         {
             throw new ArgumentOutOfRangeException(nameof(spec), "Timeout must be finite, positive and within the timer range.");
+        }
+
+        if (spec.TimeLimit is { } checkedLimit && (checkedLimit.Base <= TimeSpan.Zero || checkedLimit.Idle <= TimeSpan.Zero || checkedLimit.Interval <= TimeSpan.Zero ||
+            checkedLimit.Maximum < checkedLimit.Base))
+        {
+            throw new ArgumentOutOfRangeException(nameof(spec), "TimeLimit values must be positive and Maximum must not be below Base.");
         }
 
         if (spec.FileName.Contains('\0') || spec.WorkingDirectory.Contains('\0') ||
@@ -90,7 +107,13 @@ public static class ProcessRunner
             throw new DirectoryNotFoundException(spec.WorkingDirectory);
         }
 
-        using var timeout = new CancellationTokenSource(limit);
+        // TimeLimit이 있으면 WatchAsync가 취소한다(타이머는 PC가 잠든 시간도 센다).
+        using var timeout = spec.TimeLimit is null && deadlineStart is null ? new CancellationTokenSource(limit) : new CancellationTokenSource();
+        if (spec.TimeLimit is null && deadlineStart is not null)
+        {
+            _ = CancelAfterAsync(timeout, deadlineStart, limit);
+        }
+
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         var start = new ProcessStartInfo(spec.FileName)
         {
@@ -133,10 +156,18 @@ public static class ProcessRunner
         Task<string> stderr = Task.FromResult("");
         bool started = false;
         Task? inputClose = null;
+        using var stopWatching = new CancellationTokenSource();
+        // 결과는 제한 때문에 끊었으면 그 까닭이다(ProcessSpec.TimeLimit).
+        Task<string?> watching = Task.FromResult<string?>(null);
         try
         {
             process.Start();
             started = true;
+            if (spec.TimeLimit is not null)
+            {
+                watching = WatchAsync(process, spec.TimeLimit, timeout, stopWatching.Token);
+            }
+
             // 양쪽 pipe를 동시에 비운다. parent 종료뿐 아니라 EOF 수신에도 같은 deadline을 적용한다.
             stdout = spec.CompactUtf8Output ? ReadCompactAsync(process.StandardOutput.BaseStream, compact, linked.Token)
                 : spec.OnOutputLine is null ? process.StandardOutput.ReadToEndAsync(linked.Token)
@@ -154,6 +185,8 @@ public static class ProcessRunner
 
             await process.WaitForExitAsync(linked.Token);
             await Task.WhenAll(stdout, stderr).WaitAsync(linked.Token);
+            stopWatching.Cancel();
+            await watching;
             var result = new ProcessResult(process.ExitCode, stdout.Result, stderr.Result)
             {
                 Usage = spec.MeasureUsage ? ProcessUsageReader.Read(process) : null,
@@ -177,6 +210,11 @@ public static class ProcessRunner
             bool timedOut = timeout.IsCancellationRequested;
             bool cancelled = cancellationToken.IsCancellationRequested;
             linked.Cancel();
+            // 정리가 process를 버리기 전에 감시를 끝낸다.
+            stopWatching.Cancel();
+            string purpose = spec.Purpose is null ? "" : $" while {spec.Purpose}";
+            string allowed = spec.TimeLimit is null ? string.Create(CultureInfo.InvariantCulture, $" ({limit.TotalSeconds:0.###} s)") : "";
+            string deadline = $"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}{purpose}{allowed}" + (await watching is { } reason ? $" ({reason})" : "");
             if (cleanupTask is not null)
             {
                 throw; // 성공 경로의 cleanup이 실패·시간 초과한 경우 이미 정리 작업을 소유한다.
@@ -191,7 +229,7 @@ public static class ProcessRunner
                     Exception original = cancelled
                         ? new OperationCanceledException("Process execution cancelled.", error, cancellationToken)
                         : timedOut
-                            ? new TimeoutException($"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}", error)
+                            ? new TimeoutException(deadline, error)
                             : error;
                     throw new ProcessCleanupException("Process cleanup incomplete: " + outcome.Details, original);
                 }
@@ -203,7 +241,7 @@ public static class ProcessRunner
 
             if (timedOut && !cancelled)
             {
-                throw new TimeoutException($"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}", error);
+                throw new TimeoutException(deadline, error);
             }
 
             if (cancelled)
@@ -217,6 +255,57 @@ public static class ProcessRunner
         {
             // timeout 이후에도 실제 정리가 끝날 때까지 예약을 보유한다. 미완료 상태를 재사용하지 않는다.
             reservation.ReleaseAfter(cleanupTask ?? Task.CompletedTask);
+        }
+    }
+
+    private static async Task CancelAfterAsync(CancellationTokenSource timeout, Task deadlineStart, TimeSpan limit)
+    {
+        await deadlineStart.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
+        try
+        {
+            timeout.CancelAfter(limit);
+        }
+        catch (ObjectDisposedException) { } // 실행이 먼저 끝났다.
+    }
+
+    // 기준 시간이 지나면 process와 자손의 자원 사용을 보고, 끊어야 하면 timeout을 취소하고 그 까닭을 돌려준다. stop이 취소되면 null로 끝난다.
+    private static async Task<string?> WatchAsync(Process process, ProcessTimeLimit limit, CancellationTokenSource timeout, CancellationToken stop)
+    {
+        var watch = new ProcessWatch(limit);
+        try
+        {
+            await Task.Delay(limit.Base, stop);
+            TimeSpan ran = limit.Base;
+            for (bool first = true; ; first = false)
+            {
+                ProcessTreeUsage? usage = ProcessTreeReader.Read(process);
+                if (watch.Check(ran, usage) is { } reason)
+                {
+                    await timeout.CancelAsync();
+                    return reason;
+                }
+
+                if (first)
+                {
+                    limit.Extended?.Invoke(usage!.Value.CpuTime);
+                }
+
+                long before = Stopwatch.GetTimestamp();
+                await Task.Delay(limit.Interval, stop);
+                // 간격보다 훨씬 길었으면 PC가 잠들었던 것이다. 그 시간에는 프로세스도 돌지 않았다.
+                TimeSpan passed = Stopwatch.GetElapsedTime(before);
+                ran += passed < limit.Interval * 2 ? passed : limit.Interval;
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception error)
+        {
+            // 감시 없이 두면 멈춘 프로세스를 끊을 것이 없다.
+            await timeout.CancelAsync();
+            return "its time limit could not be watched: " + error.Message;
         }
     }
 

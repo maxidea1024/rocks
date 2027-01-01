@@ -20,18 +20,9 @@ internal static class EnginePlanning
     public static EngineLayout Layout(LoadedRules rules, BuildContext context, string root, NativeToolchain toolchain,
         NativeConfiguration configuration, bool createDirectories)
     {
-        var pluginSet = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(rules.Target.Name, rules.Target.Plugins, root) with
-        {
-            AllowEnginePluginsEnabledByDefault = rules.Target.AllowEnginePluginsEnabledByDefault
-        }, rules.Plugins, toolchain.Platform, configuration, rules.Target.Kind);
-        (IReadOnlyList<NativeModuleInput> ruleModules, IReadOnlyList<string> featureModules) = rules.Target.ScriptPolicies.LinkFeatures(rules.Target.Kind,
-            configuration, pluginSet.LinkIntoPrimary(pluginSet.Apply(rules.Modules, rules.Target.Modules), rules.Target.Modules), rules.Target.Modules);
-        string[] buildRoots = [.. rules.Target.Modules.Concat(pluginSet.IncludedPluginModules).Concat(featureModules)
-            .Distinct(StringComparer.OrdinalIgnoreCase)];
         // 모듈 type 도달 검사를 메타 생성보다 먼저 한다(Docs/Design/BuildTargets 3.3절 — 빠질 모듈의 메타·컴파일 오류보다 이유를 먼저 말한다).
-        ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, ruleModules, buildRoots);
-        rules.Target.ScriptPolicies.ValidateReach(rules.Target.Kind, configuration, ruleModules, buildRoots);
-        return new(pluginSet, MetadataLayout.Apply(context, ruleModules, buildRoots, createDirectories, rules.Modules), buildRoots);
+        EngineTargetModules plan = EngineTargetModules.Resolve(rules.Target, rules.Modules, rules.Plugins, root, toolchain.Platform, configuration);
+        return new(plan.PluginSet, MetadataLayout.Apply(context, plan.Modules, plan.BuildRoots, createDirectories, rules.Modules), plan.BuildRoots);
     }
 
     /// <summary>엔진 타깃의 빌드 요청이다. 빌드 방식(유니티·PCH·작업 파일 분리·시간 측정·계획만)은 호출자가 덧붙인다.</summary>

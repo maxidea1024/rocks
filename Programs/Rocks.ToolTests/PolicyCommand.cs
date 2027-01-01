@@ -24,6 +24,8 @@ internal static class PolicyCommand
             checks.Add(() => new(PolicyChecks.CompilationDatabase(database)));
         }
 
+        // 검사들은 같은 소스를 읽는다. 한 번 읽은 것을 나눠 쓴다.
+        using PolicySources sources = PolicySources.Share(root);
         return Run(checks, options.Jobs(Math.Min(DefaultJobs, Environment.ProcessorCount)), Console.Out, Console.Error);
     }
 
@@ -82,14 +84,19 @@ internal static class PolicyCommand
                 ReleaseExclusionResult result = ReleaseExclusion.Check(root, rulesAssembly);
                 return new(result.Failures, [.. result.Notices.Select(notice => "note: " + notice)]);
             },
+            // 모든 타깃은 자기 종류와 구성에 들어가는 모듈만 짓는다(Docs/Design/BuildTargets 3.3절).
+            () => new(TargetReach.Check(root, rulesAssembly)),
             // 쿠커 모듈 집합(Docs/Design/BuildTargets 3.10절 BS10): Commandlet ⊇ 출시 타깃의 엔진 Runtime·ClientOnly 모듈.
             () => new(CookerModuleSet.Check(root, rulesAssembly)),
+            () => new(EngineRuntimeCoverage.Check(root, rulesAssembly)),
             // 유니티 묶음 충돌(Docs/Design/UnityBuildPch.ko.md 9.2절). 유니티를 켠 모듈만 본다.
             () => new(PolicyChecks.UnityCollisions(root, rulesAssembly)),
             // PCH 헤더는 빌드가 강제 include한다 — 소스와 헤더가 직접 include하지 않는다(같은 문서 8.1·10절).
             () => new(PolicyChecks.PchHeaderIncludes(root, rulesAssembly)),
             // Windows SDK 헤더는 Windows 플랫폼의 모든 모듈에서 감싸서 include한다(같은 문서 6.1절 "매크로를 남기는 헤더").
             () => new(PolicyChecks.WindowsMacroLeaks(root, rulesAssembly)),
+            // 시험 전용 모듈의 선언은 규칙을 평가한 값과 소스로 읽은 값이 같다(Docs/Design/BuildTargets 3.3절 BD62).
+            () => new(PolicyChecks.TestOnlyDeclarations(root, rulesAssembly)),
             () => new(PolicyChecks.Runtime(root)),
             () => new(PolicyChecks.ReflectionAnnotations(root)),
             () => new(PolicyChecks.ModuleGeneratedHeaderIncludes(root)),
@@ -97,6 +104,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.PlacementNewHeaders(root)),
             () => new(PolicyChecks.PublicHeaderStaticStorage(root)),
             () => new(PolicyChecks.PublicHeaderTypeTags(root)),
+            () => new(PolicyChecks.DiagnosticCodeList(root)),
             () => new(PolicyChecks.ModuleApiMacros(root)),
             () => new(PolicyChecks.TargetMacros(root)),
             () => new(PolicyChecks.TargetIntrinsics(root)),
@@ -107,12 +115,14 @@ internal static class PolicyCommand
             () => new(PolicyChecks.RawLimitLiterals(root)),
             () => new(PolicyChecks.InitializerListDeductions(root)),
             () => new(PolicyChecks.CVarRegistrations(root)),
+            () => new(PolicyChecks.ShaderTypeRegistrations(root)),
             () => new(PolicyChecks.CompileTimeMessages(root)),
             () => new(PolicyChecks.EnglishSourceLiterals(root)),
             () => new(PolicyChecks.EnglishBuildFiles(root)),
             () => new(PolicyChecks.DeterministicMathSources(root)),
             () => new(PolicyChecks.CrtNumberConversions(root)),
             () => new(UnicodeTables.Check(root)),
+            () => new(UnicodeBlockTableGenerator.Check(root)),
             () => new(CldrTables.Check(root)),
             () => new(CollationTables.Check(root)),
             () => new(Json5UnicodeTablesGenerator.Check(root)),
@@ -132,11 +142,14 @@ internal static class PolicyCommand
             () => new(PolicyChecks.PluginModuleRules(root)),
             () => new(PolicyChecks.ModuleTypeForwarding(root)),
             () => new(PolicyChecks.ShaderToolReferences(root)),
+            () => new(PolicyChecks.PinnedWarpUse(root)),
             () => new(PolicyChecks.ProcessEntryPoints(root)),
             () => new(PolicyChecks.NodeGraphBoundary(root)),
             () => new(PolicyChecks.MaterialNodeCatalog(root)),
             () => new(PolicyChecks.Sha256Usage(root)),
             () => new(PolicyChecks.StructConstructCalls(root)),
+            // 다른 모듈 함수의 주소를 담은 상수(Docs/Design/BuildTargets 3.8절 BS8d8). Modular를 빌드하기 전에는 드러나지 않는다.
+            () => new(PolicyChecks.ModularConstantAddresses(root)),
             // 현지화 정책 LP1–LP3(Docs/Design/Localization 3.5절). LP2는 경고라 종료 코드에 넣지 않고 출력한다.
             () =>
             {

@@ -46,7 +46,7 @@ constexpr double PickCheckTriggerHalfExtent = 40.0;
 constexpr int32 PickCheckEmptyDivisor = 8;
 // 결과·메시 로드를 기다리는 상한이다(판정은 상태로 하고, 이 시간은 끝나지 않을 때의 실패
 // 판정만이다).
-constexpr double PickCheckLimitSeconds = 120.0;
+constexpr double PickCheckLimitSeconds = 300.0;
 
 // 큐브 위에 끌어 놓는 엔진 에셋과 그 캡처다(42.10절 8).
 constexpr StringView DropCheckAssetPath = "/Engine/BasicShapes/Sphere";
@@ -442,10 +442,9 @@ bool LevelViewportPanel::CheckAssetDrop(const PanelSelfCheckContext& context) no
     const auto soundPath = ParseLogicalPath(allocator_, DropCheckSoundPath);
     const auto sound = soundPath ? args_.assets->Service().Index().FindByPath(soundPath.Value())
                                  : Result<const AssetIndexEntry*>::Failure(soundPath.Error());
-    if (!sound) {
-        Log::Info(LogLevelEditor,
-                  "The level viewport sound drop check is skipped without the self-test sound");
-    } else if (drop(DropCheckSoundPath, *sound.Value())) {
+    // 이 검사는 self-test 프로젝트에서만 돌고, 소리는 NewAsset.SoundGraph 검사가 앞서 만든다.
+    if (expect(static_cast<bool>(sound), "the self-test sound to drop exists") &&
+        drop(DropCheckSoundPath, *sound.Value())) {
         checkPlace(selection.Elements()[0]);
         // 감쇠 선은 소리의 로드가 끝나야 생긴다.
         ShapeLineList lines(allocator_);

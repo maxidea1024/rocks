@@ -1,3 +1,7 @@
+#include "../../../../Shaders/Shared/VolumetricCloudNoiseDefinitions.h"
+#include "../../../../Shaders/Shared/VolumetricCloudReconstructDefinitions.h"
+
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Span.h>
@@ -835,6 +839,120 @@ TEST(Renderer_VolumetricCloudWindReprojection) {
     CHECK(CloudNear(moved.x, expected.x, 1.0e-9) && CloudNear(moved.y, expected.y, 1.0e-9) &&
           CloudNear(moved.z, expected.z, 1.0e-9));
     CHECK(!CloudNear(clipToPrevClip.TransformPoint(now).x, expected.x, 1.0));
+}
+
+// 재구성의 네 프레임 순환에서 history 옮기기(44.5g절 VC8c 17)만 돌린다: 구름은 어디나 0이고
+// history에 무늬가 있을 때, cycles 순환 뒤 무늬의 가장 큰 값이다. 추적 텍셀은 2 × 2 픽셀이고 자리가
+// 프레임마다 바뀐다. sampleWeight는 추적한 자리가 새 표본을 섞는 몫(먼 구름 1, 가까운 구름
+// 0.3)이다.
+enum class CloudHistoryPattern : uint8 {
+    // 네 픽셀 간격의 세로줄이다(화면에서는 8픽셀).
+    Stripes,
+    // 네 추적 자리 가운데 하나만 어긋났다.
+    TracePhase
+};
+
+double CloudShiftedHistory(CloudHistoryPattern pattern, double share, double sampleWeight,
+                           uint32 cycles) noexcept {
+    constexpr int32 Extent = 16;
+    constexpr int32 Offsets[4][2] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
+    double history[Extent][Extent] = {};
+    for (int32 y = 0; y < Extent; ++y) {
+        for (int32 x = 0; x < Extent; ++x) {
+            const bool stripe = x % 4 < 2;
+            const bool phase = x % 2 == 0 && y % 2 == 0;
+            history[y][x] = pattern == CloudHistoryPattern::Stripes ? (stripe ? 1.0 : -1.0) : phase;
+        }
+    }
+
+    for (uint32 frame = 0; frame < cycles * 4; ++frame) {
+        const int32 offsetX = Offsets[frame % 4][0];
+        const int32 offsetY = Offsets[frame % 4][1];
+        double next[Extent][Extent] = {};
+        for (int32 y = 0; y < Extent; ++y) {
+            for (int32 x = 0; x < Extent; ++x) {
+                const double fromX = (x % 2 - offsetX) * 0.5;
+                const double fromY = (y % 2 - offsetY) * 0.5;
+                double sum = 0.0;
+                double total = 0.0;
+                for (int32 neighborY = -1; neighborY <= 1; ++neighborY) {
+                    for (int32 neighborX = -1; neighborX <= 1; ++neighborX) {
+                        const double toX = neighborX - fromX;
+                        const double toY = neighborY - fromY;
+                        const double weight = platform::PlatformMath::Exp(
+                            -VOLUMETRIC_CLOUD_RECONSTRUCT_SHIFT_FALLOFF * (toX * toX + toY * toY));
+                        const int32 readX = ((x / 2 + neighborX) * 2 + offsetX + Extent) % Extent;
+                        const int32 readY = ((y / 2 + neighborY) * 2 + offsetY + Extent) % Extent;
+                        sum -= history[readY][readX] * weight;
+                        total += weight;
+                    }
+                }
+
+                const bool traced = fromX == 0.0 && fromY == 0.0;
+                next[y][x] =
+                    (history[y][x] + share * sum / total) * (traced ? 1.0 - sampleWeight : 1.0);
+            }
+        }
+
+        for (int32 y = 0; y < Extent; ++y) {
+            for (int32 x = 0; x < Extent; ++x) {
+                history[y][x] = next[y][x];
+            }
+        }
+    }
+
+    double largest = 0.0;
+    for (const auto& row : history) {
+        for (const double value : row) {
+            largest = math::Max(largest, math::Abs(value));
+        }
+    }
+
+    return largest;
+}
+
+// 먼 구름의 history 옮기기는 어떤 무늬도 남기지 않는다(44.5g절 VC8c 17). 같은 계산이 고치기 전의 두
+// 결함도 알아본다: 가까운 구름(새 표본 0.3)에서 몫 1은 8픽셀 간격의 세로줄을 키웠고, 먼 구름에서 몫
+// 1은 추적 자리 사이의 어긋남을 없애지 못했다.
+TEST(Renderer_VolumetricCloudHistoryShiftSettles) {
+    constexpr uint32 Cycles = 30;
+    constexpr double Share = VOLUMETRIC_CLOUD_RECONSTRUCT_SHIFT_SHARE;
+    CHECK(CloudShiftedHistory(CloudHistoryPattern::Stripes, Share, 1.0, Cycles) < 0.01);
+    CHECK(CloudShiftedHistory(CloudHistoryPattern::TracePhase, Share, 1.0, Cycles) < 0.01);
+    CHECK(CloudShiftedHistory(CloudHistoryPattern::Stripes, 1.0, 0.3, Cycles) > 10.0);
+    CHECK(CloudShiftedHistory(CloudHistoryPattern::TracePhase, 1.0, 1.0, Cycles) > 0.5);
+}
+
+// 추적 자리 하나가 firstFrame부터 stride 프레임마다 만나는 잡음 32개의 평균이 0.5에서 가장 멀 때의
+// 거리다. 잡음 표의 값 256가지와 순환의 네 자리를 모두 본다.
+double CloudTraceNoiseBias(uint32 firstFrame, uint32 stride) noexcept {
+    constexpr uint32 Visits = 32;
+    double worst = 0.0;
+    for (uint32 value = 0; value < 256; ++value) {
+        for (uint32 phase = 0; phase < 4; ++phase) {
+            double sum = 0.0;
+            for (uint32 visit = 0; visit < Visits; ++visit) {
+                const uint32 frame = firstFrame + visit * stride + phase;
+                const double moved = (value + 0.5) / 256.0 +
+                                     ((frame * VOLUMETRIC_CLOUD_TRACE_NOISE_STEP) >> 16) / 65536.0;
+                sum += moved < 1.0 ? moved : moved - 1.0;
+            }
+
+            worst = math::Max(worst, math::Abs(sum / Visits - 0.5));
+        }
+    }
+
+    return worst;
+}
+
+// 재구성처럼 한 자리를 네 프레임마다 추적해도, 매 프레임 추적해도 잡음의 치우침이 남지
+// 않는다(44.5g절 VC8c 18). 전에는 네 프레임마다 두 값만 만나 가까운 구름에 점무늬가 남았다. 하루
+// 넘게 켜 둔 프레임 번호와 번호가 2^32를 넘어 되돌아가는 자리에서도 같다.
+TEST(Renderer_VolumetricCloudTraceNoiseLeavesNoBias) {
+    for (const uint32 firstFrame : {0u, 5000000u, 0xFFFFFFC0u}) {
+        CHECK(CloudTraceNoiseBias(firstFrame, 4) < 0.05);
+        CHECK(CloudTraceNoiseBias(firstFrame, 1) < 0.05);
+    }
 }
 
 // VC2 상수(44.5b절): 층 중심은 카메라 기준 km, 거리 cm, 표본 수 최대 96, 그림자 표본 10·거리 15 km,

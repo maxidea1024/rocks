@@ -5,6 +5,8 @@
 #include <Platform/Atomics.h>
 #include <Progress/ProgressHub.h>
 
+#include "WorkerPreviewLink.h"
+
 namespace rocks::ignis {
 
 namespace RunBakeWorkerProcess_cpp {
@@ -46,7 +48,12 @@ BakeWorkerExit RunBakeWorkerProcess(const BakeWorkerArguments& arguments,
     platform::Atomic<uint64> work{0};
     CommandProgressDesc progressDesc;
     progressDesc.workCounter = &work;
+    // 수신 스레드가 부르므로 progress보다 오래 산다.
+    WorkerPreviewLink preview(allocator);
+    progressDesc.controlExtension = &WorkerPreviewLink::HandleCommand;
+    progressDesc.controlExtensionContext = &preview;
     CommandProgress progress;
+    preview.Connect(progress);
     // 진행을 보고하지 못하면 부모가 취소할 수도, 멈춘 것을 알 수도 없다.
     if (auto started = progress.Start(allocator, arguments.progress, progressDesc); !started) {
         return BakeWorkerExit::Failed;
@@ -69,6 +76,7 @@ BakeWorkerExit RunBakeWorkerProcess(const BakeWorkerArguments& arguments,
         desc.cancel = task.Token();
         desc.task = &task;
         desc.workCounter = &work;
+        desc.preview = arguments.showsPreview ? &preview : nullptr;
         desc.hooks = arguments.hooks;
         exit = RunBake(desc, allocator);
         // 마지막 계수 줄을 end 줄보다 먼저 낸다.

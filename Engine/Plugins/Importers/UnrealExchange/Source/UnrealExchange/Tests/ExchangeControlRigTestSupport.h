@@ -4,6 +4,7 @@
 #include "ExchangeMeshTestSupport.h"
 #include "ExchangeRigLibraries.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 
 #include <ControlRig/ControlRig.generated.h>

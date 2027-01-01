@@ -1,5 +1,6 @@
 #include "PackageEditing.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <ObjectSerialization/ClassDefaults.h>
 
 // 클래스 기본값 지문 시험이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5c 지문 연결', AssetSystem
@@ -136,6 +137,108 @@ TEST(AssetPackage_RecordSoftReferencesMatchDependencies) {
             CHECK(state.Prepare(Move(bytes), &failure));
             id += 2;
         }
+    }
+}
+
+// 저장 뒤에 클래스의 Soft 기본값이 바뀐 에디터 패키지다. 의존 목록에는 옛 기본값의 대상이 남아
+// 있으므로, 지문이 다른 타입이 있으면 목록에 남는 Soft는 손상이 아니다. 지문이 같으면 손상이다.
+// 파일에 적힌 값의 대상이 목록에 없거나 Hard가 남으면 지문과 무관하게 손상이다.
+TEST(AssetPackage_ChangedSoftDefaultKeepsOldDependencies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Allocator& allocator = env.allocator;
+    const AssetId oldTarget = FixedId(790);
+    struct Case {
+        // part의 Soft 값을 기본값과 다르게 저장하는지다.
+        bool moved;
+        // 목록에 옛 대상을 더하는지와 그 종류다.
+        bool addOld;
+        PackageDependencyKind kind;
+        // part 타입의 지문을 바꾸는지다.
+        bool changed;
+        // 목록에서 원래 있던 Soft를 지우는지다.
+        bool dropStored;
+        bool opens;
+        // 이 엔진이 모르는 섹션을 넣어 읽기 전용으로 여는지다.
+        bool readOnly = false;
+    };
+    constexpr PackageDependencyKind Soft = PackageDependencyKind::Soft;
+    constexpr PackageDependencyKind Hard = PackageDependencyKind::Hard;
+    const Case cases[] = {
+        // 기본값이 옛 대상에서 지금 것으로 바뀌었다.
+        {false, true, Soft, true, true, true},
+        {false, true, Soft, false, true, false},
+        // 옛 기본값에는 Soft가 없었다.
+        {false, false, Soft, true, true, true},
+        {false, false, Soft, false, true, false},
+        // 옛 기본값의 대상이 EditorOnly 필드에 있었다.
+        {true, true, PackageDependencyKind::EditorOnly, true, false, true},
+        // 파일에 적힌 값의 대상이 목록에 없다.
+        {true, true, Soft, true, true, false},
+        // 기본값은 Hard를 만들지 못한다.
+        {false, true, Hard, true, true, false},
+        // 읽기 전용이면 남는 Hard는 모르는 필드의 것일 수 있다. 읽은 값의 대상은 그래도 있어야
+        // 한다.
+        {false, true, Hard, true, true, true, true},
+        {true, true, Soft, true, true, false, true},
+    };
+    uint64 id = 760;
+    for (const Case& one : cases) {
+        const Array<uint8> file = WriteSoftDefaults(env, id, one.moved, PackageKind::Editor);
+        REQUIRE(!file.IsEmpty());
+        auto contents = ReadWith(env, file, PackageKind::Editor, true);
+        REQUIRE(contents);
+        Array<PackageDependencyEntry> dependencies(allocator);
+        for (const PackageDependencyEntry& entry : contents.Value().dependencies) {
+            if (!one.dropStored || entry.kind != Soft) {
+                REQUIRE(dependencies.TryPushBack(entry));
+            }
+        }
+
+        if (one.addOld) {
+            REQUIRE(dependencies.TryPushBack(PackageDependencyEntry{
+                oldTarget, one.kind, one.kind == Hard ? TestAssetType() : TypeId{}, false}));
+        }
+
+        dependencies.Sort(DependencyLess);
+        const PackageSummary& summary = contents.Value().summary;
+        Array<PackageClassDefaults> rows = CopyEntries(allocator, summary.classDefaults);
+        for (PackageClassDefaults& row : rows) {
+            if (one.changed && row.type == TestSoftDefaultPartType()) {
+                row.fingerprint.bytes[0] ^= 1;
+            }
+        }
+
+        const Array<uint8> judged =
+            WithSummary(allocator, file, true, summary.types.View(), rows.View());
+        EditablePackage edit(allocator);
+        REQUIRE(edit.Parse(judged.View()));
+        // 의존이 없으면 writer처럼 섹션을 뺀다(항목이 0인 섹션은 그것만으로 손상이다).
+        if (dependencies.IsEmpty()) {
+            REQUIRE(edit.Remove(PackageSectionKind::Dependencies));
+        } else {
+            const Array<uint8> section = DependenciesBytes(
+                allocator, dependencies.View(), static_cast<uint32>(dependencies.Size()));
+            REQUIRE(edit.Replace(PackageSectionKind::Dependencies, section.View()));
+        }
+
+        const uint8 unknown[4] = {1, 2, 3, 4};
+        if (one.readOnly) {
+            REQUIRE(edit.Insert(PackageKnownSectionKinds + 1, 0, unknown) != nullptr);
+        }
+
+        PackageLoadState state(allocator, *env.target, env.types, env.target->OwnerAccess(),
+                               LoadOptions(PackageKind::Editor));
+        AssetDiagnostic failure;
+        const Result<void> prepared = state.Prepare(edit.Build(), &failure);
+        CHECK(prepared.IsOk() == one.opens);
+        CHECK(!one.opens || state.IsReadOnly() == one.readOnly);
+        if (!one.opens) {
+            CHECK(failure.code == AssetDiagnosticCode::CorruptPackage);
+            CHECK(failure.section == static_cast<uint32>(PackageSectionKind::Dependencies));
+        }
+
+        id += 2;
     }
 }
 

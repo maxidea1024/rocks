@@ -25,6 +25,8 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
 #include <Texture/SparseVolumeTexture.generated.h>
@@ -70,6 +72,12 @@ constexpr uint64 GroundB = 0x74;
 constexpr uint64 GroundMaterial = 0x83;
 constexpr uint64 GroundInstance = 0x84;
 constexpr Guid VolumeParameterId{0x83, 1};
+// 물리 재질 출력 시험의 에셋이다(같은 순서 규칙).
+constexpr uint64 PhysicalSoil = 0x75;
+constexpr uint64 PhysicalRock = 0x76;
+constexpr uint64 PhysicalOutputMaterial = 0x85;
+constexpr uint64 PhysicalOutputInstance = 0x86;
+constexpr uint64 BrokenPhysicalMaterial = 0x87;
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float DistanceA = 0.25f;
 constexpr float DistanceB = 0.75f;
@@ -702,6 +710,48 @@ struct MaterialCacheRig {
         return linked && Publish(id, Move(package.Value()), instance);
     }
 
+    bool AddPhysicalMaterial(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle physical = Make<PhysicalMaterial>(
+            registry, GeneratedType<PhysicalMaterial>::Id(), package.Value().Handle(), "");
+        return !physical.IsNull() && Publish(id, Move(package.Value()), physical);
+    }
+
+    // 물리 재질 표가 흙과 바위이고 셰이더의 출력 목록이 outputs(표 번호)인 머티리얼 패키지다.
+    bool AddPhysicalOutputs(uint64 id, Span<const uint32> outputs) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            for (const uint64 physical : {PhysicalSoil, PhysicalRock}) {
+                if (!registry.AddReference(access, material, value.referencedPhysicalMaterials,
+                                           HandleOf(physical))) {
+                    return false;
+                }
+            }
+
+            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+            return material::WriteMaterialShaderTraits(material::MaterialShaderTraits(allocator),
+                                                       artifact.traits)
+                       .IsOk() &&
+                   artifact.physicalMaterialOutputs.TryAppend(outputs).IsOk() &&
+                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
     // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
     // 빌린다).
     bool AddFiles(const MaterialCacheRig& from) noexcept {
@@ -1143,6 +1193,45 @@ TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
     }
 }
 
+// Polyte 대체 머티리얼은 인스턴스가 부모의 것을 물려받고, 자기 자신이면 없는 것이다(Docs/Design/
+// Polyte 12.4절).
+TEST(WorldIntegration_MaterialRenderCachePolyteOverride) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    const material::MaterialShaderTraits traits(rig.allocator);
+    const auto add = [&](uint64 id, uint64 replacement) noexcept {
+        bool assigned = false;
+        const bool added = rig.AddTraitMaterial(id, traits, [&](Material& value) noexcept {
+            assigned = value.virtualizedGeometryOverride.TryAssign(FixedId(replacement), {}).IsOk();
+        });
+        return added && assigned;
+    };
+    REQUIRE(add(RootMaterial, MaskedMaterial));
+    REQUIRE(rig.AddPlainInstance(OverrideInstance, RootMaterial));
+    REQUIRE(add(MaskedMaterial, MaskedInstance));
+    REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+    REQUIRE(rig.AddBlendMaterial(TranslucentMaterial, BlendMode::Translucent));
+    REQUIRE(rig.Start());
+    struct Case {
+        uint64 id;
+        AssetId replacement;
+    };
+
+    const Case cases[] = {{RootMaterial, FixedId(MaskedMaterial)},
+                          {OverrideInstance, FixedId(MaskedMaterial)},
+                          {MaskedMaterial, FixedId(MaskedInstance)},
+                          {MaskedInstance, AssetId{}},
+                          {TranslucentMaterial, AssetId{}}};
+    for (const Case& entry : cases) {
+        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(entry.id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.polyteOverride == entry.replacement);
+        CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
+}
+
 // toon profile 머티리얼도 같은 규칙이다(Docs/Design/ToonShading 5절): 정보에 칸 에셋과 값이 실리고
 // desc는 칸 수만 갖는다. null 칸 머티리얼은 Failed다.
 TEST(WorldIntegration_MaterialRenderCacheToonProfiles) {
@@ -1382,6 +1471,7 @@ TEST(WorldIntegration_MaterialRenderCacheVirtualTextures) {
     REQUIRE(root.desc->virtualTextures.Size() == 1);
     CHECK(root.desc->virtualTextures[0].asset == FixedId(GroundA));
     CHECK(root.desc->referencedTextureCount == 0);
+    CHECK(root.physicalMaterialOutputs.IsEmpty());
     REQUIRE(root.desc->parameters.Size() == 1);
     CHECK(root.desc->parameters[0].texture == 0);
 
@@ -1397,6 +1487,44 @@ TEST(WorldIntegration_MaterialRenderCacheVirtualTextures) {
 
     CHECK(rig.materials->Release(FixedId(GroundInstance)));
     CHECK(rig.materials->Release(FixedId(GroundMaterial)));
+}
+
+// 물리 재질 출력은 출력 번호 순서의 에셋으로 나온다(Docs/Design/MaterialSystem 21.5절). 인스턴스는
+// 부모의 목록을 물려받고, 그런 출력이 없으면 빈다. 표 밖의 번호는 손상이다.
+TEST(WorldIntegration_MaterialRenderCachePhysicalMaterialOutputs) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddPhysicalMaterial(PhysicalSoil));
+    REQUIRE(rig.AddPhysicalMaterial(PhysicalRock));
+    const uint32 outputs[] = {1, 0, 1};
+    const uint32 broken[] = {0, 2};
+    REQUIRE(rig.AddPhysicalOutputs(PhysicalOutputMaterial, outputs));
+    REQUIRE(rig.AddPlainInstance(PhysicalOutputInstance, PhysicalOutputMaterial));
+    REQUIRE(rig.AddPhysicalOutputs(BrokenPhysicalMaterial, broken));
+    REQUIRE(rig.Start());
+
+    for (const uint64 id : {PhysicalOutputMaterial, PhysicalOutputInstance}) {
+        REQUIRE(rig.materials->Acquire(FixedId(id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        REQUIRE(info.physicalMaterialOutputs.Size() == 3);
+        CHECK(info.physicalMaterialOutputs[0] == FixedId(PhysicalRock));
+        CHECK(info.physicalMaterialOutputs[1] == FixedId(PhysicalSoil));
+        CHECK(info.physicalMaterialOutputs[2] == FixedId(PhysicalRock));
+    }
+
+    REQUIRE(rig.materials->Acquire(FixedId(BrokenPhysicalMaterial)));
+    MaterialRenderInfo failed;
+    REQUIRE(rig.Run(FixedId(BrokenPhysicalMaterial), failed));
+    CHECK(failed.state == MaterialRenderState::Failed);
+    CHECK(failed.error == ErrorCode::CorruptData);
+    CHECK(failed.physicalMaterialOutputs.IsEmpty());
+
+    for (const uint64 id :
+         {PhysicalOutputMaterial, PhysicalOutputInstance, BrokenPhysicalMaterial}) {
+        CHECK(rig.materials->Release(FixedId(id)));
+    }
 }
 
 // 텍스처를 쓰는 머티리얼 시험의 에셋이다(AssetId 오름차순).
@@ -1555,6 +1683,36 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot ==
           rig.TextureOf(TextureA).handle.slot);
     rig.ReleaseRetired();
+}
+
+// 준비가 실패하면(번역되지 않는 머티리얼) 원인은 이미 남아 있으므로 캐시는 Error도 Warning도 남기지
+// 않는다. 지금 판은 남고 실패 표시도 같다. 읽기가 실패하면 캐시가 새 판의 Error를 남긴다
+// (AssetSystem 22.11절).
+TEST(WorldIntegration_MaterialRenderCacheDoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        texture_cache_test::LogErrorCapture logs("WorldIntegration.Materials");
+        REQUIRE(logs.started);
+        MaterialCacheRig version;
+        REQUIRE(CookProfiles(version, {ProfileB, ProfileB}));
+        MaterialCacheRig rig;
+        REQUIRE(StartProfiles(rig));
+        const MaterialRenderInfo old = rig.InfoOf(RootMaterial);
+        REQUIRE(rig.Save(version, {RootMaterial}));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(RootMaterial);
+        } else {
+            TestPackageIo::File* file = rig.io.FindFile(version.paths[2].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        CHECK(rig.materials->Update() == 0 && rig.materials->NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        CHECK(rig.materials->NextCount() == 0);
+        CHECK(rig.InfoOf(RootMaterial).desc == old.desc && rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(logs.Errors() == (isPrepareFailure ? 0u : 1u) && logs.Warnings() == 0);
+        rig.ReleaseRetired();
+    }
 }
 
 // 첫 로드가 Failed인 머티리얼은 고쳐 저장하면 살아난다. 준비하는 동안 또 저장하면 마지막 판만

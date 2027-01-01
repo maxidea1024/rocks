@@ -2,6 +2,7 @@
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelAsset.generated.h>

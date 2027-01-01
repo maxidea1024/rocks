@@ -1,5 +1,6 @@
 #include "TerrainCombinationSceneTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>

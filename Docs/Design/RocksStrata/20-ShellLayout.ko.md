@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 14(2026-12-25 — 20.6절·20.12절 4·8: 떠 있는 창을 배치 파일에 저장). 개정 13(2026-12-25 — 20.12절 3: 닫힌 자리를 배치 파일에 저장). 개정 12(2026-12-25 — 모드 콤보는 51장). 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 16(2027-01-01 — 20.9절 1·2: Inspector 몫을 UE와 같게 1 / 1.4로, 배치 판 9). 개정 15(2026-12-31 — 20.12절 3: 열지 않는 확장의 가장자리 배치도 닫힌 자리가 됨). 개정 14(2026-12-25 — 20.6절·20.12절 4·8: 떠 있는 창을 배치 파일에 저장). 개정 13(2026-12-25 — 20.12절 3: 닫힌 자리를 배치 파일에 저장). 개정 12(2026-12-25 — 모드 콤보는 51장). 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -80,6 +80,9 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 16 | 2026-12-31 | 20.13절: 창 오른쪽의 옆 칸(패널을 탭 없이 나란히 두는 자리), Alt+F1·F1, 상태 표시줄 단추 |
+| 17 | 2026-12-31 | 20.13절 5·10: 옆 칸 머리 줄의 그림과 높이, 상태 표시줄 단추의 글자를 세로 가운데에(UiToolkit 32.6절) |
+| 15 | 2026-12-30 | 확장 패널의 `placement.edge`를 닫힌 자리로 선언한다(20.12절 3) |
 | 14 | 2026-12-25 | 떠 있는 창의 자리·크기·배치를 배치 파일에 저장하고 다음 실행에 다시 연다(UiToolkit 33.25절, UE와 같다). Save Layout도 싣고, Reset Layout은 떠 있는 창을 거둔다 |
 | 13 | 2026-12-25 | 닫은 패널의 자리를 배치 파일에 저장한다(20.12절 3 — UiToolkit 33.19절 1 개정 19, UE와 같다). 독 창 제어의 함수가 집 창을 받는다(UiToolkit 33.24절 — 에셋 편집기 창의 탭도 창 밖에 띄운다) |
 | 12 | 2026-12-25 | 20.11절: 모드 콤보의 자리를 51장(편집 모드 틀)으로 넘김 |
@@ -102,13 +105,13 @@ public:
 1. **확인한 사실**(UE 5.8 `Source/Editor/LevelEditor/Private/SLevelEditor.cpp` 1702–1778행 `LevelEditor_Layout_v1.8`):
    - 맨 위 가로 분할: 왼쪽(몫 1) 세로 분할 | 오른쪽 기둥(몫 0.25, 세로 분할 — 창 높이 전체).
    - 왼쪽 세로 분할: 위(몫 0.75) = 세로 도구 막대(0.15, 탭 줄 숨김)·Place Actors(닫힘)·레벨 뷰포트(몫 1, 탭 줄 숨김 — 탭 이름 "Viewport 1", 1490행) | 아래(몫 0.4) = Content Browser 1·Sequencer·Output Log 묶음(모두 닫힘 — UE 5는 상태 표시줄 서랍 Content Drawer·Output Log로 연다).
-   - 오른쪽 기둥: 위(몫 0.4) Outliner(열림)·Layers(닫힘) | 아래 Details(열림)·World Settings(닫힘).
+   - 오른쪽 기둥: 위(몫 0.4) Outliner(열림)·Layers(닫힘) | 아래(몫 1) Details(열림)·World Settings(닫힘).
 2. **STD157 — 기본 배치는 UE `LevelEditor_Layout_v1.8`이다.**
    - 가운데: 레벨 뷰포트 자리 패널 `LevelViewport`("Viewport 1"). 장면 그리기(ST9b)가 오기 전에는 셸 안내 패널("The level viewport will appear here.")이다. ST9b의 `EditorViewport` 모듈이 같은 ID로 내용을 맡는다(셸 자리 패널은 그때 뺀다).
-   - 오른쪽 기둥: Outliner를 독 영역 오른쪽 가장자리(몫 0.2 — UE 1 : 0.25)에, Inspector를 그 아래(몫 0.6 — UE Outliner 0.4)에 붙인다. 가장자리라 창 높이 전체다.
+   - 오른쪽 기둥: Outliner를 독 영역 오른쪽 가장자리(몫 0.2 — UE 1 : 0.25)에, Inspector를 그 아래(몫 1 / 1.4 — UE Outliner 0.4 : Details 1)에 붙인다. 가장자리라 창 높이 전체다.
    - 아래: Asset Browser·Output Log 묶음을 뷰포트 아래(몫 0.3)에 둔다. UE는 이 묶음이 닫혀 있고 서랍으로 연다 — 서랍(L2)이 생기면 기본 닫힘으로 바꾼다. 그 전에는 열어 둔다(에셋을 열 길이 없어지지 않게).
    - Tool Parts는 기본 배치에서 닫는다(개발 도구 — Window 메뉴로 연다, UE Widget Reflector처럼).
-   - 셸 배치 판 `ShellLayoutVersion` 6(옛 저장 배치는 기본 배치로 바뀐다 — STD32).
+   - 셸 배치 판 `ShellLayoutVersion` 6(Inspector 몫을 0.6에서 고친 뒤 9 — 옛 저장 배치는 기본 배치로 바뀐다 — STD32).
 3. **가장자리 붙이기**: `DockManager::DockAtEdge(id, side, share)`(UiToolkit — 루트를 새 분할로 감싼다, Center는 InvalidArgument), `PanelRegistry::DockAtEdge`, `PanelPlacement::edge`(참이면 relativeTo 대신 독 영역 가장자리 side). 확장 등록 순서와 무관하게 오른쪽 기둥이 창 높이 전체다.
 4. **후속**:
    - L2 상태 표시줄 서랍: Content Drawer(Asset Browser)·Output Log 단추와 아래에서 올라오는 서랍(UE `SStatusBar`·`FStatusBarDrawer`). 생기면 아래 묶음을 기본 닫힘으로 바꾸고 판을 올린다.
@@ -225,7 +228,7 @@ public:
 3. **STD168 — 닫힌 자리**(UE `ClosedTab`, UiToolkit 33.19절):
    - 탭을 닫으면 그 묶음이 비어도 독 트리에 남아 자리를 지킨다(UE와 같다 — UiToolkit 33.19절 1 개정 18). 다시 열면 원래 자리와 몫으로 돌아온다.
    - 기본 배치의 닫힌 자리는 등록 때 선언한다(`PanelRegistry::SetClosedPlace` → `DockManager::SetClosedPlace`): Output Log(셸)·Asset Browser(확장)는 `LevelViewport` 아래(Bottom, 몫 `ShellBottomPanelShare` 0.35)다. 같은 자리를 선언한 탭 중 하나가 열려 있으면 그 탭 묶음에 함께 든다(UE 한 묶음).
-   - 확장 등록(`PanelExtension`)은 `openOnRegister = false`이고 `placement.relativeTo`가 있으면 그것을 닫힌 자리로 선언한다(가장자리 `edge`는 기준 탭이 없어 닫힌 자리가 되지 않는다 — 열지 않는 가장자리 확장은 없다)(UE 배치의 `ClosedTab`). 배치에 없는 탭은 placement를 비운다 → 새 창. Inspector 2–4는 placement를 뺀다(UE Details 2–4).
+   - 확장 등록(`PanelExtension`)은 `openOnRegister = false`이고 `placement.relativeTo`가 있으면 그것을 닫힌 자리로 선언한다(UE 배치의 `ClosedTab`). `placement.edge`면 그 가장자리를 닫힌 자리로 선언한다(개정 15 — `SetClosedEdge`, UiToolkit 33.19절 1 개정 29). 개정 14까지는 가장자리를 알림 없이 버려서, 오른쪽에 붙어야 할 AI Agent 패널이 새 창으로 열렸다. 선언하지 못한 자리(독 영역의 오류, 기준 없이 `side`만 적은 배치)는 Warning 로그로 알리고 새 창에 연다. 배치에 없는 탭은 placement를 비운다 → 새 창. Inspector 2–4는 placement를 뺀다(UE Details 2–4).
    - 셸 패널 ID는 공개 헤더 `EditorFramework/Shell/ShellPanelIds.h`(`ShellViewportPanelId` "LevelViewport"·`ShellOutputLogPanelId` "OutputLog"·`ShellBottomPanelShare`)에 둔다(Asset Browser 모듈이 자리를 가리킨다).
    - 닫힌 자리는 배치 파일에 저장한다(개정 12 — UE와 같다). 다음 실행에서도 닫은 자리에 열린다. 배치 파일에 없는 패널은 선언한 기본 자리다.
 4. **STD169 — 떠 있는 창과 끝내기**:
@@ -243,3 +246,27 @@ public:
 | L4 | 완료 — `DockManager` 닫힌 자리, `DockWindowController` 창 열기·앞으로·닫기, `PanelWindowHost`·`PanelDesc::windowSize`·`SetClosedPlace`, `ShellPanelWindows`, `ShellPanelIds.h`, 확장 닫힌 자리 선언, Inspector 2–4 placement 빼기, Run 끝 탭 닫힘, `PanelRegistry::Close`, 배치 판 8 | EngineTests `ToolElements_DockClosedPlace*` 4개, EditorTests `ShellExtensions_PanelOpenFollowsTheUnrealOrder`, self-test 캡처 직접 확인 |
 
 8. **떠 있는 창의 자리**(개정 13): 셸 배치 파일이 떠 있는 창도 싣는다. 규칙은 UiToolkit 33.25절이다. Save Layout은 지금 떠 있는 창까지 저장하고, Reset Layout은 떠 있는 창을 거둔다. 한 번도 띄운 적 없는 패널은 기본 크기로 가운데에 열린다.
+
+### 20.13 옆 칸(개정 16)
+
+AI 대화처럼 작업을 보면서 계속 쓰는 패널은 탭으로 두면 다른 패널을 가리거나 배치를 흩뜨린다. 그런 패널은 창 오른쪽의 옆 칸에 연다. 옆 칸은 독 영역 옆에 나란히 서므로 뷰포트를 덮지 않는다(20.10절의 서랍은 독 영역 위에 겹치고 바깥을 누르면 닫힌다).
+
+1. **자리**: 옆 칸은 독 영역 칸의 오른쪽에서 툴바 줄 아래부터 상태 표시줄 위까지다. 주 창의 레벨 탭과 에셋 편집기 창마다 하나씩 있다. 띄운 패널 창에는 없다. 보이는 칸은 한 번에 하나이고, 그 칸에 드는 패널도 하나다.
+2. **`SideDrawerArea`**(ToolElements/Drawers): 내용과 칸을 나누는 요소다.
+   - 폭은 픽셀이다. 창 크기를 바꾸면 내용의 폭만 바뀐다. 칸의 왼쪽 끝을 끌어 폭을 바꾸고, 놓을 때 알린다.
+   - 폭은 패널이 정한 최소 폭(기본 320) 이상이고, 내용에 240을 남긴다. 창이 좁아 둘 다 지킬 수 없으면 최소 폭이 먼저다. 창 때문에 줄어든 폭은 저장하지 않는다.
+   - 닫힌 칸은 자리도 요소도 없다. 머리 줄(`SetSide`의 `head`)은 칸 위에 제 높이로 놓는다.
+3. **패널 선언**: `PanelDesc::side`(`PanelSidePlace` — `width`가 0보다 크면 옆 칸에 여는 패널, `minWidth`)다. 옆 칸이 없는 등록부(시험·UiDemo)에서는 다른 패널과 같다.
+4. **여는 순서**(20.12절 STD167에 한 단계를 더한다): 열린 탭 → 떠 있는 창의 탭 → **옆 칸**(사용자가 탭으로 바꾸지 않은 패널) → 닫힌 자리 → 새 창.
+   - 창은 지금 활성인 창이다. 활성 창에 옆 칸이 없으면 마지막에 옆 칸을 연 창, 그것도 없으면 주 창이다.
+   - 이미 다른 창에 열려 있으면 그 내용을 지금 창으로 옮긴다. 다시 만들지 않으므로 치던 글과 스크롤이 남는다.
+   - 열면 내용에 초점을 준다(내용의 `FocusDelegate`). 닫을 때 초점이 칸 안에 있었으면 열기 전 요소로 돌린다.
+   - `IsOpen`·`Close`·`Unregister`·`CloseOwner`는 옆 칸도 본다. Window 메뉴의 체크와 열기가 그대로 맞는다.
+5. **머리 줄과 탭 오가기**: 옆 칸의 맨 위에는 높이 26의 머리 줄이 있다(UE 5.9 Assistant 창과 같다). 왼쪽에 패널의 그림(`PanelDesc::icon`), 가운데에 이름, 오른쪽 끝에 Dock as Tab과 Close다. 탭이 되면 머리 줄은 없고(탭이 이름을 보인다) Move to Side Panel 단추를 패널 내용의 도구 줄 끝에 둔다(`PanelContext::barEnd` — 20.10절의 서랍과 같다). 내용이 받지 않으면 내용 위에 한 줄을 둔다. 이 줄의 보이기는 단추의 보이기를 읽지 않고 패널이 옆 칸에 있는지로 정한다. 부모의 묶음은 자식보다 먼저 평가되고 접힌 부모의 자식은 평가되지 않아, 단추의 값을 읽으면 한번 접힌 줄이 다시 나타나지 않는다. 옮길 때 내용은 그대로 옮긴다. 마지막에 고른 자리를 기억해, 닫았다 열어도 그 자리에 연다.
+6. **창이 닫힐 때**: 옆 칸이 열린 에셋 편집기 창을 닫으면 내용은 주 창의 옆 칸으로 간다(대화가 끊기지 않게). 초점과 앞 창은 바꾸지 않는다.
+7. **저장**: `SideDrawerSettings`(EditorBackend, 사용자 층 `Editor.SideDrawer`)의 `openPanel`·`width`·`tabPanels`다. 다음 실행에서 `openPanel`을 주 창에 다시 열되 초점은 주지 않는다. 등록되지 않은 id(꺼진 플러그인)는 건너뛰고 값을 남긴다. 셸이 끝나며 닫히는 것은 저장하지 않는다. 사람 없는 실행은 읽지도 쓰지도 않는다. Reset Layout은 옆 칸을 건드리지 않는다(독 배치가 아니다).
+8. **명령**(`Strata.MainFrame`): `Toggle Side Panel` Alt+F1은 이 창의 옆 칸을 닫거나, 마지막에 쓴 옆 칸 패널을 이 창에 연다(없으면 처음 등록된 패널). 그 패널이 탭이면 탭을 앞으로 낸다. `Explain This` F1은 커서 밑 요소를 도움말 확장에 넘긴다(9). 명령은 창마다 단다.
+9. **도움말 확장**(`ShellExtensions::RegisterElementHelp`): 확장은 `ElementHelpSubject`를 받는다. 이름(접근성 이름), 툴팁, 바깥으로 가며 모은 이름들(가까운 것부터 최대 여섯), 창 제목이다. 커서 밑에 아무것도 없으면 초점 요소를 쓴다. 확장이 없으면 명령은 꺼져 있다. 여럿이면 처음 등록한 것이 받는다.
+10. **상태 표시줄 단추**: 새 틀은 없다. 확장이 `Shell.StatusBar.ToolBar` 메뉴에 항목을 더하고 `ShellExtensions::TogglePanel`을 부른다. 이 창의 옆 칸에 열려 있으면 닫고, 아니면 연다. 그 메뉴는 에셋 편집기 창에도 있다.
+11. **셸 연결**: `ShellSideDrawer`(EditorFramework 비공개 — `PanelSideHost`)가 창 목록과 열린 내용을 쥔다. `PanelRegistry::SetSideHost`로 단다. 확장을 끊기 전에 저장을 멈춘다.
+12. **시험**: EngineTests `ToolElements_SideDrawer*`(나누기, 최소 폭, 좁은 창, 끌기와 알림, 닫은 뒤 전체 폭). EditorTests `PanelRegistry_Side*`(여는 순서, 창 옮기기, 탭과 오가며 같은 내용, 닫기·빼기, 창이 닫힐 때 주 창으로, 저장 값과 되살리기, 단추를 받지 않는 내용), `ShellExtensions_ElementHelp*`. self-test는 옆 칸을 열어 캡처하고 폭·옮기기를 본다.

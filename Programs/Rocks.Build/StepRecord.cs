@@ -19,14 +19,15 @@ public sealed record StepRecord(string Key, IReadOnlyList<StepKeyPart> KeyParts,
 /// <summary>key 항목 하나다(이름과 digest).</summary>
 public sealed record StepKeyPart(string Name, string Digest);
 
-/// <summary>출력 하나의 기록이다: 내용 해시와 그 해시를 잴 때의 (크기, 수정 시각, 파일 ID)다. FileId가 비면 늘 다시 해시한다.</summary>
-public sealed record StepOutput(string Hash, long Size, long ModifiedTicks, string FileId)
+/// <summary>출력 하나의 기록이다: 내용 해시와 그 해시를 잴 때의 (크기, 수정 시각, 파일 ID)다. FileId가 비면 늘 다시 해시한다. RecordedAt은
+/// 해시를 잰 때다(UTC ticks — 옛 기록은 0).</summary>
+public sealed record StepOutput(string Hash, long Size, long ModifiedTicks, string FileId, long RecordedAt = 0)
 {
     /// <summary>지금 파일을 잰다(해시를 먼저 재고 그 뒤의 메타데이터를 적는다 — IncrementalStore.Publish와 같은 순서).</summary>
     public static StepOutput Measure(string path)
     {
         string hash = Fingerprints.FileHash(path);
-        return FileIdentity.TryGet(path, out FileIdentity identity) ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId) : new(hash, 0, 0, "");
+        return FileIdentity.TryGet(path, out FileIdentity identity) ? new(hash, identity.Size, identity.ModifiedTicks, identity.FileId, DateTime.UtcNow.Ticks) : new(hash, 0, 0, "");
     }
 }
 

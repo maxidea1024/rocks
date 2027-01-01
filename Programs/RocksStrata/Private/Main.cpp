@@ -12,6 +12,7 @@
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <ModuleLoader/HostServices.h>
 #include <EditorShellApi/EditorShell.h>
@@ -24,6 +25,8 @@
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <Platform/Atomics.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/WindowScaleOverride.h>
+#include <PlatformWindow/WorkAreaLimit.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressTypes.h>
@@ -44,21 +47,45 @@ constexpr rocks::StringView NoSplashArgument = "--no-splash";
 // -gpuvalidation, Sandbox --gpu-validation과 같은 이름).
 constexpr rocks::StringView GraphicsValidationArgument = "--graphics-validation";
 constexpr rocks::StringView GpuValidationArgument = "--gpu-validation";
+// 그래픽 카드 대신 CPU로 그린다(Docs/Design/RocksStrata 16.5절 1 — UE -warp).
+constexpr rocks::StringView WarpArgument = "--warp";
 // 자동 로드 파일을 보지 않고 홈 창으로 시작한다(43장 STD263 — UE -norecentproject).
 constexpr rocks::StringView NoRecentProjectArgument = "--no-recent-project";
 // 자동 로드를 건너뛰는 인자다: 시험·캡처·명령 모드가 사람의 "Load on Startup"에 따라 달라지지
 // 않는다.
 constexpr rocks::StringView AutoLoadSkipArguments[] = {
     SelfTestArgument, SnapshotArgument, NoRecentProjectArgument, rocks::editor::StrataRunArgument};
+// 프로젝트가 켜지 않은 엔진 플러그인도 싣는 인자다: text-sync는 디스크의 모든 엔진 플러그인 문구를
+// 모으고 그 타입이 모두 등록돼 있어야 한다(Docs/Design/BuildTargets 3.13절).
+constexpr rocks::StringView KeepDisabledPluginArguments[] = {"--run=text-sync"};
 // self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
 // 이름>`).
 constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
 // self-test가 함께 실을 컴파일된 Sparks 프로젝트의 기술자다(Docs/Design/LevelScript 11.10절 —
 // `--self-test-scripts=<.rocksproject 경로>`).
 constexpr rocks::StringView SelfTestScriptsArgument = "--self-test-scripts=";
+// self-test 가운데 돌 검사를 고르고 나누는 인자다(Docs/Design/RocksStrata 16.15절).
+constexpr rocks::StringView SelfTestOnlyArgument = "--self-test-only=";
+constexpr rocks::StringView SelfTestSkipArgument = "--self-test-skip=";
+constexpr rocks::StringView SelfTestPartArgument = "--self-test-part=";
+constexpr rocks::StringView SelfTestListArgument = "--self-test-list";
+constexpr rocks::StringView SelfTestFolderArgument = "--self-test-folder=";
+// 작은 화면에서 도는 것처럼 창을 놓는다(`--self-test-screen=1024x720` — 작업 영역의 크기).
+constexpr rocks::StringView SelfTestScreenArgument = "--self-test-screen=";
+// 창이 이 배율의 모니터에 있는 것처럼 연다(`--ui-scale=150` — 100이 그대로다).
+constexpr rocks::StringView UiScaleArgument = "--ui-scale=";
+// 켜 둔 에디터의 창을 밖의 스크립트가 찍게 한다(Docs/Design/RocksStrata 16.16절 —
+// `--capture-requests= <폴더>`).
+constexpr rocks::StringView CaptureRequestsArgument = "--capture-requests=";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::TextLiteral SplashTitle = rocks::Invariant("Rocks Strata");
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
+// self-test가 흉내 낼 수 있는 화면의 크기다(픽셀).
+constexpr rocks::uint32 SelfTestScreenMinimum = 320;
+constexpr rocks::uint32 SelfTestScreenMaximum = 16384;
+// 흉내 낼 수 있는 화면 배율이다(%). Windows의 설정이 허락하는 범위다.
+constexpr rocks::uint32 UiScaleMinimum = 100;
+constexpr rocks::uint32 UiScaleMaximum = 500;
 // 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
 constexpr rocks::usize SplashVersionBytes = 64;
 // 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
@@ -132,6 +159,70 @@ rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
     }
 
     return {};
+}
+
+// 값을 빠뜨린 인자가 없는지다(RocksStrata 16.15절). `--self-test-only=`나
+// `--self-test-only Tryout`을 못 본 척하면 고른 것 대신 전부를 돈다.
+bool HasSelfTestValues(rocks::Span<const rocks::StringView> arguments) noexcept {
+    constexpr rocks::StringView Prefixes[] = {
+        SelfTestTypeArgument,   SelfTestScriptsArgument, SelfTestOnlyArgument,
+        SelfTestSkipArgument,   SelfTestPartArgument,    SelfTestFolderArgument,
+        SelfTestScreenArgument, CaptureRequestsArgument, UiScaleArgument};
+    for (const rocks::StringView argument : arguments) {
+        for (const rocks::StringView prefix : Prefixes) {
+            if (argument == prefix || argument == prefix.SliceBytes(0, prefix.ByteCount() - 1)) {
+                rocks::Log::Error(rocks::editor::LogRocksStrata,
+                                  "{Argument} has no value; write it as {Prefix}<value>", argument,
+                                  prefix);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 창의 배율을 정한다. 인자가 없으면 모니터 그대로다. 배율로 읽을 수 없으면 거짓이다.
+bool ApplyUiScale(rocks::StringView percent) noexcept {
+    if (percent.IsEmpty()) {
+        return true;
+    }
+
+    const auto value = rocks::TryParseUInt32(percent);
+    if (value && value.Value() >= UiScaleMinimum && value.Value() <= UiScaleMaximum) {
+        rocks::platform::SetWindowScaleOverride(static_cast<float>(value.Value()) / 100.0f);
+        return true;
+    }
+
+    rocks::Log::Error(rocks::editor::LogRocksStrata,
+                      "The UI scale {Scale} is not a percentage from {Min} to {Max}", percent,
+                      UiScaleMinimum, UiScaleMaximum);
+    return false;
+}
+
+// self-test의 화면 크기를 정한다. 인자가 없으면 모니터 그대로다. 크기로 읽을 수 없으면 거짓이다.
+bool ApplySelfTestScreen(rocks::StringView size) noexcept {
+    if (size.IsEmpty()) {
+        return true;
+    }
+
+    const rocks::usize cross = size.Find("x");
+    if (cross != rocks::StringView::NotFound) {
+        const auto width = rocks::TryParseUInt32(size.SliceBytes(0, cross));
+        const auto height =
+            rocks::TryParseUInt32(size.SliceBytes(cross + 1, size.ByteCount() - cross - 1));
+        if (width && height && width.Value() >= SelfTestScreenMinimum &&
+            height.Value() >= SelfTestScreenMinimum && width.Value() <= SelfTestScreenMaximum &&
+            height.Value() <= SelfTestScreenMaximum) {
+            rocks::platform::SetWorkAreaLimit({static_cast<rocks::int32>(width.Value()),
+                                               static_cast<rocks::int32>(height.Value())});
+            return true;
+        }
+    }
+
+    rocks::Log::Error(rocks::editor::LogRocksStrata,
+                      "The self-test screen {Size} is not a size; write it as 1024x720", size);
+    return false;
 }
 
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
@@ -542,8 +633,20 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
     args.graphicsValidation = HasArgument(arguments, GraphicsValidationArgument);
     args.gpuValidation = HasArgument(arguments, GpuValidationArgument);
+    args.softwareDevice = HasArgument(arguments, WarpArgument);
+    if (!HasSelfTestValues(arguments) || !ApplyUiScale(ArgumentValue(arguments, UiScaleArgument)) ||
+        (args.selfTest && !ApplySelfTestScreen(ArgumentValue(arguments, SelfTestScreenArgument)))) {
+        return rocks::editor::ShellInvalidArgumentsExitCode;
+    }
+
     args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     args.selfTestScripts = ArgumentValue(arguments, SelfTestScriptsArgument);
+    args.selfTestOnly = ArgumentValue(arguments, SelfTestOnlyArgument);
+    args.selfTestSkip = ArgumentValue(arguments, SelfTestSkipArgument);
+    args.selfTestPart = ArgumentValue(arguments, SelfTestPartArgument);
+    args.selfTestList = HasArgument(arguments, SelfTestListArgument);
+    args.selfTestFolder = ArgumentValue(arguments, SelfTestFolderArgument);
+    args.captureRequests = ArgumentValue(arguments, CaptureRequestsArgument);
     // 시작 레벨이다(38장 STD204 — UE 명령줄 맵 토큰).
     args.startupLevel = ArgumentValue(arguments, rocks::editor::StartupLevelArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는
@@ -667,14 +770,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         args.enterStartupStage = &EnterShellStartupStage;
     }
 
-    ReportProjectModules(project, context.Modules());
-
     splash.Enter(rocks::splash::StartupStep::Content);
     if (const int failed = rocks::editor::LoadStrataModules(context.Modules(), args.graphicsBackend,
-                                                            graphicsBackends.Registry());
+                                                            graphicsBackends.Registry(),
+                                                            context.DefaultAllocator());
         failed != 0) {
         return failed;
     }
+
+    // PostEngineInit 모듈까지 실은 뒤에 본다.
+    ReportProjectModules(project, context.Modules());
 
     // 셰이더 고정까지 Content다. 셸이 장치를 만들 때 Shaders, lane 시작 뒤 FirstFrame으로 넘긴다
     // (SplashScreen 7.2a절 개정 12).
@@ -703,7 +808,8 @@ const rocks::launch::ApplicationDescription& Describe() noexcept {
         .opensProject = true,
         .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode,
         .autoLoadProjectFile = rocks::editor::ShellAutoLoadProjectFile,
-        .autoLoadSkipArguments = AutoLoadSkipArguments};
+        .autoLoadSkipArguments = AutoLoadSkipArguments,
+        .keepDisabledPluginArguments = KeepDisabledPluginArguments};
     return description;
 }
 

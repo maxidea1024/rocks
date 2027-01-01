@@ -2,6 +2,7 @@
 
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetCooker/CookRun.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
@@ -31,17 +32,25 @@ constexpr uint32 ZstdAlignment = 8192;
 // 열린 집합 상한 시험의 작은 상한이다.
 constexpr usize TinyOpenLimit = 1;
 
-// 대표 타입이 BaseGameAsset 계열이면 실패하는 처리기다(진단 InvalidSetting).
+// 대표 타입이 BaseGameAsset 계열이면 실패하는 처리기다(진단 InvalidSetting). reported면 원인을 이미
+// 로그로 남겼다고 적는다(22.11절).
 class FailingProcessor final : public CookProcessor {
 public:
+    explicit FailingProcessor(bool reported = false) noexcept : reported_(reported) {
+    }
+
     NuggetProcessorId Identity() const noexcept override {
         return NuggetProcessorId{Guid{0xFA17, 1}, Guid{0xFA17, 2}};
     }
 
     Result<void> Cook(CookContext& context) const noexcept override {
         context.failure->code = AssetDiagnosticCode::InvalidSetting;
+        context.failure->reported = reported_;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+private:
+    bool reported_;
 };
 
 // from 에셋에 Hard 의존 to를 더하는 처리기다(쿠킹은 기본과 같다).
@@ -585,6 +594,45 @@ TEST(CookRun_ErrorsContinue) {
         CHECK(diagnostic.code == AssetDiagnosticCode::CorruptPackage &&
               diagnostic.error != ErrorCode::None);
     }
+}
+
+// 처리기가 원인을 이미 남겼다고 적은 실패만 진단의 reported가 참이다(22.11절 EPS23). 실행기의 자기
+// 진단은 거짓이고, 진단의 순서와 내용은 표시와 상관없이 같다.
+TEST(CookRun_CarriesReportedFailures) {
+    AssetEnv plainEnv;
+    AssetEnv reportedEnv;
+    REQUIRE(plainEnv.Ready() && reportedEnv.Ready());
+    CookRunScene plainScene(plainEnv, true, nullptr, false);
+    CookRunScene reportedScene(reportedEnv, true, nullptr, false);
+    REQUIRE(plainScene.ready && reportedScene.ready);
+    FailingProcessor plain(false);
+    FailingProcessor reported(true);
+    REQUIRE(plainScene.table.Register(IdOf<BaseGameAsset>(), plain));
+    REQUIRE(reportedScene.table.Register(IdOf<BaseGameAsset>(), reported));
+    REQUIRE(plainScene.Prepare() && reportedScene.Prepare());
+    plainScene.project.files.Remove("Leaf.rasset");
+    reportedScene.project.files.Remove("Leaf.rasset");
+    CookRunOutput plainOutput(plainEnv.allocator);
+    CookRunOutput reportedOutput(reportedEnv.allocator);
+    CookRunResult plainResult(plainEnv.allocator);
+    CookRunResult reportedResult(reportedEnv.allocator);
+    REQUIRE(CookPackages(plainEnv.allocator, plainScene.Request(plainOutput), plainResult));
+    REQUIRE(
+        CookPackages(reportedEnv.allocator, reportedScene.Request(reportedOutput), reportedResult));
+    REQUIRE(plainResult.diagnostics.Size() == reportedResult.diagnostics.Size());
+    usize marked = 0;
+    for (usize at = 0; at < plainResult.diagnostics.Size(); ++at) {
+        const CookDiagnostic& first = plainResult.diagnostics[at];
+        const CookDiagnostic& second = reportedResult.diagnostics[at];
+        CHECK(first.code == second.code && first.asset == second.asset &&
+              first.related == second.related && first.error == second.error &&
+              first.warning == second.warning);
+        CHECK(!first.reported);
+        CHECK(second.reported == (second.code == AssetDiagnosticCode::InvalidSetting));
+        marked += second.reported ? 1 : 0;
+    }
+
+    CHECK(marked == 2);
 }
 
 // 처리기 경고(12.14절 10번): 경고는 대상 id·warning = true로 실행 진단에 옮겨지고 HasErrors가 세지

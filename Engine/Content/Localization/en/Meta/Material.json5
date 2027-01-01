@@ -268,10 +268,6 @@
       "source": "Export Resolution Scale",
       "context": "rocks::MaterialLightBakeOverrides::exportResolutionScale DisplayName"
     },
-    "584882be-a8ee-c5af-e1d8-998597d84e8f": {
-      "source": "Render Trace Physical Materials",
-      "context": "rocks::Material::renderTracePhysicalMaterials DisplayName"
-    },
     "596e07d5-f464-65f9-309b-f711d0511837": {
       "source": "Hatching Texture",
       "context": "rocks::ToonProfile::hatchingTexture DisplayName"
@@ -504,10 +500,6 @@
       "source": "Preview",
       "context": "rocks::Material::preview DisplayName"
     },
-    "9c2d76c0-1456-0fb8-1321-35285ea70de8": {
-      "source": "Texture Sampling Scales",
-      "context": "rocks::MaterialBase::textureSamplingScales DisplayName"
-    },
     "9c73899e-439b-86de-6460-29a5a97df11c": {
       "source": "Graph",
       "context": "rocks::MaterialFunction::graph DisplayName"
@@ -551,6 +543,10 @@
     "a4a324ec-ec99-243c-6250-aa650007cc0a": {
       "source": "Cyan",
       "context": "rocks::MaskPhysicalMaterials::cyan DisplayName"
+    },
+    "a4bef780-0801-a28e-3460-a364e89c73bc": {
+      "source": "Override Virtualized Geometry",
+      "context": "rocks::MaterialInstance::overrideVirtualizedGeometry DisplayName"
     },
     "a5065d1d-1e98-c063-8c68-149bc874ba76": {
       "source": "Layer Specular Profiles",
@@ -679,6 +675,10 @@
     "d2aacf1b-2c88-002f-c8f2-cca40afc2477": {
       "source": "Vector Overrides",
       "context": "rocks::MaterialInstance::vectorOverrides DisplayName"
+    },
+    "d34d4c40-2743-21ff-e493-1814e9818e55": {
+      "source": "Layer Physical Materials",
+      "context": "rocks::MaterialInstance::layerPhysicalMaterials DisplayName"
     },
     "d4fc1928-cac3-ad5b-82f3-a3d347e0fbc9": {
       "source": "Specular Ramp",
@@ -811,6 +811,10 @@
     "fb4bca1e-97d9-a68b-0ef1-52a540ad273a": {
       "source": "Half Vector",
       "context": "rocks::SpecularProfileFormat::HalfVector DisplayName"
+    },
+    "fc37961f-c540-1a72-8c7b-5f0132cd4c6a": {
+      "source": "Referenced Physical Materials",
+      "context": "rocks::Material::referencedPhysicalMaterials DisplayName"
     },
     "fce09eab-ee52-0ddc-9e43-926f5da7a13d": {
       "source": "Blend",

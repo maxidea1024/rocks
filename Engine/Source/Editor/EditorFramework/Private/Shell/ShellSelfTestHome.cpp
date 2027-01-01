@@ -12,6 +12,7 @@
 #include "ShellMenuBar.h"
 #include "ShellPixelChecks.h"
 #include "ShellProjectScreenshot.h"
+#include "ShellOutputFolder.h"
 #include "ShellProjectSwitch.h"
 #include "ShellSelfTestProject.h"
 
@@ -102,8 +103,17 @@ bool NewLevelShortcutOpens(ui::UiWindowSet& windows, ui::UiWindow& primary,
     return opened;
 }
 
+// 앞 검사가 포인터를 창 안에 두고 끝나면, 느린 컴퓨터에서는 그 자리의 툴팁이 찍히기 전에 나타나
+// 그림을 덮는다. 포인터를 창 밖으로 옮기고 떠 있는 툴팁을 닫는다.
+void MovePointerAway(ui::UiWindow& window) noexcept {
+    (void)window.App().RoutePointer(
+        {.type = ui::PointerEventType::Move, .position = Vec2{-1.0f, -1.0f}});
+    window.App().CloseToolTip(0);
+}
+
 void CaptureTab(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                 const ui::Element& area, StringView fileName, HomeTabChecks& checks) noexcept {
+    MovePointerAway(primary);
     ShellImage image(allocator);
     if (!checks.Expect(DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image),
                        "the main window is captured")) {
@@ -238,7 +248,7 @@ bool RunProjectPictureSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
     HomeTabChecks checks;
     platform::FileSystem& files = platform::PhysicalFileSystem();
     String descriptor(allocator);
-    if (!checks.Expect(ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
+    if (!checks.Expect(ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectFolder(),
                                                               SelfTestProjectName, descriptor)
                            .IsOk(),
                        "the self-test project path is built")) {

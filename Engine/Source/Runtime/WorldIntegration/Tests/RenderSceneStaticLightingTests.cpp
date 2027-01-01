@@ -116,7 +116,7 @@ TEST(WorldIntegration_StaticLightingWaitsForEveryAtlasTexture) {
     change = lighting.Prepare(world, *rig.connection);
     CHECK((change.answers && !change.usedLevels));
     CHECK(lighting.PendingAtlases() == 1u);
-    CHECK(lighting.FindInstance(world, component, 0, 1).serial == 0u);
+    CHECK(lighting.FindInstance(world, component, 0, 1, {}).serial == 0u);
     CHECK(!lighting.FindLight(world, light).isValid);
     CHECK(!lighting.HasUsedLevels());
 
@@ -129,16 +129,16 @@ TEST(WorldIntegration_StaticLightingWaitsForEveryAtlasTexture) {
     change = lighting.Prepare(world, *rig.connection);
     CHECK((change.answers && change.usedLevels));
     CHECK(lighting.PendingAtlases() == 0u);
-    const RenderSceneInstanceLighting found = lighting.FindInstance(world, component, 0, 1);
+    const RenderSceneInstanceLighting found = lighting.FindInstance(world, component, 0, 1, {});
     CHECK((found.serial != 0u && !found.desc.atlas.IsNull() && found.isBaked));
     CHECK(found.desc.texCoordIndex == 1u);
     CHECK((found.desc.coordinateScaleBias == Vec4(0.5f, 0.5f, 0.25f, 0.0f)));
     CHECK(found.desc.shadowChannelMask == 1u);
-    CHECK(found.IsSame(lighting.FindInstance(world, component, 0, 1)));
+    CHECK(found.IsSame(lighting.FindInstance(world, component, 0, 1, {})));
     const RenderSceneLightLighting litLight = lighting.FindLight(world, light);
     CHECK((litLight.isValid && litLight.hasStaticLighting));
     // 결과에 없는 컴포넌트는 답이 없다.
-    CHECK(lighting.FindInstance(world, light, 0, 1).serial == 0u);
+    CHECK(lighting.FindInstance(world, light, 0, 1, {}).serial == 0u);
     change = lighting.Prepare(world, *rig.connection);
     CHECK((!change.answers && !change.usedLevels));
 
@@ -173,14 +173,14 @@ TEST(WorldIntegration_StaticLightingUsesLowQualityCoefficients) {
     CHECK(lighting.Prepare(*rig.scene.world, *rig.connection).usedLevels);
     CHECK(rig.resources.Find(FixedId(LitTextureIds[0])) == nullptr);
     CHECK(rig.resources.Find(FixedId(LitTextureIds[2])) == nullptr);
-    const RenderSceneInstanceLighting found =
-        lighting.FindInstance(*rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0);
+    const RenderSceneInstanceLighting found = lighting.FindInstance(
+        *rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0, {});
     REQUIRE(found.serial != 0u);
     // 적재 규칙을 거친 LQ 값이다(음수 scale은 0).
     CHECK(found.desc.scaleVectors[0].x == 0.0f);
     CHECK(found.desc.scaleVectors[0].y == 1.0f);
     CHECK(found.desc.addVectors[0].y == 0.5f);
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
 }
 
@@ -203,11 +203,11 @@ TEST(WorldIntegration_StaticLightingFallsBackToLowQuality) {
     RenderSceneStaticLighting lighting(rig.allocator);
     CHECK(lighting.Prepare(*rig.scene.world, *rig.connection).usedLevels);
     CHECK((lighting.HasUsedLevels() && lighting.UsesLowQualityLightmaps()));
-    const RenderSceneInstanceLighting found =
-        lighting.FindInstance(*rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0);
+    const RenderSceneInstanceLighting found = lighting.FindInstance(
+        *rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0, {});
     REQUIRE(found.serial != 0u);
     CHECK(found.desc.addVectors[0].y == 0.5f);
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
 }
 
 // 정적 조명을 끈 프로젝트는 구운 자료가 있어도 atlas를 잡지 않고 굽지 않은 것으로 답한다.
@@ -229,8 +229,8 @@ TEST(WorldIntegration_StaticLightingCanBeDisallowed) {
     CHECK((!lighting.HasUsedLevels() && lighting.PendingAtlases() == 0u));
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
     const ObjectHandle component = rig.scene.FindComponent(spec.instanceKey);
-    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial == 0u);
-    lighting.Clear(*rig.connection);
+    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0, {}).serial == 0u);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
 }
 
 // 텍스처 하나가 실패하면 그 Level은 굽지 않은 것으로 그리고 더 기다리지 않는다. Warning은 한
@@ -262,17 +262,17 @@ TEST(WorldIntegration_StaticLightingFollowsAFailedTexture) {
             lighting.Prepare(*rig.scene.world, *rig.connection);
         CHECK((!change.usedLevels && !change.sky));
         CHECK((lighting.PendingAtlases() == 0u && !lighting.HasUsedLevels()));
-        CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial == 0u);
+        CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0, {}).serial == 0u);
         CHECK(logs.Warnings() == 1);
     }
 
     SetTextureState(rig.resources, LitTextureIds[2], TextureRenderState::Ready);
     RenderSceneLightingChange change = lighting.Prepare(*rig.scene.world, *rig.connection);
     CHECK((change.answers && change.usedLevels && change.sky && lighting.HasUsedLevels()));
-    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial != 0u);
+    CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0, {}).serial != 0u);
     change = lighting.Prepare(*rig.scene.world, *rig.connection);
     CHECK((!change.answers && !change.usedLevels && !change.sky));
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
 }
 
@@ -427,11 +427,11 @@ TEST(WorldIntegration_StaticLightingFindsOccluders) {
     REQUIRE(rig.scene.rig.Settle());
     RenderSceneStaticLighting lighting(rig.allocator);
     (void)lighting.Prepare(*rig.scene.world, *rig.connection);
-    const RenderSceneInstanceLighting found =
-        lighting.FindInstance(*rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0);
+    const RenderSceneInstanceLighting found = lighting.FindInstance(
+        *rig.scene.world, rig.scene.FindComponent(spec.instanceKey), 0, 0, {});
     CHECK((found.isBaked && found.serial != 0u && found.desc.atlas.IsNull()));
     CHECK(!found.IsSame(RenderSceneInstanceLighting{}));
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
 }
 
 // 정적 메시 인스턴스는 자료가 준비되면 새 id로 다시 놓이고, 자료가 내려가면 라이트맵 없이 다시
@@ -1100,13 +1100,13 @@ TEST(WorldIntegration_StaticLightingCellChangesOnlyItself) {
     change = lighting.Prepare(world, *rig.connection);
     CHECK((!change.answers && !change.usedLevels && !change.cells));
     CHECK((lighting.PendingAtlases() == 1u && !lighting.IsReadyCell(cell)));
-    CHECK(lighting.FindInstance(world, component, 0, 0).serial == 0u);
+    CHECK(lighting.FindInstance(world, component, 0, 0, {}).serial == 0u);
 
     SetTextureState(rig.resources, LitTextureIds[1], TextureRenderState::Ready);
     change = lighting.Prepare(world, *rig.connection);
     CHECK((!change.answers && !change.usedLevels && change.cells));
     CHECK((lighting.IsReadyCell(cell) && !lighting.IsReadyCell(world.MainLevel())));
-    CHECK(lighting.FindInstance(world, component, 0, 0).serial != 0u);
+    CHECK(lighting.FindInstance(world, component, 0, 0, {}).serial != 0u);
     change = lighting.Prepare(world, *rig.connection);
     CHECK((!change.cells && !lighting.IsReadyCell(cell)));
 
@@ -1120,7 +1120,7 @@ TEST(WorldIntegration_StaticLightingCellChangesOnlyItself) {
     CHECK((!change.answers && !change.usedLevels && !change.cells && !change.sky));
     CHECK((lighting.HasUsedLevels() && lighting.PendingAtlases() == 0u));
     CHECK(rig.connection->LiveLightmapAtlases() == 1u);
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
 }
 
 // 셀의 몫은 주 Level의 자료가 준비된 뒤에 쓴다. 주 Level의 자료가 실패하면 셀도 굽지 않은 것이다.
@@ -1152,15 +1152,15 @@ TEST(WorldIntegration_StaticLightingCellWaitsForMain) {
         RenderSceneStaticLighting lighting(rig.allocator);
         RenderSceneLightingChange change = lighting.Prepare(world, *rig.connection);
         CHECK((!change.usedLevels && !change.sky && !lighting.HasUsedLevels()));
-        CHECK(lighting.FindInstance(world, component, 0, 0).serial == 0u);
+        CHECK(lighting.FindInstance(world, component, 0, 0, {}).serial == 0u);
 
         SetTextureState(rig.resources, LitTextureIds[0], mainState);
         change = lighting.Prepare(world, *rig.connection);
         // 주 Level의 자료가 준비되면 셀의 인스턴스도 다시 묻게 한다.
         CHECK((change.answers == isMainReady && change.sky == isMainReady));
         CHECK(lighting.HasUsedLevels() == isMainReady);
-        CHECK((lighting.FindInstance(world, component, 0, 0).serial != 0u) == isMainReady);
-        lighting.Clear(*rig.connection);
+        CHECK((lighting.FindInstance(world, component, 0, 0, {}).serial != 0u) == isMainReady);
+        lighting.Clear(rig.scene.world.Get(), *rig.connection);
     }
 }
 
@@ -1193,7 +1193,7 @@ TEST(WorldIntegration_StaticLightingCellAloneChangesSky) {
     change = lighting.Prepare(world, *rig.connection);
     CHECK((change.sky && !change.usedLevels && !lighting.HasUsedLevels()));
     CHECK(rig.connection->LiveLightmapAtlases() == 0u);
-    lighting.Clear(*rig.connection);
+    lighting.Clear(rig.scene.world.Get(), *rig.connection);
 }
 
 // 셀이 준비되면 그 셀의 인스턴스만 다시 놓이고, 셀을 내리면 인스턴스와 atlas가 같은 프레임에

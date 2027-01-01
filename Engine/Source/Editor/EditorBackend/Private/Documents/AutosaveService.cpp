@@ -3,6 +3,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -256,6 +257,10 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
     if (!IsStarted()) {
         return Result<Out>::Failure(ErrorCode::NotReady);
     }
+
+    // 되돌린 재임포트의 출력이 지금 쓰이는지를 먼저 맞춘다. 실패하면 모두 dirty로 남으므로 사본이
+    // 빠지지 않는다.
+    (void)set_.SyncReferences();
 
     // 1. 정리: 닫혔거나 dirty가 아닌 패키지(저장·깨끗한 상태로 undo)의 항목과 사본을 지운다.
     bool cleaned = false;

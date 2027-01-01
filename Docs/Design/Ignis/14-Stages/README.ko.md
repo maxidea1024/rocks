@@ -11,6 +11,8 @@
 - [14.8 IG3 세부](14.8-IG3Details.ko.md)
 - [14.8.4 IG3 추출·진단·시험](14.8.4-IG3Extraction.ko.md)
 - [14.8.8 IG3 휘는 메시 추출](14.8.8-BentMeshes.ko.md)
+- [14.8.9 IG3 조립 메시 추출](14.8.9-AssemblyMeshes.ko.md)
+- [14.8.10 IG3 높이 그림으로 미는 메시 추출](14.8.10-DisplacedMeshes.ko.md)
 - [14.9 IG4 세부](14.9-IG4Details.ko.md)
 - [14.9.3 IG4 문맥 값·입력 공급](14.9.3-IG4ContextValues.ko.md)
 - [14.9.4 IG4 텍스처·표면 데이터·시험](14.9.4-IG4Surfaces.ko.md)
@@ -26,6 +28,7 @@
 - [14.17 IG13 세부 — 스트리밍 셀의 조명 자료](14.17-IG13Details.ko.md)
 - [14.18 IG8 세부 — 볼륨 라이트맵](14.18-IG8Details.ko.md)
 - [14.19 IG7g 세부 — 구운 조명 보기](14.19-IG7gVisualization.ko.md)
+- [14.20 IG-V 세부 — 진행 중 미리보기](14.20-IGVPreview.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -42,6 +45,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 - 렌더러의 `RayScene`(계획 14.4절)이 나중에 이 API 위에 선다. 그래서 API 설계는 RenderBase 문서 개정으로 먼저 싣고(14.3절 테이블), 렌더 세션에 알린 뒤 구현한다. Ignis가 구현한다(렌더 세션 작업을 쓰지 않음).
 - 시험: Graphics 시험에 삼각형 하나 TLAS + compute ray query hit 단언(D3D12, Vulkan, lavapipe).
 - IG9(GPU 백엔드)의 선행이다. CPU 단계는 IG-RT를 기다리지 않는다.
+- **끝**: RayScene RT1이 대신 구현했다([RayScene 2장](../../RayScene/02-GraphicsApi.ko.md), 41e957608a).
 
 ### 14.3 다른 문서 개정
 
@@ -67,8 +71,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | [WorldSettings](../../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
 | 진행 보고 10장(소식 끊김 감시) | `ChildProgressReaderDesc::silenceLimitMilliseconds`(기본 0 = 끔 — 14.10.12절) | — | IG5e |
 | 압축 3.3절·빌드 타깃·컴파일러 진단 | 서드파티 manifest `exceptions`(14.10.2절, IGD69) | — | IG5a |
-| 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG13 | 스트리밍 셀의 조명 자료(월드 스트리밍 WS8의 조명 몫): atlas 묶음, 쿠킹 때 나누기, 셀과 함께 읽기. 세부 IG13a–e는 14.17절 | IG7e, NV9. 화면 확인은 RS7e1, 볼륨은 IG8·RS7e4 | 14.17.8절 |
-| IG-V |
+| 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`(IG9), 사건 `ignis.preview`(3.6·12.7·14.20.2절) | RQ-IG6 | IG-V |
 | 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE 대상 플랫폼 기능 `HighQualityLightmaps`·`LowQualityLightmaps` — 14.6.9절, LQ 칸은 Rocks 확장) | — | IG1c1 |
 | 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기의 의존 판정 `ClassifyCookDependency`(Skip·Follow) — 대상 색인 태그로 프로파일별 의존 제외, Soft 조명 자료 함께 쿠킹(14.6.9절, 에셋 시스템 개정 32) | — | IG1c1 |
 | 렌더 설정(CVar) | 라이트맵 밀도 기준 `idealLightmapDensity` 0.2·`maxLightmapDensity` 0.8(5.5절) | RQ-IG4에 포함 | IG7 |
@@ -101,7 +104,8 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG10 | Terrain·인스턴스 메시 대상 | IG7 | 대상별 13.3·13.6절 시험 |
 | IG11 | 굽기 AO: UE `FLightmassWorldInfoSettings`의 AO 필드(`bUseAmbientOcclusion`·`bGenerateAmbientOcclusionMaterialMask`·`DirectIlluminationOcclusionFraction`·`IndirectIlluminationOcclusionFraction`·`OcclusionExponent`·`FullyOccludedSamplesFraction`·`MaxOcclusionDistance`)와 AO material mask 텍스처 | IG7 | 9.4절 AO, UE 대조 |
 | IG12 | RS7e와 함께 런타임 대조(13.6절), 두 경로·네 backend 영상 | IG7·IG8, RS7e | 13.6절 전부 |
-| IG-V | 진행 중 미리보기(12.7절): tile 스냅샷·미리보기 층·보이는 것 먼저·굽기 중 편집 재시작·진행 막대·`DuringInteractivePreview` | IG7, RQ-IG6 | 13.11절, Strata 스냅샷 확인 |
+| IG13 | 스트리밍 셀의 조명 자료(월드 스트리밍 WS8의 조명 몫): atlas 묶음, 쿠킹 때 나누기, 셀과 함께 읽기. 세부 IG13a–e는 14.17절 | IG7e, NV9. 화면 확인은 RS7e1, 볼륨은 IG8·RS7e4 | 14.17.8절 |
+| IG-V | 진행 중 미리보기(12.7절): 초벌·tile 스냅샷·미리보기 층·보이는 것 먼저·굽기 중 편집 재시작·진행 막대·`DuringInteractivePreview`. 세부 IG-V1–IG-V6은 14.20절 | IG7, RQ-IG6 | 13.11절, Strata 스냅샷 확인 |
 | IG-P | 성능 측정(`IgnisBench`), light grid·광선 묶음 등 측정 기반 개선 | IG9 | 8.5절 측정 항목 |
 | IG-U | UE 대조(13.9절), RocksExport 내보내기 | IG7 | 13.9절 |
 | IG-D | 분산 굽기 | IG7 | 1.3절 |
