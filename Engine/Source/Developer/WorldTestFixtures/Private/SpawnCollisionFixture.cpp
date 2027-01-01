@@ -1,4 +1,6 @@
 #include <Object/SubobjectDefaultsContext.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/SpawnCollisionFixture.generated.h>
 

@@ -88,8 +88,8 @@ struct BatchActor {
 // 되돌림) → FinishActorBatch(정리·부착·수명 — 실패하지 않음).
 struct ActorBatch {
     explicit ActorBatch(Allocator& allocator) noexcept
-        : baked(allocator), anchored(allocator), actors(allocator), components(allocator),
-          settling(allocator), actorSlots(allocator), componentIndex(allocator),
+        : baked(allocator), anchored(allocator), settling(allocator), actors(allocator),
+          components(allocator), actorSlots(allocator), componentIndex(allocator),
           createdSlots(allocator) {
     }
 

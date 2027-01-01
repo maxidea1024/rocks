@@ -238,7 +238,8 @@ public abstract class TestsModule : ModuleRules
             "GameplayStateTree", "GameplayStateTreeTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "Gameplay", "Navigation", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         // The saved world state tests (Docs/Design/SaveGame.ko.md section 7) take level bodies of the world fixture actors down and up.
-        ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
+        // The blocked place test respawns saved actors inside a colliding box (Docs/Design/PhysicsModule section 5.7).
+        ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "Physics", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
         // set save.directory through the config test support.
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
@@ -470,7 +471,8 @@ public abstract class TestsModule : ModuleRules
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab body tests encode archetypes of the world fixture actors and read the bodies back with the graph loader.
-        ["Prefab"] = ["ContentHashing", "WorldTestFixtures"],
+        // The blocked place tests spawn prefabs inside a colliding box (Docs/Design/PhysicsModule section 5.7).
+        ["Prefab"] = ["ContentHashing", "Physics", "WorldTestFixtures"],
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
         // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
         // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).
@@ -654,7 +656,8 @@ public abstract class TestsModule : ModuleRules
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
         ["ObjectSerialization"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The cooked shape tests (PhysicsModule 7.1.30 PH6e3a) recompute cooked byte hashes to reach the restore checks behind the hash check.
-        ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
+        // The spawn collision tests place the colliding box actor of the world fixtures (Docs/Design/PhysicsModule section 5.7).
+        ["Physics"] = ["ConfigTestFixtures", "ContentHashing", "WorldTestFixtures"],
         ["PlatformBase"] = ["Core"],
         // The component tests trace against a real physics world, build a navmesh over the sections and save the component (Docs/Design/DynamicMesh
         // section 4.8). The script tests (section 4.5) compile Sparks programs (test only, SR-D1) and run them with a script session.

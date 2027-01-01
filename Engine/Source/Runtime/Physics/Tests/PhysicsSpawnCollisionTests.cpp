@@ -296,7 +296,10 @@ TEST(PhysicsSpawn_AdoptionFollowsTheGroup) {
     const auto adopt = [&](const ActorAdoptGroup& group, ObjectHandle& actor,
                            ActorAdoptFailure& cause, bool deferred = false) noexcept {
         RootRef<Object> held[1];
-        REQUIRE(world.Build(held));
+        if (!world.Build(held)) {
+            return Result<ActorAdoption>::Failure(ErrorCode::NotReady);
+        }
+
         actor = held[0].Handle();
         const Guid ids[] = {Guid{0x5350434full, next++}};
         ActorAdoptOptions options;

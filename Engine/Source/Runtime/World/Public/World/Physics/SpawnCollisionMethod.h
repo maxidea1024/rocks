@@ -14,7 +14,7 @@ namespace rocks {
 //   params.spawnCollision = SpawnCollisionMethod::AdjustOrFail;
 //   auto crate = world.SpawnActor<Crate>(params);
 //   if (!crate && crate.Error() == ErrorCode::NotFound) { ... }   // 놓을 자리가 없다
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class SpawnCollisionMethod : uint8 {
     // 정하지 않는다. Spawn 인자면 Actor의 값을 따르고, Actor의 값이면 AlwaysSpawn과 같다.
     Default,
