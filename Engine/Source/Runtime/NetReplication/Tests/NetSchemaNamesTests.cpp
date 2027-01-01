@@ -1,5 +1,7 @@
 #include "NetReplicationTestSupport.h"
 
+#include "../Private/NetStateWire.h"
+
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Encoding/ByteWriter.h>
@@ -14,6 +16,11 @@ namespace net_schema_names_tests_file {
 
 using namespace reflection_fixture;
 using rocks::test::NFailAllocator;
+
+struct Pair {
+    uint8 unitCount = 0;
+    uint8 lastUnit = 0;
+};
 
 // 양쪽이 쓴 이름이 모두 schema의 것과 같은지다.
 TEST(NetSchemaNames_FilesKeepEveryName) {
@@ -217,6 +224,149 @@ TEST(NetSchemaNames_UnusableNodesAreNotRead) {
     // 값을 풀 수 없는 것에 푸는 법이 있다고 하면 표가 틀린 것이다.
     Table array(NetValueForm::List, None, Float);
     CHECK((!array.IsReadable() && !array.isSound));
+}
+
+// 열거형은 순번이 가리키는 값을 숫자로 보인다.
+TEST(NetSchemaNames_EnumerationsShowTheirValues) {
+    const auto made = [](Span<const int64> values, NetSchemaNames& names, Table& table) noexcept {
+        table.writer.WriteU32LE(static_cast<uint32>(values.Size()));
+        for (const int64 value : values) {
+            table.writer.WriteU64LE(static_cast<uint64>(value));
+        }
+
+        if (values.IsEmpty()) {
+            table.writer.WriteU64LE(0);
+            table.writer.WriteU64LE(5);
+        }
+
+        table.writer.WriteU32LE(0); // RPC
+        return names.TryRead(table.bytes.View()).IsOk();
+    };
+    const auto shown = [](const NetSchemaNames& names, uint32 bits, uint8 body) noexcept {
+        SystemAllocator system;
+        StringBuilder<64> out(system);
+        CHECK(DescribeNetNoteValue(names.TypeAt(0)->fields[0], {.start = 0, .bits = bits},
+                                   Span<const uint8>(&body, 1), out));
+        String copy(NetAllocator());
+        CHECK(copy.TryAssign(out.View()));
+        return copy;
+    };
+    constexpr auto Enumeration = NetValueForm::Enumeration;
+    const int64 stances[] = {-2, 0, 500};
+    Table table(Enumeration, NetMathType::None, ValueKind::Int16);
+    NetSchemaNames names;
+    REQUIRE(made(stances, names, table));
+    CHECK(shown(names, 2, 0).View() == StringView("-2"));
+    CHECK(shown(names, 2, 2).View() == StringView("500"));
+    CHECK(shown(names, 2, 3).View() == StringView("0x3")); // 없는 순번이다
+
+    Table flags(Enumeration, NetMathType::None, ValueKind::UInt8);
+    REQUIRE(made({}, names, flags));
+    CHECK(shown(names, 3, 5).View() == StringView("5"));
+
+    // 차례가 틀리거나 겹친 표, 수보다 짧은 표는 거절한다.
+    const int64 unsorted[] = {1, 0};
+    const int64 repeated[] = {1, 1};
+    Table first(Enumeration, NetMathType::None, ValueKind::Int16);
+    CHECK(!made(unsorted, names, first));
+    Table second(Enumeration, NetMathType::None, ValueKind::Int16);
+    CHECK(!made(repeated, names, second));
+    Table cut(Enumeration, NetMathType::None, ValueKind::Int16);
+    cut.writer.WriteU32LE(NumericLimits<uint32>::Max());
+    CHECK((!cut.IsReadable() && !cut.isSound));
+}
+
+// struct의 멤버는 표의 차례로 읽는다. 길이를 모르는 것을 만나면 나머지는 bit로 보인다.
+TEST(NetSchemaNames_MembersAreShownByName) {
+    SystemAllocator system;
+    const auto made = [](uint8 unitCount, uint8 lastUnit, NetSchemaNames& names,
+                         Array<uint8>& bytes) noexcept {
+        ByteWriter writer(bytes);
+        const auto put = [&](const char* name, NetValueForm form, uint8 way) noexcept {
+            writer.WriteU32LE(1);
+            writer.WriteU8(static_cast<uint8>(name[0]));
+            writer.WriteU8(static_cast<uint8>(form));
+            writer.WriteU8(way);
+            if (way == 1) {
+                writer.WriteU8(0); // 수학 타입이 아니다
+                writer.WriteU8(static_cast<uint8>(ValueKind::Bool));
+            }
+        };
+        writer.WriteU32LE(1);
+        writer.WriteU32LE(0); // 타입 이름
+        writer.WriteU32LE(1);
+        put("s", NetValueForm::Struct, 2);
+        writer.WriteU8(unitCount);
+        writer.WriteU32LE(3);
+        writer.WriteU8(0);
+        put("a", NetValueForm::Bool, 1);
+        writer.WriteU8(1);
+        put("r", NetValueForm::Object, 0);
+        writer.WriteU8(lastUnit);
+        put("b", NetValueForm::Bool, 1);
+        writer.WriteU32LE(0); // RPC
+        return names.TryRead(bytes.View()).IsOk();
+    };
+    const auto shows = [&](const NetSchemaNames& names, NetNotedAction action, uint8 body,
+                           uint32 bits, StringView expected) noexcept {
+        StringBuilder<64> out(system);
+        CHECK(DescribeNetNoteValue(names.TypeAt(0)->fields[0], {.bits = bits, .action = action},
+                                   Span<const uint8>(&body, 1), out));
+        return out.View() == expected;
+    };
+    constexpr auto Create = NetNotedAction::Create;
+    constexpr auto Update = NetNotedAction::Update;
+    NetSchemaNames names;
+    Array<uint8> plain(NetAllocator());
+    REQUIRE(made(0, 0, names, plain));
+    CHECK(shows(names, Create, 0b101, 3, "{a: true, r: null, b: true}"));
+    CHECK(shows(names, Update, 0b101, 3, "{a: true, r: null, b: true}")); // mask가 없다
+    CHECK(shows(names, Create, 0b10110, 5, "{a: false, r: 0xb}"));
+    CHECK(shows(names, Create, 0b101, 2, "0x1")); // 쪽지보다 길다
+    CHECK(shows(names, Create, 0b101, 4, "0x5")); // 쪽지보다 짧다
+
+    Array<uint8> divided(NetAllocator());
+    REQUIRE(made(3, 2, names, divided));
+    uint8 body = 0;
+    NetBitWriter writer{Span<uint8>(&body, 1)};
+    NetFieldMask units;
+    units.Set(2);
+    WriteFieldMask(writer, units, 3);
+    writer.WriteBool(true);
+    REQUIRE(!writer.HasOverflowed());
+    CHECK(shows(names, Update, body, static_cast<uint32>(writer.BitPosition()), "{b: true}"));
+
+    // 없는 단위, 하나뿐인 단위, 넘은 단위 수는 틀린 표다.
+    for (const auto& [unitCount, lastUnit] : {Pair{2, 2}, Pair{1, 0}, Pair{65, 2}}) {
+        Array<uint8> wrong(NetAllocator());
+        CHECK(!made(unitCount, lastUnit, names, wrong));
+    }
+}
+
+// 안에 안을 거듭한 표로 읽는 쪽의 스택을 다 쓰게 할 수 없다.
+TEST(NetSchemaNames_NestedMembersHaveALimit) {
+    for (const uint32 depth : {16u, 17u, 100'000u}) {
+        Array<uint8> bytes(NetAllocator());
+        ByteWriter writer(bytes);
+        writer.WriteU32LE(1);
+        writer.WriteU32LE(0);
+        writer.WriteU32LE(1);
+        for (uint32 level = 0; level < depth; ++level) {
+            writer.WriteU32LE(0);
+            writer.WriteU8(static_cast<uint8>(NetValueForm::Struct));
+            writer.WriteU8(2);
+            writer.WriteU8(0);
+            writer.WriteU32LE(1);
+            writer.WriteU8(0);
+        }
+
+        writer.WriteU32LE(0);
+        writer.WriteU8(static_cast<uint8>(NetValueForm::String));
+        writer.WriteU8(0);
+        writer.WriteU32LE(0);
+        NetSchemaNames names;
+        CHECK(names.TryRead(bytes.View()).IsOk() == (depth == 16));
+    }
 }
 
 // 모르는 것이 든 표는 다른 판의 것이다. 아는 데까지만 읽으면 틀린 이름을 보인다.

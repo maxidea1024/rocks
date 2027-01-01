@@ -232,6 +232,8 @@ TEST(ReplicatedField_RegistrationRejectsBrokenBlocks) {
          }},
         {"split number",
          [](FieldSchema&, FieldNetMeta& net, RuntimeFieldOps&) noexcept { net.split = true; }},
+        {"delta number",
+         [](FieldSchema&, FieldNetMeta& net, RuntimeFieldOps&) noexcept { net.delta = true; }},
         {"reversed range",
          [](FieldSchema&, FieldNetMeta& net, RuntimeFieldOps&) noexcept { net.realMinimum = 1.0; }},
         {"negative precision",

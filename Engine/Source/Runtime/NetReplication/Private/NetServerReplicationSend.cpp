@@ -328,6 +328,7 @@ NetServerReplication::WriteOutcome
 NetServerReplication::WriteRecord(NetStateWriter& writer, Connection& connection,
                                   const Record& record, uint32 index, NetBitWriter& bits,
                                   RpcSpace& rpcs, const NetValueContext& context) const noexcept {
+    writer.delta = {};
     const Slot& slot = slots_[index];
     if (record.state == NetRecordState::Destroying) {
         bits.WriteBits(static_cast<uint8>(NetRecordKind::Destroy), NetRecordKindBits);
@@ -395,7 +396,34 @@ NetServerReplication::WrittenPart NetServerReplication::PartToWrite(uint32 numbe
         }
     }
 
-    return WrittenPart{.state = state, .schema = &schema, .fields = fields, .since = since};
+    return WrittenPart{.state = state,
+                       .schema = &schema,
+                       .fields = fields,
+                       .since = since,
+                       .acked = isUnknown ? 0 : record.acked};
+}
+
+uint64 NetServerReplication::UnitsToWrite(const WrittenPart& part, uint32 field,
+                                          DeltaCounts& counts) const noexcept {
+    const NetSchemaField& schemaField = part.schema->Fields()[field];
+    if (schemaField.unitCount == 0) {
+        return 0;
+    }
+
+    uint64 units = schemaField.Units();
+    if (part.acked != 0 && sendTable_.Settings().leavesOutKnownMembers) {
+        // 보낸 것(since)과 견주면 안 된다. 앞 레코드를 잃고 이것만 오면 새 위치와 옛 회전이 섞인
+        // 값이 된다. 확정되지 않은 단위는 확정될 때까지 다시 싣는다.
+        const Span<const uint32> revisions = store_.UnitRevisions(part.state, field);
+        for (usize unit = 0; unit < revisions.Size(); ++unit) {
+            units &= revisions[unit] > part.acked ? NetAllUnits : ~(uint64{1} << unit);
+        }
+    }
+
+    const uint32 skipped = schemaField.unitCount - platform::PlatformMath::PopCount64(units);
+    ++(skipped == 0 ? counts.whole : counts.partial);
+    counts.unitsSkipped += skipped;
+    return units;
 }
 
 NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
@@ -488,8 +516,15 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
         for (uint32 field = 0; field < count && !bits.HasOverflowed(); ++field) {
             if (part.fields.Test(field)) {
                 const usize start = bits.BitPosition();
-                part.schema->WriteSince(field, store_.State(part.state), part.since, bits, audience,
-                                        context);
+                if (create) {
+                    part.schema->WriteSince(field, store_.State(part.state), part.since, bits,
+                                            audience, context);
+                } else {
+                    part.schema->WriteUpdate(field, store_.State(part.state),
+                                             UnitsToWrite(part, field, writer.delta), part.since,
+                                             bits, audience, context);
+                }
+
                 const NetObjectPart& place = slot.parts[at];
                 connection.traffic.AddField(
                     {.schema = place.schema,
@@ -597,15 +632,16 @@ void NetServerReplication::CommitWritten(NetStateWriter& writer, Connection& con
     rpcs_->CommitWritten(connection.number, writer.calls,
                          {.rpcs = &writer.sentCalls, .stats = context.stats});
     for (const Written& written : writer.records) {
-        CommitRecord(writer, connection, written.index, written.bits, written.fieldsEnd, context);
+        CommitRecord(writer, connection, written, context);
     }
 
     connection.traffic.DropFields(0);
 }
 
 void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& connection,
-                                        uint32 index, usize bits, usize fieldsEnd,
+                                        const Written& written,
                                         const NetValueContext& context) const noexcept {
+    const uint32 index = written.index;
     Record& record = RecordOf(connection, index);
     record.sent = revision_;
     record.everSent = true;
@@ -634,17 +670,20 @@ void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& conn
         writer.hasTraffic = true;
         ++traffic.records;
         traffic.creates += record.state == NetRecordState::Creating ? 1 : 0;
-        traffic.bits += bits;
+        traffic.bits += written.bits;
         connection.traffic.Commit({.connection = connection.serial,
                                    .object = NetObjectId(index, slot.generation),
                                    .schema = slot.parts[0].schema,
-                                   .bits = bits,
+                                   .bits = written.bits,
                                    .create = record.state == NetRecordState::Creating},
-                                  fieldsEnd);
+                                  written.fieldsEnd);
     }
 
     if (context.stats != nullptr) {
         context.stats->Add(StatReplRecordsSent);
+        context.stats->Add(StatDeltaPartial, written.delta.partial);
+        context.stats->Add(StatDeltaWhole, written.delta.whole);
+        context.stats->Add(StatDeltaUnitsSkipped, written.delta.unitsSkipped);
     }
 }
 
@@ -931,7 +970,11 @@ NetServerReplication::WriteMessage(Connection& connection, uint32 index, NetMess
 
     record.messageInFlight = true;
     rpcs_->CommitWritten(number, writer.calls, {.rpcs = &writer.sentCalls, .stats = context.stats});
-    CommitRecord(writer, connection, index, bytes * NetBitsPerByte, connection.traffic.FieldCount(),
+    CommitRecord(writer, connection,
+                 {.index = index,
+                  .bits = static_cast<uint32>(bytes * NetBitsPerByte),
+                  .fieldsEnd = connection.traffic.FieldCount(),
+                  .delta = writer.delta},
                  context);
     if (context.stats != nullptr) {
         context.stats->Add(StatReplLargeRecords);

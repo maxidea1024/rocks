@@ -306,7 +306,8 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
                                                  .start = static_cast<uint32>(start),
                                                  .bits = static_cast<uint32>(result.bits),
                                                  .fieldsEnd = connection.traffic.FieldCount(),
-                                                 .callsEnd = writer.calls.Size()});
+                                                 .callsEnd = writer.calls.Size(),
+                                                 .delta = writer.delta});
         packing.hasTried = true;
         packing.hasMore = packing.hasMore || (rpcs.left && isPresent);
         result.fit = Fit::Written;

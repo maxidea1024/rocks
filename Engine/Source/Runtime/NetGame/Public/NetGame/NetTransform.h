@@ -34,7 +34,8 @@ enum class NetPlacementTarget : uint8 {
 };
 
 // Actor 하나의 자리다(Docs/Design/GameNetworking 6.28절). 멤버를 따로 보내면 상대 위치를 월드
-// 위치로 읽는 때가 생기므로 하나가 바뀌어도 모두 간다. NetSplit을 달지 않는다.
+// 위치로 읽는 때가 생기므로 NetSplit을 달지 않는다. NetDelta는 된다: 상대가 이미 가진 멤버만
+// 빼므로 받는 쪽에서는 언제나 서버가 가졌던 값 하나로 바뀐다(7.72절).
 ROCKS_STRUCT()
 struct NetPlacement {
     ROCKS_GENERATED_BODY()
@@ -136,7 +137,7 @@ public:
     }
 
 private:
-    ROCKS_PROPERTY(Replicated, Transient) NetPlacement placement;
+    ROCKS_PROPERTY(Replicated, Transient, NetDelta) NetPlacement placement;
     // 서버의 Actor::Velocity()다(cm/s).
     ROCKS_PROPERTY(Replicated, Transient, NetPrecision = 1) Vec3d velocity;
     // 많아야 하나다. 붙은 채 끝냈을 때만 있다. 부모가 끝내 오지 않는 받는 쪽이 쓴다.

@@ -68,6 +68,10 @@ struct NetLoadDesc {
     uint32 ticks = 600;
     // 연결마다의 송신 상한(byte/s)이다.
     uint32 sendRate = 64'000;
+    // 망의 조건이다: 왕복 시간(ms, 2000까지)과 방향마다의 손실(%, 90까지). Busy는 둘 다 0이면
+    // 장면의 것을, 하나라도 정하면 정한 둘을 쓴다. OS 소켓을 쓰는 ServeNetLoad는 받지 않는다.
+    uint32 roundTripMs = 0;
+    uint32 lossPercent = 0;
     uint64 seed = 1;
     // 더 바꿀 설정(CVar)이다. 도는 동안 유효해야 한다.
     Span<const NetLoadSetting> settings{};
@@ -101,6 +105,12 @@ struct NetLoadTotals {
     // 서버가 양자화한 필드와, 그 가운데 작업이 담은 것이다.
     uint64 fieldsQuantized = 0;
     uint64 fieldsShared = 0;
+    // 보낸 객체 레코드다. 그 갱신에 실은 NetDelta 필드 가운데 상대가 가진 멤버를 뺀 것과 통째로
+    // 실은 것, 뺀 단위의 수다(7.70절).
+    uint64 recordsSent = 0;
+    uint64 deltaPartial = 0;
+    uint64 deltaWhole = 0;
+    uint64 deltaUnitsSkipped = 0;
     // 부동소수점 환경이 달라 고쳐 돈 횟수다.
     uint64 repairedRuns = 0;
     // 망의 조건이 버린 것이다. 접속할 때부터 센다.

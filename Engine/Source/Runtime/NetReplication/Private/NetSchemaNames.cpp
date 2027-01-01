@@ -2,6 +2,8 @@
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
 #include "NetStateTextParts.h"
+#include "NetStateWire.h"
+#include "NetTokenTable.h"
 #include "NetValueOps.h"
 
 #include <Core/Encoding/ByteReader.h>
@@ -15,8 +17,12 @@
 //
 //   names := u32(타입 수) type*
 //   type  := text u32(필드 수) field* u32(RPC 수) text*
-//   field := text u8(NetValueForm) u8(값 푸는 법이 있음) [value]
-//   value := u8(NetMathType) u8(ValueKind) (u64(최솟값) u64(폭) | encoding(조종하는 연결) encoding)
+//   field := text u8(NetValueForm) u8(FieldWay) [value | members]
+//   members := u8(NetDelta의 단위 수) u32(멤버 수) (u8(단위) field)*
+//   value := u8(NetMathType) u8(ValueKind)
+//            [range | choices | encoding(조종하는 연결) encoding(나머지)]
+//   range := u64(최솟값) u64(폭)
+//   choices := u32(값의 수) i64(값)*. 작은 것부터다. 수가 0이면 flag 묶음이고 range가 뒤따른다.
 //   text  := u32(byte 수) byte*
 namespace rocks::net {
 namespace {
@@ -24,6 +30,15 @@ namespace {
 using scalar_cell::IntegerBytes;
 
 constexpr uint32 MaxShownBits = NetMaxFieldBits;
+// 파일은 믿을 수 없으므로 재귀의 깊이를 묶는다. 쓰는 쪽은 더 깊은 struct의 멤버를 적지 않는다.
+constexpr uint32 MaxMemberDepth = 16;
+
+// 필드의 값을 어떻게 푸는가.
+enum class FieldWay : uint8 {
+    Unreadable,
+    Value,
+    Members
+};
 
 bool IsReal(NetValueForm form) noexcept {
     return form == NetValueForm::Real || form == NetValueForm::Vector ||
@@ -146,13 +161,28 @@ bool IsSoundReal(const NetValueNode& node) noexcept {
     }
 }
 
-void WriteField(ByteWriter& writer, const NetSchema& schema, usize field) noexcept {
-    const NetValueNode& node = schema.FieldNode(field);
-    WriteText(writer, schema.Fields()[field].name);
+// unitCount는 NetDelta 필드의 것이다. 나머지와 멤버는 0이다.
+void WriteField(ByteWriter& writer, const NetSchema& schema, StringView name,
+                const NetValueNode& node, uint8 unitCount, uint32 depth) noexcept {
+    WriteText(writer, name);
     writer.WriteU8(static_cast<uint8>(node.form));
-    const bool isReadable = IsReadableForm(node.form);
-    writer.WriteU8(isReadable ? 1 : 0);
-    if (!isReadable) {
+    const FieldWay way = IsReadableForm(node.form) ? FieldWay::Value
+                         : node.form == NetValueForm::Struct && depth < MaxMemberDepth
+                             ? FieldWay::Members
+                             : FieldWay::Unreadable;
+    writer.WriteU8(static_cast<uint8>(way));
+    if (way == FieldWay::Unreadable) {
+        return;
+    }
+
+    if (way == FieldWay::Members) {
+        writer.WriteU8(unitCount);
+        writer.WriteU32LE(node.childCount);
+        for (const NetValueNode& member : schema.Nodes().Slice(node.firstChild, node.childCount)) {
+            writer.WriteU8(member.unit);
+            WriteField(writer, schema, member.name, member, 0, depth + 1);
+        }
+
         return;
     }
 
@@ -160,7 +190,14 @@ void WriteField(ByteWriter& writer, const NetSchema& schema, usize field) noexce
     // 열거형은 숫자로 보인다. 숫자의 부호는 바탕 타입이 정한다.
     const bool isEnumeration = node.form == NetValueForm::Enumeration;
     writer.WriteU8(static_cast<uint8>(isEnumeration ? node.enumeration->underlying : node.kind));
-    if (IsRanged(node.form)) {
+    if (isEnumeration) {
+        writer.WriteU32LE(static_cast<uint32>(node.choices.Size()));
+        for (const int64 value : node.choices) {
+            writer.WriteU64LE(static_cast<uint64>(value));
+        }
+    }
+
+    if (IsRanged(node.form) && node.choices.IsEmpty()) {
         writer.WriteU64LE(node.minimum);
         writer.WriteU64LE(node.span);
     } else if (IsReal(node.form)) {
@@ -181,7 +218,29 @@ bool IsKnownKind(ValueKind kind) noexcept {
     return IntegerBytes(kind) != 0;
 }
 
-void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
+// 열거형의 값 표다. 작은 것부터이고 겹치지 않아야 한다. 수를 믿고 자리를 잡지 않는다.
+Result<void> ReadChoices(ByteReader& reader, uint32 count, NetValueNode& node,
+                         NetNamedType& type) noexcept {
+    Array<int64> values(NetAllocator());
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        const auto value = static_cast<int64>(reader.ReadU64LE());
+        if (!values.IsEmpty() && value <= values.Last()) {
+            reader.MarkFailed();
+        }
+
+        if (auto added = values.TryPushBack(value); !added) {
+            return added;
+        }
+    }
+
+    // 옮겨도 값이 있는 블록은 그대로다.
+    node.choices = values.View();
+    node.span = count - 1;
+    node.stateSize = scalar_cell::BytesForRange(node.span);
+    return type.choices.TryPushBack(Move(values));
+}
+
+Result<void> ReadValue(ByteReader& reader, NetNamedField& field, NetNamedType& type) noexcept {
     NetValueNode node;
     node.form = field.form;
     const uint8 math = reader.ReadU8();
@@ -189,7 +248,14 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
     // 모르는 값이면 아래에서 풀 수 없는 것이 된다.
     node.math = static_cast<NetMathType>(math);
     node.kind = static_cast<ValueKind>(kind);
-    if (IsRanged(field.form)) {
+    const uint32 choiceCount = field.form == NetValueForm::Enumeration ? reader.ReadU32LE() : 0;
+    if (choiceCount != 0) {
+        if (auto read = ReadChoices(reader, choiceCount, node, type); !read) {
+            return read;
+        }
+
+        field.isReadable = IsKnownKind(node.kind);
+    } else if (IsRanged(field.form)) {
         node.form = NetValueForm::RangedInteger;
         node.minimum = reader.ReadU64LE();
         node.span = reader.ReadU64LE();
@@ -205,7 +271,7 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
             field.observer = NodeWith(node, observed);
         }
 
-        return;
+        return Result<void>::Success();
     } else if (field.form == NetValueForm::Integer) {
         node.stateSize = IntegerBytes(node.kind);
         field.isReadable = IsKnownKind(node.kind);
@@ -215,26 +281,73 @@ void ReadValue(ByteReader& reader, NetNamedField& field) noexcept {
 
     field.controller = node;
     field.observer = node;
+    return Result<void>::Success();
 }
 
-NetNamedField ReadField(ByteReader& reader) noexcept {
-    NetNamedField field;
+Result<void> ReadField(ByteReader& reader, NetNamedType& type, NetNamedField& field,
+                       uint32 depth) noexcept;
+
+// 수를 믿고 자리를 잡지 않는다.
+Result<void> ReadMembers(ByteReader& reader, NetNamedType& type, NetNamedField& field,
+                         uint32 depth) noexcept {
+    field.unitCount = reader.ReadU8();
+    const uint32 count = reader.ReadU32LE();
+    // 단위가 하나면 나누지 않은 것이다. 만드는 쪽은 0으로 적는다.
+    if (field.unitCount == 1 || field.unitCount > NetMaxDeltaUnits || depth >= MaxMemberDepth) {
+        reader.MarkFailed();
+    }
+
+    Array<NetNamedField> members(NetAllocator());
+    for (uint32 index = 0; index < count && !reader.Failed(); ++index) {
+        NetNamedField member;
+        member.unit = reader.ReadU8();
+        if (auto read = ReadField(reader, type, member, depth + 1); !read) {
+            return read;
+        }
+
+        if (field.unitCount != 0 && member.unit >= field.unitCount) {
+            reader.MarkFailed();
+        }
+
+        if (auto added = members.TryPushBack(member); !added) {
+            return added;
+        }
+    }
+
+    // 옮겨도 멤버가 있는 블록은 그대로다.
+    field.members = members.View();
+    field.isReadable = true;
+    return type.members.TryPushBack(Move(members));
+}
+
+Result<void> ReadField(ByteReader& reader, NetNamedType& type, NetNamedField& field,
+                       uint32 depth) noexcept {
     field.name = ReadText(reader);
     const uint8 form = reader.ReadU8();
-    const uint8 hasValue = reader.ReadU8();
-    if (form > static_cast<uint8>(NetValueForm::KeyedSet) || hasValue > 1) {
+    const uint8 way = reader.ReadU8();
+    if (form > static_cast<uint8>(NetValueForm::KeyedSet) ||
+        way > static_cast<uint8>(FieldWay::Members)) {
         reader.MarkFailed();
-        return field;
+        return Result<void>::Success();
     }
 
     field.form = static_cast<NetValueForm>(form);
-    if (hasValue == 1 && !IsReadableForm(field.form)) {
+    const bool isFit = way == static_cast<uint8>(FieldWay::Members)
+                           ? field.form == NetValueForm::Struct
+                           : way == 0 || IsReadableForm(field.form);
+    if (!isFit) {
         reader.MarkFailed();
-    } else if (hasValue == 1) {
-        ReadValue(reader, field);
+        return Result<void>::Success();
     }
 
-    return field;
+    switch (static_cast<FieldWay>(way)) {
+    case FieldWay::Value:
+        return ReadValue(reader, field, type);
+    case FieldWay::Members:
+        return ReadMembers(reader, type, field, depth);
+    default:
+        return Result<void>::Success();
+    }
 }
 
 Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept {
@@ -253,7 +366,12 @@ Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept 
         }
 
         for (uint32 field = 0; field < fieldCount && !reader.Failed(); ++field) {
-            if (auto added = named.fields.TryPushBack(ReadField(reader)); !added) {
+            NetNamedField read;
+            if (auto done = ReadField(reader, named, read, 0); !done) {
+                return done;
+            }
+
+            if (auto added = named.fields.TryPushBack(read); !added) {
                 return added;
             }
         }
@@ -269,6 +387,107 @@ Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept 
     return reader.AtEnd() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
+// 쪽지 하나의 값을 앞에서부터 글로 쓴다.
+class NoteValueText {
+public:
+    NoteValueText(Span<const uint8> content, const NetStateNote& note,
+                  StringBuilderBase& out) noexcept
+        : reader_(content), note_(note), end_(usize{note.start} + note.bits), out_(out) {
+        reader_.SkipBits(note.start);
+    }
+
+    // 쪽지의 길이만큼 읽었거나, 풀 수 없는 것을 만나 나머지를 16진수로 썼는지다.
+    bool Write(const NetNamedField& field) noexcept {
+        Append(field);
+        return !reader_.HasFailed() && reader_.BitPosition() == end_;
+    }
+
+private:
+    void Append(const NetNamedField& field) noexcept {
+        if (!field.isReadable) {
+            AppendUnreadable(field.form);
+        } else if (field.form == NetValueForm::Struct) {
+            AppendMembers(field);
+        } else {
+            AppendValue(note_.isController ? field.controller : field.observer);
+        }
+    }
+
+    void AppendMembers(const NetNamedField& field) noexcept {
+        uint64 units = NetAllUnits;
+        if (field.unitCount != 0 && note_.action == NetNotedAction::Update) {
+            units = ReadFieldMask(reader_, field.unitCount).words[0];
+        }
+
+        out_.Append("{");
+        bool isFirst = true;
+        for (const NetNamedField& member : field.members) {
+            if (isDone_ || reader_.HasFailed()) {
+                break;
+            }
+
+            if (field.unitCount != 0 && (units >> member.unit & 1) == 0) {
+                continue;
+            }
+
+            out_.AppendFormat("{}{}: ", isFirst ? "" : ", ", member.name);
+            isFirst = false;
+            Append(member);
+        }
+
+        out_.Append("}");
+    }
+
+    void AppendValue(const NetValueNode& node) noexcept {
+        alignas(NetStateAlignment) uint8 cell[real_cell::MaxBytes] = {};
+        const NetValueContext context{};
+        WithExactReals([&]() noexcept {
+            NetValueOps ops(Span<const NetValueNode>(&node, 1), NetAllocator(), context);
+            if (ops.Read(node, reader_, cell, NetAudience::Controller) && !reader_.HasFailed()) {
+                DescribeNodeValue(node, cell, out_);
+            } else {
+                reader_.MarkFailed();
+            }
+        });
+    }
+
+    // 비어 있는 참조와 이름은 표 없이도 안다. 나머지는 길이를 몰라 뒤의 멤버도 풀 수 없다.
+    void AppendUnreadable(NetValueForm form) noexcept {
+        NetBitReader ahead = reader_;
+        const bool isToken = form == NetValueForm::Name || form == NetValueForm::Asset ||
+                             form == NetValueForm::Class;
+        const bool isReference = form == NetValueForm::Object || form == NetValueForm::SoftObject;
+        const bool isNull =
+            isToken ? ahead.ReadBits(NetTokenFormBits) == static_cast<uint8>(NetTokenForm::Null)
+                    : isReference && !ahead.ReadBool();
+        if (isNull && !ahead.HasFailed()) {
+            reader_ = ahead;
+            out_.Append(form == NetValueForm::Name ? "None"
+                                                   : "null"); // DescribeValue와 같은 글이다
+            return;
+        }
+
+        const usize start = reader_.BitPosition();
+        if (reader_.HasFailed() || start > end_) {
+            reader_.MarkFailed();
+            return;
+        }
+
+        const usize left = end_ - start;
+        const auto shown = static_cast<uint32>(left < MaxShownBits ? left : MaxShownBits);
+        out_.AppendFormat("0x{:x}{}", shown != 0 ? reader_.ReadBits(shown) : uint64{0},
+                          shown < left ? "..." : "");
+        reader_.SkipBits(left - shown);
+        isDone_ = true;
+    }
+
+    NetBitReader reader_;
+    const NetStateNote& note_;
+    usize end_;
+    StringBuilderBase& out_;
+    bool isDone_ = false;
+};
+
 } // namespace
 
 Result<SharedPtr<const NetCaptureNames>>
@@ -283,7 +502,8 @@ TryMakeNetCaptureNames(const NetSchemaTable& table) noexcept {
         WriteText(writer, schema.Name());
         writer.WriteU32LE(static_cast<uint32>(schema.Fields().Size()));
         for (usize field = 0; field < schema.Fields().Size(); ++field) {
-            WriteField(writer, schema, field);
+            WriteField(writer, schema, schema.Fields()[field].name, schema.FieldNode(field),
+                       schema.Fields()[field].unitCount, 0);
         }
 
         writer.WriteU32LE(static_cast<uint32>(type.Rpcs().Size()));
@@ -342,21 +562,19 @@ Result<void> DescribeNetNoteValue(const NetNamedField& field, const NetStateNote
         return DescribeNetNoteBits(note, content, out);
     }
 
-    const NetValueNode& node = note.isController ? field.controller : field.observer;
-    alignas(NetStateAlignment) uint8 cell[real_cell::MaxBytes] = {};
-    NetBitReader reader(content);
-    reader.SkipBits(note.start);
-    const NetValueContext context{};
-    bool isRead = false;
-    WithExactReals([&]() noexcept {
-        NetValueOps ops(Span<const NetValueNode>(&node, 1), NetAllocator(), context);
-        isRead = ops.Read(node, reader, cell, NetAudience::Controller).IsOk();
-    });
-    if (!isRead || reader.HasFailed() || reader.BitPosition() != usize{note.start} + note.bits) {
+    // 도중에 어긋나면 쓴 것을 버려야 하므로 따로 모은다.
+    StringBuilder<256> text(NetAllocator());
+    NoteValueText value(content, note, text);
+    const bool isSound = value.Write(field);
+    if (auto made = text.Status(); !made) {
+        return made;
+    }
+
+    if (!isSound) {
         return DescribeNetNoteBits(note, content, out);
     }
 
-    WithExactReals([&]() noexcept { DescribeNodeValue(node, cell, out); });
+    out.Append(text.View());
     return out.Status();
 }
 

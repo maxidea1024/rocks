@@ -35,6 +35,9 @@ StringView RecordStateName(NetRecordState state) noexcept;
 void AppendScopeChange(StringBuilderBase& out, const NetScopeChange& change,
                        uint32 revision) noexcept;
 
+// 모든 필드의 값을 가장 많이 쓸 때의 bit 수다. NetDelta 필드의 단위 mask도 센다.
+uint64 MostBits(const NetSchema& schema) noexcept;
+
 // 문자 하나를 escape해 붙인다. quote는 글을 묶은 따옴표다.
 void AppendEscaped(StringBuilderBase& out, char32_t point, char32_t quote) noexcept;
 

@@ -54,6 +54,9 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedHit>::Register(types));
     REQUIRE(GeneratedType<ReplicatedModel>::Register(types));
     REQUIRE(GeneratedType<ReplicatedWriter>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedPose>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedStep>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedMover>::Register(types));
     auto child = GeneratedType<ReplicatedWriterChild>::Register(types);
     REQUIRE(child);
     childToken = child.Value();
@@ -81,6 +84,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<RpcEvents>::Register(types));
     const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),
                           TypeIdOf<ReplicatedWriter>(),
+                          TypeIdOf<ReplicatedMover>(),
                           TypeIdOf<ReplicatedWriterChild>(),
                           TypeIdOf<ReplicatedInventory>(),
                           TypeIdOf<ReplicatedBulk>(),

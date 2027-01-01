@@ -173,6 +173,36 @@ TEST(NetLoad_BusyCallsRpcsAndLosesPackets) {
               totals.rpcsUnreliableSent <= calls / 2 + late);
         CHECK(totals.droppedDatagrams > 0);
     }
+
+    // 하나라도 정하면 장면의 손실은 쓰지 않는다.
+    desc.roundTripMs = 50;
+    REQUIRE(Run(desc, report));
+    CHECK(report.totals.droppedDatagrams == 0);
+}
+
+// 어느 장면에나 망의 조건을 준다. 늦게 확정될수록 더 바뀐 것을 싣는다.
+TEST(NetLoad_ConditionsApplyToEveryScene) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    NetLoadDesc desc = SmallLoad(NetLoadScene::Mixed);
+    RunTwice(desc, report);
+    const NetLoadTotals near = report.totals;
+    CHECK(near.droppedDatagrams == 0 && near.recordsSent > 0);
+    CHECK(near.deltaPartial > 0 && near.deltaUnitsSkipped >= near.deltaPartial);
+    desc.roundTripMs = 200;
+    RunTwice(desc, report);
+    CHECK(report.totals.droppedDatagrams == 0);
+    CHECK(report.totals.plaintextHash != near.plaintextHash);
+    desc.lossPercent = 10;
+    RunTwice(desc, report);
+    CHECK(report.totals.droppedDatagrams > 0);
+
+    // 끄면 모두 통째로 간다.
+    const NetLoadSetting settings[] = {{"net.delta.enabled", "0"}};
+    desc.settings = settings;
+    RunTwice(desc, report);
+    CHECK(report.totals.deltaPartial == 0 && report.totals.deltaUnitsSkipped == 0);
+    CHECK(report.totals.deltaWhole > 0);
 }
 #endif
 
@@ -227,6 +257,12 @@ TEST(NetLoad_RefusesWrongValues) {
     CHECK(isRefused(desc));
     desc = SmallLoad(NetLoadScene::Steady);
     desc.tickRate = 1;
+    CHECK(isRefused(desc));
+    desc = SmallLoad(NetLoadScene::Steady);
+    desc.roundTripMs = 2001;
+    CHECK(isRefused(desc));
+    desc = SmallLoad(NetLoadScene::Steady);
+    desc.lossPercent = 91;
     CHECK(isRefused(desc));
     desc = SmallLoad(NetLoadScene::Crowd);
     desc.crowdMovers = desc.crowdActors + 1;

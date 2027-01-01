@@ -1137,7 +1137,11 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
             continue;
         }
 
-        auto changed = schema.Read(field, reader, store_.State(ref), audience, context);
+        // 만들기 레코드에는 단위의 mask가 없다.
+        const bool isFirst = store_.FieldRevisions(ref)[field] == 0;
+        auto changed =
+            whole ? schema.Read(field, reader, store_.State(ref), audience, context)
+                  : schema.ReadUpdate(field, reader, store_.State(ref), audience, context, isFirst);
         if (!changed) {
             return Result<void>::Failure(changed.Error());
         }
@@ -1150,7 +1154,7 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
         }
 
         // 처음 받은 값은 상태의 처음 값과 같아도 객체의 값과 다를 수 있다.
-        if (changed.Value() || store_.FieldRevisions(ref)[field] == 0) {
+        if (changed.Value() || isFirst) {
             store_.MarkDirty(ref, NetTypeSchema::FieldRange{.first = field, .count = 1});
         }
 

@@ -14,8 +14,8 @@ constexpr usize AlignState(usize bytes) noexcept {
 
 } // namespace
 
-NetStateStore::NetStateStore() noexcept
-    : allocator_(&NetAllocator()), pools_(*allocator_), poolOf_(*allocator_) {
+NetStateStore::NetStateStore(NetStoreSide side) noexcept
+    : allocator_(&NetAllocator()), pools_(*allocator_), poolOf_(*allocator_), side_(side) {
 }
 
 NetStateStore::~NetStateStore() {
@@ -67,8 +67,9 @@ Result<uint32> NetStateStore::PoolFor(const SharedPtr<const NetTypeSchema>& sche
     pool.dirtyWords = static_cast<uint32>((pool.fieldCount + NetFieldMask::WordBits - 1) /
                                           NetFieldMask::WordBits);
     pool.revisionOffset = sizeof(ChunkHead) + sizeof(uint64) * pool.dirtyWords * ChunkObjects;
-    pool.stateOffset =
-        AlignState(pool.revisionOffset + sizeof(uint32) * pool.fieldCount * ChunkObjects);
+    pool.unitCount = side_ == NetStoreSide::Sending ? schema->Schema().UnitCount() : 0;
+    pool.unitOffset = pool.revisionOffset + sizeof(uint32) * pool.fieldCount * ChunkObjects;
+    pool.stateOffset = AlignState(pool.unitOffset + sizeof(uint32) * pool.unitCount * ChunkObjects);
     pool.chunkBytes = pool.stateOffset + pool.stateSize * ChunkObjects;
     if (auto stored = poolOf_.InsertOrAssign(schema.Get(), index); !stored) {
         return Result<uint32>::Failure(stored.Error());
@@ -146,6 +147,10 @@ Result<NetStateRef> NetStateStore::Add(const SharedPtr<const NetTypeSchema>& sch
         revision = 0;
     }
 
+    for (uint32& revision : AllUnitsOf(ref)) {
+        revision = 0;
+    }
+
     if (pool.stateSize != 0) {
         schema->Schema().InitializeState(StateOf(ref));
     }
@@ -205,10 +210,21 @@ usize NetStateStore::ReleaseEmptyPools() noexcept {
     return released;
 }
 
-void NetStateStore::SetFieldRevision(NetStateRef ref, usize field, uint32 revision) noexcept {
+void NetStateStore::SetUnitRevisions(NetStateRef ref, usize field, uint64 units,
+                                     uint32 revision) noexcept {
+    ROCKS_ASSERT(units != 0);
     uint32& newest = HeadOf(ref).revisions[ref.cell % ChunkObjects];
     ROCKS_ASSERT(revision >= newest);
-    RevisionsOf(ref)[field] = revision;
+    uint32& own = RevisionsOf(ref)[field];
+    const bool isFirst = own == 0;
+    const Span<uint32> unitRevisions = UnitsOf(ref, field);
+    for (usize unit = 0; unit < unitRevisions.Size(); ++unit) {
+        if (isFirst || (units >> unit & 1) != 0) {
+            unitRevisions[unit] = revision;
+        }
+    }
+
+    own = revision;
     newest = revision;
 }
 

@@ -15,10 +15,10 @@
 ## 7.70 재는 것
 
 - 장면은 `NetBench`의 `steady`·`crowd`·`mixed`이고 연결 100이다(7.34절). 연결·초마다의 보낸 byte, `NetTransform` 필드의 bit, `send.write`와 `send.quantize`의 시간, 상태 저장소의 메모리를 앞뒤로 잰다.
-- **왕복 100 ms에 손실 0%와 2%인 줄을 더한다.** 지연이 없으면 `acked`가 바로 따라와 다시 싣는 단위와 k가 실제보다 작게 나온다.
+- **왕복 100 ms에 손실 0%와 2%인 줄을 더한다**(`--round-trip 100 --loss 2`. 어느 장면에나 준다. `busy`는 둘 다 정하지 않으면 자기 것을 쓰고, `--serve`는 받지 않는다). 결과에는 보낸 레코드의 수와 `net.delta.*`의 셋을 함께 적는다. 지연이 없으면 `acked`가 바로 따라와 다시 싣는 단위와 k가 실제보다 작게 나온다.
 - `steady`는 위치만 옮기므로 NW10b에 가장 유리하다. 돌면서 걷는 것이 든 `mixed`를 함께 본다.
 - 예산이 차는 `crowd`에서는 보낸 byte가 줄지 않고 실리는 레코드가 는다. 그래서 거기서는 레코드마다의 bit와 `counts.starved`도 본다.
-- `net.delta.enabled`(서버, 기본 1)를 0으로 하면 언제나 모두 싣는다. 앞뒤를 견주고 의심스러울 때 가르는 데 쓴다. 실행 중에 바꿔도 된다. 0인 동안에도 단위의 순번과 이력은 계속 적는다. 멈췄다 이으면 상대가 가진 값이 이력에 없다.
+- `net.delta.enabled`(서버, 기본 1. 코드에서는 `NetSendSettings::leavesOutKnownMembers`)를 0으로 하면 언제나 모두 싣는다. 앞뒤를 견주고 의심스러울 때 가르는 데 쓴다. 실행 중에 바꿔도 된다. 0인 동안에도 단위의 순번과 이력은 계속 적는다. 멈췄다 이으면 상대가 가진 값이 이력에 없다.
 - 합격선: 위치만 바뀐 갱신 하나가 `steady`에서 평균 30%, `mixed`의 갱신이 평균 15% 넘게 줄고, 송신 단계의 시간이 5% 넘게 늘지 않는다.
 
 계산값(붙지 않은 Actor, 원점에서 1 km 안, 높이 8 m 아래, 레코드 머리 24 bit 포함. 재지 않았다):
@@ -55,7 +55,7 @@
 ROCKS_PROPERTY(Replicated, Transient, NetDelta) NetPlacement placement;
 ```
 
-- 바로 아래 멤버가 둘 이상인 struct 필드에만 단다. 수학 타입, 컨테이너, RPC의 매개변수, struct의 멤버에는 달 수 없다. `NetSplit`과 함께 쓸 수 없다. 메타 컴파일러가 거절한다(struct 멤버는 RMC3501, 나머지는 RMC3503). `NetSchemaBuilder`도 같은 것을 거절한다. Sparks의 `@net`에는 아직 없다. NW15에서 더한다.
+- struct 필드에만 단다. 수학 타입, 컨테이너, RPC의 매개변수, struct의 멤버에는 달 수 없다. `NetSplit`과 함께 쓸 수 없다. 메타 컴파일러가 거절한다(struct 멤버는 RMC3501, 나머지는 RMC3503). `NetSchemaBuilder`도 같은 것을 거절한다. Sparks의 `@net`에는 아직 없다. NW15에서 더한다.
 - 엔진에서는 `NetTransform::placement`와 그 component 쪽 짝에 단다.
 
 **단위.** 멤버마다 mask bit를 두면 작은 멤버에서는 mask가 값보다 크다. schema를 만들 때 바로 아래 멤버를 단위로 묶는다.
@@ -63,12 +63,12 @@ ROCKS_PROPERTY(Replicated, Transient, NetDelta) NetPlacement placement;
 - 가장 많이 쓸 때의 bit(`maxBits`)가 16 이하인 멤버는 모두 단위 하나로 묶는다. 나머지는 저마다 하나다.
 - 단위는 64개까지다. 넘으면 뒤의 것을 마지막 단위에 묶는다.
 - `NetPlacement`는 일곱이다: 작은 것 묶음(26 bit), 부모, 부모의 component, socket, 위치, 회전, 크기.
-- 단위가 하나뿐이면 지정자가 없는 것과 같다. 오류는 아니다.
+- 멤버나 단위가 하나뿐이면 지정자가 없는 것과 같다. 오류는 아니다.
 - 나누는 법은 struct의 모양에서 정해지므로 양쪽이 같다. `NetDelta`인지는 schema 해시에 든다.
 
 **순번.** 상태 저장소는 `NetDelta` 필드의 단위마다 32 bit 순번을 둔다. 그 단위가 마지막으로 바뀐 패스다. 필드의 순번 뒤에 이어 둔다. 서버의 저장소에만 둔다. 받는 쪽도 같은 `NetStateStore`를 쓰므로 만들 때 정한다.
 
-- 양자화가 새 값을 상태에 옮길 때 단위마다 견줘 바뀐 단위의 mask를 낸다. worker에서 미리 한 것(`AdoptPlain`)도 같다. 순번은 지금처럼 게임 스레드가 적는다. worker의 결과는 필드마다 1 bit뿐이므로 `NetDelta` 필드의 단위 mask를 나를 자리를 더한다. 참조의 대상이 없어져 상태를 고치는 `DropObjects`는 mask를 내지 않고 모든 단위로 친다.
+- 양자화가 새 값을 상태에 옮길 때 단위마다 견줘 바뀐 단위의 mask를 낸다. worker에서 미리 한 것(`AdoptPlain`)도 같다. 순번은 지금처럼 게임 스레드가 적는다. worker의 결과는 필드마다 1 bit뿐이므로 `NetDelta` 필드의 단위 mask를 나를 자리를 더한다. 자리는 타입마다 4개다. 넘은 `NetDelta` 필드는 게임 스레드가 양자화한다. 참조의 대상이 없어져 상태를 고치는 `DropObjects`는 mask를 내지 않고 모든 단위로 친다.
 - `SetFieldRevision`은 그 필드의 모든 단위를 함께 적는다. 바뀐 단위를 아는 자리만 `SetUnitRevisions`로 일부를 적는다. 그래서 새 자리가 이것을 몰라도 더 보낼 뿐 틀리지 않는다.
 - **필드의 순번이 0이던 것이 처음 바뀌면 모든 단위를 적는다.** 순번 0은 "쿠킹된 값 그대로"다(`NetStateOrigin::Baseline`). 받는 쪽의 상태는 그 값이 아니라 schema의 처음 값에서 시작하므로, 일부만 보내면 나머지가 틀린다. 지금 서버는 레벨에 놓인 객체도 첫 패스의 순번으로 담고, 손대지 않은 객체는 `acked`가 0이라 통째로 간다. 그래도 순번 0의 뜻에 맞게 지킨다.
 - 닫았던 필드를 다시 열 때(`SetFieldRevision`)와 처음 담을 때도 모든 단위다.
@@ -94,7 +94,7 @@ unitMask := fieldMask와 같은 형식(7.9절)
 - 거절하는 것: 빈 mask, 그 필드를 한 번도 받지 않았는데(순번 0) 꺼진 단위가 있는 mask. 뒤의 것은 서버의 규칙이 틀렸거나 변조다.
 - 한 단위의 값도 달라지지 않았으면 바뀐 것이 아니다. 알림과 적용의 규칙(6.18절)은 그대로다.
 - 합(`net.debug.checksum`)은 지금처럼 읽은 뒤의 상태 전체로 낸다. 뺀 단위가 틀리면 여기서 드러난다.
-- 쪽지(7.65절)의 필드 항목은 그대로다. 캡처의 이름 표는 지금 struct의 이름과 종류만 담아 `placement`가 16진수로 나온다. 멤버, 단위, `NetDelta` 표시를 더해 `net-report --packet`이 실린 멤버의 이름과 값을 보이게 한다.
+- 쪽지(7.65절)의 필드 항목은 그대로다. 캡처의 이름 표에는 struct의 멤버와 단위를 더해 `net-report --packet`이 실린 멤버의 이름과 값을 보인다(7.66절).
 
 ## 7.74 수의 낮은 bit만 보낸다(NW10c)
 
@@ -121,8 +121,8 @@ unitMask := fieldMask와 같은 형식(7.9절)
 
 | 이름 | 뜻 |
 | --- | --- |
-| `net.delta.partial` / `net.delta.whole` | 일부만 / 모두 실은 `NetDelta` 필드의 수(갱신만) |
-| `net.delta.saved_bits` | 통째로 썼다면 들었을 bit와의 차. 개발 빌드에서 64번에 한 번 다시 써서 잰다 |
+| `net.delta.partial` / `net.delta.whole` | 일부만 / 모두 실은 `NetDelta` 필드의 수. 보낸 갱신만 센다. 패킷에 들지 않아 되돌린 것은 세지 않는다 |
+| `net.delta.units_skipped` | 그 갱신들에서 뺀 단위의 수. 준 bit는 세지 않는다: 다시 써서 재면 이름 번호의 정의가 함께 나간다. `net.delta.enabled` 0과 1의 보낸 byte로 견준다 |
 | `net.delta.baseline_miss`, `net.delta.history_bytes` | NW10c만 |
 
 | 규칙 | 시험 |
@@ -132,7 +132,7 @@ unitMask := fieldMask와 같은 형식(7.9절)
 | 단위 나누기 | 16 bit의 경계, 하나뿐인 것, 64개를 넘는 것, 지정자의 거절마다 |
 | 바뀐 것만 | 위치만 바꾸면 위치만 실림. 바꿨다가 되돌린 멤버도 실림 |
 | 손실 | 회전이 실린 레코드를 잃고 위치의 레코드가 먼저 와도 두 쪽의 struct가 한 시점의 값 전체와 같음. 받는 쪽의 상태가 서버의 상태 저장소가 한 번이라도 가졌던 값임을 적용할 때마다 확인 |
-| 처음 바뀐 레벨 객체 | 쿠킹된 값이 schema의 처음 값과 다른 객체에서 멤버 하나만 바꿈. 서버의 길(`acked` 0)과, `Baseline`으로 담아 순번 0에서 시작하는 저장소를 따로 |
+| 처음 바뀐 레벨 객체 | 쿠킹된 값이 schema의 처음 값과 다른 객체에서 멤버 하나만 바꿈. 순번 0에서 시작하는 것은 저장소의 시험(`NetDelta_StoreKeepsUnitRevisions`)이, 서버의 길은 객체 전체가 가는지 보는 `NetLevel_UntouchedObjectsAreSentWholeOnceTheyChange`가 본다(`acked`가 0이라 단위를 빼지 않는다) |
 | 켜고 끔 | `net.delta.enabled`를 0으로 하고 값을 바꾼 뒤 다시 1 |
 | 보이는 것이 바뀜 | 필드를 닫고, 그 사이 바꾸고, 다시 엶. 소유와 그룹의 변경, 처음만 보내는 필드, 범위를 나갔다 옴 |
 | 역할 | 조종하지 않다가 조종하게 된 연결의 `Predicted` 멤버가 온전한 값 |
@@ -140,7 +140,7 @@ unitMask := fieldMask와 같은 형식(7.9절)
 | 큰 메시지 | 레코드가 메시지로 갈 때의 단위와 그 뒤의 갱신 |
 | 거절 | 빈 mask, 받지 않은 필드의 일부, 모든 잘린 길이 |
 | 할당 실패 | 블록을 갖는 멤버를 읽다가 실패하면 상태가 그대로 |
-| 수렴 | 6.17절의 임의 시험을 손실·지연·순서 바뀜과 `net.debug.checksum 1`로, `net.delta.enabled` 0과 1에서. 끝 상태가 같음 |
+| 수렴 | 객체 하나에 손실·지연, 소유·조종·범위의 변경, 닫았다 여는 것을 섞고 `net.debug.checksum 1`과 `net.delta.enabled` 0·1에서 돌림. 받을 때마다 서버가 가졌던 값이고 끝 상태가 같음(`NetDelta_ReceivedValuesWereAlwaysReal`). 순서가 바뀐 패킷은 전송 계층이 버리므로 여기서 보지 않는다 |
 | worker | 1개와 여럿의 byte가 같음 |
 | 수평 회전 | 짧은 형식과 긴 형식에서 되돌린 상태가 bit까지 같음, 180도, 짧게 쓸 수 있는 것을 길게 쓴 것의 거절 |
 | 낮은 bit(NW10c) | k의 경계(거리가 꼭 -2^(k-1)과 2^(k-1)), 상자 안의 모든 값에서 되돌린 값이 같음, 정수의 양 끝, 확정이 막힌 동안 k가 커짐, 이력이 밀려남, 쉬다가 움직임, 움직이는 객체에 부분을 더함, 이력을 잡지 못함, 자리를 다시 쓴 객체, 조종하는 연결과 지켜보는 연결 |

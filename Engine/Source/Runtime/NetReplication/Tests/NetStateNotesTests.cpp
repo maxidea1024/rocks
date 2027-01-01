@@ -401,6 +401,13 @@ TEST(NetStateNotes_ValuesAreWhatTheClientRead) {
             continue;
         }
 
+        // 컨테이너가 든 struct만 도중부터 풀지 않는다.
+        const bool isCut = noted.View().Contains("0x");
+        CHECK(isCut == (named.fields[field].name == StringView("lastHit")));
+        if (isCut) {
+            continue;
+        }
+
         StringBuilder<256> read(system);
         REQUIRE(schema.DescribeValue(field, client.replication.Store().State(ref),
                                      NetAudience::Observer, &client.references, {}, read));
@@ -409,6 +416,47 @@ TEST(NetStateNotes_ValuesAreWhatTheClientRead) {
     }
 
     CHECK(compared >= 9);
+}
+
+// 갱신의 NetDelta 필드에서는 실린 멤버만 이름과 값이 나온다.
+TEST(NetStateNotes_PartialUpdatesShowTheirMembers) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const auto connection = server.replication.AddConnection(0);
+    REQUIRE(connection);
+    auto root = server.Make<ReplicatedMover>();
+    REQUIRE(server.replication.Register({.root = root.Handle()}, server.context));
+    server.Pass();
+    SystemAllocator system;
+    StringBuilder<256> text(system);
+    TestPacket packet;
+    WritePacket(server, connection.Value(), packet, FullPacket);
+    REQUIRE(ReadPacket(client, packet.Body()) == ErrorCode::None);
+    // 만들기에는 mask가 없고 모두 있다.
+    REQUIRE(DescribeField(server, packet, "step", text));
+    CHECK(text.View().StartsWith("{count: 0, place: "));
+    Resolve(server, connection.Value(), packet, true);
+
+    const auto sent = [&](StringView field) noexcept {
+        server.Mark(root.Handle(), field);
+        server.Pass();
+        WritePacket(server, connection.Value(), packet, FullPacket);
+        REQUIRE(ReadPacket(client, packet.Body()) == ErrorCode::None);
+        Resolve(server, connection.Value(), packet, true);
+        REQUIRE(DescribeField(server, packet, field, text));
+    };
+    server.Get(root).step.count = 7;
+    sent("step");
+    CHECK(text.View() == StringView("{count: 7}"));
+    // 단위 하나에 든 멤버는 모두 나온다. 차례는 안정 ID의 것이다.
+    server.Get(root).pose.mode = 3;
+    sent("pose");
+    CHECK(text.View() == StringView("{crouched: false, mode: 3}"));
+    // 문자열부터는 풀지 않는다.
+    REQUIRE(server.Get(root).pose.label.TryAssign("a"));
+    sent("pose");
+    CHECK(text.View().StartsWith("{label: 0x"));
 }
 
 // 같은 타입의 부분 둘과 더한 부분을 번호로 가른다.
