@@ -69,7 +69,6 @@ Result<void> FoliageInstanceSearch::Focus(const SoftObjectRef<FoliageType>& type
 
     for (const ObjectHandle handle : cells_) {
         auto focused = Result<void>::Success();
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
         (void)world_->With<FoliageCellComponent>(
             handle, [&](const FoliageCellComponent& cell) noexcept {
                 focused = FocusCell(cell, type, center, radius);

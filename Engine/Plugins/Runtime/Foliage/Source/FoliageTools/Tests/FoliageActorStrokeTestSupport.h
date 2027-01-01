@@ -63,7 +63,8 @@ struct ActorBench {
         usize count = 0;
         World& world = Current();
         world.ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
-            count += world.With<TriggerBox>(actor, [](TriggerBox&) noexcept {}) &&
+            count += !world.IsPendingDestroy(actor) &&
+                             world.With<TriggerBox>(actor, [](TriggerBox&) noexcept {}) &&
                              world.IsEditorPreviewActor(actor) == previews
                          ? 1
                          : 0;

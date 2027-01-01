@@ -78,21 +78,21 @@ struct FoliageLevelScene {
         return MakeFoliageWorld(env.allocator, env.types, WorldKind::Editor, salt);
     }
 
-    // id 레벨을 새로 만들어 world에 열고 그 Level을 돌려준다.
-    ObjectHandle NewLevel(EditorPackageSet& set, World& world, uint64 id,
-                          const char* path) noexcept {
+    // id 레벨을 새로 만들어 world에 열고 그 Level을 돌려준다. 주 Level은 World에 하나뿐이다.
+    ObjectHandle NewLevel(EditorPackageSet& set, World& world, uint64 id, const char* path,
+                          bool isMain = true) noexcept {
         auto parsed = ParseLogicalPath(env.allocator, path);
         if (!(parsed &&
               NewLevelAsset(env.allocator, set, env.types, parsed.Value(), FixedId(id)))) {
             return {};
         }
 
-        return Open(set, world, id);
+        return Open(set, world, id, isMain);
     }
 
     // 저장된 id 레벨을 world에 연다. 데이터를 읽지 못한 노드가 있으면 null이다.
-    ObjectHandle Open(EditorPackageSet& set, World& world, uint64 id) noexcept {
-        auto opened = OpenLevel(env.allocator, set, world, FixedId(id));
+    ObjectHandle Open(EditorPackageSet& set, World& world, uint64 id, bool isMain = true) noexcept {
+        auto opened = OpenLevel(env.allocator, set, world, FixedId(id), nullptr, isMain);
         if (!(opened && opened.Value().failedComponentData == 0 && !opened.Value().readOnly)) {
             return {};
         }
@@ -147,11 +147,15 @@ bool WithFoliage(World& world, ObjectHandle actor, Use use) noexcept {
 // 컴포넌트를 가진 바닥 Actor다.
 ObjectHandle SpawnGround(World& world, ObjectHandle level, const Transform& at) noexcept {
     auto actor = world.SpawnActorDeferred<Actor>(SpawnParams::At(at, level));
-    if (!(actor && world.AddComponent<SceneComponent>(actor.Value()) &&
-          world.FinishSpawning(actor.Value()))) {
+    if (!actor) {
         return {};
     }
-    return actor.Value();
+
+    auto root = world.AddComponent<SceneComponent>(actor.Value());
+    const bool isPlaced = root && world.With<Actor>(actor.Value(), [&root](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value());
+    }) && world.FinishSpawning(actor.Value());
+    return isPlaced ? actor.Value() : ObjectHandle{};
 }
 
 ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
@@ -219,11 +223,13 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
     return actor.Value();
 }
 
-// actor가 PlantCell의 칸과 같은 식생을 갖고 다음 번호도 이어지는지다.
-bool IsPlanted(World& world, ObjectHandle actor) noexcept {
-    return WithFoliage(world, actor, [](FoliageCellComponent& cell) noexcept {
-        if (cell.Types().Size() != 2 || cell.Blocks().Size() != 2 || cell.Bases().Size() != 1 ||
-            cell.Volumes().Size() != 1 || !(cell.Types()[0] == TypeRef(GrassId)) ||
+// actor가 PlantCell의 칸과 같은 식생을 갖고 다음 번호도 이어지는지다. hasTables가 거짓이면 편집
+// 전용인 바닥, Actor, 볼륨의 표가 없고 식생도 그것을 가리키지 않아야 한다.
+bool IsPlanted(World& world, ObjectHandle actor, bool hasTables = true) noexcept {
+    return WithFoliage(world, actor, [hasTables](FoliageCellComponent& cell) noexcept {
+        const usize rows = hasTables ? 1 : 0;
+        if (cell.Types().Size() != 2 || cell.Blocks().Size() != 2 || cell.Bases().Size() != rows ||
+            cell.Volumes().Size() != rows || !(cell.Types()[0] == TypeRef(GrassId)) ||
             !(cell.Types()[1] == TypeRef(RockId))) {
             return false;
         }
@@ -231,8 +237,8 @@ bool IsPlanted(World& world, ObjectHandle actor) noexcept {
         const Array<FoliageInstance>& grass = cell.Blocks()[0].instances;
         const Array<FoliageInstance>& rock = cell.Blocks()[1].instances;
         if (grass.Size() != 3 || rock.Size() != 1 || cell.Blocks()[0].nextId != 5 ||
-            cell.Blocks()[1].nextId != 2 || cell.Actors().Size() != 1 ||
-            cell.FindActor(1, 1) == Guid{}) {
+            cell.Blocks()[1].nextId != 2 || cell.Actors().Size() != rows ||
+            (cell.FindActor(1, 1) == Guid{}) == hasTables) {
             return false;
         }
 
@@ -243,9 +249,9 @@ bool IsPlanted(World& world, ObjectHandle actor) noexcept {
             expected.id = ids[index];
             expected.position = Vector3<float>(places[index], -5.0f, 0.25f);
             expected.scale = Vector3<float>(1.0f, 1.5f, 2.0f);
-            expected.base = 0;
+            expected.base = hasTables ? 0 : FoliageInstance::NoBase;
             expected.flags = FoliageInstance::AlignToNormal;
-            expected.volume = index == 2 ? 0 : FoliageInstance::NoVolume;
+            expected.volume = hasTables && index == 2 ? 0 : FoliageInstance::NoVolume;
             if (!(grass[index] == expected)) {
                 return false;
             }
@@ -498,7 +504,8 @@ TEST(FoliageTools_CellBaseInAnotherLevel) {
         UniquePtr<World> world = scene.MakeEditWorld(8);
         REQUIRE(world.Get() != nullptr);
         const ObjectHandle level = scene.NewLevel(set, *world, LevelId, "/Game/Maps/Field");
-        const ObjectHandle other = scene.NewLevel(set, *world, OtherLevelId, "/Game/Maps/Ground");
+        const ObjectHandle other =
+            scene.NewLevel(set, *world, OtherLevelId, "/Game/Maps/Ground", false);
         REQUIRE(!level.IsNull() && !other.IsNull());
         const ObjectHandle ground = SpawnGround(*world, other, Transform{});
         REQUIRE(!ground.IsNull() && !PlantCell(*world, level, ground).IsNull());
@@ -515,7 +522,7 @@ TEST(FoliageTools_CellBaseInAnotherLevel) {
     REQUIRE(!cell.IsNull());
     BaseTarget base = BaseOf(*world, level, cell);
     CHECK(base.entity == groundEntity && base.object.IsNull());
-    REQUIRE(!scene.Open(set, *world, OtherLevelId).IsNull());
+    REQUIRE(!scene.Open(set, *world, OtherLevelId, false).IsNull());
     base = BaseOf(*world, level, cell);
     CHECK(!base.object.IsNull() &&
           base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
@@ -561,7 +568,7 @@ TEST(FoliageTools_CellFollowsLevelDuplicate) {
     }));
 }
 
-// 저장하지 않은 식생도 Tryout World로 간다. 바닥은 Tryout World의 것으로 풀린다.
+// 저장하지 않은 식생도 Tryout World로 간다. 편집 전용인 표는 가지 않는다.
 TEST(FoliageTools_CellIsCopiedToTryout) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready() && RegisterFoliageLevelTypes(env.modules));
@@ -585,10 +592,8 @@ TEST(FoliageTools_CellIsCopiedToTryout) {
           adopted.Value().nativeDataError == ErrorCode::None);
     const ObjectHandle copied = tryout->FindActorByEntityId(cellEntity);
     REQUIRE(!copied.IsNull());
-    CHECK(IsPlanted(*tryout, copied));
-    const ObjectHandle copiedGround = tryout->FindActorByEntityId(edit->GetEntityId(ground));
-    REQUIRE(!copiedGround.IsNull());
-    CHECK(BaseOf(*tryout, {}, copied).object == RootOf(*tryout, copiedGround));
+    CHECK(IsPlanted(*tryout, copied, false));
+    CHECK(!tryout->FindActorByEntityId(edit->GetEntityId(ground)).IsNull());
     REQUIRE(tryout->Shutdown());
     REQUIRE(edit->Shutdown());
 }

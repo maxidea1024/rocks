@@ -59,8 +59,9 @@ bool HasFoliageVolumes(const FoliageEditBlock& block) noexcept {
     return false;
 }
 
-void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexcept {
-    const bool hasVolumes = HasFoliageVolumes(block);
+void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block,
+                       FoliageEditTables tables) noexcept {
+    const bool hasVolumes = tables == FoliageEditTables::Moved && HasFoliageVolumes(block);
     writer.WriteU32LE(block.nextId);
     writer.WriteU32LE(static_cast<uint32>(block.instances.Size()));
     writer.WriteU8(hasVolumes ? FoliageEditDataFormat::HasVolumes : uint8{0});
@@ -93,7 +94,8 @@ void WriteFoliageBlock(ByteWriter& writer, const FoliageEditBlock& block) noexce
     }
 
     for (const FoliageInstance& instance : block.instances) {
-        writer.WriteU32LE(instance.base);
+        writer.WriteU32LE(tables == FoliageEditTables::Moved ? instance.base
+                                                             : FoliageInstance::NoBase);
     }
 
     if (!hasVolumes) {
@@ -184,8 +186,8 @@ Result<void> ReadFoliageBlock(ByteReader& reader, uint16 version, usize baseCoun
 
 } // namespace
 
-Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks,
-                                             Array<uint8>& out) noexcept {
+Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks, Array<uint8>& out,
+                                             FoliageEditTables tables) noexcept {
     constexpr usize MaxCount = static_cast<usize>(NumericLimits<uint32>::Max());
     const usize start = out.Size();
     usize bytes = FoliageEditHeaderBytes;
@@ -210,7 +212,7 @@ Result<void> FoliageEditDataFormat::TryWrite(Span<const FoliageEditBlock> blocks
     writer.WriteU16LE(Version);
     writer.WriteU32LE(static_cast<uint32>(blocks.Size()));
     for (const FoliageEditBlock& block : blocks) {
-        WriteFoliageBlock(writer, block);
+        WriteFoliageBlock(writer, block, tables);
     }
 
     if (auto status = writer.Status(); !status) {

@@ -55,6 +55,9 @@ inline ObjectHandle AddTerrainCell(World& world, ObjectHandle actor, int32 colum
                 shown.Value(),
                 [&](TerrainComponent& component) noexcept -> Result<void> {
                     component.sectionBase = sectionBase;
+                    component.componentSizeQuads = TerrainQuads;
+                    component.subsectionSizeQuads = TerrainQuads;
+                    component.numSubsections = 1;
                     if (auto placed = component.SetRelativeTransform(local); !placed || !weighted) {
                         return placed;
                     }

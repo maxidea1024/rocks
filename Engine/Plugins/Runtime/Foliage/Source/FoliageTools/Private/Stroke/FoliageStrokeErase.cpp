@@ -68,7 +68,6 @@ Result<FoliageStrokeOutcome> FoliageStroke::State::EraseOnActor(const FoliagePai
     for (const ObjectHandle cell : all) {
         const usize first = keys.Size();
         auto read = Result<void>::Success();
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
         (void)world.With<FoliageCellComponent>(
             cell, [&](const FoliageCellComponent& value) noexcept {
                 for (usize block = 0; block < value.Blocks().Size(); ++block) {

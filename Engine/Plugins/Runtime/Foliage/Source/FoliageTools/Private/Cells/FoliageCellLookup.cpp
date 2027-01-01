@@ -53,7 +53,12 @@ ObjectHandle PickFoliageCell(World& world, const FoliageCellKey& key,
     ObjectHandle best;
     Guid bestEntity;
     for (const ObjectHandle actor : actors) {
-        // 다른 형의 Actor와 파괴 중인 Actor는 With가 실패한다.
+        // 지운 Actor는 World가 정리할 때까지 Level에 남아 있다.
+        if (world.IsPendingDestroy(actor)) {
+            continue;
+        }
+
+        // 다른 형의 Actor는 With가 실패한다.
         auto matched = world.With<FoliageCellActor>(actor, [&key](FoliageCellActor& cell) noexcept {
             return MatchesFoliageCell(cell, key);
         });

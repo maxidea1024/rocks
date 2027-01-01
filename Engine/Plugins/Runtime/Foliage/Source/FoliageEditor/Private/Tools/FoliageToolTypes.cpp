@@ -85,7 +85,6 @@ Result<void> FoliageToolTypes::ListPlaced() noexcept {
     Array<ObjectHandle> cells(FoliageAllocator());
     auto listed = foliage->AppendCells(cells);
     for (usize index = 0; listed && index < cells.Size(); ++index) {
-        // 지우는 중인 칸은 With가 실패한다. 없는 것으로 본다.
         (void)world_.With<FoliageCellComponent>(
             cells[index], [&](const FoliageCellComponent& cell) noexcept {
                 const usize blocks = math::Min(cell.Types().Size(), cell.Blocks().Size());

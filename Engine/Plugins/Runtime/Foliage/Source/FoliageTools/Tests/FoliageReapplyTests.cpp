@@ -165,7 +165,7 @@ TEST(FoliageTools_ReapplyScaleKeepsTheZOffset) {
     const auto resize = [](FoliageTypeStaticMesh& type) noexcept {
         type.scaling = FoliageScaling::LockXY;
         type.scaleX = Interval<float>(2.0f, 3.0f);
-        type.scaleY = Interval<float>(8.0f, 9.0f);
+        type.scaleY = Interval<float>(2.0f, 3.0f);
         type.scaleZ = Interval<float>(8.0f, 9.0f);
         type.reapplyScaling = true;
         type.reapplyScaleX = true;

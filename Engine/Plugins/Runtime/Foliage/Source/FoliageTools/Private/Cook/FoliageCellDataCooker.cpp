@@ -330,12 +330,10 @@ Result<void> FoliageCellDataCooker::WriteLevelKey(NuggetKeyWriter& writer, const
 Result<void> FoliageCellDataCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
                                                           const AssetIndexEntry& embedded,
                                                           const AssetIndex& index) const noexcept {
-    // 색인만으로는 파생 타입을 알 수 없으므로 식생 플러그인의 타입인지 가리지 않고 Soft 의존을
-    // 모두 쓴다.
+    // 색인만으로는 파생 타입을 알 수 없으므로 식생 플러그인의 타입인지 가리지 않고 모두 쓴다.
+    // 레벨은 본문의 soft 참조도 Hard 의존으로 적는다.
     for (const PackageDependencyEntry& dependency : embedded.dependencies) {
-        if (dependency.kind == PackageDependencyKind::Soft) {
-            WriteFoliageTypeKey(writer, index, dependency.asset);
-        }
+        WriteFoliageTypeKey(writer, index, dependency.asset);
     }
 
     return writer.Error();

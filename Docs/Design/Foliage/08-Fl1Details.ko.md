@@ -202,9 +202,9 @@ UE와 다른 점:
 
 남은 묶음이 모두 비면 행을 내지 않고, 행이 없으면 모든 묶음이 빈 것이다. 없는 타입 때문에 빈 묶음이 있으면 모두 비어도 행을 낸다(알리려면 행이 있어야 한다). 행이 있는데 묶음 수가 `types_`와 다르거나 값이 어긋나면 `CorruptData`이고 레벨 로드가 실패한다.
 
-키에 넣는 것: 형식의 판(`WriteLevelKey`), 칸의 번호와 타입 에셋마다의 지문(`WriteComponentKey`), 구워 넣는 레벨의 Soft 의존의 지문(`WriteEmbeddedLevelKey`). 칸의 번호는 인스턴스의 난수를 정한다. 쿠킹은 본문을 World가 아닌 임시 Registry에 풀므로 번호는 노드의 outer에서 읽는다. 쿠커는 메시를 열지 않는다.
+키에 넣는 것: 형식의 판(`WriteLevelKey`), 칸의 번호와 타입 에셋마다의 지문(`WriteComponentKey`), 구워 넣는 레벨의 모든 의존의 지문(`WriteEmbeddedLevelKey`; 레벨은 본문의 소프트 참조를 Hard로 적으므로 종류를 가리지 않는다). 칸의 번호는 인스턴스의 난수를 정한다. 쿠킹은 본문을 World가 아닌 임시 Registry에 풀므로 번호는 노드의 outer에서 읽는다. 쿠커는 메시를 열지 않는다.
 
-에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 그대로 복제한다.
+에디터 소스(`EditorAssetSource`)로 실행하는 Tryout은 편집 자료를 복제한다. 본문은 쿠킹처럼 다시 쓰여 편집 전용인 바닥, Actor, 볼륨의 표가 가지 않으므로, 인스턴스의 바닥과 볼륨 번호는 없음으로 쓴다(`FoliageEditTables::Left`). Tryout에는 그것을 고치는 도구가 없어 쓸 곳도 없다.
 
 **스트리밍 셀의 크기.** 표시 액터는 저장하지 않으므로 칸 액터의 크기는 `FoliageCellComponent`가 답한다. 인스턴스마다 메시의 상자를 옮겨 합친 상자다. 저장은 늘 `TryBoundsFromAssets`로 묻는다. 메시를 읽었는지에 따라 행이 달라지지 않게 한다. 크기를 모르는 타입의 식생은 자리만 넣고, 아는 타입이 하나도 없으면 답하지 않는다.
 

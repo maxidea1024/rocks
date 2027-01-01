@@ -367,10 +367,9 @@ void FoliageWorldSubsystem::State::ShowType(FoliageDisplayBlock& block, FoliageD
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-void FoliageWorldSubsystem::State::SyncLiveTypes() noexcept {
+bool FoliageWorldSubsystem::State::SyncLiveTypes() noexcept {
     if (!liveTypes.Update(scratchChanged)) {
-        hasPending = true;
-        return;
+        return false;
     }
 
     for (const AssetId& type : scratchChanged) {
@@ -385,6 +384,8 @@ void FoliageWorldSubsystem::State::SyncLiveTypes() noexcept {
             }
         }
     }
+
+    return true;
 }
 #endif
 

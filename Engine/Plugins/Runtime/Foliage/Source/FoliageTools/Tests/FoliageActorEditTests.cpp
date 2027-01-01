@@ -42,8 +42,9 @@ struct EditBench : ActorBench {
     // 식생이 아닌 Actor를 놓는다.
     template <class Class>
     ObjectHandle SpawnLoose(const Vec3d& place) noexcept {
-        SpawnParams params;
-        params.transform.translation = place;
+        Transform at;
+        at.translation = place;
+        const SpawnParams params = SpawnParams::At(at);
         auto actor = Current().SpawnActor<Class>(params);
         CHECK(actor);
         return actor ? actor.Value() : ObjectHandle{};
