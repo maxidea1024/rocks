@@ -218,6 +218,12 @@ TEST(NetLoad_ServeRefusesWrongValues) {
     scene.serve.address = {};
     CHECK(scene.Serve().Error() == ErrorCode::InvalidArgument);
     scene.serve.address = NetAddress::Ipv4Loopback(0);
+    scene.desc.roundTripMs = 100;
+    CHECK(scene.Serve().Error() == ErrorCode::InvalidArgument);
+    scene.desc.roundTripMs = 0;
+    scene.desc.lossPercent = 2;
+    CHECK(scene.Serve().Error() == ErrorCode::InvalidArgument);
+    scene.desc.lossPercent = 0;
     scene.desc.connections = 0;
     CHECK(scene.Serve().Error() == ErrorCode::InvalidArgument);
     CHECK(scene.host == nullptr);
