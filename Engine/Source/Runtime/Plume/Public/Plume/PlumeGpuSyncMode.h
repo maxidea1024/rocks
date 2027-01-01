@@ -6,8 +6,9 @@
 namespace rocks {
 
 // 배열 포트의 CPU·GPU 배열 동기화 방식이다(UE ENiagaraGpuSyncMode — Docs/Design/Plume/
-// 09-DataPorts/09.13-Pu8f2ArrayPorts.ko.md 9.13.1절). CPU 단계(PU8f2)에서는 값만 저장한다. GPU 배열
-// 동기화는 PU9다.
+// 09-DataPorts/09.13-Pu8f2ArrayPorts.ko.md 9.13.1절). GPU 읽기(PU9g3a)는 SyncCpuToGpu·SyncBoth면
+// CPU 스크립트가 바꾼 배열을, 아니면 실행 객체 배열을 읽는다(08.30.2절). GPU 쓰기와 readback은
+// PU9g3b다.
 ROCKS_ENUM()
 enum class PlumeGpuSyncMode : uint8 {
     // 동기화하지 않는다.

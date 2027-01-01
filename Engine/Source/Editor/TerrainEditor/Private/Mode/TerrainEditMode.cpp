@@ -695,8 +695,9 @@ TerrainEditBlock TerrainEditMode::Block() const noexcept {
         return ImageBlock();
     }
 
-    if (!target_->HasOwner()) {
-        return TerrainEditBlock::NoOwner;
+    if (const TerrainEditBlock owner = TerrainOwnerBlock(*target_);
+        owner != TerrainEditBlock::None) {
+        return owner;
     }
 
     if (kind_ == TerrainToolKind::Splines) {

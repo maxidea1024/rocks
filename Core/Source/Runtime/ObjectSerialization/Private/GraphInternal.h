@@ -131,6 +131,31 @@ private:
     SharedPtr<ArchiveBudget> shared_;
 };
 
+// 이미 메모리에 있는 값을 읽거나 비교할 때의 한도다(되돌리기 — Docs/Design/WholeValueRevert.ko.md
+// 3.4절). 필드·원소마다 byte가 있어야 하므로 입력 크기가 읽는 양을 막는다. 그래프 기본 한도를 쓰면
+// 저장된 값 가운데 되돌리지 못하는 것이 생긴다.
+inline ObjectGraphLimits UnlimitedGraphLimits() noexcept {
+    ObjectGraphLimits limits;
+    limits.maxTotalFields = NumericLimits<uint32>::Max();
+    limits.maxTotalElements = NumericLimits<uint32>::Max();
+    limits.maxBytes = NumericLimits<usize>::Max();
+    limits.maxValueBytes = NumericLimits<usize>::Max();
+    limits.maxWork = NumericLimits<uint64>::Max();
+    limits.maxMigrationBytes = NumericLimits<usize>::Max();
+    return limits;
+}
+
+// 같은 까닭으로 한도를 두지 않는 Record 읽기 한도다.
+inline RecordLimits UnlimitedRecordLimits() noexcept {
+    RecordLimits limits;
+    limits.archive.maxTotalBytes = NumericLimits<usize>::Max();
+    limits.archive.maxValueBytes = NumericLimits<usize>::Max();
+    limits.archive.maxWork = NumericLimits<uint64>::Max();
+    limits.archive.maxOperations = NumericLimits<uint64>::Max();
+    limits.maxFields = NumericLimits<uint32>::Max();
+    return limits;
+}
+
 // 값 임시 저장 할당이 크기 한도와 예산을 지나게 한다(codec 문맥의 Scratch — 단일 할당이
 // maxValueBytes 이하, singleLimit 거짓이면 단일 할당 한도 없이 work 예산만 — 저장 문맥의
 // ObservationScratch. 로드 1단계의 관찰 할당은 그 문맥의 Charge로 따로 청구한다). 이 adapter를
@@ -321,6 +346,9 @@ struct LoadNode {
     // 건너뛰기 표지(skipNodes)로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — Required 참조로
     // 번지지 않는다, Docs/Design/Prefab 13.5절).
     bool removed = false;
+    // 소유 클래스가 더는 선언하지 않아 건너뛴 선언 subobject 노드인지다(skipMissingSubobjects —
+    // removed도 참이다. 그 Outer 자손은 removed만 참이다).
+    bool vanished = false;
     Span<const uint8> source;
     TypeLease lease;
     // 선언 subobject 노드의 Record header 형이 표 형(type)과 다를 때 그 저장 형이다(Docs/Design/

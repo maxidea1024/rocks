@@ -142,7 +142,8 @@ Result<void> NetHost::TryConfigure(NetHostDesc desc) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (desc.port > 65'535 || !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
+    if (desc.port > 65'535 || (desc.bindAddress.IsValid() && !desc.bindAddress.IsIp()) ||
+        !IsNetSessionText(desc.serverName, NetMaxServerNameBytes) ||
         !IsNetSessionText(desc.buildId, NetMaxBuildIdBytes)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -216,6 +217,10 @@ NetHostState NetHost::State() const noexcept {
 
 const NetHostEnd& NetHost::LastEnd() const noexcept {
     return shared_->lastEnd;
+}
+
+ErrorCode NetHost::ServerFailure() const noexcept {
+    return shared_ ? shared_->serverFailure : ErrorCode::None;
 }
 
 uint32 NetHost::PlayerCount() const noexcept {

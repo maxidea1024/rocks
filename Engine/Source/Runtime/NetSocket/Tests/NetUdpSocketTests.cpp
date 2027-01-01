@@ -76,6 +76,10 @@ TEST(NetUdpSocket_LoopbackRoundTrip) {
     CHECK(clientStats.Total(StatSocketSentBytes) == PayloadBytes);
     CHECK(serverStats.Total(StatSocketRecvBytes) == PayloadBytes);
     CHECK(clientStats.Total(StatSocketRecvDatagrams) == 1);
+    CHECK(clientStats.Total(StatSocketSentWireBytes) == PayloadBytes + 28);
+    CHECK(serverStats.Total(StatSocketRecvWireBytes) == PayloadBytes + 28);
+    CHECK((serverStats.Total(StatSocketSentWireBytes) == 3 + 28 &&
+           clientStats.Total(StatSocketRecvWireBytes) == 3 + 28));
 }
 
 TEST(NetUdpSocket_AnyAddressAcceptsIpv4) {

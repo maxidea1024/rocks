@@ -104,8 +104,9 @@ TEST(PlumeCompiler_SystemGatherWithoutPersistentIds) {
 }
 
 TEST(PlumeCompiler_SystemEmitterChecks) {
-    // 활성 이미터의 Gpu·문서 없음, 이름 꼴·겹침은 컴파일 전에 한 번씩 알리고 아무 스크립트도
-    // 컴파일하지 않는다. 비활성 이미터는 대상을 보지 않는다. 보간 생성 두 모드는 받는다.
+    // 활성 이미터의 문서 없음, 이름 꼴·겹침은 컴파일 전에 한 번씩 알리고 아무 스크립트도
+    // 컴파일하지 않는다. 비활성 이미터는 대상을 보지 않는다. 활성 Gpu 이미터는 컴파일되어 GPU
+    // kernel을 가진다(08.27.1절). 보간 생성 두 모드는 받는다.
     ScriptEnv env;
     SystemEmitterDoc emitterA(env);
     SystemDefaultChains(emitterA);
@@ -120,11 +121,15 @@ TEST(PlumeCompiler_SystemEmitterChecks) {
         emitters[1].simTarget = PlumeSimTarget::Gpu;
         emitters[1].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
         const PlumeCompiledSystem compiled = system.Compile(env, emitters);
-        CHECK(!compiled.succeeded);
-        CHECK(SystemOnly(compiled, PlumeCompileMessageCode::UnsupportedTarget, SystemEmitterA));
-        CHECK(compiled.systemSpawn.messages.IsEmpty());
-        CHECK(!compiled.systemSpawn.succeeded);
-        CHECK(compiled.emitters.Size() == 2);
+        if (!compiled.succeeded) {
+            PrintCompileMessages(compiled.messages);
+        }
+
+        CHECK(compiled.succeeded);
+        REQUIRE(compiled.emitters.Size() == 2);
+        CHECK(compiled.emitters[0].hasGpuKernel);
+        CHECK(!compiled.emitters[0].gpuKernel.source.IsEmpty());
+        CHECK(!compiled.emitters[1].hasGpuKernel);
     }
 
     // 보간 생성 두 모드는 받는다(link 결과 — 08.18.3절).

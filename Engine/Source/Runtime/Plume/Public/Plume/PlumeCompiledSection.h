@@ -29,10 +29,13 @@ enum class PlumeCompiledSection : uint32 {
     PortSources = 14,
     // 컴파일 태그다(형식 10 — 선택 구역, Docs/Design/Plume/09-DataPorts/
     // 09.19-Pu8g2DebugDrawPort.ko.md 9.19.4절).
-    CompileTags = 15
+    CompileTags = 15,
+    // GPU 시뮬레이션 kernel이다(형식 12 — 선택 구역, Docs/Design/Plume/08-Simulation/
+    // 08.27-Pu9b1GpuCompileFormat.ko.md 8.27.3절).
+    GpuKernels = 16
 };
 
 // 구역 종류 수다(값 1..PlumeCompiledSectionCount).
-inline constexpr uint32 PlumeCompiledSectionCount = 15;
+inline constexpr uint32 PlumeCompiledSectionCount = 16;
 
 } // namespace rocks

@@ -92,6 +92,7 @@ public:
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override;
+    void OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept override;
     const StyleBrush* FocusOutlineBrush() const noexcept override;
 
     // TextInputContext다. 페이지의 글은 다른 프로세스에 있어 조합 중인 글자만 문맥으로 내준다

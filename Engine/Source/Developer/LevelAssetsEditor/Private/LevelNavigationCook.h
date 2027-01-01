@@ -27,6 +27,10 @@ public:
     Result<void> Read(const LevelCookBody& stored,
                       const Array<NavAgentFingerprint>* expected) noexcept;
 
+    // 레벨보다 낡은 것으로 적힌 데이터를 알린다(LevelAsset::navigationOutdated — 15.6절). 게임의
+    // navmesh가 레벨과 다르다. 지은 적이 없는 레벨도 그렇게 적힌다. 오류: 할당 실패.
+    Result<void> WarnOutdated() noexcept;
+
     // 맵이 켠 프로젝트 agent 가운데 읽은 데이터에 없는 것을 알린다(12.8절 — 게임에서 그 agent의
     // navmesh가 없다). 데이터가 없거나 걷는 영역이 없으면 알리지 않는다. 오류: 할당 실패.
     Result<void> WarnMissing(const LevelMapNavigation& map,

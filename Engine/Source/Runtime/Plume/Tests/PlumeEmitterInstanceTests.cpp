@@ -533,6 +533,7 @@ TEST(Plume_EmitterScriptContract) {
         CHECK(batch.Error() == item.error);
 
         hand.emitters[0].simTarget = PlumeSimTarget::Gpu;
+        data.emitters[0].hasGpuKernel = true;
         BatchLogs logs;
         LogInstallScope installed(logs.logs);
         auto skipped = PlumeSystemBatch::Create(hand.settings);

@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <EditorBackend/WorldEditing/ActorDuplicate.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 
 #include "ActorDuplicator.h"
 #include "DuplicateEntries.h"
@@ -32,7 +33,7 @@ Result<ActorDuplicateRefusal> CheckActorDuplicate(World& world, ObjectHandle act
     }
 
     // 까닭이 둘이면 사용자가 고칠 수 있는 쪽을 먼저 알린다.
-    if (world.GetActorLedgerEntry(actor) != 0) {
+    if (IsPlacedPrefabObject(world, actor)) {
         return Out::Success(ActorDuplicateRefusal::PrefabInstance);
     }
 

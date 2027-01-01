@@ -80,8 +80,12 @@ TEST(NetMemoryNetwork_DeliversInOrderWithSenderAndTime) {
     received = second.Value().TryReceive(inbox.Slots(), receiveStats);
     CHECK(received && received.Value().count == 0);
     CHECK(sendStats.Total(StatSocketSentDatagrams) == 5);
+    CHECK(sendStats.Total(StatSocketSentBytes) == 5);
     CHECK(receiveStats.Total(StatSocketRecvDatagrams) == 5);
     CHECK(receiveStats.Total(StatSocketRecvBytes) == 5);
+    // 회선의 양에는 datagram마다 IPv4와 UDP의 머리가 든다.
+    CHECK(sendStats.Total(StatSocketSentWireBytes) == 5 + 5 * 28);
+    CHECK(receiveStats.Total(StatSocketRecvWireBytes) == 5 + 5 * 28);
     CHECK(receiveStats.Distribution(StatSocketBatchSize).maximum == 4.0);
 }
 

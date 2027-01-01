@@ -2766,6 +2766,20 @@ bool RenderSceneConnection::IsMeshSendable(const RenderMeshKey& mesh) const noex
     return shared != nullptr && (shared->added || shared->addInFlight);
 }
 
+bool RenderSceneConnection::ReportEmptyMeshOnce(const RenderMeshKey& mesh) noexcept {
+    Shared* shared = meshes_.Find(mesh);
+    if (shared == nullptr) {
+        return true;
+    }
+
+    if (shared->emptyReported) {
+        return false;
+    }
+
+    shared->emptyReported = true;
+    return true;
+}
+
 bool RenderSceneConnection::IsMaterialSendable(const SceneMaterialRef& material) const noexcept {
     if (material.IsNull()) {
         return true;

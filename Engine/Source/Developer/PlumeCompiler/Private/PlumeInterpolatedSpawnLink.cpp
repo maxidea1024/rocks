@@ -193,12 +193,15 @@ bool LinkInterpolatedType(PlumeTypeId type) noexcept {
            type == PlumeTypes::Position;
 }
 
-// 보간 대상 uniform인가(8.18.3절 보간 대상 — 근원 Engine·User·InstanceAttribute, 제외 이름 아님).
+// 보간 대상 uniform인가(8.18.3절 보간 대상 — 근원
+// Engine·User·InstanceAttribute·Collection(12.11.5절 PUD532 — UE ShouldInterpolateParameter), 제외
+// 이름 아님).
 bool LinkInterpolates(const PlumeCompiledUniform& uniform,
                       const PlumeUniformSource& source) noexcept {
     const bool external = source.kind == PlumeUniformSourceKind::Engine ||
                           source.kind == PlumeUniformSourceKind::User ||
-                          source.kind == PlumeUniformSourceKind::InstanceAttribute;
+                          source.kind == PlumeUniformSourceKind::InstanceAttribute ||
+                          source.kind == PlumeUniformSourceKind::Collection;
     if (!external || source.previous || !LinkInterpolatedType(uniform.type)) {
         return false;
     }

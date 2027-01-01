@@ -23,7 +23,8 @@ enum class NetCaptureDirection : uint8 {
     Received = 1,
 };
 
-// 캡처한 패킷 하나다. body는 봉인하기 전(연 뒤)의 평문 frame 나열이다.
+// 캡처한 패킷 하나다. body는 봉인하기 전(연 뒤)의 평문 frame 나열이다. 비밀로 표시한 Message
+// frame(NetMessageHead)은 머리 뒤가 0으로 지워져 있다.
 struct NetCapturedPacket {
     uint64 timeNs = 0;
     uint64 number = 0;
@@ -31,11 +32,17 @@ struct NetCapturedPacket {
     uint32 connection = 0;
     uint16 datagramBytes = 0;
     NetCaptureDirection direction = NetCaptureDirection::Sent;
+    // 상대를 들이기 앞에 받은 것이다. 표시를 믿지 않고 모든 메시지의 내용과, 읽지 못하는 frame부터
+    // 그 뒤를 모두 지웠다. 그때의 0은 상대가 보낸 것이 아니다.
+    bool isGuarded = false;
     Span<const uint8> body;
 };
 
 // 연결마다 두는 최근 패킷의 ring이다(Docs/Design/GameNetworking 10.10절). wire는 암호화돼 있어 외부
 // 도구로 볼 수 없으므로 평문을 여기서 뜬다. 넘치면 오래된 것부터 지운다.
+//
+// 비밀은 여기에 담는 사본에서 지운다(7.64절). 자동 dump와 연속 캡처가 모두 이 사본을 읽는다. 넘겨준
+// 본문은 고치지 않는다.
 //
 // 처음 Add에서 자리를 잡는다. 할당이 실패하면 캡처만 꺼진다(통신은 계속한다).
 class ROCKS_NETTRANSPORT_API NetCaptureRing {

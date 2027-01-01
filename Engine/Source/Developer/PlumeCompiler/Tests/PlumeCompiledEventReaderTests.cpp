@@ -275,7 +275,8 @@ Array<uint8> EventReaderWrite(const PlumeCompiledSystem& compiled) noexcept {
 }
 
 // EmitterScripts 구역에서 B(이미터 1)의 첫 처리기 스크립트 역할 칸 offset이다(구역 걷기 — 머리
-// id·이름·표지·스크립트 수, 스크립트마다 역할·길이·byte·8 정렬, 실행 상태·생성 정보).
+// id·이름·표지·스크립트 수, 스크립트마다 역할·길이·byte·8 정렬, 단계 스크립트, 실행 상태·생성
+// 정보).
 usize EventReaderHandlerRoleOffset(Span<const uint8> section) noexcept {
     usize at = 0;
     const auto u32 = [&]() noexcept {
@@ -307,6 +308,14 @@ usize EventReaderHandlerRoleOffset(Span<const uint8> section) noexcept {
                 return role;
             }
 
+            at += u32();
+            align(EventReaderCodeAlignment);
+        }
+
+        // 단계 스크립트(형식 14 — 수 다음 역할·byte).
+        const uint32 stages = u32();
+        for (uint32 stage = 0; stage < stages; ++stage) {
+            u32();
             at += u32();
             align(EventReaderCodeAlignment);
         }

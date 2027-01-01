@@ -67,6 +67,17 @@ constinit CVar<bool> LogRpcVar =
               "in a second; the rest are only counted.");
 #endif
 
+#if ROCKS_WITH_NET_BOTS
+constinit CVar<int32> BotsCountVar =
+    cvar::Var("net.bots.count", 0)
+        .Help("Bots that a dedicated server runs in its own process. They join through a socket "
+              "like players and take their places, receive what a player would, and send no "
+              "input. Applies to servers started afterwards.")
+        .Range(0, static_cast<int32>(NetMaxServerBots))
+        .Clamp()
+        .ConsoleReadOnly();
+#endif
+
 constexpr NetReplicationSettings Defaults{};
 
 constinit CVar<int32> MaxObjectsVar =
@@ -300,6 +311,12 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     }
 #endif
 
+#if ROCKS_WITH_NET_BOTS
+    if (auto bots = context.Register(BotsCountVar); !bots) {
+        return bots;
+    }
+#endif
+
     return net_game_detail::RegisterCommands(context);
 }
 
@@ -309,6 +326,14 @@ uint16 NetServerPortSetting() noexcept {
 
 bool NetAllowUnverifiedPlayersSetting() noexcept {
     return AllowUnverifiedPlayersVar.Get();
+}
+
+uint32 NetServerBotsSetting() noexcept {
+#if ROCKS_WITH_NET_BOTS
+    return static_cast<uint32>(BotsCountVar.Get());
+#else
+    return 0;
+#endif
 }
 
 StringView NetServerNameSetting() noexcept {

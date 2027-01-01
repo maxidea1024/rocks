@@ -32,7 +32,7 @@
 | `UNiagaraEffectType` | `NI/Classes/NiagaraEffectType.h` | 규모 설정: 갱신 빈도, 컬링 반응, 중요도 처리기, 품질별 `FNiagaraSystemScalabilitySettings`(거리·인스턴스 수·가시성·전역 예산·cull proxy), 이미터 규모(생성 수 배율) |
 | `UNiagaraParameterCollection`·`…Instance` | `NiagaraParameterCollection.h` | 전역 매개변수 묶음과 인스턴스 override |
 | `UNiagaraParameterDefinitions` | `NIE/Public/NiagaraParameterDefinitions.h` | 공유 매개변수 이름·타입 정의, 구독 |
-| `UNiagaraDataChannel*` | `NI/Public/NiagaraDataChannel*.h` | 게임 ↔ 효과 통신 payload. 처리기 종류 Global·Islands·Map·GameplayBurst |
+| `UNiagaraDataChannel*` | `NI/Public/NiagaraDataChannel*.h` | 게임 ↔ 효과 통신 payload. 처리기 종류 Global·Islands·GameplayBurst(`MapBase` 추상 기반 위) |
 | `UNiagaraSimCache` | `NI/Classes/NiagaraSimCache.h` | 프레임별 속성 기록과 재생 |
 | `UNiagaraStatelessEmitter`·`…Template` | `NI/Internal/Stateless/` | 상태 없는 이미터, 모듈 C++ 27종(+ 공용 1) |
 | `UNiagaraValidationRuleSet` | `NiagaraValidationRuleSet.h` | 검증 규칙 묶음 |

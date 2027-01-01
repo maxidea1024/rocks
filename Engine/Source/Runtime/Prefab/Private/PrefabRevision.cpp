@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Platform/Memory.h>
 #include <Prefab/PrefabRevision.h>
+#include <Prefab/PrefabVanished.h>
 #include <WorldBody/WorldBody.h>
 
 // 프리팹 contentRevision 해시다(Docs/Design/Prefab 11.4절·15.3절 형식 v2 — 도메인·길이 접두는
@@ -29,6 +30,8 @@ void UpdateDomain(ContentHasher& hasher, const char* domain, usize bytes) noexce
 // resolvedRevision의 기준 자리 표지다(15.5절).
 constexpr uint8 NoBase = 0;
 constexpr uint8 HasBase = 1;
+// 등록되지 않은 본문 타입의 표지다(등록된 타입의 행은 EditorOnly 여부 0·1로 끝난다).
+constexpr uint8 UnregisteredType = 2;
 // contentRevision 별칭 칸 표지다(별칭이 있을 때만 쓴다).
 constexpr uint8 AliasSection = 1;
 // contentRevision 중첩 배치 틀 칸 표지다(틀 있는 중첩 배치가 있을 때만 쓴다 — Docs/Design/Prefab/
@@ -335,11 +338,32 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
     UpdateLittle<sizeof(uint32)>(hasher, input.objectCount);
     UpdateLittle<sizeof(uint32)>(hasher, input.bodyTypes.Size());
     WorldTypeFingerprint fingerprint(allocator);
+    // 사라진 선언 부분의 타입은 등록되지 않았을 수 있다. 그런 본문이면 미등록 표지를 섞고 계속한다
+    // (살아 있는 노드가 그 타입을 쓰면 해석이 거부한다 — Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46.6절).
+    bool vanished = false;
+    if (configuration == ClassDefaultsConfiguration::Editor) {
+        auto found = HasVanishedPrefabSubobjects(types, input.bodySubobjects);
+        if (!found) {
+            return Result<ContentHash>::Failure(found.Error());
+        }
+
+        vanished = found.Value();
+    }
+
     for (const WorldBodyType& row : input.bodyTypes) {
         fingerprint.subobjects.Clear();
         if (auto made =
                 WorldTypeFingerprints(allocator, types, row.type, configuration, fingerprint);
             !made) {
+            if (vanished && made.Error() == ErrorCode::NotFound) {
+                hasher.Update(GuidBytes(row.type).View());
+                UpdateLittle<sizeof(uint32)>(hasher, row.schemaVersion);
+                hasher.Update(Span<const uint8>(row.classDefaults.bytes, ContentHash::Bytes));
+                UpdateByte(hasher, UnregisteredType);
+                continue;
+            }
+
             return Result<ContentHash>::Failure(made.Error());
         }
 
@@ -365,7 +389,8 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
         }
 
         if (!listed) {
-            if (auto lease = types.Acquire(row.owner); !lease) {
+            if (auto lease = types.Acquire(row.owner);
+                !lease && !(vanished && lease.Error() == ErrorCode::NotFound)) {
                 return Result<ContentHash>::Failure(lease.Error());
             }
         }

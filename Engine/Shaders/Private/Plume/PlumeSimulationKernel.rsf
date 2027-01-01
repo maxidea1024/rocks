@@ -1,0 +1,5 @@
+// Plume GPU 시뮬레이션 kernel의 고정 엔트리다(Docs/Design/Plume/08-Simulation/
+// 08.26-Pu9aHlslBackend.ko.md 8.26.3절). HLSL 백엔드(CompilePlumeIrToHlsl)가 낸 원문 — 정의,
+// PlumeVmOps.rsh·PlumeSimulation.rsh include, PlumeSpawn·PlumeUpdate, 엔트리 PlumeSimulateMain —
+// 을 메모리 include(ShaderGeneratedInclude)로 이 경로에 준다.
+#include "/Engine/Generated/Plume/PlumeSimulationKernel.rsh"

@@ -1,12 +1,14 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/ProcessMemory.h>
 #include <Platform/Sync.h>
 #include <Base/Checked.h>
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
 
 #include <Windows.h>
+#include <Psapi.h>
 
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
@@ -85,6 +87,35 @@ CpuTimesQuery QueryCpuTimes(CpuTimes& times) noexcept {
     times.systemTotal = kernelTime + value(user);
     times.process = value(processKernel) + value(processUser);
     return CpuTimesQuery::Ok;
+}
+
+bool TryProcessCpuTime(uint64& nanoseconds) noexcept {
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+
+    const auto value = [](const FILETIME& time) noexcept {
+        return (static_cast<uint64>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    constexpr uint64 NanosecondsPerTick = 100;
+    nanoseconds = (value(kernel) + value(user)) * NanosecondsPerTick;
+    return true;
+}
+
+bool TryProcessResidentMemory(uint64& bytes) noexcept {
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof(counters);
+    // psapi.lib 없이 kernel32에서 부른다.
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return false;
+    }
+
+    bytes = counters.WorkingSetSize;
+    return true;
 }
 
 bool TryUtcTicks(int64& ticks) noexcept {

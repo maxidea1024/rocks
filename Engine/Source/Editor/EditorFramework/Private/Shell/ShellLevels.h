@@ -207,6 +207,8 @@ public:
     void Redo() noexcept;
 
     // 메뉴 켜짐 규칙이다(24.5절 세부 9).
+    // 저장은 깨끗한 레벨에도 켜져 있다: 빠졌던 에셋이 돌아온 뒤 다시 저장해야 파일의 의존이
+    // 고쳐진다.
     bool CanSave() const noexcept;
     bool CanUndo() const noexcept;
     bool CanRedo() const noexcept;

@@ -4,17 +4,24 @@
 #include <Object/FieldCodecHooks.h>
 #include <Object/ObjectSlotHold.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Serialization/Archive.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
 
 // 되살릴 수 있는 파괴 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.7절 ST4c2b):
 // DestroyActor·DestroyComponent의 hold 오버로드가 CollectSubtree 목록을 붙잡고, 정리 끝에 부분
 // 트리의 이름을 놓으며(회수 전에 같은 이름을 새 Component가 받는다), 회수 뒤 슬롯이 붙잡힌다.
 using namespace rocks;
+using world_fixture::SubobjectActor;
+using world_fixture::SubobjectLogicComponent;
+using world_fixture::SubobjectSceneComponent;
 namespace world_structural_hold_tests_file {
 
 namespace {
@@ -55,8 +62,10 @@ public:
 struct HoldFixture {
     explicit HoldFixture(WorldKind kind = WorldKind::Editor) noexcept
         : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() && Register<HoldActor>() &&
-                     Register<HoldComponent>() && Register<twin::HoldComponent>();
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+                     Register<HoldActor>() && Register<HoldComponent>() &&
+                     Register<twin::HoldComponent>();
         WorldDesc desc;
         desc.name = "StructuralHold";
         desc.context = {0x53484c44ull, 1u};
@@ -149,6 +158,25 @@ bool Snapshot(HoldFixture& fixture, ObjectHandle root, Array<uint8>& bytes,
     }
 
     return true;
+}
+
+// bytes의 선언 subobject 항목(종류 1) id를 클래스 표에 없는 값으로 바꾼다.
+bool ForgetSubobject(Array<uint8>& bytes, const Guid& id) noexcept {
+    constexpr uint8 DeclaredKind = 1;
+    ArchiveWriter needle(bytes.GetAllocator());
+    if (!needle.WriteU8(DeclaredKind) || !needle.WriteGuid(id)) {
+        return false;
+    }
+
+    const Span<const uint8> pattern = needle.View();
+    for (usize at = 0; at + pattern.Size() <= bytes.Size(); ++at) {
+        if (memcmp(bytes.Data() + at, pattern.Data(), pattern.Size()) == 0) {
+            bytes[at + 1] ^= 0xFF;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // level의 Actor 배열에서 0번 WorldSettings를 뺀 것이다(그 자리가 WorldSettings인지도 본다).
@@ -356,6 +384,121 @@ TEST(StructuralHold_RestoreActorRevivesTheSameHandles) {
     REQUIRE(world.DestroyActor(last.Value()));
     REQUIRE(world.DestroyActor(first.Value()));
     REQUIRE(world.Settle());
+    hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+// 지운 사이에 클래스가 선언 부분 하나를 잃어도(스크립트를 다시 올림) 나머지가 되살아난다. 묶인
+// Level에서도 그렇다. 시험은 담은 그래프의 항목 id를 클래스가 모르는 값으로 바꿔 만든다. 시험
+// 클래스는 part를 여전히 선언하므로 기본값의 새 part가 생긴다.
+TEST(StructuralHold_RestoreActorSkipsVanishedSubobject) {
+    HoldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto actor = world.SpawnActor<SubobjectActor>();
+    REQUIRE(actor);
+    auto member = world.Objects().InspectClusterMembership(world.Access(), actor.Value());
+    REQUIRE(member && member.Value());
+    ObjectHandle part;
+    ObjectHandle logic;
+    REQUIRE(world.With<SubobjectActor>(actor.Value(), [&](SubobjectActor& value) noexcept {
+        part = value.Part();
+        logic = value.Logic();
+    }));
+    constexpr int32 EditedSetting = 41;
+    constexpr int32 EditedLevel = 5;
+    REQUIRE(world.With<SubobjectSceneComponent>(
+        part, [](SubobjectSceneComponent& value) noexcept { value.setting = EditedSetting; }));
+    REQUIRE(world.With<SubobjectLogicComponent>(
+        logic, [](SubobjectLogicComponent& value) noexcept { value.level = EditedLevel; }));
+
+    Array<uint8> bytes(fixture.allocator);
+    Array<ObjectHandle> imports(fixture.allocator);
+    REQUIRE(Snapshot(fixture, actor.Value(), bytes, imports));
+    const Span<const SubobjectSchema> declared = GeneratedType<SubobjectActor>::Schema().subobjects;
+    REQUIRE(declared.Size() == 3);
+    REQUIRE(ForgetSubobject(bytes, declared[1].id));
+
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActor(actor.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    auto restored = world.RestoreActor(level, bytes.View(), imports.View(), hold, 1);
+    REQUIRE(restored);
+    CHECK(restored.Value() == actor.Value());
+    auto kept = world.With<SubobjectLogicComponent>(
+        logic, [](SubobjectLogicComponent& value) noexcept { return value.level; });
+    CHECK(kept && kept.Value() == EditedLevel);
+    ObjectHandle fresh;
+    REQUIRE(world.With<SubobjectActor>(
+        actor.Value(), [&](SubobjectActor& value) noexcept { fresh = value.Part(); }));
+    auto setting = world.With<SubobjectSceneComponent>(
+        fresh, [](SubobjectSceneComponent& value) noexcept { return value.setting; });
+    CHECK(setting && setting.Value() == SubobjectActor::DefaultPartSetting);
+    hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+// 지운 사이에 root 선언이 바뀌었으면 새 root가 옛 root의 자리와 부착 부모를 이어받고, 그 아래
+// 선언 부분도 자리를 지킨다. 시험 클래스의 새 root는 옛 root와 이름이 같아 붙잡아 둔 handle을 다시
+// 받는다. 옛 값이 아니라 기본값인지로 새로 만든 것임을 본다.
+TEST(StructuralHold_RestoreActorNewRootInheritsPlace) {
+    HoldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto carrier = world.SpawnActor<SubobjectActor>();
+    auto actor = world.SpawnActor<SubobjectActor>();
+    REQUIRE(carrier && actor);
+    const auto rootOf = [&world](ObjectHandle owner) noexcept {
+        auto root =
+            world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    };
+    const ObjectHandle parent = rootOf(carrier.Value());
+    const ObjectHandle oldRoot = rootOf(actor.Value());
+    const Vec3d place(120.0, -35.0, 8.0);
+    const Vec3d partPlace(4.0, 5.0, 6.0);
+    constexpr int32 EditedSetting = 41;
+    REQUIRE(world.With<SubobjectSceneComponent>(
+        oldRoot, [](SubobjectSceneComponent& value) noexcept { value.setting = EditedSetting; }));
+    ObjectHandle part;
+    REQUIRE(world.With<SubobjectActor>(
+        actor.Value(), [&](SubobjectActor& value) noexcept { part = value.Part(); }));
+    auto attached = world.With<SceneComponent>(oldRoot, [&](SceneComponent& root) noexcept {
+        return root.SetRelativeLocation(place).IsOk() && root.AttachTo(parent).IsOk();
+    });
+    REQUIRE(attached && attached.Value());
+    auto moved = world.With<SceneComponent>(part, [&](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(partPlace).IsOk();
+    });
+    REQUIRE(moved && moved.Value());
+
+    Array<uint8> bytes(fixture.allocator);
+    Array<ObjectHandle> imports(fixture.allocator);
+    REQUIRE(Snapshot(fixture, actor.Value(), bytes, imports));
+    REQUIRE(ForgetSubobject(bytes, GeneratedType<SubobjectActor>::Schema().subobjects[0].id));
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActor(actor.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    REQUIRE(world.RestoreActor(level, bytes.View(), imports.View(), hold, 2));
+    const ObjectHandle newRoot = rootOf(actor.Value());
+    CHECK(newRoot == oldRoot);
+    auto setting = world.With<SubobjectSceneComponent>(
+        newRoot, [](SubobjectSceneComponent& value) noexcept { return value.setting; });
+    CHECK(setting && setting.Value() == 0);
+    REQUIRE(world.With<SceneComponent>(newRoot, [&](SceneComponent& root) noexcept {
+        CHECK(root.Parent() == parent);
+        CHECK(root.RelativeTransform().translation == place);
+    }));
+    REQUIRE(world.With<SceneComponent>(part, [&](SceneComponent& value) noexcept {
+        CHECK(value.Parent() == newRoot);
+        CHECK(value.RelativeTransform().translation == partPlace);
+    }));
     hold.Release();
     REQUIRE(world.Shutdown());
 }

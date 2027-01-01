@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <DedicatedServer/DedicatedServerHost.h>
 
 #include "DedicatedServerLog.h"
@@ -15,8 +16,11 @@
 #include <LogHost/LogHost.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetDiagnostics/NetMetricsWriter.h>
+#include <NetGame/NetGameSettings.h>
 #include <NetGame/NetInstanceSubsystem.h>
 #include <NetSession/NetSessionSettings.h>
+#include <Platform/StandardStream.h>
 #include <Projects/EngineDirectory.h>
 #include <Projects/ProjectLocation.h>
 #include <Projects/ProjectPluginSet.h>
@@ -39,6 +43,12 @@ constexpr int ServerExitUsage = 2;
 constexpr uint32 ServerTraceFlushTimeoutMs = 2'000;
 constexpr usize ServerPathBytes = 4'096;
 constexpr StringView ServerTagFolder = "Config/Tags";
+
+#if ROCKS_WITH_NET_BOTS
+#define ROCKS_NET_BOTS_USAGE "[--net-bots <count>] "
+#else
+#define ROCKS_NET_BOTS_USAGE ""
+#endif
 
 // 부트가 찾은 폴더다. 프로젝트가 없으면 projectDirectory가 비어 있다.
 struct ServerDirectories {
@@ -197,6 +207,18 @@ void PublishLoopStats(GameInstanceClient& client, ServerLoop& loop) noexcept {
     (void)published;
 }
 
+// 서버의 소켓이 죽어 엔진이 끝났으면 그 오류다. 엔진을 정리하기 전에 부른다.
+ErrorCode ReadServerFailure(GameInstanceClient& client) noexcept {
+    ErrorCode failure = ErrorCode::None;
+    auto read = client.WithInstance([&failure](GameInstance& game) noexcept {
+        if (auto* network = game.GetSubsystem<net::NetInstanceSubsystem>()) {
+            failure = network->Host().ServerFailure();
+        }
+    });
+    (void)read;
+    return failure;
+}
+
 // 엔진을 만들어 끝까지 돌린다. 모듈의 호스트 단계가 시작해 있어야 한다.
 int RunServerEngine(const ServerRun& run) noexcept {
     Allocator& allocator = run.context.DefaultAllocator();
@@ -217,7 +239,13 @@ int RunServerEngine(const ServerRun& run) noexcept {
     }
 
     ServerLoop loop;
-    if (auto ready = loop.TryInitialize({.tickRate = net::NetTickRateSetting()}); !ready) {
+    ServerLoopDesc loopDesc;
+    loopDesc.tickRate = net::NetTickRateSetting();
+    if (run.arguments.exitsOnInputEnd) {
+        loopDesc.isExitRequested = &IsExitRequestedOrInputEnded;
+    }
+
+    if (auto ready = loop.TryInitialize(loopDesc); !ready) {
         return FailServerStage("the frame loop", ready.Error());
     }
 
@@ -265,6 +293,8 @@ int RunServerEngine(const ServerRun& run) noexcept {
     Log::Info(LogDedicatedServer, "{Server} is running map {Map} at {TickRate} ticks per second",
               StringView(run.desc.name), start.Game().defaultMap.name, loop.TickRate());
     const bool ran = static_cast<bool>(engine.Run());
+    // 종료 코드가 0이면 운영 도구가 서버를 다시 띄우지 않는다.
+    const bool served = ReadServerFailure(client) == ErrorCode::None;
     const bool closed = static_cast<bool>(engine.Shutdown());
     const ServerLoopStats& stats = loop.Stats();
     Log::Info(LogDedicatedServer,
@@ -272,7 +302,7 @@ int RunServerEngine(const ServerRun& run) noexcept {
               "slowest {Milliseconds:.2f} ms",
               StringView(run.desc.name), stats.ticks, stats.droppedTicks, stats.overrunTicks,
               static_cast<double>(stats.maxTickNanoseconds) * 1.0e-6);
-    return ran && closed ? ServerExitOk : ServerExitFailed;
+    return ran && served && closed ? ServerExitOk : ServerExitFailed;
 }
 
 // 프로젝트가 켠 플러그인을 서버 문맥으로 해석한다. 프로젝트가 없으면 빈 목록이다. 실패는
@@ -371,9 +401,19 @@ int RunDedicatedServer(launch::ApplicationContext& context,
     if (!arguments) {
         Log::Error(LogDedicatedServer,
                    "Unknown or incomplete argument {Argument}. Usage: {Server} [--frames N] "
-                   "[--config <file>] [--set=<target>=<value>]... [--device-profile=<name>] "
-                   "[--trace=<channels>]",
+                   "[--config <file>] [--net-metrics-file <file>] [--net-levels-file "
+                   "<file>] " ROCKS_NET_BOTS_USAGE
+                   "[--exit-on-input-end] [--set=<target>=<value>]... "
+                   "[--device-profile=<name>] [--trace=<channels>]",
                    rejected, StringView(desc.name));
+        return ServerExitUsage;
+    }
+
+    if (arguments.Value().exitsOnInputEnd && !platform::IsStandardInputPipe()) {
+        // 파일과 null 장치는 바로 끝이라 뜨자마자 끝난다.
+        Log::Error(LogDedicatedServer,
+                   "--exit-on-input-end needs a pipe as the standard input of {Server}",
+                   StringView(desc.name));
         return ServerExitUsage;
     }
 
@@ -398,10 +438,20 @@ int RunDedicatedServer(launch::ApplicationContext& context,
     }
 
     const char* configPath = arguments.Value().configPath;
+    const StringView metricsPath = arguments.Value().metricsPath;
+    const StringView levelsPath = arguments.Value().levelsPath;
+    const StringView bots = arguments.Value().bots;
     if (!settings->LoadFiles() ||
         (configPath != nullptr &&
          !settings->AddFile(config::ConfigLayer::Project, "Engine", configPath)) ||
-        !settings->ApplyCommandLine(context.Arguments()) || !settings->CompleteStartup()) {
+        !settings->ApplyCommandLine(context.Arguments()) ||
+        (!metricsPath.IsEmpty() &&
+         !settings->AddSessionAssignment("--net-metrics-file", "net.metrics.file", metricsPath)) ||
+        (!levelsPath.IsEmpty() &&
+         !settings->AddSessionAssignment("--net-levels-file", "net.levels.file", levelsPath)) ||
+        (!bots.IsEmpty() &&
+         !settings->AddSessionAssignment("--net-bots", "net.bots.count", bots)) ||
+        !settings->CompleteStartup()) {
         return ServerExitUsage;
     }
 
@@ -437,9 +487,14 @@ int RunDedicatedServer(launch::ApplicationContext& context,
         host.Abandon();
         settings.Abandon();
         context.RequestExitWithoutStaticTeardown();
+    } else if (net::NetMetricsWriter::HasAbandoned()) {
+        // 지표를 쓰다 막힌 스레드가 할당기와 파일 함수를 아직 쓴다. 로그와 설정은 쓰지 않는다.
+        context.RequestExitWithoutStaticTeardown();
     }
 
     return exitCode;
 }
 
 } // namespace rocks
+
+#undef ROCKS_NET_BOTS_USAGE
