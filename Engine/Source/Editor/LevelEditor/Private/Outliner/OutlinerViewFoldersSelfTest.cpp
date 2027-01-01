@@ -271,8 +271,11 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
 
     // 현재 폴더: 행이 "(Current)"를 보이고 새 Actor가 그 폴더에 들어간다.
     SelectOnlyRow(propsKey);
+    // 낮은 Outliner에서는 폴더 행이 보이는 범위 밖이라 행 요소가 없다. 보이는 데로 옮긴 뒤 본다.
+    RevealKey(propsKey);
     // 밀린 다시 채우기 없이도(가만히 있는 Outliner) 표시가 바뀌는지 본다.
     expect(context.drawFrames.Execute(), "the Outliner is idle before the current folder checks");
+    expect(RowFor(propsKey) != nullptr, "the folder row is shown before the current folder checks");
     const auto isMarked = [this, propsKey]() noexcept {
         const OutlinerRow* row = RowFor(propsKey);
         return row != nullptr && row->CurrentMark()->GetVisibility() == ui::Visibility::Visible;
@@ -280,7 +283,8 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     SetCurrentFolder(props);
     expect(isMarked(), "the current folder row is marked");
     SetCurrentFolder(Guid{});
-    expect(!isMarked() && !IsCurrentFolder(props), "clearing the current folder removes the mark");
+    expect(RowFor(propsKey) != nullptr && !isMarked() && !IsCurrentFolder(props),
+           "clearing the current folder removes the mark");
     Step(true);
     expect(isMarked() && IsCurrentFolder(props), "undo marks the current folder again");
     expect(context.capture.Execute(FolderSelfTestCurrentCapture), "the current folder is captured");
