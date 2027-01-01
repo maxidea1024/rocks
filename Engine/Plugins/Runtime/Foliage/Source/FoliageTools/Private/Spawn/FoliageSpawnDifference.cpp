@@ -8,6 +8,7 @@
 #include "../Cells/FoliageCellAccess.h"
 #include "../Cells/FoliageCellTable.h"
 #include "../Surface/FoliageBaseNumbers.h"
+#include "FoliageCellVolumes.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
@@ -22,7 +23,6 @@
 #include <Foliage/FoliageHash.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <FoliageTools/Placement/FoliagePaintType.h>
-#include <FoliageTools/Spawn/FoliageVolumeRows.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
 #include <FoliageTools/Stroke/FoliagePaintSettings.h>
 #include <World/World.h>
@@ -106,25 +106,16 @@ private:
     }
 
     Result<void> ReadStanding() noexcept {
-        HashMap<FoliageRowKey, uint32> owners(FoliageAllocator());
-        HashSet<FoliageRowKey> rows(FoliageAllocator());
+        // 볼륨마다의 volumes_ 번호다.
+        HashMap<ObjectHandle, uint32> numbers(FoliageAllocator());
         for (usize volume = 0; volume < volumes_.Size(); ++volume) {
-            rows.Clear();
-            if (auto collected = CollectFoliageVolumeRows(world_, volumes_[volume].volume, rows);
-                !collected) {
-                return collected;
+            const ObjectHandle actor = volumes_[volume].volume;
+            if (!IsFoliageVolume(world_, actor) || numbers.Find(actor) != nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            for (usize other = 0; other < volume; ++other) {
-                if (volumes_[other].volume == volumes_[volume].volume) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-            }
-
-            for (const FoliageRowKey& row : rows) {
-                if (auto added = owners.Insert(row, static_cast<uint32>(volume)); !added) {
-                    return Result<void>::Failure(added.Error());
-                }
+            if (auto added = numbers.Insert(actor, static_cast<uint32>(volume)); !added) {
+                return Result<void>::Failure(added.Error());
             }
         }
 
@@ -133,10 +124,19 @@ private:
             return collected;
         }
 
+        Array<ObjectHandle> rows(FoliageAllocator());
         for (const ObjectHandle cell : cells) {
+            if (auto resolved = ResolveFoliageCellVolumes(world_, cell, rows); !resolved) {
+                return resolved;
+            }
+
+            if (rows.IsEmpty()) {
+                continue;
+            }
+
             auto read = world_.With<FoliageCellComponent>(
                 cell, [&](const FoliageCellComponent& component) noexcept {
-                    return ReadCell(cell, component, owners);
+                    return ReadCell(cell, component, rows.View(), numbers);
                 });
             if (!read) {
                 return read;
@@ -146,16 +146,18 @@ private:
         return Result<void>::Success();
     }
 
+    // rows는 칸의 볼륨 표의 줄마다 그 볼륨이다.
     Result<void> ReadCell(ObjectHandle cell, const FoliageCellComponent& component,
-                          const HashMap<FoliageRowKey, uint32>& owners) noexcept {
+                          Span<const ObjectHandle> rows,
+                          const HashMap<ObjectHandle, uint32>& numbers) noexcept {
         for (usize block = 0; block < component.Blocks().Size(); ++block) {
             const AssetId type = component.Types()[block].asset;
             for (const FoliageInstance& plant : component.Blocks()[block].instances) {
-                if (plant.volume == FoliageInstance::NoVolume) {
+                if (plant.volume >= rows.Size()) {
                     continue;
                 }
 
-                const uint32* owner = owners.Find(FoliageRowKey{cell, plant.volume});
+                const uint32* owner = numbers.Find(rows[plant.volume]);
                 if (owner == nullptr) {
                     continue;
                 }

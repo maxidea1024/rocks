@@ -65,8 +65,9 @@ public:
 
     void OnTick(World& world, const TickContext& context) noexcept override;
 
-    // 읽는 중인 타입이나 아직 만들지 않은 묶음이 있는지다. World::IsLoadSettled의 답에 들어 있다.
-    // 한 자리의 셀만 보는 WorldStreamingSubsystem의 답에는 없으므로 그때는 함께 본다.
+    // 읽는 중인 타입이나 아직 만들지 않은 묶음이 있는지다. 편집 World에서는 마지막 Tick 뒤에 고친
+    // 식생이 있어도 참이다. 그때는 지운 식생의 충돌이 남아 있다. World::IsLoadSettled의 답에 들어
+    // 있다. 한 자리의 셀만 보는 WorldStreamingSubsystem의 답에는 없으므로 그때는 함께 본다.
     bool HasPendingInstances() const noexcept;
 
     // 인스턴스 컴포넌트의 index 번이 어느 식생인지다. 충돌 질의의 결과를 그대로 넣는다. 식생의

@@ -16,8 +16,11 @@ namespace rocks::test::foliage_spawn_job {
 using namespace rocks::test::foliage_spawn_place;
 
 inline constexpr uint64 ForestSpawner = 0x7f51;
+// other 하나만 심는 숲이다.
+inline constexpr uint64 OtherSpawner = 0x7f52;
 
-// 종류 하나를 심는 숲의 에셋을 흉내 낸다. 값을 바꾸면 다음 일부터 쓴다.
+// 숲의 에셋을 흉내 낸다. ForestSpawner는 type을 typeCount번 적고 listsOther면 other도 적는다. 값을
+// 바꾸면 다음 일부터 쓴다.
 class FakeSpawnSource final : public FoliageSpawnSource {
 public:
     using MakePaint = Optional<FoliagePaintType> (*)(void* context);
@@ -26,7 +29,8 @@ public:
     ReadSpawner(const SoftObjectRef<FoliageSpawner>& spawner,
                 Array<SoftObjectRef<FoliageType>>& types) noexcept override {
         using Out = Result<FoliageSpawnPlan>;
-        CHECK(spawner.asset == asset_test::FixedId(ForestSpawner));
+        const bool isOther = spawner.asset == asset_test::FixedId(OtherSpawner);
+        CHECK(isOther || spawner.asset == asset_test::FixedId(ForestSpawner));
         if (IsWaiting()) {
             return Out::Failure(ErrorCode::NotReady);
         }
@@ -35,11 +39,12 @@ public:
             return Out::Failure(spawnerError);
         }
 
-        for (uint32 index = 0; index < typeCount; ++index) {
-            auto copy = type->TryClone(FoliageAllocator());
-            if (!copy || !types.TryPushBack(Move(copy.Value()))) {
-                return Out::Failure(ErrorCode::OutOfMemory);
-            }
+        for (uint32 index = 0; index < typeCount && !isOther; ++index) {
+            CHECK(Append(*type, types));
+        }
+
+        if (isOther || listsOther) {
+            CHECK(Append(*other, types));
         }
 
         if (hasEmptySlot && !types.TryEmplaceBack(FoliageAllocator())) {
@@ -51,15 +56,20 @@ public:
 
     Result<FoliageSpawnTypeValues>
     ReadValues(const SoftObjectRef<FoliageType>& wanted) noexcept override {
-        FoliageSpawnTypeValues values = foliage_spawn::MakeSpawnType(1, radius);
+        if (valuesError != ErrorCode::None) {
+            return Result<FoliageSpawnTypeValues>::Failure(valuesError);
+        }
+
+        FoliageSpawnTypeValues values =
+            foliage_spawn::MakeSpawnType(IsOther(wanted) ? 2 : 1, radius);
         values.asset = wanted.asset;
         values.initialSeedDensity = density;
         return Result<FoliageSpawnTypeValues>::Success(Move(values));
     }
 
-    Result<FoliagePaintType> ReadPaint(const SoftObjectRef<FoliageType>&) noexcept override {
+    Result<FoliagePaintType> ReadPaint(const SoftObjectRef<FoliageType>& wanted) noexcept override {
         using Out = Result<FoliagePaintType>;
-        if (IsWaiting()) {
+        if (IsWaiting() || (IsOther(wanted) && isOtherLoading)) {
             return Out::Failure(ErrorCode::NotReady);
         }
 
@@ -67,23 +77,38 @@ public:
             return Out::Failure(paintError);
         }
 
-        auto made = makePaint(context);
+        auto made = IsOther(wanted) ? makeOther(context) : makePaint(context);
         return made ? Out::Success(Move(*made)) : Out::Failure(ErrorCode::OutOfMemory);
     }
 
     const SoftObjectRef<FoliageType>* type = nullptr;
+    const SoftObjectRef<FoliageType>* other = nullptr;
     MakePaint makePaint = nullptr;
+    MakePaint makeOther = nullptr;
     void* context = nullptr;
     // 앞으로 NotReady로 답할 수다.
     uint32 waits = 0;
     uint32 typeCount = 1;
     bool hasEmptySlot = false;
+    bool listsOther = false;
+    bool isOtherLoading = false;
     float radius = TrunkRadius;
     float density = 4.0f;
     ErrorCode spawnerError = ErrorCode::None;
     ErrorCode paintError = ErrorCode::None;
+    ErrorCode valuesError = ErrorCode::None;
 
 private:
+    static bool Append(const SoftObjectRef<FoliageType>& from,
+                       Array<SoftObjectRef<FoliageType>>& types) noexcept {
+        auto copy = from.TryClone(FoliageAllocator());
+        return copy && types.TryPushBack(Move(copy.Value()));
+    }
+
+    bool IsOther(const SoftObjectRef<FoliageType>& wanted) const noexcept {
+        return other != nullptr && wanted.asset == other->asset;
+    }
+
     bool IsWaiting() noexcept {
         if (waits == 0) {
             return false;
@@ -94,21 +119,23 @@ private:
     }
 };
 
-inline SoftObjectRef<FoliageSpawner> ForestRef() noexcept {
+inline SoftObjectRef<FoliageSpawner> ForestRef(uint64 id) noexcept {
     SoftObjectRef<FoliageSpawner> spawner(FoliageAllocator());
-    CHECK(spawner.TryAssign(asset_test::FixedId(ForestSpawner), StringView()));
+    CHECK(spawner.TryAssign(asset_test::FixedId(id), StringView()));
     return spawner;
 }
 
 // center 둘레에 반 크기가 half인 볼륨을 놓고 spawner를 정한다.
-inline ObjectHandle AddForestVolume(World& world, const Vec3d& center, const Vec3d& half) noexcept {
+inline ObjectHandle AddForestVolume(World& world, const Vec3d& center, const Vec3d& half,
+                                    uint64 spawner = ForestSpawner) noexcept {
     const ObjectHandle volume = SpawnVolumeAt<FoliageVolume>(world, BoxAt(center, half));
     CHECK(world.With<FoliageVolume>(
-        volume, [](FoliageVolume& value) noexcept { value.spawner = ForestRef(); }));
+        volume, [spawner](FoliageVolume& value) noexcept { value.spawner = ForestRef(spawner); }));
     return volume;
 }
 
-// 끝까지 돌린다. worker를 기다리는 동안 스레드를 내놓는다.
+// 끝까지 돌린다. worker를 기다리는 동안 스레드를 내놓는다. World를 돌리지 않으므로, 땅이 준비되지
+// 않으면 NotReady로 그만둔다.
 inline ErrorCode RunToEnd(FoliageSpawnJob& job) noexcept {
     while (true) {
         auto stage = job.Tick(1'000'000'000);
@@ -120,14 +147,19 @@ inline ErrorCode RunToEnd(FoliageSpawnJob& job) noexcept {
             return ErrorCode::None;
         }
 
+        if (stage.Value() == FoliageSpawnStage::WaitingForGround) {
+            return ErrorCode::NotReady;
+        }
+
         platform::YieldThread();
     }
 }
 
 inline FoliageSpawnJob BeginJob(World& world, FoliageSpawnSource& source,
                                 Span<const ObjectHandle> volumes,
-                                WorkerScheduler* scheduler = nullptr) noexcept {
-    auto job = FoliageSpawnJob::Begin(world, source, volumes, FoliagePaintSettings{}, scheduler);
+                                WorkerScheduler* scheduler = nullptr,
+                                const FoliagePaintSettings& settings = {}) noexcept {
+    auto job = FoliageSpawnJob::Begin(world, source, volumes, settings, scheduler);
     if (!job) {
         platform::Fatal("The foliage spawn job did not start");
     }
@@ -142,7 +174,7 @@ struct JobBench {
         SurfaceBench::EditGrass edit = &FillGrass,
         SurfaceBench::AddMeshes meshes =
             [](PlantAssets&, Span<MemoryBulkSource>) noexcept { return true; }) noexcept
-        : bench(edit, meshes), edit_(edit) {
+        : bench(edit, meshes), tree(FoliageAllocator()), edit_(edit) {
         plate = bench.surface.AddPlate(0.0, 0.0, 3000.0);
         volume = AddForestVolume(Current(), Vec3d::Zero(), Vec3d(3000.0, 3000.0, 100.0));
         source.type = &bench.type;
@@ -150,6 +182,16 @@ struct JobBench {
         source.makePaint = [](void* context) noexcept {
             auto& rig = *static_cast<JobBench*>(context);
             return rig.bench.Capture(rig.edit_);
+        };
+        // 둘째 종류는 풀의 규칙으로 놓는 나무다.
+        CHECK(tree.TryAssign(asset_test::FixedId(TreeType), StringView()));
+        source.other = &tree;
+        source.makeOther = [](void* context) noexcept {
+            auto& rig = *static_cast<JobBench*>(context);
+            CHECK(rig.bench.type.TryAssign(asset_test::FixedId(TreeType), StringView()));
+            auto made = rig.bench.Capture(&FillGrass);
+            CHECK(rig.bench.type.TryAssign(asset_test::FixedId(GrassType), StringView()));
+            return made;
         };
     }
 
@@ -198,7 +240,21 @@ struct JobBench {
         return CountOwned(Current(), AllKeys(bench), Current().GetEntityId(owner));
     }
 
+    // type의 식생의 수다.
+    usize CountType(uint64 type) noexcept {
+        usize count = 0;
+        for (const FoliageInstanceKey& key : AllKeys(bench)) {
+            CHECK(Current().With<FoliageCellComponent>(
+                key.cell, [&](const FoliageCellComponent& cell) noexcept {
+                    count += cell.Types()[key.block].asset == asset_test::FixedId(type) ? 1 : 0;
+                }));
+        }
+
+        return count;
+    }
+
     StrokeBench bench;
+    SoftObjectRef<FoliageType> tree;
     FakeSpawnSource source;
     ObjectHandle plate;
     ObjectHandle volume;

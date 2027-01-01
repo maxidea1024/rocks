@@ -52,6 +52,10 @@ struct FoliageWorldSubsystem::State {
     bool SyncCell(FoliageDisplayCell& cell) noexcept;
     // component의 타입 표와 묶음의 판을 읽는다. 할당 실패는 거짓이다.
     bool ReadBlocks(const FoliageCellComponent& component) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 마지막 Tick 뒤에 바뀐 칸이 있는지다. 지운 식생의 충돌이 아직 남아 있을 수 있다.
+    bool HasUnshownEdits() const noexcept;
+#endif
     // 읽은 표에 cell의 묶음을 맞춘다. 새 타입은 요청한다.
     void SyncBlocks(FoliageDisplayCell& cell) noexcept;
     void ResetBlock(FoliageDisplayCell& cell, uint32 block) noexcept;

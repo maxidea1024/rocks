@@ -14,8 +14,8 @@ namespace rocks {
 class World;
 
 // 모든 칸에서 volume(FoliageVolume)을 가리키는 볼륨 표의 줄을 out에 더한다. 식생의
-// FoliageInstance::volume이 그 줄이면 이 볼륨이 심은 것이다. 오류: World에 식생이 없음
-// DependencyFailed, 할당 실패.
+// FoliageInstance::volume이 그 줄이면 이 볼륨이 심은 것이다. 오류: volume이 FoliageVolume이 아님
+// InvalidArgument, World에 식생이 없음 DependencyFailed, 할당 실패.
 //
 // 사용 예:
 //   HashSet<FoliageRowKey> rows(FoliageAllocator());

@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -19,7 +20,7 @@ struct FoliageSpawnForest;
 // worker가 할 계산 하나다. 타일 하나를 자라게 하거나(area가 NoArea), 볼륨 하나의 숲을 이어 붙인다.
 // handle이 끝나기 전에는 worker만 쓴다.
 struct FoliageSpawnWork {
-    static constexpr usize NoArea = ~usize{0};
+    static constexpr usize NoArea = NumericLimits<usize>::Max();
 
     // 계산한다. 아무 스레드에서나 부른다.
     void Run() noexcept;
@@ -36,7 +37,7 @@ struct FoliageSpawnWork {
     Array<FoliageSpawnSpot> spots{FoliageAllocator()};
     ErrorCode error = ErrorCode::None;
     // 너무 많아 멈추게 한 종류다. 없으면 NoType이다.
-    static constexpr uint32 NoType = ~uint32{0};
+    static constexpr uint32 NoType = NumericLimits<uint32>::Max();
     uint32 crowdedType = NoType;
     WorkerTaskHandle handle;
 };

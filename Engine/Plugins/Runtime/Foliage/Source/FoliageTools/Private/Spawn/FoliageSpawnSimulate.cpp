@@ -26,18 +26,25 @@ FoliageSpawnJob::State::~State() noexcept {
 
 Result<bool> FoliageSpawnJob::State::Prepare() noexcept {
     using Out = Result<bool>;
+    // 하나가 아직이어도 나머지를 함께 읽기 시작하게 모두 묻는다.
     bool isReady = true;
     for (const UniquePtr<FoliageSpawnForest>& forest : forests) {
-        if (forest->tiles) {
-            continue;
+        auto loaded = forest->Load(source, problem);
+        if (!loaded) {
+            return loaded;
         }
 
-        auto read = forest->Read(source, problem);
-        if (!read) {
-            return read;
+        isReady = isReady && loaded.Value();
+    }
+
+    // 모든 숲의 값을 한 프레임에 뜬다. 먼저 읽힌 숲이 옛 값을 쓰지 않는다.
+    for (usize index = 0; index < forests.Size() && isReady; ++index) {
+        auto captured = forests[index]->Capture(source, problem);
+        if (!captured) {
+            return captured;
         }
 
-        isReady = isReady && read.Value();
+        isReady = captured.Value();
     }
 
     if (!isReady) {
@@ -88,7 +95,14 @@ Result<bool> FoliageSpawnJob::State::Simulate() noexcept {
 
 Result<bool> FoliageSpawnJob::State::LaunchOne() noexcept {
     const usize limit = scheduler != nullptr ? scheduler->Stats().workerCount : 0;
-    if (works.Size() >= (limit > 0 ? limit : 1)) {
+    usize running = 0;
+    for (const UniquePtr<FoliageSpawnWork>& work : works) {
+        // 끝났지만 앞의 것을 기다리는 일은 worker를 쓰지 않는다.
+        const auto status = work->handle.Status();
+        running += status && status.Value().state == WorkerTaskState::Succeeded ? 0 : 1;
+    }
+
+    if (running >= (limit > 0 ? limit : 1)) {
         return Result<bool>::Success(false);
     }
 
@@ -166,39 +180,35 @@ Result<bool> FoliageSpawnJob::State::Launch(FoliageSpawnForest& forest, uint32 v
 
 Result<bool> FoliageSpawnJob::State::HarvestOne() noexcept {
     using Out = Result<bool>;
-    for (usize index = 0; index < works.Size(); ++index) {
-        FoliageSpawnWork& work = *works[index];
-        if (work.handle.IsValid()) {
-            auto status = work.handle.Status();
-            if (!status) {
-                return Out::Failure(status.Error());
-            }
-
-            const WorkerTaskState state = status.Value().state;
-            if (state == WorkerTaskState::Cancelled || state == WorkerTaskState::Failed) {
-                // scheduler가 닫혔다.
-                return Out::Failure(ErrorCode::Cancelled);
-            }
-
-            if (state != WorkerTaskState::Succeeded) {
-                continue;
-            }
-        }
-
-        // 여럿이 실패해도 늘 같은 것을 알리게, 실패는 낸 차례대로 거둔다.
-        if (work.error != ErrorCode::None && index > 0) {
-            continue;
-        }
-
-        if (auto taken = Harvest(work); !taken) {
-            return Out::Failure(taken.Error());
-        }
-
-        (void)works.TryRemoveAt(index);
-        return Out::Success(true);
+    if (works.IsEmpty()) {
+        return Out::Success(false);
     }
 
-    return Out::Success(false);
+    // 낸 차례대로만 거둔다. worker의 속도에 따라 알리는 오류와 종류가 달라지지 않는다.
+    FoliageSpawnWork& work = *works[0];
+    if (work.handle.IsValid()) {
+        auto status = work.handle.Status();
+        if (!status) {
+            return Out::Failure(status.Error());
+        }
+
+        const WorkerTaskState state = status.Value().state;
+        if (state == WorkerTaskState::Cancelled || state == WorkerTaskState::Failed) {
+            // scheduler가 닫혔다.
+            return Out::Failure(ErrorCode::Cancelled);
+        }
+
+        if (state != WorkerTaskState::Succeeded) {
+            return Out::Success(false);
+        }
+    }
+
+    if (auto taken = Harvest(work); !taken) {
+        return Out::Failure(taken.Error());
+    }
+
+    (void)works.TryRemoveAt(0);
+    return Out::Success(true);
 }
 
 Result<void> FoliageSpawnJob::State::Harvest(FoliageSpawnWork& work) noexcept {

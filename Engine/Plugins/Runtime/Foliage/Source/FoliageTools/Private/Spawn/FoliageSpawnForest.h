@@ -26,10 +26,12 @@ class FoliageSpawnSource;
 // 한 spawner로 뿌리는 숲이다. 같은 spawner의 볼륨들이 함께 쓴다.
 struct FoliageSpawnForest {
     // 에셋을 읽는다. 다 읽었으면 참이고, 아직 읽는 중이면 거짓이다. 오류면 problem이 탓한 에셋이다.
-    Result<bool> Read(FoliageSpawnSource& source, AssetId& problem) noexcept;
+    Result<bool> Load(FoliageSpawnSource& source, AssetId& problem) noexcept;
+
+    // 다 읽은 에셋의 값을 베낀다. 같은 프레임의 Load가 참일 때 부른다. 답은 Load와 같다.
+    Result<bool> Capture(FoliageSpawnSource& source, AssetId& problem) noexcept;
 
     SoftObjectRef<FoliageSpawner> spawner{FoliageAllocator()};
-    bool isSpawnerRead = false;
     FoliageSpawnPlan plan;
     // plan.types와 같은 차례와 수다. 다 읽으면 바뀌지 않는다.
     Array<SoftObjectRef<FoliageType>> types{FoliageAllocator()};

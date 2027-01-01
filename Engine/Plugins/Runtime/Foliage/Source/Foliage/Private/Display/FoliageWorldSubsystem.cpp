@@ -87,7 +87,19 @@ void FoliageWorldSubsystem::OnTick(World&, const TickContext&) noexcept {
 }
 
 bool FoliageWorldSubsystem::HasPendingInstances() const noexcept {
-    return state_ && (state_->hasPending || !state_->retiredActors.IsEmpty());
+    if (!state_) {
+        return false;
+    }
+
+    if (state_->hasPending || !state_->retiredActors.IsEmpty()) {
+        return true;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    return state_->world.Kind() == WorldKind::Editor && state_->HasUnshownEdits();
+#else
+    return false;
+#endif
 }
 
 bool FoliageWorldSubsystem::IsLoadSettled(void* owner, World&,

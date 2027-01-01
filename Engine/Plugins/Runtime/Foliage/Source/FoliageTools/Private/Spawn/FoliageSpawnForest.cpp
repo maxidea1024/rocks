@@ -5,69 +5,75 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <FoliageTools/Spawn/FoliageSpawnSource.h>
 
 namespace rocks {
 
-Result<bool> FoliageSpawnForest::Read(FoliageSpawnSource& source, AssetId& problem) noexcept {
-    using Out = Result<bool>;
-    const auto stop = [&problem](ErrorCode error, const AssetId& asset) noexcept {
-        if (error == ErrorCode::NotReady) {
-            return Out::Success(false);
-        }
+namespace {
 
-        problem = asset;
-        return Out::Failure(error);
-    };
+constexpr LogCategory LogFoliageSpawn{"FoliageSpawn"};
 
-    if (!isSpawnerRead) {
-        types.Clear();
-        auto read = source.ReadSpawner(spawner, types);
-        if (!read) {
-            return stop(read.Error(), spawner.asset);
-        }
-
-        if (types.IsEmpty()) {
-            return stop(ErrorCode::InvalidArgument, spawner.asset);
-        }
-
-        plan = Move(read.Value());
-        isSpawnerRead = true;
+// 읽는 중이면 거짓이고, 그 밖의 오류면 asset을 탓한다.
+Result<bool> StopFoliageRead(ErrorCode error, const AssetId& asset, AssetId& problem) noexcept {
+    if (error == ErrorCode::NotReady) {
+        return Result<bool>::Success(false);
     }
 
+    problem = asset;
+    return Result<bool>::Failure(error);
+}
+
+} // namespace
+
+Result<bool> FoliageSpawnForest::Load(FoliageSpawnSource& source, AssetId& problem) noexcept {
+    types.Clear();
+    auto read = source.ReadSpawner(spawner, types);
+    if (!read) {
+        return StopFoliageRead(read.Error(), spawner.asset, problem);
+    }
+
+    if (types.IsEmpty()) {
+        return StopFoliageRead(ErrorCode::InvalidArgument, spawner.asset, problem);
+    }
+
+    plan = Move(read.Value());
     // 하나가 아직이어도 나머지를 함께 읽기 시작하게 모두 묻는다.
-    bool isWaiting = false;
-    for (usize index = 0; index < types.Size(); ++index) {
-        if (types[index].IsNull()) {
-            return stop(ErrorCode::InvalidArgument, spawner.asset);
+    bool isReady = true;
+    for (const SoftObjectRef<FoliageType>& type : types) {
+        if (type.IsNull()) {
+            return StopFoliageRead(ErrorCode::InvalidArgument, spawner.asset, problem);
         }
 
-        auto paint = source.ReadPaint(types[index]);
+        auto paint = source.ReadPaint(type);
         if (!paint && paint.Error() != ErrorCode::NotReady) {
-            return stop(paint.Error(), types[index].asset);
+            return StopFoliageRead(paint.Error(), type.asset, problem);
         }
 
-        isWaiting = isWaiting || !paint;
+        isReady = isReady && paint;
     }
 
-    if (isWaiting) {
-        return Out::Success(false);
-    }
+    return Result<bool>::Success(isReady);
+}
 
-    // 한 프레임에 모두 떠야 서로 맞는 값이 된다.
+Result<bool> FoliageSpawnForest::Capture(FoliageSpawnSource& source, AssetId& problem) noexcept {
+    using Out = Result<bool>;
     plan.types.Clear();
     paints.Clear();
-    for (usize index = 0; index < types.Size(); ++index) {
+    for (usize index = 0; index < types.Size();) {
         auto values = source.ReadValues(types[index]);
         if (!values) {
-            return stop(values.Error(), types[index].asset);
+            return StopFoliageRead(values.Error(), types[index].asset, problem);
         }
 
         auto added = plan.AddType(Move(values.Value()));
         if (!added && added.Error() == ErrorCode::AlreadyExists) {
-            // 같은 종류를 두 번 적었다. 한 번만 심는다.
-            (void)types.TryRemoveAt(index--);
+            Log::Warning(LogFoliageSpawn,
+                         "Foliage spawner {Spawner} names foliage type {Type} more than once; the "
+                         "repeated entry is ignored",
+                         spawner.asset, types[index].asset);
+            (void)types.TryRemoveAt(index);
             continue;
         }
 
@@ -77,12 +83,14 @@ Result<bool> FoliageSpawnForest::Read(FoliageSpawnSource& source, AssetId& probl
 
         auto paint = source.ReadPaint(types[index]);
         if (!paint) {
-            return stop(paint.Error(), types[index].asset);
+            return StopFoliageRead(paint.Error(), types[index].asset, problem);
         }
 
         if (auto pushed = paints.TryPushBack(Move(paint.Value())); !pushed) {
             return Out::Failure(pushed.Error());
         }
+
+        ++index;
     }
 
     auto made = UniquePtr<FoliageTileCache>::TryMake(FoliageAllocator(), plan);

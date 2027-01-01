@@ -12,6 +12,7 @@
 #include <FoliageTools/Spawn/FoliageSpawnProgress.h>
 #include <FoliageTools/Stroke/FoliagePaintSettings.h>
 #include <FoliageTools/Stroke/FoliageStrokeOutcome.h>
+#include <FoliageTools/Stroke/FoliageStroke.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -77,9 +78,11 @@ public:
     // 0이다.
     const AssetId& Problem() const noexcept;
 
-    // 지금 레벨과의 차이다. Ready일 때만 부른다. 오류: 아직 Ready가 아님 NotReady, 심고 나면 장면의
-    // 인스턴스가 장치의 한도를 넘음 CapacityExceeded, FoliageSpawnDifference::Make의 오류.
-    Result<FoliageSpawnDifference> Compare(FoliageChangeSink& sink) noexcept;
+    // 지금 레벨과의 차이다. Ready일 때만 부른다. maxPlants는 심고 난 World에 둘 식생의 한도다.
+    // 장치의 장면 한도가 더 작으면 그것이다. 오류: 아직 Ready가 아님 NotReady, 한도를 넘음
+    // CapacityExceeded, FoliageSpawnDifference::Make의 오류.
+    Result<FoliageSpawnDifference>
+    Compare(FoliageChangeSink& sink, usize maxPlants = FoliageStroke::MaxFillInstances) noexcept;
 
     // difference만큼 지우고 심고 sink에 기록한다. difference는 방금 Compare가 준 것이다.
     // 오류(레벨은 그대로다): 아직 Ready가 아님 NotReady, FoliageStroke의 오류.

@@ -43,6 +43,8 @@ struct FoliageSpawnJob::State {
 
     // 한 걸음 간다. 이번 프레임에 더 할 일이 없으면 거짓이다.
     Result<bool> Step() noexcept;
+    // 땅을 기다리는 데로 돌아간다. 심을 자리를 처음부터 다시 찾는다.
+    void RestartGround() noexcept;
     // 일을 끝내고 error를 기억한다.
     void Stop(ErrorCode error) noexcept;
     // 지워진 볼륨이 있는지다.
@@ -67,6 +69,8 @@ private:
     Result<bool> Prepare() noexcept;
     Result<bool> Simulate() noexcept;
     Result<bool> WaitForGround() noexcept;
+    // 레벨의 식생을 한 걸음에 한 칸씩 읽는다.
+    Result<void> ReadStanding(ObjectHandle cell) noexcept;
     Result<bool> PlaceSome() noexcept;
 
     // 낼 수 있는 일 하나를 낸다. 없으면 거짓이다.
@@ -80,12 +84,21 @@ private:
     // 낸 차례다.
     Array<UniquePtr<FoliageSpawnWork>> works{FoliageAllocator()};
 
+    // --- 땅이 읽힌 뒤 ---
+    Array<ObjectHandle> cells{FoliageAllocator()};
+    // 읽은 칸의 수다.
+    usize cellsRead = 0;
+    Array<ObjectHandle> scratchVolumes{FoliageAllocator()};
+
     // --- 자리를 찾는 동안 ---
     HashSet<FoliageRowKey> ownRows{FoliageAllocator()};
     FoliageSpawnTwins twins;
     UniquePtr<FoliageSpawnPlacer> placer;
     usize area = 0;
     usize spot = 0;
+
+    // 땅이 읽혀 cells를 읽는 중이다.
+    bool isReadingCells = false;
 
 public:
     usize spotsDone = 0;

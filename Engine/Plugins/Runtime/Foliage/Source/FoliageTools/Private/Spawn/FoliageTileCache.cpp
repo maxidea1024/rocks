@@ -30,8 +30,15 @@ Result<void> FoliageTileCache::Insert(uint32 variant, FoliageSimulatedTile&& til
             return made;
         }
 
-        for (const FoliageSpawnPlant& plant : tile.plants) {
-            ++counts[plant.type];
+        // 이 타일만이 아니라 숲 전체에서 가장 많은 종류다.
+        const auto count = [&counts](const FoliageSimulatedTile& from) noexcept {
+            for (const FoliageSpawnPlant& plant : from.plants) {
+                ++counts[plant.type];
+            }
+        };
+        count(tile);
+        for (const Slot& slot : slots_) {
+            count(slot.tile);
         }
 
         uint32 crowded = 0;

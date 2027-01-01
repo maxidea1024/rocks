@@ -9,7 +9,12 @@
 #include "FoliageFillTestSupport.h"
 #include "FoliageSpawnJobTestSupport.h"
 
+#include <Core/Function.h>
+#include <Platform/Atomics.h>
+#include <Platform/Thread.h>
 #include <Task/WorkerScheduler.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 
 namespace rocks::test::foliage_spawn_job_tests_file {
 
@@ -86,6 +91,36 @@ TEST(FoliageTools_SpawningCanStopAtAnyStep) {
     CHECK(seen[0] && seen[1] && seen[2] && seen[3] && seen[4]);
     CHECK(rig.bench.CountAll() == 0 && rig.bench.sink.recorded == 0);
 
+    // 일이 아직 시작하지 않았으면 기다리지 않고 그만둔다. worker 하나를 시험이 쥐고 있다.
+    {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        WorkerSchedulerConfig config;
+        config.workerCount = 1;
+        REQUIRE(scheduler.Start(config));
+        uint32 isOpen = 0;
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator, [&isOpen](WorkerTaskContext&) noexcept {
+                while (platform::AtomicLoad(&isOpen) == 0) {
+                    platform::YieldThread();
+                }
+            });
+        REQUIRE(body);
+        auto gate = scheduler.Submit(Move(body.Value()));
+        REQUIRE(gate);
+        {
+            FoliageSpawnJob job = rig.Begin(&scheduler);
+            auto stage = job.Tick(1'000'000'000);
+            CHECK(stage && stage.Value() == FoliageSpawnStage::Simulating);
+            CHECK(scheduler.Stats().inFlight == 2 && job.Progress().done == 0);
+            job.Cancel();
+            CHECK(job.Tick(0).Error() == ErrorCode::Cancelled);
+        }
+
+        platform::AtomicStore(&isOpen, 1u);
+        REQUIRE(scheduler.Shutdown());
+    }
+
     // worker가 도는 가운데 없애도 끝나기를 기다린다.
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -113,6 +148,12 @@ TEST(FoliageTools_SpawningWaitsForItsAssets) {
         CHECK(stage && stage.Value() == FoliageSpawnStage::Preparing);
     }
 
+    // 규칙은 읽혔는데 값이 아직이어도 기다린다.
+    rig.source.valuesError = ErrorCode::NotReady;
+    auto late = job.Tick(1'000'000'000);
+    CHECK(late && late.Value() == FoliageSpawnStage::Preparing);
+    rig.source.valuesError = ErrorCode::None;
+
     CHECK(RunToEnd(job) == ErrorCode::None && job.Problem().IsNull());
 
     const AssetId forest = asset_test::FixedId(ForestSpawner);
@@ -124,6 +165,9 @@ TEST(FoliageTools_SpawningWaitsForItsAssets) {
     rig.source.paintError = ErrorCode::NotFound;
     CHECK(stops(ErrorCode::NotFound, rig.bench.type.asset));
     rig.source.paintError = ErrorCode::None;
+    rig.source.valuesError = ErrorCode::InvalidArgument;
+    CHECK(stops(ErrorCode::InvalidArgument, rig.bench.type.asset));
+    rig.source.valuesError = ErrorCode::None;
     rig.source.spawnerError = ErrorCode::CorruptData;
     CHECK(stops(ErrorCode::CorruptData, forest));
     rig.source.spawnerError = ErrorCode::None;
@@ -179,14 +223,39 @@ TEST(FoliageTools_RespawningIgnoresItsOwnTrees) {
     CHECK(same.IsEmpty() && same.kept == planted);
 }
 
-// 같은 종류를 두 번 적은 spawner는 한 번 적은 것과 같다.
+// 두 종류의 숲이다. 같은 종류를 두 번 적은 spawner는 한 번 적은 것과 같고, 적은 것마다 알린다.
 TEST(FoliageTools_RepeatedTypeGrowsOnce) {
+    FoliageLogs logs;
     JobBench rig;
+    rig.source.listsOther = true;
     CHECK(rig.Respawn().added > 50);
+    CHECK(rig.CountType(GrassType) > 20 && rig.CountType(TreeType) > 20);
+    const uint32 before = logs.Warnings();
     rig.source.typeCount = 3;
     FoliageSpawnJob job = rig.Begin();
     REQUIRE(RunToEnd(job) == ErrorCode::None);
-    CHECK(rig.Compare(job).IsEmpty());
+    CHECK(rig.Compare(job).IsEmpty() && logs.Warnings() == before + 2);
+}
+
+// spawner가 둘이어도 값은 한 프레임에 뜬다. 먼저 읽힌 숲이 옛 값을 쓰지 않는다.
+TEST(FoliageTools_ForestsAreReadInOneFrame) {
+    JobBench rig;
+    const ObjectHandle second =
+        AddForestVolume(rig.Current(), Vec3d::Zero(), Vec3d(3000.0, 3000.0, 100.0), OtherSpawner);
+    const ObjectHandle both[] = {rig.volume, second};
+    const Span<const ObjectHandle> volumes(both);
+    rig.source.isOtherLoading = true;
+    rig.source.radius = TrunkRadius * 3.0f;
+    FoliageSpawnJob job = rig.Begin(volumes);
+    auto stage = job.Tick(1'000'000'000);
+    REQUIRE(stage && stage.Value() == FoliageSpawnStage::Preparing);
+    rig.source.isOtherLoading = false;
+    rig.source.radius = TrunkRadius;
+    REQUIRE(RunToEnd(job) == ErrorCode::None);
+    CHECK(rig.Apply(job).added > 100);
+    CHECK(rig.CountType(GrassType) == rig.CountOf(rig.volume));
+    CHECK(rig.CountType(TreeType) == rig.CountOf(second) && rig.CountOf(second) > 50);
+    CHECK(rig.Respawn(volumes).added == 0);
 }
 
 // 시작할 수 없는 볼륨이다.
@@ -230,6 +299,18 @@ TEST(FoliageTools_SpawningUsesTheVolumeAsItWas) {
     (void)Walk(lost, 3);
     REQUIRE(world.DestroyActor(rig.volume));
     CHECK(lost.Tick(0).Error() == ErrorCode::Cancelled);
+
+    // 심는 가운데여도 그렇고, 옛 숲은 남는다.
+    const ObjectHandle next = AddForestVolume(world, Vec3d::Zero(), Vec3d(1500.0, 1500.0, 100.0));
+    (void)rig.Respawn(Span<const ObjectHandle>(&next, 1));
+    const usize standing = rig.bench.CountAll();
+    FoliageSpawnJob placing = rig.Begin(Span<const ObjectHandle>(&next, 1));
+    while (placing.Progress().stage != FoliageSpawnStage::Placing) {
+        REQUIRE(placing.Tick(0));
+    }
+
+    REQUIRE(placing.Tick(0) && world.DestroyActor(next));
+    CHECK(placing.Tick(0).Error() == ErrorCode::Cancelled && rig.bench.CountAll() == standing);
 }
 
 // 도는 동안 땅이 바뀌면 처음부터 다시 내린다.
@@ -330,6 +411,16 @@ TEST(FoliageTools_ClearRemovesOnlyTheVolumes) {
     CHECK(rig.bench.CountAll() == BrushCount + second);
     auto again = ClearFoliageVolumes(rig.Current(), rig.bench.sink, rig.bench.search, one);
     CHECK(again && again.Value().removed == 0 && rig.bench.sink.recorded == 3);
+
+    // 볼륨이 아닌 것은 받지 않는다. null을 받으면 주인을 찾을 수 없는 식생이 모두 지워진다.
+    REQUIRE(rig.Current().DestroyActor(other) && rig.bench.surface.rig.Tick());
+    for (const ObjectHandle wrong : {ObjectHandle{}, rig.plate, other}) {
+        CHECK(ClearFoliageVolumes(rig.Current(), rig.bench.sink, rig.bench.search,
+                                  Span<const ObjectHandle>(&wrong, 1))
+                  .Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(rig.bench.CountAll() == BrushCount + second);
 }
 
 // 기록하지 못하면 심은 것도 모두 그대로다. 그 뒤에 같은 일로 다시 심을 수 있다.
@@ -343,14 +434,31 @@ TEST(FoliageTools_FailedRespawnLeavesTheLevel) {
     CHECK(rig.bench.CountAll() == 0 && rig.bench.sink.recorded == 0);
     rig.bench.sink.canPrepare = true;
     CHECK(rig.Apply(job).added == job.Progress().planted);
+
+    // 새 칸을 만들지 못하면 옛 숲이 그대로 선다.
+    const Array<FoliageInstance> before = rig.bench.CopyAll();
+    const int32 recorded = rig.bench.sink.recorded;
+    FoliagePaintSettings finer;
+    finer.gridSize = FoliageSettings::MinGridSize;
+    FoliageSpawnJob other = BeginJob(rig.Current(), rig.source,
+                                     Span<const ObjectHandle>(&rig.volume, 1), nullptr, finer);
+    REQUIRE(RunToEnd(other) == ErrorCode::None);
+    const FoliageSpawnDifference moved = rig.Compare(other);
+    REQUIRE(!moved.added.IsEmpty() && !moved.removed.IsEmpty());
+    rig.bench.sink.canSpawnCells = false;
+    CHECK(other.Apply(rig.bench.sink, rig.bench.search, moved).Error() == ErrorCode::OutOfMemory);
+    CHECK(IsSame(rig.bench.CopyAll(), before) && rig.bench.sink.recorded == recorded);
 }
 
 // Actor를 놓는 종류는 식물마다 Actor가 생긴다. 다시 뿌려도 그 Actor에 막히지 않는다.
 TEST(FoliageTools_ActorTypesSpawnTheirActors) {
     foliage_actor_stroke::ActorBench actors;
+    actors.source.collisionWithWorld = true;
     (void)actors.bench.surface.AddPlate(0.0, 5000.0, 2000.0);
     const ObjectHandle volume =
         AddForestVolume(actors.Current(), Vec3d(5000.0, 0.0, 0.0), Vec3d(2000.0, 2000.0, 100.0));
+    REQUIRE(actors.Current().With<FoliageVolume>(
+        volume, [](FoliageVolume& value) noexcept { value.allowFoliage = true; }));
     const Span<const ObjectHandle> volumes(&volume, 1);
     FakeSpawnSource source;
     source.type = &actors.bench.type;
@@ -367,16 +475,54 @@ TEST(FoliageTools_ActorTypesSpawnTheirActors) {
     CHECK(planted.Value().added > 20 && actors.CountActors() == planted.Value().added);
     CHECK(actors.IsWhole());
 
+    // 놓은 Actor가 모두 막아도 자기의 것이면 지나간다.
+    actors.Current().ForEachActor([&](ObjectHandle actor) noexcept {
+        ObjectHandle root;
+        (void)actors.Current().With<TriggerBox>(
+            actor, [&root](const TriggerBox& box) noexcept { root = box.RootComponent(); });
+        (void)actors.Current().With<PrimitiveComponent>(root, [](PrimitiveComponent& box) noexcept {
+            CHECK(box.SetCollisionProfileName("BlockAll"));
+        });
+    });
+    REQUIRE(actors.bench.surface.rig.Tick());
     FoliageSpawnJob again = BeginJob(actors.Current(), source, volumes);
     REQUIRE(RunToEnd(again) == ErrorCode::None);
     auto same = again.Compare(actors.bench.sink);
     CHECK(same && same.Value().IsEmpty() && same.Value().kept == planted.Value().added);
+
+    // 놓을 Actor를 만들지 못하면 옛 Actor까지 그대로다.
+    const Array<FoliageInstance> before = actors.bench.CopyAll();
+    source.radius = TrunkRadius * 2.0f;
+    FoliageSpawnJob wider = BeginJob(actors.Current(), source, volumes);
+    REQUIRE(RunToEnd(wider) == ErrorCode::None);
+    auto changed = wider.Compare(actors.bench.sink);
+    REQUIRE(changed && !changed.Value().added.IsEmpty() && !changed.Value().removed.IsEmpty());
+    actors.bench.sink.canSpawnActors = false;
+    CHECK(wider.Apply(actors.bench.sink, actors.bench.search, changed.Value()).Error() ==
+          ErrorCode::OutOfMemory);
+    actors.bench.sink.canSpawnActors = true;
+    REQUIRE(actors.bench.surface.rig.Tick());
+    CHECK(IsSame(actors.bench.CopyAll(), before) && actors.IsWhole());
+
     CHECK(ClearFoliageVolumes(actors.Current(), actors.bench.sink, actors.bench.search, volumes) &&
           actors.bench.surface.rig.Tick() && actors.CountActors() == 0);
 }
 
 // 장면의 한도까지는 심고 넘으면 막는다. 줄어드는 것은 막지 않는다.
 TEST(FoliageTools_SpawningMindsTheSceneLimit) {
+    JobBench rig;
+    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount);
+    FoliageSpawnJob job = rig.Begin();
+    REQUIRE(RunToEnd(job) == ErrorCode::None);
+    const usize planted = job.Progress().planted;
+    CHECK(job.Compare(rig.bench.sink, BrushCount + planted - 1).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(job.Compare(rig.bench.sink, BrushCount + planted));
+    CHECK(rig.Apply(job).added == planted);
+    // 이미 심은 것은 새로 세지 않는다.
+    FoliageSpawnJob again = rig.Begin();
+    REQUIRE(RunToEnd(again) == ErrorCode::None);
+    CHECK(again.Compare(rig.bench.sink, 1));
     CHECK(HasFoliageSceneRoom(90, 0, 10, 100) && !HasFoliageSceneRoom(90, 0, 11, 100));
     CHECK(HasFoliageSceneRoom(100, 30, 30, 100) && !HasFoliageSceneRoom(100, 30, 31, 100));
     CHECK(HasFoliageSceneRoom(200, 30, 30, 100) && HasFoliageSceneRoom(200, 30, 0, 100));

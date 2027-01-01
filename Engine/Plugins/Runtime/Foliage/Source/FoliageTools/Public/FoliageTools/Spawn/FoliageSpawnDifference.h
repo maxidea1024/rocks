@@ -37,8 +37,9 @@ struct ROCKS_FOLIAGETOOLS_API FoliageSpawnDifference {
     };
 
     // 레벨을 바꾸지 않는다. 답은 다음에 World를 바꿀 때까지만 맞다. 칸을 고를 때 settings의
-    // gridSize, runtimeGrid, worldLayers를 쓴다. 오류: 같은 볼륨이 둘이거나 종류의 번호가 틀림
-    // InvalidArgument, World에 식생이 없음 DependencyFailed, 할당 실패.
+    // gridSize, runtimeGrid, worldLayers를 쓴다. 오류: FoliageVolume이 아닌 것이 있거나
+    // 같은 볼륨이 둘이거나 종류의 번호가 틀림 InvalidArgument, World에 식생이 없음
+    // DependencyFailed, 할당 실패.
     static Result<FoliageSpawnDifference> Make(World& world, FoliageChangeSink& sink,
                                                Span<const FoliageSpawnedVolume> volumes,
                                                const FoliagePaintSettings& settings) noexcept;

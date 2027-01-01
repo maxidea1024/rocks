@@ -5,8 +5,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Cells/FoliageCellAccess.h"
-
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
@@ -35,46 +33,34 @@ uint64 FoliageTwinHash(const AssetId& type, int64 x, int64 y, int64 z) noexcept 
 
 } // namespace
 
-Result<void> FoliageSpawnTwins::AddStanding(World& world,
+Result<void> FoliageSpawnTwins::AddStanding(World& world, ObjectHandle cell,
                                             const HashSet<FoliageRowKey>& ownRows) noexcept {
-    Array<ObjectHandle> cells(FoliageAllocator());
-    if (auto collected = CollectFoliageCells(world, cells); !collected) {
-        return collected;
-    }
+    return world.With<FoliageCellComponent>(
+        cell, [&](const FoliageCellComponent& component) noexcept -> Result<void> {
+            if (component.Volumes().IsEmpty()) {
+                return Result<void>::Success();
+            }
 
-    for (const ObjectHandle cell : cells) {
-        auto read = world.With<FoliageCellComponent>(
-            cell, [&](const FoliageCellComponent& component) noexcept -> Result<void> {
-                if (component.Volumes().IsEmpty()) {
-                    return Result<void>::Success();
-                }
+            const Transform place = component.WorldTransformOrComponents();
+            for (usize block = 0; block < component.Blocks().Size(); ++block) {
+                for (const FoliageInstance& plant : component.Blocks()[block].instances) {
+                    // 줄이 빈 것은 지운 볼륨의 것이다. 손으로 놓은 것과 같다.
+                    if (plant.volume >= component.Volumes().Size() ||
+                        component.Volumes()[plant.volume].IsNull() ||
+                        ownRows.Contains(FoliageRowKey{cell, plant.volume})) {
+                        continue;
+                    }
 
-                const Transform place = component.WorldTransformOrComponents();
-                for (usize block = 0; block < component.Blocks().Size(); ++block) {
-                    for (const FoliageInstance& plant : component.Blocks()[block].instances) {
-                        // 줄이 빈 것은 지운 볼륨의 것이다. 손으로 놓은 것과 같다.
-                        if (plant.volume >= component.Volumes().Size() ||
-                            component.Volumes()[plant.volume].IsNull() ||
-                            ownRows.Contains(FoliageRowKey{cell, plant.volume})) {
-                            continue;
-                        }
-
-                        if (auto added = Add(OtherVolume, component.Types()[block].asset,
-                                             place.TransformPoint(Vec3d(plant.position)));
-                            !added) {
-                            return added;
-                        }
+                    if (auto added = Add(OtherVolume, component.Types()[block].asset,
+                                         place.TransformPoint(Vec3d(plant.position)));
+                        !added) {
+                        return added;
                     }
                 }
+            }
 
-                return Result<void>::Success();
-            });
-        if (!read) {
-            return read;
-        }
-    }
-
-    return Result<void>::Success();
+            return Result<void>::Success();
+        });
 }
 
 Result<bool> FoliageSpawnTwins::Claim(uint32 volume, const AssetId& type,

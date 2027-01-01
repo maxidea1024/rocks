@@ -7,6 +7,7 @@
 #include "../Actors/FoliageActorPlace.h"
 #include "../Cells/FoliageCellAccess.h"
 #include "../Surface/FoliageGroundLoad.h"
+#include "FoliageCellVolumes.h"
 #include "FoliageSceneRoom.h"
 #include "FoliageSpawnJobState.h"
 
@@ -18,7 +19,6 @@
 #include <Foliage/Volumes/FoliageVolume.h>
 #include <FoliageTools/Placement/FoliagePaintType.h>
 #include <FoliageTools/Search/FoliageInstanceSearch.h>
-#include <FoliageTools/Spawn/FoliageVolumeRows.h>
 #include <FoliageTools/Stroke/FoliageChangeSink.h>
 #include <FoliageTools/Stroke/FoliageStroke.h>
 #include <Platform/Clock.h>
@@ -156,10 +156,8 @@ Result<void> FoliageSpawnJob::State::SortAreas() noexcept {
 
 bool FoliageSpawnJob::State::HasLostVolume() const noexcept {
     for (const Area& known : areas) {
-        const bool isAlive =
-            world.With<FoliageVolume>(known.volume.actor, [](const FoliageVolume&) noexcept {})
-                .IsOk();
-        if (!isAlive || world.IsPendingDestroy(known.volume.actor)) {
+        if (!IsFoliageVolume(world, known.volume.actor) ||
+            world.IsPendingDestroy(known.volume.actor)) {
             return true;
         }
     }
@@ -191,8 +189,25 @@ Result<bool> FoliageSpawnJob::State::Step() noexcept {
     return Result<bool>::Success(false);
 }
 
+void FoliageSpawnJob::State::RestartGround() noexcept {
+    stage = FoliageSpawnStage::WaitingForGround;
+    isReadingCells = false;
+}
+
 Result<bool> FoliageSpawnJob::State::WaitForGround() noexcept {
     using Out = Result<bool>;
+    if (isReadingCells) {
+        if (cellsRead < cells.Size()) {
+            auto read = ReadStanding(cells[cellsRead]);
+            ++cellsRead;
+            return read ? Out::Success(true) : Out::Failure(read.Error());
+        }
+
+        isReadingCells = false;
+        stage = FoliageSpawnStage::Placing;
+        return Out::Success(true);
+    }
+
     auto loaded = IsFoliageGroundLoaded(world);
     if (!loaded || !loaded.Value()) {
         return loaded;
@@ -205,20 +220,38 @@ Result<bool> FoliageSpawnJob::State::WaitForGround() noexcept {
     spot = 0;
     spotsDone = 0;
     twinsSkipped = 0;
-    for (usize index = 0; index < areas.Size(); ++index) {
-        planted[index].plants.Clear();
-        if (auto rows = CollectFoliageVolumeRows(world, areas[index].volume.actor, ownRows);
-            !rows) {
-            return Out::Failure(rows.Error());
+    for (FoliageSpawnedVolume& volume : planted) {
+        volume.plants.Clear();
+    }
+
+    cells.Clear();
+    cellsRead = 0;
+    if (auto collected = CollectFoliageCells(world, cells); !collected) {
+        return Out::Failure(collected.Error());
+    }
+
+    isReadingCells = true;
+    return Out::Success(true);
+}
+
+Result<void> FoliageSpawnJob::State::ReadStanding(ObjectHandle cell) noexcept {
+    if (auto resolved = ResolveFoliageCellVolumes(world, cell, scratchVolumes); !resolved) {
+        return resolved;
+    }
+
+    for (usize row = 0; row < scratchVolumes.Size(); ++row) {
+        for (const Area& target : areas) {
+            if (scratchVolumes[row] != target.volume.actor) {
+                continue;
+            }
+
+            if (auto added = ownRows.Add(FoliageRowKey{cell, static_cast<uint32>(row)}); !added) {
+                return Result<void>::Failure(added.Error());
+            }
         }
     }
 
-    if (auto standing = twins.AddStanding(world, ownRows); !standing) {
-        return Out::Failure(standing.Error());
-    }
-
-    stage = FoliageSpawnStage::Placing;
-    return Out::Success(true);
+    return twins.AddStanding(world, cell, ownRows);
 }
 
 Result<void> FoliageSpawnJob::State::OpenArea() noexcept {
@@ -257,7 +290,7 @@ Result<bool> FoliageSpawnJob::State::PlaceSome() noexcept {
         }
 
         if (verdict.Value() == FoliageSpawnVerdict::Waiting) {
-            stage = FoliageSpawnStage::WaitingForGround;
+            RestartGround();
             return Out::Success(false);
         }
 
@@ -361,8 +394,9 @@ Result<FoliageSpawnStage> FoliageSpawnJob::Tick(uint64 budget) noexcept {
 }
 
 void FoliageSpawnJob::RestartPlacing() noexcept {
-    if (state_->stage == FoliageSpawnStage::Placing || state_->stage == FoliageSpawnStage::Ready) {
-        state_->stage = FoliageSpawnStage::WaitingForGround;
+    if (state_->stage == FoliageSpawnStage::WaitingForGround ||
+        state_->stage == FoliageSpawnStage::Placing || state_->stage == FoliageSpawnStage::Ready) {
+        state_->RestartGround();
     }
 }
 
@@ -403,7 +437,8 @@ const AssetId& FoliageSpawnJob::Problem() const noexcept {
     return state_->problem;
 }
 
-Result<FoliageSpawnDifference> FoliageSpawnJob::Compare(FoliageChangeSink& sink) noexcept {
+Result<FoliageSpawnDifference> FoliageSpawnJob::Compare(FoliageChangeSink& sink,
+                                                        usize maxPlants) noexcept {
     using Out = Result<FoliageSpawnDifference>;
     State& state = *state_;
     if (state.stage != FoliageSpawnStage::Ready) {
@@ -423,8 +458,8 @@ Result<FoliageSpawnDifference> FoliageSpawnJob::Compare(FoliageChangeSink& sink)
 
     const auto* scene = state.world.GetSubsystem<RenderSceneSubsystem>();
     const usize limit = scene != nullptr
-                            ? math::Min(scene->MaxSceneInstances(), FoliageStroke::MaxFillInstances)
-                            : FoliageStroke::MaxFillInstances;
+                            ? math::Min(static_cast<usize>(scene->MaxSceneInstances()), maxPlants)
+                            : maxPlants;
     if (!HasFoliageSceneRoom(standing.Value(), difference.Value().removed.Size(),
                              difference.Value().added.Size(), limit)) {
         return Out::Failure(ErrorCode::CapacityExceeded);

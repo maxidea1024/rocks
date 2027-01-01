@@ -15,6 +15,7 @@
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Search/FoliageRowKey.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -25,7 +26,7 @@ class World;
 //
 // 사용 예:
 //   FoliageSpawnTwins twins;
-//   auto read = twins.AddStanding(world, ownRows);
+//   for (const ObjectHandle cell : cells) { (void)twins.AddStanding(world, cell, ownRows); }
 //   auto claimed = twins.Claim(volumeIndex, type, position);
 //   if (claimed && !claimed.Value()) { ++skipped; } // 다른 볼륨이 이미 심었다
 class FoliageSpawnTwins {
@@ -33,9 +34,10 @@ public:
     // 이보다(cm) 가까우면 같은 나무다.
     static constexpr double Distance = 1.0;
 
-    // 볼륨이 심은 식생 가운데 ownRows에 없는 것을 모두 더한다. 손으로 놓은 것은 세지 않는다. 오류:
-    // World에 식생이 없음 DependencyFailed, 할당 실패.
-    Result<void> AddStanding(World& world, const HashSet<FoliageRowKey>& ownRows) noexcept;
+    // 칸(FoliageCellComponent)에 볼륨이 심은 식생 가운데 ownRows에 없는 것을 더한다. 손으로 놓은
+    // 것은 세지 않는다. 오류: 없는 칸, 할당 실패.
+    Result<void> AddStanding(World& world, ObjectHandle cell,
+                             const HashSet<FoliageRowKey>& ownRows) noexcept;
 
     // volume이 position에 type을 심어도 되는지다. 되면 자리를 차지한다. 같은 volume의 것끼리는 보지
     // 않는다. 오류: 할당 실패.

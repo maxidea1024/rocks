@@ -9,9 +9,9 @@
 #include <Foliage/FoliageAllocator.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
-#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/StaticMeshComponent.h>
 
 namespace rocks {
 
@@ -43,12 +43,13 @@ Result<bool> IsFoliageGroundLoaded(World& world) noexcept {
         }
 
         for (const ObjectHandle component : components) {
-            bool isPending = false;
-            (void)world.With<StaticMeshComponent>(
-                component, [&isPending](const StaticMeshComponent& mesh) noexcept {
-                    isPending = mesh.IsMeshLoadPending();
+            // 메시만 읽혀도 재질을 기다리는 컴포넌트에는 충돌이 없다.
+            bool isReady = true;
+            (void)world.With<PrimitiveComponent>(
+                component, [&isReady](const PrimitiveComponent& primitive) noexcept {
+                    isReady = primitive.IsReadyToStart();
                 });
-            if (isPending) {
+            if (!isReady) {
                 return Out::Success(false);
             }
         }

@@ -6,11 +6,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Cells/FoliageCellAccess.h"
+#include "FoliageCellVolumes.h"
 
 #include <Core/Containers/Array.h>
-#include <Core/Move.h>
-#include <Foliage/Cells/FoliageCellComponent.generated.h>
-#include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/FoliageAllocator.h>
 #include <World/World.h>
 
@@ -18,40 +16,24 @@ namespace rocks {
 
 Result<void> CollectFoliageVolumeRows(World& world, ObjectHandle volume,
                                       HashSet<FoliageRowKey>& out) noexcept {
+    // null을 받으면 볼륨을 찾을 수 없는 줄이 모두 맞아, 남의 식생이 지워진다.
+    if (!IsFoliageVolume(world, volume)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Array<ObjectHandle> cells(FoliageAllocator());
     if (auto collected = CollectFoliageCells(world, cells); !collected) {
         return collected;
     }
 
-    Array<EntityRef> refs(FoliageAllocator());
+    Array<ObjectHandle> rows(FoliageAllocator());
     for (const ObjectHandle cell : cells) {
-        refs.Clear();
-        ObjectHandle owner;
-        // 빌린 동안에는 다른 객체를 찾지 않는다.
-        auto copied = world.With<FoliageCellComponent>(
-            cell, [&](const FoliageCellComponent& component) noexcept -> Result<void> {
-                owner = component.GetOwner();
-                for (const SoftEntityId& row : component.Volumes()) {
-                    auto ref = row.ToRef(FoliageAllocator());
-                    if (!ref) {
-                        return Result<void>::Failure(ref.Error());
-                    }
-
-                    if (auto pushed = refs.TryPushBack(Move(ref.Value())); !pushed) {
-                        return pushed;
-                    }
-                }
-
-                return Result<void>::Success();
-            });
-        if (!copied) {
-            return copied;
+        if (auto resolved = ResolveFoliageCellVolumes(world, cell, rows); !resolved) {
+            return resolved;
         }
 
-        auto level = world.GetActorLevel(owner);
-        for (usize row = 0; row < refs.Size(); ++row) {
-            if (refs[row].entity == Guid{} ||
-                world.Resolve(refs[row], level ? level.Value() : ObjectHandle{}) != volume) {
+        for (usize row = 0; row < rows.Size(); ++row) {
+            if (rows[row] != volume) {
                 continue;
             }
 
