@@ -105,9 +105,11 @@ struct TargetScene : AbilityTargetingScene {
         return hit != nullptr && (hit->location - expected).Length() <= Tolerance;
     }
 
+    // 다른 것과 겹쳐도 그 자리에 둔다.
     ObjectHandle SpawnPawn(const Vec3d& location) noexcept {
-        const auto actor = TheWorld().SpawnActor<Character>(
-            SpawnParams::At(Transform(Quatd::Identity(), location, Vec3d::One())));
+        SpawnParams params = SpawnParams::At(Transform(Quatd::Identity(), location, Vec3d::One()));
+        params.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
+        const auto actor = TheWorld().SpawnActor<Character>(params);
         if (!actor) {
             platform::Fatal("Test pawn could not be spawned");
         }

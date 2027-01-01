@@ -32,12 +32,21 @@
 - 사용자 재정의는 UE와 같은 이름의 `virtual`로 두되, 엔진 순서를 깨지 않도록 각 단계의 기본 구현은 `protected` 도우미로 노출한다(파생이 기본 흐름을 그대로 부를 수 있게).
 - 경기 상태 기계(UE `AGameMode`의 MatchState — WaitingToStart·InProgress·WaitingPostMatch)는 후속이다. GameDirector는 `AGameModeBase` 범위다.
 - 네트워크 접속 승인·원격 플레이어 Login·끊김과 재접속 hook은 [44.5절](44-NetworkWorld.ko.md), 월드 전환 이어받기는 44.7절이다(설계만).
-- **PlayerStart 선택.** `PlayerStart : Actor`(배치 표지, root Transform만). `FindPlayerStart`는 이름 일치(`options`의 `?start=`) → PlayerStart 중 **Spawn 순번**(World가 Actor마다 매기는 단조 증가 번호 — `populate` 순서가 그대로 남는다. Level `actors_`는 순서를 보장하지 않으므로 쓰지 않는다 — 7.2절)이 가장 작은 것 → 원점이다. UE `ChoosePlayerStart`는 겹치지 않은 자리 중 무작위를 쓴다. Rocks는 재현성(결정적 시험)을 위해 첫 번째로 두고(문서화된 차이, 무작위가 필요하면 파생이 재정의), 겹침 판정은 물리 질의(CR16)가 생기기 전에는 하지 않는다.
+- **PlayerStart 선택.** `PlayerStart : Actor`(배치 표지, root Transform만). `FindPlayerStart`는 이름 일치(`options`의 `?start=`) → PlayerStart 중 **Spawn 순번**(World가 Actor마다 매기는 단조 증가 번호 — `populate` 순서가 그대로 남는다. Level `actors_`는 순서를 보장하지 않으므로 쓰지 않는다 — 7.2절)이 가장 작은 것 → 원점이다. UE `ChoosePlayerStart`는 겹치지 않은 자리 중 무작위를 쓴다. Rocks는 재현성(결정적 시험)을 위해 첫 번째로 두고(문서화된 차이, 무작위가 필요하면 파생이 재정의), 겹침은 아래의 "빈 시작 위치"가 본다.
 - **PlayerStart 목록**(2026-12-30, ERD267). `PlayerStart`는 프레임워크 PostAwake에서 `GameplayWorldSubsystem::PlayerStarts`에 들고 EndPlay에서 빠진다. `FindPlayerStart`는 World의 Actor 대신 이 목록만 보므로 접속 비용이 Actor 수와 무관하다. 고르는 규칙은 위와 같고 목록의 순서에는 기대지 않는다. 목록에는 파괴를 요청했지만 아직 정리되지 않은 것이 남을 수 있어 고를 때 거른다. 이 Subsystem이 없는 World와 게임 hook이 돌지 않는 편집 World에서는 전처럼 Actor에서 찾는다. `FindPlayerStart`를 재정의하는 게임도 이 목록을 쓴다.
+- **빈 시작 위치**(2027-01-01, ERD277). Pawn은 막힌 자리에 만들지 않으므로(물리 모듈 5.7절) 시작 위치도 빈 것을 고른다. 이름이 맞는 것이 있으면 그것들만, 없으면 모두가 후보다. 후보를 Spawn 순번 차례로 보아 첫 빈자리, 그런 것이 없으면 옮겨서 놓을 수 있는 첫 자리, 그것도 없으면 순번이 가장 작은 것이다. UE는 이름이 맞는 첫 것을 겹침을 보지 않고 쓰고, 이름이 없는데 모두 막혔으면 원점을 쓴다. 같은 이름을 여럿 두는 것은 한 팀의 자리를 여럿 두는 것이므로 그 안에서도 빈 것을 고른다.
+  - 놓아 볼 Pawn은 `defaultPawnType`을 지연 Spawn한 견본이고 고른 뒤 없앤다. Rocks에는 UE의 클래스 기본 객체가 없다. 견본은 깨우지 않으므로 hook이 불리지 않고, `transient`라 난수 순번도 쓰지 않는다. `OnAwake`에서 충돌을 만드는 Pawn은 충돌이 없는 것으로 본다(UE의 기본 객체도 native Component만 안다). 루트의 상대 Transform과 시작 위치의 크기까지 곱해 실제로 설 자리와 크기로 본다.
+  - 후보가 하나뿐이면 견본을 만들지 않는다. 이미 Pawn이 있는 Controller는 그 Pawn을 다시 쓰고, 구경만 하는 플레이어(`MustSpectate`)에게는 Pawn을 만들지 않으므로 겹침을 보지 않는다.
+  - 아직 읽지 않은 스트리밍 셀의 것은 막지 않는다. 그런 곳의 시작 위치는 비어 보인다.
+  - 모두 막혀 Pawn을 만들지 못하면 Warning을 남기고 Controller는 구경하는 채로 남는다(UE와 같다). 엔진은 다시 해 보지 않는다. 게임이 자리가 난 뒤 `RestartPlayer`를 부른다.
+  - UE `AController::StartSpot`(지난 자리를 다시 씀)과 `APlayerStartPIE`는 없다. Strata의 "여기서 시작"은 Strata가 정한다.
+- **시작 위치가 없을 때**(ERD278). 원점은 누가 고른 자리가 아니다. `SpawnDefaultPawnFor`는 `start`가 null이거나 그 자리를 알 수 없으면 `AdjustOrSpawn`으로 만든다. 바닥이 원점을 지나는 맵에서도 전처럼 시작하고, `StartSpectatorAt`이 만든 뒤 보던 자리로 옮길 수 있다. UE는 이때도 클래스의 값을 쓰므로 Pawn을 만들지 못할 수 있다.
 
 | 결정 | 내용 | 이유 |
 |---|---|---|
 | ERD267 | PlayerStart가 스스로 목록에 들고 난다 | 객체 10만 개인 서버에서 접속 한 번에 약 7 ms가 이 순회였다(Networking 측정). UE의 `TActorIterator<APlayerStart>`도 클래스별 목록만 돈다 |
+| ERD277 | 시작 위치는 Spawn 순번 차례의 첫 빈자리다 | UE는 빈자리 가운데 무작위다. 재현성 때문에 첫 번째로 두되, 늘 같은 자리를 주면 여럿이 접속할 때 뒤 사람의 Pawn을 만들지 못한다 |
+| ERD278 | 시작 위치가 없으면 막혀도 만든다 | 시작 위치를 놓지 않은 맵과 시험이 전처럼 돈다 |
 
 ### 19.3 클래스 선택과 생성 조건
 
@@ -99,7 +108,7 @@ S11은 Controller·Pawn 없이 되는 범위다. Login·RestartPlayer·Logout·`
 - InitGame이 FinishSpawning 전, GameState가 Director OnAwake에서 생성·등록.
 - StartPlay → HandleBeginPlay → DispatchBeginPlay 순서, dispatcher 계약 위반(미호출·중복) 진단.
 - PlayerState를 직접 spawn했을 때 GameState 등록·제거와 playerId 순번(S11). Controller가 만드는 경로·Pawn 파괴에도 유지·Controller 파괴 때 제거는 S12 시험이다.
-- PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관. 목록에 들고 나는 시점(`GameFramework_PlayerStartListFollowsLifetime`).
+- PlayerStart 선택 규칙(이름으로 후보 고르기 → 빈자리 → 옮길 수 있는 자리 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관. 빈자리는 `PlayerStart_*`가 본다. 목록에 들고 나는 시점(`GameFramework_PlayerStartListFollowsLifetime`).
 
 ### 19.9 구경만 하는 플레이어(RocksStrata ST10d2b, 2026-12-27)
 

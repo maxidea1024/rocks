@@ -135,10 +135,12 @@ public:
     virtual Result<void> StartPlay() noexcept;
 
     // 시작 위치를 고른다(UE FindPlayerStart·ChoosePlayerStart): incomingName(비면 options의
-    // "?start=")과 이름표가 같은 PlayerStart 중 Spawn 순번이 가장 작은 것 → 없으면 PlayerStart 중
-    // Spawn 순번이 가장 작은 것 → 없으면 null(원점). 파괴 대기는 빼고, Level 배열 순서와 무관하다.
-    // UE는 겹치지 않은 자리 중 무작위다 — 재현성을 위해 첫 번째로 둔다(무작위가 필요하면 재정의).
-    // controller는 고르는 대상이다(S12, 기본 규칙은 쓰지 않는다).
+    // "?start=")과 이름표가 같은 PlayerStart가 있으면 그것들, 없으면 모두가 후보다. 후보 가운데
+    // defaultPawnType이 막히지 않는 것, 가까이 옮겨서 놓을 수 있는 것, 아무것이나의 차례로 Spawn
+    // 순번이 가장 작은 것을 고른다. 후보가 없으면 null(원점)이다. 파괴 대기는 빼고, Level 배열
+    // 순서와 무관하다. UE는 겹치지 않은 자리 중 무작위다. 재현성을 위해 첫 번째로 둔다(무작위가
+    // 필요하면 재정의). controller는 고르는 대상이다. 이미 Pawn이 있거나 구경만 하면 새로 놓을 것이
+    // 없으므로 겹침을 보지 않는다.
     virtual ObjectHandle FindPlayerStart(ObjectHandle controller, StringView incomingName) noexcept;
 
     // --- 플레이어 흐름(20.8절, UE GameModeBase — 21.2절 8–9단계) ---
@@ -219,7 +221,9 @@ public:
     virtual void RestartPlayer(ObjectHandle controller) noexcept;
 
     // 기본 Pawn을 만든다(UE SpawnDefaultPawnFor): defaultPawnType(비면 Pawn)을 시작 위치(없으면
-    // 원점) Transform으로 Spawn한다(Instigator 없음).
+    // 원점) Transform으로 Spawn한다(Instigator 없음). 시작 위치가 막혔을 때는 Pawn의
+    // SpawnCollision을 따른다(기본은 가까이 옮기고, 못 옮기면 NotFound). 원점이면 막혀도 만든다.
+    // RestartPlayer는 못 만들면 Controller를 구경하는 채로 둔다. 자리가 난 뒤 다시 부르면 된다.
     virtual Result<ObjectHandle> SpawnDefaultPawnFor(ObjectHandle controller,
                                                      ObjectHandle start) noexcept;
 
