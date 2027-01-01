@@ -16,14 +16,11 @@ void NetTrafficLog::SetOn(bool isOn) noexcept {
     }
 }
 
-void NetTrafficLog::AddField(uint32 schema, uint32 field, usize bits) noexcept {
+void NetTrafficLog::AddField(const Field& field) noexcept {
     // 적지 못하면 그 bit는 레코드 머리의 것으로 남는다.
-    if (isOn_ && !fields_.TryPushBack(Field{
-                     .schema = schema,
-                     .field = field,
-                     .bits = static_cast<uint32>(bits),
-                 })) {
-        isIncomplete_ = true;
+    if ((isOn_ || hasNotes_) && !fields_.TryPushBack(field)) {
+        isIncomplete_ = isIncomplete_ || isOn_;
+        isNoteLost_ = true;
     }
 }
 

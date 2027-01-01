@@ -807,7 +807,10 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
 
     (void)stages_.Enter(NetStage::SendApply);
     for (usize index = 0; index < connections_.Size(); ++index) {
-        UpdateConnection(*connections_[index], nowNs, tick);
+        NetConnection& connection = *connections_[index];
+        UpdateConnection(connection, nowNs, tick);
+        connection.settings_.captureNotes = settings_.captureNotes;
+        connection.writesNotes_ = settings_.captureNotes && connection.capture_.IsEnabled();
     }
 
     (void)stages_.Enter(NetStage::SendWrite);

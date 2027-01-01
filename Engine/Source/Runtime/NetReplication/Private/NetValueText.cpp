@@ -371,6 +371,14 @@ void ValueText::Finish(const NetValueNode& root, const uint8* cell) noexcept {
 
 } // namespace
 
+void DescribeNodeValue(const NetValueNode& node, const uint8* cell,
+                       StringBuilderBase& out) noexcept {
+    const NetValueTextOptions options;
+    ValueText text(Span<const NetValueNode>(&node, 1), NetAudience::Controller, nullptr, options,
+                   out);
+    text.Write(node, cell);
+}
+
 Result<void> NetSchema::DescribeValue(usize field, Span<const uint8> state, NetAudience audience,
                                       NetReferenceCodec* references,
                                       const NetValueTextOptions& options,

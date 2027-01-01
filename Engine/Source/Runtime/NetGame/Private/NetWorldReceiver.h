@@ -125,6 +125,11 @@ public:
         return types_;
     }
 
+    // NetReplicatedTypes의 같은 이름 함수다.
+    const SharedPtr<const NetCaptureNames>& CaptureNames() noexcept {
+        return types_.CaptureNames();
+    }
+
     // 서버가 쓴 prefab 가운데 읽는 중인 것과 쓸 수 없는 것을 적는다(net.assets). 오류: out의 것.
     Result<void> DescribeAssets(StringBuilderBase& out) const noexcept {
         return prefabStore_.Describe(*replication_, out);

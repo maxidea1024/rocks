@@ -1,5 +1,7 @@
 #include "NetReplicationTestSupport.h"
 
+#include "NetStateNoteChecks.h"
+
 #include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
@@ -554,6 +556,10 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
     context.references = &references;
     context.stats = &stats;
     REQUIRE(replication.TryInitialize(desc));
+    auto made = TryMakeNetCaptureNames(types.table);
+    REQUIRE(made);
+    captureNames = Move(made.Value());
+    REQUIRE(schemaNames.TryRead(captureNames->Content()));
 }
 
 void ServerSide::Pass(bool mayFail) noexcept {
@@ -602,8 +608,11 @@ namespace {
 
 // write(writer)가 State frame을 쓰고 남은 것이 있는지 답한다.
 template <class Write>
-void FillPacket(TestPacket& packet, usize capacity, usize ledgerItems, Write&& write) noexcept {
+void FillPacket(ServerSide& server, TestPacket& packet, usize capacity, usize ledgerItems,
+                Write&& write) noexcept {
     NetPacketWriter writer(Span<uint8>(packet.body, capacity), ledgerItems);
+    NetPacketNotes notes;
+    writer.SetNotes(server.takesNotes ? &notes : nullptr);
     writer.BeginFrame(NetFrameKind::Ping).WriteBits(0, 64);
     CHECK(writer.EndFrame() && writer.Body().Size() == TestLeadingBytes);
     packet.more = write(writer);
@@ -612,20 +621,26 @@ void FillPacket(TestPacket& packet, usize capacity, usize ledgerItems, Write&& w
     for (const NetPacketItem& item : writer.Items()) {
         packet.items[packet.itemCount++] = item;
     }
+
+    if (notes.IsCut()) {
+        ++server.notesCut;
+    } else if (server.takesNotes) {
+        CheckPacketNotes(server.replication.Table(), server.schemaNames, writer.Body(), notes);
+    }
 }
 
 } // namespace
 
 void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet, usize capacity,
                  usize ledgerItems) noexcept {
-    FillPacket(packet, capacity, ledgerItems, [&](NetPacketWriter& writer) noexcept {
+    FillPacket(server, packet, capacity, ledgerItems, [&](NetPacketWriter& writer) noexcept {
         return server.replication.WriteState(connection, writer, server.context);
     });
 }
 
 void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,
                    usize capacity) noexcept {
-    FillPacket(packet, capacity, TestLedgerItems, [&](NetPacketWriter& writer) noexcept {
+    FillPacket(server, packet, capacity, TestLedgerItems, [&](NetPacketWriter& writer) noexcept {
         return server.replication.WriteStateAs(worker, connection, writer, server.context);
     });
 }
@@ -657,7 +672,8 @@ void Resolve(ServerSide& server, uint32 connection, const TestPacket& packet,
     server.replication.OnPacketFate(connection, fate);
 }
 
-Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message) noexcept {
+Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message,
+                                            const NetMessageOptions& options) noexcept {
     ++attempts;
     if (failure != ErrorCode::None) {
         return Result<uint32>::Failure(failure);
@@ -665,6 +681,9 @@ Result<uint32> TestMessages::TrySendMessage(Span<const uint8> message) noexcept 
 
     Message copy(allocator_);
     CHECK(copy.bytes.TryAppend(message));
+    CHECK(copy.notes.TryAppend(options.note));
+    CHECK(copy.notes.TryAppend(options.firstNote));
+    copy.isNoteCut = options.isNoteCut;
     // 다른 계층의 메시지가 섞이므로 순번은 이어지지 않는다.
     next_ += 3;
     copy.sequence = next_;

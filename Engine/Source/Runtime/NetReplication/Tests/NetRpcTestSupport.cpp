@@ -1,5 +1,7 @@
 #include "NetRpcTestSupport.h"
 
+#include "NetStateNoteChecks.h"
+
 #include "NetRpcMeterChecks.h"
 
 namespace rocks::net::test {
@@ -67,6 +69,8 @@ void RpcBed::Sync() noexcept {
 
 void RpcBed::Write(RpcPacket& packet, usize capacity, usize ledgerItems) noexcept {
     NetPacketWriter writer(Span<uint8>(packet.body, capacity), ledgerItems);
+    NetPacketNotes notes;
+    writer.SetNotes(&notes);
     writer.BeginFrame(NetFrameKind::Ping).WriteBits(0, 64);
     CHECK(writer.EndFrame());
     packet.more = sender.WriteFrames(writer, &client.stats);
@@ -74,6 +78,10 @@ void RpcBed::Write(RpcPacket& packet, usize capacity, usize ledgerItems) noexcep
     packet.number = packets_++;
     packet.refused = false;
     packet.itemCount = 0;
+    if (!notes.IsCut()) {
+        CheckPacketNotes(client.replication.Table(), server.schemaNames, writer.Body(), notes);
+    }
+
     for (const NetPacketItem& item : writer.Items()) {
         packet.items[packet.itemCount++] = item;
     }

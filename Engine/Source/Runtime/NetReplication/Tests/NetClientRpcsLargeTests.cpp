@@ -97,9 +97,10 @@ public:
     explicit OneAtATime(TestMessages& messages) noexcept : messages_(&messages) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
         full = true;
-        return messages_->TrySendMessage(message);
+        return messages_->TrySendMessage(message, options);
     }
 
     NetMessageRoom MessageRoom() const noexcept override {

@@ -49,6 +49,12 @@ struct NetMessageRoom {
 struct NetMessageOptions {
     // 내용에 비밀(토큰, 증명)이 있다. 보낸 쪽과 받는 쪽의 패킷 캡처가 내용을 남기지 않는다.
     bool isSecret = false;
+    // 캡처에 남길 쪽지다(7.65절). 조각을 실은 패킷마다 note가 붙고, 첫 조각에는 firstNote가 이어
+    // 붙는다. 복사해 둔다. 내용을 쓴 계층만 뜻을 안다.
+    Span<const uint8> note = {};
+    Span<const uint8> firstNote = {};
+    // 쪽지를 만들지 못했다. 이것을 실은 패킷의 주석을 버린다.
+    bool isNoteCut = false;
 };
 
 enum class NetReliableOutcome : uint8 {
@@ -79,6 +85,12 @@ public:
     // 상한을 넘으면 CapacityExceeded, OutOfMemory.
     Result<uint32> TryQueue(Span<const uint8> message,
                             const NetMessageOptions& options = {}) noexcept;
+
+    // 지금까지 넣은 메시지의 쪽지가 쓰는 번호의 뜻이 바뀌었다. 그 메시지를 실은 패킷에는 순번과
+    // 크기만 남긴다.
+    void RetireNotes() noexcept {
+        ++noteSet_;
+    }
 
     // 지금 실을 것이 있는지다(창에 막힌 것은 뺀다).
     bool HasPending() const noexcept {
@@ -157,6 +169,7 @@ private:
     usize queuedBytes_ = 0;
     usize waitingBytes_ = 0;
     usize sendingBytes_ = 0;
+    uint32 noteSet_ = 0; // RetireNotes마다 는다
 
     Array<UniquePtr<Incoming>> receiving_;
     uint32 nextDelivery_ = 0;

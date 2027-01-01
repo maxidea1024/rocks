@@ -1,0 +1,168 @@
+#include "NetStateNoteChecks.h"
+
+#include "../Private/NetRpcWire.h"
+#include "../Private/NetStateWire.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <NetTransport/NetFrameReader.h>
+
+namespace rocks::net::test {
+namespace {
+
+constexpr uint32 RecordGuardLengthBits = 24; // NetRecordGuardWriter
+constexpr uint32 MaxObjects = NetObjectId::MaxIndex + 1;
+
+NetBitReader At(Span<const uint8> content, usize bit) noexcept {
+    NetBitReader reader(content);
+    reader.SkipBits(bit);
+    return reader;
+}
+
+// 나머지가 byte 맞춤이나 빈 레코드의 0뿐인지다.
+bool IsPadding(NetBitReader rest) noexcept {
+    while (rest.RemainingBits() != 0) {
+        if (rest.ReadBool()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+NetRecordKind KindOf(NetNotedAction action) noexcept {
+    return action == NetNotedAction::Create    ? NetRecordKind::Create
+           : action == NetNotedAction::Destroy ? NetRecordKind::Destroy
+                                               : NetRecordKind::Update;
+}
+
+void CheckField(const NetSchemaTable& table, const NetSchemaNames& names, Span<const uint8> content,
+                const NetStateNote& note) noexcept {
+    REQUIRE(note.schema < table.Count());
+    const NetNamedType* type = names.TypeAt(note.schema);
+    REQUIRE(type != nullptr);
+    REQUIRE(note.number < type->fields.Size());
+    const NetNamedField& field = type->fields[note.number];
+    if (!field.isReadable) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    StringBuilder<128> text(allocator);
+    CHECK(DescribeNetNoteValue(field, note, content, text));
+    // 자리가 어긋나면 값 대신 16진수가 나온다.
+    CHECK(!text.View().StartsWith("0x"));
+}
+
+void CheckItem(const NetRpcItem& item, const NetBitReader& reader,
+               const NetStateNote& note) noexcept {
+    CHECK(!reader.HasFailed());
+    CHECK(reader.BitPosition() + (item.live ? item.length : 0) == usize{note.start} + note.bits);
+    CHECK(item.reliable == note.isReliable && item.live == !note.isEmpty);
+    CHECK((!item.live || (item.number == note.number && item.part == note.part)));
+}
+
+void CheckRpcNumber(const NetSchemaTable& table, const NetStateNote& note) noexcept {
+    if (!note.isEmpty) {
+        REQUIRE(note.schema < table.Count());
+        CHECK(note.number < table.At(note.schema)->Rpcs().Size());
+    }
+}
+
+} // namespace
+
+uint32 CheckStateNotes(const NetSchemaTable& table, const NetSchemaNames& names,
+                       Span<const uint8> content, Span<const uint8> note, bool isMessage) noexcept {
+    NetBitReader head(content);
+    head.SkipBits(isMessage ? NetBitsPerByte : 0);
+    const NetStateHeader header = ReadStateHeader(head);
+    CHECK(!head.HasFailed());
+    usize end = head.BitPosition();
+    uint32 count = 0;
+    NetStateNoteReader notes(note, content.Size() * NetBitsPerByte);
+    NetStateNote item;
+    while (notes.Next(item)) {
+        ++count;
+        if (item.kind == NetNoteKind::Record) {
+            CHECK(item.start == end);
+            NetBitReader reader = At(content, item.start);
+            CHECK(reader.ReadBits(NetRecordKindBits) == static_cast<uint64>(KindOf(item.action)));
+            CHECK(reader.ReadBits(header.indexBits) == item.object.Index());
+            if (item.action == NetNotedAction::Create) {
+                NetBitReader guarded = reader;
+                // net.debug.record_guards가 켜져 있으면 앞에 레코드의 길이가 있다.
+                guarded.SkipBits(RecordGuardLengthBits);
+                CHECK((reader.ReadBits(NetObjectId::GenerationBits) == item.object.Generation() ||
+                       guarded.ReadBits(NetObjectId::GenerationBits) == item.object.Generation()));
+            }
+
+            end = usize{item.start} + item.bits;
+        } else if (item.kind == NetNoteKind::Field) {
+            CheckField(table, names, content, item);
+        } else if (item.kind == NetNoteKind::Rpc) {
+            NetBitReader reader = At(content, item.start);
+            CHECK(reader.ReadBool());
+            const NetRpcItem rpc = ReadRecordRpc(reader);
+            CheckItem(rpc, reader, item);
+            CheckRpcNumber(table, item);
+        }
+    }
+
+    CHECK(!notes.HasFailed());
+    CHECK(count != 0);
+    CHECK(IsPadding(At(content, end)));
+    return count;
+}
+
+uint32 CheckRpcNotes(const NetSchemaTable& table, Span<const uint8> content,
+                     Span<const uint8> note) noexcept {
+    NetBitReader head(content);
+    const NetRpcHeader header = ReadRpcHeader(head);
+    usize end = head.BitPosition();
+    uint32 count = 0;
+    NetStateNoteReader notes(note, content.Size() * NetBitsPerByte);
+    NetStateNote item;
+    while (notes.Next(item)) {
+        ++count;
+        CHECK(item.kind == NetNoteKind::Rpc && item.isLoose);
+        CHECK(item.start == end);
+        NetBitReader reader = At(content, item.start);
+        CHECK(reader.ReadBool());
+        const NetRpcItem rpc = ReadRpcItem(reader, header.indexBits, MaxObjects);
+        CheckItem(rpc, reader, item);
+        CHECK(rpc.object == item.object);
+        CheckRpcNumber(table, item);
+        end = usize{item.start} + item.bits;
+    }
+
+    CHECK(!notes.HasFailed());
+    CHECK(count != 0);
+    CHECK(IsPadding(At(content, end)));
+    return count;
+}
+
+void CheckPacketNotes(const NetSchemaTable& table, const NetSchemaNames& names,
+                      Span<const uint8> body, const NetPacketNotes& notes) noexcept {
+    NetPacketNoteReader reader(notes.View());
+    NetFrameReader frames(body);
+    NetFrameView frame;
+    while (frames.Next(frame)) {
+        if (frame.kind != NetFrameKind::State && frame.kind != NetFrameKind::Rpc) {
+            continue;
+        }
+
+        uint32 offset = 0;
+        Span<const uint8> note;
+        REQUIRE(reader.Next(offset, note));
+        CHECK(offset == frame.byteOffset);
+        (void)(frame.kind == NetFrameKind::State
+                   ? CheckStateNotes(table, names, frame.content, note)
+                   : CheckRpcNotes(table, frame.content, note));
+    }
+
+    uint32 offset = 0;
+    Span<const uint8> note;
+    CHECK(!frames.HasFailed() && !reader.Next(offset, note) && !reader.HasFailed());
+}
+
+} // namespace rocks::net::test

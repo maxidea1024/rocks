@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetReplication/NetTypeSchema.h>
+#include <NetTransport/NetCaptureNotes.h>
 
 namespace rocks {
 class TypeRegistry;
@@ -35,6 +37,10 @@ public:
         return table_;
     }
 
+    // 캡처의 주석에 이름을 붙이는 표다(NetSchemaNames.h). 처음 부를 때 만들고 그 뒤로 같은 것을
+    // 준다. 만들 메모리가 없으면 null이고 다음에 다시 만든다.
+    const SharedPtr<const NetCaptureNames>& CaptureNames() noexcept;
+
     // 자기 schema로 복제하는 타입인지다. 자기 필드도 RPC도 없는 component는 표의 Component로
     // 보낸다(NetServerReplication::AddSubobject의 as).
     bool Contains(TypeId type) const noexcept;
@@ -49,6 +55,8 @@ public:
 private:
     NetSchemaCache schemas_;
     NetSchemaTable table_;
+    SharedPtr<const NetCaptureNames> captureNames_;
+    bool isShortageTold_ = false;
 };
 
 } // namespace rocks::net
