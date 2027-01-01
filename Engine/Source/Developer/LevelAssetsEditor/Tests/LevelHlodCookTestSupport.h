@@ -10,6 +10,7 @@
 #include <LevelAssets/LevelHlodData.h>
 #include <LevelAssetsEditor/LevelHlodDataCook.h>
 #include <World/WorldSettings.generated.h>
+#include <WorldStreamingEditor/HlodSourceCells.h>
 #include <WorldStreamingEditor/StreamingCellId.h>
 #include <WorldStreamingEditor/StreamingCellPlan.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -28,8 +29,9 @@ using world_fixture::SaveComponent;
 
 inline constexpr uint64 HlodLevelId = 5720;
 inline constexpr AssetId HlodLayerId{Guid{0x484c4f444c415952ull, 1}};
-inline constexpr int32 HlodCellSize = 4000;
-inline constexpr int32 HlodLoadingRange = 60000;
+// 단계 0의 자동 격자다(소스 격자의 두 배).
+inline constexpr int32 HlodCellSize = CellSize * 2;
+inline constexpr int32 HlodLoadingRange = DefaultStreamingLoadingRange * 2;
 
 // Main의 대표 에셋이 아닌, id로 찾는 에셋을 고친다. 저장은 하지 않는다.
 template <class T>
@@ -91,6 +93,46 @@ struct HlodCookScene {
         return main != nullptr && main->hlodData.TryAssign(data, "").IsOk();
     }
 
+    // 지금의 Main을 굽기가 본 것으로 적는다. 셀마다 기록이 있고 행의 해시가 맞으므로 낡지 않은
+    // 결과다. 주 격자의 y = 0 칸에 든 Actor만 센다. Main을 저장한다.
+    bool FinishBake() noexcept {
+        if (!scene.Save()) {
+            return false;
+        }
+
+        const LevelAsset* main = scene.Asset();
+        LevelHlodData* data = Data();
+        if (main == nullptr || data == nullptr) {
+            return false;
+        }
+
+        const Span<const StreamingActorDescriptor> rows = main->streamingDescriptors.View();
+        for (usize row = 0; row < rows.Size(); ++row) {
+            const auto x = static_cast<int64>(rows[row].boundsMin.x) / CellSize;
+            StreamingCellPlan cell(scene.env.allocator);
+            for (usize other = 0; other < rows.Size(); ++other) {
+                if (static_cast<int64>(rows[other].boundsMin.x) / CellSize == x &&
+                    !cell.rows.TryPushBack(static_cast<uint32>(other))) {
+                    return false;
+                }
+            }
+
+            auto hash = HashHlodSourceRows(scene.env.allocator, rows, cell);
+            const Guid id = SourceCell(x);
+            if (!hash || (!HasCell(*data, id) && !AddCell(*data, id))) {
+                return false;
+            }
+
+            for (HlodCellRecord& record : data->cells) {
+                if (record.cell == id) {
+                    record.rows = hash.Value();
+                }
+            }
+        }
+
+        return true;
+    }
+
     // 세 패키지를 저장한다.
     bool SaveAll() noexcept {
         return SaveInner(scene, hlod) && SaveData() && scene.Save().IsOk();
@@ -119,7 +161,7 @@ struct HlodCookScene {
     bool AddRecord(int64 x) noexcept {
         const Guid source = SourceCell(x);
         LevelHlodData* data = Data();
-        if (data == nullptr || !AddCell(*data, source)) {
+        if (data == nullptr || (!HasCell(*data, source) && !AddCell(*data, source))) {
             return false;
         }
 
@@ -179,6 +221,16 @@ private:
         record.sourceLoadingRange = DefaultStreamingLoadingRange;
         data.publishId = Guid{0x5055424cull, 1};
         return data.grids.TryPushBack(record).IsOk();
+    }
+
+    static bool HasCell(const LevelHlodData& data, const Guid& cell) noexcept {
+        for (const HlodCellRecord& record : data.cells) {
+            if (record.cell == cell) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     bool AddCell(LevelHlodData& data, const Guid& cell) noexcept {

@@ -564,7 +564,10 @@ enum class AssetDiagnosticCode : uint16 {
     FontNotPrebaked,
     // 쿠킹한 결과에 대상의 게임이 모르는 플러그인 타입이 들었다(오류 — Docs/Design/BuildTargets
     // 3.15절 BD66, related = AssetId{TypeId}). 에셋과 플러그인의 이름은 영어 로그로 남는다.
-    TypeNotInGame
+    TypeNotInGame,
+    // 레벨 쿠킹이 쓴 HLOD 굽기 결과가 지금 레벨과 다르다(경고, 쿠킹 설정 failOnStaleHlod면 오류 —
+    // Docs/Design/Hlod 5.4절, related = HLOD 자료). HLOD를 다시 구우면 없어진다.
+    HlodOutOfDate
 };
 
 // 공개 헤더의 {}가 "진단 없음"이라는 약속이다.

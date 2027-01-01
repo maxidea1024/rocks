@@ -1,4 +1,5 @@
 #include "LevelHlodCook.h"
+#include "LevelHlodStale.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Base/Guid.h>
@@ -38,6 +39,10 @@ bool AssetLess(const AssetId& left, const AssetId& right) noexcept {
 Result<void> CopyActorRecord(const HlodActorRecord& from, Array<HlodActorRecord>& out) noexcept {
     HlodActorRecord copy(out.GetAllocator());
     copy.entity = from.entity;
+    if (auto assigned = copy.layer.TryAssign(from.layer.asset, {}); !assigned) {
+        return assigned;
+    }
+
     copy.sourceCell = from.sourceCell;
     copy.stage = from.stage;
     copy.grid = from.grid;
@@ -57,6 +62,18 @@ Result<void> CopyActorRecord(const HlodActorRecord& from, Array<HlodActorRecord>
     return out.TryPushBack(Move(copy));
 }
 
+Result<void> CopyCellRecord(const HlodCellRecord& from, Array<HlodCellRecord>& out) noexcept {
+    HlodCellRecord copy(out.GetAllocator());
+    copy.cell = from.cell;
+    copy.stage = from.stage;
+    copy.rows = from.rows;
+    if (auto named = copy.name.TryAssign(from.name.View()); !named) {
+        return named;
+    }
+
+    return out.TryPushBack(Move(copy));
+}
+
 // 굽기 결과와 HLOD 레벨을 읽는다.
 class HlodReader {
 public:
@@ -65,7 +82,8 @@ public:
     }
 
     Result<void> Run(AssetId data) noexcept {
-        if (data.IsNull() || !ProfileCooksHlod(outer_.profile)) {
+        state_.looked = ProfileCooksHlod(outer_.profile);
+        if (data.IsNull() || !state_.looked) {
             return Result<void>::Success();
         }
 
@@ -76,10 +94,11 @@ public:
                 "Level {Level} points at HLOD data {Data}, which belongs to another level; "
                 "the level is cooked without HLOD (bake the HLOD again)",
                 level.value, data.value);
-            return Warn(AssetDiagnosticCode::None, data);
+            return ReportStaleHlod(outer_, state_.failOnStale, data);
         }
 
         if (IsExcluded(data)) {
+            state_.looked = false;
             return WarnExcluded(data);
         }
 
@@ -95,7 +114,13 @@ public:
             return Result<void>::Success();
         }
 
-        return IsExcluded(hlodLevel) ? WarnExcluded(hlodLevel) : ReadLevel(hlodLevel);
+        if (!IsExcluded(hlodLevel)) {
+            return ReadLevel(hlodLevel);
+        }
+
+        state_.baked = false;
+        state_.looked = false;
+        return WarnExcluded(hlodLevel);
     }
 
 private:
@@ -103,18 +128,15 @@ private:
         return algo::BinarySearch(outer_.excluded, asset, &AssetLess) != algo::NotFound;
     }
 
-    Result<void> Warn(AssetDiagnosticCode code, AssetId related) noexcept {
-        auto warned = PushLevelCookWarning(outer_, code, related, ErrorCode::None);
-        return warned ? Result<void>::Success()
-                      : LevelCookFail(outer_, AssetDiagnosticCode::None, warned.Error());
-    }
-
     Result<void> WarnExcluded(AssetId asset) noexcept {
         Log::Warning(LogLevelHlodCook,
                      "Level {Level} baked HLOD asset {Asset} is excluded from cooking (neverCook); "
                      "the level is cooked without HLOD",
                      outer_.entry->id.value, asset.value);
-        return Warn(AssetDiagnosticCode::NeverCookReferenced, asset);
+        auto warned = PushLevelCookWarning(outer_, AssetDiagnosticCode::NeverCookReferenced, asset,
+                                           ErrorCode::None);
+        return warned ? Result<void>::Success()
+                      : LevelCookFail(outer_, AssetDiagnosticCode::None, warned.Error());
     }
 
     Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, AssetId asset,
@@ -161,12 +183,19 @@ private:
             return valid;
         }
 
-        if (baked.publishId == Guid{} || baked.hlodLevel.IsNull()) {
+        if (baked.publishId == Guid{}) {
             return Result<void>::Success();
         }
 
+        state_.baked = true;
         if (auto copied = state_.grids.TryAppend(baked.grids.View()); !copied) {
             return copied;
+        }
+
+        for (const HlodCellRecord& cell : baked.cells) {
+            if (auto copied = CopyCellRecord(cell, state_.cells); !copied) {
+                return copied;
+            }
         }
 
         for (const HlodActorRecord& actor : baked.actors) {
@@ -216,19 +245,24 @@ private:
     CookContext& outer_;
 };
 
-// 읽은 HLOD 레벨을 셀로 나눈다.
+// 굽기 결과가 지금 셀과 맞는지 보고, 읽은 HLOD 레벨을 셀로 나눈다.
 class HlodSplitter {
 public:
     HlodSplitter(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle outer,
                  LevelHlodCookState& state) noexcept
         : allocator_(*state.embedding->context->allocator), registry_(registry), access_(access),
           outer_(outer), state_(state), streaming_(*state.embedding->streaming),
-          context_(state.source->context), plan_(allocator_), actorCells_(allocator_) {
+          context_(state.source != nullptr ? state.source->context : *state.embedding->context),
+          plan_(allocator_), actorCells_(allocator_) {
     }
 
     Result<void> Run(Array<RootRef<Level>>& cells) noexcept {
         if (auto planned = Plan(); !planned) {
             return planned;
+        }
+
+        if (state_.source == nullptr) {
+            return Result<void>::Success();
         }
 
         const LevelEmbedSource& source = *state_.source;
@@ -340,6 +374,11 @@ private:
         }
 
         const WorldStreamingSettings& streaming = settings.Value()->streaming;
+        if (!state_.baked) {
+            NoteNeverBaked(streaming);
+            return Result<void>::Success();
+        }
+
         gridCount_ = streaming.GridCount();
         Array<Guid> sourceCells(allocator_);
         for (const StreamingCellPlan& cell : streaming_.partition.cells) {
@@ -363,7 +402,7 @@ private:
             return FailPlan(planned.Error());
         }
 
-        return NoteDropped();
+        return CheckStaleHlod(state_, *names, streaming, sourceCells.View(), plan_.dropped.View());
     }
 
     Result<void> FailPlan(ErrorCode error) noexcept {
@@ -381,20 +420,13 @@ private:
                         error);
     }
 
-    Result<void> NoteDropped() noexcept {
-        if (plan_.dropped.IsEmpty()) {
-            return Result<void>::Success();
+    void NoteNeverBaked(const WorldStreamingSettings& settings) noexcept {
+        if (!settings.defaultHlodLayer.IsNull()) {
+            Log::Info(LogLevelHlodCook,
+                      "Level {Level} has a default HLOD layer but its HLOD was never baked; it is "
+                      "cooked without HLOD",
+                      streaming_.level.value);
         }
-
-        CookContext& outer = *state_.embedding->context;
-        Log::Warning(LogLevelHlodCook,
-                     "Level {Level} leaves out {Count} HLOD actors whose streaming cells no longer "
-                     "exist (first entity {Entity}); bake the HLOD again",
-                     streaming_.level.value, plan_.dropped.Size(),
-                     state_.actors[plan_.dropped[0]].entity);
-        auto warned =
-            PushLevelCookWarning(outer, AssetDiagnosticCode::None, state_.data, ErrorCode::None);
-        return warned ? Result<void>::Success() : Forward(warned.Error());
     }
 
     Result<void> Strip(ObjectHandle level) noexcept {
@@ -634,7 +666,7 @@ private:
     ObjectHandle outer_;
     LevelHlodCookState& state_;
     LevelStreamingCookState& streaming_;
-    // HLOD 레벨의 문맥이다.
+    // HLOD 레벨의 문맥이다. 읽은 HLOD 레벨이 없으면 바깥 레벨의 것이다.
     CookContext& context_;
     HlodCellPlanSet plan_;
     // HLOD 레벨의 Actor마다의 셀 번호다.
@@ -661,7 +693,7 @@ Result<void> SplitLevelWithHlod(ObjectRegistry& registry, const ObjectAccessCont
         return split;
     }
 
-    if (state.source == nullptr) {
+    if (!state.looked || !streaming.enabled) {
         return Result<void>::Success();
     }
 

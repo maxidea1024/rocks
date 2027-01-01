@@ -106,7 +106,7 @@ TEST(LevelHlodCook_AddsCellsAfterOrdinaryCells) {
     DescriptorScene& scene = baked.scene;
     const TwoCells actors(scene);
     REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull());
-    REQUIRE(baked.SaveAll());
+    REQUIRE(baked.FinishBake() && baked.SaveAll());
 
     CellCook cooked(scene.env.allocator);
     REQUIRE(CookMain(scene, cooked, ClientOptions()));
@@ -124,10 +124,11 @@ TEST(LevelHlodCook_AddsCellsAfterOrdinaryCells) {
     CHECK(asset.hlodStreamingGrids[0].cellSize == HlodCellSize &&
           asset.hlodStreamingGrids[0].loadingRange == HlodLoadingRange);
 
-    // 칸 크기가 4,000이라 0번과 5번 칸의 대신은 0번과 1번 HLOD 칸에 든다.
+    // HLOD 칸은 두 배 크기라 0번과 5번 칸의 대신은 0번과 2번 HLOD 칸에 든다.
     const int64 sources[] = {0, 5};
+    const int64 cells[] = {0, 2};
     for (usize index = 0; index < 2; ++index) {
-        const StreamingCellRecord* cell = level.Cell(1, true, static_cast<int64>(index), 0, 0);
+        const StreamingCellRecord* cell = level.Cell(1, true, cells[index], 0, 0);
         REQUIRE(cell != nullptr);
         CHECK(cell->hlod && cell->clientOnlyVisible && !cell->blockOnSlowStreaming &&
               cell->baseNavigation && cell->navigationData.IsEmpty());
@@ -149,7 +150,7 @@ TEST(LevelHlodCook_KeepsOrdinaryCellsAndContentHash) {
     DescriptorScene& scene = baked.scene;
     const TwoCells actors(scene);
     REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull());
-    REQUIRE(baked.SaveAll());
+    REQUIRE(baked.FinishBake() && baked.SaveAll());
     CellCook client(scene.env.allocator);
     REQUIRE(CookMain(scene, client, ClientOptions()));
     CellCook server(scene.env.allocator);
@@ -185,11 +186,11 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     REQUIRE(baked.ready);
     DescriptorScene& scene = baked.scene;
     const TwoCells actors(scene);
-    REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull());
+    REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull() && baked.FinishBake());
     REQUIRE(scene.world->DestroyActor(actors.far) && baked.SaveAll());
     CellCook one(scene.env.allocator);
     REQUIRE(CookMain(scene, one, ClientOptions()));
-    CHECK(one.warnings.Size() == 1);
+    CHECK(one.warnings.Size() == 1 && one.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
     CookedStreamingLevel level(scene, one, 64);
     REQUIRE(level.asset != nullptr);
     CHECK(level.asset->streamingCells.Size() == 2 && HlodCellCount(*level.asset) == 1);
@@ -199,10 +200,96 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     REQUIRE(scene.world->DestroyActor(actors.near) && baked.SaveAll());
     CellCook none(scene.env.allocator);
     REQUIRE(CookMain(scene, none, ClientOptions()));
-    CHECK(none.warnings.Size() == 1);
+    CHECK(none.warnings.Size() == 1 && none.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
     CookedStreamingLevel empty(scene, none, 65);
     REQUIRE(empty.asset != nullptr);
     CHECK(empty.asset->streamingCells.IsEmpty() && empty.asset->hlodStreamingGrids.IsEmpty());
+}
+
+// 구운 뒤에 바뀐 레벨은 결과를 그대로 쓰고 레벨마다 경고 하나를 낸다. failOnStaleHlod면 실패한다.
+TEST(LevelHlodCook_WarnsAboutStaleBakes) {
+    HlodCookScene baked("level-hlod-cook-stale");
+    REQUIRE(baked.ready);
+    DescriptorScene& scene = baked.scene;
+    const TwoCells actors(scene);
+    REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull());
+    LevelCookProcessor strict(scene.env.allocator);
+    DefaultCookProcessor fallback;
+    CookProcessorTable table(scene.env.allocator, scene.env.types, fallback);
+    CookSettings settings(scene.env.allocator);
+    settings.failOnStaleHlod = true;
+    table.SetSettings(&settings);
+    REQUIRE(RegisterLevelCookProcessor(&strict, table));
+    const auto isStale = [&](bool expected) noexcept {
+        if (!baked.SaveAll()) {
+            return false;
+        }
+
+        CellCook cooked(scene.env.allocator);
+        const uint32 count = expected ? 1 : 0;
+        if (!CookMain(scene, cooked, ClientOptions()) || cooked.warnings.Size() != count ||
+            cooked.Warnings(AssetDiagnosticCode::HlodOutOfDate) != count) {
+            return false;
+        }
+
+        CellCookOptions failing = ClientOptions();
+        failing.processor = &strict;
+        CellCook refused(scene.env.allocator);
+        auto result = CookMain(scene, refused, failing);
+        // 서버는 HLOD를 보지 않으므로 이 설정과 무관하다.
+        CellCookOptions server;
+        server.processor = &strict;
+        CellCook plain(scene.env.allocator);
+        return result.IsOk() != expected &&
+               (!expected || (result.Error() == ErrorCode::InvalidArgument &&
+                              refused.failure.code == AssetDiagnosticCode::HlodOutOfDate)) &&
+               CookMain(scene, plain, server).IsOk();
+    };
+    REQUIRE(baked.FinishBake());
+    CHECK(isStale(false));
+
+    // 대신이 있는 칸에 Actor가 하나 늘었다.
+    const ObjectHandle neighbor = PointActor<SaveActor>(scene, Vec3d(200.0, 100.0, 0.0));
+    REQUIRE(!neighbor.IsNull());
+    CHECK(isStale(true));
+    REQUIRE(baked.FinishBake());
+    CHECK(isStale(false));
+
+    // 굽기가 보지 못한 칸이 생겼다.
+    REQUIRE(!PointActor<SaveActor>(scene, Vec3d(9100.0, 100.0, 0.0)).IsNull());
+    CHECK(isStale(true));
+    REQUIRE(baked.FinishBake());
+    CHECK(isStale(false));
+
+    // 소스 격자의 범위만 바뀌어도 대신이 나타나는 거리가 어긋난다.
+    REQUIRE(scene.Settings([](WorldStreamingSettings& streaming) noexcept {
+        streaming.mainGrid.loadingRange += CellSize;
+    }));
+    CHECK(isStale(true));
+}
+
+// 낡음은 쿠킹할 때만 보므로 설정을 켜면 구운 레벨의 키가 바뀌어야 한다. 굽지 않은 레벨은 그대로다.
+TEST(LevelHlodCook_StaleSettingIsInTheKey) {
+    HlodCookScene baked("level-hlod-cook-setting");
+    REQUIRE(baked.ready);
+    DescriptorScene& scene = baked.scene;
+    REQUIRE(baked.SaveAll());
+    const auto key = [&](bool fail) noexcept {
+        LevelCookProcessor processor(scene.env.allocator);
+        processor.SetFailOnStaleHlod(fail);
+        auto entry = scene.project.index.FindById(FixedId(MainId));
+        NuggetKeyWriter writer;
+        if (entry) {
+            processor.WriteSettingsKey(writer, *entry.Value());
+        }
+
+        auto made = writer.Finish();
+        CHECK((entry && made));
+        return made ? made.Value() : ContentHash{};
+    };
+    CHECK(!(key(true) == key(false)));
+    REQUIRE(baked.PointMainAt(AssetId{}) && scene.Save());
+    CHECK(key(true) == key(false));
 }
 
 // 쓸 수 없는 굽기 결과는 경고이고 레벨은 HLOD 없이 쿠킹된다. 없는 파일을 가리키면 실패다.
@@ -211,7 +298,7 @@ TEST(LevelHlodCook_UnusableData) {
     REQUIRE(baked.ready);
     DescriptorScene& scene = baked.scene;
     const TwoCells actors(scene);
-    REQUIRE(!baked.Bake(0).IsNull() && baked.SaveAll());
+    REQUIRE(!baked.Bake(0).IsNull() && baked.FinishBake() && baked.SaveAll());
     const auto cooksWithout = [&](const CellCookOptions& options, AssetDiagnosticCode code,
                                   uint64 serial) noexcept {
         CellCook cooked(scene.env.allocator);
@@ -233,7 +320,7 @@ TEST(LevelHlodCook_UnusableData) {
 
     // 다른 레벨의 자료는 파일이 있는지도 보지 않는다.
     REQUIRE(baked.PointMainAt(LevelHlodDataId(FixedId(HlodLevelId))) && scene.Save());
-    CHECK(cooksWithout(ClientOptions(), AssetDiagnosticCode::None, 67));
+    CHECK(cooksWithout(ClientOptions(), AssetDiagnosticCode::HlodOutOfDate, 67));
 
     // 확정하지 않은 자료는 굽지 않은 것과 같다.
     LevelHlodData* data = baked.Data();

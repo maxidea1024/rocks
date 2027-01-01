@@ -163,6 +163,7 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 | `StreamingUnknownGrid` | Warning | 없는 격자 이름(격자마다 한 번) |
 | `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
 | `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |
+| `HlodOutOfDate` | Warning(쿠킹 설정 `failOnStaleHlod`면 오류) | HLOD를 구운 뒤 레벨이 바뀜 — 다시 굽는다([HLOD](../Hlod/README.ko.md) 5.4절) |
 | `UnsupportedCycle` | 오류(InvalidArgument) | 굽기 순환 |
 | `StaleIndexTags` | Warning | 본문의 노드가 선언한 파생 에셋이 저장 태그에 없음 — 그 노드가 있는 레벨을 다시 저장(3.6절 1). 구운 레벨이 있으면 로그가 그 id도 적는다 |
 | `NeverCookReferenced` | 오류(InvalidArgument) | 쿠킹에서 뺀 레벨을 굽는 인스턴스(3.6절 1) |

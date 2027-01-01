@@ -222,6 +222,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CookSettings::failOnStaleHlod",
+      "id": "161093fb85f644c7a31c61109199f212",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CookSettings::neverCook",
       "id": "069b81a97fee4faf938adc93043d40ae",
       "aliases": [],

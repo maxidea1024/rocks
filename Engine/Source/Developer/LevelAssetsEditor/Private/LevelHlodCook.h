@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <LevelAssets/HlodActorRecord.h>
+#include <LevelAssets/HlodCellRecord.h>
 #include <LevelAssets/HlodGridRecord.h>
 #include <Object/AssetId.h>
 
@@ -21,7 +22,7 @@ namespace rocks::level_detail {
 // 레벨 하나의 HLOD 쿠킹 상태다. 쿠킹 패키지를 다 쓸 때까지 산다.
 struct LevelHlodCookState {
     LevelHlodCookState(Allocator& allocator, LevelEmbedCookState& embeddingState) noexcept
-        : embedding(&embeddingState), grids(allocator), actors(allocator) {
+        : embedding(&embeddingState), grids(allocator), cells(allocator), actors(allocator) {
     }
 
     // 바깥 레벨의 문맥과 표다. HLOD 레벨은 embedding->sources의 하나가 된다. 저장한 의존과 선언한
@@ -29,9 +30,15 @@ struct LevelHlodCookState {
     LevelEmbedCookState* embedding = nullptr;
     // 읽은 HLOD 레벨이다. 셀로 나눌 HLOD가 없으면 null이다.
     LevelEmbedSource* source = nullptr;
+    // 참이면 낡은 굽기 결과가 오류다(CookSettings::failOnStaleHlod).
+    bool failOnStale = false;
+    // 그리는 대상이라 굽기 결과를 찾아 보았는지와, 확정한 결과를 읽었는지다.
+    bool looked = false;
+    bool baked = false;
     // 굽기 결과다(LevelHlodData의 같은 이름 칸). actors는 나누기가 보는 칸만 든다.
     AssetId data;
     Array<HlodGridRecord> grids;
+    Array<HlodCellRecord> cells;
     Array<HlodActorRecord> actors;
 };
 
@@ -39,20 +46,23 @@ struct LevelHlodCookState {
 bool ProfileCooksHlod(const TargetProfile* profile) noexcept;
 
 // 레벨의 굽기 결과 data(LevelAsset::hlodData)와 HLOD 레벨을 읽는다. 서버 프로필, 빈 data, 확정한 적
-// 없는 자료는 아무 일도 하지 않는다. 다른 레벨의 자료를 가리키거나 쿠킹에서 뺀 에셋이면 Warning을
-// 남기고 HLOD 없이 이어 간다. 스트리밍 레벨에서만 부른다.
+// 없는 자료는 아무 일도 하지 않는다. 다른 레벨의 자료를 가리키면 낡은 결과로 다루고
+// (LevelHlodStale.h), 쿠킹에서 뺀 에셋이면 Warning을 남기고, 둘 다 HLOD 없이 이어 간다. 스트리밍
+// 레벨에서만 부른다.
 //
 // 오류(진단은 바깥 레벨의 문맥, Error 로그): 자료나 HLOD 레벨이 없음 NotFound, 표가 규칙에 어긋남
 // CorruptData, 열기·읽기 오류, 할당 실패.
 Result<void> ReadLevelHlod(LevelHlodCookState& state, AssetId data) noexcept;
 
 // LevelRecodeCells::split이다(user = LevelHlodCookState*). SplitLevelForStreaming으로 나눈 뒤 읽은
-// HLOD를 셀로 나눠 cells와 streaming의 partition.cells 뒤에 잇는다. 대신할 셀이 없어진 Actor는 빼고
-// Warning을 남긴다.
+// HLOD를 셀로 나눠 cells와 streaming의 partition.cells 뒤에 잇는다. 대신할 셀이 없어진 Actor는
+// 뺀다. 낡은 결과면 알린다(CheckStaleHlod). 한 번도 굽지 않은 레벨에 기본 HLOD 층이 있으면 Info
+// 로그를 남긴다.
 //
 // 오류(진단은 문제가 있는 레벨의 문맥, Error 로그): SplitLevelForStreaming의 오류, HLOD 레벨에
-// 배치나 Level Script가 있거나 Actor가 굽기 결과와 짝이 맞지 않음 CorruptData, 셀로 놓을 수 없는
-// 상자 InvalidArgument, 본문 해석·검증·객체 접근 오류, 할당 실패.
+// (낡은 결과 InvalidArgument — failOnStale일 때) 배치나 Level Script가 있거나 Actor가 굽기 결과와
+// 짝이 맞지 않음 CorruptData, 셀로 놓을 수 없는 상자 InvalidArgument, 본문 해석·검증·객체 접근
+// 오류, 할당 실패.
 Result<void> SplitLevelWithHlod(ObjectRegistry& registry, const ObjectAccessContext& access,
                                 ObjectHandle level, Array<RootRef<Level>>& cells,
                                 void* user) noexcept;

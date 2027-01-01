@@ -486,6 +486,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingPlacementStale));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownGrid));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StreamingUnknownLayer));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::HlodOutOfDate));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedLodReplaced));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::KeptLodDropped));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::MissingSourceIgnored));

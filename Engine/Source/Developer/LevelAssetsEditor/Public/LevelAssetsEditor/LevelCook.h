@@ -111,6 +111,12 @@ public:
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
+    // HLOD 자료를 가리키는 레벨(태그 LevelHlodDataTagKey)이면 failOnStaleHlod를 쓴다. 앞 쿠킹의
+    // 결과를 그대로 쓰는 레벨은 낡음을 보지 않으므로, 설정을 켜면 다시 쿠킹해야 한다
+    // (Docs/Design/Hlod 5.5절). 그 밖의 레벨은 아무것도 쓰지 않는다.
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
+
     Result<void> Cook(CookContext& context) const noexcept override;
 
     // 서버와 클라이언트가 같은 레벨을 쿠킹했는지 접속할 때 견준다(GameNetworking 6.69절).
@@ -175,6 +181,12 @@ public:
         navigationChecked_ = true;
     }
 
+    // 참이면 낡은 HLOD 굽기 결과가 경고가 아니라 오류다(CookSettings::failOnStaleHlod). 등록이 쿠킹
+    // 설정에서 옮긴다.
+    void SetFailOnStaleHlod(bool value) noexcept {
+        failOnStaleHlod_ = value;
+    }
+
 private:
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
     RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
@@ -195,6 +207,7 @@ private:
     // 프로젝트 agent 지문 표와 검사 여부다.
     Array<NavAgentFingerprint> navigation_;
     bool navigationChecked_ = false;
+    bool failOnStaleHlod_ = false;
 
     // 원소 타입별 배치 쿠커다(TypeId 순).
     Array<LevelPlacementCookerRow> placementCookers_;
@@ -205,7 +218,8 @@ private:
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를
-// 처리기에 건다. 오류: null state InvalidArgument, CookProcessorTable::Register의 오류.
+// 처리기에 걸고, table에 쿠킹 설정이 있으면 failOnStaleHlod를 옮긴다. 오류: null state
+// InvalidArgument, CookProcessorTable::Register의 오류.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
 

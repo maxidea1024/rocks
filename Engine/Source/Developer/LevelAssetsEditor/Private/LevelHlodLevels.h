@@ -1,7 +1,6 @@
 #pragma once
 
 #include <AssetDatabase/AssetIndex.h>
-
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>

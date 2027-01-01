@@ -447,6 +447,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     embedding.standalone = Move(editorStandalone);
     embedding.bounds = &instanceBounds;
     level_detail::LevelHlodCookState hlod(allocator, embedding);
+    hlod.failOnStale = failOnStaleHlod_;
     if (auto read = level_detail::ReadLevelHlod(hlod, editorHlod); !read) {
         return read;
     }
@@ -921,6 +922,16 @@ Result<void> ConfigureLevelCookNavigation(LevelCookProcessor& processor,
     return Result<void>::Success();
 }
 
+void LevelCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
+                                          const AssetIndexEntry& entry) const noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == LevelHlodDataTagKey) {
+            writer.WriteBool(failOnStaleHlod_);
+            return;
+        }
+    }
+}
+
 Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept {
     if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -933,6 +944,9 @@ Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) 
 
     processor.types_ = &table.Types();
     processor.rows_.Bind(processor.types_, table.UnavailableTypes());
+    if (table.Settings() != nullptr) {
+        processor.SetFailOnStaleHlod(table.Settings()->failOnStaleHlod);
+    }
 
     return Result<void>::Success();
 }
