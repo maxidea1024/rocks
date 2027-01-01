@@ -16,8 +16,9 @@
    - 모으기 전에 `EditorWorldServices::NotifySaving(level, false)`를 한 번 부른다. 지형의 남은 병합이 여기서 끝난다. 결과는 저장하지 않는다. 이 처리가 Actor를 더하거나 지우면(스플라인 메시의 길이가 바뀐 때) 저장된 행과 어긋나 3이 실패한다. 에디터에서 열어 저장하라고 알린다.
 2. 층 사슬과 격자를 검사한다(2.1, 2.2절). 어긋나면 여기서 끝난다.
 3. `ListLevelStreamingOwners(..., LevelStreamingRowSource::SavedLevel, ...)`로 Actor와 배치가 들어갈 셀을 얻는다. 쿠킹과 같은 코드라 셀이 같다. Embedded 레벨 인스턴스의 안쪽 Actor도 여기에 든다. 셀의 이름, 격자, 층, 상자와 셀 id가 더 필요하므로 이 함수의 결과에 셀 표를 더한다(8.4절 요청 R4).
-4. 공간 셀마다 소스가 되는 Component(2.3.2절)를 entity와 Component 경로 순으로 모은다. prefab 배치가 펼친 Actor와 Sparks construction이 만든 Component는 편집 World에 이미 있다.
-5. 층(2.3.1절)마다 나눈다. 셀 하나와 층 하나가 `HlodActor` 하나다. 배치 하나가 펼친 Actor들도 Actor마다 자기 층을 따른다.
+4. 표에 합쳐진 `Embedded` 레벨 인스턴스를 같은 World에 연다(`OpenLevelInstance`. 중첩이면 그 안쪽까지). 편집 World는 이것을 스스로 열지 않는다. 인스턴스 Guid를 `LevelInstanceSubsystem::DeriveLevelInstanceGuid`로 주면 안쪽 Actor의 entity가 표와 같다. 메시 묶음(`MeshBatchSources.cpp`)이 쓰는 길이다. 안쪽 레벨에도 1의 온전함 판정과 저장 전 처리를 쓴다. 다 열고도 표의 Actor나 배치가 World에 없으면 굽지 않는다.
+5. 공간 셀마다 소스가 되는 Component(2.3.2절)를 entity와 Component 경로 순으로 모은다. prefab 배치가 펼친 Actor와 Sparks construction이 만든 Component는 편집 World에 이미 있다.
+6. 층(2.3.1절)마다 나눈다. 셀 하나와 층 하나가 `HlodActor` 하나다. 배치 하나가 펼친 Actor들도 Actor마다 자기 층을 따른다.
 
 모은 소스는 값으로 옮긴다(`HlodSource`: 메시 에셋, 변환, 머티리얼, 그리는 설정). 이때 쓰는 에셋의 콘텐츠 해시도 함께 적는다. 이 뒤의 계산은 작업 스레드에서 돈다. 굽는 동안 이 World를 고치는 것은 없다.
 

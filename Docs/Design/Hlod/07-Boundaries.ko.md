@@ -31,9 +31,9 @@
 
 ## 7.3 레벨 인스턴스와 prefab
 
-- `Embedded` 레벨 인스턴스의 안쪽 Actor는 바깥 셀에 든다. 보통 Actor와 같이 소스가 된다.
+- `Embedded` 레벨 인스턴스의 안쪽 Actor는 바깥 셀에 든다. 굽기가 안쪽 레벨을 열어(3.2절의 4) 보통 Actor와 같이 소스로 쓴다.
 - `Standalone` 레벨 인스턴스는 자기 레벨을 따로 읽는다. 바깥 레벨의 HLOD에 들지 않고, 그 안쪽 레벨의 `hlodData`도 쓰지 않는다. UE도 World Partition이 아닌 레벨을 따로 읽는 인스턴스는 HLOD가 없다(World Partition 레벨이면 1.5절에서 뺀 독립 HLOD가 있다). 이런 레벨은 셀보다 늦게 따로 올라오므로, 소스에 넣으면 대신이 먼저 숨어 빈 곳이 생긴다. 보고에 수를 남긴다.
-- prefab 배치가 펼친 레벨 인스턴스는 `Embedded`라도 쿠킹이 합치지 않고 실행 때 따로 읽는다(월드 스트리밍 3.8절 10). 그래서 `Standalone`과 같이 다룬다. 편집 World에는 펼쳐져 있지만 `ListLevelStreamingOwners`의 표에 그 안쪽 Actor가 없으므로 저절로 빠진다.
+- prefab 배치가 펼친 레벨 인스턴스는 `Embedded`라도 쿠킹이 합치지 않고 실행 때 따로 읽는다(월드 스트리밍 3.8절 10). 그래서 `Standalone`과 같이 다룬다. `ListLevelStreamingOwners`의 표에 그 안쪽 Actor가 없고 굽기도 열지 않으므로 소스가 되지 않는다.
 - 메시 묶음 Actor(`LevelMeshBatchActor`)는 인스턴스 Component를 가진 보통 Actor다.
 - prefab 배치는 편집 World에서 펼쳐져 있다. 배치의 Actor마다 entity가 있고 셀 나누기가 배치 단위로 셀을 정하므로, 펼친 Actor의 셀은 배치의 셀이다.
 - Actor에 저장하지 않는 Component(Sparks construction이 만든 것)도 소스다. key는 만들어진 Component의 값으로 하므로 스크립트가 다른 결과를 내면 다시 굽는다.
