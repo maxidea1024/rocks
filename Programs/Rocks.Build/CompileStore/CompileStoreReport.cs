@@ -1,0 +1,94 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+
+namespace Rocks.Build;
+
+/// <summary>빌드 하나가 공유 저장소를 쓴 결과다(Docs/Design/BuildReuse 3.5절).</summary>
+public sealed class CompileStoreReport
+{
+    private int restored;
+
+    private int absent;
+
+    private int dependencies;
+
+    private int includes;
+
+    private int damaged;
+
+    private int published;
+
+    private int errors;
+
+    private int verified;
+
+    private long bytes;
+
+    private long milliseconds;
+
+    private readonly ConcurrentDictionary<string, string> differences = new(StringComparer.Ordinal);
+
+    /// <summary>받아서 컴파일하지 않은 액션 수다.</summary>
+    public int Restored => restored;
+
+    /// <summary>넣은 액션 수다.</summary>
+    public int Published => published;
+
+    /// <summary>파일을 읽거나 쓰지 못한 횟수다. 빌드는 실패하지 않는다.</summary>
+    public int Errors => errors;
+
+    /// <summary><see cref="CompileStoreMode.Verify"/>에서 견주어 같았던 액션 수다.</summary>
+    public int Verified => verified;
+
+    /// <summary><see cref="CompileStoreMode.Verify"/>에서 저장소의 출력과 달랐던 액션과 그 이유다. 비어 있어야 한다.</summary>
+    public IReadOnlyDictionary<string, string> Differences => differences;
+
+    internal int Absent => absent;
+
+    internal int DependencyMisses => dependencies;
+
+    internal int IncludeMisses => includes;
+
+    internal int Damaged => damaged;
+
+    internal void Restore(long size)
+    {
+        Interlocked.Increment(ref restored);
+        Interlocked.Add(ref bytes, size);
+    }
+
+    internal void Miss(CompileStoreMiss miss) => Interlocked.Increment(ref miss == CompileStoreMiss.Absent ? ref absent
+        : ref miss == CompileStoreMiss.Dependency ? ref dependencies : ref includes);
+
+    internal void Damage() => Interlocked.Increment(ref damaged);
+
+    internal void Publish() => Interlocked.Increment(ref published);
+
+    internal void Error() => Interlocked.Increment(ref errors);
+
+    internal void Same() => Interlocked.Increment(ref verified);
+
+    internal void Differ(string id, string reason) => differences[id] = reason;
+
+    internal void Spend(TimeSpan time) => Interlocked.Add(ref milliseconds, (long)time.TotalMilliseconds);
+
+    /// <summary>한 줄 요약이다. 받은 것이 없어도 까닭을 센 수가 남는다.</summary>
+    public string Summary(CompileStoreMode mode) => string.Create(CultureInfo.InvariantCulture,
+        $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
+        $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published}") +
+        (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
+        (mode == CompileStoreMode.Verify ? $"; verified={verified}; different={differences.Count}" : "");
+}
+
+/// <summary>받지 못한 까닭이다.</summary>
+internal enum CompileStoreMiss
+{
+    /// <summary>같은 key의 항목이 없거나 그 출력이 지워졌다.</summary>
+    Absent,
+
+    /// <summary>항목은 있지만 연 파일의 내용이 다르다.</summary>
+    Dependency,
+
+    /// <summary>연 파일은 같지만 다른 파일이 대신 열릴 수 있다.</summary>
+    Include
+}

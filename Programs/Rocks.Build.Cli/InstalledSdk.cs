@@ -812,7 +812,8 @@ public static class InstalledSdk
     public static async Task<int> BuildGameAsync(Dictionary<string, string> options, CancellationToken cancellationToken)
     {
         // 값이 틀린 빌드 방식 옵션은 출력을 만들기 전에 거부한다.
-        foreach (string mode in BuildCommand.BuildModeOptions.Where(mode => mode != BuildCommand.TimingOption))
+        _ = CompileStoreSettings.FromEnvironment(Directory.GetCurrentDirectory(), options.GetValueOrDefault(BuildCommand.CompileStoreOption));
+        foreach (string mode in BuildCommand.BuildModeOptions.Where(mode => mode is not (BuildCommand.TimingOption or BuildCommand.CompileStoreOption)))
         {
             BuildCommand.Switch(options, mode);
         }
@@ -1015,7 +1016,8 @@ public static class InstalledSdk
             Adaptive = BuildCommand.Switch(options, BuildCommand.AdaptiveOption),
             Timing = BuildCommand.Timing(options),
             TimingLabel = rules.Target.Name,
-            InputMemo = metaSession.Memo
+            InputMemo = metaSession.Memo,
+            CompileStore = CompileStoreSettings.FromEnvironment(project, options.GetValueOrDefault(BuildCommand.CompileStoreOption))
         }, cancellationToken);
         BuildCommand.Print(result);
         // 최종 검사 전 성공 보고서를 게시하면 SDK/입력 변경에 따른 실패가 PASS로 보일 수 있다.

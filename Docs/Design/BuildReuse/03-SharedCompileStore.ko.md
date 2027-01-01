@@ -9,13 +9,14 @@
 - 여러 세션의 여러 프로세스가 동시에 읽고 써도 안전하다. 전역 잠금으로 빌드를 줄 세우지 않는다.
 
 범위:
-- 대상 action: compile(단독·묶음·공개 헤더 검사·생성 소스), ISPC, 메타 action(2장 — 3.7절). PCH·archive·link·BuildInfo 생성 TU·`--timing` 실행은 넣지 않는다(BR17·BR18).
+- 대상 action: compile(단독·묶음·공개 헤더 검사·생성 소스)과 메타 action(3.7절, SCS5). PCH·archive·link·BuildInfo 생성 TU·`--timing` 실행은 넣지 않는다(BR17·BR18). ISPC는 수가 적고 결정성을 아직 확인하지 않아 넣지 않는다.
 - 대상 플랫폼: Windows clang-cl 먼저. macOS·Android·Asan·Coverage·Release(ThinLTO)는 결정성 시험(5.1절 T2)을 통과할 때까지 경로 결속 action이다(BR15).
 - 범위 밖: 원격·분산 실행, 기계 사이 공유.
 
 ### 3.2 저장소 배치
 
-- 위치: Windows `%LOCALAPPDATA%\Rocks\out\CompileStore\`, macOS `~/Library/Caches/Rocks/CompileStore/`(OS가 지워도 다시 컴파일하면 된다 — ThirdParty 저장소와 달리 받을 원본이 없는 재생성물이다). `ROCKS_COMPILE_STORE_DIR`로 바꾼다(시험·다른 드라이브). 툴체인이 이미 `%LOCALAPPDATA%\Rocks\out\toolchains`에 있고 모든 작업 사본이 그것을 쓴다(실측: 301개 폴더의 툴체인 지문이 같다).
+- 위치(`CompileStoreSettings.DefaultDirectory`): git worktree가 모두 함께 쓰는 **메인 작업 사본의 `out/CompileStore/`**다. 작업 사본과 같은 드라이브이고 git이 무시하는 폴더다(처음 설계는 `%LOCALAPPDATA%`였다 — 저장소가 다른 드라이브에 있으면 C:가 찬다). 메인 작업 사본을 `.git`에서 찾지 못하면 `%LOCALAPPDATA%\Rocks\out\CompileStore`다. `ROCKS_COMPILE_STORE_DIR`로 바꾼다. 지워도 다시 컴파일하면 된다.
+- 네트워크로 보내거나 받지 않는다.
 - 사용자 단위다. 같은 사용자의 프로세스만 쓰므로 신뢰 경계는 작업 사본과 같다.
 - 구조(`v1`은 저장소 형식 판이다):
 
@@ -29,7 +30,8 @@ CompileStore/v1/
 ```
 
 - 후보 key = SHA-256(정규화 의존 목록과 내용 해시, include 검증 기록). 같은 입력으로 같은 결과를 낸 두 프로세스는 같은 파일 이름을 만든다.
-- 항목 파일은 JSON이다: 형식 판, 1차 key(echo), 정규화 의존 목록(경로, 내용 해시), include 검증 기록(3.3.3절), 출력 목록(출력 순번, blob 해시, 크기), 컴파일러 stdout·stderr(재생용 — 경로는 1차 key와 같은 규칙으로 `<R>`·`<O>`로 정규화해 두고 복원 때 지금 경로로 되돌린다), 본문 SHA-256. 만든 사용자 이름·작업 사본 경로 같은 개인 정보는 넣지 않는다.
+- 항목 파일(`StoreEntry`)은 본문 SHA-256을 담은 첫 줄과 압축한 JSON이다: 1차 key(echo), 정규화 의존 목록(경로, 내용 해시), include 상태(10.5절과 같은 값), 출력 목록(출력 순번, blob 해시, 크기), 컴파일러 stdout·stderr(재생용 — 경로는 `<R>`·`<O>`로 정규화해 두고 복원 때 지금 경로로 되돌린다). 사용자 이름·작업 사본 경로 같은 개인 정보는 넣지 않는다.
+- PCH 소비 단위는 PCH가 연 파일을 의존 목록에서 뺀다(`WithPch`). 1차 key가 그 목록과 내용을 이미 담으므로, 받는 쪽이 자기 PCH의 의존 기록을 더한다.
 
 ### 3.3 key
 
@@ -40,9 +42,9 @@ CompileStore/v1/
 - 머리: 저장소 형식 판, **compile 의미 판**(ActionGraph의 인자 의미가 바뀌면 올리는 상수), action 종류, 도구 경로와 툴체인 key(`Fingerprints.Toolchain` — 컴파일러·archiver·linker·`FingerprintPaths`·런타임 파일 내용, keyed 환경).
 - 인자 전체: FP 인자(`-ffp-contract=off` 등), 정의(`/D`), 언어·최적화·CRT·sanitizer·coverage·ThinLTO 인자를 하나도 빼지 않는다. 빼는 것은 실행 때 바뀌는 자리 표시(`{OUTPUTn}`·`{DEPFILE}`)뿐이고, 자리 표시는 그대로 key에 든다.
 - identity(`ContextFingerprint`·구성·최적화·구성원 목록), 입력 파일 내용(소스·묶음 파일·정의 헤더·리플렉션 생성 소스), 선언 추가 입력 내용(ISPC 생성 헤더 등).
-- 소비 PCH: `.pch` 출력 해시 대신 **PCH action의 1차 key**를 넣는다(입력 전파 — UE `PropagateInputs`와 같은 생각). PCH에 든 헤더 내용은 소비 TU의 의존 기록에 들어 있어 3.3.3절이 검증한다(clang depfile은 PCH 입력 헤더를 함께 적는다 — material·wt-ut5 기록으로 확인, UnityBuildPch 4.1절). PCH의 탐색 디렉터리 목록(순서 포함)도 소비 key에 넣는다: PCH 안 헤더는 PCH를 만들 때의 탐색 순서로 풀렸으므로, 소비 TU의 정밀 include 검증은 그 헤더들에 대해 PCH의 목록으로 본다. 소비 TU와 PCH의 탐색 목록이 다르면(앞부분이 같지 않으면) 그 소비 TU는 저장소를 쓰지 않는다(조회·게시 모두 — 지역 증분만).
+- 소비 PCH: `.pch` 내용은 작업 사본의 절대 경로를 담아 서로 다르다. 대신 **PCH의 정체**를 넣는다: PCH action의 1차 key, PCH가 연 파일의 정규화 경로와 내용 해시, `__has_include`의 답(이름 목록 방식이면 그 해시). PCH는 소비 단위보다 먼저 끝나므로 조회 때 지금 작업 사본의 값이 있다. 작업 사본마다 PCH 안에서 다른 헤더가 열리면 key가 달라진다. 처음 설계(BR29 — 탐색 목록이 다르면 저장소를 쓰지 않음)는 공유 PCH를 쓰는 단위를 거의 모두 빼므로 이 방식으로 바꿨다.
 - 헤더 이름 목록은 1차 key에 넣지 않는다. 3.3.3절이 대신한다.
-- 경로 결속 action(BR15)이면 정규화 전 작업 사본 루트를 더한다(그 action은 같은 작업 사본의 타깃 사이에서만 공유된다).
+- 경로 결속 구성(`ActionGraph.MakesWorkspaceIndependentObjects`가 거짓)은 저장소를 쓰지 않는다.
 
 #### 3.3.2 정규화
 
@@ -51,28 +53,20 @@ CompileStore/v1/
 - 인자 안에 섞인 경로(`/I<경로>`·`/FI<경로>`·`-fmacro-prefix-map=<경로>=`·`-I` 다음 인자)도 같은 규칙이다. 접두 다음 글자가 구분자일 때만 바꾼다(`C:\work\rocks2`가 `C:\work\rocks`로 바뀌지 않게).
 - 정규화한 1차 key가 다른 두 action은 절대 같은 항목을 보지 않는다. 정규화가 실수로 두 다른 입력을 같게 만들 수 있는 유일한 길은 `<O>`다: 출력 폴더 경로가 결과 byte에 의미로 들어가면 안 된다. 그래서 출력 폴더 경로가 코드에 남는 길을 막는다(3.4.1절 `-fmacro-prefix-map=<out>\=` 추가). 디버그 정보에만 남는 것은 허용한다(3.4.2절 한계).
 
-#### 3.3.3 후보 검증(2단)과 정밀 include 검증
+#### 3.3.3 후보 검증(2단)
 
-지역 증분에 먼저 넣은 규칙은 [10장](10-IncludeCheck.ko.md)이다. 실제 기록으로 확인해 고친 것이 있으므로 이 절과 다르면 10장이 맞다. 저장소를 구현할 때 이 절을 10장의 규칙으로 고쳐 적는다.
+조회는 `entries/<p0p1>/<1차 key>/` 아래 후보를 이름 순으로 본다. 후보 하나가 맞으려면 다음이 모두 참이다(`CompileStoreSession.Find`).
 
-조회는 `entries/<p0p1>/<1차 key>/` 아래 후보를 이름 순으로 본다(후보는 적다 — BR20). 후보 하나가 맞으려면 다음이 모두 참이다.
+1. **의존 내용**: 후보의 의존 목록을 지금 작업 사본의 경로로 되돌려, 파일마다 내용 해시가 같다.
+2. **include 해석이 같다**: 후보의 include 상태를 지금 경로로 되돌려 지역 증분과 같은 판정(`IncludeCheck.Difference` — [10장](10-IncludeCheck.ko.md))을 한다. 먼저 찾아질 수 있는 파일 가운데 컴파일할 때 없던 것이 있거나 `__has_include`의 답이 다르면 맞지 않는다.
 
-1. **의존 내용**: 후보의 의존 목록(정규화 경로)을 지금 작업 사본 경로로 되돌려, 파일마다 내용 해시가 같다(`BuildInputs.Content` 메모를 쓴다 — 한 빌드에서 파일마다 한 번 읽는다).
-2. **include 해석이 같다**(정밀 include 검증): TU의 탐색 디렉터리 목록 `S0`…`Sn`(명령줄 `/I` 순서, 정규화)은 1차 key에 있다. 연 파일 D마다, D를 담는 **모든** 탐색 디렉터리 `Sk`와 상대 이름 X = D − `Sk`에 대해 (a) 앞선 탐색 디렉터리 `Sj`(j<k) **모두**에 X가 없고, (b) 어떤 의존 파일의 디렉터리(따옴표 include는 include 스택의 디렉터리를 먼저 본다 — clang-cl의 MSVC 호환 규칙)에도 X가 없어야 한다. D가 그 의존 파일 디렉터리에서 직접 찾아졌을 수 있으면 (b)의 그 디렉터리는 뺀다. 후보를 줄이는 최적화(첫 일치에서 멈춤 등)는 하지 않는다. 조회는 빌드가 만든 디렉터리 inventory로 하고 디스크를 다시 읽지 않는다.
-   - inventory는 **확장자와 무관하게 모든 파일 이름**을 담는다. 지금 header 확장자만 담는 열거(`Fingerprints.HeaderExtensions` — `.h`·`.inl`·`.c` 등)는 `.def`, 확장자 없는 이름, include되는 `.cpp`를 놓친다(native 이름 목록에도 같은 빈틈이 있다 — SCS1이 함께 고친다). 이름 비교는 Windows·macOS에서 대소문자를 무시하고 Linux에서 구분한다(파일 시스템 규칙과 같게).
-   - reparse point(symlink·junction)인 디렉터리는 받은 경로의 이름으로 본다(해석하지 않는다 — UnityBuildPch 4.4절과 같다). 탐색 디렉터리 안에 reparse point가 있어 같은 실제 파일이 두 이름으로 보이면 두 이름을 모두 inventory에 둔다. 연 파일 D의 철자가 어느 탐색 디렉터리로도 설명되지 않으면(링크를 거쳐 다른 곳으로 풀렸거나, `..`로 벗어났거나) 그 TU는 이름 목록 방식으로 떨어진다.
-3. **`__has_include` 기록**: 기록할 때(컴파일 성공 뒤) 의존 파일에서 `__has_include(<…>)`·`__has_include("…")`의 글자 그대로인 이름을 뽑아, 이름마다 탐색 디렉터리별 존재 여부를 항목에 적는다. 검증 때 같은 이름의 존재 여부가 모두 같아야 한다. 다음이 의존 파일에 하나라도 있으면 그 TU는 **이름 목록 방식**(지금 규칙 — 탐색 디렉터리의 이름 목록 해시를 항목에 적고 비교)으로 떨어진다: 매크로로 만든 이름(`__has_include(MACRO)`), `__has_include_next`, `#include_next`, `#embed`·`__has_embed`, 위 2의 설명할 수 없는 경로. 실측: 엔진 원본의 `__has_include`는 `Base/PlacementNew.h`의 `<vcruntime_new.h>` 하나와 셰이더 전처리기 시험 둘이고 `#include_next`는 없다. 서드파티 5곳(Zstd·ICU·Miniaudio·OpenEXR)은 글자 그대로인 이름이다.
-4. 툴체인 소유 디렉터리(툴체인 `OwnedRoots`·`FingerprintPaths`·keyed `INCLUDE`의 SDK·CRT)는 탐색 목록과 검증에서 뺀다. 툴체인 key가 대신한다(UnityBuildPch 4.1절과 같다).
+- 정밀 include 검증을 켠 빌드(`ROCKS_INCLUDE_CHECK=on`)만 저장소를 쓴다.
+- 이름 목록 방식의 번역 단위는 디렉터리의 철자를 정규화한 이름 목록 해시를 견준다.
+- include 상태를 알 수 없는 것(도는 중에 바뀐 폴더 등)은 넣지 않는다.
 
-성질:
-- 1–3은 지역 증분 판정이 잡던 경우(새 shadow header, `__has_include` 변화, 삭제)를 모두 잡는다. 삭제는 1이 잡는다(연 파일이 없다). 새 shadow header는 2가, 존재 판정 변화는 3이 잡는다. 연 적이 없고 이름으로 찾지도 않은 헤더가 생기는 것은 결과에 영향이 없으므로 hit다.
-- **지역 증분도 같은 규칙으로 바꾼다**(BR11 — UnityBuildPch 4.1절 개정). 그러면 1.5절의 과한 재컴파일이 없어지고, 지역 기록과 저장소 항목이 한 가지 의존 기록 형식(형식 2, 3.3.4절)을 쓴다.
+#### 3.3.4 의존 기록
 
-#### 3.3.4 의존 기록 형식 2
-
-지역 증분은 형식을 바꾸지 않는다(10.5절). 아래는 저장소 항목에만 해당한다.
-
-지금 `rocks-dependency-record 1`(줄마다 해시와 절대 경로)에 include 검증 기록을 더한다: 탐색 디렉터리 목록(이미 인자에 있으므로 해시만), `__has_include` 이름과 디렉터리별 존재 비트, 이름 목록 방식으로 떨어졌는지 표지. 저장소 항목에는 경로를 정규화해 같은 내용을 넣는다. 형식이 다르면 miss다(지금 규칙과 같다).
+저장소는 지역 `.deps`를 넣지 않는다(절대 경로를 담는다). 복원할 때 항목의 의존 목록으로 지금 경로의 `.deps`를 만든다.
 
 ### 3.4 경로 독립 object(결정성)
 
@@ -115,12 +109,13 @@ Windows clang-cl compile에 다음을 더한다(`ActionGraph.TargetCompileArgume
 action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 
 1. **지역 판정**: 지금과 같다(`IncrementalStore.IsCurrent` — 선언 입력 key, 출력, 의존 기록). hit면 끝.
-2. **저장소 조회**(대상 action, 저장소 켬): 1차 key를 계산한다(지역 key와 같은 토큰을 한 번 모으고 정규화본을 따로 해시한다). 후보 검증(3.3.3절)이 맞는 후보가 있으면 blob을 action stage(`<out>/.native-tmp/<guid>/`)로 **복사**하며 SHA-256을 잰다. 해시가 항목과 다르면 그 blob과 항목을 지우고 miss다. 의존 기록은 후보의 정규화 목록을 지금 경로로 되돌려 stage에 쓴다. stdout·stderr를 재생한다. 그다음은 실행 성공과 같은 경로다: `PublishOutputs`로 출력을 게시하고 `IncrementalStore.Publish`가 지역 기록을 남긴다. 다음 빌드는 1에서 hit다.
-3. **실행**: miss면 지금처럼 컴파일한다. 성공하면 출력 게시·지역 기록 뒤 그 action을 **게시 대기 목록**에 넣는다. 저장소 게시는 빌드 끝에 한다: native 엔진의 안정 검사(시작·끝 InputSnapshot, 툴체인 key, 의존 기록 밖 파일 — `NativeBuildEngine.cs:137`)를 통과한 빌드에서만 대기 목록을 꺼내고, 게시 직전에 그 action의 의존 파일을 다시 해시해 기록과 같은 것만 게시한다. 불안정한 빌드는 아무것도 게시하지 않는다. 게시 실패는 진단만 남긴다.
+2. **저장소 조회**(대상 action, 저장소 켬): 1차 key를 계산하고 후보를 검증한다. 맞으면 blob을 action stage(`<out>/.native-tmp/<guid>/`)로 **복사**하며 SHA-256을 잰다. 해시가 다르거나 blob이 없으면 그 항목을 지우고 miss다. stdout·stderr를 재생한다. 그다음은 실행 성공과 같은 경로다: 출력을 게시하고 `IncrementalStore.Publish`가 지역 기록을 남긴다. 다음 빌드는 1에서 hit다.
+3. **실행**: miss면 지금처럼 컴파일한다. 성공하면 **게시 대기 목록**에 넣는다. 저장소 게시는 빌드 끝의 안정 검사(시작·끝 InputSnapshot, 툴체인 key, 의존 기록 밖 파일)를 통과한 빌드에서만 한다. 불안정한 빌드는 아무것도 넣지 않는다. 출력은 넣으면서 다시 해시해 지역 기록과 같은 것만 넣는다. 의존 파일을 게시 직전에 한 번 더 해시하지는 않는다(BR27에서 고침) — 안정 검사가 방금 확인했고, 그 뒤의 변경은 이미 적은 해시와 object의 짝을 틀리게 하지 않는다.
 
 - PCH action은 저장소를 쓰지 않으므로 계획대로 지역에서 만든다. 소비 TU가 모두 저장소에서 왔으면 PCH를 만들 필요가 없지만, 지금은 PCH가 소비 TU보다 먼저 돈다. "소비자가 실행될 때만 PCH를 만든다"는 후속 개선이다(BR18).
 - 빌드 증거(`build-evidence.json`)의 원본 안정 검사(빌드 전후 원본 digest가 다르면 종료 1)는 그대로다. 저장소는 원본 트리에 쓰지 않고, 받은 출력도 지역 의존 검증을 거친다.
-- action 보고(`action-report.json`)와 요약 줄에 `restored` 수와 miss 원인 수(항목 없음·의존 불일치·include 검증 불일치·blob 없음·손상·저장소 꺼짐·IO 오류), 받은 byte, 저장소에 쓴 시간을 더한다. `Native build: PASS; executed=…; cached=…; restored=…`.
+- 방식(`ROCKS_COMPILE_STORE` 또는 `--compile-store`): `off`(기본), `read`(받기만), `on`, `verify`(받을 것이 있어도 컴파일하고 출력 해시를 견준다. 다르면 표준 오류로 알린다). 라이브러리(`NativeBuildRequest.CompileStore`)의 기본은 늘 쓰지 않음이고 환경 변수는 빌드 CLI만 읽는다 — 시험이 사용자의 저장소를 건드리지 않는다.
+- 요약: `Native build: PASS; executed=…; cached=…; restored=…`와 `Compile store (on): restored=… (… MiB, … s over all slots); missed=… (no entry …, changed file …, changed include …); published=…`. 액션 보고에는 받은 액션에 `Restored`가 있다.
 
 ### 3.6 동시성·손상·정리
 
@@ -134,17 +129,17 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 #### 3.6.2 읽기와 손상
 
 - 항목·blob은 이동으로만 나타나므로 반쯤 쓴 파일을 읽지 않는다. 읽기는 `FileShare.Read | FileShare.Delete`로 열어 정리가 동시에 지워도 읽기가 끝까지 간다(Windows delete-pending).
-- 항목: 크기 상한(1 MiB), JSON 해석, 본문 SHA-256, echo된 1차 key가 모두 맞아야 쓴다. 하나라도 틀리면 그 항목을 지우고 다음 후보로 간다.
+- 항목: 크기 상한(1 MiB), 압축과 JSON 해석, 본문 SHA-256, echo된 1차 key가 모두 맞아야 쓴다. 하나라도 틀리면 그 항목을 지우고 다음 후보로 간다.
 - blob: 복사하며 잰 해시가 이름과 다르면 지우고 miss다. 크기가 항목과 다르면 열지 않고 miss다.
 - 저장소 IO 오류(디스크 가득, 권한, 공유 위반)는 모두 miss·게시 생략이다. 빌드 실패로 올리지 않는다. 같은 빌드에서 IO 오류가 연달아 나면(기본 32회) 그 빌드의 남은 action은 저장소를 끈다(진단 한 줄).
 - 중간에 프로세스가 죽으면 `tmp`의 파일만 남는다. 정리가 24시간 지난 `.tmp`를 지운다.
 
 #### 3.6.3 사용 시각과 정리
 
-- 사용 시각은 파일 수정 시각이다. hit한 항목과 blob의 시각을 갱신한다. 쓰기 비용을 줄이려고 시각이 1시간보다 오래된 것만 갱신한다.
-- 정리(`Collect`)는 **개수로 정한 증분 정리**다: 빌드가 끝날 때 `collect.lock`을 기다리지 않고 잡을 수 있으면 shard(`<p0p1>`·`<b0b1>` 디렉터리) 하나를 정리하고, 다음 정리할 shard 번호와 합계 추정치를 `collect.stamp`에 남긴다. 한 번에 한 shard라 빌드 끝의 비용이 작고 일정하다. 256번이면 한 바퀴다. 못 잡으면 건너뛴다(다른 프로세스가 정리 중). 잠금 파일은 지우지 않는다([에셋 너겟](../AssetSystem/09-AssetNuggets.ko.md) 9.1절 결정 8과 같은 이유).
-- shard 하나의 절차: 그 shard의 항목·blob 크기를 다시 세어 합계 추정치를 고친다. 추정치가 상한(기본 32 GiB, `ROCKS_COMPILE_STORE_MAX_GB`)을 넘으면 그 shard에서 사용 시각이 오래된 항목부터, 어느 항목도 가리키지 않는 blob(1시간보다 오래된 것만 — 막 게시해 항목이 아직 없는 blob을 남긴다)을 오래된 것부터 지운다(shard마다 상한/256의 90%까지). 1차 key 하나의 후보가 상한(8개)을 넘으면 오래된 후보를 지운다. 오래 쓰지 않은 것(기본 14일)도 지운다. 시각 규칙은 주입한 시계(`TimeProvider`)로 판단해 시험이 시간을 기다리지 않는다.
-- 정리 중 다른 프로세스가 같은 항목을 읽거나 게시해도 무해하다: 지운 뒤 게시는 새로 생기고, 읽기는 blob이 없으면 miss와 항목 삭제다.
+- 사용 시각은 파일 수정 시각이다. 받은 항목과 blob의 시각을 갱신한다(1시간보다 오래된 것만).
+- 정리(`StoreCollector`)는 빌드 끝마다 `collect.lock`을 기다리지 않고 잡을 수 있으면 shard(`<p0p1>`) 하나의 항목과 blob을 함께 본다. 못 잡으면 건너뛴다. 전체 크기(shard마다 마지막으로 잰 크기의 합)가 한도를 넘었거나 아직 재지 않은 shard가 있으면 2초 안에서 다음 shard도 본다. 한 번에 하나만 보면 큰 빌드가 이어질 때 한도를 크게 넘는다.
+- 지우는 것: 14일 넘게 쓰지 않은 파일, 1차 key 하나의 후보 가운데 최근 8개 밖의 것, shard의 몫(한도/256)을 넘으면 몫의 90%까지 오래된 것부터. 항목이 가리키는 blob인지는 조사하지 않는다 — 항목이 남고 blob이 지워지면 조회가 miss로 보고 그 항목을 지운다.
+- 한도는 기본 32 GiB이고 `ROCKS_COMPILE_STORE_MAX_GB`로 바꾼다. 24시간 지난 임시 파일을 지운다. 시각은 주입한 시계로 판단한다.
 - 규모(실측): Commandlet Debug 한 번의 object가 2,872개·491 MiB다. 32 GiB면 서로 다른 입력의 전체 빌드 60번쯤을 담는다. C: 여유 공간은 523 GB다.
 
 ### 3.7 메타 결과 공유(SCS5)

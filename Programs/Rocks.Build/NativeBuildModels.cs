@@ -824,6 +824,12 @@ public sealed record NativeBuildRequest
     // include 결과를 확인하는 방식이다(환경 변수 ROCKS_INCLUDE_CHECK — Docs/Design/BuildReuse 10.6절). action key와 도구 빌드 ID에는 들어가지 않는다.
     public NativeIncludeCheck IncludeCheck { get; init; } = NativeIncludeChecks.FromEnvironment();
 
+    // 여러 작업 사본이 컴파일 결과를 함께 쓰는 저장소다(Docs/Design/BuildReuse 3장). null이면 쓰지 않는다. 환경 변수는 빌드 CLI만 읽는다 — 시험이
+    // 사용자의 저장소를 건드리지 않게 한다. 출력에 영향을 주지 않으므로 action key에 넣지 않는다.
+    public CompileStoreSettings? CompileStore { get; init; }
+
+    internal CompileStoreHooks? CompileStoreHooks { get; init; }
+
     // 설치 SDK 게임 빌드의 SDK 루트다(그 밖에는 null). 도구 빌드 ID의 경로 키 `sdk:`의 기준이다.
     public string? SdkDirectory { get; init; }
 
@@ -897,6 +903,10 @@ public sealed record NativeActionResult(string Id, string Module, string Kind, b
     // 실패)은 0이다. 측정값이라 action key·도구 빌드 ID·compile_commands.json에는 들어가지 않고 action-report.json에만 실린다.
     public long DurationMilliseconds { get; init; }
 
+    // 컴파일하지 않고 공유 저장소에서 받았는가다(Docs/Design/BuildReuse 3.5절). 이때 Executed는 거짓이다.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Restored { get; init; }
+
     // 이 action이 실행한 프로세스의 CPU 시간(ms, 사용자 + 커널)과 최대 working set·최대 commit(byte)이다.
     // NativeBuildRequest.MeasureProcesses를 켜고 실행했고 호스트가 값을 줄 때만 ProcessMeasured가 참이고, 그 밖에는(cache hit 포함) 모두
     // 기본값이다. 기본값이면 action-report.json에 쓰지 않는다(평소 빌드의 보고서는 이 필드가 없다).
@@ -929,6 +939,13 @@ public sealed record NativeBuildResult
     public required int ExecutedActions { get; init; }
 
     public required int SkippedActions { get; init; }
+
+    // SkippedActions 가운데 공유 저장소에서 받은 수다.
+    public int RestoredActions { get; init; }
+
+    // 공유 저장소를 쓴 결과다. 쓰지 않은 빌드는 null이다.
+    [JsonIgnore]
+    public CompileStoreReport? CompileStore { get; init; }
 
     public required IReadOnlyDictionary<string, string> ModuleOutputs { get; init; }
 

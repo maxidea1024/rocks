@@ -66,6 +66,13 @@ internal sealed class WorkspacePaths
         return result is null ? text : result.Append(text, copied, text.Length - copied).ToString();
     }
 
+    /// <summary><see cref="Normalize"/>가 바꾼 글을 이 작업 사본의 경로로 되돌린다.</summary>
+    public string Localize(string text) => text.Contains('<', StringComparison.Ordinal)
+        ? text.Replace(OutputToken, Output, StringComparison.Ordinal).Replace(RootToken, EndsWithSeparator(Root) ? Root[..^1] : Root, StringComparison.Ordinal) : text;
+
+    /// <summary>바꿨다가 되돌리면 같은 글이 되는가다. 글이 <c>&lt;R&gt;</c>를 그대로 담고 있으면 거짓이다.</summary>
+    public bool RoundTrips(string text) => Localize(Normalize(text)) == text;
+
     /// <summary>경로 하나의 고정 이름이다. 구분자를 <c>/</c>로 맞춘다.</summary>
     public string Key(string path) => OperatingSystem.IsWindows() ? Normalize(path).Replace('\\', '/') : Normalize(path);
 

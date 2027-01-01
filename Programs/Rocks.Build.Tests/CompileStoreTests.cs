@@ -1,0 +1,357 @@
+using Rocks.Build;
+using Rocks.Tooling.Common;
+
+/// <summary>
+/// 공유 컴파일 결과 저장소를 검사한다(Docs/Design/BuildReuse 3장, 5.1절 T3·T4). 저장소는 늘 시험의 임시 폴더다.
+/// <list type="bullet">
+/// <item>두 작업 사본: 받은 것, 받은 뒤의 지역 기록, 실행 파일과 PDB, 컴파일러의 글.</item>
+/// <item>받으면 안 되는 경우: 바뀐 헤더, 먼저 찾아지는 새 헤더, PCH의 <c>__has_include</c> 답, 인자, 도는 중에 바뀐 입력.</item>
+/// <item>깨진 파일, 읽는 중의 삭제, IO 오류, 방식(read·verify)과 설정.</item>
+/// <item>정리: 오래된 것, 후보 수, 크기, 다른 프로세스의 잠금.</item>
+/// </list>
+/// </summary>
+internal static class CompileStoreTests
+{
+    public static async Task RunAsync(NativeBuildRequest request, string root, Action<string> pass)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "store 저장소")).FullName;
+        Settings(folder);
+        pass("compile store settings: modes, limits, invalid values, the main workspace of a worktree");
+        EntryFormat();
+        pass("compile store entries: round trip, damaged header, body, key and size");
+        Collects(Path.Combine(folder, "collect"));
+        pass("compile store collection: retention, candidate limit, size limit, one shard at a time, lock held elsewhere");
+        if (request.Toolchain.Platform != NativePlatform.Windows)
+        {
+            pass("compile store builds skipped (Windows clang-cl only)");
+            return;
+        }
+
+        var near = new Workspace(request, Path.Combine(folder, "near"), Path.Combine(folder, "shared"));
+        var far = new Workspace(request, Path.Combine(folder, "far 작업 사본"), Path.Combine(folder, "shared"));
+        await SharesAsync(near, far);
+        pass("compile store: a second workspace restores every compile, runs, debugs with its own paths and keeps a normal local record");
+        await RefusesAsync(near, far);
+        pass("compile store: changed headers, new earlier headers, PCH __has_include answers and arguments are compiled, not restored");
+        await UnstableAsync(request, folder);
+        pass("compile store: a build whose inputs change while it runs publishes nothing");
+        await DamageAsync(request, folder);
+        pass("compile store: damaged or missing files, deletion while reading and file errors only cost a compile");
+        await ModesAsync(request, folder);
+        pass("compile store: read publishes nothing, verify reports a stored result that differs");
+    }
+
+    private static void Settings(string folder)
+    {
+        string main = Path.Combine(folder, "main");
+        string tree = Path.Combine(main, "trees", "one");
+        string own = Path.Combine(main, ".git", "worktrees", "one");
+        Directory.CreateDirectory(own);
+        Directory.CreateDirectory(tree);
+        File.WriteAllText(Path.Combine(tree, ".git"), "gitdir: " + own.Replace('\\', '/') + "\n");
+        File.WriteAllText(Path.Combine(own, "commondir"), "../..\n");
+        string expected = Path.Combine(main, "out", "CompileStore");
+        Check(CompileStoreSettings.DefaultDirectory(tree) == expected && CompileStoreSettings.DefaultDirectory(main) == expected,
+            "a worktree must use the store of the main workspace: " + CompileStoreSettings.DefaultDirectory(tree));
+        Check(!Fingerprints.IsUnder(CompileStoreSettings.DefaultDirectory(Path.Combine(folder, "plain")), folder), "a folder without git uses the user's data folder");
+        Check(CompileStoreSettings.FromEnvironment(main, "off") is null && CompileStoreSettings.FromEnvironment(main, "on")!.Mode == CompileStoreMode.On &&
+            CompileStoreSettings.FromEnvironment(main, "read")!.Mode == CompileStoreMode.Read &&
+            CompileStoreSettings.FromEnvironment(main, "verify")!.Mode == CompileStoreMode.Verify, "modes");
+        try
+        {
+            CompileStoreSettings.FromEnvironment(main, "ON");
+        }
+        catch (ArgumentException error) when (error.Message.Contains("--compile-store must be", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("an invalid mode must be rejected");
+    }
+
+    private static void EntryFormat()
+    {
+        string key = new('a', 64);
+        var entry = new StoreEntry(key, true, [new("<R>/a.h", new('b', 64))], new(1, ["<R>/r.h"], new Dictionary<string, IReadOnlyList<string>> { ["x.h"] = ["<O>/x.h"] }),
+            [new(0, new('c', 64), 5)], "out <R>\\a.cpp", "err");
+        byte[] bytes = entry.Encode();
+        StoreEntry read = StoreEntry.Decode(bytes, key) ?? throw new InvalidOperationException("an entry must read back");
+        Check(read.Candidate == entry.Candidate && read.Outputs.SequenceEqual(entry.Outputs) && read.StdOut == entry.StdOut && read.WithPch, "entry round trip");
+        Check((entry with { WithPch = false }).Candidate != entry.Candidate && (entry with { StdErr = "other" }).Candidate == entry.Candidate, "candidate names follow the inputs only");
+        Check(StoreEntry.Decode(bytes, new('d', 64)) is null && StoreEntry.Decode(bytes.AsSpan(0, bytes.Length - 1), key) is null &&
+            StoreEntry.Decode([], key) is null && StoreEntry.Decode(new byte[StoreEntry.MaximumBytes + 1], key) is null, "another key, a cut body, an empty and a huge file");
+        for (int index = 0; index < bytes.Length; index += 7)
+        {
+            byte[] broken = [.. bytes];
+            broken[index] ^= 1;
+            Check(StoreEntry.Decode(broken, key) is null, "a changed byte must be noticed: " + index);
+        }
+    }
+
+    private static void Collects(string folder)
+    {
+        var clock = new Clock { Now = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero) };
+        var settings = new CompileStoreSettings(folder, CompileStoreMode.On) { Clock = clock, MaximumBytes = 256 * 1000 };
+        var layout = new StoreLayout(folder);
+        string Put(string path, int bytes, double ageHours)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[bytes]);
+            File.SetLastWriteTimeUtc(path, clock.Now.UtcDateTime - TimeSpan.FromHours(ageHours));
+            return path;
+        }
+
+        static string Hash(string shard, int number) => shard + number.ToString("x62", System.Globalization.CultureInfo.InvariantCulture);
+        string key = Hash("00", 1);
+        string[] candidates = [.. Enumerable.Range(0, 10).Select(index => Put(layout.Entry(key, Hash("00", index)), 1, index + 1))];
+        string expired = Put(layout.Blob(Hash("00", 1)), 10, (24 * 14) + 1);
+        string recent = Put(layout.Blob(Hash("00", 2)), 10, (24 * 14) - 1);
+        string elsewhere = Put(layout.Blob(Hash("01", 1)), 10, 24 * 30);
+        string leftover = Put(Path.Combine(layout.Temporary, "dead.tmp"), 10, 24 * 2);
+        string writing = Put(Path.Combine(layout.Temporary, "busy.tmp"), 10, 1);
+        // 처음에는 크기를 모르므로 모든 shard를 센다. 그 뒤로는 한 번에 하나다.
+        var collector = new StoreCollector(layout, settings) { Budget = TimeSpan.Zero };
+        Directory.CreateDirectory(layout.Root);
+        using (new FileStream(layout.CollectLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Check(collector.Run() is null && File.Exists(expired), "a store that another process collects is left alone");
+        }
+
+        Check(collector.Run() is > 0 && !File.Exists(expired) && File.Exists(recent) && File.Exists(elsewhere), "one shard at a time, old blobs only");
+        Check(candidates.Count(File.Exists) == StoreCollector.MaximumCandidates && !File.Exists(candidates[9]) && !File.Exists(candidates[8]), "the newest candidates stay");
+        Check(!File.Exists(leftover) && File.Exists(writing), "files of dead processes go after a day");
+        Check(collector.Run() is not null && !File.Exists(elsewhere), "the next run takes the next shard");
+
+        // 한도를 넘으면 시간 한도 안에서 모든 shard를 줄인다. 오래 쓰지 않은 것부터 지운다.
+        string[] large = [.. Enumerable.Range(0, 200).SelectMany(shard => Enumerable.Range(1, 4).Select(number =>
+            Put(layout.Blob(Hash(shard.ToString("x2", System.Globalization.CultureInfo.InvariantCulture), number)), 400, number)))];
+        File.Delete(layout.CollectStamp);
+        new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run();
+        Check(large.Where(File.Exists).All(path => !path.EndsWith("4.blob", StringComparison.Ordinal)) && large.Count(File.Exists) == 400,
+            "a shard over its share keeps its most recently used files: " + large.Count(File.Exists));
+    }
+
+    private static async Task SharesAsync(Workspace near, Workspace far)
+    {
+        NativeBuildResult first = await near.BuildAsync();
+        int compiles = first.Actions.Count(action => action.Kind == "Compile");
+        Check(first.RestoredActions == 0 && first.CompileStore!.Published == compiles, "the first build publishes its compiles: " + first.CompileStore!.Summary(CompileStoreMode.On));
+
+        NativeBuildResult second = await far.BuildAsync();
+        Check(second.RestoredActions == compiles && !second.Actions.Any(action => action.Kind == "Compile" && action.Executed) && second.CompileStore!.Published == 0,
+            "the second workspace restores every compile: " + second.CompileStore!.Summary(CompileStoreMode.On));
+        foreach (NativeActionResult action in first.Actions.Where(action => action.Kind == "Compile"))
+        {
+            NativeActionResult other = second.Actions.Single(candidate => candidate.Id == action.Id);
+            Check(File.ReadAllBytes(action.OutputPath).AsSpan().SequenceEqual(File.ReadAllBytes(other.OutputPath)), "restored bytes of " + action.Id);
+            // 의존 기록은 이 작업 사본의 경로다.
+            IReadOnlyList<DependencyEntry> record = DependencyRecord.Read(other.OutputPath + DependencyRecord.Extension)!;
+            IReadOnlyList<DependencyEntry> original = DependencyRecord.Read(action.OutputPath + DependencyRecord.Extension)!;
+            Check(record.Count == original.Count && record.All(entry => File.Exists(entry.Path) && !Fingerprints.IsUnder(entry.Path, near.Root)),
+                "the dependency record of " + action.Id + " names this workspace's files");
+        }
+
+        string executable = second.ModuleOutputs["WorkspaceApp"];
+        ProcessResult run = await ProcessRunner.RunAsync(new(executable, [], far.Root, far.Request.Toolchain.Environment));
+        Check(run.ExitCode == 0, "the linked program runs: " + run.ExitCode);
+        string message = second.Actions.Where(action => action.Restored).Select(action => action.StdOut + action.StdErr).Single(text => text.Contains("store fixture", StringComparison.Ordinal));
+        Check(message.Contains(Path.Combine(far.Root, "lib", "defined.cpp"), StringComparison.OrdinalIgnoreCase) && !message.Contains(near.Root, StringComparison.OrdinalIgnoreCase),
+            "compiler messages are repeated with this workspace's paths: " + message);
+
+        NativeBuildResult third = await far.BuildAsync();
+        Check(third.ExecutedActions == 0 && third.RestoredActions == 0, "a restored result is current in the next build");
+    }
+
+    private static async Task RefusesAsync(Workspace near, Workspace far)
+    {
+        // 공유한 헤더를 바꾸면 그것을 연 단위만 컴파일하고, 되돌리면 전의 결과를 다시 받는다.
+        string inline = Path.Combine(far.Root, "lib", "Inline.h");
+        string original = File.ReadAllText(inline);
+        File.WriteAllText(inline, original + "inline int Changed() noexcept { return 1; }\n");
+        NativeBuildResult changed = await far.BuildAsync();
+        Check(Compiled(changed).Length == 3 && changed.RestoredActions == 0 && changed.CompileStore!.Published == 3, "only the units that open the header are compiled: " + changed.CompileStore!.Summary(CompileStoreMode.On));
+        File.WriteAllText(inline, original);
+        NativeBuildResult back = await far.BuildAsync();
+        Check(Compiled(back).Length == 0 && back.RestoredActions == 3, "the earlier result is found again: " + back.CompileStore!.Summary(CompileStoreMode.On));
+
+        // 새 작업 사본에 먼저 찾아지는 헤더가 있으면 연 파일이 모두 같아도 받지 않는다.
+        Workspace shadowed = far.Another("shadowed");
+        File.Copy(Path.Combine(shadowed.Root, "out", "preset", "Generated", "Made.h"), Path.Combine(shadowed.Root, "lib", "Made.h"));
+        NativeBuildResult hidden = await shadowed.BuildAsync();
+        Check(Compiled(hidden).Length == 3 && hidden.CompileStore!.IncludeMisses == 3, "an earlier header of the same name is noticed: " + hidden.CompileStore!.Summary(CompileStoreMode.On));
+
+        // PCH 헤더가 __has_include로 묻는 파일이 생기면 PCH의 뜻이 달라진다. 소비 단위가 연 파일은 그대로다.
+        Workspace optional = far.Another("optional");
+        File.WriteAllText(Path.Combine(optional.Root, "lib", "Optional.h"), "");
+        NativeBuildResult asked = await optional.BuildAsync();
+        string[] plain = [.. Compiled(asked).Select(action => action.Module)];
+        Check(plain.Length == 2 && asked.CompileStore!.Absent == 2, "consumers of a different PCH are compiled: " + asked.CompileStore!.Summary(CompileStoreMode.On));
+
+        Workspace defined = far.Another("defined");
+        defined.Change(module => module.Name == "WorkspaceLib" ? module with { PrivateDefines = ["STORE_FIXTURE=1"] } : module);
+        NativeBuildResult other = await defined.BuildAsync();
+        Check(Compiled(other).All(action => action.Module == "WorkspaceLib") && Compiled(other).Length == other.Actions.Count(action => action.Kind == "Compile" && action.Module == "WorkspaceLib"),
+            "a changed definition is another key: " + other.CompileStore!.Summary(CompileStoreMode.On));
+        Check((await near.BuildAsync()).ExecutedActions == 0, "other workspaces do not disturb the first one");
+    }
+
+    private static async Task UnstableAsync(NativeBuildRequest request, string folder)
+    {
+        string store = Path.Combine(folder, "unstable store");
+        var project = new Workspace(request, Path.Combine(folder, "unstable"), store);
+        string header = Path.Combine(project.Root, "lib", "Inline.h");
+        string original = File.ReadAllText(header);
+        int compiled = 0;
+        NativeBuildResult result = await new NativeBuildEngine().BuildAsync(project.Request with
+        {
+            RunProcess = async (spec, stop) =>
+            {
+                ProcessResult made = await ProcessRunner.RunAsync(spec, stop);
+                if (Interlocked.Increment(ref compiled) == 2)
+                {
+                    File.WriteAllText(header, original + "// changed\n");
+                }
+
+                return made;
+            }
+        });
+        Check(!result.Succeeded && result.CompileStore!.Published == 0 && !Directory.Exists(Path.Combine(store, StoreLayout.Version, "entries")), "nothing may be published: " + result.Failure);
+        File.WriteAllText(header, original);
+        Check((await project.BuildAsync()).CompileStore!.Published > 0, "the next stable build publishes");
+    }
+
+    private static async Task DamageAsync(NativeBuildRequest request, string folder)
+    {
+        string store = Path.Combine(folder, "damaged store");
+        var first = new Workspace(request, Path.Combine(folder, "damaged"), store);
+        int compiles = (await first.BuildAsync()).Actions.Count(action => action.Kind == "Compile");
+        string[] Blobs() => Directory.GetFiles(Path.Combine(store, StoreLayout.Version, "blobs"), "*", SearchOption.AllDirectories);
+        string[] Entries() => Directory.GetFiles(Path.Combine(store, StoreLayout.Version, "entries"), "*", SearchOption.AllDirectories);
+        int number = 0;
+        async Task Expect(Action damage, int restored, string what)
+        {
+            damage();
+            Workspace next = first.Another("damaged " + number++);
+            NativeBuildResult result = await next.BuildAsync();
+            Check(result.RestoredActions == restored && Compiled(result).Length == compiles - restored, what + ": " + result.CompileStore!.Summary(CompileStoreMode.On));
+            // 깨진 것을 지우고 새 결과를 넣었으므로 다음에는 모두 받는다.
+            NativeBuildResult after = await first.Another("repaired " + number++).BuildAsync();
+            Check(after.RestoredActions == compiles, what + ", then repaired: " + after.CompileStore!.Summary(CompileStoreMode.On));
+        }
+
+        void Flip(string path)
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            bytes[bytes.Length / 2] ^= 1;
+            File.WriteAllBytes(path, bytes);
+        }
+
+        await Expect(() => Flip(Blobs()[0]), compiles - 1, "a changed byte in an output");
+        await Expect(() => File.WriteAllBytes(Blobs()[0], File.ReadAllBytes(Blobs()[0])[..^1]), compiles - 1, "a cut output");
+        await Expect(() => File.Delete(Blobs()[0]), compiles - 1, "a missing output");
+        await Expect(() => Flip(Entries()[0]), compiles - 1, "a damaged entry");
+        await Expect(() => File.WriteAllText(Entries()[0], ""), compiles - 1, "an empty entry");
+        // 읽는 중에 정리가 지워도 그 읽기는 끝까지 간다.
+        NativeBuildResult reading = await first.Another("deleted").BuildAsync(new() { BlobOpened = File.Delete });
+        Check(reading.RestoredActions == compiles && Blobs().Length == 0, "deletion while reading: " + reading.CompileStore!.Summary(CompileStoreMode.On));
+        await Expect(() => { }, 0, "every output was deleted");
+
+        NativeBuildResult failing = await first.Another("failing").BuildAsync(new() { Access = path => throw new IOException("fixture: " + path) });
+        Check(failing.RestoredActions == 0 && failing.CompileStore!.Errors >= compiles && failing.CompileStore.Published == 0, "file errors must not fail the build");
+        NativeBuildResult denied = await first.Another("denied").BuildAsync(new() { EntryReady = _ => throw new UnauthorizedAccessException("fixture") });
+        Check(denied.RestoredActions == compiles && denied.CompileStore!.Errors == 0, "a build that restores everything writes nothing");
+        // 저장소 자리에 파일이 있어도 빌드는 된다.
+        string blocked = Path.Combine(folder, "blocked store");
+        File.WriteAllText(blocked, "");
+        NativeBuildResult without = await new Workspace(request, Path.Combine(folder, "blocked"), blocked).BuildAsync();
+        Check(without.CompileStore!.Errors > 0 && without.CompileStore.Published == 0, "a store that cannot be created");
+    }
+
+    private static async Task ModesAsync(NativeBuildRequest request, string folder)
+    {
+        string store = Path.Combine(folder, "mode store");
+        var first = new Workspace(request, Path.Combine(folder, "modes"), store) { Mode = CompileStoreMode.Read };
+        NativeBuildResult read = await first.BuildAsync();
+        Check(read.CompileStore!.Published == 0 && !Directory.Exists(store), "read mode must not create the store");
+        Workspace writer = first.Another("modes writer");
+        writer.Mode = CompileStoreMode.On;
+        int compiles = (await writer.BuildAsync()).CompileStore!.Published;
+        Workspace verifier = first.Another("modes verifier");
+        verifier.Mode = CompileStoreMode.Verify;
+        NativeBuildResult verified = await verifier.BuildAsync();
+        Check(verified.RestoredActions == 0 && verified.CompileStore!.Verified == compiles && verified.CompileStore.Differences.Count == 0,
+            "verify compiles and agrees: " + verified.CompileStore!.Summary(CompileStoreMode.Verify));
+
+        // 항목 하나가 다른 출력을 가리키게 한다. 해시는 모두 맞으므로 견주어 봐야만 안다.
+        var layout = new StoreLayout(store);
+        string[] paths = Directory.GetFiles(Path.Combine(layout.Root, "entries"), "*", SearchOption.AllDirectories);
+        StoreEntry[] entries = [.. paths.Select(path => StoreEntry.Decode(File.ReadAllBytes(path), Path.GetFileName(Path.GetDirectoryName(path)!))!)];
+        File.WriteAllBytes(paths[0], (entries[0] with { Outputs = entries[1].Outputs }).Encode());
+        Workspace suspicious = first.Another("modes suspicious");
+        suspicious.Mode = CompileStoreMode.Verify;
+        NativeBuildResult different = await suspicious.BuildAsync();
+        Check(different.CompileStore!.Differences.Count == 1 && different.CompileStore.Verified == compiles - 1, "verify names the different result");
+
+        NativeBuildResult timing = await new NativeBuildEngine().BuildAsync(first.Request with { Timing = true, CompileStore = new(store, CompileStoreMode.On) });
+        Check(timing.CompileStore is null, "a timing build does not use the store");
+    }
+
+    private static NativeActionResult[] Compiled(NativeBuildResult result) => [.. result.Actions.Where(action => action.Kind == "Compile" && action.Executed)];
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    // 작업 사본 하나다. 내용은 늘 같고 자리만 다르다.
+    private sealed class Workspace
+    {
+        private readonly NativeBuildRequest source;
+
+        private readonly string store;
+
+        public Workspace(NativeBuildRequest request, string root, string store)
+        {
+            source = request;
+            this.store = store;
+            Root = Directory.CreateDirectory(root).FullName;
+            Request = WorkspaceIndependenceTests.Fixture(request with { Configuration = NativeConfiguration.Debug }, Root);
+            string header = Path.Combine(Root, "lib", "Lib.h");
+            File.AppendAllText(header, "#if __has_include(<Optional.h>)\nstruct OnlyWithOptional { int value; };\n#endif\n");
+            File.AppendAllText(Path.Combine(Root, "lib", "defined.cpp"), "#pragma message(\"store fixture\")\n");
+            Request = Request with { CompileStore = new(store, CompileStoreMode.On) };
+        }
+
+        public string Root { get; }
+
+        public NativeBuildRequest Request { get; private set; }
+
+        public CompileStoreMode Mode
+        {
+            get => Request.CompileStore!.Mode;
+            set => Request = Request with { CompileStore = Request.CompileStore! with { Mode = value } };
+        }
+
+        public Workspace Another(string name) => new(source, Path.Combine(Path.GetDirectoryName(Root)!, name), store);
+
+        public void Change(Func<NativeModuleInput, NativeModuleInput> change) => Request = Request with { Modules = [.. Request.Modules.Select(change)] };
+
+        public async Task<NativeBuildResult> BuildAsync(CompileStoreHooks? hooks = null)
+        {
+            NativeBuildResult result = await new NativeBuildEngine().BuildAsync(Request with { CompileStoreHooks = hooks });
+            Check(result.Succeeded, "fixture build failed: " + result.Failure + "\n" +
+                string.Join("\n", result.Actions.Where(action => !action.Succeeded).Select(action => action.StdOut + action.StdErr)));
+            return result;
+        }
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

@@ -124,7 +124,7 @@ internal static class WorkspaceIndependenceTests
 
     // 소스 네 개의 작은 프로그램이다. one·two는 한 묶음이 되고 PCH를 쓴다. single은 묶음에서 빠진 PCH 소비자이고, defined는 첫 include 앞의
     // #define 때문에 둘 다 쓰지 않는다. 익명 namespace와 람다는 이름에 번역 단위 경로의 해시가 든다.
-    private static NativeBuildRequest Fixture(NativeBuildRequest request, string folder)
+    internal static NativeBuildRequest Fixture(NativeBuildRequest request, string folder)
     {
         string Write(string relative, string text)
         {

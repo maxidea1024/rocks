@@ -191,7 +191,8 @@ namespace Rocks.Build.Cli
             var root = PathSpelling.OnDisk(Path.GetFullPath(options.GetValueOrDefault("root", Directory.GetCurrentDirectory())));
             var configuration = Configuration(options);
             // 값이 틀린 빌드 방식 옵션은 출력을 만들기 전에 거부한다.
-            foreach (string mode in BuildModeOptions.Where(mode => mode != TimingOption))
+            _ = CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption));
+            foreach (string mode in BuildModeOptions.Where(mode => mode is not (TimingOption or CompileStoreOption)))
             {
                 Switch(options, mode);
             }
@@ -567,7 +568,8 @@ namespace Rocks.Build.Cli
                     PlanOnly = planOnly,
                     WorkingCopyStatus = evidence.GitStatusAtStart,
                     MeasureProcesses = profile?.Case is not null,
-                    InputMemo = metaSession.Memo
+                    InputMemo = metaSession.Memo,
+                    CompileStore = CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption))
                 }, cancellationToken);
                 // 벽시계는 native 단계가 끝난 바로 이 자리에서 잡는다(뒤의 출력·보고서 쓰기를 넣지 않는다).
                 TimeSpan nativeElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(nativeStart);
@@ -932,7 +934,11 @@ namespace Rocks.Build.Cli
 
         internal const string AdaptiveOption = "adaptive";
 
-        internal static readonly string[] BuildModeOptions = [UnityOption, PchOption, AdaptiveOption, TimingOption];
+        // --compile-store on|read|verify|off: 다른 작업 사본이 같은 입력으로 만든 컴파일 결과를 함께 쓴다(Docs/Design/BuildReuse 3장). 없으면 환경
+        // 변수 ROCKS_COMPILE_STORE를 따른다.
+        internal const string CompileStoreOption = "compile-store";
+
+        internal static readonly string[] BuildModeOptions = [UnityOption, PchOption, AdaptiveOption, TimingOption, CompileStoreOption];
 
         // iOS 교차 빌드 옵션이다(Docs/Design/IosPlatform.ko.md 3.1절·9절): SDK 변형, 시뮬레이터 기기, 빌드 뒤 시뮬레이터 실행과 그 앱 인자.
         internal static readonly string[] IosOptions = ["ios-sdk", "ios-device", "ios-run", "ios-run-args"];
@@ -1071,7 +1077,7 @@ namespace Rocks.Build.Cli
                 Console.WriteLine("note: " + notice);
             }
 
-            Console.WriteLine($"Native build: {(result.Succeeded ? "PASS" : "FAIL")}; executed={result.ExecutedActions}; cached={result.SkippedActions}; " +
+            Console.WriteLine($"Native build: {(result.Succeeded ? "PASS" : "FAIL")}; executed={result.ExecutedActions}; cached={result.SkippedActions - result.RestoredActions}; restored={result.RestoredActions}; " +
                 $"unity-batches={result.UnityBatches}; pch={result.PchActions}; adaptive-separated={result.AdaptiveSeparated}");
             if (result.Failure is not null)
             {

@@ -149,10 +149,11 @@ public sealed class NativeBuildEngine
         FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
         // 이름 목록은 컴파일을 시작하기 전의 것이어야 한다(Docs/Design/BuildReuse 10.4절).
-        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.OutputDirectory);
+        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.OutputDirectory, request.RootDirectory);
         Phase("include-inventory");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo) { Includes = includes };
+        CompileStoreSession? shared = CompileStoreSession.Start(request, plan, toolchainKey, inputs, request.CompileStoreHooks);
         // 다시 컴파일할 소스의 include 소유 위반을 컴파일 전에 찾는다(Docs/Design/BuildTargets 3.5절 BS1c). 있으면 컴파일을 시작하지 않는다.
         CompileFreshness freshness = CompileFreshness.Of(plan.Actions, toolchainKey, store, inputs, request.MaxParallelism, cancellationToken);
         Phase("compile-freshness");
@@ -227,7 +228,7 @@ public sealed class NativeBuildEngine
 
             if (!stable)
             {
-                foreach (var task in tasks.Values.Where(value => value.IsCompletedSuccessfully && value.Result.Executed && !checkpoints.IsConfirmed(value.Result.Id)))
+                foreach (var task in tasks.Values.Where(value => value.IsCompletedSuccessfully && (value.Result.Executed || value.Result.Restored) && !checkpoints.IsConfirmed(value.Result.Id)))
                 {
                     store.Forget(task.Result.Id);
                 }
@@ -242,6 +243,17 @@ public sealed class NativeBuildEngine
         }
 
         includes?.Announce(request.OutputDirectory, stable);
+        if (shared is not null)
+        {
+            if (stable)
+            {
+                shared.Publish();
+                Phase("compile-store");
+            }
+
+            shared.Announce();
+        }
+
         bool succeeded = stable && results.All(value => value.Succeeded);
         string? moduleManifest = null;
         IReadOnlyList<string> notices = plan.Notices;
@@ -292,6 +304,8 @@ public sealed class NativeBuildEngine
             Succeeded = succeeded,
             ExecutedActions = results.Count(value => value.Executed),
             SkippedActions = results.Count(value => !value.Executed && value.Succeeded),
+            RestoredActions = results.Count(value => value.Restored),
+            CompileStore = shared?.Report,
             ModuleOutputs = plan.ModuleOutputs,
             Actions = results,
             CompilationDatabasePath = compilationDatabase,
@@ -381,7 +395,7 @@ public sealed class NativeBuildEngine
                 NativeActionResult result = freshness.IsCurrent(action) ? Executor.Current(action)
                     : early.Count != 0 ? Executor.NotRun(action, "Not run: the include ownership check failed first.")
                     : checkpoints.InputsChanged ? Executor.NotRun(action, "Not run: build inputs changed while the build was running.")
-                    : await Executor.RunAsync(request, action, request.OutputDirectory, toolchainKey, store, cancellationToken, request.RunProcess, inputs: inputs);
+                    : await Executor.RunAsync(request, action, request.OutputDirectory, toolchainKey, store, cancellationToken, request.RunProcess, inputs: inputs, shared: shared);
                 if (result.Succeeded)
                 {
                     Announce(action);
