@@ -78,7 +78,7 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
       attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
                    context.types),
       navigator_(context, args.tools.Ids(), *this), painted_(context.allocator),
-      shownChat_(context.allocator), selection_(context.allocator) {
+      shownChat_(context.allocator), selection_(context.allocator), repeated_(context.allocator) {
 }
 
 AssistantPanel::~AssistantPanel() noexcept = default;
@@ -407,6 +407,7 @@ void AssistantPanel::ReadSelection() noexcept {
     attachesSelection_ = attaches;
     selectionSeen_ = serial;
     selection_.Clear();
+    repeated_.Clear();
     if (attaches) {
         attachments_.AddSelection(selection_);
     }
@@ -414,8 +415,16 @@ void AssistantPanel::ReadSelection() noexcept {
 
 void AssistantPanel::DropRepeatedSelection() noexcept {
     if (const Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
-        AssistantAttachments::DropRepeated(selection_, attached->View());
+        AssistantAttachments::DropRepeated(selection_, attached->View(), &repeated_);
     }
+}
+
+void AssistantPanel::RestoreRepeatedSelection() noexcept {
+    for (AgentChatAttachment& hidden : repeated_) {
+        static_cast<void>(selection_.TryPushBack(Move(hidden)));
+    }
+
+    repeated_.Clear();
 }
 
 void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {

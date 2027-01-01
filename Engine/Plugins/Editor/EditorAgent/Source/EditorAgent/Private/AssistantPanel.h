@@ -160,8 +160,10 @@ private:
     void ShowContext(const AgentChat* chat) noexcept;
     void ShowRequests(const AgentChat* chat) noexcept;
     void ReadSelection() noexcept;
-    // 붙인 것과 겹치는 선택을 뺀다. 칩도 보내는 말도 한 번이다.
+    // 붙인 것과 겹치는 선택을 감춘다. 칩도 보내는 말도 한 번이다.
     void DropRepeatedSelection() noexcept;
+    // 붙인 것을 보냈으므로 감춘 선택을 다시 보인다.
+    void RestoreRepeatedSelection() noexcept;
     void WarmUp() noexcept;
     // 일하던 차례가 끝났으면 낭독기에 한 번 알린다.
     void AnnounceEnd(const AgentChat* chat) noexcept;
@@ -321,6 +323,8 @@ private:
     String shownChat_;
     // 보낼 때 저절로 붙는 것이다.
     Array<AgentChatAttachment> selection_;
+    // 고른 것 가운데 붙인 것과 겹쳐 감춘 것이다.
+    Array<AgentChatAttachment> repeated_;
     uint64 selectionSeen_ = 0;
     uint64 seen_ = 0;
     uint64 changesSeen_ = 0;

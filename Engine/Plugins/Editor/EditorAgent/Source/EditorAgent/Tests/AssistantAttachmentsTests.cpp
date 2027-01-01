@@ -56,18 +56,25 @@ TEST(AssistantAttachments_DescribesElements) {
 TEST(AssistantAttachments_DropsTheSelectionThatIsAttached) {
     Attachments scene;
     Array<AgentChatAttachment> attached(scene.allocator);
-    const auto add = [&](Array<AgentChatAttachment>& out, uint32 object) noexcept {
+    // 많이 고른 것의 요약은 번호가 없고 적힌 내용으로 견준다.
+    const auto add = [&](Array<AgentChatAttachment>& out, uint32 object,
+                         StringView detail = {}) noexcept {
         AgentChatAttachment made(scene.allocator);
         made.object = object;
+        CHECK(made.detail.TryAssign(detail));
         CHECK(out.TryPushBack(Move(made)));
     };
     add(scene.made, 3);
-    add(scene.made, 0);
+    add(scene.made, 0, "selected #1");
     add(scene.made, 5);
-    add(attached, 0);
+    add(attached, 0, "selected #2");
     add(attached, 5);
-    AssistantAttachments::DropRepeated(scene.made, attached.View());
+    Array<AgentChatAttachment> dropped(scene.allocator);
+    AssistantAttachments::DropRepeated(scene.made, attached.View(), &dropped);
     REQUIRE(scene.made.Size() == 2);
+    // 뺀 것은 보낸 뒤 되돌릴 수 있게 남는다.
+    REQUIRE(dropped.Size() == 1);
+    CHECK(dropped[0].object == 5);
     CHECK(scene.made[0].object == 3 && scene.made[1].object == 0);
     const auto copy = attached[1].TryClone(scene.allocator);
     CHECK(copy && copy.Value().object == 5);

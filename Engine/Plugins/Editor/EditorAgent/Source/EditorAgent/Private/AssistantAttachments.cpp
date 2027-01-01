@@ -35,7 +35,8 @@ bool IsSame(const AgentChatAttachment& left, const AgentChatAttachment& right) n
     }
 
     return left.kind == right.kind && left.detail.View() == right.detail.View() &&
-           (left.kind == AgentChatAttachmentKind::Asset ||
+           (left.kind == AgentChatAttachmentKind::Actor ||
+            left.kind == AgentChatAttachmentKind::Asset ||
             left.kind == AgentChatAttachmentKind::File);
 }
 
@@ -126,10 +127,16 @@ void AssistantAttachments::AddSelection(Array<AgentChatAttachment>& out) noexcep
 }
 
 void AssistantAttachments::DropRepeated(Array<AgentChatAttachment>& selection,
-                                        Span<const AgentChatAttachment> attached) noexcept {
+                                        Span<const AgentChatAttachment> attached,
+                                        Array<AgentChatAttachment>* dropped) noexcept {
     for (usize index = selection.Size(); index > 0; --index) {
         for (const AgentChatAttachment& kept : attached) {
             if (IsSame(selection[index - 1], kept)) {
+                if (dropped != nullptr) {
+                    // 메모리가 없으면 다음에 고를 때 다시 붙는다.
+                    static_cast<void>(dropped->TryPushBack(Move(selection[index - 1])));
+                }
+
                 static_cast<void>(selection.TryRemoveAt(index - 1));
                 break;
             }
