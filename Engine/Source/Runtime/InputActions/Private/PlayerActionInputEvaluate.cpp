@@ -449,6 +449,32 @@ void PlayerActionInput::Flush() noexcept {
             }
         }
     }
+
+    // 액션에 단 트리거도 놓을 때 발동하지 않게 한다. 다른 바인딩이나 주입이 액션을 잇고 있으면 값이
+    // 끊기지 않으므로 상태를 남긴다.
+    for (usize index = 0; index < actions_.Size(); ++index) {
+        ActionEntry& action = actions_[index];
+        bool flushed = false;
+        bool held = action.injectedLast;
+        for (const BindingEntry& binding : bindings_) {
+            if (binding.action == index && LastDown(binding.key)) {
+                flushed = flushed || binding.ignored;
+                held = held || !binding.ignored;
+            }
+        }
+
+        if (!flushed || held) {
+            continue;
+        }
+
+        for (InputTriggerState& state : action.triggerStates) {
+            state = InputTriggerState{};
+        }
+
+        for (InputModifierState& state : action.modifierStates) {
+            state = InputModifierState{};
+        }
+    }
 }
 
 } // namespace rocks::input

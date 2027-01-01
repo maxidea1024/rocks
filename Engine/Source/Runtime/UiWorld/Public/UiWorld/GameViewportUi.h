@@ -176,7 +176,8 @@ public:
                                    const SharedPtr<ui::Element>& focus) noexcept;
     // 덮는 입력을 끝낸다. 커서, 가둠, capture는 그때의 InputState대로 돌아간다(영구 capture는 창
     // focus를 되찾을 때처럼 가운데에서 건다). 층에서 누른 채인 키와 단추는 한 번 놓아야 게임에
-    // 간다. 열려 있지 않으면 아무것도 하지 않는다. UI focus 알림 안에서 부르면 다음 BeginFrame에
+    // 간다. 열자마자 닫아도 게임이 누르던 것은 놓인다(다음 사건이나 프레임에 GameInputFilter가
+    // 보낸다). 열려 있지 않으면 아무것도 하지 않는다. UI focus 알림 안에서 부르면 다음 BeginFrame에
     // 끝낸다.
     void EndOverlayInput() noexcept;
     bool HasOverlayInput() const noexcept;

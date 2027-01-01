@@ -91,6 +91,14 @@ Result<void> GameInputFilter::SyncPlayers(GameInstanceClient& client, GameViewpo
 
     if (synced) {
         ReleaseForOverlay(viewport, toGame);
+        // 평가보다 먼저 비워야 만든 놓음이 Released·Tap을 발동하지 않는다. Flush는 마지막 평가에서
+        // 눌려 있던 것만 다루므로, 여는 프레임에 누른 키는 다음 프레임에 비운다.
+        if (flushActions_ || viewport.HasOverlayInput()) {
+            synced = FlushActionInput(client);
+        }
+    }
+
+    if (synced) {
         // 화면 터치 조작의 값을 더한다. 라우팅이 손가락을, Sync가 메뉴 상태를 이미 맞췄다.
         synced = SendTouchControls(client, viewport, toGame);
     }
@@ -263,6 +271,25 @@ Result<void> GameInputFilter::SyncScreens(GameInstanceClient& client) noexcept {
 
         if (!synced) {
             player.screens->Sync(player.controller, nullptr);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GameInputFilter::FlushActionInput(GameInstanceClient& client) noexcept {
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
+        return gathered;
+    }
+
+    flushActions_ = false;
+    for (uint32 index = 0; index < players.count; ++index) {
+        const ObjectHandle controller = players.items[index].controller;
+        if (players.world != nullptr && !controller.IsNull()) {
+            // PC가 이미 사라졌으면 비울 것도 없다.
+            (void)players.world->With<PlayerController>(
+                controller, [](PlayerController& value) noexcept { value.ActionInput().Flush(); });
         }
     }
 
@@ -506,6 +533,7 @@ void GameInputFilter::ReleaseForOverlay(GameViewportUi& viewport,
         return;
     }
 
+    flushActions_ = true;
     // 자리는 부른 쪽이 잡았다. 주인을 UI로 두면 반복과 진짜 놓음이 게임에 가지 않고, 놓은 뒤의 다음
     // 누름은 새 누름이다.
     for (usize key = 0; key < input::KeyCount; ++key) {

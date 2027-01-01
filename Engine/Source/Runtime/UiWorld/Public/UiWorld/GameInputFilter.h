@@ -34,7 +34,8 @@ class World;
 //
 // 덮는 입력 층(GameViewportUi::BeginOverlayInput — 콘솔 등)이 열려 있으면 플레이어가 없어도 모든
 // 사건이 그 층으로 간다. 층이 열리면 게임이 누르고 있던 키, 마우스 단추, 손가락, 패드의 놓음을 다음
-// Route나 SyncPlayers가 게임에 보낸다. 그 뒤에 온 진짜 놓음은 게임에 가지 않는다
+// Route나 SyncPlayers가 게임에 보낸다. 그 뒤에 온 진짜 놓음은 게임에 가지 않는다. 열린 동안
+// SyncPlayers가 PlayerController의 입력 액션을 비워, 만든 놓음으로 Released·Tap이 발동하지 않는다
 // (Docs/Design/GameConsole.ko.md 4.2절).
 //
 // 화면 터치 조작: 끝에 플레이어마다 PlayerTouchControls의 값을 받아 그 ControllerId의 가상 패드
@@ -146,6 +147,9 @@ private:
     // 덮는 입력 층이 새로 열렸으면 게임이 가진 누름의 놓음을 toGame에 더하고 주인을 UI로 바꾼다.
     // HeldByGame()만큼의 자리를 먼저 잡아 두어야 한다.
     void ReleaseForOverlay(GameViewportUi& viewport, Array<input::InputEvent>& toGame) noexcept;
+    // 플레이어마다 그 PC의 입력 액션을 비운다(PlayerActionInput::Flush). 오류: GameInstance를
+    // 빌리지 못함.
+    Result<void> FlushActionInput(GameInstanceClient& client) noexcept;
     // ReleaseForOverlay가 지금 보낼 수 있는 사건 수의 상한이다.
     usize HeldByGame() const noexcept;
     // 누름 주인 기록을 비운다.
@@ -182,6 +186,8 @@ private:
     bool eventsLost_ = false;
     // 앞 프레임을 통째로 잃었다. 다음 Route가 라우팅 앞에서 터치 조작을 놓는다.
     bool releaseHeld_ = false;
+    // 덮는 층 때문에 놓음을 보냈고 아직 입력 액션을 비우지 않았다.
+    bool flushActions_ = false;
     bool warnedPlayers_ = false;
     bool warnedController_ = false;
 };

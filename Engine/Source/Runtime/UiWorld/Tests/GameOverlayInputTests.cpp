@@ -1,6 +1,11 @@
 #include "GameTextInputBench.h"
 
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <Input/InputState.h>
+#include <InputActions/PlayerActionInput.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <World/World.h>
 
 // 게임을 덮는 입력 층의 시험이다(Docs/Design/GameConsole.ko.md 4.2절). 층이 열린 동안 사건이 게임에
 // 가지 않고, 열 때 게임이 누르던 것이 놓이고, 포커스와 텍스트 입력이 층에 머무는지 본다.
@@ -16,6 +21,10 @@ constexpr float InputHeight = 20.0f;
 constexpr Vec2 InsideInput{10.0f, 10.0f};
 constexpr Vec2 BlankArea{100.0f, 80.0f};
 constexpr char32_t TypedCharacter = U'z';
+// 뗄 때 발동하는 액션 둘(바인딩의 트리거, 액션의 트리거)과 그 컨텍스트다.
+constexpr Guid ReleaseAction{0x4F564C59, 1};
+constexpr Guid TapAction{0x4F564C59, 2};
+constexpr Guid ReleaseContext{0x4F564C59, 3};
 
 Vec4 FullArea() noexcept {
     return Vec4(0.0f, 0.0f, static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
@@ -71,6 +80,77 @@ struct OverlayBench : TextInputBench {
         return toGame.Size();
     }
 
+    // 첫 플레이어의 PC를 빌려 body를 부른다. PC가 없으면 거짓이다.
+    template <class Body>
+    bool WithController(Body&& body) noexcept {
+        bool found = false;
+        (void)client->WithInstance([&](GameInstance& instance) noexcept {
+            ObjectHandle controller;
+            (void)instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+                controller = local.PlayerControllerHandle();
+            });
+            World* world = instance.CurrentWorld();
+            if (world != nullptr && !controller.IsNull()) {
+                found = world->With<PlayerController>(controller, body).IsOk();
+            }
+        });
+        return found;
+    }
+
+    // key를 떼면 발동하는 두 액션을 PC에 넣는다.
+    bool AddReleaseActions(const char* key) noexcept {
+        input::InputContextBundle bundle(allocator);
+        bundle.id = ReleaseContext;
+        input::InputTrigger released;
+        released.type = input::InputTriggerType::Released;
+        input::InputTrigger tap;
+        tap.type = input::InputTriggerType::Tap;
+        input::InputActionData onRelease(allocator);
+        onRelease.id = ReleaseAction;
+        input::InputActionData onTap(allocator);
+        onTap.id = TapAction;
+        input::InputBinding releaseKey(allocator);
+        releaseKey.action = ReleaseAction;
+        input::InputBinding tapKey(allocator);
+        tapKey.action = TapAction;
+        if (!releaseKey.triggers.TryPushBack(released) ||
+            !onTap.settings.triggers.TryPushBack(tap) || !releaseKey.key.TryAssign(key) ||
+            !tapKey.key.TryAssign(key) || !bundle.actions.TryPushBack(Move(onRelease)) ||
+            !bundle.actions.TryPushBack(Move(onTap)) ||
+            !bundle.data.bindings.TryPushBack(Move(releaseKey)) ||
+            !bundle.data.bindings.TryPushBack(Move(tapKey))) {
+            return false;
+        }
+
+        bool added = false;
+        return WithController([&](PlayerController& controller) noexcept {
+                   added = controller.ActionInput().AddContext(Move(bundle), 0).IsOk();
+               }) &&
+               added;
+    }
+
+    // 게임 프레임 하나다: 거르기, 입력 상태, 액션 평가. 발동한 액션의 수를 더한다.
+    bool Frame(std::initializer_list<input::InputEvent> events = {}) noexcept {
+        if (!Filter(Span<const input::InputEvent>(events.begin(), events.size()))) {
+            return false;
+        }
+
+        state.BeginFrame(toGame.View());
+        bool evaluated = false;
+        return WithController([&](PlayerController& controller) noexcept {
+                   input::PlayerActionInput& actions = controller.ActionInput();
+                   const input::ActionEvalContext context{1.0 / 60.0, 1.0, false, 0.0f, false, 0};
+                   evaluated = actions.Evaluate(state, context).IsOk();
+                   for (const Guid& action : {ReleaseAction, TapAction}) {
+                       fired += input::HasAnyEvent(actions.ActionState(action).events,
+                                                   input::ActionEvent::Triggered)
+                                    ? 1
+                                    : 0;
+                   }
+               }) &&
+               evaluated;
+    }
+
     // 게임의 편집 칸을 치운다. 그 뒤로는 어디를 눌러도 게임이 받는다.
     void RemoveEditor() noexcept {
         (void)viewport.FullScreenLayer()->RemoveChild(*editor);
@@ -79,6 +159,9 @@ struct OverlayBench : TextInputBench {
 
     SharedPtr<ui::AnchorCanvas> layer;
     SharedPtr<ui::EditableText> input;
+    input::InputState state;
+    // Frame이 센 Triggered의 수다.
+    uint32 fired = 0;
 };
 
 usize CountOf(const Array<input::InputEvent>& events, input::InputEventType type) noexcept {
@@ -184,6 +267,63 @@ TEST(UiWorld_OverlayInputReleasesWhatTheGameHolds) {
     CHECK(bench.SentToGame(input::InputEvent::KeyUp(input::Key::W)) == 0);
     CHECK(bench.SentToGame(input::InputEvent::MouseUp(input::MouseButton::Right)) == 0);
     CHECK(bench.SentToGame(input::InputEvent::KeyDown(input::Key::W)) == 1);
+}
+
+// 열면서 만든 놓음은 사람이 뗀 것이 아니다. 뗄 때 발동하는 액션은 열 때도, 닫고 진짜로 뗄 때도
+// 발동하지 않고, 다시 눌렀다 떼면 발동한다.
+TEST(UiWorld_OverlayInputDoesNotFireReleaseActions) {
+    OverlayBench bench;
+    REQUIRE(bench.StartOverlay());
+    bench.RemoveEditor();
+    REQUIRE(bench.AddReleaseActions("W"));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame({input::InputEvent::KeyDown(input::Key::W)}));
+    REQUIRE(bench.state.IsDown(input::Key::W));
+
+    REQUIRE(bench.Open());
+    REQUIRE(bench.Frame());
+    CHECK(!bench.state.IsDown(input::Key::W));
+    REQUIRE(bench.Frame());
+    bench.viewport.EndOverlayInput();
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame({input::InputEvent::KeyUp(input::Key::W)}));
+    REQUIRE(bench.Frame());
+    CHECK(bench.fired == 0);
+    REQUIRE(bench.Frame({input::InputEvent::KeyDown(input::Key::W)}));
+    REQUIRE(bench.Frame({input::InputEvent::KeyUp(input::Key::W)}));
+    CHECK(bench.fired == 2);
+}
+
+// 여는 프레임에 누른 키는 아직 평가되지 않았다. 그 키의 놓음도 발동하지 않는다. 열자마자 닫아도
+// 게임이 누르던 것은 놓이고 발동하지 않는다.
+TEST(UiWorld_OverlayInputDoesNotFireKeysOfTheOpeningFrame) {
+    OverlayBench bench;
+    REQUIRE(bench.StartOverlay());
+    REQUIRE(bench.FocusEditor());
+    // 편집 칸은 함수 키를 처리하지 않으므로 게임이 받는다.
+    REQUIRE(bench.AddReleaseActions("F5"));
+    REQUIRE(bench.Frame());
+    bool opened = false;
+    bench.editor->SetOnTextChanged(Delegate<void(StringView)>::CreateLambda(
+        [&bench, &opened](StringView) noexcept { opened = opened || bench.Open().IsOk(); }));
+    REQUIRE(bench.Frame(
+        {input::InputEvent::KeyDown(input::Key::F5), input::InputEvent::Text(TypedCharacter)}));
+    bench.editor->SetOnTextChanged({});
+    CHECK(opened && bench.state.WasPressed(input::Key::F5) && !bench.state.IsDown(input::Key::F5));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame({input::InputEvent::KeyUp(input::Key::F5)}));
+    bench.viewport.EndOverlayInput();
+    REQUIRE(bench.Frame());
+    CHECK(bench.fired == 0);
+
+    REQUIRE(bench.Frame({input::InputEvent::KeyDown(input::Key::F5)}));
+    REQUIRE(bench.state.IsDown(input::Key::F5));
+    REQUIRE(bench.Open());
+    bench.viewport.EndOverlayInput();
+    REQUIRE(bench.Frame());
+    CHECK(!bench.state.IsDown(input::Key::F5));
+    REQUIRE(bench.Frame());
+    CHECK(bench.fired == 0);
 }
 
 // 사건 묶음 가운데에서 처리기가 층을 열면 그 뒤의 사건부터 막고, 앞에서 누른 키의 놓음은 그보다

@@ -12,7 +12,7 @@ namespace rocks::detail {
 //   GameConsoleKeys keys(allocator);
 //   (void)keys.Read(settings->keys);      // 프레임마다 불러도 바뀌었을 때만 다시 읽는다
 //   if (keys.Contains(event.key)) { ... }
-class ROCKS_GAMECONSOLE_API GameConsoleKeys {
+class GameConsoleKeys {
 public:
     explicit GameConsoleKeys(Allocator& allocator) noexcept;
 

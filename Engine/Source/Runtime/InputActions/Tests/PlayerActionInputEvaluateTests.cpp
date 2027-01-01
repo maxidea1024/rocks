@@ -897,6 +897,42 @@ TEST(PlayerActionEvaluate_FlushResetsTriggerState) {
     CHECK(player.Is(Save, None));
 }
 
+// 4.3절 Flush: 액션에 단 트리거도 놓을 때 발동하지 않고, 다음 누름과 놓음은 평소대로다. 다른
+// 바인딩이 액션을 잇고 있으면 상태를 남긴다.
+TEST(PlayerActionEvaluate_FlushResetsActionTriggers) {
+    SystemAllocator allocator;
+    Player player(allocator);
+    Builder builder(allocator, 181);
+    (void)builder.Action(Save).settings.triggers.TryPushBack(Typed(InputTriggerType::Released));
+    (void)builder.Action(Fire).settings.triggers.TryPushBack(Typed(InputTriggerType::Pressed));
+    (void)builder.Action(Walk, InputValueType::Axis1D)
+        .settings.triggers.TryPushBack(Typed(InputTriggerType::Pressed));
+    builder.Bind(Save, "R");
+    builder.Bind(Fire, "R");
+    builder.Bind(Walk, "R");
+    builder.Bind(Walk, "Gamepad_LeftX");
+    REQUIRE(builder.ok);
+    REQUIRE(player.input.AddContext(rocks::Move(builder.bundle), 0));
+    REQUIRE(player.Frame());
+    GamepadSnapshot pad;
+    pad.connected = true;
+    pad.axes[static_cast<usize>(GamepadAxis::LeftX)] = 1.0f;
+    REQUIRE(player.Frame({InputEvent::KeyDown(Key::R), InputEvent::Gamepad(0, pad)}));
+    CHECK(player.Is(Save, Started) && player.Is(Fire, StartedTriggered));
+    CHECK(player.Is(Walk, StartedTriggered));
+
+    // 놓음이 같은 프레임에 온다.
+    player.input.Flush();
+    REQUIRE(player.Frame({InputEvent::KeyUp(Key::R)}));
+    CHECK(player.Is(Save, Canceled) && player.Is(Fire, Completed));
+    // 스틱이 잇고 있으므로 새 누름이 아니다.
+    CHECK(player.Is(Walk, Completed));
+    REQUIRE(player.Frame({InputEvent::KeyDown(Key::R)}));
+    CHECK(player.Is(Save, Started) && player.Is(Fire, StartedTriggered) && player.Is(Walk, None));
+    REQUIRE(player.Frame({InputEvent::KeyUp(Key::R)}));
+    CHECK(player.Is(Save, Triggered));
+}
+
 // 4.3절 3: 주입 할당 실패는 어느 할당에서 실패해도 상태가 그대로다(시도마다 전부 훑는다).
 TEST(PlayerActionEvaluate_InjectionAllocationFailures) {
     SystemAllocator allocator;
