@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/ObjectRemapTable.h>
+#include <EditorBackend/Transactions/StepClaim.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/NativeEditData.h>
 #include <Object/ObjectRegistry.h>
@@ -446,6 +447,39 @@ void AssetSubobjectStep::VisitPackageAnchors(PackageAnchorVisitor& visitor) cons
             visitor.Visit(entry->owner);
         }
     }
+}
+
+Result<void> AssetSubobjectStep::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    Array<ObjectHandle> now(allocator_);
+    for (const UniquePtr<Entry>& entry : entries_) {
+        for (const ObjectHandle node : entry->nodes) {
+            visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+        }
+
+        // 기록한 뒤 안에 더한 객체도 함께 없어진다. 기록 밖에서 없어진 루트에는 더 볼 것이 없다.
+        auto state = registry_.InspectLifecycle(access_, entry->root);
+        if (entry->present && state && state.Value() == ObjectLifecycle::Alive) {
+            now.Clear();
+            if (auto collected = CollectAssetSubtree(registry_, access_, entry->root, now);
+                !collected) {
+                return collected;
+            }
+
+            for (const ObjectHandle node : now) {
+                visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+            }
+        }
+
+        if (!entry->owner.IsNull()) {
+            visitor.Visit(StepClaim{entry->owner, {}, StepClaimKind::Inside});
+        }
+
+        if (!entry->slot.holder.IsNull()) {
+            visitor.Visit(StepClaim{entry->slot.holder, entry->slot.field, StepClaimKind::Write});
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<bool> AssetSubobjectStep::RemapObjects(const ObjectRemapTable& table) noexcept {
