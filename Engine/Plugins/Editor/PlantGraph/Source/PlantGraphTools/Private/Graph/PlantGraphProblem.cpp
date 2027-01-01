@@ -40,7 +40,7 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
     case PlantGraphProblemKind::NeedsGrowth:
         return "The node needs a plant that was grown from seeds";
     case PlantGraphProblemKind::TooLarge:
-        return "The plant has too many points or branches";
+        return "The plant has too many points, branches, or vertices";
     case PlantGraphProblemKind::BrokenResult:
         return "The node produced a broken plant";
     case PlantGraphProblemKind::FewerSeeds:

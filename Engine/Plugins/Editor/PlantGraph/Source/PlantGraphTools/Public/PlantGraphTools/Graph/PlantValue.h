@@ -3,6 +3,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <PlantGraphTools/Body/PlantBody.h>
+#include <PlantGraphTools/Graph/PlantBodyLayer.h>
 #include <PlantGraphTools/Graph/PlantGrowthLayer.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
 #include <PlantGraphTools/Seeds/PlantSeeds.h>
@@ -37,11 +39,16 @@ public:
     static Result<PlantValue> FromSkeleton(Allocator& allocator, PlantSkeleton&& skeleton,
                                            PlantSkeletonFault& fault) noexcept;
 
+    // 오류: 뼈대가 규칙을 어겼으면 InvalidArgument와 fault, 할당 실패(fault는 None).
+    static Result<PlantValue> FromBody(Allocator& allocator, PlantBody&& body,
+                                       PlantSkeletonFault& fault) noexcept;
+
     // layer는 비지 않았다.
     static PlantValue FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept;
+    static PlantValue FromLayer(SharedPtr<const PlantBodyLayer> layer) noexcept;
 
     bool IsEmpty() const noexcept {
-        return !seeds_ && !grown_ && !layer_;
+        return !seeds_ && !grown_ && !built_ && !layer_ && !bodyLayer_;
     }
 
     // 값이 그 핀 형식인지다. 빈 값은 어느 형식도 아니다.
@@ -51,8 +58,10 @@ public:
             return static_cast<bool>(seeds_);
         case PlantPinType::Skeleton:
             return static_cast<bool>(grown_);
+        case PlantPinType::Mesh:
+            return static_cast<bool>(built_);
         default:
-            return layer_ && layer_->Type() == type;
+            return (layer_ && layer_->Type() == type) || (bodyLayer_ && bodyLayer_->Type() == type);
         }
     }
 
@@ -70,9 +79,23 @@ public:
         return grown_->tree;
     }
 
-    // Is(설정 묶음)일 때만 부른다.
+    // 아래 둘은 Is(Mesh)일 때만 부른다. BodyTree는 Body().skeleton의 관계다.
+    const PlantBody& Body() const noexcept {
+        return built_->body;
+    }
+
+    const PlantSkeletonTree& BodyTree() const noexcept {
+        return built_->tree;
+    }
+
+    // Is(Grower의 설정 묶음)일 때만 부른다.
     const PlantGrowthLayer& Layer() const noexcept {
         return *layer_;
+    }
+
+    // Is(Mesh Builder의 설정 묶음)일 때만 부른다.
+    const PlantBodyLayer& BodyLayer() const noexcept {
+        return *bodyLayer_;
     }
 
     // 내용이 차지한 바이트다.
@@ -88,9 +111,20 @@ private:
         PlantSkeletonTree tree;
     };
 
+    struct Built {
+        explicit Built(Allocator& allocator, PlantBody&& source) noexcept
+            : body(Move(source)), tree(allocator) {
+        }
+
+        PlantBody body;
+        PlantSkeletonTree tree;
+    };
+
     SharedPtr<const PlantSeeds> seeds_;
     SharedPtr<const Grown> grown_;
+    SharedPtr<const Built> built_;
     SharedPtr<const PlantGrowthLayer> layer_;
+    SharedPtr<const PlantBodyLayer> bodyLayer_;
 };
 
 } // namespace rocks::plant

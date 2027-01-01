@@ -32,21 +32,49 @@ Result<PlantValue> PlantValue::FromSkeleton(Allocator& allocator, PlantSkeleton&
     return Result<PlantValue>::Success(Move(value));
 }
 
+Result<PlantValue> PlantValue::FromBody(Allocator& allocator, PlantBody&& body,
+                                        PlantSkeletonFault& fault) noexcept {
+    fault = PlantSkeletonFault::None;
+    auto shared = SharedPtr<Built>::TryMake(allocator, allocator, Move(body));
+    if (!shared) {
+        return Result<PlantValue>::Failure(shared.Error());
+    }
+
+    if (auto built = shared.Value()->tree.Build(shared.Value()->body.skeleton, fault); !built) {
+        return Result<PlantValue>::Failure(built.Error());
+    }
+
+    PlantValue value;
+    value.built_ = Move(shared.Value());
+    return Result<PlantValue>::Success(Move(value));
+}
+
 PlantValue PlantValue::FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept {
     PlantValue value;
     value.layer_ = Move(layer);
     return value;
 }
 
+PlantValue PlantValue::FromLayer(SharedPtr<const PlantBodyLayer> layer) noexcept {
+    PlantValue value;
+    value.bodyLayer_ = Move(layer);
+    return value;
+}
+
 usize PlantValue::ByteSize() const noexcept {
-    // 설정 묶음은 모두 Grower의 설정보다 작다.
+    // 설정 묶음은 그것을 받는 노드의 설정보다 작다.
     usize bytes = layer_ ? sizeof(PlantGrowerSettings) : 0;
+    bytes += bodyLayer_ ? sizeof(PlantMeshBuilderSettings) : 0;
     if (seeds_) {
         bytes += seeds_->points.Capacity() * sizeof(PlantSeedPoint);
     }
 
     if (grown_) {
         bytes += grown_->skeleton.ByteSize() + grown_->tree.ByteSize();
+    }
+
+    if (built_) {
+        bytes += built_->body.ByteSize() + built_->tree.ByteSize();
     }
 
     return bytes;

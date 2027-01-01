@@ -75,6 +75,12 @@ TEST(PlantGraphRunner_RunsEveryNode) {
 
         const Guid node = bench.document.AddAfter(bench.seeds, type.type);
         REQUIRE(bench.Run(node));
+        if (type.output == PlantPinType::Mesh) {
+            CHECK(bench.output.values[0].Body().mesh.parts.Size() == 7);
+            CHECK(bench.output.problems.IsEmpty());
+            continue;
+        }
+
         // Grower는 가지를 더한다.
         const usize branches = bench.output.values[0].Skeleton().branches.Size();
         CHECK(type.type == StringView("Plant.Grower") ? branches >= 7 : branches == 7);

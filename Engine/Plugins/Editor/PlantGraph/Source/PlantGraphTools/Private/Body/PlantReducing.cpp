@@ -9,7 +9,6 @@ namespace rocks::plant {
 
 namespace {
 
-constexpr float MetersPerCentimeter = 0.01f;
 // 곧은 식물의 점도 소수의 오차만큼 벗어난다. 이보다(cm) 작으면 곧은 것이다.
 constexpr float StraightTolerance = 0.001f;
 

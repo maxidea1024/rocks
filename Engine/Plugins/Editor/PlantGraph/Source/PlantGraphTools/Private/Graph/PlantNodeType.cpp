@@ -1,7 +1,12 @@
 #include "PlantGrowthNodes.h"
 #include "PlantInteractionNode.h"
+#include "PlantLayerWork.h"
+#include "PlantMeshBuilderNode.h"
 #include "PlantNodeWorks.h"
 
+#include <PlantGraph/Body/PlantBranchRadiusSettings.generated.h>
+#include <PlantGraph/Body/PlantMeshDetailSettings.generated.h>
+#include <PlantGraph/Body/PlantShapingSettings.generated.h>
 #include <PlantGraph/Growth/PlantAgeSenescenceSettings.generated.h>
 #include <PlantGraph/Growth/PlantFoliageSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthGravitySettings.generated.h>
@@ -14,6 +19,7 @@
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
+#include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
@@ -85,6 +91,8 @@ constexpr StringView SeedCategory = "Seeds";
 constexpr StringView EditCategory = "Edit Skeleton";
 constexpr StringView GrowthCategory = "Growth";
 constexpr StringView GrowthSettingsCategory = "Growth Settings";
+constexpr StringView MeshCategory = "Mesh";
+constexpr StringView MeshSettingsCategory = "Mesh Settings";
 
 // 설정 묶음의 핀이다. 거는 곳이 있는 묶음은 여럿을 받는다.
 constexpr PlantNodePin LayerPin(StringView key, PlantPinType type,
@@ -112,14 +120,21 @@ constexpr PlantNodePin GrowerInputs[] = {
     LayerPin("LightSenescence", PlantPinType::LightSenescence),
 };
 
-// Grower에 거는 설정 노드의 행이다.
+constexpr PlantNodePin MeshBuilderInputs[] = {
+    {"Skeleton", PlantPinType::Skeleton},
+    LayerPin("MeshDetails", PlantPinType::MeshDetails),
+    LayerPin("BranchRadius", PlantPinType::BranchRadius),
+    LayerPin("SkeletonShaping", PlantPinType::SkeletonShaping),
+};
+
+// Grower나 Mesh Builder에 거는 설정 노드의 행이다.
 template <class Settings, PlantPinType Pin>
 constexpr PlantNodeType LayerRow(StringView type, StringView displayName, StringView keywords,
                                  StringView tooltip) noexcept {
     PlantNodeType row;
     row.type = type;
     row.displayName = displayName;
-    row.category = GrowthSettingsCategory;
+    row.category = IsPlantBodySettingsPin(Pin) ? MeshSettingsCategory : GrowthSettingsCategory;
     row.keywords = keywords;
     row.tooltip = tooltip;
     row.output = Pin;
@@ -227,6 +242,24 @@ constexpr PlantNodeType PlantNodeRows[] = {
     LayerRow<PlantLightSenescenceSettings, PlantPinType::LightSenescence>(
         "Plant.LightSenescence", "Light Senescence", "shade fall",
         "How shaded branches of a Grower fall."),
+    {.type = "Plant.MeshBuilder",
+     .displayName = "Mesh Builder",
+     .category = MeshCategory,
+     .keywords = "trunk branch tube bark material geometry",
+     .tooltip = "Turns a plant into a mesh of its trunk and branches.",
+     .inputs = MeshBuilderInputs,
+     .output = PlantPinType::Mesh,
+     .settings = &PlantSettingsSchema<PlantMeshBuilderSettings>,
+     .makeWork = &MakePlantWork<PlantMeshBuilderSettings, &RunMeshBuilder>},
+    LayerRow<PlantMeshDetailSettings, PlantPinType::MeshDetails>(
+        "Plant.MeshDetails", "Mesh Details", "divisions sides reduction retention",
+        "How finely a Mesh Builder divides branches, and which rings it removes."),
+    LayerRow<PlantBranchRadiusSettings, PlantPinType::BranchRadius>(
+        "Plant.BranchRadius", "Branch Radius", "thickness da vinci taper",
+        "Changes the radius of branches before a Mesh Builder builds them."),
+    LayerRow<PlantShapingSettings, PlantPinType::SkeletonShaping>(
+        "Plant.SkeletonShaping", "Skeleton Shaping", "noise bend smooth crooked",
+        "Bends or smooths branches before a Mesh Builder builds them."),
 };
 
 } // namespace

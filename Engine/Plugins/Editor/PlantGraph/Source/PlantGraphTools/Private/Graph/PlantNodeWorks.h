@@ -72,6 +72,19 @@ Result<void> LoadPlantSettings(const PlantSettingsSource& source, Settings& sett
     }
 }
 
+// 키우거나 메시를 만드는 계산의 오류를 뼈대가 어긴 규칙으로 바꾼다. 설정과 뼈대는 이미 검사했으므로
+// InvalidArgument는 값이 유한하지 않게 된 것이다.
+inline PlantSkeletonFault FaultOfPlantWork(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::CapacityExceeded:
+        return PlantSkeletonFault::TooLarge;
+    case ErrorCode::InvalidArgument:
+        return PlantSkeletonFault::BadValue;
+    default:
+        return PlantSkeletonFault::None;
+    }
+}
+
 template <class Settings>
 const TypeSchema& PlantSettingsSchema() noexcept {
     return GeneratedType<Settings>::Schema();

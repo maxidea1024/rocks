@@ -268,7 +268,7 @@ TEST(PlantGrowerNode_EveryLayerReachesItsGroup) {
 
     REQUIRE(grower != nullptr);
     for (const PlantNodeType& type : PlantNodeTypes()) {
-        if (!IsPlantSettingsPin(type.output)) {
+        if (!IsPlantSettingsPin(type.output) || IsPlantBodySettingsPin(type.output)) {
             continue;
         }
 
@@ -294,7 +294,8 @@ TEST(PlantGrowerNode_EveryLayerReachesItsGroup) {
         CheckLayerReachesOnlyItsGroup(value.Value().Layer());
     }
 
-    CHECK(layers == PlantPinTypeCount - 2);
+    // 뼈대를 뺀 입력 핀마다 하나다.
+    CHECK(layers == grower->inputs.Size() - 1);
 }
 
 // 거는 곳이 다른 둘은 함께 이을 수 있고, 잇는 차례는 결과를 바꾸지 않는다. 겹치면 문제다.

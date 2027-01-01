@@ -24,19 +24,6 @@ Result<void> StartPlantAtOrigin(PlantSkeleton& skeleton, const CancelToken& canc
     return PlantSeedStems(PlantSeedSettings(), seeds, skeleton, cancel);
 }
 
-// 키우기의 오류를 뼈대가 어긴 규칙으로 바꾼다. 설정과 뼈대는 이미 검사했으므로 InvalidArgument는
-// 값이 유한하지 않게 된 것이다.
-PlantSkeletonFault FaultOfGrowing(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::CapacityExceeded:
-        return PlantSkeletonFault::TooLarge;
-    case ErrorCode::InvalidArgument:
-        return PlantSkeletonFault::BadValue;
-    default:
-        return PlantSkeletonFault::None;
-    }
-}
-
 } // namespace
 
 Result<void> ApplyPlantLayer(const PlantGrowthSettings& from, PlantGrowerSettings& to) noexcept {
@@ -227,7 +214,7 @@ Result<PlantValue> PlantGrowerWork::Run(PlantNodeCall& call) const noexcept {
 
     inputs.obstacles = obstacles.View();
     if (auto grown = GrowPlants(applied, inputs, skeleton, call.cancel); !grown) {
-        call.fault = FaultOfGrowing(grown.Error());
+        call.fault = FaultOfPlantWork(grown.Error());
         return Grown::Failure(grown.Error());
     }
 

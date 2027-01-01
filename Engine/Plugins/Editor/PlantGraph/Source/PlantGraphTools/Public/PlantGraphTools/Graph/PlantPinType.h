@@ -21,14 +21,25 @@ enum class PlantPinType : uint8 {
     Gravity,
     Foliage,
     AgeSenescence,
-    LightSenescence
+    LightSenescence,
+    // 메시가 된 나무다(PlantBody — 17장).
+    Mesh,
+    // 아래는 Mesh Builder에 거는 설정 묶음이다(PlantBodyLayer — 17.3절).
+    MeshDetails,
+    BranchRadius,
+    SkeletonShaping
 };
 
-inline constexpr uint32 PlantPinTypeCount = 12;
+inline constexpr uint32 PlantPinTypeCount = 16;
+
+// Mesh Builder에 거는 설정 묶음인지다.
+constexpr bool IsPlantBodySettingsPin(PlantPinType type) noexcept {
+    return type >= PlantPinType::MeshDetails;
+}
 
 // 식물이 아니라 설정을 나르는지다. 그런 값은 보일 것이 없다.
 constexpr bool IsPlantSettingsPin(PlantPinType type) noexcept {
-    return type >= PlantPinType::Growth;
+    return type >= PlantPinType::Growth && type != PlantPinType::Mesh;
 }
 
 } // namespace rocks::plant

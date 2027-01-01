@@ -20,7 +20,6 @@ constexpr float CapRadiusShrink = 0.5f;
 constexpr float ThinnestTextured = 0.01f;
 // 이보다 좁은 칸은 V를 줄이지 않는다.
 constexpr float NarrowestRange = 0.0001f;
-constexpr float MetersPerCentimeter = 0.01f;
 // 이만큼의 가지마다 취소를 본다.
 constexpr usize BranchesPerBatch = 8;
 

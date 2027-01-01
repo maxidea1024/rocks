@@ -9,6 +9,8 @@
 // 나무의 몸을 만드는 단계들이 함께 쓰는 것이다(Docs/Design/Foliage 17장).
 namespace rocks::plant {
 
+inline constexpr float MetersPerCentimeter = 0.01f;
+
 // 일을 나눌 곳과 취소다.
 struct PlantBodyWork {
     Allocator& allocator;
