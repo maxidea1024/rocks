@@ -2,6 +2,7 @@
 
 #include <Core/Math/Matrix4.h>
 #include <Platform/Memory.h>
+#include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Renderer/VirtualShadowScreen.h>
@@ -40,6 +41,7 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScre
     out[VirtualShadowMapFlags] = (map.usesStaticLayer ? VirtualShadowMapStaticLayer : 0u) |
                                  (map.clipmap ? VirtualShadowMapClipmap : 0u) |
                                  (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u) |
+                                 (map.frozen ? VirtualShadowMapFrozen : 0u) |
                                  (screen.orthographic ? VirtualShadowMapOrthographicView : 0u);
     out[VirtualShadowMapTable] = map.table;
     out[VirtualShadowMapPageFlags] = map.pageFlags;
@@ -51,10 +53,18 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScre
     out[VirtualShadowMapBias] = FloatWord(map.detailBias);
     out[VirtualShadowMapLevel] = static_cast<uint32>(map.level);
     out[VirtualShadowMapView] = map.view;
-    out[VirtualShadowMapTexelSize] = FloatWord(VirtualShadowTexelSize(map.projection, 1.0));
-    out[VirtualShadowMapMaskRadius] = FloatWord(map.maskRadius);
+    const double texelSize = VirtualShadowTexelSize(map.projection, 1.0);
+    out[VirtualShadowMapTexelSize] = FloatWord(texelSize);
+    if (map.mask != VirtualShadowNone) {
+        const VirtualShadowMaskReach reach =
+            VirtualShadowMaskReachOf(map.sourceSine, texelSize, screen);
+        out[VirtualShadowMapMaskRadius] = FloatWord(reach.radius);
+        out[VirtualShadowMapThickMaskRadius] = FloatWord(reach.thick);
+    }
+
     out[VirtualShadowMapPixelSize] = FloatWord(screen.pixelSize);
     out[VirtualShadowMapNormalBias] = FloatWord(screen.normalBias);
+    out[VirtualShadowMapWorldOffsetRange] = FloatWord(map.worldOffsetRange);
 }
 
 } // namespace rocks::render

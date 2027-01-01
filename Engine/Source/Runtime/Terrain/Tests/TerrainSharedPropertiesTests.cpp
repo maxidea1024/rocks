@@ -141,7 +141,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 }
 
 // 공유 속성 수다(에디터 데이터 빌드 — 에디터 전용 둘 포함).
-constexpr usize TerrainSharedFieldCount = 60;
+constexpr usize TerrainSharedFieldCount = 61;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -233,6 +233,7 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.castFarShadow = false;
     proxy.castHiddenShadow = true;
     proxy.castShadowAsTwoSided = true;
+    proxy.shadowCacheBehavior = ShadowCacheBehavior::Static;
     proxy.affectDistanceFieldLighting = false;
     proxy.affectDynamicIndirectLighting = false;
     proxy.lightingChannels.channel0 = false;
@@ -380,6 +381,7 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("castFarShadow", region.castFarShadow == owner.castFarShadow);
     put("castHiddenShadow", region.castHiddenShadow == owner.castHiddenShadow);
     put("castShadowAsTwoSided", region.castShadowAsTwoSided == owner.castShadowAsTwoSided);
+    put("shadowCacheBehavior", region.shadowCacheBehavior == owner.shadowCacheBehavior);
     put("affectDistanceFieldLighting",
         region.affectDistanceFieldLighting == owner.affectDistanceFieldLighting);
     put("affectDynamicIndirectLighting",

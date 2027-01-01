@@ -1128,8 +1128,8 @@ TEST(AssetCookCommand_ReportsTypesOutsideGame) {
             cook.scene.MakeDirectory("Plugins/Stones/Source/StoneRuntime"));
     REQUIRE(cook.scene.WriteFile(
         "Plugins/Stones/Stones.rocksplugin",
-        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", \"modules\": [ "
-        "{ \"name\": \"StoneRuntime\", \"type\": \"Runtime\" } ] }\n"));
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", \"friendlyName\": "
+        "\"Stones\", \"modules\": [ { \"name\": \"StoneRuntime\", \"type\": \"Runtime\" } ] }\n"));
     REQUIRE(cook.scene.WriteFile("Plugins/Stones/Source/StoneRuntime/StoneRuntime.rocksids.json",
                                  types.Value().View()));
     const auto writeProject = [&](StringView enabled) noexcept {

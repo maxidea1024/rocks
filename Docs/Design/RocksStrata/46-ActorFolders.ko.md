@@ -118,7 +118,8 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 - 바꾸기는 되돌릴 수 있다(UE와 같다). 내용이 아니므로 revision과 dirty는 그대로다. 숨김 기록과 같은 구조 기록(`CurrentFolderStep`)을 쓰고, 구독자는 `DocumentListener::OnCurrentFolderChanged`를 받는다.
 - 현재 폴더를 지우면 현재 폴더가 없는 것으로 읽는다. 지우기를 되돌리면 다시 현재 폴더다.
 - 새 Actor를 폴더에 넣는 자리는 `OutlinerActions::PlaceActorWith` 하나다. 배치 메뉴, 끌어 넣기, viewport 배치가 모두 이 길을 쓴다.
-- 강조색은 이름 뒤의 "(Current)"에만 쓴다. 이름은 다른 행과 같은 색이라 읽기 쉽다. 이름을 편집하는 동안은 표시를 숨긴다.
+- 강조색은 이름과 그 뒤의 "(Current)"에 쓴다(UE `SActorFolderTreeLabel::GetForegroundColorInternal`). 이름을 편집하는 동안은 표시를 숨긴다.
+- 칸이 좁으면 UE처럼 뒤에서부터 줄인다. 이름이 먼저 자리를 갖고 "(Current)"는 남은 폭만 쓴다. 표시가 들어가지 않아도 이름 색으로 현재 폴더를 알아본다. 이름에 올리면 이름과 현재 폴더 설명을 보인다.
 - 문맥 메뉴의 맨 끝에 "Current Folder" 묶음을 둔다. "Make Current Folder"는 폴더 하나를 골랐을 때만 나온다.
 - 설정 단추는 Create Folder 오른쪽에 있다. Expand All, Collapse All, Hide Empty Folders를 둔다.
 - 빈 폴더는 하위 폴더까지 Actor가 하나도 없는 폴더다. 방금 만든 폴더 하나는 비어 있어도 보인다. 설정을 바꾸거나 레벨을 바꾸면 이 예외가 끝난다.
@@ -146,6 +147,7 @@ EditorBackend `WorldEditing/ActorFolders.h`의 `ActorFolders`가 한다. `EditCo
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 5 | 2027-01-02 | 현재 폴더 표시를 UE에 맞춤(46.6절): 좁은 칸에서 "(Current)"가 폴더 이름을 가리던 것을 이름 먼저로, 이름도 강조색, 이름의 툴팁에 설명 |
 | 4 | 2026-12-23 | PA7c1–PA7c3 리뷰 반영: 함께 고른 자손, 문서 선택 기준, 고름 유지, 새 폴더 펼침, 폴더 눈의 범위. PA7c4 구현 결정: 현재 폴더 기록, 넣는 자리, 표시, 설정 단추, 빈 폴더의 뜻 |
 | 3 | 2026-12-23 | PA7c2·PA7c3 구현 결정: 만들기 기록에 선택 비우기, 일부만 옮기기, 떼기 제목, 검색 지우기, Move To 경로, 끌기 중 펼치기, Tryout 규칙의 시점 |
 | 2 | 2026-12-23 | PA7c1 구현 결정: 붙은 Actor의 `Create`·`MoveTo` 차이, 새 폴더 자리, `ActorFolderTree`, 지우는 이름 |

@@ -252,6 +252,33 @@ TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
     CHECK(links.Value()->calls == 1 && links.Value()->last.View() == "https://example.com/docs");
 }
 
+// 링크 밑줄은 어느 배율에서나 화면 픽셀의 정수 두께이고 1보다 얇아지지 않는다.
+TEST(UiFramework_HyperlinkUnderlineIsWholePixels) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    REQUIRE(bench.shaper);
+    auto link = SharedPtr<Hyperlink>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(link);
+    REQUIRE(link.Value()->Initialize({.text = Text::FromValue("Docs"), .fontSize = TestFontSize}));
+    REQUIRE(bench.Make(link.Value()));
+    const auto pixels = [&](float thickness, float scale) noexcept {
+        HyperlinkStyle style = DefaultHyperlinkStyle();
+        style.normal = LabelUnderline::Solid;
+        style.underlineThickness = thickness;
+        CHECK(link.Value()->SetHyperlinkStyle(style));
+        CHECK(link.Value()->Prepass(scale));
+        CHECK(link.Value()->Arrange(Geometry::Root({100, 40}, {scale, 0, 0, scale, 0, 0})));
+        PaintList paint(bench.allocator);
+        CHECK(link.Value()->OnPaint(paint, 0));
+        // 밑줄은 마지막에 그린다.
+        return paint.Boxes().IsEmpty()
+                   ? 0.0f
+                   : paint.Boxes()[paint.Boxes().Size() - 1].geometry.size.y * scale;
+    };
+    CHECK(math::Abs(pixels(1, 1) - 1) < 1e-4f && math::Abs(pixels(1, 1.25f) - 1) < 1e-4f);
+    CHECK(math::Abs(pixels(1, 1.5f) - 2) < 1e-4f && math::Abs(pixels(0.4f, 1) - 1) < 1e-4f);
+}
+
 // 오류 글자: 처음엔 접힘, 오류가 생기면 보이고 0.15초 펼친다(주입 시계), 지우면 접힌다.
 // EditableTextBox에 주입하면 상자 오류가 이것으로 온다.
 TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {

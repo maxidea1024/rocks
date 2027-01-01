@@ -157,6 +157,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::spawnCollision_",
+      "id": "012a6e1a120941a3a76ecbae87825291",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::tags_",
       "id": "ba077f6157b34155a17182b814cb49ad",
       "aliases": [],
@@ -6317,6 +6324,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::shadowCacheBehavior_",
+      "id": "463c6253032e40c49698e2468c139f99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::singleSampleShadowFromStationaryLights_",
       "id": "728bc4d6bd4f45f4a8f9d8222fb153cd",
       "aliases": [],
@@ -9334,6 +9348,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ShadowCacheBehavior",
+      "id": "8e6319436a7d41619bd5fe7ad40eafd7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ShapeComponent",
       "id": "188d293d9e53478198d77bdf8e1f82f5",
       "aliases": [],
@@ -9399,6 +9420,13 @@
       "kind": "type",
       "name": "rocks::SoftEntityId",
       "id": "bdb6a12c7e1649f696554921e8aa7993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpawnCollisionMethod",
+      "id": "7dee73ef240c496d856a6901c7130ace",
       "aliases": [],
       "retired": false
     },

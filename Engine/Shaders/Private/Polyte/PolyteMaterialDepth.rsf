@@ -18,7 +18,7 @@ void PolyteMaterialDepthPixel(float4 position : SV_Position, out float depth : S
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint section = LoadPolyteSection(polytePages, cluster, surface.triangleIndex);
-    depth = PolyteMaterialDepthOf(PolyteSectionState(draw.row, section) >> PolyteSectionBinShift);
+    depth = PolyteMaterialDepthOf(PolyteSectionState(draw.row, draw.flags, section) >> PolyteSectionBinShift);
 }
 
 void PolyteShadingStencilPixel(float4 position : SV_Position) {

@@ -1,3 +1,5 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -7,6 +9,8 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/VirtualShadowClipmap.h>
 #include <Renderer/VirtualShadowDetail.h>
@@ -362,6 +366,18 @@ TEST(VirtualShadowDetail_BiasRules) {
     CHECK(VirtualShadowClipmapLevelAt(0.0, 0.0) < 0);
 }
 
+// WPO를 끄는 문턱은 단계에서 셋을 뺀 것(과 치우침)이고, 단계마다 거리가 두 배(제곱은 네 배)다.
+TEST(VirtualShadowDetail_WorldOffsetRanges) {
+    CHECK(VirtualShadowWorldOffsetShift(0.0) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(0.25) == -3);
+    CHECK(VirtualShadowWorldOffsetShift(1.0) == -4);
+    CHECK(VirtualShadowWorldOffsetShift(1.75) == -4);
+    // 단계 10이면 2^7 = 128 cm다.
+    CHECK(VirtualShadowWorldOffsetRange(10, -3) == 16384.0);
+    CHECK(VirtualShadowWorldOffsetRange(11, -3) == 65536.0);
+    CHECK(VirtualShadowWorldOffsetRange(3, -4) == 0.25);
+}
+
 // 화면 화소와 그림자 texel의 크기가 맞는다: 치우침이 화면 값 하나뿐이면 texel은 화소의 0.5–4배
 // 안이다. 원근은 거리에, 직교는 거리와 상관없이 화소 크기에 따른다.
 TEST(VirtualShadowDetail_TexelsMatchPixels) {
@@ -582,30 +598,110 @@ TEST(VirtualShadowTables_FitManyLights) {
 TEST(VirtualShadowSettings_Clamp) {
     const VirtualShadowSettings defaults;
     CHECK((ClampVirtualShadowSettings(defaults) == defaults));
-    CHECK(!defaults.enabled);
+    CHECK(!defaults.enabled && defaults.cache && defaults.maxSmallLightUpdates == 1);
     VirtualShadowSettings low;
     low.maxPages = 1;
+    low.maxPageAge = 0;
     low.firstClipmapLevel = -3;
     low.lastClipmapLevel = -5;
     low.directionalBias = {-9.0f, 9.0f};
     low.localBias = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
     low.normalBias = -1.0f;
+    // 광선 0은 한 번 읽으라는 뜻이라 남고, 표본은 하나는 있어야 한다.
+    low.directionalRays = {0, 0};
+    low.localRays = {3, 0};
+    low.screenRayLength = -1.0f;
+    // 0은 작은 광원의 변화를 화면에서 커질 때까지 그리지 않는다는 뜻이라 남는다.
+    low.maxSmallLightUpdates = 0;
     low = ClampVirtualShadowSettings(low);
-    CHECK(low.maxPages == VirtualShadowMinPages);
+    CHECK(low.maxPages == VirtualShadowMinPages && low.maxPageAge == 1);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
     CHECK((low.directionalBias == VirtualShadowResolutionBias{-4.0f, 4.0f}));
     CHECK((low.localBias == VirtualShadowResolutionBias{0.0f, 1.0f}));
     CHECK(low.normalBias == 0.0f);
+    CHECK((low.directionalRays == VirtualShadowRayCounts{0, 1}));
+    CHECK((low.localRays == VirtualShadowRayCounts{3, 1}));
+    CHECK(low.screenRayLength == 0.0f && low.maxSmallLightUpdates == 0);
+    low.screenRayLength = platform::PlatformMath::QuietNaN<float>();
+    CHECK(ClampVirtualShadowSettings(low).screenRayLength == 0.0f);
     VirtualShadowSettings high;
     high.maxPages = 1u << 20;
+    high.maxPageAge = 1u << 30;
     high.firstClipmapLevel = 40;
     high.lastClipmapLevel = 50;
     high.normalBias = 1.0e6f;
+    high.directionalRays = {1000, 1000};
+    high.localRays = {1u << 31, 1u << 31};
+    high.screenRayLength = 2.0f;
+    high.maxSmallLightUpdates = ~0u;
     high = ClampVirtualShadowSettings(high);
     CHECK(high.maxPages == VirtualShadowMaxPages);
+    CHECK(high.maxPageAge == VirtualShadowMaxPageAge);
     CHECK(high.firstClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.lastClipmapLevel == VirtualShadowMaxClipmapLevel);
     CHECK(high.normalBias == VirtualShadowMaxNormalBias);
+    const VirtualShadowRayCounts most{VirtualShadowMaxRays, VirtualShadowMaxRaySamples};
+    CHECK(high.directionalRays == most && high.localRays == most);
+    CHECK(high.screenRayLength == VirtualShadowMaxScreenRayLength);
+    CHECK(high.maxSmallLightUpdates == VirtualShadowMaxSmallLightUpdates);
+}
+
+// 설정은 CVar에서 온다. 품질 묶음 없이도 기본값은 설정 struct와 같다.
+TEST(VirtualShadowSettings_FromCVars) {
+    {
+        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        config::ConfigContext& context = fixture.Context();
+        REQUIRE(RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK((RendererSystemSettingsFromCVars().virtualShadows == VirtualShadowSettings{}));
+    }
+
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& context = fixture.Context();
+    REQUIRE(RegisterRendererSettings(context));
+    const char* const assignments[][2] = {
+        {"render.virtual_shadows.enabled", "true"},
+        {"render.virtual_shadows.cache", "false"},
+        {"render.virtual_shadows.occlusion", "false"},
+        {"render.virtual_shadows.max_pages", "1024"},
+        {"render.virtual_shadows.max_page_age", "30"},
+        {"render.virtual_shadows.clipmap.first_level", "7"},
+        {"render.virtual_shadows.clipmap.last_level", "18"},
+        {"render.virtual_shadows.resolution_bias.directional", "-1.5"},
+        {"render.virtual_shadows.resolution_bias.directional_moving", "0.5"},
+        {"render.virtual_shadows.resolution_bias.local", "1"},
+        {"render.virtual_shadows.resolution_bias.local_moving", "2"},
+        {"render.virtual_shadows.normal_bias", "0.25"},
+        {"render.virtual_shadows.rays.directional", "0"},
+        {"render.virtual_shadows.rays.local", "5"},
+        {"render.virtual_shadows.samples.directional", "4"},
+        {"render.virtual_shadows.samples.local", "16"},
+        {"render.virtual_shadows.screen_ray_length", "0.03"},
+        {"render.virtual_shadows.max_small_light_updates", "3"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    VirtualShadowSettings expected;
+    expected.enabled = true;
+    expected.cache = false;
+    expected.occlusion = false;
+    expected.maxPages = 1024;
+    expected.maxPageAge = 30;
+    expected.firstClipmapLevel = 7;
+    expected.lastClipmapLevel = 18;
+    expected.directionalBias = {-1.5f, 0.5f};
+    expected.directionalRays = {0, 4};
+    expected.localRays = {5, 16};
+    expected.screenRayLength = 0.03f;
+    expected.maxSmallLightUpdates = 3;
+    expected.localBias = {1.0f, 2.0f};
+    expected.normalBias = 0.25f;
+    CHECK((RendererSystemSettingsFromCVars().virtualShadows == expected));
 }
 
 } // namespace virtual_shadow_map_tests_file

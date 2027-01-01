@@ -81,6 +81,11 @@
       "type": "Font"
     },
     {
+      "path": "/Engine/Fonts/RobotoDistanceField",
+      "id": "fa1a5838-9f94-4e25-a360-0c6cb7957a31",
+      "type": "Font"
+    },
+    {
       "path": "/Engine/Fonts/TextLibraryData",
       "id": "09834faa-c1da-41b6-97e4-bbec1cad300d",
       "type": "TextLibraryData"

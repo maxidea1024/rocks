@@ -116,6 +116,39 @@ TEST(WorldIntegration_RuntimeRenderTargetStoreUsers) {
     CHECK(store.Count() == 1);
 }
 
+// 글꼴 페이지로 넣은 render target도 그 머티리얼이 쓰는 동안 남는다.
+TEST(WorldIntegration_RuntimeRenderTargetAsAFontPage) {
+    SystemAllocator allocator;
+    RuntimeRenderTargetStore targets(allocator);
+    RuntimeMaterialStore materials(allocator, &targets);
+    auto target = targets.Create(DescOf(8, 4));
+    auto first = materials.Create(ParentAsset);
+    auto second = materials.Create(ParentAsset);
+    REQUIRE((target && first && second));
+    const RuntimeRenderTargetId id = target.Value();
+    const auto users = [&]() noexcept {
+        const RuntimeRenderTargetStore::Record* const record = targets.Find(id);
+        return record != nullptr ? record->users : 0u;
+    };
+    RuntimeMaterialTexture page;
+    page.renderTarget = id;
+    REQUIRE(materials.SetFontPage(first.Value(), page));
+    REQUIRE(materials.SetFontPage(first.Value(), page));
+    CHECK(users() == 2);
+    REQUIRE(materials.CopyValues(first.Value(), second.Value()));
+    CHECK(users() == 3);
+    REQUIRE(targets.Release(id));
+    REQUIRE(materials.ClearFontPage(first.Value()));
+    CHECK(users() == 1);
+    REQUIRE(materials.Release(second.Value()));
+    CHECK(targets.Find(id) == nullptr);
+
+    // 지워진 것은 넣지 못하고 앞 페이지가 남는다.
+    REQUIRE(materials.SetFontPage(first.Value(), RuntimeMaterialTexture(FirstTexture)));
+    CHECK(materials.SetFontPage(first.Value(), page).Error() == ErrorCode::NotFound);
+    CHECK(materials.Find(first.Value())->fontPage.texture.asset == FirstTexture);
+}
+
 // 주소의 기본값은 2D와 배열이 Wrap이고, cube와 volume은 무엇을 적어도 Clamp다.
 TEST(WorldIntegration_RuntimeRenderTargetStoreAddress) {
     SystemAllocator allocator;

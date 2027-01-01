@@ -101,18 +101,35 @@ public:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
-        // RenderSectionStateFlag bit와 메시가 끈 섹션(SectionDisabledByMesh)이다(49.10절 SP-RN2d).
+        // RenderSectionStateFlag bit와 메시가 정한 bit(SectionMeshMask)다(49.10절 SP-RN2d).
         // 그리지 않는 동안 위 셋은 마지막 값에 머문다(다시 보일 때 같은 로그를 되풀이하지 않는다).
         uint8 flags = 0;
 
         bool IsDrawn() const noexcept {
             return (flags & (RenderSectionHidden | SectionDisabledByMesh)) == 0;
         }
+
+        // 물체가 그림자를 드리울 때 이 섹션도 드리우는가다.
+        bool CastsShadow() const noexcept {
+            return (flags & SectionCastsNoShadow) == 0;
+        }
+
+        // 광선 추적 장면에 있는가다.
+        bool IsInRayScene() const noexcept {
+            return IsDrawn() && (flags & SectionHiddenFromRays) == 0;
+        }
     };
     // 메시가 끈 섹션이다(RenderMeshSection::disabled — 인스턴스 추가 때 정해지고 갱신이 지우지
     // 않는다).
     static constexpr uint8 SectionDisabledByMesh = 1u << 7;
-    static_assert((RenderSectionStateMask & SectionDisabledByMesh) == 0);
+    // 메시가 그림자를 끈 섹션이다(RenderMeshSection::castShadow가 거짓 — 26.5절). 위와 같이
+    // 인스턴스 갱신이 지우지 않는다.
+    static constexpr uint8 SectionCastsNoShadow = 1u << 6;
+    // 메시가 광선 추적에서 뺀 섹션이다(RenderMeshSection::visibleInRayTracing이 거짓).
+    static constexpr uint8 SectionHiddenFromRays = 1u << 5;
+    static constexpr uint8 SectionMeshMask =
+        SectionDisabledByMesh | SectionCastsNoShadow | SectionHiddenFromRays;
+    static_assert((RenderSectionStateMask & SectionMeshMask) == 0);
 
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
@@ -333,9 +350,10 @@ public:
     }
 
     // RenderInstanceFlagBits다. 런타임 가상 텍스처 때문에 주 pass에서 빠진 행은 게임이 숨긴 행처럼
-    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives).
+    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives). 그림자를 드리우는 섹션이 하나도 없는
+    // 행은 그림자의 bit가 꺼져 있다(26.5절).
     uint32 Flags(uint32 row) const noexcept {
-        return flags_[row];
+        return flags_[row] & ~hiddenFlags_[row];
     }
 
     // 편집 Wireframe 색(sRGB 8bit — 42.5c절 RN6c)이다.
@@ -411,6 +429,13 @@ public:
         return rows_[row].worldOffsetExtent;
     }
 
+    // 켜진 WPO가 거리로 꺼지는가다. 끄는 거리가 없거나, "늘 평가" 머티리얼의 section이 하나라도
+    // 있으면 거짓이다(UE AnyMaterialAlwaysEvaluatesWorldPositionOffset).
+    bool WorldOffsetStopsByDistance(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive && !rows_[row].worldOffsetAlways &&
+               worldOffsetDisableDistance_[row] > 0.0;
+    }
+
     // 행의 메시만 본 켜진 WPO와 그 최대 변위(cm)다. LOD 목록이 있는 묶음의 위 두 값은 모든 LOD를
     // 합친 것이다. 첫 LOD만 그리는 쪽(voxel, 거리장, Radia)이 쓴다(55.6절). 광선 장면은 대체
     // 머티리얼도 빼므로 RayWorldOffsetActive를 쓴다.
@@ -446,6 +471,13 @@ public:
     // 내는 불투명 머티리얼(54.6절)로 그리는 section이 있는가다. 서 있어도 velocity를 쓴다.
     bool HasPixelAnimation(uint32 row) const noexcept {
         return rows_[row].pixelAnimation;
+    }
+
+    // 물체가 가만히 있어도 화소의 모양이 달라지는가다: opacity mask나 pixel depth offset이 시간이나
+    // 카메라를 읽는 머티리얼의 section이 하나라도 있다(MaterialShaderTraits::animatesPixelShape —
+    // Docs/Design/VirtualShadows 9.7절). LOD 목록이 있는 묶음은 모든 LOD를 본다.
+    bool AnimatesPixelShape(uint32 row) const noexcept {
+        return rows_[row].animatesPixelShape;
     }
 
     // 머티리얼이 거리장에 넣을 수 있는 구성인가다(37.5b절 1 — UE StaticMeshSceneProxy):
@@ -539,6 +571,18 @@ public:
         return shapeFrame_[row];
     }
 
+    // 가상 그림자가 보는 ShapeFrame이다(Docs/Design/VirtualShadows 13.3절). 행이 고른 캐시 방식이
+    // 보지 않는 까닭이면 오르지 않는다: Rigid는 정점의 움직임, Static은 변환도 보지 않는다. Auto와
+    // Always면 ShapeFrame과 같다.
+    uint64 ShadowShapeFrame(uint32 row) const noexcept {
+        return shadowShapeFrame_[row];
+    }
+
+    // 행이 고른 가상 그림자의 캐시 방식이다. 입자는 늘 Auto다.
+    RenderShadowCacheBehavior ShadowCacheBehavior(uint32 row) const noexcept {
+        return shadowCacheBehavior_[row];
+    }
+
     // 행이 쓰는 머티리얼 때문에 그림자 깊이가 달라질 수 있을 때마다 오르는 번호다(45.2.11절 TNR1c0
     // — ApplyMaterialChanges). 행을 다시 써도 되돌아가지 않는다. ShapeFrame과 함께 그림자 캐시의
     // 정적 시전 서명이 쓴다.
@@ -601,10 +645,18 @@ public:
         return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
     }
 
-    // HZB occlusion 판정에서 빼는가다(53.5절 — UE CanBeOccluded): bounds를 믿을 수 없거나 custom
-    // depth를 그린다.
+    // 인스턴스가 고른 가림 판정 방식이다(27.10절).
+    RenderOcclusionTest OcclusionTest(uint32 row) const noexcept {
+        return occlusionTest_[row];
+    }
+
+    // HZB occlusion 판정에서 빼는가다(27.10절 — UE CanBeOccluded). Automatic이면 bounds를 믿을 수
+    // 없거나 custom depth를 그리는 행을 뺀다.
     bool OcclusionExempt(uint32 row) const noexcept {
-        return HasUnboundedWorldOffset(row) || customDepth_[row].enabled;
+        const RenderOcclusionTest test = occlusionTest_[row];
+        return test == RenderOcclusionTest::Never ||
+               (test == RenderOcclusionTest::Automatic &&
+                (HasUnboundedWorldOffset(row) || customDepth_[row].enabled));
     }
 
     // section 순 머티리얼과 판정이다.
@@ -893,10 +945,20 @@ private:
     bool CheckLive(RenderInstanceId id, const char* command) noexcept;
     void Violation(const char* command, RenderInstanceId id, const char* reason) noexcept;
     void MarkDirty(uint32 row, uint64 frame) noexcept;
-    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame).
-    void MarkRowShape(uint32 row, uint64 frame) noexcept;
+    // 모양이 달라진 까닭이다. 가상 그림자의 캐시 방식이 가려 본다(ShadowShapeFrame).
+    enum class ShapeCause : uint8 {
+        // 스킨 자세, 천, WPO를 끄는 거리다.
+        Vertices,
+        Transform,
+        Other
+    };
+
+    // 행의 캐시 방식이 이 까닭을 보는가다.
+    bool ShadowSees(uint32 row, ShapeCause cause) const noexcept;
+    // 자리의 갱신이 아닌 까닭으로 모양이 바뀐 프레임을 적는다(ShapeFrame, ShadowShapeFrame).
+    void MarkRowShape(uint32 row, uint64 frame, ShapeCause cause = ShapeCause::Other) noexcept;
     // MarkRowShape에 더해 변경 행으로 둔다.
-    void MarkShapeDirty(uint32 row, uint64 frame) noexcept;
+    void MarkShapeDirty(uint32 row, uint64 frame, ShapeCause cause = ShapeCause::Other) noexcept;
     void UpdateWorldState(uint32 row) noexcept;
     // meshBounds_에 WPO 최대 변위를 더해 worldBounds_를 정한다(UE PadBounds).
     void UpdatePaddedBounds(uint32 row) noexcept;
@@ -1031,6 +1093,8 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 거리와 상관없이 늘 평가하는 WPO 머티리얼이 있는가다.
+        bool worldOffsetAlways = false;
         // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
         float displacementReach = 0.0f;
         float boundsPad = 0.0f;
@@ -1039,6 +1103,8 @@ private:
         float firstLodWorldOffsetExtent = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
+        // 화소의 모양이 시간이나 카메라에 따라 달라지는 section이 있는가다.
+        bool animatesPixelShape = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
         PolyteMaterials polyte = PolyteMaterials::Unsupported;
@@ -1078,6 +1144,9 @@ private:
         Array<RowSections> lods;
         uint32 count = 0;
     };
+
+    // 메시의 어느 LOD도 받쳐 주지 못해 Flags가 빼는 bit다(26.5절).
+    uint32 UnsupportedFlagsOf(uint32 row) const noexcept;
 
     Span<const RowSections> CoarserLods(uint32 row) const noexcept {
         return row < rowLods_.Size() && rowLods_[row]
@@ -1214,9 +1283,12 @@ private:
     Array<Mat4d> previousLocalToWorld_;
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
+    // 메시가 뒷받침하지 못해 Flags가 빼는 bit다. 그림자를 드리우는 섹션이 없으면 그림자의 bit다.
+    Array<uint32> hiddenFlags_;
     Array<Color> wireframeColor_;
     Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
+    Array<RenderOcclusionTest> occlusionTest_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<uint64> staticLightingFrame_;
@@ -1237,6 +1309,8 @@ private:
     Array<bool> negativeDeterminant_;
     Array<uint64> dirtyFrame_;
     Array<uint64> shapeFrame_;
+    Array<uint64> shadowShapeFrame_;
+    Array<RenderShadowCacheBehavior> shadowCacheBehavior_;
     Array<uint64> materialRevision_;
     // 변환 갱신을 받은 마지막 프레임이다(같은 프레임 두 번째 갱신 구분, 직전 이동 목록 판정).
     Array<uint64> transformFrame_;

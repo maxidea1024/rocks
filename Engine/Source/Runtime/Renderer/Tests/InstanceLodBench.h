@@ -109,7 +109,8 @@ struct InstanceLodBench : GroupBench {
         return Select(Span<const render::InstanceLodCamera>(&camera, 1));
     }
 
-    // 자리의 LOD 순번이다. 판정하지 않은 묶음이거나 자리가 LOD 하나에 있지 않으면 99다.
+    // 자리의 LOD 순번이다. 판정하지 않은 묶음이거나, 자리가 LOD 하나에 있지 않거나, 순번을 묻는
+    // 함수의 답이 다르면 99다.
     uint32 OrderOf(uint32 row, uint32 slot) const noexcept {
         const render::InstanceGroupLods* const group = selection.Find(row);
         uint32 found = 99;
@@ -125,7 +126,7 @@ struct InstanceLodBench : GroupBench {
             }
         }
 
-        return found;
+        return found != 99 && selection.OrderOf(*group, slot) != found ? 99 : found;
     }
 
     void ClearDraws() noexcept {

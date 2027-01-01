@@ -14,6 +14,7 @@
 #include "RaySceneCVars.h"
 #include "IdleMovableShadowCVars.h"
 #include "RayShadowCVars.h"
+#include "VirtualShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
 #include "VirtualTextureCVars.h"
@@ -185,6 +186,13 @@ constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
         .Help("Polyte clusters whose triangle edges are longer than this many pixels are drawn "
               "with the hardware rasterizer (UE r.Nanite.MinPixelsPerEdgeHW).")
         .Range(1.0f, 64.0f);
+
+constinit CVar<int32> PolyteComputeRasterVar =
+    cvar::Var("render.polyte.compute_raster", 1)
+        .Help("Draw the Polyte clusters that have small triangles with a compute shader, in the "
+              "views and in the virtual shadow maps. When it is off, the hardware rasterizer draws "
+              "every cluster. The picture stays the same (UE r.Nanite.ComputeRasterization).")
+        .Range(0, 1);
 
 constinit CVar<int32> PolyteMaxNodesVar =
     cvar::Var("render.polyte.max_nodes", static_cast<int32>(PolyteSettings{}.maxNodes))
@@ -735,6 +743,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterVirtualShadowCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterRayTracedGiCVars(context); !registered) {
         return registered;
     }
@@ -788,13 +800,14 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::DistanceFieldsVisualizeMonochromeVar, cvars::PolyteEnabledVar,
         cvars::PolyteAllowMaskedVar, cvars::PolyteStreamingPoolVar, cvars::PolyteLoadAllPagesVar,
         cvars::PolyteMaxPixelsPerEdgeVar, cvars::PolyteMinPixelsPerEdgeHardwareVar,
-        cvars::PolyteMaxNodesVar, cvars::PolyteMaxCandidateClustersVar,
-        cvars::PolyteMaxVisibleClustersVar, cvars::PolyteMaxMaterialClustersVar,
-        cvars::PolyteSkinnedVar, cvars::PolyteMaterialOverridesVar, cvars::PolyteTessellationVar,
-        cvars::PolyteDicingRateVar, cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar,
-        cvars::TransientAliasingVar, cvars::VolumeLightmapMaxUploadVar,
-        cvars::VolumeLightmapSampleRadiusVar, cvars::VolumeLightmapSampleMinScreenVar,
-        cvars::LightmapDensityIdealVar, cvars::LightmapDensityMaxVar);
+        cvars::PolyteComputeRasterVar, cvars::PolyteMaxNodesVar,
+        cvars::PolyteMaxCandidateClustersVar, cvars::PolyteMaxVisibleClustersVar,
+        cvars::PolyteMaxMaterialClustersVar, cvars::PolyteSkinnedVar,
+        cvars::PolyteMaterialOverridesVar, cvars::PolyteTessellationVar, cvars::PolyteDicingRateVar,
+        cvars::PolyteMaxPatchesVar, cvars::PolyteMaxMicroTrianglesVar, cvars::TransientAliasingVar,
+        cvars::VolumeLightmapMaxUploadVar, cvars::VolumeLightmapSampleRadiusVar,
+        cvars::VolumeLightmapSampleMinScreenVar, cvars::LightmapDensityIdealVar,
+        cvars::LightmapDensityMaxVar);
 }
 
 RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
@@ -849,6 +862,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.polyte.loadAllPages = cvars::PolyteLoadAllPagesVar.Get() != 0;
     settings.polyte.maxPixelsPerEdge = cvars::PolyteMaxPixelsPerEdgeVar.Get();
     settings.polyte.minPixelsPerEdgeHardware = cvars::PolyteMinPixelsPerEdgeHardwareVar.Get();
+    settings.polyte.computeRaster = cvars::PolyteComputeRasterVar.Get() != 0;
     settings.polyte.maxNodes = static_cast<uint32>(cvars::PolyteMaxNodesVar.Get());
     settings.polyte.maxCandidateClusters =
         static_cast<uint32>(cvars::PolyteMaxCandidateClustersVar.Get());
@@ -876,6 +890,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.radia = RadiaSettingsFromCVars();
     settings.rayScene = RaySceneSettingsFromCVars();
     settings.rayShadows = RayShadowSettingsFromCVars();
+    settings.virtualShadows = VirtualShadowSettingsFromCVars();
     settings.rayTracedGi = RayTracedGiSettingsFromCVars();
     settings.pathTracing = PathTracingSystemSettingsFromCVars();
     settings.virtualTexture = VirtualTextureSettingsFromCVars();

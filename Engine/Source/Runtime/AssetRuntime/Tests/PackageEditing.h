@@ -191,6 +191,9 @@ inline Array<uint8> ExportsBytes(Allocator& allocator, Span<const PackageExportE
         (void)out.WriteGuid(entry.type);
         (void)out.WriteU32(entry.outerIndex);
         (void)out.WriteU32(entry.flags);
+        if ((entry.flags & static_cast<uint32>(PackageExportFlags::DeclaredSubobject)) != 0) {
+            (void)out.WriteGuid(entry.subobjectId);
+        }
     }
 
     return Copy(allocator, out.View());

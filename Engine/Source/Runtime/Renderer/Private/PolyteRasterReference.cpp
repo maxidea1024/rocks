@@ -275,7 +275,8 @@ Result<void> Walker::DrawCluster(uint32 place, const VisitTriangle& visitTriangl
         }
 
         const uint32 state = table != 0 ? inputs_.sections[statePlace - 1] : 0u;
-        if ((state & skipped) != 0) {
+        const bool noShadow = (state & layout::PolyteSectionNoShadow) != 0;
+        if ((state & skipped) != 0 || (noShadow && (item[0] & layout::PolyteDrawsShadow) != 0)) {
             continue;
         }
 

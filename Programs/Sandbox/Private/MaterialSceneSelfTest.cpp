@@ -80,6 +80,8 @@
 #include "MaterialSceneBakedTranslucency.h"
 #include "MaterialSceneVirtualTexture.h"
 #include "MaterialSceneVirtualShadow.h"
+#include "MaterialSceneVirtualShadowCache.h"
+#include "MaterialSceneVirtualShadowRays.h"
 #include "MaterialSceneVolumeLightmap.h"
 #include "MaterialSceneVoxelRelight.h"
 #include "MaterialSceneViewModes.h"
@@ -107,6 +109,7 @@
 #include "AccelerationStructureSelfTest.h"
 #include "AmbientCubemapSelfTest.h"
 #include "TranslucencyLightingVolumeSelfTest.h"
+#include "VirtualShadowCacheWorld.h"
 
 #include "CookedSelfTestShaders.h"
 #include "PolyteTestAssembly.h"
@@ -194,6 +197,7 @@
 #include <Renderer/TerrainFrame.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/VolumetricCloudNoiseDefinitions.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -906,6 +910,11 @@ constexpr const char* TranslucentAfterDofPassLabel = "Renderer.TranslucentAfterD
 constexpr const char* TranslucentAfterDofModulatePassLabel = "Renderer.TranslucentAfterDOFModulate";
 constexpr const char* TranslucencyComposePassLabel = "Renderer.TranslucencyCompose";
 constexpr const char* PostTranslucencyComposePassLabel = "Renderer.PostTranslucencyCompose";
+
+// 가상 그림자의 화면 마스크 pass 이름이다(위와 같다).
+constexpr const char* VirtualShadowDirectionalMaskPassLabel =
+    "Renderer.VirtualShadowDirectionalMask";
+constexpr const char* VirtualShadowLocalMaskPassLabel = "Renderer.VirtualShadowLocalMask";
 
 // 그래프의 first번 pass부터 이름이 name인 pass 수다.
 uint32 CountGraphPasses(const render::RenderGraph& graph, uint32 first, const char* name) noexcept {
@@ -9443,8 +9452,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
     if (mode == VolumetricCloudSceneMode::CloudFogLateNoDisable ||
-        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable) {
+        mode == VolumetricCloudSceneMode::CloudTemporalNoDisable ||
+        VolumetricCloudSceneFogPlate(mode)) {
         desc.volumetricCloud.minDistanceKmToDisableDisocclusion = 0.0f;
+    } else if (VolumetricCloudSceneFogWater(mode)) {
+        // 물 판 run(44.5g절 VC8c 16)은 물이 끄는 거리 안이다.
+        desc.volumetricCloud.minDistanceKmToDisableDisocclusion = VolumetricCloudFogWaterDisableKm;
     }
 
     // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
@@ -9540,7 +9553,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     }
 
     // 물 위 구름 run(44.5f절 VC6j)은 가림 상자가 물 상자다.
-    if (VolumetricCloudSceneWater(mode)) {
+    if (VolumetricCloudSceneWater(mode) || VolumetricCloudSceneFogWater(mode)) {
         boxTestMaterial = TestMaterial::Water;
     }
 
@@ -9565,11 +9578,26 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
     }
 
-    if (cloudOnTranslucent) {
+    if (cloudOnTranslucent || VolumetricCloudSceneFogWater(mode)) {
         instance.desc.localToWorld =
             Mat4d::Scale(VolumetricCloudSceneCloudPlateHalf * (1.0 / SimpleSceneCubeHalf)) *
             Mat4d::Translation(VolumetricCloudSceneCloudPlateCenter);
         instance.desc.actorWorldPosition = VolumetricCloudSceneCloudPlateCenter;
+    }
+
+    // 불투명 판 run(44.5g절 VC8c 16)은 구름 층 안에 끝이 화면 격자와 비스듬한 판을 둔다.
+    if (VolumetricCloudSceneFogPlate(mode)) {
+        const Vec3d axis = VolumetricCloudFogPlateAxis;
+        const Vec3d center =
+            axis * (VolumetricCloudFogPlateEdge + VolumetricCloudFogPlateHalf.x) +
+            Vec3d(0.0, 0.0, VolumetricCloudFogPlateBottom + VolumetricCloudFogPlateHalf.z);
+        const Mat4d rotation =
+            Mat4d::FromRows(Vec4d(axis.x, axis.y, 0.0, 0.0), Vec4d(-axis.y, axis.x, 0.0, 0.0),
+                            Vec4d(0.0, 0.0, 1.0, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0));
+        instance.desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudFogPlateHalf * (1.0 / SimpleSceneCubeHalf)) * rotation *
+            Mat4d::Translation(center);
+        instance.desc.actorWorldPosition = center;
     }
 
     instance.desc.flags = render::RenderInstanceVisible;
@@ -9606,9 +9634,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     localLight.cosOuterCone = render::RenderPointLightCosOuterCone;
     localLight.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
     localLight.volumetricScatteringIntensity = 1.0f;
-    const render::RenderLightAdd lights[] = {
-        {render::RenderLightId{SlotHandle{0, 1}}, VolumetricCloudSceneSun(mode)},
-        {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
+    // 밝아지는 해(VolumetricCloudSceneDimLight)는 min/max 재구성을 하는 backend에서만 쓴다. 다른
+    // backend는 history를 옮기지 않아 기본 시간 run과 같아야 한다.
+    out.brightens = mode == VolumetricCloudSceneMode::CloudTemporalNoDisable &&
+                    device.Info().backend == graphics::Backend::D3D12;
+    const render::RenderLightUpdate fullSun{render::RenderLightId{SlotHandle{0, 1}},
+                                            VolumetricCloudSceneSun(mode)};
+    render::RenderLightDesc firstSun = fullSun.desc;
+    if (out.brightens) {
+        firstSun.color = firstSun.color * VolumetricCloudSceneDimLight;
+    }
+
+    const render::RenderLightAdd lights[] = {{fullSun.id, firstSun},
+                                             {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
     const usize lightCount = VolumetricCloudSceneLocalLight(mode) ? 2 : 1;
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -9781,6 +9819,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (frameIndex > 0) {
             framePacket.changes =
                 skyCapture && frameIndex == 1 ? cloudChanges : render::SceneChangeList{};
+            if (last && out.brightens) {
+                framePacket.changes.lightUpdates =
+                    Span<const render::RenderLightUpdate>(&fullSun, 1);
+            }
+
             if (last && mode == VolumetricCloudSceneMode::CloudTemporalGone) {
                 framePacket.changes.volumetricCloudChanged = true;
                 framePacket.changes.volumetricCloud = packet.changes.volumetricCloud;
@@ -15242,7 +15285,7 @@ void RunParticleScene(const ParticleSceneCase& scene, graphics::Device& device,
     meshAdds[1].desc.sections = splitSections;
     const render::RenderMaterialId meshMaterial = MaterialIdOf(TestMaterial::Translucent);
     const render::RenderMaterialId wallMaterial = MaterialIdOf(TestMaterial::LitOccluded);
-    constexpr uint32 MaxObjects = 8;
+    constexpr uint32 MaxObjects = 16;
     render::RenderInstanceAdd instances[MaxObjects];
     Check(scene.objectCount <= MaxObjects, "particle scene objects fit");
     for (uint32 index = 0; index < scene.objectCount; ++index) {
@@ -18724,6 +18767,44 @@ void RetireVirtualShadowSceneAssets(graphics::Device& device, render::RenderHand
     }
 }
 
+// 장면 VS와 VC의 메시다. 메시 id의 자리 번호이기도 하다.
+enum VirtualShadowSceneMeshIndex : uint32 {
+    VirtualShadowSceneCubeMesh,
+    // 같은 cube이고 bounds만 넓다.
+    VirtualShadowSceneOffsetCubeMesh,
+    VirtualShadowSceneColumnMesh,
+    VirtualShadowSceneTubeMesh,
+    VirtualShadowScenePolyteMesh,
+    VirtualShadowScenePlateMesh,
+    VirtualShadowSceneMeshes
+};
+
+void FillVirtualShadowSceneMeshes(
+    const MaterialMesh& cube, const VirtualShadowSceneAssets& assets,
+    render::RenderMeshAdd (&meshes)[VirtualShadowSceneMeshes]) noexcept {
+    const render::RenderMeshDesc descs[VirtualShadowSceneMeshes] = {
+        MeshDescOf(cube, false),
+        MeshDescOf(cube, false),
+        assets.columnDesc,
+        assets.tube.desc,
+#if SANDBOX_POLYTE_BUILD
+        PolyteSceneMeshDescOf(assets.polyte, assets.polyteDesc, true),
+#else
+        MeshDescOf(cube, false),
+#endif
+        assets.plate.desc};
+    for (uint32 index = 0; index < VirtualShadowSceneMeshes; ++index) {
+        meshes[index] =
+            render::RenderMeshAdd{render::RenderMeshId{SlotHandle{index, 1}}, descs[index]};
+    }
+
+    // 머티리얼이 정점을 미는 거리(40 cm)만큼 넓은 상자다.
+    constexpr double Reach = 100.0;
+    render::RenderMeshDesc& offset = meshes[VirtualShadowSceneOffsetCubeMesh].desc;
+    offset.bounds.extent = Vec3d::Splat(Reach);
+    offset.bounds.sphereRadius = Reach * 2.0;
+}
+
 // 부분 하나의 첫 packet이다. packet이 가리키는 배열을 모두 가지므로 렌더러가 적용할 때까지 산다.
 class VirtualShadowSceneContent {
 public:
@@ -18732,25 +18813,7 @@ public:
                               VirtualShadowScenePart part) noexcept
         : content_(&content), particles_(allocator), part_(part) {
         materialCount_ = FillMaterialAdds(content, materials_);
-        const render::RenderMeshDesc descs[MeshCount] = {
-            MeshDescOf(cube, false),
-            MeshDescOf(cube, false),
-            assets.columnDesc,
-            assets.tube.desc,
-#if SANDBOX_POLYTE_BUILD
-            PolyteSceneMeshDescOf(assets.polyte, assets.polyteDesc, true),
-#else
-            MeshDescOf(cube, false),
-#endif
-            assets.plate.desc};
-        for (uint32 index = 0; index < MeshCount; ++index) {
-            meshes_[index] = render::RenderMeshAdd{MeshId(index), descs[index]};
-        }
-
-        // 머티리얼이 정점을 미는 거리(40 cm)만큼 넓은 상자다.
-        constexpr double Reach = 100.0;
-        meshes_[OffsetCube].desc.bounds.extent = Vec3d::Splat(Reach);
-        meshes_[OffsetCube].desc.bounds.sphereRadius = Reach * 2.0;
+        FillVirtualShadowSceneMeshes(cube, assets, meshes_);
         if (IsWideVirtualShadowScenePart(part)) {
             AddWide();
             return;
@@ -18760,13 +18823,13 @@ public:
         for (uint32 index = 0; index < VirtualShadowSceneObjects; ++index) {
             if (part == VirtualShadowScenePart::Layered) {
                 // 여러 겹 콘텐츠에는 상자의 머티리얼이 없어 엔진 기본으로 그린다.
-                AddBox(CubeMesh, VirtualShadowSceneBox(part, index), render::RenderMaterialId{},
-                       true);
+                AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneBox(part, index),
+                       render::RenderMaterialId{}, true);
             } else if (part == VirtualShadowScenePart::Objects) {
                 AddObject(static_cast<VirtualShadowSceneObject>(index));
             } else if (part != VirtualShadowScenePart::Terrain ||
                        !IsVirtualShadowSceneRidge(index)) {
-                AddBox(CubeMesh, VirtualShadowSceneBox(part, index),
+                AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneBox(part, index),
                        MaterialIdOf(TestMaterial::UnlitConstant), true);
             }
         }
@@ -18824,14 +18887,6 @@ public:
     }
 
 private:
-    static constexpr uint32 CubeMesh = 0;
-    // 같은 cube이고 bounds만 넓다.
-    static constexpr uint32 OffsetCube = 1;
-    static constexpr uint32 ColumnMesh = 2;
-    static constexpr uint32 TubeMesh = 3;
-    static constexpr uint32 PolyteMesh = 4;
-    static constexpr uint32 PlateMesh = 5;
-    static constexpr uint32 MeshCount = 6;
     static constexpr uint32 MaxInstances = VirtualShadowSceneObjects + 1 + VirtualShadowScenePlates;
     static constexpr uint32 MaxSections = 4;
 
@@ -18872,12 +18927,12 @@ private:
 
     // 구름과 하늘의 부분이다: 해를 막는 판과, capture 부분에서는 하늘빛을 받는 기둥이다.
     void AddWide() noexcept {
-        AddBox(CubeMesh, VirtualShadowSceneRoof(part_), MaterialIdOf(TestMaterial::UnlitConstant),
-               true);
+        AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneRoof(part_),
+               MaterialIdOf(TestMaterial::UnlitConstant), true);
         // 화면에 나오면 하늘을 가린다.
         instances_[instanceCount_ - 1].desc.flags |= render::RenderInstanceNoMainPass;
         if (part_ == VirtualShadowScenePart::CloudCapture) {
-            AddBox(CubeMesh, VirtualShadowSceneCapturePillar(),
+            AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneCapturePillar(),
                    MaterialIdOf(TestMaterial::LitConstant), false);
         }
     }
@@ -18886,15 +18941,15 @@ private:
         if (part_ == VirtualShadowScenePart::Layered) {
             constexpr TestMaterial Materials[2] = {TestMaterial::LayerMix, TestMaterial::ToonLit};
             for (uint32 side = 0; side < 2; ++side) {
-                AddBox(CubeMesh, VirtualShadowSceneHalfFloor(side), MaterialIdOf(Materials[side]),
-                       false);
+                AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneHalfFloor(side),
+                       MaterialIdOf(Materials[side]), false);
             }
 
             return;
         }
 
         if (part_ != VirtualShadowScenePart::Terrain) {
-            AddBox(CubeMesh, VirtualShadowSceneFloor(part_),
+            AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneFloor(part_),
                    MaterialIdOf(part_ == VirtualShadowScenePart::Objects
                                     ? TestMaterial::LitConstant
                                     : TestMaterial::UnlitConstant),
@@ -18927,27 +18982,28 @@ private:
         const render::RenderMaterialId engineDefault{};
         switch (object) {
         case VirtualShadowSceneObject::Masked:
-            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::Masked), true);
+            AddBox(VirtualShadowSceneCubeMesh, box, MaterialIdOf(TestMaterial::Masked), true);
             break;
         case VirtualShadowSceneObject::WorldOffset:
-            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::Wpo), true);
+            AddBox(VirtualShadowSceneOffsetCubeMesh, box, MaterialIdOf(TestMaterial::Wpo), true);
             break;
         case VirtualShadowSceneObject::ViewOffset:
-            AddBox(OffsetCube, box, MaterialIdOf(TestMaterial::ViewOffset), true);
+            AddBox(VirtualShadowSceneOffsetCubeMesh, box, MaterialIdOf(TestMaterial::ViewOffset),
+                   true);
             break;
         case VirtualShadowSceneObject::Skinned:
             desc.kind = render::RenderInstanceKind::SkinnedMesh;
             desc.localToWorld =
                 Mat4d::Translation(center - Vec3d(0.0, 0.0, SkinnedSceneHeight * 0.5));
             SkinnedScenePose(1.0, bones_);
-            pose_.id = Add(desc, ColumnMesh, engineDefault, true);
+            pose_.id = Add(desc, VirtualShadowSceneColumnMesh, engineDefault, true);
             pose_.bones = bones_;
             pose_.teleport = true;
             hasPose_ = true;
             break;
         case VirtualShadowSceneObject::Spline:
-            Add(SplineMeshSceneTube(center), TubeMesh, MaterialIdOf(TestMaterial::LitConstant),
-                true);
+            Add(SplineMeshSceneTube(center), VirtualShadowSceneTubeMesh,
+                MaterialIdOf(TestMaterial::LitConstant), true);
             break;
         case VirtualShadowSceneObject::Polyte: {
 #if SANDBOX_POLYTE_BUILD
@@ -18955,9 +19011,10 @@ private:
             constexpr double SphereScale = 0.5;
             static_assert(PolyteTestShape::SectionCount <= MaxSections);
             desc.localToWorld = Mat4d::Scale(Vec3d::Splat(SphereScale)) * desc.localToWorld;
-            Add(desc, PolyteMesh, engineDefault, true, PolyteTestShape::SectionCount);
+            Add(desc, VirtualShadowScenePolyteMesh, engineDefault, true,
+                PolyteTestShape::SectionCount);
 #else
-            AddBox(PolyteMesh, box, engineDefault, true);
+            AddBox(VirtualShadowScenePolyteMesh, box, engineDefault, true);
 #endif
             break;
         }
@@ -18972,7 +19029,7 @@ private:
         }
 
         default:
-            AddBox(CubeMesh, box, MaterialIdOf(TestMaterial::LitConstant), true);
+            AddBox(VirtualShadowSceneCubeMesh, box, MaterialIdOf(TestMaterial::LitConstant), true);
             break;
         }
     }
@@ -18980,13 +19037,14 @@ private:
     // 빛을 받는 것이다.
     void AddReceiver() noexcept {
         if (part_ == VirtualShadowScenePart::Water) {
-            AddBox(CubeMesh, VirtualShadowSceneWater(), MaterialIdOf(TestMaterial::Water), false);
+            AddBox(VirtualShadowSceneCubeMesh, VirtualShadowSceneWater(),
+                   MaterialIdOf(TestMaterial::Water), false);
         } else if (part_ == VirtualShadowScenePart::Translucent) {
             constexpr TestMaterial Materials[VirtualShadowScenePlates] = {
                 TestMaterial::ThinTranslucent, TestMaterial::TranslucentVolumePerVertexDirectional,
                 TestMaterial::TranslucentVolumeNonDirectional};
             for (uint32 plate = 0; plate < VirtualShadowScenePlates; ++plate) {
-                AddBox(PlateMesh, VirtualShadowScenePlateTransform(plate),
+                AddBox(VirtualShadowScenePlateMesh, VirtualShadowScenePlateTransform(plate),
                        MaterialIdOf(Materials[plate]), false);
             }
         } else if (part_ == VirtualShadowScenePart::Volume) {
@@ -19000,7 +19058,7 @@ private:
     VirtualShadowScenePart part_;
     render::RenderMaterialAdd materials_[TestMaterialCount + 1];
     uint32 materialCount_ = 0;
-    render::RenderMeshAdd meshes_[MeshCount];
+    render::RenderMeshAdd meshes_[VirtualShadowSceneMeshes];
     render::RenderInstanceAdd instances_[MaxInstances];
     render::RenderMaterialId sections_[MaxInstances][MaxSections];
     uint32 instanceCount_ = 0;
@@ -19060,7 +19118,11 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     polyteCaps.deferredShaders = gpu.HasDeferredShaders();
     renderer.SetPolyteCaps(polyteCaps);
     UniquePtr<VirtualShadowSceneContent> scene;
-    if (ok && !skipped) {
+    // 가상 그림자를 쓰지 못하는 장치도 해 아래에서 atlas로 한 번 그려, 쓰지 않는 기능이 오류를 내지
+    // 않는지 본다.
+    const bool drawsAtlasOnly =
+        skipped && part == VirtualShadowScenePart::Objects && gpu.HasDeferredShaders();
+    if (ok && (!skipped || drawsAtlasOnly)) {
         auto made = UniquePtr<VirtualShadowSceneContent>::TryMake(allocator, allocator, content,
                                                                   cube, assets, part);
         if (made) {
@@ -19085,9 +19147,15 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
         const uint32 image = imageCount++;
-        // 구름을 추적하는 첫 자리는 프레임 번호를 8로 나눈 나머지로 고른 잡음이 정한다. 그림마다
-        // 같은 나머지로 시작해야 그림 사이의 차이가 그림자뿐이다.
-        constexpr uint64 NoiseFrames = 8;
+        // 구름을 추적하는 첫 자리는 프레임 번호로 고른 잡음이 정한다. 그림마다 같은 잡음으로
+        // 시작해야 그림 사이의 차이가 그림자뿐이다. 잡음은 되풀이되지 않고 프레임마다 정해진
+        // 폭만큼 옮겨 간다(개정 928). 이만큼 건너뛰면 0.0002 안으로 돌아온다. 첫 자리가 한 걸음의
+        // 끝에서 처음으로 넘어가는 화소는 값이 튀므로, 그런 화소가 거의 없을 만큼 가까워야 한다.
+        // 8로 나눈 나머지를 쓰는 다른 잡음도 그대로다.
+        constexpr uint64 NoiseFrames = 10336;
+        constexpr uint32 NoiseShift =
+            static_cast<uint32>(NoiseFrames * VOLUMETRIC_CLOUD_TRACE_NOISE_STEP);
+        static_assert(math::Min(NoiseShift, 0u - NoiseShift) < (1u << 20) && NoiseFrames % 8 == 0);
         if (image != 0) {
             frame = (frame + NoiseFrames - 1) / NoiseFrames * NoiseFrames;
         }
@@ -19129,6 +19197,13 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
                                              outputs, frameRetired)
                               .IsOk() &&
                           outputs.Size() == 1;
+                if (isDrawn && shadow != VirtualShadowSceneShadow::Virtual) {
+                    Check(CountGraphPasses(graph, 0, VirtualShadowDirectionalMaskPassLabel) +
+                                  CountGraphPasses(graph, 0, VirtualShadowLocalMaskPassLabel) ==
+                              0,
+                          "scene VS a view without virtual shadows makes no screen masks");
+                }
+
                 if (isDrawn && isLast) {
                     auto handle = graph.ExportTexture(outputs[0].sceneColor);
                     isDrawn = handle.IsOk();
@@ -19155,6 +19230,7 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         }
 
         Check(isDrawn, "scene VS draws and reads back its image");
+        Check(!renderer.VirtualShadows().HasFailed(), "scene VS virtual shadows never fail");
         if (isDrawn && !added.IsEmpty()) {
             // 장면의 광원은 하나이고, 넣고 빼는 동안 앞쪽 행만 쓴다.
             constexpr uint32 LightRows = 2;
@@ -19168,7 +19244,6 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
             Check(isRead == isVirtual && renderer.Shadows().views.IsEmpty() !=
                                              (shadow == VirtualShadowSceneShadow::Atlas),
                   "scene VS shadows its light the requested way");
-            Check(!isVirtual || shadows.IsUsable(), "scene VS virtual shadows stay available");
         }
 
         return isDrawn;
@@ -19178,6 +19253,15 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     constexpr uint32 UnlitFrames = 6;
     const uint32 frames = VirtualShadowSceneFrames(part);
     ok = ok && (skipped || draw(VirtualShadowSceneShadow::None, UnlitFrames, {}, {}, images.unlit));
+    if (ok && drawsAtlasOnly) {
+        const render::RenderLightAdd sun{
+            render::RenderLightId{SlotHandle{0, 1}},
+            VirtualShadowSceneLight(part, 0, VirtualShadowSceneShadow::Atlas)};
+        ok = draw(VirtualShadowSceneShadow::Atlas, 1, {},
+                  Span<const render::RenderLightAdd>(&sun, 1),
+                  images.Of(VirtualShadowSceneShadow::Atlas));
+    }
+
     render::RenderLightId present;
     for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLightCount(part); ++light) {
         for (uint32 index = 0; ok && index < VirtualShadowSceneShadows; ++index) {
@@ -19253,6 +19337,675 @@ void RunVirtualShadowScene(graphics::Device& device, Allocator& allocator,
 
     if (made) {
         RetireVirtualShadowSceneAssets(device, handles, *made.Value(), removals);
+    }
+}
+
+// 장면 VC의 렌더러 하나다. 같은 packet을 받는 것들을 나란히 연다. 장면 VS의 화면 마스크 부분도
+// 쓴다.
+class VirtualShadowCacheRenderer {
+public:
+    VirtualShadowCacheRenderer(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, const LoadedContent& content,
+                               bool cache, bool occlusion) noexcept
+        : device_(&device), handles_(&handles), allocator_(&allocator), pool_(allocator, device),
+          arena_(allocator), cache_(allocator, device), scheduler_(allocator),
+          renderer_(allocator, DescOf(device, scheduler_)),
+          gpu_(allocator, renderer_, GpuDescOf(content)) {
+        renderer_.SetMaxTerrainDataElements(device.Caps().limits.texelBufferElements);
+        SetSettings(VirtualShadowCacheSettings(cache, occlusion));
+    }
+
+    VirtualShadowCacheRenderer(const VirtualShadowCacheRenderer&) = delete;
+    VirtualShadowCacheRenderer& operator=(const VirtualShadowCacheRenderer&) = delete;
+
+    // 실패하면 거짓이다. 가상 그림자를 쓰지 못하는 장치면 supported가 거짓이다.
+    bool Open(render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+              const render::SharedConstantSlotTable& slots, bool& supported) noexcept {
+        if (!gpu_.Open(engineShaders, &projectShaders, slots) ||
+            !gpu_.InstallMaterialContext(*handles_)) {
+            return false;
+        }
+
+        render::VirtualShadowCaps caps = render::VirtualShadowCapsOf(*device_);
+        caps.supported = caps.supported && gpu_.HasVirtualShadowShaders();
+        supported = caps.supported;
+        renderer_.SetVirtualShadowCaps(caps);
+        render::PolyteCaps polyteCaps = render::PolyteCapsOf(*device_);
+        polyteCaps.deferredShaders = gpu_.HasDeferredShaders();
+        renderer_.SetPolyteCaps(polyteCaps);
+        return true;
+    }
+
+    // 프레임 하나를 그려 장면 색을 out에 읽는다. pixels는 나눠 쓰는 임시 자리다.
+    bool Draw(const render::RendererFramePacket& packet, uint64 frame,
+              Array<render::RenderHandle>& removals, Array<uint8>& pixels,
+              VirtualShadowCacheImage& out) noexcept {
+        gpu_.CollectSceneReadbacks(*device_, VirtualShadowCacheSceneId);
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = device_;
+        graphDesc.handles = handles_;
+        graphDesc.pool = &pool_;
+        graphDesc.arena = &arena_;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> retired(*allocator_);
+        render::RenderHandle exported;
+        bool isDrawn = false;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(*allocator_);
+            isDrawn = renderer_.ApplyFrame(packet, frame).IsOk() &&
+                      gpu_.UploadScene(*device_, *handles_, VirtualShadowCacheSceneId).IsOk() &&
+                      gpu_.AddScenePasses(*device_, *handles_, graph, cache_,
+                                          VirtualShadowCacheSceneId, outputs, retired)
+                          .IsOk() &&
+                      outputs.Size() == 1;
+            if (isDrawn) {
+                auto handle = graph.ExportTexture(outputs[0].sceneColor);
+                isDrawn = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+            }
+
+            isDrawn = isDrawn && graph.Execute().IsOk();
+            if (!isDrawn) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        constexpr usize Bytes = static_cast<usize>(VirtualShadowCacheSceneSize.x) *
+                                static_cast<usize>(VirtualShadowCacheSceneSize.y) * 4 *
+                                sizeof(uint16);
+        isDrawn = device_->WaitIdle().IsOk() && isDrawn &&
+                  ReadExported(*device_, *handles_, exported, Bytes, pixels) && out.Load(pixels);
+        RetireHandle(*device_, *handles_, exported, removals);
+        for (const render::RenderHandle handle : retired) {
+            RetireHandle(*device_, *handles_, handle, removals);
+        }
+
+        return isDrawn;
+    }
+
+    render::VirtualShadowPageStats Stats() const noexcept {
+        return gpu_.VirtualShadowStatsOf(VirtualShadowCacheSceneId);
+    }
+
+    render::VirtualShadowHiddenStats Hidden() const noexcept {
+        return gpu_.VirtualShadowHiddenOf(VirtualShadowCacheSceneId);
+    }
+
+    // 셋째 렌더러도 견주는 그림자가 가상 그림자인지 본다.
+    bool UsesVirtualShadows() const noexcept {
+        const render::RendererVirtualShadows& shadows = renderer_.VirtualShadows();
+        return shadows.IsUsable() && shadows.IsRead(0) && renderer_.Shadows().views.IsEmpty();
+    }
+
+    void SetSettings(const render::RendererSystemSettings& settings) noexcept {
+        renderer_.SetSystemSettings(settings);
+        gpu_.SetSystemSettings(settings);
+    }
+
+    // 광원 행 [0, rows) 가운데 화면이 가상 그림자로 읽는 것의 수다.
+    uint32 CountVirtualLights(uint32 rows) const noexcept {
+        uint32 count = 0;
+        for (uint32 row = 0; row < rows; ++row) {
+            count += renderer_.VirtualShadows().IsRead(row) ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    // 화면 밖의 광원은 읽지 않는다.
+    bool ReadsSpot() const noexcept {
+        return renderer_.VirtualShadows().IsRead(VirtualShadowCacheSpotRow);
+    }
+
+    // 작은 광원이 아직 그리지 않은 변화가 있는가다. 그러면 그림자가 지금의 장면과 다를 수 있다.
+    bool HasDeferredShadows() const noexcept {
+        const render::VirtualShadowMapList* const maps = renderer_.VirtualShadows().Maps();
+        return maps != nullptr && maps->DeferredLights() != 0;
+    }
+
+    // 작은 광원이 물체의 변화를 미루는가와, 미룬 것을 이번 프레임에 그렸는가다.
+    bool FreezesSmallLamp() const noexcept {
+        const render::RendererVirtualShadows& shadows = renderer_.VirtualShadows();
+        const uint32 light = shadows.LightOf(VirtualShadowCacheSmallLampRow, 0);
+        return light != render::NoVirtualShadow && shadows.Maps()->IsFrozen(light);
+    }
+
+    bool RedrawsSmallLamp() const noexcept {
+        const render::RendererVirtualShadows& shadows = renderer_.VirtualShadows();
+        const uint32 light = shadows.LightOf(VirtualShadowCacheSmallLampRow, 0);
+        return light != render::NoVirtualShadow && shadows.Maps()->Redraws(light);
+    }
+
+    void Close(Array<render::RenderHandle>& removals) noexcept {
+        Array<render::RenderHandle> closed(*allocator_);
+        gpu_.Close(*device_, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(*device_, *handles_, handle, removals);
+        }
+    }
+
+private:
+    static render::RendererDesc DescOf(const graphics::Device& device,
+                                       WorkerScheduler& scheduler) noexcept {
+        render::RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = render::DefaultFrameSlots;
+        desc.gpuSceneCapacity = 64;
+        desc.maxLightGridEntries = device.Caps().limits.texelBufferElements;
+        return desc;
+    }
+
+    static render::RendererGpuDesc GpuDescOf(const LoadedContent& content) noexcept {
+        render::RendererGpuDesc desc;
+        desc.builtinResources = content.builtins;
+        desc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+        desc.irisNormal = content.irisNormal;
+        desc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+        desc.depthPrepass = true;
+        return desc;
+    }
+
+    graphics::Device* device_;
+    render::RenderHandleTable* handles_;
+    Allocator* allocator_;
+    render::GraphResourcePool pool_;
+    FrameArena arena_;
+    render::PipelineCache cache_;
+    WorkerScheduler scheduler_;
+    render::Renderer renderer_;
+    render::RendererGpu gpu_;
+};
+
+// 장면 VC에서 바뀌지 않는 것(머티리얼, 메시, 산마루 지형)이다. 새로 연 렌더러의 첫
+// packet에 든다.
+struct VirtualShadowCacheContent {
+    VirtualShadowCacheContent(const LoadedContent& content, const MaterialMesh& cube,
+                              const VirtualShadowSceneAssets& assets) noexcept
+        : content(&content) {
+        materialCount = FillMaterialAdds(content, materials);
+        FillVirtualShadowSceneMeshes(cube, assets, meshes);
+        terrainMaterial = MaterialIdOf(TestMaterial::LitConstant);
+        terrain.id = render::RenderTerrainId{SlotHandle{0, 1}};
+        terrain.desc = TerrainSceneFlatDesc(
+            assets.heightmaps[1], Span<const render::RenderMaterialId>(&terrainMaterial, 1),
+            FlatTerrainLods);
+        PlaceVirtualShadowSceneRidge(terrain.desc);
+    }
+
+    VirtualShadowCacheContent(const VirtualShadowCacheContent&) = delete;
+    VirtualShadowCacheContent& operator=(const VirtualShadowCacheContent&) = delete;
+
+    void Bind(render::SceneChangeList& changes) const noexcept {
+        changes.materialAdds = Span<const render::RenderMaterialAdd>(materials, materialCount);
+        changes.engineDefaultMaterial = EngineDefaultMaterialId;
+        changes.subsurfaceProfileAdds = content->profileAdds.View();
+        changes.toonProfileAdds = content->toonProfileAdds.View();
+        changes.specularProfileAdds = content->specularProfileAdds.View();
+        changes.meshAdds = meshes;
+        changes.terrainAdds = Span<const render::RenderTerrainAdd>(&terrain, 1);
+    }
+
+    VirtualShadowCacheAssets Assets() const noexcept {
+        VirtualShadowCacheAssets out;
+        out.cube = meshes[VirtualShadowSceneCubeMesh].id;
+        out.offsetCube = meshes[VirtualShadowSceneOffsetCubeMesh].id;
+        out.column = meshes[VirtualShadowSceneColumnMesh].id;
+        out.polyte = meshes[VirtualShadowScenePolyteMesh].id;
+#if SANDBOX_POLYTE_BUILD
+        // 반지름 100 cm 구다.
+        out.polyteScale = 0.5;
+        out.polyteSections = PolyteTestShape::SectionCount;
+        static_assert(PolyteTestShape::SectionCount <= VirtualShadowCacheMaxSections);
+#endif
+        out.lit = MaterialIdOf(TestMaterial::LitConstant);
+        out.masked = MaterialIdOf(TestMaterial::Masked);
+        out.wave = MaterialIdOf(TestMaterial::WaveOffset);
+        return out;
+    }
+
+    const LoadedContent* content;
+    render::RenderMaterialAdd materials[TestMaterialCount + 1];
+    uint32 materialCount = 0;
+    render::RenderMeshAdd meshes[VirtualShadowSceneMeshes];
+    render::RenderMaterialId terrainMaterial;
+    render::RenderTerrainAdd terrain;
+};
+
+// 프레임마다 다시 그린 페이지의 수다. 통계는 몇 프레임 늦게 오고 빠질 수도 있어 번호로
+// 적는다.
+struct VirtualShadowCacheCounts {
+    explicit VirtualShadowCacheCounts(Allocator& allocator) noexcept : pages(allocator) {
+    }
+
+    static constexpr uint32 Missing = NumericLimits<uint32>::Max();
+
+    bool Note(const render::VirtualShadowPageStats& stats) noexcept {
+        failedRequests = math::Max(failedRequests, stats.failedRequests);
+        poolBias = math::Max(poolBias, stats.poolBias);
+        while (pages.Size() <= stats.frame) {
+            if (!pages.TryPushBack(Missing)) {
+                return false;
+            }
+        }
+
+        if (stats.poolPages > 0) {
+            pages[stats.frame] = stats.initializedPages;
+        }
+
+        return true;
+    }
+
+    uint32 Of(usize frame) const noexcept {
+        return frame < pages.Size() ? pages[frame] : Missing;
+    }
+
+    Array<uint32> pages;
+    uint32 failedRequests = 0;
+    // 풀이 차서 그림자를 성기게 한 만큼이다. 0이 아니면 두 렌더러의 단계가 달라질 수 있다.
+    float poolBias = 0.0f;
+};
+
+// 장면 VC의 부분 하나다. 가상 그림자를 쓰지 못하는 장치면 skipped를 참으로 한다.
+void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
+                               render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                               render::ShaderSet& projectShaders,
+                               const render::SharedConstantSlotTable& slots,
+                               const LoadedContent& content,
+                               const VirtualShadowCacheContent& shared, VirtualShadowCachePart part,
+                               Array<render::RenderHandle>& removals, bool& skipped) noexcept {
+    const auto open = [&](bool cache, bool occlusion) noexcept {
+        auto made = UniquePtr<VirtualShadowCacheRenderer>::TryMake(
+            allocator, device, allocator, handles, content, cache, occlusion);
+        UniquePtr<VirtualShadowCacheRenderer> renderer;
+        bool supported = false;
+        if (made) {
+            renderer = Move(made.Value());
+        }
+
+        Check(static_cast<bool>(renderer) &&
+                  renderer->Open(engineShaders, projectShaders, slots, supported),
+              "the scene VC renderer opens with its material context");
+        skipped = skipped || !supported;
+        return renderer;
+    };
+
+    constexpr uint32 RendererCount = 2;
+    constexpr uint32 Cached = 0;
+    constexpr uint32 Uncached = 1;
+    UniquePtr<VirtualShadowCacheRenderer> renderers[RendererCount];
+    // 막는 물체로 거르는 것(11장)도 캐시와 함께 켠 쪽에만 둔다.
+    renderers[Cached] = open(true, true);
+    renderers[Uncached] = open(false, false);
+    bool ok = !skipped;
+
+    VirtualShadowCacheWorld world(part, shared.Assets());
+    // 앞 프레임의 그림은 캐시를 끈 쪽의 것이다. 두 그림을 번갈아 쓴다.
+    VirtualShadowCacheImage cachedImage(allocator);
+    VirtualShadowCacheImage uncachedImages[2] = {VirtualShadowCacheImage(allocator),
+                                                 VirtualShadowCacheImage(allocator)};
+    VirtualShadowCacheImage fresh(allocator);
+    VirtualShadowCacheCounts counts[RendererCount] = {VirtualShadowCacheCounts(allocator),
+                                                      VirtualShadowCacheCounts(allocator)};
+    Array<uint8> pixels(allocator);
+    uint64 frame = FirstFrame;
+    uint32 total = 0;
+    uint32 skippedFrames = 0;
+    uint32 eventFrames = 0;
+    uint32 movedFrames = 0;
+    uint32 wrongFrames = 0;
+    // 켠 쪽이 가려져서 버린 것이 있던 프레임의 수(보통 메시, Polyte)다.
+    uint32 hiddenMeshFrames = 0;
+    uint32 hiddenPolyteFrames = 0;
+    // 작은 광원이 변화를 미룬 프레임과, 미룬 것을 그린 프레임의 수다.
+    uint32 frozenFrames = 0;
+    uint32 redrawnFrames = 0;
+    bool isUncachedWhole = true;
+    bool isSpotUnseen = true;
+    uint64 firstStill = 0;
+    uint64 lastStill = 0;
+    const auto report = [&](const char* what, const VirtualShadowCacheDifference& difference) {
+        // 앞의 몇 프레임이면 어디서 시작했는지 알 수 있다.
+        constexpr uint32 MaxReports = 8;
+        if (difference.pixels >= VirtualShadowCacheMaxWrongPixels && wrongFrames++ < MaxReports) {
+            printf("    scene VC %s frame %u, %s: %u pixels differ, largest %.3f at "
+                   "(%d, %d)\n",
+                   VirtualShadowCachePartName(part), total, what, difference.pixels,
+                   static_cast<double>(difference.largest), difference.worst.x, difference.worst.y);
+        }
+    };
+
+    // 지금의 장면으로 새로 연 렌더러를 그려 두 그림과 견준다. 두 렌더러가 같은 이력
+    // 때문에 함께 틀리는 것을 본다.
+    const auto checkFresh = [&](const render::ViewDesc& view) noexcept {
+        constexpr uint32 FreshFrames = 40;
+        const UniquePtr<VirtualShadowCacheRenderer> renderer = open(true, false);
+        bool isDrawn = static_cast<bool>(renderer);
+        VirtualShadowCacheChanges changes;
+        world.CollectScene(changes);
+        for (uint32 step = 0; isDrawn && step < FreshFrames; ++step) {
+            render::RendererFramePacket packet;
+            packet.scene = VirtualShadowCacheSceneId;
+            render::ViewDesc freshView = view;
+            freshView.cut = step == 0;
+            // 마지막 프레임이 견줄 프레임과 같은 번호다. 화소마다 흔드는 무늬가 번호를
+            // 읽는다.
+            freshView.frameIndex = view.frameIndex - (FreshFrames - 1 - step);
+            packet.views = Span<const render::ViewDesc>(&freshView, 1);
+            if (step == 0) {
+                shared.Bind(packet.changes);
+                changes.Bind(packet.changes);
+            }
+
+            isDrawn =
+                renderer->Draw(packet, frame - (FreshFrames - 1 - step), removals, pixels, fresh);
+        }
+
+        Check(isDrawn, "scene VC draws with a freshly opened renderer");
+        if (isDrawn) {
+            Check(renderer->UsesVirtualShadows(), "scene VC reads virtual shadows");
+            report("cache on against a fresh renderer",
+                   CompareVirtualShadowCacheImages(cachedImage, fresh));
+            report("cache off against a fresh renderer",
+                   CompareVirtualShadowCacheImages(uncachedImages[total % 2], fresh));
+        }
+
+        if (renderer) {
+            renderer->Close(removals);
+        }
+
+        return isDrawn;
+    };
+
+    while (ok && !world.IsFinished()) {
+        ++frame;
+        const VirtualShadowCacheFrame now = world.Advance();
+        VirtualShadowCacheChanges changes;
+        world.CollectChanges(changes);
+        render::RendererFramePacket packet;
+        packet.scene = VirtualShadowCacheSceneId;
+        packet.views = Span<const render::ViewDesc>(&now.view, 1);
+        if (total == 0) {
+            shared.Bind(packet.changes);
+        }
+
+        changes.Bind(packet.changes);
+        ++total;
+        const VirtualShadowCacheImage& previous = uncachedImages[(total + 1) % 2];
+        VirtualShadowCacheImage& uncachedImage = uncachedImages[total % 2];
+        ok = renderers[Cached]->Draw(packet, frame, removals, pixels, cachedImage) &&
+             renderers[Uncached]->Draw(packet, frame, removals, pixels, uncachedImage) &&
+             counts[Cached].Note(renderers[Cached]->Stats()) &&
+             counts[Uncached].Note(renderers[Uncached]->Stats());
+
+        if (!ok) {
+            printf("    scene VC %s stopped at frame %u\n", VirtualShadowCachePartName(part),
+                   total);
+            break;
+        }
+
+        const render::VirtualShadowHiddenStats hidden = renderers[Cached]->Hidden();
+        const render::VirtualShadowHiddenStats whole = renderers[Uncached]->Hidden();
+        hiddenMeshFrames += hidden.meshes > 0 ? 1u : 0u;
+        hiddenPolyteFrames += hidden.polyteNodes + hidden.polyteClusters > 0 ? 1u : 0u;
+        isUncachedWhole = isUncachedWhole && whole.meshes == 0 && whole.polyteInstances == 0 &&
+                          whole.polyteNodes == 0 && whole.polyteClusters == 0;
+        if (now.isStill) {
+            firstStill = firstStill == 0 ? frame : firstStill;
+            lastStill = frame;
+        }
+
+        isSpotUnseen = isSpotUnseen && (!now.looksAway || !renderers[Cached]->ReadsSpot());
+        frozenFrames += renderers[Cached]->FreezesSmallLamp() ? 1u : 0u;
+        redrawnFrames += renderers[Cached]->RedrawsSmallLamp() ? 1u : 0u;
+        if (now.compares && !renderers[Cached]->HasDeferredShadows()) {
+            report("cache on against off",
+                   CompareVirtualShadowCacheImages(cachedImage, uncachedImage));
+        } else {
+            ++skippedFrames;
+        }
+
+        if (now.hasEvent && !previous.IsEmpty()) {
+            ++eventFrames;
+            movedFrames += ChangesVirtualShadowCacheImage(previous, uncachedImage) ? 1u : 0u;
+        }
+
+        if (now.checksFresh) {
+            ok = checkFresh(now.view);
+        }
+    }
+
+    if (!skipped) {
+        Check(ok, "scene VC draws and reads back every frame");
+    }
+
+    if (ok) {
+        uint64 sums[RendererCount] = {};
+        uint32 sampled = 0;
+        uint32 stillSamples = 0;
+        bool isStillClean = true;
+        for (uint64 at = 0; at <= frame; ++at) {
+            const uint32 pages[RendererCount] = {counts[Cached].Of(at), counts[Uncached].Of(at)};
+            if (pages[Cached] == VirtualShadowCacheCounts::Missing ||
+                pages[Uncached] == VirtualShadowCacheCounts::Missing) {
+                continue;
+            }
+
+            ++sampled;
+            sums[Cached] += pages[Cached];
+            sums[Uncached] += pages[Uncached];
+            if (firstStill != 0 && at >= firstStill && at <= lastStill) {
+                ++stillSamples;
+                isStillClean = isStillClean && pages[Cached] == 0 && pages[Uncached] > 0;
+            }
+        }
+
+        printf("    scene VC %s: %u frames, %u wrong, %u not compared, %u of %u "
+               "changes visible, "
+               "%u frames counted, %llu pages drawn with the cache and %llu without\n",
+               VirtualShadowCachePartName(part), total, wrongFrames, skippedFrames, movedFrames,
+               eventFrames, sampled, static_cast<unsigned long long>(sums[Cached]),
+               static_cast<unsigned long long>(sums[Uncached]));
+        printf("    scene VC %s: occluders hid meshes in %u frames and Polyte clusters in %u\n",
+               VirtualShadowCachePartName(part), hiddenMeshFrames, hiddenPolyteFrames);
+        printf("    scene VC %s: the small lamp waited in %u frames and was drawn again in %u\n",
+               VirtualShadowCachePartName(part), frozenFrames, redrawnFrames);
+        Check(wrongFrames == 0, "scene VC draws the same shadows with and without the cache");
+        Check(hiddenMeshFrames > 0 && hiddenPolyteFrames > 0,
+              "scene VC skips meshes and Polyte clusters behind an occluder");
+        Check(isUncachedWhole, "scene VC skips nothing with occlusion off");
+        Check(skippedFrames * 4 < total, "scene VC compares most of its frames");
+        Check(movedFrames * 2 > eventFrames, "scene VC changes are visible in the image");
+        Check(renderers[Cached]->UsesVirtualShadows() && renderers[Uncached]->UsesVirtualShadows(),
+              "scene VC reads virtual shadows");
+        Check(isSpotUnseen, "scene VC turns away from its spot light");
+        Check(counts[Cached].failedRequests == 0 && counts[Uncached].failedRequests == 0 &&
+                  counts[Cached].poolBias == 0.0f && counts[Uncached].poolBias == 0.0f,
+              "scene VC fits in the smallest page pool");
+        Check(sampled * 2 > total && sums[Uncached] > 0,
+              "scene VC reads the page counts of most frames");
+        if (part == VirtualShadowCachePart::Rigid) {
+            Check(frozenFrames * 3 > total && redrawnFrames > 5,
+                  "scene VC puts off the changes around a small lamp and draws them later");
+            Check(sums[Cached] * 2 < sums[Uncached], "scene VC reuses pages with the cache");
+            Check(stillSamples > 0 && isStillClean,
+                  "scene VC draws no page while nothing changes with the cache");
+        } else {
+            Check(sums[Cached] < sums[Uncached], "scene VC reuses pages with the cache");
+        }
+    }
+
+    for (UniquePtr<VirtualShadowCacheRenderer>& renderer : renderers) {
+        if (renderer) {
+            renderer->Close(removals);
+        }
+    }
+}
+
+// 장면 VC(가상 그림자의 캐시 — Docs/Design/VirtualShadows 9.9절,
+// MaterialSceneVirtualShadowCache.h)다.
+void RunVirtualShadowCacheScene(graphics::Device& device, Allocator& allocator,
+                                render::RenderHandleTable& handles,
+                                render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                                const render::SharedConstantSlotTable& slots,
+                                const LoadedContent& content, const MaterialMesh& cube,
+                                Array<render::RenderHandle>& removals) noexcept {
+    if (content.materials[static_cast<uint32>(TestMaterial::WaveOffset)] == nullptr) {
+        // 이 콘텐츠에는 장면의 머티리얼이 없다.
+        return;
+    }
+
+    auto made = UniquePtr<VirtualShadowSceneAssets>::TryMake(allocator, allocator);
+    const bool hasAssets =
+        made.IsOk() && MakeVirtualShadowSceneAssets(device, handles, allocator, *made.Value());
+    Check(hasAssets, "scene VC creates its meshes and heightmaps");
+    if (hasAssets) {
+        auto shared =
+            UniquePtr<VirtualShadowCacheContent>::TryMake(allocator, content, cube, *made.Value());
+        Check(shared.IsOk(), "scene VC builds its content");
+        bool skipped = false;
+        for (uint32 part = 0; shared && !skipped && part < VirtualShadowCacheParts; ++part) {
+            RunVirtualShadowCachePart(device, allocator, handles, engineShaders, projectShaders,
+                                      slots, content, *shared.Value(),
+                                      static_cast<VirtualShadowCachePart>(part), removals, skipped);
+        }
+
+        if (skipped) {
+            printf("    scene VC: skipped, this device has no virtual shadows\n");
+        }
+    }
+
+    if (made) {
+        RetireVirtualShadowSceneAssets(device, handles, *made.Value(), removals);
+    }
+}
+
+// 장면 VS의 화면 마스크 부분 하나다(MaterialSceneVirtualShadowRays.h). 가상 그림자를 쓰지 못하는
+// 장치면 skipped를 참으로 한다.
+void RunVirtualShadowRayPart(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots,
+                             const LoadedContent& content, const MaterialMesh& cube,
+                             VirtualShadowRayPart part, Array<render::RenderHandle>& removals,
+                             bool& skipped) noexcept {
+    auto made = UniquePtr<VirtualShadowCacheRenderer>::TryMake(allocator, device, allocator,
+                                                               handles, content, true, true);
+    bool supported = false;
+    bool ok = made && made.Value()->Open(engineShaders, projectShaders, slots, supported);
+    Check(ok, "the scene VS renderer opens with its material context");
+    skipped = ok && !supported;
+    render::RenderMaterialAdd materials[TestMaterialCount + 1];
+    const uint32 materialCount = FillMaterialAdds(content, materials);
+    render::RenderMeshAdd mesh;
+    mesh.id = render::RenderMeshId{SlotHandle{0, 1}};
+    mesh.desc = MeshDescOf(cube, false);
+    // VirtualShadowRayRole의 차례다.
+    const render::RenderMaterialId surfaces[3] = {
+        MaterialIdOf(part == VirtualShadowRayPart::Transmission ? TestMaterial::Subsurface
+                                                                : TestMaterial::LitConstant),
+        MaterialIdOf(TestMaterial::UnlitConstant),
+        MaterialIdOf(TestMaterial::TranslucentContactOff)};
+    render::RenderInstanceAdd instances[VirtualShadowRayMaxObjects];
+    const uint32 instanceCount = VirtualShadowRayObjectCount(part);
+    for (uint32 index = 0; index < instanceCount; ++index) {
+        const VirtualShadowRayObject object = VirtualShadowRayObjectOf(part, index);
+        render::RenderInstanceAdd& add = instances[index];
+        add.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        add.desc.mesh = mesh.id;
+        add.desc.localToWorld = object.place;
+        add.desc.actorWorldPosition = object.place.GetTranslation();
+        add.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(&surfaces[static_cast<uint32>(object.role)], 1);
+        add.desc.flags = render::RenderInstanceVisible;
+        if (object.role == VirtualShadowRayRole::Caster) {
+            add.desc.flags |= render::RenderInstanceCastShadow | render::RenderInstanceNoMainPass;
+        }
+    }
+
+    VirtualShadowCacheImage drawn(allocator);
+    VirtualShadowRayImages images(allocator);
+    Array<uint8> pixels(allocator);
+    render::RenderLightId present[VirtualShadowRayMaxLights];
+    uint32 presentCount = 0;
+    for (uint32 index = 0; ok && !skipped && index < VirtualShadowRayImageCount(part); ++index) {
+        const VirtualShadowRayImage image = VirtualShadowRayImageOf(part, index);
+        render::RenderLightId removed[VirtualShadowRayMaxLights];
+        const uint32 removedCount = presentCount;
+        for (uint32 light = 0; light < removedCount; ++light) {
+            removed[light] = present[light];
+        }
+
+        // 그림마다 새 광원이라 앞 그림의 그림자 이력을 받지 않는다.
+        render::RenderLightAdd lights[VirtualShadowRayMaxLights];
+        presentCount = image.lightCount;
+        for (uint32 light = 0; light < presentCount; ++light) {
+            present[light] = render::RenderLightId{SlotHandle{light, index + 1}};
+            lights[light] = {present[light],
+                             VirtualShadowRayLight(part, image.firstLight + light, image.method)};
+        }
+
+        const render::ViewDesc view = MakeVirtualShadowRayView(index);
+        render::RendererFramePacket packet;
+        packet.scene = VirtualShadowCacheSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (index == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materials, materialCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.toonProfileAdds = content.toonProfileAdds.View();
+            packet.changes.specularProfileAdds = content.specularProfileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&mesh, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
+        }
+
+        packet.changes.lightRemoves = Span<const render::RenderLightId>(removed, removedCount);
+        packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, presentCount);
+        VirtualShadowCacheRenderer& renderer = *made.Value();
+        renderer.SetSettings(VirtualShadowRaySettings(part, image.method));
+        ok = renderer.Draw(packet, FirstFrame + 1 + index, removals, pixels, drawn) &&
+             images.Add(drawn);
+        // 넣고 빼는 동안 앞쪽 행만 쓴다.
+        const uint32 read = renderer.CountVirtualLights(VirtualShadowRayMaxLights * 2);
+        const bool isVirtual = image.method != VirtualShadowRayMethod::Unshadowed &&
+                               image.method != VirtualShadowRayMethod::Atlas;
+        Check(!ok || read == (isVirtual ? image.lightCount : 0u),
+              "scene VS shadows its lights the requested way");
+    }
+
+    if (!skipped) {
+        Check(ok, "scene VS draws and reads back its shadow ray images");
+    }
+
+    if (ok && !skipped) {
+        printf("    scene VS %s\n", VirtualShadowRayPartName(part));
+        CheckVirtualShadowRays(part, images, &Check);
+    }
+
+    if (made) {
+        made.Value()->Close(removals);
+    }
+}
+
+// 장면 VS의 화면 마스크 부분들이다(Docs/Design/VirtualShadows 10.9절).
+void RunVirtualShadowRayScene(graphics::Device& device, Allocator& allocator,
+                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                              render::ShaderSet& projectShaders,
+                              const render::SharedConstantSlotTable& slots,
+                              const LoadedContent& content, const MaterialMesh& cube,
+                              Array<render::RenderHandle>& removals) noexcept {
+    if (!HasVirtualShadowScenePart(content, VirtualShadowScenePart::Objects)) {
+        // 장면 VS의 다른 부분과 같은 콘텐츠에서만 그린다.
+        return;
+    }
+
+    bool skipped = false;
+    for (uint32 part = 0; !skipped && part < VirtualShadowRayParts; ++part) {
+        RunVirtualShadowRayPart(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, cube, static_cast<VirtualShadowRayPart>(part), removals,
+                                skipped);
     }
 }
 
@@ -35412,8 +36165,11 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
     Allocator& allocator = target.allocator;
     // 장면 CL 안개(44.5f절 VC6b): 기운 추적 안·모든 픽셀·시간 늦게·시간 추적 안·구름 없는 안개,
-    // 볼륨 안개·지역 안개 볼륨 run(설명은 VolumetricCloudSceneMode)이다.
+    // 볼륨 안개·지역 안개 볼륨, 끄는 거리 0, 물 판·불투명 판 run(설명은
+    // VolumetricCloudSceneMode)이다.
     VolumetricCloudSceneReadback fogRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -35434,7 +36190,11 @@ ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
                                                  VolumetricCloudSceneMode::NoCloudVolumetricFog,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogInto,
                                                  VolumetricCloudSceneMode::NoCloudLocalFogNotInto,
-                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable};
+                                                 VolumetricCloudSceneMode::CloudFogLateNoDisable,
+                                                 VolumetricCloudSceneMode::CloudFogLateWater,
+                                                 VolumetricCloudSceneMode::NoCloudFogWater,
+                                                 VolumetricCloudSceneMode::CloudFogLatePlate,
+                                                 VolumetricCloudSceneMode::NoCloudFogPlate};
     static_assert(sizeof(fogModes) / sizeof(fogModes[0]) == VolumetricCloudFogSceneRunCount);
     RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
 
@@ -35710,7 +36470,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
     RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
 
-    CheckVolumetricCloudScene(cloudRuns, &Check);
+    CheckVolumetricCloudScene(cloudRuns, target.allocator, &Check);
     RunVolumetricCloudAerialScenes(target, cloudRuns);
     RunVolumetricCloudFogScenes(target, cloudRuns);
     RunVolumetricCloudShadowScenes(target, cloudRuns);
@@ -37444,6 +38204,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                           *resources.ProjectShaders(),
                                           cooked.Host().SharedConstantSlots(), content, cube,
                                           removals);
+                    RunVirtualShadowRayScene(device, allocator, handles, *resources.Shaders(),
+                                             *resources.ProjectShaders(),
+                                             cooked.Host().SharedConstantSlots(), content, cube,
+                                             removals);
+                }
+
+                // 장면 VC(가상 그림자의 캐시 — Docs/Design/VirtualShadows 9.9절).
+                if (MaterialSceneSelected("VC")) {
+                    RunVirtualShadowCacheScene(device, allocator, handles, *resources.Shaders(),
+                                               *resources.ProjectShaders(),
+                                               cooked.Host().SharedConstantSlots(), content, cube,
+                                               removals);
                 }
 
                 // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14).

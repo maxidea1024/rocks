@@ -2467,6 +2467,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredAsset::declared",
+      "id": "f5f607fbcd124397af718ac0dab3d439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredAsset::extra",
+      "id": "b573514830c546fca234a4cd2a7360f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredAsset::level",
+      "id": "d3f11419a2eb4ff991e194e12e06fd21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredHolder::declared",
+      "id": "7012b6eb9be24b36b3e751de4df78c77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredPart::level",
+      "id": "c82a9e63affc46058ee05ff55c1497d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredPart::link",
+      "id": "8e806b55c0ad47f9bc0ab576099799ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredPart::soft",
+      "id": "bda932466c944301920a18e6f3c82ca1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DeclaredWidePart::width",
+      "id": "8ba92067338e4d8491754c66c190977d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::DerivedGameAsset::extra",
       "id": "4734c616260a4a00821f63d5162da682",
       "aliases": [],
@@ -3188,6 +3244,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::NestedDeclaredAsset::declared",
+      "id": "ebfcbe5ab6634a30b72dc32977fdb318",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::ReservedImportOptions::source",
       "id": "8cb1b6013bfb4c57b35df1a37e43c2ce",
       "aliases": [],
@@ -3629,8 +3692,43 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::asset_fixture::DeclaredAsset::arm",
+      "id": "26e1a299e6034a31abda36d3703337f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::asset_fixture::DeclaredAsset::body",
+      "id": "ee6177b907ff4581bda702f67ea0cffd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::asset_fixture::DeclaredAsset::target",
+      "id": "2f1fba4344f144d5b7019060688a5520",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::asset_fixture::DeclaredHolder::inner",
+      "id": "0e8498059ce24ffb9e4a4ba21a9b6d50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::asset_fixture::EditableSubobjectWithPart::part",
       "id": "12017bcf1f974fea85056290aa7f6898",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::asset_fixture::NestedDeclaredAsset::holder",
+      "id": "28e4df896bb94b258e392508c438ea5f",
       "aliases": [],
       "retired": false
     },
@@ -4000,6 +4098,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::asset_fixture::DeclaredAsset",
+      "id": "30a35a624fe94e90b6146d86c937ffdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::DeclaredHolder",
+      "id": "cd3a060c508e40a7a564dd771e9f115d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::DeclaredPart",
+      "id": "4bd215d148184b539defb8a02fb25715",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::DeclaredWidePart",
+      "id": "dda39b51474940eea3826c21d899283b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::asset_fixture::DerivedGameAsset",
       "id": "655b449837544a5fb0473a54bb95a997",
       "aliases": [],
@@ -4198,6 +4324,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::KeyedUnsupported",
       "id": "75ce5661874347f3ad066feaa301e655",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::NestedDeclaredAsset",
+      "id": "9de25489b2c54923b20e045f7788da20",
       "aliases": [],
       "retired": false
     },

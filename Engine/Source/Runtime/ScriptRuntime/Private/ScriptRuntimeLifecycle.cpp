@@ -356,7 +356,11 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
 }
 
 Result<void> ScriptRuntime::RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept {
-    static_cast<void>(state); // 호출 뒤 다시 찾는다(hook이 host 표를 바꿀 수 있다)
+    // state는 호출 뒤 다시 찾는다(hook이 host 표를 바꿀 수 있다).
+    if (startBeginObserver_ != nullptr) {
+        startBeginObserver_(startBeginObserverUser_, state.object);
+    }
+
     auto ran = session_.RunLifecycleHook(instance, sparks::BytecodeHookKind::Start, false,
                                          Span<const uint64>());
     if (!ran) {
@@ -732,6 +736,21 @@ Result<void> ScriptRuntime::OpenStage() noexcept {
     stage_.open = false; // 단계 밖이 연 단계 — 뒤의 Tick·LateTick 진입이 다시 연다
     BeginEventStage();
     return session_.OpenPhase();
+}
+
+Result<void> ScriptRuntime::RunWaitingRpcs() noexcept {
+    if (session_.Running()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (session_.WaitingRpcCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    ScriptLifecycleEntry entry(*this);
+    stage_.open = false;
+    BeginEventStage();
+    return session_.RunWaitingRpcs();
 }
 
 Result<void> ScriptRuntime::Advance(double gameDelta, double uiDelta, bool paused) noexcept {

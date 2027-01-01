@@ -10,9 +10,13 @@
 // 앞쪽(소프트웨어)과 뒤쪽(하드웨어) 구간을 이은 목록의 cluster 하나다.
 struct PolyteAddedCluster {
     bool used;
+    // 하드웨어로 그리는 항목인가다.
+    bool hardware;
     // 보이는 목록의 자리다.
     uint visible;
     uint row;
+    // PolyteDrawCluster.flags다.
+    uint flags;
     uint view;
     PolyteCluster cluster;
 };
@@ -24,6 +28,7 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index, uint capacity) {
     const uint software = ends.x - begins.x;
     PolyteAddedCluster added;
     added.used = index < software + (ends.y - begins.y);
+    added.hardware = index >= software;
     const uint place = index < software ? begins.x + index : capacity - 1u - (begins.y + (index - software));
     added.visible = added.used ? place : 0u;
     PolyteDrawCluster draw = LoadPolyteDrawCluster(added.visible);
@@ -33,6 +38,7 @@ PolyteAddedCluster LoadPolyteAddedCluster(uint index, uint capacity) {
     }
 
     added.row = draw.row;
+    added.flags = draw.flags;
     added.view = draw.view;
     added.cluster = LoadPolyteCluster(polytePages, draw.place);
     return added;

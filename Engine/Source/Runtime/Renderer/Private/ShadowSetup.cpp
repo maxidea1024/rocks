@@ -487,11 +487,15 @@ ShadowBasis PointShadowFaceBasis(uint32 face) noexcept {
     return basis;
 }
 
+double ShadowScreenScale(const RenderView& view) noexcept {
+    const bool isOrthographic = view.projection == ViewProjection::Orthographic;
+    const double x = isOrthographic ? 1.0 : view.viewToClipNoJitter.At(0, 0);
+    const double y = isOrthographic ? 1.0 : view.viewToClipNoJitter.At(1, 1);
+    return math::Max(view.renderSize.x * 0.5 * x, view.renderSize.y * 0.5 * y);
+}
+
 double LocalLightScreenRadius(const RenderView& view, const RenderLightDesc& light) noexcept {
-    // UE ProjectionScale(투영 M[0][0]·M[1][1] — 원근은 cot, 직교는 2/폭)다.
-    const double screenScale =
-        math::Max(view.renderSize.x * 0.5 * view.viewToClipNoJitter.At(0, 0),
-                  view.renderSize.y * 0.5 * view.viewToClipNoJitter.At(1, 1));
+    const double screenScale = ShadowScreenScale(view);
     if (light.kind == RenderLightKind::Spot) {
         // UE FSpotLightSceneProxy::GetEffectiveScreenRadius(원뿔 끝 내접 구 — 나눗셈 없는 근사
         // 그대로).

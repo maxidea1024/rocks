@@ -44,6 +44,8 @@ ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVertexType, "PolyteVirtualShadowVertex
 ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowPixelType, "PolyteVirtualShadowPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVoxelVertexType, "PolyteVirtualShadowVoxelVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowVoxelPixelType, "PolyteVirtualShadowVoxelPixel");
+// 작은 삼각형과 voxel을 그 풀에 직접 채우는 CS다(12장).
+ROCKS_SHADER_TYPE_NAME(PolyteVirtualShadowRasterComputeType, "PolyteVirtualShadowRasterCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
 // custom depth, 집기, 선택 깊이의 고정 기능 칸과 머티리얼 칸이다(5.8.3절).

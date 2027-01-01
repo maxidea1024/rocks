@@ -282,6 +282,12 @@ bool OutlinerView::CheckFolders(ObjectHandle parent, ObjectHandle child,
     };
     SetCurrentFolder(props);
     expect(isMarked(), "the current folder row is marked");
+    expect(context.drawFrames.Execute(), "the Outliner draws the current folder row");
+    // 이름이 먼저 자리를 갖는다: 좁은 칸에서도 "(Current)"가 짧은 폴더 이름을 가리지 않는다.
+    const OutlinerRow* currentRow = RowFor(propsKey);
+    expect(currentRow != nullptr && currentRow->Label()->GetGeometry().size.x + 0.5f >=
+                                        currentRow->Label()->GetDesiredSize().x,
+           "the current folder mark leaves room for the folder name");
     SetCurrentFolder(Guid{});
     expect(RowFor(propsKey) != nullptr && !isMarked() && !IsCurrentFolder(props),
            "clearing the current folder removes the mark");

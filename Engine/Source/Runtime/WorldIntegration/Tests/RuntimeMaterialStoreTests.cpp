@@ -165,3 +165,71 @@ TEST(WorldIntegration_RuntimeMaterialStoreLaneTextures) {
     store.DropLaneTextures();
     CHECK(store.Find(id)->version == dropped);
 }
+
+// 글꼴 페이지: 이름 값과 따로 있고, 옮겨 적기·지우기·삽입 텍스처의 사용 수에 함께 든다.
+TEST(WorldIntegration_RuntimeMaterialStoreFontPage) {
+    SystemAllocator allocator;
+    ParentMaterial parent(allocator);
+    REQUIRE(parent.ready);
+    RuntimeMaterialStore store(allocator);
+    auto made = store.Create(ParentAsset);
+    auto copy = store.Create(ParentAsset);
+    REQUIRE((made && copy));
+    const RuntimeMaterialId id = made.Value();
+    const RuntimeMaterialId other = copy.Value();
+    const RuntimeMaterialParameter weights = parent.Named("Weights");
+    const auto page = [&](RuntimeMaterialId material) noexcept {
+        const RuntimeMaterialStore::Record* record = store.Find(material);
+        return record->hasFontPage ? record->fontPage.texture : RuntimeMaterialTexture{};
+    };
+    CHECK(!store.Find(id)->hasFontPage);
+    REQUIRE(store.SetFontPage(id, RuntimeMaterialTexture(FirstTexture)));
+    CHECK(page(id).asset == FirstTexture && store.Find(id)->values.IsEmpty());
+    CHECK(store.Find(id)->version == 1 && store.Find(id)->textureVersion == 1);
+    REQUIRE(store.SetFontPage(id, RuntimeMaterialTexture(FirstTexture)));
+    CHECK(store.Find(id)->version == 1);
+    // 없음(null)도 정한 값이다.
+    REQUIRE(store.SetFontPage(id, RuntimeMaterialTexture{}));
+    CHECK(store.Find(id)->hasFontPage && store.Find(id)->version == 2);
+
+    // 이름으로 지우면 페이지는 남는다.
+    REQUIRE(store.SetFontPage(id, RuntimeMaterialTexture(SecondTexture)));
+    REQUIRE(store.SetTexture(id, weights, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(store.Clear(id, weights));
+    CHECK(page(id).asset == SecondTexture);
+
+    REQUIRE(store.CopyValues(id, other));
+    CHECK(page(other).asset == SecondTexture);
+    REQUIRE(store.ClearFontPage(id));
+    const uint64 version = store.Find(id)->version;
+    CHECK(!store.Find(id)->hasFontPage);
+    REQUIRE(store.ClearFontPage(id));
+    CHECK(store.Find(id)->version == version);
+    // 원본에 없으면 사본에서도 없어진다.
+    REQUIRE(store.CaptureValues(id, other));
+    CHECK(!store.Find(other)->hasFontPage);
+
+    // 삽입 텍스처: 두 머티리얼이 쓰는 동안 남고, 지우기·놓기·연결 끊기가 모두 센다.
+    const render::RenderHandle lane{SlotHandle{70, 3}};
+    const RuntimeMaterialTexture inserted(lane, LaneExtent);
+    REQUIRE(store.SetFontPage(id, inserted));
+    REQUIRE(store.CopyValues(id, other));
+    REQUIRE(store.CopyValues(id, other));
+    REQUIRE(store.ClearAll(id));
+    CHECK(!store.Find(id)->hasFontPage && store.UsesLaneTexture(lane));
+    REQUIRE(store.SetFontPage(other, RuntimeMaterialTexture(FirstTexture)));
+    CHECK(!store.UsesLaneTexture(lane));
+    REQUIRE(store.SetFontPage(other, inserted));
+    REQUIRE(store.Release(other));
+    CHECK(!store.UsesLaneTexture(lane));
+    REQUIRE(store.SetFontPage(id, inserted));
+    const uint64 textures = store.Find(id)->textureVersion;
+    store.DropLaneTextures();
+    CHECK(!store.Find(id)->hasFontPage && !store.UsesLaneTexture(lane));
+    CHECK(store.Find(id)->textureVersion == textures + 1);
+
+    auto unknown = store.SetFontPage(RuntimeMaterialId{}, RuntimeMaterialTexture(FirstTexture));
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(store.ClearFontPage(other).Error() == ErrorCode::NotFound);
+}

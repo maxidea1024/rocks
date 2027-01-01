@@ -5,6 +5,7 @@
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
 #include "IrResultQueries.h"
+#include "PixelShapeQueries.h"
 
 // 셰이더 특성 유도다(Docs/Design/MaterialSystem 8.3절 "유도 규칙").
 namespace rocks::material {
@@ -143,6 +144,13 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.usesDisplacement =
         detail::FindIrResult(module, IrEntry::Displacement, "Displacement") != nullptr;
     out.usesOpacityMask = desc.blendMode == BlendMode::Masked;
+    auto shapeChanges =
+        detail::PixelShapeChanges(module, out.usesOpacityMask, out.customOutputs.GetAllocator());
+    if (!shapeChanges) {
+        return Result<void>::Failure(shapeChanges.Error());
+    }
+
+    out.animatesPixelShape = shapeChanges.Value();
     out.usesDistortion = UsesDistortion(desc);
     // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력).
     // displacement는 Polyte 정점 입력만 움직이므로 셰이더 타입의 조건이 따로

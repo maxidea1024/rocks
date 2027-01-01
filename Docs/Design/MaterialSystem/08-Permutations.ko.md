@@ -39,6 +39,7 @@
 | translucencyPass, writesVelocity, castsShadow | 투명 pass 종류·velocity 쓰기·그림자 caster(Renderer 14.5절 정적 속성) |
 | castsRayTracedShadow | 광선으로 구하는 그림자를 드리우는가(RayScene 1.4절 — UE `bCastRayTracedShadows`, 버전 23). 셰이더는 읽지 않는다 |
 | usesWpo, usesPreviousWpo, usesPdo, usesOpacityMask | 정점 변형·깊이 변경·마스크 |
+| animatesPixelShape | opacity mask(Masked만)나 pixel depth offset이 시간이나 카메라에 따라 달라지는가(버전 28). 결과의 IR에서 닿는 값으로 정한다([VirtualShadows 9.7절](../VirtualShadows/09-CacheBuild.ko.md)). 렌더러가 그림자를 캐시에 둘 수 있는지 정할 때 읽고, 셰이더는 읽지 않는다 |
 | requiredCapabilities | scene color·scene depth·GBuffer 읽기·dual source blend 등(6.4절 capability) |
 | customOutputs | 이름 있는 custom 출력 목록 |
 | isDefaultMaterial, isSpecialEngineMaterial | 엔진 기본 머티리얼 여부(항상 컴파일 대상) |

@@ -5,7 +5,8 @@
 // 메인 view는 머티리얼이 깊이를 정하는 섹션만 나누고 줄 번호가 셰이딩 bin 번호다. 깊이만 그리는 view는 모든 섹션을
 // view마다, 칸마다 나눈다: 칸 0은 고정 기능이고 나머지는 polyteBinRemap이 정한다. 칸 수에 PolyteListEveryBin이 있으면
 // 고정 기능 섹션도 polyteBinRemap을 따른다(5.8.4절). PolyteListVoxels가 있으면 마지막 칸이 voxel이다(10.6.5절).
-// PolyteListSharedRows가 있으면 view마다 나누지 않는다(VirtualShadows 5.4절).
+// PolyteListSharedRows가 있으면 view마다 나누지 않고(VirtualShadows 5.4절), 고정 기능과 voxel의 칸에는 하드웨어로 그리는
+// cluster만 든다(12.2절).
 //
 // polyteBinState의 앞쪽은 줄마다의 상태(PolyteShadingLayout.h)와 목록의 끝을 세는 줄 하나, 뒤쪽은 목록이다. 목록의
 // 원소는 보이는 cluster의 자리다.
@@ -47,18 +48,24 @@ bool PolyteListHas(uint flag) {
 
 // 섹션 구간이 드는 목록이다.
 uint PolyteRangeList(PolyteAddedCluster added, uint range) {
-    const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+    const uint section = LoadPolyteRangeSection(polytePages, added.cluster, range);
+    const uint state = PolyteSectionState(added.row, added.flags, section);
     const uint columns = PolyteListColumns();
     const uint firstList = PolyteListHas(PolyteListSharedRows) ? 0u : added.view * columns;
     const bool everyBin = PolyteListHas(PolyteListEveryBin);
     const bool voxels = added.cluster.brickCount != 0u;
     const bool shown = (state & PolyteSectionHidden) == 0u;
     const bool material = (state & PolyteSectionMaterialRaster) != 0u;
-    // 미는 섹션은 작은 삼각형의 목록이 따로 그린다(9.4절). bin을 모두 그리는 목록은 밀지 않고 그린다.
-    const bool diced = (state & PolyteSectionDisplaced) != 0u && !everyBin && !voxels;
     const uint bin = state >> PolyteSectionBinShift;
+    // 이 pass에 머티리얼 셰이더가 있는가다. 메인 view는 늘 있다(없으면 행을 고르지 않는다).
+    const bool shaded = columns == 0u || polyteBinRemap[bin] != 0u;
+    // 미는 섹션은 작은 삼각형의 목록이 따로 그린다(9.4절). bin을 모두 그리는 목록은 밀지 않고 그린다. 셰이더가 없는 섹션은
+    // 작은 삼각형의 목록에 없으므로(PolyteTessellationRowOf) 고정 기능 칸이 밀지 않은 모양을 그린다.
+    const bool diced = (state & PolyteSectionDisplaced) != 0u && shaded && !everyBin && !voxels;
+    // 가상 그림자의 소프트웨어 래스터가 그리는 구간이다(VirtualShadows 12.2절).
+    const bool computed = PolyteListHas(PolyteListSharedRows) && !added.hardware && (voxels || !material || !shaded);
     uint list = PolyteNoList;
-    if (diced) {
+    if (diced || computed) {
         list = PolyteNoList;
     } else if (columns != 0u && voxels && !everyBin) {
         list = shown && PolyteListHas(PolyteListVoxels) ? firstList + columns - 1u : PolyteNoList;
