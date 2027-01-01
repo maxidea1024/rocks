@@ -77,6 +77,9 @@ public:
     // 서버가 새로 쓴 명단이다. 여러 봇이 한 명단을 함께 가리켜도 된다. 온전하지 않은 것은
     // 흘려버리고 앞의 것을 따른다. 자기 월드의 것이 아니면 자기 월드의 것이 올 때까지 아무것도
     // 보고하지 않는다. levels가 None이면 아무 일도 하지 않는다.
+    //
+    // 서버를 다시 띄우면 월드 번호가 처음부터 다시 가고, 첫 명단을 쓰기 전까지 옛 파일이 남는다.
+    // 파일을 읽어 넘기는 쪽이 run을 서버가 답한 NetServerStatus::instance와 견주어 거른다.
     void FollowLevels(SharedPtr<const NetLevelRoster> roster) noexcept;
 
     // 장면이 봇의 레벨을 스스로 정할 때 쓴다(levels가 None인 봇). level을 올렸다고 보고한다. 접속한

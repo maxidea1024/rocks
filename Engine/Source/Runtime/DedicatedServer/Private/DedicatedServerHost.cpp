@@ -386,7 +386,8 @@ int RunDedicatedServer(launch::ApplicationContext& context,
     if (!arguments) {
         Log::Error(LogDedicatedServer,
                    "Unknown or incomplete argument {Argument}. Usage: {Server} [--frames N] "
-                   "[--config <file>] [--net-metrics-file <file>] [--set=<target>=<value>]... "
+                   "[--config <file>] [--net-metrics-file <file>] [--net-levels-file <file>] "
+                   "[--set=<target>=<value>]... "
                    "[--device-profile=<name>] [--trace=<channels>]",
                    rejected, StringView(desc.name));
         return ServerExitUsage;
@@ -414,12 +415,15 @@ int RunDedicatedServer(launch::ApplicationContext& context,
 
     const char* configPath = arguments.Value().configPath;
     const StringView metricsPath = arguments.Value().metricsPath;
+    const StringView levelsPath = arguments.Value().levelsPath;
     if (!settings->LoadFiles() ||
         (configPath != nullptr &&
          !settings->AddFile(config::ConfigLayer::Project, "Engine", configPath)) ||
         !settings->ApplyCommandLine(context.Arguments()) ||
         (!metricsPath.IsEmpty() &&
          !settings->AddSessionAssignment("--net-metrics-file", "net.metrics.file", metricsPath)) ||
+        (!levelsPath.IsEmpty() &&
+         !settings->AddSessionAssignment("--net-levels-file", "net.levels.file", levelsPath)) ||
         !settings->CompleteStartup()) {
         return ServerExitUsage;
     }

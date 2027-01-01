@@ -182,6 +182,9 @@ private:
     // 운영 지표를 켠다. 켜지 못해도 서버는 돈다.
     void StartMetrics(StringView serverName, uint32 tickRate) noexcept;
     NetMetricsState MetricsState() noexcept;
+    // 내보낸 레벨이 바뀌었으면 명단을 파일로 쓰게 한다(net.levels.file). 월드를 열 때마다 레벨이
+    // 없어도 한 번 쓴다. 재는 구간 밖에서 부른다.
+    void PostLevels() noexcept;
     void UpdateTick() noexcept;
     void RecordTickStats() noexcept;
     // 끝점의 시계가 모은 단계의 시간을 통계에 넣고 비운다.
@@ -223,6 +226,9 @@ private:
     NetTickStats recordedTicks_;
     // 전용 서버가 듣는 동안만 돈다. 세션의 끝점을 읽는다.
     NetMetrics metrics_;
+    // 마지막으로 쓰게 한 명단의 차례와 때다. 월드가 바뀌어도 이어 센다.
+    uint32 levelsSequence_ = 0;
+    uint64 levelsPostedNs_ = 0;
     // 마지막 송신을 나눠 맡은 스레드 수다. 게임 스레드도 든다.
     uint32 workers_ = 1;
     // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.

@@ -7,11 +7,14 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetBase/NetStatPublisher.h>
+#include <NetBase/NetTime.h>
 #include <NetDiagnostics/NetDiagnostics.h>
 #include <NetDiagnostics/NetMetrics.h>
 #include <NetSocket/NetMachineName.h>
 #include <NetSocket/NetSocket.h>
 #include <NetTransport/NetTransportStats.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -38,6 +41,9 @@ public:
         } else if (event.message.StartsWith("Server metrics")) {
             warnings += event.level == LogLevel::Warning ? 1 : 0;
             summaries += event.level == LogLevel::Info ? 1 : 0;
+        } else if (event.message.StartsWith("The list of levels could not be written")) {
+            ++levelWarnings;
+            CHECK(event.level == LogLevel::Warning);
         }
 
         return Result<void>::Success();
@@ -51,6 +57,7 @@ public:
     uint32 lines = 0;
     uint32 warnings = 0;
     uint32 summaries = 0;
+    uint32 levelWarnings = 0;
 };
 
 // 이 시험의 로그를 counter로 받는다.
@@ -103,6 +110,81 @@ void PostSmall(NetMetricsWriter& writer, uint64 sequence, double seconds = 1.0) 
     FillSmall(*batch, sequence, seconds);
     writer.Post(*batch);
 }
+
+constexpr platform::MemoryOrder Order = platform::MemoryOrder::SequentiallyConsistent;
+
+// 글이 정해진 명단이다. 살아 있는 수와 글을 만든 수를 센다.
+class TextDocument final : public NetMetricsDocument {
+public:
+    TextDocument(StringView words, ErrorCode failure, uint32 failures) noexcept
+        : error_(failure), failures_(failures) {
+        CHECK(text_.TryAssign(words));
+        (void)alive.FetchAdd<Order>(1);
+    }
+
+    ~TextDocument() noexcept override {
+        (void)alive.FetchSub<Order>(1);
+    }
+
+    Result<void> Write(StringBuilderBase& out) const noexcept override {
+        (void)writes.FetchAdd<Order>(1);
+        // 쓰다 만 글은 다음 것에 섞이지 않아야 한다.
+        if (auto written = out.TryAppend(text_.View()); !written || failures_ == 0) {
+            return written;
+        }
+
+        --failures_;
+        return Result<void>::Failure(error_);
+    }
+
+    static inline platform::Atomic<uint32> alive{0};
+    static inline platform::Atomic<uint32> writes{0};
+
+private:
+    String text_{NetAllocator()};
+    ErrorCode error_;
+    mutable uint32 failures_;
+};
+
+void PostText(NetMetricsWriter& writer, StringView text, ErrorCode error = ErrorCode::None,
+              uint32 failures = 0) noexcept {
+    auto made = UniquePtr<TextDocument>::TryMake(NetAllocator(), text, error, failures);
+    REQUIRE(made);
+    writer.PostLevels(Move(made.Value()));
+}
+
+// 명단 파일의 지금 내용과, 그 폴더에 있는 것의 수다.
+struct LevelsTarget {
+    LevelsTarget() noexcept {
+        REQUIRE(scratch.Make());
+        (void)folder.TryAppendFormat("{}/deep/er", StringView(scratch.root, scratch.length));
+        (void)path.TryAppendFormat("{}/levels.json", folder.View());
+    }
+
+    bool Holds(StringView text) noexcept {
+        Array<uint8> bytes(NetAllocator());
+        bool existed = false;
+        return ReadWholeFile(platform::PhysicalFileSystem(), path.View(), 1'024, bytes, existed) &&
+               existed &&
+               StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()) == text;
+    }
+
+    uint32 FileCount() noexcept {
+        uint32 count = 0;
+        (void)platform::PhysicalFileSystem().EnumerateDirectory(
+            folder.View().Data(), folder.ByteCount(),
+            [](const platform::DirectoryEntry&, void* context) noexcept {
+                ++*static_cast<uint32*>(context);
+                return true;
+            },
+            &count);
+        return count;
+    }
+
+    ScratchTree scratch;
+    StringBuilder<> folder{NetAllocator()};
+    StringBuilder<> path{NetAllocator()};
+};
 
 void FillLongest(NetMetricsValues& values) noexcept {
     REQUIRE(values.values.TryPushBack(123'456.789F));
@@ -472,6 +554,271 @@ TEST(NetMetricsWriter_LeavesAStuckThread) {
     CHECK(!exists);
 }
 
+// 명단은 통째로 바뀐다. 쓰는 쪽이 밀리면 가운데 것은 쓰지 않는다.
+TEST(NetMetricsWriter_KeepsOnlyTheNewestLevels) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    NetMetricsWriter writer;
+    CHECK(!writer.WritesLevels());
+    REQUIRE(writer.TryStart({}, SmallIdentity()));
+    CHECK(!writer.WritesLevels() && writer.Stop(PatientMs));
+    REQUIRE(writer.TryStart({.levelsPath = target.path.View(), .files = &files}, SmallIdentity()));
+    CHECK(writer.WritesLevels());
+    TextDocument::writes.Store<Order>(0);
+    PostText(writer, "a long first list");
+    files.WaitForReplaces(1);
+    CHECK(target.Holds("a long first list"));
+    files.Shut();
+    const uint32 opened = files.Opens();
+    PostText(writer, "two");
+    files.WaitForOpens(opened + 1);
+    PostText(writer, "three");
+    PostText(writer, "four");
+    PostText(writer, "five");
+    // 도는 쪽이 쥔 것과 가장 새 것만 남는다.
+    CHECK(TextDocument::alive.Load<Order>() == 2);
+    CHECK(target.Holds("a long first list"));
+    files.Release();
+    CHECK(writer.Stop(PatientMs));
+    CHECK(target.Holds("five") && target.FileCount() == 1);
+    CHECK(TextDocument::writes.Load<Order>() == 3 && TextDocument::alive.Load<Order>() == 0);
+    CHECK(bed.counter.levelWarnings == 0 && bed.counter.lines == 0);
+}
+
+// 명단은 다시 바뀌지 않을 수도 있다. 못 쓴 것은 될 때까지 다시 쓰고, 한 번만 알린다.
+TEST(NetMetricsWriter_RetriesUnwrittenLevels) {
+    enum class Fails : uint8 {
+        Opening,
+        Replacing,
+        Memory,
+    };
+    for (const Fails fails : {Fails::Opening, Fails::Replacing, Fails::Memory}) {
+        LogBed bed;
+        const LogInstallScope installed(bed.logs);
+        LevelsTarget target;
+        GateFiles files;
+        NetMetricsWriter writer;
+        REQUIRE(
+            writer.TryStart({.levelsPath = target.path.View(), .files = &files, .levelsRetryMs = 1},
+                            SmallIdentity()));
+        PostText(writer, "old");
+        files.WaitForReplaces(1);
+        files.FailOpens(fails == Fails::Opening ? 3 : 0);
+        files.FailReplaces(fails == Fails::Replacing ? 3 : 0);
+        PostText(writer, "new", ErrorCode::OutOfMemory, fails == Fails::Memory ? 3 : 0);
+        files.WaitForReplaces(2);
+        CHECK(target.Holds("new") && target.FileCount() == 1);
+        // 되고 나면 다음 실패는 다시 알린다.
+        files.FailReplaces(1);
+        PostText(writer, "newer");
+        files.WaitForReplaces(3);
+        CHECK(writer.Stop(PatientMs));
+        CHECK(target.Holds("newer") && TextDocument::alive.Load<Order>() == 0);
+        CHECK(bed.counter.levelWarnings == 2);
+    }
+}
+
+// 못 쓴 것을 쥐고 있어도 새 것이 오면 그것만 쓴다. 옛 것은 이미 틀린 명단이다.
+TEST(NetMetricsWriter_NewLevelsReplaceUnwrittenOnes) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    NetMetricsWriter writer;
+    // 새 것이 깨울 때까지 옛 것을 다시 쓰지 않는다.
+    REQUIRE(writer.TryStart(
+        {.levelsPath = target.path.View(), .files = &files, .levelsRetryMs = 10 * PatientMs},
+        SmallIdentity()));
+    TextDocument::writes.Store<Order>(0);
+    files.FailReplaces(1);
+    PostText(writer, "old");
+    files.WaitForOpens(1);
+    PostText(writer, "new");
+    files.WaitForReplaces(1);
+    CHECK(writer.Stop(PatientMs));
+    CHECK(target.Holds("new") && target.FileCount() == 1);
+    CHECK(TextDocument::writes.Load<Order>() == 2 && TextDocument::alive.Load<Order>() == 0);
+}
+
+// 다시 쓸 때를 기다리는 동안에도 지표는 나간다. 끝낼 때는 한 번만 더 해 보고 기다리지 않는다.
+TEST(NetMetricsWriter_UnwritableLevelsHoldNothing) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    NetMetricsWriter writer;
+    REQUIRE(writer.TryStart({.levelsPath = target.path.View(),
+                             .files = &files,
+                             .levelsRetryMs = platform::InfiniteTimeout},
+                            SmallIdentity()));
+    files.FailReplaces(1'000);
+    PostText(writer, "never");
+    files.WaitForClosed(1);
+    TextDocument::writes.Store<Order>(0);
+    for (uint64 sequence = 0; sequence < 3; ++sequence) {
+        PostSmall(writer, sequence);
+    }
+
+    CHECK(writer.Stop(PatientMs));
+    CHECK(bed.counter.lines == 3 && bed.counter.levelWarnings == 1);
+    CHECK(TextDocument::writes.Load<Order>() == 1);
+    CHECK(TextDocument::alive.Load<Order>() == 0 && target.FileCount() == 0);
+}
+
+// 묶음이 다시 쓸 간격보다 자주 와도 다시 쓰는 때가 미뤄지지 않는다.
+TEST(NetMetricsWriter_BatchesDoNotDelayTheRetry) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    NetMetricsWriter writer;
+    REQUIRE(
+        writer.TryStart({.levelsPath = target.path.View(), .files = &files, .levelsRetryMs = 500},
+                        SmallIdentity()));
+    files.FailReplaces(1);
+    PostText(writer, "late");
+    const uint64 begin = platform::MonotonicNanoseconds();
+    for (uint64 sequence = 0; !target.Holds("late"); ++sequence) {
+        REQUIRE(platform::MonotonicNanoseconds() - begin < NetMsToNs(PatientMs));
+        if (NetMetricsBatch* const batch = writer.TryBorrow()) {
+            FillSmall(*batch, sequence);
+            writer.Post(*batch);
+        }
+
+        platform::SleepFor(10);
+    }
+
+    CHECK(writer.Stop(PatientMs) && bed.counter.levelWarnings == 1);
+}
+
+// 글을 만들 수 없는 명단은 버린다. 다음 것은 쓴다.
+TEST(NetMetricsWriter_DropsLevelsWithoutText) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    NetMetricsWriter writer;
+    REQUIRE(writer.TryStart({.levelsPath = target.path.View(), .files = &files, .levelsRetryMs = 1},
+                            SmallIdentity()));
+    PostText(writer, "broken", ErrorCode::InvalidArgument, 1);
+    while (TextDocument::alive.Load<Order>() != 0) {
+        platform::SleepFor(1);
+    }
+
+    CHECK(target.FileCount() == 0);
+    PostText(writer, "whole");
+    CHECK(writer.Stop(PatientMs));
+    CHECK(target.Holds("whole") && bed.counter.levelWarnings == 1);
+}
+
+// 명단을 쓰다 걸린 스레드도 놓아둔다. 풀리면 기다리던 것은 쓰지 않고 끝난다.
+TEST(NetMetricsWriter_LeavesAThreadStuckInLevels) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    GateFiles files;
+    files.Shut();
+    NetMetricsWriter writer;
+    REQUIRE(writer.TryStart({.levelsPath = target.path.View(), .files = &files, .levelsRetryMs = 1},
+                            SmallIdentity()));
+    PostText(writer, "first");
+    files.WaitForOpens(1);
+    PostText(writer, "second");
+    CHECK(!writer.Stop(20) && NetMetricsWriter::HasAbandoned());
+    files.FailOpens(1);
+    files.Release();
+    while (NetMetricsWriter::HasAbandoned()) {
+        platform::SleepFor(1);
+    }
+
+    CHECK(bed.counter.levelWarnings == 0 && target.FileCount() == 0);
+    CHECK(TextDocument::alive.Load<Order>() == 0);
+}
+
+// 묶음을 쓰다 걸려 놓아둔 스레드는 함께 쥔 명단도 쓰지 않는다. 그사이 새 서버가 그 파일을 쓸 수
+// 있다.
+TEST(NetMetricsWriter_AbandonedThreadsKeepOldLevels) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    LevelsTarget target;
+    StringBuilder<> lines(NetAllocator());
+    REQUIRE(lines.TryAppendFormat("{}/metrics.jsonl", target.folder.View()));
+    GateFiles files;
+    NetMetricsWriter writer;
+    REQUIRE(writer.TryStart(
+        {.filePath = lines.View(), .levelsPath = target.path.View(), .files = &files},
+        SmallIdentity()));
+    PostText(writer, "new server");
+    files.WaitForReplaces(1);
+    files.Shut();
+    const uint32 opened = files.Opens();
+    PostSmall(writer, 0);
+    files.WaitForOpens(opened + 1);
+    // 다음에 묶음과 명단을 함께 꺼낸다.
+    PostSmall(writer, 1);
+    PostText(writer, "old server");
+    files.PassOne();
+    files.WaitForOpens(opened + 2);
+    CHECK(!writer.Stop(20) && NetMetricsWriter::HasAbandoned());
+    files.Release();
+    while (NetMetricsWriter::HasAbandoned()) {
+        platform::SleepFor(1);
+    }
+
+    CHECK(target.Holds("new server") && TextDocument::alive.Load<Order>() == 0);
+}
+
+// 준 경로를 그대로 연다. 루트 바로 아래의 것을 작업 폴더에 쓰지 않는다.
+TEST(NetMetricsWriter_LevelsPathIsKeptWhole) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    for (const StringView path : {"/rocks-levels.json", "./rocks-levels.json"}) {
+        GateFiles files;
+        files.FailOpens(1'000);
+        NetMetricsWriter writer;
+        REQUIRE(writer.TryStart({.levelsPath = path, .files = &files}, SmallIdentity()));
+        PostText(writer, "whole");
+        CHECK(writer.Stop(PatientMs));
+        CHECK(files.HasOpened(path));
+    }
+}
+
+// 폴더가 없는 이름은 작업 폴더에 쓴다. 파일이 될 수 없는 경로는 알리고 버린다.
+TEST(NetMetricsWriter_LevelsNeedAFileName) {
+    LogBed bed;
+    const LogInstallScope installed(bed.logs);
+    StringBuilder<> name(NetAllocator());
+    REQUIRE(name.TryAppendFormat("rocks-levels-{}.json", platform::MonotonicNanoseconds()));
+    NetMetricsWriter writer;
+    REQUIRE(writer.TryStart({.levelsPath = name.View()}, SmallIdentity()));
+    PostText(writer, "here");
+    CHECK(writer.Stop(PatientMs) && bed.counter.levelWarnings == 0);
+    platform::FileSystem& files = platform::PhysicalFileSystem();
+    bool exists = false;
+    CHECK(files.FileExists(name.View().Data(), name.ByteCount(), exists) && exists);
+    CHECK(files.Delete(name.View().Data(), name.ByteCount()));
+
+    LevelsTarget target;
+    StringBuilder<> folder(NetAllocator());
+    REQUIRE(folder.TryAppendFormat("{}/", target.folder.View()));
+    // 끝이 구분자인 것과, 이미 폴더가 있는 것이다.
+    REQUIRE(
+        platform::MakeDirectoryTree(files, target.folder.View().Data(), target.folder.ByteCount()));
+    uint32 warnings = 0;
+    for (const StringView path : {folder.View(), target.folder.View()}) {
+        REQUIRE(writer.TryStart({.levelsPath = path, .levelsRetryMs = 1}, SmallIdentity()));
+        PostText(writer, "nowhere");
+        // 다시 하지 않으므로 끝내지 않아도 없어진다.
+        while (TextDocument::alive.Load<Order>() != 0) {
+            platform::SleepFor(1);
+        }
+
+        CHECK(writer.Stop(PatientMs) && bed.counter.levelWarnings == ++warnings);
+    }
+}
+
 TEST(NetMetricsWriter_SurvivesAllocationFailure) {
     rocks::test::NFailAllocator allocator(NetAllocator());
     const ScopedNetAllocatorOverride scope(allocator);
@@ -482,7 +829,10 @@ TEST(NetMetricsWriter_SurvivesAllocationFailure) {
         NetMetricsIdentity identity = SmallIdentity();
         NetMetricsWriter writer;
         allocator.FailOnAttempt(attempt);
-        auto started = writer.TryStart({.filePath = target.path.View()}, Move(identity));
+        auto started =
+            writer.TryStart({.filePath = target.path.View(),
+                             .levelsPath = "a/path/that/needs/memory/for/its/letters.json"},
+                            Move(identity));
         isStarted = static_cast<bool>(started);
         failures += isStarted ? 0 : 1;
         CHECK(isStarted || (started.Error() == ErrorCode::OutOfMemory && !writer.IsRunning()));
@@ -545,7 +895,7 @@ TEST(NetMetrics_SettingsAreGuarded) {
     CHECK(NetMetricsSetting().intervalMs == NetMetricsDefaultIntervalMs);
     CHECK(NetMetricsSetting().filePath.IsEmpty() && NetMetricsSetting().statsd.IsEmpty());
     CHECK(NetMetricsSetting().stopTimeoutMs == NetMetricsWriter::DefaultStopMs);
-    for (const StringView line : {"net.metrics.file x", "net.metrics.statsd x",
+    for (const StringView line : {"net.metrics.file x", "net.metrics.statsd x", "net.levels.file x",
                                   "net.metrics.prefix x", "net.metrics.interval_ms 0"}) {
         (void)settings.ExecuteConsoleLine(line, {});
     }
@@ -553,7 +903,7 @@ TEST(NetMetrics_SettingsAreGuarded) {
     REQUIRE(settings.Sync());
     CHECK(NetMetricsSetting().intervalMs == 0);
     CHECK(NetMetricsSetting().filePath.IsEmpty() && NetMetricsSetting().statsd.IsEmpty());
-    CHECK(NetMetricsSetting().prefix.IsEmpty());
+    CHECK(NetMetricsSetting().prefix.IsEmpty() && NetMetricsSetting().levelsPath.IsEmpty());
     // 명령줄이 주는 꼴이다. 경로는 따옴표 없이 온다.
     // 뒤에 넣은 것이 앞의 --set=을 이긴다.
     REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "--set", "net.metrics.file",
@@ -565,6 +915,11 @@ TEST(NetMetrics_SettingsAreGuarded) {
         REQUIRE(settings.Sync());
         CHECK(NetMetricsSetting().filePath == path);
     }
+
+    REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "--net-levels-file",
+                                   "net.levels.file", "C:\\logs\\my levels.json"));
+    REQUIRE(settings.Sync());
+    CHECK(NetMetricsSetting().levelsPath == StringView("C:\\logs\\my levels.json"));
 }
 
 } // namespace net_metrics_writer_tests_file

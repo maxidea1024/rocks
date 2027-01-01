@@ -56,8 +56,9 @@ struct NetLevelRoster {
 ROCKS_NETREPLICATION_API Result<void> WriteNetLevelRoster(const NetLevelRoster& roster,
                                                           StringBuilderBase& out) noexcept;
 
-// 위의 글을 읽는다. 오류면 roster의 값은 뜻이 없다. 오류: 형식이 다르거나 빈 key·같은 key가 있거나
-// 레벨이 NetMaxLoadedLevels보다 많으면 CorruptData, OutOfMemory.
+// 위의 글을 읽는다. 레벨의 수에는 상한이 없다. NetMaxLoadedLevels는 연결 하나가 올리는 수의
+// 상한이다. 오류면 roster의 값은 뜻이 없다. 오류: 형식이 다르거나 빈 key·같은 key가 있으면
+// CorruptData, OutOfMemory.
 ROCKS_NETREPLICATION_API Result<void> ReadNetLevelRoster(StringView text,
                                                          NetLevelRoster& roster) noexcept;
 

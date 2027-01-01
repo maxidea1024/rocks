@@ -6,6 +6,7 @@
 #include "NetMetricsText.h"
 
 #include <Core/Assert.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
 #include <Core/Move.h>
 #include <Core/Text/Path.h>
@@ -13,8 +14,10 @@
 #include <NetDiagnostics/NetMetrics.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetBase/NetTime.h>
 #include <NetSocket/NetSocket.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
@@ -38,27 +41,106 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     }
 
     void WriteUntilStopped() noexcept {
-        while (NetMetricsBatch* const batch = WaitForBatch()) {
-            Write(*batch);
-            platform::LockGuard guard(mutex);
-            [[maybe_unused]] const bool isKept = static_cast<bool>(free.TryPushBack(batch));
+        for (Work work = WaitForWork(); work.batch != nullptr || work.writesLevels;
+             work = WaitForWork()) {
+            if (work.batch != nullptr) {
+                Write(*work.batch);
+                platform::LockGuard guard(mutex);
+                [[maybe_unused]] const bool isKept =
+                    static_cast<bool>(free.TryPushBack(work.batch));
+            }
+
+            // 묶음을 쓰다 걸려 놓아두었다 풀렸으면 이 명단은 낡았다. 새 서버의 것을 덮지 않는다.
+            if (work.writesLevels && !isAbandoned.Load<platform::MemoryOrder::Acquire>() &&
+                (WriteLevels() || work.isLast)) {
+                levels.Reset();
+            }
         }
     }
 
-    // 끝내라고 했고 남은 것이 없거나, 놓아두었으면 null이다.
-    NetMetricsBatch* WaitForBatch() noexcept {
+    struct Work {
+        NetMetricsBatch* batch = nullptr;
+        // batch 뒤에 levels를 쓴다.
+        bool writesLevels = false;
+        // 끝내는 중이고 뒤에 남은 것이 없다.
+        bool isLast = false;
+    };
+
+    // 못 쓴 명단을 다시 쓸 때까지 남은 시간이다. 쥔 명단이 없으면 끝이 없다.
+    uint32 MsUntilLevelsRetry() const noexcept {
+        if (!levels || levelsRetryMs == platform::InfiniteTimeout) {
+            return platform::InfiniteTimeout;
+        }
+
+        const uint64 passedMs = (platform::MonotonicNanoseconds() - levelsTriedNs) / NetMsToNs(1);
+        return passedMs < levelsRetryMs ? levelsRetryMs - static_cast<uint32>(passedMs) : 0;
+    }
+
+    // 쓸 묶음이나 명단이 생기거나, 못 쓴 명단을 다시 쓸 때까지 기다린다. 끝내라고 했고 남은 것이
+    // 없거나, 놓아두었으면 할 일이 없다.
+    //
+    // 못 쓴 명단은 묶음마다가 아니라 levelsRetryMs마다 다시 쓴다. 한 번 실패하는 데 몇 초가 걸리는
+    // 경로여도 그 사이에 밀린 묶음이 모두 나간다. 끝낼 때는 묶음을 모두 쓴 뒤에 한 번만 한다.
+    Work WaitForWork() noexcept {
+        UniquePtr<NetMetricsDocument> replaced; // 잠금 밖에서 없앤다
         platform::LockGuard guard(mutex);
-        while (posted.IsEmpty() && !isStopping) {
-            (void)changed.Wait(mutex);
+        while (posted.IsEmpty() && !postedLevels && !isStopping && MsUntilLevelsRetry() != 0) {
+            (void)changed.Wait(mutex, MsUntilLevelsRetry());
         }
 
-        if (posted.IsEmpty() || isAbandoned.Load<platform::MemoryOrder::Acquire>()) {
-            return nullptr;
+        Work work;
+        if (isAbandoned.Load<platform::MemoryOrder::Acquire>()) {
+            return work;
         }
 
-        NetMetricsBatch* const first = posted[0];
-        (void)posted.TryRemoveAt(0);
-        return first;
+        const bool isNew = static_cast<bool>(postedLevels);
+        if (isNew) {
+            replaced = Move(levels);
+            levels = Move(postedLevels);
+        }
+
+        if (!posted.IsEmpty()) {
+            work.batch = posted[0];
+            (void)posted.TryRemoveAt(0);
+        }
+
+        work.isLast = isStopping && posted.IsEmpty();
+        work.writesLevels =
+            levels && (isStopping ? work.isLast : isNew || MsUntilLevelsRetry() == 0);
+        return work;
+    }
+
+    // levels를 파일로 쓴다. 나중에 다시 해야 하면 거짓이다.
+    bool WriteLevels() noexcept {
+        levelsText.Clear();
+        ErrorCode error = ErrorCode::None;
+        bool isHopeless = false;
+        if (auto written = levels->Write(levelsText); !written) {
+            error = written.Error();
+            isHopeless = error != ErrorCode::OutOfMemory;
+        } else {
+            error = ReplaceLevelsFile();
+            // 경로가 파일이 될 수 없다. 링크나 폴더이거나, 이름이 없다.
+            isHopeless = error == ErrorCode::InvalidArgument || error == ErrorCode::Unsupported;
+        }
+
+        if (error != ErrorCode::None && !isLevelsFailureTold && MayLog()) {
+            Log::Warning(LogNet, "The list of levels could not be written to {Path}: {Error}{Next}",
+                         levelsPath.View(), ErrorCodeName(error),
+                         StringView(isHopeless ? "" : "; it is tried again"));
+        }
+
+        isLevelsFailureTold = error != ErrorCode::None;
+        levelsTriedNs = platform::MonotonicNanoseconds();
+        return error == ErrorCode::None || isHopeless;
+    }
+
+    ErrorCode ReplaceLevelsFile() noexcept {
+        const StringView text = levelsText.View();
+        auto replaced = WriteFileAtomically(
+            *files, NetAllocator(), levelsPath.View(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+        return replaced ? ErrorCode::None : replaced.Error();
     }
 
     void Write(NetMetricsBatch& batch) noexcept {
@@ -181,6 +263,8 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     Array<UniquePtr<NetMetricsBatch>> batches{NetAllocator()};
     Array<NetMetricsBatch*> free ROCKS_GUARDED_BY(mutex){NetAllocator()};
     Array<NetMetricsBatch*> posted ROCKS_GUARDED_BY(mutex){NetAllocator()};
+    // 아직 가져가지 않은 명단이다. 새 것이 오면 바뀐다.
+    UniquePtr<NetMetricsDocument> postedLevels ROCKS_GUARDED_BY(mutex);
     bool isStopping ROCKS_GUARDED_BY(mutex) = false;
     platform::Atomic<bool> isAbandoned{false};
     // 놓아둔 뒤에는 자기가 자기를 갖는다. 거두는 쪽이 꺼내 없앤다.
@@ -201,6 +285,15 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     bool isEndKnown = false;
     bool isLineBroken = false;
     bool isFailureTold = false;
+
+    // 쓰는 중이거나 다시 쓸 명단이다.
+    UniquePtr<NetMetricsDocument> levels;
+    String levelsPath{NetAllocator()};
+    StringBuilder<> levelsText{NetAllocator()};
+    uint32 levelsRetryMs = 0;
+    // 마지막으로 써 본 때다.
+    uint64 levelsTriedNs = 0;
+    bool isLevelsFailureTold = false;
 };
 
 namespace {
@@ -236,7 +329,12 @@ Result<void> NetMetricsWriter::TryStart(const NetMetricsWriterDesc& desc,
     state.identity = Move(identity);
     state.files = desc.files != nullptr ? desc.files : &platform::PhysicalFileSystem();
     state.statsd = desc.statsd;
+    state.levelsRetryMs = desc.levelsRetryMs;
     auto ready = state.filePath.TryAssign(desc.filePath);
+    if (ready) {
+        ready = state.levelsPath.TryAssign(desc.levelsPath);
+    }
+
     if (ready) {
         ready = AppendStatsdName(state.prefix, desc.statsdPrefix, false);
     }
@@ -325,6 +423,20 @@ void NetMetricsWriter::Post(NetMetricsBatch& batch) noexcept {
     ROCKS_ASSERT(state_);
     platform::LockGuard guard(state_->mutex);
     (void)state_->posted.TryPushBack(&batch); // 자리를 미리 잡았다
+    state_->changed.NotifyOne();
+}
+
+bool NetMetricsWriter::WritesLevels() const noexcept {
+    return state_ && !state_->levelsPath.IsEmpty();
+}
+
+void NetMetricsWriter::PostLevels(UniquePtr<NetMetricsDocument>&& levels) noexcept {
+    ROCKS_ASSERT(WritesLevels() && levels);
+    // 밀려난 것은 잠금 밖에서 없앤다.
+    UniquePtr<NetMetricsDocument> replaced;
+    platform::LockGuard guard(state_->mutex);
+    replaced = Move(state_->postedLevels);
+    state_->postedLevels = Move(levels);
     state_->changed.NotifyOne();
 }
 

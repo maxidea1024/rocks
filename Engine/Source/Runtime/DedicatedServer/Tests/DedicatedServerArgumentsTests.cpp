@@ -10,20 +10,22 @@ TEST(DedicatedServerArguments_DefaultsRunUntilStopped) {
     auto parsed = ParseDedicatedServerArguments({}, rejected);
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 0 && parsed.Value().configPath == nullptr);
-    CHECK(parsed.Value().metricsPath.IsEmpty());
+    CHECK(parsed.Value().metricsPath.IsEmpty() && parsed.Value().levelsPath.IsEmpty());
 }
 
 TEST(DedicatedServerArguments_ReadsKnownArguments) {
     const StringView arguments[] = {
         "--set=net.tick.rate=30",  "--frames",           "120",
         "--trace=default",         "--config",           "Server.json5",
-        "--device-profile=Server", "--net-metrics-file", "Saved/metrics.jsonl"};
+        "--device-profile=Server", "--net-metrics-file", "Saved/metrics.jsonl",
+        "--net-levels-file",       "Saved/levels.json"};
     StringView rejected;
     auto parsed = ParseDedicatedServerArguments(arguments, rejected);
     REQUIRE(parsed);
     CHECK(parsed.Value().frames == 120);
     CHECK(StringView(parsed.Value().configPath) == StringView("Server.json5"));
     CHECK(parsed.Value().metricsPath == StringView("Saved/metrics.jsonl"));
+    CHECK(parsed.Value().levelsPath == StringView("Saved/levels.json"));
     CHECK(rejected.IsEmpty());
 }
 
@@ -41,6 +43,8 @@ TEST(DedicatedServerArguments_RejectsUnknownAndIncomplete) {
                           {{"--config", ""}, 1},
                           {{"--net-metrics-file", ""}, 1},
                           {{"--net-metrics-file", ""}, 2},
+                          {{"--net-levels-file", ""}, 1},
+                          {{"--net-levels-file", ""}, 2},
                           {{"--config", ""}, 2},
                           {{"Map", ""}, 1},
                           {{"--set", ""}, 1}};

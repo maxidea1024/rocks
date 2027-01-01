@@ -45,6 +45,11 @@ Result<DedicatedServerArguments> ParseDedicatedServerArguments(Span<const String
             parsed.metricsPath = arguments[index + 1];
             ++index;
             continue;
+        } else if (argument == StringView("--net-levels-file") && hasValue &&
+                   !arguments[index + 1].IsEmpty()) {
+            parsed.levelsPath = arguments[index + 1];
+            ++index;
+            continue;
         } else if (IsBootArgument(argument)) {
             continue;
         }

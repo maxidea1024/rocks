@@ -34,6 +34,12 @@ constinit CVar<String> MetricsFileVar =
         .Help("File that gets one line of JSON for every batch of server metrics. Empty writes "
               "them to the log only. Read when the server starts.")
         .ConsoleReadOnly();
+constinit CVar<String> LevelsFileVar =
+    cvar::Var("net.levels.file", "")
+        .Help("File that always holds the current list of replicated levels as JSON. Bots read "
+              "it to report the levels a real client would load. Empty writes none. Read when "
+              "the server starts.")
+        .ConsoleReadOnly();
 constinit CVar<String> MetricsStatsdVar =
     cvar::Var("net.metrics.statsd", "")
         .Help("IP address and port of a statsd server that gets the server metrics over UDP. "
@@ -315,6 +321,7 @@ NetMetricsSettings NetMetricsSetting() noexcept {
     using namespace net_diagnostics_detail;
     return {.intervalMs = static_cast<uint32>(MetricsIntervalVar.Get()),
             .filePath = MetricsFileVar.Get(),
+            .levelsPath = LevelsFileVar.Get(),
             .statsd = MetricsStatsdVar.Get(),
             .prefix = MetricsPrefixVar.Get(),
             .stopTimeoutMs = static_cast<uint32>(MetricsStopTimeoutVar.Get())};
@@ -322,11 +329,11 @@ NetMetricsSettings NetMetricsSetting() noexcept {
 
 Result<void> RegisterNetDiagnosticsSettings(config::ConfigContext& context) noexcept {
     using namespace net_diagnostics_detail;
-    return context.Register(CaptureDirectoryVar, MaxDumpsVar, MetricsIntervalVar, MetricsFileVar,
-                            MetricsStatsdVar, MetricsPrefixVar, MetricsStopTimeoutVar,
-                            ConnectionsCommand, ConnectionCommand, StatsCommand, ResetStatsCommand,
-                            SimulationCommand, ConnectionSimulationCommand, FreezeCommand,
-                            CaptureCommand, RebindCommand, FailPathCommand);
+    return context.Register(
+        CaptureDirectoryVar, MaxDumpsVar, MetricsIntervalVar, MetricsFileVar, LevelsFileVar,
+        MetricsStatsdVar, MetricsPrefixVar, MetricsStopTimeoutVar, ConnectionsCommand,
+        ConnectionCommand, StatsCommand, ResetStatsCommand, SimulationCommand,
+        ConnectionSimulationCommand, FreezeCommand, CaptureCommand, RebindCommand, FailPathCommand);
 }
 
 } // namespace rocks::net

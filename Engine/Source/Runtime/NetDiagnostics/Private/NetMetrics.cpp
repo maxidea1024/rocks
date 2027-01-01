@@ -9,6 +9,9 @@
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/Path.h>
+#include <Core/Text/String.h>
+#include <NetBase/NetMemory.h>
 #include <NetBase/NetStatPublisher.h>
 #include <NetBase/NetTime.h>
 #include <NetSocket/NetMachineName.h>
@@ -16,6 +19,7 @@
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
+#include <Platform/Path.h>
 #include <math.h>
 
 namespace rocks::net {
@@ -158,6 +162,54 @@ void AddValue(NetMetricsValues& values, double value) noexcept {
     // 자리는 앞에서 잡았다.
     (void)values.values.TryPushBack(kept);
     values.maximum = math::Max(values.maximum, kept);
+}
+
+// 견주기 위한 모양이다. 상대 경로는 작업 폴더에 붙이고, Windows에서는 대소문자를 가리지 않는다.
+// 풀 수 없는 경로는 그대로 둔다. 오류: OutOfMemory.
+Result<String> ComparablePath(StringView path) noexcept {
+    char working[2'048];
+    usize workingBytes = 0;
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working,
+                                        sizeof(working), workingBytes)) {
+        workingBytes = 0;
+    }
+
+    auto whole = Path::MakeAbsolute(NetAllocator(), StringView(working, workingBytes), path);
+    if (!whole && whole.Error() != ErrorCode::OutOfMemory) {
+        whole = Path::Normalize(NetAllocator(), path);
+    }
+
+    if (!whole && whole.Error() != ErrorCode::OutOfMemory) {
+        String same(NetAllocator());
+        if (auto copied = same.TryAssign(path); !copied) {
+            return Result<String>::Failure(copied.Error());
+        }
+
+        whole = Result<String>::Success(Move(same));
+    }
+
+    if (whole && Path::HostStyle() == PathStyle::Windows) {
+        whole.Value().ToLowerAscii();
+    }
+
+    return whole;
+}
+
+// 두 설정이 한 파일을 가리키는지다. 빈 것은 파일이 아니다. 링크로 이어진 것은 알지 못한다. 오류:
+// OutOfMemory.
+Result<bool> IsSameFile(StringView left, StringView right) noexcept {
+    if (left.IsEmpty() || right.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto one = ComparablePath(left);
+    if (!one) {
+        return Result<bool>::Failure(one.Error());
+    }
+
+    auto other = ComparablePath(right);
+    return other ? Result<bool>::Success(one.Value().View() == other.Value().View())
+                 : Result<bool>::Failure(other.Error());
 }
 
 } // namespace
@@ -501,6 +553,20 @@ Result<void> NetMetrics::TryStart(NetEndpoint& endpoint, const NetMetricsDesc& d
 
     NetMetricsWriterDesc writer;
     writer.filePath = desc.settings.filePath;
+    writer.levelsPath = desc.settings.levelsPath;
+    auto isShared = IsSameFile(writer.levelsPath, writer.filePath);
+    if (!isShared) {
+        return Result<void>::Failure(isShared.Error());
+    }
+
+    if (isShared.Value()) {
+        Log::Error(LogNet,
+                   "net.levels.file and net.metrics.file are the same file, {Path}; the list of "
+                   "levels is not written",
+                   writer.levelsPath);
+        writer.levelsPath = {};
+    }
+
     writer.files = desc.files;
     if (desc.settings.prefix.ByteCount() > NetMetricsMaxPrefixBytes) {
         Log::Error(LogNet,
@@ -612,6 +678,15 @@ void NetMetrics::Update(const NetMetricsState& state) noexcept {
         impl_->sampledNs = nowNs;
         impl_->SampleConnections(impl_->Batch(), false);
     }
+}
+
+bool NetMetrics::WritesLevels() const noexcept {
+    return impl_ && impl_->writer.WritesLevels();
+}
+
+void NetMetrics::PostLevels(UniquePtr<NetMetricsDocument>&& levels) noexcept {
+    ROCKS_ASSERT(impl_);
+    impl_->writer.PostLevels(Move(levels));
 }
 
 void NetMetrics::Finish(const NetMetricsState& state) noexcept {

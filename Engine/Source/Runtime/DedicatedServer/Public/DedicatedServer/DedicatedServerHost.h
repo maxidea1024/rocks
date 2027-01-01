@@ -53,6 +53,8 @@ struct DedicatedServerArguments {
     // net.metrics.file이다(`--net-metrics-file <파일>`). `--set=`으로 준 값보다 이긴다. 비면 주지
     // 않은 것이다.
     StringView metricsPath;
+    // net.levels.file이다(`--net-levels-file <파일>`). metricsPath와 같은 규칙이다.
+    StringView levelsPath;
 };
 
 // 인자를 읽는다. `--set=`·`--device-profile=`·`--trace=`는 설정·trace 부트가 읽으므로 지나간다.
