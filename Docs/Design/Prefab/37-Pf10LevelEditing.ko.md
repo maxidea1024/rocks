@@ -4,7 +4,7 @@
 
 ### 16.45 PF10 레벨에서 prefab 편집(개정 198)
 
-상태: PF10-0을 구현했다(16.45.13절). 나머지는 설계이고, 교차 검증 셋을 반영했다(16.45.12절).
+상태: PF10-0을 구현했다([38장](38-Pf10Stages.ko.md) 16.45.13절). 나머지는 설계이고, 교차 검증 셋을 반영했다(16.45.12절).
 
 Strata에서 레벨에 prefab을 놓고, 옮기고, 지우고, 복제하는 일과 그 undo·redo다. 기록은 EditorBackend가 만들고 화면(끌어 놓기, 메뉴, Outliner)은 Strata가 붙인다.
 
@@ -51,6 +51,7 @@ Rocks의 목표는 더 좁다. 원형을 저장하거나 인스턴스를 지워�
 - `PrefabSubsystem`을 편집 World와 Tryout World에도 만든다. 원형 공급을 묶을 때까지 아무것도 하지 않는다. 새 subsystem을 만들지 않는 까닭은 Tryout에서 도는 게임 코드(Sparks, 세이브, 네트워킹)가 `GetSubsystem<PrefabSubsystem>`을 찾기 때문이다.
 - `EditorLevelSession::Open`은 레벨을 열기 전에, Tryout은 Level이나 스트리밍 셀을 넣기 전에 편집기 원형 공급을 묶는다. `TryoutStartArgs`에 패키지 집합을 더한다. 미리보기 World와 commandlet은 묶지 않으므로 지금과 같다.
 - 저장 동기화(`PrefabPlacementSync`), 명시 표지, 전파 대기열은 편집 World에만 있는 `PrefabEditService`(EditorBackend, `EditorWorldService`)가 쥔다. 기록부와 Tick이 필요하기 때문이다.
+- 공급의 소유, Tryout의 구성, 거부를 두는 자리는 [38장](38-Pf10Stages.ko.md) 16.45.16절이 정한다.
 - 부수는 차례는 기록부 → 서비스 → World다. 기록이 떼어 둔 추적 항목을 쥔다.
 - `EditorBackend.Build.cs`에 Prefab과 PrefabEditor를 직접 의존으로 더한다. 지금도 LevelMeshBatching을 거쳐 의존하므로 순환은 없다. "EditorBackend는 PrefabEditor를 모른다"고 적은 곳(`WorldInheritedTextHook.h`, 현지화 06장)을 고친다.
 
@@ -357,83 +358,3 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 | 이름을 루트에 쓰면 놓을 때마다 override가 된다 | E10 |
 | PF10a를 처음 안대로 먼저 내면 값을 잃는다 | 단계를 다시 나눴다 |
 | 옮겨 놓은 Level에서 다시 펼치면 자리가 틀린다 | PF10-0 |
-
-#### 16.45.13 PF10-0 구현(2027-01-01)
-
-상태: 구현했다. 문법 검사만 했고, 빌드와 시험은 묶음 빌드에서 한다.
-
-배치 기록(`PrefabPlacement`)의 Transform은 레벨 좌표이고 추적 항목(`PrefabInstanceRecord`)의 Transform은 World 좌표다(16.42절 T4). 다시 펼치는 길 두 곳이 둘을 섞었다.
-
-| 자리 | 잘못 | 고침 |
-|---|---|---|
-| `PrefabInstanceRespawn.cpp` `SpawnState` | 배치 기록의 값을 World 좌표로 썼다 | 펼치기(`SpawnPrefabPlacement`)처럼 레벨 Transform을 곱한다 |
-| `PrefabNestedEdit.cpp` 추가 중첩 빼기 | 추적 항목의 World 값을 배치 기록에 넣었다 | 바꾸기 전 상태(Capture)의 레벨 좌표를 쓴다 |
-
-- 빼기에서는 두 잘못이 서로 상쇄돼 자리가 맞았다. 하나만 고치면 빼기가 틀리므로 한 커밋에서 함께 고쳤다.
-- 다시 펼친 Actor가 "레벨이 준 Actor"라는 표시(`World::IsActorFromLevel`)를 잃던 것도 고쳤다. 옛 인스턴스의 값을 그대로 잇는다. 편집 세션의 인스턴스도 마찬가지로 옛 값을 잇는다.
-- 같은 좌표를 쓰는 다른 길은 맞았다: `CapturePrefabPlacement`, `DuplicatePrefabPlacement`, 한 층 풀기(`PrefabUnpackLayers`), 전파가 흡수한 층(`PrefabRebase`).
-
-이미 저장된 레벨에는 잘못된 자리가 없다. 옮긴 Level에서 다시 펼친 뒤 저장하면 틀린 레벨 좌표가 파일에 남을 수 있지만, 제품에는 그 길이 없다.
-- 다시 펼치기를 부르는 공개 함수(전파, 추가 중첩 편집, 풀기, 적용)를 `PrefabEditor` 밖에서 부르는 것은 시험뿐이다.
-- `PrefabPlacementSync`를 만드는 것도 시험뿐이다. 이것이 없으면 저장은 읽은 배치 기록을 그대로 쓴다.
-- 배치를 펼치는 도구 World(`EditorLevelWorld`)는 조명 굽기와 메시 묶기가 쓰는데, 둘 다 다시 펼치지 않는다.
-
-그래서 저장된 레벨을 고치는 일은 하지 않는다. PF10c가 전파를 켜기 전에 이 고침이 트렁크에 있어야 한다.
-
-시험은 `PrefabRespawnLevelTransformTests.cpp`의 `PrefabRespawn_LevelTransform*` 셋이다. Level은 이동만, 이동과 회전, 이동·회전·scale이고, 배치는 원점이 아니며 회전과 scale이 있다. 전파와 그 undo, 실패한 전파의 되돌림, 추가 중첩 더하기와 빼기 뒤의 자리를 보고, 저장한 레벨을 다시 열어 배치 기록이 처음 값인지 본다. 고치기 전 코드에서는 셋 모두 실패해야 한다.
-
-#### 16.45.14 PF10g 선택한 Actor를 prefab으로 만들기
-
-상태: 설계 초안. 구현 전에 교차 검증한다.
-
-UE의 Level Instance 만들기(`ULevelInstanceSubsystem::CreateLevelInstanceFrom`, `LevelInstanceSubsystem.cpp:1343`)에 대응한다. UE는 고른 Actor를 새 레벨로 옮기고 그 자리에 인스턴스 하나를 둔다. 기준점은 넷이다(`ELevelInstancePivotType`: 바닥 가운데, 가운데, 고른 Actor, World 원점). 기본은 바닥 가운데다. UE에서는 되돌릴 수 없지만 Rocks는 레벨 쪽을 되돌린다.
-
-```cpp
-// prefab의 원점을 어디에 둘지다.
-enum class PrefabPivot : uint8 { CenterMinZ, Center, Actor, WorldOrigin };
-
-struct MakePrefabRequest {
-    Span<const ObjectHandle> actors;      // 고른 Actor(같은 Level)
-    StringView path;                      // 새 에셋의 논리 경로
-    PrefabPivot pivot = PrefabPivot::CenterMinZ;
-    ObjectHandle pivotActor{};            // pivot이 Actor일 때
-};
-
-// 만들 수 있는지와 까닭이다. 메뉴가 누르기 전에 묻는다. 에셋을 만들지 않는다.
-MakePrefabRefusal CheckMakePrefab(World& world, Span<const ObjectHandle> actors) noexcept;
-
-// prefab을 저장하고, 고른 Actor를 그 인스턴스 하나로 바꾸고, 구조 단계 하나로 기록한다.
-Result<Guid> MakePrefabFromActorsRecorded(TransactionHistory& history, World& world,
-                                          const MakePrefabRequest& request,
-                                          AssetDiagnostic* failure = nullptr) noexcept;
-```
-
-1. 고른 Actor에 부착된 Actor는 함께 들어간다. 부모가 고른 것 밖에 있으면 그 Actor의 부착을 떼고 World 자리를 지킨다.
-2. 기준점은 회전하지 않고 scale이 1이다. 원형의 루트는 기준점에서 잰 자리를 갖고, 인스턴스는 기준점에 놓는다. 그래서 보이는 자리는 바뀌지 않는다.
-3. 고른 것에 prefab 인스턴스의 Actor가 있으면 인스턴스 전체가 중첩 prefab으로 들어간다(E3). 명시 표지도 함께 옮긴다.
-4. 에셋을 먼저 저장한다. 저장이 실패하면 레벨은 그대로다. 레벨을 바꾸다 실패하면 레벨을 되돌리고, 만든 에셋은 남긴 채 그 경로를 알린다. 저장한 에셋을 몰래 지우지 않는다.
-5. 레벨 쪽은 "고른 Actor 지우기 + 인스턴스 놓기"인 구조 단계 하나다. undo는 원래 Actor를 같은 handle로 되살리고 에셋은 지우지 않는다(에셋 저장은 레벨의 undo 대상이 아니다, E6).
-6. 밖에서 고른 Actor를 가리키던 참조는 새 노드를 가리킨다. 객체 참조는 옛 handle → 새 handle 표로, `SoftEntityId`는 옛 `entityGuid` → `DerivePrefabEntityId(새 instanceGuid, NodeGuid)`로 고치고 같은 기록에 넣는다. 복제(16.45.6절 3)의 대응표를 쓴다.
-7. 고른 Actor가 밖을 가리키는 객체 참조는 E8이 풀릴 때까지 거부한다. 몇 개인지와 첫 자리를 알린다. 안에서 안으로는 그대로 들어간다.
-
-거부하는 경우: 빈 목록, 다른 Level이 섞임, WorldSettings나 레벨 스크립트 Actor, 저장하지 않는 Actor, 읽기 전용 레벨, 인스턴스를 편집 세션이 열고 있음, 밖을 가리키는 객체 참조, 경로에 이미 에셋이 있음.
-
-#### 16.45.15 prefab 편집 창에 빠진 API
-
-창은 Strata가 만든다. 아래는 지금 `PrefabEditor` 라이브러리에 있는 것과 창이 쓰기에 빠진 것이다(2027-01-01, 코드를 읽어 확인).
-
-있는 것: 열기(`OpenPrefabAssetForEditing`), 저장(`SavePrefab`), 안쪽 인스턴스의 추가 중첩 더하기와 빼기, 기준 prefab이 바뀐 뒤 맞추기(`RebasePrefabEditInstance`), 풀기, Apply, variant 만들기.
-
-| 빠진 것 | 지금 | 쓰는 곳 |
-|---|---|---|
-| 편집 문서. 편집 World, `PrefabWorld`, 배치 서비스, 세션, 기록부를 함께 쥐고 열기·저장·닫기·dirty·읽기 전용을 준다. 레벨의 `EditorLevelSession`에 대응한다 | 부르는 쪽이 하나씩 만들고 부순다. `EditorBackend`에 `PrefabEditSession`을 쓰는 코드가 없다 | 창을 열고 닫기 |
-| Actor 목록 따라가기. 더하거나 지운 최상위 Actor를 세션이 안다 | `Actors()`는 열 때 값으로 고정된다. 저장하려면 부르는 쪽이 Level에서 다시 모은다 | Actor 더하기, 지우기, 저장 |
-| 중첩 prefab을 최상위에 더하고 빼기 | `Nested()`도 열 때 값으로 고정된다 | prefab을 끌어 놓기 |
-| 세션 편집의 기록. 추가 중첩, 풀기, Apply가 바꾸기 전 상태를 돌려주기만 한다 | 기록부 단계가 없어 undo를 부르는 쪽이 만들어야 한다 | undo와 redo |
-| 명시 표지의 저장소(E9의 세션 판) | 부르는 쪽이 준다 | 원형과 같은 값의 override |
-| 사본 저장(자동 저장과 복구). `SaveLevelCopy`에 대응한다 | 없다 | 자동 저장 |
-| 저장 알림. 저장한 prefab을 쓰는 열린 레벨과 다른 prefab 창이 맞춘다 | `QueueRebase`(E6)는 레벨만 본다 | 창 여럿 |
-| 기준이나 중첩 prefab이 다른 창에서 저장됐을 때 이 창의 기록을 새 객체에 잇기 | E6의 handle 표를 세션 인스턴스에도 내야 한다 | 창 여럿 |
-| 빈 prefab 만들기와 부모를 골라 variant 만들기의 기록 없는 명령 | 라이브러리 함수만 있다 | 에셋 메뉴 |
-
-앞의 넷이 먼저다. PF10b의 서비스(`PrefabEditService`)와 구조 기록을 세션 인스턴스에도 쓸 수 있게 만들면 셋째와 넷째, 다섯째가 함께 풀린다. 그래서 PF10b를 구현할 때 서비스가 "레벨 배치"만 안다고 가정하지 않는다.
