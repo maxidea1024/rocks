@@ -23,6 +23,9 @@ namespace {
 
 using namespace glyph_cache_test;
 
+// FakeFace의 글리프 번호는 한 변의 화소 수다. 0은 빈칸처럼 잉크가 없다.
+constexpr uint32 BlankGlyph = 0;
+
 // 가장 작은 atlas 한 변(설정은 이 값으로 잘린다)이다.
 constexpr uint32 SmallAtlas = text::MinFontAtlasSize;
 
@@ -186,6 +189,22 @@ TEST(TextLayout_AtlasPageExplicitBytesPerPixel) {
     const Span<const uint8> stored = page.Value()->Pixels();
     CHECK(stored[start] == 11 && stored[start + 1] == 12 && stored[start + 2] == 13 &&
           stored[start + 3] == 14);
+}
+
+// 잉크가 없는 글리프는 칸도 페이지도 얻지 않고, 한 번만 래스터한다.
+TEST(TextLayout_GlyphCacheKeepsNoPixelsForBlankGlyphs) {
+    SystemAllocator allocator;
+    FakeFaces faces;
+    REQUIRE(faces.Create(allocator));
+    auto cache = MakeCache(allocator, faces);
+    REQUIRE(cache);
+    for (uint32 attempt = 0; attempt < 2; ++attempt) {
+        const auto blank = cache->FindOrAdd(Key(faces.id, BlankGlyph));
+        REQUIRE(blank);
+        CHECK(blank.Value().valid && blank.Value().rect == text::AtlasRect{});
+    }
+
+    CHECK(cache->TextureCount() == 0 && faces.backend->rasterCount == 1);
 }
 
 TEST(TextLayout_GlyphCacheFindsAndRemembers) {

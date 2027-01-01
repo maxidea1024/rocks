@@ -96,6 +96,11 @@ struct FontFieldPlacement {
     PaintDistanceField field{};
 };
 
+// 줄 위에서 기준선까지의 거리다. 줄 높이를 고쳐 쓴 글꼴은 ascender가 줄보다 길 수 있다.
+float ParagraphBaseline(const text::FontMetrics& metrics) noexcept {
+    return math::Max(0.0f, math::Min(metrics.ascender, metrics.lineHeight));
+}
+
 // 비트맵 글리프를 그릴 자리다.
 struct FontBitmapPlacement {
     Box2<float> uv{};
@@ -721,8 +726,9 @@ Result<void> FontText::ShapeOnce(TextLabel& label, text::ResolvedCompositeFont& 
     }
 
     // 문단 기본 방향은 첫 강한 문자다(Auto — 아랍·히브리 문단은 오른쪽부터 흐른다).
-    return label.SetShapedText(value, clusters.View(), glyphs.View(), metrics.Value().lineHeight,
-                               rightToLeft);
+    const text::FontMetrics& paragraph = metrics.Value();
+    return label.SetShapedText(value, clusters.View(), glyphs.View(), paragraph.lineHeight,
+                               rightToLeft, {}, ParagraphBaseline(paragraph));
 }
 
 Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, float skew,
@@ -1181,7 +1187,7 @@ Result<void> FontText::ShapeRunsOnce(TextLabel& label, text::ResolvedCompositeFo
     const text::FontMetrics& paragraph = shaped.paragraph;
     return label.SetShapedText(plain, shaped.clusters.View(), glyphs.View(), paragraph.lineHeight,
                                shaped.rightToLeft, decorations.View(),
-                               math::Min(paragraph.ascender, paragraph.lineHeight));
+                               ParagraphBaseline(paragraph));
 }
 
 } // namespace rocks::ui

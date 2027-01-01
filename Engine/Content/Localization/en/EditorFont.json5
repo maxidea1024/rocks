@@ -50,9 +50,6 @@
     "FontEditor.Bake.FontFileToolTip": {
       "source": "The font file whose characters are baked."
     },
-    "FontEditor.Bake.InvalidCharacters": {
-      "source": "{Option} is not valid text."
-    },
     "FontEditor.Bake.InvalidRange": {
       "source": "Item {Index} of {Option} ends before it starts or is outside Unicode."
     },

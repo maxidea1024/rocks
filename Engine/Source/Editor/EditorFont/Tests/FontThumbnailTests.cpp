@@ -164,12 +164,13 @@ TEST(FontThumbnail_FailsWhenAFaceCannotBeRead) {
     const auto face = registry.FindChild(packages.Access(), secondPackage.Value(), StringView());
     const auto object = registry.FindChild(packages.Access(), fontPackage.Value(), StringView());
     REQUIRE(face && object);
-    Font* const value = asset_test::Pointer<Font>(registry, object.Value());
-    REQUIRE(value != nullptr);
-    auto& entries = value->compositeFont.defaultTypeface.entries;
-    const auto added = registry.AddElement(packages.Access(), object.Value(), entries);
-    REQUIRE(added && registry.SetReference(packages.Access(), object.Value(),
-                                           entries[added.Value()].face, face.Value()));
+    REQUIRE(asset_test::WithBorrow<Font>(registry, object.Value(), [&](Font& value) noexcept {
+        auto& entries = value.compositeFont.defaultTypeface.entries;
+        const auto added = registry.AddElement(packages.Access(), object.Value(), entries);
+        return added && registry.SetElementReference(packages.Access(), object.Value(), entries,
+                                                     added.Value(), entries[added.Value()].face,
+                                                     face.Value());
+    }));
     {
         auto scope = faces.Session().BeginWrite();
         REQUIRE(scope && packages.MarkDirty(font) &&
@@ -213,8 +214,13 @@ TEST(FontThumbnail_FollowsUnsavedEdits) {
     font.Object()->runtimeSource = FontRuntimeSource::DefaultStyle;
     CHECK(bench.Paint(font.asset) == ErrorCode::Unsupported);
     font.Object()->runtimeSource = FontRuntimeSource::Asset;
-    REQUIRE(font.faces.Registry().ClearElements(
-        font.Packages().Access(), font.font, font.Object()->compositeFont.defaultTypeface.entries));
+    ObjectRegistry& registry = font.faces.Registry();
+    REQUIRE(asset_test::WithBorrow<Font>(registry, font.font, [&](Font& value) noexcept {
+        return registry
+            .ClearElements(font.Packages().Access(), font.font,
+                           value.compositeFont.defaultTypeface.entries)
+            .IsOk();
+    }));
     CHECK(bench.Paint(font.asset) == ErrorCode::Unsupported);
 }
 
@@ -230,8 +236,13 @@ TEST(FontThumbnail_PaintsFirstPage) {
     CHECK(bench.InkCount() > 0 && bench.image.width <= 128 && bench.image.height <= 128 &&
           uint64{bench.image.width} * shape.height == uint64{bench.image.height} * shape.width);
 
-    REQUIRE(baked.font.faces.Registry().AssignReferences(
-        baked.font.Packages().Access(), baked.font.font, baked.font.Object()->prebaked.pages, {}));
+    ObjectRegistry& registry = baked.font.faces.Registry();
+    REQUIRE(asset_test::WithBorrow<Font>(registry, baked.font.font, [&](Font& value) noexcept {
+        return registry
+            .AssignReferences(baked.font.Packages().Access(), baked.font.font, value.prebaked.pages,
+                              {})
+            .IsOk();
+    }));
     CHECK(bench.Paint(baked.font.asset) == ErrorCode::Unsupported);
 }
 

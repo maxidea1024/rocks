@@ -224,10 +224,6 @@ TEST(PrebakedOptions_Check) {
     options.distanceFieldAlpha = false;
     CHECK(CheckPrebakedFontOptions(options).kind == Kind::None);
 
-    REQUIRE(options.characters.TryAssign("\xC3"));
-    CHECK(CheckPrebakedFontOptions(options).kind == Kind::InvalidCharacters);
-    options.characters.Clear();
-
     REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x41, 0x41)));
     REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x10000, 0x10FFFF)));
     CHECK(CheckPrebakedFontOptions(options).kind == Kind::None);

@@ -17,8 +17,6 @@ struct PrebakedFontOptionIssue {
         // 글자의 높이에 곱하기에 distanceFieldScale이 너무 크다. value는 2의 거듭제곱으로 올린
         // 배율이고 maximum은 쓸 수 있는 가장 큰 배율이다.
         ScaleTooLarge,
-        // characters가 UTF-8이 아니다.
-        InvalidCharacters,
         // unicodeRanges[item]이 뒤집혔거나 유니코드를 벗어났다.
         InvalidRange,
     };
