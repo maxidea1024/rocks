@@ -4,6 +4,7 @@
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
+#include <Base/InitializerList.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <PlumeCompiler/PlumeCachedCompile.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
