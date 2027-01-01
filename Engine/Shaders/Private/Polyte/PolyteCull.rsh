@@ -5,9 +5,10 @@
 // polyteCapacity = (노드 목록, cluster 후보 목록, 보이는 cluster 목록의 항목 수, 적을 수 있는 page 요청 번호의
 // 수)이다.
 //
-// POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 단계는 늘
-// PolyteCullAll이고, 후보는 PolyteMapCandidateWords, 상자는 그릴 페이지와의 겹침까지 본다. polyteShadowPool.x는 풀의
-// 가로 페이지 수다.
+// POLYTE_VIRTUAL_SHADOWS면 가상 그림자의 view(맵과 mip의 짝 — Docs/Design/VirtualShadows 5.2절)를 고른다. 후보는
+// PolyteMapCandidateWords이고, 상자는 그릴 페이지와의 겹침까지 본다. 단계가 PolyteCullAll이 아니면 polyteHzb는 페이지마다의
+// HZB(11장)다. polyteShadowPool = (풀의 가로 페이지 수, 지금까지 올라온 Polyte page의 번호, 보류할 수 있는 인스턴스의
+// 수, 0)이다. 셋째는 다른 view에서도 쓴다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
@@ -23,7 +24,7 @@
 #include "/Engine/Private/Polyte/PolyteSkin.rsh"
 #if POLYTE_VIRTUAL_SHADOWS
 #include "/Engine/Private/Polyte/PolyteWindow.rsh"
-#include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
 #endif
 
 // 안쪽 칸을 비교할 때 투영 배율에 곱한다. 안쪽 칸의 구는 잎의 구를 감싸지만 반올림 때문에 잎만 통과하는 일이 없어야 한다.
@@ -54,6 +55,8 @@ struct PolyteBoxTest {
     bool visible;
     // 보이는 자리에 있지만 HZB보다 뒤에 있다.
     bool occluded;
+    // 가려졌지만 지난 HZB로 본 답이다. Post가 다시 본다.
+    bool deferred;
     bool crossesNear;
 #if POLYTE_VIRTUAL_SHADOWS
     // 그릴 페이지의 범위다(VirtualShadowOverlap::pages).
@@ -188,6 +191,13 @@ PolyteShadowView LoadPolyteShadowView(uint view) {
 }
 #endif
 
+#if POLYTE_VIRTUAL_SHADOWS
+// 가려져 버린 것을 센다. counter는 PolyteStateHidden*다.
+void CountPolyteHidden(uint counter) {
+    polyteState.InterlockedAdd(counter * 4u, 1u);
+}
+#endif
+
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
 // item.row에 늘 보임 플래그가 있으면 늘 보인다.
 PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera,
@@ -200,6 +210,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
     const HzbBox box = HzbProjectBox(object, camera, center, extent);
     PolyteBoxTest result;
     result.occluded = false;
+    result.deferred = false;
     result.crossesNear = always || box.crossesNear;
 #if POLYTE_VIRTUAL_SHADOWS
     const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
@@ -207,6 +218,13 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
         FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
     result.visible = overlap.visible;
     result.pages = overlap.pages;
+    if (overlap.visible && PolyteCull.polyteControl.x != PolyteCullAll) {
+        const uint answer =
+            FindVirtualShadowOcclusion(polyteHzb, item.row, shadow.map, shadow.data, shadow.mip, box, overlap.pages,
+                                       PolyteIsPost(), PolyteCull.polyteShadowPool.x);
+        result.occluded = answer != VirtualShadowSeen;
+        result.deferred = answer == VirtualShadowDeferred;
+    }
 #else
     const HzbRect rect = HzbRectOf(box, camera.viewSize);
     result.visible = always || (box.between && !box.outside && rect.coversPixel);
@@ -232,6 +250,7 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
             const HzbRect previousRect = HzbRectOf(previousBox, previousCamera.viewSize);
             result.occluded = previousBox.between && !previousBox.crossesNear &&
                               !HzbRectVisible(polyteHzb, previousRect, previousCamera.hzbSize, previousCamera.hzbMips);
+            result.deferred = result.occluded;
         }
     }
 #endif

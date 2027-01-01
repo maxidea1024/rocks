@@ -152,8 +152,9 @@ TEST(VirtualShadowInvalidation_MatchesAFullSearch) {
     }
 
     Array<VirtualShadowInvalidation> found(allocator);
+    Array<uint32> deferred(allocator);
     REQUIRE(AppendVirtualShadowInvalidations(lights.maps.Maps(), lights.entries.View(),
-                                             changes.View(), scheduler, found));
+                                             changes.View(), scheduler, found, deferred));
     REQUIRE(found.Size() == expected.Size() && found.Size() > 1000);
     uint32 wrong = 0;
     for (usize index = 0; index < found.Size(); ++index) {
@@ -163,8 +164,8 @@ TEST(VirtualShadowInvalidation_MatchesAFullSearch) {
     CHECK(wrong == 0);
     // 바뀐 것이 없으면 더하지 않는다.
     REQUIRE(AppendVirtualShadowInvalidations(lights.maps.Maps(), lights.entries.View(), {},
-                                             scheduler, found));
-    CHECK(found.Size() == expected.Size());
+                                             scheduler, found, deferred));
+    CHECK(found.Size() == expected.Size() && deferred.IsEmpty());
 }
 
 // 동적 층만 닿는 상자는 mask를 쓰는 해에서 거친 페이지가 있는 단계에만 간다. mask가 없으면 모두다.
@@ -182,9 +183,10 @@ TEST(VirtualShadowInvalidation_MovingBoxesSkipMaskedLevels) {
         for (const bool touchesStatic : BothWays) {
             change.touchesStatic = touchesStatic;
             Array<VirtualShadowInvalidation> found(allocator);
+            Array<uint32> deferred(allocator);
             REQUIRE(AppendVirtualShadowInvalidations(maps, lights.entries.View(),
                                                      Span<const VirtualShadowChange>(&change, 1),
-                                                     scheduler, found));
+                                                     scheduler, found, deferred));
             REQUIRE(found.Size() == 1);
             // 단계 8–16의 아홉 맵 가운데 거친 페이지는 15와 16에 있다.
             CHECK(found[0].maps == (hasMask && !touchesStatic ? 0x180u : 0x1ffu));
@@ -210,10 +212,11 @@ TEST(VirtualShadowInvalidation_OverflowInvalidatesWholeMaps) {
         REQUIRE(changes.TryPushBack(change));
     }
 
+    Array<uint32> deferred(allocator);
     const auto collect = [&](Array<VirtualShadowInvalidation>& out) noexcept {
         out.Clear();
         return AppendVirtualShadowInvalidations(lights.maps.Maps(), lights.entries.View(),
-                                                changes.View(), scheduler, out);
+                                                changes.View(), scheduler, out, deferred);
     };
     Array<VirtualShadowInvalidation> found(allocator);
     REQUIRE(collect(found));
@@ -237,8 +240,8 @@ TEST(VirtualShadowInvalidation_OverflowInvalidatesWholeMaps) {
     }
 
     REQUIRE(AppendVirtualShadowInvalidations(lights.maps.Maps(), lights.entries.View(),
-                                             changes.View(), scheduler, found));
-    REQUIRE(found.Size() == 13 + 3);
+                                             changes.View(), scheduler, found, deferred));
+    REQUIRE(found.Size() == 13 + 3 && deferred.IsEmpty());
     for (usize index = 13; index < found.Size(); ++index) {
         CHECK(found[index].touchesStatic && found[index].wholeMaps);
     }
@@ -263,8 +266,9 @@ TEST(VirtualShadowInvalidation_SurvivesFailedAllocations) {
         test::NFailAllocator failing(system);
         failing.FailOnAttempt(attempt);
         Array<VirtualShadowInvalidation> found(failing);
+        Array<uint32> deferred(failing);
         const auto added = AppendVirtualShadowInvalidations(
-            lights.maps.Maps(), lights.entries.View(), changes, scheduler, found);
+            lights.maps.Maps(), lights.entries.View(), changes, scheduler, found, deferred);
         if (failing.Attempts() < attempt) {
             CHECK(added && attempt > 3);
             break;

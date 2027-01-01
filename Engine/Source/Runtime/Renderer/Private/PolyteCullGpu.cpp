@@ -150,17 +150,19 @@ bool AreCandidatesValid(const PolyteCullInputs& inputs) noexcept {
     return true;
 }
 
-// 셰이더가 후보의 맵 mask를 펴서 얻는 view가 모두 있는가다.
-bool AreMapCandidatesValid(const PolyteVirtualShadowInputs& shadows,
-                           Span<const PolyteCullView> views) noexcept {
+// 셰이더가 후보의 맵 mask를 펴서 얻는 인스턴스(맵과 mip마다 하나)의 수다. view가 모자란 후보가
+// 있으면 0이다.
+uint64 MapInstancesOf(const PolyteVirtualShadowInputs& shadows,
+                      Span<const PolyteCullView> views) noexcept {
     if (shadows.pages == nullptr || shadows.rowPages == 0 ||
         views.Size() > layout::PolyteMaxCullViews) {
-        return false;
+        return 0;
     }
 
+    uint64 instances = 0;
     for (const PolyteMapCandidate& candidate : shadows.candidates) {
         if (candidate.maps == 0 || candidate.view >= views.Size()) {
-            return false;
+            return 0;
         }
 
         // 방향광의 맵은 mip이 하나다.
@@ -170,11 +172,13 @@ bool AreMapCandidatesValid(const PolyteVirtualShadowInputs& shadows,
                                 : virtual_shadow_layout::VirtualShadowMipCount - first.shadowMip;
         const uint32 maps = 32u - platform::PlatformMath::CountLeadingZeros32(candidate.maps);
         if (views.Size() - candidate.view < uint64{maps} * mips) {
-            return false;
+            return 0;
         }
+
+        instances += uint64{platform::PlatformMath::PopCount32(candidate.maps)} * mips;
     }
 
-    return true;
+    return instances;
 }
 
 bool HasCandidates(const PolyteCullInputs& inputs) noexcept {
@@ -255,9 +259,10 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
     }
 
     const PolyteVirtualShadowInputs* const shadows = inputs.virtualShadows;
-    const bool valid = shadows != nullptr
-                           ? HasVirtualShadows() && AreMapCandidatesValid(*shadows, inputs.views)
-                           : AreCandidatesValid(inputs);
+    const uint64 mapInstances =
+        shadows != nullptr ? MapInstancesOf(*shadows, inputs.views) : uint64{0};
+    const bool valid =
+        shadows != nullptr ? HasVirtualShadows() && mapInstances != 0 : AreCandidatesValid(inputs);
     const usize candidateCount =
         shadows != nullptr ? shadows->candidates.Size() : inputs.candidates.Size();
     if (!IsOpen() || inputs.instanceGroups.IsNull() || inputs.instanceCustomData.IsNull() ||
@@ -271,10 +276,10 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto made = CreateLists(frame, settings, inputs);
+    auto made = CreateLists(frame, settings, inputs, mapInstances);
     if (made) {
         made = AddPhase(frame, lists_.needsPost ? layout::PolyteCullMain : layout::PolyteCullAll,
-                        inputs.previousHzb);
+                        shadows != nullptr ? shadows->pages->hzb : inputs.previousHzb);
     }
 
     if (!made) {
@@ -301,7 +306,8 @@ Result<PolyteCullOutput> PolyteCullGpu::AddMain(const SceneGpuFrame& frame,
 }
 
 Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
-                                        const PolyteCullInputs& inputs) noexcept {
+                                        const PolyteCullInputs& inputs,
+                                        uint64 mapInstances) noexcept {
     RenderGraph& graph = frame.graph;
     // 장치가 셰이더 버퍼 하나로 묶을 수 있는 크기를 넘지 않는다.
     const uint64 deviceBytes = frame.device.Caps().limits.storageBufferBytes;
@@ -326,8 +332,20 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     lists_.capacity.microTriangles = math::Max(capacity_.microTriangles, 1u);
     lists_.candidateCount = static_cast<uint32>(shadows != nullptr ? shadows->candidates.Size()
                                                                    : inputs.candidates.Size());
-    // 가상 그림자는 보류하지 않는다. 묶을 자리만 채운다.
-    const uint64 postInstances = shadows != nullptr ? 1u : lists_.candidateCount;
+    lists_.postCapacity = lists_.candidateCount;
+    if (shadows != nullptr) {
+        // 맵과 mip마다 보류한다. 자리가 없으면 셰이더가 보류하지 않고 그리므로 노드의 용량까지만
+        // 둔다. HZB가 없으면 묶을 자리만 채운다.
+        lists_.needsPost = !shadows->pages->hzb.IsNull();
+        const uint32 most = math::Min(lists_.capacity.nodes, deferredLimit_);
+        lists_.postCapacity =
+            lists_.needsPost ? static_cast<uint32>(math::Min(mapInstances, uint64{most})) : 1u;
+    } else if (!inputs.previousHzb.IsNull()) {
+        for (const PolyteCullView& view : inputs.views) {
+            lists_.needsPost = lists_.needsPost || view.occlusion;
+        }
+    }
+
     struct Request {
         GraphBuffer* target;
         uint64 words;
@@ -344,8 +362,8 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
          "PolyteClusters", false},
         {&lists_.visible, uint64{lists_.capacity.visible} * (layout::PolyteItemWords + extraWords),
          "PolyteVisible", false},
-        {&lists_.postInstances, postInstances * layout::PolyteCandidateWords, "PolytePostInstances",
-         false},
+        {&lists_.postInstances, uint64{lists_.postCapacity} * layout::PolyteCandidateWords,
+         "PolytePostInstances", false},
         {&lists_.arguments, ArgumentWords, "PolyteCullArguments", true}};
     for (const Request& request : requests) {
         auto made =
@@ -364,13 +382,10 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
     }
 
     for (usize index = 0; index < inputs.views.Size(); ++index) {
-        lists_.needsPost = lists_.needsPost || inputs.views[index].occlusion;
         EncodePolyteCullView(inputs.views[index], settings,
                              rows.Value().Slice(index * PolyteCullViewRows, PolyteCullViewRows));
     }
 
-    lists_.needsPost =
-        lists_.needsPost && !inputs.previousHzb.IsNull() && inputs.virtualShadows == nullptr;
     const Span<const uint8> candidateBytes = shadows != nullptr
                                                  ? engine_compute::BytesOf(shadows->candidates)
                                                  : engine_compute::BytesOf(inputs.candidates);
@@ -423,8 +438,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     RenderGraph& graph = frame.graph;
     const bool shadows = lists_.shadowRowPages != 0;
     const ViewShaders& shaders = shadows ? virtualShadow_ : shaders_.view;
-    // 가상 그림자의 셰이더는 HZB를 읽지 않는다.
-    if (hzb.IsNull() && !shadows) {
+    if (hzb.IsNull()) {
         auto none = MakePolyteNoHzb(graph);
         if (!none) {
             return Result<void>::Failure(none.Error());
@@ -474,7 +488,8 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     constants.polyteCapacity =
         shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
                             lists_.capacity.visible, lists_.meshes->requests.count};
-    constants.polyteShadowPool = shader::ShaderUint4{lists_.shadowRowPages, 0u, 0u, 0u};
+    constants.polyteShadowPool = shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision,
+                                                     lists_.postCapacity, 0u};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,

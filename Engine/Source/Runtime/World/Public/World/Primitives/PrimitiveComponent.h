@@ -34,6 +34,7 @@
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
 #include <World/Primitives/LightmapType.h>
+#include <World/Primitives/ShadowCacheBehavior.h>
 
 namespace rocks {
 
@@ -220,6 +221,15 @@ public:
 
     void SetCastShadowAsTwoSided(bool twoSided) noexcept {
         ChangeField(&PrimitiveComponent::AssignCastShadowAsTwoSided, twoSided);
+    }
+
+    // 무엇이 달라졌을 때 가상 그림자를 다시 그리는가다. 그림자 atlas는 보지 않는다.
+    rocks::ShadowCacheBehavior ShadowCacheBehavior() const noexcept {
+        return shadowCacheBehavior_;
+    }
+
+    void SetShadowCacheBehavior(rocks::ShadowCacheBehavior behavior) noexcept {
+        ChangeField(&PrimitiveComponent::AssignShadowCacheBehavior, behavior);
     }
 
     bool IsSelfShadowOnly() const noexcept {
@@ -1596,6 +1606,13 @@ protected:
                    Help = "Cast shadows from both faces of each triangle.")
     bool castShadowAsTwoSided_ = false;
     ROCKS_SETTER(AssignCastShadowAsTwoSided, castShadowAsTwoSided_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "shadowCacheBehavior", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow",
+                   Help = "What makes virtual shadows redraw this primitive. Rigid ignores world "
+                          "position offset and skinning, and Static also ignores movement.")
+    rocks::ShadowCacheBehavior shadowCacheBehavior_ = rocks::ShadowCacheBehavior::Auto;
+    ROCKS_SETTER(AssignShadowCacheBehavior, shadowCacheBehavior_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
                    Name = "selfShadowOnly", Edit, Advanced, Category = "Lighting",
                    EnableIf = "castShadow", Help = "Shadow only the primitive itself.")

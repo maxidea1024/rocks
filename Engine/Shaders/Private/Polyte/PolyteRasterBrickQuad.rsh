@@ -17,6 +17,12 @@ struct PolyteVoxelCorner {
     PolyteVoxelVaryings varyings;
 };
 
+// brick의 섹션을 그리는가다.
+bool IsPolyteBrickShown(PolyteDrawCluster draw, PolyteCluster cluster, uint index) {
+    const uint section = LoadPolyteSection(polytePages, cluster, index);
+    return (PolyteSectionState(draw.row, draw.flags, section) & PolyteSectionHidden) == 0u;
+}
+
 // visible은 보이는 목록의 자리이고 vertexId는 PolyteVoxelDrawVertices 미만이다. 삼각형 cluster는 그리지 않는다.
 PolyteVoxelCorner LoadPolyteVoxelCorner(uint visible, uint vertexId) {
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
@@ -24,8 +30,7 @@ PolyteVoxelCorner LoadPolyteVoxelCorner(uint visible, uint vertexId) {
     const uint index = vertexId / PolyteBrickDrawVertices;
     PolyteVoxelCorner corner = (PolyteVoxelCorner)0;
     corner.position = asfloat(0x7FC00000u).xxxx;
-    if (index < cluster.brickCount &&
-        (PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index)) & PolyteSectionHidden) == 0u) {
+    if (index < cluster.brickCount && IsPolyteBrickShown(draw, cluster, index)) {
         const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
         const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
         const PolyteBrickProjection projection = LoadPolyteBrickProjection(draw.view);

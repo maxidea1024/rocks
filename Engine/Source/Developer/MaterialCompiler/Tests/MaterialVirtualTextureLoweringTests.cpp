@@ -2,6 +2,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialFunctionParameterOverride.h>
 #include <MaterialCompiler/MaterialIrVirtualTexture.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleParameterProperties.generated.h>
@@ -300,6 +301,28 @@ TEST(MaterialVirtualTexture_OutputsShareTheRead) {
     CHECK(CountOps(out, IrOp::VirtualTextureSample) == 2);
     CHECK(CountOps(out, IrOp::VirtualTextureUnpack) == 2);
     CHECK(out.module.Textures().Size() == 1);
+}
+
+// 가상 텍스처의 내용은 실행 중에 바뀌므로, 그것으로 자르는 물체는 그림자를 다시 그려야 한다
+// (Docs/Design/VirtualShadows 9.7절).
+TEST(MaterialVirtualTexture_ChangesThePixelShape) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const StringView slots[] = {"OpacityMask", "AmbientOcclusion"};
+    for (const StringView slot : slots) {
+        GraphFixture fixture(env);
+        const Guid node =
+            AddSample(fixture, GroundSample(VirtualTextureContent::BaseColorNormalSpecular));
+        fixture.Connect(node, "Roughness", OutputNodeId, slot);
+        const MaterialTraitsDesc desc = Traits(BlendMode::Masked);
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateGrounds(fixture, out, desc));
+        REQUIRE(out.succeeded && CountOps(out, IrOp::VirtualTextureLoad) == 1);
+        MaterialShaderTraits traits(env.allocator);
+        REQUIRE(MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::None, traits));
+        CHECK(traits.usesVirtualTexture);
+        CHECK(traits.animatesPixelShape == (slot == slots[0]));
+    }
 }
 
 // 에셋이 없는 샘플 노드는 상수다. 이름 있는 파라미터는 에셋이 있어야 한다(UE

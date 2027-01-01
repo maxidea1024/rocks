@@ -44,6 +44,12 @@ bool ShadingModelUsesSubsurfaceShadow(uint shadingModel) {
     return ((uint(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) >> shadingModel) & 1u) != 0u;
 }
 
+// 막은 물체까지의 거리를 표면 안을 지나온 두께로 보는 모델인가다(Docs/Design/VirtualShadows 6.4절). 위의 모델 가운데
+// Eye와 Hair는 두께를 재지 않는다.
+bool ShadingModelMeasuresShadowThickness(uint shadingModel) {
+    return shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelTwoSidedFoliage;
+}
+
 // 기본값은 UE 5.8 머티리얼 속성 기본값과 같다(SRC/Runtime/Engine/Private/Materials/
 // MaterialAttributeDefinitionMap.cpp — BaseColor 0, Metallic 0, Specular 0.5, Roughness 0.5,
 // Anisotropy 0, Emissive 0, Opacity 1, OpacityMask 1, Normal (0,0,1), Tangent (1,0,0), CustomData0 1,

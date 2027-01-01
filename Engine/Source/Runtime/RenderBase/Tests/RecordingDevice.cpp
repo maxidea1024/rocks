@@ -22,9 +22,10 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureRegionCopies_(allocator), bufferUpdates_(allocator), splits_(allocator),
       pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
       boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      drawInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
-      pacedPresents_(allocator), shaders_(allocator), bufferViews_(allocator),
-      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
+      drawInputs_(allocator), dispatchInputs_(allocator), indirectDispatchInputs_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
       timestampPool_(allocator) {
@@ -1842,6 +1843,10 @@ void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
         return;
     }
 
+    if (keepsDrawInputs_ && !dispatchInputs_.TryPushBack(drawInput_)) {
+        ++validationErrors_;
+    }
+
     Record(Op::Dispatch, DispatchValue(groupCountX, groupCountY, groupCountZ));
 }
 
@@ -1855,6 +1860,11 @@ void RecordingDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) no
     }
 
     if (!HasAnyAccess(*tracked, ResourceAccess::IndirectArgs)) {
+        ++validationErrors_;
+    }
+
+    if (keepsDrawInputs_ &&
+        !indirectDispatchInputs_.TryPushBack(IndirectDispatchInput{drawInput_, offset})) {
         ++validationErrors_;
     }
 

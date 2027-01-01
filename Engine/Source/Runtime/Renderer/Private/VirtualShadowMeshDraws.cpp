@@ -1,6 +1,9 @@
 #include <Renderer/VirtualShadowMeshDraws.h>
 
+#include <Core/Algorithms.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/InstanceLodSelection.h>
 #include <Renderer/ParticleDrawTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderTerrainTable.h>
@@ -8,25 +11,17 @@
 #include <Renderer/TerrainDraws.h>
 #include <Renderer/VirtualShadowCasters.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Shared/PolyteCullLayout.h>
 
 namespace rocks::render {
 
 namespace virtual_shadow_mesh_draws {
 
-// rows(row 오름차순, 같은 row 없음)에서 row의 자리다. 반드시 있다.
+// rows((행, LOD)의 오름차순)에서 row의 첫 자리다. 반드시 있다.
 usize FindRow(Span<const ShadowRowDraws> rows, uint32 row) noexcept {
-    usize first = 0;
-    usize last = rows.Size();
-    while (last - first > 1) {
-        const usize middle = first + (last - first) / 2;
-        if (rows[middle].row <= row) {
-            first = middle;
-        } else {
-            last = middle;
-        }
-    }
-
-    return first;
+    return algo::LowerBound(rows, row, [](const ShadowRowDraws& entry, uint32 wanted) noexcept {
+        return entry.row < wanted;
+    });
 }
 
 // 화면마다 그리기가 다른 물체인가다.
@@ -80,7 +75,8 @@ void VirtualShadowMeshDraws::Begin(const Vec3d& camera) noexcept {
 
 Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, uint32 light,
                                               uint32 view, Span<const RenderViewResult> cameras,
-                                              const VirtualShadowCasters& casters) noexcept {
+                                              const VirtualShadowCasters& casters,
+                                              const InstanceLodSelection* lods) noexcept {
     if (casters.MeshRows().IsEmpty() && casters.TerrainRows().IsEmpty()) {
         return Result<void>::Success();
     }
@@ -117,8 +113,13 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
     }
 
     for (const VirtualShadowMeshRow& row : casters.MeshRows()) {
-        if (auto pushed = parts_.TryPushBack(
-                Part{row.row, view, false, first + row.first, row.upright, row.mirrored});
+        const InstanceGroupLods* const group = lods != nullptr ? lods->Find(row.row) : nullptr;
+        if (group != nullptr) {
+            SetLodOrders(row, first + row.first, *lods, *group);
+        }
+
+        if (auto pushed = parts_.TryPushBack(Part{row.row, view, false, first + row.first,
+                                                  row.upright, row.mirrored, group != nullptr});
             !pushed) {
             return pushed;
         }
@@ -128,7 +129,8 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
         const uint32 candidate = static_cast<uint32>(candidates_.Size());
         (void)candidates_.TryPushBack(
             VirtualShadowMeshCandidate{row.caster.row, number, row.caster.maps, 0, 0});
-        if (auto pushed = parts_.TryPushBack(Part{row.row, view, true, candidate, 1, 0}); !pushed) {
+        if (auto pushed = parts_.TryPushBack(Part{row.row, view, true, candidate, 1, 0, false});
+            !pushed) {
             return pushed;
         }
     }
@@ -136,7 +138,47 @@ Result<void> VirtualShadowMeshDraws::AddLight(const VirtualShadowMapList& maps, 
     return Result<void>::Success();
 }
 
-// 여러 광원에 드는 메시의 행을 하나로 모아 그리기를 묶는다.
+void VirtualShadowMeshDraws::SetLodOrders(const VirtualShadowMeshRow& row, uint32 first,
+                                          const InstanceLodSelection& lods,
+                                          const InstanceGroupLods& group) noexcept {
+    const uint32 count = row.upright + row.mirrored;
+    for (uint32 index = 0; index < count; ++index) {
+        VirtualShadowMeshCandidate& candidate = candidates_[first + index];
+        const uint32 gpuRow = candidate.row & polyte_layout::PolyteRowMask;
+        candidate.firstDraw = lods.OrderOf(group, gpuRow - row.firstGpuRow);
+    }
+}
+
+// 물체 하나가 쓰는 LOD마다 행 하나를 rows_에 붙인다.
+Result<void> VirtualShadowMeshDraws::AppendRows(const Part& part) noexcept {
+    ShadowRowDraws rows[RenderMaxInstanceLods];
+    if (part.selectsLods) {
+        for (uint32 index = 0; index < part.upright + part.mirrored; ++index) {
+            ShadowRowDraws& row = rows[candidates_[part.first + index].firstDraw];
+            (index < part.upright ? row.upright : row.mirrored) += 1;
+        }
+    } else {
+        rows[0].upright = part.upright;
+        rows[0].mirrored = part.mirrored;
+    }
+
+    for (uint32 lod = 0; lod < RenderMaxInstanceLods; ++lod) {
+        ShadowRowDraws& row = rows[lod];
+        if (row.upright + row.mirrored == 0) {
+            continue;
+        }
+
+        row.row = part.row;
+        row.lod = lod;
+        if (auto pushed = rows_.TryPushBack(row); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 여러 광원에 드는 메시의 (행, LOD)를 하나로 모아 그리기를 묶는다.
 Result<void> VirtualShadowMeshDraws::BuildRows(const RenderScene& scene) noexcept {
     using namespace virtual_shadow_mesh_draws;
     for (const Part& part : parts_) {
@@ -144,21 +186,18 @@ Result<void> VirtualShadowMeshDraws::BuildRows(const RenderScene& scene) noexcep
             continue;
         }
 
-        ShadowRowDraws row;
-        row.row = part.row;
-        row.upright = part.upright;
-        row.mirrored = part.mirrored;
-        if (auto pushed = rows_.TryPushBack(row); !pushed) {
-            return pushed;
+        if (auto appended = AppendRows(part); !appended) {
+            return appended;
         }
     }
 
     rows_.Sort([](const ShadowRowDraws& left, const ShadowRowDraws& right) noexcept {
-        return left.row < right.row;
+        return left.row != right.row ? left.row < right.row : left.lod < right.lod;
     });
     usize count = 0;
     for (usize index = 0; index < rows_.Size(); ++index) {
-        if (count != 0 && rows_[index].row == rows_[count - 1].row) {
+        if (count != 0 && rows_[index].row == rows_[count - 1].row &&
+            rows_[index].lod == rows_[count - 1].lod) {
             rows_[count - 1].upright += rows_[index].upright;
             rows_[count - 1].mirrored += rows_[index].mirrored;
         } else {
@@ -274,25 +313,29 @@ Result<void> VirtualShadowMeshDraws::Finish(const RenderScene& scene,
 
     // 목록이 빈 인스턴스를 빼며 앞으로 당긴다. parts_의 구간은 이어져 있고 차례대로다.
     usize kept = 0;
+    // LOD의 순번마다의 목록이다. 지형과 입자는 첫 칸만 쓴다. 후보의 순번은 rows_에 반드시 있다.
+    ElementRange upright[RenderMaxInstanceLods];
+    ElementRange mirrored[RenderMaxInstanceLods];
     for (const Part& part : parts_) {
-        ElementRange upright;
-        ElementRange mirrored;
         if (DependsOnView(scene, part.row, part.terrain)) {
             const VirtualShadowViewRow key{part.view, part.terrain, part.row, ElementRange{}};
-            upright = viewRows_[FindViewRow(viewRows_.View(), key)].draws;
+            upright[0] = viewRows_[FindViewRow(viewRows_.View(), key)].draws;
         } else {
-            const ShadowRowDraws& row = rows_[FindRow(rows_.View(), part.row)];
-            upright = row.uprightDraws;
-            mirrored = row.mirroredDraws;
+            for (usize at = FindRow(rows_.View(), part.row);
+                 at < rows_.Size() && rows_[at].row == part.row; ++at) {
+                upright[rows_[at].lod] = rows_[at].uprightDraws;
+                mirrored[rows_[at].lod] = rows_[at].mirroredDraws;
+            }
         }
 
         for (uint32 index = 0; index < part.upright + part.mirrored; ++index) {
-            const ElementRange& list = index < part.upright ? upright : mirrored;
+            VirtualShadowMeshCandidate candidate = candidates_[part.first + index];
+            const ElementRange& list =
+                (index < part.upright ? upright : mirrored)[candidate.firstDraw];
             if (list.count == 0) {
                 continue;
             }
 
-            VirtualShadowMeshCandidate candidate = candidates_[part.first + index];
             candidate.firstDraw = list.first;
             candidate.drawCount = list.count;
             candidates_[kept++] = candidate;

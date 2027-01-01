@@ -1,10 +1,13 @@
+#include "InstanceLodBench.h"
 #include "PolyteSceneBench.h"
 #include "VirtualShadowCasterBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <RenderData/RenderInstanceLods.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/InstanceLodSelection.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowMeshDraws.h>
 #include <Shared/PolyteCullLayout.h>
@@ -30,9 +33,11 @@ using virtual_shadow_test::CasterBench;
 
 constexpr MeshPass ShadowPasses[] = {MeshPass::ShadowDepth, MeshPass::ShadowMaterial};
 
-// 섹션이 둘인 정적 메시와 뼈대가 있는 메시의 번호다(0은 Polyte, 1은 섹션이 하나인 메시).
+// 섹션이 둘인 정적 메시, 뼈대가 있는 메시, 셋째 LOD로만 쓰는 메시의 번호다(0은 Polyte, 1은 섹션이
+// 하나인 메시).
 constexpr uint32 SplitMesh = 2;
 constexpr uint32 SkinnedMesh = 3;
+constexpr uint32 CoarseMesh = 4;
 
 bool SameDraw(const InstanceBatch& left, const InstanceBatch& right) noexcept {
     return left.pass == right.pass && left.mesh == right.mesh && left.cull == right.cull &&
@@ -42,13 +47,15 @@ bool SameDraw(const InstanceBatch& left, const InstanceBatch& right) noexcept {
 
 struct MeshDrawsBench : CasterBench {
     MeshDrawsBench()
-        : split(50.0), skinned(50.0, 2), draws(scene.allocator), screens(scene.allocator) {
+        : split(50.0), skinned(50.0, 2), draws(scene.allocator), screens(scene.allocator),
+          nearLods(scene.allocator), farLods(scene.allocator) {
         sections[0] = RenderMeshSection{0, 12};
         sections[1] = RenderMeshSection{12, 24};
         split.desc.sections = Span<const RenderMeshSection>(sections, 2);
         ready = scene.ready && lights.ready &&
                 scene.meshes.Add(renderer_test::BoxMeshId(SplitMesh), split.desc).IsOk() &&
-                scene.meshes.Add(renderer_test::BoxMeshId(SkinnedMesh), skinned.desc).IsOk();
+                scene.meshes.Add(renderer_test::BoxMeshId(SkinnedMesh), skinned.desc).IsOk() &&
+                scene.meshes.Add(renderer_test::BoxMeshId(CoarseMesh), scene.mesh.desc).IsOk();
     }
 
     bool AddMesh(uint32 index, uint32 meshIndex, Span<const RenderMaterialId> materials,
@@ -80,6 +87,50 @@ struct MeshDrawsBench : CasterBench {
         return scene.Apply(renderer_test::GroupChanges(update.View(), &add));
     }
 
+    // LOD가 셋(메시 1, SplitMesh, CoarseMesh)인 묶음이다. X 0, 300, 690에 바로 선 것과 뒤집힌 것이
+    // 하나씩 있고, 뒤의 둘은 둘째 chunk에 있다. nearLods에서는 0이 첫째, 300이 둘째, 690이 셋째
+    // LOD이고 farLods에서는 0이 셋째, 690이 첫째다.
+    bool AddLodGroup(uint32 index, RenderMaterialId second, RenderMaterialId third) {
+        GroupUpdate update(scene.allocator, InstanceId(index), renderer_test::LodGroupValues(70));
+        const uint32 slots[] = {0, 1, 5, 6, 68, 69};
+        const double places[] = {0.0, 300.0, 690.0};
+        for (uint32 number = 0; number < 6; ++number) {
+            const Mat4d scale = Mat4d::Scale(Vec3d(number % 2 == 0 ? 1.0 : -1.0, 1.0, 1.0));
+            update.Spawn(slots[number], renderer_test::GroupLocal(
+                                            scale * TranslationOf(places[number / 2], 0.0, 0.0)));
+        }
+
+        const RenderMaterialId first = DrawMaterialId;
+        const RenderMaterialId middle[] = {DrawMaterialId, second};
+        const RenderInstanceLod lods[] = {
+            {0, renderer_test::BoxMeshId(1), Span<const RenderMaterialId>(&first, 1), 1.0f},
+            {2, renderer_test::BoxMeshId(SplitMesh), middle, 0.3f},
+            {5, renderer_test::BoxMeshId(CoarseMesh), Span<const RenderMaterialId>(&third, 1),
+             0.15f}};
+        const RenderInstanceLods list{InstanceId(index), lods};
+        RenderInstanceAdd add =
+            renderer_test::GroupAddOf(index, TranslationOf(0.0, 30.0 * index, 0.0));
+        add.desc.mesh = renderer_test::BoxMeshId(1);
+        add.desc.sectionMaterials = Span<const RenderMaterialId>(&first, 1);
+        SceneChangeList changes = renderer_test::GroupChanges(update.View(), &add);
+        changes.instanceLods = Span<const RenderInstanceLods>(&list, 1);
+        return scene.Apply(changes);
+    }
+
+    // 카메라 둘의 LOD를 고른다. 갱신이 끝난 뒤에 부른다.
+    bool SelectLods() {
+        const InstanceLodCamera near = renderer_test::LodCameraAt(-50.0);
+        const InstanceLodCamera far = renderer_test::LodCameraAt(740.0);
+        return nearLods
+                   .Select(scene.scene, Span<const InstanceLodCamera>(&near, 1), 1, scene.frame,
+                           scheduler, scene.allocator)
+                   .IsOk() &&
+               farLods
+                   .Select(scene.scene, Span<const InstanceLodCamera>(&far, 1), 2, scene.frame,
+                           scheduler, scene.allocator)
+                   .IsOk();
+    }
+
     bool AddSplineMesh(uint32 index, RenderMaterialId material) {
         RenderInstanceAdd add = renderer_test::SplineAddOf(
             index, TranslationOf(0.0, 30.0 * index, 0.0), renderer_test::BentSpline(100.0f));
@@ -90,13 +141,16 @@ struct MeshDrawsBench : CasterBench {
         return scene.Apply(changes);
     }
 
-    // 두 광원의 물체를 모아 그리기를 만든다.
-    bool Build(Span<const uint32> rows) {
+    // 두 광원의 물체를 모아 그리기를 만든다. 전구가 앞이고, 각자 자기 LOD를 쓴다.
+    bool Build(Span<const uint32> rows, const InstanceLodSelection* lampLods = nullptr,
+               const InstanceLodSelection* sunLods = nullptr) {
         draws.Begin(Vec3d());
         const uint32 order[] = {lights.lamp, lights.sun};
-        for (const uint32 light : order) {
-            if (!Collect(light, rows) ||
-                !draws.AddLight(lights.maps, light, 0, screens.View(), *casters)) {
+        const InstanceLodSelection* const lods[] = {lampLods, sunLods};
+        for (uint32 number = 0; number < 2; ++number) {
+            if (!Collect(order[number], rows) ||
+                !draws.AddLight(lights.maps, order[number], 0, screens.View(), *casters,
+                                lods[number])) {
                 return false;
             }
         }
@@ -122,14 +176,16 @@ struct MeshDrawsBench : CasterBench {
         return found;
     }
 
-    // 광원 light(Lights의 번호)의 모든 그리기가 rows로 만든 기준과 같은가다.
-    bool MatchesReference(uint32 light, Span<const uint32> rows) {
+    // 광원 light(Lights의 번호)의 모든 그리기가 rows와 lods로 만든 기준과 같은가다.
+    bool MatchesReference(uint32 light, Span<const uint32> rows,
+                          const InstanceLodSelection* lods = nullptr) {
         usize expected = 0;
         for (const MeshPass pass : ShadowPasses) {
             Array<uint32> indices(scene.allocator);
             Array<InstanceBatch> batches(scene.allocator);
-            const auto undrawn = AppendInstanceBatches(scene.scene, scene.gpu, rows, pass, 4096,
-                                                       scene.allocator, indices, batches);
+            const auto undrawn =
+                AppendInstanceBatches(scene.scene, scene.gpu, DrawRows(rows, nullptr, lods), pass,
+                                      4096, scene.allocator, indices, batches);
             if (!undrawn || undrawn.Value() != 0) {
                 return false;
             }
@@ -164,6 +220,8 @@ struct MeshDrawsBench : CasterBench {
     RenderMeshSection sections[2];
     VirtualShadowMeshDraws draws;
     Array<RenderViewResult> screens;
+    InstanceLodSelection nearLods;
+    InstanceLodSelection farLods;
     bool ready = false;
 };
 
@@ -215,6 +273,53 @@ TEST(VirtualShadowMeshDraws_MatchInstanceBatches) {
     for (uint32 row = 0; row < kept.Size(); ++row) {
         CHECK(kept[row].row == row);
         CHECK(kept[row].uprightDraws.count + kept[row].mirroredDraws.count != 0);
+    }
+}
+
+// 광원마다 자기 카메라가 고른 LOD로 그린다. 두 광원의 LOD가 달라도 한 번씩만 묶인다. 고르지 않는
+// 광원은 첫 LOD다.
+TEST(VirtualShadowMeshDraws_LightsUseTheirOwnLods) {
+    MeshDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId mixed[] = {DrawMaterialId, PolyteSceneBench::MaskedId};
+    // 낱개 물체는 묶음의 첫 GPU 행이 0이 아니게 하고, 묶음의 LOD와 같은 그리기를 쓴다.
+    REQUIRE(bench.AddMesh(0, 1, plain) && bench.AddMesh(1, SplitMesh, mixed));
+    REQUIRE(bench.AddLodGroup(2, PolyteSceneBench::MaskedId, PolyteSceneBench::TwoSidedId));
+    REQUIRE(bench.AddLodGroup(3, PolyteSceneBench::TranslucentId, PolyteSceneBench::TranslucentId));
+    REQUIRE(bench.AddMirroredGroup(4, 1, plain));
+    REQUIRE(bench.scene.Apply() && bench.scene.Apply() && bench.SelectLods());
+    REQUIRE(bench.nearLods.Groups().Size() == 2 && bench.nearLods.Groups()[0].lodMask == 7u);
+    REQUIRE(bench.farLods.Groups().Size() == 2 && bench.farLods.Groups()[0].lodMask == 7u);
+    const uint32 rows[] = {0, 1, 2, 3, 4};
+    const InstanceLodSelection* const none = nullptr;
+    const InstanceLodSelection* const choices[][2] = {{&bench.nearLods, &bench.farLods},
+                                                      {&bench.nearLods, &bench.nearLods},
+                                                      {none, &bench.farLods},
+                                                      {none, none}};
+    for (const auto& lods : choices) {
+        REQUIRE(bench.Build(rows, lods[0], lods[1]));
+        REQUIRE(bench.draws.Lights().Size() == 2);
+        CHECK(bench.MatchesReference(0, rows, lods[0]));
+        CHECK(bench.MatchesReference(1, rows, lods[1]));
+        const Span<const InstanceBatch> draws = bench.draws.Draws();
+        for (usize index = 0; index < draws.Size(); ++index) {
+            for (usize other = 0; other < index; ++other) {
+                CHECK(!SameDraw(draws[index], draws[other]));
+            }
+        }
+
+        // (행, LOD)의 오름차순이고 같은 것이 없다. 반투명만 있는 LOD도 행은 남고 목록이 빈다.
+        const Span<const ShadowRowDraws> kept = bench.draws.Rows();
+        const bool selected = lods[0] != nullptr || lods[1] != nullptr;
+        REQUIRE(kept.Size() == (selected ? 9u : 5u));
+        for (usize index = 0; index < kept.Size(); ++index) {
+            const ShadowRowDraws& row = kept[index];
+            CHECK(index == 0 || kept[index - 1].row < row.row ||
+                  (kept[index - 1].row == row.row && kept[index - 1].lod < row.lod));
+            CHECK((row.uprightDraws.count + row.mirroredDraws.count == 0) ==
+                  (row.row == 3 && row.lod == 2));
+        }
     }
 }
 
@@ -291,11 +396,12 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
     REQUIRE(bench.ready);
     const RenderMaterialId mixed[] = {DrawMaterialId, PolyteSceneBench::MaskedId};
     REQUIRE(bench.AddMesh(0, SplitMesh, mixed) && bench.AddMirroredGroup(1, SplitMesh, mixed));
-    REQUIRE(bench.scene.Apply() && bench.scene.Apply());
-    const uint32 rows[] = {0, 1};
-    REQUIRE(bench.Build(rows));
+    REQUIRE(bench.AddLodGroup(2, PolyteSceneBench::MaskedId, DrawMaterialId));
+    REQUIRE(bench.scene.Apply() && bench.scene.Apply() && bench.SelectLods());
+    const uint32 rows[] = {0, 1, 2};
+    REQUIRE(bench.Build(rows, &bench.nearLods, &bench.nearLods));
     const usize expected = bench.draws.Candidates().Size();
-    REQUIRE(expected == 8);
+    REQUIRE(expected == 20);
     REQUIRE(bench.screens.TryEmplaceBack(bench.scene.allocator));
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
     NFailAllocator allocator(bench.scene.allocator);
@@ -306,7 +412,7 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
         const auto run = [&]() noexcept -> Result<void> {
             draws.Begin(Vec3d());
             if (auto added = draws.AddLight(bench.lights.maps, bench.lights.lamp, 0,
-                                            bench.screens.View(), *bench.casters);
+                                            bench.screens.View(), *bench.casters, &bench.nearLods);
                 !added) {
                 return added;
             }
@@ -320,7 +426,7 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
         failures += finished ? 0 : 1;
         CHECK(finished || status.Error() == ErrorCode::OutOfMemory);
         REQUIRE(run());
-        CHECK(draws.Candidates().Size() == expected / 2 && draws.Rows().Size() == 2);
+        CHECK(draws.Candidates().Size() == expected / 2 && draws.Rows().Size() == 5);
     }
 
     CHECK(finished && failures >= 8);

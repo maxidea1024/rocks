@@ -116,6 +116,7 @@ bool TerrainActorRenderMatches(const TerrainSharedRenderSettings& settings,
            component.CastsFarShadow() == settings.castFarShadow &&
            component.CastsHiddenShadow() == settings.castHiddenShadow &&
            component.CastsShadowAsTwoSided() == settings.castShadowAsTwoSided &&
+           component.ShadowCacheBehavior() == settings.shadowCacheBehavior &&
            component.AffectsDistanceFieldLighting() == settings.affectDistanceFieldLighting &&
            component.AffectsDynamicIndirectLighting() == settings.affectDynamicIndirectLighting &&
            component.LightingChannels() == settings.lightingChannels &&
@@ -126,7 +127,7 @@ bool TerrainActorRenderMatches(const TerrainSharedRenderSettings& settings,
            component.DesiredMaxDrawDistance() == settings.maxDrawDistance;
 }
 
-// 렌더 값 15개를 모두 PrimitiveComponent 기본값과 다르게 둔다(넣기가 빠진 값이 없음을 보려고).
+// 렌더 값 16개를 모두 PrimitiveComponent 기본값과 다르게 둔다(넣기가 빠진 값이 없음을 보려고).
 void TerrainActorSetNonDefaultRender(TerrainProxy& proxy) noexcept {
     proxy.castShadow = true;
     proxy.castDynamicShadow = false;
@@ -135,6 +136,7 @@ void TerrainActorSetNonDefaultRender(TerrainProxy& proxy) noexcept {
     proxy.castFarShadow = true;
     proxy.castHiddenShadow = true;
     proxy.castShadowAsTwoSided = true;
+    proxy.shadowCacheBehavior = ShadowCacheBehavior::Rigid;
     proxy.affectDistanceFieldLighting = false;
     proxy.affectDynamicIndirectLighting = false;
     proxy.lightingChannels.channel0 = false;
@@ -157,6 +159,7 @@ bool TerrainActorDiffersFromPrimitiveDefaults(const TerrainSharedRenderSettings&
            defaults.CastsFarShadow() != settings.castFarShadow &&
            defaults.CastsHiddenShadow() != settings.castHiddenShadow &&
            defaults.CastsShadowAsTwoSided() != settings.castShadowAsTwoSided &&
+           defaults.ShadowCacheBehavior() != settings.shadowCacheBehavior &&
            defaults.AffectsDistanceFieldLighting() != settings.affectDistanceFieldLighting &&
            defaults.AffectsDynamicIndirectLighting() != settings.affectDynamicIndirectLighting &&
            defaults.LightingChannels().channel0 != settings.lightingChannels.channel0 &&
@@ -259,6 +262,7 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.castShadow && proxy.castDynamicShadow && proxy.castStaticShadow &&
               proxy.castContactShadow && proxy.castFarShadow);
         CHECK(!proxy.castHiddenShadow && !proxy.castShadowAsTwoSided);
+        CHECK(proxy.shadowCacheBehavior == ShadowCacheBehavior::Auto);
         CHECK(proxy.affectDistanceFieldLighting && proxy.affectDynamicIndirectLighting);
         CHECK(!proxy.holdout);
         CHECK(proxy.lightingChannels.channel0);

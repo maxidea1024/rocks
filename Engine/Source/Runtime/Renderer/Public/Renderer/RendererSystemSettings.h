@@ -120,8 +120,7 @@ struct RendererSystemSettings {
     DistanceFieldSettings distanceFields;
     // render.polyte.*다(Docs/Design/Polyte).
     PolyteSettings polyte;
-    // 가상 그림자(Docs/Design/VirtualShadows 7.3절)다. 콘솔 변수는 캐시와 무효화까지 끝난 뒤에
-    // 둔다. 그때까지는 꺼져 있다.
+    // render.virtual_shadows.*다(Docs/Design/VirtualShadows 7.3절).
     VirtualShadowSettings virtualShadows;
     // render.radia.*다(37.5f절).
     RadiaSettings radia;

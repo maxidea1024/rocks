@@ -143,7 +143,8 @@ Result<void> FillCommon(const Lod& lod, render::RenderBufferRef bulk, const Mesh
         }
 
         (void)sections.TryPushBack(render::RenderMeshSection{
-            section.firstIndex, static_cast<uint32>(sectionIndices), section.disabled});
+            section.firstIndex, static_cast<uint32>(sectionIndices), section.disabled,
+            section.castShadow, section.visibleInRayTracing});
         (void)sectionMaterialIndices.TryPushBack(section.materialIndex);
     }
 

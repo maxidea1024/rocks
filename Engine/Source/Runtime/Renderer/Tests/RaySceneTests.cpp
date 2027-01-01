@@ -330,6 +330,41 @@ TEST(RaySceneInstances_RecordsFollowSections) {
           0);
 }
 
+// 메시 섹션의 그림자와 광선 추적 설정, 편집기의 숨김이 구획의 flag에 든다.
+TEST(RaySceneInstances_SectionSettingsReachTheRecords) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    RenderMeshSection sections[3] = {{0, 12}, {12, 12}, {24, 12}};
+    sections[0].castShadow = false;
+    sections[1].visibleInRayTracing = false;
+    RenderMeshDesc mesh = bench.single.desc;
+    mesh.sections = sections;
+    REQUIRE(bench.meshes.Add(BoxMeshId(3), mesh));
+    const RenderMaterialId materials[] = {MaterialId(OpaqueMaterial), MaterialId(OpaqueMaterial),
+                                          MaterialId(OpaqueMaterial)};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0), PlainInstanceFlags, BoxMeshId(3));
+    add.desc.sectionMaterials = materials;
+    REQUIRE(bench.Add(add) && bench.instances.Candidates().Size() == 1);
+    const uint32 first = bench.FirstRecordOf(0);
+    const uint32 both[] = {0u, RayGeometryHidden, RayGeometryCastShadow};
+    for (uint32 section = 0; section < 3; ++section) {
+        CHECK(bench.instances.Records()[first + section].y == both[section]);
+    }
+
+    // 섹션마다 답이 달라 셰이더가 후보를 가린다. 그림자 광선은 셋째 섹션 때문에 들어온다.
+    CHECK((bench.FlagsOf(0) & static_cast<uint32>(graphics::RayInstanceFlags::ForceNonOpaque)) !=
+          0);
+    CHECK((bench.MaskOf(0) & RayMaskOpaqueShadow) != 0);
+
+    const uint8 lastHidden[] = {0, 0, RenderSectionHidden};
+    const RenderInstanceSectionStates states{InstanceId(0), lastHidden};
+    SceneChangeList changes;
+    changes.sectionStateUpdates = Span<const RenderInstanceSectionStates>(&states, 1);
+    REQUIRE(bench.Apply(changes) && bench.instances.Candidates().Size() == 1);
+    CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 2].y == RayGeometryHidden);
+    CHECK((bench.MaskOf(0) & RayMaskOpaqueShadow) == 0);
+}
+
 // 한 면짜리 구획과 양면 구획이 섞이면 어느 쪽인지 셰이더가 본다.
 TEST(RaySceneInstances_MixedSidesLeaveCullingToTheShader) {
     Bench bench;

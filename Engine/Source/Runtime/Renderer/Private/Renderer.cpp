@@ -2538,7 +2538,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 않는다.
     particles_.BeginView(ParticleSortView{result.view.cameraLocation, ViewForwardOf(result.view),
                                           !reflectionCapture, result.view.lodDistanceFactor,
-                                          result.view.viewToClip});
+                                          result.view.viewToClip,
+                                          reflectionCapture ? ViewId{} : result.view.id});
     // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
     if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, undrawn);
         !editor) {
@@ -2710,13 +2711,17 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     undrawn += terrainEntries.Value();
 
+    // 반투명 쪽 묶음도 HZB 가림 판정 결과를 읽는다(27.10절).
+    const DrawRows cullRows = result.MeshRows();
+    const TranslucentCullInputs cullInputs{&cullRows, &materials_};
     // 투명(28.3절)은 view마다 뒤 → 앞이다. 이 view가 Polyte로 그리는 행은 뺀다: 원래 머티리얼이
     // 반투명이어도 대체 머티리얼로 이미 그렸다(Docs/Design/Polyte 12.3.1절). 아래의 물과 볼륨
     // 안개도 같다.
     auto translucent = AppendTranslucentBatches(
-        scene, gpuScene, result.MeshRows(), MeshPass::Translucent, result.view.cameraLocation,
+        scene, gpuScene, cullRows, MeshPass::Translucent, result.view.cameraLocation,
         maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
-        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches,
+        cullInputs);
     if (!translucent) {
         return Result<void>::Failure(translucent.Error());
     }
@@ -2724,9 +2729,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     undrawn += translucent.Value();
     // 굴절 누적(28.4절)도 같은 규칙이다.
     auto distortion = AppendTranslucentBatches(
-        scene, gpuScene, result.MeshRows(), MeshPass::Distortion, result.view.cameraLocation,
+        scene, gpuScene, cullRows, MeshPass::Distortion, result.view.cameraLocation,
         maxInstanceIndices_, *allocator_, instanceIndices_, result.distortionBatches,
-        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches,
+        cullInputs);
     if (!distortion) {
         return Result<void>::Failure(distortion.Error());
     }
@@ -2734,11 +2740,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     undrawn += distortion.Value();
     // 반투명 velocity(54.6절 TS5a)는 깊이를 쓰므로 historyReset view에도 있고 화면 크기 한계도
     // 없다.
-    auto translucentVelocity =
-        AppendTranslucentBatches(scene, gpuScene, result.MeshRows(), MeshPass::TranslucentVelocity,
-                                 result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                 instanceIndices_, result.translucentVelocityBatches,
-                                 &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
+    auto translucentVelocity = AppendTranslucentBatches(
+        scene, gpuScene, cullRows, MeshPass::TranslucentVelocity, result.view.cameraLocation,
+        maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentVelocityBatches,
+        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, {}, cullInputs);
     if (!translucentVelocity) {
         return Result<void>::Failure(translucentVelocity.Error());
     }
@@ -2747,11 +2752,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 앞층 반사의 표면(37.5r절 RD9c)이다.
     if (WantsRadiaFrontLayer(radia_.Settings(), result.view.post.radia,
                              result.view.indirectLighting)) {
-        auto frontLayer =
-            AppendTranslucentBatches(scene, gpuScene, result.MeshRows(), MeshPass::RadiaFrontLayer,
-                                     result.view.cameraLocation, maxInstanceIndices_, *allocator_,
-                                     instanceIndices_, result.radiaFrontLayerBatches,
-                                     &instanceCandidates_, RenderInstanceNoMainPass, &particles_);
+        auto frontLayer = AppendTranslucentBatches(
+            scene, gpuScene, cullRows, MeshPass::RadiaFrontLayer, result.view.cameraLocation,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.radiaFrontLayerBatches,
+            &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, {}, cullInputs);
         if (!frontLayer) {
             return Result<void>::Failure(frontLayer.Error());
         }
@@ -2760,10 +2764,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
-    auto water = AppendTranslucentBatches(
-        scene, gpuScene, result.MeshRows(), MeshPass::SingleLayerWater, result.view.cameraLocation,
-        maxInstanceIndices_, *allocator_, instanceIndices_, result.waterBatches,
-        &instanceCandidates_, RenderInstanceNoMainPass, &particles_, false, terrainBatches);
+    auto water = AppendTranslucentBatches(scene, gpuScene, cullRows, MeshPass::SingleLayerWater,
+                                          result.view.cameraLocation, maxInstanceIndices_,
+                                          *allocator_, instanceIndices_, result.waterBatches,
+                                          &instanceCandidates_, RenderInstanceNoMainPass,
+                                          &particles_, false, terrainBatches, cullInputs);
     if (!water) {
         return Result<void>::Failure(water.Error());
     }

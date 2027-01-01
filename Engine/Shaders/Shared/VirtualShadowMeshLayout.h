@@ -49,9 +49,13 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTerrainPush = 150u;
 // ---- 고른 항목(정렬하기 전): 자리, GPU Scene 행, 창의 word 둘 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshItemWords = 4u;
 
-// ---- 상태: 넣으려 한 항목의 수(용량을 넘을 수 있다) ----
+// ---- 상태: 넣으려 한 항목의 수(용량을 넘을 수 있다), 가려져 버린 (후보, 맵, mip)의 수 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshStateItems = 0u;
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshStateHidden = 1u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshStateWords = 4u;
+
+// ---- 통계 판의 한 줄: 상태의 앞 두 칸이다 ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshStatWords = 2u;
 
 // ---- 간접 인자: 정렬의 dispatch 인자(3칸과 빈칸) 뒤에 자리마다 그리기 인자가 이어진다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshSortArguments = 0u;

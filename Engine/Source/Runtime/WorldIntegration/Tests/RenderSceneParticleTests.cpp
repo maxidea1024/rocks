@@ -168,7 +168,8 @@ TEST(WorldIntegration_RenderSceneParticle_AddCarriesRowValues) {
         (void)component.SetTranslucencySortDistanceOffset(-12.5f);
         component.SetRenderCustomDepth(true);
     }));
-    auto added = rig.scene->AddParticlePrimitive(host, MakeBounds(10.0));
+    auto added =
+        rig.scene->AddParticlePrimitive(host, MakeBounds(10.0), render::RenderOcclusionTest::Never);
     REQUIRE(added);
     REQUIRE(!added.Value().IsNull());
     CHECK(rig.scene->ParticleInstanceOf(added.Value()).slot.IsNull());
@@ -186,6 +187,7 @@ TEST(WorldIntegration_RenderSceneParticle_AddCarriesRowValues) {
     CHECK(desc.translucencySortPriority == 7);
     CHECK(desc.translucencySortDistanceOffset == -12.5f);
     CHECK(desc.customDepth.enabled);
+    CHECK(desc.occlusionTest == render::RenderOcclusionTest::Never);
     CHECK(desc.wireframeColor == Color(255, 255, 255, 255));
     // 정적 물체라도 입자에는 구운 조명이 없다.
     CHECK((desc.flags &
@@ -216,6 +218,8 @@ TEST(WorldIntegration_RenderSceneParticle_BoundsUpdates) {
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.adds.Size() == 1);
     CHECK(SameBounds(frame.packets[0].changes.adds[0].desc.localBounds, MakeBounds(2.0)));
+    CHECK(frame.packets[0].changes.adds[0].desc.occlusionTest ==
+          render::RenderOcclusionTest::Automatic);
     CHECK(frame.packets[0].changes.boundsUpdates.IsEmpty());
     const render::RenderInstanceId instance = frame.packets[0].changes.adds[0].id;
     REQUIRE(Accept(rig));

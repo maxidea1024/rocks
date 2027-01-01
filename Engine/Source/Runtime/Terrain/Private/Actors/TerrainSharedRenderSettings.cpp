@@ -13,6 +13,7 @@ Result<void> TerrainSharedRenderSettings::ApplyTo(PrimitiveComponent& component)
     component.SetCastFarShadow(castFarShadow);
     component.SetCastHiddenShadow(castHiddenShadow);
     component.SetCastShadowAsTwoSided(castShadowAsTwoSided);
+    component.SetShadowCacheBehavior(shadowCacheBehavior);
     component.SetAffectDistanceFieldLighting(affectDistanceFieldLighting);
     component.SetAffectDynamicIndirectLighting(affectDynamicIndirectLighting);
     component.SetLightingChannels(lightingChannels);

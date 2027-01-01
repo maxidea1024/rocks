@@ -205,6 +205,7 @@ TEST(Terrain_PolyteMeshTakesCustomDepthAndTwoSidedShadow) {
     constexpr int32 Stencil = 8;
     REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
         value.SetCastShadowAsTwoSided(true);
+        value.SetShadowCacheBehavior(ShadowCacheBehavior::Rigid);
         value.SetRenderCustomDepth(true);
         return value.SetCustomDepthStencilValue(Stencil);
     }));
@@ -223,6 +224,7 @@ TEST(Terrain_PolyteMeshTakesCustomDepthAndTwoSidedShadow) {
     REQUIRE(rig.GetWorld().With<StaticMeshComponent>(
         shown.component, [](StaticMeshComponent& mesh) noexcept {
             CHECK(mesh.CastsShadowAsTwoSided() && mesh.RendersCustomDepth());
+            CHECK(mesh.ShadowCacheBehavior() == ShadowCacheBehavior::Rigid);
             CHECK(mesh.CustomDepthStencilWriteMask() == RendererStencilMask::Mask8);
             CHECK(mesh.CustomDepthStencilValue() == Stencil);
         }));

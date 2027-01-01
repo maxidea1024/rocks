@@ -69,6 +69,12 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsStatic = 1u << 28u;
 // 변환이 그대로여도 모양이 늘 바뀐다. 덮는 가상 그림자 페이지를 다음 프레임에 다시 그린다(Docs/Design/VirtualShadows
 // 9.4절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteDeforms = 1u << 27u;
+// 끄는 거리가 있는 WPO만으로 변한다. 맵에 따라 위의 둘 가운데 하나만 맞으므로, 인스턴스 culling이 맵마다 고르고 이 bit를
+// 끈다(Docs/Design/VirtualShadows 9.7절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
+// 그림자를 그린다. 섹션 상태의 PolyteSectionNoShadow가 선 섹션을 뺀다(PolyteDrawCluster.rsh). 보이는 목록까지 그대로
+// 넘긴다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsShadow = 1u << 25u;
 // 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은 단계)다. 맵마다
 // view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;
@@ -141,7 +147,12 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateMainHardwareVoxels = 21u;
 // 보이는 목록에 든 voxel cluster와 그 brick의 수다(소프트웨어와 하드웨어, 통계).
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateVoxelClusters = 22u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateBricks = 23u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 24u;
+// 가상 그림자에서 막는 물체에 가려져 버린 (인스턴스, 맵, mip), 노드, cluster의 수다(통계 —
+// Docs/Design/VirtualShadows 11장). 다른 view에서는 0이다. 버린 것의 아래는 세지 않는다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenInstances = 24u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenNodes = 25u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 27u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -159,7 +170,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateBricks < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateHiddenClusters < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

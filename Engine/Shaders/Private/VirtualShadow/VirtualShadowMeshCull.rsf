@@ -6,8 +6,9 @@
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowMeshWindow.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOcclusion.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
-#include "/Engine/Private/VirtualShadow/VirtualShadowStale.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Shared/InstanceGroupLayout.h"
 
@@ -27,6 +28,8 @@ struct MeshObject {
     float3 extent;
     // 묶음의 그리기 거리(InstanceGroupDistanceFloat4)다. 묶음이 아니면 0이다. 낱개 물체의 거리는 CPU가 보았다.
     float4 limits;
+    // WPO를 끄는 거리의 제곱(cm², 0이면 끄지 않는다)이다.
+    float worldOffsetDisableDistanceSquared;
 };
 
 MeshCandidate LoadMeshCandidate(uint index) {
@@ -53,6 +56,7 @@ MeshObject LoadMeshObject(uint row) {
     object.center = virtualShadowScene[base + GpuSceneBoundsCenterFloat4].xyz;
     object.extent = extent.xyz + HzbLocalPad(HzbAxisScale(object.transform),
                                              virtualShadowScene[base + GpuSceneBoundsPadFloat4].x);
+    object.worldOffsetDisableDistanceSquared = virtualShadowScene[base + GpuSceneWorldOffsetFloat4].y;
     const uint group = GpuSceneGroupLink(extent.w);
     object.limits = float4(0.0, 0.0, 0.0, 0.0);
     if (group != 0u) {
@@ -125,7 +129,7 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
                 [loop] for (uint x = covered.x / bunch * bunch; x <= covered.z; x += bunch) {
                     const uint4 part = uint4(max(uint2(x, y), covered.xy), min(uint2(x, y) + (bunch - 1u), covered.zw));
                     if ((GatherVirtualShadowFlags(map, mip, part) & uncached) != 0u) {
-                        AddVirtualShadowDrawnPages(drawn, map, mip, part, toStatic,
+                        AddVirtualShadowDrawnPages(drawn, map, mip, part, toStatic, false,
                                                    VirtualShadowMeshes.virtualShadowMeshSizes.w);
                     }
                 }
@@ -145,7 +149,25 @@ void PushMeshWindows(MeshCandidate candidate, uint mapNumber, VirtualShadowPageM
     }
 }
 
-void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
+// 막는 물체에 가려졌는가다. 가려졌으면 센다. HZB는 이 화면의 Polyte를 모두 그린 뒤의 것이다.
+bool HideMeshInMap(MeshCandidate candidate, uint mapNumber, VirtualShadowPageMap map, uint mip, HzbBox box,
+                   uint4 pages) {
+    bool hidden = false;
+    if (VirtualShadowMeshes.virtualShadowMeshCameraLow.w != 0.0) {
+        hidden = FindVirtualShadowOcclusion(virtualShadowHzb, candidate.row, mapNumber, map, mip, box, pages, true,
+                                            VirtualShadowMeshes.virtualShadowMeshSizes.w) == VirtualShadowHidden;
+    }
+
+    if (hidden) {
+        virtualShadowMeshState.InterlockedAdd(VirtualShadowMeshStateHidden * 4u, 1u);
+    }
+
+    return hidden;
+}
+
+void CullMeshInMap(MeshCandidate listed, MeshObject object, uint mapNumber) {
+    MeshCandidate candidate = listed;
+    candidate.row = VirtualShadowRowInMap(listed.row, object.worldOffsetDisableDistanceSquared, mapNumber);
     const VirtualShadowPageMap map = LoadVirtualShadowMap(mapNumber);
     const HzbCamera camera = VirtualShadowMapCamera(mapNumber, map, VirtualShadowMeshes.virtualShadowMeshCameraHigh.xyz,
                                                     VirtualShadowMeshes.virtualShadowMeshCameraLow.xyz);
@@ -162,7 +184,8 @@ void CullMeshInMap(MeshCandidate candidate, MeshObject object, uint mapNumber) {
                                VirtualShadowMeshes.virtualShadowMeshSizes.w);
         const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(candidate.row, mapNumber, map, mip, box);
         if (overlap.visible &&
-            (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse))) {
+            (always || VirtualShadowDrawsSize(map, overlap.detail, radius / float(1u << mip), coarse)) &&
+            !HideMeshInMap(candidate, mapNumber, map, mip, box, overlap.pages)) {
             PushMeshWindows(candidate, mapNumber, map, mip, overlap.pages);
         }
     }

@@ -7149,10 +7149,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     virtualShadowInputs.shadows = &renderer_->VirtualShadows();
     virtualShadowInputs.polyte =
         PolyteShadowSettingsOf(renderer_->Polyte().Settings(), renderer_->ShadowConfig());
+    virtualShadowInputs.polyteRevision =
+        static_cast<uint32>(renderer_->Polyte().Streaming().Revision());
     virtualShadowInputs.scans = &lightGrid_;
     if (auto begun = virtualShadows_.BeginFrame(sceneFrame, virtualShadowInputs); !begun) {
         renderer_->VirtualShadows().MarkUnavailable("page pool", ErrorCodeName(begun.Error()));
     }
+
+    renderer_->VirtualShadows().ReportPages(scene, virtualShadows_.StatsOf(scene));
 
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
@@ -8131,8 +8135,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         request.customStencil =
             CustomDepthStencil{customDepthWritesStencil, batch.customStencilMask};
         request.customStencilValue = batch.customStencilValue;
-        return RecordTerrainDraw(terrainDraw, request, item, accesses, declared, draw,
-                                 *section.Value(), outcome);
+        auto recorded = RecordTerrainDraw(terrainDraw, request, item, accesses, declared, draw,
+                                          *section.Value(), outcome);
+        // 간접으로 그리는 pass가 읽는 목록 자리다. instanceOffset은 LOD 블록 시작이다.
+        draw.listEntry = batch.offset;
+        return recorded;
     };
     const auto recordDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
@@ -8964,7 +8971,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (particle != nullptr) {
-                draw.direct = true;
+                draw.listEntry = batch.listEntry;
                 draw.particleIdentity = batch.offset == ParticleIdentityIndices;
                 draw.instanceOffset = draw.particleIdentity ? 0u : batch.offset;
             }
@@ -9584,6 +9591,45 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         viewVirtualShadows.pages = target.Value().pool->virtualShadowTable.view;
         viewVirtualShadows.pool = target.Value().pages.depths;
+    };
+    // 화면의 직접광이 읽을 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 10.6절). 만들지
+    // 못하면 이번 프레임은 그림자 맵을 한 번 읽고, 다음 프레임부터 그림자 atlas를 쓴다.
+    const auto addVirtualShadowMasks = [&](const RenderViewResult& view,
+                                           const SharedConstantBindings& bindings,
+                                           DeferredLightingInputs& lighting) noexcept {
+        if (viewVirtualShadows.pool.IsNull()) {
+            return;
+        }
+
+        VirtualShadowMaskInputs inputs;
+        inputs.reads = viewVirtualShadows;
+        inputs.bindings = &bindings;
+        inputs.lightData = lighting.lightData;
+        inputs.lightGrid = lighting.lightGrid;
+        inputs.depth = lighting.depth;
+        inputs.gbufferA = lighting.gbufferA;
+        inputs.gbufferB = lighting.gbufferB;
+        inputs.gbufferD = lighting.gbufferD;
+        // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
+        auto blueNoise = systemTextures_.blueNoise.IsNull()
+                             ? Result<GraphTexture>::Failure(ErrorCode::NotReady)
+                             : ImportTextureOnce(device, handles, graph, importedTextures,
+                                                 systemTextures_.blueNoise);
+        auto masks = Result<VirtualShadowMaskTargets>::Failure(ErrorCode::NotReady);
+        if (blueNoise) {
+            inputs.blueNoise = blueNoise.Value();
+            masks = virtualShadows_.AddMasks(sceneFrame, view, renderScene->Lights(),
+                                             renderer_->VirtualShadows().Settings(), inputs);
+        }
+
+        if (!masks) {
+            renderer_->VirtualShadows().MarkUnavailable(
+                "screen masks", ErrorCodeName(blueNoise ? masks.Error() : blueNoise.Error()));
+            return;
+        }
+
+        lighting.virtualShadowDirectionalMask = masks.Value().directional;
+        lighting.virtualShadowLocalMask = masks.Value().local;
     };
     const auto addShadowGroup = [&](uint32 groupIndex) noexcept -> Result<void> {
         shadowAtlas = GraphTexture{};
@@ -11812,8 +11858,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                        view.materialVelocityBatches.View(),
                                                        view.motionVectorOffsetBatches.View(),
                                                        view.baseBatches.View(),
-                                                       view.skyBatches.View()};
-            // 지형 항목은 메시 목록들 바로 뒤에 있다(45.2.12절 TNR1d1 — 묶음마다 항목 하나).
+                                                       view.skyBatches.View(),
+                                                       view.translucentBatches.View(),
+                                                       view.distortionBatches.View(),
+                                                       view.translucentVelocityBatches.View(),
+                                                       view.radiaFrontLayerBatches.View(),
+                                                       view.waterBatches.View()};
+            // 지형 항목은 불투명 목록들과 반투명 목록들 사이에 있다(45.2.12절 TNR1d1 — 묶음마다
+            // 항목 하나).
             const Span<const TerrainDrawItem> terrainItems = view.terrainDraws.View();
             const InstanceCullRange range = FindInstanceCullRange(lists, terrainItems);
             const usize candidateCount = usize{meshCandidates} + view.terrainCullRows.Size();
@@ -11936,21 +11988,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 !added) {
                 return added;
             }
-        } else if (culling.candidateCount > 0) {
-            // 허용되지 않으면 모두 1차 보임이다(판정 dispatch 없이 마커를 1로 올린다).
-            auto ones = graph.Arena().TryNewArray<uint32>(culling.candidateCount);
+        }
+
+        if (!occlusion || culling.candidateCount == 0) {
+            // 허용되지 않으면 모두 1차 보임이다(판정 dispatch 없이 마커를 1로 올린다). 후보 없이 늘
+            // 뽑는 항목만 있는 view도 마커 버퍼를 읽으므로 하나는 올린다(27.10절).
+            const uint32 markerCount = math::Max(culling.candidateCount, 1u);
+            auto ones = graph.Arena().TryNewArray<uint32>(markerCount);
             if (!ones) {
                 return Result<void>::Failure(ones.Error());
             }
 
-            for (uint32 index = 0; index < culling.candidateCount; ++index) {
+            for (uint32 index = 0; index < markerCount; ++index) {
                 ones.Value()[index] = 1u;
             }
 
             if (auto uploaded = graph.UploadBuffer(
                     culling.flags.buffer,
                     Span<const uint8>(reinterpret_cast<const uint8*>(ones.Value().Data()),
-                                      culling.candidateCount * sizeof(uint32)));
+                                      markerCount * sizeof(uint32)));
                 !uploaded) {
                 return uploaded;
             }
@@ -12089,13 +12145,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         };
 
-        // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음
-        // 시작·수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
+        // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음 시작,
+        // 항목 수, 항목마다 인스턴스 수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
         const auto makeIndirect = [&](DrawBatch* draws, usize count,
                                       const InstanceList& list) noexcept -> Result<GraphBuffer> {
             usize sections = 0;
             for (usize index = 0; index < count; ++index) {
-                sections += draws[index].direct ? 0u : draws[index].sectionCount;
+                sections += draws[index].sectionCount;
             }
 
             auto templates = graph.Arena().TryNewArray<uint32>(
@@ -12104,21 +12160,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<GraphBuffer>::Failure(templates.Error());
             }
 
-            usize at = 0;
-            for (usize index = 0; index < count; ++index) {
-                const DrawBatch& draw = draws[index];
-                if (draw.direct) {
-                    continue;
-                }
-
-                for (uint32 section = 0; section < draw.sectionCount; ++section) {
-                    templates.Value()[at++] = draw.sections[section].indexCount;
-                    templates.Value()[at++] = draw.sections[section].firstIndex;
-                    templates.Value()[at++] =
-                        draw.listEntry == NoDrawListEntry ? draw.instanceOffset : draw.listEntry;
-                    templates.Value()[at++] = draw.instanceCount;
-                }
-            }
+            FillIndirectArgsTemplates(
+                Span<const DrawBatch>(draws, count),
+                Span<uint32>(templates.Value().Data(), sections * IndirectArgsTemplateUints));
 
             auto args = AddIndirectArgsPass(
                 graph, instanceCulling_, culling, list,
@@ -12139,10 +12183,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 firstArg = 0;
             for (usize index = 0; index < count; ++index) {
-                if (draws[index].direct) {
-                    continue;
-                }
-
                 draws[index].indirect = true;
                 draws[index].indirectArgs = args.Value();
                 draws[index].firstArg = firstArg;
@@ -12219,23 +12259,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const Span<const DrawBatch> terrainDepthDraws = terrainMade.Value();
-            usize total =
+            const usize total =
                 positionDraws.Value().Size() + materialDepthDraws.Size() + terrainDepthDraws.Size();
             auto combined = joinDraws(positionDraws.Value(), materialDepthDraws, terrainDepthDraws);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
-            }
-
-            // 2차는 1차에서 가린 후보만 그린다. 간추리지 않는 그리기는 1차가 모두 그렸다.
-            if (secondPhase) {
-                usize kept = 0;
-                for (usize index = 0; index < total; ++index) {
-                    if (!combined.Value()[index].direct) {
-                        combined.Value()[kept++] = combined.Value()[index];
-                    }
-                }
-
-                total = kept;
             }
 
             auto args = makeIndirect(combined.Value(), total, list);
@@ -12359,6 +12387,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!finalList) {
             return Result<void>::Failure(finalList.Error());
         }
+
+        // 반투명 쪽 pass의 그리기를 최종 목록의 간접 그리기로 바꾼다(27.10절). passParameters의
+        // 인스턴스 목록과 pass 접근도 함께 바꾼다. 그래서 parameters를 passParameters에 복사한
+        // 뒤에 부르고, 그 pass는 CPU 목록 접근을 따로 선언하지 않는다. 돌려준 배열은 그래프
+        // arena에 있다.
+        const auto drawFromFinalList =
+            [&](Span<const DrawBatch> recorded, MeshPassParameters& passParameters,
+                GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+            auto draws = joinDraws(recorded, {});
+            if (!draws) {
+                return Result<Span<const DrawBatch>>::Failure(draws.Error());
+            }
+
+            auto args = makeIndirect(draws.Value(), recorded.Size(), finalList.Value());
+            if (!args) {
+                return Result<Span<const DrawBatch>>::Failure(args.Error());
+            }
+
+            passParameters.sceneResources.instanceIndices.view = finalList.Value().listRead;
+            accesses.BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
+            if (!args.Value().IsNull()) {
+                accesses.Buffer(args.Value(), graphics::ResourceAccess::IndirectArgs);
+            }
+
+            return Result<Span<const DrawBatch>>::Success(
+                Span<const DrawBatch>(draws.Value(), recorded.Size()));
+        };
 
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
@@ -14690,6 +14745,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // 머티리얼이 읽는 장면 깊이는 불투명한 장면의 것이다. SceneColor는 0이다.
             *passParameters = *parameters;
+            auto culledDraws = drawFromFinalList(drawsOf.Value(), *passParameters, accesses);
+            if (!culledDraws) {
+                return Result<void>::Failure(culledDraws.Error());
+            }
+
             passParameters->sceneDepth.texture = depth.Value();
             passParameters->sceneColorCopy.texture = sceneColorCopyBlack;
             passParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
@@ -14720,13 +14780,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics);
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics);
 
             MeshPassRecord passRecord = record;
             passRecord.parameters = passParameters;
-            passRecord.draws = drawsOf.Value();
+            passRecord.draws = culledDraws.Value();
             passRecord.failures = failures.Value();
             passRecord.passLabel = "Radia front layer pass";
             if (auto added = graph.AddPass(RadiaFrontLayerPassName, GraphPassKind::Raster,
@@ -15298,6 +15356,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 lighting.rayShadowMask = rayShadowMask.Value();
+                addVirtualShadowMasks(view, bindings, lighting);
                 if (auto added =
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {
@@ -16554,6 +16613,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *waterParameters = *parameters;
+            auto culledDraws =
+                drawFromFinalList(waterDraws.Value(), *waterParameters, waterAccesses);
+            if (!culledDraws) {
+                return Result<void>::Failure(culledDraws.Error());
+            }
+
             GraphTexture waterCloudShadowMaps[VolumetricCloudShadowMaxLights];
             waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
@@ -16643,8 +16708,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
@@ -16660,7 +16723,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord waterRecord = record;
             waterRecord.parameters = waterParameters;
-            waterRecord.draws = waterDraws.Value();
+            waterRecord.draws = culledDraws.Value();
             waterRecord.failures = waterFailures.Value();
             waterRecord.passLabel = "single layer water pass";
             if (auto added = graph.AddPass(SingleLayerWaterPassName, GraphPassKind::Raster,
@@ -17775,6 +17838,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *translucentParameters = *parameters;
+            auto culledDraws =
+                drawFromFinalList(drawsOf.Value(), *translucentParameters, translucentAccesses);
+            if (!culledDraws) {
+                return Result<void>::Failure(culledDraws.Error());
+            }
+
             translucentParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             translucentParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             translucentParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
@@ -17973,8 +18042,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
@@ -18012,7 +18079,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;
-            translucentRecord.draws = drawsOf.Value();
+            translucentRecord.draws = culledDraws.Value();
             translucentRecord.failures = translucentFailures.Value();
             translucentRecord.passLabel = passLabel;
             if (auto added = graph.AddPass(passName, GraphPassKind::Raster, GraphPassFlags::None,
@@ -18352,6 +18419,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *distortionParameters = *parameters;
+            auto culledDraws =
+                drawFromFinalList(drawsOf.Value(), *distortionParameters, distortionAccesses);
+            if (!culledDraws) {
+                return Result<void>::Failure(culledDraws.Error());
+            }
+
             distortionParameters->sceneDepth.texture = depth.Value();
             // scene 공급(28.7절 RS5f)의 색 복사 자리는 1×1 검정이다(SceneColor 0 — UE distortion
             // pass에 SceneColorCopy가 없다).
@@ -18423,9 +18496,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics);
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics);
             // Fog 묶음은 굴절 view에도 만들었다(위 조건).
             if (fogBindings == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -18434,7 +18505,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             MeshPassRecord distortionRecord = record;
             distortionRecord.bindings = *fogBindings;
             distortionRecord.parameters = distortionParameters;
-            distortionRecord.draws = drawsOf.Value();
+            distortionRecord.draws = culledDraws.Value();
             distortionRecord.failures = distortionFailures.Value();
             distortionRecord.passLabel = "distortion pass";
             if (auto added = graph.AddPass(DistortionPassName, GraphPassKind::Raster,
@@ -18537,6 +18608,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 *passParameters = *parameters;
+                auto culledDraws = drawFromFinalList(drawsOf.Value(), *passParameters, accesses);
+                if (!culledDraws) {
+                    return Result<void>::Failure(culledDraws.Error());
+                }
+
                 passParameters->sceneDepth.texture = readDepth;
                 passParameters->sceneColorCopy.texture = sceneColorCopyBlack;
                 passParameters->sceneColorCopy.sampler =
@@ -18590,14 +18666,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(particleDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                    .BufferView(parameters->sceneResources.instanceIndices.view,
-                                graphics::ResourceAccess::SrvGraphics);
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics);
 
                 MeshPassRecord passRecord = record;
                 passRecord.bindings = velocityBindings;
                 passRecord.parameters = passParameters;
-                passRecord.draws = drawsOf.Value();
+                passRecord.draws = culledDraws.Value();
                 passRecord.failures = failures.Value();
                 passRecord.passLabel = "translucent velocity pass";
                 if (auto added = graph.AddPass(TranslucentVelocityPassName, GraphPassKind::Raster,

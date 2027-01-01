@@ -301,15 +301,19 @@ public:
     // 값으로 읽고, 정적 조명 플래그와 런타임 가상 텍스처는 싣지 않는다(입자에는 구운 조명이 없고,
     // 입자 묶음은 가상 텍스처 pass에 그리지 않는다 — virtualTextures가 있으면 Warning 한 번).
     // 변환·제거는 MarkTransformDirty·ResetSceneVelocity·RemovePrimitive를 쓴다. 제거는 대신할 것을
-    // 기다리지 않고 바로 뺀다. 연결이 없으면 null id다. 오류: component가 PrimitiveComponent가
-    // 아님·bounds가 유효하지 않음(비유한·음수 크기) InvalidArgument, 할당 실패.
+    // 기다리지 않고 바로 뺀다. 연결이 없으면 null id다. occlusionTest는 물체가 가려졌을 때 입자를
+    // 그리지 않을지 정한다(Docs/Design/Renderer 27.10절). 바꾸려면 행을 빼고 다시 넣는다. 오류:
+    // component가 PrimitiveComponent가 아님·bounds가 유효하지 않음(비유한·음수 크기)
+    // InvalidArgument, 할당 실패.
     //
     // 사용 예(효과 컴포넌트의 Render 상태):
     //   auto added = scene->AddParticlePrimitive(component, bounds);  // CreateSystemState(Render)
     //   scene->SetParticleBounds(added.Value(), next);                // 경계가 바뀐 tick
     //   scene->RemovePrimitive(added.Value());                        // DestroySystemState(Render)
     Result<RenderPrimitiveId>
-    AddParticlePrimitive(ObjectHandle component, const render::RenderLocalBounds& bounds) noexcept;
+    AddParticlePrimitive(ObjectHandle component, const render::RenderLocalBounds& bounds,
+                         render::RenderOcclusionTest occlusionTest =
+                             render::RenderOcclusionTest::Automatic) noexcept;
     // 입자 행의 local bounds(cm)를 바꾼다. 추가 전이면 추가 값을, 추가 뒤면 다음 packet의
     // boundsUpdates를 바꾼다(한 프레임 여러 번은 마지막 값). packet이 거부되면 다음 packet에 다시
     // 싣는다. null id(연결 없음)는 아무것도 하지 않는 성공이다. 오류: bounds가 유효하지 않음
@@ -1200,6 +1204,7 @@ private:
         }
 
         render::RenderLocalBounds bounds;
+        render::RenderOcclusionTest occlusionTest = render::RenderOcclusionTest::Automatic;
         // 다음 packet에 bounds를 실을지와 이번 packet에 실었는지다.
         bool boundsDirty = false;
         bool boundsInFlight = false;

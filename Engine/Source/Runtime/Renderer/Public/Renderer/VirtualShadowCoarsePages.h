@@ -23,6 +23,10 @@ inline constexpr uint32 VirtualShadowWideCoarsePoolPages = 1024;
 // VirtualShadowHasCoarsePages와 같다.
 ROCKS_RENDERER_API bool HasVirtualShadowCoarsePages(const VirtualShadowMap& map) noexcept;
 
+// 받는 곳 mask로 물체를 거르는 맵인가다(10.10절). 거친 페이지가 있는 맵은 화면의 표면이 아닌 곳도
+// 읽으므로 거르지 않는다. 셰이더의 VirtualShadowCullsByMask와 같다.
+ROCKS_RENDERER_API bool CullsByVirtualShadowMask(const VirtualShadowMap& map) noexcept;
+
 // 지역 광원의 맵 하나가 비추는 곳을 화면이 볼 수 있는가다. 보이는 것을 놓치지 않는다. 보이지 않는데
 // 참일 수는 있다. map은 지역 광원의 것이어야 한다.
 ROCKS_RENDERER_API bool ViewSeesVirtualShadowMap(const RenderView& view,

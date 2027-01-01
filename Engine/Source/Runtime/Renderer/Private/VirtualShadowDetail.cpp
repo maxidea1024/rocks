@@ -4,6 +4,7 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/VirtualShadowScreen.h>
 #include <Shared/VirtualShadowLayout.h>
 
 namespace rocks::render {
@@ -15,6 +16,10 @@ namespace {
 // 이보다 작은 값의 로그는 이 값의 로그로 한다. 0에서 무한대가 나오지 않게 한다(단계와 mip의
 // 범위에서는 어차피 잘린다).
 constexpr double MinLogInput = 1.0e-9;
+
+// 끄는 거리보다 이만큼 성긴 단계부터 WPO 없이 그린다(UE
+// r.Shadow.Virtual.Clipmap.WPODisableDistance.LodBias의 3).
+constexpr double WorldOffsetLevels = -3.0;
 
 double ClampedLog2(double value) noexcept {
     return platform::PlatformMath::Log2(math::Max(value, MinLogInput));
@@ -41,6 +46,14 @@ double VirtualShadowScreenBias(const RenderView& view) noexcept {
 
 double VirtualShadowClipmapBias(double settingBias, double screenBias, double poolBias) noexcept {
     return math::Max(settingBias + screenBias, 0.0) + math::Max(poolBias, 0.0);
+}
+
+int32 VirtualShadowWorldOffsetShift(double bias) noexcept {
+    return math::CeilToInt32(WorldOffsetLevels - bias);
+}
+
+double VirtualShadowWorldOffsetRange(int32 level, int32 shift) noexcept {
+    return platform::PlatformMath::Pow(4.0, static_cast<double>(level + shift));
 }
 
 int32 VirtualShadowClipmapLevelAt(double distance, double bias) noexcept {
@@ -80,16 +93,28 @@ double VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& lig
                                  VirtualShadowPixelSize(view, depth), bias);
 }
 
-double VirtualShadowMaskRadius(const RenderLightDesc& light) noexcept {
+double VirtualShadowSourceSine(const RenderLightDesc& light) noexcept {
+    return math::Clamp(static_cast<double>(light.sourceRadius) *
+                           static_cast<double>(light.shadowSourceAngleFactor),
+                       0.0, 1.0);
+}
+
+VirtualShadowMaskReach VirtualShadowMaskReachOf(double sourceSine, double texelSize,
+                                                const VirtualShadowScreen& screen) noexcept {
     // 단계 L을 읽는 점은 2^(L + 1) cm 안에 있고 texel은 2^(L − 11) cm다. 그래서 카메라까지의 거리는
     // 어느 단계에서든 4096 texel을 넘지 않는다.
     constexpr double MaxDistanceTexels = VirtualShadowMapTexels / 4.0;
-    // 시작점을 흩뜨리는 1 texel(6.2절)과, 화면을 2화소마다 보는 동안 건너뛴 이웃의 몫이다.
-    constexpr double Slack = 4.0;
-    const double sine = math::Clamp(static_cast<double>(light.sourceRadius) *
-                                        static_cast<double>(light.shadowSourceAngleFactor),
-                                    0.0, 1.0);
-    return MaxDistanceTexels * VirtualShadowDirectionalRayLength * sine + Slack;
+    // 점을 적어도 이만큼(cm) 민다. VirtualShadowSampling.rsh의 값과 같다.
+    constexpr double MinNormalBias = 0.02;
+    // 시작점을 흩뜨리는 1 texel과, 셰이더의 단정밀도 오차다.
+    constexpr double Slack = 2.0;
+    // 원근 화면의 값은 거리 1 cm마다의 것이라 가장 먼 점의 texel 수를 곱한다.
+    const double scale = screen.orthographic ? 1.0 / texelSize : MaxDistanceTexels;
+    const double along =
+        MaxDistanceTexels * VirtualShadowDirectionalRayLength + screen.screenReach * scale;
+    const double aside = math::Max(screen.normalBias * scale, MinNormalBias / texelSize) + Slack;
+    return {along * sourceSine + aside,
+            along * math::Max(sourceSine, VirtualShadowMaxMaskSine) + aside};
 }
 
 uint32 SelectVirtualShadowFirstMip(double finest, uint32 previous) noexcept {
