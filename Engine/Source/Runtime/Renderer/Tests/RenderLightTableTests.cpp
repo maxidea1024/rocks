@@ -1,8 +1,8 @@
+#include "../../RenderBase/Tests/CapturedLogs.h"
+
 #include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RendererFramePacket.h>
@@ -14,7 +14,6 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <string.h>
 
 // RS1a 시험이다(Docs/Design/Renderer 24.2절): 장면 광원 표의 적용 순서(제거 → 추가 → 값 교체 →
 // 변환 → sky light), 계약 위반의 무시·계수, 기술 검사, view 가시 광원(directional 결정적 순서·상한,
@@ -38,77 +37,12 @@ using render::SceneChangeList;
 using render::ViewDesc;
 using render::ViewId;
 using render::ViewLights;
+using render::testing::CapturedLogs;
 
 constexpr RenderSceneId Scene{11, 1, 0};
 constexpr const char* DirectionalCapTemplate =
     "Render view {Index}:{Generation} has {Count} directional lights over the limit of {Limit}; "
     "the lowest priority ones are ignored";
-
-// 로그 수준·템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
-class TemplateCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 192;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (count < MaxRecords) {
-            levels[count] = event.level;
-            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
-                                    ? event.messageTemplate.ByteCount()
-                                    : TextBytes - 1;
-            memcpy(templates[count], event.messageTemplate.Data(), bytes);
-            templates[count][bytes] = 0;
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 Count(LogLevel level, const char* text) const noexcept {
-        uint32 matches = 0;
-        for (uint32 index = 0; index < count; ++index) {
-            if (levels[index] == level && strcmp(templates[index], text) == 0) {
-                ++matches;
-            }
-        }
-
-        return matches;
-    }
-
-    LogLevel levels[MaxRecords]{};
-    char templates[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-struct CapturedLogs {
-    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        if (!logs.Start() || !logs.AddSink(capture)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count(LogLevel level, const char* text) noexcept {
-        (void)logs.Pump();
-        return capture.Count(level, text);
-    }
-
-    SystemAllocator allocator;
-    TemplateCapture capture;
-    LogSystem logs;
-};
 
 RenderLightId Light(uint32 index, uint32 generation = 1) noexcept {
     return RenderLightId{SlotHandle{index, generation}};
