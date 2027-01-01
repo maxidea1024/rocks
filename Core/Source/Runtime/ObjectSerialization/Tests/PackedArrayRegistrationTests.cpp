@@ -13,11 +13,13 @@ namespace packed_array_registration_tests_file {
 
 using namespace packed_array_fixture;
 
-namespace {
-
+// GeneratedType를 특수화하므로 익명 namespace 밖에 둔다. 안에 두면 특수화가 이 파일 안의 것이 되어,
+// 읽지 않는 형질 상수가 묶음 없는 빌드에서 -Wunused-const-variable에 걸린다.
 struct Frame {
     Plate plate;
 };
+
+namespace {
 
 struct PlateRack final : Object {
     explicit PlateRack(Allocator& allocator) noexcept : items(allocator) {

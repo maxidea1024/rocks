@@ -52,7 +52,7 @@ action의 hit는 두 단으로 판정한다([유니티 빌드·PCH](../../Docs/D
 1. **선언 입력 key**(`NativeAction.Key`): 이전 실행 결과에 의존하지 않는다. toolchain key, action 인자, 번역 단위 구성(compile identity — 그 action의 소스이고 모듈의 전체 소스 목록이 아니다), 입력 파일 내용(소스, archive·link의 object·라이브러리), 명시 AdditionalInputs 내용, ContextFingerprint, 그리고 include 디렉터리와 소스 디렉터리의 **헤더 이름 목록**(존재 집합 — 내용이 아니다)을 담는다. 이름 목록의 확장자는 `.h/.hh/.hpp/.hxx/.inl/.inc/.ipp/.tpp/.c`다.
 2. **의존 기록 검증**: compile action은 컴파일러에 depfile을 쓰게 하고(clang-cl `/clang:-MD /clang:-MF<파일>`, clang++ `-MD -MF <파일>`) 실행기가 그것을 읽어 의존 기록 `<object>.deps`(컴파일러가 실제로 연 파일과 각 내용의 SHA-256)를 object와 함께 게시한다. 선언 입력 key가 같으면 기록의 모든 파일을 현재 내용과 대조하고, 하나라도 다르거나 없거나 기록이 깨졌으면 다시 실행한다. 실패·취소한 실행은 기록을 남기지 않는다.
 
-이름 목록은 헤더를 하나만 더해도 그 디렉터리를 보는 번역 단위를 모두 다시 컴파일한다. 번역 단위마다 실제로 찾은 헤더가 달라졌는지만 보는 정밀 include 검증(SCS1)이 이를 대신할 예정이다([설계](../../Docs/Design/BuildReuse/10-IncludeCheck.ko.md)). 지금은 `ROCKS_INCLUDE_CHECK=shadow`가 기본이라 두 판정을 견주어 로그로만 남긴다.
+이름 목록만 보면 헤더를 하나만 더해도 그 디렉터리를 보는 번역 단위를 모두 다시 컴파일한다. 그래서 증분 판정은 이름 목록 대신 번역 단위마다 실제로 찾은 헤더가 달라졌는지를 본다(정밀 include 검증, SCS1 — [설계](../../Docs/Design/BuildReuse/10-IncludeCheck.ko.md)). `ROCKS_INCLUDE_CHECK=shadow`는 이름 목록으로 정하면서 두 판정을 견주어 로그에 남기고, `off`는 이름 목록만 쓴다.
 
 그래서 헤더 하나를 고치면 그 헤더를 실제로 연 번역 단위만 다시 컴파일되고, 모듈에 소스를 더하거나 지워도 다른 번역 단위는 그대로다. 툴체인 소유 헤더(`OwnedRoots`, `FingerprintPaths`, keyed 환경 `INCLUDE` 아래)는 의존 기록에 넣지 않는다 — toolchain key가 대신한다. depfile 파서(`Depfile`)는 Make 문법을 따른다(공백 `\ `, 공백 앞 역슬래시 두 배, `\#`, `$$`, 줄 이음, 상대·절대 경로). include로 열지 않는 추가 생성 입력은 지금처럼 AdditionalInputs로 선언한다. 한 빌드 안에서 파일 내용과 디렉터리 이름 목록은 한 번만 읽고(`BuildInputs`), 빌드 중 입력이 바뀌었는지는 빌드 전후 입력 비교(header 디렉터리 내용 포함)와 header 디렉터리 밖 의존 파일의 재확인이 본다.
 

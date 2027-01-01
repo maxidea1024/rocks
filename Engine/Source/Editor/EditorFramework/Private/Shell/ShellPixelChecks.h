@@ -33,7 +33,8 @@ struct PixelRect {
 // 두 화소가 같은 색으로 보이는 채널 차이 상한(sRGB 8bit)이다(경계 필터·WARP 반올림).
 inline constexpr int32 ShellPixelTolerance = 8;
 
-// 창 좌표 경계를 그림 픽셀 사각형으로 바꾼다(그림 밖은 자른다).
+// 창 좌표 경계를 그 경계로 그린 그림 픽셀 사각형으로 바꾼다. 그리기처럼 가까운 정수에
+// 맞추고(.5는 올림) 그림 밖은 자른다.
 PixelRect ToPixelRect(const Box2<float>& bounds, uint32 width, uint32 height) noexcept;
 
 // 채널마다 ShellPixelTolerance 안이면 같은 색이다(알파는 보지 않는다).
