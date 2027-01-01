@@ -1,9 +1,12 @@
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/StaticMeshBakeDisplacement.h>
 #include <MeshTools/StaticMeshBakeInput.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 
 #include "MeshCookCommon.h"
+#include "MeshDisplacementInput.h"
+#include "MeshSourceCopy.h"
 #include "StaticMeshBakeInputData.h"
 #include "StaticMeshLodInputs.h"
 
@@ -14,48 +17,14 @@ namespace {
 
 namespace static_mesh_bake_input {
 
-Result<void> CopySource(const MeshSourceData& source, MeshSourceData& out) noexcept {
-    out.formatVersion = source.formatVersion;
-    out.vertexCount = source.vertexCount;
-    out.cornerCount = source.cornerCount;
-    out.edgeCount = source.edgeCount;
-    out.polygonCount = source.polygonCount;
-    out.triangleCount = source.triangleCount;
-    out.polygonGroupCount = source.polygonGroupCount;
-    out.topology = source.topology;
-    return out.attributes.TryAppend(source.attributes.View());
-}
-
-Result<void> CopySlotNames(const StaticMesh& mesh, NamePool& names, Array<String>& out) noexcept {
-    Allocator& allocator = out.GetAllocator();
-    Array<NameLease> leases(allocator);
-    Array<StringView> views(allocator);
-    if (auto acquired = mesh_cook::AcquireSlotNames(names, mesh.materialSlots, leases, views);
-        !acquired) {
-        return acquired;
-    }
-
-    for (const StringView view : views) {
-        String name(allocator);
-        if (auto copied = name.TryAppend(view); !copied) {
-            return copied;
-        }
-
-        if (auto pushed = out.TryPushBack(Move(name)); !pushed) {
-            return pushed;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> ReadLod(const StaticMesh& mesh, const mesh_cook::LodInput& input,
                      Array<mesh_cook::StaticMeshBakeLodInput>& out) noexcept {
     Allocator& allocator = out.GetAllocator();
     mesh_cook::StaticMeshBakeLodInput lod(allocator);
     lod.input = input;
     if (input.reduceFrom == MeshNoIndex && !input.empty) {
-        if (auto copied = CopySource(mesh_cook::InputData(mesh, input), lod.source); !copied) {
+        if (auto copied = mesh_cook::CopyMeshSource(mesh_cook::InputData(mesh, input), lod.source);
+            !copied) {
             return copied;
         }
     }
@@ -69,6 +38,22 @@ Result<void> ReadLod(const StaticMesh& mesh, const mesh_cook::LodInput& input,
     }
 
     return out.TryPushBack(Move(lod));
+}
+
+// 미는 메시면 높이 그림을 옮긴다. 밀지 않으면 displacement를 보지 않는다.
+Result<void> CopyDisplacement(const StaticMesh& mesh,
+                              const StaticMeshBakeDisplacement* displacement,
+                              mesh_cook::StaticMeshBakeDisplacementData& out) noexcept {
+    if (!mesh.assembly.IsEmpty() || !mesh_cook::MayDisplace(mesh)) {
+        return Result<void>::Success();
+    }
+
+    if (displacement == nullptr || displacement->IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.settings = displacement->Data()->settings;
+    return out.sources.TryAppend(displacement->Data()->sources.View());
 }
 
 } // namespace static_mesh_bake_input
@@ -108,7 +93,8 @@ Result<void> StaticMeshBakeInput::ListBulks(Array<BulkDataRef>& out) const noexc
 
 Result<void> ReadStaticMeshBakeInput(const StaticMesh& mesh, NamePool& names,
                                      const StaticMeshLodAdjustment& adjustment,
-                                     StaticMeshBakeInput& out) noexcept {
+                                     StaticMeshBakeInput& out,
+                                     const StaticMeshBakeDisplacement* displacement) noexcept {
     Allocator& allocator = *out.allocator_;
     Array<mesh_cook::LodInput> inputs(allocator);
     if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), adjustment, inputs, nullptr);
@@ -126,7 +112,13 @@ Result<void> ReadStaticMeshBakeInput(const StaticMesh& mesh, NamePool& names,
     }
 
     mesh_cook::StaticMeshBakeInputData& data = *made.Value();
-    if (auto copied = static_mesh_bake_input::CopySlotNames(mesh, names, data.slotNames); !copied) {
+    if (auto copied = mesh_cook::CopySlotNames(mesh, names, data.slotNames); !copied) {
+        return copied;
+    }
+
+    if (auto copied =
+            static_mesh_bake_input::CopyDisplacement(mesh, displacement, data.displacement);
+        !copied) {
         return copied;
     }
 

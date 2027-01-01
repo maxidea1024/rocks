@@ -1,9 +1,12 @@
 #include "AgentProtocol.h"
 
+#include "AgentChatJson.h"
 #include "EditorAgentLog.h"
 
 #include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Encoding/Base64.h>
+#include <Core/Move.h>
 
 namespace rocks::editor {
 
@@ -18,6 +21,9 @@ constexpr int32 RpcUnsupportedVersion = -32022;
 constexpr StringView AgentServerName = "rocks-strata";
 constexpr StringView MetaVersionKey = "io.modelcontextprotocol/protocolVersion";
 constexpr StringView MetaServerInfoKey = "io.modelcontextprotocol/serverInfo";
+
+// Claude Code가 부름을 대화에 알릴 때 쓴 ID를 싣는 자리다.
+constexpr StringView MetaToolUseKey = "claudecode/toolUseId";
 
 // 도구 목록은 플러그인과 함께만 바뀐다.
 constexpr int64 ToolListLifetimeMilliseconds = 3'600'000;
@@ -136,11 +142,11 @@ private:
 };
 
 AgentProtocol::AgentProtocol(Allocator& allocator, AgentToolHost& host) noexcept
-    : allocator_(allocator), host_(host) {
+    : allocator_(allocator), host_(host), pending_(allocator) {
 }
 
-bool AgentProtocol::Handle(uint64 connection, StringView message,
-                           StringBuilderBase& answer) noexcept {
+AgentProtocol::Outcome AgentProtocol::Handle(uint64 connection, StringView message,
+                                             StringBuilderBase& answer) noexcept {
     answer.Clear();
     StringBuilder<1024> line(allocator_);
     Reply reply(line);
@@ -160,14 +166,20 @@ bool AgentProtocol::Handle(uint64 connection, StringView message,
         request.method = root.Find("method").GetString();
         request.params = root.Find("params");
         if (!request.id.IsValid()) {
-            // 알림이다. 모든 호출이 그 자리에서 끝나므로 취소 알림도 할 일이 없다.
-            return false;
+            return Notified(connection, request) ? Outcome::Silent : Outcome::Refused;
         }
 
         reply.Open(request.id);
-        Dispatch(connection, request, reply);
+        if (!Dispatch(connection, request, reply)) {
+            return Outcome::Silent;
+        }
     }
 
+    return Close(connection, reply, line, answer) ? Outcome::Answered : Outcome::Silent;
+}
+
+bool AgentProtocol::Close(uint64 connection, Reply& reply, const StringBuilderBase& line,
+                          StringBuilderBase& answer) noexcept {
     auto closed = reply.Close();
     if (closed) {
         // JsonWriter는 문서 끝에 줄바꿈을 붙인다. 줄을 나누는 것은 보내는 쪽(AgentServer::Send)이라
@@ -178,17 +190,97 @@ bool AgentProtocol::Handle(uint64 connection, StringView message,
     if (!closed) {
         Log::Error(LogEditorAgent, "The answer to agent {Agent} could not be written ({Error})",
                    connection, ErrorCodeName(closed.Error()));
-        return false;
+    }
+
+    return static_cast<bool>(closed);
+}
+
+bool AgentProtocol::Notified(uint64 connection, const Request& request) noexcept {
+    const JsonValue params = request.params.IsObject() ? request.params : JsonValue();
+    if (request.method == "rocks/chat") {
+        const JsonValue token = params.IsValid() ? params.Find("token") : JsonValue();
+        return host_.Identify(connection, AgentChatTextOf(token));
+    }
+
+    if (request.method == "notifications/cancelled" && params.IsValid()) {
+        Cancel(connection, params);
     }
 
     return true;
 }
 
-void AgentProtocol::Dispatch(uint64 connection, const Request& request, Reply& reply) noexcept {
+void AgentProtocol::Cancel(uint64 connection, JsonValue params) noexcept {
+    String id(allocator_);
+    const JsonValue given = params.Find("requestId");
+    if (!given.IsValid() || !AgentChatWriteExact(given, id)) {
+        return;
+    }
+
+    for (usize index = 0; index < pending_.Size(); ++index) {
+        if (pending_[index].connection == connection && pending_[index].id.View() == id.View()) {
+            const uint64 ticket = pending_[index].ticket;
+            // 범위가 맞으므로 실패하지 않는다.
+            static_cast<void>(pending_.TryRemoveAt(index));
+            host_.Cancel(ticket);
+            return;
+        }
+    }
+}
+
+void AgentProtocol::Forget(uint64 connection) noexcept {
+    for (usize index = pending_.Size(); index > 0; --index) {
+        if (pending_[index - 1].connection == connection) {
+            const uint64 ticket = pending_[index - 1].ticket;
+            static_cast<void>(pending_.TryRemoveAt(index - 1));
+            host_.Cancel(ticket);
+        }
+    }
+}
+
+bool AgentProtocol::Finish(const AgentFinishedCall& call, uint64& connection,
+                           StringBuilderBase& answer) noexcept {
+    answer.Clear();
+    usize index = 0;
+    while (index < pending_.Size() && pending_[index].ticket != call.ticket) {
+        ++index;
+    }
+
+    if (index == pending_.Size()) {
+        return false;
+    }
+
+    const Pending pending = Move(pending_[index]);
+    static_cast<void>(pending_.TryRemoveAt(index));
+    connection = pending.connection;
+    // 이 서버가 받았던 ID라 늘 읽힌다.
+    JsonDocument id(allocator_);
+    static_cast<void>(id.Parse(pending.id.View()));
+    Array<char> image(allocator_);
+    if (!call.image.IsEmpty()) {
+        const auto size = Base64EncodedSize(call.image.Size());
+        Result<usize> encoded = Result<usize>::Failure(ErrorCode::OutOfMemory);
+        if (size && image.TryResize(size.Value())) {
+            encoded = TryBase64Encode(call.image.View(), Span<char>(image.Data(), image.Size()));
+        }
+
+        if (!encoded) {
+            // 글만 보낸다.
+            image.Clear();
+        }
+    }
+
+    StringBuilder<1024> line(allocator_);
+    Reply reply(line);
+    reply.Open(id.Root());
+    WriteCallResult(reply, call.failed, call.text.View(), StringView(image.Data(), image.Size()));
+    return Close(connection, reply, line, answer);
+}
+
+bool AgentProtocol::Dispatch(uint64 connection, const Request& request, Reply& reply) noexcept {
     Request current = request;
     if (request.params.IsValid() && !request.params.IsObject()) {
         reply.Error(RpcInvalidParams, "params must be an object");
-        return;
+        return true;
     }
 
     const JsonValue meta = request.params.IsValid() ? request.params.Find("_meta") : JsonValue();
@@ -205,13 +297,15 @@ void AgentProtocol::Dispatch(uint64 connection, const Request& request, Reply& r
             reply.Text("requested", version.GetString());
             reply.End();
             reply.End();
-            return;
+            return true;
         }
     }
 
     if (request.method == "tools/call") {
-        CallTool(connection, current, reply);
-    } else if (request.method == "tools/list") {
+        return CallTool(connection, current, reply);
+    }
+
+    if (request.method == "tools/list") {
         ListTools(current, reply);
     } else if (request.method == "server/discover") {
         Discover(connection, reply);
@@ -223,6 +317,8 @@ void AgentProtocol::Dispatch(uint64 connection, const Request& request, Reply& r
     } else {
         reply.Error(RpcMethodNotFound, "Method not found");
     }
+
+    return true;
 }
 
 void AgentProtocol::WriteInstructions(uint64 connection, Reply& reply) noexcept {
@@ -283,7 +379,7 @@ void AgentProtocol::ListTools(const Request& request, Reply& reply) noexcept {
         reply.Text("name", tool.name);
         reply.Text("description", tool.description);
         reply.Value("inputSchema", schema.Root());
-        if (tool.readOnly) {
+        if (tool.effect == AgentToolEffect::Reads) {
             reply.Begin("annotations");
             reply.Flag("readOnlyHint", true);
             reply.End();
@@ -301,39 +397,90 @@ void AgentProtocol::ListTools(const Request& request, Reply& reply) noexcept {
     reply.End();
 }
 
-void AgentProtocol::CallTool(uint64 connection, const Request& request, Reply& reply) noexcept {
-    const JsonValue name = request.params.IsValid() ? request.params.Find("name") : JsonValue();
-    if (!name.IsValid() || !name.IsString()) {
-        reply.Error(RpcInvalidParams, "tools/call needs a tool name");
-        return;
-    }
-
-    const JsonValue arguments = request.params.Find("arguments");
-    if (arguments.IsValid() && !arguments.IsObject()) {
-        reply.Error(RpcInvalidParams, "arguments must be an object");
-        return;
-    }
-
-    StringBuilder<4096> text(allocator_);
-    const AgentCallStatus status = host_.Call(connection, name.GetString(), arguments, text);
-    if (status == AgentCallStatus::UnknownTool) {
-        reply.Error(RpcInvalidParams, "Unknown tool");
-        return;
-    }
-
-    const bool failed = status == AgentCallStatus::Failed || text.HasFailed();
+void AgentProtocol::WriteCallResult(Reply& reply, bool failed, StringView text,
+                                    StringView image) noexcept {
     reply.OpenResult();
     reply.BeginList("content");
-    reply.Begin();
-    reply.Text("type", "text");
-    reply.Text("text", text.HasFailed() ? StringView("The editor ran out of memory") : text.View());
-    reply.End();
+    if (!text.IsEmpty() || image.IsEmpty()) {
+        reply.Begin();
+        reply.Text("type", "text");
+        reply.Text("text", text);
+        reply.End();
+    }
+
+    if (!image.IsEmpty()) {
+        reply.Begin();
+        reply.Text("type", "image");
+        reply.Text("data", image);
+        reply.Text("mimeType", "image/png");
+        reply.End();
+    }
+
     reply.EndList();
     if (failed) {
         reply.Flag("isError", true);
     }
 
     reply.End();
+}
+
+bool AgentProtocol::CallTool(uint64 connection, const Request& request, Reply& reply) noexcept {
+    const JsonValue name = request.params.IsValid() ? request.params.Find("name") : JsonValue();
+    if (!name.IsValid() || !name.IsString()) {
+        reply.Error(RpcInvalidParams, "tools/call needs a tool name");
+        return true;
+    }
+
+    const JsonValue arguments = request.params.Find("arguments");
+    if (arguments.IsValid() && !arguments.IsObject()) {
+        reply.Error(RpcInvalidParams, "arguments must be an object");
+        return true;
+    }
+
+    // 부르는 사이에 답이 올 수 있으므로 자리를 먼저 잡는다.
+    Pending pending(allocator_);
+    pending.connection = connection;
+    pending.ticket = ++lastTicket_;
+    const uint64 ticket = pending.ticket;
+    Result<void> kept = AgentChatWriteExact(request.id, pending.id);
+    if (kept) {
+        kept = pending_.TryPushBack(Move(pending));
+    }
+
+    if (!kept) {
+        WriteCallResult(reply, true, "The editor ran out of memory", {});
+        return true;
+    }
+
+    const JsonValue meta = request.params.Find("_meta");
+    const JsonValue toolUse = meta.IsObject() ? meta.Find(MetaToolUseKey) : JsonValue();
+    StringBuilder<4096> text(allocator_);
+    const AgentCallStatus status = host_.Call({.connection = connection,
+                                               .ticket = ticket,
+                                               .name = name.GetString(),
+                                               .arguments = arguments,
+                                               .toolUse = AgentChatTextOf(toolUse)},
+                                              text);
+    if (status == AgentCallStatus::Deferred) {
+        return false;
+    }
+
+    for (usize index = pending_.Size(); index > 0; --index) {
+        if (pending_[index - 1].ticket == ticket) {
+            static_cast<void>(pending_.TryRemoveAt(index - 1));
+            break;
+        }
+    }
+
+    if (status == AgentCallStatus::UnknownTool) {
+        reply.Error(RpcInvalidParams, "Unknown tool");
+        return true;
+    }
+
+    WriteCallResult(reply, status == AgentCallStatus::Failed || text.HasFailed(),
+                    text.HasFailed() ? StringView("The editor ran out of memory") : text.View(),
+                    {});
+    return true;
 }
 
 } // namespace rocks::editor

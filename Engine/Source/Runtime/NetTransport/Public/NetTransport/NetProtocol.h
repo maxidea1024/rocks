@@ -8,7 +8,7 @@ namespace rocks::net {
 
 // handshake의 version 칸과 Open frame에 싣는다. 다르면 붙지 않는다. 이 파일의 값, 접속
 // 메시지(NetSession)와 복제 frame(NetReplication)의 형식 가운데 무엇이든 바꾸면 올린다.
-inline constexpr uint32 NetProtocolVersion = 3;
+inline constexpr uint32 NetProtocolVersion = 4;
 
 // UDP payload 상한이다. IPv6 최소 MTU 안이라 조각나지 않는다.
 inline constexpr usize NetMaxDatagramBytes = 1200;

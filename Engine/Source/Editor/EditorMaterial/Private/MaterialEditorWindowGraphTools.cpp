@@ -250,7 +250,7 @@ bool MaterialEditorWindow::SelfCheckGraphTools(const PanelSelfCheckContext& cont
         expect(context.capture.Execute(GraphToolsUnrelatedCapture),
                "the faded graph can be captured");
         ui::Element& window = WindowRoot();
-        expect(CaptureSettingsMenu(allocator_, window, GraphToolsOptionsCapture, context),
+        expect(CaptureSettingsMenu(window, GraphToolsOptionsCapture, context),
                "the Hide Unrelated options menu opens");
         canvas_->ClearSelection();
         expect(draw() && !canvas_->IsFaded(added[0]), "nothing is faded without a selection");

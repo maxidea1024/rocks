@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetBase/NetWatchedClock.h>
 #include <NetReplication/NetDeepConst.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
@@ -292,17 +293,24 @@ private:
     // 처음 상태를 담았고 받을 연결이 정해졌는지다.
     bool IsJudged(NetObjectId object) const noexcept;
     Receiver ReceiverOf(uint32 connection, uint32 index, const FunctionNetMeta& net) const noexcept;
+    // 부른 때다. 비신뢰 RPC의 수명은 보통 시각으로, 신뢰 RPC가 등록이나 판정을 기다리는 시한은
+    // 지켜본 시각으로 잰다: 이쪽이 멈춰 있던 동안에는 등록도 판정도 나아가지 않았다(7.54절).
+    struct CallTime {
+        uint64 ns = 0;
+        NetWatchedTime watched{};
+    };
     // values를 받을 연결 모두의 흐름에 넣는다. target은 준비된 것이다.
     NetRpcSubmit Deliver(const Target& target, uint32 rpc, const NetRpcArguments& values,
-                         NetRpcLiterals& literals, uint64 calledNs) noexcept;
+                         NetRpcLiterals& literals, const CallTime& called) noexcept;
     NetRpcSubmit Encode(const Target& target, uint32 rpc, const NetRpcArguments& values,
-                        NetRpcLiterals& literals, uint64 calledNs,
+                        NetRpcLiterals& literals, const CallTime& called,
                         SharedPtr<const Call>& out) noexcept;
 
     // --- 쥐기(NetRpcOutboxHold.cpp) ---
 
     NetRpcSubmit Hold(const Target& target, ObjectHandle object, uint32 rpc,
-                      NetRpcArguments&& values, NetRpcLiterals&& literals, uint64 nowNs) noexcept;
+                      NetRpcArguments&& values, NetRpcLiterals&& literals,
+                      const CallTime& called) noexcept;
     // 갈 수 있는 것을 보내고 갈 수 없게 된 것을 버린다. 판정을 더 기다리지 않고 보낸 신뢰 RPC의
     // 수를 돌려준다.
     usize DeliverHeld(ObjectHandle root, uint64 nowNs, Release release) noexcept;
@@ -376,7 +384,8 @@ private:
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
     Array<uint8> scratch_;         // 인자를 쓰는 자리다
     Array<uint8> message_;
-    uint64 nowNs_ = 0; // 마지막으로 받은 시각이다
+    uint64 nowNs_ = 0;      // 마지막으로 받은 시각이다
+    NetWatchedClock clock_; // BeginPass마다 간다
     // 묶음에 다 들어가지 않은 것을 다시 알릴 시각과, 그사이 알리지 않은 수다.
     uint64 nextCutWarningNs_ = 0;
     uint64 quietCuts_ = 0;

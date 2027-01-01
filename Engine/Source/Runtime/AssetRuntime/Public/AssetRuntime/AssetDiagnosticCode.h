@@ -559,6 +559,9 @@ enum class AssetDiagnosticCode : uint16 {
     // 너무 커서 상한까지 줄였을 때다. 0이면 모두 없어져 원본을 그대로 쓴다).
     PolyteAssemblyPart,
     PolyteFallbackLimited,
+    // 미리 구운 글꼴의 임포트가 On Demand인 Font를 거부했다(Docs/Design/Font 17.6절 — 오류). 구운
+    // 자료를 쓰지 않는 글꼴이라 종류를 Prebaked로 바꾼 뒤에 굽는다.
+    FontNotPrebaked,
     // 쿠킹한 결과에 대상의 게임이 모르는 플러그인 타입이 들었다(오류 — Docs/Design/BuildTargets
     // 3.15절 BD66, related = AssetId{TypeId}). 에셋과 플러그인의 이름은 영어 로그로 남는다.
     TypeNotInGame

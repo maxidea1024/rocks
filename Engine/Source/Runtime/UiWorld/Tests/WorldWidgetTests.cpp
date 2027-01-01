@@ -148,7 +148,7 @@ TEST(UiWorld_WidgetPresenterRedrawsADroppedTarget) {
         auto idle = prepare(1);
         REQUIRE(idle);
         CHECK(!idle.Value());
-        renderer.NoteDroppedTarget();
+        renderer.NoteDroppedTargets(1);
         auto redrawn = prepare(2);
         REQUIRE(redrawn);
         CHECK(redrawn.Value() && buffer.PendingPassCount() == 1);

@@ -410,6 +410,7 @@ TEST(MaterialCook_ProcessorFailures) {
         CHECK(out.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
         CHECK(out.failure.detail ==
               static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
+        CHECK(out.failure.reported);
     }
 
     {
@@ -421,6 +422,8 @@ TEST(MaterialCook_ProcessorFailures) {
         CookContext context = scene.Context(scene.packages[1].Handle(), BrickIdValue, out);
         CHECK(processor.Cook(context).Error() == ErrorCode::TypeMismatch);
         CHECK(out.failure.code == AssetDiagnosticCode::TypeMismatch);
+        // 문구를 남기지 않은 실패는 위층이 알린다.
+        CHECK(!out.failure.reported);
     }
 }
 
@@ -1752,6 +1755,7 @@ TEST(MaterialCook_ProcessorCooksRegisteredNode) {
     CHECK(!cook(unknown));
     processor.EndPass();
     CHECK(unknown.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+    CHECK(unknown.failure.reported);
 
     auto again = material::RegisterMaterialNodes(material_node_test_support::TestNodeModule());
     REQUIRE(again);
@@ -2730,6 +2734,7 @@ TEST(MaterialCook_ProcessorFunctionInstanceTextureOverride) {
     CookOut failed(scene.env.allocator);
     CHECK(!scene.Cook(failed));
     CHECK(failed.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+    CHECK(failed.failure.reported);
 }
 
 // sparse volume texture slot의 쿠킹 연결(6.14절 8항): 이름 있는 SVT 파라미터 샘플과 에셋 SVT 샘플을

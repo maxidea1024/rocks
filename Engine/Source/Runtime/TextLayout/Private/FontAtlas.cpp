@@ -176,6 +176,16 @@ Result<void> FontAtlasPage::Replace(const AtlasRect& inner, Span<const uint8> pi
     return Result<void>::Success();
 }
 
+void FontAtlasPage::RestoreDirtyRegion(const AtlasRect& region) noexcept {
+    if (region.width == 0 || region.height == 0 || region.x > width_ ||
+        region.width > width_ - region.x || region.y > height_ ||
+        region.height > height_ - region.y) {
+        return;
+    }
+
+    MarkDirty(region);
+}
+
 void FontAtlasPage::MarkDirty(const AtlasRect& rect) noexcept {
     if (!hasDirty_) {
         dirty_ = rect;

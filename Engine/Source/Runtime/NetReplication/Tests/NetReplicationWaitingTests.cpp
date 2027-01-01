@@ -967,7 +967,18 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
         CHECK(client.replication.ApplyPending(client.context, start) == Count);
     }
 
-    CHECK(client.replication.ApplyPending(client.context, start + Limit - 1) == Count);
+    // 멈추지 않고 그때까지 돈다. 마지막 수신 단계에 남은 수를 돌려준다.
+    uint64 lastNs = start;
+    const auto applyUntil = [&](uint64 endNs) noexcept {
+        while (lastNs + 200 * Millisecond < endNs) {
+            lastNs += 200 * Millisecond;
+            (void)client.replication.ApplyPending(client.context, lastNs);
+        }
+
+        lastNs = endNs;
+        return client.replication.ApplyPending(client.context, endNs);
+    };
+    CHECK(applyUntil(start + Limit - 1) == Count);
 
     for (int32 value = 1; value < 10; ++value) {
         REQUIRE(server.Get(roots[0]).SetSpeed(value));
@@ -978,7 +989,7 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
     CHECK(logs.warnings == 0);
     uint64 now = start + Limit;
     for (uint32 round = 0; round < 4; ++round, now += Limit) {
-        CHECK(client.replication.ApplyPending(client.context, now) == Count);
+        CHECK(applyUntil(now) == Count);
         CHECK(logs.warnings == 1);
     }
 
@@ -991,10 +1002,10 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
     (void)Deliver(server, client, connection);
     // 앞의 기다림과 이어 세지 않는다.
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
-    CHECK(client.replication.ApplyPending(client.context, now + Limit - 1) == 1);
+    CHECK(applyUntil(now + Limit - 1) == 1);
     CHECK(logs.warnings == 1);
-    CHECK(client.replication.ApplyPending(client.context, now + Limit) == 1);
-    CHECK(client.replication.ApplyPending(client.context, now + 3 * Limit) == 1);
+    CHECK(applyUntil(now + Limit) == 1);
+    CHECK(applyUntil(now + 3 * Limit) == 1);
     CHECK(logs.warnings == 2);
     pin.Value().Reset();
     CHECK(client.replication.ApplyPending(client.context, now + 3 * Limit) == 0);

@@ -346,6 +346,11 @@ public:
     // 사용 예(호스트 루프):
     //   const uint32 cap = app.HasPendingHostActions() ? FrameWaitMilliseconds : IdleCap;
     bool HasPendingHostActions() const noexcept;
+    // 루트에 아직 처리하지 않은 측정 요청이 있는가다. 배치하는 중에 생긴 요청(스크롤 막대 칸,
+    // Arrange가 보이게 한 접힌 자식)은 다음 PrepareLayout에서 처리된다. 유휴 호스트 루프는 그리는
+    // 창에서 참이면 약 한 프레임까지만 기다린다(Docs/Design/UiToolkit 33.29절). 루트가 없으면
+    // 거짓이다.
+    bool HasPendingLayout() const noexcept;
 
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;
@@ -396,6 +401,11 @@ public:
     // 어느 사용자든 target(또는 그 자손) 위에 포인터를 두고 있는지다(hover 경로 조회 — 진입·이탈
     // 통지를 세지 않으므로 통지 중 경로가 바뀌어도 어긋나지 않는다).
     bool IsHoveredByAnyUser(const Element& target) const noexcept;
+    // user의 마우스 밑에 있는 가장 안쪽 요소다. 마우스가 창 밖이거나 요소가 숨었으면 null이다.
+    //
+    // 사용 예(커서 밑의 것이 무엇인지 묻는 명령):
+    //   if (const SharedPtr<Element> under = app.HoveredElement()) { Explain(*under); }
+    SharedPtr<Element> HoveredElement(uint32 user = 0) const noexcept;
     // 어느 사용자든 초점이 target이나 그 자손에 있는지다(UE HasFocusedDescendants와
     // HasAnyUserFocus를 함께 본 것 — 목록이 선택 바탕의 짙고 옅음을 고를 때).
     bool IsFocusWithin(const Element& target) const noexcept;

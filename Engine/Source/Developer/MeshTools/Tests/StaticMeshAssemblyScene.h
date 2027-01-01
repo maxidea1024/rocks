@@ -182,6 +182,27 @@ struct AssemblyScene : CookScene {
                });
     }
 
+    // 메시의 첫 슬롯을 MakeHeightTexture의 높이 그림으로 민다.
+    bool Displace(ObjectHandle target, int32 channel, float magnitude = 5.0f) noexcept {
+        return EditMesh(target, [&](StaticMesh& value) noexcept {
+            value.virtualGeometry.enabled = true;
+            value.virtualGeometry.trimRelativeError = 0.02f;
+            value.virtualGeometry.displacementUvChannel = channel;
+            if (value.displacementMaps.IsEmpty() &&
+                !editor->AddElement(EditorAccess(), target, value.displacementMaps)) {
+                return false;
+            }
+
+            MeshDisplacementMap& map = value.displacementMaps[0];
+            map.magnitude = magnitude;
+            map.center = 0.0f;
+            return editor
+                ->SetElementReference(EditorAccess(), target, value.displacementMaps, 0,
+                                      map.texture, otherTexture)
+                .IsOk();
+        });
+    }
+
     // 쿠킹해 다시 로드한다(검증 포함). 실패하면 null이다.
     const StaticMesh* CookRoot(const StaticMeshCookProcessor& processor, CookOut& out,
                                Loaded& loaded) noexcept {

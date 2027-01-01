@@ -33,6 +33,9 @@ struct ToolBarContentArgs {
     // 만든 아이콘 칸을 받을 자리다(아이콘을 나중에 바꾸는 단추 — 필요 없으면 null, 아이콘이 없으면
     // 그대로 둔다).
     SharedPtr<Frame>* madeIcon = nullptr;
+    // 겹침 칸을 받을 자리다(겹침 그림을 나중에 바꾸는 단추 — 주면 overlayIcon이 비어도 칸을
+    // 만든다).
+    SharedPtr<Frame>* madeOverlay = nullptr;
 };
 
 Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,

@@ -84,9 +84,24 @@ void AssetManager::Impl::AdvancePreparing(uint32 index) noexcept {
         ticket.done = true;
         ticket.error = status.error;
         ticket.diagnostic = status.diagnostic;
-        Log::Error(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
-                   ticket.asset, ErrorCodeName(status.error),
-                   AssetDiagnosticName(status.diagnostic.code));
+        if (status.error == ErrorCode::Cancelled) {
+            // 준비자가 그만둔 것이다(거둔 미리보기 사본). 실패가 아니다.
+            Log::Info(LogAssetManager, "Preparing asset {Asset} was cancelled", ticket.asset);
+            return;
+        }
+
+        // 준비자가 원인을 이미 남겼으면 Error를 되풀이하지 않는다(22.11절 EPS23).
+        if (status.diagnostic.reported) {
+            Log::Info(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
+                      ticket.asset, ErrorCodeName(status.error),
+                      AssetDiagnosticName(status.diagnostic.code));
+        } else {
+            Log::Error(LogAssetManager, "Preparing asset {Asset} failed: {Error} ({Code})",
+                       ticket.asset, ErrorCodeName(status.error),
+                       AssetDiagnosticName(status.diagnostic.code));
+        }
+
+        ticket.diagnostic.reported = true;
         return;
     }
 

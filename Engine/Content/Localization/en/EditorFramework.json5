@@ -143,6 +143,9 @@
     "AssetWindow.Error.Open": {
       "source": "The asset could not be opened ({Error}, {Diagnostic})."
     },
+    "AssetWindow.Error.Rebuild": {
+      "source": "The asset window could not be updated and was closed ({Error}). Your changes are kept. Open the asset again to continue."
+    },
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
     },
@@ -274,6 +277,9 @@
     },
     "Import.Failure.FailedDiagnostic": {
       "source": "{Error}: {Diagnostic}"
+    },
+    "Import.Failure.FontNotPrebaked": {
+      "source": "this font is On Demand; change its Font Type to Prebaked to bake it again"
     },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
@@ -473,6 +479,12 @@
     "Shell.Commands.DuplicateToolTip": {
       "source": "Duplicates the current selection"
     },
+    "Shell.Commands.Explain": {
+      "source": "Explain This"
+    },
+    "Shell.Commands.ExplainToolTip": {
+      "source": "Asks the Assistant about the item under the mouse cursor"
+    },
     "Shell.Commands.MainFrameCategory": {
       "source": "Main Frame"
     },
@@ -565,6 +577,12 @@
     },
     "Shell.Commands.SelectAllToolTip": {
       "source": "Selects everything in the current scope"
+    },
+    "Shell.Commands.SidePanel": {
+      "source": "Toggle Side Panel"
+    },
+    "Shell.Commands.SidePanelToolTip": {
+      "source": "Opens or closes the panel at the right side of this window"
     },
     "Shell.Commands.Simulate": {
       "source": "Simulate"
@@ -1298,6 +1316,28 @@
     },
     "Shell.SaveContent.Title": {
       "source": "Save Content"
+    },
+    "Shell.SidePanel.Close": {
+      "source": "Close"
+    },
+    "Shell.SidePanel.CloseKeyToolTip": {
+      "source": "Closes the side panel. {Key} opens it again.",
+      "note": "Key is a keyboard shortcut such as Alt+F1."
+    },
+    "Shell.SidePanel.CloseToolTip": {
+      "source": "Closes the side panel."
+    },
+    "Shell.SidePanel.DockAsTab": {
+      "source": "Dock as Tab"
+    },
+    "Shell.SidePanel.DockAsTabToolTip": {
+      "source": "Moves this panel into the layout as a tab."
+    },
+    "Shell.SidePanel.MoveToSide": {
+      "source": "Move to Side Panel"
+    },
+    "Shell.SidePanel.MoveToSideToolTip": {
+      "source": "Moves this panel next to the layout, at the right side of the window."
     },
     "Shell.SourceCode.Editor.SystemDefault": {
       "source": "the default application"

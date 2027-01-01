@@ -434,6 +434,31 @@ CommandResult EditCommands::Redo(const CommandHeader& header) noexcept {
     return result;
 }
 
+CommandResult EditCommands::Reverse(const CommandHeader& header, Span<const uint64> transactions,
+                                    const ReversalFilter& filter, StringView title,
+                                    ReversalOutcome* outcome) noexcept {
+    CommandResult result = StartResult(header);
+    DocumentEntry document;
+    if (!CheckDocument(documents_, header, true, document, result) ||
+        CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    auto reversed = document->History().Reverse(transactions, filter, title);
+    if (!reversed) {
+        Fail(result, reversed.Error());
+    } else {
+        ReportApplied(reversed.Value().applied, result);
+        result.transactionId = reversed.Value().transaction;
+        if (outcome != nullptr) {
+            *outcome = reversed.Value();
+        }
+    }
+
+    result.revision = document->Revision();
+    return result;
+}
+
 namespace {
 
 // 고를 수 없어 넣지 않은 handle이 있으면 한 번 알린다(41장 41.5절 1 — 거르기는 SelectionSet 관문).

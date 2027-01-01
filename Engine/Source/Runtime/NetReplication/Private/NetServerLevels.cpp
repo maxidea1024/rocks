@@ -2,6 +2,7 @@
 
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetServerLevels.h>
 
@@ -630,7 +631,9 @@ bool NetServerLevels::HasCells(uint32 connection, Span<const NetServerLevelId> l
     return true;
 }
 
-void NetServerLevels::AdvanceWaits(uint64 nowMs) noexcept {
+void NetServerLevels::AdvanceWaits(NetWatchedTime watched) noexcept {
+    watched_ = watched;
+    const uint64 limitNs = NetMsToNs(owner_->interest_.CellWaitMs());
     for (uint32 number = 1; number <= levels_.Size(); ++number) {
         Level* level = levels_[number - 1].Get();
         if (level == nullptr || !level->isAwaited) {
@@ -639,10 +642,10 @@ void NetServerLevels::AdvanceWaits(uint64 nowMs) noexcept {
 
         if (!level->hasWaitStart) {
             level->hasWaitStart = true;
-            level->waitStartMs = nowMs;
+            level->waitStart = watched;
         }
 
-        if (nowMs - level->waitStartMs < owner_->interest_.CellWaitMs()) {
+        if (watched.NsSince(level->waitStart) < limitNs) {
             continue;
         }
 

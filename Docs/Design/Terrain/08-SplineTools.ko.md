@@ -77,7 +77,7 @@
 
 **감쇠 변조**(6.4절, SR:132–221). 칠 layer info에 변조 텍스처가 있고 CVar `terrain.spline_falloff_modulation`이 1이면 α를 바꾼다: v = clamp(u, 0, 1) · clamp(v, 0, 1)이고 코사인을 쓰지 않는다. 텍스처 좌표 x = frac((정점 − 지형의 최소 정점) · tiling / 너비) · 너비, 이웃 네 점을 쌍선형으로 읽고 α = clamp(v + (샘플 − bias) · scale, 0, 1). 이웃은 min(x + 1, 너비 − 1)이고 반대쪽으로 돌지 않는다(SR:156). 샘플은 sRGB를 푼 선형 값이다.
 
-- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에디터 구현은 `TerrainEditorSplineModulation`이고, layer info를 열어 channel과 값을 읽는다. 그림의 줄을 푸는 코드(`DecodeTerrainTextureStrips`)는 붓 그림과 함께 쓰지만, 샘플은 0–1로 자르지 않은 float로 읽는다. 여러 layer의 그림을 함께 쥐고, 텍스처 패키지가 바뀌면 다음에 다시 읽는다(갱신이 도는 동안 바뀌어도 쥔 값은 그대로다). 고른 channel이 텍스처의 형식에 없으면 읽지 못한 것이다(UE도 오류다).
+- 텍스처를 읽는 쪽은 인터페이스 `TerrainSplineModulationSource`다. 에셋에서 읽는 부분은 `TerrainAssetSplineModulation`(TerrainTools)이고, layer info를 열어 channel과 값을 읽는다. 에셋을 여는 방법만 구현마다 다르다: 편집 World는 `TerrainEditorSplineModulation`, 편집 World 없이 레벨을 저장하는 도구는 에디터 패키지 집합으로 여는 `TerrainPackageSplineModulation`이다(메시의 상자는 8.13.6절의 `TerrainPackageSplineMeshBoxes`). 그림의 줄을 푸는 코드(`DecodeTerrainTextureStrips`)는 붓 그림과 함께 쓰지만, 샘플은 0–1로 자르지 않은 float로 읽는다. 여러 layer의 그림을 함께 쥐고, 텍스처 패키지가 바뀌면 다음에 다시 읽는다(갱신이 도는 동안 바뀌어도 쥔 값은 그대로다). 고른 channel이 텍스처의 형식에 없으면 읽지 못한 것이다(UE도 오류다).
 - tiling이 0에 가까우면 변조 없이 칠하고 Warning이다(UE). 텍스처를 읽지 못하면(패키지가 없어진 것도 든다: 참조가 null이어도 layer info 패키지에 풀리지 않은 텍스처 import가 있으면 "변조 없음"이 아니다) 그 칠 layer의 weight만 지금 것을 그대로 두고 나머지는 갱신한다. Error를 남기고, 요청이 남고, 패널이 알린다(8.12.6절). UE는 변조를 끄고 칠한다. 그러면 텍스처가 잠시 없을 때 저장된 결과가 조용히 바뀐다.
 
 **갱신**(UE `UpdateAllLandscapeSplines` — `LandscapeEditLayers.cpp:8683`). 함수는 `TerrainSplineLayerUpdate::Process(world, terrainGuid, modulation, out)`이다.

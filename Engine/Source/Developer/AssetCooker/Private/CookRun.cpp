@@ -112,10 +112,11 @@ private:
         }
     }
 
+    // reported: 부르기 전에 원인을 Error 로그로 남겼다(22.11절).
     void Diagnose(AssetDiagnosticCode code, AssetId asset, AssetId related, ErrorCode error,
-                  uint32 setting = 0) noexcept {
+                  uint32 setting = 0, bool reported = false) noexcept {
         Keep(result_.diagnostics.TryPushBack(
-            CookDiagnostic{code, false, asset, related, setting, error}));
+            CookDiagnostic{code, false, asset, related, setting, error, reported}));
     }
 
     // 이 실행이 따라가는 파생 에셋 선언이다.
@@ -311,9 +312,9 @@ private:
         if (!cooked) {
             // u32를 넘는 detail은 u32 최대로 포화한다(잘라 다른 값이 되지 않게).
             constexpr uint64 SettingMax = NumericLimits<uint32>::Max();
-            Diagnose(
-                failure.code, target.id, failure.related, cooked.Error(),
-                static_cast<uint32>(failure.detail > SettingMax ? SettingMax : failure.detail));
+            Diagnose(failure.code, target.id, failure.related, cooked.Error(),
+                     static_cast<uint32>(failure.detail > SettingMax ? SettingMax : failure.detail),
+                     failure.reported);
             return Release();
         }
 
@@ -325,7 +326,7 @@ private:
                        entry.path.View(), target.id,
                        hasContentHash ? "is not expected to give" : "did not give");
             Diagnose(AssetDiagnosticCode::InvalidContentHash, target.id, {},
-                     ErrorCode::InvalidArgument);
+                     ErrorCode::InvalidArgument, 0, true);
             return Release();
         }
 
@@ -377,7 +378,7 @@ private:
                        "asset {Derived}",
                        entry.path.View(), target.id, derived);
             Diagnose(AssetDiagnosticCode::MissingDependency, target.id, derived,
-                     ErrorCode::InvalidArgument);
+                     ErrorCode::InvalidArgument, 0, true);
             return Release();
         }
 

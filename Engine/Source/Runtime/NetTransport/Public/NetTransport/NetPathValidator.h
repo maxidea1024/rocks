@@ -1,6 +1,7 @@
 #pragma once
 
 #include <NetBase/NetAddress.h>
+#include <NetBase/NetWatchedTime.h>
 
 namespace rocks::net {
 
@@ -16,8 +17,10 @@ public:
         return active_ && address_ == address;
     }
 
-    // 새 후보로 바꾼다. nonce는 0이 아닌 난수다. 확인하던 것은 버린다.
-    void Begin(const NetAddress& address, uint64 nonce, uint64 nowNs) noexcept;
+    // 새 후보로 바꾼다. nonce는 0이 아닌 난수다. 확인하던 것은 버린다. 보내는 간격은 nowNs로,
+    // 그만둘 시한은 watched로 잰다.
+    void Begin(const NetAddress& address, uint64 nonce, uint64 nowNs,
+               NetWatchedTime watched) noexcept;
 
     // 후보에게서 받은 byte를 더한다.
     void AddReceived(usize byteCount) noexcept {
@@ -31,7 +34,7 @@ public:
     bool TrySpend(const NetAddress& address, usize byteCount) noexcept;
 
     // 답이 없어 그만둘 때가 됐으면 후보를 버리고 참이다.
-    bool TakeExpired(uint64 nowNs) noexcept;
+    bool TakeExpired(NetWatchedTime watched) noexcept;
 
     // address에서 난수가 돌아왔다. 맞으면 후보를 끝내고 참이다.
     bool Accept(const NetAddress& address, uint64 nonce) noexcept;
@@ -52,7 +55,7 @@ private:
     NetAddress address_;
     uint64 nonce_ = 0;
     uint64 nextNs_ = 0;
-    uint64 deadlineNs_ = 0;
+    NetWatchedTime begin_;
     usize receivedBytes_ = 0;
     usize sentBytes_ = 0;
     uint32 probeCount_ = 0;

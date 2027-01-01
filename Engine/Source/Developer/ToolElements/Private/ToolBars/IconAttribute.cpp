@@ -26,7 +26,8 @@ void IconAttribute::Bind(SharedPtr<Frame> icon, Vec2 size, VectorImageKey shown,
 }
 
 void IconAttribute::EvaluateValue() noexcept {
-    const VectorImageKey next = source_.Execute();
+    // 약하게 묶은 대상이 사라졌으면 앞 아이콘이 남는다.
+    const VectorImageKey next = source_.IsBound() ? source_.Execute() : VectorImageKey{};
     if (next == VectorImageKey{} || next == shown_) {
         return;
     }
