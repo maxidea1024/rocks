@@ -127,7 +127,7 @@ struct OutputLogBench {
 // 줄 글자는 "[분류] 메시지"이고, 여러 줄은 줄마다 행이다(이어지는 줄은 분류 없음). 빈 줄은
 // 건너뛰고(끝 줄바꿈·앞 줄바꿈), CR·CRLF도 줄바꿈이며 탭은 공백 넷이다(UE와 같다). 수준은 첫 줄의
 // 것이다.
-TEST(ToolElements_OutputLogSplitsLinesLikeUnreal) {
+TEST(ConsoleUi_OutputLogSplitsLinesLikeUnreal) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "Started\n"));
@@ -144,7 +144,7 @@ TEST(ToolElements_OutputLogSplitsLinesLikeUnreal) {
 }
 
 // 여러 byte 글자가 든 줄도 그대로 보인다(탭 앞뒤·줄 처음과 끝·분류 이름).
-TEST(ToolElements_OutputLogShowsNonAsciiText) {
+TEST(ConsoleUi_OutputLogShowsNonAsciiText) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Asset", "C:/\uC791\uC5C5/\uB9F5.umap"));
@@ -155,7 +155,7 @@ TEST(ToolElements_OutputLogShowsNonAsciiText) {
 }
 
 // 행 색은 수준별이다(경고 Warning·오류 Error·그 밖 글자색 — UE "Log.Warning"·"Log.Error").
-TEST(ToolElements_OutputLogColorsRowsByLevel) {
+TEST(ConsoleUi_OutputLogColorsRowsByLevel) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "info"));
@@ -173,7 +173,7 @@ TEST(ToolElements_OutputLogColorsRowsByLevel) {
 }
 
 // 수준 묶음 거르기: None은 숨기고, Filtered는 켠 분류만, All은 분류와 무관하다.
-TEST(ToolElements_OutputLogFiltersByVerbosityAndCategory) {
+TEST(ConsoleUi_OutputLogFiltersByVerbosityAndCategory) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "info"));
@@ -197,7 +197,7 @@ TEST(ToolElements_OutputLogFiltersByVerbosityAndCategory) {
 }
 
 // 분류는 이름순이고(대소문자 무시), Show All은 토글이다(모두 켜져 있으면 모두 끈다 — UE와 같다).
-TEST(ToolElements_OutputLogSortsCategoriesAndTogglesShowAll) {
+TEST(ConsoleUi_OutputLogSortsCategoriesAndTogglesShowAll) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Zeta", "z"));
@@ -215,7 +215,7 @@ TEST(ToolElements_OutputLogSortsCategoriesAndTogglesShowAll) {
 }
 
 // 검색은 ASCII 대소문자를 무시하는 부분 문자열(분류 포함)이다.
-TEST(ToolElements_OutputLogSearchesCaseInsensitively) {
+TEST(ConsoleUi_OutputLogSearchesCaseInsensitively) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "Loaded Map"));
@@ -231,7 +231,7 @@ TEST(ToolElements_OutputLogSearchesCaseInsensitively) {
 
 // 끝에 있으면 새 줄을 따라가고, 위로 스크롤하면 멈추며, 끝으로 오면 다시 따라간다. 거르기를 바꾸면
 // 끝으로 간다(UE bIsUserScrolled·RequestForceScroll).
-TEST(ToolElements_OutputLogFollowsTailLikeUnreal) {
+TEST(ConsoleUi_OutputLogFollowsTailLikeUnreal) {
     OutputLogBench bench;
     REQUIRE(bench.Make(false));
     for (int i = 0; i < OutputLogOverflowLines; ++i) {
@@ -262,7 +262,7 @@ TEST(ToolElements_OutputLogFollowsTailLikeUnreal) {
 // 입력 확정은 onCommand로 가고 상자를 비운다. 빈 입력은 보내지 않는다. 입력이 없으면 입력 줄이
 // 없다.
 // barEnd는 검색·Filters 줄의 오른쪽 끝에 놓인다(서랍의 Dock in Layout 단추 — RocksStrata 44.4.5절).
-TEST(ToolElements_OutputLogPutsTheBarEndInItsTopBar) {
+TEST(ConsoleUi_OutputLogPutsTheBarEndInItsTopBar) {
     OutputLogBench bench;
     auto end = SharedPtr<Frame>::TryMake(bench.bench.allocator, bench.bench.allocator);
     REQUIRE(end);
@@ -273,7 +273,7 @@ TEST(ToolElements_OutputLogPutsTheBarEndInItsTopBar) {
     CHECK(bar.ChildAt(bar.ChildCount() - 1) == end.Value().Get() && bar.ChildCount() == 3);
 }
 
-TEST(ToolElements_OutputLogCommitsCommands) {
+TEST(ConsoleUi_OutputLogCommitsCommands) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     SuggestionTextBox* input = bench.log->Input();
@@ -296,7 +296,7 @@ TEST(ToolElements_OutputLogCommitsCommands) {
 
 // 고른 줄은 보이는 순서로 줄바꿈으로 이어지고 Ctrl+C가 클립보드에 넣는다. Select All은 모두 고른다.
 // 목록 위 오른쪽 누름은 행 메뉴를 연다.
-TEST(ToolElements_OutputLogCopiesSelectsAllAndOpensMenu) {
+TEST(ConsoleUi_OutputLogCopiesSelectsAllAndOpensMenu) {
     OutputLogBench bench;
     REQUIRE(bench.Make());
     REQUIRE(bench.Write(LogLevel::Info, "Engine", "first"));
@@ -330,7 +330,7 @@ TEST(ToolElements_OutputLogCopiesSelectsAllAndOpensMenu) {
 
 // 거르기 옮기기는 수준·분류·검색 글자를 그대로 옮긴다(서랍 → 독 탭). 받는 쪽만 본 분류는 그대로다.
 // 앱이 행 메뉴 끝에 묶음을 더한다. 채우지 못해도 기본 항목은 나온다.
-TEST(ToolElements_OutputLogRowMenuTakesMoreEntries) {
+TEST(ConsoleUi_OutputLogRowMenuTakesMoreEntries) {
     OutputLogBench bench;
     uint32 fills = 0;
     bool fails = false;
@@ -361,7 +361,7 @@ TEST(ToolElements_OutputLogRowMenuTakesMoreEntries) {
     bench.log->RowMenu()->Close();
 }
 
-TEST(ToolElements_OutputLogCopiesFiltersFromAnotherView) {
+TEST(ConsoleUi_OutputLogCopiesFiltersFromAnotherView) {
     OutputLogBench drawer;
     REQUIRE(drawer.Make(false));
     REQUIRE(drawer.Write(LogLevel::Info, "Asset", "loaded rock"));
@@ -387,7 +387,7 @@ TEST(ToolElements_OutputLogCopiesFiltersFromAnotherView) {
 
 // Clear Log는 이 보기만 비운다(UE OnClearLog — 같은 sink를 보는 다른 보기는 그대로, 뒤 기록은
 // 보인다).
-TEST(ToolElements_OutputLogClearsOnlyThisView) {
+TEST(ConsoleUi_OutputLogClearsOnlyThisView) {
     OutputLogBench first;
     REQUIRE(first.Make(false));
     OutputLogBench second;
@@ -405,7 +405,7 @@ TEST(ToolElements_OutputLogClearsOnlyThisView) {
 // 남기고(RefreshItems — Refresh 없음), sink가 덮어써 버린 앞 줄은 보이는 줄에서 빠진다. 앞 버림이
 // 쌓여 당긴 뒤에도 줄이 맞다. 검색 중 새 줄은 새 줄만 거른다. 거르기 변경·sink Clear는 모두
 // 다시 짓는다.
-TEST(ToolElements_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
+TEST(ConsoleUi_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
     constexpr usize AppendCapacity = 8;
     constexpr usize AppendExtraLines = 30;
     SystemAllocator allocator;
@@ -467,7 +467,7 @@ TEST(ToolElements_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
 }
 
 // 글자 복사가 실패해 잃은 항목은 고정 문구로 보인다(37.2절).
-TEST(ToolElements_OutputLogShowsLostEntries) {
+TEST(ConsoleUi_OutputLogShowsLostEntries) {
     SystemAllocator allocator;
     ::rocks::test::NFailAllocator failing(allocator);
     auto made = RingLogSink::Create(failing, 1);
@@ -489,7 +489,7 @@ TEST(ToolElements_OutputLogShowsLostEntries) {
 
 // 바깥 여백·줄 사이·글자 안 여백·Filters 아이콘과 글자 사이는 OutputLogStyle 칸이다(Docs/Design/
 // UiToolkit 42.7절 UWS3b1). 앱 스타일이 바뀌면 만든 칸에 다시 넣는다.
-TEST(ToolElements_OutputLogSpacingFollowsStyle) {
+TEST(ConsoleUi_OutputLogSpacingFollowsStyle) {
     OutputLogBench bench;
     auto registry = CreateStandardStyleRegistry(bench.bench.allocator);
     REQUIRE(registry);
@@ -550,7 +550,7 @@ TEST(ToolElements_OutputLogSpacingFollowsStyle) {
 }
 
 // 명시하지 않으면 앱 스타일 "OutputLog"를 받고, 글꼴이 바뀌면 행 높이를 다시 잰다.
-TEST(ToolElements_OutputLogUsesAppStyleAndRemeasuresRows) {
+TEST(ConsoleUi_OutputLogUsesAppStyleAndRemeasuresRows) {
     OutputLogBench bench;
     auto registry = SharedPtr<StyleRegistry>::TryMake(bench.bench.allocator, bench.bench.allocator);
     auto core = SharedPtr<StyleSet>::TryMake(bench.bench.allocator, bench.bench.allocator);
@@ -579,7 +579,7 @@ TEST(ToolElements_OutputLogUsesAppStyleAndRemeasuresRows) {
 
 // 고정 문구는 창 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c3c1): Filters 단추 글자는 같은
 // 레이블이 번역 글자가 되고, 명령 입력 힌트는 Loc 상수 Text다.
-TEST(ToolElements_OutputLogFollowsTheHostLanguage) {
+TEST(ConsoleUi_OutputLogFollowsTheHostLanguage) {
     // 공급자는 Application보다 오래 산다(먼저 선언).
     SystemAllocator providerAllocator;
     SwitchingTextContextProvider provider(providerAllocator);
@@ -597,7 +597,7 @@ TEST(ToolElements_OutputLogFollowsTheHostLanguage) {
     REQUIRE(bench.log->Input());
     CHECK(bench.log->Input()->Box()->Editor().HintText().IsIdentical(OutputLogCommandHint));
 
-    const CatalogEntry entries[] = {{CodeKeyTextId("ToolElements.OutputLog.Filters"),
+    const CatalogEntry entries[] = {{CodeKeyTextId("ConsoleUi.OutputLog.Filters"),
                                      CodeTextSourceRevision("Filters"), "Filtern"}};
     provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
     REQUIRE(bench.bench.Frame());
@@ -607,7 +607,7 @@ TEST(ToolElements_OutputLogFollowsTheHostLanguage) {
 // 행은 묶지 않은 값 레이블이지만 글꼴 언어가 바뀌면(셰이퍼 세대) 행 높이를 새 글꼴로 다시 재고
 // 보이는 행을 새 글리프로 다시 셰이핑한다(Docs/Design/Localization 9.3절 LZ3f4). 세대가 그대로인
 // 다음 문구 적용은 행 높이를 다시 재지 않는다.
-TEST(ToolElements_OutputLogRowsFollowTheFontLanguage) {
+TEST(ConsoleUi_OutputLogRowsFollowTheFontLanguage) {
     SystemAllocator providerAllocator;
     SwitchingTextContextProvider provider(providerAllocator);
     OutputLogBench bench;
@@ -636,7 +636,7 @@ TEST(ToolElements_OutputLogRowsFollowTheFontLanguage) {
 
 // 끝에 붙어 있던 로그는 글꼴 언어가 바뀌어 줄 높이가 커져도 끝을 보이고, 범위 선택 기준도
 // 남는다(행 다시 묶기가 목록 Refresh로 지운 기준·끝 요청을 되살린다 — 9.3절 LZ3f4).
-TEST(ToolElements_OutputLogKeepsTailAndAnchorAcrossTheFontLanguage) {
+TEST(ConsoleUi_OutputLogKeepsTailAndAnchorAcrossTheFontLanguage) {
     SystemAllocator providerAllocator;
     SwitchingTextContextProvider provider(providerAllocator);
     OutputLogBench bench;

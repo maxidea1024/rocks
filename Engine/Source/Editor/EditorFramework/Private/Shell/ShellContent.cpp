@@ -10,8 +10,8 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <ConsoleUi/ConsoleSession.h>
 #include <ConsoleUi/OutputLog.h>
-#include <ConsoleUi/ShellConsole.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
@@ -112,15 +112,15 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
             }
 
             ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
-            ui::ShellConsole* console = source->console;
+            ui::ConsoleSession* console = source->console;
             if (context.panel == ShellOutputLogPanelId && console != nullptr &&
                 console->IsAvailable()) {
                 args.onCommand =
-                    Delegate<void(StringView)>::CreateRaw(console, &ui::ShellConsole::Execute);
+                    Delegate<void(StringView)>::CreateRaw(console, &ui::ConsoleSession::Execute);
                 args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
-                    console, &ui::ShellConsole::Suggest);
+                    console, &ui::ConsoleSession::Suggest);
                 args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
-                    console, &ui::ShellConsole::ListHistory);
+                    console, &ui::ConsoleSession::ListHistory);
             }
 
             if (source->menus != nullptr) {

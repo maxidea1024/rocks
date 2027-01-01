@@ -4,49 +4,49 @@
   "culture": "en",
   "domain": "ConsoleUi",
   "texts": {
-    "ToolElements.OutputLog.Categories": {
+    "ConsoleUi.OutputLog.Categories": {
       "source": "Categories"
     },
-    "ToolElements.OutputLog.CategoryFilters": {
+    "ConsoleUi.OutputLog.CategoryFilters": {
       "source": "Category Filters"
     },
-    "ToolElements.OutputLog.Clear": {
+    "ConsoleUi.OutputLog.Clear": {
       "source": "Clear Log"
     },
-    "ToolElements.OutputLog.CommandHint": {
+    "ConsoleUi.OutputLog.CommandHint": {
       "source": "Enter Console Command"
     },
-    "ToolElements.OutputLog.Errors": {
+    "ConsoleUi.OutputLog.Errors": {
       "source": "Errors"
     },
-    "ToolElements.OutputLog.FilterAll": {
+    "ConsoleUi.OutputLog.FilterAll": {
       "source": "All"
     },
-    "ToolElements.OutputLog.FilterFiltered": {
+    "ConsoleUi.OutputLog.FilterFiltered": {
       "source": "Filtered"
     },
-    "ToolElements.OutputLog.FilterNone": {
+    "ConsoleUi.OutputLog.FilterNone": {
       "source": "None"
     },
-    "ToolElements.OutputLog.Filters": {
+    "ConsoleUi.OutputLog.Filters": {
       "source": "Filters"
     },
-    "ToolElements.OutputLog.FiltersToolTip": {
+    "ConsoleUi.OutputLog.FiltersToolTip": {
       "source": "Add an output log filter."
     },
-    "ToolElements.OutputLog.Messages": {
+    "ConsoleUi.OutputLog.Messages": {
       "source": "Messages"
     },
-    "ToolElements.OutputLog.SearchHint": {
+    "ConsoleUi.OutputLog.SearchHint": {
       "source": "Search Log"
     },
-    "ToolElements.OutputLog.ShowAll": {
+    "ConsoleUi.OutputLog.ShowAll": {
       "source": "Show All"
     },
-    "ToolElements.OutputLog.Verbosity": {
+    "ConsoleUi.OutputLog.Verbosity": {
       "source": "Verbosity"
     },
-    "ToolElements.OutputLog.Warnings": {
+    "ConsoleUi.OutputLog.Warnings": {
       "source": "Warnings"
     }
   }

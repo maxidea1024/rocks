@@ -247,7 +247,7 @@ UE 확인(개정 9):
 - 주 창과 에셋 에디터 창은 같은 `BuildShellStatusBar`를 쓴다.
 - 주 툴바는 지금 높이 40이고 저장 · 추가 · 플레이 사이에 구분선이 있다. 모드 콤보 구분선은 모드 콤보(지형 세션)와 함께 들어온다. UD3a는 높이와 구분선을 self-test로 고정한다.
 
-**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ShellConsole`이 맡는다. `ShellConsole`·`ConsoleHistory`·`ConsoleLogSink`는 2027-01-01에 Runtime 모듈 `ConsoleUi`로 옮겼다([게임 안 콘솔](../GameConsole.ko.md) 2장).
+**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ConsoleSession`이 맡는다. `ConsoleSession`·`ConsoleHistory`·`ConsoleLogSink`는 2027-01-01에 Runtime 모듈 `ConsoleUi`로 옮기고 `ShellConsole`을 `ConsoleSession`으로 바꿨다([게임 안 콘솔](../GameConsole.ko.md) 2장).
 - 모양: [아이콘 16 + "Cmd" 콤보][입력 상자]다. 입력 상자는 `SuggestionTextBox`를 그대로 쓰고 폭은 300–600이다. 제안 목록은 위로 연다(`SuggestionTextBox::Args`에 자리 칸을 더한다).
 - 실행기는 "Cmd" 하나다. 콤보 메뉴에는 체크된 "Cmd" 한 줄이 있다(UE와 같다). Sparks 실행기는 REPL이 생기면 더한다.
 - 실행: Tryout이 돌면 그 세션의 `ConfigContext`, 아니면 셸의 `ConfigContext`에 `ExecuteConsoleLine`을 부른다. 입력한 줄은 `Cmd: <줄>`로, 출력은 줄마다 `LogConsole` Info로 남긴다. 거부한 줄은 Warning이다. 셸의 `ConfigContext`가 없으면 구획을 두지 않는다.
@@ -338,7 +338,7 @@ UE 확인(개정 11):
 7. **SlimToolBar 넘침 단추는 옆 단추와 같은 모양이다.** UE의 밝은 상자와 구분선은 빈 묶음이 하나 더 있는 것처럼 보여 쓰지 않는다.
 8. **대화 상자**: 둘레 여백은 8이다(UE 4 — 글과 단추가 테두리에 붙는다). 제목을 주지 않은 `MessageDialog`의 제목은 "Message"다(UE FMessageDialog). 체크 상자의 글자는 상자에서 4 띄운다(`CheckBox::AddLabel`).
 9. **그 밖**: 아이콘이 없던 탭(Element Tree·Keyboard Shortcuts·Members·Parts·Reference Viewer)에 아이콘, 흐린 글자는 `SubduedForeground`, Rebuild 창 안쪽 여백, Projects 창 바탕 Panel, Keyboard Shortcuts 둘레 여백 4, SoundGraph 왼쪽 열 몫 0.25, 메시 슬롯 이름 칸 최소 폭 40(72는 좁은 Details에서 오른쪽이 잘렸다).
-10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ToolElements_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
+10. **확인**: 단위 시험(`UiFramework_TextComboBoxShowsEmptyTextWithoutASelection`, `UiFramework_EnableEllipsisSetsUpTheLabel`, `ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection`, `ConsoleUi_OutputLogPutsTheBarEndInItsTopBar`)과 self-test 캡처 전부를 확대해 직접 본다.
 
 11. **좁은 상태 표시줄(`ShellStatusRow`).** 남는 폭은 상태 글이 받는다. 폭이 모자라면 상태 글을 말줄임하고, 80보다 좁게 남으면 숨긴다(`BarSection::InitArgs::minVisibleContentWidth` — "Ready"가 한 글자 조각으로 남지 않게). 그래도 모자라면 도구 막대를 통째로 뺀다(일부만 남기면 넘침 단추가 왼쪽 콘솔 입력을 덮고 누름을 가로챈다). 마지막으로 진행 영역을 줄인다(이름은 말줄임, 막대는 비율대로). 콘솔 입력이 든 서랍 단추 줄은 줄지 않는다. 일반 에셋 창의 기본 폭은 760이다: 도는 작업이 없으면 다 들어가고, 작업이 돌면 진행 영역이 남은 폭에 맞춰 준다.
 12. **정렬·잘림·여백.** 개정 15 뒤의 캡처 107장을 확대해 보고 고쳤다.

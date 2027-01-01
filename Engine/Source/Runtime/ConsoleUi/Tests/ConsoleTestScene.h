@@ -10,7 +10,7 @@
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 
-// 콘솔 시험이 함께 쓰는 설정 문맥이다(ConsoleUi ShellConsoleTests, EditorFramework
+// 콘솔 시험이 함께 쓰는 설정 문맥이다(ConsoleUi ConsoleSessionTests, EditorFramework
 // ConsoleInputTests).
 namespace rocks::ui::console_test {
 

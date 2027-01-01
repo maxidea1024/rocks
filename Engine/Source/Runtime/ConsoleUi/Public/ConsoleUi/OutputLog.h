@@ -26,7 +26,7 @@ class VerticalStack;
 inline constexpr double OutputLogRefreshSeconds = 0.2;
 // 콘솔 입력 상자의 기본 힌트다(UE SConsoleInputBox "Enter Console Command" — 창 언어를 따른다).
 inline constexpr TextLiteral OutputLogCommandHint =
-    Loc("ToolElements.OutputLog.CommandHint", "Enter Console Command");
+    Loc("ConsoleUi.OutputLog.CommandHint", "Enter Console Command");
 // 글자 복사가 실패해 잃은 항목의 줄 글자다(RingLogEntry::lost — 37.2절). 로그 줄 내용(데이터)이라
 // 번역하지 않는다.
 inline constexpr StringView OutputLogLostMessage = "<message lost: out of memory>";

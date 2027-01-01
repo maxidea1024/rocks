@@ -8,7 +8,7 @@
 
 namespace rocks::ui {
 
-class ShellConsole;
+class ConsoleSession;
 class StyleRegistry;
 class StyleSet;
 class TextShaper;
@@ -75,6 +75,6 @@ void LoadCreatedProjectPaths(Allocator& allocator, CreatedProjectPaths& created)
 
 // 사용자 콘솔 이력 파일을 붙인다(RocksStrata 44.4.3 2 — 최근 프로젝트와 같은 폴더). 폴더를 찾지
 // 못하면 Warning 뒤 이번 실행에서만 기억한다.
-void LoadConsoleHistory(Allocator& allocator, ui::ShellConsole& console) noexcept;
+void LoadConsoleHistory(Allocator& allocator, ui::ConsoleSession& console) noexcept;
 
 } // namespace rocks::editor

@@ -1,4 +1,4 @@
-#include <ConsoleUi/ShellConsole.h>
+#include <ConsoleUi/ConsoleSession.h>
 
 #include <ConsoleUi/ConsoleUiLog.h>
 
@@ -27,17 +27,17 @@ Result<void> AppendCopy(StringView text, Array<String>& out) noexcept {
 
 } // namespace
 
-ShellConsole::ShellConsole(Allocator& allocator, config::ConfigContext* settings,
-                           TryoutSettings tryout) noexcept
-    : allocator_(allocator), settings_(settings), tryout_(Move(tryout)), history_(allocator) {
+ConsoleSession::ConsoleSession(Allocator& allocator, config::ConfigContext* settings,
+                               ActiveSettings active) noexcept
+    : allocator_(allocator), settings_(settings), active_(Move(active)), history_(allocator) {
 }
 
-config::ConfigContext* ShellConsole::Context() noexcept {
-    config::ConfigContext* tryout = tryout_.IsBound() ? tryout_.Execute() : nullptr;
-    return tryout != nullptr ? tryout : settings_;
+config::ConfigContext* ConsoleSession::Context() noexcept {
+    config::ConfigContext* active = active_.IsBound() ? active_.Execute() : nullptr;
+    return active != nullptr ? active : settings_;
 }
 
-void ShellConsole::EnableHistoryFile(StringView directory) noexcept {
+void ConsoleSession::EnableHistoryFile(StringView directory) noexcept {
     if (auto loaded = history_.Load(directory); !loaded) {
         Log::Warning(LogConsoleUi,
                      "The console history could not be loaded ({Error}); it is kept for this run "
@@ -46,7 +46,7 @@ void ShellConsole::EnableHistoryFile(StringView directory) noexcept {
     }
 }
 
-void ShellConsole::Remember(StringView line) noexcept {
+void ConsoleSession::Remember(StringView line) noexcept {
     Result<void> kept = history_.Add(line);
     if (kept && history_.CanSave()) {
         kept = history_.Save();
@@ -65,7 +65,7 @@ void ShellConsole::Remember(StringView line) noexcept {
     }
 }
 
-void ShellConsole::Execute(StringView line) noexcept {
+void ConsoleSession::Execute(StringView line) noexcept {
     line = line.TrimAscii();
     config::ConfigContext* context = Context();
     if (line.IsEmpty() || context == nullptr) {
@@ -97,7 +97,7 @@ void ShellConsole::Execute(StringView line) noexcept {
     Remember(line);
 }
 
-void ShellConsole::Suggest(StringView text, Array<String>& out) noexcept {
+void ConsoleSession::Suggest(StringView text, Array<String>& out) noexcept {
     const config::ConfigContext* context = Context();
     text = text.TrimAsciiStart();
     if (context == nullptr || text.IsEmpty() || HasConsoleSeparator(text)) {
@@ -117,7 +117,7 @@ void ShellConsole::Suggest(StringView text, Array<String>& out) noexcept {
     }
 }
 
-void ShellConsole::ListHistory(Array<String>& out) const noexcept {
+void ConsoleSession::ListHistory(Array<String>& out) const noexcept {
     for (const String& line : history_.Lines()) {
         if (auto added = AppendCopy(line.View(), out); !added) {
             Log::Warning(LogConsoleUi, "The console history could not be listed ({Error})",

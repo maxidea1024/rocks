@@ -1,7 +1,7 @@
 #include "../Private/Console/ConsoleInput.h"
 #include "ShellTestShaper.h"
 
-#include <ConsoleUi/ShellConsole.h>
+#include <ConsoleUi/ConsoleSession.h>
 #include <ConsoleUi/Tests/ConsoleTestScene.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
@@ -25,7 +25,7 @@ constexpr Vec2 ConsoleTestViewport{800, 400};
 
 TEST(ConsoleInput_KeysTypeRunAndGiveFocusBack) {
     ConsoleScene scene;
-    ui::ShellConsole console(scene.allocator, scene.config.Get(), {});
+    ui::ConsoleSession console(scene.allocator, scene.config.Get(), {});
     ui::Application app(scene.allocator);
     auto shaper = SharedPtr<ShellTestShaper>::TryMake(scene.allocator, scene.allocator);
     auto host = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);

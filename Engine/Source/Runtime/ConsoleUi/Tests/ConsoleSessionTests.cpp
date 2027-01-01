@@ -1,17 +1,17 @@
 #include "ConsoleTestScene.h"
 
-#include <ConsoleUi/ShellConsole.h>
+#include <ConsoleUi/ConsoleSession.h>
 
-// 콘솔 실행기 시험이다(Docs/Design/RocksStrata 44.4.3 2): 실행, 이력, 제안, Tryout 문맥 고르기.
-namespace shell_console_tests_file {
+// 콘솔 실행기 시험이다(Docs/Design/RocksStrata 44.4.3 2): 실행, 이력, 제안, 문맥 고르기.
+namespace console_session_tests_file {
 
 using namespace rocks;
 using namespace rocks::ui;
 using namespace rocks::ui::console_test;
 
-TEST(ShellConsole_RunsLinesAndRemembersThem) {
+TEST(ConsoleSession_RunsLinesAndRemembersThem) {
     ConsoleScene scene;
-    ShellConsole console(scene.allocator, scene.config.Get(), {});
+    ConsoleSession console(scene.allocator, scene.config.Get(), {});
     REQUIRE(console.IsAvailable());
     console.Execute("   ");
     CHECK(console.History().Lines().IsEmpty());
@@ -28,9 +28,9 @@ TEST(ShellConsole_RunsLinesAndRemembersThem) {
     CHECK(listed[1].View() == "strata.console_test.nothing 1");
 }
 
-TEST(ShellConsole_SuggestsNamesUntilTheValue) {
+TEST(ConsoleSession_SuggestsNamesUntilTheValue) {
     ConsoleScene scene;
-    ShellConsole console(scene.allocator, scene.config.Get(), {});
+    ConsoleSession console(scene.allocator, scene.config.Get(), {});
     Array<String> names(scene.allocator);
     console.Suggest("CONSOLE_TEST", names);
     REQUIRE(names.Size() == 1);
@@ -44,24 +44,24 @@ TEST(ShellConsole_SuggestsNamesUntilTheValue) {
     CHECK(!names.IsEmpty() && names.Size() <= MaxConsoleSuggestions);
 }
 
-TEST(ShellConsole_SpeaksToTheTryoutSession) {
+TEST(ConsoleSession_SpeaksToTheActiveSettings) {
     ConsoleScene editor;
     ConsoleScene session;
-    config::ConfigContext* tryout = nullptr;
-    ShellConsole console(
+    config::ConfigContext* active = nullptr;
+    ConsoleSession console(
         editor.allocator, editor.config.Get(),
-        ShellConsole::TryoutSettings::CreateLambda([&tryout]() noexcept { return tryout; }));
-    tryout = session.config.Get();
+        ConsoleSession::ActiveSettings::CreateLambda([&active]() noexcept { return active; }));
+    active = session.config.Get();
     console.Execute("strata.console_test.amount 5");
     CHECK(AmountIs(session, 5) && AmountIs(editor, 3));
-    tryout = nullptr;
+    active = nullptr;
     console.Execute("strata.console_test.amount 6");
     CHECK(AmountIs(session, 5) && AmountIs(editor, 6));
 
-    ShellConsole none(editor.allocator, nullptr, {});
+    ConsoleSession none(editor.allocator, nullptr, {});
     CHECK(!none.IsAvailable());
     none.Execute("strata.console_test.amount 7");
     CHECK(none.History().Lines().IsEmpty() && AmountIs(editor, 6));
 }
 
-} // namespace shell_console_tests_file
+} // namespace console_session_tests_file

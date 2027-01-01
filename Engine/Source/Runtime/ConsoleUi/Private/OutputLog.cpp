@@ -44,34 +44,31 @@ constexpr uint32 OutputLogLineKeyBits = 20;
 constexpr usize OutputLogMaxLinesPerMessage = usize{1} << OutputLogLineKeyBits;
 // 탭 하나를 바꾸는 공백 수다(UE SOutputLog 1560행 — 탭은 공백 넷).
 constexpr StringView OutputLogTabSpaces = "    ";
-constexpr TextLiteral OutputLogSearchHint = Loc("ToolElements.OutputLog.SearchHint", "Search Log");
-constexpr TextLiteral OutputLogFiltersLabel = Loc("ToolElements.OutputLog.Filters", "Filters");
+constexpr TextLiteral OutputLogSearchHint = Loc("ConsoleUi.OutputLog.SearchHint", "Search Log");
+constexpr TextLiteral OutputLogFiltersLabel = Loc("ConsoleUi.OutputLog.Filters", "Filters");
 constexpr TextLiteral OutputLogFiltersToolTip =
-    Loc("ToolElements.OutputLog.FiltersToolTip", "Add an output log filter.");
+    Loc("ConsoleUi.OutputLog.FiltersToolTip", "Add an output log filter.");
 // Filters 메뉴 문구다(UE SOutputLog.cpp 1944–2063행).
-constexpr TextLiteral OutputLogVerbosityHeading =
-    Loc("ToolElements.OutputLog.Verbosity", "Verbosity");
+constexpr TextLiteral OutputLogVerbosityHeading = Loc("ConsoleUi.OutputLog.Verbosity", "Verbosity");
 constexpr TextLiteral OutputLogCategoriesHeading =
-    Loc("ToolElements.OutputLog.Categories", "Categories");
+    Loc("ConsoleUi.OutputLog.Categories", "Categories");
 constexpr TextLiteral OutputLogCategoryFiltersLabel =
-    Loc("ToolElements.OutputLog.CategoryFilters", "Category Filters");
-constexpr TextLiteral OutputLogShowAllLabel = Loc("ToolElements.OutputLog.ShowAll", "Show All");
+    Loc("ConsoleUi.OutputLog.CategoryFilters", "Category Filters");
+constexpr TextLiteral OutputLogShowAllLabel = Loc("ConsoleUi.OutputLog.ShowAll", "Show All");
 // 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
 constexpr TextLiteral OutputLogCopyLabel = ui::CommonText::Copy;
 constexpr TextLiteral OutputLogSelectAllLabel = ui::CommonText::SelectAll;
-constexpr TextLiteral OutputLogClearLabel = Loc("ToolElements.OutputLog.Clear", "Clear Log");
+constexpr TextLiteral OutputLogClearLabel = Loc("ConsoleUi.OutputLog.Clear", "Clear Log");
 // 줄 높이를 재는 글자다(위·아래로 긴 글자).
 constexpr StringView OutputLogProbeText = "Wg[]";
 
 constexpr TextLiteral VerbosityLabels[OutputLogVerbosityCount] = {
-    Loc("ToolElements.OutputLog.Messages", "Messages"),
-    Loc("ToolElements.OutputLog.Warnings", "Warnings"),
-    Loc("ToolElements.OutputLog.Errors", "Errors")};
+    Loc("ConsoleUi.OutputLog.Messages", "Messages"),
+    Loc("ConsoleUi.OutputLog.Warnings", "Warnings"), Loc("ConsoleUi.OutputLog.Errors", "Errors")};
 // UE 세그먼트 순서(None·Filtered·All)의 글자다.
-constexpr TextLiteral FilterNoneLabel = Loc("ToolElements.OutputLog.FilterNone", "None");
-constexpr TextLiteral FilterFilteredLabel =
-    Loc("ToolElements.OutputLog.FilterFiltered", "Filtered");
-constexpr TextLiteral FilterAllLabel = Loc("ToolElements.OutputLog.FilterAll", "All");
+constexpr TextLiteral FilterNoneLabel = Loc("ConsoleUi.OutputLog.FilterNone", "None");
+constexpr TextLiteral FilterFilteredLabel = Loc("ConsoleUi.OutputLog.FilterFiltered", "Filtered");
+constexpr TextLiteral FilterAllLabel = Loc("ConsoleUi.OutputLog.FilterAll", "All");
 
 OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     switch (level) {
