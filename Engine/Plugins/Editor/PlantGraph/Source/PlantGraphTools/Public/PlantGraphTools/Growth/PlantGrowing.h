@@ -33,8 +33,8 @@ struct PlantGrowthInputs {
 //
 // 오류: settings가 Validate를 통과하지 못하거나, 뼈대가 규칙을 어기거나, 성장 자료가 없거나,
 // 장애물에 메시가 없거나, 값이 유한하지 않게 되면 InvalidArgument. 점이나 가지가
-// PlantSkeletonTree의 상한을 넘거나 잎이 200만을 넘으면 CapacityExceeded. cancel이 취소되면 Cancelled. 할당 실패.
-// 실패하면 skeleton은 그대로다.
+// PlantSkeletonTree의 상한을 넘거나 잎이 200만을 넘으면 CapacityExceeded. cancel이 취소되면
+// Cancelled. 할당 실패. 실패하면 skeleton은 그대로다.
 //
 // 사용 예:
 //   PlantGrowerSettings settings(allocator);
