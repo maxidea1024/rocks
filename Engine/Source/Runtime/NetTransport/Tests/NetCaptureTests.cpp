@@ -1,6 +1,10 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetCapture.h>
+#include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
+#include <NetTransport/NetPacketWriter.h>
 
 namespace rocks::net::test {
 namespace net_capture_tests_file {
@@ -16,6 +20,71 @@ NetCapturedPacket PacketOf(uint64 number, Span<const uint8> body) noexcept {
     packet.direction = number % 2 == 0 ? NetCaptureDirection::Sent : NetCaptureDirection::Received;
     packet.body = body;
     return packet;
+}
+
+constexpr usize ContentBytes = 6;
+
+// Ping, 나뉜 메시지의 조각, 나뉘지 않은 메시지, 상태 frame이 든 본문이다. 내용은 모두 0xA5다.
+struct Mixed {
+    explicit Mixed(bool isSecret) noexcept {
+        writer.BeginFrame(NetFrameKind::Ping).WriteBits(0xA5A5, 64);
+        CHECK(writer.EndFrame());
+        AddMessage({.sequence = 700, .fragment = 2, .fragmentCount = 5, .isSecret = isSecret});
+        AddMessage({.sequence = 701});
+        Fill(writer.BeginFrame(NetFrameKind::State));
+        CHECK(writer.EndFrame());
+    }
+
+    void AddMessage(const NetMessageHead& head) noexcept {
+        NetBitWriter& bits = writer.BeginFrame(NetFrameKind::Message);
+        head.Write(bits);
+        Fill(bits);
+        CHECK(writer.EndFrame());
+    }
+
+    static void Fill(NetBitWriter& bits) noexcept {
+        for (usize index = 0; index < ContentBytes; ++index) {
+            bits.WriteBits(0xA5, 8);
+        }
+    }
+
+    uint8 bytes[256] = {};
+    NetPacketWriter writer{Span<uint8>(bytes), NetMaxPacketItems};
+};
+
+// 내용이 모두 이 값인지다.
+bool IsFilled(Span<const uint8> content, uint8 value) noexcept {
+    for (const uint8 byte : content) {
+        if (byte != value) {
+            return false;
+        }
+    }
+
+    return content.Size() == ContentBytes;
+}
+
+// ring에 담긴 Mixed가 머리는 그대로이고 내용은 기대대로인지 본다.
+void CheckMixed(const NetCapturedPacket& packet, bool firstHidden, bool secondHidden) noexcept {
+    NetFrameReader frames(packet.body);
+    NetFrameView frame;
+    REQUIRE(frames.Next(frame));
+    CHECK(frame.kind == NetFrameKind::Ping && frame.nonce == 0xA5A5);
+    for (uint32 index = 0; index < 2; ++index) {
+        REQUIRE(frames.Next(frame));
+        REQUIRE(frame.kind == NetFrameKind::Message);
+        NetBitReader content(frame.content);
+        NetMessageHead head;
+        REQUIRE(head.Read(content));
+        CHECK(head.sequence == 700 + index && head.fragmentCount == (index == 0 ? 5 : 1));
+        CHECK(head.fragment == (index == 0 ? 2 : 0));
+        const bool isHidden = index == 0 ? firstHidden : secondHidden;
+        CHECK(IsFilled(content.TakeBytes(ContentBytes), isHidden ? 0 : 0xA5));
+        CHECK(content.RemainingBits() == 0);
+    }
+
+    REQUIRE(frames.Next(frame));
+    CHECK(frame.kind == NetFrameKind::State && IsFilled(frame.content, 0xA5));
+    CHECK(!frames.Next(frame) && !frames.HasFailed());
 }
 
 struct Counter final : public NetCaptureVisitor {
@@ -34,7 +103,8 @@ struct Counter final : public NetCaptureVisitor {
 
     void OnPacket(const NetCapturedPacket& value) noexcept override {
         packetsMatch = packetsMatch && value.number == packets && value.timeNs == packets * 10 &&
-                       value.connection == 3 && value.body.Size() == packets % 5;
+                       value.connection == 3 && value.body.Size() == packets % 5 &&
+                       value.isGuarded == (packets % 4 == 1);
         ++packets;
     }
 
@@ -65,7 +135,9 @@ Span<const uint8> WriteSample(NetCaptureWriter& writer) noexcept {
                           .closeReason = NetCloseReason::Timeout,
                           .address = "203.0.113.7:7777"});
     for (uint64 number = 0; number < 8; ++number) {
-        writer.AddPacket(PacketOf(number, Span<const uint8>(body, number % 5)));
+        NetCapturedPacket packet = PacketOf(number, Span<const uint8>(body, number % 5));
+        packet.isGuarded = number % 4 == 1;
+        writer.AddPacket(packet);
     }
 
     NetConnectionEvent event;
@@ -121,6 +193,91 @@ TEST(NetCapture_RingSkipsBodiesLargerThanItself) {
     CHECK(ring.Count() == 1);
 }
 
+TEST(NetCapture_RingHidesMarkedMessages) {
+    for (const bool isSecret : {false, true}) {
+        const Mixed mixed(isSecret);
+        uint8 before[sizeof(mixed.bytes)];
+        for (usize index = 0; index < sizeof(before); ++index) {
+            before[index] = mixed.bytes[index];
+        }
+
+        NetCaptureRing ring;
+        ring.SetCapacity(4096);
+        NetCapturedPacket packet;
+        packet.body = mixed.writer.Body();
+        ring.Add(packet);
+        packet.isGuarded = true;
+        ring.Add(packet);
+        REQUIRE(ring.Count() == 2);
+        CheckMixed(ring.At(0), isSecret, false);
+        CHECK(!ring.At(0).isGuarded && ring.At(1).isGuarded);
+        CheckMixed(ring.At(1), true, true);
+        // 보낼 본문은 그대로다.
+        for (usize index = 0; index < sizeof(before); ++index) {
+            CHECK(mixed.bytes[index] == before[index]);
+        }
+    }
+}
+
+TEST(NetCapture_RingHidesWhatItCannotReadBeforeTheJoin) {
+    constexpr uint8 Message = static_cast<uint8>(NetFrameKind::Message);
+    struct Case {
+        uint8 tail[8];
+        usize size;
+        usize kept; // 지운 것에서 남는 앞부분
+    };
+    const Case cases[] = {
+        {{Message, 200, 0, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5}, 8, 3},      // 길이가 본문을 넘는다
+        {{Message, 200}, 2, 2},                                       // 길이가 잘렸다
+        {{99, 0xA5, 0xA5, 0xA5, 0xA5}, 5, 1},                         // 모르는 종류
+        {{0, 0xA5, 0xA5, 0xA5}, 4, 1},                                // 0이 아닌 채움
+        {{static_cast<uint8>(NetFrameKind::Ping), 0xA5, 0xA5}, 3, 1}, // 잘린 Ping
+    };
+    for (const Case& item : cases) {
+        for (const bool isGuarded : {false, true}) {
+            uint8 body[64] = {static_cast<uint8>(NetFrameKind::Ping), 7};
+            constexpr usize Whole = 9;
+            for (usize index = 0; index < item.size; ++index) {
+                body[Whole + index] = item.tail[index];
+            }
+
+            NetCaptureRing ring;
+            ring.SetCapacity(256);
+            NetCapturedPacket packet;
+            packet.body = Span<const uint8>(body, Whole + item.size);
+            packet.isGuarded = isGuarded;
+            ring.Add(packet);
+            REQUIRE(ring.Count() == 1);
+            const Span<const uint8> held = ring.At(0).body;
+            REQUIRE(held.Size() == Whole + item.size);
+            for (usize index = 0; index < held.Size(); ++index) {
+                const bool isKept = !isGuarded || index < Whole + item.kept;
+                CHECK(held[index] == (isKept ? body[index] : 0));
+            }
+        }
+    }
+
+    // 머리를 읽지 못하는 메시지는 온전한 frame이어도 모두 지운다. 나눴다면서 조각이 하나다.
+    uint8 body[16] = {};
+    NetPacketWriter writer{Span<uint8>(body), NetMaxPacketItems};
+    NetBitWriter& bits = writer.BeginFrame(NetFrameKind::Message);
+    bits.WriteBits(0x3FF, 10);
+    bits.WriteBits(2, 2);
+    bits.WriteBits(0, 16);
+    bits.WriteBits(0xFFFFF, 20);
+    REQUIRE(writer.EndFrame());
+    NetCaptureRing ring;
+    ring.SetCapacity(256);
+    NetCapturedPacket packet;
+    packet.body = writer.Body();
+    packet.isGuarded = true;
+    ring.Add(packet);
+    REQUIRE(ring.Count() == 1);
+    for (const uint8 byte : ring.At(0).body.Slice(3, writer.Body().Size() - 3)) {
+        CHECK(byte == 0);
+    }
+}
+
 TEST(NetCapture_FileRoundTrips) {
     NetCaptureWriter writer;
     const Span<const uint8> file = WriteSample(writer);
@@ -141,6 +298,42 @@ TEST(NetCapture_EveryTruncationIsCorruptData) {
         Counter counter;
         CHECK(TryReadNetCapture(Span<const uint8>(file.Data(), size), counter).Error() ==
               ErrorCode::CorruptData);
+    }
+}
+
+TEST(NetCapture_UnknownPacketFlagsAreCorruptData) {
+    const uint8 body[] = {1, 2, 3};
+    NetCaptureWriter writers[2];
+    Span<const uint8> files[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        NetCapturedPacket packet = PacketOf(0, Span<const uint8>(body));
+        packet.isGuarded = index == 1;
+        writers[index].Begin({});
+        writers[index].AddConnection({.id = 3, .address = "a"});
+        writers[index].AddPacket(packet);
+        auto file = writers[index].TryFinish();
+        REQUIRE(file);
+        files[index] = file.Value();
+    }
+
+    // 표시만 다른 두 파일은 표시의 byte 하나가 다르다.
+    Array<uint8> changed(NetAllocator());
+    REQUIRE(files[0].Size() == files[1].Size() && changed.TryResize(files[0].Size()));
+    usize at = files[0].Size();
+    for (usize index = 0; index < files[0].Size(); ++index) {
+        changed[index] = files[0][index];
+        if (files[0][index] != files[1][index]) {
+            CHECK(at == files[0].Size());
+            at = index;
+        }
+    }
+
+    REQUIRE(at != files[0].Size());
+    Counter counter;
+    REQUIRE(TryReadNetCapture(changed.View(), counter));
+    for (const uint8 flags : {uint8{2}, uint8{3}, uint8{0x80}}) {
+        changed[at] = flags;
+        CHECK(TryReadNetCapture(changed.View(), counter).Error() == ErrorCode::CorruptData);
     }
 }
 

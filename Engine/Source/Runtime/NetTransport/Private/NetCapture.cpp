@@ -4,15 +4,22 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <NetBase/NetMemory.h>
+#include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 #include <Platform/Memory.h>
+
+#include "NetWire.h"
 
 namespace rocks::net {
 namespace {
 
 constexpr uint8 CaptureMagic[] = {'R', 'N', 'E', 'T', 'C', 'A', 'P', 0};
-constexpr uint32 CaptureFormatVersion = 3;
+constexpr uint32 CaptureFormatVersion = 4;
 // 본문 자리를 이 크기로 나눈 수만큼 패킷을 담는다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
 constexpr usize CaptureBytesPerEntry = 64;
+
+// 패킷 묶음의 flag다.
+constexpr uint8 CaptureGuardedFlag = 1 << 0;
 
 enum class CaptureChunk : uint8 {
     Begin = 1,
@@ -119,14 +126,16 @@ void ReadCapturePacket(ByteReader& reader, NetCaptureVisitor& visitor) noexcept 
     packet.connection = reader.ReadU32LE();
     packet.datagramBytes = reader.ReadU16LE();
     const uint8 direction = reader.ReadU8();
+    const uint8 flags = reader.ReadU8();
     packet.body = reader.Take(reader.Remaining());
     if (reader.Failed() || direction > static_cast<uint8>(NetCaptureDirection::Received) ||
-        packet.body.Size() > NetMaxBodyBytes) {
+        flags > CaptureGuardedFlag || packet.body.Size() > NetMaxBodyBytes) {
         reader.MarkFailed();
         return;
     }
 
     packet.direction = static_cast<NetCaptureDirection>(direction);
+    packet.isGuarded = (flags & CaptureGuardedFlag) != 0;
     visitor.OnPacket(packet);
 }
 
@@ -145,6 +154,48 @@ void ReadCaptureEvent(ByteReader& reader, NetCaptureVisitor& visitor) noexcept {
 
     event.kind = static_cast<NetConnectionEventKind>(kind);
     visitor.OnEvent(connection, event);
+}
+
+void HideFrom(Span<uint8> body, usize begin, usize end) noexcept {
+    if (begin < end) {
+        platform::MemoryZero(body.Data() + begin, end - begin);
+    }
+}
+
+// 머리의 크기다. 읽지 못하는 머리는 0이라 내용이 모두 지워진다.
+usize MessageHeadBytes(const NetMessageHead& head, Span<const uint8> content,
+                       bool isRead) noexcept {
+    usize bits = NetMessageHead::SequenceBits + 2;
+    bits += head.fragmentCount != 1 ? NetMessageHead::FragmentBits * 2 : 0;
+    const usize bytes = (bits + NetBitsPerByte - 1) / NetBitsPerByte;
+    return isRead && bytes <= content.Size() ? bytes : 0;
+}
+
+// 사본에서 비밀을 지운다. 머리와 길이는 남으므로 지운 본문도 그대로 읽힌다.
+void HideSecrets(Span<uint8> body, bool isGuarded) noexcept {
+    NetFrameReader frames{Span<const uint8>(body)};
+    NetFrameView frame;
+    while (frames.Next(frame)) {
+        if (frame.kind != NetFrameKind::Message) {
+            continue;
+        }
+
+        NetBitReader content(frame.content);
+        NetMessageHead head;
+        const bool isRead = head.Read(content);
+        if (isGuarded || head.isSecret) {
+            const usize begin = static_cast<usize>(frame.content.Data() - body.Data());
+            HideFrom(body, begin + MessageHeadBytes(head, frame.content, isRead),
+                     begin + frame.content.Size());
+        }
+    }
+
+    // 들인 상대의 읽지 못하는 본문은 남긴다. 어긋난 직렬화와 공격을 볼 수 있는 것이 그것뿐이다.
+    if (isGuarded && frames.HasFailed()) {
+        const bool hasLength = !frames.HasUnknownKind() && HasFrameLength(frame.kind);
+        const usize kept = hasLength ? NetFrameHeaderBytes : NetFrameKindBits / NetBitsPerByte;
+        HideFrom(body, frame.byteOffset + kept, body.Size());
+    }
 }
 
 } // namespace
@@ -208,6 +259,7 @@ void NetCaptureRing::Add(const NetCapturedPacket& packet) noexcept {
     entry.begin = byteEnd_;
     entry.byteCount = static_cast<uint32>(size);
     platform::MemoryCopy(bytes_.Data() + byteEnd_ % bytes_.Size(), packet.body.Data(), size);
+    HideSecrets(Span<uint8>(bytes_.Data() + byteEnd_ % bytes_.Size(), size), packet.isGuarded);
     byteEnd_ += size;
     ++count_;
 }
@@ -263,6 +315,7 @@ void NetCaptureWriter::AddPacket(const NetCapturedPacket& packet) noexcept {
     chunk.bytes.WriteU32LE(packet.connection);
     chunk.bytes.WriteU16LE(packet.datagramBytes);
     chunk.bytes.WriteU8(static_cast<uint8>(packet.direction));
+    chunk.bytes.WriteU8(packet.isGuarded ? CaptureGuardedFlag : 0);
     chunk.bytes.WriteBytes(packet.body);
 }
 

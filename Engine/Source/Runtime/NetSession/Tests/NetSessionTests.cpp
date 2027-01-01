@@ -6,6 +6,8 @@
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionStats.h>
 #include <NetTestFixtures/NetSessionBed.h>
+#include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetTransportStats.h>
 
 namespace rocks::net::test {
@@ -981,7 +983,8 @@ TEST(NetSession_JoinRequestsWaitThroughAStall) {
             auto written = TryWriteJoinRequest(request, Span<uint8>(buffer));
             REQUIRE(written);
             endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
-                CHECK(connection.TrySendMessage(Span<const uint8>(buffer, written.Value())));
+                CHECK(connection.TrySendMessage(Span<const uint8>(buffer, written.Value()),
+                                                {.isSecret = true}));
             });
         }
 
@@ -1010,7 +1013,9 @@ void CheckForbidden(bool loading, Span<const uint8> message) noexcept {
         CHECK(client->State() == NetSessionClientState::Loading);
     }
 
-    CHECK(client->Connection()->TrySendMessage(message));
+    // 표시는 맞다. 거절하는 까닭은 상태다.
+    CHECK(client->Connection()->TrySendMessage(message,
+                                               {.isSecret = IsNetSecretMessageKind(message[0])}));
     table.bed.Run(SessionTicksPerSecond);
     CHECK(table.HostTotal(NetSessionClosedStat(NetCloseReason::ProtocolViolation)) == 1);
     CHECK(table.clients[0].closed == 1 && table.bed.Server().SeatCount() == 0);
@@ -1043,6 +1048,222 @@ TEST(NetSession_MessagesOutOfOrderAreViolations) {
     REQUIRE(start);
     CheckForbidden(true, Span<const uint8>(buffer, start.Value()));
 }
+
+#if ROCKS_WITH_NET_CAPTURE
+// 비밀의 여덟 byte 조각이 하나라도 본문에 있는지다.
+bool HoldsPart(Span<const uint8> body, Span<const uint8> secret) noexcept {
+    constexpr usize Part = 8;
+    for (usize from = 0; from + Part <= secret.Size(); from += Part) {
+        for (usize at = 0; at + Part <= body.Size(); ++at) {
+            usize same = 0;
+            while (same < Part && body[at + same] == secret[from + same]) {
+                ++same;
+            }
+
+            if (same == Part) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// 연결의 캡처를 tick마다 훑는다. 연결이 닫히며 사라지는 것도 놓치지 않는다.
+struct SecretWatch {
+    void Look(NetConnection& connection) noexcept {
+        const NetCaptureRing& ring = connection.Capture();
+        NetCaptureWriter writer;
+        writer.Begin({});
+        for (uint32 index = 0; index < ring.Count(); ++index) {
+            const NetCapturedPacket packet = ring.At(index);
+            writer.AddPacket(packet);
+            leaks += HoldsPart(packet.body, token) || HoldsPart(packet.body, resumeToken) ? 1 : 0;
+            readable += HoldsPart(packet.body, plain) ? 1 : 0;
+            NetFrameReader frames(packet.body);
+            NetFrameView frame;
+            while (frames.Next(frame)) {
+                NetBitReader content(frame.content);
+                NetMessageHead head;
+                messages += frame.kind == NetFrameKind::Message ? 1 : 0;
+                secrets +=
+                    frame.kind == NetFrameKind::Message && head.Read(content) && head.isSecret ? 1
+                                                                                               : 0;
+            }
+        }
+
+        // 자동 dump와 연속 캡처가 쓰는 파일이다.
+        auto file = writer.TryFinish();
+        REQUIRE(file);
+        leaks += HoldsPart(file.Value(), token) || HoldsPart(file.Value(), resumeToken) ? 1 : 0;
+    }
+
+    Span<const uint8> token;
+    Span<const uint8> resumeToken;
+    Span<const uint8> plain;
+    uint32 leaks = 0;
+    uint32 readable = 0;
+    uint32 messages = 0;
+    uint32 secrets = 0;
+};
+
+// 두 조각으로 나뉘는 요청이 되게 하는 가장 긴 토큰이다.
+struct LongToken {
+    LongToken() noexcept {
+        for (usize index = 0; index < sizeof(bytes); ++index) {
+            bytes[index] = static_cast<uint8>(index * 7 + index / 256 + 1);
+        }
+    }
+
+    uint8 bytes[NetMaxJoinTokenBytes];
+};
+
+TEST(NetSession_CapturesNeverHoldTokens) {
+    const LongToken token;
+    Table table;
+    table.desc.server.endpoint.connection.captureBytes = 256 << 10;
+    table.Start();
+    NetSessionClientDesc desc;
+    desc.endpoint.connection.captureBytes = 256 << 10;
+    desc.request.token = Span<const uint8>(token.bytes);
+    NetSessionClient* client = table.Join(0, Move(desc));
+    REQUIRE(client != nullptr);
+    // 들인 뒤의 게임 메시지는 그대로 남는다.
+    const uint8 plain[] = {GameMessageKind, 11, 22, 33, 44, 55, 66, 77};
+    SecretWatch onServer;
+    SecretWatch onClient;
+    onServer.token = onClient.token = Span<const uint8>(token.bytes);
+    onServer.plain = onClient.plain = Span<const uint8>(plain);
+    // 서버가 멈춰 확인이 오지 않는 동안 클라이언트가 요청의 조각을 다시 보낸다.
+    REQUIRE(table.bed.RunUntil(
+        [&]() noexcept { return client->State() == NetSessionClientState::Joining; },
+        SessionTicksPerSecond));
+    table.bed.StallServer(SessionTicksPerSecond);
+    REQUIRE(client->State() == NetSessionClientState::Joining);
+    bool hasSent = false;
+    for (uint32 tick = 0; tick < 3 * SessionTicksPerSecond; ++tick) {
+        table.bed.Step();
+        if (client->Accepted() != nullptr) {
+            onServer.resumeToken = onClient.resumeToken = client->Accepted()->resumeToken;
+        }
+
+        NetSessionPlayer* player = table.OnlyPlayer();
+        if (!hasSent && player != nullptr && table.clients[0].started == 1) {
+            hasSent = true;
+            CHECK(client->Connection()->TrySendMessage(Span<const uint8>(plain)));
+            CHECK(player->Connection().TrySendMessage(Span<const uint8>(plain)));
+        }
+    }
+
+    REQUIRE(hasSent && table.game.messages == 1 && table.clients[0].messages == 1);
+    REQUIRE(onServer.resumeToken.Size() == NetResumeTokenBytes);
+    onClient.Look(*client->Connection());
+    onServer.Look(table.OnlyPlayer()->Connection());
+    for (const SecretWatch* watch : {&onServer, &onClient}) {
+        // 요청의 조각 둘, 다시 간 조각, 답이다.
+        CHECK(watch->leaks == 0 && watch->secrets > 3);
+        // 보낸 것과 받은 것이다.
+        CHECK(watch->readable >= 2);
+    }
+
+    // 들인 뒤에 다시 온 접속 요청은 위반이지만 캡처에는 지워져 남는다.
+    NetJoinRequest again;
+    again.playerName = "Kim";
+    again.token = onServer.token;
+    uint8 buffer[NetMaxSessionMessageBytes];
+    auto written = TryWriteJoinRequest(again, Span<uint8>(buffer));
+    REQUIRE(written);
+    CHECK(client->Connection()->TrySendMessage(Span<const uint8>(buffer, written.Value()),
+                                               {.isSecret = true}));
+    const uint32 before = onServer.secrets;
+    for (uint32 tick = 0; tick < 10 * SessionTicksPerSecond && table.clients[0].closed == 0;
+         ++tick) {
+        table.bed.Step();
+        table.bed.Server().Endpoint().ForEachConnection([&](NetConnection& connection) noexcept {
+            onServer.secrets = 0;
+            onServer.Look(connection);
+        });
+    }
+
+    CHECK(table.clients[0].reason == NetCloseReason::ProtocolViolation);
+    CHECK(onServer.leaks == 0 && onServer.secrets > before);
+}
+
+TEST(NetSession_WrongSecretMarksAreViolations) {
+    struct Asker final : public NetConnectionClient {
+        void OnStateChanged(NetConnection& connection, NetConnectionState state) noexcept override {
+            closed += state == NetConnectionState::Closed ? 1 : 0;
+            reason = connection.CloseReason();
+        }
+
+        NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+            return NetFrameOutcome::Accepted;
+        }
+
+        uint32 closed = 0;
+        NetCloseReason reason = NetCloseReason::None;
+    };
+    // 토큰에 표시를 하지 않는 다른 구현이다. 거절한 연결의 캡처에도 토큰이 없다.
+    const LongToken token;
+    for (const bool isMarked : {false, true}) {
+        Table table;
+        table.desc.server.endpoint.connection.captureBytes = 256 << 10;
+        table.desc.server.skipContentCheck = true;
+        table.Start();
+        NetSessionServer& server = table.bed.Server();
+        Asker asker;
+        NetEndpoint endpoint;
+        NetEndpointDesc desc;
+        desc.socket.memoryNetwork = &table.bed.Network();
+        REQUIRE(endpoint.TryInitialize(Move(desc), asker));
+        REQUIRE(
+            endpoint.TryConnect(server.Endpoint().LocalAddress(), server.Endpoint().PublicKey()));
+        SecretWatch watch;
+        watch.token = Span<const uint8>(token.bytes);
+        const auto run = [&](uint32 ticks) noexcept {
+            for (uint32 tick = 0; tick < ticks; ++tick) {
+                (void)endpoint.Receive(table.bed.Tick());
+                (void)endpoint.Send(table.bed.Tick());
+                table.bed.Step();
+                server.Endpoint().ForEachConnection(
+                    [&](NetConnection& connection) noexcept { watch.Look(connection); });
+            }
+        };
+        run(10);
+        NetJoinRequest request;
+        request.playerName = "Kim";
+        request.token = watch.token;
+        uint8 buffer[NetMaxSessionMessageBytes];
+        auto written = TryWriteJoinRequest(request, Span<uint8>(buffer));
+        REQUIRE(written);
+        // 찾는 법이 맞는지 보낼 글에서 먼저 확인한다.
+        REQUIRE(HoldsPart(Span<const uint8>(buffer, written.Value()), watch.token));
+        endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
+            CHECK(connection.TrySendMessage(Span<const uint8>(buffer, written.Value()),
+                                            {.isSecret = isMarked}));
+        });
+        run(30);
+        CHECK(watch.messages != 0 && watch.leaks == 0);
+        CHECK(asker.closed == (isMarked ? 0 : 1) && table.game.approvals == (isMarked ? 1 : 0));
+        CHECK(isMarked || asker.reason == NetCloseReason::ProtocolViolation);
+    }
+
+    // 비밀이 아닌 것에 표시해 상대의 캡처에서 숨지 못한다. 양쪽이 모두 본다.
+    for (const bool fromServer : {false, true}) {
+        Table table;
+        table.Start();
+        NetSessionClient* client = table.Join(0);
+        REQUIRE(client != nullptr && table.RunUntilPlaying(0));
+        NetConnection& sender =
+            fromServer ? table.OnlyPlayer()->Connection() : *client->Connection();
+        const uint8 message[] = {GameMessageKind};
+        CHECK(sender.TrySendMessage(Span<const uint8>(message), {.isSecret = true}));
+        REQUIRE(table.RunUntilClosed(0));
+        CHECK(table.clients[0].reason == NetCloseReason::ProtocolViolation);
+        CHECK(table.game.messages == 0 && table.clients[0].messages == 0);
+    }
+}
+#endif
 
 TEST(NetSession_LoadingPlayersGetMoreTime) {
     Table table;

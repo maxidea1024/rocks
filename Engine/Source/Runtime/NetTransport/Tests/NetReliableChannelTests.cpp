@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetFrameReader.h>
@@ -117,12 +118,14 @@ struct Fragment {
     uint32 count = 1;
     usize byteCount = 1;
     bool split = false;
+    bool secret = false;
 };
 
 NetReliableOutcome Deliver(NetReliableChannel& receiver, const Fragment& fragment) noexcept {
     uint8 bytes[NetMaxBodyBytes] = {};
     NetBitWriter writer{Span<uint8>(bytes)};
     writer.WriteBits(fragment.sequence, 10);
+    writer.WriteBool(fragment.secret);
     writer.WriteBool(fragment.split);
     if (fragment.split) {
         writer.WriteBits(fragment.index, 8);
@@ -374,6 +377,39 @@ TEST(NetReliable_InvalidFragmentsAreRejected) {
     // 다음 순번이 1이므로 8까지만 붙잡는다.
     CHECK(Deliver(receiver, {.sequence = 8}) == Accepted);
     CHECK(Deliver(receiver, {.sequence = 9}) == Invalid);
+}
+
+TEST(NetReliable_SecretMarkTravelsWithEveryFragment) {
+    Link link;
+    REQUIRE(link.Start());
+    constexpr usize Large = NetReliableFragmentBytes * 3;
+    REQUIRE(link.sender.TryQueue(MakeMessage(0, Large).View(), {.isSecret = true}));
+    REQUIRE(link.sender.TryQueue(MakeMessage(1, 10).View()));
+    CHECK(!link.receiver.IsReadySecret());
+    // 첫 패킷은 사라진다. 다시 보낸 조각에도 표시가 있어야 받는다.
+    for (uint32 index = 0; link.sender.HasPending() || index == 0; ++index) {
+        (void)link.SendPacket(index != 0);
+        REQUIRE(index < 20);
+    }
+
+    CHECK(link.accepted && link.receiver.IsReadySecret());
+    CHECK(TakeReady(link.receiver).Size() == Large);
+    CHECK(!link.receiver.IsReadySecret());
+    CHECK(TakeReady(link.receiver).Size() == 10);
+    CHECK(!link.receiver.IsReadySecret());
+
+    // 조각마다 표시가 다르면 받지 않는다.
+    for (const bool first : {false, true}) {
+        NetReliableChannel receiver;
+        REQUIRE(receiver.TryInitialize({}));
+        CHECK(Deliver(receiver, {.index = 1, .count = 2, .split = true, .secret = first}) ==
+              NetReliableOutcome::Accepted);
+        CHECK(!receiver.IsReadySecret());
+        CHECK(Deliver(receiver, {.count = 2,
+                                 .byteCount = NetReliableFragmentBytes,
+                                 .split = true,
+                                 .secret = !first}) == NetReliableOutcome::Invalid);
+    }
 }
 
 TEST(NetReliable_ReceiverMemoryIsBounded) {

@@ -4,6 +4,7 @@
 #include <NetSession/NetSessionStats.h>
 
 #include "NetSessionLog.h"
+#include "NetSessionSecret.h"
 
 namespace rocks::net {
 
@@ -110,7 +111,7 @@ void NetSessionClient::SendJoinRequest(NetConnection& connection) noexcept {
         }
     }
 
-    if (!connection.TrySendMessage(requestBytes_.View())) {
+    if (!TrySendSessionMessage(connection, requestBytes_.View())) {
         connection.Close(NetCloseReason::InternalError);
     }
 }
@@ -175,6 +176,10 @@ void NetSessionClient::OnStabilityChanged(NetConnection& connection, bool unstab
 
 NetFrameOutcome NetSessionClient::OnMessage(NetConnection& connection,
                                             Span<const uint8> message) noexcept {
+    if (!HasExpectedSecrecy(connection, message)) {
+        return NetFrameOutcome::Rejected;
+    }
+
     if (message[0] >= NetFirstClientMessageKind) {
         return ReceivesContent() ? handler_->OnMessage(connection, message)
                                  : NetFrameOutcome::Rejected;
@@ -228,7 +233,8 @@ bool NetSessionClient::SendSchemaList(NetConnection& connection) noexcept {
     const uint32 parts = NetSchemaListPartCount(types.Size());
     for (uint32 part = 0; part < parts; ++part) {
         auto written = TryWriteSchemaListPart(types.View(), part, Span<uint8>(buffer));
-        if (!written || !connection.TrySendMessage(Span<const uint8>(buffer, written.Value()))) {
+        if (!written ||
+            !TrySendSessionMessage(connection, Span<const uint8>(buffer, written.Value()))) {
             return false;
         }
     }
@@ -272,6 +278,7 @@ bool NetSessionClient::HandleAccepted(NetConnection& connection,
     // 갖고 있는 사본을 가리키게 다시 읽는다. 방금 읽혔으므로 실패하지 않는다.
     (void)ReadJoinAccepted(acceptedBytes_.View(), accepted_);
     state_ = NetSessionClientState::Loading;
+    connection.KeepCapturedMessages();
     Log::Info(LogNetSession, "Joined as player {Player}: world '{World}', tick rate {TickRate}",
               accepted_.playerId, accepted_.worldName, accepted_.tickRate);
     handler_->OnJoinAccepted(accepted_);
@@ -301,7 +308,7 @@ Result<void> NetSessionClient::TryReportWorldReady() noexcept {
         return Result<void>::Failure(written.Error());
     }
 
-    auto sent = connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    auto sent = TrySendSessionMessage(*connection_, Span<const uint8>(buffer, written.Value()));
     if (!sent) {
         return Result<void>::Failure(sent.Error());
     }
