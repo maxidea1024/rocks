@@ -113,25 +113,26 @@ Plume 요청 PUR31([Plume 12.10.3절](../Plume/12-GameplayIntegration/12.10-Pu11
 
 | 항목 | 동작 | 근거 |
 |---|---|---|
-| 소유 | World가 컬렉션마다 `UMaterialParameterCollectionInstance` 하나. 없으면 처음 물을 때 만든다 | `RE/Private/World.cpp:1936–1953`, `:1981–2011` |
+| 소유 | World가 컬렉션마다 `UMaterialParameterCollectionInstance` 하나. World를 만들 때와 컬렉션을 읽었을 때 메모리의 컬렉션마다 만들고, 그래도 없으면 처음 물을 때 만든다 | `RE/Private/World.cpp:1897–1953`, `:1981–2011`, `RE/Private/Materials/ParameterCollection.cpp:84–98` |
 | 값 | 이름 → 바꾼 값 맵 둘(scalar·vector). 없는 이름이면 거짓 | `RE/Private/Materials/ParameterCollection.cpp:969–1045` |
 | 알림 | 값을 바꾼 그 자리에서 (이름, 값) 하나씩. 같은 값을 다시 넣으면 없다 | 같은 곳, `RE/Public/Materials/MaterialParameterCollectionInstance.h:65–77` |
 | 렌더 | 프레임 끝에 한 번 상수 버퍼를 갱신한다. 전용 서버는 하지 않는다 | `RE/Private/LevelTick.cpp:1391–1405`, `ParameterCollection.cpp:1081–1096` |
 | 되돌리기 | `ForceReturnToDefaultValues` | `ParameterCollection.cpp:1113–1119` |
 
-**자리(MD17).** WorldIntegration의 World Subsystem `ParameterCollectionSubsystem`(`WorldIntegration/Materials/ParameterCollectionSubsystem.h`)이다. 모듈이 World Subsystem 목록에 올리므로 게임·편집·전용 서버 World에 모두 있다. 값은 World 것이다: 새 World(레벨 이동, Tryout)는 기본값에서 시작하고, 에셋은 바뀌지 않는다. 네트워크로 복제하지 않는다(UE와 같다).
+**자리(MD17).** WorldIntegration의 World Subsystem `ParameterCollectionSubsystem`(`WorldIntegration/Materials/ParameterCollectionSubsystem.h`)이다. WorldIntegration을 싣는 타깃의 게임·편집·Tryout·미리보기 World에 모두 있다(`WorldSubsystemWithPreview`). 렌더를 쓰지 않으므로 그 모듈을 싣는 전용 서버에도 있다. 다른 Subsystem은 정리 순서를 위해 의존으로 선언한다(관찰자를 먼저 뺀다). 값은 World 것이다: 새 World(레벨 이동, Tryout)는 기본값에서 시작하고, 에셋은 바뀌지 않는다. 네트워크로 복제하지 않는다(UE와 같다).
 
 **키는 `AssetId`다.** World 객체는 에셋 객체를 직접 쥐지 않는다([EngineRuntime 30.1절](../EngineRuntime/README.ko.md)). UE는 이미 메모리에 있는 에셋을 받으므로 바로 답하지만, Rocks는 읽는 중일 수 있다. 그래서 컬렉션마다 상태가 있다.
 
-| 상태 | 뜻 | Set | Get |
-|---|---|---|---|
-| `Unused` | 아무도 쓰지 않았다 | 읽기를 시작하고 `Loading`처럼 | `NotReady`(읽기를 시작하지 않는다 — const 함수다) |
-| `Loading` | 읽는 중 | 적어 두고 성공. 같은 이름·종류는 뒤의 값이 이긴다 | `NotReady` |
-| `Ready` | 값이 있다 | 바로 바뀐다 | 지금 값 |
-| `Failed` | 읽지 못했다 | 읽기 오류를 돌려주고 적지 않는다 | 읽기 오류 |
+| 상태 | 뜻 | `Use` | `Set` | `Get`·이름 목록 |
+|---|---|---|---|---|
+| `Unused` | 아무도 쓰지 않았다 | 읽기를 시작한다 | 읽기를 시작하고 `Loading`처럼 | `NotReady`(읽기를 시작하지 않는다 — const 함수다) |
+| `Loading` | 읽는 중 | 그대로 | 적어 두고 성공. 같은 이름·종류는 뒤의 값이 이긴다 | `NotReady` |
+| `Ready` | 값이 있다 | 그대로 | 바로 바뀐다 | 지금 값 |
+| `Failed` | 읽지 못했다 | 다시 읽는다 | 읽기 오류를 돌려주고 적지 않는다 | 읽기 오류 |
 
-- 이미 상주한 에셋이면 `Use`나 첫 `Set` 안에서 바로 `Ready`가 된다(`AssetManager::AcquireResidentLease`). 컬렉션을 쓰는 머티리얼이 레벨과 함께 올라왔으면 대개 이 경우다(머티리얼의 Hard 참조).
-- 적어 둔 값은 `Ready`가 될 때 넣는다. 그때 없는 이름이나 다른 종류는 Warning을 이름마다 한 번 남기고 버린다.
+- 이미 상주한 에셋이면 `Use`나 첫 `Set` 안에서 바로 `Ready`가 된다(`AssetManager::AcquireResidentLease`). 컬렉션을 쓰는 머티리얼이 레벨과 함께 올라왔으면 대개 이 경우다(머티리얼의 Hard 참조). 상주하지 않았거나(`NotReady`) 편집기의 로더 테이블에 아직 없으면(`NotFound`) `RequestAsset`으로 읽는다. 정말 없는 에셋은 그때 가려진다.
+- `Loading`에서 적어 둔 값은 `Ready`가 될 때 넣는다. 그때 없는 이름이나 다른 종류는 Warning을 이름마다 한 번 남기고 버린다. 상주한 에셋에 처음 부른 `Set`은 이름을 바로 알 수 있으므로 적어 두지 않고 오류를 돌려준다.
+- 읽지 못하면 적어 둔 값을 그대로 쥔다. 에디터에서 다시 저장하거나 `Use`를 다시 불러 읽히면 그때 넣고 `Ready`를 알린다.
 - 한 번 쓴 컬렉션은 World가 끝날 때까지 lease를 쥔다. UE는 에셋이 GC되면 값을 조용히 잃는다. Rocks는 값이 참조 여부에 따라 사라지지 않는다.
 
 **API.**
@@ -142,24 +143,39 @@ enum class ParameterCollectionState : uint8 { Unused, Loading, Ready, Failed };
 // 바뀐 까닭이다.
 enum class ParameterCollectionChangeKind : uint8 {
     Ready,    // 값을 쓸 수 있게 됐다. 이름은 전부다.
-    Values,   // Set·ResetValues로 값이 바뀌었다.
-    Reloaded, // 에디터에서 다시 저장한 에셋으로 바꿨다. 이름은 값이 달라졌거나 새로 생긴 것이다.
+    Values,   // Set·ResetValues로 값이 바뀌었다. 이름은 Get이 달라진 것이다.
+    Reloaded, // 에디터에서 다시 저장한 에셋으로 바꿨다. 이름은 전부다(없어진 이름이 있을 수 있다).
     Failed    // 읽지 못했다. 이름은 없다.
 };
 
 struct ParameterCollectionChange {
     AssetId collection;
     ParameterCollectionChangeKind kind;
-    // 지금 값이 달라진 이름이다(겹치지 않는다). 알림 함수 안에서만 유효하다.
+    // 종류마다의 이름이다(겹치지 않는다). 알림 함수 안에서만 유효하다.
     Span<const Name> scalars;
     Span<const Name> vectors;
 };
 
 using ParameterCollectionObserver = Delegate<void(const ParameterCollectionChange&)>;
-using ParameterCollectionObserverHandle = uint64; // 0은 없음
+
+struct ParameterCollectionObserverHandle {
+    AssetId collection;
+    DelegateHandle observer;
+};
+
+// 렌더 연결이 읽는 지금 값이다(PCV2).
+struct ParameterCollectionConstants {
+    Span<const Vec4> vectors;
+    // float4의 비트가 하나라도 바뀌면 오른다(알림과 따로다).
+    uint64 version = 0;
+};
 
 class ParameterCollectionSubsystem final : public WorldSubsystem {
 public:
+    static WorldSubsystemType Type() noexcept;
+    // 엔진 Subsystem 없는 호스트(도구·시험)가 묶는다.
+    Result<void> BindManager(AssetManager& manager) noexcept;
+
     Result<ParameterCollectionState> Use(AssetId collection) noexcept;
     ParameterCollectionState State(AssetId collection) const noexcept;
 
@@ -169,24 +185,31 @@ public:
     Result<LinearColor> GetVector(AssetId collection, Name parameter) const noexcept;
     Result<void> ResetValues(AssetId collection) noexcept;
 
-    // 깊은 base부터의 순서이고 겹치지 않는다. 다음 Set·Use·Pump까지 유효하다.
+    // 깊은 base부터의 순서이고 겹치지 않는다. Reloaded나 World의 끝까지 유효하다.
     Result<Span<const Name>> ScalarNames(AssetId collection) const noexcept;
     Result<Span<const Name>> VectorNames(AssetId collection) const noexcept;
 
     Result<ParameterCollectionObserverHandle>
     AddObserver(AssetId collection, ParameterCollectionObserver observer) noexcept;
-    void RemoveObserver(ParameterCollectionObserverHandle handle) noexcept;
+    void RemoveObserver(const ParameterCollectionObserverHandle& handle) noexcept;
+
+    Result<ParameterCollectionConstants> Constants(AssetId collection) const noexcept;
+    // 다시 저장한 컬렉션의 새 판을 요청한다(프레임마다 — 렌더 연결이 부른다).
+    void RequestChangedCollections() noexcept;
 };
 ```
 
-- **이름 찾기.** 자기 파라미터를 먼저 보고 base 사슬을 따라간다(UE `GetScalarParameterByName`). scalar와 vector는 따로 찾는다. base와 자식에 같은 이름이 있으면 `Get`은 자식 것을 읽고, `Set`은 이름이 같은 파라미터를 모두 바꾼다(UE `GetParameterData`가 이름으로 덮는 것과 같다). 오류: null 컬렉션이나 빈 이름 `InvalidArgument`, 없는 이름 `NotFound`, 이름이 다른 종류로만 있으면 `TypeMismatch`, 다른 pool의 이름 `WrongContext`(9.6절과 같다).
+- **이름 찾기.** 자기 파라미터를 먼저 보고 base 사슬을 따라간다(UE `GetScalarParameterByName`). scalar와 vector는 따로 찾는다. base와 자식에 같은 이름이 있으면 `Get`은 자식 것을 읽고, `Set`은 이름이 같은 파라미터를 모두 바꾼다(UE `GetParameterData`가 이름으로 덮는 것과 같다). 오류: null 컬렉션이나 빈 이름 `InvalidArgument`, 없는 이름 `NotFound`, 이름이 다른 종류로만 있으면 `TypeMismatch`, 다른 pool의 이름 `WrongContext`(9.6절과 같다. 읽는 중에도 에셋 Registry의 pool과 견줘 바로 알린다). 한 컬렉션 안에 이름이 겹치면 앞의 것을 읽는다(UE와 같다).
+- **그 밖의 오류.** AssetManager가 없으면 `Unsupported`, World가 끝난 뒤 `ShuttingDown`이다. 이 둘과 인자 오류는 상태를 바꾸지 않는다. `RequestAsset`이 그 자리에서 거절하면 그 오류를 돌려주고 `Failed`가 된다.
+- **되돌리기.** `ResetValues`는 `Ready`면 기본값으로 바꾸고, `Loading`·`Failed`면 적어 둔 값을 지운다. `Unused`면 무동작이고 읽기를 시작하지 않는다.
 - **기본값.** `FlattenParameterCollection`이 펼친 값이다. UE의 `Get`은 바꾼 값이 없으면 base 파라미터의 `DefaultValue`를 돌려줘, 자식이 base override로 덮은 값을 무시한다(`ParameterCollection.cpp:1067–1079`). 그리는 값(`GetParameterData`)과 다르므로 분명한 결함이다. Rocks의 `Get`은 늘 그리는 값이다.
 - **같은 값.** 비트로 견준다(9.6절과 같다 — NaN을 거듭 넣어도 알림이 되풀이되지 않는다). 기본값과 같은 값을 처음 넣으면 바꾼 값으로 기억하되 알리지 않는다. UE는 이때도 알린다.
-- **알림.** `Set`이 돌아오기 전에 그 자리에서 부른다(게임 스레드). `Ready`·`Failed`·`Reloaded`는 AssetManager의 Pump(프레임 시작, World Tick 전)에서 온다. 상주한 에셋의 `Ready`는 그것을 부른 `Use`나 `Set` 안에서 온다. 이미 `Ready`인 컬렉션에 건 관찰자에게는 지난 일을 다시 알리지 않는다. 건 뒤 `State`를 본다.
-- **알림 안에서 할 수 있는 일.** 이 객체의 모든 함수를 부를 수 있다. 그 안에서 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 바로 더 부르지 않는다. 안에서 값을 바꾸면 안쪽 알림이 먼저 끝난다. 관찰자가 사라질 때는 스스로 `RemoveObserver`를 부른다.
-- **다시 저장(에디터).** 새 판이 준비되면 기본값과 이름을 바꾸고 World에서 바꾼 값은 이름으로 옮긴다. 없어진 이름이나 종류가 바뀐 이름의 값은 Warning을 남기고 버린다. 새 판을 읽지 못하면 옛 값을 그대로 쓴다. 요청은 `ComponentAssetLoader::RequestChangedAssets`와 같은 자리(`RenderSceneConnection`)가 시작한다. base 컬렉션만 다시 저장해도 자식을 새로 펼친다(Hard 의존).
+- **알림.** `Set`이 돌아오기 전에 그 자리에서 부른다(게임 스레드). 에셋을 읽은 뒤의 `Ready`·`Failed`·`Reloaded`는 AssetManager의 Pump(프레임 시작, World Tick 전)에서 온다. 상주한 에셋의 `Ready`와 그 자리에서 거절된 `Failed`는 그것을 부른 `Use`나 `Set` 안에서 온다. 첫 `Set`이 `Ready`를 부르면 값을 넣은 뒤 `Ready` 하나만 알린다. `Failed`는 다시 읽히기 전까지 한 번만 알린다. 이미 `Ready`인 컬렉션에 건 관찰자에게는 지난 일을 다시 알리지 않는다. 건 뒤 `State`를 본다.
+- **`Ready`와 `Reloaded`를 받으면** 이름 목록부터 모두 다시 읽는다. `Values`는 알린 이름만 다시 읽으면 된다.
+- **알림 안에서 할 수 있는 일.** 이 객체의 모든 함수를 부를 수 있다. 컬렉션마다 `MulticastDelegate` 하나를 주소가 바뀌지 않는 항목에 둔다. 그 안에서 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 바로 더 부르지 않는다(자기 자신도 뺄 수 있다). 안에서 값을 바꾸면 안쪽 알림이 먼저 끝난다. 이름 목록은 알림마다 자기 것이라 안쪽 알림이 덮지 않는다. World를 끝내는 것은 안 된다. 관찰자가 사라질 때는 스스로 `RemoveObserver`를 부른다.
+- **다시 저장(에디터).** 새 판이 준비되면 기본값과 이름을 바꾸고 World에서 바꾼 값은 이름으로 옮긴다. 없어진 이름이나 종류가 바뀐 이름의 값은 Warning을 남기고 버린다. 이름과 값이 그대로면 알리지 않는다. 새 판을 읽지 못하면 Error를 남기고 옛 값을 그대로 쓴다. `RequestChangedCollections`가 요청을 시작하고, `RenderSceneConnection`이 `ComponentAssetLoader::RequestChangedAssets`와 같은 자리에서 부른다. 렌더 연결이 없는 World는 다시 저장을 따라가지 않는다(다른 컴포넌트 에셋과 같다). base 컬렉션만 다시 저장해도 자식을 새로 펼친다(`AssetManager`가 Hard 참조하는 쪽의 판도 올린다).
 
-Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` → `Use` → `Ready`면 `ScalarNames`·`VectorNames`로 모두 읽고, 그 뒤에는 알림의 이름만 다시 읽는다. 쿠킹에서 이름과 타입이 필요하면 World 없이 `FlattenParameterCollection`을 쓴다.
+Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` → `Use` → `Ready`면 `ScalarNames`·`VectorNames`로 모두 읽는다. 그 뒤 `Values`는 알린 이름만, `Reloaded`는 처음처럼 모두 다시 읽는다. 쿠킹에서 이름과 타입이 필요하면 World 없이 `FlattenParameterCollection`을 쓴다.
 
 **펼친 값의 이름.** `FlattenedParameterCollection`에 항목과 순서가 같은 `names : Array<Name>`과 `levels : Array<uint32>`(가장 깊은 base가 0)를 더한다. 쿠킹 layout과 서명은 그대로다(이름은 셰이더에 들어가지 않는다).
 
@@ -197,4 +220,4 @@ Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` �
 - 머티리얼이 쿠킹된 때의 layout과 지금 컬렉션의 layout이 다르면(에디터에서 컬렉션만 먼저 바뀐 동안) 묶지 않고 기본 머티리얼로 그린다. 다른 자리의 값을 읽지 않게 하려는 것이다.
 - 남은 것: `MaterialCollection<k>`를 그리기에 묶는 자리(16절 MRB4), `RenderMaterialTable`의 `Collections` 판정을 없애는 조건, GLES의 크기 상한 값. Rendering과 함께 PCV2를 시작할 때 정한다.
 
-**시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식, 오류 넷, 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류), 상주한 에셋은 바로 `Ready`, 읽기 실패, World 둘의 값이 따로임, 알림 안의 Set·Add·Remove, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 렌더 연결이 없는 World.
+**시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식(값과 판 번호), 한 컬렉션 안의 겹친 이름, 오류(인자, 없는 이름, 다른 종류, 다른 pool, manager 없음, World가 끝난 뒤), 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류, 지우기), 상주한 에셋의 첫 `Use`와 첫 `Set`(알림 하나), 읽기 실패와 다시 읽기(적어 둔 값이 남음, `Failed` 한 번), World 둘의 값이 따로임, 알림 안의 Set·Add·자기 Remove·다른 컬렉션 Use, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 그대로면 알림 없음, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 미리보기 World에 있음.
