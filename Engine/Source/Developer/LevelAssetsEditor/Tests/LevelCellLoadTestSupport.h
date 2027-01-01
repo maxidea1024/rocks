@@ -339,7 +339,7 @@ struct CellLoadScene {
             const LevelAsset* level = Pointer<LevelAsset>(rig.manager->Registry(), object);
             for (usize index = 0; level != nullptr && index < level->streamingCells.Size();
                  ++index) {
-                if (level->streamingCells[index].x == x) {
+                if (level->streamingCells.cells[index].x == x) {
                     found = static_cast<int32>(index);
                 }
             }

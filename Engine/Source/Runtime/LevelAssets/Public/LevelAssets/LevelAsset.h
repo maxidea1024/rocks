@@ -9,7 +9,7 @@
 #include <LevelAssets/LevelComponentData.h>
 #include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
-#include <LevelAssets/StreamingCellRecord.h>
+#include <LevelAssets/StreamingCellTable.h>
 #include <LevelAssets/WorldLayerType.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
@@ -135,8 +135,8 @@ public:
     ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
     // 스트리밍 레벨의 셀 표다(Docs/Design/WorldStreaming 3.6절 — (격자, 공간 셀 먼저, 단계, 칸, 층)
     // 순). 쿠킹 패키지에만 있다. 셀이 있으면 위 본문 필드와 componentData는 늘 읽는 Actor의 것이다.
-    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 상한은 Level::actors와 같다.
-    ROCKS_PROPERTY(ReadOnly, MaxElements = 1048576) Array<StreamingCellRecord> streamingCells;
+    // 공간 자료(navigation 묶음, 볼륨 벽돌)만 든 셀도 있다. 셀 하나는 ReadStreamingCell로 꺼낸다.
+    ROCKS_PROPERTY(ReadOnly) StreamingCellTable streamingCells;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 스트리밍 레벨의 쿠킹 패키지에만 있다.
     // 런타임은 층 에셋을 읽지 않으므로 쿠킹이 옮겨 적는다.
     ROCKS_PROPERTY(ReadOnly) Array<WorldLayerType> streamingLayerTypes;

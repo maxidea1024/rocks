@@ -103,10 +103,10 @@ TEST(TryoutLevelNavigation_MatchesTheCook) {
     REQUIRE(level.asset != nullptr);
     REQUIRE(tryout.Encode());
     REQUIRE(tryout.Prepare(nullptr));
-    REQUIRE(tryout.cells.records.Size() == level.asset->streamingCells.Size());
+    REQUIRE(tryout.cells.records.Size() == level.cells.Size());
     REQUIRE(tryout.cells.navigation.Size() == tryout.cells.records.Size());
     for (usize index = 0; index < tryout.cells.records.Size(); ++index) {
-        const StreamingCellRecord& cell = level.asset->streamingCells[index];
+        const StreamingCellRecord& cell = level.cells[index];
         CHECK(SameCell(tryout.cells.records[index], cell));
         Array<uint8> bytes(tryout.scene.env.allocator);
         if (!cell.navigationData.IsEmpty()) {

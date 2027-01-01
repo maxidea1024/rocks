@@ -82,7 +82,7 @@ Result<void> List(DescriptorScene& scene, LevelStreamingOwners& owners,
 void CheckSameAsCook(CookedStreamingLevel& level, const LevelStreamingOwners& owners) noexcept {
     usize actors = 0;
     usize placements = 0;
-    const Array<StreamingCellRecord>& cells = level.asset->streamingCells;
+    const Array<StreamingCellRecord>& cells = level.cells;
     for (uint32 cell = 0; cell < cells.Size(); ++cell) {
         CellBody body(level.env.allocator);
         CHECK(level.Body(cells[cell], body));
@@ -161,13 +161,12 @@ TEST(LevelStreamingOwners_MatchTheCook) {
         LevelInstanceSubsystem::DeriveLevelInstanceGuid(world.GetEntityId(instance)), innerEntity);
     const uint32* embeddedCell = owners.actors.Find(embeddedActor);
     REQUIRE(embeddedCell != nullptr);
-    CHECK(level.asset->streamingCells[*embeddedCell].x == 3);
+    CHECK(level.cells[*embeddedCell].x == 3);
     CHECK(owners.actors.Find(world.GetEntityId(placed.actor)) == nullptr);
     const uint32* placement = owners.placements.Find(placed.instance);
     const uint32* actor = owners.actors.Find(placed.instance);
     REQUIRE((placement != nullptr && actor != nullptr));
-    CHECK((level.asset->streamingCells[*placement].x == 9 &&
-           level.asset->streamingCells[*actor].x == 0));
+    CHECK((level.cells[*placement].x == 9 && level.cells[*actor].x == 0));
 
     // 다시 부르면 지금 상태다.
     REQUIRE(SetSpatial(scene, distant, false));

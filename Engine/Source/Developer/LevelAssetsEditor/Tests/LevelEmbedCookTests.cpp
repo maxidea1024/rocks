@@ -170,7 +170,7 @@ struct EmbedCook {
         }
 
         ready = Collect(nullptr);
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             ready = ready && Collect(&cell);
         }
     }
@@ -422,7 +422,7 @@ TEST(LevelEmbedCook_PlacesInnerActors) {
     CHECK(cook.settings == 1 && cook.scripts == 0);
     // WorldSettings·own·streamed·always다.
     CHECK(cook.actors.Size() == 4);
-    CHECK(cook.level.asset->streamingCells.Size() == 2 && cook.level.asset->actorCount == 2);
+    CHECK(cook.level.cells.Size() == 2 && cook.level.asset->actorCount == 2);
 }
 
 // 한 레벨을 두 번 구우면 인스턴스마다 다른 Entity ID로 제 자리에 든다. 배치도 인스턴스마다 하나씩
@@ -1166,7 +1166,7 @@ TEST(LevelEmbedCook_LeavesOtherInstances) {
     {
         const EmbedCook cook(scene, 30, {});
         REQUIRE(cook.error == ErrorCode::None && cook.ready);
-        CHECK(cook.level.asset->streamingCells.IsEmpty());
+        CHECK(cook.level.cells.IsEmpty());
         CHECK(cook.Has(instance) && !cook.Has(embedded));
     }
 
