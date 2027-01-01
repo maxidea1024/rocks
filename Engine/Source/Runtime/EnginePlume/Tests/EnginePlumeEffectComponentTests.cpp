@@ -526,7 +526,13 @@ TEST(EnginePlume_EffectDedicatedServerWorld) {
     CHECK(server.Tick());
     CHECK(!server.IsActive(component));
     CHECK(!server.world->IsPendingDestroy(component));
-    const uint32 warnings = logs.WarningCount();
+    // 로더 없는 World의 시스템 요청 경고는 호스트 구성 문제라 프로세스에서 처음 한 번만 난다
+    // (EffectComponent::RequestSystem — 이 시험이 그 처음이면 한 번). 시험 순서에 달렸으므로 뺀다.
+    const uint32 loaderWarnings =
+        logs.Count("Plume system {Asset} is not loaded: the world has no ComponentAssetLoader "
+                   "bound to an AssetManager");
+    CHECK(loaderWarnings <= 1);
+    const uint32 warnings = logs.WarningCount() - loaderWarnings;
     if (warnings != setupWarnings) {
         logs.PrintWarnings(setupWarnings);
     }

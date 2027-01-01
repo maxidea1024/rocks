@@ -259,21 +259,32 @@ TEST(PlumeCompiler_SystemCollectionNotFound) {
 }
 
 TEST(PlumeCompiler_SystemCollectionPrefixCase) {
-    // NPC. 접두만 대소문자를 구분한다(PUD527 — 번역기 외부 이름 규칙): npc.Wind.Speed는 컬렉션
-    // 규칙을 타지 않고 근원 없음 Warning이다. NPC.WIND.speed는 컬렉션 Wind의 NPC.Wind.Speed다.
+    // NPC. 접두만 대소문자를 구분한다(PUD527 — 번역기 외부 이름 규칙): npc.Wind.Speed는 외부 이름이
+    // 아니라 읽기 규칙 7의 지역 값(기본값 0)이라 컬렉션·uniform·메시지가 없다. NPC.WIND.speed는
+    // 컬렉션 Wind의 NPC.Wind.Speed다. Name은 대소문자를 무시하므로(한 그래프면 앞 읽기가 기록한
+    // 지역 값을 뒤 읽기도 읽는다) 두 읽기는 따로 컴파일한다(12.11.12절).
     ScriptEnv env;
     const PlumeUserParameterDecl wind[] = {{env.Intern("NPC.Wind.Speed"), PlumeTypes::Float}};
     CollectionTestTable table;
     table.Add("wind", CollectionWind, env.Intern("Wind"), wind);
-    const PlumeCompiledSystem compiled = CollectionCompile(
-        env,
-        {{"npc.Wind.Speed", "float", "Particles.Q1"}, {"NPC.WIND.speed", "float", "Particles.Q2"}},
-        &table);
-    REQUIRE(compiled.succeeded);
-    CHECK(SystemOnly(compiled, PlumeCompileMessageCode::ParameterNotProvided, "npc.Wind.Speed"));
-    REQUIRE(compiled.collectionParameters.Size() == 1);
-    CHECK(compiled.collectionParameters[0].name.View() == "NPC.Wind.Speed");
-    CHECK(CollectionSourceIs(compiled.emitters[0].particleUpdate, "NPC.WIND.speed",
+    const PlumeCompiledSystem lower =
+        CollectionCompile(env, {{"npc.Wind.Speed", "float", "Particles.Q1"}}, &table);
+    REQUIRE(lower.succeeded);
+    if (!lower.messages.IsEmpty()) {
+        PrintCompileMessages(lower.messages);
+    }
+
+    CHECK(lower.messages.IsEmpty());
+    CHECK(lower.collections.IsEmpty());
+    CHECK(lower.collectionParameters.IsEmpty());
+
+    const PlumeCompiledSystem upper =
+        CollectionCompile(env, {{"NPC.WIND.speed", "float", "Particles.Q2"}}, &table);
+    REQUIRE(upper.succeeded);
+    CHECK(upper.messages.IsEmpty());
+    REQUIRE(upper.collectionParameters.Size() == 1);
+    CHECK(upper.collectionParameters[0].name.View() == "NPC.Wind.Speed");
+    CHECK(CollectionSourceIs(upper.emitters[0].particleUpdate, "NPC.WIND.speed",
                              PlumeUniformSourceKind::Collection, 0, 0));
 }
 
