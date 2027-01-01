@@ -551,11 +551,20 @@ struct AttachFixture {
             return false;
         }
 
-        SpawnParams params;
-        params.level = created.Value();
-        auto settingsActor = world->SpawnActor<WorldSettings>(params);
-        if (!settingsActor ||
-            !world->With<WorldSettings>(settingsActor.Value(), [](WorldSettings& value) noexcept {
+        // 편집 World는 Level을 만들 때 WorldSettings도 둔다. 게임 World는 두지 않는다.
+        ObjectHandle settingsActor = world->LevelWorldSettings(created.Value());
+        if (settingsActor.IsNull()) {
+            SpawnParams params;
+            params.level = created.Value();
+            auto spawned = world->SpawnActor<WorldSettings>(params);
+            if (!spawned) {
+                return false;
+            }
+
+            settingsActor = spawned.Value();
+        }
+
+        if (!world->With<WorldSettings>(settingsActor, [](WorldSettings& value) noexcept {
                 value.streaming.enabled = true;
             })) {
             return false;

@@ -210,7 +210,7 @@ TEST(ClassDefaultsRevert_WholeValueStartsFromDefault) {
         // InstancedStruct의 저장 값은 담긴 struct의 Record다. y를 뺀 Record를 만든다.
         const PropertyPathBuffer payload = world.types.Path(TypeIdOf<WholeHolder>(), "payload");
         const RecordUnit unit = baseline.Unit(payload);
-        const Guid dropped = world.types.Path(TypeIdOf<WholePoint>(), "y").steps[0].fieldId;
+        const Guid dropped = StructFieldId<WholePoint>("y");
         auto reader = RecordReader::Open(allocator, unit.payload, TypeIdOf<WholePoint>(), 1, 1);
         REQUIRE(reader);
         RecordBuilder builder(allocator, TypeIdOf<WholePoint>(), 1);

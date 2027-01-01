@@ -185,6 +185,7 @@ struct World {
         fields[0].name = {"Points", 6};
         fields[0].value = {ValueKind::Array, TypeId{}};
         fields[0].element = {ValueKind::Struct, GeneratedType<WholePoint>::Id()};
+        fields[0].maxElements = DefaultMaxElements;
         fieldOps[0].fieldId = PointsId;
         fieldOps[0].external = &pointsOps;
         fieldOps[0].valueNativeType = NativeTypeKey<WholePoint>();

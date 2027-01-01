@@ -4023,7 +4023,7 @@ private:
     Result<bool> NoteOrphanedReference(const LevelExpandedReference& row,
                                        Array<uint32>& counts) noexcept;
     // referrer가 level의 본문에 저장될 객체인지다(지운 Actor와 Component의 것이면 거짓).
-    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) const noexcept;
+    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) noexcept;
     void WarnEntityLink(ObjectHandle referrer, Span<const PathStep> path, const Guid& entity,
                         ErrorCode error) noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).

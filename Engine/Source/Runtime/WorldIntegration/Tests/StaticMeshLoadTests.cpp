@@ -1266,6 +1266,11 @@ struct LoadRig {
             return false;
         }
 
+        // 플레이를 시작한 World에는 navigation을 걸 수 없다.
+        if (navigation != nullptr && !world->SetNavigationSystem(navigation)) {
+            return false;
+        }
+
         return kind == WorldKind::Editor || world->BeginPlay().IsOk();
     }
 
@@ -1552,6 +1557,8 @@ struct LoadRig {
     WorldSubsystemType subsystemTypes[4];
     // StartWorld가 렌더 장면을 만들어 붙일 연결이다(null이면 렌더 장면 없음). World보다 오래 산다.
     RenderSceneConnection* connection = nullptr;
+    // StartWorld가 World에 건다. 이 객체보다 오래 산다.
+    NavigationSystem* navigation = nullptr;
     // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
     OuterSubsystemLookup outer{};
     UniquePtr<World> world;
@@ -1692,8 +1699,8 @@ TEST(MeshLoad_ReplacingALoadTellsNavigation) {
     for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
         rocks::test::navigation_notice::NavigationNoticeRecorder navigation;
         LoadRig rig;
+        rig.navigation = &navigation;
         REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, false, kind));
-        REQUIRE(rig.world->SetNavigationSystem(&navigation));
         ObjectHandle actor;
         ObjectHandle mesh;
         REQUIRE(rig.Spawn(MeshA, actor, mesh));

@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/NotifyFixture.generated.h>
+#include <ReflectionTestFixtures/ValidateFixture.generated.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -18,6 +19,7 @@ using namespace rocks;
 using reflection_fixture::NotifyCached;
 using reflection_fixture::NotifyStyle;
 using reflection_fixture::NotifyWidget;
+using reflection_fixture::ValidRange;
 
 namespace edit_guard_tests_file {
 
@@ -58,6 +60,7 @@ EditWrite WriteCount(void* user, ObjectHandle object, uint32) noexcept {
 TEST(EditGuard_RefusesEveryEntryPoint) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
+    REQUIRE(GeneratedType<ValidRange>::Register(types));
     REQUIRE(GeneratedType<NotifyStyle>::Register(types));
     REQUIRE(GeneratedType<NotifyCached>::Register(types));
     REQUIRE(GeneratedType<NotifyWidget>::Register(types));

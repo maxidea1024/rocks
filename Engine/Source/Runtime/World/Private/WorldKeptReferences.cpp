@@ -7,6 +7,8 @@
 #include <World/KeptLevelReferences.h>
 #include <World/World.h>
 
+#include <World/Component.generated.h>
+
 // 대상을 찾지 못한 펼친 노드 참조 행의 보관이다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절).
 // 편집 World만 보관한다.
 namespace rocks {
@@ -105,7 +107,7 @@ Result<bool> World::NoteOrphanedReference(const LevelExpandedReference& row,
                                                allocator_);
 }
 
-bool World::IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) const noexcept {
+bool World::IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) noexcept {
     const ActorRecord* actor = FindActorRecord(FindActorAround(referrer));
     if (actor == nullptr || actor->level != level || actor->state == ActorState::PendingDestroy) {
         return false;
@@ -116,6 +118,12 @@ bool World::IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) const noe
     while (!inside.IsNull() && inside != actor->handle) {
         if (const ComponentRecord* component = FindComponentRecord(inside); component != nullptr) {
             return !component->pendingDestroy;
+        }
+
+        // 지우기가 끝난 Component는 장부에 없고 객체만 수거될 때까지 남는다.
+        const auto type = objects_.AcquireType(Access(), inside);
+        if (type && type.Value().IsA(ObjectTypeIdOf<Component>())) {
+            return false;
         }
 
         const auto outer = objects_.GetOuter(Access(), inside);
