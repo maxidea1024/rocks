@@ -105,18 +105,23 @@ Result<T> ExpandForward(AssetDiagnostic* failure, ErrorCode error, AssetId asset
     return Result<T>::Failure(error);
 }
 
-bool IsSamePrefabAddress(const PrefabNodeAddress& left, const PrefabNodeAddress& right) noexcept {
-    if (!(left.node == right.node) || left.instancePath.Size() != right.instancePath.Size()) {
+bool IsSamePrefabPath(Span<const Guid> left, Span<const Guid> right) noexcept {
+    if (left.Size() != right.Size()) {
         return false;
     }
 
-    for (usize step = 0; step < left.instancePath.Size(); ++step) {
-        if (!(left.instancePath[step] == right.instancePath[step])) {
+    for (usize step = 0; step < left.Size(); ++step) {
+        if (!(left[step] == right[step])) {
             return false;
         }
     }
 
     return true;
+}
+
+bool IsSamePrefabAddress(const PrefabNodeAddress& left, const PrefabNodeAddress& right) noexcept {
+    return left.node == right.node &&
+           IsSamePrefabPath(left.instancePath.View(), right.instancePath.View());
 }
 
 // set의 NestedInstance 추가 노드 수다(묶음의 추가 중첩 층 수 — 15.22절).
@@ -1285,6 +1290,18 @@ Result<void> PrefabExpander::AppendDeclared(ObjectRegistry& registry,
 }
 
 Result<void> PrefabExpander::NoteReplacedRoots() noexcept {
+    // 사라졌던 root를 클래스가 다시 선언했으면 그 주소의 override는 그 부분의 것이다.
+    for (usize row = replacedRoots_.Size(); row > 0; --row) {
+        const PrefabNodeAddress& from = replacedRoots_[row - 1].from;
+        for (usize node = 0; node < nodes_.Size(); ++node) {
+            if (info_[node].node == from.node &&
+                IsSamePrefabPath(paths_[nodePaths_[node]].path.View(), from.instancePath.View())) {
+                (void)replacedRoots_.TryRemoveAt(row - 1); // 줄이기는 할당하지 않는다
+                break;
+            }
+        }
+    }
+
     for (const ReplacedVanishedRoot& moved : movedRoots_) {
         PrefabReplacedRoot row(allocator_);
         if (!refreshed_->NodeAddress(moved.vanished, row.from)) {

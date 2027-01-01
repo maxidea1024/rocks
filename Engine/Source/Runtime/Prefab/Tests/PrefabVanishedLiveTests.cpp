@@ -261,6 +261,35 @@ TEST(PrefabVanishedLive_RootReplaced) {
     CHECK(IsNear(WorldOf(*side.world, arm).translation, before.translation));
 }
 
+// 사라졌던 root를 일반 부분으로 다시 선언하면 그 주소를 새 root로 옮기던 행이 없어진다.
+TEST(PrefabVanishedLive_ReturnedRootKeepsItsAddress) {
+    LiveScene scene(95);
+    REQUIRE(scene.ready);
+    ChangedSide& side = scene.side;
+    const PrefabInstanceRecord* record = SpawnTracked(side, scene.archetype, LiveFirst);
+    REQUIRE(record != nullptr);
+    ClassWithoutSubobject first(side.allocator);
+    REQUIRE(first.Begin<PlacedActor>() && first.Remove("base") && first.MakeRoot("arm"));
+    first.DropDefaultsHook();
+    const ObjectHandle before[] = {record->actors[0]};
+    Array<ObjectHandle> made(side.allocator);
+    REQUIRE(Reload(side, before, first, made));
+    REQUIRE(side.prefabs->RefreshVanishedInstances() == 1);
+    REQUIRE(record->archetype->ReplacedRoots().Size() == 1);
+
+    // base가 돌아오고 mount가 사라진다.
+    ClassWithoutSubobject second(side.allocator);
+    REQUIRE(second.Begin<PlacedActor>() && second.Remove("mount"));
+    second.DropDefaultsHook();
+    const ObjectHandle after[] = {record->actors[0]};
+    Array<ObjectHandle> remade(side.allocator);
+    REQUIRE(Reload(side, after, second, remade));
+    REQUIRE(side.prefabs->RefreshVanishedInstances() == 1);
+    CHECK(record->archetype->ReplacedRoots().IsEmpty());
+    CHECK(!NodeOfRecord(*record, {}, scene.Part("base")).IsNull());
+    CHECK(NodeOfRecord(*record, {}, scene.Part("mount")).IsNull());
+}
+
 // 같은 reload에서 새로 생긴 선언 부분은 노드가 되고 살아 있는 객체를 가리킨다.
 TEST(PrefabVanishedLive_NewPartJoins) {
     ExpandScene author(92);

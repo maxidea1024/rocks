@@ -488,12 +488,7 @@ PrefabWorld::AdoptRefreshedArchetype(PrefabInstanceRecord& record,
         }
     }
 
-    for (usize index = 0; index < set.removed.Size(); ++index) {
-        if (isGone(set.removed[index]) && !keepEntry(PrefabOverrideEntryKind::Removed, index)) {
-            return outOfMemory();
-        }
-    }
-
+    // 사라진 것을 지운 항목은 옮길 것이 없다. 수집도 삭제 항목은 옮기지 않는다.
     record.nodes = Move(nodes);
     record.lostNodes = Move(lost);
     record.unapplied = Move(unapplied);

@@ -35,6 +35,9 @@ public:
         ObjectGraphLimits limits;
         limits.maxObjects = math::Max(nodes_.Size(), usize{1});
         limits.maxExternalReferences = imports_.Size();
+        // 이미 부르는 쪽의 한도로 읽은 본문이다. 레벨 본문은 기본 한도(64 MiB)보다 클 수 있다.
+        limits.maxBytes = math::Max(limits.maxBytes, graph.Size());
+        limits.maxWork = math::Max(limits.maxWork, uint64{8} * graph.Size());
         if (auto read = ReadGraphNodeTable(allocator_, graph, limits, table_); !read) {
             return read;
         }
