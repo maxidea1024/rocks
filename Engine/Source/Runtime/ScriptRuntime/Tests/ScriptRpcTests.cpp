@@ -353,7 +353,7 @@ TEST(ScriptRpc_OpensTheEngineContext) {
         ScriptRuntime* runtime;
         uint32 count = 0;
         ObjectRegistry* registry = nullptr;
-        ObjectHandle object;
+        ObjectHandle object{};
         RpcTarget target = RpcTarget::AllClients;
         bool fromNetwork = true;
         uint64 tick = 1;
@@ -472,7 +472,7 @@ TEST(ScriptRpc_TellsWhenTheStartBegins) {
     struct Begun {
         Bench* bench;
         uint32 count = 0;
-        ObjectHandle object;
+        ObjectHandle object{};
         int64 trace = -1;
     };
     SystemAllocator allocator;

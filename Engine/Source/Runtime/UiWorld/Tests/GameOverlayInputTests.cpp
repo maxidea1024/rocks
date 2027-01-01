@@ -1,5 +1,6 @@
 #include "GameTextInputBench.h"
 
+#include <Base/InitializerList.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Input/InputState.h>
