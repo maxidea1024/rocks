@@ -264,7 +264,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::MakeHosted(Entry& entry, Allocator
 
     entry.content = WeakPtr<ui::Element>(content.Value());
     if (button && button->Parent() == nullptr) {
-        content = AddButtonRow(allocator, button, content.Value());
+        content = AddButtonRow(allocator, id, button, content.Value());
     }
 
     if (content) {
@@ -275,7 +275,8 @@ Result<SharedPtr<ui::Element>> PanelRegistry::MakeHosted(Entry& entry, Allocator
 }
 
 Result<SharedPtr<ui::Element>>
-PanelRegistry::AddButtonRow(Allocator& allocator, const SharedPtr<ui::Element>& button,
+PanelRegistry::AddButtonRow(Allocator& allocator, StringView id,
+                            const SharedPtr<ui::Element>& button,
                             const SharedPtr<ui::Element>& content) noexcept {
     auto row = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
@@ -283,15 +284,17 @@ PanelRegistry::AddButtonRow(Allocator& allocator, const SharedPtr<ui::Element>& 
         return Result<SharedPtr<ui::Element>>::Failure(!row ? row.Error() : column.Error());
     }
 
-    // 여백도 단추와 함께 사라진다.
-    const ui::Element* shown = button.Get();
+    // 여백도 단추와 함께 사라진다. 단추의 보이기를 읽지 않고 같은 조건을 직접 본다: 부모의 묶음을
+    // 자식보다 먼저 평가하고, 접힌 줄의 자식은 평가하지 않아 단추의 값은 지난 것일 수 있다.
+    const PanelSideHost* host = sideHost_;
     row.Value()->SetContentAlignment(ui::StackAlignment::End, ui::StackAlignment::Center);
     const Result<void> steps[] = {
         row.Value()->SetStyleBrush(ui::StyleBrush::None()),
         row.Value()->SetPadding({SideRowGap, SideRowGap, SideRowGap, SideRowGap}),
         row.Value()->TryAddChild(button),
-        row.Value()->BindVisibility(Delegate<ui::Visibility()>::CreateLambda(
-            [shown]() noexcept { return shown->GetVisibility(); })),
+        row.Value()->BindVisibility(Delegate<ui::Visibility()>::CreateLambda([host, id]() noexcept {
+            return host->IsOpenInSide(id) ? ui::Visibility::Collapsed : ui::Visibility::Visible;
+        })),
         column.Value()->TryAddSlot(row.Value(), {}),
         column.Value()->TryAddSlot(content, ui::Fill(1)),
     };
