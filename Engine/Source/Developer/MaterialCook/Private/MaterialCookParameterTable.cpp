@@ -159,6 +159,7 @@ ParameterTable::Scan(const ParameterTableInputs& inputs, const nodegraph::GraphD
             value.type = metadata.type;
             value.primitiveDataIndex = metadata.primitiveDataIndex;
             value.texture = metadata.texture;
+            value.fontPage = metadata.fontPage;
             // custom primitive data 기본값도 번역과 같은 함수를 거친다.
             double defaults[material::MaxIrComponents] = {};
             value.node = node.id;
@@ -197,6 +198,7 @@ Result<bool> ParameterTable::Merge(
     // 함수 인스턴스 override면 그 값이 기본값이다(텍스처·SVT는 대상 AssetId).
     double defaults[material::MaterialParameterComponents];
     Guid texture = node.texture;
+    int32 fontPage = node.fontPage;
     for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
         defaults[index] = node.defaults[index];
     }
@@ -204,6 +206,7 @@ Result<bool> ParameterTable::Merge(
     if (functionOverride != nullptr) {
         if (material::HasReferenceValue(node.type)) {
             texture = functionOverride->texture;
+            fontPage = functionOverride->fontPage;
         } else {
             for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
                 defaults[index] = functionOverride->values[index];
@@ -217,6 +220,24 @@ Result<bool> ParameterTable::Merge(
                    "in the curve atlas {Atlas}",
                    inputs.rootAsset, node.curve, node.node, owner, node.atlas);
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 글꼴 파라미터는 고른 페이지의 텍스처 파라미터로 적는다(6.15절 5항).
+    const bool isFont = node.type == material::MaterialParameterType::Font;
+    const material::MaterialParameterType type =
+        isFont ? material::MaterialParameterType::Texture : node.type;
+    if (isFont) {
+        const material::MaterialFontFacts* font = inputs.sources->FindFont(texture);
+        const Guid page = font != nullptr ? material::MaterialFontPage(*font, fontPage) : Guid{};
+        if (page == Guid{}) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: parameter node {Node} in {Owner} has no page {Page} in "
+                       "the font {Font}",
+                       inputs.rootAsset, node.node, owner, fontPage, AssetId{texture});
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        texture = page;
     }
 
     const usize at = LowerBound(owner, node.parameterId, kind, layer, callPath);
@@ -236,7 +257,8 @@ Result<bool> ParameterTable::Merge(
             return Result<bool>::Failure(assigned.Error());
         }
 
-        entry.type = node.type;
+        entry.type = type;
+        entry.isFont = isFont;
         entry.primitiveDataIndex = node.primitiveDataIndex;
         entry.texture = texture;
         entry.defaultOwner = defaultOwner;
@@ -252,9 +274,10 @@ Result<bool> ParameterTable::Merge(
     }
 
     Entry& existing = entries_[at];
-    bool same =
-        existing.type == node.type && NameTextEquals(existing.name.View(), node.name.View()) &&
-        existing.primitiveDataIndex == node.primitiveDataIndex && existing.texture == texture;
+    bool same = existing.type == type && existing.isFont == isFont &&
+                NameTextEquals(existing.name.View(), node.name.View()) &&
+                existing.primitiveDataIndex == node.primitiveDataIndex &&
+                existing.texture == texture;
     for (usize index = 0; same && index < material::MaterialParameterComponents; ++index) {
         same = SameBits(existing.defaults[index], defaults[index]);
     }
@@ -607,6 +630,10 @@ Guid ParameterTable::DefaultTexture(uint32 index) const noexcept {
 
     const auto& entry = entries_[index];
     return material::HasReferenceValue(entry.type) ? entry.texture : Guid{};
+}
+
+bool ParameterTable::IsFont(uint32 index) const noexcept {
+    return index < entries_.Size() && entries_[index].isFont;
 }
 
 } // namespace rocks::detail

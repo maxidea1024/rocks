@@ -9,10 +9,14 @@
 #include <CurveAssets/ColorCurveAsset.h>
 #include <CurveAtlas/ColorCurveAtlas.generated.h>
 #include <CurveAtlas/ColorCurveAtlas.h>
+#include <EditorMaterial/MaterialFontValue.generated.h>
+#include <EditorMaterial/MaterialFontValue.h>
 #include <EditorMaterial/MaterialInstanceObject.generated.h>
 #include <EditorMaterial/MaterialInstanceObject.h>
 #include <EditorMaterial/MaterialParameterObject.generated.h>
 #include <EditorMaterial/MaterialParameterObject.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Inspector/InspectorAssetReferenceCell.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Material/Material.generated.h>
@@ -145,6 +149,8 @@ TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
         return GeneratedType<PhysicalMaterial>::Id();
     case MaterialAssetReferenceRole::SpecularProfile:
         return GeneratedType<SpecularProfile>::Id();
+    case MaterialAssetReferenceRole::Font:
+        return GeneratedType<Font>::Id();
     case MaterialAssetReferenceRole::Opaque:
         break;
     }
@@ -216,6 +222,7 @@ Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
          GeneratedType<RuntimeVirtualTexture>::Id()},
         {&GeneratedType<MaterialParameterObject>::Schema, "curve",
          GeneratedType<ColorCurveAsset>::Id()},
+        {&GeneratedType<MaterialFontValue>::Schema, "font", GeneratedType<Font>::Id()},
     };
     for (const ReferenceField& entry : fields) {
         if (IsField(entry.schema(), entry.field, field)) {

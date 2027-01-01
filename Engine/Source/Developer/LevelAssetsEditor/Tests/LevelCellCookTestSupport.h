@@ -61,6 +61,8 @@ struct CellCookOptions {
     const CookProcessorTable* processors = nullptr;
     // null이면 쿠커를 더하지 않은 처리기다.
     const LevelCookProcessor* processor = nullptr;
+    // 있으면 쿠킹한 본문이 만드는 타입을 받는다(CookContext::bodyTypes).
+    Array<TypeId>* bodyTypes = nullptr;
 };
 
 inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
@@ -97,6 +99,7 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.failure = &out.failure;
     context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
+    context.bodyTypes = options.bodyTypes;
     // 저장 태그로 선언한 파생 에셋이다(실행기가 채우는 값과 같다).
     Array<AssetId> derived(scene.env.allocator);
     auto collected =

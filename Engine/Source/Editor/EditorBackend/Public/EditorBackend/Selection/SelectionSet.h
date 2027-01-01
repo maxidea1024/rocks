@@ -84,6 +84,10 @@ public:
     // 기록부 적용 중에도 돈다(같은 Transaction의 선택 단계가 적용 결과를 덮어쓴다).
     usize Prune() noexcept;
 
+    // Prune과 같고, 살아 있지만 이제 고를 수 없는 원소(EditDocument::IsSelectable이 거짓)도 뺀다.
+    // 목록에서 빠진 Actor를 고른 채로 두지 않는다(WorldDocument::SyncActorList).
+    usize PruneUnselectable() noexcept;
+
     // Sparks reload 뒤 원소를 다시 잇는다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절
     // reload remap, 15장 15.13절 2 — 기록부 교체 구간 안에서만). 원소가 pairs의 old면 새 handle로
     // 바꾸고(순서 유지 — 새 handle이 이미 있으면 옛 자리를 뺀다) ended와 살아 있지 않은 원소를
@@ -118,6 +122,10 @@ public:
 
 private:
     friend class detail::SelectionStep;
+
+    // keeps(handle)이 거짓인 원소를 기록 없이 빼고 뺀 수를 준다.
+    template <class Keeps>
+    usize PruneWith(Keeps keeps) noexcept;
 
     // list로 바꾼다(선택 단계 적용 — 살아 있지 않은 handle은 건너뛰고 경고). 바꿨으면 참이다.
     // 오류: 할당 실패 OutOfMemory(선택은 그대로다).

@@ -169,6 +169,10 @@ void EditDocument::NotifyCurrentFolderChanged() noexcept {
         [this](DocumentListener& listener) noexcept { listener.OnCurrentFolderChanged(*this); });
 }
 
+void EditDocument::NotifyActorListChanged() noexcept {
+    Publish([this](DocumentListener& listener) noexcept { listener.OnActorListChanged(*this); });
+}
+
 template <typename Notify>
 void EditDocument::Publish(Notify&& notify) noexcept {
     // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.

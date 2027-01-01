@@ -105,6 +105,18 @@ bool IsPinElementField(const TypeSchema& schema, const MaterialPinElementField& 
            static_cast<bool>(ResolveMaterialAssetReference(element, asset));
 }
 
+// 페이지 필드는 Font 참조에만, 그리고 반드시 준다. 최상위 int32 속성이다(6.15절).
+bool IsValidPageField(const TypeSchema& schema,
+                      const MaterialAssetReferenceField& declared) noexcept {
+    if (declared.role != MaterialAssetReferenceRole::Font) {
+        return declared.pageField.IsEmpty();
+    }
+
+    const FieldSchema* page = FindSchemaField(schema, declared.pageField);
+    return declared.elementSchema == nullptr && page != nullptr &&
+           page->value.kind == ValueKind::Int32;
+}
+
 bool HasPin(Span<const MaterialPinDefinition> pins, StringView key,
             nodegraph::PinDirection direction) noexcept {
     for (const MaterialPinDefinition& pin : pins) {
@@ -250,7 +262,8 @@ Result<void> detail::ValidateNodeDefinition(const MaterialNodeDefinition& defini
                 static_cast<uint8>(references[index].role) >
                     static_cast<uint8>(LastMaterialAssetReferenceRole) ||
                 (references[index].role == MaterialAssetReferenceRole::Opaque) !=
-                    (references[index].assetType != nullptr)) {
+                    (references[index].assetType != nullptr) ||
+                !IsValidPageField(schema, references[index])) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

@@ -50,6 +50,7 @@ internal static class IdePlanTests
 
         Check(IntelliSenseArguments.Classify("/clang:-std=c++23", source).Value == "/std:c++23preview", "C++23 spelling");
         Check(IntelliSenseArguments.Classify("/clang:-std=c17", source).Value == "/std:c17", "C17 spelling");
+        Check(IntelliSenseArguments.Classify("/clang:-std=c23", source).Value == "/std:clatest", "C23 spelling");
         Check(IntelliSenseArguments.OriginalOption("/std:c++23preview") == "/clang:-std=c++23", "translated option reverses");
         foreach (string argument in new[] { "--no-default-config", "/nologo", "/c", "/W4", "/WX", "-Wunique-object-duplication", "/Z7", "/Od", "/O2",
             "/clang:-ffp-contract=off", "-fno-strict-aliasing", "-fno-strict-overflow", "-flto=thin", "-fprofile-instr-generate",

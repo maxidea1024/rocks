@@ -14,8 +14,9 @@
 // artifact 파라미터 slot이 이 표를 번호로 본다. 수 파라미터(Scalar·Vector·DoubleVector — custom
 // primitive data 파라미터 포함)와 텍스처 파라미터가 온다. 그룹·정렬 순위는 UE처럼 에디터 정보라
 // 쿠킹 데이터에 두지 않는다(UE FMaterialCachedParameterEditorInfo). SVT 파라미터는 texture 칸을
-// SVT 번호 공간으로 쓴다(6.14절 2항). TextureCollection·Font·RVT 파라미터는
-// 선행(MPQ-TextureCollection·MPQ-Font·MPQ-VirtualTexture)과 함께 기본 asset 칸을 더한다.
+// SVT 번호 공간으로 쓴다(6.14절 2항). 글꼴 파라미터는 페이지 텍스처를 가리키는 Texture 종류이고
+// isFont가 켜져 있다(6.15절 5항). TextureCollection 파라미터는 선행(MPQ-TextureCollection)과 함께
+// 기본 asset 칸을 더한다.
 //
 // 사용 예:
 //   for (const MaterialParameterInfo& parameter : material.parameters) {
@@ -45,6 +46,9 @@ struct MaterialParameterInfo {
     // 인스턴스다. key.ownerAssetId는 함수 인스턴스로 부르면 늘 그 인스턴스다. 에디터가 고치는
     // 에셋의 값만 바꿔 보이는 데 쓴다(MaterialDraftDefault).
     ROCKS_PROPERTY() AssetId defaultOwner;
+    // 글꼴 파라미터인가다. type은 Texture이고 texture는 글꼴 페이지의 텍스처다. 실행 중에 글꼴을
+    // 바꾸는 쪽(ListMaterialFontParameters)이 보통 텍스처 파라미터와 구분하는 데 쓴다.
+    ROCKS_PROPERTY() bool isFont = false;
 };
 
 } // namespace rocks::material

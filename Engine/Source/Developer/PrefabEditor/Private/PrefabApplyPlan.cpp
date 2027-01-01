@@ -17,6 +17,7 @@
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
 #include "PrefabApplyPlanInternal.h"
+#include "PrefabNativeEditData.h"
 
 // Apply 준비 분류와 고르기 닫힘이다(Docs/Design/Prefab/18-Pf7c1Plan.ko.md 16.29.10절).
 namespace rocks {
@@ -949,6 +950,15 @@ Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
     if (!collectedOk) {
         ClearApplyPlan(out);
         return collectedOk;
+    }
+
+    // 올리기와 variant 만들기는 임시 World의 객체로 저장하므로 이 데이터를 볼 수 있는 것은
+    // 여기뿐이다.
+    if (auto checked =
+            RefusePrefabInstanceNativeEditData(prefabs.GetWorld(), numbers, record->asset, failure);
+        !checked) {
+        ClearApplyPlan(out);
+        return checked;
     }
 
     out.variant = input.variant;

@@ -58,7 +58,7 @@ struct Fixture {
                 Add(MaterialParameterType::Texture, "Detail", 0) &&
                 Add(MaterialParameterType::StaticSwitch, "Switch") &&
                 Add(MaterialParameterType::DynamicBool, "Toggle") &&
-                Add(MaterialParameterType::Font, "Label") &&
+                Add(MaterialParameterType::Texture, "Label") &&
                 Add(MaterialParameterType::Scalar, "Glow", NoMaterialReference, true) &&
                 Add(MaterialParameterType::Scalar, "Dup") &&
                 Add(MaterialParameterType::Scalar, "Dup") &&
@@ -66,6 +66,8 @@ struct Fixture {
                 Add(MaterialParameterType::RuntimeVirtualTexture, "Ground", 2);
         if (ready) {
             table[GlowSlot].defaults[0] = 0.25;
+            // 글꼴 파라미터는 페이지 텍스처를 가리키는 Texture 항목이다(MaterialSystem 6.15절 5항).
+            table[LabelSlot].isFont = true;
         }
     }
 
@@ -200,9 +202,6 @@ TEST(MaterialRuntime_DynamicInstanceSetValues) {
     auto staticValue = instance.SetBool(SwitchSlot, true);
     REQUIRE(!staticValue);
     CHECK(staticValue.Error() == ErrorCode::Unsupported);
-    auto font = instance.SetTexture(LabelSlot, 0);
-    REQUIRE(!font);
-    CHECK(font.Error() == ErrorCode::Unsupported);
     auto range = instance.SetScalar(SlotCount, 1.0f);
     REQUIRE(!range);
     CHECK(range.Error() == ErrorCode::InvalidArgument);
@@ -214,6 +213,12 @@ TEST(MaterialRuntime_DynamicInstanceSetValues) {
     auto badType = instance.SlotType(SlotCount);
     REQUIRE(!badType);
     CHECK(badType.Error() == ErrorCode::InvalidArgument);
+
+    // 글꼴 파라미터의 페이지도 텍스처로 바꾼다. 표시는 사본에 남는다.
+    REQUIRE(instance.SetTexture(LabelSlot, 0));
+    CHECK(instance.Parameters()[LabelSlot].texture == 0);
+    CHECK(instance.Parameters()[LabelSlot].isFont && !instance.Parameters()[MaskSlot].isFont);
+    CHECK(instance.Version() == 8);
 }
 
 // 텍스처: 번호는 NoMaterialReference이거나 칸 수 미만, SetTextureCount는 처음 칸 수 이상이고 쓰는

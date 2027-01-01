@@ -44,11 +44,12 @@ public static class IntelliSenseArguments
     };
 
     // 철자를 바꿔 넘긴다. IntelliSense는 /clang: 접두를 모른다. clang-cl 17 이상의 /std:c++latest는 C++26이라 C++23은 미리 보기 철자다
-    // (V11에서 받지 않으면 /std:c++latest로 바꾼다, 8.5절).
+    // (V11에서 받지 않으면 /std:c++latest로 바꾼다, 8.5절). C23에는 번호 철자가 없어 /std:clatest다.
     private static readonly Dictionary<string, string> Translated = new(StringComparer.Ordinal)
     {
         ["/clang:-std=c++23"] = "/std:c++23preview",
-        ["/clang:-std=c17"] = "/std:c17"
+        ["/clang:-std=c17"] = "/std:c17",
+        ["/clang:-std=c23"] = "/std:clatest"
     };
 
     // 버린다: 진단·출력 형식, 코드 생성, clang 설정 파일 탐색. 최적화 인자가 만드는 미리 정의 매크로는 정책 ide-invisible-macro가 제품

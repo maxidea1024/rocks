@@ -38,7 +38,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             bool includesWrapper = false;
             foreach (IncludeLine include in IncludeLines(text))
             {

@@ -40,11 +40,14 @@ enum class MaterialAssetReferenceRole : uint8 {
     Opaque = 12,
     // 런타임 가상 텍스처(RuntimeVirtualTexture — Hard, referencedVirtualTextures,
     // Docs/Design/VirtualTexture 7.5절).
-    VirtualTexture = 13
+    VirtualTexture = 13,
+    // 글꼴(Font — Build 의존). 번역은 참조 선언의 pageField가 정한 페이지 텍스처를
+    // 읽는다(6.15절).
+    Font = 14
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::VirtualTexture;
+    MaterialAssetReferenceRole::Font;
 
 } // namespace rocks::material

@@ -82,7 +82,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
    - 행 staging·`WriteSaveFields`가 실패하면 이번에 둔 본문·행·navigation bulk를 모두 `UnstageBulk`한다(필드는 그대로라 아무것도 그 bulk를 가리키지 않는다 — 실패한 저장마다 저장소가 쌓이지 않게).
    - 그 뒤 `Save`가 실패하면 필드가 이번 bulk를 가리키므로 그대로 둔다. 다음 저장이 3의 규칙으로 같은 byte의 행을 이어 쓰고, 가리키지 않게 된 bulk는 저장이 뺀다.
 
-**배치 prefab이 펼친 객체**(Level `spawnedActors`의 Actor와 그 아래)는 본문 노드가 아니라 행이 없다. 그 객체의 native 편집 데이터는 레벨에 저장되지 않는다. 원형이 prefab 패키지에 있기 때문이다. 이것은 범위 밖이다(prefab 패키지의 같은 표는 Prefab 문서가 정할 때 — 지형은 prefab에 넣지 않는다).
+**배치 prefab이 펼친 객체**(Level `spawnedActors`의 Actor와 그 아래)는 본문 노드가 아니라 행이 없다. 그 객체의 native 편집 데이터는 레벨에 저장되지 않는다. 원형이 prefab 패키지에 있기 때문이다. 이것은 범위 밖이다(prefab 패키지의 같은 표는 Prefab 문서가 정할 때 — 지형은 prefab에 넣지 않는다). 그래서 native 편집 데이터가 있는 객체를 prefab으로 저장하거나 원형에 올리면 `Unsupported`·`PrefabUnsaveableNode`로 거절하고 객체마다 Error를 남긴다(`PrefabNativeEditData.cpp`, 식생 FL1b). hook이 0 byte를 쓰는 객체는 잃을 것이 없어 받는다.
 - 저장은 hook 있는 펼친 객체마다 Warning 한 줄(Actor·노드 타입 — "편집 데이터는 저장되지 않는다")을 남기고 저장을 막지 않는다.
 
 **오류**: hook 오류는 그 오류와 Error 로그(형 이름·Actor)이고 저장하지 않는다. 패키지는 dirty가 아니다(LP3e 거부 규칙과 같다). 0 byte로 바꾸지 않는다. 바꾸면 편집 원천을 조용히 잃는다.

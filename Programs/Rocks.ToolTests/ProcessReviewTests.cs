@@ -123,13 +123,14 @@ internal static class ProcessReviewTests
         {
             using TemporaryDirectory temporary = new();
             string childId = temporary.FilePath("child.pid");
-            long started = Stopwatch.GetTimestamp();
+            long ready = 0;
             try
             {
                 bool rejected = false;
                 try
                 {
-                    await ProcessRunner.RunAsync(SelfProcess.Command(["child", "--review-fork-pipe", childId], options.Root, TimeSpan.FromSeconds(1)));
+                    await SelfProcess.RunWithDeadlineAfterReadyAsync(["child", "--review-fork-pipe", childId], options.Root,
+                        TimeSpan.FromSeconds(1), onReady: () => ready = Stopwatch.GetTimestamp());
                 }
                 catch (TimeoutException)
                 {
@@ -142,8 +143,8 @@ internal static class ProcessReviewTests
                 }
 
                 Verify.That(rejected, "An open descendant pipe was reported as successful completion");
-                Verify.That(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(9), "Pipe drain ignored its deadline");
-                Verify.That(File.Exists(childId), "Fixture never spawned the pipe-holding child");
+                Verify.That(ready != 0 && File.Exists(childId), "Fixture never spawned the pipe-holding child");
+                Verify.That(Stopwatch.GetElapsedTime(ready) < TimeSpan.FromSeconds(9), "Pipe drain ignored its deadline");
             }
             finally
             {
@@ -281,6 +282,7 @@ internal static class ProcessReviewTests
 
             using Process child = Process.Start(start) ?? throw new InvalidOperationException("Could not start child fixture");
             await File.WriteAllTextAsync(arguments[1], child.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SelfProcess.ReportReady();
             return 0;
         }
 
