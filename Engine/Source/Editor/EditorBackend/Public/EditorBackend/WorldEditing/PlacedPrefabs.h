@@ -15,7 +15,7 @@ class World;
 
 } // namespace rocks
 
-// 레벨에 prefab을 놓고, 찾고, 지우는
+// 레벨에 prefab을 놓고, 찾고, 옮기고, 지우는
 // 편집이다(Docs/Design/Prefab/37-Pf10LevelEditing.ko.md 16.45.4절). 놓은 인스턴스는 열쇠로
 // 주고받는다. 되살리거나 다시 펼쳐도 열쇠는 그대로다. 모두 게임 스레드 전용이고 편집 World에만
 // 쓴다.
@@ -112,6 +112,26 @@ ROCKS_EDITORBACKEND_API Result<void> ListPlacedPrefabs(const World& world, Objec
 // 없는 열쇠는 아무것도 더하지 않는다. 오류: 할당 실패.
 ROCKS_EDITORBACKEND_API Result<void> AppendPlacedActors(const World& world, const Guid& key,
                                                         Array<ObjectHandle>& out) noexcept;
+
+// 인스턴스들을 통째로 옮기고 기록한다(undo 한 번). transforms는 keys와 크기가 같고 World
+// 좌표(cm)다. 배치의 자리만 바꾸므로 override가 생기지 않고, 원형에서 루트의 자리를 고치면 그대로
+// 따라온다. 펼치지 못한 배치도 옮긴다. 자리가 그대로인 것은 기록에서 뺀다. 하나라도 실패하면 모두
+// 처음 자리에 둔다. 열린 Transaction이 없으면 기록하지 않는다(Warning). 끄는 동안의 이동은
+// PlacedPrefabMove를 쓴다.
+//
+// 사용 예(고른 인스턴스를 위로 1m):
+//   const PlacedPrefab placed = FindPlacedPrefab(world, actor);
+//   Transform to = placed.transform;
+//   to.translation.z += 100.0;
+//   TransactionScope transaction(history, title);
+//   auto moved = MovePlacedPrefabsRecorded(history, world, Span<const Guid>(&placed.key, 1),
+//                                          Span<const Transform>(&to, 1));
+//
+// 오류: 빈 목록·크기가 다름·빈 열쇠·겹친 열쇠·무효 Transform InvalidArgument, 없는 열쇠 NotFound,
+// 서비스가 없음·읽기 전용 레벨 Unsupported, Tick이나 hook 안·다른 편집 진행 중 Busy, 할당 실패.
+ROCKS_EDITORBACKEND_API Result<void>
+MovePlacedPrefabsRecorded(TransactionHistory& history, World& world, Span<const Guid> keys,
+                          Span<const Transform> transforms) noexcept;
 
 // 배치를 열쇠로 지우고 기록한다(undo 한 번). 펼치지 못한 배치도 지운다. 레벨의 다른 Actor가
 // 가리키던 강한 참조는 끊고 함께 기록한다. 하나라도 지우지 못하면 모두 되살린다. 보통 Actor와 섞인

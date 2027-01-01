@@ -387,9 +387,10 @@ public:
 - 물어볼 서비스가 없는 문서는 값 편집도 모두 막는다.
 
 **옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮겨도 하나다. 처음 편집에서 하나가 실패하면 앞서 옮긴 것을 되돌린다.
-- `PlacedPrefabMove`는 끄는 동안 `SetPrefabInstanceTransform`만 부르고 `Commit`에서 단계를 하나 더한다. 처음과 끝이 같으면 더하지 않는다.
+- 펼치지 못해 보관한 배치도 옮긴다. 되돌릴 때 다시 열쇠로 찾으므로 그 사이 펼쳐졌거나 펼치지 못하게 되었어도 된다.
+- `PlacedPrefabMove`는 끄는 동안 `SetPrefabInstanceTransform`만 부르고 `Commit`에서 단계를 하나 더한다. 처음과 끝이 같으면 더하지 않는다. 부르는 쪽이 `Begin`부터 `Commit`까지 Transaction을 열어 두고, 그래서 그동안 undo와 redo는 `Busy`다.
 - 옮겨 놓은 Level에서도 shear 검사는 필요 없다(37장 16.45.8절).
-- "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 뺀 수를 알린다. 지금은 `TargetIssue`에 기대어 인스턴스를 거르므로, 문지기를 좁히는 커밋에서 `IsPlacedPrefabObject`로 바꾼다.
+- "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 그 수를 알린다(`SimulationChanges::unevenPrefabs`). Actor 하나만 골라도 모든 루트를 본다. 인스턴스인지는 `IsPlacedPrefabObject`로 가린다. 안의 값은 보통 편집처럼 쓰여 override가 된다.
 
 **이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.
 
