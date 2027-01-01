@@ -658,7 +658,10 @@
       "source": "This font draws its glyphs on demand. Only prebaked fonts can be used in a material."
     },
     "MaterialEditor.Instance.Font.PageOutOfRange": {
-      "source": "Font page {Page} does not exist. The font has {Count, plural, one {# page} other {# pages}}."
+      "source": "Font page {Page} does not exist. The font has {Count, plural, one {# page} other {# pages}}.",
+      "args": {
+        "Count": "number"
+      }
     },
     "MaterialEditor.Instance.FontValues": {
       "source": "Font Parameter Values"
