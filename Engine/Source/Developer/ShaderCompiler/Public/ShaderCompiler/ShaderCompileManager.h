@@ -193,6 +193,8 @@ struct ShaderCompileManagerConfig {
     ShaderSourceLayout sourceLayout = ShaderSourceLayout::Compact;
     // 전처리한 글의 메모리 상한이다(기본값이 제품 값이고 시험은 줄인 값을 준다).
     usize maxRetainedSourceBytes = MaxRetainedShaderSourceBytes;
+    // 멈춘 워커로 보는 시간이다(ShaderWorkerLaunch::hungJobMilliseconds). 0이면 판정하지 않는다.
+    uint32 hungJobMilliseconds = DefaultShaderHungJobMilliseconds;
     // 시험 hook job(ShaderCompileJob::testHook)을 받는 워커다(SC7).
     bool testHooks = false;
     // 모든 채널에 거는 시험 hook이다(SC7 held — 제품 코드는 걸지 않는다).
