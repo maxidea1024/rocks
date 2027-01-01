@@ -254,12 +254,18 @@ float4 VolumetricCloudComposeWeighted(float2 pixelCenter, float pixelKm, int2 co
     const float relative = VolumetricCloudComposeNearWeightMultiplier / max(pixelKm, VolumetricCloudComposeBehindOffsetKm);
     float4 weights = float4(0.5625, 0.1875, 0.0625, 0.1875) / (gap * relative + 1.0);
     weights /= dot(weights, float4(1.0, 1.0, 1.0, 1.0));
-    const float4 result = weights.x * VolumetricCloudComposeAt(coord0, depth0, pixelKm) +
-                          weights.y * VolumetricCloudComposeAt(coord1, depth1, pixelKm) +
-                          weights.z * VolumetricCloudComposeAt(coord2, depth2, pixelKm) +
-                          weights.w * VolumetricCloudComposeAt(coord3, depth3, pixelKm);
-    const float frontKm = min(dot(weights, float4(depth0.x, depth1.x, depth2.x, depth3.x)), pixelKm);
-    return VolumetricCloudLateFog(pixelCenter, frontKm, result);
+    const float4 cloud0 = VolumetricCloudComposeAt(coord0, depth0, pixelKm);
+    const float4 cloud1 = VolumetricCloudComposeAt(coord1, depth1, pixelKm);
+    const float4 cloud2 = VolumetricCloudComposeAt(coord2, depth2, pixelKm);
+    const float4 cloud3 = VolumetricCloudComposeAt(coord3, depth3, pixelKm);
+    const float4 result = weights.x * cloud0 + weights.y * cloud1 + weights.z * cloud2 + weights.w * cloud3;
+    // 늦은 안개를 덮을 거리는 구름이 가린 만큼 가중한 앞 깊이다. 구름이 없는 텍셀의 앞 깊이는 광선의 끝이라, 그대로
+    // 평균하면 가까운 구름이 먼 안개 색이 된다(19). 덮개가 없으면 안개도 없어 거리는 아무 값이나 된다.
+    const float4 cover = weights * (1.0 - float4(cloud0.a, cloud1.a, cloud2.a, cloud3.a));
+    const float4 frontKm = min(float4(depth0.x, depth1.x, depth2.x, depth3.x), pixelKm);
+    const float coverSum = dot(cover, float4(1.0, 1.0, 1.0, 1.0));
+    const float fogKm = coverSum > 0.0 ? dot(cover, frontKm) / coverSum : pixelKm;
+    return VolumetricCloudLateFog(pixelCenter, fogKm, result);
 }
 
 // min/max 합성 값이다(44.5g절 VC8c). 이웃 넷의 깊이는 (x 앞, y 장면, z closest, w furthest) km다.
