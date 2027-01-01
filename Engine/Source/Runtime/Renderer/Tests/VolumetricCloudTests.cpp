@@ -987,10 +987,10 @@ TEST(Renderer_VolumetricCloudConstants) {
           constants.cloudEmptySpaceSkipping.z == 1.0f &&
           constants.cloudEmptySpaceSkipping.w == 400.0f);
     // 가까운 매질의 간격(44.5g절 VC8c 21 — 기본 4 m)은 반사와 하늘빛 capture view에서 0이다.
-    render::VolumetricCloudViewInputs reflectionView = view;
-    reflectionView.reflection = true;
+    render::VolumetricCloudViewInputs nearlessView = view;
+    nearlessView.reflection = true;
     CHECK(render::ComputeVolumetricCloudConstants(cloud, render::RenderSkyAtmosphereDesc{},
-                                                  settings, reflectionView)
+                                                  settings, nearlessView)
               .cloudEmptySpaceSkipping.w == 0.0f);
     // 가려진 표본의 그림자 표본을 줄이는 몫(44.5g절 14항)은 기본 0이고 0–1로 자른다.
     CHECK(constants.cloudGroundAlbedo.w == 0.0f);
