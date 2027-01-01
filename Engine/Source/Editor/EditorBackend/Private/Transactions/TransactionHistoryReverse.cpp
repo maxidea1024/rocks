@@ -97,8 +97,8 @@ struct TransactionHistory::ReversalWork {
     explicit ReversalWork(TransactionHistory& owner) noexcept
         : history(owner), chosen(owner.allocator_), shared(owner.allocator_),
           kept(owner.allocator_), items(owner.allocator_), adopted(owner.allocator_),
-          candidates(owner.allocator_), slots(owner.allocator_), scratch(owner.allocator_),
-          refused(owner.allocator_) {
+          holding(owner.allocator_), candidates(owner.allocator_), slots(owner.allocator_),
+          scratch(owner.allocator_), refused(owner.allocator_) {
     }
 
     Result<void> Build(Span<const uint64> ids, const ReversalFilter& chosenBy) noexcept {
@@ -297,6 +297,11 @@ struct TransactionHistory::ReversalWork {
             return blocker->flag ? ReversalKeep::RemovedLater : ReversalKeep::EditedLater;
         }
 
+        // 남기는 객체를 담는 목록은 되돌리지 않는다. 되돌리면 객체가 목록 없이 남는다.
+        if (claim.kind == StepClaimKind::Write && holding.FindCollision(claim) != nullptr) {
+            return ReversalKeep::CreatedObjectKept;
+        }
+
         // 남기는 객체에 붙이거나 그것을 가리키는 것은 되돌려도 그 객체가 그대로다.
         return claim.kind != StepClaimKind::Use && adopted.Contains(claim.object)
                    ? ReversalKeep::CreatedObjectKept
@@ -383,9 +388,15 @@ struct TransactionHistory::ReversalWork {
         Keep(candidates.TryPushBack(Move(candidate)));
     }
 
-    // 남기는 만들기의 객체들이다. 그 안의 고른 편집도 남긴다.
+    // 남기는 만들기의 객체들과 그것을 담는 목록이다. 그 안의 고른 편집도 남긴다.
     void Adopt() noexcept {
         for (const StepClaim& claim : scratch) {
+            if (claim.kind == StepClaimKind::Write && holding.FindCollision(claim) == nullptr) {
+                Keep(holding.Add(claim, false));
+                grew = true;
+                continue;
+            }
+
             if (claim.kind != StepClaimKind::Exists || adopted.Contains(claim.object)) {
                 continue;
             }
@@ -547,6 +558,8 @@ struct TransactionHistory::ReversalWork {
     ClaimIndex items;
     // 남기는 만들기의 객체다.
     HashMap<ObjectHandle, bool> adopted;
+    // 남기는 만들기가 객체를 담은 목록 자리다(에셋 안 객체 — 63.4절).
+    ClaimIndex holding;
     Array<Candidate> candidates;
     Array<Slot> slots;
     Array<StepClaim> scratch;

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include "../Transactions/ImportPins.h"
 #include "AttachRecord.h"
 #include "RootLinks.h"
 
@@ -51,7 +52,7 @@ struct ChildOrder {
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
         : nodes(allocator), snapshot(allocator), nativeData(allocator), imports(allocator),
-          strongImports(allocator), pins(allocator), orders(allocator), orderedChildren(allocator) {
+          pins(allocator), orders(allocator), orderedChildren(allocator) {
     }
 
     ObjectHandle root{};
@@ -67,11 +68,9 @@ struct SubtreeEntry {
     // NP1 — 형 hook 짝, nodes 순서. hook 있는 노드가 없으면 비었다).
     Array<uint8> nativeData;
     Array<ObjectHandle> imports;
-    // imports 중 강한 것이다(덮던 단계를 버린 뒤 다시 고정 — RefreshPins).
-    Array<ObjectHandle> strongImports;
-    // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은 기록부가
-    // 놓게 한다).
-    Array<RootRef<Object>> pins;
+    // "없음" 동안 쥐는 강한 import와 그 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은
+    // 기록부가 놓게 한다).
+    ImportPins pins;
     // 자식이 둘 이상인 노드의 자식 순서다(되살리기는 노드 순서로 다시 링크한다 — 되살린 뒤
     // 맞춘다).
     Array<ChildOrder> orders;
@@ -178,7 +177,7 @@ public:
     // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정하고, 있는 일반 하위 객체 항목의
     // 있음 고정을 지금 상태에 맞춘다.
     void RefreshPins(const TransactionHistory& history) noexcept override;
-    // 항목의 root·owner·imports·strongImports·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
+    // 항목의 root·owner·imports·고정 대상·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
     // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
     // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
     // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
@@ -226,8 +225,6 @@ private:
     void RestoreOrders(const SubtreeEntry& entry) noexcept;
     // 스냅샷·import·고정·자식 순서를 버린다.
     static void DropSnapshot(SubtreeEntry& entry) noexcept;
-    // entry의 강한 import를 고정한다(실패는 Warning — 되살리기가 그 import의 실패로 알린다).
-    void PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept;
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
     // 둔다).
     Result<void> RebuildObjects() noexcept;
