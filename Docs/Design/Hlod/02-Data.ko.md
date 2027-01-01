@@ -78,7 +78,7 @@ struct HlodGridSettings {
 
 | 자리 | 칸 | 기본 | 뜻 |
 |---|---|---|---|
-| `Actor` | `includeInHlod` | 참 | 거짓이면 이 Actor는 HLOD의 소스가 아니다. UE는 `AInfo` 파생과 시험용 Actor(`AFunctionalTest`)에서 거짓이지만, 그런 Actor에는 소스가 되는 Component가 없거나 드물어 예외를 두지 않는다 |
+| `Actor` | `includeInHlod` | 참 | 거짓이면 이 Actor는 HLOD의 소스가 아니다. `Embedded` 레벨 인스턴스면 안쪽 Actor도 모두 아니다. UE는 `AInfo` 파생과 시험용 Actor(`AFunctionalTest`)에서 거짓이지만, 그런 Actor에는 소스가 되는 Component가 없거나 드물어 예외를 두지 않는다 |
 | `Actor` | `hlodLayer` | 비어 있음 | 비면 2.3.1절의 차례로 정한다 |
 | `PrimitiveComponent` | `includeInHlod` | 참 | 거짓이면 이 Component만 뺀다 |
 | `PrimitiveComponent` | `hlodBatching` | `None` | `None`, `Instances`, `MeshSections`. 층이 무엇이든 이 Component를 인스턴스로 두거나, 합치되 머티리얼을 굽지 않는다 |
@@ -100,7 +100,7 @@ struct HlodGridSettings {
 Actor는 다음을 모두 만족해야 한다(UE `AActor::IsHLODRelevant`, `ENG/Private/Actor.cpp:6830`).
 
 - 공간 셀에 든다. 늘 올라와 있는 Actor는 대신할 필요가 없다. 셀은 쿠킹과 같은 나누기가 정하므로, 참조로 묶여 공간 밖으로 간 Actor도 여기서 빠진다.
-- `includeInHlod`가 참이고, 편집 전용이 아니고, 게임에서 숨기지 않았다.
+- 자기와, 자기가 든 `Embedded` 레벨 인스턴스 Actor(중첩이면 모두)의 `includeInHlod`가 참이고, 편집 전용이 아니고, 게임에서 숨기지 않았다.
 - 소스가 되는 Component가 하나는 있다.
 
 Component의 조건(UE `UStaticMeshComponent::IsHLODRelevant`, `ENG/Private/Components/StaticMeshComponent.cpp:3037`):

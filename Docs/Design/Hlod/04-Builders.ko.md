@@ -58,8 +58,6 @@ public:
 | `filter` | `None` | 작은 것을 뺀다: `None`, `MinExtent`, `MinArea`, `MinVolume` |
 | `filterValue` | 0 | 인스턴스의 상자로 잰다. cm, cm², cm³ |
 
-만든 Component의 WPO는 늘 끈다. 먼 거리에서 흔들림은 보이지 않고 비용만 든다. 머티리얼에 WPO가 있는지는 보지 않는다. 보면 머티리얼을 고칠 때마다 결과가 달라진다.
-
 `filter`로 뺀 것은 다음 단계에도 없다. 다음 단계의 소스가 이 단계의 결과이기 때문이다(UE도 그렇다).
 
 ## 4.3 합치기(`Merge`)
@@ -68,7 +66,7 @@ public:
 
 1. 소스마다 LOD를 고른다: `ByDistance`(기본 — 가시 거리에서 그 LOD의 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`.
 2. world 변환을 적용하고 소스 상자의 중심을 메시 원점으로 삼는다. 메시의 위치는 float라 world 원점에서 멀면 떨린다. 음수 배율이면 삼각형 차례를 뒤집는다.
-3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다. 결과는 Component 하나라 소스마다 다른 값을 갖지 못한다. 그리는 설정은 기본값이고(그림자는 층의 `castShadow`) overlay 머티리얼은 없다(줄이기와 감싸기도 같다). 머티리얼을 굽지 않으면 custom primitive data와 인스턴스별 값도 사라진다. 그 값으로 색을 정하는 물체는 인스턴스 층이나 머티리얼을 굽는 층을 쓴다.
+3. 같은 머티리얼(같은 에셋, 또는 부모와 값이 모두 같은 인스턴스)의 구간을 합친다. 결과는 Component 하나라 소스마다 다른 값을 갖지 못한다. 그리는 설정은 기본값이고(그림자는 층의 `castShadow`) overlay 머티리얼은 없다(줄이기와 감싸기도 같다). 머티리얼을 굽지 않으면 custom primitive data와 인스턴스별 값도 사라지고, 물체의 위치와 방향은 합친 메시의 것이 된다. 그 값으로 모습을 정하는 물체는 인스턴스 층이나 머티리얼을 굽는 층을 쓴다.
 4. `bakeMaterials`면 4.5–4.6절로 머티리얼을 하나로 굽는다. 거짓(기본)이면 소스 머티리얼을 그대로 쓴다.
 5. 삼각형이 메시 에셋의 한도를 넘거나 상자가 너무 넓어 위치 정밀도가 모자라면 메시를 나눈다. 나누는 기준은 소스 상자의 정해진 등분이라 결과가 결정적이다.
 
@@ -79,7 +77,7 @@ public:
 | `bakeMaterials` | 거짓 |
 | `mergeEquivalentMaterials` | 참 |
 | `cullUnderTerrain`(HL7) | 거짓 — 지형 아래에 완전히 묻힌 삼각형을 뺀다 |
-| `polyte` | `Auto` — 소스 가운데 Polyte 메시가 있으면 켠다. `On`, `Off` |
+| `polyte` | `Auto` — 소스 가운데 Polyte 메시가 있으면 켠다. `On`, `Off`. 켠 결과는 소스에 모양 보존(`shapePreservation`)을 켠 것이 있으면 `PreserveArea`다. 없으면 잎이 멀수록 성겨진다 |
 
 ## 4.4 줄이기(`Simplify`)와 감싸기(`Wrap`)
 
@@ -112,7 +110,7 @@ public:
 
 ### 4.4.3 보이지 않는 면
 
-껍데기나 메시의 면마다 정해진 방향 묶음으로 광선을 쏴 하나라도 밖으로 나가면 보이는 면이다. 방향은 고정된 표라 결정적이다. `occludeFromBelow`(기본 참)면 아래쪽 방향은 밖으로 치지 않는다.
+껍데기나 메시의 면마다 정해진 방향 묶음으로 광선을 쏴 하나라도 밖으로 나가면 보이는 면이다. 방향은 고정된 표라 결정적이다. `occludeFromBelow`(기본 참)면 아래쪽 방향은 밖으로 치지 않는다. 광선은 masked에서 잘린 점을 지나친다. 철망 안의 물체는 보이는 것이다.
 
 가려진 것으로 판정하는 것은 자기 셀의 소스만이다. 다른 셀의 물체는 따로 오르내린다.
 
@@ -135,7 +133,7 @@ public:
 
 **UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 빈 texel을 모두 가장 가까운 chart의 색으로 메운다. 4 texel이면 mip 2까지 이웃 chart가 섞이지 않는다. 다음 단계가 이어받는 거리는 대개 두 배(mip 1)라 넉넉하다. 가장 먼 단계는 더 작은 mip까지 쓰지만 그때는 chart 하나가 몇 화소다.
 
-합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 world 위치·인스턴스별 값·custom primitive data·물체 변환을 읽지 않으면 atlas 자리를 함께 쓴다. 읽는지는 Material IR로 안다.
+합치기에서 머티리얼을 굽는 때는 원래 UV가 겹치지 않는 메시면 그것을 배치만 하고(`LayoutLightmapUvs`), 아니면 펴기를 쓴다. `LayoutLightmapUvs`는 지금 `MeshTools`의 Private에 있다(8.4절 R8). 같은 메시와 같은 머티리얼의 인스턴스들은, 머티리얼이 인스턴스마다 달라지는 값을 읽지 않으면 atlas 자리를 함께 쓴다. 그런 값인지는 따로 늘어놓지 않고 평가기의 판정(`BakeMaterialContextValues.cpp`)으로 안다. HLOD에서는 그 판정이 빼 둔 셋도 달라지는 값으로 친다: `PerInstance*`, `PixelNormal`, 근사로 표시한 view 값(카메라와 반사 벡터). 법선을 world 공간으로 내는 머티리얼(`tangentSpaceNormal`이 거짓)도 함께 쓰지 않는다.
 
 ## 4.6 머티리얼 굽기
 
@@ -144,7 +142,7 @@ public:
 결과 텍스처의 texel마다 소스의 표면 점을 찾고, 그 점에서 소스 머티리얼을 CPU로 평가한다.
 
 - 합치기: texel이 소스 삼각형에 바로 대응한다.
-- 줄이기·감싸기: 껍데기의 점에서 법선 양쪽으로 광선을 쏴 소스의 가장 가까운 면을 찾는다. 거리의 상한은 목표 오차의 4배이고, 넘으면 이웃 texel로 메운다. 메운 비율이 10%를 넘으면 보고에 적는다. 투명한 점(masked에서 잘린 곳)은 지나쳐 계속 찾는다.
+- 줄이기·감싸기: 껍데기의 점에서 법선 양쪽으로 광선을 쏴 소스의 가장 가까운 면을 찾는다. 거리의 상한은 목표 오차의 4배이고, 그 안에 면이 없으면 이웃 texel로 메운다. 메운 비율이 10%를 넘으면 보고에 적는다. masked에서 잘린 점을 만나면 줄이기는 투명한 texel로 적고, 감싸기는 지나쳐 계속 찾는다. 줄이기의 결과에는 카드와 철망의 모양이 그대로 남아 구멍도 있어야 하고, 감싸기의 껍데기는 닫혀 있기 때문이다.
 
 UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그린다(MaterialBaking). Rocks는 CPU 평가기를 쓴다(HLD4): GPU 없는 명령 실행에서 돌고, 기계마다 같은 결과가 나와 key로 재사용할 수 있고, Ignis가 이미 쓰고 있다.
 
@@ -152,7 +150,7 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 `BakeMaterialUse`에 `Hlod`를 더한다. 얻는 값은 base color, normal, metallic, roughness, specular, emissive, opacity mask, ambient occlusion이다. 이 가운데 metallic, roughness, specular, AO는 평가기에 없어 더한다(R1). 라이트맵만을 위한 보정(Ignis의 `diffuseBoost`, `emissiveBoost`)은 적용하지 않는다. 입력은 표면 점의 UV들, 정점 색, 법선·접선, world 위치, 물체 변환, 인스턴스별 값, custom primitive data이고, 시간은 0, 카메라는 그 면을 법선 방향에서 가시 거리만큼 떨어져 본다.
 
-결과는 텍스처 넷까지다.
+결과는 텍스처 넷까지다. A의 opacity mask는 소스의 mask 값이 아니라, 표본마다 소스의 잘림 기준(`opacityMaskClipValue`)으로 자른 결과(0이나 1)의 평균이다. 기준은 머티리얼마다 다르고 결과 머티리얼은 하나이기 때문이다. 결과 머티리얼과 아래의 덮는 비율은 0.5를 기준으로 한다. Unlit인 점은 base color와 specular를 0으로 적는다. 화면에 쓰지 않던 값이다.
 
 | 텍스처 | 채널 | 형식 |
 |---|---|---|
@@ -163,7 +161,7 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 한 채널이 모두 같은 값이면 텍스처 대신 머티리얼 인스턴스의 상수로 넣는다. 텍스처의 그룹은 `HierarchicalLOD`, 가상 텍스처로 바꾸지 않고, mip을 만든다. opacity mask가 있으면 mip마다 덮는 비율을 지킨다(`doScaleMipsForAlphaCoverage`). 그러지 않으면 잎이 멀수록 사라진다.
 
-머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)와 `M_HlodSurfaceMasked`(소스에 masked가 있을 때)의 인스턴스다. 층의 `material.overrideMaterial`로 바꿀 수 있고, 그때 같은 이름의 파라미터가 있어야 한다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
+머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)와 `M_HlodSurfaceMasked`(구운 결과에 잘린 texel이 있을 때)의 인스턴스다. 층의 `material.overrideMaterial`로 바꿀 수 있고, 그때 같은 이름의 파라미터가 있어야 한다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
 
 two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫혀 있으므로 켜지 않는다.
 
@@ -200,5 +198,6 @@ UE 기본은 normal만 켠다. Rocks는 셋 다 켠다. 같은 값이면 상수�
 ## 4.7 결과 메시의 설정
 
 - LOD는 하나다. 더 먼 모습은 다음 단계가 맡는다. Polyte면 클러스터가 맡는다.
+- 만든 Component의 WPO는 늘 끈다. 먼 거리에서 흔들림은 보이지 않고 비용만 든다. 머티리얼에 WPO가 있는지는 보지 않는다. 보면 머티리얼을 고칠 때마다 결과가 달라진다. 합친 메시에서는 물체의 위치가 달라져 모양까지 틀린다.
 - 충돌 없음, 거리장 없음(UE는 Merge와 Simplify가 없고 Approximate는 있다. Rocks는 첫 판에서 모두 없다), 라이트맵 UV 없음, 광선 추적 자료는 만든다.
 - 가까이에서 볼 일이 없으므로 메시 에셋의 편집 원본은 결과 기하 그대로이고 다시 임포트할 수 없다.
