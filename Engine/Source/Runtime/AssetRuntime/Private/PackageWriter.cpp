@@ -5,6 +5,7 @@
 #include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageHardDependencies.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <AssetRuntime/PerPlatformResolver.h>
@@ -761,7 +762,8 @@ public:
     }
 
     // 비-Bulk 섹션 하나를 8 정렬로 쓴다.
-    Result<void> WriteSection(PackageSectionKind kind, Span<const uint8> bytes) noexcept {
+    Result<void> WriteSection(PackageSectionKind kind, Span<const uint8> bytes,
+                              uint32 schemaVersion = PackageSectionSchemaVersion) noexcept {
         if (bytes.Size() > PackageMaxSectionBytes) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
@@ -776,6 +778,7 @@ public:
         entry.offset = position_;
         entry.bytes = bytes.Size();
         entry.crc32 = Crc32(bytes);
+        entry.schemaVersion = schemaVersion;
         if (auto pushed = sections_.TryPushBack(entry); !pushed) {
             return pushed;
         }
@@ -1382,6 +1385,8 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
 // PackageWriteOptions::excludedObjects를 검사하고 조회 집합으로 만든다(AssetSystem 10.6.1절). 이
 // 패키지 아래 객체(대표 에셋과 패키지 자신 제외)만 받는다. 중복과 겹친 부분 트리는 받는다. 죽은
 // handle·패키지 밖·대표 에셋은 InvalidArgument, 접근 오류(WrongThread·WrongContext)는 그대로다.
+// 선언 subobject는 그것을 품은 객체도 목록에 있을 때만 받는다. 혼자 빼면 읽을 때 소유 객체가
+// 기본값으로 다시 만들므로 InvalidArgument다(AS 5.8절).
 Result<void> BuildExcludedSet(ObjectRegistry& registry, const ObjectAccessContext& access,
                               ObjectHandle package, Span<const ObjectHandle> objects,
                               HashSet<ObjectHandle>& out) noexcept {
@@ -1408,6 +1413,26 @@ Result<void> BuildExcludedSet(ObjectRegistry& registry, const ObjectAccessContex
 
         if (auto added = out.Add(object); !added) {
             return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 목록의 순서와 상관없게 모두 넣은 뒤에 본다.
+    for (ObjectHandle object : objects) {
+        auto origin = registry.GetOrigin(access, object);
+        if (!origin) {
+            return InvalidOption<void>();
+        }
+
+        ObjectHandle above = object;
+        bool owned = origin.Value() != ObjectOrigin::ClassSubobject;
+        while (!owned) {
+            auto outer = registry.GetOuter(access, above);
+            if (!outer || outer.Value() == package) {
+                return InvalidOption<void>();
+            }
+
+            above = outer.Value();
+            owned = out.Contains(above);
         }
     }
 
@@ -1701,6 +1726,59 @@ Result<void> MergeDependencyUses(Allocator& scratch, Span<const DependencyUse> u
     return Result<void>::Success();
 }
 
+bool CoversDecodedWithStaleDefaults(Span<const PackageDependencyEntry> stored,
+                                    Span<const PackageDependencyEntry> decoded, bool readOnly,
+                                    usize& at) noexcept {
+    using Kind = PackageDependencyKind;
+    usize hard = 0;
+    at = 0;
+    for (const PackageDependencyEntry& want : decoded) {
+        hard += want.kind == Kind::Hard ? 1 : 0;
+        while (at < stored.Size() && GuidLess(stored[at].asset.value, want.asset.value)) {
+            ++at;
+        }
+
+        bool found = false;
+        for (usize scan = at; !found && scan < stored.Size() && stored[scan].asset == want.asset;
+             ++scan) {
+            const PackageDependencyEntry& have = stored[scan];
+            if (have.resident) {
+                continue;
+            }
+
+            if (have.kind == want.kind) {
+                const bool sameRequired = want.kind == Kind::Hard ? have.required == want.required
+                                                                  : have.required || !want.required;
+                found = readOnly || sameRequired;
+            } else {
+                found = want.kind == Kind::EditorOnly && have.kind == Kind::Soft;
+            }
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    if (readOnly) {
+        return true;
+    }
+
+    // 디코딩한 Hard는 위에서 모두 찾았고 두 목록에 같은 (에셋, 종류)가 둘 있지 않으므로 수가 같으면
+    // 같다.
+    for (at = 0; at < stored.Size(); ++at) {
+        if (stored[at].kind == Kind::Hard && !stored[at].resident) {
+            if (hard == 0) {
+                return false;
+            }
+
+            --hard;
+        }
+    }
+
+    return true;
+}
+
 } // namespace package_detail
 
 Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& registry,
@@ -1798,6 +1876,8 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     save.baseline =
         options.kind == PackageKind::Cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
     save.overrides = options.kind == PackageKind::Cooked ? nullptr : options.overrides;
+    Array<Guid> declaredSubobjects(allocator);
+    save.declaredSubobjects = &declaredSubobjects;
     auto saved = SaveObjectGraphSet(allocator, registry, access, exports.View(), save);
     if (!saved) {
         if (hooks.RejectedSoft() != AssetDiagnosticCode::None) {
@@ -1824,6 +1904,18 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         return Result<Out>::Failure(saved.Error());
     }
 
+    // 선언 subobject 항목이다(AS 5.8절). 하나라도 있으면 Exports 섹션의 버전이 올라간다.
+    uint32 exportsVersion = PackageSectionSchemaVersion;
+    ROCKS_ASSERT(declaredSubobjects.Size() == exportEntries.Size());
+    for (usize index = 0; index < exportEntries.Size(); ++index) {
+        if (declaredSubobjects[index] != Guid{}) {
+            exportEntries[index].flags |=
+                static_cast<uint32>(PackageExportFlags::DeclaredSubobject);
+            exportEntries[index].subobjectId = declaredSubobjects[index];
+            exportsVersion = PackageExportsSubobjectSchemaVersion;
+        }
+    }
+
     // 클래스 기본값 목록(A5c — RuntimeClassMetadata 'A5c 지문 연결'): 레코드 있는 export 클래스의
     // 지문이다(차이 저장이 이미 만들었으므로 조회). 레코드 없는 타입은 행이 없고, 레코드 실패는
     // 차이 저장이 먼저 실패한다(여기 오면 같은 실패를 돌려준다). typeVersions는 export 타입 정렬
@@ -1842,15 +1934,16 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
             return Result<Out>::Failure(lease.Error());
         }
 
-        auto status = ClassifyClassDefaults(lease.Value(), allocator);
+        auto status = ResolvePackageClassDefaults(registry.Types(), lease.Value(),
+                                                  defaultsConfiguration, allocator);
         if (!status) {
             return Result<Out>::Failure(status.Error());
         }
 
         switch (status.Value().availability) {
         case ClassDefaultsAvailability::Present:
-            (void)classDefaults.TryPushBack(PackageClassDefaults{
-                row.type, status.Value().defaults->Fingerprint(defaultsConfiguration)});
+            (void)classDefaults.TryPushBack(
+                PackageClassDefaults{row.type, status.Value().fingerprint});
             break;
         case ClassDefaultsAvailability::WithoutRecord:
             break;
@@ -2003,6 +2096,10 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         if (written) {
             written = exportsBytes.WriteU32(entry.flags);
         }
+
+        if (written && entry.subobjectId != Guid{}) {
+            written = exportsBytes.WriteGuid(entry.subobjectId);
+        }
     }
 
     ArchiveWriter importsBytes(allocator, SectionLimits());
@@ -2144,7 +2241,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     }
 
     if (step) {
-        step = out.WriteSection(PackageSectionKind::Exports, exportsBytes.View());
+        step = out.WriteSection(PackageSectionKind::Exports, exportsBytes.View(), exportsVersion);
     }
 
     if (step && !drafts.IsEmpty()) {
@@ -2247,7 +2344,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         StoreLittleEndian<uint64>(row + 8, entry.offset);
         StoreLittleEndian<uint64>(row + 16, entry.bytes);
         StoreLittleEndian<uint32>(row + 24, entry.crc32);
-        StoreLittleEndian<uint32>(row + 28, PackageSectionSchemaVersion);
+        StoreLittleEndian<uint32>(row + 28, entry.schemaVersion);
     }
 
     const usize tableBytes = PackageSectionEntryBytes * sections.Size();

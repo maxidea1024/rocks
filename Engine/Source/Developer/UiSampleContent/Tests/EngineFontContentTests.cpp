@@ -328,7 +328,7 @@ TEST(EngineFontContent_SavedAssetsMatchTheSources) {
     CheckSavedEngineFont(allocator, run);
 }
 
-// EngineContent.json5의 필수 목록에 글꼴 두 항목이 코드 상수와 같은 경로와 id로 하나씩 있다.
+// EngineContent.json5의 필수 목록에 글꼴 항목들이 코드 상수와 같은 경로와 id로 하나씩 있다.
 TEST(EngineFontContent_RequiredAssetsMatchTheConstants) {
     struct Expected {
         StringView path;
@@ -337,6 +337,7 @@ TEST(EngineFontContent_RequiredAssetsMatchTheConstants) {
     };
 
     const Expected expected[] = {{EngineFontPath, EngineFontId, "Font"},
+                                 {EngineTextFontPath, EngineTextFontId, "Font"},
                                  {TextLibraryDataPath, TextLibraryDataId, "TextLibraryData"}};
     SystemAllocator allocator;
     Array<uint8> bytes(allocator);

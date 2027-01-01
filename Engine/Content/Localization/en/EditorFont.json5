@@ -458,6 +458,12 @@
     "FontEditor.Tab.TexturePages": {
       "source": "Texture Pages"
     },
+    "FontEditor.TextRender.InvalidFont": {
+      "source": "This font has invalid data and is not drawn. Bake it again in the font editor."
+    },
+    "FontEditor.TextRender.OnDemandFont": {
+      "source": "On demand fonts are not drawn by text render components. Choose a prebaked font."
+    },
     "FontEditor.Type.Title": {
       "source": "Change Font Type"
     },

@@ -4,7 +4,7 @@
 
 ## 45. 뷰포트 액터 아이콘
 
-상태: 개정 5(2026-12-30 — 그림자 채널을 받지 못한 광원의 아이콘, 45.9절 설계). 개정 4(2026-12-25 — 소리 컴포넌트의 아이콘).
+상태: 개정 6(2027-01-01 — 월드 글자의 아이콘). 개정 5(2026-12-30 — 그림자 채널을 받지 못한 광원의 아이콘, 45.9절 설계). 개정 4(2026-12-25 — 소리 컴포넌트의 아이콘).
 
 메시가 없는 액터(라이트, 안개, 하늘, Player Start, 트리거 등)는 뷰포트에 보이는 것이 없어 클릭으로 고를 수 없다. UE처럼 그 자리에 아이콘을 그리고, 아이콘을 누르면 액터를 고르게 한다. 고르기와 사각형 선택은 42.9절을 그대로 쓴다. billboard는 이미 편집 요소 id를 갖는다(Renderer 49.8절).
 
@@ -56,6 +56,7 @@
 | Reflection Capture(Sphere·Box·Plane) | 컴포넌트 | 종류마다 |
 | Player Start | 액터 | PlayerStart |
 | Trigger Box·Sphere·Capsule | 액터 | 종류마다 |
+| Text Render | 액터 | TextRenderActor |
 | `AudioComponent`(`AmbientSound`와 소리를 루트로 둔 액터) | 컴포넌트 | AudioComponent |
 
 - 루트에 보이는 것이 없는 액터(빈 Actor, Audio, Physics Constraint 등)는 그 컴포넌트를 배치하는 메뉴가 생길 때 같은 함수로 더한다. 빈 Actor는 지금도 배치할 수 있으므로 `Actor::RootEditorSprite`의 기본 구현이 `Actor` 그림을 준다(UE `ActorFactoryEmptyActor`). 조건은 타입이 `Actor` 그대로이고 루트가 `SceneComponent` 그대로인 것이다. 파생 액터와 파생 컴포넌트 루트는 물려받지 않는다.
@@ -107,6 +108,7 @@
 | 3 | 2026-12-22 | 구현 리뷰 반영: 라이트 아이콘은 라이트 색을 띤다(45.1절 5·45.4절), Sky Light 크기 차이, `AudioComponent`와 `ReverbZoneComponent`가 모르는 상태 종류를 부모로 넘긴다 |
 | 4 | 2026-12-25 | `AudioComponent`의 아이콘 `S_AudioComponent`(AudioSystem 3.63.13절 AU11f1) |
 | 5 | 2026-12-30 | 그림자 채널을 받지 못한 광원의 아이콘(STD452, 45.9절, 단계 ST9c1d3 — Ignis 14.19.9절 요청 IG-R1) |
+| 6 | 2027-01-01 | Text Render의 아이콘 `S_TextRenderActor`([글꼴 18.9절](../Font/18-TextRender.ko.md)) |
 
 ### 45.9 그림자 채널을 받지 못한 광원(ST9c1d3)
 

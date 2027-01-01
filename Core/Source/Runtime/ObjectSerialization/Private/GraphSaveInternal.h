@@ -69,9 +69,9 @@ public:
           registry_(registry), access_(access), nodes_(nodes), budget_(budget),
           externalPolicy_(options.externals),
           importWeak_(options.weakExternals == GraphWeakExternalPolicy::Import),
-          writeNodeTable_(options.writeNodeTable), referencesOnly_(options.referencesOnly),
-          packStructArrays_(options.packStructArrays), referenceMaskAt_(allocator),
-          referenceMasks_(allocator),
+          collectNames_(options.writeNodeTable || options.declaredSubobjects != nullptr),
+          referencesOnly_(options.referencesOnly), packStructArrays_(options.packStructArrays),
+          referenceMaskAt_(allocator), referenceMasks_(allocator),
           excludeUnsaveable_(options.unsaveable == UnsaveablePolicy::Exclude),
           unsaveableMask_(options.unsaveableTypeFlags),
           packagePolicy_(registry.Policy().packageNativeType != nullptr),
@@ -306,7 +306,8 @@ private:
     GraphExternalPolicy externalPolicy_;
     // GraphWeakExternalPolicy::Import인지다.
     bool importWeak_;
-    bool writeNodeTable_;
+    // 노드 이름을 모으는지다(NodeTable을 쓰거나 선언 subobject를 가려 내놓을 때).
+    bool collectNames_;
     bool referencesOnly_;
     bool packStructArrays_;
     // 참조만 저장의 타입별 방문 표(TypeId → referenceMasks_ 안 시작 위치)다.
@@ -405,7 +406,7 @@ Guid FindSubobjectEntry(const TypeSchema& owner, StringView name) noexcept;
 // 선언 subobject 노드를 가린다(GraphSaveSet.cpp — Docs/Design/Prefab 10.4절).
 Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncodeContext& context,
                                         ObjectRegistry& registry, const ObjectAccessContext& access,
-                                        bool nodeTable, Budget& budget) noexcept;
+                                        bool representable, Budget& budget) noexcept;
 
 // NodeTable의 outer 값과 BaseOuter 비트를 정한다(GraphSaveSet.cpp).
 Result<bool> ResolveNodeTable(const Array<SaveNode>& nodes, const GraphEncodeContext& context,
