@@ -49,7 +49,7 @@
 - 전용 서버는 HLOD를 쿠킹하지 않고(5.5절), 만들지 않고, 묻지 않는다. 서버의 셀 내리기는 미뤄지지 않는다.
 - 서버와 클라이언트의 레벨 콘텐츠 해시는 HLOD가 있어도 같다(5.6절).
 - `HlodActor`는 복제하지 않는다. 클라이언트가 셀을 편입했는지를 서버가 보는 규칙(게임 네트워킹 7.29절 `requireLoadedCell`)은 주 격자만 본다.
-- 클라이언트는 편입한 Level의 목록을 서버에 보고한다. 지금 코드대로면 HLOD 셀도 보고되고, 서버는 모르는 Level을 기다리는 항목으로 쌓는다. HLOD 셀의 Level은 net key를 비워 보고에서 뺀다(요청 R9). 편입 선택지에 표시 하나를 더하고(`LevelAdoptOptions::hasNetKey`, 기본 참) 셀 공급자가 `hlod` 셀에서 끈다. key가 빈 Level은 명단을 적지 않는 지금 규칙(`World::KeepsNetRoster`)이 나머지를 한다. `hasNetKey`는 편입 때 `LevelRecord`에 옮겨 적고 `World::GetLevelNetKey` 한 곳에서만 본다. 그래야 그것을 쓰는 곳(`NetGame`, `LevelInstanceSubsystem`, 복제 멈춤)이 모두 같은 답을 받는다. 계약은 Networking이 확인했고(2027-01-01) 구현은 HL3에서 여기서 하며 리뷰를 받는다.
+- 클라이언트는 편입한 Level의 목록을 서버에 보고한다. 지금 코드대로면 HLOD 셀도 보고되고, 서버는 모르는 Level을 기다리는 항목으로 쌓는다. HLOD 셀의 Level은 net key를 비워 보고에서 뺀다(요청 R9). 편입 선택지에 표시 하나를 더하고(`LevelAdoptOptions::hasNetKey`, 기본 참) 셀 공급자가 `hlod` 셀에서 끈다. key가 빈 Level은 명단을 적지 않는 지금 규칙(`World::KeepsNetRoster`)이 나머지를 한다. `hasNetKey`는 편입 때 `LevelRecord`에 옮겨 적고 `World::GetLevelNetKey` 한 곳에서만 본다. 그래야 그것을 쓰는 곳(`NetGame`, `LevelInstanceSubsystem`, 복제 멈춤)이 모두 같은 답을 받는다. 계약은 Networking이 확인했고(2027-01-01) 구현은 HL2의 쿠킹과 함께 했다(`LevelLoader`의 셀 편입과 Tryout의 셀 준비. 빌드와 리뷰 전).
 - key가 빈 Level의 Actor는 실행 중에 만든 것으로 다뤄진다. 그래서 HLOD 셀에 복제하는 Actor가 있으면 클라이언트에 새로 만들라고 보낸다. 쿠킹은 HLOD 레벨에 `HlodActor`만 있는지와 함께 복제를 켠 것이 없는지도 본다. 있으면 `CorruptData`다.
 - 시험: 클라이언트가 HLOD 셀을 올려도 보고가 0개이고 서버의 기다리는 항목이 늘지 않음, 같은 레벨의 보통 셀은 전과 같이 보고됨, 셀을 내렸다 다시 올려도 같음.
 - 내리기를 미루는 동안 그 셀의 Actor는 살아 있다. 게임 네트워킹은 셀의 편입과 내려감을 Level listener로 알기 때문에 늦어진 만큼 늦게 안다. 지금 내리기는 예산 없이 바라지 않게 된 프레임에 바로 일어나므로 이 늦음은 새로 생기는 것이다. 그래도 어긋나는 것은 없다. 서버는 클라이언트의 내려감을 보고로만 알고, 보고가 온 때에 그 항목을 닫는다.
