@@ -245,6 +245,24 @@ public:
     Result<void> RebindInstanceArchetype(PrefabInstanceId id,
                                          SharedPtr<const PrefabArchetype> archetype) noexcept;
 
+    // 스크립트 재생성 뒤 추적 인스턴스의 원형에서 클래스가 더는 선언하지 않는 부분을 뺀다(Docs/
+    // Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절). 재생성이 없었으면 아무것도 하지 않는다.
+    // 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 바꾼 인스턴스 수를 돌려준다.
+    //
+    // 항목마다 archetype·nodes·lostNodes를 새 원형에 맞추고, 사라진 부분을 가리키던 override는
+    // unapplied에 남긴다. 사라진 root의 자리를 고친 override는 새 root가 이어받았으므로 남기지
+    // 않는다. overrides와 해석 키는 그대로다.
+    //
+    // 스크립트 프로그램을 적용하고 세대를 바꾼 뒤(ScriptProgramHost::Collect 뒤)에 부른다. 적용하는
+    // 도중에는 임시 Registry에 프로그램을 묶을 수 없다. 편집기는 EditorLevelSession::
+    // FinishScriptReload가 부른다. 정리에 실패한 원형은 Error를 남기고 그대로 둔다. 그 인스턴스의
+    // 수집과 저장은 오류로 거부된다.
+    //
+    // 사용 예:
+    //   host.Collect();
+    //   (void)prefabs.RefreshVanishedInstances();
+    uint32 RefreshVanishedInstances() noexcept;
+
     // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
     // 추적 인스턴스 id다(없으면 무효).
     PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;
@@ -368,6 +386,9 @@ private:
     // 추적 항목 하나의 handle을 옮기고 잃은 노드의 override를 고아로 남긴다(바꾼 handle 수).
     uint32 RemapInstance(PrefabInstanceRecord& record, ActorRegenerationRemap remap,
                          void* user) noexcept;
+    // record의 원형을 사라진 부분을 뺀 fresh로 바꾼다. 실패하면 record는 그대로다.
+    Result<void> AdoptRefreshedArchetype(PrefabInstanceRecord& record,
+                                         const SharedPtr<const PrefabArchetype>& fresh) noexcept;
     // asset 항목의 자리 번호(장부 칸 = 번호 + 1)를 찾거나 만든다(lease가 있으면 새 항목에 사본).
     Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
     // 자리의 계수를 count만큼 내리고 0이면 지운다.
@@ -393,6 +414,8 @@ private:
     // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
     uint32 spawning_ = 0;
     bool bound_ = false;
+    // 재생성이 있어 원형을 다시 볼 차례인지다(RefreshVanishedInstances).
+    bool regenerated_ = false;
     // 일부만 만들 때 뒤에도 채우지 못할 참조가 있다고 알린 prefab이다.
     HashSet<Guid> toldUnlinked_;
 };
