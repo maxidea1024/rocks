@@ -235,6 +235,7 @@ TEST(PlantGraphPlan_NamesTheNodeOfAProblem) {
         chain.document.SetFloat<PlantScaleSettings>(chain.scale, "scale", -1.0f);
         CHECK(
             chain.document.FailsWith(chain.scale, PlantGraphProblemKind::BadSettings, chain.scale));
+        CHECK(chain.document.problems[0].error != ErrorCode::None);
     }
     {
         PlantTestDocument document(env);
@@ -265,46 +266,135 @@ TEST(PlantGraphPlan_RefusesANodeThatIsNotInTheDocument) {
     CHECK(!built && built.Error() == ErrorCode::NotFound && chain.document.problems.IsEmpty());
 }
 
+// 씨앗 자리에서 접힌 노드를 지나 Scale까지 이은 문서다. 접힌 노드 안에는 Seed Generator가 있다.
+struct CollapsedChain {
+    explicit CollapsedChain(PlantToolsEnv& env) noexcept : document(env) {
+        scatter = document.Add(PlantPointScatterNode);
+        collapsed = document.AddAfter(scatter, nodegraph::CollapsedNodeTypeName, "Places");
+        scale = document.Add("Plant.Scale");
+        document.Connect(collapsed, "Plants", scale, "Skeleton");
+        inside = document.AddInside(collapsed);
+        seeds = document.Add(PlantSeedGeneratorNode, inside.graph);
+        document.Connect(inside.entry, "Places", seeds, "Seeds", inside.graph);
+        document.Connect(seeds, "Out", inside.exit, "Plants", inside.graph);
+    }
+
+    PlantTestDocument document;
+    PlantTestDocument::Inside inside;
+    Guid scatter;
+    Guid collapsed;
+    Guid seeds;
+    Guid scale;
+};
+
 TEST(PlantGraphPlan_OpensCollapsedNodes) {
     PlantToolsEnv env;
     REQUIRE(env.isReady);
-    PlantTestDocument document(env);
-    constexpr Guid InnerGraphId{0x504C414E54475230ull, 2};
-    const Guid scatter = document.Add(PlantPointScatterNode);
-    const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
-    const Guid scale = document.Add("Plant.Scale");
-    document.Connect(scatter, "Out", collapsed, "Places");
-    document.Connect(collapsed, "Plants", scale, "Skeleton");
-
-    nodegraph::Graph inner(env.allocator);
-    inner.id = InnerGraphId;
-    inner.role = nodegraph::GraphRole::Collapsed;
-    inner.ownerNode = collapsed;
-    nodegraph::GraphBoundaryPin places;
-    places.key = env.Intern("Places");
-    places.type = env.Intern("Seeds");
-    nodegraph::GraphBoundaryPin plants;
-    plants.key = env.Intern("Plants");
-    plants.type = env.Intern("Skeleton");
-    REQUIRE(inner.inputs.TryPushBack(places) && inner.outputs.TryPushBack(plants));
-    REQUIRE(document.document.graphs.TryPushBack(Move(inner)));
-    const Guid entry = document.Add(nodegraph::GraphInputNodeTypeName, 1);
-    const Guid seeds = document.Add(PlantSeedGeneratorNode, 1);
-    const Guid exit = document.Add(nodegraph::GraphOutputNodeTypeName, 1);
-    document.Connect(entry, "Places", seeds, "Seeds", 1);
-    document.Connect(seeds, "Out", exit, "Plants", 1);
-    REQUIRE(document.isReady && document.Build(scale));
+    CollapsedChain chain(env);
+    PlantTestDocument& document = chain.document;
+    REQUIRE(document.isReady && document.Build(chain.scale));
     REQUIRE(document.plan.Steps().Size() == 3);
-    CHECK(document.plan.Steps()[1].node == seeds && document.plan.Steps()[1].graph == InnerGraphId);
+    CHECK(document.plan.Steps()[1].node == chain.seeds);
+    CHECK(document.plan.Steps()[1].graph == chain.inside.id);
 
     // 안의 문제는 안의 그래프로 알린다.
-    document.SetRecord(seeds, [&]() noexcept {
-        nodegraph::NodePropertyWriter writer(env.allocator,
-                                             GeneratedType<PlantScaleSettings>::Schema());
-        return writer.Finish();
-    }());
-    CHECK(document.FailsWith(scale, PlantGraphProblemKind::BadSettings, seeds));
-    CHECK(document.problems[0].graph == InnerGraphId);
+    nodegraph::NodePropertyWriter writer(env.allocator,
+                                         GeneratedType<PlantScaleSettings>::Schema());
+    document.SetRecord(chain.seeds, writer.Finish());
+    CHECK(document.FailsWith(chain.scale, PlantGraphProblemKind::BadSettings, chain.seeds));
+    CHECK(document.problems[0].graph == chain.inside.id);
+    CHECK(document.problems[0].error != ErrorCode::None);
+}
+
+// 접힌 노드와 그 경계를 고르면 그 값을 내는 노드를 보인다.
+TEST(PlantGraphPlan_ShowsWhatACollapsedNodeGives) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    CollapsedChain chain(env);
+    PlantTestDocument& document = chain.document;
+    const auto shown = [&document](Guid target) noexcept {
+        if (!document.Build(target)) {
+            return Guid{};
+        }
+
+        return document.plan.Steps()[document.plan.Targets()[0]].node;
+    };
+    CHECK(shown(chain.collapsed) == chain.seeds);
+    CHECK(shown(chain.inside.exit) == chain.seeds);
+    CHECK(shown(chain.seeds) == chain.seeds);
+    CHECK(shown(chain.inside.entry) == chain.scatter);
+
+    // 접힌 노드 안의 접힌 노드가 들어온 것을 그대로 내보낸다.
+    const Guid outer = document.Add(nodegraph::CollapsedNodeTypeName);
+    document.Connect(chain.scale, "Out", outer, "Places");
+    const PlantTestDocument::Inside middle = document.AddInside(outer, "Skeleton");
+    const Guid inner = document.Add(nodegraph::CollapsedNodeTypeName, middle.graph);
+    document.Connect(middle.entry, "Places", inner, "Places", middle.graph);
+    document.Connect(inner, "Plants", middle.exit, "Plants", middle.graph);
+    const PlantTestDocument::Inside deepest = document.AddInside(inner, "Skeleton");
+    document.Connect(deepest.entry, "Places", deepest.exit, "Plants", deepest.graph);
+    REQUIRE(document.isReady);
+    CHECK(shown(outer) == chain.scale && shown(inner) == chain.scale);
+    CHECK(shown(deepest.exit) == chain.scale);
+    const Guid last = document.Add("Plant.Carve");
+    document.Connect(outer, "Plants", last, "Skeleton");
+    REQUIRE(document.Build(last));
+    CHECK(document.plan.Steps().Size() == 4);
+}
+
+TEST(PlantGraphPlan_NamesTheCollapsedNodeOfAProblem) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    {
+        // 안쪽 출력에 이은 것이 없다.
+        PlantTestDocument document(env);
+        const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
+        const PlantTestDocument::Inside inside = document.AddInside(collapsed);
+        CHECK(document.FailsWith(collapsed, PlantGraphProblemKind::MissingInput, inside.exit));
+        CHECK(document.problems[0].graph == inside.id);
+        // 안쪽 입력이 오는 바깥 연결이 없다.
+        CHECK(document.FailsWith(inside.entry, PlantGraphProblemKind::MissingInput, collapsed));
+        CHECK(document.problems[0].graph == PlantMainGraphId);
+        document.document.graphs[inside.graph].outputs.Clear();
+        CHECK(document.FailsWith(collapsed, PlantGraphProblemKind::NoOutput, collapsed));
+    }
+    {
+        // 경계만으로 된 순환이다.
+        PlantTestDocument document(env);
+        const Guid collapsed = document.Add(nodegraph::CollapsedNodeTypeName);
+        const PlantTestDocument::Inside inside = document.AddInside(collapsed, "Skeleton");
+        document.Connect(inside.entry, "Places", inside.exit, "Plants", inside.graph);
+        document.Connect(collapsed, "Plants", collapsed, "Places");
+        CHECK(document.FailsWith(collapsed, PlantGraphProblemKind::Cycle, collapsed));
+    }
+    {
+        // 접힌 노드 안의 접힌 노드가 꺼져 있다. 그것이 든 그래프로 알린다.
+        CollapsedChain chain(env);
+        PlantTestDocument& document = chain.document;
+        const Guid inner = document.Add(nodegraph::CollapsedNodeTypeName, chain.inside.graph);
+        document.document.graphs[chain.inside.graph].nodes.Last().enableState =
+            nodegraph::NodeEnableState::Disabled;
+        document.AddInside(inner);
+        CHECK(document.FailsWith(chain.scale, PlantGraphProblemKind::CollapsedDisabled, inner));
+        CHECK(document.problems[0].graph == chain.inside.id);
+    }
+}
+
+// 고른 노드와 이어지지 않은 접힌 노드는 펼 수 없어도 막지 않는다.
+TEST(PlantGraphPlan_IgnoresCollapsedNodesItDoesNotNeed) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    CollapsedChain chain(env);
+    PlantTestDocument& document = chain.document;
+    const Guid other = document.AddAfter(chain.scatter, nodegraph::CollapsedNodeTypeName, "Places");
+    document.Main().nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
+    document.AddInside(other);
+    REQUIRE(document.isReady && document.Build(chain.scale));
+    CHECK(document.plan.Steps().Size() == 3);
+
+    document.Connect(chain.scatter, "Out", chain.collapsed, "Places");
+    CHECK(document.FailsWith(chain.scale, PlantGraphProblemKind::CollapsedManyEdges,
+                             chain.collapsed));
 }
 
 } // namespace rocks::test::plant_graph_plan_file

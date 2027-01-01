@@ -11,8 +11,10 @@ namespace rocks::plant {
 
 // 배열을 지녀 allocator로 만들고 TryCopyFrom으로 복사하는 설정이다.
 template <class Settings>
-concept PlantSettingsWithMemory =
-    requires(Settings& to, const Settings& from) { to.TryCopyFrom(from); };
+concept PlantSettingsWithMemory = requires(Settings& to, const Settings& from) {
+    to.TryCopyFrom(from);
+    from.HasDefaultCurves();
+};
 
 template <class Settings>
 Settings MakePlantSettings(Allocator& allocator) noexcept {
@@ -23,12 +25,24 @@ Settings MakePlantSettings(Allocator& allocator) noexcept {
     }
 }
 
-// record를 settings에 읽는다. Record는 Registry의 allocator로 읽어야 하므로, settings의 allocator로
-// 옮겨 담아 Registry의 메모리를 남기지 않는다.
+// MakePlantSettings가 만든 값이 온전한지 본다. 기본 곡선이 빠진 채로 계산하면 틀린 결과를 기억하게
+// 된다. 오류: 할당 실패.
+template <class Settings>
+Result<void> CheckNewPlantSettings(const Settings& settings) noexcept {
+    if constexpr (PlantSettingsWithMemory<Settings>) {
+        return settings.HasDefaultCurves() ? Result<void>::Success()
+                                           : Result<void>::Failure(ErrorCode::OutOfMemory);
+    } else {
+        return Result<void>::Success();
+    }
+}
+
+// record를 settings에 읽는다. settings는 MakePlantSettings가 만든 값이다. Record는 Registry의
+// allocator로 읽어야 하므로, settings의 allocator로 옮겨 담아 Registry의 메모리를 남기지 않는다.
 template <class Settings>
 Result<void> LoadPlantSettings(const PlantSettingsSource& source, Settings& settings) noexcept {
     if (source.record.IsEmpty()) {
-        return Result<void>::Success();
+        return CheckNewPlantSettings(settings);
     }
 
     auto lease =
@@ -38,6 +52,10 @@ Result<void> LoadPlantSettings(const PlantSettingsSource& source, Settings& sett
     }
 
     Settings loaded = MakePlantSettings<Settings>(source.objects.ObjectAllocator());
+    if (auto made = CheckNewPlantSettings(loaded); !made) {
+        return made;
+    }
+
     if (auto read = LoadStructRecord(source.allocator, source.objects, source.access, source.record,
                                      lease.Value(), &loaded);
         !read) {

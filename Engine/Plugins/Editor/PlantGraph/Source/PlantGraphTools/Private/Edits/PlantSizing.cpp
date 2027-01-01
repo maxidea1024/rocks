@@ -39,7 +39,8 @@ public:
             usize next = FindNext(at);
             if (next == points_.Size()) {
                 next = points_.Size() - 1;
-                Radius(next) = TipRadius;
+                // 이미 더 가는 가지의 끝을 굵게 하지 않는다.
+                Radius(next) = math::Min(TipRadius, Radius(at));
             }
 
             Fill(at, next);
@@ -85,7 +86,9 @@ private:
         const float current = Radius(at);
         const float remaining =
             math::Max(Length(points_.Size() - 1) - Length(at), ShortestTaperLength);
-        const float steepest = tolerance_ * (current - TipRadius) / remaining;
+        // 끝의 굵기보다 가는 가지는 0까지 가늘어지는 것으로 본다.
+        const float tip = current > TipRadius ? TipRadius : 0.0f;
+        const float steepest = tolerance_ * (current - tip) / remaining;
         for (usize next = at + 1; next < points_.Size(); ++next) {
             const float radius = Radius(next);
             const float away = math::Max(Length(next) - Length(at), ShortestTaperLength);

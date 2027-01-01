@@ -179,4 +179,15 @@ TEST(PlantSeedStems_MakeNothingWithoutSeeds) {
     CHECK(IsValid(skeleton) && skeleton.points.IsEmpty());
 }
 
+TEST(PlantSeedStems_StopsWhenCancelled) {
+    PlantSeeds seeds(TestAllocator());
+    AddSeed(seeds, Vec3());
+    auto source = CancelSource::Create(TestAllocator());
+    REQUIRE(source);
+    source.Value().Cancel();
+    PlantSkeleton skeleton(TestAllocator());
+    auto made = PlantSeedStems(PlantSeedSettings(), seeds, skeleton, source.Value().Token());
+    CHECK(!made && made.Error() == ErrorCode::Cancelled);
+}
+
 } // namespace rocks::test::plant_seed_file

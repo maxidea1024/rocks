@@ -11,7 +11,7 @@
 #include <PlantGraphTools/Graph/PlantValueCache.h>
 
 // 계획을 계산한다(Docs/Design/Foliage 15.5절). 앞의 결과를 기억해, 설정 하나를 바꾸면 그 노드와
-// 뒤의 노드만 다시 계산한다.
+// 뒤의 노드만 다시 계산한다. 고른 노드의 결과를 기억하고 있으면 그 앞은 보지도 않는다.
 //
 // 사용 예:
 //   PlantGraphRunner runner(allocator);
@@ -31,7 +31,8 @@ public:
 
         // 계획의 Targets 차례다. 실패하면 비었다.
         Array<PlantValue> values;
-        // 경고들이고, 실패했으면 끝에 그 까닭이 있다.
+        // 계획의 노드 차례의 경고들이고, 노드가 계산할 수 없어 실패했으면 끝에 그 까닭이 있다.
+        // 기억한 결과를 쓴 노드의 경고도 든다.
         Array<PlantGraphProblem> problems;
         // 기억한 결과를 쓰지 않고 계산한 노드의 수다.
         uint32 computedSteps = 0;
@@ -52,9 +53,6 @@ public:
     }
 
 private:
-    Result<PlantValue> Compute(const PlantGraphPlan::Step& step, Span<const PlantValue> values,
-                               const CancelToken& cancel, Output& output) noexcept;
-
     Allocator& allocator_;
     PlantValueCache cache_;
 };

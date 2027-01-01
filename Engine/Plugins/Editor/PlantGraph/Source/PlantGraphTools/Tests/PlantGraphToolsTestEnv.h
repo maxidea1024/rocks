@@ -94,6 +94,37 @@ struct PlantTestDocument {
         isReady = document.graphs[graph].edges.TryPushBack(edge).IsOk() && isReady;
     }
 
+    // owner 노드의 안쪽 그래프다. 출력 하나(Plants)와 입력 하나(입력 형식이 있으면 Places)를
+    // 갖는다.
+    struct Inside {
+        usize graph = 0;
+        Guid id{};
+        Guid entry{};
+        Guid exit{};
+    };
+
+    Inside AddInside(Guid owner, StringView inputType = "Seeds") noexcept {
+        Inside inside;
+        inside.graph = document.graphs.Size();
+        inside.id = Guid{PlantMainGraphId.high, PlantMainGraphId.low + inside.graph};
+        nodegraph::Graph graph(env.allocator);
+        graph.id = inside.id;
+        graph.role = nodegraph::GraphRole::Collapsed;
+        graph.ownerNode = owner;
+        nodegraph::GraphBoundaryPin places;
+        places.key = env.Intern("Places");
+        places.type = env.Intern(inputType);
+        nodegraph::GraphBoundaryPin plants;
+        plants.key = env.Intern("Plants");
+        plants.type = env.Intern("Skeleton");
+        isReady = graph.inputs.TryPushBack(places).IsOk() &&
+                  graph.outputs.TryPushBack(plants).IsOk() &&
+                  document.graphs.TryPushBack(Move(graph)).IsOk() && isReady;
+        inside.entry = Add(nodegraph::GraphInputNodeTypeName, inside.graph);
+        inside.exit = Add(nodegraph::GraphOutputNodeTypeName, inside.graph);
+        return inside;
+    }
+
     void SetRecord(Guid id, Result<Array<uint8>> record) noexcept {
         for (nodegraph::Graph& graph : document.graphs) {
             for (nodegraph::GraphNode& node : graph.nodes) {

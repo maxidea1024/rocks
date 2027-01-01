@@ -14,14 +14,21 @@ namespace rocks::plant {
 
 class ROCKS_PLANTGRAPHTOOLS_API PlantValueCache {
 public:
-    // 결과 하나와 그 계산이 낸 경고다. 경고의 노드와 그래프는 비어 있다.
+    // 계산이 낸 경고 하나다. problem의 노드와 그래프는 비어 있고, 그 계산의 지문으로 찾는다.
+    struct Warning {
+        ContentHash step;
+        PlantGraphProblem problem;
+    };
+
+    // 결과 하나와, 그것을 얻기까지의 모든 계산이 낸 경고다. 앞의 결과가 버려진 뒤에도 앞의 경고를
+    // 알릴 수 있다.
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : warnings(allocator) {
         }
 
         ContentHash fingerprint;
         PlantValue value;
-        Array<PlantGraphProblem> warnings;
+        Array<Warning> warnings;
         usize bytes = 0;
         uint64 lastUse = 0;
     };
@@ -36,7 +43,7 @@ public:
 
     // 상한보다 큰 값과 담을 메모리가 없는 값은 담지 않는다. 다시 계산하면 되므로 오류가 아니다.
     void Store(const ContentHash& fingerprint, const PlantValue& value,
-               Span<const PlantGraphProblem> warnings) noexcept;
+               Span<const Warning> warnings) noexcept;
 
     void Clear() noexcept;
 

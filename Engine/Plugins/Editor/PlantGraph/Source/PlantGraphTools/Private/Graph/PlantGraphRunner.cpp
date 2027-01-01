@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <PlantGraphTools/Graph/PlantGraphRunner.h>
 
@@ -17,18 +18,229 @@ PlantGraphProblemKind ProblemOf(ErrorCode error, PlantSkeletonFault fault) noexc
                                         : PlantGraphProblemKind::None;
 }
 
-Result<void> AddWarnings(Span<const PlantGraphProblem> warnings, const PlantGraphPlan::Step& step,
-                         Array<PlantGraphProblem>& problems) noexcept {
-    for (PlantGraphProblem warning : warnings) {
-        warning.node = step.node;
-        warning.graph = step.graph;
-        if (auto added = problems.TryPushBack(warning); !added) {
-            return added;
-        }
+// 계획 한 번의 계산이다.
+class PlantRun {
+public:
+    using Warning = PlantValueCache::Warning;
+
+    PlantRun(Allocator& allocator, PlantValueCache& cache, const PlantGraphPlan& plan,
+             const CancelToken& cancel) noexcept
+        : allocator_(allocator), cache_(cache), plan_(plan), cancel_(cancel), states_(allocator) {
     }
 
-    return Result<void>::Success();
-}
+    // 오류: PlantGraphRunner::Run과 같다.
+    Result<void> Run(uint32& computedSteps) noexcept {
+        if (auto found = FindMissing(); !found) {
+            return found;
+        }
+
+        for (uint32 index = 0; index < states_.Size(); ++index) {
+            if (!states_[index].isMissing) {
+                continue;
+            }
+
+            if (auto checked = cancel_.CheckCancelled(); !checked) {
+                return checked;
+            }
+
+            if (auto computed = Compute(index, computedSteps); !computed) {
+                return computed;
+            }
+
+            // 큰 식물의 중간 결과를 끝까지 쥐지 않는다.
+            for (const uint32 input : plan_.Steps()[index].inputs) {
+                if (states_[input].lastReader == index) {
+                    states_[input].value = PlantValue();
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> TakeValues(Array<PlantValue>& out) noexcept {
+        for (const uint32 target : plan_.Targets()) {
+            if (auto added = out.TryPushBack(states_[target].value); !added) {
+                out.Clear();
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 지금까지 얻은 경고를 계획의 차례로, 마지막에 실패한 까닭을 넣는다.
+    Result<void> TakeProblems(Array<PlantGraphProblem>& out) noexcept {
+        Array<Warning> all(allocator_);
+        for (const State& state : states_) {
+            if (auto added = AddNew(state.warnings.View(), all); !added) {
+                return added;
+            }
+        }
+
+        for (const PlantGraphPlan::Step& step : plan_.Steps()) {
+            for (const Warning& warning : all) {
+                if (warning.step != step.fingerprint) {
+                    continue;
+                }
+
+                PlantGraphProblem problem = warning.problem;
+                problem.node = step.node;
+                problem.graph = step.graph;
+                if (auto added = out.TryPushBack(problem); !added) {
+                    return added;
+                }
+            }
+        }
+
+        return failure_.kind == PlantGraphProblemKind::None ? Result<void>::Success()
+                                                            : out.TryPushBack(failure_);
+    }
+
+private:
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
+
+    // 단계 하나의 결과다.
+    struct State {
+        explicit State(Allocator& allocator) noexcept : warnings(allocator) {
+        }
+
+        PlantValue value;
+        // 이 단계와 그 앞의 모든 단계의 경고다.
+        Array<Warning> warnings;
+        // 이 값을 마지막으로 읽는 단계다. 결과로 내는 값이면 None이다.
+        uint32 lastReader = None;
+        bool isNeeded = false;
+        bool isMissing = false;
+    };
+
+    // 고른 단계부터 거슬러, 기억한 결과가 없어 계산해야 하는 단계를 찾는다.
+    Result<void> FindMissing() noexcept {
+        const Span<const PlantGraphPlan::Step> steps = plan_.Steps();
+        for (usize index = 0; index < steps.Size(); ++index) {
+            if (auto added = states_.TryPushBack(State(allocator_)); !added) {
+                return added;
+            }
+        }
+
+        for (const uint32 target : plan_.Targets()) {
+            states_[target].isNeeded = true;
+        }
+
+        for (usize left = steps.Size(); left > 0; --left) {
+            const auto index = static_cast<uint32>(left - 1);
+            if (!states_[index].isNeeded) {
+                continue;
+            }
+
+            auto known = Recall(index);
+            if (!known) {
+                return Result<void>::Failure(known.Error());
+            }
+
+            if (known.Value()) {
+                continue;
+            }
+
+            states_[index].isMissing = true;
+            for (const uint32 input : steps[index].inputs) {
+                State& source = states_[input];
+                // 뒤에서부터 오므로 처음 만난 것이 마지막으로 읽는 단계다.
+                if (!source.isNeeded) {
+                    source.isNeeded = true;
+                    source.lastReader = index;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 기억한 결과가 있으면 가져오고 true다.
+    Result<bool> Recall(uint32 index) noexcept {
+        const PlantValueCache::Entry* const known = cache_.Find(plan_.Steps()[index].fingerprint);
+        if (known == nullptr) {
+            return Result<bool>::Success(false);
+        }
+
+        states_[index].value = known->value;
+        auto added = states_[index].warnings.TryAppend(known->warnings.View());
+        return added ? Result<bool>::Success(true) : Result<bool>::Failure(added.Error());
+    }
+
+    Result<void> Compute(uint32 index, uint32& computedSteps) noexcept {
+        // 같은 지문의 앞 단계가 방금 계산했을 수 있다.
+        if (auto known = Recall(index); !known || known.Value()) {
+            return known ? Result<void>::Success() : Result<void>::Failure(known.Error());
+        }
+
+        const PlantGraphPlan::Step& step = plan_.Steps()[index];
+        State& state = states_[index];
+        Array<PlantValue> inputs(allocator_);
+        for (const uint32 input : step.inputs) {
+            auto added = inputs.TryPushBack(states_[input].value);
+            if (added) {
+                added = AddNew(states_[input].warnings.View(), state.warnings);
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+
+        Array<PlantGraphProblem> warnings(allocator_);
+        PlantNodeCall call{allocator_, inputs.View(), cancel_, warnings};
+        auto value = step.work->Run(call);
+        ++computedSteps;
+        if (!value) {
+            const PlantGraphProblemKind kind = ProblemOf(value.Error(), call.fault);
+            if (kind == PlantGraphProblemKind::None) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            failure_ = {.kind = kind, .node = step.node, .graph = step.graph, .fault = call.fault};
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const PlantGraphProblem& warning : warnings) {
+            if (auto added = state.warnings.TryPushBack({step.fingerprint, warning}); !added) {
+                return added;
+            }
+        }
+
+        cache_.Store(step.fingerprint, value.Value(), state.warnings.View());
+        state.value = Move(value.Value());
+        return Result<void>::Success();
+    }
+
+    // added 가운데 아직 to에 없는 단계의 경고를 더한다. 한 단계의 경고는 늘 함께 다닌다.
+    static Result<void> AddNew(Span<const Warning> added, Array<Warning>& to) noexcept {
+        const usize before = to.Size();
+        for (const Warning& warning : added) {
+            bool isKnown = false;
+            for (usize index = 0; index < before && !isKnown; ++index) {
+                isKnown = to[index].step == warning.step;
+            }
+
+            if (isKnown) {
+                continue;
+            }
+
+            if (auto pushed = to.TryPushBack(warning); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator_;
+    PlantValueCache& cache_;
+    const PlantGraphPlan& plan_;
+    const CancelToken& cancel_;
+    Array<State> states_;
+    PlantGraphProblem failure_;
+};
 
 } // namespace
 
@@ -36,100 +248,18 @@ PlantGraphRunner::PlantGraphRunner(Allocator& allocator, usize cacheBytes) noexc
     : allocator_(allocator), cache_(allocator, cacheBytes) {
 }
 
-Result<PlantValue> PlantGraphRunner::Compute(const PlantGraphPlan::Step& step,
-                                             Span<const PlantValue> values,
-                                             const CancelToken& cancel, Output& output) noexcept {
-    using Computed = Result<PlantValue>;
-    if (const PlantValueCache::Entry* const known = cache_.Find(step.fingerprint);
-        known != nullptr) {
-        auto warned = AddWarnings(known->warnings.View(), step, output.problems);
-        return warned ? Computed::Success(known->value) : Computed::Failure(warned.Error());
-    }
-
-    Array<PlantValue> inputs(allocator_);
-    for (const uint32 input : step.inputs) {
-        if (auto added = inputs.TryPushBack(values[input]); !added) {
-            return Computed::Failure(added.Error());
-        }
-    }
-
-    Array<PlantGraphProblem> warnings(allocator_);
-    PlantNodeCall call{allocator_, inputs.View(), cancel, warnings};
-    auto value = step.work->Run(call);
-    ++output.computedSteps;
-    if (!value) {
-        const PlantGraphProblemKind kind = ProblemOf(value.Error(), call.fault);
-        if (kind == PlantGraphProblemKind::None) {
-            return value;
-        }
-
-        auto added = output.problems.TryPushBack(
-            {.kind = kind, .node = step.node, .graph = step.graph, .fault = call.fault});
-        return Computed::Failure(added ? ErrorCode::InvalidArgument : added.Error());
-    }
-
-    cache_.Store(step.fingerprint, value.Value(), warnings.View());
-    if (auto warned = AddWarnings(warnings.View(), step, output.problems); !warned) {
-        return Computed::Failure(warned.Error());
-    }
-
-    return value;
-}
-
 Result<void> PlantGraphRunner::Run(const PlantGraphPlan& plan, const CancelToken& cancel,
                                    Output& output) noexcept {
     output.values.Clear();
     output.problems.Clear();
     output.computedSteps = 0;
-    const Span<const PlantGraphPlan::Step> steps = plan.Steps();
-    Array<PlantValue> values(allocator_);
-    if (auto sized = values.TryResize(steps.Size()); !sized) {
-        return sized;
+    PlantRun run(allocator_, cache_, plan, cancel);
+    auto ran = run.Run(output.computedSteps);
+    if (auto told = run.TakeProblems(output.problems); !told) {
+        return told;
     }
 
-    // 단계마다 그 값을 마지막으로 읽는 단계다. 큰 식물의 중간 결과를 끝까지 쥐지 않는다.
-    Array<uint32> lastReaders(allocator_);
-    if (auto sized = lastReaders.TryResize(steps.Size()); !sized) {
-        return sized;
-    }
-
-    const auto stepCount = static_cast<uint32>(steps.Size());
-    for (uint32 index = 0; index < stepCount; ++index) {
-        for (const uint32 input : steps[index].inputs) {
-            lastReaders[input] = index;
-        }
-    }
-
-    for (const uint32 target : plan.Targets()) {
-        lastReaders[target] = stepCount;
-    }
-
-    for (uint32 index = 0; index < stepCount; ++index) {
-        if (auto checked = cancel.CheckCancelled(); !checked) {
-            return checked;
-        }
-
-        auto value = Compute(steps[index], values.View(), cancel, output);
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        values[index] = Move(value.Value());
-        for (const uint32 input : steps[index].inputs) {
-            if (lastReaders[input] == index) {
-                values[input] = PlantValue();
-            }
-        }
-    }
-
-    for (const uint32 target : plan.Targets()) {
-        if (auto added = output.values.TryPushBack(values[target]); !added) {
-            output.values.Clear();
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
+    return ran ? run.TakeValues(output.values) : Result<void>::Failure(ran.Error());
 }
 
 } // namespace rocks::plant

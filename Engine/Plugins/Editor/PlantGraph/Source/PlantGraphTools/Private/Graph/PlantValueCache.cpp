@@ -20,7 +20,7 @@ const PlantValueCache::Entry* PlantValueCache::Find(const ContentHash& fingerpri
 }
 
 void PlantValueCache::Store(const ContentHash& fingerprint, const PlantValue& value,
-                            Span<const PlantGraphProblem> warnings) noexcept {
+                            Span<const Warning> warnings) noexcept {
     const usize size = value.ByteSize();
     if (size > maxBytes_) {
         return;

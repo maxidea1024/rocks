@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonFault.h>
 
@@ -12,8 +13,12 @@ enum class PlantGraphProblemKind : uint8 {
     None,
     // 문서에 주 그래프가 없거나 도메인이 다르다.
     BadDocument,
-    // 접힌 노드를 펼 수 없다.
-    BadCollapsedNode,
+    // 접힌 노드를 펼 수 없다: 꺼져 있다, 입력 하나에 연결이 여럿이다, 너무 깊이 접혀 있다.
+    CollapsedDisabled,
+    CollapsedManyEdges,
+    CollapsedTooDeep,
+    // 고른 접힌 노드나 그 경계 노드에 보일 값이 없다.
+    NoOutput,
     // 등록하지 않은 노드 종류다.
     UnknownNode,
     // 연결이 돌아온다.
@@ -42,6 +47,8 @@ struct PlantGraphProblem {
     Guid graph{};
     // BrokenResult와 TooLarge가 어긴 규칙이다.
     PlantSkeletonFault fault = PlantSkeletonFault::None;
+    // BadSettings의 까닭이다.
+    ErrorCode error = ErrorCode::None;
     // FewerSeeds의 모자란 수다.
     uint32 count = 0;
 

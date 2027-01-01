@@ -14,8 +14,13 @@ ROCKS_STRUCT()
 struct ROCKS_PLANTGRAPH_API PlantRotateBranchesSettings {
     ROCKS_GENERATED_BODY()
 
-    // 곡선은 (0, 0)에서 (1, 1)까지의 직선이다. 메모리가 모자라면 키가 없는 곡선이다.
+    // 곡선은 (0, 0)에서 (1, 1)까지의 직선이다. 메모리가 모자라면 키가 빠진다.
     explicit PlantRotateBranchesSettings(Allocator& allocator) noexcept;
+
+    // 만든 바로 뒤에, 기본 곡선을 모두 만들었는지다. 거짓이면 메모리가 모자랐다.
+    bool HasDefaultCurves() const noexcept {
+        return plantGradient.KeyCount() > 1 && branchGradient.KeyCount() > 1;
+    }
 
     // 리플렉션 검증 hook이다. 오류: 비유한 값이나 범위를 벗어난 값 InvalidArgument.
     static Result<void> Validate(const PlantRotateBranchesSettings& settings) noexcept;

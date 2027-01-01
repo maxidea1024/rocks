@@ -9,8 +9,14 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return StringView();
     case PlantGraphProblemKind::BadDocument:
         return "The document is not a plant graph";
-    case PlantGraphProblemKind::BadCollapsedNode:
-        return "A collapsed node could not be opened";
+    case PlantGraphProblemKind::CollapsedDisabled:
+        return "The collapsed node is turned off";
+    case PlantGraphProblemKind::CollapsedManyEdges:
+        return "An input of the collapsed node has more than one connection";
+    case PlantGraphProblemKind::CollapsedTooDeep:
+        return "Collapsed nodes are nested too deeply";
+    case PlantGraphProblemKind::NoOutput:
+        return "The collapsed node has nothing to show";
     case PlantGraphProblemKind::UnknownNode:
         return "The graph has a node of an unknown type";
     case PlantGraphProblemKind::Cycle:

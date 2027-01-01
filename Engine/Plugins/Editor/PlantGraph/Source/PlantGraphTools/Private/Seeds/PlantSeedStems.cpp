@@ -10,6 +10,8 @@ namespace {
 // 이웃으로 보는 거리(cm)와 수다(UE와 같다).
 constexpr float SeedNeighborDistance = 200.0f;
 constexpr uint32 MaxSeedNeighbors = 5;
+// 이만큼의 씨앗마다 취소를 본다.
+constexpr usize SeedsPerCancelCheck = 256;
 // 이보다 짧은 방향은 없는 것으로 본다.
 constexpr float ShortestLean = 1.0e-4f;
 
@@ -92,7 +94,7 @@ PlantBudDirections LeanSeed(const PlantSeedSettings& settings, const PlantSeeds&
 } // namespace
 
 Result<void> PlantSeedStems(const PlantSeedSettings& settings, const PlantSeeds& seeds,
-                            PlantSkeleton& skeleton) noexcept {
+                            PlantSkeleton& skeleton, const CancelToken& cancel) noexcept {
     skeleton.points.Clear();
     skeleton.growth.Clear();
     skeleton.branches.Clear();
@@ -125,6 +127,13 @@ Result<void> PlantSeedStems(const PlantSeedSettings& settings, const PlantSeeds&
 
     const SeedCluster cluster = MeasureSeeds(seeds);
     for (usize index = 0; index < count; ++index) {
+        // 이웃을 찾는 시간은 씨앗 수의 제곱이다.
+        if (index % SeedsPerCancelCheck == 0) {
+            if (auto checked = cancel.CheckCancelled(); !checked) {
+                return checked;
+            }
+        }
+
         const PlantSeedPoint& seed = seeds.points[index];
         const auto at = static_cast<uint32>(index);
         const uint32 number = at + 1;

@@ -4,9 +4,11 @@
 #include <AssetRuntime/Package.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.h>
 #include <PlantGraph/Nodes/PlantRadiusSettings.h>
@@ -51,6 +53,67 @@ TEST(PlantGraph_RegistersAnEmptyAsset) {
 
     CHECK(registration.Unregister().IsOk());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TEST(PlantGraph_KeepsItsDocumentWhenSaved) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(RegisterPlantGraphTypes(registration));
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    RegistryOptions options;
+    options.names = &names;
+    {
+        ObjectRegistry objects(allocator, types, {0x504c414e54475250ull, 2}, options);
+        ObjectRegistry loaded(allocator, types, {0x504c414e54475250ull, 3}, options);
+        auto made =
+            objects.NewObject<PlantGraph>(objects.OwnerAccess(), ObjectTypeIdOf<PlantGraph>());
+        auto domain = names.TryIntern("Plant");
+        REQUIRE(made && domain);
+        constexpr Guid NodeId{7, 8};
+        {
+            auto borrowed =
+                objects.Resolve<PlantGraph>(objects.OwnerAccess(), made.Value().Handle());
+            REQUIRE(borrowed && borrowed.Value().Get());
+            PlantGraph& graph = *borrowed.Value().Get().Value();
+            graph.document.domain = domain.Value();
+            graph.document.mainGraph = {5, 6};
+            nodegraph::Graph main(objects.ObjectAllocator());
+            main.id = graph.document.mainGraph;
+            nodegraph::GraphNode node(objects.ObjectAllocator());
+            node.id = NodeId;
+            node.type = domain.Value();
+            node.typeSchemaVersion = 1;
+            REQUIRE(node.properties.bytes.TryPushBack(9) && main.nodes.TryPushBack(Move(node)) &&
+                    graph.document.graphs.TryPushBack(Move(main)));
+        }
+
+        auto saved =
+            SaveObjectGraph(allocator, objects, objects.OwnerAccess(), made.Value().Handle());
+        REQUIRE(saved);
+        auto root =
+            LoadObjectGraph(allocator, loaded, types, loaded.OwnerAccess(), saved.Value().View());
+        REQUIRE(root);
+        {
+            auto borrowed = loaded.Resolve<PlantGraph>(loaded.OwnerAccess(), root.Value().Handle());
+            REQUIRE(borrowed && borrowed.Value().Get());
+            const nodegraph::GraphDocument& document = borrowed.Value().Get().Value()->document;
+            CHECK(document.domain == domain.Value() && document.mainGraph == Guid(5, 6));
+            REQUIRE(document.graphs.Size() == 1 && document.graphs[0].nodes.Size() == 1);
+            const nodegraph::GraphNode& node = document.graphs[0].nodes[0];
+            CHECK(node.id == NodeId && node.properties.bytes.Size() == 1);
+        }
+
+        root.Value().Reset();
+        made.Value().Reset();
+        CHECK(loaded.Shutdown(loaded.OwnerAccess()));
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    CHECK(registration.Unregister().IsOk());
+}
+#endif
 
 TEST(PlantGraph_SettingsKeepTheirRange) {
     PlantGravitySettings gravity;

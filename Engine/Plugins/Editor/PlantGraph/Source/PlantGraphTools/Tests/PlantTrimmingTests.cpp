@@ -118,6 +118,27 @@ TEST(PlantRadius_SmoothTaperAcceptsZeroRadius) {
     PlantRadiusSettings settings(TestAllocator());
     settings.mode = PlantRadiusMode::SmoothTaper;
     CHECK(Edit(&RecomputePlantRadius, settings, skeleton));
+    for (const PlantPoint& point : skeleton.points) {
+        CHECK(point.radius == 0.0f);
+    }
+}
+
+// 끝의 굵기(0.01 cm)보다 가는 식물을 굵게 하지 않는다.
+TEST(PlantRadius_SmoothTaperKeepsThinPlantsThin) {
+    PlantSkeleton skeleton(TestAllocator());
+    const float radii[] = {0.008f, 0.006f, 0.02f, 0.03f};
+    uint32 points[4] = {};
+    for (uint32 at = 0; at < 4; ++at) {
+        const float height = 100.0f * static_cast<float>(at);
+        points[at] = AddPoint(skeleton, Vec3(0.0f, 0.0f, height), radii[at], height);
+    }
+
+    AddBranch(skeleton, 1, 0, 1, 1, points);
+    PlantRadiusSettings settings(TestAllocator());
+    settings.mode = PlantRadiusMode::SmoothTaper;
+    REQUIRE(Edit(&RecomputePlantRadius, settings, skeleton));
+    CHECK(skeleton.points[0].radius == 0.008f && skeleton.points[1].radius == 0.006f);
+    CHECK(skeleton.points[2].radius <= 0.006f && skeleton.points[3].radius <= 0.006f);
 }
 
 TEST(PlantCarve_ZeroChangesNothing) {
@@ -287,10 +308,15 @@ TEST(PlantRemove_DarkBranchesAreRemoved) {
 TEST(PlantRemove_YoungAndDeepBranches) {
     PlantSkeleton skeleton(TestAllocator());
     BuildGrownPlant(skeleton);
-    skeleton.growth[0].development.budAge = 10;
-    skeleton.growth[5].development.budAge = 8;
-    skeleton.growth[6].development.budAge = 2;
-    skeleton.growth[7].development.budAge = 5;
+    // 가지의 나이로 견준다. 눈의 나이는 모두 같게 두어 그것을 읽으면 아무것도 빠지지 않는다.
+    for (PlantBudGrowth& bud : skeleton.growth) {
+        bud.development.budAge = 10;
+    }
+
+    skeleton.growth[0].development.branchAge = 10;
+    skeleton.growth[5].development.branchAge = 8;
+    skeleton.growth[6].development.branchAge = 2;
+    skeleton.growth[7].development.branchAge = 5;
     PlantSkeleton deep(TestAllocator());
     REQUIRE(deep.CopyFrom(skeleton));
     PlantRemoveBranchesSettings settings;
@@ -303,6 +329,29 @@ TEST(PlantRemove_YoungAndDeepBranches) {
     settings.threshold = 0.4f;
     REQUIRE(Edit(&RemovePlantBranches, settings, deep));
     CHECK(deep.branches.Size() == 3 && !HasBranch(deep, 4));
+}
+
+// 붙은 점뿐인 가지는 부모의 점으로 재지 않는다. 세대는 있다.
+TEST(PlantRemove_BranchWithoutItsOwnPoint) {
+    for (const PlantRemoveBasis basis :
+         {PlantRemoveBasis::Length, PlantRemoveBasis::Radius, PlantRemoveBasis::Light,
+          PlantRemoveBasis::Age, PlantRemoveBasis::Generation}) {
+        PlantSkeleton skeleton(TestAllocator());
+        BuildGrownPlant(skeleton);
+        for (PlantBudGrowth& bud : skeleton.growth) {
+            bud.development.branchAge = 1;
+            bud.light.branch = 1.0f;
+        }
+
+        const uint32 bud[] = {3};
+        AddBranch(skeleton, 5, 1, 1, 2, bud);
+        PlantRemoveBranchesSettings settings;
+        settings.basis = basis;
+        settings.threshold = 0.1f;
+        REQUIRE(Edit(&RemovePlantBranches, settings, skeleton));
+        CHECK(HasBranch(skeleton, 5) == (basis == PlantRemoveBasis::Generation));
+        CHECK(HasBranch(skeleton, 2) && HasBranch(skeleton, 3) && HasBranch(skeleton, 4));
+    }
 }
 
 TEST(PlantRemove_TrunkAlwaysStays) {

@@ -1,3 +1,4 @@
+#include "PlantGraphOpener.h"
 #include "PlantPlanBuilder.h"
 
 #include <PlantGraphTools/Graph/PlantGraphPlan.h>
@@ -31,37 +32,20 @@ Result<void> PlantGraphPlan::Build(const PlantGraphNodeRegistry& nodes, ObjectRe
     steps_.Clear();
     targets_.Clear();
     Array<PlantGraphProblem> found(allocator_);
-    // 문제 하나를 알리고 그만둔다.
-    const auto fail = [&problems](const PlantGraphProblem& problem) noexcept {
-        auto added = problems.TryPushBack(problem);
-        return Result<void>::Failure(added ? ErrorCode::InvalidArgument : added.Error());
-    };
-    const nodegraph::Graph* graph = FindMainPlantGraph(document);
+    const nodegraph::Graph* const graph = FindMainPlantGraph(document);
     if (graph == nullptr || document.domain != nodes.Catalog().Domain()) {
-        return fail({.kind = PlantGraphProblemKind::BadDocument});
+        auto added = problems.TryPushBack({.kind = PlantGraphProblemKind::BadDocument});
+        return Result<void>::Failure(added ? ErrorCode::InvalidArgument : added.Error());
     }
 
-    nodegraph::Graph flat(allocator_);
-    Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
-    nodegraph::FlattenProblem flattenProblem;
-    auto flattened = nodegraph::FlattenCollapsedGraphs(document, *graph, nodes.Names(), flat,
-                                                       owners, flattenProblem);
-    if (!flattened) {
-        return Result<void>::Failure(flattened.Error());
+    PlantGraphOpener opener(allocator_, nodes, document, *graph);
+    if (auto opened = opener.Run(targets, problems); !opened) {
+        return opened;
     }
 
-    if (flattenProblem.kind != nodegraph::FlattenProblemKind::None) {
-        return fail({.kind = PlantGraphProblemKind::BadCollapsedNode,
-                     .node = flattenProblem.node,
-                     .graph = graph->id});
-    }
-
-    if (flattened.Value()) {
-        graph = &flat;
-    }
-
-    PlantPlanBuilder builder({allocator_, nodes, objects, access, *graph, owners.View(), found});
-    auto built = builder.Run(targets, steps_, targets_);
+    PlantPlanBuilder builder(
+        {allocator_, nodes, objects, access, opener.Opened(), opener.Owners(), found});
+    auto built = builder.Run(opener.Targets(), steps_, targets_);
     if (built && found.IsEmpty()) {
         return built;
     }

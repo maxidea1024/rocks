@@ -27,7 +27,8 @@ PlantPlanBuilder::PlantPlanBuilder(const Settings& settings) noexcept
       nextEdge_(settings.allocator), stack_(settings.allocator) {
 }
 
-Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index) noexcept {
+Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index,
+                                      ErrorCode error) noexcept {
     NodeState& state = nodes_[index];
     if (state.isReported) {
         return Result<void>::Success();
@@ -35,7 +36,7 @@ Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index) 
 
     state.isReported = true;
     return settings_.problems.TryPushBack(
-        {.kind = kind, .node = state.node->id, .graph = state.graph});
+        {.kind = kind, .node = state.node->id, .graph = state.graph, .error = error});
 }
 
 Result<void> PlantPlanBuilder::Index() noexcept {
@@ -192,8 +193,9 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     const Span<const uint8> record = state.node->properties.bytes.View();
     auto work = type.makeWork({settings_.allocator, settings_.objects, settings_.access, record});
     if (!work) {
-        return IsCallerError(work.Error()) ? Result<void>::Failure(work.Error())
-                                           : Report(PlantGraphProblemKind::BadSettings, index);
+        return IsCallerError(work.Error())
+                   ? Result<void>::Failure(work.Error())
+                   : Report(PlantGraphProblemKind::BadSettings, index, work.Error());
     }
 
     // 문제가 하나라도 있으면 계획은 버려진다. 남은 노드의 문제만 마저 찾는다.

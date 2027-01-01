@@ -40,30 +40,20 @@ Result<void> Edit(Result<void> (*edit)(const Settings&, const plant::PlantSkelet
     return edited;
 }
 
-// 두 뼈대의 점과 가지가 비트까지 같은지다.
+template <class T>
+bool IsSameList(const Array<T>& a, const Array<T>& b) noexcept {
+    bool isSame = a.Size() == b.Size();
+    for (usize index = 0; index < a.Size() && isSame; ++index) {
+        isSame = a[index] == b[index];
+    }
+
+    return isSame;
+}
+
+// 두 뼈대의 점, 성장 자료, 가지가 비트까지 같은지다.
 inline bool IsSameSkeleton(const plant::PlantSkeleton& a, const plant::PlantSkeleton& b) noexcept {
-    if (a.points.Size() != b.points.Size() || a.branches.Size() != b.branches.Size() ||
-        a.branchPoints.Size() != b.branchPoints.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < a.points.Size(); ++index) {
-        const plant::PlantPoint& left = a.points[index];
-        const plant::PlantPoint& right = b.points[index];
-        if (left.position != right.position || left.radius != right.radius ||
-            left.lengthFromRoot != right.lengthFromRoot ||
-            left.lengthFromSeed != right.lengthFromSeed || left.budNumber != right.budNumber) {
-            return false;
-        }
-    }
-
-    for (usize index = 0; index < a.branchPoints.Size(); ++index) {
-        if (a.branchPoints[index] != b.branchPoints[index]) {
-            return false;
-        }
-    }
-
-    return true;
+    return IsSameList(a.points, b.points) && IsSameList(a.growth, b.growth) &&
+           IsSameList(a.branches, b.branches) && IsSameList(a.branchPoints, b.branchPoints);
 }
 
 // 가지의 마디 길이가 모두 같은지다. 두 뼈대의 가지와 점은 같다.

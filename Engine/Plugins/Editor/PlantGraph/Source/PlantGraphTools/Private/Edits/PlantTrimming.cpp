@@ -235,9 +235,9 @@ float RemovalValue(const PlantSkeleton& skeleton, const PlantSkeletonTree& tree,
         // 끝 점은 아직 빛을 재지 않은 새 눈이다.
         return skeleton.growth[points[points.Size() - 2]].light.branch;
     case PlantRemoveBasis::Age: {
-        const int32 rootAge = skeleton.growth[root].development.budAge;
+        const int32 rootAge = skeleton.growth[root].development.branchAge;
         // 나이를 모르는 식물은 빼지 않는다.
-        return rootAge > 0 ? static_cast<float>(skeleton.growth[last].development.budAge) /
+        return rootAge > 0 ? static_cast<float>(skeleton.growth[last].development.branchAge) /
                                  static_cast<float>(rootAge)
                            : 1.0f;
     }
@@ -401,8 +401,9 @@ Result<void> RemovePlantBranches(const PlantRemoveBranchesSettings& settings,
         }
 
         const uint32 root = skeleton.PointsOf(skeleton.branches[trunk])[0];
-        // 점이 하나인 가지는 길이가 없다.
-        values[index] = skeleton.branches[index].pointCount > 1
+        // 붙은 점은 부모의 것이라, 점이 그것뿐인 가지에는 세대 말고 잴 것이 없다.
+        const bool hasOwnPoint = skeleton.branches[index].pointCount > 1;
+        values[index] = hasOwnPoint || basis == PlantRemoveBasis::Generation
                             ? RemovalValue(skeleton, tree, index, root, basis)
                             : 0.0f;
         largest[trunk] = math::Max(largest[trunk], values[index]);

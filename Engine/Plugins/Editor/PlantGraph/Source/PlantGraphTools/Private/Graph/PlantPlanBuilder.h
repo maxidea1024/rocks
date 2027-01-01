@@ -68,7 +68,8 @@ private:
     Result<void> Collect(uint32 index, Array<PlantGraphPlan::Step>& steps) noexcept;
     Result<void> Finish(uint32 index, Array<PlantGraphPlan::Step>& steps) noexcept;
     // 노드마다 문제 하나만 알린다.
-    Result<void> Report(PlantGraphProblemKind kind, uint32 index) noexcept;
+    Result<void> Report(PlantGraphProblemKind kind, uint32 index,
+                        ErrorCode error = ErrorCode::None) noexcept;
 
     Settings settings_;
     Array<NodeState> nodes_;

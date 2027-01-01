@@ -2,6 +2,7 @@
 #include "PlantEditTestSupport.h"
 #include "PlantGraphToolsTestEnv.h"
 
+#include <Base/InitializerList.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
 #include <PlantGraph/Nodes/PlantRadiusSettings.generated.h>
@@ -147,6 +148,55 @@ TEST(PlantGraphRunner_KeepsTheWarningsOfRememberedNodes) {
     }
 }
 
+// 기억할 자리가 마지막 결과만큼뿐이어도, 그것이 있으면 그 앞을 다시 계산하지 않는다. 앞의 경고는
+// 그대로 나온다.
+TEST(PlantGraphRunner_NeedsOnlyTheLastResult) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    Bench full(env);
+    REQUIRE(full.Run(full.gravity));
+    Bench bench(env, full.output.values[0].ByteSize() * 3 / 2);
+    nodegraph::NodePropertyWriter writer(env.allocator,
+                                         GeneratedType<PlantPointScatterSettings>::Schema());
+    REQUIRE(writer.WriteInteger("count", 7) && writer.WriteFloat("radius", 400.0f) &&
+            writer.WriteFloat("minSpacing", 390.0f));
+    bench.document.SetRecord(bench.scatter, writer.Finish());
+    REQUIRE(bench.Run(bench.gravity));
+    CHECK(bench.output.computedSteps == 4 && bench.output.problems.Size() == 1);
+    REQUIRE(bench.Run(bench.gravity));
+    CHECK(bench.output.computedSteps == 0);
+    REQUIRE(bench.output.problems.Size() == 1);
+    CHECK(bench.output.problems[0].node == bench.scatter);
+}
+
+// 경고한 노드를 두 갈래로 읽어도 경고는 하나이고, 설정이 같은 두 노드는 저마다 알린다.
+TEST(PlantGraphRunner_TellsEachWarningOnce) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    Bench bench(env);
+    const auto crowd = [&](Guid scatter) noexcept {
+        nodegraph::NodePropertyWriter writer(env.allocator,
+                                             GeneratedType<PlantPointScatterSettings>::Schema());
+        REQUIRE(writer.WriteInteger("count", 5) && writer.WriteFloat("radius", 0.0f) &&
+                writer.WriteFloat("minSpacing", 10.0f));
+        bench.document.SetRecord(scatter, writer.Finish());
+    };
+    crowd(bench.scatter);
+    const Guid twin = bench.document.Add(PlantPointScatterNode);
+    crowd(twin);
+    const Guid targets[] = {bench.gravity, bench.scale, bench.gravity, twin};
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        REQUIRE(bench.document.Build(targets));
+        REQUIRE(bench.runner.Run(bench.document.plan, CancelToken(), bench.output));
+        CHECK(bench.output.values.Size() == 4 && bench.output.problems.Size() == 2);
+        // 쌍둥이는 지문이 같아 한 번만 계산한다.
+        CHECK(bench.output.computedSteps == (pass == 0 ? 4u : 0u));
+    }
+
+    CHECK(bench.output.problems[0].node == bench.scatter);
+    CHECK(bench.output.problems[1].node == twin);
+}
+
 TEST(PlantGraphRunner_StopsWhenCancelled) {
     PlantToolsEnv env;
     REQUIRE(env.isReady);
@@ -205,6 +255,26 @@ TEST(PlantValue_RefusesABrokenSkeleton) {
     PlantSkeletonFault fault = PlantSkeletonFault::None;
     CHECK(!PlantValue::FromSkeleton(allocator, Move(skeleton), fault));
     CHECK(fault == PlantSkeletonFault::BadNumber);
+}
+
+TEST(PlantValueCache_KeepsALimitedNumberOfResults) {
+    Allocator& allocator = plant_skeleton::TestAllocator();
+    PlantValueCache cache(allocator, 1024 * 1024);
+    auto value = PlantValue::FromSeeds(allocator, PlantSeeds(allocator));
+    REQUIRE(value);
+    const auto keyOf = [](usize index) noexcept {
+        ContentHash key;
+        key.bytes[0] = static_cast<uint8>(index);
+        key.bytes[1] = static_cast<uint8>(index >> 8);
+        return key;
+    };
+    for (usize index = 0; index <= PlantValueCache::MaxEntries; ++index) {
+        cache.Store(keyOf(index), value.Value(), {});
+    }
+
+    CHECK(cache.Find(keyOf(0)) == nullptr);
+    CHECK(cache.Find(keyOf(1)) != nullptr && cache.Find(keyOf(PlantValueCache::MaxEntries)));
+    CHECK(cache.ByteSize() == value.Value().ByteSize() * PlantValueCache::MaxEntries);
 }
 
 TEST(PlantValueCache_DropsTheOldestFirst) {

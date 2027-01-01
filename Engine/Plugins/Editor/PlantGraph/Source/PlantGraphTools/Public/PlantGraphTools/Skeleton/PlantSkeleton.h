@@ -21,6 +21,8 @@ struct PlantPoint {
     float lengthFromSeed = 0.0f;
     // 1 이상이고 뼈대 안에서 겹치지 않는다. 점을 빼도 남은 점의 번호는 그대로다.
     uint32 budNumber = 0;
+
+    bool operator==(const PlantPoint& other) const noexcept = default;
 };
 
 // 가지 하나다. 점은 PlantSkeleton::branchPoints의 이어진 한 구간이다.
@@ -38,6 +40,8 @@ struct PlantBranch {
     bool IsTrunk() const noexcept {
         return parentNumber == 0;
     }
+
+    bool operator==(const PlantBranch& other) const noexcept = default;
 };
 
 // 뼈대 하나다. 식물이 여럿일 수 있다. 지켜야 할 규칙은 PlantSkeletonTree::Build가 검사한다.

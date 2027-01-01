@@ -51,7 +51,9 @@ public:
 
     explicit PlantGraphPlan(Allocator& allocator) noexcept;
 
-    // targets의 노드를 계산하는 데 필요한 노드만 담는다. 재경유를 고르면 그 앞의 노드다.
+    // targets의 노드를 계산하는 데 필요한 노드만 담는다. 재경유를 고르면 그 앞의 노드, 접힌 노드나
+    // 그 출력 경계를 고르면 첫 출력으로 나가는 안쪽 노드, 입력 경계를 고르면 첫 입력에 이은 바깥
+    // 노드다.
     //
     // 오류: 문서에 문제가 있으면 InvalidArgument와 problems(찾은 것을 모두 더한다), targets에 없는
     // 노드가 있으면 NotFound, 다른 스레드에서 부르면 WrongThread, 할당 실패. 실패하면 빈 계획이다.

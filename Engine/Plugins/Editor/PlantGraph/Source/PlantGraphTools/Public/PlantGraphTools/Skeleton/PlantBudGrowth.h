@@ -18,6 +18,8 @@ struct PlantBudDirections {
     Vec3 lightSuboptimal = Vec3(0.0f, 0.0f, 1.0f);
     Vec3 guide = Vec3(0.0f, 0.0f, 1.0f);
     Vec3 up = Vec3(0.0f, 1.0f, 0.0f);
+
+    bool operator==(const PlantBudDirections& other) const noexcept = default;
 };
 
 struct PlantBudHormones {
@@ -28,6 +30,8 @@ struct PlantBudHormones {
     // 줄기 끝에서 뿌리로 갈수록 쌓인다. 호르몬으로 잎을 놓는 노드가 읽는다.
     float ethylene = 0.0f;
     float cytokinin = 0.0f;
+
+    bool operator==(const PlantBudHormones& other) const noexcept = default;
 };
 
 struct PlantBudLight {
@@ -36,6 +40,8 @@ struct PlantBudLight {
     // 가지 전체가 받은 빛이다.
     float branch = 0.0f;
     float collision = 0.0f;
+
+    bool operator==(const PlantBudLight& other) const noexcept = default;
 };
 
 // 나이는 해의 수다.
@@ -46,6 +52,8 @@ struct PlantBudDevelopment {
     int32 ageSenescence = 0;
     int32 lightSenescence = 0;
     int32 relativeBudAge = 0;
+
+    bool operator==(const PlantBudDevelopment& other) const noexcept = default;
 };
 
 struct PlantBudMeristem {
@@ -54,6 +62,8 @@ struct PlantBudMeristem {
     float daVinci = 0.0f;
     float parentDot = 0.0f;
     float degradation = 0.0f;
+
+    bool operator==(const PlantBudMeristem& other) const noexcept = default;
 };
 
 struct PlantBudStatus {
@@ -67,6 +77,8 @@ struct PlantBudStatus {
     bool isInactive = false;
     bool isBrokenTip = false;
     bool isBroken = false;
+
+    bool operator==(const PlantBudStatus& other) const noexcept = default;
 };
 
 struct PlantBudGrowth {
@@ -79,6 +91,8 @@ struct PlantBudGrowth {
     // 씨앗의 굵기(cm)와, 가장 굵은 씨앗에 대한 비율이다.
     float seedRadius = 0.0f;
     float seedRadiusRatio = 0.0f;
+
+    bool operator==(const PlantBudGrowth& other) const noexcept = default;
 };
 
 } // namespace rocks::plant

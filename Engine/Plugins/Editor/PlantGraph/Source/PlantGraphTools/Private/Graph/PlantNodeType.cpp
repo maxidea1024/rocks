@@ -41,7 +41,8 @@ Result<PlantValue> RunPointScatter(const PlantPointScatterSettings& settings,
 Result<PlantValue> RunSeedGenerator(const PlantSeedSettings& settings,
                                     PlantNodeCall& call) noexcept {
     PlantSkeleton skeleton(call.allocator);
-    if (auto made = PlantSeedStems(settings, call.inputs[0].Seeds(), skeleton); !made) {
+    if (auto made = PlantSeedStems(settings, call.inputs[0].Seeds(), skeleton, call.cancel);
+        !made) {
         return Result<PlantValue>::Failure(made.Error());
     }
 
