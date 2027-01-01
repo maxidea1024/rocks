@@ -337,7 +337,7 @@ UB1 동안 모든 모듈의 기본은 `Off`다. UB2·UB3에서 충돌을 정리�
 
 ### 7.1 작업 파일 집합
 
-- 모듈 소스가 git 작업 사본 안이면 그 작업 사본 루트에서 `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`을 실행한다. 빌드 한 번에 저장소마다 한 번이다.
+- 모듈 소스가 git 작업 사본 안이면 그 작업 사본 루트에서 `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`을 실행한다. 빌드 한 번에 저장소마다 한 번이다. 빌드 증거가 시작할 때 받은 `status`가 있으면 그것을 쓴다. 빌드 출력 아래 파일은 작업 파일이 아니다([빌드 결과 재사용](BuildReuse/09-PlanReuse.ko.md) 9.8절).
   - 작업 사본 루트는 빌드 루트에서 올라갈 상대 경로(`git rev-parse --show-cdup`)로 정하고, 보고된 상대 경로를 그 루트에 붙여 소스와 같은 철자의 절대 경로를 만든다. `--show-toplevel`은 symlink·junction을 푼 실제 경로를 돌려주므로(macOS 임시 폴더 `/var` → `/private/var`, Windows junction) 소스 철자와 갈려 작업 파일이 하나도 잡히지 않는다(macOS CI에서 발견, 2026-11-20).
 - 각 항목의 상태 두 열(X·Y) 중 하나라도 공백이 아니면 작업 파일이다. 수정(`M`), 추가(`A`), 형식 변경(`T`), 충돌(`U`), 미추적(`??`)을 모두 포함한다. 이름 변경(`R`)과 복사(`C`)는 새 경로를 작업 파일로 본다.
 - **timeout을 두지 않는다.** 결과가 나올 때까지 기다리고, 실패(종료 코드 ≠ 0)면 빌드 오류로 알린다. git 상태가 정해지지 않은 채 묶음을 구성하면 같은 입력에서 다른 action이 나온다. UE는 15초 timeout 뒤 빈 집합으로 진행한다(`System/SourceFileWorkingSet.cs:118–165`).
@@ -690,7 +690,7 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 
 빌드의 앞부분(메타 단계 앞)은 어디에도 시간이 남지 않았다. 2026-12-30에 HDD에서 약 260초가 걸렸지만 원인을 기록으로 가릴 수 없었다.
 
-- CLI는 앞부분을 나눠 재어 증거(`build-evidence.json`)에 `prepare.*` 단계로 남긴다.
+- CLI는 앞부분과 메타 단계, 끝의 소스 확인을 나눠 재어 증거(`build-evidence.json`)에 아래 단계로 남긴다.
 
 | 단계 | 하는 일 |
 |---|---|
@@ -701,11 +701,21 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | `prepare.rules` | 규칙 읽기와 옵션 확인 |
 | `prepare.output-lock` | 같은 출력을 쓰는 다른 빌드를 기다림 |
 | `prepare.file-hashes` | 파일 해시 기억 읽기 |
-| `prepare.source-snapshot` | 소스 스냅숏과 git 상태 |
+| `prepare.source-snapshot.files` | 저장소 소스 파일을 열거 |
+| `prepare.source-snapshot.hashes` | 그 파일들의 내용 해시(기억한 것은 읽지 않는다) |
+| `prepare.source-snapshot.git` | `git` 상태 |
+| `prepare.source-snapshot.share` | 읽은 해시를 저장 |
 | `prepare.layout` | 모듈 배치 |
+| `metadata.prepare` | 모듈마다의 인자와 정의 헤더 |
+| `metadata.modules` | 모듈마다 그대로인지 확인하고, 그대로면 게시본을 복사하고 아니면 새로 만든다 |
+| `metadata.identities` | 모든 명세의 ID가 겹치지 않는지 확인 |
+| `metadata.publish` | 새로 만든 것을 게시 |
+| `metadata.cleanup` | 임시 폴더를 지움 |
+| `metadata.records` | 입력이 그대로인지 다시 보고 증분 기록과 보고를 씀 |
+| `finish.source-snapshot.files`·`.hashes`·`.git` | 끝에 한 번 더 찍는 소스 스냅숏과 `git` 상태 |
 
 - 네이티브 단계의 `stability-check`는 `stability-check`(입력 확인)와 `save-records`(기록 쓰기)로 나눈다.
-- 빌드가 끝나면(실패해도) 1초를 넘긴 구간을 큰 순서로 한 줄에 알린다. 예: `Build time: 124 s (native.stability-check 45 s, prepare.source-snapshot 12 s, ...)`. 선행 타깃의 빌드는 자기 줄을 따로 낸다.
+- 빌드가 끝나면(실패해도) 1초를 넘긴 구간을 큰 순서로 한 줄에 알린다. 예: `Build time: 124 s (native.stability-check 45 s, prepare.source-snapshot.hashes 12 s, ...)`. 안쪽 구간이 있는 단계(`native`, `metadata`)는 줄에 적지 않는다. 선행 타깃의 빌드는 자기 줄을 따로 낸다.
 
 ## 14. 결정 사항
 
