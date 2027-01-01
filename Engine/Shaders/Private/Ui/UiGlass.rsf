@@ -136,7 +136,8 @@ float GlassHighlightScale(float3 color, float alpha) {
 
     const float3 positive = max(color, 0.0);
     const float ratio = sqrt(dot(positive * positive, GlassLumaWeights)) / bound;
-    return pow(1.0 + ratio * ratio * ratio, -1.0 / 3.0);
+    // FXC는 밑이 음수가 아닌 것을 알지 못해 경고하므로 abs로 알린다(값은 그대로다).
+    return pow(abs(1.0 + ratio * ratio * ratio), -1.0 / 3.0);
 }
 
 // 화면 위치의 결과 UV다(결과 bilinear 경계로 자른다 — 경계 = 0.5 D / 결과 덮는 크기).
