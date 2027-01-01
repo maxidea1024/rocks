@@ -128,7 +128,7 @@ Movable이라서 빠진 것과 변환이 없어서 빠진 종류는 굽기 보�
 ```cpp
 ROCKS_CLASS()
 class LevelHlodData final : public Asset {
-    Guid publishId;
+    Guid publishId;                           // 비면 빈 자료다. 굽지 않은 것과 같다(3.6절)
     uint32 formatVersion;
     SoftObjectRef<LevelAsset> sourceLevel;
     SoftObjectRef<LevelAsset> hlodLevel;      // 비면 HLOD Actor가 하나도 없다

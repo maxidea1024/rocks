@@ -9,7 +9,7 @@
 스트리밍 레벨의 쿠킹(`LevelCookProcessor`)은 지금 레벨 인스턴스를 합치고(`EmbedLevelInstances`) 셀을 나눈다(`SplitLevelForStreaming`). HLOD는 그 뒤에 이어진다.
 
 1. 보통 행으로 셀을 나눈다. 지금과 같다.
-2. 대상이 서버면(프로필의 `graphicsBackends`가 비어 있음) 여기서 끝이다. 레벨에 `hlodData`가 없어도 끝이다.
+2. 대상이 서버면(프로필의 `graphicsBackends`가 비어 있음) 여기서 끝이다. 레벨에 `hlodData`가 없거나, 그 자료가 확정한 적 없는 것(`publishId`가 비어 있음)이어도 끝이다.
 3. 셀마다 id를 만든다(5.2절).
 4. `LevelHlodData`를 연다. `sourceLevel`이 이 레벨이 아니면 쓰지 않고 Warning을 남긴다(5.4절).
 5. HLOD 레벨의 본문을 임시 Registry에 푼다. 그 레벨에는 `WorldSettings` 하나와 `HlodActor`만 있어야 한다. 다른 것이 있으면 `CorruptData`다. `WorldSettings`는 버리고(안쪽 레벨을 합칠 때와 같다) `HlodActor`와 그 Component 자료를 바깥 레벨로 옮긴다. entity id는 그대로다. `HlodActor`는 다른 Actor를 참조하지 않고 Level Script도 배치도 없어서 id를 다시 유도할 필요가 없다.

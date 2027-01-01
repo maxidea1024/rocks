@@ -97,6 +97,7 @@
 | `LevelAssets`(기존) | `Engine/Source/Runtime/LevelAssets` | `LevelHlodData`, `StreamingCellRecord::hlodSources`, `LevelAsset`의 새 칸. 쿠킹이 `Hlod`를 몰라도 되게 여기 둔다 |
 | `LevelAssetsEditor`(기존) | `Engine/Source/Developer` | HLOD 셀 나누기(5장), Tryout |
 | `WorldStreaming`(기존) | `Engine/Source/Runtime/WorldStreaming` | 셀 내리기 미루기(6.4절), HLOD 격자 |
+| `HlodBuildInterface` | `Engine/Source/Developer` | 빌더와 소스 변환의 계약 타입과 등록 표(4.1절). 모듈이 표를 호스트 서비스로 내놓는다(`MeshTools`의 읽기 목록과 같다) |
 | `HlodBuild` | `Engine/Plugins/Editor/HlodBuilder/Source/HlodBuild` | 소스 모으기, 빌더, key, 게시, `bake-hlod` 명령 |
 | `HlodEditor` | `Engine/Plugins/Editor/HlodBuilder/Source/HlodEditor` | `bake-hlod` 명령의 등록과 띄우기, Build 메뉴, 보기, 층 에셋 화면 |
 | `MaterialEvaluation` | `Engine/Source/Developer` | Ignis에서 떼어 낸 CPU 머티리얼 평가기(8.4절 요청 R1) |
@@ -104,4 +105,4 @@
 
 - 굽는 도구는 플러그인이다. UE도 `WorldPartitionHLODUtilities`라는 에디터 플러그인이다. 플러그인을 꺼도 이미 구운 레벨은 쿠킹되고 돈다. 결과는 보통 메시·텍스처·Actor이고, 쿠킹이 쓰는 것은 모두 엔진 모듈에 있다.
 - `Hlod`는 게임·에디터·서버 타깃에 모두 든다. 전용 서버는 HLOD 셀을 읽지 않고 `HlodSubsystem`도 만들지 않는다(7.5절).
-- `HlodBuild`는 지형이나 식생을 모른다. 그쪽 모듈이 자기 빌더, 소스 변환, 땅 높이 조회를 등록한다(4.1절).
+- `HlodBuild`는 지형이나 식생을 모른다. 그쪽 모듈이 자기 빌더, 소스 변환, 땅 높이 조회를 `HlodBuildInterface`의 표에 등록한다(4.1절). 엔진 모듈은 플러그인에 기댈 수 없으므로(BD39) 계약은 엔진에 둔다.
