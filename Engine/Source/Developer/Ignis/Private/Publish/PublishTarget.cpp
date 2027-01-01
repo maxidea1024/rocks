@@ -5,6 +5,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelAsset.generated.h>
