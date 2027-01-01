@@ -68,6 +68,11 @@ constexpr Choice Presets[] = {
               "render.texture_streaming.limit_to_vram=false "
               "render.max_anisotropy=16 render.contact_shadows=1"}};
 
+// 장면을 그리는 방식이다. 경로 추적은 느리지만 정확한 기준 그림이고, 카메라가 멈춰 있는 동안
+// 표본을 쌓는다. 저장하지 않는다(SkyCarrierGraphics::Save): 다음 실행은 늘 Real-Time으로 시작한다.
+constexpr Choice RenderModes[] = {{"Real-Time", "debug.path_tracing=0"},
+                                  {"Path Tracing (Experimental)", "debug.path_tracing=1"}};
+
 // 화면이다. 크기는 Fullscreen에서 모니터의 해상도, Windowed에서 창의 크기다. Borderless는 늘
 // 모니터의 지금 해상도다: 그때 크기를 고르면 Fullscreen이 된다(SkyCarrierGraphics::Stage).
 constexpr Choice WindowModes[] = {{"Fullscreen", "window.mode=2"},
@@ -281,6 +286,22 @@ constexpr Choice RadiaHitLighting[] = {
     {"Surface Cache", "render.radia.hardware_ray_tracing.lighting_mode=0"},
     {"Reflections", "render.radia.hardware_ray_tracing.lighting_mode=2"},
     {"Light and Reflections", "render.radia.hardware_ray_tracing.lighting_mode=1"}};
+constexpr Choice PathSamples[] = {{"Default", "render.path_tracing.samples_per_pixel=-1"},
+                                  {"64", "render.path_tracing.samples_per_pixel=64"},
+                                  {"256", "render.path_tracing.samples_per_pixel=256"},
+                                  {"1024", "render.path_tracing.samples_per_pixel=1024"},
+                                  {"4096", "render.path_tracing.samples_per_pixel=4096"},
+                                  {"16384", "render.path_tracing.samples_per_pixel=16384"}};
+constexpr Choice PathBounces[] = {
+    {"Default", "render.path_tracing.max_bounces=-1"}, {"1", "render.path_tracing.max_bounces=1"},
+    {"2", "render.path_tracing.max_bounces=2"},        {"4", "render.path_tracing.max_bounces=4"},
+    {"8", "render.path_tracing.max_bounces=8"},        {"16", "render.path_tracing.max_bounces=16"},
+    {"64", "render.path_tracing.max_bounces=64"}};
+constexpr Choice BrightDotFilter[] = {{"Off", "render.path_tracing.max_path_intensity=0"},
+                                      {"Default", "render.path_tracing.max_path_intensity=-1"},
+                                      {"Strong", "render.path_tracing.max_path_intensity=8"}};
+constexpr Choice AdaptiveSampling[] = {{"Off", "render.path_tracing.adaptive_sampling=false"},
+                                       {"On", "render.path_tracing.adaptive_sampling=true"}};
 
 // 하늘이다.
 constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"},
@@ -447,6 +468,9 @@ constexpr Choice DebugPost[] = {{"Local Exposure", "debug.post=1", "debug.view=1
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
      Presets},
+    {Tab::Display, "Render Mode",
+     "Path tracing is a slow reference picture. Hold the camera still to clean it.", RenderModes,
+     "", Tab::RayTracing},
     {Tab::Display, "Window Mode",
      "Fullscreen switches the monitor to the resolution below. Borderless keeps it.", WindowModes},
     {Tab::Display, "Monitor", "Shows the demo on another monitor.", Monitors, "window.monitors!=1"},
@@ -520,6 +544,14 @@ constexpr Option Options[] = {
     {Tab::RayTracing, "Radia Hit Lighting",
      "Where the real materials are lit instead of a stored copy of them.", RadiaHitLighting,
      "debug.path_tracing=0 post.gi=2 render.radia.hardware_ray_tracing=true"},
+    {Tab::RayTracing, "Path Samples", "Samples per pixel until the picture is finished.",
+     PathSamples, "debug.path_tracing=1"},
+    {Tab::RayTracing, "Path Bounces", "Number of times each path bounces.", PathBounces,
+     "debug.path_tracing=1"},
+    {Tab::RayTracing, "Bright Dot Filter", "Removes bright dots. Strong also loses some light.",
+     BrightDotFilter, "debug.path_tracing=1"},
+    {Tab::RayTracing, "Adaptive Sampling", "Stops at pixels that are already smooth.",
+     AdaptiveSampling, "debug.path_tracing=1"},
 
     {Tab::Sky, "Volumetric Clouds", "Turns the clouds on or off.", Clouds},
     {Tab::Sky, "Cloud Samples", "Fewer samples are faster and grainier.", CloudSamples,
