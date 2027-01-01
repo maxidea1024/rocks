@@ -112,11 +112,11 @@
 
 - 파이프라인 객체는 셰이더(VS·PS 또는 CS), 정점 배치, 래스터·깊이·블렌드 상태, 렌더 타깃 형식·샘플 수, 기본도형 종류를 담는다. 키는 그 내용이고 셰이더는 코드의 hash(`ContentHash`)로 적는다. 바인딩 배치는 그 hash가 덮으므로 계획 14.1절 PSO 캐시 키 항목(셰이더 hash·root signature·형식·샘플 수)이 모두 들어간다. 디스크에 남기는 키도 `ContentHash`를 쓴다(공용 기능 중복 금지). root signature 캐시(셰이더 시스템 7.2절 4항)와 같은 계층에 둔다.
 - 집합의 lease는 파이프라인을 만드는 동안만 잡는다. 항목은 자기를 쓰는 집합의 epoch를 적어 두고, 쓰는 집합이 없어지면 `Retire`한다. 집합을 바꿀 때(`ReplaceSet`) 새 집합에 코드가 같은 항목은 남긴다.
-- 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓는다. 같은 키를 여러 스레드가 청하면 하나만 만들고 나머지는 기다린다. 장치가 거절한 키는 기억해 다시 만들지 않는다. 상태와 규칙은 [PipelinePrewarm 5장](../PipelinePrewarm.ko.md)이 정한다.
+- 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓는다. 같은 키를 여러 스레드가 청하면 하나만 만들고 나머지는 기다린다. 장치가 거절한 키는 기억해 다시 만들지 않는다. 상태와 규칙은 [PipelinePrewarm 5장](../PipelinePrewarm/README.ko.md)이 정한다.
 - UE는 이 캐시를 RHI 모듈에 둔다(`RHI/Public/PipelineStateCache.h`). Rocks는 RenderBase에 둔다: Graphics는 만들기만 하고, 캐시·수명·통계는 렌더 쪽 일이다.
 - `PipelineDesc`의 원문 경로는 SH2에서 없어진다(셰이더 시스템 결정 9).
 - compute 파이프라인(CS 항목·그리기별 상수 크기·slot 이름 표)도 같은 캐시가 받는다(개정 36, 4.4절 "GX3·GX4 compute 연결 설계" (1)).
-- 비동기 미리 준비, 사용 기록 파일과 시작 precompile, 드라이버 캐시 연계는 [PipelinePrewarm](../PipelinePrewarm.ko.md)의 남은 단계다.
+- 비동기 미리 준비, 사용 기록 파일과 시작 precompile, 드라이버 캐시 연계는 [PipelinePrewarm](../PipelinePrewarm/README.ko.md)의 남은 단계다.
 
 ### 9.8 셰이더 교체
 
