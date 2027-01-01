@@ -827,13 +827,13 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
 
 // 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
 TEST(RendererSystemSettings_IndirectQualityGroups) {
-    const uint32 screenSpaceQuality[render::IndirectQualityLevels] = {0, 2, 2, 3, 4};
-    for (int32 level = 0; level < render::IndirectQualityLevels; ++level) {
+    const uint32 screenSpaceQuality[render::QualityGroupLevels] = {0, 2, 2, 3, 4};
+    for (int32 level = 0; level < render::QualityGroupLevels; ++level) {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
         // 두 묶음에 다른 등급을 준다.
-        const int32 reflections = render::IndirectQualityLevels - 1 - level;
+        const int32 reflections = render::QualityGroupLevels - 1 - level;
         const char gi[2] = {static_cast<char>('0' + level), '\0'};
         const char reflection[2] = {static_cast<char>('0' + reflections), '\0'};
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
@@ -852,8 +852,8 @@ TEST(RendererSystemSettings_IndirectQualityGroups) {
     }
 
     render::RadiaSettings epic;
-    ApplyGlobalIlluminationLevel(render::DefaultIndirectQualityLevel, epic);
-    ApplyReflectionLevel(render::DefaultIndirectQualityLevel, epic);
+    ApplyGlobalIlluminationLevel(render::DefaultQualityGroupLevel, epic);
+    ApplyReflectionLevel(render::DefaultQualityGroupLevel, epic);
     CHECK(epic == render::RadiaSettings{});
 }
 

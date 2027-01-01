@@ -1,4 +1,5 @@
 #include "VirtualShadowPagesSelfTest.h"
+#include "VirtualShadowTestSettings.h"
 
 #include "SandboxShaders.h"
 
@@ -264,7 +265,7 @@ bool PagesTest::Open() noexcept {
 }
 
 bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
-    render::VirtualShadowSettings settings;
+    render::VirtualShadowSettings settings = sandbox::PlainVirtualShadowSettings();
     settings.firstClipmapLevel = desc.firstLevel;
     settings.lastClipmapLevel = desc.lastLevel;
     camera_ = camera_ + Vec3d(random_.NextFloatInRange(-900.0f, 900.0f),

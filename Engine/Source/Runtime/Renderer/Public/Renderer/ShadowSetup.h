@@ -145,7 +145,7 @@ struct ShadowSettings {
     // 해상도 배율이다(UE r.Shadow.PreShadowResolutionFactor). 배율을 곱한 해상도가 fade 값부터
     // 옅어지고 하한에서 없어진다(UE r.Shadow.PreShadowFadeResolution·MinPreShadowResolution).
     float objectMaxStationaryDistance = 8000.0f;
-    float objectPreshadowResolutionFactor = 0.5f;
+    float objectPreshadowResolutionFactor = 1.0f;
     uint32 objectPreshadowFadeResolution = 16;
     uint32 objectPreshadowMinResolution = 8;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RendererTestMaterials.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -88,6 +89,7 @@ struct Bench {
           surface(system, options) {
         renderer.SetMaterialContext(&context.context);
         renderer.SetVirtualShadowCaps({true});
+        settings.virtualShadows = render::PlainVirtualShadowSettings();
         settings.virtualShadows.enabled = true;
         renderer.SetSystemSettings(settings);
         stream.buffer = render::RenderBufferRef{SlotHandle{0, 1}};

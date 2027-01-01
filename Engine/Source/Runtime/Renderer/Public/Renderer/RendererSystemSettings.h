@@ -58,16 +58,17 @@ struct LocalLightAtlasSettings {
     int32 maxLightFunctionLights = -1;
 };
 
-// 품질 묶음 quality.global_illumination과 quality.reflections의 등급 수(Low·Medium·High·Epic·
-// Cinematic)와 기본 등급이다(Docs/Design/Renderer 37.5q절).
-inline constexpr int32 IndirectQualityLevels = 5;
-inline constexpr int32 DefaultIndirectQualityLevel = 3;
+// 품질 묶음 quality.global_illumination과 quality.reflections(Docs/Design/Renderer 37.5q절),
+// quality.shadow(Docs/Design/VirtualShadows 13.5절)의 등급 수(Low·Medium·High·Epic·Cinematic)와
+// 기본 등급이다.
+inline constexpr int32 QualityGroupLevels = 5;
+inline constexpr int32 DefaultQualityGroupLevel = 3;
 
 // 실행 중에 바뀔 수 있는 렌더러 설정이다(53.1절 FU1 — 후처리 사슬·지형·볼륨 구름처럼 따로 싣는
 // 설정은 뺀 나머지). 렌더 lane은 설정을 읽지 않으므로 게임 lane이
 // RendererSystemSettingsFromCVars()로 만들어 프레임 packet에 싣고, 렌더 lane이
 // RendererLaneScenes::SetSystemSettings로 넘긴다. 주지 않으면 RendererDesc·RendererGpuDesc 값이다.
-// 기본값은 CVar 기본값과 같다.
+// 기본값은 CVar 기본값과 같다. 품질 묶음에 든 값은 묶음의 기본 등급과 같다.
 //
 // 사용 예:
 //   // 게임 lane

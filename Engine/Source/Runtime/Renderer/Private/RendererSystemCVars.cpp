@@ -10,6 +10,7 @@
 
 #include "GlobalDistanceFieldCVars.h"
 #include "IndirectQualityCVars.h"
+#include "ShadowQualityCVars.h"
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
 #include "IdleMovableShadowCVars.h"
@@ -338,7 +339,7 @@ constinit CVar<float> ObjectMaxStationaryDistanceVar =
         .Range(0.0f, 10000000.0f);
 
 constinit CVar<float> ObjectPreshadowResolutionFactorVar =
-    cvar::Var("render.shadow.object.preshadow_resolution_factor", 0.5f)
+    cvar::Var("render.shadow.object.preshadow_resolution_factor", 1.0f)
         .Help("Resolution of the static shadows an object receives, as a multiple of the "
               "resolution of its own shadow (UE r.Shadow.PreShadowResolutionFactor).")
         .Range(0.0f, 8.0f);
@@ -754,6 +755,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
     }
 
     if (auto registered = RegisterIndirectQualityCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterShadowQualityCVars(context); !registered) {
         return registered;
     }
 

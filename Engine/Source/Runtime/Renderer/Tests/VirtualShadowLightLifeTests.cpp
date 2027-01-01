@@ -1,4 +1,5 @@
 #include "VirtualShadowRendererBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -54,7 +55,7 @@ RenderLightDesc Lamp(double x) noexcept {
 }
 
 VirtualShadowSettings SmallSettings() noexcept {
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     return settings;

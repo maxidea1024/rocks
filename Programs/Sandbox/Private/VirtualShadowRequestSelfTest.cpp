@@ -1,4 +1,5 @@
 #include "VirtualShadowRequestSelfTest.h"
+#include "VirtualShadowTestSettings.h"
 
 #include "SandboxShaders.h"
 #include "VirtualShadowRequestExpectation.h"
@@ -263,7 +264,7 @@ bool RequestTest::BuildView() noexcept {
     }
 
     view_ = view.Value();
-    screen_ = render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
+    screen_ = render::VirtualShadowScreenOf(view_, sandbox::PlainVirtualShadowSettings());
     return true;
 }
 
@@ -296,7 +297,7 @@ void RequestTest::BuildLights() noexcept {
 }
 
 bool RequestTest::BuildMaps() noexcept {
-    maps_.Begin(render::VirtualShadowSettings{});
+    maps_.Begin(sandbox::PlainVirtualShadowSettings());
     bool ok = true;
     const auto finish = [&](uint32 index, Result<uint32> added, double bias) noexcept {
         ok = ok && added.IsOk();

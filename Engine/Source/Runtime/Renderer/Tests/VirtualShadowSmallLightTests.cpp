@@ -1,4 +1,5 @@
 #include "VirtualShadowRendererBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -60,7 +61,7 @@ struct Shown {
 };
 
 VirtualShadowSettings SettingsOf(uint32 updates, bool cache = true) noexcept {
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     settings.maxSmallLightUpdates = updates;

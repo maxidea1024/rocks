@@ -1,3 +1,5 @@
+#include "VirtualShadowTestSettings.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -84,7 +86,7 @@ struct StateBench {
     uint32 Run(bool redrawAll = false, bool resetHzb = false, bool requests = true,
                uint32 maxPageAge = 1000) noexcept {
         ++frame;
-        maps.Begin(VirtualShadowSettings{});
+        maps.Begin(PlainVirtualShadowSettings());
         if (!maps.AddLocalLight(1, Spot(lamp), 0.0, 10.0) || !maps.Finish()) {
             return NumericLimits<uint32>::Max();
         }
@@ -224,7 +226,7 @@ TEST(VirtualShadowOcclusion_TwoViewsClearAPageTwice) {
     VirtualShadowPageReference pages(allocator, 64);
     VirtualShadowRunCounter runs;
     Array<VirtualShadowPageReference::HzbPage> built(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddLocalLight(1, Spot(Vec3d()), 0.0, 10.0));
     REQUIRE(maps.Finish());
     runs.BeginFrame(2, 1000);
@@ -288,7 +290,7 @@ TEST(VirtualShadowOcclusion_IgnoresPagesThatAreNotDrawn) {
     Array<VirtualShadowPageReference::HzbPage> built(allocator);
     Array<float> depths(allocator);
     Array<uint32> table(allocator);
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(maps.AddLocalLight(1, Spot(Vec3d()), 0.0, 10.0));
     REQUIRE(maps.Finish());
     runs.BeginFrame(1, 1000);
@@ -414,7 +416,7 @@ public:
     }
 
     bool BuildMaps() noexcept {
-        VirtualShadowSettings settings;
+        VirtualShadowSettings settings = PlainVirtualShadowSettings();
         settings.firstClipmapLevel = 8;
         settings.lastClipmapLevel = 10;
         maps_.Begin(settings);

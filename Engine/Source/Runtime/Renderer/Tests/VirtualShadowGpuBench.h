@@ -4,6 +4,7 @@
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
 #include "FrameShaderLayouts.h"
 #include "RendererTestMaterials.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -63,6 +64,7 @@ struct Bench {
         graphs.device.MutableCaps().limits.emptyPassExtent = 16384;
         graphs.device.SetAcceptsBufferCommands(true);
         renderer.SetMaterialContext(&context.context);
+        settings.virtualShadows = PlainVirtualShadowSettings();
         settings.virtualShadows.enabled = true;
         renderer.SetSystemSettings(settings);
         opened = registered && shaders.ready && RegisterRendererSharedConstantSlots(slots);

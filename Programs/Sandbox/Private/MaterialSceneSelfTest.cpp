@@ -113,6 +113,7 @@
 #include "PolyteTestShape.h"
 #include "SandboxGame.h"
 #include "SelfTestEnvironment.h"
+#include "VolumetricFogTestSettings.h"
 
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/CookedManifest.h>
@@ -7993,6 +7994,7 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -8273,6 +8275,7 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -8952,6 +8955,7 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -9400,6 +9404,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.volumetricCloud.renderTargetMode = VolumetricCloudSceneRenderTargetMode(mode);
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
@@ -10731,6 +10736,7 @@ void RunViewModeScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -16379,6 +16385,7 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricFog = TestVolumetricFogSettings();
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;

@@ -14,7 +14,7 @@
 | VS5 | 렌더러에 잇기([8장](08-Renderer.ko.md)): 고르기, 차례, 그리기의 기록, 한 번 읽기와 읽는 곳 전부(6.6·6.7절), 지난 표, 물의 깊이. VS5a–e로 나눈다(8.9절) | 가상 그림자를 켠 기본 장면에서 그림자가 빠진 곳이 없다 |
 | VS6 | 캐시: 정적 층, 무효화, 광원의 수명, 광원의 최근 움직임(`resolution_bias.*_moving`. 그 전에는 0으로 친다), `LodPending`, 넘침 뒤의 다시 그리기. VS6a–f로 나눈다([9.8절](09-CacheBuild.ko.md)) | 임의로 움직인 뒤의 그림이 캐시를 끈 것과 같다 |
 | VS7 | 화면 마스크(6.1절), 그림자 맵 안의 광선, 투과, 받는 곳 mask, 막는 물체 가림(HZB), Polyte 소프트웨어 래스터. VS7a–f로 나눈다([10.7절](10-ScreenMask.ko.md)) | HZB와 소프트웨어를 켠 그림이 끈 것과 같다. 반그림자의 폭이 식과 맞는다 |
-| VS8 | 풀이 찰 때의 bias, `shadowCacheBehavior`, 아주 작은 광원의 미루기, 품질 묶음, 통계와 보기 모드. VS8a–e로 나눈다([13.1절](13-PressureQuality.ko.md)) | spot 1000개 장면이 풀 2048쪽 안에 든다 |
+| VS8 | 풀이 찰 때의 bias, `shadowCacheBehavior`, 아주 작은 광원의 미루기, 품질 묶음, 통계와 시각화. VS8a–e로 나눈다([13.1절](13-PressureQuality.ko.md)) | spot 1000개 장면이 풀 2048쪽 안에 든다 |
 | VS9 | 측정과 기본값, 먼 clipmap 미리 거르기의 필요 | 7.4절의 표 |
 
 VS1–VS6까지가 쓸 수 있는 첫 묶음이다. 그 전에는 설정을 켤 수 없다. 켜면 그림자가 빠지는 중간 상태를 내놓지 않는다.
@@ -55,20 +55,19 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 |---|---|---|---|---|
 | `enabled` | 끔 | | `r.Shadow.Virtual.Enable` | VS6f |
 | `cache` | 켬 | | `r.Shadow.Virtual.Cache` | VS6f |
-| `max_pages` | 2048 | 512–16384 | `MaxPhysicalPages` | VS6f |
+| `max_pages` | 4096 | 512–16384 | `MaxPhysicalPages` | VS6f |
 | `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` | VS6f |
-| `resolution_bias.directional`, `.directional_moving` | 0, 0 | −4–4 | `ResolutionLodBiasDirectional…` | VS6f |
+| `resolution_bias.directional`, `.directional_moving` | −1.5, −1.5 | −4–4 | `ResolutionLodBiasDirectional…` | VS6f |
 | `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` | VS6f |
 | `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` | VS6f |
-| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8 |
-| `rays.directional`, `.local` | 7 | 0–64 | `SMRT.RayCount…` | VS7 |
-| `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` | VS7 |
+| `rays.directional`, `.local` | 8 | 0–64 | `SMRT.RayCount…` | VS7 |
+| `samples.directional`, `.local` | 4 | 1–64 | `SMRT.SamplesPerRay…` | VS7 |
 | `normal_bias` | 0.5 | 0–100 | `NormalBias` | VS6f |
 | `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` | VS7 |
 | `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8c |
 | `occlusion` | 켬 | | `UseHZB`, `NonNanite.UseHZB` | VS7e |
 
-품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다. 묶음은 VS8에서 만든다. 광선의 값이 VS7에서 생기고, 묶음은 가상 그림자뿐 아니라 atlas와 안개의 기본값까지 바꾸므로 한 번에 정한다.
+기본은 품질 묶음 `quality.shadow`(13.5절)의 기본 등급인 "매우 높음"의 값이다. 묶음이 바꾸는 값은 다음과 같고 UE `BaseScalability`와 같다.
 
 | 값 | 낮음 | 중간 | 높음 | 매우 높음 | 최고 |
 |---|---|---|---|---|---|

@@ -1,4 +1,6 @@
 #include "MaterialSceneVirtualShadow.h"
+#include "VirtualShadowTestSettings.h"
+#include "VolumetricFogTestSettings.h"
 
 #include "MaterialSceneRadiaCommon.h"
 #include "MaterialSceneTerrainContent.h"
@@ -661,8 +663,10 @@ render::ViewDesc MakeVirtualShadowSceneView(VirtualShadowScenePart part, uint32 
 render::RendererSystemSettings
 VirtualShadowSceneSettings(VirtualShadowSceneShadow shadow) noexcept {
     render::RendererSystemSettings settings;
+    settings.virtualShadows = PlainVirtualShadowSettings();
     settings.virtualShadows.enabled = shadow == VirtualShadowSceneShadow::Virtual;
     // 그림마다 프레임 하나라 이력과 흔들기를 끄고, 그늘이 뭉개지지 않게 격자를 촘촘히 한다.
+    settings.volumetricFog = TestVolumetricFogSettings();
     settings.volumetricFog.temporalReprojection = false;
     settings.volumetricFog.jitter = false;
     settings.volumetricFog.conservativeDepth = false;

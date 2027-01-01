@@ -1,6 +1,6 @@
 # 가상 그림자(Virtual Shadows) 설계
 
-기준일: 2027-01-01, 개정 38. 상태: **구현 중**(VS1–VS6과 VS7a–VS7e 끝, GPU 실행 확인 전). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-01, 개정 43. 상태: **구현 중**(VS1–VS7과 VS8a–VS8d 끝, GPU 실행 확인 전). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 광원마다 16384 × 16384짜리 그림자 맵이 있는 것처럼 다루고, 화면이 실제로 읽는 128 × 128 조각(페이지)에만 메모리를 주고 그린다. 가까운 곳은 화소만큼 또렷하고 먼 곳은 성기며, 움직이지 않은 곳은 지난 프레임에 그린 것을 다시 쓴다. UE의 Virtual Shadow Maps에 해당한다.
 
@@ -18,7 +18,7 @@
 | [10. 화면 마스크의 구현](10-ScreenMask.ko.md) | 그림자 맵 안의 광선, 난수, 두 CS, 조명에 잇기, 실패, VS7의 나누기(VS7) |
 | [11. 막는 물체 가림](11-Occlusion.ko.md) | 페이지마다의 HZB, 두 단계 고르기, 상태와 여유(VS7e) |
 | [12. Polyte의 소프트웨어 래스터](12-SoftwareRaster.ko.md) | 고르기, 목록, 셰이더, pass(VS7f) |
-| [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 보기 모드(VS8) |
+| [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 시각화(VS8) |
 
 근거의 줄임말: `VSM/` = `Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/`, `VSS/` = `Engine/Shaders/Private/VirtualShadowMaps/`, `NS/` = `Engine/Shaders/Private/Nanite/`(UE 5.8).
 
@@ -66,3 +66,4 @@
 | 40 | 2027-01-01 | VS8a의 구현: `VirtualShadowPoolPressure`(한 번에 적어도 0.05 올리고, 목표가 0이면 여유 없이 내림), 경고는 bias가 상한인데도 넘칠 때만(3.7절). 13.3절을 구현에 맞게 고침(까닭 셋, 값을 바꾸는 길) |
 | 41 | 2027-01-01 | VS8b의 구현: `shadowCacheBehavior`(컴포넌트와 지형), 까닭을 가르는 `RenderScene::ShadowShapeFrame`, 넓혀서 기억하는 상자. 묶음의 LOD 목록을 바꿔도 캐시된 그림자가 남던 결함을 고침. 13.3절에 거리로 자르는 묶음과 절반 넘게 바꾼 묶음을 더함 |
 | 42 | 2027-01-01 | VS8c의 구현: 맵 플래그 `VirtualShadowMapFrozen`, `VirtualShadowMapList`의 `IsFrozen`·`Redraws`·`Defer`, 빠진 물체를 채우는 상자의 표시 `VirtualShadowChange::fillsHole`, 설정 `max_small_light_updates`. 13.4절에 작은 광원이 되는 화면 크기와 무효화 목록이 넘쳤을 때의 규칙을 더하고, 장면 VC에 작은 광원을 넣음 |
+| 43 | 2027-01-01 | VS8d의 구현: 품질 묶음 `quality.shadow`(13.5절). 기본값이 등급 3에 맞춰 바뀜: 볼륨 안개 격자 8화소 × 128장, 풀 4096쪽, 방향광 bias −1.5, 광선 8/4, `render.shadow.object.preshadow_resolution_factor` 1. 7.3절의 표도 고침 |
