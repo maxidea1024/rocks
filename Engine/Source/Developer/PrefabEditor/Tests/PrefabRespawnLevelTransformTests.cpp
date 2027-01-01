@@ -6,7 +6,7 @@
 #include "PrefabLayeredTestScene.h"
 
 // 옮긴 Level(Level Transform)의 배치 인스턴스를 편집기가 다시 펼칠 때의 자리 시험이다(Docs/Design/
-// Prefab/37-Pf10LevelEditing.ko.md 16.45.13절 PF10-0). 배치 기록은 레벨 좌표이고 펼친 인스턴스는
+// Prefab/38-Pf10Stages.ko.md 16.45.13절 PF10-0). 배치 기록은 레벨 좌표이고 펼친 인스턴스는
 // World 좌표다. 원형을 다시 저장한 전파, 그 undo, 실패한 전파의 되돌림, 추가 중첩 더하기와 빼기가
 // 모두 인스턴스를 제자리에 둬야 하고, 저장한 레벨을 다시 열어도 배치 기록이 처음 값이어야 한다.
 // 레벨이 준 Actor라는 표시(World::IsActorFromLevel)도 이어진다.
@@ -99,7 +99,11 @@ bool NearVector(const char* what, const Vec3d& value, const Vec3d& expected) noe
 }
 
 bool NearTransform(const char* what, const Transform& value, const Transform& expected) noexcept {
-    const bool rotated = value.rotation.Equals(expected.rotation, PlaceTolerance);
+    // q와 -q는 같은 회전이다. yaw 180도는 부호가 갈리는 자리라 둘 다 받는다.
+    const Quatd& want = expected.rotation;
+    const bool rotated =
+        value.rotation.Equals(want, PlaceTolerance) ||
+        value.rotation.Equals(Quatd(-want.x, -want.y, -want.z, -want.w), PlaceTolerance);
     if (!rotated) {
         printf("  %s rotation (%.12g, %.12g, %.12g, %.12g)\n", what, value.rotation.x,
                value.rotation.y, value.rotation.z, value.rotation.w);
@@ -238,9 +242,11 @@ void CheckRestore(const MovedCase& moved) noexcept {
     REQUIRE(extra);
 
     // 새 노드가 쓸 Entity ID를 레벨의 Actor가 먼저 쓴다. 그래서 다음 원형을 펼치지 못한다.
+    // SpawnActor는 준 값을 그대로 World의 ID로 쓰므로 레벨 인스턴스의 유도까지 한 값을 준다.
     SpawnParams blocking;
     blocking.level = scene.side.level;
-    blocking.entityGuid = DerivePrefabEntityId(FirstInstance, EntityOf(author, extra.Value()));
+    blocking.entityGuid = PrefabInstanceKey(
+        MovedInstance, DerivePrefabEntityId(FirstInstance, EntityOf(author, extra.Value())));
     auto blocker = scene.side.world->SpawnActor<SaveActor>(blocking);
     REQUIRE(blocker);
     const ObjectHandle roots[] = {scene.scene.authored, extra.Value()};
