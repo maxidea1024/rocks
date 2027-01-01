@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <LevelMeshBatching/ComponentRecordOptions.h>
 #include <LevelMeshBatching/MeshBatchReport.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <World/World.h>
@@ -42,8 +43,10 @@ public:
     ComponentRecorder(const ComponentRecorder&) = delete;
     ComponentRecorder& operator=(const ComponentRecorder&) = delete;
 
-    // world의 타입 표에서 두 클래스와 기본값 record를 잡는다. world는 이 객체보다 오래 산다.
-    Result<void> Open(World& world) noexcept;
+    // world의 타입 표에서 두 클래스와 기본값 record를 잡는다. world는 이 객체보다 오래 산다. 오류:
+    // options.resetFields에 없는 필드의 이름이 있음 NotFound(Error 로그), 타입 조회 오류, 할당
+    // 실패.
+    Result<void> Open(World& world, const ComponentRecordOptions& options = {}) noexcept;
     // component는 두 형 가운데 하나여야 한다(아니면 TypeMismatch).
     Result<void> Encode(ObjectHandle component, const OwnerValues& owner,
                         ComponentRecord& out) noexcept;
@@ -57,6 +60,9 @@ private:
     // InstancedStaticMeshComponent 클래스 기본값의 record다(instanced_가 지킨다).
     Span<const uint8> defaults_{};
     Array<Guid> skipFields_;
+    // 기본값을 적을 필드다.
+    Array<Guid> resetFields_;
+    bool dropsReferences_ = false;
 };
 
 // record에 담지 않는 최상위 필드의 이름이다(시험이 같은 목록을 쓴다).

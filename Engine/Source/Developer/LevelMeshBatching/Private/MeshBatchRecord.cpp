@@ -1,5 +1,8 @@
 #include <LevelMeshBatching/MeshBatchRecord.h>
 
+#include "MeshBatchLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>
 #include <ObjectSerialization/ObjectRecord.h>
@@ -47,6 +50,21 @@ Result<uint32> RejectRecordReference(ObjectHandle, bool, void* user) noexcept {
     return Result<uint32>::Failure(ErrorCode::Unsupported);
 }
 
+// 값에 있는 객체 참조를 비운다.
+Result<uint32> DropRecordReference(ObjectHandle, bool, void*) noexcept {
+    return Result<uint32>::Success(0);
+}
+
+bool ContainsField(Span<const Guid> fields, const Guid& id) noexcept {
+    for (const Guid& field : fields) {
+        if (field == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 // 결과 record에서 이름의 필드에 넣을 값이다(없으면 원본이나 기본값 그대로).
@@ -67,11 +85,12 @@ Span<const StringView> SkippedFieldNames() noexcept {
 }
 
 ComponentRecorder::ComponentRecorder(Allocator& allocator) noexcept
-    : allocator_(allocator), skipFields_(allocator) {
+    : allocator_(allocator), skipFields_(allocator), resetFields_(allocator) {
 }
 
-Result<void> ComponentRecorder::Open(World& world) noexcept {
+Result<void> ComponentRecorder::Open(World& world, const ComponentRecordOptions& options) noexcept {
     world_ = &world;
+    dropsReferences_ = options.dropsReferences;
     auto lease = world.Objects().Types().Acquire(GeneratedType<InstancedStaticMeshComponent>::Id());
     if (!lease) {
         return Result<void>::Failure(lease.Error());
@@ -100,6 +119,20 @@ Result<void> ComponentRecorder::Open(World& world) noexcept {
 
         if (!skipFields_.TryPushBack(id)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    resetFields_.Clear();
+    for (const StringView name : options.resetFields) {
+        const Guid id = RecordFieldId(fields, name);
+        if (id == Guid{}) {
+            Log::Error(LogMeshBatch,
+                       "Instanced static mesh components have no field {Field} to reset", name);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        if (auto added = resetFields_.TryPushBack(id); !added) {
+            return added;
         }
     }
 
@@ -137,11 +170,11 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
     // 이벤트 바인딩까지 켜서 참조가 있는지 먼저 본다. 결과 record에는 이벤트를 담지 않는다.
     bool holdsReference = false;
     ObjectRecordReferences references;
-    references.number = &RejectRecordReference;
+    references.number = dropsReferences_ ? &DropRecordReference : &RejectRecordReference;
     references.user = &holdsReference;
     ObjectRecordOptions options;
     options.skipFields = skipFields_.View();
-    options.events = true;
+    options.events = !dropsReferences_;
     auto checked = EncodeObjectRecord(allocator_, world.Objects(), world.Access(), component,
                                       references, options);
     if (holdsReference) {
@@ -205,12 +238,7 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         }
 
         const Guid id = field.Value().id;
-        bool isSkipped = false;
-        for (const Guid& skip : skipFields_) {
-            isSkipped = isSkipped || skip == id;
-        }
-
-        if (isSkipped) {
+        if (ContainsField(skipFields_.View(), id)) {
             continue;
         }
 
@@ -223,7 +251,9 @@ Result<void> ComponentRecorder::Encode(ObjectHandle component, const OwnerValues
         }
 
         Result<void> added = Result<void>::Success();
-        if (correction != nullptr) {
+        if (ContainsField(resetFields_.View(), id)) {
+            added = builder.AddField(id, field.Value().wireType, field.Value().payload);
+        } else if (correction != nullptr) {
             ArchiveWriter value(allocator_);
             WireType wire = WireType::Bool;
             switch (correction->kind) {
