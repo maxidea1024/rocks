@@ -1,9 +1,6 @@
 #include "PrefabInstanceTestScene.h"
+#include "PrefabRemovedTestSupport.h"
 
-#include <Object/ConstructionContext.h>
-#include <Object/ObjectSlotHold.h>
-#include <ObjectSerialization/ObjectGraph.h>
-#include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/PlacedActorFixture.generated.h>
 
 // 추적 인스턴스를 World에서 없애고 되살리는 시험이다(Docs/Design/Prefab/38-Pf10Stages.ko.md
@@ -11,6 +8,7 @@
 // 실패해도 그대로인 상태와 다시 시도.
 using namespace rocks;
 using namespace rocks::prefab_instance_test_support;
+using prefab_removed_test::RemovedScene;
 using world_fixture::PlacedActor;
 using world_fixture::SaveActor;
 using world_fixture::SubobjectActor;
@@ -20,156 +18,6 @@ namespace prefab_instance_removal_tests_file {
 namespace {
 
 constexpr double MovedRootY = 25.0;
-
-struct ImportEverything final : FieldCodecHooks {
-    Result<ExternalAdmission>
-    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
-        return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
-    }
-};
-
-// 없앤 인스턴스 하나와 그 객체의 그래프다(편집기 기록의 몫을 시험이 맡는다).
-struct RemovedScene {
-    explicit RemovedScene(InstanceScene& owner) noexcept
-        : scene(owner), world(*owner.target), bytes(owner.allocator), nodes(owner.allocator),
-          rootNodes(owner.allocator), imports(owner.allocator), importTypes(owner.allocator),
-          state(owner.allocator) {
-    }
-
-    // id의 살아 있는 Actor를 모두 담고 없앤 뒤 정리하고 회수한다.
-    Result<void> Remove(PrefabInstanceId id) noexcept {
-        const PrefabInstanceRecord* record = scene.prefabs->FindInstance(id);
-        CHECK(record != nullptr);
-        nodes.Clear();
-        rootNodes.Clear();
-        imports.Clear();
-        importTypes.Clear();
-        for (const ObjectHandle actor : record->actors) {
-            if (world.GetActorLedgerInstance(actor) != id.slot) {
-                continue;
-            }
-
-            CHECK(rootNodes.TryPushBack(static_cast<uint32>(nodes.Size())));
-            CHECK(world.CollectSubtree(actor, nodes));
-        }
-
-        ImportEverything hooks;
-        ObjectGraphSaveOptions options;
-        options.externals = GraphExternalPolicy::Admit;
-        options.weakExternals = GraphWeakExternalPolicy::Import;
-        options.writeNodeTable = true;
-        options.hooks = &hooks;
-        auto saved = SaveObjectGraphSet(scene.allocator, world.Objects(), world.Access(),
-                                        nodes.View(), options);
-        if (!saved) {
-            return Result<void>::Failure(saved.Error());
-        }
-
-        for (const GraphExternal& external : saved.Value().Externals()) {
-            CHECK(imports.TryPushBack(external.target));
-            CHECK(importTypes.TryPushBack(external.type));
-        }
-
-        bytes = saved.Value().TakeBytes();
-        if (auto removed = scene.prefabs->RemoveInstance(id, hold, state); !removed) {
-            return removed;
-        }
-
-        return Clean();
-    }
-
-    Result<void> Clean() noexcept {
-        if (auto settled = world.Settle(); !settled) {
-            return settled;
-        }
-
-        auto collected = world.Objects().Collect(world.Access());
-        return collected ? Result<void>::Success() : Result<void>::Failure(collected.Error());
-    }
-
-    // 객체를 같은 handle로 만들어 공개한다. skip은 만들지 않을 노드 표지다(비면 모두 만든다).
-    Result<void> Revive(Array<RootRef<Object>>& held, Span<const uint8> skip = {}) noexcept {
-        auto permit = world.BeginExternalCreation();
-        if (!permit) {
-            return Result<void>::Failure(permit.Error());
-        }
-
-        ObjectAccessScope scope(world.Access());
-        auto context = permit.Value().CreateContext(scene.allocator);
-        if (!context) {
-            return Result<void>::Failure(context.Error());
-        }
-
-        ConstructionContext& transaction = *context.Value();
-        if (auto revive = transaction.ReviveFrom(hold); !revive) {
-            return revive;
-        }
-
-        ObjectGraphLoadOptions options;
-        options.skipNodes = skip;
-        ObjectGraphStage stage(scene.allocator, world.Objects(), scene.types, world.Access(),
-                               options);
-        ObjectGraphInput input;
-        input.bytes = bytes.View();
-        input.importTypes = importTypes.View();
-        if (auto valid = stage.Validate(input); !valid) {
-            return valid;
-        }
-
-        if (auto created = stage.CreateObjects(transaction); !created) {
-            return created;
-        }
-
-        if (auto applied = stage.ApplyFields(transaction, imports.View()); !applied) {
-            return applied;
-        }
-
-        if (auto checked = stage.CheckRequired(transaction); !checked) {
-            return checked;
-        }
-
-        if (auto joined =
-                world.PrepareActorCluster(transaction, state.record->level, stage.Nodes());
-            !joined) {
-            return joined;
-        }
-
-        Array<ObjectHandle> roots(scene.allocator);
-        for (const uint32 node : rootNodes) {
-            if (!stage.Nodes()[node].IsNull() && !roots.TryPushBack(stage.Nodes()[node])) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-
-        held.Clear();
-        if (auto resized = held.TryResize(roots.Size()); !resized) {
-            return resized;
-        }
-
-        return transaction.Commit(roots.View(), held.View());
-    }
-
-    ErrorCode RestoreError() noexcept {
-        Array<RootRef<Object>> held(scene.allocator);
-        if (auto revived = Revive(held); !revived) {
-            return revived.Error();
-        }
-
-        auto restored = scene.prefabs->RestoreInstance(state, held.View());
-        return restored ? ErrorCode::None : restored.Error();
-    }
-
-    InstanceScene& scene;
-    World& world;
-    Array<uint8> bytes;
-    Array<ObjectHandle> nodes;
-    // 루트마다 nodes의 위치다.
-    Array<uint32> rootNodes;
-    Array<ObjectHandle> imports;
-    Array<TypeId> importTypes;
-    PrefabRemovedInstance state;
-    ObjectSlotHold hold;
-};
 
 Guid EntityOf(World& world, ObjectHandle actor) noexcept {
     auto entity =
@@ -250,7 +98,7 @@ TEST(PrefabInstance_RemoveAndRestore) {
     const Vec3d before = WorldMatrixOf(world, moved).GetTranslation();
     PrefabInstanceId id = spawned.Value().instance;
     for (uint32 round = 0; round < 2; ++round) {
-        RemovedScene removed(scene);
+        RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
         REQUIRE(removed.Remove(id));
         CHECK(removed.hold.Size() == removed.nodes.Size());
         CHECK(scene.prefabs->FindInstance(id) == nullptr);
@@ -330,7 +178,7 @@ TEST(PrefabInstance_RemoveKeepsEarlierDeletes) {
     REQUIRE(world.DestroyActor(spawned.Value().actors[0]));
     REQUIRE(world.Settle());
 
-    RemovedScene removed(scene);
+    RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(spawned.Value().instance));
     REQUIRE(removed.state.record->actors.Size() == 1);
     CHECK(removed.state.record->actors[0] == kept);
@@ -367,7 +215,7 @@ TEST(PrefabInstance_RestoreKeepsLostNodes) {
     REQUIRE(spawned);
     const ObjectHandle kept = spawned.Value().actors[1];
 
-    RemovedScene removed(scene);
+    RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(spawned.Value().instance));
     // 첫 루트와 추가 Actor를 만들지 않는다.
     REQUIRE(removed.rootNodes.Size() == 3);
@@ -405,7 +253,7 @@ TEST(PrefabInstance_RemoveRefusals) {
     auto first = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Tracked(FirstInstance));
     auto second = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Tracked(SecondInstance));
     REQUIRE(first && second);
-    RemovedScene removed(scene);
+    RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(first.Value().instance));
 
     PrefabRemovedInstance other(scene.allocator);
@@ -443,7 +291,7 @@ TEST(PrefabInstance_RestoreFailureCanBeRetried) {
     REQUIRE(archetype);
     auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Tracked(FirstInstance));
     REQUIRE(spawned);
-    RemovedScene removed(scene);
+    RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(spawned.Value().instance));
 
     {
@@ -496,7 +344,7 @@ TEST(PrefabInstance_RestoreSurvivesFailedRegistration) {
     auto spawned = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Tracked(FirstInstance));
     auto neighbor = SpawnPrefabArchetype(*scene.prefabs, archetype, scene.Tracked(SecondInstance));
     REQUIRE(spawned && neighbor);
-    RemovedScene removed(scene);
+    RemovedScene removed(scene.allocator, *scene.target, *scene.prefabs, scene.types);
     REQUIRE(removed.Remove(spawned.Value().instance));
 
     FailingRegistration failing{*scene.target, 1};

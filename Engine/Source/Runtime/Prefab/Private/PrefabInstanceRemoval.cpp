@@ -336,6 +336,12 @@ Result<PrefabInstanceId> PrefabWorld::RestoreInstance(PrefabRemovedInstance& rem
 
     KeepLostNodes(entry, lostNodes.View(), lostAdded.View(), false);
     removed = PrefabRemovedInstance(allocator_);
+    if (!lostNodes.IsEmpty()) {
+        // 없는 동안 클래스가 선언을 잃었으면 그때의 정리가 이 항목을 보지 못했다.
+        regenerated_ = true;
+        (void)RefreshVanishedInstances();
+    }
+
     return Out::Success(PrefabInstanceId{slot + 1, instances_[slot].generation});
 }
 

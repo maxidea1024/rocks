@@ -358,8 +358,9 @@ public:
     // World에 넣지 않은 Actor이고 removed.record->actors의 순서다. 만들지 못한 Actor(없는 동안
     // 스크립트 클래스가 사라짐)는 빠져도 된다. 앵커, frame, 장부 칸, Entity ID는 없앨 때와 같고
     // Actor는 실행 중 생성 목록의 끝에 든다. 없앨 때 살아 있었는데 지금 없는 노드는 스크립트
-    // 재생성이 잃은 노드로 적는다(PrefabInstanceRecord::lostNodes·unapplied). 성공하면 removed는
-    // 비고 새 id를 돌려준다. 편집 World 전용이고 소유 스레드에서 부른다.
+    // 재생성이 잃은 노드로 적는다(PrefabInstanceRecord::lostNodes·unapplied). 클래스가 선언을 잃은
+    // 노드는 원형에서도 뺀다(RefreshVanishedInstances). 성공하면 removed는 비고 새 id를 돌려준다.
+    // 편집 World 전용이고 소유 스레드에서 부른다.
     //
     // 사용 예:
     //   auto restored = prefabs.RestoreInstance(removed, roots);

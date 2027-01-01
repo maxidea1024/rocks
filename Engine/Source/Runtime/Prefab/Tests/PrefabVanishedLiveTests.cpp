@@ -1,3 +1,4 @@
+#include "PrefabRemovedTestSupport.h"
 #include "PrefabVanishedTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -319,6 +320,45 @@ TEST(PrefabVanishedLive_NewPartJoins) {
     const ObjectHandle mount = PartsOf(*side.world, record->actors[0]).mount;
     REQUIRE(!mount.IsNull());
     CHECK(NodeOfRecord(*record, {}, PartNode(author, actor, "mount")) == mount);
+}
+
+// 지운 사이에 클래스가 부분을 잃었으면 되살린 인스턴스의 원형도 정리된다. root를 잃은 경우에는 새
+// root가 그 자리에 선다.
+TEST(PrefabVanishedLive_RestoredInstanceRefreshes) {
+    for (const bool root : {false, true}) {
+        LiveScene scene(root ? 97 : 96);
+        REQUIRE(scene.ready);
+        ChangedSide& side = scene.side;
+        const PrefabInstanceRecord* record = SpawnTracked(side, scene.archetype, LiveFirst);
+        REQUIRE(record != nullptr);
+        const ObjectHandle actor = record->actors[0];
+        const Vec3d before = WorldOf(*side.world, PartsOf(*side.world, actor).base).translation;
+        prefab_removed_test::RemovedScene removed(side.allocator, *side.world, *side.prefabs,
+                                                  side.types);
+        REQUIRE(removed.Remove(side.prefabs->FindInstanceByGuid(LiveFirst)));
+
+        ClassWithoutSubobject next(side.allocator);
+        REQUIRE(next.Begin<PlacedActor>());
+        REQUIRE(root ? next.Remove("base") && next.MakeRoot("arm") : next.Remove("arm"));
+        next.DropDefaultsHook();
+        Array<ObjectHandle> none(side.allocator);
+        REQUIRE(Reload(side, {}, next, none));
+        CHECK(side.prefabs->RefreshVanishedInstances() == 0);
+
+        Array<RootRef<Object>> held(side.allocator);
+        REQUIRE(removed.Revive(held));
+        auto restored = side.prefabs->RestoreInstance(removed.state, held.View());
+        REQUIRE(restored);
+        record = side.prefabs->FindInstance(restored.Value());
+        REQUIRE(record != nullptr);
+        CHECK(record->actors[0] == actor);
+        CHECK(record->archetype->NodeCount() == 3);
+        CHECK(record->nodes.Size() == 3);
+        CHECK(record->lostNodes.IsEmpty());
+        const Parts parts = PartsOf(*side.world, actor);
+        const ObjectHandle place = root ? parts.arm : parts.base;
+        CHECK(IsNear(WorldOf(*side.world, place).translation, before));
+    }
 }
 
 // 추가 중첩을 가진 인스턴스는 층 재료도 함께 정리한다.
