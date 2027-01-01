@@ -253,8 +253,8 @@ TEST(NetStateNotes_WrongNotesAreRefused) {
         {{0x81, 10, 50, 5, 1, 1, 0xA0, 0, 1, 0x40, 51, 0}, 12},
         {{0x81, 10, 50, 5, 1, 1, 0xA0, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1}, 13}, // 모르는 부분
         {{0x81, 10, 50, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1, 1}, 10},             // 너무 큰 객체 번호
-        {{0x81, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 50, 5, 1, 1}, 10},              // 32 bit를 넘는 수
-        {{0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 50, 5, 1, 1}, 11},        // 끝나지 않는 수
+        {{0x81, 0x8A, 0x80, 0x80, 0x80, 0x10, 50, 5, 1, 1}, 10}, // 2^32 + 10: 자르면 옳은 수다
+        {{0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 50, 5, 1, 1}, 11}, // 끝나지 않는 수
         {{0x81, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 5, 1, 1}, 14},
         {{0xC6, 0, 5, 5, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1}, 12}, // 부분을 모르는 RPC
         // 레코드 밖의 RPC 뒤에는 그 레코드의 것이 더 오지 않는다.
@@ -649,6 +649,63 @@ TEST(NetStateNotes_WithoutMemoryOnlyTheNotesAreLost) {
     }
 
     CHECK(cuts >= 3); // 필드의 기록, 쪽지, 주석이 저마다 메모리를 쓴다
+}
+
+// 메시지로 가는 큰 레코드도 같다. 앞의 frame에 쪽지를 적지 않았어도 메시지가 바라면 적는다.
+TEST(NetStateNotes_LargeRecordsDecideForThemselves) {
+    uint32 cuts = 0;
+    bool hasFailed = true;
+    for (uint64 attempt = 0; hasFailed; ++attempt) {
+        REQUIRE(attempt < 100);
+        SystemAllocator system;
+        NFailAllocator failing(system);
+        ScopedNetAllocatorOverride memory(failing);
+        ReplicationTypes types;
+        ServerSide server(types);
+        server.takesNotes = false;
+        const auto connection = server.replication.AddConnection(0);
+        REQUIRE(connection);
+        auto root = server.Make<ReplicatedInventory>();
+        for (int32 value = 0; value < 500; ++value) {
+            REQUIRE(server.Get(root).order.TryPushBack(value));
+        }
+
+        REQUIRE(server.replication.Register({.root = root.Handle()}, server.context));
+        server.Pass();
+        TestPacket packet;
+        WritePacket(server, connection.Value(), packet, FullPacket);
+        CHECK(packet.bytes == 0);
+        TestMessages messages(system);
+        messages.schemas = &server;
+        if (attempt != 0) {
+            failing.FailOnAttempt(attempt);
+        }
+
+        const usize sent =
+            server.replication.SendLargeRecords(connection.Value(), messages, server.context);
+        hasFailed = attempt == 0 || failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        if (sent == 0) {
+            CHECK(hasFailed); // 본문을 쓸 메모리가 없었다. 다음에 간다
+            continue;
+        }
+
+        CHECK(messages.IsFrontNoteCut() == (attempt != 0 && hasFailed));
+        if (messages.IsFrontNoteCut()) {
+            ++cuts;
+            continue;
+        }
+
+        uint32 fields = 0;
+        NetStateNoteReader items(messages.FrontNotes(), messages.Front().Size() * NetBitsPerByte);
+        for (NetStateNote item; items.Next(item);) {
+            fields += item.kind == NetNoteKind::Field ? 1 : 0;
+        }
+
+        CHECK((!items.HasFailed() && fields != 0));
+    }
+
+    CHECK(cuts >= 3); // 필드의 기록과 쪽지다
 }
 
 } // namespace net_state_notes_tests_file

@@ -278,9 +278,9 @@ void NetCaptureRing::Add(const NetCapturedPacket& packet,
         const usize fitting = capacity_ / (sizeof(Entry) + CaptureBytesPerEntry);
         const usize entryCount = fitting != 0 ? fitting : 1;
         const usize byteCount = capacity_ - entryCount * sizeof(Entry);
-        // TryResize는 여유를 더 잡는다. 설정한 크기를 넘지 않게 꼭 맞게 잡아 둔다.
-        if (!bytes_.TryReserve(byteCount) || !bytes_.TryResize(byteCount) ||
-            !entries_.TryReserve(entryCount) || !entries_.TryResize(entryCount)) {
+        // 빈 Array도 TryResize로는 넷을 잡는다. 작은 ring이 설정한 크기를 넘지 않게 꼭 맞게 잡는다.
+        if (!bytes_.TryResize(byteCount) || !entries_.TryReserve(entryCount) ||
+            !entries_.TryResize(entryCount)) {
             SetCapacity(0);
             return;
         }
