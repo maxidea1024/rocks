@@ -328,6 +328,11 @@ public:
         return structureBuilds_.View();
     }
 
+    // CreateBufferView가 받은 desc다(성공한 것을 부른 순서로).
+    Span<const graphics::BufferViewDesc> BufferViewLog() const noexcept {
+        return bufferViewLog_.View();
+    }
+
     // 명시 전이 기록이다(GX5). 전이마다 하나다.
     Span<const TransitionCall> TransitionLog() const noexcept {
         return transitions_.View();
@@ -1339,6 +1344,7 @@ private:
     graphics::ShaderHandle lastVertexShader_;
     graphics::ShaderHandle lastComputeShader_;
     SlotArray<BufferViewState> bufferViews_;
+    Array<graphics::BufferViewDesc> bufferViewLog_;
     SlotArray<ConstantState> constantBuffers_;
     uint64 pipelineCreateCalls_ = 0;
     Array<Retired> retired_;

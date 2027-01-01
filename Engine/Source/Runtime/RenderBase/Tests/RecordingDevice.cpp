@@ -24,8 +24,8 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
       drawInputs_(allocator), dispatchInputs_(allocator), indirectDispatchInputs_(allocator),
       passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
-      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
-      retired_(allocator), readbacks_(allocator),
+      shaders_(allocator), bufferViews_(allocator), bufferViewLog_(allocator),
+      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       mipCopies_(allocator), stagingUploads_(allocator), lastRegionPixels_(allocator),
       timestamps_(allocator), timestampPool_(allocator) {
@@ -1692,6 +1692,10 @@ Result<BufferViewHandle> RecordingDevice::CreateBufferView(BufferHandle buffer,
         desc.kind == BufferViewKind::Structured && buffer.slot.index < bufferStrides_.Size()
             ? bufferStrides_[buffer.slot.index]
             : 0u;
+    if (auto logged = bufferViewLog_.TryPushBack(desc); !logged) {
+        return Result<BufferViewHandle>::Failure(logged.Error());
+    }
+
     auto added = bufferViews_.TryAdd(state);
     if (!added) {
         return Result<BufferViewHandle>::Failure(added.Error());

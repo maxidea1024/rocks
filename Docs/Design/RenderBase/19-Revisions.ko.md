@@ -183,3 +183,4 @@
 - 개정 126(2026-12-30): 7.5절 history 규칙. 실패한 그래프가 내보낸 이력을 묻지 않고 들이면 그 뒤의 프레임이 모두 실패한다. `RenderGraph::CanImport`를 더하고 초해상·FSR 업스케일러와 voxel cone tracing의 이력이 들이기 전에 묻는다.
 - 개정 127(2027-01-01): 9.7·9.8절 파이프라인 캐시. 키를 집합 epoch 대신 셰이더 코드의 hash로 만들고, 집합을 바꿔도 코드가 같은 파이프라인은 남긴다(`ReplaceSet`). 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓고, 거절된 키를 기억한다. 세부는 PipelinePrewarm 5장이다.
 - 개정 128(2027-01-01): 9.7절 파이프라인 미리 만들기. `PipelineCache::Request`가 `EngineRenderResources::Compiler()`의 작업 스레드에서 만든다. 실패의 까닭은 장치의 `LastError`가 아니라 `PipelineCache::LastFailure()`로 읽는다(`LastLinkFailure`는 없앴다). 장치의 능력은 `DeviceInfo::pipelineCompile`이다. 세부는 PipelinePrewarm 5.3절이다.
+- 개정 129(2027-01-02): 8절 RG2 풀의 버퍼 크기. 그래프는 버퍼의 크기를 64 KiB 단위로 올려 풀에서 찾는다(UE `GetAlignedBufferDesc`). 전체 view는 만든 크기까지만 보고, export하는 버퍼는 만든 크기 그대로다.
