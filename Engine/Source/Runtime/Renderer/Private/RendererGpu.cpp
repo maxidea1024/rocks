@@ -9499,6 +9499,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 것이다.
     VirtualShadowReads emptyVirtualShadows;
     VirtualShadowReads viewVirtualShadows;
+    // 이 화면의 가상 그림자를 그린 뒤의 페이지 기록이다. 그리지 않은 화면은 null이다. 빈 풀도 실제
+    // 텍스처라서 viewVirtualShadows로는 그렸는지 알 수 없다.
+    GraphBuffer viewVirtualShadowRecords;
     if (auto empty = CreateEmptyVirtualShadowReads(graph); empty) {
         emptyVirtualShadows = empty.Value();
     } else {
@@ -9542,13 +9545,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         viewVirtualShadows.pages = target.Value().pool->virtualShadowTable.view;
         viewVirtualShadows.pool = target.Value().pages.depths;
+        viewVirtualShadowRecords = target.Value().pages.records;
     };
     // 화면의 직접광이 읽을 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 10.6절). 만들지
     // 못하면 이번 프레임은 그림자 맵을 한 번 읽고, 다음 프레임부터 그림자 atlas를 쓴다.
     const auto addVirtualShadowMasks = [&](const RenderViewResult& view,
                                            const SharedConstantBindings& bindings,
                                            DeferredLightingInputs& lighting) noexcept {
-        if (viewVirtualShadows.pool.IsNull()) {
+        if (viewVirtualShadowRecords.IsNull()) {
             return;
         }
 
@@ -11150,6 +11154,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         viewVirtualShadows = emptyVirtualShadows;
+        viewVirtualShadowRecords = GraphBuffer{};
         recordingCaptureView = view.reflectionCapture;
         if (view.reflectionCapture && view.captureFace == 0) {
             captureDrawsPending = false;
