@@ -36,7 +36,7 @@ namespace rocks::shader {
 
 // 메시지 형식 버전이다(필드·의미를 바꾸면 올린다 — 다른 버전의 워커는 BadMessageVersion으로
 // 끝난다).
-inline constexpr uint32 ShaderWorkerMessageVersion = 7;
+inline constexpr uint32 ShaderWorkerMessageVersion = 8;
 // 파일 앞 magic(4 byte)과 버전(u32)의 크기다.
 inline constexpr usize ShaderWorkerMagicBytes = 4;
 inline constexpr usize ShaderWorkerPrefixBytes = ShaderWorkerMagicBytes + sizeof(uint32);
@@ -69,6 +69,29 @@ ROCKS_SHADERCOMPILERCOMMON_API const char* ShaderWorkerExitName(int32 code) noex
 // 관리자가 job에 붙이는 진단 문구(영어, 정적 수명)다: 버전·툴체인 불일치는 워커를 다시 빌드하라는
 // 안내, 도구 표 불일치는 다른 빌드의 도구 표라는 안내, 그 밖은 일반 문구다.
 ROCKS_SHADERCOMPILERCOMMON_API const char* ShaderWorkerExitDiagnostic(int32 code) noexcept;
+
+// 시험용 표지다. `--test-hooks`로 띄운 워커는 Compile job의 원문에 이 이름이 있으면 정한 자리에서
+// 죽는다(ShaderSystem 16.8절 SSD114). 순서가 아니라 원문을 보므로, 다시 띄운 워커에서도 같은 job이
+// 죽는다. 제품이 띄우는 워커는 보지 않는다.
+namespace worker_test_marker {
+
+// 그 job을 하다가 늘 죽는다(접근 위반).
+inline constexpr char Crash[] = "RocksTestWorkerCrash";
+// 그 job을 하다가 늘 종료 코드 3으로 죽는다(외부 라이브러리의 abort()와 같은 코드).
+inline constexpr char Abort[] = "RocksTestWorkerAbort";
+// 다른 job과 함께 든 묶음에서만 죽는다(혼자서는 성공한다).
+inline constexpr char CrashInBatch[] = "RocksTestWorkerBatchCrash";
+// 묶음의 job을 시작하기 전에 늘 죽는다.
+inline constexpr char CrashBeforeJobs[] = "RocksTestWorkerEarlyCrash";
+// 모든 job을 끝내고 출력을 쓰기 전에 한 번만 죽는다(작업 디렉터리에 죽은 흔적을 남긴다).
+inline constexpr char CrashAfterJobsOnce[] = "RocksTestWorkerLateCrashOnce";
+// 묶음을 끝냈다고 알린 바로 뒤에 한 번만 죽는다.
+inline constexpr char CrashAfterBatchOnce[] = "RocksTestWorkerIdleCrashOnce";
+// 그 job을 하다가 `held <seq>`를 쓰고 멈춘다(Hold job과 같되 Compile job이라 묶음을 다시 할 수 있다
+// — 16.8절 SSD115).
+inline constexpr char Hang[] = "RocksTestWorkerHang";
+
+} // namespace worker_test_marker
 
 enum class ShaderWorkerRequestKind : uint8 {
     // 저장소 도구 확인과 system 도구 지문(11절 3항).

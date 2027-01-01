@@ -45,6 +45,10 @@ public:
     // 준비된 콘텐츠로 그린 프레임이 실렸는가다. 참이면 target을 읽어도 된다(더 그리지 않는다).
     bool IsDrawn() const noexcept;
 
+    // target에 이 장면이 한 번이라도 그려졌는가다. 시간에 쫓기는 쪽이 IsDrawn을 기다리지 않고 읽을
+    // 때 쓴다. 아직 읽는 콘텐츠는 빠져 있다.
+    bool HasFrame() const noexcept;
+
     // 그리기를 거둔다. 그리고 있지 않으면 아무 일도 없다.
     void Stop() noexcept;
 

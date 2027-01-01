@@ -21,3 +21,4 @@
 - [22.8 개정 이력](22.8-Revisions.ko.md)
 - [22.9 상주 에셋을 새 판으로 바꾸기 — AS5g](22.9-RefreshAssets.ko.md)
 - [22.10 저장하지 않은 편집본을 쿠킹하기 — AS5h](22.10-EditedCopies.ko.md)
+- [22.11 실패 하나는 오류 하나 — AS5i](22.11-ReportedFailures.ko.md)

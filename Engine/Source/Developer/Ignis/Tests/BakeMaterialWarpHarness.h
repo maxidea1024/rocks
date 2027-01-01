@@ -12,7 +12,7 @@
 // 순서: Prepare가 경우마다 입력 표를 채우고 IR 모듈·생성 원문(공급 stub 포함)을 만들고 CPU 해석기로
 // 모드마다(버퍼, 보간 모드 경우는 보간도) 평가한다 — 늘 돈다. Compare가 D3D12 WARP 장치를 만들고
 // 모든 경우를 한 번에 컴파일한 뒤 경우마다 그려 읽고 대조한다. 장치·워커·도구 저장소가 없으면 WARP
-// 부분만 SKIP이다(skipped에 이유).
+// 부분만 SKIP이다(skipped에 이유). 장치는 시험용으로 고정한 WARP이고, 올리지 못하면 실패다.
 //
 // 사용 예:
 //   BakeMaterialWarpHarness harness(allocator);

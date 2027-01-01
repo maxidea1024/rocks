@@ -155,15 +155,18 @@ private:
     uint32 filterData_ = 0;
     uint32 id_ = 0;
     NetPlayerState state_ = NetPlayerState::Joining;
+    // 로그와 통계의 것이다. 시한은 아래의 지켜본 시각으로 잰다(NetEndpoint::Watched).
     uint64 openNs_ = 0;
     uint64 verifyNs_ = 0;
+    NetWatchedTime openedAt_;
+    NetWatchedTime verifyingAt_;
     uint32 timeoutMs_ = 0;
     uint64 authRequest_ = 0;                    // 결과를 기다리는 동안만 0이 아니다
     Array<uint8> requestBytes_{NetAllocator()}; // request_가 가리킨다
     NetJoinRequest request_;
     NetAuthResult identity_;
-    // WaitingSchemaList인 동안만 쓴다. listNs_는 기다리기 시작했거나 마지막 메시지를 받은 때다.
-    uint64 listNs_ = 0;
+    // WaitingSchemaList인 동안만 쓴다. listedAt_은 기다리기 시작했거나 마지막 메시지를 받은 때다.
+    NetWatchedTime listedAt_;
     NetSchemaList schemaList_;
     uint8 resumeToken_[NetResumeTokenBytes] = {};
 };

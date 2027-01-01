@@ -30,6 +30,9 @@ constexpr DWORD InputRetryMilliseconds = 10;
 // CreateProcessW 명령줄의 최대 길이(UTF-16 단위, NUL 포함)다.
 constexpr usize MaxCommandLineUnits = 32767;
 
+// job 회계의 CPU 시간 단위(100 ns)다.
+constexpr uint64 NanosecondsPerCpuTick = 100;
+
 // Terminate가 job에 주는 종료 코드다.
 constexpr UINT TerminateExitCode = 1;
 
@@ -751,6 +754,23 @@ bool Process::GetExit(ProcessExit& exit) const noexcept {
 
     exit = state_->exit;
     return true;
+}
+
+FileStatus Process::CpuTime(uint64& nanoseconds) const noexcept {
+    if (state_ == nullptr) {
+        return {FileCode::NotOpen, 0};
+    }
+
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION usage{};
+    if (!QueryInformationJobObject(state_->job, JobObjectBasicAccountingInformation, &usage,
+                                   sizeof(usage), nullptr)) {
+        return LastError();
+    }
+
+    nanoseconds = (static_cast<uint64>(usage.TotalUserTime.QuadPart) +
+                   static_cast<uint64>(usage.TotalKernelTime.QuadPart)) *
+                  NanosecondsPerCpuTick;
+    return {};
 }
 
 FileStatus Process::Terminate() noexcept {

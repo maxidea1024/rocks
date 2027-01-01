@@ -579,6 +579,13 @@ public:
     // 원하는 크기에 영향을 주는 파생 Element의 속성 setter에서도 호출해야 한다.
     // 부모는 자식의 원하는 크기가 실제로 달라졌을 때 다시 측정한다.
     void InvalidateLayout() noexcept;
+    // 이 요소나 자손에 아직 처리하지 않은 측정 요청이 있는지다. Arrange 안에서 생긴 요청은 다음
+    // Prepass가 처리하므로, 배치가 끝난 루트에서 참이면 한 프레임이 더 필요하다
+    // (Application::HasPendingLayout).
+    bool IsLayoutPending() const noexcept {
+        return layoutDirty_ || measureChildren_;
+    }
+
     // 원하는 크기는 유지하고 자식의 위치·크기만 다시 배치한다.
     void InvalidateArrangement() noexcept;
     // 다음 측정에서 ApplyStyles를 같은 host·revision이어도 다시 부르게 한다(스타일 이름처럼 찾는

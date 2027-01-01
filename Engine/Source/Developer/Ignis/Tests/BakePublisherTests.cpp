@@ -964,17 +964,19 @@ TEST(BakePublisher_DataOfAnotherLevelIsNotTaken) {
     REQUIRE(found);
     const AssetId data = found.Value()->id;
 
-    // 두 Level이 같은 자료를 가리키면 나중 것은 게시하지 않는다.
+    // 두 Level이 같은 자료를 가리키면 그 자료는 두고 저마다 자기 자료에 쓴다.
     REQUIRE(LinkLevel(scene, service, SubLevelId, data));
     {
         BakePublisher publisher;
         REQUIRE(PublishBake(env.allocator, 2).Publish(service, scene.lock, publisher));
-        CHECK(publisher.Levels()[MainIndex].isPublished);
-        CHECK(publisher.Levels()[SubIndex].error == ErrorCode::AlreadyExists);
-        CHECK(!publisher.Levels()[SubIndex].isPublished);
+        REQUIRE(AllPublished(publisher));
+        CHECK(!(publisher.Levels()[MainIndex].data == data));
+        CHECK(!(publisher.Levels()[SubIndex].data == data));
+        CHECK(!(publisher.Levels()[MainIndex].data == publisher.Levels()[SubIndex].data));
     }
 
     // Sub만 가리키는 Main 이름의 자료를 Main이 빼앗지 않는다.
+    REQUIRE(LinkLevel(scene, service, SubLevelId, data));
     REQUIRE(LinkLevel(scene, service, MainLevelId, AssetId{}));
     BakePublisher publisher;
     REQUIRE(publisher.Begin(bake.Desc(service, scene.lock)));

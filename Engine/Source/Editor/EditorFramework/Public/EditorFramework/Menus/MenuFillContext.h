@@ -46,6 +46,28 @@ public:
         return Result<void>::Success();
     }
 
+    // 더한 명령 목록을 뺀다. 남은 목록의 차례는 그대로다. 없는 목록이면 아무 일도 없다. 이미 열린
+    // 하위 메뉴는 복사한 문맥으로 목록을 계속 가리키므로, 목록을 놓을 때는 그 메뉴를 먼저 닫는다.
+    //
+    // 사용 예(창 내용을 바꿔 끼울 때):
+    //   context.RemoveCommands(*oldCommands);
+    //   (void)context.AddCommands(*newCommands);
+    void RemoveCommands(const ui::CommandList& commands) noexcept {
+        usize kept = 0;
+        for (usize index = 0; index < commandCount_; ++index) {
+            if (commands_[index] != &commands) {
+                commands_[kept] = commands_[index];
+                ++kept;
+            }
+        }
+
+        for (usize index = kept; index < commandCount_; ++index) {
+            commands_[index] = nullptr;
+        }
+
+        commandCount_ = kept;
+    }
+
     // id 명령 동작이 매핑된 첫 목록이다(UE FToolMenuContext::GetActionForCommand). 매핑된 목록이
     // 없으면 정의가 있는 첫 목록(항목은 꺼진 채 보인다), 정의도 없으면 null이다(명령 항목은 Warning
     // 뒤 빠진다).

@@ -7,6 +7,7 @@
 #include <Font/Font.h>
 #include <Font/FontFace.generated.h>
 #include <Font/FontSubTypeface.generated.h>
+#include <Font/FontValidation.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 
@@ -15,8 +16,6 @@ namespace rocks {
 namespace {
 
 constexpr uint32 MaxFontCodePoint = 0x10FFFF;
-constexpr int32 MinDefaultFontSize = 1;
-constexpr int32 MaxDefaultFontSize = 1000;
 
 // 참조를 읽지 못한 까닭이 데이터의 잘못인지다. 나머지는 읽기 자체의 실패다.
 bool IsBrokenFontReference(ErrorCode error) noexcept {

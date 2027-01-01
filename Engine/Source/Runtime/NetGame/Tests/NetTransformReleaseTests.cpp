@@ -222,7 +222,7 @@ TEST(NetTransform_LostParentsLeaveTheFinalPlace) {
         CHECK(IsNear(LocationOf(client, mine), known ? Vec3d(5.0, 0.0, 0.0) : Vec3d(),
                      LocalTolerance));
         CHECK((known || client.GetActorState(mine).Value() == ActorState::Constructed));
-        link.client.nowNs += 6 * Second;
+        link.client.Elapse(6 * Second);
         link.Settle();
         CHECK((link.client.IsLive(mine) && link.client.receiver->Find(mine).IsNull()));
         CHECK(client.GetActorState(mine).Value() == ActorState::Playing);

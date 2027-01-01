@@ -1,6 +1,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/ScopeExit.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/WindowScaleOverride.h>
+#include <PlatformWindow/WorkAreaLimit.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::platform {
@@ -279,6 +282,51 @@ TEST(PlatformWindow_CentersCustomFrameInMonitorWorkArea) {
     CHECK(left >= 0 && top >= 0);
     CHECK(right >= left && right - left <= 1);
     CHECK(bottom >= top && bottom - top <= 1);
+}
+
+// 작업 영역에 상한을 두면 그보다 큰 창이 그 크기로 줄고, 창이 아는 작업 영역도 그만큼이다.
+TEST(PlatformWindow_WorkAreaLimitActsAsASmallScreen) {
+    if (!Window::SupportsFrame(WindowFrame::Custom)) {
+        return;
+    }
+
+    constexpr IntVec2 Limit{640, 400};
+    SetWorkAreaLimit(Limit);
+    const ScopeExit restore([]() noexcept { SetWorkAreaLimit({}); });
+    SystemAllocator allocator;
+    auto window = Window::Create(allocator, {.title = "Small screen",
+                                             .width = 1600,
+                                             .height = 900,
+                                             .visible = false,
+                                             .frame = WindowFrame::Custom,
+                                             .centerInWorkArea = true});
+    REQUIRE(window);
+    CHECK(window.Value()->Width() <= 640 && window.Value()->Height() <= 400);
+    auto area = window.Value()->WorkAreaAt({0, 0});
+    REQUIRE(area);
+    CHECK(area.Value().max.x - area.Value().min.x <= Limit.x);
+    CHECK(area.Value().max.y - area.Value().min.y <= Limit.y);
+}
+
+// 배율을 정하면 창이 그 배율의 모니터에 있는 것처럼 열린다. 논리 크기는 그대로고 픽셀이 는다.
+TEST(PlatformWindow_ScaleOverrideActsAsADenseMonitor) {
+    if (!Window::SupportsFrame(WindowFrame::Custom)) {
+        return;
+    }
+
+    SetWindowScaleOverride(1.5f);
+    const ScopeExit restore([]() noexcept { SetWindowScaleOverride(0); });
+    SystemAllocator allocator;
+    auto window = Window::Create(allocator, {.title = "Dense monitor",
+                                             .width = 400,
+                                             .height = 200,
+                                             .visible = false,
+                                             .frame = WindowFrame::Custom});
+    REQUIRE(window);
+    CHECK(window.Value()->DpiScale() == 1.5f);
+    CHECK(window.Value()->Width() == 600 && window.Value()->Height() == 300);
+    REQUIRE(window.Value()->SetClientSize(200, 100));
+    CHECK(window.Value()->Width() == 300 && window.Value()->Height() == 150);
 }
 
 TEST(PlatformWindow_CustomFrameRejectedOnUnsupportedPlatforms) {

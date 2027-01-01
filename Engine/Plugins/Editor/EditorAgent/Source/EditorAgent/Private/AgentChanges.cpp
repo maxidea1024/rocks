@@ -19,6 +19,9 @@ constexpr usize MergeWindow = 32;
 // 한 번의 편집에서 적을 객체 수다. 넘으면 전체를 다시 읽는 편이 짧다.
 constexpr usize MaxObjectsPerEdit = 64;
 
+// 되돌리기가 무엇을 바꿨는지는 필드로 알 수 없다.
+constexpr StringView UndoneText = "(undo)";
+
 // 필드 경로를 두 단계까지만 남긴다. 위치를 끌면 x·y·z가 따로 오지만 한 줄이면 된다.
 StringView ShortPath(StringView path) noexcept {
     usize dots = 0;
@@ -213,8 +216,36 @@ void AgentChanges::OnUndoApplied(const EditBatch& batch) noexcept {
     }
 
     for (const ObjectHandle object : batch.objects) {
-        AddEdit(object, "(undo)");
+        AddEdit(object, UndoneText);
     }
+}
+
+bool AgentChanges::IsEditedSince(uint64 cursor, uint64 reader, ObjectHandle object,
+                                 StringView path) const noexcept {
+    if (world_ == nullptr) {
+        return false;
+    }
+
+    const auto owner = world_->With<Component>(
+        object, [](Component& component) noexcept { return component.GetOwner(); });
+    const uint32 part = owner ? ids_.IdOf(object) : 0;
+    const uint32 actor = AgentActorId(*world_, ids_, owner ? owner.Value() : object);
+    const StringView field = ShortPath(path);
+    for (usize index = changes_.Size(); index > 0; --index) {
+        const Change& change = changes_[index - 1];
+        if (change.sequence <= cursor) {
+            break;
+        }
+
+        if (change.kind == Kind::Edited && change.source != reader && change.actor == actor &&
+            change.part == part &&
+            (change.text.IsEmpty() || change.text.View() == UndoneText ||
+             EqualsIgnoringAsciiCase(change.text.View(), field))) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 usize AgentChanges::WriteSince(uint64 cursor, uint64 reader,

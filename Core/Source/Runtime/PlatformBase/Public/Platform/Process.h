@@ -177,6 +177,19 @@ public:
     // Wait가 끝남을 관측했으면 true와 결과를 준다. 아직이면 false다(exit는 바꾸지 않는다).
     bool GetExit(ProcessExit& exit) const noexcept;
 
+    // 자식과 자손이 지금까지 쓴 CPU 시간(사용자 + 커널, ns)을 더해 준다. 오래 도는 자식이 일하고
+    // 있는지, 멈췄는지를 벽시계 대신 판정하는 데 쓴다(바쁜 기계에서 굶는 자식을 멈춘 것으로 보지
+    // 않는다). 직접 자식이 끝난 뒤에도 Close 전이면 부를 수 있다.
+    // - Windows: job에 들었던 모든 프로세스의 합이다(끝난 자손도 든다). 줄지 않는다.
+    // - macOS: 살아 있는 자식·자손과 그들이 회수한 자식의 합이다. 끝났지만 아직 회수되지 않은
+    // 자손의
+    //   몫은 빠지므로 잠시 줄 수 있다. 직접 자식이 끝났으면 OS 원인 코드로 실패할 수 있다.
+    // 시작 전이면 NotOpen이다. 실패하면 nanoseconds를 바꾸지 않는다.
+    // 사용 예:
+    //   uint64 used = 0;
+    //   if (process.CpuTime(used) && used == before) { ... 그동안 아무 일도 하지 않았다 ... }
+    FileStatus CpuTime(uint64& nanoseconds) const noexcept;
+
     // 자식과 자손을 강제 종료한다(기다리지 않는다. 결과는 Wait로 확인한다). 직접 자식이 이미
     // 끝났으면 종료 종류는 그대로 두고 남은 자손만 끝낸다. 이미 요청했으면 Success다. 실패하면
     // 요청을 기록하지 않으므로 다시 시도할 수 있다. 시작 전이면 NotOpen이다.

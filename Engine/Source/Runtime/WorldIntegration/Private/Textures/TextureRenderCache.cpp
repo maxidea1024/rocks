@@ -123,9 +123,9 @@ Result<void> TextureRenderCache::Request(AssetId texture, Version& version) noex
     version.serial = nextSerial_++;
     version.ticket = Move(ticket.Value());
     auto callback = AssetReadyCallback::TryCreate(
-        allocator_, [this, texture, serial = version.serial](Result<AssetLease> lease,
-                                                             const AssetDiagnostic&) noexcept {
-            OnReady(texture, serial, Move(lease));
+        allocator_, [this, texture, serial = version.serial](
+                        Result<AssetLease> lease, const AssetDiagnostic& diagnostic) noexcept {
+            OnReady(texture, serial, Move(lease), diagnostic.reported);
         });
     if (!callback) {
         return Result<void>::Failure(callback.Error());
@@ -171,8 +171,8 @@ Result<void> TextureRenderCache::Release(const RenderTargetRef& texture,
     return Result<void>::Success();
 }
 
-void TextureRenderCache::OnReady(AssetId texture, uint64 serial,
-                                 Result<AssetLease> lease) noexcept {
+void TextureRenderCache::OnReady(AssetId texture, uint64 serial, Result<AssetLease> lease,
+                                 bool reported) noexcept {
     // Release·Shutdown 뒤 늦게 온 callback(놓은 티켓의 Cancelled, 종료의 ShuttingDown)은 무시한다.
     if (shutDown_) {
         return;
@@ -198,7 +198,8 @@ void TextureRenderCache::OnReady(AssetId texture, uint64 serial,
 
     if (!lease) {
         // 실패한 새 판은 다음 Update가 지운다(여기는 그 티켓의 callback 안이다).
-        Fail(texture, *entry, *version, lease.Error(), render::CookedTextureIssue::None, "loaded");
+        Fail(texture, *entry, *version, lease.Error(), render::CookedTextureIssue::None, "loaded",
+             reported);
         return;
     }
 
@@ -461,12 +462,18 @@ void TextureRenderCache::Upload(const RenderTargetRef& texture, Entry& entry,
 }
 
 void TextureRenderCache::Fail(const RenderTargetRef& texture, const Entry& entry, Version& version,
-                              ErrorCode error, render::CookedTextureIssue issue,
-                              const char* reason) noexcept {
+                              ErrorCode error, render::CookedTextureIssue issue, const char* reason,
+                              bool reported) noexcept {
     RetireHandle(texture, version);
     version.info.state = TextureRenderState::Failed;
     version.info.error = error;
     version.info.issue = issue;
+    if (reported) {
+        Log::Info(LogTextureRenderCache, "Texture {Asset} could not be {Reason}: {Error}", texture,
+                  StringView(reason), ErrorCodeName(error));
+        return;
+    }
+
     if (&version != &entry.current) {
         Log::Error(LogTextureRenderCache,
                    "The new version of texture {Asset} could not be {Reason}: {Error} ({Issue}); "

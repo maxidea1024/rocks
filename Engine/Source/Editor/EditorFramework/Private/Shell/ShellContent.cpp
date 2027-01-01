@@ -5,7 +5,10 @@
 #include "ToolPartsGallery.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -97,43 +100,53 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hi
 // 부품은 log.view가 약하게 기억한다.
 PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
     ShellOutputLog* source = &log;
-    return PanelContentFactory::CreateLambda(
-        [source](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
-            Allocator& allocator = context.allocator;
-            const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
-                                         .writeClipboardText = &platform::WriteClipboardText};
-            auto view =
-                SharedPtr<ui::OutputLog>::TryMake(allocator, allocator, source->shaper, clipboard);
-            if (!view) {
-                return Result<SharedPtr<ui::Element>>::Failure(view.Error());
-            }
+    return PanelContentFactory::CreateLambda([source](const PanelContext& context) noexcept
+                                                 -> Result<SharedPtr<ui::Element>> {
+        Allocator& allocator = context.allocator;
+        const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                     .writeClipboardText = &platform::WriteClipboardText};
+        auto view =
+            SharedPtr<ui::OutputLog>::TryMake(allocator, allocator, source->shaper, clipboard);
+        if (!view) {
+            return Result<SharedPtr<ui::Element>>::Failure(view.Error());
+        }
 
-            ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
-            ShellConsole* console = source->console;
-            if (context.panel == ShellOutputLogPanelId && console != nullptr &&
-                console->IsAvailable()) {
-                args.onCommand =
-                    Delegate<void(StringView)>::CreateRaw(console, &ShellConsole::Execute);
-                args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
-                    console, &ShellConsole::Suggest);
-                args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
-                    console, &ShellConsole::ListHistory);
-            }
+        ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
+        ShellConsole* console = source->console;
+        if (context.panel == ShellOutputLogPanelId && console != nullptr &&
+            console->IsAvailable()) {
+            args.onCommand = Delegate<void(StringView)>::CreateRaw(console, &ShellConsole::Execute);
+            args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
+                console, &ShellConsole::Suggest);
+            args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
+                console, &ShellConsole::ListHistory);
+        }
 
-            if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
-                Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
-                           ErrorCodeName(ready.Error()));
-                return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
-            }
+        if (source->menus != nullptr) {
+            args.fillRowMenu =
+                Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateLambda(
+                    [menus = source->menus](ui::MenuBuilder& menu, ui::OutputLog& shown) noexcept {
+                        MenuFillContext fill;
+                        Result<void> filled = fill.Add(shown);
+                        return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
+                                      : Move(filled);
+                    });
+        }
 
-            // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
-            // 탭을 본다).
-            if (context.panel == ShellOutputLogPanelId) {
-                source->view = WeakPtr<ui::OutputLog>(view.Value());
-            }
+        if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
+            Log::Error(LogEditorFramework, "The Output Log panel could not be built ({Error})",
+                       ErrorCodeName(ready.Error()));
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+        }
 
-            return Result<SharedPtr<ui::Element>>::Success(view.Value());
-        });
+        // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
+        // 탭을 본다).
+        if (context.panel == ShellOutputLogPanelId) {
+            source->view = WeakPtr<ui::OutputLog>(view.Value());
+        }
+
+        return Result<SharedPtr<ui::Element>>::Success(view.Value());
+    });
 }
 
 // Tool Parts 패널 내용을 만드는 함수다(29장 ST6e1): 기능 모듈 갤러리 쪽을 고르는 ToolPartsGallery.
@@ -225,14 +238,23 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     auto areaLayer = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
     // 독 영역 위 주 툴바 줄 자리다(20.11절 STD164 — UE 툴바는 탭이 아닌 고정 줄).
     auto toolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-    if (!areaLayer || !toolBar) {
-        return Result<ShellContent>::Failure(!areaLayer ? areaLayer.Error() : toolBar.Error());
+    // 옆 칸은 독 영역만 나눈다. 서랍은 옆 칸까지 덮는다(20.13절 1).
+    auto side = SharedPtr<ui::SideDrawerArea>::TryMake(allocator, allocator);
+    if (!areaLayer || !toolBar || !side) {
+        return Result<ShellContent>::Failure(!areaLayer ? areaLayer.Error()
+                                             : !toolBar ? toolBar.Error()
+                                                        : side.Error());
     }
 
     auto added = stack.Value()->TryAddSlot(toolBar.Value(), ui::Auto);
     if (added) {
-        added = areaLayer.Value()->TryAddSlot(area.Value(), ShellAreaLayer);
+        added = side.Value()->SetContent(area.Value());
     }
+
+    if (added) {
+        added = areaLayer.Value()->TryAddSlot(side.Value(), ShellAreaLayer);
+    }
+
     if (added) {
         added = drawers.Value()->Attach(areaLayer.Value(), ShellDrawerLayer);
     }
@@ -296,6 +318,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     content.toolBar = toolBar.Value();
     content.area = area.Value();
     content.drawers = drawers.Value();
+    content.side = side.Value();
     content.statusBar = status.Value().root;
     content.notifications = notifications.Value();
     content.notificationArea = notificationArea.Value();

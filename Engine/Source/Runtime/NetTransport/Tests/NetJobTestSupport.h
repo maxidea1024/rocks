@@ -19,6 +19,7 @@ struct NetConnectionTestAccess {
     static void UseUpNumbers(NetConnection& connection) noexcept {
         crypto::detail::ChannelTestAccess::SetNextCounter(connection.session_.send,
                                                           crypto::DatagramCounterLimit);
+        connection.nextNumber_.Store<platform::MemoryOrder::Release>(crypto::DatagramCounterLimit);
     }
 
     // 다음 패킷을 봉인하지 못한다.

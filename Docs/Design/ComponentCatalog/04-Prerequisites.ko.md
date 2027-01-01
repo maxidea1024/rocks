@@ -40,7 +40,7 @@
 | CR15a | render target 에셋(2D·배열·cube·volume, 실행 중 만들기) | 설계만(지형 세션 담당) | — | [Render target 텍스처](../RenderTargetTexture/README.ko.md) |
 | CR15b | 추가 view(scene capture·planar reflection) | 없음 | — | RN 5절 |
 | CR23 | 디버그·편집 표시: 선·도형·아이콘 billboard(EditorOnly 시각화 포함) | 결정(CD12), 설계 RN RS13 — 코드 없음 | `Sandbox` 샘플 렌더러뿐(ER 3절). UE는 line batch proxy가 프레임마다 동적 메시 요소를 내는 렌더러 경로다(`Engine/Private/Components/LineBatchComponent.cpp:60`) | RN 4.2절 "디버그·편집 표시", 11.2절 PC9a·PC9b, 17절 RS13 |
-| CR18 | 글꼴 에셋·글리프 atlas(`TextRenderComponent`) | 없음 | — | [글꼴 설계](../Font/07-Consumers.ko.md) 7.3절(미리 구운 글꼴만 — UE와 같다), 단계 FT5(미리 구운 글꼴)·FT7(사용처) |
+| CR18 | 글꼴 에셋·글리프 atlas(`TextRenderComponent`) | 글꼴 에셋과 미리 구운 글꼴은 있음(FT3·FT5). 머티리얼의 글꼴 노드는 없음 | — | [글꼴 설계](../Font/18-TextRender.ko.md) 18장(미리 구운 글꼴만 — UE와 같다). 컴포넌트의 단계는 TX1–TX4다 |
 
 ### 4.4 물리
 
@@ -90,7 +90,7 @@
 | CM1b 광원 | SL3·SL5 | light shaft → A25 |
 | CM2 시각화 | SL10(SL10e — 디버그 표시, 5.3절) | — |
 | CM3 충돌 형상 표시 | SL10 | — |
-| CM5 게임플레이 도구 | `TextRenderComponent`는 SL2 + SLU(글리프 표본 — SLU 뒤) | — |
+| CM5 게임플레이 도구 | `TextRenderComponent`는 SL2와 머티리얼의 글꼴 노드(전용 셰이더 없음) | — |
 | CM6 인스턴싱·스플라인 메시 | SL6 | — |
 | CM7 skinned 계열 | A22(skinning 전체) | — |
 | CM8 대기·후처리·decal·rect | SL7(대기·안개)·SL8·SL9(decal·후처리)·SL10(rect light) | 볼륨 안개 선택 → A25 |

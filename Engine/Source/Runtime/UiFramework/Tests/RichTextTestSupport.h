@@ -73,6 +73,7 @@ public:
                 continue;
             }
 
+            const usize firstOfRun = clusters.Size();
             // 코드 포인트 clusterPoints개마다 한 클러스터다(이어지는 byte 10xxxxxx는 앞 클러스터에
             // 붙인다).
             for (usize byte = start; byte < run.byteEnd; ++byte) {
@@ -96,6 +97,14 @@ public:
                 if (!added) {
                     return added;
                 }
+            }
+
+            // 앞에서 뒤로 쓰는 글만 있다.
+            if (clusters.Size() > firstOfRun) {
+                clusters[firstOfRun].spaceLeft = run.spaceBefore;
+                clusters[firstOfRun].advance += run.spaceBefore;
+                clusters.Last().spaceRight = run.spaceAfter;
+                clusters.Last().advance += run.spaceAfter;
             }
 
             start = run.byteEnd;

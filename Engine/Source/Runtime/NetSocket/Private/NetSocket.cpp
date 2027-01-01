@@ -17,6 +17,12 @@ namespace {
 
 constexpr uint64 WaitNanosecondsPerMillisecond = 1'000'000;
 
+#if ROCKS_WITH_NET_SIMULATION
+// 시뮬레이터가 모두 삼킨 묶음을 이어서 읽는 횟수다. 쏟아지는 것을 모두 버리는 동안에도 부른
+// 쪽으로 돌아간다. 남은 것은 다음 대기가 바로 알린다.
+constexpr uint32 MaxSwallowedBatches = 64;
+#endif
+
 } // namespace
 
 struct NetSocket::State {
@@ -81,22 +87,24 @@ struct NetSocket::State {
         return count;
     }
 
-    Result<uint32> ReceiveSimulated(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept {
-        while (true) {
+    Result<NetReceived> ReceiveSimulated(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept {
+        for (uint32 batch = 0; batch < MaxSwallowedBatches; ++batch) {
             if (const uint32 released = ReleaseIncoming(slots, stats); released != 0) {
-                return Result<uint32>::Success(released);
+                return Result<NetReceived>::Success({.count = released});
             }
 
             auto received = backend->Receive(slots, stats);
-            if (!received || received.Value() == 0) {
+            if (!received || received.Value().count == 0) {
                 return received;
             }
 
-            for (const NetReceiveSlot& slot : slots.Left(received.Value())) {
+            for (const NetReceiveSlot& slot : slots.Left(received.Value().count)) {
                 simulator.Submit(NetConditionSimulator::Flow::Incoming, slot.address,
                                  slot.buffer.Left(slot.byteCount), slot.receiveTimeNs, stats);
             }
         }
+
+        return Result<NetReceived>::Success({.count = ReleaseIncoming(slots, stats)});
     }
 #endif
 };
@@ -135,15 +143,24 @@ Result<NetSocket> NetSocket::TryOpen(const NetSocketDesc& desc) noexcept {
     return Result<NetSocket>::Success(NetSocket(Move(state.Value())));
 }
 
-Result<uint32> NetSocket::TryReceive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept {
+Result<NetReceived> NetSocket::TryReceive(Span<NetReceiveSlot> slots,
+                                          NetStatBlock& stats) noexcept {
 #if ROCKS_WITH_NET_SIMULATION
-    if (state_->simulator.IsActive()) {
+    const bool isSimulated = state_->simulator.IsActive();
+    if (isSimulated) {
         if (auto released = state_->ReleaseOutgoing(stats); !released) {
-            return Result<uint32>::Failure(released.Error());
+            return Result<NetReceived>::Failure(released.Error());
         }
+    }
+#endif
 
-        return slots.IsEmpty() ? Result<uint32>::Success(0)
-                               : state_->ReceiveSimulated(slots, stats);
+    if (slots.IsEmpty()) {
+        return Result<NetReceived>::Success({});
+    }
+
+#if ROCKS_WITH_NET_SIMULATION
+    if (isSimulated) {
+        return state_->ReceiveSimulated(slots, stats);
     }
 #endif
 

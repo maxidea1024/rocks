@@ -147,6 +147,45 @@ TEST(NetLossWindow_LatePacketsAreNotLosses) {
     CHECK(window.Percent(Second, NetLossWindow::LongBuckets) == 0.0);
 }
 
+TEST(NetLossWindow_ForgivesOnlyWhatFollowsTheMark) {
+    constexpr uint64 Step = 100 * Millisecond;
+    NetLossWindow window;
+    const auto add = [&window](uint64 nowNs, uint32 delivered, uint32 lost) noexcept {
+        for (uint32 index = 0; index < delivered; ++index) {
+            window.AddDelivered(nowNs);
+        }
+
+        for (uint32 index = 0; index < lost; ++index) {
+            window.AddLost(nowNs);
+        }
+    };
+    const uint64 begin = 100 * Second;
+    add(begin, 6, 2);
+    add(begin + Step, 5, 2);
+    window.AddLate(begin + Step, 1);
+    window.Mark(begin + Step);
+    // 같은 구간의 뒤의 것도, 다음 구간들의 것도 뺀다.
+    add(begin + Step, 0, 3);
+    add(begin + 5 * Step, 2, 7);
+    window.AddLate(begin + 5 * Step, 4);
+    CHECK(window.ForgiveSinceMark() == 10);
+    const uint64 now = begin + 5 * Step;
+    CHECK(window.SampleCount(now, NetLossWindow::ShortBuckets) == 17);
+    CHECK(window.Percent(now, NetLossWindow::ShortBuckets) > 17.6);
+    CHECK(window.Percent(now, NetLossWindow::ShortBuckets) < 17.7); // 17개 가운데 3
+    // 표시한 구간의 자리를 새 구간이 다시 쓴 뒤에도 옛 값이 살아나지 않는다.
+    const uint64 later = begin + Step + 10 * Second;
+    add(later, 1, 9);
+    CHECK(window.ForgiveSinceMark() == 9);
+    CHECK(window.SampleCount(later, NetLossWindow::ShortBuckets) == 1);
+    CHECK(window.Percent(later, NetLossWindow::ShortBuckets) == 0.0);
+    // 새로 표시하면 그 앞의 것은 남는다.
+    add(later, 1, 2);
+    window.Mark(later);
+    CHECK(window.ForgiveSinceMark() == 0);
+    CHECK(window.Percent(later, NetLossWindow::ShortBuckets) == 50.0);
+}
+
 TEST(NetConnectionEvents_KeepsTheNewestAndCountsTheRest) {
     NetConnectionEventLog log;
     log.Add({}); // 자리가 없으면 조용히 버린다

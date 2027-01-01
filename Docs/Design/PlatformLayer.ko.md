@@ -151,6 +151,7 @@ UE 5.8(5.8.4, commit `f45729c0b6f0`) 원본(경로는 `Engine/Source/Runtime/Cor
 | pipe 읽기 | `ReadPipe`는 `PeekNamedPipe` 후 있는 만큼만 읽는다(`:1996–2012`). Metal 셰이더 경로는 프로세스가 끝난 뒤에야 읽는다(`Developer/Apple/MetalShaderFormat/Private/MetalShaderFormat.cpp:1226–1267`) | 시간 제한 `Read`와 출력·오류를 동시에 비우는 `RunProcess`. 출력이 pipe 버퍼보다 커도 멈추지 않는다 |
 | PID 재사용 | Linux는 `OpenProcess` handle에 `/proc/<pid>/stat`의 시작 시각을 저장해 PID 재사용을 검출한다(`Unix/UnixPlatformProcess.cpp:1217–1325`). (5.8에서 바뀜: 5.6에는 이 검출이 없고 PID 재사용으로 워커 감시가 끝나지 않은 사례 주석만 있었다) | macOS는 회수 전에만 그룹을 끝낸다. `IsProcessRunning`은 같은 한계를 문서화하고 lifeline을 먼저 쓴다. (PID, 시작 시각) 정체는 후속이다 |
 | 우선순위 | `PriorityModifier` -2…2(`GenericPlatformProcess.h:598`). ShaderCompileWorker는 -1(`Runtime/Engine/Private/ShaderCompiler/ShaderCompiler.cpp:1760`, Windows `BELOW_NORMAL`, Unix nice +5 — `Unix/UnixPlatformProcess.cpp:1178–1181`) | `Normal`·`Low`(UE -1과 같은 값) |
+| CPU 시간 | `GetPerFrameProcessorUsage(ProcessId, …)`는 프로세스 하나의 프레임당 사용률이다(`Public/GenericPlatform/GenericPlatformProcess.h:356`) | `Process::CpuTime`은 자식과 자손이 띄운 때부터 쓴 CPU 시간의 합이다(Windows job object 회계, macOS `proc_pid_rusage`). 멈춘 자식을 벽시계 없이 가리는 용도다([ShaderSystem 16.8절](ShaderSystem/16-LaterStages/16.08-WorkerFailures.ko.md)) |
 
 한계:
 

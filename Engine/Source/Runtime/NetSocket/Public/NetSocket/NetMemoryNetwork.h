@@ -6,6 +6,16 @@
 
 namespace rocks::net {
 
+// 메모리 소켓이 보내는 모습이다. Blocked는 OS의 송신 버퍼가 찬 것처럼 하나도 내지 못하고 0을
+// 돌려준다. OnePerCall은 버퍼에 자리가 조금씩 나는 것처럼 부를 때마다 하나만 낸다. Failing은
+// IoError로 실패한다.
+enum class NetMemorySending : uint8 {
+    Open,
+    Blocked,
+    OnePerCall,
+    Failing
+};
+
 class NetSocketBackend;
 
 inline constexpr usize NetMemoryDefaultQueueBytes = usize{4} << 20;
@@ -56,6 +66,11 @@ public:
     // 다시 열면(TryRebind) 낫는다. 없는 주소면 거짓이다.
     //   REQUIRE(network.BreakSocket(client.LocalAddress()));
     bool BreakSocket(const NetAddress& address) noexcept;
+
+    // 이 주소의 소켓이 보내는 것만 바꾼다. 받기는 그대로다. Failing은 다시 열면(TryRebind) 낫는다.
+    // 없는 주소면 거짓이다.
+    //   REQUIRE(network.SetSending(server.LocalAddress(), NetMemorySending::Blocked));
+    bool SetSending(const NetAddress& address, NetMemorySending sending) noexcept;
 
     struct State;
 

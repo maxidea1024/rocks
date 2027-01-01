@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/VectorImageKey.h>
+#include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
 
@@ -19,12 +20,21 @@ constexpr float MarkdownUnboundedWidth = 1.0e6f;
 constexpr usize MarkdownBulletShapes = 3;
 // 작업 항목 체크 표시 아이콘이다.
 constexpr StringView MarkdownTaskCheckIcon = "CoreWidgets/CheckBox/Check";
+// 코드 복사 단추의 한 변과 블록 모서리까지의 거리다.
+constexpr float MarkdownCopyButtonSize = 22.0f;
+constexpr float CopyButtonInset = 4.0f;
 // 빈 원·체크 상자 테두리 두께다.
 constexpr float MarkdownOutlineWidth = 1.0f;
 
 bool IsFlowBlock(MarkdownBlockKind kind) noexcept {
     return kind == MarkdownBlockKind::Paragraph || kind == MarkdownBlockKind::Heading ||
            kind == MarkdownBlockKind::CodeBlock || kind == MarkdownBlockKind::ThematicBreak ||
+           kind == MarkdownBlockKind::Table;
+}
+
+// 바탕이나 선을 두른 블록인지다.
+bool IsFramedBlock(MarkdownBlockKind kind) noexcept {
+    return kind == MarkdownBlockKind::CodeBlock || kind == MarkdownBlockKind::ThematicBreak ||
            kind == MarkdownBlockKind::Table;
 }
 
@@ -47,17 +57,20 @@ usize MarkdownView::NearestListItem(usize index) const noexcept {
     return MarkdownDocument::NoParent;
 }
 
-float MarkdownView::SpacingBefore(usize index, usize& lastItem) const noexcept {
+float MarkdownView::SpacingBefore(usize index, usize previous) const noexcept {
     const Span<const MarkdownBlock> blocks = document_->Blocks();
     const usize item = NearestListItem(index);
     const bool tight = item != MarkdownDocument::NoParent &&
                        blocks[item].parent != MarkdownDocument::NoParent &&
                        blocks[blocks[item].parent].tight;
-    const usize previousItem = lastItem;
-    lastItem = item;
-    // 빽빽한 목록: 같은 항목 안은 붙이고, 항목 사이는 항목 간격이다.
-    if (tight) {
-        return item == previousItem ? 0.0f : style_.itemSpacing;
+    // 빽빽한 목록: 같은 항목 안은 붙이고, 항목 사이는 항목 간격이다. 바탕이나 선이 있는 블록 뒤는
+    // 목록이어도 떨어뜨린다(글끼리의 간격으로는 붙어 보인다).
+    if (tight && item == NearestListItem(previous)) {
+        return 0;
+    }
+
+    if (tight && !IsFramedBlock(blocks[previous].kind)) {
+        return style_.itemSpacing;
     }
 
     return blocks[index].kind == MarkdownBlockKind::Heading ? style_.headingSpacing
@@ -128,6 +141,17 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
         tableWidth += columnWidth_[c];
     }
 
+    // 줄마다 바탕을 그리는 표는 남는 폭을 열에 고르게 나눠 줄 끝까지 넓힌다.
+    if (style_.tableRows && tableWidth < width) {
+        const float extra = (width - tableWidth) / static_cast<float>(columns);
+        for (usize c = 0; c < columns; ++c) {
+            columnWidth_[c] += extra;
+        }
+
+        tableWidth = width;
+    }
+
+    const float rowGap = style_.tableRows ? style_.tableRowGap : 0.0f;
     // 줄마다 셀 높이의 최댓값이 줄 높이다.
     float rowY = y;
     for (usize i = table + 1; i < end; ++i) {
@@ -175,10 +199,10 @@ float MarkdownView::LayoutTable(usize table, float x, float y, float width, bool
             }
         }
 
-        rowY += rowHeight;
+        rowY += rowHeight + rowGap;
     }
 
-    return rowY - y;
+    return math::Max(0.0f, rowY - y - rowGap);
 }
 
 void MarkdownView::ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcept {
@@ -192,6 +216,26 @@ void MarkdownView::ArrangeBlockText(usize index, Vec2 origin, Vec2 size) noexcep
     }
 }
 
+void MarkdownView::ArrangeCopyButton(usize index, Vec2 origin) noexcept {
+    const Vec2 size{MarkdownCopyButtonSize, MarkdownCopyButtonSize};
+    auto arranged = records_[index].copy->ArrangeIfNeeded(
+        GetGeometry().MakeChild(size, {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    if (!arranged) {
+        Log::Warning(LogMarkdownLayout, "A code copy button could not be arranged: {Error}",
+                     ErrorCodeName(arranged.Error()));
+    }
+}
+
+void MarkdownView::ArrangeTableFooter(usize index, Vec2 origin) noexcept {
+    Element& footer = *records_[index].footer;
+    auto arranged = footer.ArrangeIfNeeded(
+        GetGeometry().MakeChild(footer.GetDesiredSize(), {1, 0, 0, 1, origin.x, origin.y}, {}, {}));
+    if (!arranged) {
+        Log::Warning(LogMarkdownLayout, "A table footer could not be arranged: {Error}",
+                     ErrorCodeName(arranged.Error()));
+    }
+}
+
 Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
     if (!document_) {
         return {};
@@ -200,8 +244,8 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
     const Span<const MarkdownBlock> blocks = document_->Blocks();
     float y = 0;
     float right = 0;
-    bool first = true;
-    usize lastItem = MarkdownDocument::NoParent;
+    // 앞에 놓은 흐름 블록이다.
+    usize previous = MarkdownDocument::NoParent;
     // 측정만 할 때(apply 거짓)는 지난 배치 상자를 지우지 않는다(그리기가 쓴다).
     for (BlockRecord& record : records_) {
         if (apply) {
@@ -255,12 +299,8 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
             continue;
         }
 
-        y += first ? 0.0f : SpacingBefore(i, lastItem);
-        if (first) {
-            lastItem = NearestListItem(i);
-        }
-
-        first = false;
+        y += previous == MarkdownDocument::NoParent ? 0.0f : SpacingBefore(i, previous);
+        previous = i;
         const float available = math::Max(0.0f, width - indent);
         float height = 0;
         float blockWidth = available;
@@ -275,9 +315,10 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
 
             break;
         case MarkdownBlockKind::CodeBlock: {
-            const float inner = math::Max(0.0f, available - style_.codePadding * 2);
+            const float copy = record.copy ? MarkdownCopyButtonSize : 0.0f;
+            const float inner = math::Max(0.0f, available - style_.codePadding * 2 - copy);
             measured = record.text ? record.text->MeasureText(inner) : Vec2{};
-            height = measured.y + style_.codePadding * 2;
+            height = math::Max(measured.y, copy) + style_.codePadding * 2;
             break;
         }
         case MarkdownBlockKind::ThematicBreak:
@@ -307,14 +348,31 @@ Vec2 MarkdownView::LayoutBlocks(float width, bool apply) noexcept {
                                            block.level <= MarkdownRuledHeadingLevels
                                        ? style_.headingRule + style_.ruleThickness
                                        : 0.0f;
-                const Vec2 size{math::Max(0.0f, available - pad * 2),
+                const float copy = record.copy ? MarkdownCopyButtonSize : 0.0f;
+                const Vec2 size{math::Max(0.0f, available - pad * 2 - copy),
                                 math::Max(0.0f, height - pad * 2 - rule)};
                 ArrangeBlockText(i, {indent + pad, y + pad}, size);
+            }
+
+            if (record.copy) {
+                ArrangeCopyButton(i, {indent + available - MarkdownCopyButtonSize - CopyButtonInset,
+                                      y + CopyButtonInset});
             }
         }
 
         right = math::Max(right, indent + blockWidth);
         y += height;
+        if (record.footer) {
+            y += style_.itemSpacing;
+            if (apply) {
+                ArrangeTableFooter(i, {indent, y});
+            }
+
+            const Vec2 size = record.footer->GetDesiredSize();
+            right = math::Max(right, indent + size.x);
+            y += size.y;
+        }
+
         // 표는 하위 블록을 LayoutTable이 놓았다.
         i = block.kind == MarkdownBlockKind::Table ? record.subtreeEnd : i + 1;
     }
@@ -505,6 +563,20 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
             {GetGeometry().MakeChild(size, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {}), color,
              layer});
     };
+    const auto addRounded = [&](const Box2<float>& box, const ColorRef& color,
+                                const Vec4& radii) noexcept {
+        const Vec2 size = box.max - box.min;
+        PaintBox shape{GetGeometry().MakeChild(size, {1, 0, 0, 1, box.min.x, box.min.y}, {}, {})};
+        shape.color = color.Resolve(list.Theme(), list.ColorContext());
+        shape.layer = layer;
+        if (radii != Vec4{}) {
+            shape.roundedBox = true;
+            shape.roundedSize = size;
+            shape.cornerRadius = radii;
+        }
+
+        return list.TryAddBox(shape);
+    };
     Result<void> painted = Result<void>::Success();
     for (usize i = 0; painted && i < blocks.Size(); ++i) {
         const MarkdownBlock& block = blocks[i];
@@ -516,7 +588,9 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
         const Box2<float>& box = record.bounds;
         switch (block.kind) {
         case MarkdownBlockKind::CodeBlock:
-            painted = addBox(box, style_.codeBackground.Resolve(list.Theme(), list.ColorContext()));
+            painted = addRounded(
+                box, style_.codeBackground,
+                {style_.codeRadius, style_.codeRadius, style_.codeRadius, style_.codeRadius});
             break;
         case MarkdownBlockKind::Heading:
             if (block.level <= MarkdownRuledHeadingLevels) {
@@ -535,13 +609,29 @@ Result<void> MarkdownView::OnPaint(PaintList& list, int32 layer) const noexcept 
                 style_.quoteBar.Resolve(list.Theme(), list.ColorContext()));
             break;
         case MarkdownBlockKind::TableRow:
-            if (block.header) {
+            if (style_.tableRows) {
+                if (!block.header) {
+                    // 줄들이 한 덩어리로 보이게 바깥 모서리만 둥글다.
+                    const usize firstRow = block.parent + 1;
+                    const usize firstBody =
+                        blocks[firstRow].header ? records_[firstRow].subtreeEnd : firstRow;
+                    const float top = i == firstBody ? style_.tableRowRadius : 0.0f;
+                    const float bottom = record.subtreeEnd == records_[block.parent].subtreeEnd
+                                             ? style_.tableRowRadius
+                                             : 0.0f;
+                    painted = addRounded(box, style_.tableRow, {top, top, bottom, bottom});
+                }
+            } else if (block.header) {
                 painted =
                     addBox(box, style_.tableHeader.Resolve(list.Theme(), list.ColorContext()));
             }
 
             break;
         case MarkdownBlockKind::TableCell:
+            if (style_.tableRows) {
+                break;
+            }
+
             // 셀마다 오른쪽·아래 선, 첫 열은 왼쪽, 머리 줄은 위 선도 긋는다.
             painted =
                 addBox(Box2<float>({box.max.x - style_.ruleThickness, box.min.y}, box.max), rule);

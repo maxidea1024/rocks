@@ -69,6 +69,12 @@ public:
         return fill_.AddCommands(commands);
     }
 
+    // 더한 명령 목록을 뺀다(없으면 아무 일도 없다). 열린 막대 메뉴가 그 목록을 가리킬 수 있으므로
+    // 목록을 놓기 전에 막대를 감춘다(SetShown(false) — 열린 메뉴가 닫힌다).
+    void RemoveCommands(const ui::CommandList& commands) noexcept {
+        fill_.RemoveCommands(commands);
+    }
+
     // 막대 메뉴 채우기 문맥에 형식 있는 문맥 객체를 넣는다(MenuFillContext::Add — 주 창은 레벨 편집
     // 메뉴 문맥(36장 36.3절 18 — 주 메뉴 Select가 찾는다), 에셋 편집기 창은
     // AssetEditorMenuContext). 객체는 이 객체보다 오래 산다. 같은 형식 두 번이면 AlreadyExists,

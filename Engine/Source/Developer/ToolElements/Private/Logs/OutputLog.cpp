@@ -163,6 +163,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
 
     sink_ = args.sink;
     onCommand_ = Move(args.onCommand);
+    fillRowMenu_ = Move(args.fillRowMenu);
     rows_ = rows.Value();
     stack_ = stack.Value();
     list_ = list.Value();
@@ -1234,6 +1235,10 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
                  : Result<SharedPtr<Element>>::Failure(panel.Error());
 }
 
+bool OutputLog::HasSelection() const noexcept {
+    return list_ && !list_->SelectedKeys().IsEmpty();
+}
+
 Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
     auto context = MenuContext::ForElement(allocator_, *this, shaper_, *rowMenu_);
     if (!context) {
@@ -1246,13 +1251,20 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
     menu.AddEntry(
         OutputLogCopyLabel,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelection(); }),
-         .canExecute = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return !self->list_->SelectedKeys().IsEmpty(); })});
+         .canExecute =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->HasSelection(); })});
     menu.AddEntry(OutputLogSelectAllLabel, {.execute = Delegate<void()>::CreateLambda(
                                                 [self]() noexcept { self->SelectAllLines(); })});
     menu.BeginSection();
     menu.AddEntry(OutputLogClearLabel, {.execute = Delegate<void()>::CreateLambda(
                                             [self]() noexcept { self->ClearLog(); })});
+    if (fillRowMenu_.IsBound()) {
+        if (auto filled = fillRowMenu_.Execute(menu, *this); !filled) {
+            Log::Warning(LogToolElements, "The output log menu could not be extended: {Error}",
+                         ErrorCodeName(filled.Error()));
+        }
+    }
+
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

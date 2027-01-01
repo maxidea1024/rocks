@@ -69,6 +69,14 @@ inline constexpr StringView ShellToolsProgrammingSection = "Programming";
 inline constexpr StringView ShellStatusBarToolBarName = "Shell.StatusBar.ToolBar";
 inline constexpr StringView ShellStatusBarCompileSection = "Compile";
 
+// Output Log 행 메뉴의 끝에 채우는 메뉴다. 채우기 문맥에는 그 창(ui::OutputLog)이 있다. 기능 모듈이
+// 고른 줄로 하는 일을 더한다(예: Ask Assistant — Docs/Design/EditorAgent/01-AssistantPanel.ko.md).
+//
+// 사용 예(동적 묶음 채우기):
+//   ui::OutputLog* log = context.Find<ui::OutputLog>();
+//   if (log != nullptr && log->HasSelection()) { ... log->SelectedText(lines) ... }
+inline constexpr StringView ShellOutputLogContextMenuName = "Shell.OutputLog.ContextMenu";
+
 // 주 툴바 메뉴 이름이다(Docs/Design/RocksStrata 20.11절 STD164 — UE
 // LevelEditor.LevelEditorToolBar.*). 왼쪽 툴바(File·Content·Play 묶음)와 오른쪽 설정 툴바, 설정
 // 콤보가 여는 메뉴다. 기능 모듈은 이 이름에 묶음·항목을 더한다(등록부가 바뀌면 셸이 다음 프레임에

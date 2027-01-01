@@ -125,22 +125,37 @@ const AssetIndexEntry* WriteSplineAssetKey(NuggetKeyWriter& writer, const AssetI
     return entry.Value();
 }
 
-// 충돌을 정하는 메시의 지문이다. 메시가 의존하는 정적 메시는 복잡 충돌 메시일 수 있다.
-void WriteSplineMeshKey(NuggetKeyWriter& writer, const AssetIndex& index,
-                        const AssetId& mesh) noexcept {
-    const AssetIndexEntry* entry = WriteSplineAssetKey(writer, index, mesh);
-    if (entry == nullptr) {
-        return;
+// 충돌을 정하는 메시와, 그 메시를 만들 때 원본을 읽는 에셋을 끝까지 따라간 지문이다: 복잡 충돌
+// 메시, 조립 메시의 부품, 메시를 미는 높이 그림. 실패는 할당 실패뿐이다.
+Result<void> WriteSplineMeshKey(NuggetKeyWriter& writer, const AssetIndex& index,
+                                const AssetId& mesh, Allocator& allocator) noexcept {
+    Array<AssetId> assets(allocator);
+    if (auto pushed = assets.TryPushBack(mesh); !pushed) {
+        return pushed;
     }
 
-    for (const PackageDependencyEntry& dependency : entry->dependencies) {
-        auto target = index.FindById(dependency.asset);
-        if (target && target.Value()->type == GeneratedType<StaticMesh>::Id()) {
-            (void)WriteSplineAssetKey(writer, index, dependency.asset);
+    for (usize at = 0; at < assets.Size(); ++at) {
+        const AssetIndexEntry* entry = WriteSplineAssetKey(writer, index, assets[at]);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        for (const PackageDependencyEntry& dependency : entry->dependencies) {
+            auto target = index.FindById(dependency.asset);
+            const bool isMesh = target && target.Value()->type == GeneratedType<StaticMesh>::Id();
+            if ((!isMesh && dependency.kind != PackageDependencyKind::Build) ||
+                assets.Contains(dependency.asset)) {
+                continue;
+            }
+
+            if (auto pushed = assets.TryPushBack(dependency.asset); !pushed) {
+                return pushed;
+            }
         }
     }
 
     writer.WriteNone();
+    return Result<void>::Success();
 }
 
 // 빠진 형상을 쿠킹 경고로 둔다. setting은 원소 번호, StaticMeshCookedTriangleWarningSetting,
@@ -288,7 +303,10 @@ SplineMeshCollisionCooker::WriteEmbeddedLevelKey(NuggetKeyWriter& writer,
     for (const PackageDependencyEntry& dependency : embedded.dependencies) {
         auto target = index.FindById(dependency.asset);
         if (target && target.Value()->type == GeneratedType<StaticMesh>::Id()) {
-            WriteSplineMeshKey(writer, index, dependency.asset);
+            if (auto written = WriteSplineMeshKey(writer, index, dependency.asset, allocator_);
+                !written) {
+                return written;
+            }
         }
     }
 
@@ -319,7 +337,10 @@ SplineMeshCollisionCooker::WriteComponentKey(NuggetKeyWriter& writer,
 
     writer.WriteDigest(SplineMeshCookedCollision::KeyOf(curve.Value(), values.mesh));
     if (!SkipsSplineCollision(values)) {
-        WriteSplineMeshKey(writer, *input.index, values.mesh);
+        if (auto written = WriteSplineMeshKey(writer, *input.index, values.mesh, allocator_);
+            !written) {
+            return written;
+        }
     }
 
     return writer.Error();
@@ -332,7 +353,10 @@ SplineMeshCollisionCooker::Source(CookContext& context, const AssetIndex& index,
     // 프로파일은 쓸 소스 LOD를 바꾼다.
     NuggetKeyWriter writer;
     writer.WriteDigest(context.profileSettings);
-    WriteSplineMeshKey(writer, index, mesh);
+    if (auto written = WriteSplineMeshKey(writer, index, mesh, allocator_); !written) {
+        return SourceResult::Failure(written.Error());
+    }
+
     auto key = writer.Finish();
     if (!key) {
         return SourceResult::Failure(key.Error());

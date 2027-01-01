@@ -75,7 +75,8 @@ TEST(MeshCookVersions_ListsEveryResultVersion) {
          {"StaticMeshBuildVersion", "MeshMikkTSpacePatchVersion", "MeshBuildThresholdVersion",
           "MeshLightmapUvLayoutVersion", "StaticMeshReductionVersion",
           "StaticMeshVertexOrderVersion", "PolyteBuildVersion", "PolytePageLayoutVersion",
-          "MeshAssemblyVersion", "MeshDistanceFieldBuildVersion", "MeshCardBuildVersion"}) {
+          "MeshAssemblyVersion", "ReferencedMeshVersion", "MeshDistanceFieldBuildVersion",
+          "MeshCardBuildVersion"}) {
         CHECK(Contains(mesh_cook::StaticMeshCookVersions(), name));
     }
 
@@ -90,7 +91,7 @@ TEST(MeshCookVersions_ListsEveryResultVersion) {
     for (const StringView name :
          {"StaticMeshBuildVersion", "MeshMikkTSpacePatchVersion", "MeshBuildThresholdVersion",
           "StaticMeshReductionVersion", "StaticMeshVertexOrderVersion", "PolyteBuildVersion",
-          "MeshAssemblyVersion"}) {
+          "MeshAssemblyVersion", "ReferencedMeshVersion", "MeshLightmapUvLayoutVersion"}) {
         CHECK(Contains(mesh_cook::StaticMeshCollisionVersions(), name));
     }
 }

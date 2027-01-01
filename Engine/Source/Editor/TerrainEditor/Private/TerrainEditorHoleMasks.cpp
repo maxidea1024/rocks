@@ -91,7 +91,7 @@ bool TerrainEditorHoleMasks::HasMask(const AssetId& material) noexcept {
         Log::Warning(LogTerrainEditor,
                      "Holes cannot be painted where terrain material {Material} is used, because "
                      "it could not be read: {Error}",
-                     material, ErrorCodeName(TerrainEditorAssetClassError(masked.Error())));
+                     material, ErrorCodeName(TerrainAssetClassError(masked.Error())));
     }
 
     if (!masked && HoleMaskIsPassing(masked.Error())) {

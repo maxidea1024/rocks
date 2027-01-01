@@ -19,16 +19,19 @@ namespace Rocks.Tooling.Common;
 /// <item>Download: 재배포 조건 때문에 저장소에 둘 수 없는 SDK 파일을 upstream commit 고정 https URL에서 파일마다 받는다(manifest
 /// <c>download</c>, 예: NVIDIA DLSS SDK — Docs/Design/BuildTargets 3.5절 개정 45). 헤더(<see cref="ThirdPartyFileRole.Header"/>)·링크
 /// 라이브러리(<see cref="ThirdPartyFileRole.Link"/>)를 소비 모듈이 쓴다.</item>
+/// <item>Package: 버전을 고정한 공식 패키지(zip 형식, 예: nupkg)에서 시험만 쓰는 파일을 꺼낸다(manifest <c>package</c>, 예: 시험용 소프트웨어 장치
+/// WARP — Docs/Design/PinnedWarp.ko.md). 배포물에 들어갈 수 없는 <see cref="ThirdPartyFileRole.Test"/>와 라이선스 고지만 담는다.</item>
 /// </list>
 /// </summary>
-public enum ThirdPartyBinaryOrigin { Build, Sdk, System, Download }
+public enum ThirdPartyBinaryOrigin { Build, Sdk, System, Download, Package }
 
 /// <summary>
 /// binary 파일의 역할이다(manifest <c>role</c>). Runtime은 워커가 여는 공유 라이브러리, Redist는 그 모듈을 링크한 실행 파일의 출력 폴더에
 /// 복사만 하는 재배포 파일, Symbols는 PDB·dSYM, Tool은 실행 파일, Notice는 라이선스 고지다. Header(소비 모듈 include)·Link(정적·import
-/// 라이브러리 — 소비 모듈이 링크)는 download 출처만 쓴다.
+/// 라이브러리 — 소비 모듈이 링크)는 download 출처만 쓴다. Test는 시험이 저장소의 전체 경로로 여는 파일이다: package 출처만 쓰고, 셰이더 도구 표와
+/// 실행 파일 옆에 복사하는 목록 어디에도 들어가지 않는다.
 /// </summary>
-public enum ThirdPartyFileRole { Runtime, Redist, Symbols, Tool, Notice, Header, Link }
+public enum ThirdPartyFileRole { Runtime, Redist, Symbols, Tool, Notice, Header, Link, Test }
 
 /// <summary>게시한 archive 하나다. <see cref="Url"/>의 마지막 조각이 asset 이름이며 미러 디렉터리에서도 같은 이름으로 찾는다.</summary>
 public sealed record ThirdPartyArchive(string Url, string Sha256, long Size)
@@ -82,25 +85,25 @@ public sealed record ThirdPartyDownload(string Repository, string Commit, IReadO
 /// <summary>
 /// 호스트별 파일 하나다. <see cref="Path"/>는 저장소 디렉터리(archive를 푼 위치) 기준 경로다. system 출처는 <see cref="Sha256"/>·
 /// <see cref="Size"/>·<see cref="Blake3"/>가 null이고 <see cref="Path"/>는 실행 파일 이름이다. sdk 출처는 <see cref="SdkPath"/>가 SDK 루트
-/// 기준 원본 경로다. <see cref="Blake3"/>는 파일 byte의 BLAKE3-256(64자 소문자 hex)이고, 엔진 도구 적재 검사가 쓴다(ContentHash 4.1.3절 —
+/// 기준 원본 경로다. package 출처는 <see cref="PackagePath"/>가 패키지 안의 경로다. <see cref="Blake3"/>는 파일 byte의 BLAKE3-256(64자 소문자 hex)이고, 엔진 도구 적재 검사가 쓴다(ContentHash 4.1.3절 —
 /// <c>record-blake3</c>가 기록하므로 아직 기록하지 않은 manifest는 null). download 출처는 <see cref="Url"/>이 그 파일을 받는 commit 고정
 /// https URL이다. <see cref="DebugRuntime"/>은 link 파일이 기대하는 C runtime이다(manifest <c>runtimeLibrary</c>: <c>"debug"</c>는 true —
 /// Windows Debug 구성의 <c>/MDd</c>, <c>"release"</c>는 false — 그 밖 구성의 <c>/MD</c>, 없으면 null — 모든 구성). 규칙이 구성에 맞는 것만
 /// 링크한다(섞으면 LNK2038 RuntimeLibrary·_ITERATOR_DEBUG_LEVEL 불일치).
 /// </summary>
 public sealed record ThirdPartyHostFile(string Path, ThirdPartyFileRole Role, string? Sha256, long? Size, string? SdkPath,
-    string? Blake3 = null, string? Url = null, bool? DebugRuntime = null);
+    string? Blake3 = null, string? Url = null, bool? DebugRuntime = null, string? PackagePath = null);
 
 /// <summary>
-/// 호스트 하나의 파일 목록이다. build 출처만 <see cref="Archive"/>가 있고, download 출처만 <see cref="DownloadKey"/>(파일 목록 지문)가 있다.
+/// 호스트 하나의 파일 목록이다. build 출처만 <see cref="Archive"/>가 있고, download·package 출처만 <see cref="ListKey"/>(파일 목록 지문)가 있다.
 /// </summary>
-public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IReadOnlyList<ThirdPartyHostFile> Files, string? DownloadKey = null)
+public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IReadOnlyList<ThirdPartyHostFile> Files, string? ListKey = null)
 {
     /// <summary>
-    /// 사용자 저장소의 디렉터리 이름(내용 주소)이다. build는 archive SHA-256, download는 파일 목록 지문(<see cref="ListDigest"/>), sdk는
+    /// 사용자 저장소의 디렉터리 이름(내용 주소)이다. build는 archive SHA-256, download·package는 파일 목록 지문(<see cref="ListDigest"/>), sdk는
     /// 유일한 파일의 SHA-256이다. system은 저장소에 두지 않으므로 null이다.
     /// </summary>
-    public string? StoreKey => Archive?.Sha256 ?? DownloadKey ?? (Files.Count == 1 ? Files[0].Sha256 : null);
+    public string? StoreKey => Archive?.Sha256 ?? ListKey ?? (Files.Count == 1 ? Files[0].Sha256 : null);
 
     /// <summary>
     /// 파일 목록 지문이다: 경로 순(ordinal)으로 <c>경로\n SHA-256\n 크기\n</c>을 이은 UTF-8의 SHA-256(64자 소문자 hex). 파일 하나라도
@@ -119,9 +122,13 @@ public sealed record ThirdPartyHost(string Key, ThirdPartyArchive? Archive, IRea
     }
 }
 
-/// <summary>binary 종류 manifest의 출처와 호스트별 파일 목록이다(<see cref="ThirdPartyManifest.Binary"/>).</summary>
+/// <summary>
+/// binary 종류 manifest의 출처와 호스트별 파일 목록이다(<see cref="ThirdPartyManifest.Binary"/>). <see cref="Package"/>는 package 출처가 받는 곳과
+/// SHA-256이다.
+/// </summary>
 public sealed record ThirdPartyBinary(string Name, ThirdPartyBinaryOrigin Origin, ThirdPartyToolBuild? Build, ThirdPartySdk? Sdk,
-    string? MinimumVersion, IReadOnlyDictionary<string, ThirdPartyHost> Hosts, ThirdPartyDownload? Download = null)
+    string? MinimumVersion, IReadOnlyDictionary<string, ThirdPartyHost> Hosts, ThirdPartyDownload? Download = null,
+    ThirdPartyArchive? Package = null)
 {
     /// <summary>
     /// 호스트 키(<see cref="ThirdPartyManifest.HostKeys"/>)의 파일 목록을 돌려준다. 사용 예:
@@ -176,7 +183,7 @@ public sealed partial record ThirdPartyManifest
 
     private static readonly string[] BinaryFields = ["schema", "kind", "name", "hosts", "notes"];
 
-    private static readonly string[] OptionalBinaryFields = ["status", "version", "minimumVersion", "build", "sdk", "download", .. BinaryHeaderFields];
+    private static readonly string[] OptionalBinaryFields = ["status", "version", "minimumVersion", "build", "sdk", "download", "package", .. BinaryHeaderFields];
 
     private static readonly string[] SupportedSdks = ["Windows SDK"];
 
@@ -222,16 +229,17 @@ public sealed partial record ThirdPartyManifest
         }
 
         ThirdPartyBinaryOrigin origin = system ? ThirdPartyBinaryOrigin.System
-            : (fields.ContainsKey("build"), fields.ContainsKey("sdk"), fields.ContainsKey("download")) switch
+            : (fields.ContainsKey("build"), fields.ContainsKey("sdk"), fields.ContainsKey("download"), fields.ContainsKey("package")) switch
             {
-                (true, false, false) => ThirdPartyBinaryOrigin.Build,
-                (false, true, false) => ThirdPartyBinaryOrigin.Sdk,
-                (false, false, true) => ThirdPartyBinaryOrigin.Download,
-                _ => throw new FormatException("binary: declare exactly one of build, sdk, download or status \"system\"")
+                (true, false, false, false) => ThirdPartyBinaryOrigin.Build,
+                (false, true, false, false) => ThirdPartyBinaryOrigin.Sdk,
+                (false, false, true, false) => ThirdPartyBinaryOrigin.Download,
+                (false, false, false, true) => ThirdPartyBinaryOrigin.Package,
+                _ => throw new FormatException("binary: declare exactly one of build, sdk, download, package or status \"system\"")
             };
-        if (system && (fields.ContainsKey("build") || fields.ContainsKey("sdk") || fields.ContainsKey("download")))
+        if (system && (fields.ContainsKey("build") || fields.ContainsKey("sdk") || fields.ContainsKey("download") || fields.ContainsKey("package")))
         {
-            throw new FormatException("binary: a system tool declares neither build, sdk nor download");
+            throw new FormatException("binary: a system tool declares neither build, sdk, download nor package");
         }
 
         // 버전: system은 최소 버전만, 나머지는 고정 버전만 적는다.
@@ -264,7 +272,7 @@ public sealed partial record ThirdPartyManifest
             {
                 throw new FormatException(hasHeaders
                     ? $"{field}: a built binary commits its public headers and license (missing field)"
-                    : $"{field}: an SDK, download or system binary has no committed files");
+                    : $"{field}: an SDK, download, package or system binary has no committed files");
             }
         }
 
@@ -307,6 +315,7 @@ public sealed partial record ThirdPartyManifest
         }
 
         ThirdPartyDownload? download = origin == ThirdPartyBinaryOrigin.Download ? DownloadSource(fields["download"]) : null;
+        ThirdPartyArchive? testPackage = origin == ThirdPartyBinaryOrigin.Package ? PackageSource(fields["package"]) : null;
 
         Dictionary<string, JsonElement> hostFields = Object(fields["hosts"], "hosts", HostKeys, optional: true);
         if (hostFields.Count == 0)
@@ -325,21 +334,28 @@ public sealed partial record ThirdPartyManifest
             Strings(fields["notes"], "notes"))
         {
             Kind = ThirdPartyKind.Binary,
-            Binary = new(name, origin, build, sdk, minimumVersion, hosts, download)
+            Binary = new(name, origin, build, sdk, minimumVersion, hosts, download, testPackage)
         };
     }
 
     private static ThirdPartySdkPackage SdkPackage(JsonElement element)
     {
         Dictionary<string, JsonElement> fields = Object(element, "sdk.package", ["url", "sha256", "size", "root"]);
-        string sha256 = Text(fields["sha256"], "sdk.package.sha256");
+        return new(PackageArchive(fields, "sdk.package"), RelativePath(Text(fields["root"], "sdk.package.root"), "sdk.package.root"));
+    }
+
+    private static ThirdPartyArchive PackageSource(JsonElement element) =>
+        PackageArchive(Object(element, "package", ["url", "sha256", "size"]), "package");
+
+    private static ThirdPartyArchive PackageArchive(Dictionary<string, JsonElement> fields, string label)
+    {
+        string sha256 = Text(fields["sha256"], label + ".sha256");
         if (!Sha256Text.IsMatch(sha256))
         {
-            throw new FormatException("sdk.package.sha256: must be 64 lowercase hex digits");
+            throw new FormatException($"{label}.sha256: must be 64 lowercase hex digits");
         }
 
-        return new(new(Https(fields["url"], "sdk.package.url"), sha256, Size(fields["size"], "sdk.package.size")),
-            RelativePath(Text(fields["root"], "sdk.package.root"), "sdk.package.root"));
+        return new(Https(fields["url"], label + ".url"), sha256, Size(fields["size"], label + ".size"));
     }
 
     private static ThirdPartyDownload DownloadSource(JsonElement element)
@@ -484,6 +500,8 @@ public sealed partial record ThirdPartyManifest
                     optionalFields: ["blake3"]),
                 ThirdPartyBinaryOrigin.Download => Object(entry, item, ["path", "url", "sha256", "size", "role"],
                     optionalFields: ["blake3", "runtimeLibrary"]),
+                ThirdPartyBinaryOrigin.Package => Object(entry, item, ["path", "packagePath", "sha256", "size", "role"],
+                    optionalFields: ["blake3"]),
                 _ => Object(entry, item, ["path", "role"])
             };
             string path = RelativePath(Text(fileFields["path"], item + ".path"), item + ".path");
@@ -501,12 +519,24 @@ public sealed partial record ThirdPartyManifest
                 "notice" => ThirdPartyFileRole.Notice,
                 "header" => ThirdPartyFileRole.Header,
                 "link" => ThirdPartyFileRole.Link,
+                "test" => ThirdPartyFileRole.Test,
                 string other => throw new FormatException(
-                    $"{item}.role: '{other}' must be runtime, redist, symbols, tool, notice, header or link")
+                    $"{item}.role: '{other}' must be runtime, redist, symbols, tool, notice, header, link or test")
             };
             if (role is ThirdPartyFileRole.Header or ThirdPartyFileRole.Link && origin != ThirdPartyBinaryOrigin.Download)
             {
                 throw new FormatException($"{item}.role: only a download binary has header and link files ('{path}')");
+            }
+
+            // 시험용 파일이 배포물에 들어갈 길을 여기서 막는다: test는 package 출처만, package 출처는 test와 라이선스 고지만 적는다.
+            if (role == ThirdPartyFileRole.Test && origin != ThirdPartyBinaryOrigin.Package)
+            {
+                throw new FormatException($"{item}.role: only a package binary has test files ('{path}')");
+            }
+
+            if (origin == ThirdPartyBinaryOrigin.Package && role is not (ThirdPartyFileRole.Test or ThirdPartyFileRole.Notice))
+            {
+                throw new FormatException($"{item}.role: a package binary has only test and notice files ('{path}')");
             }
 
             if (origin == ThirdPartyBinaryOrigin.Build && role == ThirdPartyFileRole.Redist !=
@@ -545,6 +575,9 @@ public sealed partial record ThirdPartyManifest
             string? sdkPath = origin == ThirdPartyBinaryOrigin.Sdk
                 ? RelativePath(Text(fileFields["sdkPath"], item + ".sdkPath"), item + ".sdkPath")
                 : null;
+            string? packagePath = origin == ThirdPartyBinaryOrigin.Package
+                ? RelativePath(Text(fileFields["packagePath"], item + ".packagePath"), item + ".packagePath")
+                : null;
             string? fileUrl = null;
             if (download is not null)
             {
@@ -572,7 +605,7 @@ public sealed partial record ThirdPartyManifest
                 };
             }
 
-            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath, blake3, fileUrl, debugRuntime));
+            files.Add(new(path, role, sha256, Size(fileFields["size"], item + ".size"), sdkPath, blake3, fileUrl, debugRuntime, packagePath));
         }
 
         if (files.Count == 0)
@@ -588,7 +621,7 @@ public sealed partial record ThirdPartyManifest
 
         if (download is null)
         {
-            return new(key, archive, files);
+            return new(key, archive, files, origin == ThirdPartyBinaryOrigin.Package ? ThirdPartyHost.ListDigest(files) : null);
         }
 
         // include 디렉터리마다 그 아래 header 파일이 있어야 한다(빈 include는 오타다).

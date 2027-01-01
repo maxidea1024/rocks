@@ -47,7 +47,6 @@ struct PanelBench {
             bench.allocator, bench.allocator, bench.shaper,
             editor::FontFacePreviewPanelArgs{.document = bench.document,
                                              .face = bench.face,
-                                             .asset = bench.asset,
                                              .packages = &bench.Packages(),
                                              .text = font,
                                              .source = &source,

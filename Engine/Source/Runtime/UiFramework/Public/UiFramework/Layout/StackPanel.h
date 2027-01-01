@@ -72,11 +72,14 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
-    // 세로 쌓기는 자식마다 같은 폭으로 측정해 높이를 더한다. 가로 쌓기는 폭을 나누는 규칙이 Fill
-    // 배분에 달려 있어 원하는 크기 그대로다.
+    // 세로 쌓기는 자식마다 같은 폭으로 측정해 높이를 더한다. 가로 쌓기는 배치와 같은 규칙으로 폭을
+    // 나눈다. Auto 칸은 원하는 크기이고 나머지는 나눠 받은 폭에서 잰다.
     Vec2 MeasureForWidth(float width) noexcept override;
 
 private:
+    // 가로 쌓기를 width에 놓을 때의 크기다.
+    Vec2 MeasureRow(float width) noexcept;
+
     Allocator& allocator_;
     Array<StackSlot> slots_;
     StackDirection direction_;

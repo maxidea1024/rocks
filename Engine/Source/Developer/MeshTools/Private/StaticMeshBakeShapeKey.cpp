@@ -1,13 +1,16 @@
 #include <AssetNugget/NuggetKey.h>
-#include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/StaticMeshBakeDisplacement.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshBuildSettingsKey.h"
 #include "MeshCookCommon.h"
+#include "MeshDisplacementInput.h"
+#include "MeshSourceCopy.h"
+#include "StaticMeshBakeDisplacementData.h"
 #include "StaticMeshLodInputs.h"
 
 // 정적 메시 굽기 모양 키(Docs/Design/Ignis 14.9.10절).
@@ -16,12 +19,6 @@ namespace rocks {
 namespace StaticMeshBakeShapeKey_cpp {
 
 namespace {
-
-constexpr uint32 MaxAssemblyDepth = 16;
-
-Result<ContentHash> ShapeKey(ObjectRegistry& registry, const ObjectAccessContext& access,
-                             const StaticMesh& mesh, const StaticMeshLodAdjustment& adjustment,
-                             uint32 depth) noexcept;
 
 // 정점과 UV에 닿지 않는 설정을 기본값으로 바꾼다.
 MeshBuildSettings KeepUvSettings(const MeshBuildSettings& settings) noexcept {
@@ -80,67 +77,46 @@ Result<void> WriteLods(ObjectRegistry& registry, const ObjectAccessContext& acce
     return Result<void>::Success();
 }
 
-// 붙임의 변환과 부품 메시의 모양 키를 적는다.
-Result<void> WriteAssembly(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           const MeshAssembly& assembly, uint32 depth,
-                           NuggetKeyWriter& writer) noexcept {
-    if (depth == MaxAssemblyDepth) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+// 미는 메시의 LOD 0이 달라지게 하는 값을 적는다(14.8.10절). 슬롯이 높이 그림을 고르므로 섹션의
+// 슬롯도 든다. 섹션 정보에 없는 섹션은 슬롯을 이름으로 찾으므로 모든 이름을 순서대로 적는다.
+Result<void> WriteDisplacement(NamePool& names, const StaticMesh& mesh,
+                               const StaticMeshLodAdjustment& adjustment,
+                               const mesh_cook::StaticMeshBakeDisplacementData& displacement,
+                               NuggetKeyWriter& writer) noexcept {
+    Allocator& allocator = mesh.sourceLods.GetAllocator();
+    Array<mesh_cook::LodInput> inputs(allocator);
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), adjustment, inputs, nullptr);
+        !selected || inputs.IsEmpty()) {
+        return selected;
     }
 
-    writer.WriteList(assembly.parts.Size());
-    for (usize index = 0; index < assembly.parts.Size(); ++index) {
-        const ObjectHandle handle = assembly.parts[index].staticMesh.Handle();
-        writer.WriteBool(!handle.IsNull());
-        if (handle.IsNull()) {
-            continue;
-        }
-
-        auto borrowed = registry.Resolve<StaticMesh>(access, handle);
-        if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto part = borrowed.Value().Get();
-        if (!part) {
-            return Result<void>::Failure(part.Error());
-        }
-
-        auto key = ShapeKey(registry, access, *part.Value(), {}, depth + 1);
-        if (!key) {
-            return Result<void>::Failure(key.Error());
-        }
-
-        writer.WriteDigest(key.Value());
+    Array<MeshBuildSectionInfo> sections(allocator);
+    Array<MeshSectionInfo> pack(allocator);
+    if (auto chosen =
+            mesh_cook::ChooseSections(mesh.sectionInfo.View(), inputs[0].sectionLod,
+                                      mesh_cook::InputGroupCount(mesh, inputs[0]), sections, pack);
+        !chosen) {
+        return chosen;
     }
 
-    writer.WriteList(assembly.attachments.Size());
-    for (const MeshAssemblyAttachment& attachment : assembly.attachments) {
-        const Transform& transform = attachment.transform;
-        writer.WriteI64(attachment.part);
-        for (const double value :
-             {transform.translation.x, transform.translation.y, transform.translation.z,
-              transform.rotation.x, transform.rotation.y, transform.rotation.z,
-              transform.rotation.w, transform.scale.x, transform.scale.y, transform.scale.z}) {
-            writer.WriteF64(value);
-        }
+    writer.WriteList(sections.Size());
+    for (const MeshBuildSectionInfo& section : sections) {
+        writer.WriteU32(section.materialIndex);
     }
 
+    Array<String> slotNames(allocator);
+    if (auto copied = mesh_cook::CopySlotNames(mesh, names, slotNames); !copied) {
+        return copied;
+    }
+
+    writer.WriteList(slotNames.Size());
+    for (const String& name : slotNames) {
+        writer.WriteString(name.View());
+    }
+
+    mesh_cook::WriteBakeDisplacementKey(writer, displacement,
+                                        mesh_cook::IsReductionBase(inputs.View(), 0));
     return Result<void>::Success();
-}
-
-Result<ContentHash> ShapeKey(ObjectRegistry& registry, const ObjectAccessContext& access,
-                             const StaticMesh& mesh, const StaticMeshLodAdjustment& adjustment,
-                             uint32 depth) noexcept {
-    NuggetKeyWriter writer;
-    writer.WriteI64(mesh.lightMapResolution);
-    writer.WriteI64(mesh.lightMapCoordinateIndex);
-    auto written = WriteLods(registry, access, mesh, adjustment, false, writer);
-    if (written && !mesh.assembly.IsEmpty()) {
-        written = WriteAssembly(registry, access, mesh.assembly, depth, writer);
-    }
-
-    return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 
 } // namespace
@@ -149,9 +125,30 @@ Result<ContentHash> ShapeKey(ObjectRegistry& registry, const ObjectAccessContext
 
 Result<ContentHash>
 ComputeStaticMeshBakeShapeKey(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              const StaticMesh& mesh,
-                              const StaticMeshLodAdjustment& adjustment) noexcept {
-    return StaticMeshBakeShapeKey_cpp::ShapeKey(registry, access, mesh, adjustment, 0);
+                              const StaticMesh& mesh, const StaticMeshLodAdjustment& adjustment,
+                              const StaticMeshBakeDisplacement* displacement) noexcept {
+    // 부품의 LOD 그룹과 높이 그림을 모르므로 맞는 키를 만들 수 없다.
+    if (!mesh.assembly.IsEmpty()) {
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool pushes = !mesh.sourceLods.IsEmpty() && mesh_cook::MayDisplace(mesh);
+    if (pushes && (displacement == nullptr || displacement->IsEmpty())) {
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    NuggetKeyWriter writer;
+    writer.WriteI64(mesh.lightMapResolution);
+    writer.WriteI64(mesh.lightMapCoordinateIndex);
+    auto written =
+        StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, false, writer);
+    if (written && pushes) {
+        // WriteLods가 Name pool이 있는지 보았다.
+        written = StaticMeshBakeShapeKey_cpp::WriteDisplacement(*registry.Names(), mesh, adjustment,
+                                                                *displacement->Data(), writer);
+    }
+
+    return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 
 Result<ContentHash>
@@ -161,6 +158,11 @@ ComputeStaticMeshLightmapUvKey(ObjectRegistry& registry, const ObjectAccessConte
     NuggetKeyWriter writer;
     auto written =
         StaticMeshBakeShapeKey_cpp::WriteLods(registry, access, mesh, adjustment, true, writer);
+    // 조립 메시에는 라이트맵이 없다. 붙임이 없는 메시의 키는 전과 같다.
+    if (!mesh.assembly.IsEmpty()) {
+        writer.WriteBool(true);
+    }
+
     return written ? writer.Finish() : Result<ContentHash>::Failure(written.Error());
 }
 
