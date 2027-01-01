@@ -25,8 +25,10 @@ struct MaterialFunctionParameterOverride {
     // Scalar([0])·Vector·DoubleVector 값, StaticSwitch는 [0]이 0 또는 1, StaticComponentMask는
     // R·G·B·A가 0 또는 1이다(남는 칸 0).
     double values[MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
-    // Texture override 대상 AssetId 값이다(그 밖은 null).
+    // 에셋 override 대상의 AssetId 값이다(텍스처 세 종류와 Font. 그 밖은 null).
     Guid texture;
+    // 글꼴의 페이지 번호다(Font만). 쓸 수 있는 번호인지는 그 노드를 번역할 때 본다.
+    int32 fontPage = 0;
 };
 
 // 두 callPath가 같은가.

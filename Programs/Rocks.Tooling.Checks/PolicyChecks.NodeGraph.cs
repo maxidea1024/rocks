@@ -44,7 +44,7 @@ public static partial class PolicyChecks
             // 의존 목록(PublicDependencies·PrivateDependencies·DynamicModules)은 여러 줄일 수 있다. 목록 시작 줄부터 닫는
             // ']'가 있는 줄까지의 문자열 리터럴을 모듈 이름으로 본다. 주석 안 목록은 지운 코드에 남지 않으므로 시작으로
             // 잡히지 않는다.
-            var (code, literals) = StripCommentsAndLiterals(File.ReadAllText(rules, StrictUtf8));
+            var (code, literals) = StripCommentsAndLiterals(PolicySources.ReadText(rules));
             bool inList = false;
             for (int index = 0; index < code.Length; ++index)
             {
@@ -86,7 +86,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            var (code, _) = StripCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            var (code, _) = StripCommentsAndLiterals(PolicySources.ReadText(path));
             for (int index = 0; index < code.Length; ++index)
             {
                 Match include = NodeGraphInclude.Match(code[index]);

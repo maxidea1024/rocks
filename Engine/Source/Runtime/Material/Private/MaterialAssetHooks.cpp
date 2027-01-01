@@ -332,6 +332,14 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
         }
     }
 
+    // 번역이 글꼴의 페이지를 고른다. 페이지 텍스처는 글꼴이 자기 Build 의존으로 낸다(6.15절 9항).
+    for (usize index = 0; index < instance.fontOverrides.Size(); ++index) {
+        if (auto added = AddAssetOf(context, instance.fontOverrides[index].font.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 #else
     return Result<void>::Success();

@@ -110,9 +110,9 @@ TEST(MaterialCook_PrerequisiteOnInstances) {
     REQUIRE(variants.Setup(VariantSlot, variants.scene.material, 1, setProperty));
     REQUIRE(variants.Setup(OverrideSlot, variants.scene.material, NoFlag,
                            [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
-                               return value.fontOverrides
+                               return value.textureCollectionOverrides
                                    .TryPushBack(
-                                       material::FontParameterOverride(registry.ObjectAllocator()))
+                                       material::AssetParameterOverride(registry.ObjectAllocator()))
                                    .IsOk();
                            }));
 

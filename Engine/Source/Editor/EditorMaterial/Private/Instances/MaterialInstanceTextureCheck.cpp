@@ -13,6 +13,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Loc.h>
+#include <Material/FontPage.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
 #include <MaterialCompiler/MaterialTextureSamplerType.h>
 #include <MaterialCook/ReadMaterialTextureFacts.h>
@@ -50,6 +51,19 @@ constexpr TextLiteral SamplerTypeText =
         "The material samples this texture as {Sampler}, but its settings are for {Texture}.");
 constexpr TextLiteral SrgbText = Loc("MaterialEditor.Instance.Texture.Srgb",
                                      "Turn off sRGB in this texture to sample it as {Sampler}.");
+
+constexpr TextLiteral MissingFontText =
+    Loc("MaterialEditor.Instance.Font.Missing", "This font is missing or cannot be opened.");
+constexpr TextLiteral NotPrebakedFontText =
+    Loc("MaterialEditor.Instance.Font.NotPrebaked",
+        "This font draws its glyphs on demand. Only prebaked fonts can be used in a material.");
+constexpr TextLiteral FontPageRangeText =
+    Loc("MaterialEditor.Instance.Font.PageOutOfRange",
+        "Font page {Page} does not exist. The font has {Count, plural, one {# page} other {# "
+        "pages}}.");
+constexpr TextLiteral MissingFontPageText =
+    Loc("MaterialEditor.Instance.Font.MissingPage",
+        "Font page {Page} has no texture. Reimport the font.");
 
 // 파라미터 노드가 텍스처를 읽는 방법이다.
 struct TextureNeeds {
@@ -137,6 +151,47 @@ Optional<MaterialTextureFacts> ReadFacts(EditorPackageSet& packages, AssetId tex
                                 : Optional<MaterialTextureFacts>();
 }
 
+// 글꼴에서 고른 페이지다.
+struct FontPageRead {
+    FontPage page;
+    // 페이지 텍스처다. issue가 None일 때만 있다.
+    AssetId texture{};
+};
+
+// font의 page번 페이지를 찾는다. 글꼴이나 페이지를 열지 못하면 그 까닭이 issue다.
+FontPageRead ReadFontPage(EditorPackageSet& packages, AssetId font, int32 page) noexcept {
+    FontPageRead read;
+    read.page.issue = FontPageIssue::MissingFont;
+    const auto object = OpenMaterialAsset(packages, font);
+    if (!object || object.Value().IsNull()) {
+        return read;
+    }
+
+    const auto found =
+        ResolveFontPage(packages.Registry(), packages.Access(), object.Value(), page);
+    if (!found) {
+        return read;
+    }
+
+    read.page = found.Value();
+    if (read.page.issue == FontPageIssue::None) {
+        const auto texture = MaterialAssetIdOf(packages, read.page.texture);
+        if (texture) {
+            read.texture = texture.Value();
+        } else {
+            read.page.issue = FontPageIssue::MissingPage;
+        }
+    }
+
+    return read;
+}
+
+// asset을 따라갈 목록에 한 번만 더한다.
+Result<void> Follow(AssetId asset, Array<AssetId>& used) noexcept {
+    return asset.IsNull() || used.Contains(asset) ? Result<void>::Success()
+                                                  : used.TryPushBack(asset);
+}
+
 MaterialTextureFinding Compare(const TextureNeeds& needs, const MaterialTextureFacts& facts,
                                const Optional<MaterialTextureFacts>& original) noexcept {
     MaterialTextureFinding found{.kind = facts.kind,
@@ -161,6 +216,65 @@ MaterialTextureFinding Compare(const TextureNeeds& needs, const MaterialTextureF
     return found.problem == MaterialTextureProblem::None ? MaterialTextureFinding{} : found;
 }
 
+// 글꼴 줄이다. 노드의 기본 페이지(함수 인스턴스가 바꿨으면 그것)가 셰이더의 샘플러 종류를 정한다.
+Result<MaterialTextureFinding> CheckFont(EditorPackageSet& packages, const MaterialInstanceRow& row,
+                                         Array<AssetId>& used) noexcept {
+    using FindingResult = Result<MaterialTextureFinding>;
+    const AssetId font{row.own.value.asset};
+    const AssetId original{row.parameter.defaultValue.asset};
+    const FontPageRead page = ReadFontPage(packages, font, row.own.value.fontPage);
+    const FontPageRead needed =
+        ReadFontPage(packages, original, row.parameter.defaultValue.fontPage);
+    const AssetId read[] = {font, page.texture, original, needed.texture};
+    for (const AssetId& asset : read) {
+        if (auto followed = Follow(asset, used); !followed) {
+            return FindingResult::Failure(followed.Error());
+        }
+    }
+
+    const Optional<MaterialTextureFacts> facts = page.page.issue == FontPageIssue::None
+                                                     ? ReadFacts(packages, page.texture)
+                                                     : Optional<MaterialTextureFacts>();
+    if (!facts) {
+        return FindingResult::Success({.problem = MaterialTextureProblem::FontPage,
+                                       .fontIssue = page.page.issue == FontPageIssue::None
+                                                        ? FontPageIssue::MissingPage
+                                                        : page.page.issue,
+                                       .fontPage = row.own.value.fontPage,
+                                       .fontPageCount = page.page.pageCount});
+    }
+
+    const Optional<MaterialTextureFacts> neededFacts = needed.page.issue == FontPageIssue::None
+                                                           ? ReadFacts(packages, needed.texture)
+                                                           : Optional<MaterialTextureFacts>();
+    // 기본 페이지를 읽을 수 없으면 머티리얼이 컴파일되지 않는다. 견줄 것이 없다.
+    return FindingResult::Success(
+        neededFacts ? Compare({.original = needed.texture,
+                               .sampler = material::MaterialFontPageSamplerType(*neededFacts)},
+                              *facts, neededFacts)
+                    : MaterialTextureFinding{});
+}
+
+Text DescribeFontPage(const MaterialTextureFinding& finding) noexcept {
+    const auto page = [&finding](const TextLiteral& text) noexcept {
+        return Text::Format(Text(text), {{"Page", static_cast<int64>(finding.fontPage)},
+                                         {"Count", static_cast<int64>(finding.fontPageCount)}});
+    };
+    switch (finding.fontIssue) {
+    case FontPageIssue::NotPrebaked:
+        return Text(NotPrebakedFontText);
+    case FontPageIssue::PageOutOfRange:
+        return page(FontPageRangeText);
+    case FontPageIssue::MissingPage:
+        return page(MissingFontPageText);
+    case FontPageIssue::MissingFont:
+    case FontPageIssue::None:
+        break;
+    }
+
+    return Text(MissingFontText);
+}
+
 } // namespace
 
 Result<MaterialTextureFinding>
@@ -169,7 +283,15 @@ CheckMaterialInstanceTexture(EditorPackageSet& packages,
                              const MaterialInstanceRow& row, Array<AssetId>& used) noexcept {
     using FindingResult = Result<MaterialTextureFinding>;
     const AssetId texture{row.own.value.asset};
-    if (row.cell != MaterialInstanceCell::Texture || texture.IsNull()) {
+    if (texture.IsNull()) {
+        return FindingResult::Success({});
+    }
+
+    if (row.cell == MaterialInstanceCell::Font) {
+        return CheckFont(packages, row, used);
+    }
+
+    if (row.cell != MaterialInstanceCell::Texture) {
         return FindingResult::Success({});
     }
 
@@ -180,12 +302,8 @@ CheckMaterialInstanceTexture(EditorPackageSet& packages,
 
     const AssetId read[] = {texture, needs->original};
     for (const AssetId& asset : read) {
-        if (asset.IsNull() || used.Contains(asset)) {
-            continue;
-        }
-
-        if (auto added = used.TryPushBack(asset); !added) {
-            return FindingResult::Failure(added.Error());
+        if (auto followed = Follow(asset, used); !followed) {
+            return FindingResult::Failure(followed.Error());
         }
     }
 
@@ -223,6 +341,8 @@ Text DescribeMaterialTextureFinding(const MaterialTextureFinding& finding) noexc
         return Text::Format(
             Text(SrgbText),
             {{"Sampler", Text::FromValue(material::SamplerTypeDisplayName(finding.sampler))}});
+    case MaterialTextureProblem::FontPage:
+        return DescribeFontPage(finding);
     case MaterialTextureProblem::None:
         break;
     }

@@ -4,6 +4,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <MaterialSchema/MaterialCollectionEntry.h>
 #include <Object/ObjectHandle.h>
 
@@ -18,11 +19,16 @@ inline constexpr usize MaxParameterCollectionChain = 64;
 // 펼친 파라미터 컬렉션이다(FlattenParameterCollection).
 struct FlattenedParameterCollection {
     explicit FlattenedParameterCollection(Allocator& allocator) noexcept
-        : entries(allocator), vectors(allocator) {
+        : entries(allocator), names(allocator), levels(allocator), vectors(allocator) {
     }
 
     // 파라미터마다의 자리다(가장 깊은 base부터 — 한 컬렉션 안에서는 scalar 다음 vector).
     Array<material::MaterialCollectionEntry> entries;
+    // entries와 순서가 같은 파라미터 이름이다(컬렉션을 가진 Registry의 이름 pool). 같은 이름이
+    // 둘이면 levels가 큰 쪽이 이름으로 찾는 값이다(UE GetScalarParameterByName — 자기 것 먼저).
+    Array<Name> names;
+    // entries와 순서가 같은 상속 단계다. 가장 깊은 base가 0이고 펼친 컬렉션 자신이 가장 크다.
+    Array<uint32> levels;
     // layout 순서의 기본값이다(크기 = UE GetTotalVectorStorage). 쓰지 않는 scalar 칸은 0이다.
     Array<Vec4> vectors;
 };
