@@ -2228,7 +2228,7 @@ bool LoadFontNode(GraphEnv& env, Allocator& allocator, const nodegraph::GraphNod
 } // namespace
 
 // 글꼴 샘플 노드 둘(MaterialSystem 6.15절 8항): 글꼴과 페이지, 출력 다섯의 자리, 이번 묶음에 없는
-// 글꼴은 페이지만 남기고 노드마다 MissingUnrealDependency다.
+// 글꼴은 페이지만 남기고 노드마다 UnsupportedSetting이다(텍스처 속성과 같다).
 TEST(UnrealExchange_MaterialGraphFonts) {
     SystemAllocator allocator;
     {
@@ -2248,7 +2248,7 @@ TEST(UnrealExchange_MaterialGraphFonts) {
                     false);
             REQUIRE(attempt.error == ErrorCode::None);
             CHECK(CountWarnings(attempt, AssetDiagnosticCode::UntranslatedMaterialNode) == 0);
-            CHECK(CountWarnings(attempt, AssetDiagnosticCode::MissingUnrealDependency) ==
+            CHECK(CountWarningKey(attempt, AssetDiagnosticCode::UnsupportedSetting, "Font") ==
                   (isKnown ? 0u : 2u));
             const nodegraph::GraphNode* const sample =
                 FindType(env, attempt, "Material.FontSample");
