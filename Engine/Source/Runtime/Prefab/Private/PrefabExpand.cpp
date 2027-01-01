@@ -21,6 +21,7 @@
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
+#include <Prefab/PrefabVanished.h>
 #include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
 #include <WorldBody/WorldBodyRegistryBinding.h>
@@ -294,7 +295,7 @@ public:
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
           rowIssues_(allocator), issues_(allocator), aliases_(allocator), nestedAliases_(allocator),
-          pathAliases_(allocator) {
+          pathAliases_(allocator), replacedRoots_(allocator) {
     }
 
     Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
@@ -408,6 +409,8 @@ private:
     // 펼친 접두 별칭(from → 펼친 대상 경로)이다(24-Pf7e3OneLevel 16.33.12절).
     Array<PrefabArchetypePartPathAlias> pathAliases_;
     bool layerChangedDefaults_ = false;
+    bool emptiedRequired_ = false;
+    Array<PrefabReplacedRoot> replacedRoots_;
 };
 
 Result<void> PrefabExpander::Contract(const char* what) const noexcept {
@@ -578,6 +581,8 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     parts.aliasTargetsRequired = false;
     parts.pathAliases = Move(pathAliases_);
     parts.layerChangedDefaults = layerChangedDefaults_;
+    parts.emptiedRequired = emptiedRequired_;
+    parts.replacedRoots = Move(replacedRoots_);
     if (!parts.layered.TryAppend(input_.layered.View())) {
         return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
     }
@@ -713,6 +718,7 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
         body.nodeInfo = Move(input_.nodeInfo);
         body.bodyTypes = Move(input_.bodyTypes);
         body.bodySubobjects = Move(input_.bodySubobjects);
+        body.refresh = Move(input_.refresh);
         for (PrefabNodeAlias& alias : input_.aliases) {
             Array<PrefabNodeAlias>& to = alias.toPath.IsEmpty() ? body.aliases : nestedAliases_;
             if (!to.TryPushBack(Move(alias))) {
@@ -826,6 +832,14 @@ Result<void> PrefabExpander::BuildAliases() noexcept {
 
         if (auto appended = AppendPrefabLayerPathAliasParts(*layer.archetype, layer.prefix.View(),
                                                             pathAliases_);
+            !appended) {
+            return Fail(appended.Error());
+        }
+
+        // 사라진 root의 표와 빈 필수 필드 표지도 층에서 올린다(39-VanishedSubobjects 16.46.6절).
+        emptiedRequired_ = emptiedRequired_ || layer.archetype->EmptiedRequired();
+        if (auto appended = AppendPrefabLayerReplacedRoots(*layer.archetype, layer.prefix.View(),
+                                                           replacedRoots_);
             !appended) {
             return Fail(appended.Error());
         }
@@ -1029,7 +1043,8 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
     if (!nodes_.IsEmpty()) {
         if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access, configuration_,
                                            nodes_.View(), info_.View(), entities_.View(),
-                                           graphStarts_.View(), graphs, failure_);
+                                           graphStarts_.View(), graphs, failure_, nullptr, nullptr,
+                                           nullptr, {}, emptiedRequired_ && !Cooked());
             !made) {
             return ExpandForward<void>(failure_, made.Error(), Asset());
         }
@@ -2069,6 +2084,13 @@ Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types
         }
 
         auto resolveEntry = [&]() noexcept -> Result<Archetype> {
+            // 사라진 선언 부분은 여기서 한 번 정리한다. 뒤의 단계는 그런 노드를 만나지 않는다.
+            if (auto refreshed = RefreshVanishedPrefabInput(allocator, types, configuration,
+                                                            input.names, *entry.input, failure);
+                !refreshed) {
+                return Result<Archetype>::Failure(refreshed.Error());
+            }
+
             if (!HasPrefabComposition(*entry.input)) {
                 return ResolvePrefabArchetype(allocator, types, configuration, Move(*entry.input),
                                               failure);

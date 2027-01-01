@@ -24,10 +24,11 @@ namespace detail {
 class VanishedComponentRelocation {
 public:
     VanishedComponentRelocation(Allocator& allocator, ConstructionContext& transaction,
-                                Span<const ObjectHandle> nodes,
-                                Span<const ObjectHandle> imports) noexcept
+                                Span<const ObjectHandle> nodes, Span<const ObjectHandle> imports,
+                                Array<ReplacedVanishedRoot>* replaced) noexcept
         : allocator_(allocator), transaction_(transaction), nodes_(nodes), imports_(imports),
-          table_(allocator), gone_(allocator), parents_(allocator), moves_(allocator) {
+          replaced_(replaced), table_(allocator), gone_(allocator), parents_(allocator),
+          moves_(allocator) {
     }
 
     Result<void> Run(Span<const uint8> graph) noexcept {
@@ -223,6 +224,13 @@ private:
 
             if (auto planned = Plan(root.Value(), oldRoot.Value() - 1, ObjectHandle{}); !planned) {
                 return planned;
+            }
+
+            if (replaced_ != nullptr) {
+                const ReplacedVanishedRoot row{oldRoot.Value() - 1, root.Value()};
+                if (auto added = replaced_->TryPushBack(row); !added) {
+                    return added;
+                }
             }
         }
 
@@ -825,6 +833,7 @@ private:
     ConstructionContext& transaction_;
     Span<const ObjectHandle> nodes_;
     Span<const ObjectHandle> imports_;
+    Array<ReplacedVanishedRoot>* replaced_ = nullptr;
     Array<GraphNodeTableEntry> table_;
     Array<bool> gone_;
     Array<uint32> parents_;
@@ -835,7 +844,8 @@ private:
 
 Result<void> RelocateVanishedComponents(Allocator& allocator, ConstructionContext& transaction,
                                         Span<const uint8> graph, Span<const ObjectHandle> nodes,
-                                        Span<const ObjectHandle> imports) noexcept {
+                                        Span<const ObjectHandle> imports,
+                                        Array<ReplacedVanishedRoot>* replaced) noexcept {
     bool missing = false;
     for (const ObjectHandle node : nodes) {
         missing = missing || node.IsNull();
@@ -845,7 +855,8 @@ Result<void> RelocateVanishedComponents(Allocator& allocator, ConstructionContex
         return Result<void>::Success();
     }
 
-    return detail::VanishedComponentRelocation(allocator, transaction, nodes, imports).Run(graph);
+    return detail::VanishedComponentRelocation(allocator, transaction, nodes, imports, replaced)
+        .Run(graph);
 }
 
 } // namespace rocks

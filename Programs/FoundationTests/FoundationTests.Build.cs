@@ -470,7 +470,7 @@ public abstract class TestsModule : ModuleRules
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab body tests encode archetypes of the world fixture actors and read the bodies back with the graph loader.
-        ["Prefab"] = ["ContentHashing", "WorldTestFixtures"],
+        ["Prefab"] = ["ContentHashing", "ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
         // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
         // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).

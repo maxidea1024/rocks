@@ -39,7 +39,7 @@ struct PrefabArchetypeParts {
     explicit PrefabArchetypeParts(Allocator& allocator) noexcept
         : graphs(allocator), nodeInfo(allocator), nodePaths(allocator), paths(allocator),
           issues(allocator), layered(allocator), leases(allocator), aliases(allocator),
-          pathAliases(allocator) {
+          pathAliases(allocator), replacedRoots(allocator) {
     }
 
     AssetId asset{};
@@ -77,6 +77,9 @@ struct PrefabArchetypeParts {
     bool pathAliasRowsRequired = false;
     // 펼친 층 원형 하나라도 기본값 지문이 달랐는지다(15.17절).
     bool layerChangedDefaults = false;
+    // 사라진 선언 부분을 정리하며 남긴 내용이다(PrefabRefreshNotes — 펼치기는 층마다 모은다).
+    Array<PrefabReplacedRoot> replacedRoots;
+    bool emptiedRequired = false;
 };
 
 // parts로 원형을 만든다: 본문 타입 lease(모든 그래프 표 — MayHoldSoftEntityIds 판정), 노드 주소
@@ -182,5 +185,10 @@ Result<void> AppendPrefabAssetPathAliasParts(Span<const PrefabPathAlias> aliases
 // 오류: 할당 실패.
 Result<void> AppendPrefabLayerPathAliasParts(const PrefabArchetype& layer, Span<const Guid> prefix,
                                              Array<PrefabArchetypePartPathAlias>& out) noexcept;
+
+// 층 원형 layer의 사라진 root 표를 접두 prefix로 올려 out 끝에 더한다. 올린 경로가
+// MaxPrefabNestingDepth보다 길면 버린다. 오류: 할당 실패.
+Result<void> AppendPrefabLayerReplacedRoots(const PrefabArchetype& layer, Span<const Guid> prefix,
+                                            Array<PrefabReplacedRoot>& out) noexcept;
 
 } // namespace rocks

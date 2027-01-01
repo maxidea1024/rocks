@@ -91,20 +91,26 @@ UE가 C++ 부분에서 하듯 가장 가까운 살아 있는 조상에 붙이는
 
 ### 16.46.6 prefab
 
-**원형에는 사라진 노드가 남지 않는다.** Editor 구성으로 원형을 해석할 때 본문에 사라진 부분이 있으면, 중첩이 없는 prefab도 펼치기(`PrefabExpander`)로 보낸다. 펼치기는 본문을 임시 Registry에 올리고 자리를 옮긴 뒤 다시 인코딩한다. 그 뒤의 spawn·수집·되돌리기·적용·풀기·쿠킹은 사라진 노드를 만나지 않는다. override는 번호가 아니라 (경로, NodeGuid) 주소로 대상을 찾으므로 번호가 당겨져도 어긋나지 않는다.
+**원형에는 사라진 노드가 남지 않는다.** Editor 구성으로 해석하기 전에 입력(`PrefabArchetypeInput`)을 한 번 정리한다(`RefreshVanishedPrefabInput`, `Prefab/PrefabVanished.h`). 본문에 사라진 부분이 있으면 본문을 임시 Registry에 올리고 자리를 옮긴 뒤 다시 인코딩해 입력의 본문을 바꾼다. 없으면 아무것도 하지 않는다. 그 뒤의 spawn·수집·되돌리기·적용·풀기·쿠킹은 사라진 노드를 만나지 않는다. override는 번호가 아니라 (경로, NodeGuid) 주소로 대상을 찾으므로 번호가 당겨져도 어긋나지 않는다.
 
 노드를 원형에 남기고 spawn마다 건너뛰는 처음 안은 버렸다. 새 root가 이어받은 자리를 수집이 override로 적어서, 열고 저장만 해도 배치가 그 값에 고정된다.
 
-펼치기에서 고칠 것:
+펼치기(`PrefabExpander`) 안에서 본문 번호와 펼친 번호의 대응표를 두는 안도 버렸다. 그 표를 보아야 하는 자리가 여럿이고, 중첩이 없는 prefab과 prefab 편집은 펼치기를 지나지 않는다.
 
-- 본문 층의 사라진 노드는 펼친 노드에 넣지 않는다. 본문 번호와 펼친 번호가 달라지므로 대응표를 둔다. 교차 참조 행의 referrer와 행 진단이 이 표를 쓴다. referrer가 사라진 행은 버리고 알린다.
-- 대상이 사라진 별칭은 버린다(지금은 본문 층에서 `CorruptData`다).
-- 자리 옮기기는 층을 올린 바로 뒤, 묶음의 override를 적용하기 전이다. 그래서 override가 이긴다.
+정리는 해석(`ResolvePrefabResolveInput`), 원형 cache(`GetPrefabArchetype`), prefab 편집이 저마다 시작할 때 부른다. 정리하지 않은 본문을 `ResolvePrefabArchetype`에 바로 주면 `InvalidArgument`다.
+
+정리가 하는 일:
+
+- 살아 있는 노드는 저장된 순서를 지키고, 클래스에 새로 생긴 선언 부분은 뒤에 붙는다. 교차 참조 행의 referrer는 새 번호로 바꾼다. referrer가 사라진 행은 버리고 Warning을 남긴다.
+- 대상이 사라진 별칭은 버린다.
+- 자리 옮기기는 어떤 override보다 먼저다. 그래서 override가 이긴다.
+- 손상된 본문은 건드리지 않는다. 오류는 해석이 지금처럼 낸다.
+- 사라진 부분이 있는 본문에 타입이 바뀐 필드도 있으면 정리가 실패한다. 중첩을 펼칠 때의 지금 규칙과 같다.
 - 빈 필수 필드를 인코딩이 거부하지 않게 하고, 원형에 표지를 남긴다. 편집 World의 spawn은 그 표지가 있으면 빈 필수 필드를 Warning으로 낮춘다. 쿠킹은 거부한다(V9).
 
-**사라진 root의 override.** 배치나 변형이 사라진 root의 상대 transform이나 부착을 override했으면, 그대로 두면 따로 옮겨 둔 Actor가 prefab의 기본 자리로 돌아간다. 원형이 `(사라진 root의 주소 → 새 root)` 표를 가지고, 옛 스키마 항목을 올리는 단계(`MigrateOverrideSet`)가 그 네 필드(`relativeTransform`, `attachParent`, `attachSocket`, 절대 플래그)의 항목만 새 root 주소로 옮긴다. 새 root에 같은 항목이 이미 있으면 그것이 이긴다. 사라진 부분의 다른 항목은 지금처럼 고아로 보관한다(16.6절). 저장하면 옮긴 주소로 적힌다.
+**사라진 root의 override.** 배치나 변형이 사라진 root의 상대 transform이나 부착을 override했으면, 그대로 두면 따로 옮겨 둔 Actor가 prefab의 기본 자리로 돌아간다. 원형이 `(사라진 root의 주소 → 새 root)` 표를 가지고, 옛 스키마 항목을 올리는 단계(`MigrateOverrideSet`)가 그 네 필드(`relativeTransform`, `attachParent`, `attachSocket`, 절대 플래그)의 항목만 새 root 주소로 옮긴다. 옛 주소에 다른 항목이 남지 않으면 주소를 바꾸고, 남으면 새 주소를 끼워 추가 노드의 번호를 민다. 새 root에 같은 항목이 이미 있으면 그것이 이긴다. 사라진 부분의 다른 항목은 지금처럼 고아로 보관한다(16.6절). 저장하면 옮긴 주소로 적힌다.
 
-**이미 펼친 인스턴스.** 스크립트를 다시 올리면 기록은 옛 원형을 쥐고 있다. 재생성 listener(`PrefabWorld::OnRegenerationRemap`)가 잃은 선언 노드가 있는 기록의 원형을 같은 펼치기로 정리해 바꾸고, `nodes`와 `lostNodes`를 주소로 옮긴다. 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 추가 중첩을 가진 원형은 층마다 정리해 다시 쌓는다. 정리에 실패하면 옛 원형을 두고 Error를 남기며, V8이 저장을 거부한다.
+**이미 펼친 인스턴스.** 스크립트를 다시 올리면 기록은 옛 원형을 쥐고 있다. 재생성 listener(`PrefabWorld::OnRegenerationRemap`)가 잃은 선언 노드가 있는 기록의 원형을 같은 방법으로 정리해 바꾸고, `nodes`와 `lostNodes`를 주소로 옮긴다. 같은 원형을 쓰는 인스턴스는 한 번만 정리한다. 추가 중첩을 가진 원형은 층마다 정리해 다시 쌓는다. 정리에 실패하면 옛 원형을 두고 Error를 남기며, V8이 저장을 거부한다.
 
 **해석 키와 타입.** 원형 키 계산과 원형 마무리의 타입 lease는 등록되지 않은 타입에서 실패한다. 사라진 부분이 있는 Editor 본문이면 키에는 미등록 표지를 넣고 lease는 건너뛴다. 객체 노드가 그 타입을 쓰면 원형을 만들 때 `NotFound`로 거부한다(V7).
 
@@ -130,7 +136,7 @@ AssetSystem 5.8절 결정 1을 이 절의 규칙으로 바꾼다(UI와 합의). 
 
 1. VS1: 그래프의 `vanished`와 겹침 검사, 본문의 표 판정·`Validate`·알림, 지문의 SubobjectGuid.
 2. VS2: 자리 옮기기, `CommitLevelBody`·`RestoreActor`, 레벨 열기 결과와 부가 데이터 행, 재생성 규칙.
-3. VS3: prefab — 펼치기로 정리, 키와 lease, 필수 필드 표지, 사라진 root의 override.
+3. VS3: prefab — 해석 전에 입력을 정리, 키와 lease, 필수 필드 표지, 사라진 root의 override.
 4. VS4: 이미 펼친 인스턴스의 원형 바꾸기와 두 `Fatal`.
 5. VS5: 에셋 패키지(여섯째 묶음 뒤).
 

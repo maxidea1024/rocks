@@ -202,6 +202,9 @@ struct WorldBodyEncodeOptions {
     // packStructArrays). 묶음이 생기기 전에 저장한 본문의 해시와 견주거나 그 본문을 제자리에서
     // 고치려고 다시 인코딩할 때만 끈다(Docs/Design/PackedStructArray.ko.md 6.2절).
     bool packStructArrays = true;
+    // 빈 필수 필드를 거부하는지다. 파일에 저장하지 않는 본문(사라진 선언 부분을 정리한 prefab 원형,
+    // Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절)만 끈다.
+    bool rejectMissingRequired = true;
 };
 
 // EncodeWorldBody의 결과다.

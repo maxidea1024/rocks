@@ -291,7 +291,7 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     graph.writeNodeTable = true;
     graph.packStructArrays = options.packStructArrays;
     graph.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
-    graph.policy.rejectMissingRequired = true;
+    graph.policy.rejectMissingRequired = options.rejectMissingRequired;
     graph.unsaveable = options.unsaveable;
     graph.unsaveableTypeFlags |= options.unsaveableTypeFlags;
     if (cooked) {

@@ -388,6 +388,9 @@ public:
     // 일부만 만드는 동안의 부품이다. 만들지 않은 것 때문에 빈 Required는 실패가 아니다. 서버에는
     // 있는 Actor를 받는 쪽이 만들지 못하게 하지 않는다(Docs/Design/GameNetworking 6.59절).
     const PrefabGraphStage* partial = nullptr;
+    // 사라진 선언 부분을 가리키다 빈 필수 필드가 원형에 있다(PrefabArchetype::EmptiedRequired). 빈
+    // 필수 필드를 Warning으로 알리고 계속한다.
+    bool emptiedRequired = false;
 };
 
 } // namespace rocks::prefab_override_apply

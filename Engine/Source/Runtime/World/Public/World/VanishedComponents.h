@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -11,13 +12,21 @@ namespace rocks {
 class Allocator;
 class ConstructionContext;
 
+// 사라진 root 하나와 그 자리를 이어받은 것이다.
+struct ReplacedVanishedRoot {
+    // 사라진 root의 graph 노드 번호다(0부터).
+    uint32 vanished = 0;
+    // 새 클래스의 root 선언이다.
+    ObjectHandle root{};
+};
+
 // graph(NodeTable이 있는 graph byte)를 transaction에 읽은 뒤, 소유 클래스가 더는 선언하지 않아
 // 만들지 않은 Component(ObjectGraphLoadOptions::skipMissingSubobjects)가 root이거나 부착 부모이던
 // 것을 다시 잇는다. 필드를 적용한 뒤, 공개(Commit)와 World 편입 전에 부른다. 사라진 것이 없으면
 // 아무것도 하지 않는다.
 //
 // nodes는 graph 노드마다 만든 객체다(만들지 않은 자리는 null). imports는 graph를 읽을 때 준 외부
-// 참조 목록이다(없으면 비운다).
+// 참조 목록이다(없으면 비운다). replaced를 주면 규칙 1을 쓴 root마다 한 줄을 끝에 더한다.
 //
 // 규칙:
 //   1. 사라진 것이 Actor의 root였으면 새 클래스의 root 선언이 그 상대 transform·절대 플래그·부착
@@ -42,6 +51,7 @@ class ConstructionContext;
 ROCKS_WORLD_API Result<void>
 RelocateVanishedComponents(Allocator& allocator, ConstructionContext& transaction,
                            Span<const uint8> graph, Span<const ObjectHandle> nodes,
-                           Span<const ObjectHandle> imports = {}) noexcept;
+                           Span<const ObjectHandle> imports = {},
+                           Array<ReplacedVanishedRoot>* replaced = nullptr) noexcept;
 
 } // namespace rocks
