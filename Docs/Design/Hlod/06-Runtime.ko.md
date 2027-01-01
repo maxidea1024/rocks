@@ -73,10 +73,15 @@
 대신이 준비될 때까지 셀을 내리지 않는다. `WorldStreaming`에 물어보는 자리를 더한다.
 
 ```cpp
-// 셀을 World에서 내리기 전에 묻는다. WorldStreamingSubsystem에 등록한다. 게임 스레드에서 불린다.
+// 셀을 World에서 내리기 전에 묻는다. WorldStreamingSubsystem::SetCellHold로 하나를 단다. 게임
+// 스레드에서 불린다.
 class IStreamingCellHold {
 public:
     virtual ~IStreamingCellHold() = default;
+    // 맵의 셀 표를 열었다. 셀을 읽기 전이다.
+    virtual void OnStreamingStarted(World& world) noexcept = 0;
+    // 편입한 셀을 모두 내렸고 셀 표를 곧 버린다. World가 끝날 때는 불리지 않는다.
+    virtual void OnStreamingStopped(World& world) noexcept = 0;
     // 편입된 cell을 더 바라지 않는다. 참이면 이번에는 내리지 않고 다음에 다시 묻는다. 다시 바라게 된
     // 셀은 묻지 않는다.
     virtual bool ShouldHold(World& world, uint32 cell) noexcept = 0;
@@ -87,6 +92,14 @@ public:
 ```
 
 `StreamingCellTable::Release`는 `Activated`이고 목표 상태가 그보다 낮은(`Unloaded`, `Loaded`) 셀에서 묻는다. 참이면 그 셀은 `Activated`로 남고 표가 쥔 셀이라고 적는다. 판정이 다시 바라면 표시를 지운다.
+
+`SetCellHold`는 스트리밍이 도는 동안에는 달 수 없다(`Busy`). 그래서 단 쪽은 시작 알림을 놓치지 않는다. 떼는 것은 늘 된다.
+
+끄고 켜는 자리와 상태를 보는 자리도 더한다.
+
+- `SetHlodCellsEnabled(bool)`: 거짓이면 HLOD 셀의 층 목표가 `Unloaded`다. `hlod.enabled`가 바뀔 때 `HlodSubsystem`이 부른다. 맵이 바뀌어도 남는다.
+- `CellLayerTarget(cell)`: 층 상태, 스트리밍 방식, 위의 끄기가 허락하는 상태다. 6.4.1절의 1은 이것이 `Activated`가 아니라는 뜻이다.
+- `IsCellHeld(cell)`: 지금 쥔 셀인가다. Trace 계수 `world_streaming.held_cells`와 `world_streaming.dump`에도 나온다.
 
 `OnStreamingAdvanced`가 따로 있는 것은 지금 그때 끼어들 자리가 없기 때문이다. `LevelStreaming` 단계의 처리기와 `LevelStreamingDriver`는 하나씩이고 월드 스트리밍이 쥐고 있다.
 
@@ -120,7 +133,7 @@ public:
 
 - 스트리밍이 멈추거나 맵이 바뀜, World가 끝남.
 - 게임이 부른 전체 막기(`AllCells`). 화면이 가려진 로딩이나 순간 이동이므로 바로 내린다. 순간 이동은 자리가 바뀌므로 앞 자리의 빈 곳이 보이지 않는다.
-- 스크립트 reload로 셀을 다시 올릴 때(`reload`). 개발 중에만 있는 일이다.
+- 다시 올리기를 부탁받은 셀(`RequestLevelReload`). 더 바라지 않게 됐더라도 그 Level은 낡은 것이라 바로 내린다.
 
 스트리밍이 밀려 엔진이 스스로 거는 막기(`SlowCells`, `world_streaming.block_on_slow`)는 보통 플레이 중에 일어난다. 이때는 묻는다. 쥔 셀은 쥔 채로 둔다.
 
@@ -130,6 +143,7 @@ public:
 
 - 쥔 셀은 메모리를 더 쓴다. 상한이 있고, 한 번에 내리는 셀은 로드 범위의 가장자리뿐이라 보통 몇 개다. 통계 `heldCells`로 보인다.
 - 쥔 셀은 준비 자리(`max_loading_cells`)를 쓰지 않는다. 그래서 기다리는 HLOD 셀의 읽기를 막지 않는다.
+- 쥔 셀을 `Loaded`로 바라면 쥔 동안 준비를 걸지 않는다. 완료 질의에서는 이른 것으로 센다(`Activated`는 `Loaded`를 만족한다).
 - `QueryLayer`는 바라지 않지만 아직 편입된 셀을 끝나지 않은 것으로 센다. 쥔 셀은 세지 않게 한다. 게임이 층을 끈 셀은 애초에 쥐지 않으므로(6.4.1절의 1) 층을 끄고 기다리는 게임도 늦어지지 않는다.
 
 내리는 프레임에는 Level이 내려간다는 알림(`Removing`)에서 대신을 `Shown`으로 바꾼다. 보이기가 소스의 제거보다 늦게 화면에 닿는 일은 없어야 하고, 한 프레임 겹치는 것은 괜찮다. 실제 차례는 HL3에서 확인한다(8.6절).
