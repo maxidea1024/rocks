@@ -848,9 +848,12 @@ TEST(TerrainEditMode_PlacedPrefabPrompts) {
     TerrainEditMode& mode = *scene.Mode();
     REQUIRE(mode.SetTool(TerrainToolKind::Delete));
     REQUIRE(mode.Block() == TerrainEditBlock::None);
-    ServiceTerrainScene& setup = scene.tools.setup;
-    placed_prefab_test::PlacedPrefabMark mark(setup.GetWorld());
-    REQUIRE(mark.Place(setup.spawned.owner));
+    World& world = scene.tools.setup.GetWorld();
+    const TerrainInfo* const info = PartsInfo(world, scene.tools.guid);
+    REQUIRE(info != nullptr);
+    const ObjectHandle owner = info->Owner();
+    placed_prefab_test::PlacedPrefabMark mark(world);
+    REQUIRE(mark.Place(owner));
     CHECK(mode.Block() == TerrainEditBlock::PlacedPrefab);
     REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
     scene.Release(scene.At(IntVec2(0, 0)));
@@ -862,7 +865,7 @@ TEST(TerrainEditMode_PlacedPrefabPrompts) {
     CHECK(mode.Block() == TerrainEditBlock::None);
 
     REQUIRE(mode.SetTool(TerrainToolKind::Delete));
-    REQUIRE(mark.Release(setup.spawned.owner));
+    REQUIRE(mark.Release(owner));
     CHECK(mode.Block() == TerrainEditBlock::None);
 }
 
