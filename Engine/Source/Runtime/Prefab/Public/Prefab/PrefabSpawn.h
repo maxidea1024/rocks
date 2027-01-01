@@ -476,6 +476,10 @@ struct SpawnPrefabParams {
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;
+    // 쿠킹 구성은 맞지 않는 override(IsPrefabCookedRejectedIssue)가 있으면 spawn을 거부한다. 참이면
+    // 편집기 구성처럼 그 항목만 빼고 진단을 남기며 만든다. 쿠킹을 지나지 않은 배치를 쿠킹
+    // 구성으로 펼치는 Tryout이 쓴다(Docs/Design/Prefab 16.45.16절). 편집기 구성에는 뜻이 없다.
+    bool acceptStaleOverrides = false;
     // 참이면 인스턴스 노드가 아닌 Entity를 가리키는 SoftEntityId 값(override 값이 가리키던 노드가
     // 원형에서 지워진 경우)을 빈 Guid로 쓰고 그 값을 담은 노드마다 PrefabReferenceToRemovedNode
     // 본문 진단(Removed 종류)을 남긴다 — 펼치기 끝 검사(Docs/Design/Prefab 15.16절)와 같다.

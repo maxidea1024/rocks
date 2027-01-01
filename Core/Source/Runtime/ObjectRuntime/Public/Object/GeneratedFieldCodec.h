@@ -91,6 +91,36 @@ Result<uint32> EncodeStructMember(const RuntimeStructFieldOps&, const void* stru
     return EncodeMemberValue(static_cast<const S*>(structValue)->*MemberPointer, out, context);
 }
 
+// 값 전체를 payload 하나로 읽는 컨테이너 형식인지다(정적 배열·배열·Map·Set·InstancedStruct·
+// PropertyBag). Optional과 struct는 아니다.
+template <class Member>
+inline constexpr bool IsContainerValueV =
+    StaticArrayField<Member>::Supported || ArrayField<Member>::Supported ||
+    MapField<Member>::Supported || InstancedStructField<Member>::Supported ||
+    PropertyBagField<Member>::Supported;
+
+// 컨테이너 값 하나를 읽는다: target이 null이면 1단계(값 없이 검증), 아니면 target에 쓴다(배열·Map·
+// Set은 비우고 채운다). struct 멤버, 객체 밖 필드의 상자, 분리된 값(DecodeDetached)이 함께 쓴다.
+// 호출자가 MatchesSchema를 확인했다.
+template <class Member>
+Result<void> DecodeContainerValue(ConstructionContext* construction, ObjectHandle owner,
+                                  Member* target, const FieldView& field,
+                                  FieldDecodeContext& context) noexcept {
+    static_assert(IsContainerValueV<Member>);
+    if constexpr (StaticArrayField<Member>::Supported) {
+        return DecodeStaticArrayField<Member>(construction, owner, target, field, context);
+    } else if constexpr (ArrayField<Member>::Supported) {
+        return DecodeArrayField(construction, owner, target, field, context);
+    } else if constexpr (MapField<Member>::Supported) {
+        PlainContainerOf<Member>* plain = target != nullptr ? &PlainContainer(*target) : nullptr;
+        return DecodeMapField(construction, owner, plain, field, context);
+    } else if constexpr (InstancedStructField<Member>::Supported) {
+        return DecodeInstancedStructField(construction, owner, target, field, context);
+    } else {
+        return DecodePropertyBagField(construction, owner, target, field, context);
+    }
+}
+
 // 생성(또는 수동) struct 멤버 decode thunk다. 검증 방식(structValue null)은 값에 손대지 않고, 관찰·
 // 적용 방식은 struct 값에 직접 쓴다(참조 멤버의 적용은 SetStructMemberReference, 배열 멤버는
 // DecodeArrayField, 정적 배열 멤버는 DecodeStaticArrayField).
@@ -108,24 +138,12 @@ Result<void> DecodeStructMember(const RuntimeStructFieldOps&, ConstructionContex
     }
 
     S* target = static_cast<S*>(structValue);
-    if constexpr (StaticArrayField<Member>::Supported) {
-        return DecodeStaticArrayField<Member>(
+    if constexpr (IsContainerValueV<Member>) {
+        return DecodeContainerValue<Member>(
             construction, owner, target ? &(target->*MemberPointer) : nullptr, field, context);
-    } else if constexpr (ArrayField<Member>::Supported) {
-        return DecodeArrayField(construction, owner, target ? &(target->*MemberPointer) : nullptr,
-                                field, context);
     } else if constexpr (OptionalField<Member>::Supported) {
         return DecodeOptionalField(construction, owner,
                                    target ? &(target->*MemberPointer) : nullptr, field, context);
-    } else if constexpr (MapField<Member>::Supported) {
-        return DecodeMapField(construction, owner, target ? &(target->*MemberPointer) : nullptr,
-                              field, context);
-    } else if constexpr (InstancedStructField<Member>::Supported) {
-        return DecodeInstancedStructField(
-            construction, owner, target ? &(target->*MemberPointer) : nullptr, field, context);
-    } else if constexpr (PropertyBagField<Member>::Supported) {
-        return DecodePropertyBagField(construction, owner,
-                                      target ? &(target->*MemberPointer) : nullptr, field, context);
     } else if constexpr (ReflectedStructField<Member>::Supported) {
         if (!MatchesStructView<Member>(context)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);

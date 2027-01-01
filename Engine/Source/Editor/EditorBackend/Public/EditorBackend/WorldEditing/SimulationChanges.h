@@ -21,6 +21,8 @@ struct SimulationChanges {
     uint32 properties = 0;
     // 다르지만 옮기지 못한 필드 수다(편집 World에 없는 것을 가리킴·기록할 수 없는 모양·쓰기 실패).
     uint32 skipped = 0;
+    // 레벨에 놓은 prefab 인스턴스의 것이라 통째로 뺀 Actor 수다.
+    uint32 placedPrefabs = 0;
     // 값을 옮긴 첫 Actor다(편집 World — 없으면 null).
     ObjectHandle firstActor{};
 };

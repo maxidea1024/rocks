@@ -124,11 +124,9 @@ TerrainEditLayerCheck TerrainEditLayerEditing::Check(TerrainEditLayerAction acti
         return {.isAllowed = false, .toolTip = TerrainEditBlockText(block)};
     }
 
-    if (!target_.HasOwner()) {
-        return {.isAllowed = false,
-                .toolTip =
-                    TerrainEditBlockText(target_.Info() != nullptr ? TerrainEditBlock::NoOwner
-                                                                   : TerrainEditBlock::NoTerrain)};
+    if (const TerrainEditBlock owner = TerrainOwnerBlock(target_);
+        owner != TerrainEditBlock::None) {
+        return {.isAllowed = false, .toolTip = TerrainEditBlockText(owner)};
     }
 
     const auto refusal = Refusal(action, layer);

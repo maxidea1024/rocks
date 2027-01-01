@@ -58,6 +58,14 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
         }
     }
 
+    if (placements.sources != nullptr) {
+        if (auto collected =
+                CollectLevelPlacementSources(placements.hooks, held, *placements.sources);
+            !collected) {
+            return collected;
+        }
+    }
+
     if (placements.entityValues != nullptr) {
         Array<LevelPlacementEntityValue> values(allocator);
         if (auto collected =
@@ -136,7 +144,7 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
 
     if (placements == nullptr ||
         (placements->softUses == nullptr && placements->entityValues == nullptr &&
-         placements->classTypes == nullptr)) {
+         placements->classTypes == nullptr && placements->sources == nullptr)) {
         return Result<void>::Success();
     }
 

@@ -1,5 +1,6 @@
 #include "Editors/ValueEditorSupport.h"
 #include "InspectorLog.h"
+#include "InspectorResetNotice.h"
 #include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -266,8 +267,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         const auto reset = defaults->Reset(TargetsOf(*node), table_.FieldPathOf(*node));
         resetting_ = false;
         if (!reset) {
-            Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
-                         node->persistId.View(), ErrorCodeName(reset.Error()));
+            WarnResetRefused(*node, {.status = CommandStatus::Failed, .error = reset.Error()});
         }
 
         ReadValues();
@@ -276,9 +276,17 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     }
 
     if (!CanEdit() || RefusesWrite(*node) || node->unreadable || dragKey_ != 0) {
-        Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
-                     node->persistId.View(),
-                     ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));
+        CommandResult refused{.status = CommandStatus::Rejected,
+                              .issue = CommandIssue::NotEditable,
+                              .error = ErrorCode::PermissionDenied};
+        if (dragKey_ != 0) {
+            refused.issue = CommandIssue::Busy;
+            refused.error = ErrorCode::Busy;
+        } else if (document_ != nullptr && document_->IsReadOnly()) {
+            refused.issue = CommandIssue::ReadOnly;
+        }
+
+        WarnResetRefused(*node, refused);
         return;
     }
 
@@ -290,16 +298,26 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
     // 구획 행은 "Reset {이름}"이다(UE "Reset Location" — 29장 ST6d 세부 3).
     String title(allocator_);
     if (auto titled = SectionTitle(*node, InspectorResetTitlePrefix, title); !titled) {
-        Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
-                     node->persistId.View(), ErrorCodeName(titled.Error()));
+        WarnResetRefused(*node, {.status = CommandStatus::Failed, .error = titled.Error()});
         return;
     }
 
+    // 명령이 문서 구독자를 부르는 동안 행이 바뀔 수 있어 이름과 대상 수를 먼저 적어 둔다.
+    const Text name = node->nameText.Clone();
+    const usize targetCount = TargetsOf(*node).Size();
     const CommandResult result = commands_->ResetToDefault(
         Header(readRevision_, 0), TargetsOf(*node), table_.FieldPathOf(*node), title.View());
     // 다시 읽기는 표를 다시 짓지 않는다. 원소 수·모양이 바뀌었으면 보기가 다음 다시 읽기에서 표와
     // 격자를 함께 짓는다(StructureChanged — 격자는 되돌리기 뒤 스스로 Refresh하지 않는다).
     AfterCommand(*node, result, "reset");
+    NotifyFailedReset(allocator_, notifications_, name, result, targetCount);
+}
+
+void InspectorSource::WarnResetRefused(const InspectorNode& node,
+                                       const CommandResult& result) noexcept {
+    Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
+                 node.persistId.View(), ErrorCodeName(result.error));
+    NotifyFailedReset(allocator_, notifications_, node.nameText, result, TargetsOf(node).Size());
 }
 
 void InspectorSource::RebuildIfChanged() noexcept {

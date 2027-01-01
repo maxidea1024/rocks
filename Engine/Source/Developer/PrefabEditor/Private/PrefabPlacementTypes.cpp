@@ -28,8 +28,34 @@ Result<void> CollectPlacementClassUses(Allocator& allocator, const InstancedStru
     return CollectPrefabOverrideGuids(allocator, placement->overrides, out);
 }
 
-constexpr LevelPlacementTypesHook PlacementTypesHook{&CollectPlacementTypes,
-                                                     &CollectPlacementClassUses};
+Result<void> CollectPlacementSources(const InstancedStruct<>& element,
+                                     Array<AssetId>& out) noexcept {
+    const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (!placement->prefab.asset.IsNull()) {
+        if (auto pushed = out.TryPushBack(placement->prefab.asset); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (const PrefabAddedNode& node : placement->overrides.added) {
+        if (node.kind != PrefabAddedNodeKind::NestedInstance || node.prefab.asset.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(node.prefab.asset); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+constexpr LevelPlacementTypesHook PlacementTypesHook{
+    &CollectPlacementTypes, &CollectPlacementClassUses, &CollectPlacementSources};
 
 } // namespace prefab_placement_types
 

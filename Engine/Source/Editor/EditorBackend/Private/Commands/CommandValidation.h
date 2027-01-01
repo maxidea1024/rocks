@@ -83,10 +83,18 @@ bool CheckDocument(const EditDocuments& documents, const CommandHeader& header, 
                    DocumentEntry& document, CommandResult& result,
                    bool allowInteractive = false) noexcept;
 
-// 18.6절 5단계다(대상 없음·handle·생존·문서 소속).
-bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
+// 대상이 레벨에 놓은 prefab의 객체일 때 할 일이다. Allow는 객체를 고치지 않는 명령(Actor 복제,
+// 임시로 숨기기)만 쓴다.
+enum class PlacedTargets : uint8 {
+    Refuse,
+    Allow
+};
+
+// 18.6절 5단계다(대상 없음·handle·생존·문서 소속·EditDocument::TargetIssue). TargetIssue로 거부하면
+// 문서 구독자에게 알린다.
+bool CheckTargets(EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,
-                  CommandResult& result) noexcept;
+                  CommandResult& result, PlacedTargets placed = PlacedTargets::Refuse) noexcept;
 
 // 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
 // 않는다(끌기 시작은 값 없이 본다, EditContainer는 컨테이너 필드 경로로 본다). canEdit 질문 출처는

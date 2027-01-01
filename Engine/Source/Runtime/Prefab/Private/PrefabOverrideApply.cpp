@@ -745,7 +745,7 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
                              FieldCodecHooks* requiredHooks,
                              Array<PrefabOverrideIssue>* issues) noexcept
     : allocator_(allocator), registry_(registry), access_(access), plan_(plan), info_(nodeInfo),
-      skippedFlags_(skippedFlags), cooked_(cooked),
+      skippedFlags_(skippedFlags), rejectStale_(cooked),
       editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
       requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
       added_(allocator), created_(allocator), effective_(allocator), absorbed_(allocator),
@@ -1431,7 +1431,7 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
         }
     }
 
-    if (cooked_ && rejected) {
+    if (rejectStale_ && rejected) {
         Log::Error(LogPrefabOverride,
                    "Prefab override entry {Entry} (kind {Kind}) is orphaned or needs review "
                    "(diagnostic {Code}); a cooked spawn rejects it",

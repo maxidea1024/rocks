@@ -567,6 +567,7 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     }
 
     changed += RemapEntityLinks(remap, user);
+    RemapKeptReferences(remap, user);
     RemapPlacedComponents(remap, user);
     // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();

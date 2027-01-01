@@ -29,6 +29,7 @@
 #include "Shell/ShellSettingsSync.h"
 #include "Shell/ShellFileNotices.h"
 #include "Shell/ShellDrawers.h"
+#include "Shell/ShellEditRefusalNotice.h"
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellMessageLog.h"
 #include "Shell/ShellExitPrompts.h"
@@ -436,6 +437,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::Error(LogEditorFramework, "The Tryout commands could not be made ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 레벨에서 고칠 수 없는 것을 고치려 하면 까닭을 알린다. 듣지 못해도 거부는 그대로다.
+    ShellEditRefusalNotice refusals(allocator, levels.Session(), notifications);
+    if (auto started = refusals.Start(); !started) {
+        Log::Warning(LogEditorFramework, "Refused edits will not show a notification ({Error})",
+                     ErrorCodeName(started.Error()));
     }
 
     // 조명 굽기와 그 결과·설정이다(Docs/Design/Ignis 14.16.7절). 레벨·Tryout을 빌리므로 그 뒤에,

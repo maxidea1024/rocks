@@ -1823,6 +1823,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinksActor::links",
+      "id": "229885840c574d0fbd6ea1ef9b242224",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinksActor::value",
+      "id": "414f36ce235c485a9c738daee220acdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabMigrateActor::count",
       "id": "9c29e5e94975406d85688c0bb75c8ccf",
       "aliases": [],
@@ -2063,6 +2077,27 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideEditorComponent::value",
       "id": "3cb458b212a743768b2aa3e67d4f597f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::payload",
+      "id": "977a24aa1f394d7493e875c2496614aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::target",
+      "id": "91b5c55e40bb4adeb3c41d843fe05c57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::weight",
+      "id": "98711ae6da8e44478e4aab71e14d44ce",
       "aliases": [],
       "retired": false
     },
@@ -4065,6 +4100,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PrefabLinksActor",
+      "id": "6fdcef403536438a8126c46b0978ab86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabMigrateActor",
       "id": "1d26abf7d57d4fab8b09ec9b6dddc77e",
       "aliases": [],
@@ -4102,6 +4144,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideEditorComponent",
       "id": "a71a3e1f4c2743f2a500d5e5b15729e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideLink",
+      "id": "63d85e6b34734779b53e777088bca0c6",
       "aliases": [],
       "retired": false
     },

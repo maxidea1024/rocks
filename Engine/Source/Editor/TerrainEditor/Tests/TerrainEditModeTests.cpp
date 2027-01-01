@@ -3,6 +3,8 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
+
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
@@ -834,6 +836,34 @@ TEST(TerrainEditMode_NoOwnerPrompts) {
     CHECK(mode.OnKey(*scene.view, {.key = input::Key::Escape, .down = true}));
     scene.Release(scene.At(IntVec2(0, 0)));
     CHECK(scene.blocks.Size() == 1);
+}
+
+// 레벨에 놓은 prefab 인스턴스의 지형은 도구가 고치지 않고 까닭을 알린다. 저장하면 사라지기
+// 때문이다.
+TEST(TerrainEditMode_PlacedPrefabPrompts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ModeScene scene(env);
+    REQUIRE(scene.Start(env));
+    TerrainEditMode& mode = *scene.Mode();
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    REQUIRE(mode.Block() == TerrainEditBlock::None);
+    ServiceTerrainScene& setup = scene.tools.setup;
+    placed_prefab_test::PlacedPrefabMark mark(setup.GetWorld());
+    REQUIRE(mark.Place(setup.spawned.owner));
+    CHECK(mode.Block() == TerrainEditBlock::PlacedPrefab);
+    REQUIRE(scene.Press(scene.At(IntVec2(0, 0))));
+    scene.Release(scene.At(IntVec2(0, 0)));
+    REQUIRE(scene.blocks.Size() == 1);
+    CHECK(scene.blocks[0] == TerrainEditBlock::PlacedPrefab);
+    REQUIRE(mode.SetTool(TerrainToolKind::Splines));
+    CHECK(mode.Block() == TerrainEditBlock::PlacedPrefab);
+    REQUIRE(mode.SetTool(TerrainToolKind::Select));
+    CHECK(mode.Block() == TerrainEditBlock::None);
+
+    REQUIRE(mode.SetTool(TerrainToolKind::Delete));
+    REQUIRE(mark.Release(setup.spawned.owner));
+    CHECK(mode.Block() == TerrainEditBlock::None);
 }
 
 TEST(TerrainEditMode_Commands) {

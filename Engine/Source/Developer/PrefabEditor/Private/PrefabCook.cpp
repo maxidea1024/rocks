@@ -134,6 +134,19 @@ const char* EntryKindName(PrefabOverrideEntryKind kind) noexcept {
     return "entry";
 }
 
+Result<void> AppendCookedClassTypes(const PrefabCookedArchetype& cooked,
+                                    Array<TypeId>& out) noexcept {
+    for (const PrefabArchetypeGraph& graph : cooked.archetype->Graphs()) {
+        for (const WorldBodyType& row : graph.types) {
+            if (auto pushed = out.TryPushBack(row.type); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return out.TryAppend(cooked.classUses.View());
+}
+
 template <class T>
 void SwapValue(T& left, T& right) noexcept {
     T held = Move(left);
@@ -374,16 +387,12 @@ Result<void> PrefabCookProcessor::AddClassAssets(const PrefabCookedArchetype& co
         return Result<void>::Success();
     }
 
-    for (const PrefabArchetypeGraph& graph : cooked.archetype->Graphs()) {
-        for (const WorldBodyType& row : graph.types) {
-            if (auto appended = scriptClasses_->AppendClassAssets(row.type, source.classAssets);
-                !appended) {
-                return appended;
-            }
-        }
+    Array<TypeId> classTypes(source.classAssets.GetAllocator());
+    if (auto listed = prefab_cook::AppendCookedClassTypes(cooked, classTypes); !listed) {
+        return listed;
     }
 
-    for (const TypeId& type : cooked.classUses) {
+    for (const TypeId& type : classTypes) {
         if (auto appended = scriptClasses_->AppendClassAssets(type, source.classAssets);
             !appended) {
             return appended;

@@ -19,6 +19,9 @@ constexpr TextLiteral EditBlockNoOwner =
     Loc("TerrainEditor.Blocked.NoOwner",
         "The Terrain actor that owns this terrain is not loaded, so the terrain cannot be changed. "
         "Load the level that contains it.");
+constexpr TextLiteral EditBlockPlacedPrefab =
+    Loc("TerrainEditor.Blocked.PlacedPrefab",
+        "This terrain belongs to a prefab instance. It cannot be edited in the level yet.");
 constexpr TextLiteral EditBlockNoLayer =
     Loc("TerrainEditor.Blocked.NoLayer",
         "No layer selected. You must first choose a layer to work on.");
@@ -386,6 +389,8 @@ Text TerrainEditBlockText(TerrainEditBlock block) noexcept {
         return Text(EditBlockNoTerrain);
     case TerrainEditBlock::NoOwner:
         return Text(EditBlockNoOwner);
+    case TerrainEditBlock::PlacedPrefab:
+        return Text(EditBlockPlacedPrefab);
     case TerrainEditBlock::NoLayer:
         return Text(EditBlockNoLayer);
     case TerrainEditBlock::LayerHidden:

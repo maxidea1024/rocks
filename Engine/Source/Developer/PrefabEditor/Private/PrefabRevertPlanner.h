@@ -117,8 +117,11 @@ public:
 private:
     // node가 최상위 root(원형 Actor의 원형 rootComponent이고 원형 attachParent가 null)인지다.
     Result<bool> IsTopRoot(usize node) noexcept;
-    // 계획의 SoftEntityId 값(원형 frame 주소 Entity)을 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는
-    // 빈 값 — spawn 다시 매기기와 같다, Actor 아닌 노드의 값은 그대로).
+    // 원형 값의 SoftEntityId(원형 frame 주소 Entity) 하나를 이 인스턴스의 파생 ID로 바꾼다(지운
+    // Actor는 빈 값 — spawn 다시 매기기와 같다, 원형에 없거나 Actor 아닌 노드의 값은 그대로).
+    // user는 이 계획기다.
+    static Result<Guid> RemapEntity(Guid entity, void* user) noexcept;
+    // 계획의 SoftEntityId 값을 모두 바꾼다(컨테이너 통째 연산은 payload 안까지).
     Result<void> RemapEntities(RevertPlan& plan) noexcept;
     // plan을 plans_에 넣는다: 앞 계획과 노드·최상위 필드가 같으면 그 계획에 연산을 잇는다(비Atomic
     // struct 단위들이 setter를 한 번 부르고 중간 상태를 거치지 않게 — 단위 정렬이라 같은 필드는

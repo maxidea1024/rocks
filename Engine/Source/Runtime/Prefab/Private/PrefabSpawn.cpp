@@ -989,6 +989,10 @@ struct PrefabSpawnAccess {
                 }
 
                 current = apply.Value().Get();
+                if (params[instance].acceptStaleOverrides) {
+                    current->AcceptStaleEntries();
+                }
+
                 // 진단 경로 번호는 원형 경로 표에서 정한다(15.27절 PF6d3).
                 current->SetNodePaths(archetype.NodePaths());
                 (void)applies.TryPushBack(Move(apply.Value()));

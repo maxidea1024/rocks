@@ -1,4 +1,5 @@
 #include "EditorLevelSessionTestSupport.h"
+#include "PlacedPrefabTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -355,6 +356,30 @@ TEST(EditorLevelSession_OpensAndCloses) {
     levels.RemoveListener(listener);
     REQUIRE(levels.Open(FixedId(MainLevelId)));
     CHECK(listener.calls == 4 && levels.Generation() == 5);
+}
+
+// 연 레벨에서는 레벨에 놓은 prefab 인스턴스를 고칠 수 없다(Docs/Design/Prefab 16.45.16절). 보통
+// Actor는 그대로 고친다.
+TEST(EditorLevelSession_LocksPlacedPrefabs) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.Document()->ArePlacedPrefabsLocked());
+    const ObjectHandle plain = scene.Spawn();
+    const ObjectHandle placed = scene.Spawn();
+    REQUIRE(!plain.IsNull() && !placed.IsNull());
+    placed_prefab_test::PlacedPrefabMark mark(*levels.GetWorld());
+    REQUIRE(mark.Place(placed));
+    const ObjectHandle doomed[] = {placed};
+    const editor::CommandResult refused =
+        levels.StructureCommands().DestroyObjects(scene.Header(), doomed);
+    CHECK(refused.status == editor::CommandStatus::Rejected &&
+          refused.issue == editor::CommandIssue::PlacedPrefab);
+    const ObjectHandle removed[] = {plain};
+    CHECK(levels.StructureCommands().DestroyObjects(scene.Header(), removed).IsSuccess());
 }
 
 // 54장 STD370: 패널은 어느 World인지 모른 채 EditorWorldSource로 듣는다. 놓기 알림에서는 앞 문서와

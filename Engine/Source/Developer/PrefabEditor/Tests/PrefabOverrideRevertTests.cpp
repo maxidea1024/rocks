@@ -4,14 +4,15 @@
 #include <PrefabEditor/PrefabOverrideRevert.h>
 #include <TestSupport/Test.h>
 #include <World/Component.generated.h>
+#include <WorldTestFixtures/PrefabLinksFixture.generated.h>
 #include <WorldTestFixtures/PrefabRangeFixture.generated.h>
 #include "PrefabOverrideTestScene.h"
 
 // 원형 값으로 되돌리기 시험이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.2절 PF4f): 단일 값·
 // 비Atomic struct 통째·배열 통째·Map key 쓰기·지우기·참조(원형 노드 → 인스턴스 handle, 지운 노드
-// → null)·SoftEntityId(파생 ID, 지운 Actor는 빈 값)·명시 표지 지움·되돌린 뒤 빈 수집, setter
-// ReadOnly 필드, 구조·spawn 단위 거부(아무것도 쓰지 않음), PropertyBag 필드의 수집·적용·되돌리기
-// 왕복(리플렉션 B9n5).
+// → null)·SoftEntityId(파생 ID, 지운 Actor는 빈 값, struct 배열과 InstancedStruct 안까지)·명시 표지
+// 지움·되돌린 뒤 빈 수집, setter ReadOnly 필드, 구조·spawn 단위 거부(아무것도 쓰지 않음),
+// PropertyBag 필드의 수집·적용·되돌리기 왕복(리플렉션 B9n5).
 namespace rocks::prefab_override_test::revert_file {
 
 namespace {
@@ -149,6 +150,23 @@ void CheckAuthoredBag(Allocator& allocator, const PropertyBag& bag, ObjectHandle
     REQUIRE(bag.GetValue("Target", target));
     CHECK(target.reference == pointer);
     CHECK(!bag.GetInt64("Extra"));
+}
+
+// node의 links 끝에 node를 가리키는 원소를 넣는다. held면 InstancedStruct 안에서도 가리킨다.
+void AddLink(World& world, ObjectHandle actor, int32 weight, Guid node, bool held) noexcept {
+    REQUIRE(world.With<world_fixture::PrefabLinksActor>(
+        actor, [&](world_fixture::PrefabLinksActor& value) noexcept {
+            Allocator& storage = world.Objects().ObjectAllocator();
+            world_fixture::PrefabOverrideLink link(storage);
+            link.weight = weight;
+            link.target.entity = node;
+            if (held) {
+                REQUIRE(link.payload.Emplace<SoftEntityId>(world.Objects().Types(), storage));
+                link.payload.Get<SoftEntityId>()->entity = node;
+            }
+
+            REQUIRE(value.links.TryPushBack(Move(link)));
+        }));
 }
 
 } // namespace
@@ -776,6 +794,73 @@ TEST(PrefabOverride_RevertContainersAndOptional) {
     REQUIRE(
         scene.Collect(*archetype, spawned.Value(), nodes.View(), set, nullptr, &explicitOverrides));
     ExpectEmpty(set, *archetype);
+}
+
+// struct 원소 배열 통째(Docs/Design/WholeValueRevert.ko.md 3.8절): 원형의 원소 수와 값으로
+// 돌아가고, 원소와 그 InstancedStruct 안의 SoftEntityId가 이 인스턴스의 파생 ID가 된다. 지운
+// Actor를 가리키면 비고, 원형 밖의 Entity는 그대로다. 되돌린 뒤 수집에는 지운 노드만 남는다.
+TEST(PrefabOverride_RevertStructArray) {
+    using world_fixture::PrefabLinksActor;
+    CollectScene scene(107);
+    REQUIRE(scene.ready);
+    const ObjectHandle pointer = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle doomed = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle holder = scene.Author<PrefabLinksActor>();
+    const Guid pointerNode = scene.NodeOf(pointer);
+    const Guid doomedNode = scene.NodeOf(doomed);
+    AddLink(*scene.source, holder, RevertArchetypeValue, pointerNode, true);
+    AddLink(*scene.source, holder, RevertArchetypeX, doomedNode, true);
+    AddLink(*scene.source, holder, RevertArchetypeScore, RevertStrayEntity, false);
+    const ObjectHandle roots[] = {pointer, doomed, holder};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle holderInstance = nodes[IndexOf(*archetype, scene.NodeOf(holder))];
+    REQUIRE(scene.target->With<PrefabLinksActor>(
+        holderInstance, [](PrefabLinksActor& value) noexcept { value.links.Clear(); }));
+    AddLink(*scene.target, holderInstance, RevertInstanceValue, RevertStrayEntity, true);
+    REQUIRE(scene.target->DestroyActor(nodes[IndexOf(*archetype, doomedNode)]));
+    {
+        PrefabOverrideSet set(scene.allocator);
+        REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+        CHECK(set.values.Size() == 1);
+    }
+
+    Reverting revert;
+    revert.scene = &scene;
+    revert.archetype = archetype.Get();
+    revert.instance = spawned.Value().instanceGuid;
+    revert.nodes = nodes.View();
+    const PathStep linksSteps[] = {{FieldOf<PrefabLinksActor>("links")}};
+    REQUIRE(revert.Run(holderInstance, linksSteps));
+    CHECK(revert.failure.code == AssetDiagnosticCode::None);
+
+    const Guid derived = DerivePrefabEntityId(spawned.Value().instanceGuid, pointerNode);
+    REQUIRE(
+        scene.target->With<PrefabLinksActor>(holderInstance, [&](PrefabLinksActor& value) noexcept {
+            REQUIRE(value.links.Size() == 3);
+            const auto held = [](const world_fixture::PrefabOverrideLink& link) noexcept {
+                const SoftEntityId* entity = link.payload.Get<SoftEntityId>();
+                CHECK(entity != nullptr);
+                return entity != nullptr ? entity->entity : RevertStrayEntity;
+            };
+            CHECK(value.links[0].weight == RevertArchetypeValue);
+            CHECK(value.links[0].target.entity == derived);
+            CHECK(held(value.links[0]) == derived);
+            CHECK(value.links[1].weight == RevertArchetypeX);
+            CHECK(value.links[1].target.entity == Guid{});
+            CHECK(held(value.links[1]) == Guid{});
+            CHECK(value.links[2].weight == RevertArchetypeScore);
+            CHECK(value.links[2].target.entity == RevertStrayEntity);
+            CHECK(value.links[2].payload.IsEmpty());
+        }));
+
+    PrefabOverrideSet set(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
+    CHECK(set.removed.Size() == 1);
+    CHECK(set.values.IsEmpty());
 }
 
 } // namespace rocks::prefab_override_test::revert_file
