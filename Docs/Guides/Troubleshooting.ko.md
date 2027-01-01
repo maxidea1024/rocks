@@ -1436,7 +1436,7 @@
 - **고침:** `SourceSnapshot.Capture`가 나란히 읽고 폴더를 한 번만 훑는다. 같은 트리에서 변경이 없을 때 50초가 약 3초로 줄었다. 이 고침을 받은 뒤에도 길면 백신이 켜져 있는지, 다른 빌드가 여럿 도는지 먼저 본다.
 - **스펙:** [BuildReuse 9.4절](../Design/BuildReuse/09-PlanReuse.ko.md)
 
-### 7.95 EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다
+### 7.98 EngineTests와 Commandlet은 되는데 Sandbox만 `undefined symbol`로 링크되지 않는다
 
 - **증상:** 헤더에 선언이 있고 `.cpp`에 본문도 있는 함수가 Sandbox나 게임 타깃에서만 `undefined symbol`이다. 같은 모듈의 `.lib`에서 그 이름을 찾아도 없다.
 - **원인:** 본문이 `.cpp`의 `#if ROCKS_WITH_EDITOR_DATA` 안에 있다. 에디터, Commandlet, EngineTests는 이 값이 1이라 드러나지 않는다. 처음 나온 것은 `PrimitiveComponent::SetBodySettings`였다. 식생 플러그인이 런타임에서 부르기 시작하면서 드러났다.
