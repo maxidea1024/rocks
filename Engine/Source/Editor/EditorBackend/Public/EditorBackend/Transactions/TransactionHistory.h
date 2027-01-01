@@ -602,6 +602,11 @@ public:
     // (contentChanged 참, packages = 그 앞 MarkPackages의 패키지)를 발행한다(18.3절 — 기록이 없어도
     // 문서 revision이 오른다).
     void NoteUnrecorded() noexcept;
+    // package의 내용을 이 기록부 밖에서 통째로 바꿨다(열린 에셋을 덮어쓴 임포트 — 19.5절):
+    // package를 실은 Unrecorded를 발행해, 그것을 보이는 문서와 화면이 다시 읽게 한다. dirty는
+    // 바꾸지 않는다(바꾼 쪽이 이미 저장했거나 표시했다). 앞의 기록은 그대로이므로 맞지 않게 됐으면
+    // 먼저 RequestReset을 부른다.
+    void NoteReplaced(AssetId package) noexcept;
 
     // 기록하지 않는 변경(열린 Transaction 없음·기록 실패 뒤 되돌리기)이 바꿀 객체의 패키지를 기록
     // 없이 dirty로 둔다(19.3절 — UE Modify의 bAlwaysMarkDirty). 지울 객체는 패키지를 찾을 수 있게
@@ -758,6 +763,8 @@ private:
     // 기록 없는 편집 구간을 닫는다(UnrecordedEditScope — 바뀐 것이 있었으면 NoteUnrecorded 한
     // 번).
     void EndUnrecorded() noexcept;
+    // 다음 NoteUnrecorded의 통지에 실을 패키지를 더한다(이미 있으면 그대로, 할당 실패면 "모름").
+    void AddUnrecordedPackage(AssetId package) noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
