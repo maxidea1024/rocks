@@ -33,7 +33,7 @@
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
-#include <RenderData/RenderMaterialCollection.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <UiCore/Rendering/UiMaterial.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
@@ -87,7 +87,7 @@ struct MaterialNodePreviews::Drawing {
     // 참조 표의 텍스처 순서다. 이 그림이 읽지 않는 칸은 null이다.
     Array<AssetId> textures;
     // 참조 표의 컬렉션 순서다. values는 collectionValues를 가리킨다. 읽지 못한 칸은 비었다.
-    Array<render::RenderMaterialCollection> collections;
+    Array<material::MaterialCollectionValues> collections;
     Array<Vec4> collectionValues;
     uint32 sparseVolumeTextureCount = 0;
     uint32 virtualTextureCount = 0;
@@ -766,7 +766,7 @@ Result<void> MaterialNodePreviews::FillCollections(const MaterialTranslationPrep
                                                    Drawing& drawing) noexcept {
     const MaterialCookSources& sources = prepared.Sources();
     for (const ObjectHandle object : prepared.References().collections) {
-        render::RenderMaterialCollection collection;
+        material::MaterialCollectionValues collection;
         for (const MaterialCookReference& reference : sources.References()) {
             const material::MaterialCollectionLayout* const layout =
                 reference.object == object ? sources.FindCollection(reference.asset.value)
@@ -793,7 +793,7 @@ Result<void> MaterialNodePreviews::FillCollections(const MaterialTranslationPrep
     }
 
     usize first = 0;
-    for (render::RenderMaterialCollection& collection : drawing.collections) {
+    for (material::MaterialCollectionValues& collection : drawing.collections) {
         const usize count = collection.values.Size();
         collection.values = drawing.collectionValues.View().Slice(first, count);
         first += count;

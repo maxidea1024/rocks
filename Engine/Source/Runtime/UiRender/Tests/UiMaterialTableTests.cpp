@@ -8,7 +8,7 @@
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
-#include <RenderData/RenderMaterialCollection.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TestSupport/Test.h>
 #include <UiRender/UiMaterialTable.h>
@@ -167,7 +167,7 @@ struct TestMaterial {
     // collections를 주지 않으면 컬렉션의 값이 없다.
     UiMaterialSource
     Source(Allocator& allocator,
-           Span<const render::RenderMaterialCollection> collections = {}) const noexcept {
+           Span<const material::MaterialCollectionValues> collections = {}) const noexcept {
         UiMaterialDesc desc;
         desc.parameters = parameters.View();
         desc.artifacts = artifacts.View();
@@ -316,13 +316,13 @@ TEST(UiRender_MaterialTableCollections) {
     };
     for (const Case& entry : cases) {
         Vec4 values[] = {Vec4(1.0f, 2.0f, 3.0f, 4.0f), Vec4(5.0f, 6.0f, 7.0f, 8.0f)};
-        const render::RenderMaterialCollection collection{entry.collection, entry.layout, values};
+        const material::MaterialCollectionValues collection{entry.collection, entry.layout, values};
         UiMaterialTable table(allocator);
         table.SetContext(&context.context);
         REQUIRE(table.Create(
             MaterialA,
             material.Source(allocator,
-                            Span<const render::RenderMaterialCollection>(&collection, 1)),
+                            Span<const material::MaterialCollectionValues>(&collection, 1)),
             {}));
         values[1] = Vec4(0.0f, 0.0f, 0.0f, 0.0f);
         const UiMaterialRow* const row = table.Find(MaterialA);
@@ -338,7 +338,7 @@ TEST(UiRender_MaterialTableCollections) {
     }
 
     // 값의 수가 표의 크기와 다르면 받지 않는다.
-    const render::RenderMaterialCollection two[2] = {};
+    const material::MaterialCollectionValues two[2] = {};
     UiMaterialDesc desc;
     desc.parameterCollectionCount = 1;
     desc.parameterCollections = two;

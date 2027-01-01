@@ -94,7 +94,7 @@ struct UiMaterialTextureInput {
     }
 };
 
-// 표가 소유하는 파라미터 컬렉션의 기본값이다(render::RenderMaterialCollection의 깊은 복사).
+// 표가 소유하는 파라미터 컬렉션의 기본값이다(material::MaterialCollectionValues의 깊은 복사).
 struct UiMaterialCollectionValues {
     explicit UiMaterialCollectionValues(Allocator& allocator) noexcept : values(allocator) {
     }

@@ -4,7 +4,6 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <RenderData/RenderIds.h>
-#include <RenderData/RenderMaterialCollection.h>
 
 // 렌더 머티리얼 기술이다(Docs/Design/Renderer 23.4절). 게임 lane이 머티리얼 에셋을 lease한 뒤
 // 머티리얼 추가 명령으로 넘긴다. RenderData는 MaterialSchema에 의존할 수 없으므로(MaterialSchema가
@@ -31,6 +30,7 @@
 namespace rocks::material {
 
 struct MaterialArtifact;
+struct MaterialCollectionValues;
 struct MaterialFormatArtifact;
 struct MaterialParameterInfo;
 struct MaterialPostProcessTraits;
@@ -87,7 +87,7 @@ struct RenderMaterialDesc {
     uint32 parameterCollectionCount = 0;
     // Material::parameterCollections 순 기본값이다. 비우면 모든 컬렉션이 없는 것이고, 아니면 수가
     // parameterCollectionCount와 같아야 한다. 값이 바뀌면 materialReplaces로 다시 준다.
-    Span<const RenderMaterialCollection> parameterCollections;
+    Span<const material::MaterialCollectionValues> parameterCollections;
     // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
     // 텍스처는 null로 둔다).
     Span<const RenderTextureRef> textures;

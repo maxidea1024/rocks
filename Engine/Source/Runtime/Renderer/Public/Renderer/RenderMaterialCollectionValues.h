@@ -10,7 +10,7 @@
 namespace rocks::render {
 
 // 렌더러가 가진 파라미터 컬렉션 하나의 값이다(Docs/Design/MaterialSystem 9.9절).
-// RenderMaterialCollection이나 RenderParameterCollectionUpdate의 사본이다.
+// material::MaterialCollectionValues나 RenderParameterCollectionUpdate의 사본이다.
 struct RenderMaterialCollectionValues {
     explicit RenderMaterialCollectionValues(Allocator& allocator) noexcept : values(allocator) {
     }

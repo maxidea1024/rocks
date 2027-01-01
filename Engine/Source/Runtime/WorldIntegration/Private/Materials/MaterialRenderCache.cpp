@@ -1,3 +1,4 @@
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
 #include "FindMaterialTexture.h"
@@ -1044,7 +1045,7 @@ Result<void> MaterialRenderCache::FillCollections(ObjectRegistry& registry,
     storage.collectionValues.Clear();
     FlattenedParameterCollection flat(allocator_);
     for (usize index = 0; index < collections.Size(); ++index) {
-        render::RenderMaterialCollection collection;
+        material::MaterialCollectionValues collection;
         auto asset =
             detail::ResolvedAssetId<ParameterCollection>(registry, access, collections[index]);
         if (!asset) {
@@ -1083,7 +1084,7 @@ Result<void> MaterialRenderCache::FillCollections(ObjectRegistry& registry,
     }
 
     usize first = 0;
-    for (render::RenderMaterialCollection& collection : storage.collections) {
+    for (material::MaterialCollectionValues& collection : storage.collections) {
         const usize count = collection.values.Size();
         collection.values = storage.collectionValues.View().Slice(first, count);
         first += count;

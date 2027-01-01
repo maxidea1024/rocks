@@ -3,7 +3,7 @@
 #include "RendererTestInstances.h"
 
 #include <Base/InitializerList.h>
-#include <RenderData/RenderMaterialCollection.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <RenderData/RenderParameterCollectionUpdate.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/SceneParameterCollections.h>
@@ -20,7 +20,6 @@ namespace parameter_collection_scene_tests_file {
 
 namespace ray_scene_test = render::ray_scene_test;
 using render::RenderInstanceAdd;
-using render::RenderMaterialCollection;
 using render::RenderMaterialId;
 using render::RenderMaterialReason;
 using render::RenderMaterialVerdict;
@@ -52,12 +51,12 @@ struct Defaults {
 
     render::RenderMaterialDesc Of(const TestMaterial& material) const noexcept {
         render::RenderMaterialDesc desc = material.Desc();
-        desc.parameterCollections = Span<const RenderMaterialCollection>(&collection, 1);
+        desc.parameterCollections = Span<const material::MaterialCollectionValues>(&collection, 1);
         return desc;
     }
 
     Vec4 values[2];
-    RenderMaterialCollection collection;
+    material::MaterialCollectionValues collection;
 };
 
 TestMaterialOptions ReaderOptions(bool masked, bool reads, uint8 shaderSet) noexcept {

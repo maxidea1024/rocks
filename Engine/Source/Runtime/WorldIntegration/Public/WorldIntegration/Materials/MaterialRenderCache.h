@@ -1,5 +1,6 @@
 #pragma once
 
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/AssetVersionWatch.h>
 #include <Core/Containers/Array.h>
@@ -208,7 +209,7 @@ private:
         // desc.virtualTextures다.
         Array<render::RenderVirtualTextureId> virtualTextures;
         // desc.parameterCollections와 그 값을 이어 붙인 것이다.
-        Array<render::RenderMaterialCollection> collections;
+        Array<material::MaterialCollectionValues> collections;
         Array<Vec4> collectionValues;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;

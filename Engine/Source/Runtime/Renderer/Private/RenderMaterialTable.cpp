@@ -1,3 +1,4 @@
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Renderer/RenderMaterialTable.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -755,7 +756,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     }
 
     Array<RenderMaterialCollectionValues> collections(*allocator_);
-    for (const RenderMaterialCollection& collection : desc.parameterCollections) {
+    for (const material::MaterialCollectionValues& collection : desc.parameterCollections) {
         auto added = collections.TryEmplaceBack(*allocator_);
         if (!added) {
             return Result<void>::Failure(added.Error());

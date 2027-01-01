@@ -1,3 +1,4 @@
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -1429,8 +1430,8 @@ TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
     render::RenderMaterialDesc source;
     source.referencedTextureCount = 2;
     source.parameterCollectionCount = 1;
-    const render::RenderMaterialCollection collection;
-    source.parameterCollections = Span<const render::RenderMaterialCollection>(&collection, 1);
+    const material::MaterialCollectionValues collection;
+    source.parameterCollections = Span<const material::MaterialCollectionValues>(&collection, 1);
     source.referencedSparseVolumeTextureCount = 3;
     const ui::UiTextureId one[] = {ui::NoUiTexture};
     ui::UiMaterialDesc out;

@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <AssetRuntime/Tests/CookedSidecarTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
@@ -1531,7 +1532,8 @@ TEST(WorldIntegration_MaterialRenderCacheParameterCollections) {
         REQUIRE(rig.Run(FixedId(asset), info));
         REQUIRE(info.state == MaterialRenderState::Ready);
         CHECK(info.desc->parameterCollectionCount == 3);
-        const Span<const render::RenderMaterialCollection> found = info.desc->parameterCollections;
+        const Span<const material::MaterialCollectionValues> found =
+            info.desc->parameterCollections;
         REQUIRE(found.Size() == 3);
         CHECK(found[0].collection == FixedId(CollectionB) && found[0].values.Size() == 1);
         CHECK(found[0].values[0].x == 9.0f);

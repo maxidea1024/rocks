@@ -235,7 +235,7 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 | 기본값 | `RenderMaterialDesc::parameterCollections` → `RenderMaterial` → 머티리얼 GPU 상태의 상수 버퍼 | 머티리얼 |
 | World 값 | `SceneChangeList::parameterCollectionUpdates` → `RenderScene` → 장면 GPU 상태의 상수 버퍼 | 장면 |
 
-- `RenderMaterialCollection { AssetId collection; ContentHash layout; Span<const Vec4> values; }`다. 순서는 `ResolveMaterialReferenceTables(artifact 주인)`의 `collections`(루트 다음에 사슬 레이어의 것)이고, `artifact.collections[k]`가 그 번호다. 셰이더의 `MaterialCollection<k>`는 `k`이지 이 번호가 아니다. 읽지 못했거나 비어 있는 칸은 null id다. `MaterialRenderCache`가 `FlattenParameterCollection`으로 채운다. 기본값 버퍼를 UE처럼 컬렉션마다 하나로 나누지 않는다. 머티리얼마다 많아야 두 개의 작은 버퍼이고, 그 대신 등록과 해제 순서가 따로 필요 없다.
+- `MaterialCollectionValues { AssetId collection; ContentHash layout; Span<const Vec4> values; }`다. 순서는 `ResolveMaterialReferenceTables(artifact 주인)`의 `collections`(루트 다음에 사슬 레이어의 것)이고, `artifact.collections[k]`가 그 번호다. 셰이더의 `MaterialCollection<k>`는 `k`이지 이 번호가 아니다. 읽지 못했거나 비어 있는 칸은 null id다. `MaterialRenderCache`가 `FlattenParameterCollection`으로 채운다. 기본값 버퍼를 UE처럼 컬렉션마다 하나로 나누지 않는다. 머티리얼마다 많아야 두 개의 작은 버퍼이고, 그 대신 등록과 해제 순서가 따로 필요 없다.
 - `RenderParameterCollectionUpdate { AssetId collection; ContentHash layout; Span<const Vec4> values; }`다. 장면은 컬렉션마다 하나를 쥐고, 새 갱신이 서명과 값을 함께 바꾼다.
 - 그릴 때 장면에 키가 같은 값이 있으면 그것을, 아니면 기본값을 묶는다. World가 한 번도 쓰지 않은 컬렉션은 보내지 않으므로 기본값으로 그려진다. 미리보기처럼 값을 바꾸지 않는 World도 같다.
 
@@ -285,9 +285,9 @@ World 값(9.8절)을 머티리얼이 읽게 한다.
 
 | 이름 | 모듈 | 내용 |
 |---|---|---|
-| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 9.9절의 `RenderMaterialCollection`을 그대로 빌린다(UiCore는 전방 선언만 하고, UiRender는 MaterialSchema를 거쳐 정의를 안다). `RenderMaterialDesc`처럼 `parameterCollectionCount`와 함께 둔다 |
+| `UiMaterialDesc::parameterCollections` | UiCore | 기본값. 9.9절의 `MaterialCollectionValues`를 그대로 빌린다(UiCore는 전방 선언만 하고, UiRender는 MaterialSchema를 거쳐 정의를 안다). `RenderMaterialDesc`처럼 `parameterCollectionCount`와 함께 둔다 |
 | `UiValueScopeId` | UiCore | 값을 읽을 범위. 렌더러가 발급하는 slot과 세대이고, 기본값 없음은 "머티리얼의 기본값만" |
-| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const RenderMaterialCollection>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
+| `UiRenderer::CreateValueScope`, `UpdateValueScope(scope, Span<const MaterialCollectionValues>)`, `ReleaseValueScope` | UiCore, UiRender | World 하나에 범위 하나. 갱신은 `UpdateMaterial`과 같이 다음 프레임 기록 앞에 마지막 값만 보낸다 |
 
 **범위를 거는 곳.** `Element`의 상속 그리기 상태다(픽셀 맞춤 `pixelSnap`과 같은 길). 게임 viewport 위젯, 월드 위젯의 뿌리, 위젯 디자이너가 자기 World의 범위를 속성으로 정한다. 그리기 목록의 스택만으로는 안 된다. 바뀐 요소만 다시 기록하는 `CacheRoot::Refresh`와 창 끝에서 그리는 `PaintDeferredEntry`는 조상의 그리기를 거치지 않아 범위를 잃는다.
 

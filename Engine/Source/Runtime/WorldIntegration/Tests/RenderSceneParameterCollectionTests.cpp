@@ -3,7 +3,7 @@
 #include "ShaderBundleTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <RenderData/RenderMaterialCollection.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <RenderData/RenderParameterCollectionUpdate.h>
 #include <TestSupport/Test.h>
 
@@ -155,11 +155,11 @@ TEST(WorldIntegration_StaleCollectionLayoutKeepsTheVersion) {
     ContentHash newLayout;
     newLayout.bytes[0] = 2;
     const Vec4 values[] = {Vec4(1.0f, 0.0f, 0.0f, 0.0f)};
-    const render::RenderMaterialCollection collection{Storm, newLayout, values};
+    const material::MaterialCollectionValues collection{Storm, newLayout, values};
     const auto reads = [&collection](BundleDesc& bundle, const ContentHash& layout) noexcept {
         bundle.desc.parameterCollectionCount = 1;
         bundle.desc.parameterCollections =
-            Span<const render::RenderMaterialCollection>(&collection, 1);
+            Span<const material::MaterialCollectionValues>(&collection, 1);
         return bundle.artifact.collections.TryPushBack(0).IsOk() &&
                bundle.artifact.collectionLayouts.TryPushBack(layout).IsOk();
     };

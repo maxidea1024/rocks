@@ -17,7 +17,7 @@
 #include <MaterialSchema/ParameterKey.generated.h>
 #include <Object/ValueCopy.h>
 #include <Platform/Memory.h>
-#include <RenderData/RenderMaterialCollection.h>
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderType.h>
 #include <UiRender/UiShaderTypes.h>
@@ -177,7 +177,7 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
         return Result<UiMaterialSource>::Failure(reserved.Error());
     }
 
-    for (const render::RenderMaterialCollection& collection : desc.parameterCollections) {
+    for (const material::MaterialCollectionValues& collection : desc.parameterCollections) {
         (void)source.collections.TryEmplaceBack(allocator);
         UiMaterialCollectionValues& copy = source.collections.Last();
         copy.collection = collection.collection;

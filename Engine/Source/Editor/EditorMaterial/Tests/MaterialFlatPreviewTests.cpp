@@ -7,6 +7,7 @@
 #include "../Private/Preview/MaterialFlatView.h"
 #include "MaterialFlatTestSupport.h"
 
+#include <MaterialSchema/MaterialCollectionValues.h>
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/TextContext.h>
@@ -367,12 +368,12 @@ TEST(MaterialFlatImage_ExplainsLimits) {
     CHECK(image.Update() && image.Problem() == MaterialFlatProblem::ParameterCollection);
 
     // 배치가 맞는 값이 있으면 막지 않고, 다르면 까닭을 알린다.
-    render::RenderMaterialCollection collection;
+    material::MaterialCollectionValues collection;
     collection.collection = FlatTexture;
     REQUIRE(fakes.materials->artifacts[0].collectionLayouts.TryPushBack(ContentHash{}));
     fakes.materials->desc.parameterCollectionCount = 1;
     fakes.materials->desc.parameterCollections =
-        Span<const render::RenderMaterialCollection>(&collection, 1);
+        Span<const material::MaterialCollectionValues>(&collection, 1);
     REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface, used));
     (void)image.Update();
     CHECK(image.Problem() == MaterialFlatProblem::None);
