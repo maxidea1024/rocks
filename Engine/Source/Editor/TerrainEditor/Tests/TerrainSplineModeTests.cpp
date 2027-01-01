@@ -669,7 +669,7 @@ TEST(TerrainSplineMode_PicksMadeMeshes) {
     REQUIRE(scene.Mode()->SetTool(TerrainToolKind::Select) && scene.Settle());
     {
         EditorModeCall call(scene.modes);
-        CHECK(!call.Mode()->OnPicked(*scene.view, {}, ofSegment));
+        CHECK(!call.Mode()->OnPicked(*scene.view, {}, {ofSegment}));
     }
 
     CHECK(scene.HasNoLogs());

@@ -2949,6 +2949,21 @@ public:
         return lightRevision_;
     }
 
+    // 이 World에 Actor가 들어올 때마다 오르는 번호다(Spawn, Level 편입, 편집의 되살리기, 재생성).
+    // Stats().spawnedTotal과 같은 값을 세지 않고 준다. 저장된 ID로 찾아 둔 Actor의 표를 다시 만들
+    // 때를 아는 데 쓴다. Actor가 없어질 때는 그대로다.
+    uint64 SpawnedActorTotal() const noexcept {
+        return spawnedTotal_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor::SetListedInOutliner가 값을 바꿀 때마다 오르는 번호다. Actor가 생기거나 없어질 때는
+    // 그대로다. 편집기의 레벨 세션이 견주어 목록을 다시 만들게 한다.
+    uint64 OutlinerListRevision() const noexcept {
+        return outlinerListRevision_;
+    }
+#endif
+
     // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — 레벨 listener Removing이 이미
     // 지났다). 편입 뒤 이미 있는 Level을 훑는 쪽이 파괴 대기 Level을 건너뛸 때
     // 쓴다(Docs/Design/Ignis 14.6.8절). 이 World의 Level이 아니면 StaleHandle이다.
@@ -5052,6 +5067,9 @@ private:
     bool trimPending_ = false;
     uint32 componentCount_ = 0;
     uint64 lightRevision_ = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    uint64 outlinerListRevision_ = 0;
+#endif
     uint64 spawnedTotal_ = 0;
     // 난수 seed와 안정 key 순번이다(RandomSeedOf).
     uint64 seed_ = 0;

@@ -120,8 +120,9 @@ InstancedStaticMeshComponent::BuildRenderChanges(FrameArena& arena,
         return Result<bool>::Success(false);
     }
 
-    InstancedRenderSource source{perInstanceSmData_.View(), perInstanceSmCustomData_.View(), ids,
-                                 EffectiveRandomSeed(), render::RenderInstanceGroupValues{}};
+    InstancedRenderSource source{
+        perInstanceSmData_.View(), perInstanceSmCustomData_.View(),     ids,
+        EffectiveRandomSeed(),     render::RenderInstanceGroupValues{}, perInstanceRandoms_.View()};
     source.values.customDataCount = static_cast<uint32>(numCustomDataFloats_);
     source.values.fadeStartDistance = static_cast<float>(instanceStartCullDistance_);
     source.values.fadeEndDistance = static_cast<float>(instanceEndCullDistance_);
@@ -173,19 +174,28 @@ void InstancedStaticMeshComponent::SyncRenderState(
 
 void InstancedStaticMeshComponent::SyncRenderChanges(
     Span<const InstanceIndexUpdate> updates) noexcept {
+    // 인스턴스가 자기 random을 가지면 번호가 바뀌어도 random은 그대로다. 더한 인스턴스의 것만
+    // 자리로 적는다(보내기 전에 앞이 지워져 번호가 바뀌어도 간다).
+    const bool ownRandoms = !perInstanceRandoms_.IsEmpty();
     for (const InstanceIndexUpdate& update : updates) {
         switch (update.type) {
         case InstanceIndexUpdateType::Added:
-            renderChanges_.NoteAdded(update.instanceId.slot, update.index);
+            if (ownRandoms) {
+                renderChanges_.NoteAdded(update.instanceId.slot, InstancedRenderChanges::NoIndex);
+                renderChanges_.NoteRenumbered(update.instanceId.slot);
+            } else {
+                renderChanges_.NoteAdded(update.instanceId.slot, update.index);
+            }
+
             break;
         case InstanceIndexUpdateType::Removed:
-            renderChanges_.NoteRemoved(update.instanceId.slot, supportRemoveAtSwap_
+            renderChanges_.NoteRemoved(update.instanceId.slot, supportRemoveAtSwap_ || ownRandoms
                                                                    ? InstancedRenderChanges::NoIndex
                                                                    : update.index);
             break;
         case InstanceIndexUpdateType::Relocated:
             // 당긴 인스턴스는 Removed의 번호부터 끝까지로 적었다.
-            if (supportRemoveAtSwap_) {
+            if (supportRemoveAtSwap_ && !ownRandoms) {
                 renderChanges_.NoteRenumbered(update.instanceId.slot);
             }
 

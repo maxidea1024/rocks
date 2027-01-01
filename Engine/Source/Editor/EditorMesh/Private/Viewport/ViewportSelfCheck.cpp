@@ -7,10 +7,9 @@
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorViewportTestInput.h>
 #include <EditorViewport/EditorViewportView.h>
-#include <Input/InputTypes.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
-#include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -79,19 +78,7 @@ ViewportProjectionOf(const EditorPreviewViewport& viewport) noexcept {
 
 bool SendViewportPointer(const EditorPreviewViewport& viewport, ui::PointerEventType type,
                          const Vec2d& pixel) noexcept {
-    const EditorViewportView& view = viewport.View();
-    ui::Application* const app = ui::Application::Find(view);
-    const auto bounds = view.GetGeometry().WindowBounds();
-    if (app == nullptr || !bounds) {
-        return false;
-    }
-
-    const Vec2 size = bounds.Value().max - bounds.Value().min;
-    const Vec2 at =
-        bounds.Value().min + Vec2(static_cast<float>(pixel.x / view.PixelSize().x) * size.x,
-                                  static_cast<float>(pixel.y / view.PixelSize().y) * size.y);
-    return app->RoutePointer({.type = type, .position = at, .button = input::MouseButton::Left})
-        .IsOk();
+    return SendEditorViewportPointer(viewport.View(), type, pixel);
 }
 
 bool ClickViewportAt(const EditorPreviewViewport& viewport, const Vec3d& point,

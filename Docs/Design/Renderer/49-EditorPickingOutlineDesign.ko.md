@@ -200,6 +200,7 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 927 | 2027-01-01 | 인스턴스 묶음에서 고른 자리의 외곽선(49.11절 — 식생 FL3a1). 아직 구현하지 않았다. |
 | 767 | 2026-12-27 | 섹션 결과(766)와 인스턴스 묶음의 자리(740)를 한 형식으로: 결과 형식 5(항목 texel 다섯). 두 브랜치가 형식 4를 다르게 썼으므로 번호를 올렸다. "GPU 행 → id" 버퍼는 행마다 넷(`EditorPickInstanceIdWords`)이다. |
 | 766 | 2026-12-26 | 섹션 결과(688)와 지형 결과(652)를 한 형식으로: 결과 형식 4(항목 texel 셋, `terrains`와 `sections`). 지형 칸에는 섹션이 없다. 섹션을 강조한 컴포넌트는 선택 표시가 없으면 자기 외곽선 묶음 번호를 쓴다(49.10절 12). |
 | 688 | 2026-12-24 | SP-RN2d 섹션(49.10절 — MeshEditor MXR15·MXR16·MXR6): hit proxy 섹션 대상과 결과 형식 3(항목 texel 셋), 인스턴스 섹션 상태(숨김·외곽선에서 빼기)와 쿠킹 `disabled` 건너뛰기, `RenderSceneSubsystem::SetEditorSections`, 장면 PK 섹션 확인·섹션 run. view가 직접 그린 Foreground 요소의 hit proxy는 메시 위에 덮는다(49.8절 2 `hitProxyOnTop`) |
@@ -263,3 +264,41 @@ Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const no
 - Sandbox GPU self-test(장면 PK, 형식 넷): 섹션 둘인 메시에서 점 picking의 섹션 번호, 섹션 위 편집 선은 섹션 없음, 숨긴 섹션 자리는 뒤 물체와 그 섹션, 고른 섹션만 외곽선, 렌즈 왜곡을 켠 view에서 id와 섹션이 같은 칸.
 
 **UE와 다른 점.** UE는 섹션마다 hit proxy 객체를 새로 만들어 proxy를 다시 만든다. Rocks는 인스턴스 id와 섹션 번호를 따로 쓰고 인스턴스를 다시 만들지 않는다. 결과는 같다.
+
+### 49.11 인스턴스 묶음에서 고른 자리의 외곽선 세부(개정 927)
+
+`SetEditorSelection`은 컴포넌트를 통째로 표시한다. 식생이나 인스턴스 메시는 컴포넌트 하나가 수만 개라, 하나를 고르면 그 하나만 표시할 길이 필요하다. 집기는 이미 자리와 세대까지 준다(55장, 개정 740). 이 절은 그 반대쪽이다. UE는 ISM의 선택 비트(`SelectedInstances`)를 인스턴스마다 GPU Scene에 올린다.
+
+**켜기.** `RenderSceneSubsystem::SetEditorSelectedInstances(component, ids)`(편집기 전용)다. `ids`는 `PrimitiveInstanceId`(자리와 세대)의 목록이고, 부를 때마다 그 컴포넌트의 목록 전체를 바꾼다. 비면 모두 끈다. 저장하지 않고 되돌리기에도 없다.
+
+- 세대가 맞지 않는 자리는 표시하지 않는다. 인스턴스를 지우고 그 자리에 다른 것이 와도 표시가 옮겨 붙지 않는다. 인스턴스 전체를 다시 넣으면 세대가 모두 바뀌므로 부른 쪽이 새 목록을 준다.
+- **전체 선택이 먼저다.** `SetEditorSelection`이 켜져 있으면 모든 인스턴스를 표시하고, 아니면 이 목록만 표시한다. 하위 선택색(`Subdued`)은 전체에만 있다.
+- 외곽선 묶음 번호는 컴포넌트마다 하나다. 고른 인스턴스 둘이 화면에서 겹치면 사이에 선이 없다. 번호가 28개뿐이라 인스턴스마다 주지 않는다.
+
+**보내기.** `SceneChangeList::instanceSelections`(`RenderInstanceSelectionUpdate{id, slots, generations}`)를 새로 둔다. 묶음 하나의 고른 자리 전체다. `RenderInstanceGroupUpdate`에 싣지 않는다. 그 갱신은 가상 텍스처를 다시 그리게 하고 모양이 바뀐 것으로 다뤄지기 때문이다.
+
+- 적용 차례는 묶음 갱신 뒤다. 한 packet에 묶음 하나의 것은 하나다. 자리 번호가 `slotCount` 이상이면 계약 위반으로 세고 버린다. 빈 자리나 세대가 다른 자리는 조용히 건너뛴다.
+- 다음 때에는 목록이 바뀌지 않았어도 다시 보낸다: 렌더 인스턴스를 새로 만들었을 때, 그 묶음의 갱신에 `all`이 있을 때. 받아들여지지 않은 packet의 것도 다시 보낸다.
+- `HasDrawnSceneChanges`에는 넣지 않고 `HasSceneChanges`에만 넣는다. 화면은 다시 그려야 하지만 path tracing의 누적은 이어져야 한다.
+
+**장면.** `RenderInstanceGroup`이 chunk마다 고른 자리의 bit 64개와 고른 수를 갖는다. 고른 것이 없으면 배열을 두지 않는다.
+
+- 자리를 비우거나(`emptied`), `Reset`으로 새 인스턴스가 오거나, `all`로 모두 바꾸면 그 자리의 bit를 지운다.
+- 선택이 바뀐 자리는 별도 배열과 별도 프레임 번호(`SelectionSlots(frame)`)에 두고 `GpuScene`만 `ChangedSlots`와 함께 읽는다. `ChangedSlots`에 붙이면 두 가지가 틀린다. 끝에 붙인 자리를 `ValueSlots`가 값이 바뀐 자리로 읽어 가상 그림자 페이지를 버린다. 프레임 번호를 지금으로 바꾸면 비우지 않은 지난 프레임의 자리와 모양 변경이 되살아난다. distance field, Radia, voxel 추적도 `ChangedSlots`를 읽으므로 나누면 그쪽의 헛일도 없다.
+- `GpuScene`이 그 프레임에 이 행을 들르게 하되 `MarkRowShape`와 `MarkAllChanged`는 부르지 않는다. 뒤의 것은 묶음의 모든 행을 다시 올린다.
+- 이전 변환, chunk 상자, `shapeFrame`은 건드리지 않는다. 그래서 선택만 바뀐 프레임에는 velocity가 생기지 않고, 그림자 캐시와 가상 그림자 페이지와 가상 텍스처가 무효가 되지 않는다.
+- GPU Scene 행의 표시는 행마다 정한다: `GpuSceneInstanceFlagEditorSelected` = 전체 선택이거나 그 자리의 bit. 라이트맵 밀도 보기도 이 비트를 읽으므로 고른 인스턴스만 선택색이 된다.
+- 장면 행의 표시(`RenderInstanceEditorSelected`)는 켜지 않는다. 외곽선 묶음 번호는 싣는다. "일부만 고름"은 `RenderInstanceGroup::SelectedCount()`가 0보다 큰 것으로 안다. 표시 32비트는 모두 쓰고 있어 새 비트를 두지 않는다.
+
+**그리기.** 선택 pass는 고른 인스턴스만 후보로 넣는다. 정점 단계에서 버리면 하나를 골라도 그 묶음의 보이는 정점을 모두 돌린다.
+
+- `AppendEditorBatches`가 고른 행을 모을 때 일부만 고른 묶음도 넣는다. view마다 `VisibleInstances` 하나(`selectedInstances`)를 만들어 `DrawRows::instances`에 넘긴다. 셰이더는 바뀌지 않는다.
+- `DrawRows`를 만드는 곳은 둘이다: `SplitListRows`(Polyte)와 묶음을 붙이는 lambda(보통 메시). 집기와 선택이 같은 코드를 쓰므로, 선택일 때만 두 곳 모두 `selectedInstances`를 쓰게 인자로 나눈다. 한쪽만 바꾸면 그쪽이 묶음 전체의 외곽선을 그린다. 집기의 목록은 그대로다.
+- 일부만 고른 묶음은 보이는 chunk마다 `slots`에 고른 bit를 곱하고, 0이 된 chunk는 뺀다. 남은 것이 없으면 그 행을 뺀다. 전체를 고른 묶음은 보이는 목록을 그대로 옮긴다. 목록에 없는 묶음은 모두 그리는 것으로 다뤄지므로, 넘기는 묶음 행은 모두 목록에 있어야 한다.
+- 후보 번호(`firstInstance`)는 남은 chunk에서 다시 센다. 번호는 `slots`가 아니라 점유한 자리로 센다(`VisibleInstanceChunk`).
+- LOD 목록(`DrawRows::lods`)은 행과 chunk 번호로 찾으므로 그대로 쓴다. 인스턴스마다 LOD가 달라도 각자의 LOD로 그린다.
+- 보통 메시(`AppendInstanceBatches`)와 Polyte(`AppendPolyteListRows`의 `RowInstances`)가 같은 목록을 읽는다.
+
+**가상 텍스처.** 가상 텍스처에만 그리는 물체는 고르면 편집 화면에 보이고 먼저 다시 그린다(`VirtualTexturePrimitives.cpp`의 `IsHidden`, `IsEdited`). 일부만 고른 묶음은 고르지 않은 것으로 본다. 보이게 하면 묶음 전체가 갑자기 나타난다. 숨은 묶음에는 외곽선도 없다. 숨은 행은 `RenderInstanceVisible`이 꺼져 `visibleRows`에 들지 않고, 같은 까닭으로 뷰포트에서 집히지도 않는다. 숨길 물체를 보이는 view에서는 다른 묶음과 같이 집히고 외곽선도 나온다.
+
+**시험.** 렌더러 단위 시험: 고른 자리만 후보에 듦(보통 메시와 Polyte), LOD가 섞인 묶음, 화면 밖의 고른 자리, 전체와 일부를 함께 켬, 비운 자리를 다시 씀, `all` 뒤, 세대가 다른 자리, 선택만 바뀐 프레임에 `shapeFrame`과 이전 변환과 가상 텍스처가 그대로임, WPO와 custom data를 쓰는 묶음에서 선택만 바꾼 프레임에 `VirtualShadows().Invalidations()`가 비어 있음, 변환이 바뀐 바로 다음 프레임에 선택만 바꾸면 `ShapeChanges`와 이전 변환이 비어 있음, 고른 행과 고르지 않은 행이 섞인 화면에서 집기 묶음(`hitProxyBatches`)이 그대로임. WorldIntegration: 렌더 인스턴스를 다시 만든 뒤와 거부된 packet 뒤에 다시 보냄. Sandbox 장면 PK에 묶음 하나와 고른 자리 둘을 더해 외곽선이 그 둘레에만 있음을 확인한다.

@@ -28,6 +28,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
+#include "PrefabNativeEditData.h"
 #include "PrefabOverrideRecordTags.h"
 #include "PrefabOverrideSoftUses.h"
 
@@ -1055,6 +1056,8 @@ Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSav
     }
 
     Array<PrefabOverrideIssue> issues(out.overrides.addresses.GetAllocator());
+    HashMap<ObjectHandle, uint32> numbers(out.overrides.addresses.GetAllocator());
+    capture.numbers = &numbers;
     auto captured =
         CapturePrefabPlacement(*input.prefabs, input.variant, capture, out, &issues, failure);
     if (!issues.IsEmpty()) {
@@ -1069,7 +1072,7 @@ Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSav
         return PrefabEditForward<void>(failure, captured.Error(), asset);
     }
 
-    return Result<void>::Success();
+    return RefusePrefabInstanceNativeEditData(world, numbers, asset, failure);
 }
 
 // 두 별칭의 대상 주소(to, toPath)가 같은지다.
@@ -1495,6 +1498,21 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return Result<Out>::Failure(checked.Error());
     }
 
+    // 중첩 인스턴스 안의 native 편집 데이터도 바깥 prefab에 남지 않는다.
+    Array<ObjectHandle> nestedObjects(allocator);
+    if (auto reserved = nestedObjects.TryReserve(numbers.Size()); !reserved) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, reserved.Error(), asset);
+    }
+
+    for (const NestedNumber& number : numbers) {
+        (void)nestedObjects.TryPushBack(number.handle);
+    }
+
+    if (auto checked = RefusePrefabNativeEditData(world, nestedObjects.View(), asset, failure);
+        !checked) {
+        return Result<Out>::Failure(checked.Error());
+    }
+
     // shear 검사(15.29.3절 3).
     if (auto sheared = CheckNestedShear(world, placements.View(), numbers.View(), asset, failure);
         !sheared) {
@@ -1533,6 +1551,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                                  input.guids, encoded, failure, {}, nestedTargets);
             !made) {
             return PrefabEditForward<Out>(failure, made.Error(), asset);
+        }
+
+        if (auto checked = RefusePrefabActorsNativeEditData(world, input.roots, asset, failure);
+            !checked) {
+            return Result<Out>::Failure(checked.Error());
         }
 
         if (auto checked = ValidatePrefabNodeInfo(allocator, encoded.bytes.View(),

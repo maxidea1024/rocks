@@ -80,6 +80,11 @@ void WorldSettingsPanel::OnLevelChanged(EditorLevelSession&) noexcept {
     Follow();
 }
 
+void WorldSettingsPanel::OnLevelReadOnlyChanged(EditorLevelSession&) noexcept {
+    // 읽기 전용이 풀렸으니 편집 명령을 넘긴다.
+    Follow();
+}
+
 void WorldSettingsPanel::OnWorldSettingsChanged(void* owner, World&, ObjectHandle,
                                                 ObjectHandle) noexcept {
     // World 변경 도중이다 — 격자는 다음 프레임에 다시 건다(화면 트리 밖이면 바로).

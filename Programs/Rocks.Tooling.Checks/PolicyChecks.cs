@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -124,7 +126,7 @@ public static partial class PolicyChecks
         // 인스턴스화 금지는 리플렉션 헤더가 있을 수 있는 모든 소유 소스(Developer·시험·템플릿 포함)에 건다.
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             foreach (Match match in ReflectionTemplateInstantiation.Matches(code))
             {
                 int line = 1 + code.AsSpan(0, match.Index).Count('\n');
@@ -143,7 +145,7 @@ public static partial class PolicyChecks
 
             RuntimeStdAllowances.TryGetValue(relative, out Regex? allowance);
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 string checkedText = allowance is null ? text : allowance.Replace(text, " ");
@@ -216,7 +218,7 @@ public static partial class PolicyChecks
             if (!IdeInvisibleMacroAllowances.Contains(relative))
             {
                 int line = 0;
-                foreach (string text in WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8)).Split('\n'))
+                foreach (string text in WithoutCommentsAndLiterals(PolicySources.ReadText(path)).Split('\n'))
                 {
                     ++line;
                     if (IdeInvisibleMacro.IsMatch(text))
@@ -260,14 +262,14 @@ public static partial class PolicyChecks
                 }
                 else if (ReincludedWindowsHeaders.Contains(relative, StringComparer.Ordinal))
                 {
-                    if (!HasWindowsOnlyGuard(File.ReadAllText(path, StrictUtf8), reincluded: true))
+                    if (!HasWindowsOnlyGuard(PolicySources.ReadText(path), reincluded: true))
                     {
                         failures.Add(new(relative, 1, "platform-boundary",
                             "this Platform/Win64 header is included repeatedly: it has no #pragma once and wraps its content in " +
                             "#if ROCKS_PLATFORM_WINDOWS after #include <Base/Compiler.h>"));
                     }
                 }
-                else if (!HasWindowsOnlyGuard(File.ReadAllText(path, StrictUtf8), reincluded: false))
+                else if (!HasWindowsOnlyGuard(PolicySources.ReadText(path), reincluded: false))
                 {
                     failures.Add(new(relative, 1, "platform-boundary",
                         "Platform/Win64 header must wrap its content in #if ROCKS_PLATFORM_WINDOWS after #include <Base/Compiler.h>"));
@@ -470,7 +472,7 @@ public static partial class PolicyChecks
 
     public static IReadOnlyList<CheckFailure> CompilationDatabase(string path)
     {
-        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path, StrictUtf8));
+        using JsonDocument document = JsonDocument.Parse(PolicySources.ReadText(path));
         List<CheckFailure> failures = [];
         if (document.RootElement.ValueKind != JsonValueKind.Array || document.RootElement.GetArrayLength() == 0)
         {
@@ -536,7 +538,7 @@ public static partial class PolicyChecks
             }
 
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 string trimmed = text.TrimStart();
@@ -563,9 +565,15 @@ public static partial class PolicyChecks
     /// </summary>
     public static IReadOnlyList<string> NativeSources(string root, IReadOnlyList<string>? folders = null)
     {
+        folders ??= OwnedSourceRoots;
+        return PolicySources.List(root, "native:" + string.Join('|', folders), () => FindNativeSources(root, folders));
+    }
+
+    private static string[] FindNativeSources(string root, IReadOnlyList<string> folders)
+    {
         IReadOnlyList<string> upstream = UpstreamDirectories(root);
         IReadOnlySet<string> offline = OfflineBuildSources(root);
-        return Files(root, folders ?? OwnedSourceRoots).Where(path =>
+        return Files(root, folders).Where(path =>
                 Path.GetExtension(path).ToLowerInvariant() is ".h" or ".c" or ".cpp" or ".mm" &&
                 !offline.Contains(Relative(root, path)) &&
                 !upstream.Any(directory => Relative(root, path).StartsWith(directory, StringComparison.Ordinal)))
@@ -597,7 +605,10 @@ public static partial class PolicyChecks
     /// 유효한 manifest가 선언한 외부 원본 디렉터리(저장소 상대, '/'로 끝남)다. manifest 오류는 여기서 무시하고
     /// <see cref="ThirdParty"/>가 보고한다(무시된 라이브러리의 원본은 제외되지 않으므로 다른 검사에서도 드러난다).
     /// </summary>
-    internal static IReadOnlyList<string> UpstreamDirectories(string root)
+    internal static IReadOnlyList<string> UpstreamDirectories(string root) =>
+        PolicySources.List(root, "upstream", () => FindUpstreamDirectories(root));
+
+    private static List<string> FindUpstreamDirectories(string root)
     {
         List<string> directories = [];
         foreach (string library in ThirdPartyManifest.LibraryDirectories(root))
@@ -626,18 +637,81 @@ public static partial class PolicyChecks
             throw new DirectoryNotFoundException(root);
         }
 
-        EnumerationOptions options = new()
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            IgnoreInaccessible = false
-        };
         // folders는 '/'로 적으므로 GetFullPath로 구분자를 맞춘다. Path.Combine만 쓰면 Windows에서 같은 파일의 경로가 찾은 폴더에 따라
         // 달라져(C:\r\A/B\x.h와 C:\r\A\B\x.h) 경로끼리 비교하는 검사가 맥·리눅스와 다른 답을 낸다.
         return folders.Select(folder => Path.GetFullPath(folder, root)).Where(Directory.Exists)
-            .SelectMany(folder => Directory.EnumerateFiles(folder, "*", options))
-            .Where(path => !Relative(root, path).Split('/').Any(part => part is "bin" or "obj" or "__pycache__" or "node_modules"))
+            .SelectMany(folder => PolicySources.List(root, "files:" + folder, () => FilesBelow(root, folder)))
             .OrderBy(path => Relative(root, path), StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>소스 최상위 폴더에 있는 모든 파일이다(링크와 산출물 폴더는 뺀다).</summary>
+    internal static IEnumerable<string> OwnedFiles(string root) => Files(root, OwnedSourceRoots);
+
+    /// <summary>path가 <see cref="OwnedFiles"/>가 훑는 폴더 안인가다. 그렇고 링크가 없었다면 목록에 없는 파일은 없는 파일이다.</summary>
+    internal static bool IsListed(string root, string path)
+    {
+        string[] parts = Relative(root, path).Split('/');
+        return OwnedSourceRoots.Contains(parts[0]) && !parts.Any(IsOutputFolder);
+    }
+
+    private static bool IsOutputFolder(string name) => name is "bin" or "obj" or "__pycache__" or "node_modules";
+
+    // folder가 소스 최상위 폴더 안이면 그 폴더의 목록에서 고른다. 목록을 나눠 쓰지 않을 때는 최상위 폴더를 다 훑는 것이 더 비싸므로 바로 훑는다.
+    private static IReadOnlyList<string> FilesBelow(string root, string folder)
+    {
+        string? parent = PolicySources.Shares(root)
+            ? OwnedSourceRoots.Select(owned => Path.GetFullPath(owned, root)).FirstOrDefault(owned => folder.StartsWith(owned + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            : null;
+        if (parent is null)
+        {
+            return FindFiles(root, folder);
+        }
+
+        string prefix = folder + Path.DirectorySeparatorChar;
+        string[] files = [.. PolicySources.List(root, "files:" + parent, () => FindFiles(root, parent)).Where(path => path.StartsWith(prefix, StringComparison.Ordinal))];
+        // 링크 너머의 폴더는 최상위 목록에 없다. 그때는 folder에서 바로 훑는다.
+        return files.Length != 0 ? files : FindFiles(root, folder);
+    }
+
+    // folder 아래의 모든 파일이다. 링크와 산출물 폴더는 뺀다.
+    private static List<string> FindFiles(string root, string folder)
+    {
+        if (Relative(root, folder).Split('/').Any(IsOutputFolder))
+        {
+            return [];
+        }
+
+        EnumerationOptions options = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
+        ConcurrentQueue<string> files = [];
+        ParallelReads.Walk([folder], directory =>
+        {
+            List<string> directories = [];
+            foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", options))
+            {
+                if (IsOutputFolder(entry.Name))
+                {
+                    continue;
+                }
+
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    PolicySources.SkippedLink(root);
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                {
+                    directories.Add(entry.FullName);
+                }
+                else
+                {
+                    files.Enqueue(entry.FullName);
+                }
+            }
+
+            return directories;
+        });
+        return [.. files];
     }
 
     private static IReadOnlyList<CheckFailure> Scan(string root, IReadOnlyList<string> folders,
@@ -656,7 +730,7 @@ public static partial class PolicyChecks
         string message, List<CheckFailure> failures)
     {
         int line = 0;
-        foreach (string text in File.ReadLines(path, StrictUtf8))
+        foreach (string text in PolicySources.ReadLines(path))
         {
             if (pattern.IsMatch(text))
             {
@@ -683,28 +757,49 @@ public static partial class PolicyChecks
     // 리터럴(/.../)은 알아보지 않는다(그 안의 따옴표가 줄 끝까지 리터럴로 읽힌다 — 근사).
     internal static string WithoutTypeScriptComments(string text) => Blanked(text, keepLiterals: true, templateLiterals: true);
 
+    private static readonly SearchValues<char> BlankedStarts = SearchValues.Create("/R`\"'");
+
     private static string Blanked(string text, bool keepLiterals, bool templateLiterals = false)
     {
         StringBuilder result = new(text.Length);
         int index = 0;
         void Blank(int end)
         {
-            for (; index < end && index < text.Length; ++index)
+            end = Math.Min(end, text.Length);
+            while (index < end)
             {
-                result.Append(text[index] == '\n' ? '\n' : ' ');
+                int newline = text.IndexOf('\n', index, end - index);
+                int stop = newline < 0 ? end : newline;
+                result.Append(' ', stop - index);
+                index = stop;
+                if (newline >= 0)
+                {
+                    result.Append('\n');
+                    ++index;
+                }
             }
         }
 
         void Keep(int end)
         {
-            for (; index < end && index < text.Length; ++index)
+            end = Math.Min(end, text.Length);
+            if (index < end)
             {
-                result.Append(text[index]);
+                result.Append(text, index, end - index);
+                index = end;
             }
         }
 
         while (index < text.Length)
         {
+            // 아래 갈래가 시작하는 글자가 나올 때까지는 그대로 옮긴다.
+            int special = text.AsSpan(index).IndexOfAny(BlankedStarts);
+            Keep(special < 0 ? text.Length : index + special);
+            if (index >= text.Length)
+            {
+                break;
+            }
+
             char c = text[index];
             char next = index + 1 < text.Length ? text[index + 1] : '\0';
             if (c == '/' && next == '/')

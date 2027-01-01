@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/CookUnavailableType.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -88,13 +89,15 @@ constexpr usize CookTightClosure = 1;
 // 쿠킹 한 번의 출력이다.
 struct PrefabCookOutput {
     explicit PrefabCookOutput(Allocator& allocator) noexcept
-        : sink(allocator), sidecar(allocator), warnings(allocator) {
+        : sink(allocator), sidecar(allocator), warnings(allocator), bodyTypes(allocator) {
     }
 
     MemoryPackageSink sink;
     MemoryPackageSink sidecar;
     AssetDiagnostic failure;
     Array<CookDiagnostic> warnings;
+    // 처리기가 알린 본문 타입이다(CookContext::bodyTypes).
+    Array<TypeId> bodyTypes;
     ContentHash contentHash{};
 };
 
@@ -348,6 +351,7 @@ struct PrefabCookScene {
         context.failure = &out.failure;
         context.dependencies = &opener;
         context.warnings = &out.warnings;
+        context.bodyTypes = &out.bodyTypes;
         auto cooked = (processor != nullptr ? *processor : rig.processor).Cook(context);
         out.contentHash = context.contentHash;
         return cooked;
@@ -752,6 +756,16 @@ TEST(PrefabCook_EditorOnlyStripped) {
         CHECK(row.type != GeneratedType<EditorMarkerActor>::Id());
     }
 
+    // 실행기에 알리는 타입은 쿠킹 원형의 표다(BuildTargets 3.15절 BD66 — 빠진 노드의 타입은 없다).
+    REQUIRE(out.bodyTypes.Size() >= game->Graphs()[0].types.Size());
+    bool hasActor = false;
+    for (const TypeId& type : out.bodyTypes) {
+        CHECK(type != GeneratedType<EditorMarkerComponent>::Id() &&
+              type != GeneratedType<EditorMarkerActor>::Id());
+        hasActor = hasActor || type == GeneratedType<SubobjectActor>::Id();
+    }
+
+    CHECK(hasActor);
     auto spawned = scene.SpawnGame(game);
     REQUIRE(spawned);
     World& gameWorld = *scene.game;
@@ -1170,6 +1184,49 @@ TEST(PrefabCook_SharedNestedResolvedOnce) {
     PrefabCookOutput b(scene.Alloc());
     REQUIRE(scene.Cook(CookSecondOuterId, b));
     CHECK(scene.rig.processor.Archetypes().Size() == afterFirst + 1);
+}
+
+// 중첩 prefab의 본문에 게임이 모르는 타입이 있으면 바깥의 유도 키가 바뀐다(Docs/Design/BuildTargets
+// 3.15절 BD66). 본문에 없는 타입이면 그대로다.
+TEST(PrefabCook_DerivedKeyFollowsUnavailableTypes) {
+    PrefabCookScene scene("prefab-cook-unavailable");
+    REQUIRE(scene.ready);
+    ObjectHandle body{};
+    REQUIRE(SaveCookOuter(scene.save, OuterId, FirstInstance, body));
+    // SaveActor는 중첩 잎(PrefabId)에만 있다.
+    World& author = *scene.save.scene.author;
+    auto level = author.With<Actor>(scene.save.scene.authored,
+                                    [](Actor& value) noexcept { return value.GetLevel(); });
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto extra = author.SpawnActor<SaveActor>(params);
+    REQUIRE(extra);
+    const ObjectHandle leafRoots[] = {scene.save.scene.authored, extra.Value()};
+    REQUIRE(SavePrefab(scene.Alloc(), *scene.save.scene.set, scene.save.scene.lock, author,
+                       MakePrefabBodySaveInput(leafRoots), FixedId(PrefabId)));
+    auto original = scene.Derived(OuterId, scene.rig.processor);
+    REQUIRE(original);
+    const struct {
+        TypeId type;
+        bool changes;
+    } cases[] = {{GeneratedType<SubobjectActor>::Id(), true},
+                 {GeneratedType<SaveActor>::Id(), true},
+                 {GeneratedType<PrefabSoftActor>::Id(), false}};
+    for (const auto& item : cases) {
+        const CookUnavailableType row{.type = item.type,
+                                      .typeName = String(scene.Alloc()),
+                                      .plugin = String(scene.Alloc()),
+                                      .module = String(scene.Alloc())};
+        DefaultCookProcessor fallback;
+        CookProcessorTable table(scene.Alloc(), scene.Types(), fallback);
+        table.SetUnavailableTypes(Span<const CookUnavailableType>(&row, 1));
+        PrefabCookProcessor processor(scene.Alloc());
+        REQUIRE(RegisterPrefabCookProcessor(&processor, table));
+        auto key = scene.Derived(OuterId, processor);
+        REQUIRE(key);
+        CHECK(!(key.Value() == original.Value()) == item.changes);
+    }
 }
 
 // 유도 키는 대상 구성 닫힘 prefab들의 본문 타입을 따른다(16.37.2절 C8): 자기 본문 타입이 바뀌면

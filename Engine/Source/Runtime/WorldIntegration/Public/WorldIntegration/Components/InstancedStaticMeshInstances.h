@@ -38,10 +38,23 @@ public:
     Result<void> Assign(Array<InstancedStaticMeshInstanceData>&& instances,
                         Array<float>&& customData, int32 numCustomDataFloats) noexcept;
 
+    // 인스턴스마다의 random(머티리얼의 PerInstanceRandom)을 직접 준다. 주지 않으면 seed와 번호로
+    // 정해져, 하나를 지우면 뒤 인스턴스의 값이 모두 바뀐다. Assign 뒤, Prepare 앞에 부른다:
+    // Assign은 앞에 준 random을, SetRandoms는 앞에 준비한 값을 버린다. 오류(바뀌지 않는다): 길이가
+    // 인스턴스 수와 다르거나 0 이상 1 미만이 아닌 값이 있으면 InvalidArgument, 다른 allocator의
+    // 배열을 복사하지 못하면 OutOfMemory다.
+    //
+    // 사용 예(식생이 식물마다 정해진 값을 준다):
+    //   auto assigned = plants.Assign(Move(placed), Array<float>(allocator), 0);
+    //   if (assigned) { assigned = plants.SetRandoms(Move(randoms)); }
+    //   if (assigned) { assigned = plants.Prepare(0); }
+    Result<void> SetRandoms(Array<float>&& randoms) noexcept;
+
     // 렌더러에 보낼 배열과 묶음 경계를 미리 만든다. 부르지 않아도 된다: 그때는 게임 스레드가
     // 만든다. randomSeed는 컴포넌트의 EffectiveRandomSeed와 같아야 쓰인다(다르면 게임 스레드가
-    // 다시 만든다). meshBounds는 메시의 bounds다. 없거나 컴포넌트가 읽은 메시와 다르면 경계는 게임
-    // 스레드가 구한다. 오류: 할당 실패(담은 인스턴스는 그대로다).
+    // 다시 만든다. SetRandoms로 준 random이 있으면 seed를 보지 않는다). meshBounds는 메시의
+    // bounds다. 없거나 컴포넌트가 읽은 메시와 다르면 경계는 게임 스레드가 구한다. 오류: 할당
+    // 실패(담은 인스턴스는 그대로다).
     Result<void> Prepare(int32 randomSeed, const ComponentBounds* meshBounds = nullptr) noexcept;
 
     int32 Count() const noexcept {
@@ -58,6 +71,11 @@ public:
 
     Span<const float> CustomData() const noexcept {
         return customData_.View();
+    }
+
+    // SetRandoms로 준 random이다. 주지 않았으면 비었다.
+    Span<const float> Randoms() const noexcept {
+        return randoms_.View();
     }
 
     // 인스턴스 scale의 절댓값 가운데 가장 큰 축이다(Assign이 구한다). 인스턴스가 없으면 0이다.
@@ -80,6 +98,7 @@ private:
     Allocator* allocator_;
     Array<InstancedStaticMeshInstanceData> instances_;
     Array<float> customData_;
+    Array<float> randoms_;
     int32 numCustomDataFloats_ = 0;
     float largestScale_ = 0.0f;
     SharedPtr<const render::RenderInstancePayload> payload_;

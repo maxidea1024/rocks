@@ -225,6 +225,17 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
     return true;
 }
 
+void WorldDocument::SyncActorList() noexcept {
+    const uint64 revision = world_.OutlinerListRevision();
+    if (revision == seenListRevision_) {
+        return;
+    }
+
+    seenListRevision_ = revision;
+    (void)Selection().PruneUnselectable();
+    NotifyActorListChanged();
+}
+
 bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
     // 판정 오류는 고르지 않는다(41장 41.5절 1 — "보임"으로 바꾸지 않는다).
     auto listed = IsListedInEditor(world_, object);

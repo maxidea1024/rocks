@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/CookUnavailableType.h>
 #include <AssetNugget/NuggetKey.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
@@ -27,8 +28,10 @@ public:
     WorldBodyCookKeyRows(const WorldBodyCookKeyRows&) = delete;
     WorldBodyCookKeyRows& operator=(const WorldBodyCookKeyRows&) = delete;
 
-    // 지문을 구할 등록소를 건다(다른 등록소면 기억을 비운다).
-    void Bind(TypeRegistry* types) noexcept;
+    // 지문을 구할 등록소(다른 등록소면 기억을 비운다)와, 쿠킹 대상의 게임이 모르는 타입
+    // (CookProcessorTable::UnavailableTypes — 빌린다)을 건다. 처리기는 테이블에 등록할 때마다
+    // 부른다.
+    void Bind(TypeRegistry* types, Span<const CookUnavailableType> unavailable) noexcept;
 
     // 기억한 지문을 비운다. 같은 등록소라도 타입 등록이 바뀌면(Sparks 프로그램을 갈아 끼움) 부른다.
     void Clear() noexcept {
@@ -42,7 +45,9 @@ public:
     // types를 Guid 순으로 정렬하고 중복을 하나로 줄인 뒤 행을 쓴다: 목록 길이, 타입마다 Guid와
     // 상태 — 지문을 구했으면 0·스키마 버전·Cooked 클래스 기본값 지문·subobject 지문 목록·
     // EditorOnly 표지, 못 구했으면(미등록·기본값 레코드 실패) 1·오류 코드(키를 막지 않는다 — 쿠킹이
-    // 그 진단으로 실패한다). 오류: 등록소 없음 InvalidArgument, 할당 실패.
+    // 그 진단으로 실패한다). 게임이 모르는 타입은 그 앞에 2를 하나 더 쓴다(플러그인을 켜고 끄면 그
+    // 타입을 쓰는 본문만 다시 쿠킹한다 — BuildTargets 3.15절 BD66). 오류: 등록소 없음
+    // InvalidArgument, 할당 실패.
     Result<void> Write(NuggetKeyWriter& writer, Array<TypeId>& types) const noexcept;
 
 private:
@@ -60,6 +65,7 @@ private:
 
     Allocator* allocator_;
     TypeRegistry* types_ = nullptr;
+    Span<const CookUnavailableType> unavailable_{};
     // 타입 Guid 순이다.
     mutable Array<Cached> cached_;
 };

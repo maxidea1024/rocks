@@ -243,11 +243,13 @@ public static partial class PolicyChecks
             AttributesToSkip = 0,
             IgnoreInaccessible = false
         };
-        var enumeration = new FileSystemEnumerable<string>(upstream, (ref FileSystemEntry entry) => entry.ToFullPath(), options)
+        var enumeration = new FileSystemEnumerable<(string Path, FileAttributes Attributes)>(upstream,
+            (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes), options)
         {
             ShouldRecursePredicate = (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0
         };
-        foreach (string entry in enumeration)
+        List<string> files = [];
+        foreach ((string entry, FileAttributes attributes) in enumeration)
         {
             string relative = Path.GetRelativePath(upstream, entry).Replace('\\', '/');
             if (SystemMetadataFiles.Contains(Path.GetFileName(entry)))
@@ -255,16 +257,23 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            if (IsLink(entry))
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
             {
                 Fail($"{relativeUpstream}/{relative}", 0, "links are not allowed in upstream sources");
                 continue;
             }
 
-            if (File.Exists(entry))
+            if ((attributes & FileAttributes.Directory) == 0)
             {
-                actual.Add(relative, File.ReadAllBytes(entry));
+                files.Add(entry);
             }
+        }
+
+        var contents = new byte[files.Count][];
+        ParallelReads.For(files.Count, index => contents[index] = File.ReadAllBytes(files[index]));
+        for (int index = 0; index < contents.Length; ++index)
+        {
+            actual.Add(Path.GetRelativePath(upstream, files[index]).Replace('\\', '/'), contents[index]);
         }
 
         foreach ((string file, string hash) in manifest.Files)
@@ -509,7 +518,7 @@ public static partial class PolicyChecks
         {
             glueAllowed.TryGetValue(Path.GetFullPath(path), out string? glueLibrary);
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 Match include = IncludeDirective.Match(text);
@@ -553,7 +562,7 @@ public static partial class PolicyChecks
     /// 이기는 컴파일러 규칙대로 해석한다(<c>-x</c>·<c>-x&lt;lang&gt;</c>·<c>--language</c>·<c>/TC</c>·<c>/TP</c>, std 지정).
     /// <list type="bullet">
     /// <item>정확히 <c>.c</c>인 파일: C 모드와 C17이어야 하고 외부 라이브러리 루트(<see cref="ThirdPartyManifest.ThirdPartyRoots"/>) 아래에만
-    /// 있어야 한다.</item>
+    /// 있어야 한다. 그 라이브러리의 manifest가 <c>cStandard</c>로 C23을 고르면 C17 대신 C23이어야 한다.</item>
     /// <item>정확히 <c>.m</c>인 파일: Objective-C 모드와 C17이어야 하고 외부 라이브러리 루트 아래에만 있어야 한다(Apple glue).</item>
     /// <item>정확히 <c>.mm</c>인 파일: Objective-C++ 모드와 C++23이어야 한다.</item>
     /// <item>그 밖의 파일: C++ 모드와 C++23이어야 한다.</item>
@@ -622,13 +631,23 @@ public static partial class PolicyChecks
                     : "C source must be compiled in C mode (" + (windows ? "/TC" : "-x c") + ")");
             }
 
-            if (standard != "c17")
-            {
-                Fail("C source must use the C17 standard");
-            }
-
             string full = directory != null && !Path.IsPathRooted(file) ? Path.Combine(directory, file) : file;
             string normalized = Path.GetFullPath(full).Replace('\\', '/');
+            bool c23 = false;
+            try
+            {
+                c23 = !objectiveC && DeclaresC23(normalized);
+            }
+            catch (FormatException error)
+            {
+                Fail("the C standard of the library is unknown, because its ThirdParty.json is invalid: " + error.Message);
+            }
+
+            if (standard != (c23 ? "c23" : "c17"))
+            {
+                Fail(c23 ? "C source of a library that declares cStandard must use the C23 standard" : "C source must use the C17 standard");
+            }
+
             if (!ThirdPartyManifest.ThirdPartyRoots.Any(parent => normalized.Contains("/" + parent + "/", StringComparison.Ordinal)))
             {
                 Fail("C sources are allowed only for third-party libraries under " + string.Join(" or ", ThirdPartyManifest.ThirdPartyRoots));
@@ -649,5 +668,26 @@ public static partial class PolicyChecks
         }
 
         return failures;
+    }
+
+    // 이 C 파일을 담은 외부 라이브러리의 manifest가 C23을 고르는가. 라이브러리 폴더 밖의 파일이거나 manifest가 없으면 거짓이다.
+    // manifest가 잘못됐으면 FormatException이다.
+    private static bool DeclaresC23(string file)
+    {
+        foreach (string parent in ThirdPartyManifest.ThirdPartyRoots)
+        {
+            string marker = "/" + parent + "/";
+            int start = file.IndexOf(marker, StringComparison.Ordinal);
+            int end = start < 0 ? -1 : file.IndexOf('/', start + marker.Length);
+            if (end < 0)
+            {
+                continue;
+            }
+
+            string library = file[..end];
+            return File.Exists(library + "/ThirdParty.json") && ThirdPartyManifest.Read(library).C23;
+        }
+
+        return false;
     }
 }

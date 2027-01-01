@@ -1118,7 +1118,6 @@ Result<void> AnimationBlendDetails::AddBoneProfile(InspectorLayoutBuilder& layou
             if (!isKnown) {
                 row.nameWarning = MissingProfileText.Format({{"Name", NameText(shape_.profile)}});
                 row.nameWarningIsError = true;
-                row.toolTip = row.nameWarning.Clone();
             }
         }
 

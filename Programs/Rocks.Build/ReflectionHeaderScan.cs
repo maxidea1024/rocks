@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Rocks.Tooling.Common;
 
@@ -149,6 +150,50 @@ public static class ReflectionHeaderScan
         return snapshot.Search<string>([nameof(MarkedOutside), root, .. skipped],
             () => [.. Headers(root, skipped, snapshot).Where(path => (snapshot.Marks(path, ReadMarks) & HeaderMarks.Reflection) != 0)
                 .Order(StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// moduleDirectories(절대 경로)의 헤더를 나란히 읽어 표지를 snapshot에 채운다. 뒤의 찾기는 모듈마다 차례로 도므로, 여기서 읽어 두지 않으면
+    /// 헤더 수천 개를 하나씩 연다. 결과는 바뀌지 않는다: 읽지 못한 것은 넘어가고, 그 헤더를 쓰는 찾기가 같은 오류를 낸다.
+    /// </summary>
+    /// <param name="moduleDirectories">읽을 모듈 폴더. <see cref="SkippedFolders"/> 이름의 폴더와 디렉터리 링크에는 들어가지 않는다.</param>
+    /// <param name="excluded">들어가지 않을 폴더(다른 모듈의 폴더). moduleDirectories에 든 폴더는 그 차례에 읽는다.</param>
+    /// <param name="snapshot">채울 기억.</param>
+    public static void ReadAhead(IEnumerable<string> moduleDirectories, IEnumerable<string> excluded, SourceTreeSnapshot snapshot)
+    {
+        HashSet<string> others = excluded.Select(Path.GetFullPath).ToHashSet(PathComparer);
+        var headers = new ConcurrentBag<string>();
+        ParallelReads.Walk(moduleDirectories.Select(Path.GetFullPath).Distinct(PathComparer), directory =>
+        {
+            SourceDirectory? listing = null;
+            Attempt(() => listing = snapshot.Directory(directory));
+            if (listing is null)
+            {
+                return [];
+            }
+
+            foreach (string file in listing.Files.Where(file => file.EndsWith(HeaderExtension, StringComparison.Ordinal)))
+            {
+                headers.Add(Path.GetFullPath(Path.Join(directory, file)));
+            }
+
+            return [.. listing.Directories.Where(child => !child.Link && !SkippedFolders.Contains(child.Name))
+                .Select(child => Path.GetFullPath(Path.Join(directory, child.Name))).Where(child => !others.Contains(child))];
+        });
+        string[] paths = [.. headers.Distinct(PathComparer)];
+        ParallelReads.For(paths.Length, index => Attempt(() => snapshot.Marks(paths[index], ReadMarks)));
+    }
+
+    private static void Attempt(Action read)
+    {
+        try
+        {
+            read();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // snapshot이 오류도 기억한다. 이 헤더를 쓰는 찾기가 정해진 순서로 같은 오류를 낸다.
+        }
     }
 
     // path(헤더 파일)의 표지다. 파일을 byte로 한 번 읽어 두 종류를 함께 판정한다. 표지 낱말(ROCKS_ + 꼬리)이 없으면 문자열로 바꾸지 않는다 —

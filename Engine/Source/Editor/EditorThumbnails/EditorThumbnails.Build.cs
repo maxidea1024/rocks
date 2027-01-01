@@ -20,12 +20,12 @@ public sealed class EditorThumbnails : EngineModuleRules
     // ModuleLoader and EditorShellApi: the module entry and finding the shell. EditorFramework: the shell extensions and the thumbnail jobs.
     // AssetRuntime, ObjectRuntime, MetaSchema and Task: loading the asset. CurveAssets and Curves: the curves that are drawn. RasterCodec: the
     // image. UiCore: the texture id of the job interface. AssetDatabase, AudioAssets: the editor package that keeps the source samples of a sound
-    // clip and their format. EditorViewport: the mesh thumbnail job. Animation and Mesh: the types of the skeletal kinds. Prefab, World and
-    // WorldIntegration: the prefab instance on the stage and its mesh components. Collision and PhysicsAssets: the texels of a physical material mask.
+    // clip and their format. EditorViewport: the mesh thumbnail job and the actors on the stage. Animation and Mesh: the types of the skeletal kinds. Prefab and
+    // World: the prefab instance on the stage. Collision and PhysicsAssets: the texels of a physical material mask.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "AssetRuntime", "ObjectRuntime", "MetaSchema", "Task", "CurveAssets", "Curves",
-        "RasterCodec", "UiCore", "AssetDatabase", "AudioAssets", "EditorViewport", "Animation", "Mesh", "Prefab", "World", "WorldIntegration",
+        "RasterCodec", "UiCore", "AssetDatabase", "AudioAssets", "EditorViewport", "Animation", "Mesh", "Prefab", "World",
         "Collision", "PhysicsAssets"
     ];
 }

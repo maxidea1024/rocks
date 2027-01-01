@@ -72,7 +72,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, [.. RuntimeRoots, "Templates"]))
         {
             string relative = Relative(root, path);
-            string original = File.ReadAllText(path, StrictUtf8);
+            string original = PolicySources.ReadText(path);
             if (relative.StartsWith(CVarModuleDirectory, StringComparison.Ordinal) &&
                 Path.GetFileName(relative).StartsWith("CVar", StringComparison.Ordinal))
             {

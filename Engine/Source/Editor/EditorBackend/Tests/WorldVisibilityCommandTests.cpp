@@ -143,8 +143,13 @@ struct VisibilityCounter final : editor::DocumentListener {
         ++changes;
     }
 
+    void OnActorListChanged(const editor::EditDocument&) noexcept override {
+        ++lists;
+    }
+
     uint32 revisions = 0;
     uint32 changes = 0;
+    uint32 lists = 0;
 };
 
 // 명령·undo·redo마다 OnVisibilityChanged가 한 번이고 revision 통지는 없다.
@@ -164,6 +169,36 @@ TEST(WorldCommands_SetActorsHiddenNotifiesListeners) {
     CHECK(counter.changes == 2);
     REQUIRE(fixture.document->History().Redo());
     CHECK(counter.changes == 3 && counter.revisions == 0);
+    fixture.document->RemoveListener(counter);
+}
+
+// 목록에서 빠진 Actor와 그 Component는 선택에서 기록 없이 빠지고 다시 고를 수 없다. 알림은 값이
+// 바뀐 뒤 한 번이다.
+TEST(WorldDocument_UnlistedActorsLeaveTheSelection) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle kept = fixture.Spawn();
+    const ObjectHandle dropped = fixture.Spawn();
+    REQUIRE(!kept.IsNull() && !dropped.IsNull());
+    auto part = fixture.world->AddComponent<SceneComponent>(dropped);
+    REQUIRE(part);
+    VisibilityCounter counter;
+    REQUIRE(fixture.document->AddListener(counter));
+    editor::SelectionSet& selection = fixture.document->Selection();
+    const ObjectHandle all[] = {kept, dropped, part.Value()};
+    REQUIRE(selection.Apply({editor::SelectionMode::Replace, all}));
+    REQUIRE(selection.Elements().Size() == 3);
+    const usize undoBefore = fixture.document->History().UndoCount();
+    REQUIRE(fixture.world->With<Actor>(
+        dropped, [](Actor& actor) noexcept { actor.SetListedInOutliner(false); }));
+    fixture.document->SyncActorList();
+    fixture.document->SyncActorList();
+    CHECK(counter.lists == 1 && counter.revisions == 0 && counter.changes == 0);
+    REQUIRE(selection.Elements().Size() == 1);
+    CHECK(selection.Elements()[0] == kept);
+    CHECK(fixture.document->History().UndoCount() == undoBefore);
+    CHECK(!fixture.document->IsSelectable(dropped) &&
+          !fixture.document->IsSelectable(part.Value()));
     fixture.document->RemoveListener(counter);
 }
 

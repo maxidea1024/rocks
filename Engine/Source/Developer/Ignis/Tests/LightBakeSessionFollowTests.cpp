@@ -116,9 +116,14 @@ struct FollowScene : PreviewScene {
 
     // 처음 구울 때까지 부른다. 그 바로 뒤에 고치면 worker가 이미 끝났어도 저장하기 전이다.
     bool StartBaking(LightBakeSession& session, const LightBakeRequest& request) noexcept {
-        return session.Start(GetWorld(), request).IsOk() &&
-               session.State() == LightBakeState::Extracting &&
-               PumpUntil(session, LightBakeState::Baking);
+        const bool isBaking = session.Start(GetWorld(), request).IsOk() &&
+                              session.State() == LightBakeState::Extracting &&
+                              PumpUntil(session, LightBakeState::Baking);
+        if (!isBaking) {
+            PrintProblems(session.Outcome());
+        }
+
+        return isBaking;
     }
 
     // 굽기를 시작해 stage에 이른다. 앞의 시험이 장면을 고쳤어도 된다.
@@ -429,7 +434,10 @@ TEST(LightBakeSessionFollow_WaitsForQuiet) {
     REQUIRE(session.Update(&scene.GetWorld()));
     CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Waiting});
     REQUIRE(session.FlushEdits(scene.GetWorld()));
-    CHECK(session.EditStatus() == LightBakeEditStatus{LightBakeEditState::Updating});
+    // 다 구운 worker는 물러나라는 즉시 끝날 수 있다. 그러면 고친 장면의 worker가 이미 떴다.
+    const LightBakeEditStatus flushed = session.EditStatus();
+    CHECK((flushed == LightBakeEditStatus{LightBakeEditState::Updating} ||
+           flushed == LightBakeEditStatus{.state = LightBakeEditState::Current, .restarts = 1}));
     CHECK(scene.Finish(session) == LightBakeResult::Succeeded);
     CHECK(session.Outcome().restarts == 1);
     CHECK(session.FlushEdits(scene.GetWorld()).Error() == ErrorCode::InvalidArgument);

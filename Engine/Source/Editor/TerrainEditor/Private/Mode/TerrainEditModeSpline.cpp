@@ -305,14 +305,14 @@ bool TerrainEditMode::OnClick(editor::EditorViewportView& view,
 
 bool TerrainEditMode::OnPicked(editor::EditorViewportView& view,
                                const editor::EditorViewportClick& click,
-                               ObjectHandle component) noexcept {
+                               const editor::EditorPickedItem& item) noexcept {
     if (!PicksSplines(click)) {
         return false;
     }
 
     RefreshStale();
     if (kind_ == TerrainToolKind::Splines && !IsDraggingSpline()) {
-        SelectSpline(view, TerrainSplinePicking::FindOfMesh(target_->GetWorld(), component),
+        SelectSpline(view, TerrainSplinePicking::FindOfMesh(target_->GetWorld(), item.component),
                      click.pointer.modifiers.shift);
     }
 

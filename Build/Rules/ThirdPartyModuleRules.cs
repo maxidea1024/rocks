@@ -105,6 +105,8 @@ public abstract class ThirdPartyModuleRules : ModuleRules
             // Exceptions only for the C++ translation units of a library that catches all of them at its C API (Embree, Docs/Design/Ignis
             // section 14.10.2).
             Exceptions = manifest.Exceptions,
+            // C23 only for the C translation units of a library that uses a C23 feature (Docs/Design/Compression.ko.md section 3.3).
+            CStandard = manifest.C23 ? CLanguageStandard.C23 : CLanguageStandard.C17,
             // Third-party code has no module lifetime object, so it stays out of the module table (Docs/Design/ModuleLoader section 3.1).
             ThirdParty = true
         };
