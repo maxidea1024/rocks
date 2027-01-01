@@ -442,7 +442,8 @@ TEST(StructuralHold_RestoreActorSkipsVanishedSubobject) {
 }
 
 // 지운 사이에 root 선언이 바뀌었으면 새 root가 옛 root의 자리와 부착 부모를 이어받고, 그 아래
-// 선언 부분도 자리를 지킨다.
+// 선언 부분도 자리를 지킨다. 시험 클래스의 새 root는 옛 root와 이름이 같아 붙잡아 둔 handle을 다시
+// 받는다. 옛 값이 아니라 기본값인지로 새로 만든 것임을 본다.
 TEST(StructuralHold_RestoreActorNewRootInheritsPlace) {
     HoldFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -461,6 +462,9 @@ TEST(StructuralHold_RestoreActorNewRootInheritsPlace) {
     const ObjectHandle oldRoot = rootOf(actor.Value());
     const Vec3d place(120.0, -35.0, 8.0);
     const Vec3d partPlace(4.0, 5.0, 6.0);
+    constexpr int32 EditedSetting = 41;
+    REQUIRE(world.With<SubobjectSceneComponent>(
+        oldRoot, [](SubobjectSceneComponent& value) noexcept { value.setting = EditedSetting; }));
     ObjectHandle part;
     REQUIRE(world.With<SubobjectActor>(
         actor.Value(), [&](SubobjectActor& value) noexcept { part = value.Part(); }));
@@ -483,7 +487,10 @@ TEST(StructuralHold_RestoreActorNewRootInheritsPlace) {
     REQUIRE(fixture.Collect());
     REQUIRE(world.RestoreActor(level, bytes.View(), imports.View(), hold, 2));
     const ObjectHandle newRoot = rootOf(actor.Value());
-    CHECK(!newRoot.IsNull() && newRoot != oldRoot);
+    CHECK(newRoot == oldRoot);
+    auto setting = world.With<SubobjectSceneComponent>(
+        newRoot, [](SubobjectSceneComponent& value) noexcept { return value.setting; });
+    CHECK(setting && setting.Value() == 0);
     REQUIRE(world.With<SceneComponent>(newRoot, [&](SceneComponent& root) noexcept {
         CHECK(root.Parent() == parent);
         CHECK(root.RelativeTransform().translation == place);

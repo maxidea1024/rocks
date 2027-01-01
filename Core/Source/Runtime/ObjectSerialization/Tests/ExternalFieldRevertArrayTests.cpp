@@ -49,6 +49,7 @@ struct Instance {
 struct Host {
     Instance instances[MaxInstances];
     usize count = 0;
+    uint32 prepares = 0;
     uint32 commits = 0;
     uint32 discards = 0;
     // 준비하고 아직 확정하지 않은 값이다(한 번에 하나).
@@ -147,6 +148,7 @@ Result<void> PrepareStore(const RuntimeExternalFieldOps& self, const ExternalFie
 
     Stored* const ready = &(instance->*Field);
     platform::MemoryCopy(prepared.bytes, &ready, sizeof(ready));
+    ++host.prepares;
     return Result<void>::Success();
 }
 
@@ -330,8 +332,6 @@ TEST(ExternalFieldRevert_StructArrays) {
                 }
 
                 CHECK(failures > 0);
-                // 준비한 뒤에 실패한 적용은 준비한 값을 버린다. 아래의 성공은 더 버리지 않는다.
-                const uint32 discards = world.host.discards;
                 CHECK(Holds(instance->points, 3, 10));
                 CHECK(Holds(instance->checked, 1, 80));
                 CHECK(world.host.commits == 1);
@@ -350,7 +350,8 @@ TEST(ExternalFieldRevert_StructArrays) {
                 CHECK(revert("Checked.points") == ErrorCode::None);
                 CHECK(Holds(instance->checked, static_cast<usize>(Wide), 20));
                 CHECK(world.host.commits == 3);
-                CHECK(world.host.discards == discards);
+                // 준비한 것은 넣었든 넣지 못했든 한 번씩 거둔다(discardStore).
+                CHECK(world.host.discards == world.host.prepares);
             }
 
             REQUIRE(registry.Shutdown(access));

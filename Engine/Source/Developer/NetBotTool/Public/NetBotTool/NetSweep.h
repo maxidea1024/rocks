@@ -67,7 +67,7 @@ struct NetSweepRecord {
     StringBuilder<> ended{NetAllocator()};
 
     // 모든 점이 값이나 한계로 끝났다.
-    bool IsClean() const noexcept;
+    ROCKS_NETBOTTOOL_API bool IsClean() const noexcept;
 };
 
 // 기준 점을 재고, 축마다 적은 차례로 나머지를 잰다. 점이 끝날 때마다 output에 result.json과
