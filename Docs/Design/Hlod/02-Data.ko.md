@@ -1,0 +1,151 @@
+# 2. 데이터
+
+## 2.1 `HlodLayerAsset`
+
+```cpp
+enum class HlodLayerKind : uint8 { Instances, Merge, Simplify, Wrap, Custom };
+
+ROCKS_CLASS()
+class HlodLayerAsset final : public Asset {
+    HlodLayerKind kind = HlodLayerKind::Instances;
+    SoftObjectRef<HlodLayerAsset> parentLayer;   // 다음 단계. 비면 여기서 끝난다
+    HlodInstancesSettings instances;             // kind가 Instances일 때
+    HlodMergeSettings merge;
+    HlodSimplifySettings simplify;
+    HlodWrapSettings wrap;
+    Name customBuilder;                          // kind가 Custom일 때, 등록한 빌더의 이름
+    HlodMaterialSettings material;               // 머티리얼을 굽는 종류가 함께 쓴다(4.6절)
+    bool castShadow = true;
+};
+```
+
+- 층 에셋은 편집 자료다. 쿠킹하지 않는다. 구운 결과는 층 에셋 없이 돈다.
+- 설정 struct는 모두 둔다. 보이는 것은 `kind`에 맞는 것뿐이고, key에도 그것만 넣는다. 종류를 바꿨다 되돌려도 값이 남는다.
+- 부모를 따라가다 같은 층이 다시 나오면 저장이 실패한다(`InvalidHlodLayer`, Error).
+- 머티리얼을 새로 굽는 층(`Simplify`, `Wrap`, 머티리얼을 굽는 `Merge`)의 부모가 소스 머티리얼을 그대로 쓰는 층(`Instances`, 굽지 않는 `Merge`)이면 저장이 실패한다(`InvalidHlodLayer`). 셀마다 다른 메시와 머티리얼은 더 묶이지 않아 단계를 더해도 얻는 것이 없다. UE도 막는다.
+- 사용자가 층을 만들지 않아도 쓸 수 있게 엔진이 기본 둘을 준다: `/Engine/Hlod/DefaultInstances`(부모 `DefaultWrap`)와 `/Engine/Hlod/DefaultWrap`. 가까운 단계는 인스턴스, 먼 단계는 감싼 메시다.
+
+설정 struct의 칸은 4장의 각 빌더 절에 있다.
+
+## 2.2 레벨 설정
+
+`WorldStreamingSettings`에 편집 전용 칸 둘을 더한다.
+
+```cpp
+// 층을 고르지 않은 Actor의 HLOD 층이다. 비면 그런 Actor는 HLOD가 없다.
+ROCKS_PROPERTY(EditorOnly, Edit, LazyLoad) SoftObjectRef<Object> defaultHlodLayer;
+// HLOD 격자의 값을 바꾼다. 없으면 자동 값이다.
+ROCKS_PROPERTY(EditorOnly, Edit, Advanced) Array<HlodGridSettings> hlodGrids;
+
+struct HlodGridSettings {
+    Name name;                              // 이 격자의 이름. 소스 격자 안에서 서로 다르다
+    Name sourceGrid;                        // 보통 격자의 이름. 비면 주 격자
+    Array<SoftObjectRef<Object>> layers;    // 이 격자에 담을 HLOD 층
+    int32 cellSize = 25600;
+    int32 loadingRange = 51200;
+    bool spatiallyLoaded = true;
+    int32 priority = 0;
+};
+```
+
+`World` 모듈은 `HlodLayerAsset`을 모르므로 참조의 형은 `Object`다. `WorldLayers()`가 같은 방법을 쓴다.
+
+**격자 정하기.** 소스 격자 G에서 층 L의 단계 n 결과는 다음 차례로 격자를 얻는다.
+
+1. `hlodGrids`에서 `sourceGrid`가 G이고 `layers`에 L이 있는 것. 이름은 `"<G>:<name>"`이다.
+2. 없으면 자동 격자다. 이름은 `"<G>:Hlod<n>"`, `cellSize`와 `loadingRange`는 G의 값 × 2^(n + 1), `origin`과 `is2D`는 G와 같고 `priority`는 0이다. 같은 단계의 자동 격자는 층이 달라도 하나다.
+
+두 경우 모두 `blockOnSlowStreaming`은 거짓, `clientOnlyVisible`은 참이다. UE의 기본 설정과 같은 값이다(`ENG/Private/WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.cpp:278-303`). 다른 점은 UE가 층마다 격자를 미리 만들어 두는 데 비해 자동 격자는 굽는 때에 정한다는 것이다. 층을 새로 만들 때마다 레벨 설정을 고치지 않아도 된다.
+
+저장 검사(`ValidateLevelForSave`)가 막는 것: 이름이 비었거나 `:`이 든 것, `Hlod<숫자>` 꼴이거나 같은 소스 격자 안에서 겹친 이름, 없는 소스 격자, 한 소스 격자에서 같은 층을 둘이 가짐, 1보다 작은 크기와 범위. 보통 격자의 이름에도 `:`을 막는다. 로드 범위가 소스보다 크지 않으면 그 HLOD는 보이지 않으므로 Warning이다.
+
+## 2.3 Actor와 Component의 칸
+
+모두 편집 전용이다. 쿠킹한 게임에는 없다.
+
+| 자리 | 칸 | 기본 | 뜻 |
+|---|---|---|---|
+| `Actor` | `includeInHlod` | 참(정보용 Actor는 거짓) | 거짓이면 이 Actor는 HLOD의 소스가 아니다 |
+| `Actor` | `hlodLayer` | 비어 있음 | 비면 2.3.1절의 차례로 정한다 |
+| `PrimitiveComponent` | `includeInHlod` | 참 | 거짓이면 이 Component만 뺀다 |
+| `PrimitiveComponent` | `hlodBatching` | `None` | `None`, `Instances`, `MeshSections`. 층이 무엇이든 이 Component를 인스턴스로 두거나, 합치되 머티리얼을 굽지 않는다 |
+
+`hlodBatching`은 UE `HLODBatchingPolicy`다. 감싸는 층에서도 등대나 탑처럼 모양이 중요한 것을 따로 둘 때 쓴다.
+
+### 2.3.1 층 정하기
+
+1. 소스 변환이 그 Component의 층을 정했으면 그것(`HlodSource::layerOverride` — 식생 타입, 7.2절).
+2. Actor의 `hlodLayer`.
+3. Actor가 구운(`Embedded`) 레벨 인스턴스 안에 있으면, 그 레벨 인스턴스 Actor의 `hlodLayer`. 중첩이면 안쪽부터 본다.
+4. 맵의 `defaultHlodLayer`.
+5. 모두 비면 HLOD가 없다.
+
+안쪽 레벨의 `defaultHlodLayer`는 쓰지 않는다. 그 레벨을 맵으로 열 때의 값이다.
+
+### 2.3.2 소스가 되는 조건
+
+Actor는 다음을 모두 만족해야 한다(UE `AActor::IsHLODRelevant`, `ENG/Private/Actor.cpp:6830`).
+
+- 공간 셀에 든다. 늘 올라와 있는 Actor는 대신할 필요가 없다. 셀은 쿠킹과 같은 나누기가 정하므로, 참조로 묶여 공간 밖으로 간 Actor도 여기서 빠진다.
+- `includeInHlod`가 참이고, 편집 전용이 아니고, 게임에서 숨기지 않았다.
+- 소스가 되는 Component가 하나는 있다.
+
+Component의 조건(UE `UStaticMeshComponent::IsHLODRelevant`, `ENG/Private/Components/StaticMeshComponent.cpp:3037`):
+
+- 등록된 소스 변환이 있다(4.1절). 처음에는 `StaticMeshComponent`, `InstancedStaticMeshComponent`, `SplineMeshComponent`다.
+- 메시가 있고 보이며, `Movable`이 아니고, `includeInHlod`가 참이고, 게임에서 숨기지 않았다. 인스턴스 묶음은 인스턴스가 하나는 있다.
+
+Movable이라서 빠진 것과 변환이 없어서 빠진 종류는 굽기 보고에 수로 남는다. 조용히 빠지지 않는다.
+
+## 2.4 굽기 결과
+
+레벨 `/Game/Maps/Foo`를 구우면 다음이 생긴다.
+
+| 에셋 | 이름 | 내용 |
+|---|---|---|
+| `LevelHlodData` | `/Game/Maps/Foo_HlodData` | 격자, 소스 셀 표, HLOD Actor 표, key. 이 파일의 저장이 확정이다 |
+| `LevelAsset` | `/Game/Maps/Foo_Hlod/Level_<A…Z>` | `HlodActor`만 든 레벨이다(HLOD 레벨) |
+| `StaticMesh`, `Texture2D`, `MaterialInstance` | `/Game/Maps/Foo_Hlod/<종류>_<key 앞 16자리>_<번호>` | HLOD Actor가 쓰는 에셋 |
+
+주 레벨은 `LevelAsset::hlodData`(EditorOnly, `SoftObjectRef<LevelHlodData>`)로 자료를 가리키고, 저장할 때 에셋 색인 태그 `Hlod.LevelData`를 적는다. 닫힌 레벨은 태그로 찾는다. Ignis의 `lightingData`와 `LightBake.LevelData`가 같은 짝이다.
+
+```cpp
+ROCKS_CLASS()
+class LevelHlodData final : public Asset {
+    Guid publishId;
+    uint32 formatVersion;
+    SoftObjectRef<LevelAsset> sourceLevel;
+    SoftObjectRef<LevelAsset> hlodLevel;      // 비면 HLOD Actor가 하나도 없다
+    Array<HlodGridRecord> grids;              // 쓴 HLOD 격자(단계 순, 같은 단계에서는 이름 순)
+    Array<HlodCellRecord> cells;              // 본 소스 셀. HLOD가 없는 셀도 적는다
+    Array<HlodActorRecord> actors;            // (단계, 소스 셀, 층) 순
+};
+
+struct HlodGridRecord  { StreamingGrid grid; Name sourceGrid; uint8 stage; bool spatiallyLoaded; };
+struct HlodCellRecord  { Guid cell; String name; uint8 stage; ContentHash rows; };
+struct HlodActorRecord { Guid entity; Guid sourceCell; SoftObjectRef<Object> layer;
+                         uint8 stage; uint16 grid; Box<double> bounds;
+                         Array<SoftObjectRef<Object>> worldLayers; ContentHash key; Array<SoftObjectRef<Object>> assets; };
+```
+
+- `HlodActorRecord::bounds`는 결과 메시의 상자가 아니라 소스 Actor들의 bounds를 합한 상자다(UE `HLODBounds`). 셀은 이것으로 나눈다. 그래서 굽지 않고도 모든 단계의 셀과 key를 안다. 쓸 에셋이 모두 달라져도 셀은 그대로다.
+- `HlodCellRecord::rows`는 그 셀에 든 스트리밍 행(entity, bounds)의 해시다. 쿠킹이 "구운 뒤에 Actor가 오갔다"를 메시를 읽지 않고 안다(5.4절). 단계 0의 소스 셀에만 뜻이 있다.
+- 에셋은 파일 하나에 하나다. 레벨 패키지 안에 메시를 넣지 않는다. 지형 묶음 메시(TND43)와 같은 까닭이다: 셀이 에셋을 Soft로 따로 상주시키고, 쿠킹 너겟도 에셋마다 쓴다.
+- 편집 전용 에셋이다. `LevelHlodData`와 HLOD 레벨은 쿠킹 대상이 아니고, HLOD Actor의 에셋만 셀의 의존으로 쿠킹된다.
+
+## 2.5 `HlodActor`
+
+```cpp
+ROCKS_CLASS()
+class HlodActor final : public Actor {
+    ROCKS_PROPERTY(ReadOnly) Guid sourceCell;   // 대신하는 셀(5.2절의 셀 id)
+    ROCKS_PROPERTY(ReadOnly) uint8 stage;
+};
+```
+
+- Component는 정적 메시, `HlodInstancedStaticMeshComponent`, 빌더가 만든 다른 Primitive다. 모두 `Static`이고 충돌·overlap·navigation이 꺼지며, 구운 조명은 볼륨 라이트맵만 받는다(7.6절).
+- Tick하지 않고 복제하지 않는다. 플레이 중에 만들거나 저장 게임에 넣지 않는다.
+- entity id는 `(층 에셋 id, 소스 셀 id)`에서 유도한다. 다시 구워도 같은 셀의 같은 층이면 같다.
+- 표시는 `HlodSubsystem`만 바꾼다. `SetActorHiddenInGame`을 게임 코드가 부르면 다음 상태 변화 때 덮인다.
+
+`HlodInstancedStaticMeshComponent`는 `InstancedStaticMeshComponent`의 파생이고 데이터는 더하지 않는다. 파생을 두는 까닭은 디버그 보기와 통계에서 구분하고 인스턴스 쿠킹 규칙을 따로 고르기 위해서다(UE도 그렇다).

@@ -1,0 +1,78 @@
+# 7. 다른 기능과의 경계
+
+## 7.1 지형(TN14)
+
+지형은 등록한 자기 빌더(`TerrainHlod`, `TerrainEditor` 모듈)가 굽는다. 층이 무엇이든 지형 Component는 이 빌더로 간다(4.1절). UE `ULandscapeHLODBuilder`의 대응이다.
+
+- 셀에 든 지형 region마다 메시 하나를 만든다. 높이 격자를 정한 LOD로 읽고, 구멍을 빼고, 가장자리에 치마(skirt)를 단다. LOD는 `Automatic`(가시 거리에서 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`다.
+- 머티리얼은 region의 격자 UV로 4.6절의 텍스처에 굽는다. layer 무게는 저장된 값을 쓴다. 큰 텍스처의 상한은 프로젝트 설정 `hlodMaxTextureSize`(지형 7장이 미뤄 둔 값, 기본 4096)다. 평가기가 지형 머티리얼 노드를 읽어야 하며, Ignis의 지형 조합(IG3e2, IGD40)과 같은 코드를 쓴다.
+- 지형의 `hlodMaterialOverride`가 있으면 굽지 않고 그것을 쓴다. 지형 공유 속성의 HLOD 묶음(UE 953–974행: 텍스처 크기 방식과 크기, 머티리얼, 메시 LOD 방식과 LOD)은 TN14가 지형에 더한다.
+- 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `LODGroupKey`). Polyte로 만들면 맞출 수 없으므로 치마만 쓴다.
+- 풀(grass)은 HLOD에 넣지 않는다. 풀은 카메라 가까이에만 심긴다.
+
+단계 1 이상에서 지형의 결과는 보통 메시다. 다시 지형 빌더로 가지 않고 그 층의 빌더가 굽는다.
+
+## 7.2 식생
+
+[식생](../Foliage/README.ko.md)은 플러그인이고 이 문서는 그 종류를 모른다. 경계는 다음과 같다.
+
+| 맡는 쪽 | 하는 일 |
+|---|---|
+| HLOD | 정적 인스턴스 묶음의 소스 변환(`InstancedStaticMeshComponent`와 그 파생), 인스턴스 빌더 |
+| 식생 | 식생 타입의 `includeInHlod`와 `hlodLayer` 칸(HL2와 함께 더한다 — 식생 7.4절의 요청), 타입마다의 Component에 그 값을 옮기는 것, 스킨 식생의 소스 변환 등록 |
+
+- 식생 Component는 `InstancedStaticMeshComponent`의 파생이므로 정적 식생은 등록할 것이 없다. 식생 타입의 값은 Component의 `includeInHlod`로 옮겨지고, 층은 식생 Actor 하나에 타입이 여럿이므로 Component가 고른다. 이 때문에 `PrimitiveComponent`가 아니라 소스 변환이 층을 덮어쓸 수 있게 한다(`HlodSource::layerOverride`).
+- 나무 숲의 알맞은 층은 `Instances`다. 나무마다 가장 낮은 LOD(대개 몇십 삼각형)를 인스턴스로 그린다. 숲을 감싸면 덩어리가 된다.
+- 풀 자동 배치와 지면 장식은 뺀다. 식생 타입의 `includeInHlod` 기본값은 UE처럼 거짓이다(`UFoliageType::bIncludeInHLOD`).
+- 바람 부는 나무(스킨 인스턴스)는 첫 판에서 쉬는 자세의 정적 메시로 변환한다. 그 정적 메시는 식생이 나무를 내보낼 때 함께 만든 것이고, 없으면 `HlodSourceSkipped`다. `HlodInstancedSkinnedMeshComponent`는 `InstancedSkinnedMeshComponent`(CM11)가 생긴 뒤 단계 HL9에서 더한다.
+
+## 7.3 레벨 인스턴스와 prefab
+
+- `Embedded` 레벨 인스턴스의 안쪽 Actor는 바깥 셀에 든다. 보통 Actor와 같이 소스가 된다.
+- `Standalone` 레벨 인스턴스는 자기 레벨을 따로 읽는다. 바깥 레벨의 HLOD에 들지 않고, 그 안쪽 레벨의 `hlodData`도 쓰지 않는다. UE도 파티션되지 않은 레벨 인스턴스는 HLOD가 없다. 보고에 수를 남긴다.
+- 메시 묶음 Actor(`LevelMeshBatchActor`)는 인스턴스 Component를 가진 보통 Actor다.
+- prefab 배치는 편집 World에서 펼쳐져 있다. 배치의 Actor마다 entity가 있고 셀 나누기가 배치 단위로 셀을 정하므로, 펼친 Actor의 셀은 배치의 셀이다.
+- Actor에 저장하지 않는 Component(Sparks construction이 만든 것)도 소스다. key는 만들어진 Component의 값으로 하므로 스크립트가 다른 결과를 내면 다시 굽는다.
+
+## 7.4 월드 층
+
+3.4절. 층이 `Loaded`로만 켜지면 소스 셀도 HLOD 셀도 준비만 되고 편입되지 않으므로 둘 다 보이지 않는다.
+
+`layerOperator`를 바꾸거나 층을 더하면 셀 id가 달라지거나 행 해시가 달라져 낡음으로 알린다. 층의 목록은 그대로인데 켜고 끄는 조건만 바뀌면 소스와 대신이 같은 조건을 받으므로 다시 구울 것이 없다.
+
+## 7.5 서버와 네트워크
+
+- 전용 서버는 HLOD를 쿠킹하지 않고(5.5절), 만들지 않고, 묻지 않는다. 서버의 셀 내리기는 미뤄지지 않는다.
+- `HlodActor`는 복제하지 않는다. 클라이언트가 셀을 편입했는지를 서버가 보는 규칙(게임 네트워킹 7.29절 `requireLoadedCell`)은 보통 격자만 본다. 서버는 클라이언트의 HLOD 셀 번호를 모르고 보내지도 않는다.
+- 내리기를 미루는 동안 그 셀의 Actor는 살아 있다. 게임 네트워킹은 셀의 편입과 내려감을 Level listener로 알기 때문에 늦어진 만큼 늦게 안다. 전부터 셀이 내려가는 시점은 프레임 예산에 따라 달랐으므로 새로운 가정이 생기지 않는다.
+
+## 7.6 조명과 그림자
+
+- 구운 조명: `HlodActor`의 메시는 라이트맵을 받지 않고 볼륨 라이트맵을 받는다(`LightmapType::ForceVolumetric`). 굽기 World에 HLOD 레벨이 없으므로 Ignis는 HLOD를 보지 않는다. 층을 굽는 머티리얼에도 조명은 넣지 않는다.
+- HLOD 셀의 자리에 볼륨 라이트맵 벽돌이 없으면(벽돌은 소스 셀과 함께 내려간다) 볼륨 라이트맵의 성긴 바탕을 쓴다. 바탕은 주 몫에 남는다(Ignis 14.17.7절).
+- 그림자: 보통 메시처럼 드리운다. 먼 cascade와 가상 그림자 맵의 거친 단계에 그려진다. 셀과 바꿀 때 가상 그림자의 페이지가 무효가 되는 것은 물체를 더하고 빼는 것과 같다.
+- 거리장 AO·그림자: 첫 판의 HLOD는 거리장을 만들지 않는다(4.7절).
+- contact shadow와 SSAO는 화면 자료라 상관없다.
+
+## 7.7 광선 추적과 GI
+
+- `Shown`인 HLOD 메시는 보통 메시로 광선 장면의 `Base` 층에 든다. 로드 범위보다 먼 반사와 그림자가 이것으로 나온다. `Hidden`과 `Preparing`은 들지 않는다.
+- UE의 먼 장면(far field)은 가까운 곳이 올라와 있어도 HLOD를 광선 장면에 따로 두어 아주 먼 반사를 싸게 한다. Rocks는 광선 장면의 층 이름(`FarField`)만 있다. 그 층을 쓰는 기능이 생기면 `HlodLayerAsset`에 칸을 더하고 `Hidden`인 대신도 그 층에 넣는다.
+- Radia의 카드와 표면 캐시는 보통 정적 메시와 같다.
+
+## 7.8 Tryout
+
+- Tryout은 편집 중인 레벨을 셀로 나눠 스트리밍한다. HLOD는 마지막으로 구운 결과를 5.1절과 같은 코드로 잇는다. 안쪽 레벨이 마지막으로 저장한 상태를 쓰는 것과 같다.
+- 굽지 않았거나 낡았으면 시작할 때 한 줄로 알린다. 시작을 막지 않는다.
+- HLOD 레벨의 본문은 저장된 형식을 그대로 쓰고 에셋은 편집기 쿠킹 길로 읽는다.
+- 스트리밍을 켜지 않은 레벨은 5장 전체를 지나친다.
+
+## 7.9 편집기
+
+편집 World는 HLOD 레벨을 열지 않는다. 편집기는 모든 셀을 올려 두므로 대신이 필요 없다. 에디터가 주는 것(HL8):
+
+- Build 메뉴의 "Build HLOD"와 "Build All"의 한 줄. 진행 창과 취소는 조명 굽기의 것을 쓴다. 저장하지 않은 레벨이면 먼저 저장을 묻는다.
+- HLOD 보기: 뷰포트에서 소스를 숨기고 단계를 골라 대신만 본다. HLOD 레벨을 편집 World에 읽기 전용 덧레벨로 편입하고 저장·undo·선택에서 뺀다.
+- Details: Actor와 Component의 칸(2.3절), 그 Actor가 들어간 HLOD와 낡음 여부.
+- 층 에셋의 화면: `kind`에 맞는 설정만 보이고, 셀 하나만 미리 굽는 단추가 있다.
+- 배치는 UE를 따른다(HLOD Outliner에 해당하는 창은 Strata가 정한다).
