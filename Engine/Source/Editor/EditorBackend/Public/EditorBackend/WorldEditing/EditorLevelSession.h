@@ -166,6 +166,28 @@ public:
     // 거부된다).
     bool IsReadOnly() const noexcept;
 
+    // 이 세션의 마지막 저장이 navigation 데이터를 레벨보다 낡은 것으로 적었는지다(Docs/Design/
+    // Navigation 15.6절). 레벨을 열거나 닫거나 NoteNavigationRebuilt를 부르면 거짓이다.
+    bool IsNavigationSavedOutdated() const noexcept {
+        return navigationSavedOutdated_;
+    }
+
+    // 이 세션이 레벨과 맞는 navmesh를 저장한 횟수다. 새로 지은 navmesh가 그사이 저장되었는지 볼 때
+    // 앞에 읽은 값과 견준다. 줄지 않고, 레벨을 바꿔도 이어진다.
+    uint64 NavigationCurrentSaves() const noexcept {
+        return navigationCurrentSaves_;
+    }
+
+    // 저장본과 다른 navmesh를 새로 지었다고 적는다. 레벨이 dirty가 되고, 실행 취소로 저장한 때까지
+    // 돌아가도 풀리지 않는다. 열린 레벨이 없거나 읽기 전용이면 아무것도 하지 않고 참이다. 편집
+    // 기록이 바쁘면(끌기 중 등) 아무것도 하지 않고 거짓이니 다음 프레임에 다시 부른다.
+    //
+    // 예:
+    //   if (session.IsNavigationSavedOutdated() && !status.IsOutdated()) {
+    //       (void)session.NoteNavigationRebuilt();
+    //   }
+    bool NoteNavigationRebuilt() noexcept;
+
     // 마지막으로 연 결과다(건너뛴 객체·실패한 Actor 수 — 화면 경고).
     const LevelOpenResult& OpenResult() const noexcept {
         return openResult_;
@@ -296,6 +318,9 @@ private:
     Array<EditorLevelSessionListener*> listeners_;
     AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;
+    // 마지막 저장이 navigation 데이터를 낡은 것으로 적었다(열 때와 닫을 때 지운다).
+    bool navigationSavedOutdated_ = false;
+    uint64 navigationCurrentSaves_ = 0;
     // catalog 없음 Info를 이미 남겼는지다(세션마다 한 번).
     bool catalogMissingReported_ = false;
     // 끝 hook을 부르는 중인지다(CheckNotInWorldEndHook).

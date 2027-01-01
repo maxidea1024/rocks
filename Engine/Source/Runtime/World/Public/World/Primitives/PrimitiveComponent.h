@@ -732,6 +732,30 @@ public:
         return false;
     }
 
+    // navigation이 쓸 충돌 형상을 아직 기다리는지다(Docs/Design/Navigation 15.4절 — 메시 읽기,
+    // 비동기 충돌 쿠킹). 읽는 동안에만 참이다. 메시가 없거나 읽지 못한 컴포넌트는 거짓이다. 편집
+    // World의 navigation system이 이것으로 형상이 빠진 채 tile을 짓거나 저장하지 않게 한다.
+    // 끝나면 ArriveNavigationGeometry 안에서 NotifyNavigationDataChanged를 부른다. 기본은 거짓이다.
+    virtual bool IsNavigationGeometryPending() const noexcept {
+        return false;
+    }
+
+    // 기다리던 형상을 넣는 중인지다(ArriveNavigationGeometry). 편집 World의 navigation system이 이
+    // 동안의 통지만 연 레벨의 형상이 온 것으로 안다. 같은 프레임이라도 그 밖의 통지는 편집이다.
+    bool IsNavigationGeometryArriving() const noexcept {
+        return navigationGeometryArriving_;
+    }
+
+    // 기다리던 형상을 버리고 다른 것을 기다리거나 비우기 직전에
+    // 부른다(IsNavigationGeometryPending을 재정의한 클래스 — 메시 바꾸기, 쿠킹 중 메시 고치기).
+    // 편집 World에서만 통지를 보낸다. 그러지 않으면 다른 형상이 온 것을 연 레벨의 형상이 온 것으로
+    // 안다. 기다리지 않으면 아무 일도 하지 않는다.
+    //
+    // 사용 예:
+    //   NotifyNavigationGeometryReplaced();
+    //   ReleaseMeshLoad();
+    void NotifyNavigationGeometryReplaced() noexcept;
+
     // 화면에 그릴 시각화 선과 점을 out에 담는다(Docs/Design/Renderer 39.5e절 RS13d2d — UE proxy의
     // GetDynamicMeshElements에서 PDI로 그리는 몫). RenderVisualizerKind::Lines로 렌더 장면에 들어간
     // 컴포넌트만 보이는 프레임마다 불린다. 기본은 아무것도 담지 않는다. 오류: 할당 실패(그 프레임의
@@ -2155,6 +2179,18 @@ protected:
         return &bodySettings_;
     }
 
+    // 기다리던 형상을 apply가 넣는다. IsNavigationGeometryPending을 재정의한 클래스가 형상이 왔을
+    // 때 부른다. 형상 때문에 나가는 navigation 통지는 모두 apply 안에서 나가야 한다.
+    //
+    // 사용 예:
+    //   ArriveNavigationGeometry([&]() noexcept { OnLoadedMeshChanged(); });
+    template <class Apply>
+    void ArriveNavigationGeometry(Apply&& apply) noexcept {
+        navigationGeometryArriving_ = true;
+        apply();
+        navigationGeometryArriving_ = false;
+    }
+
 private:
     // 재질 값을 실효 값으로 두고 body가 있으면 장면에 반영한다(weld면 루트 body의 이 부분).
     void ApplyBodyMaterial(const BodyMaterial& material) noexcept;
@@ -2319,6 +2355,8 @@ private:
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
     // navigation system 표지다(NavigationTrackTag — 실행 상태).
     ROCKS_NATIVE() uint8 navigationTrackTag_ = 0;
+    // ArriveNavigationGeometry 안이다.
+    ROCKS_NATIVE() bool navigationGeometryArriving_ = false;
     // 이동 sweep 무시 목록이다(UE MoveIgnoreActors·MoveIgnoreComponents — Transient).
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreActors_;
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreComponents_;

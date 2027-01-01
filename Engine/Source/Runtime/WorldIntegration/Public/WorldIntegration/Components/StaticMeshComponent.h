@@ -96,6 +96,11 @@ public:
     // 다른 코드가 slot을 놓아도 어긋나지 않는다. World 밖·등록 전·loader 없음이면 거짓이다.
     bool IsMeshLoadPending() const noexcept;
 
+    // 메시를 읽는 동안 navigation이 충돌 형상을 기다린다(Docs/Design/Navigation 15.4절).
+    bool IsNavigationGeometryPending() const noexcept override {
+        return IsMeshLoadPending();
+    }
+
     // 메시 요청이 대기 중이면 거짓이다(17.4절 CR4 — 소유 Actor 시작을 미룬다).
     bool IsReadyToStart() const noexcept override {
         return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();

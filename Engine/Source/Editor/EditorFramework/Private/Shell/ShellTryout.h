@@ -269,6 +269,10 @@ public:
         return screen != nullptr ? screen->ShownView() : Optional<TryoutShownView>();
     }
 
+    bool IsTryoutRunning() const noexcept override {
+        return HasSession();
+    }
+
     MulticastDelegate<void()>* OnChanged() const noexcept override {
         return &changed_;
     }

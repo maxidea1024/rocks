@@ -1,21 +1,10 @@
 #include "../Private/Shell/ShellTryoutPreferences.h"
+#include "ShellPreferencesTestSupport.h"
 
-#include <Config/ConfigContext.h>
-#include <Core/Containers/Array.h>
-#include <Core/FileRead.h>
-#include <Core/Memory/SystemAllocator.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorBackend/EditorBackend.module.generated.h>
 #include <EditorBackend/Tryout/TryoutPlaySettings.generated.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
-#include <Object/TypeRegistry.h>
 #include <Platform/File.h>
-#include <Platform/Process.h>
 #include <TestSupport/Test.h>
-#include <stdio.h>
 
 // 셸 Play 설정의 읽고 쓰기 시험이다(Docs/Design/RocksStrata 53.5c절): 저장할 곳이 없으면 메모리에
 // 쥐고, 있으면 사용자 층 파일에 쓰며, 늘 가운데에 여는 설정이면 창의 크기와 자리를 적지 않는다.
@@ -27,95 +16,10 @@ using editor::ShellTryoutPreferences;
 using editor::TryoutPlayMode;
 using editor::TryoutPlaySettings;
 using editor::TryoutWindowPlacement;
+using shell_preferences_test::PreferencesFixture;
+using shell_preferences_test::PreferencesProjectName;
 
 namespace {
-
-constexpr StringView TryoutProjectName = "Game";
-constexpr uint64 TryoutFileBytes = uint64{1} << 20;
-constexpr uint32 TryoutRegistryTag = 0x54505246;
-
-RegistryOptions TryoutRegistryOptions(NamePool& pool) noexcept {
-    RegistryOptions options;
-    options.names = &pool;
-    return options;
-}
-
-// 현재 폴더 아래 임시 폴더에 엔진·프로젝트·사용자 폴더를 둔 설정 문맥이다. 끝나면 지운다.
-struct TryoutPreferencesFixture {
-    explicit TryoutPreferencesFixture(const char* tag) noexcept
-        : types(allocator), registration(types, allocator), names(allocator),
-          objects(allocator, types, {TryoutRegistryTag, 1}, TryoutRegistryOptions(names)),
-          engine(allocator), project(allocator), user(allocator) {
-        const int count = snprintf(root, sizeof(root), "rocks-tryout-preferences-%s-%u", tag,
-                                   static_cast<unsigned>(platform::CurrentProcessId()));
-        rootBytes = count > 0 ? static_cast<usize>(count) : 0;
-        made = rootBytes != 0 && rootBytes < sizeof(root) &&
-               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);
-        REQUIRE(made);
-        REQUIRE(engine.TryAppendFormat("{}/Engine", Root()));
-        REQUIRE(project.TryAppendFormat("{}/Game", Root()));
-        REQUIRE(user.TryAppendFormat("{}/User", Root()));
-        REQUIRE(names.Initialize());
-        REQUIRE(generated::EditorBackend::RegisterModuleTypes(registration));
-        config::ConfigContextOptions options;
-        options.mode = config::ConfigMode::Standard;
-        options.engineDir = engine.View();
-        options.projectDir = project.View();
-        options.projectName = TryoutProjectName;
-        options.userDataDir = user.View();
-        auto context =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        REQUIRE(context);
-        config = Move(context.Value());
-        REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterConsoleRegion(editor::TryoutSettingRegion));
-        REQUIRE(config->RegisterSettings<TryoutPlaySettings>());
-        REQUIRE(config->Sync());
-    }
-
-    ~TryoutPreferencesFixture() noexcept {
-        config = nullptr;
-        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-        if (made) {
-            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
-        }
-    }
-
-    StringView Root() const noexcept {
-        return StringView(root, rootBytes);
-    }
-
-    // 사용자 층 Editor 파일에 fragment가 있는지다(파일이 없으면 거짓).
-    bool SavedContains(StringView fragment) noexcept {
-        StringBuilder<> path(allocator);
-        Array<uint8> bytes(allocator);
-        bool existed = false;
-        if (!path.TryAppendFormat("{}/{}/Config/Editor.json", user.View(), TryoutProjectName) ||
-            !ReadWholeFile(platform::PhysicalFileSystem(), path.View(), TryoutFileBytes, bytes,
-                           existed)) {
-            return false;
-        }
-
-        return existed && StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())
-                              .Contains(fragment);
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration registration;
-    NamePool names;
-    ObjectRegistry objects;
-    char root[96] = {};
-    usize rootBytes = 0;
-    bool made = false;
-    StringBuilder<> engine;
-    StringBuilder<> project;
-    StringBuilder<> user;
-    UniquePtr<config::ConfigContext> config;
-};
 
 constexpr TryoutWindowPlacement MovedWindow{.size = {800, 600}, .position = {-30, 45}};
 
@@ -139,7 +43,7 @@ TEST(ShellTryoutPreferences_KeepsValuesInMemoryWithoutAFile) {
     CHECK(preferences.Read().newWindowWidth == 800);
 
     // 설정 문맥이 있어도 저장할 곳을 달지 않으면(사람 없는 실행) 문맥은 그대로다.
-    TryoutPreferencesFixture fixture("memory");
+    PreferencesFixture fixture("memory");
     ShellTryoutPreferences unsaved(fixture.config.Get());
     unsaved.SetPlayMode(TryoutPlayMode::NewWindow);
     CHECK(unsaved.Read().lastPlayMode == TryoutPlayMode::NewWindow);
@@ -149,7 +53,7 @@ TEST(ShellTryoutPreferences_KeepsValuesInMemoryWithoutAFile) {
 }
 
 TEST(ShellTryoutPreferences_SavesTheModeAndTheWindow) {
-    TryoutPreferencesFixture fixture("save");
+    PreferencesFixture fixture("save");
     ShellTryoutPreferences preferences(fixture.config.Get());
     preferences.Attach(*fixture.config, platform::PhysicalFileSystem());
     preferences.SetPlayMode(TryoutPlayMode::NewWindow);
@@ -188,10 +92,10 @@ TEST(ShellTryoutPreferences_SavesTheModeAndTheWindow) {
 
 // 파일에 적지 못해도 문맥의 값은 바뀐다. 따로 쥐지 않아야 뒤의 설정 창 편집이 보인다.
 TEST(ShellTryoutPreferences_FollowsTheSettingsWhenTheFileCannotBeSaved) {
-    TryoutPreferencesFixture fixture("blocked");
+    PreferencesFixture fixture("blocked");
     StringBuilder<> blocked(fixture.allocator);
     REQUIRE(blocked.TryAppendFormat("{}/{}/Config/Editor.json", fixture.user.View(),
-                                    TryoutProjectName));
+                                    PreferencesProjectName));
     // 파일 자리를 폴더가 막는다.
     REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), blocked.View().Data(),
                                         blocked.View().ByteCount()));

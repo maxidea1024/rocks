@@ -43,6 +43,7 @@ class ShellAssetEvents;
 class ShellContentSaving;
 class ShellLightingState;
 class ShellLightingViews;
+class ShellNavigationState;
 class ShellTryoutState;
 class SourceCodeAccess;
 class SparksProject;
@@ -94,6 +95,9 @@ struct PanelContext {
     // 구운 조명을 보는 보기 모드의 자료를 만드는 셸이다(Docs/Design/Ignis 14.19.7절, 셸 수명).
     // 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 그 모드에 자료가 오지 않는다).
     ShellLightingViews* lightingViews = nullptr;
+    // 열린 레벨의 navmesh 상태다(Docs/Design/Navigation 15.7절 — viewport의 다시 지으라는 알림, 셸
+    // 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널 — 그때 알림이 없다).
+    ShellNavigationState* navigation = nullptr;
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;

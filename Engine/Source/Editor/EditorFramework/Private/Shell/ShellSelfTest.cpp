@@ -42,6 +42,7 @@
 #include "ShellSelfTestTryout.h"
 #include "ShellSelfTestHome.h"
 #include "ShellSelfTestLighting.h"
+#include "ShellSelfTestNavigation.h"
 #include "ShellSelfTestUnsavedEdits.h"
 #include "ShellSelfTestScenes.h"
 #include "ShellSelfTestSidePanel.h"
@@ -4768,8 +4769,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home, ShellAssetBrowsing& browsing,
-    ShellSelfTestPlan& plan) noexcept {
+    const ShellLightingParts& lighting, const ShellNavigationParts& navigation,
+    const ShellHomeParts& home, ShellAssetBrowsing& browsing, ShellSelfTestPlan& plan) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -5051,6 +5052,11 @@ int32 RunShellSelfTest(
         if (plan.Begin("Lighting")) {
             expect(RunLightingSelfTest(allocator, windows, assets, levels, exits, lighting),
                    "the lighting build checks pass");
+        }
+
+        if (plan.Begin("Navigation")) {
+            expect(RunNavigationSelfTest(allocator, windows, assets, levels, navigation),
+                   "the navigation build checks pass");
         }
 
         if (plan.Begin("LevelAssetMenu")) {
