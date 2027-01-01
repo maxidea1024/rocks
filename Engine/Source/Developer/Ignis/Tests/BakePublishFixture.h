@@ -79,6 +79,19 @@ public:
         return true;
     }
 
+    // 찍어 둔 파일이 except만 빼고 모두 그대로인지다. 새 파일은 보지 않는다.
+    bool IsKeptIn(const MemoryFileSystem& files, StringView except) const noexcept {
+        for (usize index = 0; index < names_.Size(); ++index) {
+            const StringView name = names_[index].View();
+            if (name != except &&
+                (!files.Has(name) || !SameBytes(files.Bytes(name), contents_[index].View()))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
 private:
     Array<String> names_;
     Array<Array<uint8>> contents_;

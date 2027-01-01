@@ -29,6 +29,27 @@ bool IsLightingData(const AssetIndexEntry& entry) noexcept {
     return entry.type == GeneratedType<LevelLightingData>::Id();
 }
 
+// Level 파일에 적힌 연결이다. Soft 의존에는 대상의 타입이 없어 어느 것이 조명 자료인지 알 수
+// 없으므로 Level이 적어 둔 태그를 본다. 태그가 없거나 읽을 수 없으면 null이다.
+const PackageTag* FindLinkTag(const AssetIndexEntry& entry) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == LevelLightingDataTagKey) {
+            return &tag;
+        }
+    }
+
+    return nullptr;
+}
+
+AssetId TaggedData(const PackageTag* tag) noexcept {
+    if (tag == nullptr) {
+        return {};
+    }
+
+    auto id = TryParseGuid(tag->value.View());
+    return id ? AssetId{id.Value()} : AssetId{};
+}
+
 // Level이 가리키는 자료다. 열려 있으면 저장하지 않은 값을 본다. 없으면 빈 id다.
 AssetId LinkedData(EditorPackageSet& packages, AssetId level,
                    const AssetIndexEntry* entry) noexcept {
@@ -49,23 +70,10 @@ AssetId LinkedData(EditorPackageSet& packages, AssetId level,
         return value ? value.Value()->lightingData.asset : AssetId{};
     }
 
-    if (entry == nullptr) {
-        return {};
-    }
-
-    // Soft 의존에는 대상의 타입이 없어 어느 것이 조명 자료인지 알 수 없다. Level이 적어 둔 태그를
-    // 본다.
-    for (const PackageTag& tag : entry->tags) {
-        if (tag.key.View() == LevelLightingDataTagKey) {
-            auto id = TryParseGuid(tag.value.View());
-            return id ? AssetId{id.Value()} : AssetId{};
-        }
-    }
-
-    return {};
+    return entry == nullptr ? AssetId{} : TaggedData(FindLinkTag(*entry));
 }
 
-// data를 level이 아닌 Level도 쓰는지다. 이름을 바꾼 Level의 자료를 새 Level이 빼앗지 않게 한다.
+// data를 level이 아닌 Level도 쓰는지다. 연결이 무엇인지 읽을 수 없는 Level은 쓰는 것으로 본다.
 Result<bool> IsUsedByAnotherLevel(EditorPackageSet& packages, AssetId data,
                                   AssetId level) noexcept {
     Array<const AssetIndexEntry*> users(detail::IgnisAllocator());
@@ -76,7 +84,12 @@ Result<bool> IsUsedByAnotherLevel(EditorPackageSet& packages, AssetId data,
     }
 
     for (const AssetIndexEntry* user : users) {
-        if (!(user->id == level)) {
+        if (user->id == level || !(user->type == GeneratedType<LevelAsset>::Id())) {
+            continue;
+        }
+
+        const AssetId linked = TaggedData(FindLinkTag(*user));
+        if (linked.IsNull() || linked == data) {
             return Result<bool>::Success(true);
         }
     }
@@ -102,54 +115,6 @@ Result<void> UseExisting(const EditorPackageSet& packages, const AssetIndexEntry
     return entry.readOnly || packages.ProtectsMount(entry.mount)
                ? Result<void>::Failure(ErrorCode::PermissionDenied)
                : Result<void>::Success();
-}
-
-// 새 이름을 정하거나, 그 이름의 자료를 이어 쓴다.
-Result<void> PickDataPath(EditorPackageSet& packages, PublishTarget& out) noexcept {
-    Allocator& allocator = detail::IgnisAllocator();
-    for (uint32 number = 1; number <= MaxDataNames; ++number) {
-        auto text = number == 1
-                        ? TryFormat(allocator, "{}_LightingData", out.levelPath.View())
-                        : TryFormat(allocator, "{}_LightingData{}", out.levelPath.View(), number);
-        if (!text) {
-            return Result<void>::Failure(text.Error());
-        }
-
-        if (auto assigned = out.dataPath.TryAssign(text.Value().View()); !assigned) {
-            return assigned;
-        }
-
-        auto path = ParseLogicalPath(allocator, text.Value().View());
-        if (!path) {
-            return Result<void>::Failure(path.Error());
-        }
-
-        auto found = packages.Index()->FindByPath(path.Value());
-        if (!found) {
-            if (found.Error() != ErrorCode::NotFound) {
-                return Result<void>::Failure(found.Error());
-            }
-
-            out.isNewData = true;
-            return Result<void>::Success();
-        }
-
-        if (!IsLightingData(*found.Value())) {
-            continue;
-        }
-
-        auto used = IsUsedByAnotherLevel(packages, found.Value()->id, out.level);
-        if (!used) {
-            return Result<void>::Failure(used.Error());
-        }
-
-        if (!used.Value()) {
-            out.isLinked = out.data == found.Value()->id;
-            return UseExisting(packages, *found.Value(), out);
-        }
-    }
-
-    return Result<void>::Failure(ErrorCode::AlreadyExists);
 }
 
 // 라이트맵 텍스처 경로의 끝 글자다. prefix 뒤가 `<종류><번호>_<글자>` 꼴이 아니면 NoLetter다.
@@ -215,6 +180,143 @@ Result<void> ForEachTextureName(const AssetIndex& index, const PublishTarget& ta
     return Result<void>::Success();
 }
 
+// 색인이 Content의 파일을 모두 읽었는지다. 읽지 못한 파일은 어떤 자료를 가리키는 Level인지 알 수
+// 없다. 항목이 있는 에셋의 진단(겹친 id, 빠진 의존)은 읽은 파일의 것이다.
+bool IsEveryFileRead(const AssetIndex& index) noexcept {
+    for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
+        if (diagnostic.asset.IsNull()) {
+            return false;
+        }
+
+        auto entry = index.FindById(diagnostic.asset);
+        if (!entry && entry.Error() == ErrorCode::NotFound) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// dataPath가 이 Level의 이름으로 만든 자료의 경로(`<레벨>_LightingData`와 그 뒤의 번호)인지다.
+bool IsOwnDataName(StringView levelPath, StringView dataPath) noexcept {
+    constexpr StringView Suffix = "_LightingData";
+    const usize numberAt = levelPath.ByteCount() + Suffix.ByteCount();
+    if (dataPath.ByteCount() < numberAt || !dataPath.StartsWith(levelPath) ||
+        dataPath.SliceBytes(levelPath.ByteCount(), Suffix.ByteCount()) != Suffix) {
+        return false;
+    }
+
+    for (usize at = numberAt; at < dataPath.ByteCount(); ++at) {
+        if (dataPath.Data()[at] < '0' || dataPath.Data()[at] > '9') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 자료 파일이 없어 소유자를 잃은 텍스처가, 다른 Level이 가리키는 그 자료의 것인지다. 파일을 아직
+// 받지 못했을 뿐이므로 지우면 안 된다.
+Result<bool> IsOfMissingSharedData(EditorPackageSet& packages, const AssetIndexEntry& texture,
+                                   AssetId level) noexcept {
+    return packages.Index()->OrphanReason(texture) == AssetOrphanReason::OwnerMissing
+               ? IsUsedByAnotherLevel(packages, texture.importRecord.owner, level)
+               : Result<bool>::Success(false);
+}
+
+// out.dataPath가 지금 없을 뿐인 다른 Level의 자료 이름인지다. 남아 있는 텍스처로 안다.
+Result<bool> IsNameOfMissingData(EditorPackageSet& packages, const PublishTarget& out) noexcept {
+    bool isTaken = false;
+    auto visited = ForEachTextureName(
+        *packages.Index(), out, [&](const AssetIndexEntry& entry, char) noexcept -> Result<void> {
+            auto shared = IsOfMissingSharedData(packages, entry, out.level);
+            if (!shared) {
+                return Result<void>::Failure(shared.Error());
+            }
+
+            isTaken = isTaken || shared.Value();
+            return Result<void>::Success();
+        });
+    return visited ? Result<bool>::Success(isTaken) : Result<bool>::Failure(visited.Error());
+}
+
+// level이 linked를 자기 자료로 이어 써도 되는지다(Docs/Design/Ignis 14.16.1절 "함께 가리키는
+// 자료"). 아니면 덮거나 지울 때 다른 Level의 조명을 잃는다.
+Result<bool> IsOwnData(EditorPackageSet& packages, AssetId linked, AssetId level,
+                       StringView levelPath) noexcept {
+    const AssetIndex& index = *packages.Index();
+    auto used = IsUsedByAnotherLevel(packages, linked, level);
+    if (!used || used.Value()) {
+        return used ? Result<bool>::Success(false) : Result<bool>::Failure(used.Error());
+    }
+
+    if (IsEveryFileRead(index)) {
+        return Result<bool>::Success(true);
+    }
+
+    auto entry = index.FindById(linked);
+    return Result<bool>::Success(entry && IsOwnDataName(levelPath, entry.Value()->path.View()));
+}
+
+// 새 이름을 정하거나, 그 이름의 자료를 이어 쓴다.
+Result<void> PickDataPath(EditorPackageSet& packages, PublishTarget& out) noexcept {
+    Allocator& allocator = detail::IgnisAllocator();
+    const bool isComplete = IsEveryFileRead(*packages.Index());
+    for (uint32 number = 1; number <= MaxDataNames; ++number) {
+        auto text = number == 1
+                        ? TryFormat(allocator, "{}_LightingData", out.levelPath.View())
+                        : TryFormat(allocator, "{}_LightingData{}", out.levelPath.View(), number);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto assigned = out.dataPath.TryAssign(text.Value().View()); !assigned) {
+            return assigned;
+        }
+
+        auto path = ParseLogicalPath(allocator, text.Value().View());
+        if (!path) {
+            return Result<void>::Failure(path.Error());
+        }
+
+        auto found = packages.Index()->FindByPath(path.Value());
+        if (!found) {
+            if (found.Error() != ErrorCode::NotFound) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            auto taken = IsNameOfMissingData(packages, out);
+            if (!taken) {
+                return Result<void>::Failure(taken.Error());
+            }
+
+            if (taken.Value()) {
+                continue;
+            }
+
+            out.isNewData = true;
+            return Result<void>::Success();
+        }
+
+        if (!IsLightingData(*found.Value())) {
+            continue;
+        }
+
+        auto used = IsUsedByAnotherLevel(packages, found.Value()->id, out.level);
+        if (!used) {
+            return Result<void>::Failure(used.Error());
+        }
+
+        // 읽지 못한 Level이 쓰는 자료일 수도 있다.
+        if (!used.Value() && (out.data == found.Value()->id || isComplete)) {
+            out.isLinked = out.data == found.Value()->id;
+            return UseExisting(packages, *found.Value(), out);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 bool IsStale(const AssetIndex& index, const AssetIndexEntry& entry) noexcept {
     if (!(entry.type == GeneratedType<Texture2D>::Id())) {
         return false;
@@ -270,6 +372,15 @@ Result<void> ResolvePublishTarget(EditorPackageSet& packages, AssetId level,
 
     const AssetId linked = LinkedData(packages, level, &entry);
     if (!linked.IsNull()) {
+        auto own = IsOwnData(packages, linked, level, out.levelPath.View());
+        if (!own) {
+            return Result<void>::Failure(own.Error());
+        }
+
+        out.isShared = !own.Value();
+    }
+
+    if (!linked.IsNull() && !out.isShared) {
         auto data = index.FindById(linked);
         if (data && IsLightingData(*data.Value())) {
             out.isLinked = true;
@@ -321,7 +432,7 @@ Result<void> ResolvePublishTarget(EditorPackageSet& packages, AssetId level,
     return Result<void>::Success();
 }
 
-Result<void> ListStaleTextures(const EditorPackageSet& packages, const PublishTarget& target,
+Result<void> ListStaleTextures(EditorPackageSet& packages, const PublishTarget& target,
                                Array<String>& out) noexcept {
     using namespace PublishTarget_cpp;
     Allocator& allocator = detail::IgnisAllocator();
@@ -342,9 +453,17 @@ Result<void> ListStaleTextures(const EditorPackageSet& packages, const PublishTa
     // 첫 게시가 확정 앞에서 멈췄으면 텍스처의 소유자 id를 다시 알 수 없다. 이름으로 찾는다.
     return ForEachTextureName(
         index, target, [&](const AssetIndexEntry& entry, char) noexcept -> Result<void> {
-            const bool isLeftover = IsStale(index, entry) &&
-                                    index.OrphanReason(entry) == AssetOrphanReason::OwnerMissing;
-            return isLeftover ? AddPath(entry, out) : Result<void>::Success();
+            if (!IsStale(index, entry) ||
+                index.OrphanReason(entry) != AssetOrphanReason::OwnerMissing) {
+                return Result<void>::Success();
+            }
+
+            auto shared = IsOfMissingSharedData(packages, entry, target.level);
+            if (!shared) {
+                return Result<void>::Failure(shared.Error());
+            }
+
+            return shared.Value() ? Result<void>::Success() : AddPath(entry, out);
         });
 }
 
