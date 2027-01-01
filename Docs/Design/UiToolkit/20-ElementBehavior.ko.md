@@ -427,3 +427,19 @@
   - `ToolElements_MenuDragReleaseExecutesItem` — 메뉴 막대를 손가락으로 누른 채 끌어 항목에서 떼면 실행한다.
   - `UiWorld_…` — 손가락이 한 위젯에서 다른 위젯으로 가면 앞 위젯의 hover가 없다. 잡고 있던 위젯이 가려진 뒤 누름을 놓아도 남지 않는다.
   - `ToolElements_InlineEditableText…` — 터치로 두드리면 예약, 문턱 안 움직임은 유지, 넘으면 취소; 이동을 capture한 행 안에서도 끌면 취소(마우스·터치).
+
+### 20.19 쌓기가 자식을 놓을 폭에서 높이를 잰다(2027-01-01)
+
+`StackPanel::MeasureForWidth`는 자식마다 그 폭에서 잰 높이를 더한다. 그런데 `Arrange`는 앞 측정의 원하는 크기(`SlotDesiredSize`)로 칸을 나눴다. 줄을 바꾸는 글이나 칩 줄처럼 폭을 알아야 높이가 정해지는 자식은 두 값이 다르다. 그래서 처음 놓이는 프레임과 폭이 바뀐 프레임에 칸이 너무 높거나 낮고, 뒤의 자식이 밀리거나 잘렸다. 다음 프레임에는 맞는다(UE `SBoxPanel`도 원하는 크기만 써서 같다).
+
+1. **재는 함수의 계약.** `Element::MeasureForWidth(폭)`의 x는 그 폭 안에서 내용이 원하는 폭이고, y는 그 x로 놓을 때의 높이다. 재기만 하고 지금 배치를 바꾸지 않는다. 전에는 `TextLabel::MeasureForWidth`가 줄을 실제로 다시 나누고 측정을 요청했다. 잰 폭과 놓는 폭이 다르면 한 배치에서 줄이 두 번 바뀌고 요청이 끝나지 않았다. 지금은 크기만 계산한다. 줄까지 필요한 편집 칸은 `ArrangeForWidth`를 부른다. `Splitter::MeasureForWidth`도 잰 뒤 손잡이 자리를 지금 배치의 것으로 되돌린다.
+2. **늘려 놓기와 정렬해 놓기.** 부모가 폭을 모두 주면 `MeasureFillingWidth`로, 정렬해 놓으면 `MeasureForWidth`로 잰다. 둘이 다른 요소는 스스로 정한 폭이 있는 `SizeBox`뿐이다. 늘려 놓으면 내용도 그 폭을 받으므로 정한 폭이 아니라 받은 폭에서 잰다. 부모는 `MeasureInSlot(폭, 모두 주는지)`을 부르고, 자식 slot의 가로 정렬도 함께 본다.
+3. **세로 쌓기.** 내용의 높이를 쓰는 칸은 이렇게 잰 크기로 칸을 나누고 정렬한다. 늘리지 않는 칸의 폭도 잰 x다. 앞 배치의 원하는 폭을 쓰지 않으므로 좁은 폭에 놓였던 글이 폭이 넓어지면 다시 넓어진다(UE는 좁은 폭에 머문다 — 의도한 차이).
+4. **재지 않는 칸.** 남는 공간만 받는 칸(`Fill`이고 줄이기를 허용하며 주축 정렬도 `Fill`)은 내용의 높이를 쓰지 않는다. 큰 스크롤 내용을 배치마다 재지 않는다.
+5. **가로 쌓기.** 늘어나는 칸(`Fill`·`FillContent`)을 세로로 `Start`·`Center`·`End`에 놓을 때는 나눠 받은 폭에서 잰 높이를 쓴다. 늘어나지 않는 칸은 원하는 폭을 그대로 받으므로 원하는 크기와 같다.
+6. **다른 부모.** `Frame`과 `SlotPlacement::ArrangeChild`(`Overlay`·`Grid`·`UniformGrid`·`WrapStack`의 칸)는 늘리지 않는 축이 있을 때 칸의 폭에서 잰 크기로 놓는다. `RolloutBox`, `ExpandableArea`, `Switcher`도 `MeasureForWidth`를 재정의한다. `RolloutBox`는 잰 높이에 배율을 곱하고, 자식은 배율을 곱하지 않은 높이로 놓는다. `ExpandableArea`는 머리와 본문을 따로 재서 더하고 최대 높이를 적용한다. `Switcher`는 선택한 페이지만 잰다.
+7. **다시 재지 않기.** `Element::MeasureToPlace`가 마지막으로 잰 값 하나를 기억하고, `MeasureInSlot`도 이것을 쓴다. 그 하위 트리에 측정이나 배치 요청이 생기면 지운다. 형제 하나가 바뀌면 손대지 않은 형제는 층이 겹쳐도 다시 재지 않는다.
+8. **부모가 준 높이가 앞 측정의 것일 때.** 그 프레임에는 내용이 칸보다 높거나 낮을 수 있다. 자식은 저마다 맞는 높이로 놓이고 끝이 넘치거나 남는다. 글이 다시 나뉘면 측정을 다시 요청하므로 다음 프레임에 부모도 맞는다.
+9. **줄 나누기의 허용 오차.** 글자 폭의 합은 double이고 원하는 폭은 float이다. 부모가 여백을 더하고 빼면서 생긴 반올림 때문에 자기 원하는 폭에 놓인 글이 한 번 더 나뉘지 않게, 1/64까지는 넘치지 않은 것으로 본다.
+10. **남은 것.** 칩 줄(`WrapStack`)과 `Overlay`의 `MeasureForWidth`, 넘치지 않는 가로 쌓기를 다시 재는 것은 다른 브랜치에 있다(38.7절). 둘이 합쳐지기 전에는 그 요소를 담은 칸이 한 프레임 늦게 맞는다.
+11. **시험.** EngineTests `UiFramework_VerticalStackPlacesChildrenByTheirHeightAtItsWidth`, `UiFramework_VerticalStackMeasuresTheWidthItGives`, `UiFramework_HorizontalStackCentersFillChildrenByTheirHeightAtTheirShare`, `UiFramework_StackDoesNotMeasureUnchangedChildrenAgain`, `UiFramework_RolloutScalesTheHeightAtItsWidth`, `UiFramework_SwitcherMeasuresTheActivePageAtItsWidth`, `UiFramework_ExpandableAreaMeasuresItsBodyAtItsWidth`, `UiFramework_VerticalStackSettlesWithWrappingText`, `UiFramework_NestedStackSettlesWithTextThatIsNotStretched`, `UiFramework_SizeBoxIsAsTallAsItsTextAtTheWidthItGets`, `UiFramework_StackForgetsAMeasurementWhenTheContentChanges`, `UiFramework_NestedStackDoesNotMeasureUnchangedChildrenAgain`, `UiFramework_MeasuringDoesNotMoveCenteredText`, `UiFramework_TextFitsInItsOwnDesiredWidth`.

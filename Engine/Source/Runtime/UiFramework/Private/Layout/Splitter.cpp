@@ -370,6 +370,8 @@ Vec2 Splitter::MeasureForWidth(float width) noexcept {
         }
     }
 
+    // 재기만 했다. 손잡이 자리는 지금 배치의 것으로 둔다.
+    Layout(GetGeometry().size);
     return {desired.x, height};
 }
 

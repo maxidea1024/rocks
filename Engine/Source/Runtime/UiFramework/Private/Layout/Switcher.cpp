@@ -49,6 +49,11 @@ Vec2 Switcher::ComputeDesiredSize(float) const noexcept {
     return child ? child->SlotDesiredSize() : Vec2{};
 }
 
+Vec2 Switcher::MeasureForWidth(float width) noexcept {
+    Element* child = ActiveChild();
+    return child ? child->MeasureInSlot(width) : Vec2{};
+}
+
 Result<void> Switcher::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     Element* child = ActiveChild();

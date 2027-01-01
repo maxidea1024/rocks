@@ -80,18 +80,29 @@ Vec2 Element::SlotDesiredSize() const noexcept {
     return slot ? slot->PaddedSize(GetDesiredSize()) : GetDesiredSize();
 }
 
-Vec2 Element::MeasureInSlot(float width) noexcept {
+Vec2 Element::MeasureInSlot(float width, bool fillsWidth) noexcept {
     if (GetVisibility() == Visibility::Collapsed) {
         return {};
     }
 
     const SlotPlacement* slot = GetSlotPlacement();
     if (!slot) {
-        return MeasureForWidth(width);
+        return MeasureToPlace(width, fillsWidth);
     }
 
     const float inner = math::Max(0.0f, width - slot->padding.x - slot->padding.z);
-    return slot->PaddedSize(MeasureForWidth(inner));
+    return slot->PaddedSize(
+        MeasureToPlace(inner, fillsWidth && slot->horizontal == StackAlignment::Fill));
+}
+
+Vec2 Element::MeasureToPlace(float width, bool fillsWidth) noexcept {
+    if (measuredWidth_ != width || measuredFilling_ != fillsWidth) {
+        measuredSize_ = fillsWidth ? MeasureFillingWidth(width) : MeasureForWidth(width);
+        measuredWidth_ = width;
+        measuredFilling_ = fillsWidth;
+    }
+
+    return measuredSize_;
 }
 
 Result<void> Element::ArrangeInSlot(const Geometry& area) noexcept {

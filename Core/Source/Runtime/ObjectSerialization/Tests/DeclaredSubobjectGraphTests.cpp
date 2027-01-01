@@ -559,4 +559,112 @@ TEST(DefaultSubobject_CookedBaselineRoundTrip) {
     CHECK(after.parts == 3 && after.root == after.body);
 }
 
+// NodeTable 없이 저장하면서 배열을 주면 선언 subobject의 id를 노드 순서로 받는다. 패키지처럼 노드
+// 표를 밖에 두는 저장이 쓴다. 받은 id로 만든 노드 표로 읽으면 NodeTable로 읽은 것과 같다.
+TEST(DefaultSubobject_IdsGoToTheCallerWithoutNodeTable) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<Object> owner = fixture.SpawnOwner();
+    REQUIRE(!owner.Handle().IsNull());
+    const Fixture::View before = fixture.Read(owner.Handle());
+    {
+        auto arm = fixture.registry.ResolveForWrite<SubobjectPart>(fixture.access, before.arm);
+        REQUIRE(arm);
+        arm.Value().Get().Value()->count = 7;
+    }
+
+    const ObjectHandle set[] = {owner.Handle(), before.body, before.arm, before.plain};
+    Array<Guid> ids(allocator);
+    REQUIRE(ids.TryPushBack(Guid{9, 9}));
+    ObjectGraphSaveOptions options;
+    options.declaredSubobjects = &ids;
+    auto saved = SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, options);
+    REQUIRE(saved);
+    const TypeSchema& ownerSchema = GeneratedType<SubobjectOwner>::Schema();
+    REQUIRE(ids.Size() == 4 && saved.Value().Nodes().Size() == 4);
+    CHECK(ids[0] == Guid{});
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(ids[index + 1] == ownerSchema.subobjects[index].id);
+    }
+
+    // NodeTable을 함께 쓰는 저장도 같은 id를 준다.
+    Array<Guid> withTable(allocator);
+    ObjectGraphSaveOptions table;
+    table.writeNodeTable = true;
+    table.declaredSubobjects = &withTable;
+    REQUIRE(SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, table));
+    REQUIRE(withTable.Size() == 4);
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(withTable[index] == ids[index]);
+    }
+
+    // 참조만 저장은 노드의 종류를 가리지 않으므로 함께 쓰지 못한다. 실패해도 앞의 값을 남기지
+    // 않는다.
+    ObjectGraphSaveOptions only = options;
+    only.referencesOnly = true;
+    CHECK(SaveObjectGraphSet(allocator, fixture.registry, fixture.access, set, only).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(ids.IsEmpty());
+
+    GraphNodeDesc nodes[4];
+    nodes[0].type = TypeIdOf<SubobjectOwner>();
+    for (usize index = 0; index < 3; ++index) {
+        nodes[index + 1].type = ownerSchema.subobjects[index].type;
+        nodes[index + 1].outer = 1;
+        // 이름은 지금 클래스가 정한다.
+        nodes[index + 1].name = "stored";
+        nodes[index + 1].subobjectId = withTable[index + 1];
+    }
+
+    const auto load = [&](Span<const GraphNodeDesc> described, RootRef<Object>& root) noexcept {
+        ObjectGraphStage stage(allocator, fixture.registry, fixture.types, fixture.access);
+        ObjectGraphInput input;
+        input.bytes = saved.Value().Bytes();
+        input.nodes = described;
+        if (auto valid = stage.Validate(input); !valid) {
+            return valid.Error();
+        }
+
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        if (auto created = stage.CreateObjects(transaction); !created) {
+            return created.Error();
+        }
+
+        if (auto applied = stage.ApplyFields(transaction, {}); !applied) {
+            return applied.Error();
+        }
+
+        auto committed = transaction.Commit();
+        if (!committed) {
+            return committed.Error();
+        }
+
+        root = Move(committed.Value());
+        return ErrorCode::None;
+    };
+    RootRef<Object> loaded;
+    REQUIRE(load(nodes, loaded) == ErrorCode::None);
+    const Fixture::View after = fixture.Read(loaded.Handle());
+    CHECK(after.parts == 3 && after.root == after.body);
+    CHECK(fixture.IsClassSubobject(after.arm) && fixture.CountOf(after.arm) == 7);
+    CHECK(fixture.CountOf(after.body) == 1);
+    CHECK(!fixture.registry.FindChild(fixture.access, loaded.Handle(), "stored"));
+
+    // 표에 적힌 타입이 Record의 타입과 다르면 손상이다.
+    RootRef<Object> refused;
+    nodes[1].type = TypeIdOf<SubobjectPart>();
+    CHECK(load(nodes, refused) == ErrorCode::CorruptData);
+    nodes[1].type = ownerSchema.subobjects[0].type;
+    // 소유 노드가 선언 subobject다.
+    nodes[2].outer = 2;
+    CHECK(load(nodes, refused) == ErrorCode::CorruptData);
+    nodes[2].outer = 0;
+    CHECK(load(nodes, refused) == ErrorCode::CorruptData);
+    nodes[2].outer = 1;
+    // 클래스의 표에 없는 id다.
+    nodes[2].subobjectId = Guid{9, 9};
+    CHECK(load(nodes, refused) == ErrorCode::InvalidArgument);
+}
+
 } // namespace declared_subobject_graph_tests_file

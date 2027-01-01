@@ -185,6 +185,7 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
 
     Array<StackSlot> visibleSlots(allocator_);
     Array<usize> visibleIndices(allocator_);
+    Array<Vec2> childSizes(allocator_);
     auto reservedSlots = visibleSlots.TryReserve(slots_.Size());
     if (!reservedSlots) {
         return reservedSlots;
@@ -193,6 +194,11 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
     auto reservedIndices = visibleIndices.TryReserve(slots_.Size());
     if (!reservedIndices) {
         return reservedIndices;
+    }
+
+    auto reservedSizes = childSizes.TryReserve(slots_.Size());
+    if (!reservedSizes) {
+        return reservedSizes;
     }
 
     const bool vertical = direction_ == StackDirection::Vertical;
@@ -223,12 +229,21 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
             }
         }
 
-        const Vec2 desired = ChildAt(i)->SlotDesiredSize();
+        // 내용의 높이는 놓을 폭에서 잰다(Docs/Design/UiToolkit 20.19절). 원하는 크기는 앞 배치의
+        // 폭으로 줄을 나눈 것이다. 남는 공간만 받는 칸은 내용의 높이를 쓰지 않으므로 재지 않는다.
+        const bool usesContent = slot.rule != StackSizeRule::Fill || !allowShrink_ ||
+                                 slot.mainAlignment != StackAlignment::Fill;
+        const Vec2 desired =
+            vertical && usesContent
+                ? ChildAt(i)->MeasureInSlot(
+                      math::Max(0.0f, geometry.size.x - slot.crossBefore - slot.crossAfter),
+                      slot.alignment == StackAlignment::Fill)
+                : ChildAt(i)->SlotDesiredSize();
         if (!visibleSlots.IsEmpty()) {
             slot.before += spacing_;
         }
 
-        slot.desired = direction_ == StackDirection::Vertical ? desired.y : desired.x;
+        slot.desired = vertical ? desired.y : desired.x;
         auto addedSlot = visibleSlots.TryPushBack(slot);
         if (!addedSlot) {
             return addedSlot;
@@ -237,6 +252,11 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
         auto addedIndex = visibleIndices.TryPushBack(i);
         if (!addedIndex) {
             return addedIndex;
+        }
+
+        auto addedSize = childSizes.TryPushBack(desired);
+        if (!addedSize) {
+            return addedSize;
         }
     }
 
@@ -272,10 +292,14 @@ Result<void> StackPanel::Arrange(const Geometry& geometry) noexcept {
         const float start = placement.offset - before;
         const AffineTransform2D offset{
             1, 0, 0, 1, vertical ? 0.0f : start, vertical ? start : 0.0f};
+        // 가로 쌓기의 늘어나는 칸은 폭이 이제 정해졌다. 세로로 늘리지 않으면 그 폭의 높이를 쓴다.
+        const Vec2 childSize =
+            !vertical && slot.rule != StackSizeRule::Auto && slot.alignment != StackAlignment::Fill
+                ? child->MeasureInSlot(placement.size, slot.mainAlignment == StackAlignment::Fill)
+                : childSizes[i];
         // slot 여백·정렬은 위에서 이미 흐름 방향대로 뒤집었다.
         auto childResult = child->ArrangeInSlot(content.PlaceChild(
-            child->SlotDesiredSize(), GetGeometry().MakeChild(size, offset, {}, {}),
-            FlowDirection::LeftToRight));
+            childSize, GetGeometry().MakeChild(size, offset, {}, {}), FlowDirection::LeftToRight));
         if (!childResult) {
             return childResult;
         }
@@ -338,7 +362,7 @@ Vec2 StackPanel::MeasureForWidth(float width) noexcept {
         }
 
         const float inner = math::Max(0.0f, width - slots_[i].crossBefore - slots_[i].crossAfter);
-        const Vec2 size = child->MeasureInSlot(inner);
+        const Vec2 size = child->MeasureInSlot(inner, slots_[i].alignment == StackAlignment::Fill);
         if (hasVisible) {
             along += spacing_;
         }

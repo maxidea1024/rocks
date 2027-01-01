@@ -28,7 +28,7 @@ class EditedFontFiles;
 class ExportFileDialog;
 
 // 내보낼 FontFace와 그 창의 서비스다. 포인터는 모두 Release까지 산다. reimport와 window는 null일 수
-// 있다(시험).
+// 있다(시험). dialog가 비면 첫 Request가 만든다(시험이 정해 둔 답을 주는 대화상자를 넘긴다).
 struct FontFaceExportArgs {
     const EditDocument* document = nullptr;
     ObjectHandle face{};
@@ -37,6 +37,7 @@ struct FontFaceExportArgs {
     EditedFontFiles* files = nullptr;
     const AssetWindowReimport* reimport = nullptr;
     AssetEditorWindow* window = nullptr;
+    SharedPtr<ExportFileDialog> dialog{};
 };
 
 // 열린 FontFace의 글꼴 파일을 그대로 내보낸다(Docs/Design/Font 17.11절 — UE
@@ -79,7 +80,7 @@ private:
 
     Allocator& allocator_;
     FontFaceExportArgs args_;
-    // 마지막에 고른 폴더를 기억한다. 첫 Request가 만든다.
+    // 마지막에 고른 폴더를 기억한다. 받지 않았으면 첫 Request가 만든다.
     SharedPtr<ExportFileDialog> dialog_{};
 };
 

@@ -552,6 +552,10 @@ Vec2 Element::MeasureForWidth(float) noexcept {
     return GetDesiredSize();
 }
 
+Vec2 Element::MeasureFillingWidth(float width) noexcept {
+    return MeasureForWidth(width);
+}
+
 Optional<bool> Element::OnQueryShowFocus(FocusCause) const noexcept {
     return {};
 }
@@ -1092,6 +1096,7 @@ Result<void> Element::Prepass(float scale) noexcept {
     }
 
     arrangeDirty_ = true;
+    measuredWidth_ = -1;
     if (scale != measuredScale_) {
         layoutDirty_ = true;
         (void)MarkPaintPlanDirty();
@@ -1209,6 +1214,7 @@ void Element::InvalidatePaintPlan() noexcept {
 Element& Element::MarkArrangementDirty() noexcept {
     for (auto* p = this; p; p = p->parent_) {
         p->arrangeDirty_ = true;
+        p->measuredWidth_ = -1;
     }
 
     return MarkPaintDirty();
