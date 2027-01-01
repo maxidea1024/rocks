@@ -79,6 +79,11 @@ int PlatformCat() noexcept {
                : 99;
 }
 
+// 표준 입력이 pipe인지를 종료 코드로 알린다.
+int InputKind() noexcept {
+    return platform::IsStandardInputPipe() ? 41 : 42;
+}
+
 // 시간 제한 표준 입력 읽기(ReadStandardInput timeout)를 본다: 부모가 아직 아무것도 안 썼으면
 // NoProgress("timeout\n"), 그다음 받은 byte를 그대로 옮기고, 입력이 닫히면 "eof\n"을 쓰고 끝난다.
 int PlatformTimedInput() noexcept {
@@ -369,6 +374,10 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
 
     if (Equal(mode, "platform-cat")) {
         return PlatformCat();
+    }
+
+    if (Equal(mode, "input-kind")) {
+        return InputKind();
     }
 
     if (Equal(mode, "timed-input")) {
