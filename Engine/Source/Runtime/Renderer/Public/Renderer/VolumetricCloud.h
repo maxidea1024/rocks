@@ -33,7 +33,7 @@ inline constexpr uint32 VolumetricCloudDefaultSampleMinCount = 2;
 inline constexpr uint32 VolumetricCloudDefaultSampleClampCount =
     static_cast<uint32>(NumericLimits<int32>::Max());
 inline constexpr float VolumetricCloudDefaultViewRaySampleMaxCount = 768.0f;
-inline constexpr float VolumetricCloudDefaultNearSampleSpacing = 8.0f;
+inline constexpr float VolumetricCloudDefaultNearSampleSpacing = 4.0f;
 inline constexpr float VolumetricCloudDefaultReflectionRaySampleMaxCount = 80.0f;
 inline constexpr uint32 VolumetricCloudDefaultStepSizeOnZeroConservativeDensity = 1;
 // 그림자 표본 수 최대 기본(UE r.VolumetricCloud.Shadow.ViewRaySampleMaxCount)과 그림자 표본 수

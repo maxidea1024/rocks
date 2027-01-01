@@ -577,7 +577,7 @@ TEST(Renderer_VolumetricCloudNearPartCount) {
     CHECK(render::VolumetricCloudNearPartCount(300000.0, 7500.0, 800.0) == 4);
     CHECK(render::VolumetricCloudNearPartCount(1000000.0, 7500.0, 800.0) == 1);
     render::VolumetricCloudSettings settings;
-    CHECK(render::VolumetricCloudNearSampleSpacingCm(settings, false) == 800.0);
+    CHECK(render::VolumetricCloudNearSampleSpacingCm(settings, false) == 400.0);
     CHECK(render::VolumetricCloudNearSampleSpacingCm(settings, true) == 0.0);
 }
 
