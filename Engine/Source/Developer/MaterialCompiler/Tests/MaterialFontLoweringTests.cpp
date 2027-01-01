@@ -383,7 +383,9 @@ TEST(MaterialFont_FunctionInstanceValue) {
     MaterialTranslation outside(env.allocator);
     REQUIRE(translate(value, outside));
     CHECK(!outside.succeeded);
-    CHECK(HasMessage(outside, "Font page 6 does not exist; the font has 6 pages"));
+    // 함수 안의 진단은 호출 경로와 노드 종류로 시작한다.
+    CHECK(HasMessage(outside, "(Function F) (Node FontSampleParameter) Font page 6 does not exist; "
+                              "the font has 6 pages"));
 
     value.type = MaterialParameterType::Texture;
     value.texture = LinearPageId;
