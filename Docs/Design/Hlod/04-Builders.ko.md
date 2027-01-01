@@ -9,17 +9,23 @@ public:
     virtual ~HlodBuilder() = default;
     virtual StringView Name() const noexcept = 0;
     virtual uint32 Version() const noexcept = 0;             // 결과가 달라지는 변경마다 올린다
-    virtual Result<void> WriteKey(const HlodBuildInput& input, HlodKeyWriter& key) const noexcept = 0;
+    // 쓸 입력의 묶음이다(굽는 머티리얼, 짝짓기, 땅 높이). 여기 없는 것은 비어서 온다.
+    virtual HlodInputUse Uses(const HlodLayerSettings& settings) const noexcept = 0;
+    // 소스의 custom 값을 key에 적는다. custom 값이 없는 빌더는 재정의하지 않는다.
+    virtual Result<void> WriteKey(const HlodBuildInput& input, HlodKeyWriter& key) const noexcept;
     virtual Result<void> Build(const HlodBuildInput& input, HlodBuildOutput& out) noexcept = 0;
 };
 ```
 
-- `HlodBuildInput`은 소스 목록(`HlodSource`), 층의 설정, 가시 거리, 소스 상자(1.2절), 에셋을 읽는 함수, 등록된 땅 높이 조회다.
-- `WriteKey`는 공통으로 넣는 것(3.5절)에 더해 그 빌더만 쓰는 값을 적는다.
+- `HlodBuildInput`의 칸은 3.5절 표의 행과 같다: 소스 목록(`HlodSource`), 그 빌더의 설정, 가시 거리, 소스 상자(1.2절), 에셋을 여는 함수 `OpenAsset`, `Uses`로 청한 묶음. 빌더는 이 밖의 것(프로젝트 설정, 프로필, World)을 읽지 않는다.
+- 공통 key는 이 struct에서 저절로 나온다. 예외는 자기 빌더를 둔 종류의 값(`HlodSource::custom` — 지형의 높이)이다. 공통 코드가 모양을 모르므로 그 빌더의 `WriteKey`가 적는다. custom 값이 있는데 아무것도 적지 않으면 `HlodUndeclaredInput`이다.
 - `HlodBuildOutput`은 메시·텍스처·머티리얼 인스턴스의 원본 자료와, 만들 Component의 목록이다. 에셋으로 쓰고 `HlodActor`를 만드는 것은 게시(3.6절)가 게임 스레드에서 한다.
 - `HlodBuilderTable`에 이름으로 등록한다. 플러그인이 꺼지면 함께 빠지고, 그 이름을 쓰는 층은 `HlodBuilderMissing`으로 실패한다.
 
 **소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록, 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(정적 메시와 그 인스턴스만 그렇다).
+
+- 머티리얼은 에셋이다. override, 메시 슬롯 순으로 고른다. **런타임 머티리얼**(`MeshComponent::CreateRuntimeMaterial`)은 보지 않는다. 저장되지 않고, 렌더 장면이 없는 명령 실행에서는 만들어지지도 않아 에디터와 명령의 key가 달라진다. 런타임 머티리얼을 쓰는 슬롯은 그 부모 에셋이 override에 들어 있으므로 그것을 쓴다. key와 결과에는 override 배열이 아니라 슬롯마다 고른 에셋을 적는다. 런타임 머티리얼을 만들면 override가 채워지므로 배열을 그대로 적으면 에디터와 명령이 달라진다. 에디터에서 구우면 `HlodRuntimeMaterialIgnored`로 알린다. 물체마다 색을 바꾸려면 custom primitive data나 머티리얼 인스턴스 에셋을 쓴다.
+- 그리기 거리와 인스턴스의 컬링 거리는 그리는 설정이라 인스턴스 빌더가 옮긴다. 다른 빌더는 보지 않는다(UE와 같다). 가까이에서만 보이는 물체는 `includeInHlod`를 끈다.
 
 **Component가 고르는 빌더.** 종류마다 빌더 이름을 함께 등록할 수 있다(UE `GetCustomHLODBuilderClass`). 있으면 층의 종류와 무관하게 그 빌더가 그 Component를 굽는다. 지형이 쓴다(7.1절).
 
@@ -33,13 +39,13 @@ public:
 
 1의 빌더는 층의 `instances`나 `merge` 설정을 쓴다. 합치기는 `bakeMaterials`만 거짓으로 본다. 층의 종류가 달라도 그 칸은 있다(2.1절).
 
-결과 Component는 모두 같은 `HlodActor`에 든다.
+결과 Component는 모두 같은 `HlodActor`에 든다. 1로 만든 Component에는 부른 `hlodBatching` 값을 그대로 적는다. 다음 단계가 그것을 소스로 삼을 때 같은 규칙이 다시 듣는다. 적지 않으면 단계 0에서 남긴 물이 단계 1에서 빠지고 등대가 감싸인다. 이 값은 Component의 것이라 content에도 든다.
 
 ## 4.2 인스턴스(`Instances`)
 
 소스 메시를 그대로 쓰되 같은 것끼리 묶어 가장 낮은 LOD로 그린다. 텍스처도 머티리얼도 새로 만들지 않아 메모리가 가장 적게 늘고, 가까운 단계에 맞다.
 
-1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
+1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
 2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 인스턴스가 하나면 `StaticMeshComponent`다. 인스턴스별 값(custom data)은 옮긴다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
@@ -94,11 +100,11 @@ public:
 1. 소스 삼각형을 모은다. 얇은 판(`autoThicken`, 기본 참)은 두께가 `thickenRatio`(1.5) × voxel이 되게 부풀린다. `ignoreTinyParts`면 상자의 가장 긴 변이 `tinyPartRatio`(0.05) × 소스 상자의 가장 긴 변보다 작은 조각을 뺀다.
 2. 정확도(`accuracy`)로 voxel 크기를 정한다. 기본은 자동이고 목표 오차(4.5절)와 같다. 축마다 `maxVoxels`(1024)를 넘으면 voxel을 키운다.
 3. 빠른 winding number(삼각형 트리 + 먼 것은 근사)로 voxel 꼭짓점의 안팎을 정한다. 기준은 `windingThreshold`(0.5)다. 열린 메시와 겹친 메시도 안팎이 정해지는 것이 이 방법을 쓰는 까닭이다.
-4. 틈 메우기: `fillGaps`(기본 참)면 `gapDistance`만큼 넓혔다가 다시 줄인다.
+4. 틈 메우기: `fillGaps`(기본 참)면 `gapDistance`(10 cm, UE 기본과 같다)만큼 넓혔다가 다시 줄인다.
 5. 바닥 막기(`baseCapping`): 땅에 놓인 열린 메시의 바닥을 막는다. 기본은 없음이다.
 6. 경계를 삼각형으로 바꾼다(dual contouring. 모서리를 살린다). 
 7. 가려진 면과 땅 아래(`clipUnderTerrain` — HL7)를 뺀다(4.4.3절).
-8. 목표 오차까지 줄인다. `maxTriangles`(기본 0 — 자동)가 있으면 지킨다.
+8. 목표 오차까지 줄인다. `maxTriangles`(기본 0 — 없음)가 있으면 지킨다.
 9. 정점을 소스의 가장 가까운 면으로 옮긴다. 옮기는 거리는 voxel 하나까지다.
 10. 법선: `hardNormalAngle`(60도)보다 꺾인 모서리는 나눈다.
 11. 새 UV를 펴고 소스의 표면을 굽는다.
@@ -170,7 +176,7 @@ two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫
 
 평균색 같은 것으로 조용히 바꾸지 않는다.
 
-**반투명.** 반투명 소스는 머티리얼을 굽는 빌더에서 뺀다(`HlodSourceSkipped`). 유리를 불투명으로 칠하면 더 나쁘다. 물처럼 넓은 반투명 면은 `hlodBatching`을 `Instances`로 두면 그대로 남는다.
+**반투명.** 반투명 소스는 머티리얼을 굽는 빌더에서 뺀다(`HlodSourceSkipped`). 유리를 불투명으로 칠하면 더 나쁘다. 물처럼 넓은 반투명 면은 `hlodBatching`을 `Instances`로 두면 모든 단계에 그대로 남는다(4.1절). 층이 `Instances`라 저절로 남은 반투명 면은 그 단계까지만 남고, 그 위의 굽는 단계에서 빠진다.
 
 **Decal.** 소스가 아니다.
 

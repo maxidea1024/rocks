@@ -4,11 +4,11 @@
 
 지형은 등록한 자기 빌더(`TerrainHlod`, `TerrainEditor` 모듈)가 굽는다. 층이 무엇이든 지형 Component는 이 빌더로 간다(4.1절). UE `ULandscapeHLODBuilder`의 대응이다.
 
-- 셀에 든 지형 region마다 메시 하나를 만든다. 높이 격자를 정한 LOD로 읽고, 구멍을 빼고, 가장자리에 치마(skirt)를 단다. LOD는 `Automatic`(가시 거리에서 오차가 `pixelError` 화소를 넘지 않는 가장 낮은 것), `Specific`, `Lowest`다.
+- 셀에 든 지형 region마다 메시 하나를 만든다. 높이 격자를 정한 LOD로 읽고, 구멍을 빼고, 가장자리에 치마(skirt)를 단다. LOD는 `Automatic`, `Specific`, `Lowest`다. `Automatic`은 가시 거리에서 본 component의 화면 크기로, 진짜 지형이 LOD를 고르는 값(`lod0ScreenSize`와 LOD 분포 둘)에서 고른다(UE `ComputeRequiredLandscapeLOD`와 같다). 품질마다 다른 값을 쓰는 지형이면 그 기본값을 쓴다. 층의 `pixelError`는 쓰지 않는다. 층이 무엇이든 이 빌더로 오기 때문이다.
 - 머티리얼은 region의 격자 UV로 4.6절의 텍스처에 굽는다. layer 무게는 저장된 값을 쓴다. 큰 텍스처의 상한은 프로젝트 설정 `hlodMaxTextureSize`(지형 7장이 미뤄 둔 값, UE처럼 기본 1024)다. 평가기가 지형 머티리얼 노드를 읽어야 하며, Ignis의 지형 조합(IG3e2, IGD40)과 같은 코드를 쓴다.
 - 지형의 `hlodMaterialOverride`가 있으면 굽지 않고 그것을 쓴다. 지형 공유 속성의 HLOD 묶음(UE `LandscapeProxy.h:958-975`: 텍스처 크기 방식과 크기, 머티리얼, 메시 LOD 방식과 LOD)은 TN14가 지형에 더한다.
-- 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `ProxyComponentBases`·`ProxyLOD`로 section을 등록하는 것). Polyte로 만들면 맞출 수 없으므로 치마만 쓴다.
-- `TerrainHlod::WriteKey`가 적는 것: 그 region의 높이·구멍·layer 무게의 내용 해시, 지형 머티리얼의 내용 해시(3.5절), 공유 속성의 HLOD 묶음 전부(텍스처 크기 방식과 크기, 메시 LOD 방식과 LOD), `hlodMaterialOverride`의 에셋 id, 프로젝트 설정 `hlodMaxTextureSize`.
+- 결과 Component는 `TerrainMeshProxyComponent`다. 정적 메시 Component의 파생이고 지형 id, 대신하는 component 번호, LOD를 가진다. 이웃한 진짜 지형이 옆에 있을 때 지형의 가장자리 LOD를 이 메시의 LOD에 맞춰 틈을 줄인다(UE `ProxyComponentBases`·`ProxyLOD`로 section을 등록하는 것). 지형의 `enablePolyte`가 켜져 있으면 이 메시도 Polyte로 만든다. 그때는 가장자리를 맞출 수 없으므로 늘 치마를 쓴다(UE와 같다).
+- 지형에서 읽는 값은 모두 `HlodSource::custom`에 담고 `TerrainHlod::WriteKey`가 적는다: 그 region의 높이·구멍·layer 무게의 내용 해시, component의 변환, 평가할 머티리얼(지형, 구멍, component가 덮어쓴 것)의 내용 해시(3.5절), LOD 화면 크기를 정하는 값, `enablePolyte`와 켜져 있을 때의 Polyte 값들(LOD 번호, 위치 정밀도, 가장 긴 변, 치마), 공유 속성의 HLOD 묶음 전부(텍스처 크기 방식과 크기, 메시 LOD 방식과 LOD), `hlodMaterialOverride`의 에셋 id, 프로젝트 설정 `hlodMaxTextureSize`. 번역 대상은 공통 key가 적는다.
 - 지형은 땅 높이 조회(`HlodGroundSource`, 4.1절)도 등록한다.
 - 풀(grass)은 HLOD에 넣지 않는다. 풀은 카메라 가까이에만 심긴다.
 - HL7 전까지 지형의 먼 모습은 HLOD에 없다. 굽기 보고의 `HlodSourceSkipped`에 지형이 수로 남는다.
@@ -22,7 +22,7 @@
 | 맡는 쪽 | 하는 일 |
 |---|---|
 | HLOD | 정적 인스턴스 묶음의 소스 변환(`InstancedStaticMeshComponent`와 그 파생), 인스턴스 빌더 |
-| 식생 | 식생 타입의 `includeInHlod`와 `hlodLayer` 칸(HL2와 함께 더한다 — 식생 7.4절의 요청), 타입마다의 Component에 그 값을 옮기는 것, 스킨 식생의 소스 변환 등록 |
+| 식생 | 식생 타입의 `includeInHlod`(식생 7.4절)와 `hlodLayer`(이 문서의 R5) 칸. HL2와 함께 더한다, 타입마다의 Component에 그 값을 옮기는 것, 스킨 식생의 소스 변환 등록 |
 
 - 식생 Component는 `InstancedStaticMeshComponent`의 파생이므로 정적 식생은 등록할 것이 없다. 식생 타입의 값은 Component의 `includeInHlod`로 옮겨지고, 층은 식생 Actor 하나에 타입이 여럿이므로 Component가 고른다. 이 때문에 `PrimitiveComponent`가 아니라 소스 변환이 층을 덮어쓸 수 있게 한다(`HlodSource::layerOverride`).
 - 나무 숲의 알맞은 층은 `Instances`다. 나무마다 가장 낮은 LOD(대개 몇십 삼각형)를 인스턴스로 그린다. 숲을 감싸면 덩어리가 된다.
@@ -50,7 +50,7 @@
 - 서버와 클라이언트의 레벨 콘텐츠 해시는 HLOD가 있어도 같다(5.6절).
 - `HlodActor`는 복제하지 않는다. 클라이언트가 셀을 편입했는지를 서버가 보는 규칙(게임 네트워킹 7.29절 `requireLoadedCell`)은 주 격자만 본다.
 - 클라이언트는 편입한 Level의 목록을 서버에 보고한다. 지금 코드대로면 HLOD 셀도 보고되고, 서버는 모르는 Level을 기다리는 항목으로 쌓는다. HLOD 셀의 Level은 net key를 비워 보고에서 뺀다(요청 R9). 편입 선택지에 표시 하나를 더하고(`LevelAdoptOptions::hasNetKey`, 기본 참) 셀 공급자가 `hlod` 셀에서 끈다. key가 빈 Level은 명단을 적지 않는 지금 규칙(`World::KeepsNetRoster`)이 나머지를 한다.
-- 내리기를 미루는 동안 그 셀의 Actor는 살아 있다. 게임 네트워킹은 셀의 편입과 내려감을 Level listener로 알기 때문에 늦어진 만큼 늦게 안다. 전부터 셀이 내려가는 시점은 프레임 예산에 따라 달랐으므로 새로운 가정이 생기지 않는다.
+- 내리기를 미루는 동안 그 셀의 Actor는 살아 있다. 게임 네트워킹은 셀의 편입과 내려감을 Level listener로 알기 때문에 늦어진 만큼 늦게 안다. 지금 내리기는 예산 없이 바라지 않게 된 프레임에 바로 일어나므로 이 늦음은 새로 생기는 것이다. 그래도 어긋나는 것은 없다. 서버는 클라이언트의 내려감을 보고로만 알고, 보고가 온 때에 그 항목을 닫는다.
 
 ## 7.6 조명과 그림자
 
