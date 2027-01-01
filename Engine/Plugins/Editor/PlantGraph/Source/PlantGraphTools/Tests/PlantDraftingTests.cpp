@@ -3,7 +3,7 @@
 #include "PlantNodeTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/CancelSource.h>
+#include <Core/CancelToken.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <PlantGraph/Nodes/PlantExportSettings.generated.h>
 #include <PlantGraphTools/Bones/PlantBoneBuilding.h>
@@ -367,7 +367,7 @@ TEST(PlantDrafting_StopsWhenCancelled) {
 
 // Export 노드는 받은 나무를 그대로 내고 출력 핀이 없다.
 TEST(PlantExportNode_PassesThePlantOn) {
-    PlantToolsEnv env;
+    plant_graph_tools::PlantToolsEnv env;
     REQUIRE(env.isReady);
     plant_graph_tools::PlantTestDocument document(env);
     const Guid grower = document.Add("Plant.Grower");

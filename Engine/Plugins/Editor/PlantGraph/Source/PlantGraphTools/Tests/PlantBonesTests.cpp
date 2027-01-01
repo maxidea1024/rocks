@@ -2,7 +2,7 @@
 #include "PlantBodyTestSupport.h"
 
 #include <Base/InitializerList.h>
-#include <Core/CancelSource.h>
+#include <Core/CancelToken.h>
 #include <Core/Math/MathUtility.h>
 #include <PlantGraphTools/Bones/PlantBoneBuilding.h>
 #include <PlantGraphTools/Bones/PlantSkinning.h>

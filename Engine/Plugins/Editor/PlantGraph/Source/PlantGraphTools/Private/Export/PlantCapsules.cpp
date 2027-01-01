@@ -29,7 +29,7 @@ public:
             }
         }
 
-        return done && last > first ? AddSpan(first, last) : done;
+        return done && last > first ? AddSpan(first, last) : Move(done);
     }
 
 private:

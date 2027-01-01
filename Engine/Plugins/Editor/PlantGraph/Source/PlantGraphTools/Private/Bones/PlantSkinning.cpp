@@ -19,8 +19,9 @@ float ShareAt(float radius, float distance) noexcept {
     return radius > 0.0f ? 1.0f / (1.0f + ratio * ratio) : 0.0f;
 }
 
+// 내린다. 반반일 때 이웃이 제 본보다 커지지 않게 나머지를 제 본이 갖는다.
 uint16 PackShare(float share, float sum) noexcept {
-    return static_cast<uint16>(share / sum * static_cast<float>(PlantBoneWeights::Total) + 0.5f);
+    return static_cast<uint16>(share / sum * static_cast<float>(PlantBoneWeights::Total));
 }
 
 // 가지 하나의 고리마다 가중치를 정한다. 고리는 가지의 점과 차례가 같다.

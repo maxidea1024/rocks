@@ -241,7 +241,7 @@ private:
             done = added.name.TryAssign(name.View());
         }
 
-        return done ? draft_.bones.TryPushBack(Move(added)) : done;
+        return done ? draft_.bones.TryPushBack(Move(added)) : Move(done);
     }
 
     Result<void> WriteMesh() noexcept {

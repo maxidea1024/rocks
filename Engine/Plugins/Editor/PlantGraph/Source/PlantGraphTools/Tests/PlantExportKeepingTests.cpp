@@ -29,7 +29,8 @@ struct KeepBench {
           materials(TestAllocator()) {
     }
 
-    void Graph(Span<const NamedMaterial> values) noexcept {
+    template <usize Count>
+    void Graph(const NamedMaterial (&values)[Count]) noexcept {
         slots.Clear();
         for (const NamedMaterial& value : values) {
             PlantExportSlot slot(TestAllocator());
@@ -39,7 +40,8 @@ struct KeepBench {
         }
     }
 
-    void Recorded(Span<const NamedMaterial> values) noexcept {
+    template <usize Count>
+    void Recorded(const NamedMaterial (&values)[Count]) noexcept {
         for (const NamedMaterial& value : values) {
             PlantExportedSlot slot(TestAllocator());
             CHECK(slot.name.TryAssign(value.name));
@@ -48,17 +50,19 @@ struct KeepBench {
         }
     }
 
-    void Mesh(Span<const NamedMaterial> values) noexcept {
+    template <usize Count>
+    void Mesh(const NamedMaterial (&values)[Count]) noexcept {
         for (const NamedMaterial& value : values) {
             CHECK(before.TryPushBack({.name = value.name, .material = Asset(value.material)}));
         }
     }
 
-    bool Gives(Span<const uint64> expected, bool hasRecord = true) noexcept {
+    template <usize Count>
+    bool Gives(const uint64 (&expected)[Count], bool hasRecord = true) noexcept {
         CHECK(KeepPlantSlotMaterials(slots.View(), before.View(), hasRecord ? &record : nullptr,
                                      materials));
-        bool isSame = materials.Size() == expected.Size();
-        for (usize index = 0; isSame && index < expected.Size(); ++index) {
+        bool isSame = materials.Size() == Count;
+        for (usize index = 0; isSame && index < Count; ++index) {
             isSame = materials[index] == Asset(expected[index]);
         }
 
@@ -179,7 +183,10 @@ TEST(PlantFingerprint_CoversTheContent) {
 TEST(PlantFingerprint_CollisionStandsAlone) {
     PrintBench bench;
     CHECK(FingerprintPlantCapsules(bench.draft) == ContentHash());
-    REQUIRE(bench.draft.capsules.TryPushBack(PlantExportCapsule{.radius = 1.0f, .length = 2.0f}));
+    PlantExportCapsule capsule;
+    capsule.radius = 1.0f;
+    capsule.length = 2.0f;
+    REQUIRE(bench.draft.capsules.TryPushBack(capsule));
     CHECK(bench.IsChanged());
     const ContentHash one = FingerprintPlantCapsules(bench.draft);
     CHECK(!(one == ContentHash()));

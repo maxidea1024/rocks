@@ -59,11 +59,12 @@ TEST(PlantCapsules_StraightTrunkIsOneCapsule) {
     bench.Build(PlantCollisionMode::TrunkOnly);
     bench.Build(PlantCollisionMode::TrunkOnly);
     REQUIRE(bench.capsules.Size() == 1);
-    CHECK(bench.capsules[0] == PlantCapsule{.start = Vec3(),
-                                            .end = Vec3(0.0f, 0.0f, 1900.0f),
-                                            .radius = 5.0f,
-                                            .branch = 0,
-                                            .pointInBranch = 0});
+    const PlantCapsule expected{.start = Vec3(),
+                                .end = Vec3(0.0f, 0.0f, 1900.0f),
+                                .radius = 5.0f,
+                                .branch = 0,
+                                .pointInBranch = 0};
+    CHECK(bench.capsules[0] == expected);
 }
 
 // 갈라지는 점에서 나뉘고, 가지는 부모의 굵기가 아니라 제 굵기로 시작한다.
