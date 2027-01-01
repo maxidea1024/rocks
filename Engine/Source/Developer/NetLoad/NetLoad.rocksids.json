@@ -31,6 +31,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::net::NetLoadCaller::Aim",
+      "id": "7331372508524ce098e9e07c4171a619",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::net::NetLoadCaller::Press",
+      "id": "d9ab5762d8cd4e1c9989faec46db9353",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::net::NetLoadPawn::Show",
       "id": "08180e4f34734754bfc75ff69c08c605",
       "aliases": [],
@@ -75,6 +89,13 @@
       "kind": "type",
       "name": "rocks::net::NetLoadActor",
       "id": "a84c62625d9543a3b2ae868fdc5a978d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetLoadCaller",
+      "id": "ffa386c285d64d638cb649d02e289e78",
       "aliases": [],
       "retired": false
     },

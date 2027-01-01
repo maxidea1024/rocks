@@ -1,3 +1,4 @@
+#include "NetLoadCalls.h"
 #include "NetLoadField.h"
 #include "NetLoadLevel.h"
 #include "NetLoadServer.h"
@@ -38,7 +39,7 @@ constexpr double LoadBurstCloseSeconds = 4.5;
 constexpr uint32 LoadBurstDestroySeconds = 5;
 // 맵이 가질 수 있는 가장 긴 변(cm)이다.
 constexpr double LoadMaxMapSide = 1e9;
-// Busy의 접속자마다의 RPC다.
+// Busy와 Upstream의 접속자마다의 RPC다.
 constexpr uint32 LoadRpcsPerSecond = 20;
 
 // 장면 하나를 처음부터 끝까지 돌린다. 봇의 할당은 서버의 것과 섞이지 않게 따로 둔다.
@@ -74,6 +75,10 @@ private:
     uint32 CountLevelLinks(NetLevelLink link) noexcept;
     bool AreAllPlaying() const noexcept;
     void CallRpcs() noexcept;
+    // 봇이 서버를 부르게 한다. 자기 Pawn을 아직 모르는 봇은 다음 tick에 시작한다.
+    Result<void> CallServer() noexcept;
+    // 봇의 복제 연결 번호다. 없으면 0이다.
+    uint32 LinkOf(NetBot& bot) noexcept;
     void Record() noexcept;
     // 서버의 누적된 수다. 재기 앞에 빼고 뒤에 더해 그사이의 것만 남긴다.
     void AddCounts(bool isEnd) noexcept;
@@ -87,6 +92,8 @@ private:
     NetLoadField field_;
     NetLoadServer server_;
     NetLoadLevel level_;
+    // Upstream의 봇마다의 것이다. bots_가 가리킨다.
+    Array<UniquePtr<NetLoadCalls>> botCalls_{botMemory_};
     // server_의 망을 쓴다.
     Array<UniquePtr<NetBot>> bots_{botMemory_};
     uint32 tick_ = 0;
@@ -125,6 +132,13 @@ Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
     for (uint32 tick = 0; tick < desc_.warmTicks; ++tick) {
         if (auto stepped = Step(); !stepped) {
             return stepped;
+        }
+    }
+
+    for (const UniquePtr<NetLoadCalls>& calls : botCalls_) {
+        if (!calls->IsOpen()) {
+            Log::Error(LogNetLoad, "Some bots did not learn of their pawns before the measurement");
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
     }
 
@@ -190,6 +204,18 @@ Result<void> LoadRun::TryJoin() noexcept {
         desc.conditions.delayMs = 40.0F;
     }
 
+    if (desc_.scene == NetLoadScene::Upstream) {
+        auto calls = UniquePtr<NetLoadCalls>::TryMake(botMemory_);
+        if (!calls) {
+            return Result<void>::Failure(calls.Error());
+        }
+
+        desc.feed = calls.Value().Get();
+        if (auto added = botCalls_.TryPushBack(Move(calls.Value())); !added) {
+            return added;
+        }
+    }
+
     if (auto joined = bot.Value()->TryJoin(Move(session), desc); !joined) {
         return joined;
     }
@@ -220,6 +246,12 @@ Result<void> LoadRun::Step(uint32 measured) noexcept {
 
     frameNs_ = platform::MonotonicNanoseconds() - startNs;
     ReportLevel();
+    if (desc_.scene == NetLoadScene::Upstream) {
+        if (auto called = CallServer(); !called) {
+            return called;
+        }
+    }
+
     if (auto stepped = StepBots(); !stepped) {
         return stepped;
     }
@@ -397,6 +429,43 @@ void LoadRun::CallRpcs() noexcept {
     }
 }
 
+uint32 LoadRun::LinkOf(NetBot& bot) noexcept {
+    const NetAddress address = bot.LocalAddress();
+    uint32 link = 0;
+    server_.Host().ServerSession()->Endpoint().ForEachConnection(
+        [&](NetConnection& connection) noexcept {
+            if (connection.RemoteAddress() == address) {
+                link = server_.Host().ReplicationLinkOf(connection.Id());
+            }
+        });
+    return link;
+}
+
+Result<void> LoadRun::CallServer() noexcept {
+    const ScopedNetAllocatorOverride scope(botMemory_);
+    for (uint32 index = 0; index < botCalls_.Size(); ++index) {
+        NetLoadCalls& calls = *botCalls_[index];
+        if (!calls.IsOpen()) {
+            // 시작하기 전에 부르면 서버가 위반으로 센다.
+            const uint32 link = bots_[index]->IsPlaying() ? LinkOf(*bots_[index]) : 0;
+            if (link == 0 || !calls.TryOpen(server_.Host(), link, server_.Pawns())) {
+                continue;
+            }
+        }
+
+        // CallRpcs와 같은 차례다.
+        const uint64 before = uint64{tick_ - 1 + index} * LoadRpcsPerSecond / desc_.tickRate;
+        const uint64 after = uint64{tick_ + index} * LoadRpcsPerSecond / desc_.tickRate;
+        for (uint64 call = before; call < after; ++call) {
+            if (auto called = calls.TryCall(static_cast<int32>(++calls_), call % 2 == 0); !called) {
+                return called;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 uint32 LoadRun::CountObjects() noexcept {
     return server_.Host().ServerReplication()->ObjectCount();
 }
@@ -414,6 +483,8 @@ void LoadRun::AddCounts(bool isEnd) noexcept {
         {&totals.rpcsEnqueued, host.Total(StatRpcEnqueued)},
         {&totals.rpcsConfirmed, host.Total(StatRpcConfirmed)},
         {&totals.rpcsUnreliableSent, host.Total(StatRpcUnreliableSent)},
+        {&totals.rpcsReceived, host.Total(StatRpcReceived)},
+        {&totals.rpcsExecuted, host.Total(StatRpcExecuted)},
         {&totals.fieldsQuantized, host.Total(StatReplQuantized)},
         {&totals.fieldsShared, host.Total(StatReplQuantizedShared)},
     };
@@ -494,6 +565,8 @@ StringView NetLoadSceneName(NetLoadScene scene) noexcept {
         return "crowd";
     case NetLoadScene::Mixed:
         return "mixed";
+    case NetLoadScene::Upstream:
+        return "upstream";
     }
 
     return "unknown";

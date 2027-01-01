@@ -79,6 +79,8 @@ private:
     GameInstanceConfig game_;
     UniquePtr<GameInstanceClient> client_;
     UniquePtr<Engine> engine_;
+    // 접속자가 서버를 부르는 장면이다.
+    bool usesCallers_ = false;
     bool isRunning_ = false;
 };
 

@@ -8,8 +8,8 @@
 // 네트워킹 부하 측정 도구다(Docs/Design/GameNetworking 7.34절). 장면마다 여러 번 돌려 가운데 값을
 // 낸다. 같은 seed의 실행끼리 봇이 받은 평문이 다르면 결과를 내지 않고 실패한다.
 //
-// 사용: NetBench [--scene steady|burst|busy|crowd|mixed]... [--runs N] [--json] [--connections N]
-//   [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
+// 사용: NetBench [--scene steady|burst|busy|crowd|mixed|upstream]... [--runs N] [--json]
+//   [--connections N] [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
 //   [--burst-level N] [--crowd N] [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N]
 //   [--send-rate N] [--seed N]
 //   [--set <CVar>=<값>]...
@@ -94,6 +94,11 @@ void PrintTable(const BenchOptions& options, const NetLoadSummary& result,
            static_cast<unsigned long long>(totals.fieldsQuantized),
            static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
            static_cast<unsigned long long>(totals.repairedRuns));
+    printf(
+        "  last run: %llu RPCs sent to players, %llu received from them, %llu of those executed\n",
+        static_cast<unsigned long long>(totals.rpcsEnqueued),
+        static_cast<unsigned long long>(totals.rpcsReceived),
+        static_cast<unsigned long long>(totals.rpcsExecuted));
     printf("  plaintext hash %016llx, %llu judgements deferred\n",
            static_cast<unsigned long long>(totals.plaintextHash),
            static_cast<unsigned long long>(totals.deferredJudgements));
@@ -155,13 +160,16 @@ void PrintJson(const BenchOptions& options, const NetLoadSummary& result,
            "\"bytesPerSecondPerConnection\":%.1f,\"meanScope\":%.1f,\"pending\":%.0f,"
            "\"allocations\":%.0f,\"starved\":%.0f,\"overruns\":%.0f,\"networkOverruns\":%.0f,"
            "\"fieldsQuantized\":%llu,\"fieldsShared\":%llu,\"workers\":%u,\"repaired\":%llu,"
-           "\"goal\":\"%s\"}\n",
+           "\"rpcsEnqueued\":%llu,\"rpcsReceived\":%llu,\"rpcsExecuted\":%llu,\"goal\":\"%s\"}\n",
            result.totalMiB, result.storeMiB, result.objectMiB, result.connectionMiB,
            result.bytesPerSecond, result.meanScope, result.pending, faults.allocations,
            faults.starved, faults.frameOverruns, faults.networkOverruns,
            static_cast<unsigned long long>(totals.fieldsQuantized),
            static_cast<unsigned long long>(totals.fieldsShared), totals.mostWorkers,
-           static_cast<unsigned long long>(totals.repairedRuns), GoalName(load, result));
+           static_cast<unsigned long long>(totals.repairedRuns),
+           static_cast<unsigned long long>(totals.rpcsEnqueued),
+           static_cast<unsigned long long>(totals.rpcsReceived),
+           static_cast<unsigned long long>(totals.rpcsExecuted), GoalName(load, result));
 }
 
 bool RunScene(ModuleLoader& modules, const BenchOptions& options) noexcept {

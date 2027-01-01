@@ -19,6 +19,19 @@ enum class NetBotLevels : uint8 {
     All,        // 명단에 있는 것 모두다. 실제보다 많이 받는다
 };
 
+// 봇이 보내는 패킷에 게임의 것을 싣는 쪽이다. 봇은 게임의 타입을 모르므로 이것이 없으면 RPC를
+// 부르지 않는다. 부하 장면이 쓴다. 봇의 스레드에서 부른다.
+class NetBotFeed {
+public:
+    // 참이면 이 패킷에 다 들어가지 않았다.
+    virtual bool WriteFrames(NetPacketWriter& packet) noexcept = 0;
+    // 보낸 패킷의 결말이다. 이것이 싣지 않은 항목도 든다.
+    virtual void OnPacketFate(const NetPacketFate& fate) noexcept = 0;
+
+protected:
+    ~NetBotFeed() = default;
+};
+
 struct NetBotDesc {
     // 망의 조건을 쓰는 난수의 씨다. 봇마다 달라야 한다.
     uint64 seed = 1;
@@ -30,6 +43,8 @@ struct NetBotDesc {
     // 시작한 뒤 이 간격마다 ACK를 부르는 작은 것을 보낸다. 0이면 보내지 않는다. 봇은 입력을 보내지
     // 않으므로, 이것이 없으면 상태를 받는 동안 보내는 것이 ACK뿐이라 왕복 시간과 손실을 잴 수 없다.
     uint32 probeMs = 0;
+    // 봇보다 오래 산다. 없어도 된다.
+    NetBotFeed* feed = nullptr;
 };
 
 // 봇이 접속한 뒤로 받은 것이다.
@@ -49,7 +64,7 @@ struct NetBotReceived {
 
 // 엔진과 콘텐츠 없이 서버에 붙어 받기만 하는 클라이언트다(Docs/Design/GameNetworking 7.58절, store
 // 방식). 접속 절차, 복호, ACK, 신뢰 메시지, 레벨 보고는 실제와 같다. 상태와 RPC의 본문은 게임의
-// 타입을 모르므로 풀지 않고 세기만 한다. 입력과 RPC를 보내지 않는다.
+// 타입을 모르므로 풀지 않고 세기만 한다. feed가 없으면 입력과 RPC를 보내지 않는다.
 //
 // 사용 예:
 //   NetSessionClientDesc session;
@@ -121,6 +136,11 @@ public:
     // 서버와의 연결이다. 없으면 null이다. RTT와 손실을 읽는다.
     NetConnection* Connection() noexcept {
         return session_.Connection();
+    }
+
+    // 이 봇의 소켓의 주소다. 서버는 이것을 연결의 RemoteAddress로 본다.
+    NetAddress LocalAddress() noexcept {
+        return session_.Endpoint().LocalAddress();
     }
 
     const NetBotReceived& Received() const noexcept {
@@ -196,6 +216,7 @@ private:
     uint64 lastStateNs_ = 0;
     uint64 probeNs_ = 0;
     uint64 nextProbeNs_ = 0;
+    NetBotFeed* feed_ = nullptr;
     uint64 hash_ = 0xcbf2'9ce4'8422'2325;
 
     NetBotLevels levels_ = NetBotLevels::None;
