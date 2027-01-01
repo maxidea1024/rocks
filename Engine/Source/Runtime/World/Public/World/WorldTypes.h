@@ -540,6 +540,11 @@ struct LevelAdoptOptions {
     // 셀의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다(StreamingCellRecord의 같은
     // 이름 값 — Docs/Design/Navigation 8.7절). 셀이 아니면 보지 않는다.
     bool baseNavigation = true;
+    // 다른 컴퓨터와 견줄 key를 갖는지다(World::GetLevelNetKey). 거짓이면 key가 비어, 놓인 Actor의
+    // 명단을 적지 않고 서버에 올렸다고 알리지도 않는다. 이 컴퓨터에만 있는 Level에 끈다(예: 전용
+    // 서버가 만들지 않는 HLOD 셀 — Docs/Design/Hlod 7.5절). 끈 Level에는 복제하는 Actor를 두지
+    // 않는다. 실행 중에 만든 것으로 다뤄진다.
+    bool hasNetKey = true;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

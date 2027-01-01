@@ -56,7 +56,8 @@ class ModuleLoader;
 // MotionWarpingWorld는 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/MotionWarping 2.1, 4.3절).
 // AnimationBudget도 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/AnimationBudget 3.2절).
 // VirtualTextureTypes는 런타임 가상 텍스처(Docs/Design/VirtualTexture 5.1절)다.
-// Font는 글꼴 에셋(FontFace·Font — Docs/Design/Font 4장)이다.
+// Font는 글꼴 에셋(FontFace·Font — Docs/Design/Font 4장), Hlod는 HLOD 층 에셋(HlodLayerAsset —
+// Docs/Design/Hlod 2.1절)이다.
 // TextureGraph는 텍스처를 만드는 그래프(Docs/Design/TextureGraph.ko.md 3장)다.
 // 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다).
@@ -94,7 +95,8 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "MotionWarpingWorld",
                                                   "AnimationBudget",
                                                   "VirtualTextureTypes",
-                                                  "Font"};
+                                                  "Font",
+                                                  "Hlod"};
 
 // 레벨에 놓는 타입을 가졌지만 에셋 타입 모듈(AssetTypeModules)만으로는 올라온다고 볼 수 없는
 // 모듈이다(Docs/Design/Ignis 14.16.5절, Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md

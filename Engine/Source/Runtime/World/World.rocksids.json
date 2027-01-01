@@ -94,6 +94,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::hlodLayer_",
+      "id": "f51f4b384e2e46eca81d78f306600e1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::includeInHlod_",
+      "id": "62b3ffdf060d4d22b9e86c0fbfafe896",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::initialLifeSpan_",
       "id": "c3e55e6edd6f4a2d934c5e6dcd2d49de",
       "aliases": [],
@@ -1538,6 +1552,55 @@
       "kind": "field",
       "name": "rocks::HitResult::traceStart",
       "id": "2eb8e1434b0c460db6b44213966d7e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::cellSize",
+      "id": "916e53e6e8704a64be7b178784e9e685",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::layers",
+      "id": "d5d1416606bf4f51b3ab183d0ca4452b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::loadingRange",
+      "id": "ef24736e937948c693c5dbe899375ef1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::name",
+      "id": "ebd313e38b814dc8b790218eeb4b3d5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::priority",
+      "id": "36bd88c7ea50430cb4dbbf267bec40fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::sourceGrid",
+      "id": "3eedbfd3fda14697b3eca0edc9b69b2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridSettings::spatiallyLoaded",
+      "id": "5ad38ea6bd334752b1814dec37524e60",
       "aliases": [],
       "retired": false
     },
@@ -6184,6 +6247,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::hlodBatching_",
+      "id": "92d0ba27d56f4d7189158f7683329713",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::holdout_",
       "id": "adc86527095b449ab696debe65461e48",
       "aliases": [],
@@ -6200,6 +6270,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::ignoreRadialImpulse_",
       "id": "adfc32af59874065b90bb47901897806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::includeInHlod_",
+      "id": "dfe0f6a805ea4cffb63fe5ad493e33cd",
       "aliases": [],
       "retired": false
     },
@@ -8088,8 +8165,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldStreamingSettings::defaultHlodLayer",
+      "id": "a6d0298d0ecd44e79f18ffc705130798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldStreamingSettings::enabled",
       "id": "5fed6d71c9da47008575c4726734ebf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldStreamingSettings::hlodGrids",
+      "id": "e80a0dd89cf54994b47d4f37a6664e2b",
       "aliases": [],
       "retired": false
     },
@@ -8790,6 +8881,20 @@
       "kind": "type",
       "name": "rocks::HitResult",
       "id": "b6edff7dc9c04c93a71a9da31af3bae3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodBatching",
+      "id": "efdc39bda09a417ab30129215f886ccf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodGridSettings",
+      "id": "f8a1748b44f04334b43d7988473730d7",
       "aliases": [],
       "retired": false
     },

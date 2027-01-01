@@ -27,6 +27,9 @@ struct StreamingPartitionInput {
     Span<const StreamingActorDescriptor> descriptors;
     // Actor가 아닌 공간 자료다(3.11절). 하나씩 주 격자의 층 없는 공간 셀에 든다.
     Span<const StreamingRegion> regions{};
+    // 참이면 주 본문에 남을 행(공간 밖이고 층 없음)도 그 격자의 공간 밖 셀에 든다. HLOD 셀은 주
+    // 본문을 바꾸지 않아야 해서 쓴다(Docs/Design/Hlod 5.1절).
+    bool persistentRowsInCells = false;
 };
 
 // 셀 나누기의 결과다. 모든 입력 행은 persistentRows나 셀 하나에, 모든 공간 자료는 셀 하나에 정확히

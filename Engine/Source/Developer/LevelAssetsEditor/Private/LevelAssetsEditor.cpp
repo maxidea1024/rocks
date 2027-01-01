@@ -139,6 +139,13 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         }
     }
 
+    const AssetId hlod = value.Value()->hlodData.asset;
+    if (!hlod.IsNull()) {
+        if (auto added = AddAssetTag(sink, LevelHlodDataTagKey, hlod); !added) {
+            return added;
+        }
+    }
+
     // 스트리밍 여부와 굽는 레벨이다(Docs/Design/WorldStreaming 3.8절 7).
     if (value.Value()->streaming) {
         if (auto added = sink.Add(LevelStreamingTagKey, "1"); !added) {
@@ -393,8 +400,9 @@ struct LevelCopySource {
 
     BulkDataRef body{};
     AssetId original{};
-    // 원본에 조명 자료가 있는지다(복제는 사본 칸을 비운다 — Docs/Design/Ignis 14.6.7절).
-    bool lit = false;
+    // 원본에 조명 자료나 HLOD 자료가 있는지다(복제는 사본 칸을 비운다 — Docs/Design/Ignis
+    // 14.6.7절, Docs/Design/Hlod 2.4절).
+    bool hasBakedData = false;
     uint32 objectCount = 0;
     Array<WorldBodyType> types;
     Array<WorldBodySubobject> subobjects;
@@ -433,7 +441,7 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
 
     out.body = level.body;
     out.original = level.Id();
-    out.lit = !level.lightingData.asset.IsNull() || level.lightingData.objectPath.ByteCount() != 0;
+    out.hasBakedData = !level.lightingData.IsNull() || !level.hlodData.IsNull();
     out.objectCount = level.objectCount;
     Array<LevelEntityLevel> rows(level.entityLevels.GetAllocator());
     if (!out.types.TryAppend(level.bodyTypes.View()) ||
@@ -768,7 +776,8 @@ class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
     explicit LevelDuplicateFields(Allocator& allocator) noexcept
         : entityLevels(allocator), componentData(allocator), streamingDescriptors(allocator),
-          embeddedLevels(allocator), standaloneLevels(allocator), lightingData(allocator) {
+          embeddedLevels(allocator), standaloneLevels(allocator), lightingData(allocator),
+          hlodData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -796,6 +805,8 @@ public:
     // 사본의 조명 자료다(늘 비어 있다 — 다른 레벨의 자료를 공유하지 않는다, Entity Guid도 다시
     // 매겨져 맞지 않는다: Docs/Design/Ignis 14.6.7절).
     SoftObjectRef<LevelLightingData> lightingData;
+    // 사본의 HLOD 자료다(늘 비어 있다 — 자료의 id가 원본 레벨의 것이다: Docs/Design/Hlod 2.4절).
+    SoftObjectRef<LevelHlodData> hlodData;
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -831,6 +842,9 @@ private:
         SoftObjectRef<LevelLightingData> heldLighting = Move(pointer.Value()->lightingData);
         pointer.Value()->lightingData = Move(lightingData);
         lightingData = Move(heldLighting);
+        SoftObjectRef<LevelHlodData> heldHlod = Move(pointer.Value()->hlodData);
+        pointer.Value()->hlodData = Move(hlodData);
+        hlodData = Move(heldHlod);
         return Result<void>::Success();
     }
 };
@@ -1026,7 +1040,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
     if (changedRows != 0 || !source.componentData.IsEmpty() || !source.descriptors.IsEmpty() ||
-        !source.embeddedLevels.IsEmpty() || !source.standaloneLevels.IsEmpty() || source.lit) {
+        !source.embeddedLevels.IsEmpty() || !source.standaloneLevels.IsEmpty() ||
+        source.hasBakedData) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());

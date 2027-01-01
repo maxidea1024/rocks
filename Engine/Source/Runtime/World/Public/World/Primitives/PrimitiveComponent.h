@@ -33,6 +33,7 @@
 #include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
+#include <World/Primitives/HlodBatching.h>
 #include <World/Primitives/LightmapType.h>
 #include <World/Primitives/NavigationGeometryExport.h>
 #include <World/Primitives/ShadowCacheBehavior.h>
@@ -586,6 +587,25 @@ public:
     //   (void)mesh.SetLightBakeSettings(settings);
     // 오류: diffuseBoost·emissiveBoost가 음수·비유한이면 InvalidArgument(값을 바꾸지 않는다).
     Result<void> SetLightBakeSettings(const LightBakePrimitiveSettings& settings) noexcept;
+
+    // HLOD의 소스인지다(EditorOnly — UE bEnableAutoLODGeneration, Docs/Design/Hlod 2.3절). 거짓이면
+    // 굽기가 이 Component만 뺀다. Actor의 IncludesInHlod도 참이어야 든다.
+    bool IncludesInHlod() const noexcept {
+        return includeInHlod_;
+    }
+
+    void SetIncludeInHlod(bool include) noexcept {
+        ChangeField(&PrimitiveComponent::AssignIncludeInHlod, include);
+    }
+
+    // 층과 다르게 만드는 방법이다(EditorOnly — UE HLODBatchingPolicy). 모든 단계에서 듣는다.
+    rocks::HlodBatching HlodBatching() const noexcept {
+        return hlodBatching_;
+    }
+
+    void SetHlodBatching(rocks::HlodBatching batching) noexcept {
+        ChangeField(&PrimitiveComponent::AssignHlodBatching, batching);
+    }
 #endif
 
     // --- bounds·충돌 ---
@@ -1904,6 +1924,18 @@ protected:
                    Help = "Settings of the light bake.")
     LightBakePrimitiveSettings lightBakeSettings_;
     ROCKS_SETTER(AssignLightBakeSettings, lightBakeSettings_)
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, Name = "includeInHlod", Edit, Category = "HLOD",
+                   DisplayName = "Include Component in HLOD",
+                   Help = "Shows a simplified version of the component while its streaming cell is "
+                          "not loaded.")
+    bool includeInHlod_ = true;
+    ROCKS_SETTER(AssignIncludeInHlod, includeInHlod_)
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, Name = "hlodBatching", Edit, Advanced, Category = "HLOD",
+                   DisplayName = "HLOD Batching", EnableIf = "includeInHlod",
+                   Help = "Keeps the shape of the component in HLOD layers that would simplify or "
+                          "wrap it.")
+    rocks::HlodBatching hlodBatching_ = rocks::HlodBatching::None;
+    ROCKS_SETTER(AssignHlodBatching, hlodBatching_)
 #endif
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnBoundsScaleAssigned", Name = "boundsScale", Edit,
                    Advanced, Category = "Rendering", Min = 0, ExclusiveMin, SliderMin = 1,

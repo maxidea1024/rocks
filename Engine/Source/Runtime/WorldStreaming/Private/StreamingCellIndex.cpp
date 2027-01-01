@@ -1,3 +1,4 @@
+#include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -30,10 +31,39 @@ Result<void> Reject(const StreamingCellInfo& cell, const char* reason) noexcept 
     return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-const char* FindFault(const StreamingCellInfo& cell,
-                      const WorldStreamingSettings& settings) noexcept {
-    if (cell.grid >= settings.GridCount()) {
+// HLOD 셀 number의 소스 표가 틀린 까닭이다. 없으면 null이다.
+const char* FindSourceFault(const StreamingCellInfo& cell, uint32 number) noexcept {
+    if (cell.hlodSources.IsEmpty() == cell.hlod) {
+        return cell.hlod ? "the HLOD cell stands in for no cell"
+                         : "only HLOD cells stand in for other cells";
+    }
+
+    for (usize index = 0; index < cell.hlodSources.Size(); ++index) {
+        const HlodCellSource& source = cell.hlodSources[index];
+        if (source.sourceCell >= number) {
+            return "an HLOD source is not an earlier cell";
+        }
+
+        if (index > 0 && !GuidLess(cell.hlodSources[index - 1].actor, source.actor)) {
+            return "the HLOD sources are not in order";
+        }
+    }
+
+    return nullptr;
+}
+
+const char* FindFault(const StreamingCellInfo& cell, uint32 number,
+                      const WorldStreamingSettings& settings, usize gridCount) noexcept {
+    if (cell.grid >= gridCount) {
         return "the grid does not exist";
+    }
+
+    if (cell.hlod != (cell.grid >= settings.GridCount())) {
+        return "the grid does not match the kind of the cell";
+    }
+
+    if (const char* fault = FindSourceFault(cell, number); fault != nullptr) {
+        return fault;
     }
 
     for (usize index = 0; index < cell.layers.Size(); ++index) {
@@ -50,6 +80,19 @@ const char* FindFault(const StreamingCellInfo& cell,
     const bool levelFits = cell.spatial ? cell.hierarchyLevel <= MaxStreamingCellLevel
                                         : cell.hierarchyLevel == NonSpatialHierarchyLevel;
     return levelFits ? nullptr : "the hierarchy level is out of range";
+}
+
+Result<void> CheckHlodGrids(Span<const StreamingGrid> grids) noexcept {
+    for (const StreamingGrid& grid : grids) {
+        const bool finite = math::IsFinite(grid.origin.x) && math::IsFinite(grid.origin.y) &&
+                            math::IsFinite(grid.origin.z);
+        if (grid.name.IsNone() || grid.cellSize < 1 || grid.loadingRange < 1 || !finite) {
+            Log::Error(LogStreamingCellIndex, "An HLOD streaming grid is not valid");
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -69,12 +112,21 @@ void StreamingCellIndex::Clear() noexcept {
 }
 
 Result<void> StreamingCellIndex::Build(const WorldStreamingSettings& settings, Name mainGridName,
-                                       Array<StreamingCellInfo> cells) noexcept {
+                                       Array<StreamingCellInfo> cells,
+                                       Span<const StreamingGrid> hlodGrids) noexcept {
     Clear();
     cells_ = Move(cells);
-    auto built = Check(settings);
+    auto built = CheckHlodGrids(hlodGrids);
+    if (built) {
+        built = Check(settings, settings.GridCount() + hlodGrids.Size());
+    }
+
     for (uint32 index = 0; built && index < settings.GridCount(); ++index) {
         built = grids_.TryPushBack(settings.Grid(index));
+    }
+
+    if (built) {
+        built = grids_.TryAppend(hlodGrids);
     }
 
     if (built) {
@@ -89,9 +141,11 @@ Result<void> StreamingCellIndex::Build(const WorldStreamingSettings& settings, N
     return built;
 }
 
-Result<void> StreamingCellIndex::Check(const WorldStreamingSettings& settings) const noexcept {
-    for (const StreamingCellInfo& cell : cells_) {
-        if (const char* fault = FindFault(cell, settings); fault != nullptr) {
+Result<void> StreamingCellIndex::Check(const WorldStreamingSettings& settings,
+                                       usize gridCount) const noexcept {
+    for (uint32 number = 0; number < cells_.Size(); ++number) {
+        const StreamingCellInfo& cell = cells_[number];
+        if (const char* fault = FindFault(cell, number, settings, gridCount); fault != nullptr) {
             return Reject(cell, fault);
         }
     }

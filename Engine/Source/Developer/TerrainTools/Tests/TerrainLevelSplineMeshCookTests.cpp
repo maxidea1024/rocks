@@ -207,7 +207,7 @@ TEST(TerrainTools_LevelCellsCarrySplineMeshes) {
     REQUIRE(road.ready && road.project.Cook("Windows", false));
     LevelCookedGame game(env);
     REQUIRE(game.Start(road.project, "Windows", 1));
-    CHECK(game.WithLevelAsset([](const LevelAsset& asset) noexcept {
+    CHECK(game.WithLevelAsset([&env](const LevelAsset& asset) noexcept {
         const auto rowsOf = [](const Array<LevelComponentData>& rows) noexcept {
             usize count = 0;
             for (const LevelComponentData& row : rows) {
@@ -217,7 +217,9 @@ TEST(TerrainTools_LevelCellsCarrySplineMeshes) {
             return count;
         };
         CHECK(rowsOf(asset.componentData) == 0 && asset.streamingCells.Size() == CellCount);
-        for (const StreamingCellRecord& cell : asset.streamingCells) {
+        for (usize index = 0; index < asset.streamingCells.Size(); ++index) {
+            StreamingCellRecord cell(env.allocator);
+            CHECK(ReadStreamingCell(asset.streamingCells, index, cell).IsOk());
             CHECK(rowsOf(cell.componentData) == RoadPiecesPerCell);
         }
     }));

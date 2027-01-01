@@ -35,7 +35,9 @@ enum class MeshBatchActorLoss : uint8 {
     ClassBehavior = 1,
     Tags = 2,
     // World layer, runtime grid, 공간 로드 값이다.
-    Streaming = 4
+    Streaming = 4,
+    // HLOD에 넣을지와 HLOD 층이다.
+    Hlod = 8
 };
 
 constexpr MeshBatchActorLoss operator|(MeshBatchActorLoss left, MeshBatchActorLoss right) noexcept {

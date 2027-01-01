@@ -128,6 +128,8 @@ struct SplineMeshOwner {
     bool isSpatiallyLoaded = false;
     Name runtimeGrid;
     Array<SoftObjectRef<Object>> worldLayers{TerrainAllocator()};
+    bool includesInHlod = true;
+    SoftObjectRef<Object> hlodLayer{TerrainAllocator()};
     // spline component의 World 자리다. 만든 Actor의 root가 같은 방향과 크기로 선다.
     Transform frame = Transform::Identity();
     // spline 좌표 → 지형 정점 좌표다.
@@ -212,6 +214,20 @@ Result<bool> SplineMeshFollowOwner(World& world, const SplineMeshOwner& owner,
             if (!isSame) {
                 isChanged = true;
                 if (auto set = value.SetWorldLayers(owner.worldLayers.View()); !set) {
+                    return Out::Failure(set.Error());
+                }
+            }
+
+            if (value.IncludesInHlod() != owner.includesInHlod) {
+                isChanged = true;
+                if (auto set = value.SetIncludeInHlod(owner.includesInHlod); !set) {
+                    return Out::Failure(set.Error());
+                }
+            }
+
+            if (!(value.HlodLayer() == owner.hlodLayer)) {
+                isChanged = true;
+                if (auto set = value.SetHlodLayer(owner.hlodLayer); !set) {
                     return Out::Failure(set.Error());
                 }
             }
@@ -410,12 +426,18 @@ private:
 
         owner_.level = level.Value();
         owner_.componentSizeQuads = info.ComponentSizeQuads();
-        auto owned = world_.With<Terrain>(owner_.actor, [&](Terrain& terrain) noexcept {
-            owner_.grid.sizeInComponents = terrain.gridSizeInComponents;
-            owner_.isSpatiallyLoaded = terrain.newRegionsSpatiallyLoaded;
-            owner_.runtimeGrid = terrain.RuntimeGrid();
-            return CopyLayers(terrain.WorldLayers());
-        });
+        auto owned =
+            world_.With<Terrain>(owner_.actor, [&](Terrain& terrain) noexcept -> Result<void> {
+                owner_.grid.sizeInComponents = terrain.gridSizeInComponents;
+                owner_.isSpatiallyLoaded = terrain.newRegionsSpatiallyLoaded;
+                owner_.runtimeGrid = terrain.RuntimeGrid();
+                owner_.includesInHlod = terrain.IncludesInHlod();
+                if (auto copied = owner_.hlodLayer.TryAssign(terrain.HlodLayer()); !copied) {
+                    return copied;
+                }
+
+                return CopyLayers(terrain.WorldLayers());
+            });
         if (!owned) {
             return owned;
         }
@@ -1064,6 +1086,13 @@ Result<ContentHash> TerrainSplineMeshUpdate::OwnerKey(World& world,
         key.Add(Hash<Name>{}(terrain.RuntimeGrid()));
         for (const SoftObjectRef<Object>& layer : terrain.WorldLayers()) {
             key.Add(layer);
+        }
+
+        // 기본값이면 넣지 않아, 이 값이 없던 때에 저장한 열쇠와 같다.
+        if (!terrain.IncludesInHlod() || !terrain.HlodLayer().IsNull()) {
+            key.Add(StringView("Hlod"));
+            key.Add(terrain.IncludesInHlod());
+            key.Add(terrain.HlodLayer());
         }
     });
     if (!read) {

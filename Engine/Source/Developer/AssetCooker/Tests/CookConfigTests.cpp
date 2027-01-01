@@ -494,6 +494,7 @@ TEST(CookConfig_Hashes) {
         "{\"cookSoftReferences\": true}",
         // 셰이더 라이브러리 개발 전용 퍼뮤테이션(10.3.1절 A4f3 1번).
         "{\"cookDevelopmentShaders\": true}",
+        "{\"failOnStaleHlod\": true}",
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/\"]}]}",
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/A/\"]}]}",
         // 쿠킹할 언어(LZ5d2b — 언어를 바꾸면 부분 쿠킹 병합이 IncompatibleCook이다).

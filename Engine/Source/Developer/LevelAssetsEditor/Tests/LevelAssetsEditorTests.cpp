@@ -150,6 +150,24 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
                                       representative.Value(), GeneratedType<LevelAsset>::Id(),
                                       FixedId(LevelId), cleared));
             CHECK(!HasTagKey(cleared.Tags(), LevelLightingDataTagKey));
+            // HLOD 자료 태그도 같다(Docs/Design/Hlod 2.4절).
+            CHECK(!HasTagKey(cleared.Tags(), LevelHlodDataTagKey));
+            const AssetId hlod = LevelHlodDataId(FixedId(LevelId));
+            REQUIRE(asset->hlodData.TryAssign(hlod, ""));
+            AssetTagSink hlodTags(env.allocator);
+            REQUIRE(hooks.CollectTags(set.Registry(), set.Registry().OwnerAccess(),
+                                      representative.Value(), GeneratedType<LevelAsset>::Id(),
+                                      FixedId(LevelId), hlodTags));
+            usize hlodMatches = 0;
+            for (const PackageTag& tag : hlodTags.Tags()) {
+                if (tag.key.View() == LevelHlodDataTagKey) {
+                    auto parsed = AssetId::TryParse(tag.value.View());
+                    hlodMatches += parsed && parsed.Value() == hlod ? 1 : 0;
+                }
+            }
+
+            CHECK(hlodMatches == 1);
+            REQUIRE(asset->hlodData.TryAssign(AssetId{}, ""));
             auto bytes = owner->BulkBytes(asset->body);
             REQUIRE(bytes);
             ObjectRegistry target(env.allocator, env.types, {0x4c4145ull, 7});
