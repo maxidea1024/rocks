@@ -398,6 +398,56 @@ TEST(NetReportNotes_EveryDamagedNoteIsCounted) {
     }
 }
 
+// frame의 시작이 아닌 자리의 쪽지는 버리고, 뒤의 온전한 것은 읽는다.
+TEST(NetReportNotes_AStrayNoteDoesNotHideTheNext) {
+    Recorder recorder;
+    uint8 bytes[64] = {};
+    NetPacketWriter packet{Span<uint8>(bytes), NetMaxPacketItems};
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        packet.BeginFrame(NetFrameKind::State).WriteBits(0xFF, 8);
+        REQUIRE(packet.EndFrame());
+    }
+
+    Array<uint8> record(NetAllocator());
+    NetStateNoteWriter items(record);
+    items.AddRecord({.start = 0, .bits = 8, .object = NetObjectId(7, 3), .schema = Door});
+    NetPacketNotes notes;
+    notes.Add(1, record.View());
+    notes.Add(packet.Body().Size() / 2, record.View());
+    recorder.Raw(packet.Body(), notes.View());
+    const String text = Report(recorder.Finish(), {.showNotes = true});
+    CHECK(Holds(text.View(), "0 cut, 1 unreadable frames"));
+    CHECK(Holds(text.View(), "  Door 1 0 0 8 "));
+}
+
+// 객체 없이 가는 RPC는 앞 레코드의 것이 아니다. 레코드의 bit에 넣지 않고 RPC의 수에는 센다.
+TEST(NetReportNotes_LooseCallsAreNotPartOfARecord) {
+    String rows[2];
+    for (const bool hasCall : {false, true}) {
+        Recorder recorder;
+        recorder.State([&](NetStateNoteWriter& items) noexcept {
+            items.AddRecord({.start = 0, .bits = 50, .object = NetObjectId(7, 3), .schema = Door});
+            if (hasCall) {
+                items.AddRpc({.start = 60,
+                              .bits = 20,
+                              .object = NetObjectId(7, 3),
+                              .schema = Door,
+                              .part = 0,
+                              .isLoose = true});
+            }
+        });
+        const String text = Report(recorder.Finish(), {.showNotes = true});
+        CHECK(Holds(text.View(), "  rpc Door Door::Slam 1 20 ") == hasCall);
+        const usize start = text.View().Find("\n  Door ", StringComparison::CaseSensitive);
+        REQUIRE(start != IndexNone);
+        const StringView rest = text.View().SliceBytes(start + 1, text.ByteCount() - start - 1);
+        REQUIRE(rows[hasCall ? 1 : 0].TryAssign(
+            rest.SliceBytes(0, rest.Find("\n", StringComparison::CaseSensitive))));
+    }
+
+    CHECK(rows[0].View() == rows[1].View());
+}
+
 // 앞부분을 온전한 것처럼 보이지 않는다.
 TEST(NetReportNotes_AnObjectTellsItsDamagedNotes) {
     Recorder recorder;

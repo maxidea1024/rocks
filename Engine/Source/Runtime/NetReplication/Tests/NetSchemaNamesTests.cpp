@@ -219,6 +219,37 @@ TEST(NetSchemaNames_UnusableNodesAreNotRead) {
     CHECK((!array.IsReadable() && !array.isSound));
 }
 
+// 모르는 것이 든 표는 다른 판의 것이다. 아는 데까지만 읽으면 틀린 이름을 보인다.
+TEST(NetSchemaNames_UnknownContentIsRefused) {
+    for (const bool isLonger : {false, true}) {
+        Table table(NetValueForm::Integer, NetMathType::None, ValueKind::Int16);
+        table.writer.WriteU32LE(0); // RPC
+        if (isLonger) {
+            table.writer.WriteU8(0);
+        }
+
+        NetSchemaNames names;
+        CHECK(names.TryRead(table.bytes.View()).IsOk() == !isLonger);
+        CHECK(names.Count() == (isLonger ? 0U : 1U));
+    }
+
+    // 값을 풀지 않는 필드라도 형식은 아는 것이어야 한다.
+    const auto last = static_cast<uint8>(NetValueForm::KeyedSet);
+    for (const uint8 form : {last, static_cast<uint8>(last + 1), uint8{255}}) {
+        Array<uint8> bytes(NetAllocator());
+        ByteWriter writer(bytes);
+        writer.WriteU32LE(1); // 타입
+        writer.WriteU32LE(0); // 이름
+        writer.WriteU32LE(1); // 필드
+        writer.WriteU32LE(0);
+        writer.WriteU8(form);
+        writer.WriteU8(0);
+        writer.WriteU32LE(0); // RPC
+        NetSchemaNames names;
+        CHECK(names.TryRead(bytes.View()).IsOk() == (form == last));
+    }
+}
+
 // 작은 글이 메모리에서 몇십 배가 되므로 크기와 필드 수에 상한이 있다.
 TEST(NetSchemaNames_TooLargeTablesAreRefused) {
     for (const uint32 count :
