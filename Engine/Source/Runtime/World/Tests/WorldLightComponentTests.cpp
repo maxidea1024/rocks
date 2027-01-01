@@ -1085,11 +1085,11 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(SceneComponent 17 — 물리 볼륨 35.14절·transformUpdated 사건
-    // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
-    // ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
-    // 11·LightComponent 24(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 — RS10e1, 광선 축
-    // bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
-    // — 32.14.5절)·Directional 30(광선 축 가림 넷 — LS1, 구름 산란 배율 — Renderer 44.5b절 VC2,
+    // CM16a2a 포함, Actor 14 — 막힌 자리의 Spawn 충돌 PH16·Actor 표지 셋 WorldSettings 3.4.1절·영속
+    // Entity ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는
+    // LightComponentBase 11·LightComponent 24(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 —
+    // RS10e1, 광선 축 bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture
+    // 셋 — 32.14.5절)·Directional 30(광선 축 가림 넷 — LS1, 구름 산란 배율 — Renderer 44.5b절 VC2,
     // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 13(구름 sky AO 다섯 — 44.5e절 VC5), 광원 Actor 1(선언
     // root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
     // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
@@ -1117,9 +1117,9 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
          92 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
          42 + ComponentEditorFields, false},
-        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 21 + ActorEditorFields, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 21 + ActorEditorFields, false},
+        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, true},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 22 + ActorEditorFields, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 22 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);
