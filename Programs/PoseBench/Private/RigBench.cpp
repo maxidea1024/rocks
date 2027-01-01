@@ -93,7 +93,8 @@ public:
     }
 
     // 첫 값 출력을 돌려준다.
-    RigOperand Call(StringView key, std::initializer_list<Given> given) noexcept {
+    template <usize Count>
+    RigOperand Call(StringView key, const Given (&given)[Count]) noexcept {
         RigOperand output;
         const RegisteredRigNode* const node = EngineRigNodes().Find(key);
         RigNodePinList pins(allocator_);
