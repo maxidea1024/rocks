@@ -623,6 +623,11 @@ CommandResult ComponentActions::Drop(const ComponentEditTarget& target, uint64 r
 
     World& world = *target.world;
     const ComponentAttachVerdict verdict = CheckAttachComponents(world, dragged, onto);
+    if (verdict.action == ComponentAttachAction::PlacedPrefab) {
+        target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
+        return ComponentRejected(target, CommandIssue::PlacedPrefab);
+    }
+
     if (!verdict.IsAllowed()) {
         return ComponentRejected(target, CommandIssue::InvalidTarget);
     }

@@ -175,6 +175,17 @@ public:
         return openDrags_;
     }
 
+    // 대상 object의 편집을 통째로 막는 까닭이다(18.6절 5단계 — 명령의 대상 검사가 필드를 보기 전에
+    // 묻는다). None이면 막지 않는다. 기본은 None이다.
+    virtual CommandIssue TargetIssue(ObjectHandle object) const noexcept {
+        (void)object;
+        return CommandIssue::None;
+    }
+
+    // 명령이 issue로 거부했다고 구독자에게 알린다(DocumentListener::OnEditRefused). 명령을 부르지
+    // 않고 미리 거부하는 쪽(끌어 놓기, 폴더 옮기기)도 부른다. 그래야 까닭을 보이는 곳이 하나다.
+    void NotifyEditRefused(CommandIssue issue) noexcept;
+
     // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
     // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른
     // 값이다. 기본은 통과다.

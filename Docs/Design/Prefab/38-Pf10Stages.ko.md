@@ -155,7 +155,7 @@ public:
 void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 ```
 
-- `EditorLevelSession`이 편집 World에 문지기를 건다. `WorldDocument`에 두면 뒤에 만들 prefab 편집 창까지 막는다. 인스턴스의 Actor와 그 안의 객체면 거부한다. 임시로 숨기기는 값이 아니라 World의 상태라 이 길을 지나지 않고, 인스턴스에도 된다. 출처가 Propagation이나 Undo면 묻지 않는다.
+- 문지기는 `WorldDocument`이고 `SetPlacedPrefabsLocked(true)`로 켠다. 켜는 것은 레벨을 여는 `EditorLevelSession`뿐이다. 그래서 뒤에 만들 prefab 편집 창의 문서는 막지 않는다. 인스턴스의 Actor와 그 안의 객체면 거부한다. 임시로 숨기기는 값이 아니라 World의 상태라 이 길을 지나지 않고, 인스턴스에도 된다. 출처가 Propagation이나 Undo면 묻지 않는다.
 - 도구가 이 길을 모르고 써도 조용히 잃지 않는다. PF10a에는 저장 동기화가 없어서, 막지 못한 값은 저장할 때 사라진다.
 - PF10b는 문지기를 없애지 않고 E4와 E8의 거부로 좁힌다.
 
@@ -169,12 +169,16 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 | 붙이기 | 자식이나 부모가 배치한 객체. 보통 Actor를 인스턴스에 붙이는 것도 거부한다 |
 | Component 복제 | 배치한 Component. 거부 까닭에 값을 더한다 |
 | Actor 복제 | 지금처럼 인스턴스의 Actor만 빼고 나머지를 복제하며 까닭을 알린다(`ActorDuplicateRefusal::PrefabInstance`). 바꾸지 않는다 |
-| 폴더 옮기기 | 선택에 배치한 Actor가 있으면 Transaction을 열기 전에 전체 |
+| 폴더 옮기기, 고른 것으로 폴더 만들기 | 선택에 배치한 Actor가 있으면 Transaction을 열기 전에 전체 |
 | 폴더 지우기 | 배치한 Actor는 건너뛴다. 인스턴스 때문에 폴더를 지우지 못하면 안 된다 |
 | 메시 묶기 다시 하기 | 지금은 `PrefabNode`만 본다. override가 더한 Actor도 거부한다 |
 | Simulation 변경 지키기 | 배치한 Actor는 모으지 않고 몇 개를 뺐는지 한 번 알린다. 그것뿐이면 명령을 끈다 |
 
 **까닭을 알린다.** `CommandIssue::PlacedPrefab`을 더한다. 명령의 대상 검사가 `CanEditTargets`보다 먼저 배치한 객체인지 보고 이 까닭으로 거부한다. `CanEditTargets`는 몇 번째 대상인지만 돌려주므로 까닭을 알 수 없다. 화면의 알림은 이 값으로 글을 고른다. Inspector는 스스로 `canEdit` hook을 부르고 hook이 없는 타입은 묻지 않으므로, 이미 있는 `InspectorEditGate`로 읽기 전용과 툴팁을 준다. 글은 하나다.
+- 대상의 까닭은 `EditDocument::TargetIssue`가 답한다. 거부한 명령은 `NotifyEditRefused`로 문서를 듣는 쪽(`DocumentListener::OnEditRefused`)에 한 번 알린다. 명령마다 화면 글을 만들지 않는다.
+- 셸의 `ShellEditRefusalNotice`가 그것을 듣고 알림을 띄운다. 알림이 보이는 동안 또 거부되면 쌓지 않고 사라질 때를 미룬다.
+- 묻기만 하는 것(메뉴를 켤지, 놓을 수 있는지)은 알리지 않는다. 끌어 놓기는 거부하는 까닭을 커서 옆 글로 보인다.
+- 기록하는 구조 편집 함수(`*Recorded`)를 도구가 바로 부르면 알림 대신 Warning과 `Unsupported`다.
 
 **고아 참조는 지키고, 레벨은 고칠 수 있게 연다.** 처음에는 고아 참조가 있으면 읽기 전용으로 열려고 했다. 그러면 레벨이 약하게 가리키던 prefab 노드 하나를 지웠을 때 그 레벨을 다시는 고칠 수 없다. 읽기 전용을 푸는 명령은 아직 없다. UE는 못 찾은 참조를 비우고 저장 때 잃는다. 우리는 행을 지킨다.
 - 편집 World에서 대상을 찾지 못한 행이 있으면 World가 그 Level의 행 목록을 순서대로 보관한다. 참조 자리는 지금처럼 null이다.

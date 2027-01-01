@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <EditorBackend/Commands/CommandTypes.h>
 
 namespace rocks::editor {
 
@@ -24,6 +25,14 @@ public:
     // OnVisibilityChanged와 같다. 기본은 아무것도 하지 않는다.
     virtual void OnCurrentFolderChanged(const EditDocument& document) noexcept {
         (void)document;
+    }
+
+    // 명령이 대상을 거부해 아무것도 바꾸지 않았을 때 불린다. 사용자에게 까닭을 보일 거부만
+    // 알린다(지금은 CommandIssue::PlacedPrefab). 거부한 명령마다 한 번이고, 할 수 있는지 묻기만 한
+    // 것은 알리지 않는다. 문서를 고치지 않는다. 기본은 아무것도 하지 않는다.
+    virtual void OnEditRefused(const EditDocument& document, CommandIssue issue) noexcept {
+        (void)document;
+        (void)issue;
     }
 
 protected:

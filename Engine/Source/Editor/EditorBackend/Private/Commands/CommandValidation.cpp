@@ -162,9 +162,9 @@ EditWrite WrittenOf(Result<void> done) noexcept {
 }
 
 // 18.6절 5단계다.
-bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
+bool CheckTargets(EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,
-                  CommandResult& result) noexcept {
+                  CommandResult& result, PlacedTargets placed) noexcept {
     if (targets.IsEmpty()) {
         Reject(result, CommandIssue::NoTargets);
         return false;
@@ -186,6 +186,15 @@ bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
 
         if (!document.Contains(target)) {
             Reject(result, CommandIssue::NotInDocument, index);
+            return false;
+        }
+    }
+
+    for (uint32 index = 0; placed == PlacedTargets::Refuse && index < targets.Size(); ++index) {
+        if (const CommandIssue issue = document.TargetIssue(targets[index]);
+            issue != CommandIssue::None) {
+            Reject(result, issue, index);
+            document.NotifyEditRefused(issue);
             return false;
         }
     }

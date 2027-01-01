@@ -182,6 +182,9 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
+    // 펼친 인스턴스를 저장에 옮기는 일이 아직 없다. 막지 않으면 고친 값이 저장할 때 조용히
+    // 사라진다.
+    document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));
     }

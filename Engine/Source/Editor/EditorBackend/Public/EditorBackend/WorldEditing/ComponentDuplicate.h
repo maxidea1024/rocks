@@ -26,7 +26,9 @@ enum class ComponentDuplicateRefusal : uint8 {
     // 한 Actor에 같은 타입 둘을 둘 수 없다(ComponentTypeRules::unique, 자기를 막는 excluded).
     OnlyOne,
     // 저장하지 않는 컴포넌트다(저장하지 않는 클래스, 게임이 만든 것, 저장하지 않는 Actor의 것).
-    Transient
+    Transient,
+    // 레벨에 놓은 prefab 인스턴스의 것이다(IsPlacedPrefabObject).
+    PrefabInstance
 };
 
 // component를 복제할 수 있는지다. DuplicateComponentsRecorded는 하나라도 None이 아니면 아무것도
