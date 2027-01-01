@@ -873,7 +873,7 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
         usize first = 0;
         for (usize group = 0; group < batch.groups.Size(); ++group) {
             const usize count = batch.groups[group].actorCount;
-            const bool finished = FinishActorGroup(batch, first, count);
+            const bool finished = FinishActorGroup(batch, group, first, count);
             if (!finished) {
                 ++failedGroups;
             }

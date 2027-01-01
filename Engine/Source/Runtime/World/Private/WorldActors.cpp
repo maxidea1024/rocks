@@ -289,6 +289,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     record.hasSpawnTransform = params.hasTransform;
     record.spawnTransform = params.transform;
     record.spawnReplacesRoot = params.replacesRootTransform;
+    if (placement == nullptr) {
+        record.spawnCollision = params.spawnCollision;
+    }
+
     record.entityId = entityGuid;
     record.transient = placement != nullptr ? placement->transient : params.transient;
     if (params.transient) {
@@ -989,6 +993,18 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
     }
 
+    if (record == nullptr || record->state == ActorState::PendingDestroy) {
+        return finish(Result<bool>::Success(false));
+    }
+
+    // 4.5) 막힌 자리면 옮기거나 만들지 않는다(UE PostActorConstruction — InitializeComponents와
+    //      PostInitializeComponents 사이). 모든 body가 있고, 자리를 읽는 Possess는 아직이다.
+    if (auto settled = SettleSpawnedActor(actor, record->spawnCollision); !settled) {
+        FailActor(actor);
+        return finish(Result<bool>::Failure(settled.Error()));
+    }
+
+    record = FindActorRecord(actor);
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
         return finish(Result<bool>::Success(false));
     }

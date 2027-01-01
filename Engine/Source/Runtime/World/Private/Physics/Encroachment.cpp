@@ -74,6 +74,12 @@ private:
     bool AddPenetrations(const PrimitiveComponent& primitive, const Vec3d& location,
                          const Quatd& rotation, Vec3d& adjustment) noexcept;
     bool HasBlocking() const noexcept;
+    // 정말 막는 겹침인지다. 파괴를 요청한 것은 프레임 끝까지 body가 남지만 막지 않는다(UE는 바로
+    // 등록을 푼다).
+    bool Obstructs(const OverlapResult& overlap) const noexcept {
+        return overlap.blockingHit && !world_.IsDestroyRequested(overlap.actor) &&
+               !world_.IsDestroyRequested(overlap.component);
+    }
 
     World& world_;
     Array<EncroachingPart> parts_;
@@ -159,6 +165,12 @@ Result<bool> EncroachmentTester::Read(ObjectHandle actor, const Quatd& rotation)
         (void)world_.With<MovementComponent>(movement,
                                              [&](const MovementComponent& component) noexcept {
                                                  swept = component.UpdatedComponent();
+                                                 // 등록하면 루트를 잡는다. 깨우지 않은 견본도
+                                                 // 깨운 것과 같이 본다.
+                                                 if (swept.IsNull() && !component.IsRegistered() &&
+                                                     component.AutoRegistersUpdatedComponent()) {
+                                                     swept = root.Value();
+                                                 }
                                              });
     }
 
@@ -187,7 +199,7 @@ Result<bool> EncroachmentTester::Read(ObjectHandle actor, const Quatd& rotation)
 
 bool EncroachmentTester::HasBlocking() const noexcept {
     for (const OverlapResult& overlap : overlaps_) {
-        if (overlap.blockingHit) {
+        if (Obstructs(overlap)) {
             return true;
         }
     }
@@ -202,7 +214,7 @@ bool EncroachmentTester::AddPenetrations(const PrimitiveComponent& primitive, co
     const CollisionShape shrunken = primitive.GetCollisionShape(-EncroachEpsilon);
     bool blocked = false;
     for (const OverlapResult& overlap : overlaps_) {
-        if (!overlap.blockingHit) {
+        if (!Obstructs(overlap)) {
             continue;
         }
 
@@ -278,11 +290,13 @@ Result<bool> EncroachmentTester::BlocksPart(PrimitiveComponent& primitive, const
     const QueryFilter filter =
         QueryFilter::ByChannel(collision.Value().objectType, collision.Value().responses);
     auto found = OverlapAll(world_, location, rotation, shape, filter, params, overlaps_);
-    if (!found || !found.Value() || adjustment == nullptr) {
+    if (!found || !found.Value()) {
         return found;
     }
 
-    return Result<bool>::Success(AddPenetrations(primitive, location, rotation, *adjustment));
+    return Result<bool>::Success(adjustment == nullptr
+                                     ? HasBlocking()
+                                     : AddPenetrations(primitive, location, rotation, *adjustment));
 }
 
 Result<bool> EncroachmentTester::Blocks(const Vec3d& location, Vec3d* adjustment) noexcept {
