@@ -20,11 +20,11 @@
 | FL4 | Foliage | 바닥 따라가기: 액터 이동과 삭제, 지형 높이 변경, 칸 옮기기. FL4a–FL4d로 나눈다([12장](12-Fl4Details.ko.md)) | FL2, 지형 `OnHeightsChanged` |
 | FL5 | Foliage | 절차 배치: 모의, 볼륨, 막는 볼륨 | FL2 |
 | FL6 | Foliage | 닿으면 휘는 식생. FL6a 계산과 액터, FL6b 머티리얼과 화면([14장](14-Fl6Details.ko.md)) | FL1. FL6b는 머티리얼의 ME7d3b |
-| FL7 | PlantGraph | 식물 그래프 에셋, 도메인, 노드 틀, `PlantSkeleton`, 씨앗과 뼈대 고치기 노드 | FL0b |
-| FL8 | PlantGraph | 성장: 빛, 싹, 쇠퇴, 무게, 성장 설정 노드 | FL7 |
+| FL7 | PlantGraph | 식물 그래프 에셋, 도메인, 노드 틀, `PlantSkeleton`, 씨앗과 뼈대 고치기 노드. FL7a–FL7c로 나눈다([15장](15-Fl7Details.ko.md)) | FL0b |
+| FL8 | PlantGraph | 성장: 빛, 싹, 쇠퇴, 무게, 성장 설정 노드, Object Interaction | FL7 |
 | FL9 | PlantGraph | 줄기 메시, 잎 배치, 접붙이기, 본과 가중치, 펼친 정적·스킨 메시 내보내기, 다시 내보내기 | FL8 |
-| FL10 | PlantGraph, Foliage | FL10a: 식물 그래프 편집기. FL10b: 프리셋, 고르는 창, 간단한 화면, 바로 쓰는 식생 라이브러리([10장](10-Presets.ko.md)) | FL0a, FL9, FL3 |
-| FL11 | PlantGraph | 메시와 그림에서 뼈대 뽑기, 손으로 고치기 | FL10 |
+| FL10 | PlantGraph, Foliage | FL10a: 식물 그래프 편집기, Subgraph, `PlantGraphInstance`와 밖으로 낸 값. FL10b: 프리셋, 고르는 창, 간단한 화면, 바로 쓰는 식생 라이브러리([10장](10-Presets.ko.md)) | FL0a, FL9, FL3 |
+| FL11 | PlantGraph | 메시와 그림에서 뼈대 뽑기, 손으로 고치기(Manual Edit) | FL10 |
 | FL12 | 엔진 | `InstancedSkinnedMeshComponent`, `SkinnedInstancePoseSource`, 제공자 등록부, 머티리얼 usage, velocity, 그림자, 광선 장면과 Radia, `WindSourceComponent`(카탈로그 CM11) | 렌더 세션과 나눔. 그림자와 광선의 방침(5.5절)을 먼저 합의 |
 | FL13 | FoliageWind, Foliage, PlantGraph | 본 바람, 스킨 메시 식생 타입, 바람 자료 내보내기 | FL0c, FL12, FL3 |
 | FL14 | PlantGraph | 조립 메시로 내보내기, 숲 장면(가까운 나무가 자기에게 드리우는 그림자의 얼룩도 확인), 측정 | FL9, FL13, Polyte PY15f, 인스턴스 LOD |
