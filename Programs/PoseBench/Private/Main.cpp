@@ -1,6 +1,8 @@
 #include "BenchAllocator.h"
 #include "IkBench.h"
 #include "RetargetBench.h"
+#include "RigBench.h"
+#include "WarpBench.h"
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
@@ -8,7 +10,8 @@
 #include <Launch/EntryPoint.h>
 #include <stdio.h>
 
-// IK와 포즈 리타깃의 비용 측정 도구다(Docs/Design/IkRig 5.6절, Docs/Design/PoseRetarget 5.7절).
+// IK와 포즈 리타깃, root motion 맞추기의 비용 측정 도구다(Docs/Design/IkRig 5.6절,
+// Docs/Design/PoseRetarget 5.7절, Docs/Design/MotionWarping 3.7절, Docs/Design/ControlRig 18.13절).
 //
 // 사용: PoseBench [--characters N] [--rounds N]
 //   --characters: 여러 명으로 잴 때의 수(기본 100). 1명은 늘 함께 잰다
@@ -29,6 +32,8 @@ enum class BenchStatus : int {
     Ik = 2,
     Retarget = 3,
     Leak = 4,
+    Warp = 5,
+    Rig = 6,
 };
 
 // text를 1에서 most까지의 10진수로 읽는다.
@@ -57,6 +62,14 @@ BenchStatus Measure(uint32 characters, uint32 rounds) noexcept {
 
     if (!pose_bench::MeasureRetarget(allocator, characters, rounds)) {
         return BenchStatus::Retarget;
+    }
+
+    if (!pose_bench::MeasureWarp(allocator, characters, rounds)) {
+        return BenchStatus::Warp;
+    }
+
+    if (!pose_bench::MeasureRig(allocator, characters, rounds)) {
+        return BenchStatus::Rig;
     }
 
     return allocator.LiveBytes() == 0 ? BenchStatus::Ok : BenchStatus::Leak;
