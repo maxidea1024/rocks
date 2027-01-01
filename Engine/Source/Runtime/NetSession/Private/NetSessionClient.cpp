@@ -41,7 +41,7 @@ Result<void> NetSessionClient::TryConnect(NetSessionClientDesc desc,
     }
 
     if (!desc.endpoint.serverKey.IsEmpty() ||
-        (!desc.secret.IsEmpty() && !desc.request.token.IsEmpty())) {
+        (desc.secret && (desc.secret->IsEmpty() || !desc.request.token.IsEmpty()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -88,13 +88,13 @@ void NetSessionClient::OnStateChanged(NetConnection& connection,
 
 void NetSessionClient::SendJoinRequest(NetConnection& connection) noexcept {
     state_ = NetSessionClientState::Joining;
-    if (!secret_.IsEmpty()) {
+    if (secret_) {
         // 증명은 이 연결에만 맞는다. 요청에 넣어 다시 쓴다.
         uint8 proof[NetSharedSecretProofBytes];
         uint8 buffer[NetMaxSessionMessageBytes];
         NetJoinRequest request;
         bool ready = ReadJoinRequest(requestBytes_.View(), request) &&
-                     secret_.TryProve(connection.HandshakeHash(), Span<uint8>(proof));
+                     secret_->TryProve(connection.HandshakeHash(), Span<uint8>(proof));
         request.token = Span<const uint8>(proof);
         auto written = TryWriteJoinRequest(request, Span<uint8>(buffer));
         ready = ready && written;

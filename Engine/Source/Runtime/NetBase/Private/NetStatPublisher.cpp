@@ -82,7 +82,7 @@ Result<void> NetStatPublisher::TryInitialize(const NetStatPublisherDesc& desc) n
         return resized;
     }
 
-    if (auto resized = history_.TryResize(usize{count} * NetStatHistoryCount); !resized) {
+    if (auto resized = history_.TryResize(usize{count} * desc.historyCount); !resized) {
         return resized;
     }
 
@@ -112,6 +112,8 @@ Result<void> NetStatPublisher::TryInitialize(const NetStatPublisherDesc& desc) n
 
     host_.attached_ = true;
     role_ = desc.role;
+    historyCount_ = desc.historyCount;
+    usesTrace_ = desc.usesTrace;
     SetInterval(desc.intervalMs);
     statCount_ = count;
     SetDetail(desc.detail);
@@ -205,13 +207,22 @@ void NetStatPublisher::Publish(double seconds) noexcept {
         }
 
         readings_[index] = reading;
-        history_[usize{index} * NetStatHistoryCount + nextSample_] =
-            NetStatSample{static_cast<float>(reading.value), static_cast<float>(reading.high)};
+        if (historyCount_ != 0) {
+            history_[usize{index} * historyCount_ + nextSample_] =
+                NetStatSample{static_cast<float>(reading.value), static_cast<float>(reading.high)};
+        }
     }
 
-    nextSample_ = (nextSample_ + 1) % NetStatHistoryCount;
-    if (sampleCount_ < NetStatHistoryCount) {
-        ++sampleCount_;
+    if (historyCount_ != 0) {
+        nextSample_ = (nextSample_ + 1) % historyCount_;
+        sampleCount_ += sampleCount_ < historyCount_ ? 1 : 0;
+    }
+}
+
+void NetStatPublisher::TraceLevels(const NetStat& stat, const NetStatReading& reading) noexcept {
+    if (usesTrace_) {
+        NetStatRegistry::ValueTrace(stat.Index(), role_).SetFloat(reading.value);
+        NetStatRegistry::HighTrace(stat.Index(), role_).SetFloat(reading.high);
     }
 }
 
@@ -220,7 +231,9 @@ NetStatReading NetStatPublisher::PublishCounter(const NetStat& stat, double seco
     const uint64 sum = SumCounter(stat);
     const uint64 added = sum - state.last;
     state.last = sum;
-    NetStatRegistry::ValueTrace(stat.Index(), role_).Add(static_cast<int64>(added));
+    if (usesTrace_) {
+        NetStatRegistry::ValueTrace(stat.Index(), role_).Add(static_cast<int64>(added));
+    }
 
     NetStatReading reading;
     reading.total = sum - state.baseline;
@@ -234,7 +247,7 @@ NetStatReading NetStatPublisher::PublishHostGauge(const NetStat& stat) noexcept 
     // 같은 역할의 host가 여럿이면 Trace에는 합이 보이도록 바뀐 만큼만 더한다.
     const double value = host_.Value(stat);
     double& traced = tracedGauges_[stat.Index()];
-    if (value != traced) {
+    if (usesTrace_ && value != traced) {
         NetStatRegistry::ValueTrace(stat.Index(), role_).AddFloat(value - traced);
         traced = value;
     }
@@ -265,8 +278,7 @@ NetStatReading NetStatPublisher::PublishGauges(const NetStat& stat) noexcept {
         reading.instances = static_cast<uint32>(count);
     }
 
-    NetStatRegistry::ValueTrace(stat.Index(), role_).SetFloat(reading.value);
-    NetStatRegistry::HighTrace(stat.Index(), role_).SetFloat(reading.high);
+    TraceLevels(stat, reading);
     return reading;
 }
 
@@ -281,8 +293,7 @@ NetStatReading NetStatPublisher::PublishHistogram(const NetStat& stat) noexcept 
     reading.value = window.Quantile(MedianFraction);
     reading.high = window.Quantile(HighFraction);
     reading.maximum = window.maximum;
-    NetStatRegistry::ValueTrace(stat.Index(), role_).SetFloat(reading.value);
-    NetStatRegistry::HighTrace(stat.Index(), role_).SetFloat(reading.high);
+    TraceLevels(stat, reading);
     return reading;
 }
 
@@ -323,8 +334,8 @@ NetStatSample NetStatPublisher::Sample(const NetStat& stat, uint32 age) const no
         return NetStatSample{};
     }
 
-    const uint32 slot = (nextSample_ + NetStatHistoryCount - 1 - age) % NetStatHistoryCount;
-    return history_[usize{stat.Index()} * NetStatHistoryCount + slot];
+    const uint32 slot = (nextSample_ + historyCount_ - 1 - age) % historyCount_;
+    return history_[usize{stat.Index()} * historyCount_ + slot];
 }
 
 void NetStatPublisher::Reset() noexcept {

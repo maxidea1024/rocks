@@ -27,6 +27,9 @@ struct NetBotDesc {
     NetSimulationConditions conditions = {};
     // None이 아니면 자기 월드의 명단(FollowLevels)이 온전해질 때까지 기다렸다가 시작한다.
     NetBotLevels levels = NetBotLevels::None;
+    // 시작한 뒤 이 간격마다 ACK를 부르는 작은 것을 보낸다. 0이면 보내지 않는다. 봇은 입력을 보내지
+    // 않으므로, 이것이 없으면 상태를 받는 동안 보내는 것이 ACK뿐이라 왕복 시간과 손실을 잴 수 없다.
+    uint32 probeMs = 0;
 };
 
 // 봇이 접속한 뒤로 받은 것이다.
@@ -39,6 +42,9 @@ struct NetBotReceived {
     // 상태를 받은 Step과 그 앞에 받은 Step 사이의 시간(ms)이다. 봇이 도는 간격보다 잘게 재지
     // 못한다.
     NetHistogram stateGapMs;
+    // 결말이 정해진 probe의 수와, 그 가운데 서버에 닿지 않은 수다.
+    uint64 probes = 0;
+    uint64 lostProbes = 0;
 };
 
 // 엔진과 콘텐츠 없이 서버에 붙어 받기만 하는 클라이언트다(Docs/Design/GameNetworking 7.58절, store
@@ -102,6 +108,11 @@ public:
         return session_.State() == NetSessionClientState::Playing;
     }
 
+    // 서버는 받아들였고, 자기 월드의 온전한 명단을 기다린다.
+    bool IsWaitingForLevels() const noexcept {
+        return session_.State() == NetSessionClientState::Loading && levels_ != NetBotLevels::None;
+    }
+
     // 끝난 까닭이다. 끝나지 않았으면 None이다.
     NetCloseReason EndReason() const noexcept {
         return endReason_;
@@ -162,6 +173,9 @@ private:
                             NetBitReader& reader) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
+    void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
 
     void AdvanceLevels() noexcept;
     // 따르는 명단과 지금 올린 것의 차로 할 일을 만든다. 메모리가 모자라면 거짓이다.
@@ -177,7 +191,11 @@ private:
 
     NetSessionClient session_;
     NetBotReceived received_;
+    // 이번 Step이 시작한 때다. 한 Step에서 받은 것은 모두 이때 받은 것으로 본다.
+    uint64 stepNs_ = 0;
     uint64 lastStateNs_ = 0;
+    uint64 probeNs_ = 0;
+    uint64 nextProbeNs_ = 0;
     uint64 hash_ = 0xcbf2'9ce4'8422'2325;
 
     NetBotLevels levels_ = NetBotLevels::None;

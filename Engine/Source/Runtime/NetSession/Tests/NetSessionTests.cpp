@@ -357,6 +357,12 @@ void SendByte(NetConnection& connection, uint8 kind) noexcept {
     CHECK(connection.TrySendMessage(Span<const uint8>(&kind, 1)));
 }
 
+// 없으면 비어 있고, 접속이 InvalidArgument나 AuthFailed로 드러난다.
+SharedPtr<const NetSharedSecret> Share(NetSharedSecret secret) noexcept {
+    auto made = SharedPtr<NetSharedSecret>::TryMake(NetAllocator(), Move(secret));
+    return made ? SharedPtr<const NetSharedSecret>(made.Value()) : nullptr;
+}
+
 } // namespace
 
 TEST(NetSession_JoinsAndStartsPlaying) {
@@ -835,7 +841,7 @@ TEST(NetSession_PasswordAdmitsOnlyThoseWhoKnowIt) {
     table.desc.server.auth = &auth;
     table.Start();
     NetSessionClientDesc right;
-    right.secret = Move(rightSecret.Value());
+    right.secret = Share(Move(rightSecret.Value()));
     right.request.playerName = "Park";
     table.Join(0, Move(right));
     REQUIRE(table.RunUntilPlaying(0));
@@ -843,7 +849,7 @@ TEST(NetSession_PasswordAdmitsOnlyThoseWhoKnowIt) {
     CHECK(table.OnlyPlayer()->Name() == StringView("Park"));
 
     NetSessionClientDesc wrong;
-    wrong.secret = Move(wrongSecret.Value());
+    wrong.secret = Share(Move(wrongSecret.Value()));
     table.Join(1, Move(wrong));
     table.Join(2);
     REQUIRE(table.RunUntilClosed(1) && table.RunUntilClosed(2));
@@ -1364,9 +1370,12 @@ TEST(NetSession_ChecksItsArguments) {
     REQUIRE(secret);
     const uint8 token = 1;
     NetSessionClientDesc both;
-    both.secret = Move(secret.Value());
+    both.secret = Share(Move(secret.Value()));
     both.request.token = Span<const uint8>(&token, 1);
     CHECK(table.bed.TryJoin(Move(both), client).Error() == ErrorCode::InvalidArgument);
+    NetSessionClientDesc noKey;
+    noKey.secret = Share({});
+    CHECK(table.bed.TryJoin(Move(noKey), client).Error() == ErrorCode::InvalidArgument);
     NetSessionClient* joined = table.Join(0);
     REQUIRE(joined != nullptr);
     CHECK(joined->TryConnect({}, client).Error() == ErrorCode::AlreadyExists);

@@ -344,6 +344,61 @@ TEST(NetStat_PublisherHistoryWraps) {
     CHECK(publisher.Sample(TestHostGauge, NetStatHistoryCount).value == 0.0F);
 }
 
+// 이력의 길이는 publisher마다 정한다. 없어도 합계와 마지막 값은 그대로다.
+TEST(NetStat_PublisherHistoryIsOptional) {
+    REQUIRE(RegisterTestStats());
+    for (const uint32 history : {0u, 1u, 3u}) {
+        NetStatPublisher publisher;
+        REQUIRE(publisher.TryInitialize({.historyCount = history}));
+        (void)publisher.Update(Second);
+        for (uint32 round = 1; round <= 5; ++round) {
+            publisher.Host().Set(TestHostGauge, round);
+            publisher.Host().Add(TestHostEvents);
+            REQUIRE(publisher.Update((round + 1) * Second));
+        }
+
+        CHECK(publisher.SampleCount() == history);
+        for (uint32 age = 0; age < 6; ++age) {
+            const float expected = age < history ? 5.0F - static_cast<float>(age) : 0.0F;
+            CHECK(publisher.Sample(TestHostGauge, age).value == expected);
+        }
+
+        CHECK(publisher.Read(TestHostGauge).value == 5.0 && publisher.Total(TestHostEvents) == 5);
+    }
+}
+
+// Trace를 쓰지 않는 publisher는 같은 역할의 카운터를 건드리지 않는다.
+TEST(NetStat_PublisherLeavesTraceAlone) {
+    REQUIRE(RegisterTestStats());
+    const auto trace = [](const NetStat& stat) noexcept -> TraceCounter& {
+        return NetStatRegistry::ValueTrace(stat.Index(), NetStatRole::Client);
+    };
+    for (const bool usesTrace : {true, false}) {
+        const int64 events = trace(TestHostEvents).Value();
+        trace(TestRtt).SetFloat(-1.0);
+        trace(TestSize).SetFloat(-1.0);
+        const double gauge = trace(TestHostGauge).FloatValue();
+        NetStatPublisher publisher;
+        NetStatBlock block;
+        REQUIRE(publisher.TryInitialize({.role = NetStatRole::Client, .usesTrace = usesTrace}));
+        REQUIRE(block.TryInitialize(NetStatScope::Connection));
+        REQUIRE(publisher.TryAttach(block));
+        (void)publisher.Update(Second);
+        publisher.Host().Add(TestHostEvents, 2);
+        publisher.Host().Set(TestHostGauge, 3.0);
+        block.Set(TestRtt, 40.0);
+        block.Record(TestSize, 100.0);
+        REQUIRE(publisher.Update(2 * Second));
+        CHECK((trace(TestHostEvents).Value() == events + 2) == usesTrace);
+        CHECK((trace(TestHostEvents).Value() == events) != usesTrace);
+        CHECK(trace(TestHostGauge).FloatValue() == gauge + (usesTrace ? 3.0 : 0.0));
+        CHECK((trace(TestRtt).FloatValue() != -1.0) == usesTrace);
+        CHECK((trace(TestSize).FloatValue() != -1.0) == usesTrace);
+        CHECK(publisher.Read(TestRtt).value == 40.0 && publisher.Total(TestHostEvents) == 2);
+        publisher.Detach(block);
+    }
+}
+
 TEST(NetStat_HostGaugesOfTheSameRoleAddUpInTrace) {
     REQUIRE(RegisterTestStats());
     TraceCounter& traced = NetStatRegistry::ValueTrace(TestHostGauge.Index(), NetStatRole::Client);
