@@ -78,7 +78,7 @@ include 해석: SCS1 전까지는 include·소스 디렉터리의 헤더 이름 
 
 1. 도달하는 메타 모듈을 의존 순서로 둔다(지금과 같다).
 2. 모듈마다(의존이 끝난 것부터) key를 계산하고 판정한다.
-3. `on`이고 hit면 그 모듈의 "stage"는 게시본이다: 의존 모듈의 `--include-dir`·`--import`가 게시 경로를 가리킨다.
+3. `on`이고 hit면 그 모듈의 "stage"는 게시본이다: 뒤 모듈의 `--include-dir`·`--import`는 stage 경로 그대로이고, 내용은 게시본에서 온다(9항).
 4. miss이거나 `shadow`면 지금처럼 stage에 생성한다. `shadow`에서 hit로 판정한 모듈은 생성 뒤 stage 출력과 기록한 출력 해시를 대조해, 다르면 `Rocks metadata: module X: shadow would-hit but output differs: <첫 파일>`을 내고 수를 센다(`meta-report.json`의 `shadowMismatches`). 이 수가 실제 빌드에서 0이어야 `on`으로 바꾼다.
 5. 다시 생성한 모듈의 `ids verify`를 돌고, `meta-ids-set`을 판정한다.
 6. 다시 생성한 모듈이 있으면 그것만 `MetadataOutputTransaction.Publish`로 한꺼번에 게시한다.
