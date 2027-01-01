@@ -137,6 +137,22 @@ TEST(FoliageEditor_PlantsFollowInOneUndo) {
     CHECK(IsSame(ground.bench.CopyAll(), still));
 }
 
+// 볼륨의 줄을 바꿔도 바닥은 그대로 따라간다.
+TEST(FoliageEditor_PlantsFollowAfterAVolumeChange) {
+    GrassGround ground;
+    FollowRig rig(ground.bench, ground.plate);
+    REQUIRE(OwnAll(rig.Current(), rig.keys, Guid{7, 7}));
+    rig.ShiftOnce(rig.plate, Step);
+    CHECK(rig.HasMoved(Step) && rig.rig.Undo() && rig.HasMoved(Vec3d::Zero()));
+    FoliageVolumeChange change;
+    change.cell = rig.keys[0].cell;
+    change.volume = ValueOf(rig.Current(), rig.keys[0]).volume;
+    change.before.entity = Guid{7, 7};
+    REQUIRE(ApplyFoliageVolumeChange(rig.Current(), change, false));
+    rig.ShiftOnce(rig.plate, Step);
+    CHECK(rig.HasMoved(Step) && VolumeOf(rig.Current(), rig.keys[0]) == Guid{});
+}
+
 // 부모를 옮겨도 따라간다. 부모를 바꾸기만 하면 그대로다.
 TEST(FoliageEditor_PlantsFollowTheParentOfTheirBase) {
     GrassGround ground;

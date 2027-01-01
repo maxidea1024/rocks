@@ -20,6 +20,9 @@ namespace {
 
 using namespace rocks::test::foliage_edit;
 
+// 에셋이 없는 스포너의 번호다.
+constexpr uint64 ForestId = 5650;
+
 template <class VolumeType>
 ObjectHandle SpawnVolume(World& world) noexcept {
     auto volume =
@@ -43,6 +46,22 @@ TEST(FoliageTools_VolumesAreRegistered) {
 
     REQUIRE(world.DestroyActor(volume) && bench.surface.rig.Tick());
     CHECK(foliage.Volumes().IsEmpty() && foliage.BlockingVolumes().Size() == 1);
+}
+
+// 레벨을 내리면 그 레벨의 볼륨만 빠진다.
+TEST(FoliageTools_VolumesLeaveWithTheirLevel) {
+    StrokeBench bench;
+    World& world = bench.Current();
+    const FoliageWorldSubsystem& foliage = bench.surface.rig.Foliage();
+    const ObjectHandle kept = SpawnVolume<FoliageVolume>(world);
+    auto level = world.CreateLevel("Forest");
+    REQUIRE(level);
+    REQUIRE(world.SpawnActor<FoliageVolume>(SpawnParams::At(Transform{}, level.Value())));
+    REQUIRE(world.SpawnActor<FoliageBlockingVolume>(SpawnParams::At(Transform{}, level.Value())));
+    REQUIRE(foliage.Volumes().Size() == 2 && foliage.BlockingVolumes().Size() == 1);
+    REQUIRE(world.DestroyLevel(level.Value()) && bench.surface.rig.Tick());
+    REQUIRE(foliage.Volumes().Size() == 1 && foliage.BlockingVolumes().IsEmpty());
+    CHECK(foliage.Volumes()[0] == kept);
 }
 
 // 상자는 100 cm이고 부딪치지 않는다. 땅과 메시에만 심고, 막는 볼륨은 모두 막는다.
@@ -126,6 +145,56 @@ TEST(FoliageTools_VolumeRowsAreChangedAndUndone) {
     CHECK(nothing && !nothing.Value());
 }
 
+// 볼륨을 지우는 기록에는 빈 줄과 지운 식생이 함께 든다. 되돌리고 다시 해도, 기록하지 못해도 둘은
+// 함께 간다.
+TEST(FoliageTools_VolumeRowAndItsPlantsGoTogether) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0, 0.0, 3000.0);
+    REQUIRE(bench.PaintOnce(1000.0, 1000.0) > 0 && bench.CountCells() == 1);
+    World& world = bench.Current();
+    const Array<FoliageInstanceKey> keys = AllKeys(bench);
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(world, keys, volume));
+    const Array<FoliageInstance> before = bench.CopyAll();
+    const ObjectHandle cell = keys[0].cell;
+    Array<uint32> ids(FoliageAllocator());
+    for (const FoliageInstanceKey& key : keys) {
+        REQUIRE(key.cell == cell && key.block == keys[0].block && ids.TryPushBack(key.id));
+    }
+
+    const SoftEntityId none(FoliageAllocator());
+    const auto isWhole = [&]() noexcept {
+        return IsSame(bench.CopyAll(), before) && CountOwned(world, keys, volume) == keys.Size();
+    };
+    const auto remove = [&](FoliageStrokeEdits& edits) noexcept {
+        return edits.Remove(cell, keys[0].block, ids.View()) && edits.SetVolume(cell, 0, none);
+    };
+    {
+        FoliageStrokeEdits edits(world, bench.search);
+        REQUIRE(remove(edits) && bench.CountAll() == 0);
+        bench.sink.canPrepare = false;
+        CHECK(edits.Commit(bench.sink).Error() == ErrorCode::OutOfMemory);
+        bench.sink.canPrepare = true;
+        edits.Revert();
+        CHECK(isWhole());
+    }
+
+    FoliageStrokeEdits edits(world, bench.search);
+    REQUIRE(remove(edits));
+    auto committed = edits.Commit(bench.sink);
+    REQUIRE(committed && committed.Value());
+    REQUIRE(bench.sink.changes.Size() == 1 && bench.sink.rows.volumes.Size() == 1);
+    const FoliageVolumeChange& row = bench.sink.rows.volumes[0];
+    for (int32 round = 0; round < 2; ++round) {
+        CHECK(Replay(world, bench.sink.changes, true) &&
+              ApplyFoliageVolumeChange(world, row, true));
+        CHECK(isWhole());
+        CHECK(Replay(world, bench.sink.changes, false) &&
+              ApplyFoliageVolumeChange(world, row, false));
+        CHECK(bench.CountAll() == 0);
+    }
+}
+
 // 정리는 없어진 볼륨의 식생을 손으로 놓은 것으로 바꾸고, 있는 볼륨의 것은 지킨다.
 TEST(FoliageTools_CleanupForgetsLostVolumes) {
     StrokeBench bench;
@@ -185,6 +254,10 @@ TEST(FoliageTools_VolumesAreSavedButNotCooked) {
             plant.volume = row ? row.Value() : plant.volume;
             return cell.SetInstances(0, Span<const FoliageInstance>(&plant, 1));
         }));
+    // 쿠킹한 레벨은 없는 볼륨의 스포너를 읽지 않는다.
+    REQUIRE(world.With<FoliageVolume>(volume, [](FoliageVolume& value) noexcept {
+        return value.spawner.TryAssign(FixedId(ForestId), StringView());
+    }));
     const Guid volumeEntity = world.GetEntityId(volume);
     const Guid blockerEntity = world.GetEntityId(blocker);
     REQUIRE(scene.SaveLevelPackage());
@@ -198,7 +271,20 @@ TEST(FoliageTools_VolumesAreSavedButNotCooked) {
     // 남는 Actor는 칸과, 새 레벨에 늘 있는 WorldSettings다.
     const LevelAsset* cooked = Pointer<LevelAsset>(*registry, loaded.asset);
     REQUIRE(cooked != nullptr);
-    CHECK(cooked->actorCount == 2 && cooked->componentData.Size() == 1);
+    REQUIRE(cooked->actorCount == 2 && cooked->componentData.Size() == 1);
+    auto contents = ReadPackage(scene.env.allocator, sink.Bytes(), PackageReadOptions{});
+    REQUIRE(contents);
+    for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
+        CHECK(!(dependency.asset == FixedId(ForestId)));
+    }
+
+    const LevelComponentData& cell = cooked->componentData[0];
+    Array<uint8> bytes(scene.env.allocator);
+    bool inPackage = false;
+    REQUIRE(CookedBulkBytes(scene.env, *registry, loaded, sink.Bytes(), {}, cell.data, cell.codec,
+                            cell.rawBytes, bytes, inPackage));
+    auto plants = FoliageCookedCellData::TryRead(bytes.View(), 1);
+    CHECK(plants && plants.Value()[0].instances.Size() == 5);
     for (const WorldBodyType& type : cooked->bodyTypes) {
         CHECK(type.type != GeneratedType<FoliageVolume>::Id() &&
               type.type != GeneratedType<FoliageBlockingVolume>::Id() &&

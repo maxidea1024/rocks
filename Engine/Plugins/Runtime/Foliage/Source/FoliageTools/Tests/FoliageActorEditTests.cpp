@@ -180,6 +180,12 @@ TEST(FoliageTools_IncludePicksExactClassAndMakesCells) {
     REQUIRE(found.Size() == 1);
     CHECK(rig.ActorOf(found[0].key) == actors[1]);
 
+    // 지운 Actor는 World가 정리하기 전에도 넣지 않는다.
+    const ObjectHandle gone = rig.SpawnLoose<TriggerBox>(farAway);
+    REQUIRE(rig.Current().DestroyActor(gone));
+    auto none = rig.Include(Span<const ObjectHandle>(&gone, 1));
+    CHECK(none && none.Value() == 0 && rig.Recorded() == 1);
+
     CHECK(IncludeFoliageActors(rig.Current(), {}, rig.bench.type, rig.source, rig.bench.sink, 0)
               .Error() == ErrorCode::InvalidArgument);
 }

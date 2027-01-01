@@ -16,6 +16,10 @@
 #include <Foliage/Cells/FoliageCellGrid.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageModule.h>
+#include <Foliage/Volumes/FoliageBlockingVolume.generated.h>
+#include <Foliage/Volumes/FoliageBlockingVolume.h>
+#include <Foliage/Volumes/FoliageVolume.generated.h>
+#include <Foliage/Volumes/FoliageVolume.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -526,6 +530,55 @@ TEST(FoliageTools_CellBaseInAnotherLevel) {
     base = BaseOf(*world, level, cell);
     CHECK(!base.object.IsNull() &&
           base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
+}
+
+// 막는 볼륨의 대상은 다른 레벨에 있을 수 있다. 그 레벨이 열리면 풀린다.
+TEST(FoliageTools_BlockerTargetsAVolumeInAnotherLevel) {
+    FoliageLevelScene scene("foliage-blocker-other");
+    REQUIRE(scene.ready);
+    EditorPackageSet set(scene.env.allocator, scene.config);
+    REQUIRE(set.Initialize());
+    Guid volumeEntity;
+    Guid blockerEntity;
+    {
+        UniquePtr<World> world = scene.MakeEditWorld(15);
+        REQUIRE(world.Get() != nullptr);
+        const ObjectHandle level = scene.NewLevel(set, *world, LevelId, "/Game/Maps/Field");
+        const ObjectHandle other =
+            scene.NewLevel(set, *world, OtherLevelId, "/Game/Maps/Forest", false);
+        REQUIRE(!level.IsNull() && !other.IsNull());
+        auto volume = world->SpawnActor<FoliageVolume>(SpawnParams::At(Transform{}, other));
+        auto blocker =
+            world->SpawnActor<FoliageBlockingVolume>(SpawnParams::At(Transform{}, level));
+        REQUIRE(volume && blocker);
+        auto ref = world->MakeEntityRef(FoliageAllocator(), volume.Value(), level);
+        REQUIRE(ref);
+        REQUIRE(world->With<FoliageBlockingVolume>(
+            blocker.Value(), [&ref](FoliageBlockingVolume& value) noexcept {
+                return value.targetVolume.Assign(ref.Value());
+            }));
+        volumeEntity = world->GetEntityId(volume.Value());
+        blockerEntity = world->GetEntityId(blocker.Value());
+        REQUIRE(scene.Save(set, *world, level, LevelId));
+        REQUIRE(scene.Save(set, *world, other, OtherLevelId));
+    }
+
+    UniquePtr<World> world = scene.MakeEditWorld(16);
+    REQUIRE(world.Get() != nullptr);
+    const ObjectHandle level = scene.Open(set, *world, LevelId);
+    REQUIRE(!level.IsNull());
+    const ObjectHandle blocker = world->FindActorByEntityId(blockerEntity);
+    REQUIRE(!blocker.IsNull());
+    auto target = Result<EntityRef>::Failure(ErrorCode::NotFound);
+    REQUIRE(world->With<FoliageBlockingVolume>(
+        blocker, [&target](const FoliageBlockingVolume& value) noexcept {
+            target = value.targetVolume.ToRef(FoliageAllocator());
+        }));
+    REQUIRE(target && target.Value().entity == volumeEntity);
+    CHECK(world->Resolve(target.Value(), level).IsNull());
+    REQUIRE(!scene.Open(set, *world, OtherLevelId, false).IsNull());
+    const ObjectHandle resolved = world->Resolve(target.Value(), level);
+    CHECK(!resolved.IsNull() && resolved == world->FindActorByEntityId(volumeEntity));
 }
 
 // 복제한 레벨의 칸은 사본의 바닥과 사본의 Actor를 가리킨다.

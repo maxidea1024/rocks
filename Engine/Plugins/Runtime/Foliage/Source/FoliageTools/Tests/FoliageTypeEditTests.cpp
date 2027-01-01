@@ -159,6 +159,32 @@ TEST(FoliageTools_ReplaceTypeKeepsPlaces) {
           ErrorCode::InvalidArgument);
 }
 
+// 타입을 바꿔도 그 식생을 심은 볼륨은 그대로라, 다시 뿌리면 그 식생도 바뀐다.
+TEST(FoliageTools_ReplaceTypeKeepsTheVolume) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(bench.Current(), AllKeys(bench), volume));
+    const auto held = HoldType(bench, TreeType);
+    FoliageTypeStaticMesh mesh(FoliageAllocator());
+    auto tree = FoliagePaintType::Capture(bench.Current(), TypeRefOf(TreeType), mesh);
+    REQUIRE(tree);
+    auto replaced =
+        ReplaceFoliageType(bench.Current(), TypeRefOf(GrassType), tree.Value(), bench.sink);
+    REQUIRE(replaced && replaced.Value().changed == BrushCount);
+    const Array<FoliageInstance> trees = CopyOf(bench, TreeType);
+    REQUIRE(trees.Size() == BrushCount);
+    for (const FoliageInstance& plant : trees) {
+        CHECK(plant.volume == 0);
+    }
+
+    CHECK(bench.Current().With<FoliageCellComponent>(
+        bench.sink.changes[0].cell, [&volume](const FoliageCellComponent& cell) noexcept {
+            CHECK(cell.Volumes().Size() == 1 && cell.Volumes()[0].entity == volume);
+        }));
+}
+
 // 클래스가 다르면 Actor를 새로 만든다. 실패하면 옛 Actor가 그대로다.
 TEST(FoliageTools_ReplaceTypeRenewsOtherClasses) {
     TypeBench rig;

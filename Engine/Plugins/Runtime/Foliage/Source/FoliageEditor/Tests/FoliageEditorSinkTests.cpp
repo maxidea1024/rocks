@@ -328,6 +328,40 @@ TEST(FoliageEditor_BaseRowsAreRecorded) {
     CHECK(remapped && remapped.Value() && step.Value()->SnapshotBytes() == 0);
 }
 
+// 볼륨의 줄도 단계에 든다. 끝난 칸의 줄은 빠진다.
+TEST(FoliageEditor_VolumeRowsAreRecorded) {
+    StrokeBench bench;
+    (void)bench.surface.AddPlate(0.0);
+    REQUIRE(bench.PaintOnce(0.0, 0.0) == BrushCount);
+    World& world = bench.Current();
+    const Array<FoliageInstanceKey> keys = AllKeys(bench);
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(world, keys, volume));
+    FoliageRowChanges rows;
+    REQUIRE(rows.volumes.TryEmplaceBack());
+    FoliageVolumeChange& row = rows.volumes[0];
+    row.cell = keys[0].cell;
+    row.volume = ValueOf(world, keys[0]).volume;
+    row.before.entity = volume;
+    REQUIRE(row.before.subPath.TryAssign("box"));
+    REQUIRE(ApplyFoliageVolumeChange(world, row, false) && VolumeOf(world, keys[0]) == Guid{});
+
+    auto step =
+        FoliageChangeStep::Make(world, Array<FoliageBlockChange>(FoliageAllocator()), Move(rows));
+    REQUIRE(step);
+    CHECK(step.Value()->SnapshotBytes() ==
+          2 * sizeof(SoftEntityId) + StringView("box").ByteCount());
+    CHECK(step.Value()->Apply(true) && VolumeOf(world, keys[0]) == volume);
+    CHECK(step.Value()->Apply(false) && VolumeOf(world, keys[0]) == Guid{});
+
+    editor::ObjectRemapInput input;
+    input.ended = Span<const ObjectHandle>(&keys[0].cell, 1);
+    editor::ObjectRemapTable table(FoliageAllocator());
+    REQUIRE(table.Build(input));
+    auto remapped = step.Value()->RemapObjects(table);
+    CHECK(remapped && remapped.Value() && step.Value()->SnapshotBytes() == 0);
+}
+
 // 스크립트를 다시 읽으면 칸의 handle이 바뀐다. 끝난 칸의 것은 빼고, Level이 끝났으면 단계가 끝난다.
 TEST(FoliageEditor_ChangeStepFollowsReloadedCells) {
     StrokeBench bench;
