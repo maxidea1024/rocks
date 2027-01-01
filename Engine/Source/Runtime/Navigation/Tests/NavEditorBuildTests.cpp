@@ -92,10 +92,14 @@ struct BoundsIslands {
         return true;
     }
 
+    // 저장본이다. 설정 문맥이 이 스레드에 묶이므로 시험할 EditorLevel보다 먼저 만든다.
+    Array<uint8> Saved() noexcept {
+        return SavedLevel([this](EditorLevel& target) noexcept { return Add(target); });
+    }
+
     // 저장본으로 연다.
-    bool Open(EditorLevel& editor) noexcept {
+    bool Open(EditorLevel& editor, const Array<uint8>& stored) noexcept {
         const auto build = [this](EditorLevel& target) noexcept { return Add(target); };
-        const Array<uint8> stored = SavedLevel(build);
         return editor.ready && !stored.IsEmpty() && editor.Open(stored.View(), build) &&
                Rest(editor) && editor.IsUntouched();
     }
@@ -361,8 +365,9 @@ TEST(NavEditorBuild_CancelKeepsTheEditBeforeTheBuild) {
 
 TEST(NavEditorBuild_BoundsMovedWithoutAutoUpdate) {
     BoundsIslands islands;
+    const Array<uint8> stored = islands.Saved();
     EditorLevel editor;
-    REQUIRE(islands.Open(editor));
+    REQUIRE(islands.Open(editor, stored));
     NavigationWorldSubsystem& navigation = editor.Navigation();
     navigation.SetAutoUpdate(false);
     REQUIRE(islands.MoveMiddle(editor));
@@ -381,8 +386,9 @@ TEST(NavEditorBuild_BoundsMovedWithoutAutoUpdate) {
 
 TEST(NavEditorBuild_CancelledBoundsMoveIsRebuilt) {
     BoundsIslands islands;
+    const Array<uint8> stored = islands.Saved();
     EditorLevel editor;
-    REQUIRE(islands.Open(editor));
+    REQUIRE(islands.Open(editor, stored));
     NavigationWorldSubsystem& navigation = editor.Navigation();
     navigation.SetAutoUpdate(false);
     REQUIRE(islands.MoveMiddle(editor));

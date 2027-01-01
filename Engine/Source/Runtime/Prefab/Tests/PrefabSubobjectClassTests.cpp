@@ -2,6 +2,8 @@
 
 #include <Base/InitializerList.h>
 
+#include <ContentHashing/ContentHasher.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Serialization/Record.h>
 #include <WorldBody/WorldBody.h>
@@ -162,6 +164,14 @@ Result<Array<uint8>> PartRecord(Allocator& allocator, TypeId type, int64 setting
     return builder.Build();
 }
 
+// 선언 subobject 하나의 등록 지문이다: 항목 id 뒤에 기본값 지문을 잇는다.
+ContentHash EntryFingerprint(const Guid& id, const ContentHash& defaults) noexcept {
+    ContentHasher hasher;
+    hasher.Update(GuidBytes(id).View());
+    hasher.Update(Span<const uint8>(defaults.bytes, ContentHash::Bytes));
+    return hasher.Finish();
+}
+
 // part의 (setting, shine)이 (setting, shine)인지다.
 bool PartValuesAre(World& world, Span<const ObjectHandle> spawned, int32 setting,
                    int32 shine) noexcept {
@@ -227,8 +237,12 @@ TEST(SubobjectClass_FingerprintIncludesEntryType) {
                                       GeneratedType<SubobjectSwapActor>::Id(), configuration,
                                       swappedType));
         REQUIRE(plainType.subobjects.Size() == 3 && swappedType.subobjects.Size() == 3);
-        CHECK(plainType.subobjects[LogicEntry] == plainLogic.Fingerprint(configuration));
-        CHECK(swappedType.subobjects[LogicEntry] == swappedLogic.Fingerprint(configuration));
+        const Guid& entry = plain.Value().Schema().subobjects[LogicEntry].id;
+        CHECK(swapped.Value().Schema().subobjects[LogicEntry].id == entry);
+        CHECK(plainType.subobjects[LogicEntry] ==
+              EntryFingerprint(entry, plainLogic.Fingerprint(configuration)));
+        CHECK(swappedType.subobjects[LogicEntry] ==
+              EntryFingerprint(entry, swappedLogic.Fingerprint(configuration)));
         CHECK(plainType.subobjects[LogicEntry] != swappedType.subobjects[LogicEntry]);
     }
 }

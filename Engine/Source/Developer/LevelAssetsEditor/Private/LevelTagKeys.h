@@ -11,7 +11,7 @@ namespace rocks::level_detail {
 inline bool IsReservedLevelTagKey(StringView key) noexcept {
     return key.StartsWith(LevelReservedTagPrefix) || key.StartsWith(PrefabReservedTagPrefix) ||
            key.StartsWith(AssetBundleTagPrefix) || key == LevelLightingDataTagKey ||
-           key == LevelHlodDataTagKey;
+           key == LevelHlodDataTagKey || key == HlodLevelTagKey;
 }
 
 } // namespace rocks::level_detail

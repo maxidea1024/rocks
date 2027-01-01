@@ -32,6 +32,19 @@ public static class AtomicFile
         return true;
     }
 
+    /// <summary>조각으로 모은 내용을 쓴다. 옛 파일은 통째로 읽지 않고 차례로 견준다.</summary>
+    public static bool WriteIfChanged(string path, Utf8Content content)
+    {
+        path = Path.GetFullPath(path);
+        if (content.EqualsFile(path))
+        {
+            return false;
+        }
+
+        Replace(path, content.WriteTo, durable: false);
+        return true;
+    }
+
     /// <summary>
     /// 내용을 임시 파일에 쓰고 디스크까지 내린 뒤 path와 바꾼다. 전원이 끊겨도 옛 파일이나 새 파일 가운데 하나가 온전히 남는다. 디스크를 기다리므로
     /// 잃으면 다시 만들기 비싼 파일(증분 기록 등)에만 쓴다.

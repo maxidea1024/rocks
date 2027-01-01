@@ -120,9 +120,10 @@ bool World::IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) noexcept 
             return !component->pendingDestroy;
         }
 
-        // 지우기가 끝난 Component는 장부에 없고 객체만 수거될 때까지 남는다.
+        // 지우기가 끝난 Component는 장부에 없고 객체만 수거될 때까지 남는다. 그동안 Outer는
+        // 읽히지만 타입은 얻을 수 없다.
         const auto type = objects_.AcquireType(Access(), inside);
-        if (type && type.Value().IsA(ObjectTypeIdOf<Component>())) {
+        if (!type || type.Value().IsA(ObjectTypeIdOf<Component>())) {
             return false;
         }
 

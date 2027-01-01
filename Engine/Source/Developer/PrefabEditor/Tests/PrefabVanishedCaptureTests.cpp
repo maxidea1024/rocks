@@ -284,7 +284,8 @@ TEST(PrefabVanishedCapture_NoStrayOverrides) {
         REQUIRE(before.overrides.values.IsEmpty());
         ClassWithoutSubobject next(scene.allocator);
         REQUIRE(next.Begin<PlacedActor>());
-        REQUIRE(root ? next.Remove("base") && next.MakeRoot("arm") : next.Remove("arm"));
+        REQUIRE(root ? next.Remove("base") && next.MakeRoot("arm") && next.Attach("mount", "arm")
+                     : next.Remove("arm"));
         next.DropDefaultsHook();
         REQUIRE(scene.Reload(next));
         REQUIRE(scene.prefabs->RefreshVanishedInstances() == 1);

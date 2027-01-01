@@ -190,7 +190,7 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     DescriptorScene& scene = baked.scene;
     const TwoCells actors(scene);
     REQUIRE(!baked.Bake(0).IsNull() && !baked.Bake(5).IsNull() && baked.FinishBake());
-    REQUIRE(scene.world->DestroyActor(actors.far) && baked.SaveAll());
+    REQUIRE(scene.world->DestroyActor(actors.far) && scene.world->Settle() && baked.SaveAll());
     CellCook one(scene.env.allocator);
     REQUIRE(CookMain(scene, one, ClientOptions()));
     CHECK(one.warnings.Size() == 1 && one.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
@@ -200,7 +200,7 @@ TEST(LevelHlodCook_LeavesOutActorsWithoutTheirCell) {
     CHECK(level.BodiesWith(HlodCookScene::Entity(baked.SourceCell(0))) == 1);
     CHECK(level.BodiesWith(HlodCookScene::Entity(baked.SourceCell(5))) == 0);
 
-    REQUIRE(scene.world->DestroyActor(actors.near) && baked.SaveAll());
+    REQUIRE(scene.world->DestroyActor(actors.near) && scene.world->Settle() && baked.SaveAll());
     CellCook none(scene.env.allocator);
     REQUIRE(CookMain(scene, none, ClientOptions()));
     CHECK(none.warnings.Size() == 1 && none.Warnings(AssetDiagnosticCode::HlodOutOfDate) == 1);
@@ -433,7 +433,7 @@ TEST(LevelHlodCook_MovesComponentRows) {
     REQUIRE(!kept.IsNull() && !dropped.IsNull());
     REQUIRE(AddPayload(scene, kept, CellPayload) && AddPayload(scene, dropped, CellPayload) &&
             AddPayload(scene, actors.near, CellPayload));
-    REQUIRE(scene.world->DestroyActor(actors.far) && baked.SaveAll());
+    REQUIRE(scene.world->DestroyActor(actors.far) && scene.world->Settle() && baked.SaveAll());
 
     const CellPayloadCooker cooker;
     LevelCookProcessor processor(scene.env.allocator);

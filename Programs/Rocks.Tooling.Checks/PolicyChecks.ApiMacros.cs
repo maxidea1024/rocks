@@ -89,6 +89,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/GameConsole/Private/GameConsoleRoot.h",
         "Engine/Source/Runtime/GameConsole/Private/GameConsoleWindow.h",
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetBots/Private/NetBotGroup.h",
         "Engine/Source/Runtime/NetDiagnostics/Private/NetMetricsText.h",
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",

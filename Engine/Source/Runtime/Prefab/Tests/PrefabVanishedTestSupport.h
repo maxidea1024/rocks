@@ -250,7 +250,8 @@ inline void AddPlace(ExpandScene& scene, SetBuilder& set, uint32 address,
     set.ValueAt(record.Value().View(), address, RootPlacePath());
 }
 
-// component의 상대 위치를 바꾼 뒤 그 값을 address의 항목으로 둔다.
+// component의 상대 위치를 바꾼 뒤 그 값을 address의 항목으로 둔다. 붙어 있는 component는 부모
+// 참조 때문에 기록할 수 없으므로 root를 준다.
 inline void AddMoved(ExpandScene& scene, SetBuilder& set, uint32 address, ObjectHandle component,
                      const Vec3d& translation) noexcept {
     auto moved = scene.source->With<SceneComponent>(component, [&](SceneComponent& value) noexcept {

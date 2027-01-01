@@ -582,9 +582,10 @@ TEST(LightBakeSessionFollow_EditOutlivesWorkerFailure) {
 // 초벌까지 끝난 장면을 고쳤다가 되돌리면 그 폴더의 끝난 단위를 이어 쓴다. 앞의 worker가
 // 아직 물러나는 중이든, 물러나 고친 장면의 worker가 이미 떴든 같다.
 TEST(LightBakeSessionFollow_UndoResumesOldFolder) {
-    FollowScene scene("LightBakeFollowUndo");
-    REQUIRE(scene.ready);
     for (const bool isRetiring : {true, false}) {
+        // 앞의 반복이 다 구운 폴더를 이어 쓰지 않게 장면을 새로 만든다.
+        FollowScene scene("LightBakeFollowUndo");
+        REQUIRE(scene.ready);
         REQUIRE(scene.MoveFirstMesh(scene.mainLevel, FirstX));
         LightBakeSession session;
         REQUIRE(scene.StartBaking(session, scene.FollowRequest()));

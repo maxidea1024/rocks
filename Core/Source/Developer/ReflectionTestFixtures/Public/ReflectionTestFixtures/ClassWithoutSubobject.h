@@ -88,6 +88,19 @@ public:
         return true;
     }
 
+    // name 선언이 앞에 있는 parent 선언에 붙게 한다. 실제 클래스는 부착 부모를 적지 않은 장면
+    // 부분을 root에 붙이므로, root를 바꾼 뒤 남은 부분을 그렇게 맞출 때 쓴다.
+    bool Attach(StringView name, StringView parent) noexcept {
+        const usize index = IndexOf(name);
+        const usize target = IndexOf(parent);
+        if (index == subobjects_.Size() || target >= index) {
+            return false;
+        }
+
+        subobjects_[index].attachParent = static_cast<int32>(target);
+        return true;
+    }
+
     // 필드 name을 필수 필드로 만든다. 그런 필드가 없으면 거짓이다.
     bool Require(StringView name) noexcept {
         for (FieldSchema& field : fields_) {

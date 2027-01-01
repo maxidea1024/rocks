@@ -95,6 +95,8 @@ internal static class DependencyTests
         Check(Compiled(await Build()).SequenceEqual([betaId]), "the other header edit must recompile only its translation unit");
         // header 디렉터리 밖으로 벗어난 include도 의존 기록에 있다.
         File.WriteAllText(outsideHeader, "#pragma once\ninline int Outside() noexcept { return 5; }\n");
+        // 빌드는 컴파일 시작과 50 ms 안에 쓰인 파일을 도는 중에 바뀐 것으로 본다. 빠른 컴퓨터에서는 이 작은 빌드가 그 안에 컴파일을 시작하므로 앞선 시각을 적는다.
+        File.SetLastWriteTimeUtc(outsideHeader, DateTime.UtcNow.AddSeconds(-1));
         NativeBuildResult outside = await Build();
         Check(Compiled(outside).SequenceEqual([alphaId]) && (await Run(outside)) is 62 or -1,
             "an include outside the header directories must be tracked by the dependency record");

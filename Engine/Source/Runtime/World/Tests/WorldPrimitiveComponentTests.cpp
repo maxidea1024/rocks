@@ -717,11 +717,12 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(SceneComponent 17 — 물리 볼륨 35.14절·transformUpdated 사건
-    // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그
-    // ER 31.4절·물리 이벤트 PH4e 포함). Primitive가 53(bodySettings 포함 — CD2, 물리 이벤트
-    // PH4e·PH5d, returnMaterialOnMove PH7b3, traceComplexOnMove, multiBodyOverlap PH9c), 68(내비
-    // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
-    // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
+    // CM16a2a 포함, Actor 14 — 막힌 자리의 Spawn 충돌 PH16·Actor 표지 셋 WorldSettings 3.4.1절·영속
+    // Entity ID·태그 ER 31.4절·물리 이벤트 PH4e 포함). Primitive가 53(bodySettings 포함 — CD2, 물리
+    // 이벤트 PH4e·PH5d, returnMaterialOnMove PH7b3, traceComplexOnMove, multiBodyOverlap PH9c),
+    // 68(내비 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함),
+    // 69(alwaysCreatePhysicsState — PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 —
+    // PhysicsModule 5.4.1절 PH10), 간접광 플래그
     // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
     // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절),
     // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing·navigationGeometryExport
@@ -749,12 +750,12 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
          95 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          96 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 20 + ActorEditorFields, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 22 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 22 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 21 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 22 + ActorEditorFields,
          false},
     };
     for (const Expected& entry : expected) {
