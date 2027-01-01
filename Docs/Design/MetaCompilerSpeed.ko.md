@@ -182,7 +182,7 @@ BuildReuse 2.9절 그대로 구현한다. MCS1–MCS3 뒤에 두는 이유: 모�
 | S2 넓은 헤더 변경 | Core 공개 헤더(예: `Meta/TypeSchema.h`) 한 줄, on | 다시 도는 모듈 수와 메타 단계 벽시계 |
 | S3 무변경 | on | 메타 단계 벽시계(판정·복사 비용) |
 
-- S3에서 hit 모듈 게시본 → stage 복사(BuildReuse 2.7절 "on 구현")가 눈에 띄면 지연 복사로 바꾼다: 복사는 그 stage를 MetaCompiler가 읽을 miss 소비 모듈이 처음 나왔을 때 그 선행 모듈만 하고, 그 전의 key 계산은 Redirect가 게시 경로를 그대로 가리킨다(같은 내용 해시).
+- S3에서 hit 모듈 게시본 → stage 복사(BuildReuse 2.7절 "on 구현")가 눈에 띄면 지연 복사로 바꾼다: 복사는 그 stage를 MetaCompiler가 읽을 miss 소비 모듈이 처음 나왔을 때 그 선행 모듈만 하고, 그 전의 key 계산은 Redirect가 게시 경로를 그대로 가리킨다(같은 내용 해시). **구현했다(2027-01-02, BuildReuse 9.10절).** 복사가 4.5초였다. key가 읽는 것은 Redirect가 아니라 건너뛴 모듈의 descriptor 목록으로 정한다.
 
 ### 8.1 측정 기록
 

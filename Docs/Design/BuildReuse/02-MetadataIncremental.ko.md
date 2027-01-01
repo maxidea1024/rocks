@@ -84,10 +84,10 @@ include 해석: SCS1 전까지는 include·소스 디렉터리의 헤더 이름 
 6. 다시 생성한 모듈이 있으면 그것만 `MetadataOutputTransaction.Publish`로 한꺼번에 게시한다.
 7. 셰이더 파라미터(`shader-parameters:<모듈>`)를 같은 방식으로 판정·실행한다. MetaCompiler가 출력 루트에 직접 쓰므로(`ShaderParameterGenerator.cs:1298–1305` `WriteIfChanged`) 실행 뒤 출력 목록과 해시를 잰다.
 8. 안정 검사(2.6절)를 통과하면 이번에 생성·확인한 모든 action의 기록을 저장한다. 실패·취소·불안정이면 저장하지 않는다.
-9. (개정 4에서 바뀜) `on`에서 건너뛴 모듈도 stage를 만든다 — 게시본을 stage로 복사해 뒤 모듈의 인자·key를 shadow와 같게 둔다(아래 "on 구현"). 복사 비용이 크면 지연 복사로 바꾼다([MetaCompiler 속도 개선 계획](../MetaCompilerSpeed.ko.md) MCS5).
+9. (개정 4에서 바뀌고 개정 12에서 다시 바뀜) `on`에서 건너뛴 모듈의 stage는 **쓸 때 만든다.** 그 stage를 읽을 모듈을 실제로 다시 만들 때, 앞선 모듈의 게시본만 한 번씩 복사한다. 인자와 key에 적는 경로는 shadow와 같은 stage 경로다. 다시 만들 모듈이 없으면 아무것도 복사하지 않는다(9.10절).
 
 **on 구현(2026-12-01, 개정 4 — BR25).** 기본 모드는 `on`이다(`shadow`·`off`는 환경 변수로 고른다).
-- hit 모듈은 MetaCompiler를 돌리지 않고 게시본(생성 Public·Private·Source 파일, descriptor, binding schema, inventory)을 그 모듈의 stage로 복사한다. 뒤 모듈의 `--import`·`--include-dir`가 stage를 가리키고 import 내용 해시가 stage를 읽으므로, 인자·key가 shadow와 같다(3항의 "stage는 게시본"을 복사로 이룬다 — 9항. 파일 복사는 MetaCompiler 실행보다 훨씬 싸다).
+- hit 모듈은 MetaCompiler를 돌리지 않는다. 뒤 모듈의 `--import`·`--include-dir`는 그대로 stage를 가리키고, import 내용 해시는 게시본에서 읽어 stage 경로로 적는다. 그래서 인자·key가 shadow와 같다. 뒤 모듈을 다시 만들 때만 게시본(생성 Public·Private·Source 파일, descriptor, binding schema, inventory)을 stage로 복사한다(9항).
 - 건너뛴 모듈은 `ids verify`·게시·새 기록을 하지 않는다(지난 기록이 그대로 맞다 — 판정이 출력 파일의 크기·시각·파일 ID도 대조한다). `meta-ids-set`도 hit면 건너뛴다. 셰이더 파라미터도 hit면 실행하지 않는다.
 - 요약 줄은 `Rocks metadata: N actions; M up to date (skipped); … (mode on)`, 보고(`meta-report.json`)에 `skipped`(전체·action마다)를 둔다.
 - 시험: Rocks.Build 통합 시험(변경 없는 다시 빌드는 게시 외 모든 메타 action을 건너뛰고 생성 소스를 다시 쓰지 않는다 — 뒤의 헤더 변경 시험들이 바뀐 모듈만 다시 생성하는 경로를 덮는다).

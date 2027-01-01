@@ -1188,6 +1188,12 @@ try
     var metaReport = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(reflectionOutput, "Metadata/meta-report.json")))!;
     Require(metaReport["format"]!.GetValue<int>() == 2 && metaReport["criticalPath"]?["milliseconds"]?.GetValue<long>() == 0 &&
         metaReport["criticalPath"]!["modules"]!.AsArray().Count == 1, "meta-report.json lacks the format 2 critical path: " + metaReport.ToJsonString());
+    // 다시 만들 모듈이 없으면 게시본을 stage로 옮기지 않는다(Docs/Design/BuildReuse 2.7절 9항).
+    System.Text.Json.Nodes.JsonNode MetaModule(string module) =>
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(reflectionOutput, "Metadata/meta-report.json")))!["modules"]!.AsArray()
+            .Single(entry => entry!["action"]!.GetValue<string>() == "meta:" + module)!;
+    Require(MetaModule("GameCore")["copyMilliseconds"] is null && MetaModule("SampleGame")["copyMilliseconds"] is null,
+        "An unchanged rebuild copied published metadata into the stage: " + metaReport.ToJsonString());
     // 임계 경로 계산: A→B→C(5+1+2)가 홀로 선 D(7)보다 길다. 같은 길이의 선행 모듈은 실행 차례가 앞선 쪽이다. 차례가 위상 순서가 아니면 오류다.
     var criticalWeights = new Dictionary<string, long> { ["A"] = 5, ["B"] = 1, ["C"] = 2, ["D"] = 7 };
     var critical = MetadataActions.CriticalPath(["A", "B", "C", "D"],
@@ -1248,6 +1254,11 @@ try
         "--verify-metadata-sources on did not reject the generated body contract violation before the native build: " + bodyVerified.StdOut + bodyVerified.StdErr);
     File.WriteAllText(childHeader, childHeaderText);
     Require((await ReflectionGame()).ExitCode == 0, "Game did not recover after the generated body contract failure");
+    // 위쪽 모듈만 다시 만들면 건너뛴 의존 모듈의 게시본을 그때 stage로 옮긴다. 그렇게 만든 기록은 다음 빌드에서 그대로 맞는다.
+    Require(MetaModule("GameCore")["skipped"]?.GetValue<bool>() == true && MetaModule("GameCore")["copyMilliseconds"] is not null &&
+        MetaModule("SampleGame")["skipped"] is null, "Regenerating SampleGame did not stage the published metadata of GameCore");
+    Require((await ReflectionGame()).ExitCode == 0 && MetaModule("SampleGame")["skipped"]?.GetValue<bool>() == true &&
+        MetaModule("GameCore")["copyMilliseconds"] is null, "The record made from staged published metadata did not match in the next build");
 
     // 지운 리플렉션 헤더의 생성물은 게시 트랜잭션이 지운다(ID는 은퇴시켜 예약한다). 생성 소스 루트(Source)의 잉여 파일도 같은
     // 트랜잭션이 지운다.
