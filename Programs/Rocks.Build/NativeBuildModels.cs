@@ -688,11 +688,14 @@ public static class LinkTypes
     public static string ApiDefine(NativeModuleInput module, bool own, NativeLinkType linkType, NativePlatform platform)
     {
         // 미리 빌드한 공유 라이브러리 모듈(PrebuiltShared)은 소스가 없어도 공유 라이브러리가 있다 — 쓰는 쪽은 import다.
-        bool hasBinary = module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0 ||
-            module.PrebuiltShared;
+        bool hasBinary = HasCompiledSources(module) || module.PrebuiltShared;
         string value = linkType == NativeLinkType.Monolithic || !hasBinary ? "" : own ? ExportSpelling(platform) : ImportSpelling(platform);
         return ApiMacro(module.Name) + "=" + value;
     }
+
+    /// <summary>C++·C 번역 단위가 되는 소스가 있는가다. ISPC 원본은 세지 않는다(API 매크로를 쓰지 않는다).</summary>
+    internal static bool HasCompiledSources(NativeModuleInput module) =>
+        module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0;
 
     /// <summary>
     /// 링크 방식이 그 구성을 빌드할 수 있는가다. Modular는 Debug·Development만이다(배포·sanitizer·coverage 구성은 Monolithic — 입력 검사와
@@ -843,6 +846,11 @@ public sealed record NativeBuildRequest
     // 소스를 유니티 묶음에서 빼 단독 번역 단위로 돌린다. 라이브러리 기본은 false이고 명령줄 도구의 기본은 on이다(CI는 off를 명시한다).
     // 도구 빌드 ID와 compile_commands.json에는 반영되지 않는다.
     public bool Adaptive { get; init; }
+
+    // RootDirectory가 속한 작업 사본에서 이 빌드를 시작할 때 받은 `git status --porcelain=v1 -z --untracked-files=all` 출력이다(예: 빌드 증거의
+    // BuildEvidence.GitStatusAtStart). 있으면 엔진이 작업 파일을 구하려고 status를 다시 부르지 않는다. null이면 엔진이 부른다. 그 뒤에 고친
+    // 파일은 묶음에 남아 묶음째 다시 컴파일되고 다음 빌드에서 분리된다(내용은 action key가 보므로 결과는 맞다).
+    public string? WorkingCopyStatus { get; init; }
 
     // 작업 파일 집합(정규 절대 경로)이다. null이면 Adaptive에 따라 엔진이 구한다. 시험이 git 없이 집합을 주입할 때 쓴다.
     internal IReadOnlySet<string>? WorkingSet { get; init; }
