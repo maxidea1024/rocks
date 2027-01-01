@@ -14,8 +14,7 @@ static_assert(sizeof(VirtualShadowMeshGroup) ==
               layout::VirtualShadowMeshGroupWords * sizeof(uint32));
 static_assert(sizeof(VirtualShadowMeshLight) ==
               layout::VirtualShadowMeshLightWords * sizeof(uint32));
-static_assert(sizeof(shader::ShaderFloat3) ==
-              layout::VirtualShadowMeshCameraWords * sizeof(uint32));
+static_assert(layout::VirtualShadowMeshCameraWords == 3);
 
 // 배치가 셰이더와 같은 값들을 out의 first번째 word부터 그대로 옮긴다.
 template <typename Value>
@@ -57,8 +56,16 @@ void EncodeVirtualShadowMeshInputs(const VirtualShadowMeshDrawView& draws,
     CopyValues(draws.groups, places.groups, out);
     CopyValues(draws.drawLists, places.drawLists, out);
     CopyValues(draws.lights, places.lights, out);
-    CopyValues(draws.cameras, places.cameras, out);
-    uint32* word = out.Data() + places.templates;
+    // ShaderFloat3은 16 byte로 정렬된 형이라 통째로 옮기지 않는다.
+    uint32* word = out.Data() + places.cameras;
+    for (const shader::ShaderFloat3& camera : draws.cameras) {
+        word[0] = platform::BitCast<uint32>(camera.x);
+        word[1] = platform::BitCast<uint32>(camera.y);
+        word[2] = platform::BitCast<uint32>(camera.z);
+        word += layout::VirtualShadowMeshCameraWords;
+    }
+
+    word = out.Data() + places.templates;
     for (const VirtualShadowMeshTemplate& source : templates) {
         word[0] = source.indexCount;
         word[1] = source.firstIndex;

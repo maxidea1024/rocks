@@ -597,7 +597,9 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     const uint32 rows[InstanceCount] = {0, 1, 2, 3};
     Array<RenderViewResult> cameras(bench.scene.allocator);
     REQUIRE(cameras.TryEmplaceBack(bench.scene.allocator));
+    REQUIRE(cameras.TryEmplaceBack(bench.scene.allocator));
     cameras[0].view.cameraLocation = Vec3d(10.0, 20.0, 30.0);
+    cameras[1].view.cameraLocation = Vec3d(41.0, 52.0, 63.0);
     bench.draws.Begin(Vec3d(1.0, 2.0, 3.0));
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
     REQUIRE(bench.draws.AddLight(bench.lights.maps, bench.lights.lamp, 0, cameras.View(),
@@ -617,7 +619,7 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     REQUIRE(places.drawLists == places.groups + view.groups.Size() * VirtualShadowMeshGroupWords);
     REQUIRE(places.lights == places.drawLists + bench.draws.DrawLists().Size());
     REQUIRE(places.cameras == places.lights + VirtualShadowMeshLightWords);
-    REQUIRE(places.templates == places.cameras + VirtualShadowMeshCameraWords);
+    REQUIRE(places.templates == places.cameras + 2 * VirtualShadowMeshCameraWords);
     REQUIRE(places.words == places.templates + templates.Size() * VirtualShadowMeshTemplateWords);
     Array<uint32> words(bench.scene.allocator);
     REQUIRE(words.TryResize(places.words));
@@ -651,10 +653,11 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     }
 
     CHECK(words[places.lights] == bench.lights.maps.FirstMap(bench.lights.lamp));
-    CHECK(words[places.lights + 1] == 0 && words[places.lights + 2] == 1);
-    const float offset[] = {9.0f, 18.0f, 27.0f};
-    for (uint32 axis = 0; axis < 3; ++axis) {
-        CHECK(platform::BitCast<float>(words[places.cameras + axis]) == offset[axis]);
+    CHECK(words[places.lights + 1] == 0 && words[places.lights + 2] == 2);
+    // 카메라 둘의 값이 빈 칸 없이 이어진다.
+    const float offsets[] = {9.0f, 18.0f, 27.0f, 40.0f, 50.0f, 60.0f};
+    for (uint32 index = 0; index < 2 * VirtualShadowMeshCameraWords; ++index) {
+        CHECK(platform::BitCast<float>(words[places.cameras + index]) == offsets[index]);
     }
 
     for (uint32 draw = 0; draw < templates.Size(); ++draw) {
