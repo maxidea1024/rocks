@@ -210,6 +210,9 @@ public:
     // chord에 묶인 명령을 실행한다. Mac은 Command(super) chord가 Ctrl chord 명령도 부른다(주
     // 명령 modifier — Docs/Design/MacPlatform.ko.md 5.2절).
     bool Process(KeyChord chord, bool repeat) const noexcept;
+    // 매핑한 명령 가운데 chord에 묶인 것이 있으면 true다. 실행하지 않고, 그 명령이 꺼져 있거나
+    // 되풀이 입력을 받지 않아도 true다. chord는 Process와 같이 해석한다(Mac의 Command).
+    bool IsChordBound(KeyChord chord) const noexcept;
     bool IsEnabled(Guid id) const noexcept;
     bool IsVisible(Guid id) const noexcept;
     bool IsChecked(Guid id) const noexcept;
@@ -236,9 +239,9 @@ public:
     const BindingManager& Bindings() const noexcept;
 
 private:
-    // chord가 그대로 묶인 명령만 찾아 실행한다. bound는 chord에 묶인 명령이 있으면(실행 여부와
-    // 무관하게) true가 된다.
-    bool ProcessExact(KeyChord chord, bool repeat, bool& bound) const noexcept;
+    // 이 목록에서 chord를 대신해 찾을 chord다(Process의 Mac 규칙, 그 밖에는 그대로).
+    KeyChord ResolveChord(KeyChord chord) const noexcept;
+    bool IsExactChordBound(KeyChord chord) const noexcept;
 
     struct Entry {
         Guid id;
