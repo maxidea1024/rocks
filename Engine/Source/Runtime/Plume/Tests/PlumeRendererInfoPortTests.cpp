@@ -5,6 +5,7 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -12,6 +13,7 @@
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/MeshRendererInfoPort.generated.h>
 #include <Plume/PlumeCollectPortIssues.h>
@@ -33,6 +35,8 @@
 #include <Plume/PlumePortCopyTarget.h>
 #include <Plume/PlumePortFunction.h>
 #include <Plume/PlumePortFunctionFlags.h>
+#include <Plume/PlumePortGpuDesc.h>
+#include <Plume/PlumePortGpuFunction.h>
 #include <Plume/PlumePortIssue.h>
 #include <Plume/PlumePortIssueContext.h>
 #include <Plume/PlumePortIssueKindDesc.h>
@@ -98,7 +102,7 @@ constexpr uint32 BoundsInputs = 1;
 constexpr uint32 BoundsOutputs = 9;
 constexpr uint32 OtherFunctionVersion = 2;
 constexpr StringView OtherFunction = "GetSomethingElse";
-constexpr int32 MaxRows = 4;
+constexpr int32 MaxRows = 8;
 constexpr uint32 MaxOutputs = BoundsOutputs;
 constexpr int32 SetupRows = 4;
 
@@ -124,6 +128,18 @@ constexpr double LastHigh[Axes] = {3.0, 1.0, 0.5};
 constexpr float LastLowFloat[Axes] = {-0.5f, -0.25f, -4.0f};
 constexpr float LastHighFloat[Axes] = {3.0f, 1.0f, 0.5f};
 constexpr StringView PortLabel = "Fx port 0";
+constexpr StringView GpuInclude = "/Engine/Private/Plume/Ports/PlumeRendererInfoPort.rsh";
+constexpr usize SpriteGpuWords = 7;
+constexpr usize MeshGpuWords = 5;
+constexpr uint32 MeshDataFloats = 6;
+// GPU word 시험의 MeshIndex 행이다(clamp 양 끝·int32 끝 — 08.29.4절).
+constexpr int32 GpuIndexRows = 7;
+constexpr int32 GpuMeshIndices[GpuIndexRows] = {
+    -1, 0, 1, 2, 3, NumericLimits<int32>::Min(), NumericLimits<int32>::Max()};
+constexpr const char* SpriteWordsError =
+    "Plume sprite renderer info port got {Count} GPU words instead of {Words}";
+constexpr const char* MeshWordsError =
+    "Plume mesh renderer info port got {Count} GPU words instead of {Words}";
 // Issues 시험 포트 이름 "Port0"의 끝 글자 자리다(만든 차례로 A, B, …).
 constexpr usize PortNameSuffix = 4;
 
@@ -434,8 +450,8 @@ bool FunctionIs(PlumeTypeId type, StringView name, uint32 version,
     const PlumePortFunction* function = PlumePortRegistry::FindFunction(type, name);
     if (function == nullptr || function->version != version ||
         function->flags != PlumePortFunctionFlags::Member || function->roles != 0 ||
-        function->targets != PlumePortTargets::Cpu || !function->specifiers.IsEmpty() ||
-        function->inputs.Size() != inputNames.Size() ||
+        function->targets != (PlumePortTargets::Cpu | PlumePortTargets::Gpu) ||
+        !function->specifiers.IsEmpty() || function->inputs.Size() != inputNames.Size() ||
         function->outputs.Size() != outputNames.Size()) {
         return false;
     }
@@ -544,7 +560,12 @@ TEST(PlumeRendererInfoPort_Description) {
     CHECK(spriteDesc->objectType == TypeIdOf<SpriteRendererInfoPort>());
     CHECK(spriteDesc->memberPinName == "SpriteRendererInfo");
     CHECK(spriteDesc->instanceDataSize == 0);
-    CHECK(spriteDesc->targets == PlumePortTargets::Cpu);
+    CHECK(spriteDesc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
+    // GPU 서술(08.29.2절): 두 class가 include 하나, word 7·5.
+    REQUIRE(spriteDesc->gpu != nullptr);
+    CHECK(spriteDesc->gpu->include == GpuInclude);
+    CHECK(spriteDesc->gpu->words == 7);
+    CHECK(spriteDesc->gpu->functions.Size() == SpriteFunctionCount);
     CHECK(spriteDesc->runtime == PlumePortRuntimeFlags::RefreshInPlace);
     CHECK(spriteDesc->classFlags ==
           (PlumePortClassFlags::NoUserParameter | PlumePortClassFlags::NoSystemParameter));
@@ -582,6 +603,19 @@ TEST(PlumeRendererInfoPort_Description) {
     CHECK(meshDesc->instanceDataSize == 0);
     CHECK(meshDesc->runtime == PlumePortRuntimeFlags::RefreshInPlace);
     CHECK(meshDesc->classFlags == PlumePortClassFlags::NoUserParameter);
+    CHECK(meshDesc->targets == (PlumePortTargets::Cpu | PlumePortTargets::Gpu));
+    REQUIRE(meshDesc->gpu != nullptr);
+    CHECK(meshDesc->gpu->include == GpuInclude);
+    CHECK(meshDesc->gpu->words == 5);
+    CHECK(meshDesc->gpu->functions.Size() == MeshFunctionCount);
+    for (const PlumePortGpuDesc* gpu : {spriteDesc->gpu, meshDesc->gpu}) {
+        for (const PlumePortGpuFunction& function : gpu->functions) {
+            CHECK(function.hlsl.StartsWith("PlumeRendererInfoPort_",
+                                           StringComparison::CaseSensitive));
+            CHECK(function.hlsl.EndsWith(function.name, StringComparison::CaseSensitive));
+        }
+    }
+
     REQUIRE(meshDesc->upgrade != nullptr);
     CHECK(meshDesc->functions.Size() == MeshFunctionCount);
     const StringView countName[] = {"OutNumMeshes"};
@@ -1131,6 +1165,178 @@ TEST(PlumeRendererInfoPort_Functions) {
     REQUIRE(copiedMesh != nullptr);
     CHECK(copiedMesh->meshRenderer.Handle().IsNull());
     REQUIRE(target.Discard(target.OwnerAccess(), targetPackage.Value().Handle()).IsOk());
+}
+
+// GPU 포트 word가 VM 함수 출력과 같은 bit인지 본다(Docs/Design/Plume/08-Simulation/
+// 08.29-Pu9g2InfoPortsGpu.ko.md 8.29.4절). GPU 함수가 하는 일(word·데이터를 그대로 옮김, MeshIndex
+// clamp)을 여기서 그대로 따라 해 VM 출력과 맞댄다(배치 어긋남을 PU9h 전에 잡음).
+TEST(PlumeRendererInfoPort_GpuWords) {
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    InfoScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle version = scene.NewVersion(scene.holder, "Version", VersionId(1));
+    REQUIRE(!version.IsNull());
+    const ObjectHandle spriteRenderer =
+        scene.NewRenderer<PlumeSpriteRendererProperties>(version, "SpriteRenderer", true);
+    const ObjectHandle meshRenderer =
+        scene.NewRenderer<PlumeMeshRendererProperties>(version, "MeshRenderer", true);
+    REQUIRE((!spriteRenderer.IsNull() && !meshRenderer.IsNull()));
+    REQUIRE(scene.With<PlumeSpriteRendererProperties>(
+        spriteRenderer, [](PlumeSpriteRendererProperties& value) noexcept {
+            value.sourceMode = PlumeRendererSourceMode::Emitter;
+            value.alignment = PlumeSpriteAlignment::VelocityAligned;
+            value.facing = PlumeSpriteFacing::FaceCameraPlane;
+            value.subImageBlend = false;
+            value.subImageSize = Vec2d(ChangedSubImageX, ChangedSubImageY);
+            return true;
+        }));
+    const ObjectHandle found = scene.New<StaticMesh>(scene.holder, "Found");
+    const ObjectHandle last = scene.New<StaticMesh>(scene.holder, "Last");
+    REQUIRE((!found.IsNull() && !last.IsNull()));
+    REQUIRE(scene.AddMesh(meshRenderer, found, Vec3d(FoundScale[0], FoundScale[1], FoundScale[2])));
+    REQUIRE(scene.AddMesh(meshRenderer, ObjectHandle{}, Vec3d(1.0, 1.0, 1.0)));
+    REQUIRE(scene.AddMesh(meshRenderer, last, Vec3d(1.0, 1.0, 1.0)));
+    constexpr uint32 MeshCount = 3;
+    PlumeMeshBoundsResult foundResult;
+    foundResult.status = PlumeMeshBoundsStatus::Found;
+    foundResult.box = Box<double>(Vec3d(FoundLow[0], FoundLow[1], FoundLow[2]),
+                                  Vec3d(FoundHigh[0], FoundHigh[1], FoundHigh[2]));
+    PlumeMeshBoundsResult lastResult;
+    lastResult.status = PlumeMeshBoundsStatus::Found;
+    lastResult.box = Box<double>(Vec3d(LastLow[0], LastLow[1], LastLow[2]),
+                                 Vec3d(LastHigh[0], LastHigh[1], LastHigh[2]));
+    const FixedLookup::Entry entries[] = {{found, foundResult}, {last, lastResult}};
+    const FixedLookup lookup(entries);
+    const ObjectHandle spritePort = scene.New<SpriteRendererInfoPort>(scene.holder, "Sprite");
+    const ObjectHandle meshPort = scene.New<MeshRendererInfoPort>(scene.holder, "Mesh");
+    const ObjectHandle emptyMeshPort = scene.New<MeshRendererInfoPort>(scene.holder, "EmptyMesh");
+    REQUIRE(scene.SetRef(spritePort, &SpriteRendererInfoPort::spriteRenderer, spriteRenderer));
+    REQUIRE(scene.SetRef(meshPort, &MeshRendererInfoPort::meshRenderer, meshRenderer));
+    SpriteRendererInfoPort* sprite = scene.At<SpriteRendererInfoPort>(spritePort);
+    MeshRendererInfoPort* mesh = scene.At<MeshRendererInfoPort>(meshPort);
+    MeshRendererInfoPort* emptyMesh = scene.At<MeshRendererInfoPort>(emptyMeshPort);
+    REQUIRE((sprite != nullptr && mesh != nullptr && emptyMesh != nullptr));
+    PlumePortRuntimeSource source = scene.Source();
+    source.meshBounds = &lookup;
+    auto spriteRuntime = sprite->MakeRuntime(source);
+    auto meshRuntime = mesh->MakeRuntime(source);
+    auto emptyRuntime = emptyMesh->MakeRuntime(source);
+    REQUIRE((spriteRuntime.IsOk() && meshRuntime.IsOk() && emptyRuntime.IsOk()));
+    const bool oneInt[] = {true};
+    const bool subUvKinds[] = {true, false, false};
+
+    // sprite: word 일곱, 포트 데이터 없음.
+    {
+        uint32 words[SpriteGpuWords] = {};
+        Array<uint32> data(TestAllocator());
+        REQUIRE(spriteRuntime.Value()->WriteGpuWords(nullptr, Span<uint32>(words), data));
+        CHECK(data.IsEmpty());
+        const struct {
+            StringView function;
+            uint32 word;
+        } scalars[] = {
+            {"IsValid", 3}, {"GetSourceMode", 4}, {"GetAlignment", 5}, {"GetFacingMode", 6}};
+        for (const auto& scalar : scalars) {
+            CallRun run;
+            auto bound = spriteRuntime.Value()->Bind(
+                Info(scalar.function, SpriteVersion, 0, ScalarOutputs), nullptr);
+            REQUIRE(bound.IsOk());
+            REQUIRE(RunCall(bound.Value(), scalar.function, oneInt, {}, nullptr, 1, run));
+            CHECK(static_cast<uint32>(run.ints[0][0]) == words[scalar.word]);
+        }
+
+        CallRun run;
+        auto bound = spriteRuntime.Value()->Bind(
+            Info("GetSubUVDetails", SpriteVersion, 0, SubUvOutputs), nullptr);
+        REQUIRE(bound.IsOk());
+        REQUIRE(RunCall(bound.Value(), "GetSubUVDetails", subUvKinds, {}, nullptr, 1, run));
+        CHECK(static_cast<uint32>(run.ints[0][0]) == words[0]);
+        CHECK(platform::BitCast<uint32>(run.floats[1][0]) == words[1]);
+        CHECK(platform::BitCast<uint32>(run.floats[2][0]) == words[2]);
+        // 바꾼 값이 실제로 실렸다(기본값과 다름).
+        CHECK(words[0] == 0u);
+        CHECK(words[3] == static_cast<uint32>(VmTrue));
+        CHECK(words[4] == static_cast<uint32>(PlumeRendererSourceMode::Emitter));
+    }
+
+    // mesh: 이미 든 data 뒤에 메시마다 여섯, word 다섯. MeshIndex 행마다 clamp한 자리가 VM과 같다.
+    for (const PlumePortRuntime* runtime :
+         {meshRuntime.Value().Get(), emptyRuntime.Value().Get()}) {
+        const uint32 count = runtime == meshRuntime.Value().Get() ? MeshCount : 0;
+        constexpr uint32 Earlier = 5;
+        uint32 words[MeshGpuWords] = {};
+        Array<uint32> data(TestAllocator());
+        for (uint32 index = 0; index < Earlier; ++index) {
+            REQUIRE(data.TryPushBack(index));
+        }
+
+        REQUIRE(runtime->WriteGpuWords(nullptr, Span<uint32>(words), data));
+        CHECK(words[3] == count);
+        CHECK(words[4] == Earlier);
+        CHECK(data.Size() == Earlier + count * MeshDataFloats);
+        {
+            CallRun run;
+            auto bound =
+                runtime->Bind(Info("GetNumMeshes", MeshVersion, 0, ScalarOutputs), nullptr);
+            REQUIRE(bound.IsOk());
+            REQUIRE(RunCall(bound.Value(), "GetNumMeshes", oneInt, {}, nullptr, 1, run));
+            CHECK(static_cast<uint32>(run.ints[0][0]) == words[3]);
+        }
+
+        {
+            CallRun run;
+            auto bound =
+                runtime->Bind(Info("GetSubUVDetails", MeshVersion, 0, SubUvOutputs), nullptr);
+            REQUIRE(bound.IsOk());
+            REQUIRE(RunCall(bound.Value(), "GetSubUVDetails", subUvKinds, {}, nullptr, 1, run));
+            CHECK(static_cast<uint32>(run.ints[0][0]) == words[0]);
+            CHECK(platform::BitCast<uint32>(run.floats[1][0]) == words[1]);
+            CHECK(platform::BitCast<uint32>(run.floats[2][0]) == words[2]);
+        }
+
+        const bool floats[BoundsOutputs] = {};
+        CallRun run;
+        auto bound = runtime->Bind(
+            Info("GetMeshLocalBounds", MeshVersion, BoundsInputs, BoundsOutputs), nullptr);
+        REQUIRE(bound.IsOk());
+        REQUIRE(RunCall(bound.Value(), "GetMeshLocalBounds", floats,
+                        Span<const int32>(GpuMeshIndices), nullptr, GpuIndexRows, run));
+        for (int32 row = 0; row < GpuIndexRows; ++row) {
+            // GPU 함수와 같은 계산이다(08.29.2절).
+            uint32 expected[BoundsOutputs] = {};
+            if (words[3] != 0) {
+                const int32 lastIndex = static_cast<int32>(words[3]) - 1;
+                const int32 index = GpuMeshIndices[row] < 0           ? 0
+                                    : GpuMeshIndices[row] > lastIndex ? lastIndex
+                                                                      : GpuMeshIndices[row];
+                const uint32 start = words[4] + static_cast<uint32>(index) * MeshDataFloats;
+                for (uint32 axis = 0; axis < Axes; ++axis) {
+                    expected[axis] = data[start + axis];
+                    expected[Axes + axis] = data[start + Axes + axis];
+                    const float size = platform::BitCast<float>(data[start + Axes + axis]) -
+                                       platform::BitCast<float>(data[start + axis]);
+                    expected[2 * Axes + axis] = platform::BitCast<uint32>(size);
+                }
+            }
+
+            for (uint32 output = 0; output < BoundsOutputs; ++output) {
+                CHECK(platform::BitCast<uint32>(run.floats[output][row]) == expected[output]);
+            }
+        }
+    }
+
+    // 길이가 서술과 다르면 InvalidArgument와 Error다.
+    uint32 wrong[SpriteGpuWords + 1] = {};
+    Array<uint32> data(TestAllocator());
+    auto spriteWrong = spriteRuntime.Value()->WriteGpuWords(nullptr, Span<uint32>(wrong), data);
+    CHECK((!spriteWrong && spriteWrong.Error() == ErrorCode::InvalidArgument));
+    auto meshWrong =
+        meshRuntime.Value()->WriteGpuWords(nullptr, Span<uint32>(wrong, SpriteGpuWords), data);
+    CHECK((!meshWrong && meshWrong.Error() == ErrorCode::InvalidArgument));
+    CHECK(data.IsEmpty());
+    CHECK(logs.CountWith(LogLevel::Error, SpriteWordsError, "Count=8;Words=7;") == 1);
+    CHECK(logs.CountWith(LogLevel::Error, MeshWordsError, "Count=7;Words=5;") == 1);
 }
 
 TEST(PlumeRendererInfoPort_InSystem) {

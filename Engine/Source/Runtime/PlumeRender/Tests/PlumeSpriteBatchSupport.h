@@ -1,7 +1,7 @@
 #pragma once
 
+#include "../Private/PlumeParticleFrameBuilder.h"
 #include "../Private/PlumeRendererStates.h"
-#include "../Private/PlumeSpriteFrameBuilder.h"
 #include "PlumeSceneRig.h"
 
 #include <EnginePlume/PlumeSystemRuntimeData.h>
@@ -97,6 +97,16 @@ struct SpriteBatchData {
         context.renderDefaults.preciseMotionVectors = precise;
         PlumeRuntimeSpriteRenderer& sprite = *added.Value();
         sprite.renderer = static_cast<uint32>(data.spriteRenderers.Size() - 1);
+        // 렌더러 상태는 그리기 순서 차례로 만든다(10.21.2절 — 더한 차례가 그리기 순서).
+        PlumeRendererDrawSlot slot;
+        slot.renderer = sprite.renderer;
+        slot.kind = PlumeRendererKind::Sprite;
+        slot.index = sprite.renderer;
+        sprite.drawOrder = static_cast<uint32>(data.rendererDrawOrder.Size());
+        if (!data.rendererDrawOrder.TryPushBack(slot)) {
+            return nullptr;
+        }
+
         sprite.settings.sourceMode = props.sourceMode;
         if (!sprite.layout.Build(props, particles, context, "Batch.Sprite")) {
             return nullptr;
@@ -111,7 +121,7 @@ struct SpriteBatchData {
 // tick한 것처럼 값을 읽은 렌더러 상태다(매개변수 값 수는 layout binding 수, 모두 Default).
 inline bool SpriteBatchState(const PlumeRuntimeSpriteRenderer& sprite, uint32 index,
                              PlumeRendererState& state) noexcept {
-    state.sprite = index;
+    state.index = index;
     state.hasValues = true;
     state.tickDeltaSeconds = SpriteBatchTickSeconds;
     state.tickedBuild = SpriteBatchBuild;

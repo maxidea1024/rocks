@@ -182,6 +182,11 @@ public:
     }
 
     bool HasErrors() const noexcept;
+    // 커밋이 남김 mask를 쓴 값으로 정했는가(단계 결과 정보 — 08.32.6절).
+    bool WritesAlive() const noexcept {
+        return writesAlive_;
+    }
+
     // first번째 메시지부터 Error가 있는가(Warning으로 버린 쓰기와 실패를 가른다).
     bool HasErrorsSince(usize first) const noexcept;
 
@@ -962,8 +967,8 @@ private:
     bool CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
                        const PlumeCodeNode& root, const FrontCodeValue* assigned,
                        FrontCodeTarget& out) noexcept;
-    // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수 순)이다. 모르면 무효
-    // 타입, 근원 값이 오류면 erroneous가 참이다.
+    // 맵 이름의 타입 근원(사슬 쓰기·수식·속성·모은 표·남김 mask·엔진 상수·매개변수 컬렉션 순)이다.
+    // 모르면 무효 타입, 근원 값이 오류면 erroneous가 참이다.
     PlumeTypeId CodeMapKnownType(FrontCodeContext& context, Name name, StringView text,
                                  bool& isStatic, bool& erroneous) noexcept;
     // first부터 새로 남은 이 노드의 위치 없는 메시지에 at의 시작 자리를 붙인다(읽기 규칙 메시지).
@@ -1005,6 +1010,11 @@ private:
                                   FrontCodeFunction kind, StringView opName,
                                   Span<const FrontCodeValue> arguments,
                                   FrontCodeType shape) noexcept;
+    // 시뮬레이션 단계 반복 정보 SimulationStage_Get*()다(which는 함수 표 op 칸 — 08.32.6절):
+    // 엔진 상수 넷·Engine.ExecutionCount 읽기와 정규화(n ≥ 2면 i / (n − 1), 아니면 0 — PUD505).
+    // 단계 스크립트 밖이면 UnsupportedFeature(subject 함수 이름)다.
+    FrontCodeValue CodeCallSimStage(FrontCodeContext& context, const PlumeCodeNode& at,
+                                    StringView which) noexcept;
     // 해시 hash·hash_float(인자 2–8개를 왼쪽부터 접는 그래프 Hash 낮추기)다.
     FrontCodeValue CodeCallHash(FrontCodeContext& context, const PlumeCodeNode& at,
                                 FrontCodeFunction kind, StringView opName,
@@ -1072,6 +1082,13 @@ private:
     bool instance_ = false;
     // 처리기 스크립트(ParticleEvent — 갱신을 바탕으로 한다, 08.21.3절)다.
     bool event_ = false;
+    // 시뮬레이션 단계 스크립트(ParticleSimulationStage — 갱신을 바탕으로 하고 수식 열은 저장된 값
+    // 그대로, 08.32.6절)다.
+    bool stage_ = false;
+    // 입자 속성을 읽고 쓰지 못하는 단계(DirectSet 원천 — PUD507)다.
+    bool stageBlocksParticles_ = false;
+    // 커밋이 남김 mask(DataInstance.Alive)를 쓴 값으로 정했다(단계 결과 정보 writesAlive).
+    bool writesAlive_ = false;
     // 만난 모듈 이름(호출·Assignment 별칭 첫 마디 — 이미터 경계 가리기)이다.
     Array<Name> calledNames_;
     // 이 단계에서 낮춘 이미터 slot이다(DuplicateEmitterRef·EmitterRefMissing).

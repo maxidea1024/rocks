@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortInstanceContext.h>
@@ -74,6 +76,15 @@ public:
     // tick 그룹 요구다(서술 flag TickGroups일 때만 부른다 — UE CalculateTickGroup, 9.10.8절).
     // 기본은 제한 없음이다.
     virtual PlumePortTickGroups TickGroups(const void* data) const noexcept;
+
+    // GPU kernel 포트 구역 값이다(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md
+    // 8.28.5절 — PU9c가 근원마다 한 번 부른다). words(포트 GPU 서술 words칸)를 채우고 큰 값(커브
+    // LUT 등)을 data 끝에 더한다. data에 이미 든 값은 다른 포트 것이라 자기 시작 번호를 word에
+    // 적는다. instanceData는 이 인스턴스의 데이터(크기 0이면 null)다.
+    // 오류: Unsupported(GPU 서술 없는 포트 — 기본), InvalidArgument(words 길이가 서술과 다름·
+    // 포트 설정이 GPU를 받지 않음·데이터 번호가 uint32 밖 — Error 로그), OutOfMemory.
+    virtual Result<void> WriteGpuWords(const void* instanceData, Span<uint32> words,
+                                       Array<uint32>& data) const noexcept;
 };
 
 } // namespace rocks

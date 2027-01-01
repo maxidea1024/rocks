@@ -120,7 +120,7 @@ uint32 Scalar(const ValueFrame& value, PlumeEngineValue kind, int32 emitter,
 } // namespace
 
 TEST(Plume_EngineValueTableCoverage) {
-    // 엔진 상수 53개 이름 전부가 공급 종류를 갖고, 종류는 서로 다르며 0..52를 모두 덮는다.
+    // 엔진 상수 57개 이름 전부가 공급 종류를 갖고, 종류는 서로 다르며 0..56을 모두 덮는다.
     CHECK(PlumeEngineValueCount == PlumeEngineConstantCount);
     bool seen[PlumeEngineValueCount] = {};
     bool allFound = true;

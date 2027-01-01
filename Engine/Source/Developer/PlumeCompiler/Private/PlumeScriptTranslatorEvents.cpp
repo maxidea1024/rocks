@@ -149,8 +149,8 @@ bool PlumeScriptTranslator::LowerWriteEvent(uint32 node) noexcept {
     }
 
     // 입자 생성·갱신(보간 생성 link 입력 포함)만 이벤트를 쓴다(UE 처리기·GPU 쓰기 오류를 넓힘 —
-    // PUD155).
-    if (instance_ || event_) {
+    // PUD155, 시뮬레이션 단계는 GPU라 같다).
+    if (instance_ || event_ || stage_) {
         Report(PlumeCompileMessageCode::InvalidEventUse, id, Name(), eventType.View());
         return true;
     }

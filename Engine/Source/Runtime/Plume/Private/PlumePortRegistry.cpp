@@ -92,7 +92,7 @@ bool SameDesc(const PlumePortClassDesc& left, const PlumePortClassDesc& right) n
            left.runtime == right.runtime && left.classFlags == right.classFlags &&
            left.issueKinds.Data() == right.issueKinds.Data() &&
            left.issueKinds.Size() == right.issueKinds.Size() &&
-           left.collectIssues == right.collectIssues;
+           left.collectIssues == right.collectIssues && left.gpu == right.gpu;
 }
 
 // 문제 종류 테이블을 본다(09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절).
@@ -117,6 +117,64 @@ Result<void> CheckIssueKinds(StringView port, const PlumePortClassDesc& desc) no
                 return Reject(port, StringView(), kind.summary.key,
                               "the issue kind number is used twice");
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// GPU 서술을 본다(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절): targets에 Gpu가 있는 함수와 서술
+// 함수가 이름으로 하나씩 맞고, class Gpu bit는 GPU 함수가 있을 때만이다.
+Result<void> CheckGpu(StringView port, const PlumePortClassDesc& desc) noexcept {
+    usize gpuFunctions = 0;
+    for (const PlumePortFunction& function : desc.functions) {
+        if (!HasAllPlumePortTargets(function.targets, PlumePortTargets::Gpu)) {
+            continue;
+        }
+
+        ++gpuFunctions;
+        if (desc.gpu == nullptr) {
+            return Reject(port, function.name, StringView(),
+                          "a GPU function needs the port GPU description");
+        }
+
+        if (!function.specifiers.IsEmpty()) {
+            return Reject(port, function.name, StringView(),
+                          "a GPU function cannot have specifiers yet");
+        }
+
+        usize matches = 0;
+        for (const PlumePortGpuFunction& gpu : desc.gpu->functions) {
+            matches += gpu.name == function.name ? 1 : 0;
+        }
+
+        if (matches != 1) {
+            return Reject(port, function.name, StringView(),
+                          "a GPU function must appear once in the port GPU description");
+        }
+    }
+
+    const bool classGpu = HasAllPlumePortTargets(desc.targets, PlumePortTargets::Gpu);
+    if (classGpu != (gpuFunctions > 0)) {
+        return Reject(port, StringView(), StringView(),
+                      "the port GPU target must match its GPU functions");
+    }
+
+    if (desc.gpu == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const PlumePortGpuDesc& gpu = *desc.gpu;
+    if (gpu.include.IsEmpty() || gpu.include.Data()[0] != '/' || gpu.words == 0 ||
+        gpu.words > PlumePortGpuMaxWords || gpu.functions.Size() != gpuFunctions) {
+        return Reject(port, StringView(), gpu.include,
+                      "the port GPU description include, word count or function list is not "
+                      "valid");
+    }
+
+    for (const PlumePortGpuFunction& function : gpu.functions) {
+        if (function.hlsl.IsEmpty()) {
+            return Reject(port, function.name, StringView(), "a GPU function HLSL name is empty");
         }
     }
 
@@ -309,12 +367,34 @@ Result<void> CheckDesc(StringView port, const PlumePortClassDesc& desc) noexcept
         }
     }
 
+    if (auto gpu = CheckGpu(port, desc); !gpu) {
+        return gpu;
+    }
+
     return CheckIssueKinds(port, desc);
 }
 
 } // namespace
 
 namespace {
+
+// 다른 include를 쓰는 게시된 GPU 서술과 HLSL 이름이 겹치는지 본다(8.28.1절 — 한 kernel에 두
+// 포트가 만나도 재정의·overload가 생기지 않게). 같은 include끼리는 같은 이름을 함께 쓴다.
+bool GpuNameClash(const PlumePortGpuDesc& left, const PlumePortGpuDesc& right) noexcept {
+    if (left.include == right.include) {
+        return false;
+    }
+
+    for (const PlumePortGpuFunction& leftFunction : left.functions) {
+        for (const PlumePortGpuFunction& rightFunction : right.functions) {
+            if (leftFunction.hlsl == rightFunction.hlsl) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
 
 // 검사를 마친 서술을 게시한다. engine이면 엔진 포트 이름 예약을 건너뛴 타입 등록이다(9.11.7절).
 Result<PlumeTypeId> PublishDesc(StringView name, const PlumePortClassDesc& desc,
@@ -338,6 +418,19 @@ Result<PlumeTypeId> PublishDesc(StringView name, const PlumePortClassDesc& desc,
                        "description",
                        name);
             return Result<PlumeTypeId>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (desc.gpu != nullptr) {
+        for (uint32 index = 0; index < count; ++index) {
+            const PlumePortGpuDesc* existing = state.entries[index].desc.gpu;
+            if (existing != nullptr && GpuNameClash(*existing, *desc.gpu)) {
+                Log::Error(LogPlume,
+                           "Plume port class {Port} uses a GPU HLSL function name of another "
+                           "port include",
+                           name);
+                return Result<PlumeTypeId>::Failure(ErrorCode::InvalidArgument);
+            }
         }
     }
 

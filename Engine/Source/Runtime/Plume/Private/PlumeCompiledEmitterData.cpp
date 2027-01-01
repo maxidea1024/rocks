@@ -7,7 +7,7 @@ namespace rocks {
 PlumeCompiledEmitterData::PlumeCompiledEmitterData() noexcept
     : name(detail::PlumeAllocator()), spawnInfos(detail::PlumeAllocator()),
       eventHandlerScripts(detail::PlumeAllocator()), eventGenerators(detail::PlumeAllocator()),
-      eventHandlers(detail::PlumeAllocator()) {
+      eventHandlers(detail::PlumeAllocator()), simStageScripts(detail::PlumeAllocator()) {
 }
 
 } // namespace rocks

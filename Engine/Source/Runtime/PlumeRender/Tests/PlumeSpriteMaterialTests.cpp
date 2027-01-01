@@ -1,5 +1,6 @@
 #include "PlumeSpriteBatchSupport.h"
 
+#include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/InitializerList.h>
 #include <Object/ObjectRegistry.h>
@@ -15,6 +16,8 @@
 #include <Plume/PlumeMaterialAttributeBinding.h>
 #include <Plume/PlumeMaterialScalarParameter.h>
 #include <Plume/PlumeMaterialStaticBoolParameter.h>
+#include <Plume/PlumeMeshRenderInfo.h>
+#include <Plume/PlumeMeshRenderInfoLookup.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeRender/PlumeRenderAssetLookup.h>
 #include <RenderData/RenderMaterialDesc.h>
@@ -50,30 +53,46 @@ constexpr AssetId SpriteMaterialB{Guid{0x504c534d41540000ull, 2}};
 constexpr AssetId SpriteMask{Guid{0x504c535458000000ull, 3}};
 constexpr uint32 MaskWidth = 64;
 constexpr uint32 MaskHeight = 32;
-// 칸 번호 다시 찾기 시험의 다른 텍스처다.
-constexpr AssetId SpriteNoise{Guid{0x504c535458000000ull, 4}};
 // quiet NaN의 float bit다.
 constexpr uint32 MaterialNaNBits = 0x7FC00000u;
 
 // 시험 문구(PlumeRender·EnginePlume 경고 그대로)다.
-constexpr const char* MissingParameterWarning =
-    "Plume system {System} sprite renderer {Renderer} material has no {Kind} parameter named "
-    "{Parameter}; the override is not applied";
+constexpr const char* MissingParameterWarning = "Plume system {System} {RendererKind} renderer "
+                                                "{Renderer} material has no {Kind} parameter named "
+                                                "{Parameter}; the override is not applied";
 constexpr const char* UserNotMaterialWarning =
-    "Plume system {System} sprite renderer {Renderer} User material {Binding} is not a material "
+    "Plume system {System} {RendererKind} renderer {Renderer} User material {Binding} is not a "
+    "material "
     "asset; the renderer material is used";
-constexpr const char* TextureKindWarning =
-    "Plume system {System} sprite renderer {Renderer} material texture parameter {Parameter} gets "
-    "a texture of another kind; the override is not applied";
-constexpr const char* NonFiniteWarning =
-    "Plume system {System} sprite renderer {Renderer} material parameter {Parameter} value is not "
-    "finite; the override is not applied";
+constexpr const char* TextureKindWarning = "Plume system {System} {RendererKind} renderer "
+                                           "{Renderer} material texture parameter {Parameter} gets "
+                                           "a texture of another kind; the override is not applied";
+constexpr const char* NonFiniteWarning = "Plume system {System} {RendererKind} renderer {Renderer} "
+                                         "material parameter {Parameter} value is not "
+                                         "finite; the override is not applied";
 constexpr const char* IgnoredBindingWarning =
-    "Plume sprite renderer {Renderer} material parameter {Parameter} binding {Variable} is "
+    "Plume {Kind} renderer {Renderer} material parameter {Parameter} binding {Variable} is "
     "ignored: {Reason}";
 constexpr const char* StaticBoolWarning =
-    "Plume sprite renderer {Renderer} has {Count} static bool material parameters; they need a "
+    "Plume {Kind} renderer {Renderer} has {Count} static bool material parameters; they need a "
     "cooked material instance and are not applied yet";
+
+// 메시가 하나도 없는 메시 정보 찾기다(Sprite 시험).
+struct NoMeshInfo final : PlumeMeshRenderInfoLookup {
+    Result<PlumeMeshRenderInfoStatus> Find(ObjectHandle,
+                                           PlumeMeshRenderInfo& out) const noexcept override {
+        out.Clear();
+        return Result<PlumeMeshRenderInfoStatus>::Success(PlumeMeshRenderInfoStatus::NotFound);
+    }
+
+    bool IsMaterial(ObjectHandle) const noexcept override {
+        return false;
+    }
+
+    bool IsLiveMesh(ObjectHandle) const noexcept override {
+        return false;
+    }
+};
 
 // 시험 객체 handle을 에셋 id로 바꾼다.
 struct SpriteMaterialLookup final : PlumeRenderAssetLookup {
@@ -88,6 +107,21 @@ struct SpriteMaterialLookup final : PlumeRenderAssetLookup {
     AssetId TextureAsset(ObjectHandle object) const noexcept override {
         return object == MaskTexture ? SpriteMask : AssetId();
     }
+
+    // Sprite 시험은 메시를 쓰지 않는다.
+    AssetId MeshAsset(ObjectHandle) const noexcept override {
+        return AssetId();
+    }
+
+    Result<AssetLease> AcquireMeshLease(AssetId) const noexcept override {
+        return Result<AssetLease>::Success(AssetLease());
+    }
+
+    const PlumeMeshRenderInfoLookup& MeshInfo() const noexcept override {
+        return meshInfo;
+    }
+
+    NoMeshInfo meshInfo;
 };
 
 // 머티리얼 렌더 정보의 desc다(매개변수 표와 첫 artifact — blend·텍스처 slot).
@@ -292,7 +326,7 @@ bool MakeMaterialData(PlumeSceneRig& rig, Edit&& edit, Patch&& patch) noexcept {
 }
 
 // 렌더러 material만 둔다.
-bool UseRendererMaterial(PlumeSpriteMaterialSettings& material) noexcept {
+bool UseRendererMaterial(PlumeRendererMaterialSettings& material) noexcept {
     material.material = RendererMaterial;
     return true;
 }
@@ -462,7 +496,7 @@ TEST(PlumeRender_SpriteMaterialOverrides) {
     REQUIRE(MakeMaterialData(rig, edit, UseRendererMaterial));
     CHECK(logs.Count(IgnoredBindingWarning) == 2);
     CHECK(logs.Count(StaticBoolWarning) == 1);
-    const PlumeSpriteMaterialSettings& settings = rig.data->spriteRenderers[0].material;
+    const PlumeRendererMaterialSettings& settings = rig.data->spriteRenderers[0].material;
     // binding 셋 + scalar 넷(빠진 binding 둘은 항목이 없다).
     REQUIRE(settings.entries.Size() == 7);
     REQUIRE(settings.entryNames.Size() == 7);
@@ -546,7 +580,7 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     entry.state = MaterialRenderState::Ready;
     entry.desc = &desc.desc;
     const Name mask = Intern(rig, "Mask");
-    const auto patch = [mask](PlumeSpriteMaterialSettings& material) noexcept {
+    const auto patch = [mask](PlumeRendererMaterialSettings& material) noexcept {
         material.material = RendererMaterial;
         PlumeSpriteMaterialEntry texture;
         texture.parameter = mask;
@@ -565,7 +599,7 @@ TEST(PlumeRender_SpriteMaterialTextures) {
     CHECK(proxy->sentTextures[0] == SpriteMask);
     const PlumeRendererState* state = FirstState(rig, component);
     REQUIRE(state != nullptr);
-    CHECK(state->material.textureSlots[0] == 0);
+    CHECK(state->material.textureAssets[0] == SpriteMask);
 
     // 텍스처가 아직 Ready가 아니면 덮지 않는다(묶음은 낸다).
     RenderSceneFrame frame;
@@ -644,32 +678,6 @@ TEST(PlumeRender_SpriteMaterialNonFinite) {
     }
 
     CHECK(logs.Count(NonFiniteWarning) == 1);
-}
-
-// 장면이 새 목록을 받지 않으면 텍스처 칸 번호를 장면에 남은 목록에서 다시 찾는다. 그 목록에 없는
-// 에셋은 −1(덮지 않음)이라 다른 텍스처를 싣지 않는다.
-TEST(PlumeRender_SpriteMaterialTextureRebase) {
-    PlumeRendererState state(TestAllocator());
-    PlumeSpriteMaterialState& material = state.material;
-    REQUIRE(material.textureAssets.TryResize(3));
-    REQUIRE(material.textureSlots.TryResize(3));
-    material.textureAssets[0] = SpriteMask;
-    material.textureAssets[1] = AssetId();
-    material.textureAssets[2] = SpriteNoise;
-    for (usize index = 0; index < 3; ++index) {
-        material.textureSlots[index] = static_cast<int32>(index);
-    }
-
-    const AssetId sent[] = {SpriteNoise, SpriteMask};
-    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1),
-                                      Span<const AssetId>(sent));
-    CHECK(material.textureSlots[0] == 1);
-    CHECK(material.textureSlots[1] == -1);
-    CHECK(material.textureSlots[2] == 0);
-
-    PlumeRebaseSpriteMaterialTextures(Span<PlumeRendererState>(&state, 1), Span<const AssetId>());
-    CHECK(material.textureSlots[0] == -1);
-    CHECK(material.textureSlots[2] == -1);
 }
 
 } // namespace plume_sprite_material_tests_file

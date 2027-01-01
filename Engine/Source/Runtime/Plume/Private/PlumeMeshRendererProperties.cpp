@@ -128,7 +128,7 @@ PlumeMeshRendererMesh::PlumeMeshRendererMesh(Allocator& allocator) noexcept
 
 PlumeMeshRendererProperties::PlumeMeshRendererProperties(Allocator& allocator) noexcept
     : PlumeRendererProperties(allocator), meshes(allocator), meshesBinding(allocator),
-      overrideMaterials(allocator), materialParameters(allocator),
+      overrideMaterials(allocator), materialParameters(allocator), staticSwitchMaterials(allocator),
       positionBinding(allocator, MeshPositionRoot, MeshTypePosition),
       colorBinding(allocator, MeshColorRoot, MeshTypeColor),
       velocityBinding(allocator, MeshVelocityRoot, MeshTypeVec3),
