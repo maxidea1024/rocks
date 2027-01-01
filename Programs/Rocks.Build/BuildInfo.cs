@@ -500,6 +500,8 @@ internal static class BuildInfoGenerator
         string[] rootStrings = new[] { root, output, request.SdkDirectory }.Where(value => value is not null)
             .Select(value => Path.TrimEndingDirectorySeparator(DirectoryPath.Full(value!))).ToArray();
         var blocks = new List<(string Kind, string Order, string Module, string Text)>();
+        // 같은 인자(include 디렉터리·정의·경고 등)가 compile마다 되풀이된다. 결과는 인자만으로 정해지므로 철자마다 한 번만 바꾸고 검사한다.
+        var normalizedArguments = new Dictionary<string, string>(StringComparer.Ordinal);
         void AddBlock(string kind, string id, string order, NativeModuleInput module, List<string> arguments)
         {
             var text = new StringBuilder();
@@ -519,14 +521,19 @@ internal static class BuildInfoGenerator
                     continue;
                 }
 
-                string normalized = NormalizeArgument(argument, paths);
-                foreach (string rootString in rootStrings)
+                if (!normalizedArguments.TryGetValue(argument, out string? normalized))
                 {
-                    if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
+                    normalized = NormalizeArgument(argument, paths);
+                    foreach (string rootString in rootStrings)
                     {
-                        throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
-                            "after normalization; add the argument form to the BuildInfo path normalization.");
+                        if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
+                        {
+                            throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
+                                "after normalization; add the argument form to the BuildInfo path normalization.");
+                        }
                     }
+
+                    normalizedArguments.Add(argument, normalized);
                 }
 
                 lines.Add(normalized);
