@@ -33,7 +33,7 @@
 // 그림의 값은 실제 장치의 자기 시험이 본다.
 namespace rocks::render::translucency_volume_inject_pass_tests {
 
-using renderer_test::CapturedLogs;
+using testing::CapturedLogs;
 
 constexpr int32 Dim = 8;
 

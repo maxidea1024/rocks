@@ -1156,7 +1156,8 @@ TEST(UiRender_LaneRendererWritesTheCreationLog) {
     REQUIRE(types.ready);
     render::PipelineCreationLog log;
     render::testing::RegistryShaderSet shaders(allocator, device, types.registry,
-                                               &testing::FillUiLayout, 0, &log);
+                                               &testing::FillUiLayout, 0,
+                                               shader::ShaderRenderPathForwardPlus, &log);
     REQUIRE(shaders.ready);
     UiLaneRenderer renderer(allocator);
     REQUIRE(renderer.Open(device, shaders.set, testing::LinearWindow));
