@@ -26,7 +26,8 @@
 // 프로젝트(fixture TestAsset 패키지 count개, 태그 둘, 중첩 디렉터리 25개)를 처음 한 번 만들고
 // Rebuild를 직렬· 병렬(worker 수별)·캐시 재사용으로 rounds번 재 중앙값을 보고한다. 첫 round는 OS
 // 파일 캐시를 데우므로 중앙값은 따뜻한 캐시 기준이다(차가운 디스크는 재부팅 뒤 첫 실행으로 따로
-// 잰다).
+// 잰다). 끝에 저장과 삭제가 색인에 내는 비용을 잰다: 파일 하나 고치기, 파일 BatchFiles개를 한 번에
+// 고치기, 한 에셋을 가리키는 에셋 찾기. 합성 패키지에는 의존이 없어 찾기는 항목을 훑는 비용뿐이다.
 //
 // 사용: AssetIndexBench <프로젝트 디렉터리> [count(기본 50000)] [rounds(기본 5)]
 // Release로 빌드해 같은 기기에서 비교한다:
@@ -41,6 +42,8 @@ constexpr uint64 MaxCount = 1000000;
 constexpr uint32 DefaultRounds = 5;
 constexpr uint32 MaxRounds = 50;
 constexpr usize DirectoryFanout = 5;
+// 한 번에 고치는 파일 수다.
+constexpr uint64 BatchFiles = 1000;
 constexpr EngineVersion BenchEngineVersion{1, 0, 0};
 constexpr uint64 BenchIdHigh = 0xbe9c0000a55e7000ull;
 
@@ -90,6 +93,16 @@ bool WriteFile(StringView path, Span<const uint8> bytes) noexcept {
 
     const bool written = static_cast<bool>(file.WriteAll(bytes.Data(), bytes.Size()).status);
     return static_cast<bool>(file.Close()) && written;
+}
+
+// at번째 패키지의 Content 상대 이름을 out에 쓴다.
+bool AssetFileName(uint64 at, String& out) noexcept {
+    char relative[96] = {};
+    (void)snprintf(relative, sizeof(relative), "Bench%llu/Group%llu/Asset%llu.rasset",
+                   static_cast<unsigned long long>(at % DirectoryFanout),
+                   static_cast<unsigned long long>((at / DirectoryFanout) % DirectoryFanout),
+                   static_cast<unsigned long long>(at));
+    return static_cast<bool>(out.TryAssign(StringView(relative)));
 }
 
 // Content 아래 패키지 count개를 쓴다(타입 등록·Registry는 여기서만 쓴다).
@@ -146,14 +159,10 @@ bool Generate(Allocator& allocator, StringView content, uint64 count) noexcept {
         }
 
         const Array<uint8> bytes = sink.Take();
-        char relative[96] = {};
-        (void)snprintf(relative, sizeof(relative), "/Bench%llu/Group%llu/Asset%llu.rasset",
-                       static_cast<unsigned long long>(at % DirectoryFanout),
-                       static_cast<unsigned long long>((at / DirectoryFanout) % DirectoryFanout),
-                       static_cast<unsigned long long>(at));
+        String relative(allocator);
         String path(allocator);
-        ok = path.TryAppend(content) && path.TryAppend(StringView(relative)) &&
-             WriteFile(path.View(), bytes.View());
+        ok = AssetFileName(at, relative) && path.TryAppend(content) && path.TryAppend("/") &&
+             path.TryAppend(relative.View()) && WriteFile(path.View(), bytes.View());
     }
 
     registry.Value().Reset();
@@ -186,6 +195,50 @@ bool Measure(const char* label, uint32 rounds, Run&& run) noexcept {
     printf("%-22s median %8.3f s  min %8.3f s  max %8.3f s\n", label, samples[count / 2],
            samples[0], samples[count - 1]);
     return true;
+}
+
+// 저장과 삭제가 색인에 내는 비용이다. index는 packages개를 담은 색인이다.
+bool MeasureUpdates(Allocator& allocator, platform::FileSystem& files, AssetIndex& index,
+                    uint32 rounds) noexcept {
+    const uint64 packages = index.Count();
+    const uint64 batch = packages < BatchFiles ? packages : BatchFiles;
+    Array<String> names(allocator);
+    Array<StringView> views(allocator);
+    if (!names.TryReserve(static_cast<usize>(batch)) ||
+        !views.TryReserve(static_cast<usize>(batch))) {
+        return false;
+    }
+
+    for (uint64 at = 0; at < batch; ++at) {
+        // 색인 전체에 고르게 퍼진 파일이다.
+        String name(allocator);
+        if (!AssetFileName(at * (packages / batch), name) || !names.TryPushBack(Move(name))) {
+            return false;
+        }
+    }
+
+    for (const String& name : names) {
+        (void)views.TryPushBack(name.View());
+    }
+
+    char label[48] = {};
+    (void)snprintf(label, sizeof(label), "refresh %zu at once", views.Size());
+    return Measure("refresh 1 file", rounds,
+                   [&]() noexcept {
+                       return static_cast<bool>(
+                           index.Refresh(files, AssetMount::Game, views[0], ReadOptions()));
+                   }) &&
+           Measure(label, rounds,
+                   [&]() noexcept {
+                       AssetIndexRefreshPaths paths;
+                       paths.files = views.View();
+                       return static_cast<bool>(index.RefreshPaths(files, paths, ReadOptions()));
+                   }) &&
+           Measure("find referencers", rounds, [&]() noexcept {
+               Array<const AssetIndexEntry*> found(allocator);
+               return static_cast<bool>(
+                   index.Referencers(AssetId{Guid{BenchIdHigh, 1}}, AllDependencyKinds, found));
+           });
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {
@@ -275,6 +328,7 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         (void)scheduler.Shutdown();
     }
 
+    ok = ok && MeasureUpdates(allocator, files, probe, rounds32);
     return ok ? 0 : 1;
 }
 
