@@ -60,7 +60,7 @@ public static partial class PolicyChecks
             return failures;
         }
 
-        using JsonDocument catalog = JsonDocument.Parse(File.ReadAllText(catalogPath, StrictUtf8));
+        using JsonDocument catalog = JsonDocument.Parse(PolicySources.ReadText(catalogPath));
         var entries = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         foreach (JsonElement entry in catalog.RootElement.GetProperty("entries").EnumerateArray())
         {
@@ -85,7 +85,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             string header = "";
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 if (text.StartsWith("| UE 5.8 |", StringComparison.Ordinal))
@@ -132,7 +132,7 @@ public static partial class PolicyChecks
         var prerequisites = new HashSet<string>(StringComparer.Ordinal);
         if (File.Exists(readme))
         {
-            foreach (string text in File.ReadLines(readme, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(readme))
             {
                 Match row = MaterialPrerequisiteRow.Match(text);
                 if (row.Success)
@@ -161,7 +161,7 @@ public static partial class PolicyChecks
         {
             string relative = Relative(root, path);
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 foreach (Match match in MaterialTodoAny.Matches(text))

@@ -30,9 +30,7 @@ public static partial class PolicyChecks
         }
 
         // 선언은 규칙 클래스의 속성이라 플랫폼과 구성에 따라 달라지지 않는다.
-        var context = new BuildContext(root, Path.Combine(root, "out", "policy-test-only"), NativePlatform.Windows, NativeArchitecture.X64,
-            NativeConfiguration.Debug);
-        return TestOnlyDeclarationFailures(root, RuleLoader.LoadAll(rulesAssembly, context).Modules);
+        return TestOnlyDeclarationFailures(root, PolicySources.Rules(root, rulesAssembly, NativePlatform.Windows, NativeArchitecture.X64, NativeConfiguration.Debug).Modules);
     }
 
     /// <summary>
