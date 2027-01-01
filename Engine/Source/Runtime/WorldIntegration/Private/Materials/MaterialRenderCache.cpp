@@ -18,6 +18,10 @@
 #include <Material/MaterialBase.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <Material/ParameterCollectionFlatten.h>
+#include <MaterialSchema/MaterialCollectionSignature.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialPostProcessResolution.h>
 #include <Material/MaterialWorldOffsetResolution.h>
@@ -973,6 +977,13 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.specularProfileCount = static_cast<uint32>(storage.profiles.specularAssets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
+        if (auto collections =
+                FillCollections(registry, access, material, owner.collections.View(), storage);
+            !collections) {
+            error = collections.Error();
+            return;
+        }
+
         desc.referencedSparseVolumeTextureCount =
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
         if (auto scales = BuildMaterialTextureScales(desc, storage.textureScales); !scales) {
@@ -1022,6 +1033,64 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
     AcquireProfileTextures(material, storage);
     version.info.state = MaterialRenderState::WaitingTextures;
+}
+
+Result<void> MaterialRenderCache::FillCollections(ObjectRegistry& registry,
+                                                  const ObjectAccessContext& access,
+                                                  AssetId material,
+                                                  Span<const ObjectHandle> collections,
+                                                  Storage& storage) noexcept {
+    storage.collections.Clear();
+    storage.collectionValues.Clear();
+    FlattenedParameterCollection flat(allocator_);
+    for (usize index = 0; index < collections.Size(); ++index) {
+        render::RenderMaterialCollection collection;
+        auto asset =
+            detail::ResolvedAssetId<ParameterCollection>(registry, access, collections[index]);
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        // 지운 에셋의 자리는 비워 둔다. 그 자리를 읽는 머티리얼은 그리지 않는다.
+        if (!asset.Value().IsNull()) {
+            auto flattened = FlattenParameterCollection(registry, access, collections[index], flat);
+            if (!flattened && flattened.Error() == ErrorCode::OutOfMemory) {
+                return flattened;
+            }
+
+            if (flattened) {
+                collection.collection = asset.Value();
+                collection.layout =
+                    material::MaterialCollectionSignature(flat.entries.View(), flat.vectors.Size());
+                if (auto copied = storage.collectionValues.TryAppend(flat.vectors.View());
+                    !copied) {
+                    return copied;
+                }
+
+                // 모두 쌓은 뒤에 자리를 잡는다. 지금은 수만 뜻이 있다.
+                collection.values = flat.vectors.View();
+            } else {
+                Log::Error(LogMaterialRenderCache,
+                           "Material {Asset} parameter collection {Collection} could not be "
+                           "read: {Error}",
+                           material, asset.Value(), ErrorCodeName(flattened.Error()));
+            }
+        }
+
+        if (auto pushed = storage.collections.TryPushBack(collection); !pushed) {
+            return pushed;
+        }
+    }
+
+    usize first = 0;
+    for (render::RenderMaterialCollection& collection : storage.collections) {
+        const usize count = collection.values.Size();
+        collection.values = storage.collectionValues.View().Slice(first, count);
+        first += count;
+    }
+
+    storage.desc.parameterCollections = storage.collections.View();
+    return Result<void>::Success();
 }
 
 Result<void> MaterialRenderCache::ResolvePostProcess(

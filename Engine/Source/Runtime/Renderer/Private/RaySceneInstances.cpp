@@ -4,6 +4,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Graphics/AccelerationStructure.h>
+#include <MaterialSchema/MaterialArtifact.h>
 #include <Platform/Memory.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
@@ -447,6 +448,12 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
         if (settings.opacity) {
             RayOpacityKey key{meshId, section, id};
             key.transmission = use == RayOpacityUse::Transmission;
+            const RenderMaterial* const material = materials.Find(id);
+            if (material != nullptr && material->artifact != nullptr &&
+                !material->artifact->collections.IsEmpty()) {
+                key.scene = scene.Id();
+            }
+
             if (auto requested = opacity.Request(opacityRefs_[record], key,
                                                  {mesh.sections[section].indexCount / 3, gpuRow});
                 !requested) {

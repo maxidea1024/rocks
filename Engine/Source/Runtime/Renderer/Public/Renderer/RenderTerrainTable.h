@@ -12,6 +12,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainEditorDisplays.h>
 #include <Renderer/RowCustomPrimitiveData.h>
+#include <Renderer/SceneParameterCollections.h>
 #include <Renderer/TerrainMaterialPick.h>
 
 namespace rocks::render {
@@ -105,6 +106,18 @@ public:
     // 값을 읽는 머티리얼로 그린 것을 간직하는 쪽(그림자, 가상 텍스처, voxel)이 이것도 견준다.
     uint64 CustomPrimitiveDataHash(uint32 row) const noexcept {
         return rows_[row].customPrimitiveData.Hash();
+    }
+
+    // 장면의 파라미터 컬렉션 값이다(장면이 만들 때 준다 — 이 테이블보다 오래 산다). null이면
+    // MaterialRevision이 머티리얼의 번호 그대로다.
+    void SetParameterCollections(const SceneParameterCollections* collections) noexcept {
+        collections_ = collections;
+    }
+
+    // 머티리얼의 번호 revision에, 이 장면에서 그 머티리얼이 읽는 컬렉션 값의 번호를 섞는다
+    // (MaterialSystem 9.9절). 머티리얼로 그린 것을 간직하는 쪽이 견준다.
+    uint64 MaterialRevision(const RenderMaterial& material, uint64 revision) const noexcept {
+        return collections_ != nullptr ? collections_->MixRevision(material, revision) : revision;
     }
 
     // 게임이 보낸 visibleInMainPass와 castShadow다(RenderInstanceVisible과
@@ -232,6 +245,7 @@ public:
     static const char* ValidateDesc(const TerrainRenderDesc& desc) noexcept;
 
 private:
+    const SceneParameterCollections* collections_ = nullptr;
     // 행·머티리얼 목록 번호마다 직전 고르기다(로그를 바뀔 때 한 번만 낸다 — 메시 section 상태와
     // 같다).
     struct MaterialState {

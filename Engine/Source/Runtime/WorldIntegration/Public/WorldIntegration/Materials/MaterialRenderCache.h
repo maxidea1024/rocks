@@ -175,7 +175,7 @@ private:
               textureShapes(allocator), textureScales(allocator), profiles(allocator),
               userSceneTextures(allocator), baseValues(allocator),
               sparseVolumeTextureAssets(allocator), physicalMaterialOutputs(allocator),
-              virtualTextures(allocator) {
+              virtualTextures(allocator), collections(allocator), collectionValues(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -207,6 +207,9 @@ private:
         Array<AssetId> physicalMaterialOutputs;
         // desc.virtualTextures다.
         Array<render::RenderVirtualTextureId> virtualTextures;
+        // desc.parameterCollections와 그 값을 이어 붙인 것이다.
+        Array<render::RenderMaterialCollection> collections;
+        Array<Vec4> collectionValues;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).
         AssetId firstSparseVolumeTexture;
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
@@ -275,6 +278,11 @@ private:
     Result<void> ReplaceParameters(Storage& storage,
                                    Array<material::MaterialParameterInfo>&& parameters) noexcept;
     void EraseDrafts(AssetId owner) noexcept;
+    // artifact 주인의 번호 순 컬렉션마다 배치와 기본값을 storage와 desc에 채운다. 오류: 할당 실패,
+    // 객체를 열지 못함.
+    Result<void> FillCollections(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 AssetId material, Span<const ObjectHandle> collections,
+                                 Storage& storage) noexcept;
     // material 객체의 후처리 칸을 storage와 desc에 채운다. table은 artifact 주인의 파라미터 표(기반
     // 값)다. PostProcess 영역이 아니면 비운다.
     Result<void> ResolvePostProcess(ObjectRegistry& registry, const ObjectAccessContext& access,

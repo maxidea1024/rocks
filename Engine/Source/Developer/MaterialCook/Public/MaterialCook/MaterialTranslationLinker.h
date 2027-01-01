@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Hash/ContentHash.h>
 #include <MaterialCook/MaterialArtifactLinks.h>
 #include <MaterialCook/MaterialTranslationLinkInputs.h>
 #include <MaterialCook/MaterialTranslationLinkSource.h>
@@ -86,6 +87,7 @@ private:
     Array<uint32> textureLinks_;
     Array<uint32> textureParameterLinks_;
     Array<uint32> collectionLinks_;
+    Array<ContentHash> collectionLayouts_;
     Array<uint32> profileLinks_;
     Array<uint32> toonProfileLinks_;
     Array<uint32> specularProfileLinks_;

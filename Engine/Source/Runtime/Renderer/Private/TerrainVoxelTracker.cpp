@@ -156,7 +156,8 @@ Result<void> TerrainVoxelTracker::UpdateRows(const RenderTerrainTable& table,
                 current.materials[level] = pick.id;
                 current.materialStructures[level] = pick.material->structureRevision;
                 current.materialValues[level] =
-                    HashCombine(pick.material->revision, table.CustomPrimitiveDataHash(row));
+                    HashCombine(table.MaterialRevision(*pick.material, pick.material->revision),
+                                table.CustomPrimitiveDataHash(row));
             }
 
             current.bounds = VoxelBounds{desc.bounds.origin - desc.bounds.boxExtent,

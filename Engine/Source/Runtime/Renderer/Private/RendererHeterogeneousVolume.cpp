@@ -1631,16 +1631,7 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
             }
 
             MaterialDraw& bound = *drawMaterial.Value();
-            bound.compute = shaders.compute;
-            bound.slotMap = shaders.slotMap;
-            bound.resourceMap = shaders.resourceMap.Get();
-            bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
-            bound.constants = material->constants;
-            for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-                bound.constantSlots[stage] = shaders.constantSlots[stage];
-                bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-                bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-            }
+            BindMaterialShaders(shaders, *material, bound);
 
             // SVT는 desc 프레임이다(47.5g절 1 — 음수는 uint32로 범위 밖이라 없음 binding).
             uint32 pagedTextureCount = 0;
@@ -2661,16 +2652,7 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         }
 
         MaterialDraw& bound = *drawMaterial.Value();
-        bound.compute = shadowShaders->compute;
-        bound.slotMap = shadowShaders->slotMap;
-        bound.resourceMap = shadowShaders->resourceMap.Get();
-        bound.textureSamplerSlots = shadowShaders->textureSamplerSlots.View();
-        bound.constants = material->constants;
-        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-            bound.constantSlots[stage] = shadowShaders->constantSlots[stage];
-            bound.sharedWrapSlots[stage] = shadowShaders->sharedWrapSlots[stage];
-            bound.sharedClampSlots[stage] = shadowShaders->sharedClampSlots[stage];
-        }
+        BindMaterialShaders(*shadowShaders, *material, bound);
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;

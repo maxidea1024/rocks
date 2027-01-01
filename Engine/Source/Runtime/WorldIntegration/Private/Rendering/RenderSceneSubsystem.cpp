@@ -265,9 +265,9 @@ bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), renderTargets_(allocator),
       runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
-      staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
-      releasedMaterials_(allocator), releasedTextures_(allocator),
+      staticLighting_(allocator), parameterCollections_(allocator), primitives_(allocator),
+      clothScratch_(allocator), freePrimitives_(allocator), heldInstances_(allocator),
+      releasedMeshes_(allocator), releasedMaterials_(allocator), releasedTextures_(allocator),
       releasedParticleMaterials_(allocator), particleRows_(allocator),
       instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
       removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
@@ -486,6 +486,8 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
+    // 새 장면에는 컬렉션 값이 없다.
+    parameterCollections_.Clear();
     // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 컴포넌트는
     // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
@@ -2576,6 +2578,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
+    if (auto built = BuildParameterCollectionUpdates(arena, out); !built) {
+        return built;
+    }
+
     if (auto built = BuildInstanceLods(arena, out); !built) {
         return built;
     }
@@ -3070,6 +3076,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     }
 
     CommitMeshSwaps(accepted);
+    CommitParameterCollections(accepted);
     if (accepted) {
         // 실은 앞부분만 지운다(BuildChanges 뒤에 쌓인 제거는 남는다).
         Array<render::RenderInstanceId> kept(allocator_);

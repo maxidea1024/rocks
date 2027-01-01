@@ -299,6 +299,25 @@ Result<void> RenderMaterialTable::Reserve(Span<const RenderMaterialAdd> adds) no
     return Result<void>::Success();
 }
 
+bool MaterialValuesShapeDepth(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return ShadowDepthMaterialNeeded(traits) || traits.usesDisplacement;
+}
+
+const RenderMaterialCollectionValues* MaterialCollectionAt(const RenderMaterial& material,
+                                                           uint32 slot) noexcept {
+    const material::MaterialArtifact* const artifact = material.artifact;
+    if (artifact == nullptr || slot >= artifact->collections.Size() ||
+        artifact->collections[slot] >= material.collections.Size()) {
+        return nullptr;
+    }
+
+    const RenderMaterialCollectionValues& values =
+        material.collections[artifact->collections[slot]];
+    return !values.collection.IsNull() && values.layout == artifact->collectionLayouts[slot]
+               ? &values
+               : nullptr;
+}
+
 Result<void> RenderMaterialTable::Add(RenderMaterialId id,
                                       const RenderMaterialDesc& desc) noexcept {
     if (id.IsNull() || id.slot.index >= RenderIdIndexLimit) {
@@ -391,6 +410,7 @@ void RenderMaterialTable::DropContent(RenderMaterialId id) noexcept {
     material.textureExtents.Clear();
     material.textureReferences.Clear();
     material.referencedTextureCount = 0;
+    material.collections.Clear();
     material.cookedDataValid = false;
     material.contentDropped = true;
     Evaluate(id.slot.index, EvaluateCause::Context);
@@ -553,6 +573,7 @@ Result<void> RenderMaterialTable::Remove(RenderMaterialId id) noexcept {
     material.specularProfileCount = 0;
     alive_[row] = false;
     material.parameters.Clear();
+    material.collections.Clear();
     material.artifacts = {};
     material.formatArtifacts = {};
     material.artifact = nullptr;
@@ -675,6 +696,8 @@ bool RenderMaterialTable::IsLive(RenderMaterialId id) const noexcept {
 
 Result<void> RenderMaterialTable::CheckDesc(const RenderMaterialDesc& desc) const noexcept {
     if (desc.textures.Size() != desc.referencedTextureCount ||
+        (!desc.parameterCollections.IsEmpty() &&
+         desc.parameterCollections.Size() != desc.parameterCollectionCount) ||
         desc.textureExtents.Size() != desc.textures.Size() ||
         desc.subsurfaceProfiles.Size() != desc.subsurfaceProfileCount ||
         desc.toonProfiles.Size() != desc.toonProfileCount ||
@@ -731,6 +754,20 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
         return reserved;
     }
 
+    Array<RenderMaterialCollectionValues> collections(*allocator_);
+    for (const RenderMaterialCollection& collection : desc.parameterCollections) {
+        auto added = collections.TryEmplaceBack(*allocator_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        added.Value()->collection = collection.collection;
+        added.Value()->layout = collection.layout;
+        if (auto copied = added.Value()->values.TryAppend(collection.values); !copied) {
+            return copied;
+        }
+    }
+
     auto parameters =
         material::TryCopyMaterialParameters(desc.parameters, material.parameters.GetAllocator());
     if (!parameters) {
@@ -767,6 +804,7 @@ Result<void> RenderMaterialTable::StoreDesc(RenderMaterial& material,
     material.formatArtifacts = desc.formatArtifacts;
     material.referencedTextureCount = desc.referencedTextureCount;
     material.parameterCollectionCount = desc.parameterCollectionCount;
+    material.collections = Move(collections);
     material.textureContentRevision = desc.textureContentRevision;
     material.lateTextureRevision = desc.lateTextureRevision;
     material.cookedDataValid = false;
@@ -998,7 +1036,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         }
 
         // 값만 바뀌었다. 그림자 깊이를 이 머티리얼의 셰이더로 그릴 때만 장면이 본다.
-        if (ShadowDepthMaterialNeeded(material.traits) || material.traits.usesDisplacement) {
+        if (MaterialValuesShapeDepth(material.traits)) {
             material.shadowRevision = ++shadowRevisionCounter_;
             MarkChanged(row, RenderMaterialChange::ShadowValues);
         }
@@ -1167,7 +1205,12 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         context_.targetDrawShaders != nullptr &&
         context_.targetDrawShaders(context_.user, material.bundleId, material.traits);
 
-    if (artifact.collections.Size() != 0) {
+    bool hasCollections = true;
+    for (uint32 slot = 0; slot < artifact.collections.Size(); ++slot) {
+        hasCollections = hasCollections && MaterialCollectionAt(material, slot) != nullptr;
+    }
+
+    if (!hasCollections) {
         SetVerdict(row, RenderMaterialVerdict::Skip, RenderMaterialReason::Collections);
     } else if (!RendererSupportsMaterial(material.traits, context_.format) &&
                !RenderTargetDrawSupported(material.traits, context_.format)) {

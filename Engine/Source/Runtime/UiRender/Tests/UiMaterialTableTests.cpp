@@ -74,7 +74,8 @@ bool AddArtifact(Array<material::MaterialArtifact>& artifacts, const TestOptions
         return false;
     }
 
-    if (options.usesCollection && !artifact.collections.TryPushBack(0u)) {
+    if (options.usesCollection && (!artifact.collections.TryPushBack(0u) ||
+                                   !artifact.collectionLayouts.TryPushBack(ContentHash{}))) {
         return false;
     }
 

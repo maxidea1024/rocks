@@ -15,6 +15,7 @@
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderOcclusionTest.h>
+#include <RenderData/RenderParameterCollectionUpdate.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstanceLods.h>
@@ -426,6 +427,8 @@ struct SceneChangeList {
     Span<const RenderSplineMeshUpdate> splineMeshUpdates;
     // 물체의 custom primitive data다(58.2절 — 추가와 변환 뒤에 적용한다).
     Span<const RenderCustomPrimitiveDataUpdate> customPrimitiveDataUpdates;
+    // 이 장면의 파라미터 컬렉션 값이다(MaterialSystem 9.9절). 다른 목록과 순서가 없다.
+    Span<const RenderParameterCollectionUpdate> parameterCollectionUpdates;
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
@@ -576,14 +579,15 @@ inline bool HasDrawnSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.meshUpdates.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.instanceGroupUpdates.IsEmpty() ||
         !changes.splineMeshUpdates.IsEmpty() || !changes.customPrimitiveDataUpdates.IsEmpty() ||
-        !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.instanceLods.IsEmpty() ||
-        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
-        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
-        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
-        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
-        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
-        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.parameterCollectionUpdates.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
+        !changes.instanceLods.IsEmpty() || !changes.skinPoses.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||

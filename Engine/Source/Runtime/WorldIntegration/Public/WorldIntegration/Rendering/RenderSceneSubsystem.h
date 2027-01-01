@@ -1114,6 +1114,15 @@ private:
         }
     };
 
+    // 장면에 보낸 파라미터 컬렉션 하나다(ParameterCollectionConstants::version으로 견준다).
+    struct SentParameterCollection {
+        AssetId collection;
+        uint64 version = 0;
+        uint64 versionInFlight = 0;
+        bool isSent = false;
+        bool isInFlight = false;
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -1594,6 +1603,11 @@ private:
     // 값이 바뀐 프리미티브의 custom primitive data를 싣는다. 오류: 할당 실패.
     Result<void> BuildCustomPrimitiveDataUpdates(FrameArena& arena,
                                                  render::SceneChangeList& out) noexcept;
+    // 장면에 마지막으로 보낸 뒤 바뀐 파라미터 컬렉션 값을 싣는다(MaterialSystem 9.9절). 오류: 할당
+    // 실패.
+    Result<void> BuildParameterCollectionUpdates(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept;
+    void CommitParameterCollections(bool accepted) noexcept;
     Result<void> BuildGroupUpdates(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 packet에서 primitive의 묶음 갱신을 받을 장면 인스턴스다. 없으면 null이다.
     render::RenderInstanceId GroupTarget(const Primitive& primitive) const noexcept;
@@ -1887,6 +1901,7 @@ private:
     // 미리 쥔 머티리얼이다. 처음 쥘 때 만든다(HoldMaterial).
     SharedPtr<detail::RenderMaterialHoldList> materialHolds_;
     RenderSceneStaticLighting staticLighting_;
+    Array<SentParameterCollection> parameterCollections_;
     // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
     RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
     bool unbuiltLightmapsDirty_ = false;

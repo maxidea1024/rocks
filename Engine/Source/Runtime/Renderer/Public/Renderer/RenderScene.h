@@ -32,6 +32,7 @@
 #include <Renderer/VirtualTexturePreloadRequest.h>
 #include <Renderer/RenderMeshPrepareRequest.h>
 #include <Renderer/RowCustomPrimitiveData.h>
+#include <Renderer/SceneParameterCollections.h>
 #include <Renderer/SceneInstanceLods.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
@@ -151,8 +152,8 @@ public:
     Result<void> ApplyInstanceChanges(const SceneChangeList& changes, RenderMeshTable& meshes,
                                       RenderMaterialTable& materials, uint64 frame) noexcept;
 
-    // materials.Changed()를 쓰는 살아 있는 행에 머티리얼 변화를 옮긴다(렌더러가 부른다 — 45.2.11절
-    // TNR1c0). 구조가 바뀐 머티리얼을 쓰면 section 판정·그리기 항목을 다시 만들고
+    // materials.Changed()와 바뀐 컬렉션 값을 쓰는 살아 있는 행에 그 변화를 옮긴다(렌더러가 부른다
+    // — 45.2.11절 TNR1c0). 구조가 바뀐 머티리얼을 쓰면 section 판정·그리기 항목을 다시 만들고
     // MaterialRevision을 올린다. 그림자 깊이에 닿는 값만 바뀌었으면 MaterialRevision만 올린다. 판정
     // 문맥이 바뀌었으면 모든 행을 다시 만든다. 켜진 WPO나 최대 WPO 변위가 바뀐 행은 변경 행이
     // 된다(53.5절). applying은 지금 적용하는 장면인가다. 참이면 이번 변경 행 목록에, 거짓이면(같은
@@ -837,6 +838,17 @@ public:
         return heterogeneousVolumes_;
     }
 
+    // 장면이 가진 파라미터 컬렉션 값이다(Docs/Design/MaterialSystem 9.9절). 렌더러가 Apply하고,
+    // 이어지는 ApplyMaterialChanges가 그 값으로 그림자 깊이를 그리는 행의 MaterialRevision을
+    // 올린다.
+    SceneParameterCollections& ParameterCollections() noexcept {
+        return parameterCollections_;
+    }
+
+    const SceneParameterCollections& ParameterCollections() const noexcept {
+        return parameterCollections_;
+    }
+
     // 장면의 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절). 렌더러가 이종 볼륨 뒤에
     // Apply하고 Polyte를 쓸지 정한 뒤 Choose한다.
     RenderVirtualTextureVolumeTable& VirtualTextureVolumes() noexcept {
@@ -1190,9 +1202,12 @@ private:
     // 섹션 수를 센 값에서 sections의 몫을 뺀다.
     void DropSectionCounts(RowSections& sections) noexcept;
     // 머티리얼의 변화 가운데 sections가 쓰는 가장 큰 것이다.
-    static RenderMaterialChange ChangeOf(const RowSections& sections,
-                                         const RenderMaterialTable& materials,
-                                         RenderMaterialChange defaultChange) noexcept;
+    RenderMaterialChange ChangeOf(const RowSections& sections, const RenderMaterialTable& materials,
+                                  RenderMaterialChange defaultChange) const noexcept;
+    // 머티리얼 하나의 변화다. 이 장면에서 읽는 컬렉션 값이 바뀐 것은 머티리얼의 값이 바뀐 것과
+    // 같다(MaterialSystem 9.9절).
+    RenderMaterialChange ChangeOf(RenderMaterialId id,
+                                  const RenderMaterialTable& materials) const noexcept;
 
     // 행 하나의 Polyte 대체 머티리얼이다. materials가 비면 대체가 없다.
     struct RowPolyteOverride {
@@ -1396,6 +1411,8 @@ private:
     Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
     // 행마다 하나 이하다.
     Array<RenderMeshPrepareRequest> meshPrepares_;
+    // terrains_가 가리키므로 먼저 둔다.
+    SceneParameterCollections parameterCollections_;
     RenderTerrainTable terrains_;
     RenderTerrainVirtualTextures terrainVirtualTextures_;
     RenderVolumeLightmapTable volumeLightmaps_;

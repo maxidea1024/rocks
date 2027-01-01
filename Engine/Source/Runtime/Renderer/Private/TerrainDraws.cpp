@@ -483,7 +483,11 @@ bool ChooseTerrainShadowItem(const RenderTerrainTable& table, const RenderMateri
     if (shadowRevision != nullptr) {
         // 고르기가 엔진 기본으로 바꿨으면 엔진 기본의 번호다(번호는 머티리얼 테이블 전체에서
         // 하나뿐이라 고른 머티리얼이 바뀌어도 서명이 달라진다).
-        *shadowRevision = pick.material->shadowRevision;
+        // 그림자를 머티리얼로 그리면 머티리얼이 읽는 컬렉션 값도 모양을 정한다.
+        *shadowRevision =
+            out.pass == MeshPass::ShadowMaterial
+                ? table.MaterialRevision(*pick.material, pick.material->shadowRevision)
+                : pick.material->shadowRevision;
     }
 
     return true;

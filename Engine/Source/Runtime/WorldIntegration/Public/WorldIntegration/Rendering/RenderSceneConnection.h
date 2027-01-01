@@ -969,6 +969,8 @@ private:
     // 새 판 머티리얼을 셰이더 묶음 판정으로 가른다(MaterialNextJudge).
     static MaterialNextVerdict JudgeNext(void* context, AssetId material,
                                          const MaterialRenderInfo& next) noexcept;
+    // 컬렉션의 배치가 낡아 미룬 판을 판마다 한 번 알린다.
+    void NoteStaleCollectionLayout(AssetId material, uint64 version) noexcept;
     // 렌더러에 있는 SVT에 새 id를 주고 옛 id의 제거를 건다. 그 SVT를 쓰는 머티리얼은 다시 보낸다.
     void RenewSparseVolumeTextureId(AssetId svt) noexcept;
     // 교체를 기다리는 머티리얼이 있는가다(렌더러가 아직 옛 판을 쓴다).
@@ -1048,6 +1050,14 @@ private:
     uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.
     bool nextWaitsForShaders_ = false;
+
+    // 컬렉션의 배치가 낡았다고 알린 머티리얼의 판이다.
+    struct StaleCollectionLayout {
+        AssetId material;
+        uint64 version = 0;
+    };
+
+    Array<StaleCollectionLayout> staleCollectionLayouts_;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).
     usize removedScenesInFlight_ = 0;
     uint32 nextSceneIndex_ = 1;
