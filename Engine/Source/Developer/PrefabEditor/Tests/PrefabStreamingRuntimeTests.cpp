@@ -2,6 +2,7 @@
 
 #include <WorldSave/Private/SavedWorldFormat.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
+#include <WorldTestFixtures/SpawnCollisionFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.generated.h>
 #include <WorldTestFixtures/WorldSaveFixture.h>
 
@@ -12,6 +13,7 @@
 namespace rocks::prefab_streaming_runtime_tests_file {
 
 using namespace prefab_streaming_game_test;
+using world_fixture::SpawnCollisionCrate;
 using world_fixture::WorldSaveDrop;
 
 namespace {
@@ -55,6 +57,28 @@ bool AuthorDropPrefab(PlacementScene& scene) noexcept {
     }
 
     scene.authored = drop.Value();
+    return scene.SaveAuthored();
+}
+
+// prefab 원형을 World와 함께 저장하고, 자리가 막히면 만들지 않는 상자로 바꾼다.
+bool AuthorCratePrefab(PlacementScene& scene) noexcept {
+    World& world = *scene.author;
+    auto level = world.GetActorLevel(scene.authored);
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    auto crate = world.SpawnActor<SpawnCollisionCrate>(params);
+    if (!crate || !world.With<Actor>(crate.Value(), [](Actor& value) noexcept {
+            value.SetSavesWithWorld(true);
+            value.SetSpawnCollision(SpawnCollisionMethod::FailIfBlocked);
+        })) {
+        return false;
+    }
+
+    scene.authored = crate.Value();
     return scene.SaveAuthored();
 }
 
@@ -195,6 +219,52 @@ TEST(PrefabStreaming_ReloadedCellKeepsSavedState) {
         return game.ExpandedOf(SecondInstance, Guid{}).IsNull() && game.CellCount() == loaded;
     }));
     CHECK(world.FindActorByEntityId(entity).IsNull());
+    CHECK(game.streaming->Stats().failedCells == 0);
+}
+
+// 셀이 없는 동안 다른 Actor가 자리를 막아도 게임이 만든 prefab 인스턴스는 있던 자리로 돌아온다.
+// 원형의 값은 막히면 만들지 않는 것이다(Docs/Design/PhysicsModule 5.7절).
+TEST(PrefabStreaming_SpawnedPrefabReturnsToABlockedPlace) {
+    PlacementScene scene("prefab-streaming-blocked");
+    REQUIRE(scene.ready && AuthorCratePrefab(scene) && SavePlacedCells(scene));
+    StreamedPrefabGame game(scene, {}, true, true);
+    REQUIRE(game.ready);
+    World& world = *game.world;
+    const auto firstShown = [&]() noexcept {
+        return !game.ExpandedOf(FirstInstance, Guid{}).IsNull();
+    };
+    REQUIRE(game.RunUntil(firstShown));
+    auto cell = world.GetActorLevel(game.ExpandedOf(FirstInstance, Guid{}));
+    REQUIRE(cell);
+    const Vec3d place(FirstX, 300.0, 0.0);
+    const ObjectHandle spawned = game.SpawnInto(cell.Value(), SpawnedInstance, place);
+    REQUIRE(!spawned.IsNull());
+    const Guid entity = world.GetEntityId(spawned);
+
+    // 셀을 내리고, 늘 있는 레벨의 상자로 그 자리를 막는다.
+    game.source.location = Vec3d(DistantX, 0.0, 0.0);
+    REQUIRE(game.RunUntil([&]() noexcept {
+        return !game.ExpandedOf(SecondInstance, Guid{}).IsNull() && !firstShown();
+    }));
+    REQUIRE(world.FindActorByEntityId(entity).IsNull());
+    SpawnParams blocker = SpawnParams::At(At(place.x, place.y, place.z));
+    blocker.spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
+    REQUIRE(world.SpawnActor<SpawnCollisionCrate>(blocker));
+    // 새로 만드는 것은 그 자리에 설 수 없다.
+    SpawnParams refused = SpawnParams::At(At(place.x, place.y, place.z));
+    refused.spawnCollision = SpawnCollisionMethod::FailIfBlocked;
+    CHECK(!world.SpawnActor<SpawnCollisionCrate>(refused));
+
+    game.source.location = Vec3d{};
+    REQUIRE(game.RunUntil(firstShown));
+    const ObjectHandle returned = world.FindActorByEntityId(entity);
+    REQUIRE(!returned.IsNull());
+    auto placed =
+        world.With<SceneComponent>(RootOf(world, returned), [&](SceneComponent& root) noexcept {
+            return root.WorldLocation() == place;
+        });
+    CHECK(placed && placed.Value());
+    CHECK(game.save->SavedSpawnCount() == 0);
     CHECK(game.streaming->Stats().failedCells == 0);
 }
 

@@ -144,6 +144,14 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         if (!group.attachParent.IsNull() && !IsLiveSceneComponent(group.attachParent)) {
             return discardAll(ErrorCode::StaleHandle);
         }
+
+        // 막힌 자리를 보는 것은 게임이 새로 놓는 구간뿐이다(Docs/Design/PhysicsModule 5.7절).
+        const bool settles = group.spawnCollision != SpawnCollisionMethod::AlwaysSpawn;
+        const bool chosen = settles && group.spawnCollision != SpawnCollisionMethod::Default;
+        if ((settles && (options.deferred || options.fromLevel || !spawned)) ||
+            (chosen && !group.attachParent.IsNull())) {
+            return discardAll(ErrorCode::InvalidArgument);
+        }
     }
 
     if (grouped != actors.Size()) {
@@ -400,6 +408,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     }
 
     report.failedGroups = FinishActorBatch(batch, groupFailed);
+    if (options.failureCause != nullptr && batch.spawnBlocked) {
+        *options.failureCause = ActorAdoptFailure::SpawnBlocked;
+    }
+
     return Out::Success(report);
 }
 
@@ -437,6 +449,8 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
 
     usize first = 0;
     for (const ActorAdoptGroup& group : batch.groups) {
+        usize topRoots = 0;
+        uint32 topActor = 0;
         for (usize index = first; index < first + group.actorCount; ++index) {
             const detail::BatchActor& actor = batch.actors[index];
             if (actor.root.IsNull()) {
@@ -454,6 +468,8 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 continue;
             }
 
+            ++topRoots;
+            topActor = static_cast<uint32>(index);
             // 이 Actor의 앵커 frame이다(항등이면 null — 15.27절).
             const ComponentAnchorFrame* frame =
                 batch.rootFrames.IsEmpty() || batch.rootFrames[index].identity
@@ -514,13 +530,34 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
             }
         }
 
+        if (group.spawnCollision != SpawnCollisionMethod::AlwaysSpawn) {
+            // 여럿 가운데 하나만 밀면 서로의 배치가 깨진다. 붙는 것은 부모가 자리를 정한다.
+            const bool settles = topRoots == 1 && group.attachParent.IsNull();
+            if (!settles && group.spawnCollision != SpawnCollisionMethod::Default) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const usize at = static_cast<usize>(&group - batch.groups.Data());
+            while (settles && batch.settling.Size() <= at) {
+                if (auto added = batch.settling.TryPushBack(detail::ActorBatch::NothingToSettle);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (settles) {
+                batch.settling[at] = topActor;
+            }
+        }
+
         first += group.actorCount;
     }
 
     return Result<void>::Success();
 }
 
-bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept {
+bool World::FinishActorGroup(detail::ActorBatch& batch, usize group, usize first,
+                             usize count) noexcept {
     // 묶음 하나가 한 활성 전환 범위다: hook이 낸 지연 변경은 묶음이 끝난 뒤 적용한다(아직 켜지 않은
     // 형제의 생성 중 Enable이 일반 Enable로 앞당겨지지 않게 — ScriptRuntime 12장 15절 b2d).
     ActivationScope activation(*this);
@@ -552,6 +589,21 @@ bool World::FinishActorGroup(detail::ActorBatch& batch, usize first, usize count
 
         if (!AwakenActor(actor)) {
             return fail();
+        }
+    }
+
+    // 막힌 자리면 옮기거나 구간째 만들지 않는다(Docs/Design/PhysicsModule 5.7절). 루트 아래에 붙은
+    // 다른 Actor의 body도 이제 모두 있다. 편집 World는 깨우지 않으므로 보지 않는다.
+    if (group < batch.settling.Size() &&
+        batch.settling[group] != detail::ActorBatch::NothingToSettle && RunsGameplayHooks()) {
+        const ObjectHandle actor = batch.actors[batch.settling[group]].handle;
+        const ActorRecord* record = FindActorRecord(actor);
+        if (record != nullptr && record->state == ActorState::Constructed && record->finishing) {
+            if (auto settled = SettleSpawnedActor(actor, batch.groups[group].spawnCollision);
+                !settled) {
+                batch.spawnBlocked = batch.spawnBlocked || settled.Error() == ErrorCode::NotFound;
+                return fail();
+            }
         }
     }
 

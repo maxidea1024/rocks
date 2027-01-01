@@ -362,6 +362,14 @@ void World::RunComponentDestroyHooks(ObjectHandle component) noexcept {
     }
 }
 
+void World::BeginExternalStart(ObjectHandle object) noexcept {
+    if (ComponentRecord* component = FindComponentRecord(object)) {
+        component->startHookBegun = true;
+    } else if (ActorRecord* actor = FindActorRecord(object)) {
+        actor->startHookBegun = true;
+    }
+}
+
 Result<void> World::CompleteExternalStart(ObjectHandle object) noexcept {
     ObjectAccessScope scope(Access());
     if (ActorRecord* record = FindActorRecord(object)) {

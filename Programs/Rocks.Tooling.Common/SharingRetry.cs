@@ -41,7 +41,7 @@ public static class SharingRetry
                 throw new IOException($"{path} is still open in another process after {Attempts} attempts. Next: close the program that reads it, then run " +
                     $"the command again. {error.Message}", error)
                 {
-                    HResult = error.HResult
+                    HResult = error.HResult,
                 };
             }
         }

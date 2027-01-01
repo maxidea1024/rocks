@@ -51,6 +51,7 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 | `/Engine/Fonts/Faces/DroidSansFallback` | FontFace | 한자·가나·한글·박스 그리기 |
 | `/Engine/Fonts/Faces/NotoNaskhArabic` | FontFace | 아랍 문자 |
 | `/Engine/Fonts/Roboto` | Font | 기본 typeface 12개, 대체, 명시 대체, 아랍 보조 |
+| `/Engine/Fonts/RobotoDistanceField` | Font | 월드 글자의 기본 글꼴(18.8절). 이 명령이 아니라 글꼴 임포트로 만들었다 |
 | `/Engine/Fonts/TextLibraryData` | TextLibraryData | ICU 자료 |
 
 - 이름·순서·hinting·문자 구간은 명령이 `ToolFontSet::Layout()`에서 읽고 한글 보조와 이모지를 뺀다. 같은 테이블을 두 번 적지 않는다. 이모지는 시험용 한 글자짜리 파일이다.

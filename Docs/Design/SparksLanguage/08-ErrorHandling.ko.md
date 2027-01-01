@@ -223,8 +223,8 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S1007 | `id-name-reserved` | 선언의 이름 키가 ID manifest의 alias(다른 ID의 옛 이름)이거나 은퇴한 이름이다([SparksBytecode](../SparksBytecode.ko.md) 6.1절). 위치는 선언 이름 | 다른 이름을 쓴다 |
 | S1009 | `rpc-validate` | `@rpc`의 `Validate:` 함수가 없다, `async`다, 매개변수 타입이 RPC와 다르다, 반환이 `bool`이 아니다, `@pure`가 막는 효과를 쓴다(재정의 본문도 — §3.15). 위치는 그 함수 이름 | RPC와 같은 매개변수의 `fn ...: bool` |
 | S1010 | `predicted-step` | (EI7b3) `NetStep` 구현이 `@deterministic`이 아니다, `NetStep`에서 예측 필드가 아닌 필드 쓰기·객체 쓰기·생성·자원 획득·로드·엔진 호출이 권한 구역 밖에 있다 | `@net(Predicted)`, `if (Owner.HasAuthority) { ... }` |
-| S1011 | `net-type-place` | (EI7b2) 표준 복제 타입(`NetArray` 등)을 class의 `@net let` 필드 밖에 쓴다 | `@net let Items = NetArray<T>();` |
-| S1012 | `net-schema-limit` | (EI7b1) Sparks 클래스 사슬의 `@net` 필드가 256개, 또는 서로 다른 `Group:`이 8개를 넘는다. 보통 컨테이너 필드의 최대 크기가 16,384 bit를 넘는다(§14.5). 위치는 넘은 첫 필드 | 관련 필드를 struct로 묶는다, `MaxCount:`·`MaxElementBytes:`를 줄이거나 표준 복제 타입을 쓴다 |
+| S1011 | `net-type-place` | (EI7b2) 표준 복제 타입(`NetArray` 등)을 class의 `@net let` 필드 밖에 쓴다, 그 필드의 초기값이 빈 생성식이 아니다, 필드를 멤버·원소·`for`·이벤트 경로가 아닌 값으로 쓴다(§14.5) | `@net let Items = NetArray<T>();` |
+| S1012 | `net-schema-limit` | (EI7b1) Sparks 클래스 사슬의 `@net` 필드가 256개, 또는 서로 다른 `Group:`이 8개를 넘는다. 보통 컨테이너 필드의 최대 크기가 16,384 bit를 넘는다. 표준 복제 컨테이너의 원소 하나가 16,384 bit, 필드가 2,097,152 bit를 넘는다(§14.5). 위치는 넘은 첫 필드 | 관련 필드를 struct로 묶는다, `MaxCount:`·`MaxElementBytes:`를 줄이거나 표준 복제 타입을 쓴다 |
 | S1008 | `id-claimed-twice` | `@formerly`가 가리키는 ID를 다른 선언이 이미 쓴다(옛 이름이 아직 선언돼 있거나 두 `@formerly`가 같은 이름). 위치는 `@formerly`를 단 선언 이름 | `@formerly`를 빼거나 다른 선언의 이름을 먼저 바꾼다 |
 
 - **유지 자원·로드(S09xx, LC3c):** 규칙과 위치는 §3.14다.

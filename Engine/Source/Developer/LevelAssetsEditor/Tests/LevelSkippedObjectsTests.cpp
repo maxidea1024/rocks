@@ -173,7 +173,7 @@ TEST(LevelEditing_RemovesSkippedObjects) {
     REQUIRE(SaveSkippedLevel(scene, [](World& world, ObjectHandle level) noexcept {
         auto plain = world.SpawnActor<Actor>(In(level));
         auto unknown = world.SpawnActor<SaveActor>(In(level));
-        // 보통 Actor의 root가 모르는 타입이다: root와 목록의 자리가 빈다.
+        // 보통 Actor의 하나뿐인 component이자 root가 모르는 타입이다.
         auto part = plain ? world.AddComponent<SaveComponent>(plain.Value())
                           : Result<ObjectHandle>::Failure(plain.Error());
         return unknown && part &&
@@ -195,7 +195,9 @@ TEST(LevelEditing_RemovesSkippedObjects) {
         auto opened = OpenLevel(allocator, set, *world, FixedId(SkippedLevelId));
         REQUIRE(opened);
         const LevelOpenResult& result = opened.Value();
-        CHECK(result.skippedObjects == 2 && result.droppedEntries == 2 &&
+        // 뺀 둘은 skippedObjects가 센다. 정리한 자리는 레벨의 목록에 남은 SaveActor의 것 하나다.
+        // Actor의 component 목록은 읽을 때 빈자리를 빼고, root는 null이 된다.
+        CHECK(result.skippedObjects == 2 && result.droppedEntries == 1 &&
               result.skippedRecords == 0);
         CHECK(result.readOnly && result.canRemoveSkipped);
         CHECK(set.Find(FixedId(SkippedLevelId))->readOnly);

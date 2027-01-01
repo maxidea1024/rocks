@@ -41,6 +41,7 @@ enum class VmTypeCode : uint8 {
     Array,
     Map,
     Set,
+    NetArray, // N<T> — 언어의 NetArray·NetList
     Result,
     Optional,
     Raw // z<bank><slots> — 배치만 아는 타입
@@ -102,10 +103,15 @@ bool VmMatchPattern(StringView pattern, StringView descriptor) noexcept;
 
 // 컨테이너 key 찾기(원소 번호, 없으면 uint32 최댓값)와 해시 색인 재구성이다(VmContainers.cpp —
 // 원소를 지우거나 옮긴 뒤 부른다).
-uint32 VmContainerFind(VmBuffer* buffer, const uint64* key) noexcept;
+uint32 VmContainerFind(const VmBuffer* buffer, const uint64* key) noexcept;
 void VmContainerReindex(VmBuffer* buffer) noexcept;
 // 끝에 넣은 원소 element 하나를 색인에 더한다(용량은 Reserve가 맞췄다).
 void VmContainerIndexInsert(VmBuffer* buffer, uint32 element) noexcept;
+// NetArray 버퍼의 다음 원소 ID를 꺼낸다(1부터 — ScriptRuntime 56장 7b-D13).
+uint32 VmTakeElementId(VmBuffer* buffer) noexcept;
+// NetArray를 고친 연산이 성공한 뒤에 부른다. 다음 번호가 VmLastElementId를 넘었으면 모든 원소에
+// 1부터 새로 매긴다. 먼저 하면 실패한 연산이 ID를 바꾼다. 다른 버퍼에는 아무 일도 하지 않는다.
+void VmFinishElementIds(VmBuffer* buffer) noexcept;
 // 값을 바꾸는 언어 메서드인지다(CALL.MUT — 수신자를 창 0번에 돌려받는다, 링크의 창 검사).
 bool VmLanguageMutates(StringView name) noexcept;
 
@@ -217,6 +223,9 @@ public:
     static Allocator& AllocatorOf(VmLibraryContext& context) noexcept;
     // 로그 기록을 더한다(할당 실패는 기록을 버린다 — 로그는 결과에 영향을 주지 않는다).
     static void Log(VmLibraryContext& context, VmLogLevel level, StringView message) noexcept;
+    // 지금 도는 RPC가 네트워크로 온 것인지다(`FromNetwork` — ScriptRuntime 58장 rp-D10). host에
+    // 묻고, host가 없거나 도는 RPC가 없으면 거짓이다.
+    static bool FromNetwork(const VmLibraryContext& context) noexcept;
     // `Log.*`를 부른 `CALLL`의 위치다(ScriptRuntime 48장 lg-D2).
     static VmLogSite LogSite(const VmLibraryContext& context) noexcept;
 };

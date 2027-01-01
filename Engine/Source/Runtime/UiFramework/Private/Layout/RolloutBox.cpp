@@ -147,6 +147,12 @@ Vec2 RolloutBox::ComputeDesiredSize(float) const noexcept {
     return {size.x, size.y * scale_};
 }
 
+Vec2 RolloutBox::MeasureForWidth(float width) noexcept {
+    Element* child = ChildAt(0);
+    const Vec2 size = child ? child->MeasureInSlot(width) : Vec2{};
+    return {size.x, size.y * scale_};
+}
+
 Result<void> RolloutBox::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     Element* child = ChildAt(0);
@@ -154,8 +160,8 @@ Result<void> RolloutBox::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    // 자식은 제 원하는 높이(배율 전)로 두고 넘치는 부분은 clip이 자른다.
-    const float height = math::Max(geometry.size.y, child->SlotDesiredSize().y);
+    // 자식은 이 폭에서 잰 높이(배율 전)로 두고 넘치는 부분은 clip이 자른다.
+    const float height = math::Max(geometry.size.y, child->MeasureInSlot(geometry.size.x).y);
     return child->ArrangeInSlot(
         GetGeometry().MakeChild({geometry.size.x, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
 }

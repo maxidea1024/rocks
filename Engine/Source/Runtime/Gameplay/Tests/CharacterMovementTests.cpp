@@ -2242,7 +2242,7 @@ TEST(CharacterMovement_ResolvesSpawnPenetration) {
     ObjectHandle character;
     ObjectHandle movement;
     REQUIRE(fixture.SpawnCharacter(Vec3d(WallFaceX + radius - Embedded, 0.0, StandHeight),
-                                   character, movement));
+                                   character, movement, SpawnCollisionMethod::AlwaysSpawn));
     Push(world, character, Vec3d(0.0, 1.0, 0.0));
     fixture.Frames(1);
     CHECK(ModeOf(world, movement) == MovementMode::Walking);

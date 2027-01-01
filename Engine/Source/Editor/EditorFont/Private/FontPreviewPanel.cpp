@@ -463,6 +463,13 @@ Result<void> FontPreviewPanel::SyncPrebaked(Text& problem) noexcept {
             metrics, sampleText_.View(),
             {.verticalSpacing = metrics.Leading(), .lineBreaks = PrebakedLineBreaks::None}, line);
         !laid) {
+        // 유한하지만 지나치게 큰 값이다. 까닭을 창에 보인다.
+        if (laid.Error() == ErrorCode::Overflow) {
+            problem = Text::Format(UndrawableText,
+                                   {{"Error", Text::FromValue(ErrorCodeName(laid.Error()))}});
+            return Result<void>::Success();
+        }
+
         return laid;
     }
 

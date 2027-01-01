@@ -1616,6 +1616,19 @@ TEST(UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline) {
 
     CHECK(dashes == 8);
     CHECK(first == 16);
+    // 배율 1.5에서도 화면 픽셀의 정수 두께(1.5를 반올림한 2)다.
+    constexpr float EnlargedScale = 1.5f;
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {EnlargedScale, 0, 0, EnlargedScale, 0, 0}),
+                              EnlargedScale));
+    PaintList enlarged(allocator);
+    REQUIRE(editor.OnPaint(enlarged, 0));
+    usize thick = 0;
+    for (const PaintBox& box : enlarged.Boxes()) {
+        thick += math::Abs(box.geometry.size.y * EnlargedScale - 2.0f) < 1e-4f ? 1 : 0;
+    }
+
+    CHECK(thick == 8);
+    REQUIRE(app.PrepareLayout(area, 1));
     // 누르면 먼저 조합을 확정하고(Deactivate·Activate — 확정이지 취소가 아니다) 누른 자리로 caret을
     // 옮긴다(UE MoveCursor).
     const Vec2 press = editor.Label().GetGeometry().render.Apply({1, 2});

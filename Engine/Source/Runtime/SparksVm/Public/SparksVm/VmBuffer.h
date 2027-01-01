@@ -24,8 +24,48 @@ enum class VmBufferKind : uint8 {
     TagSet,
     // host 값 하나(불투명 64비트 — 엔진 Text, ScriptRuntime 23.2절 b-D5)를 담는다. VM은 내용을
     // 모르고, 0 참조로 풀릴 때 VmExecution::SetHostValueHooks의 hook에 넘긴다.
-    Text
+    Text,
+    // 원소마다 ID를 가진 목록이다(언어의 `NetArray`·`NetList` — ScriptRuntime 56장 7b-D12). key
+    // 자리(Scalar 1 slot)가 원소 ID이고 값은 그 뒤에 온다. 해시 색인은 없다. `NetMap`·`NetSet`은
+    // key가 곧 ID라서 Map·Set 버퍼를 쓴다.
+    NetArray
 };
+
+// 원소 배열이 있는 버퍼(컨테이너)인지다. 배치는 VmContainerElement가 읽는다.
+constexpr bool VmHoldsElements(VmBufferKind kind) noexcept {
+    switch (kind) {
+    case VmBufferKind::Array:
+    case VmBufferKind::Map:
+    case VmBufferKind::Set:
+    case VmBufferKind::NetArray:
+        return true;
+    case VmBufferKind::String:
+    case VmBufferKind::Struct:
+    case VmBufferKind::Result:
+    case VmBufferKind::TagSet:
+    case VmBufferKind::Text:
+        break;
+    }
+
+    return false;
+}
+
+// 원소 배열 뒤에 key의 해시 색인을 두는 버퍼인지다.
+constexpr bool VmIsHashed(VmBufferKind kind) noexcept {
+    return kind == VmBufferKind::Map || kind == VmBufferKind::Set;
+}
+
+// 원소를 0부터 시작하는 번호로 읽는 목록인지다.
+constexpr bool VmIsList(VmBufferKind kind) noexcept {
+    return kind == VmBufferKind::Array || kind == VmBufferKind::NetArray;
+}
+
+// 원소에 새로 주는 ID의 상한이다(엔진 NetSequence::LastId와 같다). 다음 번호가 이보다 크면 모든
+// 원소에 1부터 새로 매긴다. 받은 원소의 ID는 이보다 클 수 있다.
+inline constexpr uint32 VmLastElementId = uint32{1} << 31;
+// 필드에 쓰는 버퍼의 다음 번호가 필드의 것보다 이보다 많이 작으면 모든 원소에 번호를 새로 매긴
+// 버퍼다(새 번호는 원소 수를 넘지 않는다). 그 밖에 작은 것은 앞서 읽은 버퍼다.
+inline constexpr uint32 VmElementIdRestartGap = uint32{1} << 30;
 
 // 단일 버퍼의 원소 수·byte 상한이다(SparksVm 2.2절).
 inline constexpr uint64 MaxBufferElements = 16777216;
@@ -47,13 +87,17 @@ struct VmBuffer {
     uint8 keyBank = 0;
     uint8 keySlots = 0;
     // 안에 든 버퍼의 최대 중첩 수다(없으면 0). 넣을 때 VmHoldChild가 올리고 내리지 않는다. 다른
-    // 버퍼에 든 버퍼는 참조가 둘 이상이라 고칠 때 복제되므로, 넣은 뒤에 깊어지지 않는다.
+    // 버퍼에 든 버퍼를 그대로 고쳐 깊어지면, 바로 뒤의 되쓰기가 바깥의 수를 맞춘다(ScriptRuntime
+    // 57장).
     uint8 depth = 0;
     // 원소 수(문자열은 byte 수, struct는 slot 수, Result는 1 + 값 slot 수).
     uint32 count = 0;
     // 내용 자리의 원소 수(struct는 끝의 Buf slot 수 — 원소 버퍼로 놓는 자리).
     uint32 capacity = 0;
     uint32 indexCapacity = 0; // Map·Set 해시 색인의 칸 수(2의 거듭제곱, 원소 배열 뒤 — LC5b2)
+    // NetArray의 다음 원소 ID다. 원소를 지우거나 버퍼를 복제해도 줄지 않는다(지운 원소의 ID를 다른
+    // 원소에 다시 쓰면 받는 쪽이 같은 원소로 본다).
+    uint32 nextElementId = 1;
     uint64 bytes = 0;         // 할당 크기(머리 포함 — ledger·예산)
     VmBuffer* next = nullptr; // 해제 중 대기 목록(실패하지 않는 해제 — 할당 없이 잇는다)
 
@@ -66,9 +110,8 @@ struct VmBuffer {
     }
 };
 
-// 버퍼 안의 버퍼가 겹칠 수 있는 최대 깊이다. 타입이 있는 소스로는 닿지 않는다(컨테이너 타입을
-// 그만큼 겹쳐 적어야 한다). 외부 bytecode가 끝없이 겹친 값을 만들어 재귀로 훑는 코드의 스택을
-// 넘기지 못하게 한다.
+// 버퍼 안의 버퍼가 겹칠 수 있는 최대 깊이다. 컨테이너로 자기 타입을 담는 struct나 외부 bytecode가
+// 끝없이 겹친 값을 만들어, 재귀로 훑는 코드의 스택을 넘기지 못하게 한다.
 inline constexpr uint8 MaxBufferDepth = 64;
 
 // child를 다른 버퍼에 넣을 수 있는지다(null은 언제나 된다).
@@ -111,7 +154,7 @@ inline const VmBuffer* VmStructChildAt(const VmBuffer* buffer, uint32 index) noe
     return reinterpret_cast<const VmBuffer*>(static_cast<usize>(bits));
 }
 
-// 컨테이너 버퍼(Array·Map·Set)의 원소 index slot이다(key slot 뒤 값 slot — LC5b2, 원소 수는
+// 컨테이너 버퍼(VmHoldsElements)의 원소 index slot이다(key slot 뒤 값 slot — LC5b2, 원소 수는
 // count, 배치는 valueBank·valueSlots·keyBank·keySlots). 전제: kind가 컨테이너이고 index < count —
 // 호출자(host의 모양 대조 — ScriptRuntime 12절 EI2f6)가 확인한다. Buf slot은 원소 버퍼 참조
 // 비트다(빌려 읽는다).

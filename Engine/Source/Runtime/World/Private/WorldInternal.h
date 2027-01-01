@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
@@ -87,8 +88,9 @@ struct BatchActor {
 // 되돌림) → FinishActorBatch(정리·부착·수명 — 실패하지 않음).
 struct ActorBatch {
     explicit ActorBatch(Allocator& allocator) noexcept
-        : baked(allocator), anchored(allocator), actors(allocator), components(allocator),
-          actorSlots(allocator), componentIndex(allocator), createdSlots(allocator) {
+        : baked(allocator), anchored(allocator), settling(allocator), actors(allocator),
+          components(allocator), actorSlots(allocator), componentIndex(allocator),
+          createdSlots(allocator) {
     }
 
     ObjectHandle level;
@@ -127,6 +129,12 @@ struct ActorBatch {
     Array<BakedRoot> anchored;
     // 구움 합성이 Transform으로 나타나지 않아 수집이 실패했다(ActorAdoptFailure 세부 원인).
     bool bakeNotRepresentable = false;
+    // 구간마다 막힌 자리를 볼 Actor의 번호다(NothingToSettle이면 보지 않는다). 볼 구간이 없으면
+    // 비었다.
+    static constexpr uint32 NothingToSettle = NumericLimits<uint32>::Max();
+    Array<uint32> settling;
+    // 자리가 막혀 구간 하나가 실패했다(ActorAdoptFailure 세부 원인).
+    bool spawnBlocked = false;
     // 첫 Actor의 Level 배열 위치다(다음 Actor는 하나씩 뒤).
     uint32 firstPosition = 0;
     // 끊거나 비운 항목 수다(LevelAdoption::droppedEntries).

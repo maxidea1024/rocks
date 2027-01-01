@@ -37,8 +37,9 @@ struct DefaultPayload {
 // 한 번 더 인코딩하고 지문을 계산해 게시한다(TypeLease::ResolveClassDefaults — 생성 잠금 안 한 번,
 // TypeRegistry allocator로 복사). ObjectRegistry를 받지 않으므로 어느 스레드에서나 부를 수 있다.
 // 지문 = SHA-256("RocksClassDefaults" ‖ 구성 byte ‖ ClassDefaultsFormatVersion(u32 LE) ‖ 레코드
-// byte). 레코드의 객체 참조는 null만이고(non-null 강한·weak·Soft는 NonNullReference), Name은
-// None만, ClassRef는 TypeRegistry::Acquire로 판정한다.
+// byte). 레코드의 강한·weak 참조는 null만이고(아니면 NonNullReference), non-null Soft 참조는
+// ClassDefaults::SoftReferences 목록에 담는다. Name은 None만, ClassRef는 TypeRegistry::Acquire로
+// 판정한다.
 //
 // 반환: 레코드(lease가 살아 있는 동안 유효). 오류(diagnostic에 이유·경로): 클래스가 아닌 lease
 // InvalidArgument, 추상·completeFieldLayout 거짓·생성 코덱 표지 없음 Unsupported, 비결정 생성자·
@@ -87,7 +88,8 @@ struct ClassDefaultsStatus {
 
 // 소유 클래스 lease의 선언 subobject 기본값 레코드다(펼친 subobject 표와 같은 수·순서 —
 // Docs/Design/Prefab 10.6절). 항목 k = subobject 타입의 생성자 값 위에 소유 클래스 base 사슬의
-// InitSubobjectDefaults를 기록 모드로 적용한 값의 Record다(두 벌을 만들어 대조 — 결정성). 타입
+// InitSubobjectDefaults를 기록 모드로 적용한 값의 Record다(두 벌을 만들어 대조 — 결정성). 그 값의
+// non-null Soft 참조는 항목의 SoftReferences에 있다(클래스 레코드와 같다). 타입
 // 레코드에 게시·기억한다(ResolveClassDefaults와 같은 규칙). 표가 없으면 빈 span이다. 소유 클래스가
 // 추상이거나 subobject 타입이 추상·불완전 배치·손 함수표면 diagnostic의 이유와 Unsupported다(그
 // 노드는 전부 저장한다).

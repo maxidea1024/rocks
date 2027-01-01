@@ -1,14 +1,21 @@
+#include "../../EditorFramework/Tests/ImportDialogTestSupport.h"
 #include "../Private/EditedFontFiles.h"
 #include "../Private/FontFaceExport.h"
 #include "../Private/FontFaceSource.h"
 #include "FontFaceTestBench.h"
 
 #include <Base/Compiler.h>
+#include <DesktopDialogs/SaveFileDialog.h>
+#include <EditorFramework/Import/ExportFileDialog.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <EditorFramework/Shell/AssetWindowReimport.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 // 열린 FontFace의 글꼴 파일이다(Docs/Design/Font 17.9절 2·17.11절): 쥔 동안 다시 읽지 않는다, 같은
-// 오류를 되풀이한다, 하위 face, 내보낸 파일의 이름과 내용.
+// 오류를 되풀이한다, 하위 face, 내보낸 파일의 이름과 내용, 대화상자의 답마다 창에 뜨는 알림.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace font_face_file_tests_file {
@@ -49,6 +56,86 @@ public:
 
 private:
     StringView file_;
+};
+
+// 마지막 알림을 적어 두는 창이다.
+class NoticeWindow final : public editor::AssetEditorWindow {
+public:
+    AssetId Asset() const noexcept override {
+        return {};
+    }
+
+    void RequestClose() noexcept override {
+    }
+
+    void RequestToolBarRebuild() noexcept override {
+    }
+
+    void ShowError(const Text&, const Text&) noexcept override {
+        CHECK(false);
+    }
+
+    void Notify(ui::NotificationInfo&& info, bool showLog) noexcept override {
+        ++notices;
+        text = Move(info.text);
+        detail = Move(info.subText);
+        state = info.defaultState;
+        logLink = showLog;
+    }
+
+    int notices = 0;
+    Text text{};
+    Text detail{};
+    ui::NotificationCompletionState state = ui::NotificationCompletionState::None;
+    bool logLink = false;
+};
+
+// 내보내기를 청하는 창이다. 대화상자는 pick을 고르고, 비면 취소하며, fail이 있으면 그 오류다.
+struct ExportBench {
+    explicit ExportBench(Allocator& allocator) noexcept
+        : pick(allocator), suggested(allocator), app(allocator) {
+        auto madeRoot = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        auto madeModal =
+            SharedPtr<import_dialog_test::QueuedSystemModal>::TryMake(allocator, allocator);
+        auto madeDialog = SharedPtr<editor::ExportFileDialog>::TryMake(allocator, allocator);
+        if (!madeRoot || !madeModal || !madeDialog) {
+            return;
+        }
+
+        root = Move(madeRoot.Value());
+        modal = Move(madeModal.Value());
+        dialog = Move(madeDialog.Value());
+        ExportBench* self = this;
+        dialog->SetPresenter(editor::ExportFileDialog::Presenter::CreateLambda(
+            [self](Allocator&, const desktop_dialogs::SaveFileDialogArgs& args,
+                   String& file) noexcept -> Result<bool> {
+                CHECK(self->suggested.TryAssign(args.defaultFileName));
+                if (self->fail != ErrorCode::None) {
+                    return Result<bool>::Failure(self->fail);
+                }
+
+                CHECK(file.TryAssign(self->pick.View()));
+                return Result<bool>::Success(!self->pick.IsEmpty());
+            }));
+        app.SetRoot(root);
+        app.BeginFrame();
+        ready = true;
+    }
+
+    bool AttachModal() noexcept {
+        return static_cast<bool>(
+            app.SetSystemModalService(SharedPtr<ui::SystemModalService>(modal)));
+    }
+
+    String pick;
+    String suggested;
+    ErrorCode fail = ErrorCode::None;
+    NoticeWindow window;
+    SharedPtr<ui::Overlay> root;
+    SharedPtr<import_dialog_test::QueuedSystemModal> modal;
+    SharedPtr<editor::ExportFileDialog> dialog;
+    ui::Application app;
+    bool ready = false;
 };
 
 BulkDataRef SourceOf(FontFaceBench& bench) noexcept {
@@ -179,6 +266,76 @@ TEST(FontFaceExport_SuggestedName) {
         const auto name = exporter.SuggestedFileName();
         CHECK(name && name.Value().View() == at.expected);
     }
+}
+
+// 메뉴에서 청한 내보내기의 답마다 창에 뜨는 알림이다(Docs/Design/Font 17.11절): 쓴 파일의 이름,
+// 취소면 없음, 대화상자나 쓰기가 실패하면 까닭, 창을 닫으면 늦은 답을 버림.
+TEST(FontFaceExport_TellsTheWindowHowItWent) {
+    AssetEnv env;
+    FontFaceBench bench(env, "font-export-notice", "font-export-notice-engine");
+    REQUIRE(bench.ready && bench.OpenTitle(font_import_test::RobotoPath, "Title.ttf"));
+    EditedFontFiles files(env.allocator);
+    ExportBench shell(env.allocator);
+    REQUIRE(shell.ready);
+    FontFaceExportArgs args = ExportArgs(bench, files);
+    args.window = &shell.window;
+    args.dialog = shell.dialog;
+    auto made = SharedPtr<FontFaceExport>::TryMake(env.allocator, env.allocator, args);
+    REQUIRE(made);
+    FontFaceExport& exporter = *made.Value();
+    const NoticeWindow& window = shell.window;
+    const auto failedWith = [&window](int notices, StringView reason) noexcept {
+        return window.notices == notices && window.state == ui::NotificationCompletionState::Fail &&
+               window.logLink &&
+               font_face_test::ShowsText(window.text, "The font file could not be exported") &&
+               font_face_test::ShowsText(window.detail, reason);
+    };
+
+    // 대화상자를 열 수 없는 창이다.
+    exporter.Request(*shell.root);
+    CHECK(failedWith(1, ErrorCodeName(ErrorCode::Unsupported)) && exporter.CanExport());
+    REQUIRE(shell.AttachModal());
+
+    // 취소는 알리지 않는다. 떠 있는 동안은 다시 청하지 못한다.
+    exporter.Request(*shell.root);
+    CHECK(!exporter.CanExport());
+    exporter.Request(*shell.root);
+    CHECK(shell.modal->Count() == 1);
+    shell.modal->RunAll();
+    CHECK(window.notices == 1 && exporter.CanExport() && shell.suggested.View() == "Title.ttf");
+
+    const String path = bench.scene.SourcePath("Exported.ttf");
+    REQUIRE(shell.pick.TryAssign(path.View()));
+    exporter.Request(*shell.root);
+    shell.modal->RunAll();
+    CHECK(window.notices == 2 && window.state == ui::NotificationCompletionState::Success &&
+          !window.logLink && font_face_test::ShowsText(window.text, "Exported.ttf was exported") &&
+          window.detail.IsEmpty());
+    Array<uint8> written(env.allocator);
+    CHECK(ReadBytes(path.View(), written) && SameBytes(written.View(), bench.bytes.View()));
+
+    shell.fail = ErrorCode::IoError;
+    exporter.Request(*shell.root);
+    shell.modal->RunAll();
+    CHECK(failedWith(3, ErrorCodeName(ErrorCode::IoError)));
+    shell.fail = ErrorCode::None;
+
+    // 쓰지 못한 까닭도 그대로 알린다. 파일을 폴더로 쓰는 경로다.
+    const String blocked = bench.scene.SourcePath("Exported.ttf/Title.ttf");
+    const auto refused = exporter.WriteTo(blocked.View());
+    REQUIRE(!refused && shell.pick.TryAssign(blocked.View()));
+    exporter.Request(*shell.root);
+    shell.modal->RunAll();
+    CHECK(failedWith(4, ErrorCodeName(refused.Error())));
+
+    // 대화상자가 떠 있는 동안 창이 닫히면 답이 와도 쓰거나 알리지 않는다.
+    const String late = bench.scene.SourcePath("Late.ttf");
+    REQUIRE(shell.pick.TryAssign(late.View()));
+    exporter.Request(*shell.root);
+    exporter.Release();
+    shell.dialog = {};
+    shell.modal->RunAll();
+    CHECK(window.notices == 4 && !ReadBytes(late.View(), written));
 }
 
 } // namespace font_face_file_tests_file
