@@ -20,10 +20,10 @@ public:
 - `HlodBuildOutput`은 메시·텍스처·머티리얼 인스턴스의 원본 자료와, 만들 Component의 목록이다. 에셋으로 쓰고 `HlodActor`를 만드는 것은 게시(3.6절)가 게임 스레드에서 한다.
 - `HlodBuilderTable`에 이름으로 등록한다. 플러그인이 꺼지면 함께 빠지고, 그 이름을 쓰는 층은 `HlodBuilderMissing`으로 실패한다.
 
-**소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록, 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(정적 메시와 그 인스턴스만 그렇다).
+**소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록(행렬이다. 비틀린 부모 아래의 물체는 shear가 있어 `Transform`에 담기지 않는다), 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(shear가 없는 정적 메시와 그 인스턴스만 그렇다).
 
 - 머티리얼은 에셋이다. override, 메시 슬롯 순으로 고르고, key와 결과에는 슬롯마다 고른 에셋을 적는다. 머티리얼을 굽는 빌더에는 그 에셋의 Polyte 대체를 준다. 단, [Polyte 12.2절](../Polyte/12-MaterialOverride.ko.md)의 판정으로 대체를 쓰는 Component일 때만이고, CVar는 기본값으로 본다. 가까이에서 보이는 것이 대체이기 때문이다(UE `GetMaterial`도 그렇다). 그대로 쓰는 빌더에는 원래 에셋을 준다. 런타임이 대체를 고른다. **런타임 머티리얼**(`MeshComponent::CreateRuntimeMaterial`)은 대신에 나오지 않는다. 저장되지 않고, 렌더 장면이 없는 명령 프로세스에서는 만들어지지 않는다(`NotReady`). construction이 `CreateRuntimeMaterial(index, source)`로 머티리얼까지 바꾸는 때는 `source`가 override로 남아야 한다. 지금 코드는 장면을 먼저 보아 `source`를 버리므로, 대입을 앞으로 옮긴다(HL4. UE도 먼저 대입한다). 따로 만든 것을 `SetRuntimeMaterial`로 거는 슬롯은 걸기 전의 에셋으로 구워진다. 에디터의 Details가 이런 Component에 대신의 모습이 다를 수 있다고 알린다(7.9절). 물체마다 색을 바꾸려면 custom primitive data나 머티리얼 인스턴스 에셋을 쓴다.
-- 그리기 거리와 인스턴스의 컬링 거리는 그리는 설정이라 인스턴스 빌더가 옮긴다. 다른 빌더는 보지 않는다(UE와 같다). 가까이에서만 보이는 물체는 `includeInHlod`를 끈다.
+- 그리기 거리와 인스턴스의 컬링 거리는 그리는 설정이라 인스턴스 빌더가 옮긴다. 메시 묶기처럼 정적 메시의 거리는 인스턴스의 거리로 바꿔 적고, 거리가 있는 인스턴스 Component는 혼자 한 묶음이 된다(Prefab 16.43.3절의 3, `MeshBatchRecord.cpp`). Component의 거리로 두면 묶음이 통째로 사라진다. 다른 빌더는 보지 않는다(UE와 같다). 가까이에서만 보이는 물체는 `includeInHlod`를 끈다.
 - 주 화면에 보이지 않는 메시(`renderInMainPass`가 꺼졌거나 `visibleInSceneCaptureOnly`, `onlyOwnerSee`, `holdout`이 켜진 것)는 기하를 합치는 빌더(`Merge`, `Simplify`, `Wrap`)에서 뺀다(`HlodSourceSkipped`). 합치면 그 설정이 사라져 그림자만 내던 상자가 멀리서 보인다. 인스턴스 빌더는 설정을 옮기므로 그대로 둔다.
 
 **Component가 고르는 빌더.** 종류마다 빌더 이름을 함께 등록할 수 있다(UE `GetCustomHLODBuilderClass`). 있으면 층의 종류와 무관하게 그 빌더가 그 Component를 굽는다. 지형이 쓴다(7.1절).
@@ -47,7 +47,7 @@ public:
 1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다). 다음 둘은 옮기면 화면이 틀리므로 역시 기본값으로 바꾼다. UE는 옮긴다.
    - 숨어도 장면에 남는 설정(`castHiddenShadow`, `affectIndirectLightingWhileHidden`): 숨긴 대신이 그림자와 간접광을 계속 낸다(6.2절의 `Hidden`은 장면에 없어야 한다).
    - 가상 텍스처 설정 전부: 가상 텍스처에만 그리는 도로는 지형의 먼 모습이 가상 텍스처를 읽지 않아 사라진다. 비우면 메시로 그려진다.
-2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
+2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시, shear가 있는 것)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. shear가 있으면 부모 `SceneComponent` 하나를 사이에 둔다. 행렬을 회전 · 크기 · 회전으로 나눠(SVD) 자식이 앞 회전을, 부모가 크기와 뒤 회전을 가진다. 빼면 원본이 내려간 뒤 그 물체가 없어진다. 1의 기본값으로 바꾸기와 아래 3, 4는 똑같이 듣는다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
