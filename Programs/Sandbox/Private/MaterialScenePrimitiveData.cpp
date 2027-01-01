@@ -19,23 +19,17 @@ namespace {
 
 using namespace rocks;
 
-constexpr uint32 LiftStep = 2;
-constexpr uint32 ColorStep = 3;
+constexpr uint32 LiftStep = PrimitiveDataSceneLiftStep;
+constexpr uint32 ColorStep = PrimitiveDataSceneColorStep;
 
-// 머티리얼이 미는 높이(cm)다. 처음과 LiftStep부터의 값이다.
-constexpr double FirstLift = 15.0;
-constexpr double SecondLift = 45.0;
 // bounds를 넓히는 거리(메시 공간)다. 배율이 0.5인 물체도 미는 높이를 덮는다.
 constexpr double BoundsReach = 100.0;
-static_assert(BoundsReach * 0.5 > SecondLift, "The widened bounds cover the largest offset");
+static_assert(BoundsReach * 0.5 > PrimitiveDataSceneSecondLift,
+              "The widened bounds cover the largest offset");
 
-// M_PrimitiveDataReference의 색과, ColorStep 앞의 다른 색이다.
-constexpr float ReferenceTint[3] = {0.7f, 0.4f, 0.2f};
+// ColorStep 앞의 표면의 색과, ColorStep부터의 볼륨의 albedo다. 기준과 다르다.
 constexpr float OtherTint[3] = {0.1f, 0.3f, 0.8f};
-// M_VolumeConstant의 albedo와 소광 계수(cm당), ColorStep부터의 다른 albedo다.
-constexpr float VolumeAlbedo[3] = {0.8f, 0.6f, 0.4f};
 constexpr float OtherAlbedo[3] = {0.1f, 0.2f, 0.9f};
-constexpr float VolumeExtinction = 0.002f;
 constexpr uint32 FirstTintValue = 1;
 constexpr uint32 LiftValue = 6;
 // 머티리얼이 읽지 않는 번호의 값이다. 번호가 어긋나면 색과 높이가 크게 달라진다.
@@ -80,7 +74,7 @@ render::RenderInstanceId ObjectId(uint32 index) noexcept {
 }
 
 double LiftAt(uint32 step) noexcept {
-    return step < LiftStep ? FirstLift : SecondLift;
+    return step < LiftStep ? PrimitiveDataSceneFirstLift : PrimitiveDataSceneSecondLift;
 }
 
 bool DrawsObject(PrimitiveDataScenePart part, PrimitiveObject object) noexcept {
@@ -91,6 +85,10 @@ bool DrawsObject(PrimitiveDataScenePart part, PrimitiveObject object) noexcept {
         return object == PrimitiveObject::Polyte;
     case PrimitiveDataScenePart::Fog:
         return object == PrimitiveObject::FogBox;
+    case PrimitiveDataScenePart::Rays:
+        // 묶음은 광선 추적 장면에서 정점 변위를 평가하지 않는다.
+        return object == PrimitiveObject::Mesh || object == PrimitiveObject::Spline ||
+               object == PrimitiveObject::Skinned;
     default:
         return false;
     }
@@ -126,7 +124,7 @@ bool WritesVelocity(PrimitiveDataScenePart part) noexcept {
 
 const char* PrimitiveDataScenePartName(PrimitiveDataScenePart part) noexcept {
     static constexpr const char* Names[PrimitiveDataSceneParts] = {"meshes", "Polyte", "terrain",
-                                                                   "volume", "fog"};
+                                                                   "volume", "fog",    "rays"};
     return Names[static_cast<uint32>(part)];
 }
 
@@ -158,7 +156,7 @@ bool PrimitiveDataSceneChanges::Build(PrimitiveDataScenePart part, PrimitiveData
         section = material;
     }
 
-    if (step == 0 && !AddWall(assets.plane)) {
+    if (step == 0 && !assets.plane.slot.IsNull() && !AddWall(assets.plane)) {
         return false;
     }
 
@@ -184,13 +182,14 @@ void PrimitiveDataSceneChanges::FillValues(bool isVolume) noexcept {
     }
 
     const bool isChanged = step_ >= ColorStep;
-    const float (&tint)[3] = isVolume ? (isChanged ? OtherAlbedo : VolumeAlbedo)
-                                      : (isChanged ? ReferenceTint : OtherTint);
+    const float (&tint)[3] = isVolume ? (isChanged ? OtherAlbedo : PrimitiveDataSceneAlbedo)
+                                      : (isChanged ? PrimitiveDataSceneTint : OtherTint);
     for (uint32 channel = 0; channel < 3; ++channel) {
         values_[FirstTintValue + channel] = tint[channel];
     }
 
-    values_[LiftValue] = isVolume ? VolumeExtinction : static_cast<float>(LiftAt(step_));
+    values_[LiftValue] =
+        isVolume ? PrimitiveDataSceneExtinction : static_cast<float>(LiftAt(step_));
 }
 
 Span<const float> PrimitiveDataSceneChanges::Values() const noexcept {
@@ -228,7 +227,8 @@ bool PrimitiveDataSceneChanges::BuildObject(uint32 index,
                        .IsOk();
         }
 
-        const bool changesValues = step_ == ColorStep || (step_ == LiftStep && isLifted);
+        const bool changesValues = mode_ == PrimitiveDataSceneMode::Values &&
+                                   (step_ == ColorStep || (step_ == LiftStep && isLifted));
         return !changesValues ||
                updates_.TryPushBack(render::RenderCustomPrimitiveDataUpdate{id, Values()}).IsOk();
     }
@@ -330,7 +330,8 @@ void PrimitiveDataSceneChanges::BuildTerrain(render::RenderHandle heightmap) noe
         updatesTerrain_ = step_ == LiftStep;
     } else {
         terrainValues_ = render::RenderTerrainCustomPrimitiveDataUpdate{id, Values()};
-        updatesTerrainValues_ = step_ == LiftStep || step_ == ColorStep;
+        updatesTerrainValues_ =
+            mode_ == PrimitiveDataSceneMode::Values && (step_ == LiftStep || step_ == ColorStep);
     }
 }
 
@@ -481,6 +482,56 @@ void CheckPrimitiveDataScene(PrimitiveDataScenePart part,
           "scene CP an unchanged offset writes no motion");
     check(!WritesVelocity(part) || liftedVelocity > VisiblePixels,
           "scene CP a changed offset writes velocity");
+}
+
+void CheckPrimitiveDataSceneRays(const char* name, const InstanceGroupSceneReadback& constants,
+                                 const InstanceGroupSceneReadback& values,
+                                 PrimitiveDataSceneColorMatch hasSameColor,
+                                 InstanceGroupSceneCheck check) noexcept {
+    // RGBA16Float다. 알파는 견주지 않는다.
+    constexpr usize Channels = 4;
+    constexpr double ColorTolerance = 0.01;
+    constexpr usize VisiblePixels = PixelCount / 100;
+    bool isPresent = constants.present && values.present &&
+                     constants.frames.Size() == PrimitiveDataSceneFrames &&
+                     values.frames.Size() == PrimitiveDataSceneFrames;
+    for (uint32 step = 0; isPresent && step < PrimitiveDataSceneFrames; ++step) {
+        constexpr usize Bytes = PixelCount * Channels * sizeof(uint16);
+        isPresent = constants.frames[step].sceneColor.Size() == Bytes &&
+                    values.frames[step].sceneColor.Size() == Bytes;
+    }
+
+    check(isPresent, "the scene ray runs read back every frame");
+    if (!isPresent) {
+        return;
+    }
+
+    for (uint32 step = 0; step < PrimitiveDataSceneFrames; ++step) {
+        const InstanceGroupSceneReadback::Frame& left = constants.frames[step];
+        const InstanceGroupSceneReadback::Frame& right = values.frames[step];
+        SceneImageDifference color;
+        for (usize index = 0; index < PixelCount * Channels; ++index) {
+            if (index % Channels != Channels - 1) {
+                color.Add(SceneHalfAt(left.sceneColor, index), SceneHalfAt(right.sceneColor, index),
+                          ColorTolerance);
+            }
+        }
+
+        printf(
+            "    %s rays frame %u: surface color %llu beyond tolerance (largest %.4f), %u and %u "
+            "instances\n",
+            name, step + 1, static_cast<unsigned long long>(color.beyond), color.largest,
+            left.rayInstances, right.rayInstances);
+        check(right.rayInstances != 0 && left.rayInstances == right.rayInstances,
+              "the scene ray runs hold the same instances");
+        if (hasSameColor(step)) {
+            check(static_cast<double>(color.beyond) <=
+                      static_cast<double>(PixelCount * (Channels - 1)) * SceneImageEdgeFraction,
+                  "scene rays see the same surface color as constants");
+        } else {
+            check(color.beyond > VisiblePixels, "scene rays see another color when it changes");
+        }
+    }
 }
 
 } // namespace sandbox
