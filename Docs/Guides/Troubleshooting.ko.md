@@ -1504,7 +1504,7 @@
 
 - **증상:** GPU는 노는데 렌더 스레드가 업로드(`D3D12Device::StageUpload`) 안에서 fence를 기다린다. 물체가 적은 화면에서는 멀쩡하다.
 - **원인:** 업로드 ring이 4 MiB로 고정이었다. 몇 프레임의 몫이 그보다 크면 앞 프레임의 GPU 일이 끝나야 자리가 났다.
-- **고침:** 자리가 없으면 기다리지 않고 ring을 두 배로 키운다(64 MiB까지. RenderBase 4.4절, 개정 130). 시험은 `UploadRing_GrowsToItsLimit`과 Sandbox의 `RunRingGrowth`에 있다. 그래도 기다리면 ring보다 큰 업로드나 `DeviceDesc::uploadRingBytes`로 고정한 크기를 본다.
+- **고침:** 자리가 없으면 기다리지 않고 ring을 두 배로 키운다(64 MiB까지. RenderBase 4.4절, 개정 130). 데모의 활공 8–12초에서 프레임 간격이 CSM은 30.9/30.2 → 27.5/28.3 ms, 가상 그림자는 52.1/51.5 → 46.5/45.9 ms가 되었다. 60그래프마다 77–85번이던 ring 밖의 업로드는 0이 되었다. 시험은 `UploadRing_GrowsToItsLimit`과 Sandbox의 `RunRingGrowth`에 있다. 그래도 기다리면 ring보다 큰 업로드나 `DeviceDesc::uploadRingBytes`로 고정한 크기를 본다.
 
 ### 7.102 가상 그림자를 켜면 나무가 많은 곳에서 프레임 간격이 GPU 시간보다 훨씬 길다
 
