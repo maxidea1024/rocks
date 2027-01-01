@@ -1,10 +1,10 @@
 #include "VirtualShadowRequestExpectation.h"
 
-#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
 #include <RenderData/MaterialEnums.h>
+#include <Renderer/VirtualShadowCoarsePages.h>
 #include <Renderer/VirtualShadowDetail.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Renderer/VirtualShadowTables.h>
@@ -27,8 +27,6 @@ constexpr double LevelSlack[] = {-LevelTolerance, LevelTolerance};
 constexpr double TexelTolerance = 0.05;
 // 페이지의 가장자리에서 이 안이면 이웃 페이지도 요청한다(VirtualShadowRequest.rsf).
 constexpr double Border = 0.05 * VirtualShadowPageTexels;
-// mask 한 칸(uint)의 bit가 모두 켜진 값이다.
-constexpr uint32 AllCells = NumericLimits<uint32>::Max();
 constexpr uint8 Required = 1;
 constexpr uint8 Allowed = 2;
 
@@ -52,11 +50,10 @@ VirtualShadowRequestExpectation::VirtualShadowRequestExpectation(Allocator& allo
 }
 
 Result<void> VirtualShadowRequestExpectation::Begin(const VirtualShadowMapList& maps,
-                                                    const Vec3d& camera, bool orthographic,
+                                                    const VirtualShadowScreen& screen,
                                                     bool includeCoarseOnly) noexcept {
     maps_ = &maps;
-    camera_ = camera;
-    orthographic_ = orthographic;
+    screen_ = screen;
     includeCoarseOnly_ = includeCoarseOnly;
     requests_.Clear();
     mask_.Clear();
@@ -132,7 +129,7 @@ VirtualShadowRequestExpectation::AddPlace(uint32 number,
                                           const VirtualShadowRequestPixel& pixel) noexcept {
     using namespace virtual_shadow_request_expectation;
     const VirtualShadowMap& map = maps_->Maps()[number];
-    const Vec4d clip = VirtualShadowClipOf(map.projection, camera_ + pixel.position);
+    const Vec4d clip = VirtualShadowClipOf(map.projection, screen_.camera + pixel.position);
     Answer inside = Answer::Yes;
     if (!map.clipmap) {
         inside = AnswerOf(clip.w / map.projection.nearZ - 1.0, RatioTolerance);
@@ -179,7 +176,7 @@ VirtualShadowRequestExpectation::FindPlaces(const VirtualShadowRequestPixel& pix
         Answer inside = Answer::Yes;
         for (const double slack : LevelSlack) {
             const double bias = first.detailBias + slack;
-            const int32 level = orthographic_
+            const int32 level = screen_.orthographic
                                     ? math::Max(math::FloorToInt32(bias),
                                                 VirtualShadowClipmapLevelAt(distance, slack))
                                     : VirtualShadowClipmapLevelAt(distance, bias);
@@ -197,7 +194,7 @@ VirtualShadowRequestExpectation::FindPlaces(const VirtualShadowRequestPixel& pix
 
     // 가장 긴 축의 면이다. 두 축이 거의 같으면 두 면이 모두 후보다. 그 경계에서는 어느 면이든 점을
     // 담거나 가장자리에 걸친다.
-    const Vec3d away = camera_ + pixel.position - light.desc.position;
+    const Vec3d away = screen_.camera + pixel.position - light.desc.position;
     const double axes[6] = {-away.x, away.x, -away.y, away.y, -away.z, away.z};
     double longest = 0.0;
     for (const double axis : axes) {
@@ -240,22 +237,6 @@ void VirtualShadowRequestExpectation::MarkPage(const Place& place, const Vec2d& 
     }
 }
 
-void VirtualShadowRequestExpectation::MarkMaskPage(const VirtualShadowMap& map, int32 pageX,
-                                                   int32 pageY, bool certain) noexcept {
-    using namespace virtual_shadow_request_expectation;
-    constexpr int32 Pages = static_cast<int32>(VirtualShadowMapPages);
-    if (pageX < 0 || pageY < 0 || pageX >= Pages || pageY >= Pages) {
-        return;
-    }
-
-    const uint32 place =
-        map.mask + static_cast<uint32>(pageY * Pages + pageX) * VirtualShadowMaskWords;
-    for (uint32 word = 0; word < VirtualShadowMaskWords; ++word) {
-        mask_[place + word].allowed = AllCells;
-        mask_[place + word].required = certain ? AllCells : mask_[place + word].required;
-    }
-}
-
 void VirtualShadowRequestExpectation::MarkMaskCells(const VirtualShadowMap& map, const Vec2d& texel,
                                                     double radius, bool certain) noexcept {
     if (radius < 0.0) {
@@ -281,35 +262,20 @@ void VirtualShadowRequestExpectation::MarkMaskCells(const VirtualShadowMap& map,
     }
 }
 
-void VirtualShadowRequestExpectation::MarkMask(const Place& place, bool transmissive,
+void VirtualShadowRequestExpectation::MarkMask(const Place& place, bool thick,
                                                bool certain) noexcept {
     using namespace virtual_shadow_request_expectation;
     const VirtualShadowMap& map = maps_->Maps()[place.map];
-    if (map.mask == VirtualShadowNone) {
+    if (!CullsByVirtualShadowMask(map)) {
         return;
     }
 
-    if (!transmissive) {
-        MarkMaskCells(map, place.texel, map.maskRadius + TexelTolerance, false);
-        if (certain) {
-            MarkMaskCells(map, place.texel, map.maskRadius - TexelTolerance, true);
-        }
-
-        return;
-    }
-
-    const auto pageOf = [](double value) noexcept {
-        return math::FloorToInt32(value / VirtualShadowPageTexels);
-    };
-    const int32 lowX = pageOf(place.texel.x - TexelTolerance);
-    const int32 lowY = pageOf(place.texel.y - TexelTolerance);
-    const int32 highX = pageOf(place.texel.x + TexelTolerance);
-    const int32 highY = pageOf(place.texel.y + TexelTolerance);
-    const bool sure = certain && lowX == highX && lowY == highY;
-    for (int32 y = lowY - 1; y <= highY + 1; ++y) {
-        for (int32 x = lowX - 1; x <= highX + 1; ++x) {
-            MarkMaskPage(map, x, y, sure);
-        }
+    const VirtualShadowMaskReach reach = VirtualShadowMaskReachOf(
+        map.sourceSine, VirtualShadowTexelSize(map.projection, 1.0), screen_);
+    const double radius = thick ? reach.thick : reach.radius;
+    MarkMaskCells(map, place.texel, radius + TexelTolerance, false);
+    if (certain) {
+        MarkMaskCells(map, place.texel, radius - TexelTolerance, true);
     }
 }
 
@@ -319,13 +285,17 @@ void VirtualShadowRequestExpectation::Add(const VirtualShadowRequestPixel& pixel
     // 여러 겹 화소와 물은 광선 추적 광원의 페이지도 요청한다.
     const bool skipsLight = light.shadowed && maps_->Maps()[light.firstMap].coarseOnly &&
                             !includeCoarseOnly_ && !pixel.layered && !pixel.water;
-    if (!light.shadowed || skipsLight || IsModel(pixel.shadingModel, ShadingModel::Unlit)) {
+    // 지역 광원에는 mask가 없다.
+    const bool readsNothing =
+        !pixel.representative && light.desc.kind != RenderLightKind::Directional;
+    if (!light.shadowed || skipsLight || readsNothing ||
+        IsModel(pixel.shadingModel, ShadingModel::Unlit)) {
         return;
     }
 
     const Vec3d toLight = light.desc.kind == RenderLightKind::Directional
                               ? light.desc.direction
-                              : light.desc.position - camera_ - pixel.position;
+                              : light.desc.position - screen_.camera - pixel.position;
     const Answer received = Receives(pixel, toLight, light.desc);
     if (received == Answer::No) {
         return;
@@ -334,14 +304,17 @@ void VirtualShadowRequestExpectation::Add(const VirtualShadowRequestPixel& pixel
     const Answer inside = FindPlaces(pixel, light);
     const bool certain = received == Answer::Yes && inside == Answer::Yes && placeCount_ == 1;
     const uint32 model = pixel.shadingModel;
-    const bool transmissive =
-        ((SubsurfaceShadowShadingModels >> model) & 1u) != 0 ||
-        (IsModel(model, ShadingModel::SubsurfaceProfile) && light.desc.transmission);
+    // 빛이 지나는 표면과 여러 겹 화소는 넓게 읽는다.
+    const bool thick = pixel.layered || ((SubsurfaceShadowShadingModels >> model) & 1u) != 0 ||
+                       (IsModel(model, ShadingModel::SubsurfaceProfile) && light.desc.transmission);
     for (uint32 index = 0; index < placeCount_; ++index) {
         const Place& place = places_[index];
-        MarkPage(place, place.texel, certain);
-        MarkPage(place, place.texel + pixel.side * Border, certain);
-        MarkMask(place, transmissive, certain);
+        if (pixel.representative) {
+            MarkPage(place, place.texel, certain);
+            MarkPage(place, place.texel + pixel.side * Border, certain);
+        }
+
+        MarkMask(place, thick, certain);
     }
 }
 

@@ -38,6 +38,10 @@ float PolyteHardwareScale(PolyteRasterMode mode, float pixels,
         break;
     }
 
+    if (!settings.computeRaster) {
+        return PolyteAlwaysHardwareScale;
+    }
+
     return pixels / math::Max(settings.minPixelsPerEdgeHardware, PolyteMinPixelLimit);
 }
 

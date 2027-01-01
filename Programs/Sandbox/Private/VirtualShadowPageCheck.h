@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Shared/VirtualShadowPageLayout.h>
 
 namespace sandbox {
 
@@ -21,6 +23,29 @@ struct VirtualShadowTestPage {
     // 페이지의 왼쪽 위 texel이고 다음 줄은 rowTexels 뒤다. 값은 float bit(0이면 비었다)다.
     const rocks::uint32* texels = nullptr;
     rocks::usize rowTexels = 0;
+    // 페이지 기록의 상태 word(VirtualShadowRecordState)다.
+    rocks::uint32 state = 0;
+    // 받는 곳 mask로 거른 층에서 그렸다고 믿을 칸의 bit(y × 8 + x)다. 나머지 칸은 견주지 않는다.
+    rocks::uint64 cells = rocks::NumericLimits<rocks::uint64>::Max();
+
+    // 페이지의 texel (x, y)를 견줄 수 있는가다.
+    bool IsLit(rocks::uint32 x, rocks::uint32 y) const noexcept {
+        using namespace rocks::render::virtual_shadow_layout;
+        const rocks::uint32 cell = y / VirtualShadowMaskCellTexels * VirtualShadowMaskCells +
+                                   x / VirtualShadowMaskCellTexels;
+        return (cells >> cell & 1u) != 0;
+    }
+
+    // 비었을 때의 깊이다. 어떤 깊이보다도 크다.
+    static constexpr double Empty = rocks::NumericLimits<double>::Max();
+
+    // 풀의 값(float bit)이 가리키는 z(cm, 광원에서 멀수록 크다)다. 0이면 Empty다.
+    double DepthOf(rocks::uint32 word) const noexcept;
+
+    // texel (x, y)의 z다.
+    double DepthAt(rocks::uint32 x, rocks::uint32 y) const noexcept {
+        return DepthOf(texels[rocks::usize{y} * rowTexels + x]);
+    }
 };
 
 // VirtualShadowTestStage::VisitPages가 풀의 페이지마다 부른다.

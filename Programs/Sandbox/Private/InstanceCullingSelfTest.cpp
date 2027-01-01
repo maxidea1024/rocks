@@ -31,8 +31,9 @@ void Check(bool condition, const char* what) noexcept {
 }
 
 // 합성 장면(27.8절): InstanceIndices 앞에 다른 view 항목 20개를 두어 view 범위가 0이 아닌 위치에서
-// 시작하고, 범위 안 묶음은 depth 묶음 넷(1·5·130·44 — 130은 scan 그룹 128을 넘는다)과 최종 묶음
-// 둘(120·0)이다. 후보 50개의 표지는 홀수 1(1차 보임), 3의 배수인 짝수 2(2차 보임), 나머지 0이다.
+// 시작하고, 범위 안 묶음은 depth 묶음 여섯(130은 scan 그룹 128을 넘는다)과 최종 묶음 넷이다.
+// 입자처럼 항목 하나가 여러 인스턴스를 대신하는 묶음과 표지를 읽지 않는 묶음(27.10절)도 있다. 후보
+// 50개의 표지는 홀수 1(1차 보임), 3의 배수인 짝수 2(2차 보임), 나머지 0이다.
 constexpr uint32 OtherEntries = 20;
 constexpr uint32 CandidateCount = 50;
 struct SyntheticBatch {
@@ -40,11 +41,21 @@ struct SyntheticBatch {
     uint32 group;
     // 그 묶음 그리기의 section 수다(간접 인자 위치 — 27.7절).
     uint32 sections;
+    // 뽑힌 항목 하나가 그리는 인스턴스 수다.
+    uint32 instancesPerEntry = 1;
 };
-constexpr SyntheticBatch Batches[] = {
-    {1, render::InstanceCandidateDepthGroup, 1},   {5, render::InstanceCandidateDepthGroup, 2},
-    {130, render::InstanceCandidateDepthGroup, 1}, {44, render::InstanceCandidateDepthGroup, 3},
-    {120, render::InstanceCandidateFinalGroup, 2}, {0, render::InstanceCandidateFinalGroup, 1}};
+constexpr uint32 AlwaysFinalGroup =
+    render::InstanceCandidateFinalGroup | render::InstanceCandidateAlwaysSelected;
+constexpr SyntheticBatch Batches[] = {{1, render::InstanceCandidateDepthGroup, 1},
+                                      {5, render::InstanceCandidateDepthGroup, 2},
+                                      {130, render::InstanceCandidateDepthGroup, 1},
+                                      {44, render::InstanceCandidateDepthGroup, 3},
+                                      {120, render::InstanceCandidateFinalGroup, 2},
+                                      {0, render::InstanceCandidateFinalGroup, 1},
+                                      {1, render::InstanceCandidateDepthGroup, 1, 1000},
+                                      {1, render::InstanceCandidateDepthGroup, 1, 7},
+                                      {3, render::InstanceCandidateFinalGroup, 1, 250},
+                                      {6, AlwaysFinalGroup, 2, 3}};
 constexpr uint32 BatchCount = sizeof(Batches) / sizeof(Batches[0]);
 constexpr uint32 IndexBase = 10000;
 
@@ -54,6 +65,12 @@ uint32 FlagOf(uint32 candidate) noexcept {
 
 uint32 CandidateOf(uint32 entry) noexcept {
     return (entry * 7u + 3u) % CandidateCount;
+}
+
+// 단계의 마스크로 뽑히는 항목인가다.
+bool IsSelected(const SyntheticBatch& batch, uint32 entry, uint32 mask) noexcept {
+    return (batch.group & render::InstanceCandidateAlwaysSelected) != 0 ||
+           (FlagOf(CandidateOf(entry)) & mask) != 0;
 }
 
 // 단계(마스크, 묶음 비트) 하나의 CPU 기대와 GPU 결과를 대조한다.
@@ -168,15 +185,19 @@ uint32 RunInstanceCullingChecks(const char* name, graphics::Device& device,
         }
 
         for (uint32 stage = 0; ok && stage < StageCount; ++stage) {
-            // 그 단계 묶음의 그리기(section마다 template — indexCount, firstIndex, 시작, 수)다.
+            // 그 단계 묶음의 그리기(section마다 template — indexCount, firstIndex, 시작, 항목 수,
+            // 항목마다 인스턴스 수)다.
             for (uint32 index = 0; index < BatchCount; ++index) {
-                if (Batches[index].group != stages[stage].group) {
+                if ((Batches[index].group & stages[stage].group) == 0) {
                     continue;
                 }
 
                 for (uint32 section = 0; section < Batches[index].sections; ++section) {
                     const uint32 values[] = {3u * (index + 1) + section, 10u * index + section,
-                                             offsets[index], Batches[index].count};
+                                             offsets[index], Batches[index].count,
+                                             Batches[index].instancesPerEntry};
+                    static_assert(sizeof(values) / sizeof(values[0]) ==
+                                  render::IndirectArgsTemplateUints);
                     for (const uint32 value : values) {
                         ok = ok && templates[stage].TryPushBack(value).IsOk();
                     }
@@ -239,20 +260,21 @@ uint32 RunInstanceCullingChecks(const char* name, graphics::Device& device,
             break;
         }
 
-        // CPU 기대: 묶음마다 선택된 항목을 CPU 순서로 묶음 시작부터, 인자는 section마다 같은 수.
+        // CPU 기대: 묶음마다 선택된 항목을 CPU 순서로 묶음 시작부터, 인자는 section마다 같은
+        // 수(선택 수 × 항목마다 인스턴스 수)다.
         uint32 listMismatches = 0;
         uint32 argsMismatches = 0;
         uint32 selectedTotal = 0;
         uint32 draw = 0;
         for (uint32 index = 0; index < BatchCount; ++index) {
-            if (Batches[index].group != stages[stage].group) {
+            if ((Batches[index].group & stages[stage].group) == 0) {
                 continue;
             }
 
             uint32 selected = 0;
             for (uint32 item = 0; item < Batches[index].count; ++item) {
                 const uint32 entry = offsets[index] + item;
-                if ((FlagOf(CandidateOf(entry)) & stages[stage].mask) == 0) {
+                if (!IsSelected(Batches[index], entry, stages[stage].mask)) {
                     continue;
                 }
 
@@ -263,7 +285,8 @@ uint32 RunInstanceCullingChecks(const char* name, graphics::Device& device,
             selectedTotal += selected;
             for (uint32 section = 0; section < Batches[index].sections; ++section, ++draw) {
                 const uint32* value = &args[draw * render::IndirectArgsUints];
-                const uint32 expected[] = {3u * (index + 1) + section, selected,
+                const uint32 expected[] = {3u * (index + 1) + section,
+                                           selected * Batches[index].instancesPerEntry,
                                            10u * index + section, 0u, 0u};
                 for (uint32 field = 0; field < render::IndirectArgsUints; ++field) {
                     argsMismatches += value[field] == expected[field] ? 0u : 1u;

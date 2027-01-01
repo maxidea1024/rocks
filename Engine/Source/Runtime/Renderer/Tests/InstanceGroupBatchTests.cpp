@@ -1,6 +1,7 @@
 #include "InstanceGroupBench.h"
 
 #include <Base/InitializerList.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullLists.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -36,7 +37,8 @@ struct BatchScene : GroupBench {
           batches(allocator) {
     }
 
-    bool Fill(Span<const render::RenderMaterialId> materialIds) noexcept {
+    bool Fill(Span<const render::RenderMaterialId> materialIds,
+              render::RenderOcclusionTest test = render::RenderOcclusionTest::Automatic) noexcept {
         GroupUpdate update(allocator, GroupId(0), GroupValues(70));
         update.Spawn(0, GroupLocalAt(0.0, 0.0, 0.0));
         update.Spawn(2, GroupLocal(Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0))));
@@ -47,6 +49,8 @@ struct BatchScene : GroupBench {
             {GroupId(1), Desc(Mat4d::Identity(), render::RenderInstanceKind::StaticMesh)}};
         adds[0].desc.sectionMaterials = materialIds;
         adds[1].desc.sectionMaterials = materialIds;
+        adds[0].desc.occlusionTest = test;
+        adds[1].desc.occlusionTest = test;
         SceneChangeList changes;
         changes.adds = adds;
         changes.instanceGroupUpdates =
@@ -84,7 +88,8 @@ struct BatchScene : GroupBench {
         bool match = indices.Size() == candidates.Size();
         for (usize index = 0; index < indices.Size() && match; ++index) {
             const uint32 candidate = candidates[index] & render::InstanceCandidateIndexMask;
-            match = candidate < culled.Size() && culled[candidate] == indices[index];
+            match = candidate < culled.Size() &&
+                    (culled[candidate] & ~render::InstanceCullAlwaysVisibleBit) == indices[index];
         }
 
         return match;
@@ -238,6 +243,76 @@ TEST(InstanceGroupBatch_TranslucentGroupSortsAsOne) {
     CHECK(bench.indices[0] == bench.SlotGpuRow(0) && bench.indices[3] == bench.SlotGpuRow(2));
     REQUIRE(build(Vec3d(4000.0, 0.0, 0.0)) && bench.batches.Size() == 3);
     CHECK(bench.indices[0] == bench.gpu.GpuRowOf(1) && bench.batches[1].count == 3);
+}
+
+// 반투명 묶음의 후보 번호와 소속이다(27.10절). 번호는 판정 후보 목록과 같고, 목록에 없는 행과
+// 깊이를 보지 않는 머티리얼은 표지 없이 뽑는다.
+TEST(InstanceGroupBatch_TranslucentCandidates) {
+    constexpr uint32 Final = render::InstanceCandidateFinalGroup;
+    constexpr uint32 Always = Final | render::InstanceCandidateAlwaysSelected;
+    using material::TranslucencyPass;
+    using render::RenderOcclusionTest;
+    struct Case {
+        TranslucencyPass translucencyPass;
+        RenderOcclusionTest test;
+        uint32 group;
+    };
+
+    const Case cases[] = {
+        {TranslucencyPass::AfterDepthOfField, RenderOcclusionTest::Automatic, Final},
+        {TranslucencyPass::BeforeDepthOfField, RenderOcclusionTest::Automatic, Final},
+        {TranslucencyPass::AfterMotionBlur, RenderOcclusionTest::Automatic, Always},
+        {TranslucencyPass::AfterMotionBlur, RenderOcclusionTest::Never, Always},
+        {TranslucencyPass::AfterMotionBlur, RenderOcclusionTest::Always, Final}};
+    for (const Case& test : cases) {
+        SystemAllocator allocator;
+        renderer_test::TestMaterialOptions options;
+        options.blendMode = BlendMode::Translucent;
+        options.translucencyPass = test.translucencyPass;
+        const renderer_test::TestMaterial glass(allocator, options);
+        BatchScene bench;
+        REQUIRE(bench.ready);
+        const render::RenderMaterialId glassId{SlotHandle{1, 1}};
+        REQUIRE(glass.ready && bench.materials.table.Add(glassId, glass.Desc()));
+        REQUIRE(bench.Fill(Span<const render::RenderMaterialId>(&glassId, 1), test.test));
+        const auto build = [&bench](const DrawRows* candidateRows) noexcept {
+            bench.indices.Clear();
+            bench.candidates.Clear();
+            bench.batches.Clear();
+            return render::AppendTranslucentBatches(
+                       bench.scene, bench.gpu, Rows, MeshPass::Translucent, Vec3d(), 1024,
+                       bench.allocator, bench.indices, bench.batches, &bench.candidates, 0, nullptr,
+                       false, {},
+                       render::TranslucentCullInputs{candidateRows, &bench.materials.table})
+                .IsOk();
+        };
+        // 묶음의 뒤집히지 않은 자리 0, 3, 69, 뒤집힌 자리 2, 낱개 행의 순서다.
+        const DrawRows all(Rows);
+        REQUIRE(build(&all) && bench.indices.Size() == 5);
+        CHECK(bench.Is(0, bench.SlotGpuRow(0), 0u | test.group));
+        CHECK(bench.Is(1, bench.SlotGpuRow(3), 2u | test.group));
+        CHECK(bench.Is(2, bench.SlotGpuRow(69), 3u | test.group));
+        CHECK(bench.Is(3, bench.SlotGpuRow(2), 1u | test.group));
+        CHECK(bench.Is(4, bench.gpu.GpuRowOf(1), 4u | test.group));
+        CHECK(bench.CandidatesMatch(all));
+
+        // 앞 행이 후보에서 빠지면(Polyte 행처럼) 뒤 행의 번호가 당겨진다.
+        const uint32 last[] = {1};
+        const DrawRows onlyLast(last);
+        REQUIRE(build(&onlyLast) && bench.indices.Size() == 5);
+        for (usize index = 0; index < 4; ++index) {
+            CHECK((bench.candidates[index] & ~render::InstanceCandidateIndexMask) == Always);
+        }
+
+        CHECK(bench.Is(4, bench.gpu.GpuRowOf(1), 0u | test.group));
+
+        // 뒤 행이 빠진다.
+        const uint32 first[] = {0};
+        const DrawRows onlyFirst(first);
+        REQUIRE(build(&onlyFirst) && bench.indices.Size() == 5);
+        CHECK(bench.Is(3, bench.SlotGpuRow(2), 1u | test.group));
+        CHECK((bench.candidates[4] & ~render::InstanceCandidateIndexMask) == Always);
+    }
 }
 
 namespace {

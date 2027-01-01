@@ -159,6 +159,9 @@ TEST(PolyteCullCounters_DecodesThePlaces) {
     CHECK(counters.bricks == 0x01000000u + polyte_layout::PolyteStateBricks);
     CHECK(counters.softwareTriangles == 0x01000000u + polyte_layout::PolyteStateSoftwareTriangles);
     CHECK(counters.hardwareTriangles == 0x01000000u + polyte_layout::PolyteStateHardwareTriangles);
+    CHECK(counters.hiddenInstances == 0x01000000u + polyte_layout::PolyteStateHiddenInstances);
+    CHECK(counters.hiddenNodes == 0x01000000u + polyte_layout::PolyteStateHiddenNodes);
+    CHECK(counters.hiddenClusters == 0x01000000u + polyte_layout::PolyteStateHiddenClusters);
     CHECK(counters.instances == 0x01000000u + polyte_layout::PolyteStateInstances);
     CHECK(counters.postInstances == 0x01000000u + polyte_layout::PolyteStatePostInstances);
 }

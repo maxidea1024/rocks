@@ -308,10 +308,12 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
 
     // 양면 그림자, 거리장 조명, 간접 조명, stencil 쓰기 마스크도 component의 값이 그대로 간다.
     CHECK(!heldOut->desc.castShadowTwoSided && heldOut->desc.affectDistanceFieldLighting);
+    CHECK(heldOut->desc.shadowCacheBehavior == render::RenderShadowCacheBehavior::Auto);
     CHECK(heldOut->desc.affectDynamicIndirectLighting);
     CHECK(heldOut->desc.customDepthStencilMask == render::RenderStencilMask::Default);
     REQUIRE(rig.On(pair.components[1], [](TerrainComponent& value) noexcept {
         value.SetCastShadowAsTwoSided(true);
+        value.SetShadowCacheBehavior(ShadowCacheBehavior::Always);
         value.SetAffectDistanceFieldLighting(false);
         value.SetAffectDynamicIndirectLighting(false);
         return value.SetCustomDepthStencilWriteMask(RendererStencilMask::Mask8);
@@ -320,6 +322,7 @@ TEST(Terrain_RenderSendVisibilityAndShadow) {
     const SendFakeScene::Item* masked = rig.scene.Find(SendPairBases[1]);
     REQUIRE(masked != nullptr);
     CHECK(masked->desc.castShadowTwoSided && !masked->desc.affectDistanceFieldLighting);
+    CHECK(masked->desc.shadowCacheBehavior == render::RenderShadowCacheBehavior::Always);
     CHECK(!masked->desc.affectDynamicIndirectLighting);
     CHECK(masked->desc.customDepthStencilMask == render::RenderStencilMask::Mask8);
     CHECK(rig.scene.Count(SendCall::RemoveComponent) == removed);

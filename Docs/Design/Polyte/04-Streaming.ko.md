@@ -7,7 +7,7 @@
 | `PolytePages` | page 내용. raw 버퍼 | 스트리밍 page는 `render.polyte.streaming.pool_mb`(기본 512)까지, 루트 page는 따로 더한다. 합은 장치의 `storageBufferBytes`를 넘지 못한다 |
 | `PolyteHierarchy` | 모든 메시의 계층 노드(노드마다 uint4 열여섯)와 스킨 메시의 본 목록(8.3절) | 필요에 따라 자란다 |
 | `PolyteMeshes` | 메시마다 uint4 하나: 계층의 첫 노드, 계층 깊이, 대체 메시의 오차(cm, float의 bit), 형식 | 필요에 따라 자란다 |
-| `PolyteLeaves` | cluster마다 "지금은 잎" bit 하나(4.4절) | `PolytePages`와 함께 자란다 |
+| `PolyteLeaves` | cluster마다 "지금은 잎" bit와 "더 자세한 것은 오지 않는다" bit(4.4절) | `PolytePages`와 함께 자란다 |
 
 한 묶음의 조각은 이어진 page에 있으므로 잎 칸 하나가 page 범위를 바로 적는다. 범위 표는 두지 않는다.
 
@@ -66,6 +66,8 @@ page 하나가 올라오면 세 가지를 같은 프레임에 바꾼다.
 bit가 선 cluster는 오차가 커도 그린다. 메시에 더 자세한 cluster가 없는 것과 아직 올라오지 않은 것이 모두 여기에 든다. 그래서 없는 page 때문에 구멍이 생기지 않는다. 세 변경이 한 프레임에 함께 보이므로 부모와 자식이 함께 그려지는 프레임도 없다.
 
 UE는 page 안의 플래그를 compute로 고친다(`FStreamingManager`의 fixup). Rocks는 bit를 따로 둔다. 그러면 page 내용이 올라온 뒤 바뀌지 않고, 고치기 pass도 없고, 상태 전체를 CPU에서 시험할 수 있다. 비용은 32 KiB마다 44 byte다(PYD13).
+
+두 번째 bit는 읽지 못해 포기한 page를 기다리는 cluster에 선다. 가상 그림자가 더 자세한 단계를 기다릴 cluster를 가리는 데 쓴다(VirtualShadows 9.6절). page를 포기할 때 세우고, 그 cluster의 page가 내려갔다 다시 올라오면 그때 다시 세운다. 같은 크기만큼 더 쓴다.
 
 ## 4.5 자리가 모자랄 때
 

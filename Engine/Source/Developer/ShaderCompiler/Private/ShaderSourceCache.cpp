@@ -1,52 +1,45 @@
-#include <ShaderCompiler/ShaderSourceCache.h>
+#include "ShaderLexedSource.h"
 
-#include "ShaderPreprocessorInternal.h"
 #include <Base/PlacementNew.h>
-#include <Core/Containers/Array.h>
-#include <Core/Containers/HashMap.h>
-#include <Core/Text/String.h>
-#include <Platform/Sync.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Platform/Memory.h>
 
-// 셰이더 원문 캐시(Docs/Design/ShaderSystem 16.6절 SSD98)다. 규칙은 공개 헤더 주석을 따른다.
+// 셰이더 원문 캐시(Docs/Design/ShaderSystem 16.6절 SSD98, 16.10절 SSD123)다. 규칙은 공개 헤더
+// 주석을 따른다.
 namespace rocks::shader {
 
-namespace source_cache_detail {
-
-// 항목 하나의 저장소다. 넣은 뒤에는 바뀌지 않는다(잠금 없이 읽는다).
-struct Entry {
-    explicit Entry(Allocator& allocator) noexcept : path(allocator), arena(allocator) {
-    }
-
-    String path;
-    preprocess_detail::TextArena arena;
-    ShaderSourceCacheEntry value;
-};
-
-} // namespace source_cache_detail
+using preprocess_detail::CachedSource;
+using preprocess_detail::SymbolTable;
 
 struct ShaderSourceCache::State {
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), entries(allocator), index(allocator) {
+        : allocator(allocator), symbols(allocator), entries(allocator), index(allocator) {
     }
 
     ~State() noexcept {
-        for (source_cache_detail::Entry* entry : entries) {
-            entry->~Entry();
-            (void)allocator.Deallocate(entry);
+        for (CachedSource* entry : entries) {
+            Destroy(entry);
         }
     }
 
+    void Destroy(CachedSource* entry) noexcept {
+        entry->~CachedSource();
+        (void)allocator.Deallocate(entry);
+    }
+
     Allocator& allocator;
+    SymbolTable symbols;
     platform::Mutex mutex;
-    Array<source_cache_detail::Entry*> entries;
-    // 항목 경로(항목 저장소를 빌린 view) → entries 색인이다.
+    Array<CachedSource*> entries;
+    // 항목의 열쇠(항목 저장소를 빌린 view) → entries 색인이다.
     HashMap<StringView, uint32> index;
+    // 항목이 쥔 메모리의 합이다.
+    usize bytes = 0;
 };
 
 ShaderSourceCache::ShaderSourceCache(const ShaderSourceTree& tree, Allocator& allocator,
-                                     usize fileBytes) noexcept
-    : tree_(tree), allocator_(allocator), fileBytes_(fileBytes) {
+                                     usize fileBytes, usize cacheBytes) noexcept
+    : tree_(tree), allocator_(allocator), fileBytes_(fileBytes), cacheBytes_(cacheBytes) {
     auto memory = allocator_.Allocate(sizeof(State), alignof(State));
     if (memory) {
         state_ = ::new (memory.Value()) State(allocator_);
@@ -60,6 +53,14 @@ ShaderSourceCache::~ShaderSourceCache() noexcept {
     }
 }
 
+bool ShaderSourceCache::IsValid() const noexcept {
+    return state_ != nullptr && state_->symbols.IsValid();
+}
+
+SymbolTable& ShaderSourceCache::Symbols() noexcept {
+    return state_->symbols;
+}
+
 usize ShaderSourceCache::EntryCount() const noexcept {
     if (state_ == nullptr) {
         return 0;
@@ -69,64 +70,152 @@ usize ShaderSourceCache::EntryCount() const noexcept {
     return state_->entries.Size();
 }
 
-const ShaderSourceCacheEntry* ShaderSourceCache::Get(StringView virtualPath) noexcept {
-    using source_cache_detail::Entry;
+usize ShaderSourceCache::MemoryBytes() const noexcept {
     if (state_ == nullptr) {
-        return nullptr;
+        return 0;
     }
 
-    {
-        platform::LockGuard lock(state_->mutex);
-        if (const uint32* found = state_->index.Find(virtualPath)) {
-            return &state_->entries[*found]->value;
-        }
-    }
+    platform::LockGuard lock(state_->mutex);
+    return state_->bytes;
+}
 
-    // 잠금 밖에서 읽고 정규화한다(파일 읽기가 다른 경로의 조회를 막지 않는다).
-    auto memory = allocator_.Allocate(sizeof(Entry), alignof(Entry));
+CachedSource* ShaderSourceCache::Find(StringView key) const noexcept {
+    platform::LockGuard lock(state_->mutex);
+    const uint32* found = state_->index.Find(key);
+    return found != nullptr ? state_->entries[*found] : nullptr;
+}
+
+CachedSource* ShaderSourceCache::Make(StringView key, StringView virtualPath) noexcept {
+    auto memory = allocator_.Allocate(sizeof(CachedSource), alignof(CachedSource));
     if (!memory) {
         return nullptr;
     }
 
-    Entry* entry = ::new (memory.Value()) Entry(allocator_);
-    auto release = [&]() noexcept {
-        entry->~Entry();
-        (void)allocator_.Deallocate(entry);
-    };
+    CachedSource* made = ::new (memory.Value()) CachedSource(allocator_);
+    if (!made->lexed.arena.Copy(key, made->key)) {
+        state_->Destroy(made);
+        return nullptr;
+    }
 
-    if (!entry->path.TryAssign(virtualPath)) {
-        release();
+    // 열쇠는 경로로 시작한다.
+    made->path = StringView(made->key.Data(), virtualPath.ByteCount());
+    return made;
+}
+
+const CachedSource* ShaderSourceCache::Add(CachedSource* made, bool& transient) noexcept {
+    const usize bytes = sizeof(CachedSource) + made->lexed.MemoryBytes();
+    platform::LockGuard lock(state_->mutex);
+    if (const uint32* found = state_->index.Find(made->key)) {
+        // 다른 스레드가 먼저 넣었다(같은 원문이라 결과가 같다 — 먼저 넣은 쪽을 쓴다).
+        state_->Destroy(made);
+        return state_->entries[*found];
+    }
+
+    if (bytes > cacheBytes_ || state_->bytes > cacheBytes_ - bytes) {
+        transient = true;
+        return made;
+    }
+
+    const uint32 slot = static_cast<uint32>(state_->entries.Size());
+    if (!state_->entries.TryPushBack(made)) {
+        state_->Destroy(made);
+        return nullptr;
+    }
+
+    if (!state_->index.Insert(made->key, slot)) {
+        (void)state_->entries.TryPopBack();
+        state_->Destroy(made);
+        return nullptr;
+    }
+
+    state_->bytes += bytes;
+    return made;
+}
+
+void ShaderSourceCache::Release(const CachedSource* source) noexcept {
+    state_->Destroy(const_cast<CachedSource*>(source));
+}
+
+const CachedSource* ShaderSourceCache::GetFile(StringView virtualPath, bool& transient) noexcept {
+    transient = false;
+    if (const CachedSource* found = Find(virtualPath)) {
+        return found;
+    }
+
+    // 잠금 밖에서 읽고 나눈다(파일 읽기가 다른 경로의 조회를 막지 않는다).
+    CachedSource* made = Make(virtualPath, virtualPath);
+    if (made == nullptr) {
         return nullptr;
     }
 
     Array<uint8> bytes(allocator_);
-    entry->value.loadStatus = tree_.Load(entry->path.View(), bytes, fileBytes_);
-    if (entry->value.loadStatus) {
-        entry->value.hash = ContentHasher::Hash(bytes.View());
-        entry->value.normalizeStatus = preprocess_detail::NormalizeSource(
-            bytes.View(), entry->path.View(), entry->arena, entry->value.text);
+    made->loadStatus = tree_.Load(made->path, bytes, fileBytes_);
+    if (made->loadStatus) {
+        made->hash = ContentHasher::Hash(bytes.View());
+        preprocess_detail::TextArena arena(allocator_);
+        StringView text;
+        made->normalizeStatus =
+            preprocess_detail::NormalizeSource(bytes.View(), made->path, arena, text);
+        if (made->normalizeStatus && !preprocess_detail::LexSource(allocator_, state_->symbols,
+                                                                   made->path, text, made->lexed)) {
+            state_->Destroy(made);
+            return nullptr;
+        }
     }
 
-    platform::LockGuard lock(state_->mutex);
-    if (const uint32* found = state_->index.Find(virtualPath)) {
-        // 다른 스레드가 먼저 넣었다(같은 파일이라 결과가 같다 — 먼저 넣은 쪽을 쓴다).
-        release();
-        return &state_->entries[*found]->value;
-    }
-
-    const uint32 slot = static_cast<uint32>(state_->entries.Size());
-    if (!state_->entries.TryPushBack(entry)) {
-        release();
+    // 메모리 부족은 원문의 성질이 아니므로 캐시에 남기지 않는다.
+    if (made->loadStatus.code == ShaderSourceError::OutOfMemory ||
+        made->normalizeStatus.code == ShaderSourceError::OutOfMemory) {
+        state_->Destroy(made);
         return nullptr;
     }
 
-    if (!state_->index.Insert(entry->path.View(), slot)) {
-        (void)state_->entries.TryRemoveAt(slot);
-        release();
+    return Add(made, transient);
+}
+
+const CachedSource* ShaderSourceCache::GetGenerated(StringView virtualPath, StringView contents,
+                                                    bool& transient) noexcept {
+    transient = false;
+    const Span<const uint8> bytes(reinterpret_cast<const uint8*>(contents.Data()),
+                                  contents.ByteCount());
+    const ContentHash hash = ContentHasher::Hash(bytes);
+
+    // 열쇠는 경로 + NUL + 내용 해시다(가상 경로에는 NUL이 없어 트리 파일의 열쇠와 겹치지 않는다).
+    char key[MaxShaderVirtualPathBytes + 1 + sizeof(ContentHash)];
+    if (virtualPath.ByteCount() > MaxShaderVirtualPathBytes) {
         return nullptr;
     }
 
-    return &entry->value;
+    platform::MemoryCopy(key, virtualPath.Data(), virtualPath.ByteCount());
+    key[virtualPath.ByteCount()] = '\0';
+    platform::MemoryCopy(key + virtualPath.ByteCount() + 1, &hash, sizeof(hash));
+    const StringView keyView(key, virtualPath.ByteCount() + 1 + sizeof(hash));
+    if (const CachedSource* found = Find(keyView)) {
+        return found;
+    }
+
+    CachedSource* made = Make(keyView, virtualPath);
+    if (made == nullptr) {
+        return nullptr;
+    }
+
+    made->hash = hash;
+    preprocess_detail::TextArena arena(allocator_);
+    StringView text;
+    made->normalizeStatus = preprocess_detail::NormalizeSource(bytes, made->path, arena, text);
+    if (made->normalizeStatus &&
+        !preprocess_detail::LexSource(allocator_, state_->symbols, made->path, text, made->lexed)) {
+        state_->Destroy(made);
+        return nullptr;
+    }
+
+    // 메모리 부족은 원문의 성질이 아니므로 캐시에 남기지 않는다.
+    if (made->normalizeStatus.code == ShaderSourceError::OutOfMemory) {
+        state_->Destroy(made);
+        return nullptr;
+    }
+
+    return Add(made, transient);
 }
 
 } // namespace rocks::shader

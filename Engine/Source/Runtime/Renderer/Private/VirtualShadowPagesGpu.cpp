@@ -10,6 +10,7 @@
 #include <Renderer/RendererLog.h>
 #include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowPoolPressure.h>
 #include <Renderer/VirtualShadowScreen.h>
 #include <Renderer/VirtualShadowSettings.h>
 #include <RendererShaders/VirtualShadowShaderParameters.h>
@@ -55,9 +56,12 @@ constexpr char BoardLabel[] = "VirtualShadowStats";
 // 셰이더의 thread group 크기다(VirtualShadow*.rsf).
 constexpr uint32 PageGroupThreads = 128;
 constexpr uint32 SmallGroupThreads = 64;
-// 셰이더의 VirtualShadowRunFirst, VirtualShadowRunReset이다.
+// 셰이더의 VirtualShadowRunFirst, VirtualShadowRunReset, VirtualShadowRunRedraw,
+// VirtualShadowRunResetHzb다.
 constexpr uint32 RunFirst = 1;
 constexpr uint32 RunReset = 2;
+constexpr uint32 RunRedraw = 4;
+constexpr uint32 RunResetHzb = 8;
 // 통계 판의 가로 칸이다: 줄 수 있던 페이지, 표에 없던 요청, 받지 못한 요청, 초기화한 페이지.
 constexpr uint32 BoardWidth = 4;
 
@@ -70,6 +74,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[4] = VirtualShadowPreviousOrderName;
     names.bufferViews[5] = VirtualShadowOffsetsName;
     names.bufferViews[6] = VirtualShadowInvalidationsName;
+    names.bufferViews[7] = VirtualShadowRedrawName;
     names.writableBuffers[0] = VirtualShadowRecordsName;
     names.writableBuffers[1] = VirtualShadowOrderName;
     names.writableBuffers[2] = VirtualShadowTableName;
@@ -199,9 +204,12 @@ Result<GraphBufferView> UploadRemaps(RenderGraph& graph,
         "VirtualShadowRemaps");
 }
 
-Result<GraphBufferView> UploadMarks(RenderGraph& graph,
-                                    Span<const VirtualShadowPageMark> marks) noexcept {
-    auto words = graph.Arena().TryNewArray<uint32>(marks.Size() * layout::VirtualShadowMarkWords);
+// 페이지의 표시 뒤에 칸의 표시를 잇는다. GPU는 둘 다 칸으로 센다.
+Result<GraphBufferView> UploadMarks(RenderGraph& graph, Span<const VirtualShadowPageMark> marks,
+                                    Span<const VirtualShadowCellMark> cells) noexcept {
+    constexpr uint32 Cells = layout::VirtualShadowMaskCells;
+    auto words = graph.Arena().TryNewArray<uint32>((marks.Size() + cells.Size()) *
+                                                   layout::VirtualShadowMarkWords);
     if (!words) {
         return Result<GraphBufferView>::Failure(words.Error());
     }
@@ -213,8 +221,18 @@ Result<GraphBufferView> UploadMarks(RenderGraph& graph,
         uint32* const row = words.Value().Data() + number * layout::VirtualShadowMarkWords;
         row[0] = mark.map;
         row[1] = mark.mip | flags << 8;
-        row[2] = mark.firstX | mark.firstY << 8 | mark.lastX << 16 | mark.lastY << 24;
-        row[3] = 0;
+        row[2] = mark.firstX * Cells | mark.firstY * Cells << 16;
+        row[3] = (mark.lastX * Cells + Cells - 1) | (mark.lastY * Cells + Cells - 1) << 16;
+    }
+
+    for (usize number = 0; number < cells.Size(); ++number) {
+        const VirtualShadowCellMark& mark = cells[number];
+        uint32* const row =
+            words.Value().Data() + (marks.Size() + number) * layout::VirtualShadowMarkWords;
+        row[0] = mark.map;
+        row[1] = 0;
+        row[2] = mark.firstX | mark.firstY << 16;
+        row[3] = mark.lastX | mark.lastY << 16;
     }
 
     return engine_compute::UploadRawBuffer(
@@ -264,7 +282,8 @@ Result<GraphBufferView> UploadInvalidations(RenderGraph& graph,
 } // namespace virtual_shadow_pages_gpu
 
 VirtualShadowPagesGpu::VirtualShadowPagesGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
+    : allocator_(&allocator), redraw_(allocator), hzb_(allocator),
+      board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
 }
 
 Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
@@ -297,6 +316,14 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
         *request.pass = Move(pass.Value());
     }
 
+    if (auto redraw = redraw_.Open(shaders); !redraw) {
+        return redraw;
+    }
+
+    if (auto hzb = hzb_.Open(shaders); !hzb) {
+        return hzb;
+    }
+
     shaders_ = Move(opened);
     return Result<void>::Success();
 }
@@ -304,14 +331,17 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
 void VirtualShadowPagesGpu::Collect(graphics::Device& device) noexcept {
     StatsBoardInfo info;
     while (board_.TryRead(device, info)) {
-        ReadStats(info.capacity, board_.Words());
+        ReadStats(info, board_.Words());
     }
 }
 
-void VirtualShadowPagesGpu::ReadStats(uint32 poolPages, Span<const uint32> words) noexcept {
+void VirtualShadowPagesGpu::ReadStats(const StatsBoardInfo& info,
+                                      Span<const uint32> words) noexcept {
     constexpr usize Width = virtual_shadow_pages_gpu::BoardWidth;
     VirtualShadowPageStats stats;
-    stats.poolPages = poolPages;
+    stats.frame = info.frame;
+    stats.poolPages = info.capacity;
+    stats.poolBias = info.bias;
     for (usize start = 0; start < words.Size(); start += Width) {
         const Span<const uint32> row = words.Slice(start, Width);
         const uint32 given = row[1] - row[2];
@@ -319,19 +349,24 @@ void VirtualShadowPagesGpu::ReadStats(uint32 poolPages, Span<const uint32> words
         stats.failedRequests += row[2];
         stats.initializedPages += row[3];
         // 마지막 실행이 끝났을 때 줄 수 없는 페이지가 이 프레임에 쓴 것이다.
-        stats.usedPages = poolPages - row[0] + given;
+        stats.usedPages = info.capacity - row[0] + given;
     }
 
     stats_ = stats;
-    if (stats.failedRequests != 0 && !overflowReported_) {
-        Log::Warning(LogRenderer,
-                     "The virtual shadow pool of {Pool} pages is full: {Failed} pages were not "
-                     "drawn, so their shadows are coarser. Raise render.virtual_shadows.max_pages "
-                     "or lower the shadow resolution",
-                     stats.poolPages, stats.failedRequests);
+    // 해상도를 낮출 수 있는 동안은 몇 프레임 안에 스스로 풀린다.
+    const bool full = stats.failedRequests != 0;
+    if (full && !overflowReported_ && stats.poolBias >= VirtualShadowMaxPoolBias) {
+        overflowReported_ = true;
+        Log::Warning(
+            LogRenderer,
+            "The virtual shadow pool of {Pool} pages is full even with every shadow {Bias} "
+            "levels coarser: {Failed} pages were not drawn, so their shadows are coarser "
+            "still or missing. Raise render.virtual_shadows.max_pages or lower the shadow "
+            "resolution",
+            stats.poolPages, stats.poolBias, stats.failedRequests);
     }
 
-    overflowReported_ = stats.failedRequests != 0;
+    overflowReported_ = overflowReported_ && full;
 }
 
 void VirtualShadowPagesGpu::RequestReadback(const SceneGpuFrame& frame) noexcept {
@@ -344,6 +379,7 @@ void VirtualShadowPagesGpu::ReleasePool(Array<RenderHandle>& retired) noexcept {
     HandBackResource(orderHandle_, retired, OrderLabel);
     HandBackResource(depthsHandle_, retired, DepthsLabel);
     HandBackResource(tableHandle_, retired, TableLabel);
+    redraw_.Release(retired);
     poolPages_ = 0;
     complete_ = false;
 }
@@ -352,6 +388,7 @@ void VirtualShadowPagesGpu::Release(graphics::Device& device,
                                     Array<RenderHandle>& retired) noexcept {
     board_.Release(device, retired);
     ReleasePool(retired);
+    hzb_.Release(retired);
     step_ = Step::Idle;
     stats_ = VirtualShadowPageStats{};
 }
@@ -453,8 +490,8 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
              inputs.maps->Serial() != lastSerial_ + 1 ||
              !IsReadyResource(frame.handles, recordsHandle_) ||
              !IsReadyResource(frame.handles, orderHandle_) ||
-             !IsReadyResource(frame.handles, depthsHandle_);
-    discards_ = reset_ || inputs.discardAll;
+             !IsReadyResource(frame.handles, depthsHandle_) ||
+             !IsReadyResource(frame.handles, redraw_.Handle());
     complete_ = false;
     step_ = Step::Idle;
     inputs_ = inputs;
@@ -463,6 +500,15 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
     previous_ = VirtualShadowReads{};
     if (auto prepared = PreparePool(frame); !prepared) {
         return prepared;
+    }
+
+    if (auto planned = redraw_.BeginFrame(frame, inputs.poolPages, inputs.frame, reset_);
+        !planned) {
+        return planned;
+    }
+
+    if (auto opened = hzb_.BeginFrame(frame, inputs.poolPages, inputs.occlusion); !opened) {
+        return opened;
     }
 
     if (auto imported = ImportPreviousTable(frame); !imported) {
@@ -577,11 +623,14 @@ VirtualShadowPagesGpu::BeginView(const SceneGpuFrame& frame, uint32 view,
     buffers.table = table_;
     buffers.records = records_;
     buffers.depths = depths_;
+    buffers.redraw = &redraw_;
+    buffers.hzb = hzb_.View();
     return Out::Success(buffers);
 }
 
 Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
-                                              Span<const VirtualShadowPageMark> marks) noexcept {
+                                              Span<const VirtualShadowPageMark> marks,
+                                              Span<const VirtualShadowCellMark> cells) noexcept {
     using namespace virtual_shadow_pages_gpu;
     RenderGraph& graph = frame.graph;
     const uint32 pages = inputs_.poolPages;
@@ -592,11 +641,15 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     const uint32 requestCounts = 2 * blocks + 1;
     auto order = radia_lighting::CreateRawBuffer(
         graph, uint64{layout::VirtualShadowOrderPages} + pages, OrderLabel);
-    auto markRows = UploadMarks(graph, marks);
+    auto markRows = UploadMarks(graph, marks, cells);
+    const uint32 markCount = static_cast<uint32>(marks.Size() + cells.Size());
     const bool first = runIndex_ == 0;
-    // 풀을 처음부터 다시 시작하면 버릴 것이 없다. 뒤 실행은 첫 실행이 이미 버린 것을 이어받는다.
+    // 풀을 처음부터 다시 시작하거나 모두 다시 그리면 고를 것이 없다. 뒤 실행은 첫 실행이 이미 버린
+    // 것을 이어받는다.
+    const bool redraws = inputs_.redrawAll && !reset_;
     const Span<const VirtualShadowInvalidation> stale =
-        first && !discards_ ? inputs_.invalidations : Span<const VirtualShadowInvalidation>{};
+        first && !reset_ && !redraws ? inputs_.invalidations
+                                     : Span<const VirtualShadowInvalidation>{};
     auto staleRows = UploadInvalidations(graph, stale, run_.camera);
     auto groupCounts = CreateUintBuffer(graph, pageCounts, "VirtualShadowPageCounts");
     auto blockCounts = CreateUintBuffer(graph, requestCounts, "VirtualShadowRequestCounts");
@@ -645,6 +698,7 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     shared.virtualShadowRemaps.view = remaps_;
     shared.virtualShadowMarks.view = markRows.Value();
     shared.virtualShadowInvalidations.view = staleRows.Value();
+    shared.virtualShadowRedraw.view = redraw_.View();
     shared.virtualShadowPreviousOrder.view = previousOrder;
     shared.virtualShadowRecords.view = views.Write(records_);
     shared.virtualShadowOrder.view = views.Write(order.Value());
@@ -664,27 +718,32 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
     pageParameters->virtualShadowCounts.view = groupCounts.Value().write;
     requestParameters->virtualShadowCounts.view = blockCounts.Value().write;
 
-    const uint32 flags = (first ? RunFirst : 0u) | (first && discards_ ? RunReset : 0u);
+    const uint32 flags = (first ? RunFirst : 0u) | (first && reset_ ? RunReset : 0u) |
+                         (first && redraws ? RunRedraw : 0u) |
+                         (first && hzb_.IsNew() ? RunResetHzb : 0u);
     VirtualShadowPageConstants constants{};
-    constants.virtualShadowPool = shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages),
-                                                      blocks, static_cast<uint32>(marks.Size())};
+    constants.virtualShadowPool =
+        shader::ShaderUint4{pages, VirtualShadowPoolRowPages(pages), blocks, markCount};
     constants.virtualShadowRun = shader::ShaderUint4{numbers_.run, numbers_.frameFirst,
                                                      numbers_.previousFrameFirst, numbers_.expired};
     constants.virtualShadowFrame = shader::ShaderUint4{
         run_.view, inputs_.frame, static_cast<uint32>(inputs_.maps->Remaps().Size()), flags};
+    const VirtualShadowPageWindow lodWindow =
+        VirtualShadowLodWindowOf(pages, inputs_.maps->Serial());
     constants.virtualShadowCache = shader::ShaderUint4{
         static_cast<uint32>(stale.Size()),
-        static_cast<uint32>(inputs_.maps->Serial() % layout::VirtualShadowTurnCount), 0, 0};
+        static_cast<uint32>(inputs_.maps->Serial() % layout::VirtualShadowTurnCount),
+        inputs_.polyteRevision,
+        lodWindow.first | lodWindow.count << layout::VirtualShadowLodWindowCountShift};
     auto kept = graph.Arena().TryNew<VirtualShadowPageConstants>(constants);
     if (!kept) {
         return Result<void>::Failure(kept.Error());
     }
 
     Recorder recorder(frame, constants);
-    if (!marks.IsEmpty()) {
-        recorder.Dispatch(
-            shaders_.mark, pageParameters, MarkPassName,
-            WrapGroupCount(GroupsFor(static_cast<uint32>(marks.Size()), SmallGroupThreads)));
+    if (markCount != 0) {
+        recorder.Dispatch(shaders_.mark, pageParameters, MarkPassName,
+                          WrapGroupCount(GroupsFor(markCount, SmallGroupThreads)));
     }
 
     if (!stale.IsEmpty()) {
@@ -722,19 +781,29 @@ Result<void> VirtualShadowPagesGpu::RecordRun(const SceneGpuFrame& frame,
 }
 
 Result<void> VirtualShadowPagesGpu::FinishView(const SceneGpuFrame& frame,
-                                               Span<const VirtualShadowPageMark> marks) noexcept {
+                                               Span<const VirtualShadowPageMark> marks,
+                                               Span<const VirtualShadowCellMark> cells) noexcept {
     if (step_ != Step::View) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     step_ = Step::Idle;
-    if (auto recorded = RecordRun(frame, marks); !recorded) {
+    if (auto recorded = RecordRun(frame, marks, cells); !recorded) {
         return recorded;
     }
 
     ++runIndex_;
     step_ = Step::Frame;
     return Result<void>::Success();
+}
+
+Result<void> VirtualShadowPagesGpu::BuildHzb(const SceneGpuFrame& frame, bool last) noexcept {
+    if (step_ != Step::Frame || run_.parameters == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return hzb_.IsReady() ? hzb_.Build(frame, {run_.maps, records_, depths_, last})
+                          : Result<void>::Success();
 }
 
 Result<void> VirtualShadowPagesGpu::MergeView(const SceneGpuFrame& frame) noexcept {
@@ -774,7 +843,8 @@ Result<void> VirtualShadowPagesGpu::EndFrame(const SceneGpuFrame& frame) noexcep
     HandBackResource(tableHandle_, frame.retired, TableLabel);
     tableHandle_ = table.Value();
     lastFrame_ = inputs_.frame;
-    const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages};
+    const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages, inputs_.frame,
+                              inputs_.poolBias};
     if (auto exported = board_.Export(frame, info); !exported) {
         return exported;
     }

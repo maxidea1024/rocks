@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Math/Vector3.h>
 #include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowRedrawReference.h>
 
 namespace rocks::render {
 
@@ -49,6 +50,8 @@ public:
         uint32 y = 0;
         uint32 requested = 0;
         uint32 drawn = 0;
+        // 정적 층을 마지막으로 그린 프레임이다.
+        uint32 staticDrawn = 0;
         // 비어 있으면 거짓이다. 나머지는 Shared/VirtualShadowPageLayout.h의 같은 이름의 bit다.
         bool used = false;
         bool staticValid = false;
@@ -58,6 +61,21 @@ public:
         bool dynamicClean = false;
         bool drawnDetail = false;
         bool coarseRequest = false;
+        bool staticLodPending = false;
+        bool dynamicLodPending = false;
+        // 위의 둘을 적을 때까지 올라온 Polyte page의 번호다.
+        uint32 staticLodPage = 0;
+        uint32 dynamicLodPage = 0;
+        // HZB의 상태(VirtualShadowHzbReady, VirtualShadowHzbPrevious, VirtualShadowHzbChanged)다.
+        bool hzbReady = false;
+        bool hzbPrevious = false;
+        bool hzbChanged = false;
+    };
+
+    // HZB를 만들 페이지다. staticLayer면 정적 층으로 만든다.
+    struct HzbPage {
+        uint32 page = 0;
+        bool staticLayer = false;
     };
 
     // 초기화할 페이지다. mode는 VirtualShadowInitBoth, VirtualShadowInitDynamic,
@@ -84,6 +102,47 @@ public:
     // 제자리에서 변하는 물체가 덮은 것으로 적는다(9.4절). 시험이 culling 대신 부른다.
     void MarkStale(uint32 page) noexcept {
         pages_[page].dynamicStale = true;
+    }
+
+    // page가 덜 올라와 성기게 그린 것으로 적는다(9.6절). 시험이 culling 대신 부른다.
+    void MarkLodPending(uint32 page, bool staticLayer, uint32 revision) noexcept {
+        Page& target = pages_[page];
+        (staticLayer ? target.staticLodPending : target.dynamicLodPending) = true;
+        (staticLayer ? target.staticLodPage : target.dynamicLodPage) = revision;
+    }
+
+    // Polyte가 그린 것으로 적는다. MarkDrawn에 HZB를 다시 만들어야 한다는 표시를 더한 것이다.
+    // usesStaticLayer는 그 페이지의 맵이 정적 층을 쓰는가다(11.2절).
+    void MarkPolyteDrawn(uint32 page, bool staticLayer, bool usesStaticLayer) noexcept {
+        MarkDrawn(page, staticLayer);
+        Page& target = pages_[page];
+        target.hzbChanged = target.hzbChanged || staticLayer || !usesStaticLayer;
+    }
+
+    // 페이지의 HZB 상태를 그대로 적는다. 시험이 GPU의 기록을 고쳐 쓸 때 함께 부른다. 쓰지 않는
+    // 페이지면 아무 일도 하지 않는다.
+    void SetHzbState(uint32 page, bool ready, bool previous, bool changed) noexcept {
+        Page& target = pages_[page];
+        if (target.used) {
+            target.hzbReady = ready;
+            target.hzbPrevious = previous;
+            target.hzbChanged = changed;
+        }
+    }
+
+    // HZB를 다시 만들 페이지를 모으고 만든 것으로 적는다. 차례는 페이지 번호의 차례다. last는 이
+    // 화면의 마지막 고르기인가다. 만드는 일 자체는 VirtualShadowHzbReference::Build가 한다. 오류:
+    // 할당 실패.
+    ROCKS_RENDERER_API Result<void> BuildHzbPages(Span<const VirtualShadowMap> maps, bool last,
+                                                  Array<HzbPage>& out) noexcept;
+
+    // 이 프레임에 그림자의 목록이 넘친 것으로 적는다(9.6절). 그 프레임의 첫 Run 뒤에 부른다.
+    void NoteOverflow() noexcept {
+        redraw_.NoteOverflow();
+    }
+
+    const VirtualShadowRedrawReference& Redraw() const noexcept {
+        return redraw_;
     }
 
     // 페이지 표(VirtualShadowLayout.h의 bit)와 플래그 버퍼다. GPU의 내용과 같아야 한다.
@@ -122,6 +181,11 @@ public:
         return failed_;
     }
 
+    // 더 자세한 단계를 기다리다 마지막 Run이 다시 그리기로 한 층의 수다(9.6절).
+    uint32 RefinedLayers() const noexcept {
+        return refinedLayers_;
+    }
+
 private:
     // 요청된 칸이다. 표와 같은 자리에 있다.
     struct Request {
@@ -134,9 +198,12 @@ private:
     Result<void> UpdatePages(const VirtualShadowPageRun& run) noexcept;
     Result<void> Allocate(const VirtualShadowPageRun& run) noexcept;
     void Link(const VirtualShadowPageRun& run) noexcept;
+    void MoveMask(const VirtualShadowPageRun& run, uint32 number, uint32 x, uint32 y,
+                  uint32 steps) noexcept;
     Result<void> Prepare(const VirtualShadowPageRun& run) noexcept;
 
     uint32 pageCount_;
+    VirtualShadowRedrawReference redraw_;
     bool started_ = false;
     Array<Page> pages_;
     Array<uint32> order_;
@@ -147,6 +214,7 @@ private:
     uint32 free_ = 0;
     uint32 wanted_ = 0;
     uint32 failed_ = 0;
+    uint32 refinedLayers_ = 0;
 };
 
 } // namespace rocks::render

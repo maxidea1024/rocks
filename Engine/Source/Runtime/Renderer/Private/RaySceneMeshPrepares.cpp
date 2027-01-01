@@ -85,8 +85,11 @@ bool RaySceneInstances::ArePreparedSectionsReady(const RenderMesh& mesh,
         const MeshSectionMaterial chosen =
             ChooseMeshSectionMaterial(materials, request.materials[section], false);
         isReady = isReady && chosen.choice != SectionMaterialChoice::Wait;
-        const RayOpacityUse use = RayOpacityUseOf(RayGeometryFlagsOf(chosen.material, pathTraced_),
-                                                  chosen.material, pathTraced_);
+        const RenderMeshSection& own = mesh.sections[section];
+        const uint32 flags =
+            RaySectionFlagsOf(RayGeometryFlagsOf(chosen.material, pathTraced_),
+                              !own.disabled && own.visibleInRayTracing, own.castShadow);
+        const RayOpacityUse use = RayOpacityUseOf(flags, chosen.material, pathTraced_);
         if (use == RayOpacityUse::None || !settings.opacity) {
             continue;
         }

@@ -1,0 +1,45 @@
+// 방향광 하나의 가상 그림자를 화면 마스크의 한 층에 쓴다(엔진 셰이더 타입 VirtualShadowDirectionalMaskCompute —
+// Docs/Design/VirtualShadows 10장). 화소마다 그림자 맵 안으로 광선 여러 개를 따라가 가려진 비율을 구한다. root 상수
+// VirtualShadowMaskRoot(C++ VirtualShadowMaskConstants).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowMaskConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowDirectionalMaskParameters.rsh"
+#define VIRTUAL_SHADOW_MAPS virtualShadowMaps
+#define VIRTUAL_SHADOW_POOL virtualShadowPool
+#define VIRTUAL_SHADOW_LIGHT_DATA virtualShadowLightData
+#include "/Engine/Private/VirtualShadow/VirtualShadowMaskPixel.rsh"
+
+float DirectionalVirtualShadow(uint2 viewPixel, uint layer) {
+    const uint lightIndex = VirtualShadowMaskRoot.virtualShadowMaskRun.x;
+    const VirtualShadowMaskPixel pixel = LoadVirtualShadowMaskPixel(viewPixel);
+    const VirtualShadowLight light = LoadVirtualShadowLight(lightIndex);
+    // 요청하지 않은 화소는 조명도 0이다.
+    if (!pixel.valid || light.map == 0u || !ReceivesVirtualShadow(light, pixel.receiver)) {
+        return 0.0;
+    }
+
+    // 그림자를 그리지 못한 프레임이다(8.6절).
+    if (!HasVirtualShadowMap(light.map - 1u)) {
+        return 1.0;
+    }
+
+    VirtualShadowTraceQuery query = MakeVirtualShadowTrace(viewPixel, layer);
+    StartVirtualShadowTrace(pixel, light.map - 1u, light.direction, query);
+
+    const uint base = lightIndex * ForwardLightFloat4Count;
+    const float sinRadius =
+        virtualShadowLightData[base + 3u].z * VirtualShadowMaskRoot.virtualShadowMaskScale.x;
+    const VirtualShadowTraceResult traced =
+        TraceDirectionalVirtualShadow(light.map - 1u, light.direction, sinRadius, query);
+    const float2 fadeSharpen = virtualShadowLightData[base + 6u].zw;
+    return FinishVirtualShadow(pixel, traced, fadeSharpen.y, fadeSharpen.x);
+}
+
+[numthreads(8, 8, 1)]
+void VirtualShadowDirectionalMaskCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (all(float2(threadId.xy) < renderSize)) {
+        const uint layer = VirtualShadowMaskRoot.virtualShadowMaskRun.y;
+        virtualShadowDirectionalMask[uint3(threadId.xy, layer)] = DirectionalVirtualShadow(threadId.xy, layer);
+    }
+}

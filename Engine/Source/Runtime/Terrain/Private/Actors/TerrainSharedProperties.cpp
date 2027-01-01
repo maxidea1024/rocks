@@ -64,6 +64,7 @@ namespace {
     X(castFarShadow, Overridable)                                                                  \
     X(castHiddenShadow, Overridable)                                                               \
     X(castShadowAsTwoSided, Overridable)                                                           \
+    X(shadowCacheBehavior, Overridable)                                                            \
     X(affectDistanceFieldLighting, Overridable)                                                    \
     X(affectDynamicIndirectLighting, Overridable)                                                  \
     X(lightingChannels, Overridable)                                                               \

@@ -8,6 +8,7 @@
 #include <Renderer/PolyteCullReference.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Shared/PolyteLayout.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 셰이더의 요청으로 page를 올리고 내리는 시험이다(Docs/Design/Polyte 4.2–4.5절).
@@ -487,6 +488,168 @@ TEST(PolyteRequests_FailedReadsReturnTheSpace) {
     // 포기한 page는 자리를 바라지 않는다.
     CHECK(stats.requestedPages == stats.streamingPages && stats.usedPages == stats.streamingPages);
     CHECK(CheckClosed(bench.gpu, bench.row, bench.mesh) < bench.mesh.finestTriangles);
+}
+
+// 가장 자세하게 고른 cluster를 하나씩 본다. 더 자세한 단계가 포기한 page(lost)에 든 cluster에만
+// "오지 않는다"는 bit가 서 있어야 한다. 그런 cluster의 수를 돌려주고, 아직 올 것이 남은 cluster의
+// 수를 waiting에 준다.
+uint32 CountAbandoned(const GpuMirror& gpu, uint32 row, const StreamedMesh& mesh,
+                      const Array<uint8>& lost, uint32& waiting) {
+    Allocator& allocator = lost.GetAllocator();
+    const PolyteTablesView tables =
+        PolyteTablesView::Open(mesh.tables.View(), PolyteTableCountsOf(mesh.encoded)).Value();
+    // 포기한 page에 든 묶음의 부모(PolytePlace 형식)다.
+    Array<uint32> parents(allocator);
+    for (uint32 page = 0; page < lost.Size(); ++page) {
+        const PolytePageRecord record = tables.Page(page);
+        for (uint32 index = 0; lost[page] != 0 && index < record.partCount; ++index) {
+            const uint32 group = tables.Part(record.firstPart + index).group;
+            for (const uint32 parent : tables.Parents(tables.Group(group))) {
+                CHECK(parents.TryPushBack(parent));
+            }
+        }
+    }
+
+    MirrorCut cut(allocator);
+    SelectMirrorCut(gpu, row, 0.0f, mesh.sections, cut);
+    MirrorPages pages(gpu, mesh);
+    uint32 abandoned = 0;
+    waiting = 0;
+    for (const MirrorCut::Drawn& drawn : cut.drawn) {
+        const uint32 place = pages.PageOf(drawn.unit) << PolytePlacePageShift | drawn.cluster;
+        bool expected = false;
+        for (const uint32 parent : parents) {
+            expected = expected || parent == place;
+        }
+
+        CHECK(drawn.abandoned == expected && !(drawn.abandoned && (drawn.finest || !drawn.leaf)));
+        abandoned += drawn.abandoned ? 1 : 0;
+        waiting += drawn.leaf && !drawn.finest && !drawn.abandoned ? 1 : 0;
+    }
+
+    return abandoned;
+}
+
+// 포기한 page를 기다리는 cluster는 더 자세해지지 않는다고 적힌다. 그 cluster의 page가 내려갔다 다시
+// 올라와도 그렇다. 메시가 새로 시작하면 지워진다.
+TEST(PolyteRequests_MarksWhatWaitsForAbandonedPages) {
+    RequestBench bench(200, PlentyOfSlots);
+    REQUIRE(bench.ready && bench.StreamedPages() >= 8);
+    // 스트리밍 page에 기대는 page를 읽지 못하게 한다.
+    const PolyteTablesView tables = bench.Tables();
+    uint32 broken = 0;
+    for (uint32 page = bench.RootPages(); page < bench.mesh.PageCount() && broken == 0; ++page) {
+        for (const uint32 needed : tables.Dependencies(tables.Page(page))) {
+            broken = needed >= bench.RootPages() ? page : broken;
+        }
+    }
+
+    REQUIRE(broken != 0);
+    Array<uint8> lost(bench.allocator);
+    REQUIRE(lost.TryResize(bench.mesh.PageCount()));
+    uint32 waiting = 0;
+    CHECK(CountAbandoned(bench.gpu, bench.row, bench.mesh, lost, waiting) == 0 && waiting != 0);
+
+    const auto load = [&]() {
+        for (uint32 round = 0; round < 128; ++round) {
+            if (!bench.Send() || !bench.Step()) {
+                return false;
+            }
+
+            while (!bench.source.pending.IsEmpty()) {
+                bench.source.Complete(0, bench.source.pending[0]->part == broken
+                                             ? ErrorCode::IoError
+                                             : ErrorCode::None);
+            }
+        }
+
+        return bench.Step();
+    };
+    bench.AskAll();
+    REQUIRE(load());
+    for (uint32 page = 0; page < bench.mesh.PageCount(); ++page) {
+        lost[page] = bench.IsResident(page) ? 0 : 1;
+    }
+
+    CHECK(lost[broken] != 0 && CountMarks(lost) == bench.streaming.Stats().failedPages);
+    const uint32 marked = CountAbandoned(bench.gpu, bench.row, bench.mesh, lost, waiting);
+    CHECK(marked != 0 && waiting == 0);
+
+    // 루트 page만 남긴다. 이제 거의 모두 다시 올라올 수 있다.
+    bench.AskNothing();
+    bench.streaming.SetCapacity(PlentyOfSlots, 0);
+    REQUIRE(bench.Settle() && bench.streaming.Stats().streamingPages == 0);
+    const uint32 rootOnly = CountAbandoned(bench.gpu, bench.row, bench.mesh, lost, waiting);
+    CHECK(rootOnly < marked && waiting != 0);
+
+    bench.streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+    bench.AskAll();
+    REQUIRE(load());
+    CHECK(CountAbandoned(bench.gpu, bench.row, bench.mesh, lost, waiting) == marked);
+    CHECK(waiting == 0);
+
+    // GPU 자원을 잃으면 포기한 page도 다시 읽는다.
+    bench.streaming.Reset();
+    REQUIRE(bench.streaming.Update());
+    bench.gpu.Upload(bench.streaming, true);
+    REQUIRE(bench.Settle());
+    for (uint8& page : lost) {
+        page = 0;
+    }
+
+    CHECK(CountAbandoned(bench.gpu, bench.row, bench.mesh, lost, waiting) == 0 && waiting == 0);
+}
+
+// page를 포기하는 갱신의 할당이 실패해도 다음 갱신이 이어서 적는다.
+TEST(PolyteRequests_MarksAbandonedPagesAfterFailedAllocations) {
+    SystemAllocator system;
+    StreamedMesh mesh(system);
+    BuildSphere(mesh, 140);
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt < 200 && !finished; ++attempt) {
+        test::NFailAllocator allocator(system);
+        PageSource source(system, mesh);
+        PolytePageStreaming streaming(allocator);
+        streaming.SetLoadAll(true);
+        streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+        REQUIRE(streaming.Track(0, mesh.Desc(&source)));
+        GpuMirror gpu(system);
+        REQUIRE(streaming.Update());
+        gpu.Upload(streaming);
+        const uint32 broken = source.pending[0]->part;
+        finished = true;
+        for (uint32 round = 0; round < PolyteReadAttempts; ++round) {
+            for (usize index = 0; index < source.pending.Size(); ++index) {
+                if (source.pending[index]->part == broken) {
+                    source.Complete(index, ErrorCode::IoError);
+                    break;
+                }
+            }
+
+            const bool last = round + 1 == PolyteReadAttempts;
+            if (last) {
+                allocator.FailOnAttempt(attempt);
+            }
+
+            finished = streaming.Update().IsOk();
+            allocator.DisableFailure();
+            CHECK(finished || last);
+        }
+
+        failures += finished ? 0 : 1;
+        REQUIRE(finished || streaming.Update());
+        gpu.Upload(streaming);
+        CHECK(streaming.Stats().failedPages == 1);
+        Array<uint8> lost(system);
+        REQUIRE(lost.TryResize(mesh.PageCount()));
+        lost[broken] = 1;
+        uint32 waiting = 0;
+        CHECK(CountAbandoned(gpu, streaming.RowOf(0), mesh, lost, waiting) != 0);
+        source.CompleteAll();
+    }
+
+    CHECK(finished && failures != 0);
 }
 
 // 계층의 잎 칸은 메시마다 겹치지 않는 요청 번호를 갖는다. 루트 page만 쓰는 칸은 요청하지 않는다.
