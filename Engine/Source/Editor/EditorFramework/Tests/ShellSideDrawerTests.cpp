@@ -381,6 +381,13 @@ TEST(PanelRegistry_SidePanelButtonsGetARowWhenTheContentIgnoresThem) {
     REQUIRE(panels.MoveToTab(ChatId));
     REQUIRE(scene.main.Step());
     CHECK(chat->GetGeometry().size.y < column->GetGeometry().size.y);
+    // 옆 칸으로 돌아가면 줄이 접히고, 접혔던 줄은 탭에서 다시 나타난다.
+    REQUIRE(panels.MoveToSide(ChatId));
+    REQUIRE(scene.main.Step());
+    CHECK(chat->GetGeometry().size.y == column->GetGeometry().size.y);
+    REQUIRE(panels.MoveToTab(ChatId));
+    REQUIRE(scene.main.Step());
+    CHECK(chat->GetGeometry().size.y < column->GetGeometry().size.y);
     CHECK(panels.Content(ChatId) == chat && chat->Parent() == column.Get());
     CHECK(scene.docks->IsOpen(ChatId) && column->Parent() != nullptr);
 }

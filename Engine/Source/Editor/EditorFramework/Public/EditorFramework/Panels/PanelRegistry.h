@@ -283,8 +283,9 @@ private:
     // 탭이나 옆 칸에 넣을 요소를 만든다(옆 칸 패널은 자리를 옮기는 단추를 함께 만든다).
     Result<SharedPtr<ui::Element>> MakeHosted(Entry& entry, Allocator& allocator,
                                               StringView id) noexcept;
-    // 단추를 내용 위의 줄에 둔다(내용이 단추를 받지 않을 때). 줄은 단추가 보일 때만 자리가 있다.
-    Result<SharedPtr<ui::Element>> AddButtonRow(Allocator& allocator,
+    // 단추를 내용 위의 줄에 둔다(내용이 단추를 받지 않을 때). id 패널이 옆 칸에 있으면 줄은 접힌다.
+    // id는 등록부 수명 동안 사는 문자열이다.
+    Result<SharedPtr<ui::Element>> AddButtonRow(Allocator& allocator, StringView id,
                                                 const SharedPtr<ui::Element>& button,
                                                 const SharedPtr<ui::Element>& content) noexcept;
     // 패널을 옆 칸에 연다. hosted가 비었으면 내용을 새로 만든다.
