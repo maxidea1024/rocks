@@ -1,4 +1,5 @@
 using System.Text;
+using Rocks.Build;
 using Rocks.Tooling.Checks;
 
 namespace Rocks.ToolTests;
@@ -56,6 +57,30 @@ internal static class PolicySourcesTests
             using (PolicySources.Share(temp.Root))
             {
                 Verify.That(RejectsBytes(temp.Root), "invalid UTF-8 was accepted from shared bytes");
+            }
+        });
+        // 나눠 쓰는 동안 include 찾기는 읽어 둔 목록에서 답한다. 목록이 세지 않는 산출물 폴더의 헤더와 철자의 대소문자가 다른 헤더도 디스크에 물은 것과 같이 찾는다.
+        suite.Add("PolicySources.SharedIncludeLookupMatchesTheDisk", () =>
+        {
+            using TemporaryDirectory temp = new();
+            const string module = "Engine/Source/Runtime/Probe/";
+            temp.Write(module + "Private/A.cpp", "#include <Probe/Api.h>\n#include <probe/CASE.h>\n#include <Probe/Built.h>\n#include <Probe/Missing.h>\n");
+            temp.Write(module + "Public/Probe/Api.h", "#include <windows.h>\n");
+            temp.Write(module + "Public/Probe/Case.h", "#include <d3d12.h>\n");
+            temp.Write(module + "obj/Probe/Built.h", "#include <windows.h>\n");
+            NativeModuleInput probe = new()
+            {
+                Name = "Probe",
+                Sources = [module + "Private/A.cpp", module + "Private/Gone.cpp"],
+                PublicIncludeDirectories = [module + "Public", module + "obj"]
+            };
+            string Leaks() => string.Join('\n', PolicyChecks.WindowsMacroLeaks(temp.Root, [probe]));
+            string expected = Leaks();
+            Verify.Contains("Api.h", expected, "a listed header is followed");
+            Verify.Contains("Built.h", expected, "a header in an output folder is followed");
+            using (PolicySources.Share(temp.Root))
+            {
+                Verify.Equal(expected, Leaks(), "shared include lookup");
             }
         });
     }

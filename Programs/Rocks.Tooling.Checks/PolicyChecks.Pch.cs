@@ -29,8 +29,7 @@ public static partial class PolicyChecks
         var headers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach ((NativePlatform platform, NativeArchitecture architecture) in UnityPlatforms)
         {
-            var context = new BuildContext(root, Path.Combine(root, "out", "policy-unity"), platform, architecture, NativeConfiguration.Debug);
-            foreach (NativeModuleInput module in RuleLoader.LoadAll(rulesAssembly, context).Modules)
+            foreach (NativeModuleInput module in PolicySources.Rules(root, rulesAssembly, platform, architecture, NativeConfiguration.Debug).Modules)
             {
                 if (module.SharedPchHeader is string shared)
                 {
@@ -66,7 +65,7 @@ public static partial class PolicyChecks
         List<CheckFailure> failures = [];
         foreach (string path in files)
         {
-            if (pchHeaders.Contains(path) || !File.Exists(path))
+            if (pchHeaders.Contains(path) || !PolicySources.FileExists(path))
             {
                 continue;
             }

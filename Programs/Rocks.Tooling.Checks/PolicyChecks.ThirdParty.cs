@@ -243,11 +243,13 @@ public static partial class PolicyChecks
             AttributesToSkip = 0,
             IgnoreInaccessible = false
         };
-        var enumeration = new FileSystemEnumerable<string>(upstream, (ref FileSystemEntry entry) => entry.ToFullPath(), options)
+        var enumeration = new FileSystemEnumerable<(string Path, FileAttributes Attributes)>(upstream,
+            (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes), options)
         {
             ShouldRecursePredicate = (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0
         };
-        foreach (string entry in enumeration)
+        List<string> files = [];
+        foreach ((string entry, FileAttributes attributes) in enumeration)
         {
             string relative = Path.GetRelativePath(upstream, entry).Replace('\\', '/');
             if (SystemMetadataFiles.Contains(Path.GetFileName(entry)))
@@ -255,16 +257,23 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            if (IsLink(entry))
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
             {
                 Fail($"{relativeUpstream}/{relative}", 0, "links are not allowed in upstream sources");
                 continue;
             }
 
-            if (File.Exists(entry))
+            if ((attributes & FileAttributes.Directory) == 0)
             {
-                actual.Add(relative, File.ReadAllBytes(entry));
+                files.Add(entry);
             }
+        }
+
+        var contents = new byte[files.Count][];
+        ParallelReads.For(files.Count, index => contents[index] = File.ReadAllBytes(files[index]));
+        for (int index = 0; index < contents.Length; ++index)
+        {
+            actual.Add(Path.GetRelativePath(upstream, files[index]).Replace('\\', '/'), contents[index]);
         }
 
         foreach ((string file, string hash) in manifest.Files)

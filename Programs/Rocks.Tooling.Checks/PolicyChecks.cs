@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
@@ -643,6 +644,18 @@ public static partial class PolicyChecks
             .OrderBy(path => Relative(root, path), StringComparer.Ordinal).ToArray();
     }
 
+    /// <summary>소스 최상위 폴더에 있는 모든 파일이다(링크와 산출물 폴더는 뺀다).</summary>
+    internal static IEnumerable<string> OwnedFiles(string root) => Files(root, OwnedSourceRoots);
+
+    /// <summary>path가 <see cref="OwnedFiles"/>가 훑는 폴더 안인가다. 그렇고 링크가 없었다면 목록에 없는 파일은 없는 파일이다.</summary>
+    internal static bool IsListed(string root, string path)
+    {
+        string[] parts = Relative(root, path).Split('/');
+        return OwnedSourceRoots.Contains(parts[0]) && !parts.Any(IsOutputFolder);
+    }
+
+    private static bool IsOutputFolder(string name) => name is "bin" or "obj" or "__pycache__" or "node_modules";
+
     // folder가 소스 최상위 폴더 안이면 그 폴더의 목록에서 고른다. 목록을 나눠 쓰지 않을 때는 최상위 폴더를 다 훑는 것이 더 비싸므로 바로 훑는다.
     private static IReadOnlyList<string> FilesBelow(string root, string folder)
     {
@@ -663,21 +676,26 @@ public static partial class PolicyChecks
     // folder 아래의 모든 파일이다. 링크와 산출물 폴더는 뺀다.
     private static List<string> FindFiles(string root, string folder)
     {
-        static bool IsOutput(string name) => name is "bin" or "obj" or "__pycache__" or "node_modules";
-        if (Relative(root, folder).Split('/').Any(IsOutput))
+        if (Relative(root, folder).Split('/').Any(IsOutputFolder))
         {
             return [];
         }
 
-        EnumerationOptions options = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        EnumerationOptions options = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
         ConcurrentQueue<string> files = [];
         ParallelReads.Walk([folder], directory =>
         {
             List<string> directories = [];
             foreach (FileSystemInfo entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", options))
             {
-                if (IsOutput(entry.Name))
+                if (IsOutputFolder(entry.Name))
                 {
+                    continue;
+                }
+
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    PolicySources.SkippedLink(root);
                     continue;
                 }
 
@@ -739,28 +757,49 @@ public static partial class PolicyChecks
     // 리터럴(/.../)은 알아보지 않는다(그 안의 따옴표가 줄 끝까지 리터럴로 읽힌다 — 근사).
     internal static string WithoutTypeScriptComments(string text) => Blanked(text, keepLiterals: true, templateLiterals: true);
 
+    private static readonly SearchValues<char> BlankedStarts = SearchValues.Create("/R`\"'");
+
     private static string Blanked(string text, bool keepLiterals, bool templateLiterals = false)
     {
         StringBuilder result = new(text.Length);
         int index = 0;
         void Blank(int end)
         {
-            for (; index < end && index < text.Length; ++index)
+            end = Math.Min(end, text.Length);
+            while (index < end)
             {
-                result.Append(text[index] == '\n' ? '\n' : ' ');
+                int newline = text.IndexOf('\n', index, end - index);
+                int stop = newline < 0 ? end : newline;
+                result.Append(' ', stop - index);
+                index = stop;
+                if (newline >= 0)
+                {
+                    result.Append('\n');
+                    ++index;
+                }
             }
         }
 
         void Keep(int end)
         {
-            for (; index < end && index < text.Length; ++index)
+            end = Math.Min(end, text.Length);
+            if (index < end)
             {
-                result.Append(text[index]);
+                result.Append(text, index, end - index);
+                index = end;
             }
         }
 
         while (index < text.Length)
         {
+            // 아래 갈래가 시작하는 글자가 나올 때까지는 그대로 옮긴다.
+            int special = text.AsSpan(index).IndexOfAny(BlankedStarts);
+            Keep(special < 0 ? text.Length : index + special);
+            if (index >= text.Length)
+            {
+                break;
+            }
+
             char c = text[index];
             char next = index + 1 < text.Length ? text[index + 1] : '\0';
             if (c == '/' && next == '/')
