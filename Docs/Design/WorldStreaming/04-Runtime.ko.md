@@ -19,6 +19,8 @@ public:
     virtual Result<Array<StreamingCellInfo>> MakeCells(Allocator& allocator) noexcept = 0;
     // WorldStreamingSettings::layers와 같은 순서의 층 종류다. 시작할 때 한 번 불린다.
     virtual Result<Array<WorldLayerType>> MakeLayerTypes(Allocator& allocator) noexcept = 0;
+    // HLOD 셀의 격자. 설정의 격자 뒤에 이어진다(HLOD 5.3절). 기본은 빈 표.
+    virtual Result<Array<StreamingGrid>> MakeHlodGrids(Allocator& allocator) noexcept;
     // 디버그 그리기에 쓸 층 색이다. 모르면(쿠킹 레벨) 빈 값이다.
     virtual Optional<Color> DebugLayerColor(uint16 layer) const noexcept;
     // cell 준비를 건다. 우선순위가 같으면 건 순서대로 준비한다.
@@ -38,7 +40,7 @@ public:
 };
 ```
 
-`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 판정에 쓰지 않는 칸(본문·의존·칸 번호·`hlod`)을 뺀 값이다.
+`StreamingCellInfo`는 `StreamingCellRecord`(3.6절)에서 판정에 쓰지 않는 칸(본문·의존·칸 번호)을 뺀 값이다. `hlod`와 `hlodSources`는 든다. `StreamingCellIndex::Build`는 HLOD 셀이 HLOD 격자에만 있는지와 소스 셀이 자기보다 앞의 셀인지를 본다.
 
 ### 4.1.2 시작
 
@@ -387,6 +389,7 @@ UE PIE는 셀을 메모리에서 만들어 스트리밍한다. Rocks Tryout도 �
 5. **에셋.** 셀의 에셋을 먼저 읽고 기다리지 않는다. 편입한 객체가 스스로 읽는다. 주 본문의 Tryout과 같다.
 6. **Sparks reload.** Cooked 본문은 클래스 schema가 바뀌면 읽을 수 없다. 재생성 준비 알림(4.6절)을 받으면 다음에 셀을 해석하기 전에 편집 본문에서 셀을 다시 뜬다. 다시 뜨지 못하면 그 오류로 셀이 `Failed`가 되고, 다음 reload 때 다시 해 본다. 셀 진행은 reload를 적용한 바로 그 프레임이므로, 임시 Registry에 합류하는 `ScriptProgramHost::OpenJoined`는 적용을 마친 세대로 먼저 옮긴 뒤 빌린다.
 7. **끄기.** 편집기 설정 `tryout.world_streaming`(`TryoutPlaySettings::worldStreaming`, 기본 참)을 끄면 나누지 않고 모두 편입한다. World에 `WorldStreamingSubsystem`이 없어도 같고 Warning 한 줄을 남긴다. 이때 스트리밍은 Idle이다(4.1.2절 6).
+8. **HLOD.** 뜰 때 마지막으로 구운 HLOD를 함께 읽고, 나눌 때 쿠킹과 같은 코드로 보통 셀 뒤에 잇는다. 공급자는 `MakeHlodGrids`로 그 격자를 준다([HLOD](../Hlod/README.ko.md) 7.8절).
 
 ## 4.13 진단
 

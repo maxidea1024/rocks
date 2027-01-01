@@ -140,6 +140,12 @@ Result<void> FillCell(Allocator& allocator, MemoryBulkSource& bulk, usize index,
         filled = filled ? cell.componentData.TryPushBack(Move(row)) : Move(filled);
     }
 
+    // 첫 셀에는 앞선 셀이 없다.
+    for (usize source = 0; filled && cell.hlod && source < index % 4; ++source) {
+        filled = cell.hlodSources.TryPushBack(
+            HlodCellSource{Guid{index + 1, source + 1}, static_cast<uint32>(index - source - 1)});
+    }
+
     if (filled && shape.spatialData) {
         cell.navigationCodec = WorldBodyCodec::Zstd;
         cell.navigationRawBytes = index + 200;
@@ -210,7 +216,8 @@ bool SameRecord(const StreamingCellRecord& left, const StreamingCellRecord& righ
         left.bodyTypes.Size() == right.bodyTypes.Size() &&
         left.bodySubobjects.Size() == right.bodySubobjects.Size() &&
         left.componentData.Size() == right.componentData.Size() &&
-        SameBulk(left.body, right.body) && SameBulk(left.navigationData, right.navigationData) &&
+        left.hlodSources.Size() == right.hlodSources.Size() && SameBulk(left.body, right.body) &&
+        SameBulk(left.navigationData, right.navigationData) &&
         SameBulk(left.lightingPart, right.lightingPart) &&
         SameBulk(left.lightingVolume, right.lightingVolume) &&
         SameReferences(left.assets, right.assets) &&
@@ -218,6 +225,11 @@ bool SameRecord(const StreamingCellRecord& left, const StreamingCellRecord& righ
         SameReferences(left.lightingTextures, right.lightingTextures);
     for (usize index = 0; same && index < left.layers.Size(); ++index) {
         same = left.layers[index] == right.layers[index];
+    }
+
+    for (usize index = 0; same && index < left.hlodSources.Size(); ++index) {
+        same = left.hlodSources[index].actor == right.hlodSources[index].actor &&
+               left.hlodSources[index].sourceCell == right.hlodSources[index].sourceCell;
     }
 
     for (usize index = 0; same && index < left.bodyTypes.Size(); ++index) {
@@ -426,6 +438,8 @@ TEST(StreamingCellTable_CheckFindsDamage) {
         [](StreamingCellTable& table) noexcept { (void)table.dataEntities.TryPopBack(); },
         [](StreamingCellTable& table) noexcept { (void)table.dataSubPaths.TryPopBack(); },
         [](StreamingCellTable& table) noexcept { (void)table.dataHashes.TryPopBack(); },
+        [](StreamingCellTable& table) noexcept { (void)table.hlodActors.TryPopBack(); },
+        [](StreamingCellTable& table) noexcept { (void)table.hlodSourceCells.TryPopBack(); },
         // 구간의 틈, 겹침, 넘침과 끝에 남은 행.
         [](StreamingCellTable& table) noexcept { ++table.cells[1].types.first; },
         [](StreamingCellTable& table) noexcept { --table.cells[1].subobjects.first; },
@@ -434,6 +448,7 @@ TEST(StreamingCellTable_CheckFindsDamage) {
         [](StreamingCellTable& table) noexcept { --table.cells[2].softReferences.count; },
         [](StreamingCellTable& table) noexcept { --table.cells[2].textures.count; },
         [](StreamingCellTable& table) noexcept { --table.cells[2].dataRows.count; },
+        [](StreamingCellTable& table) noexcept { --table.cells[11].hlodSources.count; },
         // 번호의 범위.
         [](StreamingCellTable& table) noexcept { table.typeIndices[0] = ~0u; },
         [](StreamingCellTable& table) noexcept { table.subobjectIndices[0] = ~0u; },
@@ -441,6 +456,7 @@ TEST(StreamingCellTable_CheckFindsDamage) {
         [](StreamingCellTable& table) noexcept { table.softIndices[0] = ~0u; },
         [](StreamingCellTable& table) noexcept { table.textureIndices[0] = ~0u; },
         [](StreamingCellTable& table) noexcept { table.dataRows[0].type = 2; },
+        [](StreamingCellTable& table) noexcept { table.hlodSourceCells[0] = 12; },
         // bulk의 빈 값, 순서, 쓰지 않는 항목.
         [](StreamingCellTable& table) noexcept { table.bulks[0] = BulkDataRef{}; },
         [](StreamingCellTable& table) noexcept { table.cells[1].body = 0; },
@@ -452,7 +468,7 @@ TEST(StreamingCellTable_CheckFindsDamage) {
     for (const Damage damage : damages) {
         MemoryBulkSource bulk(allocator);
         StreamingCellTable table(allocator);
-        REQUIRE(MakeTable(allocator, bulk, 3, HeavyCell, table));
+        REQUIRE(MakeTable(allocator, bulk, 12, HeavyCell, table));
         REQUIRE(CheckStreamingCellTable(table, FixedId(MainId)));
         damage(table);
         CHECK(CheckStreamingCellTable(table, FixedId(MainId)).Error() == ErrorCode::CorruptData);

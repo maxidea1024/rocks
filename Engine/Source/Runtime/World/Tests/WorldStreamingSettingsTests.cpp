@@ -19,6 +19,8 @@
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/SkyLight.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/HlodBatching.h>
 #include <World/Streaming/WorldStreamingSettings.generated.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
@@ -96,6 +98,7 @@ struct StreamingFixture {
             settings.streaming.navigationChunkSize = DefaultStreamingNavigationChunkSize;
             settings.streaming.layers.Clear();
             settings.streaming.baseNavigationLayers.Clear();
+            settings.streaming.hlodGrids.Clear();
             return write(settings.streaming);
         });
         return done && done.Value();
@@ -117,6 +120,23 @@ struct StreamingFixture {
         }
 
         return streaming.layers.TryPushBack(Move(entry)).IsOk();
+    }
+
+    // HLOD 격자 하나를 더한다. 빈 이름은 None이고 층 0은 빈 참조다.
+    bool AddHlodGrid(WorldStreamingSettings& streaming, StringView name, StringView sourceGrid,
+                     std::initializer_list<uint64> layers) noexcept {
+        HlodGridSettings grid(allocator);
+        grid.name = name.IsEmpty() ? Name{} : NameOf(name);
+        grid.sourceGrid = sourceGrid.IsEmpty() ? Name{} : NameOf(sourceGrid);
+        for (const uint64 id : layers) {
+            SoftObjectRef<Object> layer(allocator);
+            if ((id != 0 && !layer.TryAssign(LayerId(id), "")) ||
+                !grid.layers.TryPushBack(Move(layer))) {
+                return false;
+            }
+        }
+
+        return streaming.hlodGrids.TryPushBack(Move(grid)).IsOk();
     }
 
     bool AddBaseNavigationLayer(WorldStreamingSettings& streaming, uint64 id) noexcept {
@@ -355,6 +375,129 @@ TEST(WorldStreaming_SaveCheckRejectsBadSettings) {
 
 #if ROCKS_WITH_EDITOR_DATA
 
+// HLOD 격자의 규칙이다(Docs/Design/Hlod 2.2절).
+TEST(WorldStreaming_SaveCheckRejectsBadHlodGrids) {
+    StreamingFixture fixture;
+    REQUIRE(fixture.ready);
+    constexpr const char* foliage = "Foliage";
+
+    // 다른 소스 격자면 같은 이름과 같은 층을 써도 된다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddGrid(value, foliage) &&
+               fixture.AddHlodGrid(value, "Far", "", {NightLayer, RainLayer}) &&
+               fixture.AddHlodGrid(value, "Far", foliage, {NightLayer}) &&
+               fixture.AddHlodGrid(value, "Farther", "", {});
+    }));
+    CHECK(fixture.Expect({}));
+
+    // 빈 이름, ':', 자동 격자의 이름(대소문자를 가리지 않는다), 같은 소스 격자에서 겹친 이름이다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddHlodGrid(value, "", "", {}) &&
+               fixture.AddHlodGrid(value, "A:B", "", {}) &&
+               fixture.AddHlodGrid(value, "Hlod0", "", {}) &&
+               fixture.AddHlodGrid(value, "hLOD12", "", {}) &&
+               fixture.AddHlodGrid(value, "Far", "", {}) &&
+               fixture.AddHlodGrid(value, "FAR", "", {});
+    }));
+    const StringView names[] = {"streaming.hlodGrids[0].name", "streaming.hlodGrids[1].name",
+                                "streaming.hlodGrids[2].name", "streaming.hlodGrids[3].name",
+                                "streaming.hlodGrids[5].name"};
+    CHECK(fixture.Expect(names));
+
+    // 앞부분만 같은 이름은 자동 격자의 이름이 아니다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddHlodGrid(value, "Hlod", "", {}) &&
+               fixture.AddHlodGrid(value, "Hlod1Far", "", {}) &&
+               fixture.AddHlodGrid(value, "MyHlod1", "", {});
+    }));
+    CHECK(fixture.Expect({}));
+
+    // 빈 소스 격자와 이름 없는 주 격자의 기본 이름은 같은 격자다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddHlodGrid(value, "Far", "", {NightLayer}) &&
+               fixture.AddHlodGrid(value, "Far", DefaultStreamingGridName, {NightLayer});
+    }));
+    const StringView same[] = {"streaming.hlodGrids[1].name", "streaming.hlodGrids[1].layers"};
+    CHECK(fixture.Expect(same));
+
+    // 주 격자에 이름이 있으면 기본 이름은 없는 격자다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        value.mainGrid.name = fixture.NameOf("Ground");
+        return fixture.AddHlodGrid(value, "A", "Ground", {}) &&
+               fixture.AddHlodGrid(value, "B", "", {}) &&
+               fixture.AddHlodGrid(value, "C", DefaultStreamingGridName, {}) &&
+               fixture.AddHlodGrid(value, "D", foliage, {});
+    }));
+    const StringView sources[] = {"streaming.hlodGrids[2].sourceGrid",
+                                  "streaming.hlodGrids[3].sourceGrid"};
+    CHECK(fixture.Expect(sources));
+
+    // 빈 층, 한 격자와 두 격자에서 겹친 층이다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        return fixture.AddHlodGrid(value, "A", "", {NightLayer, 0}) &&
+               fixture.AddHlodGrid(value, "B", "", {RainLayer, RainLayer}) &&
+               fixture.AddHlodGrid(value, "C", "", {NightLayer});
+    }));
+    const StringView layers[] = {"streaming.hlodGrids[0].layers", "streaming.hlodGrids[1].layers",
+                                 "streaming.hlodGrids[2].layers"};
+    CHECK(fixture.Expect(layers));
+
+    // 크기와 범위의 하한은 1이다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        if (!fixture.AddHlodGrid(value, "A", "", {}) || !fixture.AddHlodGrid(value, "B", "", {})) {
+            return false;
+        }
+
+        value.hlodGrids[0].cellSize = 1;
+        value.hlodGrids[0].loadingRange = 1;
+        value.hlodGrids[1].cellSize = 0;
+        value.hlodGrids[1].loadingRange = -1;
+        return true;
+    }));
+    const StringView sizes[] = {"streaming.hlodGrids[1].cellSize",
+                                "streaming.hlodGrids[1].loadingRange"};
+    CHECK(fixture.Expect(sizes));
+
+    // 보통 격자의 이름에도 ':'을 쓸 수 없다.
+    REQUIRE(fixture.Settings([&](WorldStreamingSettings& value) noexcept {
+        value.mainGrid.name = fixture.NameOf("Main:Hlod0");
+        return fixture.AddGrid(value, "A:B");
+    }));
+    const StringView separated[] = {"streaming.mainGrid.name", "streaming.additionalGrids[0].name"};
+    CHECK(fixture.Expect(separated));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// Actor와 Component의 HLOD 칸이다(Docs/Design/Hlod 2.3절): 기본값과 setter. 파괴를
+// 요청한 Actor는 ActorSetters 시험이 본다.
+TEST(WorldStreaming_HlodFields) {
+    StreamingFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    SoftObjectRef<Object> layer(fixture.allocator);
+    REQUIRE(layer.TryAssign(LayerId(NightLayer), ""));
+    const ObjectHandle actor = fixture.Spawn<Actor>();
+    auto changed = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        const bool defaults = value.IncludesInHlod() && value.HlodLayer().IsNull();
+        return defaults && value.SetIncludeInHlod(false).IsOk() && !value.IncludesInHlod() &&
+               value.SetHlodLayer(layer).IsOk() && value.HlodLayer() == layer;
+    });
+    CHECK(changed && changed.Value());
+
+    const ObjectHandle owner = fixture.Spawn<Actor>();
+    auto component = world.AddComponent<BoxComponent>(owner);
+    REQUIRE(component);
+    auto batched = world.With<BoxComponent>(component.Value(), [](BoxComponent& value) noexcept {
+        const bool defaults = value.IncludesInHlod() && value.HlodBatching() == HlodBatching::None;
+        value.SetIncludeInHlod(false);
+        value.SetHlodBatching(HlodBatching::MeshSections);
+        return defaults && !value.IncludesInHlod() &&
+               value.HlodBatching() == HlodBatching::MeshSections;
+    });
+    CHECK(batched && batched.Value());
+    REQUIRE(world.Shutdown());
+}
+
 // 클래스 기본값(2.3절 표): 맵 전체에 하나인 Actor는 끔·잠김, 안개 볼륨은 끔·바꿀 수 있음, 보통
 // Actor는 켬이다. 잠긴 클래스에 켜기를 주면 InvalidArgument고 값은 그대로다.
 TEST(WorldStreaming_ActorClassDefaults) {
@@ -442,7 +585,10 @@ TEST(WorldStreaming_ActorSetters) {
     auto refused = world.With<Actor>(actor, [&](Actor& value) noexcept {
         return value.SetRuntimeGrid(foliage).Error() == ErrorCode::Destroyed &&
                value.SetSpatiallyLoaded(false).Error() == ErrorCode::Destroyed &&
-               value.SetWorldLayers({}).Error() == ErrorCode::Destroyed;
+               value.SetWorldLayers({}).Error() == ErrorCode::Destroyed &&
+               value.SetIncludeInHlod(false).Error() == ErrorCode::Destroyed &&
+               value.SetHlodLayer(SoftObjectRef<Object>(fixture.allocator)).Error() ==
+                   ErrorCode::Destroyed;
     });
     // 파괴 요청 뒤에도 정리 전까지는 빌릴 수 있다.
     CHECK(!refused || refused.Value());

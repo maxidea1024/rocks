@@ -741,6 +741,39 @@ TEST(LevelStreamingCook_LevelsWithoutCells) {
     CHECK(level.asset->streaming && level.cells.IsEmpty() && level.asset->actorCount == 2);
 }
 
+// HLOD 자료를 가리키는 칸은 쿠킹 패키지에 의존과 함께 없고 에디터 객체에는 남는다(Docs/Design/Hlod
+// 2.4절). 그리는 대상의 쿠킹은 LevelHlodCookTests가 본다.
+TEST(LevelStreamingCook_HlodDataIsEditorOnly) {
+    DescriptorScene scene("level-streaming-cook-hlod");
+    REQUIRE(scene.ready);
+    REQUIRE(!PointActor<Actor>(scene, Vec3d(100.0, 0.0, 0.0)).IsNull());
+    const AssetId data = LevelHlodDataId(FixedId(MainId));
+    uint64 serial = 50;
+    for (const bool streaming : {false, true}) {
+        REQUIRE(!streaming || EnableStreaming(scene));
+        LevelAsset* level = EditAsset(scene);
+        REQUIRE(level != nullptr && level->hlodData.TryAssign(data, ""));
+        REQUIRE(scene.Save());
+
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, {}));
+        CookedStreamingLevel result(scene, cooked, serial++);
+        REQUIRE(result.asset != nullptr);
+        CHECK(result.asset->streaming == streaming && result.asset->hlodData.IsNull());
+        PackageReadOptions read;
+        read.expectedKind = PackageKind::Cooked;
+        auto contents = ReadPackage(scene.env.allocator, cooked.sink.Bytes(), read);
+        REQUIRE(contents);
+        for (const PackageDependencyEntry& entry : contents.Value().dependencies) {
+            CHECK(!(entry.asset == data));
+        }
+
+        level = EditAsset(scene);
+        REQUIRE(level != nullptr);
+        CHECK(level->hlodData.asset == data);
+    }
+}
+
 // 격자·층·묶음의 어긋남은 경고이고 쿠킹은 이어진다.
 TEST(LevelStreamingCook_Warnings) {
     DescriptorScene scene("level-streaming-cook-warnings");

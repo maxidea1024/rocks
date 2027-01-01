@@ -753,6 +753,7 @@
     {symbol: "GlassSurfaceWidget", name: "shapeImage_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "GraphLayout", name: "title", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "HapticCueElement", name: "playbackTag", reason: "identifier (playback a new haptic effect replaces), not shown as text"},
+    {symbol: "HlodCellRecord", name: "name", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "IkGoalScriptValue", name: "name", reason: "identifier (goal name of an IK rig), not shown as text"},
     {symbol: "IkGoalScriptValue", name: "sourceBone", reason: "identifier (bone name), not shown as text"},
     {symbol: "InputBinding", name: "key", reason: "identifier (id or lookup key), not shown as text"},

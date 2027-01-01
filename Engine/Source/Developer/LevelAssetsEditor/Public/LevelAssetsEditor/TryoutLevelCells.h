@@ -9,6 +9,7 @@
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/WorldLayerType.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <World/Streaming/StreamingGrid.h>
 #include <World/World.h>
 
 // Tryout 레벨을 쿠킹과 같은 규칙으로 셀로 나눈다(Docs/Design/WorldStreaming 4.12절). 셀 본문은
@@ -22,7 +23,7 @@ class AssetTypeHookTable;
 struct TryoutLevelCells {
     explicit TryoutLevelCells(Allocator& allocator) noexcept
         : records(allocator), bodies(allocator), layerTypes(allocator), nativeNodes(allocator),
-          navigation(allocator) {
+          navigation(allocator), hlodGrids(allocator) {
     }
 
     // 셀 표다. 본문 자리(body)와 에셋 목록은 비어 있다. Tryout은 본문을 bodies에서 읽고, 에셋은 주
@@ -36,6 +37,8 @@ struct TryoutLevelCells {
     Array<Array<uint32>> nativeNodes;
     // 셀마다의 navigation 데이터다(NavLevelDataKind::Cell). 비면 셀에 tile이 없다.
     Array<Array<uint8>> navigation;
+    // HLOD 셀의 격자다. 번호는 레벨 설정의 격자 뒤에 이어진다(LevelAsset::hlodStreamingGrids).
+    Array<StreamingGrid> hlodGrids;
 };
 
 // EncodeLevelForTryout으로 뜬 body에 셀로 나눌 값을 더한다. EncodeLevelForTryout 바로 뒤에, 편집
@@ -48,6 +51,10 @@ struct TryoutLevelCells {
 // navigation 데이터는 편집 World의 navmesh에서 내보낸다. 이 세션에서 navmesh를 짓지 않았으면 레벨
 // 에셋에 저장된 것을 쓴다. 읽지 못하면 Warning을 남기고 데이터 없이 이어 간다
 // (Docs/Design/Navigation 8.2절 ND70).
+//
+// 레벨에 구운 HLOD가 있으면 마지막으로 구운 결과를 packages에서 읽어 함께 뜬다(Docs/Design/Hlod
+// 7.8절). 굽지 않았거나 낡았으면 나눌 때 한 줄로 알리고, 읽거나 나눌 수 없으면 Warning을 남기고
+// HLOD 없이 이어 간다.
 //
 // 나누는 레벨에 Embedded 레벨 인스턴스가 있으면 안쪽 레벨을 body의 본문과 native 데이터에 굽는다
 // (Docs/Design/WorldStreaming 3.8절 11). 안쪽 레벨은 packages의 레벨 에셋, 곧 마지막으로 저장한

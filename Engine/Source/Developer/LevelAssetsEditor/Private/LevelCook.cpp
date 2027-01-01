@@ -21,6 +21,8 @@
 #include "LevelCookParts.h"
 #include "LevelDerivedAssetCook.h"
 #include "LevelEmbedCook.h"
+#include "LevelHlodCook.h"
+#include "LevelHlodLevels.h"
 #include "LevelEmbeddedLevels.h"
 #include "LevelInstanceBounds.h"
 #include "LevelLightingCook.h"
@@ -50,7 +52,8 @@ struct LevelCookValues {
     explicit LevelCookValues(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), soft(allocator), entities(allocator),
           references(allocator), componentData(allocator), cells(allocator), cellTable(allocator),
-          layerTypes(allocator), lightingData(allocator), lighting(allocator) {
+          layerTypes(allocator), hlodGrids(allocator), lightingData(allocator), lighting(allocator),
+          hlodData(allocator) {
     }
 
     BulkDataRef body{};
@@ -78,10 +81,14 @@ struct LevelCookValues {
     StreamingCellTable cellTable;
     // 맵 층마다의 종류다.
     Array<WorldLayerType> layerTypes;
+    // HLOD 셀의 격자다(Docs/Design/Hlod 5.3절).
+    Array<StreamingGrid> hlodGrids;
     // 조명 자료 참조다. 스트리밍 레벨이면 비우고 lighting에 나눠 싣는다(Docs/Design/Ignis
     // 14.17.4절).
     SoftObjectRef<LevelLightingData> lightingData;
     level_detail::LevelMainLighting lighting;
+    // HLOD 자료 참조다. 늘 비운다(Docs/Design/Hlod 2.4절).
+    SoftObjectRef<LevelHlodData> hlodData;
 };
 
 template <class T>
@@ -145,12 +152,14 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.componentData, values.componentData);
     SwapValue(level.streamingCells, values.cellTable);
     SwapValue(level.streamingLayerTypes, values.layerTypes);
+    SwapValue(level.hlodStreamingGrids, values.hlodGrids);
     SwapValue(level.lightingData, values.lightingData);
     SwapValue(level.lightingPart, values.lighting.part.data);
     SwapValue(level.lightingCodec, values.lighting.part.codec);
     SwapValue(level.lightingRawBytes, values.lighting.part.rawBytes);
     SwapValue(level.lightingTextures, values.lighting.textures);
     SwapValue(level.lightingBulk, values.lighting.bulk);
+    SwapValue(level.hlodData, values.hlodData);
     return Result<void>::Success();
 }
 
@@ -231,12 +240,25 @@ LevelCookProcessor::AddComponentDataCooker(TypeId nodeType,
 CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
     const AssetIndexEntry& entry, const TargetProfile& profile,
     const PackageDependencyEntry& dependency) const noexcept {
-    (void)profile;
     if (dependency.kind != PackageDependencyKind::Soft) {
         return CookDependencyRule::Default;
     }
 
     for (const PackageTag& tag : entry.tags) {
+        // HLOD 자료는 쿠킹 패키지로 나가지 않는다. 스트리밍 레벨의 클라이언트 쿠킹은 자료를 자기
+        // 셀로 옮기므로 그 너머의 메시와 머티리얼만 대상이다(Docs/Design/Hlod 5.5절).
+        if (tag.key.View() == LevelHlodDataTagKey) {
+            auto hlod = AssetId::TryParse(tag.value.View());
+            if (hlod && hlod.Value() == dependency.asset) {
+                return level_detail::ProfileCooksHlod(&profile) &&
+                               level_detail::ReadsHlodData(entry, dependency.asset)
+                           ? CookDependencyRule::Through
+                           : CookDependencyRule::Skip;
+            }
+
+            continue;
+        }
+
         // 굽는 레벨은 스트리밍 레벨이 아닌 바깥 레벨에서도 따라간다: 그 레벨이 다시 스트리밍 레벨에
         // 구워질 수 있고, 그때 안쪽 레벨의 에셋이 대상에 있어야
         // 한다(Docs/Design/WorldStreaming 3.8절 7). 따로 읽는 레벨은 실행 때 자기 쿠킹 패키지가
@@ -309,6 +331,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     level_detail::LevelCookBody editorNavigation;
     bool navigationOutdated = false;
     AssetId editorLighting;
+    AssetId editorHlod;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
     level_detail::LevelStreamingCookState streaming(allocator, context);
@@ -349,6 +372,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         streaming.scripts = scriptClasses_;
         if (level.streaming) {
             editorLighting = level.lightingData.asset;
+            editorHlod = level.hlodData.asset;
         } else if (auto copied = values.lightingData.TryAssign(level.lightingData); !copied) {
             return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
         }
@@ -429,6 +453,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     embedding.embedded = Move(editorEmbedded);
     embedding.standalone = Move(editorStandalone);
     embedding.bounds = &instanceBounds;
+    level_detail::LevelHlodCookState hlod(allocator, embedding);
+    hlod.failOnStale = failOnStaleHlod_;
+    if (auto read = level_detail::ReadLevelHlod(hlod, editorHlod); !read) {
+        return read;
+    }
+
     // 셀 나누기가 navigation tile도 나누므로 본문보다 먼저 읽는다(Docs/Design/Navigation 8.4절).
     level_detail::LevelNavigationCook navigation(context);
     if (auto read = navigation.Read(editorNavigation, navigationChecked_ ? &navigation_ : nullptr);
@@ -493,8 +523,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         componentData.cook = &level_detail::CookLevelComponentRows;
         componentData.user = &components;
         level_detail::LevelRecodeCells cells;
-        cells.split = &level_detail::SplitLevelForStreaming;
-        cells.user = static_cast<level_detail::LevelStreamingSplitState*>(&streaming);
+        cells.split = &level_detail::SplitLevelWithHlod;
+        cells.user = static_cast<level_detail::LevelHlodSplitState*>(&hlod);
         cells.embed = &level_detail::EmbedLevelInstances;
         cells.embedUser = &embedding;
         cells.parts = &parts;
@@ -531,6 +561,10 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         if (auto merged = MergeWorldBodySoftUses(placementSoft.View(), cooked.softUses); !merged) {
             return LevelCookFail(context, AssetDiagnosticCode::None, merged.Error());
         }
+    }
+
+    if (auto checked = level_detail::CheckHlodParts(hlod, parts.View()); !checked) {
+        return checked;
     }
 
     // 맵이 쓰는 agent는 본문을 해석해야 안다.
@@ -615,13 +649,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 저장 태그로 선언한 파생 에셋도 레벨이나 셀이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야
     // 쓰는 노드와 함께 로드되고 그동안 메모리에 남는다. 값 본문에는 그 id가 없다.
-    if (auto placed = level_detail::PlaceLevelDerivedAssets(derivedAssets, embedding.sources.View(),
-                                                            values.references, values.cells);
+    if (auto placed = level_detail::PlaceLevelDerivedAssets(
+            derivedAssets, embedding.sources.View(), hlod.source, values.references, values.cells);
         !placed) {
         return placed;
     }
 
     values.layerTypes = Move(streaming.layerTypes);
+    values.hlodGrids = Move(streaming.hlodGrids);
     auto contentHash =
         level_detail::HashLevelContent({cooked, values.entities.View(), values.layerTypes.View(),
                                         values.cells.View(), parts.View()});
@@ -781,6 +816,18 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         return Result<bool>::Failure(collected.Error());
     }
 
+    // HLOD 레벨의 본문도 이 레벨의 쿠킹이 다시 인코딩한다(Docs/Design/Hlod 5.5절).
+    auto hlod = level_detail::FindLevelHlod(entry, index);
+    if (!hlod) {
+        return Result<bool>::Failure(hlod.Error());
+    }
+
+    if (hlod.Value().level != nullptr) {
+        if (auto pushed = embedded.TryPushBack(hlod.Value().level); !pushed) {
+            return Result<bool>::Failure(pushed.Error());
+        }
+    }
+
     Array<TypeId> bodyTypes(*allocator_);
     auto invalid = AppendTypeTags(entry, LevelBodyTypeTagKey, bodyTypes);
     if (!invalid) {
@@ -840,6 +887,12 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         return Result<bool>::Failure(written.Error());
     }
 
+    // 굽기 결과가 없는 레벨의 키는 그대로다.
+    if (hlod.Value().data != nullptr) {
+        writer.WriteGuid(hlod.Value().data->id.value);
+        writer.WriteDigest(hlod.Value().data->fingerprint.digest);
+    }
+
     // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a)이다(rows_.Write가 bodyTypes를 중복 없이
     // 줄였다).
     if (auto written = WriteScriptClassKeys(writer, scriptClasses_, bodyTypes.View(), *allocator_);
@@ -887,6 +940,16 @@ Result<void> ConfigureLevelCookNavigation(LevelCookProcessor& processor,
     return Result<void>::Success();
 }
 
+void LevelCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
+                                          const AssetIndexEntry& entry) const noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == LevelHlodDataTagKey) {
+            writer.WriteBool(failOnStaleHlod_);
+            return;
+        }
+    }
+}
+
 Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept {
     if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -899,6 +962,9 @@ Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) 
 
     processor.types_ = &table.Types();
     processor.rows_.Bind(processor.types_, table.UnavailableTypes());
+    if (table.Settings() != nullptr) {
+        processor.SetFailOnStaleHlod(table.Settings()->failOnStaleHlod);
+    }
 
     return Result<void>::Success();
 }

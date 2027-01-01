@@ -857,6 +857,17 @@ Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize 
     record.clientOnlyVisible = state.clientOnlyGrids[plan.grid];
     // 저장이 navmesh에서 뺀 Actor의 셀을 가른다(Docs/Design/Navigation 8.7.1절).
     record.baseNavigation = IsBaseNavigationCell(plan.layers.View(), state.baseLayers.View());
+    const usize firstHlod = state.FirstHlodCell();
+    if (cell >= firstHlod) {
+        record.hlod = true;
+        // HLOD 셀은 navmesh에 들지 않으므로 층과 무관하게 뺄 것이 없다.
+        record.baseNavigation = true;
+        if (auto copied = record.hlodSources.TryAppend(state.hlodSources[cell - firstHlod].View());
+            !copied) {
+            return copied;
+        }
+    }
+
     return record.layers.TryAppend(plan.layers.View());
 }
 

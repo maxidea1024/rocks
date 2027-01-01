@@ -49,7 +49,7 @@ struct StreamingCellRow {
     ROCKS_PROPERTY() uint64 lightingRawBytes = 0;
 
     // StreamingCellTable의 이은 배열에서 이 셀의 몫이다. 차례로 layers, typeIndices,
-    // subobjectIndices, assetIndices, softIndices, textureIndices, dataRows다.
+    // subobjectIndices, assetIndices, softIndices, textureIndices, dataRows, hlodActors다.
     ROCKS_PROPERTY() StreamingCellRange layers {};
     ROCKS_PROPERTY() StreamingCellRange types {};
     ROCKS_PROPERTY() StreamingCellRange subobjects {};
@@ -57,6 +57,7 @@ struct StreamingCellRow {
     ROCKS_PROPERTY() StreamingCellRange softReferences {};
     ROCKS_PROPERTY() StreamingCellRange textures {};
     ROCKS_PROPERTY() StreamingCellRange dataRows {};
+    ROCKS_PROPERTY() StreamingCellRange hlodSources {};
 };
 
 } // namespace rocks

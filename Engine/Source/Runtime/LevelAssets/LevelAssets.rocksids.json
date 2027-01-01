@@ -3,6 +3,146 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::HlodActorRecord::assets",
+      "id": "5a5c9f2b0c384f3d90fa36e7bb7c3dcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::boundsMax",
+      "id": "8b83420ad1c64b53b554e8f812c2be5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::boundsMin",
+      "id": "a56b6a59a14a4dd782a823b14337baf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::content",
+      "id": "2739afb8c5bc447f8b53b688942a5e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::entity",
+      "id": "d95e29015f614bf8b2341ba94370bb20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::grid",
+      "id": "d67563ce808b40a7a3c630a6f1cd59bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::key",
+      "id": "9f178184fdbe473bb183fc5bffc60936",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::layer",
+      "id": "c89d2b6b0d504300bf0210d8158b898a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::sourceCell",
+      "id": "c4a204da42e44954aabbf5f4d06915ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::stage",
+      "id": "f9d35738999a4a6191d244388722db0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodActorRecord::worldLayers",
+      "id": "d746386e3f984b39a02242dde00e39ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodCellRecord::cell",
+      "id": "4d19444bb3224201a2daafec2bfd42bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodCellRecord::name",
+      "id": "afd0515374c94770978bc9431a861e13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodCellRecord::rows",
+      "id": "1e946279bf214538b3d5855c3bfb4815",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodCellRecord::stage",
+      "id": "d18b0fdb813c40898918ed5c793a5e8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridRecord::grid",
+      "id": "8409442db16f40efa85c98c453f6a3ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridRecord::sourceGrid",
+      "id": "2d74442d618f406096e540069efd254a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridRecord::sourceLoadingRange",
+      "id": "8fa5463dd3e44fd6bb6b27f6f6e56943",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridRecord::spatiallyLoaded",
+      "id": "f07577b8c9ed445499752b4b3bf8c16d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HlodGridRecord::stage",
+      "id": "b80eeef408ca44bbb87cd61c9a4e3577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::actorCount",
       "id": "1bee52574adb48bcafec746a35e65f7d",
       "aliases": [],
@@ -75,6 +215,20 @@
       "kind": "field",
       "name": "rocks::LevelAsset::entityLevels",
       "id": "6eacae58851642ec86c75f7195e7354d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::hlodData",
+      "id": "58bb5c04b8a9475d813e7716b7bd1178",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::hlodStreamingGrids",
+      "id": "c6f067da78f44b34bf8b2bc548df6c9a",
       "aliases": [],
       "retired": false
     },
@@ -278,6 +432,48 @@
       "kind": "field",
       "name": "rocks::LevelEntityLevel::level",
       "id": "e040e97660564eeaa74f2a2e40dce76c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::actors",
+      "id": "c22e9b4a292e4ad7b0c501a269be8bee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::cells",
+      "id": "2f9a8fe7574d444389435da898494452",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::formatVersion",
+      "id": "224f7da17346469292db082d008451d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::grids",
+      "id": "053946e40db1457bbd77b98b5a080ada",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::hlodLevel",
+      "id": "14903f1bcb844abaa2bfb37b40fbdca5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelHlodData::publishId",
+      "id": "b9c310c5914042d89df7386218217b9d",
       "aliases": [],
       "retired": false
     },
@@ -885,6 +1081,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellRow::hlodSources",
+      "id": "d7f42a2b53304259a1438f18fcfb0351",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellRow::layers",
       "id": "8aa7cc1f29e14d738f6848d8c869de2e",
       "aliases": [],
@@ -1074,6 +1277,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StreamingCellTable::hlodActors",
+      "id": "d667b5c8649c4ca9bd43a2e7b3a6f818",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StreamingCellTable::hlodSourceCells",
+      "id": "c64f2842ee1b41e49e44f00b962b90e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StreamingCellTable::layers",
       "id": "8d6904aaa710472383d6ed82806e87e3",
       "aliases": [],
@@ -1158,6 +1375,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::HlodActorRecord",
+      "id": "d05aa3ddc6264b9ca1f06618fb2336e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodCellRecord",
+      "id": "31ab23dc58454cfe87ab7f5d57a57bb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodGridRecord",
+      "id": "0efe8f28117747e4a0288c0b8799eab0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
       "aliases": [],
@@ -1174,6 +1412,13 @@
       "kind": "type",
       "name": "rocks::LevelEntityLevel",
       "id": "66c25707805942e6a8f13e7cd6da9921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelHlodData",
+      "id": "f13f03eb82af4ef796ea15ca27feb948",
       "aliases": [],
       "retired": false
     },

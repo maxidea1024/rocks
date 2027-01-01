@@ -7,6 +7,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <LevelAssets/HlodCellSource.h>
 #include <LevelAssets/StreamingCellDataRow.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/StreamingCellRow.h>
@@ -32,7 +33,8 @@ struct StreamingCellTable {
           typeIndices(allocator), subobjects(allocator), subobjectIndices(allocator),
           assets(allocator), assetIndices(allocator), softIndices(allocator),
           textureIndices(allocator), bulks(allocator), dataRows(allocator), dataEntities(allocator),
-          dataSubPaths(allocator), dataHashes(allocator), dataTypes(allocator) {
+          dataSubPaths(allocator), dataHashes(allocator), dataTypes(allocator),
+          hlodActors(allocator), hlodSourceCells(allocator) {
     }
 
     bool IsEmpty() const noexcept {
@@ -66,6 +68,9 @@ struct StreamingCellTable {
     ROCKS_PROPERTY(MaxElements = 1048576) Array<String> dataSubPaths;
     ROCKS_PROPERTY(MaxElements = 1048576) Array<ContentHash> dataHashes;
     ROCKS_PROPERTY(MaxElements = 1048576) Array<Guid> dataTypes;
+    // HLOD 셀이 대신하는 셀이다(StreamingCellRecord::hlodSources의 actor와 sourceCell, 같은 수).
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<Guid> hlodActors;
+    ROCKS_PROPERTY(MaxElements = 1048576) Array<uint32> hlodSourceCells;
 };
 
 // table의 짝과 번호를 본다: 배열 길이의 짝, 셀 순으로 빈틈없이 이은 구간, 모든 번호의 범위, 비지
@@ -78,6 +83,16 @@ struct StreamingCellTable {
 //   }
 ROCKS_LEVELASSETS_API Result<void> CheckStreamingCellTable(const StreamingCellTable& table,
                                                            AssetId level) noexcept;
+
+// index 셀의 hlodSources를 out에 덮어쓴다. 셀을 통째로 꺼내지 않는 쪽(셀 목록을 만드는 곳)이
+// 부른다. 오류: index가 셀 수를 넘으면 InvalidArgument, 셀의 구간이 배열을 넘으면 CorruptData, 할당
+// 실패.
+//
+// 사용 예:
+//   if (auto read = ReadStreamingCellSources(table, index, info.hlodSources); !read) { ... }
+ROCKS_LEVELASSETS_API Result<void> ReadStreamingCellSources(const StreamingCellTable& table,
+                                                            usize index,
+                                                            Array<HlodCellSource>& out) noexcept;
 
 // index 셀을 꺼내 out에 덮어쓴다. 오류: index가 셀 수를 넘으면 InvalidArgument, 셀의 구간이나
 // 번호가 배열을 넘으면 CorruptData, 할당 실패. 실패하면 out의 값은 정해지지 않는다.
