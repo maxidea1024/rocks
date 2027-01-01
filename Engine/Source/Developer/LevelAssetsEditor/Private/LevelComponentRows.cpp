@@ -375,11 +375,45 @@ Result<void> ReadLevelComponentRows(PackageBulkSource& source, Span<const LevelC
     return Result<void>::Success();
 }
 
+Result<void> LevelVanishedRows::Collect(const WorldBodyStage& stage, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access) noexcept {
+    rows_.Clear();
+    Allocator& allocator = rows_.GetAllocator();
+    Array<WorldBodyVanishedNode> nodes(allocator);
+    if (auto read = CollectVanishedWorldBodyNodes(stage, nodes); !read) {
+        return read;
+    }
+
+    for (const WorldBodyVanishedNode& node : nodes) {
+        auto owner = MakeLevelEntityRef(allocator, registry, access, node.owner);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        if (auto pushed = rows_.TryPushBack(Entry{owner.Value().entity, node.type}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool LevelVanishedRows::Take(const Guid& entity, const TypeId& type) noexcept {
+    for (Entry& entry : rows_) {
+        if (!entry.taken && entry.entity == entity && entry.type == type) {
+            entry.taken = true;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& registry,
                                      const ObjectAccessContext& access, ObjectHandle level,
                                      AssetId asset, Span<const LevelComponentPending> rows,
-                                     uint32 skippedNodes, LevelComponentMatch& out,
-                                     Array<usize>* failedRows) noexcept {
+                                     uint32 skippedNodes, LevelVanishedRows& vanished,
+                                     LevelComponentMatch& out, Array<usize>* failedRows) noexcept {
     out = LevelComponentMatch{};
     Array<LevelEntityActor> table(allocator);
     if (auto built = BuildLevelEntityTable(registry, access, level, table); !built) {
@@ -404,6 +438,20 @@ Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& regis
 
     for (usize index = 0; index < rows.Size(); ++index) {
         const LevelComponentPending& row = rows[index];
+        const ObjectHandle node = FindLevelEntityNode(registry, access, table.View(), row.key);
+        // 클래스가 더는 선언하지 않는 Component의 행이다. 그 타입도 지웠을 수 있어 등록보다 먼저
+        // 본다.
+        bool resolved = !node.IsNull();
+        if (resolved) {
+            auto type = registry.AcquireType(access, node);
+            resolved = !type || type.Value().Id() == row.type;
+        }
+
+        if (!resolved && vanished.Take(row.key.entity, row.type)) {
+            ++out.vanished;
+            continue;
+        }
+
         // 등록되지 않은 형의 행은 그 노드를 건너뛰었다(LP9 — 건너뛰기가 이미 읽기 전용을 고른다).
         // 건너뛴 노드가 없는데 형이 없으면 노드와 맞지 않는 행이다(대조 실패 — 저장이 조용히 지우지
         // 않게).
@@ -428,7 +476,6 @@ Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& regis
             continue;
         }
 
-        const ObjectHandle node = FindLevelEntityNode(registry, access, table.View(), row.key);
         if (node.IsNull()) {
             actorOnly.entity = row.key.entity;
             const bool actorMissing =
@@ -495,6 +542,13 @@ Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& regis
                 return noted;
             }
         }
+    }
+
+    if (out.vanished != 0) {
+        Log::Warning(LogLevelComponentRows,
+                     "Level {Level} dropped {Count} component data row(s) of components that their "
+                     "classes no longer declare; saving the level removes them",
+                     asset.value, out.vanished);
     }
 
     // 행이 없는 hook 노드는 형의 생성 상태로 둔다(hook을 새로 더한 형의 옛 레벨 — Info).

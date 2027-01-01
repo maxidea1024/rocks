@@ -6,6 +6,8 @@
 // 해석된 프리팹 원형 캐시와 조회 길이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d).
 namespace rocks {
 
+class NamePool;
+
 // 키 메모의 의존 하나다(그 prefab의 걷기 때 판정 자료 — 같은 걷기에서 다시 만나도 판정한다).
 // 높이는 그 prefab 아래 간선 깊이 증가(중첩 +1, 중첩 안 추가 중첩 +2) 합의 최댓값, 사슬 길이는
 // 그 prefab부터의 기준 간선 수, 노드 수는 펼침 노드 수 추정이다. contentRevision은 입력 모으기가
@@ -164,7 +166,8 @@ private:
 // 기억한다 — 키 전 실패(미등록 타입·지문 실패)와 입력 복사 실패(지연 읽기)는 기억하지 않는다).
 // 기억은 오류와 진단 코드만 담는다(detail·section·related는 첫 실패에만 있다). 실패를 기억하는
 // 할당이 실패하면 Warning 로그를 남기고 해석 오류를 그대로 돌려준다(기억은 최적화다). failure는
-// 들어올 때 비운다.
+// 들어올 때 비운다. names는 package를 연 Registry의 이름 pool이다. 편집기 본문에 클래스에서 사라진
+// 선언 부분이 있을 때 쓴다(RefreshVanishedPrefabInput).
 //
 // 사용 예(PF3 spawn):
 //   AssetDiagnostic diagnostic;
@@ -179,7 +182,7 @@ private:
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegistry& types,
                    ClassDefaultsConfiguration configuration, const Package& package,
-                   const PrefabAsset& asset, AssetId id,
-                   AssetDiagnostic* failure = nullptr) noexcept;
+                   const PrefabAsset& asset, AssetId id, AssetDiagnostic* failure = nullptr,
+                   NamePool* names = nullptr) noexcept;
 
 } // namespace rocks

@@ -816,11 +816,10 @@ Result<Array<uint8>> MigrateAddedRecord(Allocator& scratch, Allocator& setAlloca
     return Out::Success(Move(migrated.Value()));
 }
 
-} // namespace
-
-Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
-                                Span<const OverridePlanLayer> layers, const OverridePlan& plan,
-                                bool cooked, PrefabOverrideSet& out) noexcept {
+// 계획 plan에 맞춰 옛 스키마 버전의 항목을 올린다(MigrateOverrideSet의 앞 단계 — 계약이 같다).
+Result<bool> MigrateOverrideSchema(Allocator& allocator, TypeRegistry& types,
+                                   Span<const OverridePlanLayer> layers, const OverridePlan& plan,
+                                   bool cooked, PrefabOverrideSet& out) noexcept {
     const PrefabOverrideSet& set = *plan.set;
     Allocator& setAllocator = out.addresses.GetAllocator();
 
@@ -1113,14 +1112,8 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
         (void)merged.TryPushBack(Move(entry));
     }
 
-    merged.Sort([](const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
-        if (left.address != right.address) {
-            return left.address < right.address;
-        }
-
-        return MigratePathLess(left.path.View(), right.path.View());
-    });
     out.values = Move(merged);
+    SortOverrideValues(out);
     for (uint32 row = 0; row < rows.Size(); ++row) {
         if (rows[row].state == MigrateRowState::Done) {
             out.typeVersions[row].version = rows[row].lease.Schema().version;
@@ -1151,6 +1144,40 @@ Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
     }
 
     return Result<bool>::Success(true);
+}
+
+} // namespace
+
+void SortOverrideValues(PrefabOverrideSet& set) noexcept {
+    set.values.Sort([](const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
+        if (left.address != right.address) {
+            return left.address < right.address;
+        }
+
+        return MigratePathLess(left.path.View(), right.path.View());
+    });
+}
+
+Result<bool> MigrateOverrideSet(Allocator& allocator, TypeRegistry& types,
+                                Span<const OverridePlanLayer> layers, const OverridePlan& plan,
+                                bool cooked, PrefabOverrideSet& out) noexcept {
+    auto raised = MigrateOverrideSchema(allocator, types, layers, plan, cooked, out);
+    if (!raised) {
+        return raised;
+    }
+
+    PrefabOverrideSet moved(out.addresses.GetAllocator());
+    auto replaced = MoveReplacedRootOverrides(allocator, types, layers,
+                                              raised.Value() ? out : *plan.set, moved);
+    if (!replaced) {
+        return replaced;
+    }
+
+    if (replaced.Value()) {
+        out = Move(moved);
+    }
+
+    return Result<bool>::Success(raised.Value() || replaced.Value());
 }
 
 } // namespace rocks::prefab_override_apply
