@@ -116,7 +116,7 @@ CPU 기준 구현(`VirtualShadowMeshReference`)은 목록을 펴는 함수 하�
 |---|---|---|
 | VS10a | 보통 메시의 가상 그림자(이 장) | 14.8절의 측정 |
 | VS10b | Polyte의 후보(`PolyteMapCandidate`, 인스턴스마다 12 byte)도 같은 구간으로 | VS10a 뒤. UE의 Nanite는 장면의 칸을 거르는 다른 방법(`SceneCulling`. 큰 범위는 GPU, 작은 범위는 CPU)이므로 먼저 UE와 견준다 |
-| VS10c | 화면과 CSM의 인스턴스 목록(그리기마다 인스턴스 번호 4 byte, GPU가 거르면 4 byte 더) | 올리는 양을 잰 뒤. Renderer 55장을 고치는 일이라 설계를 거기에 쓴다 |
+| VS10c | 화면과 CSM의 인스턴스 목록(그리기마다 인스턴스 번호 4 byte, GPU가 거르면 4 byte 더) | 설계는 [Renderer 55.10절](../Renderer/55-InstancedMeshDesign.ko.md)에 있다. 렌더 스레드가 프레임을 묶는 것을 확인했다(2027-01-02) |
 
 ## 14.8 측정
 
