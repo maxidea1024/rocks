@@ -110,6 +110,39 @@ internal static partial class SelfTests
             using JsonDocument persisted = JsonDocument.Parse(File.ReadAllText(evidence.EvidencePath));
             Verify.Equal("FAIL", persisted.RootElement.GetProperty("status").GetString(), "persisted status");
         });
+        suite.Add("Evidence.KeepsTheGitStatusOfItsStart", async () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write("Engine/source.h", "before\n");
+            temporary.Write("Engine/새 파일.h", "input\n");
+            ProcessResult created = await ProcessRunner.RunAsync(new("git", ["init", "--quiet", temporary.Root], temporary.Root, Timeout: TimeSpan.FromSeconds(30)));
+            Verify.Equal(0, created.ExitCode, "git init: " + created.StdErr);
+            var phases = new BuildPhases();
+            BuildEvidence evidence = await BuildEvidence.StartAsync(temporary.Root, "git", phases: phases);
+            evidence.Phases = phases;
+            phases.RecordTo(evidence);
+            string[] entries = [.. GitStatus.Parse(evidence.GitStatusAtStart!).Select(entry => $"{entry.Staged}{entry.Unstaged} {entry.Path}")];
+            // 출력(out/)은 이 저장소가 무시하지 않으므로 증거 파일도 나온다.
+            Verify.That(entries.Contains("?? Engine/source.h") && entries.Contains("?? Engine/새 파일.h"), "Status at the start: " + string.Join(", ", entries));
+            temporary.Write("Engine/later.h", "after\n");
+            BuildEvidenceDocument report = await evidence.FinishAsync();
+            // 시작할 때의 상태를 다시 쓰더라도 도중에 생기거나 바뀐 소스는 놓치지 않는다.
+            Verify.That(report.Status == "FAIL" && !report.SourceStableDuringRun, "A source changed during the build must fail the evidence");
+            Verify.That(!report.GitBefore.DirtyEntries.Contains("?? Engine/later.h") && report.GitAfter!.DirtyEntries.Contains("?? Engine/later.h") &&
+                report.GitAfter.DirtyEntries.Contains("?? Engine/새 파일.h"), "Git is asked again at the end: " + string.Join(", ", report.GitAfter!.DirtyEntries));
+            Verify.Equal("prepare.source-snapshot.files, prepare.source-snapshot.hashes, prepare.source-snapshot.git, finish.source-snapshot.files, " +
+                "finish.source-snapshot.hashes, finish.source-snapshot.git", string.Join(", ", report.Steps.Select(step => step.Name)), "Snapshot phases");
+        });
+        suite.Add("GitStatus.ParsesRenamesAndRejectsBrokenEntries", () =>
+        {
+            Verify.That(GitStatus.Parse("").Count == 0, "Empty status");
+            Verify.That(GitStatus.Parse("R  새 이름.h\0옛 이름.h\0 M a b.cpp\0").SequenceEqual(
+                [new('R', ' ', "새 이름.h", "옛 이름.h"), new(' ', 'M', "a b.cpp", null)]), "Renamed and modified entries");
+            foreach (string broken in new[] { "M\0", "XYZ\0", "R  only-new.h\0" })
+            {
+                Verify.Throws<InvalidDataException>(() => GitStatus.Parse(broken));
+            }
+        });
         suite.Add("Evidence.StaleMissingAndFailingReportsCannotPass", async () =>
         {
             using TemporaryDirectory temporary = new();

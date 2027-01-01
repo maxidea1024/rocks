@@ -365,7 +365,7 @@ internal static class IspcTests
                 File.WriteAllText(file.Path, file.Content);
             }
 
-            return BuildInfoGenerator.Manifest(request, plan, "Game", new string('0', 64), new FileDigests());
+            return BuildInfoGenerator.Manifest(request, plan, "Game", new string('0', 64), new FileDigests()).ToString();
         }
 
         string text = Manifest(kernel);

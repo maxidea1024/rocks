@@ -106,7 +106,51 @@ internal sealed record NativePlan(IReadOnlyList<NativeAction> Actions,
     IReadOnlyDictionary<string, string> ModuleOutputs, IReadOnlyDictionary<string, IReadOnlyList<string>> Closures,
     IReadOnlyList<LogicalCompile> LogicalCompiles, IReadOnlyList<UnityBatch> UnityBatches, IReadOnlyList<string> UnityDefineExcluded,
     IReadOnlyDictionary<string, string> ObjectDirectories, IReadOnlyList<PlannedFile> GeneratedFiles, IReadOnlyList<string> PchDirectories,
-    int AdaptiveSeparated, IReadOnlyList<string> Notices);
+    int AdaptiveSeparated, IReadOnlyList<string> Notices)
+{
+    /// <summary>모듈마다의 계획이다. <see cref="ActionGraph.AddSources"/>가 바뀌지 않은 모듈의 것을 다시 쓴다.</summary>
+    public required IReadOnlyDictionary<string, ModulePlan> Modules { get; init; }
+}
+
+/// <summary>
+/// 모듈 하나의 계획이다. 계획 전체(<see cref="NativePlan"/>)는 이것을 모듈 순서대로 이은 것이다. 모듈의 계획은 요청의 공통 값, 그 모듈의 입력,
+/// 의존 모듈의 설정과 출력 경로, 그리고 디스크에 있는 그 모듈의 소스와 보이는 헤더(크기, 첫 #include 앞의 #define, 존재)로 정해진다. 의존 모듈의 소스 목록에는 기대지 않는다(소스가 하나라도 있는지는 본다 —
+/// <see cref="LinkTypes.HasCompiledSources"/>).
+/// </summary>
+internal sealed class ModulePlan
+{
+    // 공유 PCH를 만드는 action이다. 여러 모듈이 같은 것을 내므로 이을 때 한 번만 싣는다.
+    public NativeAction? Pch { get; set; }
+
+    public List<NativeAction> Actions { get; } = [];
+
+    public List<LogicalCompile> LogicalCompiles { get; } = [];
+
+    public List<UnityBatch> UnityBatches { get; } = [];
+
+    public List<string> UnityDefineExcluded { get; } = [];
+
+    public List<PlannedFile> GeneratedFiles { get; } = [];
+
+    public List<string> Notices { get; } = [];
+
+    public string? PchDirectory { get; set; }
+
+    public int AdaptiveSeparated { get; set; }
+
+    public required IReadOnlyList<string> Closure { get; init; }
+
+    public string ObjectDirectory { get; set; } = "";
+
+    // 소비 모듈이 링크하는 파일이다. 코드가 없는 모듈(header-only)은 null이다.
+    public string? Output { get; set; }
+
+    // Output을 만드는 action이다.
+    public string? TerminalAction { get; set; }
+
+    // Modular 공유 라이브러리의 최종 경로다(rpath).
+    public string? SharedLibraryPath { get; set; }
+}
 
 internal static class ActionGraph
 {
@@ -122,7 +166,38 @@ internal static class ActionGraph
     /// </summary>
     public const string MacMainThreadStackArgument = "-Wl,-stack_size,0xB74000";
 
-    public static NativePlan Create(NativeBuildRequest request)
+    /// <summary>요청의 계획을 처음부터 만든다.</summary>
+    public static NativePlan Create(NativeBuildRequest request) => Create(request, null);
+
+    /// <summary>
+    /// request의 계획 plan에 생성 소스를 더한 요청과 그 계획을 돌려준다(sources는 모듈 이름 → 더할 소스). 더한 모듈만 다시 계획하고 나머지
+    /// 모듈의 계획은 plan의 것을 쓴다. 다른 모듈의 계획은 이 모듈의 소스 목록에 기대지 않으므로, 결과는 더한 요청을
+    /// <see cref="Create(NativeBuildRequest)"/>로 처음부터 계획한 것과 같다. 소스가 없던 모듈이면 모두 다시 계획한다 — 없던
+    /// 라이브러리가 생겨 소비 모듈의 링크가 바뀌고, Modular면 소비 모듈이 보는 API 매크로(<see cref="LinkTypes.ApiDefine"/>)도 바뀐다.
+    /// </summary>
+    /// <exception cref="ArgumentException">계획에 없는 모듈이다.</exception>
+    public static (NativeBuildRequest Request, NativePlan Plan) AddSources(NativeBuildRequest request, NativePlan plan,
+        IReadOnlyDictionary<string, string> sources)
+    {
+        var added = new Dictionary<string, string>(sources, StringComparer.OrdinalIgnoreCase);
+        if (added.Keys.FirstOrDefault(name => !plan.Modules.ContainsKey(name)) is string unknown)
+        {
+            throw new ArgumentException($"Module {unknown} is not in the plan, so a source cannot be added to it.");
+        }
+
+        NativeBuildRequest extended = request with
+        {
+            Modules = request.Modules.Select(module => added.TryGetValue(module.Name, out string? source)
+                ? module with { Sources = [.. module.Sources, source] } : module).ToArray()
+        };
+        bool consumersChange = request.Modules.Any(module => added.ContainsKey(module.Name) &&
+            (plan.Modules[module.Name].Output is null || !LinkTypes.HasCompiledSources(module)));
+        return (extended, Create(extended, consumersChange ? null : plan.Modules.Where(pair => !added.ContainsKey(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase)));
+    }
+
+    // reused에 있는 모듈은 다시 계획하지 않고 그 계획을 쓴다.
+    private static NativePlan Create(NativeBuildRequest request, Dictionary<string, ModulePlan>? reused)
     {
         if (request.MaxParallelism < 1)
         {
@@ -241,7 +316,8 @@ internal static class ActionGraph
         // 진입점 모듈(모듈 표에 드는 C++ 모듈)은 소스에 ROCKS_MODULE_NAME=<이름>을 받는다(Docs/Design/ModuleLoader 3.2절). 진입점 매크로가
         // 이 값과 매크로 인자를 static_assert로 대조한다. 모듈 표 제공 모듈이 없는 빌드(시험 fixture 등)에서는 아무 모듈도 받지 않는다.
         HashSet<string> entryModules = ModuleTables.EntryModules(modules);
-        foreach (var module in ordered)
+        // 모듈 하나를 계획한다. 의존 모듈은 먼저 계획되어 outputs·terminalActions·sharedLibraryPaths에 있다.
+        ModulePlan PlanModule(NativeModuleInput module)
         {
             // 컴파일 환경에 보이는 의존 모듈이다(공개 환경 규칙 — ModuleVisibility, Docs/Design/BuildTargets 3.5절). include·정의·
             // AdditionalInputs·공유 PCH 후보가 쓴다.
@@ -258,9 +334,12 @@ internal static class ActionGraph
                 .Select(name => modules[name]).ToArray();
             // 빌드 정보 범위(closures)는 Modular 호스트도 Monolithic처럼 켠 플러그인 모듈을 포함한다(링크하지 않아도 그 코드가 바뀌면
             // 빌드 ID가 바뀐다 — ModuleLoader 3.15절).
-            closures[module.Name] = hostModule
-                ? [module.Name, .. LinkClosure.Of(module.Name, modules, withDynamic)]
-                : [module.Name, .. linked.Select(value => value.Name)];
+            var planned = new ModulePlan
+            {
+                Closure = hostModule
+                    ? [module.Name, .. LinkClosure.Of(module.Name, modules, withDynamic)]
+                    : [module.Name, .. linked.Select(value => value.Name)]
+            };
             // ISPC 원본(Docs/Design/BuildTargets 3.12절)의 생성 헤더 디렉터리는 이 모듈만의 include 디렉터리다(BD48 — 비공개). action 출력
             // 디렉터리라 header 디렉터리(key·InputSnapshot의 이름 목록)에는 넣지 않고, 생성 헤더는 C++ compile의 선언 입력이 된다. 계획 때
             // 만들어 두어 첫 빌드에서도 include 디렉터리가 있다(IDE 계획은 출력에 쓰지 않는다).
@@ -324,7 +403,7 @@ internal static class ActionGraph
             var objectPaths = new List<string>();
             var compileIds = new List<string>();
             string objectDirectory = Path.Combine(output, "obj", module.Name, variant);
-            objectDirectories[module.Name] = objectDirectory;
+            planned.ObjectDirectory = objectDirectory;
             // 모듈 정의(전파된 dependency public define과 모듈 public/private define)는 명령줄이 아니라 생성 정의 헤더로 넘긴다
             // (Docs/Design/UnityBuildPch.ko.md 8.2절). 구성·플랫폼·타깃 매크로는 프로필과 타깃 인자로 명령줄에 남는다 — 타깃의 모든 번역
             // 단위에 같다. 정의가 같은 번역 단위끼리만 PCH를 공유할 수 있다.
@@ -334,7 +413,7 @@ internal static class ActionGraph
             {
                 definitionsHeader = ModuleDefinitions.PathOf(output, module.Name);
                 definitionsContent = ModuleDefinitions.Content(defines);
-                generatedFiles.Add(new(definitionsHeader, definitionsContent));
+                planned.GeneratedFiles.Add(new(definitionsHeader, definitionsContent));
             }
 
             // 번역 단위 인자의 공통 부분이다(모듈 인자·프로필·타깃 인자·include). 언어마다 프로필이 다르다. 모듈·언어마다 한 번만 만들고 모든
@@ -440,7 +519,7 @@ internal static class ActionGraph
                 {
                     if (unity)
                     {
-                        unityDefineExcluded.Add(source);
+                        planned.UnityDefineExcluded.Add(source);
                     }
 
                     withoutPch.Add(source);
@@ -463,7 +542,7 @@ internal static class ActionGraph
             {
                 separated = AdaptiveUnity.Separated(candidates, working, module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Select(Absolute)
                     .Concat(sources.Select(value => Path.GetDirectoryName(value)!)), output, root);
-                adaptiveSeparated += separated.Count;
+                planned.AdaptiveSeparated = separated.Count;
             }
 
             var batches = new List<UnityBatch>();
@@ -487,7 +566,7 @@ internal static class ActionGraph
                 }
             }
 
-            unityBatches.AddRange(batches);
+            planned.UnityBatches.AddRange(batches);
             // 번역 단위: 컴파일러에 넘기는 파일, 구성원, 묶음 TU 전용 include 루트. object 순서가 구성과 무관하게 정해지도록 첫 구성원
             // 경로 순으로 둔다.
             var units = singles.Select(source => (File: source, Members: new[] { source }, Roots: Array.Empty<string>()))
@@ -510,19 +589,15 @@ internal static class ActionGraph
             if (pchWanted && pchUsers != 0)
             {
                 pch = PchBuild.Plan(request, module, dependencies, includes, defines, Common(NativeLanguage.Cpp), definitionsHeader, definitionsContent,
-                    pchUsers, depfile, headers, extraInputs, Absolute, output, notices, name => ModuleVisibility.PublicClosure(name, modules),
+                    pchUsers, depfile, headers, extraInputs, Absolute, output, planned.Notices, name => ModuleVisibility.PublicClosure(name, modules),
                     name => modules[name]);
             }
 
             if (pch is not null)
             {
-                // 공유 정의 헤더와 stub 소스는 같은 PCH를 쓰는 모듈들이 함께 낸다(한 번만 싣는다).
-                generatedFiles.AddRange(pch.Files.Where(file => !generatedFiles.Any(existing => NativeToolchains.PathComparer.Equals(existing.Path, file.Path))));
-                pchDirectories.Add(pch.Directory);
-                if (!actions.Any(action => action.Id == pch.Action.Id))
-                {
-                    actions.Add(pch.Action);
-                }
+                planned.GeneratedFiles.AddRange(pch.Files);
+                planned.PchDirectory = pch.Directory;
+                planned.Pch = pch.Action;
             }
 
             // ISPC action(BD47): 원본마다 object·생성 헤더·의존 기록을 낸다. 인자는 고정이다(IspcTools.Arguments — 아키텍처당 타깃 하나,
@@ -562,7 +637,7 @@ internal static class ActionGraph
                     string header = Path.Combine(ispcHeaders!, IspcTools.HeaderName(source));
                     string recordPath = objectPath + DependencyRecord.Extension;
                     string id = module.Name + ":ispc:" + variant + ":" + Path.GetFileNameWithoutExtension(objectPath);
-                    actions.Add(new(id, module.Name, "Ispc", tool.Path,
+                    planned.Actions.Add(new(id, module.Name, "Ispc", tool.Path,
                         [.. ispcArguments, .. ispcIncludes.SelectMany(directory => new[] { "-I", directory }), source,
                             "-o", "{OUTPUT0}", "-h", "{OUTPUT1}", "-MMM", NativeAction.DepfilePlaceholder],
                         [objectPath, header, recordPath], [source], ispcIncludes, [], [], ["ispc", tool.Version, tool.Digest], source,
@@ -602,7 +677,7 @@ internal static class ActionGraph
                 string? note = unit.Members.Any(reflectionSet.Contains) ? reflectionNote : null;
                 // --timing: clang -ftime-trace 결과를 출력으로 받아 빌드 끝에 집계한다(12절).
                 string[] timing = request.Timing ? [(windows ? "/clang:" : "") + "-ftime-trace={OUTPUT2}"] : [];
-                actions.Add(new(id, module.Name, "Compile", request.Toolchain.CompilerPath,
+                planned.Actions.Add(new(id, module.Name, "Compile", request.Toolchain.CompilerPath,
                     [.. arguments, .. roots, .. forced, .. timing, .. depfile, .. TranslationUnit(unit.File, language)],
                     request.Timing ? [objectPath, recordPath, objectPath + TimingReport.TraceExtension] : [objectPath, recordPath],
                     unitInputs, headers, [.. extraInputs, .. ispcHeaderFiles], [.. usesPch ? new[] { pch!.Action.Id } : [], .. ispcActions],
@@ -611,7 +686,7 @@ internal static class ActionGraph
                 foreach (string member in unit.Members)
                 {
                     // 논리 명령은 묶음과 무관하게 원본 소스 하나의 단독 컴파일이다(8.6절). 출력은 그 소스가 단독 TU일 때의 object 경로다.
-                    logicalCompiles.Add(new(module.Name, member, request.Toolchain.CompilerPath,
+                    planned.LogicalCompiles.Add(new(module.Name, member, request.Toolchain.CompilerPath,
                         new SharedArguments(batch ? Common(LanguageOf(member)) : arguments, [.. logicalForced, .. TranslationUnit(member, LanguageOf(member))]),
                         batch ? ObjectOf(member) : objectPath, id, forcedFiles, logicalPch ? pch!.Action.Source : null));
                 }
@@ -624,7 +699,7 @@ internal static class ActionGraph
             // 모듈은 그 object로 archive를 만든다.
             if (sources.Length == 0 && objectPaths.Count == 0)
             {
-                continue;
+                return planned;
             }
 
             // Modular(Docs/Design/BuildTargets 3.8절 BS8a): 서드파티가 아닌 라이브러리 모듈은 공유 라이브러리가 된다. 서드파티는
@@ -651,20 +726,20 @@ internal static class ActionGraph
             if (ide)
             {
                 // IDE 계획은 archive·link를 세우지 않고 출력 경로만 적는다(prebuilt·ASan 런타임 존재 확인도 하지 않는다).
-                outputs[module.Name] = host ? executablePath : importLibrary ?? finalPath;
-                continue;
+                planned.Output = host ? executablePath : importLibrary ?? finalPath;
+                return planned;
             }
 
             if (sharedLibrary)
             {
-                sharedLibraryPaths[module.Name] = finalPath;
+                planned.SharedLibraryPath = finalPath;
             }
 
             PlanFinal(module.Name + (archive ? ":archive" : ":link"), archive, sharedLibrary, finalPath, importLibrary, objectPaths, compileIds,
                 linked.Reverse().ToArray(), new[] { module }.Concat(linked.Reverse()).ToArray(), sharedLibrary && entryModule ? module.Name : null);
             // 소비 모듈이 링크하는 파일이다(Windows 공유 라이브러리는 import 라이브러리).
-            outputs[module.Name] = importLibrary ?? finalPath;
-            terminalActions[module.Name] = module.Name + (archive ? ":archive" : ":link");
+            planned.Output = importLibrary ?? finalPath;
+            planned.TerminalAction = module.Name + (archive ? ":archive" : ":link");
             if (host)
             {
                 // 진입 TU를 그 모듈의 compile 인자로 컴파일하고(include·정의 헤더 없이 — 헤더를 쓰지 않는다) object와 Launch 공유
@@ -673,13 +748,13 @@ internal static class ActionGraph
                 NativeModuleInput launch = linked.SingleOrDefault(value => value.ProvidesLaunch)
                     ?? throw new InvalidOperationException($"Internal error: Modular host module {module.Name} does not reach Launch.");
                 string launcherSource = Path.Combine(generatedSources, module.Name + ModuleTables.LauncherSuffix);
-                generatedFiles.Add(new(launcherSource, ModuleTables.LauncherSource(module.Name,
+                planned.GeneratedFiles.Add(new(launcherSource, ModuleTables.LauncherSource(module.Name,
                     ModuleManifests.FileName(request.TargetName ?? request.Targets[0], request.Toolchain.Platform, request.Configuration),
                     request.Toolchain.Platform, module.WindowsSubsystem)));
                 string launcherObject = Path.Combine(objectDirectory, "Launcher" + (windows ? ".obj" : ".o"));
                 string launcherId = module.Name + ":compile:" + variant + ":Launcher";
                 string launcherRecord = launcherObject + DependencyRecord.Extension;
-                actions.Add(new(launcherId, module.Name, "Compile", request.Toolchain.CompilerPath,
+                planned.Actions.Add(new(launcherId, module.Name, "Compile", request.Toolchain.CompilerPath,
                     [.. Common(NativeLanguage.Cpp), .. depfile, .. TranslationUnit(launcherSource, NativeLanguage.Cpp)],
                     [launcherObject, launcherRecord], [launcherSource], [], extraInputs, [],
                     [request.ContextFingerprint, request.Configuration.ToString(), module.Optimization.ToString(), launcherSource], launcherSource,
@@ -687,9 +762,11 @@ internal static class ActionGraph
                 string launcherLink = module.Name + ":launcher";
                 PlanFinal(launcherLink, false, false, executablePath, null, [launcherObject], [launcherId], [launch], [], null);
                 // 실행 파일 경로다(시험 실행·BuildInfo가 찾는다). 호스트 공유 라이브러리는 manifest가 싣는다.
-                outputs[module.Name] = executablePath;
-                terminalActions[module.Name] = launcherLink;
+                planned.Output = executablePath;
+                planned.TerminalAction = launcherLink;
             }
+
+            return planned;
 
             // archive·공유 라이브러리·실행 파일 링크 action을 하나 더한다. objects·objectIds는 링크할 object와 그 compile action,
             // linkModules는 링크 입력 모듈(의존하는 쪽 먼저), settingModules는 prebuilt·시스템 라이브러리·framework·추가 링크 인자를 모을
@@ -883,9 +960,63 @@ internal static class ActionGraph
                     }
                 }
 
-                actions.Add(new(terminalId, module.Name, archive ? "Archive" : "Link",
+                planned.Actions.Add(new(terminalId, module.Name, archive ? "Archive" : "Link",
                     tool, finalArguments, finalOutputs, finalInputs, [], extraInputs, predecessors,
                     [request.ContextFingerprint, request.Configuration.ToString()]));
+            }
+        }
+
+        var modulePlans = new Dictionary<string, ModulePlan>(StringComparer.OrdinalIgnoreCase);
+        var generatedContents = new Dictionary<string, string>(NativeToolchains.PathComparer);
+        var pchActions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (NativeModuleInput module in ordered)
+        {
+            ModulePlan planned = reused is not null && reused.TryGetValue(module.Name, out ModulePlan? known) ? known : PlanModule(module);
+            modulePlans.Add(module.Name, planned);
+            closures[module.Name] = planned.Closure;
+            objectDirectories[module.Name] = planned.ObjectDirectory;
+            // 공유 PCH의 action과 그 생성 파일(공유 정의 헤더·stub 소스)은 같은 PCH를 쓰는 모듈들이 함께 낸다. 한 번만 싣는다.
+            if (planned.Pch is NativeAction pch && pchActions.Add(pch.Id))
+            {
+                actions.Add(pch);
+            }
+
+            actions.AddRange(planned.Actions);
+            foreach (PlannedFile file in planned.GeneratedFiles)
+            {
+                if (generatedContents.TryAdd(file.Path, file.Content))
+                {
+                    generatedFiles.Add(file);
+                }
+                else if (generatedContents[file.Path] != file.Content)
+                {
+                    throw new ArgumentException($"Module {module.Name}: the generated file {file.Path} has another content in another module. Rename one of the modules.");
+                }
+            }
+
+            if (planned.PchDirectory is not null)
+            {
+                pchDirectories.Add(planned.PchDirectory);
+            }
+
+            logicalCompiles.AddRange(planned.LogicalCompiles);
+            unityBatches.AddRange(planned.UnityBatches);
+            unityDefineExcluded.AddRange(planned.UnityDefineExcluded);
+            notices.AddRange(planned.Notices);
+            adaptiveSeparated += planned.AdaptiveSeparated;
+            if (planned.Output is not null)
+            {
+                outputs[module.Name] = planned.Output;
+            }
+
+            if (planned.TerminalAction is not null)
+            {
+                terminalActions[module.Name] = planned.TerminalAction;
+            }
+
+            if (planned.SharedLibraryPath is not null)
+            {
+                sharedLibraryPaths[module.Name] = planned.SharedLibraryPath;
             }
         }
 
@@ -940,7 +1071,10 @@ internal static class ActionGraph
 
         unityDefineExcluded.Sort(StringComparer.Ordinal);
         return new(actions, outputs, closures, logicalCompiles, unityBatches, unityDefineExcluded, objectDirectories, generatedFiles, pchDirectories,
-            adaptiveSeparated, notices);
+            adaptiveSeparated, notices)
+        {
+            Modules = modulePlans
+        };
     }
 
     /// <summary>

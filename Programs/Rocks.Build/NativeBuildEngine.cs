@@ -72,7 +72,7 @@ public sealed class NativeBuildEngine
         request = GeneratedSources.Write(request);
         // 계획 두 단계(Docs/Design/ReflectionFoundations.ko.md 8.1절): BuildInfo 정의 TU를 만들어 실행 파일 소스에 더한 뒤 액션
         // 그래프를 세운다. 첫 InputSnapshot은 Prepare가 읽은 값의 메모로 만들어 마지막 비교가 Prepare 읽기부터 빌드 끝까지를
-        // 덮는다(ActionGraph.Create는 파일 내용을 읽지 않으므로 메모에 없는 파일은 그 뒤 여기서 처음 읽는다).
+        // 덮는다. 계획(ActionGraph)도 소스를 읽어 묶음과 PCH를 정하므로 Prepare는 그 소스를 계획보다 먼저 메모에 읽어 둔다.
         // 작업 파일 집합(Docs/Design/UnityBuildPch.ko.md 7.1절)은 계획을 세우기 전에 한 번 구한다. git이 끝날 때까지 기다리고 실패는
         // 빌드 오류다(시간으로 포기해 빈 집합으로 진행하면 같은 입력에서 다른 묶음 구성이 나온다).
         Phase("generated-sources");
@@ -80,15 +80,15 @@ public sealed class NativeBuildEngine
         {
             request = request with
             {
-                WorkingSet = await SourceWorkingSet.QueryAsync(request.RootDirectory, request.Toolchain.Environment, cancellationToken)
+                WorkingSet = SourceWorkingSet.WithoutOutputs(await SourceWorkingSet.QueryAsync(request.RootDirectory, request.Toolchain.Environment,
+                    cancellationToken, status: request.WorkingCopyStatus), request.OutputDirectory)
             };
         }
 
         Phase("working-set");
-        var prepared = BuildInfoGenerator.Prepare(request);
+        BuildInfoPreparation prepared = BuildInfoGenerator.Prepare(request, Phase);
         request = prepared.Request;
-        Phase("build-info");
-        var plan = prepared.Plan ?? ActionGraph.Create(request);
+        NativePlan plan = prepared.Plan;
         Phase("action-graph");
         // 묶음 파일을 쓴다(Docs/Design/UnityBuildPch.ko.md 6.3절 — 출력 잠금 아래, 구성이 같으면 다시 쓰지 않는다). compile action의
         // 입력이므로 첫 InputSnapshot 전에 있어야 한다.
