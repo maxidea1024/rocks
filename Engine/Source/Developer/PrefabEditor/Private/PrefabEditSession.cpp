@@ -7,6 +7,7 @@
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabOverride.generated.h>
 #include <Prefab/PrefabRevision.h>
+#include <Prefab/PrefabVanished.h>
 #include <PrefabEditor/PrefabApplyLayers.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabOverrideMerge.h>
@@ -854,6 +855,15 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
     }
 
+    // 클래스에서 사라진 선언 부분을 뺀 본문으로 연다. 그대로 저장하면 그 부분이 파일에서도 없어진다
+    // (Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절).
+    if (auto refreshed = RefreshVanishedPrefabInput(allocator, world.Objects().Types(),
+                                                    ClassDefaultsConfiguration::Editor,
+                                                    world.Objects().Names(), copied, failure);
+        !refreshed) {
+        return OpenForward(failure, refreshed.Error(), asset);
+    }
+
     // 새 variant 열기: 빈 prefab을 그 기준의 빈 variant로 연다.
     if (!input.variantBase.IsNull()) {
         copied.base = input.variantBase;
@@ -904,6 +914,7 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         body.nodeInfo = Move(copied.nodeInfo);
         body.bodyTypes = Move(copied.bodyTypes);
         body.bodySubobjects = Move(copied.bodySubobjects);
+        body.refresh = Move(copied.refresh);
         TypeRegistry& types = world.Objects().Types();
         auto key = ComputePrefabResolvedRevision(
             allocator, types, ClassDefaultsConfiguration::Editor,

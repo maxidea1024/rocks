@@ -68,8 +68,21 @@ Result<void> PrefabGraphStage::Begin(ObjectRegistry& registry, TypeRegistry& typ
             continue;
         }
 
+        const WorldBodyTables tables{graph.types.View(), graph.subobjects.View()};
+        WorldBodyTableCheck again(allocator_);
+        if (judgeAgain_) {
+            WorldBodyTableOptions check;
+            check.configuration = load.configuration;
+            check.label = load.label;
+            check.diagnostic = load.diagnostic;
+            if (auto judged = CheckWorldBodyTables(allocator_, types, tables, check, again);
+                !judged) {
+                return judged;
+            }
+        }
+
         WorldBodyLoadOptions options = load;
-        options.judged = &graph.judged;
+        options.judged = judgeAgain_ ? &again : &graph.judged;
         options.importTypes = graph.importTypes.View();
         options.afterApply = nullptr;
         options.afterApplyUser = nullptr;
@@ -77,7 +90,6 @@ Result<void> PrefabGraphStage::Begin(ObjectRegistry& registry, TypeRegistry& typ
         options.droppedReferenceUser = this;
         options.skipNodes =
             skip.IsEmpty() ? Span<const uint8>() : skip.Slice(graph.firstNode, graph.nodeCount);
-        const WorldBodyTables tables{graph.types.View(), graph.subobjects.View()};
         auto begun =
             BeginWorldBody(allocator_, registry, types, access, graph.body.View(), tables, options);
         if (!begun) {

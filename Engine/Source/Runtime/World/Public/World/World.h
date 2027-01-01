@@ -4074,6 +4074,15 @@ private:
                                         const ComponentRegenerationRecord* regeneration) noexcept;
     // 재생성 연산의 허용 자리다(Tick·hook 밖, 또는 스크립트 프레임 끝 단계).
     bool RegenerationPlaceAllowed() const noexcept;
+    // child가 부착 부모 parent를 잃을 때의 자리를 out에 담는다(parent가 null이면 비운다).
+    Result<void> CaptureLostParentPlacement(ObjectHandle child, ObjectHandle parent,
+                                            LostParentPlacement& out) noexcept;
+    // child를 옛 부모 parent의 새 객체에 붙인다. 그 부모가 새 revision에 없으면 lost의 자리에
+    // 둔다. 오류는 child를 빌리는 것과 SceneComponent::RestoreAttachment의 것이다.
+    Result<void> RestoreRegenerationAttachment(ObjectHandle child, ObjectHandle parent,
+                                               StringView socket, const Transform& relative,
+                                               usize index, const LostParentPlacement& lost,
+                                               ActorRegenerationRemap remap, void* user) noexcept;
     // 재생성 되쓰기의 앵커 두기다(부착 뒤 — 실패는 Warning, 32.75절 c6a-D3).
     void RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,
                                    const Transform& anchor,

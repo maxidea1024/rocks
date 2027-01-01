@@ -1247,4 +1247,91 @@ TEST(ActorRegeneration_IdentityNameNotReplaced) {
     CHECK(logs.Errors() == 1);
 }
 
+// 새 revision이 root 아닌 부분을 잃으면(짝이 없다) 그것에 붙어 있던 다른 Actor와 더한 component가
+// 월드 자리를 지키며 새 root에 붙는다. 더한 component 때문에 Actor 재생성이 실패하지 않는다(Docs/
+// Design/Prefab/39-VanishedSubobjects.ko.md 16.46.5절).
+TEST(ActorRegeneration_LostParentKeepsWorldPlace) {
+    SlotWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    auto actor = world.SpawnActor<world_fixture::SubobjectActor>();
+    auto rider = world.SpawnActor<Actor>();
+    REQUIRE(actor && rider);
+    auto seat = world.AddComponent<SceneComponent>(rider.Value());
+    auto extra = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(seat && extra);
+    REQUIRE(world.With<Actor>(rider.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(seat.Value());
+    }));
+    ObjectHandle part;
+    REQUIRE(world.With<world_fixture::SubobjectActor>(
+        actor.Value(),
+        [&](world_fixture::SubobjectActor& value) noexcept { part = value.Part(); }));
+    const auto rootOf = [&world](ObjectHandle owner) noexcept {
+        auto root =
+            world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    };
+    const auto put = [&world](ObjectHandle component, const Vec3d& location, double scale,
+                              ObjectHandle parent) noexcept {
+        Transform relative;
+        relative.translation = location;
+        relative.scale = Vec3d(scale, scale, scale);
+        auto placed = world.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(relative).IsOk() &&
+                   (parent.IsNull() || scene.AttachTo(parent).IsOk());
+        });
+        return placed && placed.Value();
+    };
+    const auto placeOf = [&world](ObjectHandle component) noexcept {
+        Transform out;
+        (void)world.With<SceneComponent>(component, [&out](SceneComponent& scene) noexcept {
+            out = scene.WorldTransformOrComponents();
+        });
+        return out;
+    };
+    // 2의 거듭제곱 크기라 값이 정확하다.
+    REQUIRE(put(rootOf(actor.Value()), Vec3d(100.0, 0.0, 0.0), 2.0, {}));
+    REQUIRE(put(part, Vec3d(0.0, 50.0, 0.0), 4.0, {}));
+    REQUIRE(put(seat.Value(), Vec3d(1.0, 2.0, 3.0), 1.0, part));
+    REQUIRE(put(extra.Value(), Vec3d(-3.0, 0.0, 5.0), 0.5, part));
+    const Transform seatPlace = placeOf(seat.Value());
+    const Transform extraPlace = placeOf(extra.Value());
+
+    ActorRegenerationRecord record(env.allocator);
+    ComponentRegenerationRecord extraRecord(env.allocator);
+    REQUIRE(world.CaptureActorRegeneration(actor.Value(), record));
+    REQUIRE(world.CaptureComponentRegeneration(extra.Value(), extraRecord));
+    const ObjectHandle batch[] = {actor.Value()};
+    REQUIRE(world.EndActorsForRegeneration(batch));
+    auto fresh = world.SpawnActorForRegeneration(record.type, record);
+    REQUIRE(fresh);
+    auto freshExtra =
+        world.AddComponentForRegeneration(fresh.Value(), extraRecord.type, extraRecord);
+    REQUIRE(freshExtra);
+    // part의 짝은 넣지 않는다.
+    SlotRemapPairs pairs;
+    pairs.Add(actor.Value(), fresh.Value());
+    pairs.Add(extra.Value(), freshExtra.Value());
+    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &SlotRemap, &pairs));
+    REQUIRE(
+        world.RestoreComponentRegeneration(freshExtra.Value(), extraRecord, &SlotRemap, &pairs));
+    REQUIRE(world.FinishSpawning(fresh.Value()));
+    world.ReleaseRegenerationSlot(actor.Value());
+
+    const ObjectHandle newRoot = rootOf(fresh.Value());
+    for (const ObjectHandle child : {seat.Value(), freshExtra.Value()}) {
+        auto parent = world.With<SceneComponent>(
+            child, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        REQUIRE(parent);
+        CHECK(parent.Value() == newRoot);
+    }
+
+    CHECK(placeOf(seat.Value()).translation == seatPlace.translation);
+    CHECK(placeOf(seat.Value()).scale == seatPlace.scale);
+    CHECK(placeOf(freshExtra.Value()).translation == extraPlace.translation);
+    CHECK(placeOf(freshExtra.Value()).scale == extraPlace.scale);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_actor_regeneration_slot_tests_file
