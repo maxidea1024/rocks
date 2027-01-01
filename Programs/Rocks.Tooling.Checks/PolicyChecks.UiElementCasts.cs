@@ -52,7 +52,7 @@ public static partial class PolicyChecks
         Dictionary<string, List<string>> bases = [];
         foreach (string path in files)
         {
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             codes[path] = code;
             foreach (Match match in UiClassDefinition.Matches(code))
             {

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Enumeration;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,9 +28,6 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
     // 내용을 모두 세는 최상위 폴더다.
     private static readonly string[] SourceDirectories = ["Core", "Engine", "Programs", "Build", "Templates", ".github"];
 
-    // 폴더 열기와 파일 읽기는 CPU가 아니라 기다림이다(백신이 처음 읽는 파일을 검사하면 파일마다 10 ms를 넘는다). CPU 수와 상관없이 이만큼 나란히 한다.
-    private const int ParallelReads = 8;
-
     /// <summary>
     /// 스캔하던 폴더가 사라져서 난 오류인지다. Windows는 지우는 중인 폴더를 열면 접근 거부를 준다. 폴더가 남아 있으면 진짜 오류이므로 false다.
     /// </summary>
@@ -50,7 +46,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         // 디렉터리 열거가 주는 속성·크기·수정 시각을 그대로 쓴다 — 항목마다 GetAttributes·FileInfo를 부르면 저장소 전체(파일 약 1.6만 개)를
         // 빌드 시작·끝마다 두 번씩 stat했다(Docs/Design/BuildReuse 9.4절). stamp는 FileInfo의 크기·UTC 수정 시각과 같은 값이다.
         ConcurrentQueue<(string Path, FileStamp? Stamp)> sources = [];
-        Scan(SourceDirectories.Select(directory => Path.Combine(root, directory)).Where(Directory.Exists), Visit);
+        ParallelReads.Walk(SourceDirectories.Select(directory => Path.Combine(root, directory)).Where(Directory.Exists), Visit);
         List<(string Path, FileStamp? Stamp)> named = [];
         foreach (string name in new[] { ".clang-format", ".editorconfig",
             "global.json", "NuGet.Config", "NuGet.config", "Rocks.slnx", "Rocks.proj", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp" })
@@ -63,7 +59,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
         // 일반 소스 목록 밖의 프로젝트 하위 디렉터리에 둔 identity 명세도 감시한다.
         ConcurrentQueue<(string Path, FileStamp? Stamp)> identities = [];
-        Scan([root], VisitIdentities);
+        ParallelReads.Walk([root], VisitIdentities);
         (string Path, FileStamp? Stamp)[] files = sources.Concat(named).Concat(identities)
             .DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToArray();
@@ -71,7 +67,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
         FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
         string[] hashes = new string[files.Length];
-        InParallel(files.Length, index =>
+        ParallelReads.For(files.Length, index =>
         {
             (string path, FileStamp? listed) = files[index];
             hashes[index] = listed is FileStamp stamp
@@ -87,32 +83,6 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
         phase?.Invoke("hashes");
         return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Length);
-
-        // starts와 그 아래 폴더를 한 단계씩 나란히 훑는다. visit은 폴더 하나를 읽고 더 들어갈 폴더를 돌려준다.
-        static void Scan(IEnumerable<string> starts, Func<string, List<string>> visit)
-        {
-            string[] level = [.. starts];
-            while (level.Length != 0)
-            {
-                string[] current = level;
-                var children = new List<string>[current.Length];
-                InParallel(current.Length, index => children[index] = visit(current[index]));
-                level = [.. children.SelectMany(child => child)];
-            }
-        }
-
-        // 부르는 쪽이 오류의 종류로 나누므로(IOException, InvalidDataException) 묶지 않고 첫 오류를 그대로 던진다.
-        static void InParallel(int count, Action<int> body)
-        {
-            try
-            {
-                Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = ParallelReads }, body);
-            }
-            catch (AggregateException error)
-            {
-                ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw();
-            }
-        }
 
         List<string> VisitIdentities(string directory)
         {

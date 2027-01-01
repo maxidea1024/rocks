@@ -84,7 +84,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string text = File.ReadAllText(source, StrictUtf8);
+            string text = PolicySources.ReadText(source);
             if (UnityRules.DefinesBeforeFirstInclude(text))
             {
                 continue;

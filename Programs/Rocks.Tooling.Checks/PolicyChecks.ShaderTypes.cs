@@ -93,7 +93,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             if (text.Contains("ShaderType", StringComparison.Ordinal) || text.Contains("Register", StringComparison.Ordinal))
             {
                 yield return (relative, module, WithoutCommentsAndLiterals(text));

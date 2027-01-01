@@ -388,7 +388,7 @@ public static partial class PolicyChecks
         {
             if (!includes.TryGetValue(file, out IncludeLine[]? result))
             {
-                result = IncludeLines(File.ReadAllText(file, StrictUtf8)).ToArray();
+                result = IncludeLines(PolicySources.ReadText(file)).ToArray();
                 includes.Add(file, result);
             }
 

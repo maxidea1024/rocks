@@ -23,7 +23,7 @@ public static partial class PolicyChecks
         List<CheckFailure> failures = [];
         foreach (string path in Files(root, ["Core", "Engine", "Programs"]).Where(path => path.EndsWith(".Build.cs", StringComparison.Ordinal)))
         {
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             if (ModuleTypeOverride.IsMatch(code) && ConfigureOverride.IsMatch(code) && !ModuleTypeForwarded.IsMatch(code))
             {
                 failures.Add(new(Relative(root, path), 0, ModuleTypeForwardingRule,

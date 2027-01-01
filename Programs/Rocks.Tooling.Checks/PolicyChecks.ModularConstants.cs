@@ -79,7 +79,7 @@ public static partial class PolicyChecks
         List<(string Relative, string Code)> users = [];
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
-            string text = File.ReadAllText(path, StrictUtf8);
+            string text = PolicySources.ReadText(path);
             bool uses = text.Contains("GeneratedType", StringComparison.Ordinal);
             bool declares = ReflectionMacros.Any(macro => text.Contains(macro, StringComparison.Ordinal));
             if (!uses && !declares)
