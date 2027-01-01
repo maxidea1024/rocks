@@ -95,6 +95,18 @@ struct ReaderBench : ReaderMaterials, renderer_test::GroupBench {
                 materials.table.Add(MaskedPlain, plain.Desc()).IsOk();
     }
 
+    // 렌더러의 한 프레임처럼 행, 컬렉션 값, 머티리얼 변화를 차례로 적용한다(Renderer::ApplyFrame).
+    bool ApplyFrame(const SceneChangeList& changes) noexcept {
+        if (!GroupBench::Apply(changes)) {
+            return false;
+        }
+
+        scene.ParameterCollections().Apply(changes.parameterCollectionUpdates);
+        scene.ApplyMaterialChanges(materials.table, true);
+        materials.table.ClearChanged();
+        return true;
+    }
+
     // 행 0은 MaskedReader, 1은 OpaqueReader, 2는 MaskedPlain이다.
     bool AddRows() noexcept {
         RenderInstanceAdd adds[3] = {};
@@ -107,7 +119,7 @@ struct ReaderBench : ReaderMaterials, renderer_test::GroupBench {
 
         SceneChangeList changes;
         changes.adds = adds;
-        return Apply(changes);
+        return ApplyFrame(changes);
     }
 
     bool Send(float value, uint8 layout = 1, AssetId asset = Weather) noexcept {
@@ -116,7 +128,7 @@ struct ReaderBench : ReaderMaterials, renderer_test::GroupBench {
         SceneChangeList changes;
         changes.parameterCollectionUpdates =
             Span<const RenderParameterCollectionUpdate>(&update, 1);
-        return Apply(changes);
+        return ApplyFrame(changes);
     }
 };
 
@@ -200,8 +212,13 @@ TEST(ParameterCollectionScene_KeepsTheLatestValues) {
 TEST(ParameterCollectionScene_FailedReserveChangesNothing) {
     SystemAllocator allocator;
     const Vec4 first[] = {Vec4(1.0f, 0.0f, 0.0f, 0.0f)};
-    const Vec4 more[] = {Vec4(2.0f, 0.0f, 0.0f, 0.0f), Vec4(3.0f, 0.0f, 0.0f, 0.0f),
-                         Vec4(4.0f, 0.0f, 0.0f, 0.0f)};
+    // 첫 할당이 잡아 둔 자리보다 많다.
+    constexpr usize MoreVectors = 64;
+    Vec4 more[MoreVectors];
+    for (Vec4& value : more) {
+        value = Vec4(2.0f, 0.0f, 0.0f, 0.0f);
+    }
+
     test::NFailAllocator failing(allocator);
     SceneParameterCollections collections(failing);
     REQUIRE(Apply(collections, Weather, 1, first));
@@ -213,7 +230,17 @@ TEST(ParameterCollectionScene_FailedReserveChangesNothing) {
     CHECK(collections.Find(Weather, LayoutOf(1))->values[0].x == 1.0f);
     CHECK(collections.Revision() == revision);
     REQUIRE(Apply(collections, Weather, 2, more));
-    CHECK(collections.Find(Weather, LayoutOf(2))->values.Size() == 3);
+    REQUIRE(collections.Find(Weather, LayoutOf(2)) != nullptr);
+    CHECK(collections.Find(Weather, LayoutOf(2))->values.Size() == MoreVectors);
+
+    // 행을 더한 뒤 값의 자리를 얻지 못한 새 컬렉션은 읽히지 않는다.
+    failing.FailOnAttempt(1);
+    CHECK(!Apply(collections, Other, 1, first));
+    failing.DisableFailure();
+    CHECK(collections.Find(Other, LayoutOf(1)) == nullptr);
+    CHECK(collections.Find(Other, ContentHash{}) == nullptr);
+    REQUIRE(Apply(collections, Other, 1, first));
+    CHECK(collections.Find(Other, LayoutOf(1)) != nullptr);
 }
 
 // 모양이 컬렉션을 따르는 행만 그림자를 다시 그린다. 값을 받지 않은 장면은 그대로다.
@@ -240,12 +267,12 @@ TEST(ParameterCollectionScene_OnlyShapedRowsRedraw) {
     CHECK(!raised(0) && !raised(1) && !raised(2));
     REQUIRE(bench.Send(3.0f, 1, Other));
     CHECK(!raised(0) && !raised(1) && !raised(2));
-    REQUIRE(bench.Apply({}));
+    REQUIRE(bench.ApplyFrame({}));
     CHECK(!raised(0));
     // 배치가 달라져 기본값으로 돌아간 것도 바뀐 것이다.
     REQUIRE(bench.Send(2.0f, 2));
     CHECK(raised(0) && !raised(1) && !raised(2));
-    REQUIRE(untouched.Apply({}));
+    REQUIRE(untouched.ApplyFrame({}));
     CHECK(!untouched.scene.ParameterCollections().HasChanged());
     CHECK(untouched.scene.ParameterCollections().Find(Weather, LayoutOf(1)) == nullptr);
 }

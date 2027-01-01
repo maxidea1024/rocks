@@ -8,7 +8,7 @@
 #include <TestSupport/Test.h>
 
 // World가 가진 파라미터 컬렉션 값이 장면 packet으로 나가는 규칙과, 컬렉션의 배치가 낡은 새 판을
-// 미루는 규칙의 시험이다(Docs/Design/MaterialSystem 9.9절).
+// 버리는 규칙의 시험이다(Docs/Design/MaterialSystem 9.9절).
 namespace rocks::test {
 
 namespace render_scene_parameter_collection_tests_file {
@@ -143,7 +143,7 @@ TEST(WorldIntegration_ParameterCollectionsSendTheNewLayout) {
     rig.Commit();
 }
 
-// 컬렉션의 배치만 바뀐 새 판은 머티리얼을 다시 쿠킹할 때까지 미룬다. 지금 판이 계속 보인다.
+// 컬렉션의 배치만 바뀐 새 판은 버리고 지금 판이 계속 보인다. 다시 쿠킹한 판은 바꾼다.
 TEST(WorldIntegration_StaleCollectionLayoutKeepsTheVersion) {
     SystemAllocator allocator;
     BundleDesc shown(allocator, 1);
@@ -178,14 +178,15 @@ TEST(WorldIntegration_StaleCollectionLayoutKeepsTheVersion) {
 
     rig.resources.Ensure(MaterialAsset).nextDesc = &stale.desc;
     rig.resources.listedMaterials[0] = MaterialAsset;
-    for (uint32 round = 0; round < 2; ++round) {
-        REQUIRE(rig.Frame(frame));
-        CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Wait);
-        CHECK(frame.packets[0].changes.materialReplaces.IsEmpty());
-        rig.connection->Commit(true);
-    }
+    REQUIRE(rig.Frame(frame));
+    CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Drop);
+    CHECK(frame.packets[0].changes.materialReplaces.IsEmpty());
+    // 버린 판은 남지 않아 다른 작업을 기다리게 하지 않는다.
+    CHECK(!rig.connection->HasReadyRefresh());
+    rig.connection->Commit(true);
 
     rig.resources.Ensure(MaterialAsset).nextDesc = &recooked.desc;
+    rig.resources.listedMaterials[0] = MaterialAsset;
     REQUIRE(rig.Frame(frame));
     CHECK(rig.resources.lastVerdict == MaterialNextVerdict::Publish);
     CHECK(frame.packets[0].changes.materialReplaces.Size() == 1);

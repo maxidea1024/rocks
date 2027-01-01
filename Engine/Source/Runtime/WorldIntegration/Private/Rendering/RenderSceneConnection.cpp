@@ -103,8 +103,7 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       specularProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
       lightmapAtlasSlots_(allocator), laneAtlases_(allocator), volumeLightmapSlots_(allocator),
       releases_(allocator), volumeReleases_(allocator), textureViewpoints_(allocator),
-      removedScenes_(allocator), worldReports_(allocator), swap_(allocator),
-      staleCollectionLayouts_(allocator) {
+      removedScenes_(allocator), worldReports_(allocator), swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -1716,36 +1715,17 @@ MaterialNextVerdict RenderSceneConnection::JudgeNext(void* context, AssetId mate
     }
 
     // 컬렉션의 배치만 바뀌고 머티리얼은 아직 다시 쿠킹하지 않은 판이다. 그리면 기본 머티리얼이
-    // 되므로, 다시 쿠킹한 판이 올 때까지 지금 판을 둔다(Docs/Design/MaterialSystem 9.9절).
+    // 되므로 버리고 지금 판을 둔다. 캐시는 다음 에셋 바꾸기가 끝나면 다시 요청하므로, 다시 쿠킹한
+    // 판을 받는다(Docs/Design/MaterialSystem 9.9절).
     if (next.desc != nullptr && !MaterialCollectionLayoutsMatch(*next.desc)) {
-        connection->NoteStaleCollectionLayout(material, next.version);
-        return MaterialNextVerdict::Wait;
+        Log::Warning(LogRenderSceneConnection,
+                     "Material {Asset} was cooked for an older layout of a parameter collection; "
+                     "the current version stays until the material is cooked again",
+                     material);
+        return MaterialNextVerdict::Drop;
     }
 
     return MaterialNextVerdict::Publish;
-}
-
-void RenderSceneConnection::NoteStaleCollectionLayout(AssetId material, uint64 version) noexcept {
-    StaleCollectionLayout* row = nullptr;
-    for (StaleCollectionLayout& known : staleCollectionLayouts_) {
-        row = known.material == material ? &known : row;
-    }
-
-    if (row != nullptr && row->version == version) {
-        return;
-    }
-
-    if (row != nullptr) {
-        row->version = version;
-    } else {
-        // 적지 못하면 다음 프레임에 다시 알린다.
-        (void)staleCollectionLayouts_.TryPushBack(StaleCollectionLayout{material, version});
-    }
-
-    Log::Warning(LogRenderSceneConnection,
-                 "Material {Asset} was cooked for an older layout of a parameter collection; the "
-                 "current version stays until the material is cooked again",
-                 material);
 }
 
 void RenderSceneConnection::PublishRefreshed() noexcept {
