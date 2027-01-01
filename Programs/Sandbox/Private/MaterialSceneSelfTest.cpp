@@ -2813,6 +2813,10 @@ uint32 FillMaterialAdds(const LoadedContent& content,
                                                 ? Span<const material::MaterialCollectionValues>{}
                                                 : content.collections.DefaultsOf(index);
         // 시험 콘텐츠는 인스턴스가 아니므로 머티리얼의 값을 그대로 준다.
+        if (material.traits.domain == MaterialDomain::PostProcess) {
+            materialDesc.postProcess = &material.traits.postProcess;
+        }
+
         const material::MaterialDisplacementTraits& displacement = material.traits.displacement;
         materialDesc.displacement.magnitude = displacement.magnitude;
         materialDesc.displacement.center = displacement.center;
@@ -19594,7 +19598,9 @@ void RunCollectionScene(render::RenderPath path, graphics::Device& device, Alloc
         const auto draw = [&](CollectionSceneMode mode, InstanceGroupSceneReadback& out) noexcept {
             const bool isReference = mode == CollectionSceneMode::Constants;
             InstanceSceneRun run = PrimitiveDataRunOf(CollectionSceneId, isPolyte, isRays);
+            // 옆 view의 직교 카메라는 구름 층에 들지 않는다.
             run.isAtmosphereSun = part == CollectionScenePart::Cloud;
+            run.isSingleView = part == CollectionScenePart::Cloud;
             if (part == CollectionScenePart::LightFunction) {
                 run.lightFunction =
                     MaterialIdOf(isReference ? TestMaterial::LightFunctionConstant

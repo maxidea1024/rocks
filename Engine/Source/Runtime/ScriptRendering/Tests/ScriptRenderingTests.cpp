@@ -304,7 +304,8 @@ struct RenderingScene {
 
     // 에셋을 쿠킹해 올리고 모듈을 컴파일해 session에 더한다. withAssets가 거짓이면 에셋 bridge를
     // 더하지 않는다.
-    bool Prepare(bool withAssets = true) noexcept {
+    // hasCollection이 거짓이면 `/Game/P4`가 쿠킹에 없다.
+    bool Prepare(bool withAssets = true, bool hasCollection = true) noexcept {
         RenderTargetNode target;
         target.id = TargetPackage;
         target.sizeX = AssetWidth;
@@ -317,7 +318,8 @@ struct RenderingScene {
             !RegisterScriptWorldTypes(rig.modules) || !textures.AddRenderTarget(target) ||
             !textures.AddAsset<Material>(MaterialPackage, bulk,
                                          [](Material&) noexcept { return true; }) ||
-            !textures.AddTexture(texture) || !AddCollection() || !textures.Start()) {
+            !textures.AddTexture(texture) || (hasCollection && !AddCollection()) ||
+            !textures.Start()) {
             return FailWith("rig", "cooked packages");
         }
 
@@ -951,6 +953,26 @@ TEST(ScriptRendering_UnreadableCollections) {
     CHECK(logs.Contains("'World.Rendering.IsCollectionReady' did nothing: the collection could not "
                         "be read (Unsupported)"));
     CHECK(scene.Faults() == 0);
+}
+
+// 에셋이 없는 컬렉션이면 파라미터가 아니라 컬렉션을 읽지 못했다고 알린다.
+TEST(ScriptRendering_MissingCollection) {
+    Logs logs;
+    RenderingScene scene;
+    REQUIRE(scene.Prepare(true, false));
+    REQUIRE(scene.MakeWeatherWorld(false));
+    REQUIRE((scene.Tick() && scene.Tick()));
+    REQUIRE(scene.Do(Change::Set));
+    CHECK(scene.Reads(NoValuePercent, NoValuePercent, false));
+    CHECK(
+        logs.Contains("'World.Rendering.SetCollectionScalar' did nothing: the collection could not "
+                      "be read (NotFound)"));
+    CHECK(
+        logs.Contains("'World.Rendering.GetCollectionScalar' did nothing: the collection could not "
+                      "be read (NotFound)"));
+    CHECK(!logs.Contains("the collection has no parameter"));
+    // 원인은 subsystem이 한 번만 남긴다.
+    CHECK(logs.Errors() == 1 && scene.Faults() == 0);
 }
 
 // 같은 session을 다음 World에 묶으면 앞 World의 값은 남지 않고 다시 쓸 수 있다.

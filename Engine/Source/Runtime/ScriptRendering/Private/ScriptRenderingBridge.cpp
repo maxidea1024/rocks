@@ -641,7 +641,11 @@ sparks::VmFaultKind ScriptRenderingBridge::CallCollection(Function function,
 
         // 읽는 중에 물으면 null이 맞는 답이다.
         const bool waits = gets && values->State(collection) == ParameterCollectionState::Loading;
-        if (error != ErrorCode::None && !waits) {
+        if (error != ErrorCode::None &&
+            values->State(collection) == ParameterCollectionState::Failed) {
+            // 읽지 못한 컬렉션의 오류는 에셋의 것이다. 파라미터 탓으로 적지 않는다.
+            why.AppendFormat("the collection could not be read ({})", ErrorCodeName(error));
+        } else if (error != ErrorCode::None && !waits) {
             DescribeCollectionError(error, parameter, why);
         }
     }
