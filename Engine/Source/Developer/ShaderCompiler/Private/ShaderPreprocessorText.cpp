@@ -22,6 +22,13 @@ constexpr StringView TwoCharacterPunctuators[] = {
     "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##", "::", ".*"};
 constexpr StringView SingleCharacterPunctuators("{}[]()<>;:,.?+-*/%^&|~!=#");
 
+// 결정성을 깨는 내장 이름이다(SC3).
+constexpr StringView NondeterministicNames[] = {"__DATE__", "__TIME__", "__TIMESTAMP__"};
+
+// 두 토큰이 붙어 하나가 되는지 볼 때 앞 토큰 끝·뒤 토큰 앞에서 보는 byte 수(가장 긴 구두점
+// 길이)다.
+constexpr usize PasteWindowBytes = 3;
+
 bool IsHorizontalSpace(char value) noexcept {
     return value == ' ' || value == '\t' || value == '\f' || value == '\v';
 }
@@ -214,6 +221,15 @@ bool TextArena::Copy(StringView text, StringView& out) noexcept {
     return true;
 }
 
+usize TextArena::Capacity() const noexcept {
+    usize bytes = 0;
+    for (const Block* block = head_; block != nullptr; block = block->next) {
+        bytes += sizeof(Block) + block->capacity;
+    }
+
+    return bytes;
+}
+
 void TextArena::Reset() noexcept {
     if (head_ == nullptr) {
         return;
@@ -247,6 +263,50 @@ bool IsIdentifierContinue(char value) noexcept {
 bool IsCompilerBuiltinName(StringView name) noexcept {
     return name.ByteCount() >= 2 && name.Data()[0] == '_' && name.Data()[1] == '_' &&
            name != StringView("__LINE__") && name != StringView("__FILE__");
+}
+
+bool IsNondeterministicName(StringView name) noexcept {
+    for (const StringView candidate : preprocess_text_detail::NondeterministicNames) {
+        if (name == candidate) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool NeedsSeparator(StringView left, TokenKind leftKind, StringView right,
+                    TokenKind rightKind) noexcept {
+    using namespace preprocess_text_detail;
+    if (left.IsEmpty() || right.IsEmpty()) {
+        return false;
+    }
+
+    const char last = left.Data()[left.ByteCount() - 1];
+    const char first = right.Data()[0];
+    if (last == '/' && (first == '/' || first == '*')) {
+        return true;
+    }
+
+    const bool word = leftKind == TokenKind::String || leftKind == TokenKind::Character ||
+                      leftKind == TokenKind::Number || leftKind == TokenKind::Identifier;
+    if (word && (rightKind == TokenKind::Identifier || rightKind == TokenKind::Number)) {
+        return true;
+    }
+
+    // 지수 글자로 끝나는 숫자 뒤의 부호는 그 숫자에 이어진다(0x3e 뒤의 +1 → 0x3e+1 하나).
+    if (leftKind == TokenKind::Number &&
+        (last == 'e' || last == 'E' || last == 'p' || last == 'P') &&
+        (first == '+' || first == '-')) {
+        return true;
+    }
+
+    char window[PasteWindowBytes * 2];
+    const usize tail = left.ByteCount() < PasteWindowBytes ? left.ByteCount() : PasteWindowBytes;
+    const usize head = right.ByteCount() < PasteWindowBytes ? right.ByteCount() : PasteWindowBytes;
+    platform::MemoryCopy(window, left.Data() + left.ByteCount() - tail, tail);
+    platform::MemoryCopy(window + tail, right.Data(), head);
+    return FirstTokenLength(StringView(window, tail + head)) > tail;
 }
 
 ShaderSourceStatus NormalizeSource(Span<const uint8> bytes, StringView path, TextArena& arena,

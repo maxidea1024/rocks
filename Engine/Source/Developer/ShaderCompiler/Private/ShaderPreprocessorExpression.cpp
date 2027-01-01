@@ -469,7 +469,7 @@ bool EvaluateCondition(Context& context, Span<const Token> tokens, uint32 line,
 
             Token result = token;
             result.kind = TokenKind::Number;
-            result.text = context.FindMacro(name) != nullptr ? OneText : ZeroText;
+            result.text = context.FindMacro(tokens[operand].symbol) != nullptr ? OneText : ZeroText;
             if (!work.TryPushBack(result)) {
                 return context.OutOfMemory(line);
             }
