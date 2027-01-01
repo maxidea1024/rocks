@@ -422,7 +422,7 @@ TEST(NetReportNotes_AStrayNoteDoesNotHideTheNext) {
 
 // 객체 없이 가는 RPC는 앞 레코드의 것이 아니다. 레코드의 bit에 넣지 않고 RPC의 수에는 센다.
 TEST(NetReportNotes_LooseCallsAreNotPartOfARecord) {
-    String rows[2];
+    String rows[2] = {String(NetAllocator()), String(NetAllocator())};
     for (const bool hasCall : {false, true}) {
         Recorder recorder;
         recorder.State([&](NetStateNoteWriter& items) noexcept {

@@ -1,6 +1,7 @@
 #include "NetGameTestSupport.h"
 #include "NetWorldReceiverTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Core/Text/String.h>

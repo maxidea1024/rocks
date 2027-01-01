@@ -35,7 +35,7 @@ constexpr uint8 ReliableFlag = 0x02;
 constexpr uint8 LooseFlag = 0x04;
 constexpr uint8 RpcFlags = EmptyFlag | ReliableFlag | LooseFlag;
 
-constexpr uint32 NumberBits = 7;
+constexpr uint32 NoteNumberBits = 7;
 constexpr uint8 MoreFlag = 0x80;
 constexpr uint32 LastNumberShift = 28;
 
@@ -48,7 +48,7 @@ void NetStateNoteWriter::Put(uint8 value) noexcept {
 void NetStateNoteWriter::PutNumber(uint32 value) noexcept {
     while (value >= MoreFlag) {
         Put(static_cast<uint8>(value | MoreFlag));
-        value >>= NumberBits;
+        value >>= NoteNumberBits;
     }
 
     Put(static_cast<uint8>(value));
@@ -146,7 +146,7 @@ uint8 NetStateNoteReader::Take() noexcept {
 
 uint32 NetStateNoteReader::TakeNumber() noexcept {
     uint64 value = 0;
-    for (uint32 shift = 0; shift <= LastNumberShift; shift += NumberBits) {
+    for (uint32 shift = 0; shift <= LastNumberShift; shift += NoteNumberBits) {
         const uint8 next = Take();
         value |= uint64{static_cast<uint8>(next & ~MoreFlag)} << shift;
         if ((next & MoreFlag) == 0) {
