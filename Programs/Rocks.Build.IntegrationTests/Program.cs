@@ -170,11 +170,6 @@ if (args.Length == 5 && args[0] == "--registry-writer")
 // 게임 모드 프로젝트 파일 시험만 돈다(10.4절): --game-project-files <설치 SDK> <빌드할 수 있는 게임 디렉터리>. 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 3 && args[0] == "--game-project-files")
 {
-    if (!Microsoft.Build.Locator.MSBuildLocator.IsRegistered)
-    {
-        Microsoft.Build.Locator.MSBuildLocator.RegisterDefaults();
-    }
-
     var gameToolchain = await NativeToolchains.DiscoverAsync();
     // 사용자 등록부를 읽지 않게 빈 시험 등록부를 준다(본 흐름과 같다).
     string isolated = Directory.CreateTempSubdirectory("rocks-game-project-files-registry-").FullName;
