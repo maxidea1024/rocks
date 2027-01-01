@@ -18,6 +18,8 @@
 
 HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확인할 수 있다.
 
+**HL2의 쿠킹과 R9는 한 묶음에 트렁크에 올린다(R9가 먼저 가도 된다).** R9가 없으면 클라이언트가 HLOD 셀의 Level에도 net key를 주어, 그 셀이 없는 서버와 key가 어긋난다. HL3에는 "HLOD 셀을 읽지 못해도 접속 준비를 알린다"는 시험을 둔다.
+
 아직 없는 종류의 층(HL5 전의 `Merge`·`Simplify`, HL6 전의 `Wrap`)을 구우면 `HlodBuilderMissing`으로 실패한다. 다른 종류로 바꿔 굽지 않는다. 엔진 기본 층의 부모 `DefaultWrap`은 HL6에서 넣고, 그 전의 `DefaultInstances`는 부모가 없다.
 
 ## 8.2 시험
