@@ -1,11 +1,15 @@
 #include <RenderGraph/GraphResourcePool.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
 
 namespace rocks::render {
 
 namespace {
+
+constexpr LogCategory LogGraphPool{"RenderGraph.Pool"};
 
 // 텍스처 byte 추정이다(모든 mip·slice·깊이 면, 장치 정렬 제외, TextureDataBytes).
 uint64 TextureBytes(const graphics::TextureDesc& desc) noexcept {
@@ -55,6 +59,26 @@ bool GraphResourcePool::SameTextureKey(const graphics::TextureDesc& left,
            left.usage == right.usage && left.mipLevels == right.mipLevels &&
            left.sampleCount == right.sampleCount && left.swizzle == right.swizzle &&
            left.sampler == right.sampler;
+}
+
+graphics::BufferDesc
+GraphResourcePool::PooledBufferDesc(const graphics::BufferDesc& desc) noexcept {
+    if (!graphics::ValidateBufferDesc(desc) ||
+        graphics::HasAnyBufferUsage(desc.usage, graphics::BufferUsage::Constant |
+                                                    graphics::BufferUsage::AccelerationStructure) ||
+        desc.size > NumericLimits<uint64>::Max() - GraphBufferPageBytes) {
+        return desc;
+    }
+
+    graphics::BufferDesc pooled = desc;
+    pooled.size =
+        (desc.size + GraphBufferPageBytes - 1) / GraphBufferPageBytes * GraphBufferPageBytes;
+    // desc의 크기가 원소의 배수이므로 내림해도 desc보다 작아지지 않는다.
+    if (desc.stride != 0) {
+        pooled.size = pooled.size / desc.stride * desc.stride;
+    }
+
+    return pooled;
 }
 
 bool GraphResourcePool::SameBufferKey(const graphics::BufferDesc& left,
@@ -286,6 +310,7 @@ usize GraphResourcePool::CollectReturned() noexcept {
 
 usize GraphResourcePool::Evict(uint64 frame) noexcept {
     frame_ = frame > frame_ ? frame : frame_;
+    ReportUse();
     (void)CollectReturned();
     EvictTransient(frame);
     if (bytes_ <= config_.budgetBytes) {
@@ -337,6 +362,29 @@ usize GraphResourcePool::Evict(uint64 frame) noexcept {
     }
 
     return evicted;
+}
+
+void GraphResourcePool::ReportUse() noexcept {
+    if (++reportFrames_ < GraphPoolReportFrames) {
+        return;
+    }
+
+    const graphics::UploadStats uploads = device_.UploadStatistics();
+    const uint64 created = created_ - reportedCreated_;
+    const LogLevel level = created >= reportFrames_ ? LogLevel::Info : LogLevel::Debug;
+    Log::Write(level, LogGraphPool,
+               RuntimeTemplate{StringView(
+                   "Graph pool, last {Frames} graphs: {Created} resources created, {Reused} "
+                   "reused, {Dedicated} uploads outside the upload ring, {Wraps} ring wraps; "
+                   "holds {Mebibytes} MiB")},
+               reportFrames_, created, reused_ - reportedReused_,
+               uploads.dedicatedUploads - reportedDedicatedUploads_,
+               uploads.ringWraps - reportedRingWraps_, bytes_ >> 20);
+    reportFrames_ = 0;
+    reportedCreated_ = created_;
+    reportedReused_ = reused_;
+    reportedDedicatedUploads_ = uploads.dedicatedUploads;
+    reportedRingWraps_ = uploads.ringWraps;
 }
 
 void GraphResourcePool::Clear() noexcept {

@@ -560,6 +560,12 @@ Result<void> TrackFinalTransitions(FrameArena& arena, GraphState& state) noexcep
 // state.transitions에 붙인다.
 Result<void> CollectTransitions(FrameArena& arena, GraphState& state, usize first) noexcept;
 
+// 버퍼 자원을 풀에서 찾는 desc다. 크기를 올려 프레임마다 크기가 바뀌어도 다시 쓰게 한다
+// (GraphResourcePool::PooledBufferDesc). export하는 버퍼는 만든 크기 그대로다: 다음 그래프가 크기를
+// 모르는 채 import해 전체를 view로 본다. Immediate 모드에서 pass가 이미 쓴 버퍼를 나중에 export하면
+// 올린 크기다.
+graphics::BufferDesc PooledDesc(const ResourceRecord& resource) noexcept;
+
 // 두 자원이 같은 풀 키(desc)인지다.
 bool SameResourceKey(const ResourceRecord& left, const ResourceRecord& right) noexcept;
 

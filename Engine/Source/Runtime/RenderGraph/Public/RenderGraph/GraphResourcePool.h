@@ -20,6 +20,13 @@ inline constexpr uint64 DefaultTransientHeapBytes = uint64{128} << 20;
 inline constexpr uint32 DefaultTransientHeapRetainFrames = 16;
 inline constexpr uint32 DefaultPlacedRetainFrames = 32;
 
+// 그래프 버퍼의 크기를 올리는 단위다(64 KiB). UE도 그래프 버퍼를 이 단위로 올려 풀에서 찾는다
+// (RenderCore/Private/RenderGraphResourcePool.cpp:32, RenderGraphBuilder.cpp:3192).
+inline constexpr uint64 GraphBufferPageBytes = uint64{64} << 10;
+
+// 풀의 사용량을 로그에 적는 간격(프레임 수)이다.
+inline constexpr uint32 GraphPoolReportFrames = 60;
+
 struct GraphResourcePoolConfig {
     // 풀이 가진 자원(쓰는 중·export·반납 대기 포함) byte 합이 이 값을 넘을 때만 축출한다.
     uint64 budgetBytes = DefaultGraphPoolBudgetBytes;
@@ -87,6 +94,8 @@ struct GraphPoolEntry {
 // - 키는 desc다: 텍스처는 크기·형식(PixelFormat)·용도·mip 수와 샘플러, 버퍼는 크기·용도·stride.
 //   샘플러는 지금 장치가 텍스처 desc의 샘플러로 묶으므로 키에 넣는다(결정 R12의 바인딩 때 샘플러
 //   지정이 들어오면 뺀다). desc가 넓어지면(GX2: 차원·array·샘플 수) 키 비교 함수 하나만 고친다.
+//   그래프는 버퍼의 크기를 PooledBufferDesc로 올려 넘긴다. 그래서 프레임마다 크기가 조금씩 바뀌는
+//   버퍼(보이는 인스턴스 목록 등)도 다시 쓴다.
 // - 풀 byte 합은 PixelFormatInfo 기준 mip 사슬 크기(TextureDataBytes, 장치 정렬 제외)의 추정이다.
 // - 같은 그래프 안의 재사용(수명이 겹치지 않는 같은 desc 자원)은 그래프가 실행 전에 정한다(RG2,
 //   그래프 쪽 계획). 풀은 그래프가 끝날 때 Release한 자원을 다음 그래프에 준다. 단일 graphics
@@ -193,6 +202,15 @@ public:
     void ReleaseTransientHeap(uint32 heap, graphics::GpuFencePoint graphicsUse,
                               graphics::GpuFencePoint computeUse, uint64 frame) noexcept;
 
+    // 그래프가 풀에서 찾는 버퍼 desc다. 크기를 GraphBufferPageBytes의 배수로 올리고, 구조화 버퍼는
+    // 그 안에 드는 원소 수로 다시 맞춘다. 상수 버퍼(장치가 크기를 제한한다)와 가속 구조, 규칙에
+    // 어긋난 desc(장치가 거절한다)는 그대로 돌려준다.
+    //
+    // 사용 예:
+    //   desc.size = 70'000;                                    // 이 프레임에 쓰는 크기
+    //   PooledBufferDesc(desc).size;                           // 131'072
+    static graphics::BufferDesc PooledBufferDesc(const graphics::BufferDesc& desc) noexcept;
+
     // 두 desc가 같은 풀 키인지다(그래프가 같은 그래프 안 재사용을 정할 때도 쓴다).
     static bool SameTextureKey(const graphics::TextureDesc& left,
                                const graphics::TextureDesc& right) noexcept;
@@ -206,6 +224,10 @@ public:
                         graphics::GpuFencePoint lastUse) noexcept override;
 
 private:
+    // GraphPoolReportFrames마다 그동안의 생성·재사용과 업로드 ring의 사용을 적는다. 프레임마다 하나
+    // 이상 새로 만들었으면 Info, 아니면 Debug다.
+    void ReportUse() noexcept;
+
     // 풀 키다. 텍스처는 desc 전체(샘플러 포함), 버퍼는 크기·용도·stride다.
     struct Key {
         bool texture = true;
@@ -284,6 +306,12 @@ private:
     uint64 evicted_ = 0;
     uint64 exports_ = 0;
     uint64 returned_ = 0;
+    // 마지막으로 적은 뒤의 프레임 수와, 그때의 누적 계수다(ReportUse).
+    uint32 reportFrames_ = 0;
+    uint64 reportedCreated_ = 0;
+    uint64 reportedReused_ = 0;
+    uint64 reportedDedicatedUploads_ = 0;
+    uint64 reportedRingWraps_ = 0;
 };
 
 } // namespace rocks::render
