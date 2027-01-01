@@ -539,6 +539,33 @@ TEST(EditorAssetSource_ManagerPathReuse) {
     CHECK(!rig.HasEntry(OldId) && !rig.HasEntry(PairId));
 }
 
+// PathOf는 로드한 적이 있는 에셋만 답한다. 내린 뒤에도 답하고, 디스크에서 옮긴 에셋은 다시 로드할
+// 때까지 옛 경로다.
+TEST(EditorAssetSource_ManagerPathOf) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-manager-path-of");
+    REQUIRE(scene.ready);
+    ManagerSpot spot(scene);
+    REQUIRE(spot.Seed());
+    ManagerSourceRig rig(scene);
+    REQUIRE(rig.Open(scene.Config()));
+    const auto answers = [&](StringView path) noexcept {
+        auto found = rig.manager->PathOf(FixedId(OldId));
+        return found && found.Value() == path;
+    };
+    CHECK(rig.manager->PathOf(FixedId(OldId)).Error() == ErrorCode::NotFound);
+    REQUIRE(rig.LoadAndUnload(OldId));
+    CHECK(answers("/Game/Spot"));
+    CHECK(rig.manager->PathOf(FixedId(PairId)).Error() == ErrorCode::NotFound);
+
+    scene.project.files.Remove(SpotPath);
+    REQUIRE(PublishManagerLinked(scene, "Content/Moved.rasset", spot.old) && scene.Reindex());
+    CHECK(answers("/Game/Spot"));
+    REQUIRE(rig.LoadAndUnload(OldId));
+    CHECK(answers("/Game/Moved"));
+}
+
 // Draining: 붙잡은 IO가 남은 칸이 결과 항목(바뀐 Base)이거나 R(경로를 넘겨줄 Old)이면 넘기기를
 // 미룬다. 완료가 큐에 있으면 LoadBlocking이 로더 Pump로 거두어 풀고 넘긴 뒤 로드한다.
 TEST(EditorAssetSource_ManagerDrainingLoadBlocking) {

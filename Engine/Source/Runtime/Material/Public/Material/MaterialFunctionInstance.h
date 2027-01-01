@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Material/FontParameterOverride.h>
 #include <Material/MaterialFunctionBase.h>
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/RuntimeVirtualTextureParameterOverride.h>
@@ -10,7 +11,6 @@
 #include <Material/TextureParameterOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
 #include <MaterialSchema/DoubleVectorParameterOverride.h>
-#include <MaterialSchema/FontParameterOverride.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 #include <MaterialSchema/StaticComponentMaskOverride.h>
 #include <MaterialSchema/StaticEnumOverride.h>
@@ -63,7 +63,7 @@ public:
     // sparse volume texture 교체다(UE SparseVolumeTextureParameterValues — 6.14절 3항).
     ROCKS_PROPERTY(EditorOnly)
     StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;
-    ROCKS_PROPERTY(EditorOnly) Array<material::FontParameterOverride> fontOverrides;
+    ROCKS_PROPERTY(EditorOnly) StructRefArray<FontParameterOverride> fontOverrides;
     ROCKS_PROPERTY(EditorOnly) Array<material::StaticSwitchOverride> staticSwitchOverrides;
     ROCKS_PROPERTY(EditorOnly)
     Array<material::StaticComponentMaskOverride> staticComponentMaskOverrides;

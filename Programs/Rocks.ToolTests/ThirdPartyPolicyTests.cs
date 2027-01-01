@@ -690,6 +690,37 @@ internal static class ThirdPartyPolicyTests
                 Verify.That(throwing.Exceptions && !throwing.RuntimeTypeInformation, "exceptions true parsed");
             }
 
+            // cStandard는 C 번역 단위가 있는 code 라이브러리에서 "c23"만 적는다(Docs/Design/Compression.ko.md 3.3절 — Open Image Denoise). 컴파일
+            // 명령의 표준도 그 선언과 같아야 한다.
+            using (TemporaryDirectory fixture = new())
+            {
+                WriteFixture(fixture);
+                string source = fixture.FilePath(Upstream + "/fake.c");
+                Verify.That(!ThirdPartyManifest.Read(fixture.FilePath(Library)).C23, "cStandard defaults to C17");
+                NoFailures(PolicyChecks.LanguageArguments(["clang-cl", "/WX", "/clang:-std=c17", "/c", "/TC", source], source));
+                Verify.Equal(1, PolicyChecks.LanguageArguments(["clang-cl", "/WX", "/clang:-std=c17", "/clang:-std=c23", "/c", "/TC", source], source).Count,
+                    "C23 without cStandard");
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"cStandard\": \"c23\", \"notes\":"));
+                NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+                Verify.That(ThirdPartyManifest.Read(fixture.FilePath(Library)).C23, "cStandard c23 parsed");
+                NoFailures(PolicyChecks.LanguageArguments(["clang-cl", "/WX", "/clang:-std=c17", "/clang:-std=c23", "/c", "/TC", source], source));
+                NoFailures(PolicyChecks.LanguageArguments(["clang++", "-std=c17", "-std=c23", "-Werror", "-c", "-x", "c", source], source));
+                Verify.Equal(1, PolicyChecks.LanguageArguments(["clang-cl", "/WX", "/clang:-std=c17", "/c", "/TC", source], source).Count,
+                    "C17 in a library that declares cStandard");
+                fixture.Write(Library + "/ThirdParty.json", "{");
+                Verify.That(PolicyChecks.LanguageArguments(["clang-cl", "/WX", "/clang:-std=c17", "/c", "/TC", source], source)
+                    .Any(failure => failure.ToString().Contains("ThirdParty.json is invalid", StringComparison.Ordinal)), "invalid manifest is reported");
+            }
+
+            ExpectFailure("cStandard with the default value", fixture =>
+                WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"cStandard\": \"c17\", \"notes\":")),
+                "cStandard: only \"c23\" is allowed");
+            ExpectFailure("cStandard without C translation units", fixture =>
+            {
+                fixture.Write(Upstream + "/fake.cpp", "int FakeCpp() { return 1; }\n");
+                WriteManifest(fixture, manifest => Replace(Replace(Replace(manifest, "\"Glue.c\",", ""), "\"fake-1.0/fake.c\"", "\"fake-1.0/fake.cpp\""),
+                    "\"notes\":", "\"cStandard\": \"c23\", \"notes\":"));
+            }, "cStandard: only a code library with C translation units");
             ExpectFailure("exceptions on a library without C++ translation units", fixture =>
                 WriteManifest(fixture, manifest => Replace(manifest, "\"notes\":", "\"exceptions\": true, \"notes\":")));
             ExpectFailure("exceptions false", fixture =>

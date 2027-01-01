@@ -1,8 +1,10 @@
 #include "MaterialCookLog.h"
+#include "MaterialCookParameterTable.h"
 #include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Material/FontPage.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
@@ -57,12 +59,65 @@ ObjectHandle OverrideValue(const Overrides& overrides, const material::IrParamet
     return ObjectHandle{};
 }
 
+// 텍스처 slot 파라미터를 덮는 override의 종류다.
+enum class TextureOverrideKind : uint8 {
+    Texture,
+    SparseVolume,
+    Font
+};
+
+// overrides에서 origin 키의 쓸 수 있는 글꼴 페이지 텍스처다(없으면 null). 쓸 수 없는 페이지는
+// 실행처럼 부모 값으로 내려간다.
+Result<ObjectHandle> FontOverrideValue(const MaterialCookGatherContext& context,
+                                       const MaterialInstance& instance,
+                                       const material::IrParameterOrigin& origin,
+                                       AssetId owner) noexcept {
+    for (usize index = 0; index < instance.fontOverrides.Size(); ++index) {
+        const FontParameterOverride& item = instance.fontOverrides[index];
+        if (item.font.Handle().IsNull() ||
+            material::CompareParameterKeyParts(item.key, owner, origin.parameterId, origin.scope,
+                                               origin.layer, origin.callPath.View()) != 0) {
+            continue;
+        }
+
+        auto page =
+            ResolveFontPage(*context.registry, context.access, item.font.Handle(), item.page);
+        if (!page) {
+            return Result<ObjectHandle>::Failure(page.Error());
+        }
+
+        if (page.Value().issue == FontPageIssue::None) {
+            return Result<ObjectHandle>::Success(page.Value().texture);
+        }
+    }
+
+    return Result<ObjectHandle>::Success(ObjectHandle{});
+}
+
+// 인스턴스 하나가 origin 파라미터를 덮은 텍스처다(없으면 null).
+Result<ObjectHandle> InstanceOverride(const MaterialCookGatherContext& context,
+                                      const MaterialInstance& instance,
+                                      const material::IrParameterOrigin& origin, AssetId owner,
+                                      TextureOverrideKind kind) noexcept {
+    switch (kind) {
+    case TextureOverrideKind::Texture:
+        break;
+    case TextureOverrideKind::SparseVolume:
+        return Result<ObjectHandle>::Success(
+            OverrideValue(instance.sparseVolumeTextureOverrides, origin, owner));
+    case TextureOverrideKind::Font:
+        return FontOverrideValue(context, instance, origin, owner);
+    }
+
+    return Result<ObjectHandle>::Success(OverrideValue(instance.textureOverrides, origin, owner));
+}
+
 // material부터 부모 쪽으로 origin 파라미터를 덮은 첫 텍스처다(없으면 null). 사슬은 앞서
 // ResolveMaterialStaticVariantInputs가 확인했다.
 Result<ObjectHandle> ChainOverride(const MaterialCookGatherContext& context, ObjectHandle material,
                                    ObjectHandle root, AssetId rootAsset,
                                    const material::IrParameterOrigin& origin,
-                                   bool sparseVolume) noexcept {
+                                   TextureOverrideKind kind) noexcept {
     // 루트 그래프 출처는 소유가 null이다.
     const AssetId owner = origin.owner == Guid{} ? rootAsset : AssetId{origin.owner};
     ObjectHandle current = material;
@@ -75,11 +130,9 @@ Result<ObjectHandle> ChainOverride(const MaterialCookGatherContext& context, Obj
         }
 
         const MaterialInstance& value = *instance.Value();
-        const ObjectHandle texture =
-            sparseVolume ? OverrideValue(value.sparseVolumeTextureOverrides, origin, owner)
-                         : OverrideValue(value.textureOverrides, origin, owner);
-        if (!texture.IsNull()) {
-            return Result<ObjectHandle>::Success(texture);
+        auto texture = InstanceOverride(context, value, origin, owner, kind);
+        if (!texture || !texture.Value().IsNull()) {
+            return texture;
         }
 
         auto parent = FollowMaterialAsset(context.opener, value.parent.Handle());
@@ -93,6 +146,31 @@ Result<ObjectHandle> ChainOverride(const MaterialCookGatherContext& context, Obj
     // 상한 안에 루트에 닿지 못했으면 런타임처럼 깨진 사슬이다(남은 override를 조용히 빼지 않는다).
     return current == root ? Result<ObjectHandle>::Success(ObjectHandle{})
                            : Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
+}
+
+// slot을 덮는 override의 종류다. 글꼴 파라미터의 slot은 보통 텍스처와 같으므로 노드를 본다.
+Result<TextureOverrideKind> OverrideKind(const detail::ParameterTableInputs& inputs,
+                                         const material::IrTexture& slot,
+                                         const material::IrParameterOrigin& origin) noexcept {
+    using KindResult = Result<TextureOverrideKind>;
+    if (slot.kind == material::IrTextureKind::SparseVolumeTexture) {
+        return KindResult::Success(TextureOverrideKind::SparseVolume);
+    }
+
+    // 글꼴이 없는 머티리얼은 표를 만들지 않는다.
+    if (inputs.sources->Fonts().IsEmpty()) {
+        return KindResult::Success(TextureOverrideKind::Texture);
+    }
+
+    SystemAllocator scratch;
+    detail::ParameterTable table(scratch);
+    if (auto added = table.AddOrigin(inputs, origin); !added) {
+        return KindResult::Failure(added.Error());
+    }
+
+    return KindResult::Success(table.IsFont(table.IndexOf(inputs, origin))
+                                   ? TextureOverrideKind::Font
+                                   : TextureOverrideKind::Texture);
 }
 
 Result<void> AddUnique(ObjectHandle texture, Array<ObjectHandle>& out) noexcept {
@@ -169,6 +247,7 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     input.sources = &sources;
     input.sparseVolumeTextures = sources.SparseVolumeTextures();
     input.virtualTextures = sources.VirtualTextures();
+    input.fonts = sources.Fonts();
     // 가상 텍스처를 쓸 수 있는 형식으로 번역한다. VirtualTextureFeatureSwitch가 데스크톱 형식과
     // 같은 쪽을 고른다.
     input.target.runtimeVirtualTextures = true;
@@ -193,6 +272,11 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
         return Result<bool>::Success(false);
     }
 
+    detail::ParameterTableInputs table;
+    table.catalog = &catalog;
+    table.root = &value.graph;
+    table.rootAsset = rootAsset.Value();
+    table.sources = &sources;
     for (const material::IrTexture& slot : translation.module.Textures()) {
         // 런타임 가상 텍스처는 텍스처 에셋이 아니다(UE GetUsedTextures도 넣지 않는다).
         if (slot.kind == material::IrTextureKind::RuntimeVirtualTexture) {
@@ -203,9 +287,13 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
         if (slot.source == material::IrTextureSource::Parameter) {
             if (const material::IrParameterOrigin* origin =
                     translation.module.FindParameterOrigin(slot.id)) {
-                auto found =
-                    ChainOverride(context, material, inputs.root, rootAsset.Value(), *origin,
-                                  slot.kind == material::IrTextureKind::SparseVolumeTexture);
+                auto kind = OverrideKind(table, slot, *origin);
+                if (!kind) {
+                    return Result<bool>::Failure(kind.Error());
+                }
+
+                auto found = ChainOverride(context, material, inputs.root, rootAsset.Value(),
+                                           *origin, kind.Value());
                 if (!found) {
                     return Result<bool>::Failure(found.Error());
                 }

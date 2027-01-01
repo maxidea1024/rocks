@@ -75,6 +75,9 @@ public:
     // index번째 항목의 기본 텍스처·SVT AssetId다(그 두 형이 아니면 null).
     Guid DefaultTexture(uint32 index) const noexcept;
 
+    // index번째 항목이 글꼴 파라미터인가다(MaterialParameterInfo::isFont).
+    bool IsFont(uint32 index) const noexcept;
+
     usize Size() const noexcept {
         return entries_.Size();
     }
@@ -104,6 +107,8 @@ private:
         int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
         double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
         Guid texture;
+        // 글꼴 파라미터인가다. type은 Texture이고 texture는 고른 페이지다(6.15절 5항).
+        bool isFont = false;
         AssetId defaultOwner;
     };
 
@@ -122,7 +127,9 @@ private:
         material::MaterialParameterType type = material::MaterialParameterType::Scalar;
         int32 primitiveDataIndex = material::NoPrimitiveDataIndex;
         double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
+        // 에셋 기본값이다(Font면 글꼴이고 fontPage가 그 페이지 번호다).
         Guid texture;
+        int32 fontPage = 0;
         // 커브 atlas 행 기본값을 정하지 못했다(커브가 atlas에 없음 — 테이블에 합칠 때 실패한다,
         // 연결 안 된 노드는 번역도 보지 않으므로 훑기에서는 실패하지 않는다).
         bool curveMissing = false;
@@ -190,6 +197,7 @@ Result<void> ParameterTable::Emit(NamePool& names, TextureIndex&& textureIndex,
 
         info.name = name.Value();
         info.type = entry.type;
+        info.isFont = entry.isFont;
         info.primitiveDataIndex = entry.primitiveDataIndex;
         info.defaultOwner = entry.defaultOwner;
         for (usize index = 0; index < material::MaterialParameterComponents; ++index) {

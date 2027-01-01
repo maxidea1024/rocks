@@ -150,6 +150,20 @@ TEST(AssetManagerEntries_PathOf) {
     REQUIRE(manager.AddEntries({}, Span<const AssetId>(removed)));
     CHECK(manager.PathOf(FixedId(2)).Error() == ErrorCode::NotFound);
     CHECK(manager.PathOf(AssetId{}).Error() == ErrorCode::NotFound);
+
+    struct Call {
+        const AssetManager* manager = nullptr;
+        ErrorCode error = ErrorCode::None;
+    } call{&manager};
+    platform::Thread thread;
+    REQUIRE(thread.Start(
+                [](void* context) noexcept {
+                    auto& state = *static_cast<Call*>(context);
+                    state.error = state.manager->PathOf(FixedId(1)).Error();
+                },
+                &call) == platform::ThreadStatus::Success);
+    (void)thread.Join();
+    CHECK(call.error == ErrorCode::WrongThread);
     REQUIRE(manager.Shutdown());
     CHECK(manager.PathOf(FixedId(1)).Error() == ErrorCode::ShuttingDown);
 }
