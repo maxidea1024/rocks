@@ -15,6 +15,7 @@ namespace rocks::test::plant_export_again {
 
 using namespace plant;
 using namespace plant_export;
+using plant_graph_tools::PlantToolsEnv;
 
 namespace {
 
@@ -334,6 +335,85 @@ TEST(PlantExportAgain_LeavesAnEditedGraphUnsaved) {
     project.Read<PlantGraph>(OakPath, [&](const PlantGraph& graph) noexcept {
         CHECK(graph.exports.Size() == 1 && graph.exports[0].node == node);
     });
+}
+
+// 조립을 끄면 목록이 비고 잎이 줄기와 한 메시가 된다. 다시 켜면 목록이 돌아온다.
+TEST(PlantExportAgain_TurnsTheAssemblyOffAndOn) {
+    Exported exported("plant-again-assembly");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    const usize triangles = project.Item().triangles;
+    const usize leaves = project.Item().attachments;
+    REQUIRE(exported.Again([](PlantExportSettings& settings) noexcept {
+        settings.createAssembly = false;
+    }) == PlantExportState::Written);
+    // 잎은 네모 한 장이다.
+    CHECK(project.Item().triangles == triangles + leaves * 2);
+    project.Read<SkeletalMesh>(MeshPath, [](const SkeletalMesh& mesh) noexcept {
+        CHECK(mesh.assembly.IsEmpty() && mesh.materialSlots.Size() == 2);
+    });
+    REQUIRE(exported.Again([](PlantExportSettings&) noexcept {}) == PlantExportState::Written);
+    project.Read<SkeletalMesh>(MeshPath, [&](const SkeletalMesh& mesh) noexcept {
+        CHECK(mesh.assembly.parts.Size() == 1 && mesh.assembly.attachments.Size() == leaves);
+    });
+}
+
+// 잎 메시의 슬롯이 바뀌면 그래프가 그대로여도 다시 쓴다.
+TEST(PlantExportAgain_SeesAChangedLeaf) {
+    Exported exported("plant-again-leaf");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    EditorPackageSet& packages = project.service->Packages();
+    const ObjectHandle bark = project.Open(BarkPath);
+    const ObjectHandle leaf = project.Open(LeafPath);
+    project.Edit<StaticMesh>(LeafPath, [&](StaticMesh& mesh) noexcept {
+        CHECK(packages.Registry().SetElementReference(packages.Access(), leaf, mesh.materialSlots,
+                                                      0, mesh.materialSlots[0].material, bark));
+    });
+    project.Export(OakPath);
+    CHECK(project.Item().state == PlantExportState::Written);
+    // 잎과 나무껍질이 한 머티리얼을 쓴다.
+    project.Read<SkeletalMesh>(
+        MeshPath, [](const SkeletalMesh& mesh) noexcept { CHECK(mesh.materialSlots.Size() == 1); });
+}
+
+// 사람이 단 소켓과 섹션의 설정은 그 본과 섹션이 남아 있으면 남는다.
+TEST(PlantExportAgain_KeepsSocketsAndSectionSettings) {
+    Exported exported("plant-again-sockets");
+    REQUIRE(exported.isReady);
+    PlantExportProject& project = exported.project;
+    PlantToolsEnv& env = project.env;
+    project.Edit<Skeleton>(SkeletonPath, [&](Skeleton& skeleton) noexcept {
+        const usize last = skeleton.bones.bones.Size() - 1;
+        for (const usize bone : {usize{0}, last}) {
+            BoneSocket socket;
+            socket.name = env.Intern(bone == 0 ? "Nest" : "Tip");
+            socket.boneName = skeleton.bones.bones[bone].name;
+            CHECK(skeleton.sockets.TryPushBack(socket));
+        }
+    });
+    project.Edit<SkeletalMesh>(MeshPath, [](SkeletalMesh& mesh) noexcept {
+        MeshSectionInfoEntry entry;
+        entry.info.castShadow = false;
+        CHECK(mesh.sectionInfo.TryPushBack(entry));
+    });
+    Smaller(exported.tree);
+    REQUIRE(exported.Again() == PlantExportState::Written);
+    project.Read<Skeleton>(SkeletonPath, [&](const Skeleton& skeleton) noexcept {
+        REQUIRE(skeleton.sockets.Size() == 1);
+        CHECK(skeleton.sockets[0].name == env.Intern("Nest"));
+    });
+    project.Read<SkeletalMesh>(MeshPath, [](const SkeletalMesh& mesh) noexcept {
+        REQUIRE(mesh.sectionInfo.Size() == 1);
+        CHECK(!mesh.sectionInfo[0].info.castShadow);
+    });
+
+    // 잎을 펼치면 섹션이 달라져 앞의 설정이 엉뚱한 곳에 남지 않는다.
+    REQUIRE(exported.Again([](PlantExportSettings& settings) noexcept {
+        settings.createAssembly = false;
+    }) == PlantExportState::Written);
+    project.Read<SkeletalMesh>(
+        MeshPath, [](const SkeletalMesh& mesh) noexcept { CHECK(mesh.sectionInfo.IsEmpty()); });
 }
 
 } // namespace rocks::test::plant_export_again

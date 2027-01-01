@@ -2,6 +2,7 @@
 #include "PlantExportProject.h"
 
 #include <Animation/Skeleton.generated.h>
+#include <Material/Material.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
@@ -186,6 +187,26 @@ TEST(PlantExporter_CanBeCancelled) {
         ExportPlantGraphs(*project.service, &project.lock, {&id, 1}, options, project.items);
     CHECK(!cancelled && cancelled.Error() == ErrorCode::Cancelled);
     CHECK(project.AssetCount() == before);
+}
+
+// 먼 거리의 복셀은 잎의 구멍을 모르므로 Masked 머티리얼을 알린다.
+TEST(PlantExporter_WarnsAboutMaskedLeaves) {
+    PlantExportProject project("plant-export-masked");
+    REQUIRE(project.ready);
+    project.Edit<Material>(OtherPath, [](Material& material) noexcept {
+        material.traits.blendMode = BlendMode::Masked;
+    });
+    PlantTree tree = project.Tree();
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    (void)tree.AddExport([](PlantExportSettings& settings) noexcept {
+        CHECK(settings.assetName.TryAssign("Area"));
+        settings.shapePreservation = VirtualGeometryShapePreservation::PreserveArea;
+    });
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    REQUIRE(project.items.Size() == 2);
+    CHECK(project.Item(0).state == PlantExportState::Written);
+    CHECK(project.Item(0).warnings.Size() == 1 && project.Item(1).warnings.IsEmpty());
 }
 
 } // namespace rocks::test::plant_export
