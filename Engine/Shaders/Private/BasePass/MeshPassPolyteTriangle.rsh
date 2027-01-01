@@ -50,7 +50,9 @@ float4 MeshPassPolyteUvDensities(uint row, uint section) {
 }
 
 // tangent를 담지 않은 cluster는 세 정점에서 tangent를 구한다. 그래서 한 정점만 필요해도 셋을 모두 읽는다. 스킨 메시는 뼈로,
-// 조립 메시의 부품은 붙임의 변환으로 옮긴 값이다(8.7절, 11.5.3절). tangent도 옮긴 위치에서 구한다. 스플라인 메시는 정점 입력이 휜다(StaticMeshVertexFetch.rsh).
+// 조립 메시의 부품은 붙임의 변환으로 옮긴 값이다(8.7절, 11.5.3절). tangent는 옮기기 전의 삼각형에서 구해 저장한 것처럼
+// 옮긴다(UE NaniteVertexFetch.ush): 옮긴 삼각형에서 구하면 늘어나거나 축마다 배율이 다른 자리에서 방향이 틀어진다.
+// 스플라인 메시는 정점 입력이 휜다(StaticMeshVertexFetch.rsh).
 MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, PolyteCluster cluster,
                                                       uint triangleIndex) {
     const PolyteAttributeLayout attributes = LoadPolyteAttributeLayout(polytePages, draw.place);
@@ -72,7 +74,15 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, Po
         uvs[corner] = LoadPolyteUv(polytePages, attributes, corners[corner], 0u);
         frames[corner] = LoadPolyteVertexFrame(polytePages, attributes, corners[corner]);
         previousPositions[corner] = positions[corner];
-        if (PolytePoseMoves(pose)) {
+    }
+
+    if (attributes.tangentBits == 0u) {
+        MakePolyteTangents(positions, uvs, frames);
+    }
+
+    if (PolytePoseMoves(pose)) {
+        [unroll]
+        for (corner = 0u; corner < 3u; ++corner) {
             const float3 unplaced = positions[corner];
             const PolyteSkinMatrix blend =
                 LoadPolytePoseMatrix(polytePages, sceneResources_skinData, cluster, corners[corner], pose);
@@ -82,15 +92,9 @@ MeshPassPolyteAttributes LoadMeshPassPolyteAttributes(PolyteDrawCluster draw, Po
                                                         corners[corner], previousPose),
                                    unplaced);
             frames[corner].normal = PolytePoseNormal(pose, blend, frames[corner].normal);
-            if (attributes.tangentBits != 0u) {
-                frames[corner].tangent = PolyteSkinDirection(blend, frames[corner].tangent);
-                frames[corner].binormalSign *= pose.mirrored ? -1.0 : 1.0;
-            }
+            frames[corner].tangent = PolyteSkinDirection(blend, frames[corner].tangent);
+            frames[corner].binormalSign *= pose.mirrored ? -1.0 : 1.0;
         }
-    }
-
-    if (attributes.tangentBits == 0u) {
-        MakePolyteTangents(positions, uvs, frames);
     }
 
     MeshPassPolyteAttributes result;

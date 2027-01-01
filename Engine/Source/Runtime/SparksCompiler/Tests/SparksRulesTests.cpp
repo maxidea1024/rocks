@@ -293,6 +293,7 @@ constexpr ArgumentUse ArgumentUses[] = {
     {"net", "Max:", "@net(Max: 9, Min: 0) var X = 1;"},
     {"net", "Precision:", "@net(Precision: 0.1) var X = 1.0;"},
     {"net", "MaxCount:", "@net(MaxCount: 4) var X = \"\";"},
+    {"net", "MaxElementBytes:", "@net(MaxElementBytes: 9) var X: Array<string> = [];"},
     {"rpc", "Server", "@rpc(Server) fn X() {}"},
     {"rpc", "AllClients", "@rpc(AllClients) fn X() {}"},
     {"rpc", "OwnerClient", "@rpc(OwnerClient) fn X() {}"},
@@ -505,6 +506,117 @@ TEST(SparksRules_NetworkMessages) {
             13, C::AttributeNotAllowed, 24, 5, "'@rpc' cannot be written on an override.",
             "Remove '@rpc'.",
             "An override keeps the '@rpc' of the function it overrides, with all its arguments."));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 복제할 값의 모양·상한과 `@net` 인자의 진단 문장·수정 예·위치다(SL 14.2절, ScriptRuntime 56장).
+TEST(SparksRules_NetLimitMessages) {
+    constexpr StringView Program = R"(struct Tree {
+    var Kids: Array<Tree> = [];
+}
+struct Loose {
+    var Names: Array<string> = [];
+}
+struct Bare {
+    @net var X = 0;
+}
+class Netted : ScriptableComponent {
+    @net var A: Array<int>? = null;
+    @net var B: Array<Array<int>> = [];
+    @net var C: Set<Tag>;
+    @net var D = Tree();
+    @net var E: Array<string> = [];
+    @net(MaxCount: 205) var F: Array<int> = [];
+    @net var G = Loose();
+    @net(Min: 1, Max: 1) var H = 1;
+    @net(Min: 0, Max: 1) var I = 0.5;
+    @net(Precision: 1, Min: 0, Max: 4294967296) var J = 0.5;
+    @net(Precision: 1) var K: vec2;
+    @net(MaxCount: 65536) var L = "";
+    @net(MaxElementBytes: 9) var M = "";
+    @net(Group: "A B") var N = 0;
+}
+)";
+    constexpr usize Expected = 15;
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(EngineSchema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", Program);
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != Expected) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == Expected);
+        CHECK(fixture.Says(0, C::AttributeArgument, 8, 5,
+                           "On a struct field '@net' takes 'Min:', 'Max:', 'Precision:', "
+                           "'MaxCount:' and 'MaxElementBytes:', at least one of them.",
+                           "Write '@net(MaxCount: 32)', and choose who receives the value on the "
+                           "class field that holds the struct.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(
+            1, C::NotReplicable, 11, 17,
+            "The optional container 'Array<int>?' cannot be replicated.",
+            "Remove '?', or put the container in a struct.",
+            "A container is sent as its elements; an empty one already means no value."));
+        CHECK(fixture.Says(
+            2, C::NotReplicable, 12, 17,
+            "A replicated container cannot hold 'Array<int>' as an element.",
+            "Put it in a struct, and hold that struct.",
+            "An element is sent as one value, not as another container or an optional value."));
+        CHECK(fixture.Says(
+            3, C::NotReplicable, 13, 17, "'Tag' cannot be a key of a replicated container.",
+            "Use one of these types, or replicate an 'Array' of structs.",
+            "Keys are 'bool', integers, enums, 'string', 'Soft<T>', 'Class<T>' or 'InputAction'."));
+        CHECK(fixture.Says(4, C::NotReplicable, 14, 14,
+                           "'Tree' contains itself, so it cannot be replicated.",
+                           "Replicate the items in one 'Array' and refer to them by index.",
+                           "The largest size of a replicated value must be known."));
+        CHECK(fixture.Says(
+            5, C::NetSchemaLimit, 15, 17,
+            "This field can need 524999 bits, and a replicated container can use 16384.",
+            "Lower 'MaxCount:' or 'MaxElementBytes:'; without them a container counts 64 elements "
+            "and a string counts 1024 bytes.",
+            "A container is sent whole when one element changes, so its largest size is limited."));
+        CHECK(fixture.Says(
+            6, C::NetSchemaLimit, 16, 32,
+            "This field can need 16408 bits, and a replicated container can use 16384.",
+            "Lower 'MaxCount:' (64 when omitted), or make the element smaller."));
+        CHECK(fixture.Says(7, C::NetSchemaLimit, 17, 14,
+                           "A container inside this field can need 524999 bits, and a replicated "
+                           "container can use 16384.",
+                           "Write '@net(MaxCount: ...)' on that container in the struct."));
+        CHECK(fixture.Says(8, C::AttributeArgument, 18, 18,
+                           "'Min' and 'Max' of '@net' must differ.",
+                           "Write a range that holds every value the field can have.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(9, C::AttributeArgument, 19, 18,
+                           "A range of a float field needs 'Precision:'.",
+                           "Write '@net(Min: 0, Max: 1, Precision: 0.01)'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(10, C::AttributeArgument, 20, 32,
+                           "The range has more than 4294967295 steps of 'Precision'.",
+                           "Write a larger 'Precision:' or a smaller range.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(
+            11, C::AttributeArgument, 21, 10, "'Precision' is only for float and 'vec3' fields.",
+            "Remove 'Precision:'.", "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(
+            12, C::AttributeArgument, 22, 20, "'MaxCount' is an integer from 1 to 65535.",
+            "Write '@net(MaxCount: 64)'.", "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(13, C::AttributeArgument, 23, 10,
+                           "'MaxElementBytes' is only for containers of 'string'.",
+                           "Remove 'MaxElementBytes:'.",
+                           "Attributes take only the arguments listed for them."));
+        CHECK(fixture.Says(14, C::AttributeArgument, 24, 17,
+                           "'Group' is a string of ASCII letters, digits and '_' that does not "
+                           "start with a digit.",
+                           "Write '@net(Group: \"Team\")'.",
+                           "Attributes take only the arguments listed for them."));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -1,3 +1,4 @@
+#include "MaterialCollapsedGraphFixture.h"
 #include "MaterialFunctionFixture.h"
 
 #include <MaterialCompiler/MaterialFunctionCallPins.h>
@@ -82,6 +83,31 @@ TEST(MaterialCompiler_FunctionCallPins) {
     const nodegraph::GraphDocument empty(env.allocator);
     FunctionCallProperties none(env.allocator);
     CHECK(ReadCallPinsOf(env, empty, none).Error() == ErrorCode::NotFound);
+}
+
+// 접힌 그래프를 펼치지 못해도(여기서는 고리) 그 안의 입력이 핀에서 빠지지 않는다.
+TEST(MaterialCompiler_FunctionCallPinsOfABrokenCollapsedGraph) {
+    using namespace material_collapsed_fixture;
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture function(env, CallPinsFunction, "Pins");
+    const Collapsed collapsed = AddCollapsed(function.graph, 0, Guid{0x4350, 30});
+    ConnectIn(function.graph, collapsed.graphIndex, collapsed.input, InKey, collapsed.output,
+              OutKey);
+    function.graph.Connect(collapsed.node, OutKey, collapsed.node, InKey);
+    FunctionInputProperties properties(env.allocator);
+    properties.inputName = env.Intern("Inside");
+    properties.inputType = FunctionInputType::Scalar;
+    properties.id = CallPinsFirst;
+    (void)AddNodeTo(function.graph, collapsed.graphIndex, "Material.FunctionInput",
+                    env.Save(properties));
+    (void)AddFunctionOutput(function.graph, CallPinsResult, "Result");
+    REQUIRE(function.graph.ready);
+
+    FunctionCallProperties call(env.allocator);
+    REQUIRE(ReadCallPinsOf(env, function.graph.document, call));
+    REQUIRE(call.inputs.Size() == 1 && call.outputs.Size() == 1);
+    CHECK(call.inputs[0].id == CallPinsFirst && call.outputs[0].id == CallPinsResult);
 }
 
 // Layer Stack이 받는 입력이다. 혼합의 위·아래와 StaticBool은 빼고, 이름(대소문자 무시)과 종류가

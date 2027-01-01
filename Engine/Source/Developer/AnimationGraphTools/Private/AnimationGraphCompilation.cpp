@@ -10,6 +10,7 @@
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
+#include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
 #include <NodeGraph/GraphValidation.h>
 
@@ -228,18 +229,21 @@ Result<void> AnimationGraphCompilation::Flatten() noexcept {
         return reserved;
     }
 
-    // 주 그래프가 처음이고 나머지는 문서의 순서다.
+    // 주 그래프가 처음이고 나머지는 문서의 순서다. 주 그래프를 펼치지 못해도 나머지의 문제를 함께
+    // 알린다.
+    bool hasMain = false;
     for (const nodegraph::Graph& graph : graphs) {
         if (graph.id == input_.document.mainGraph) {
+            hasMain = true;
             if (auto added = AddScope(graph, AnimationGraphRole::Main); !added) {
                 return added;
             }
         }
     }
 
-    if (scopes_.IsEmpty()) {
+    if (!hasMain) {
         // 불변식(GI12)이 막는다.
-        return hasErrors_ ? Result<void>::Success() : Result<void>::Failure(ErrorCode::CorruptData);
+        return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     for (const nodegraph::Graph& graph : graphs) {
@@ -274,19 +278,29 @@ Result<void> AnimationGraphCompilation::AddScope(const nodegraph::Graph& graph,
             return Result<void>::Failure(flat.Error());
         }
 
-        nodegraph::FlattenProblem problem;
+        Array<nodegraph::FlattenProblem> problems(allocator_);
         auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, graph, names_,
-                                                           *flat.Value(), owners_, problem);
+                                                           *flat.Value(), owners_, problems);
         if (!flattened) {
             return Result<void>::Failure(flattened.Error());
         }
 
-        if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        for (const nodegraph::FlattenProblem& problem : problems) {
             hasErrors_ = true;
-            return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                    static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
-                                    graph.id, problem.node, Name(),
-                                    "The collapsed graph cannot be expanded");
+            const Code code = problem.kind == nodegraph::FlattenProblemKind::Loop
+                                  ? Code::Cycle
+                                  : Code::CollapsedInvalid;
+            if (auto added = diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
+                                              static_cast<uint32>(code), input_.asset,
+                                              problem.graph, problem.node, Name(),
+                                              nodegraph::FlattenProblemMessage(problem.kind));
+                !added) {
+                return added;
+            }
+        }
+
+        if (!problems.IsEmpty()) {
+            return Result<void>::Success();
         }
 
         if (flattened.Value()) {
@@ -407,8 +421,8 @@ Result<void> AnimationGraphCompilation::FindRoots() noexcept {
         }
 
         if (scope.result != None) {
-            if (auto reported = Report(Code::DuplicateOutput, index, Name(),
-                                       DuplicateResultMessage(scope.role));
+            if (auto reported = ReportClash(Code::DuplicateOutput, scope.result, index,
+                                            DuplicateResultMessage(scope.role));
                 !reported) {
                 return reported;
             }
@@ -471,10 +485,10 @@ Result<void> AnimationGraphCompilation::AddSavedPose(uint32 index) noexcept {
         return Result<void>::Failure(added.Error());
     }
 
-    return *added.Value().value == index
-               ? Result<void>::Success()
-               : ReportFormat(Code::DuplicateSavedPose, index, Name(),
-                              "Another saved pose is also named '{}'", text.Value());
+    const uint32 first = *added.Value().value;
+    return first == index ? Result<void>::Success()
+                          : ReportSameName(Code::DuplicateSavedPose, first, index,
+                                           "Another saved pose is also named '{}'", text.Value());
 }
 
 Result<void> AnimationGraphCompilation::Write(Array<uint8>& out) noexcept {
@@ -557,6 +571,34 @@ AnimationGraphCompilation::Report(Code code, uint32 node, Name pin, StringView m
         node != None ? SourceOf(node) : AnimationSourceNode{input_.document.mainGraph, Guid{}};
     return diagnostics_.Add(severity, static_cast<uint32>(code), input_.asset, source.graph,
                             source.node, pin, message);
+}
+
+Result<void>
+AnimationGraphCompilation::ReportClash(Code code, uint32 first, uint32 second, StringView message,
+                                       nodegraph::GraphDiagnosticSeverity severity) noexcept {
+    for (const uint32 index : {first, second}) {
+        if (nodes_[index].clashReported) {
+            continue;
+        }
+
+        nodes_[index].clashReported = true;
+        if (auto reported = Report(code, index, Name(), message, severity); !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AnimationGraphCompilation::ReportSameName(Code code, uint32 first, uint32 second,
+                                                       StringView format,
+                                                       StringView name) noexcept {
+    StringBuilder<> message(allocator_);
+    if (auto formatted = message.TryAppendFormat(format, name); !formatted) {
+        return formatted;
+    }
+
+    return ReportClash(code, first, second, message.View());
 }
 
 Result<void> CompileAnimationGraph(const AnimationGraphCompileInput& input, Allocator& allocator,

@@ -1,6 +1,6 @@
 == Game/Base.spark
 module "Base"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content c87ad4602bfd03f0dcb649e9d1715412f1ab2becf610249bdeef82b140098899
 interface 68e3e5f2ee0cd434a35b7ad8f583c08499e022c889f57132fef1a75f26e2d460
@@ -14,7 +14,7 @@ t6 = "by"
 t7 = "Actor"
 t8 = "Fixture.Press"
 t9 = "ScriptableComponent"
-t10 = "sparks 0.4.0"
+t10 = "sparks 0.5.0"
 t11 = "Base"
 class0 = Fixture : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
 
@@ -41,7 +41,7 @@ function Fixture.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
   0000  RET  -    ; 11:5
 == Game/Main.spark
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content d7310517c5a0fd840439576db0ab2b601f3546da64ef52e543ab7ef18418bfae
 interface 439d4d7a545d70c2271d02e2505cc4127073eb89af544c78dcc1238531c1fc57
@@ -57,7 +57,7 @@ t8 = "x>void"
 t9 = "Press"
 t10 = "x,x>void"
 t11 = "Interact"
-t12 = "sparks 0.4.0"
+t12 = "sparks 0.5.0"
 t13 = "Main"
 ref0 = import Base:Fixture.Step args "x,i64>i64"
 class0 = Door : Base:Fixture s0 r0 b0

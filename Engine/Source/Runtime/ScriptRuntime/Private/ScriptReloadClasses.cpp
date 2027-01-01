@@ -166,6 +166,32 @@ bool R2SameButtons(const detail::ScriptClassRecord& left,
     }
 }
 
+// 자기 `@net` 필드의 복제 지정자가 같은지다(56장 7b-D8). 기록의 값은 등록 때의 것이고 본문만 바뀐
+// reload는 기록을 두므로, 지금 모듈의 표를 비교한다.
+bool R2SameNetFields(const detail::ScriptClassRecord& left,
+                     const detail::ScriptClassRecord& right) noexcept {
+    const sparks::BytecodeModule& a = left.module->Module();
+    const sparks::BytecodeModule& b = right.module->Module();
+    const sparks::BytecodeClass& first = R2Entry(left);
+    const sparks::BytecodeClass& second = R2Entry(right);
+    if (first.fieldCount != second.fieldCount) {
+        return false;
+    }
+
+    constexpr auto Owner = sparks::BytecodeEditOwner::ClassField;
+    for (uint32 at = 0; at < first.fieldCount; ++at) {
+        const sparks::BytecodeNetField* const x =
+            detail::FindScriptFieldEntry(a.netFields, Owner, first.firstField + at);
+        const sparks::BytecodeNetField* const y =
+            detail::FindScriptFieldEntry(b.netFields, Owner, second.firstField + at);
+        if (!detail::SameScriptNetField(a, x, b, y)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 준비한 기록이 지금 기록과 같은 등록인지다(32.7절 b-D2 — 같으면 R1: 기록의 module·classIndex만
 // 옮긴다).
 bool R2SameClass(const detail::ScriptClassRecord& left,
@@ -173,7 +199,8 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
     if (left.chainFields != right.chainFields || left.fields.Size() != right.fields.Size() ||
         left.scriptFields.Size() != right.scriptFields.Size() || !R2SameHooks(left, right) ||
         !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
-        !R2SameButtons(left, right) || left.owned.Size() != right.owned.Size() ||
+        !R2SameButtons(left, right) || !R2SameNetFields(left, right) ||
+        left.owned.Size() != right.owned.Size() ||
         left.overrides.Size() != right.overrides.Size() ||
         left.overridePlans.Size() != right.overridePlans.Size() ||
         left.interfaces.Size() != right.interfaces.Size()) {

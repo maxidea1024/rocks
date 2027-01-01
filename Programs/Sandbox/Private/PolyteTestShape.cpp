@@ -181,6 +181,12 @@ void PolyteTestShape::Shrink(float factor) noexcept {
     }
 }
 
+void PolyteTestShape::ScaleFirstTexCoords(const Vec2& scale) noexcept {
+    for (Vec2& texCoord : texCoords.View().Left(VertexCount())) {
+        texCoord = Vec2(texCoord.x * scale.x, texCoord.y * scale.y);
+    }
+}
+
 bool PolyteTestShape::AddBones() noexcept {
     const usize influences = positions.Size() * InfluencesPerVertex;
     if (!bones.TryResize(influences) || !boneWeights.TryResize(influences)) {
