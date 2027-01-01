@@ -185,11 +185,22 @@ TEST(NetCapture_RingKeepsTheNewestPackets) {
 
 TEST(NetCapture_RingSkipsBodiesLargerThanItself) {
     NetCaptureRing ring;
-    ring.SetCapacity(64);
-    uint8 body[65] = {};
+    // 본문이 들어가는 가장 작은 크기를 찾는다. 항목 표도 이 크기에 든다.
+    uint8 body[64] = {};
+    usize capacity = 1;
+    for (; capacity < 1024; ++capacity) {
+        ring.SetCapacity(capacity);
+        ring.Add(PacketOf(2, Span<const uint8>(body)));
+        if (ring.Count() == 1) {
+            break;
+        }
+    }
+
+    CHECK((capacity > sizeof(body) && capacity < 1024));
+    ring.SetCapacity(capacity - 1);
     ring.Add(PacketOf(1, Span<const uint8>(body)));
     CHECK(ring.Count() == 0);
-    ring.Add(PacketOf(2, Span<const uint8>(body, 64)));
+    ring.Add(PacketOf(2, Span<const uint8>(body, sizeof(body) - 1)));
     CHECK(ring.Count() == 1);
 }
 
@@ -381,7 +392,7 @@ TEST(NetCapture_UnknownPacketFlagsAreCorruptData) {
     REQUIRE(at != files[0].Size());
     Counter counter;
     REQUIRE(TryReadNetCapture(changed.View(), counter));
-    for (const uint8 flags : {uint8{2}, uint8{3}, uint8{0x80}}) {
+    for (const uint8 flags : {uint8{4}, uint8{5}, uint8{0x80}}) {
         changed[at] = flags;
         CHECK(TryReadNetCapture(changed.View(), counter).Error() == ErrorCode::CorruptData);
     }

@@ -540,6 +540,9 @@ struct LevelAdoptOptions {
     // 셀의 형상과 navigation modifier가 저장한 navmesh에 들어 있는지다(StreamingCellRecord의 같은
     // 이름 값 — Docs/Design/Navigation 8.7절). 셀이 아니면 보지 않는다.
     bool baseNavigation = true;
+    // 본문을 읽으면서 모르는 타입이라 건너뛴 객체의 수다(WorldBodyStage::SkippedNodes). 목록의 빈
+    // 원소보다 많을 수 있다. 진단에만 쓴다(LevelRosterState::skippedObjects).
+    uint32 skippedObjects = 0;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

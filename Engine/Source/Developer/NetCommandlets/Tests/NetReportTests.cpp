@@ -1,5 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Base/InitializerList.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
@@ -8,6 +10,7 @@
 #include <NetTransport/NetFrameReader.h>
 #include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <Platform/File.h>
 #include <stdio.h>
 
 namespace rocks::net::test {
@@ -275,6 +278,16 @@ TEST(NetReport_CommandChecksItsArguments) {
         {"a.rnetcap", "--packet", "18446744073709551616", ""},
         {"a.rnetcap", "--unknown", "1", ""},
         {"a.rnetcap", "--conn-events", "--packet", "1"},
+        {"a.rnetcap", "--notes", "--conn-events", ""},
+        {"a.rnetcap", "--notes", "--object", "1"},
+        {"a.rnetcap", "--notes", "--diff", "b"},
+        {"a.rnetcap", "--top", "0", ""},
+        {"a.rnetcap", "--object", "0", ""},
+        {"a.rnetcap", "--object", "3.", ""},
+        {"a.rnetcap", "--object", ".3", ""},
+        {"a.rnetcap", "--object", "3.256", ""},
+        {"a.rnetcap", "--object", "16777216", ""},
+        {"a.rnetcap", "--object", "3.1.2", ""},
     };
     for (const auto& usage : usages) {
         usize count = 0;
@@ -291,6 +304,55 @@ TEST(NetReport_CommandChecksItsArguments) {
     Output output;
     CHECK(output.Run(Span<const StringView>(missing)) == 1);
     CHECK(Contains(output.error.View(), "cannot read 'no-such-capture.rnetcap'"));
+}
+
+// 파일 둘을 읽는 길과, 무엇이 잘못됐는지 알리는 글이다.
+TEST(NetReport_CommandReadsFiles) {
+    rocks::test::config::ScratchTree scratch;
+    REQUIRE(scratch.Make());
+    NetCaptureWriter writer;
+    const Span<const uint8> file = WriteSample(writer);
+    String paths[3] = {String(NetAllocator()), String(NetAllocator()), String(NetAllocator())};
+    const StringView names[] = {"now.rnetcap", "before.json", "broken.rnetcap"};
+    StringBuilder<> json(NetAllocator());
+    REQUIRE(WriteNetReport(file, {.format = NetReportFormat::Json}, json));
+    const Span<const uint8> contents[] = {
+        file,
+        Span<const uint8>(reinterpret_cast<const uint8*>(json.View().Data()),
+                          json.View().ByteCount()),
+        file.Slice(0, file.Size() / 2)};
+    for (usize index = 0; index < 3; ++index) {
+        StringBuilder<> path(NetAllocator());
+        REQUIRE(
+            path.TryAppendFormat("{}/{}", StringView(scratch.root, scratch.length), names[index]));
+        REQUIRE(paths[index].TryAssign(path.View()));
+        REQUIRE(WriteFileAtomically(platform::PhysicalFileSystem(), NetAllocator(), path.View(),
+                                    contents[index]));
+    }
+
+    const struct {
+        StringView args[5];
+        usize count;
+        int32 code;
+        StringView text;
+    } runs[] = {
+        {{paths[0].View()}, 1, 0, "datagram sizes"},
+        {{paths[0].View(), "--notes", "--top", "3"}, 4, 0, "notes: 0 of 5 sent packets"},
+        {{paths[0].View(), "--diff", paths[1].View()}, 3, 0, "earlier: 0 connections"},
+        {{paths[1].View(), "--diff", paths[0].View()}, 3, 0, "later: 0 connections"},
+        {{paths[0].View(), "--object", "3.1"}, 3, 1, "no notes about that object"},
+        {{paths[0].View(), "--packet", "77"}, 3, 1, "no such packet"},
+        {{paths[2].View()}, 1, 1, "not a readable capture file (CorruptData)"},
+        {{paths[0].View(), "--diff", paths[2].View()}, 3, 1, "one of them is not a readable"},
+        {{paths[0].View(), "--diff", "no-such"}, 3, 1, "cannot read 'no-such'"},
+        {{paths[1].View(), "--diff", paths[0].View(), "--conn", "4"}, 5, 1, "--conn needs"},
+    };
+    for (const auto& run : runs) {
+        Output output;
+        CHECK(output.Run(Span<const StringView>(run.args, run.count)) == run.code);
+        CHECK(Contains(run.code == 0 ? output.out.View() : output.error.View(), run.text));
+        CHECK((run.code == 0 ? output.error.IsEmpty() : output.out.IsEmpty()));
+    }
 }
 
 } // namespace net_report_tests_file

@@ -322,6 +322,7 @@ TEST(NetServerJobs_WritersAreReservedBeforeTheJobs) {
         }
 
         rig.server.Pass();
+        rig.server.takesNotes = false; // 쪽지는 메모리를 쓴다
         failing.FailFromAttempt(1);
         for (uint32 worker = 0; worker < 4; ++worker) {
             WritePacketAs(rig.server, worker, rig.connections[worker], rig.packets[worker],

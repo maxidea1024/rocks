@@ -37,6 +37,8 @@ struct NetPacketItem;
 struct NetRpcItem;
 struct NetRpcLiterals;
 struct NetRpcSchema;
+struct NetStateNote;
+class NetStateNoteWriter;
 
 // 아직 등록되지 않은 객체를 만났을 때 묻고, 쥔 호출의 결과를 알리는 곳이다(8.11절의 "쥐기").
 class NetRpcOutboxHost {
@@ -214,6 +216,9 @@ private:
         Stream* stream = nullptr;
         uint32 entry = 0;
         bool reliable = false;
+        // 항목의 머리부터 인자까지다. 자리는 쓴 버퍼의 첫 bit부터다.
+        uint32 start = 0;
+        uint32 bits = 0;
     };
 
     // 실은 것을 세는 곳이다. 함께 도는 작업마다 자기 것을 준다.
@@ -253,6 +258,18 @@ private:
     // 파괴 레코드의 hasRpcs부터 끝까지 쓴다. stream은 이 연결의 회차다.
     void WriteSealed(uint32 connection, uint32 index, uint8 stream,
                      NetBitWriter& writer) const noexcept;
+    // 항목 하나를 쓸 때마다 visit(entry, 시작 bit)를 부른다.
+    template <class Visit>
+    void VisitSealed(uint32 connection, uint32 index, uint8 stream, NetBitWriter& writer,
+                     Visit&& visit) const noexcept;
+    // 캡처의 쪽지에 적는다(7.65절). 실은 것이 줄을 떠나기 앞에 부른다. 자리는 contentStart부터
+    // 센다.
+    void NoteWritten(Span<const Written> written, usize contentStart,
+                     NetStateNoteWriter& notes) const noexcept;
+    // WriteSealed로 쓴 것이다. end는 그것이 끝난 자리다.
+    void NoteSealed(uint32 connection, uint32 index, uint8 stream, usize end, usize contentStart,
+                    NetStateNoteWriter& notes) const noexcept;
+    NetStateNote NoteOf(const Entry& entry, bool reliable) const noexcept;
     // 묶음을 실은 파괴가 패킷에 남았다. 실은 것이 있으면 참이다.
     bool CommitSealed(uint32 connection, uint32 index, const SentCounts& counts) const noexcept;
     // 묶음을 실은 파괴가 도착했다.

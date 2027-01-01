@@ -14,12 +14,14 @@ namespace rocks::net {
 namespace {
 
 constexpr uint8 CaptureMagic[] = {'R', 'N', 'E', 'T', 'C', 'A', 'P', 0};
-constexpr uint32 CaptureFormatVersion = 4;
-// 본문 자리를 이 크기로 나눈 수만큼 패킷을 담는다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
-constexpr usize CaptureBytesPerEntry = 64;
+constexpr uint32 CaptureFormatVersion = 5;
+// 항목 하나에 본문과 주석의 자리를 이만큼씩 준다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
+constexpr usize CaptureBytesPerEntry = 192;
 
 // 패킷 묶음의 flag다.
 constexpr uint8 CaptureGuardedFlag = 1 << 0;
+constexpr uint8 CaptureNotesCutFlag = 1 << 1;
+constexpr uint8 CaptureAllFlags = CaptureGuardedFlag | CaptureNotesCutFlag;
 
 enum class CaptureChunk : uint8 {
     Begin = 1,
@@ -27,6 +29,7 @@ enum class CaptureChunk : uint8 {
     Packet = 3,
     Event = 4,
     End = 5,
+    Names = 6,
 };
 
 // 묶음 하나를 쓴다. 길이는 소멸할 때 채운다.
@@ -118,7 +121,33 @@ void ReadCaptureConnection(ByteReader& reader, NetCaptureVisitor& visitor) noexc
     visitor.OnConnection(connection);
 }
 
-void ReadCapturePacket(ByteReader& reader, NetCaptureVisitor& visitor) noexcept {
+void ReadCaptureNames(ByteReader& reader, uint32& namesCount, NetCaptureVisitor& visitor) noexcept {
+    const uint32 number = reader.ReadU32LE();
+    const Span<const uint8> content = reader.Take(reader.Remaining());
+    if (reader.Failed() || number != namesCount + 1) {
+        reader.MarkFailed();
+        return;
+    }
+
+    namesCount = number;
+    visitor.OnNames(number, content);
+}
+
+// 쪽지가 모두 본문 안의 자리를 가리키는지다.
+bool AreNotesSound(Span<const uint8> notes, usize bodyBytes) noexcept {
+    NetPacketNoteReader reader(notes);
+    uint32 offset = 0;
+    Span<const uint8> note;
+    while (reader.Next(offset, note)) {
+        if (offset >= bodyBytes) {
+            return false;
+        }
+    }
+
+    return !reader.HasFailed();
+}
+
+void ReadCapturePacket(ByteReader& reader, uint32 namesCount, NetCaptureVisitor& visitor) noexcept {
     NetCapturedPacket packet;
     packet.timeNs = reader.ReadU64LE();
     packet.number = reader.ReadU64LE();
@@ -127,15 +156,19 @@ void ReadCapturePacket(ByteReader& reader, NetCaptureVisitor& visitor) noexcept 
     packet.datagramBytes = reader.ReadU16LE();
     const uint8 direction = reader.ReadU8();
     const uint8 flags = reader.ReadU8();
+    packet.namesNumber = reader.ReadU32LE();
+    packet.notes = reader.Take(reader.ReadU16LE());
     packet.body = reader.Take(reader.Remaining());
     if (reader.Failed() || direction > static_cast<uint8>(NetCaptureDirection::Received) ||
-        flags > CaptureGuardedFlag || packet.body.Size() > NetMaxBodyBytes) {
+        (flags & ~CaptureAllFlags) != 0 || packet.body.Size() > NetMaxBodyBytes ||
+        packet.namesNumber > namesCount || !AreNotesSound(packet.notes, packet.body.Size())) {
         reader.MarkFailed();
         return;
     }
 
     packet.direction = static_cast<NetCaptureDirection>(direction);
     packet.isGuarded = (flags & CaptureGuardedFlag) != 0;
+    packet.isNotesCut = (flags & CaptureNotesCutFlag) != 0;
     visitor.OnPacket(packet);
 }
 
@@ -192,13 +225,16 @@ void HideSecrets(Span<uint8> body, bool isGuarded) noexcept {
 
 } // namespace
 
-NetCaptureRing::NetCaptureRing() noexcept : entries_(NetAllocator()), bytes_(NetAllocator()) {
+NetCaptureRing::NetCaptureRing() noexcept
+    : entries_(NetAllocator()), bytes_(NetAllocator()), names_(NetAllocator()) {
 }
 
 void NetCaptureRing::SetCapacity(usize bytes) noexcept {
     entries_.Reset();
     bytes_.Reset();
-    capacity_ = ROCKS_WITH_NET_CAPTURE ? bytes : 0;
+    names_.Reset();
+    firstNames_ = 0;
+    capacity_ = ROCKS_WITH_NET_CAPTURE && bytes > sizeof(Entry) ? bytes : 0;
     firstEntry_ = 0;
     byteBegin_ = 0;
     byteEnd_ = 0;
@@ -206,28 +242,58 @@ void NetCaptureRing::SetCapacity(usize bytes) noexcept {
 }
 
 void NetCaptureRing::DropOldest() noexcept {
+    if (const Entry& oldest = entries_[firstEntry_ % entries_.Size()]; oldest.hasNames) {
+        // 패킷은 뜬 차례로 밀려나므로 표도 앞에서부터 빈다.
+        --names_[oldest.names - firstNames_].packets;
+        while (!names_.IsEmpty() && names_[0].packets == 0) {
+            (void)names_.TryRemoveAt(0);
+            ++firstNames_;
+        }
+    }
+
     ++firstEntry_;
     --count_;
     byteBegin_ = count_ != 0 ? entries_[firstEntry_ % entries_.Size()].begin : byteEnd_;
 }
 
-void NetCaptureRing::Add(const NetCapturedPacket& packet) noexcept {
+bool NetCaptureRing::TryHold(const SharedPtr<const NetCaptureNames>& names, Entry& entry) noexcept {
+    const bool isLast = !names_.IsEmpty() && names_[names_.Size() - 1].names.Get() == names.Get();
+    if (!isLast && !names_.TryPushBack(HeldNames{.names = names})) {
+        return false;
+    }
+
+    ++names_[names_.Size() - 1].packets;
+    entry.names = firstNames_ + static_cast<uint32>(names_.Size()) - 1;
+    entry.hasNames = true;
+    return true;
+}
+
+void NetCaptureRing::Add(const NetCapturedPacket& packet,
+                         const SharedPtr<const NetCaptureNames>& names) noexcept {
     if (capacity_ == 0) {
         return;
     }
 
     if (bytes_.IsEmpty()) {
-        const usize entryCount = capacity_ / CaptureBytesPerEntry + 1;
-        if (!bytes_.TryResize(capacity_) || !entries_.TryResize(entryCount)) {
+        const usize fitting = capacity_ / (sizeof(Entry) + CaptureBytesPerEntry);
+        const usize entryCount = fitting != 0 ? fitting : 1;
+        const usize byteCount = capacity_ - entryCount * sizeof(Entry);
+        // 빈 Array도 TryResize로는 넷을 잡는다. 작은 ring이 설정한 크기를 넘지 않게 꼭 맞게 잡는다.
+        if (!bytes_.TryResize(byteCount) || !entries_.TryReserve(entryCount) ||
+            !entries_.TryResize(entryCount)) {
             SetCapacity(0);
             return;
         }
     }
 
-    const usize size = packet.body.Size();
-    if (size > bytes_.Size()) {
+    const usize bodyBytes = packet.body.Size();
+    if (bodyBytes > bytes_.Size()) {
         return;
     }
+
+    const bool hasRoom = packet.notes.Size() <= bytes_.Size() - bodyBytes;
+    Span<const uint8> notes = hasRoom ? packet.notes : Span<const uint8>();
+    const usize size = bodyBytes + notes.Size();
 
     if (count_ == entries_.Size()) {
         DropOldest();
@@ -246,29 +312,56 @@ void NetCaptureRing::Add(const NetCapturedPacket& packet) noexcept {
     }
 
     Entry& entry = entries_[(firstEntry_ + count_) % entries_.Size()];
-    entry.packet = packet;
-    entry.packet.body = Span<const uint8>();
-    entry.begin = byteEnd_;
-    entry.byteCount = static_cast<uint32>(size);
-    platform::MemoryCopy(bytes_.Data() + byteEnd_ % bytes_.Size(), packet.body.Data(), size);
-    HideSecrets(Span<uint8>(bytes_.Data() + byteEnd_ % bytes_.Size(), size), packet.isGuarded);
-    byteEnd_ += size;
+    entry = Entry{.timeNs = packet.timeNs,
+                  .number = packet.number,
+                  .begin = byteEnd_,
+                  .tick = packet.tick,
+                  .connection = packet.connection,
+                  .bodyBytes = static_cast<uint16>(bodyBytes),
+                  .datagramBytes = packet.datagramBytes,
+                  .direction = packet.direction,
+                  .isGuarded = packet.isGuarded,
+                  .isNotesCut = packet.isNotesCut || !hasRoom};
+    if (!notes.IsEmpty() && names && !TryHold(names, entry)) {
+        // 표가 없으면 번호를 읽을 수 없다.
+        notes = {};
+        entry.isNotesCut = true;
+    }
+
+    entry.noteBytes = static_cast<uint16>(notes.Size());
+    uint8* const kept = bytes_.Data() + byteEnd_ % bytes_.Size();
+    platform::MemoryCopy(kept, packet.body.Data(), bodyBytes);
+    platform::MemoryCopy(kept + bodyBytes, notes.Data(), notes.Size());
+    HideSecrets(Span<uint8>(kept, bodyBytes), packet.isGuarded);
+    byteEnd_ += bodyBytes + notes.Size();
     ++count_;
 }
 
 NetCapturedPacket NetCaptureRing::At(uint32 index) const noexcept {
     ROCKS_ASSERT(index < count_);
     const Entry& entry = entries_[(firstEntry_ + index) % entries_.Size()];
-    NetCapturedPacket packet = entry.packet;
-    packet.body = Span<const uint8>(bytes_.Data() + entry.begin % bytes_.Size(), entry.byteCount);
+    const uint8* const kept = bytes_.Data() + entry.begin % bytes_.Size();
+    NetCapturedPacket packet;
+    packet.timeNs = entry.timeNs;
+    packet.number = entry.number;
+    packet.tick = entry.tick;
+    packet.connection = entry.connection;
+    packet.datagramBytes = entry.datagramBytes;
+    packet.direction = entry.direction;
+    packet.isGuarded = entry.isGuarded;
+    packet.isNotesCut = entry.isNotesCut;
+    packet.body = Span<const uint8>(kept, entry.bodyBytes);
+    packet.notes = Span<const uint8>(kept + entry.bodyBytes, entry.noteBytes);
+    packet.names = entry.hasNames ? names_[entry.names - firstNames_].names.Get() : nullptr;
     return packet;
 }
 
-NetCaptureWriter::NetCaptureWriter() noexcept : bytes_(NetAllocator()) {
+NetCaptureWriter::NetCaptureWriter() noexcept : bytes_(NetAllocator()), names_(NetAllocator()) {
 }
 
 void NetCaptureWriter::Begin(const NetCaptureInfo& info) noexcept {
     bytes_.Clear();
+    names_.Clear();
     ByteWriter head(bytes_);
     head.WriteBytes(Span<const uint8>(CaptureMagic));
     head.WriteU32LE(CaptureFormatVersion);
@@ -295,7 +388,31 @@ void NetCaptureWriter::AddConnection(const NetCaptureConnection& connection) noe
     chunk.WriteText(connection.address);
 }
 
+void NetCaptureWriter::AddNames(const NetCaptureNames& names, uint32& number) noexcept {
+    for (usize index = 0; index < names_.Size(); ++index) {
+        if (names_[index] == names.Serial()) {
+            number = static_cast<uint32>(index) + 1;
+            return;
+        }
+    }
+
+    if (auto kept = names_.TryPushBack(names.Serial()); !kept) {
+        error_ = kept.Error();
+        return;
+    }
+
+    number = static_cast<uint32>(names_.Size());
+    CaptureChunkWriter chunk(bytes_, CaptureChunk::Names, error_);
+    chunk.bytes.WriteU32LE(number);
+    chunk.bytes.WriteBytes(names.Content());
+}
+
 void NetCaptureWriter::AddPacket(const NetCapturedPacket& packet) noexcept {
+    uint32 namesNumber = 0;
+    if (error_ == ErrorCode::None && packet.names != nullptr) {
+        AddNames(*packet.names, namesNumber);
+    }
+
     if (error_ != ErrorCode::None) {
         return;
     }
@@ -307,7 +424,11 @@ void NetCaptureWriter::AddPacket(const NetCapturedPacket& packet) noexcept {
     chunk.bytes.WriteU32LE(packet.connection);
     chunk.bytes.WriteU16LE(packet.datagramBytes);
     chunk.bytes.WriteU8(static_cast<uint8>(packet.direction));
-    chunk.bytes.WriteU8(packet.isGuarded ? CaptureGuardedFlag : 0);
+    chunk.bytes.WriteU8(static_cast<uint8>((packet.isGuarded ? CaptureGuardedFlag : 0) |
+                                           (packet.isNotesCut ? CaptureNotesCutFlag : 0)));
+    chunk.bytes.WriteU32LE(namesNumber);
+    chunk.bytes.WriteU16LE(static_cast<uint16>(packet.notes.Size()));
+    chunk.bytes.WriteBytes(packet.notes);
     chunk.bytes.WriteBytes(packet.body);
 }
 
@@ -348,6 +469,7 @@ Result<void> TryReadNetCapture(Span<const uint8> file, NetCaptureVisitor& visito
     }
 
     bool begun = false;
+    uint32 namesCount = 0;
     while (reader.Remaining() != 0) {
         const CaptureChunk kind = static_cast<CaptureChunk>(reader.ReadU8());
         ByteReader chunk = reader.Sub(reader.ReadU32LE());
@@ -364,7 +486,10 @@ Result<void> TryReadNetCapture(Span<const uint8> file, NetCaptureVisitor& visito
             ReadCaptureConnection(chunk, visitor);
             break;
         case CaptureChunk::Packet:
-            ReadCapturePacket(chunk, visitor);
+            ReadCapturePacket(chunk, namesCount, visitor);
+            break;
+        case CaptureChunk::Names:
+            ReadCaptureNames(chunk, namesCount, visitor);
             break;
         case CaptureChunk::Event:
             ReadCaptureEvent(chunk, visitor);

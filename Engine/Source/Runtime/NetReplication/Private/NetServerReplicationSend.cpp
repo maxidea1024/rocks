@@ -15,6 +15,7 @@
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetStateNotes.h>
 #include <NetTransport/NetReliableChannel.h>
 #include <Platform/Fatal.h>
 #include <Platform/PlatformMath.h>
@@ -489,8 +490,13 @@ NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
                 const usize start = bits.BitPosition();
                 part.schema->WriteSince(field, store_.State(part.state), part.since, bits, audience,
                                         context);
-                connection.traffic.AddField(slot.parts[at].schema, field,
-                                            bits.BitPosition() - start);
+                const NetObjectPart& place = slot.parts[at];
+                connection.traffic.AddField(
+                    {.schema = place.schema,
+                     .field = field,
+                     .part = place.serial != 0 ? NetObjectReference::AddedPart + place.serial : at,
+                     .start = static_cast<uint32>(start),
+                     .bits = static_cast<uint32>(bits.BitPosition() - start)});
             }
         }
     }
@@ -720,6 +726,7 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
     // sender가 이 안에서 연결을 빼면 target이 사라진다.
     const Sending sending(*this);
     const NetValueContext context = WithReferences(given, *largeWriter_);
+    target->traffic.BeginNotes(sender.WantsNotes());
     const NetMessageRoom room = sender.MessageRoom();
     if (room.largest == 0) {
         return 0; // 닫는 중이다
@@ -815,7 +822,9 @@ NetServerReplication::WriteMessage(Connection& connection, uint32 index, NetMess
     based.sent = record.acked;
     based.rpcs = false; // RPC만 남았으면 패킷으로 간다
     RpcSpace rpcs{.items = NoLimit, .wanted = record.rpcs};
+    const usize start = bits.BitPosition();
     const WriteOutcome outcome = WriteRecord(writer, connection, based, index, bits, rpcs, context);
+    const usize end = bits.BitPosition();
     bits.AlignToByte();
     if (outcome == WriteOutcome::Nothing) {
         SettleNothing(connection, index);
@@ -846,7 +855,28 @@ NetServerReplication::WriteMessage(Connection& connection, uint32 index, NetMess
         return WriteOutcome::Full;
     }
 
-    auto sequence = fits ? sender.TrySendMessage(bits.View())
+    NetMessageOptions options;
+    if (fits && sender.WantsNotes()) {
+        // 조각마다 붙는 것은 레코드까지다. 안의 것은 첫 조각에만 붙는다.
+        const Written written{.index = index,
+                              .start = static_cast<uint32>(start),
+                              .bits = static_cast<uint32>(end - start),
+                              .fieldsEnd = connection.traffic.FieldCount(),
+                              .callsEnd = writer.calls.Size()};
+        writer.notes.Clear();
+        NetStateNoteWriter notes(writer.notes);
+        notes.AddRecord(NoteOf(connection, written, 0));
+        const usize recordBytes = writer.notes.Size();
+        NoteContents(writer, connection, written, 0, {}, notes);
+        options.isNoteCut = notes.HasFailed() || connection.traffic.IsNoteLost();
+        if (!options.isNoteCut) {
+            options.note = writer.notes.View().Slice(0, recordBytes);
+            options.firstNote =
+                writer.notes.View().Slice(recordBytes, writer.notes.Size() - recordBytes);
+        }
+    }
+
+    auto sequence = fits ? sender.TrySendMessage(bits.View(), options)
                          : Result<uint32>::Failure(ErrorCode::InvalidArgument);
     if (!sequence && sequence.Error() != ErrorCode::InvalidArgument) {
         CountDeferred(context);

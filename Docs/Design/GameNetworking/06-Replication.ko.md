@@ -57,6 +57,7 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
 | `NetMaxElementBytes = N` | 컨테이너에 든 문자열 하나(`Map`의 키 포함)의 byte 상한 | 없음 |
 | `NetSplit` | struct 필드의 멤버마다 변경 bit를 준다 | 없음(UE는 멤버 단위 비교) |
+| `NetDelta` | struct 필드를 통째로 적용하되 상대가 이미 가진 멤버는 싣지 않는다(7.72절, NW10) | 없음 |
 
 ```cpp
 ROCKS_PROPERTY(Replicated, OnReplicated = "OnOpenChanged")
@@ -75,7 +76,7 @@ schema 내용:
 - 필드 표: 안정 필드 ID(리플렉션의 필드 ID, Sparks는 FieldId), 직렬화기 ID와 인자, 조건 종류, 그룹, 변경 bit 번호, 양자화 상태 안의 offset·크기, `OnReplicated` 함수, `Predicted` 여부, 최대 bit 수.
 - RPC 표(8장): 번호, 안정 함수 ID, 방향, 전달 종류, 인자 직렬화기, 빈도 제한.
 - 조건별 필드 mask(소유자용·비소유자용·초기 전용)와 그룹별 mask. 미리 계산해 둔다.
-- 양자화 상태 크기, 필드 수, delta 사용 여부(`NetDelta` 타입 지정자 — 7.8절).
+- 양자화 상태 크기, 필드 수, `NetDelta` 필드의 단위(7.72절).
 - **schema 해시**: 위 내용의 정규 표현을 BLAKE3로 해시한 값. 접속 검증(5.2절)이 쓴다. 타입·필드·RPC는 이름이 아니라 안정 ID로 들어간다. 이름만 바꾼 빌드끼리는 해시가 같아 서로 붙는다(wire는 번호와 배치만 쓴다). 순서·타입·직렬화기 인자·조건·그룹·`Predicted`가 바뀌면 해시가 바뀐다. `OnReplicated` 함수, 빈도 제한(서버가 집행하는 값이라 서버만 고쳐 배포할 수 있어야 한다 — 8.5절), 진단용 설명은 해시에 넣지 않는다.
 - 진단용 설명(필드 이름, 타입 이름) — 개발 빌드와 캡처 파일에 쓴다(10.10절).
 
