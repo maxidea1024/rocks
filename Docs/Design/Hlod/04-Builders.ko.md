@@ -161,7 +161,7 @@ UE는 메시를 GPU로 찍거나(Approximate Actors) 머티리얼을 GPU로 그�
 
 한 채널이 모두 같은 값이면 텍스처 대신 머티리얼 인스턴스의 상수로 넣는다. 텍스처의 그룹은 `HierarchicalLOD`, 가상 텍스처로 바꾸지 않고, mip을 만든다. opacity mask가 있으면 mip마다 덮는 비율을 지킨다(`doScaleMipsForAlphaCoverage`). 그러지 않으면 잎이 멀수록 사라진다.
 
-머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)의 인스턴스다. 합치기와 줄이기에서 masked 소스의 삼각형은 따로 한 구간이 되어 `M_HlodSurfaceMasked`의 인스턴스를 쓴다. 텍스처는 함께 쓴다. 한 구간으로 모으면 다음 단계의 줄이기가 벽까지 masked로 본다. 층의 `material.overrideMaterial`은 두 인스턴스의 부모를 바꾼다. 같은 이름의 파라미터가 있어야 한다. 블렌드 모드(Masked 또는 Opaque), 잘림 기준, two-sided는 부모가 무엇이든 인스턴스가 덮어쓴다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
+머티리얼은 엔진의 `/Engine/Hlod/M_HlodSurface`(Opaque)의 인스턴스다. 합치기와 줄이기에서 masked 소스의 삼각형은 따로 한 구간이 되어 `M_HlodSurfaceMasked`의 인스턴스를 쓴다. 텍스처는 함께 쓴다. 한 구간으로 모으면 다음 단계의 줄이기가 벽까지 masked로 본다. 층의 `material.overrideMaterial`은 두 인스턴스의 부모를 바꾼다. 같은 이름의 파라미터가 있어야 한다. 블렌드 모드(Masked 또는 Opaque), 잘림 기준, two-sided, Polyte 대체(없음)는 부모가 무엇이든 인스턴스가 덮어쓴다. 셰이딩 모델은 `DefaultLit`이다. 다른 셰이딩 모델(나뭇잎, 피부 등)은 그 색과 거칠기만 남는다.
 
 two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫혀 있으므로 켜지 않는다.
 

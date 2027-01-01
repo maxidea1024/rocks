@@ -155,7 +155,7 @@ Ignis의 게시([14.16.1–14.16.2절](../Ignis/14-Stages/14.16-IG7PublishDetail
 | 한도 | 지금 | 목표 맵에서 | 할 일 |
 |---|---|---|---|
 | 소유 기록의 출력(`MaxImportOutputs`) | 8,192. 기록을 쓰는 Record의 기본 한도(목록 4 MiB)도 약 2만 개에서 막는다 | 약 240,000 | 262,144로 올리고 Record 한도도 함께 올린다(8.4절 R10) |
-| HLOD 레벨의 에셋 import(`PackageMaxObjectImports`)와 `assetReferences`의 원소 수(`MaxElements` 기본값) | 65,536 | 약 94,000. 메시와 머티리얼 인스턴스 | 131,072로 올린다(R10) |
+| HLOD 레벨의 에셋 import(`PackageMaxObjectImports`와, 저장과 읽기의 `ObjectGraphLimits::maxExternalReferences`), `assetReferences`의 원소 수(`MaxElements` 기본값) | 65,536 | 약 94,000. 메시와 머티리얼 인스턴스 | 131,072로 올린다(R10) |
 | 쿠킹한 레벨의 의존(`CookedManifestMaxDependencies`) | 65,536 | 약 94,000 + 보통 셀이 쓰는 에셋 | 131,072로 올린다(R10) |
 | `LevelHlodData` 본문의 필드 누계(`ObjectGraphLimits::maxTotalFields`) | 1,048,576 | 약 50만(어림) | 그대로. HL1에서 잰다 |
 | 쿠킹한 레벨의 셀 표의 필드 누계(같은 한도)와 크기(64 MiB) | 1,048,576. 셀 약 10,500–15,000개(어림) | 셀 약 20,800개 | **넘는다.** 셀 표를 옮긴다(8.4절 R11) |
