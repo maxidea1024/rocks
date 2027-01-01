@@ -76,6 +76,8 @@ private:
     bool CheckDelete() noexcept;
     bool CheckLassoAndErase() noexcept;
     bool CheckScreens() noexcept;
+    // 읽기 전용인 레벨에서는 칠해지지 않고 패널이 까닭을 말한다.
+    bool CheckReadOnlyLevel() noexcept;
     // 볼륨을 놓아 숲을 심고, 볼륨과 함께 지운다(FoliageModeSelfCheckVolumes.cpp).
     bool CheckVolume() noexcept;
     // 그 타입을 심는 숲의 에셋을 만든다. 못 만들면 0이다.
