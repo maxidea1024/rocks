@@ -1,11 +1,15 @@
 // 내보낸 메시를 쿠킹하는 시험이다(Docs/Design/Foliage 19.10절 "쿠킹").
 #include "../../../../../../Source/Developer/MeshTools/Tests/SkeletalMeshCookScene.h"
+#include "PlantBarkProject.h"
 #include "PlantExportProject.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <Base/InitializerList.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <Texture/Texture.generated.h>
+#include <TextureTools/TextureCook.h>
 
 namespace rocks::test::plant_export_cook {
 
@@ -119,6 +123,52 @@ TEST(PlantExportCook_CooksAnExpandedMesh) {
     CHECK(mesh.simpleCollision.capsules.Size() == item.capsules);
     REQUIRE(!mesh.renderData.lods.IsEmpty() && mesh.renderData.lods[0].sections.Size() == 2);
     CHECK(mesh.polyte.triangleCount == item.triangles);
+}
+
+// 16비트 원본에서 구운 색이다. 선형으로 적히고, 쿠킹하면 sRGB 형식이 된다.
+TEST(PlantExportCook_CooksABakedSheet) {
+    constexpr StringView DeepPath = "/Game/Materials/Deep";
+    PlantBarkProject project("plant-cook-sheet");
+    REQUIRE(project.ready);
+    project.AddDeepImage(DeepPath, 32768);
+    PlantTree tree = project.Tree();
+    const Guid sheet = project.AddSheet(tree);
+    project.EditSheet(tree, sheet, [&](PlantBarkSheetSettings& settings) noexcept {
+        CHECK(settings.strips[0].textures[0].texture.TryAssign(project.Id(DeepPath), StringView()));
+    });
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    project.Put(OakPath, tree);
+    project.Export(OakPath);
+    REQUIRE(project.Item(0).state == PlantExportState::Written);
+
+    for (const StringView path : {BakedColorPath, BakedNormalPath}) {
+        CookScene scene;
+        REQUIRE(scene.ready);
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        REQUIRE(CookFromProject(project, path, TextureCookProcessor(), scene, out, loaded));
+        auto borrowed = scene.cooked->Resolve<Texture2D>(scene.cooked->OwnerAccess(), loaded.mesh);
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        const Texture2D& texture = *value.Value();
+        CHECK(out.warnings.IsEmpty() && texture.platformData.sizeX == 512);
+        CHECK(texture.srgb == (path == BakedColorPath ? 1 : 0));
+        if (path != BakedColorPath) {
+            continue;
+        }
+
+        // 마지막 mip은 한 색뿐인 BC1 블록이다. 그 첫 색을 본다. 선형 0.5는 sRGB로 188이다.
+        auto package = scene.cooked->Resolve<Package>(scene.cooked->OwnerAccess(), loaded.package);
+        REQUIRE(package);
+        auto owner = package.Value().Get();
+        REQUIRE(owner);
+        auto tail = owner.Value()->BulkBytes(texture.platformData.tailBulk);
+        REQUIRE(tail && tail.Value().Size() >= 8);
+        const uint8* const block = tail.Value().Data() + tail.Value().Size() - 8;
+        const uint32 green = ((block[0] | block[1] << 8) >> 5) & 63;
+        CHECK(green >= 45 && green <= 48);
+    }
 }
 
 } // namespace rocks::test::plant_export_cook

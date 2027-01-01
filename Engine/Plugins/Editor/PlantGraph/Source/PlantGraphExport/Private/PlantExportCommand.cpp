@@ -25,7 +25,7 @@ constexpr StringView Usage =
     "  Make the meshes of the Export nodes of plant graphs. A graph is a path such as\n"
     "  /Game/Trees/Oak or an AssetId. A folder stands for the graphs below it; end a path with /\n"
     "  to name a folder that has the same name as an asset. A plant whose content did not change\n"
-    "  since the last export is not written.\n"
+    "  since the last export is not written. The bark sheets that the meshes use are baked first.\n"
     "  --force    write the meshes even when nothing changed\n"
     "  --check    write nothing; show what would be made\n"
     "  --project  the project (default: found from the current folder)\n"
@@ -181,6 +181,10 @@ private:
 
     static Result<void> Describe(const PlantExportItem& item, StringBuilder<LineBytes>& text,
                                  Totals& totals) noexcept {
+        if (item.IsBarkSheet() && item.state != PlantExportState::Failed) {
+            return DescribeSheet(item, text);
+        }
+
         switch (item.state) {
         case PlantExportState::Failed:
             ++totals.failed;
@@ -204,6 +208,25 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    static Result<void> DescribeSheet(const PlantExportItem& item,
+                                      StringBuilder<LineBytes>& text) noexcept {
+        const auto line = [&](StringView what) noexcept {
+            return text.TryAppendFormat("{}: {} -> {} ({} textures)\n", what, item.graphPath,
+                                        item.sheetPath, item.textures);
+        };
+        switch (item.state) {
+        case PlantExportState::Written:
+            return line("baked");
+        case PlantExportState::Planned:
+            return line("would bake");
+        case PlantExportState::Unchanged:
+            return line("unchanged");
+        default:
+            return text.TryAppendFormat("not baked: {} -> {}: no mesh that uses it is exported\n",
+                                        item.graphPath, item.sheetPath);
+        }
     }
 
     static Result<void> DescribeMesh(StringView what, const PlantExportItem& item,

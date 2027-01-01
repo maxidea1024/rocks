@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <PlantGraphTools/Surface/PlantBarkLayout.h>
 #include <PlantGraphTools/Skeleton/PlantSkeletonFault.h>
 
 // 식물 그래프를 계산할 수 없는 까닭과 경고다(Docs/Design/Foliage 15.5절).
@@ -100,5 +101,12 @@ struct PlantGraphProblem {
 
 // kind를 사람에게 보이는 영어 문구다. None이면 빈 글이다. 정적 data다.
 ROCKS_PLANTGRAPHTOOLS_API StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept;
+
+// PlantGraphProblem::count가 번호일 때 그것이 세는 것의 영어 이름이다("strip"). 번호가 아니면 빈
+// 글이다. 정적 data다.
+ROCKS_PLANTGRAPHTOOLS_API StringView PlantGraphProblemCounts(PlantGraphProblemKind kind) noexcept;
+
+// 시트를 놓을 수 없는 까닭의 문제다. None이면 None이다.
+ROCKS_PLANTGRAPHTOOLS_API PlantGraphProblemKind ProblemOfPlantBark(PlantBarkFault fault) noexcept;
 
 } // namespace rocks::plant

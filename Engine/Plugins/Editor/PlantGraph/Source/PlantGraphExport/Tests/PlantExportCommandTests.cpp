@@ -1,6 +1,7 @@
 // plant-export 명령의 시험이다(Docs/Design/Foliage 19.10절 "명령").
 #include "../../../../../../Source/Developer/AssetCommandlets/Tests/AssetCommandletTestSupport.h"
 #include "../Private/PlantExportArguments.h"
+#include "PlantBarkProject.h"
 #include "PlantExportProject.h"
 
 #include <AssetCommandlets/AssetCommandletSupport.h>
@@ -123,6 +124,29 @@ TEST(PlantExportCommand_ExportsAFolder) {
           bench.project.Exists("Content/Trees/Oak_Mesh_Skeleton.rasset"));
     CHECK(bench.Run({OakPath}) == 0 && bench.Says("unchanged: /Game/Trees/Oak ->"));
     CHECK(bench.Run({OakPath, "--force"}) == 0 && bench.Says("exported: /Game/Trees/Oak ->"));
+}
+
+// 메시가 쓰는 시트를 먼저 굽고 한 줄로 알린다. 내보낸 에셋의 수에는 넣지 않는다.
+TEST(PlantExportCommand_BakesTheBarkSheet) {
+    PlantBarkProject content("plant-command-sheet", build::CurrentEngineVersion());
+    REQUIRE(content.ready);
+    PlantTree tree = content.Tree();
+    (void)content.AddSheet(tree);
+    (void)tree.AddExport([](PlantExportSettings&) noexcept {});
+    content.Put(OakPath, tree);
+    CommandBench bench(content);
+    REQUIRE(bench.ready);
+    constexpr StringView Line = ": /Game/Trees/Oak -> /Game/Trees/Oak_Bark (2 textures)";
+
+    CHECK(bench.Run({OakPath, "--check"}) == 0);
+    CHECK(bench.Says("would bake") && bench.Says(Line));
+    CHECK(bench.Says("1 to export, 0 unchanged or skipped, 0 failed"));
+    CHECK(!bench.project.Exists("Content/Trees/Oak_Bark_BaseColor.rasset"));
+
+    CHECK(bench.Run({OakPath}) == 0 && bench.Says("baked") && bench.Says(Line));
+    CHECK(bench.Says("1 exported, 0 unchanged or skipped, 0 failed"));
+    CHECK(bench.project.Exists("Content/Trees/Oak_Bark_BaseColor.rasset"));
+    CHECK(bench.Run({OakPath}) == 0 && bench.Says("unchanged") && bench.Says(Line));
 }
 
 TEST(PlantExportCommand_GoesOnAndTellsWhatFailed) {

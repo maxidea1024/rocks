@@ -133,9 +133,12 @@ public:
     Array<plant::PlantExportItem> items;
     bool ready = false;
 
+protected:
+    // 만들기만 하고 저장하지 않는다.
+    ObjectHandle Create(StringView path, TypeId type) noexcept;
+
 private:
     EngineVersion version_;
-    ObjectHandle Create(StringView path, TypeId type) noexcept;
     void AddLeaf() noexcept;
 
     uint32 openCount_ = 0;

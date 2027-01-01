@@ -74,4 +74,43 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
     return StringView();
 }
 
+StringView PlantGraphProblemCounts(PlantGraphProblemKind kind) noexcept {
+    switch (kind) {
+    case PlantGraphProblemKind::BadSurface:
+    case PlantGraphProblemKind::SrgbHeights:
+    case PlantGraphProblemKind::BarkEmptyStrip:
+    case PlantGraphProblemKind::BarkRepeatedChannel:
+    case PlantGraphProblemKind::BarkUnnamedChannel:
+    case PlantGraphProblemKind::BarkTooNarrow:
+    case PlantGraphProblemKind::BarkTooWide:
+    case PlantGraphProblemKind::BarkMixedShapes:
+        return "strip";
+    case PlantGraphProblemKind::MissingBarkStrip:
+        return "material";
+    default:
+        return StringView();
+    }
+}
+
+PlantGraphProblemKind ProblemOfPlantBark(PlantBarkFault fault) noexcept {
+    switch (fault) {
+    case PlantBarkFault::EmptyStrip:
+        return PlantGraphProblemKind::BarkEmptyStrip;
+    case PlantBarkFault::RepeatedChannel:
+        return PlantGraphProblemKind::BarkRepeatedChannel;
+    case PlantBarkFault::UnnamedChannel:
+        return PlantGraphProblemKind::BarkUnnamedChannel;
+    case PlantBarkFault::TooNarrow:
+        return PlantGraphProblemKind::BarkTooNarrow;
+    case PlantBarkFault::TooWide:
+        return PlantGraphProblemKind::BarkTooWide;
+    case PlantBarkFault::NoStrips:
+        return PlantGraphProblemKind::BarkNoStrips;
+    case PlantBarkFault::None:
+        break;
+    }
+
+    return PlantGraphProblemKind::None;
+}
+
 } // namespace rocks::plant

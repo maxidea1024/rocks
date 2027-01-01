@@ -12,6 +12,7 @@ public sealed class PlantGraphExport : PluginModuleRules
     // AssetDatabase: the packages the assets are written to. PlantGraphTools: the draft that is written. Texture: the height maps of a trunk.
     protected override string[] PublicDependencies => ["AssetDatabase", "AssetRuntime", "Core", "ObjectRuntime", "PlantGraph", "PlantGraphTools", "Texture"];
 
-    // AssetCommandlets: the session of the plant-export command. MeshTools: the mesh import services. TextureTools: decoding height maps.
-    protected override string[] PrivateDependencies => ["Animation", "AnimationTools", "AssetCommandlets", "ContentHashing", "Material", "Mesh", "MeshSource", "MeshTools", "PhysicsAssets", "TextureTools"];
+    // AssetCommandlets: the session of the plant-export command. AssetCooker, MaterialCook and MaterialSchema: the texture parameters of the material that gets a baked
+    // bark sheet. DeterministicMath: the gamma of its source textures. MeshTools: the mesh import services. TextureTools: decoding height maps.
+    protected override string[] PrivateDependencies => ["Animation", "AnimationTools", "AssetCommandlets", "AssetCooker", "ContentHashing", "DeterministicMath", "Material", "MaterialCook", "MaterialSchema", "Mesh", "MeshSource", "MeshTools", "PhysicsAssets", "TextureTools"];
 }

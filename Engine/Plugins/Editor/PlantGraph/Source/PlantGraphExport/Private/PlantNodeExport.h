@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlantExportContext.h"
+#include "PlantExportReport.h"
 #include "PlantExportTargets.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
@@ -18,7 +19,7 @@
 namespace rocks::plant {
 
 // Export 노드 하나를 에셋으로 쓴다(Docs/Design/Foliage 19.4절). 한 번만 쓴다.
-class PlantNodeExport {
+class PlantNodeExport : PlantExportReport {
 public:
     struct Settings {
         AssetService& service;
@@ -76,22 +77,11 @@ private:
     Result<void> MakeBrokenRecord() noexcept;
     Result<void> ReadCollision() noexcept;
 
-    // 영어 문장을 item의 까닭으로 적고 실패한다.
-    template <class... Args>
-    Result<void> Stop(StringView format, const Args&... args) noexcept;
-    // 할당 실패와 취소는 그대로 돌려주고 나머지는 까닭을 적는다.
-    Result<void> StopAt(StringView what, StringView path, ErrorCode error,
-                        const AssetDiagnostic* diagnostic = nullptr) noexcept;
-    template <class... Args>
-    Result<void> Warn(StringView format, const Args&... args) noexcept;
-
     bool IsSkeletal() const noexcept;
     // 이번에 쓸 메시의 기록이다. 다른 메시의 것이거나 없으면 null이다.
     const PlantExportRecord* OwnRecord() const noexcept;
 
     const Settings& settings_;
-    PlantExportItem& item_;
-    Allocator& allocator_;
     EditorPackageSet& packages_;
     PlantPackageMeshes meshes_;
     PlantPackageSurfaces surfaces_;

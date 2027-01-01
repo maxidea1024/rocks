@@ -42,26 +42,9 @@ private:
     SharedPtr<const PlantProfileShape> shape_;
 };
 
-PlantGraphProblemKind ProblemOfBark(PlantBarkFault fault) noexcept {
-    switch (fault) {
-    case PlantBarkFault::EmptyStrip:
-        return PlantGraphProblemKind::BarkEmptyStrip;
-    case PlantBarkFault::RepeatedChannel:
-        return PlantGraphProblemKind::BarkRepeatedChannel;
-    case PlantBarkFault::UnnamedChannel:
-        return PlantGraphProblemKind::BarkUnnamedChannel;
-    case PlantBarkFault::TooNarrow:
-        return PlantGraphProblemKind::BarkTooNarrow;
-    case PlantBarkFault::TooWide:
-        return PlantGraphProblemKind::BarkTooWide;
-    default:
-        return PlantGraphProblemKind::BarkNoStrips;
-    }
-}
-
 Result<void> FailBark(const PlantSettingsSource& source, const PlantBarkProblem& problem) noexcept {
     if (source.problem != nullptr) {
-        source.problem->kind = ProblemOfBark(problem.fault);
+        source.problem->kind = ProblemOfPlantBark(problem.fault);
         source.problem->count = problem.fault == PlantBarkFault::NoStrips ? 0 : problem.strip + 1;
     }
 

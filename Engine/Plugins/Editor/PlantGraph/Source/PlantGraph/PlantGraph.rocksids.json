@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::PlantGraph::barkSheets",
+      "id": "13a5bf0379cd44ab8a376e4cc12511d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantGraph::document",
       "id": "e553d4b9891c437d9b13fba86ce7ac9d",
       "aliases": [],
@@ -173,6 +180,48 @@
       "kind": "field",
       "name": "rocks::plant::PlantAuxinSettings::radicalAuxin",
       "id": "8734987ab7ec4b318b27d073f5f1d90d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBakedTexture::name",
+      "id": "074d48a1fdad4b06b6111fe43a366358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBakedTexture::texture",
+      "id": "dc24740554b14969858635b7989d424f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::fingerprint",
+      "id": "89bed30e233a4b97af3a857f1caa83b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::material",
+      "id": "328a9bbb2bf24f6992fb8429980f8daf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::node",
+      "id": "9bf7315e99094a02b29b1821f3c4501d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBarkRecord::textures",
+      "id": "ab2921fe71b34a7aab94d1f9b3f74b47",
       "aliases": [],
       "retired": false
     },
@@ -2600,8 +2649,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantBakedTexture",
+      "id": "146fe5bd3a58488e8523434d8ed48c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantBarkChannel",
       "id": "98ee095c094c4f4287b5e1024de236b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBarkRecord",
+      "id": "49655b87d82d4cabb7cbd7f428b9b2f0",
       "aliases": [],
       "retired": false
     },

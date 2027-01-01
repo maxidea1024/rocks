@@ -23,63 +23,13 @@
 
 namespace rocks::plant {
 
-namespace {
-
-// 노드가 아니라 실행 전체를 멈추는 오류다.
-bool StopsRun(ErrorCode error) noexcept {
-    return error == ErrorCode::OutOfMemory || error == ErrorCode::Cancelled;
-}
-
-} // namespace
-
 PlantNodeExport::PlantNodeExport(const Settings& settings, PlantExportItem& item,
                                  Allocator& allocator) noexcept
-    : settings_(settings), item_(item), allocator_(allocator),
+    : PlantExportReport(item, allocator), settings_(settings),
       packages_(settings.service.Packages()),
       meshes_(allocator, packages_, settings.options.scheduler), surfaces_(allocator, packages_),
       targets_(allocator), leaves_(allocator), leafObjects_(allocator), leafAssets_(allocator),
       draft_(allocator), next_(allocator) {
-}
-
-template <class... Args>
-Result<void> PlantNodeExport::Stop(StringView format, const Args&... args) noexcept {
-    StringBuilder text(allocator_);
-    if (auto made = text.TryAppendFormat(format, args...); !made) {
-        return made;
-    }
-
-    if (auto assigned = item_.problem.TryAssign(text.View()); !assigned) {
-        return assigned;
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
-Result<void> PlantNodeExport::StopAt(StringView what, StringView path, ErrorCode error,
-                                     const AssetDiagnostic* diagnostic) noexcept {
-    if (StopsRun(error)) {
-        return Result<void>::Failure(error);
-    }
-
-    return diagnostic != nullptr && diagnostic->code != AssetDiagnosticCode::None
-               ? Stop("{} {} ({}, {})", what, path, ErrorCodeName(error),
-                      AssetDiagnosticName(diagnostic->code))
-               : Stop("{} {} ({})", what, path, ErrorCodeName(error));
-}
-
-template <class... Args>
-Result<void> PlantNodeExport::Warn(StringView format, const Args&... args) noexcept {
-    StringBuilder text(allocator_);
-    if (auto made = text.TryAppendFormat(format, args...); !made) {
-        return made;
-    }
-
-    String warning(item_.warnings.GetAllocator());
-    if (auto assigned = warning.TryAssign(text.View()); !assigned) {
-        return assigned;
-    }
-
-    return item_.warnings.TryPushBack(Move(warning));
 }
 
 bool PlantNodeExport::IsSkeletal() const noexcept {
@@ -95,22 +45,7 @@ const PlantExportRecord* PlantNodeExport::OwnRecord() const noexcept {
 }
 
 Result<void> PlantNodeExport::Run() noexcept {
-    auto done = Export();
-    if (done) {
-        return done;
-    }
-
-    item_.state = PlantExportState::Failed;
-    if (StopsRun(done.Error())) {
-        return done;
-    }
-
-    if (!item_.problem.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    auto stopped = StopAt("the plant cannot be exported to", item_.meshPath.View(), done.Error());
-    return StopsRun(stopped.Error()) ? Move(stopped) : Result<void>::Success();
+    return Settle(Export(), "the plant cannot be exported to", item_.meshPath.View());
 }
 
 Result<void> PlantNodeExport::Export() noexcept {
@@ -176,17 +111,12 @@ Result<void> PlantNodeExport::FindTargets() noexcept {
 
     if (!found) {
         return StopAt("cannot look for the assets at", targets_.mesh.path.View(), found.Error(),
-                      &targets_.diagnostic);
+                      &targets_.problem.diagnostic);
     }
 
     item_.mesh = targets_.mesh.existing;
-    item_.issue = targets_.issue;
-    if (targets_.issue != PlantExportIssue::None) {
-        return targets_.diagnostic.code != AssetDiagnosticCode::None
-                   ? Stop("{}: {} ({})", targets_.issuePath,
-                          PlantExportIssueMessage(targets_.issue),
-                          AssetDiagnosticName(targets_.diagnostic.code))
-                   : Stop("{}: {}", targets_.issuePath, PlantExportIssueMessage(targets_.issue));
+    if (targets_.problem.issue != PlantExportIssue::None) {
+        return StopAt(targets_.problem);
     }
 
     if (targets_.isSkipped) {
@@ -219,9 +149,13 @@ Result<void> PlantNodeExport::Compute() noexcept {
 
     for (const PlantGraphProblem& problem : problems) {
         if (problem.IsWarning()) {
-            if (auto warned =
-                    Warn("node {}: {}", problem.node, PlantGraphProblemMessage(problem.kind));
-                !warned) {
+            const StringView counted = PlantGraphProblemCounts(problem.kind);
+            auto warned =
+                counted.IsEmpty() || problem.count == 0
+                    ? Warn("node {}: {}", problem.node, PlantGraphProblemMessage(problem.kind))
+                    : Warn("node {}: {} ({} {})", problem.node,
+                           PlantGraphProblemMessage(problem.kind), counted, problem.count);
+            if (!warned) {
                 return warned;
             }
         } else if (!step && item_.problem.IsEmpty()) {
