@@ -368,7 +368,7 @@ public:
     }
 
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Object> target;
-    ROCKS_PROPERTY(Replicated, Transient) ReplicatedSpot spot;
+    ROCKS_PROPERTY(Replicated, Transient, NetDelta) ReplicatedSpot spot;
 };
 
 // 없어질 때 게임 코드가 도는 원소다. 받은 값을 쓰는 동안 옛 원소가 없어진다.

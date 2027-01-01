@@ -220,6 +220,13 @@ TEST(NetDelta_MisplacedSpecifiersAreRejected) {
                       .net = &delta}));
     CHECK(isRejected(
         {.id = {1, 0}, .name = "x", .kind = ValueKind::Struct, .net = &both, .children = members}));
+    // 멤버에 지정자를 넘겨 다른 까닭으로 거절되는 것이 아니다.
+    NetSchemaFailure failure;
+    const NetValueShape split{
+        .id = {1, 0}, .name = "x", .kind = ValueKind::Struct, .net = &both, .children = members};
+    CHECK(!NetSchema::TryMake({.name = "Rig", .fields = Span<const NetValueShape>(&split, 1)},
+                              &failure));
+    CHECK(failure.reason == StringView("NetDelta cannot be combined with NetSplit"));
     // 멤버에는 달 수 없다.
     CHECK(isRejected({.id = {1, 0}, .name = "x", .kind = ValueKind::Struct, .children = inner}));
 }
@@ -346,6 +353,11 @@ TEST(NetDelta_StoreKeepsUnitRevisions) {
     CHECK((holds(3, 5, 3, 5) && store.FieldRevisions(ref)[pose] == 5));
     store.SetFieldRevision(ref, turns, 6);
     CHECK(holds(3, 5, 3, 5));
+    // 필드마다 제자리가 있다.
+    const usize step = FieldNamed(type->Schema(), "step");
+    store.SetUnitRevisions(ref, step, NetAllUnits, 6);
+    CHECK((holds(3, 5, 3, 5) && store.UnitRevisions(ref, step).Size() == 2));
+    CHECK((store.UnitRevisions(ref, step)[0] == 6 && store.UnitRevisions(ref, step)[1] == 6));
     store.SetFieldRevision(ref, pose, 7);
     CHECK((holds(7, 7, 7, 7) && store.Revision(ref) == 7));
 
@@ -595,6 +607,50 @@ TEST(NetDelta_LargeRecordsLeaveOutKnownMembers) {
     CHECK(HasConverged(server, client, connection, Span<const NetObjectId>(&id, 1)));
 }
 
+// 보낼 수 없는 값이라 전의 상태가 남는 동안에도, 없어진 대상을 지운 것은 어느 단위에 있든 간다.
+TEST(NetDelta_LostTargetsAreSent) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    auto added = server.replication.AddConnection(0);
+    REQUIRE(added);
+    const uint32 connection = added.Value();
+    auto root = server.Make<ReplicatedPlace>();
+    auto kept = server.Make<ReplicatedWriter>();
+    auto lost = server.Make<ReplicatedWriter>();
+    const auto idOf = [&](ObjectHandle object) noexcept {
+        auto registered = server.replication.Register({.root = object}, server.context);
+        CHECK(registered);
+        return registered ? registered.Value() : NetObjectId{};
+    };
+    const NetObjectId id = idOf(root.Handle());
+    const NetObjectId keptId = idOf(kept.Handle());
+    const NetObjectId lostId = idOf(lost.Handle());
+    ReplicatedSpot& spot = server.Get(root).spot;
+    for (const ObjectHandle object : {kept.Handle(), lost.Handle()}) {
+        REQUIRE(spot.parents.TryPushBack(WeakObjectRef<Object>(object)));
+    }
+
+    server.Mark(root.Handle(), "spot");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE(client.Get<ReplicatedPlace>(id)->spot.parents.Size() == 2);
+    REQUIRE(spot.parents.TryPushBack(WeakObjectRef<Object>())); // 상한은 둘이다
+    server.Mark(root.Handle(), "spot");
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    server.replication.Unregister(lostId);
+    server.Pass();
+    const uint64 partial = server.stats.Total(StatDeltaPartial);
+    (void)Deliver(server, client, connection);
+    const ReplicatedSpot& copy = client.Get<ReplicatedPlace>(id)->spot;
+    REQUIRE(copy.parents.Size() == 2);
+    CHECK((copy.parents[0].Handle() == client.replication.Find(keptId) &&
+           copy.parents[1].Handle().IsNull()));
+    // 상태를 지운 것은 어느 멤버인지 가리지 않고 모두 싣는다.
+    CHECK(server.stats.Total(StatDeltaPartial) == partial);
+}
+
 // 작업으로 나눈 양자화도 같은 단위를 낸다.
 TEST(NetDelta_JobsFindTheSameUnits) {
     ReplicationTypes types;
@@ -658,11 +714,20 @@ TEST(NetDelta_JobsFindTheSameUnits) {
         CHECK(captured.Value().shared >= Count);
         uint32 wrong = 0;
         for (uint32 index = 0; index < Count; ++index) {
+            // 처음에는 모두 첫 순번이다. 둘 다 같은 길로 가므로 아는 답과도 견준다.
+            uint32 counted = 1;
+            uint32 moved = 1;
+            for (uint32 past = 2; past <= pass; ++past) {
+                moved = (index + past) % 3 == 0 ? past : moved;
+                counted = (index + past) % 5 == 0 ? past : counted;
+            }
+
             const Span<const uint32> mine =
                 alone.Value()->store.UnitRevisions(alone.Value()->refs[index], step);
             const Span<const uint32> theirs =
                 shared.Value()->store.UnitRevisions(shared.Value()->refs[index], step);
             wrong += mine[0] != theirs[0] || mine[1] != theirs[1];
+            wrong += mine[0] != counted || mine[1] != moved; // 단위의 차례는 안정 ID의 것이다
             partial += mine[0] != mine[1];
         }
 
