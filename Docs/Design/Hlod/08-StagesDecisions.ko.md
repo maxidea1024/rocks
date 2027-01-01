@@ -26,9 +26,9 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 |---|---|
 | 데이터 | 부모 순환과 잘못된 부모 거부, 격자 이름·층 겹침 거부, 자동 격자의 이름과 크기(앞 단계가 큰 사용자 격자일 때 포함), 한 격자에 두 단계·넘침·저장 뒤에 생긴 순환을 굽기가 거부, 층을 고르는 차례(Actor → 레벨 인스턴스 → 맵), 왕복 저장, 레벨 복제가 `hlodData`를 비움 |
 | 셀 id | 같은 셀이면 같고, 격자 크기·원점·층·칸 높이·단계가 다르면 다름, 셀이 더 생겨도 다른 셀의 id는 그대로, 굽기·쿠킹·Tryout의 id가 같음 |
-| 쿠킹 | 주 본문과 보통 셀의 byte와 번호가 HLOD가 없을 때와 같음(층 없는 위치 밖 HLOD 격자 포함), **클라이언트와 서버의 콘텐츠 해시가 같음**, HLOD 없는 레벨의 해시가 이 일 전과 같음, 소스 표의 번호, 간선 규칙마다 하나(서버 `Skip`, 거쳐 간 HLOD 레벨의 메시가 대상에 듦, 자료의 패키지는 안 나감), 다른 레벨의 자료, 조명·navigation만 든 셀이 낡음으로 세지 않음, 단계 0·1·2의 사슬, 없어진 소스 셀의 Actor가 빠지고 그것만 소스로 둔 위 단계의 셀과 Actor도 빠짐, 행이 바뀐 셀의 경고, 손상된 자료의 실패, `failOnStaleHlod`, 다시 구우면 다시 쿠킹, 서버 쿠킹에 없음, 공간 로드가 아닌 HLOD 격자, 월드 층이 있는 셀 |
-| 런타임 | 6.1절 규칙의 모든 조합(소스 상태 다섯 × 단계 둘), **어느 프레임에도 소스와 대신이 둘 다 안 보이는 때가 없음**(예외: HLOD 없음, 상한 넘김, 층 끔), 셀이 올라올 때 준비 전에는 대신이 남음, 편입한 프레임에 장면이 비어 있어도 남음, 숨기거나 메시 없는 Component가 기다림을 막지 않음, 지형만 든 셀, 내려갈 때 준비 전에는 셀이 남음, HLOD 셀이 읽히는 중이면 남음, 소스와 대신이 함께 멀어지면 더 먼 단계를 기다림, 이미 보이는 대신은 그대로, 상한, 도중에 다시 바라면 `Hidden`으로 돌아가고 시계가 지워짐, 층이 함께 꺼짐, `SlowCells`와 `AllCells` 막기, `Loaded`로 낮추기, reload, 맵 이동, `hlod.enabled` 전환, 셀 실패와 완료 질의, 쥔 셀과 `QueryLayer`, HLOD 셀이 서버에 보고되지 않음, 전용 서버. 시각은 주입한 시계로, 준비는 시험용 답으로 정한다(실제 시간에 기대지 않는다) |
-| 굽기 | 셀마다 모은 소스가 쿠킹한 셀의 Actor와 같음, 제외 조건마다 하나, 두 번 구우면 모두 재사용(빈 결과 포함), 소스 하나를 바꾸면 그 셀과 그 위 단계만 다시 구움, 머티리얼만 바꾸면 인스턴스 단계는 재사용하고 머티리얼을 굽는 위 단계는 다시 구움, 대체 머티리얼의 변경, 굽는 동안 바뀐 에셋의 실패, `--check`의 답이 실제 굽기와 같음, 작업 스레드 수와 무관한 같은 byte, 쓰기 단계마다 멈춘 뒤 이어 굽기(첫 굽기, 확정과 연결 사이 포함), `--force`가 확정 전에 게시된 파일의 byte를 바꾸지 않음, 다른 레벨의 자료를 지우지 않음, 일부만 굽기의 `rows`와 거부 조건, 두 굽기의 겹침, 실패하면 앞 결과가 그대로, 할당 실패마다 누수 없음 |
+| 쿠킹 | 주 본문과 보통 셀의 byte와 번호가 HLOD가 없을 때와 같음(층 없는 위치 밖 HLOD 격자 포함), **클라이언트와 서버의 콘텐츠 해시가 같음**, `alwaysCook`이 레벨 폴더 전체일 때 서버에 HLOD 에셋이 없고 클라이언트에 자료와 HLOD 레벨의 패키지가 없음, HLOD 없는 레벨의 해시가 이 일 전과 같음, 소스 표의 번호, 간선 규칙마다 하나(서버 `Skip`, 거쳐 간 HLOD 레벨의 메시가 대상에 듦, 자료의 패키지는 안 나감), 다른 레벨의 자료, 조명·navigation만 든 셀이 낡음으로 세지 않음, 단계 0·1·2의 사슬, 없어진 소스 셀의 Actor가 빠지고 그것만 소스로 둔 위 단계의 셀과 Actor도 빠짐, 행이 바뀐 셀의 경고, 손상된 자료의 실패, `failOnStaleHlod`, 다시 구우면 다시 쿠킹, 서버 쿠킹에 없음, 공간 로드가 아닌 HLOD 격자, 월드 층이 있는 셀 |
+| 런타임 | 6.1절 규칙의 모든 조합(소스 상태 다섯 × 단계 셋, 중간 셀이 실패·바라지 않음·읽는 중인 것 포함), **어느 프레임에도 소스와 대신이 둘 다 안 보이는 때가 없음**(예외: HLOD 없음, 상한 넘김, 층 끔), 셀이 올라올 때 준비 전에는 대신이 남음, 편입한 프레임에 장면이 비어 있어도 남음, 숨기거나 메시 없는 Component가 기다림을 막지 않음, 지형만 든 셀, 내려갈 때 준비 전에는 셀이 남음, HLOD 셀이 읽히는 중이면 남음, 소스와 대신이 함께 멀어지면 더 먼 단계를 기다림, HLOD 셀이 실패하면 더 먼 단계를 기다림, 이미 보이는 대신은 그대로지만 준비되지 않았으면 기다림, S와 H를 묻는 차례를 바꿔도 같음, 상한, 도중에 다시 바라면 `Hidden`으로 돌아가고 시간이 지워짐(간접으로 준비시킨 더 먼 단계 포함), 일시정지한 시간은 세지 않음, 막고 기다리기로 바뀐 것도 그 프레임에 보임, 로딩 화면이 대신의 준비를 기다림, 층이 함께 꺼짐, `SlowCells`와 `AllCells` 막기, `Loaded`로 낮추기, reload, 맵 이동, `hlod.enabled` 전환, 셀 실패와 완료 질의, 쥔 셀과 `QueryLayer`, HLOD 셀이 서버에 보고되지 않음, 전용 서버. 시각은 주입한 시계로, 준비는 시험용 답으로 정한다(실제 시간에 기대지 않는다) |
+| 굽기 | 셀마다 모은 소스가 쿠킹한 셀의 Actor와 같음, 제외 조건마다 하나, 두 번 구우면 모두 재사용(빈 결과 포함), 소스 하나를 바꾸면 그 셀과 그 위 단계만 다시 구움, 머티리얼만 바꾸면 인스턴스 단계는 재사용하고 머티리얼을 굽는 위 단계는 다시 구움, 값이 같던 두 머티리얼 가운데 하나만 바꿈, 반투명을 불투명으로 바꿈, `hlodBatching`이 부른 빌더의 설정을 바꿈, 대체 머티리얼의 변경, 굽는 동안 바뀐 에셋의 실패, 실제로 구운 것이 모두 `--check`의 답에 있고 `--check`가 깨끗하면 아무것도 굽지 않음, 소유 한도를 넘는 맵의 거부, 작업 스레드 수와 무관한 같은 byte, 쓰기 단계마다 멈춘 뒤 이어 굽기(첫 굽기, 확정과 기록 지우기 사이 포함), 멈춘 사이에 자료가 바뀜, 한 셀씩 30번 굽기, `--force`가 확정 전에 게시된 파일의 byte를 바꾸지 않음, 다른 레벨의 자료를 지우지 않음, 일부만 굽기(두 층이 있는 셀의 `rows`, 다른 HLOD 셀로 옮겨 간 소스, 소스를 고쳐 일부만 굽고 되돌린 뒤 전체 굽기, 위 단계에만 있는 층, 거부 조건), `--delete`의 단계마다 멈춰도 레벨이 쿠킹됨, 두 굽기의 겹침, 실패하면 앞 결과가 그대로, 할당 실패마다 누수 없음 |
 | 빌더 | 인스턴스: 묶음 수·LOD·걸러내기. 합치기: 삼각형 수, 음수 배율, 머티리얼 구간. 줄이기·감싸기: 소스까지의 거리가 목표 오차 안, 감싼 결과가 닫힌 메시, 열린 판과 겹친 상자, 빈 결과. UV: 겹침 없음, 간격 |
 | 머티리얼 | 상수 접기, 채널마다의 정답, `ProxyBakePassSwitch`, 대체 머티리얼, 못 읽는 노드의 오류, 법선의 공간 바꾸기 |
 | 화면 | Sandbox 장면 하나: 셀 네 개와 두 단계. 카메라를 정해진 길로 옮기며 프레임마다 소스나 대신 가운데 하나는 그려짐(빈 픽셀 0), 대신과 소스의 색 차이 한도 |
@@ -53,22 +53,23 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | HLD14 | HLOD는 주 본문과 보통 셀을 바꾸지 않고, 콘텐츠 해시에도 들지 않는다(5.1, 5.6절) | 서버도 HLOD를 쿠킹함 — 쓰지 않는 셀과 에셋이 서버에 실린다. 층 없는 HLOD를 주 본문에 둠(UE) — 서버와 클라이언트의 주 본문이 달라진다 |
 | HLD15 | Actor 기술자에 HLOD 열을 더하지 않는다(5.4절) | 더함(UE ActorDesc) — 소스인지가 플러그인 등록에 달려 저장할 때와 답이 다를 수 있고, 모든 레벨을 다시 저장해야 한다. 상자가 그대로인 변경을 쿠킹이 못 보는 것은 `--check`가 메운다 |
 | HLD16 | key와 content를 따로 적는다(3.5절) | key 하나 — 머티리얼을 그대로 쓰는 단계 위에서 머티리얼을 굽는 단계가 변경을 놓친다 |
-| HLD17 | 소스 셀은 자기 대신이나, 대신도 멀어졌으면 더 먼 단계가 준비될 때까지 쥔다(6.4절) | 올라와 있는 HLOD만 기다림(UE) — 대신이 아직 읽히는 중이거나 함께 멀어지면 빈다 |
+| HLD17 | 소스 셀은 자기 대신이, 대신의 셀을 바라지 않거나 읽지 못했으면 더 먼 단계가 준비될 때까지 쥔다(6.4절) | 올라와 있는 HLOD만 기다림(UE) — 대신이 아직 읽히는 중이거나 함께 멀어지면 빈다 |
 | HLD18 | 실패한 HLOD 셀은 완료 질의에서 세지 않는다(6.6절) | 보통 셀처럼 셈 — 먼 그림 하나의 실패로 순간 이동이 끝나지 않는다 |
 
 ## 8.4 다른 곳에 요청할 것
 
 | 번호 | 맡은 곳 | 요청 |
 |---|---|---|
-| R1 | Ignis | `BakeMaterialEvaluator`와 딸린 것을 `Developer/MaterialEvaluation`으로 옮기기. `BakeMaterialUse::Hlod`와 metallic·roughness·specular·AO 출력(opacity mask는 이미 있다), `ProxyBake`를 켠 번역, 런타임 가상 텍스처를 상수로 바꿨다는 알림을 부르는 쪽이 오류로 다룰 수 있게 하기. Ignis의 결과와 판 번호는 그대로여야 한다 |
+| R1 | Ignis | `BakeMaterialEvaluator`와 딸린 것을 `Developer/MaterialEvaluation`으로 옮기기. `BakeMaterialUse::Hlod`와 metallic·roughness·specular·AO 출력(opacity mask는 이미 있다), `ProxyBake`를 켠 번역, 번역 진단의 코드(`VirtualTextureUnavailable`)를 부르는 쪽에 넘기기. Ignis의 결과와 판 번호는 그대로여야 한다 |
 | R2 | Rendering | `PrimitiveComponent::SetRenderStandby`와 `RenderSceneSubsystem::ComponentReadiness`(6.3절). 대기 중에도 답하고, 지형 Component에도 답하고, 대기 중인 것에는 `texturesPending`을 준다. 파이프라인 미리 준비가 들어오면 그것도 준비에 든다 |
-| R3 | Rendering | 메시 축소 고침(`46541f55bd`, `722db85e3b`, `27c6030c70` — 넷째 묶음)이 트렁크에 든 뒤의 `SimplifyMesh`를 쓴다. 더 요청할 것은 없다 |
-| R4 | Components·월드 스트리밍 | `IStreamingCellHold`, `StreamingCellRecord::hlodSources`와 `StreamingCellInfo`의 `hlod`·`hlodSources`, `MakeHlodGrids`, 완료 질의에서 실패한 HLOD 셀과 쥔 셀을 빼기, `HashLevelContent`에서 `hlod` 셀을 빼기, `ListLevelStreamingOwners`의 셀 표, `GroupMeshes`를 공개 헤더로. 구현은 이 일에서 하고 리뷰를 부탁한다 |
+| R3 | Rendering | 메시 축소 고침 셋 가운데 `46541f55bd`와 `722db85e3b`는 트렁크에 있다. `27c6030c70`(넷째 묶음)까지 든 뒤의 `SimplifyMesh`를 쓴다. 더 요청할 것은 없다 |
+| R4 | Components·월드 스트리밍 | `IStreamingCellHold`, `StreamingCellRecord::hlodSources`와 `StreamingCellInfo`의 `hlod`·`hlodSources`, `MakeHlodGrids`, 완료 질의에서 실패한 HLOD 셀과 쥔 셀을 빼기, `HashLevelContent`에서 `hlod` 셀을 빼기, 쿠커의 디렉터리 규칙에서 거쳐 가는 에셋과 뿌리가 되지 않는 에셋을 빼기(5.5절), `ListLevelStreamingOwners`의 셀 표, `GroupMeshes`를 공개 헤더로. 구현은 이 일에서 하고 리뷰를 부탁한다 |
 | R5 | Foliage | 식생 타입의 `includeInHlod`·`hlodLayer`, 나무의 정적 메시(7.2절) |
 | R6 | Strata | 7.9절의 화면 |
 | R7 | Rendering(텍스처 스트리밍) | `TextureStreamingBuildDataComponent`를 CR36에서 떼어 맡기. 필요 없으면 카탈로그에서 제외로 바꾼다 |
 | R8 | 메시(`MeshTools`·`EditorProceduralMesh`), Ignis | `LayoutLightmapUvs`와 `StaticMeshDraft`·`WriteStaticMeshDraft`를 공개 헤더로. 레벨 굽기 잠금(`BakeSessionFolder`의 잠금 부분)을 다른 굽기가 쥘 수 있게 내놓기 |
 | R9 | Networking | HLOD 셀의 Level에 net key를 주지 않기(7.5절) |
+| R10 | 에셋 시스템 | 소유 기록의 출력 상한(`MaxImportOutputs`)을 262,144로 올리기. 기록과 색인을 읽는 쪽의 상한과 비용을 함께 본다(3.6절) |
 
 `DynamicMesh`는 쓰지 않는다. 사람이 고치는 메시의 연산(면 밀기, 불리언)이 그 모듈의 일이고, 여기서 필요한 합치기는 삼각형 이어 붙이기라 `StaticMeshDraft`에 바로 쓰는 것이 단순하다. 위치가 같은 정점을 잇는 일과 닫힌 메시 검사는 그 모듈의 함수를 쓸 수 있는지 HL5에서 먼저 본다.
 
@@ -79,7 +80,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | ComponentCatalog | 8장 CR36·CM19 행, `TextureStreamingBuildDataComponent` 행, 개정 30 | 이 문서와 함께 |
 | WorldStreaming | 3.6절(`hlodSources`, `hlod`), 3.8절, 4.1.1절(`StreamingCellInfo`), 4.4.3절(내리기 미루기), 완료 질의, 5.2절의 HLOD 행 | HL1–HL3 |
 | LevelPackage, AssetSystem | `LevelAsset::hlodData`, 태그, 쿠킹 판정 | HL1–HL2 |
-| GameNetworking | 5장의 콘텐츠 해시, 7장의 Level 보고 | HL2–HL3 |
+| GameNetworking | 5장과 6.69절의 콘텐츠 해시, 6.50–6.51절의 레벨 key와 Level 보고 | HL2–HL3 |
 | Terrain | 9.6절, 10장 TN14, 2장 공유 속성, 7장 `hlodMaxTextureSize` | HL7 |
 | Foliage | 1장·7장의 HLOD 행 | HL4 |
 | Renderer, EngineRuntime 24.3절 | 렌더 대기 상태 | HL3 |

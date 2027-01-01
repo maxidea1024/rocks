@@ -31,6 +31,8 @@ public:
 2. 자기 빌더가 있는 Component → 그 빌더.
 3. 나머지 → 층의 빌더.
 
+1의 빌더는 층의 `instances`나 `merge` 설정을 쓴다. 합치기는 `bakeMaterials`만 거짓으로 본다. 층의 종류가 달라도 그 칸은 있다(2.1절).
+
 결과 Component는 모두 같은 `HlodActor`에 든다.
 
 ## 4.2 인스턴스(`Instances`)
@@ -49,7 +51,7 @@ public:
 | `filter` | `None` | 작은 것을 뺀다: `None`, `MinExtent`, `MinArea`, `MinVolume` |
 | `filterValue` | 0 | 인스턴스의 상자로 잰다. cm, cm², cm³ |
 
-머티리얼에 WPO가 있으면 끈다. 먼 거리에서 흔들림은 보이지 않고 비용만 든다.
+만든 Component의 WPO는 늘 끈다. 먼 거리에서 흔들림은 보이지 않고 비용만 든다. 머티리얼에 WPO가 있는지는 보지 않는다. 보면 머티리얼을 고칠 때마다 결과가 달라진다.
 
 `filter`로 뺀 것은 다음 단계에도 없다. 다음 단계의 소스가 이 단계의 결과이기 때문이다(UE도 그렇다).
 
@@ -122,7 +124,7 @@ public:
 - 목표 오차(cm) = `pixelError` / 화소(d). d = 25600이고 1 화소면 약 26.7 cm다.
 - 텍스처 전체 texel 수 = Σ(면적) × 화소(d)² × `texelsPerPixel`² / 채움 비율. 정사각형이고 2의 거듭제곱으로 올리며 `minSize`(32)와 `maxSize`(2048) 사이다. `maxSize`를 넘으면 밀도를 낮추고 보고에 적는다.
 
-스트리밍은 소스 셀의 내용 상자까지의 거리로 판정하므로 대신이 보일 때 셀 안의 모든 점은 d보다 멀다. 화면 가장자리에서는 같은 거리라도 깊이가 얕아 최대 1.41배로 보인다. 기준은 가운데로 잡고 이 차이는 받아들인다. 사용자가 직접 정하고 싶으면 `HlodMaterialSettings::sizing`을 `Fixed`(크기)나 `TexelDensity`(m당 texel)로 바꾼다. UE `ETextureSizingType`의 크기 하나, texel 밀도, 메시의 화면 크기와 그리기 거리는 이 셋에 대응한다. 속성마다 크기를 다르게 하는 두 방식(자동 치우침, 직접 지정)과 Simplygon 방식은 두지 않는다. 상수로 접힌 채널은 텍스처가 없어지므로 따로 줄일 것이 작다.
+스트리밍은 소스 셀의 내용 상자까지의 거리로 판정하므로 대신이 보일 때 셀 안의 모든 점은 d보다 멀다. 화면 가장자리에서는 같은 거리라도 깊이가 얕아 좌우 끝에서 1.41배, 16:9 화면의 모서리에서 1.52배로 보인다. 기준은 가운데로 잡고 이 차이는 받아들인다. 사용자가 직접 정하고 싶으면 `HlodMaterialSettings::sizing`을 `Fixed`(크기)나 `TexelDensity`(m당 texel)로 바꾼다. UE `ETextureSizingType`의 크기 하나, texel 밀도, 메시의 화면 크기와 그리기 거리는 이 셋에 대응한다. 속성마다 크기를 다르게 하는 두 방식(자동 치우침, 직접 지정)과 Simplygon 방식은 두지 않는다. 상수로 접힌 채널은 텍스처가 없어지므로 따로 줄일 것이 작다.
 
 **UV 펴기.** 새 도구 `UnwrapMesh`(`MeshTools`)가 xatlas(MIT, 소스 하나)를 감싼다. chart 나누기와 배치가 쉬운 일이 아니고 UE도 이것을 쓴다(HLD6). 작업 스레드 없이 돌려 결과가 결정적이다. chart 사이는 `gutter`(4 texel)만큼 띄우고, 구운 뒤 빈 texel을 모두 가장 가까운 chart의 색으로 메운다. 4 texel이면 mip 2까지 이웃 chart가 섞이지 않는다. 다음 단계가 이어받는 거리는 대개 두 배(mip 1)라 넉넉하다. 가장 먼 단계는 더 작은 mip까지 쓰지만 그때는 chart 하나가 몇 화소다.
 
@@ -160,7 +162,7 @@ two-sided는 소스에 하나라도 있으면 켠다. 감싸기의 결과는 닫
 
 ### 4.6.3 평가할 수 없는 머티리얼
 
-평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 런타임 가상 텍스처)은 다음 차례로 푼다. 런타임 가상 텍스처는 지금 번역이 상수로 바꾸고 Warning만 남긴다. HLOD는 그 Warning을 못 읽는 것으로 다룬다.
+평가기가 못 읽는 것(Custom HLSL, 장면 텍스처·깊이, 거리장, 런타임 가상 텍스처)은 다음 차례로 푼다. 굽기용 번역은 런타임 가상 텍스처를 끄므로 읽는 노드가 상수를 내고 진단 `VirtualTextureUnavailable`을 Info로만 남긴다. HLOD는 이 진단을 못 읽는 것으로 다룬다.
 
 1. 머티리얼 안에 `Material.ProxyBakePassSwitch`가 있으면 HLOD 굽기는 그 `MaterialProxy` 쪽 입력을 평가한다. 지원하지 않는 노드가 그쪽에 없으면 된다.
 2. 층의 `material.replacements`(머티리얼 → 대신 쓸 머티리얼)에 있으면 그것을 평가한다.
