@@ -143,7 +143,6 @@ void LogValueIssue(const PrebakedFontImportOptions& options, const OptionIssue& 
                    issue.value, options.height, issue.maximum);
         return;
     case OptionIssue::Kind::None:
-    case OptionIssue::Kind::InvalidCharacters:
     case OptionIssue::Kind::InvalidRange:
         // 문자의 잘못은 SelectCharacters가 적는다.
         return;
@@ -228,10 +227,6 @@ CheckPrebakedFontOptions(const PrebakedFontImportOptions& options) noexcept {
     PrebakedFontOptionIssue issue = prebaked_font::FindValueIssue(options);
     if (issue.kind != Kind::None) {
         return issue;
-    }
-
-    if (!options.characters.View().IsValidUtf8()) {
-        return {.kind = Kind::InvalidCharacters, .option = "characters"};
     }
 
     for (usize index = 0; index < options.unicodeRanges.Size(); ++index) {

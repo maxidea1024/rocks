@@ -1,6 +1,6 @@
 ## 27. 리치 텍스트(UW4r — 9.1절)
 
-- 상태: 설계 개정 3(2026-12-02 — 개정 3: UW4r 끝 교차 검증 반영 — 문단 방향 전달, 숨은 인라인 Element·전체 글자 툴팁·Widget 선택, 아이콘 크기·점선 두께·메뉴 키 서술 정정. 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
+- 상태: 설계 개정 4(2027-01-01 — 한 글꼴 `Shape` 경로도 문단 기준선을 알리고, 잉크가 없는 글리프는 내지 않는다, 27.5절). 개정 3(2026-12-02 — 개정 3: UW4r 끝 교차 검증 반영 — 문단 방향 전달, 숨은 인라인 Element·전체 글자 툴팁·Widget 선택, 아이콘 크기·점선 두께·메뉴 키 서술 정정. 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
 - 지금은 UiWidget `RichTextBlockWidget`(이름 태그별 색·밑줄·취소선, 자체 닫힘 태그 이미지 데코레이터)뿐이라 에디터 부품이 쓸 수 없고 갤러리에도 없다. 글꼴(굵기·크기)을 바꿀 수 없고, 링크·인라인 Element·선택이 없다.
 - 목표: UiFramework `RichText` Element(UE `SRichTextBlock`·`FRichTextLayoutMarshaller`·`ITextDecorator`·`FSlateHyperlinkRun`·`FSlateImageRun`·`FSlateWidgetRun` 대응), 그 바탕(줄마다 기준선 배치, 여러 글꼴 셰이핑), 링크 열기. UiWidget `RichTextBlockWidget`은 이것을 감싼다.
 
@@ -67,7 +67,8 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - `text::TextCluster`에 `hasMetrics`, `ascent`, `descent`(기준선 위·아래, px)를 더한다. `hasMetrics`가 거짓이면 문단 값(ascent = 문단 기준선 B, descent = `lineHeight` − B)이다. descent는 음수일 수 있다(기준선 위에 뜬 객체). 입력 검증: 유한수, ascent + descent ≥ 0.
 - 줄 높이 = 그 줄의 (최대 ascent + 최대 descent) × `lineHeightScale`(UE `MaxAboveBaseline + MaxBelowBaseline`, `LineHeightPercentage`, 마지막 줄 `scaleLastLine` 그대로). 빈 줄(클러스터 없음)은 그 줄 바로 앞 클러스터의 값(없으면 문단 값 — UE 빈 줄은 그 줄 run 글꼴).
 - 글꼴 값은 한 식이다: ascent = 그 글꼴 ascender, descent = 그 글꼴 lineHeight − ascender(line gap은 아래 — 지금 DemoText 배치와 같다). 그래서 한 글꼴 `Shape` 경로와 `ShapeRuns` 경로의 줄 높이가 같다(시험).
-- 문단 기준선 B는 `TextLabel::SetShapedText`의 끝 인자 `baseline`(기본 0 = `lineHeight` — 지금처럼 클러스터 위 기준)이다. 호출처는 바뀌지 않는다.
+- 문단 기준선 B는 `TextLabel::SetShapedText`의 끝 인자 `baseline`(기본 0 = `lineHeight` — 클러스터 위 기준)이다. 글꼴 값을 아는 셰이퍼는 한 글꼴 경로에서도 넘긴다(개정 4). 넘기지 않아도 글자는 같은 자리에 그려지지만, `Baseline()`과 줄 `baseline`을 읽는 쪽(글꼴 metric 표시, 가운데 놓는 객체, 말줄임 표지)이 줄 바닥을 기준선으로 본다.
+- 빈칸처럼 잉크가 없는 글리프는 폭만 있다. 글리프 캐시가 atlas 칸을 주지 않고, 셰이퍼는 `LabelGlyph`를 내지 않는다(개정 4, UE `bIsVisible`).
 - `text::TextLine`에 `baseline`(줄 위에서 기준선까지)을 더한다. `TextLayoutModel`은 줄마다 y·height·baseline을 누적하고(고정 `lineHeight_` 멤버를 없앤다), `DesiredSize`는 줄 높이 합, `HitTest`는 줄 y 이분 탐색이다.
 - 레이블은 글리프를 `line.baseline − 클러스터 ascent`만큼 내려 그린다(글리프 위치는 지금처럼 클러스터 위 기준 — 클러스터 위 = 그 run 글꼴 ascender 위).
 - 인라인 객체: ascent = 높이 − 오프셋, descent = 오프셋(오프셋 = 기준선에서 객체 아래까지, UE `FSlateImageRun` `Baseline` 기본 0 — 객체 아래가 글자 기준선). 아이콘 기본은 글자 상자 가운데: 문단 A·D, 높이 h면 ascent = (A − D)/2 + h/2, descent = h/2 − (A − D)/2.

@@ -92,7 +92,8 @@ struct CachedGlyph {
     FontAtlasContent content = FontAtlasContent::Alpha;
     // Texture(index)의 번호다.
     uint32 texture = 0;
-    // 텍스처 안의 사각형이다(atlas면 여백 포함 칸).
+    // 텍스처 안의 사각형이다(atlas면 여백 포함 칸). 빈칸처럼 잉크가 없는 글리프는 비어 있고, 그때
+    // texture는 뜻이 없다.
     AtlasRect rect = {};
     // 펜 위치에서 rect 왼쪽 위까지의 거리다(y는 위가 양수, 여백만큼 보정 — UE와 같다).
     int32 bearingX = 0;

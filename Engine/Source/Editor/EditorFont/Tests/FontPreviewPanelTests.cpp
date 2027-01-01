@@ -149,7 +149,10 @@ TEST(FontPreviewPanel_RowsFollowEntries) {
     REQUIRE(at.edits.RemoveEntry({.index = 1, .seen = at.font.View().families[0].entries[1]}));
     REQUIRE(at.edits.RemoveEntry({.index = 0, .seen = at.font.View().families[0].entries[0]}));
     at.Changed();
-    CHECK(panel.RowCount() == 0 && !panel.Problem().IsEmpty() && at.source.RowCount() == 0);
+    CHECK(panel.RowCount() == 0 && !panel.Problem().IsEmpty());
+    // 소스의 줄은 FontText가 글꼴을 놓을 때 없어진다.
+    at.text.font.ReleaseUnusedFonts();
+    CHECK(at.source.RowCount() == 0);
 }
 
 // 다른 창에서 고친 FontFace도 보인다.
