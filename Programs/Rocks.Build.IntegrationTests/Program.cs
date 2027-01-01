@@ -306,6 +306,13 @@ var cliEnvironment = new Dictionary<string, string?>(toolchain.Environment, Oper
 {
     [SdkRegistries.OverrideVariable] = registryFile
 };
+
+// 도구 환경은 허용 목록의 변수만 담아 ISPC 위치가 빠진다. 기본 위치에 설치하지 않은 PC에서도 Editor 변형(RocksStrata)을 짓게 그대로 넘긴다.
+if (Environment.GetEnvironmentVariable(IspcTools.EnvironmentVariable) is { Length: > 0 } ispc)
+{
+    cliEnvironment[IspcTools.EnvironmentVariable] = ispc;
+}
+
 Directory.CreateDirectory(reports);
 var cases = new List<object>();
 bool success = false;
@@ -1259,6 +1266,36 @@ try
         MetaModule("SampleGame")["skipped"] is null, "Regenerating SampleGame did not stage the published metadata of GameCore");
     Require((await ReflectionGame()).ExitCode == 0 && MetaModule("SampleGame")["skipped"]?.GetValue<bool>() == true &&
         MetaModule("GameCore")["copyMilliseconds"] is null, "The record made from staged published metadata did not match in the next build");
+
+    // 건너뛰려던 모듈의 게시본이 없거나 깨졌으면 옛 기록으로 건너뛰지 않고 다시 만들어 같은 내용을 게시한다. 소비 모듈도 함께 다시 만들게 해,
+    // 깨진 게시본이 stage로 옮겨져 쓰이지 않는 것까지 본다(Docs/Design/BuildReuse 2.7절 9항).
+    (string Path, bool Missing)[] damagedOutputs =
+    [
+        (coreDescriptor, true), (Path.Combine(reflectionOutput, "Metadata/GameCore" + MetadataModule.BindingSchemaSuffix), false),
+        (Path.Combine(reflectionOutput, "Metadata/GameCore" + MetadataModule.InventorySuffix), true), (coreGenerated, false), (coreGeneratedSource, true)
+    ];
+    foreach ((string published, bool missing) in damagedOutputs)
+    {
+        string publishedHash = Hashing.Sha256File(published);
+        if (missing)
+        {
+            File.Delete(published);
+        }
+        else
+        {
+            File.AppendAllText(published, "damaged");
+        }
+
+        string damage = (missing ? "missing " : "damaged ") + Path.GetFileName(published);
+        File.WriteAllText(childHeader, childHeaderText + "// " + damage + "\n");
+        var repaired = await ReflectionGame();
+        Require(repaired.ExitCode == 0, $"Game did not recover from a {damage}: " + repaired.StdOut + repaired.StdErr);
+        Require(MetaModule("GameCore")["skipped"] is null && MetaModule("SampleGame")["skipped"] is null && Hashing.Sha256File(published) == publishedHash,
+            $"A {damage} was kept instead of being generated again: " + MetaModule("GameCore").ToJsonString());
+    }
+
+    File.WriteAllText(childHeader, childHeaderText);
+    Require((await ReflectionGame()).ExitCode == 0, "Game did not recover after the damaged metadata checks");
 
     // 지운 리플렉션 헤더의 생성물은 게시 트랜잭션이 지운다(ID는 은퇴시켜 예약한다). 생성 소스 루트(Source)의 잉여 파일도 같은
     // 트랜잭션이 지운다.
