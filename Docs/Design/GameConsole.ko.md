@@ -193,7 +193,7 @@ public:
 | 단계 | 내용 |
 |---|---|
 | GC1 | 부품을 `ConsoleUi`로 옮김(동작 변경 없음, 검사 목록과 문구 테이블 포함), 에디터가 새 자리를 씀. 다음 커밋에서 이름(`ConsoleSession`)과 문구 키를 바꿈. **코드 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
-| GC2 | `allowConsoleInRelease`, 출시 규칙의 치트 명령 등록 고침, `GetConsoleSettingSources`, 3장의 문서 개정 |
+| GC2 | `allowConsoleInRelease`, 출시 규칙의 치트 명령 등록 고침, `GetConsoleSettingSources`, 3장의 문서 개정. **코드 끝(2027-01-01, `feature/console-ui`), 빌드와 시험은 아직 돌리지 않음** |
 | GC3 | `GameViewportUi`와 `GameInputFilter`의 덮는 입력 층(UI가 코드 리뷰) |
 | GC4 | `GameConsole` 창, 키, 설정, 기록 |
 | GC5 | 데모 연결(텍스트 입력 서비스 포함)과 명령, 옵션창의 `Custom`, 화면 확인, 비용 재기 |
@@ -204,6 +204,12 @@ GC1에서 정한 것:
 - `ConsoleSession`은 Tryout을 모른다. 지금 줄을 받을 설정 문맥은 생성자의 `ActiveSettings` delegate가 주고, 비었거나 null이면 만들 때 받은 문맥이 받는다.
 - 시험이 함께 쓰는 설정 문맥은 `ConsoleUi/Tests/ConsoleTestScene.h`에 있고 `ConsoleInput` 시험은 EditorFramework의 `ConsoleInputTests.cpp`로 나뉘었다.
 - 검사 목록 셋은 일부러 어긋난 줄을 넣어 모두 잡는 것을 확인하고 지웠다.
+
+GC2에서 정한 것:
+
+- 콘솔 입력을 받는 문맥인지 묻는 `ConfigContext::AcceptsConsoleInput()`을 더했다. 콘솔 화면이 입력 줄을 보이기 전에 본다.
+- `GetConsoleSettingSources`는 CVar뿐 아니라 설정 struct 필드의 콘솔 이름에도 답한다. 무효 id는 `InvalidArgument`, 출시 규칙에서 숨긴 변수는 `NotFound`다.
+- 서버가 원격 줄을 거절하는 시험은 `NetGameServerCommand_AReleaseServerRefusesLinesEvenWithItsConsoleOn`이다.
 
 ## 9. UE와 다른 점
 
