@@ -2,8 +2,8 @@
 
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
+#include <EnginePlume/PlumeRendererMaterialSettings.h>
 #include <EnginePlume/PlumeSpriteDrawSettings.h>
-#include <EnginePlume/PlumeSpriteMaterialSettings.h>
 #include <Plume/PlumeRendererParameterReader.h>
 #include <Plume/PlumeSpriteLayout.h>
 
@@ -45,7 +45,7 @@ struct PlumeRuntimeSpriteRenderer {
     PlumeRendererParameterReader parameters;
     PlumeRendererParameterReader enabled;
     PlumeRendererParameterReader visibilityTag;
-    PlumeSpriteMaterialSettings material;
+    PlumeRendererMaterialSettings material;
 };
 
 } // namespace rocks

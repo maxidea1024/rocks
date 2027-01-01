@@ -8,12 +8,16 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 |---|---|
 | PUR1 | **닫힘** — ComponentCatalog 개정 11(d2aaf80ed): 8.4·8.5·8.7절, 9장 Niagara 행 |
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
-| PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
+| PUR3·PUR4·PUR5 | PU6·PU7e 직전에 렌더링 세션에 보냄 |
+| PUR11·PUR12·PUR26–PUR29 | PU9 계획(8.25절, 개정 220)과 함께 렌더링 세션에 보냄(2027-01-01) |
+| PUR16 | PU7e 설계 때 렌더링 세션에 보냄(2026-12-31) — 접수, VS7 뒤 스펙(입자 프레임 광원 Span, light grid·반투명 볼륨, 상한 통계). 행 가시성에 묶는 줄 덧붙임. PU7e6이 기다림 |
 | PUR17 | 렌더링 세션이 받음(2026-12-30) — TS5 구현이 계약을 지키고 시험으로 덮는다. TS5 착수 전이라 TS5 커밋 때 닫는다 |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
 | PUR20 | 트렁크 616361e08e에 들어옴(2026-12-30 — `PlayerController::GetMousePosition`·`GetViewportSize`, 값은 `GameInstance::SetGameScreen`, EngineRuntime ERD266). PU8h2가 소비함(개정 207 — 24.180절) |
 | PUR21 | PU6c1 구현과 같은 커밋에서 Plume이 Renderer 23.7절 줄을 더하고 push 때 렌더링 세션에 알림 |
-| PUR22 | PU6e 전에 렌더링 세션에 보냄 |
+| PUR22 | 렌더링 세션이 끝냄(2026-12-31): (2)는 답만(경계 갱신은 정적 그림자 캐시를 무효로 하지 않음), (1)·(3)은 render-ts3 304615ff02(Renderer 27.10절, 개정 924 — `AddParticlePrimitive` 셋째 인자 `RenderOcclusionTest`, 기본 Automatic이라 Plume 변경 없음, sprite Additive·Modulate는 정렬 안 함). 렌더 묶음 다음 묶음에 트렁크로 들어옴 |
+| PUR24 | 렌더링 세션이 끝냄(origin/render-ts3 cb9790da22 — Renderer 53.13절 5.4, 개정 925: `SetRecordsParticleOrder`·`Particles().Orders()`·`OrderIndices`). 렌더 묶음으로 트렁크에 든 뒤 PU6e3b가 씀 |
+| PUR25 | PU7e2에서 구현하고 Renderer 23.7절 줄을 같은 커밋에 더함(묶음 API·묶음 단위 바꾸기·메시 칸·칸 묻기, 시험 WorldIntegration_RenderSceneParticle_ResourceGroups). 남은 것: push 때 렌더링 세션에 알림 |
 | PUR23 | PU6d3 공용 함수 이동 커밋과 함께 지형 세션·Materials 세션에 알림 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
@@ -33,7 +37,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR8 | Animation | 클립 알림 틀에 효과 알림 두 종류(한 번·구간) 등록 | PU15 |
 | PUR9 | 컷신(SequencePlayer·`EditorSequence`) | 효과 트랙(시스템 생성 구간·User 매개변수 트랙 — UE `NI/Public/MovieScene/`)·기록 트랙. 재생은 `DesiredAge` seek, 굽기는 13장. 트랙 모델은 18.3절 효과 타임라인과 공유(PUD27) | 후속 |
 | PUR10 | TraceSystem·개발 연결 | `Plume` 채널, 원격 디버거 명령 채널(대상 장치 효과 목록·캡처 요청·속성 테이블 응답) | PU22 |
-| PUR11 | ShaderSystem | Plume compute 셰이더 종류(시뮬레이션·정렬 키·간접 인자·격자 단계)와 퍼뮤테이션 축, 원문 직접 생성 셰이더의 캐시 키 규칙 | PU9 |
+| PUR11 | ShaderSystem | 머티리얼이 아닌 모듈이 생성한 compute 원문을 셰이더 집합으로 컴파일·쿠킹하는 길(원문·엔트리·퍼뮤테이션 축·layout 서명이 집합 id를 정함), IEEE 엄격 컴파일 옵션(`-Gis`), Plume compute 셰이더 종류(시뮬레이션·정렬 키·간접 인자·격자 단계) — 8.25.3절 | PU9b |
 | PUR12 | Renderer(장면 흐름) | GPU 시뮬레이션 지점 셋(view 준비 전·뒤·불투명 뒤, 8.11절) hook과 깊이·GBuffer·장면 색 읽기 허용, 반투명 지연(1프레임) 계약 | PU9 |
 | PUR13 | ShaderSystem(또는 MaterialSystem) | 셰이더 산술 의미 공용 테이블 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)의 소유 문서 정하기. 머티리얼·Plume HLSL 백엔드·PlumeVm이 같이 따른다(6.7절) | PU4 |
 | PUR14 | RocksStrata 9장(9.3절 묶음 F 테이블) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
@@ -46,6 +50,14 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR21 | Renderer 23.7절(RS0b4b 렌더 장면) | 입자 행 `AddParticlePrimitive`·`SetParticleBounds`·`ParticleInstanceOf`, 행 자원 `SetParticleResources`·`ParticleMaterialOf`·`FindParticleMaterial`·`FindParticleTexture`, 프레임 공급자 `RenderParticleSource`·`SetParticleSource`(View 뒤·단순 요소 앞), `PrimitiveComponent` 공용 행 값 읽기와 모든 행의 투명 정렬 값, `WantsRenderScenePrimitive`(10.18.3절 — Plume이 구현하고 줄을 더함) | PU6c1 |
 | PUR22 | Renderer | 인스턴스 "가림 판정 제외"·"늘 가림 판정" 플래그(UE `CanBeOccluded`, NC:537–548), Particles 행 경계 갱신이 그림자 캐시를 매번 무효로 만드는지 확인(UE `bHasDeformableMesh = false`, NC:282), 반투명 정렬 판단 blend 집합을 UE(Translucent·AlphaComposite·AlphaHoldout)와 맞춤(10.18.4·10.18.5절) | PU6e |
 | PUR23 | Terrain·MaterialCook(지형 세션·Materials 세션) | 지형 변형 함수(`DescribeTerrainVariant`·`LinkTerrainVariant`·`UseOnlyVertexInput`·`SyncTerrainVariant`) 가운데 지형과 무관한 부분을 MaterialCook 공개 `MaterialDerivedInstance.h`로 옮김(이동 커밋, 동작 같음, 지형 전용 EmptyWeightmap 의존은 남김 — 10.19.5절) | PU6d3 |
+| PUR25 | Renderer 23.7절(RS0b4b 렌더 장면) | 입자 행 자원을 렌더러별 묶음으로: `SetParticleResources(primitive, groups)` — 묶음마다 머티리얼·텍스처·메시 LOD 키(`ParticleMeshKey{asset, lod, lease}` — 캐시가 첫 사용 때 lease를 복제해 메시 행과 같은 캐시 항목, 연결이 World 에셋 매니저를 쓰지 않으면 null 판으로 에셋 id를 스스로 요청), 묶음 단위 바꾸기(새 묶음이 다 준비될 때까지 옛 묶음), 묶음·칸 묻기(`ParticleGroupOf`·`ParticleMeshOf` — 렌더 id·섹션 slot·섹션 그림자). 평평한 지금 API(PUR21)를 바꿈(10.21.3절 — Plume이 구현하고 줄을 더함) | PU7e2 |
+| PUR26 | EngineShaders A21·Renderer | 공용 GPU 정렬(key·value 32 bit, 간접 수)과 prefix sum(A21 `RadixSort`·`GlobalPrefixSum`) — 8.25.3절 | PU9d |
+| PUR27 | RenderBase·Renderer | 비동기 버퍼 readback(n프레임 지연 링, 시뮬레이션 dispatch는 기다리지 않음) — 8.25.3절 | PU9e |
+| PUR28 | Renderer 53.13절(FU13 후속) | 입자 그리기의 GPU 버퍼 입력 갈래와 간접 draw 인자 버퍼 — 8.25.3절 | PU9f |
+| PUR29 | RenderGraph·Renderer | 외부 모듈이 프레임을 넘어 쥐는 GPU 버퍼의 export·import 규칙과 수명, 원자 연산 대상 raw 버퍼(GLES SSBO), 같은 버퍼의 raw UAV·typed SRV 두 view — 8.25.3절 | PU9c |
+| PUR30 | ShaderSystem·RenderBase(렌더링 세션) | 플러그인 셰이더 디렉터리 등록(`/Plugin/<이름>` → 플러그인 `Shaders`, 셰이더 쿠킹과 런타임이 함께 읽음 — UE `AddShaderSourceDirectoryMapping`) — 8.29.3절 | PU9b2 |
+| PUR31 | Materials | 머티리얼 컬렉션 월드 값(월드마다 컬렉션별 값 저장소, 이름으로 scalar·vector Get·Set — base 상속 포함, 바뀐 이름 알림 — UE `UMaterialParameterCollectionInstance`) — 12.10.3절 | PU11a3 |
+| PUR24 | Renderer(렌더링 세션) | 입자 CPU 정렬 결과 관찰: 켜면 프레임마다 view별로 입자 묶음(행 component·묶음 차례로 가림)의 정렬 결과(그린 입자 인덱스 차례)와 정렬했는지를 시험·도구가 받는다. 꺼져 있으면 복사·할당이 없다. Sandbox 레벨 검사가 같은 단계의 덤프를 두 번 실행에서 byte로 비교한다(10.20.4절 PUD453) | PU6e3 |
 
 ## 23.2 열린 항목
 
@@ -73,7 +85,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO20 | 입력 표시 메타데이터: UE `UNiagaraScriptVariable` 메타데이터의 `EditCondition`·`VisibleCondition`·`bInlineEditConditionToggle`·`bAdvancedDisplay`·설명·`EditorSortPriority`·`WidgetCustomization`(정수 입력 `EnumStyle` 경우 이름 — Scale Color 1.1 `Scale Mode` 등)·`DisplayInOverviewStack` 등. 저장 자리는 PUO10의 변수 메타데이터 칸(버전 `variables`)이고, 변환기가 옮긴다(지금은 static switch 변수 정렬 값과 Input `callSortPriority`만). PUO10 "나머지 메타데이터" 중 표시 몫을 떼어 앞당긴 항목이다 | 스택 편집기(PU16 — 16장 입력 조건·고급 접기·정수 이름 표시) 착수 전: 저장 칸·변환기 옮기기·라이브러리 다시 만들기 | 그 전엔 원본에 없다. 실행·golden에는 영향이 없다(편집기 표시만) — 6.12.21절 PU4f4. 06.12.15절·06.12.17절의 고급 표시·설명·조건 미룸도 이 항목이다 |
 | PUO21 | `EffectComponent.autoManageAttachment`(UE 자동 부착 — 활성 때 부모에 붙이고 완료 때 떼기, 위치·회전·크기 규칙) | PU12 앞 별도 세부 | 그 전엔 필드 저장만, 기본이 아니면 활성 때 경고 한 번(8.22.1절) |
 | PUO22 | 겹침 실행(UE `Overlapping` pass — `requireCurrentFrameData = false` 시스템이 프레임 끝까지 다른 일과 겹침) | 비동기 묶음 실행 설계 때 | 그 전엔 phase 항목 안에서 끝남, 실효 phase 규칙(`ForceFirst`)만 UE와 같음(8.22.6절) |
-| PUO23 | 컴포넌트 풀(UE `UNiagaraComponentPool`·`ENCPoolMethod`) | PU12 규모 | 그 전엔 `AutoRelease`는 경고 한 번 뒤 None, `ManualRelease`는 `Unsupported`(8.22.8절 PUD165) |
+| PUO23 | 컴포넌트 풀(UE `UNiagaraComponentPool`·`ENCPoolMethod`) | PU12 규모 | 그 전엔 `AutoRelease`는 경고 한 번 뒤 None, `ManualRelease`는 `Unsupported`(8.22.8절 PUD165). 풀을 만들 때 재사용이 컬렉션 override를 비운다(UE `NiagaraComponent.cpp:1976` — 12.12.2절) |
 | PUO24 | 마지막 phase 뒤(PreRender·완료 알림) 활성한 인스턴스의 같은 프레임 생성(UE `PostActorTick` `Spawn_GameThread`, WM 1455–1463) — 묶음 안 새 인스턴스만 도는 spawn pass 필요 | PUO22와 함께 | 그 전엔 다음 프레임 `PrePhysics`에 처음 돈다(한 프레임 늦음, 8.22.3절) |
 | PUO25 | 컴파일러 static 쓰기 정리: UE는 static 변수를 데이터셋 속성(`AttributesWritten`)에 넣지 않고 시스템 단위로 스크립트 사이에 전파한다. Plume은 static 쓰기가 데이터셋 이름이면 속성으로도 커밋하고 전파는 한 사슬 안뿐이다 | PU16 기본 콘텐츠 확인 전 컴파일러 세부 | 그 전엔 지금 규칙(입자 갱신이 읽는 static 속성 값이 바뀌는 의미 변경이라 PU7d1에서 바꾸지 않음 — 10.17.2절) |
 | PUO26 | 코드 노드 안 포트 함수 호출(UE Custom HLSL의 DI 함수 호출 — `NiagaraHlslTranslator.cpp:8954–9070`) | 코드 노드로 포트를 쓰는 콘텐츠가 생길 때(PU9 GPU 함수와 함께 검토) | 그 전엔 코드 노드의 포트 타입 핀은 `UnsupportedType`(09.8.2절) |
@@ -107,6 +119,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO55 | `occlusionQueryMode` AlwaysEnabled·AlwaysDisabled 동작(Default가 Renderer 일반 규칙과 같은지 PU6c1에서 확인) | PUR22 뒤 | 미룬 필드 경고(10.18.4절) |
 | PUO56 | 입자 정렬 판단 blend 집합(Renderer는 반투명 pass 전부, UE는 Translucent·AlphaComposite·AlphaHoldout) — 결과 색은 같고 Additive·Modulate 정렬 비용만 다름 | PUR22(Renderer 몫) | Renderer 규칙(10.18.5절) |
 | PUO59 | 컴포넌트 User override 머티리얼의 사용 대상 알림·"사용 대상에 추가" 명령, 레벨·prefab 쿠킹의 override 진단, 렌더러 알림, 편집기가 컴파일마다 `PlumeRefreshRendererStaticValues`를 부름 | PU15–PU16 | 렌더러 실행 중 Warning과 `plume-refresh-static-values` 명령(10.19.3·10.19.4.4절) |
+| PUO60 | 입자 메시의 LOD 스트리밍 요청(UE `GetStreamingMeshInfo`) | TextureStreaming TS5(메시 LOD 스트리밍) | 메시 전체 상주(10.21.1절) |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

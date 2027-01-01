@@ -31,7 +31,10 @@
 #include <WorldIntegration/Rendering/InstanceLodLists.h>
 #include <WorldIntegration/Rendering/MeshLodTable.h>
 #include <WorldIntegration/Rendering/MeshPrepareRequest.h>
+#include <WorldIntegration/Rendering/ParticleGroupState.h>
 #include <WorldIntegration/Rendering/ParticleMaterialState.h>
+#include <WorldIntegration/Rendering/ParticleMeshView.h>
+#include <WorldIntegration/Rendering/ParticleResourceGroup.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
 #include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
@@ -349,27 +352,47 @@ public:
     // 입자 행의 장면 인스턴스다. 추가가 렌더러에 갔거나 이번 BuildFrame packet에 실렸을 때만이고,
     // 그 전이나 모르는 id면 null이다. 입자 공급자는 null이면 그 물체의 묶음을 내지 않는다.
     render::RenderInstanceId ParticleInstanceOf(RenderPrimitiveId primitive) const noexcept;
-    // 입자 행이 묶음에 쓸 머티리얼과 덮어쓰기 텍스처를 통째로 바꾼다(칸 번호는 목록 순). 새 목록을
-    // 먼저 잡고, 옛 목록은 새 목록 뒤의 packet이 받아들여진 뒤 놓는다(그동안 그리던 묶음이 놓인
-    // 자원을 가리키지 않는다). 사용은 행이 가진다: 행 제거와 연결 바꿈이 함께 놓는다. null
-    // 머티리얼은 "머티리얼 없음"(엔진 기본)이고 null 텍스처는 덮어쓰지 않는 칸이다. 요청에 실패한
-    // 칸은 Failed다(Warning 한 번). BuildFrame과 Commit 사이와 입자 공급자 안에서 부르면 Fatal이다.
-    // 오류: 입자 행이 아닌 id·지운 id NotFound, 할당 실패(앞 목록이 남는다). null id는 아무것도
-    // 하지 않는 성공이다.
+    // 입자 행이 묶음에 쓸 자원을 렌더러별 묶음으로 통째로 바꾼다(Docs/Design/Plume/10-Renderers/
+    // 10.21-Pu7eRenderConnection.ko.md 10.21.3절, Renderer 23.7절 PUR25 — 묶음 번호는 groups 차례,
+    // 칸 번호는 묶음 안 목록 순). 내용이 같은 묶음은 그대로 두고, 바뀐 묶음은 새 사용을 먼저
+    // 잡는다. 옛 묶음이 다 정해졌으면(칸마다 Ready나 Failed) 새 묶음의 칸이 다 정해질 때까지 칸
+    // 묻기가 옛 묶음을 답하고(ParticleGroupOf의 showsPrevious), 그 뒤 옛 묶음을 놓을 목록으로
+    // 넘긴다(받아들여진 packet 뒤에 놓는다 — 그동안 그리던 묶음이 놓인 자원을 가리키지 않는다).
+    // 처음 넣은 묶음과 다 정해지지 않은 채 바뀐 묶음은 앞 것이 없어 칸마다 답한다. 사용은 행이
+    // 가진다: 행 제거와 연결 바꿈이 함께 놓는다. null 머티리얼은 "머티리얼 없음"(엔진 기본), null
+    // 텍스처는 덮어쓰지 않는 칸, null 메시는 빈 칸(Ready)이다. 요청에 실패한 칸은 Failed다(Warning
+    // 한 번). 메시 칸은 정적 메시 LOD이고(ParticleMeshKey — lease가 있으면 메시 행과 같은 캐시
+    // 항목), 캐시 항목이 Empty면 Failed와 Warning 한 번(캐시 항목마다)이다. BuildFrame과 Commit
+    // 사이와 입자 공급자 안에서 부르면 Fatal이다. 오류: 입자 행이 아닌 id·지운 id NotFound, 할당
+    // 실패(앞 묶음이 남는다). null id는 아무것도 하지 않는 성공이다.
+    //
+    // 사용 예(Plume 장면 표현 — 렌더러 상태마다 묶음 하나):
+    //   const ParticleResourceGroup groups[] = {{materials, textures, {}}, {{}, {}, meshes}};
+    //   if (auto set = scene->SetParticleResources(primitive, groups); !set) { /* 앞 묶음 */ }
     Result<void> SetParticleResources(RenderPrimitiveId primitive,
-                                      Span<const SceneMaterialRef> materials,
-                                      Span<const AssetId> textures) noexcept;
-    // 머티리얼 칸 index의 상태와 렌더 id다. Ready는 이번 packet까지 보내면 렌더러가 그 머티리얼을
-    // 가진다는 뜻이다(입자 공급자 안에서 묻는다). 모르는 id·칸은 Pending이다(묶음을 내지 않는다).
-    ParticleMaterialState ParticleMaterialOf(RenderPrimitiveId primitive,
+                                      Span<const ParticleResourceGroup> groups) noexcept;
+    // 묶음 group의 상태다(칸 묻기가 답하는 묶음 — ParticleGroupState). 모르는 id·묶음은
+    // Pending이다.
+    ParticleGroupState ParticleGroupOf(RenderPrimitiveId primitive, uint32 group) const noexcept;
+    // 묶음 group의 머티리얼 칸 index의 상태와 렌더 id다. Ready는 이번 packet까지 보내면 렌더러가 그
+    // 머티리얼을 가진다는 뜻이다(입자 공급자 안에서 묻는다). 모르는 id·묶음·칸은 Pending이다(묶음을
+    // 내지 않는다).
+    ParticleMaterialState ParticleMaterialOf(RenderPrimitiveId primitive, uint32 group,
                                              uint32 index) const noexcept;
-    // 머티리얼 칸 index의 렌더 정보다(매개변수 순 번호·blend·판 번호를 읽는다). 칸이 비었거나
-    // 사용자가 없으면 거짓이다.
-    bool FindParticleMaterial(RenderPrimitiveId primitive, uint32 index,
+    // 묶음 group의 머티리얼 칸 index의 렌더 정보다(매개변수 순 번호·blend·판 번호를 읽는다). 칸이
+    // 비었거나 사용자가 없으면 거짓이다.
+    bool FindParticleMaterial(RenderPrimitiveId primitive, uint32 group, uint32 index,
                               MaterialRenderInfo& out) const noexcept;
-    // 텍스처 칸 index가 Ready면 정보를 채우고 참이다(아니면 그 덮어쓰기를 싣지 않는다).
-    bool FindParticleTexture(RenderPrimitiveId primitive, uint32 index,
+    // 묶음 group이 지금 답하는 칸(옛 묶음을 보여 주는 동안은 옛 칸) 가운데 텍스처 texture가 있고
+    // Ready면 정보를 채우고 참이다(아니면 그 덮어쓰기를 싣지 않는다). 칸 번호가 아니라 에셋으로
+    // 찾으므로 바꾸는 동안 텍스처 수가 달라도 다른 텍스처를 답하지 않는다(Plume 10.21.3절).
+    bool FindParticleTexture(RenderPrimitiveId primitive, uint32 group, AssetId texture,
                              TextureRenderInfo& out) const noexcept;
+    // 묶음 group의 메시 칸 index의 상태다. Ready면 out에 렌더 id와 캐시 표시 값(섹션·섹션 머티리얼
+    // slot)을 채운다(메시 추가가 렌더러에 갔거나 이번 packet에 실렸을 때만 Ready — 아니면 Pending).
+    // 빈 칸(null 메시)은 Ready이고 out.id가 null이다. 모르는 id·묶음·칸은 Pending이다.
+    ParticleResourceState ParticleMeshOf(RenderPrimitiveId primitive, uint32 group, uint32 index,
+                                         ParticleMeshView& out) const noexcept;
     // 이 World의 입자 프레임 공급자를 건다(null이면 뗀다). BuildFrame과 Commit 사이나 공급자 안에서
     // 바꾸면 Fatal이다. 공급자는 떼기 전까지 살아 있어야 한다.
     void SetParticleSource(RenderParticleSource* source) noexcept;
@@ -1221,10 +1244,6 @@ private:
         // Prepare가 정한 상태와 실패를 알렸는지다.
         ParticleResourceState state = ParticleResourceState::Pending;
         bool reported = false;
-        // 바꾸기 전에 Ready였던 머티리얼이다(hasPrevious면 사용을 잡았다). 새 머티리얼이 Pending인
-        // 동안 묶음이 이것을 쓰고, Ready·Failed가 되면 놓을 목록으로 넘긴다(PUD431).
-        SceneMaterialRef previous;
-        bool hasPrevious = false;
     };
 
     // 입자 행의 텍스처 칸이다. used면 연결 사용자를 잡았다.
@@ -1233,11 +1252,44 @@ private:
         bool used = false;
     };
 
+    // 입자 행의 메시 칸이다(키 판은 lease의 객체 — null이면 캐시가 스스로 요청). used면 연결
+    // 사용자를 잡았고 id가 그 렌더 메시 id다(요청이 실패한 칸은 잡지 않고 failed).
+    struct ParticleMeshSlot {
+        RenderMeshKey key;
+        render::RenderMeshId id;
+        bool used = false;
+        bool failed = false;
+        ParticleResourceState state = ParticleResourceState::Pending;
+    };
+
+    // 입자 행 자원 묶음 하나의 칸들이다(PUR25 — 10.21.3절).
+    struct ParticleGroupSlots {
+        explicit ParticleGroupSlots(Allocator& allocator) noexcept
+            : materials(allocator), textures(allocator), meshes(allocator) {
+        }
+
+        Array<ParticleMaterialSlot> materials;
+        Array<ParticleTextureSlot> textures;
+        Array<ParticleMeshSlot> meshes;
+    };
+
+    // 입자 행 자원 묶음이다. 바꾼 묶음의 새 칸이 다 정해질 때까지 칸 묻기는 previous를 답한다
+    // (hasPrevious — 다 정해지면 previous를 놓을 목록으로 넘긴다, PUD431 확장).
+    struct ParticleGroup {
+        explicit ParticleGroup(Allocator& allocator) noexcept
+            : current(allocator), previous(allocator) {
+        }
+
+        ParticleGroupSlots current;
+        ParticleGroupSlots previous;
+        bool hasPrevious = false;
+    };
+
     // 입자 행(RenderInstanceKind::Particles — 10.18.3절)의 장면 쪽 값이다. 키는 프리미티브 칸이다.
     struct ParticleRow {
         explicit ParticleRow(Allocator& allocator) noexcept
-            : materials(allocator), textures(allocator), staleMaterials(allocator),
-              staleTextures(allocator) {
+            : groups(allocator), staleMaterials(allocator), staleTextures(allocator),
+              staleMeshes(allocator) {
         }
 
         render::RenderLocalBounds bounds;
@@ -1245,18 +1297,26 @@ private:
         // 다음 packet에 bounds를 실을지와 이번 packet에 실었는지다.
         bool boundsDirty = false;
         bool boundsInFlight = false;
-        Array<ParticleMaterialSlot> materials;
-        Array<ParticleTextureSlot> textures;
+        Array<ParticleGroup> groups;
         // 바뀐 뒤 아직 놓지 않은 옛 사용이다(다음 받아들여진 packet 뒤에 놓는다).
         Array<SceneMaterialRef> staleMaterials;
         Array<AssetId> staleTextures;
+        Array<RenderMeshKey> staleMeshes;
         bool virtualTextureReported = false;
     };
 
     ParticleRow* FindParticleRow(RenderPrimitiveId primitive) noexcept;
     const ParticleRow* FindParticleRow(RenderPrimitiveId primitive) const noexcept;
-    // 입자 행 칸 하나의 머티리얼 상태를 정한다(실패는 Warning 한 번).
+    // 입자 행 묶음 칸의 상태를 정하고(실패는 Warning 한 번), 새 칸이 다 정해진 묶음의 옛 묶음을
+    // 놓을 목록으로 넘긴다.
     void PrepareParticleMaterials(ParticleRow& row, ObjectHandle component) noexcept;
+    // 묶음 칸들의 상태를 정한다(PrepareParticleMaterials 몫).
+    void PrepareParticleSlots(ParticleGroupSlots& slots, ObjectHandle component) noexcept;
+    // 묶음 칸들이 잡은 사용을 row의 놓을 목록으로 넘기고 칸의 used를 내린다. 용량은 부르는 쪽이
+    // 먼저 잡는다(넣기에 실패한 것이 있으면 거짓 — 그 사용은 행이 놓지 못한다).
+    bool StaleParticleSlots(ParticleRow& row, ParticleGroupSlots& slots) noexcept;
+    // 묶음이 칸 묻기에 답할 칸들이다(새 칸이 다 정해지기 전이면 옛 묶음).
+    static const ParticleGroupSlots& ShownParticleSlots(const ParticleGroup& group) noexcept;
     // 입자 행이 잡은 사용을 모두 놓을 목록에 넘기고 표에서 뺀다.
     void ReleaseParticleRow(uint32 index) noexcept;
     // 받아들여진 packet 뒤 옛 사용을 놓을 목록에 넘기고, 거부되면 bounds를 다시 싣게 한다.

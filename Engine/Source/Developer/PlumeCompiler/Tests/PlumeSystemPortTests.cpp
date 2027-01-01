@@ -577,6 +577,10 @@ TEST(PlumeCompiler_PortCompileKey) {
     CHECK(PortKeyHolds(ported, "CaseEcho"));
     CHECK(PortKeyHolds(ported, "Linear"));
     CHECK(!PortKeyHolds(ported, "PlumeFixtureOtherPort"));
+    // GPU 서술(08.28.2절 7항): include·HLSL 이름 글이 든다.
+    CHECK(PortKeyHolds(ported, "/Engine/Private/Plume/Ports/Tests/PlumeFixturePort.rsh"));
+    CHECK(PortKeyHolds(ported, "PlumeFixturePort_Scale"));
+    CHECK(PortKeyHolds(ported, "PlumeFixturePort_CaseEcho"));
 
     SystemEmitterDoc plain(env);
     SystemDefaultChains(plain);
@@ -597,6 +601,7 @@ TEST(PlumeCompiler_PortCompileKey) {
     const Array<uint8> otherKey = PortKeyBytes(env, otherSystem, otherEmitters);
     CHECK(PortKeyHolds(otherKey, "PlumeFixtureOtherPort"));
     CHECK(!PortKeyHolds(otherKey, "Tagged"));
+    CHECK(!PortKeyHolds(otherKey, "PlumeFixturePort_Scale"));
 }
 
 TEST(PlumeCompiler_PortResolvedVersion) {

@@ -154,7 +154,7 @@ TEST(PlumeRender_SpriteBatchSlotTable) {
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.PlannedCount() == 1);
@@ -219,7 +219,7 @@ TEST(PlumeRender_SpriteBatchPreviousFallback) {
     REQUIRE(SpriteBatchState(*precise, 0, states[0]));
     REQUIRE(SpriteBatchState(*approximate, 1, states[1]));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(states, 2));
     REQUIRE(builder.AddRenderer(input, states[0], *precise, columns.Buffer(), false, Vec3()));
     REQUIRE(builder.AddRenderer(input, states[1], *approximate, columns.Buffer(), false, Vec3()));
@@ -297,11 +297,67 @@ TEST(PlumeRender_SpriteBatchAutomatic) {
          render::RenderSpriteFacing::FaceCameraDistanceBlend},
     };
     for (usize index = 0; index < states.Size(); ++index) {
-        CHECK(states[index].sprite == static_cast<uint32>(index));
-        CHECK(states[index].alignment == expected[index].alignment);
-        CHECK(states[index].facing == expected[index].facing);
+        CHECK(states[index].index == static_cast<uint32>(index));
+        CHECK(states[index].sprite.alignment == expected[index].alignment);
+        CHECK(states[index].sprite.facing == expected[index].facing);
         CHECK(!states[index].hasValues);
     }
+}
+
+// PU7e1b: 렌더러 상태는 그리기 순서 차례로 서고(Mesh가 Sprite보다 앞인 시스템도), 종류와 종류 목록
+// 안 번호를 가진다. 행 자원 묶음 번호는 상태 번호다(PU7e2). 아직 그리지 않는 종류(Mesh)는
+// 렌더러마다 경고 한 줄이고 Sprite·Ribbon은 경고하지 않는다(10.21.2절).
+TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
+    constexpr const char* UndrawnWarning =
+        "Plume {Kind} renderer {Index} of {System}.{Emitter} is not drawn yet";
+    BatchLogs logs;
+    LogInstallScope installed(logs.logs);
+    PlumeDataSetLayout empty;
+    PlumeSpriteRendererProperties particles(TestAllocator());
+    SpriteBatchData data;
+    REQUIRE(data.Add(particles, empty, false) != nullptr);
+    REQUIRE(data.Add(particles, empty, false) != nullptr);
+    REQUIRE(data.data.ribbonRenderers.TryEmplaceBack(TestAllocator()));
+    REQUIRE(data.data.meshRenderers.TryEmplaceBack(TestAllocator()));
+    // 그리기 순서: Mesh 0, Sprite 1, Ribbon 0, Sprite 0.
+    PlumeRendererDrawSlot mesh;
+    mesh.kind = PlumeRendererKind::Mesh;
+    mesh.renderer = 2;
+    PlumeRendererDrawSlot ribbon;
+    ribbon.kind = PlumeRendererKind::Ribbon;
+    ribbon.renderer = 3;
+    Array<PlumeRendererDrawSlot>& order = data.data.rendererDrawOrder;
+    REQUIRE(order.Size() == 2);
+    const PlumeRendererDrawSlot first = order[0];
+    const PlumeRendererDrawSlot second = order[1];
+    order.Clear();
+    REQUIRE(order.TryPushBack(mesh));
+    REQUIRE(order.TryPushBack(second));
+    REQUIRE(order.TryPushBack(ribbon));
+    REQUIRE(order.TryPushBack(first));
+
+    Array<PlumeRendererState> states(TestAllocator());
+    REQUIRE(PlumeBuildRendererStates(data.data, true, states));
+    REQUIRE(states.Size() == 4);
+    CHECK(states[0].kind == PlumeRendererKind::Mesh);
+    CHECK(states[0].material.slot == 0);
+    CHECK(states[1].kind == PlumeRendererKind::Sprite);
+    CHECK(states[1].index == 1);
+    CHECK(states[1].material.slot == 1);
+    CHECK(states[2].kind == PlumeRendererKind::Ribbon);
+    CHECK(states[2].index == 0);
+    CHECK(states[2].material.slot == 2);
+    // 새 상태의 Ribbon 몫은 비어 있다(평활 0 — UE render state 다시 만들기와 같은 자리).
+    CHECK(!states[2].ribbon.hasData);
+    CHECK(states[2].ribbon.generatedTickSerial == 0);
+    CHECK(states[2].ribbon.smoothing.totalSegmentLength == 0.0f);
+    CHECK(states[2].ribbon.smoothing.angle == 0.0f);
+    CHECK(states[3].kind == PlumeRendererKind::Sprite);
+    CHECK(states[3].index == 0);
+    CHECK(states[3].material.slot == 3);
+
+    PlumeWarnUndrawnRenderers(data.data);
+    CHECK(logs.Count(UndrawnWarning) == 1);
 }
 
 // pixel coverage: 모드마다 켜짐·색 비율(Enabled는 0), Automatic은 머티리얼 blend로(없으면 끔),
@@ -350,13 +406,13 @@ TEST(PlumeRender_SpriteBatchPixelCoverage) {
     rgb->settings.pixelCoverageBlend = -1.0f;
     Array<PlumeRendererState> states(TestAllocator());
     REQUIRE(PlumeBuildRendererStates(data.data, true, states));
-    CHECK(states[0].pixelCoverage == PlumePixelCoverageMode::Automatic);
-    CHECK(states[0].pixelCoverageBlend == 1.0f);
-    CHECK(states[1].pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
-    CHECK(states[1].pixelCoverageBlend == 0.0f);
+    CHECK(states[0].sprite.pixelCoverage == PlumePixelCoverageMode::Automatic);
+    CHECK(states[0].sprite.pixelCoverageBlend == 1.0f);
+    CHECK(states[1].sprite.pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
+    CHECK(states[1].sprite.pixelCoverageBlend == 0.0f);
     REQUIRE(PlumeBuildRendererStates(data.data, false, states));
-    CHECK(states[0].pixelCoverage == PlumePixelCoverageMode::Disabled);
-    CHECK(states[1].pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
+    CHECK(states[0].sprite.pixelCoverage == PlumePixelCoverageMode::Disabled);
+    CHECK(states[1].sprite.pixelCoverage == PlumePixelCoverageMode::EnabledRgb);
 }
 
 // Emitter 소스 기본값: 입자 하나·값 복사 없음, binding Value는 기본값, Zero는 0, Default는 자리
@@ -399,10 +455,10 @@ TEST(PlumeRender_SpriteBatchDefaults) {
     sprite->drawOrder = FrontHint;
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
-    state.pixelCoverage = PlumePixelCoverageMode::EnabledA;
-    state.pixelCoverageBlend = 0.5f;
-    state.alignment = render::RenderSpriteAlignment::CustomAlignment;
-    state.facing = render::RenderSpriteFacing::FaceCameraPlane;
+    state.sprite.pixelCoverage = PlumePixelCoverageMode::EnabledA;
+    state.sprite.pixelCoverageBlend = 0.5f;
+    state.sprite.alignment = render::RenderSpriteAlignment::CustomAlignment;
+    state.sprite.facing = render::RenderSpriteFacing::FaceCameraPlane;
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Size,
                                 PlumeRendererParameterState::Value, Vec4(3.0f, 4.0f, 0.0f, 0.0f)));
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Color,
@@ -414,7 +470,7 @@ TEST(PlumeRender_SpriteBatchDefaults) {
 
     // world 공간: 위치 기본값은 원점 − tile × tile 크기(Position binding은 Default).
     const Vec3d origin(static_cast<double>(PlumeLwcTileSize) + 5.5, 6.0, -7.0);
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
         SpriteBatchInput(Span<PlumeRendererState>(&state, 1), origin);
     // Emitter 소스는 입자 0개 버퍼에서도 하나를 그린다.
@@ -523,7 +579,7 @@ TEST(PlumeRender_SpriteBatchParticleBindings) {
                                 PlumeRendererParameterState::Value, Vec4(1.0f, 2.0f, 3.0f, 4.0f)));
     REQUIRE(SpriteBatchSetValue(*sprite, state, PlumeSpriteLayoutSlot::Position,
                                 PlumeRendererParameterState::Value, Vec4(8.0f, 9.0f, 10.0f, 0.0f)));
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input =
         SpriteBatchInput(Span<PlumeRendererState>(&state, 1), Vec3d(100.0, 0.0, 0.0));
     REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
@@ -582,7 +638,7 @@ TEST(PlumeRender_SpriteBatchSkips) {
     REQUIRE(some.layout.AddVariable("Particles.Age", PlumeTypes::Float));
     REQUIRE(some.Fill(2));
 
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     const PlumeSpriteBatchInput input = SpriteBatchInput(states.View());
     const auto planned = [&](PlumeRendererState& state, const PlumeRuntimeSpriteRenderer& sprite,
                              const ParticleBuffer* buffer) noexcept {
@@ -648,7 +704,7 @@ TEST(PlumeRender_SpriteBatchFrameLimit) {
     PlumeRendererState state(TestAllocator());
     REQUIRE(SpriteBatchState(*sprite, 0, state));
     const PlumeSpriteBatchInput input = SpriteBatchInput(Span<PlumeRendererState>(&state, 1));
-    PlumeSpriteFrameBuilder builder(TestAllocator());
+    PlumeParticleFrameBuilder builder(TestAllocator());
     for (int32 copy = 0; copy < 3; ++copy) {
         REQUIRE(builder.AddRenderer(input, state, *sprite, columns.Buffer(), false, Vec3()));
     }
@@ -700,7 +756,7 @@ TEST(PlumeRender_SpriteBatchGolden) {
     FrameArena arenas[2] = {FrameArena(TestAllocator()), FrameArena(TestAllocator())};
     render::RenderParticleFrame frames[2];
     for (usize pass = 0; pass < 2; ++pass) {
-        PlumeSpriteFrameBuilder builder(TestAllocator());
+        PlumeParticleFrameBuilder builder(TestAllocator());
         REQUIRE(builder.AddRenderer(input, states[0], *first, columns.Buffer(), false, Vec3()));
         REQUIRE(builder.AddRenderer(input, states[1], *second, columns.Buffer(), false, Vec3()));
         bool overflow = false;

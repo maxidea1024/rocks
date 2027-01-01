@@ -17,6 +17,10 @@ public:
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
                                       void* data) const noexcept override;
 
+    // word 0–2는 offset xyz bit다(08.28.4절 — data는 더하지 않는다).
+    Result<void> WriteGpuWords(const void* instanceData, Span<uint32> words,
+                               Array<uint32>& data) const noexcept override;
+
     // 표본 점에 더하는 offset이다(UE OffsetFromSeed — x·y·z 세 칸).
     const float* Offset() const noexcept {
         return offset_;

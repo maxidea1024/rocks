@@ -64,6 +64,10 @@ constexpr uint64 AssetRequestDependency = 0x80;
 constexpr int32 AssetRequestSpawnNumber = 3;
 constexpr int32 AssetRequestMaxEvents = 5;
 constexpr int32 AssetRequestMinSpawn = 1;
+// 시뮬레이션 단계 id·묶음 반복 수다(08.32.3절).
+constexpr uint64 AssetRequestFirstStage = 0x91;
+constexpr uint64 AssetRequestSecondStage = 0x92;
+constexpr int32 AssetRequestStageLoops = 4;
 // 읽을 수 없는 property record byte다.
 constexpr uint8 AssetRequestCorruptByte = 0xFF;
 
@@ -561,6 +565,63 @@ TEST(PlumeCompiler_SystemAssetRequestEventHandlers) {
     CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::OutputNodeMissing) == 1);
     CHECK(SystemCount(compiled.Value(), PlumeCompileMessageCode::EmitterNotFound) == 1);
     CHECK(compiled.Value().messages.Size() == 2);
+}
+
+TEST(PlumeCompiler_SystemAssetRequestSimStages) {
+    // 이미터 버전의 시뮬레이션 단계는 꺼진 것까지 차례대로 요청에 들어가고(단계 값은 버전 원소를
+    // 가리킨다), output은 stageId가 단계 id인 ParticleSimulationStage 출력이다(없으면 빈 id).
+    // 묶음 반복은 버전 배열을 가리킨다(08.32.3절).
+    ScriptEnv env;
+    SystemEmitterDoc emitterDoc(env);
+    SystemDefaultChains(emitterDoc);
+    const Guid firstId = AssetRequestGuid(AssetRequestFirstStage);
+    const Guid secondId = AssetRequestGuid(AssetRequestSecondStage);
+    PlumeOutputNodeProperties properties(env.allocator);
+    properties.role = PlumeScriptRole::ParticleSimulationStage;
+    properties.stageId = firstId;
+    const Guid firstOutput = emitterDoc.doc.Add(PlumeNodeKind::Output, properties);
+
+    SystemDoc systemDoc(env);
+    AssetRequestScene scene;
+    REQUIRE(scene.ready);
+    const AssetRequestHandles handles = AssetRequestBuildAsset(scene, env, emitterDoc, systemDoc);
+    PlumeEmitterVersion* version = scene.At<PlumeEmitterVersion>(handles.exposed);
+    PlumeSimulationStage first(env.allocator);
+    first.id = firstId;
+    first.name = env.Intern("Pressure");
+    PlumeSimulationStage second(env.allocator);
+    second.id = secondId;
+    second.enabled = false;
+    REQUIRE(version->simStages.TryPushBack(Move(first)).IsOk());
+    REQUIRE(version->simStages.TryPushBack(Move(second)).IsOk());
+    PlumeSimStageLoop loop;
+    loop.stageNameStart = env.Intern("Pressure");
+    loop.stageNameEnd = env.Intern("Pressure");
+    loop.numLoops = AssetRequestStageLoops;
+    REQUIRE(version->simStageLoops.TryPushBack(loop).IsOk());
+
+    PlumeSystemCompileInputs inputs(env.registry);
+    REQUIRE(static_cast<bool>(
+        BuildPlumeSystemCompileRequest(scene.Objects(), handles.system, false, inputs)));
+    PlumeSystemCompileInputs moved = Move(inputs);
+    const PlumeSystemCompileRequest request = moved.Request();
+    REQUIRE(request.emitters.Size() == 1);
+    const PlumeSystemCompileEmitter& emitter = request.emitters[0];
+    REQUIRE(emitter.simStages.Size() == 2);
+    CHECK(emitter.simStages[0].stage == &version->simStages[0]);
+    CHECK(emitter.simStages[0].output == firstOutput);
+    CHECK(emitter.simStages[1].stage == &version->simStages[1]);
+    CHECK(emitter.simStages[1].output == Guid());
+    REQUIRE(emitter.simStageLoops.Size() == 1);
+    CHECK(emitter.simStageLoops.Data() == version->simStageLoops.View().Data());
+
+    // 자산 이미터는 CPU라 켜진 단계 하나만 SimulationStagesNotSupportedOnCpu다(꺼진 단계는 보지
+    // 않는다 — 8.32.4절 1항).
+    auto compiled = CompilePlumeSystem(request);
+    REQUIRE(static_cast<bool>(compiled));
+    CHECK(!compiled.Value().succeeded);
+    CHECK(SystemOnly(compiled.Value(), PlumeCompileMessageCode::SimulationStagesNotSupportedOnCpu,
+                     "Pressure"));
 }
 
 TEST(PlumeCompiler_SystemAssetRequestBadValues) {

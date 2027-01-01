@@ -44,4 +44,12 @@ PlumePortTickGroups PlumePortRuntime::TickGroups(const void* data) const noexcep
     return PlumePortTickGroups{};
 }
 
+Result<void> PlumePortRuntime::WriteGpuWords(const void* instanceData, Span<uint32> words,
+                                             Array<uint32>& data) const noexcept {
+    (void)instanceData;
+    (void)words;
+    (void)data;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 } // namespace rocks

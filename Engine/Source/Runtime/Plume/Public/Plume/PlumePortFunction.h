@@ -34,7 +34,7 @@ struct PlumePortFunction {
     // Experimental일 때 노드에 표시한다(UE ExperimentalMessage).
     PlumePortText experimentalMessage;
     uint32 version = 0;
-    PlumePortTargets targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu;
+    PlumePortTargets targets = PlumePortTargets::Cpu;
     uint32 roles = 0;
     PlumePortFunctionFlags flags = PlumePortFunctionFlags::Member;
 };
