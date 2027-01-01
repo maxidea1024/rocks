@@ -80,11 +80,14 @@ struct PlacedTryout {
     AssetEnv& env;
 };
 
+// actor root의 월드 x다. 배치의 자리는 앵커에 있어 상대 Transform에는 나타나지 않는다.
 double RootX(World& world, ObjectHandle actor) noexcept {
     double x = 0.0;
     CHECK(world.With<SubobjectActor>(actor, [&](SubobjectActor& value) noexcept {
         CHECK(world.With<SceneComponent>(value.Root(), [&x](SceneComponent& root) noexcept {
-            x = root.RelativeTransform().translation.x;
+            auto at = root.TryWorldTransform();
+            CHECK(at);
+            x = at ? at.Value().translation.x : 0.0;
         }));
     }));
     return x;
