@@ -1,9 +1,12 @@
 #include "PrefabEditService.h"
+#include "PlacedPrefabLookup.h"
+#include "PlacedPrefabStructure.h"
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabSpawn.h>
 #include <Prefab/PrefabSubsystem.h>
 #include <PrefabEditor/PrefabInheritedText.h>
@@ -64,9 +67,10 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
         return Result<Out>::Failure(made.Error());
     }
 
-    auto sync = PrefabPlacementSync::Create(
-        allocator, *subsystem.Placements(),
-        PrefabPlacementInputs{&PrefabEditService::FillInput, made.Value().Get()});
+    auto sync = PrefabPlacementSync::Create(allocator, *subsystem.Placements(),
+                                            PrefabPlacementInputs{&PrefabEditService::FillInput,
+                                                                  made.Value().Get(),
+                                                                  &PrefabEditService::NoteIssues});
     if (!sync) {
         return Result<Out>::Failure(sync.Error());
     }
@@ -85,7 +89,11 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
 PrefabEditService::PrefabEditService(Allocator& allocator, PrefabWorld& prefabs,
                                      TransactionHistory& history) noexcept
     : allocator_(allocator), prefabs_(prefabs), rules_(prefabs), marks_(allocator, prefabs),
-      recorder_(allocator, prefabs, marks_, history) {
+      recorder_(allocator, prefabs, marks_, history), issues_(allocator) {
+}
+
+bool PrefabEditService::CanEdit(ObjectHandle object) const noexcept {
+    return detail::PlacedEditIssue(prefabs_.GetWorld(), object) == CommandIssue::None;
 }
 
 CommandIssue PrefabEditService::FieldIssue(ObjectHandle object,
@@ -223,6 +231,56 @@ Result<void> PrefabEditService::FillInput(PrefabInstanceId instance,
 
     input.explicitOverrides = marks.Value();
     return Result<void>::Success();
+}
+
+void PrefabEditService::NoteIssues(Span<const PrefabPlacementIssue> issues, void* user) noexcept {
+    PrefabEditService& self = *static_cast<PrefabEditService*>(user);
+    self.issues_.Clear();
+    for (const PrefabPlacementIssue& issue : issues) {
+        const PrefabInstanceRecord* record = self.prefabs_.FindInstance(issue.instance);
+        if (record == nullptr) {
+            continue;
+        }
+
+        const bool blocks = issue.error != ErrorCode::None;
+        if (blocks && self.NoteOutsideHolders(*record, issue.override.code)) {
+            continue;
+        }
+
+        PlacedPrefabIssue noted;
+        noted.key = record->key;
+        noted.code = issue.override.code;
+        noted.blocksSave = blocks;
+        const Span<const PrefabArchetypePath> paths = record->archetype->Paths();
+        if (issue.override.node != Guid{} && issue.override.path < paths.Size()) {
+            auto node = FindPrefabNode(self.prefabs_, issue.instance,
+                                       paths[issue.override.path].path.View(), issue.override.node);
+            noted.node = node ? node.Value() : ObjectHandle{};
+        }
+
+        // 할당에 실패하면 목록이 짧아질 뿐이다. 저장의 결과와 로그는 그대로다.
+        (void)self.issues_.TryPushBack(noted);
+    }
+}
+
+bool PrefabEditService::NoteOutsideHolders(const PrefabInstanceRecord& record,
+                                           AssetDiagnosticCode code) noexcept {
+    World& world = prefabs_.GetWorld();
+    Array<ObjectHandle> nodes(allocator_);
+    const detail::PlacedPrefabTarget target{record.key, record.level, record.instanceGuid};
+    if (!detail::AppendInstanceNodes(world, prefabs_, target, nodes)) {
+        return false;
+    }
+
+    bool any = false;
+    for (const ObjectHandle node : nodes) {
+        if (rules_.HoldsOutsideReference(node)) {
+            any =
+                issues_.TryPushBack(PlacedPrefabIssue{record.key, node, code, true}).IsOk() || any;
+        }
+    }
+
+    return any;
 }
 
 } // namespace rocks::editor

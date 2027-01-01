@@ -46,6 +46,7 @@ struct KeptPlacedPrefab {
     AssetId prefab{};
     // 레벨 좌표다.
     Transform transform{};
+    Guid folder;
 };
 
 PlacedPrefabServices FindPlacedPrefabServices(const World& world) noexcept;

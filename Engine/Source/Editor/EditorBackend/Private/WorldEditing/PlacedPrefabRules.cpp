@@ -201,26 +201,39 @@ bool PlacedPrefabRules::HoldsOutsideReference(ObjectHandle object,
         }
     }
 
-    OutsideSearch search{*this, object};
-    if (listed) {
-        ObjectRecordReferences references;
-        references.number = &NoteTarget;
-        references.user = &search;
-        ObjectRecordOptions options;
-        options.skipFields = skipped.View();
-        auto record = EncodeObjectRecord(prefabs_.GetAllocator(), world.Objects(), world.Access(),
-                                         object, references, options);
-        listed = record ? Result<void>::Success() : Result<void>::Failure(record.Error());
-    }
-
-    if (!listed) {
+    auto found =
+        listed ? FindOutside(object, skipped.View()) : Result<bool>::Failure(listed.Error());
+    if (!found) {
         Log::Warning(LogEditorBackend,
                      "The references of an edited prefab instance could not be checked ({Error}); "
                      "saving the level refuses a reference to an object outside the instance",
-                     ErrorCodeName(listed.Error()));
+                     ErrorCodeName(found.Error()));
     }
 
-    return search.found;
+    return found && found.Value();
+}
+
+bool PlacedPrefabRules::HoldsOutsideReference(ObjectHandle object) const noexcept {
+    auto found = FindOutside(object, {});
+    return found && found.Value();
+}
+
+Result<bool> PlacedPrefabRules::FindOutside(ObjectHandle object,
+                                            Span<const Guid> skipped) const noexcept {
+    World& world = prefabs_.GetWorld();
+    OutsideSearch search{*this, object};
+    ObjectRecordReferences references;
+    references.number = &NoteTarget;
+    references.user = &search;
+    ObjectRecordOptions options;
+    options.skipFields = skipped;
+    auto record = EncodeObjectRecord(prefabs_.GetAllocator(), world.Objects(), world.Access(),
+                                     object, references, options);
+    if (!record && !search.found) {
+        return Result<bool>::Failure(record.Error());
+    }
+
+    return Result<bool>::Success(search.found);
 }
 
 } // namespace rocks::editor::detail

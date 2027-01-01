@@ -93,8 +93,8 @@ public:
     }
 
     // 놓은 prefab 인스턴스의 값 편집을 물어볼 곳을 건다(null이면 뗀다). 걸면 잠근 문서도 레벨이
-    // 저장할 수 있는 값 편집은 받고, 인스턴스의 기본값은 원형의 값이 된다. 구조 편집은 여전히
-    // 거부한다. 걸린 동안 산다(문서가 먼저 사라지면 뗄 필요가 없다).
+    // 저장할 수 있는 편집은 받고, 인스턴스의 기본값은 원형의 값이 된다. 걸린 동안 산다(문서가 먼저
+    // 사라지면 뗄 필요가 없다).
     void SetPlacedPrefabValues(detail::PlacedPrefabValues* values) noexcept {
         placedValues_ = values;
     }
@@ -124,8 +124,8 @@ public:
 
     // 놓은 prefab 인스턴스의 객체를 고치지 못하게 잠근다(Docs/Design/Prefab/38-Pf10Stages.ko.md
     // 16.45.16절). 잠그면 명령은 CommandIssue::PlacedPrefab으로 거부하고, 명령을 지나지 않는
-    // EditObjects·InteractiveEdit도 Unsupported다. SetPlacedPrefabValues가 걸려 있으면 값 편집은
-    // 저장하지 못하는 것만 거부한다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
+    // EditObjects·InteractiveEdit도 Unsupported다. SetPlacedPrefabValues가 걸려 있으면 저장하지
+    // 못하는 것만 거부한다. 되돌리기와 전파는 막지 않는다. 기본은 잠그지
     // 않는다. EditorLevelSession이 연 레벨에서만 켠다.
     void SetPlacedPrefabsLocked(bool locked) noexcept;
 
@@ -133,7 +133,7 @@ public:
         return placedPrefabsLocked_;
     }
 
-    // 잠근 인스턴스의 객체면 PlacedPrefab이다.
+    // 잠근 인스턴스의 객체인데 고쳐 저장할 수 없으면 PlacedPrefab이다.
     CommandIssue TargetIssue(ObjectHandle object) const noexcept override;
     CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept override;
     CommandIssue ValueIssue(ObjectHandle object, const FieldValue& value) const noexcept override;

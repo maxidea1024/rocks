@@ -218,6 +218,9 @@
     "EditorFramework.EditRefused.PlacedPrefab": {
       "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
     },
+    "EditorFramework.EditRefused.PlacedPrefabAttachment": {
+      "source": "Only components inside one prefab instance can be attached to each other."
+    },
     "EditorFramework.EditRefused.PlacedPrefabEvent": {
       "source": "The level cannot save event bindings of a prefab instance yet."
     },
@@ -226,6 +229,9 @@
     },
     "EditorFramework.EditRefused.PlacedPrefabReference": {
       "source": "A prefab instance cannot refer to an object outside itself yet. The value was not changed."
+    },
+    "EditorFramework.EditRefused.PlacedPrefabRoot": {
+      "source": "This actor of the prefab instance has no root component. Add one in the prefab."
     },
     "EditorFramework.EditRefused.PlacedPrefabTransform": {
       "source": "The placement of the prefab instance sets this transform. Move the instance instead."

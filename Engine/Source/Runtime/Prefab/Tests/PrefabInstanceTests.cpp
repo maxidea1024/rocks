@@ -1,5 +1,6 @@
 #include "PrefabInstanceTestScene.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 // 추적 프리팹 인스턴스 장부 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.5절 PF5c): 추적
 // spawn의 항목·노드 조회·Actor 소속, 마지막 Actor와 함께 사라지는 항목·낡은 id, hook 구간 실패,
 // override 집합 깊은 사본, 앵커(14.6절 PF5d2 — 최상위 root relative 보존·비균일 scale·배치 이동).

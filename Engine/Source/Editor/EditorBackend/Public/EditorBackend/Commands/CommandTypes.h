@@ -74,8 +74,8 @@ enum class CommandIssue : uint8 {
     InvalidValue,
     // 문서 고유 검증(EditDocument::CheckEdit).
     DocumentRule,
-    // 대상이 레벨에 놓은 prefab 인스턴스의 객체다(IsPlacedPrefabObject). 아직 레벨에서 고칠 수
-    // 없다.
+    // 대상이 레벨에 놓은 prefab 인스턴스의 객체다(IsPlacedPrefabObject). 그 인스턴스나
+    // 대상에는 이 편집을 할 수 없다.
     PlacedPrefab,
     // 놓은 인스턴스에서 고칠 수 없는 값이다(레벨이 저장하지 못한다 — Docs/Design/Prefab/
     // 38-Pf10Stages.ko.md 16.45.17절 "막기(E8)"). 차례로 최상위 루트의 자리(인스턴스를 통째로
@@ -85,6 +85,10 @@ enum class CommandIssue : uint8 {
     PlacedPrefabIdentity,
     PlacedPrefabReference,
     PlacedPrefabEvent,
+    // 놓은 인스턴스에서 받지 않는 부착이다: 인스턴스 밖과의 부착, 안쪽 Actor의 루트.
+    PlacedPrefabAttachment,
+    // 놓은 인스턴스의 루트 없는 Actor에 SceneComponent를 더하려 했다(새 루트가 된다).
+    PlacedPrefabRoot,
 };
 
 // 명령 머리다(18.5절). transactionId가 0이면 명령이 자기 범위를 연다(열린 Transaction이 있으면 그

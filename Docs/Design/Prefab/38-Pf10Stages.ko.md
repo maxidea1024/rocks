@@ -381,9 +381,9 @@ public:
 - 밖의 참조를 `EditDocument::CheckEdit`로만 막을 수 없다. 이것을 부르는 명령은 셋뿐이고, 배열·struct·참조 지정 명령과 에이전트의 쓰기(`EditFields`)는 지나지 않는다. 도구가 부르는 `EditObjects`도 지나지 않는다. 모든 값 쓰기가 지나는 `EditObjects`에서 막으면 빠지는 곳이 없다.
 - 되쓰기는 끌기 취소와 같은 길이다. 여러 객체를 함께 쓰면 거부한 객체만 돌아가고, 끄는 동안의 거부는 바로 앞 갱신의 값으로 돌아간다. 참조를 담을 수 없는 필드는 `ChecksResult`가 거짓이라 비용이 없다.
 - 넣을 값을 미리 아는 명령(참조 지정)은 쓰기 전에 같은 판정으로 거부한다. 끌어 놓기와 고르는 목록은 이것으로 미리 알린다.
-- 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 노드인지 `LastPlacedPrefabIssues`로 알린다(PF10b8).
-- 까닭은 대상과 경로로 묻는다(`EditDocument::FieldIssue`, 넣을 값은 `ValueIssue`). 구조 명령이 묻는 `TargetIssue`는 b8까지 인스턴스를 통째로 막는다. `CommandIssue`에 자리, 이름과 폴더, 밖의 참조, 이벤트를 더한다(부착은 b8). 쓴 뒤에 거부한 값은 확정한 편집마다 한 번 `OnEditRefused`로 알린다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 보고, 되돌리기만 되는 자리에는 화살표를 남긴다.
-- 레벨을 고치는 단추(`PressButton`)는 무엇을 바꿀지 미리 알 수 없어 b8까지 막는다.
+- 코드가 `EditObjects` 밖에서 만든 밖의 참조는 지금처럼 저장이 거부한다. 어느 인스턴스의 어느 객체인지 `EditorLevelSession::PlacedPrefabIssues`로 알린다. 저장이 실패하면 밖을 가리키는 객체를 모두 찾아 적는다.
+- 까닭은 대상과 경로로 묻는다(`EditDocument::FieldIssue`, 넣을 값은 `ValueIssue`). 구조 명령이 묻는 `TargetIssue`는 저장할 수 없는 인스턴스만 통째로 막는다. `CommandIssue`에 자리, 이름과 폴더, 밖의 참조, 이벤트를 더한다(부착은 b8). 쓴 뒤에 거부한 값은 확정한 편집마다 한 번 `OnEditRefused`로 알린다. Inspector의 읽기 전용(`PlacedPrefabGate`)도 경로를 보고, 되돌리기만 되는 자리에는 화살표를 남긴다.
+- 레벨을 고치는 단추(`PressButton`)는 무엇을 바꿀지 미리 알 수 없다. b8까지 막고 그 뒤로는 받는다. 단추가 만든 밖의 참조는 저장이 거부하고 그 객체를 알린다.
 - 물어볼 서비스가 없는 문서는 값 편집도 모두 막는다.
 
 **옮기기(E4).** 단계 `PlacedPrefabMoveRecord`는 열쇠와 앞뒤 World Transform을 쥔다. 여러 개를 옮겨도 하나다. 처음 편집에서 하나가 실패하면 앞서 옮긴 것을 되돌린다.
@@ -392,7 +392,14 @@ public:
 - 옮겨 놓은 Level에서도 shear 검사는 필요 없다(37장 16.45.8절).
 - "Keep simulation changes"는 최상위 루트가 앵커에서 움직인 만큼을 배치의 Transform으로 바꾼다. 루트가 여럿이고 서로 다르게 움직였으면 옮기지 않고 그 수를 알린다(`SimulationChanges::unevenPrefabs`). Actor 하나만 골라도 모든 루트를 본다. 인스턴스인지는 `IsPlacedPrefabObject`로 가린다. 안의 값은 보통 편집처럼 쓰여 override가 된다.
 
-**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계는 앞뒤 값을 쥔다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.
+**구조 편집의 판정(PF10b8).** `PlacedPrefabStructure`가 명령과 기록 함수의 답을 함께 준다. 레벨이 추적하지 않는 인스턴스는 저장할 수 없으므로 모두 `PlacedPrefab`이다.
+- 부착은 한 인스턴스 안의, Actor의 루트가 아닌 컴포넌트끼리만 받는다. 나머지는 `PlacedPrefabAttachment`다. 안쪽 Actor의 루트도 여기에 든다.
+- 루트가 없는 Actor에 더하는 SceneComponent는 `PlacedPrefabRoot`다.
+- 지우기 명령은 고른 Actor가 속한 인스턴스 전체를 지울 것으로 넓힌다. 그래야 같은 인스턴스의 컴포넌트를 함께 골라도 두 번 지우지 않고, 사라질 Actor가 선택에 남지 않는다.
+- 클래스가 선언한 컴포넌트는 펼친 뒤에도 `ClassSubobject`라 보통 Actor와 같은 검사가 지우기를 막는다.
+- 복제는 그 컴포넌트와 아래 객체의 바인딩을 모두 본다.
+
+**이름과 폴더(E10).** `PrefabPlacement`에 EditorOnly `label`과 `folderId`를 더한다. `SpawnPrefabParams`, `PrefabInstanceRecord`, 수집, 보관 원소의 사본(`CopyPlacementValue`, `KeepPlacement`)도 나른다. 쿠킹에서는 빠진다. `SetPlacedPrefabLabelRecorded`와 `SetPlacedPrefabFolderRecorded`가 바꾸고 단계(`PlacedPrefabListingRecord`)는 앞뒤 값을 쥔다. Actor의 폴더를 묻는 곳은 `ActorFolders::FolderOf`를 쓴다. 인스턴스의 Actor면 배치의 폴더를 준다. Outliner에서 Actor 하나를 옮겨도 인스턴스가 통째로 옮겨 가고 안쪽 부착은 그대로다. 폴더를 지우면 안의 인스턴스는 보통 Actor처럼 남은 가장 가까운 조상으로 옮긴다. 인스턴스 복제는 두 값을 그대로 옮기고(이름 규칙은 PF10d), 한 층 풀기로 남은 안쪽 인스턴스는 바깥 인스턴스의 폴더에 남는다.
 
 **구현 순서.** 커밋마다 시험을 함께 넣고 트렁크에는 한 번에 들어간다. 문지기는 b6의 셋째 몫에서 값 편집을, b8에서 구조 편집을 연다.
 

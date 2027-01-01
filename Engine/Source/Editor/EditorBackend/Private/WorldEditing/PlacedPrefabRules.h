@@ -34,7 +34,13 @@ public:
     // items가 쓴 필드가 지금 인스턴스 밖의 객체를 가리키는지다.
     bool HoldsOutsideReference(ObjectHandle object, Span<const EditItem> items) const noexcept;
 
+    // object의 저장하는 필드 가운데 하나라도 인스턴스 밖의 객체를 가리키는지다.
+    bool HoldsOutsideReference(ObjectHandle object) const noexcept;
+
 private:
+    // skipped(필드 id)를 뺀 저장하는 필드에서 밖의 참조를 찾는다. 오류: 읽기와 할당의 오류.
+    Result<bool> FindOutside(ObjectHandle object, Span<const Guid> skipped) const noexcept;
+
     // object가 부착 부모 없는 루트 컴포넌트인지다. 그 자리는 배치의 Transform이 정한다.
     bool IsTopRoot(ObjectHandle object) const noexcept;
 

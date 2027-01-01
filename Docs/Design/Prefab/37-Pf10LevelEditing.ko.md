@@ -164,13 +164,14 @@ Result<void> MovePlacedPrefabsRecorded(TransactionHistory& history, World& world
 Result<void> RemovePlacedPrefabsRecorded(TransactionHistory& history, World& world,
                                          Span<const Guid> keys) noexcept;
 
-// 저장을 막거나 저장이 버린 것을 인스턴스마다 알린다(저장 결과 창이 쓴다).
+// 저장을 막았거나 저장이 버린 것 하나다. 마지막 기록의 것을 EditorLevelSession::
+// PlacedPrefabIssues()가 준다(저장 결과 창이 쓴다).
 struct PlacedPrefabIssue {
     Guid key;
     ObjectHandle node{};
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    bool blocksSave = false;
 };
-Span<const PlacedPrefabIssue> LastPlacedPrefabIssues(const World& world) noexcept;
 ```
 
 - 인스턴스는 `PrefabInstanceId`가 아니라 열쇠(`PrefabInstanceRecord::key`)로 주고받는다. id는 되살릴 때마다 바뀌고 열쇠는 그대로다.

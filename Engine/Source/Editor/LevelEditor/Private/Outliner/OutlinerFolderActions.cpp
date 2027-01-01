@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -72,10 +73,11 @@ CommandResult CreateAndClear(const OutlinerEditTarget& target, uint64 revision, 
     return last;
 }
 
-// actor의 폴더 id다(읽지 못하면 영 — 뒤의 명령이 대상을 검사한다).
-Guid FolderOf(World& world, ObjectHandle actor) noexcept {
-    auto folder = world.With<Actor>(actor, [](Actor& value) noexcept { return value.FolderId(); });
-    return folder ? folder.Value() : Guid{};
+// actor를 폴더로 옮기면 부착 부모에서 떼는지다. 놓은 prefab 인스턴스는 안쪽 부착을 둔 채 통째로
+// 옮긴다.
+bool LeavesAttachParent(World& world, ObjectHandle actor) noexcept {
+    return FindPlacedPrefab(world, actor).key == Guid{} &&
+           !AttachParentActor(world, actor).IsNull();
 }
 
 // value가 든 처음 차례다(ActorFolderSources가 준 것이라 늘 있다).
@@ -254,8 +256,8 @@ CommandResult OutlinerFolderActions::MoveTo(const OutlinerEditTarget& target, ui
     bool leavesFolder = false;
     bool attached = false;
     for (const ObjectHandle actor : sources.Actors()) {
-        leavesFolder = leavesFolder || FolderOf(*target.world, actor) != Guid{};
-        attached = attached || !AttachParentActor(*target.world, actor).IsNull();
+        leavesFolder = leavesFolder || ActorFolders::FolderOf(*target.world, actor) != Guid{};
+        attached = attached || LeavesAttachParent(*target.world, actor);
     }
 
     return attached && !leavesFolder
@@ -279,7 +281,8 @@ OutlinerFolderDropCheck OutlinerFolderActions::CheckDrop(Allocator& allocator, W
                     .subject = static_cast<uint32>(index)};
         }
 
-        if (IsPlacedPrefabObject(world, actors[index])) {
+        if (IsPlacedPrefabObject(world, actors[index]) &&
+            FindPlacedPrefab(world, actors[index]).key == Guid{}) {
             return {.issue = ActorFolderMoveIssue::PlacedPrefab,
                     .subject = static_cast<uint32>(index)};
         }
@@ -303,8 +306,8 @@ OutlinerFolderDropCheck OutlinerFolderActions::CheckDrop(Allocator& allocator, W
     }
 
     for (const ObjectHandle actor : sources.Actors()) {
-        moves =
-            moves || !AttachParentActor(world, actor).IsNull() || FolderOf(world, actor) != parent;
+        moves = moves || LeavesAttachParent(world, actor) ||
+                ActorFolders::FolderOf(world, actor) != parent;
     }
 
     if (moves) {

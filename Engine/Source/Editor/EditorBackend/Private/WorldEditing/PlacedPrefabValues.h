@@ -14,6 +14,10 @@ namespace rocks::editor::detail {
 // 소유 스레드 전용이다.
 class PlacedPrefabValues {
 public:
+    // object의 인스턴스를 고쳐 저장할 수 있는지다. 레벨이 기록으로 추적하지 않는 인스턴스면
+    // 거짓이다.
+    virtual bool CanEdit(ObjectHandle object) const noexcept = 0;
+
     // 놓은 인스턴스의 객체 object에서 query 자리를 고치지 못하는 까닭이다. None이면 고쳐도 된다.
     virtual CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept = 0;
 

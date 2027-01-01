@@ -5,8 +5,10 @@
 #include "PlacedPrefabRules.h"
 #include "PlacedPrefabValues.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <EditorBackend/WorldEditing/PlacedPrefabIssue.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 
 namespace rocks {
@@ -51,6 +53,12 @@ public:
         return *sync_;
     }
 
+    // 마지막으로 배치를 기록할 때(저장이나 Tryout의 복제) 만난 것이다.
+    Span<const PlacedPrefabIssue> Issues() const noexcept {
+        return issues_.View();
+    }
+
+    bool CanEdit(ObjectHandle object) const noexcept override;
     CommandIssue FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept override;
     CommandIssue ValueIssue(ObjectHandle object, const FieldValue& value) const noexcept override;
     bool ChecksResult(ObjectHandle object, Span<const EditItem> items) const noexcept override;
@@ -65,6 +73,11 @@ private:
     static Result<void> FillInput(PrefabInstanceId instance, const PrefabInstanceRecord& record,
                                   PrefabPlacementCaptureInput& input, void* user) noexcept;
 
+    static void NoteIssues(Span<const PrefabPlacementIssue> issues, void* user) noexcept;
+
+    // record의 인스턴스에서 밖의 객체를 가리키는 객체를 issues_에 더한다. 하나도 없으면 거짓이다.
+    bool NoteOutsideHolders(const PrefabInstanceRecord& record, AssetDiagnosticCode code) noexcept;
+
     // object가 원형 노드인 인스턴스다. 아니면 null이다.
     const PrefabInstanceRecord* FindNodeInstance(ObjectHandle object) const noexcept;
 
@@ -73,6 +86,7 @@ private:
     detail::PlacedPrefabRules rules_;
     detail::PrefabMarkStore marks_;
     detail::PrefabMarkRecorder recorder_;
+    Array<PlacedPrefabIssue> issues_;
     // 표지를 읽으므로 먼저 부순다.
     UniquePtr<PrefabPlacementSync> sync_;
 };

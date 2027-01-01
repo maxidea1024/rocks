@@ -3,6 +3,7 @@
 #include <Core/Guid.h>
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabOverrideIssue.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/LevelTransform.h>
 #include <World/World.h>
@@ -202,6 +203,43 @@ Result<void> PrefabPlacementSync::FillCaptureInput(PrefabInstanceId instance,
     return inputs_.fill(instance, record, input, inputs_.user);
 }
 
+Result<void> PrefabPlacementSync::CaptureOne(PrefabInstanceId id, PrefabPlacement& out,
+                                             Array<PrefabPlacementIssue>& found) noexcept {
+    PrefabWorld& prefabs = placements_->Prefabs();
+    const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Array<PrefabOverrideIssue> issues(allocator_);
+    AssetDiagnostic failure;
+    PrefabPlacementCaptureInput input;
+    auto captured = FillCaptureInput(id, *record, input);
+    if (captured) {
+        captured = CapturePrefabPlacement(prefabs, id, input, out, &issues, &failure);
+    }
+
+    LogPrefabOverrideIssues(record->asset, issues.View());
+    for (const PrefabOverrideIssue& issue : issues) {
+        if (auto pushed = found.TryPushBack(PrefabPlacementIssue{id, issue, ErrorCode::None});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    if (!captured) {
+        PrefabPlacementIssue issue;
+        issue.instance = id;
+        issue.override.code = failure.code;
+        issue.error = captured.Error();
+        if (auto pushed = found.TryPushBack(issue); !pushed) {
+            return pushed;
+        }
+    }
+
+    return captured;
+}
+
 Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSyncPurpose purpose,
                                           Array<InstancedStruct<>>& out) noexcept {
     // 저장·Tryout 복제가 같은 기록을 쓴다(29장 16.37.3절 B9 1 — 목적별 거부 없음).
@@ -221,30 +259,35 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSync
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 실패한 인스턴스를 모두 알리려고 끝까지 본다(할당 실패는 바로 끝낸다).
+    Array<PrefabPlacementIssue> found(self.allocator_);
+    Result<void> failed = Result<void>::Success();
     for (const PrefabInstanceId id : ids) {
-        const PrefabInstanceRecord* record = prefabs.FindInstance(id);
-        if (record == nullptr) {
-            return Result<void>::Failure(ErrorCode::StaleHandle);
-        }
-
-        PrefabPlacementCaptureInput input;
-        if (auto filled = self.FillCaptureInput(id, *record, input); !filled) {
-            return filled;
-        }
-
         InstancedStruct<> element;
         if (auto emplaced = element.Emplace<PrefabPlacement>(types, self.allocator_); !emplaced) {
             return emplaced;
         }
 
-        PrefabPlacement& placement = *element.Get<PrefabPlacement>();
-        if (auto captured = CapturePrefabPlacement(prefabs, id, input, placement); !captured) {
+        auto captured = CaptureOne(id, *element.Get<PrefabPlacement>(), found);
+        if (!captured && captured.Error() == ErrorCode::OutOfMemory) {
             return captured;
         }
 
-        if (auto pushed = made.TryPushBack(Move(element)); !pushed) {
-            return pushed;
+        if (!captured) {
+            failed = failed ? Move(captured) : Move(failed);
+        } else if (failed) {
+            if (auto pushed = made.TryPushBack(Move(element)); !pushed) {
+                return pushed;
+            }
         }
+    }
+
+    if (inputs_.report != nullptr) {
+        inputs_.report(found.View(), inputs_.user);
+    }
+
+    if (!failed) {
+        return failed;
     }
 
     // spawn에 실패해 보관한 원소를 원래 byte 그대로 함께 낸다(Docs/Design/Prefab 16.6a절). 레벨

@@ -2,6 +2,7 @@
 
 #include "StructuralEntry.h"
 
+#include <Base/Compiler.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <EditorBackend/WorldEditing/PlacedPrefab.h>
@@ -133,6 +134,9 @@ Result<void> AppendKeptPlacements(const World& world, const PrefabLevelPlacement
                                          placement->instanceGuid};
         kept.prefab = placement->prefab.asset;
         kept.transform = placement->transform;
+#if ROCKS_WITH_EDITOR_DATA
+        kept.folder = placement->folderId;
+#endif
         (void)out.TryPushBack(kept); // 예약했다
     }
 

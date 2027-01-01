@@ -151,6 +151,22 @@ ROCKS_PREFAB_API Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs,
                                                          PrefabInstanceId instance,
                                                          const Transform& transform) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+// 추적 항목의 편집기 이름과 레벨 폴더를 바꾼다(PrefabInstanceRecord::label·folderId — 다음 수집이
+// 배치에 적는다). Actor는 바꾸지 않는다. Game 스레드에서 부른다.
+//
+// 오류: 추적하지 않은 spawn의 id Unsupported, 낡은 id StaleHandle, 할당 실패 OutOfMemory. 실패하면
+// 아무것도 바뀌지 않는다.
+//
+// 사용 예:
+//   if (auto set = SetPrefabInstanceListing(prefabs, id, "North gate", folder); !set) {
+//       return set;
+//   }
+ROCKS_PREFAB_API Result<void> SetPrefabInstanceListing(PrefabWorld& prefabs,
+                                                       PrefabInstanceId instance, StringView label,
+                                                       const Guid& folder) noexcept;
+#endif
+
 ROCKS_PREFAB_API Result<ObjectHandle>
 FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance, const Guid& node) noexcept;
 

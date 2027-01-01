@@ -1639,6 +1639,23 @@ struct PrefabSpawnAccess {
         return Result<void>::Success();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    static Result<void> SetListing(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                   StringView label, const Guid& folder) noexcept {
+        if (prefabs.FindInstance(instance) == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        PrefabInstanceRecord& record = *prefabs.instances_[instance.slot - 1].record;
+        if (auto named = record.label.TryAssign(label); !named) {
+            return named;
+        }
+
+        record.folderId = folder;
+        return Result<void>::Success();
+    }
+#endif
+
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
     // overrides 집합마다 검증을 한 번 한다(13.6절 1 — 같은 포인터는 앞 인스턴스가 봤다: seen).
     // failure는 검증 진단을 받는다.
@@ -2263,6 +2280,14 @@ Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs, PrefabInstanceId i
 
     return PrefabSpawnAccess::MoveInstance(prefabs, instance, transform);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SetPrefabInstanceListing(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                      StringView label, const Guid& folder) noexcept {
+    return instance.IsValid() ? PrefabSpawnAccess::SetListing(prefabs, instance, label, folder)
+                              : Result<void>::Failure(ErrorCode::Unsupported);
+}
+#endif
 
 Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
                                     const Guid& node) noexcept {

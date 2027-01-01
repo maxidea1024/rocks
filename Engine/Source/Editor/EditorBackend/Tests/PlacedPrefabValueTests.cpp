@@ -329,11 +329,11 @@ TEST(PlacedPrefabValue_RefusesPlacementFields) {
           CommandIssue::PlacedPrefabIdentity);
     CHECK(scene.FieldIssue(scene.Part(), "setting", committed) == CommandIssue::None);
 
-    // 구조 편집은 아직 통째로 막는다.
-    CHECK(scene.Document().TargetIssue(actor) == CommandIssue::PlacedPrefab);
+    CHECK(scene.Document().TargetIssue(actor) == CommandIssue::None);
 
-    // 물어볼 곳이 없으면 값 편집도 모두 막는다.
+    // 물어볼 곳이 없으면 모두 막는다.
     scene.Document().SetPlacedPrefabValues(nullptr);
+    CHECK(scene.Document().TargetIssue(actor) == CommandIssue::PlacedPrefab);
     CHECK(scene.FieldIssue(scene.Part(), "setting", committed) == CommandIssue::PlacedPrefab);
 }
 

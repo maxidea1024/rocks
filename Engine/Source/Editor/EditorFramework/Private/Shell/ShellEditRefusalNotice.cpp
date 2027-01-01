@@ -41,6 +41,14 @@ constexpr TextLiteral PlacedEventRefusalText =
     Loc("EditorFramework.EditRefused.PlacedPrefabEvent",
         "The level cannot save event bindings of a prefab instance yet.");
 
+constexpr TextLiteral PlacedAttachmentRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabAttachment",
+        "Only components inside one prefab instance can be attached to each other.");
+
+constexpr TextLiteral PlacedRootRefusalText =
+    Loc("EditorFramework.EditRefused.PlacedPrefabRoot",
+        "This actor of the prefab instance has no root component. Add one in the prefab.");
+
 // 사용자에게 알릴 까닭의 글이다. 알리지 않는 까닭이면 빈 Text다.
 Text RefusalTextOf(CommandIssue issue) noexcept {
     switch (issue) {
@@ -54,6 +62,10 @@ Text RefusalTextOf(CommandIssue issue) noexcept {
         return Text(PlacedReferenceRefusalText);
     case CommandIssue::PlacedPrefabEvent:
         return Text(PlacedEventRefusalText);
+    case CommandIssue::PlacedPrefabAttachment:
+        return Text(PlacedAttachmentRefusalText);
+    case CommandIssue::PlacedPrefabRoot:
+        return Text(PlacedRootRefusalText);
     default:
         return Text{};
     }

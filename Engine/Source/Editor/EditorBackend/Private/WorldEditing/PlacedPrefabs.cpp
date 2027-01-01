@@ -10,6 +10,7 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Object/ObjectRegistry.h>
@@ -216,6 +217,9 @@ PlacedPrefab Describe(const PrefabInstanceRecord& record) noexcept {
     placed.key = record.key;
     placed.prefab = record.asset;
     placed.transform = record.transform;
+#if ROCKS_WITH_EDITOR_DATA
+    placed.folder = record.folderId;
+#endif
     return placed;
 }
 
@@ -377,6 +381,7 @@ Result<void> ListPlacedPrefabs(const World& world, ObjectHandle level,
         placed.transform = moved ? ApplyLevelTransformTo(levelTransform.Value(), entry.transform,
                                                          LevelTransformParts::All())
                                  : entry.transform;
+        placed.folder = entry.folder;
         placed.expanded = false;
         (void)out.TryPushBack(placed);
     }

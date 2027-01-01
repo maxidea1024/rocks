@@ -1,5 +1,6 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 
+#include "PlacedPrefabStructure.h"
 #include "AttachRecord.h"
 #include "DeleteRecorded.h"
 #include "PlacedPrefabRecord.h"
@@ -29,11 +30,14 @@ using detail::DeleteRecorded;
 using detail::DeleteUnrecordedActor;
 using detail::DeleteUnrecordedComponent;
 using detail::EnterStructural;
+using detail::PlacedAttachIssue;
+using detail::PlacedComponentIssue;
+using detail::PlacedEditIssue;
 using detail::PromoteForComponentDelete;
 using detail::ReadHierarchy;
 using detail::RecordAddedComponents;
 using detail::RecordSpawnedActors;
-using detail::RefusePlacedPrefab;
+using detail::RefusePlacedEdit;
 using detail::ReservedRecord;
 
 namespace {
@@ -179,10 +183,11 @@ Result<void> AssignRoot(World& world, ObjectHandle actor, ObjectHandle root) noe
         actor, [root](Actor& value) noexcept { return value.SetRootComponent(root); });
 }
 
-// 부착 하나를 바꾼다(AttachRecorded·DetachRecorded 공통). change가 기록에 항목을 더하며 바꾼다.
+// 부착 하나를 바꾼다(AttachRecorded·DetachRecorded 공통). parent는 떼기면 null이다. change가 기록에
+// 항목을 더하며 바꾼다.
 template <class Change>
 Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectHandle child,
-                              Change&& change) noexcept {
+                              ObjectHandle parent, Change&& change) noexcept {
     auto entered = EnterStructural(history, world);
     if (!entered) {
         return Result<void>::Failure(entered.Error());
@@ -192,8 +197,9 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
         return live;
     }
 
-    const ObjectHandle moved[] = {child};
-    if (auto refused = RefusePlacedPrefab(world, moved, "attached or detached"); !refused) {
+    if (auto refused = RefusePlacedEdit(PlacedAttachIssue(world, child, parent), child,
+                                        "attached or detached");
+        !refused) {
         return refused;
     }
 
@@ -767,8 +773,9 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
-    const ObjectHandle owner[] = {actor};
-    if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+    if (auto refused =
+            RefusePlacedEdit(PlacedComponentIssue(world, actor, type), actor, "given components");
+        !refused) {
         return Result<ObjectHandle>::Failure(refused.Error());
     }
 
@@ -804,8 +811,9 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
-    const ObjectHandle owner[] = {actor};
-    if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+    if (auto refused =
+            RefusePlacedEdit(PlacedComponentIssue(world, actor, type), actor, "given components");
+        !refused) {
         return Result<ObjectHandle>::Failure(refused.Error());
     }
 
@@ -859,8 +867,9 @@ Result<void> AddComponentsRecorded(TransactionHistory& history, World& world,
     }
 
     for (const ComponentAdd& add : adds) {
-        const ObjectHandle owner[] = {add.actor};
-        if (auto refused = RefusePlacedPrefab(world, owner, "given components"); !refused) {
+        if (auto refused = RefusePlacedEdit(PlacedComponentIssue(world, add.actor, add.type),
+                                            add.actor, "given components");
+            !refused) {
             return refused;
         }
 
@@ -937,8 +946,12 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
         return copied;
     }
 
-    if (auto refused = RefusePlacedPrefab(world, components, "deleted"); !refused) {
-        return refused;
+    for (const ObjectHandle component : components) {
+        if (auto refused =
+                RefusePlacedEdit(PlacedEditIssue(world, component), component, "deleted");
+            !refused) {
+            return refused;
+        }
     }
 
     algo::Sort(sorted.View(), &ObjectHandleLess);
@@ -1051,8 +1064,8 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(placed.Error());
     }
 
-    const ObjectHandle outers[] = {outer};
-    if (auto refused = RefusePlacedPrefab(world, outers, "given subobjects"); !refused) {
+    if (auto refused = RefusePlacedEdit(PlacedEditIssue(world, outer), outer, "given subobjects");
+        !refused) {
         return Result<ObjectHandle>::Failure(refused.Error());
     }
 
@@ -1174,8 +1187,11 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
         }
     }
 
-    if (auto refused = RefusePlacedPrefab(world, objects, "deleted"); !refused) {
-        return refused;
+    for (const ObjectHandle object : objects) {
+        if (auto refused = RefusePlacedEdit(PlacedEditIssue(world, object), object, "deleted");
+            !refused) {
+            return refused;
+        }
     }
 
     // 한 루트가 다른 루트 안이면 그 루트의 스냅샷이 이미 담는다 — 호출자 목록 오류다.
@@ -1233,19 +1249,15 @@ Result<void> AttachRecorded(TransactionHistory& history, World& world, ObjectHan
         return live;
     }
 
-    const ObjectHandle parents[] = {parent};
-    if (auto refused = RefusePlacedPrefab(world, parents, "attached to"); !refused) {
-        return refused;
-    }
-
-    return ChangeAttachment(history, world, child, [&](detail::AttachRecord& record) noexcept {
-        return record.Attach(child, parent, rules, socket);
-    });
+    return ChangeAttachment(history, world, child, parent,
+                            [&](detail::AttachRecord& record) noexcept {
+                                return record.Attach(child, parent, rules, socket);
+                            });
 }
 
 Result<void> DetachRecorded(TransactionHistory& history, World& world, ObjectHandle child,
                             AttachmentRule rule) noexcept {
-    return ChangeAttachment(history, world, child, [&](detail::AttachRecord& record) noexcept {
+    return ChangeAttachment(history, world, child, {}, [&](detail::AttachRecord& record) noexcept {
         return record.Detach(child, rule);
     });
 }

@@ -73,6 +73,10 @@ StringView CommandIssueName(CommandIssue issue) noexcept {
         return "PlacedPrefabReference";
     case CommandIssue::PlacedPrefabEvent:
         return "PlacedPrefabEvent";
+    case CommandIssue::PlacedPrefabAttachment:
+        return "PlacedPrefabAttachment";
+    case CommandIssue::PlacedPrefabRoot:
+        return "PlacedPrefabRoot";
     }
 
     return "Unknown";

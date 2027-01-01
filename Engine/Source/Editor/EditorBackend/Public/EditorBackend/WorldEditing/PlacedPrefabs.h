@@ -76,6 +76,8 @@ struct PlacedPrefab {
     AssetId prefab{};
     // World 좌표(cm)다.
     Transform transform{};
+    // 들어 있는 레벨 폴더다(영이면 맨 위). SetPlacedPrefabFolderRecorded가 바꾼다.
+    Guid folder;
     // 거짓이면 펼치지 못한 배치다(prefab이 없거나 깨짐). Actor가 없다.
     bool expanded = true;
 };

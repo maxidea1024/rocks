@@ -275,6 +275,10 @@ Result<void> EditorLevelSession::StartPrefabEditing() noexcept {
     return Result<void>::Success();
 }
 
+Span<const PlacedPrefabIssue> EditorLevelSession::PlacedPrefabIssues() const noexcept {
+    return prefabEdits_ ? prefabEdits_->Issues() : Span<const PlacedPrefabIssue>();
+}
+
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
     CheckNotInWorldEndHook("Close");
     if (!IsOpen()) {

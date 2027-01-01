@@ -56,6 +56,15 @@ CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
                        Array<PrefabOverrideIssue>* issues = nullptr,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
+// 배치를 기록하다가 만난 것 하나다.
+struct PrefabPlacementIssue {
+    PrefabInstanceId instance;
+    // 진단이 난 노드의 주소다. node가 영이면 어느 노드인지 모른다.
+    PrefabOverrideIssue override;
+    // 이 인스턴스를 기록하지 못한 오류다. None이면 기록은 했고 그 항목만 버리거나 그대로 옮겼다.
+    ErrorCode error = ErrorCode::None;
+};
+
 // 편집 세션 입력 콜백이다. sync가 인스턴스마다 부른다(input은 guids가 기본 대응표인 채로 들어온다).
 // 오류를 돌려주면 그 오류로 sync(저장)가 실패한다. 준 addedRoots Span은 그 인스턴스를 Capture할
 // 때까지만 산다고 본다(전파 RebasePrefabWorldInstances는 fill 직후 복사한다). addedRoots는
@@ -64,15 +73,18 @@ CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
 struct PrefabPlacementInputs {
     Result<void> (*fill)(PrefabInstanceId instance, const PrefabInstanceRecord& record,
                          PrefabPlacementCaptureInput& input, void* user) noexcept = nullptr;
-    // fill에 그대로 넘긴다. PrefabPlacementSync보다 오래 산다.
+    // 콜백에 그대로 넘긴다. PrefabPlacementSync보다 오래 산다.
     void* user = nullptr;
+    // Collect가 인스턴스를 모두 본 뒤 한 번 부른다(없어도 된다). issues는 호출 동안만 산다. 비어
+    // 있으면 문제가 없었다.
+    void (*report)(Span<const PrefabPlacementIssue> issues, void* user) noexcept = nullptr;
 };
 
 // PrefabLevelPlacements에 편집기 sync 몫을 둔다(SetSync — 소멸이 ClearSync). sync는
 // PrefabWorld::CollectInstances(level) 순(지역 instanceGuid 순 — 같은 상태면 같은 저장 byte)으로
 // 인스턴스마다 CapturePrefabPlacement하고, 모두 성공하면 PrefabPlacement 원소를 spawn 실패로
 // 보관한 원소(PrefabLevelPlacements::CollectFailed — 원래 byte 그대로, Docs/Design/Prefab
-// 16.6a절)와 instanceGuid 순으로 섞어 낸다(추적 항목은 바꾸지 않는다). 한 인스턴스라도 실패하면 그
+// 16.6a절)와 instanceGuid 순으로 섞어 낸다(추적 항목은 바꾸지 않는다). 한 인스턴스라도 실패하면 첫
 // 오류로 sync가 실패한다(저장 실패 — 집합을 조용히 비우지 않는다, out은 그대로). 안전 지점(settled)
 // 전제다 — 저장은 IsSettled 뒤에 부른다.
 //
@@ -134,6 +146,9 @@ public:
                          Array<InstancedStruct<>>& out) noexcept;
 
 private:
+    // 인스턴스 하나를 기록하고 만난 것을 found 끝에 더한다.
+    Result<void> CaptureOne(PrefabInstanceId id, PrefabPlacement& out,
+                            Array<PrefabPlacementIssue>& found) noexcept;
     static Result<void> OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
                                LevelPlacementSyncPurpose purpose, Array<InstancedStruct<>>& out,
                                void* user) noexcept;

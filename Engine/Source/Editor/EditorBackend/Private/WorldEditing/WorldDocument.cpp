@@ -259,12 +259,15 @@ void WorldDocument::SetPlacedPrefabsLocked(bool locked) noexcept {
 }
 
 CommandIssue WorldDocument::TargetIssue(ObjectHandle object) const noexcept {
-    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) ? CommandIssue::PlacedPrefab
-                                                                        : CommandIssue::None;
+    // 구조 편집의 나머지 거부는 명령과 기록 함수가 한다(PlacedPrefabStructure.h).
+    return placedPrefabsLocked_ && IsPlacedPrefabObject(world_, object) && !AsksPlacedValues(object)
+               ? CommandIssue::PlacedPrefab
+               : CommandIssue::None;
 }
 
 bool WorldDocument::AsksPlacedValues(ObjectHandle object) const noexcept {
-    return placedValues_ != nullptr && TargetIssue(object) == CommandIssue::PlacedPrefab;
+    return placedPrefabsLocked_ && placedValues_ != nullptr &&
+           IsPlacedPrefabObject(world_, object) && placedValues_->CanEdit(object);
 }
 
 CommandIssue WorldDocument::FieldIssue(ObjectHandle object, const EditQuery& query) const noexcept {
