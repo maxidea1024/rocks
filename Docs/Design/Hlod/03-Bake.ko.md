@@ -13,10 +13,10 @@
    - 온전히 열리지 않은 레벨(`IsReadOnly()`이거나 `failedPlacements`가 0이 아님)은 굽지 않는다. 빠진 물체의 자리가 비기 때문이다.
    - 끊긴 참조(`FirstUnresolved`)가 있는 레벨도 굽지 않는다. 연결 한 칸만 고쳐 저장할 수 없기 때문이다. `bake-lighting`도 거부한다. 에디터에서 레벨을 한 번 저장하라고 함께 알린다. 저장하면 풀리고(바뀐 것이 없는 레벨도 저장할 수 있어야 한다. 8.4절 R6), 그래도 없는 메시나 머티리얼은 그 셀의 `HlodSourceMissing`이다.
    - 두 판정은 레벨에 자료를 잇기(3.6절의 1) 전에 한다.
-   - 모으기 전에 `EditorWorldServices::NotifySaving(level, false)`를 한 번 부른다. 지형의 남은 병합이 여기서 끝난다. 결과는 저장하지 않는다. 이 처리가 Actor를 더하거나 지우면(스플라인 메시의 길이가 바뀐 때) 저장된 행과 어긋나 3이 실패한다. 에디터에서 열어 저장하라고 알린다.
+   - 모으기 전에 `EditorWorldServices::NotifySaving(level, false)`를 한 번 부른다. 지형의 남은 병합이 여기서 끝난다. 결과는 저장하지 않는다. 이 처리의 앞뒤로 World의 Actor 목록이 다르면(스플라인 메시의 길이가 바뀐 때) 저장된 행과 어긋나므로 굽지 않는다. 달라진 Actor의 레벨을 에디터에서 열어 저장하라고 알린다.
 2. 층 사슬과 격자를 검사한다(2.1, 2.2절). 어긋나면 여기서 끝난다.
 3. `ListLevelStreamingOwners(..., LevelStreamingRowSource::SavedLevel, ...)`로 Actor와 배치가 들어갈 셀을 얻는다. 쿠킹과 같은 코드라 셀이 같다. Embedded 레벨 인스턴스의 안쪽 Actor도 여기에 든다. 셀의 이름, 격자, 층, 상자와 셀 id가 더 필요하므로 이 함수의 결과에 셀 표를 더한다(8.4절 요청 R4).
-4. 표에 합쳐진 `Embedded` 레벨 인스턴스를 같은 World에 연다(`OpenLevelInstance`. 중첩이면 그 안쪽까지). 편집 World는 이것을 스스로 열지 않는다. 인스턴스 Guid를 `LevelInstanceSubsystem::DeriveLevelInstanceGuid`로 주면 안쪽 Actor의 entity가 표와 같다. 메시 묶음(`MeshBatchSources.cpp`)이 쓰는 길이다. 안쪽 레벨에도 1의 온전함 판정과 저장 전 처리를 쓴다. 다 열고도 표의 Actor나 배치가 World에 없으면 굽지 않는다.
+4. 표에 합쳐진 `Embedded` 레벨 인스턴스를 같은 World에 연다(`OpenLevelInstance`. 중첩이면 그 안쪽까지). 편집 World는 이것을 스스로 열지 않는다. 인스턴스 Guid를 `LevelInstanceSubsystem::DeriveLevelInstanceGuid`로 주면 안쪽 Actor의 entity가 표와 같다. 메시 묶음(`MeshBatchSources.cpp`)이 쓰는 길이다. 다 연 뒤 안쪽 레벨마다 1의 온전함 판정과 저장 전 처리를 하고, 1과 같은 때 굽지 않는다. 다 열고도 표의 Actor나 배치가 World에 없으면 굽지 않는다.
 5. 공간 셀마다 소스가 되는 Component(2.3.2절)를 entity와 Component 경로 순으로 모은다. prefab 배치가 펼친 Actor와 Sparks construction이 만든 Component는 편집 World에 이미 있다.
 6. 층(2.3.1절)마다 나눈다. 셀 하나와 층 하나가 `HlodActor` 하나다. 배치 하나가 펼친 Actor들도 Actor마다 자기 층을 따른다.
 
