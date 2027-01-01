@@ -37,8 +37,6 @@ constexpr uint32 LoadBurstJoinSeconds = 2;
 constexpr double LoadBurstOpenSeconds = 3.5;
 constexpr double LoadBurstCloseSeconds = 4.5;
 constexpr uint32 LoadBurstDestroySeconds = 5;
-// 맵이 가질 수 있는 가장 긴 변(cm)이다.
-constexpr double LoadMaxMapSide = 1e9;
 // Busy와 Upstream의 접속자마다의 RPC다.
 constexpr uint32 LoadRpcsPerSecond = 20;
 
@@ -545,10 +543,7 @@ void LoadRun::Finish() noexcept {
 bool IsValidLoad(const NetLoadDesc& desc) noexcept {
     const bool hasBurst =
         desc.scene != NetLoadScene::Burst || desc.ticks > LoadBurstDestroySeconds * desc.tickRate;
-    return desc.connections != 0 && desc.neighbors != 0 && desc.ticks != 0 &&
-           desc.movers <= desc.actors && desc.crowdMovers <= desc.crowdActors &&
-           desc.tickRate >= 10 && desc.tickRate <= 240 && desc.mapSide >= 0.0 &&
-           desc.mapSide < LoadMaxMapSide && hasBurst;
+    return NetLoadField::IsValid(desc) && desc.ticks != 0 && hasBurst;
 }
 
 } // namespace

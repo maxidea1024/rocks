@@ -16,6 +16,7 @@
 #include <NetGame/NetInstanceSubsystem.h>
 #include <NetLoad/NetLoad.module.generated.h>
 #include <NetLoad/NetLoadActors.generated.h>
+#include <NetLoad/NetLoadServe.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportSettings.h>
 #include <Object/NativeClass.h>
@@ -173,14 +174,17 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
         }
     }
 
-    // 재는 것에 지표의 메모리와 로그가 섞이지 않는다. 지표의 비용은 desc.settings로 켜서 잰다.
-    if (auto set = SetNumber("net.metrics.interval_ms", 0); !set) {
-        return set;
-    }
+    if (serve_ == nullptr) {
+        // 재는 것에 지표의 메모리와 로그가 섞이지 않는다. 지표의 비용은 desc.settings로 켜서
+        // 잰다.
+        if (auto set = SetNumber("net.metrics.interval_ms", 0); !set) {
+            return set;
+        }
 
-    // 메모리의 합격선은 캡처 ring을 빼고 본다(11.4절).
-    if (auto set = SetNumber("net.capture.ring_bytes", 0); !set) {
-        return set;
+        // 메모리의 합격선은 캡처 ring을 빼고 본다(11.4절).
+        if (auto set = SetNumber("net.capture.ring_bytes", 0); !set) {
+            return set;
+        }
     }
 
     if (auto set = Set("net.server.allow_unverified_players", "true"); !set) {
@@ -197,12 +201,13 @@ Result<void> NetLoadServer::TryPrepareSettings(const NetLoadDesc& desc) noexcept
 }
 
 Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& desc,
-                                     const NetLoadField& field) noexcept {
+                                     const NetLoadField& field,
+                                     const NetLoadServeDesc* serve) noexcept {
     if (activeLoadServer != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    {
+    if (serve == nullptr) {
         // 가상 망의 대기열이 자라는 것은 서버의 할당이 아니다.
         const ScopedNetAllocatorOverride scope(allocator_);
         if (auto ready = network_.TryInitialize({}); !ready) {
@@ -215,6 +220,7 @@ Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& d
     }
 
     field_ = &field;
+    serve_ = serve;
     usesCallers_ = desc.scene == NetLoadScene::Upstream;
     activeLoadServer = this;
     if (auto ready = TryPrepareSettings(desc); !ready) {
@@ -229,6 +235,17 @@ Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& d
     game_.defaultDirectorType = ObjectTypeIdOf<NetLoadDirector>();
     game_.defaultMap.name = "NetLoad";
     game_.subsystems = subsystems;
+    EngineConfig config;
+    config.modules = &modules;
+    config.settings = settings_.Get();
+    config.fixedFrameDeltaSeconds = tickSeconds;
+    config.worldSeed = desc.seed;
+    config.registerTypes = &RegisterLoadGame;
+    config.registerModuleTypes = &RegisterLoadTypes;
+    if (serve != nullptr && serve->configure != nullptr) {
+        serve->configure(serve->context, config, game_.timeStep);
+    }
+
     auto client = UniquePtr<GameInstanceClient>::TryMake(allocator_, allocator_, game_);
     if (!client) {
         return Result<void>::Failure(client.Error());
@@ -241,14 +258,7 @@ Result<void> NetLoadServer::TryStart(ModuleLoader& modules, const NetLoadDesc& d
     }
 
     engine_ = Move(engine.Value());
-    EngineConfig config;
     config.client = client_.Get();
-    config.modules = &modules;
-    config.settings = settings_.Get();
-    config.fixedFrameDeltaSeconds = tickSeconds;
-    config.worldSeed = desc.seed;
-    config.registerTypes = &RegisterLoadGame;
-    config.registerModuleTypes = &RegisterLoadTypes;
     auto started = engine_->Initialize(config);
     isRunning_ = started.IsOk();
     return started;
@@ -276,14 +286,33 @@ NetHost& NetLoadServer::Host() noexcept {
     return *host;
 }
 
+void NetLoadServer::ForgetLostPawns() noexcept {
+    const World& world = CurrentWorld();
+    for (ObjectHandle& pawn : pawns_) {
+        if (world.GetOwningActor(pawn) != pawn || world.IsPendingDestroy(pawn)) {
+            pawn = {};
+        }
+    }
+}
+
 Result<ObjectHandle> NetLoadServer::TrySpawnPawn(World& world) noexcept {
-    const Vec3d place = field_->PlayerPlace(static_cast<uint32>(pawns_.Size()));
+    usize seat = 0;
+    while (seat < pawns_.Size() && !pawns_[seat].IsNull()) {
+        ++seat;
+    }
+
+    if (seat == pawns_.Size()) {
+        if (auto added = pawns_.TryPushBack({}); !added) {
+            return Result<ObjectHandle>::Failure(added.Error());
+        }
+    }
+
+    const Vec3d place = field_->PlayerPlace(static_cast<uint32>(seat));
     const SpawnParams at = SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One()));
     auto made =
         usesCallers_ ? world.SpawnActor<NetLoadCaller>(at) : world.SpawnActor<NetLoadPawn>(at);
     if (made) {
-        // 자리는 미리 잡았다.
-        (void)pawns_.TryPushBack(made.Value());
+        pawns_[seat] = made.Value();
     }
 
     return made;
@@ -292,7 +321,13 @@ Result<ObjectHandle> NetLoadServer::TrySpawnPawn(World& world) noexcept {
 Result<void> NetLoadServer::TryConfigureHost(NetHost& host) noexcept {
     NetHostDesc desc;
     desc.auth = &auth_;
-    desc.memoryNetwork = &network_;
+    if (serve_ == nullptr) {
+        desc.memoryNetwork = &network_;
+    } else {
+        desc.bindAddress = serve_->address;
+        desc.port = serve_->address.Port();
+    }
+
     // 쿠킹한 콘텐츠가 없다. 봇은 이 값을 세션에서 읽어 그대로 낸다.
     desc.contentHash.bytes[0] = 1;
     return host.TryConfigure(Move(desc));
