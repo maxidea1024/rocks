@@ -3,6 +3,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Text/Name.h>
+#include <EditorMaterial/MaterialFontValue.h>
 #include <EditorMaterial/MaterialMaskValue.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/Nodes/Parameters/ParametersNodeEnums.h>
@@ -55,6 +56,8 @@ public:
 
     ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden")
     material::MaterialAssetReference virtualTexture;
+
+    ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden") MaterialFontValue font;
 
     // 커브 atlas의 행으로 쓰는 Scalar의 커브다. 문서에는 행 번호로 저장된다.
     ROCKS_PROPERTY(Edit, Category = "Parameter", EnableIf = "isOverridden")

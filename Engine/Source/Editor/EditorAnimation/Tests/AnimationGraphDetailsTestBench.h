@@ -175,6 +175,13 @@ struct DetailsBench : MachineWindowBench {
                ShowsAs(item.nameWarning.text, text);
     }
 
+    // 행 이름의 툴팁이 text인지다.
+    bool HasToolTip(StringView category, StringView tag, StringView text) const noexcept {
+        ui::PropertyGridItem item;
+        const uint64 key = rows.Row(category, tag);
+        return key != 0 && rows.Source().Describe(key, item) && ShowsAs(item.toolTip.text, text);
+    }
+
     // node의 글 속성이 text인지다.
     bool HasProperty(Guid node, StringView field, StringView text) noexcept {
         bool same = false;

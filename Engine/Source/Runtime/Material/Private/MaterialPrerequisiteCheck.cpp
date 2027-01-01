@@ -69,7 +69,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides", true},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
     };
     return AddUses(out, uses);
 }
@@ -80,7 +79,6 @@ Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides", true},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
     };
     return AddUses(out, uses);
 #else

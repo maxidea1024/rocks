@@ -18,13 +18,14 @@ namespace {
 using material::MaterialAssetReferenceRole;
 
 Result<void> Add(Array<MaterialGraphReference>& out, MaterialAssetReferenceRole role, Guid id,
-                 Guid node, StringView field, bool parameterDefault = false) noexcept {
+                 Guid node, StringView field, bool parameterDefault = false,
+                 int32 page = 0) noexcept {
     if (id == Guid{}) {
         return Result<void>::Success();
     }
 
     return out.TryPushBack(
-        MaterialGraphReference{role, AssetId{id}, node, field, parameterDefault});
+        MaterialGraphReference{role, AssetId{id}, node, field, parameterDefault, page});
 }
 
 // owner의 MaterialAssetReference 칸 field의 에셋 id다(읽지 못하면 null — 번역이 진단한다). 오류:
@@ -63,8 +64,22 @@ Result<void> DeclaredReferences(const nodegraph::GraphNode& node, const TypeSche
 
     if (path->list.IsEmpty()) {
         auto id = ReadReference(reader.Value(), path->field);
-        return id ? Add(out, declared.role, id.Value(), node.id, declared.field, parameterDefault)
-                  : Result<void>::Failure(id.Error());
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        int32 page = 0;
+        if (!declared.pageField.IsEmpty()) {
+            auto read = reader.Value().ReadInteger(declared.pageField, 0);
+            if (!read) {
+                return skip(read.Error());
+            }
+
+            // 등록 검사를 지난 int32 속성이다.
+            page = static_cast<int32>(read.Value());
+        }
+
+        return Add(out, declared.role, id.Value(), node.id, declared.field, parameterDefault, page);
     }
 
     auto list = reader.Value().OpenStructArray(path->list, declared.elementSchema());

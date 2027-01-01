@@ -14,6 +14,7 @@
 #include <RenderData/SceneBufferLimits.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <World/World.h>
+#include <WorldIntegration/Materials/ParameterCollectionSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include "../RenderLodSettings.h"
@@ -1909,6 +1910,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         if (auto* lighting =
                 host != nullptr ? host->GetSubsystem<LevelLightingRegistry>() : nullptr) {
             lighting->RequestChangedData();
+        }
+
+        if (auto* collections =
+                host != nullptr ? host->GetSubsystem<ParameterCollectionSubsystem>() : nullptr) {
+            collections->RequestChangedCollections();
         }
     }
 

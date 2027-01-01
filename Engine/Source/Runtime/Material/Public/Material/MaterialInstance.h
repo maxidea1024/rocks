@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Material/FontParameterOverride.h>
 #include <Material/MaskPhysicalMaterials.h>
 #include <Material/MaterialBase.h>
 #include <Material/MaterialLayerEntry.h>
@@ -17,7 +18,6 @@
 #include <MaterialSchema/AssetParameterOverride.h>
 #include <MaterialSchema/DoubleVectorParameterOverride.h>
 #include <MaterialSchema/DynamicBoolParameterOverride.h>
-#include <MaterialSchema/FontParameterOverride.h>
 #include <MaterialSchema/MaterialTraitOverrides.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 #include <MaterialSchema/StaticComponentMaskOverride.h>
@@ -98,7 +98,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
     StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
-    Array<material::FontParameterOverride> fontOverrides;
+    StructRefArray<FontParameterOverride> fontOverrides;
     ROCKS_PROPERTY(Edit, Category = "Material Instance", FixedSize)
     Array<UserSceneTextureOverride> userSceneTextureOverrides;
 

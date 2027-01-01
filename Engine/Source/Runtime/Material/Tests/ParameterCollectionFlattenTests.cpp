@@ -176,6 +176,51 @@ TEST(MaterialCollection_FlattensInheritedLayoutAndValues) {
     CHECK(flat.vectors[2].x == 0.125f);
 }
 
+// 이름과 상속 단계는 항목과 순서가 같다. base와 자식의 같은 이름은 둘 다 남고 단계로 가린다.
+TEST(MaterialCollection_FlattensNamesAndLevels) {
+    CollectionScene scene;
+    REQUIRE(scene.ready);
+    ObjectRegistry& registry = *scene.env.source;
+    NamePool& names = *registry.Names();
+    const Name fog = names.TryIntern("Fog").Value();
+    const Name tint = names.TryIntern("Tint").Value();
+    const ObjectHandle base = scene.Make<ParameterCollection>(0);
+    const ObjectHandle leaf = scene.Make<ParameterCollection>(1);
+    REQUIRE(!base.IsNull() && !leaf.IsNull());
+    REQUIRE(asset_test::WithBorrow<ParameterCollection>(
+        registry, base, [&](ParameterCollection& value) noexcept {
+            if (!AddScalar(value, BaseScalar(0), 1.0f) ||
+                !AddVector(value, BaseVectorId, LinearColor(1.0f, 1.0f, 1.0f, 1.0f))) {
+                return false;
+            }
+
+            value.scalars[0].name = fog;
+            value.vectors[0].name = tint;
+            return true;
+        }));
+    REQUIRE(asset_test::WithBorrow<ParameterCollection>(
+        registry, leaf, [&](ParameterCollection& value) noexcept {
+            if (!AddScalar(value, MiddleScalarId, 2.0f)) {
+                return false;
+            }
+
+            value.scalars[0].name = fog;
+            return true;
+        }));
+    REQUIRE(scene.SetBase(leaf, base));
+
+    FlattenedParameterCollection flat(scene.env.allocator);
+    REQUIRE(scene.Flatten(leaf, flat));
+    REQUIRE(flat.entries.Size() == 3 && flat.names.Size() == 3 && flat.levels.Size() == 3);
+    CHECK(flat.names[0] == fog && flat.levels[0] == 0);
+    CHECK(flat.names[1] == tint && flat.levels[1] == 0);
+    CHECK(flat.names[2] == fog && flat.levels[2] == 1);
+
+    // 다시 부르면 앞의 것을 비운다.
+    REQUIRE(scene.Flatten(base, flat));
+    CHECK(flat.names.Size() == 2 && flat.levels.Size() == 2);
+}
+
 TEST(MaterialCollection_FlattenFailures) {
     CollectionScene scene;
     REQUIRE(scene.ready);

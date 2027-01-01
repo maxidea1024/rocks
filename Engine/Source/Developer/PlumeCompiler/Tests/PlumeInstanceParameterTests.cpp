@@ -299,6 +299,39 @@ TEST(PlumeCompiler_ParameterJudgment) {
     CHECK(ParamProgramFits(particle));
 }
 
+TEST(PlumeCompiler_InputNameNewToPool) {
+    // 다른 pool에서 저장한 Input 노드(패키지에서 읽은 엔진 모듈처럼)의 이름은 컴파일하는 pool에
+    // 없을 수 있다. 그래도 속성 오류가 아니라 그 이름의 매개변수 읽기다(2027-01-01 Sandbox에서
+    // 엔진 모듈 입력 100건이 InvalidNodeProperties였다).
+    constexpr StringView unique = "User.OnlyInAuthorPool";
+    ScriptEnv author;
+    PlumeInputNodeProperties properties(author.allocator);
+    properties.name = author.Intern(unique);
+    properties.type = author.Intern("float");
+    const Array<uint8> bytes = author.Save(properties);
+
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid input = doc.Add(PlumeNodeKind::Input, bytes);
+    const Guid set = doc.MapSet({{"System.Copy", "float"}});
+    const Guid output = doc.Output(PlumeScriptRole::SystemUpdate);
+    doc.Connect(map, "Output", set, "Source");
+    doc.Connect(input, "Output", set, "System.Copy");
+    doc.Connect(set, "Dest", output, "Source");
+    // 시험의 전제: 이름은 컴파일 전까지 이 pool에 없다.
+    REQUIRE(!env.names.TryFind(unique));
+
+    const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::SystemUpdate);
+    PrintCompileMessages(compiled.messages);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    const PlumeCompiledParameter* parameter = FindParameter(compiled, unique);
+    REQUIRE(parameter != nullptr);
+    CHECK(parameter->type == PlumeTypes::Float);
+    CHECK(ParamProgramFits(compiled));
+}
+
 TEST(PlumeCompiler_ParameterLists) {
     // 같은 이름을 다른 타입으로 읽으면 TypeMismatch다(열이 될 수 없는 half 타입과 섞여도 — 어느
     // 차례든). 매개변수가 없는 시스템 스크립트는 데이터셋이 하나이고, half 타입 User 읽기는 열이 될
