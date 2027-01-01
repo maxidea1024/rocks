@@ -87,7 +87,7 @@
 | 소스 셀에 이어지는 다른 층(`LinkedLayer`) | UE에서 층의 종류가 `CustomHLODActor`일 때만 쓰는 칸이고, 그 종류를 빼기 때문이다 |
 | 여러 기계로 나눠 굽기(`DistributedBuild`, `BuildManifest`) | 중앙 빌드 기계가 없다. `--cell`로 나눠 구울 수 있다(3.7절) |
 | HLOD의 광선 추적 먼 장면(`bForceRayTracingFarField`) | Rocks의 광선 장면에는 먼 장면 층이 아직 없다([광선 장면](../RayScene/01-BasisDecisions.ko.md) 1장). 7.7절에 이을 자리를 적는다 |
-| 텍스처 스트리밍 빌드 자료(`TextureStreamingBuildDataComponent`) | Actor마다의 스트리밍 텍스처 목록(에디터 전용)이고 HLOD 생성과 무관하다. 카탈로그 CR36에서 떼어 텍스처 스트리밍 쪽 항목으로 옮긴다(8.4절) |
+| 텍스처 스트리밍 빌드 자료(`TextureStreamingBuildDataComponent`) | Actor마다의 스트리밍 텍스처 목록(에디터 전용)이고 HLOD 생성과 무관하다. 카탈로그에서 제외로 옮겼다 |
 
 ## 1.6 모듈
 

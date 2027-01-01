@@ -21,9 +21,9 @@
 
 | 분류 | 수 | 절 |
 |---|---|---|
-| 필수 | 56 | 8.4절. 묶음 CM0·CM2·CM12–CM21 |
+| 필수 | 55 | 8.4절. 묶음 CM0·CM2·CM12–CM21 |
 | 대체 | 2 | 8.3절 |
-| 제외 | 8 | 8.3절 |
+| 제외 | 9 | 8.3절 |
 | 후속(P3·프로필·별도 기능 문서) | 38(+ Chaos field 보조 클래스 25) | 8.3절 |
 | 편집기 쪽 | 9 | 8.3절. 런타임 카탈로그 밖, 에디터 문서 |
 | 컴포넌트 아님 | 13 | 8.3절 |
@@ -41,6 +41,7 @@
 | `UAtmosphericFogComponent`(`RT/Engine/Classes/Atmosphere/AtmosphericFogComponent.h:21`) | `UE_DEPRECATED(4.26, "Please use the SkyAtmosphere component instead.")` | `SkyAtmosphereComponent`(1부 3.4절) |
 | `ULandscapeMeshCollisionComponent_DEPRECATED`(`RT/Landscape/Classes/LandscapeMeshCollisionComponent.h:24`) | `UE_DEPRECATED(5.7, …)` — edit layer 없는 지형 제거와 함께 폐기 | `TerrainCollisionComponent` |
 | `UGeometryCollectionISMPoolComponent`·`UGeometryCollectionISMPoolDebugDrawComponent`(`RT/Experimental/GeometryCollectionEngine/Public/GeometryCollection/GeometryCollectionISMPoolComponent.h:349`, `GeometryCollectionISMPoolDebugDrawComponent.h:13`) | `UE_DEPRECATED(5.6, "… please use UISMPoolComponent instead.")` | `UISMPoolComponent`(후속 — 파괴, CD14) |
+| `UActorTextureStreamingBuildDataComponent` | 편집기 전용이고, Actor마다 빌드한 스트리밍 데이터를 레벨로 옮길 때만 쓴다. Rocks의 텍스처 스트리밍은 레벨 빌드 데이터를 쓰지 않는다([텍스처 스트리밍](../TextureStreaming/README.ko.md) 4.1절: 메시와 머티리얼의 값은 쿠킹할 때, 물체의 값은 실행 중에 구한다). 2027-01-01 렌더와 합의 | — |
 
 **대체**
 
@@ -157,7 +158,6 @@
 |---|---|---|---|
 | `UHLODInstancedStaticMeshComponent` | `HlodInstancedStaticMeshComponent`(CD24) | CR36, CM6 | CM19 |
 | `UHLODInstancedSkinnedMeshComponent` | `HlodInstancedSkinnedMeshComponent`(CD24) | CR36, CM11(`InstancedSkinnedMeshComponent`) | CM19 |
-| `UActorTextureStreamingBuildDataComponent` | `TextureStreamingBuildDataComponent` | 텍스처 스트리밍([HLOD](../Hlod/08-StagesDecisions.ko.md) 8.4절 R7 — 필요 없으면 제외) | 텍스처 스트리밍 |
 
 **동적 메시·디버그·VFX**
 

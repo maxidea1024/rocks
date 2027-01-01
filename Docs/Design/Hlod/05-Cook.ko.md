@@ -18,6 +18,8 @@
 
 단계마다 나누기를 따로 부르는 것은 다음 단계의 소스 셀이 앞 단계의 셀이기 때문이다. `HlodActor`는 서로 참조하지 않고 한 격자에는 한 단계만 들어(2.2절), 따로 나눠도 함께 나눈 것과 결과가 같다.
 
+6과 7의 나누기는 `WorldStreamingEditor`의 `PlanHlodCells`다. 보통 셀의 id 목록과 `LevelHlodData`의 격자·Actor 표를 받아, 이을 셀(id, 단계, 자리, 든 Actor, Actor마다의 소스 셀 번호)과 소스가 없어 뺀 Actor를 낸다. 로그도 파일도 쓰지 않는 순수 함수이고, 굽기와 Tryout도 이것을 쓴다. 격자마다 보통 나누기(`BuildStreamingPartition`)를 한 번 부른다.
+
 공간 로드가 아닌 HLOD 격자의 `HlodActor`는 그 격자의 위치 없는 셀(`_NonSpatial`)에 든다. 월드 층이 없어도 그렇다. 보통 나누기는 층도 위치도 없는 Actor를 주 본문에 두지만, HLOD를 거기에 두면 위의 불변식이 깨진다. 층이 없는 셀은 늘 켜지므로(`StreamingCellLayerTarget`) 뜻은 주 본문에 둔 것과 같다.
 
 ## 5.2 셀 id

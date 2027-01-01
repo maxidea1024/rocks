@@ -70,7 +70,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | R4 | Components·월드 스트리밍 | `IStreamingCellHold`, `StreamingCellRecord::hlodSources`와 `StreamingCellInfo`의 `hlod`·`hlodSources`, `MakeHlodGrids`, 완료 질의에서 실패한 HLOD 셀과 쥔 셀을 빼기, `HashLevelContent`에서 `hlod` 셀을 빼기, 쿠커의 디렉터리 규칙에서 거쳐 가는 에셋과 뿌리가 되지 않는 에셋과 소유자가 쓰지 않는 생성 에셋을 빼고 간선 표를 소유자마다 한 번만 만들기(5.5절), `ListLevelStreamingOwners`의 셀 표, `GroupMeshes`와 그 앞의 설정 기록(`MeshBatchRecord`)을 공개 헤더로. 구현은 이 일에서 하고 리뷰를 부탁한다 |
 | R5 | Foliage | 식생 타입의 `includeInHlod`·`hlodLayer`, 나무의 정적 메시(7.2절) |
 | R6 | Strata | 7.9절의 화면. `--run=` 실행에서 종료 요청(Ctrl-C)을 받고 `ShellCommandletContext`로 내놓기(3.7.2절). 이것은 이 일에서 하고 리뷰를 부탁한다. **선행 조건:** 바뀐 것이 없는 레벨도 저장할 수 있게 하기. `ShellLevels::CanSave`가 지금 dirty를 보는데 UE(`FLevelEditorActionCallbacks::CanSaveWorld`)는 보지 않는다. 끊긴 참조를 푸는 길이고 조명 굽기에도 필요해 Strata가 먼저 고친다(2027-01-01). RocksStrata 24장의 STD67과 메뉴의 켜짐 조건도 함께 바뀐다 |
-| R7 | Rendering(텍스처 스트리밍) | `TextureStreamingBuildDataComponent`를 CR36에서 떼어 맡기. 필요 없으면 카탈로그에서 제외로 바꾼다 |
+| R7 | Rendering(텍스처 스트리밍) | 끝남(2027-01-01). `TextureStreamingBuildDataComponent`는 카탈로그에서 제외했다. Rocks의 텍스처 스트리밍은 레벨 빌드 데이터를 쓰지 않는다 |
 | R8 | 메시(`MeshTools`·`EditorProceduralMesh`), Ignis | `LayoutLightmapUvs`와 `StaticMeshDraft`·`WriteStaticMeshDraft`를 공개 헤더로. 레벨 굽기 잠금(`BakeSessionFolder`의 잠금 부분)을 다른 굽기가 쥘 수 있게 내놓기 |
 | R9 | Networking | HLOD 셀의 Level에 net key를 주지 않기(7.5절) |
 | R10 | 에셋 시스템 | 소유 기록의 출력 상한(`MaxImportOutputs`)을 262,144로, 패키지의 import와 쿠킹 의존의 상한(`PackageMaxObjectImports`, 그래프의 `maxExternalReferences`, `CookedManifestMaxDependencies`)과 `LevelAsset::assetReferences`의 `MaxElements`를 131,072로 올리기. 기록을 쓰고 읽는 Record 한도도 함께 올린다: 출력 목록의 `RecordListLimits`(지금 65,536개, 4 MiB)와 부모 Record의 `ArchiveLimits`(값 4 MiB, 전체 16 MiB, 처리 수). 출력 하나가 약 200 byte라 52 MB쯤이다. 색인 캐시가 읽는 상한과 비용도 본다(3.6절). 에셋 여럿의 저장과 삭제를 묶어 색인을 한 번에 고치게 하기: 지금은 하나마다 색인 전체를 다시 정렬하고(`AssetIndex::PlanPublish`), 삭제는 모든 간선도 훑어(`AssetIndex::Referencers`) 에셋 수의 제곱으로 는다. 먼저 목표 크기에서 잰다 |
@@ -82,7 +82,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 
 | 문서 | 고칠 곳 | 때 |
 |---|---|---|
-| ComponentCatalog | 8장 CR36·CM19 행, `TextureStreamingBuildDataComponent` 행, 개정 30 | 이 문서와 함께 |
+| ComponentCatalog | 8장 CR36·CM19 행, `TextureStreamingBuildDataComponent` 제외, 개정 30 | 이 문서와 함께 |
 | WorldStreaming | 1장과 3.4절의 HLOD 줄, 3.6절(`hlodSources`, `hlod`), 3.8절, 4.1.1절(`StreamingCellInfo`), 4.4.3절(내리기 미루기), 완료 질의, 5.2절의 HLOD 행 | HL1–HL3 |
 | LevelPackage, AssetSystem | `LevelAsset::hlodData`, 태그, 쿠킹 판정, 디렉터리 규칙, 소유 기록의 상한 | HL1–HL4 |
 | GameNetworking | 5장과 6.69절의 콘텐츠 해시, 6.50–6.51절의 레벨 key와 Level 보고 | HL2–HL3 |
