@@ -3503,23 +3503,23 @@
     {
       "unrealClass": "UMaterialExpressionFontSample",
       "node": "Material.FontSample",
-      "status": "PrerequisiteMissing",
+      "status": "Implemented",
       "stage": "MS2c",
       "category": "Font",
       "supply": "",
       "source": "",
-      "prerequisite": "MPQ-Font",
+      "prerequisite": "",
       "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionFontSampleParameter",
       "node": "Material.FontSampleParameter",
-      "status": "PrerequisiteMissing",
+      "status": "Implemented",
       "stage": "MS2c",
       "category": "Font",
       "supply": "",
       "source": "",
-      "prerequisite": "MPQ-Font",
+      "prerequisite": "",
       "propertyPrerequisites": []
     },
     {

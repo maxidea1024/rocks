@@ -45,7 +45,7 @@
 | Double Vector(절대 위치 등) | `Double4`(5.3절 — uniform은 double high·low 두 slot) | 없음 | MS2c(19장) |
 | sparse volume | `SparseVolumeTexture` 참조 | 없음 | 6.14절(MS12). 번호는 SVT 번호 공간이다 |
 | 가상 텍스처·텍스처 컬렉션·커브 atlas | 해당 에셋 참조 | 없음 | 런타임 가상 텍스처는 구현([VirtualTexture](../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절). 텍스처 컬렉션은 TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-TextureCollection`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
-| font | — | — | TODO(`MPQ-Font`, 19.4.1절). 파라미터 노드 `FontSampleParameter`, 값은 (미리 구운 Font, 페이지). 함께 들일 비파라미터 노드 `FontSample`·`FontSignedDistance`, 단계 FT7 — [글꼴 설계](../Font/07-Consumers.ko.md) 7.4절 |
+| font | (미리 구운 Font, 페이지) | 없음 | 구현([6.15절](06-IR/FontSamples.ko.md)). 파라미터 노드는 `FontSampleParameter`다. 쿠킹한 표에는 페이지의 텍스처 파라미터로 적는다 |
 | 지형 layer weight | (layer 이름, weightmap 번호) | static 변형 | 지형 TN5b, 아래 |
 
 - **지형 layer weight(개정 157 — 요청 TNR4, 지형 TN5b).** 규칙은 [지형 14.6.2절](../Terrain/14-MaterialCombination.ko.md)이 정한다. 다른 static 종류와 다른 점은 셋이다. (1) 키가 parameterId가 아니라 layer 이름이다. 그래서 `MaterialStaticParameterValue`에 넣지 않고 따로 `MaterialInstance::staticLayerWeights`, `MaterialTranslationInput::layerWeights`를 둔다. (2) 사슬에서 이름마다 합치지 않고 목록이 있는 가장 가까운 instance의 목록 전체를 쓴다. (3) 노드는 공개 문맥의 `StaticLayerWeight`로 읽고, 번역이 그래프에 노드가 없는 파라미터(`Weightmap<i>`, `LayerMask_<이름>`)를 만든다. 이 파라미터의 owner는 `GeneratedMaterialParameterOwner`이고 `IrParameterOrigin::generated`가 참이다. 그래프의 파라미터가 같은 이름이면 ParameterConflict다.

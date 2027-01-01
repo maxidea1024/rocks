@@ -20,6 +20,12 @@ namespace rocks::material {
 ROCKS_MATERIALCOMPILER_API SamplerType
 MaterialTextureSamplerType(const MaterialTextureFacts& facts, bool forceNoVirtual = false) noexcept;
 
+// 글꼴 노드가 페이지 텍스처를 읽는 샘플러 종류다(UE ValidateAndGetTextureSampler). 거리장 글꼴
+// 압축이면 DistanceFieldFont, 아니면 srgb에 따라 Color나 LinearColor다. 텍스처에 맞는 종류
+// (MaterialTextureSamplerType)와 다르면 그 페이지는 글꼴로 읽을 수 없다.
+ROCKS_MATERIALCOMPILER_API SamplerType
+MaterialFontPageSamplerType(const MaterialTextureFacts& page) noexcept;
+
 // 진단에 쓰는 샘플러 종류의 이름이다(UE EMaterialSamplerType의 표시 이름). 범위 밖이면 비었다.
 ROCKS_MATERIALCOMPILER_API StringView SamplerTypeDisplayName(SamplerType type) noexcept;
 

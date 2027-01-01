@@ -5,6 +5,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Move.h>
+#include <Font/Font.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -44,6 +45,17 @@ Result<void> RemoveOverrideAt(ObjectRegistry& registry, const ObjectAccessContex
                               ObjectHandle owner, StructRefArray<T>& overrides,
                               usize index) noexcept {
     return registry.RemoveElementAt(access, owner, overrides, index);
+}
+
+// field에 value를 쓰고 바뀌었는지를 돌려준다.
+template <typename T>
+bool AssignIfDifferent(T& field, T value) noexcept {
+    if (field == value) {
+        return false;
+    }
+
+    field = value;
+    return true;
 }
 
 // override 배열 하나를 고친다. 값 배열(Array)과 참조를 담은 배열(StructRefArray)은 원소를 넣고
@@ -111,7 +123,7 @@ public:
                         : Move(assigned);
     }
 
-    // 에셋 객체를 가리키는 override다(텍스처 두 종류).
+    // 에셋 객체를 가리키는 override다(텍스처 세 종류).
     template <typename List>
     Result<bool> StoreObject(List& overrides, ObjectHandle asset) const noexcept {
         return Store(overrides, [&](usize index) noexcept -> Result<bool> {
@@ -122,6 +134,24 @@ public:
             auto set = registry_.SetElementReference(access_, owner_, overrides, index,
                                                      overrides[index].value, asset);
             return set ? Result<bool>::Success(true) : Result<bool>::Failure(set.Error());
+        });
+    }
+
+    // 글꼴 override다. 글꼴과 페이지 번호를 함께 쓴다.
+    Result<bool> StoreFont(StructRefArray<FontParameterOverride>& overrides, ObjectHandle font,
+                           int32 page) const noexcept {
+        return Store(overrides, [&](usize index) noexcept -> Result<bool> {
+            const bool isNewFont = !(overrides[index].font.Handle() == font);
+            if (isNewFont) {
+                if (auto set = registry_.SetElementReference(access_, owner_, overrides, index,
+                                                             overrides[index].font, font);
+                    !set) {
+                    return Result<bool>::Failure(set.Error());
+                }
+            }
+
+            const bool isNewPage = AssignIfDifferent(overrides[index].page, page);
+            return Result<bool>::Success(isNewFont || isNewPage);
         });
     }
 
@@ -142,17 +172,6 @@ private:
     const MaterialInstanceParameter& parameter_;
     detail::OverrideMatch match_;
 };
-
-// field에 value를 쓰고 바뀌었는지를 돌려준다.
-template <typename T>
-bool AssignIfDifferent(T& field, T value) noexcept {
-    if (field == value) {
-        return false;
-    }
-
-    field = value;
-    return true;
-}
 
 constexpr material::MaterialParameterType OverrideTypes[] = {
     material::MaterialParameterType::Scalar,
@@ -271,18 +290,15 @@ bool AssignOverride(material::AssetParameterOverride& item,
     return AssignIfDifferent(item.value.assetId, AssetId{value.asset});
 }
 
-bool AssignOverride(material::FontParameterOverride& item,
-                    const MaterialParameterValue& value) noexcept {
-    bool changed = AssignIfDifferent(item.font.assetId, AssetId{value.asset});
-    changed |= AssignIfDifferent(item.page, value.fontPage);
-    return changed;
-}
-
 // asset이 type 파라미터에 쓸 수 있는 클래스인가다(아니면 Resolve의 오류).
 ErrorCode CheckAssetType(ObjectRegistry& registry, const ObjectAccessContext& access,
                          material::MaterialParameterType type, ObjectHandle asset) noexcept {
     if (type == material::MaterialParameterType::SparseVolumeTexture) {
         return registry.Resolve<SparseVolumeTexture>(access, asset).Error();
+    }
+
+    if (type == material::MaterialParameterType::Font) {
+        return registry.Resolve<Font>(access, asset).Error();
     }
 
     return type == material::MaterialParameterType::RuntimeVirtualTexture
@@ -384,6 +400,10 @@ Result<bool> SetMaterialParameterOverride(ObjectRegistry& registry,
 
             if (parameter.type == material::MaterialParameterType::Texture) {
                 return writer.StoreObject(target.textureOverrides, asset);
+            }
+
+            if (parameter.type == material::MaterialParameterType::Font) {
+                return writer.StoreFont(target.fontOverrides, asset, value.fontPage);
             }
 
             return parameter.type == material::MaterialParameterType::SparseVolumeTexture

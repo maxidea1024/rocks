@@ -44,6 +44,8 @@ enum class MaterialInstanceCell : uint8 {
     Texture,
     SparseVolumeTexture,
     VirtualTexture,
+    // 글꼴과 페이지다. 글꼴 줄 아래에 두 자식 줄이 있다.
+    Font,
     SceneTexture,
 };
 
