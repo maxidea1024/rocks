@@ -11,6 +11,6 @@ public sealed class PlantGraph : PluginModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime: reflection. AssetRuntime: the Asset base. CoreTypeBindings: reflection of the math fields. Curves: the curves of node
-    // settings. NodeGraph: the graph document and layout fields. Mesh: the leaf and obstacle meshes of a Grower.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "CoreTypeBindings", "Curves", "Mesh", "NodeGraph"];
+    // settings. Material: the bark of a Mesh Builder. Mesh: the leaf and obstacle meshes of a Grower. NodeGraph: the graph document and layout fields.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "CoreTypeBindings", "Curves", "Material", "Mesh", "NodeGraph"];
 }

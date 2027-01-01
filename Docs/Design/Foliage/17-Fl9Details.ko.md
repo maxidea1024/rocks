@@ -66,7 +66,11 @@ FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의
 | `longestSegment`, `shortestSegment` | 0–5,000cm |
 | `retentionImpact` | 0–5 |
 | `noiseStrength`, `noiseFrequency` | 0–200cm, 0.0001–1 |
-| 세대별 배율, `generation` | 0 이상, 1 이상 |
+| 세대별 배율, `generation` | 0–100, 1–100 |
+| `vScale`, `vOffset`, `uOffset` | −1,000–1,000 |
+| `vOffsetRandom`, `uOffsetRandom` | 0–1,000 |
+| `uRange` | 최소 ≤ 최대. 0–1 밖도 된다 |
+| `generationOffset` | 0–100 |
 
 `generationRamps`의 새 항목은 0→1의 직선, `generationScales`의 새 항목은 1이다. `maxDivisions`가 `minDivisions`보다 작으면 `minDivisions`로 본다. 둘을 차례로 끄는 동안 오류를 내지 않기 위해서다.
 
@@ -112,7 +116,7 @@ FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의
 **남는 점.** 가지의 처음과 끝, 다른 가지가 붙은 점은 빠지지 않는다. 길이는 모두 가지를 따라 잰 것이다.
 
 1. `pointRemoval`이 0보다 크면 `(굵기 + Σ곡선(1 − 값) × retention) × 가장 굵은 점의 반지름(m)`이 그보다 작은 점을 뺀다. Σ는 바깥, 줄기, 땅이다.
-2. `segmentReduction`이 0보다 크면 지금 앞뒤로 남은 두 점을 잇는 직선에서 덜 벗어난 점을 뺀다. 뿌리부터 하나씩 보고, 빠지면 곧바로 그다음 점의 앞이 바뀐다. 벗어난 거리는 "빠지지 않는 점 둘을 잇는 직선에서 그 사이의 점이 벗어난 거리" 가운데 가장 큰 것으로 나눈다. 그것이 0이면(곧은 식물) 벗어남을 0으로 본다. `벗어남 + retentionImpact × Σ곡선(1 − 값) × retention`(굵기까지 넷)이 `segmentReduction² × 몇 번째 ÷ reductionAccuracy`보다 작으면 뺀다. `reductionAccuracy`번 되풀이한다.
+2. `segmentReduction`이 0보다 크면 지금 앞뒤로 남은 두 점을 잇는 직선에서 덜 벗어난 점을 뺀다. 뿌리부터 하나씩 보고, 빠지면 곧바로 그다음 점의 앞이 바뀐다. 벗어난 거리는 "빠지지 않는 점 둘을 잇는 직선에서 그 사이의 점이 벗어난 거리" 가운데 가장 큰 것으로 나눈다. 그것이 0.001cm를 넘지 않으면(곧은 식물, 소수의 오차만큼만 벗어난 것) 벗어남을 0으로 본다. `벗어남 + retentionImpact × Σ곡선(1 − 값) × retention`(굵기까지 넷)이 `segmentReduction² × 몇 번째 ÷ reductionAccuracy`보다 작으면 뺀다. `reductionAccuracy`번 되풀이한다.
 3. 1과 2로 마디가 `longestSegment`를 넘게 되면 넘기 전의 점을 되살린다. 원래 점 사이가 더 길면 그대로 둔다.
 4. 바로 앞에 남은 점과 `shortestSegment`보다 가까운 점을 뺀다. 3과 부딪치면 이것이 이긴다(UE와 같다).
 
@@ -136,7 +140,7 @@ FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의
 | 2 | 뿌리에서 잰 길이(m) | 가장 굵은 점에 대한 굵기. 모두 0이면 0 |
 
 - 막는 고리도 같은 식으로 이어 간다. `vMode`가 Fit이면 가지의 마지막 고리가 −1이 되게 나누고(폭은 곱하지 않는다), 막는 고리는 같은 비율로 더 나아간다. Fit은 `vOffset`과 `vScale`을 쓰지 않는다.
-- `uRange`의 폭은 `|최대 − 최소|`다. 0.0001보다 좁으면 V에 1을 곱한다. 최소가 최대보다 크면 그림이 좌우로 뒤집힌다.
+- `uRange`의 폭은 `|최대 − 최소|`다. 0.0001보다 좁으면 V에 1을 곱한다.
 - `uOffset`은 U에 더하지 않고 이음매를 `−uOffset × 360°` 돌린다. 줄기의 단면과 변위(FL9f)는 돌리기 전의 각도로 읽는다.
 - 평균 굵기는 0.01cm보다 작게 보지 않는다. 두 끝의 굵기가 모두 0인 마디는 V를 늘리지 않는다.
 

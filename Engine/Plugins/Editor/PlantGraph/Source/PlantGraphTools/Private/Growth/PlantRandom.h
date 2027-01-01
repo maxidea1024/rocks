@@ -30,7 +30,10 @@ enum class PlantRandomUse : uint32 {
     LightYears = 40,
     AgeYears = 41,
     LeafCount = 42,
-    LeafFall = 43
+    LeafFall = 43,
+    // 줄기 메시의 그림을 가지마다 옮기는 만큼이다.
+    MaterialU = 64,
+    MaterialV = 65
 };
 
 // 계보의 키가 parent인 눈에서 난 index번째 눈의 키다. 씨앗이면 parent가 식물 번호다. 0은 나오지
