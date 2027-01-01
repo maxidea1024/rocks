@@ -41,6 +41,10 @@ bool Process::GetExit(ProcessExit&) const noexcept {
     return false;
 }
 
+bool Process::TryCpuTime(uint64&) const noexcept {
+    return false;
+}
+
 FileStatus Process::Terminate() noexcept {
     return {FileCode::NotOpen, 0};
 }

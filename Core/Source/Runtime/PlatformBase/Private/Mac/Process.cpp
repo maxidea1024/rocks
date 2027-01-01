@@ -468,6 +468,10 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
         return status;
     }
 
+    if (info.processors != 0) {
+        return {FileCode::Unsupported, 0};
+    }
+
     CStringBlock executable;
     status = BuildExecutablePath(info, executable);
     if (!status) {
@@ -664,6 +668,10 @@ bool Process::GetExit(ProcessExit& exit) const noexcept {
 
     exit = state_->exit;
     return true;
+}
+
+bool Process::TryCpuTime(uint64&) const noexcept {
+    return false;
 }
 
 FileStatus Process::Terminate() noexcept {

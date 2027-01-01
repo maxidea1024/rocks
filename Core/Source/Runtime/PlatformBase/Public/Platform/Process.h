@@ -61,6 +61,15 @@ struct ProcessStartInfo {
     // NotOpen이다). 도구의 진단 출력을 순서대로 한 버퍼에 모을 때 쓴다.
     bool mergeErrorIntoOutput = false;
     ProcessPriority priority = ProcessPriority::Normal;
+    // 자식과 자손이 쓸 논리 프로세서다. bit n이 n번이고 0이면 부모의 것을 물려준다. 자식은 첫
+    // 명령을 돌기 전부터 이 안에서만 돌고, 자식의 LogicalProcessorCount도 이 수다. 이 기계에 없는
+    // 프로세서가 있으면 InvalidArgument다. 지금은 프로세서 그룹이 하나인(논리 프로세서 64개까지)
+    // Windows에서만 되고 그 밖은 Unsupported다. LaunchDetachedProcess는 0만 받는다.
+    //
+    // 사용 예(서버와 부하 도구가 서로의 시간을 뺏지 않게 나눈다):
+    //   server.processors = 0x0FFF;    // 0–11
+    //   bots.processors = 0xF'F000;    // 12–19
+    uint64 processors = 0;
 };
 
 // 관측한 종료의 종류다.
@@ -177,6 +186,16 @@ public:
     // Wait가 끝남을 관측했으면 true와 결과를 준다. 아직이면 false다(exit는 바꾸지 않는다).
     bool GetExit(ProcessExit& exit) const noexcept;
 
+    // 지금까지 자식과 자손의 모든 스레드가 쓴 CPU 시간(ns, 커널 + 사용자)을 쓰고 true를 돌려준다.
+    // 이미 끝난 자손의 것도 들고, 자식이 끝난 뒤에도 Close 전까지 읽을 수 있다. 두 번 읽은 차를
+    // 쓴다. Windows는 15.6 ms 타이머 틱의 단위로 바뀐다. 시작 전이거나 읽을 수 없으면 false이고
+    // nanoseconds는 그대로다. POSIX는 아직 읽지 않는다(늘 false).
+    //
+    // 사용 예:
+    //   uint64 before = 0;
+    //   if (server.TryCpuTime(before)) { /* ... 일 ... 다시 읽어 뺀다 */ }
+    bool TryCpuTime(uint64& nanoseconds) const noexcept;
+
     // 자식과 자손을 강제 종료한다(기다리지 않는다. 결과는 Wait로 확인한다). 직접 자식이 이미
     // 끝났으면 종료 종류는 그대로 두고 남은 자손만 끝낸다. 이미 요청했으면 Success다. 실패하면
     // 요청을 기록하지 않으므로 다시 시도할 수 있다. 시작 전이면 NotOpen이다.
@@ -273,14 +292,16 @@ struct DetachedProcess {
 };
 
 // 부모 수명에 묶이지 않은 자식을 시작하고 바로 놓는다(UE FPlatformProcess::CreateProc의
-// bLaunchDetached, Docs/Design/PlatformLayer.ko.md 분리 실행). Process와 달리 부모가 끝나거나 Close해도
-// 자식은 계속 돈다. 종료 코드는 볼 수 없다(필요하면 WaitForProcessExit). 표준 스트림 셋은 모두 Null이어야
-// 하고 mergeErrorIntoOutput은 false여야 한다(아니면 InvalidArgument). 그 밖의 입력 규칙·오류는
-// Process::Start와 같다.
-// - Windows: DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, 물려주는 handle 없음. 부모가 job 안이면 그
+// bLaunchDetached, Docs/Design/PlatformLayer.ko.md 분리 실행). Process와 달리 부모가 끝나거나
+// Close해도 자식은 계속 돈다. 종료 코드는 볼 수 없다(필요하면 WaitForProcessExit). 표준 스트림 셋은
+// 모두 Null이어야 하고 mergeErrorIntoOutput은 false여야 한다(아니면 InvalidArgument). 그 밖의 입력
+// 규칙·오류는 Process::Start와 같다.
+// - Windows: DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, 물려주는 handle 없음. 부모가 job 안이면
+// 그
 //   job이 breakaway를 허용할 때 CREATE_BREAKAWAY_FROM_JOB으로 나간다. 허용하지 않으면 job 안에서
 //   시작하고 boundToParentJob을 켠다.
-// - macOS: posix_spawn + POSIX_SPAWN_SETSID(새 세션). 회수하지 않으므로 부모가 오래 살면 끝난 자식이
+// - macOS: posix_spawn + POSIX_SPAWN_SETSID(새 세션). 회수하지 않으므로 부모가 오래 살면 끝난
+// 자식이
 //   zombie로 남는다(띄운 뒤 곧 끝나는 부모 — 다시 띄우기 — 용도).
 // - Android·iOS: Unsupported.
 //

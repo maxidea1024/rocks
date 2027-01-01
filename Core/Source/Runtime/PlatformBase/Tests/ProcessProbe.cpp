@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Platform/Clock.h>
 #include <Platform/DynamicLibrary.h>
 #include <Platform/File.h>
 #include <Platform/LocalChannel.h>
@@ -216,6 +217,20 @@ int InheritChild() noexcept {
                                                                        : 82;
 }
 
+// 쓸 수 있는 프로세서의 수를 쓰고, 스레드 하나가 CPU를 ms만큼 쓸 때까지 돈다.
+int Burn(uint32 ms) noexcept {
+    char text[32];
+    snprintf(text, sizeof(text), "%u", LogicalProcessorCount());
+    uint64 used = 0;
+    while (used < uint64{ms} * 1'000'000) {
+        if (!TryProcessCpuTime(used)) {
+            return 84;
+        }
+    }
+
+    return WriteText(1, text) ? 0 : 84;
+}
+
 int Priority() noexcept {
     char text[32];
     snprintf(text, sizeof(text), "%d", static_cast<int>(CurrentPriorityRank()));
@@ -345,6 +360,7 @@ int ChannelEcho(const char* prefix) noexcept {
 //                               wait면 기다리고 exit면 바로 끝난다(손자는 출력을 잡고 있다).
 //   inherit-child               "streams" 손자에게 표준 스트림을 물려주고 그 종료 코드로 끝난다.
 //   priority                    자기 우선순위 순위(CurrentPriorityRank)를 쓴다.
+//   burn <ms>                   CPU를 ms만큼 쓰고 LogicalProcessorCount를 쓴다.
 //   handle-check <h> <id>       handle·fd 값 h가 파일 id를 가리키면 0(물려받음), 아니면 1이다.
 //   signal-self                 자신에게 SIGTERM을 보낸다(신호가 없는 플랫폼은 77).
 //   crash                       중단점으로 끝난다(처리되지 않은 예외·SIGTRAP).
@@ -419,6 +435,10 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
 
     if (Equal(mode, "inherit-child")) {
         return InheritChild();
+    }
+
+    if (Equal(mode, "burn") && argc == 4) {
+        return Burn(static_cast<uint32>(strtoul(argv[3], nullptr, 10)));
     }
 
     if (Equal(mode, "priority")) {
