@@ -487,6 +487,8 @@ TEST(InstanceVisibility_ShadowCacheKeepsFixedGroups) {
     cut.values.fadeEndDistance = 200.0f;
     REQUIRE(bench.ApplyUpdate(cut.View()));
     CHECK(render::ShadowCasterOftenMoving(bench.scene, 0));
+    // 가상 그림자는 거리로 자르는 묶음도 캐시한다.
+    CHECK(!render::ShadowCasterAnimates(bench.scene, 0));
 
     render::RenderInstanceDesc movable = bench.Desc(Mat4d::Identity());
     movable.flags |= render::RenderInstanceMovable;

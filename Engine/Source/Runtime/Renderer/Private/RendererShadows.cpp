@@ -96,17 +96,20 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
     return false;
 }
 
-bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
-    if (scene.WorldOffsetActive(row) || scene.AnimatesPixelShape(row)) {
-        return true;
-    }
+bool ShadowCasterAnimates(const RenderScene& scene, uint32 row) noexcept {
+    // 인스턴스 묶음의 자리를 바꾸면 행의 ShapeFrame이 올라 캐시를 다시 그린다. 곡선을 바꾼
+    // 스플라인 메시도 같다(56.7절).
+    return scene.WorldOffsetActive(row) || scene.AnimatesPixelShape(row) ||
+           (scene.InstanceGroup(row) == nullptr &&
+            scene.Kind(row) != RenderInstanceKind::StaticMesh &&
+            scene.Kind(row) != RenderInstanceKind::SplineMesh);
+}
 
-    // 인스턴스 묶음은 깊이가 카메라에 달라지지 않을 때만 정적이다(55.5절). 자리를 바꾸면 행의
-    // ShapeFrame이 올라 캐시를 다시 그린다. 곡선을 바꾼 스플라인 메시도 같다(56.7절).
-    const RenderInstanceGroup* group = scene.InstanceGroup(row);
-    return group != nullptr ? DependsOnViewDistance(group->Values())
-                            : scene.Kind(row) != RenderInstanceKind::StaticMesh &&
-                                  scene.Kind(row) != RenderInstanceKind::SplineMesh;
+bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
+    // 인스턴스 묶음은 깊이가 카메라에 달라지지 않을 때만 정적이다(55.5절).
+    const RenderInstanceGroup* const group = scene.InstanceGroup(row);
+    return ShadowCasterAnimates(scene, row) ||
+           (group != nullptr && DependsOnViewDistance(group->Values()));
 }
 
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {

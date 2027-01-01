@@ -19787,7 +19787,7 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
         isSpotUnseen = isSpotUnseen && (!now.looksAway || !renderers[Cached]->ReadsSpot());
         frozenFrames += renderers[Cached]->FreezesSmallLamp() ? 1u : 0u;
         redrawnFrames += renderers[Cached]->RedrawsSmallLamp() ? 1u : 0u;
-        if (now.compares && !renderers[Cached]->HasDeferredShadows()) {
+        if (!renderers[Cached]->HasDeferredShadows()) {
             report("cache on against off",
                    CompareVirtualShadowCacheImages(cachedImage, uncachedImage));
         } else {

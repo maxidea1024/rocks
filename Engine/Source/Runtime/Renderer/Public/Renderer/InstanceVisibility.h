@@ -34,7 +34,8 @@ struct VirtualShadowMap;
 inline constexpr usize InstanceVisibilityMinBatchChunks = 1024;
 
 // 묶음에 카메라와의 거리로 달라지는 것이 있는가다: 끝·최소 거리로 인스턴스를 빼거나, 머티리얼이
-// 읽는 fade 값이 거리에 달렸다. 이런 묶음은 그림자 캐시에 넣지 않는다.
+// 읽는 fade 값이 거리에 달렸다. 이런 묶음은 atlas의 그림자 캐시에 넣지 않는다(가상 그림자는
+// 넣는다 — VirtualShadows 4.1절).
 ROCKS_RENDERER_API bool DependsOnViewDistance(const RenderInstanceGroupValues& values) noexcept;
 
 // rows(오름차순 장면 행) 가운데 묶음마다 view frustum과 겹치고 그리기 거리 안에 인스턴스가 있을 수

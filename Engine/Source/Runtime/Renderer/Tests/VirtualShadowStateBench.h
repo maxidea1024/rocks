@@ -131,12 +131,20 @@ struct StateBench {
         return scene.Apply(changes);
     }
 
-    // 자리마다 x로 500 떨어진 묶음을 캐시 방식을 정해 더한다.
+    // 자리마다 x로 500 떨어진 묶음을 캐시 방식을 정해 더한다. material이 null이면 보통
+    // 머티리얼이다.
     bool AddGroupWith(uint32 row, RenderShadowCacheBehavior behavior,
-                      const RenderInstanceGroupValues& values) noexcept {
+                      const RenderInstanceGroupValues& values,
+                      const RenderMaterialId* material = nullptr,
+                      double offsetDistance = 0.0) noexcept {
         RenderInstanceAdd add =
             renderer_test::GroupAddOf(row, renderer_test::TranslationOf(0.0, 1000.0 * row));
         add.desc.shadowCacheBehavior = behavior;
+        add.desc.worldPositionOffsetDisableDistance = offsetDistance;
+        if (material != nullptr) {
+            add.desc.sectionMaterials = Span<const RenderMaterialId>(material, 1);
+        }
+
         const RenderInstanceGroupUpdate update = renderer_test::AllSlots(
             renderer_test::InstanceId(row), values,
             renderer_test::MakeLinePayload(scene.allocator, values.slotCount, 500.0));
