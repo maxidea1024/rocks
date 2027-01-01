@@ -1,0 +1,71 @@
+// 화소를 비추는 지역 광원들의 가상 그림자를 화면 마스크 하나에 묶어 쓴다(엔진 셰이더 타입 VirtualShadowLocalMaskCompute —
+// Docs/Design/VirtualShadows 10장). light grid 칸의 목록에서 가상 그림자를 쓰는 광원을 차례대로 열여섯까지 담는다. 넘친
+// 광원은 조명이 페이지를 한 번 읽는다. root 상수 VirtualShadowMaskRoot(C++ VirtualShadowMaskConstants).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowMaskConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowLocalMaskParameters.rsh"
+#define DIRECT_LIGHTING_LIGHT_GRID virtualShadowLightGrid
+#define VIRTUAL_SHADOW_MAPS virtualShadowMaps
+#define VIRTUAL_SHADOW_POOL virtualShadowPool
+#define VIRTUAL_SHADOW_LIGHT_DATA virtualShadowLightData
+#include "/Engine/Private/Lighting/ForwardLightGrid.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMask.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMaskPixel.rsh"
+
+// 방향광의 층과 같은 잡음을 쓰지 않게 자리를 옮긴다.
+static const uint VirtualShadowLocalNoiseSlot = 16u;
+
+float LocalVirtualShadow(uint2 viewPixel, uint noiseSlot, uint lightIndex, VirtualShadowMaskPixel pixel) {
+    const VirtualShadowLight light = LoadVirtualShadowLight(lightIndex);
+    // 요청하지 않은 화소는 조명도 0이다.
+    if (light.map == 0u || !ReceivesVirtualShadow(light, pixel.receiver)) {
+        return 0.0;
+    }
+
+    // 그림자를 그리지 못한 프레임이다(8.6절).
+    if (!HasVirtualShadowMap(light.map - 1u)) {
+        return 1.0;
+    }
+
+    VirtualShadowTraceQuery query = MakeVirtualShadowTrace(viewPixel, noiseSlot);
+    StartVirtualShadowTrace(pixel, light.map - 1u, normalize(light.position - pixel.receiver.position), query);
+    const uint base = lightIndex * ForwardLightFloat4Count;
+    const VirtualShadowTraceResult traced = TraceLocalVirtualShadow(
+        light.map - 1u, light.kind, virtualShadowLightData[base + 3u].z, pixel.viewDepth, query);
+    const float2 fadeSharpen = virtualShadowLightData[base + 6u].zw;
+    return FinishVirtualShadow(pixel, traced, fadeSharpen.y, fadeSharpen.x);
+}
+
+uint4 LocalVirtualShadows(uint2 viewPixel) {
+    uint4 packed = uint4(0u, 0u, 0u, 0u);
+    const VirtualShadowMaskPixel pixel = LoadVirtualShadowMaskPixel(viewPixel);
+    if (!pixel.valid || forwardLightCounts.y == 0u) {
+        return packed;
+    }
+
+    const float4 svPosition = float4(float2(viewPixel) + viewRectMin + 0.5, 0.0, 1.0);
+    const ForwardLightCell cell = LoadForwardLightCell(ForwardLightGridCell(svPosition, pixel.viewDepth));
+    uint slot = 0u;
+    [loop] for (uint entry = 0u; entry < cell.count && slot < VirtualShadowMaskSlots; ++entry) {
+        const uint lightIndex = forwardLightCounts.x + ForwardLightCellEntry(cell, entry);
+        const uint base = lightIndex * ForwardLightFloat4Count;
+        if (TakesVirtualShadowMask(virtualShadowLightData[base + 6u].y, virtualShadowLightData[base + 9u].w)) {
+            const uint noiseSlot = VirtualShadowLocalNoiseSlot + slot;
+            const float shadow = LocalVirtualShadow(viewPixel, noiseSlot, lightIndex, pixel);
+            const float noise =
+                VirtualShadowNoise(viewPixel, noiseSlot, 5u, VirtualShadowMaskRoot.virtualShadowMaskRun.z);
+            packed = PackVirtualShadow(packed, slot, shadow, noise);
+            ++slot;
+        }
+    }
+
+    return packed;
+}
+
+[numthreads(8, 8, 1)]
+void VirtualShadowLocalMaskCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (all(float2(threadId.xy) < renderSize)) {
+        virtualShadowLocalMask[threadId.xy] = LocalVirtualShadows(threadId.xy);
+    }
+}

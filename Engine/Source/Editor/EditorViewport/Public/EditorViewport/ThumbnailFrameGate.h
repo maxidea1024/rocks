@@ -33,6 +33,7 @@ public:
 
     // 마지막으로 채운 view를 그렸다.
     void NoteDrawn() noexcept {
+        hasFrame_ = true;
         readyFrames_ = isReadyFill_ ? readyFrames_ + 1 : 0;
     }
 
@@ -40,10 +41,16 @@ public:
         return readyFrames_ >= SettledFrames;
     }
 
+    // 한 번이라도 그렸다. 다 그리기 전이면 빠진 것이 있을 수 있다.
+    bool HasFrame() const noexcept {
+        return hasFrame_;
+    }
+
 private:
     uint32 readyFrames_ = 0;
     uint32 textureFrames_ = 0;
     bool isReadyFill_ = false;
+    bool hasFrame_ = false;
 };
 
 } // namespace rocks::editor

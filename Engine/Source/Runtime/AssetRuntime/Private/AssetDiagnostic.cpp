@@ -299,6 +299,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PolyteAssemblyPart";
     case AssetDiagnosticCode::PolyteFallbackLimited:
         return "PolyteFallbackLimited";
+    case AssetDiagnosticCode::FontNotPrebaked:
+        return "FontNotPrebaked";
+    case AssetDiagnosticCode::TypeNotInGame:
+        return "TypeNotInGame";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

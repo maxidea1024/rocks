@@ -77,6 +77,9 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
 
     const double horizontal = static_cast<double>(metrics.margin.x) + metrics.margin.z;
     const double innerWrap = math::Max(0.0, wrapWidth - horizontal);
+    // 원하는 폭은 float이고 부모가 여백을 더하고 뺀다. 자기 원하는 폭에 놓인 글이 반올림 때문에 한
+    // 번 더 나뉘지 않게 한다.
+    constexpr double WrapTolerance = 1.0 / 64.0;
     const double paragraphBaseline = baseline > 0 ? baseline : lineHeight;
     const ClusterExtent paragraph{paragraphBaseline, lineHeight - paragraphBaseline};
     // 줄마다 기준선 위·아래 최대다(UE FTextLayout MaxAboveBaseline·MaxBelowBaseline).
@@ -96,8 +99,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             const double next = width + clusters[end].advance;
             // 공백은 폭을 넘어도 줄 끝에 걸친다(UE는 줄 끝 공백을 뺀 TrimmedWidth로 맞춤을 본다 —
             // TextLayout.cpp 623행). 공백 뒤 글자가 넘치면 그 공백 뒤에서 나눈다.
-            if (wrapWidth > 0 && !clusters[end].whitespace && next > innerWrap && end > begin &&
-                (lastBreak > begin || policy == TextWrapPolicy::WordOrCluster)) {
+            if (wrapWidth > 0 && !clusters[end].whitespace && next > innerWrap + WrapTolerance &&
+                end > begin && (lastBreak > begin || policy == TextWrapPolicy::WordOrCluster)) {
                 if (lastBreak > begin) {
                     end = lastBreak;
                     width = breakWidth;
@@ -226,13 +229,27 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
                                              : (wrapWidth > 0 ? innerWrap : widest);
     // 줄 높이 = (최대 ascent + 최대 descent) × 배율(UE LineHeightPercentage — 마지막 줄은
     // scaleLastLine일 때만). 남는 공간은 기준선 아래다.
+    //
+    // centersLines면 남는 공간을 위아래에 반씩 둔다. 늘릴 때는 문단 글꼴의 줄 높이만 늘리고, 다른
+    // 글꼴과 인라인 객체는 제 높이대로 그 안에 놓는다. 그래야 객체가 있는 줄이 옆줄보다 높아지지
+    // 않고, 객체만 있는 줄도 옆 문단의 글과 가운데가 맞는다(CSS strut — UiToolkit 27.5a절).
     double y = metrics.margin.y;
     for (usize row = 0; row < lines.Size(); ++row) {
         auto& line = lines[row];
-        const double natural = extents[row].ascent + extents[row].descent;
-        const bool last = row + 1 == lines.Size();
-        const double lineStride =
-            last && !metrics.scaleLastLine ? natural : natural * metrics.lineHeightScale;
+        ClusterExtent own = extents[row];
+        const double scale =
+            row + 1 == lines.Size() && !metrics.scaleLastLine ? 1.0 : metrics.lineHeightScale;
+        double above = 0;
+        double lineStride = (own.ascent + own.descent) * scale;
+        if (metrics.centersLines && scale > 1) {
+            const double half = (paragraph.ascent + paragraph.descent) * (scale - 1) * 0.5;
+            own.ascent = math::Max(own.ascent, paragraph.ascent + half);
+            own.descent = math::Max(own.descent, paragraph.descent + half);
+            lineStride = own.ascent + own.descent;
+        } else if (metrics.centersLines) {
+            above = (lineStride - own.ascent - own.descent) * 0.5;
+        }
+
         if (lineStride > NumericLimits<float>::Max() || y > NumericLimits<float>::Max()) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
@@ -251,7 +268,7 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
         line.x = static_cast<float>(metrics.margin.x + shift);
         line.y = static_cast<float>(y);
         line.height = static_cast<float>(lineStride);
-        line.baseline = static_cast<float>(extents[row].ascent);
+        line.baseline = static_cast<float>(own.ascent + above);
         y += lineStride;
         if (line.x != 0) {
             for (usize i = 0; i < line.visualCount; ++i) {

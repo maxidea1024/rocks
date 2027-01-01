@@ -63,6 +63,9 @@ struct HostSettingsOptions {
     StringView projectName{};
     StringView userDataDir{};
     StringView savedDir{};
+    // 출시 규칙에서도 콘솔 입력을 받는다(ConfigContextOptions::allowConsoleInRelease 그대로). 게임
+    // 안 콘솔을 출시 빌드에도 넣는 타깃이 자기 코드에서 켠다(Docs/Design/GameConsole.ko.md 3장).
+    bool allowConsoleInRelease = false;
     // 플랫폼 이름(플랫폼 층 폴더·기기 프로필의 플랫폼)이다. 비면 HostPlatformName()이다.
     StringView platform{};
     // 호스트·게임 모듈의 리플렉션 타입 등록(선택)이다. TraceControl 다음에 부른다.

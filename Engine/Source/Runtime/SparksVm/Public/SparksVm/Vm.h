@@ -42,6 +42,9 @@ class VmLibrary;
 // 실행 조각 하나의 기본 명령어 예산이다(SL 9.3절).
 inline constexpr uint64 DefaultInstructionBudget = 1000000;
 
+// 반대쪽 빌드에만 있는 코드의 자리에 컴파일러가 두는 `FAULT` 번호다(SL 14.7절).
+inline constexpr uint32 BytecodeFaultStripped = 5;
+
 // 호출 깊이 상한이다(frame 수 — SL 9.3절).
 inline constexpr uint32 MaxCallDepth = 256;
 
@@ -113,6 +116,10 @@ struct VmFault {
     uint32 function = NoBytecodeIndex;
     uint32 address = NoBytecodeIndex;
     BytecodeLocation location;
+    // 표준 복제 컨테이너 필드의 원소 수 상한을 넘긴 쓰기의 BudgetExceeded만 채운다: 필드
+    // 참조(module의 refs 번호)와 그 상한(`MaxCount:` — ScriptRuntime 56장 7b-D31).
+    uint32 limitedField = NoBytecodeIndex;
+    uint32 elementLimit = 0;
 };
 
 // 예산이다(SparksVm 4절). instructions는 이 호출이 실행할 수 있는 명령 수(EXTRA 단어는 세지
@@ -224,15 +231,20 @@ public:
     // OutOfMemory.
     Result<VmBuffer*> NewString(StringView text) noexcept;
 
-    // host의 컨테이너 값(Array·Map·Set)을 만든다(참조 하나 — host가 Release로 놓는다). marker는
-    // 원소 배치(EncodeContainerMarker — Array·Set은 값 자리, Map은 값과 key), elements는 원소마다
-    // slot 묶음(Map은 key slot 뒤 값 slot)을 이은 것이다. Buf slot의 버퍼는 빌려 준다(컨테이너가
-    // 참조를 더한다 — null은 null 값). ledger가 세고 예산은 보지 않는다(host 입력이다). 실패:
-    // 종류가 컨테이너가 아니거나 배치·slot 수가 맞지 않거나 Map·Set에 같은 key가 둘이면
-    // InvalidArgument, 단일 버퍼 상한을 넘으면 CapacityExceeded, 할당 실패는 OutOfMemory. 원소 값의
-    // 정규형은 Call의 Scalar 인자와 같은 호출자 책임이다.
-    Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker,
-                                   Span<const uint64> elements) noexcept;
+    // host의 컨테이너 값(Array·Map·Set·NetArray)을 만든다(참조 하나 — host가 Release로 놓는다).
+    // marker는 원소 배치(EncodeContainerMarker — Array·Set은 값 자리, Map은 값과 key), elements는
+    // 원소마다 slot 묶음(Map은 key slot 뒤 값 slot)을 이은 것이다. Buf slot의 버퍼는 빌려
+    // 준다(컨테이너가 참조를 더한다 — null은 null 값). ledger가 세고 예산은 보지 않는다(host
+    // 입력이다). 실패: 종류가 컨테이너가 아니거나 배치·slot 수가 맞지 않거나 Map·Set에 같은 key가
+    // 둘이면 InvalidArgument, 단일 버퍼 상한을 넘으면 CapacityExceeded, 할당 실패는 OutOfMemory.
+    // 원소 값의 정규형은 Call의 Scalar 인자와 같은 호출자 책임이다.
+    //
+    // NetArray의 배치와 원소는 Array와 같게 넘긴다(ID는 넘기지 않는다). previous는 바꿀 필드의 지금
+    // 값이다(NetArray 아니면 null). 자리가 같은 원소는 그 ID를 물려받고 늘어난 원소는 새 ID를
+    // 받는다. null이면 1부터 매긴다.
+    //   auto made = execution.NewContainer(VmBufferKind::NetArray, marker, values, current);
+    Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker, Span<const uint64> elements,
+                                   const VmBuffer* previous = nullptr) noexcept;
 
     // host의 TagSet 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime 22절
     // a-D2). tags는 명시 태그 번호의 정규형(0이 아니고 오름차순·중복 없음)이다 — VM의 값 같음이
@@ -333,6 +345,12 @@ public:
         return liveBytes_;
     }
 
+    // 고치려는 컨테이너를 다른 곳도 쥐고 있어 원소까지 모두 복제한 횟수다. 늘어나기만 한다. 필드의
+    // 목록을 고치는 코드가 원소 수만큼 느려지는지 볼 때 쓴다(ScriptRuntime 57장).
+    uint64 CopiedContainers() const noexcept {
+        return copiedContainers_;
+    }
+
 private:
     friend class detail::VmLibrary;
     friend class VmDebugger;
@@ -424,10 +442,29 @@ private:
     // 실행한다. 반환: fault 종류(None이면 성공). 할당자 실패는 error.
     VmFaultKind Container(Opcode op, uint32 word, uint32 marker, const Banks& banks, uint64 budget,
                           ErrorCode& error) noexcept;
-    // 레지스터 slot의 컨테이너가 이 실행만 쥔 버퍼이고 원소 needed개 자리가 있게 한다(COW 복제·
-    // 증가). 빈 컨테이너는 marker의 배치를 적는다.
+    // 쓰는 명령 하나의 입력이다. buffers는 넣는 값과 key의 Buf(null이 섞여도 된다), window는 결과를
+    // 호출 창에 쓰는 명령(언어 함수)인지다.
+    struct WriteInputs {
+        Span<VmBuffer* const> buffers;
+        bool window = false;
+    };
+
+    // 레지스터 slot의 컨테이너를 고쳐도 되고 원소 needed개 자리가 있게 한다(COW 복제·증가). 필드나
+    // 바깥 값에 곧 되쓸 버퍼는 함께 쥐었어도 복제하지 않는다(WritesBackInPlace). 빈 컨테이너는
+    // marker의 배치를 적는다. 성공하면 부른 쪽은 반드시 값을 바꾼다.
     VmFaultKind Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, uint64 budget,
-                        ErrorCode& error) noexcept;
+                        const WriteInputs& inputs, ErrorCode& error) noexcept;
+    // 참조가 둘인 레지스터 slot의 버퍼를 그대로 고쳐도 되는지다(VmWriteBack.cpp — ScriptRuntime
+    // 57장). 다른 참조 하나가 되쓸 자리이고 뒤의 명령이 반드시 되쓸 때만 참이다. needed는 고친 뒤의
+    // 원소 수다.
+    bool WritesBackInPlace(VmBuffer* const& slot, uint64 needed,
+                           const WriteInputs& inputs) noexcept;
+    // 필드 참조 ref의 자리가 stored를 쥐고 있고, 원소가 count개가 된 뒤의 SETF가 fault 없이
+    // 끝나는지다.
+    bool FieldTakesInPlace(uint32 ref, uint64 object, const VmBuffer* stored,
+                           uint64 count) noexcept;
+    // StructField 참조 ref의 배치다: TYPE 필드, 또는 엔진 struct 필드의 host 묶음(SparksVm 6.5절).
+    bool StructFieldOf(uint32 ref, BytecodeTypeField& out) const noexcept;
     // struct·Buf Result 명령(NEWS·GETSF·SETSF·OK·ERR — VmStructs.cpp)을 실행한다.
     VmFaultKind Structured(Opcode op, uint32 word, uint32 extra, const Banks& banks, uint64 budget,
                            ErrorCode& error) noexcept;
@@ -445,6 +482,8 @@ private:
     VmFaultKind NewComponentDraft(uint32 word, const Banks& banks, ErrorCode& error) noexcept;
     // EMIT(SparksRuntime 2.3절)을 session 발행 큐에 넣는다.
     VmFaultKind EmitEvent(uint32 word, const Banks& banks, ErrorCode& error) noexcept;
+    // CALLRPC(ScriptRuntime 58장)를 session 발행 큐에 넣는다. at은 그 명령의 모듈 단어 번호다.
+    VmFaultKind SendRpc(uint32 word, uint32 at, const Banks& banks, ErrorCode& error) noexcept;
     // handle이 0이 아니고 host가 살아 있다고 답하는지다(SL 4.1절).
     bool Alive(uint64 handle) noexcept;
     // 초기값 캡처 중이라 host 호출·캡처 불가 언어 함수가 막혔는지다(ScriptRuntime 9절).
@@ -477,6 +516,15 @@ private:
     // 비우고, 호출이 성공으로 돌아오면 NoteIgnored로 기록한다. 실패·fault로 끝난 호출의 값은
     // 기록하지 않는다(fault 진단이 위치를 준다 — 42장 34.3절 ls3-D1).
     uint32 ignored_ = 0;
+    // 방금 원소 수 상한을 넘긴 SETF의 필드 참조다. 그 fault를 만드는 MakeFault가 싣고 비운다.
+    uint32 limitedField_ = NoBytecodeIndex;
+    // 지금 명령의 다음 명령이다(모듈 단어 번호). 버퍼를 고치는 명령 앞에서만 적는다.
+    uint32 nextWord_ = 0;
+    // 복제하지 않고 고친 필드의 버퍼와, 값이 정말 바뀌었는지다(57장 ip-D5). 필드와 레지스터가 같은
+    // 버퍼라 SETF가 견줄 수 없다. 다음 SETF가 읽고 비운다. 비교에만 쓰고 가리키는 곳을 읽지 않는다.
+    const VmBuffer* writtenInPlace_ = nullptr;
+    bool inPlaceChanged_ = false;
+    uint64 copiedContainers_ = 0;
     // 참이면 Call이 로그 기록을 지우지 않는다(session의 hook 사슬이 여러 호출의 기록을 모은다).
     bool keepLogs_ = false;
     // Call이 실행 중이다(host 콜백 안에서 같은 실행 문맥을 다시 부르면 바깥 frame·레지스터가 무효가

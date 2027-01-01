@@ -339,7 +339,7 @@
       },
       {
         "name": "V0",
-        "class": "MaterialExpressionFontSample",
+        "class": "MaterialExpressionTextureCollection",
         "position": [
           -300,
           400

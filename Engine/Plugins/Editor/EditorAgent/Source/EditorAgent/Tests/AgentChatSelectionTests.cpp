@@ -117,6 +117,29 @@ TEST(AgentChatSelection_ListsUserAgents) {
     CHECK(later.Chosen().name.View() == "Mine, \"too\"");
 }
 
+TEST(AgentChatSelection_TellsHowToSignIn) {
+    SystemAllocator allocator;
+    const auto shows = [&](StringView name, StringView command, StringView program,
+                           StringView expected) noexcept {
+        StringBuilder<256> out(allocator);
+        AgentChatSelection::WriteSignIn(name, command, program, out);
+        return out.View() == expected;
+    };
+    CHECK(shows("Claude Code", "", "/bin/claude", "/bin/claude auth login"));
+    CHECK(shows("Claude Code", "", "", "claude auth login"));
+    // 빈칸이 든 경로는 PowerShell에서 &로 부른다.
+    CHECK(shows("Claude Code", "", "\"C:/a b/claude.exe\"",
+                ROCKS_PLATFORM_WINDOWS ? "& \"C:/a b/claude.exe\" auth login"
+                                       : "\"C:/a b/claude.exe\" auth login"));
+    // 명령을 바꾼 에이전트와 모르는 에이전트에는 아는 척하지 않는다.
+    CHECK(shows("Codex", "codex-here", "codex-here", ""));
+    CHECK(shows("Mine", "mine --acp", "mine", ""));
+    AgentChatSelection agents(allocator);
+    const usize codex = IndexOf(agents, "Codex");
+    CHECK(
+        shows("Codex", agents.Agents()[codex].command.View(), "npx", "npx -y @openai/codex login"));
+}
+
 TEST(AgentChatSelection_IgnoresProjectAgents) {
     SettingsScene scene;
     AgentChatSelection agents(scene.allocator);

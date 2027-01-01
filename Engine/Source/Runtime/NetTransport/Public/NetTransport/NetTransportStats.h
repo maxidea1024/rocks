@@ -18,6 +18,7 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedRate;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedFormat;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedHalfOpenFull;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedBadKey;
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedAddress;
 // 연결 수가 상한이라 ServerFull로 답한 수다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeDroppedFull;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeTimeMs;
@@ -25,6 +26,13 @@ extern ROCKS_NETTRANSPORT_API constinit NetStat StatHandshakeTimeMs;
 // lane 범위다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketUnknownType;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketUnknownIndex;
+// 줄에 빈 자리가 없어 수신 lane이 읽기를 멈춘 횟수다. 나머지는 OS 버퍼가 붙잡는다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketRecvQueueFull;
+// 게임 스레드가 멈춘 동안 수신 lane이 보낸 keep-alive의 수다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketLanePings;
+// 받는 스레드가 소켓을 읽어 줄에 넣고 멈춤 동안의 Ping을 보낸 시간이다(실제 시계). 기다린 시간은
+// 빠진다. 게임 스레드가 읽는 방식에서는 0이다. 그 시간은 단계 receive.socket에 있다.
+extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketLaneBusy;
 // 송신 버퍼가 차서 기다리던 datagram이 대기열에도 들어가지 못해 버린 수다.
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatSocketSendDropped;
 extern ROCKS_NETTRANSPORT_API constinit NetStat StatCryptoSealNs;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../EditorQuestion.h"
 #include "AnimationCurveWorkspace.h"
 
 #include <Core/Memory/Allocator.h>
@@ -8,6 +7,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <EditorFramework/Dialogs/EditorQuestion.h>
 
 namespace rocks::ui {
 

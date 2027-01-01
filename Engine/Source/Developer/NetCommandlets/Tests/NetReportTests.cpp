@@ -1,10 +1,12 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <stdio.h>
 
@@ -20,11 +22,12 @@ struct Body {
         CHECK(writer.EndFrame());
     }
 
-    void Ack(uint16 largest, uint64 mask) noexcept {
+    void Ack(uint16 largest, uint64 mask, uint8 stallCount) noexcept {
         NetAckFrame ack;
         ack.largest = largest;
         ack.mask[0] = mask;
         ack.delayUs = 2000;
+        ack.stallCount = stallCount;
         ack.Write(writer.BeginFrame(NetFrameKind::Ack));
         CHECK(writer.EndFrame());
     }
@@ -47,7 +50,7 @@ void Add(NetCaptureWriter& writer, NetCaptureDirection direction, uint64 number,
 }
 
 // 다섯을 보내고 0, 1, 3만 확인받는다. 2는 손실이고 4는 결말을 모른다.
-Span<const uint8> WriteSample(NetCaptureWriter& writer) noexcept {
+Span<const uint8> WriteSample(NetCaptureWriter& writer, uint8 stallCount = 0) noexcept {
     writer.Begin({.tickRate = 60, .buildId = "b"});
     writer.AddConnection(
         {.id = 4, .startNs = 0, .closeReason = NetCloseReason::Quit, .address = "192.0.2.1:7777"});
@@ -60,7 +63,7 @@ Span<const uint8> WriteSample(NetCaptureWriter& writer) noexcept {
 
     // mask의 bit 0은 largest - 1(2번)이다.
     Body ack;
-    ack.Ack(3, 0b110);
+    ack.Ack(3, 0b110, stallCount);
     Add(writer, NetCaptureDirection::Received, 0, 155 * Millisecond, ack.writer.Body());
     const uint8 broken[] = {static_cast<uint8>(NetFrameKind::Ping), 1, 2};
     Add(writer, NetCaptureDirection::Received, 1, 1200 * Millisecond, Span<const uint8>(broken));
@@ -125,6 +128,92 @@ TEST(NetReport_SummaryCountsLossAndRtt) {
     REQUIRE(WriteNetReport(file, {.format = NetReportFormat::Json}, text));
     CHECK(Contains(text.View(), "\"lost\""));
     CHECK(Contains(text.View(), "\"timeline\""));
+}
+
+// 상대가 멈췄다 풀렸다고 알린 ACK는 확인일 뿐 왕복 시간이 아니다.
+TEST(NetReport_StalledPeersGiveNoRtt) {
+    NetCaptureWriter writer;
+    const Span<const uint8> file = WriteSample(writer, 1);
+    REQUIRE(!file.IsEmpty());
+    StringBuilder<> text(NetAllocator());
+    REQUIRE(WriteNetReport(file, {.format = NetReportFormat::Csv}, text));
+    CHECK(Contains(text.View(), ",3,1,"));
+    CHECK(text.View().Find("50.000", StringComparison::CaseSensitive) == IndexNone);
+}
+
+// 멈춘 동안 온 것을 여러 번에 나눠 읽은 상대는 같은 횟수의 ACK를 이어 보낸다. 그것도 멈추기 앞에
+// 보낸 것이면 왕복 시간이 아니다.
+TEST(NetReport_WhatWaitedForAStalledPeerGivesNoRtt) {
+    NetCaptureWriter writer;
+    writer.Begin({.tickRate = 60, .buildId = "b"});
+    writer.AddConnection(
+        {.id = 4, .startNs = 0, .closeReason = NetCloseReason::Quit, .address = "192.0.2.1:7777"});
+    Body ping;
+    ping.Ping(1);
+    const auto send = [&](uint64 number, uint64 timeMs) noexcept {
+        Add(writer, NetCaptureDirection::Sent, number, timeMs * Millisecond, ping.writer.Body());
+    };
+    const auto hear = [&](uint64 number, uint64 timeMs, uint16 largest, uint8 stallCount) noexcept {
+        Body ack;
+        ack.Ack(largest, 0, stallCount);
+        Add(writer, NetCaptureDirection::Received, number, timeMs * Millisecond, ack.writer.Body());
+    };
+    send(0, 100);
+    send(1, 110);
+    hear(0, 500, 0, 1);
+    hear(1, 520, 1, 1);
+    send(2, 530);
+    hear(2, 562, 2, 1); // 이것만 왕복 시간이다: 32 ms에서 상대가 들고 있던 2 ms를 뺀다
+    // 거듭 멈춰도 그 사이에 표본을 얻으면 같다. 초마다 기다린 것 하나와 재는 것 하나다.
+    for (uint32 round = 0; round < 10; ++round) {
+        const uint64 number = 3 + uint64{round} * 2;
+        const uint64 beginMs = 1'100 + uint64{round} * 1'000;
+        const uint8 stallCount = static_cast<uint8>((round + 2) % NetAckStallCounts);
+        send(number, beginMs);
+        hear(number, beginMs + 400, static_cast<uint16>(number), stallCount);
+        send(number + 1, beginMs + 401);
+        hear(number + 1, beginMs + 433, static_cast<uint16>(number + 1), stallCount);
+    }
+
+    const auto file = writer.TryFinish();
+    REQUIRE(file);
+    StringBuilder<> text(NetAllocator());
+    REQUIRE(WriteNetReport(file.Value(), {.format = NetReportFormat::Csv}, text));
+    CHECK(Contains(text.View(), ",30.000\n"));
+    // 둘을 다 쟀으면 (398 + 30) / 2다.
+    CHECK(text.View().Find("214.000", StringComparison::CaseSensitive) == IndexNone);
+}
+
+TEST(NetReport_TellsWhatTheCaptureHid) {
+    for (const bool isGuarded : {false, true}) {
+        uint8 bytes[64] = {};
+        NetPacketWriter packet{Span<uint8>(bytes), NetMaxPacketItems};
+        for (const bool isSecret : {false, true}) {
+            NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Message);
+            NetMessageHead{.sequence = isSecret ? 8U : 7U, .isSecret = isSecret}.Write(bits);
+            bits.WriteBits(0, 24);
+            CHECK(packet.EndFrame());
+        }
+
+        NetCaptureWriter writer;
+        writer.Begin({.tickRate = 60, .buildId = "b"});
+        writer.AddConnection({.id = 4, .address = "a"});
+        NetCapturedPacket captured;
+        captured.connection = 4;
+        captured.number = 1;
+        captured.direction = NetCaptureDirection::Received;
+        captured.isGuarded = isGuarded;
+        captured.body = packet.Body();
+        writer.AddPacket(captured);
+        auto file = writer.TryFinish();
+        REQUIRE(file);
+        StringBuilder<> text(NetAllocator());
+        REQUIRE(WriteNetReport(file.Value(), {.showPacket = true, .packetNumber = 1}, text));
+        CHECK(Contains(text.View(), "guarded") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 8 part 1/1, 3 content bytes, hidden"));
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes, hidden") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes"));
+    }
 }
 
 TEST(NetReport_ShowsOnePacketAndEvents) {

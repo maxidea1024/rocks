@@ -1,0 +1,73 @@
+// Plume fire showcase (Docs/Design/Plume 10.22): Unlit, opaque, one-sided night backdrop, emissive = constant (0.012, 0.010, 0.016).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,Terrain"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0f1e-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0f1e-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0f1e-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0f1e-0003-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0f1e-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.012,
+                  "g": 0.010,
+                  "b": 0.016,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0f1e-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f1e-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0f1e-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0f1e-0003-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

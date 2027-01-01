@@ -239,11 +239,47 @@ TEST(TextLayoutBackend_ParagraphRunsRejectBadRuns) {
     CHECK(fixture.Shape("abc", shortRuns, shaped).Error() == ErrorCode::InvalidArgument);
     const text::ParagraphRun zero[] = {{.byteEnd = 3, .typeface = "Regular", .size = 0}};
     CHECK(fixture.Shape("abc", zero, shaped).Error() == ErrorCode::InvalidArgument);
+    const text::ParagraphRun pulled[] = {
+        {.byteEnd = 3, .typeface = "Regular", .size = 10, .spaceBefore = -1}};
+    CHECK(fixture.Shape("abc", pulled, shaped).Error() == ErrorCode::InvalidArgument);
     const text::ParagraphRun notObject[] = {{.byteEnd = 3, .object = true, .objectAdvance = 4}};
     CHECK(fixture.Shape("abc", notObject, shaped).Error() == ErrorCode::InvalidArgument);
     // 빈 문단은 클러스터 없이 문단 값만이다.
     REQUIRE(fixture.Shape("", {}, shaped));
     CHECK(shaped.clusters.IsEmpty() && shaped.paragraph.lineHeight > 0);
+}
+
+// run의 앞뒤에 비운 폭은 양 끝 클러스터에 든다. 앞의 것은 글리프를 민다. RTL 글자는 앞이
+// 오른쪽이다.
+TEST(TextLayoutBackend_ParagraphRunsKeepTheirSpace) {
+    ParagraphFixture fixture;
+    REQUIRE(fixture.Create(ParagraphRobotoPath));
+    const text::ParagraphRun plain[] = {{.byteEnd = 1, .typeface = "Regular", .size = 10},
+                                        {.byteEnd = 3, .typeface = "Regular", .size = 10},
+                                        {.byteEnd = 4, .typeface = "Regular", .size = 10}};
+    text::ParagraphRun spaced[] = {plain[0], plain[1], plain[2]};
+    spaced[1].spaceBefore = 3;
+    spaced[1].spaceAfter = 5;
+    text::ShapedParagraph before(fixture.allocator);
+    text::ShapedParagraph after(fixture.allocator);
+    REQUIRE(fixture.Shape("abcd", plain, before) && fixture.Shape("abcd", spaced, after));
+    REQUIRE(after.clusters.Size() == 4 && after.glyphs.Size() == 4);
+    CHECK(after.clusters[0].advance == before.clusters[0].advance);
+    CHECK(math::Abs(after.clusters[1].advance - before.clusters[1].advance - 3) < 0.01f);
+    CHECK(after.clusters[1].spaceLeft == 3 && after.clusters[1].spaceRight == 0);
+    CHECK(after.glyphs[1].penX == before.glyphs[1].penX + 3);
+    CHECK(math::Abs(after.clusters[2].advance - before.clusters[2].advance - 5) < 0.01f);
+    CHECK(after.clusters[2].spaceRight == 5 && after.glyphs[2].penX == before.glyphs[2].penX);
+    CHECK(after.clusters[3].advance == before.clusters[3].advance);
+
+    ParagraphFixture arabic;
+    REQUIRE(arabic.Create(ParagraphNaskhPath));
+    const text::ParagraphRun word[] = {
+        {.byteEnd = 8, .typeface = "Regular", .size = 10, .spaceBefore = 3, .spaceAfter = 5}};
+    REQUIRE(arabic.Shape(ParagraphSalam, word, after));
+    REQUIRE(after.clusters.Size() == 4);
+    CHECK(after.clusters[0].spaceRight == 3 && after.clusters[0].spaceLeft == 0);
+    CHECK(after.clusters[3].spaceLeft == 5 && after.clusters[3].spaceRight == 0);
 }
 
 // RTL 문단(Auto — 첫 강한 문자가 아랍 문자) 안의 LTR 굵은 run: 문단 방향은 RTL이고, 배치하면 첫

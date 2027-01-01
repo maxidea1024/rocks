@@ -465,7 +465,10 @@ TEST(AssetPackage_SectionTableFields) {
     // schemaVersion: 쿠킹은 정확히 일치(높든 낮든 UnsupportedVersion), 에디터는 낮으면
     // UnsupportedVersion(v1이 첫 버전), 높으면 Required는 NewerVersion·아니면 읽기 전용.
     for (uint32 index = 0; index < count; ++index) {
-        CHECK(expect.Fails(tableEdit(valid, row(index) + 28, 2, false),
+        const uint32 newer = PackageSectionMaxSchemaVersion(static_cast<PackageSectionKind>(
+                                 LoadLittleEndian<uint32>(valid.Data() + row(index)))) +
+                             1;
+        CHECK(expect.Fails(tableEdit(valid, row(index) + 28, newer, false),
                            AssetDiagnosticCode::UnsupportedVersion, ErrorCode::Unsupported));
         CHECK(expect.Fails(tableEdit(valid, row(index) + 28, 0, false),
                            AssetDiagnosticCode::UnsupportedVersion, ErrorCode::Unsupported));
@@ -477,10 +480,13 @@ TEST(AssetPackage_SectionTableFields) {
         const uint32 editorCount = LoadLittleEndian<uint32>(sample.editor.Data() + 12);
         for (uint32 index = 0; index < editorCount; ++index) {
             const usize at = editorTable + PackageSectionEntryBytes * index;
+            const uint32 newer = PackageSectionMaxSchemaVersion(static_cast<PackageSectionKind>(
+                                     LoadLittleEndian<uint32>(sample.editor.Data() + at))) +
+                                 1;
             CHECK(expect.Fails(tableEdit(sample.editor, at + 28, 0, false),
                                AssetDiagnosticCode::UnsupportedVersion, ErrorCode::Unsupported,
                                PackageKind::Editor));
-            CHECK(expect.Fails(tableEdit(sample.editor, at + 28, 2, false),
+            CHECK(expect.Fails(tableEdit(sample.editor, at + 28, newer, false),
                                AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported,
                                PackageKind::Editor));
         }

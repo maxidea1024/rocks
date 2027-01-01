@@ -751,12 +751,32 @@ void WebBrowserView::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noex
     }
 }
 
+void WebBrowserView::OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    if (allowed) {
+        StartTextInput();
+        return;
+    }
+
+    // StopTextInput은 조합을 취소한다. 입력을 잠시 넘겨줄 뿐이므로 쓰던 글자를 먼저 확정한다.
+    if (auto service = Move(textInput_)) {
+        service->Deactivate(*this);
+    }
+
+    if (composing_) {
+        EndComposition();
+    }
+}
+
 void WebBrowserView::StartTextInput() noexcept {
     if (!focused_ || !editable_ || textInput_) {
         return;
     }
 
-    textInput_ = FindTextInputService();
+    textInput_ = FindTextInputService(focusUser_);
     if (textInput_) {
         textInput_->Activate(*this);
     }

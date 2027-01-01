@@ -221,14 +221,17 @@ void SelectCut(const GpuMirror& gpu, uint32 row, float allowedError, uint32 sect
                 const uint32 number = first + step;
                 REQUIRE(number < page.ClusterCount());
                 const PolytePageCluster cluster = page.Cluster(number);
-                const uint32 word = unit * layout::PolyteLeafWordsPerUnit + number / 32;
+                const uint32 word = unit * layout::PolyteLeafUnitWords + number / 32;
                 const bool leaf = (gpu.leaves[word] >> (number % 32) & 1u) != 0;
+                const bool abandoned =
+                    (gpu.leaves[word + layout::PolyteLeafWordsPerUnit] >> (number % 32) & 1u) != 0;
                 CHECK(leaf || !cluster.finest);
                 if (!leaf && cluster.lodError * visit.stretch > allowedError) {
                     continue;
                 }
 
-                REQUIRE(out.drawn.TryPushBack(MirrorCut::Drawn{unit, number, visit.attachment}));
+                REQUIRE(out.drawn.TryPushBack(MirrorCut::Drawn{unit, number, visit.attachment,
+                                                               cluster.finest, leaf, abandoned}));
                 ++out.clusters;
                 out.worstError = math::Max(out.worstError, cluster.lodError);
                 AppendCorners(page, cluster, out.corners);

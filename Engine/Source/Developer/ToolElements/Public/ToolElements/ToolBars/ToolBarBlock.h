@@ -5,6 +5,7 @@
 #include <Core/Optional.h>
 #include <Localization/Text.h>
 #include <ToolElements/ToolBars/ToolBarBlockKind.h>
+#include <ToolElements/ToolBars/ToolBarOverlay.h>
 #include <UiFramework/Menus/MenuAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -46,6 +47,15 @@ struct ToolBarBlock {
     // 상태에 따라 바뀌는 아이콘이다(CommandAction::icon). 묶이면 단추가 프레임마다 묻고 icon은 처음
     // 아이콘이다.
     Delegate<VectorImageKey()> liveIcon{};
+
+    // 상태에 따라 바뀌는 겹침 그림이다. 묶이면 단추가 프레임마다 묻고 overlayIcon은 쓰지 않는다.
+    Delegate<ToolBarOverlay()> liveOverlay{};
+
+    // 지금 보일 겹침 그림이다.
+    ToolBarOverlay ShownOverlay() const noexcept {
+        return liveOverlay.IsBound() ? liveOverlay.Execute()
+                                     : ToolBarOverlay{.icon = overlayIcon, .color = overlayColor};
+    }
 
     // 지금 보일 아이콘이다(liveIcon이 빈 키면 icon).
     VectorImageKey ShownIcon() const noexcept {

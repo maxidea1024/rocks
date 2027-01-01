@@ -1,6 +1,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/ProcessMemory.h>
 #include <Platform/Sync.h>
 #include <Base/Checked.h>
 #include "PosixPlatform.h"
@@ -44,6 +45,22 @@ uint64 MonotonicTickFrequency() noexcept {
 // 않는다 — 시간을 재는 실행은 경고하고 진행한다(UT3 판정은 Win64).
 CpuTimesQuery QueryCpuTimes(CpuTimes&) noexcept {
     return CpuTimesQuery::Unsupported;
+}
+
+bool TryProcessCpuTime(uint64& nanoseconds) noexcept {
+    timespec time{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time) != 0 || time.tv_sec < 0) {
+        return false;
+    }
+
+    constexpr uint64 NanosecondsPerSecond = 1'000'000'000;
+    nanoseconds =
+        static_cast<uint64>(time.tv_sec) * NanosecondsPerSecond + static_cast<uint64>(time.tv_nsec);
+    return true;
+}
+
+bool TryProcessResidentMemory(uint64& bytes) noexcept {
+    return detail::PosixTryProcessResidentMemory(bytes);
 }
 
 bool TryUtcTicks(int64& ticks) noexcept {

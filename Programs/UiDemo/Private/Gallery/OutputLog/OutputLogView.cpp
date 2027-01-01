@@ -1,10 +1,10 @@
 #include "OutputLogView.h"
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogEvent.h>
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
-#include <ToolElements/Logs/OutputLog.h>
 
 namespace rocks::ui::gallery {
 

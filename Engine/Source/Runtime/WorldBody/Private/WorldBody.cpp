@@ -1091,12 +1091,14 @@ struct WorldBodyAccess {
                 }
             }
 
+            // 표는 저장할 때 만들었으므로 저장한 타입(recordType)으로 찾는다. 그 뒤 소유 클래스의
+            // SubobjectClass 교체가 바뀐 선언 subobject는 지금 타입의 행이 없다.
             // 표는 TypeId 정렬이라 이진 탐색한다(노드는 1M까지).
             usize low = 0;
             usize high = stage.types_.Size();
             while (low < high) {
                 const usize middle = low + (high - low) / 2;
-                if (BodyGuidLess(stage.types_[middle].type, value.type)) {
+                if (BodyGuidLess(stage.types_[middle].type, value.recordType)) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -1107,10 +1109,10 @@ struct WorldBodyAccess {
             // 건너뛴 노드(LP9)는 Record를 읽지 않아 버전이 없다 — 행 쓰임만 센다(Outer를 따라
             // 건너뛴 선언 subobject 노드는 타입도 없다).
             if (value.skipped) {
-                if (row < stage.types_.Size() && stage.types_[row].type == value.type) {
+                if (row < stage.types_.Size() && stage.types_[row].type == value.recordType) {
                     typeUsed[row] = true;
                 }
-            } else if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
+            } else if (row == stage.types_.Size() || stage.types_[row].type != value.recordType ||
                        stage.types_[row].schemaVersion != value.version) {
                 return corrupt();
             } else {

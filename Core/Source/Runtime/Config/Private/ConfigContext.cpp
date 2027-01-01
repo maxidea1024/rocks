@@ -362,6 +362,24 @@ Result<void> ExportSection(ConfigState& state, const SectionState& section, void
     return out.TryAssign(text.View());
 }
 
+Result<void> AppendSources(const ConfigState& state, Span<const uint64> sequences,
+                           Array<ConfigSourceRef>& out) noexcept {
+    for (const uint64 sequence : sequences) {
+        const ConfigEntry* entry = state.FindEntry(sequence);
+        if (entry == nullptr) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(
+                ConfigSourceRef{entry->layer, entry->tag.View(), entry->sourceName.View()});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace detail
 
 using detail::ConfigEntry;
@@ -580,6 +598,7 @@ Result<void> ConfigContext::Initialize() noexcept {
     state.owner = platform::CurrentThreadId();
     state.mode = options_.mode;
     state.releaseRules = options_.releaseRules;
+    state.consoleInput = AcceptsConsoleInput();
     state.diagnostics.SetLimit(options_.maxDiagnostics);
     const StringView directories[] = {options_.engineDir, options_.projectDir, options_.userDataDir,
                                       options_.savedDir};
@@ -630,6 +649,7 @@ Result<void> ConfigContext::Initialize() noexcept {
     }
 
     channel.Value()->releaseRules = state.releaseRules;
+    channel.Value()->consoleInput = state.consoleInput;
     channel.Value()->owner = state.owner;
     state.channel = Move(channel.Value());
     // 빈 snapshot을 게시하고 소유 스레드(게임 lane)를 묶는다(CVar 칸·이름 블록 없음, 세대 1).
@@ -1587,17 +1607,8 @@ Result<void> ConfigContext::GetSources(StringView branch, StringView section, St
             continue;
         }
 
-        for (const uint64 sequence : stack->entries) {
-            const ConfigEntry* entry = state->FindEntry(sequence);
-            if (entry == nullptr) {
-                continue;
-            }
-
-            if (auto pushed = out.TryPushBack(
-                    ConfigSourceRef{entry->layer, entry->tag.View(), entry->sourceName.View()});
-                !pushed) {
-                return pushed;
-            }
+        if (auto appended = detail::AppendSources(*state, stack->entries.View(), out); !appended) {
+            return appended;
         }
     }
 

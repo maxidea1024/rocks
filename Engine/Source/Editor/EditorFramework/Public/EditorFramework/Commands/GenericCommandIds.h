@@ -46,6 +46,10 @@ inline constexpr Guid MainFrameNewLevelCommand{MainFrameCommandDomain, 6};
 // 콘솔 입력 → Output Log 서랍 → 닫기를 차례로 돈다(UE FGlobalEditorCommonCommands::
 // OpenConsoleCommandBox — RocksStrata 44.4.3 2).
 inline constexpr Guid MainFrameConsoleCommand{MainFrameCommandDomain, 7};
+// 창 오른쪽의 옆 칸을 열고 닫는다(RocksStrata 20.13절 8).
+inline constexpr Guid MainFrameSidePanelCommand{MainFrameCommandDomain, 8};
+// 커서 밑의 것이 무엇인지 묻는다(RocksStrata 20.13절 9).
+inline constexpr Guid MainFrameExplainCommand{MainFrameCommandDomain, 9};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};

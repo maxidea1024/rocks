@@ -215,7 +215,8 @@ TEST(ClassDefaultsRevert_WholeValueHookRejects) {
 }
 
 // setter 필드와 getter 필드의 struct 배열이다: setter를 한 번 부르고 통지도 한 번이다. getter 필드
-// (spots)는 getter가 내는 값(shown)을 저장하고, 되돌리면 그 값을 메모리에 쓴다.
+// (spots)도 메모리 값을 저장하므로, 되돌리면 getter가 내는 값(shown)이 아니라 저장한 메모리 값이
+// 온다.
 TEST(ClassDefaultsRevert_WholeValueBoxed) {
     SystemAllocator allocator;
     WholeWorld world(allocator, 4);
@@ -258,8 +259,8 @@ TEST(ClassDefaultsRevert_WholeValueBoxed) {
             REQUIRE(value.points.Size() == 3);
             CHECK(value.points[0].x == 10 && value.points[2].x == 12);
             CHECK(value.shown.IsEmpty());
-            REQUIRE(value.spots.Size() == 2);
-            CHECK(value.spots[0].x == 20 && value.spots[1].x == 21);
+            REQUIRE(value.spots.Size() == 3);
+            CHECK(value.spots[0].x == 10 && value.spots[2].x == 12);
         });
         source.Reset();
         target.Reset();
@@ -376,8 +377,7 @@ TEST(ClassDefaultsRevert_WholeValueRejections) {
         const RecordUnit many = baseline.Unit(path("seeded"));
         refused("few", many.wireType, many.payload, nullptr, ErrorCode::CapacityExceeded);
         RecordBuilder limited(allocator, TypeIdOf<WholeLimited>(), 1);
-        REQUIRE(limited.AddField(world.types.Path(TypeIdOf<WholeLimited>(), "few").steps[0].fieldId,
-                                 many.wireType, many.payload));
+        REQUIRE(limited.AddField(StructFieldId<WholeLimited>("few"), many.wireType, many.payload));
         auto inner = limited.Build();
         REQUIRE(inner);
         refused("payload", payload.wireType, inner.Value().View(), nullptr,
@@ -442,8 +442,7 @@ TEST(ClassDefaultsRevert_WholeValueByteArrayLimit) {
         const RecordUnit eight = saved.Unit(world.types.Path(type, "payload"));
         RecordBuilder limited(allocator, TypeIdOf<WholeLimited>(), 1);
         REQUIRE(
-            limited.AddField(world.types.Path(TypeIdOf<WholeLimited>(), "bytes").steps[0].fieldId,
-                             eight.wireType, eight.payload));
+            limited.AddField(StructFieldId<WholeLimited>("bytes"), eight.wireType, eight.payload));
         auto inner = limited.Build();
         REQUIRE(inner);
         FillHolder(world, holder.Handle(), 1, 10);

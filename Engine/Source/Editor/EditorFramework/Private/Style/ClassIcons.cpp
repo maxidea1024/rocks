@@ -39,6 +39,7 @@ constexpr ClassIconEntry ClassIconTable[] = {
     {"LevelScript", "ClassIcons/LevelScript"},
     {"StaticMeshActor", "ClassIcons/StaticMeshActor"},
     {"SkeletalMeshActor", "ClassIcons/SkeletalMeshActor"},
+    {"TextRenderActor", "ClassIcons/TextRenderActor"},
     // 컴포넌트다(47.4.1절 2). 같은 일을 하는 Actor가 있으면 그 그림을 같이 쓴다.
     {"Component", "ClassIcons/Component"},
     {"SceneComponent", "ClassIcons/SceneComponent"},
@@ -61,6 +62,7 @@ constexpr ClassIconEntry ClassIconTable[] = {
     {"PlaneReflectionCaptureComponent", "ClassIcons/PlaneReflectionCapture"},
     {"StaticMeshComponent", "ClassIcons/StaticMeshActor"},
     {"SkinnedMeshComponent", "ClassIcons/SkeletalMeshActor"},
+    {"TextRenderComponent", "ClassIcons/TextRenderActor"},
     // 지형의 edit layer다. 종류를 고르는 창과 지형 패널의 목록이 보인다.
     {"TerrainStandardLayer", "ClassIcons/TerrainStandardLayer"},
     {"TerrainPatchLayer", "ClassIcons/TerrainPatchLayer"},

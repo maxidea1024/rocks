@@ -181,6 +181,28 @@ public:
     // 거부된다).
     bool IsReadOnly() const noexcept;
 
+    // 이 세션의 마지막 저장이 navigation 데이터를 레벨보다 낡은 것으로 적었는지다(Docs/Design/
+    // Navigation 15.6절). 레벨을 열거나 닫거나 NoteNavigationRebuilt를 부르면 거짓이다.
+    bool IsNavigationSavedOutdated() const noexcept {
+        return navigationSavedOutdated_;
+    }
+
+    // 이 세션이 레벨과 맞는 navmesh를 저장한 횟수다. 새로 지은 navmesh가 그사이 저장되었는지 볼 때
+    // 앞에 읽은 값과 견준다. 줄지 않고, 레벨을 바꿔도 이어진다.
+    uint64 NavigationCurrentSaves() const noexcept {
+        return navigationCurrentSaves_;
+    }
+
+    // 저장본과 다른 navmesh를 새로 지었다고 적는다. 레벨이 dirty가 되고, 실행 취소로 저장한 때까지
+    // 돌아가도 풀리지 않는다. 열린 레벨이 없거나 읽기 전용이면 아무것도 하지 않고 참이다. 편집
+    // 기록이 바쁘면(끌기 중 등) 아무것도 하지 않고 거짓이니 다음 프레임에 다시 부른다.
+    //
+    // 예:
+    //   if (session.IsNavigationSavedOutdated() && !status.IsOutdated()) {
+    //       (void)session.NoteNavigationRebuilt();
+    //   }
+    bool NoteNavigationRebuilt() noexcept;
+
     // 마지막으로 연 결과다(건너뛴 객체·실패한 Actor 수 — 화면 경고).
     const LevelOpenResult& OpenResult() const noexcept {
         return openResult_;
@@ -191,6 +213,22 @@ public:
     Span<const TypeId> SkippedTypes() const noexcept {
         return skippedTypes_.View();
     }
+
+    // 열 때 뺀 객체를 버리고 저장할 수 있는지다(LevelOpenResult::canRemoveSkipped). 이미 버리기로
+    // 했거나 그 뒤 쓰기 보호됐으면 거짓이다.
+    bool CanRemoveSkippedObjects() const noexcept;
+
+    // 열 때 등록되지 않은 타입이라 뺀 객체를 버리기로 한다(Docs/Design/BuildTargets 3.15절 BD65).
+    // 레벨의 읽기 전용을 풀고 dirty로 둔다. 파일은 다음 Save까지 그대로다. 되돌리기 기록에 들지
+    // 않으므로 부르는 쪽이 먼저 사용자에게 묻는다. 그만두는 길은 저장하지 않고 닫는 것이다.
+    // 성공하면 관찰자의 OnLevelReadOnlyChanged를 부른다. 오류: 열린 레벨이 없음 NotReady, 버릴 수
+    // 없음 InvalidArgument, 열린 Transaction이 있음 Busy.
+    //
+    // 사용 예:
+    //   if (levels.CanRemoveSkippedObjects() && userAccepted) {
+    //       (void)levels.RemoveSkippedObjects();
+    //   }
+    Result<void> RemoveSkippedObjects() noexcept;
 
     // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
     // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
@@ -316,6 +354,9 @@ private:
     Array<EditorLevelSessionListener*> listeners_;
     AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;
+    // 마지막 저장이 navigation 데이터를 낡은 것으로 적었다(열 때와 닫을 때 지운다).
+    bool navigationSavedOutdated_ = false;
+    uint64 navigationCurrentSaves_ = 0;
     // catalog 없음 Info를 이미 남겼는지다(세션마다 한 번).
     bool catalogMissingReported_ = false;
     // 끝 hook을 부르는 중인지다(CheckNotInWorldEndHook).

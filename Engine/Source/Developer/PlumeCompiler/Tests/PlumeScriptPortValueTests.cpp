@@ -452,7 +452,8 @@ TEST(PlumeCompiler_PortMapReads) {
         CHECK(env.Text(compiled.ports[0].sourceEmitter) == "Fire");
     }
 
-    // Engine.Fx → UnsupportedType, Array.Fx·NPC.Fx → UnsupportedFeature.
+    // Engine.Fx → UnsupportedType, Array.Fx → UnsupportedFeature(PU8f 몫). NPC.C.Fx는 User 포트와
+    // 같은 Parameter다(12.11.6절 — 컬렉션 풀이는 시스템 포트 근원 단계가 한다).
     {
         PortValueStage stage(env);
         const Guid get = stage.Get("Engine.Fx");
@@ -460,11 +461,23 @@ TEST(PlumeCompiler_PortMapReads) {
         CHECK(OnlyMessage(stage.Compile(), Code::UnsupportedType, "PlumeFixturePort"));
     }
 
-    for (const StringView name : {StringView("Array.Fx"), StringView("NPC.Fx")}) {
+    {
         PortValueStage stage(env);
-        const Guid get = stage.Get(name);
-        stage.doc.Connect(get, name, stage.scale, "Fixture");
-        CHECK(OnlyMessage(stage.Compile(), Code::UnsupportedFeature, name));
+        const Guid get = stage.Get("Array.Fx");
+        stage.doc.Connect(get, "Array.Fx", stage.scale, "Fixture");
+        CHECK(OnlyMessage(stage.Compile(), Code::UnsupportedFeature, "Array.Fx"));
+    }
+
+    {
+        PortValueStage stage(env);
+        const Guid get = stage.Get("NPC.Wind.Fx");
+        stage.doc.Connect(get, "NPC.Wind.Fx", stage.scale, "Fixture");
+        const PlumeCompiledScript compiled = stage.Compile();
+        CHECK(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        REQUIRE(compiled.ports.Size() == 1);
+        CHECK(compiled.ports[0].kind == PlumeCompiledPortKind::Parameter);
+        CHECK(env.Text(compiled.ports[0].mapRead) == "NPC.Wind.Fx");
     }
 
     // 외부 이름 + Custom 연결 기본값 → DefaultPinLinkIgnored(Warning)와 Parameter. Engine.Fx +

@@ -15,6 +15,8 @@
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
 #include <EditorBackend/Transactions/UnrecordedEditScope.h>
+#include <EditorBackend/Transactions/ReversalPlan.h>
+#include <EditorBackend/Transactions/TransactionOutcome.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectAccessContext.h>
 
@@ -25,7 +27,7 @@
 namespace rocks::editor {
 
 // 예산의 기본값이다(15.5절 — 바이트 크기 API가 없어 Transaction 수·상자 수로 센다, SP-RF8).
-inline constexpr usize DefaultMaxTransactions = 100;
+inline constexpr usize DefaultMaxTransactions = 1000;
 inline constexpr usize DefaultMaxTransactionBoxes = 65536;
 // 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다). UE의 undo 버퍼와 같은
 // 256 MiB다. 넘는 Transaction 하나는 undo할 수 있지만 다음 편집이 버린다.
@@ -36,28 +38,6 @@ inline constexpr uint64 DefaultMaxRetainedBulkBytes = uint64(1024) * 1024 * 1024
 // 동시에 열린 편집(관찰자 OnBeforeEdit와 OnAfterEdit 사이) 수의 상한이다. 편집 중첩은 hook·관찰자
 // 안의 재귀라 얕다 — 넘으면 Fatal(관찰자 재귀 폭주, 17.11절 ST4c3b).
 inline constexpr usize MaxNestedEdits = 64;
-
-// undo·redo·Cancel 적용 결과다(15.5절 — 대상별 실패·건너뜀·기록 불완전을 결과로 알린다).
-struct TransactionOutcome {
-    // 객체별 적용 결과(ApplyUndo — written·failed·firstError)다.
-    EditOutcome objects;
-    // 앞 방향에서 되쓰이지 않아 이번 방향에서 건너뛴 대상 수다(교환 상태).
-    usize skipped = 0;
-    // 되살린 객체의 지금 형에 맞지 않아 버린 필드 기록 수다(객체가 없는 동안 Sparks reload가 필드를
-    // 지우거나 형을 바꿨다 — 15.13절 3).
-    usize droppedFields = 0;
-    // 기록하지 못한 변경이 있어 그 부분은 되쓰지 않았다.
-    bool incomplete = false;
-    // 구조 단계 결과다(17.11절 ST4c3b — 적용한 수, 첫 단계를 쓴 뒤 실패한 수와 첫 오류).
-    usize structuralApplied = 0;
-    usize structuralFailed = 0;
-    ErrorCode structuralError = ErrorCode::None;
-    // 구조 단계가 되살렸지만 native 편집 데이터를 읽지 못한 항목 수와 첫 오류다(Docs/Design/
-    // RocksStrata/40-PeerRequests.ko.md 40.6절 3 — 구조 실패가 아니다: 객체는 있고 native 상태만
-    // 형이 정한 빈 상태, 원인은 Error 로그).
-    usize nativeDataFailed = 0;
-    ErrorCode nativeDataError = ErrorCode::None;
-};
 
 // 취소된 id를 기억하는 수다(바깥 범위의 늦은 End를 받아 주는 창 — 넘으면 오래된 것부터 잊는다).
 inline constexpr usize MaxRememberedCanceledIds = 64;
@@ -194,6 +174,43 @@ public:
     // 그 오류(모두 위치 그대로). 첫 단계를 쓴 뒤의 오류와 대상별 실패는 결과로 알린다.
     Result<TransactionOutcome> Undo() noexcept;
     Result<TransactionOutcome> Redo() noexcept;
+
+    // 고른 거래들을 거꾸로 쓰면 무엇이 되돌아가고 무엇이 남는지를 plan에 채운다(15.16절). 아무것도
+    // 쓰지 않는다. 뒤의 고르지 않은 거래가 같은 자리를 바꿨으면 그 자리는 남는다. 되돌릴 수 없는
+    // 거래는 plan.refused에 까닭과 함께 들고 나머지로 계획한다. ids의 순서와 중복은 상관없다.
+    //
+    // 오류: 열린 Transaction·적용 중·준비 구간·열린 편집 Busy, 할당 실패(plan은 비어 있다).
+    //
+    // 사용 예(단추에 "Undo 26 of 28"을 보인다):
+    //   ReversalPlan plan(allocator);
+    //   if (history.PlanReversal(turnTransactions.View(), {}, plan)) {
+    //       label = FormatCounts(plan.reversible, plan.items.Size());
+    //   }
+    Result<void> PlanReversal(Span<const uint64> ids, const ReversalFilter& filter,
+                              ReversalPlan& plan) noexcept;
+    // 고른 거래들을 거꾸로 쓰는 새 거래 하나를 기록 끝에 더하고 적용한다. 그 뒤의 다른 거래는
+    // 그대로이고, 새 거래는 보통의 undo 한 단계다. 원래 거래의 단계를 함께 쥐므로 원래 거래가
+    // 예산으로 밀려나도 undo할 수 있다. 되돌릴 것이 없으면 거래를 만들지 않고 성공한다(transaction
+    // 0). 하나라도 쓰지 못하면 취소하고 canceled로 알린다.
+    //
+    // 오류: PlanReversal의 오류, 배타 상호작용 중 Busy, 아무것도 쓰기 전의 적용 오류(World가 Tick
+    // 중이면 Busy 등). 실패하면 객체와 기록은 그대로다.
+    //
+    // 사용 예:
+    //   auto undone = history.Reverse(turnTransactions.View(), {}, "Undo Assistant Changes");
+    //   if (undone && undone.Value().transaction != 0) { ... Ctrl+Z로 취소할 수 있다 ... }
+    Result<ReversalOutcome> Reverse(Span<const uint64> ids, const ReversalFilter& filter,
+                                    StringView title, StringView context = {}) noexcept;
+    // 고른 거래의 단계를 거꾸로 쥔 채 적용되어 있는 거래의 번호를 out 뒤에 이른 것부터 붙인다.
+    // 그것을 Reverse하면 되돌리기를 취소한다. 기록의 끝에 있지 않아도 된다. 오류: 할당 실패(out은
+    // 그대로).
+    //
+    // 사용 예:
+    //   Array<uint64> reversals(allocator);
+    //   if (history.AppendReversals(turnTransactions.View(), reversals)) {
+    //       (void)history.Reverse(reversals.View(), {}, "Redo Assistant Changes");
+    //   }
+    Result<void> AppendReversals(Span<const uint64> ids, Array<uint64>& out) const noexcept;
     TransactionAvailability CanUndo() const noexcept;
     TransactionAvailability CanRedo() const noexcept;
 
@@ -311,6 +328,8 @@ public:
     Result<void> PopUndoBarrier() noexcept;
 
     // 다음 undo·redo의 제목(없으면 빈 값), 되돌릴 수 있는 수·다시 할 수 있는 수, 상자 수다.
+    // 번호의 거래 제목이다. 기록에 없으면 비어 있다. 기록이 바뀔 때까지 유효하다.
+    StringView TitleOf(uint64 transaction) const noexcept;
     StringView NextUndoTitle() const noexcept;
     StringView NextRedoTitle() const noexcept;
     usize UndoCount() const noexcept;
@@ -602,6 +621,11 @@ public:
     // (contentChanged 참, packages = 그 앞 MarkPackages의 패키지)를 발행한다(18.3절 — 기록이 없어도
     // 문서 revision이 오른다).
     void NoteUnrecorded() noexcept;
+    // package의 내용을 이 기록부 밖에서 통째로 바꿨다(열린 에셋을 덮어쓴 임포트 — 19.5절):
+    // package를 실은 Unrecorded를 발행해, 그것을 보이는 문서와 화면이 다시 읽게 한다. dirty는
+    // 바꾸지 않는다(바꾼 쪽이 이미 저장했거나 표시했다). 앞의 기록은 그대로이므로 맞지 않게 됐으면
+    // 먼저 RequestReset을 부른다.
+    void NoteReplaced(AssetId package) noexcept;
 
     // 기록하지 않는 변경(열린 Transaction 없음·기록 실패 뒤 되돌리기)이 바꿀 객체의 패키지를 기록
     // 없이 dirty로 둔다(19.3절 — UE Modify의 bAlwaysMarkDirty). 지울 객체는 패키지를 찾을 수 있게
@@ -732,6 +756,13 @@ private:
     // 쓰인 것의 방향을 뒤집는다. 구조 단계는 늘 적용한다(항목별 교환 상태 — 17.11절 ST4c3b 실패
     // 계약·c2 리뷰).
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
+    // 거꾸로 쓸 단계를 고르는 계산이다(TransactionHistoryReverse.cpp).
+    struct ReversalWork;
+    // 계획하거나 거꾸로 쓸 수 있게 쉬고 있는지 본다(아니면 Busy 등).
+    Result<void> CheckReversalEntry() const noexcept;
+    // End다. 닫는 거래가 적용으로 되살리거나 없앤 객체를 Finalized에 싣는다.
+    Result<void> EndApplied(uint64 id, Span<const ObjectHandle> revived,
+                            Span<const ObjectHandle> removed, bool contentChanged) noexcept;
     // reload 때 없던 대상(needsRebind)의 필드 기록을 지금 형에 묶고, 맞지 않는 기록은 버린다. 버린
     // 수를 돌려준다. 일시 오류(할당 등)로 묶지 못한 필드가 있으면 표시를 남긴다 — 이번 적용은 그
     // 대상의 실패로 알려지고 다음 적용이 다시 해 본다.
@@ -758,6 +789,8 @@ private:
     // 기록 없는 편집 구간을 닫는다(UnrecordedEditScope — 바뀐 것이 있었으면 NoteUnrecorded 한
     // 번).
     void EndUnrecorded() noexcept;
+    // 다음 NoteUnrecorded의 통지에 실을 패키지를 더한다(이미 있으면 그대로, 할당 실패면 "모름").
+    void AddUnrecordedPackage(AssetId package) noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -852,10 +885,12 @@ private:
     // 열린 Transaction이 붙잡혔는지(HoldOpen)와 그동안 End·Cancel을 거절했는지다.
     bool held_ = false;
     bool holdRefused_ = false;
+    // RemapObjects를 부른 수다(TransactionStep::remapPass).
+    uint64 remapPass_ = 0;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
-    Array<UniquePtr<TransactionStep>> reservedSteps_;
+    Array<SharedPtr<TransactionStep>> reservedSteps_;
     // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).
     Array<ObjectHandle> revived_;
     Array<ObjectHandle> removed_;

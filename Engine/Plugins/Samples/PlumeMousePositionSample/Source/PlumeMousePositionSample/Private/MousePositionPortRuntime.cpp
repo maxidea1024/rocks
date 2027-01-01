@@ -2,8 +2,10 @@
 
 #include "MousePositionInstance.h"
 #include "MousePositionPortNames.h"
+#include "PlumeMousePositionLog.h"
 
 #include <Base/PlacementNew.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <EnginePlume/PlumeWorldSubsystem.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
@@ -11,6 +13,7 @@
 #include <Gameplay/PlayerController.h>
 #include <Plume/PlumePortBindInfo.h>
 #include <Plume/PlumePortInstanceContext.h>
+#include <Platform/Memory.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <PlumeVm/PlumeVmExternal.h>
 #include <World/World.h>
@@ -119,6 +122,33 @@ Result<PlumeVmBoundExternal> MousePositionPortRuntime::Bind(const PlumePortBindI
     }
 
     return Result<PlumeVmBoundExternal>::Success(PlumeVmBoundExternal{&GetMousePositionRows, data});
+}
+
+Result<void> MousePositionPortRuntime::WriteGpuWords(const void* instanceData, Span<uint32> words,
+                                                     Array<uint32>& data) const noexcept {
+    (void)data;
+    if (instanceData == nullptr) {
+        Log::Error(LogPlumeMousePosition, "Plume mouse position port has no instance data for "
+                                          "GPU words");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (words.Size() != mouse_names::GpuWords) {
+        Log::Error(LogPlumeMousePosition,
+                   "Plume mouse position port got {Count} GPU words instead of {Words}",
+                   words.Size(), mouse_names::GpuWords);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // VM 함수와 같은 계산이라 bit가 같다(PUD490 — UE는 셰이더에서 나눈다).
+    const MousePositionInstance& state = *static_cast<const MousePositionInstance*>(instanceData);
+    words[mouse_names::GpuPixelWord] = platform::BitCast<uint32>(state.mouse.x);
+    words[mouse_names::GpuPixelWord + 1] = platform::BitCast<uint32>(state.mouse.y);
+    words[mouse_names::GpuNormalizedWord] =
+        platform::BitCast<uint32>(MouseNormalized(state.mouse.x, state.viewportSize.x));
+    words[mouse_names::GpuNormalizedWord + 1] =
+        platform::BitCast<uint32>(MouseNormalized(state.mouse.y, state.viewportSize.y));
+    return Result<void>::Success();
 }
 
 } // namespace rocks

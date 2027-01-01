@@ -461,7 +461,10 @@ Result<void> PlumeMakePortObjects(ObjectRegistry& registry, const ObjectAccessCo
 
     MarkUsed(compiled, listed, out.issues);
     for (usize index = 0; index < compiled.portSources.Size(); ++index) {
-        if (compiled.portSources[index].kind == PlumePortSourceKind::User) {
+        // User·Collection 자리는 비어 있다(실행 객체는 인스턴스 userPorts·PU11a2 컬렉션 인스턴스가
+        // 준다 — 12.11.6절).
+        if (compiled.portSources[index].kind == PlumePortSourceKind::User ||
+            compiled.portSources[index].kind == PlumePortSourceKind::Collection) {
             if (!out.objects.TryEmplaceBack()) {
                 return fail(MakeFail(ErrorCode::OutOfMemory, "the port objects could not grow"));
             }

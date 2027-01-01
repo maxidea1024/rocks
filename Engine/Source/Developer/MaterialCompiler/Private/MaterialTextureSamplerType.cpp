@@ -64,4 +64,12 @@ SamplerType MaterialTextureSamplerType(const MaterialTextureFacts& facts,
     }
 }
 
+SamplerType MaterialFontPageSamplerType(const MaterialTextureFacts& page) noexcept {
+    if (page.compression == TextureCompressionSettings::DistanceFieldFont) {
+        return SamplerType::DistanceFieldFont;
+    }
+
+    return page.srgb ? SamplerType::Color : SamplerType::LinearColor;
+}
+
 } // namespace rocks::material

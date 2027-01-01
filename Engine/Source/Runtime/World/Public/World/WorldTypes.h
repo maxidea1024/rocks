@@ -319,6 +319,10 @@ enum class EngineStage : uint8 {
     // CrowdUpdate와 PrePhysics Tick 항목 앞이다. 여기서 Spawn한 Actor는 다음 프레임에 시작한다.
     // 문맥 phase는 PrePhysics이고 pause 중에도 돈다.
     NetStarted,
+    // 스크립트가 객체의 시작을 기다리게 한 일(시작 전에 부른 RPC)을 돌리는 자리다(44.2절). 시작
+    // 처리 바로 뒤, NetStarted 앞이다. 여기서 Spawn한 Actor는 다음 프레임에 시작한다. 문맥 phase는
+    // PrePhysics이고 pause 중에도 돈다.
+    ScriptStarted,
     Count
 };
 
@@ -589,6 +593,10 @@ struct LevelAdoption {
     uint32 failedActors = 0;
     // 정리한 null·root 밖·잘못된 부착 부모 원소 수다.
     uint32 droppedEntries = 0;
+    // droppedEntries 가운데 null이 아닌데 끊은 연결(컴포넌트 목록 밖의 root, 잘못된 부착 부모)의
+    // 수다. 나머지는 빈 원소라 잃는 값이 없다(건너뛴 노드의 자리 —
+    // Docs/Design/BuildTargets 3.15절).
+    uint32 brokenLinks = 0;
     // 펼치지 못한 배치 기록 원소 수다(World::SpawnLevelPlacements — World::AdoptLevel은 0이고 레벨
     // 본문 편입(LevelAssets AdoptLevelBody)이 채운다, Docs/Design/Prefab 14.7절).
     uint32 failedPlacements = 0;

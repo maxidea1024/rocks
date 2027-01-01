@@ -81,7 +81,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)의 Unre
    - 선언 추가 입력
    - include 디렉터리와 소스 디렉터리의 **헤더 이름 목록**(존재 집합)
 
-   이름 목록은 새 shadow header, `__has_include` 결과 변화, 파일 삭제를 잡는다(계획 27.2 "negative include 변화도 재검사", ccache direct mode 반례). 공개 헤더 하나를 더하면 그 디렉터리를 보는 번역 단위가 모두 다시 돌기 때문에, 정밀 include 검증([빌드 결과 재사용](BuildReuse/10-IncludeCheck.ko.md) 10장)으로 바꾼다. 지금은 shadow라 이름 목록이 판정한다.
+   이름 목록은 새 shadow header, `__has_include` 결과 변화, 파일 삭제를 잡는다(계획 27.2 "negative include 변화도 재검사", ccache direct mode 반례). 공개 헤더 하나를 더하면 그 디렉터리를 보는 번역 단위가 모두 다시 돌기 때문에, 정밀 include 검증([빌드 결과 재사용](BuildReuse/10-IncludeCheck.ko.md) 10장)으로 바꿨다(2027-01-01부터 기본).
 2. **의존 기록 검증**: 선언 입력 key가 기록과 같으면 지난 실행의 의존 기록(연 헤더 목록과 각 내용 해시)을 다시 확인한다. 모든 헤더의 해시가 같아야 hit다. 하나라도 다르거나, 기록이 없거나, 깨졌으면 다시 실행한다.
 
 성질과 처리 규칙:
@@ -337,7 +337,7 @@ UB1 동안 모든 모듈의 기본은 `Off`다. UB2·UB3에서 충돌을 정리�
 
 ### 7.1 작업 파일 집합
 
-- 모듈 소스가 git 작업 사본 안이면 그 작업 사본 루트에서 `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`을 실행한다. 빌드 한 번에 저장소마다 한 번이다.
+- 모듈 소스가 git 작업 사본 안이면 그 작업 사본 루트에서 `git --no-optional-locks status --porcelain=v1 -z --untracked-files=all`을 실행한다. 빌드 한 번에 저장소마다 한 번이다. 빌드 증거가 시작할 때 받은 `status`가 있으면 그것을 쓴다. 빌드 출력 아래 파일은 작업 파일이 아니다([빌드 결과 재사용](BuildReuse/09-PlanReuse.ko.md) 9.8절).
   - 작업 사본 루트는 빌드 루트에서 올라갈 상대 경로(`git rev-parse --show-cdup`)로 정하고, 보고된 상대 경로를 그 루트에 붙여 소스와 같은 철자의 절대 경로를 만든다. `--show-toplevel`은 symlink·junction을 푼 실제 경로를 돌려주므로(macOS 임시 폴더 `/var` → `/private/var`, Windows junction) 소스 철자와 갈려 작업 파일이 하나도 잡히지 않는다(macOS CI에서 발견, 2026-11-20).
 - 각 항목의 상태 두 열(X·Y) 중 하나라도 공백이 아니면 작업 파일이다. 수정(`M`), 추가(`A`), 형식 변경(`T`), 충돌(`U`), 미추적(`??`)을 모두 포함한다. 이름 변경(`R`)과 복사(`C`)는 새 경로를 작업 파일로 본다.
 - **timeout을 두지 않는다.** 결과가 나올 때까지 기다리고, 실패(종료 코드 ≠ 0)면 빌드 오류로 알린다. git 상태가 정해지지 않은 채 묶음을 구성하면 같은 입력에서 다른 action이 나온다. UE는 15초 timeout 뒤 빈 집합으로 진행한다(`System/SourceFileWorkingSet.cs:118–165`).
@@ -530,6 +530,16 @@ README의 "action key·`compile_commands.json`·BuildInfo manifest는 모두 `Na
 - 경로 정규화(`BuildInfo.cs` `NormalizeArgument`)에 새 경로 인자를 더한다: `/FI`·`-include`, `/Fp`·`-include-pch`, `/Yc`·`/Yu`, `/clang:-MF`·`-MF`. 정규화하지 못한 호스트 경로는 지금처럼 예외다.
 - archive와 link 부분은 지금처럼 물리 action으로 만든다. 묶음 object는 묶음 구성이 바뀌면 이름이 바뀌므로, link의 object 목록은 원본 소스 키 목록(`obj:<소스 키>`)으로 대신 적는다.
 
+### 8.8 PCH의 헤더가 바뀐 것을 알림
+
+PCH가 여는 헤더 하나가 바뀌면 그 PCH를 쓰는 컴파일이 모두 다시 돈다. 2027-01-01에 `Platform/Memory.h`의 선언 하나가 있는 묶음과 없는 묶음을 같은 출력 폴더에서 이어 짓자, EngineTests의 컴파일 약 4,060개 가운데 2,777개가 다시 돌았다. 이 헤더는 공유 PCH에 들어 있다.
+
+- 빌드는 컴파일을 시작하기 전에, `--plan-only on`은 `note:`로 한 줄을 알린다: `Precompiled headers changed since the last build: at least N of M compile actions run again because of <헤더>`. 실패가 아니다.
+- 견주는 것은 지난 빌드가 남긴 PCH의 의존 기록과 지금 파일의 내용이다. 기록이 없는 첫 빌드와 바뀐 것이 없는 빌드는 아무 줄도 내지 않는다.
+- N은 바뀐 PCH를 쓰는 컴파일의 수다. PCH를 쓰지 않으면서 같은 헤더를 여는 컴파일과 다른 까닭으로 도는 것은 들지 않으므로 "at least"다.
+- 헤더는 다섯 개까지 적는다. 걸린 시간은 빌드 증거의 `native.pch-changes`에 남는다. PoseBench Debug(PCH 둘)에서 2–5 ms였다.
+- 드물게 쓰는 선언은 공유 PCH가 여는 헤더에 넣지 않고 작은 헤더에 둔다.
+
 ## 9. 묶음 충돌
 
 ### 9.1 위험
@@ -690,7 +700,7 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 
 빌드의 앞부분(메타 단계 앞)은 어디에도 시간이 남지 않았다. 2026-12-30에 HDD에서 약 260초가 걸렸지만 원인을 기록으로 가릴 수 없었다.
 
-- CLI는 앞부분을 나눠 재어 증거(`build-evidence.json`)에 `prepare.*` 단계로 남긴다.
+- CLI는 앞부분과 메타 단계, 끝의 소스 확인을 나눠 재어 증거(`build-evidence.json`)에 아래 단계로 남긴다.
 
 | 단계 | 하는 일 |
 |---|---|
@@ -701,11 +711,21 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | `prepare.rules` | 규칙 읽기와 옵션 확인 |
 | `prepare.output-lock` | 같은 출력을 쓰는 다른 빌드를 기다림 |
 | `prepare.file-hashes` | 파일 해시 기억 읽기 |
-| `prepare.source-snapshot` | 소스 스냅숏과 git 상태 |
+| `prepare.source-snapshot.files` | 저장소 소스 파일을 열거 |
+| `prepare.source-snapshot.hashes` | 그 파일들의 내용 해시(기억한 것은 읽지 않는다) |
+| `prepare.source-snapshot.git` | `git` 상태 |
+| `prepare.source-snapshot.share` | 읽은 해시를 저장 |
 | `prepare.layout` | 모듈 배치 |
+| `metadata.prepare` | 모듈마다의 인자와 정의 헤더 |
+| `metadata.modules` | 모듈마다 그대로인지 확인하고, 아니면 새로 만든다(앞선 모듈을 건너뛰었으면 그 게시본을 먼저 복사한다) |
+| `metadata.identities` | 모든 명세의 ID가 겹치지 않는지 확인 |
+| `metadata.publish` | 새로 만든 것을 게시 |
+| `metadata.cleanup` | 임시 폴더를 지움 |
+| `metadata.records` | 입력이 그대로인지 다시 보고 증분 기록과 보고를 씀 |
+| `finish.source-snapshot.files`·`.hashes`·`.git` | 끝에 한 번 더 찍는 소스 스냅숏과 `git` 상태 |
 
 - 네이티브 단계의 `stability-check`는 `stability-check`(입력 확인)와 `save-records`(기록 쓰기)로 나눈다.
-- 빌드가 끝나면(실패해도) 1초를 넘긴 구간을 큰 순서로 한 줄에 알린다. 예: `Build time: 124 s (native.stability-check 45 s, prepare.source-snapshot 12 s, ...)`. 선행 타깃의 빌드는 자기 줄을 따로 낸다.
+- 빌드가 끝나면(실패해도) 1초를 넘긴 구간을 큰 순서로 한 줄에 알린다. 예: `Build time: 124 s (native.stability-check 45 s, prepare.source-snapshot.hashes 12 s, ...)`. 안쪽 구간이 있는 단계(`native`, `metadata`)는 줄에 적지 않는다. 선행 타깃의 빌드는 자기 줄을 따로 낸다.
 
 ## 14. 결정 사항
 
@@ -805,3 +825,4 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | 1(정밀 include 검증) | 2026-12-31 | 4.1절: 헤더 이름 목록을 정밀 include 검증으로 바꾸는 단계를 적었다(BuildReuse 10장, `ROCKS_INCLUDE_CHECK`). 처음에는 shadow다 |
 | 1(기록 저장의 우선순위) | 2026-12-31 | 4.5절을 고쳤다: 도는 중의 확인 스레드를 낮은 우선순위로 돌리지 않고, 확인이 간격보다 오래 걸리면 도는 중에 알린다. CPU가 꽉 찬 PC에서 저장이 36분 동안 멈춘 것을 보았다 |
 | 1(도구 모음 구간) | 2027-01-01 | 13.2절의 `prepare.toolchain`을 넷으로 나눴다 |
+| 1(PCH 변경 알림) | 2027-01-01 | 8.8절을 더했다: 공유 PCH가 여는 헤더가 바뀌면 다시 돌 컴파일의 수와 헤더를 컴파일 전에 알린다 |

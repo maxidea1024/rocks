@@ -265,7 +265,7 @@
 - **지운 상수**: FilterBar.cpp `FilterChipLabelGap`·`FilterBarSpacing`·`FilterChipPadding`, OutputLog.cpp `OutputLogOuterPadding`·`OutputLogBarGap`·`OutputLogTextInset`·`OutputLogFilterLabelGap`.
 - **남긴 값과 이유**: 칩 색 띠 폭 4·꺼진 칩 불투명도 0.45(모양 값), Filters 아이콘 16(아이콘 크기), Output Log 글자 크기 9(글꼴 — `OutputLogStyle.text`), 끝 따라가기 여유 2(판정 값).
 - **"Menu.Label.*" 판단**(UWS3b2 요소 메뉴): UE에서 "Menu.Label.Padding"·"Menu.Label.ContentPadding"은 StarshipStyle.cpp 3394–3395행에 등록만 있고 읽는 곳이 없다(UE 5.8 소스 전체 검색). PropertyGrid 요소 메뉴의 항목은 `MenuBuilder` 판이 그려 "Menu" 부품 struct(`MenuStyle`)를 따른다. 그래서 요소 메뉴는 이 두 키를 읽지 않고, 단추 앞 간격만 UWS3b2 키로 뺀다. 두 키는 UE 이름 짝으로 등록을 남긴다.
-- **확인**: UiCore 시험 `UiCore_OtherMetricsFollowInRegisteredStyles`(Wide 단계 `OutputLogStyle` 여백 칸), ToolElements 시험 `FilterBarTests.cpp` `ToolElements_FilterBarSpacingFollowsTheme`(칩 사이 간격·칩 안 여백·칩 폭 +6·있던 칩과 뒤에 더한 칩의 이름 칸 앞 간격), `OutputLogTests.cpp` `ToolElements_OutputLogSpacingFollowsStyle`(앱 스타일을 바꾸면 본문·목록·Filters·입력 줄·단추 안 글자 칸 앞 간격과 바깥 여백 원점이 새 값). UiCore 76·UiFramework 506·ToolElements 203·UiWidget 71 통과, 갤러리 스냅샷 21장 byte 동일, self-test 통과.
+- **확인**: UiCore 시험 `UiCore_OtherMetricsFollowInRegisteredStyles`(Wide 단계 `OutputLogStyle` 여백 칸), ToolElements 시험 `FilterBarTests.cpp` `ToolElements_FilterBarSpacingFollowsTheme`(칩 사이 간격·칩 안 여백·칩 폭 +6·있던 칩과 뒤에 더한 칩의 이름 칸 앞 간격), `OutputLogTests.cpp` `ConsoleUi_OutputLogSpacingFollowsStyle`(앱 스타일을 바꾸면 본문·목록·Filters·입력 줄·단추 안 글자 칸 앞 간격과 바깥 여백 원점이 새 값). UiCore 76·UiFramework 506·ToolElements 203·UiWidget 71 통과, 갤러리 스냅샷 21장 byte 동일, self-test 통과.
 
 #### UWS3b2(2026-12-08)
 

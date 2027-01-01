@@ -42,6 +42,11 @@ bool HasVirtualShadowCoarsePages(const VirtualShadowMap& map) noexcept {
     return !map.clipmap || map.level >= VirtualShadowFirstCoarseLevel || map.stepsLeft == 0;
 }
 
+bool CullsByVirtualShadowMask(const VirtualShadowMap& map) noexcept {
+    return map.mask != virtual_shadow_layout::VirtualShadowNone &&
+           !HasVirtualShadowCoarsePages(map);
+}
+
 bool ViewSeesVirtualShadowMap(const RenderView& view, const VirtualShadowMap& map) noexcept {
     using virtual_shadow_coarse_pages::AllOutside;
     using virtual_shadow_coarse_pages::HalfSpace;

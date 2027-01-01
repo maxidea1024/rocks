@@ -3,6 +3,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/CookUnavailableType.h>
 #include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
@@ -142,6 +143,11 @@ struct CookContext {
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
     // OutOfMemory로 돌려준다.
     Array<CookDiagnostic>* warnings = nullptr;
+    // 본문(객체 그래프를 값으로 담는 레벨·prefab)을 쓰는 처리기가, 쿠킹한 본문이 만드는 타입을 끝에
+    // 더한다(순서와 중복은 정하지 않는다). 실행기가 대상의 게임이 모르는 타입을 찾는다
+    // (Docs/Design/BuildTargets 3.15절 BD66). export 타입은 실행기가 패키지에서 읽으므로 넣지
+    // 않는다. 볼 것이 없으면 null이다.
+    Array<TypeId>* bodyTypes = nullptr;
     // 처리기가 채우는 콘텐츠 해시다(CookProcessor::HasContentHash가 참인 처리기만 — 0이면 안 된다).
     ContentHash contentHash{};
 };
@@ -254,6 +260,22 @@ public:
     virtual Result<void> AppendCookDependencies(const AssetIndexEntry& entry,
                                                 Array<AssetId>& out) const noexcept {
         (void)entry;
+        (void)out;
+        return Result<void>::Success();
+    }
+
+    // 색인을 읽어 entry가 저장한 의존에 없는 Hard 의존을 out 끝에 더한다(Docs/Design/AssetSystem
+    // 10.7절 — 예: Plume 시스템이 이름으로 읽는 매개변수 컬렉션, 색인 태그로 namespace를 푼다).
+    // 뜻은 AppendCookDependencies와 같다(쿠커가 저장한 Hard와 같게 보고, Cook이 남기는 Hard는 준
+    // 것의 부분 집합이어도 된다). 같은 색인이면 같은 답이어야 하고(부분·전체 쿠킹이 같다 —
+    // WriteDerivedKey와 같은 규칙) 패키지를 열지 않는다. 스레드 규칙은 ClassifyCookDependency와
+    // 같다(대상 계산과 에디터 준비 폐포가 동시에 부른다 — 색인 읽기와 할당만 한다). 기본은 더하지
+    // 않는다. 오류: 색인 조회 오류, 할당 실패.
+    virtual Result<void> AppendIndexedCookDependencies(const AssetIndexEntry& entry,
+                                                       const AssetIndex& index,
+                                                       Array<AssetId>& out) const noexcept {
+        (void)entry;
+        (void)index;
         (void)out;
         return Result<void>::Success();
     }
@@ -429,6 +451,20 @@ public:
         return settings_;
     }
 
+    // 쿠킹 대상의 게임이 모르는 타입이다(type의 GuidLess 순서 — ProjectCookPluginMounts가 모은다,
+    // Docs/Design/BuildTargets 3.15절 BD66). 이 타입이 든 쿠킹 결과는 오류다. 호스트가 처리기를
+    // 등록하기 전에 건다(본문 처리기가 등록 때 읽어 키에 넣는다). 빌리고, 이 테이블로 하는 쿠킹이
+    // 끝날 때까지 산다. 걸지 않으면 아무 타입도 막지 않는다.
+    //
+    // 사용 예: table.SetUnavailableTypes(pluginMounts.UnavailableTypes());
+    void SetUnavailableTypes(Span<const CookUnavailableType> types) noexcept {
+        unavailable_ = types;
+    }
+
+    Span<const CookUnavailableType> UnavailableTypes() const noexcept {
+        return unavailable_;
+    }
+
 private:
     struct Entry {
         TypeId type{};
@@ -439,6 +475,7 @@ private:
     const CookProcessor* fallback_;
     const ScriptClassCookSource* scriptClasses_ = nullptr;
     const CookSettings* settings_ = nullptr;
+    Span<const CookUnavailableType> unavailable_{};
     Array<Entry> entries_;
     // 거르개가 있는 생성기다.
     struct DerivedFilter {

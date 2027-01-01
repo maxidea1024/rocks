@@ -13,8 +13,8 @@
 | VS4b | 지형과 입자 | 지형은 식으로 구한 높이와 맞다(Sandbox의 자기 시험: 기운 평면인 지형). 지형과 입자의 그리기가 같은 화면의 atlas가 만드는 것과 같다. 최대 변위가 있는 지형의 창이 넓힌 상자가 닿는 페이지를 모두 덮는다. 카메라를 향하는 입자, 뷰 공간을 읽는 WPO, 창과 입자 번호를 가르는 일은 머티리얼 셰이더라 VS5의 장면 시험에서 atlas의 그림과 견준다 |
 | VS5 | 렌더러에 잇기([8장](08-Renderer.ko.md)): 고르기, 차례, 그리기의 기록, 한 번 읽기와 읽는 곳 전부(6.6·6.7절), 지난 표, 물의 깊이. VS5a–e로 나눈다(8.9절) | 가상 그림자를 켠 기본 장면에서 그림자가 빠진 곳이 없다 |
 | VS6 | 캐시: 정적 층, 무효화, 광원의 수명, 광원의 최근 움직임(`resolution_bias.*_moving`. 그 전에는 0으로 친다), `LodPending`, 넘침 뒤의 다시 그리기. VS6a–f로 나눈다([9.8절](09-CacheBuild.ko.md)) | 임의로 움직인 뒤의 그림이 캐시를 끈 것과 같다 |
-| VS7 | 화면 마스크(6.1절), 그림자 맵 안의 광선, 투과, 받는 곳 mask, 막는 물체 가림(HZB), Polyte 소프트웨어 래스터 | HZB와 소프트웨어를 켠 그림이 끈 것과 같다. 반그림자의 폭이 식과 맞는다 |
-| VS8 | 아주 작은 광원의 미루기, 풀이 찰 때의 bias, `shadowCacheBehavior`, 품질 묶음, 통계와 보기 모드 | spot 1000개 장면이 풀 안에 든다 |
+| VS7 | 화면 마스크(6.1절), 그림자 맵 안의 광선, 투과, 받는 곳 mask, 막는 물체 가림(HZB), Polyte 소프트웨어 래스터. VS7a–f로 나눈다([10.7절](10-ScreenMask.ko.md)) | HZB와 소프트웨어를 켠 그림이 끈 것과 같다. 반그림자의 폭이 식과 맞는다 |
+| VS8 | 풀이 찰 때의 bias, `shadowCacheBehavior`, 아주 작은 광원의 미루기, 품질 묶음, 통계와 보기 모드. VS8a–e로 나눈다([13.1절](13-PressureQuality.ko.md)) | spot 1000개 장면이 풀 2048쪽 안에 든다 |
 | VS9 | 측정과 기본값, 먼 clipmap 미리 거르기의 필요 | 7.4절의 표 |
 
 VS1–VS6까지가 쓸 수 있는 첫 묶음이다. 그 전에는 설정을 켤 수 없다. 켜면 그림자가 빠지는 중간 상태를 내놓지 않는다.
@@ -49,23 +49,26 @@ CPU 기준 구현은 시험 폴더에 둔다. 셰이더의 식을 옮긴 것이 
 
 ## 7.3 설정
 
-이름은 모두 `render.virtual_shadows.` 뒤에 온다. 처음에는 사용자가 고를 까닭이 있는 것만 CVar로 둔다. 나머지는 이 문서의 값으로 상수다. 재 보고 필요한 것만 연다. CVar는 켤 수 있게 되는 때(VS1–VS6 묶음의 끝)에 등록한다. 그 전에는 `VirtualShadowSettings`의 값만 있다. 아무 일도 하지 않는 설정을 내놓지 않는다.
+이름은 모두 `render.virtual_shadows.` 뒤에 온다. 처음에는 사용자가 고를 까닭이 있는 것만 CVar로 둔다. 나머지는 이 문서의 값으로 상수다. 재 보고 필요한 것만 연다. CVar는 하는 일이 생기는 단계에서 등록한다(표의 "단계"). 아무 일도 하지 않는 설정을 내놓지 않는다.
 
-| 이름 | 기본 | 범위 | UE |
-|---|---|---|---|
-| `enabled` | 끔 | | `r.Shadow.Virtual.Enable` |
-| `max_pages` | 2048 | 512–16384 | `MaxPhysicalPages` |
-| `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` |
-| `resolution_bias.directional`, `.directional_moving` | 0, 0 | −4–4 | `ResolutionLodBiasDirectional…` |
-| `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` |
-| `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` |
-| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` |
-| `rays.directional`, `.local` | 7 | 0–64 | `SMRT.RayCount…` |
-| `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` |
-| `normal_bias` | 0.5 | 0–10 | `NormalBias` |
-| `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` |
+| 이름 | 기본 | 범위 | UE | 단계 |
+|---|---|---|---|---|
+| `enabled` | 끔 | | `r.Shadow.Virtual.Enable` | VS6f |
+| `cache` | 켬 | | `r.Shadow.Virtual.Cache` | VS6f |
+| `max_pages` | 2048 | 512–16384 | `MaxPhysicalPages` | VS6f |
+| `clipmap.first_level`, `.last_level` | 6, 22 | 0–30 | `Clipmap.FirstLevel`, `LastLevel` | VS6f |
+| `resolution_bias.directional`, `.directional_moving` | 0, 0 | −4–4 | `ResolutionLodBiasDirectional…` | VS6f |
+| `resolution_bias.local`, `.local_moving` | 0, 1 | −4–4 | `ResolutionLodBiasLocal…` | VS6f |
+| `max_page_age` | 1000 | 1–100000 | `Cache.MaxPageAgeSinceLastRequest` | VS6f |
+| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8 |
+| `rays.directional`, `.local` | 7 | 0–64 | `SMRT.RayCount…` | VS7 |
+| `samples.directional`, `.local` | 8 | 1–64 | `SMRT.SamplesPerRay…` | VS7 |
+| `normal_bias` | 0.5 | 0–100 | `NormalBias` | VS6f |
+| `screen_ray_length` | 0.015 | 0–0.1 | `ScreenRayLength` | VS7 |
+| `max_small_light_updates` | 1 | 0–1024 | `MaxDistantUpdatePerFrame` | VS8c |
+| `occlusion` | 켬 | | `UseHZB`, `NonNanite.UseHZB` | VS7e |
 
-품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다.
+품질 묶음(그림자)이 바꾸는 값이다. UE `BaseScalability`와 같다. 묶음은 VS8에서 만든다. 광선의 값이 VS7에서 생기고, 묶음은 가상 그림자뿐 아니라 atlas와 안개의 기본값까지 바꾸므로 한 번에 정한다.
 
 | 값 | 낮음 | 중간 | 높음 | 매우 높음 | 최고 |
 |---|---|---|---|---|---|

@@ -1068,6 +1068,17 @@ public:
         return rpcWorld_;
     }
 
+    // 상대에게 보낼 길이 없는 RPC가 이 기기에서 도는지다: Standalone이면 Local, Server에서 대상이
+    // 서버여도 Local, 그 밖은 Dropped다. 등록하지 않은 RPC(스크립트 언어)를 부르는 쪽이 쓴다.
+    // 세거나 알리지 않는다. 소유 스레드에서만 부른다.
+    //
+    // 사용 예:
+    //   if (registry.RouteUnsentRpc(RpcTarget::Server) == RpcRoute::Local) { RunBody(); }
+    RpcRoute RouteUnsentRpc(RpcTarget target) const noexcept;
+
+    // 지금 서버 tick이다(RPC 실행 문맥에 적는 값). 세션이 없으면 0이다. 소유 스레드에서만 부른다.
+    uint64 RpcServerTick() const noexcept;
+
     // sink가 없어 버린 RPC 호출의 수다. 소유 스레드에서만 부른다.
     uint64 DroppedRpcs() const noexcept {
         return droppedRpcs_;

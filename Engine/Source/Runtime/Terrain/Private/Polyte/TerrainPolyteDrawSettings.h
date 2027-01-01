@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <World/Primitives/PrimitiveTypes.h>
+#include <World/Primitives/ShadowCacheBehavior.h>
 
 namespace rocks {
 
@@ -17,6 +18,7 @@ struct TerrainPolyteDrawSettings {
     bool castContactShadow = true;
     bool castVolumetricTranslucentShadow = false;
     bool castShadowAsTwoSided = false;
+    ShadowCacheBehavior shadowCacheBehavior = ShadowCacheBehavior::Auto;
     bool receivesDecals = true;
     bool holdout = false;
     bool renderCustomDepth = false;

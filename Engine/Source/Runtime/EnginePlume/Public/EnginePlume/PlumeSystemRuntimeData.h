@@ -89,7 +89,8 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     Array<PlumeRuntimeMeshRenderer> meshRenderers;
     Array<PlumeRuntimeLightRenderer> lightRenderers;
     // 시스템 그리기 순서다(위 넷의 렌더러 전부를 sortOrderHint·emitter·renderer 순 — 10.18.5절,
-    // PUD425). Sprite 원소의 drawOrder가 이 목록 안 자리다.
+    // PUD425). 원소의 kind·index가 종류별 목록 안 자리, Sprite 원소의 drawOrder가 이 목록 안
+    // 자리다(장면 표현의 렌더러 상태가 이 차례 — 10.21.2절).
     Array<PlumeRendererDrawSlot> rendererDrawOrder;
     // 포트 근원 차례의 실행 객체(User 자리 null)와 settings.ports가 가리키는 테이블이다(9.10.7절).
     Array<UniquePtr<PlumePortRuntime>> portRuntimes;

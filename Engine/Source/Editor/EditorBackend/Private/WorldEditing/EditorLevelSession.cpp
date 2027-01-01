@@ -213,12 +213,15 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     opening.Keep();
     levelId_ = id;
     openResult_ = opened.Value();
+    navigationSavedOutdated_ = false;
     if (openResult_.readOnly) {
         Log::Warning(LogEditorBackend,
-                     "The level was opened read-only ({Skipped} skipped objects, {Dropped} dropped "
-                     "entries, {Failed} failed actors, {Placements} failed placements)",
-                     openResult_.skippedObjects, openResult_.droppedEntries,
-                     openResult_.failedActors, openResult_.failedPlacements);
+                     "The level was opened read-only ({Skipped} skipped objects, {Records} reset "
+                     "subobjects, {Dropped} dropped entries, {Failed} failed actors, {Placements} "
+                     "failed placements)",
+                     openResult_.skippedObjects, openResult_.skippedRecords,
+                     openResult_.droppedEntries, openResult_.failedActors,
+                     openResult_.failedPlacements);
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -307,9 +310,28 @@ Result<LevelSaveResult> EditorLevelSession::Save(AssetDiagnostic* failure) noexc
     auto saved = document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
     if (saved) {
         ForgetAutosaved(levelId_);
+        const SavedLevelNavigation navigation = saved.Value().navigation;
+        navigationSavedOutdated_ = navigation == SavedLevelNavigation::Outdated;
+        navigationCurrentSaves_ += navigation == SavedLevelNavigation::Current ? 1u : 0u;
     }
 
     return saved;
+}
+
+bool EditorLevelSession::NoteNavigationRebuilt() noexcept {
+    if (IsOpen() && !IsReadOnly()) {
+        TransactionHistory& history = document_->History();
+        if (!history.CheckIdle()) {
+            return false;
+        }
+
+        const ObjectHandle level = openResult_.level;
+        history.MarkPackages(Span<const ObjectHandle>(&level, 1));
+        history.NoteUnrecorded();
+    }
+
+    navigationSavedOutdated_ = false;
+    return true;
 }
 
 bool EditorLevelSession::LevelPath(String& out) const noexcept {
@@ -346,6 +368,9 @@ void EditorLevelSession::UpdateWorldFrame(double realDeltaSeconds) noexcept {
     }
 
     lastWorldFrameError_ = error;
+    if (document_) {
+        document_->SyncActorList();
+    }
 }
 
 bool EditorLevelSession::IsDirty() const noexcept {
@@ -355,6 +380,50 @@ bool EditorLevelSession::IsDirty() const noexcept {
 
     const EditorPackageInfo* info = config_.assets->Packages().Find(levelId_);
     return info != nullptr && info->dirty;
+}
+
+bool EditorLevelSession::CanRemoveSkippedObjects() const noexcept {
+    if (!IsOpen() || !openResult_.canRemoveSkipped || !config_.assets->IsOpen()) {
+        return false;
+    }
+
+    const EditorPackageInfo* info = config_.assets->Packages().Find(levelId_);
+    return info != nullptr && !info->writeProtected;
+}
+
+Result<void> EditorLevelSession::RemoveSkippedObjects() noexcept {
+    if (!IsOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!CanRemoveSkippedObjects()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TransactionHistory& history = document_->History();
+    if (history.IsOpen()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (auto cleared = config_.assets->Packages().ClearReadOnly(levelId_); !cleared) {
+        return cleared;
+    }
+
+    openResult_.readOnly = false;
+    openResult_.canRemoveSkipped = false;
+    // 기록부를 거쳐 dirty로 둔다. 앞서 한 편집을 되돌려도 파일과 다른 채로 남는다.
+    const ObjectHandle level = Level();
+    history.MarkPackages(Span<const ObjectHandle>(&level, 1));
+    history.NoteUnrecorded();
+    Log::Info(LogEditorBackend,
+              "The {Objects} objects and {Records} component values the level was opened without "
+              "are removed from the file at the next save",
+              openResult_.skippedObjects, openResult_.skippedRecords);
+    for (usize at = 0; at < listeners_.Size(); ++at) {
+        listeners_[at]->OnLevelReadOnlyChanged(*this);
+    }
+
+    return Result<void>::Success();
 }
 
 bool EditorLevelSession::IsReadOnly() const noexcept {
@@ -475,6 +544,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};
+    navigationSavedOutdated_ = false;
     skippedTypes_.Clear();
     if (!config_.assets->IsOpen()) {
         return Result<void>::Success();

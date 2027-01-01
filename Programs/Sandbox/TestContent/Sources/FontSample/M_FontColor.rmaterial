@@ -1,0 +1,78 @@
+// Font sample test (make_font_sample.py): RGB of page 0 of the color font.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "d68a6ecb-0a19-52bc-aa27-4860bbc15114",
+    "graphs": [
+      {
+        "id": "d68a6ecb-0a19-52bc-aa27-4860bbc15114",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "6a65b20a-10c5-5aff-ad10-df0b80d9656c",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "8fc9ec27-85eb-55e3-9d60-6558a6fad88e",
+            "type": "Material.FontSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "FontSampleProperties",
+              "value": {
+                "font": {
+                  "assetId": "aa2cab53-88d2-5053-a451-a3e6d8ebb663",
+                  "expectedClass": "Font"
+                },
+                "fontTexturePage": 0
+              }
+            }
+          },
+          {
+            "id": "3972196d-8c9a-51e8-82e0-7b99c8c142cc",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8fc9ec27-85eb-55e3-9d60-6558a6fad88e",
+              "Result"
+            ],
+            "to": [
+              "3972196d-8c9a-51e8-82e0-7b99c8c142cc",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "3972196d-8c9a-51e8-82e0-7b99c8c142cc",
+              "Result"
+            ],
+            "to": [
+              "6a65b20a-10c5-5aff-ad10-df0b80d9656c",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

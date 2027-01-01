@@ -30,6 +30,9 @@ constexpr DWORD InputRetryMilliseconds = 10;
 // CreateProcessW 명령줄의 최대 길이(UTF-16 단위, NUL 포함)다.
 constexpr usize MaxCommandLineUnits = 32767;
 
+// job 회계의 CPU 시간 단위(100 ns)다.
+constexpr uint64 NanosecondsPerCpuTick = 100;
+
 // Terminate가 job에 주는 종료 코드다.
 constexpr UINT TerminateExitCode = 1;
 
@@ -532,6 +535,27 @@ FileStatus WriteAvailable(PipeEnd& pipe, const uint8* data, usize bytes, usize& 
     return {};
 }
 
+// processors를 자식에게 줄 수 있는지 본다. 자식을 만들기 앞에 부른다.
+FileStatus CheckProcessors(uint64 processors) noexcept {
+    if (processors == 0) {
+        return {};
+    }
+
+    // 그룹이 여럿이면 mask 하나로 프로세서를 가리킬 수 없다.
+    if (GetActiveProcessorGroupCount() > 1) {
+        return {FileCode::Unsupported, 0};
+    }
+
+    DWORD_PTR own = 0;
+    DWORD_PTR all = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &own, &all)) {
+        return LastError();
+    }
+
+    return (processors & ~static_cast<uint64>(all)) == 0 ? FileStatus{}
+                                                         : FileStatus{FileCode::InvalidArgument, 0};
+}
+
 } // namespace
 
 FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
@@ -552,6 +576,11 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
 
     if (IsBatchFile(info.executable, info.executableBytes)) {
         return {FileCode::Unsupported, 0};
+    }
+
+    status = CheckProcessors(info.processors);
+    if (!status) {
+        return status;
     }
 
     windows::WideString application;
@@ -702,6 +731,12 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
         return fail(LastError());
     }
 
+    // 시작할 때 세는 프로세서의 수에도 들게 첫 명령 앞에 건다. 자손은 물려받는다.
+    if (info.processors != 0 &&
+        !SetProcessAffinityMask(created.hProcess, static_cast<DWORD_PTR>(info.processors))) {
+        return fail(LastError());
+    }
+
     if (ResumeThread(created.hThread) == static_cast<DWORD>(-1)) {
         return fail(LastError());
     }
@@ -751,6 +786,23 @@ bool Process::GetExit(ProcessExit& exit) const noexcept {
 
     exit = state_->exit;
     return true;
+}
+
+FileStatus Process::CpuTime(uint64& nanoseconds) const noexcept {
+    if (state_ == nullptr) {
+        return {FileCode::NotOpen, 0};
+    }
+
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION usage{};
+    if (!QueryInformationJobObject(state_->job, JobObjectBasicAccountingInformation, &usage,
+                                   sizeof(usage), nullptr)) {
+        return LastError();
+    }
+
+    nanoseconds = (static_cast<uint64>(usage.TotalUserTime.QuadPart) +
+                   static_cast<uint64>(usage.TotalKernelTime.QuadPart)) *
+                  NanosecondsPerCpuTick;
+    return {};
 }
 
 FileStatus Process::Terminate() noexcept {

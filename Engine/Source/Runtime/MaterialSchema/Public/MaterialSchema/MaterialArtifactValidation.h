@@ -58,7 +58,8 @@ ValidateMaterialArtifact(const MaterialArtifact& artifact,
                          const MaterialArtifactTables& tables) noexcept;
 
 // 쿠킹 파라미터 표(Material::parameters)가 CompareParameterKeys 순으로 정렬되고 키가 유일한지
-// 본다(12.8절 MS3d3 — 조회가 이진 탐색이고 artifact가 번호로 가리킨다). 오류: 위반 CorruptData.
+// 본다(12.8절 MS3d3 — 조회가 이진 탐색이고 artifact가 번호로 가리킨다). Font 종류의 항목이나,
+// Texture가 아닌데 isFont인 항목도 위반이다(6.15절 5항). 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noexcept;
 

@@ -6,6 +6,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/TranslucentShadows.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <TestSupport/Test.h>
 
@@ -409,6 +410,29 @@ TEST(ShadowSetup_LocalResolutionAndFade) {
         math::Max(1280.0 * 0.5 * view.invTanHalfFov[0], 720.0 * 0.5 * view.invTanHalfFov[1]);
     CHECK(Near(render::LocalLightScreenRadius(view, point),
                scale * 1500.0 / point.position.Length()));
+}
+
+// 직교 화면의 폭이 달라도 그림자의 화면 크기는 같고, 광원이 가까우면 그림자가 사라지지 않는다.
+TEST(ShadowSetup_OrthographicViewsKeepLocalShadows) {
+    constexpr double Widths[] = {100.0, 2000.0, 100000.0};
+    for (const double width : Widths) {
+        render::ViewDesc desc;
+        desc.id = render::ViewId{SlotHandle{0, 1}};
+        desc.projection = render::ViewProjection::Orthographic;
+        desc.orthoWidth = width;
+        desc.renderSize = IntVec2(1280, 720);
+        desc.bufferSize = IntVec2(1280, 720);
+        const auto made = render::MakeRenderView(desc);
+        REQUIRE(made);
+        const render::RenderView& view = made.Value();
+        CHECK(render::ShadowScreenScale(view) == 640.0);
+        const RenderLightDesc point = LocalLight(render::RenderLightKind::Point);
+        const double radius = render::LocalLightScreenRadius(view, point);
+        CHECK(Near(radius, 640.0 * 1500.0 / point.position.Length()));
+        CHECK(Near(render::TranslucentShadowScreenRadius(view, point.position, 1500.0), radius));
+        CHECK(render::ComputeLocalShadowResolution(radius, 1.0f, ShadowSettings{}).fadeAlpha ==
+              1.0f);
+    }
 }
 
 // caster 판정은 보수적이다: 구 안의 표본 점 하나라도 그림자 타일 볼륨 안이면 겹친다고 한다.

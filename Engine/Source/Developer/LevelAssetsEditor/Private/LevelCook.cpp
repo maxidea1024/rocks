@@ -303,6 +303,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
     level_detail::LevelCookBody editorNavigation;
+    bool navigationOutdated = false;
     AssetId editorLighting;
     usize editorReferences = 0;
     Array<LevelComponentData> editorComponents(allocator);
@@ -349,6 +350,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
 
 #if ROCKS_WITH_EDITOR_DATA
+        navigationOutdated = level.navigationOutdated;
         if (level.streaming) {
             if (auto copied = CopyStreamingDescriptors(level.streamingDescriptors.View(),
                                                        streaming.descriptors);
@@ -430,6 +432,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return read;
     }
 
+    if (navigationOutdated) {
+        if (auto warned = navigation.WarnOutdated(); !warned) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
+        }
+    }
+
     streaming.navigation.SetSource(navigation.Bytes());
     level_detail::LevelLightingCook lighting(context);
     if (!editorLighting.IsNull()) {
@@ -456,7 +464,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // (07-ComponentData.ko.md 7.4절 — 임시 Registry의 실린 노드).
     LevelBodyEncodeResult cooked(allocator);
     Array<Guid> placementEntities(allocator);
-    // 주 본문의 배치가 만들 수 있는 타입이다(Sparks 공급이 있을 때만 모은다).
+    // 주 본문의 배치가 만들 수 있는 타입이다(Sparks 공급이 있거나 실행기가 본문 타입을 볼 때만
+    // 모은다).
     Array<TypeId> placementTypes(allocator);
     // 셀 본문이다(셀 번호 순 — 쿠킹 패키지를 다 쓸 때까지 bulk가 byte를 빌린다).
     Array<level_detail::LevelRecodePart> parts(allocator);
@@ -473,7 +482,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         placements.hooks = context.hooks;
         placements.softUses = &placementSoft;
         placements.entityValues = &placementEntities;
-        placements.classTypes = scriptClasses_ != nullptr ? &placementTypes : nullptr;
+        placements.classTypes =
+            scriptClasses_ != nullptr || context.bodyTypes != nullptr ? &placementTypes : nullptr;
         level_detail::LevelRecodeComponentData componentData;
         componentData.locate = &level_detail::LocateLevelComponentRows;
         componentData.cook = &level_detail::CookLevelComponentRows;
@@ -536,6 +546,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     {
+        if (auto added =
+                level_detail::AppendCookedBodyTypes(context, placementTypes.View(), cooked);
+            !added) {
+            return added;
+        }
+
         // 본문에 들었거나 본문이 고른 Sparks 클래스가 함수에서 쓰는 에셋도 함께 상주한다
         // (SparksRelease 4.1절·4.1.1절).
         if (auto added = reader.AddScriptAssets(scriptClasses_, placementTypes.View(), cooked);
@@ -872,10 +888,8 @@ Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) 
         return registered;
     }
 
-    if (processor.types_ != &table.Types()) {
-        processor.types_ = &table.Types();
-        processor.rows_.Bind(processor.types_);
-    }
+    processor.types_ = &table.Types();
+    processor.rows_.Bind(processor.types_, table.UnavailableTypes());
 
     return Result<void>::Success();
 }

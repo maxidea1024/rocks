@@ -36,6 +36,7 @@
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/WorldStreamingMode.h>
 #include <World/Subsystem.h>
@@ -278,6 +279,10 @@ struct SpawnParams {
     // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
     // Actor를 그 자리에 다시 만들 때 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30).
     bool replacesRootTransform = false;
+    // 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 Actor의
+    // SpawnCollision을 따른다. 이번 Spawn에만 쓰고 Actor의 값은 바꾸지 않는다. 만들지 않기로 하면
+    // FinishSpawning(SpawnActor)이 NotFound로 실패한다. 편집 World에서는 보지 않는다.
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::Default;
     // 참이면 지금이 Play 전이어도 게임 중에 만든 Actor로 다룬다(Runtime 출처,
     // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
@@ -374,6 +379,12 @@ struct ActorAdoptGroup {
     // 구간 Actor의 외부 장부 둘째 칸이다(Prefab 추적 인스턴스 번호 — Docs/Design/Prefab 14.5절,
     // 0이면 없음). ledgerEntry가 0이면 0이어야 한다(InvalidArgument).
     uint32 ledgerInstance = 0;
+    // 최상위 root의 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 그
+    // root를 가진 Actor의 SpawnCollision을 따른다. 게임이 prefab을 새로 놓을 때만 AlwaysSpawn이
+    // 아닌 것을 준다. 그 밖의 편입은 정해진 자리를 지킨다. 최상위 root가 하나가 아니거나
+    // attachParent가 있으면 Default는 AlwaysSpawn과 같고 나머지는 InvalidArgument다. deferred나
+    // Placed, fromLevel인 편입에는 AlwaysSpawn만 준다(InvalidArgument).
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
 };
 
 // 편입한 Actor를 넣을 Level 목록이다.
@@ -391,7 +402,10 @@ enum class ActorAdoptFailure : uint8 {
     None,
     // 구움 합성(최상위 root relative x 구간 transform)을 Transform으로 나타낼 수 없다(shear —
     // Unsupported).
-    BakeNotRepresentable
+    BakeNotRepresentable,
+    // 자리가 막혀 만들지 않은 구간이 있다(ActorAdoptGroup::spawnCollision). 편입은 성공하고 그
+    // 구간만 실패한다.
+    SpawnBlocked
 };
 
 // 편입하는 Actor 안의 weak 자리가 아직 없는 Actor의 것을 가리킨다는 기록이다. 대상이 생길 때마다
@@ -1830,6 +1844,17 @@ public:
     //   if (world.IsDestroyRequested(old)) { auto added = world.AddComponent<Shield>(actor); }
     bool IsDestroyRequested(ObjectHandle object) const noexcept;
 
+    // 맵을 채우는 중(MapDesc::populate)인지다. 이 동안 만든 Actor는 놓은 자리를 지킨다:
+    // Actor의 SpawnCollision을 보지 않고, 인자로 직접 준 값만 본다(Docs/Design/PhysicsModule
+    // 5.7절). GameInstance가 켜고 끈다.
+    bool IsPopulating() const noexcept {
+        return populating_;
+    }
+
+    void SetPopulating(bool populating) noexcept {
+        populating_ = populating;
+    }
+
     // object의 소유 Actor다(수명 묶음 — ScriptRuntime 12장 15절 b2-D7): Actor면 자기, Component면
     // 그 레코드의 소유 Actor, 이 World의 레코드가 없으면 null이다. 할당하지 않고 객체를 빌리지
     // 않는다.
@@ -2013,6 +2038,13 @@ public:
     // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
     Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
 
+    // 외부 instance 수명 통로가 object(Actor·Component)의 시작 함수를 이제 부른다. 통로가 Start를
+    // 받고도 pause 때문에 나중에 부를 수 있으므로, 실제로 부르기 바로 앞에 알린다.
+    // WaitsForStartHook이 이때부터 거짓이다. 다시 알려도 되고, 이 World의 Actor나 Component가 아닌
+    // handle은 무시한다.
+    //   world.BeginExternalStart(component); // 바로 뒤에 스크립트의 Start를 부른다
+    void BeginExternalStart(ObjectHandle object) noexcept;
+
     // 외부 통로의 Tick 계열(Tick·FixedTick·LateTick 전체)을 이 object(Actor·Component)에서 멈춘다
     // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 마커(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
@@ -2117,6 +2149,15 @@ public:
     //   // 시작한 뒤에 할 일을 미룬다
     //   if (world.WaitsToStart(actor)) { return; }
     bool WaitsToStart(ObjectHandle object) noexcept;
+
+    // 곧 시작할 것이고 시작 함수가 아직 돌기 시작하지 않았는지다. WaitsToStart와 같되, 시작 함수를
+    // 부르기 시작했으면 거짓이다. 그래서 시작 함수가 멈춰서 기다리는 요청을 막지 않는다. pause에
+    // 붙잡혀 아직 부르지 않은 것은 참이다. Component의 답은 그 Component 자신의 것이다.
+    //
+    // 사용 예:
+    //   // 시작 함수가 돌기 전에 온 요청을 미룬다
+    //   if (world.WaitsForStartHook(component)) { return; }
+    bool WaitsForStartHook(ObjectHandle object) noexcept;
 
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
     // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
@@ -2968,6 +3009,21 @@ public:
         return lightRevision_;
     }
 
+    // 이 World에 Actor가 들어올 때마다 오르는 번호다(Spawn, Level 편입, 편집의 되살리기, 재생성).
+    // Stats().spawnedTotal과 같은 값을 세지 않고 준다. 저장된 ID로 찾아 둔 Actor의 표를 다시 만들
+    // 때를 아는 데 쓴다. Actor가 없어질 때는 그대로다.
+    uint64 SpawnedActorTotal() const noexcept {
+        return spawnedTotal_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor::SetListedInOutliner가 값을 바꿀 때마다 오르는 번호다. Actor가 생기거나 없어질 때는
+    // 그대로다. 편집기의 레벨 세션이 견주어 목록을 다시 만들게 한다.
+    uint64 OutlinerListRevision() const noexcept {
+        return outlinerListRevision_;
+    }
+#endif
+
     // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — 레벨 listener Removing이 이미
     // 지났다). 편입 뒤 이미 있는 Level을 훑는 쪽이 파괴 대기 Level을 건너뛸 때
     // 쓴다(Docs/Design/Ignis 14.6.8절). 이 World의 Level이 아니면 StaleHandle이다.
@@ -3643,6 +3699,9 @@ private:
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
         bool spawnReplacesRoot = false;
+        // Spawn 인자의 값이다(SettleSpawnedActor). 편입과 재생성은 자리를 지키므로 처음 값
+        // 그대로다.
+        SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
@@ -3681,6 +3740,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // Actor 관찰자에 Starting을 알렸다(관찰자가 없어도 세운다 — 정리가 Ending을 알리며 내린다).
         bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
@@ -3801,6 +3862,8 @@ private:
         bool failed = false;
         // 소유 Actor와 함께 끝내지 않는다(HoldComponentStart).
         bool startHeld = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // 저장된 component 가운데 몇 번째인지다(GetPlacedIndex). 0이면 없다.
         uint16 placedIndex = 0;
         // GetPlacedLayout이다.
@@ -4026,7 +4089,7 @@ private:
     Result<bool> NoteOrphanedReference(const LevelExpandedReference& row,
                                        Array<uint32>& counts) noexcept;
     // referrer가 level의 본문에 저장될 객체인지다(지운 Actor와 Component의 것이면 거짓).
-    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) const noexcept;
+    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) noexcept;
     void WarnEntityLink(ObjectHandle referrer, Span<const PathStep> path, const Guid& entity,
                         ErrorCode error) noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).
@@ -4560,8 +4623,10 @@ private:
     void PlaceSavedRoot(ObjectHandle root, const Transform& world) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
-    // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
-    bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
+    // group번째 구간의 수명이다(12.2.2절 — Actor는 first부터 count개). 실패면 구간 Actor를 모두
+    // 파괴 요청하고 거짓이다.
+    bool FinishActorGroup(detail::ActorBatch& batch, usize group, usize first,
+                          usize count) noexcept;
     // FinishSpawning에서 actor를 기다리던 연결을 채우는 일을 뺀 것이다.
     Result<void> StartSpawnedActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
@@ -4569,6 +4634,9 @@ private:
     // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
     // ActivateActor가 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
+    // 막힌 자리에 만든 actor를 옮긴다(Docs/Design/PhysicsModule 5.7절). 만들지 않아야 하면
+    // Warning을 남기고 NotFound다. 옮기는 동안 겹침 알림이 actor를 없앨 수 있다.
+    Result<void> SettleSpawnedActor(ObjectHandle actor, SpawnCollisionMethod method) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그
     // 실패(DependencyFailed)다.
@@ -5069,6 +5137,8 @@ private:
     // WorldSettings·레벨 스크립트 파괴를 허용하는 동안 참이다(WorldSettings 2.5절 파괴 경로 테이블,
     // LevelScript 11.4절).
     bool levelActorTeardown_ = false;
+    // 맵을 채우는 중이다(MapDesc::populate — SetPopulating).
+    bool populating_ = false;
     GcBudget gcBudget_;
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).
@@ -5129,6 +5199,9 @@ private:
     bool trimPending_ = false;
     uint32 componentCount_ = 0;
     uint64 lightRevision_ = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    uint64 outlinerListRevision_ = 0;
+#endif
     uint64 spawnedTotal_ = 0;
     // 난수 seed와 안정 key 순번이다(RandomSeedOf).
     uint64 seed_ = 0;

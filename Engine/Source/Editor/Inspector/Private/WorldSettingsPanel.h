@@ -97,6 +97,7 @@ public:
 
 private:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnLevelReadOnlyChanged(EditorLevelSession& session) noexcept override;
     static void OnWorldSettingsChanged(void* owner, World& world, ObjectHandle previous,
                                        ObjectHandle current) noexcept;
 

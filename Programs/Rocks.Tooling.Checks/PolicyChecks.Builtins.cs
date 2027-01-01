@@ -58,7 +58,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             BuiltinHelperAllowances.TryGetValue(relative, out Regex? allowance);
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 string checkedText = allowance is null ? text : allowance.Replace(text, " ");
@@ -98,7 +98,7 @@ public static partial class PolicyChecks
             }
 
             int line = 0;
-            foreach (string text in File.ReadLines(path, StrictUtf8))
+            foreach (string text in PolicySources.ReadLines(path))
             {
                 ++line;
                 if (CompilerTypeTraits.FirstUse(text) is string intrinsic)

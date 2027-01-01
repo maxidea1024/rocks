@@ -296,6 +296,8 @@ private:
     static void ResolveChords(Span<InputTrigger> triggers, const Array<ActionEntry>& table,
                               usize mapped) noexcept;
     usize FindAction(const Guid& actionId) const noexcept;
+    // 다음 평가에 이 액션을 주입하는가다.
+    bool IsInjecting(const Guid& actionId) const noexcept;
     // 바인딩·주입 한 번을 액션에 반영한다(UE ProcessActionMappingEvent).
     void ProcessMapping(ActionEntry& action, usize actionIndex, const InputValue& raw,
                         Span<const InputTrigger> triggers, Span<InputTriggerState> triggerStates,

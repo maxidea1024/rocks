@@ -13,6 +13,7 @@
 namespace rocks::net {
 
 struct NetLevelReportItem;
+struct NetLevelRosterItem;
 struct NetObjectTextOptions;
 
 struct NetServerLevelDesc {
@@ -143,14 +144,11 @@ public:
                                                         Span<const uint8> message,
                                                         NetStatBlock* stats) noexcept;
 
-    // key의 레벨을 이쪽과 같은 내용으로 serial번째로 올렸다는 LevelReport를 적는다. 콘텐츠 없이
-    // 접속하는 봇이 낸다(7.34절). 내보낸 레벨이 아니거나 자리가 모자라면 거짓이다.
-    ROCKS_NETREPLICATION_API bool WriteMatchingReport(const Guid& key, uint32 serial,
-                                                      NetBitWriter& writer) const noexcept;
-
-    // serial번째로 올린 레벨을 내렸다는 LevelReport를 적는다. 자리가 모자라면 거짓이다.
-    ROCKS_NETREPLICATION_API bool WriteUnloadReport(uint32 serial,
-                                                    NetBitWriter& writer) const noexcept;
+    // 내보낸(Publish) 레벨을 key 순으로 out에 담는다. 콘텐츠 없이 접속하는 봇이 이것으로 진짜와
+    // 같은 보고를 낸다(7.58절). out에 있던 것은 지운다. 실패하면 out의 값은 뜻이 없다. 오류:
+    // OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void>
+    TryListPublished(Array<NetLevelRosterItem>& out) const noexcept;
 
     // 보낼 메시지를 자리가 있는 만큼 넣는다. 남은 것은 다음에 부를 때 잇는다. BeginPass 뒤에
     // 부른다.
@@ -231,7 +229,7 @@ private:
         // 이 레벨을 기다려 주는 연결이 있을 수 있다(Peer::awaited).
         bool isAwaited = false;
         bool hasWaitStart = false;
-        uint64 waitStartMs = 0;
+        NetWatchedTime waitStart{};
     };
 
     // 연결이 추가 block 하나에 관해 들은 것이다.
@@ -329,7 +327,7 @@ private:
     // HasCells를 거짓으로 만드는 레벨인가.
     bool IsMissing(Peer& peer, NetServerLevelId id, bool isKept) const noexcept;
     // 기다려 주는 시간이 지난 레벨을 그만 기다린다. 판정 앞에 부른다.
-    void AdvanceWaits(uint64 nowMs) noexcept;
+    void AdvanceWaits(NetWatchedTime watched) noexcept;
 
     // 상대가 이 레벨을 올려 두었고 이쪽이 닫지 않았다. 번호를 다 받았는지는 보지 않는다.
     static bool Holds(Peer& peer, const Guid& key) noexcept;
@@ -367,8 +365,6 @@ private:
     // 상대의 것과 견준다. 다르면 mismatch를 적는다.
     static void Compare(Peer& peer, const Entry& entry, const Level& level) noexcept;
     static bool IsSamePlace(const Entry& entry, const Level& level) noexcept;
-    // 항목 하나짜리 보고다.
-    bool WriteReport(const NetLevelReportItem& item, NetBitWriter& writer) const noexcept;
 
     // 메시지다(NetServerLevelMessages.cpp).
 
@@ -400,6 +396,7 @@ private:
     Array<UniquePtr<Peer>> peers_;   // 연결 번호 - 1의 자리다
     Array<uint8> message_;
     Array<NetLevelRun> runs_;
+    NetWatchedTime watched_{}; // 마지막 AdvanceWaits가 받은 때다
     uint32 lastSerial_ = 0;
     uint32 publishedCount_ = 0;
     // Waiting이거나 Sending인 항목의 수다.

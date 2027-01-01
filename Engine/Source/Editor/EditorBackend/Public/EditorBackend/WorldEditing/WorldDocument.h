@@ -145,6 +145,11 @@ public:
         return currentFolder_;
     }
 
+    // World의 목록 번호(World::OutlinerListRevision)가 앞에 본 것과 다르면 구독자에게 알린다.
+    // 목록에서 빠진 Actor와 그 Component는 선택에서도 기록 없이 뺀다. 편집 World를 한 프레임 돌린
+    // 쪽(EditorLevelSession)이 부른다.
+    void SyncActorList() noexcept;
+
 private:
     // 숨김 기록이 적용될 때 부른다.
     friend class detail::ActorVisibilityStep;
@@ -192,6 +197,8 @@ private:
     bool saving_ = false;
     bool placedPrefabsLocked_ = false;
     uint64 visibilityRevision_ = 0;
+    // 마지막에 본 World::OutlinerListRevision이다.
+    uint64 seenListRevision_ = 0;
     Guid currentFolder_{};
 };
 

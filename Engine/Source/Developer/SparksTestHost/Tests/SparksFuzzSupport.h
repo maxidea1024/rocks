@@ -277,6 +277,7 @@ inline void MutateModule(FuzzRandom& random, sparks::BytecodeModule& module) noe
         MutateTable(random, module.editRanges);
         MutateTable(random, module.editorButtons);
         MutateTable(random, module.netFields);
+        MutateTable(random, module.rpcs);
         break;
     case 19:
         MutateText(random, module);

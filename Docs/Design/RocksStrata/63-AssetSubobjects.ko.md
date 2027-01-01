@@ -6,7 +6,7 @@
 
 에셋 편집기가 에셋 패키지 안에 객체를 만들고 지우며 실행 취소까지 하는 진입점 둘이다. World의 짝은 [40장](40-PeerRequests.ko.md) 40.13절(`NewSubobjectRecorded`·`DestroySubobjectsRecorded`)이고, 구조 기록의 규칙은 [17장](17-StructuralChanges.ko.md)이다.
 
-상태: 개정 3(2026-12-31 — AS1a 구현, 빌드 전). 글꼴 편집기([Font](../Font/README.ko.md) 17장)가 처음 쓴다.
+상태: 개정 5(2027-01-01 — AS1a 구현, 빌드 전). 글꼴 편집기([Font](../Font/README.ko.md) 17장)가 처음 쓴다.
 
 ### 63.1 왜 필요한가
 
@@ -90,7 +90,7 @@ commands.EndTransaction(inside);
 
 삭제의 검사는 위의 1·2·3을 객체마다 하고 다음을 더한다. 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안이면 InvalidArgument, 대표 에셋과 패키지는 Unsupported, 선언 subobject(`ObjectOrigin::ClassSubobject`)도 Unsupported, 부분 트리의 노드 가운데 장부 타입이 있으면 Unsupported, 회수할 수 없는 때(`CheckCollectSafepoint`) Busy, 바깥의 강한 참조는 AS1-D2다. 바깥 참조는 지울 노드를 모두 모아 `FindStrongReferrers`를 한 번만 부른다(열린 객체 전체를 도는 조회라 항목마다 부르지 않는다). 이 조회는 누가 가리키는지만 알려 주므로, 함께 지우는 형제 사이의 참조는 스냅샷의 import로 본다. 2번의 outer는 그 객체의 Outer이고, 스냅샷을 찍은 뒤 지우기나 기록에 실패하면 지운 것을 되살린다. 여러 패키지의 객체를 한 번에 줘도 된다.
 
-**한계: 타입이 선언한 subobject를 가진 하위 객체는 아직 저장할 수 없다.** 패키지는 선언 subobject를 쓰는 형식이 없어 저장이 InvalidArgument로 실패한다. 읽을 때는 선언 subobject를 만들어 주므로, 읽은 뒤 다시 저장해도 실패한다. 지금 선언 subobject를 가진 엔진 타입은 모두 Actor이고 Actor는 레벨 본문에 저장하므로 걸리는 에셋은 없다. 패키지 형식에 더하는 일은 따로 한다. 그때까지 63.5절의 저장 시험은 선언 subobject가 없는 타입을 쓴다.
+타입이 선언한 subobject를 가진 하위 객체도 저장한다([AssetSystem 5.8절](../AssetSystem/05.8-DeclaredSubobjects.ko.md)). 그 객체는 소유 객체와 함께 만들고 지운다.
 
 **한계: 열지 않은 패키지의 참조는 모른다.** 파일의 import는 (에셋 id, 객체 이름의 경로)다. 다른 패키지가 하위 객체를 직접 가리키면, 지우고 저장한 뒤 그 파일을 열 때 참조가 끊긴다. 같은 이름으로 다시 만들면 새 객체에 이어진다. 하위 객체를 밖에서 가리키는 것은 드물고 UE도 막지 않는다.
 
@@ -111,7 +111,7 @@ commands.EndTransaction(inside);
 - **잃은 항목은 적용할 때마다 다시 정한다.** 되살리기가 한 번 실패하면 그 적용에서는 뒤 기록의 루트가 없다. 잃은 것으로 굳히면, 나중에 되살아난 객체를 그 기록이 다시 없애지 못해 목록에 없는 객체가 파일에 남는다. 이 둘은 `SubtreeRecord`도 같이 고쳤다.
 - **"없음"은 쓰기 직전에 정한다.** 한 거래에서 만들고 지운 것을 undo하면 `Prepare` 때는 만든 객체가 아직 되살아나지 않았다. 그때 잃은 것으로 정하면 만들기 기록이 건너뛰어지고 객체가 파일에 남는다. 40.13절 5와 같다.
 - **스냅샷 한도와 바깥 참조.** 40.13절과 같은 설정이다(`MakeStructuralGraphLimits`, `ImportAllExternals`, `UnsaveablePolicy::Keep`). 바깥 대상은 살아 있는 객체라 같은 handle로 이어진다. "없음" 동안 강한 import를 고정하는 까닭도 같다: 지운 객체만 가리키던 다른 패키지의 객체가 그동안 사라지지 않게 한다.
-- **AS1-D6 import 고정은 한 곳에 둔다.** 고정을 쥐고, 덮인 것을 놓고, 다시 쥐는 코드를 `detail::ImportPins`로 새로 두고 이 기록이 쓴다. `SubtreeRecord`에도 같은 코드가 있지만 지금은 고치지 않는다(다른 세션의 변경이 있다 — `wip/assistant`). 병합한 뒤 `SubtreeRecord`도 `ImportPins`를 쓰게 바꾼다(63.6절 AS1b).
+- **AS1-D6 import 고정은 한 곳에 둔다.** 고정을 쥐고, 덮인 것을 놓고, 다시 쥐는 코드를 `detail::ImportPins`로 새로 두고 이 기록이 쓴다. `SubtreeRecord`에도 같은 코드가 있지만 처음에는 다른 세션의 변경이 있어 고치지 않았다. AS1b에서 `SubtreeRecord`도 `ImportPins`를 쓰게 바꿨다. 대상 목록을 마련하지 못하면 경고가 아니라 스냅샷의 실패다.
 - **기록부와의 계약.** 하나라도 틀리면 undo가 조용히 깨지므로 모두 재정의한다.
   - `CreatedObjects`: 만들기 기록이면 루트와 그 안의 모든 객체다. `SubtreeRecord`의 Spawn과 같다.
   - `Covers(handle)`: 지금 "없음"인 항목의 노드면 참이다. 거짓이면 같은 거래의 값 기록이 지운 객체를 `RootRef`로 쥐어 회수되지 않고 undo가 늘 실패한다.
@@ -125,18 +125,19 @@ commands.EndTransaction(inside);
 
 ### 63.4 고른 거래를 거꾸로 쓰기
 
-에이전트의 Undo([15장](15-Transactions.ko.md) 15.16절 — `wip/assistant`에 있고 아직 트렁크에 없다)는 단계가 건드리는 자리(`StructuralStep::VisitClaims`)로 뒤의 거래와 부딪히는지 본다. Strata가 검토했다(2026-12-31).
+에이전트의 Undo([15장](15-Transactions.ko.md) 15.16절)는 단계가 건드리는 자리(`StructuralStep::VisitClaims`)로 뒤의 거래와 부딪히는지 본다. Strata가 검토했다(2026-12-31).
 
 - 노드마다 `Exists`(기록한 뒤 안에 더한 객체도), owner에 `Inside`, 그리고 담는 자리(`slot.holder`, `slot.field`)에 `Write`다.
 - **담는 자리가 필요한 까닭.** 에이전트가 목록에서 X를 빼고 지운 뒤 사용자가 같은 목록을 고쳤다고 하자. 목록 필드는 "뒤에 고침"이라 그대로 남는데 X의 삭제만 부딪힘이 없어 되살아나면, X는 어느 목록에도 없이 파일에 저장된다. 자리를 함께 답하면 목록과 객체가 늘 같이 되돌아가거나 같이 남는다.
-- 기본 구현에 맡기지 않는다. 트렁크에 `VisitClaims`가 없는 동안에는 자리를 기록에 들고만 있고, 병합할 때 위의 답을 더한다. `CreatedObjects`는 처음부터 낸다.
+- **만들기를 남길 때도 목록을 함께 남긴다.** 에이전트가 X를 만들어 목록에 넣고 사용자가 X를 고쳤으면 만들기는 남는다. 그런데 거래 안에서 목록 편집이 만들기보다 늦어 먼저 판정되고, 목록과 부딪히는 것은 없어 X만 목록에서 빠졌다. 남기는 만들기가 말한 담는 자리(`StepClaim::holdsObjects`)를 기억해 두고 다시 견준다(`CreatedObjectKept`). 부착 자리는 넣지 않는다. 되살린 삭제의 부착 기록에는 지우지 않은 자식도 들어 있다. 같은 목록에 넣은 다른 고른 만들기도 함께 남는다. 목록을 일부만 되돌리지 않는다(단순하게 모두 남긴다).
+- 기본 구현에 맡기지 않는다.
 
 ### 63.5 시험(EditorTests — `AssetSubobjectEditTests`)
 
 고정물: 하위 객체 목록을 가진 에셋 타입, 하위 객체 타입(다른 에셋을 강한 참조로 가리키는 필드, 부가 byte hook)과 그 파생(선언 subobject 하나), 두 패키지를 연 집합.
 
 - 생성: 목록에 넣고 undo하면 이름과 객체가 없고 목록도 앞과 같다. redo하면 같은 handle·이름·Outer·필드 값이다. 세 번 되풀이한다.
-- 삭제: 목록에서 빼고 지우면 저장한 파일의 export에 없다(파일을 다시 읽어 센다). undo하면 같은 handle·값·부가 byte이고, 저장하면 export에 다시 있다. 선언 subobject가 소유 객체를 따라 없어지고 돌아오는 것은 저장하지 않는 시험에서 따로 보고, 저장은 거부되며 파일과 연 에셋이 그대로인지 본다.
+- 삭제: 목록에서 빼고 지우면 저장한 파일의 export에 없다(파일을 다시 읽어 센다). undo하면 같은 handle·값·부가 byte이고, 저장하면 export에 다시 있다. 선언 subobject가 소유 객체를 따라 없어지고 돌아오는지, 그 값이 저장한 파일에 있는지도 본다.
 - 삭제하지 않고 목록에서 빼기만 하면 export에 남는다(이 기능이 필요한 까닭을 적는 시험이다).
 - 한 Transaction에서 만들고 지우기: undo와 redo를 두 번씩.
 - 지운 이름으로 다시 만들기: 새 객체가 그 이름을 쓰는 동안 앞의 undo는 새 객체를 먼저 없앤 뒤 되살린다.
@@ -146,7 +147,7 @@ commands.EndTransaction(inside);
 - 끊긴 참조를 가진 객체: 지우기 → 저장(막히지 않음) → undo → 저장(잃는 참조를 다시 묻는다) → 원래 id가 남아 있다.
 - 증분 회수의 Marking 단계와 그 뒤 단계에서 각각 undo한다.
 - 지운 하위 객체를 값으로도 기록한 거래(고치고 지우기): undo가 되살리고 앞 값으로 돌린다(`Covers`).
-- 에이전트의 Undo(`wip/assistant` 병합 때): 목록을 뒤에 고쳤으면 X가 되살아나지 않고 목록도 그대로다. 안 고쳤으면 둘 다 돌아온다. 만든 객체를 뒤에 고쳤으면 없애지 않는다.
+- 에이전트의 Undo(`AssetSubobjectReversalTests`): 목록을 뒤에 고쳤으면 X가 되살아나지 않고 목록도 그대로다. 안 고쳤으면 둘 다 돌아온다. 만든 객체를 뒤에 고쳤으면 없애지 않는다.
 - 거부: 열린 Transaction 없음, 집합 밖의 객체, 읽기 전용 패키지, 패키지 자신 아래, `Asset` 파생 타입, Actor 타입, Transient 클래스, 레벨 패키지, 저장되지 않는 outer, 틀린 담는 자리, 빈 이름, 쓰는 이름, 빈 목록, 중복, 중첩, 대표 에셋, 선언 subobject, 바깥 강한 참조가 남은 객체. 모두 객체 수·기록·dirty가 그대로다.
 - 할당 실패: 생성과 삭제의 할당마다 실패시켜 앞 상태 그대로인지 본다.
 - dirty와 revision: 두 패키지 가운데 고친 쪽만 dirty이고 그 문서의 revision만 오른다. undo로 저장 때 상태에 돌아오면 깨끗하다.
@@ -156,7 +157,7 @@ commands.EndTransaction(inside);
 | 단계 | 내용 |
 |---|---|
 | AS1a | 63.2·63.3절과 63.5절 시험. `CollectNow`·`CheckWritable` 꺼내기, 끊긴 자리의 판정(AssetDatabase) |
-| AS1b | `SubtreeRecord`가 `ImportPins`를 쓰게 바꿈, `VisitClaims`(63.4절). `wip/assistant`가 트렁크에 들어간 뒤 |
+| AS1b | `SubtreeRecord`가 `ImportPins`를 쓰게 바꿈, `VisitClaims`와 남기는 목록(63.4절). 코드와 시험을 썼고 묶음 빌드 전이다(2027-01-01) |
 
 ### 63.7 개정 이력
 
@@ -166,3 +167,5 @@ commands.EndTransaction(inside);
 | 2 | 2026-12-31 | 교차 검증과 Strata 검토 반영: 담는 자리, `CreatedObjects`·`Covers` 계약, 형제 사이 참조, 끊긴 참조, 진행 중인 회수, 레벨 거부, 다른 편집기 조사 |
 | 3 | 2026-12-31 | AS1a 구현하며 정한 것: 바깥 참조 조회는 한 번, 형제 참조는 스냅샷 import로 판정, Registry가 다르면 InvalidArgument. 리뷰 반영: 회수 대기 판정, 잃은 항목, 대상 목록 할당 실패(World 기록의 같은 결함 둘도) |
 | 4 | 2027-01-01 | 선언 subobject를 가진 하위 객체는 아직 저장할 수 없다는 한계를 적고, 시험의 고정물을 나눴다(셋째 묶음의 시험 실행에서 찾음) |
+| 5 | 2027-01-01 | 선언 subobject를 저장할 수 있게 되어 한계를 지웠다(AssetSystem 5.8절) |
+| 6 | 2027-01-01 | AS1b: 고른 거래를 되돌릴 때 객체와 목록이 함께 움직인다. 만들기를 남기면 목록도 남긴다. import 고정을 한 곳으로 모았다 |

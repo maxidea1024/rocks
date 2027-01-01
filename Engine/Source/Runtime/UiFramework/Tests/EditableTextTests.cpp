@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
@@ -385,6 +386,33 @@ TEST(UiFramework_EditableTextBoxPicksStateBackgroundAndForeground) {
     REQUIRE(app.SetFocus(EditUser, made.Value()));
     CHECK(app.GetFocus(EditUser).Get() == &editor && editor.IsFocused());
     app.Shutdown();
+}
+
+// 한 줄 상자가 글보다 높으면 글은 가운데다(UE SEditableTextBox). 여러 줄 상자는 위에서 시작한다.
+TEST(UiFramework_EditableTextBoxCentersItsLine) {
+    for (const bool multiline : {false, true}) {
+        SystemAllocator allocator;
+        auto shaper = SharedPtr<FixedAdvanceShaper>::TryMake(allocator, allocator);
+        REQUIRE(shaper);
+        auto made = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, shaper.Value(),
+                                                        Platform{}, multiline);
+        REQUIRE(made && made.Value()->Initialize("abc", EditFontSize));
+        EditableTextBox& box = *made.Value();
+        REQUIRE(box.Prepass(1));
+        const float natural = box.GetDesiredSize().y;
+        const float padding = box.GetStyle().padding.y;
+        const auto top = [&](float height) noexcept {
+            CHECK(box.ArrangeIfNeeded(Geometry::Root({120, height}, {})));
+            return box.Editor().Label().GetGeometry().render.Apply(Vec2{}).y;
+        };
+        CHECK(top(natural) == padding);
+        CHECK(top(natural + 11) == padding + (multiline ? 0.0f : 5.5f));
+
+        // 조합 창의 자리도 함께 내려간다.
+        Box2<float> bounds;
+        REQUIRE(box.Editor().GetTextBounds(0, 1, bounds));
+        CHECK(bounds.min.y == padding + (multiline ? 0.0f : 5.5f));
+    }
 }
 
 TEST(UiFramework_EditableTextBoxShowsErrorMarker) {
@@ -1212,6 +1240,55 @@ TEST(UiFramework_EditableTextAlternativeShortcuts) {
     SetFakeClipboard({});
 }
 
+// 클립보드에 글이 없을 때만 칸이 받는 다른 것을 붙인다(22.7a절).
+TEST(UiFramework_EditableTextPastesOtherContentWithoutText) {
+    SystemAllocator allocator;
+    SetFakeClipboard({});
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false, FakeClipboardPlatform()) && bench.Place());
+    REQUIRE(bench.box->Initialize("one", EditFontSize));
+    EditableText& editor = bench.box->Editor();
+    bool offers = true;
+    usize pasted = 0;
+    editor.SetPasteFallback(Delegate<bool()>::CreateLambda([&offers]() noexcept { return offers; }),
+                            Delegate<void()>::CreateLambda([&pasted]() noexcept { ++pasted; }));
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Layout() && bench.app.SetFocus(EditUser, bench.box));
+    const auto paste = [&]() noexcept {
+        using input::InputEvent;
+        using input::Key;
+        return bench.app.RouteKey(EditUser, InputEvent::KeyDown(Key::LeftControl)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyDown(Key::V)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyUp(Key::V)) &&
+               bench.app.RouteKey(EditUser, InputEvent::KeyUp(Key::LeftControl));
+    };
+    const auto isPasteOn = [&]() noexcept {
+        Array<MenuRow*> rows(allocator);
+        char enabled[7];
+        const bool opened = bench.Layout() && RightClick(bench.app, GlyphPoint(editor, 1)) &&
+                            MenuRows(editor, rows) &&
+                            EnabledRows(rows.View(), enabled).Contains("P");
+        (void)bench.app.RouteKey(EditUser, input::InputEvent::KeyDown(input::Key::Escape));
+        return opened;
+    };
+    CHECK(paste());
+    CHECK(pasted == 1 && editor.GetText() == "one");
+    CHECK(isPasteOn());
+    offers = false;
+    CHECK(!isPasteOn());
+    // 글이 있으면 글이 먼저다.
+    offers = true;
+    SetFakeClipboard("two");
+    editor.SelectAllText();
+    CHECK(paste());
+    CHECK(pasted == 1 && editor.GetText() == "two");
+    // 읽기 전용은 아무것도 받지 않는다.
+    SetFakeClipboard({});
+    editor.SetReadOnly(true);
+    (void)paste();
+    CHECK(pasted == 1 && !isPasteOn());
+}
+
 TEST(UiFramework_EditableTextContextMenuFollowsUeItemsAndFocus) {
     SystemAllocator allocator;
     SetFakeClipboard("paste");
@@ -1539,6 +1616,19 @@ TEST(UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline) {
 
     CHECK(dashes == 8);
     CHECK(first == 16);
+    // 배율 1.5에서도 화면 픽셀의 정수 두께(1.5를 반올림한 2)다.
+    constexpr float EnlargedScale = 1.5f;
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {EnlargedScale, 0, 0, EnlargedScale, 0, 0}),
+                              EnlargedScale));
+    PaintList enlarged(allocator);
+    REQUIRE(editor.OnPaint(enlarged, 0));
+    usize thick = 0;
+    for (const PaintBox& box : enlarged.Boxes()) {
+        thick += math::Abs(box.geometry.size.y * EnlargedScale - 2.0f) < 1e-4f ? 1 : 0;
+    }
+
+    CHECK(thick == 8);
+    REQUIRE(app.PrepareLayout(area, 1));
     // 누르면 먼저 조합을 확정하고(Deactivate·Activate — 확정이지 취소가 아니다) 누른 자리로 caret을
     // 옮긴다(UE MoveCursor).
     const Vec2 press = editor.Label().GetGeometry().render.Apply({1, 2});

@@ -564,7 +564,9 @@ void ServerSide::Pass(bool mayFail) noexcept {
 
 void ServerSide::Judge() noexcept {
     nowMs += tickMs;
-    replication.JudgePass({.nowMs = static_cast<uint64>(nowMs), .tickMs = tickMs}, judges);
+    watched.Update(static_cast<uint64>(nowMs * 1.0e6));
+    replication.JudgePass(
+        {.nowMs = static_cast<uint64>(nowMs), .tickMs = tickMs, .watched = watched.Now()}, judges);
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {

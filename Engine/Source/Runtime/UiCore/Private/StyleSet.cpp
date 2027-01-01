@@ -101,6 +101,10 @@ const MenuBarStyle* StyleSet::FindValue(StringView name, const MenuBarStyle*) co
 }
 
 Result<void> StyleSet::SetValue(StringView name, const MenuStyle& value) noexcept {
+    if (value.glass && !IsValidGlassStyle(*value.glass)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Store(menus_, name, value);
 }
 

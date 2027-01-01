@@ -19,6 +19,10 @@ struct PackageExportEntry {
     // 0 = 패키지, 1..자기 번호 − 1 = export.
     uint32 outerIndex = 0;
     uint32 flags = 0;
+    // 소유 객체의 클래스가 선언한 subobject면 그 SubobjectGuid(소유 필드의 FieldId)이고 아니면
+    // 0이다 (PackageExportFlags::DeclaredSubobject — AS 5.8절). 이때 name·type은 저장할 때의
+    // 값이다. 읽을 때의 이름과 타입은 지금 클래스가 정한다.
+    Guid subobjectId{};
 };
 
 // ObjectImports 항목이다(AS 5.2절). outerImportIndex 0은 "그 패키지의 대표 에셋이 Outer"이고, 빈

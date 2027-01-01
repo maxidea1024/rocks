@@ -72,6 +72,9 @@ inline constexpr uint32 ForwardLightFlagsRow = 5;
 // 광원 데이터에서 그림자 자료가 있는 칸이다. y가 0 이상이면 그림자 view의 수이고, 음수면 −(가상
 // 그림자의 첫 맵 번호 + 1)이다(Docs/Design/VirtualShadows 2.4절). 한 광원이 둘을 함께 쓰지 않는다.
 inline constexpr uint32 ForwardLightShadowRow = 6;
+// 광원 데이터에서 contact shadow 자료가 있는 칸이다. w의 bit 0은 contact shadow를 평가하는가이고,
+// 그 위는 광선 추적 그림자 마스크의 층 + 1이다(0이면 없음 — Docs/Design/RayScene 7.2절).
+inline constexpr uint32 ForwardLightContactRow = 9;
 
 // 가상 그림자를 쓰는 광원의 ForwardLightShadowRow의 y다. float가 정확히 담는 2^24보다 작은 번호여야
 // 한다.

@@ -62,7 +62,8 @@ struct SubtreeEntry {
     // NP1 — 형 hook 짝, nodes 순서. hook 있는 노드가 없으면 비었다).
     Array<uint8> nativeData;
     Array<ObjectHandle> imports;
-    // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰).
+    // "없음" 동안 쥐는 강한 import와 그 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은
+    // 기록부가 놓게 한다).
     ImportPins pins;
     // 자식이 둘 이상인 노드의 자식 순서다(되살리기는 노드 순서로 다시 링크한다 — 되살린 뒤
     // 맞춘다).
@@ -175,7 +176,7 @@ public:
     // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정하고, 있는 일반 하위 객체 항목의
     // 있음 고정을 지금 상태에 맞춘다.
     void RefreshPins(const TransactionHistory& history) noexcept override;
-    // 항목의 root·owner·imports·강한 import·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
+    // 항목의 root·owner·imports·고정 대상·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
     // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
     // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
     // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
@@ -189,6 +190,8 @@ public:
     // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의
     // 부착 기록의 기준이다(19장 19.3절).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // 노드의 있음을 쓰고 owner에 기댄다. 안의 부착 기록의 자리도 낸다.
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
     // Describe가 루트가 없는 항목을 어떻게 다루는지다. Prepare는 적용 앞 준비라 같은 Transaction의
@@ -200,6 +203,8 @@ private:
         Final
     };
 
+    // entry의 루트가 지금 World에 있고 파괴 대기가 아닌지다.
+    bool IsRootLive(const SubtreeEntry& entry) const noexcept;
     // 있는 항목을 mode로 다시 구하고 통지·덮개 목록을 새로 만든다.
     Result<void> DescribeEntries(DescribeMode mode) noexcept;
     // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 없으면 Final은 lost로 표시하고

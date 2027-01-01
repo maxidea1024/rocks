@@ -145,6 +145,13 @@ public sealed partial record ThirdPartyManifest(
     public bool Exceptions { get; init; }
 
     /// <summary>
+    /// 이 라이브러리의 C 번역 단위(<c>.c</c>)를 C23으로 컴파일할지다(manifest <c>cStandard</c>가 <c>"c23"</c>, 생략하면 false = C17 —
+    /// Docs/Design/Compression.ko.md 3.3절). C23 표준 기능을 쓰는 원본에만 쓴다(예: Open Image Denoise 가중치의 <c>#embed</c>). 모듈 규칙이
+    /// <c>NativeModuleInput.CStandard</c>로 옮긴다. <c>.c</c> 번역 단위가 없는데 적으면 manifest 오류다.
+    /// </summary>
+    public bool C23 { get; init; }
+
+    /// <summary>
     /// ISPC 원본(<c>.ispc</c>)이다(manifest <c>ispcUnits</c>, 생략하면 빈 목록 — Docs/Design/BuildTargets 3.12절 BD46). 라이브러리 폴더 기준
     /// 경로이고 code 라이브러리만 적는다. 모듈 규칙이 <c>NativeModuleInput.IspcSources</c>로 옮기고, 빌드가 고정 버전 ISPC로 컴파일한다.
     /// </summary>
@@ -306,7 +313,7 @@ public sealed partial record ThirdPartyManifest(
     // 생략할 수 있는 최상위 필드다(기존 code manifest는 쓰지 않는다).
     private static readonly string[] OptionalTopLevel =
         ["kind", "displayName", "embeddedIn", "compileArguments", "linkTimeOptimization", "sanitizerInstrumentation", "modifications", "patch", "globalState", "rtti", "exceptions",
-            "ispcUnits", "ispc"];
+            "cStandard", "ispcUnits", "ispc"];
 
     // licenses 항목의 필수·선택 필드다.
     private static readonly string[] LicenseFields = ["spdx", "upstreamExpression", "file", "binaryNoticeRequired"];
@@ -652,6 +659,21 @@ public sealed partial record ThirdPartyManifest(
             translationUnits.Any(unit => !unit.EndsWith(".c", StringComparison.Ordinal) && !unit.EndsWith(".m", StringComparison.Ordinal));
         bool runtimeTypeInformation = CppOnlyTrue(fields, "rtti", "RTTI", hasCpp);
         bool exceptions = CppOnlyTrue(fields, "exceptions", "exceptions", hasCpp);
+        bool c23 = false;
+        if (fields.TryGetValue("cStandard", out JsonElement cStandard))
+        {
+            if (Text(cStandard, "cStandard") != "c23")
+            {
+                throw new FormatException("cStandard: only \"c23\" is allowed (omit the field for the default, C17)");
+            }
+
+            if (kind != ThirdPartyKind.Code || !translationUnits.Any(unit => unit.EndsWith(".c", StringComparison.Ordinal)))
+            {
+                throw new FormatException("cStandard: only a code library with C translation units (.c) declares it");
+            }
+
+            c23 = true;
+        }
 
         bool sanitizerInstrumentation = OptionalFalse(fields, "sanitizerInstrumentation");
         // ISPC 원본(BuildTargets BD46)은 code 라이브러리만 적는다. 같은 basename 둘은 생성 헤더가 겹치므로 빌드 입력 검증도 거부한다.
@@ -828,6 +850,7 @@ public sealed partial record ThirdPartyManifest(
             GlobalState = globalState,
             RuntimeTypeInformation = runtimeTypeInformation,
             Exceptions = exceptions,
+            C23 = c23,
             IspcUnits = ispcUnits,
             IspcWidth = ispcWidth,
             IspcAddressing = ispcAddressing,

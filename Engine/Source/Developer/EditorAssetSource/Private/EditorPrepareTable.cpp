@@ -125,8 +125,8 @@ private:
     Result<void> FollowAdded(const CookProcessor& processor,
                              const AssetIndexEntry& entry) noexcept {
         Array<AssetId> added(impl_.allocator);
-        if (auto collected =
-                CollectAddedCookDependencies(*impl_.config.processors, processor, entry, added);
+        if (auto collected = CollectAddedCookDependencies(*impl_.config.processors, processor,
+                                                          entry, *impl_.config.index, added);
             !collected) {
             return collected;
         }
@@ -386,6 +386,29 @@ Result<void> SetEditorPreparePriority(EditorAssetSource::Impl& impl,
     impl.handles[handle.index].priority = priority;
     RecomputePreparePriority(impl, recordIndex);
     return Result<void>::Success();
+}
+
+void LogEditorHandleFailures(EditorAssetSource::Impl& impl, uint32 record) noexcept {
+    for (usize at = 0; at < impl.handles.Size(); ++at) {
+        const EditorPrepareHandleSlot& failed = impl.handles[at];
+        if (!failed.live || failed.record != record || failed.error == ErrorCode::None ||
+            failed.error == ErrorCode::Cancelled || failed.diagnostic.reported) {
+            continue;
+        }
+
+        const AssetId asset = failed.asset;
+        const ErrorCode error = failed.error;
+        Log::Error(LogEditorAssetSource,
+                   "Editor source preparation of {Asset} failed: {Error} ({Code})", asset,
+                   ErrorCodeName(error), AssetDiagnosticName(failed.diagnostic.code));
+        // 같은 에셋을 기다린 handle은 같은 실패다.
+        for (usize same = at; same < impl.handles.Size(); ++same) {
+            EditorPrepareHandleSlot& slot = impl.handles[same];
+            if (slot.live && slot.record == record && slot.asset == asset && slot.error == error) {
+                slot.diagnostic.reported = true;
+            }
+        }
+    }
 }
 
 AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,

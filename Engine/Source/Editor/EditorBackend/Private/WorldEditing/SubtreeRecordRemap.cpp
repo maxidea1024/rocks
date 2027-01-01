@@ -37,8 +37,8 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
             entryChanged = MapLiveHandles(entry->nodes, table) || entryChanged;
         }
 
-        // 바뀐 항목만 옛 객체 고정을 놓는다 — 기록부가 끝에 RefreshAllPins로 새 handle에 다시
-        // 잡는다(바뀌지 않은 항목의 고정은 그대로 둔다). import 고정은 Remap이 놓았다.
+        // 바뀐 항목만 옛 객체 고정을 놓는다(import 고정은 Remap이 놓았다) — 기록부가 끝에
+        // RefreshAllPins로 새 handle에 다시 잡는다(바뀌지 않은 항목의 고정은 그대로 둔다).
         if (entryChanged) {
             entry->presentPin.Reset();
         }

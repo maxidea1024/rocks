@@ -100,6 +100,16 @@ enum class CpuTimesQuery : uint8 {
 //   if (QueryCpuTimes(before) == CpuTimesQuery::Ok) { /* ... 일 ... 다시 읽어 뺀다 */ }
 ROCKS_PLATFORMBASE_API CpuTimesQuery QueryCpuTimes(CpuTimes& times) noexcept;
 
+// 이 프로세스의 모든 스레드가 쓴 CPU 시간의 누적값(ns, 커널 + 사용자)을 쓰고 true를 돌려준다. 두 번
+// 읽은 차를 쓴다. QueryCpuTimes와 달리 기계 전체의 값을 읽지 않으므로 프로세서 그룹이 여럿인
+// Windows와 POSIX에서도 된다. Windows는 15.6 ms 타이머 틱의 단위로 바뀐다. OS 조회가 실패하면
+// false이고 nanoseconds는 그대로다. 어느 스레드에서나 부를 수 있다.
+//
+// 사용 예:
+//   uint64 before = 0;
+//   if (TryProcessCpuTime(before)) { /* ... 일 ... 다시 읽어 뺀다 */ }
+ROCKS_PLATFORMBASE_API bool TryProcessCpuTime(uint64& nanoseconds) noexcept;
+
 // 현재 native thread의 식별 값이다. 종료된 thread의 ID는 OS가 재사용할 수 있으므로
 // 장기 보존하는 작업·객체의 generation이나 프로세스 간 식별자를 대체하지 않는다.
 ROCKS_PLATFORMBASE_API uint64 CurrentThreadId() noexcept;

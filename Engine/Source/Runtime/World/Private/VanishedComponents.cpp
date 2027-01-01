@@ -165,7 +165,7 @@ private:
                 }
             }
 
-            static const Guid attachParent = SchemaFieldId<SceneComponent>("attachParent");
+            static const Guid attachParent = SchemaFieldId<SceneComponent>("attachParent_");
             auto parent = ReadReference(node, attachParent);
             if (!parent) {
                 return Result<void>::Failure(parent.Error());
@@ -531,14 +531,14 @@ private:
             return out.socket.TryAssign(component.attachSocket_.View());
         }
 
-        static const Guid relativeTransform = SchemaFieldId<SceneComponent>("relativeTransform");
+        static const Guid relativeTransform = SchemaFieldId<SceneComponent>("relative_");
         static const Guid rotation = SchemaFieldId<Transform>("rotation");
         static const Guid translation = SchemaFieldId<Transform>("translation");
         static const Guid scale = SchemaFieldId<Transform>("scale");
-        static const Guid socket = SchemaFieldId<SceneComponent>("attachSocket");
-        static const Guid absoluteLocation = SchemaFieldId<SceneComponent>("absoluteLocation");
-        static const Guid absoluteRotation = SchemaFieldId<SceneComponent>("absoluteRotation");
-        static const Guid absoluteScale = SchemaFieldId<SceneComponent>("absoluteScale");
+        static const Guid socket = SchemaFieldId<SceneComponent>("attachSocket_");
+        static const Guid absoluteLocation = SchemaFieldId<SceneComponent>("absoluteLocation_");
+        static const Guid absoluteRotation = SchemaFieldId<SceneComponent>("absoluteRotation_");
+        static const Guid absoluteScale = SchemaFieldId<SceneComponent>("absoluteScale_");
         StoredFields fields(allocator_);
         if (auto opened = fields.Open(transaction_.Registry().Types(), table_[node].record);
             !opened) {
@@ -745,7 +745,7 @@ private:
     }
 
     Result<uint32> StoredRoot(usize actor) noexcept {
-        static const Guid rootComponent = SchemaFieldId<Actor>("rootComponent");
+        static const Guid rootComponent = SchemaFieldId<Actor>("rootComponent_");
         return ReadReference(actor, rootComponent);
     }
 
@@ -763,9 +763,10 @@ private:
         return slot != 0 && slot <= imports_.Size() ? imports_[slot - 1] : ObjectHandle{};
     }
 
-    // object가 이 transaction이 만든 객체인지다.
+    // object가 이 transaction이 만든 객체인지다. AcquireType은 이미 공개된 객체도 받으므로 쓰지
+    // 않는다.
     bool IsStaged(ObjectHandle object) noexcept {
-        return transaction_.AcquireType(object).IsOk();
+        return transaction_.Get<Object>(object).IsOk();
     }
 
     Result<bool> IsNative(ObjectHandle object, const void* native) noexcept {

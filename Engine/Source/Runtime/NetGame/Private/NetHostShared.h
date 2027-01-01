@@ -38,6 +38,8 @@ struct NetHostShared {
     // 게임이 더한 필터와 우선순위다. World를 넘어 남고, 복제를 열 때마다 넘긴다.
     NetFilterSet filters;
     const NetPrioritizer* prioritizer = nullptr;
+    // 서버의 소켓이 죽은 오류다. 그러면 서버는 다시 듣지 않는다.
+    ErrorCode serverFailure = ErrorCode::None;
     // 서버 키를 받았는지다. 듣기 시작할 때 세션으로 옮기므로 desc에는 남지 않는다.
     bool hasServerKey = false;
 

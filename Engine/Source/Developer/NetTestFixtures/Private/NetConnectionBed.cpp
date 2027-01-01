@@ -36,6 +36,7 @@ Result<void> NetConnectionBed::TryInitialize(const NetConnectionBedDesc& desc,
 
     tickRate_ = desc.tickRate;
     serverInterval_ = desc.serverInterval;
+    hasLanes_ = desc.receiveMode == NetReceiveMode::Lane;
     startNs_ = network_.NowNs();
     for (uint32 index = 0; index <= desc.clientCount; ++index) {
         const bool isServer = index == 0;
@@ -44,6 +45,14 @@ Result<void> NetConnectionBed::TryInitialize(const NetConnectionBedDesc& desc,
         endpointDesc.connection = desc.connection;
         endpointDesc.handshake = desc.handshake;
         endpointDesc.maxConnections = desc.maxConnections;
+        endpointDesc.receiveMode = desc.receiveMode;
+        endpointDesc.receiveQueueCapacity = desc.receiveQueueCapacity;
+        endpointDesc.stallPingMs = desc.stallPingMs;
+        endpointDesc.stallLimitMs = desc.stallLimitMs;
+        if (!isServer && desc.areClientsPatient) {
+            endpointDesc.connection.timeoutMs = 0;
+        }
+
         endpointDesc.stats.role = isServer ? NetStatRole::Server : NetStatRole::Client;
         if (isServer) {
             auto keyId = crypto::TryNewKeyId();
@@ -68,6 +77,10 @@ Result<void> NetConnectionBed::TryInitialize(const NetConnectionBedDesc& desc,
                 endpoint.Value()->TryInitialize(Move(endpointDesc), isServer ? server : client);
             !ready) {
             return ready;
+        }
+
+        if (hasLanes_) {
+            endpoint.Value()->PauseReceiving();
         }
 
 #if ROCKS_WITH_NET_SIMULATION
@@ -107,6 +120,7 @@ NetConnection* NetConnectionBed::ClientConnection(uint32 index) noexcept {
 void NetConnectionBed::Step() noexcept {
     const usize first = tick_.value % serverInterval_ == 0 ? 0 : 1;
     for (usize index = first; index < endpoints_.Size(); ++index) {
+        ReadSocket(*endpoints_[index]);
         (void)endpoints_[index]->Receive(tick_);
     }
 
@@ -114,6 +128,45 @@ void NetConnectionBed::Step() noexcept {
         (void)endpoints_[index]->Send(tick_);
     }
 
+    EndTick();
+}
+
+void NetConnectionBed::StallServer(uint32 ticks, bool isLaneAlive) noexcept {
+    for (uint32 tick = 0; tick < ticks; ++tick) {
+        for (usize index = 1; index < endpoints_.Size(); ++index) {
+            ReadSocket(*endpoints_[index]);
+            (void)endpoints_[index]->Receive(tick_);
+            (void)endpoints_[index]->Send(tick_);
+        }
+
+        if (isLaneAlive) {
+            ReadSocket(*endpoints_[0]);
+        }
+
+        EndTick();
+    }
+}
+
+void NetConnectionBed::StallClients(uint32 ticks) noexcept {
+    for (uint32 tick = 0; tick < ticks; ++tick) {
+        if (tick_.value % serverInterval_ == 0) {
+            ReadSocket(*endpoints_[0]);
+            (void)endpoints_[0]->Receive(tick_);
+            (void)endpoints_[0]->Send(tick_);
+        }
+
+        EndTick();
+    }
+}
+
+void NetConnectionBed::ReadSocket(NetEndpoint& endpoint) noexcept {
+    if (hasLanes_) {
+        (void)endpoint.TryResumeReceiving();
+        endpoint.PauseReceiving();
+    }
+}
+
+void NetConnectionBed::EndTick() noexcept {
     ++tick_;
     network_.SetTime(startNs_ + (tick_.value - 1) * ConnectionBedNanosecondsPerSecond / tickRate_);
 }

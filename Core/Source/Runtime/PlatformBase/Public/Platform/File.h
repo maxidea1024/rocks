@@ -52,7 +52,11 @@ enum class FileOpenMode {
     ReadWriteExisting,
     CreateNew,
     // 기존 파일은 검사 완료 전에 잘릴 수 있으며 이후 Open 실패가 원본 복원을 의미하지 않는다.
-    CreateAlways
+    CreateAlways,
+    // 쓰기만 한다. 없으면 만들고, 쓴 것은 언제나 그때의 파일 끝에 붙는다(Seek은 쓰는 자리를 바꾸지
+    // 않는다). 여러 핸들이나 프로세스가 한 파일에 함께 붙여도 서로의 것을 덮지 않는다. 한 번의
+    // Write가 나뉘지 않는다는 보장은 없다. 읽기는 실패한다. AsyncWriteFile은 받지 않는다.
+    Append
 };
 
 enum class FileSeekOrigin {
@@ -138,7 +142,9 @@ public:
     virtual FileStatus Open(const char* path, usize pathBytes, FileOpenMode mode,
                             FileHandle*& out) noexcept = 0;
     // link를 따라간 대상이 일반 파일이면 exists = true다(디렉터리·없음·대상 없는 link는 false — UE
-    // IPlatformFile::FileExists). 오류: 잘못된 경로 InvalidArgument·Unsupported, 그 밖 OS 오류.
+    // IPlatformFile::FileExists). Windows의 앱 실행 별칭(WindowsApps의 python.exe 등)은 열 수
+    // 없어도 실행할 수 있으므로 true다. 오류: 잘못된 경로 InvalidArgument·Unsupported, 그 밖 OS
+    // 오류.
     virtual FileStatus FileExists(const char* path, usize pathBytes, bool& exists) noexcept = 0;
     // 파일 또는 link(대상이 아니라 link 자체, 대상이 없어도)를 지운다. 실제 디렉터리는
     // WrongType이다(Windows에서 link가 아닌 reparse point가 붙은 디렉터리 포함).

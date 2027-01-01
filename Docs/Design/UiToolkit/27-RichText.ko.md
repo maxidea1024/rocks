@@ -1,6 +1,6 @@
 ## 27. 리치 텍스트(UW4r — 9.1절)
 
-- 상태: 설계 개정 3(2026-12-02 — 개정 3: UW4r 끝 교차 검증 반영 — 문단 방향 전달, 숨은 인라인 Element·전체 글자 툴팁·Widget 선택, 아이콘 크기·점선 두께·메뉴 키 서술 정정. 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
+- 상태: 설계 개정 4(2027-01-01 — 한 글꼴 `Shape` 경로도 문단 기준선을 알리고, 잉크가 없는 글리프는 내지 않는다, 27.5절). 개정 3(2026-12-02 — 개정 3: UW4r 끝 교차 검증 반영 — 문단 방향 전달, 숨은 인라인 Element·전체 글자 툴팁·Widget 선택, 아이콘 크기·점선 두께·메뉴 키 서술 정정. 개정 1: 초안 + 교차 검증 33건 반영, 개정 2: UW4r4 구현 전 세부 — URL 열기·정책을 범용 층(Core `OpenUrl`·`UrlPolicy`, PlatformBase `LaunchUrl`)으로, 링크 데코레이션·초점 자식·툴팁·누름 초점 규칙). 이 장이 UW4r의 기준이다.
 - 지금은 UiWidget `RichTextBlockWidget`(이름 태그별 색·밑줄·취소선, 자체 닫힘 태그 이미지 데코레이터)뿐이라 에디터 부품이 쓸 수 없고 갤러리에도 없다. 글꼴(굵기·크기)을 바꿀 수 없고, 링크·인라인 Element·선택이 없다.
 - 목표: UiFramework `RichText` Element(UE `SRichTextBlock`·`FRichTextLayoutMarshaller`·`ITextDecorator`·`FSlateHyperlinkRun`·`FSlateImageRun`·`FSlateWidgetRun` 대응), 그 바탕(줄마다 기준선 배치, 여러 글꼴 셰이핑), 링크 열기. UiWidget `RichTextBlockWidget`은 이것을 감싼다.
 
@@ -67,11 +67,20 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - `text::TextCluster`에 `hasMetrics`, `ascent`, `descent`(기준선 위·아래, px)를 더한다. `hasMetrics`가 거짓이면 문단 값(ascent = 문단 기준선 B, descent = `lineHeight` − B)이다. descent는 음수일 수 있다(기준선 위에 뜬 객체). 입력 검증: 유한수, ascent + descent ≥ 0.
 - 줄 높이 = 그 줄의 (최대 ascent + 최대 descent) × `lineHeightScale`(UE `MaxAboveBaseline + MaxBelowBaseline`, `LineHeightPercentage`, 마지막 줄 `scaleLastLine` 그대로). 빈 줄(클러스터 없음)은 그 줄 바로 앞 클러스터의 값(없으면 문단 값 — UE 빈 줄은 그 줄 run 글꼴).
 - 글꼴 값은 한 식이다: ascent = 그 글꼴 ascender, descent = 그 글꼴 lineHeight − ascender(line gap은 아래 — 지금 DemoText 배치와 같다). 그래서 한 글꼴 `Shape` 경로와 `ShapeRuns` 경로의 줄 높이가 같다(시험).
-- 문단 기준선 B는 `TextLabel::SetShapedText`의 끝 인자 `baseline`(기본 0 = `lineHeight` — 지금처럼 클러스터 위 기준)이다. 호출처는 바뀌지 않는다.
+- 문단 기준선 B는 `TextLabel::SetShapedText`의 끝 인자 `baseline`(기본 0 = `lineHeight` — 클러스터 위 기준)이다. 글꼴 값을 아는 셰이퍼는 한 글꼴 경로에서도 넘긴다(개정 4). 넘기지 않아도 글자는 같은 자리에 그려지지만, `Baseline()`과 줄 `baseline`을 읽는 쪽(글꼴 metric 표시, 가운데 놓는 객체, 말줄임 표지)이 줄 바닥을 기준선으로 본다.
+- 빈칸처럼 잉크가 없는 글리프는 폭만 있다. 글리프 캐시가 atlas 칸을 주지 않고, 셰이퍼는 `LabelGlyph`를 내지 않는다(개정 4, UE `bIsVisible`).
 - `text::TextLine`에 `baseline`(줄 위에서 기준선까지)을 더한다. `TextLayoutModel`은 줄마다 y·height·baseline을 누적하고(고정 `lineHeight_` 멤버를 없앤다), `DesiredSize`는 줄 높이 합, `HitTest`는 줄 y 이분 탐색이다.
 - 레이블은 글리프를 `line.baseline − 클러스터 ascent`만큼 내려 그린다(글리프 위치는 지금처럼 클러스터 위 기준 — 클러스터 위 = 그 run 글꼴 ascender 위).
 - 인라인 객체: ascent = 높이 − 오프셋, descent = 오프셋(오프셋 = 기준선에서 객체 아래까지, UE `FSlateImageRun` `Baseline` 기본 0 — 객체 아래가 글자 기준선). 아이콘 기본은 글자 상자 가운데: 문단 A·D, 높이 h면 ascent = (A − D)/2 + h/2, descent = h/2 − (A − D)/2.
 - 밑줄·취소선은 클러스터 글꼴 기준이다(UE `FSlateTextUnderlineLineHighlighter` — run 스타일 글꼴): `LabelDecoration`에 underlineOffset(기준선 아래)·thickness를 싣고(셰이퍼가 `FontMetrics::underlinePosition`·`underlineThickness`로 채운다, 0이면 지금 규칙 — 줄 바닥·`lineHeight/16`), 취소선은 기준선 − ascent × 0.3(UE strike 기본 위치 — 시험 값). 히트 테스트·caret·선택 상자 높이는 줄 높이다.
+
+#### 27.5a 줄 높이 배율의 남는 공간(2026-12-31)
+
+- 줄 높이 배율로 늘어난 공간은 모두 기준선 아래에 붙는다(UE와 같다). 여러 줄 본문에서는 문제가 없지만, 말풍선·표 칸·코드 상자·체크 상자 옆 글처럼 **둘레 상자 안에서 가운데로 보여야 하는 글**은 위로 치우친다.
+- `ParagraphMetrics::centersLines`(기본 거짓)를 더한다. 참이면 남는 공간을 줄의 위아래에 반씩 둔다(CSS half-leading). 줄의 `baseline`만 `(줄 높이 − 자연 높이) / 2`만큼 내려가고 줄 높이와 문단 크기는 같다. 배율이 1보다 작으면 위아래에서 똑같이 줄어든다.
+- `centersLines`에서 늘릴 때 배율은 **문단 글꼴의 줄 높이**에만 건다. 다른 글꼴의 글자와 인라인 객체(칩·아이콘·그림)는 제 높이대로 그 안에 놓이고, 늘어난 줄보다 높을 때만 줄을 넓힌다(CSS strut). 줄에 무엇이 있든 줄 간격이 같고, 표의 칸에 칩만 있어도 옆 칸의 글과 가운데가 맞는다. 처음에는 객체의 높이에도 배율을 걸어 칩이 있는 줄이 5px쯤 높고 표의 칩이 1.5px 낮았다(2027-01-01 화면 확인).
+- 글리프, 밑줄, 인라인 객체는 모두 `baseline`에서 자리를 얻으므로 따로 고칠 것이 없다. caret과 선택 상자는 지금처럼 줄 높이다.
+- 마크다운(28장)은 켠다. 다른 곳의 모양은 바뀌지 않는다.
 
 ### 27.6 여러 글꼴 셰이핑
 
@@ -111,6 +120,29 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - 오른쪽 놓기 문맥 메뉴(`MenuAnchor::MakeContextAnchor`·`MenuBuilder` — 편집 텍스트 22.7a절과 같은 방식): Copy(선택이 있을 때)·Select All. 오른쪽 누름이 선택 밖이면 선택을 지운다(UE 편집 텍스트 caret 이동과 같은 결과). 선택이 꺼져 있으면 메뉴도 없다.
 - 마크업을 바꾸면 선택·hover를 지운다.
 
+### 27.8a 찾은 글 강조
+
+`SetHighlightRanges(ranges, color)`가 원문 byte 구간들의 바탕을 칠하고, `RangeBounds(begin, end)`가 구간의 첫 보이는 줄 조각 상자를 준다. 앱이 `GetPlainText`에서 찾아 칠하고 그 자리로 스크롤한다(AI Assistant의 대화 안 찾기). 레이블의 같은 이름 함수(35.4절)를 앱이 직접 부르지 않는다. `RichText`는 링크의 hover·초점이 바뀔 때마다 레이블의 장식을 다시 입히므로 강조가 지워지고, 레이블 함수는 스타일이 준 바탕(코드 글자)을 지운다. 여기서는 스타일 바탕 위에 구간만 덮는다. 마크업을 바꾸면 강조도 지운다.
+
+### 27.8b 글자색 구간(2026-12-31)
+
+- `SetColorRanges(Span<const RichTextColorRange>)`가 원문 byte 구간마다 글자색(`ColorRef`)을 덮는다. 다시 셰이핑하지 않고 장식만 바꾸므로 코드에 구문 색을 입혀도 배치 비용이 없다.
+- 구간은 앞에서부터 겹치지 않게 준다. 순서가 어긋나거나 글의 끝을 넘으면 `InvalidArgument`이고 앞의 색이 남는다. 링크의 색은 덮지 않는다.
+- 글자가 바뀌면 지워진다. 글꼴의 언어나 스타일만 바뀌어 같은 글자로 다시 만들면 남는다(강조도 같다). 늦게 온 글꼴 때문에 코드의 색이 사라지지 않게 하기 위해서다. 강조(27.8a)와 함께 쓸 수 있다: 강조는 바탕, 이것은 글자다.
+
+### 27.8c 글자 둘레만 칠하는 바탕(2026-12-31)
+
+- 지금의 `highlight`는 줄 높이를 꽉 채운다. 문장 안의 코드 글자에 쓰면 줄 간격까지 칠해져 아래로 늘어지고, 두 줄로 나뉘면 위아래가 붙는다.
+- `LabelDecoration`과 `RichTextRunStyle`에 `highlightRadius`를 더한다. 0(기본)이면 지금과 같다. 0보다 크면 그 글자의 자연 높이(ascent + descent)만 칠하고, 양 끝을 3씩 내밀고, 그 반경으로 둥글린다. 이어진 같은 바탕은 줄마다 상자 하나다.
+- 바탕을 두르는 글자의 양 끝에는 4를 비운다(2027-01-01). 처음에는 내민 폭이 글자를 밀지 않게 했는데, 쉼표처럼 공백 없이 이어지는 글자에 바탕이 붙었다.
+  - `TextShapeRun`과 `text::ParagraphRun`의 `spaceBefore`·`spaceAfter`가 그 폭이다. 셰이퍼는 run의 양 끝 클러스터의 `advance`에 더하고, `TextCluster`의 `spaceLeft`·`spaceRight`에 적는다. 줄바꿈·선택·커서는 `advance`만 보므로 따로 고칠 것이 없다. RTL 글자면 앞이 오른쪽이다.
+  - 바탕은 비운 폭을 빼고 칠한다. 이어진 같은 바탕 안에서는 글꼴이 바뀌어도 벌어지지 않는다.
+- 찾은 글 강조와 고른 글은 지금처럼 줄 높이를 채운다.
+
+### 27.8d 밑줄과 취소선의 두께(2027-01-01)
+
+글꼴이 준 두께를 화면 픽셀의 정수로 반올림하고 적어도 1 픽셀로 그린다(UE `ISlateTextLineHighlighter::OnPaint`). 14px Roboto의 두께는 0.68이라, 그대로 그리면 놓인 자리에 따라 위아래가 같은 픽셀에 맞춰져 선이 사라졌다. 대화를 스크롤하면 취소선과 링크의 밑줄이 나타났다 없어졌다 했다. `Hyperlink`의 밑줄, `EditableText`의 조합 밑줄, 그래프 노드 제목의 띠도 같은 함수(`UiCore/WholePixels.h`)로 맞춘다. 두께 0은 선이 없다는 뜻이라 1 픽셀로 올리지 않는다.
+
 ### 27.9 레이블 쪽 바탕(UW4r1 — `TextLabel`)
 
 - 구조: `RichText`는 컨테이너다 — 자식 `TextLabel`(글자) + 인라인 Element + 링크 초점 자식. 그리기 순서: 레이블(바탕 highlight → 선택 → 글리프 → 밑줄·취소선) → 아이콘 → 인라인 Element → 링크 초점 외곽선. 히트는 인라인 Element가 먼저, 다음 링크·선택(`RichText` 자신).
@@ -118,6 +150,7 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
 - `TextLabel::SetDecorations(Span<const LabelDecoration>)`: 배치를 건드리지 않고 그리기만 무효화(링크 hover·초점 바꾸기).
 - `TextLabel::SetObjectMetrics(clusterIndex, advance, ascent, descent)`: 객체 클러스터 크기 바꾸기 → 다시 셰이핑 없이 줄 다시 나누기.
 - 넘침 표: 지금 `OnPaint`에서 그때그때 하던 넘침 계산(End·MultiLineEnd·Middle·Start — 오른쪽 조각을 x로 옮겨 그림)을 Arrange에서 한 번 한다. 결과 `VisibleSegments()`(줄마다 보이는 시각 클러스터 구간 + x 이동량 + 표지 자리)를 공개하고 그리기·히트·`RichText` 자식 배치가 같이 쓴다. 표지 "…"는 `line.baseline − 표지 ascent`에 둔다. 숨은 클러스터의 객체는 배치 크기 0 + `Hidden`(원래 보이기 값은 기억했다가 다시 보이면 되돌린다 — Tab 수집에서도 빠진다), 링크는 판정에서 빠지고 초점 자식도 초점을 받지 않는다.
+- 흐려지는 끝(`TextOverflow::Fade`, Rocks 추가): 폭을 넘는 줄의 끝에서 줄 높이의 1.25배 안에 가운데가 든 클러스터를 저마다 한 구간으로 나누고, 끝까지의 거리에 비례한 `LabelVisibleRun::opacity`를 준다. 글자·장식·바탕·선택·외곽선·그림자에 모두 곱한다. 끝을 지난 클러스터는 숨는다. 정렬과 상관없이 논리 시작이 보이는 쪽에 붙인다. 표지를 쓰지 않는다. 바탕 위에 그라데이션을 덮지 않으므로 뒤 색과 상관없다.
 - 툴팁·접근 글자: `RichText`의 툴팁 칸은 하나다 — href 링크 위면 href(27.7절), 아니면 말줄임으로 잘렸을 때 전체 글자(`RichText::MakeFullTextToolTip` — 같은 마크업·스타일 집합·앱 데코레이터로 새 `RichText`를 만들어 툴팁 내용으로 넣는다. 글자 스타일은 이 요소의 것에 색만 툴팁 글자색, 스타일 집합은 원본과 똑같이(기본 집합을 비우고 원본 것을 모두 — 원본이 기본을 지웠으면 사본도 없다), 줄바꿈 폭은 툴팁 `wrapWidth`·줄바꿈 방식은 원본 것, 말줄임 없음. 툴팁을 열 때마다 다시 분석·셰이핑한다(hover 한 번에 한 번). 그래서 인라인 아이콘·이미지·Element와 run 색·바탕이 툴팁에도 그대로 보인다 — 레이블 글리프만 복사하던 `TextLabel::MakeFullTextToolTip`은 인라인 객체 자리가 빈칸이었다, 2026-12-08 사람 확인. 툴팁 안 Element는 입력을 받지 않는다), 둘 다 아니면 없음. `SetLinkToolTips(false)`는 href 툴팁만 끈다. `DefaultAccessibleText`는 U+FFFC → alt로 바꾼 원문이다.
 - 실패 원자성: 셰이핑 뒤 단계(장식·접근 글자 배열)가 할당 실패로 멈추면 레이블은 새 글자, 원문·링크·객체 표는 앞 값으로 남는다(모든 조회가 범위를 검사해 충돌하지 않는다 — 할당 실패에서만 생기고 다음 `SetText`·`Refresh`가 바로잡는다).
 
@@ -159,6 +192,7 @@ URL 열기는 UI 전용이 아니다(게임의 상점 페이지·콘솔 명령·
 - 레이블: `SetDecorations`가 배치를 바꾸지 않음, `SetObjectMetrics` 다시 줄 나누기, 넘침 표(End·Middle·Start 오른쪽 조각 x·표지 기준선), 숨은 객체.
 - 링크: hover·커서·점선/실선, 누름·끌기 문턱, 링크 안 아이콘, 링크 안 링크, 여러 줄·RTL 조각 전체 강조, Tab·Shift+Tab·Enter(초점 자식), 콜백 참·거짓 → 서비스, 서비스 없음 경고, href 툴팁.
 - 선택: 끌기(링크 위 시작 포함)·Shift·두 번·세 번, Ctrl+A·C(가짜 클립보드), 객체 alt, Esc, 마크업 바꾸면 선택·hover 지움, 초점 잃으면 흐린 색, 선택 꺼짐이면 초점 빼앗지 않음.
+- 강조: 링크 hover 뒤에도 남음, 스타일 바탕은 구간 밖에서 그대로이고 지우면 돌아옴, 마크업을 바꾸면 지움, 원문 밖 구간 거절, 줄을 넘는 구간의 첫 조각 상자.
 - 정책(Core `UrlPolicy_`): 허용·거부·대소문자·빈 값·스킴 없음·드라이브 경로(`C:/`·`C:\`)·`file:`·`javascript:`·앞뒤 공백·공백·큰따옴표·제어 문자·NUL·방향 제어·비ASCII·잘못된 %HH·길이 상한 경계·앱 추가·제거 스킴·잘못된 스킴 이름, `OpenUrl` 거부는 플랫폼에 가지 않음, `LaunchUrl` 입력 거부(null·큰따옴표·NUL).
 - 데코레이터: 등록 순서·`Supports`, 실패 경고와 바깥 스타일 내용, 알 수 없는 이름 경고 한 번, 인라인 Element 자식·입력·원하는 크기 변경 재배치, 아이콘 키 없음 실패, 배율 변경.
 

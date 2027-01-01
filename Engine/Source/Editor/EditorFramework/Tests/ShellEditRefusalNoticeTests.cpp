@@ -12,6 +12,7 @@
 
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <TestSupport/Test.h>
+#include <UiCore/FrameTime.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -34,8 +35,9 @@ namespace {
 
 constexpr Vec2 RefusalNoticeArea{800.0f, 600.0f};
 // 알림이 나타나고 머물고 사라지기에 넉넉한 시간(초)과 그 걸음 수다.
-constexpr double RefusalStepSeconds = 1.0;
-constexpr uint32 RefusalSteps = 30;
+// UI 시간은 한 프레임에 MaxFrameDeltaSeconds까지만 흐르므로 걸음도 그만큼이다.
+constexpr double RefusalStepSeconds = ui::MaxFrameDeltaSeconds;
+constexpr uint32 RefusalSteps = 240;
 
 struct RefusalBench {
     explicit RefusalBench(AssetEnv& env) noexcept : app(env.allocator), scene(env) {

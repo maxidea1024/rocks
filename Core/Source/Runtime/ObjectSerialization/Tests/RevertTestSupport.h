@@ -47,6 +47,18 @@ struct RevertFixture {
     ModuleRegistration registration;
 };
 
+// struct T의 name 필드 ID다(RevertFixture::Path는 클래스만 받는다).
+template <class T>
+Guid StructFieldId(StringView name) noexcept {
+    for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    platform::Fatal("test struct field is missing");
+}
+
 // 노드 하나짜리 저장 그래프의 노드 Record다(NodeTable을 건너뛴다 — GraphTestSupport.h).
 inline Span<const uint8> NodeRecord(Span<const uint8> graph) noexcept {
     return test::graph::NodeRecordAt(graph, 0);

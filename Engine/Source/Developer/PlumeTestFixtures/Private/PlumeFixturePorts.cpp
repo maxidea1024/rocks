@@ -3,6 +3,7 @@
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortRoles.h>
 #include <PlumeTestFixtures/PlumeFixtureClashPort.h>
@@ -131,7 +132,7 @@ const PlumePortFunction FixtureFunctions[] = {
      .description = {"Plume.Fixture.Tagged", "Returns a value chosen by the Mode specifier"},
      .experimentalMessage = {},
      .version = 0,
-     .targets = PlumePortTargets::Cpu | PlumePortTargets::Gpu,
+     .targets = PlumePortTargets::Cpu,
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
     {.name = "Echo",
@@ -237,6 +238,22 @@ const PlumePortFunction FixtureFunctions[] = {
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member},
 };
+
+// 시험용 GPU 서술이다(08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절). include는 원문 글 시험만 쓰는
+// 가상 경로라 셰이더로 컴파일하지 않는다.
+constexpr PlumePortGpuFunction FixtureGpuFunctions[] = {
+    {"Scale", "PlumeFixturePort_Scale"},
+    {"Emit", "PlumeFixturePort_Emit"},
+    {"Echo", "PlumeFixturePort_Echo"},
+    {"GpuOnly", "PlumeFixturePort_GpuOnly"},
+    {"SystemOnly", "PlumeFixturePort_SystemOnly"},
+    {"EmitterOnly", "PlumeFixturePort_EmitterOnly"},
+    {"EventOnly", "PlumeFixturePort_EventOnly"},
+    {"CaseEcho", "PlumeFixturePort_CaseEcho"},
+};
+
+constexpr PlumePortGpuDesc FixtureGpu{"/Engine/Private/Plume/Ports/Tests/PlumeFixturePort.rsh", 2,
+                                      FixtureGpuFunctions};
 
 constexpr PlumePortArgument OtherOutputs[] = {
     {"result", "float", {"Plume.FixtureOther.Value.Result", "Value"}, {}, {}},
@@ -449,7 +466,8 @@ const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
                                          .runtime = PlumePortRuntimeFlags::None,
                                          .classFlags = PlumePortClassFlags::None,
                                          .issueKinds = {},
-                                         .collectIssues = nullptr};
+                                         .collectIssues = nullptr,
+                                         .gpu = &plume_fixture_ports::FixtureGpu};
     return desc;
 }
 

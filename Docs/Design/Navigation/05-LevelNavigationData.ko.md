@@ -165,6 +165,7 @@ World는 형식을 모르고 byte만 넘긴다.
   - UE는 키우지 않고 건너뛴다(차이 31).
 - **떼기**(`OnLevelRemoving`):
   - 그 레벨이 맨 위인 좌표는 tile을 지운다. 아래 항목이 있으면 그 tile을 다시 붙인다.
+  - 아래 항목은 얹을 때 비어 있었어도(modifier가 통째로 비운 좌표) 쌓기에 남는다. 떼면 빈 좌표로 되돌리고, `DynamicModifiersOnly`는 지금 modifier로 다시 짓는다(NV14-0).
   - 맨 위가 아니면 쌓기에서만 뺀다. 가운데 항목도 같다.
   - 남은 tile이 없는 좌표는 미상주 집합(ND22)에 넣는다. 붙이면 미상주 집합에서 뺀다.
   - 레벨이 남긴 상자는 경계에서 뺀다.
@@ -315,7 +316,7 @@ World는 형식을 모르고 byte만 넘긴다.
 27. 영구 레벨의 navmesh Actor가 없어 모든 레벨이 자기 경계의 tile을 담는다(ND14). `Dynamic` World는 저장 tile을 쓰지 않는다. UE는 영구 레벨 tile을 Dynamic에서도 읽고, World Partition은 Dynamic에서도 streaming한다.
 28. 미상주 tile 표지(ND22)는 UE에 없다.
 29. 빌드 지문으로 설정 대조를 한다(ND17). UE chunk는 설정을 대조하지 않는다.
-30. Editor World는 레벨 데이터를 붙이지 않는다. 짓지 않은 세션의 저장은 byte를 옮긴다(ND15·ND19). UE 편집기는 chunk 사본을 붙인다.
+30. (NV15가 없앤다 — 15.4절) Editor World는 레벨 데이터를 붙이지 않는다. 짓지 않은 세션의 저장은 byte를 옮긴다(ND15·ND19). UE 편집기는 chunk 사본을 붙인다.
 31. tile 자리가 모자라면 키운다(5.5절). UE는 Warning을 내고 건너뛴다.
 32. 레벨마다 다른 편집 World에서 저장하면, 두 레벨에 걸친 tile은 상대 레벨의 형상 없이 지어진다. 이음매에서 경로가 끊길 수 있다. UE도 레벨을 함께 열고 지을 때만 맞다. Rocks Strata의 레벨 묶음 빌드는 ST 단계다.
 33. 붙이기에 활성 tile 집합(UE World Partition `ActiveTileSet`)을 반영하지 않는다. 활성 모드는 데이터를 쓰지 않는다(ND19).

@@ -36,7 +36,8 @@ FileStatus Error(FileCode code) noexcept {
 
 bool ValidMode(FileOpenMode mode) noexcept {
     return mode == FileOpenMode::ReadExisting || mode == FileOpenMode::ReadWriteExisting ||
-           mode == FileOpenMode::CreateNew || mode == FileOpenMode::CreateAlways;
+           mode == FileOpenMode::CreateNew || mode == FileOpenMode::CreateAlways ||
+           mode == FileOpenMode::Append;
 }
 
 bool ValidOrigin(FileSeekOrigin origin) noexcept {

@@ -125,8 +125,9 @@ struct LevelComponentMatch {
 
 // rows를 level(registry의 편입 전 Level) 아래 노드에 찾아 ReadNodeNativeEditData(LevelSave)로
 // 읽는다. 실패마다 Warning이고 failedRows가 있으면 그 행 색인을 붙인다. skippedNodes는 해석이
-// 건너뛴 노드 수다(LP9 — 소유 Actor가 없는 행을 대조에서 뺀다). vanished는 사라진 선언 Component의
-// 표다(그 행은 버린다). 오류: Actor 표 만들기의 오류, 할당 실패.
+// 건너뛴 노드와 저장한 클래스가 등록되지 않아 기본값으로 둔 선언 subobject의 수다(LP9 — 그 형의
+// 행과 소유 Actor가 없는 행을 대조에서 뺀다). vanished는 사라진 선언 Component의 표다(그 행은
+// 버린다). 오류: Actor 표 만들기의 오류, 할당 실패.
 Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& registry,
                                      const ObjectAccessContext& access, ObjectHandle level,
                                      AssetId asset, Span<const LevelComponentPending> rows,

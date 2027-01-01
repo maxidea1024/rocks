@@ -4,6 +4,7 @@
 
 #include "NavBuildLimits.h"
 #include "NavDynamicState.h"
+#include "NavEditorState.h"
 #include "NavLayeredExport.h"
 #include "NavLevelDataAccess.h"
 #include "NavLevelDataState.h"
@@ -12,6 +13,7 @@
 #include "NavRebuildPolicy.h"
 #include "NavigationLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -56,6 +58,13 @@ void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
 
         (void)dynamic_->adoptingLevels.Erase(level);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 맵 설정과 덮어쓰기 Actor가 이제 다 있다(15.4절).
+    if (editor_ && !level.IsNull() && level == editor_->storedLevel) {
+        OpenStoredNavigation(level);
+    }
+#endif
 }
 
 bool NavigationWorldSubsystem::DataModeCaptured(usize agent) const noexcept {
@@ -140,10 +149,33 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         return Result<uint32>::Success(0);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 경계 volume이 없는 World에는 저장할 navmesh가 없다(15.6절). 옛 데이터를 남기면 게임이 그것을
+    // 붙인다. 지은 적이 없거나 다시 짓기를 기다려도 같다.
+    if (editor_) {
+        Array<Box<double>> bounds(NavigationAllocator());
+        if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
+            return Result<uint32>::Failure(collected.Error());
+        }
+
+        if (bounds.IsEmpty()) {
+            return Result<uint32>::Success(0);
+        }
+    }
+#endif
+
     // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
     if (!built_) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 덜 온 형상이나 앞의 맵 설정으로 저장본을 바꾸지 않는다. 편집 World는 여기서 막고 짓지
+    // 않는다(15.6절).
+    if (editor_ && (editor_->opening || mapRebuildPending_ || editor_->staleSettings)) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+#endif
 
     if (mapRebuildPending_) {
         if (Result<void> rebuilt = Rebuild(); !rebuilt) {
@@ -160,6 +192,13 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
         if (!dynamic_->index.IsActive()) {
             return Result<uint32>::Failure(ErrorCode::NotReady);
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        // 빼고 다시 짓는 tile의 link를 모른다.
+        if (editor_ && editor_->linksMissing) {
+            return Result<uint32>::Failure(ErrorCode::NotReady);
+        }
+#endif
 
         // 색인으로 고르기 전에 대기 중인 인스턴스 메시를 넣는다(13.3절).
         if (!ProcessPendingInstances(false)) {
@@ -275,6 +314,11 @@ Result<uint32>
 NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<double>> boxes,
                                                Span<const NavTileCoord> rebuilt) const noexcept {
     const NavMesh& navMesh = navMeshes_[agent];
+    bool replacing = false;
+#if ROCKS_WITH_EDITOR_DATA
+    // 옆에 짓는 navmesh가 이 navmesh를 통째로 바꾼다. 대기 좌표는 옆의 것이다.
+    replacing = editor_ && editor_->agents[agent].atSide;
+#endif
     const double tileWidth = static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth);
     Array<NavTileCoord> coords(NavigationAllocator());
     for (const Box<double>& box : boxes) {
@@ -299,7 +343,9 @@ NavigationWorldSubsystem::CountUnfinishedTiles(usize agent, Span<const Box<doubl
             continue;
         }
 
-        count += IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]) ? 1u : 0u;
+        const bool unfinished =
+            replacing || IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]);
+        count += unfinished ? 1u : 0u;
     }
 
     return Result<uint32>::Success(count);
@@ -310,6 +356,17 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     if (world_ == nullptr) {
         return;
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 주 Level의 저장본을 되살린다. 아직 어느 agent를 쓸지 모르므로 편입이 끝날 때까지
+    // 갖고 있는다(15.4절).
+    if (editor_ && level == world_->MainLevel()) {
+        editor_->Forget();
+        editor_->stored = Move(data);
+        editor_->storedLevel = level;
+        return;
+    }
+#endif
 
     // 주 Level의 데이터가 새 유효 WorldSettings의 알림보다 먼저 올 수 있다(12.5절).
     // 장부는 navigation이 없는 동안의 레벨도 적는다(12.7.5절).
@@ -955,12 +1012,19 @@ bool NavigationWorldSubsystem::StackLevelTiles(ObjectHandle level, usize agent,
             return false;
         }
 
-        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile).
-        if (!taken.Value().IsEmpty()) {
-            if (layers.IsEmpty()) {
-                (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
-            }
+        // 떼어 낸 tile은 지금 맨 위 항목의 byte다(쌓기가 없으면 형상 빌드 tile). 실행 중에 통째로
+        // 비운 좌표도 남긴다. 위 레벨을 뗄 때 되돌려 다시 지을 좌표다.
+        if (layers.IsEmpty() &&
+            (!taken.Value().IsEmpty() ||
+             (agentState.hasBase &&
+              navigation::InBoundsTiles(
+                  agentState.baseBounds.View(), navMesh.Origin(),
+                  static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth),
+                  coord)))) {
+            (void)layers.TryPushBack(navigation::NavTileLayer{ObjectHandle{}, NavTileData()});
+        }
 
+        if (!layers.IsEmpty()) {
             layers[layers.Size() - 1].tile = Move(taken.Value());
         }
 
@@ -1058,8 +1122,9 @@ bool NavigationWorldSubsystem::DetachLevelTiles(ObjectHandle level, bool cell,
                 restored = false;
             }
 
-            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
-            if (!returns) {
+            // 떼는 동안 걸러 낸 바뀜이 있었을 수 있다. 남은 레벨이 저장할 때 비어 있던 좌표도 그
+            // 뒤 막은 것이 사라졌을 수 있다. 경계 밖이면 짓기 직전에 빠진다.
+            if (!returns || (!cell && !levelData_->levels.IsEmpty())) {
                 QueueRestoredTile(part.agent, coord);
             }
 

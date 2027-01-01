@@ -17,6 +17,7 @@
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <World/ComponentAnchorFrame.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/WorldTypes.h>
 
 // 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
@@ -534,6 +535,15 @@ struct SpawnPrefabParams {
     Transform transform;
     // 원형 최상위 root를 붙일 이 World의 SceneComponent다(없으면 붙이지 않는다).
     ObjectHandle attachParent;
+    // 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 최상위 root를 가진
+    // Actor의 SpawnCollision을 따른다. 만들지 않기로 하면 인스턴스 전체를 만들지 않고 SpawnPrefab이
+    // NotFound로 실패한다. 최상위 root가 여럿이거나 attachParent가 있으면 자리를 그대로 지킨다.
+    // 그때 AlwaysSpawn이 아닌 것을 직접 주면 InvalidArgument다. fromLevel이나 partial과 함께 주어도
+    // 그렇다. 편집 World에서는 보지 않는다.
+    //
+    // 사용 예(던진 수류탄이 벽 안에 생기지 않게):
+    //   params.spawnCollision = SpawnCollisionMethod::AdjustOrFail;
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::Default;
     // 인스턴스의 모든 Actor에 줄 owner·instigator다(없으면 비운다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -640,7 +650,7 @@ struct PrefabSpawnResult {
 // 포함 — Docs/Design/Prefab 15.27절 PF6d2)이 shear Unsupported·PrefabTransformShear(추적 spawn은
 // 앵커 frame이라 shear여도 실패하지 않는다), 편입의 오류(Level·owner· attachParent
 // StaleHandle·Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook
-// 로그), 할당 실패.
+// 로그), 막힌 자리라 만들지 않음 NotFound(SpawnPrefabParams::spawnCollision), 할당 실패.
 ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
                                                        const AssetLease& lease,
                                                        const SpawnPrefabParams& params,

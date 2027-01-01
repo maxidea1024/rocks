@@ -19,6 +19,7 @@ Result<void> Fail(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCode 
         failure->asset = asset;
         failure->section = section;
         failure->detail = detail;
+        failure->reported = false;
     }
 
     return Result<void>::Failure(error);

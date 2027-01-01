@@ -315,6 +315,7 @@ struct ServerSide {
     // 패스 사이의 시간이다. 100이면 모든 패스가 전체 판정을 한다.
     double tickMs = 100.0;
     double nowMs = 0.0;
+    NetWatchedClock watched; // 한 tick이 250 ms보다 길면 멈춘 것이다
 };
 
 struct ClientSide {

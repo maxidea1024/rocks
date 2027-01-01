@@ -183,9 +183,9 @@ TEST(PrefabVanishedLive_RecordDropsPart) {
     ChangedSide& side = scene.side;
     const Parts authored = PartsOf(*scene.author.source, scene.actor);
     SetBuilder set(scene.author.allocator);
-    AddMoved(scene.author, set, set.Archetype(scene.Part("arm")), authored.arm,
+    AddMoved(scene.author, set, set.Archetype(scene.Part("arm")), authored.base,
              Vec3d(1.0, 2.0, 3.0));
-    AddMoved(scene.author, set, set.Archetype(scene.Part("mount")), authored.mount,
+    AddMoved(scene.author, set, set.Archetype(scene.Part("mount")), authored.base,
              Vec3d(4.0, 5.0, 6.0));
     set.Version(VersionOf<PlacedArm>());
     set.Version(VersionOf<PlacedMount>());

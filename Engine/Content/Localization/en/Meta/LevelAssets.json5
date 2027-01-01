@@ -444,6 +444,10 @@
       "source": "Level package loaded at this actor's transform in game worlds.",
       "context": "rocks::LevelInstanceActor::level Help"
     },
+    "b63673ec-fbc3-b52e-54a8-7ab0fb643df8": {
+      "source": "Navigation Outdated",
+      "context": "rocks::LevelAsset::navigationOutdated DisplayName"
+    },
     "b67c5f0e-3e1b-1848-d9bf-2d1838ace328": {
       "source": "Maps & Modes",
       "context": "rocks::MapsSettings DisplayName"

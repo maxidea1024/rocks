@@ -6,9 +6,9 @@
 
 #include "EditedFontFiles.h"
 #include "EditorFontLog.h"
+#include "FontAssetName.h"
 #include "FontFaceSource.h"
 
-#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
 #include <Core/AtomicFileWrite.h>
@@ -61,23 +61,6 @@ StringView KnownExtension(StringView file) noexcept {
     return {};
 }
 
-// 에셋 이름(논리 경로의 끝)이다. 저장하지 않은 새 에셋은 만들 때의 경로다.
-StringView AssetNameOf(const EditorPackageSet& packages, AssetId asset) noexcept {
-    StringView path;
-    if (const AssetIndex* index = packages.Index()) {
-        if (const auto entry = index->FindById(asset)) {
-            path = entry.Value()->path.View();
-        }
-    }
-
-    if (const EditorPackageInfo* info = packages.Find(asset); path.IsEmpty() && info != nullptr) {
-        path = info->logicalPath.View();
-    }
-
-    const auto name = Path::FileName(path, PathStyle::Posix);
-    return name ? name.Value() : StringView{};
-}
-
 } // namespace font_face_export_file
 
 } // namespace
@@ -85,7 +68,7 @@ StringView AssetNameOf(const EditorPackageSet& packages, AssetId asset) noexcept
 using namespace font_face_export_file;
 
 FontFaceExport::FontFaceExport(Allocator& allocator, const FontFaceExportArgs& args) noexcept
-    : allocator_(allocator), args_(args) {
+    : allocator_(allocator), args_(args), dialog_(args.dialog) {
 }
 
 void FontFaceExport::Release() noexcept {
@@ -126,7 +109,7 @@ Result<String> FontFaceExport::SuggestedFileName() const noexcept {
         extension = KindExtension(file ? file.Value()->kind : text::FontFileKind::TrueType);
     }
 
-    const StringView name = AssetNameOf(*args_.packages, args_.asset);
+    const StringView name = FontAssetName(*args_.packages, args_.asset);
     return TryFormat(allocator_, "{}.{}", name.IsEmpty() ? StringView("Font") : name, extension);
 }
 

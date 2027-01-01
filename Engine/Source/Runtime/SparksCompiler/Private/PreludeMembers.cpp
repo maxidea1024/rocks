@@ -142,6 +142,43 @@ constexpr PreludeMember Members[] = {
     {"Set", "Contains", F::Method, "(value: T): bool"},
     {"Set", "Clear", F::Method, "()"},
 
+    // 표준 복제 컨테이너(SL 14.5절): 원소 ID의 뜻을 깨는 멤버(`Sort`·`Reverse`)가 없다.
+    {"NetArray", "Add", F::Method, "(value: T)"},
+    {"NetArray", "RemoveAt", F::Method, "(index: int)"},
+    {"NetArray", "Clear", F::Method, "()"},
+    {"NetArray", "Contains", F::Method, "(value: T): bool", C::Equatable},
+    {"NetArray", "IndexOf", F::Method, "(value: T): int?", C::Equatable},
+    {"NetArray", "Remove", F::Method, "(value: T): bool", C::Equatable},
+    {"NetArray", "Count", F::Property, "int", C::ValueElement},
+    {"NetArray", "SlotCount", F::Property, "int", C::ObjectElement},
+    {"NetArray", "AliveCount", F::Method, "(): int", C::ObjectElement},
+    {"NetArray", "Compact", F::Method, "()", C::ObjectElement},
+
+    {"NetList", "Add", F::Method, "(value: T)"},
+    {"NetList", "Insert", F::Method, "(index: int, value: T)"},
+    {"NetList", "RemoveAt", F::Method, "(index: int)"},
+    {"NetList", "Clear", F::Method, "()"},
+    {"NetList", "Contains", F::Method, "(value: T): bool", C::Equatable},
+    {"NetList", "IndexOf", F::Method, "(value: T): int?", C::Equatable},
+    {"NetList", "Remove", F::Method, "(value: T): bool", C::Equatable},
+    {"NetList", "Count", F::Property, "int", C::ValueElement},
+    {"NetList", "SlotCount", F::Property, "int", C::ObjectElement},
+    {"NetList", "AliveCount", F::Method, "(): int", C::ObjectElement},
+    {"NetList", "Compact", F::Method, "()", C::ObjectElement},
+
+    {"NetMap", "Count", F::Property, "int"},
+    {"NetMap", "ContainsKey", F::Method, "(key: K): bool"},
+    {"NetMap", "Remove", F::Method, "(key: K): bool"},
+    {"NetMap", "Keys", F::Method, "(): Array<K>"},
+    {"NetMap", "Values", F::Method, "(): Array<V>"},
+    {"NetMap", "Clear", F::Method, "()"},
+
+    {"NetSet", "Count", F::Property, "int"},
+    {"NetSet", "Add", F::Method, "(value: T): bool"},
+    {"NetSet", "Remove", F::Method, "(value: T): bool"},
+    {"NetSet", "Contains", F::Method, "(value: T): bool"},
+    {"NetSet", "Clear", F::Method, "()"},
+
     {"Result", "Value", F::Property, "T?", C::NotVoid},
     {"Result", "Error", F::Property, "Error?"},
 

@@ -23,6 +23,11 @@ protected:
     ~ServerLoopClock() = default;
 };
 
+// ServerLoopDesc::isExitRequested에 준다. Ctrl-C·SIGTERM에 더해 표준 입력이 끝나도 참이다
+// (`--exit-on-input-end`, platform::StandardInputEndWatch). 입력이 pipe일 때만 쓴다. 한 스레드에서
+// 부른다.
+ROCKS_DEDICATEDSERVER_API bool IsExitRequestedOrInputEnded() noexcept;
+
 struct ServerLoopDesc {
     static constexpr uint32 MinTickRate = 10;
     static constexpr uint32 MaxTickRate = 240;

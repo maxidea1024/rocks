@@ -34,7 +34,7 @@
 | `SplineMeshComponent`(CM6) | A05 `VertexInput/SplineMeshVertexInput.rsh`(식은 `SplineMeshDeform.rsh`·`SplineMeshFormula.rsh`), Polyte 메시는 A26의 정점 입력이 같은 식을 쓴다 | SL6 | 예 |
 | `FoliageInstancedStaticMeshComponent`·`GrassInstancedStaticMeshComponent`·`InteractiveFoliageComponent`(CM18 — 앞 둘은 인스턴스, `InteractiveFoliage`는 정적 메시 + 접촉 반응 머티리얼 WPO)·`HlodInstancedStaticMeshComponent`(CM19)·`PcgProceduralIsmComponent`(CM27)·`MassVisualizationComponent`(CM30) | 인스턴스드 메시 경로(위 행). 바람은 머티리얼 WPO | SL6 | 예(지형·풀 배치 계산은 5.2절) |
 | `SkinnedMeshComponent`·`SkeletalMeshComponent`·`PoseableMeshComponent`(CM7)·`BudgetedSkeletalMeshComponent`(CM22) | A22 전체(`BoneTransforms.rsh`·`SkinnedMeshVertexInput.rsh`·`SkinningCache.rsf`·`ApplyMorphTargets.rsf`·`RecomputeTangents.rsf`) | SL10 | 예 |
-| `TextRenderComponent`(CM5) | 동적 메시(A05 `LocalMeshVertexInput.rsh`, 인스턴스 없음) + 글자 머티리얼이 A19 `Ui/GlyphSampling.rsh` 표본 함수를 쓴다(머티리얼 노드로 노출) | SL2 + SLU | 예 |
+| `TextRenderComponent`(CM5) | 동적 메시(A05 `LocalMeshVertexInput.rsh`, 인스턴스 없음) + 글자 머티리얼(머티리얼의 글꼴 노드가 페이지 텍스처를 읽는다. 전용 셰이더 없음) | SL2 | 예 |
 | `MaterialBillboardComponent`(CM8) | 동적 메시(카메라 정면 사각형은 CPU가 만든다 — UE와 같다) + 머티리얼 | SL2 | 예 |
 | `BillboardComponent`(CM2, EditorOnly) | A20 `IconSprites.rsf` | SL10 | 예 |
 | `ArrowComponent`·`DrawFrustumComponent`·`LineBatchComponent`·`DebugDrawComponent`(CM2)·`DrawSphereComponent`(CM3), 충돌 형상 편집 표시 `BoxComponent`·`SphereComponent`·`CapsuleComponent`·`CylinderComponent`(CM3), 곡선 편집 표시 `SplineComponent`(CM5)·`ZoneShapeComponent`(CM30) | A20 `DebugLines.rsf`(깊이 그룹 World·Foreground)·`EditorComposite.rsf` | SL10 | 예 |
@@ -70,5 +70,5 @@
 | `PrimitiveComponent` 거리 컬링 | CM1a(RS0) | 셰이더 없음(RS0 CPU V1) → SL6(GPU 컬링) | RS0은 CPU 가시성 V1로 충분하다. GPU 경로는 RS4에서 같은 판정을 셰이더로 옮긴다 |
 | 디버그 표시 계열(`Arrow`·`Billboard`·`LineBatch`·충돌 형상 표시 등) | CM2·CM3(CR23 → RN RS13) | SL10e | RS13 선행이 RS0·RS6뿐이라 SL10e는 SL8 뒤 바로 할 수 있다(6장) |
 | `PlanarReflectionComponent` | CM9(선행 RN RS10) | SL10c | CC가 이미 RS10을 선행으로 둔다. 차이 없음 |
-| `TextRenderComponent` | CM5 | SL2 + SLU(`GlyphSampling.rsh`) | 글리프 표본 함수가 UI 단계(SLU)에 있으므로 CM5는 SLU 뒤다 |
+| `TextRenderComponent` | CM5 | SL2 | 전용 셰이더가 없다. 머티리얼의 글꼴 노드(`FontSampleParameter`)가 먼저다([글꼴 설계](../Font/18-TextRender.ko.md) 18.12절) |
 

@@ -8,6 +8,13 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 부모가 여백을 더하고 빼며 생긴 반올림이다. 이만큼 모자란 칸은 넘친 것이 아니다.
+constexpr float ScrollFitTolerance = 1.0f / 64.0f;
+
+} // namespace
+
 ScrollView::ScrollView(Allocator& allocator, StackDirection direction) noexcept
     : Element(allocator), direction_(direction) {
     SetClipToBounds(true);
@@ -41,6 +48,22 @@ Vec2 ScrollView::ComputeDesiredSize(float) const noexcept {
     return desired;
 }
 
+Vec2 ScrollView::MeasureForWidth(float width) noexcept {
+    Element* child = ChildAt(0);
+    if (direction_ != StackDirection::Vertical || !child ||
+        child->GetVisibility() == Visibility::Collapsed) {
+        return GetDesiredSize();
+    }
+
+    // 잰 높이를 받으면 내용이 다 들어가므로 넘칠 때의 막대 칸은 빼지 않는다. 지난 배치의 넘침으로
+    // 빼면 낮아졌다 돌아온 칸이 좁은 폭으로 접은 높이를 얻는다.
+    const float fixed = ReservedBarExtent(false);
+    const Vec2 size = child->MeasureToPlace(math::Max(0.0f, width - fixed), true);
+    // 지금 막대가 보이면 그 칸도 원하되 받은 폭을 넘지 않는다.
+    return {math::Min(size.x + ReservedBarExtent(overflowing_), math::Max(width, size.x + fixed)),
+            size.y};
+}
+
 float ScrollView::ReservedBarExtent(bool overflowing) const noexcept {
     if (!showBar_ || thickness_ <= 0 || GetScrollBarPlacement() != ScrollBarPlacement::Reserve ||
         (!overflowing && visibility_ != ScrollBarVisibility::Always)) {
@@ -68,16 +91,34 @@ Result<void> ScrollView::Arrange(const Geometry& geometry) noexcept {
     }
 
     const bool vertical = direction_ == StackDirection::Vertical;
-    const Vec2 desired = child->GetDesiredSize();
     const float viewport = vertical ? geometry.size.y : geometry.size.x;
-    const float content = math::Max(viewport, vertical ? desired.y : desired.x);
     const float before = padBefore_ ? viewport : 0;
-    maxOffset_ = math::Max(0.0f, (vertical ? desired.y : desired.x) + before +
-                                     (padAfter_ ? viewport : 0) - viewport);
+    const float padding = before + (padAfter_ ? viewport : 0);
+    // 세로면 내용이 놓일 폭에서의 높이다(내용은 그 폭을 모두 받는다). 원하는 크기는 앞 배치의
+    // 폭으로 접은 것이라, 처음 보이거나 폭이 바뀐 프레임에 없는 넘침을 보인다.
+    const auto measure = [&](bool withBar) noexcept {
+        return vertical
+                   ? child
+                         ->MeasureToPlace(
+                             math::Max(0.0f, geometry.size.x - ReservedBarExtent(withBar)), true)
+                         .y
+                   : child->GetDesiredSize().x;
+    };
+    // 막대 칸이 없을 때 들어가면 막대를 두지 않는다. 지난 배치에 막대가 있었는지는 보지 않는다:
+    // 막대 칸을 뺀 폭에서만 넘치는 글은 한 번 생긴 막대를 스스로 없애지 못한다.
+    float length = measure(false);
+    const bool overflowing = length + padding > viewport + ScrollFitTolerance;
+    if (vertical && overflowing && ReservedBarExtent(true) != ReservedBarExtent(false)) {
+        // 막대 칸만큼 좁아진다. 좁을수록 낮아지는 내용(비율을 지키는 그림)은 칸을 두면 맞고 빼면
+        // 넘치므로 넘치는 쪽으로 정한다.
+        length = math::Max(length, measure(true));
+    }
+
+    const float content = math::Max(viewport, length);
+    maxOffset_ = overflowing ? length + padding - viewport : 0.0f;
     offset_ = endRequested_ ? maxOffset_ : math::Clamp(offset_, 0.0f, maxOffset_);
     endRequested_ = false;
     // 넘침이 바뀌면 원하는 크기(Reserve 칸)가 바뀐다 — 부모가 다시 재게 한다.
-    const bool overflowing = maxOffset_ > 0;
     if (overflowing_ != overflowing) {
         overflowing_ = overflowing;
         if (GetScrollBarPlacement() == ScrollBarPlacement::Reserve) {

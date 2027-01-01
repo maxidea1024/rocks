@@ -810,7 +810,7 @@ TEST(PrefabOverride_RevertStructArray) {
     const Guid doomedNode = scene.NodeOf(doomed);
     AddLink(*scene.source, holder, RevertArchetypeValue, pointerNode, true);
     AddLink(*scene.source, holder, RevertArchetypeX, doomedNode, true);
-    AddLink(*scene.source, holder, RevertArchetypeScore, RevertStrayEntity, false);
+    AddLink(*scene.source, holder, RevertArchetypeScore, Guid{}, false);
     const ObjectHandle roots[] = {pointer, doomed, holder};
     auto archetype = scene.Make(roots);
     REQUIRE(archetype);
@@ -853,7 +853,7 @@ TEST(PrefabOverride_RevertStructArray) {
             CHECK(value.links[1].target.entity == Guid{});
             CHECK(held(value.links[1]) == Guid{});
             CHECK(value.links[2].weight == RevertArchetypeScore);
-            CHECK(value.links[2].target.entity == RevertStrayEntity);
+            CHECK(value.links[2].target.entity == Guid{});
             CHECK(value.links[2].payload.IsEmpty());
         }));
 

@@ -28,6 +28,15 @@ namespace rocks {
 // CollisionProfile.cpp:17). 이 이름이면 컴포넌트의 BodySettings 값을 직접 쓴다.
 inline constexpr StringView CustomCollisionProfileName = "Custom";
 
+// 프로젝트의 profile 표 없이도 충돌이 꺼졌다고 알 수 있는지다. 이름이 "NoCollision"이거나,
+// "Custom"인데 enabled가 NoCollision이면 참이다. 다른 이름은 표가 정하므로 거짓이다. 표가 없는
+// 쿠킹이 충돌 데이터를 뺄지 정할 때 쓴다.
+//
+// 사용 예:
+//   if (IsCollisionSurelyOff(component.CollisionProfileName(), body.collisionEnabled)) { ... }
+ROCKS_COLLISION_API bool IsCollisionSurelyOff(StringView profileName,
+                                              CollisionEnabled enabled) noexcept;
+
 // 채널의 쓰임이다.
 enum class CollisionChannelKind : uint8 {
     // 이름이 없는 사용자 채널(8–63)이다.

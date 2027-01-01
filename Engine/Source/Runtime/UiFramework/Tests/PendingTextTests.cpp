@@ -440,7 +440,8 @@ TEST(UiFramework_PendingEditableTextKeepsItsScroll) {
     CHECK(editor.ScrollOffset() == Scrolled);
 }
 
-// 조합 창은 글자 영역의 왼쪽 위에 두고, 조합한 글자는 확정된다.
+// 조합 창은 글자 영역의 왼쪽 위에 두고, 조합한 글자는 확정된다. 한 줄 칸의 글은 세로 가운데에
+// 있고, 줄 높이를 아직 모르면 글자 크기로 잰다.
 TEST(UiFramework_PendingEditableTextComposes) {
     PendingEditBench bench;
     REQUIRE(bench.Build("ab", false));
@@ -449,7 +450,9 @@ TEST(UiFramework_PendingEditableTextComposes) {
     REQUIRE(bench.basics.Frame());
     Box2<float> bounds;
     REQUIRE(editor.GetTextBounds(1, 1, bounds));
-    const Vec2 corner = editor.GetGeometry().render.Apply({3, 4});
+    const float spare = editor.GetGeometry().size.y - 4 - PendingFontSize;
+    REQUIRE(spare > 0);
+    const Vec2 corner = editor.GetGeometry().render.Apply({3, 4 + spare * 0.5f});
     CHECK(bounds.min == corner && bounds.max == corner + Vec2(0, PendingFontSize));
     CHECK(!editor.GetCharacterIndexFromPoint(corner));
 

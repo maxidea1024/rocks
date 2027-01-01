@@ -229,7 +229,7 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass, NetJobRunner* 
         interest_.SetAwaitsCells(root,
                                  interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
     });
-    levels_->AdvanceWaits(pass.nowMs);
+    levels_->AdvanceWaits(pass.watched);
     interest_.StartJudge(pass);
 
     // 나눠 돌 메모리가 없으면 혼자 한다. 하나의 것은 언제나 있다.

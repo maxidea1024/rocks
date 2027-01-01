@@ -97,7 +97,7 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
 }
 
 bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
-    if (scene.WorldOffsetActive(row)) {
+    if (scene.WorldOffsetActive(row) || scene.AnimatesPixelShape(row)) {
         return true;
     }
 
@@ -366,6 +366,7 @@ Result<void> Renderer::BuildVirtualShadows(const RenderScene& scene, const Polyt
     inputs.shadows = &shadowSettings_;
     inputs.terrain = terrainSettings_.allowShadows;
     inputs.terrainPolyte = &terrainPolyte_;
+    inputs.localLods = GroupShadowLods(shadows_.groups[0]);
     inputs.materials = &materials_;
     inputs.particles = &particles_;
     inputs.scheduler = scheduler_;
@@ -374,7 +375,8 @@ Result<void> Renderer::BuildVirtualShadows(const RenderScene& scene, const Polyt
 
 Result<void> Renderer::SelectSharedShadowLods(const RenderScene& scene) noexcept {
     const ShadowViewGroup& group = shadows_.groups[0];
-    if (group.viewCount < 2 || group.shadowCount == 0) {
+    // 가상 그림자로 읽는 광원은 묶음의 그림자 수에 들지 않는다.
+    if (group.viewCount < 2 || (group.shadowCount == 0 && !virtualShadows_.HasReaders())) {
         shadows_.instanceLods.Clear();
         return Result<void>::Success();
     }

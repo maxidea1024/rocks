@@ -775,8 +775,8 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
         }
 
         if (origin.Value() == ObjectOrigin::ClassSubobject) {
-            // 이름은 NodeTable 이름 버퍼(이미 모았다)에서 읽고, NodeTable을 쓰지 않으면
-            // Registry에서 읽는다(선언 subobject는 그때 가리기가 거부하지만 기준은 먼저 정한다).
+            // 이름은 이름 버퍼(이미 모았다)에서 읽고, 이름을 모으지 않는 저장이면 Registry에서
+            // 읽는다(선언 subobject는 그때 가리기가 거부하지만 기준은 먼저 정한다).
             String fetched(allocator);
             StringView name(context.Names().Data() + nodes[nodeIndex].nameOffset,
                             nodes[nodeIndex].nameBytes);
@@ -993,6 +993,10 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
                                                  Span<const ObjectHandle> set,
                                                  ObjectGraphSaveOptions options) noexcept {
     using Output = Result<ObjectGraphSaveResult>;
+    if (options.declaredSubobjects != nullptr) {
+        options.declaredSubobjects->Clear();
+    }
+
     if (options.limits.maxObjects > MaxNodeCount ||
         options.limits.maxExternalReferences > MaxExternalCount) {
         return Output::Failure(ErrorCode::InvalidArgument);
@@ -1004,7 +1008,8 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
 
     // 참조만 저장(LP3f)은 byte 출력 형식(차이 쓰기·노드 표)과 함께 쓰지 않는다.
     if (options.referencesOnly &&
-        (options.baseline != GraphBaseline::None || options.writeNodeTable)) {
+        (options.baseline != GraphBaseline::None || options.writeNodeTable ||
+         options.declaredSubobjects != nullptr)) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1099,15 +1104,17 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
         return Output::Failure(resolved.Error());
     }
 
-    // 선언 subobject 가리기는 출력 NodeTable의 노드 종류만 정한다. 참조만 저장(LP3f)은 출력이 없고
-    // 이름 버퍼도 모으지 않으므로 가리지 않는다(레벨 저장 검증이 선언 subobject를 가진 Actor를
-    // 거부하지 않는다 — LevelPackage 02장 2.6절). 한도 청구는 가리기와 같은 양(노드 수)이다.
+    // 선언 subobject 가리기는 NodeTable의 노드 종류와 declaredSubobjects 배열의 값만 정한다. 참조만
+    // 저장(LP3f)은 출력이 없고 이름 버퍼도 모으지 않으므로 가리지 않는다(레벨 저장 검증이 선언
+    // subobject를 가진 Actor를 거부하지 않는다 — LevelPackage 02장 2.6절). 한도 청구는 가리기와
+    // 같은 양(노드 수)이다.
     if (options.referencesOnly) {
         if (auto spent = budget.Value().Spend(nodes.Size()); !spent) {
             return Output::Failure(spent.Error());
         }
-    } else if (auto classified = ClassifyDeclaredSubobjects(nodes, context, registry, access,
-                                                            options.writeNodeTable, budget.Value());
+    } else if (auto classified = ClassifyDeclaredSubobjects(
+                   nodes, context, registry, access,
+                   options.writeNodeTable || options.declaredSubobjects != nullptr, budget.Value());
                !classified) {
         return Output::Failure(classified.Error());
     }
@@ -1173,6 +1180,19 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
 
         if (auto live = alive(external.target); !live) {
             return Output::Failure(live.Error());
+        }
+    }
+
+    // 실패할 수 있는 일이 모두 끝난 뒤에 채운다(실패하면 배열이 비어 있다는 계약).
+    if (options.declaredSubobjects != nullptr) {
+        if (auto reserved = options.declaredSubobjects->TryReserve(nodes.Size()); !reserved) {
+            return Output::Failure(reserved.Error());
+        }
+
+        for (const SaveNode& node : nodes) {
+            if (!options.declaredSubobjects->TryPushBack(node.subobjectId)) {
+                platform::Fatal("Object graph declared subobject reservation failed");
+            }
         }
     }
 

@@ -37,7 +37,10 @@ class RuntimeRenderTargetStore;
 class ROCKS_WORLDINTEGRATION_API RuntimeMaterialStore {
 public:
     struct Record {
-        explicit Record(Allocator& allocator) noexcept : values(allocator), reported(allocator) {
+        explicit Record(Allocator& allocator) noexcept
+            : values(allocator), fontPage(allocator), reported(allocator) {
+            fontPage.type = material::MaterialParameterType::Texture;
+            fontPage.optional = true;
         }
 
         AssetId parent;
@@ -50,6 +53,10 @@ public:
         // 적은 순서다(마지막에 바꾼 값이 뒤). 이름과 키가 같은 파라미터를 가리키면 뒤의 값이
         // 이긴다.
         Array<RuntimeMaterialValue> values;
+        // 모든 글꼴 파라미터에 넣는 페이지다(SetFontPage). 이름과 키는 쓰지 않는다. hasFontPage가
+        // 거짓이면 넣지 않는다.
+        RuntimeMaterialValue fontPage;
+        bool hasFontPage = false;
         // 값을 담아 온 원본이다(CaptureValues). 담아 온 적이 없으면 null이다.
         RuntimeMaterialId source;
         // 이미 알린 문제다(NoteReported). 값이 아니라 로그의 기억이라 읽는 쪽도 적는다.
@@ -98,12 +105,21 @@ public:
     // Warning을 남긴다.
     Result<void> SetVirtualTexture(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                                    AssetId value, bool optional = false) noexcept;
+    // 부모의 모든 글꼴 파라미터(MaterialParameterInfo::isFont)에 page를 넣는다(Docs/Design/Font
+    // 18.5절 — UE가 글자를 그릴 때 하는 일). 파라미터의 이름을 몰라도 되고 부모를 읽기 전에도 된다.
+    // 한 파라미터를 이름이나 키로 짚어 넣은 텍스처가 있으면 그쪽이 이긴다. 글꼴 파라미터가 없는
+    // 머티리얼이면 아무 일도 없다. page가 없음(null)이면 렌더러의 기본 텍스처다. 오류: SetTexture와
+    // 같다.
+    Result<void> SetFontPage(RuntimeMaterialId id, const RuntimeMaterialTexture& page) noexcept;
+    // 넣은 페이지를 지운다(없으면 무동작). 오류: 모르는 번호 NotFound.
+    Result<void> ClearFontPage(RuntimeMaterialId id) noexcept;
     // 바꾼 값을 지워 부모 값으로 되돌린다(바꾼 적이 없으면 무동작). 이름으로 적은 값은 이름으로,
     // 키로 적은 값은 키로 지운다. 오류: 모르는 번호 NotFound.
     Result<void> Clear(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter) noexcept;
+    // 바꾼 값과 글꼴 페이지를 모두 지운다.
     Result<void> ClearAll(RuntimeMaterialId id) noexcept;
-    // to의 값을 from의 값으로 바꾼다(UE CopyParameterOverrides). 오류: 모르는 번호 NotFound, 할당
-    // 실패(to는 그대로다).
+    // 글꼴 페이지까지 포함해 to의 값을 from의 값으로 바꾼다(UE CopyParameterOverrides). 오류:
+    // 모르는 번호 NotFound, 할당 실패(to는 그대로다).
     Result<void> CopyValues(RuntimeMaterialId from, RuntimeMaterialId to) noexcept;
     // CopyValues와 같지만 to가 from의 지금 값을 잠시 대신하는 사본이다(render target에 그리는
     // 순간의 값 — Docs/Design/RenderTargetTexture 7.4절). 값의 번호를 그대로 옮기고 원본을 적어
@@ -140,6 +156,8 @@ private:
     Result<void> AddTextureUse(const RuntimeMaterialTexture& texture) noexcept;
     void DropTextureUse(const RuntimeMaterialTexture& texture) noexcept;
     void DropTextureUses(const Array<RuntimeMaterialValue>& values) noexcept;
+    // record의 글꼴 페이지를 비우고 그 텍스처의 사용을 놓는다(판은 올리지 않는다).
+    void DropFontPage(Record& record) noexcept;
     Result<void> Store(RuntimeMaterialId id, const RuntimeMaterialParameter& parameter,
                        material::MaterialParameterType type, const double* numbers,
                        usize components, const RuntimeMaterialTexture& texture,

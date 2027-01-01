@@ -47,7 +47,7 @@ inline TypeId TestRequiredType() noexcept {
 }
 
 // 시험에서 고정한 에셋 id다(golden이 실행마다 같도록).
-inline AssetId FixedId(uint64 low) noexcept {
+inline constexpr AssetId FixedId(uint64 low) noexcept {
     return AssetId{Guid{0x5e570000a55e7000ull, low}};
 }
 

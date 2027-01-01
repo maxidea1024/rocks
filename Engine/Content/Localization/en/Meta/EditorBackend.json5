@@ -20,6 +20,10 @@
       "source": "The languages the editor uses for its interface and for game previews.",
       "context": "rocks::editor::RegionAndLanguageSettings Help"
     },
+    "0712f0d0-4f43-ee4c-8b51-23933dee22aa": {
+      "source": "Tab Panels",
+      "context": "rocks::editor::SideDrawerSettings::tabPanels DisplayName"
+    },
     "0befc83b-21b8-b9c0-f4db-82c08e29159c": {
       "source": "Accessor",
       "context": "Category Accessor"
@@ -144,6 +148,10 @@
       "source": "Always Center Window to Screen",
       "context": "rocks::editor::TryoutPlaySettings::centerNewWindow DisplayName"
     },
+    "64136c8b-836f-7697-fe2d-f10103b3502c": {
+      "source": "Show Unbuilt Navigation Message",
+      "context": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage DisplayName"
+    },
     "66f27128-094d-a522-c4a7-213920daa2ec": {
       "source": "Has Description",
       "context": "rocks::editor::GraphNodeObject::hasDescription DisplayName"
@@ -220,9 +228,17 @@
       "source": "Preview Culture Options",
       "context": "rocks::editor::PreviewCultureOptions DisplayName"
     },
+    "89b585d8-fed5-f6ee-d6e5-76897a5f1a05": {
+      "source": "Width",
+      "context": "rocks::editor::SideDrawerSettings::width DisplayName"
+    },
     "89f1ea6e-58e1-5298-35c4-fbc10faedfbc": {
       "source": "Width of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowWidth Help"
+    },
+    "8d13d808-e148-496c-ea5d-837b77444ef1": {
+      "source": "How the editor builds navigation.",
+      "context": "rocks::editor::NavigationBuildUserSettings Help"
     },
     "9237d552-474d-2e87-b866-c6d85a411e4b": {
       "source": "Route 1st Gamepad to 2nd Player",
@@ -248,6 +264,10 @@
       "source": "Width of the game view of the additional players, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::playerWindowWidth Help"
     },
+    "981a611e-717d-4191-b4c3-0c58b297fc1c": {
+      "source": "Side Panel",
+      "context": "rocks::editor::SideDrawerSettings DisplayName"
+    },
     "9de9aa13-36aa-a473-f863-bbf42a4914e9": {
       "source": "Keep the new window above the editor window.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop Help"
@@ -272,6 +292,10 @@
       "source": "Height of the game view in a new window, in pixels. 0 uses three quarters of the work area.",
       "context": "rocks::editor::TryoutPlaySettings::newWindowHeight Help"
     },
+    "a8315fbc-9db1-8c81-bbfc-173ed1341772": {
+      "source": "Whether the level viewport shows a message when the navmesh needs to be rebuilt.",
+      "context": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage Help"
+    },
     "aba6f7d4-2867-9ec8-3d4c-a46640db628b": {
       "source": "Show Mouse Control Label",
       "context": "rocks::editor::TryoutPlaySettings::showMouseControlLabel DisplayName"
@@ -287,6 +311,10 @@
     "af0bd931-851a-1bca-2c94-81040ca569eb": {
       "source": "Preview Game Language",
       "context": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage DisplayName"
+    },
+    "b01b1278-dc15-3e6f-6791-cca1bd9d1404": {
+      "source": "Navigation Build",
+      "context": "rocks::editor::NavigationBuildUserSettings DisplayName"
     },
     "b0e091b8-6d79-dc69-8f70-38c14fb9910d": {
       "source": "Selected Viewport",
@@ -372,6 +400,18 @@
       "source": "Stream Cells",
       "context": "rocks::editor::TryoutPlaySettings::worldStreaming DisplayName"
     },
+    "c6eef730-01b8-b14d-6e50-74ccddc1970a": {
+      "source": "Update Navigation Automatically",
+      "context": "rocks::editor::NavigationBuildUserSettings::updateAutomatically DisplayName"
+    },
+    "c7d97e17-8d58-2d03-066a-f1ccddec5c8f": {
+      "source": "What the side panel of the window shows.",
+      "context": "rocks::editor::SideDrawerSettings Help"
+    },
+    "ca90a37f-9291-9443-0227-5a66da45dfd2": {
+      "source": "Whether the navmesh is rebuilt where the level changes. If this is off, use Build Paths to update it.",
+      "context": "rocks::editor::NavigationBuildUserSettings::updateAutomatically Help"
+    },
     "cc35eb2d-3c04-8d01-dd26-1e721b827024": {
       "source": "Node Type",
       "context": "rocks::editor::GraphNodeObject::nodeType DisplayName"
@@ -427,6 +467,10 @@
     "ef595a04-b6fb-625d-eecf-0ec7609699c9": {
       "source": "Top Right",
       "context": "rocks::editor::TryoutMouseHintPosition::TopRight DisplayName"
+    },
+    "efc845bd-471f-1815-374f-a67ef10d664c": {
+      "source": "Open Panel",
+      "context": "rocks::editor::SideDrawerSettings::openPanel DisplayName"
     },
     "f21cdeb0-4bc2-fd43-b099-a2976d2bf16d": {
       "source": "Top Left",

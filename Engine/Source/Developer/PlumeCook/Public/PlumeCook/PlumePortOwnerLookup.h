@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -34,6 +35,16 @@ public:
     // 스크립트 script의 판 version(컴파일이 푼 판 — 빈 Guid가 아니다, PlumeScriptVersion)
     // handle이다.
     virtual Result<ObjectHandle> FindScript(AssetId script, Guid version) const noexcept = 0;
+
+    // 매개변수 컬렉션 포트 매개변수 name(전체 이름 NPC.<namespace>.<이름>)의 실제 객체다
+    // (Docs/Design/Plume/12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.6절 —
+    // 기본 인스턴스 override가 있으면 그 객체, 없으면 컬렉션 parameterObjects의 자리). 객체가
+    // 비었으면 null handle이다(부르는 쪽이 검사한다). 기본 구현은 컬렉션을 모르는 구현(컬렉션
+    // 근원이 없는 시험·편집기 실행)이라 NotFound다.
+    virtual Result<ObjectHandle> FindCollectionPortObject(StringView name) const noexcept {
+        (void)name;
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
 };
 
 } // namespace rocks

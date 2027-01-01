@@ -167,7 +167,8 @@ public:
     Result<void> Reload(AssetId id, bool discard, Array<EditorWarning>* warnings = nullptr,
                         AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 문서 수명 구독자다. 오류: 이미 있으면 InvalidArgument, 할당 실패 OutOfMemory.
+    // 문서 수명 구독자다. 통지 안에서 더하면 Fatal이고, 푸는 것은 통지 안에서도 되며 바로 듣는다.
+    // 오류: 이미 있으면 InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> AddListener(AssetEditingListener& listener) noexcept;
     void RemoveListener(AssetEditingListener& listener) noexcept;
 
@@ -203,6 +204,10 @@ private:
     // documents_의 index를 찾는다(없으면 Size()).
     usize IndexOf(AssetId id) const noexcept;
 
+    // 구독자마다 notify를 부른다. 그동안 문서·패키지 연산은 Busy다.
+    template <typename Notify>
+    void NotifyListeners(Notify&& notify) noexcept;
+
     // at의 문서를 알리고 등록을 풀고 부순다(선택 단계는 뗀 뒤).
     void DestroyDocument(usize at) noexcept;
 
@@ -226,7 +231,7 @@ private:
     RegistryEditing editing_;
     Array<UniquePtr<AssetDocument>> documents_;
     Array<AssetEditingListener*> listeners_;
-    // 문서 닫기 통지 중이다(그 안의 문서·패키지 연산은 Busy, 구독 바꾸기는 Fatal).
+    // 문서 닫기 통지 중이다(그 안의 문서·패키지 연산은 Busy, 구독 더하기는 Fatal).
     uint32 notifying_ = 0;
     bool observing_ = false;
     bool started_ = false;

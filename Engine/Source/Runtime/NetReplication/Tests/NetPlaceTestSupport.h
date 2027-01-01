@@ -92,6 +92,8 @@ public:
     void Settle() noexcept;
     // ms만큼 지난 뒤의 수신 단계다. 남은 수를 돌려준다.
     usize Apply(uint64 ms = 0) noexcept;
+    // 그동안 멈춰 있었다. 시한은 많아야 250 ms를 센다.
+    usize ApplyAfterStall(uint64 ms) noexcept;
 
     NetObjectId IdOf(uint32 label) const noexcept;
     // 이쪽의 자리다.

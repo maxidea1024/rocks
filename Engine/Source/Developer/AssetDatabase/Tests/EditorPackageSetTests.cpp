@@ -1245,4 +1245,31 @@ TEST(EditorPackageSet_OpenRebuildSkips) {
     }
 }
 
+// 읽기 전용 풀기(BuildTargets 3.15절 BD65): MarkReadOnly가 켠 것만 푼다. 파일이 더 새 형식이라
+// 처음부터 읽기 전용인 패키지는 그 위에 MarkReadOnly를 불러도 풀 수 없다. dirty는 그대로다.
+TEST(EditorPackageSet_ClearReadOnly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    ShapeScene scene(env, sources, BaseShape::ReadOnly);
+    REQUIRE(scene.ready);
+    EditorPackageSet set(env.allocator, Config(env, scene.project));
+    REQUIRE(set.Initialize());
+    CHECK(set.ClearReadOnly(FixedId(HeroId)).Error() == ErrorCode::NotFound);
+
+    REQUIRE(set.Open(FixedId(HeroId)));
+    CHECK(set.ClearReadOnly(FixedId(HeroId)));
+    REQUIRE(set.MarkReadOnly(FixedId(HeroId)));
+    CHECK(set.Find(FixedId(HeroId))->readOnly && !set.Find(FixedId(HeroId))->openedReadOnly);
+    REQUIRE(set.ClearReadOnly(FixedId(HeroId)));
+    CHECK(!set.Find(FixedId(HeroId))->readOnly && !set.Find(FixedId(HeroId))->dirty);
+
+    REQUIRE(set.Open(FixedId(BaseId)));
+    CHECK(set.Find(FixedId(BaseId))->readOnly && set.Find(FixedId(BaseId))->openedReadOnly);
+    REQUIRE(set.MarkReadOnly(FixedId(BaseId)));
+    CHECK(set.ClearReadOnly(FixedId(BaseId)).Error() == ErrorCode::Unsupported);
+    CHECK(set.Find(FixedId(BaseId))->readOnly);
+}
+
 } // namespace editor_package_set_tests_file

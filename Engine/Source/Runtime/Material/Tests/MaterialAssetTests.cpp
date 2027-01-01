@@ -6,6 +6,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Font/Font.generated.h>
+#include <Font/Font.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialAggregate.generated.h>
@@ -505,7 +507,12 @@ TEST(Material_InstanceOverridesRoundTrip) {
         material::StaticEnumOverride preset(allocator);
         preset.key = Key(allocator, 0x32);
         preset.value = 3;
-        material::FontParameterOverride font(allocator);
+        auto fontIndex = source.AddElement(source.OwnerAccess(), handle, instance.fontOverrides);
+        if (!fontIndex) {
+            return false;
+        }
+
+        FontParameterOverride& font = instance.fontOverrides[fontIndex.Value()];
         font.key = Key(allocator, 0x33);
         font.page = 2;
         instance.traitOverrides.blendMode = BlendMode::Translucent;
@@ -538,7 +545,6 @@ TEST(Material_InstanceOverridesRoundTrip) {
 #endif
         return instance.scalarOverrides.TryPushBack(Move(roughness)) &&
                instance.staticEnumOverrides.TryPushBack(Move(preset)) &&
-               instance.fontOverrides.TryPushBack(Move(font)) &&
                instance.traitOverrides.addedVertexInputs.TryPushBack(skinned) &&
                instance.traitOverrides.removedVertexInputs.TryPushBack(staticMesh);
     };
@@ -562,6 +568,7 @@ TEST(Material_InstanceOverridesRoundTrip) {
     REQUIRE(copy->staticEnumOverrides.Size() == 1);
     CHECK(copy->staticEnumOverrides[0].value == 3);
     REQUIRE(copy->fontOverrides.Size() == 1);
+    CHECK(copy->fontOverrides[0].key.parameterId == (Guid{0x33, 1}));
     CHECK(copy->fontOverrides[0].page == 2);
     const material::MaterialTraitOverrides& traits = copy->traitOverrides;
     CHECK(traits.blendMode.HasValue() && traits.blendMode.Value() == BlendMode::Translucent);
@@ -735,13 +742,15 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(functionSink.Dependencies().Size() == 1);
     CHECK(functionSink.Dependencies()[0].asset == asset_test::FixedId(0x640));
 
-    // 덮어쓴 텍스처, sparse volume texture, 가상 텍스처도 낸다(부르는 머티리얼의 쿠킹이 읽는다).
-    RootRef<Package> overridePackages[3];
+    // 덮어쓴 텍스처, sparse volume texture, 가상 텍스처, 글꼴도 낸다(부르는 머티리얼의 쿠킹이
+    // 읽는다).
+    RootRef<Package> overridePackages[4];
     const ObjectHandle texture = MakeAsset<Texture2D>(env, 0x644, overridePackages[0]);
     const ObjectHandle volume =
         MakeAsset<StaticSparseVolumeTexture>(env, 0x645, overridePackages[1]);
     const ObjectHandle ground = MakeAsset<RuntimeVirtualTexture>(env, 0x646, overridePackages[2]);
-    REQUIRE(!texture.IsNull() && !volume.IsNull() && !ground.IsNull());
+    const ObjectHandle caption = MakeAsset<Font>(env, 0x647, overridePackages[3]);
+    REQUIRE(!texture.IsNull() && !volume.IsNull() && !ground.IsNull() && !caption.IsNull());
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, functionInstance, [&](MaterialFunctionInstance& value) noexcept {
             auto textureAt = source.AddElement(access, functionInstance, value.textureOverrides);
@@ -749,7 +758,13 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
                 source.AddElement(access, functionInstance, value.sparseVolumeTextureOverrides);
             auto groundAt =
                 source.AddElement(access, functionInstance, value.virtualTextureOverrides);
-            return textureAt && volumeAt && groundAt &&
+            auto fontAt = source.AddElement(access, functionInstance, value.fontOverrides);
+            return textureAt && volumeAt && groundAt && fontAt &&
+                   source
+                       .SetElementReference(access, functionInstance, value.fontOverrides,
+                                            fontAt.Value(),
+                                            value.fontOverrides[fontAt.Value()].font, caption)
+                       .IsOk() &&
                    source
                        .SetElementReference(
                            access, functionInstance, value.textureOverrides, textureAt.Value(),
@@ -772,8 +787,9 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(table.CollectBuildDependencies(source, access, functionInstance,
                                            TypeOf<MaterialFunctionInstance>(),
                                            asset_test::FixedId(0x643), overrideSink));
-    CHECK(overrideSink.Dependencies().Size() == 4);
-    for (const uint64 expected : {uint64(0x640), uint64(0x644), uint64(0x645), uint64(0x646)}) {
+    CHECK(overrideSink.Dependencies().Size() == 5);
+    for (const uint64 expected :
+         {uint64(0x640), uint64(0x644), uint64(0x645), uint64(0x646), uint64(0x647)}) {
         bool declared = false;
         for (const PackageDependencyEntry& entry : overrideSink.Dependencies()) {
             declared = declared || (entry.asset == asset_test::FixedId(expected) &&
@@ -1377,7 +1393,7 @@ TEST(Material_FunctionAndCollectionRoundTrip) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// MaterialFunctionInstance 왕복: 부모(다른 패키지 함수 — EditorOnly 의존)·static enum·글꼴 page·
+// MaterialFunctionInstance 왕복: 부모와 글꼴(다른 패키지 — EditorOnly 의존)·static enum·글꼴 page·
 // 컬렉션 override·scalar override가 남고, 로드하면 부모 참조가 이어지며, 재저장 byte가 같다.
 TEST(Material_FunctionInstanceRoundTrip) {
     asset_test::AssetEnv env;
@@ -1389,7 +1405,9 @@ TEST(Material_FunctionInstanceRoundTrip) {
     const ObjectHandle function = MakeAsset<MaterialFunction>(env, 0x670, functionPackage);
     RootRef<Package> instancePackage;
     const ObjectHandle instance = MakeAsset<MaterialFunctionInstance>(env, 0x671, instancePackage);
-    REQUIRE(!function.IsNull() && !instance.IsNull());
+    RootRef<Package> fontPackage;
+    const ObjectHandle caption = MakeAsset<Font>(env, 0x672, fontPackage);
+    REQUIRE(!function.IsNull() && !instance.IsNull() && !caption.IsNull());
 
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, instance, [&](MaterialFunctionInstance& value) noexcept {
@@ -1404,25 +1422,37 @@ TEST(Material_FunctionInstanceRoundTrip) {
             material::StaticEnumOverride preset(allocator);
             preset.key = Key(allocator, 0x35);
             preset.value = 5;
-            material::FontParameterOverride font(allocator);
+            auto fontIndex = source.AddElement(access, instance, value.fontOverrides);
+            if (!fontIndex) {
+                return false;
+            }
+
+            FontParameterOverride& font = value.fontOverrides[fontIndex.Value()];
             font.key = Key(allocator, 0x36);
-            font.font.assetId = asset_test::FixedId(0x8F0);
             font.page = 4;
+            if (!source.SetElementReference(access, instance, value.fontOverrides,
+                                            fontIndex.Value(), font.font, caption)) {
+                return false;
+            }
+
             material::AssetParameterOverride collection(allocator);
             collection.key = Key(allocator, 0x37);
             collection.value.assetId = asset_test::FixedId(0x8F1);
             return value.scalarOverrides.TryPushBack(Move(scalar)) &&
                    value.staticEnumOverrides.TryPushBack(Move(preset)) &&
-                   value.fontOverrides.TryPushBack(Move(font)) &&
                    value.collectionOverrides.TryPushBack(Move(collection));
         }));
 
-    const Array<uint8> files[2] = {
+    const Array<uint8> files[3] = {
         asset_test::Write(env.allocator, source, functionPackage.Handle(),
                           asset_test::EditorOptions()),
         asset_test::Write(env.allocator, source, instancePackage.Handle(),
+                          asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, fontPackage.Handle(),
                           asset_test::EditorOptions())};
-    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x672),
+                        PackageDependencyKind::EditorOnly));
     CHECK(HasDependency(env, files[1], asset_test::FixedId(0x670),
                         PackageDependencyKind::EditorOnly));
     CHECK(!HasDependency(env, files[1], asset_test::FixedId(0x670), PackageDependencyKind::Hard));
@@ -1439,7 +1469,7 @@ TEST(Material_FunctionInstanceRoundTrip) {
     REQUIRE(copy->staticEnumOverrides.Size() == 1);
     CHECK(copy->staticEnumOverrides[0].value == 5);
     REQUIRE(copy->fontOverrides.Size() == 1);
-    CHECK(copy->fontOverrides[0].font.assetId == asset_test::FixedId(0x8F0));
+    CHECK(copy->fontOverrides[0].font.Handle() == loaded.assets[2]);
     CHECK(copy->fontOverrides[0].page == 4);
     REQUIRE(copy->collectionOverrides.Size() == 1);
     CHECK(copy->collectionOverrides[0].value.assetId == asset_test::FixedId(0x8F1));
@@ -1711,10 +1741,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.textureCollectionOverrides.TryPushBack(material::AssetParameterOverride(a));
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
-        {[](MaterialInstance& i, Allocator& a) noexcept {
-             (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
-         },
-         MaterialPrerequisite::Font, "fontOverrides"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1785,10 +1811,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)i.textureCollectionOverrides.TryPushBack(material::AssetParameterOverride(a));
          },
          MaterialPrerequisite::TextureCollection, "textureCollectionOverrides"},
-        {[](MaterialFunctionInstance& i, Allocator& a) noexcept {
-             (void)i.fontOverrides.TryPushBack(material::FontParameterOverride(a));
-         },
-         MaterialPrerequisite::Font, "fontOverrides"},
     };
 
     for (const FunctionInstanceCase& testCase : functionCases) {

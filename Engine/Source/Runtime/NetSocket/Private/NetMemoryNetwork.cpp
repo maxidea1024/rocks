@@ -22,6 +22,7 @@ struct MemoryNode {
     uint64 overflowed = 0;
     bool woken = false;
     bool broken = false;
+    NetMemorySending sending = NetMemorySending::Open;
     platform::ConditionVariable changed;
 };
 
@@ -100,15 +101,16 @@ public:
         return Result<void>::Success();
     }
 
-    Result<uint32> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
+    Result<NetReceived> Receive(Span<NetReceiveSlot> slots, NetStatBlock& stats) noexcept override {
         uint32 count = 0;
+        bool isDrained = false;
         uint64 bytes = 0;
         uint64 truncated = 0;
         uint64 overflowed = 0;
         {
             platform::LockGuard guard(network_.mutex);
             if (node_.broken) {
-                return Result<uint32>::Failure(ErrorCode::IoError);
+                return Result<NetReceived>::Failure(ErrorCode::IoError);
             }
 
             overflowed = node_.overflowed;
@@ -136,6 +138,8 @@ public:
 
                 network_.pool.Return(*packet);
             }
+
+            isDrained = node_.first == nullptr;
         }
 
         stats.Add(StatSocketRecvOverflow, overflowed);
@@ -143,16 +147,29 @@ public:
         if (count != 0) {
             stats.Add(StatSocketRecvDatagrams, count);
             stats.Add(StatSocketRecvBytes, bytes);
+            stats.Add(StatSocketRecvWireBytes,
+                      bytes + uint64{count} * NetWireHeaderBytes(NetAddressKind::Memory));
             stats.Record(StatSocketBatchSize, count);
         }
 
-        return Result<uint32>::Success(count);
+        return Result<NetReceived>::Success({.count = count, .isDrained = isDrained});
     }
 
     Result<uint32> Send(Span<const NetSendDatagram> datagrams,
                         NetStatBlock& stats) noexcept override {
-        if (IsBroken()) {
+        const NetMemorySending sending = Sending();
+        if (sending == NetMemorySending::Failing) {
             return Result<uint32>::Failure(ErrorCode::IoError);
+        }
+
+        if (sending == NetMemorySending::Blocked) {
+            stats.Add(StatSocketSendBlocked);
+            return Result<uint32>::Success(0);
+        }
+
+        if (sending == NetMemorySending::OnePerCall && datagrams.Size() > 1) {
+            stats.Add(StatSocketSendBlocked);
+            datagrams = Span<const NetSendDatagram>(datagrams.Data(), 1);
         }
 
         uint64 sent = 0;
@@ -169,6 +186,8 @@ public:
         if (sent != 0) {
             stats.Add(StatSocketSentDatagrams, sent);
             stats.Add(StatSocketSentBytes, bytes);
+            stats.Add(StatSocketSentWireBytes,
+                      bytes + sent * NetWireHeaderBytes(NetAddressKind::Memory));
             stats.Record(StatSocketBatchSize, static_cast<double>(sent));
         }
 
@@ -182,6 +201,10 @@ public:
             if (node_.woken) {
                 node_.woken = false;
                 return Result<NetWaitOutcome>::Success(NetWaitOutcome::Woken);
+            }
+
+            if (node_.broken) {
+                return Result<NetWaitOutcome>::Failure(ErrorCode::IoError);
             }
 
             if (node_.first != nullptr) {
@@ -216,6 +239,8 @@ public:
         network_.nodes.Erase(number_);
         network_.DropQueue(node_);
         node_.broken = false;
+        node_.sending =
+            node_.sending == NetMemorySending::Failing ? NetMemorySending::Open : node_.sending;
         number_ = number.Value();
         return Result<void>::Success();
     }
@@ -229,9 +254,9 @@ public:
     }
 
 private:
-    bool IsBroken() noexcept {
+    NetMemorySending Sending() noexcept {
         platform::LockGuard guard(network_.mutex);
-        return node_.broken;
+        return node_.broken ? NetMemorySending::Failing : node_.sending;
     }
 
     void Deliver(const NetSendDatagram& datagram) noexcept {
@@ -326,6 +351,21 @@ bool NetMemoryNetwork::BreakSocket(const NetAddress& address) noexcept {
 
     (*found)->broken = true;
     (*found)->changed.NotifyAll();
+    return true;
+}
+
+bool NetMemoryNetwork::SetSending(const NetAddress& address, NetMemorySending sending) noexcept {
+    if (!state_ || address.Kind() != NetAddressKind::Memory) {
+        return false;
+    }
+
+    platform::LockGuard guard(state_->mutex);
+    MemoryNode* const* found = state_->nodes.Find(address.Number());
+    if (found == nullptr) {
+        return false;
+    }
+
+    (*found)->sending = sending;
     return true;
 }
 

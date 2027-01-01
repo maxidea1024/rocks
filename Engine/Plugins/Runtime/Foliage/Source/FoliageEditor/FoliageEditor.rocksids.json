@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::brushOpacity",
+      "id": "ebe0e154ca544dd880d1926a9bf9b2c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::brushSize",
+      "id": "86307d17857c46499d0c13a62a62855d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::eraseDensity",
+      "id": "f847b266d18649019f87199023318f8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterFoliage",
+      "id": "3792c12637eb4573b7e54596ff786f3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterStaticMeshes",
+      "id": "c8e1d5bc360b40b98a5458d963bfcab3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterTerrain",
+      "id": "948612252a59493a8b1f539bfae6565d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::filterTranslucent",
+      "id": "095a11ffa9254c4f8f50c49443a407c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::foliageEditorControlType",
+      "id": "e3489ebec104458eb5333109a4088823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paintDensity",
+      "id": "4b2ae8f6aec246299360969c632634c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteDetailsShare",
+      "id": "7da833bb07c3418a99e86dfcd4241320",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsDetails",
+      "id": "a1bfa241fa9c47d6a213193f519d02c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsList",
+      "id": "3270b38e36c240d285c37d5b63e040e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteShowsToolTips",
+      "id": "26df234f666246b1880768b0d95feb9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::paletteThumbnailScale",
+      "id": "6b1aab77bb2c41b6a10b1395cfb2824a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FoliageEditorUserSettings::turnedOffTypes",
+      "id": "7cb10f03952e405990c75786f9d2d693",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageEditorControlType",
+      "id": "1e26b1b3326543f69100b7c4411ff72a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FoliageEditorUserSettings",
+      "id": "0b242598fbb8499fbf290dd099eb436c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -401,8 +401,21 @@ TEST(LevelCook_EditorOnlyNodeOverridesDropped) {
     }
 
     CookOutput out(scene.env.allocator);
-    REQUIRE(CookAsset(scene, cook.level, LevelId, out));
+    CookCall call(scene, out);
+    REQUIRE(call.Prepare(LevelId));
+    Array<TypeId> bodyTypes(scene.env.allocator);
+    call.context.bodyTypes = &bodyTypes;
+    REQUIRE(cook.level.Cook(call.context));
     CHECK(out.failure.code == AssetDiagnosticCode::None);
+    // 배치가 더한 노드의 타입은 본문 타입 표에 없어 따로 알린다(BuildTargets 3.15절 BD66). 빠진
+    // EditorOnly 노드의 타입은 알리지 않는다.
+    bool hasProbe = false;
+    for (const TypeId& type : bodyTypes) {
+        CHECK(type != GeneratedType<EditorMarkerScene>::Id());
+        hasProbe = hasProbe || type == GeneratedType<ReferenceProbeComponent>::Id();
+    }
+
+    CHECK(hasProbe);
     PackageReadOptions read;
     auto contents = ReadPackage(scene.env.allocator, out.sink.Bytes(), read);
     REQUIRE(contents);

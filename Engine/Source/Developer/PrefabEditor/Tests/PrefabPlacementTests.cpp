@@ -790,10 +790,24 @@ TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
     CHECK(empty.single.IsNull() && empty.link.IsNull());
     REQUIRE(SaveLevel(scene.env.allocator, *scene.set, scene.lock, *bare, opened.Value().level,
                       FixedId(LevelId)));
-    Array<uint8> kept(scene.env.allocator);
-    REQUIRE(scene.Body(kept));
-    CHECK(SameBytes(once, kept));
     CHECK(bare->Shutdown());
+
+    // 그 파일을 hook이 있는 World로 열면 참조가 모두 이어지고, 저장하면 처음 파일과 같다.
+    EditorSide side(scene);
+    REQUIRE(side.Start(18));
+    auto reopened = side.Open();
+    REQUIRE(reopened);
+    CHECK(reopened.Value().failedPlacements == 0 && reopened.Value().orphanedReferences == 0);
+    const ObjectHandle actor = side.ActorOf(side.prefabs->FindInstanceByGuid(FirstInstance));
+    REQUIRE(!actor.IsNull());
+    const ObjectHandle joined = FindProbe(*side.world, side.level);
+    REQUIRE(!joined.IsNull());
+    const ProbeView view = ReadProbe(*side.world, joined);
+    CHECK(view.single == actor && view.link == PartOf(*side.world, actor));
+    REQUIRE(side.Save());
+    Array<uint8> last(scene.env.allocator);
+    REQUIRE(scene.Body(last));
+    CHECK(SameBytes(once, last));
 }
 
 // 담을 수 없는 자리(14.8절 PF5f2): probe의 Map 값이 펼친 Actor를 가리키면 경로로 다시 가리킬 수

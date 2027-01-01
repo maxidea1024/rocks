@@ -45,7 +45,10 @@ enum class FrontCodeFunction : uint8 {
     SeededRandomInt,
     // 해시 hash(a, b, …)·hash_float(a, b, …)(그래프 Hash Integer·Hash Float).
     Hash,
-    HashFloat
+    HashFloat,
+    // 시뮬레이션 단계 반복 정보 SimulationStage_Get*()(인자 없음 — UE
+    // NiagaraEmitterInstanceShader.usf:573–585, 08.32.6절). 줄의 op 칸이 고르는 값이다.
+    SimulationStage
 };
 
 } // namespace rocks::plume_compiler_detail

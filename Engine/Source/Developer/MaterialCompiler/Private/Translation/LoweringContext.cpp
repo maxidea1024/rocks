@@ -592,6 +592,16 @@ const MaterialVirtualTextureFacts* LoweringContext::FindVirtualTexture(Guid asse
     return nullptr;
 }
 
+const MaterialFontFacts* LoweringContext::FindFont(Guid asset) const noexcept {
+    for (const MaterialFontFacts& facts : translator_.Input().fonts) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
 const MaterialSourceProvider* LoweringContext::Sources() const noexcept {
     return translator_.Input().sources;
 }

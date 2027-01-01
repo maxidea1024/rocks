@@ -43,7 +43,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | STD64 | **모델은 레벨 세션 세대·문서 revision이 바뀌면 통째로 다시 만든다.** 항목 키는 Actor `entityGuid`의 해시(UE 항목 id = 객체 — 다시 만들어도 펼침·선택·스크롤이 이어진다, 22장 키 되찾기와 같다). 자식은 루트 부착 자식 Actor, 정렬은 Item Label 이름 순 오름(대소문자 무시, 숫자는 값, `_`는 건너뜀 — Localization 5.11절 "이름 순서", 열 머리로 Label·Type 오름·내림). 검색은 label 부분 일치(대소문자 무시) — 맞는 항목의 조상은 보인다(UE 텍스트 필터). 다시 만들기는 문서 revision 관찰(`DocumentListener`)과 레벨 바뀜 알림에서 한 번 미뤄 배치 앞에 한다(같은 프레임 여러 변경을 합친다) | 변경마다 부분 갱신(변경 통지가 구조·값을 다 주지 않는다 — 후속 측정 뒤) | 확정(권장안) |
 | STD65 | **고르기는 문서 선택 집합과 같다.** 트리 선택이 바뀌면 `EditCommands::Select(Replace, 고른 Actor들)`(18장 — 선택도 되돌린다, UE 선택 Transaction과 같다), 선택 집합 관찰(`SelectionListener`)이 트리를 맞춘다(되부름 막는 표지). 명령이 거부되면 트리를 집합으로 되돌린다(Warning) | 트리 선택만(viewport·Inspector와 어긋남) | 확정(권장안) |
 | STD66 | **동작.** 이름 바꾸기(F2·문맥 메뉴 — 줄 이름 편집, 확정하면 `BeginTransaction("Rename Actor")` + `SetProperty(label)` + `End` — 빈 이름·`MaxLabelBytes` 넘음은 편집 중 오류 글, UE `FActorEditorUtils::ValidateActorLabel`(`ActorEditorUtils.cpp` 130행 — UE 문구는 "Actor names cannot be empty"·"Names must be less than {0} characters long.")), 지우기(Delete·메뉴 — 고른 Actor를 `DestroyObjects` 한 번), 부모 바꾸기(행 끌기 — Actor 행에 놓으면 `Attach actors` 범위 안 child마다 `Attach(child 루트, parent 루트)`, 빈 자리면 `Detach actors` 범위 안 `Detach` — 자기·자손·루트 없음·같은 부모는 거부 표시, 끌기 장식 "N actors"), 문맥 메뉴(Rename·Delete·구분선·Undo·Redo). 모든 동작은 문서 revision을 `expectedRevision`으로 보낸다(그 사이 바뀌면 Conflict — 다시 만들기 뒤 사용자가 다시 한다) | 화면이 World를 직접 바꿈(18장 위반) | 확정(권장안) |
-| STD67 | **저장·되돌리기·물음.** File 메뉴 "Save Current Level"(Ctrl+S, 레벨 없거나 깨끗하면 꺼짐) → `EditorLevelSession::Save`(실패는 오류 대화상자 — 진단 코드 이름). Edit 메뉴 Undo·Redo(Ctrl+Z·Ctrl+Y)는 레벨 문서 `EditCommands::Undo`·`Redo`(레벨 없으면 꺼짐 — 메뉴 글은 다음 기록 이름 "Undo Rename Actor"). Asset Browser 안 초점의 Ctrl+Z는 지금처럼 에셋 조작 기록이다(초점 요소가 먼저 받는다). 창 제목은 `Rocks Strata - <레벨 이름>`이고 dirty면 끝에 `*`다. dirty인 레벨에서 다른 레벨을 열거나 창을 닫으면 "Save changes to '<레벨>'?" Save·Don't Save·Cancel 물음이다(UE `SaveDirtyPackages`). 닫기는 `ClearCloseRequest`로 되돌린 뒤 물음 결과로 다시 요청한다 | 물음 없이 닫기(자동 저장만 믿음) | 확정(권장안) |
+| STD67 | **저장·되돌리기·물음.** File 메뉴 "Save Current Level"(Ctrl+S, 레벨이 없거나 읽기 전용이면 꺼짐 — 깨끗해도 켜져 있고 파일을 다시 쓴다, 세부 9) → `EditorLevelSession::Save`(실패는 오류 대화상자 — 진단 코드 이름). Edit 메뉴 Undo·Redo(Ctrl+Z·Ctrl+Y)는 레벨 문서 `EditCommands::Undo`·`Redo`(레벨 없으면 꺼짐 — 메뉴 글은 다음 기록 이름 "Undo Rename Actor"). Asset Browser 안 초점의 Ctrl+Z는 지금처럼 에셋 조작 기록이다(초점 요소가 먼저 받는다). 창 제목은 `Rocks Strata - <레벨 이름>`이고 dirty면 끝에 `*`다. dirty인 레벨에서 다른 레벨을 열거나 창을 닫으면 "Save changes to '<레벨>'?" Save·Don't Save·Cancel 물음이다(UE `SaveDirtyPackages`). 닫기는 `ClearCloseRequest`로 되돌린 뒤 물음 결과로 다시 요청한다 | 물음 없이 닫기(자동 저장만 믿음) | 확정(권장안) |
 | STD68 | **새 레벨은 Asset Browser 빈 자리 메뉴 "New Level"**(UE Content Browser Add → Level): 지금 `/Game` 폴더에 `NewLevel`(겹치면 `NewLevel1`… — 복제 이름 규칙)로 `NewLevelAsset`을 만들고 이름 편집을 시작한다. 에셋 조작 기록에 새 단계 `Create`(되돌리기 = 휴지통, 다시 하기 = 되살리기 — Import 단계와 같은 처리)를 더한다 | File > New Level(저장 안 한 무제 레벨 — 경로를 나중에 묻는다, 파일 대화상자·asset picker가 필요). File › New Level은 38장 STD206(경로를 먼저 묻는 길)으로 더한다 | 확정(권장안) |
 | STD69 | **UiDemo 견본 Outliner는 옮긴 뒤 지운다**(ST8a6과 같은 방식 — UI 세션에 알리고 갤러리 탭·배치 판·self-test 검사를 정리). 견본의 폴더·보이기 눈은 Strata에서 후속이다(24.7절) | 견본을 남김(같은 기능 두 벌) | 확정(권장안) |
 | STD70 | **self-test.** self-test 프로젝트(23장 STD58)에서 `/Game/Maps/SelfTestLevel`을 만들고(STD68 경로) 열어 `WorldCommands::SpawnActor` 둘(빈 `Actor`, 열린 레벨) + 각각 `AddComponent`(SceneComponent — 루트가 된다, 17장 개정 20) → Outliner 행 둘, `Attach` → 자식 행, 이름 바꾸기 확정 → label, 고르기 ↔ 선택 집합, Delete → 행 하나, Undo → 둘, 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착이다. 사용자 프로젝트면 건너뛴다(STD58과 같다) | 검사 없음 | 확정(권장안) |
@@ -61,7 +61,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
   - private `Shell/ShellLevels`(레벨 세션 소유, 창 제목 갱신, 저장 물음, 메뉴 Save·Undo·Redo 연결), `PanelServices::levels`(레벨 세션 포인터 — 패널이 빌린다).
 - LevelEditor 모듈(새 — `Engine/Source/Editor/LevelEditor`, 그룹 Editor, 기능 모듈 목록 `StrataFeatureModules`에 더함)
   - `LevelEditorModule.cpp`(패널 확장·self-check — 레벨 여는 쪽은 셸 `ShellLevels`가 등록한다, STD62 개정 3).
-  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors").
+  - `Outliner/OutlinerModel`(STD64 — World에서 항목·자식·정렬·거르기), `OutlinerRow`·`OutlinerRowSource`(트리 줄 — 견본 이전), `OutlinerView`(본체 — 위 줄·열 머리·트리·바닥 줄, 키·문맥 메뉴·끌기), `OutlinerDragOperation`(끄는 Actor들 — 장식 "N actors". 다른 패널도 받으므로 EditorFramework 공개 `DragDrop/`에 둔다).
 - AssetBrowser: 두 번 누르기 → 종류 등록부의 여는 함수(33장 — 처음은 `AssetOpeners()`), New Level은 Add 메뉴·`AssetCreator`(33장 ST8d4c — 처음 STD68은 빈 자리 문맥 메뉴), 세션 `CreateLevel`(EditorBackend — 단계 Create).
 
 ### 24.5 세부
@@ -70,7 +70,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 2. **키 되찾기.** 다시 만들 때 펼침(키 집합)·선택(선택 집합이 기준)·스크롤 위치를 유지한다. 새로 생긴 Actor가 명령 결과(`created`)면 보이게 한다(UE 새 항목 스크롤).
 3. **이름 검사.** 빈 이름 "The name cannot be empty", 256 byte 넘음 "The name is too long". 같은 이름은 허용한다(UE label은 유일하지 않다 — 생성 명령만 겹치지 않게 짓는다).
 4. **끌기 판정.** 끄는 Actor들(고른 것 — 누른 행이 선택에 없으면 끌기 시작 때 그것만 고른다), 놓을 곳 Actor 행: 대상이 끄는 것 자신·그 자손이거나 루트 SceneComponent가 없으면 거부(장식 금지 표시 — 이유 글 "Cannot attach to itself"·"Cannot attach to a child"·"The actor has no root component"), 이미 그 부모면 거부("Already attached"). 빈 자리: 끄는 것 중 부착된 것이 있을 때만 받는다("Detach"). 판정은 `CheckAttachActor`·`CheckDetachActor`(EditorBackend `WorldEditing/ActorAttachCheck.h` — 결과 `ActorAttachCheck{Allowed, NotActor, Self, Descendant, NoRootComponent, AlreadyAttached, NotAttached}`, World를 바꾸지 않는 순수 조회 — 시험한다)와 부모 Actor 조회 `AttachParentActor`다.
-5. **메뉴 켜짐.** Save Current Level: 열림·dirty·세션 쉼. Undo·Redo: 열림·기록 있음. Rename: 고른 것 하나. Delete: 하나 이상.
+5. **메뉴 켜짐.** Save Current Level: 열림·읽기 전용 아님(dirty는 보지 않는다, 세부 9). Undo·Redo: 열림·기록 있음. Rename: 고른 것 하나. Delete: 하나 이상.
 6. **저장 물음 흐름.** `ShellLevels::ConfirmDiscard(then)`: 깨끗하면 바로 then. dirty면 모달 대화상자(Save·Don't Save·Cancel). Save → `Save` 성공이면 then, 실패면 오류 대화상자 후 멈춤. Don't Save → `Close(true)` 뒤 then. Cancel → 멈춤. 창 닫기는 then = 닫기 표지를 켜고 `RequestClose`(두 번째 닫기 요청은 묻지 않는다).
 7. **self-test(STD70)** 는 LevelEditor 모듈 self-check가 `scratchProject`일 때 한다. Outliner 행 확인은 모델과 트리 보이는 줄(배치 뒤)로 본다.
 8. **ST9a1 구현 세부.**
@@ -84,7 +84,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - `ShellLevels`(private): `EditorLevelSession`을 소유하고(설정 = 셸 에셋 세션·타입 Registry) 에셋 세션 closer로 건다. `LevelAsset` 여는 쪽을 등록한다 — 열기는 `ConfirmDiscard` 뒤 `Close(true)`(물음에서 버리기를 골랐을 때)·`Open`이고 실패는 오류 대화상자("The level could not be opened" + 진단 코드 이름). 창 제목은 프레임마다(백그라운드 갱신) `Rocks Strata - <이름>`·dirty면 `*`로 맞춘다(바뀔 때만 SetTitle). `PanelServices::levels`·`PanelContext::levels`로 패널에 레벨 세션을 빌려 준다.
    - 물음 대화상자는 `CustomDialog` 단추 셋(Save — primary·Confirm, Don't Save, Cancel — Cancel 역할)이고 제목 "Save Changes", 본문 "Save changes to '<이름>'?"이다. 저장 실패는 `MessageDialog`(Error·Ok) "The level could not be saved" + 진단 코드 이름이다. 물음이 열린 동안 다시 묻지 않는다(두 번째 요청은 무시 — Info).
    - 창 닫기: close guard가 `ShellLevels::RequestExit`를 부른다(ST8d2c부터 `ShellExitPrompts::RequestExit` — 레벨·에셋 저장 물음 사슬) — 깨끗하거나 이미 확인했으면 참(닫는다), 아니면 물음을 열고 거짓. 물음이 Save 성공·Don't Save면 확인 표지를 켜고 `RequestClose`를 다시 부른다.
-   - 메뉴: File "Save Current Level"(Ctrl+S, 켜짐 = 열림·dirty·읽기 전용 아님) · 구분선 · Exit. Edit "Undo"·"Redo"(Ctrl+Z·Ctrl+Y, 켜짐 = 열림·기록부 `CanUndo`·`CanRedo`, 글은 `TransactionHistory::NextUndoTitle`이 있으면 "Undo <제목>"). 메뉴 가속키는 창 단위 명령이라 초점 경로(Asset Browser 등)가 먼저 받는다.
+   - 메뉴: File "Save Current Level"(Ctrl+S, 켜짐 = 열림·읽기 전용 아님. dirty를 보지 않는 까닭: 저장 안내가 "빠진 에셋이 돌아온 뒤 레벨을 다시 저장하라"고 하는데 그때 레벨은 깨끗하다. UE도 명령의 켜짐(`CanSaveWorld`)에서 dirty를 보지 않지만 `FEditorFileUtils::SaveCurrentLevel`은 깨끗한 패키지를 쓰지 않는다. 우리는 그 안내가 통하도록 깨끗해도 쓴다. 창 제목의 `*`와 닫기 물음은 dirty를 본다) · 구분선 · Exit. Edit "Undo"·"Redo"(Ctrl+Z·Ctrl+Y, 켜짐 = 열림·기록부 `CanUndo`·`CanRedo`, 글은 `TransactionHistory::NextUndoTitle`이 있으면 "Undo <제목>"). 메뉴 가속키는 창 단위 명령이라 초점 경로(Asset Browser 등)가 먼저 받는다.
    - Asset Browser(ST9a2b): 두 번 누르기 — 폴더는 그 폴더, 에셋은 `openers->Open(type, id)`(NotFound면 Info "No editor is registered for '<타입>'", 그 밖 실패는 여는 쪽이 알린다). 빈 자리·폴더 문맥 메뉴 "New Level"(`/Game` 아래 쓸 수 있는 폴더 — 켜짐 규칙은 Import와 같다) → 흐름 `AssetBrowserActions::CreateLevel`(종류 `CreateLevel`) → 세션 `CreateLevel(<폴더>/NewLevel)` → 고르고 이름 편집 시작(복제와 같은 보이기 대기).
    - self-test: 셸 self-test가 레벨 없는 메뉴 상태(Save·Undo·Redo 꺼짐)와 제목 `Rocks Strata`를 본다. 레벨 열기·물음 흐름은 ST9a5 self-test(STD70)가 본다.
 
@@ -117,6 +117,8 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 판정은 `EditorBackend`의 `IsListedInEditor(world, object)` 하나다. Component는 소유 Actor를 따른다. 쓰는 곳: `OutlinerActions::IsHiddenActor`(행, 선택 명령, 부착 후보), `WorldDocument::IsSelectable`, Inspector의 객체 후보.
    - 삭제와 만들기의 거부 문구는 WorldSettings의 것이라 `IsWorldSettingsActor`를 그대로 쓴다. 다른 보이지 않는 Actor는 선택되지 않으므로 편집 명령이 닿지 않는다.
    - 시험: 행 없음, Select All 제외, 선택 관문, Component의 판정, 빈 handle.
+   - Actor 하나만 빼기(개정 16): 클래스가 아니라 놓인 방법 때문에 빠지는 Actor가 있다. 식생으로 놓은 Actor는 사용자의 클래스다([Foliage 9.9절](../Foliage/09-Fl2Details.ko.md)). `Actor::SetListedInOutliner(bool)`이 기본 답을 바꾼다. 클래스가 함수를 재정의했으면 그 답이 먼저다. 저장, 복제, 되돌리기에 들지 않으므로 주인이 Actor가 생길 때마다 다시 부른다. 주인(플러그인)이 없으면 보통 Actor로 보인다. UE의 `bListedInSceneOutliner`는 저장하는 값이라 이 성질이 없다.
+   - 바뀜 알림: 값이 바뀌면 `World::OutlinerListRevision()`이 오른다. 편집 World를 한 프레임 돌린 레벨 세션이 `WorldDocument::SyncActorList()`로 견주어, 바뀌었으면 빠진 Actor와 그 Component를 선택에서 기록 없이 빼고 `DocumentListener::OnActorListChanged`로 알린다. Outliner는 다음 프레임에 다시 만든다. 도는 게임의 World에서는 구조가 바뀔 때 다시 만들므로 따로 듣지 않는다.
 
 15. **편집 World의 작업 스레드(개정 13).** `ShellLevels`가 `WorkerScheduler` 하나를 만들어 `EditorLevelSessionConfig::scheduler`로 넘긴다. GC 마킹, navmesh, 지형 grass 배치가 쓴다. 수는 게임 World와 같다(논리 프로세서 − 1, 많아도 `EngineConfig::MaxAutoGcWorkers`). 시작하지 못하면 Warning을 남기고 UI 스레드에서 일한다. 창 없는 명령은 만들지 않는다.
 
@@ -171,3 +173,6 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 12 | 2026-12-25 | 세부 14: `Actor::IsListedInOutliner`와 공용 판정 `IsListedInEditor`(Terrain TN11c의 grass Actor) |
 | 13 | 2026-12-25 | 세부 15: 편집 World의 작업 스레드(Terrain TN11c 리뷰) |
 | 14 | 2026-12-25 | 세부 13: Actor가 정한 부모와 Actor 폴더의 순서, 놓기의 거절(지형 세션, 46장 병합) |
+| 15 | 2027-01-01 | Item Label과 Type 열은 남은 폭을 5:2로 나누고 끌어 바꾼다(UE와 같다). Type이 120으로 고정돼 있어서 패널이 좁으면 이름의 폭이 0이 되고 아이콘이 Type 위에 겹쳤다 |
+| 16 | 2026-12-31 | 세부 14: Actor 하나만 목록에서 빼는 `Actor::SetListedInOutliner`와 바뀜 알림(Foliage FL2e의 식생 액터) |
+| 17 | 2027-01-01 | Save Current Level은 레벨이 없거나 읽기 전용일 때만 꺼진다(STD67, 세부 5·9). 깨끗해도 저장해 파일을 다시 쓴다 |

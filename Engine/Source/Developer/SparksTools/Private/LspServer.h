@@ -96,7 +96,7 @@ enum class LspCompletionSource : uint8 {
     Argument,  // attribute 인자(`OwnerOnly`·`Min:` — text는 뜻)
     Keyword,   // 키워드
     Module,    // import 경로 segment(`import Tools.Kit`)
-    Changed,   // `on 필드.Changed`
+    Changed,   // 필드 자신의 이벤트(`on 필드.Changed`·`on 필드.ItemAdded`)
     // 검증 리터럴 인자의 이름(ScriptRuntime 24장 28.8절 h3-D2 — text는 CVar의 값 타입 이름)
     Tag,
     Action,

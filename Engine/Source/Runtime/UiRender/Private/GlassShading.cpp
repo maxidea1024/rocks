@@ -11,6 +11,10 @@ namespace {
 constexpr float BezelProfilePower = 4.0f;
 constexpr float BezelProfileRoot = 0.25f;
 constexpr float BezelSlopeRoot = -0.75f;
+// Rec.709 휘도의 비율이다(GlassLumaWeights).
+constexpr float RedWeight = 0.2126f;
+constexpr float GreenWeight = 0.7152f;
+constexpr float BlueWeight = 0.0722f;
 
 // 모서리 사분면의 반경이다(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래, w = 왼쪽 아래).
 float CornerRadiusAt(Vec2 centered, Vec4 radii, Vec2 half) noexcept {
@@ -226,6 +230,21 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
     return merged;
 }
 
+float GlassHighlightScale(LinearColor color, float limit) noexcept {
+    const float bound = limit * color.a;
+    if (bound <= 0.0f) {
+        return 1.0f;
+    }
+
+    const float r = math::Max(color.r, 0.0f);
+    const float g = math::Max(color.g, 0.0f);
+    const float b = math::Max(color.b, 0.0f);
+    const float level =
+        platform::PlatformMath::Sqrt(r * r * RedWeight + g * g * GreenWeight + b * b * BlueWeight);
+    const float ratio = level / bound;
+    return Pow(1.0f + ratio * ratio * ratio, -1.0f / 3.0f);
+}
+
 GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect, float downsample,
                                               const GlassDraw& draw) noexcept {
     const GlassStyle& style = draw.style;
@@ -235,7 +254,8 @@ GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect, floa
     constants.resultRect = resultRect;
     constants.light = {downsample, light.x, light.y, style.rimWidth};
     const uint32 count = math::Min(draw.shapeCount, MaxGlassGroupShapes);
-    constants.shape = {style.cornerSmoothing, static_cast<float>(count), style.mergeDistance, 0.0f};
+    constants.shape = {style.cornerSmoothing, static_cast<float>(count), style.mergeDistance,
+                       style.highlightLimit};
     constants.optics = {style.bezelWidth, style.thickness, style.refractiveIndex, style.dispersion};
     constants.tint = style.tint;
     constants.color = {style.saturation, style.brightness, style.rimIntensity,

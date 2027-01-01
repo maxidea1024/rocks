@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
@@ -29,6 +30,7 @@ struct NavDroppedLink;
 struct NavGeometry;
 struct NavInstancedSurface;
 struct NavLevelAgent;
+class NavLevelData;
 class NavRelevantComponent;
 class NavigationSettingsOverride;
 class Component;
@@ -52,6 +54,9 @@ struct NavNoticeOrigin;
 struct NavPendingInstances;
 struct NavDirtyArea;
 struct NavDebugConfig;
+#if ROCKS_WITH_EDITOR_DATA
+struct NavEditorState;
+#endif
 enum class NavDirtyFrozen : uint8;
 class NavCrowdManager;
 } // namespace navigation
@@ -122,6 +127,17 @@ public:
     }
 
     void OnTick(World& world, const TickContext& context) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World는 Tick하지 않으므로 편집 프레임마다 편집을
+    // 따라간다(Docs/Design/Navigation 15.5절).
+    bool TickInEditor() const noexcept override {
+        return true;
+    }
+
+    // 지금 할 수 있는 일이 남았는지다. 자동 갱신을 껐으면 바뀐 것이 남아도 거짓이다.
+    bool WantsEditorFrame() const noexcept override;
+#endif
 
     // 지금 World 형상으로 모든 agent의 navmesh를 다시 짓는다(편집기·시험). 경계 volume이 없으면
     // navmesh가 없다(Info). 오류: Initialize 전·Deinitialize 뒤(NotReady), 수집 할당
@@ -431,6 +447,18 @@ public:
     // 등록을 푼다. 게임에서 이미 적용한 것은 되돌리지 않는다.
     void UnregisterSettingsOverride(ObjectHandle source) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World의 navmesh를 짓는 접점이다(15.3–15.5절 — NavigationSystem의 설명을 본다). 편집
+    // World가 아니면 빈 값이거나 Unsupported이고 아무것도 하지 않는다.
+    Result<void> RequestBuild() noexcept override;
+    void CancelBuild() noexcept override;
+    void SetAutoUpdate(bool enabled) noexcept override;
+    void SetBuildPaused(bool paused) noexcept override;
+    bool FinishBuild(uint32 milliseconds) noexcept override;
+    NavigationBuildStatus BuildStatus() const noexcept override;
+    void RefreshStoredActors(ObjectHandle level, Span<const ObjectHandle> actors) noexcept override;
+#endif
+
     // CVar navigation.draw가 켜져 있으면 view 둘레의 navmesh를
     // 그린다(Docs/Design/Navigation 9.5절). World에 LineBatchSubsystem이 있으면 Initialize가
     // 공급자로 등록한다.
@@ -580,6 +608,76 @@ private:
     void AttachLevelAgentsLater(ObjectHandle level, uint32 agents) noexcept;
     // 레벨 데이터에 agent의 몫이 없음(released면 byte를 이미 놓았음)을 알린다.
     void WarnLevelLacksAgent(ObjectHandle level, usize agent, bool released) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편입을 마친 주 Level의 저장본을 되살리고 여는 창을 연다(15.4절). 이미 따라가는 World면
+    // 저장본을 쓰지 않는다.
+    void OpenStoredNavigation(ObjectHandle level) noexcept;
+    // 저장본이 없는 레벨이다. 경계 volume이 없으면 빈 navmesh로 따라가기 시작하고, 있으면 전체
+    // 짓기를 기다린다.
+    void OpenWithoutStoredData() noexcept;
+    // 켜진 agent 모두의 navmesh를 data에서 만들어 바꾼다. 하나라도 만들지 못하면 거짓이고(Warning)
+    // 아무것도 바꾸지 않는다.
+    bool RestoreNavMeshes(ObjectHandle level, const NavLevelData& data) noexcept;
+    // 색인을 채워 바뀜을 따라가기 시작하고 여는 창을 연다. 실패하면 다음 Tick에 전체를 짓는다.
+    void StartFollowingEdits() noexcept;
+    // World의 모든 요소로 색인을 채운다. 형상을 기다리는 컴포넌트는 기다리는 것으로 적는다. 오류:
+    // 수집과 할당 실패.
+    Result<void> FillEditorIndex() noexcept;
+    // 여는 창에서 할 일을 한다. 창이 닫혔으면 참이다(tile을 지어도 된다).
+    bool UpdateOpening() noexcept;
+    // 더 기다리지 않는 컴포넌트를 뺀다.
+    void PollWaitingGeometry() noexcept;
+    // 여는 창을 닫는다: link를 투영하고 저장본에 들지 않은 Actor의 자리를 대기에 넣는다.
+    void CloseOpening() noexcept;
+    Result<void> RefreshExcludedTiles() noexcept;
+    // 컴포넌트의 바뀜을 적는다. 연 레벨의 형상이 온 것이면 참이다(NavNoticeOrigin::quiet).
+    bool NoteEditorChange(PrimitiveComponent& primitive, NavElementChange change) noexcept;
+    bool NoteWaitingChange(PrimitiveComponent& primitive, NavElementChange change) noexcept;
+    // 덜 온 형상으로 모은 nav 관여 컴포넌트가 바뀌었으면 모든 tile을 다시 짓게 한다.
+    void NoteEditorRelevantChange(ObjectHandle component) noexcept;
+    // 여는 동안 smart link가 새 id를 받았음을 적는다.
+    void NoteRekeyedLink(ObjectHandle link) noexcept;
+    // 앞자리를 알 수 없는 바뀜이다. 모든 tile을 다시 짓게 한다.
+    void RequestAllTiles() noexcept;
+    // 전체 짓기를 마쳤다. complete면 켜진 agent를 모두 지었다.
+    void FinishEditorBuild(Span<const ObjectHandle> components, bool complete) noexcept;
+    // TickNavMeshes의 편집 World 몫이다(15.5절).
+    void TickEditorNavMeshes(const TickContext& context) noexcept;
+    // 모인 바뀜을 좌표로 바꾸고 tile을 내고 거둔다. 전체 짓기도 이 길로 나눠 한다.
+    void UpdateEditorNavMeshes(double seconds) noexcept;
+    void UpdateEditorTiles() noexcept;
+    // 시작하는 짓기가 색인을 다시 채우며 잊을 편집을 좌표로 바꾼다. 짓기를 취소해도 그 편집이
+    // 남는다.
+    void QueueEditedTiles() noexcept;
+    // 전체 짓기를 시작한다. 형상을 기다려야 하거나 실패하면 거짓이고 다음에 다시 한다.
+    bool StartFullBuild() noexcept;
+    // 모든 좌표를 대기에 넣는다. 원점이나 tile 자리가 바뀌는 agent는 옆에 짓게 한다. ready는 형상이
+    // 다 왔는지다. 거짓이면 아무것도 하지 않았다.
+    Result<void> QueueFullBuild(bool& ready) noexcept;
+    // 도는 전체 짓기가 모든 좌표를 지었으면 옆의 navmesh로 바꾸고 마친다.
+    void FinishFullBuildIfDone() noexcept;
+    // 옆에 짓는 agent의 navmesh를 지금 것과 맞바꾼다. 대기열과 작업의 코드가 그대로 옆의 것에
+    // 짓는다. 다시 부르면 되돌린다.
+    void SwapSideNavMeshes() noexcept;
+    // 편집이 바꾼 좌표와 다 지은 좌표를 적는다. NoteBuiltTiles는 옆의 navmesh면 참이다.
+    void NoteEditedTile(usize agent, uint64 key) noexcept;
+    bool NoteBuiltTiles(usize agent, Span<const NavTileData> tiles) noexcept;
+    // tile을 새로 내도 되는 좌표가 있을 수 있는지다.
+    bool CanSubmitTiles() const noexcept;
+    // 짓지 않은 좌표 수다. 저장본에 들지 않은 Actor의 자리는 세지 않는다.
+    usize UnbuiltTileCount() const noexcept;
+    // components 가운데 형상을 기다리는 것을 적는다. 하나라도 있으면 참이다.
+    bool NoteWaitingComponents(Span<const ObjectHandle> components) noexcept;
+    // 바뀌었는데 아직 짓지 않은 것이 있는지다(15.3절의 남은 일).
+    bool HasUnbuiltChanges() const noexcept;
+    bool IsWaitingForGeometry() const noexcept;
+#endif
+    // 편집 World가 지금은 짓지 않고 두는 좌표인지다(멈춤, 자동 갱신 끔). 다른 World는 거짓이다.
+    bool HoldsTile(usize agent, uint64 key) const noexcept;
+    // 한 Tick에 tile 형상을 모으는 시간의 상한(ns)이다. 편집 World에만 있다.
+    uint64 TileCollectLimit() const noexcept;
+    // 편집기가 FinishBuild로 기다리는 중인지다.
+    bool FinishesBuildNow() const noexcept;
     // navmesh와 따라가던 것을 모두 버린다(navigation을 갖지 않는 World).
     void DropNavigation() noexcept;
     // 색인·대기·짓는 중 job을 버리고 바뀜을 더 따라가지 않는다. 전제: dynamic_.
@@ -1026,6 +1124,10 @@ private:
     UniquePtr<navigation::NavLevelDataState> levelData_;
     // 편입한 레벨의 장부다(12.7.5절 — Initialize가 만든다).
     UniquePtr<navigation::NavLevelLedger> ledger_;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 World만 갖는 상태다(15장 — Initialize가 만든다).
+    UniquePtr<navigation::NavEditorState> editor_;
+#endif
     // 형상을 고정한 수다(시험 — GeometryFreezeCount).
     uint64 geometryFreezeCount_ = 0;
     // 데이터 모드 전체 다시 짓기 대체가 할당 실패로 되풀이 중이다(Warning은 처음 한 번).

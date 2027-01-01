@@ -473,7 +473,8 @@ TEST(LevelAdoption_CleansNullsAndOutsideRoot) {
     auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0);
-    CHECK(adopted.Value().droppedEntries == 3);
+    // 빈 원소 둘은 잃는 값이 없고, 목록 밖의 root만 끊은 연결이다.
+    CHECK(adopted.Value().droppedEntries == 3 && adopted.Value().brokenLinks == 1);
     CHECK(world.With<Level>(graph.level,
                             [](Level& level) noexcept { CHECK(level.Actors().Size() == 2); }));
     ObjectHandle components[4];
@@ -514,7 +515,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
 
     auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
-    CHECK(adopted.Value().droppedEntries == 1);
+    CHECK(adopted.Value().droppedEntries == 1 && adopted.Value().brokenLinks == 1);
     CHECK(world.With<SceneComponent>(graph.s3, [&](SceneComponent& c) noexcept {
         CHECK(c.Parent() == graph.s2);
         CHECK(c.AttachSocketName() == StringView("Grip"));
@@ -539,7 +540,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(Access::SetAttachParent(other, mobility.s3, ObjectHandle{}, "Stray"));
     auto moved = other.AdoptLevel(Move(mobility.root), InstanceOptions(second.Instance()));
     REQUIRE(moved);
-    CHECK(moved.Value().droppedEntries == 1);
+    CHECK(moved.Value().droppedEntries == 1 && moved.Value().brokenLinks == 1);
     CHECK(other.With<SceneComponent>(
         mobility.s2, [](SceneComponent& c) noexcept { CHECK(c.Parent().IsNull()); }));
     CHECK(other.With<SceneComponent>(

@@ -510,13 +510,27 @@ TEST(AssetService_ResetContainer) {
     const StringView filledTexts[] = {"kept=3", "slots[0]={}", "slots[0].kept=5", "slots[1]={}",
                                       "slots[1].kept=6"};
     REQUIRE(MakeAssignments(filledTexts, filled));
-    REQUIRE(scene.service.New(lock, "DuplicableAsset", AssetPath, filled.View(), diagnostics));
-    const auto hasSlots = [&](int32 count) noexcept {
-        String lines(env.allocator);
-        REQUIRE(ReadBack(env, scene.project, scene.hooks, AssetPath, lines));
-        CHECK(Has(lines, "kept=3\n"));
-        CHECK(Has(lines, "slots[0].kept=5\n") == (count > 0));
-        CHECK(Has(lines, "slots[1].kept=6\n") == (count > 1));
+    auto made = scene.service.New(lock, "DuplicableAsset", AssetPath, filled.View(), diagnostics);
+    REQUIRE(made);
+    // 클래스 기본값에 현지화한 Text가 있어 asset-info 줄로는 쓸 수 없다. 저장한 값을 새
+    // 서비스로 열어 본다.
+    const auto hasSlots = [&](usize count) noexcept {
+        AssetService again(env.allocator, scene.project.layout,
+                           ServiceConfig(env, scene.project, scene.hooks));
+        REQUIRE(again.Initialize());
+        EditorPackageSet& set = again.Packages();
+        auto package = set.Open(made.Value());
+        REQUIRE(package);
+        auto representative = set.Registry().FindChild(set.Access(), package.Value(), "");
+        REQUIRE(representative);
+        const asset_fixture::DuplicableAsset* asset =
+            Pointer<asset_fixture::DuplicableAsset>(set.Registry(), representative.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->kept == 3);
+        REQUIRE(asset->slots.Size() == count);
+        for (usize index = 0; index < count; ++index) {
+            CHECK(asset->slots[index].kept == 5 + static_cast<int32>(index));
+        }
     };
     hasSlots(2);
 

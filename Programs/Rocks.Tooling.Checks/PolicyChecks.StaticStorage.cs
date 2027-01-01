@@ -29,7 +29,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             foreach (Match match in ThreadLocalToken.Matches(code))
             {
                 int line = 1 + code.AsSpan(0, match.Index).Count('\n');
@@ -71,7 +71,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             foreach (Match match in VariableTemplateDeclaration.Matches(code))
             {
                 string name = match.Groups["name"].Value;

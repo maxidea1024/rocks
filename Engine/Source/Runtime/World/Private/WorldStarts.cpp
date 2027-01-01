@@ -66,6 +66,12 @@ void World::StartComponent(ObjectHandle component) noexcept {
             return false;
         }
 
+        // 외부 통로의 시작 함수가 있으면 그쪽이 부를 때 알린다(BeginExternalStart).
+        if (!value.externalAwake_ ||
+            ExternalLifecycleOf(value, ExternalLifecycleHook::Start) == nullptr) {
+            BeginExternalStart(component);
+        }
+
         value.OnStart();
         if (value.externalAwake_ && value.enabledApplied_ &&
             value.state_ == ComponentState::Initialized) {
@@ -158,6 +164,19 @@ bool World::WaitsToStart(ObjectHandle object) noexcept {
     return enabled || (actor->state != ActorState::Playing && !actor->startDeferred);
 }
 
+bool World::WaitsForStartHook(ObjectHandle object) noexcept {
+    if (!WaitsToStart(object)) {
+        return false;
+    }
+
+    if (const ComponentRecord* component = FindComponentRecord(object)) {
+        return !component->startHookBegun;
+    }
+
+    const ActorRecord* actor = FindActorRecord(object);
+    return actor != nullptr && !actor->startHookBegun;
+}
+
 void World::ProcessStarts() noexcept {
     if (state_ != WorldState::Playing) {
         return;
@@ -236,7 +255,13 @@ void World::ProcessStarts() noexcept {
         }
 
         const RuntimeExternalInstanceOps* startOps = nullptr;
+        const bool external = record->externalAwake;
         auto started = With<Actor>(actor, [&](Actor& value) noexcept {
+            // 외부 통로의 시작 함수가 있으면 그쪽이 부를 때 알린다(BeginExternalStart).
+            if (!external || ExternalLifecycleOf(value, ExternalLifecycleHook::Start) == nullptr) {
+                BeginExternalStart(actor);
+            }
+
             value.OnStart();
             startOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Start);
         });
