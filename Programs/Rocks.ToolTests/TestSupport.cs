@@ -409,4 +409,30 @@ internal static class SelfProcess
         actual.AddRange(arguments);
         return new(executable, actual, workingDirectory, StandardInput: input, Timeout: timeout ?? TimeSpan.FromSeconds(15));
     }
+
+    // 자식이 ReportReady를 부른 뒤부터 deadline을 재며 실행한다. 제한이 지난 뒤의 동작을 보는 시험이 쓴다: 바쁜 컴퓨터에서는 자식이 켜지는 데만 제한을
+    // 넘길 수 있다. 준비를 알리지 않는 자식은 ReadyLimit 뒤부터 잰다. onReady는 준비를 알린 때 부른다.
+    public static Task<ProcessResult> RunWithDeadlineAfterReadyAsync(IReadOnlyList<string> arguments, string workingDirectory,
+        TimeSpan deadline, string? input = null, Action? onReady = null)
+    {
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ProcessSpec command = Command(arguments, workingDirectory, deadline, input) with
+        {
+            OnErrorLine = line =>
+            {
+                if (line == ReadyLine)
+                {
+                    onReady?.Invoke();
+                    ready.TrySetResult();
+                }
+            }
+        };
+        return ProcessRunner.RunAsync(command, ready.Task.WaitAsync(ReadyLimit), CancellationToken.None);
+    }
+
+    // 시험의 자식이 준비를 마쳤다고 알린다(RunWithDeadlineAfterReadyAsync).
+    public static void ReportReady() => Console.Error.Write(ReadyLine + "\n");
+
+    private const string ReadyLine = "ready";
+    private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(60);
 }

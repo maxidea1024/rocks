@@ -40,7 +40,7 @@ public static partial class PolicyChecks
                     "plugin module rules must be <Plugin>/Source/<Module>/<Module>.Build.cs next to <Plugin>/<Plugin>.rocksplugin"));
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             Match match = PluginModuleRulesClass.Match(code);
             if (!match.Success || match.Groups[1].Value != module || OtherModuleRulesClass.IsMatch(code))
             {

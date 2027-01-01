@@ -31,7 +31,7 @@ public static partial class PolicyChecks
         foreach (string path in Files(root, OwnedSourceRoots).Where(path => path.EndsWith(".Build.cs", StringComparison.Ordinal)))
         {
             string relative = Relative(root, path);
-            string text = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string text = WithoutComments(PolicySources.ReadText(path));
             if (!UnderAny(relative, PinnedWarpUsers) && text.Contains("\"PinnedWarp\"", StringComparison.Ordinal))
             {
                 failures.Add(new(relative, LineOf(text, "\"PinnedWarp\""), "pinned-warp-use",
@@ -51,7 +51,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             if (!UnderAny(relative, PinnedWarpUsers) && !DeveloperTests.IsMatch(relative))
             {
-                AddMatches(relative, WithoutComments(File.ReadAllText(path, StrictUtf8)), PinnedWarpInclude, "pinned-warp-use",
+                AddMatches(relative, WithoutComments(PolicySources.ReadText(path)), PinnedWarpInclude, "pinned-warp-use",
                     "only the test programs and the Tests folders of Developer modules may load the pinned WARP", failures);
             }
         }

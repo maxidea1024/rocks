@@ -860,7 +860,7 @@
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
 - **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **열거형은:** `TypeOf`가 없으므로 `GeneratedType<E>::Schema()`를 부르는 함수 템플릿을 헤더에 두고 그 주소를 담는다(예: `RigNodePin.h`의 `RigEnumSchemaOf`, `CVarEnum.h`의 `ReflectedEnumSchema`).
-- **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
+- **빨리 알아채는 법:** 생성 함수의 주소(`&GeneratedType<T>::Schema` 등)는 정책 `modular-constant-address`가 빌드 전에 찾는다. 그 밖의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
 
