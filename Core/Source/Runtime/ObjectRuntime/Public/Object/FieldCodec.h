@@ -41,6 +41,12 @@ public:
         note->found = true;
     }
 
+    // 바이트 배열(Array<uint8>)을 읽기 전에 그 필드 위치에서 byte 수로 부른다(바이트 배열은 원소
+    // 누계 AddElements에 세지 않는다). 실패를 돌려주면 읽기가 그 오류로 멈춘다. 기본은 성공이다.
+    virtual Result<void> CheckByteArray(usize) noexcept {
+        return Result<void>::Success();
+    }
+
     // 적용(2단계)이 다 채운 struct 값마다 검증 hook(Validate)을 부르는지다. 거짓이면 부른 쪽이 값
     // 전체를 다 채운 뒤 직접 검증한다(분리된 값에 쓰는 DecodeDetached —
     // DetachedValue::ValidateTree가 거부를 byte 손상과 가른다). 기본은 참이다.

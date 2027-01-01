@@ -72,7 +72,7 @@ payload는 저장 형식 그대로이고, 필드 codec은 이미 모든 종류�
 
 1. **상자에 담을 수 있나.** 원소·값이 강한 참조이거나, 담은 struct의 `ContainsStrongReference` 또는 `ContainsReferenceArray`가 참이면 `Unsupported`다(B9n8). 복사할 수 없는 NATIVE 멤버를 담은 값도 `Unsupported`이고, 이것은 B9n8 뒤에도 남는다.
 2. **decode 1단계.** 값 없이 payload 전체를 검증한다. **타입 함수표의 codec**(최상위는 `RuntimeFieldOps::decode`, 멤버는 `RuntimeStructFieldOps::decode`)을 트랜잭션과 대상 없이 부른다. 상자 함수를 쓰지 않으므로 상자에 담을 수 없는 값도 검증할 수 있고, B9n8이 이 단계를 그대로 쓴다. 참조는 `RevertReferenceResolver`로 풀어 기록한다. resolver가 없는데 0이 아닌 번호가 오면 지금처럼 InvalidArgument다.
-3. **원소 수 상한.** 그래프 읽기는 필드의 `MaxElements`를 보지 않지만 저장은 넘으면 실패한다. 되돌리기가 보지 않으면 되돌린 객체를 저장할 수 없게 된다. 지금 계약대로 `CapacityExceeded`로 거부한다. codec은 컨테이너마다 `AddElements(count)`를 한 번 부르므로, 되돌리기 문맥이 거기서 지금 필드의 상한과 대조한다(안쪽 컨테이너 포함).
+3. **원소 수 상한.** 그래프 읽기는 필드의 `MaxElements`를 보지 않지만 저장은 넘으면 실패한다. 되돌리기가 보지 않으면 되돌린 객체를 저장할 수 없게 된다. 지금 계약대로 `CapacityExceeded`로 거부한다. codec은 컨테이너마다 `AddElements(count)`를 한 번 부르므로, 되돌리기 문맥이 거기서 지금 필드의 상한과 대조한다(안쪽 컨테이너 포함). 바이트 배열(`Array<uint8>`)은 원소 누계에 세지 않아 `AddElements`를 부르지 않는다. 그래서 읽기 전에 `CheckByteArray(count)`를 따로 부르고 같은 상한과 대조한다.
 4. **대상 형식이 없음.** 담긴 struct가 등록되지 않았거나, 묶음 서술의 형식이 없거나, 생성 스레드 밖이라 묶음 배치를 만들 수 없으면 `Unsupported`로 바꾼다(B9n5와 같다). 제자리 갱신은 `Unsupported`일 때만 다시 spawn하고 다른 오류는 갱신을 실패시킨다. 등록되지 않은 `ClassRef`도 `NotFound`를 내므로, 문맥이 InstancedStruct 형식과 묶음 배치를 여는 두 함수에서 실패한 까닭을 기록해 가른다. `ClassRef`의 `NotFound`는 지금처럼 그대로 돌려준다.
 
 decode 정책은 지금 되돌리기와 같은 기본값(모두 Reject)이다.
@@ -159,6 +159,7 @@ decode 문맥은 `PartialRecord.cpp`의 `PartialDecodeContext`를 비공개 헤�
   - `Boxed`: setter 필드·getter 필드의 struct 배열. 통지와 setter 호출은 한 번이다. 객체 밖 필드(최상위 자신과 안쪽)는 `ExternalFieldRevert_StructArrays`이고 host 확정이 한 번이다.
   - `PlanIsReusable`: 계획 하나를 객체 둘에 쓰고 두 번 쓴다(InstancedStruct·Name·weak 참조 포함).
   - `Rejections`: 등록되지 않은 담긴 struct와 ReadOnly 배열은 Unsupported, 잘린 payload는 CorruptData, 바깥·안쪽 `MaxElements` 초과는 CapacityExceeded, resolver 없는 참조 번호는 InvalidArgument. 모두 아무것도 쓰지 않는다. 생성 스레드 밖의 새 묶음 배치는 같은 갈래(문맥이 배치 열기 실패를 기록)라 따로 시험하지 않는다.
+  - `ByteArrayLimit`: 바이트 배열의 상한 초과는 필드 자신과 안쪽 멤버 모두 CapacityExceeded이고, 상한까지는 된다.
   - `RejectsStrongReferences`: Registry 컨테이너 셋과 강한 참조를 담은 정적 배열은 Unsupported. `BesideStrongReference`: 강한 참조 멤버 옆의 배열은 된다.
   - `MigratesElements`: 옛 버전 원소가 마이그레이션을 거친다.
   - `ClassDefault`: `PlanRevert`로 배열·Set·Map·정적 배열이 되돌아가고, 기본값과 같으면 바뀌지 않았다고 답한다. getter 필드는 늘 쓴다.
@@ -212,5 +213,7 @@ B9n7과 함께 고쳤다.
 - `Optional<struct>`를 상자 하나로 묶는다(3.1).
 - `asset-set`의 reset과 안쪽 대입을 거부한다(3.7).
 - 알림 문구에서 짐작한 까닭을 뺐다(3.9).
+
+구현 리뷰(2027-01-01)에서 고친 것: 바이트 배열이 `MaxElements`를 지나치던 것(3.3-3), 준비나 기대값이 틀린 시험 셋.
 
 받아들이지 않은 것: 계획할 때 임시 상자에 끝까지 decode해 hook 거부를 미리 찾자는 제안. 모든 되돌리기의 비용이 두 배가 되는데, 막는 것은 원형 값 자체가 hook을 어기는 드문 경우뿐이고 B9n6도 같은 한계를 둔다.

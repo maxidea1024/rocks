@@ -19,13 +19,19 @@ public:
         SetValidatesStructs(false);
     }
 
-    // codec은 컨테이너마다 그 필드 위치에서 원소 수로 한 번 부른다.
+    // codec은 컨테이너마다 그 필드 위치에서 원소 수로 한 번 부른다(바이트 배열은 아래 함수).
     Result<void> AddElements(usize count) noexcept override {
-        if (count > Field().maxElements) {
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        if (auto checked = CheckByteArray(count); !checked) {
+            return checked;
         }
 
         return PartialDecodeContext::AddElements(count);
+    }
+
+    // 지금 필드의 상한이다. 넘는 값을 되돌리면 그 객체를 저장할 수 없다.
+    Result<void> CheckByteArray(usize count) noexcept override {
+        return count > Field().maxElements ? Result<void>::Failure(ErrorCode::CapacityExceeded)
+                                           : Result<void>::Success();
     }
 
     Result<TypeLease> AcquireInstancedStructType(TypeId type) noexcept override {
