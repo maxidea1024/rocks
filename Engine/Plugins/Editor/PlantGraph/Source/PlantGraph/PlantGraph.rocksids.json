@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlantGraph::exports",
+      "id": "0b563d42b76149288bc156f99252a8ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlantGraph::layout",
       "id": "895170a3363f4cb2b293944e64247005",
       "aliases": [],
@@ -542,6 +549,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::collision",
+      "id": "50e71331e7a84c298edb7d471c945845",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::fingerprint",
+      "id": "2942f97b53e14a90a3972734071b00a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::mesh",
+      "id": "d23b0a7644c24837b904f9ff408cb7ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::node",
+      "id": "77dc909dc7d144a599e17d9d5242b0a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::physics",
+      "id": "aba786028eec43e0b298f5791a9891ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::skeleton",
+      "id": "08b44e9452344cbda2b6880a76cd41a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportRecord::slots",
+      "id": "f164b16f28b7442ea7712c068ce3991b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantExportSettings::assetName",
       "id": "4d82ae3c14a641dc8efe3df2f1e57a9b",
       "aliases": [],
@@ -593,6 +649,20 @@
       "kind": "field",
       "name": "rocks::plant::PlantExportSettings::shapePreservation",
       "id": "397ec19b589a417bbfe63b393eac3db7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportedSlot::material",
+      "id": "bfe2e140ce074fc0870a7ac6b4140a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantExportedSlot::name",
+      "id": "0a84eb2d965b46ac85c5559424715d48",
       "aliases": [],
       "retired": false
     },
@@ -2474,8 +2544,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantExportRecord",
+      "id": "6ecc64d4f66143529e3ddf6afd16f431",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantExportSettings",
       "id": "8974d356dc7b4290b417bad6271e5e04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantExportedSlot",
+      "id": "697ab98c06654f28969234d91a3fa978",
       "aliases": [],
       "retired": false
     },
