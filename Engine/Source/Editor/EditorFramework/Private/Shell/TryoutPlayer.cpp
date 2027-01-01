@@ -260,6 +260,7 @@ Result<void> TryoutPlayer::StartSession(const TryoutPlayerStart& start,
     // 이름 pool과 태그 사전은 편집 World와 같은 셸의 것이다(40.12절 SN1a·SN1b).
     args.names = &services_.names;
     args.tags = services_.tags;
+    args.packages = start.packages;
     Result<void> started = Result<void>::Success();
     settings_.Run([this, &args, &body, &started]() noexcept {
         started = session_->Start(Move(args), Move(body));

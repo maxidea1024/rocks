@@ -34,7 +34,7 @@ public sealed class UiDemoProgram : ModuleRules
                 ], DisplayName: Loc("UiDemo.AppName", "Rocks UI Demo", note: "Application name under the home screen icon."))
                 : null,
             Sources = context.Sources("Programs/UiDemo/Private"),
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "PlatformWindow", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics", "MetalGraphics", "GraphicsTypes", "UiFramework", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "PlatformWindow", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics", "MetalGraphics", "GraphicsTypes", "UiFramework", "ConsoleUi", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>())],
             PrivateDefines = [$"UIDEMO_COOKED_SHADERS={(shaderProvider ? 0 : 1)}", $"UIDEMO_OPENGL={(openGl ? 1 : 0)}"],

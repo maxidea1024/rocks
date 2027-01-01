@@ -128,6 +128,17 @@ public:
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
     // 마커 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
     Result<void> SetTextInputService(SharedPtr<TextInputService> service) noexcept;
+    // 텍스트 입력을 user가 독점하게 한다. 빈 값이면 독점을 끝낸다(처음 상태 — 마지막에 초점을 받은
+    // 편집 요소가 켠다). 사용자마다 초점이 있지만 IME는 창에 하나라, 한 사용자가 화면을 덮고 입력을
+    // 모두 받는 동안 다른 사용자의 초점이 IME를 가져가지 못하게 한다(Docs/Design/UiToolkit 19.2절).
+    // 초점을 쥔 요소에 Element::OnTextInputOwnerChanged로 알린다. 잃는 쪽이 먼저 조합을 확정하고,
+    // 그다음 얻는 쪽이 켠다. 초점은 바꾸지 않는다. 오류: 초점 알림 안에서 부르면 Busy, 할당 실패.
+    //
+    // 사용 예(게임 화면을 덮는 콘솔):
+    //   REQUIRE(app.SetTextInputOwner(consoleUser));
+    //   ... 콘솔이 열린 동안 ...
+    //   (void)app.SetTextInputOwner({});
+    Result<void> SetTextInputOwner(Optional<uint32> user) noexcept;
     // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 초점 요소가 맡으면
     // (Element::OnTextInputRecord) 서비스를 부르지 않는다. 서비스가 없으면 false다.
     bool ProcessTextInput(uint32 record) noexcept;
@@ -247,8 +258,8 @@ public:
     Result<void> SetCommands(const SharedPtr<Element>& scope,
                              const SharedPtr<CommandList>& commands) noexcept;
     // 창 단위 명령 목록을 더한다(Docs/Design/UiToolkit 9.1절 UW7c R4). 초점 경로·전역 목록이
-    // 처리하지 않은 키를 본다 — 메뉴 막대 가속키처럼 그 창에만 있는 명령이다. 같은 목록을 다시
-    // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
+    // 처리하지 않은 키를 더한 차례로 본다. 같은 목록을 다시 더하면 AlreadyExists다. 목록 소유자가
+    // 사라지기 전에 RemoveWindowCommands로 뗀다.
     //
     // scope를 주면 그 요소가 창에 보이는 동안만 키를 받는다(보이지 않는 탭 안이거나 숨었거나
     // 사라졌으면 받지 않는다 — Docs/Design/RocksStrata 43장 STD394). 요소를 쥐지 않는다.
@@ -257,10 +268,20 @@ public:
     //   (void)app.AddWindowCommands(levelCommands, levelContent);
     Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands,
                                    const SharedPtr<Element>& scope = {}) noexcept;
+    // 메뉴 막대의 가속키(Alt+글자, F10) 목록을 더한다. 더한 차례와 상관없이 AddWindowCommands의
+    // 목록이 모두 본 뒤에 키를 받는다. 전역 목록이나 듣고 있는 창 명령에 묶인 키는 그 명령이 꺼져
+    // 있어도 받지 않는다 — 단축키를 눌렀는데 메뉴가 열리는 일이 없다(Docs/Design/UiToolkit
+    // 33.21절 3). 이미 AddWindowCommands로 더한 목록도 AlreadyExists다. 떼기는
+    // RemoveWindowCommands다.
+    //
+    // 사용 예(Alt+S가 명령이면 명령이, 아니면 Select 메뉴가 받는다):
+    //   (void)app.AddWindowCommands(playCommands, levelContent);
+    //   (void)app.AddWindowAccelerators(menuAccelerators);
+    Result<void> AddWindowAccelerators(const SharedPtr<CommandList>& commands) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
     // 명령 id를 매핑한 창 명령 목록 가운데 element에 듣는 첫 번째다(범위가 없거나 element를 담은
-    // 범위). 그 탭이 지금 앞에 있는지는 보지 않는다. 없으면 null이다. element에서 연 다른 창이
-    // 같은 명령을 부를 때 쓴다(Docs/Design/UiToolkit 33.27절 8).
+    // 범위). 가속키 목록은 보지 않는다. 그 탭이 지금 앞에 있는지는 보지 않는다. 없으면 null이다.
+    // element에서 연 다른 창이 같은 명령을 부를 때 쓴다(Docs/Design/UiToolkit 33.27절 8).
     SharedPtr<CommandList> FindWindowCommands(const Element& element, Guid id) const noexcept;
     // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
     // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
@@ -505,6 +526,15 @@ public:
     // 패드 누름을 취소로 끝낸다(끊김·UI 밖으로 넘김 — 뗌을 보내면 버튼이 눌린다). 화면 입력
     // 경로(ScreenInputRouter)가 UI 입력을 끌 때도 부른다.
     void CancelGamepadKeys(uint32 user) noexcept;
+    // user의 입력이 잠시 끊긴다(다른 사용자가 화면을 덮고 입력을 모두 받기 시작함). 초점 경로의
+    // 키와 패드 누름을 취소로 끝내고, hover와 툴팁, 포인터 자리, 눌린 수정키를 잊는다. 뗌이 이
+    // 사용자에게 오지 않기 때문이다. 초점은 그대로 둔다. 포인터 capture는 CancelPointers로 따로
+    // 푼다.
+    //
+    // 사용 예:
+    //   app.CancelPointers(PointerSource::Mouse);
+    //   app.SuspendUserInput(playerUser);
+    void SuspendUserInput(uint32 user) noexcept;
     // 보내지 않고 패드 상태만 기억한다(UI가 이 입력을 받지 않을 때 — 다음 누름·뗌 판정이 맞게).
     void SyncGamepadState(uint32 user, uint32 index, const input::GamepadSnapshot& pad) noexcept;
     Result<bool> RouteKey(uint32 userId, const input::InputEvent& event) noexcept;
@@ -1230,8 +1260,14 @@ private:
         WeakPtr<Element> scope;
         // scope를 받은 목록이다(요소가 사라진 뒤에도 창 전체 목록이 되지 않게 한다).
         bool scoped = false;
+        // 메뉴 막대의 가속키 목록이다(다른 목록이 모두 본 뒤에 받는다).
+        bool accelerators = false;
     };
     Array<WindowCommands> windowCommands_;
+    Result<void> StoreWindowCommands(WindowCommands&& entry) noexcept;
+    // 목록이 지금 이 창의 키를 듣는지다(범위가 없거나 범위 요소가 보인다).
+    bool IsListening(const WindowCommands& entry) const noexcept;
+    bool ProcessWindowCommands(KeyChord chord, bool repeat) const noexcept;
     Array<UserNavigation> navigationConfigs_;
     String appStyleName_;
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;

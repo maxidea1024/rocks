@@ -7,6 +7,7 @@
 
 #include "NetLanGroup.h"
 #include "NetSessionLog.h"
+#include "NetSessionSecret.h"
 
 namespace rocks::net {
 namespace {
@@ -364,6 +365,10 @@ NetFrameOutcome NetSessionServer::OnMessage(NetConnection& connection,
         return NetFrameOutcome::Rejected;
     }
 
+    if (!HasExpectedSecrecy(connection, message)) {
+        return NetFrameOutcome::Rejected;
+    }
+
     if (message[0] >= NetFirstClientMessageKind) {
         return ReceivesContent(*player) ? handler_->OnMessage(*player, message)
                                         : NetFrameOutcome::Rejected;
@@ -544,12 +549,14 @@ void NetSessionServer::AcceptPlayer(NetSessionPlayer& player) noexcept {
     accepted.resumeToken = Span<const uint8>(player.resumeToken_);
     uint8 buffer[NetMaxSessionMessageBytes];
     auto written = TryWriteJoinAccepted(accepted, Span<uint8>(buffer));
-    if (!written || !connection.TrySendMessage(Span<const uint8>(buffer, written.Value()))) {
+    if (!written ||
+        !TrySendSessionMessage(connection, Span<const uint8>(buffer, written.Value()))) {
         connection.Close(NetCloseReason::InternalError);
         return;
     }
 
     player.state_ = NetPlayerState::Loading;
+    connection.KeepCapturedMessages();
     const double elapsedMs = ElapsedMilliseconds(player.openNs_, endpoint_.NowNs());
     endpoint_.Stats().Host().Add(StatSessionJoinAccepted);
     endpoint_.Stats().Host().Record(StatSessionJoinTimeMs, elapsedMs);
@@ -604,8 +611,8 @@ void NetSessionServer::RejectPlayer(NetSessionPlayer& player, NetCloseReason rea
     uint8 buffer[NetMaxSessionMessageBytes];
     auto written = TryWriteJoinRejected(rejected, Span<uint8>(buffer));
     // 보내지 못해도 Close가 사유를 싣는다.
-    const bool sent =
-        written && player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    const bool sent = written && TrySendSessionMessage(*player.connection_,
+                                                       Span<const uint8>(buffer, written.Value()));
     if (sent && asksForTypes) {
         player.state_ = NetPlayerState::WaitingSchemaList;
         player.listedAt_ = endpoint_.Watched();
@@ -654,7 +661,7 @@ void NetSessionServer::AnswerSchemaList(NetSessionPlayer& player) noexcept {
     player.schemaList_.Clear();
     player.state_ = NetPlayerState::Rejected;
     if (answered) {
-        (void)player.connection_->TrySendMessage(message.View());
+        (void)TrySendSessionMessage(*player.connection_, message.View());
     } else if (answered.Error() != ErrorCode::Unsupported) {
         Log::Warning(LogNetSession, "Cannot tell player {Conn} which types differ: {Error}",
                      player.id_, ErrorCodeName(answered.Error()));
@@ -690,7 +697,8 @@ Result<void> NetSessionServer::TryStartPlayer(NetSessionPlayer& player,
         return Result<void>::Failure(written.Error());
     }
 
-    auto sent = player.connection_->TrySendMessage(Span<const uint8>(buffer, written.Value()));
+    auto sent =
+        TrySendSessionMessage(*player.connection_, Span<const uint8>(buffer, written.Value()));
     if (!sent) {
         return Result<void>::Failure(sent.Error());
     }

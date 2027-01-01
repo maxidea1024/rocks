@@ -16,6 +16,9 @@ enum class TerrainEditBlock : uint8 {
     NoTerrain,
     // 지형의 주인 Terrain Actor가 열려 있지 않다. Select 말고는 쓸 수 없다.
     NoOwner,
+    // 지형이 레벨에 놓은 prefab 인스턴스의 것이다(Docs/Design/Prefab/38-Pf10Stages.ko.md
+    // 16.45.16절). 레벨이 저장하지 않으므로 Select 말고는 쓸 수 없다.
+    PlacedPrefab,
 
     // 아래는 Sculpt와 Paint 탭의 도구만의 까닭이다(8.9.3절 — UE FEdModeLandscape::CanEditLayer).
     // 경사로와 Mirror는 적용할 때 본다.

@@ -512,6 +512,17 @@ struct PrefabSpawnAccess {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        const bool settles = params.spawnCollision != SpawnCollisionMethod::Default &&
+                             params.spawnCollision != SpawnCollisionMethod::AlwaysSpawn;
+        if (settles &&
+            (params.fromLevel || params.partial != nullptr || !params.attachParent.IsNull())) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} cannot handle spawn collision because its place "
+                       "is fixed by a level, a parent, or a partial spawn",
+                       params.instanceGuid);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (params.partial != nullptr) {
             const Transform identity = Transform::Identity();
             const bool placed = !(params.transform.rotation == identity.rotation) ||
@@ -931,6 +942,7 @@ struct PrefabSpawnAccess {
         load.retypedField = place != nullptr ? place->retypedField : RetypedFieldPolicy::Reject;
         // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
         prefab_override_apply::SpawnRequiredHooks requiredHooks;
+        requiredHooks.emptiedRequired = archetype.EmptiedRequired();
         load.hooks = &requiredHooks;
         // 인스턴스마다 원형 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
         // 16.38.1절 E5 — 판정·import 타입은 그래프마다).
@@ -989,6 +1001,10 @@ struct PrefabSpawnAccess {
                 }
 
                 current = apply.Value().Get();
+                if (params[instance].acceptStaleOverrides) {
+                    current->AcceptStaleEntries();
+                }
+
                 // 진단 경로 번호는 원형 경로 표에서 정한다(15.27절 PF6d3).
                 current->SetNodePaths(archetype.NodePaths());
                 (void)applies.TryPushBack(Move(apply.Value()));
@@ -1391,6 +1407,10 @@ struct PrefabSpawnAccess {
             group.instigator = param.instigator;
             group.ledgerEntry = slot.Value() + 1;
             group.ledgerInstance = instanceIds[instance].slot;
+            // 이미 정해진 자리를 되살리는 것은 막혀도 옮기지 않는다(PhysicsModule 5.7절).
+            group.spawnCollision = placed || param.fromLevel || partial != nullptr
+                                       ? SpawnCollisionMethod::AlwaysSpawn
+                                       : param.spawnCollision;
             ActorAdoptFailure cause = ActorAdoptFailure::None;
             ActorAdoptOptions options;
             options.failureCause = &cause;
@@ -1466,7 +1486,11 @@ struct PrefabSpawnAccess {
                 // 구간 실패: 그 Actor는 파괴됐다(레코드 제거 통지가 계수를 내리고 추적 항목을
                 // 지운다).
                 if (failGroupIsError) {
-                    return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
+                    return SpawnFail<void>(failure,
+                                           cause == ActorAdoptFailure::SpawnBlocked
+                                               ? ErrorCode::NotFound
+                                               : ErrorCode::InvalidArgument,
+                                           asset);
                 }
             } else {
                 // 용량은 편입 전에 확보했다.

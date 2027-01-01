@@ -1,6 +1,7 @@
 #include <SparksCompiler/LanguageCatalog.h>
 
 #include <Core/Text/EditDistance.h>
+#include <SparksVm/Bytecode.h>
 
 #include "LanguageNames.h"
 
@@ -120,6 +121,18 @@ StringView LanguageOwnedNameAt(uint32 index) noexcept {
 
 Span<const UnityAlias> UnityAliases() noexcept {
     return Span<const UnityAlias>(Aliases, sizeof(Aliases) / sizeof(Aliases[0]));
+}
+
+StringView ElementEventAt(StringView typeName, uint32 index) noexcept {
+    const detail::CollectionInfo collection = detail::CollectionOfName(typeName);
+    for (uint8 at = 1; at < static_cast<uint8>(BytecodeElementEvent::Count); ++at) {
+        const auto event = static_cast<BytecodeElementEvent>(at);
+        if (detail::HasElementEvent(collection, event) && index-- == 0) {
+            return StringView(BytecodeElementEventName(event));
+        }
+    }
+
+    return StringView();
 }
 
 bool IsUsableLanguageName(const Symbol& symbol) noexcept {

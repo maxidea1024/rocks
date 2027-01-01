@@ -26,6 +26,11 @@ enum class NetSessionMessageKind : uint8 {
 // 이 값부터는 위 계층(복제, 셀 보고)의 종류다.
 inline constexpr uint8 NetFirstClientMessageKind = 16;
 
+// 토큰이나 증명이 든 접속 메시지인지다(Docs/Design/GameNetworking 7.64절). 비밀인지는 종류만으로
+// 정한다: 보내는 쪽은 이대로 표시하고 받는 쪽은 표시가 다르면 거절한다. 위 계층의 종류와 모르는
+// 종류는 거짓이다.
+ROCKS_NETSESSION_API bool IsNetSecretMessageKind(uint8 kind) noexcept;
+
 inline constexpr usize NetSessionHashBytes = 32;
 inline constexpr usize NetResumeTokenBytes = 32;
 inline constexpr usize NetMaxBuildIdBytes = 64;

@@ -1006,13 +1006,23 @@ const ComponentBounds& SceneComponent::Bounds() const noexcept {
 
 ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcept {
     ComponentBounds bounds;
+    if (TryLocalBounds(bounds)) {
+        return TransformComponentBounds(bounds, world.ToMatrix(), LocalBoundsSphereRule());
+    }
+
     bounds.origin = world.translation;
     return bounds;
 }
 
-bool SceneComponent::TryBoundsFromAssets(const Transform&, ComponentAssetBoundsSource&,
-                                         ComponentBounds&) const noexcept {
-    return false;
+bool SceneComponent::TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                                         ComponentBounds& bounds) const noexcept {
+    ComponentBounds local;
+    if (!TryLocalBoundsFromAssets(source, local)) {
+        return false;
+    }
+
+    bounds = TransformComponentBounds(local, world.ToMatrix(), LocalBoundsSphereRule());
+    return true;
 }
 
 bool SceneComponent::TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,

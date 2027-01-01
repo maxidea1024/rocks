@@ -143,8 +143,8 @@ public:
     int removed = 0;
 };
 
-// 창 하나의 메뉴 공장 기록이다: 공장이 Alt+F를 그 창 Application의 창 단위 명령으로 붙이고(메뉴
-// 막대 RegisterAccelerators와 같은 길), 부를 때마다 calls를, Alt+F마다 opens를 센다. 목록은
+// 창 하나의 메뉴 공장 기록이다: 공장이 Alt+F를 그 창 Application의 가속키로 붙이고(메뉴 막대
+// RegisterAccelerators와 같은 길), 부를 때마다 calls를, Alt+F마다 opens를 센다. 목록은
 // Application만 쥔다(창이 빠지면 함께 놓이는지 약한 참조로 본다).
 struct MenuRecord {
     explicit MenuRecord(Allocator& owner) noexcept : allocator(owner), set(owner), bindings(owner) {
@@ -186,7 +186,7 @@ struct MenuRecord {
                     made.Value()->Map(MenuProbeOpenId, {.execute = Delegate<void()>::CreateLambda(
                                                             [self]() noexcept { ++self->opens; })});
                 if (mapped) {
-                    mapped = app.AddWindowCommands(made.Value());
+                    mapped = app.AddWindowAccelerators(made.Value());
                 }
 
                 if (!mapped) {

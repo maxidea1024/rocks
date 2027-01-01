@@ -146,6 +146,11 @@ public:
             access |= GENERIC_WRITE;
             disposition = CREATE_ALWAYS;
             break;
+        case FileOpenMode::Append:
+            // FILE_WRITE_DATA 없이 FILE_APPEND_DATA만 있으면 OS가 언제나 끝에 붙인다.
+            access = FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+            disposition = OPEN_ALWAYS;
+            break;
         default:
             return {FileCode::InvalidArgument, 0};
         }
@@ -177,7 +182,7 @@ public:
             return fileType.error != ERROR_SUCCESS ? NativeError(fileType.error)
                                                    : FileStatus{FileCode::Unsupported, 0};
         }
-        out = ::new (storage) WindowsFileHandle(handle, (access & GENERIC_WRITE) != 0);
+        out = ::new (storage) WindowsFileHandle(handle, mode != FileOpenMode::ReadExisting);
         return {};
     }
     FileStatus FileExists(const char* path, usize bytes, bool& exists) noexcept override {

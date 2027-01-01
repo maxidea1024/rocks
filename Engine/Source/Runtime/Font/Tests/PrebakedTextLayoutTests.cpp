@@ -105,6 +105,20 @@ TEST(PrebakedTextLayout_KerningSkipsSpaces) {
     REQUIRE(table.Lay("A B", options, line) && line.quads.Size() == 2);
     // 9 + 4 + 3 - 1
     CHECK(line.quads[1].position.x == 15.0f && line.size.x == 23.0f);
+    // 탭과 다른 공백류(U+2003, U+2028)도 같다.
+    for (const uint32 space : {uint32{0x09}, uint32{0x2003}, uint32{0x2028}}) {
+        REQUIRE(table.Add(space, {.advance = 4.0f}));
+    }
+
+    for (const StringView text : {StringView("A\tB"),
+                                  StringView("A\xE2\x80\x83"
+                                             "B"),
+                                  StringView("A\xE2\x80\xA8"
+                                             "B")}) {
+        REQUIRE(table.Lay(text, options, line) && line.quads.Size() == 2);
+        CHECK(line.quads[1].position.x == 15.0f && line.size.x == 23.0f);
+    }
+
     // 새 줄의 첫 글자에는 더하지 않는다.
     REQUIRE(table.Lay("A\nB", options, line) && line.quads.Size() == 2);
     CHECK(line.quads[1].position.x == -1.0f && line.size.x == 9.0f);
@@ -168,8 +182,26 @@ TEST(PrebakedTextLayout_SkipsBrokenBoxes) {
     broken.startV = -1;
     CHECK(drawsOnlyB());
     broken = good;
+    broken.startU = -1;
+    CHECK(drawsOnlyB());
+    broken = good;
     broken.startU = NumericLimits<int32>::Max();
     CHECK(drawsOnlyB());
+    // 페이지는 32화소다: 23부터 10화소면 한 줄 넘친다.
+    broken = good;
+    broken.startV = 23;
+    CHECK(drawsOnlyB());
+    broken = good;
+    broken.sizeU = 0;
+    CHECK(drawsOnlyB());
+    broken = good;
+    broken.sizeV = -1;
+    CHECK(drawsOnlyB());
+    broken = good;
+    broken.startU = 56;
+    broken.startV = 22;
+    REQUIRE(table.Lay("AB", OneLine, line));
+    CHECK(line.quads.Size() == 2);
 
     broken = good;
     broken.advance = Infinity;
@@ -280,6 +312,14 @@ TEST(PrebakedTextLayout_RejectsBadOptions) {
     constexpr float Max = NumericLimits<float>::Max();
     CHECK((refused({.scale = {Max, 1.0f}}, ErrorCode::Overflow)));
     CHECK((refused({.scale = {1.0f, Max}}, ErrorCode::Overflow)));
+    CHECK((refused({.scale = {1.0f, 2.0f}, .verticalSpacing = Max}, ErrorCode::Overflow)));
+    // 그릴 칸이 없어도, 글이 없어도 넘침을 알린다.
+    CHECK(ErrorOf(table.Lay("  ", {.scale = {Max, 1.0f}}, layout)) == ErrorCode::Overflow);
+    CHECK(ErrorOf(table.Lay("", {.scale = {1.0f, Max}}, layout)) == ErrorCode::Overflow);
+    CHECK(ErrorOf(table.Lay("ABA", {.horizontalSpacing = Max}, layout)) == ErrorCode::Overflow);
+    // 앞줄을 놓은 뒤에 실패해도 비어 있다.
+    CHECK(ErrorOf(table.Lay("A\n\xFF", {}, layout)) == Invalid);
+    CHECK(layout.quads.IsEmpty() && layout.lineCount == 0 && layout.size.y == 0.0f);
 }
 
 // 그릴 글자가 없는 글꼴도 놓을 수 있다. 높이가 0이라 크기의 기준으로는 쓸 수 없다.
@@ -290,29 +330,78 @@ TEST(PrebakedTextLayout_EmptyFont) {
     PrebakedTextLayout layout(allocator);
     REQUIRE(metrics.Assign(data) && LayPrebakedText(metrics, "A\nB", {}, layout));
     CHECK(metrics.Height() == 0.0f && metrics.PageCount() == 0);
-    CHECK(layout.quads.IsEmpty() && layout.lineCount == 2 && layout.size.y == 0.0f);
+    CHECK(layout.quads.IsEmpty() && layout.lineCount == 0 && layout.size.y == 0.0f);
+
+    // 칸이 줄 위쪽보다 위에만 있고 metric이 없으면 높이가 0이다. 나아가는 값이 있어도 비어 있다.
+    Table table(allocator);
+    REQUIRE(table.ready);
+    table.data.emScale = 0.0f;
+    for (FontCharacter& character : table.data.characters) {
+        character.verticalOffset = -10;
+    }
+
+    REQUIRE(table.Lay("AB", {}, layout));
+    CHECK(table.metrics.Height() == 0.0f && layout.quads.IsEmpty() && layout.lineCount == 0 &&
+          layout.size.x == 0.0f);
+}
+
+// 할당이 어디서 실패해도 오류이고 앞의 결과가 남지 않는다.
+TEST(PrebakedTextLayout_AllocationFailure) {
+    SystemAllocator allocator;
+    Table table(allocator);
+    REQUIRE(table.ready && table.metrics.Assign(table.data));
+    bool finished = false;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; attempt < 16 && !finished; ++attempt) {
+        test::NFailAllocator failing(allocator);
+        PrebakedTextLayout layout(failing);
+        failing.FailOnAttempt(attempt);
+        const auto laid = LayPrebakedText(table.metrics, "ABABAB\nABABABABABAB", {}, layout);
+        failing.DisableFailure();
+        finished = static_cast<bool>(laid);
+        failures += finished ? 0 : 1;
+        CHECK(finished ? layout.quads.Size() == 18
+                       : laid.Error() == ErrorCode::OutOfMemory && layout.quads.IsEmpty() &&
+                             layout.lineCount == 0);
+    }
+
+    CHECK(finished && failures > 0);
 }
 
 TEST(PrebakedFontMetrics_KeepsTheOldValuesOnFailure) {
     SystemAllocator allocator;
     Table table(allocator);
-    REQUIRE(table.ready);
+    Table other(allocator);
+    REQUIRE(table.ready && other.ready);
+    // 모든 값이 다른 글꼴이다.
+    other.data.ascent = 1024.0f;
+    other.data.leading = 256.0f;
+    other.data.kerning = 5;
+    other.data.characters[1].advance = 11.0f;
+    REQUIRE(other.data.pageInfos.TryPushBack(FontPageInfo{.width = 16, .height = 16}) &&
+            other.Add('C', {.advance = 3.0f}));
     bool finished = false;
+    uint32 failures = 0;
     for (uint64 attempt = 1; attempt < 16 && !finished; ++attempt) {
         test::NFailAllocator failing(allocator);
         PrebakedFontMetrics metrics(failing);
         REQUIRE(metrics.Assign(table.data));
-        table.data.ascent = 1024.0f;
         failing.FailOnAttempt(attempt);
-        finished = static_cast<bool>(metrics.Assign(table.data));
+        finished = static_cast<bool>(metrics.Assign(other.data));
         failing.DisableFailure();
-        table.data.ascent = 768.0f;
+        failures += finished ? 0 : 1;
+        const FontCharacter* const b = metrics.Find('B');
+        // C는 새 글꼴에만 있다. 앞 글꼴에서는 U+007F의 칸이다.
+        const FontCharacter* const c = metrics.Find('C');
+        REQUIRE(b != nullptr && c != nullptr);
+        CHECK(b->advance == (finished ? 11.0f : 7.0f) && c->advance == (finished ? 3.0f : 6.0f));
+        CHECK(metrics.PageCount() == (finished ? usize{2} : usize{1}));
         CHECK(metrics.Height() == (finished ? 20.0f : 16.0f));
-        CHECK(metrics.PageCount() == 1 && metrics.Find('B') != nullptr &&
-              metrics.Find('B')->advance == 7.0f);
+        CHECK(metrics.Leading() == (finished ? 4.0f : 2.0f));
+        CHECK(metrics.Kerning() == (finished ? 5 : 0));
     }
 
-    CHECK(finished);
+    CHECK(finished && failures > 0);
 }
 
 } // namespace prebaked_text_layout_tests_file

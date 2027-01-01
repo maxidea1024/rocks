@@ -42,6 +42,16 @@
 // 스레드: 편집기 게임 스레드(World·EditorPackageSet 소유 스레드) 전용이다.
 namespace rocks {
 
+// 레벨 저장이 navigation 데이터를 어떻게 했는지다(Docs/Design/Navigation 15.6절).
+enum class SavedLevelNavigation : uint8 {
+    // 옛 데이터와 옛 낡음 표시를 그대로 두었다(navigation system이 없거나 내보내지 못했다).
+    Kept,
+    // 레벨보다 낡은 것으로 적었다.
+    Outdated,
+    // 레벨과 맞는 지금 데이터를 담았다.
+    Current
+};
+
 // 저장 결과다.
 struct LevelSaveResult {
     uint32 objects = 0;
@@ -51,6 +61,8 @@ struct LevelSaveResult {
     // 대상 레벨을 정하지 못한 다른 Level SoftEntityId 값 수다(4.4절 — 상주하지 않고 이전 행도 없음,
     // 경고).
     uint32 unresolvedEntityLevels = 0;
+    // 저장한 navigation 데이터다(Docs/Design/Navigation 15.6절).
+    SavedLevelNavigation navigation = SavedLevelNavigation::Kept;
 };
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은
@@ -94,12 +106,18 @@ struct LevelOpenResult {
     uint32 skippedRecords = 0;
     uint32 droppedEntries = 0;
     uint32 failedActors = 0;
+    // 소유 클래스가 더는 선언하지 않아 버린 Component(선언 subobject) 수다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46절, 클래스마다 Warning). 읽기 전용 판정에 들지 않는다.
+    // 클래스를 되돌리고 저장하지 않은 채 다시 열면 값이 돌아오고, 저장하면 파일에서 사라진다.
+    uint32 vanishedSubobjects = 0;
     // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절). 혼자서는
     // 읽기 전용 판정에 들지 않는다(저장이 원소를 그대로 둔다 — Prefab 16.6a절, Warning 로그).
     uint32 failedPlacements = 0;
     // 되살리지 못해 null로 둔 펼친 노드 참조 행 수다(LevelAdoption::orphanedReferences — Prefab
-    // 14.8절). 혼자서는 읽기 전용 판정에 들지 않는다(대상이 없어진 참조는 null이 된다).
+    // 14.8절). 혼자서는 읽기 전용 판정에 들지 않는다.
     uint32 orphanedReferences = 0;
+    // orphanedReferences 가운데 World가 보관해 저장할 때 다시 내는 수다(Prefab 16.45.16절).
+    uint32 keptReferences = 0;
     // sync가 묶인 배치 hook이 통째로 실패해 보관을 장담할 수 없는 원소 수다(World::
     // GetUnkeptLevelPlacements — Prefab 16.6a절). 0이 아니면 저장 sync가 거부되므로 읽기 전용이다.
     uint32 unkeptPlacements = 0;
@@ -115,8 +133,8 @@ struct LevelOpenResult {
     uint32 retypedFields = 0;
     // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·skippedRecords·
     // droppedEntries·failedActors·unkeptPlacements·failedComponentData·retypedFields 가운데 하나가
-    // 0이 아니거나, failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한
-    // 배치의 노드를 가리켰을 수 있다 — Prefab 16.6a절).
+    // 0이 아니거나, 펼치지 못한 배치가 있는데 보관하지 못한 고아 참조도 있다(고아가 그 배치의
+    // 노드를 가리켰을 수 있다 — Prefab 16.6a절).
     bool readOnly = false;
     // 읽기 전용의 까닭이 등록되지 않은 타입(skippedObjects·skippedRecords)뿐이라, 뺀 것을 버리기로
     // 하면 저장할 수 있는지다(EditorPackageSet::ClearReadOnly, Docs/Design/BuildTargets 3.15절

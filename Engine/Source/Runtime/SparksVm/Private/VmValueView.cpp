@@ -166,11 +166,12 @@ VmResolvedType VmResolveType(const BytecodeModule& module, StringView type,
         resolved.shape = name == "string"   ? VmValueShape::String
                          : name == "Text"   ? VmValueShape::Text
                          : name == "TagSet" ? VmValueShape::TagSet
-                         : name == "Array"  ? VmValueShape::Array
-                         : name == "Map"    ? VmValueShape::Map
-                         : name == "Set"    ? VmValueShape::Set
-                         : name == "Result" ? VmValueShape::Result
-                                            : VmValueShape::Struct;
+                         : name == "Array" || name == "NetArray" || name == "NetList"
+                             ? VmValueShape::Array
+                         : name == "Map" || name == "NetMap" ? VmValueShape::Map
+                         : name == "Set" || name == "NetSet" ? VmValueShape::Set
+                         : name == "Result"                  ? VmValueShape::Result
+                                                             : VmValueShape::Struct;
         if (resolved.shape != VmValueShape::Struct) {
             return resolved;
         }
@@ -635,7 +636,7 @@ Result<void> VmValueChildren(const VmValueView& value, VmValueHost& host, uint32
             }
 
             name.Append("]");
-            // Set의 원소는 key 자리에 있다.
+            // Set의 원소는 key 자리에 있다. NetArray의 key 자리는 원소 ID라 건너뛴다.
             const bool set = type.shape == VmValueShape::Set;
             child = VmMakeValue(*value.module, VmTypeArgument(type.text.arguments, map ? 1 : 0),
                                 static_cast<BytecodeBank>(set ? buffer.keyBank : buffer.valueBank),

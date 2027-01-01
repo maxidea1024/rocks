@@ -99,8 +99,10 @@ struct WorldTypeFingerprint {
     uint32 schemaVersion = 0;
     // configuration 구성의 클래스 기본값 지문이다(레코드 없는 타입은 0).
     ContentHash classDefaults{};
-    // 선언 subobject 기본값 지문이다(소유 타입 subobject 표 순). 기본값 레코드를 만들 수 없는 소유
-    // 타입(추상·불완전 배치 등 — 그 노드는 전부 저장한다)은 비어 있다.
+    // 선언 subobject마다 (SubobjectGuid, 기본값 지문)의 해시다(소유 타입 subobject 표 순). Guid가
+    // 있어야 같은 타입으로 지우고 새로 더한 선언이 다른 지문이 된다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46.4절). 기본값 레코드를 만들 수 없는 소유 타입(추상·불완전
+    // 배치 등 — 그 노드는 전부 저장한다)은 기본값 지문 자리가 0이다.
     Array<ContentHash> subobjects;
     // 클래스가 EditorOnly(ROCKS_CLASS(EditorOnly))인지다. 쿠킹이 빼는 객체가 달라지므로 스키마
     // 버전·기본값 지문이 같아도 쿠킹 키가 갈라야 한다(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.2절
@@ -200,6 +202,9 @@ struct WorldBodyEncodeOptions {
     // packStructArrays). 묶음이 생기기 전에 저장한 본문의 해시와 견주거나 그 본문을 제자리에서
     // 고치려고 다시 인코딩할 때만 끈다(Docs/Design/PackedStructArray.ko.md 6.2절).
     bool packStructArrays = true;
+    // 빈 필수 필드를 거부하는지다. 파일에 저장하지 않는 본문(사라진 선언 부분을 정리한 prefab 원형,
+    // Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.6절)만 끈다.
+    bool rejectMissingRequired = true;
 };
 
 // EncodeWorldBody의 결과다.
@@ -294,7 +299,8 @@ struct WorldBodyTableOptions {
 // 표 판정 결과다.
 struct WorldBodyTableCheck {
     explicit WorldBodyTableCheck(Allocator& allocator) noexcept
-        : changedDefaults(allocator), skippedTypes(allocator) {
+        : changedDefaults(allocator), skippedTypes(allocator), vanished(allocator),
+          unregisteredTypes(allocator) {
     }
 
     // 판정한 구성이다(WorldBodyLoadOptions::judged가 해석 구성과 대조한다).
@@ -304,15 +310,24 @@ struct WorldBodyTableCheck {
     // Editor에서 기본값 지문이 저장 때와 다른 타입이다(클래스 기본값은 그 타입, subobject 기본값은
     // 소유 타입 — TypeId 정렬).
     Array<TypeId> changedDefaults;
-    // 등록되지 않아 건너뛸 타입이다(skipUnknownTypes일 때만, TypeId 정렬).
+    // 등록되지 않아 건너뛸 타입이다(skipUnknownTypes일 때만, TypeId 정렬). vanished가 있으면 사라진
+    // 선언 subobject만 쓰는 타입도 들어 있다(ValidateWorldBody가 노드를 보고 뺀다).
     Array<TypeId> skippedTypes;
+    // Editor에서 소유 타입이 더는 선언하지 않는 선언 subobject 행이다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46절 — 본문은 그 노드 없이 열린다). 표 순서다.
+    Array<WorldBodySubobject> vanished;
+    // vanished가 있어 판정을 미룬 미등록 타입이다(skipUnknownTypes가 거짓일 때만, TypeId 정렬).
+    // 사라진 선언 subobject의 타입일 수 있다. 만들 노드가 쓰면 ValidateWorldBody가 NotFound다.
+    Array<TypeId> unregisteredTypes;
 };
 
 // tables를 지금 등록과 대조한다(registry 없이 TypeRegistry만 — 어느 스레드나). 오류(진단 코드는
 // options.diagnostic):
-// - 표 정렬·중복 위반, subobject 행의 소유 타입이 그 subobject를 선언하지 않음: CorruptData
-//   (CorruptPackage).
-// - 표의 타입이 등록되지 않음: NotFound(그 TypeId를 Log Error로 남긴다).
+// - 표 정렬·중복 위반: CorruptData(CorruptPackage).
+// - subobject 행의 소유 타입이 그 subobject를 선언하지 않음(클래스에서 선언을 지웠다): Cooked는
+//   Unsupported(UnsupportedVersion — 다시 쿠킹, Log Error), Editor는 계속(vanished).
+// - 표의 타입이 등록되지 않음: NotFound(그 TypeId를 Log Error로 남긴다). Editor에서 vanished가
+//   있으면 미룬다(unregisteredTypes).
 // - 저장 스키마가 지금보다 낮음: Cooked는 Unsupported(UnsupportedVersion — 다시 쿠킹), Editor는
 //   그 타입 등록 migrate(RuntimeTypeOps::migrate)가 있으면 계속(graph 로드가 노드마다 올린다),
 //   없으면 Unsupported(UnsupportedVersion). 둘 다 원인을 Log Error로 남긴다.
@@ -426,9 +441,20 @@ public:
     }
 
     // 등록되지 않아 건너뛴 노드의 타입이다(skipUnknownTypes, TypeId 정렬). 어느 플러그인의 타입인지
-    // 알릴 때 쓴다(Docs/Design/BuildTargets 3.15절 BD64).
+    // 알릴 때 쓴다(Docs/Design/BuildTargets 3.15절 BD64). 사라진 선언 subobject만 쓰는 타입은 들지
+    // 않는다(Validate 뒤).
     Span<const TypeId> SkippedTypes() const noexcept {
         return skippedTypes_.View();
+    }
+
+    // 해석이 쓰는 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    // 해석하는 본문 byte다(BeginWorldBody가 받은 것 — 호출자 소유).
+    Span<const uint8> Bytes() const noexcept {
+        return bytes_;
     }
 
     // 본문 노드 수다(Validate 전 0).
@@ -449,21 +475,63 @@ public:
         return graph_.NodeSummary(node);
     }
 
-    // Validate가 건너뛴 노드 수다(skipUnknownTypes — LP9).
+    // Validate가 타입이 등록되지 않아 건너뛴 노드 수다(skipUnknownTypes — LP9). 사라진 선언
+    // subobject는 세지 않는다(VanishedNodes).
     uint32 SkippedNodes() const noexcept {
         return skipHooks_.skipped;
+    }
+
+    // 소유 클래스가 더는 선언하지 않아 만들지 않은 선언 subobject 노드의 번호다(local ID − 1,
+    // 오름차순 — 그 Outer 자손은 들지 않는다). Editor 해석에서만 생긴다. 파일은 그대로이므로 선언을
+    // 되돌리고 다시 열면 값이 돌아오고, 저장하면
+    // 사라진다(Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.2절). Validate 성공 전에는 비어
+    // 있다.
+    Span<const uint32> VanishedNodes() const noexcept {
+        return vanishedNodes_.View();
     }
 
 private:
     friend struct WorldBodyAccess;
 
-    // 건너뛰기 때 graph에 주는 hook이다: UnknownNodeSkipped를 세고 모든 호출을 호출자 hook(없으면
-    // 기본 동작)으로 넘긴다. Validate 스레드 하나가 쓴다.
+    // 소유 클래스 하나에서 사라진 선언 subobject의 알림 내용이다. object는 첫 번째 것을 가진 객체의
+    // 이름이고(본문 byte 안) component는 그 Record 머리의 타입이다.
+    struct VanishedNotice {
+        TypeId owner{};
+        uint32 count = 0;
+        StringView object{};
+        TypeId component{};
+        Guid subobject{};
+    };
+
+    // 사라진 부분을 가리키다 비게 된 필수 필드 하나다.
+    struct EmptiedField {
+        uint32 node = 0;
+        TypeId type{};
+        Guid field{};
+    };
+
+    // 건너뛰기 때 graph에 주는 hook이다: 타입이 없어 건너뛴 UnknownNodeSkipped를 세고 모든 호출을
+    // 호출자 hook(없으면 기본 동작)으로 넘긴다. Validate 스레드 하나가 쓴다.
     class SkipHooks final : public FieldCodecHooks {
     public:
         Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
-            if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped) {
+            if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped &&
+                diagnostic.value != UnknownNodeSkippedSubobject) {
                 ++skipped;
+            }
+
+            // 사라진 노드를 가리키던 필수 필드다(Docs/Design/Prefab/39-VanishedSubobjects.ko.md
+            // 16.46.2절 V9). 원래 비어 있던 필드는 알리지 않는다.
+            if (diagnostic.kind == FieldDiagnosticKind::RequiredMissing && stage != nullptr &&
+                !stage->vanishedNodes_.IsEmpty() && !diagnostic.path.IsEmpty()) {
+                auto summary = stage->NodeSummary(diagnostic.objectIndex);
+                if (summary && summary.Value().removedReferences != 0) {
+                    const EmptiedField field{diagnostic.objectIndex, diagnostic.objectType,
+                                             diagnostic.path[0].fieldId};
+                    if (auto noted = stage->emptiedFields_.TryPushBack(field); !noted) {
+                        return noted;
+                    }
+                }
             }
 
             return user != nullptr ? user->Report(diagnostic) : Result<void>::Success();
@@ -514,10 +582,12 @@ private:
         }
 
         FieldCodecHooks* user = nullptr;
+        WorldBodyStage* stage = nullptr;
         uint32 skipped = 0;
     };
 
     Allocator& allocator_;
+    TypeRegistry& typeRegistry_;
     Span<const uint8> bytes_;
     StringView label_;
     // graph_보다 먼저 만든다(graph 옵션이 가리킨다).
@@ -530,6 +600,11 @@ private:
     Array<WorldBodySubobject> subobjects_;
     Array<TypeId> changedDefaults_;
     Array<TypeId> skippedTypes_;
+    // 표 판정이 미룬 미등록 타입이다(WorldBodyTableCheck::unregisteredTypes — 실패 원인 로그).
+    Array<TypeId> unregisteredTypes_;
+    Array<uint32> vanishedNodes_;
+    Array<VanishedNotice> vanishedNotices_;
+    Array<EmptiedField> emptiedFields_;
     AssetDiagnosticCode* diagnostic_ = nullptr;
     // 필드 적용 뒤·Required 검사 전 콜백이다(WorldBodyLoadOptions::afterApply).
     Result<void> (*afterApply_)(ConstructionContext&, Span<const ObjectHandle>,
@@ -540,6 +615,8 @@ private:
     Span<const TypeId> importTypes_;
     ObjectGraphLimits limits_;
     bool readOnly_ = false;
+    // 표 판정에 사라진 선언 subobject 행이 있어 skippedTypes_의 알림을 Validate로 미뤘는지다.
+    bool deferredTypeNotice_ = false;
     bool validated_ = false;
     // 3단계 나누기를 어디까지 지났는지다(Create → Apply → Required — 순서 어김·두 번 부르기 거부).
     // staged_는 Required까지 지났는지다(FinishWorldBodyCommit의 조건). failed_는 단계 하나가
@@ -560,10 +637,12 @@ BeginWorldBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& typ
                const WorldBodyTables& tables, const WorldBodyLoadOptions& options) noexcept;
 
 // 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
-// 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
-// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다), 삭제
-// 표지(skipNodes) 길이가 노드 수와 다름·선언 subobject 노드 직접 표지 InvalidArgument(graph
-// Validate 전에 NodeTable로 본다 — 진단 코드 None).
+// 표와 같은지 본다(다르면 CorruptData·CorruptPackage). Editor 해석은 소유 클래스가 더는 선언하지
+// 않는 선언 subobject 노드와 그 Outer 자손을 건너뛴다(VanishedNodes — 그 노드를 가리키던 참조는
+// null이 되고 FinishWorldBodyCommit이 소유 클래스마다 Warning을 남긴다). 두 번 부르면
+// InvalidArgument. 오류: graph Validate의 오류(byte 손상 InvalidArgument·Overflow는
+// CorruptData·CorruptPackage로 바꾼다), 삭제 표지(skipNodes) 길이가 노드 수와 다름·선언 subobject
+// 노드 직접 표지 InvalidArgument(graph Validate 전에 NodeTable로 본다 — 진단 코드 None).
 ROCKS_WORLDBODY_API Result<void> ValidateWorldBody(WorldBodyStage& stage) noexcept;
 
 // 3단계(소유 스레드): transaction에 본문 객체를 만들고 rootNodes(노드 번호 — 0부터)를 root로
@@ -576,6 +655,26 @@ ROCKS_WORLDBODY_API Result<void> CommitWorldBody(WorldBodyStage& stage,
                                                  Span<const uint32> rootNodes,
                                                  Span<RootRef<Object>> out,
                                                  const WorldBodyPrepare& prepare) noexcept;
+
+// 사라진 선언 subobject 가지에서 건너뛴 노드 하나다(CollectVanishedWorldBodyNodes).
+struct WorldBodyVanishedNode {
+    // 노드 Record의 타입이다. 지금 등록되어 있지 않을 수 있다.
+    TypeId type{};
+    // 그 가지를 가졌던 살아 있는 객체다(가장 가까운 Outer — Actor나 Component).
+    ObjectHandle owner{};
+};
+
+// 사라진 선언 subobject 노드(WorldBodyStage::VanishedNodes)와 그 Outer 자손을 모두 out에 담는다
+// (out의 이전 내용은 지운다). 본문 밖에 따로 저장한 데이터가 사라진 노드의 것인지 가를 때 쓴다
+// (Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.5절). 노드를 만든 뒤(Commit·Create 뒤)에
+// 부른다. 오류: 노드를 만들기 전 InvalidArgument, 할당 실패.
+//
+// 사용 예:
+//   Array<WorldBodyVanishedNode> nodes(allocator);
+//   if (auto read = CollectVanishedWorldBodyNodes(*stage, nodes); !read) { ... }
+ROCKS_WORLDBODY_API Result<void>
+CollectVanishedWorldBodyNodes(const WorldBodyStage& stage,
+                              Array<WorldBodyVanishedNode>& out) noexcept;
 
 // 3단계 나누기 1(소유 스레드): transaction에 본문 객체를 만들고 필드를 적용하고(afterApply가 있으면
 // 그 뒤에 부른다) Required를 본다 (root 검사·Commit 없이). 반환 view는 노드 handle(Stage의

@@ -76,6 +76,7 @@ class ShellMenuToolBar;
 class ShellSceneRendering;
 class ShellLightingState;
 class ShellLightingViews;
+class ShellNavigationState;
 class ShellTryoutState;
 struct PanelSelfCheckContext;
 
@@ -99,6 +100,8 @@ struct LevelViewportPanelArgs {
     // 구운 조명을 보는 보기 모드의 자료를 만드는 셸이다(null이면 그 모드에 자료가 오지 않는다).
     // 패널보다 오래 산다.
     ShellLightingViews* lightingViews = nullptr;
+    // navmesh 상태다(null이면 다시 지으라는 알림이 없다). 패널보다 오래 산다.
+    ShellNavigationState* navigation = nullptr;
     // 지금 viewport를 아는 곳이다(null이면 배치가 이 패널을 모른다 — 원점).
     LevelViewportTracker* tracker = nullptr;
     // viewport 값 저장이다(Realtime·노출 — null이면 저장하지 않고 UE 기본값으로 시작한다).
@@ -216,6 +219,13 @@ public:
 
     // 보이는 다시 구우라는 알림이다(숨었으면 빈 글 — 시험).
     StringView LightingNoticeText() const noexcept;
+
+    // 보이는 navmesh를 다시 지으라는 알림이다(숨었으면 빈 글 — 시험).
+    StringView NavigationNoticeText() const noexcept;
+
+    // 두 알림의 바탕 상자다(Initialize 뒤 늘 있다 — 시험).
+    const ui::Element* LightingNotice() const noexcept;
+    const ui::Element* NavigationNotice() const noexcept;
 
     // 보기 모드 범례다(Initialize 뒤 늘 있다 — 시험).
     const LevelViewportLegendView* Legend() const noexcept {
@@ -443,6 +453,8 @@ private:
     void UpdateHint() noexcept;
     // 왼쪽 위의 "LIGHTING NEEDS TO BE REBUILT"를 맞춘다(Docs/Design/Ignis 14.16.7절).
     void UpdateLightingNotice() noexcept;
+    // 그 아랫줄의 "NAVMESH NEEDS TO BE REBUILT"를 맞춘다(Docs/Design/Navigation 15.7절).
+    void UpdateNavigationNotice() noexcept;
     void OnViewChanged() noexcept;
     // 보기 모드를 셸에 알리고 범례를 맞춘다(Docs/Design/Ignis 14.19.7절).
     void UpdateLightingView() noexcept;
@@ -509,6 +521,9 @@ private:
     // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;
     SharedPtr<ui::Frame> lightingNoticeBox_;
+    // navmesh 알림 글과 그 바탕 상자다.
+    SharedPtr<ui::TextLabel> navigationNotice_;
+    SharedPtr<ui::Frame> navigationNoticeBox_;
     SharedPtr<LevelViewportLegendView> legend_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
@@ -525,6 +540,8 @@ private:
     DelegateHandle unbuiltChanged_{};
     // texel 상태가 있는지 바뀐 알림 구독이다(args_.lightingViews가 있을 때).
     DelegateHandle texelStatesChanged_{};
+    // navmesh를 다시 지으라고 알려야 하는지 바뀐 알림 구독이다(args_.navigation이 있을 때).
+    DelegateHandle needsNavigationChanged_{};
     // 보이는 안내 글이다(null이면 숨음).
     const TextLiteral* hintShown_ = nullptr;
     bool initialized_ = false;

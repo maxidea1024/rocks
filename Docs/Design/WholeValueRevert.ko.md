@@ -1,12 +1,12 @@
 # 값 통째 되돌리기 (B9n7·B9n8)
 
-기준일: 2026-12-31, 개정 2(교차 검증 셋 반영 — 7절). 구현 전이다.
+기준일: 2027-01-01, 개정 3(B9n7 구현 — 3.7절과 4절을 코드에 맞춤). B9n7은 구현했고 네이티브 빌드와 시험 실행은 아직이다. B9n8은 구현 전이다. 개정 2(2026-12-31)는 교차 검증 셋을 반영했다(7절).
 
 배열·정적 배열·Set·Map·InstancedStruct·PropertyBag을 기준 값(클래스 기본값, 프리팹 원형 값)으로 되돌리는 방법을 정한다. 리플렉션 보강 [28.6절](ReflectionExtensions.ko.md)의 B9n5·B9n6 다음 단계다. 되돌리기 계획의 바깥 규칙(경로, 참조 풀기, setter)은 [Prefab 13.8.2절](Prefab/10-Pf4Override.ko.md)이 정한 그대로다.
 
 ## 1. 문제
 
-지금 되돌리기는 기준 값을 원소마다 경로 연산으로 펼친다. 펼칠 수 있는 원소는 단일 값뿐이라 아래 값은 `Unsupported`로 거부한다.
+이 절은 B9n7 전의 동작이다. 되돌리기는 기준 값을 원소마다 경로 연산으로 펼쳤다. 펼칠 수 있는 원소는 단일 값뿐이라 아래 값은 `Unsupported`로 거부한다.
 
 | 값 | `PlanRevertTo`(인스펙터, 프리팹 되돌리기, 제자리 갱신) | `PlanRevert`(`asset-set`의 reset, 클래스 기본값 편집) |
 |---|---|---|
@@ -72,7 +72,7 @@ payload는 저장 형식 그대로이고, 필드 codec은 이미 모든 종류�
 
 1. **상자에 담을 수 있나.** 원소·값이 강한 참조이거나, 담은 struct의 `ContainsStrongReference` 또는 `ContainsReferenceArray`가 참이면 `Unsupported`다(B9n8). 복사할 수 없는 NATIVE 멤버를 담은 값도 `Unsupported`이고, 이것은 B9n8 뒤에도 남는다.
 2. **decode 1단계.** 값 없이 payload 전체를 검증한다. **타입 함수표의 codec**(최상위는 `RuntimeFieldOps::decode`, 멤버는 `RuntimeStructFieldOps::decode`)을 트랜잭션과 대상 없이 부른다. 상자 함수를 쓰지 않으므로 상자에 담을 수 없는 값도 검증할 수 있고, B9n8이 이 단계를 그대로 쓴다. 참조는 `RevertReferenceResolver`로 풀어 기록한다. resolver가 없는데 0이 아닌 번호가 오면 지금처럼 InvalidArgument다.
-3. **원소 수 상한.** 그래프 읽기는 필드의 `MaxElements`를 보지 않지만 저장은 넘으면 실패한다. 되돌리기가 보지 않으면 되돌린 객체를 저장할 수 없게 된다. 지금 계약대로 `CapacityExceeded`로 거부한다. codec은 컨테이너마다 `AddElements(count)`를 한 번 부르므로, 되돌리기 문맥이 거기서 지금 필드의 상한과 대조한다(안쪽 컨테이너 포함).
+3. **원소 수 상한.** 그래프 읽기는 필드의 `MaxElements`를 보지 않지만 저장은 넘으면 실패한다. 되돌리기가 보지 않으면 되돌린 객체를 저장할 수 없게 된다. 지금 계약대로 `CapacityExceeded`로 거부한다. codec은 컨테이너마다 `AddElements(count)`를 한 번 부르므로, 되돌리기 문맥이 거기서 지금 필드의 상한과 대조한다(안쪽 컨테이너 포함). 바이트 배열(`Array<uint8>`)은 원소 누계에 세지 않아 `AddElements`를 부르지 않는다. 그래서 읽기 전에 `CheckByteArray(count)`를 따로 부르고 같은 상한과 대조한다.
 4. **대상 형식이 없음.** 담긴 struct가 등록되지 않았거나, 묶음 서술의 형식이 없거나, 생성 스레드 밖이라 묶음 배치를 만들 수 없으면 `Unsupported`로 바꾼다(B9n5와 같다). 제자리 갱신은 `Unsupported`일 때만 다시 spawn하고 다른 오류는 갱신을 실패시킨다. 등록되지 않은 `ClassRef`도 `NotFound`를 내므로, 문맥이 InstancedStruct 형식과 묶음 배치를 여는 두 함수에서 실패한 까닭을 기록해 가른다. `ClassRef`의 `NotFound`는 지금처럼 그대로 돌려준다.
 
 decode 정책은 지금 되돌리기와 같은 기본값(모두 Reject)이다.
@@ -124,7 +124,7 @@ decode 문맥은 `PartialRecord.cpp`의 `PartialDecodeContext`를 비공개 헤�
 
 ### 3.7 `asset-set`에서 reset과 대입을 함께 줄 때
 
-지금 대입은 reset 전 객체로 한 번 검사하고 reset 뒤에 다시 준비한다. 컨테이너가 reset되면 원소 수가 달라지므로 `--reset=items`와 `items[2].x=1`을 함께 주면 검사는 지나고 쓰다가 실패할 수 있다. reset하는 컨테이너 안쪽 경로의 대입은 쓰기 전에 InvalidArgument로 거부한다. 같은 단위의 reset과 대입을 함께 거부하는 지금 규칙과 같다.
+`--reset=items`와 `items[2].x=1`을 함께 주면 쓰기 전에 InvalidArgument로 거부한다. 코드는 고치지 않는다. 배열 원소의 대입은 override 단위가 배열 필드 통째라, 같은 단위의 reset과 대입을 함께 거부하는 규칙(`UnitsOverlap`)에 이미 걸린다. 개정 2는 이 대입이 검사를 지난다고 잘못 적었다. 시험만 더한다.
 
 ### 3.8 프리팹
 
@@ -149,24 +149,28 @@ decode 문맥은 `PartialRecord.cpp`의 `PartialDecodeContext`를 비공개 헤�
 
 - ObjectSerialization `ClassDefaultsRevert_WholeValue*`
   - `StructArray`: 원소 수가 늘고 줄 때, 원소 안 struct·배열·Map·문자열·Name·enum, 기준이 빈 배열.
-  - `EveryKind`: struct 값 Map, 정적 배열(단일 값·struct), InstancedStruct·PropertyBag·weak 참조 원소, 비지 않은 InstancedStruct, Atomic struct와 `Optional<struct>` 안쪽의 배열. 되돌린 뒤 다시 encode한 byte가 기준 payload와 같다.
+  - `EveryKind`(원소 안 ReadOnly 멤버도 기준 값이 된다): struct 값 Map, 정적 배열(단일 값·struct), InstancedStruct·PropertyBag·weak 참조 원소, 비지 않은 InstancedStruct, Atomic struct와 `Optional<struct>` 안쪽의 배열. 되돌린 뒤 다시 encode한 byte가 기준 payload와 같다.
   - `StartsFromDefault`: 형식이 같은 InstancedStruct·묶음·정적 배열에서 payload에 없는 멤버와 Transient 멤버가 옛 값이 아니라 기본값이다.
   - `KeepsNetIds`: 복제 배열을 되돌려도 새 원소가 전에 쓴 ID를 받지 않는다.
-  - `IsAtomic`: 할당 실패 지점마다, 원소 hook 거부(InvalidArgument·`StructValidation`), 분리 뒤 변경에서 값이 그대로다. `Optional<struct>`도 반쯤 채워지지 않는다.
-  - `Boxed`: hook struct·setter 필드·getter 필드·객체 밖 필드(최상위 자신과 안쪽)의 struct 배열. 통지와 setter 호출은 한 번이다.
+  - `PropertyBags`: 묶음 원소 배열과 struct 배열을 담은 묶음.
+  - `IsAtomic`: 할당 실패 지점마다 값이 그대로다. `Optional<struct>`도 반쯤 채워지지 않는다. 분리 뒤 변경(Busy)은 적용 한 번 안에 다른 쓰기를 끼울 자리가 없어 시험하지 않는다.
+  - `PlanAllocationFailures`: 계획의 할당 실패 지점마다 OutOfMemory이고 계획이 빈다.
+  - `HookRejects`: 배열만 되돌려 hook이 거부하면 InvalidArgument·`StructValidation`이고 값이 그대로다. struct 통째면 된다.
+  - `Boxed`: setter 필드·getter 필드의 struct 배열. 통지와 setter 호출은 한 번이다. 객체 밖 필드(최상위 자신과 안쪽)는 `ExternalFieldRevert_StructArrays`이고 host 확정이 한 번이다.
   - `PlanIsReusable`: 계획 하나를 객체 둘에 쓰고 두 번 쓴다(InstancedStruct·Name·weak 참조 포함).
-  - `Rejections`: Registry 컨테이너와 강한 참조를 담은 정적 배열, 등록되지 않은 담긴 struct, 생성 스레드 밖의 새 묶음 배치는 Unsupported, 잘린 payload는 CorruptData, 바깥·안쪽 `MaxElements` 초과는 CapacityExceeded. 모두 아무것도 쓰지 않는다.
+  - `Rejections`: 등록되지 않은 담긴 struct와 ReadOnly 배열은 Unsupported, 잘린 payload는 CorruptData, 바깥·안쪽 `MaxElements` 초과는 CapacityExceeded, resolver 없는 참조 번호는 InvalidArgument. 모두 아무것도 쓰지 않는다. 생성 스레드 밖의 새 묶음 배치는 같은 갈래(문맥이 배치 열기 실패를 기록)라 따로 시험하지 않는다.
+  - `ByteArrayLimit`: 바이트 배열의 상한 초과는 필드 자신과 안쪽 멤버 모두 CapacityExceeded이고, 상한까지는 된다.
+  - `RejectsStrongReferences`: Registry 컨테이너 셋과 강한 참조를 담은 정적 배열은 Unsupported. `BesideStrongReference`: 강한 참조 멤버 옆의 배열은 된다.
   - `MigratesElements`: 옛 버전 원소가 마이그레이션을 거친다.
-  - `ReadOnlyMembers`: 원소 안 ReadOnly 멤버도 기준 값이 되고, ReadOnly 배열 자신은 거부한다.
   - `ClassDefault`: `PlanRevert`로 배열·Set·Map·정적 배열이 되돌아가고, 기본값과 같으면 바뀌지 않았다고 답한다. getter 필드는 늘 쓴다.
   - `LargeValue`: 그래프 기본 필드 한도를 넘는 배열도 비교하고 되돌린다.
-- AssetDatabase `AssetService_SetReset`: 컨테이너 reset이 저장된다. reset한 컨테이너 안쪽 대입은 거부하고 파일은 그대로다.
+- AssetDatabase `AssetService_ResetContainer`: 컨테이너 reset이 저장된다. reset한 컨테이너 안쪽 대입은 거부하고 파일은 그대로다.
 - PrefabEditor
   - `PrefabOverride_RevertStructArray`: 수집 → 되돌리기 → 빈 수집. 원소 안 `SoftEntityId`가 인스턴스 ID가 되고, 지운 Actor를 가리키면 비고, InstancedStruct 안의 값도 바뀐다.
   - `PrefabInPlace_StructArray`: 다시 spawn하지 않고 handle이 그대로다. 00ae67af5b의 `PrefabInPlace_PackedArrayRespawns`는 `PrefabInPlace_PackedArray`로 되돌리고 제자리 갱신을 기대한다.
 - EditorBackend `ResetToDefault_TargetsUndoAndRejections`: struct 배열 되돌리기와 undo·redo.
 - Inspector `Inspector_ResetFailureIsShown`: 실패에 알림 하나, 거부는 까닭 이름, 일부 성공 문구, Conflict에는 없음.
-- 기대를 바꾸는 시험: `ClassDefaultsRevertTests`에서 컨테이너 거부를 단언하는 곳과 지운 연산 종류를 단언하는 곳, 위 `AssetService_SetReset`과 `ResetToDefault_TargetsUndoAndRejections`의 거부.
+- 기대를 바꾸는 시험: `ClassDefaultsRevertTests`에서 컨테이너 거부를 단언하는 곳과 지운 연산 종류를 단언하는 곳, `AssetService_SetReset`과 `ResetToDefault_TargetsUndoAndRejections`의 거부.
 - 측정: 원소 1만 개 × 멤버 10개 배열의 계획·적용 시간과 메모리를 같은 수의 단일 값 배열(고치기 전과 뒤)과 함께 적는다.
 
 ## 5. B9n8 — 강한 참조를 담은 값
@@ -187,7 +191,7 @@ UE는 이 값도 되돌리므로 끝까지 해야 한다. 상자는 강한 참�
 
 ## 6. 함께 고칠 문서
 
-구현과 같은 커밋에서 고친다. 그때까지 아래 문서는 지금 코드를 설명한다.
+B9n7과 함께 고쳤다.
 
 - [리플렉션 보강 28.6절](ReflectionExtensions.ko.md) B9n5의 재생 연산과 "재생하지 못하는 멤버".
 - [Prefab 13.8.2절](Prefab/10-Pf4Override.ko.md)의 연산 종류와 컨테이너 거부, [16장](Prefab/16-Pf7bInPlace.ko.md) C3.
@@ -209,5 +213,7 @@ UE는 이 값도 되돌리므로 끝까지 해야 한다. 상자는 강한 참�
 - `Optional<struct>`를 상자 하나로 묶는다(3.1).
 - `asset-set`의 reset과 안쪽 대입을 거부한다(3.7).
 - 알림 문구에서 짐작한 까닭을 뺐다(3.9).
+
+구현 리뷰(2027-01-01)에서 고친 것: 바이트 배열이 `MaxElements`를 지나치던 것(3.3-3), 준비나 기대값이 틀린 시험 셋.
 
 받아들이지 않은 것: 계획할 때 임시 상자에 끝까지 decode해 hook 거부를 미리 찾자는 제안. 모든 되돌리기의 비용이 두 배가 되는데, 막는 것은 원형 값 자체가 hook을 어기는 드문 경우뿐이고 B9n6도 같은 한계를 둔다.

@@ -160,9 +160,11 @@ public:
             result.shape = RunShape::Text;
         } else if (name == "Result" && entry.argumentCount == 1) {
             result.shape = RunShape::Result;
-        } else if ((name == "Array" || name == "Set") && entry.argumentCount == 1) {
+        } else if ((name == "Array" || name == "Set" || name == "NetArray" || name == "NetList" ||
+                    name == "NetSet") &&
+                   entry.argumentCount == 1) {
             result.shape = RunShape::Container;
-        } else if (name == "Map" && entry.argumentCount == 2) {
+        } else if ((name == "Map" || name == "NetMap") && entry.argumentCount == 2) {
             result.shape = RunShape::Container;
         }
 
@@ -404,9 +406,7 @@ public:
         const RunType key = TypeOf(c_->TypeArguments()[entry.firstArgument], true);
         const RunType value =
             map ? TypeOf(c_->TypeArguments()[entry.firstArgument + 1], true) : key;
-        out.Append(buffer->kind == VmBufferKind::Array ? "[" : "{");
-        const uint32 stride = uint32(buffer->keySlots) + buffer->valueSlots;
-        const uint64* slots = reinterpret_cast<const uint64*>(buffer->Bytes());
+        out.Append(VmIsList(buffer->kind) ? "[" : "{");
         auto part = [&](const RunType& part, const uint64* at, uint32 count) noexcept {
             if (IsBuffer(part)) {
                 FormatValue(out, part,
@@ -416,10 +416,10 @@ public:
             }
         };
         for (uint32 element = 0; element < buffer->count; ++element) {
-            const uint64* at = slots + uint64(element) * stride;
+            const uint64* at = VmContainerElement(buffer, element);
             out.Append(element == 0 ? "" : ", ");
-            if (buffer->kind == VmBufferKind::Array) {
-                part(value, at, buffer->valueSlots);
+            if (VmIsList(buffer->kind)) {
+                part(value, at + buffer->keySlots, buffer->valueSlots); // NetArray는 ID 뒤
             } else if (buffer->kind == VmBufferKind::Set) {
                 part(key, at, buffer->keySlots);
             } else {
@@ -429,7 +429,7 @@ public:
             }
         }
 
-        out.Append(buffer->kind == VmBufferKind::Array ? "]" : "}");
+        out.Append(VmIsList(buffer->kind) ? "]" : "}");
     }
 
     // text를 따옴표와 escape로 쓴다(문자열 값·로그 기록).

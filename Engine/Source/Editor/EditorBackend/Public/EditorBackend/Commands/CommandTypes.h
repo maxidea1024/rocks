@@ -74,6 +74,9 @@ enum class CommandIssue : uint8 {
     InvalidValue,
     // 문서 고유 검증(EditDocument::CheckEdit).
     DocumentRule,
+    // 대상이 레벨에 놓은 prefab 인스턴스의 객체다(IsPlacedPrefabObject). 아직 레벨에서 고칠 수
+    // 없다.
+    PlacedPrefab,
 };
 
 // 명령 머리다(18.5절). transactionId가 0이면 명령이 자기 범위를 연다(열린 Transaction이 있으면 그

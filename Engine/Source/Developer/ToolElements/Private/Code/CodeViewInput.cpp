@@ -49,6 +49,12 @@ const StyleBrush* CodeView::FocusOutlineBrush() const noexcept {
 void CodeView::OnFocusReceived(uint32 user) noexcept {
     // 문맥 메뉴에서 돌아오는 초점이다. 초점을 잃은 적이 없는 것처럼 둔다(22.7a절).
     if (contextMenu_.IsOpen() && focused_) {
+        // 메뉴가 초점을 쥔 동안에는 텍스트 입력의 주인이 바뀌어도 알림을 받지 못했다.
+        const bool allowed = static_cast<bool>(FindTextInputService(user));
+        if (allowed || textInput_) {
+            OnTextInputOwnerChanged(user, allowed);
+        }
+
         return;
     }
 
@@ -98,6 +104,26 @@ void CodeView::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept {
             service->Deactivate(*this);
         }
 
+        return;
+    }
+
+    if (!textInput_) {
+        ActivateTextInput();
+    }
+}
+
+void CodeView::OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    if (!allowed) {
+        // 초점을 잃을 때처럼 만들던 글자를 확정하고 끈다. 초점은 그대로다.
+        if (auto service = Move(textInput_)) {
+            service->Deactivate(*this);
+        }
+
+        EndComposition();
         return;
     }
 

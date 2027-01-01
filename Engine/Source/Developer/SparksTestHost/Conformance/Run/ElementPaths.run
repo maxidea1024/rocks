@@ -1,0 +1,16 @@
+# Writes inside an element (SL 4.4, SparksBytecode 3.1a): 'Points[i].X = v', 'Grid[i][j] = v' and 'Lists[k].Add(v)' change
+# the element in its container; copies made before keep their value, the key is evaluated once, and a missing element is an
+# 'IndexOutOfRange' fault.
+SetAxis(1, 9.0) -> [(1, 2, 3), (13, 9, 6)] (40 steps)
+SetAxis(2, 9.0) -> fault IndexOutOfRange at 14:5 (25 steps)
+SetCount(0) -> [21, 20] (108 steps)
+SetCount(1) -> [10, 21] (108 steps)
+SetCount(-1) -> fault IndexOutOfRange at 21:5 (54 steps)
+SetNested(1, 0) -> [[1, 2], [9, 4, 8]] (36 steps)
+SetNested(1, 2) -> fault IndexOutOfRange at 29:5 (22 steps)
+SetNested(2, 0) -> fault IndexOutOfRange at 29:5 (22 steps)
+SetDeep() -> "0 2 6 2.0" (205 steps)
+SetNamed("b") -> {"a": [1], "b": [7]} (25 steps)
+SetNamed("c") -> fault IndexOutOfRange at 48:5 (18 steps)
+KeepsCopy() -> "1 2" (73 steps)
+KeyOnce() -> [0, 2, 7] (179 steps)

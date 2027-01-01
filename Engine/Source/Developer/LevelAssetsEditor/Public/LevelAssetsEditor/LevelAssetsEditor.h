@@ -132,6 +132,10 @@ struct LevelPlacementTypesHook {
     // 등록한 클래스만 남긴다 — 클래스가 아닌 Guid가 섞여도 된다). null이면 고른 클래스가 없다.
     Result<void> (*collectClassUses)(Allocator& allocator, const InstancedStruct<>& element,
                                      Array<Guid>& out) noexcept = nullptr;
+    // element가 펼치는 에셋(prefab과 더한 중첩 prefab)을 out 끝에 더한다. 그 에셋이 만드는 클래스는
+    // 위의 둘에 없다. 쿠킹하지 않는 Tryout이 그 클래스를 따로 모은다. null이면 펼치는 에셋이 없다.
+    Result<void> (*collectSources)(const InstancedStruct<>& element,
+                                   Array<AssetId>& out) noexcept = nullptr;
 };
 
 // 레벨 저장이 배치 원소 타입의 노드 타입 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
@@ -179,6 +183,14 @@ ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelPlacementClassUses(Allocator& allocator, const AssetTypeHookTable* table,
                                TypeRegistry& types, Span<const InstancedStruct<>> placements,
                                Array<TypeId>& out) noexcept;
+
+// placements의 원소마다 hook의 collectSources를 불러 펼치는 에셋을 out에 합친다(out은 들어올 때
+// 비우지 않고, 나갈 때 id 순·중복 없음이다). hook이 없는 타입은 건너뛴다(경고는
+// CollectLevelPlacementTypes가 남긴다). 오류: hook의 오류(Error 로그), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementSources(const AssetTypeHookTable* table,
+                             Span<const InstancedStruct<>> placements,
+                             Array<AssetId>& out) noexcept;
 
 // types를 TypeId 순·중복 없이 맞춘다.
 ROCKS_LEVELASSETSEDITOR_API void SortLevelTypes(Array<TypeId>& types) noexcept;

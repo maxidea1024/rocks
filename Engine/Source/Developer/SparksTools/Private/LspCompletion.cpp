@@ -67,7 +67,7 @@ enum class LspPlace : uint8 {
 enum class LspMembers : uint8 {
     All,           // 인스턴스 멤버 전부
     Fields,        // 필드
-    ChangedFields, // `Changed`가 있는 필드(`on F.G.Changed`)
+    ChangedFields, // `Changed`가 있는 필드(`on F.G.Changed`·`on F.G.ItemAdded`)
     Events,        // 이벤트 전부(Sparks·엔진·언어·확장)
     EngineEvents,  // 엔진 이벤트와 확장 이벤트(`on this.E` — Sparks `event`는 아니다)
 };
@@ -141,6 +141,8 @@ private:
     bool IsEngineBase(uint32 symbol, LspPlace place) const noexcept;
     bool IsObjectSymbol(uint32 symbol) const noexcept;
     bool HasChanged(uint32 field) const noexcept;
+    StringView PreludeNameOf(uint32 type) const noexcept;
+    void AddFieldEvents(uint32 field) noexcept;
     bool IsVisibleExtension(uint32 symbol) const noexcept;
     bool IsVisibleLocal(uint32 symbol) const noexcept;
     uint32 EngineAncestor(uint32 type, StringView name) const noexcept;
@@ -415,12 +417,22 @@ bool LspCompletionCollector::IsObjectSymbol(uint32 symbol) const noexcept {
     return kind == SchemaTypeKind::Object || kind == SchemaTypeKind::Interface;
 }
 
-// `on 필드.Changed`를 쓸 수 있는 필드인지다: Sparks `var` 필드, schema `changed`가 있는 엔진
-// 필드(SL 3.12절 — `let` 필드·언어 멤버에는 없다).
+// prelude 타입이면 그 이름이다(`Array<int>` → `Array`). 아니면 빈 글자다.
+StringView LspCompletionCollector::PreludeNameOf(uint32 type) const noexcept {
+    const uint32 symbol = TypeSymbolOf(type);
+    return symbol != NoSymbol && SymbolAt(symbol).kind == SymbolKind::PreludeType
+               ? SymbolAt(symbol).name
+               : StringView();
+}
+
+// `on 필드.Changed`를 쓸 수 있는 필드인지다: Sparks `var` 필드, 내용이 바뀌는 `let` 복제 컨테이너
+// 필드(SL 14.5절), schema `changed`가 있는 엔진 필드(SL 3.12절 — 그 밖의 `let` 필드·언어 멤버에는
+// 없다).
 bool LspCompletionCollector::HasChanged(uint32 field) const noexcept {
     const Symbol& entry = SymbolAt(field);
     if (entry.kind == SymbolKind::Field) {
-        return (entry.flags & SymbolFlags::Let) == 0;
+        return (entry.flags & SymbolFlags::Let) == 0 ||
+               !ElementEventAt(PreludeNameOf(entry.type), 0).IsEmpty();
     }
 
     return entry.kind == SymbolKind::EngineField && compilation_.SchemaIsValid(entry.index) &&
@@ -825,7 +837,25 @@ void LspCompletionCollector::AddPathType(uint32 path, LspPlace place) noexcept {
     }
 }
 
-// `on |`·`on A.|`·`on A.B.|`(SL 3.12절의 원천 표).
+// 필드 자신의 이벤트다: `Changed`와 표준 복제 컨테이너의 원소 이벤트(`ItemAdded` 등).
+void LspCompletionCollector::AddFieldEvents(uint32 field) noexcept {
+    if (HasChanged(field)) {
+        AddWord(LspCompletionSource::Changed, LspChangedName, StringView(), LspItemEvent,
+                LspRankMember);
+    }
+
+    if (SymbolAt(field).kind != SymbolKind::Field) {
+        return;
+    }
+
+    const StringView type = PreludeNameOf(SymbolAt(field).type);
+    for (uint32 at = 0; !ElementEventAt(type, at).IsEmpty(); ++at) {
+        AddWord(LspCompletionSource::Changed, ElementEventAt(type, at), StringView(), LspItemEvent,
+                LspRankMember);
+    }
+}
+
+// `on |`·`on A.|`·`on A.B.|`(SL 3.12절의 소스 표).
 void LspCompletionCollector::AddHandlerPath(Span<const uint32> names) noexcept {
     const uint32 owner = EnclosingType();
     if (owner == NoSymbol || (SymbolAt(owner).flags & SymbolFlags::Lifecycle) == 0 ||
@@ -883,26 +913,20 @@ void LspCompletionCollector::AddHandlerPath(Span<const uint32> names) noexcept {
     const uint32 type = SymbolAt(field).type;
     const uint32 symbol = TypeSymbolOf(type);
     if (names.Size() == 2) {
-        // `F.G.Changed`만(F는 객체 타입 — `F.G.E`는 S0807).
+        // G 자신의 이벤트만(F는 객체 타입 — 그 밖의 `F.G.E`는 S0807).
         const uint32 inner =
             IsObjectSymbol(symbol) ? FindInChain(symbol, TokenText(names[1])) : NoSymbol;
-        if (inner != NoSymbol && LspIsFieldKind(SymbolAt(inner).kind) && HasChanged(inner)) {
-            AddWord(LspCompletionSource::Changed, LspChangedName, StringView(), LspItemEvent,
-                    LspRankMember);
+        if (inner != NoSymbol && LspIsFieldKind(SymbolAt(inner).kind)) {
+            AddFieldEvents(inner);
         }
 
         return;
     }
 
-    if (HasChanged(field)) {
-        AddWord(LspCompletionSource::Changed, LspChangedName, StringView(), LspItemEvent,
-                LspRankMember);
-    }
-
+    AddFieldEvents(field);
     // 원소가 객체인 `Array<T>`는 T의 이벤트, 객체 타입은 그 이벤트와 `Changed`가 있는 필드, 그 밖은
     // 그 타입의 언어 이벤트(`InputAction.Triggered`).
-    if (symbol != NoSymbol && SymbolAt(symbol).kind == SymbolKind::PreludeType &&
-        SymbolAt(symbol).name == LspArrayTypeName) {
+    if (PreludeNameOf(type) == LspArrayTypeName) {
         const TypeEntry& entry = compilation_.Types()[type];
         const uint32 element =
             entry.argumentCount == 0 ? NoType : compilation_.TypeArguments()[entry.firstArgument];

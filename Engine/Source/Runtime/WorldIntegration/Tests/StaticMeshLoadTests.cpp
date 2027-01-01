@@ -1,3 +1,4 @@
+#include "NavigationNoticeRecorder.h"
 #include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -1228,12 +1229,14 @@ struct LoadRig {
     // Game World를 만들고 시작한다. withLoader면 ComponentAssetLoader를 넣고, bind면 manager에
     // 묶는다. withPhysics면 물리 장면(PhysicsWorldSubsystem)과 재질 해석 접점
     // (BodyMaterialResolverSubsystem)도 넣는다(loader와 함께만).
-    bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false) noexcept {
+    // 편집 World는 시작하지 않는다.
+    bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false,
+                    WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = "MeshLoads";
         desc.context = {0x4d4c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         desc.outerSubsystems = outer;
         if (withLoader) {
             usize count = withPhysics ? 3 : 1;
@@ -1263,7 +1266,7 @@ struct LoadRig {
             return false;
         }
 
-        return world->BeginPlay().IsOk();
+        return kind == WorldKind::Editor || world->BeginPlay().IsOk();
     }
 
     ComponentAssetLoader* Loader() const noexcept {
@@ -1683,6 +1686,42 @@ TEST(MeshLoad_ReplaceDiscardsStaleNotice) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+// Docs/Design/Navigation 15.4절: 읽는 중인 메시를 바꾸면 편집 World의 navigation에 앞 메시를
+// 버린다고 먼저 알린다. 다 읽은 메시를 바꿀 때와 게임 World에서는 그 알림이 없다.
+TEST(MeshLoad_ReplacingALoadTellsNavigation) {
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        rocks::test::navigation_notice::NavigationNoticeRecorder navigation;
+        LoadRig rig;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, false, kind));
+        REQUIRE(rig.world->SetNavigationSystem(&navigation));
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn(MeshA, actor, mesh));
+        const auto waits = [&]() noexcept {
+            auto pending = rig.world->With<PrimitiveComponent>(
+                mesh, [](const PrimitiveComponent& primitive) noexcept {
+                    return primitive.IsNavigationGeometryPending();
+                });
+            return pending && pending.Value();
+        };
+        CHECK(waits());
+        navigation.Clear();
+        REQUIRE(rig.SetMesh(mesh, MeshB));
+        CHECK(navigation.pendingChanges == (kind == WorldKind::Editor ? 1u : 0u));
+
+        navigation.Clear();
+        REQUIRE(rig.Settle());
+        CHECK(!waits());
+        CHECK(navigation.dataChanges > 0u);
+        CHECK(navigation.pendingChanges == 0u);
+
+        navigation.Clear();
+        REQUIRE(rig.SetMesh(mesh, MeshC));
+        CHECK(waits());
+        CHECK(navigation.pendingChanges == 0u);
+    }
+}
+
 // 33.7절 10(ERD168): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
 // 새 메시를 요청한다. 같은 값 편집은 요청하지 않고, undo로 돌아가면 옛 메시를 다시 요청한다.
 TEST(MeshLoad_EditRequestsNewMesh) {

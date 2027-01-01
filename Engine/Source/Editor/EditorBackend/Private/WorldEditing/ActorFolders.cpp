@@ -19,6 +19,7 @@
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/ActorFolderSources.h>
 #include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <World/Actor.generated.h>
@@ -318,6 +319,13 @@ CommandResult GatherSources(const ActorFolderTarget& target, const ActorFolderTr
         if (script.Value()) {
             CommandResult rejected = FolderRejected(target, CommandIssue::InvalidTarget);
             rejected.targetIndex = static_cast<uint32>(index);
+            return rejected;
+        }
+
+        if (IsPlacedPrefabObject(world, actors[index])) {
+            CommandResult rejected = FolderRejected(target, CommandIssue::PlacedPrefab);
+            rejected.targetIndex = static_cast<uint32>(index);
+            target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
             return rejected;
         }
     }
@@ -722,7 +730,10 @@ CommandResult ActorFolders::Delete(const ActorFolderTarget& target, uint64 revis
 
     const ObjectHandle level = FolderLevel(target);
     target.world->ForEachActor([&](ObjectHandle actor) noexcept {
-        if (!planned || target.world->IsPendingDestroy(actor)) {
+        // prefab 인스턴스의 Actor는 아직 고칠 수 없다. 그것 때문에 폴더를 지우지 못하면 안 되므로
+        // 건너뛴다. 없는 폴더를 가리키는 Actor는 맨 위에 보인다.
+        if (!planned || target.world->IsPendingDestroy(actor) ||
+            IsPlacedPrefabObject(*target.world, actor)) {
             return;
         }
 
