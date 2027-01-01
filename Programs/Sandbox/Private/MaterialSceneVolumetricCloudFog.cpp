@@ -455,8 +455,8 @@ void SceneFogDepthWeights(const VolumetricCloudSceneReadback& late,
 // 색·앞 깊이에 그 픽셀 방향 안개를 덮는다. 넷이 모두 구름(투과율 < 0.99)인 픽셀만 본다(상자 텍셀은
 // 구름이 없다 — 하늘 픽셀이라 픽셀 거리는 넷의 추적 깊이 최댓값이다). min/max 합성(44.5g절
 // VC8c)은 갈래를 SceneFogBranchMinMax로 정하고, 깊이 가중 갈래(VC8c 9·19)는 넷의 색을 픽셀
-// 거리까지로 맞춰(SceneFogComposeAt) SceneFogDepthWeights로 평균하며, 같은 가중의 앞 깊이(픽셀
-// 거리까지)로 이 픽셀에서 안개를 덮는다.
+// 거리까지로 맞춰(SceneFogComposeAt) SceneFogDepthWeights로 평균하며, 같은 가중에 덮개(1 −
+// 투과율)를 곱해 평균한 앞 깊이(픽셀 거리까지)로 이 픽셀에서 안개를 덮는다.
 SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSceneReadback& late,
                                       const VolumetricCloudSceneReadback& background) noexcept {
     SceneFogResult result;
@@ -540,6 +540,7 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
 
             double rgbt[4] = {};
             double frontKm = 0.0;
+            double cover = 0.0;
             const double fogX = x + 0.5;
             const double fogY = y + 0.5;
             for (rocks::uint32 corner = 0; corner < 4; ++corner) {
@@ -554,11 +555,15 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
                 rgbt[1] += weights[corner] * cloud.y;
                 rgbt[2] += weights[corner] * cloud.z;
                 rgbt[3] += weights[corner] * cloud.w;
-                frontKm += weights[corner] * SceneFogHalf(late.reconstructDepth, texel * 2);
+                const double cornerKm = SceneFogHalf(late.reconstructDepth, texel * 2);
+                const double cornerCover = weights[corner] * (1.0 - cloud.w);
+                frontKm += weighted ? cornerCover * rocks::math::Min(cornerKm, pixelKm)
+                                    : weights[corner] * cornerKm;
+                cover += cornerCover;
             }
 
             if (weighted) {
-                frontKm = rocks::math::Min(frontKm, pixelKm);
+                frontKm = cover > 0.0 ? frontKm / cover : pixelKm;
             }
 
             if (!(rgbt[3] < SceneFogCloudTransmittance)) {
