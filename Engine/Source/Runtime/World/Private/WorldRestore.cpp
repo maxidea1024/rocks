@@ -72,6 +72,8 @@ Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;
+    // 없는 동안 스크립트를 다시 올려 선언 부분이 사라졌어도 나머지를 되살린다.
+    options.skipMissingSubobjects = true;
     options.deferredEvents = onLoaded.deferredEvents;
     if (onLoaded.limits != nullptr) {
         options.limits = *onLoaded.limits;
@@ -91,6 +93,11 @@ Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
             }
 
             for (usize index = 1; index < nodes.Size(); ++index) {
+                // 클래스에서 사라져 건너뛴 선언 부분의 자리는 null이다.
+                if (nodes[index].IsNull()) {
+                    continue;
+                }
+
                 if (auto member = transaction.JoinCluster(nodes[index], target); !member) {
                     return member;
                 }
@@ -236,6 +243,8 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;
+    // 없는 동안 스크립트를 다시 올려 선언 부분이 사라졌어도 나머지를 되살린다.
+    options.skipMissingSubobjects = true;
     options.deferredEvents = onLoaded.deferredEvents;
     if (onLoaded.limits != nullptr) {
         options.limits = *onLoaded.limits;

@@ -1222,19 +1222,23 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         // 삭제 건너뛰기(skipNodes — Docs/Design/Prefab 13.5절 P4-D5): 표지 노드와 Outer가 삭제로
         // 건너뛴 노드인 노드. 진단은 내지 않는다(호출자가 고른 것이다). 선언 subobject 노드를 직접
         // 표지하면 InvalidArgument다(소유 객체가 늘 만든다 — 소유 노드를 표지한다).
-        if (options.skipNodes.Size() != 0) {
-            LoadNode& node = nodes[index];
-            const bool marked = options.skipNodes[index] != 0;
+        // 사라진 선언 subobject(skipMissingSubobjects)의 자손도 이 길로 건너뛴다.
+        const auto remove = [&]() noexcept {
+            nodes[index].skipped = true;
+            nodes[index].removed = true;
+            data.envelope.anyRemoved = true;
+            identity.Skip(nodes[index]);
+        };
+        {
+            const LoadNode& node = nodes[index];
+            const bool marked = options.skipNodes.Size() != 0 && options.skipNodes[index] != 0;
             if (marked && node.kind == NodeKindDeclaredSubobject) {
                 return Output::Failure(ErrorCode::InvalidArgument);
             }
 
             if (marked ||
                 (node.outer != 0 && node.outer <= index && nodes[node.outer - 1].removed)) {
-                node.skipped = true;
-                node.removed = true;
-                data.envelope.anyRemoved = true;
-                identity.Skip(node);
+                remove();
                 continue;
             }
         }
@@ -1274,7 +1278,23 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         }
 
         if (auto resolved = ResolveDeclaredSubobjectNode(nodes, index); !resolved) {
-            return Output::Failure(resolved.Error());
+            // InvalidArgument는 표에 그 항목이 없을 때만 온다(손상은 CorruptData다).
+            if (!options.skipMissingSubobjects || resolved.Error() != ErrorCode::InvalidArgument) {
+                return Output::Failure(resolved.Error());
+            }
+
+            remove();
+            if (options.hooks != nullptr) {
+                FieldDiagnostic diagnostic;
+                diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
+                diagnostic.objectIndex = static_cast<uint32>(index);
+                diagnostic.value = UnknownNodeSkippedSubobject;
+                if (auto reported = options.hooks->Report(diagnostic); !reported) {
+                    return Output::Failure(reported.Error());
+                }
+            }
+
+            continue;
         }
 
         auto decoded = DecodeNode(allocator, types, nodes[index], static_cast<uint32>(index),
