@@ -82,6 +82,9 @@ bool BuildRequests(render::ShaderSet& set,
             return false;
         }
 
+        // 상수를 읽는 셰이더(tone map, 텍스처 보기)는 그 크기를 적어야 장치가 받는다.
+        request.Value().state.drawConstantBytes =
+            set.BindingLayout(entry.Value())->rootConstantBytes;
         requests[index] = request.Value();
     }
 
