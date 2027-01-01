@@ -24,6 +24,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlantProfile::radii",
+      "id": "99b47dd2a334405a80eaca7d788e4408",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantAgeSenescenceSettings::age",
       "id": "8990535f3132425891a71d3807664ec9",
       "aliases": [],
@@ -502,6 +509,41 @@
       "kind": "field",
       "name": "rocks::plant::PlantDirectionalSettings::splitRandomAngle",
       "id": "a9e1b53bb17b4b0882805f95e135b164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::lastGeneration",
+      "id": "d11f03c604bb4bccb02365db5dfd4667",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::midpoint",
+      "id": "3a87053d54154be4b2f419ccd93e0aa6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::strength",
+      "id": "bd3f92526a59433bbf6716d399f54f60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::texture",
+      "id": "b39b67bcc7054869b25fe99096719122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDisplacementSettings::uvScale",
+      "id": "c58f60267ccf4bf3b44015ba0c92ceee",
       "aliases": [],
       "retired": false
     },
@@ -1487,8 +1529,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantMeshBuilderSettings::displacement",
+      "id": "6dbec1109acf4e188a528d3937cd27d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantMeshBuilderSettings::materials",
       "id": "7f38080dc87642c78329a7067c117696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantMeshBuilderSettings::profile",
+      "id": "9535621c1f9d4ed89db7ba4832e8a1d7",
       "aliases": [],
       "retired": false
     },
@@ -2075,6 +2131,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::falloff",
+      "id": "81783c7abd6d4c6b911f695fc69d350f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::isOnBranches",
+      "id": "d143b7631bd6467e8a4a4f3412a8f130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantProfileDetailSettings::scale",
+      "id": "2576fe7365564e8f9ccc4c29d25140ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantRadiusRampSettings::curve",
       "id": "7edb894564e94fd18263daef1a2b6c09",
       "aliases": [],
@@ -2369,6 +2446,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlantProfile",
+      "id": "d43177f2bb394bfd9b2f07f6a548b3d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantAgeSenescenceSettings",
       "id": "61df77bea1044c21a83b4808013feb5f",
       "aliases": [],
@@ -2504,6 +2588,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantDirectionalSettings",
       "id": "4e3e6814791e485e9cbc503a0f247a54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantDisplacementSettings",
+      "id": "fb41508537784171bc81973617c1118d",
       "aliases": [],
       "retired": false
     },
@@ -2812,6 +2903,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantPointScatterSettings",
       "id": "0cd7093bde084bcf8ab6e62978dd4b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantProfileDetailSettings",
+      "id": "f3f50c4a78dd418db9453672bb2504c6",
       "aliases": [],
       "retired": false
     },

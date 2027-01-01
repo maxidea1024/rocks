@@ -4,7 +4,9 @@
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <PlantGraph/Body/PlantBranchRadiusSettings.h>
+#include <PlantGraph/Body/PlantDisplacementSettings.h>
 #include <PlantGraph/Body/PlantMeshDetailSettings.h>
+#include <PlantGraph/Body/PlantProfileDetailSettings.h>
 #include <PlantGraph/Body/PlantShapingSettings.h>
 #include <PlantGraph/Body/PlantTrunkMaterialSettings.h>
 
@@ -16,11 +18,13 @@ struct ROCKS_PLANTGRAPH_API PlantMeshBuilderSettings {
     ROCKS_GENERATED_BODY()
 
     explicit PlantMeshBuilderSettings(Allocator& allocator) noexcept
-        : details(allocator), radius(allocator), shaping(allocator), materials(allocator) {
+        : details(allocator), radius(allocator), shaping(allocator), profile(allocator),
+          displacement(allocator), materials(allocator) {
     }
 
     bool HasDefaultCurves() const noexcept {
-        return details.HasDefaultCurves() && materials.HasDefaultLayer();
+        return details.HasDefaultCurves() && profile.HasDefaultCurves() &&
+               materials.HasDefaultLayer();
     }
 
     // other의 값을 모두 복사한다. 오류: 할당 실패.
@@ -35,6 +39,10 @@ struct ROCKS_PLANTGRAPH_API PlantMeshBuilderSettings {
     PlantBranchRadiusSettings radius;
     ROCKS_PROPERTY(Edit, Category = "Skeleton Shaping", FlattenStruct)
     PlantShapingSettings shaping;
+    ROCKS_PROPERTY(Edit, Category = "Profile Details", FlattenStruct)
+    PlantProfileDetailSettings profile;
+    ROCKS_PROPERTY(Edit, Category = "Displacement", FlattenStruct)
+    PlantDisplacementSettings displacement;
     ROCKS_PROPERTY(Edit, Category = "Materials", FlattenStruct)
     PlantTrunkMaterialSettings materials;
 };

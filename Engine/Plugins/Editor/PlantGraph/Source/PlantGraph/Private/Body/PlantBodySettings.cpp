@@ -224,6 +224,50 @@ PlantTrunkMaterialSettings::Validate(const PlantTrunkMaterialSettings& settings)
     return Result<void>::Success();
 }
 
+PlantProfileDetailSettings::PlantProfileDetailSettings(Allocator& allocator) noexcept
+    : falloff(allocator) {
+    MakeBodyCurve(falloff, 1.0f, 0.0f);
+}
+
+Result<void>
+PlantProfileDetailSettings::TryCopyFrom(const PlantProfileDetailSettings& other) noexcept {
+    if (auto copied = falloff.TryCopyFrom(other.falloff); !copied) {
+        return copied;
+    }
+
+    scale = other.scale;
+    isOnBranches = other.isOnBranches;
+    return Result<void>::Success();
+}
+
+Result<void>
+PlantProfileDetailSettings::Validate(const PlantProfileDetailSettings& settings) noexcept {
+    return BodySettingsResult(IsBodyValueWithin(settings.scale, 0.0f, 10.0f));
+}
+
+Result<void>
+PlantDisplacementSettings::TryCopyFrom(const PlantDisplacementSettings& other) noexcept {
+    if (auto copied = texture.TryAssign(other.texture); !copied) {
+        return copied;
+    }
+
+    strength = other.strength;
+    midpoint = other.midpoint;
+    uvScale = other.uvScale;
+    lastGeneration = other.lastGeneration;
+    return Result<void>::Success();
+}
+
+Result<void>
+PlantDisplacementSettings::Validate(const PlantDisplacementSettings& settings) noexcept {
+    const bool isValid = IsBodyValueWithin(settings.strength, -100.0f, 100.0f) &&
+                         IsBodyValueWithin(settings.midpoint, -10.0f, 10.0f) &&
+                         IsBodyValueWithin(settings.uvScale.x, -100.0f, 100.0f) &&
+                         IsBodyValueWithin(settings.uvScale.y, -100.0f, 100.0f) &&
+                         IsBodyCountWithin(settings.lastGeneration, 1, 100);
+    return isValid ? settings.texture.Validate() : BodySettingsResult(false);
+}
+
 Result<void> PlantMeshBuilderSettings::TryCopyFrom(const PlantMeshBuilderSettings& other) noexcept {
     if (auto copied = details.TryCopyFrom(other.details); !copied) {
         return copied;
@@ -234,6 +278,14 @@ Result<void> PlantMeshBuilderSettings::TryCopyFrom(const PlantMeshBuilderSetting
     }
 
     if (auto copied = shaping.TryCopyFrom(other.shaping); !copied) {
+        return copied;
+    }
+
+    if (auto copied = profile.TryCopyFrom(other.profile); !copied) {
+        return copied;
+    }
+
+    if (auto copied = displacement.TryCopyFrom(other.displacement); !copied) {
         return copied;
     }
 
@@ -250,6 +302,14 @@ Result<void> PlantMeshBuilderSettings::Validate(const PlantMeshBuilderSettings& 
     }
 
     if (auto valid = PlantShapingSettings::Validate(settings.shaping); !valid) {
+        return valid;
+    }
+
+    if (auto valid = PlantProfileDetailSettings::Validate(settings.profile); !valid) {
+        return valid;
+    }
+
+    if (auto valid = PlantDisplacementSettings::Validate(settings.displacement); !valid) {
         return valid;
     }
 
