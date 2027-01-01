@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.Build.Evaluation;
+using Microsoft.Build.Locator;
 using Microsoft.VisualStudio.SolutionPersistence.Serializer;
 using Rocks.Build.Cli;
 using Rocks.Tooling.Common;
@@ -22,6 +23,12 @@ internal static class GameProjectFilesTests
         {
             Console.WriteLine("SKIP game project files: Windows hosts only");
             return;
+        }
+
+        // Evaluate가 쓰는 MSBuild 어셈블리의 위치를 여기서 등록한다. 앞 묶음이 등록해 두었다고 기대하면 --from sdk처럼 앞을 건너뛴 실행이 실패한다.
+        if (!MSBuildLocator.IsRegistered)
+        {
+            MSBuildLocator.RegisterDefaults();
         }
 
         async Task<ProcessResult> Cli(params string[] arguments)

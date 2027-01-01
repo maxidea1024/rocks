@@ -23,6 +23,9 @@ public static class ToolchainTable
     /// <summary>고정한 clang-format 버전이다(예: <c>21.1.6</c>). 서식 검사와 MetaCompiler가 이 버전만 받는다(<see cref="IsClangFormatVersion"/>).</summary>
     public static string ClangFormatVersion => Document.Value.RootElement.GetProperty("clangFormat").GetProperty("version").GetString()!;
 
+    /// <summary>Windows에서 설치하는 LLVM 버전이다(<c>llvm.windows.version</c>, 예: <c>22.1.8</c> — <c>Build/InstallLlvm.ps1</c>과 <c>Setup.bat</c>이 설치한다).</summary>
+    public static string WindowsLlvmVersion => Document.Value.RootElement.GetProperty("llvm").GetProperty("windows").GetProperty("version").GetString()!;
+
     /// <summary>
     /// 고정한 ISPC 컴파일러 버전이다(<c>ispc.version</c>, 예: <c>1.32.0</c> — Docs/Design/BuildTargets 3.12절 BD45). ISPC 원본을 빌드하는
     /// 모듈은 이 버전만 받는다(Rocks.Build IspcTools).

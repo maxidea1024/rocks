@@ -102,8 +102,8 @@ Result<void> ControlRigCompilation::OpenDocument() noexcept {
     }
 
     const Guid mainGraph = input_.document.mainGraph;
-    nodegraph::FlattenProblem problem;
-    auto main = library_.OpenGraph(*document.Value(), mainGraph, problem);
+    Array<nodegraph::FlattenProblem> problems(allocator_);
+    auto main = library_.OpenGraph(*document.Value(), mainGraph, problems);
     if (!main) {
         // 주 그래프가 있는지는 불변식(GI12)이 본다.
         return Result<void>::Failure(main.Error() == ErrorCode::NotFound ? ErrorCode::CorruptData
@@ -112,10 +112,7 @@ Result<void> ControlRigCompilation::OpenDocument() noexcept {
 
     if (main.Value() == nullptr) {
         hasErrors_ = true;
-        return diagnostics_.Add(nodegraph::GraphDiagnosticSeverity::Error,
-                                static_cast<uint32>(Code::CollapsedInvalid), input_.asset,
-                                mainGraph, problem.node, Name(),
-                                "The collapsed graph cannot be expanded");
+        return ReportFlattenProblems(problems.View(), nodegraph::GraphDiagnosticSeverity::Error);
     }
 
     return AddScope(*main.Value());
@@ -429,6 +426,35 @@ Result<void> ControlRigCompilation::Report(Code code, uint32 node, Name pin, Str
 
     const ControlRigSourceNode source = SourceOf(place);
     return AddDiagnostic(code, severity, source.graph, source.node, Name(), text.View());
+}
+
+Result<void>
+ControlRigCompilation::ReportFlattenProblems(Span<const nodegraph::FlattenProblem> problems,
+                                             nodegraph::GraphDiagnosticSeverity severity) noexcept {
+    for (const nodegraph::FlattenProblem& problem : problems) {
+        const Code code = problem.kind == nodegraph::FlattenProblemKind::Loop
+                              ? Code::Cycle
+                              : Code::CollapsedInvalid;
+        // 함수는 부르는 자리마다 열므로 같은 문제를 여러 번 만난다.
+        const uint64 key =
+            HashCombine(Hash<Guid>{}(problem.node), static_cast<uint64>(problem.kind));
+        auto first = reported_.FindOrAdd(key, uint32(None));
+        if (!first) {
+            return Result<void>::Failure(first.Error());
+        }
+
+        if (first.Value().outcome == InsertOutcome::AlreadyPresent) {
+            continue;
+        }
+
+        if (auto added = AddDiagnostic(code, severity, problem.graph, problem.node, Name(),
+                                       nodegraph::FlattenProblemMessage(problem.kind));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ControlRigCompilation::AddDiagnostic(Code code,

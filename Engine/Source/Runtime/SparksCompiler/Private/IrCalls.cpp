@@ -238,8 +238,8 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
     }
 
     // 수신자: 메서드의 수신자는 `.` 앞 값, 이름만 쓴 자기 메서드는 this, RPC 접두는 this. 값을
-    // 바꾸는 언어 메서드(`Add`·`Remove`…, SL §3.11)의 수신자는 값 경로로 한 번 평가하고 호출 뒤 그
-    // 경로에 다시 쓴다(수신자 묶음은 호출이 바꾸는 in/out 인자다).
+    // 바꾸는 언어 메서드(`Add`·`Remove`…, SL §3.11)의 수신자는 값 경로다. 인자를 계산한 뒤 읽고
+    // 호출 뒤 그 경로에 다시 쓴다(수신자 묶음은 호출이 바꾸는 in/out 인자다).
     uint32 receiver = NoIrRegister;
     bool rpc = false;
     bool chained = false;
@@ -276,7 +276,9 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
         if (rpc) {
             receiver = this_;
         } else if (mutating && !chained) {
-            receiver = EvaluatePath(objectNode, path, true);
+            if (!PreparePath(objectNode, path)) {
+                return NoIrRegister;
+            }
         } else if (!staticTarget || objectSymbol == NoSymbol) {
             receiver = Lower(objectNode, NoType);
         }
@@ -285,15 +287,11 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
     }
 
     if (!chained || receiver == NoIrRegister) {
-        const uint32 result = EmitCall(node, callee, receiver, arguments, type,
-                                       rpc        ? IrCallRpc
-                                       : mutating ? IrCallMutating
-                                                  : IrCallDirect);
-        if (mutating && !path.IsEmpty()) {
-            StorePath(path.View(), receiver);
-        }
-
-        return result;
+        return EmitCall(node, callee, receiver, arguments, type,
+                        rpc        ? IrCallRpc
+                        : mutating ? IrCallMutating
+                                   : IrCallDirect,
+                        path.View());
     }
 
     // a?.F(...): a가 있으면 꺼낸 수신자로 부르고(인자도 그때만 계산한다) 결과는 T?, 없으면 없음.
@@ -357,10 +355,11 @@ void IrBuilder::LowerLaunch(Span<const uint32> arguments) noexcept {
 }
 
 uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
-                           Span<const uint32> arguments, uint32 type, uint8 sub) noexcept {
+                           Span<const uint32> arguments, uint32 type, uint8 sub,
+                           Span<PathStep> changed) noexcept {
     const Symbol& entry = c_.symbols_[callee];
     Array<uint32> values(checker_.allocator_);
-    if (receiver != NoIrRegister) {
+    if (receiver != NoIrRegister || !changed.IsEmpty()) {
         if (auto pushed = values.TryPushBack(receiver); !pushed) {
             Fail(pushed.Error());
             return NoIrRegister;
@@ -401,6 +400,16 @@ uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
             Fail(pushed.Error());
             return NoIrRegister;
         }
+    }
+
+    // 인자가 부른 함수가 같은 컨테이너를 고쳤을 수 있으므로 수신자는 여기서 읽는다.
+    if (!changed.IsEmpty()) {
+        receiver = LoadPath(changed, true);
+        if (receiver == NoIrRegister) {
+            return NoIrRegister;
+        }
+
+        values[0] = receiver;
     }
 
     // 떼어 낸 실행 요청(CALLD)은 결과가 없다(시작은 진입 끝 — dl-D2).
@@ -487,6 +496,10 @@ uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
 
             function_.instructions[function_.instructions.Size() - 1].types = first;
         }
+    }
+
+    if (!changed.IsEmpty()) {
+        StorePath(changed, receiver);
     }
 
     return result;

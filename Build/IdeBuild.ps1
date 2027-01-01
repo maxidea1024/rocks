@@ -41,9 +41,9 @@ if ($game -ne $script:RocksSdk -or ($game -and -not ($Project -and $Sdk))) {
 }
 
 # Visual Studio sets INCLUDE, EXTERNAL_INCLUDE, LIB and LIBPATH for Makefile projects too (SetBuildDefaultEnvironmentVariables), but not
-# VCToolsInstallDir, so the build runs VsDevCmd again and VsDevCmd prepends to them. The doubled values would change the toolchain key
-# (a terminal build after an IDE build would compile everything again) and the IntelliSense include path the staleness check renders.
-# UE clears INCLUDE for the same reason (VCToolChain.cs).
+# VCToolsInstallDir, so the build makes its own Visual Studio environment, replaces these values and reports each one it dropped
+# (Docs/Design/WindowsBuildEnvironment.ko.md section 4.3). They are always set here, so clear them first and keep that notice for shells where
+# it means something. UE clears INCLUDE too (VCToolChain.cs).
 foreach ($name in @('INCLUDE', 'EXTERNAL_INCLUDE', 'LIB', 'LIBPATH')) {
     Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
 }

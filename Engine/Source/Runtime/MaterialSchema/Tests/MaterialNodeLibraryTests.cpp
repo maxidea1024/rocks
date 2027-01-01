@@ -9,6 +9,7 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
+#include <Meta/GeneratedType.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -431,7 +432,8 @@ TEST(MaterialNodeLibrary_AssetReferencePaths) {
 // 핀 원소 선언은 id가 있는 struct 배열이고 이름과 에셋 필드도 그 원소의 것이다(Docs/Design/
 // MaterialEditor 7.7절). 아니면 노드를 등록하지 않는다.
 TEST(MaterialNodeLibrary_PinElements) {
-    constexpr auto Element = &GeneratedType<FunctionCallInput>::Schema;
+    // 다른 모듈 함수의 주소는 Modular에서 상수식이 아니므로 이 시험 모듈의 TypeOf를 가리킨다.
+    constexpr auto Element = &TypeOf<FunctionCallInput>;
     const auto isAccepted = [](Span<const MaterialPinElementField> fields,
                                nodegraph::DynamicPinsFn pins,
                                MaterialPropertiesSchemaFn properties =

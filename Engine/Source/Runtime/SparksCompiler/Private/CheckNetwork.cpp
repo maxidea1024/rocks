@@ -2,8 +2,8 @@
 #include "TypeChecker.h"
 
 // 권한·RPC·저장 타입 규칙이다(Docs/Design/SparksLanguage 3.15절): 저장 가능 타입(S1001), 복제
-// 타입(S1002), RPC 호출(S1004). 권한 구역 밖의 `@net` 쓰기(S1003)는 효과 분석(CheckContexts.cpp)이
-// 본다. Rules 단계(LC3)에서만 돈다.
+// 타입(S1002 — 모양과 상한은 CheckNetLimits.cpp), RPC 호출(S1004). 권한 구역 밖의 `@net`
+// 쓰기(S1003)는 효과 분석(CheckContexts.cpp)이 본다. Rules 단계(LC3)에서만 돈다.
 
 namespace rocks::sparks::detail {
 
@@ -320,6 +320,10 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
 
             const uint32 at =
                 tree.Child(node, 3) != NoNode ? tree.Child(node, 3) : tree.Child(node, 2);
+            if (net && IsStorableType(type, true)) {
+                CheckNetField(context, node, at, type);
+            }
+
             if (save && !IsStorableType(type, false)) {
                 StringBuilder<CompilationMessageInlineBytes> message(allocator_);
                 message.Append("A '@save' field cannot hold '");
@@ -375,6 +379,15 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
             continue;
         }
 
+        if (entry.kind == SyntaxKind::Class) {
+            const uint32 symbol = c.NodeSymbol(module, tree.Child(node, 2));
+            if (symbol != NoSymbol) {
+                CheckNetClassLimits(context, symbol);
+            }
+
+            continue;
+        }
+
         if (entry.kind != SyntaxKind::Function) {
             continue;
         }
@@ -390,7 +403,13 @@ void TypeChecker::CheckNetwork(uint32 module) noexcept {
             for (const uint32 parameter : tree.Children(parameters)) {
                 const uint32 typeNode = tree.Child(parameter, 1);
                 const uint32 type = typeNode == NoNode ? NoType : c.NodeType(module, typeNode);
-                if (type == NoType || ContainsHeldType(type) || IsStorableType(type, true)) {
+                if (type == NoType || ContainsHeldType(type)) {
+                    continue;
+                }
+
+                if (IsStorableType(type, true)) {
+                    static_cast<void>(
+                        ReportNetObstacle(context, typeNode, NetFactsOf(type, 1, 1, false)));
                     continue;
                 }
 

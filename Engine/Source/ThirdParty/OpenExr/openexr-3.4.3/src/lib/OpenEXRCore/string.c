@@ -10,6 +10,16 @@
 
 #include <string.h>
 
+/* Rocks modification: writes the same bytes as strncpy (dst, src, size), which the Microsoft CRT marks deprecated. */
+static void
+exr_copy_text (char* dst, const char* src, size_t size)
+{
+    const char* end    = (const char*) memchr (src, '\0', size);
+    size_t      length = end ? (size_t) (end - src) : size;
+    memcpy (dst, src, length);
+    memset (dst + length, 0, size - length);
+}
+
 /**************************************/
 
 exr_result_t
@@ -132,7 +142,7 @@ exr_attr_string_create_with_length (
 #    pragma GCC diagnostic ignored "-Wstringop-truncation"
 #endif
             if (d)
-                strncpy (outs, d, (size_t) len);
+                exr_copy_text (outs, d, (size_t) len);
             else
                 memset (outs, 0, (size_t) len);
 #ifdef _MSC_VER
@@ -210,7 +220,7 @@ exr_attr_string_set_with_length (
 #    pragma GCC diagnostic ignored "-Wstringop-truncation"
 #endif
             if (d)
-                strncpy (sstr, d, (size_t) len);
+                exr_copy_text (sstr, d, (size_t) len);
             else
                 memset (sstr, 0, (size_t) len);
 #ifdef _MSC_VER

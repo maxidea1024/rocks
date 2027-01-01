@@ -303,6 +303,45 @@ struct GraphScene {
                HasOnly(code, node, graph, nodegraph::GraphDiagnosticSeverity::Error);
     }
 
+    // 진단이 표시되는 자리다.
+    struct Spot {
+        Guid node;
+        Guid graph = MainGraphId;
+    };
+
+    // 컴파일이 실패하고 code가 spots마다 하나씩 있으며 다른 진단은 없는지다. 순서는 보지 않는다.
+    template <usize Count>
+    bool FailsOnlyAt(Code code, const Spot (&spots)[Count]) noexcept {
+        const auto compiled = Compile();
+        return !compiled && compiled.Error() == ErrorCode::InvalidArgument && program.IsEmpty() &&
+               HasOnlyAt(code, spots, nodegraph::GraphDiagnosticSeverity::Error);
+    }
+
+    template <usize Count>
+    bool HasOnlyAt(Code code, const Spot (&spots)[Count],
+                   nodegraph::GraphDiagnosticSeverity severity) const noexcept {
+        if (diagnostics.items.Size() != Count) {
+            return false;
+        }
+
+        for (const Spot& spot : spots) {
+            usize found = 0;
+            for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+                const bool matches = item.code == static_cast<uint32>(code) &&
+                                     item.severity == severity && item.asset == GraphAssetId &&
+                                     item.graph == spot.graph && item.node == spot.node &&
+                                     !item.message.IsEmpty();
+                found += matches ? 1 : 0;
+            }
+
+            if (found != 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     bool HasOnly(Code code, Guid node, Guid graph,
                  nodegraph::GraphDiagnosticSeverity severity) const noexcept {
         if (diagnostics.items.Size() != 1) {

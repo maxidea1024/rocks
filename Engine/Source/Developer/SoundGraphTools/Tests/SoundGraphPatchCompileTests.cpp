@@ -679,7 +679,8 @@ TEST(SoundGraphPatch_PrunesUnusedOutputs) {
     CHECK(CountRuntimeNodes(*compiled.Value(), "Sound.Multiply.Float") == 0);
 }
 
-// 별칭 고리: 빌더 노드 없이 도는 호출 출력 → 다른 호출 입력 고리는 호출 노드 위치의 Cycle이다.
+// 별칭 고리: 빌더 노드 없이 도는 호출 출력 → 다른 호출 입력 고리는 고리 위의 호출 노드마다
+// Cycle이다(3.68.1절).
 TEST(SoundGraphPatch_AliasCycle) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
@@ -701,11 +702,96 @@ TEST(SoundGraphPatch_AliasCycle) {
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
     auto compiled = CompileWith(document, &patches, diagnostics);
     CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    // 고리 하나에 Cycle 하나(호출 노드 위치)다.
-    REQUIRE(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::Cycle) == 1);
-    const nodegraph::GraphDiagnostic* cycle =
-        FindDiagnostic(diagnostics, SoundGraphDiagnosticCode::Cycle);
-    CHECK(cycle->node == first || cycle->node == second);
+    REQUIRE(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::Cycle) == 2);
+    bool firstMarked = false;
+    bool secondMarked = false;
+    for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {
+        firstMarked = firstMarked || diagnostic.node == first;
+        secondMarked = secondMarked || diagnostic.node == second;
+    }
+
+    CHECK(firstMarked && secondMarked);
+}
+
+// Patch 안에서만 도는 고리는 안의 노드를 접두로 알리고 호출 노드에 놓인다. 고리 앞뒤의 호출
+// 노드에는 나지 않는다.
+TEST(SoundGraphPatch_CycleInsidePatch) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument loop(env);
+    const Guid x = loop.AddInput("Sound.Input.Float", "X", 0.0f);
+    const Guid add = loop.Add("Sound.Add.Float");
+    const Guid multiply = loop.Add("Sound.Multiply.Float");
+    const Guid y = loop.Add("Sound.ValueOutput.Float", OutputRecord(env, "Y"));
+    loop.Connect(x, "Value", add, "A");
+    loop.Connect(multiply, "Out", add, "B");
+    loop.Connect(add, "Out", multiply, "A");
+    loop.Connect(multiply, "Out", y, "Value");
+    AddPatch(patches, PatchId(30), "Loop", loop);
+    SoundDocument plain(env);
+    BuildPassPatch(plain);
+    AddPatch(patches, PatchId(31), "Pass", plain);
+
+    SoundDocument document(env);
+    const Array<uint8> pass = CallRecord(env, PatchId(31), Span<const PinSpec>(PassInputs),
+                                         Span<const PinSpec>(PassOutputs));
+    const Guid before = document.Add("Sound.Patch", pass);
+    const Guid call =
+        document.Add("Sound.Patch", CallRecord(env, PatchId(30), Span<const PinSpec>(PassInputs),
+                                               Span<const PinSpec>(PassOutputs)));
+    const Guid after = document.Add("Sound.Patch", pass);
+    document.Connect(before, "Y", call, "X");
+    document.Connect(call, "Y", after, "X");
+    OutputValue(document, after, "Y");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    CHECK(!CompileWith(document, &patches, diagnostics));
+    uint32 prefixed = 0;
+    for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {
+        const StringView text = diagnostic.message.View();
+        CHECK(diagnostic.node == call);
+        prefixed += text.StartsWith("(Patch Loop) (Node Add.Float) ") ||
+                            text.StartsWith("(Patch Loop) (Node Multiply.Float) ")
+                        ? 1
+                        : 0;
+    }
+
+    CHECK(diagnostics.items.Size() == 2 && prefixed == 2);
+}
+
+// 한 호출의 서로 다른 핀을 지나는 길은 고리가 아니다: 출력 A가 자기 입력 B로 가도 A와 B가 이어지지
+// 않는다(입력 형식의 채널 핀도 같다).
+TEST(SoundGraphPatch_SeparatePinsAreNotACycle) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundGraphPatchSources patches(env.allocator);
+    SoundDocument patch(env);
+    const Guid format = patch.Add("Sound.InputFormat.Stereo");
+    const Guid output = patch.Add("Sound.Output.Stereo");
+    patch.Connect(format, "In 0", output, "Out 0");
+    patch.Connect(format, "In 1", output, "Out 1");
+    AddPatch(patches, PatchId(32), "Stereo", patch);
+
+    constexpr PinSpec inputs[] = {{"In 0", SoundPinType::Audio}, {"In 1", SoundPinType::Audio}};
+    constexpr PinSpec outputs[] = {{"Out 0", SoundPinType::Audio}, {"Out 1", SoundPinType::Audio}};
+    SoundDocument document(env);
+    const Guid level = document.AddInput("Sound.Input.Float", "Level", LevelDefault);
+    const Guid gain = document.Add("Sound.Gain");
+    const Guid call =
+        document.Add("Sound.Patch", CallRecord(env, PatchId(32), Span<const PinSpec>(inputs),
+                                               Span<const PinSpec>(outputs)));
+    const Guid main = document.Add("Sound.Output.Mono");
+    document.Connect(level, "Value", gain, "In");
+    document.Connect(gain, "Out", call, "In 0");
+    document.Connect(call, "Out 0", call, "In 1");
+    document.Connect(call, "Out 1", main, "Out 0");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = CompileWith(document, &patches, diagnostics);
+    REQUIRE(compiled);
+    CHECK(diagnostics.items.IsEmpty());
+    CHECK(FirstSample(compiled.Value(), env.allocator) == LevelDefault);
 }
 
 // 경계 변환은 사본 입력마다 한 번이다(소비자 둘이어도 Float → Int 변환 노드 하나).
@@ -944,9 +1030,9 @@ TEST(SoundGraphPatch_DocumentInvalid) {
     CHECK(countAtPatch(twice) == countAtPatch(once));
 }
 
-// 입력 형식 둘: interface 모으기는 DuplicateInputFormat(id가 가장 작은 노드만 쓴다)이고 컴파일은
-// 그 사본 진단을 호출 노드에 "(Patch Formats) (Node InputFormat.Mono) "로 낸다(문서 검사는 막지
-// 않는다 — SinglePerDocument는 편집 명령 규칙이다).
+// 입력 형식 둘: interface 모으기는 둘 다 DuplicateInputFormat(핀은 id가 가장 작은 노드의 것)이고
+// 컴파일은 그 사본 진단을 호출 노드에 "(Patch Formats) (Node InputFormat.Mono) "로 낸다(문서 검사는
+// 막지 않는다 — SinglePerDocument는 편집 명령 규칙이다).
 TEST(SoundGraphPatch_DuplicateInputFormat) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
@@ -962,9 +1048,11 @@ TEST(SoundGraphPatch_DuplicateInputFormat) {
                                             pins, problems));
     REQUIRE(pins.Size() == 1);
     CHECK(pins[0].node == first && pins[0].key == env.Intern("In 0"));
-    REQUIRE(problems.Size() == 1);
+    REQUIRE(problems.Size() == 2);
     CHECK(problems[0].code == SoundGraphDiagnosticCode::DuplicateInputFormat);
-    CHECK(problems[0].node == second);
+    CHECK(problems[1].code == SoundGraphDiagnosticCode::DuplicateInputFormat);
+    CHECK((problems[0].node == first && problems[1].node == second) ||
+          (problems[0].node == second && problems[1].node == first));
 
     AddPatch(patches, PatchId(15), "Formats", patch);
     SoundDocument document(env);
@@ -1003,7 +1091,7 @@ TEST(SoundGraphPatch_PinMissing) {
     CHECK(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::PatchPinMissing) == 1);
 }
 
-// 이름 겹침: 입력·출력 전체에서 같은 이름은 PatchPinNameClash(뒤 핀 — 값 출력)다.
+// 이름 겹침: 입력·출력 전체에서 같은 이름은 그 이름을 쓴 노드 모두의 PatchPinNameClash다.
 TEST(SoundGraphPatch_PinNameClash) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
@@ -1017,9 +1105,11 @@ TEST(SoundGraphPatch_PinNameClash) {
     Array<SoundPatchInterfaceProblem> problems(env.allocator);
     REQUIRE(CollectSoundGraphPatchInterface(patch.document, env.catalog, env.names, env.allocator,
                                             pins, problems));
-    REQUIRE(problems.Size() == 1);
+    REQUIRE(problems.Size() == 2);
     CHECK(problems[0].code == SoundGraphDiagnosticCode::PatchPinNameClash);
-    CHECK(problems[0].node == out);
+    CHECK(problems[0].node == a);
+    CHECK(problems[1].code == SoundGraphDiagnosticCode::PatchPinNameClash);
+    CHECK(problems[1].node == out);
     AddPatch(patches, PatchId(17), "Clash", patch);
 
     SoundDocument document(env);
@@ -1028,8 +1118,17 @@ TEST(SoundGraphPatch_PinNameClash) {
     REQUIRE(document.ready);
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
     CHECK(!CompileWith(document, &patches, diagnostics));
-    CHECK(DiagnosedAt(diagnostics, SoundGraphDiagnosticCode::PatchPinNameClash, call,
-                      "(Patch Clash) (Node ValueOutput.Float) "));
+    REQUIRE(CountDiagnostics(diagnostics, SoundGraphDiagnosticCode::PatchPinNameClash) == 2);
+    bool inputNamed = false;
+    bool outputNamed = false;
+    for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {
+        const StringView text = diagnostic.message.View();
+        CHECK(diagnostic.node == call);
+        inputNamed = inputNamed || text.StartsWith("(Patch Clash) (Node Input.Float) ");
+        outputNamed = outputNamed || text.StartsWith("(Patch Clash) (Node ValueOutput.Float) ");
+    }
+
+    CHECK(inputNamed && outputNamed);
 }
 
 // 원본 전용 노드: Patch 안 OnPlay는 SourceOnlyNode다. 같은 사본 진단(위치·코드·문구)은 한 번이다

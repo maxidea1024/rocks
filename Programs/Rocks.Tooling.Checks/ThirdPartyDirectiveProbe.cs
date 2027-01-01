@@ -15,7 +15,7 @@ namespace Rocks.Tooling.Checks;
 /// <item>라이브러리 폴더를 임시 위치로 복사하고 원본의 진단 지시문 줄을 빈 줄로 바꾼다(줄 번호 유지).</item>
 /// <item>같은 인자로 문법 검사만 한다(출력·LTO 인자 제외). 진단이 하나라도 나오면 실패다.</item>
 /// </list>
-/// 지시문이 하나도 없는 라이브러리는 확인할 것이 없어 건너뛴다.
+/// 지시문이 하나도 없는 라이브러리는 확인할 것이 없어 건너뛴다. 실패한 라이브러리가 있어도 끝까지 보고 모두 보고한다.
 /// </summary>
 public static class ThirdPartyDirectiveProbe
 {
@@ -46,6 +46,7 @@ public static class ThirdPartyDirectiveProbe
         string temporary = Path.Combine(Path.GetTempPath(), "rocks-thirdparty-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temporary);
         int verified = 0;
+        List<string> hidden = [];
         try
         {
             // 라이브러리 이름은 두 루트를 통틀어 하나다(정책 검사 third-party).
@@ -88,9 +89,9 @@ public static class ThirdPartyDirectiveProbe
                 }));
                 if (failures.Count != 0)
                 {
-                    throw new InvalidOperationException(
-                        $"{Path.GetFileName(library.Key)}: upstream diagnostic directives hide warnings (Compression.ko.md 3.6 rule 2):\n" +
+                    hidden.Add($"{Path.GetFileName(library.Key)}: upstream diagnostic directives hide warnings (Compression.ko.md 3.6 rule 2):\n" +
                         string.Join("\n", failures));
+                    continue;
                 }
 
                 verified += library.Count();
@@ -106,6 +107,11 @@ public static class ThirdPartyDirectiveProbe
             }
 
             Directory.Delete(actual, recursive: true);
+        }
+
+        if (hidden.Count != 0)
+        {
+            throw new InvalidOperationException(string.Join("\n", hidden));
         }
 
         return verified;
@@ -126,7 +132,8 @@ public static class ThirdPartyDirectiveProbe
                 continue;
             }
 
-            string[] lines = Encoding.UTF8.GetString(File.ReadAllBytes(file)).Split('\n');
+            // Latin-1은 byte를 그대로 되돌린다. UTF-8로 읽으면 UTF-8이 아닌 파일(#embed가 읽는 이진 데이터 등)의 내용이 바뀐다.
+            string[] lines = Encoding.Latin1.GetString(File.ReadAllBytes(file)).Split('\n');
             for (int index = 0; index < lines.Length; ++index)
             {
                 int start = index;
@@ -136,7 +143,7 @@ public static class ThirdPartyDirectiveProbe
                     logical = logical[..^1] + lines[++index];
                 }
 
-                if (!DiagnosticDirective.IsMatch(logical.TrimStart('﻿')))
+                if (!DiagnosticDirective.IsMatch(logical.TrimStart('\u00EF', '\u00BB', '\u00BF')))
                 {
                     continue;
                 }
@@ -149,7 +156,7 @@ public static class ThirdPartyDirectiveProbe
                 ++stripped;
             }
 
-            File.WriteAllBytes(target, Encoding.UTF8.GetBytes(string.Join('\n', lines)));
+            File.WriteAllBytes(target, Encoding.Latin1.GetBytes(string.Join('\n', lines)));
         }
 
         return stripped;

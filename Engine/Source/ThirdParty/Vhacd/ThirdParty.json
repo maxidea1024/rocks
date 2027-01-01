@@ -33,32 +33,32 @@
   "files": {
     "LICENSE": "245c933225f5bd28a10336137b26f1f86551b6b1d29f804253eb5e1d73744c2e",
     "include/RocksConvexDecomposition.h": "4b322f459d0ff96956bb3fe363c1e68663f3efc4e461df814f066fe54f2d46f8",
-    "include/VHACD.h": "1b46c7a9977f4a8e9068edf6b1755f983337d2466a687db570f2dd563f3b2b72"
+    "include/VHACD.h": "0aac065508394b1e3998add52671821c30d88be8bf2e338118619171e426a57a"
   },
   "pragmaDirectives": [
     {
       "file": "include/VHACD.h",
-      "line": 917,
+      "line": 936,
       "text": "#pragma warning(push)"
     },
     {
       "file": "include/VHACD.h",
-      "line": 918,
+      "line": 937,
       "text": "#pragma warning(disable:4100 4127 4189 4244 4456 4701 4702 4996)"
     },
     {
       "file": "include/VHACD.h",
-      "line": 922,
+      "line": 941,
       "text": "#pragma GCC diagnostic push"
     },
     {
       "file": "include/VHACD.h",
-      "line": 8394,
+      "line": 8413,
       "text": "#pragma warning(pop)"
     },
     {
       "file": "include/VHACD.h",
-      "line": 8398,
+      "line": 8417,
       "text": "#pragma GCC diagnostic pop"
     }
   ],
@@ -79,7 +79,7 @@
     {
       "file": "include/VHACD.h",
       "upstreamSha256": "02314c575909d656dc67d6e3c38cefc49c4403e8ca1dcb0ab4b05800cee61e1c",
-      "reason": "Make the process-wide voxel hull counter atomic (two runs may overlap when one is canceled); accept an empty point list in the BoundsAABB constructor (it read points[0]); do not weld the input vertices (welding at 0.1% of the size removed thin parts, and the unbalanced search tree took minutes on large grids), drop only triangles without area; keep the unprojected hull when projecting it onto the mesh makes it flat; report progress and check cancellation for every voxelized slice, plane split, merge cost and merge instead of by elapsed time (one stage could take seconds, and voxelizing never checked); stop without finalizing after a cancellation; give each hull one owner in the final step (an allocation failure released hulls twice, and a cancellation leaked them); return from degenerate input without assert(0); and fix two warnings (a copied range loop variable and a variable that is unused without threads). Mark the unused parameter of ComputeCenterOfMass (unused-parameter warning)."
+      "reason": "Make the process-wide voxel hull counter atomic (two runs may overlap when one is canceled); accept an empty point list in the BoundsAABB constructor (it read points[0]); do not weld the input vertices (welding at 0.1% of the size removed thin parts, and the unbalanced search tree took minutes on large grids), drop only triangles without area; keep the unprojected hull when projecting it onto the mesh makes it flat; report progress and check cancellation for every voxelized slice, plane split, merge cost and merge instead of by elapsed time (one stage could take seconds, and voxelizing never checked); stop without finalizing after a cancellation; give each hull one owner in the final step (an allocation failure released hulls twice, and a cancellation leaked them); return from degenerate input without assert(0); and fix two warnings (a copied range loop variable and a variable that is unused without threads). Mark the unused parameter of ComputeCenterOfMass (unused-parameter warning). The debug writers open files through RocksOpenFile, which calls _fsopen with _SH_DENYNO on the Microsoft CRT (the same sharing as fopen, which that CRT marks deprecated; the upstream diagnostic line hid -Wdeprecated-declarations). The engine does not call these writers."
     }
   ],
   "patch": "Rocks.patch"

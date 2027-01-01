@@ -1,3 +1,5 @@
+#include "OutputDeviceText.h"
+
 #include <Audio/AudioLog.h>
 #include <Audio/AudioOutputDevice.h>
 
@@ -154,11 +156,12 @@ AudioOutputDevice::TryOpen(const AudioMixerConfig& mixerConfig,
 
     const AudioOutputDeviceInfo& info = device.info_;
     Log::Info(LogAudio,
-              "Audio output opened: {Backend}, {Rate} Hz, {Channels} channels, callback {Callback} "
-              "frames, "
-              "{Buffers} buffers of {Block} frames, AudioRT priority {Priority}",
-              info.backendName, info.format.sampleRate, ChannelCount(info.format.layout),
-              info.format.callbackFrames, info.bufferCount, device.mixer_->Config().blockFrames,
+              "Audio output opened: {Backend}, device {Device} ({Choice}), {Rate} Hz, {Channels} "
+              "channels, callback {Callback} frames, {Buffers} buffers of {Block} frames, AudioRT "
+              "priority {Priority}",
+              info.backendName, OutputDeviceLabel(info), OutputDeviceChoice(info),
+              info.format.sampleRate, ChannelCount(info.format.layout), info.format.callbackFrames,
+              info.bufferCount, device.mixer_->Config().blockFrames,
               info.priorityKnown ? PriorityName(info.priority) : "unknown");
     return Result<UniquePtr<AudioOutputDevice>>::Success(Move(made.Value()));
 }
@@ -284,6 +287,7 @@ Result<void> AudioOutputDevice::OpenWith(AudioOutputBackend& backend,
     info_.format = negotiated;
     info_.bufferCount = bufferCount;
     info_.backendName = backend.Name();
+    (void)backend.DeviceName(Span<char>(info_.deviceName));
     info_.priorityKnown = render_.AppliedPriority(info_.priority);
     return Result<void>::Success();
 }

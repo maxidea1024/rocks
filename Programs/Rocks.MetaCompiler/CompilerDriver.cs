@@ -41,7 +41,7 @@ internal static class CompilerDriver
         bool clangFree = options.FrontEnd == MetaFrontEnd.Header && !options.VerifySources;
         Dictionary<string, string?> environment = clangFree ? new(StringComparer.OrdinalIgnoreCase) : await NativeEnvironment.CreateAsync(options.Compiler);
         string compiler = clangFree ? options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++")
-            : NativeEnvironment.FindExecutable(options.Compiler ?? (OperatingSystem.IsWindows() ? "clang-cl" : "clang++"), environment);
+            : NativeEnvironment.FindCompiler(options.Compiler, environment);
         bool clangCl = Path.GetFileNameWithoutExtension(compiler).Contains("clang-cl", StringComparison.OrdinalIgnoreCase);
         // 기본 config 파일을 끄는 --no-default-config는 고정 인자에 넣지 않는다: 네이티브 프로필(--clang-arg)이 toolchain discovery가 그
         // 인자를 받는다고 확인한 컴파일러일 때만 그것을 싣고(접두 없음 — clang-cl도 직접 받는다), 아래 명령이 ClangArguments를 그대로

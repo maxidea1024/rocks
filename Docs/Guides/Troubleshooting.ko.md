@@ -171,6 +171,17 @@
 | 광선이 맞은 지형 능선의 법선이 래스터와 다르다 | 7.76 |
 | 광선을 잠깐 쉰 view가 다시 쏘면 지형 BLAS를 모두 다시 빌드한다 | 7.77 |
 | 맥 빌드만 `exceeded expression nesting limit of 256`이나 `format specifies type 'void *'`로 실패한다 | 7.78 |
+| 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다 | 7.79 |
+| 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다 | 7.80 |
+| Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다 | 7.81 |
+| 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다 | 7.82 |
+| 게임의 소리가 나지 않는다(로그에는 오류가 없다) | 7.83 |
+| 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다 | 7.84 |
+| 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다 | 7.85 |
+| `Native.ThirdPartyDirectivesHideNoWarnings`가 `upstream diagnostic directives hide warnings`로 실패한다 | 7.86 |
+| 빌드가 시작한 뒤 몇 분 동안 아무 출력이 없거나 `Process/pipe deadline expired: cmd.exe`로 실패한다 | 7.87 |
+| EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다 | 7.90 |
+| 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다 | 7.91 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -1265,6 +1276,108 @@
   - **고침:** 인자를 `(const void *)`로 바꾼다. 외부 원본이라 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 경고를 끄는 인자는 쓰지 않는다([경고 정책](../Design/CompilerDiagnostics.ko.md)).
   - **빠진 자리 찾기:** 맥 로그는 오류 20개에서 끊긴다. 원본의 임시 복사본에서 `%p`를 `%d`로 바꾸고 `/clang:-fgnuc-version=4.2.1 -Wformat /clang:-ferror-limit=0`으로 문법만 검사하면, `%p`에 넘긴 모든 인자의 타입이 나온다. `void *`가 아닌 것을 고친다.
 - **참고:** Git Bash는 `/`로 시작하는 인자를 파일 경로로 바꾼다. 위 옵션을 넘길 때 `MSYS2_ARG_CONV_EXCL='*'`를 지정한다.
+
+### 7.79 되던 Sparks 스크립트의 `@net` 필드가 S0623, S1002, S1012로 컴파일되지 않는다
+
+- **증상:** 엔진을 올린 뒤 `@net` 필드에 오류가 난다. 스크립트는 고치지 않았다.
+- **조건:** bytecode 형식 27(2027-01-01)부터다. `@net var X: int`처럼 인자 없는 숫자, bool, enum, 객체 참조(`Actor?`) 필드는 그대로 컴파일된다.
+- **원인:** 전에는 컴파일러가 `@net`의 값을 검사하지 않았다. 여기서 거부하는 값은 모두 엔진이 복제를 시작할 때 거부하는 값이다.
+- **고침:** 오류가 가리키는 자리를 아래처럼 바꾼다.
+
+| 전에 되던 것 | 바꿀 것 |
+|---|---|
+| `@net var Names: Array<string> = [];` (S1012 — 가장 클 때 16,384 bit를 넘는다) | `@net(MaxCount: 16, MaxElementBytes: 32) var Names: Array<string> = [];` |
+| `@net var Bags: Array<Bag> = [];`이고 `Bag`에 문자열이 있다 (S1012) | struct 안에 상한을 적는다: `struct Bag { @net(MaxCount: 32) var Name = ""; }`. 목록에도 `MaxCount:`를 적는다 |
+| `@net var A: Array<int>? = null;` (S1002) | `?`를 뺀다. 빈 목록이 값 없음을 뜻한다 |
+| `@net var B: Array<Array<int>> = [];`, `Array<int?>` (S1002) | 안쪽을 struct에 담고 그 struct의 목록으로 바꾼다 |
+| `@net var C: Set<Tag>;`, `Map<vec3, int>` (S1002) | 키를 정수, enum, `string` 등으로 바꾸거나 struct의 `Array`로 바꾼다 |
+| `@net(Min: 0, Max: 1) var D = 0.5;` (S0623) | 실수 범위에는 정밀도를 적는다: `@net(Min: 0, Max: 1, Precision: 0.01)` |
+| `@net(Min: 5, Max: 5)`, `MaxCount: 100000`, `Group: "팀 A"`, `vec2`의 `Precision:` (S0623) | 두 끝을 다르게, 상한은 65,535까지, 그룹 이름은 ASCII 식별자로, `Precision:`은 실수와 `vec3`에만 |
+
+- **스펙:** [Sparks 언어 14.2절](../Design/SparksLanguage/14-Network.ko.md), [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md)
+
+### 7.80 게임이나 쿠킹이 `the Sparks module ... was built by another engine version`으로 멈춘다
+
+- **증상:** 엔진을 올리거나 다른 브랜치로 바꾼 뒤 Sparks 프로그램이 열리지 않는다. 전에는 같은 경우에 `could not be read: UnsupportedVersion`이 나와 파일이 깨진 것처럼 보였다.
+- **원인:** `.sparkc`의 bytecode 형식 버전이 실행 파일과 다르다. 파일은 멀쩡하다.
+- **고침:** 게임 타깃을 다시 빌드한다. `.sparkc`는 그때 만들어진다. 쿠킹한 콘텐츠에서 `cook the content again`이 나오면 빌드한 뒤 다시 쿠킹한다. Sparks 클래스를 쓰는 레벨과 prefab도 키에 형식 버전이 있어 함께 다시 구워진다.
+- **스펙:** [ScriptRuntime 56장](../Design/ScriptRuntime/56-EI7b.ko.md) 7b-D11
+
+### 7.81 Sparks에서 `Items[0] = Take()`나 `Items.Add(Take())` 뒤에 `Take`가 더한 원소가 사라진다
+
+- **증상:** 오른쪽이나 인자로 부른 함수가 같은 컨테이너나 struct 필드를 고치면 그 변경이 오류 없이 없어진다.
+- **원인:** 컴파일러가 컨테이너를 먼저 읽어 두고, 함수를 부른 뒤 그 앞 값에 고친 것을 통째로 다시 썼다.
+- **고침:** 바깥 값을 쓰기 바로 앞에서 읽게 했다. 이 수정이 없는 엔진에서 빌드한 `.sparkc`는 다시 빌드해야 한다.
+- **스펙:** [SparksLanguage 3.3절](../Design/SparksLanguage/03-Grammar/03.03-StatementsAndExpressions.ko.md)
+
+### 7.82 다른 스크립트의 `on Enable`에서 고친 필드의 `Changed`가 오지 않는다
+
+- **증상:** 병사가 `on Enable`에서 이미 활성인 분대의 `Count`를 올리면 값은 바뀌는데 `on Count.Changed`가 실행되지 않는다. `Awake`에서도 같다.
+- **원인:** `Awake`·`Enable`이 도는 동안에는 어느 instance의 필드든 `Changed`를 내지 않았다. 막아야 하는 것은 아직 활성이 아닌 그 instance의 필드뿐이다.
+- **고침:** 필드를 가진 instance가 활성인지로 판정한다. `on Disable`·`on Destroy` 안의 쓰기는 규칙대로 내지 않는다.
+- **스펙:** [SparksLanguage 5.3절](../Design/SparksLanguage/05-LifecycleAndEvents.ko.md)
+
+### 7.83 게임의 소리가 나지 않는다(로그에는 오류가 없다)
+
+- **로그로 가리기:** `Audio output opened` 줄의 `device` 뒤가 소리를 낸 장치다. 듣고 있는 장치와 다르면 시스템 기본 장치가 다른 것이다. `(no output)`이면 장치를 열지 못했다. `Audio output volume is multiplied by 0`이 있으면 창이 비활성이라 조용한 것이다(`audio.unfocused.volume`).
+- **둘 다 맞으면:** 게임이 소리를 만들고 있는지 출력 캡처(WAV)로 가린다. 캡처에 소리가 있으면 엔진 밖이므로 다른 프로그램에서도 같은지 본다.
+- **겪은 일:** 블루투스 스피커에서 브라우저가 소리를 내는 동안만 게임 소리가 들렸다(2026-12-31). 다른 게임도 같았으므로 데모의 문제가 아니다. 스피커나 드라이버가 까닭으로 보이지만 확인하지 않았다.
+- **고침:** 그때의 로그에는 장치 이름이 없어 가리는 데 오래 걸렸다. 장치 이름과 비활성 창의 음량을 로그에 남기게 했다.
+- **스펙:** [오디오 3.68.2절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.84 같은 그래프의 오류가 실행할 때마다 다른 노드에 표시된다
+
+- **증상:** 사운드 그래프에 출력 노드를 둘 두면 "more than one output node"가 실행마다 다른 노드에 표시됐다.
+- **원인:** 노드를 id 순으로 보고 둘째부터 오류를 냈다. 노드 id는 만들 때마다 임의다.
+- **고침:** 관련된 노드 모두에 표시한다. 겹친 이름, 어긋난 변수, 순환도 같다. 다른 그래프 컴파일러에서도 "둘째부터"로 진단하는 코드는 같은 문제를 만든다.
+- **스펙:** [오디오 3.68.1절](../Design/AudioSystem/03-Design/03.68-GraphErrorsAndOutputLog.ko.md)
+
+### 7.85 접힌 노드의 출력을 자기 입력에 이었는데 순환 오류 없이 연결만 사라진다
+
+- **증상:** 컴파일은 성공하는데 안쪽 노드의 입력이 연결 없는 것으로 다뤄진다. 편집기는 이런 연결을 막으므로 손으로 고친 문서나 도구로 만든 문서에서 생긴다.
+- **원인:** 공용 펼치기(`FlattenCollapsedGraphs`)가 이미 뺀 접힌 노드를 간선의 소스로 남겼다. 머티리얼, 사운드, 애니메이션, Control Rig, 텍스처 그래프가 모두 이 함수를 쓴다.
+- **고침:** 출력의 실제 소스를 따라가 안쪽 고리로 남긴다. 계산하는 노드가 없는 고리는 문제 `Loop`로 알리고 다섯 컴파일러가 순환 오류로 보인다. 머티리얼과 Control Rig의 함수 안에 있으면 함수를 부르는 노드에도 난다.
+- **스펙:** [NodeGraph 10.1절](../Design/NodeGraph/10-NodeRegistration.ko.md)
+
+### 7.86 외부 라이브러리의 진단 지시문 검사가 실패한다
+
+- **증상:** 제품 빌드는 경고 없이 끝나는데 시험 타깃의 마지막 단계 `Rocks.ToolTests native`에서 `<라이브러리>: upstream diagnostic directives hide warnings`가 나온다.
+- **원인:** 원본에 있는 `#pragma warning(disable: …)`이 실제 경고를 가리고 있다. clang-cl은 MSVC 번호 일부를 따른다(4996은 `-Wdeprecated-declarations`, 4100은 `-Wunused-parameter`). 검사는 지시문을 지운 사본을 같은 인자로 컴파일해 이것을 찾는다.
+- **조건:** 그 라이브러리를 컴파일하는 타깃의 시험에서만 나온다. EditorTests의 도구 시험이 처음 돌기 전까지 NanoSvg의 `sscanf`·`strncpy`·`fopen`은 드러나지 않았다. 이 검사는 전에 첫 실패 라이브러리에서 멈춰 뒤의 라이브러리도 가렸다.
+- **확인한 방법:** NanoSvg는 고치기 전 오류 7개, 고친 뒤 0개다. 저장소의 SVG 435개와 만든 입력 144개를 읽은 결과가 고치기 전과 같다.
+- **고침:** 원본의 그 호출만 고치고 `Rocks.patch`와 `ThirdParty.json`의 `modifications`에 적는다. 해시와 지시문 줄은 `Rocks.ToolTests third-party --write`로 다시 계산한다. 억제 매크로나 시험의 예외 목록은 쓰지 않는다. 검사는 이제 모든 라이브러리를 보고 한꺼번에 알린다.
+- **스펙:** [CompilerDiagnostics](../Design/CompilerDiagnostics.ko.md) "외부 원본 내부 진단 지시문"
+
+### 7.87 바쁜 PC에서 빌드가 도구 모음을 찾다가 몇 분씩 걸리거나 실패한다
+
+- **증상:** 다른 빌드가 여럿 도는 동안 새 빌드가 첫 출력 전에 몇 분을 기다린다. 5분을 넘기면 `Process/pipe deadline expired: cmd.exe`로 실패한다. 끝의 `Build time:` 줄에는 `prepare.toolchain`이 길게 나온다.
+- **원인:** 빌드가 Visual Studio 환경을 `VsDevCmd.bat`으로 만들었다. 이 스크립트는 작은 프로세스를 차례로 띄우는데, 낮은 우선순위의 프로세스는 CPU가 꽉 차면 저마다 오래 기다린다.
+- **확인한 방법:** 한가할 때 1.2–1.5초, 바쁠 때 186초와 275초였다. 실제 묶음 빌드에서는 이 단계가 144초와 267초였고, 다른 하나는 5분 제한을 넘어 실패했다. 161초째에 본 `cmd`의 CPU 시간은 0.44초였다. 사용 통계를 보내는 PowerShell을 의심했지만 꺼도 똑같이 느렸다.
+- **고침:** `WindowsBuildEnvironment`가 설치 폴더와 레지스트리를 읽어 같은 값을 직접 만든다. 프로세스는 `vswhere` 하나만 남는다. 시간은 `prepare.toolchain.visual-studio`, `.compiler`, `.digests`로 나눠 남기고, 제한을 넘긴 오류에는 하던 일도 나온다.
+- **함께 달라진 것:** Visual Studio에 딸린 LLVM을 더는 찾지 않는다. `C++ compiler clang-cl not found`가 나오면 `Setup.bat`을 실행하고 새 터미널을 연다.
+- **스펙:** [Windows 빌드 환경](../Design/WindowsBuildEnvironment.ko.md)
+
+### 7.90 EngineTests는 되는데 EngineModular만 `undefined symbol`로 링크되지 않는다
+
+- **증상:** 컴파일은 모두 통과하고 `EngineModularTests.dll`을 링크할 때 `lld-link : error : undefined symbol`이 나온다. 찾지 못한 이름은 시험이 부르는 비공개 헤더(`Private/`)의 함수나 클래스다.
+- **원인:** EngineModular는 모듈마다 DLL을 만들고 시험은 다른 DLL에 둔다. 선언에 모듈 API 매크로(`ROCKS_<모듈>_API`)가 없으면 DLL 밖에서 부를 수 없다. 단일 실행 파일에서는 매크로가 빈 값이라 드러나지 않는다.
+- **확인한 방법:** 시험이 부르는 선언 68개에 매크로가 없었다. 붙인 뒤 EngineModular 전체가 링크되고, 걸린 모듈 열 개에서 고른 시험 6,491개가 통과했다.
+- **고침:** 함수는 선언 앞에, 클래스는 이름 앞에 매크로를 붙인다. 비공개 헤더는 `PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`에도 넣는다. 넣지 않으면 policy가 `module-api-macro`를 낸다.
+- **빨리 찾는 법:** 링커는 오류 20개에서 멈춘다. 로그에 나온 링크 명령에 `/errorlimit:0`을 더해 따로 돌리면 빠진 이름이 한 번에 모두 나온다. 비공개 선언을 부르는 시험을 더했으면 EngineModular도 한 번 빌드한다.
+- **스펙:** [BuildTargets 3.8절](../Design/BuildTargets/03-Design/03.08-LinkType.ko.md)
+
+### 7.91 레벨을 고치지 않았는데 쿠킹이 모든 레벨 패키지를 다시 만든다
+
+- **증상:** 코드를 새로 받은 뒤의 첫 쿠킹에서 레벨 패키지가 하나도 재사용되지 않는다. 스플라인 메시가 없는 레벨도 그렇다.
+- **원인:** 레벨의 쿠킹 키에는 등록된 컴포넌트 쿠커 모두의 `WriteLevelKey`가 들어간다. `SplineMeshCollisionCooker`는 여기에 메시 충돌 빌드의 버전을 적는다. 그 버전이 바뀌면 그 컴포넌트가 없는 레벨의 키도 바뀐다.
+- **고침:** 결함이 아니다. 한 번 쿠킹하면 그다음부터 다시 재사용한다. 2027-01-01의 셋째 묶음(메시 줄이기와 Polyte 빌드의 버전이 바뀜)을 처음 받은 worktree는 **레벨 패키지 전체를 한 번** 다시 쿠킹한다.
+- **쓸 때 주의:** 쿠커의 `WriteLevelKey`에는 모든 레벨에 영향을 주는 값만 적는다. 컴포넌트마다 다른 값은 `WriteComponentKey`에 적는다.
+
+### 7.93 새 컴퓨터의 Setup이 `Could not copy the file "...NOTICE"`나 `check failed: 드라이브를 찾을 수 없습니다`로 멈춘다
+
+- **증상:** 도구 빌드가 `D:\nugetmicrosoft.visualstudio.solutionpersistence\...\NOTICE`처럼 폴더 이름이 붙은 경로를 찾다가 `MSB3030`으로 실패한다. 또는 LLVM 항목이 `check failed`로 끝나고 설치를 시작하지 않는다.
+- **원인:** 앞의 것은 환경 변수 `NUGET_PACKAGES`를 끝의 `\` 없이 정했을 때 생긴다. `NuGetPackageRoot`는 적은 값을 그대로 쓰는데 `Rocks.Build.Cli.csproj`가 구분자 없이 이어 붙였다. 뒤의 것은 PATH에 지금 없는 드라이브의 폴더가 남아 있을 때 생긴다. PowerShell의 `Join-Path`는 없는 드라이브에서 오류를 낸다.
+- **고침:** 프로젝트 파일이 `EnsureTrailingSlash`로 구분자를 맞추고, `Build/Setup.ps1`은 PATH를 훑을 때 `Join-Path`를 쓰지 않는다. 최신 코드를 받아 Setup을 다시 실행하면 된다. 시험은 `Setup.ps1 -SelfTest`의 `path search` 항목에 있다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
