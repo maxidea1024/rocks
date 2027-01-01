@@ -186,7 +186,9 @@ Result<void> PlantMaterialLayer::Validate(const PlantMaterialLayer& layer) noexc
                          IsBodyValueWithin(layer.vOffsetRandom, 0.0f, 1000.0f) &&
                          IsBodyValueWithin(layer.uOffset, -1000.0f, 1000.0f) &&
                          IsBodyValueWithin(layer.uOffsetRandom, 0.0f, 1000.0f) &&
-                         layer.uRange.IsValid();
+                         layer.uRange.IsValid() &&
+                         IsBodyValueWithin(layer.uRange.min, -1000.0f, 1000.0f) &&
+                         IsBodyValueWithin(layer.uRange.max, -1000.0f, 1000.0f);
     return isValid ? layer.material.Validate() : BodySettingsResult(false);
 }
 

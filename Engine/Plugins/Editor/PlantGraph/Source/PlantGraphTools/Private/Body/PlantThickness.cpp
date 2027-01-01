@@ -5,6 +5,7 @@
 #include "../Edits/PlantMeasures.h"
 #include "PlantBodyWork.h"
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Math/Interval.h>
 #include <Core/Math/MathUtility.h>
 
@@ -53,18 +54,19 @@ Result<void> ApplyDaVinci(float strength, const PlantSkeletonTree& tree,
     return Result<void>::Success();
 }
 
-// 세대마다 가장 가는 값과 굵은 값이다. 세대의 점이 없으면 min이 max보다 크다.
-Result<void> MeasureGenerations(const PlantSkeleton& skeleton,
-                                Array<Interval<float>>& ranges) noexcept {
+// 세대마다 가장 가는 값과 굵은 값이다. 세대의 점이 없으면 min이 max보다 크다. 세대의 번호는 이어져
+// 있지 않을 수 있다.
+using GenerationRanges = HashMap<uint32, Interval<float>>;
+
+Result<void> MeasureGenerations(const PlantSkeleton& skeleton, GenerationRanges& ranges) noexcept {
     for (const PlantBranch& branch : skeleton.branches) {
-        while (ranges.Size() < branch.generation) {
-            if (auto added = ranges.TryPushBack(Interval<float>(NumericLimits<float>::Max(), 0.0f));
-                !added) {
-                return added;
-            }
+        auto found = ranges.FindOrAdd(uint32{branch.generation},
+                                      Interval<float>(NumericLimits<float>::Max(), 0.0f));
+        if (!found) {
+            return Result<void>::Failure(found.Error());
         }
 
-        Interval<float>& range = ranges[branch.generation - 1];
+        Interval<float>& range = *found.Value().value;
         const Span<const uint32> points = skeleton.PointsOf(branch);
         for (usize own = FirstOwnPoint(branch); own < points.Size(); ++own) {
             const float radius = skeleton.points[points[own]].radius;
@@ -83,13 +85,13 @@ usize EntryOfGeneration(uint32 generation, usize count) noexcept {
 
 Result<void> ApplyGenerationRamps(const Array<PlantRadiusRampSettings>& ramps,
                                   PlantSkeleton& skeleton) noexcept {
-    Array<Interval<float>> ranges(skeleton.points.GetAllocator());
+    GenerationRanges ranges(skeleton.points.GetAllocator());
     if (auto measured = MeasureGenerations(skeleton, ranges); !measured) {
         return measured;
     }
 
     for (const PlantBranch& branch : skeleton.branches) {
-        const Interval<float> range = ranges[branch.generation - 1];
+        const Interval<float> range = *ranges.Find(branch.generation);
         if (!(range.max > range.min)) {
             continue;
         }

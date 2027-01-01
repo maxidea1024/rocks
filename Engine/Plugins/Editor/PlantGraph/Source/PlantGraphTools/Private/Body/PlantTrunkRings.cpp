@@ -7,6 +7,9 @@ namespace rocks::plant {
 
 namespace {
 
+// 이보다(cm) 가는 끝은 막지 않는다. 반씩 줄이면 막는 고리가 모두 0이 된다.
+constexpr float ThinnestCapped = 1.0e-6f;
+
 // 두 고리 사이의 삼각형 수다. 굵기가 0인 고리 쪽에 두 정점이 놓이는 것은 만들지 않는다.
 uint32 TrianglesBetween(const PlantTrunkRing& below, const PlantTrunkRing& above) noexcept {
     return (below.radius > 0.0f ? below.divisions : 0) +
@@ -99,7 +102,7 @@ private:
 
         range.count = rings_.Size() - range.first;
         range.isCapped =
-            range.count > 0 && inputs_.settings.addEndCaps && rings_.Last().radius > 0.0f;
+            range.count > 0 && inputs_.settings.addEndCaps && rings_.Last().radius > ThinnestCapped;
     }
 
     uint32 DivisionsOf(const PlantTrunkRing& ring) const noexcept {

@@ -13,33 +13,46 @@ namespace rocks::plant {
 
 namespace {
 
+// 단계를 차례로 부른다. 앞이 실패했거나 취소했으면 부르지 않는다.
+class StageRunner {
+public:
+    explicit StageRunner(const CancelToken& cancel) noexcept : cancel_(cancel) {
+    }
+
+    template <class Stage>
+    void Run(Stage&& stage) noexcept {
+        if (done) {
+            done = cancel_.CheckCancelled();
+        }
+
+        if (done) {
+            done = stage();
+        }
+    }
+
+    Result<void> done = Result<void>::Success();
+
+private:
+    const CancelToken& cancel_;
+};
+
 // 가지의 굵기와 모양을 정하고 점을 더한다. tree는 body.skeleton의 관계가 된다.
-Result<void> ShapeBody(const PlantMeshBuilderSettings& settings, PlantSkeletonTree& tree,
-                       PlantBody& body) noexcept {
+Result<void> ShapeBody(const PlantMeshBuilderSettings& settings, const CancelToken& cancel,
+                       PlantSkeletonTree& tree, PlantBody& body) noexcept {
     PlantSkeletonFault fault = PlantSkeletonFault::None;
-    auto done = tree.Build(body.skeleton, fault);
-    if (done) {
-        done = ShapePlantThickness(settings.radius, tree, body.skeleton);
-    }
-
-    if (done) {
-        done = MeasureBaseRadii(tree, body.skeleton, body.baseRadii);
-    }
-
-    if (done) {
-        done = SubdividePlant(settings.details.skeletonResolution, body.baseRadii.View(),
+    StageRunner stages(cancel);
+    stages.Run([&]() noexcept { return tree.Build(body.skeleton, fault); });
+    stages.Run(
+        [&]() noexcept { return ShapePlantThickness(settings.radius, tree, body.skeleton); });
+    stages.Run([&]() noexcept { return MeasureBaseRadii(tree, body.skeleton, body.baseRadii); });
+    stages.Run([&]() noexcept {
+        return SubdividePlant(settings.details.skeletonResolution, body.baseRadii.View(),
                               body.skeleton, body.origins);
-    }
-
-    if (done) {
-        done = tree.Build(body.skeleton, fault);
-    }
-
-    if (!done) {
-        return done;
-    }
-
-    return ShapePlantBranches(settings.shaping, tree, body.skeleton);
+    });
+    stages.Run([&]() noexcept { return tree.Build(body.skeleton, fault); });
+    stages.Run(
+        [&]() noexcept { return ShapePlantBranches(settings.shaping, tree, body.skeleton); });
+    return Move(stages.done);
 }
 
 Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkeletonTree& tree,
@@ -47,24 +60,24 @@ Result<void> MeshBody(const PlantMeshBuilderSettings& settings, const PlantSkele
     PlantDetailValues values(work.allocator);
     Array<bool> removed(work.allocator);
     Array<PlantBranchMaterial> materials(work.allocator);
-    auto done = values.Measure(settings.details, body.skeleton, tree, work);
-    if (done) {
-        done = ReducePlantPoints(settings.details, values, tree, body.baseRadii.View(),
-                                 body.skeleton, removed);
-    }
-
-    if (done) {
-        done = ChooseTrunkMaterials(settings.materials, body.skeleton, body.baseRadii.View(),
+    StageRunner stages(work.cancel);
+    // 줄이면 빠진 점의 굵기가 바뀐다. 머티리얼은 그 전의 굵기로 고른다.
+    stages.Run([&]() noexcept {
+        return ChooseTrunkMaterials(settings.materials, body.skeleton, body.baseRadii.View(),
                                     materials, body.materials);
-    }
-
-    if (!done) {
-        return done;
-    }
-
-    const PlantTrunkMeshInputs inputs{settings.details,      values,         body.skeleton,
-                                      body.baseRadii.View(), removed.View(), materials.View()};
-    return BuildTrunkMesh(inputs, work, body.mesh);
+    });
+    stages.Run(
+        [&]() noexcept { return values.Measure(settings.details, body.skeleton, tree, work); });
+    stages.Run([&]() noexcept {
+        return ReducePlantPoints(settings.details, values, tree, body.baseRadii.View(),
+                                 body.skeleton, removed);
+    });
+    stages.Run([&]() noexcept {
+        const PlantTrunkMeshInputs inputs{settings.details,      values,         body.skeleton,
+                                          body.baseRadii.View(), removed.View(), materials.View()};
+        return BuildTrunkMesh(inputs, work, body.mesh);
+    });
+    return Move(stages.done);
 }
 
 } // namespace
@@ -81,11 +94,7 @@ Result<void> BuildPlantBody(const PlantMeshBuilderSettings& settings, const Plan
     }
 
     if (done) {
-        done = ShapeBody(settings, tree, built);
-    }
-
-    if (done) {
-        done = cancel.CheckCancelled();
+        done = ShapeBody(settings, cancel, tree, built);
     }
 
     if (done) {

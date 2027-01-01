@@ -1,8 +1,10 @@
 // 줄기 메시와 머티리얼의 시험이다(Docs/Design/Foliage 17.7절, 17.10절).
+#include "../Private/Body/PlantBodyWork.h"
 #include "PlantBodyTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/CancelToken.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::test::plant_trunk_mesh_file {
 
@@ -290,11 +292,222 @@ TEST(PlantTrunkMesh_RandomOffsetsFollowTheKey) {
     const float low = body.mesh.vertices[body.mesh.parts[1].firstVertex].uvs[0].y;
     const float high = body.mesh.vertices[body.mesh.parts[2].firstVertex].uvs[0].y;
     CHECK(low != high);
-    // 앞의 가지가 빠져도 뒤의 가지는 그대로다.
     skeleton.branches[2].key = 1234567;
     REQUIRE(Build(settings, skeleton, body));
     CHECK(body.mesh.vertices[body.mesh.parts[1].firstVertex].uvs[0].y == low);
     CHECK(body.mesh.vertices[body.mesh.parts[2].firstVertex].uvs[0].y != high);
+
+    // 앞의 가지가 빠져도 뒤의 가지는 그대로다.
+    const float twig = body.mesh.vertices[body.mesh.parts[3].firstVertex].uvs[0].y;
+    PlantSkeleton fewer(TestAllocator());
+    BuildPole(fewer, 4);
+    const uint32 lowPoints[] = {1, AddPoint(fewer, Vec3(50.0f, 0.0f, 100.0f), 2.0f, 150.0f),
+                                AddPoint(fewer, Vec3(100.0f, 0.0f, 100.0f), 1.0f, 200.0f)};
+    const uint32 twigPoints[] = {4, AddPoint(fewer, Vec3(50.0f, 50.0f, 100.0f), 1.0f, 200.0f)};
+    AddBranch(fewer, 2, 1, 1, 2, lowPoints);
+    AddBranch(fewer, 4, 2, 1, 3, twigPoints);
+    for (PlantBranch& branch : fewer.branches) {
+        branch.key = branch.number * 77;
+    }
+
+    REQUIRE(Build(settings, fewer, body));
+    CHECK(body.mesh.vertices[body.mesh.parts[2].firstVertex].uvs[0].y == twig);
+}
+
+// 줄이며 빠진 점의 굵기가 바뀌어도 고르는 항목은 그대로다.
+TEST(PlantTrunkMesh_ReductionKeepsTheLayers) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildPole(skeleton, 3, 3.0f);
+    skeleton.points[1].radius = 8.0f;
+    const uint32 side[] = {2, AddPoint(skeleton, Vec3(50.0f, 0.0f, 200.0f), 3.0f, 250.0f)};
+    AddBranch(skeleton, 2, 1, 1, 2, side);
+    KeepSectionsWhole(skeleton);
+    PlantMeshBuilderSettings settings = PlainSettings();
+    REQUIRE(SetLayers(settings, 2));
+    settings.materials.mode = PlantMaterialMode::Radius;
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(settings, skeleton, body));
+    const usize vertices = body.mesh.vertices.Size();
+    CHECK(body.mesh.parts[0].slot == 1);
+    settings.details.segmentReduction = 0.2f;
+    REQUIRE(Build(settings, skeleton, body));
+    CHECK(body.mesh.vertices.Size() < vertices);
+    CHECK(body.mesh.parts[0].slot == 1);
+}
+
+// 밑의 둘레 말고는 모서리마다 삼각형이 꼭 둘이다.
+TEST(PlantTrunkMesh_EveryEdgeJoinsTwoTriangles) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildPole(skeleton, 3);
+    skeleton.points[1].radius = 1.0f;
+    skeleton.points[2].radius = 0.5f;
+    KeepSectionsWhole(skeleton);
+    PlantMeshBuilderSettings settings = PlainSettings();
+    settings.details.minDivisions = 3;
+    settings.details.maxDivisions = 8;
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(settings, skeleton, body));
+
+    struct Edge {
+        Vec3 from;
+        Vec3 to;
+    };
+
+    Array<Edge> edges(TestAllocator());
+    for (usize at = 0; at < body.mesh.indices.Size(); at += 3) {
+        for (usize corner = 0; corner < 3; ++corner) {
+            const uint32 from = body.mesh.indices[at + corner];
+            const uint32 to = body.mesh.indices[at + (corner + 1) % 3];
+            REQUIRE(edges.TryPushBack(
+                Edge{body.mesh.vertices[from].position, body.mesh.vertices[to].position}));
+        }
+    }
+
+    usize open = 0;
+    for (const Edge& edge : edges) {
+        usize same = 0;
+        usize opposite = 0;
+        for (const Edge& other : edges) {
+            same += edge.from == other.from && edge.to == other.to ? 1 : 0;
+            opposite += edge.from == other.to && edge.to == other.from ? 1 : 0;
+        }
+
+        CHECK(same == 1 && opposite <= 1);
+        if (opposite == 0) {
+            ++open;
+            CHECK(edge.from.z == 0.0f && edge.to.z == 0.0f);
+        }
+    }
+
+    CHECK(open == 8);
+}
+
+TEST(PlantTrunkMesh_NarrowRangeKeepsV) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildPole(skeleton, 2);
+    KeepSectionsWhole(skeleton);
+    PlantMeshBuilderSettings settings = RoundSettings(4);
+    settings.details.addEndCaps = false;
+    settings.materials.layers[0].uRange = Interval<float>(0.5f, 0.5f);
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(settings, skeleton, body));
+    const PlantTrunkVertex& top = FirstVertexOfPoint(body, 0, 1);
+    CHECK(top.uvs[0].x == 0.5f);
+    CHECK(math::IsNearlyEqual(top.uvs[0].y, -100.0f / (math::TwoPi<float> * 2.0f), 1.0e-4f));
+}
+
+TEST(PlantTrunkMesh_LaterLayerMayFit) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildSmallPlant(skeleton);
+    PlantMeshBuilderSettings settings = PlainSettings();
+    settings.details.addEndCaps = false;
+    REQUIRE(SetLayers(settings, 2));
+    settings.materials.layers[1].vMode = PlantMaterialTiling::Fit;
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(settings, skeleton, body));
+    CHECK(math::IsNearlyEqual(FirstVertexOfPoint(body, 1, 5).uvs[0].y, -1.0f, 1.0e-5f));
+    CHECK(!math::IsNearlyEqual(FirstVertexOfPoint(body, 0, 3).uvs[0].y, -1.0f, 1.0e-3f));
+}
+
+// 눈의 위쪽이 가지와 나란하면 다른 방향에서 돌기 시작한다.
+TEST(PlantTrunkMesh_UpAlongTheBranchIsFine) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildPole(skeleton, 2);
+    AddGrowth(skeleton);
+    for (PlantBudGrowth& growth : skeleton.growth) {
+        growth.directions.up = Vec3::Up();
+    }
+
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(RoundSettings(4), skeleton, body));
+    CHECK(HasGoodTriangles(body.mesh));
+    const Vec3 first = body.mesh.vertices[0].position;
+    CHECK(math::IsNearlyEqual(first.Length(), 2.0f, 1.0e-4f));
+    CHECK(math::IsNearlyEqual(first.z, 0.0f, 1.0e-4f));
+}
+
+// 반으로 줄이면 0이 되는 굵기의 끝은 막지 않는다.
+TEST(PlantTrunkMesh_VanishingTipHasNoCap) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildPole(skeleton, 2);
+    skeleton.points[1].radius = 1.4e-45f;
+    KeepSectionsWhole(skeleton);
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(RoundSettings(4), skeleton, body));
+    CHECK(body.mesh.vertices.Size() == 10);
+    CHECK(body.mesh.indices.Size() == 8 * 3);
+}
+
+TEST(PlantTrunkMesh_SettingsAtTheirLimitsStayFinite) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildSmallPlant(skeleton);
+    PlantMeshBuilderSettings settings(TestAllocator());
+    settings.details.skeletonResolution = 100;
+    settings.details.maxDivisions = 1024;
+    settings.details.segmentReduction = 1.0f;
+    settings.details.pointRemoval = 0.1f;
+    settings.details.hullRetention = 1.0f;
+    settings.details.trunkRetention = 1.0f;
+    settings.details.groundRetention = 1.0f;
+    settings.details.radiusRetention = 1.0f;
+    settings.details.retentionImpact = 5.0f;
+    REQUIRE(settings.radius.generationScales.TryPushBack(100.0f));
+    PlantShapingEntry entry;
+    entry.noiseStrength = 200.0f;
+    entry.noiseFrequency = 1.0f;
+    entry.noiseSeed = NumericLimits<int32>::Max();
+    entry.smoothness = 1.0f;
+    REQUIRE(settings.shaping.entries.TryPushBack(entry));
+    PlantMaterialLayer& layer = settings.materials.layers[0];
+    layer.vScale = 1000.0f;
+    layer.vOffset = -1000.0f;
+    layer.vOffsetRandom = 1000.0f;
+    layer.uOffset = -1000.0f;
+    layer.uOffsetRandom = 1000.0f;
+    layer.uRange = Interval<float>(-1000.0f, 1000.0f);
+    PlantBody body(TestAllocator());
+    REQUIRE(Build(settings, skeleton, body));
+    CHECK(IsValidSkeleton(body.skeleton));
+    bool isFinite = !body.mesh.vertices.IsEmpty();
+    for (const PlantTrunkVertex& vertex : body.mesh.vertices) {
+        isFinite = isFinite && vertex.position.IsFinite() && vertex.normal.IsFinite() &&
+                   math::IsFinite(vertex.uvs[0].x) && math::IsFinite(vertex.uvs[0].y) &&
+                   math::IsFinite(vertex.uvs[1].y);
+    }
+
+    CHECK(isFinite);
+
+    // 범위를 넘은 칸은 거부한다. 폭이 무한해진다.
+    layer.uRange = Interval<float>(-3.0e38f, 3.0e38f);
+    const auto refused = Build(settings, skeleton, body);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+}
+
+// 일을 시작한 뒤에 취소해도 묶음 하나만 더 하고 멈춘다.
+TEST(PlantBodyWork_StopsBetweenBatches) {
+    WorkerScheduler scheduler(TestAllocator());
+    WorkerSchedulerConfig config;
+    config.workerCount = 3;
+    REQUIRE(scheduler.Start(config));
+    for (WorkerScheduler* const used : {static_cast<WorkerScheduler*>(nullptr), &scheduler}) {
+        auto source = CancelSource::Create(TestAllocator());
+        REQUIRE(source);
+        const CancelToken token = source.Value().Token();
+        const PlantBodyWork work{TestAllocator(), used, token};
+        uint32 calls = 0;
+        const auto stopped =
+            work.ForEach(100000, 2, [&](usize begin, usize end) noexcept -> ErrorCode {
+                CHECK(end - begin <= 2);
+                platform::AtomicFetchAdd(&calls, 1);
+                source.Value().Cancel();
+                return ErrorCode::None;
+            });
+        REQUIRE(!stopped);
+        CHECK(stopped.Error() == ErrorCode::Cancelled);
+        // 부르는 스레드와 worker 셋이 이미 시작한 것뿐이다.
+        CHECK(calls >= 1 && calls <= 4);
+    }
 }
 
 TEST(PlantTrunkMesh_WorkersGiveTheSameMesh) {

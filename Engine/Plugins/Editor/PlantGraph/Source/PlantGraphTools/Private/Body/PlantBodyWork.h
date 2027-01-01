@@ -17,25 +17,29 @@ struct PlantBodyWork {
     WorkerScheduler* scheduler;
     const CancelToken& cancel;
 
-    // body(begin, end)를 나눠 부른다. 조각마다 먼저 취소를 본다. body는 ErrorCode를 낸다.
+    // body(begin, end)를 나눠 부른다. batch개마다 먼저 취소를 본다. body는 ErrorCode를 낸다.
     template <class Body>
     Result<void> ForEach(usize count, usize batch, const Body& body) const noexcept {
-        auto run = [this, &body](usize begin, usize end) noexcept -> ErrorCode {
-            return cancel.IsCancellationRequested() ? ErrorCode::Cancelled : body(begin, end);
+        // worker가 받는 몫은 batch보다 훨씬 클 수 있다.
+        auto run = [this, batch, &body](usize begin, usize end) noexcept -> ErrorCode {
+            for (usize at = begin; at < end; at += batch) {
+                const ErrorCode error = cancel.IsCancellationRequested()
+                                            ? ErrorCode::Cancelled
+                                            : body(at, end - at < batch ? end : at + batch);
+                if (error != ErrorCode::None) {
+                    return error;
+                }
+            }
+
+            return ErrorCode::None;
         };
         if (scheduler != nullptr) {
             return ParallelFor(*scheduler, allocator, count, run,
                                ParallelForOptions{.minBatchSize = batch});
         }
 
-        for (usize begin = 0; begin < count; begin += batch) {
-            const ErrorCode error = run(begin, count - begin < batch ? count : begin + batch);
-            if (error != ErrorCode::None) {
-                return Result<void>::Failure(error);
-            }
-        }
-
-        return Result<void>::Success();
+        const ErrorCode error = run(0, count);
+        return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
     }
 };
 

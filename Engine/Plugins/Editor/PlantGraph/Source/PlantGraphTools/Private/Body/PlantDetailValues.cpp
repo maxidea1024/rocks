@@ -212,6 +212,11 @@ Result<void> PlantDetailValues::MeasureTrunk(const PlantSkeleton& skeleton,
 
                 const Span<const uint32> points = skeleton.PointsOf(branch);
                 for (usize at = FirstOwnPoint(branch); at < points.Size(); ++at) {
+                    // 점 하나가 식물의 모든 1세대 마디를 본다.
+                    if (work.cancel.IsCancellationRequested()) {
+                        return ErrorCode::Cancelled;
+                    }
+
                     float nearest = NumericLimits<float>::Max();
                     for (usize segment = range.first; segment < range.end; ++segment) {
                         nearest = math::Min(nearest,

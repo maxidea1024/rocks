@@ -156,6 +156,27 @@ TEST(PlantThickness_BaseRadiusHasFourCases) {
     skeleton.points[6].radius = 0.0f;
     REQUIRE(MeasureBaseRadii(tree, skeleton, radii));
     CHECK(radii[2] == 1.0f);
+
+    // 부모의 첫 점에 붙었으면 그 굵기의 0.8이다.
+    PlantSkeleton low(TestAllocator());
+    BuildPole(low, 2, 5.0f);
+    const uint32 points[] = {0, AddPoint(low, Vec3(50.0f, 0.0f, 0.0f), 0.0f, 50.0f)};
+    AddBranch(low, 2, 1, 1, 2, points);
+    REQUIRE(tree.Build(low, fault));
+    REQUIRE(MeasureBaseRadii(tree, low, radii));
+    CHECK(radii[1] == 4.0f);
+}
+
+// 세대의 번호가 커도 번호만큼 메모리를 쓰지 않는다.
+TEST(PlantThickness_GenerationsMayBeFarApart) {
+    PlantSkeleton skeleton(TestAllocator());
+    BuildSmallPlant(skeleton);
+    skeleton.branches[3].generation = 4000000000u;
+    skeleton.points[7].radius = 0.5f;
+    PlantBranchRadiusSettings settings(TestAllocator());
+    REQUIRE(settings.generationRamps.TryPushBack(PlantRadiusRampSettings(TestAllocator())));
+    REQUIRE(Shape(settings, skeleton));
+    CHECK(skeleton.points[7].radius == 0.5f);
 }
 
 } // namespace rocks::test::plant_thickness_file
