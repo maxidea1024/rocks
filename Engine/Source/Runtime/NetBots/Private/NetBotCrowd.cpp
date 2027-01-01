@@ -65,6 +65,7 @@ void NetBotCrowdStatus::Merge(const NetBotCrowdStatus& other) noexcept {
     neverPlayed += other.neverPlayed;
     waitingForLevels += other.waitingForLevels;
     travels += other.travels;
+    retries += other.retries;
     for (uint32 reason = 0; reason < NetCloseReasonCount; ++reason) {
         reasons[reason] += other.reasons[reason];
     }

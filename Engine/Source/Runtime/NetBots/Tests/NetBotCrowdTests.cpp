@@ -368,6 +368,43 @@ TEST(NetBotCrowd_GivesUpReturningAfterAMinute) {
     }
 }
 
+// 서버와 한 프로세스에 있는 무리는 맵을 오래 열어도 기다린다. 처음 붙는 봇도 그렇다.
+TEST(NetBotCrowd_KeepsTryingUntilTheServerAnswers) {
+    for (const bool isStopped : {false, true}) {
+        Arena arena;
+        arena.crowd.count = 3;
+        arena.crowd.keepsTrying = true;
+        arena.crowd.connection.handshakeTimeoutMs = 4'000;
+        arena.host.isOpen = false;
+        arena.isServerStopped = isStopped;
+        arena.Start();
+        arena.RunTo(90.0);
+        NetBotCrowdStatus status = arena.group->Status();
+        CHECK(status.failed == 0 && status.neverPlayed == 3 && status.returning == 0);
+        CHECK(status.retries >= 3 * 10);
+        arena.host.isOpen = true;
+        arena.isServerStopped = false;
+        REQUIRE(
+            arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 3; }, 10.0));
+
+        // Travel 뒤에도 1분이 지났다고 그만두지 않는다.
+        arena.Travel("Slow");
+        arena.host.isOpen = false;
+        arena.isServerStopped = isStopped;
+        arena.RunTo(arena.Seconds() + 90.0);
+        status = arena.group->Status();
+        CHECK(status.failed == 0 && status.returning == 3);
+        arena.host.isOpen = true;
+        arena.isServerStopped = false;
+        REQUIRE(
+            arena.RunUntil([&]() noexcept { return arena.group->Status().playing == 3; }, 10.0));
+
+        // 들어온 뒤에 끊긴 것은 다시 붙지 않는다.
+        arena.bed.Server().CloseAll(NetCloseReason::Rejected);
+        REQUIRE(arena.RunUntil([&]() noexcept { return arena.group->Status().failed == 3; }, 3.0));
+    }
+}
+
 // 봇이 많아 차례가 드물어도 세 번은 해 본다.
 TEST(NetBotCrowd_TriesThriceEvenWhenTurnsAreRare) {
     Arena arena;

@@ -60,7 +60,8 @@ public:
     NetHost& operator=(const NetHost&) = delete;
 
     // 게임의 값을 정한다. GameInstance::OnPostInit에서 부른다. 오류: 세션이 있거나 준비 중이면
-    // Busy, 글이 길거나 제어 문자가 있거나 port가 65535를 넘으면 InvalidArgument, OutOfMemory.
+    // Busy, 글이 길거나 제어 문자가 있거나 port가 65535를 넘거나
+    // bindAddress가 IP가 아니면 InvalidArgument, OutOfMemory.
     Result<void> TryConfigure(NetHostDesc desc) noexcept;
 
     // 서버에 접속하기 시작한다. 메뉴 World는 받아들여질 때까지 그대로 돈다. 오류: 전용 서버거나

@@ -55,6 +55,8 @@ struct DedicatedServerArguments {
     StringView metricsPath;
     // net.levels.file이다(`--net-levels-file <파일>`). metricsPath와 같은 규칙이다.
     StringView levelsPath;
+    // net.bots.count다(`--net-bots <수>`). metricsPath와 같은 규칙이다. 배포 빌드는 모르는 인자다.
+    StringView bots;
 };
 
 // 인자를 읽는다. `--set=`·`--device-profile=`·`--trace=`는 설정·trace 부트가 읽으므로 지나간다.
