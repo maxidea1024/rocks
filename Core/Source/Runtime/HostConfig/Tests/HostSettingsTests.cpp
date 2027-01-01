@@ -217,6 +217,27 @@ TEST(HostSettings_SecondContext) {
     CHECK(third.Initialize(options).Error() == ErrorCode::AlreadyExists);
 }
 
+// 출시 구성에서 콘솔 입력은 호스트가 켠 때만 받는다(HostSettingsOptions::allowConsoleInRelease가
+// 문맥까지 간다). 개발 구성은 늘 받는다.
+TEST(HostSettings_ReleaseConsoleIsOptIn) {
+    EngineTree tree;
+    REQUIRE(tree.ready);
+    SystemAllocator allocator;
+    HostSettings closed(allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    options.engineDir = tree.EngineDir();
+    REQUIRE(closed.Initialize(options));
+    CHECK(closed.Context().AcceptsConsoleInput() == !IsReleaseBuild);
+
+    HostSettings open(allocator);
+    options.processDefault = false;
+    options.allowConsoleInRelease = true;
+    REQUIRE(open.Initialize(options));
+    CHECK(open.Context().AcceptsConsoleInput());
+    CHECK(open.Context().UsesReleaseRules() == IsReleaseBuild);
+}
+
 // SN1a(Docs/Design/RocksStrata 40.12절): 바깥 pool을 준 둘째 설정의 문맥은 그 pool을 쓰고(첫
 // 설정과 같은 pool — 설정 Name을 그대로 견준다), 소멸해도 그 pool을 닫지 않는다.
 TEST(HostSettings_SharedNamePool) {

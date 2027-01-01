@@ -90,6 +90,7 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Optional.h>
 #include <Core/Math/MathUtility.h>
@@ -134,7 +135,6 @@
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>

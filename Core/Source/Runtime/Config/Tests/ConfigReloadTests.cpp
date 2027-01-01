@@ -186,6 +186,13 @@ TEST(Config_HotReloadIsDevelopmentOnly) {
     ConfigFileReloader reloader(fixture.Context(), platform::PhysicalFileSystem());
     auto started = reloader.Start(false);
     CHECK(!started && started.Error() == ErrorCode::Unsupported);
+
+    // 콘솔을 켠 출시 문맥도 같다.
+    options.allowConsoleInRelease = true;
+    ConfigFixture console(options);
+    ConfigFileReloader other(console.Context(), platform::PhysicalFileSystem());
+    started = other.Start(false);
+    CHECK(!started && started.Error() == ErrorCode::Unsupported);
 }
 
 // 실제 감시기: 파일을 고치면 감시 이벤트가 오고(이벤트를 기다린다 — 시간 경쟁이 아니라 이벤트가

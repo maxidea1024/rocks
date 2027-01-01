@@ -2,7 +2,6 @@
 
 #include "Home/HomeShell.h"
 #include "Home/HomeView.h"
-#include "Console/ShellConsole.h"
 #include "Projects/CreatedProjectPaths.h"
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorHdrOutput.h"
@@ -100,6 +99,7 @@
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <ConsoleUi/ConsoleSession.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
@@ -608,9 +608,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 등록부·창 집합보다 먼저 만들어 나중에 부순다.
     // 콘솔은 상태 표시줄 입력(창마다)과 Output Log 탭이 함께 쓴다(44.4.3 2). Tryout이 돌면 그
     // 세션의 설정에 말한다. 사람 없는 실행은 사용자 이력 파일을 쓰지 않는다(STD36).
-    ShellConsole console(allocator, args.settings,
-                         ShellConsole::TryoutSettings::CreateLambda(
-                             [&tryout]() noexcept { return tryout.TryoutSettings(); }));
+    ui::ConsoleSession console(allocator, args.settings,
+                               ui::ConsoleSession::ActiveSettings::CreateLambda(
+                                   [&tryout]() noexcept { return tryout.TryoutSettings(); }));
     if (!headless) {
         LoadConsoleHistory(allocator, console);
     }
