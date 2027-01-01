@@ -98,8 +98,8 @@ private:
 };
 
 struct CasterBench {
-    explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows)
-        : scene(growthRows), lights(scene.allocator), scheduler(scene.allocator),
+    explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows, double lampRadius = 800.0)
+        : scene(growthRows), lights(scene.allocator, lampRadius), scheduler(scene.allocator),
           state(scene.allocator) {
     }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Base/Result.h>
+#include <Core/Result.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/FrameArena.h>

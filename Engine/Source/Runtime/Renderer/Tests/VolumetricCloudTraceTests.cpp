@@ -188,6 +188,8 @@ public:
     Vec3d transmittance{1.0, 1.0, 1.0};
     double weightedDistance = 0.0;
     double weights = 0.0;
+    // 매질이 있어 셰이딩한 표본의 수다.
+    uint32 shadedCount = 0;
 
     SequentialTrace(const render::VolumetricCloudTraceInput& input,
                     const PatchyCloud& cloud) noexcept
@@ -366,6 +368,7 @@ private:
     }
 
     void Shade(const Cell& cell, double stepMeters) noexcept {
+        ++shadedCount;
         const render::VolumetricCloudMediumValue& value = cell.value;
         const double t = cell.t;
         const Vec3d worldCm = input_.cameraKm * TraceKm + input_.direction * t;
@@ -445,9 +448,10 @@ private:
     render::VolumetricCloudMediumValue ray_;
 };
 
-// 묶음 행진과 순차 행진을 견준다.
+// 묶음 행진과 순차 행진을 견준다. isEmpty면 광선이 구름을 하나도 만나지 않아야 하고, 아니면 만나야
+// 한다.
 void CheckAgainstSequential(const char* name, const render::VolumetricCloudTraceInput& input,
-                            PatchyCloud& cloud) noexcept {
+                            PatchyCloud& cloud, bool isEmpty = false) noexcept {
     Array<render::VolumetricCloudColumnSegment> segments(TestAllocator());
     const auto traced = render::TraceVolumetricCloudColumn(input, cloud, segments);
     REQUIRE(traced.IsOk());
@@ -458,7 +462,8 @@ void CheckAgainstSequential(const char* name, const render::VolumetricCloudTrace
            name, column.luminance.x, expected.luminance.x, column.transmittance.y,
            expected.transmittance.y, column.count, cloud.fullPoints, cloud.extinctionPoints);
     CHECK(cloud.areBatchesValid);
-    CHECK(column.isTraced && column.count == segments.Size() && column.count > 0);
+    CHECK(column.isTraced && column.count == segments.Size());
+    CHECK(column.count == expected.shadedCount && (column.count == 0) == isEmpty);
     CHECK(TraceNear(column.luminance, expected.luminance, 1.0e-9));
     CHECK(TraceNear(column.transmittance, expected.transmittance, 1.0e-9));
     CHECK(TraceNear(column.weightedDistance, expected.weightedDistance, 1.0e-9));
@@ -561,7 +566,9 @@ TEST(Renderer_VolumetricCloudTraceNearPartsMatchSequential) {
                 input.hasConservativeDensity = option == 1;
                 input.overridesAmbientOcclusion = option == 1;
                 input.settings.stepSizeOnZeroConservativeDensity = skip;
-                CheckAgainstSequential("near parts", input, cloud);
+                // 표본 20개에서 15개씩 건너뛰면 읽는 칸이 모두 빈칸에 떨어진다.
+                CheckAgainstSequential("near parts", input, cloud,
+                                       sampleCount == 20 && skip == 15 && option == 1);
             }
         }
     }

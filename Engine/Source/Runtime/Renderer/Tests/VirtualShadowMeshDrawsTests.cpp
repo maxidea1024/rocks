@@ -50,9 +50,10 @@ bool SameDraw(const InstanceBatch& left, const InstanceBatch& right) noexcept {
 }
 
 struct MeshDrawsBench : CasterBench {
-    MeshDrawsBench()
-        : split(50.0), skinned(50.0, 2), draws(scene.allocator), candidates(scene.allocator),
-          screens(scene.allocator), nearLods(scene.allocator), farLods(scene.allocator) {
+    explicit MeshDrawsBench(double lampRadius = 800.0)
+        : CasterBench(GpuSceneGrowthRows, lampRadius), split(50.0), skinned(50.0, 2),
+          draws(scene.allocator), candidates(scene.allocator), screens(scene.allocator),
+          nearLods(scene.allocator), farLods(scene.allocator) {
         sections[0] = RenderMeshSection{0, 12};
         sections[1] = RenderMeshSection{12, 24};
         split.desc.sections = Span<const RenderMeshSection>(sections, 2);
@@ -167,12 +168,12 @@ struct MeshDrawsBench : CasterBench {
         return true;
     }
 
-    // 자리가 모두 찬 묶음이다. x를 따라 6 cm마다 하나다.
-    bool AddFullGroup(uint32 index, uint32 slotCount) {
+    // 자리가 모두 찬 묶음이다. x를 따라 step(cm)마다 하나다.
+    bool AddFullGroup(uint32 index, uint32 slotCount, double step = 6.0) {
         GroupUpdate update(scene.allocator, InstanceId(index),
                            renderer_test::GroupValues(slotCount));
         for (uint32 slot = 0; slot < slotCount; ++slot) {
-            update.Spawn(slot, renderer_test::GroupLocalAt(6.0 * slot, 0.0, 0.0));
+            update.Spawn(slot, renderer_test::GroupLocalAt(step * slot, 0.0, 0.0));
         }
 
         RenderInstanceAdd add = renderer_test::GroupAddOf(index, TranslationOf(0.0, 0.0, 0.0));
@@ -418,10 +419,11 @@ TEST(VirtualShadowMeshDraws_CamerasAreRelative) {
 
 // 꽉 찬 chunk는 인스턴스마다가 아니라 구간 하나로 올리고, 맵은 chunk마다 자기 것이다.
 TEST(VirtualShadowMeshDraws_FullChunksTakeOneRun) {
-    MeshDrawsBench bench;
+    // 전구는 묶음 전체에 닿는다.
+    MeshDrawsBench bench(3000.0);
     REQUIRE(bench.ready);
     const RenderMaterialId plain[] = {DrawMaterialId};
-    REQUIRE(bench.AddMesh(0, 1, plain) && bench.AddFullGroup(1, 130));
+    REQUIRE(bench.AddMesh(0, 1, plain) && bench.AddFullGroup(1, 130, 20.0));
     REQUIRE(bench.scene.Apply() && bench.scene.Apply());
     const uint32 rows[] = {0, 1};
     REQUIRE(bench.Build(rows));
@@ -433,12 +435,13 @@ TEST(VirtualShadowMeshDraws_FullChunksTakeOneRun) {
     CHECK(view.batches.Size() == (bench.candidates.Size() + 63) / 64);
     CHECK(view.runs.Size() <= 2 * 4 + view.batches.Size() - 1);
 
-    // 둘째 chunk(x 384 cm부터)는 방향광의 가장 촘촘한 단계(한쪽 256 cm)에 닿지 않는다. casters에는
-    // 마지막으로 모은 방향광의 chunk가 있다.
+    // 방향광의 단계 셋은 한쪽이 1024, 2048, 4096 cm다. 첫 chunk는 셋 모두에, 둘째(구의 가장 가까운
+    // 점이 약 1226 cm)는 뒤의 둘에, 셋째(약 2477 cm)는 마지막 하나에 닿는다. casters에는 마지막으로
+    // 모은 방향광의 chunk가 있다.
     const uint32 firstRow = bench.scene.gpu.GroupRowsOf(1).first;
     const Span<const VirtualShadowMeshChunk> chunks = bench.casters->MeshChunks();
     REQUIRE(chunks.Size() == 4);
-    CHECK((chunks[1].maps & 1u) != 0 && (chunks[2].maps & 1u) == 0 && chunks[2].maps != 0);
+    CHECK(chunks[1].maps == 7 && chunks[2].maps == 6 && chunks[3].maps == 4);
     CHECK((bench.BoundsMaps(bench.lights.sun, 1) & 1u) != 0);
     uint32 seen = 0;
     for (const VirtualShadowMeshCandidate& candidate : bench.candidates) {
