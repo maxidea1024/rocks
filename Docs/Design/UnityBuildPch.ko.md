@@ -81,7 +81,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)의 Unre
    - 선언 추가 입력
    - include 디렉터리와 소스 디렉터리의 **헤더 이름 목록**(존재 집합)
 
-   이름 목록은 새 shadow header, `__has_include` 결과 변화, 파일 삭제를 잡는다(계획 27.2 "negative include 변화도 재검사", ccache direct mode 반례). 공개 헤더 하나를 더하면 그 디렉터리를 보는 번역 단위가 모두 다시 돌기 때문에, 정밀 include 검증([빌드 결과 재사용](BuildReuse/10-IncludeCheck.ko.md) 10장)으로 바꾼다. 지금은 shadow라 이름 목록이 판정한다.
+   이름 목록은 새 shadow header, `__has_include` 결과 변화, 파일 삭제를 잡는다(계획 27.2 "negative include 변화도 재검사", ccache direct mode 반례). 공개 헤더 하나를 더하면 그 디렉터리를 보는 번역 단위가 모두 다시 돌기 때문에, 정밀 include 검증([빌드 결과 재사용](BuildReuse/10-IncludeCheck.ko.md) 10장)으로 바꿨다(2027-01-01부터 기본).
 2. **의존 기록 검증**: 선언 입력 key가 기록과 같으면 지난 실행의 의존 기록(연 헤더 목록과 각 내용 해시)을 다시 확인한다. 모든 헤더의 해시가 같아야 hit다. 하나라도 다르거나, 기록이 없거나, 깨졌으면 다시 실행한다.
 
 성질과 처리 규칙:
