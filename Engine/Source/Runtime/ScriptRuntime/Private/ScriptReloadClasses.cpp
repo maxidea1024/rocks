@@ -166,6 +166,14 @@ bool R2SameButtons(const detail::ScriptClassRecord& left,
     }
 }
 
+// module의 field번째 클래스 필드의 표준 복제 컨테이너 종류다.
+sparks::BytecodeNetContainer R2NetContainer(const sparks::BytecodeModule& module,
+                                            uint32 field) noexcept {
+    const uint32 type = module.classFields[field].type;
+    return type == sparks::NoBytecodeIndex ? sparks::BytecodeNetContainer::None
+                                           : sparks::BytecodeNetContainerOf(module.String(type));
+}
+
 // 자기 `@net` 필드의 복제 지정자가 같은지다(56장 7b-D8). 기록의 값은 등록 때의 것이고 본문만 바뀐
 // reload는 기록을 두므로, 지금 모듈의 표를 비교한다.
 bool R2SameNetFields(const detail::ScriptClassRecord& left,
@@ -184,7 +192,61 @@ bool R2SameNetFields(const detail::ScriptClassRecord& left,
             detail::FindScriptFieldEntry(a.netFields, Owner, first.firstField + at);
         const sparks::BytecodeNetField* const y =
             detail::FindScriptFieldEntry(b.netFields, Owner, second.firstField + at);
-        if (!detail::SameScriptNetField(a, x, b, y)) {
+        // 컨테이너 종류는 엔진 값 형식에 나타나지 않는다(`Array`와 `NetArray` — 7b-D29).
+        if (!detail::SameScriptNetField(a, x, b, y) ||
+            R2NetContainer(a, first.firstField + at) != R2NetContainer(b, second.firstField + at)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 이 클래스가 선언한 RPC가 같은지다(58장 rp-D12). 본문만 바뀐 것은 같다.
+bool R2SameRpcs(const detail::ScriptClassRecord& left,
+                const detail::ScriptClassRecord& right) noexcept {
+    const sparks::BytecodeModule& a = left.module->Module();
+    const sparks::BytecodeModule& b = right.module->Module();
+    const auto count = [](const sparks::BytecodeModule& module, uint32 classIndex) noexcept {
+        usize total = 0;
+        for (const sparks::BytecodeRpc& rpc : module.rpcs) {
+            total += rpc.classIndex == classIndex ? 1u : 0u;
+        }
+
+        return total;
+    };
+    if (count(a, left.classIndex) != count(b, right.classIndex)) {
+        return false;
+    }
+
+    // 함수 번호 순은 선언을 옮기면 달라지므로 이름으로 짝을 찾는다.
+    const auto text = [](const sparks::BytecodeModule& module, uint32 index) noexcept {
+        return index == sparks::NoBytecodeIndex ? StringView() : module.String(index);
+    };
+    for (const sparks::BytecodeRpc& x : a.rpcs) {
+        if (x.classIndex != left.classIndex) {
+            continue;
+        }
+
+        bool found = false;
+        for (const sparks::BytecodeRpc& y : b.rpcs) {
+            if (y.classIndex != right.classIndex ||
+                a.String(a.functions[x.function].name) != b.String(b.functions[y.function].name)) {
+                continue;
+            }
+
+            found = x.target == y.target && x.flags == y.flags && x.rateLimit == y.rateLimit &&
+                    x.burst == y.burst && text(a, x.validator) == text(b, y.validator) &&
+                    text(a, x.signature) == text(b, y.signature);
+            for (usize word = 0; word < sizeof(x.requiredRefs) / sizeof(x.requiredRefs[0]);
+                 ++word) {
+                found = found && x.requiredRefs[word] == y.requiredRefs[word];
+            }
+
+            break;
+        }
+
+        if (!found) {
             return false;
         }
     }
@@ -199,7 +261,7 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
     if (left.chainFields != right.chainFields || left.fields.Size() != right.fields.Size() ||
         left.scriptFields.Size() != right.scriptFields.Size() || !R2SameHooks(left, right) ||
         !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
-        !R2SameButtons(left, right) || !R2SameNetFields(left, right) ||
+        !R2SameButtons(left, right) || !R2SameNetFields(left, right) || !R2SameRpcs(left, right) ||
         left.owned.Size() != right.owned.Size() ||
         left.overrides.Size() != right.overrides.Size() ||
         left.overridePlans.Size() != right.overridePlans.Size() ||

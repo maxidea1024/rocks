@@ -86,13 +86,22 @@ RpcRoute ObjectRegistry::RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget tar
         return RpcRoute::Dropped;
     }
 
-    if (rpcWorldKind_ == RpcWorldKind::Standalone ||
-        (rpcWorldKind_ == RpcWorldKind::Server && target == RpcTarget::Server)) {
-        return RpcRoute::Local;
+    const RpcRoute route = RouteUnsentRpc(target);
+    if (route == RpcRoute::Dropped) {
+        ReportDroppedRpc(function, name);
     }
 
-    ReportDroppedRpc(function, name);
-    return RpcRoute::Dropped;
+    return route;
+}
+
+RpcRoute ObjectRegistry::RouteUnsentRpc(RpcTarget target) const noexcept {
+    const bool local = rpcWorldKind_ == RpcWorldKind::Standalone ||
+                       (rpcWorldKind_ == RpcWorldKind::Server && target == RpcTarget::Server);
+    return local ? RpcRoute::Local : RpcRoute::Dropped;
+}
+
+uint64 ObjectRegistry::RpcServerTick() const noexcept {
+    return netRpcSink_ != nullptr ? netRpcSink_->ServerTick() : 0;
 }
 
 // 접속하기 전이나 끝나는 동안의 호출은 흔하므로 RPC마다 간격을 두고 알린다.
@@ -165,10 +174,7 @@ RpcSend::RpcSend(Object& object, Guid function, StringView name) noexcept
     if (route_ == RpcRoute::Local) {
         call_.registry = registry_;
         call_.object = object_;
-        if (const NetRpcSink* sink = registry_->netRpcSink_) {
-            call_.serverTick = sink->ServerTick();
-        }
-
+        call_.serverTick = registry_->RpcServerTick();
         outer_ = currentCall;
         currentCall = &call_;
     }

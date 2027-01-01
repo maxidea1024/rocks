@@ -26,8 +26,6 @@ constexpr uint32 VmFaultHookTryCode = 2;
 constexpr uint32 VmFaultMissingElementCode = 3;
 // 아직 실행 모델이 없는 형태(가상 async 함수의 하위 실행 — SparksRuntime 2.5절).
 constexpr uint32 VmFaultUnsupportedCode = 4;
-// 이 빌드에서 뺀 코드다(SparksLanguage 14.7절).
-constexpr uint32 VmFaultStrippedCode = 5;
 // AWAIT EXTRA의 "대기가 요청을 쥔다" 마커 위치다(SparksBytecode — 형식 v4).
 constexpr uint32 VmAwaitOwnedShift = 16;
 
@@ -713,6 +711,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
         case Opcode::Err: {
             // struct·Buf Result 명령(VmStructs.cpp — SparksVm 2.2절).
             const uint32 extra = InfoOf(op).extra ? words[pc++] : 0;
+            nextWord_ = pc;
             ErrorCode error = ErrorCode::None;
             Banks banks;
             banks.s = s;
@@ -1044,13 +1043,15 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
             suspended.suspension = suspension;
             return Result<VmCallResult>::Success(suspended);
         }
+        case Opcode::CallRpc:
         case Opcode::Emit: {
             Banks banks;
             banks.s = s;
             banks.r = r;
             banks.b = b;
             ErrorCode error = ErrorCode::None;
-            fault = EmitEvent(word, banks, error);
+            fault = op == Opcode::Emit ? EmitEvent(word, banks, error)
+                                       : SendRpc(word, at, banks, error);
             settle();
             if (error != ErrorCode::None) {
                 return failed(error);
@@ -1096,6 +1097,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
                 fault = CallHost(op, word, 0, banks, error);
                 settle();
             } else {
+                nextWord_ = pc;
                 fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, at, error);
             }
             if (error != ErrorCode::None) {
@@ -1117,12 +1119,13 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
                 DecodeAx(word) == VmFaultHookTryCode          ? VmFaultKind::HookTryFailed
                 : DecodeAx(word) == VmFaultMissingElementCode ? VmFaultKind::IndexOutOfRange
                 : DecodeAx(word) == VmFaultUnsupportedCode    ? VmFaultKind::ContractViolation
-                : DecodeAx(word) == VmFaultStrippedCode       ? VmFaultKind::StrippedCode
+                : DecodeAx(word) == BytecodeFaultStripped     ? VmFaultKind::StrippedCode
                                                               : VmFaultKind::Unreachable,
                 at, steps);
         case Opcode::NewA:
         case Opcode::NewSet:
         case Opcode::NewM:
+        case Opcode::NewNa:
         case Opcode::Append:
         case Opcode::Put:
         case Opcode::GetE:
@@ -1132,6 +1135,7 @@ Result<VmCallResult> VmExecution::RunLoop(const VmLimits& limits) noexcept {
         case Opcode::GetVal: {
             // 컨테이너 명령(VmContainers.cpp — SparksVm 2.2절).
             const uint32 marker = InfoOf(op).extra ? DecodeAx(words[pc++]) : 0;
+            nextWord_ = pc;
             ErrorCode error = ErrorCode::None;
             Banks banks;
             banks.s = s;

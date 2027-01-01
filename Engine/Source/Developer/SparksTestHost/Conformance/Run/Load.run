@@ -10,7 +10,7 @@ Loader.Fetch(#1) -> suspended (7 steps)
 load #2 #3 -> ok
 advance 0 -> ok (0 suspended)
   host release #2
-  resume #1 Loader.Fetch -> ok (7 steps)
+  resume #1 Loader.Fetch -> ok (8 steps)
   log info "fetched"
 fields #1 -> Loader(Icon: ?, Other: ?, Got: #3)
 Loader.Fetch(#1) -> suspended (7 steps)
@@ -30,7 +30,7 @@ advance 0 -> ok (1 suspended)
 advance 0 -> ok (0 suspended)
   host release #6
   host release #5
-  resume #1 Loader.Both -> ok (15 steps)
+  resume #1 Loader.Both -> ok (16 steps)
   log info "both true"
 fields #1 -> Loader(Icon: ?, Other: ?, Got: #7)
 Loader.Abandon(#1) -> suspended (7 steps)
@@ -45,14 +45,14 @@ load #10 #11 -> ok
 fixed -> ok (1 suspended)
 advance 0 -> ok (0 suspended)
   host release #10
-  resume #1 Loader.Direct -> ok (6 steps)
+  resume #1 Loader.Direct -> ok (7 steps)
   log info "direct"
 Loader.Twice(#1) -> suspended (7 steps)
   host load 0:0 -> #12
 load #12 #13 -> ok
 advance 0 -> ok (0 suspended)
   host release #12
-  resume #1 Loader.Twice -> fault ContractViolation at 36:22 (2 steps)
+  resume #1 Loader.Twice -> fault ContractViolation at 36:22 (3 steps)
 Loader.RaceLoad(#1) -> suspended (17 steps)
   host load 0:0 -> #14
 advance 1.0 -> ok (0 suspended)
