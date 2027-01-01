@@ -4,9 +4,9 @@
 # the new first case (lost), and when Set elements or Map keys collapse onto one case the earlier
 # element is kept and later ones dropped (lost); a null `C?` stays null, an empty container stays
 # empty, and a kept execution that uses a converted field is cancelled.
-new #1 Probe -> ok (35 steps)
-new #2 Probe -> ok (35 steps)
-Probe.Fill(#1) -> void (89 steps)
+new #1 Probe -> ok (47 steps)
+new #2 Probe -> ok (47 steps)
+Probe.Fill(#1) -> void (109 steps)
 Probe.Hold(#1) -> suspended (7 steps)
 fields #1 -> Probe(List: [Busy, Odd, Calm], Rows: [Stats(Level: 2, Moods: [Odd]), Stats(Level: 3, Moods: [])], Tags: {Odd, Calm, Busy}, Counts: {Odd: 1, Busy: 2, Calm: 3}, Named: {"a": Stats(Level: 5, Moods: [Busy])}, Grid: [[Busy], [], [Calm, Odd]], Maybe: [Calm], Absent: none, Empty: [], Single: Stats(Level: 1, Moods: [Busy, Calm]), Words: ["w"], Unwritten: [Busy])
 fields #2 -> Probe(List: [], Rows: [], Tags: {}, Counts: {}, Named: {}, Grid: [], Maybe: none, Absent: [Busy], Empty: [Calm], Single: Stats(Level: 1, Moods: []), Words: [], Unwritten: [Busy])

@@ -219,13 +219,14 @@ static bool FakeDescribe(const Compilation& compilation, StringView text,
         }
     }
 
-    // 묶음 타입: Array<T>·Set<T>·Map<K, V>·Result<T>.
+    // 묶음 타입: Array<T>·Set<T>·Map<K, V>·Result<T>와 표준 복제 컨테이너.
     struct Generic {
         StringView prefix;
         StringView code;
     };
-    constexpr Generic Generics[] = {
-        {"Array<", "A<"}, {"Set<", "S<"}, {"Map<", "M<"}, {"Result<", "R<"}};
+    constexpr Generic Generics[] = {{"Array<", "A<"},  {"Set<", "S<"},      {"Map<", "M<"},
+                                    {"Result<", "R<"}, {"NetArray<", "N<"}, {"NetList<", "N<"},
+                                    {"NetSet<", "S<"}, {"NetMap<", "M<"}};
     for (const Generic& generic : Generics) {
         if (!text.StartsWith(generic.prefix) || !text.EndsWith(">")) {
             continue;
@@ -922,6 +923,11 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
         added.slots[0] = NewObject(name.View());
     }
 
+    // 혼자 도는 프로그램이다: 모든 객체에 권한이 있다(SL 14.2절의 권한 구역이 돈다).
+    if (field.kind == BytecodeRefKind::Field && field.name.View().EndsWith(".HasAuthority")) {
+        added.slots[0] = 1;
+    }
+
     // non-null 문자열·컨테이너 필드는 그 타입의 0 값(빈 글자·빈 컨테이너 — SL 3.2절)에서
     // 시작한다(필드 기본값 식은 instance 생성 — LC6).
     const StringView descriptor = field.descriptor.View();
@@ -933,7 +939,8 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
             auto made = execution.NewString("");
             zero = made ? made.Value() : nullptr;
             outOfMemory_ = outOfMemory_ || !made;
-        } else if (type.StartsWith("A<") || type.StartsWith("S<") || type.StartsWith("M<")) {
+        } else if (type.StartsWith("A<") || type.StartsWith("N<") || type.StartsWith("S<") ||
+                   type.StartsWith("M<")) {
             usize at = 2;
             uint8 firstBank = 0;
             uint8 firstSlots = 0;
@@ -947,6 +954,7 @@ FakeFieldValue* FakeHost::FieldOf(FakeObject& object, uint64 binding,
                     map ? EncodeContainerMarker(secondBank, secondSlots, firstBank, firstSlots)
                         : EncodeContainerMarker(firstBank, firstSlots, 0, 0);
                 auto made = execution.NewContainer(type.StartsWith("A<")   ? VmBufferKind::Array
+                                                   : type.StartsWith("N<") ? VmBufferKind::NetArray
                                                    : type.StartsWith("S<") ? VmBufferKind::Set
                                                                            : VmBufferKind::Map,
                                                    marker, Span<const uint64>());

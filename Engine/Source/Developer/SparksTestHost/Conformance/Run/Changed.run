@@ -1,7 +1,7 @@
 # Changed (SL 5.3, SparksRuntime 2.3): the slot is reserved at the first write of a fragment (order
 # against emit), cancelled when the end value equals the start value, never for initializers, Awake,
 # Enable, Disable or inactive instances; a path source change reconnects and delivers once.
-new #1 Meter -> ok (9 steps)
+new #1 Meter -> ok (10 steps)
 new #2 Watcher -> ok (3 steps)
 hook #2 Enable -> ok (0 steps)
 Watcher.Watch(#2, #1) -> void (3 steps)

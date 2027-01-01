@@ -442,6 +442,9 @@ private:
     static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
     static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
     static uint64 QueryRandomSeed(void* user, ObjectHandle object) noexcept;
+    static bool QueryStartWait(void* user, ObjectHandle object, ObjectHandle& root) noexcept;
+    // Start hook을 부르기 바로 앞을 World::BeginExternalStart로 알린다(user는 묶인 World).
+    static void OnStartBegins(void* user, ObjectHandle handle) noexcept;
     // runtime에 묶음 group을 링크하고 클래스를 등록한다(모듈마다 `@cvar` 등록이 먼저다).
     Result<void> RegisterGroup(Span<const sparks::BytecodeModule* const> group,
                                StringBuilderBase& reason) noexcept;

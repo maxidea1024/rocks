@@ -237,6 +237,22 @@ private:
     uint32 ignored_ = 0;
 };
 
+// VM이 스스로 정한 VmIgnoredSite::reason이다(ScriptRuntime 58장 rp-D1). host 번호와 겹치지 않게 맨
+// 위 bit가 1이고 나머지가 VmRpcDrop이다. 위치의 명령은 `CALLRPC`다.
+inline constexpr uint32 VmRpcDropReason = 1u << 31;
+
+// 부른 RPC의 본문이 돌지 않은 까닭이다. RefusedByValidate만 본문이 돌았다.
+enum class VmRpcDrop : uint32 {
+    NotSent,           // 이 기기에서 도는 것이 아닌데 보낼 길이 없다
+    ReceiverGone,      // 수신 객체가 파괴됐거나 격리됐다
+    SignatureChanged,  // 부른 뒤 reload가 매개변수를 바꿨거나 RPC를 없앴다
+    ArgumentGone,      // null이면 안 되는 객체 인자가 파괴됐다
+    BodyNotInBuild,    // 본문이 이 빌드에 없다(SL 14.7절)
+    TooManyWaiting,    // 시작을 기다리는 호출이 상한에 닿았다
+    RefusedByValidate, // `Validate:` 함수가 거짓이다(개발 빌드)
+    Count
+};
+
 // 끝난 로드 요청의 결과다(SparksRuntime 2.6절, Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.11절
 // a3a-D1). error가 0이면 성공이고 값은 value(Ref — 0이 아닌 객체·host 값) 또는 buffer(Buf — 예
 // `Assets.LoadAll`의 `Array<T>`) 중 하나다. 아니면 `Error` case + 1이고 value·buffer는 비어 있다.
@@ -416,6 +432,20 @@ public:
     // 않는다.
     virtual bool OnScriptLog(const VmLogSite& site, VmLogLevel level, StringView message) noexcept;
 
+    // ---- ScriptRuntime 58장(RPC) — 기본 구현은 네트워크가 없는 host다. ----
+    // receiver가 부른 RPC의 본문이 이 기기에서 도는지다. 거짓이면 VM이 버리고 OnIgnored로 알린다.
+    virtual bool RunsRpcHere(uint64 receiver, BytecodeRpcTarget target) noexcept;
+    // receiver(살아 있다)가 곧 시작할 것이라 RPC 본문이 기다려야 하는지다. root에는 순서를 함께
+    // 지키는 묶음(Actor)의 handle을 둔다. 기다리지 않을 때도 둔다. 기본 구현은 receiver가 묶음이고
+    // 기다리지 않는다. 기다리던 것은 VmSession::RunWaitingRpcs가 돌린다.
+    virtual bool RpcWaits(uint64 receiver, uint64& root) noexcept;
+    // RPC 본문(개발 빌드는 그 앞의 검증 함수부터)을 부르기 바로 앞과 뒤다. 짝을 맞춰 한 번씩
+    // 부르고 겹치지 않는다. VM을 다시 부르지 않는다.
+    virtual void BeginRpc(uint64 receiver, BytecodeRpcTarget target) noexcept;
+    virtual void EndRpc() noexcept;
+    // 지금 도는 RPC가 네트워크로 온 것인지다(`FromNetwork`). 도는 RPC가 없으면 거짓이다.
+    virtual bool IsRpcFromNetwork() noexcept;
+
 private:
     bool watchesFieldWrites_ = false;
 };
@@ -487,6 +517,9 @@ private:
         uint32 offset = 0; // 클래스 구역 안 위치
         bool held = false; // 유지 자원 필드(쓰기가 이전 값을 해제 — SparksRuntime 2.6절)
         uint32 field = NoBytecodeIndex; // CLAS 필드 절대 번호(OnFieldWritten — ScriptRuntime 9절)
+        // 표준 복제 컨테이너 필드의 원소 수 상한이다(`MaxCount:`, 생략하면 1,024 — 56장 7b-D31).
+        // 다른 필드는 0이다.
+        uint32 elementLimit = 0;
     };
 
     // ImportedFunction·VirtualFunction 참조 서술자의 함수 모양(bank별 매개변수 slot 수와 반환 —

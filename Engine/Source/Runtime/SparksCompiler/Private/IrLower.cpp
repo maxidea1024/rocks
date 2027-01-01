@@ -574,11 +574,17 @@ uint32 IrBuilder::LowerIdentifier(uint32 node) noexcept {
     case SymbolKind::ContextName:
     case SymbolKind::LanguageField: {
         const uint32 result = NewValue(TypeOf(node, entry.type));
-        if (entry.kind == SymbolKind::ContextName &&
-            (entry.name == RpcTimeContextName || entry.name == FromNetworkContextName)) {
-            // `RpcTime`·`FromNetwork`는 값이라 객체 참조만 내는 GETCTX로 읽을 수 없다. 실행부가
-            // 생길 때까지(EI7d) 그 자리에서 ContractViolation으로 멈춘다. 뒤 코드는 도달하지 않는
-            // block이다.
+        if (entry.kind == SymbolKind::ContextName && entry.name == FromNetworkContextName) {
+            // 값이라 객체 참조만 내는 GETCTX로 읽을 수 없다. 인자 없는 언어 함수 호출이다
+            // (ScriptRuntime 58장 rp-D10).
+            Add(IrOp::Call, result, AddOperands(Span<const uint32>()), 0, symbol, node,
+                IrCallDirect);
+            return result;
+        }
+
+        if (entry.kind == SymbolKind::ContextName && entry.name == RpcTimeContextName) {
+            // `RpcTime`도 값이다. 실행부가 생길 때까지(EI7d2) 그 자리에서 ContractViolation으로
+            // 멈춘다. 뒤 코드는 도달하지 않는 block이다.
             Add(IrOp::Fault, NoIrRegister, NoIrRegister, NoIrRegister, IrFaultUnsupported, node);
             StartBlock(NewBlock());
             LoadNone(result, node);

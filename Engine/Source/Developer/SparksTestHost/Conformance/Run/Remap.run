@@ -2,7 +2,7 @@
 # fields, field buffers (array elements, map keys and values, struct members) and suspended registers, moves
 # field-path connections and event waits to the new publisher keeping their order, fires no Changed, and refuses
 # bad tables and map key clashes without changing anything.
-new #1 Holder -> ok (11 steps)
+new #1 Holder -> ok (15 steps)
 new #2 Box -> ok (3 steps)
 new #6 Box -> ok (3 steps)
 new #8 Box -> ok (3 steps)
@@ -10,7 +10,7 @@ hook #1 Enable -> ok (0 steps)
 hook #2 Enable -> ok (0 steps)
 hook #6 Enable -> ok (0 steps)
 hook #8 Enable -> ok (0 steps)
-Holder.Keep(#1, #2, #3, #4, #5) -> void (24 steps)
+Holder.Keep(#1, #2, #3, #4, #5) -> void (28 steps)
   log info "level changed"
   deliver #1 Holder.on One.Level.Changed -> ok (4 steps)
 Box.Ring(#2, 3) -> void (4 steps)
