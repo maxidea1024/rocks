@@ -47,6 +47,25 @@ TEST(NetStageClock_AddsTheSharedWork) {
     CHECK((clock.Last().repaired == 3 && clock.Current().repaired == 0));
 }
 
+// 나눠 도는 단계의 CPU 시간은 게임 스레드가 혼자 한 것과 스레드마다 일한 것의 합이다.
+TEST(NetStageClock_CpuTimeCountsTheLoneWorkToo) {
+    NetStageClock clock;
+    clock.Begin(NetStage::SendCapture, 0);
+    // 혼자 40, 나눠 60(그동안 넷이 모두 200을 일했다).
+    clock.NoteWork(NetStage::SendCapture, {.workNs = 150, .elapsedNs = 45, .workers = 4});
+    clock.NoteWork(NetStage::SendCapture, {.workNs = 50, .elapsedNs = 15, .workers = 4});
+    (void)clock.Enter(NetStage::SendJudge, 100);
+    // 두 시계의 읽는 때가 달라 나눠 돈 구간이 조금 길 수 있다.
+    clock.NoteWork(NetStage::SendJudge, {.workNs = 30, .elapsedNs = 12, .workers = 3});
+    (void)clock.Enter(NetStage::SendFlush, 110);
+    clock.End(117);
+    clock.FinishTick();
+    CHECK(clock.Last().CpuNs(NetStage::SendCapture) == 240);
+    CHECK(clock.Last().CpuNs(NetStage::SendJudge) == 30);
+    CHECK(clock.Last().CpuNs(NetStage::SendFlush) == 7);
+    CHECK(clock.Last().CpuNs(NetStage::SendWrite) == 0);
+}
+
 // 구간 밖에서는 재지 않는다. 끝점만 쓰는 도구와 시험이 그렇다.
 TEST(NetStageClock_IgnoresStagesOutsideASpan) {
     NetStageClock clock;

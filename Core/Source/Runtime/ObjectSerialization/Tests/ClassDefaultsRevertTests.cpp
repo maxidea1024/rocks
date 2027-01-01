@@ -4,10 +4,12 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ValidateFixture.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyBag.h>
+#include <Object/PropertyBagTypes.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -17,21 +19,22 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include "GraphTestSupport.h"
+#include "RevertTestSupport.h"
 
 // 클래스 기본값 되돌리기 시험이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b2 decode 명세',
 // fixture ReflectionTestFixtures/ClassDefaultsFixture.h): 단일 값 각
 // 종류(상속·EditorOnly·bitfield·Text· Name None·참조 null·InstancedStruct)를 되돌리면 그래프 저장이
 // 레코드와 byte가 같음, NaN payload· -0.0 비트 그대로, struct 통째(비Atomic·Atomic·두 단계)와 멤버,
 // Optional 단일 값·Optional<struct> (기준 set·unset), struct 안 bitfield, non-null ClassRef 기본값,
-// ReadOnly 거부(아무것도 쓰지 않음), 1차 범위 밖(컨테이너·그것을 품은 struct)·원소 경로·Atomic
-// 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체
-// Record를 기준으로 하는 PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도
-// 여기서 본다. PropertyBag 필드는 클래스 기본값이면 ClearPropertyBag으로 비우고(리플렉션 B9n4a),
-// 다른 객체의 비지 않은 묶음이 기준이면 서술과 멤버를 재생한다(B9n5). 검증 hook이 있는 struct는
-// 상자 하나에 재생하고 한 번 검증한다(B9n6).
+// ReadOnly 거부(아무것도 쓰지 않음), 강한 참조를 담은 struct·원소 경로·Atomic 멤버·Transient·빈
+// 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체 Record를 기준으로 하는
+// PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도 여기서 본다.
+// 컨테이너(PropertyBag 포함)는 값 통째 연산 하나다(B9n7 — 값 종류별 시험은
+// WholeValueRevertTests.cpp). 검증 hook이 있는 struct는 상자 하나에 재생하고 한 번 검증한다(B9n6).
 using namespace rocks;
 namespace class_defaults_revert_tests_file {
 
+using namespace test::revert;
 using reflection_fixture::DefaultsAbstractBase;
 using reflection_fixture::DefaultsCounter;
 using reflection_fixture::DefaultsHolder;
@@ -65,149 +68,6 @@ constexpr int32 RevertBagRangeLow = 5;
 constexpr int32 RevertBagRangeHigh = 10;
 constexpr int32 RevertBagOldCount = 99;
 constexpr const char* RevertBagLabel = "a baseline label long enough to live on the heap";
-
-struct RevertFixture {
-    explicit RevertFixture(Allocator& allocator) noexcept
-        : types(allocator), registration(types, allocator) {
-        REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
-    }
-
-    ~RevertFixture() noexcept {
-        CHECK(registration.Unregister());
-        CHECK(types.Shutdown());
-    }
-
-    TypeLease Lease(TypeId type) noexcept {
-        auto acquired = types.Acquire(type);
-        if (!acquired) {
-            platform::Fatal("test type lease failed");
-        }
-
-        return Move(acquired.Value());
-    }
-
-    // type 스키마로 해석한 경로다(해석 실패는 시험 오류).
-    PropertyPathBuffer Path(TypeId type, StringView text) noexcept {
-        const TypeLease lease = Lease(type);
-        PropertyPathBuffer path;
-        if (!ParsePropertyPath(lease, text, path)) {
-            platform::Fatal("test path parse failed");
-        }
-
-        return path;
-    }
-
-    TypeRegistry types;
-    ModuleRegistration registration;
-};
-
-// 노드 하나짜리 저장 그래프의 노드 Record다(NodeTable을 건너뛴다 — GraphTestSupport.h).
-Span<const uint8> NodeRecord(Span<const uint8> graph) noexcept {
-    return test::graph::NodeRecordAt(graph, 0);
-}
-
-// 객체 하나를 기본 정책(전부 — 기준 없음)으로 저장한 그래프다.
-Array<uint8> SaveAll(Allocator& allocator, ObjectRegistry& objects, ObjectHandle handle) noexcept {
-    auto saved = SaveObjectGraph(allocator, objects, objects.OwnerAccess(), handle, {});
-    if (!saved) {
-        platform::Fatal("test graph save failed");
-    }
-
-    return Move(saved.Value());
-}
-
-// 객체의 네이티브 값을 바로 읽고 고친다(edit에 T&).
-template <class T, class Edit>
-void EditNative(ObjectRegistry& objects, ObjectHandle handle, Edit&& edit) noexcept {
-    auto borrowed = objects.Resolve<T>(objects.OwnerAccess(), handle);
-    REQUIRE(borrowed);
-    auto value = borrowed.Value().Get();
-    REQUIRE(value);
-    edit(*value.Value());
-}
-
-// 그 객체의 저장 Record가 클래스 기본값 editor 레코드와 byte가 같은지다.
-bool MatchesDefaults(Allocator& allocator, RevertFixture& fixture, ObjectRegistry& objects,
-                     ObjectHandle handle, TypeId type) noexcept {
-    const TypeLease lease = fixture.Lease(type);
-    auto defaults = AcquireClassDefaults(lease, allocator);
-    if (!defaults) {
-        return false;
-    }
-
-    const Array<uint8> graph = SaveAll(allocator, objects, handle);
-    return test::graph::SameBytes(defaults.Value()->Record(ClassDefaultsConfiguration::Editor),
-                                  NodeRecord(graph.View()));
-}
-
-Result<void> Revert(Allocator& allocator, RevertFixture& fixture, ObjectRegistry& objects,
-                    ObjectHandle handle, TypeId type, StringView text) noexcept {
-    const PropertyPathBuffer path = fixture.Path(type, text);
-    return RevertToDefault(objects, objects.OwnerAccess(), handle, path, allocator);
-}
-
-// 기준 Record에서 path(필드 ID 사슬)의 값을 찾아 PlanRevertTo + ApplyRevert로 되돌린다(key가 있으면
-// 마지막 단계를 그 key 단계로).
-Result<void> RevertTo(Allocator& allocator, ObjectRegistry& objects, ObjectHandle handle,
-                      Span<const uint8> record, Span<const Guid> fields,
-                      RevertReferenceResolver resolve = nullptr, void* user = nullptr,
-                      const PathKey* key = nullptr) noexcept {
-    RecordUnit unit;
-    bool found = false;
-    if (auto read = FindRecordUnit(allocator, record, fields, unit, found); !read) {
-        return read;
-    }
-
-    if (!found) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    PathStep steps[MaxPropertyPathSteps];
-    for (usize index = 0; index < fields.Size(); ++index) {
-        steps[index] = PathStep{fields[index]};
-    }
-
-    if (key != nullptr) {
-        steps[fields.Size() - 1].selector = PathSelector::Key;
-    }
-
-    const PropertyPath path{Span<const PathStep>(steps, fields.Size()),
-                            key != nullptr ? Span<const PathKey>(key, 1) : Span<const PathKey>()};
-    RevertPlan plan(allocator);
-    const RevertBaseline baseline{unit.wireType, unit.payload, resolve, user};
-    if (auto planned =
-            PlanRevertTo(objects, objects.OwnerAccess(), handle, path, baseline, allocator, plan);
-        !planned) {
-        return planned;
-    }
-
-    return ApplyRevert(objects, objects.OwnerAccess(), plan);
-}
-
-// 참조 번호 1을 user가 가리키는 handle로 푸는 resolver다(그 밖의 번호는 CorruptData).
-Result<ObjectHandle> ResolveFirst(void* user, uint32 local) noexcept {
-    if (local != 1) {
-        return Result<ObjectHandle>::Failure(ErrorCode::CorruptData);
-    }
-
-    return Result<ObjectHandle>::Success(*static_cast<const ObjectHandle*>(user));
-}
-
-// int32 key의 PathKey 정규형 byte(I64 little-endian)다.
-struct Int32Key {
-    explicit Int32Key(int32 value) noexcept {
-        const uint64 bits = static_cast<uint64>(static_cast<int64>(value));
-        for (usize index = 0; index < sizeof(bytes); ++index) {
-            bytes[index] = static_cast<uint8>(bits >> (index * 8));
-        }
-    }
-
-    PathKey Key() const noexcept {
-        return PathKey{ValueKind::Int32, Span<const uint8>(bytes, sizeof(bytes))};
-    }
-
-    uint8 bytes[sizeof(int64)]{};
-};
 
 // 서술 하나를 목록 끝에 넣는다.
 void PushBagDesc(Array<PropertyBagPropertyDesc>& descs, Allocator& allocator, Guid id,
@@ -446,8 +306,9 @@ TEST(ClassDefaultsRevert_BitsOptionalsAndBitfields) {
 }
 
 // 다른 객체 Record를 기준으로 되돌린다(PlanRevertTo — 13.8.2절): 단일 값·struct·Optional·배열·
-// Set·Map 통째(삽입 순서), Map key 있음(쓰기)·없음(지우기)·Set key 넣기, 참조는 resolver가 푼다
-// (resolver 없으면 InvalidArgument). 정적 배열은 Unsupported. 실패한 계획은 아무것도 쓰지 않는다.
+// 정적 배열·Set·Map 통째(삽입 순서), Map key 있음(쓰기)·없음(지우기)·Set key 넣기, 참조는
+// resolver가 푼다(resolver 없으면 InvalidArgument). 실패한 계획은 아무것도 쓰지 않는다. 클래스
+// 기본값도 컨테이너를 되돌린다.
 TEST(ClassDefaults_PlanRevertToBaselineRecord) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -489,7 +350,6 @@ TEST(ClassDefaults_PlanRevertToBaselineRecord) {
         });
         const Array<uint8> graph = SaveAll(allocator, objects, sourceHandle);
         const Span<const uint8> record = NodeRecord(graph.View());
-        const TypeLease lease = fixture.Lease(type);
         auto field = [&](StringView text) noexcept {
             const PropertyPathBuffer path = fixture.Path(type, text);
             return path.steps[0].fieldId;
@@ -571,21 +431,19 @@ TEST(ClassDefaults_PlanRevertToBaselineRecord) {
         EditNative<DefaultsHolder>(objects, targetHandle, [&](DefaultsHolder& value) noexcept {
             CHECK(value.link.Handle() == pointeeHandle);
         });
-        // 정적 배열은 재생하지 않는다.
         const Guid fixed[] = {field("fixed")};
-        auto staticArray = RevertTo(allocator, objects, targetHandle, record, fixed);
-        REQUIRE(!staticArray);
-        CHECK(staticArray.Error() == ErrorCode::Unsupported);
+        CHECK(RevertTo(allocator, objects, targetHandle, record, fixed));
         EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
-            CHECK(value.fixed[0] == 1);
+            CHECK(value.fixed[0] == 9 && value.fixed[1] == 2 && value.fixed[2] == 3);
         });
-        // 클래스 기본값 되돌리기는 컨테이너를 지금처럼 Unsupported로 둔다.
-        const PropertyPathBuffer valuesPath = fixture.Path(type, "values");
-        auto classDefault =
-            RevertToDefault(objects, objects.OwnerAccess(), targetHandle, valuesPath, allocator);
-        REQUIRE(!classDefault);
-        CHECK(classDefault.Error() == ErrorCode::Unsupported);
-        (void)lease;
+        // 클래스 기본값으로도 되돌린다.
+        for (const StringView text : {StringView("values"), StringView("fixed")}) {
+            CHECK(Revert(allocator, fixture, objects, targetHandle, type, text));
+        }
+
+        EditNative<DefaultsHolder>(objects, targetHandle, [](DefaultsHolder& value) noexcept {
+            CHECK(value.values.IsEmpty() && value.fixed[0] == 1);
+        });
         source.Value().Reset();
         target.Value().Reset();
         pointee.Value().Reset();
@@ -659,11 +517,10 @@ TEST(ClassDefaultsRevert_NonNullClassReference) {
     }
 }
 
-// 거부(사전 단계 — 아무것도 쓰지 않는다): ReadOnly 필드, ReadOnly 멤버가 있는 struct
-// 통째(ReadOnly가 아닌 멤버도 그대로), 1차 범위 밖 컨테이너(Array·Map·Set·정적 배열)와 배열을 품은
-// struct 통째 Unsupported. 그 struct의 단일 값 멤버·ReadOnly가 아닌 멤버 경로는 된다. 원소 경로
-// Unsupported, Atomic 멤버 경로 InvalidArgument, Transient 필드(레코드에 없음) NotFound, 빈 경로
-// InvalidArgument.
+// 거부(사전 단계 — 아무것도 쓰지 않는다): ReadOnly 필드와 ReadOnly 멤버가 있는 struct
+// 통째(ReadOnly가 아닌 멤버도 그대로) Unsupported. 그 struct의 ReadOnly가 아닌 멤버 경로는 된다.
+// 원소 경로 Unsupported, Atomic 멤버 경로 InvalidArgument, Transient 필드(레코드에 없음) NotFound,
+// 빈 경로 InvalidArgument. 배열 멤버와 그것을 담은 struct 통째는 된다.
 TEST(ClassDefaultsRevert_Rejections) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -687,8 +544,6 @@ TEST(ClassDefaultsRevert_Rejections) {
         CHECK(refused("sealed", ErrorCode::Unsupported));
         CHECK(refused("guarded", ErrorCode::Unsupported));
         CHECK(refused("guarded.locked", ErrorCode::Unsupported));
-        CHECK(refused("bag", ErrorCode::Unsupported));
-        CHECK(refused("bag.items", ErrorCode::Unsupported));
         EditNative<DefaultsRevert>(objects, revertHandle, [](DefaultsRevert& value) noexcept {
             CHECK(value.sealed == 30 && value.guarded.open == 10 && value.guarded.locked == 20);
             CHECK(value.bag.size == 5 && value.bag.items.Size() == 1);
@@ -698,6 +553,16 @@ TEST(ClassDefaultsRevert_Rejections) {
         EditNative<DefaultsRevert>(objects, revertHandle, [](DefaultsRevert& value) noexcept {
             CHECK(value.guarded.open == 1 && value.guarded.locked == 20);
             CHECK(value.bag.size == 1 && value.bag.items.Size() == 1);
+            value.bag.size = 5;
+        });
+        CHECK(Revert(allocator, fixture, objects, revertHandle, revertType, "bag.items"));
+        EditNative<DefaultsRevert>(objects, revertHandle, [](DefaultsRevert& value) noexcept {
+            CHECK(value.bag.size == 5 && value.bag.items.IsEmpty());
+            CHECK(value.bag.items.TryPushBack(2));
+        });
+        CHECK(Revert(allocator, fixture, objects, revertHandle, revertType, "bag"));
+        EditNative<DefaultsRevert>(objects, revertHandle, [](DefaultsRevert& value) noexcept {
+            CHECK(value.bag.size == 1 && value.bag.items.IsEmpty());
         });
 
         const TypeId holderType = TypeIdOf<DefaultsHolder>();
@@ -708,10 +573,6 @@ TEST(ClassDefaultsRevert_Rejections) {
             auto result = Revert(allocator, fixture, objects, holderHandle, holderType, text);
             return !result && result.Error() == error;
         };
-        CHECK(holderRefused("values", ErrorCode::Unsupported));
-        CHECK(holderRefused("table", ErrorCode::Unsupported));
-        CHECK(holderRefused("tags", ErrorCode::Unsupported));
-        CHECK(holderRefused("fixed", ErrorCode::Unsupported));
         CHECK(holderRefused("values[0]", ErrorCode::Unsupported));
         CHECK(holderRefused("fixed[1]", ErrorCode::Unsupported));
         CHECK(holderRefused("pair.u", ErrorCode::InvalidArgument));
@@ -749,8 +610,9 @@ TEST(ClassDefaultsRevert_TypeWithoutRecord) {
 constexpr usize PreviewMemberWrites = ROCKS_WITH_EDITOR_DATA ? 3 : 2;
 
 // 계획은 값을 바꾸지 않고 연산 목록을 만든다: 기준 set인 Optional<struct>는 EmplaceOptional 뒤 멤버
-// Write 셋(x·y·EditorOnly note — Editor 레코드), 기준 unset은 ResetOptional 하나, InstancedStruct는
-// ClearInstanced, 비Atomic struct는 잎 멤버 Write(경로는 필드 → 멤버). 실패한 계획은 비어 있다.
+// Write 셋(x·y·EditorOnly note — Editor 레코드), 기준 unset은 ResetOptional 하나, 컨테이너(비어
+// 있는 InstancedStruct도)는 DecodeValue 하나, 비Atomic struct는 잎 멤버 Write(경로는 필드 → 멤버).
+// 실패한 계획은 비어 있다.
 TEST(ClassDefaultsRevert_PlanOperations) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -802,19 +664,25 @@ TEST(ClassDefaultsRevert_PlanOperations) {
         const TypeId holderType = TypeIdOf<DefaultsHolder>();
         auto holder = objects.NewObject<DefaultsHolder>(objects.OwnerAccess(), holderType);
         REQUIRE(holder);
-        const PropertyPathBuffer payload = fixture.Path(holderType, "payload");
-        REQUIRE(PlanRevert(objects, objects.OwnerAccess(), holder.Value().Handle(), payload,
-                           allocator, plan));
-        REQUIRE(plan.operations.Size() == 1);
-        CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearInstanced);
+        for (const StringView text :
+             {StringView("payload"), StringView("values"), StringView("table"), StringView("tags"),
+              StringView("fixed")}) {
+            const PropertyPathBuffer path = fixture.Path(holderType, text);
+            REQUIRE(PlanRevert(objects, objects.OwnerAccess(), holder.Value().Handle(), path,
+                               allocator, plan));
+            REQUIRE(plan.operations.Size() == 1);
+            CHECK(plan.operations[0].kind == RevertOperation::Kind::DecodeValue);
+            CHECK(plan.operations[0].references.IsEmpty());
+        }
+
         holder.Value().Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
     }
 }
 
 // PropertyBag 필드(리플렉션 B9n4a — Docs/Design/ReflectionExtensions.ko.md 28.6절): 기준(클래스
-// 기본값)은 빈 묶음이라 계획은 ClearPropertyBag 하나이고, 적용하면 서술까지 비며 다시 보면 바뀔
-// 것이 없다. 다른 wire 기준은 TypeMismatch, ReadOnly 묶음은 Unsupported다.
+// 기본값)은 빈 묶음이고 계획은 DecodeValue 하나다. 적용하면 서술까지 비며 다시 보면 바뀔 것이
+// 없다. 다른 wire 기준은 TypeMismatch, ReadOnly 묶음은 Unsupported다.
 TEST(ClassDefaultsRevert_PropertyBagClears) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -837,7 +705,7 @@ TEST(ClassDefaultsRevert_PropertyBagClears) {
         const PropertyPathBuffer path = fixture.Path(type, "value");
         REQUIRE(PlanRevert(objects, objects.OwnerAccess(), handle, path, allocator, plan));
         REQUIRE(plan.operations.Size() == 1);
-        CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearPropertyBag);
+        CHECK(plan.operations[0].kind == RevertOperation::Kind::DecodeValue);
         CHECK(plan.operations[0].stepCount == 1);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(detail::RevertWouldChange(objects, objects.OwnerAccess(), handle, plan));
@@ -869,7 +737,7 @@ TEST(ClassDefaultsRevert_PropertyBagClears) {
     }
 }
 
-// 비지 않은 묶음 기준(리플렉션 B9n5): 비우기 → 서술 → 멤버 순서의 계획이고, 적용하면 서술과 모든
+// 비지 않은 묶음 기준(리플렉션 B9n5): 계획은 DecodeValue 하나이고, 적용하면 서술과 모든
 // 멤버(수·문자열·배열·Set·Map·weak Object·struct 안 weak·검증 hook struct)가 기준과 같다. 기준에
 // 없는 옛 서술은 남지 않고, 기준의 weak 참조 번호는 resolver가 푼다. struct 멤버 자리의 묶음과 그
 // struct 통째도 같다. 다시 적용해도 같다.
@@ -906,7 +774,7 @@ TEST(ClassDefaultsRevert_PropertyBagBaseline) {
         const Guid hostField[] = {nested.steps[0].fieldId};
         const Guid bagField[] = {nested.steps[0].fieldId, nested.steps[1].fieldId};
 
-        // 계획의 앞 셋은 비우기·서술·첫 멤버(Count) 쓰기다.
+        // weak 참조 둘(Target·Point)은 계획이 resolver로 풀어 적는다.
         RecordUnit unit;
         bool found = false;
         REQUIRE(FindRecordUnit(allocator, record, valueField, unit, found));
@@ -916,17 +784,14 @@ TEST(ClassDefaultsRevert_PropertyBagBaseline) {
         const PropertyPathBuffer path = fixture.Path(type, "value");
         REQUIRE(PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(), baseline,
                              allocator, plan));
-        REQUIRE(plan.operations.Size() > 3);
-        CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearPropertyBag);
-        CHECK(plan.operations[1].kind == RevertOperation::Kind::SetPropertyBagDescs);
-        CHECK(plan.operations[1].descs.Size() == 8);
-        CHECK(plan.operations[1].stepCount == 1);
-        CHECK(plan.operations[2].kind == RevertOperation::Kind::Write);
-        CHECK(plan.operations[2].stepCount == 2);
-        CHECK(plan.operations[2].value.signedInteger == RevertBagCount);
-#if ROCKS_WITH_EDITOR_DATA
-        CHECK(detail::RevertWouldChange(objects, objects.OwnerAccess(), handle, plan));
-#endif
+        REQUIRE(plan.operations.Size() == 1);
+        CHECK(plan.operations[0].kind == RevertOperation::Kind::DecodeValue);
+        CHECK(plan.operations[0].stepCount == 1);
+        CHECK(plan.operations[0].references.Size() == 2);
+        for (const RevertReference& reference : plan.operations[0].references) {
+            CHECK(reference.wire == 1 && reference.weak && reference.target == handle);
+        }
+
         REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
         REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
         EditNative<PropertyBagHolder>(objects, handle, [&](PropertyBagHolder& value) noexcept {
@@ -954,7 +819,7 @@ TEST(ClassDefaultsRevert_PropertyBagBaseline) {
         const Array<uint8> restored = SaveAll(allocator, objects, handle);
         CHECK(test::graph::SameBytes(NodeRecord(restored.View()), record));
 
-        // 비어 있는 묶음 기준은 비우기 하나다.
+        // 비어 있는 묶음 기준이면 비운다.
         auto empty = NewRevertBagHolder(objects);
         const Array<uint8> emptyGraph = SaveAll(allocator, objects, empty.Handle());
         REQUIRE(RevertTo(allocator, objects, handle, NodeRecord(emptyGraph.View()), valueField));
@@ -968,9 +833,8 @@ TEST(ClassDefaultsRevert_PropertyBagBaseline) {
     }
 }
 
-// 묶음 재생은 원자적이다(리플렉션 B9n5): 적용 중 할당이 어디서 실패하든, 기준의 struct 멤버가 검증
-// hook에 걸리든 객체의 서술과 값이 그대로다(비우기·서술만 게시되지 않는다). 마지막 시도는
-// 성공한다.
+// 묶음 되돌리기는 원자적이다(리플렉션 B9n5): 적용 중 할당이 어디서 실패하든 객체의 서술과 값이
+// 그대로다. 마지막 시도는 성공한다. 지금 규칙을 어기는 값이 든 기준은 아무것도 쓰지 않고 거부한다.
 TEST(ClassDefaultsRevert_PropertyBagBaselineIsAtomic) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -1048,9 +912,9 @@ TEST(ClassDefaultsRevert_PropertyBagBaselineIsAtomic) {
     }
 }
 
-// 재생하지 못하는 묶음 기준은 계획에서 거부하고 아무것도 쓰지 않는다(리플렉션 B9n5): struct 원소
-// 배열 멤버 Unsupported, 잘린 payload CorruptData, resolver 없는 참조 번호 InvalidArgument. 계획은
-// 모두 비어 있다.
+// 읽지 못하는 묶음 기준은 계획에서 거부하고 아무것도 쓰지 않는다(리플렉션 B9n5): 잘린 payload
+// CorruptData, resolver 없는 참조 번호 InvalidArgument. 계획은 모두 비어 있다. struct 원소 배열을
+// 담은 묶음은 된다(B9n7).
 TEST(ClassDefaultsRevert_PropertyBagBaselineRejections) {
     SystemAllocator allocator;
     RevertFixture fixture(allocator);
@@ -1099,11 +963,20 @@ TEST(ClassDefaultsRevert_PropertyBagBaselineRejections) {
             CHECK(plan.operations.IsEmpty());
             CHECK(!planned && planned.Error() == expected);
         };
-        refused("spare", 0, &ResolveFirst, ErrorCode::Unsupported);
+        refused("spare", 1, &ResolveFirst, ErrorCode::CorruptData);
         refused("value", 1, &ResolveFirst, ErrorCode::CorruptData);
         refused("value", 0, nullptr, ErrorCode::InvalidArgument);
         const Array<uint8> after = SaveAll(allocator, objects, handle);
         CHECK(test::graph::SameBytes(after.View(), before.View()));
+
+        const Guid spareField[] = {fixture.Path(type, "spare").steps[0].fieldId};
+        REQUIRE(RevertTo(allocator, objects, handle, record, spareField));
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            auto ranges = value.spare.GetArray("Ranges");
+            REQUIRE(ranges);
+            CHECK(ranges.Value().Num() == 1);
+            CHECK(BagCountOf(value.value) == RevertBagOldCount);
+        });
         made.Reset();
         source.Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
@@ -1178,7 +1051,7 @@ TEST(ClassDefaultsRevert_PlanAllocationFailures) {
             CHECK(holder.label.TryAssign("changed"));
             holder.point.x = 30;
         });
-        const StringView paths[] = {"label", "point"};
+        const StringView paths[] = {"label", "point", "fixed"};
         for (StringView text : paths) {
             const PropertyPathBuffer path = fixture.Path(type, text);
             uint32 failures = 0;
@@ -1257,7 +1130,7 @@ TEST(ClassDefaultsRevert_ApplyDoesNotAllocateForInlineDefaults) {
 // 최상위 setter 필드의 되돌리기(Docs/Design/ChangeNotification.ko.md CN-D14 — CN2b2)는 연산 전부를
 // 그 필드 상자 하나에 적용하고 setter를 한 번 부른다: 문자열(Apply 한 번), struct 멤버 여럿(통지 한
 // 번), ReadOnly setter 필드(거부하지 않는다), Optional<struct>(EmplaceOptional + 멤버),
-// InstancedStruct (ClearInstanced). 계획은 throughSetter를 표시한다.
+// InstancedStruct(DecodeValue). 계획은 throughSetter를 표시한다.
 TEST(ClassDefaultsRevert_SetterFieldsRevertThroughSetter) {
     using reflection_fixture::NotifyWidget;
     SystemAllocator allocator;

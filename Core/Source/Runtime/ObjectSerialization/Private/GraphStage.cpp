@@ -168,6 +168,7 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     summary.version = source.version;
     summary.skipped = source.skipped;
     summary.removed = source.removed;
+    summary.vanished = source.vanished;
     if (!source.skipped && data_->envelope.anyRemoved) {
         for (const ReferenceToken& token : source.tokens) {
             const bool internal = ExternalIndexOf(token) == 0 && token.target != 0;

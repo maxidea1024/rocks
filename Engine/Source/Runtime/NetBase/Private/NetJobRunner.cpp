@@ -261,6 +261,7 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
                           [&run](usize begin, usize end) noexcept { run.RunBatch(begin, end); },
                           {.maxHelpers = run.workers - 1});
         times_ = {.workNs = run.workNs,
+                  .elapsedNs = platform::MonotonicNanoseconds() - startNs,
                   .workers = platform::PlatformMath::PopCount64(run.used),
                   .repaired = run.repaired};
         return;
@@ -288,9 +289,8 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     }
     }
 
-    times_ = {.workNs = platform::MonotonicNanoseconds() - startNs,
-              .workers = 1,
-              .repaired = run.repaired};
+    const uint64 elapsedNs = platform::MonotonicNanoseconds() - startNs;
+    times_ = {.workNs = elapsedNs, .elapsedNs = elapsedNs, .workers = 1, .repaired = run.repaired};
 }
 
 bool NetJobClaim::IsMine() const noexcept {

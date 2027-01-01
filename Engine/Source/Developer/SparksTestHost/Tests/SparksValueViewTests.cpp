@@ -295,6 +295,37 @@ TEST(SparksValueView_ExpandsContainersAndStructs) {
     }));
 }
 
+// 표준 복제 컨테이너는 보통 배열처럼 보인다. key 자리의 원소 ID는 보이지 않는다(ScriptRuntime 56장
+// 7b-D12).
+TEST(SparksValueView_HidesElementIds) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Run([](Fixture& at) {
+        VmExecution& execution = at.Session().Execution();
+        const uint64 values[] = {40, 50};
+        auto made = execution.NewContainer(VmBufferKind::NetArray,
+                                           EncodeContainerMarker(0, 1, 0, 0), values);
+        REQUIRE(made);
+        VmValueView view = at.View("list");
+        view.slots[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+        const StringView types[] = {"NetArray<int>", "NetList<int>"};
+        for (const StringView type : types) {
+            view.type = type;
+            CHECK(at.Shows(view, "2 items"));
+            CHECK(VmValueChildCount(view) == 2);
+            CHECK(at.Expands(view, 0, 100, "[0]=40; [1]=50; "));
+        }
+
+        VmValueView table = at.View("table");
+        table.type = "NetMap<string, int>";
+        CHECK(at.Expands(table, 0, 100, "[\"one\"]=1; [\"two\"]=2; "));
+        VmValueView seen = at.View("seen");
+        seen.type = "NetSet<int>";
+        CHECK(at.Expands(seen, 0, 100, "[0]=5; [1]=6; "));
+        execution.Release(made.Value());
+    }));
+}
+
 TEST(SparksValueView_WrittenTextBecomesTheValue) {
     SystemAllocator allocator;
     Fixture fixture(allocator);

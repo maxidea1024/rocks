@@ -159,6 +159,9 @@ struct NetHostDesc {
     StringView buildId;
     // 음수면 net.server.port다.
     int32 port = -1;
+    // 서버가 듣는 IP 주소다. 비었으면 이 기계의 모든 주소다. 포트는 보지 않는다. IP가 아니면
+    // TryConfigure가 InvalidArgument로 실패한다. memoryNetwork가 있으면 쓰지 않는다.
+    NetAddress bindAddress;
     // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
     NetReplicationSettings replication;
     // 서버가 시작해도 된다고 한 뒤 이만큼(ms) 안에 시작하지 못하면 접속을 끝낸다. 에셋만 남았으면

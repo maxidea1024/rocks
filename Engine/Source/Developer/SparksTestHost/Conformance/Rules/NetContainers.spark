@@ -1,0 +1,242 @@
+struct Item {
+    var Id: int = 0;
+    var Count: int = 0;
+}
+
+struct Pack {
+    var Items: NetArray<int>;
+}
+
+event Actor.Shared(items: NetArray<int>);
+
+const Shared2: NetArray<int> = 1;
+
+class Good : ScriptableComponent {
+    @net let Items = NetArray<Item>();
+    @net let Order: NetList<int> = NetList<int>();
+    @net(MaxCount: 16, MaxElementBytes: 32) let ByName = NetMap<string, Item>();
+    @net(OwnerOnly) let Marks = NetSet<int>();
+    @net let Near = NetArray<Actor>();
+    var Total = 0;
+
+    fn Change() {
+        Items.Add(Item(Id: 1, Count: 2));
+        Items[0].Count += 1;
+        Items[0] = Item();
+        Items.RemoveAt(0);
+        Items.Clear();
+        Order.Insert(0, 3);
+        _ = Order.Remove(3);
+        ByName["a"] = Item();
+        _ = ByName.Remove("a");
+        _ = Marks.Add(4);
+        Near.Compact();
+        for (item in Items) {
+            Total += item.Count;
+        }
+
+        for (key, value in ByName) {
+            Total += value.Count;
+            Log.Info(key);
+        }
+
+        for (mark in Marks) {
+            Total += mark;
+        }
+
+        Total += Items.Count + Near.SlotCount + (Order.IndexOf(3) ?? 0);
+        if (Order.Contains(3) && ByName.ContainsKey("a") && Marks.Contains(4)) {
+            Total += Order[0] ?? 0;
+        }
+    }
+
+    on Items.ItemAdded(item: Item) {
+        Total += item.Count;
+    }
+
+    on Items.ItemRemoved() {
+        Total -= 1;
+    }
+
+    on Items.ItemChanged(item: Item) {
+        Total += item.Count;
+    }
+
+    on Items.Reset() {
+        Total = 0;
+    }
+
+    on Items.Changed() {
+        Total += 1;
+    }
+
+    on ByName.ItemAdded(key: string, value: Item) {
+        Log.Info(key);
+        Total += value.Count;
+    }
+
+    on ByName.ItemRemoved(key: string) {
+        Log.Info(key);
+    }
+
+    on Marks.ItemAdded(mark: int) {
+        Total += mark;
+    }
+
+    on Near.ItemAdded(other: Actor?) {
+        if (let found = other) {
+            _ = found;
+        }
+    }
+}
+
+class Places : ScriptableComponent {
+    @net var Loose = NetArray<int>();
+    let Plain = NetArray<int>();
+    @net let Maybe: NetArray<int>? = NetArray<int>();
+    @net let Literal: NetArray<int> = [];
+    @net let Missing: NetSet<int>;
+    @net let Other: NetArray<int> = NetList<int>();
+    @net let Nested: Array<NetArray<int>> = [];
+    @net let Full = NetArray<int>(4);
+    @net let Untyped = NetArray();
+    @net let TwoTypes = NetArray<int, int>();
+    @net let OneType = NetMap<int>();
+    @net let Fine = NetArray<int>();
+
+    fn Take(items: NetArray<int>) {
+        _ = items.Count;
+    }
+
+    fn Give(): NetList<int> {
+        return NetList<int>();
+    }
+
+    fn Use() {
+        let copy = Fine;
+        var made = NetArray<int>();
+        _ = Fine;
+        Take(Fine);
+        Log.Info("${Fine}");
+        let lambda = Fine == Fine;
+        Fine = NetArray<int>();
+        Fine.Sort();
+        Fine.Reverse();
+        Fine.Insert(0, 1);
+        _ = Fine as? Actor;
+    }
+}
+
+class Attributes : ScriptableComponent {
+    @net(Predicted) let Guessed = NetArray<int>();
+    @net @edit let Edited = NetArray<int>();
+    @net @save let Saved = NetArray<int>();
+    @save let OnlySaved = NetMap<int, int>();
+    @net let Texts = NetArray<string>();
+    @net(MaxElementBytes: 1) let NumberBytes = NetArray<int>();
+    @net let Optionals = NetArray<int?>();
+    @net let Lists = NetArray<Array<int>>();
+    @net let Dates = NetMap<vec3, int>();
+    @net let Timer = NetTimer();
+    @net let Watch: NetStopwatch = NetStopwatch();
+}
+
+class Handlers : ScriptableComponent {
+    @net let Items = NetArray<int>();
+    @net let Marks = NetSet<int>();
+    @net(MaxCount: 16) let Rows = NetMap<int, string>();
+    @net let Near = NetList<Actor>();
+    var Plain: Array<int> = [];
+    let Fixed: Array<int> = [];
+    var Target: Handlers?;
+
+    on Marks.ItemChanged(mark: int) {
+        _ = mark;
+    }
+
+    on Items.ItemAdded(item: string) {
+        _ = item;
+    }
+
+    on Items.ItemRemoved(item: int, more: int) {
+        _ = item + more;
+    }
+
+    on Items.Reset(item: int) {
+        _ = item;
+    }
+
+    on Near.ItemAdded(other: Actor) {
+        _ = other;
+    }
+
+    on Rows.ItemChanged(key: int, value: int) {
+        _ = key + value;
+    }
+
+    on Plain.ItemAdded(item: int) {
+        _ = item;
+    }
+
+    on Fixed.Changed() {
+    }
+
+    on Items.ItemMoved() {
+    }
+
+    on Target.Items.ItemAdded(item: int) {
+        _ = item;
+    }
+
+    on Target.Marks.ItemChanged() {
+    }
+
+    on Target.Plain.Reset() {
+    }
+
+    on Near.Interacted() {
+    }
+
+    on Rows.Reset() {
+        await NextTick();
+    }
+
+    @restart
+    on Items.ItemChanged() {
+    }
+
+    async fn Wait() {
+        await Items.ItemAdded;
+        await Items.Changed;
+        await Items.Reset;
+    }
+
+    fn Foreign(other: Handlers) {
+        other.Items.Add(1);
+        other.Items[0] = 1;
+        other.Items = NetArray<int>();
+        _ = other.Items.Count;
+        for (item in other.Items) {
+            _ = item;
+        }
+    }
+}
+
+class Authority : ScriptableComponent {
+    @net let Items = NetArray<int>();
+
+    on Enable() {
+        Items.Add(1);
+        Items[0] = 2;
+        _ = Items.Count;
+        if (Owner.HasAuthority) {
+            Items.Add(1);
+            Items[0] = 2;
+        }
+    }
+
+    @rpc(AllClients) fn Show(items: NetArray<int>) {
+        _ = items;
+        Items.Clear();
+    }
+}

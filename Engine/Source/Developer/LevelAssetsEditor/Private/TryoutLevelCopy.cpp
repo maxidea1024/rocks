@@ -32,10 +32,11 @@ constexpr ContextId TryoutNativeCheckContext{0x4c45564c5452594eull, 1};
 constexpr uint32 TryoutSkippedFieldFlags = static_cast<uint32>(FieldFlags::DuplicateTransient);
 
 // 실행 중에 있을 수 있는 클래스다: 본문 타입, 본문 값이 고른 클래스, 배치가 더하는 노드 타입과 고른
-// 클래스(저장이 Level.BodyType 태그에 담는 것과 같다).
+// 클래스(저장이 Level.BodyType 태그에 담는 것과 같다). 배치가 펼치는 에셋은 sources에 담는다.
 Result<void> CollectTryoutClassTypes(Allocator& allocator, World& edit, ObjectHandle level,
                                      const LevelBodyEncodeResult& encoded,
-                                     const AssetTypeHookTable* hooks, Array<TypeId>& out) noexcept {
+                                     const AssetTypeHookTable* hooks, Array<TypeId>& out,
+                                     Array<AssetId>& sources) noexcept {
     if (hooks != nullptr) {
         auto placed = edit.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
             if (auto types = CollectLevelPlacementTypes(allocator, hooks, owner.Placements(), out);
@@ -43,8 +44,13 @@ Result<void> CollectTryoutClassTypes(Allocator& allocator, World& edit, ObjectHa
                 return types;
             }
 
-            return CollectLevelPlacementClassUses(allocator, hooks, edit.Objects().Types(),
-                                                  owner.Placements(), out);
+            if (auto uses = CollectLevelPlacementClassUses(allocator, hooks, edit.Objects().Types(),
+                                                           owner.Placements(), out);
+                !uses) {
+                return uses;
+            }
+
+            return CollectLevelPlacementSources(hooks, owner.Placements(), sources);
         });
         if (!placed) {
             return placed;
@@ -291,6 +297,7 @@ Result<void> EncodeTryoutBody(Allocator& allocator, World& edit, ObjectHandle le
     out.types.Clear();
     out.subobjects.Clear();
     out.classTypes.Clear();
+    out.placedSources.Clear();
     out.actorCount = 0;
     out.main = false;
     out.nativeData.Clear();
@@ -419,6 +426,7 @@ Result<void> CopyTryoutLevelBody(const TryoutLevelBody& from, TryoutLevelBody& o
     copy(from.types, out.types);
     copy(from.subobjects, out.subobjects);
     copy(from.classTypes, out.classTypes);
+    copy(from.placedSources, out.placedSources);
     copy(from.streaming.layers, out.streaming.layers);
     copy(from.streaming.navigation, out.streaming.navigation);
     out.streaming.descriptors.Clear();
@@ -460,8 +468,9 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     }
 
     Array<TypeId> classTypes(allocator);
-    if (auto collected =
-            CollectTryoutClassTypes(allocator, edit, level, encoded, hooks, classTypes);
+    Array<AssetId> placedSources(allocator);
+    if (auto collected = CollectTryoutClassTypes(allocator, edit, level, encoded, hooks, classTypes,
+                                                 placedSources);
         !collected) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} classes could not be listed for tryout: {Error}", out.level.value,
@@ -483,6 +492,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
 
     TakeEncodedBody(encoded, out);
     out.classTypes = Move(classTypes);
+    out.placedSources = Move(placedSources);
     return Result<void>::Success();
 }
 

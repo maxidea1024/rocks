@@ -55,6 +55,8 @@ struct LevelExpandedReferenceResult {
     uint32 applied = 0;
     // 대상을 찾지 못했거나 되살리지 못해 null로 둔 행 수다.
     uint32 orphaned = 0;
+    // orphaned 가운데 World가 보관해 저장할 때 다시 내는 수다.
+    uint32 kept = 0;
 };
 
 // rows를 level의 expandedReferences 필드와 맞바꿔 두는 구간이다(14.8절 — 레벨 인코딩이 저장 검증이

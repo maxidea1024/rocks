@@ -1,5 +1,6 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
@@ -240,8 +241,46 @@ Result<ObjectHandle> PrefabRevertPlanner::ResolveNode(void* user, uint32 local) 
                                                                      : ObjectHandle{});
 }
 
+Result<Guid> PrefabRevertPlanner::RemapEntity(Guid entity, void* user) noexcept {
+    auto& self = *static_cast<PrefabRevertPlanner*>(user);
+    // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다 — 주소 Entity → 노드로 찾는다
+    // (15.27절, 빈 경로면 NodeGuid).
+    if (self.nodeIndex_.IsEmpty()) {
+        const usize count = self.archetype_.NodeInfo().Size();
+        for (usize index = 0; index < count; ++index) {
+            const Guid address = self.archetype_.NodeEntity(static_cast<uint32>(index));
+            if (auto added = self.nodeIndex_.InsertOrAssign(address, index); !added) {
+                return Result<Guid>::Failure(added.Error());
+            }
+        }
+    }
+
+    const usize* index = self.nodeIndex_.Find(entity);
+    if (index == nullptr || !self.expected_[*index].IsNativeA(NativeTypeKey<Actor>())) {
+        return Result<Guid>::Success(entity);
+    }
+
+    return Result<Guid>::Success(
+        self.alive_[*index] != 0
+            ? PrefabInstanceEntity(self.instanceGuid_, self.entityFrame_, entity)
+            : Guid{});
+}
+
 Result<void> PrefabRevertPlanner::RemapEntities(RevertPlan& plan) noexcept {
     for (RevertOperation& operation : plan.operations) {
+        if (operation.kind == RevertOperation::Kind::DecodeValue) {
+            // 컨테이너 통째는 payload 안의 모든 SoftEntityId를 제자리에서 바꾼다.
+            auto changed = RewriteWireValueGuids(
+                allocator_, operation.wire,
+                Span<uint8>(operation.payload.Data(), operation.payload.Size()),
+                GeneratedType<SoftEntityId>::Id(), softEntityField_, &RemapEntity, this);
+            if (!changed) {
+                return Result<void>::Failure(changed.Error());
+            }
+
+            continue;
+        }
+
         if (operation.kind != RevertOperation::Kind::Write || operation.keyed ||
             operation.stepCount == 0 ||
             !(operation.steps[operation.stepCount - 1].fieldId == softEntityField_) ||
@@ -249,27 +288,12 @@ Result<void> PrefabRevertPlanner::RemapEntities(RevertPlan& plan) noexcept {
             continue;
         }
 
-        // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다 — 주소 Entity → 노드로 찾는다
-        // (15.27절, 빈 경로면 NodeGuid).
-        if (nodeIndex_.IsEmpty()) {
-            const usize count = archetype_.NodeInfo().Size();
-            for (usize index = 0; index < count; ++index) {
-                const Guid entity = archetype_.NodeEntity(static_cast<uint32>(index));
-                if (auto added = nodeIndex_.InsertOrAssign(entity, index); !added) {
-                    return Result<void>::Failure(added.Error());
-                }
-            }
+        auto entity = RemapEntity(operation.value.guid, this);
+        if (!entity) {
+            return Result<void>::Failure(entity.Error());
         }
 
-        const usize* index = nodeIndex_.Find(operation.value.guid);
-        if (index == nullptr || !expected_[*index].IsNativeA(NativeTypeKey<Actor>())) {
-            continue;
-        }
-
-        operation.value.guid =
-            alive_[*index] != 0
-                ? PrefabInstanceEntity(instanceGuid_, entityFrame_, operation.value.guid)
-                : Guid{};
+        operation.value.guid = entity.Value();
     }
 
     return Result<void>::Success();

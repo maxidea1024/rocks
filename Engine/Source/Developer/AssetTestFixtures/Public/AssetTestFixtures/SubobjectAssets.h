@@ -51,9 +51,8 @@ struct EditableSubobject : Object {
 #endif
 };
 
-// 타입이 선언한 하위 객체를 함께 갖는 하위 객체다. 패키지는 선언한 하위 객체를 아직 쓰지 못하므로
-// (Docs/Design/RocksStrata/63-AssetSubobjects.ko.md 63.2절) 저장이 거부되는 것을 보는 시험 말고는
-// 저장하지 않는다.
+// 타입이 선언한 하위 객체를 함께 갖는 하위 객체다. 선언한 객체도 패키지에 저장된다(Docs/Design/
+// AssetSystem 5.8절).
 ROCKS_CLASS(SubobjectList = "declared")
 struct EditableSubobjectWithPart final : EditableSubobject {
     ROCKS_GENERATED_BODY()

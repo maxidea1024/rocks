@@ -8,6 +8,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <Font/FontAssetHooks.h>
+#include <FontTools/FontTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelHlodDataCook.h>
 #include <Material/MaterialAssetHooks.h>
@@ -51,6 +52,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto registered = RegisterMeshTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 읽지 않은 글꼴로 쓴 월드 글자의 크기(Docs/Design/Font 18.5절 — 레벨 저장).
+    if (auto registered = RegisterFontTypeHooks(table, tokens); !registered) {
         return registered;
     }
 

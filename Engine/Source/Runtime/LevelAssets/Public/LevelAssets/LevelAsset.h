@@ -104,6 +104,9 @@ public:
     // 레벨의 크기로 바꾼다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly, MaxElements = 1048576)
     Array<LevelInstanceRow> standaloneLevels;
+    // navigationData가 이 레벨보다 낡았는지다(Docs/Design/Navigation 15.6절). 덜 지었거나 지을 수
+    // 없던 때의 저장이 적는다. 편집기가 열 때 다시 짓기를 권하고, 쿠킹은 Warning을 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) bool navigationOutdated = false;
 #endif
     // 스트리밍 레벨인지다(본문 WorldSettings::streaming.enabled를 저장이 옮겨 적는다 —
     // Docs/Design/WorldStreaming 2.1절 규칙 1). 로더가 본문을 해석하기 전에 본다: 스트리밍 레벨은

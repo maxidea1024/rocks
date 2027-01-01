@@ -98,6 +98,10 @@ bool BakeSessionThread::TakeImages(Array<BakedLightmapImages>& out) noexcept {
 void BakeSessionThread::Entry(void* context) noexcept {
     auto& self = *static_cast<BakeSessionThread*>(context);
     self.outcome_ = self.Run();
+    if (self.desc_.bakeThreadEnding != nullptr) {
+        self.desc_.bakeThreadEnding(self.desc_.bakeThreadEndingContext);
+    }
+
     self.SetPhase(BakeThreadPhase::Done);
 }
 

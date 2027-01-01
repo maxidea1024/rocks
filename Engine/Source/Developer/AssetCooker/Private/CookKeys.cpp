@@ -2,6 +2,7 @@
 #include <AssetCooker/CookHardEdges.h>
 #include <AssetCooker/CookTargets.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
@@ -652,26 +653,55 @@ private:
     CookClassDefaultsTable ownDefaults_;
 };
 
-// ForEachClassDefaults 방문자다: 레코드 유무로 행을 더하고 일시 실패만 오류로 돌려준다.
+struct CookDefaultsVisit {
+    Allocator& allocator;
+    TypeRegistry& types;
+    CookClassDefaultsTable& table;
+};
+
+// 타입과 상관없이 표 만들기를 멈출 오류인지다. 나머지는 그 타입만의 실패다(예: subobject 기본값
+// hook이 돌려준 NotFound).
+bool StopsCookClassDefaults(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::ShuttingDown ||
+           error == ErrorCode::WrongThread || error == ErrorCode::WrongContext;
+}
+
+// ForEachClassDefaults 방문자다: 패키지 writer·reader와 같은 함수로 행을 만든다(선언 subobject의
+// 기본값도 든다 — AssetSystem 5.8절). 한 타입의 실패는 Failed 행이 된다. 그 타입을 쓰는 에셋만
+// 진단이 나고 나머지는 쿠킹된다.
 Result<void> AddCookClassDefaults(void* user, TypeId type, const ClassDefaults* defaults,
                                   const ClassDefaultsDiagnostic& diagnostic) noexcept {
-    auto& table = *static_cast<CookClassDefaultsTable*>(user);
-    CookClassDefaults row;
-    row.type = type;
-    row.diagnostic = diagnostic;
-    if (defaults != nullptr) {
-        row.availability = ClassDefaultsAvailability::Present;
-        row.cooked = defaults->Fingerprint(ClassDefaultsConfiguration::Cooked);
-    } else if (!IsRememberedClassDefaultsFailure(diagnostic)) {
-        return Result<void>::Failure(diagnostic.error != ErrorCode::None ? diagnostic.error
-                                                                         : ErrorCode::OutOfMemory);
-    } else {
-        row.availability = IsClassWithoutDefaults(diagnostic.reason)
-                               ? ClassDefaultsAvailability::WithoutRecord
-                               : ClassDefaultsAvailability::Failed;
+    auto& visit = *static_cast<CookDefaultsVisit*>(user);
+    if (defaults == nullptr && StopsCookClassDefaults(diagnostic.error)) {
+        return Result<void>::Failure(diagnostic.error);
     }
 
-    return table.rows.TryPushBack(row);
+    auto lease = visit.types.Acquire(type);
+    if (!lease) {
+        // 방문하는 사이에 해제된 타입은 건너뛴다(ForEachClassDefaults와 같다).
+        return lease.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                    : Result<void>::Failure(lease.Error());
+    }
+
+    auto state = ResolvePackageClassDefaults(visit.types, lease.Value(),
+                                             ClassDefaultsConfiguration::Cooked, visit.allocator);
+    CookClassDefaults row;
+    row.type = type;
+    if (!state) {
+        if (StopsCookClassDefaults(state.Error())) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        row.diagnostic.reason = ClassDefaultsReason::EncodeFailed;
+        row.diagnostic.error = state.Error();
+        row.diagnostic.type = type;
+        return visit.table.rows.TryPushBack(row);
+    }
+
+    row.availability = state.Value().availability;
+    row.cooked = state.Value().fingerprint;
+    row.diagnostic = state.Value().diagnostic;
+    return visit.table.rows.TryPushBack(row);
 }
 
 } // namespace
@@ -687,7 +717,8 @@ const CookClassDefaults* CookClassDefaultsTable::Find(TypeId type) const noexcep
 Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
                                     CookClassDefaultsTable& out) noexcept {
     out.rows.Clear();
-    if (auto visited = ForEachClassDefaults(types, allocator, &AddCookClassDefaults, &out);
+    CookDefaultsVisit visit{allocator, types, out};
+    if (auto visited = ForEachClassDefaults(types, allocator, &AddCookClassDefaults, &visit);
         !visited) {
         out.rows.Clear();
         return visited;

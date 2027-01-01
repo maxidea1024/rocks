@@ -2,7 +2,7 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Product asset type hooks (Docs/Design/RocksStrata section 22 STD42, Docs/Design/MeshAnimationAssets 13.1): one registration for the
-// texture, animation, animation graph, control rig, mesh, color curve atlas, material, sound graph, level, prefab, baked lighting data and ability cue type hooks, shared by the command-line tool and
+// texture, animation, animation graph, control rig, mesh, font, color curve atlas, material, sound graph, level, prefab, baked lighting data and ability cue type hooks, shared by the command-line tool and
 // the editor shell so that both open, edit and duplicate packages with the same hooks. Developer module: the hook modules depend on the
 // cooker.
 public sealed class ProductAssetHooks : EngineModuleRules
@@ -35,10 +35,12 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // MotionWarpingWorld: the component of prefabs and levels that warps root motion (section 4.3).
     // AnimationBudget: the budgeted skeletal mesh component of prefabs and levels (Docs/Design/AnimationBudget.ko.md section 3.2).
     // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
-    // Font: the font face and font assets (Docs/Design/Font chapter 4) and the build dependencies of fonts on their page textures. Hlod: the HLOD layer asset (Docs/Design/Hlod section 2.1).
+    // Font: the font face and font assets (Docs/Design/Font chapter 4) and the build dependencies of fonts on their page textures. FontTools
+    // adds the hook that sizes world text from fonts that are not loaded (section 18.5).
+    // Hlod: the HLOD layer asset (Docs/Design/Hlod section 2.1).
     // UiWebBrowser: the web browser widget of widget assets (Docs/Design/UiToolkit/54-WebBrowser.ko.md).
     // TextureGraph: the texture graph asset (Docs/Design/TextureGraph.ko.md chapter 3).
     protected override string[] PrivateDependencies =>
-        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
+        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "FontTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
             "InputActions", "UiScreens", "UiWebBrowser", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "Font", "Hlod", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld", "TextureGraph"];
 }

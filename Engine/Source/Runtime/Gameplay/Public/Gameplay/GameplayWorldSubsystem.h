@@ -104,9 +104,7 @@ public:
     }
 
     // OpenWorld가 맵 배치(populate)를 실행하는 중인지다(Pawn 배치 판정 — 20.8절).
-    bool IsPopulating() const noexcept {
-        return populating_;
-    }
+    bool IsPopulating() const noexcept;
 
     // 이 World의 Controller·PlayerController·Pawn·PlayerState 수다(파괴 대기 제외 — 22.1절 통계).
     GameplayStats Stats(World& world) const noexcept;
@@ -205,7 +203,6 @@ private:
     ServerCommandHandler* serverCommands_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
     bool waitsForServer_ = false;
-    bool populating_ = false;
     // GameInstance가 World를 끝내려고 플레이어를 정리하는 중이다. 나가는 PlayerState를 간직하지
     // 않는다.
     bool closing_ = false;

@@ -42,7 +42,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] ObjectTestModules = ["MetaSchema", "ObjectRuntime", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Curves"];
 
     // Tests of engine layer modules (EngineTests only). Paths are Group/Module under Engine/Source.
-    private static readonly string[] EngineTestModules = ["Runtime/SaveGame", "Runtime/VirtualTextureTypes", "Runtime/Font", "Runtime/Hlod", "Runtime/GameFonts", "Runtime/WorldSave", "Runtime/NetBase", "Runtime/NetSocket", "Runtime/NetTransport", "Runtime/NetSession", "Runtime/NetReplication", "Runtime/NetGame", "Runtime/ModularGameplay", "Runtime/ProceduralMesh", "Runtime/GameplayDebugger", "Runtime/GameFeatures", "Developer/GameFeaturesCook", "Runtime/Abilities", "Runtime/AbilityCues", "Runtime/AbilityFeatures", "Developer/AbilitiesCook", "Developer/ProductCookProcessors", "Runtime/NetDiagnostics", "Runtime/DedicatedServer", "Developer/NetCommandlets", "Developer/NetLoad", "Developer/IgnisCommandlets", "Runtime/HttpRequest", "Runtime/HttpCache", "Runtime/RemoteImage", "Runtime/UiRemoteImage", "Runtime/RasterCodec", "Runtime/UiCore", "Runtime/UiFramework", "Developer/ToolElements", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWebBrowser", "Runtime/WebBrowserChromium", "Runtime/UiWorld", "Runtime/SubtitleUi", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Runtime/LevelAssets", "Runtime/Prefab", "Developer/PrefabEditor", "Developer/LevelAssetsEditor", "Developer/WorldStreamingEditor", "Runtime/WorldStreaming", "Developer/CurveAssetTools", "Developer/FontTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/PhysicsAssets", "Runtime/World", "Runtime/WorldIntegration", "Runtime/AnimationDebug", "Runtime/Physics", "Runtime/Navigation", "Runtime/Terrain", "Developer/TerrainMaterial", "Developer/TerrainTools", "Runtime/StaticLightingTypes", "Runtime/StaticLighting", "Runtime/StaticLightingWorld", "Developer/StaticLightingCook", "Developer/IgnisCore", "Developer/IgnisCpu", "Developer/IgnisRunner", "Developer/Ignis", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GameplayTasks", "Runtime/Ai", "Runtime/StateTree", "Runtime/GameplayStateTree", "Runtime/WorldConditions", "Runtime/SmartObjects", "Runtime/GameplayInteractions", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/RendererShaders", "Runtime/Renderer", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/EditorAssetSource", "Developer/EditorAssetSourceHost", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Runtime/TextureStreaming", "Developer/ImageCodec", "Developer/VdbCodec", "Developer/TextureTools", "Runtime/TextureGraph", "Developer/TextureGraphTools", "Runtime/ShaderCore", "Developer/ThirdPartyStore", "Developer/PinnedWarp", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/OpenGLGraphics", "Runtime/SpatialIndex", "Runtime/DynamicMesh", "Runtime/DynamicMeshFramework", "Runtime/MotionWarping", "Runtime/AnimationBudget", "Runtime/IkRig", "Runtime/IkRigAnimation", "Runtime/PoseRetarget", "Runtime/PoseRetargetAnimation", "Developer/PoseRetargetTools", "Runtime/Tags", "Runtime/PolyteData", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Developer/MeshReduction", "Developer/PolyteBuild", "Developer/MeshRepresentation", "Runtime/Cloth", "Runtime/Animation", "Developer/AnimationTools", "Runtime/AnimationRuntime", "Runtime/AnimationGraph", "Developer/AnimationGraphTools", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Developer/MaterialCook", "Runtime/MaterialRuntime", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Developer/SparksDictionaryExport", "Runtime/ScriptRuntime", "Runtime/ScriptWorld", "Runtime/ScriptInput", "Runtime/ScriptAudio", "Runtime/ScriptRendering", "Runtime/ScriptSave", "Runtime/ScriptAssets", "Runtime/ScriptPrefab", "Runtime/ScriptStreaming", "Runtime/ScriptTerrain", "Runtime/ScriptGame", "Runtime/ScriptModules", "Runtime/ScriptEval", "Runtime/SparksDebugLink", "Runtime/ScriptDebug", "Developer/ScriptLevelHooks", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Runtime/GameplayAudio", "Runtime/SoundGraph", "Developer/SoundGraphTools", "Runtime/PlumeVm", "Runtime/Plume", "Runtime/PlumeSchema", "Developer/PlumeCompiler", "Developer/PlumeCook", "Developer/PlumeTools", "Runtime/EnginePlume", "Runtime/PlumeRender", "Developer/AudioTools", "Developer/DialogueTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/TextCatalog", "Runtime/SplashScreen", "Runtime/UiWindowHost", "Developer/ToolFontSet", "Developer/DesktopDialogs", "Developer/LocalizationTools", "Developer/AssetTextSource", "Developer/UiBudgetAnalysis", "Developer/UiBudgetModels", "Developer/UiSampleContent", "Developer/UiAssetTools", "Developer/MeshComponentCook", "Developer/LevelMeshBatching", "Developer/LevelMeshBatchingCommandlets", "Developer/PlumeCommandlets", "Developer/PoseRetargetCommandlets", "Runtime/MotionWarpingWorld", "Runtime/ControlRig", "Runtime/ControlRigAnimation", "Developer/ControlRigTools"];
+    private static readonly string[] EngineTestModules = ["Runtime/SaveGame", "Runtime/VirtualTextureTypes", "Runtime/Font", "Runtime/Hlod", "Runtime/GameFonts", "Runtime/WorldSave", "Runtime/NetBase", "Runtime/NetSocket", "Runtime/NetTransport", "Runtime/NetSession", "Runtime/NetReplication", "Runtime/NetBots", "Runtime/NetGame", "Runtime/ModularGameplay", "Runtime/ProceduralMesh", "Runtime/GameplayDebugger", "Runtime/GameFeatures", "Developer/GameFeaturesCook", "Runtime/Abilities", "Runtime/AbilityCues", "Runtime/AbilityFeatures", "Developer/AbilitiesCook", "Developer/ProductCookProcessors", "Runtime/NetDiagnostics", "Runtime/DedicatedServer", "Developer/NetCommandlets", "Developer/NetLoad", "Developer/NetBotTool", "Developer/IgnisCommandlets", "Runtime/HttpRequest", "Runtime/HttpCache", "Runtime/RemoteImage", "Runtime/UiRemoteImage", "Runtime/RasterCodec", "Runtime/UiCore", "Runtime/UiFramework", "Runtime/ConsoleUi", "Runtime/GameConsole", "Developer/ToolElements", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWebBrowser", "Runtime/WebBrowserChromium", "Runtime/UiWorld", "Runtime/SubtitleUi", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Runtime/LevelAssets", "Runtime/Prefab", "Developer/PrefabEditor", "Developer/LevelAssetsEditor", "Developer/WorldStreamingEditor", "Runtime/WorldStreaming", "Developer/CurveAssetTools", "Developer/FontTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/PhysicsAssets", "Runtime/World", "Runtime/WorldIntegration", "Runtime/AnimationDebug", "Runtime/Physics", "Runtime/Navigation", "Runtime/Terrain", "Developer/TerrainMaterial", "Developer/TerrainTools", "Runtime/StaticLightingTypes", "Runtime/StaticLighting", "Runtime/StaticLightingWorld", "Developer/StaticLightingCook", "Developer/IgnisCore", "Developer/IgnisCpu", "Developer/IgnisRunner", "Developer/Ignis", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GameplayTasks", "Runtime/Ai", "Runtime/StateTree", "Runtime/GameplayStateTree", "Runtime/WorldConditions", "Runtime/SmartObjects", "Runtime/GameplayInteractions", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/RendererShaders", "Runtime/Renderer", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/EditorAssetSource", "Developer/EditorAssetSourceHost", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Runtime/TextureStreaming", "Developer/ImageCodec", "Developer/VdbCodec", "Developer/TextureTools", "Runtime/TextureGraph", "Developer/TextureGraphTools", "Runtime/ShaderCore", "Developer/ThirdPartyStore", "Developer/PinnedWarp", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/OpenGLGraphics", "Runtime/SpatialIndex", "Runtime/DynamicMesh", "Runtime/DynamicMeshFramework", "Runtime/MotionWarping", "Runtime/AnimationBudget", "Runtime/IkRig", "Runtime/IkRigAnimation", "Runtime/PoseRetarget", "Runtime/PoseRetargetAnimation", "Developer/PoseRetargetTools", "Runtime/Tags", "Runtime/PolyteData", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Developer/MeshReduction", "Developer/PolyteBuild", "Developer/MeshRepresentation", "Runtime/Cloth", "Runtime/Animation", "Developer/AnimationTools", "Runtime/AnimationRuntime", "Runtime/AnimationGraph", "Developer/AnimationGraphTools", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Developer/MaterialCook", "Runtime/MaterialRuntime", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Developer/SparksDictionaryExport", "Runtime/ScriptRuntime", "Runtime/ScriptWorld", "Runtime/ScriptInput", "Runtime/ScriptAudio", "Runtime/ScriptRendering", "Runtime/ScriptSave", "Runtime/ScriptAssets", "Runtime/ScriptPrefab", "Runtime/ScriptStreaming", "Runtime/ScriptTerrain", "Runtime/ScriptGame", "Runtime/ScriptModules", "Runtime/ScriptEval", "Runtime/SparksDebugLink", "Runtime/ScriptDebug", "Developer/ScriptLevelHooks", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Runtime/GameplayAudio", "Runtime/SoundGraph", "Developer/SoundGraphTools", "Runtime/PlumeVm", "Runtime/Plume", "Runtime/PlumeSchema", "Developer/PlumeCompiler", "Developer/PlumeCook", "Developer/PlumeTools", "Runtime/EnginePlume", "Runtime/PlumeRender", "Developer/AudioTools", "Developer/DialogueTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/TextCatalog", "Runtime/SplashScreen", "Runtime/UiWindowHost", "Developer/ToolFontSet", "Developer/DesktopDialogs", "Developer/LocalizationTools", "Developer/AssetTextSource", "Developer/UiBudgetAnalysis", "Developer/UiBudgetModels", "Developer/UiSampleContent", "Developer/UiAssetTools", "Developer/MeshComponentCook", "Developer/LevelMeshBatching", "Developer/LevelMeshBatchingCommandlets", "Developer/PlumeCommandlets", "Developer/PoseRetargetCommandlets", "Runtime/MotionWarpingWorld", "Runtime/ControlRig", "Runtime/ControlRigAnimation", "Developer/ControlRigTools", "Runtime/WorldText"];
 
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
@@ -53,7 +53,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] EditorPluginTestModules = ["Editor/EditorAgent/EditorAgent", "Runtime/Foliage/FoliageEditor"];
 
     // Engine modules EngineTests links (only the top modules tests use; lower dependencies propagate).
-    private static readonly string[] EngineTestDependencies = ["SaveGame", "VirtualTextureTypes", "Font", "Hlod", "GameFonts", "WorldSave", "NetBase", "NetSocket", "NetTransport", "NetSession", "NetReplication", "NetGame", "ModularGameplay", "ProceduralMesh", "GameplayDebugger", "GameFeatures", "GameFeaturesCook", "Abilities", "AbilityCues", "AbilityFeatures", "AbilitiesCook", "ProductCookProcessors", "NetDiagnostics", "DedicatedServer", "IgnisCommandlets", "ProductAssetHooks", "NetCommandlets", "NetLoad", "NetTestFixtures", "HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ToolElements", "UiRender", "UiWidget", "UiScreens", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "UiWorld", "SubtitleUi", "PlatformWindow", "Physics", "Navigation", "Terrain", "TerrainMaterial", "TerrainTools", "StaticLightingTypes", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "IgnisCore", "IgnisCpu", "IgnisRunner", "Ignis", "InputActions", "CurveAssets", "CurveAssetTools", "FontTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "GameplayTasks", "Ai", "PropertyBinding", "StateTree", "StateTreeDebug", "BehaviorTreeDebug", "GameplayStateTree", "WorldConditions", "SmartObjects", "GameplayInteractions", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ThirdPartyStore", "PinnedWarp", "ShaderToolLoader", "ShaderCompiler", "DevelopmentShaderProvider", "ShaderFormatVulkan", "VulkanGraphics", "OpenGLGraphics", "D3D12Graphics", "SpatialIndex", "DynamicMesh", "DynamicMeshFramework", "MotionWarping", "AnimationBudget", "IkRig", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "PoseRetargetTools", "Tags", "PolyteData", "MeshSource", "MeshTools", "MeshReduction", "PolyteBuild", "MeshRepresentation", "Cloth", "Animation", "AnimationTools", "AnimationRuntime", "AnimationGraph", "AnimationGraphTools", "AnimationDebug", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "TextureStreaming", "ImageCodec", "VdbCodec", "TextureTools", "TextureGraph", "TextureGraphTools", "SparksTestHost", "SparksTools", "SparksDictionaryExport", "ScriptRuntime", "ScriptWorld", "ScriptInput", "ScriptAudio", "ScriptRendering", "ScriptSave", "ScriptAssets", "ScriptPrefab", "ScriptStreaming", "ScriptTerrain", "ScriptGame", "ScriptModules", "ScriptEval", "ScriptLevelHooks", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "EditorAssetSource", "EditorAssetSourceHost", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "GameplayAudio", "SoundGraph", "SoundGraphTools", "PlumeVm", "Plume", "PlumeSchema", "PlumeCompiler", "PlumeCook", "PlumeTools", "EnginePlume", "PlumeRender", "AudioTools", "DialogueTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "TextCatalog", "SplashScreen", "UiWindowHost", "ToolFontSet", "Prefab", "PrefabEditor", "WorldStreamingEditor", "WorldStreaming", "DesktopDialogs", "LocalizationTools", "AssetTextSource", "UiBudgetAnalysis", "UiBudgetModels", "UiSampleContent", "UiAssetTools", "MeshComponentCook", "LevelMeshBatching", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PoseRetargetCommandlets", "MotionWarpingWorld", "ControlRig", "ControlRigAnimation", "ControlRigTools"];
+    private static readonly string[] EngineTestDependencies = ["SaveGame", "VirtualTextureTypes", "Font", "Hlod", "GameFonts", "WorldSave", "NetBase", "NetSocket", "NetTransport", "NetSession", "NetReplication", "NetBots", "NetGame", "ModularGameplay", "ProceduralMesh", "GameplayDebugger", "GameFeatures", "GameFeaturesCook", "Abilities", "AbilityCues", "AbilityFeatures", "AbilitiesCook", "ProductCookProcessors", "NetDiagnostics", "DedicatedServer", "IgnisCommandlets", "ProductAssetHooks", "NetCommandlets", "NetLoad", "NetBotTool", "NetTestFixtures", "HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ConsoleUi", "GameConsole", "ToolElements", "UiRender", "UiWidget", "UiScreens", "WebBrowser", "UiWebBrowser", "WebBrowserChromium", "UiWorld", "SubtitleUi", "PlatformWindow", "Physics", "Navigation", "Terrain", "TerrainMaterial", "TerrainTools", "StaticLightingTypes", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "IgnisCore", "IgnisCpu", "IgnisRunner", "Ignis", "InputActions", "CurveAssets", "CurveAssetTools", "FontTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "GameplayTasks", "Ai", "PropertyBinding", "StateTree", "StateTreeDebug", "BehaviorTreeDebug", "GameplayStateTree", "WorldConditions", "SmartObjects", "GameplayInteractions", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ThirdPartyStore", "PinnedWarp", "ShaderToolLoader", "ShaderCompiler", "DevelopmentShaderProvider", "ShaderFormatVulkan", "VulkanGraphics", "OpenGLGraphics", "D3D12Graphics", "SpatialIndex", "DynamicMesh", "DynamicMeshFramework", "MotionWarping", "AnimationBudget", "IkRig", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "PoseRetargetTools", "Tags", "PolyteData", "MeshSource", "MeshTools", "MeshReduction", "PolyteBuild", "MeshRepresentation", "Cloth", "Animation", "AnimationTools", "AnimationRuntime", "AnimationGraph", "AnimationGraphTools", "AnimationDebug", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "TextureStreaming", "ImageCodec", "VdbCodec", "TextureTools", "TextureGraph", "TextureGraphTools", "SparksTestHost", "SparksTools", "SparksDictionaryExport", "ScriptRuntime", "ScriptWorld", "ScriptInput", "ScriptAudio", "ScriptRendering", "ScriptSave", "ScriptAssets", "ScriptPrefab", "ScriptStreaming", "ScriptTerrain", "ScriptGame", "ScriptModules", "ScriptEval", "ScriptLevelHooks", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "EditorAssetSource", "EditorAssetSourceHost", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "GameplayAudio", "SoundGraph", "SoundGraphTools", "PlumeVm", "Plume", "PlumeSchema", "PlumeCompiler", "PlumeCook", "PlumeTools", "EnginePlume", "PlumeRender", "AudioTools", "DialogueTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "TextCatalog", "SplashScreen", "UiWindowHost", "ToolFontSet", "Prefab", "PrefabEditor", "WorldStreamingEditor", "WorldStreaming", "DesktopDialogs", "LocalizationTools", "AssetTextSource", "UiBudgetAnalysis", "UiBudgetModels", "UiSampleContent", "UiAssetTools", "MeshComponentCook", "LevelMeshBatching", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PoseRetargetCommandlets", "MotionWarpingWorld", "ControlRig", "ControlRigAnimation", "ControlRigTools", "WorldText"];
 
     // Libraries included by the EngineTests shader tool external library tests (Programs/FoundationTests/Engine), the MeshTools MikkTSpace reference
     // comparison test, the font library tests (Docs/Design/Font section 8.5, FT1), the Jolt physics link test (Docs/Design/PhysicsJoltAdapter.ko.md
@@ -239,7 +239,8 @@ public abstract class TestsModule : ModuleRules
             "GameplayStateTree", "GameplayStateTreeTestFixtures", "Ai", "AiTestFixtures", "AssetTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing",
             "EngineAssets", "Gameplay", "Navigation", "Physics", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost"],
         // The saved world state tests (Docs/Design/SaveGame.ko.md section 7) take level bodies of the world fixture actors down and up.
-        ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
+        // The blocked place test respawns saved actors inside a colliding box (Docs/Design/PhysicsModule section 5.7).
+        ["WorldSave"] = ["LevelAssets", "ObjectSerialization", "Physics", "SaveGame", "SaveGameTestFixtures", "WorldTestFixtures"],
         // The save game tests (Docs/Design/SaveGame.ko.md, SV1 to SV3) store the fixture save classes, rewrite file headers with their own hash and
         // set save.directory through the config test support.
         ["SaveGame"] = ["SaveGameTestFixtures", "Config", "ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task"],
@@ -317,6 +318,8 @@ public abstract class TestsModule : ModuleRules
         ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Progress", "TextLayoutBackend"],
         // The game font service tests read the ui.font settings from a Config test fixture context (Docs/Design/Font section 15.6).
         ["GameFonts"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Font", "TextLayoutBackend"],
+        // The console tests build their settings from a Config test fixture context.
+        ["GameConsole"] = ["ConfigTestFixtures"],
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],
@@ -377,7 +380,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
         // The font face tests import real font files into the editor asset session test scene of EditorBackend and open the font face
         // (Docs/Design/Font section 17.14).
-        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools"],
+        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools", "WorldIntegration", "WorldText"],
         // The texture graph editor tests open packages in the editor asset session test scene of EditorBackend and show the graph with the
         // GraphView test commands and shaper (Docs/Design/TextureGraph.ko.md chapter 9).
         ["EditorTextureGraph"] = ["AssetTestFixtures", "ContentHashing"],
@@ -482,11 +485,12 @@ public abstract class TestsModule : ModuleRules
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab body tests encode archetypes of the world fixture actors and read the bodies back with the graph loader.
-        ["Prefab"] = ["ContentHashing", "WorldTestFixtures"],
+        // The blocked place tests spawn prefabs inside a colliding box (Docs/Design/PhysicsModule section 5.7).
+        ["Prefab"] = ["ContentHashing", "Physics", "ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
         // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
         // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).
-        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
+        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "Physics", "ReflectionTestFixtures", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
         // The level mesh batching tests author levels with static mesh actors on the prefab placement scene, cook the batched prefab and trace
         // against it in a game world (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6).
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",
@@ -502,7 +506,7 @@ public abstract class TestsModule : ModuleRules
         // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
-            "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
+            "GraphicsTypes", "ReflectionTestFixtures", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
         // PhysicsAssets: the joined physical material table (Docs/Design/MaterialSystem section 21.5).
         ["Material"] = ["AssetTestFixtures", "ContentHashing", "PhysicsAssets"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
@@ -594,6 +598,10 @@ public abstract class TestsModule : ModuleRules
         ["ProductCookProcessors"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "ModuleLoader"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
+        // The bot tests join a server session on the in-process network and replicate placed levels of the reflection fixture classes.
+        ["NetBots"] = ["NetTestFixtures", "ReflectionTestFixtures"],
+        // The bot tool tests serve their bots from a session on the in-process network (Docs/Design/GameNetworking section 7.58).
+        ["NetBotTool"] = ["NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         // The gameplay debugger category tests (Docs/Design/GameplayDebugger section 4.5) look at characters of two agent sizes.
         ["Navigation"] = ["ConfigTestFixtures", "Gameplay", "ObjectSerialization"],
@@ -666,7 +674,8 @@ public abstract class TestsModule : ModuleRules
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
         ["ObjectSerialization"] = ["CoreTypeBindings", "ReflectionTestFixtures"],
         // The cooked shape tests (PhysicsModule 7.1.30 PH6e3a) recompute cooked byte hashes to reach the restore checks behind the hash check.
-        ["Physics"] = ["ConfigTestFixtures", "ContentHashing"],
+        // The spawn collision tests place the colliding box actor of the world fixtures (Docs/Design/PhysicsModule section 5.7).
+        ["Physics"] = ["ConfigTestFixtures", "ContentHashing", "WorldTestFixtures"],
         ["PlatformBase"] = ["Core"],
         // The component tests trace against a real physics world, build a navmesh over the sections and save the component (Docs/Design/DynamicMesh
         // section 4.8). The script tests (section 4.5) compile Sparks programs (test only, SR-D1) and run them with a script session.
@@ -857,6 +866,9 @@ public abstract class TestsModule : ModuleRules
         // The root motion modifier tests use the recording modifier of WorldTestFixtures (Docs/Design/MotionWarping section 4.1).
         // The spline mesh tests compare the component values with the renderer formulas and the navigation export (Docs/Design/Renderer chapter 56).
         ["WorldIntegration"] = ["AnimationTestFixtures", "AssetDatabase", "AssetTestFixtures", "ConfigTestFixtures", "Navigation", "Physics", "Renderer", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "TextureTools", "VdbCodec", "WorldTestFixtures"],
+        // The world text tests draw cooked fonts of the Font tests, and the override test edits a prefab in the scene of the PrefabEditor tests
+        // (Docs/Design/Font section 18.11).
+        ["WorldText"] = ["AssetTestFixtures", "PrefabEditor", "WorldTestFixtures"],
         // The debugger category tests (Docs/Design/AnimationGraph section 20.5) play graphs with the component rigs of the WorldIntegration tests.
         ["AnimationDebug"] = ["Animation", "AnimationGraph", "AnimationRuntime", "Config", "Mesh", "ModuleLoader", "ObjectSerialization", "World"]
     };
@@ -877,7 +889,8 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
-        ["EditorFont"] = ["AssetRuntime", "EditorFramework"],
+        // InspectorSource.h: the text render details test shows a component in the rows of the real details view.
+        ["EditorFont"] = ["AssetRuntime", "EditorFramework", "Inspector"],
         // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
         // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
         ["EditorAnimation"] = ["EditorFramework"],
@@ -935,6 +948,8 @@ public abstract class TestsModule : ModuleRules
         ["RenderTrace"] = ["AssetRuntime"],
         ["ProceduralMesh"] = ["AssetRuntime", "Navigation"],
         ["DynamicMeshFramework"] = ["ProceduralMesh"],
+        // The cooked fonts of the Font tests and the asset manager rig of the AssetRuntime tests.
+        ["WorldText"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
         ["Terrain"] = ["AssetRuntime"],
         ["VirtualTextureEditor"] = ["AssetRuntime"],
@@ -986,6 +1001,18 @@ public abstract class TestsModule : ModuleRules
     private const string RenderTestSupportDirectory = "Engine/Source/Runtime/RenderBase/Tests";
 
     private const string RenderTestSupportSource = RenderTestSupportDirectory + "/RecordingDevice.cpp";
+
+    // The world text bench and the cooked fonts it draws, which the editor runner compiles without the rest of the WorldText and Font tests: the
+    // text render details tests (Docs/Design/Font section 18.9) lay out a component that read a real font.
+    private const string FontTestSupportDirectory = "Engine/Source/Runtime/Font/Tests";
+
+    private const string WorldTextTestSupportDirectory = "Engine/Source/Runtime/WorldText/Tests";
+
+    private static readonly string[] WorldTextTestSupportSources =
+    [
+        FontTestSupportDirectory + "/FontAssetScene.cpp", FontTestSupportDirectory + "/FontManagerRig.cpp",
+        WorldTextTestSupportDirectory + "/TextRenderBench.cpp"
+    ];
 
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
@@ -1053,7 +1080,16 @@ public abstract class TestsModule : ModuleRules
             .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
             // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area. It needs RenderBase only, not the
             // modules of the whole RenderBase test group (the shader parameter fixture is outside the EditorTests closure).
-            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>()),
+            // The editor runner's world text test sources (WorldTextTestSupportSources) see the modules of the Font test group; the prefab scene of
+            // the WorldText test group is not among them.
+            .. (editor
+                ?
+                [
+                    new SourceGroup(FontTestSupportDirectory, "Font", TestGroupModules["Font"], TestGroupInternals["Font"]),
+                    new SourceGroup(WorldTextTestSupportDirectory, "WorldText", ["AssetTestFixtures"], TestGroupInternals["WorldText"])
+                ]
+                : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -1069,11 +1105,13 @@ public abstract class TestsModule : ModuleRules
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
         // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
         // The mesh editor tests use the recording graphics device (RecordingDevice), defined next to the render tests.
+        // The font editor tests use the world text bench (TextBench), defined next to the world text tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
             sources.Add(context.PathInRoot(ConfigTestSupportSource));
             sources.Add(context.PathInRoot(RenderTestSupportSource));
+            sources.AddRange(WorldTextTestSupportSources.Select(context.PathInRoot));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan

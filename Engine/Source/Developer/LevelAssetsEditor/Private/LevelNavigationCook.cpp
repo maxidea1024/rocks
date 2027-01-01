@@ -103,6 +103,15 @@ Result<void> LevelNavigationCook::WarnUnusable(Span<const NavAgentFingerprint> e
     return Result<void>::Success();
 }
 
+Result<void> LevelNavigationCook::WarnOutdated() noexcept {
+    Log::Warning(level_navigation_cook::LogLevelNavigationCook,
+                 "Level {Level} was saved with navigation data that does not match it; the game "
+                 "uses the old navmesh or none (rebuild and save the level's navigation data)",
+                 context_.entry->id.value);
+    return PushLevelCookWarning(context_, AssetDiagnosticCode::None, AssetId{},
+                                ErrorCode::NotReady);
+}
+
 Result<void> LevelNavigationCook::WarnMissing(const LevelMapNavigation& map,
                                               Span<const NavAgentFingerprint> expected) noexcept {
     if (!map.enabled || bytes_.IsEmpty()) {

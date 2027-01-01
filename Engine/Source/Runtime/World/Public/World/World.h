@@ -26,6 +26,7 @@
 #include <Core/Optional.h>
 #include <World/EntityLinkTable.h>
 #include <World/EntityRef.h>
+#include <World/KeptLevelReferences.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
 #include <World/ActorPlacement.h>
@@ -35,6 +36,7 @@
 #include <World/ComponentAnchorFrame.h>
 #include <World/ActorObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
+#include <World/Physics/SpawnCollisionMethod.h>
 #include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/WorldStreamingMode.h>
 #include <World/Subsystem.h>
@@ -277,6 +279,10 @@ struct SpawnParams {
     // 참이면 root의 클래스 기본 상대 Transform을 곱하지 않고 transform을 그대로 쓴다. 전에 있던
     // Actor를 그 자리에 다시 만들 때 쓴다(Docs/Design/SaveGame.ko.md 7.1절 SV-D30).
     bool replacesRootTransform = false;
+    // 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 Actor의
+    // SpawnCollision을 따른다. 이번 Spawn에만 쓰고 Actor의 값은 바꾸지 않는다. 만들지 않기로 하면
+    // FinishSpawning(SpawnActor)이 NotFound로 실패한다. 편집 World에서는 보지 않는다.
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::Default;
     // 참이면 지금이 Play 전이어도 게임 중에 만든 Actor로 다룬다(Runtime 출처,
     // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
@@ -373,6 +379,12 @@ struct ActorAdoptGroup {
     // 구간 Actor의 외부 장부 둘째 칸이다(Prefab 추적 인스턴스 번호 — Docs/Design/Prefab 14.5절,
     // 0이면 없음). ledgerEntry가 0이면 0이어야 한다(InvalidArgument).
     uint32 ledgerInstance = 0;
+    // 최상위 root의 자리가 막혔을 때 할 일이다(Docs/Design/PhysicsModule 5.7절). Default면 그
+    // root를 가진 Actor의 SpawnCollision을 따른다. 게임이 prefab을 새로 놓을 때만 AlwaysSpawn이
+    // 아닌 것을 준다. 그 밖의 편입은 정해진 자리를 지킨다. 최상위 root가 하나가 아니거나
+    // attachParent가 있으면 Default는 AlwaysSpawn과 같고 나머지는 InvalidArgument다. deferred나
+    // Placed, fromLevel인 편입에는 AlwaysSpawn만 준다(InvalidArgument).
+    SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
 };
 
 // 편입한 Actor를 넣을 Level 목록이다.
@@ -390,7 +402,10 @@ enum class ActorAdoptFailure : uint8 {
     None,
     // 구움 합성(최상위 root relative x 구간 transform)을 Transform으로 나타낼 수 없다(shear —
     // Unsupported).
-    BakeNotRepresentable
+    BakeNotRepresentable,
+    // 자리가 막혀 만들지 않은 구간이 있다(ActorAdoptGroup::spawnCollision). 편입은 성공하고 그
+    // 구간만 실패한다.
+    SpawnBlocked
 };
 
 // 편입하는 Actor 안의 weak 자리가 아직 없는 Actor의 것을 가리킨다는 기록이다. 대상이 생길 때마다
@@ -1829,6 +1844,17 @@ public:
     //   if (world.IsDestroyRequested(old)) { auto added = world.AddComponent<Shield>(actor); }
     bool IsDestroyRequested(ObjectHandle object) const noexcept;
 
+    // 맵을 채우는 중(MapDesc::populate)인지다. 이 동안 만든 Actor는 놓은 자리를 지킨다:
+    // Actor의 SpawnCollision을 보지 않고, 인자로 직접 준 값만 본다(Docs/Design/PhysicsModule
+    // 5.7절). GameInstance가 켜고 끈다.
+    bool IsPopulating() const noexcept {
+        return populating_;
+    }
+
+    void SetPopulating(bool populating) noexcept {
+        populating_ = populating;
+    }
+
     // object의 소유 Actor다(수명 묶음 — ScriptRuntime 12장 15절 b2-D7): Actor면 자기, Component면
     // 그 레코드의 소유 Actor, 이 World의 레코드가 없으면 null이다. 할당하지 않고 객체를 빌리지
     // 않는다.
@@ -2012,6 +2038,13 @@ public:
     // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
     Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
 
+    // 외부 instance 수명 통로가 object(Actor·Component)의 시작 함수를 이제 부른다. 통로가 Start를
+    // 받고도 pause 때문에 나중에 부를 수 있으므로, 실제로 부르기 바로 앞에 알린다.
+    // WaitsForStartHook이 이때부터 거짓이다. 다시 알려도 되고, 이 World의 Actor나 Component가 아닌
+    // handle은 무시한다.
+    //   world.BeginExternalStart(component); // 바로 뒤에 스크립트의 Start를 부른다
+    void BeginExternalStart(ObjectHandle object) noexcept;
+
     // 외부 통로의 Tick 계열(Tick·FixedTick·LateTick 전체)을 이 object(Actor·Component)에서 멈춘다
     // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 마커(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
@@ -2116,6 +2149,15 @@ public:
     //   // 시작한 뒤에 할 일을 미룬다
     //   if (world.WaitsToStart(actor)) { return; }
     bool WaitsToStart(ObjectHandle object) noexcept;
+
+    // 곧 시작할 것이고 시작 함수가 아직 돌기 시작하지 않았는지다. WaitsToStart와 같되, 시작 함수를
+    // 부르기 시작했으면 거짓이다. 그래서 시작 함수가 멈춰서 기다리는 요청을 막지 않는다. pause에
+    // 붙잡혀 아직 부르지 않은 것은 참이다. Component의 답은 그 Component 자신의 것이다.
+    //
+    // 사용 예:
+    //   // 시작 함수가 돌기 전에 온 요청을 미룬다
+    //   if (world.WaitsForStartHook(component)) { return; }
+    bool WaitsForStartHook(ObjectHandle object) noexcept;
 
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
     // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
@@ -3056,9 +3098,9 @@ public:
     // AdoptLevelBody가 부른다). 행마다 Resolve(대상, level)이 객체를 찾으면 referrer의 경로 자리에
     // PathRestoreWeakReference로 쓴다(ReadOnly 허용·setter·변경 통지 없음 — 로드 fixup). 대상이
     // 없으면 (배치 override로 지운 노드·원형에서 사라진 노드·펼치지 못한 배치) 그 자리를 null로
-    // 두고 고아로 센다: 로그 PrefabPlacementReferenceOrphaned — 편집 Warning, cooked면 Error(쿠킹이
-    // 일관성을 보장해야 한다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가
-    // 바뀐 경로 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
+    // 두고 고아로 센다: Warning 로그 PrefabPlacementReferenceOrphaned(레벨이 보관한 행이면
+    // 게임에서도 난다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가 바뀐 경로
+    // 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
     //
     // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패 OutOfMemory. 오류면
     // 행은 Level에 그대로 남는다(그때까지 되살린 자리는 쓴 채다).
@@ -3066,8 +3108,46 @@ public:
     // 사용 예:
     //   auto applied = world.ApplyLevelExpandedReferences(level, cookedLoad);
     //   if (applied) { orphaned = applied.Value().orphaned; }
+    //
+    // 편집 World이고 cooked가 거짓이면 되살리지 못한 행을 보관한다(Docs/Design/Prefab/
+    // 38-Pf10Stages.ko.md 16.45.16절). 저장이 MergeKeptReferences로 그 행을 다시 내므로 prefab에서
+    // 노드가 사라진 것만으로 레벨의 참조를 잃지 않는다. 경로가 지금 타입에 없거나 referrer가 없는
+    // 행은 보관하지 못한다.
     Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
                                                                       bool cooked) noexcept;
+
+    // level에서 보관하고 있는 참조 행 수다. 오류: 이 World의 Level이 아님 StaleHandle.
+    Result<uint32> GetKeptReferenceCount(ObjectHandle level) const noexcept;
+
+    // 저장 검증(ValidateLevelForSave)이 만든 rows에 보관한 행을 저장돼 있던 순서의 자리에 끼워
+    // 넣는다. 고치지 않은 레벨이면 읽은 행과 같은 목록이 된다. 그 자리에 값이 들었거나 자리까지의
+    // 배열 원소 수가 열 때와 다르거나 referrer를 지웠으면 끼우지 않는다. 보관은 바꾸지 않는다
+    // (자동 저장 사본이나 실패한 저장 뒤에도 고치기를 되돌리면 행이 다시 나와야 한다). 끼운 행 수를
+    // 돌려준다.
+    //
+    // 사용 예(레벨 저장):
+    //   auto checked = ValidateLevelForSave(objects, types, access, level,
+    //                                       LevelCheckPoint::EditorSave, found, &rows);
+    //   auto merged = world.MergeKeptReferences(level, rows);
+    //   if (!merged) { return Result<void>::Failure(merged.Error()); }
+    //   // 파일까지 썼으면
+    //   world.DropReplacedReferences(level);
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 행 수가 MaxLevelExpandedReferences를 넘음
+    // CapacityExceeded, 할당 실패. 오류면 rows는 그대로다.
+    Result<uint32> MergeKeptReferences(ObjectHandle level,
+                                       Array<LevelExpandedReference>& rows) noexcept;
+
+    // 보관한 행 가운데 그 자리에 값이 들었거나 배열 원소 수가 바뀐 것을 버린다. 레벨 파일을 쓴
+    // 뒤에만 부른다: 버린 행은 고치기를 되돌려도 다시 저장되지 않는다. referrer를 지운 행은 남긴다.
+    // 이 World의 Level이 아니면 아무것도 하지 않는다.
+    void DropReplacedReferences(ObjectHandle level) noexcept;
+
+    // 보관한 행의 대상이 생겼으면 비어 있는 자리를 그 대상으로 채우고 아직 남은 수를
+    // 돌려준다(펼치지 못한 배치를 다시 펼친 뒤에 부른다). 로드와 같이 변경 통지를 내지 않는다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
+    Result<uint32> RestoreKeptReferences(ObjectHandle level) noexcept;
 
     // level의 셀 사이 참조 행(Level entityLinks — Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.2절)을
     // World의 연결 표로 옮기고, 이 Level이 가져온 대상을 기다리던 자리를 채운다(레벨 편입·배치
@@ -3601,6 +3681,9 @@ private:
         // Spawn 인자의 Transform이다(FinishSpawning이 root에 쓴다).
         bool hasSpawnTransform = false;
         bool spawnReplacesRoot = false;
+        // Spawn 인자의 값이다(SettleSpawnedActor). 편입과 재생성은 자리를 지키므로 처음 값
+        // 그대로다.
+        SpawnCollisionMethod spawnCollision = SpawnCollisionMethod::AlwaysSpawn;
         Transform spawnTransform;
         // Spawn 순번이다(GetSpawnOrder — spawnedTotal_로 매긴다).
         uint64 spawnOrder = 0;
@@ -3639,6 +3722,8 @@ private:
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // Actor 관찰자에 Starting을 알렸다(관찰자가 없어도 세운다 — 정리가 Ending을 알리며 내린다).
         bool startAnnounced = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyActor(actor, hold)).
@@ -3759,6 +3844,8 @@ private:
         bool failed = false;
         // 소유 Actor와 함께 끝내지 않는다(HoldComponentStart).
         bool startHeld = false;
+        // 시작 함수를 부르기 시작했다(WaitsForStartHook).
+        bool startHookBegun = false;
         // 저장된 component 가운데 몇 번째인지다(GetPlacedIndex). 0이면 없다.
         uint16 placedIndex = 0;
         // GetPlacedLayout이다.
@@ -3831,6 +3918,9 @@ private:
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
         // 원소 수다(Docs/Design/Prefab 16.6a절 — 0이 아니면 Save 목적 sync를 거부한다).
         uint32 unkeptPlacements = 0;
+        // 대상을 찾지 못한 펼친 노드 참조 행이다(편집 World만 — Docs/Design/Prefab 16.45.16절).
+        // 없으면 null이다.
+        UniquePtr<detail::KeptLevelReferences> keptReferences;
         // 이 Level의 WorldSettings다(Docs/Design/WorldSettings 2.3절 — 없으면 null). 레코드를 지울
         // 때·재생성 옮기기가 고친다.
         ObjectHandle worldSettings;
@@ -3976,6 +4066,14 @@ private:
     void JudgeEntityLinksTo(const Guid& entity) noexcept;
     // 재생성한 객체로 연결을 옮기고 바꾼 handle 수를 돌려준다.
     uint32 RemapEntityLinks(ActorRegenerationRemap remap, void* user) noexcept;
+    // 재생성한 객체로 보관한 참조 행의 referrer를 옮긴다.
+    void RemapKeptReferences(ActorRegenerationRemap remap, void* user) noexcept;
+    // 대상을 찾지 못한 row를 보관할 수 있는지다. 참이면 counts는 경로의 배열 원소 수다. 오류: 할당
+    // 실패.
+    Result<bool> NoteOrphanedReference(const LevelExpandedReference& row,
+                                       Array<uint32>& counts) noexcept;
+    // referrer가 level의 본문에 저장될 객체인지다(지운 Actor와 Component의 것이면 거짓).
+    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) noexcept;
     void WarnEntityLink(ObjectHandle referrer, Span<const PathStep> path, const Guid& entity,
                         ErrorCode error) noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).
@@ -4026,6 +4124,15 @@ private:
                                         const ComponentRegenerationRecord* regeneration) noexcept;
     // 재생성 연산의 허용 자리다(Tick·hook 밖, 또는 스크립트 프레임 끝 단계).
     bool RegenerationPlaceAllowed() const noexcept;
+    // child가 부착 부모 parent를 잃을 때의 자리를 out에 담는다(parent가 null이면 비운다).
+    Result<void> CaptureLostParentPlacement(ObjectHandle child, ObjectHandle parent,
+                                            LostParentPlacement& out) noexcept;
+    // child를 옛 부모 parent의 새 객체에 붙인다. 그 부모가 새 revision에 없으면 lost의 자리에
+    // 둔다. 오류는 child를 빌리는 것과 SceneComponent::RestoreAttachment의 것이다.
+    Result<void> RestoreRegenerationAttachment(ObjectHandle child, ObjectHandle parent,
+                                               StringView socket, const Transform& relative,
+                                               usize index, const LostParentPlacement& lost,
+                                               ActorRegenerationRemap remap, void* user) noexcept;
     // 재생성 되쓰기의 앵커 두기다(부착 뒤 — 실패는 Warning, 32.75절 c6a-D3).
     void RestoreRegenerationAnchor(ObjectHandle actor, ObjectHandle component,
                                    const Transform& anchor,
@@ -4500,8 +4607,10 @@ private:
     void PlaceSavedRoot(ObjectHandle root, const Transform& world) noexcept;
     uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
                                      Span<uint8> groupFailed = {}) noexcept;
-    // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
-    bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
+    // group번째 구간의 수명이다(12.2.2절 — Actor는 first부터 count개). 실패면 구간 Actor를 모두
+    // 파괴 요청하고 거짓이다.
+    bool FinishActorGroup(detail::ActorBatch& batch, usize group, usize first,
+                          usize count) noexcept;
     // FinishSpawning에서 actor를 기다리던 연결을 채우는 일을 뺀 것이다.
     Result<void> StartSpawnedActor(ObjectHandle actor) noexcept;
     // FinishSpawning의 깨우기 단계다(Spawn Transform → 등록 → PreAwake → OnAwake → Component →
@@ -4509,6 +4618,9 @@ private:
     // Spawn Transform을 받는다). 성공하면 켜기가 남았는지다(참이면 finishing을 켠 채 돌아오고
     // ActivateActor가 끈다 — 편집 World·파괴 대기는 거짓). 실패면 Actor를 정리했고 그 오류다.
     Result<bool> AwakenActor(ObjectHandle actor) noexcept;
+    // 막힌 자리에 만든 actor를 옮긴다(Docs/Design/PhysicsModule 5.7절). 만들지 않아야 하면
+    // Warning을 남기고 NotFound다. 옮기는 동안 겹침 알림이 actor를 없앨 수 있다.
+    Result<void> SettleSpawnedActor(ObjectHandle actor, SpawnCollisionMethod method) noexcept;
     // FinishSpawning의 켜기 단계다(Initialized → 활성이면 OnEnable → 시작 큐). AwakenActor가 참을
     // 돌려준 Actor에만 부른다. 생성 중 Enable이 외부 통로에서 Faulted면 Actor를 정리하고 그
     // 실패(DependencyFailed)다.
@@ -5009,6 +5121,8 @@ private:
     // WorldSettings·레벨 스크립트 파괴를 허용하는 동안 참이다(WorldSettings 2.5절 파괴 경로 테이블,
     // LevelScript 11.4절).
     bool levelActorTeardown_ = false;
+    // 맵을 채우는 중이다(MapDesc::populate — SetPopulating).
+    bool populating_ = false;
     GcBudget gcBudget_;
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).

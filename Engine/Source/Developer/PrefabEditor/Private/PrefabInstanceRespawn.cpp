@@ -8,6 +8,7 @@
 #include <Prefab/PrefabInstance.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
+#include <World/LevelTransform.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
@@ -260,22 +261,33 @@ void FlushIssues(const PrefabRespawnInput& input, Span<const PrefabOverrideIssue
 }
 
 // 지정한 원형·기록으로 추적 spawn한다(SpawnPrefabPlacement와 같은 칸 — variant는 열기처럼
-// clearUnmatchedEntities).
-Result<PrefabInstanceId> SpawnState(PrefabWorld& prefabs,
+// clearUnmatchedEntities). 배치 기록은 레벨 좌표라 옮긴 Level이면 레벨 Transform을 곱해 World
+// 좌표에 펼친다(Docs/Design/Prefab 16.42절 T4, 16.45.13절).
+Result<PrefabInstanceId> SpawnState(const PrefabRespawnPrepared& prepared,
                                     const SharedPtr<const PrefabArchetype>& archetype,
                                     const PrefabPlacement& placement, ObjectHandle level,
-                                    bool variant, Array<PrefabOverrideIssue>* issues,
+                                    Array<PrefabOverrideIssue>* issues,
                                     AssetDiagnostic* failure) noexcept {
+    PrefabWorld& prefabs = *prepared.prefabs;
+    auto levelTransform = prefabs.GetWorld().GetLevelTransform(level);
+    if (!levelTransform) {
+        return Result<PrefabInstanceId>::Failure(levelTransform.Error());
+    }
+
     SpawnPrefabParams params;
     params.level = level;
-    params.transform = placement.transform;
+    params.transform = IsIdentityLevelTransform(levelTransform.Value())
+                           ? placement.transform
+                           : ApplyLevelTransformTo(levelTransform.Value(), placement.transform,
+                                                   LevelTransformParts::All());
     params.instanceGuid = placement.instanceGuid;
     params.entityFrame = placement.entityFrame.View();
     params.tracked = true;
+    params.fromLevel = prepared.fromLevel;
     params.overrides =
         IsEmptyPrefabOverrideSet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;
-    params.clearUnmatchedEntities = variant;
+    params.clearUnmatchedEntities = prepared.variant;
     auto spawned = SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
     if (!spawned) {
         return Result<PrefabInstanceId>::Failure(spawned.Error());
@@ -445,6 +457,10 @@ Result<void> PreparePrefabRespawn(PrefabLevelPlacements& placements, PrefabInsta
     out.record = record;
     out.id = instance;
     out.variant = variant;
+    // 추적 항목은 살아 있는 Actor가 하나라도 있을 때만 있고, 한 인스턴스의 Actor는 함께 편입한다.
+    for (const ObjectHandle actor : record->actors) {
+        out.fromLevel = out.fromLevel || world.IsActorFromLevel(actor);
+    }
 
     PrefabPlacementCaptureInput captured = capture;
     captured.numbers = &out.numbers;
@@ -688,8 +704,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
     }
 
     Array<PrefabOverrideIssue> spawnIssues(allocator);
-    auto spawned =
-        SpawnState(prefabs, next, placement, level, prepared.variant, &spawnIssues, failure);
+    auto spawned = SpawnState(prepared, next, placement, level, &spawnIssues, failure);
     if (spawned) {
         live = spawned.Value();
         (void)issues.TryAppend(nextIssues);
@@ -698,8 +713,8 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
         spawnError = spawned.Error();
         spawnIssues.Clear();
         AssetDiagnostic restoreFailure;
-        auto restored = SpawnState(prefabs, prepared.current.archetype, prepared.current.placement,
-                                   level, prepared.variant, &spawnIssues, &restoreFailure);
+        auto restored = SpawnState(prepared, prepared.current.archetype, prepared.current.placement,
+                                   level, &spawnIssues, &restoreFailure);
         if (!restored) {
             Log::Error(LogPrefabRespawn,
                        "Prefab {Prefab} instance {Instance} could not be restored after a "

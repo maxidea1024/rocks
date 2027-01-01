@@ -6,6 +6,8 @@
 // 레벨 데이터.
 #include "NavLevelAttachFixture.h"
 
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Navigation/NavigationOverridePolicy.generated.h>
 #include <Navigation/NavigationSettingsOverride.generated.h>
 #include <Navigation/NavigationSettingsOverride.h>
@@ -146,6 +148,16 @@ inline bool TickTimes(AttachFixture& fixture, int count) noexcept {
     }
 
     return true;
+}
+
+// 편집 World의 나눠 짓는 전체 짓기를 끝낸다. 기다리던 맵 설정도 적용한다.
+inline bool FinishEditorBuild(NavigationWorldSubsystem& navigation) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    return navigation.FinishBuild(NumericLimits<uint32>::Max());
+#else
+    (void)navigation;
+    return true;
+#endif
 }
 
 // 설정 choice로 덮는 Actor를 놓는다(level이 비면 영구 Level).

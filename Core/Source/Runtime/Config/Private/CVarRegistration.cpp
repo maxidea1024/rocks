@@ -732,6 +732,14 @@ Result<void> ConfigContext::RegisterHandles(Span<const VarDefinition* const> def
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 개발 빌드의 출시 규칙도 치트 명령을 등록하지 않는다(AddCommandHandler와 같다 — 24.6절).
+        // 콘솔을 켠 출시 문맥(allowConsoleInRelease)에서 명령이 보이지도 실행되지도 않게 한다. 치트
+        // 변수는 숨긴 칸으로 등록한다(13.1절 — Get이 기본값을 읽는다).
+        if (state->releaseRules && definition->kind == HandleKind::Command &&
+            cvar::HasFlag(definition->flags, VarFlags::Cheat)) {
+            continue;
+        }
+
         if (!HasKnownRegion(*state, definition->name)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

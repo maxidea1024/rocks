@@ -61,9 +61,9 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절) | L·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절), `socket.lane_busy_ns`(수신 lane이 일한 시간), `socket.sent_wire_bytes`·`recv_wire_bytes`(UDP·IP 머리 포함, 7.56절) | L·0 |
 | handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한)·`.address`(같은 `Hello`가 다른 주소에서 옴), `handshake.time_ms`(히스토그램) | H·0 |
-| 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
+| 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | 시간은 L·1, 나머지는 L·0 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
 | 연결 품질 | `conn.rtt_ms`·`rtt_var_ms`·`rtt_min_ms`, `conn.loss_pct`(1 s)·`conn.loss_long_pct`(10 s), `conn.ack_delay_ms`, `conn.violations`, `conn.open_failed`, `conn.recv_limit_dropped`, `conn.recv_queue_full`, `conn.recv_retried`(지금 받을 수 없어 ACK하지 않은 패킷), `conn.unstable_seconds` | C·0 |
@@ -173,7 +173,7 @@ public:
 "대역을 누가 쓰나"에 답한다.
 
 - **단계 1**: 연결 작업이 레코드를 쓸 때 앞뒤 bit 위치의 차를 타입 블록에 더한다(`schema.<타입>.bytes`). RPC·frame 종류도 같다. 레코드당 뺄셈 두 번이다.
-- **단계 2**: `net.stats.fields 1`이면 `NetBitWriter`에 **주석 sink**가 붙는다. 직렬화기가 필드를 쓸 때마다 (bit 시작, 길이, 종류, 객체, 타입, 필드)를 남긴다. 필드별 통계와 캡처 주석이 여기서 나온다.
+- **단계 2**: `net.stats.fields 1`이면 복제가 필드를 쓸 때마다 타입, 필드, bit 수를 `NetTrafficLog`에 적는다. 필드별 통계가 여기서 나오고, 캡처 주석(7.65절)도 같은 기록에 자리를 더해 만든다.
 - `net.top`: 지난 1 s의 bit 순으로 20줄(6.43절). RPC의 수는 `net.rpcs`(8.19절)가 보인다. `schemas`는 단계 1, `objects`·`fields`와 연결별은 단계 2(`net.stats.fields`)다.
 - 보고 항목: 타입별 `byte/s`, 레코드당 평균 bit, 헤더 비율(index·mask·tick), 재전송 비율, delta 절약. "필드 값보다 헤더가 큰 타입"을 바로 찾을 수 있다.
 - 정적 추정: `net.schema <타입>`은 필드마다 번호·이름·종류·최대 bit·조건·지정자와 줄이지 않은 벡터의 표시, 상태 크기, schema 해시를 보여 준다. 만들 수 없는 타입이면 필드 이름과 이유를 보여 준다. 연결이 없어도 된다(설계 단계에서 본다).
@@ -208,10 +208,10 @@ public:
 - **캡처 지점**은 평문이다: 송신은 봉인 직전, 수신은 연 직후의 frame 본문. wire는 암호화돼 있어 외부 도구로 내용을 볼 수 없으므로 자체 캡처가 유일한 내용 분석 수단이다.
 - **캡처 ring**(단계 1): 연결마다 최근 패킷을 `net.capture.ring_bytes`(개발 빌드 기본 256 KiB, 배포 빌드 0)만큼 둔다. 시간 상한은 두지 않는다(메모리가 정해져 있으면 충분하고, 조용한 연결은 더 긴 이력이 남는 편이 낫다). 비용은 복사 한 번이다.
 - **자동 dump**: 비정상 종료 사유(5.8절의 2, 12–16, 20, 22), 시계 재설정, `net.predict.snaps`, checksum 불일치(10.11절), `net.capture.dump`가 나면 ring과 이벤트 이력을 파일로 쓴다(`net.capture.directory` 아래 `<시각>-<순번>-<끝점>-<연결>-<사유>.rnetcap`, 분당 `net.capture.max_dumps`(기본 6)개까지).
-- **연속 캡처**: `net.capture start [끝점|연결]` … `stop`. ring이 꺼져 있으면 캡처하는 동안 켠다. 파일이 64 MiB에 닿으면 저절로 끝낸다. 도중에 끝난 연결의 패킷과 이력도 남는다. tick 사이에 ring에서 밀려나 담지 못한 수는 경고로 알린다. 단계 2가 켜져 있으면 bit 주석이 함께 들어간다.
-- 파일 내용: 머리(빌드 ID, 프로토콜 번호, tick rate, schema 이름·필드 표, 토큰 표), 레코드(시각, tick, 연결, 방향, 패킷 번호, datagram 크기, 평문 본문, 주석 목록), 이벤트 이력.
-- 개인정보: 캡처에는 게임 내용 평문이 든다. 배포 클라이언트는 캡처를 켤 수 없다(ring이 빠진 빌드다 — `ROCKS_WITH_NET_CAPTURE` 0). 배포 서버는 운영자가 켠 때만 쓰고 채팅 같은 표시된 RPC 인자는 가린다(`NetSensitive` 매개변수 지정자).
-- **제어 흐름 메시지의 가림.** 메시지 정의에서 `Sensitive`로 표시한 필드(승인 토큰, 증명, 재접속 토큰 등 — 5장·12.8절)는 캡처를 쓰는 지점이 길이만 남기고 지운다. 구성과 무관하게 ring, 자동 dump, 연속 캡처 어디에도 남지 않는다.
+- **연속 캡처**: `net.capture start [끝점|연결]` … `stop`. ring이 꺼져 있으면 캡처하는 동안 켠다. 파일이 64 MiB에 닿으면 저절로 끝낸다. 도중에 끝난 연결의 패킷과 이력도 남는다. tick 사이에 ring에서 밀려나 담지 못한 수는 경고로 알린다. `net.capture.notes`가 켜져 있으면 bit 주석이 함께 들어간다(7.65절).
+- 파일 내용: 머리(빌드 ID, 프로토콜 번호, tick rate), 패킷(시각, tick, 연결, 방향, 패킷 번호, datagram 크기, 평문 본문, 주석), 주석이 가리키는 이름 표(7.66절), 이벤트 이력.
+- 개인정보: 캡처에는 게임 내용 평문이 든다. 배포 클라이언트는 캡처를 켤 수 없다(ring이 빠진 빌드다 — `ROCKS_WITH_NET_CAPTURE` 0). 배포 서버는 운영자가 켠 때만 쓰고 채팅 같은 표시된 RPC 인자는 가린다(`NetSensitive` 매개변수 지정자. **아직 없다**, 7.64절).
+- **제어 흐름 메시지의 가림.** 비밀(승인 토큰, 증명, 재접속 토큰 등 — 5장·12.8절)이 든 종류의 메시지는 캡처를 쓰는 지점이 머리만 남기고 내용을 모두 지운다. 구성과 무관하게 ring, 자동 dump, 연속 캡처 어디에도 남지 않는다. 규칙은 7.64절에 있다.
 
 `net-report` Commandlet(`NetCommandlets`):
 
@@ -283,8 +283,8 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 
 전용 서버와 `NetMatch`가 밖으로 내는 값이다(`NetMatch`의 통계 표와 경보 값은 13.5절).
 
-- `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 용량 산정표(11.7절)와 같은 항목·단위다.
-- 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
+- `net.metrics.interval_ms`(기본 10,000)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(연결마다 주고받은 양, RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 칸마다의 뜻과 모으는 법은 7.56절이다. 용량 산정표(11.7절)와 같은 항목·단위다.
+- 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `net.metrics.file <경로>`(줄임 `--net-metrics-file`) JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다). 쓰는 일은 전용 스레드가 한다(7.57절).
 - 60 s마다 사람이 읽는 요약 한 줄을 `LogNet`에 쓴다.
 - 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_queue_full`·`socket.recv_overflow` > 0.
 
@@ -293,10 +293,10 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 `NetBot` 프로그램. 서버 부하와 장시간 안정성을 잰다.
 
 - 인자: `--connect <주소>`, `--count N`, `--mode store|full`, `--behavior idle|wander|script:<파일>|replay:<캡처>`, `--sim <preset>`, `--duration`, `--report <파일>`.
-- `store` 방식: 전송·세션·복제 수신까지 돌고 받은 상태는 저장소에만 쓴다(게임 객체를 만들지 않는다). 입력은 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
+- `store` 방식: 접속, 복호, ACK, 신뢰 메시지, 레벨 보고까지 실제와 같고, 상태와 RPC의 본문은 풀지 않고 센다(NWD193). 어느 게임의 서버에나 붙으므로 게임의 타입을 모른다. 입력은 NW11 뒤에 입력 타입의 범위 안에서 만든 값이나 캡처의 입력이다. 프로세스 하나에 수백–수천 개를 띄운다.
 - `full` 방식: 게임 클라이언트를 화면 없이 돌린다(예측 포함). 게임 프로젝트의 봇 타깃으로 빌드한다. 수는 적다. 클라이언트 타깃이 있는 플랫폼에서만 된다(Linux는 Server·Program 타깃뿐이라 `store` 방식만 쓴다 — BuildTargets 3.7절).
-- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 메모리 소켓으로 붙인다. `Programs/NetBench`(7.34절)가 같은 코드를 쓴다. 가상 시각으로 돌릴 수 있어 CI의 결정적 규모 시험에 쓴다(11.4절).
-- 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 `setup: local`을 적는다(11.7절). `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
+- 프로세스 안 봇: 서버 인자 `--net-bots N`은 같은 프로세스에 `store` 봇 N개를 loopback 소켓으로 붙인다(NWD195, 배포 빌드에는 없다). 메모리 소켓과 가상 시각으로 돌리는 CI의 결정적 규모 시험(11.4절)은 `Programs/NetBench`(7.34절)가 같은 봇으로 한다.
+- 용량 측정: `--sweep <파일>`은 파일에 적은 축(연결 수·송신 상한·접속 속도 등)을 차례로 돌리고, 서버의 운영 지표(10.14절)와 합쳐 JSON과 표를 만든다(7.59·11.7절). 봇이 서버와 같은 기계에 있으면 서버의 비용은 프로세스 CPU 시간으로만 세고 결과에 `setup: local`을 적는다(11.7절). `--plan <결과 파일> --inputs <입력 파일>`은 잰 결과로 인프라 산출서를 만든다.
 - 매치 방식: `--match <주소> --queue <이름> --party-size <분포>`는 매치메이킹을 거쳐 게임 서버에 붙는다(13.5절).
 - 보고: 봇 쪽 수신 byte·RTT·갱신 간격 분포. 서버 쪽 판단은 10.14절 지표로 한다.
 

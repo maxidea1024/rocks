@@ -11,16 +11,22 @@ struct NavNoticeOrigin {
     ObjectHandle adoptedLevel;
     // 저장 셀이 오르내려 생긴 통지다(저장한 navmesh가 이미 담고 있는 요소).
     bool streaming = false;
+    // 연 레벨의 형상이 늦게 온 통지다(15.4절). 저장한 navmesh가 이미 담고 있으므로 색인만 고치고
+    // tile을 다시 짓지 않는다. 편집 World에만 있다.
+    bool quiet = false;
 
     bool IsRuntimeChange() const noexcept {
         return adoptedLevel.IsNull() && !streaming;
     }
 };
 
-// 같은 대상에 모인 두 통지를 합친다. 하나라도 실행 중 바뀜이면 실행 중 바뀜이다.
+// 같은 대상에 모인 두 통지를 합친다. 하나라도 실행 중 바뀜이면 실행 중 바뀜이다. 둘 다 조용해야
+// 조용하다.
 inline NavNoticeOrigin MergeNoticeOrigins(const NavNoticeOrigin& first,
                                           const NavNoticeOrigin& second) noexcept {
-    return first.IsRuntimeChange() ? first : second;
+    NavNoticeOrigin merged = first.IsRuntimeChange() ? first : second;
+    merged.quiet = first.quiet && second.quiet;
+    return merged;
 }
 
 } // namespace rocks::navigation

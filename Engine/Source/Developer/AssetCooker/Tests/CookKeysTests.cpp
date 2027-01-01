@@ -2,6 +2,11 @@
 
 #include <AssetCooker/CookKeys.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/PackageClassDefaults.h>
+#include <AssetTestFixtures/DeclaredSubobjectAssets.generated.h>
+#include <AssetTestFixtures/DeclaredSubobjectAssets.h>
+#include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/FileError.h>
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/ModuleRegistration.h>
@@ -511,6 +516,81 @@ TEST(CookKeys_ClassDefaultsChangeKeys) {
           missing.diagnostics[0].related == AssetId{IdOf<BaseGameAsset>()} &&
           missing.diagnostics[0].error == ErrorCode::NotFound);
     CHECK(!KeyOf(missing, AId)->hasKey && !KeyOf(missing, LId)->hasKey);
+}
+
+// 쿠커의 테이블은 패키지 writer·reader와 같은 함수로 만든다. 선언 subobject를 가진 타입의 행도
+// 패키지에 적히는 지문과 같다(Docs/Design/AssetSystem 5.8절).
+TEST(CookKeys_ClassDefaultsMatchThePackageRow) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookClassDefaultsTable table(env.allocator);
+    REQUIRE(BuildCookClassDefaults(env.allocator, env.types, table));
+    const TypeId declared = IdOf<asset_fixture::DeclaredAsset>();
+    const TypeId types[] = {declared, IdOf<BaseGameAsset>()};
+    for (const TypeId& type : types) {
+        const CookClassDefaults* row = table.Find(type);
+        auto lease = env.types.Acquire(type);
+        REQUIRE(row != nullptr && lease);
+        auto state = ResolvePackageClassDefaults(env.types, lease.Value(),
+                                                 ClassDefaultsConfiguration::Cooked, env.allocator);
+        REQUIRE(state);
+        CHECK(row->availability == state.Value().availability);
+        CHECK(row->availability == ClassDefaultsAvailability::Present);
+        CHECK(row->cooked == state.Value().fingerprint);
+        auto own = AcquireClassDefaults(lease.Value(), env.allocator);
+        REQUIRE(own);
+        const ContentHash record = own.Value()->Fingerprint(ClassDefaultsConfiguration::Cooked);
+        CHECK((row->cooked == record) == (type != declared));
+    }
+}
+
+// 선언 subobject의 기본값 hook 하나가 실패해도 나머지 타입의 행은 있다. 할당 실패는 테이블 전체의
+// 실패다.
+TEST(CookKeys_ClassDefaultsHookFailureStaysInItsRow) {
+    using asset_fixture::DeclaredAsset;
+    using asset_fixture::DeclaredPart;
+    struct Case {
+        Result<void> (*hook)(SubobjectDefaultsContext&) noexcept;
+        ErrorCode error;
+        bool wholeTable;
+    };
+    const Case cases[] = {{[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::NotFound);
+                           },
+                           ErrorCode::NotFound, false},
+                          {[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::InvalidArgument);
+                           },
+                           ErrorCode::InvalidArgument, false},
+                          {[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::OutOfMemory);
+                           },
+                           ErrorCode::OutOfMemory, true}};
+    for (const Case& one : cases) {
+        SystemAllocator allocator;
+        TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<Asset>::Register(types));
+        REQUIRE(GeneratedType<asset_fixture::TestSoftDefaultPart>::Register(types));
+        REQUIRE(GeneratedType<DeclaredPart>::Register(types));
+        RuntimeTypeOps ops = GeneratedType<DeclaredAsset>::Ops();
+        ops.initSubobjectDefaults = one.hook;
+        REQUIRE(types.Register(GeneratedType<DeclaredAsset>::Schema(), Move(ops)));
+        CookClassDefaultsTable table(allocator);
+        const Result<void> built = BuildCookClassDefaults(allocator, types, table);
+        if (one.wholeTable) {
+            CHECK(!built && built.Error() == one.error);
+            CHECK(table.rows.IsEmpty());
+            continue;
+        }
+
+        REQUIRE(built);
+        const CookClassDefaults* failed = table.Find(IdOf<DeclaredAsset>());
+        const CookClassDefaults* part = table.Find(IdOf<DeclaredPart>());
+        REQUIRE(failed != nullptr && part != nullptr);
+        CHECK(failed->availability == ClassDefaultsAvailability::Failed);
+        CHECK(failed->diagnostic.error == one.error);
+        CHECK(part->availability == ClassDefaultsAvailability::Present);
+    }
 }
 
 // 입력마다: 바뀌어야 할 키만 바뀐다.

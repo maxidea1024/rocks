@@ -86,6 +86,21 @@ ROCKS_ASSETRUNTIME_API Result<void>
 MergeDependencyUses(Allocator& scratch, Span<const DependencyUse> uses, AssetId self,
                     Array<PackageDependencyEntry>& out) noexcept;
 
+// 기본값이 바뀐 타입이 있는 에디터 패키지의 의존 대조다(AS 5.8절 "Soft 기본값이 바뀐 에디터
+// 패키지"). stored는 파일의 목록이고 decoded는 옛 기본값을 뺀 디코딩 결과다. 둘 다 DependencyLess
+// 순이다. 옛 기본값의 쓰임은 decoded에 Soft 계열 쓰임을 더하기만 하므로 다음을 본다.
+// - decoded의 Soft는 stored에 Soft로, EditorOnly는 EditorOnly나 Soft로 있다. EditorOnly는 옛
+//   기본값의 일반 쓰임과 합쳐져 Soft가 될 수 있다.
+// - 종류가 같으면 decoded의 required가 stored에도 있다. 종류가 다르면 그 항목의 required는 다른
+//   쓰임의 것이라 견주지 않는다.
+// - Hard는 두 목록이 required까지 같다. 기본값은 Hard를 만들지 못한다.
+// readOnly면 모르는 필드의 쓰임이 decoded에 없으므로 required와 남는 Hard는 보지 않는다. 상주 의존,
+// Build, ImportOwner는 건너뛴다. 어긋나면 at에 stored의 자리를 두고 거짓이다.
+ROCKS_ASSETRUNTIME_API bool
+CoversDecodedWithStaleDefaults(Span<const PackageDependencyEntry> stored,
+                               Span<const PackageDependencyEntry> decoded, bool readOnly,
+                               usize& at) noexcept;
+
 // 빈 BulkDataRef(bulkId 0)는 rawBytes 0·SHA-256 0이어야 한다(AS 5.7절 14 — writer는 저장을,
 // 로드는 Objects 손상으로 거부한다).
 // 호출자는 빈 ref(bulkId 0)에만 부른다.

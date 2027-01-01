@@ -12,16 +12,18 @@ namespace level_placement_cook {
 
 constexpr LogCategory LogLevelPlacementCook{"LevelAssets"};
 
-// 저장 때 적은 배치 bounds와 참조가 낡았을 수 있음을 한 줄로 알린다. 오류: 할당 실패.
+// 저장 때 적은 배치 bounds와 참조가 낡았을 수 있음을 한 줄로 알린다. 저장을 권하지 않는다: 저장은
+// 아직 배치의 revision을 새로 적지 않아(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절) 다시
+// 저장해도 알림이 남는다. 오류: 할당 실패.
 Result<void> WarnStalePlacements(const LevelPlacementCookRun& run) noexcept {
     if (run.stale == 0) {
         return Result<void>::Success();
     }
 
     Log::Warning(LogLevelPlacementCook,
-                 "Level {Level} has {Count} placements whose asset changed after the level was "
-                 "saved (first: instance {Instance} of asset {Asset}); their streaming cells may "
-                 "be wrong until the level is saved again",
+                 "Level {Level} has {Count} placements recorded against an older revision of their "
+                 "asset (first: instance {Instance} of asset {Asset}); their streaming cells may "
+                 "be wrong",
                  run.context->entry->id.value, run.stale, run.firstStale.instance,
                  run.firstStale.asset.value);
     return PushLevelCookWarning(*run.context, AssetDiagnosticCode::StreamingPlacementStale,

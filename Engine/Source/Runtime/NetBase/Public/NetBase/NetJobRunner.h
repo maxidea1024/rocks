@@ -27,11 +27,22 @@ enum class NetJobMode : uint8 {
 struct NetJobTimes {
     // 본문에서 보낸 시간을 스레드마다 더한 것이다.
     uint64 workNs = 0;
+    // 부른 스레드가 Run에서 보낸 시간이다. 이것을 빼고 workNs를 더하면 그 일을 둘러싼 구간이 쓴 CPU
+    // 시간이다.
+    uint64 elapsedNs = 0;
     // 가장 많을 때 함께 돌던 스레드의 수다. 돈 것이 없으면 0이다.
     uint32 workers = 0;
     // 부동소수점 환경이 정한 것과 달라 고쳐 돈 횟수다. 0이 아니면 무엇인가가 그 스레드의 환경을
     // 바꿔 놓았다.
     uint32 repaired = 0;
+
+    // 잇달아 돈 것을 하나로 모은다.
+    void Add(const NetJobTimes& other) noexcept {
+        workNs += other.workNs;
+        elapsedNs += other.elapsedNs;
+        workers = other.workers > workers ? other.workers : workers;
+        repaired += other.repaired;
+    }
 };
 
 // 서로 얽히지 않은 일 여럿을 돌린다. 어느 방식이든 결과가 같아야 한다.

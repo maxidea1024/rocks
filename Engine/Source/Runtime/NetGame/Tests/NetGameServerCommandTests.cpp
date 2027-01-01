@@ -56,7 +56,9 @@ constinit cvar::ConsoleCommand BrokenCommand =
     cvar::Command<&RunBroken>("net.test.broken").Help("Write a byte that is not UTF-8");
 
 struct ConsoleSettings : SettingsTable {
-    ConsoleSettings() noexcept {
+    explicit ConsoleSettings(const config::ConfigContextOptions& options =
+                                 rocks::test::config::DevelopmentRules()) noexcept
+        : SettingsTable(options) {
         REQUIRE(
             fixture.Context().Register(FloodCommand, EchoCommand, SilentCommand, BrokenCommand));
         world_fixture::ResetCheatRecord();
@@ -81,7 +83,10 @@ uint32 CountOf(StringView text, StringView part) noexcept {
 
 // 서버에만 콘솔이 있는 두 엔진이다.
 struct Desk {
-    explicit Desk(uint32 flags = NetAuthAdmin, bool hasConsole = true) noexcept {
+    explicit Desk(uint32 flags = NetAuthAdmin, bool hasConsole = true,
+                  const config::ConfigContextOptions& options =
+                      rocks::test::config::DevelopmentRules()) noexcept
+        : settings(options) {
         logs.transcript = &transcript;
         auth.flags = flags;
         const GamesSetup setup{.server = hasConsole ? &settings.Context() : nullptr,
@@ -355,6 +360,19 @@ TEST(NetGameServerCommand_TheAnswerSaysWhatWasNotSent) {
 
 TEST(NetGameServerCommand_AServerWithoutAConsoleSaysSo) {
     Desk desk(NetAuthAdmin, false);
+    desk.Ask("net.status");
+    CHECK(desk.Has("[server] refused: this server has no console\n"));
+    CHECK(desk.IsConnected());
+}
+
+// 출시 규칙의 서버는 자기 콘솔을 켜도 접속한 사람의 줄을 받지 않는다(Docs/Design/GameConsole.ko.md
+// 3장).
+TEST(NetGameServerCommand_AReleaseServerRefusesLinesEvenWithItsConsoleOn) {
+    config::ConfigContextOptions options;
+    options.releaseRules = true;
+    options.allowConsoleInRelease = true;
+    Desk desk(NetAuthAdmin, true, options);
+    CHECK(desk.settings.Context().AcceptsConsoleInput());
     desk.Ask("net.status");
     CHECK(desk.Has("[server] refused: this server has no console\n"));
     CHECK(desk.IsConnected());

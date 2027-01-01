@@ -171,6 +171,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::spawnCollision_",
+      "id": "012a6e1a120941a3a76ecbae87825291",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::tags_",
       "id": "ba077f6157b34155a17182b814cb49ad",
       "aliases": [],
@@ -9504,6 +9511,13 @@
       "kind": "type",
       "name": "rocks::SoftEntityId",
       "id": "bdb6a12c7e1649f696554921e8aa7993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpawnCollisionMethod",
+      "id": "7dee73ef240c496d856a6901c7130ace",
       "aliases": [],
       "retired": false
     },

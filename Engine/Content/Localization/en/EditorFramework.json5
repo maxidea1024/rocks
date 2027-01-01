@@ -215,6 +215,9 @@
     "EditorFramework.ClassPicker.Select": {
       "source": "Select"
     },
+    "EditorFramework.EditRefused.PlacedPrefab": {
+      "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
+    },
     "EditorFramework.Menu.RedoTitle": {
       "source": "Redo {Title}"
     },
@@ -770,6 +773,12 @@
     "Shell.Menu.Build.BuildLightingTip": {
       "source": "Builds the static lighting of the open level."
     },
+    "Shell.Menu.Build.BuildPaths": {
+      "source": "Build Paths"
+    },
+    "Shell.Menu.Build.BuildPathsTip": {
+      "source": "Builds the navmesh of the open level."
+    },
     "Shell.Menu.Build.BuildingTip": {
       "source": "Lighting is already being built."
     },
@@ -778,6 +787,12 @@
     },
     "Shell.Menu.Build.CancelLightingTip": {
       "source": "Stops the lighting build that is running."
+    },
+    "Shell.Menu.Build.CancelNavigation": {
+      "source": "Cancel Navigation Build"
+    },
+    "Shell.Menu.Build.CancelNavigationTip": {
+      "source": "Stops the navigation build that is running."
     },
     "Shell.Menu.Build.FollowEdits": {
       "source": "Update While Editing"
@@ -799,6 +814,24 @@
     },
     "Shell.Menu.Build.MediumTip": {
       "source": "Less noise than Preview."
+    },
+    "Shell.Menu.Build.Navigation": {
+      "source": "Navigation"
+    },
+    "Shell.Menu.Build.NavigationBuildingTip": {
+      "source": "Navigation is already being built."
+    },
+    "Shell.Menu.Build.NavigationDisabledTip": {
+      "source": "Navigation is turned off for the open level."
+    },
+    "Shell.Menu.Build.NavigationNoLevelTip": {
+      "source": "Open a level to build its navmesh."
+    },
+    "Shell.Menu.Build.NavigationReadOnlyTip": {
+      "source": "The open level is read-only, so its navmesh cannot be saved."
+    },
+    "Shell.Menu.Build.NavigationTryoutTip": {
+      "source": "Stop the Tryout to build navigation."
     },
     "Shell.Menu.Build.NoLevelTip": {
       "source": "Open a level to build its lighting."
@@ -841,6 +874,12 @@
     },
     "Shell.Menu.Build.TryoutTip": {
       "source": "Stop the Tryout to build lighting."
+    },
+    "Shell.Menu.Build.UpdateNavigation": {
+      "source": "Update Navigation Automatically"
+    },
+    "Shell.Menu.Build.UpdateNavigationTip": {
+      "source": "Rebuilds the navmesh where the level changes. If this is off, use Build Paths to update it."
     },
     "Shell.Menu.Edit": {
       "source": "Edit"
@@ -1026,6 +1065,27 @@
     },
     "Shell.MissingReferences.Title": {
       "source": "Missing References"
+    },
+    "Shell.Navigation.Cancelled": {
+      "source": "Navigation building cancelled."
+    },
+    "Shell.Navigation.Completed": {
+      "source": "Navigation building completed."
+    },
+    "Shell.Navigation.Failed": {
+      "source": "Navigation building failed."
+    },
+    "Shell.Navigation.FailedDetail": {
+      "source": "A navmesh could not be built. The output log has the details."
+    },
+    "Shell.Navigation.Remaining": {
+      "source": "Building Navigation ({N, number})",
+      "args": {
+        "N": "number"
+      }
+    },
+    "Shell.Navigation.Title": {
+      "source": "Building Navigation"
     },
     "Shell.NewProject.BadLocation": {
       "source": "The folder path is invalid"

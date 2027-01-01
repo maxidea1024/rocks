@@ -58,6 +58,14 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!math::IsFinite(settings.editorTileCollectMilliseconds) ||
+        settings.editorTileCollectMilliseconds < 0.0) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: editorTileCollectMilliseconds must be finite "
+                     "and not negative (0 sends one tile per frame)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!math::IsFinite(settings.activeTilesUpdateInterval) ||
         settings.activeTilesUpdateInterval < 0.0) {
         Log::Warning(navigation::LogNavigation,

@@ -505,6 +505,13 @@ bool VmSession::Uses(const VmLinkedModule* link) const noexcept {
         }
     }
 
+    // 기다리는 RPC는 부른 모듈(위치)과 부를 때의 RPC 테이블(서명)을 읽는다.
+    for (const Item& item : waitingRpcs_) {
+        if (item.publisher != 0 && (item.module == link || item.targetModule == link)) {
+            return true;
+        }
+    }
+
     for (const Suspended& entry : suspended_) {
         if (!entry.live) {
             continue;
@@ -627,7 +634,8 @@ bool VmSession::AppendGateState(Array<uint64>& out) const noexcept {
              out.TryPushBack(bits(connection.key.name.Data())) &&
              out.TryPushBack(connection.key.name.ByteCount()) &&
              out.TryPushBack(bits(connection.key.path.Data())) &&
-             out.TryPushBack(connection.order) && out.TryPushBack(connection.active ? 1 : 0);
+             out.TryPushBack(connection.order) && out.TryPushBack(connection.active ? 1 : 0) &&
+             out.TryPushBack(connection.activeSince);
     }
 
     for (const Instance& instance : instances_) {
@@ -817,9 +825,7 @@ bool VmSession::CallsFlagged(const VmLinkedModule& link, uint32 function,
 VmEventKey VmSession::HandlerKey(const VmLinkedModule& module, uint32 handler) const noexcept {
     const BytecodeModule& bytecode = module.Module();
     const BytecodeHandler& entry = bytecode.handlers[handler];
-    const bool changed = entry.eventRef == NoBytecodeIndex && entry.pathCount > 0 &&
-                         bytecode.String(entry.event) == "Changed";
-    if (changed) {
+    if (WatchesField(bytecode, entry)) {
         return module.keys_[bytecode.handlerPaths[entry.firstPath + entry.pathCount - 1]];
     }
 
@@ -1115,7 +1121,15 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     for (usize pair = 0; pair < pairs; ++pair) {
         stays[pair] = 0;
         for (usize at = queueHead_; at < queue_.Size(); ++at) {
-            stays[pair] |= queue_[at].module == plan.entries_[pair].old ? 1 : 0;
+            const Item& item = queue_[at];
+            const VmLinkedModule* old = plan.entries_[pair].old;
+            // RPC 항목의 targetModule은 옮기지 않는다(전달할 때 새 본문을 찾고 앞 서명과 견준다).
+            stays[pair] |= item.module == old || (item.rpc && item.targetModule == old) ? 1 : 0;
+        }
+
+        for (const Item& item : waitingRpcs_) {
+            const VmLinkedModule* old = plan.entries_[pair].old;
+            stays[pair] |= item.module == old || item.targetModule == old ? 1 : 0;
         }
 
         for (const Suspended& entry : suspended_) {
@@ -1811,7 +1825,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     // 한 handler에만 갈 큐 항목, 정지 실행의 시작 handler(재진입 판정)를 새 번호로.
     for (usize at = queueHead_; at < queue_.Size(); ++at) {
         Item& item = queue_[at];
-        const usize pair = pairOf(item.targetModule);
+        const usize pair = item.rpc ? pairs : pairOf(item.targetModule);
         if (pair < pairs) {
             const uint32 handler = plan.entries_[pair].handlerMap[item.targetHandler];
             if (handler == NoBytecodeIndex) {
@@ -1823,9 +1837,12 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
 
             item.targetHandler = handler;
             item.targetModule = plan.entries_[pair].fresh;
+            item.module = item.targetModule;                            // key 글자의 주인
             item.key = HandlerKey(*plan.entries_[pair].fresh, handler); // old의 key 글자 대신
         }
     }
+
+    ResetQueuedElementEvents();
 
     for (Suspended& entry : suspended_) {
         const usize pair = entry.live ? pairOf(entry.handlerModule) : pairs;

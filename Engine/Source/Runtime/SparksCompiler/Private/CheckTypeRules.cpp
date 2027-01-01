@@ -13,7 +13,8 @@ namespace {
 // `?`를 담을 수 없는 prelude 제네릭이다(컨테이너와
 // `Result`·`Soft`·`Row`·`LoadRequest`·`CVarRef`·`Class`).
 constexpr StringView NonOptionalArgumentTypes[] = {
-    "Array", "Set", "Map", "Result", "Soft", "Row", "LoadRequest", "CVarRef", "Class"};
+    "Array",  "Set",  "Map", "NetArray",    "NetList", "NetMap", "NetSet",
+    "Result", "Soft", "Row", "LoadRequest", "CVarRef", "Class"};
 
 } // namespace
 
@@ -129,12 +130,14 @@ void TypeChecker::CheckTypeRules(uint32 module) noexcept {
                 continue;
             }
 
-            const bool keyed = (genericName == "Map" && index == 0) || genericName == "Set";
+            const CollectionKind collection = CollectionOfName(genericName).kind;
+            const bool map = collection == CollectionKind::Map;
+            const bool keyed = (map && index == 0) || collection == CollectionKind::Set;
             if (keyed && !IsEquatable(argument)) {
                 message.Append("'");
                 AppendDisplayType(message, argument);
-                message.Append(genericName == "Map" ? StringView("' cannot be a map key.")
-                                                    : StringView("' cannot be a set element."));
+                message.Append(map ? StringView("' cannot be a map key.")
+                                   : StringView("' cannot be a set element."));
                 if (binder_.Succeeded(message)) {
                     Report(context, DiagnosticCode::NotComparable, argumentNode, message.View(),
                            "Map keys and set elements are found with '=='.",

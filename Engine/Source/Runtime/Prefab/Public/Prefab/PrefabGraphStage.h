@@ -42,6 +42,13 @@ public:
     // 부른다. 모으지 않으면 거짓이다.
     bool LeftEmpty(const FieldDiagnostic& diagnostic) const noexcept;
 
+    // Begin이 원형을 해석할 때의 표 판정 대신 지금 클래스로 다시 판정하게 한다. 원형을 만든 뒤
+    // 클래스가 선언을 지운 원형을 올릴 때 Begin 앞에 부른다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46.6절).
+    void JudgeAgain() noexcept {
+        judgeAgain_ = true;
+    }
+
     // archetype 그래프마다 BeginWorldBody·ValidateWorldBody를 한다. load는 공통 옵션이고 judged·
     // importTypes·skipNodes·afterApply는 그래프마다 여기서 정한다(호출자 값은 쓰지 않는다). skip은
     // 원형 전체 삭제 표지다(비면 없음 — 아니면 원형 노드 수 byte, 그래프 구간으로 자른다).
@@ -109,6 +116,7 @@ private:
     const PrefabArchetype* archetype_ = nullptr;
     // Begin을 불렀는지다(실패해도 참 — 다시 Begin하지 못한다).
     bool begun_ = false;
+    bool judgeAgain_ = false;
     // 그래프마다 하나다. 열지 않은 그래프의 자리는 null이다.
     Array<UniquePtr<WorldBodyStage>> stages_;
     // 그래프마다 삭제 노드를 가리키는 import 표지다(그래프 외부 수 byte — 삭제가 없으면 빈다).

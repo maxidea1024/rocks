@@ -290,6 +290,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::navigationOutdated",
+      "id": "8781dd3b907c4735b32c8496c59f226e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::navigationRawBytes",
       "id": "22ce95b379004b2ab49f4f548d1b5dbf",
       "aliases": [],

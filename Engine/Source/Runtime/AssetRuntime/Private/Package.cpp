@@ -120,6 +120,12 @@ Result<ObjectHandle> NewRepresentativeAsset(ConstructionContext& transaction, Ob
     auto asset = transaction.GetForWrite<Asset>(created.Value());
     ROCKS_ASSERT(asset.IsOk());
     detail::PackageAccess::SetAssetId(*asset.Value(), id);
+    // 다시 연 에셋과 같은 객체를 가진다(클래스가 선언한 subobject는 읽을 때도 소유 객체가 만든다).
+    ObjectHandle parts[MaxClassSubobjects];
+    if (auto declared = transaction.CreateDeclaredSubobjects(created.Value(), parts); !declared) {
+        return Result<ObjectHandle>::Failure(declared.Error());
+    }
+
     return created;
 }
 

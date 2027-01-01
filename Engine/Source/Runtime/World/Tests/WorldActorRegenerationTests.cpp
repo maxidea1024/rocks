@@ -491,7 +491,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     const ObjectHandle freshRoot = fixture.AddScene(fresh.Value(), true);
     REQUIRE(!freshRoot.IsNull());
 
-    // 되쓰기: arm은 새 revision에 없다 — rider는 새 root에 기록한 상대 값으로 붙는다.
+    // 되쓰기: arm은 새 revision에 없다 — rider는 새 root에 붙고 보이던 자리를 지킨다(arm의 자리
+    // (0, 20, 0)이 상대 값에 더해진다).
     RegenRemap remap;
     remap.Add(target.Value(), fresh.Value());
     remap.Add(targetRoot, freshRoot);
@@ -513,7 +514,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(fixture.SocketIs(badgeRoot, "Pin"));
     CHECK(Near(fixture.RelativeOf(badgeRoot), Vec3d(1.0, 2.0, 3.0)));
     CHECK(fixture.ParentOf(riderRoot) == freshRoot);
-    CHECK(Near(fixture.RelativeOf(riderRoot), Vec3d(0.0, 0.0, 5.0)));
+    CHECK(Near(fixture.RelativeOf(riderRoot), Vec3d(0.0, 20.0, 5.0)));
+    CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
     // badge(자리 1 → 끝), rider(자리 0) 순으로 붙였다.
     CHECK(fixture.ChildAt(freshRoot, 0) == riderRoot);
     CHECK(fixture.ChildAt(freshRoot, 1) == badgeRoot);

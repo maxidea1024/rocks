@@ -74,9 +74,10 @@ public:
     }
 
     // 사각형 기록을 단계에 넣는다(클래스 주석의 고르기). 오류: 범위 검사(InvalidArgument·
-    // NotFound), component가 null이면 InvalidArgument, component·소유 proxy 읽기 오류, 값 길이가
-    // 사각형과 다르면 InvalidArgument, 할당 실패 OutOfMemory, ReserveStructural·RecordStructural의
-    // 오류(모두 Error 로그 — 아무것도 기록하지 않는다).
+    // NotFound), component가 null이면 InvalidArgument, component·소유 proxy 읽기 오류, proxy가
+    // 레벨에 놓은 prefab 인스턴스의 것이면 Unsupported, 값 길이가 사각형과 다르면 InvalidArgument,
+    // 할당 실패 OutOfMemory, ReserveStructural·RecordStructural의 오류(모두 Error 로그 — 아무것도
+    // 기록하지 않는다).
     Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override;
 
     // layer 항목 기록을 단계에 넣는다. 오류는 RecordChange와 같다(Removed인데 removed가 null이면

@@ -535,6 +535,27 @@ FileStatus WriteAvailable(PipeEnd& pipe, const uint8* data, usize bytes, usize& 
     return {};
 }
 
+// processors를 자식에게 줄 수 있는지 본다. 자식을 만들기 앞에 부른다.
+FileStatus CheckProcessors(uint64 processors) noexcept {
+    if (processors == 0) {
+        return {};
+    }
+
+    // 그룹이 여럿이면 mask 하나로 프로세서를 가리킬 수 없다.
+    if (GetActiveProcessorGroupCount() > 1) {
+        return {FileCode::Unsupported, 0};
+    }
+
+    DWORD_PTR own = 0;
+    DWORD_PTR all = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &own, &all)) {
+        return LastError();
+    }
+
+    return (processors & ~static_cast<uint64>(all)) == 0 ? FileStatus{}
+                                                         : FileStatus{FileCode::InvalidArgument, 0};
+}
+
 } // namespace
 
 FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
@@ -555,6 +576,11 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
 
     if (IsBatchFile(info.executable, info.executableBytes)) {
         return {FileCode::Unsupported, 0};
+    }
+
+    status = CheckProcessors(info.processors);
+    if (!status) {
+        return status;
     }
 
     windows::WideString application;
@@ -702,6 +728,12 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
     }
 
     if (!AssignProcessToJobObject(state->job, created.hProcess)) {
+        return fail(LastError());
+    }
+
+    // 시작할 때 세는 프로세서의 수에도 들게 첫 명령 앞에 건다. 자손은 물려받는다.
+    if (info.processors != 0 &&
+        !SetProcessAffinityMask(created.hProcess, static_cast<DWORD_PTR>(info.processors))) {
         return fail(LastError());
     }
 

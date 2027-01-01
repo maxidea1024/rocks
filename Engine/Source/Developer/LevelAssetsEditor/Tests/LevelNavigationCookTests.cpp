@@ -209,6 +209,29 @@ TEST(LevelNavigationCook_LevelsWithoutUsableData) {
     }
 }
 
+// 레벨보다 낡은 것으로 적힌 데이터는 그대로 싣고 알린다(Docs/Design/Navigation 15.6절).
+TEST(LevelNavigationCook_WarnsOutdatedData) {
+    uint64 serial = 45;
+    for (const bool outdated : {false, true}) {
+        RecordingNavigation navigation;
+        navigation.status.pending = outdated;
+        DescriptorLogs logs("was saved with navigation data that does not match it");
+        REQUIRE(logs.started);
+        DescriptorScene scene(outdated ? "level-navigation-cook-old" : "level-navigation-cook-new");
+        REQUIRE(scene.ready);
+        const Array<uint8> whole = StripNavigation(0.0);
+        REQUIRE(!whole.IsEmpty());
+        REQUIRE(SaveWith(scene, navigation, whole.View(), false));
+        CellCook cooked(scene.env.allocator);
+        REQUIRE(CookMain(scene, cooked, {}));
+        logs.Pump();
+        CHECK(logs.counter.warnings == (outdated ? 1u : 0u));
+        CookedStreamingLevel level(scene, cooked, serial++);
+        REQUIRE(level.asset != nullptr);
+        CHECK(!level.asset->navigationData.IsEmpty());
+    }
+}
+
 // 맵이 쓰는 agent의 navmesh가 저장한 데이터에 없으면 알린다. 맵이 끈 agent는 알리지 않는다
 // (Docs/Design/Navigation 12.8절).
 TEST(LevelNavigationCook_WarnsAgentsTheMapMisses) {

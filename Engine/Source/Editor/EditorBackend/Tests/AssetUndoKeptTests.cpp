@@ -6,6 +6,7 @@
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
 #include <TestSupport/Test.h>
 
 // 스스로 연 패키지를 닫는 세션 동작이 다른 창의 실행 취소 기록을 지우지 않는지 본다(Docs/Design/
@@ -109,6 +110,39 @@ struct UndoKeptFixture {
     bool ready = false;
 };
 
+// 임포트가 바꾼 패키지의 통지(Unrecorded)를 센다.
+struct ReplacedRecorder final : editor::TransactionListener {
+    ReplacedRecorder(TransactionHistory& owner, AssetId wanted) noexcept
+        : history(owner), package(wanted) {
+        isListening = static_cast<bool>(history.AddListener(*this));
+    }
+
+    ~ReplacedRecorder() noexcept {
+        if (isListening) {
+            history.RemoveListener(*this);
+        }
+    }
+
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
+        if (event.kind != editor::TransactionEventKind::Unrecorded) {
+            return;
+        }
+
+        const bool isWanted =
+            event.contentChanged && event.packages.Size() == 1 && event.packages[0] == package;
+        replaced += isWanted ? 1 : 0;
+        hasOthers = hasOthers || !isWanted;
+        undoCount = history.UndoCount();
+    }
+
+    TransactionHistory& history;
+    AssetId package;
+    usize undoCount = 0;
+    uint32 replaced = 0;
+    bool hasOthers = false;
+    bool isListening = false;
+};
+
 Result<void> FailFill(const AssetCreateInitArgs& args) noexcept {
     // 다른 패키지를 연 뒤 실패한다. 만든 것과 연 것이 모두 닫혀야 한다.
     (void)args.packages.MarkDirty(args.asset);
@@ -146,27 +180,38 @@ TEST(AssetUndoKept_Import) {
 }
 
 // 임포트가 열려 있던 에셋을 기록 없이 고친다: 앞의 기록을 되돌리면 새 값을 덮으므로 기록을 비운다.
-// 편집 기록을 만드는 중이면 그 기록을 닫은 뒤에 비운다.
+// 편집 기록을 만드는 중이면 그 기록을 닫은 뒤에 비운다. 고친 에셋의 창과 그것을 쓰는 화면이 새 값을
+// 읽게, 그 패키지가 바뀌었다고 알린다.
 TEST(AssetUndoKept_ImportEditsOpenAsset) {
     AssetEnv env;
     REQUIRE(env.Ready());
     UndoKeptFixture at(env, "undo-kept-open", "undo-kept-open-engine");
     REQUIRE(at.ready);
     REQUIRE(at.Set().Open(at.other));
+    auto otherDocument = at.editing.OpenDocument(at.other);
+    REQUIRE(otherDocument);
     TransactionHistory& history = at.editing.History();
     REQUIRE(history.UndoCount() == 2);
+    ReplacedRecorder heard(history, at.other);
+    const uint64 otherStart = otherDocument.Value()->Revision();
+    const uint64 rockStart = at.editing.FindDocument(at.rock)->Revision();
     StringBuilder<128> edit(env.allocator);
     REQUIRE(edit.TryAppendFormat("value=9\nedit={}\n", at.other));
     REQUIRE(at.Import("Editor.trock", edit.View(), "/Game/Editor"));
     CHECK(at.Asset(at.other)->value == 21 && at.Set().Count() == 3);
     CHECK(history.UndoCount() == 0 && at.editing.FindDocument(at.rock) != nullptr);
     CHECK(at.Asset(at.rock)->note.View() == "Mine");
+    // 통지는 기록을 비운 뒤 한 번이고, 저장한 에셋을 다시 dirty로 두지 않는다.
+    CHECK(heard.replaced == 1 && heard.undoCount == 0 && !heard.hasOthers);
+    CHECK(otherDocument.Value()->Revision() > otherStart && !at.Set().Find(at.other)->dirty);
+    CHECK(at.editing.FindDocument(at.rock)->Revision() == rockStart);
 
     REQUIRE(at.Rename(at.rock));
     auto begun = history.Begin("Open");
     REQUIRE(begun);
     REQUIRE(at.Import("Editor2.trock", edit.View(), "/Game/Editor2"));
     CHECK(at.Asset(at.other)->value == 22 && history.IsOpen() && history.ResetRequested());
+    CHECK(heard.replaced == 2);
     REQUIRE(history.End(begun.Value()));
     CHECK(history.UndoCount() == 0 && !history.ResetRequested());
 }

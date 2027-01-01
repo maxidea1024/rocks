@@ -4,6 +4,7 @@
 #include "NavCrowdWorldTestSupport.h"
 #include "NavMapSettingsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 namespace rocks::test::nav_map_config_tests_file {
@@ -288,6 +289,8 @@ TEST(NavMapConfig_EditorFollowsTheMap) {
     CHECK(navigation.BuildCount() == 1u);
     CHECK(navigation.AgentNavMesh(0).IsValid());
     REQUIRE(TickTimes(fixture, SettingsDelayTicks));
+    CHECK(!navigation.IsAgentEnabled(0));
+    REQUIRE(FinishEditorBuild(navigation));
     CHECK(navigation.BuildCount() == 2u);
     CHECK(!navigation.AgentNavMesh(0).IsValid());
     CHECK(navigation.AgentNavMesh(1).IsValid());
@@ -302,6 +305,8 @@ TEST(NavMapConfig_EditorFollowsTheMap) {
 
     REQUIRE(SetMap(world, MapChoice{}));
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 2));
+    CHECK(navigation.IsAgentEnabled(0));
+    REQUIRE(FinishEditorBuild(navigation));
     CHECK(navigation.BuildCount() == 3u);
     CHECK(navigation.AgentNavMesh(0).IsValid());
 
@@ -340,6 +345,7 @@ TEST(NavMapConfig_EditorTurnsNavigationOffAndOn) {
     REQUIRE(SetMap(world, MapChoice{}));
     REQUIRE(TickTimes(fixture, SettingsDelayTicks + 2));
     CHECK(navigation.HasNavigation());
+    REQUIRE(FinishEditorBuild(navigation));
     CHECK(navigation.AgentNavMesh(0).IsValid());
     CHECK(!Crosses(navigation));
 
@@ -361,11 +367,21 @@ TEST(NavMapConfig_SavingUsesSettingsWaitingToApply) {
     REQUIRE(SetMap(world, OnlyAgent("Runner")));
     REQUIRE(fixture.Tick());
     Array<uint8> bytes(NavigationAllocator());
+#if ROCKS_WITH_EDITOR_DATA
+    // 앞의 설정으로 지은 navmesh는 저장하지 않고, 저장이 전체 짓기로 막히지도 않는다(15.6절).
+    const uint64 builds = navigation.BuildCount();
+    CHECK(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes).Error() ==
+          ErrorCode::NotReady);
+    CHECK(navigation.BuildCount() == builds);
+    CHECK(navigation.BuildStatus().IsOutdated());
+#endif
+    REQUIRE(FinishEditorBuild(navigation));
     REQUIRE(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes));
     CHECK(HoldsOnly(bytes.View(), "Runner"));
 
-    // 다시 켠 agent도 짓고 나서 저장한다.
+    // 다시 켠 agent도 짓고 나서 저장한다. 짓기를 기다리는 저장은 설정이 적용되기를 기다리지 않는다.
     REQUIRE(SetMap(world, OnlyAgent("Walker")));
+    REQUIRE(FinishEditorBuild(navigation));
     REQUIRE(navigation.ExportLevelData(world.PersistentLevel(), {}, bytes));
     CHECK(HoldsOnly(bytes.View(), "Walker"));
 

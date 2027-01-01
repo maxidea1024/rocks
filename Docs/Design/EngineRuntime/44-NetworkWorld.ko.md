@@ -34,14 +34,15 @@
 
 ### 44.2 네트워크 엔진 단계(15.4절)
 
-`EngineStage`에 일곱 자리를 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다.
+`EngineStage`에 네트워크 자리 일곱을 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다. 표의 `ScriptStarted`는 네트워크 자리가 아니다. 스크립트를 묶은 World에 `ScriptWorldSubsystem`이 등록한다(ERD276).
 
 | 자리 | 언제 | 문맥 phase | pause 중 |
 |---|---|---|---|
 | `NetReceive` | 시계 진행 뒤, `ScriptInput` 앞 | PrePhysics | 돈다 |
 | `NetReconcile` | `NetReceive` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
 | `NetInterpolate` | `NetReconcile` 바로 뒤 | PrePhysics | 돈다(판단은 콜백) |
-| `NetStarted` | 시작 처리 바로 뒤, `CrowdUpdate`와 PrePhysics Tick 항목 앞 | PrePhysics | 돈다 |
+| `ScriptStarted` | 시작 처리 바로 뒤, `NetStarted` 앞 | PrePhysics | 돈다 |
+| `NetStarted` | `ScriptStarted` 바로 뒤, `CrowdUpdate`와 PrePhysics Tick 항목 앞 | PrePhysics | 돈다 |
 | `NetStepBegin` | 고정 스텝마다 맨 앞, `ScriptFixedResume` 앞 | Physics(그 스텝 문맥) | 고정 스텝이 없어 돌지 않는다 |
 | `NetStepEnd` | 고정 스텝마다 맨 뒤 | Physics(그 스텝 문맥) | 돌지 않는다 |
 | `NetSend` | `LevelStreaming` 뒤, GC 조각 앞 | PreRender | 돈다 |
@@ -50,7 +51,9 @@
 - 고정 스텝 하나의 순서: `NetStepBegin` → `ScriptFixedResume` → 사용자 Fixed hook → 미룬 kinematic 반영 → `PhysicsSimulate` → (44.3절을 켠 World만) `PhysicsResults` → `NetStepEnd`.
 - `NetSend`가 `LevelStreaming` 뒤라 그 프레임에 편입한 레벨의 복제 객체도 같은 프레임에 등록하고 보낼 수 있다. `NetSend` 콜백은 게임 객체를 만들거나 파괴하지 않는다. 이 구간에 worker가 게임 객체를 읽는다(게임 네트워킹 2.4절).
 - `NetStarted`는 받은 Actor의 RPC를 그 Actor의 `OnStart` 뒤, 첫 Tick 앞에 돌리는 자리다(게임 네트워킹 8.15절). 곧 시작할 것인지는 `World::WaitsToStart`가 답한다. 외부 언어의 시작 함수가 멈춰 있는 것(시작 보류)도 기다리는 것으로 답한다. 꺼진 채 첫 시작 처리를 지난 것은 언제 시작할지 모르므로 기다리지 않는다. 콜백이 Spawn한 Actor는 다음 프레임의 시작 처리에서 시작한다.
-- 일곱 자리 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
+- `ScriptStarted`는 스크립트가 시작 전 객체에 부른 RPC를 그 객체의 시작 함수 뒤, 첫 Tick 앞에 돌리는 자리다([ScriptRuntime 58장](../ScriptRuntime/58-Rpc.ko.md) rp-D5). 받은 RPC(`NetStarted`)보다 먼저 돈다.
+- `World::WaitsForStartHook`은 `WaitsToStart`와 같되, 시작 함수를 부르기 시작했으면 거짓이다. 멈춰 있는 시작 함수를 깨울 RPC를 막지 않으려는 것이다. World는 `OnStart`를 부르기 바로 앞에 표시한다. 외부 언어의 시작 함수가 있는 객체는 그 통로가 실제로 부르기 바로 앞에 `World::BeginExternalStart`로 알린다. pause에 붙잡혀 아직 부르지 않은 것은 계속 참이다. Component의 답은 소유 Actor가 아니라 자신의 것이다.
+- 이 자리들은 모두 World가 Initialized(BeginPlay 전)인 프레임에도 돈다. 클라이언트 World는 복제로 GameState를 받아야 시작하기 때문이다(44.6절).
 - `NetStepBegin`·`NetStepEnd`와 스텝마다의 `PhysicsResults`도 문맥에 스텝 번호와 스텝 수를 채운다. 지금 `World::RunEngineStage`는 `PhysicsSimulate`·`ScriptFixedResume`에만 채운다.
 - 실패 집계, 진단 시간, 스크립트 변경 지연 창은 15.4절 규칙을 그대로 따른다. 열거 값은 `LevelStreaming` 뒤, `Count` 앞에 더한다.
 
@@ -188,6 +191,7 @@
 | ERD170 | 누적 배율과 멈춤은 `TimeStepPolicy`가 아니라 `GameClock` 상태 | 44.1절 |
 | ERD171 | 네트워크 자리 일곱(ERD252로 하나 더함), 등록은 `NetHost`, Initialized World에서도 실행 | 44.2절 |
 | ERD252 | `NetStarted`를 따로 둔다 | `NetReceive`는 시작 처리 앞이라 받은 RPC가 `OnStart`보다 먼저 돌고, 시작 알림 안에서 돌리면 같은 묶음의 다른 Actor가 시작 전이다 |
+| ERD276 | 스크립트 자리 `ScriptStarted`를 `NetStarted`와 따로 둔다 | 자리마다 등록이 하나이고 `NetStarted`는 `NetHost`가 쓴다 |
 | ERD172 | 스텝마다 물리 결과 반영은 World 단위로 켜고 기본은 끔 | 단독 실행의 비용과 이벤트 시점을 바꾸지 않는다 |
 | ERD173 | `GameInstanceClient`가 인스턴스 여럿을 가진다. Engine의 client는 하나 | Engine의 수명 계약(18.2절)을 바꾸지 않는다 |
 | ERD174 | 화면·소리만을 위한 World Subsystem은 스스로 표지를 달고 서버 인스턴스가 뺀다 | 렌더·오디오가 이미 Subsystem 유무로 붙고, 목록은 모듈이 자동으로 더하므로 설정에서 빼는 것으로는 모자란다 |

@@ -515,6 +515,14 @@ uint32 IrBuilder::LowerConstruct(uint32 node, uint32 typeSymbol, Span<const uint
         return LowerLiteralCall(node, typeSymbol, arguments, type);
     }
 
+    // 표준 복제 컨테이너의 빈 값이다(`NetArray<int>()` — 인자가 없다).
+    if (checker_.IsNetCollection(type)) {
+        const uint32 result = NewValue(type);
+        Add(IrOp::New, result, AddOperands(Span<const uint32>()), 0, typeSymbol, node,
+            IrNewCollection);
+        return result;
+    }
+
     // 숫자·bool·string 변환(`int8(x)`·`float(n)`·`string(x)`).
     if (entry.kind == SymbolKind::BuiltinType && arguments.Size() == 1 &&
         tree_->Child(arguments[0], 0) == NoNode && layout.bank == IrBank::Scalar &&
@@ -691,8 +699,7 @@ uint32 IrBuilder::LowerZero(uint32 type, uint32 node) noexcept {
         return result;
     }
 
-    if (checker_.IsLanguage(type, "Array") || checker_.IsLanguage(type, "Map") ||
-        checker_.IsLanguage(type, "Set")) {
+    if (checker_.IsCollection(type)) {
         const uint32 result = NewValue(type);
         Add(IrOp::New, result, AddOperands(Span<const uint32>()), 0, symbol, node, IrNewCollection);
         return result;
@@ -760,9 +767,9 @@ uint32 IrBuilder::LowerIndex(uint32 node) noexcept {
     const uint32 object = Lower(tree_->Child(node, 0), NoType);
     const uint32 keyNode = tree_->Child(node, 1);
     const uint32 objectType = object == NoIrRegister ? NoType : function_.registers[object].type;
-    // 키 타입: Array는 int, Map은 K.
+    // 키 타입: 목록은 int, Map은 K.
     uint32 keyType = checker_.intType_;
-    if (objectType != NoType && checker_.IsLanguage(objectType, "Map")) {
+    if (checker_.CollectionOf(objectType).kind == CollectionKind::Map) {
         keyType = checker_.Argument(objectType, 0);
     }
 

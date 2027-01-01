@@ -1,0 +1,33 @@
+struct Item {
+    var Count: int = 0;
+    let Fixed: int = 0;
+    var Target: Door?;
+}
+
+class Door : ScriptableComponent {
+    var Items: Array<Item> = [];
+    let Constant: Array<Item> = [];
+    var Doors: Array<Door> = [];
+    var Parts: Array<SceneComponent> = [];
+    var Loose: Array<Item>? = null;
+
+    fn Use(given: Array<Item>, other: Door) {
+        Items[0].Count = 1;
+        Items[0].Fixed = 1;
+        Items[0].Cuont = 1;
+        Items[0]?.Count = 1;
+        Constant[0].Count = 1;
+        given[0].Count = 1;
+        other.Items[0].Count = 1;
+        Doors[0].Items = [];
+        Doors[0].Items[0].Count = 1;
+        Parts[0].RelativeLocation = vec3(0.0, 0.0, 0.0);
+        Loose[0].Count = 1;
+        Items[0].Target.Items = [];
+        _ = Items[0].Count;
+        Items[Items[0].Count].Count = 1;
+        for (item in Items) {
+            item.Count = 1;
+        }
+    }
+}

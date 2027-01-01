@@ -84,7 +84,12 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 창의 요소와 높이 조절을 직접 본다(Docs/Design/GameConsole.ko.md 7장).
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleHandle.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleRoot.h",
+        "Engine/Source/Runtime/GameConsole/Private/GameConsoleWindow.h",
         // 시험이 handshake·상태 wire·World 복제를 세션 없이 직접 돌린다(GameNetworking — EngineModular 링크).
+        "Engine/Source/Runtime/NetDiagnostics/Private/NetMetricsText.h",
         "Engine/Source/Runtime/NetReplication/Private/NetClientReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetCompareReferences.h",
         "Engine/Source/Runtime/NetReplication/Private/NetLevelWire.h",
@@ -107,6 +112,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
         "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
+        "Engine/Source/Runtime/NetGame/Private/NetServerBots.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -203,6 +209,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawLayout.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawVertices.h",
         "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawing.h",
+        // 시험이 놓은 글의 메시와 상자를 컴포넌트 없이 만든다(Font 18.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldText/Private/TextRenderGeometry.h",
         // 시험이 IK 목표 기록을 그래프 없이 돌린다(IkRig 5장 — EngineModular 링크).
         "Engine/Source/Runtime/IkRigAnimation/Private/IkGoalRecorder.h",
         // 시험이 솔버를 IK Rig 에셋 없이 하나씩 돌린다(IkRig 3·4장 — EngineModular 링크).

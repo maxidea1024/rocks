@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
 #include <UiCore/AnnouncementService.h>
@@ -54,6 +55,11 @@ public:
 
     void SetTextInputService(SharedPtr<TextInputService> service) noexcept;
     const SharedPtr<TextInputService>& TextInput() const noexcept;
+    // 텍스트 입력을 독점하는 사용자다(없으면 null — Application::SetTextInputOwner가 정한다).
+    void SetTextInputOwner(Optional<uint32> user) noexcept;
+    const Optional<uint32>& TextInputOwner() const noexcept;
+    // user가 지금 텍스트 입력을 켤 수 있는지다(주인이 없거나 그 사용자가 주인).
+    bool AllowsTextInput(uint32 user) const noexcept;
 
     void SetCursorService(SharedPtr<CursorService> service) noexcept;
     const SharedPtr<CursorService>& Cursor() const noexcept;
@@ -257,6 +263,7 @@ private:
 
     PopupWorkArea popupWorkArea_;
     SharedPtr<TextInputService> textInput_;
+    Optional<uint32> textInputOwner_;
     SharedPtr<CursorService> cursor_;
     SharedPtr<ScreenColorService> screenColor_;
     SharedPtr<LinkService> link_;

@@ -283,7 +283,7 @@ public:
     // 올라가 찾는다.
     //
     // 사용 예:
-    //   if (auto service = FindTextInputService()) { service->Activate(*this); }
+    //   if (auto service = FindTextInputService(user)) { service->Activate(*this); }
     //   const double now = FindFrameTime().current;
     using PopupWorkArea = UiHostServices::PopupWorkArea;
     Result<void> SetUiHostServices(const SharedPtr<UiHostServices>& services) noexcept;
@@ -298,6 +298,10 @@ public:
     bool QueryPopupWorkArea(Vec2 window, Box2<float>& area) const noexcept;
     // 창의 텍스트 입력 서비스다(19.2절). 없으면 빈 포인터다.
     SharedPtr<TextInputService> FindTextInputService() const noexcept;
+    // user의 초점으로 텍스트 입력을 켤 때 쓸 서비스다. 편집 요소는 이것으로 찾는다. 다른 사용자가
+    // 텍스트 입력을 독점하는 동안(Application::SetTextInputOwner)은 빈 포인터다. 독점이 끝나면
+    // OnTextInputOwnerChanged가 온다.
+    SharedPtr<TextInputService> FindTextInputService(uint32 user) const noexcept;
     // 그 프레임의 UI 시각이다(20.3절). 묶음이 없으면 0이다.
     FrameTime FindFrameTime() const noexcept;
     // 이 요소가 속한 창의 테마다(45.7절 SH-F1). revision에 그 revision을 넣는다. 묶음이나 테마가
@@ -497,6 +501,19 @@ public:
     // user는 초점을 쥔 사용자다. 알림 안의 SetFocus는 Busy로 거절된다.
     virtual void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept;
 
+    // 초점을 쥔 채 user가 텍스트 입력을 켤 수 없게 되었거나(allowed 거짓) 다시 켤 수 있게 되었다
+    // (Docs/Design/UiToolkit 19.2절 — Application::SetTextInputOwner). 초점은 그대로다. 텍스트 입력
+    // 서비스를 켜는 요소만 재정의한다: 거짓이면 조합하던 글자를 확정하고 서비스를 놓고, 참이면 다시
+    // 찾아 켠다. 비활성이라 멈춘 요소에는 오지 않는다(다시 활성이 될 때 스스로 찾는다). 알림 안의
+    // SetFocus는 Busy로 거절된다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예(EditableText):
+    //   void OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept override {
+    //       if (!allowed) { service->Deactivate(*this); }
+    //       else { service = FindTextInputService(user); service->Activate(*this); }
+    //   }
+    virtual void OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept;
+
     // 초점을 쥔 동안 창의 IME 기록 마커가 왔다(Docs/Design/UiToolkit 53.19절). 참이면 이 요소가
     // 기록을 처리하기로 한 것이라 Application은 창의 서비스를 부르지 않는다. 자기 안에 다른
     // Application을 돌리며 그 입력 차례에 맞춰 기록을 처리해야 하는 요소만 재정의한다. 편집 칸은
@@ -636,9 +653,13 @@ public:
     virtual Vec2 ComputeDesiredSize(float) const noexcept;
 
     // 폭 width 안에 놓을 때의 원하는 크기다(줄바꿈 글자가 좁은 칸에서 높아지는 것을 배치 전에 안다
-    // — UE는 다음 프레임에 바로잡는다). 기본은 GetDesiredSize()다. 글자·틀·세로 쌓기가 재정의한다.
-    // 배치 직전에만 부르고, 글자는 그 폭으로 줄을 미리 나눠 둔다.
+    // — UE는 다음 프레임에 바로잡는다). x는 그 폭 안에서 내용이 원하는 폭이고, y는 그 x로 놓을 때의
+    // 높이다. 기본은 GetDesiredSize()다. 글자·틀·세로 쌓기가 재정의한다. 재정의는 재기만 하고 지금
+    // 배치(글의 줄, 자식의 자리)를 바꾸지 않는다. 같은 배치에서 다른 폭으로 여러 번 부를 수 있다.
     virtual Vec2 MeasureForWidth(float width) noexcept;
+    // 원하는 폭과 상관없이 폭 width를 모두 받을 때의 크기다(y가 그 폭의 높이다). 기본은
+    // MeasureForWidth와 같다. 스스로 정한 폭이 있어 둘이 다른 요소(SizeBox)만 재정의한다.
+    virtual Vec2 MeasureFillingWidth(float width) noexcept;
 
     const Geometry& GetGeometry() const noexcept;
 
@@ -667,8 +688,15 @@ public:
     const SlotPlacement* GetSlotPlacement() const noexcept;
     // slot 여백을 더한 원하는 크기다.
     Vec2 SlotDesiredSize() const noexcept;
-    // slot 여백을 뺀 폭으로 측정하고 여백을 더한다.
-    Vec2 MeasureInSlot(float width) noexcept;
+    // slot 여백을 뺀 폭으로 측정하고 여백을 더한다. fillsWidth는 부모가 이 폭을 모두 주는지다.
+    // 부모가 정렬해 놓으면 false를 주고, 잰 x로 놓는다(Docs/Design/UiToolkit 20.19절).
+    //
+    // 사용 예(세로로 쌓는 부모):
+    //   const Vec2 size = child->MeasureInSlot(geometry.size.x, alignment == StackAlignment::Fill);
+    Vec2 MeasureInSlot(float width, bool fillsWidth = true) noexcept;
+    // MeasureForWidth(fillsWidth면 MeasureFillingWidth)의 값을 기억해 준다. slot은 보지 않는다. 이
+    // 하위 트리에 측정·배치 요청이 없었고 폭이 같으면 다시 재지 않는다.
+    Vec2 MeasureToPlace(float width, bool fillsWidth) noexcept;
     // slot 여백·정렬을 적용해 area 안에 배치한다. 좌우 뒤집기는 부모 호스트의
     // SlotFlowDirection()을 따른다(Docs/Design/UiToolkit 47.3.2절).
     Result<void> ArrangeInSlot(const Geometry& area) noexcept;
@@ -973,6 +1001,10 @@ private:
     bool volatile_ = false;
     bool forceVolatile_ = false;
     Geometry allotted_{};
+    // MeasureToPlace가 마지막으로 잰 폭(음수면 없음)과 그 크기다. 측정·배치 요청이 지운다.
+    float measuredWidth_ = -1;
+    bool measuredFilling_ = false;
+    Vec2 measuredSize_{};
     uint64 paintRevision_ = 0;
     uint64 subtreePaintRevision_ = 0;
     uint64 planRevision_ = 0;

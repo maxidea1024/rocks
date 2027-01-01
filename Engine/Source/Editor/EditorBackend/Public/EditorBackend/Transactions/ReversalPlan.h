@@ -21,7 +21,7 @@ enum class ReversalKeep : uint8 {
     AlreadyReversed,
     // 부르는 쪽이 뺐다(ReversalFilter).
     Excluded,
-    // 만든 객체를 남기므로 그 안의 변경도 남긴다.
+    // 만든 객체를 남기므로 그 안의 변경과 그것을 담은 목록도 남긴다.
     CreatedObjectKept
 };
 
