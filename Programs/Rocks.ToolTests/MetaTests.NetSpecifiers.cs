@@ -38,7 +38,7 @@ internal static partial class MetaTests
                 "ROCKS_PROPERTY(Replicated, Predicted, Transient) bool jump = false;\n" +
                 "ROCKS_PROPERTY(Replicated, NetMaxCount = 6, NetMaxElementBytes = 32) rocks::OrderedMap<rocks::String, rocks::int32> names;\n" +
                 "ROCKS_SETTER(SetZeta, zeta)\nROCKS_SETTER(SetLocal, local)\nROCKS_PROPERTY(Replicated, Notify) rocks::int32 gold = 0;\nROCKS_SETTER(SetGold, gold)\n" +
-                "ROCKS_PROPERTY(Replicated, NetDelta) Leaf place;\n" +
+                "ROCKS_PROPERTY(Replicated, NetDelta) Leaf position;\n" +
                 "private:\nvoid OnZeta(rocks::int64) noexcept {}\nvoid OnItems(const rocks::Array<rocks::int32>&) noexcept {}\n};\n" +
                 "ROCKS_CLASS()\nclass Child : public Value {\nROCKS_GENERATED_BODY()\npublic:\n" +
                 "explicit Child(rocks::Allocator& allocator) noexcept : Value(allocator) {}\n" +
