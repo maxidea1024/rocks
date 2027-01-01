@@ -74,7 +74,7 @@ public static partial class PolicyChecks
             string relative = Relative(root, path);
             string directory = Path.GetDirectoryName(path)!;
             int line = 0;
-            foreach (string text in WithoutComments(File.ReadAllText(path, StrictUtf8)).Split('\n'))
+            foreach (string text in WithoutComments(PolicySources.ReadText(path)).Split('\n'))
             {
                 ++line;
                 Match match = IncludeSpelling.Match(text);

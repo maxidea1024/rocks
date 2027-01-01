@@ -136,7 +136,7 @@ public static partial class PolicyChecks
         foreach (string path in Files(root, OwnedSourceRoots).Where(path => path.EndsWith(".Build.cs", StringComparison.Ordinal)))
         {
             string relative = Relative(root, path);
-            string text = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string text = WithoutComments(PolicySources.ReadText(path));
             if (!MayUseShaderToolTable(relative) && text.Contains("\"ShaderToolTable\"", StringComparison.Ordinal))
             {
                 failures.Add(new(relative, LineOf(text, "\"ShaderToolTable\""), "shader-tool-table",
@@ -181,7 +181,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            string text = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string text = WithoutComments(PolicySources.ReadText(path));
             if (!MayUseShaderToolTable(relative))
             {
                 AddMatches(relative, text, ShaderToolTableInclude, "shader-tool-table",

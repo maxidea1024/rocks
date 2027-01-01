@@ -52,7 +52,7 @@ public static partial class PolicyChecks
                 continue;
             }
 
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             string[] lines = code.Split('\n');
             int? compilerInclude = null;
             bool reportedOrder = false;
