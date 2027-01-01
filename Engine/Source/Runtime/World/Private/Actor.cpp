@@ -890,6 +890,23 @@ Result<void> Actor::SetWorldLayers(Span<const SoftObjectRef<Object>> layers) noe
     return Result<void>::Success();
 }
 
+Result<void> Actor::SetIncludeInHlod(bool include) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    includeInHlod_ = include;
+    return Result<void>::Success();
+}
+
+Result<void> Actor::SetHlodLayer(const SoftObjectRef<Object>& layer) noexcept {
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    return hlodLayer_.TryAssign(layer);
+}
+
 bool Actor::CanEdit(const EditQuery& query) const noexcept {
     if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
         return true;
