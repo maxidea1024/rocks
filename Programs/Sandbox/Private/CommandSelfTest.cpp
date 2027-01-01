@@ -1,5 +1,6 @@
 #include "CommandSelfTest.h"
 #include "SandboxShaders.h"
+#include "Win64/D3D12QueueGate.h"
 
 #include <Core/Containers/Array.h>
 #include <Graphics/DeviceCaps.h>
@@ -361,6 +362,111 @@ void RunRecordingsAfterRollOver(Bench& bench, PipelineHandle writer, BufferViewH
     }
 }
 
+// 그리기 하나의 table을 거는 동안 heap을 두 번 갈아탄다(ring → 거의 찬 heap → 빈 heap). 첫 기록이
+// ring에 2칸, 채우던 heap에 4칸을 남기고, queue를 세워 둔 채로 다음 기록이 그린다.
+// - 1번째: VS 읽기와 PS 읽기 table(1칸씩)은 ring에, PS 쓰기 table(3칸)은 heap에 놓인다.
+// - 2번째: VS 읽기 table이 heap의 마지막 칸에 놓이고 PS 읽기 table부터 빈 heap으로 간다.
+// 여기서 그치면 VS table이 앞 heap을 가리킨다. 한 번 더 걸어야 셋이 한 heap에 모인다.
+void RunDoubleRollOver(Bench& bench, BufferViewHandle itemsRead, BufferViewHandle codesRead,
+                       BufferViewHandle scratch, Rgba expected) noexcept {
+    constexpr uint32 Recordings = 2;
+    constexpr uint32 Marks = 3;
+    // 첫 기록의 그리기 앞에 ring에 남기는 칸과, 그 그리기가 새 heap에서 쓰는 칸이다.
+    constexpr uint32 RingLeft = 4;
+    constexpr uint32 DrawTableSlots = 5;
+    constexpr uint32 HeapLeft = 4;
+    Device& device = bench.device;
+    PipelineDesc desc;
+    desc.bindings.bufferViews[0] = "ReadItems";
+    desc.bindings.bufferViews[1] = "ReadCodes";
+    desc.bindings.writableBuffers[0] = "TableMarks0";
+    desc.bindings.writableBuffers[1] = "TableMarks1";
+    desc.bindings.writableBuffers[2] = "TableMarks2";
+    auto pipeline = bench.Pipeline(desc, shaders::CommandReaderVS, shaders::CommandThreeTablePS);
+    BufferHandle buffers[Recordings][Marks] = {};
+    BufferViewHandle views[Recordings][Marks] = {};
+    bool ready = pipeline.IsOk();
+    for (uint32 index = 0; index < Recordings * Marks && ready; ++index) {
+        auto buffer = bench.Buffer(
+            16, BufferUsage::ShaderRead | BufferUsage::ShaderWrite | BufferUsage::Raw, 0, 0);
+        ready = buffer.IsOk();
+        if (buffer) {
+            buffers[index / Marks][index % Marks] = buffer.Value();
+            auto view = bench.View(buffer.Value(), BufferViewKind::Raw, ViewAccess::ReadWrite);
+            ready = view.IsOk();
+            views[index / Marks][index % Marks] = view ? view.Value() : BufferViewHandle{};
+        }
+    }
+
+    Check(ready, "double descriptor roll-over resources");
+    if (!ready) {
+        PrintLastError(device);
+    }
+
+    bool recorded = ready && device.WaitIdle().IsOk();
+    {
+        D3D12QueueGate gate;
+        recorded = recorded && gate.Close(device);
+        for (uint32 recording = 0; recording < Recordings && recorded; ++recording) {
+            auto frame = device.BeginOffscreen(bench.target, {});
+            recorded = frame.IsOk();
+            if (!frame) {
+                break;
+            }
+
+            CommandContext& commands = *frame.Value();
+            const bool first = recording == 0;
+            for (uint32 index = RingLeft; first && index < DescriptorRingSize && recorded;
+                 ++index) {
+                recorded = commands.ClearWritableBufferView(scratch, 1).IsOk();
+            }
+
+            commands.SetPipeline(pipeline.Value());
+            commands.SetBufferView(0, itemsRead);
+            commands.SetBufferView(1, codesRead);
+            for (uint32 mark = 0; mark < Marks; ++mark) {
+                commands.SetWritableBufferView(mark, views[recording][mark]);
+            }
+
+            commands.Draw(3);
+            for (uint32 index = DrawTableSlots + HeapLeft;
+                 first && index < DescriptorRingSize && recorded; ++index) {
+                recorded = commands.ClearWritableBufferView(scratch, 2).IsOk();
+            }
+
+            recorded = device.EndFrame().IsOk() && recorded;
+        }
+    }
+
+    Check(recorded, "the recordings of a double descriptor roll-over submit");
+    Check(recorded && bench.Read(bench.target) && bench.PixelIs(4, 4, expected),
+          "a draw that changes descriptor heaps twice reads its own buffers");
+    bool marked = recorded;
+    for (uint32 index = 0; index < Recordings * Marks && marked; ++index) {
+        uint32 words[4] = {};
+        marked =
+            ReadWords(device, bench.allocator, buffers[index / Marks][index % Marks], words, 4) &&
+            words[0] == 0x7AB1E000u + index % Marks;
+    }
+
+    Check(marked, "a draw that changes descriptor heaps twice writes its own buffers");
+    for (uint32 index = 0; index < Recordings * Marks; ++index) {
+        const BufferViewHandle view = views[index / Marks][index % Marks];
+        const BufferHandle buffer = buffers[index / Marks][index % Marks];
+        if (!view.IsNull()) {
+            device.Retire(view);
+        }
+
+        if (!buffer.IsNull()) {
+            device.Retire(buffer);
+        }
+    }
+
+    if (pipeline) {
+        device.Retire(pipeline.Value());
+    }
+}
+
 // 기록 하나가 descriptor ring을 다 써도 뒤의 clear·dispatch·그리기가 그대로 실행된다. 빈 ring에서
 // ring 끝의 left칸 앞까지 채운 뒤 table 셋(쓰기 2칸, VS 1칸, PS 1칸)을 거므로, left마다 다른
 // 자리에서 갈아탄다. 앞 table을 새 heap에서 다시 걸지 않으면 셰이더가 엉뚱한 버퍼를 읽는다.
@@ -439,6 +545,13 @@ void RunDescriptorRollOver(Bench& bench) noexcept {
     }
 
     if (ready) {
+        // 위 마지막 dispatch가 쓴 값을 그대로 읽는다.
+        if constexpr (IsWindows) {
+            RunDoubleRollOver(bench, itemsRead.Value(), codesRead.Value(), scratchWrite.Value(),
+                              {static_cast<uint8>(0.1f * static_cast<float>(MostLeft + 1) * 255.0f),
+                               191, 96, 255});
+        }
+
         RunRecordingsAfterRollOver(bench, writer.Value(), scratchWrite.Value(), codesWrite.Value());
     }
 

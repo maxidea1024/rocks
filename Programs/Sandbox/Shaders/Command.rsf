@@ -71,6 +71,21 @@ float4 ReaderPS(ReaderOutput input) : SV_Target0 {
     return float4(ReadItems[1].xy, input.color.z, 1.0);
 }
 
+// descriptor table 셋(VS 읽기, PS 읽기, PS 쓰기 셋)을 쓰는 그리기다. ReaderVS와 짝이다.
+RWByteAddressBuffer TableMarks0;
+RWByteAddressBuffer TableMarks1;
+RWByteAddressBuffer TableMarks2;
+
+float4 ThreeTablePS(ReaderOutput input) : SV_Target0 {
+    if (all((uint2)input.position.xy == uint2(0u, 0u))) {
+        TableMarks0.Store(0, 0x7AB1E000u);
+        TableMarks1.Store(0, 0x7AB1E001u);
+        TableMarks2.Store(0, 0x7AB1E002u);
+    }
+
+    return float4(ReadItems[1].xy, input.color.z, 1.0);
+}
+
 RWByteAddressBuffer Arguments;
 
 [numthreads(1, 1, 1)]
