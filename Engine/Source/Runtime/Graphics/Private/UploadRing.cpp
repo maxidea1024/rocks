@@ -13,19 +13,42 @@ constexpr uint64 AlignUp(uint64 value, uint64 alignment) noexcept {
 UploadRingAllocator::UploadRingAllocator(Allocator& allocator) noexcept : batches_(allocator) {
 }
 
-Result<void> UploadRingAllocator::Reset(uint64 capacity) noexcept {
+Result<void> UploadRingAllocator::Reset(uint64 capacity, uint64 maxCapacity) noexcept {
     if (capacity == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     batches_.Clear();
     capacity_ = capacity;
+    maxCapacity_ = maxCapacity;
     head_ = 0;
     tail_ = 0;
     used_ = 0;
     openBytes_ = 0;
     wraps_ = 0;
     return Result<void>::Success();
+}
+
+uint64 UploadRingAllocator::GrownCapacity() const noexcept {
+    if (capacity_ >= maxCapacity_) {
+        return 0;
+    }
+
+    return capacity_ > maxCapacity_ / 2 ? maxCapacity_ : capacity_ * 2;
+}
+
+void UploadRingAllocator::Grow() noexcept {
+    const uint64 grown = GrownCapacity();
+    if (grown == 0) {
+        return;
+    }
+
+    batches_.Clear();
+    capacity_ = grown;
+    head_ = 0;
+    tail_ = 0;
+    used_ = 0;
+    openBytes_ = 0;
 }
 
 Result<uint64> UploadRingAllocator::Allocate(uint64 size, uint64 alignment) noexcept {
@@ -111,6 +134,10 @@ void UploadRingAllocator::Reclaim(uint64 completed) noexcept {
 
 uint64 UploadRingAllocator::OldestFence() const noexcept {
     return batches_.IsEmpty() ? 0u : batches_[0].fence;
+}
+
+uint64 UploadRingAllocator::NewestFence() const noexcept {
+    return batches_.IsEmpty() ? 0u : batches_[batches_.Size() - 1].fence;
 }
 
 } // namespace rocks::graphics

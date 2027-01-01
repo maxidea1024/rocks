@@ -296,7 +296,7 @@ Result<void> D3D12Device::Initialize(const DeviceDesc& desc) noexcept {
     // 업로드 ring(GX8): upload heap 버퍼 하나를 계속 map해 두고 구간을 나눠 쓴다.
     const uint64 ringBytes =
         desc.uploadRingBytes != 0 ? desc.uploadRingBytes : DefaultUploadRingBytes;
-    auto ringReset = ring_.Reset(ringBytes);
+    auto ringReset = ring_.Reset(ringBytes, desc.uploadRingBytes != 0 ? 0 : MaxUploadRingBytes);
     if (!ringReset) {
         return ringReset;
     }

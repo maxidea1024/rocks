@@ -1129,6 +1129,9 @@ private:
     // --- VulkanUpload.cpp ---
     Result<void> CreateUploadRing(const DeviceDesc& desc) noexcept;
     Result<void> OpenUploadList() noexcept;
+    // 업로드 ring을 두 배로 키운다(잠금 안). 옛 버퍼는 그것을 읽는 업로드의 fence 뒤에 놓는다.
+    // 상한에 닿았거나 메모리를 얻지 못하면 false이고 ring은 그대로다.
+    bool GrowUploadRing() noexcept;
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> RecordBufferUpload(VkBuffer target, uint64 offset,
                                     Span<const uint8> data) noexcept;

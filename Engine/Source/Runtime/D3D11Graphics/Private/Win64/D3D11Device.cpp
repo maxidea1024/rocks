@@ -256,7 +256,7 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
     // 업로드 ring(GX8): 시스템 메모리 하나를 나눠 쓴다.
     const uint64 ringBytes =
         desc.uploadRingBytes != 0 ? desc.uploadRingBytes : DefaultUploadRingBytes;
-    auto ringReset = ring_.Reset(ringBytes);
+    auto ringReset = ring_.Reset(ringBytes, desc.uploadRingBytes != 0 ? 0 : MaxUploadRingBytes);
     if (!ringReset) {
         return ringReset;
     }

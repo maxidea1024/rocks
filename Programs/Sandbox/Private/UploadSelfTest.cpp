@@ -15,10 +15,9 @@ using namespace rocks::graphics;
 
 // offscreen 대상 크기다.
 constexpr uint32 TargetSize = 32;
-// ring wrap 시험의 텍스처 한 변과 갱신 횟수다(256×256×4 = 256 KiB, 20번이면 기본 ring 4 MiB를
-// 넘는다).
+// ring 시험의 텍스처 한 변과 갱신 한 번의 byte 수다(256×256×4 = 256 KiB).
 constexpr uint32 WrapTextureSize = 256;
-constexpr uint32 WrapUpdates = 20;
+constexpr uint64 WrapUpdateBytes = uint64{WrapTextureSize} * WrapTextureSize * 4;
 // 갱신 몇 번마다 프레임을 하나 그려 앞 묶음을 제출하는지다.
 constexpr uint32 WrapUpdatesPerFrame = 4;
 
@@ -418,13 +417,20 @@ void RunTextureRegionCompressed(Bench& bench) noexcept {
     device.Retire(texture.Value());
 }
 
+// 지금 ring을 한 번 넘게 쓰는 갱신 횟수다. ring은 앞 시험에서 자랐을 수 있다.
+uint32 RingFillUpdates(const UploadStats& stats) noexcept {
+    return static_cast<uint32>(stats.ringCapacity / WrapUpdateBytes) + WrapUpdatesPerFrame;
+}
+
+// 프레임마다 내용을 읽어 GPU를 기다리므로 ring은 자라지 않고 돈다.
 void RunRingWrap(Bench& bench, bool ring) noexcept {
     const UploadStats before = bench.device->UploadStatistics();
+    const uint32 updates = RingFillUpdates(before);
     auto texture = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
     Array<uint8> pixels(bench.pixels.GetAllocator());
     bool ok = texture.IsOk();
-    for (uint32 index = 0; ok && index < WrapUpdates; ++index) {
-        const bool last = index + 1 == WrapUpdates;
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        const bool last = index + 1 == updates;
         ok =
             Fill(pixels, WrapTextureSize, WrapTextureSize, last || index % 2 == 1 ? Blue : Green) &&
             bench.device->UpdateTexture(texture.Value(), 0, pixels.View()).IsOk();
@@ -437,7 +443,7 @@ void RunRingWrap(Bench& bench, bool ring) noexcept {
           "many updates through the upload ring keep the last content");
     if (ring) {
         const UploadStats after = bench.device->UploadStatistics();
-        Check(after.ringWraps > before.ringWraps && after.ringCapacity == DefaultUploadRingBytes,
+        Check(after.ringWraps > before.ringWraps && after.ringCapacity == before.ringCapacity,
               "upload ring wraps after its fences complete");
         printf("  %s upload ring: %llu wraps, %llu dedicated uploads\n", backendName,
                static_cast<unsigned long long>(after.ringWraps),
@@ -446,6 +452,42 @@ void RunRingWrap(Bench& bench, bool ring) noexcept {
 
     if (texture) {
         bench.device->Retire(texture.Value());
+    }
+}
+
+// 제출 없이 ring보다 많이 올린다. 기다리거나 전용 staging을 쓰지 않고 ring이 자라야 하고, 옛 버퍼에
+// 쓴 앞 갱신까지 모두 실행되어야 한다.
+void RunRingGrowth(Bench& bench, bool ring) noexcept {
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    auto last = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    Array<uint8> pixels(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && last.IsOk() && bench.device->WaitIdle().IsOk();
+    const UploadStats before = bench.device->UploadStatistics();
+    const uint32 updates = RingFillUpdates(before);
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        ok =
+            Fill(pixels, WrapTextureSize, WrapTextureSize, index == 0 ? Green : Blue) &&
+            bench.device->UpdateTexture(index == 0 ? first.Value() : last.Value(), 0, pixels.View())
+                .IsOk();
+    }
+
+    const UploadStats after = bench.device->UploadStatistics();
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "an update written before the ring grew keeps its content");
+    Check(ok && bench.Draw(last.Value()) && CenterIs(bench.pixels, Blue),
+          "updates written after the ring grew keep the last content");
+    if (ring && before.ringCapacity < MaxUploadRingBytes) {
+        Check(after.ringCapacity == before.ringCapacity * 2 && after.pending &&
+                  after.dedicatedUploads == before.dedicatedUploads,
+              "a full upload ring grows instead of waiting");
+    }
+
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (last) {
+        bench.device->Retire(last.Value());
     }
 }
 
@@ -618,6 +660,7 @@ uint32 RunUploadChecks(const char* name, Device& device, sample::Renderer& rende
     RunTextureRegion(bench);
     RunTextureRegionCompressed(bench);
     RunRingWrap(bench, deferredUploads);
+    RunRingGrowth(bench, deferredUploads);
     RunStaging(bench, deferredUploads);
     RunReadback(bench);
     RunOtherThreadCreation(bench);

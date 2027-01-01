@@ -99,8 +99,9 @@ struct DeviceDesc {
     // 같은 소프트웨어 ICD). 헤드리스 CI 검증용이다. Vulkan은 CPU 장치가 없으면 Unsupported다.
     // OpenGL은 무시한다.
     bool preferSoftware = false;
-    // 업로드 ring 크기다(0이면 DefaultUploadRingBytes). 생성 초기 데이터·내용 갱신이 이 ring을
-    // 거친다.
+    // 업로드 ring 크기다. 생성 초기 데이터·내용 갱신이 이 ring을 거친다. 0이면
+    // DefaultUploadRingBytes로 시작해 모자랄 때마다 두 배로, MaxUploadRingBytes까지 키운다. 값을
+    // 주면 그 크기로 고정하고, 꽉 차면 GPU가 앞 업로드를 끝낼 때까지 기다린다.
     uint64 uploadRingBytes = 0;
     // 스트리밍 staging pool 예산이다(0이면 DefaultStagingBudgetBytes).
     uint64 stagingBudgetBytes = 0;
@@ -1523,6 +1524,7 @@ struct DeviceMemoryUsage {
 
 // 업로드 경로 진단이다(RenderBase GX8).
 struct UploadStats {
+    // 지금 ring의 크기다(모자라면 자란다).
     uint64 ringCapacity = 0;
     uint64 ringUsed = 0;
     // ring이 0으로 감은 횟수다.
@@ -1533,8 +1535,9 @@ struct UploadStats {
     bool pending = false;
 };
 
-// 업로드 ring 기본 크기(4 MiB)와 스트리밍 staging 예산 기본값(256 MiB)이다.
+// 업로드 ring의 처음 크기(4 MiB)와 자라는 상한(64 MiB), 스트리밍 staging 예산 기본값(256 MiB)이다.
 inline constexpr uint64 DefaultUploadRingBytes = uint64{4} << 20;
+inline constexpr uint64 MaxUploadRingBytes = uint64{64} << 20;
 inline constexpr uint64 DefaultStagingBudgetBytes = uint64{256} << 20;
 
 // --- GPU 계측(RenderBase 13.2절, GX9) ---

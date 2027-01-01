@@ -184,3 +184,4 @@
 - 개정 127(2027-01-01): 9.7·9.8절 파이프라인 캐시. 키를 집합 epoch 대신 셰이더 코드의 hash로 만들고, 집합을 바꿔도 코드가 같은 파이프라인은 남긴다(`ReplaceSet`). 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓고, 거절된 키를 기억한다. 세부는 PipelinePrewarm 5장이다.
 - 개정 128(2027-01-01): 9.7절 파이프라인 미리 만들기. `PipelineCache::Request`가 `EngineRenderResources::Compiler()`의 작업 스레드에서 만든다. 실패의 까닭은 장치의 `LastError`가 아니라 `PipelineCache::LastFailure()`로 읽는다(`LastLinkFailure`는 없앴다). 장치의 능력은 `DeviceInfo::pipelineCompile`이다. 세부는 PipelinePrewarm 5.3절이다.
 - 개정 129(2027-01-02): 8절 RG2 풀의 버퍼 크기. 그래프는 버퍼의 크기를 64 KiB 단위로 올려 풀에서 찾는다(UE `GetAlignedBufferDesc`). 전체 view는 만든 크기까지만 보고, export하는 버퍼는 만든 크기 그대로다.
+- 개정 130(2027-01-02): 4.4절 GX8 업로드 ring의 크기. 꽉 차면 앞 묶음의 fence를 기다리는 대신 ring을 두 배로 키운다(처음 4 MiB, 상한 64 MiB). `DeviceDesc::uploadRingBytes`를 주면 전처럼 그 크기로 고정한다.

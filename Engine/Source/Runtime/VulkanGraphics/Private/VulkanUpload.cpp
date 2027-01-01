@@ -156,7 +156,7 @@ Result<void> VulkanDevice::CreateUploadRing(const DeviceDesc& desc) noexcept {
     // 업로드 ring(GX8): HOST_VISIBLE 버퍼 하나를 계속 map해 두고 구간을 나눠 쓴다.
     const uint64 ringBytes =
         desc.uploadRingBytes != 0 ? desc.uploadRingBytes : DefaultUploadRingBytes;
-    auto reset = ring_.Reset(ringBytes);
+    auto reset = ring_.Reset(ringBytes, desc.uploadRingBytes != 0 ? 0 : MaxUploadRingBytes);
     if (!reset) {
         return reset;
     }
@@ -196,9 +196,37 @@ Result<void> VulkanDevice::OpenUploadList() noexcept {
     return Result<void>::Success();
 }
 
-// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-// 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용
-// staging 버퍼를 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
+// 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
+bool VulkanDevice::GrowUploadRing() noexcept {
+    const uint64 bytes = ring_.GrownCapacity();
+    if (bytes == 0 || !retired_.TryEnsureCapacity(retired_.Size() + 1)) {
+        return false;
+    }
+
+    VkBuffer grown = VK_NULL_HANDLE;
+    MemoryAllocation memory;
+    if (!CreateBufferWithMemory(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::Upload, grown,
+                                memory)) {
+        return false;
+    }
+
+    Retired entry;
+    entry.buffer = ringBuffer_;
+    entry.memory = ringMemory_;
+    entry.fenceValue = ring_.NewestFence();
+    entry.uploadPending = ring_.HasOpenAllocations();
+    auto pushed = retired_.TryPushBack(Move(entry));
+    (void)pushed;
+    ringBuffer_ = grown;
+    ringMemory_ = memory;
+    ring_.Grow();
+    return true;
+}
+
+// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 staging 버퍼를 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcept {
     for (;;) {
         PollCompleted();
@@ -207,6 +235,10 @@ Result<VulkanDevice::UploadSpace> VulkanDevice::StageUpload(uint64 size) noexcep
         if (offset) {
             return Result<UploadSpace>::Success(
                 UploadSpace{ringBuffer_, offset.Value(), ringMemory_.mapped + offset.Value()});
+        }
+
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing()) {
+            continue;
         }
 
         if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {

@@ -216,7 +216,8 @@ struct Retired {
     bool pending = false;
 };
 
-// ring에 자리가 없어 따로 잡은 업로드 원본 메모리다. 그 업로드 묶음의 fence 뒤에 놓는다.
+// ring에 자리가 없어 따로 잡은 업로드 원본 메모리와, ring을 키우며 놓은 옛 메모리다. 그 업로드
+// 묶음의 fence 뒤에 놓는다.
 struct DedicatedUpload {
     void* memory = nullptr;
     uint64 fenceValue = 0;
@@ -687,6 +688,9 @@ private:
 
     // --- 업로드(D3D11Upload.cpp) ---
 
+    // 업로드 ring을 두 배로 키운다(잠금 안). 옛 버퍼는 그것을 읽는 업로드의 fence 뒤에 놓는다.
+    // 상한에 닿았거나 메모리를 얻지 못하면 false이고 ring은 그대로다.
+    bool GrowUploadRing() noexcept;
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
     void DropPendingWithoutRecords() noexcept;

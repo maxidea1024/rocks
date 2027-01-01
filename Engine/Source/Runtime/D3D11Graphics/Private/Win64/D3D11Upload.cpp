@@ -352,15 +352,43 @@ StagingStats D3D11Device::StagingStatistics() const noexcept {
     return staging_->Stats();
 }
 
-// size byte 업로드 원본 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-// 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용 메모리를
-// 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
+// 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
+bool D3D11Device::GrowUploadRing() noexcept {
+    const uint64 bytes = ring_.GrownCapacity();
+    if (bytes == 0 || !dedicated_.TryEnsureCapacity(dedicated_.Size() + 1)) {
+        return false;
+    }
+
+    auto memory = allocator_.Allocate(static_cast<usize>(bytes), UploadAlignment);
+    if (!memory) {
+        return false;
+    }
+
+    DedicatedUpload old;
+    old.memory = ringData_;
+    old.fenceValue = ring_.NewestFence();
+    old.uploadPending = ring_.HasOpenAllocations();
+    auto pushed = dedicated_.TryPushBack(old);
+    (void)pushed;
+    ringData_ = static_cast<uint8*>(memory.Value());
+    ring_.Grow();
+    return true;
+}
+
+// size byte 업로드 원본 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 메모리를 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<D3D11Device::UploadSpace> D3D11Device::StageUpload(uint64 size) noexcept {
     for (;;) {
         ring_.Reclaim(fence_->GetCompletedValue());
         auto offset = ring_.Allocate(size, UploadAlignment);
         if (offset) {
             return Result<UploadSpace>::Success(UploadSpace{ringData_ + offset.Value()});
+        }
+
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing()) {
+            continue;
         }
 
         if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {
