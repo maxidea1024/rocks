@@ -695,52 +695,6 @@ Result<void> PrimitiveComponent::AlignOwnCollision() noexcept {
     return NotifyChanged<&PrimitiveComponent::bodySettings_>();
 }
 
-#if ROCKS_WITH_EDITOR_DATA
-bool PrimitiveComponent::CanEditField(const EditQuery& query) const noexcept {
-    // UE FBodyInstanceCustomization::ShouldEnableCustomCollisionSetup: 다른 profile에서는 profile
-    // 값이 이긴다.
-    if (query.memberField ==
-            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>() &&
-        query.path.steps.Size() > 1) {
-        static const Guid objectType = SchemaFieldId<BodySettings>("objectType");
-        static const Guid responses = SchemaFieldId<BodySettings>("customResponses");
-        const Guid member = query.path.steps[1].fieldId;
-        if (member == objectType || member == responses) {
-            return UsesOwnCollision();
-        }
-    }
-
-    return SceneComponent::CanEditField(query);
-}
-
-Result<void> PrimitiveComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
-    if (IsCollisionProfileField(field)) {
-        return out.Add(
-            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>());
-    }
-
-    return SceneComponent::AddLinkedFields(field, out);
-}
-
-Result<void> PrimitiveComponent::AddCollisionFields(EditCompanions& out) noexcept {
-    using Type = GeneratedType<PrimitiveComponent>;
-    if (auto added = out.Add(Type::NotifyId<&PrimitiveComponent::collisionProfileName_>());
-        !added) {
-        return added;
-    }
-
-    return out.Add(Type::NotifyId<&PrimitiveComponent::bodySettings_>());
-}
-
-Guid PrimitiveComponent::BodySettingsField() noexcept {
-    return GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>();
-}
-
-bool PrimitiveComponent::IsCollisionProfileField(Guid field) noexcept {
-    return field == GeneratedType<PrimitiveComponent>::NotifyId<
-                        &PrimitiveComponent::collisionProfileName_>();
-}
-
 namespace {
 
 // 실행 중 API가 거부하는 body 값을 가까운 값으로 옮긴다(질량은 UE ClampMin).
@@ -786,6 +740,52 @@ Result<void> PrimitiveComponent::SetBodySettings(const BodySettings& settings) n
     auto aligned = AlignOwnCollision();
     RebuildEditedBody();
     return assigned ? Move(aligned) : Move(assigned);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+bool PrimitiveComponent::CanEditField(const EditQuery& query) const noexcept {
+    // UE FBodyInstanceCustomization::ShouldEnableCustomCollisionSetup: 다른 profile에서는 profile
+    // 값이 이긴다.
+    if (query.memberField ==
+            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>() &&
+        query.path.steps.Size() > 1) {
+        static const Guid objectType = SchemaFieldId<BodySettings>("objectType");
+        static const Guid responses = SchemaFieldId<BodySettings>("customResponses");
+        const Guid member = query.path.steps[1].fieldId;
+        if (member == objectType || member == responses) {
+            return UsesOwnCollision();
+        }
+    }
+
+    return SceneComponent::CanEditField(query);
+}
+
+Result<void> PrimitiveComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    if (IsCollisionProfileField(field)) {
+        return out.Add(
+            GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>());
+    }
+
+    return SceneComponent::AddLinkedFields(field, out);
+}
+
+Result<void> PrimitiveComponent::AddCollisionFields(EditCompanions& out) noexcept {
+    using Type = GeneratedType<PrimitiveComponent>;
+    if (auto added = out.Add(Type::NotifyId<&PrimitiveComponent::collisionProfileName_>());
+        !added) {
+        return added;
+    }
+
+    return out.Add(Type::NotifyId<&PrimitiveComponent::bodySettings_>());
+}
+
+Guid PrimitiveComponent::BodySettingsField() noexcept {
+    return GeneratedType<PrimitiveComponent>::NotifyId<&PrimitiveComponent::bodySettings_>();
+}
+
+bool PrimitiveComponent::IsCollisionProfileField(Guid field) noexcept {
+    return field == GeneratedType<PrimitiveComponent>::NotifyId<
+                        &PrimitiveComponent::collisionProfileName_>();
 }
 
 Result<void> PrimitiveComponent::SettleEditedField(Guid field) noexcept {
