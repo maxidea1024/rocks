@@ -151,6 +151,25 @@ public:
     bool failWriter = false;
 };
 
+// 의존 하나를 거쳐 가는 처리기다.
+class PassingProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xFA11, 1}, Guid{0xFA11, 2}};
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)entry;
+        (void)profile;
+        return dependency.asset == through ? CookDependencyRule::Through
+                                           : CookDependencyRule::Default;
+    }
+
+    AssetId through{};
+};
+
 // 설정 키를 재정의하지 않는 처리기다(기본 WriteSettingsKey — 아무것도 쓰지 않는다).
 class PlainProcessor final : public CookProcessor {
 public:
@@ -682,6 +701,60 @@ TEST(CookKeys_DecisionsAndTypeTable) {
     CHECK(CookChanged(base, typed, KeyTargets, true) &&
           BuildChanged(base, typed, KeyTargets, false));
     REQUIRE(env.types.Unregister(token.Value()));
+}
+
+// 거쳐 간 에셋의 내용은 거쳐 간 쪽이 읽는다. P → Q(거쳐 감) → X에서 X를 빼면 P의 키가 바뀌고, P와
+// 상관없는 대상의 키는 그대로다(예: 레벨 → HLOD 자료 → HLOD 레벨).
+TEST(CookKeys_ExclusionsBehindPassedAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 QId = 71;
+    const Dep pDeps[] = {{QId, K::Soft}};
+    const Dep qDeps[] = {{XId, K::Soft}};
+    const Node nodes[] = {{"Maps/P.rasset", PId, NodeType::Test, pDeps},
+                          {"Maps/L.rasset", LId, NodeType::Test},
+                          {"Baked/Q.rasset", QId, NodeType::Test, qDeps},
+                          {"Never/X.rasset", XId}};
+    CookScene scene(env);
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/"));
+    scene.settings.cookSoftReferences = true;
+    PassingProcessor processor;
+    processor.through = FixedId(QId);
+    CookProcessorTable table(env.allocator, env.types, processor);
+    TargetProfile profile(env.allocator);
+    const auto compute = [&](CookTargetSet& targets, CookKeySet& keys) noexcept {
+        CookTargetRequest request = scene.Request();
+        request.processors = &table;
+        request.profile = &profile;
+        if (!ComputeCookTargets(env.allocator, request, targets) || targets.HasErrors()) {
+            return false;
+        }
+
+        CookKeyRequest wanted;
+        wanted.index = &scene.index;
+        wanted.files = &scene.files;
+        wanted.types = &env.types;
+        wanted.processors = &table;
+        wanted.targets = &targets;
+        wanted.profile = &profile;
+        wanted.profileSettings = ContentHasher::Hash(Span<const uint8>());
+        return ComputeCookKeys(env.allocator, wanted, keys).IsOk() && keys.diagnostics.IsEmpty();
+    };
+
+    CookTargetSet before(env.allocator);
+    CookKeySet base(env.allocator);
+    REQUIRE(compute(before, base));
+    CHECK(before.excluded.IsEmpty() && TargetOf(before, QId) == nullptr);
+    REQUIRE(Push(scene.settings.neverCook, "/Game/Never/"));
+    CookTargetSet after(env.allocator);
+    CookKeySet excluded(env.allocator);
+    REQUIRE(compute(after, excluded));
+    REQUIRE(after.excluded.Size() == 1 && after.excluded[0] == FixedId(XId));
+    const uint64 reader[] = {PId};
+    const uint64 other[] = {LId};
+    CHECK(CookChanged(base, excluded, reader, true) && SameBuild(base, excluded, PId));
+    CHECK(CookChanged(base, excluded, other, false));
 }
 
 // 스크립트가 등록한 타입은 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7):
