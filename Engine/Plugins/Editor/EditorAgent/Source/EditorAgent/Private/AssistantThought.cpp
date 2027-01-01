@@ -35,11 +35,12 @@ Result<void> AssistantThought::Build() noexcept {
     AssistantParts& parts = view_.parts;
     auto stack = parts.Column();
     auto row = parts.Row(ThoughtGap);
-    icon_ = parts.Icon(assistant_icons::Thought, AssistantStyle::IconSize, AssistantStyle::Dim());
+    icon_ = parts.Icon(assistant_icons::Thought, AssistantStyle::IconSize,
+                       ui::ColorRef{ui::ColorSource::Foreground});
     spinner_ = parts.Spinner(AssistantStyle::IconSize);
-    title_ = parts.Label(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
-    chevron_ =
-        parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim());
+    title_ = parts.Label(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
+    chevron_ = parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize,
+                          ui::ColorRef{ui::ColorSource::Foreground});
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     parts.Add(row, icon_, middle);
     parts.Add(row, spinner_, middle);
@@ -97,7 +98,7 @@ Result<void> AssistantThought::Refresh(const AgentChat& chat) noexcept {
     head_->SetEnabled(hasText);
     chevron_->SetVisibility(hasText ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed);
     parts.SetIcon(chevron_, open_ ? ui::icons::ChevronUp : ui::icons::ChevronDown,
-                  AssistantStyle::ChevronSize, AssistantStyle::Dim());
+                  AssistantStyle::ChevronSize, ui::ColorRef{ui::ColorSource::Foreground});
     body_->SetVisibility(open_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (open_) {
         parts.SetSelectable(text_, entry->text.View().TrimAscii());

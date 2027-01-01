@@ -301,7 +301,7 @@ void AssistantChangesCard::AddActor(const AgentChangeSummary& summary,
 
     if (IsInLevel(group)) {
         auto show =
-            parts.ButtonOf(content, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+            parts.ButtonOf(content, AssistantStyle::RowButton(AssistantStyle::ChipRadius),
                            Delegate<void()>::CreateLambda([this, actor = group.actor]() noexcept {
                                view_.actions.ShowObject(actor);
                            }));
@@ -371,11 +371,11 @@ void AssistantChangesCard::AddLine(const AgentChangeSummary& summary, const Agen
     auto words =
         parts.Paragraph(text, AssistantStyle::Small(),
                         canUndo || !isReviewing_ ? ui::ColorRef{ui::ColorSource::Foreground}
-                                                 : AssistantStyle::Dim());
+                                                 : AssistantStyle::Faint());
     // Review에서는 줄을 고르는 중이라 누를 것을 하나만 둔다.
     if (actor != 0 && !isReviewing_) {
         const uint32 object = line.last->object != 0 ? line.last->object : actor;
-        auto show = parts.ButtonOf(words, AssistantStyle::PlainButton(AssistantStyle::ChipRadius),
+        auto show = parts.ButtonOf(words, AssistantStyle::RowButton(AssistantStyle::ChipRadius),
                                    Delegate<void()>::CreateLambda([this, object]() noexcept {
                                        view_.actions.ShowObject(object);
                                    }));

@@ -16,7 +16,7 @@ namespace rocks::editor {
 namespace assistant_glass_tests_file {
 
 constexpr float MinContrast = 4.5f;
-// 흐린 글은 본문보다 옅게 섞어 그린다(ColorSource::SubduedForeground).
+// 가장 옅은 글은 본문을 바탕에 섞어 그린다(AssistantStyle::Faint).
 constexpr float MinDimContrast = 3.0f;
 constexpr float DimShare = 0.6f;
 
@@ -96,6 +96,11 @@ TEST(AssistantGlass_KeepsTheTextReadable) {
         CHECK(Contrast(Dimmed(text, box), box) >= MinDimContrast);
         const LinearColor list = SeenThrough(AssistantStyle::MenuGlass(), menu, behind);
         CHECK(Contrast(Dimmed(text, list), list) >= MinDimContrast);
+        // 보조 글은 단색이라 섞지 않고 견준다. 가장 옅은 글보다 잘 읽힌다.
+        const LinearColor dim = AssistantStyle::Dim().Resolve(theme, {});
+        CHECK(Luminance(dim) < Luminance(text));
+        CHECK(Contrast(dim, box) > Contrast(Dimmed(text, box), box));
+        CHECK(Contrast(dim, list) > Contrast(Dimmed(text, list), list));
     }
 }
 

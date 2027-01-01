@@ -92,7 +92,7 @@ Result<void> AssistantTurnTools::Refresh(const AgentChat& chat) noexcept {
     // 누르는 것이 없는 시계다. 올리면 자세한 것이 보인다.
     auto clock =
         parts.Pad({0, 0, 0, 0}, parts.Icon(assistant_icons::Clock, AssistantStyle::SmallIconSize,
-                                           ui::ColorRef{ui::ColorSource::Foreground}));
+                                           AssistantStyle::Dim()));
     if (clock) {
         clock->SetDesiredSize({ToolSize, ToolSize});
         clock->SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);

@@ -451,7 +451,9 @@ void AssistantTranscript::ApplyLook() noexcept {
     view_.parts.ApplyLook(*toEnd_, AssistantStyle::MenuGlass());
 }
 
-void AssistantTranscript::SetInsets(float top, float bottom) noexcept {
+void AssistantTranscript::SetInsets(float top, float bottom, float find) noexcept {
+    const float bar = top;
+    top += find;
     if (top == insetTop_ && bottom == insetBottom_) {
         return;
     }
@@ -467,9 +469,9 @@ void AssistantTranscript::SetInsets(float top, float bottom) noexcept {
     list_->SetRevealInsets(top, bottom);
     AssistantParts& parts = view_.parts;
     parts.Check(list_->SetScrollbarPadding({}));
-    if (top > 0 || bottom > 0) {
+    if (bar > 0 || bottom > 0) {
         Vec4 padding = list_->GetScrollbarPadding();
-        padding.y += top;
+        padding.y += bar;
         padding.w += bottom;
         parts.Check(list_->SetScrollbarPadding(padding));
     }
