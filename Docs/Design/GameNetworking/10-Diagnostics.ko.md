@@ -75,7 +75,7 @@ public:
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심(7.31절) | 호스트: `interest.cell_moves`·`candidates`(거리를 잰 수)·`instant`·`instant_deferred`·`full`·`full_forced`, `interest.everywhere`(gauge). 연결: `interest.scope_size`(gauge)·`leave_pending`(gauge)·`entered`·`left`. 사용자 필터의 수와 시간은 통계가 아니라 `net.filters`가 보여 준다 | H·0, C·0 |
 | 우선순위(7.31절) | `priority.unsent_passes`(gauge)·`pending`(gauge)·`starved`(gauge)·`max_wait_ticks`(gauge), `priority.deferred`, `lod.skipped` | C·0 |
-| delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
+| delta | `delta.partial`·`whole`, `delta.saved_bits`, NW10c에서 `delta.baseline_miss`·`history_bytes`(7.75절) | H·1 |
 | RPC | 8.19절의 표와 까닭(`rpc.called`·`local`·`queued`, `enqueued`·`confirmed`·`unreliable_sent`, `received`·`executed`·`empty`·`duplicate`, 쪽마다의 버린 까닭), `rpc.queue_depth`·`waiting`(gauge), `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
 | 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |

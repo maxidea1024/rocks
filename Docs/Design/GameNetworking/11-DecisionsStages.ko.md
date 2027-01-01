@@ -30,7 +30,7 @@
 | NWD20 | 관심 격자의 칸은 2D, 거리는 3D, 떠남은 0.2 s 지연 + 거리 10% 여유 | 경계에 멈춘 것은 시간만으로, 빠르게 드나드는 것은 거리만으로 막지 못한다(7.23절). Iris의 지연 값, FishNet의 거리 여유 |
 | NWD21 | 우선순위 = 정적 인자 × 보낼 것이 된 뒤 기다린 패스 수. 30을 넘으면 제곱 | 낮은 것도 정한 시간 안에 간다. 마지막 송신 뒤로 세면 오래 그대로이던 것이 한꺼번에 앞선다(7.18절) |
 | NWD22 | 거리 단계별 송신 주기(1·2·4 tick) | 먼 객체의 대역과 CPU를 함께 줄인다 |
-| NWD23 | 값 delta의 기준은 객체별 공유 이력(깊이는 시간으로). `NetDelta` 타입에만 | Iris의 (객체, 연결)별 기준과 객체 수 한도(기본 2,048)가 필요 없다 |
+| NWD23 | (바꿈 — NWD207·NWD209) 값 delta의 기준은 객체별 공유 이력 | 멤버의 순번과 낮은 bit면 받는 쪽의 이력이 필요 없다([7j장](07j-DeltaDesign.ko.md)) |
 | NWD24 | 연결 작업 병렬이 기본. 바뀐 객체를 한 번만 직렬화하는 것은 뺌(NWD169) | 병렬을 옵션으로 두면 시험되지 않는다 |
 | NWD25 | 연결 대역 상한 기본 64,000 byte/s, 손실·RTT로 조절 | UE 기본(100,000)보다 낮게 시작하고 측정으로 올린다 |
 | NWD26 | 수신 없음 timeout 10 s(로드 중 60 s), 재접속 창 30 s | UE 기본 60 s는 끊긴 플레이어가 너무 오래 남는다 |
@@ -200,6 +200,7 @@
 | NWD190–199 | 봇, 운영 지표, 로컬 용량 측정(NW9g). 하나씩은 7.61절에 있다 |
 | NWD200 | 매치메이킹은 유니티(Unity Matchmaker)와 구글(Open Match)의 시스템을 기준으로 만든다. 12장에 없는 풀·단계 완화·팀의 모양·규칙의 종류·매치 함수를 더한다 | **사용자 결정(2027-01-01)**. 차이와 따르지 않는 것은 13.9절 |
 | NWD201–205 | 캡처의 비밀 가림과 bit 주석(NW9g4). 하나씩은 7.69절에 있다 | [7i장](07i-CaptureNotes.ko.md) |
+| NWD206–210 | delta 압축과 enum의 순번(NW10). 하나씩은 7.76절에 있다 | [7j장](07j-DeltaDesign.ko.md) |
 
 ## 11.2 UE와 다른 점
 
@@ -246,7 +247,7 @@
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
 | NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md)·[7f장](07f-PrepareDesign.ko.md)·[7g장](07g-ReceiveLane.ko.md)·[7h장](07h-BotsMetrics.ko.md)·[7i장](07i-CaptureNotes.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: Registered I/O·GSO, 송신 lane(공통 레코드는 재고 뺌) | `tick.stage.*`, `mem.*`, 필드별 bit(캡처의 주석, 7i장), 운영 지표, 단계별 비용 측정 |
-| NW10 | delta 압축(`NetDelta`) | `delta.*` |
+| NW10 | 대역 줄이기([7j장](07j-DeltaDesign.ko.md)). NW10a 재는 도구와 enum의 순번, NW10b `NetDelta` 필드의 바뀌지 않은 멤버 빼기, NW10c 수의 낮은 bit(재고 정함) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달, `draw_grid`, `draw_scope` |
@@ -318,7 +319,7 @@
 | [애니메이션 컴포지션](../AnimationComposition/README.ko.md)(그 문서 8.5절이 받았다) | 재생 위치를 밖에서 정할 수 있는 재생, 상태 없이 시간으로 구간·위치 구하기, 화면 pose 없이 시간 구간만으로 이벤트와 root motion 뽑기, 필요한 뼈만 계산하는 서버 pose(9.15절) |
 | ObjectRuntime | hot 레코드의 "복제 등록됨" bit(6.4절) |
 | [변경 통지](../ChangeNotification.ko.md) 3.2절·CN-D10 | 생성 setter 끝과 중앙 쓰기 지점(Registry 참조 API, 리플렉션·경로 쓰기)에 복제 dirty hook(6.4절), `ROCKS_NET_DIRTY`, 생성 setter의 "대입 뒤" 부분(반영·통지)만 부르는 복제 적용 입구(7.11절), 재실행 중 통지를 미뤘다가 한 번 내는 입구(9.5절) |
-| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetDelta`·`NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
+| 리플렉션 확장·[함수 리플렉션](../FunctionReflection.ko.md) FD12 | 필드 지정자(6.2절 표), 타입 지정자 `NetInput`, 함수 지정자 `Rpc`·`Reliable`·`Unreliable`·`SkipOwner`·`NetRateLimit`·`NetBurst`·`Validate`(FD12가 예약해 둔 `Server`·`Client`·`NetMulticast`를 대체), 매개변수에 지정자를 다는 기구와 `NetRange`·`NetPrecision`·`NetMaxCount`·`NetSensitive`, 선언 매크로 `ROCKS_RPC_SENDER`. 메타 컴파일러의 schema·보내는 함수 생성 |
 | [Sparks 14장](../SparksLanguage/14-Network.ko.md)·6장·12장 | 8.8절 목록, 6.2절의 schema 생성과 hot reload 규칙. 반영됨(Sparks 14장 2026-12-22 개정). 14.10절의 질문 Q1–Q11은 8.8절의 표로 답했다. 개정 5에서 바뀐 것(복제 클래스 instance의 `HasAuthority`, 문맥의 `fromNetwork`, 입력 조각의 자리 번호)은 Sparks 14.7·14.4·14.6절에 영향이 있다 |
 | [월드 스트리밍](../WorldStreaming/04-Runtime.ko.md) 4.9·5.2절 | 클라이언트 셀 보고와 `LevelBlock`(7.4절), listen server 언급 삭제, 레벨이 다 들어온 뒤의 통지 `LevelChange::AdoptionFinished`(6.17절) |
 | 레벨 패키지·쿠킹 | 콘텐츠 manifest 해시(5.2·6.1절). 쿠킹 대상(클라이언트·서버)과 무관한 입력으로 만든다 |
@@ -341,7 +342,7 @@
 
 정해진 것(다시 묻지 않는다): 서버 플랫폼은 Windows·Linux(NWD6), 기존 초안과의 호환은 고려하지 않는다(1.3절 원칙 1), 매치메이킹 서버를 함께 만든다(NWD45). Q2·Q3은 2026-12-29에 정해졌다: 플레이어 호스팅과 홀펀칭·relay를 뺀다(NWD146).
 
-NW10에서 할 것(Sparks 세션의 제안, 2027-01-01): flag가 아닌 enum은 값의 폭 대신 값 순으로 정렬한 표의 순번을 보낸다. Sparks enum의 값은 안정 ID의 63 bit라 지금은 case가 둘이어도 63 bit 가까이 쓴다.
+NW10에서 할 것(Sparks 세션의 제안, 2027-01-01): flag가 아닌 enum은 값의 폭 대신 값 순으로 정렬한 표의 순번을 보낸다. Sparks enum의 값은 안정 ID의 63 bit라 지금은 case가 둘이어도 63 bit 가까이 쓴다. 설계는 7.71절이다.
 
 요청받았고 시기를 정하지 않은 것: `Tag`를 `Set`의 원소와 `Map`의 키로 받기(Sparks 세션, 2027-01-01). 지금은 struct라서 `IsKeyForm`이 거부한다. 넣으면 Sparks 컴파일러의 제한(ScriptRuntime 56장)도 함께 푼다.
 
