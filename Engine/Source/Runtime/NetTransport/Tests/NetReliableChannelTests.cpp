@@ -357,6 +357,9 @@ TEST(NetReliable_InvalidFragmentsAreRejected) {
     // 나눴다면서 하나이거나, 번호가 총수를 넘거나, 가운데 조각이 짧다.
     CHECK(Deliver(receiver, {.count = 1, .split = true}) == Invalid);
     CHECK(Deliver(receiver, {.index = 2, .count = 2, .split = true}) == Invalid);
+    CHECK(Deliver(receiver,
+                  {.index = 2, .count = 2, .byteCount = NetReliableFragmentBytes, .split = true}) ==
+          Invalid);
     CHECK(Deliver(receiver, {.index = 0, .count = 2, .byteCount = 10, .split = true}) == Invalid);
     // 창 밖이다. 바로 앞은 이미 전달한 것으로 본다.
     CHECK(Deliver(receiver, {.sequence = NetReliableWindow}) == Invalid);

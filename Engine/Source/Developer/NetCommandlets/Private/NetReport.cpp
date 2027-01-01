@@ -292,12 +292,12 @@ void DescribeFrame(StringBuilderBase& out, const NetFrameView& frame, bool isGua
         NetMessageHead head;
         if (!head.Read(content)) {
             (void)out.TryAppendFormat("{} content bytes, malformed head", frame.content.Size());
-            break;
+        } else {
+            (void)out.TryAppendFormat("sequence {} part {}/{}, {} content bytes", head.sequence,
+                                      head.fragment + 1, head.fragmentCount,
+                                      content.RemainingBits() / NetBitsPerByte);
         }
 
-        (void)out.TryAppendFormat("sequence {} part {}/{}, {} content bytes", head.sequence,
-                                  head.fragment + 1, head.fragmentCount,
-                                  content.RemainingBits() / NetBitsPerByte);
         // 캡처가 지운 0을 상대가 보낸 0으로 읽지 않게 한다.
         (void)out.TryAppend(isGuarded || head.isSecret ? ", hidden" : "");
         break;
@@ -339,13 +339,17 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
             Field(json, "tick", uint64{packet.tick});
             Field(json, "second", RelativeSeconds(packet.timeNs, model.StartNs()));
             Field(json, "datagramBytes", uint64{packet.datagramBytes});
+            // 읽지 못한 frame부터 0으로 지웠을 수 있다. 그러면 malformed가 거짓으로 나온다.
+            (void)json.Key("guarded");
+            (void)json.Bool(packet.isGuarded);
             (void)json.Key("frames");
             (void)json.BeginArray();
         } else if (options.format == NetReportFormat::Text) {
-            report.Line("#{} {} packet {} at {:.3f} s tick {} datagram {} B body {} B",
-                        packet.connection, direction, packet.number,
-                        RelativeSeconds(packet.timeNs, model.StartNs()), packet.tick,
-                        packet.datagramBytes, packet.body.Size());
+            report.Line(
+                "#{} {} packet {} at {:.3f} s tick {} datagram {} B body {} B{}", packet.connection,
+                direction, packet.number, RelativeSeconds(packet.timeNs, model.StartNs()),
+                packet.tick, packet.datagramBytes, packet.body.Size(),
+                packet.isGuarded ? " guarded (received before the join, contents hidden)" : "");
         }
 
         NetFrameReader frames(packet.body);

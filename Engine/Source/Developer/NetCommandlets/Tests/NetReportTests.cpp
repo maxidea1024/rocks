@@ -209,6 +209,7 @@ TEST(NetReport_TellsWhatTheCaptureHid) {
         REQUIRE(file);
         StringBuilder<> text(NetAllocator());
         REQUIRE(WriteNetReport(file.Value(), {.showPacket = true, .packetNumber = 1}, text));
+        CHECK(Contains(text.View(), "guarded") == isGuarded);
         CHECK(Contains(text.View(), "sequence 8 part 1/1, 3 content bytes, hidden"));
         CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes, hidden") == isGuarded);
         CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes"));

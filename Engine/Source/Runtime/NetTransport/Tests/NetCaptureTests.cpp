@@ -257,12 +257,12 @@ TEST(NetCapture_RingHidesWhatItCannotReadBeforeTheJoin) {
         }
     }
 
-    // 머리를 읽지 못하는 메시지는 온전한 frame이어도 모두 지운다. 나눴다면서 조각이 하나다.
+    // 틀린 머리(나눴다면서 조각이 하나)도 읽은 네 byte는 남아 지운 뒤에도 틀린 것으로 읽힌다.
     uint8 body[16] = {};
     NetPacketWriter writer{Span<uint8>(body), NetMaxPacketItems};
     NetBitWriter& bits = writer.BeginFrame(NetFrameKind::Message);
     bits.WriteBits(0x3FF, 10);
-    bits.WriteBits(2, 2);
+    bits.WriteBits(3, 2); // 비밀이고 나뉘었다
     bits.WriteBits(0, 16);
     bits.WriteBits(0xFFFFF, 20);
     REQUIRE(writer.EndFrame());
@@ -270,11 +270,39 @@ TEST(NetCapture_RingHidesWhatItCannotReadBeforeTheJoin) {
     ring.SetCapacity(256);
     NetCapturedPacket packet;
     packet.body = writer.Body();
-    packet.isGuarded = true;
-    ring.Add(packet);
-    REQUIRE(ring.Count() == 1);
-    for (const uint8 byte : ring.At(0).body.Slice(3, writer.Body().Size() - 3)) {
-        CHECK(byte == 0);
+    for (const bool isGuarded : {false, true}) {
+        // 들인 뒤에도 비밀 표시가 선 메시지다.
+        packet.isGuarded = isGuarded;
+        ring.Add(packet);
+        const Span<const uint8> held = ring.At(ring.Count() - 1).body;
+        constexpr usize Kept = 3 + 4;
+        for (usize index = 0; index < held.Size(); ++index) {
+            CHECK(held[index] == (index < Kept ? body[index] : 0));
+        }
+
+        NetFrameReader frames(held);
+        NetFrameView frame;
+        REQUIRE(frames.Next(frame));
+        NetBitReader content(frame.content);
+        NetMessageHead head;
+        CHECK(!head.Read(content) && head.isSecret);
+    }
+}
+
+TEST(NetCapture_RingHidesAfterItWraps) {
+    const Mixed mixed(true);
+    NetCaptureRing ring;
+    // 본문 셋이 들어가지 않아 자리가 계속 돈다.
+    ring.SetCapacity(mixed.writer.Body().Size() * 5 / 2);
+    NetCapturedPacket packet;
+    packet.body = mixed.writer.Body();
+    for (uint32 index = 0; index < 40; ++index) {
+        packet.isGuarded = index % 3 == 0;
+        ring.Add(packet);
+        REQUIRE(ring.Count() != 0 && ring.Count() < 3);
+        for (uint32 at = 0; at < ring.Count(); ++at) {
+            CheckMixed(ring.At(at), true, ring.At(at).isGuarded);
+        }
     }
 }
 

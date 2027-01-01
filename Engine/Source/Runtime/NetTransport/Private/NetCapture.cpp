@@ -162,15 +162,6 @@ void HideFrom(Span<uint8> body, usize begin, usize end) noexcept {
     }
 }
 
-// 머리의 크기다. 읽지 못하는 머리는 0이라 내용이 모두 지워진다.
-usize MessageHeadBytes(const NetMessageHead& head, Span<const uint8> content,
-                       bool isRead) noexcept {
-    usize bits = NetMessageHead::SequenceBits + 2;
-    bits += head.fragmentCount != 1 ? NetMessageHead::FragmentBits * 2 : 0;
-    const usize bytes = (bits + NetBitsPerByte - 1) / NetBitsPerByte;
-    return isRead && bytes <= content.Size() ? bytes : 0;
-}
-
 // 사본에서 비밀을 지운다. 머리와 길이는 남으므로 지운 본문도 그대로 읽힌다.
 void HideSecrets(Span<uint8> body, bool isGuarded) noexcept {
     NetFrameReader frames{Span<const uint8>(body)};
@@ -182,11 +173,12 @@ void HideSecrets(Span<uint8> body, bool isGuarded) noexcept {
 
         NetBitReader content(frame.content);
         NetMessageHead head;
-        const bool isRead = head.Read(content);
+        // 틀린 머리도 읽은 데까지 남긴다. 지운 뒤에도 틀린 것으로 읽혀야 한다.
+        (void)head.Read(content);
         if (isGuarded || head.isSecret) {
             const usize begin = static_cast<usize>(frame.content.Data() - body.Data());
-            HideFrom(body, begin + MessageHeadBytes(head, frame.content, isRead),
-                     begin + frame.content.Size());
+            const usize headBytes = (content.BitPosition() + NetBitsPerByte - 1) / NetBitsPerByte;
+            HideFrom(body, begin + headBytes, begin + frame.content.Size());
         }
     }
 
