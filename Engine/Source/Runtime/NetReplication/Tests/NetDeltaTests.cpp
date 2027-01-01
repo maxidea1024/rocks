@@ -532,6 +532,20 @@ TEST(NetDelta_UnconfirmedPartsAreWhole) {
     CHECK((rig.Full() == whole && rig.Partial() != 0 && rig.HasSameState()));
 }
 
+// 조종하게 된 연결은 처음부터 다시 받는다. 예측하는 쪽의 정밀도로는 아직 받은 것이 없다.
+TEST(NetDelta_NewControllersGetWholeValues) {
+    MoverRig rig;
+    REQUIRE(rig.server.replication.SetController(rig.id, rig.connection));
+    rig.Mover().pose.location.x = 5.0;
+    rig.Pass();
+    (void)Deliver(rig.server, rig.client, rig.connection);
+    CHECK((rig.Full() != 0 && rig.Partial() == 0 && rig.HasSameState()));
+    rig.Mover().pose.location.x = 6.0;
+    rig.Pass();
+    (void)Deliver(rig.server, rig.client, rig.connection);
+    CHECK((rig.Partial() == 1 && rig.HasSameState()));
+}
+
 // 메시지로 가는 레코드도 확정된 것에서 이어 싣는다.
 TEST(NetDelta_LargeRecordsLeaveOutKnownMembers) {
     ReplicationTypes types;
