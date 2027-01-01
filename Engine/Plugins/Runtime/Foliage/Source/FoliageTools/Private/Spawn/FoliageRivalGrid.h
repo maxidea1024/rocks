@@ -23,16 +23,16 @@ namespace rocks {
 class FoliageRivalGrid {
 public:
     // plan은 이 객체보다 오래 살아야 한다. 종류는 Reset 앞에서 다 더해져 있어야 한다.
-    explicit FoliageRivalGrid(const FoliageSpawnPlan& plan) noexcept;
+    ROCKS_FOLIAGETOOLS_API explicit FoliageRivalGrid(const FoliageSpawnPlan& plan) noexcept;
 
     // 모두 비운다.
     void Reset() noexcept;
 
     // 식물을 지금 배율로 넣는다. 오류: 할당 실패.
-    Result<void> Add(uint32 number, const FoliageSpawnPlant& plant) noexcept;
+    ROCKS_FOLIAGETOOLS_API Result<void> Add(uint32 number, const FoliageSpawnPlant& plant) noexcept;
 
     // 넣은 식물을 뺀다. 없는 번호면 아무 일도 하지 않는다.
-    void Remove(uint32 number) noexcept;
+    ROCKS_FOLIAGETOOLS_API void Remove(uint32 number) noexcept;
 
     // plant와 겹쳐서 어느 한쪽이 질 수 있는 식물마다 visit(번호)를 한 번 부른다. 실제로 지는지는
     // LosesFoliageFight로 잰다. visit이 false를 돌려주면 멈춘다. 도는 동안 바꾸지 않는다.

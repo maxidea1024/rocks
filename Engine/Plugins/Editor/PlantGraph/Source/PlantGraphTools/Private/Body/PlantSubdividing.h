@@ -15,7 +15,8 @@ namespace rocks::plant {
 //
 // 오류: 점이 PlantSkeletonTree::MaxPoints를 넘으면 CapacityExceeded, 할당 실패. 실패하면 skeleton은
 // 버려야 한다.
-Result<void> SubdividePlant(int32 resolution, Span<const float> baseRadii, PlantSkeleton& skeleton,
-                            Array<PlantBodyOrigin>& origins) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void> SubdividePlant(int32 resolution, Span<const float> baseRadii,
+                                                      PlantSkeleton& skeleton,
+                                                      Array<PlantBodyOrigin>& origins) noexcept;
 
 } // namespace rocks::plant

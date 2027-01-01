@@ -21,13 +21,13 @@ class World;
 // 수명: 명령 안에서만 산다. 스레드: World의 게임 스레드 전용이다.
 class FoliageCellTable {
 public:
-    explicit FoliageCellTable(World& world) noexcept;
+    ROCKS_FOLIAGETOOLS_API explicit FoliageCellTable(World& world) noexcept;
 
     // FindFoliageCell과 같은 답이다. 오류: Level이 없음, 할당 실패.
-    Result<ObjectHandle> Find(const FoliageCellKey& key) noexcept;
+    ROCKS_FOLIAGETOOLS_API Result<ObjectHandle> Find(const FoliageCellKey& key) noexcept;
 
     // key로 새로 만든 칸 Actor를 더한다. 오류: 할당 실패.
-    Result<void> Add(const FoliageCellKey& key, ObjectHandle actor) noexcept;
+    ROCKS_FOLIAGETOOLS_API Result<void> Add(const FoliageCellKey& key, ObjectHandle actor) noexcept;
 
 private:
     struct Place {

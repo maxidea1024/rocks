@@ -45,7 +45,8 @@ enum class PlantRandomUse : uint32 {
 
 // 계보의 키가 parent인 눈에서 난 index번째 눈의 키다. 씨앗이면 parent가 식물 번호다. 0은 나오지
 // 않는다.
-uint64 PlantLineageKey(uint64 parent, PlantRandomUse use, uint32 index = 0) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API uint64 PlantLineageKey(uint64 parent, PlantRandomUse use,
+                                                 uint32 index = 0) noexcept;
 
 // 사용 예:
 //   const PlantRandom random(settings.randomSeed);
@@ -56,12 +57,13 @@ public:
     }
 
     // 0 이상 1 미만이다. 같은 인자면 늘 같다. 해마다 다시 뽑지 않는 자리는 year가 0이다.
-    float Value(uint64 key, PlantRandomUse use, uint32 year = 0, uint32 index = 0) const noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API float Value(uint64 key, PlantRandomUse use, uint32 year = 0,
+                                          uint32 index = 0) const noexcept;
 
     // [minimum, maximum]의 정수다. 사이를 고르게 뽑아 반올림하므로 양 끝은 안쪽의 절반만큼
     // 나온다(UE와 같다).
-    int32 Count(uint64 key, PlantRandomUse use, int32 minimum, int32 maximum,
-                uint32 index = 0) const noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API int32 Count(uint64 key, PlantRandomUse use, int32 minimum,
+                                          int32 maximum, uint32 index = 0) const noexcept;
 
 private:
     uint32 seed_;
