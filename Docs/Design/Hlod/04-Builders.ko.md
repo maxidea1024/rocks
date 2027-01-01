@@ -22,8 +22,9 @@ public:
 
 **소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록, 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(정적 메시와 그 인스턴스만 그렇다).
 
-- 머티리얼은 에셋이다. override, 메시 슬롯 순으로 고르고, key와 결과에는 슬롯마다 고른 에셋을 적는다. **런타임 머티리얼**(`MeshComponent::CreateRuntimeMaterial`)은 대신에 나오지 않는다. 저장되지 않고, 렌더 장면이 없는 명령 프로세스에서는 만들어지지 않는다(`NotReady`). construction이 `CreateRuntimeMaterial(index, source)`로 머티리얼까지 바꾸는 때는 `source`가 override로 남아야 한다. 지금 코드는 장면을 먼저 보아 `source`를 버리므로, 대입을 앞으로 옮긴다(HL4. UE도 먼저 대입한다). 따로 만든 것을 `SetRuntimeMaterial`로 거는 슬롯은 걸기 전의 에셋으로 구워진다. 에디터의 Details가 이런 Component에 대신의 모습이 다를 수 있다고 알린다(7.9절). 물체마다 색을 바꾸려면 custom primitive data나 머티리얼 인스턴스 에셋을 쓴다.
+- 머티리얼은 에셋이다. override, 메시 슬롯 순으로 고르고, key와 결과에는 슬롯마다 고른 에셋을 적는다. 머티리얼을 굽는 빌더에는 그 에셋의 Polyte 대체를 준다. 단, [Polyte 12.2절](../Polyte/12-MaterialOverride.ko.md)의 판정으로 대체를 쓰는 Component일 때만이고, CVar는 기본값으로 본다. 가까이에서 보이는 것이 대체이기 때문이다(UE `GetMaterial`도 그렇다). 그대로 쓰는 빌더에는 원래 에셋을 준다. 런타임이 대체를 고른다. **런타임 머티리얼**(`MeshComponent::CreateRuntimeMaterial`)은 대신에 나오지 않는다. 저장되지 않고, 렌더 장면이 없는 명령 프로세스에서는 만들어지지 않는다(`NotReady`). construction이 `CreateRuntimeMaterial(index, source)`로 머티리얼까지 바꾸는 때는 `source`가 override로 남아야 한다. 지금 코드는 장면을 먼저 보아 `source`를 버리므로, 대입을 앞으로 옮긴다(HL4. UE도 먼저 대입한다). 따로 만든 것을 `SetRuntimeMaterial`로 거는 슬롯은 걸기 전의 에셋으로 구워진다. 에디터의 Details가 이런 Component에 대신의 모습이 다를 수 있다고 알린다(7.9절). 물체마다 색을 바꾸려면 custom primitive data나 머티리얼 인스턴스 에셋을 쓴다.
 - 그리기 거리와 인스턴스의 컬링 거리는 그리는 설정이라 인스턴스 빌더가 옮긴다. 다른 빌더는 보지 않는다(UE와 같다). 가까이에서만 보이는 물체는 `includeInHlod`를 끈다.
+- 주 화면에 보이지 않는 메시(`renderInMainPass`가 꺼졌거나 `visibleInSceneCaptureOnly`, `onlyOwnerSee`, `holdout`이 켜진 것)는 기하를 합치는 빌더(`Merge`, `Simplify`, `Wrap`)에서 뺀다(`HlodSourceSkipped`). 합치면 그 설정이 사라져 그림자만 내던 상자가 멀리서 보인다. 인스턴스 빌더는 설정을 옮기므로 그대로 둔다.
 
 **Component가 고르는 빌더.** 종류마다 빌더 이름을 함께 등록할 수 있다(UE `GetCustomHLODBuilderClass`). 있으면 층의 종류와 무관하게 그 빌더가 그 Component를 굽는다. 지형이 쓴다(7.1절).
 
@@ -44,7 +45,7 @@ public:
 소스 메시를 그대로 쓰되 같은 것끼리 묶어 가장 낮은 LOD로 그린다. 텍스처도 머티리얼도 새로 만들지 않아 메모리가 가장 적게 늘고, 가까운 단계에 맞다.
 
 1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
-2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 인스턴스가 하나면 `StaticMeshComponent`다. 인스턴스별 값(custom data)은 옮긴다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 아래 3과 4는 똑같이 듣는다.
+2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 인스턴스가 하나면 `StaticMeshComponent`다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 아래 3과 4는 똑같이 듣는다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
