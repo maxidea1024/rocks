@@ -14,4 +14,7 @@ public sealed class WorldStreamingEditor : EngineModuleRules
 
     // World: the streaming settings and grids. LevelAssets: the descriptor rows, the layer type and the cell limits.
     protected override string[] PublicDependencies => ["Core", "World", "LevelAssets"];
+
+    // ContentHashing: the stable ids of cells (DeriveGuid, Docs/Design/Hlod section 5.2).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }
