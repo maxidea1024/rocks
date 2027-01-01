@@ -217,6 +217,55 @@ TEST(PlumeGraphBuilder_SystemStagesEmitterCount) {
     CHECK(graph.Main().nodes.IsEmpty());
 }
 
+// 시스템 갱신에 System State 호출을 주면 맵 → 호출 → 첫 이미터 갱신 참조 차례다(PUD549). 시스템
+// 생성 사슬은 그대로이고, 주지 않으면 맵이 바로 참조로 간다.
+TEST(PlumeGraphBuilder_SystemStagesSystemState) {
+    pct::ScriptEnv env;
+    nodegraph::GraphDocument callee(env.allocator);
+    PlumeGraphBuilder script(env.allocator, callee, env.names, env.objects,
+                             env.objects.OwnerAccess(), BuilderNodeHigh + 1);
+    REQUIRE(script.Begin(BuilderMainGraph));
+    REQUIRE(script.Input("Map", "parameterMap", PlumeInputUsage::Parameter));
+    REQUIRE(script.Canonicalize());
+
+    const auto edgeTo = [](const nodegraph::Graph& main, Guid node) noexcept {
+        for (const nodegraph::GraphEdge& edge : main.edges) {
+            if (edge.toNode == node) {
+                return edge.fromNode;
+            }
+        }
+
+        return Guid();
+    };
+    const Guid ids[] = {pct::StageEmitterId(0)};
+    for (const bool withState : {false, true}) {
+        nodegraph::GraphDocument document(env.allocator);
+        PlumeGraphBuilder graph(env.allocator, document, env.names, env.objects,
+                                env.objects.OwnerAccess(), BuilderNodeHigh);
+        REQUIRE(graph.Begin(BuilderMainGraph));
+        Guid state;
+        if (withState) {
+            auto call =
+                graph.CallModuleFor("SystemState", BuilderScript, BuilderScriptVersion, callee);
+            REQUIRE(call);
+            state = call.Value();
+        }
+
+        auto stages = AddPlumeSystemStages(graph, Span<const Guid>(ids), state);
+        REQUIRE(stages);
+        const nodegraph::Graph& main = graph.Main();
+        const Guid firstUpdate = stages.Value().updateRefs[0];
+        if (withState) {
+            CHECK(edgeTo(main, firstUpdate) == state);
+            CHECK(!(edgeTo(main, state) == Guid()));
+        } else {
+            CHECK(!(edgeTo(main, firstUpdate) == Guid()));
+        }
+
+        CHECK(edgeTo(main, stages.Value().update) == firstUpdate);
+    }
+}
+
 // 단계 틀(이미터 둘)로 만든 시스템이 실행 상태 경고 없이 컴파일되고 두 이미터 결과가 있다.
 namespace {
 

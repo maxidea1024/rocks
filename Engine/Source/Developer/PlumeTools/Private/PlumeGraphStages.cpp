@@ -45,7 +45,8 @@ Result<PlumeEmitterGraphNodes> AddPlumeEmitterStages(PlumeGraphBuilder& graph) n
 }
 
 Result<PlumeSystemGraphNodes> AddPlumeSystemStages(PlumeGraphBuilder& graph,
-                                                   Span<const Guid> emitterIds) noexcept {
+                                                   Span<const Guid> emitterIds,
+                                                   Guid systemState) noexcept {
     if (emitterIds.IsEmpty() || emitterIds.Size() > PlumeSystemGraphMaxEmitters) {
         return Result<PlumeSystemGraphNodes>::Failure(ErrorCode::InvalidArgument);
     }
@@ -111,6 +112,12 @@ Result<PlumeSystemGraphNodes> AddPlumeSystemStages(PlumeGraphBuilder& graph,
 
     nodes.update = update.Value();
     PlumeGraphChain updateChain(graph, updateMap.Value(), StagesMapOutputPin);
+    if (systemState != Guid()) {
+        if (auto linked = updateChain.Then(systemState); !linked) {
+            return Result<PlumeSystemGraphNodes>::Failure(linked.Error());
+        }
+    }
+
     if (auto refs =
             updateChain.ThroughEmitterRefs(Span<const Guid>(nodes.updateRefs, nodes.emitterCount));
         !refs) {

@@ -59,6 +59,7 @@ constexpr StringView SpritesRendererName = "Sprite";
 constexpr int32 SpritesSeed = 20261231;
 
 // 모듈 호출 이름(UE 스택 이름 — 입력 덮기 `<이름>.<입력>`의 앞)이다.
+constexpr StringView CallSystemState = "SystemState";
 constexpr StringView CallEmitterState = "EmitterState";
 constexpr StringView CallSpawnRate = "SpawnRate";
 constexpr StringView CallSpawnBurst = "SpawnBurst_Instantaneous";
@@ -73,6 +74,7 @@ constexpr int32 SizeUniform = 1;          // PlumeSizeScaleMode Uniform
 constexpr int32 SizeRandomUniform = 2;    // PlumeSizeScaleMode RandomUniform
 constexpr int32 ShapeBoxPlane = 2;        // PlumeLocationShapes BoxPlane
 constexpr int32 LoopDurationInfinite = 1; // PlumeInfiniteLoopDuration Infinite
+constexpr int32 LifeCycleSelf = 1;        // PlumeEmitterLifeCycleMode Self
 constexpr int32 LoopBehaviorOnce = 1;     // PlumeEmitterStateOptions Once
 constexpr int32 OffsetModeDefault = 0; // PlumeOffsetMode Default(기본값 None은 Offset을 읽지 않음)
 
@@ -352,13 +354,15 @@ Result<void> SpritesEmitterUpdate(SpritesContext& context, PlumeGraphBuilder& gr
     }
 
     if (emitter.burstCount > 0) {
-        // 한 번만 터뜨린다: 반복을 한 번(Once)으로, 그 길이를 무한으로 두어 Emitter.LoopedAge가 0을
-        // 다시 지나지 않는다(Loop Duration Mode는 Once 가지에서만 읽힌다 — 기본 Infinite 반복은
-        // Loop Duration 5초마다 다시 터진다).
+        // 한 번만 터뜨린다: 수명 주기를 자기(Self)로 두어 반복 설정을 이미터가 정하고(System이면
+        // System State의 5초 반복을 따라 다시 터진다), 반복을 한 번(Once)으로, 그 길이를 무한으로
+        // 두어 Emitter.LoopedAge가 0을 다시 지나지 않는다(Loop Duration Mode는 Once 가지에서만
+        // 읽힌다 — 기본 Infinite 반복은 Loop Duration 5초마다 다시 터진다).
         const struct {
             StringView pin;
             int32 value;
-        } loop[] = {{"Loop Behavior", LoopBehaviorOnce},
+        } loop[] = {{"Life Cycle Mode", LifeCycleSelf},
+                    {"Loop Behavior", LoopBehaviorOnce},
                     {"Loop Duration Mode", LoopDurationInfinite}};
         for (const auto& value : loop) {
             if (auto set = SpritesStatic(graph, state.Value(), value.pin, value.value); !set) {
@@ -772,7 +776,21 @@ Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock&
             return SpritesFailOf(begun, "the system graph did not start", spec.path);
         }
 
-        auto stages = AddPlumeSystemStages(graph, Span<const Guid>(slotIds, emitters.Size()));
+        // 시스템 갱신의 System State(UE 기본 시스템 템플릿 — PUD549). 없으면 System 수명 주기
+        // 이미터의 나이가 늘 0이라 Spawn Burst가 터지지 않는다.
+        const PlumeEngineScriptEntry* stateEntry = SpritesEntry(PlumeEngineScriptSystemStateId);
+        if (stateEntry == nullptr) {
+            return SpritesFail("the System State module is not an engine script", spec.path,
+                               ErrorCode::NotFound);
+        }
+
+        auto systemState = SpritesCallModule(context, graph, CallSystemState, *stateEntry);
+        if (!systemState) {
+            return SpritesFailOf(systemState, "the System State call could not be made", spec.path);
+        }
+
+        auto stages = AddPlumeSystemStages(graph, Span<const Guid>(slotIds, emitters.Size()),
+                                           systemState.Value());
         if (!stages) {
             return SpritesFailOf(stages, "the system graph could not be built", spec.path);
         }
