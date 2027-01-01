@@ -2,9 +2,9 @@
 
 [목차](README.ko.md)
 
-### 16.45 PF10 레벨에서 prefab 편집(개정 196)
+### 16.45 PF10 레벨에서 prefab 편집(개정 198)
 
-상태: 설계. 교차 검증 셋을 반영했다(16.45.12절). 코드는 없다.
+상태: PF10-0을 구현했다(16.45.13절). 나머지는 설계이고, 교차 검증 셋을 반영했다(16.45.12절).
 
 Strata에서 레벨에 prefab을 놓고, 옮기고, 지우고, 복제하는 일과 그 undo·redo다. 기록은 EditorBackend가 만들고 화면(끌어 놓기, 메뉴, Outliner)은 Strata가 붙인다.
 
@@ -23,7 +23,7 @@ Strata에서 레벨에 prefab을 놓고, 옮기고, 지우고, 복제하는 일�
 | 인스턴스 루트를 다른 Component에 붙이면 저장은 성공하고 부착과 자리를 잃는다. 저장은 spawn 때의 부모만 본다 | `CapturePrefabPlacement`, `SceneComponent` 앵커 |
 | 인스턴스 안의 Component에 레벨 Actor를 붙이면 저장이 거부한다 | `LevelSaveChecks.cpp`, 14.8절 |
 | 원형과 같은 값으로 고정한 override는 명시 표지가 있어야 저장에 남는다. 표지를 주는 곳은 시험뿐이다 | `PrefabPlacementInputs.fill`, P4-D6 |
-| 옮겨 놓은 Level(Level Transform)의 인스턴스를 다시 펼치면 자리가 틀린다. 기록은 레벨 좌표인데 World 좌표로 쓴다 | `PrefabInstanceRespawn.cpp` `SpawnState` |
+| 옮겨 놓은 Level(Level Transform)의 인스턴스를 다시 펼치면 자리가 틀린다. 기록은 레벨 좌표인데 World 좌표로 쓴다. PF10-0이 고쳤다 | `PrefabInstanceRespawn.cpp` `SpawnState` |
 | prefab 에셋을 만들거나 여는 화면이 없다 | 호출자 검색 |
 
 #### 16.45.2 UE 5.8 근거
@@ -352,3 +352,27 @@ EditorTests `PlacedPrefab_*`. 먼저 지금 코드에서 실패하는 것을 확
 | 이름을 루트에 쓰면 놓을 때마다 override가 된다 | E10 |
 | PF10a를 처음 안대로 먼저 내면 값을 잃는다 | 단계를 다시 나눴다 |
 | 옮겨 놓은 Level에서 다시 펼치면 자리가 틀린다 | PF10-0 |
+
+#### 16.45.13 PF10-0 구현(2027-01-01)
+
+상태: 구현했다. 문법 검사만 했고, 빌드와 시험은 묶음 빌드에서 한다.
+
+배치 기록(`PrefabPlacement`)의 Transform은 레벨 좌표이고 추적 항목(`PrefabInstanceRecord`)의 Transform은 World 좌표다(16.42절 T4). 다시 펼치는 길 두 곳이 둘을 섞었다.
+
+| 자리 | 잘못 | 고침 |
+|---|---|---|
+| `PrefabInstanceRespawn.cpp` `SpawnState` | 배치 기록의 값을 World 좌표로 썼다 | 펼치기(`SpawnPrefabPlacement`)처럼 레벨 Transform을 곱한다 |
+| `PrefabNestedEdit.cpp` 추가 중첩 빼기 | 추적 항목의 World 값을 배치 기록에 넣었다 | 바꾸기 전 상태(Capture)의 레벨 좌표를 쓴다 |
+
+- 빼기에서는 두 잘못이 서로 상쇄돼 자리가 맞았다. 하나만 고치면 빼기가 틀리므로 한 커밋에서 함께 고쳤다.
+- 다시 펼친 Actor가 "레벨이 준 Actor"라는 표시(`World::IsActorFromLevel`)를 잃던 것도 고쳤다. 옛 인스턴스의 값을 그대로 잇는다. 편집 세션의 인스턴스도 마찬가지로 옛 값을 잇는다.
+- 같은 좌표를 쓰는 다른 길은 맞았다: `CapturePrefabPlacement`, `DuplicatePrefabPlacement`, 한 층 풀기(`PrefabUnpackLayers`), 전파가 흡수한 층(`PrefabRebase`).
+
+이미 저장된 레벨에는 잘못된 자리가 없다. 옮긴 Level에서 다시 펼친 뒤 저장하면 틀린 레벨 좌표가 파일에 남을 수 있지만, 제품에는 그 길이 없다.
+- 다시 펼치기를 부르는 공개 함수(전파, 추가 중첩 편집, 풀기, 적용)를 `PrefabEditor` 밖에서 부르는 것은 시험뿐이다.
+- `PrefabPlacementSync`를 만드는 것도 시험뿐이다. 이것이 없으면 저장은 읽은 배치 기록을 그대로 쓴다.
+- 배치를 펼치는 도구 World(`EditorLevelWorld`)는 조명 굽기와 메시 묶기가 쓰는데, 둘 다 다시 펼치지 않는다.
+
+그래서 저장된 레벨을 고치는 일은 하지 않는다. PF10c가 전파를 켜기 전에 이 고침이 트렁크에 있어야 한다.
+
+시험은 `PrefabRespawnLevelTransformTests.cpp`의 `PrefabRespawn_LevelTransform*` 셋이다. Level은 이동만, 이동과 회전, 이동·회전·scale이고, 배치는 원점이 아니며 회전과 scale이 있다. 전파와 그 undo, 실패한 전파의 되돌림, 추가 중첩 더하기와 빼기 뒤의 자리를 보고, 저장한 레벨을 다시 열어 배치 기록이 처음 값인지 본다. 고치기 전 코드에서는 셋 모두 실패해야 한다.

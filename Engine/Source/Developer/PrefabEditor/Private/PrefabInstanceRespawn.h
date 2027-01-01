@@ -49,6 +49,8 @@ struct PrefabRespawnPrepared {
     PrefabInstanceId id;
     // variant 편집 인스턴스인지다(spawn clearUnmatchedEntities).
     bool variant = false;
+    // 레벨이 준 인스턴스인지다(World::IsActorFromLevel). 다시 펼쳐도 그대로 잇는다.
+    bool fromLevel = false;
     // 바꾸기 전 상태 S(지금 Capture와 지금 원형)다.
     PrefabInstanceEditState current;
     // S의 주소 번호 대응이다(인스턴스 객체 handle → S 주소 번호).
@@ -139,13 +141,13 @@ bool PrefabSessionContains(const PrefabEditSession& session, PrefabInstanceId id
 // input의 세션 갱신 콜백(replace·forget·user)을 session으로 채운다(PrefabNestedEdit.cpp).
 void PrefabSessionRespawnHooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept;
 
-// 준비한 인스턴스 하나를 next 원형·placement 기록으로 다시 spawn한다(15.29.20절 4–8): 추적 항목을
-// id로 다시 찾고(앞 인스턴스의 다시 spawn이 장부를 옮길 수 있다 — 16.20절, 없으면 StaleHandle) →
-// before 사본 →
-// 인스턴스 Actor·addedRoots 파괴 → Settle → spawn(실패면 S로 되돌림) → rows 가운데 slot 행을 살아
-// 있는 인스턴스로 다시 잇기 → R4 Warning → 갱신 콜백 → 진단 붙이기. nextIssues는 다음 원형 spawn이
-// 성공했을 때만, 되돌리면 S Capture 진단을 붙인다. 오류(failure): before 사본·할당 실패(상태 불변),
-// 파괴·Settle 실패(잃음 — Error 로그), 다음 spawn 오류(되돌린 뒤 그 오류 — 되돌림도 실패하면 잃음).
+// 준비한 인스턴스 하나를 next 원형·placement 기록(레벨 좌표)으로 다시 spawn한다(15.29.20절 4–8):
+// 추적 항목을 id로 다시 찾고(앞 인스턴스의 다시 spawn이 장부를 옮길 수 있다 — 16.20절, 없으면
+// StaleHandle) → before 사본 → 인스턴스 Actor·addedRoots 파괴 → Settle → spawn(실패면 S로 되돌림) →
+// rows 가운데 slot 행을 살아 있는 인스턴스로 다시 잇기 → R4 Warning → 갱신 콜백 → 진단 붙이기.
+// nextIssues는 다음 원형 spawn이 성공했을 때만, 되돌리면 S Capture 진단을 붙인다. 오류(failure):
+// before 사본·할당 실패(상태 불변), 파괴·Settle 실패(잃음 — Error 로그), 다음 spawn 오류(되돌린 뒤
+// 그 오류 — 되돌림도 실패하면 잃음).
 Result<PrefabInstanceId>
 RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& rows, uint32 slot,
                       const PrefabRespawnInput& input, const SharedPtr<const PrefabArchetype>& next,
