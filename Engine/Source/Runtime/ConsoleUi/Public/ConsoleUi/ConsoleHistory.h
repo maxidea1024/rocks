@@ -6,7 +6,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 // 기억하는 콘솔 줄 수다(UE FConsoleHistory — ConsoleManager.cpp 3518행 64).
 inline constexpr usize MaxConsoleHistoryLines = 64;
@@ -27,7 +27,7 @@ inline constexpr uint64 MaxConsoleHistoryFileBytes = 1024 * 1024;
 //   if (auto added = history.Add("render.graph.immediate"); added) { (void)history.Save(); }
 //
 // 수명: allocator는 이 객체보다 오래 산다. 한 스레드(UI 스레드)에서만 쓴다.
-class ConsoleHistory {
+class ROCKS_CONSOLEUI_API ConsoleHistory {
 public:
     explicit ConsoleHistory(Allocator& allocator) noexcept;
 
@@ -72,4 +72,4 @@ private:
     bool unreadable_ = false;
 };
 
-} // namespace rocks::editor
+} // namespace rocks::ui

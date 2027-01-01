@@ -65,7 +65,7 @@ enum class OutputLogLevelFilter : uint8 {
 //   auto ready = log.Value()->Initialize(
 //       {.sink = ringSink, .onCommand = Delegate<void(StringView)>::CreateLambda(Execute)});
 //   if (!ready) { return ready; }
-class ROCKS_TOOLELEMENTS_API OutputLog final : public Element {
+class ROCKS_CONSOLEUI_API OutputLog final : public Element {
     ROCKS_UI_ELEMENT(OutputLog, Element)
 
 public:

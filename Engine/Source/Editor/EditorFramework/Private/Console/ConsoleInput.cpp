@@ -1,14 +1,13 @@
 #include "ConsoleInput.h"
 
-#include "ShellConsole.h"
-
 #include <EditorFramework/EditorFrameworkLog.h>
 
+#include <ConsoleUi/OutputLog.h>
+#include <ConsoleUi/ShellConsole.h>
 #include <Core/Diagnostics/Log.h>
 #include <Base/NumericLimits.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -191,10 +190,10 @@ Result<void> ConsoleInput::BuildInput() noexcept {
         {.listPlacement = ui::MenuPlacement::Above,
          .onKeyPreview =
              Delegate<bool(const ui::KeyEvent&)>::CreateRaw(this, &ConsoleInput::PreviewKey),
-         .onShowingSuggestions =
-             ui::SuggestionTextBox::SuggestionFactory::CreateRaw(console_, &ShellConsole::Suggest),
-         .onShowingHistory =
-             ui::SuggestionTextBox::HistoryFactory::CreateRaw(console_, &ShellConsole::ListHistory),
+         .onShowingSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
+             console_, &ui::ShellConsole::Suggest),
+         .onShowingHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
+             console_, &ui::ShellConsole::ListHistory),
          .onTextCommitted = ui::SuggestionTextBox::CommitHandler::CreateLambda(
              [this](StringView text, ui::TextCommitReason reason) noexcept {
                  if (reason == ui::TextCommitReason::Enter) {

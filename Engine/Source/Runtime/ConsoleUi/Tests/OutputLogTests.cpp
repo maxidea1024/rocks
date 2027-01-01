@@ -1,9 +1,9 @@
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogEvent.h>
 #include <Localization/CodeTextId.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/KeyEvent.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>

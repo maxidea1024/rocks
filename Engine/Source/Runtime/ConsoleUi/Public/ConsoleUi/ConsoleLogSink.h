@@ -5,7 +5,7 @@
 #include <Core/Diagnostics/LogRecord.h>
 #include <Core/Text/String.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 // 콘솔 입력과 그 출력의 로그 분류다(Output Log의 Console 분류).
 inline constexpr LogCategory LogConsole{"Console"};
@@ -19,7 +19,7 @@ inline constexpr LogCategory LogConsole{"Console"};
 //   sink->Hold();
 //   auto result = config.ExecuteConsoleLine(line, sink);
 //   sink->Release(rejected ? LogLevel::Warning : LogLevel::Info);
-class ConsoleLogSink final : public config::ConsoleSink {
+class ROCKS_CONSOLEUI_API ConsoleLogSink final : public config::ConsoleSink {
 public:
     explicit ConsoleLogSink(Allocator& allocator) noexcept : held_(allocator) {
     }
@@ -40,4 +40,4 @@ private:
     bool holding_ = false;
 };
 
-} // namespace rocks::editor
+} // namespace rocks::ui

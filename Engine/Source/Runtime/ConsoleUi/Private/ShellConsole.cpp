@@ -1,12 +1,12 @@
-#include "ShellConsole.h"
+#include <ConsoleUi/ShellConsole.h>
 
-#include <EditorFramework/EditorFrameworkLog.h>
+#include <ConsoleUi/ConsoleUiLog.h>
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 namespace {
 
@@ -39,7 +39,7 @@ config::ConfigContext* ShellConsole::Context() noexcept {
 
 void ShellConsole::EnableHistoryFile(StringView directory) noexcept {
     if (auto loaded = history_.Load(directory); !loaded) {
-        Log::Warning(LogEditorFramework,
+        Log::Warning(LogConsoleUi,
                      "The console history could not be loaded ({Error}); it is kept for this run "
                      "only",
                      ErrorCodeName(loaded.Error()));
@@ -60,7 +60,7 @@ void ShellConsole::Remember(StringView line) noexcept {
     // 줄마다 같은 경고를 되풀이하지 않는다(다시 저장되면 다음 실패를 또 알린다).
     if (!saveFailureReported_) {
         saveFailureReported_ = true;
-        Log::Warning(LogEditorFramework, "The console history could not be saved ({Error})",
+        Log::Warning(LogConsoleUi, "The console history could not be saved ({Error})",
                      ErrorCodeName(kept.Error()));
     }
 }
@@ -112,7 +112,7 @@ void ShellConsole::Suggest(StringView text, Array<String>& out) noexcept {
     }
 
     if (!listed) {
-        Log::Warning(LogEditorFramework, "The console suggestions could not be listed ({Error})",
+        Log::Warning(LogConsoleUi, "The console suggestions could not be listed ({Error})",
                      ErrorCodeName(listed.Error()));
     }
 }
@@ -120,11 +120,11 @@ void ShellConsole::Suggest(StringView text, Array<String>& out) noexcept {
 void ShellConsole::ListHistory(Array<String>& out) const noexcept {
     for (const String& line : history_.Lines()) {
         if (auto added = AppendCopy(line.View(), out); !added) {
-            Log::Warning(LogEditorFramework, "The console history could not be listed ({Error})",
+            Log::Warning(LogConsoleUi, "The console history could not be listed ({Error})",
                          ErrorCodeName(added.Error()));
             return;
         }
     }
 }
 
-} // namespace rocks::editor
+} // namespace rocks::ui

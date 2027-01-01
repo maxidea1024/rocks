@@ -1,8 +1,8 @@
-#include "ConsoleLogSink.h"
+#include <ConsoleUi/ConsoleLogSink.h>
 
 #include <Core/Diagnostics/Log.h>
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 void ConsoleLogSink::WriteLines(StringView text, LogLevel level) noexcept {
     while (!text.IsEmpty()) {
@@ -46,4 +46,4 @@ Result<void> ConsoleLogSink::Write(StringView text) noexcept {
     return held_.TryAppend("\n");
 }
 
-} // namespace rocks::editor
+} // namespace rocks::ui

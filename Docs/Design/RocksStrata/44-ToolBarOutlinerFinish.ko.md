@@ -247,7 +247,7 @@ UE 확인(개정 9):
 - 주 창과 에셋 에디터 창은 같은 `BuildShellStatusBar`를 쓴다.
 - 주 툴바는 지금 높이 40이고 저장 · 추가 · 플레이 사이에 구분선이 있다. 모드 콤보 구분선은 모드 콤보(지형 세션)와 함께 들어온다. UD3a는 높이와 구분선을 self-test로 고정한다.
 
-**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ShellConsole`이 맡는다.
+**2. 콘솔 입력(UD3b).** 새 요소 `ConsoleInput`(EditorFramework `Console/`)이다. 실행·제안·이력은 셸에 하나인 `ShellConsole`이 맡는다. `ShellConsole`·`ConsoleHistory`·`ConsoleLogSink`는 2027-01-01에 Runtime 모듈 `ConsoleUi`로 옮겼다([게임 안 콘솔](../GameConsole.ko.md) 2장).
 - 모양: [아이콘 16 + "Cmd" 콤보][입력 상자]다. 입력 상자는 `SuggestionTextBox`를 그대로 쓰고 폭은 300–600이다. 제안 목록은 위로 연다(`SuggestionTextBox::Args`에 자리 칸을 더한다).
 - 실행기는 "Cmd" 하나다. 콤보 메뉴에는 체크된 "Cmd" 한 줄이 있다(UE와 같다). Sparks 실행기는 REPL이 생기면 더한다.
 - 실행: Tryout이 돌면 그 세션의 `ConfigContext`, 아니면 셸의 `ConfigContext`에 `ExecuteConsoleLine`을 부른다. 입력한 줄은 `Cmd: <줄>`로, 출력은 줄마다 `LogConsole` Info로 남긴다. 거부한 줄은 Warning이다. 셸의 `ConfigContext`가 없으면 구획을 두지 않는다.

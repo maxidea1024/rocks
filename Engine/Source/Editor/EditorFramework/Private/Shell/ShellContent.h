@@ -21,13 +21,13 @@ namespace rocks::ui {
 class NotificationList;
 class OutputLog;
 class Overlay;
+class ShellConsole;
 class TextShaper;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
-class ShellConsole;
 class ShellExtensions;
 
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
@@ -88,7 +88,7 @@ struct ShellOutputLog {
     SharedPtr<ui::TextShaper> shaper;
     WeakPtr<ui::OutputLog> view;
     // 독 탭 입력 줄이 쓰는 콘솔이다(null이거나 쓸 수 없으면 입력 줄이 없다 — 44.4.3 2).
-    ShellConsole* console = nullptr;
+    ui::ShellConsole* console = nullptr;
     // 행 메뉴에 ShellOutputLogContextMenuName을 더한다(null이면 기본 항목만 있다).
     MenuRegistry* menus = nullptr;
 };

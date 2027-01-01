@@ -27,6 +27,7 @@
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
@@ -36,7 +37,6 @@
 #include <Platform/Path.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>

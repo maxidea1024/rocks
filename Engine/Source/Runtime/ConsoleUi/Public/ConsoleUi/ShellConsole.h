@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ConsoleHistory.h"
-#include "ConsoleLogSink.h"
+#include <ConsoleUi/ConsoleHistory.h>
+#include <ConsoleUi/ConsoleLogSink.h>
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -12,7 +12,7 @@ class ConfigContext;
 
 } // namespace rocks::config
 
-namespace rocks::editor {
+namespace rocks::ui {
 
 // 한 번에 보이는 제안 수의 상한이다(행을 모두 만들므로 이름 수천 개를 한꺼번에 펼치지 않는다).
 inline constexpr usize MaxConsoleSuggestions = 100;
@@ -31,7 +31,7 @@ inline constexpr usize MaxConsoleSuggestions = 100;
 //
 // 수명: allocator·settings·tryout이 가리키는 것은 이 객체보다 오래 산다. 입력 줄은 이 객체보다 먼저
 // 사라진다. 설정 문맥의 소유 스레드(UI 스레드) 전용이다.
-class ShellConsole {
+class ROCKS_CONSOLEUI_API ShellConsole {
 public:
     using TryoutSettings = Delegate<config::ConfigContext*()>;
 
@@ -77,4 +77,4 @@ private:
     bool saveFailureReported_ = false;
 };
 
-} // namespace rocks::editor
+} // namespace rocks::ui
