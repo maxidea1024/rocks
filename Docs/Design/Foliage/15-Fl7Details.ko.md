@@ -24,7 +24,7 @@
 |---|---|
 | `points` | `position`(cm), `radius`(cm), `lengthFromRoot`(뿌리부터 가지를 따라 잰 길이), `lengthFromSeed`, `budNumber` |
 | `growth` | `directions`(끝눈, 곁눈, 밝은 쪽, 덜 밝은 쪽, 안내 곡선, 위), `hormones`(끝눈, 곁눈, 곁눈 억제, 뿌리, 에틸렌, 시토키닌), `light`(받은 양, 자원, 가지, 충돌), `development`(세대, 눈 나이, 가지 나이, 나이 쇠퇴, 빛 쇠퇴, 상대 나이), `meristem` 다섯 값, `status` 열 값, `seedRadius`, `seedRadiusRatio` |
-| `branches` | `number`, `parentNumber`(줄기는 0), `plantNumber`, `generation`(줄기는 1, 자식은 부모보다 크다), `points`(뿌리 쪽부터의 점 번호) |
+| `branches` | `number`, `parentNumber`(줄기는 0), `plantNumber`, `generation`(줄기는 1, 자식은 부모보다 크다), `plantAge`(자란 해의 수, 줄기만), `key`(계보의 키, 16.3절), `points`(뿌리 쪽부터의 점 번호) |
 
 `growth`는 비었거나 `points`와 길이가 같다. 씨앗 노드, 성장, 메시와 그림에서 뽑기(FL11, UE `PVAttributesHelper.cpp`처럼 모양에서 계산한다)가 모두 채운다. 비는 것은 손으로 만든 뼈대뿐이다. 필요한 노드는 15.4절의 표에 적고, 없으면 그 노드가 오류를 낸다. 잎, 본, 줄기 단면의 표는 FL9에서, 식물 전체의 값(잎차례, 잎 성장, 떨어짐, 곁눈 길이)은 FL8에서 더한다.
 
@@ -37,7 +37,7 @@
 | 번호 | 규칙 |
 |---|---|
 | PS1 | 모든 값이 유한하다. `radius`와 길이는 0 이상이다 |
-| PS2 | 가지 번호와 눈 번호는 1 이상이고 겹치지 않는다 |
+| PS2 | 가지 번호와 눈 번호는 1 이상이고 겹치지 않는다. 뼈대의 `nextBudNumber`와 `nextBranchNumber`는 쓴 번호보다 크다 |
 | PS3 | 가지마다 점이 하나 이상이고, 부모는 있는 가지이며 돌고 도는 일이 없다. 식물 번호는 부모와 같고 세대는 부모보다 크다 |
 | PS4 | 줄기가 아닌 가지의 첫 점은 부모의 점 가운데 하나다(붙은 점. 부모의 첫 점이어도 된다). 나머지 점은 그 가지만의 것이다 |
 | PS5 | 어느 가지에도 들지 않은 점은 없다 |
