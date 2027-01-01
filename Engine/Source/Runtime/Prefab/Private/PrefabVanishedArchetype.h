@@ -28,7 +28,7 @@ Result<bool> HasVanishedPrefabNodes(TypeRegistry& types, const PrefabArchetype& 
 //
 // 오류(failure 진단): null 원형·Editor 구성이 아님 InvalidArgument(Error 로그), 펼치기의 오류
 // (ResolvePrefabResolveInput과 같다), 할당 실패.
-ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+Result<SharedPtr<const PrefabArchetype>>
 RefreshVanishedPrefabArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
                                const SharedPtr<const PrefabArchetype>& source,
                                const SharedPtr<const PrefabArchetype>& layeredBase,
