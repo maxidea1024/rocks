@@ -57,7 +57,12 @@ struct HlodGridSettings {
 
 사용자 격자가 없으면 자동 격자의 값은 G × 2^(n + 1)이다. 앞 단계를 보고 정하는 것은, 앞 단계에 큰 사용자 격자를 두었을 때 다음 단계의 범위가 그보다 좁아지지 않게 하기 위해서다.
 
-두 경우 모두 `origin`과 `is2D`는 G와 같고, `blockOnSlowStreaming`은 거짓, `clientOnlyVisible`은 참이다. 사용자 격자가 없을 때 UE의 기본 설정과 같은 값이다(`ENG/Private/WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.cpp:278-303`). 다른 점은 UE가 층마다 격자를 미리 만들어 두는 데 비해 자동 격자는 굽는 때에 정한다는 것이다. 층을 새로 만들 때마다 레벨 설정을 고치지 않아도 된다.
+두 경우 모두 `origin`과 `is2D`는 G와 같고, `blockOnSlowStreaming`은 거짓, `clientOnlyVisible`은 참이다. 사용자 격자가 없을 때 셀 크기, 로드 범위, `priority`와 이 두 값은 UE의 기본 설정과 같다(`ENG/Private/WorldPartition/RuntimeHashSet/WorldPartitionRuntimeHashSet.cpp:278-303`). 다른 점은 둘이다.
+
+- UE의 갓 만든 기본 설정은 주 격자가 2D여도 HLOD 격자가 3D다. 주 격자의 `bIs2D`와 `Origin`은 편집기에서 설정을 고칠 때 비로소 옮겨진다(같은 폴더 `RuntimePartitionLHGrid.cpp:158-173`). Rocks는 늘 G를 따른다.
+- UE는 층마다 격자를 미리 만들어 두고, 자동 격자는 굽는 때에 정한다. 층을 새로 만들 때마다 레벨 설정을 고치지 않아도 된다.
+
+소스 격자의 이름은 늘 정해진 이름으로 바꾼 뒤 견준다. 빈 `sourceGrid`는 주 격자의 이름이고, 이름이 빈 주 격자는 `Main`이다(`DefaultStreamingGridName`). 적힌 대로 견주면 빈 값과 `Main`이 다른 격자로 보여, 겹친 이름을 놓치고 셀 이름이 겹친 맵은 스트리밍이 통째로 실패한다.
 
 저장 검사(`ValidateLevelForSave`)가 막는 것: 이름이 비었거나 `:`이 든 것, `Hlod<숫자>` 꼴이거나 같은 소스 격자 안에서 겹친 이름, 없는 소스 격자, 한 소스 격자에서 같은 층을 둘이 가짐, 1보다 작은 크기와 범위. 보통 격자의 이름에도 `:`을 막는다.
 
