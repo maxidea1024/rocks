@@ -12,6 +12,7 @@
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GpuPageAllocator.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/PresentTimeline.h>
 #include <Graphics/SamplerTableCache.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -1139,8 +1140,9 @@ private:
     // 파이프라인 slot 표의 root signature다(ShaderSystem 7.2절 4항 — 파이프라인 layout마다 하나를
     // 캐시한다). 같은 (단계, 범위 종류, register) 목록이면 같은 객체를 돌려준다. 호출자는 gate_를
     // 잡고 있어야 한다.
-    // slot 표의 root 배치(9.11절 5항)와 그 root signature다(캐시). 실패: 예산 계획 실패
-    // InvalidArgument, 직렬화·생성 실패 DependencyFailed.
+    // slot 표의 root 배치(9.11절 5항)와 그 root signature다(캐시). 캐시에 없으면 만드는 동안
+    // 잠금을 놓았다가 다시 쥐므로, 부르는 쪽은 테이블에서 찾은 포인터를 이 호출 너머로 쓰지
+    // 않는다. 실패: 예산 계획 실패 InvalidArgument, 직렬화·생성 실패 DependencyFailed.
     Result<ComRef<ID3D12RootSignature>> RootSignatureFor(const PipelineSlots& slots, bool compute,
                                                          uint32 drawConstantBytes,
                                                          RootLayout& layout) noexcept;
@@ -1631,6 +1633,8 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·업로드 기록·회수 목록을 만지는 모든
     // 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
+    uint32 pipelineCompiles_ = 0;
     SlotArray<ReadbackRecord> readbacks_;
     UploadRingAllocator ring_;
     ComRef<ID3D12Resource> ringBuffer_;

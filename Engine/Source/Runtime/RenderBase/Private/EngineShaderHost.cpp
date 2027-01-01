@@ -474,11 +474,12 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
 
     // 2. 프레임 경계의 교체(옛 집합 cache 항목 회수·Retire)와 팩의 셰이더 항목 다시 찾기.
     const uint64 rejections = slot_.Rejections();
+    const ShaderSet* previous = slot_.Current();
     const bool swapped = slot_.ApplyPending(cache);
     if (swapped) {
-        // 도우미 파이프라인이 옛 집합의 lease를 쥐고 있다.
-        if (utilityPipelines_) {
-            utilityPipelines_->Clear();
+        // 옛 집합은 slot_의 회수 대기 목록에 아직 살아 있다.
+        if (utilityPipelines_ && previous != nullptr) {
+            utilityPipelines_->ReplaceSet(*previous, *slot_.Current());
         }
 
         utilityFailures_.Clear();

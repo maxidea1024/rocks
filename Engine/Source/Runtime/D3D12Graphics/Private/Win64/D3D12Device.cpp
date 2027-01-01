@@ -35,6 +35,12 @@ D3D12Device::~D3D12Device() {
     if (!ownership_.IsOwner() && !ownership_.Acquire()) {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
+
+    {
+        platform::LockGuard lock(gate_);
+        ROCKS_ASSERT(pipelineCompiles_ == 0);
+    }
+
     // 표시 스레드는 graphics fence를 기다리므로 관찰 스레드보다 먼저 끝낸다.
     for (SwapChainRecord& record : swapChains_) {
         record.presenter.Reset();

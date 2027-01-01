@@ -25571,7 +25571,7 @@ void RunProjectSwapScene(graphics::Device& device, Allocator& allocator,
     bool ok = true;
     for (uint64 index = 0; ok && index < ProjectSwapFrameCount; ++index) {
         const uint64 frame = FirstFrame + index;
-        // 프레임 첫머리 교체다(RendererLaneScenes::SetProjectShaders와 같은 순서).
+        // 프레임 첫머리 교체다(RendererLaneScenes::FollowShaders와 같은 순서).
         if (index == 1) {
             ok = gpu.ReplaceProjectShaders(cache, nullptr).IsOk() &&
                  !gpu.MaterialContextInstalled() && projectShaders.LeaseCount() == leasesBefore;
@@ -25814,7 +25814,7 @@ void RunEngineSwapScene(graphics::Device& device, Allocator& allocator,
     bool ok = true;
     for (uint64 index = 0; ok && index < EngineSwapFrameCount; ++index) {
         const uint64 frame = FirstFrame + index;
-        // 프레임 첫머리 교체다(RendererLaneScenes::SetEngineShaders와 같은 자리). 둘째 프레임은
+        // 프레임 첫머리 교체다(RendererLaneScenes::FollowShaders와 같은 자리). 둘째 프레임은
         // 호스트 교체처럼 옛 집합을 Retire한다(옛 집합 항목은 NotReady가 된다).
         if (index == 1) {
             ok = gpu.ReplaceEngineShaders(cache, second).IsOk() && first.LeaseCount() == 0 &&

@@ -22,7 +22,7 @@
 
 - **내용.** 셰이더 라이브러리(셰이더 시스템 12.2절)에서 연 항목마다: 키(셰이더 타입, 정점 입력 타입, 퍼뮤테이션 ID, 단계 — 셰이더 시스템 12.2절 키에 SX4의 정점 입력 타입을 더한 것), 코드 참조, 정규화 바인딩 layout(`ShaderBindingLayout`, 셰이더 시스템 7.2절 3항), 파라미터 레이아웃 서명, 파라미터 바인딩 지도(9.3절), 장치 셰이더 자리.
 - **표현.** UE frozen memory image를 들이지 않는다. 정규화 표는 Core Archive·Record로 읽는다. memory image의 이득에 대한 Epic의 설계 근거는 확인하지 못했고(미확인), 로드 비용이 문제가 되면 측정 M3로 다시 본다.
-- **수명.** 셰이더 집합은 `DeviceResourceOwner`다. 쓰는 쪽(파이프라인 캐시 항목, 기록 packet)은 집합의 lease를 잡는다. `Retire`된 집합은 새 lease와 새 장치 셰이더 생성을 막는다.
+- **수명.** 셰이더 집합은 `DeviceResourceOwner`다. 쓰는 쪽(기록 packet, 파이프라인을 만드는 동안의 캐시)은 집합의 lease를 잡는다. `Retire`된 집합은 새 lease와 새 장치 셰이더 생성을 막는다.
 - **장치 셰이더 생성.** 처음 쓸 때 만든다. 만드는 스레드는 GX11 규칙을 따른다: 스레드 안전 생성 backend는 요청한 스레드에서, OpenGL ES는 렌더 lane 작업으로. 경쟁 시 생성이 두 번 일어날 수 있으나 게시는 한 번이고 진 쪽은 `Retire`한다(UE와 같다, `ShaderResource.cpp:579–657`). 만든 뒤 코드 바이트를 놓는다. 로드 때 일괄 생성 선택을 콘솔 설정으로 두며 병렬 일괄 생성은 CP2를 쓴다.
 - **런타임 확인 기능(개정 16).** 셰이더 시스템 7.2절 7항의 런타임 확인 기능(`vertexViewportLayerOutput`)을 요구하는 셰이더는 라이브러리 항목에 그 기능 비트가 있다(셰이더 시스템 12.2절). 셰이더 집합은 장치 셰이더를 만들기 전에 이 비트를 `DeviceCaps.features`와 대조하고, 없으면 만들지 않고 `Unsupported`를 돌려준다. 그 셰이더를 쓰는 파이프라인 캐시 항목도 만들지 않는다. 완결성 검사(아래)는 장치와 무관하게 그 항목이 라이브러리에 있는지 본다(쿠킹은 형식 기준이다). 호출자는 능력을 먼저 확인해 대체 경로를 고른다.
 - **엔진 셰이더 집합과 완결성 검사.** 렌더 lane 시작 단계(5.5절)에서 엔진 셰이더 집합을 연다(엔진 호스트 연결은 9.12절). 형식마다 공급 경로가 둘이다.
@@ -110,23 +110,24 @@
 
 ### 9.7 파이프라인 캐시
 
-- 파이프라인 객체는 셰이더(VS·PS 또는 CS), 정점 배치, 래스터·깊이·블렌드 상태, 렌더 타깃 형식·샘플 수, 기본도형 종류를 담는다. 키는 그 내용과 셰이더 집합 epoch이며 계획 14.1절 PSO 캐시 키 항목(셰이더 hash·root signature·형식·샘플 수)을 포함한다. 키 hash는 Core `Core/Hash/TypeHash.h`, 디스크에 남기는 키는 SHA-256을 쓴다(공용 기능 중복 금지). root signature 캐시(셰이더 시스템 7.2절 4항)와 같은 계층에 둔다.
-- 항목은 셰이더 집합의 lease를 잡는다. 집합이 `Retire`되면 그 집합 epoch의 항목도 함께 `Retire`한다.
+- 파이프라인 객체는 셰이더(VS·PS 또는 CS), 정점 배치, 래스터·깊이·블렌드 상태, 렌더 타깃 형식·샘플 수, 기본도형 종류를 담는다. 키는 그 내용이고 셰이더는 코드의 hash(`ContentHash`)로 적는다. 바인딩 배치는 그 hash가 덮으므로 계획 14.1절 PSO 캐시 키 항목(셰이더 hash·root signature·형식·샘플 수)이 모두 들어간다. 디스크에 남기는 키도 `ContentHash`를 쓴다(공용 기능 중복 금지). root signature 캐시(셰이더 시스템 7.2절 4항)와 같은 계층에 둔다.
+- 집합의 lease는 파이프라인을 만드는 동안만 잡는다. 항목은 자기를 쓰는 집합의 epoch를 적어 두고, 쓰는 집합이 없어지면 `Retire`한다. 집합을 바꿀 때(`ReplaceSet`) 새 집합에 코드가 같은 항목은 남긴다.
+- 드라이버가 컴파일하는 동안 캐시와 장치의 잠금을 놓는다. 같은 키를 여러 스레드가 청하면 하나만 만들고 나머지는 기다린다. 장치가 거절한 키는 기억해 다시 만들지 않는다. 상태와 규칙은 [PipelinePrewarm 5장](../PipelinePrewarm.ko.md)이 정한다.
 - UE는 이 캐시를 RHI 모듈에 둔다(`RHI/Public/PipelineStateCache.h`). Rocks는 RenderBase에 둔다: Graphics는 만들기만 하고, 캐시·수명·통계는 렌더 쪽 일이다.
 - `PipelineDesc`의 원문 경로는 SH2에서 없어진다(셰이더 시스템 결정 9).
 - compute 파이프라인(CS 항목·그리기별 상수 크기·slot 이름 표)도 같은 캐시가 받는다(개정 36, 4.4절 "GX3·GX4 compute 연결 설계" (1)).
-- 후속: 비동기 미리 준비(`PipelinePrewarm`, 정점 입력 타입의 정적 배치를 쓴다, 10.2절), 사용 기록 파일과 시작 precompile, 드라이버 캐시 연계.
+- 비동기 미리 준비, 사용 기록 파일과 시작 precompile, 드라이버 캐시 연계는 [PipelinePrewarm](../PipelinePrewarm.ko.md)의 남은 단계다.
 
 ### 9.8 셰이더 교체
 
 셰이더 시스템 SH4(감시 재컴파일·PSO 교체)와 계획 14.1절 "hot reload 실패 시 이전 검증 버전 유지"를 받는 규칙이다.
 - 새 셰이더는 새 셰이더 집합(새 epoch)으로 연다. 완결성·서명 검사를 통과해야 교체 후보가 된다.
-- 교체는 프레임 경계의 lane 작업이다. 이전 집합은 `Retire`되고, 진행 중 프레임은 이전 집합 lease로 끝까지 그린다. 파이프라인 캐시 항목은 epoch 키 때문에 섞이지 않는다.
+- 교체는 프레임 경계의 lane 작업이다. 이전 집합은 `Retire`되고, 진행 중 프레임은 이전 집합 lease로 끝까지 그린다. 파이프라인 캐시의 키는 코드의 내용이므로 옛 집합과 새 집합의 항목이 섞이지 않고, 코드가 같은 것은 함께 쓴다.
 - 검사가 실패하면 이전 집합을 유지하고 진단을 낸다.
 - **구현 설계(개정 40, 18.3절 RR8).** RenderBase `ShaderSetSlot`(`RenderBase/ShaderSetSlot.h`)이 한 종류(엔진·묶음)의 현재 집합과 교체 후보를 가진다. UE는 셰이더 맵을 새로 만들어 끼우고 옛 맵은 참조가 사라질 때 지운다(재컴파일 뒤 `FShaderMapBase` 교체). Rocks는 그 시점을 lease와 프레임 경계로 명시한다.
   - `Install(set)`: 첫 집합. `Ready`가 아니면 거부(`DependencyFailed`)하고 비어 있다.
   - `Propose(set)`: 후보를 받는다(어느 스레드에서나 — SH4 감시 재컴파일이 부른다). 이미 후보가 있으면 옛 후보를 버린다(마지막 것이 이긴다). `Failed`면 바로 거부하고 현재를 유지한다(거부 수·영어 진단).
-  - `ApplyPending(cache)`: 프레임 경계의 렌더 lane 작업에서 부른다(프레임 packet 작업 맨 앞). 후보가 `WaitingForProvider`면 다음 경계로 미룬다. `Ready`면 교체한다: 옛 집합의 캐시 항목을 `PipelineCache::RetireSet`, 옛 집합 `Retire`, 새 집합이 현재가 된다(epoch가 다르므로 캐시 항목이 섞이지 않는다). `Failed`면 버리고 현재를 유지한다. 돌려주는 값은 교체했는지다.
+  - `ApplyPending(cache)`: 프레임 경계의 렌더 lane 작업에서 부른다(프레임 packet 작업 맨 앞). 후보가 `WaitingForProvider`면 다음 경계로 미룬다. `Ready`면 교체한다: 캐시에 `PipelineCache::ReplaceSet(옛 집합, 새 집합)`, 옛 집합 `Retire`, 새 집합이 현재가 된다. `Failed`면 버리고 현재를 유지한다. 돌려주는 값은 교체했는지다.
   - `CollectRetired()`: Retire한 옛 집합 가운데 lease가 0인 것을 파괴한다(진행 중 프레임의 기록 packet·그래프가 잡은 lease가 풀린 뒤). 종료 4단계(5.5절)는 `Shutdown`이 현재 집합까지 Retire하고 lease가 남으면 `Busy`다(closure 실패 — 강제 해제하지 않는다).
   - 통계: 교체 수·거부 수·대기 중인 옛 집합 수.
   - **구현(2026-11-25, 개정 44).** `RenderBase/ShaderSetSlot.h`(`ShaderSetSlot` — `Install`·`Propose`·`ApplyPending`·`CollectRetired`·`Shutdown`, 통계 `Swaps`·`Rejections`·`RetiredCount`·`LastRejection`). 집합은 `UniquePtr<ShaderSet>`으로 넘긴다. 스펙과 다르게 정한 것: 공급 대기 후보를 버릴 때(새 후보가 오거나 종료) 그 공급이 끝날 때까지 기다린다(`WaitUntilSettled` — 공급자가 파괴된 집합에 `CompleteProvision`을 부르지 않게). 시험 `ShaderSetSlot_SwapsAtFrameBoundaryAndKeepsTheCurrentOnFailure`(첫 집합 null·실패·중복 거부, 실패 후보의 거부와 현재 유지, lease를 잡은 채 교체 — 옛 집합의 캐시 항목 0·Retired·새 lease 거부·회수 대기, 새 epoch 캐시 미적중, lease가 풀린 뒤 파괴, 종료의 Busy와 성공, 마지막 후보 우선)·`ShaderSetSlot_DefersWaitingCandidatesAndRejectsFailedProvision`(공급 대기 후보는 미루고 공급 완료 뒤 교체, 공급 실패 후보는 적용 때 버리고 현재 유지). 감시 재컴파일(SH4)이 `Propose`를 부르는 연결은 SH4에서 한다.

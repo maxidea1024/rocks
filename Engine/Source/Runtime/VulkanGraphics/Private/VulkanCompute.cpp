@@ -38,9 +38,11 @@ VulkanDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
         return Result<PipelineHandle>::Failure(failed.Error());
     }
 
-    auto reserved = ReserveRetireCapacity(1);
-    if (!reserved) {
-        return Result<PipelineHandle>::Failure(reserved.Error());
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> shaderHold = shaders_.Share(desc.computeShader);
+    char entry[64] = {};
+    if (auto found = ShaderEntryPoint(*shader, entry); !found) {
+        return Result<PipelineHandle>::Failure(found.Error());
     }
 
     PipelineRecord record;
@@ -51,26 +53,36 @@ VulkanDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
         return Result<PipelineHandle>::Failure(layout.Error());
     }
 
-    char entry[64] = {};
-    auto module = CreateShaderModule(*shader, entry);
-    if (!module) {
-        DestroyPipelineLayout(record);
-        return Result<PipelineHandle>::Failure(module.Error());
-    }
-
     VkComputePipelineCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    info.stage.module = module.Value();
     info.stage.pName = entry;
     info.layout = record.layout;
-    const VkResult result = functions_.vkCreateComputePipelines(device_, pipelineCache_, 1, &info,
-                                                                nullptr, &record.pipeline);
-    functions_.vkDestroyShaderModule(device_, module.Value(), nullptr);
+    const char* step = "vkCreateShaderModule";
+    VkResult result = VK_SUCCESS;
+    {
+        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        result = CreateShaderModule(*shader, info.stage.module);
+        if (result == VK_SUCCESS) {
+            step = "vkCreateComputePipelines";
+            result = functions_.vkCreateComputePipelines(device_, pipelineCache_, 1, &info, nullptr,
+                                                         &record.pipeline);
+        }
+
+        // 만들지 못한 module은 VK_NULL_HANDLE이고 지우기가 무시한다.
+        functions_.vkDestroyShaderModule(device_, info.stage.module, nullptr);
+    }
+
     if (result != VK_SUCCESS) {
         DestroyPipelineLayout(record);
-        return FailWith<PipelineHandle>("vkCreateComputePipelines", result);
+        return FailWith<PipelineHandle>(step, result);
+    }
+
+    if (auto reserved = ReserveRetireCapacity(1); !reserved) {
+        functions_.vkDestroyPipeline(device_, record.pipeline, nullptr);
+        DestroyPipelineLayout(record);
+        return Result<PipelineHandle>::Failure(reserved.Error());
     }
 
     const VkPipeline pipeline = record.pipeline;

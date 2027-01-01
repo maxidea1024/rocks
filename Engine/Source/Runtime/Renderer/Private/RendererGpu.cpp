@@ -1008,18 +1008,20 @@ Result<void> RendererGpu::ReplaceEngineShaders(PipelineCache& cache, ShaderSet& 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 옛 집합의 cache 항목을 회수한다(호스트 교체가 이미 했으면 빈 일 — 옛 집합은 아직 lease로
-    // 살아 있다).
-    if (shaders_ != &shaders) {
-        cache.RetireSet(*shaders_);
-    }
-
+    const ShaderSet* previous = shaders_;
     if (auto opened = OpenEngineShaders(shaders, *slots_); !opened) {
         Log::Error(LogRenderer,
                    "Renderer could not open the new engine shader set (epoch {Epoch}): {Error}; "
                    "the current one stays",
                    shaders.Epoch(), ErrorCodeName(opened.Error()));
         return opened;
+    }
+
+    // 새 집합에 같은 코드가 없는 cache 항목을 회수한다(호스트 교체가 이미 했으면 빈 일). 열지
+    // 못하면 지금 집합의 파이프라인을 계속 쓰므로 연 뒤에 한다. 옛 집합을 파괴하는 것도 이 lane이라
+    // 아직 살아 있다.
+    if (previous != &shaders) {
+        cache.ReplaceSet(*previous, shaders);
     }
 
     for (UniquePtr<MaterialGpu>& material : materials_) {
@@ -2264,7 +2266,13 @@ Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
     }
 
     if (project_ != nullptr) {
-        cache.RetireSet(*project_);
+        // 새 집합에도 있는 머티리얼의 파이프라인은 그대로 쓴다.
+        if (projectShaders != nullptr) {
+            cache.ReplaceSet(*project_, *projectShaders);
+        } else {
+            cache.RetireSet(*project_);
+        }
+
         project_->ReleaseLease();
     }
 

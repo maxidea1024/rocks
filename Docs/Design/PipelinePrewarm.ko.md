@@ -1,6 +1,6 @@
 # 파이프라인 미리 준비(PipelinePrewarm) 설계
 
-기준일: 2027-01-01, 개정 2(PPW1 세부). PPW1을 구현하는 중이다. 구현은 렌더 세션이 맡는다.
+기준일: 2027-01-01, 개정 3(PPW2 구현). PPW1과 PPW2를 구현했다(실제 GPU 실행은 묶음 빌드에서 한다). 구현은 렌더 세션이 맡는다.
 
 처음 그리는 파이프라인을 드라이버가 컴파일하는 동안 프레임이 멈추는 문제를 없앤다. [RenderBase 9.7절](RenderBase/09-ShaderRuntime.ko.md)이 후속으로 남긴 `PipelinePrewarm`, 사용 기록 파일, 드라이버 캐시 연계를 이 문서가 정한다.
 
@@ -84,7 +84,7 @@ Metal 장치 안의 화면 형식 변형(`MetalResources.mm` `PipelineStateFor`,
 
 | 값 | 뜻 |
 |---|---|
-| `created[원인]`, `failed` | 만든 수와 실패한 수. 실패를 담지 않는 지금은 매 프레임 는다(5.2절에서 고친다) |
+| `created[원인]`, `failed` | 만든 수와 실패한 수. 캐시는 거절된 것을 기억하므로(5.2절) 한 번만 센다 |
 | `driverNanoseconds`, `driverNanosecondsMax` | 드라이버 시간의 합과 최댓값 |
 | `blockedNanoseconds`, `blockedNanosecondsMax` | 렌더 lane이 막힌 시간의 합과 최댓값 |
 | `hitches` | 한도를 넘게 막힌 수 |
@@ -125,24 +125,24 @@ lane 렌더러(`SceneLaneRenderer`, `UiLaneRenderer`, 미리보기, Sandbox 화�
 
 | 단계 | 장치 잠금 | 하는 일 |
 |---|---|---|
-| 준비 | 쥔다 | 검사, 셰이더 찾기와 붙잡기, slot 풀기, root signature·render pass 찾기 |
-| 컴파일 | **놓는다** | 네이티브 생성 함수들. backend마다 하나 이상이다. 준비에서 찾지 못한 root signature·set layout·shader module 만들기도 여기서 한다 |
-| 게시 | 쥔다 | 회수 용량 확보, 파이프라인 테이블에 넣기, 실패 문구 |
+| 준비 | 쥔다 | 검사, 셰이더 찾기와 붙잡기, slot 풀기, root signature·render pass 찾기. Vulkan의 set layout은 드라이버 컴파일이 없어 여기서 만든다 |
+| 컴파일 | **놓는다** | 네이티브 생성 함수들. backend마다 하나 이상이다. 준비에서 찾지 못한 root signature와 shader module 만들기도 여기서 한다 |
+| 게시 | 쥔다 | 파이프라인 테이블에 넣기, 실패 문구 |
 
-컴파일 단계에서 만든 root signature와 layout은 게시 때 다시 찾는다. 다른 스레드가 먼저 넣었으면 그것을 쓰고 자기 것은 버린다.
+잠금은 `Graphics/PipelineCompileScope.h`가 놓고 다시 쥔다. 컴파일 단계에서 만든 root signature는 게시 때 다시 찾는다. 다른 스레드가 먼저 넣었으면 그것을 쓰고 자기 것은 버린다.
 
 지켜야 할 것:
-- **셰이더 코드의 수명(PPD1).** 지금 `DeviceShaderTable::Retire`는 코드를 바로 지우고, 테이블이 커지면 원소 주소도 바뀐다(`Graphics/Public/Graphics/ShaderBindings.h`, `SlotArray` 계약). 잠금을 놓고 `DeviceShaderCode*`를 쓰면 해제된 메모리를 읽는다. 테이블은 `SharedPtr<const DeviceShaderCode>`를 담고, 준비 단계가 사본을 잡아 컴파일이 끝날 때까지 둔다.
-- **네이티브 객체의 수명.** root signature는 `ComRef` 사본으로, Vulkan layout은 record가 소유한 값으로 잡는다. render pass 캐시는 장치가 사는 동안 지우지 않는다는 조건을 확인하고, 지우는 경로가 있으면 같은 방식으로 붙잡는다.
-- **실패 문구.** `LastError()`는 장치 하나에 하나다. 작업 스레드의 실패가 렌더 lane의 문구를 덮지 않게, 작업 스레드 경로는 문구를 호출자가 준 `PipelineFailure`(오류 코드와 고정 길이 영어 문구)에 쓰고 `LastError()`를 건드리지 않는다.
+- **셰이더 코드의 수명(PPD1).** `DeviceShaderTable::Retire`는 코드를 바로 지우고, 테이블이 커지면 원소 주소도 바뀐다. 잠금을 놓고 `DeviceShaderCode*`를 쓰면 해제된 메모리를 읽는다. 테이블은 `SharedPtr<const DeviceShaderCode>`를 담고, 준비 단계가 `DeviceShaderTable::Share`로 사본을 잡아 컴파일이 끝날 때까지 둔다.
+- **네이티브 객체의 수명.** root signature는 `ComRef` 사본으로, Vulkan layout은 record가 소유한 값으로 잡는다. render pass 캐시는 장치가 사는 동안 지우지 않는다(지우는 경로가 없는 것을 확인했다).
+- **실패 문구.** `LastError()`는 장치 하나에 하나다. 작업 스레드의 실패가 렌더 lane의 문구를 덮지 않게, 작업 스레드 경로는 문구를 호출자가 준 `PipelineFailure`(오류 코드와 고정 길이 영어 문구)에 쓰고 `LastError()`를 건드리지 않는다. 작업 스레드가 생기는 PPW3에서 나눈다. PPW2까지는 모든 실패가 잠금을 다시 쥔 뒤 `LastError()`에 적힌다.
 - **회수는 소유 스레드에서만 한다.** D3D12의 `Retire(PipelineHandle)`은 소유 스레드가 아니면 아무 말 없이 돌아온다(`D3D12Resources.cpp`). 작업 스레드가 부르면 파이프라인이 샌다.
 - **장치 소멸.** 컴파일 중인 호출이 있으면 장치를 지울 수 없다. 5.4절의 종료 순서가 보장하고, 장치 소멸자는 진행 수가 0인지 단언한다.
 
-같은 규칙을 D3D12·Vulkan·Metal·D3D11에 적용한다. OpenGL ES는 소유 스레드에서만 만들 수 있으므로(`concurrentResourceCreation` 거짓) 스레드 규칙을 바꾸지 않는다. 확장으로 완료를 물으려면 링크 시작과 완료 확인을 나누어야 한다(PPW8). 지금은 링크 직후 `GL_LINK_STATUS`를 물어 끝날 때까지 기다린다(`GlesDevice.cpp`).
+같은 규칙을 D3D12·Vulkan·D3D11에 적용했다. Metal은 PPW8에서 한다. OpenGL ES는 소유 스레드에서만 만들 수 있으므로(`concurrentResourceCreation` 거짓) 스레드 규칙을 바꾸지 않는다. 확장으로 완료를 물으려면 링크 시작과 완료 확인을 나누어야 한다(PPW8). 지금은 링크 직후 `GL_LINK_STATUS`를 물어 끝날 때까지 기다린다(`GlesDevice.cpp`).
 
 ### 5.2 캐시 항목의 상태와 키
 
-**키는 코드 내용으로 만든다(PPD7).** 지금 키에는 집합의 epoch와 항목 번호가 들어가서, 머티리얼 하나를 컴파일해 `Project` 집합이 바뀌면 모든 파이프라인을 다시 만든다. 둘을 `ShaderLibraryView::CodeHash`로 바꾼다. 셰이더 반사 정보가 코드만으로 정해지지 않으면 그 hash도 키에 넣는다.
+**키는 코드 내용으로 만든다(PPD7).** 집합의 epoch와 항목 번호가 키에 들어가면, 머티리얼 하나를 컴파일해 `Project` 집합이 바뀔 때 모든 파이프라인을 다시 만든다. 그래서 둘 대신 `ShaderLibraryView::CodeHash`를 쓴다. 이 hash는 바인딩 배치까지 담은 값 전체의 것이라 배치가 다른 셰이더가 한 키로 묶이지 않는다.
 - 머티리얼의 묶음 id는 내용 hash다(`ShaderCore/ShaderLibrary.h` `MaterialShaderBundleId`). 바뀌지 않은 머티리얼은 새 집합에서도 코드가 같으므로 파이프라인이 그대로 적중한다.
 - UI 렌더러가 이미 같은 규칙을 쓴다(`UiLaneRendererMaterials.cpp` `ReplaceProjectShaders`). 파이프라인은 장치 셰이더를 붙잡지 않으므로 옛 집합이 사라져도 유효하다.
 
@@ -156,15 +156,18 @@ lane 렌더러(`SceneLaneRenderer`, `UiLaneRenderer`, 미리보기, Sandbox 화�
 | `Failed` | 만들기가 실패했다 | 담아 둔 오류를 돌려준다. 다시 만들지 않는다 |
 
 - **항목은 요청 내용을 소유한다.** `PipelineDesc`의 정점 배치는 `Span`이고 slot 이름은 `StringView`다. 부르는 쪽 스택과 기록 파일 버퍼를 가리키므로, 큐에 넣기 전에 attribute·stream·이름을 항목 안에 복사한다. 항목은 하나씩 할당해 테이블이 커져도 주소가 바뀌지 않는다.
-- **실패를 기억한다.** 지금은 실패를 담지 않아 매 프레임 드라이버를 다시 부른다. 셰이더 코드가 바뀌면 키가 달라져 저절로 다시 만든다. `render.pipeline_prewarm.retry_failed` 명령도 실패 항목을 지운다. 메모리 부족과 장치 손실은 `Failed`로 남기지 않는다.
+- **실패를 기억한다.** 담지 않으면 매 프레임 드라이버를 다시 부른다. 셰이더 코드가 바뀌면 키가 달라져 저절로 다시 만든다. `render.pipeline_prewarm.retry_failed` 명령도 실패 항목을 지운다. 메모리 부족, 장치 손실, 아직 준비되지 않은 집합은 `Failed`로 남기지 않는다. 만드는 동안 집합이 회수되면 실패의 까닭을 믿을 수 없으므로 `Destroyed`로 돌려주고 기억하지 않는다.
 - 같은 키는 한 번만 만든다. 잠금은 상태를 바꿀 때만 쥐고 드라이버 호출 동안 놓는다.
-- 조회는 키 hash의 `HashMap`으로 바꾼다. 키 byte 비교는 그대로 한다.
+- 조회는 키 hash의 `HashMap`이 하고, hash가 같으면 키 byte를 비교한다.
+- **회수한 집합은 전부터 쓰던 것만 쓴다.** `ShaderSet::Retire` 뒤에도, 캐시에서 그 집합을 놓기 전에는(`ReplaceSet`·`RetireSet`) 그 집합으로 쓰던 항목을 돌려준다. 새 집합으로 옮기지 못한 렌더러가 이미 만든 파이프라인으로 계속 그리기 위해서다. 새로 만들거나 다른 집합이 만든 항목에 붙지는 않고 `Destroyed`를 돌려준다. 기다리다 깨어난 쪽도 같은 규칙이다.
+- **쓰는 집합을 항목마다 적는다.** 코드가 같으면 집합이 여럿이어도 항목은 하나다. 항목은 (VS 집합, PS 집합)의 epoch 쌍을 목록으로 갖고, 목록이 비면 회수한다.
 - **lease는 컴파일이 끝날 때까지만 잡는다.** `Queued`·`Compiling` 항목이 두 집합의 lease를 쥐므로 `ShaderSetSlot::CollectRetired`가 그 집합을 먼저 파괴하지 않는다. `Ready`가 되면 놓는다.
-- **셰이더 교체.** `RetireSet(옛 집합)`을 `ReplaceSet(옛 집합, 새 집합)`으로 바꾼다. 옛 집합의 코드를 쓴 항목 가운데 새 집합에 같은 코드가 있는 것은 남긴다. 새 집합이 없으면 모두 회수한다. 나머지는 상태에 따라 다르다. `Queued`는 지우고, `Ready`는 회수하고, `Compiling`은 버림으로 표시만 하고 기다리지 않는다. 버린 항목이 끝나면 렌더 lane이 다음 프레임 경계에서 핸들을 회수한다.
+- **셰이더 교체.** `ReplaceSet(옛 집합, 새 집합)`을 부른다. 옛 집합의 코드를 쓴 항목 가운데 새 집합에 같은 코드가 있는 것은 남긴다. 새 집합이 없으면 `RetireSet`으로 모두 회수한다. 나머지는 상태에 따라 다르다. `Queued`는 지우고, `Ready`는 회수하고, `Compiling`은 버림으로 표시만 하고 기다리지 않는다. 버린 항목이 끝나면 렌더 lane이 다음 프레임 경계에서 핸들을 회수한다(PPW3의 `Collect`). PPW2까지는 쓰는 집합이 없는 `Ready`로 남아, 다음 `ReplaceSet`·`RetireSet`·`Clear`가 회수하거나 같은 코드의 집합이 다시 쓴다. `Size()`는 이런 항목을 세지 않는다.
+- **새 집합을 연 뒤에 교체한다.** 렌더러는 새 엔진 집합의 셰이더를 모두 찾은 다음 `ReplaceSet`을 부른다. 먼저 부르면 여는 데 실패했을 때 계속 쓸 집합의 파이프라인까지 회수된다. 그래서 장면 렌더러가 있는 호스트는 `EngineRenderResources::ApplyShaderUpdates`에 장면 캐시를 넘기지 않고, `RendererLaneScenes::FollowShaders`가 연 뒤에 회수하게 한다(Renderer 23.10절).
 - **`Clear`와 소멸자**는 자기 항목을 큐에서 먼저 빼고, 이미 컴파일 중인 자기 항목만 기다린다. 다른 캐시의 일은 기다리지 않는다.
-- 장치 셰이더의 첫 사용 생성도 컴파일하는 스레드에서 한다. `ShaderSet`의 그 경로가 여러 스레드에서 안전한지 먼저 확인하고, 아니면 PPW2에서 고친다.
+- 장치 셰이더의 첫 사용 생성도 컴파일하는 스레드에서 한다. `ShaderSet`의 그 경로는 여러 스레드에서 안전하다. 캐시가 잠금 없이 상태를 보므로 `ShaderSet::State()`는 원자값이다.
 
-새 함수(이름은 구현 때 조정할 수 있다):
+PPW3에서 더할 함수(이름은 구현 때 조정할 수 있다):
 
 ```cpp
 // 미리 만들기를 요청한다. 이미 있으면 아무것도 하지 않는다. 기다리지 않는다.
@@ -196,7 +199,7 @@ compute 판도 같다. `FindOrCreate`의 뜻은 바뀌지 않는다. 돌아오�
 | 캐시 | 주인 | 셰이더 교체 때 |
 |---|---|---|
 | 장면 | `SceneLaneRenderer` | `RendererGpu::ReplaceEngineShaders`·`ReplaceProjectShaders`가 `ReplaceSet`을 부른다 |
-| 엔진 도우미 | `EngineRenderResources`(`UtilityPipelines`) | 지금의 `Clear`를 `ReplaceSet`으로 바꾼다 |
+| 엔진 도우미 | `EngineRenderResources`(`UtilityPipelines`) | `ReplaceSet`을 부른다 |
 | UI, 에디터 텍스처 미리보기 | 각 lane 렌더러 | 같다. 미리보기의 `Clear`도 바꾼다 |
 
 ### 5.4 종료와 장치 손실
@@ -438,7 +441,8 @@ PPW2 없이 PPW3을 켜지 않는다. PPW4와 PPW5 사이에는 요청만 하고
 시간에 기대지 않는다. 컴파일 시작과 끝을 gate로 막고 푼다. `RecordingDevice`에 생성 호출을 막는 hook을 더한다.
 
 - 측정(PPW1): 원인과 시간의 합·최댓값, 이름·묶음·퍼뮤테이션, 적중은 재지 않음, 실패, 느린 20개의 차례와 넘침, 경고 수(처음 8번, 60번마다, 0이면 없음), 프레임 나누기(같은 번호 더하기, 만든·조용한 프레임, 프레임 밖), 집합이 사라진 뒤의 이름, 기록 없는 집합. 시각은 시험이 준 값을 쓴다
-- 캐시: 상태 전이 전부, 같은 키 경쟁, `Queued`를 lane이 가져감, `Compiling`을 기다림, 실패를 기억하고 코드가 바뀌면 다시 만듦, 할당 실패
+- 캐시(PPW2): 교체 때 코드가 같은 것만 남음(VS·PS를 따로 봄), 집합을 함께 쓰는 항목, 실패 기억과 기억하지 않는 오류, 같은 키 동시 요청에 장치 생성 한 번, 만드는 중과 기다리는 중의 교체·회수·실패·`Clear`, 할당 실패마다 새는 것이 없음, 회수한 집합이 쓰던 것만 돌려줌, 거듭 적중해도 할당이 늘지 않음, 렌더러의 엔진·Project 집합 교체와 여는 데 실패한 교체. 컴파일을 gate로 막고 본다
+- 캐시(PPW3): 상태 전이 전부, 같은 키 경쟁, `Queued`를 lane이 가져감, `Compiling`을 기다림, 실패를 기억하고 코드가 바뀌면 다시 만듦, 할당 실패
 - 수명: 컴파일 중 `ShaderSet::Retire`·`ReplaceSet`·`Clear`·종료. 요청한 쪽의 정점 배치와 이름 버퍼를 덮어쓴 뒤에도 결과가 같음. 캐시 하나를 닫아도 다른 캐시의 요청은 끝남
 - 잠금: 작업 스레드가 컴파일에 갇힌 동안 lane의 `SetPipeline`과 자원 생성이 끝난다
 - 키 일치: 모든 `MeshPass`에 대해 설정과 변형(거울상, 양면 그림자, stencil mask, 정점 입력, 정적 조명, 대체 머티리얼)의 조합에서 모은 키와 그릴 때의 키가 같다
@@ -449,6 +453,7 @@ PPW2 없이 PPW3을 켜지 않는다. PPW4와 PPW5 사이에는 요청만 하고
 - 음성 대조: 모으기에서 변형 칸 하나를 일부러 빼면 키 일치 시험이 실패한다
 - 기록: 왕복, 손상, 다른 버전, 없는 셰이더, 코드가 바뀐 셰이더, 상한
 - 끔: `render.pipeline_prewarm`을 끄면 장치 호출 열이 지금과 같다
+- 실제 장치(PPW2): Sandbox self-test `RunPipelineCompileChecks`가 네 스레드에서 같은 파이프라인을 캐시로 한 번, 장치로 직접 한 번 만든다
 - 실제 장치: Sandbox self-test에서 D3D12·Vulkan을 켬과 끔으로 돌려, 준비가 끝난 뒤의 화면이 같다
 
 ## 14. 정해야 할 것
@@ -473,6 +478,7 @@ PPW2 없이 PPW3을 켜지 않는다. PPW4와 PPW5 사이에는 요청만 하고
 
 ## 16. 개정 기록
 
+- 개정 3(2027-01-01): PPW2를 구현하며 정한 것을 5.1·5.2절과 13장에 적었다. 쓰는 집합의 목록, 기억하지 않는 오류, 기다린 뒤의 재검사, 버린 항목의 회수, 회수한 집합의 적중, 새 집합을 연 뒤의 교체다. Metal의 잠금은 PPW8, 작업 스레드의 실패 문구는 PPW3으로 나눴다. RenderBase 9.7·9.8절과 4.4절을 함께 고쳤다(개정 127).
 - 개정 2(2027-01-01): PPW1의 세부를 4.1–4.5절에 정했다. 기록을 캐시가 아니라 셰이더 집합에 걸어 UI까지 한곳에 모은다(PPD9). `render.pipeline.report`를 더하고, Metal 장치 안의 변형은 PPW8로 옮겼다. 구현 전에 두 가지를 코드로 확인했다. 셰이더 코드 hash만으로 바인딩 배치가 정해진다(PPD7의 가정이 맞다). `ShaderSet::DeviceShader`는 여러 스레드에서 안전하다(5.2절 마지막 항목).
 - 개정 1(2026-12-30): 교차 리뷰(독립 설계, 반례 찾기, 사실 확인)를 반영했다.
   - 캐시 키를 코드 hash로 바꾸고(PPD7) 실패를 기억한다. 요청 내용은 항목이 소유한다.

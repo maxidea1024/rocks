@@ -700,9 +700,21 @@ public:
         failsDrawConstants_ = true;
     }
 
-    // 파이프라인 만들기를 실제 backend가 셰이더를 거부할 때처럼 DependencyFailed로 실패하게 한다.
-    void SetPipelineFailure(bool fails) noexcept {
-        failsPipelines_ = fails;
+    // 파이프라인 만들기를 실패하게 한다. 기본 오류는 실제 backend가 셰이더를 거부할 때의
+    // DependencyFailed다.
+    void SetPipelineFailure(bool fails, ErrorCode error = ErrorCode::DependencyFailed) noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        pipelineError_ = fails ? error : ErrorCode::None;
+    }
+
+    // 다음 파이프라인 만들기 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 드라이버가 만드는
+    // 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 두 이벤트는 그 호출이 끝날 때까지
+    // 산다.
+    void HoldNextPipeline(platform::ManualResetEvent& entered,
+                          platform::ManualResetEvent& open) noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        pipelineEntered_ = &entered;
+        pipelineOpen_ = &open;
     }
 
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
@@ -813,17 +825,20 @@ public:
 
     // CreatePipeline 호출 수(실패 포함)다.
     uint64 PipelineCreateCalls() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         return pipelineCreateCalls_;
     }
 
     // 살아 있는(Retire되지 않은) 파이프라인 수다(교체·닫기가 옛 파이프라인을 모두 Retire했는지).
     usize LivePipelines() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         return pipelines_.Size();
     }
 
     // 그래픽 파이프라인의 첫 색 대상 형식(desc.colorFormats[0])이다. 모르는 handle(Retire된 것,
     // compute 포함)은 Unknown이다.
     graphics::PixelFormat PipelineColorFormat(graphics::PipelineHandle pipeline) const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         for (const PipelineFormat& entry : pipelineFormats_) {
             if (entry.pipeline == pipeline) {
                 return entry.format;
@@ -1106,6 +1121,9 @@ private:
     Result<void> CopyPassTarget(graphics::TextureHandle destination) noexcept override;
     // 그리기 하나의 깊이·stencil 상태를 넣는다(DrawDepthStates).
     void NoteDrawDepthState() noexcept;
+    bool HasPipeline(graphics::PipelineHandle pipeline) const noexcept;
+    // 호출을 세고, 걸어 둔 멈춤과 실패를 따른다.
+    Result<void> EnterPipelineCreation() noexcept;
     // pass 시작 하나의 깊이 attachment를 넣고 지금 pass 상태를 바꾼다(PassDepthTargets).
     void NotePassDepthTarget(const PassDepthTarget& target) noexcept;
     Result<uint64> WriteTimestamp() noexcept override;
@@ -1152,7 +1170,12 @@ private:
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
     uint32 drawConstantSuccesses_ = 0;
     bool failsDrawConstants_ = false;
-    bool failsPipelines_ = false;
+    // 파이프라인 만들기는 실제 장치처럼 어느 스레드에서나 부를 수 있다. 아래 셋과 pipelines_,
+    // pipelineFormats_, pipelineCreateCalls_를 이 잠금이 지킨다.
+    mutable platform::Mutex pipelineGate_;
+    ErrorCode pipelineError_ = ErrorCode::None;
+    platform::ManualResetEvent* pipelineEntered_ = nullptr;
+    platform::ManualResetEvent* pipelineOpen_ = nullptr;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
@@ -1294,6 +1317,8 @@ private:
     bool timestampsSupported_ = true;
     Call calls_[MaxCalls];
     usize callCount_ = 0;
+    // 다른 스레드의 파이프라인 만들기도 calls_에 적는다.
+    platform::Mutex callGate_;
     bool recordsCalls_ = true;
     bool acceptsBufferCommands_ = false;
     graphics::ClockCalibration fixedCalibration_;

@@ -412,6 +412,8 @@ TEST(RuntimeVirtualTexturePageGpu_RemembersARejectedPipeline) {
     CHECK(bench.store.Open(*bench.cache, shape).Error() == ErrorCode::DependencyFailed);
     CHECK(captured.CountAll(LogLevel::Error) == 1);
     CHECK(bench.store.Open(*bench.cache, bench.Shape(false)).IsOk());
+    // 캐시도 거절을 기억하므로 함께 비운다.
+    bench.cache->Clear();
     bench.store.SetShaders(bench.shaders->set);
     CHECK(bench.store.Open(*bench.cache, shape).IsOk());
     const uint32 tiles[] = {0};

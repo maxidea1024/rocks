@@ -20,6 +20,6 @@
 | 실행 중 렌더 lane 켜기·끄기 | `RenderingThread.cpp:762–797, 1422–1451` | 넣지 않는다(시작 설정만) |
 | state stream·트랜잭션 메모리 지연 | `RenderCommandStateStream.*`, `RenderingThread.h:994–1003` | 넣지 않는다(UE에서도 실험·기본 꺼짐) |
 | 펜스 묶기·해제 일괄 처리 | `RenderingThread.cpp:873–953` | GC 대량 파괴 계측 뒤(GarbageCollectionScale과 함께) |
-| PSO 미리 준비·기록 파일 | `ShaderPipelineCache.*`, `PipelineCacheUtilities.*` | 9.7절 후속 |
+| PSO 미리 준비·기록 파일 | `ShaderPipelineCache.*`, `PipelineCacheUtilities.*` | [PipelinePrewarm](../PipelinePrewarm.ko.md) |
 | 셰이더 묶음 preload·묶음 압축·플러그인 라이브러리 | `ShaderCodeArchive.h:691–773` | 패키징 단계(셰이더 시스템 12.3절) |
 | specialization constant 차원 | `ShaderPermutation.h:636, 651` | 셰이더 시스템 후속(SX12) |

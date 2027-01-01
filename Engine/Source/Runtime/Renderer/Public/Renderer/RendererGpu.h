@@ -859,17 +859,19 @@ public:
     // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
     // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
     // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 MRD19 — 프레임 첫머리, 그래프
-    // 기록 전). 같은 집합(epoch)이면 아무 일도 하지 않는다. 옛 집합의 cache 항목을 RetireSet하고
-    // lease를 놓고, 머티리얼 GPU 자원을 모두 놓을 목록으로 옮기며, 판정 문맥이 걸려 있으면 새
-    // 집합으로 다시 건다(모든 머티리얼 다시 판정 — null이면 문맥을 뗀다). 오류: 새 집합 lease
-    // 실패 NotReady(Retired·Ready 아님 — 지금 집합 유지), 할당 실패 OutOfMemory.
+    // 기록 전). 같은 집합(epoch)이면 아무 일도 하지 않는다. cache 항목을 새 집합으로 ReplaceSet하고
+    // (코드가 같은 파이프라인은 남는다) 옛 집합의 lease를 놓고, 머티리얼 GPU 자원을 모두 놓을
+    // 목록으로 옮기며, 판정 문맥이 걸려 있으면 새 집합으로 다시 건다(모든 머티리얼 다시 판정 —
+    // null이면 문맥을 뗀다). 오류: 새 집합 lease 실패 NotReady(Retired·Ready 아님 — 지금 집합
+    // 유지), 할당 실패 OutOfMemory.
     Result<void> ReplaceProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
 
     // 엔진 집합을 바꾼다(Docs/Design/Renderer 23.10절 RS0b6 — 프레임 첫머리, 그래프 기록 전,
-    // ReplaceProjectShaders보다 먼저). 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다. 옛 집합의
-    // cache 항목을 RetireSet하고, 엔진 pass 셰이더·지도를 새 집합으로 다시 열어 lease를 옮기며,
-    // 늦게 만드는 파이프라인(HZB·light grid·인스턴스 culling·후처리·메시 pass)을 비우고, 머티리얼
-    // GPU 자원을 모두 놓을 목록으로 옮겨 판정 문맥을 다시 건다. 장면별 GPU 자원은 그대로다. 예:
+    // ReplaceProjectShaders보다 먼저). 같은 집합(포인터·epoch)이면 아무 일도 하지 않는다. 엔진
+    // pass 셰이더·지도를 새 집합으로 다시 열어 lease를 옮기고, cache 항목을 새 집합으로
+    // ReplaceSet하며 (코드가 같은 파이프라인은 남는다), 늦게 만드는 파이프라인(HZB·light
+    // grid·인스턴스 culling·후처리·메시 pass)을 비우고, 머티리얼 GPU 자원을 모두 놓을 목록으로 옮겨
+    // 판정 문맥을 다시 건다. 장면별 GPU 자원은 그대로다. 예:
     // EngineRenderResources::ApplyShaderUpdates가 참이면 ReplaceEngineShaders(cache,
     // *resources.Shaders()). 오류: Open 전 NotReady, 새 집합 열기 실패(항목 없음 NotFound·지도
     // 실패 — Log Error, 지금 상태 유지), 할당 실패 OutOfMemory.

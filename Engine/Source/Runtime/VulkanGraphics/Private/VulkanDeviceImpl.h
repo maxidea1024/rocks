@@ -12,6 +12,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/ResourceAccess.h>
 #include <Graphics/ShaderBindings.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -968,10 +969,12 @@ private:
     // SetDrawConstants 거부(묶인 파이프라인 없음, 크기가 선언과 다름)의 InvalidArgument다.
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
                                         uint32 drawConstantBytes) noexcept;
-    // 장치 셰이더의 SPIR-V module과 진입점 이름(OpEntryPoint)이다. 진입점이 없으면
-    // InvalidArgument다.
-    Result<VkShaderModule> CreateShaderModule(const DeviceShaderCode& shader,
-                                              char (&entry)[64]) noexcept;
+    // 장치 셰이더의 진입점 이름(OpEntryPoint)이다. 없으면 InvalidArgument다.
+    Result<void> ShaderEntryPoint(const DeviceShaderCode& shader, char (&entry)[64]) noexcept;
+    // SPIR-V module을 만든다. 장치의 상태를 읽지 않으므로 잠금을 놓고 부를 수 있다. 실패하면
+    // module은 VK_NULL_HANDLE이고 문구는 부르는 쪽이 잠금을 쥔 뒤에 적는다.
+    VkResult CreateShaderModule(const DeviceShaderCode& shader,
+                                VkShaderModule& module) const noexcept;
 
     // --- VulkanCommands.cpp ---
     Result<void> BeginRecording() noexcept;
@@ -1237,6 +1240,8 @@ private:
     // 있으므로(concurrentResourceCreation) 자원 표·descriptor·명령 버퍼·업로드 기록·회수 목록을
     // 만지는 모든 호출이 잡는다. fence API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
+    uint32 pipelineCompiles_ = 0;
 
     // 프레임 기록.
     VkCommandBuffer frame_ = VK_NULL_HANDLE;

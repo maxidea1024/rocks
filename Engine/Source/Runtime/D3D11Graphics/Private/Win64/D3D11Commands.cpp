@@ -220,8 +220,15 @@ D3D11Device::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
     record.bufferSlots = record.slots.bufferSlots;
     record.writeSlots = record.slots.writeSlots;
     record.writeTextures = record.slots.writeTextures;
-    const HRESULT result = device_->CreateComputeShader(
-        shader->Code().Data(), shader->Code().Size(), nullptr, record.computeShader.Out());
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> shaderHold = shaders_.Share(desc.computeShader);
+    HRESULT result = S_OK;
+    {
+        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        result = device_->CreateComputeShader(shader->Code().Data(), shader->Code().Size(), nullptr,
+                                              record.computeShader.Out());
+    }
+
     if (FAILED(result)) {
         return FailWith<PipelineHandle>("CreateComputeShader", result);
     }

@@ -13,6 +13,7 @@
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
+#include <Graphics/PipelineCompileScope.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/SubstituteTextures.h>
@@ -843,6 +844,8 @@ private:
     // (concurrentResourceCreation) 자원 표·업로드 기록·회수 목록을 만지는 모든 호출이 잡는다. fence
     // API는 잡지 않는다.
     mutable platform::Mutex gate_;
+    // 잠금을 놓고 드라이버를 부르는 중인 파이프라인 만들기의 수다(gate_가 지킨다).
+    uint32 pipelineCompiles_ = 0;
     // 업로드 ring(GX8): 시스템 메모리 하나를 UploadRingAllocator가 나눠 준다.
     UploadRingAllocator ring_;
     uint8* ringData_ = nullptr;

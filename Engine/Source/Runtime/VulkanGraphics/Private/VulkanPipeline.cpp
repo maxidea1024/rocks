@@ -585,24 +585,24 @@ void VulkanDevice::DestroyPipelineLayout(PipelineRecord& record) noexcept {
     }
 }
 
-Result<VkShaderModule> VulkanDevice::CreateShaderModule(const DeviceShaderCode& shader,
-                                                        char (&entry)[64]) noexcept {
-    if (!SpirvEntryPoint(shader.Code(), entry)) {
-        auto failed = Reject("SPIR-V shader has no entry point");
-        return Result<VkShaderModule>::Failure(failed.Error());
-    }
+Result<void> VulkanDevice::ShaderEntryPoint(const DeviceShaderCode& shader,
+                                            char (&entry)[64]) noexcept {
+    return SpirvEntryPoint(shader.Code(), entry) ? Result<void>::Success()
+                                                 : Reject("SPIR-V shader has no entry point");
+}
 
+VkResult VulkanDevice::CreateShaderModule(const DeviceShaderCode& shader,
+                                          VkShaderModule& module) const noexcept {
     VkShaderModuleCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     info.codeSize = shader.Code().Size();
     info.pCode = reinterpret_cast<const uint32*>(shader.Code().Data());
-    VkShaderModule module = VK_NULL_HANDLE;
     const VkResult result = functions_.vkCreateShaderModule(device_, &info, nullptr, &module);
     if (result != VK_SUCCESS) {
-        return FailWith<VkShaderModule>("vkCreateShaderModule", result);
+        module = VK_NULL_HANDLE;
     }
 
-    return Result<VkShaderModule>::Success(module);
+    return result;
 }
 
 Result<ShaderHandle> VulkanDevice::CreateShader(const ShaderCodeDesc& desc) noexcept {
@@ -622,7 +622,8 @@ void VulkanDevice::Retire(ShaderHandle shader) noexcept {
     shaders_.Retire(shader);
 }
 
-// 다른 스레드에서도 부를 수 있다(concurrentResourceCreation, 내부 잠금으로 직렬화한다).
+// 다른 스레드에서도 부를 수 있다(concurrentResourceCreation). 드라이버가 셰이더 module과
+// 파이프라인을 만드는 동안에는 잠금을 놓는다(PipelineCompileScope).
 Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) noexcept {
     platform::LockGuard lock(gate_);
     if (!ValidatePipelineDesc(desc)) {
@@ -704,6 +705,9 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
         return Result<PipelineHandle>::Failure(failed.Error());
     }
 
+    // 잠금을 놓은 동안 다른 스레드가 셰이더를 회수해도 코드가 남는다.
+    const SharedPtr<const DeviceShaderCode> vertexHold = shaders_.Share(desc.vertexShader);
+    const SharedPtr<const DeviceShaderCode> pixelHold = shaders_.Share(desc.pixelShader);
     const DeviceShaderCode* shaderStages[] = {vertex, pixel};
     if (!MatchShaderVertexInputs(vertex->Layout(), desc.layout, error) ||
         !ResolvePipelineSlots(shaderStages, desc.bindings, desc.drawConstantBytes, slots, error)) {
@@ -716,14 +720,20 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
         return Result<PipelineHandle>::Failure(failed.Error());
     }
 
+    // render pass는 장치가 사라질 때만 지우므로 잠금을 놓은 동안에도 유효하다.
     auto renderPass = RenderPassFor(passKey);
     if (!renderPass) {
         return Result<PipelineHandle>::Failure(renderPass.Error());
     }
 
-    auto reserved = ReserveRetireCapacity(1);
-    if (!reserved) {
-        return Result<PipelineHandle>::Failure(reserved.Error());
+    char vertexEntry[64] = {};
+    char pixelEntry[64] = {};
+    if (auto found = ShaderEntryPoint(*vertex, vertexEntry); !found) {
+        return Result<PipelineHandle>::Failure(found.Error());
+    }
+
+    if (auto found = ShaderEntryPoint(*pixel, pixelEntry); !found) {
+        return Result<PipelineHandle>::Failure(found.Error());
     }
 
     PipelineRecord record;
@@ -733,29 +743,12 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
         return Result<PipelineHandle>::Failure(layout.Error());
     }
 
-    char vertexEntry[64] = {};
-    char pixelEntry[64] = {};
-    auto vertexModule = CreateShaderModule(*vertex, vertexEntry);
-    if (!vertexModule) {
-        DestroyPipelineLayout(record);
-        return Result<PipelineHandle>::Failure(vertexModule.Error());
-    }
-
-    auto pixelModule = CreateShaderModule(*pixel, pixelEntry);
-    if (!pixelModule) {
-        functions_.vkDestroyShaderModule(device_, vertexModule.Value(), nullptr);
-        DestroyPipelineLayout(record);
-        return Result<PipelineHandle>::Failure(pixelModule.Error());
-    }
-
     VkPipelineShaderStageCreateInfo stages[2] = {};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = vertexModule.Value();
     stages[0].pName = vertexEntry;
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = pixelModule.Value();
     stages[1].pName = pixelEntry;
 
     VkVertexInputBindingDescription bindings[MaxVertexStreams] = {};
@@ -853,13 +846,35 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
     info.layout = record.layout;
     info.renderPass = renderPass.Value();
     info.subpass = 0;
-    const VkResult result = functions_.vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &info,
-                                                                 nullptr, &record.pipeline);
-    functions_.vkDestroyShaderModule(device_, vertexModule.Value(), nullptr);
-    functions_.vkDestroyShaderModule(device_, pixelModule.Value(), nullptr);
+    const char* step = "vkCreateShaderModule";
+    VkResult result = VK_SUCCESS;
+    {
+        PipelineCompileScope compiling(gate_, pipelineCompiles_);
+        result = CreateShaderModule(*vertex, stages[0].module);
+        if (result == VK_SUCCESS) {
+            result = CreateShaderModule(*pixel, stages[1].module);
+        }
+
+        if (result == VK_SUCCESS) {
+            step = "vkCreateGraphicsPipelines";
+            result = functions_.vkCreateGraphicsPipelines(device_, pipelineCache_, 1, &info,
+                                                          nullptr, &record.pipeline);
+        }
+
+        // 만들지 못한 module은 VK_NULL_HANDLE이고 지우기가 무시한다.
+        functions_.vkDestroyShaderModule(device_, stages[0].module, nullptr);
+        functions_.vkDestroyShaderModule(device_, stages[1].module, nullptr);
+    }
+
     if (result != VK_SUCCESS) {
         DestroyPipelineLayout(record);
-        return FailWith<PipelineHandle>("vkCreateGraphicsPipelines", result);
+        return FailWith<PipelineHandle>(step, result);
+    }
+
+    if (auto reserved = ReserveRetireCapacity(1); !reserved) {
+        functions_.vkDestroyPipeline(device_, record.pipeline, nullptr);
+        DestroyPipelineLayout(record);
+        return Result<PipelineHandle>::Failure(reserved.Error());
     }
 
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);

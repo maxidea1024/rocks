@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
+#include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -228,7 +229,7 @@ public:
     // WaitingForProvider가 끝날 때까지 기다린다(스레드 안전). 결과 상태를 돌려준다.
     ShaderSetState WaitUntilSettled() noexcept;
 
-    // 스레드 안전 조회다.
+    // 스레드 안전 조회다. State는 잠금을 잡지 않으므로 그리기마다 불러도 된다.
     ShaderSetState State() const noexcept;
     ShaderSetProblem Problem() const noexcept;
     // 실패의 영어 설명(타입 이름·퍼뮤테이션 등)이다. 다음 열기까지 유효하다.
@@ -317,6 +318,7 @@ private:
     Result<void> Validate() noexcept;
     Result<void> FailWith(ShaderSetProblem problem, const char* detail) noexcept;
     void Settle() noexcept;
+    void SetState(ShaderSetState state) noexcept;
     bool RuntimeFeaturesSupported(uint32 features) const noexcept;
 
     Allocator& allocator_;
@@ -324,7 +326,9 @@ private:
     uint64 epoch_ = 0;
     mutable platform::Mutex gate_;
     platform::ManualResetEvent settled_{true};
-    ShaderSetState state_ = ShaderSetState::Closed;
+    // ShaderSetState다. 쓸 때는 gate_를 잡는다. 파이프라인 캐시가 그리기마다 읽으므로 읽을 때는
+    // 잡지 않는다.
+    platform::Atomic<uint32> state_{static_cast<uint32>(ShaderSetState::Closed)};
     ShaderSetProblem problem_ = ShaderSetProblem::None;
     char detail_[256] = {};
     Array<uint8> bytes_;

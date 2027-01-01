@@ -59,6 +59,11 @@ D3D11Device::~D3D11Device() {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
 
+    {
+        platform::LockGuard lock(gate_);
+        ROCKS_ASSERT(pipelineCompiles_ == 0);
+    }
+
     if (immediate_ && fence_ && fenceEvent_ != nullptr) {
         auto idle = WaitIdle();
         (void)idle;

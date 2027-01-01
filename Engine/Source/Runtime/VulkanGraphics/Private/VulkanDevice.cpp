@@ -172,6 +172,11 @@ VulkanDevice::~VulkanDevice() {
         platform::Fatal("graphics device destroyed while another thread owns it");
     }
 
+    {
+        platform::LockGuard lock(gate_);
+        ROCKS_ASSERT(pipelineCompiles_ == 0);
+    }
+
     if (device_ != VK_NULL_HANDLE && queue_ != VK_NULL_HANDLE) {
         platform::LockGuard lock(gate_);
         if (recording_) {

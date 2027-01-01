@@ -419,6 +419,8 @@ TEST(RuntimeVirtualTextureGpu_NeedsThePageTablePipeline) {
     CHECK(captured.CountAll(LogLevel::Error) == 2);
 
     bench.graphs.device.SetPipelineFailure(false);
+    // 캐시도 거절을 기억하므로 함께 비운다.
+    bench.cache.Clear();
     REQUIRE(bench.textures.Open(bench.shaders.set).IsOk());
     REQUIRE((bench.Frame() && bench.Frame()));
     CHECK(!bench.Visible().IsNull());

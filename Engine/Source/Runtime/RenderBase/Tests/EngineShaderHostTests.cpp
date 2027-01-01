@@ -1044,7 +1044,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         // 진행 중 프레임이 옛 집합을 잡고 있다.
         REQUIRE(first->TryAcquireLease());
 
-        // 도우미 캐시도 옛 집합의 파이프라인을 버린다.
+        // 도우미 캐시도 새 집합으로 바뀐다. 코드가 같으므로 파이프라인은 남는다.
         auto utilities = resources.UtilityPipelines();
         REQUIRE(utilities && utilities.Value()->FindOrCreate(request.Value()));
         CHECK(utilities.Value()->Size() == 1);
@@ -1052,14 +1052,17 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         provider.revision = 2;
         CHECK(resources.ApplyShaderUpdates(&cache));
         CHECK(resources.UtilityPipelines().Value() == utilities.Value() &&
-              utilities.Value()->Size() == 0);
+              utilities.Value()->Size() == 1);
+        // 남은 파이프라인은 이미 새 집합의 것이다(옛 집합을 없애도 그대로다).
+        utilities.Value()->RetireSet(*first);
+        CHECK(utilities.Value()->Size() == 1);
         ShaderSet* second = resources.Shaders();
         REQUIRE(second != nullptr);
         CHECK(second->PipelineLog() == &resources.PipelineLog());
         CHECK(second != first && second->Epoch() != first->Epoch());
         CHECK(second->State() == ShaderSetState::Ready);
         CHECK(first->State() == ShaderSetState::Retired && !first->TryAcquireLease());
-        CHECK(cache.Size() == 0);
+        CHECK(cache.Size() == 1);
         CHECK(resources.ShaderRevision() == 2 && resources.ShaderSwaps() == 1 &&
               provider.requests == 2);
         // 내장 자원 팩은 새 집합의 항목을 가리킨다.

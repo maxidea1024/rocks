@@ -178,12 +178,16 @@ Result<void> DeviceShaderCode::Load(const ShaderCodeDesc& desc, ShaderCodeKind e
 
 Result<ShaderHandle> DeviceShaderTable::Create(const ShaderCodeDesc& desc, ShaderCodeKind expected,
                                                const char** reason) noexcept {
-    DeviceShaderCode code(allocator_);
-    if (auto loaded = code.Load(desc, expected, reason); !loaded) {
+    auto code = SharedPtr<DeviceShaderCode>::TryMake(allocator_, allocator_);
+    if (!code) {
+        return Result<ShaderHandle>::Failure(code.Error());
+    }
+
+    if (auto loaded = code.Value()->Load(desc, expected, reason); !loaded) {
         return Result<ShaderHandle>::Failure(loaded.Error());
     }
 
-    auto added = shaders_.TryAdd(Move(code));
+    auto added = shaders_.TryAdd(SharedPtr<const DeviceShaderCode>(Move(code.Value())));
     if (!added) {
         return Result<ShaderHandle>::Failure(added.Error());
     }

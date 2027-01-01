@@ -907,6 +907,8 @@ TEST(VirtualTextureGpu_RemembersARejectedPipeline) {
     bench.graphs.device.SetPipelineFailure(false);
     CHECK(bench.textures.OpenPipeline(frame).Error() == ErrorCode::DependencyFailed);
     CHECK(captured.CountAll(LogLevel::Error) == 1);
+    // 캐시도 거절을 기억하므로 함께 비운다.
+    bench.cache.Clear();
     REQUIRE(bench.textures.Open(bench.shaders.set).IsOk());
     CHECK(bench.textures.OpenPipeline(frame).IsOk());
     bench.graphs.device.SetPipelineFailure(true);
