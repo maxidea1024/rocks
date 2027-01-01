@@ -11,10 +11,14 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/Rendering/WantsRenderScenePrimitive.h>
 
+#include "PlumeMeshEntriesUpdate.h"
+#include "PlumeMeshLeaseScratch.h"
+#include "PlumeMeshResources.h"
+#include "PlumeParticleFrameBuilder.h"
 #include "PlumeRegistryAssetLookup.h"
 #include "PlumeRenderLog.h"
 #include "PlumeRendererStates.h"
-#include "PlumeSpriteFrameBuilder.h"
+#include "PlumeRibbonVertexUpdate.h"
 #include "PlumeSpriteMaterials.h"
 
 // Plume 장면 표현이다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절 PU6c2 —
@@ -43,6 +47,28 @@ const SubsystemKey* PlumeSceneOptionalDependencies() noexcept {
 
 constexpr usize PlumeSceneOptionalDependencyCount = 2;
 
+// 범위마다 세 목록을 나눠 장면 묶음을 out에 채운다(10.21.3·10.21.5절). 앞 내용을 지운다.
+// 오류: OutOfMemory.
+Result<void> PlumeSceneGroups(const Array<SceneMaterialRef>& materials,
+                              const Array<AssetId>& textures, const Array<ParticleMeshKey>& meshes,
+                              const Array<PlumeResourceGroupRange>& ranges,
+                              Array<ParticleResourceGroup>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(ranges.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PlumeResourceGroupRange& range : ranges) {
+        ParticleResourceGroup group;
+        group.materials = materials.View().Slice(range.materialBegin, range.materialCount);
+        group.textures = textures.View().Slice(range.textureBegin, range.textureCount);
+        group.meshes = meshes.View().Slice(range.meshBegin, range.meshCount);
+        (void)out.TryPushBack(group);
+    }
+
+    return Result<void>::Success();
+}
+
 // 두 목록이 같은가다.
 template <class T>
 bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
@@ -59,11 +85,56 @@ bool PlumeSceneSameList(const Array<T>& left, const Array<T>& right) noexcept {
     return true;
 }
 
+// 두 목록 구간이 같은가다.
+template <class T>
+bool PlumeSceneSameSlice(const Array<T>& left, uint32 leftBegin, const Array<T>& right,
+                         uint32 rightBegin, uint32 count) noexcept {
+    for (uint32 index = 0; index < count; ++index) {
+        if (!(left[leftBegin + index] == right[rightBegin + index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 묶음 group의 새 내용이 표현이 마지막으로 보낸 그 묶음과 같은가다(보낸 적 없는 묶음은 다르다).
+bool PlumeSceneSameGroup(const EffectSceneProxy& proxy, usize group,
+                         const Array<SceneMaterialRef>& materials, const Array<AssetId>& textures,
+                         const Array<PlumeSentMeshKey>& meshKeys,
+                         const PlumeResourceGroupRange& range) noexcept {
+    if (group >= proxy.sentGroups.Size()) {
+        return false;
+    }
+
+    const PlumeResourceGroupRange& sent = proxy.sentGroups[group];
+    return sent.materialCount == range.materialCount && sent.textureCount == range.textureCount &&
+           sent.meshCount == range.meshCount &&
+           PlumeSceneSameSlice(materials, range.materialBegin, proxy.sentMaterials,
+                               sent.materialBegin, range.materialCount) &&
+           PlumeSceneSameSlice(textures, range.textureBegin, proxy.sentTextures, sent.textureBegin,
+                               range.textureCount) &&
+           PlumeSceneSameSlice(meshKeys, range.meshBegin, proxy.sentMeshes, sent.meshBegin,
+                               range.meshCount);
+}
+
+// Mesh 상태의 앞 목록 처리다(10.21.5절 앞 목록 규칙 — 보내기 전 장면 묶음 상태로 정한다).
+enum class PlumeMeshPriorRotation : uint8 {
+    // 묶음이 바뀌지 않았거나 장면이 계속 옛 묶음을 보여 준다(앞 목록 그대로).
+    Keep,
+    // 지금 묶음이 다 정해졌다(앞 목록 = 보낸 목록).
+    Carry,
+    // 지금 묶음이 준비 중이다(앞 목록 없음).
+    Drop,
+};
+
 } // namespace
 
 PlumeSceneSubsystem::PlumeSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), proxies_(allocator), indexOf_(allocator), materialScratch_(allocator),
-      textureScratch_(allocator) {
+      textureScratch_(allocator), meshScratch_(allocator), meshKeyScratch_(allocator),
+      rotationScratch_(allocator), rangeScratch_(allocator), groupScratch_(allocator),
+      dataWarnings_(allocator) {
 }
 
 PlumeSceneSubsystem::~PlumeSceneSubsystem() noexcept = default;
@@ -88,7 +159,7 @@ WorldSubsystemType PlumeSceneSubsystem::Type() noexcept {
 }
 
 Result<void> PlumeSceneSubsystem::Initialize(World& world) noexcept {
-    auto sprites = UniquePtr<PlumeSpriteFrameBuilder>::TryMake(allocator_, allocator_);
+    auto sprites = UniquePtr<PlumeParticleFrameBuilder>::TryMake(allocator_, allocator_);
     if (!sprites) {
         return Result<void>::Failure(sprites.Error());
     }
@@ -98,8 +169,14 @@ Result<void> PlumeSceneSubsystem::Initialize(World& world) noexcept {
         return Result<void>::Failure(lookup.Error());
     }
 
+    auto leases = UniquePtr<PlumeMeshLeaseScratch>::TryMake(allocator_, allocator_);
+    if (!leases) {
+        return Result<void>::Failure(leases.Error());
+    }
+
     sprites_ = Move(sprites.Value());
     registryLookup_ = UniquePtr<PlumeRenderAssetLookup>(Move(lookup.Value()));
+    leaseScratch_ = Move(leases.Value());
     world_ = &world;
     return Result<void>::Success();
 }
@@ -239,33 +316,77 @@ void PlumeSceneSubsystem::ReadRendererValues(EffectSceneProxy& proxy,
         if (auto built = PlumeBuildRendererStates(*data, defaultPixelCoverage_, proxy.renderers);
             !built) {
             proxy.data = SharedPtr<const PlumeSystemRuntimeData>();
+            PruneRuntimeDataWarnings();
             Log::Warning(LogPlumeRender,
                          "Effect component #{Slot} renderer states were not made ({Error}); it is "
                          "not drawn until its next tick",
                          proxy.component.slot, ErrorCodeName(built.Error()));
             return;
         }
+
+        NoteRuntimeData(data);
+        PruneRuntimeDataWarnings();
     }
 
     // 이 tick 뒤 첫 build가 buildSerial_ + 1이다.
     PlumeReadRendererStates(*data, *instance, buildSerial_ + 1, proxy.renderers);
     proxy.readTickSerial = instance->TickSerial();
+    // 메시 목록은 값이 바뀐 렌더러만 다시 푼다(10.21.5절 — 경고 목록은 실행 설정마다 하나).
+    PlumeMeshWarnedSet* warned = nullptr;
+    for (PlumeRuntimeDataWarnings& warnings : dataWarnings_) {
+        if (warnings.data.Get() == data.Get()) {
+            warned = &warnings.meshWarned;
+            break;
+        }
+    }
+
+    const PlumeRenderAssetLookup& lookup = lookup_ != nullptr ? *lookup_ : *registryLookup_;
+    if (auto updated = PlumeUpdateMeshEntries(*data, *instance, lookup.MeshInfo(), warned,
+                                              proxy.renderers.View());
+        !updated) {
+        if (!proxy.meshEntriesWarned) {
+            proxy.meshEntriesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Effect component #{Slot} mesh renderer meshes were not resolved "
+                         "({Error}); they are resolved again at the next tick",
+                         proxy.component.slot, ErrorCodeName(updated.Error()));
+        }
+    } else {
+        proxy.meshEntriesWarned = false;
+    }
+
     SendRendererResources(proxy, instance->SystemName());
 }
 
 void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
                                                 StringView system) noexcept {
+    SendRendererResourcesLeased(proxy, system);
+    // 렌더 캐시는 첫 사용 때 lease를 복제해 쥔다(10.21.3절 — 보내는 동안만 쥔다).
+    meshScratch_.Clear();
+    leaseScratch_->leases.Clear();
+}
+
+void PlumeSceneSubsystem::SendRendererResourcesLeased(EffectSceneProxy& proxy,
+                                                      StringView system) noexcept {
     // 그릴 행이 없으면 보낼 곳이 없다(행을 다시 만들면 표현도 새로 만든다).
     if (proxy.primitive.IsNull()) {
         return;
     }
 
     const PlumeRenderAssetLookup& lookup = lookup_ != nullptr ? *lookup_ : *registryLookup_;
-    if (auto collected = PlumeCollectSpriteMaterialResources(
-            *proxy.data, lookup, system, proxy.renderers.View(), materialScratch_, textureScratch_);
-        !collected) {
-        // 장면은 옛 목록을 가진다. 칸 번호를 그 목록에 맞춰 다른 텍스처를 싣지 않는다.
-        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+    Result<void> collected =
+        PlumeCollectRendererMaterialResources(*proxy.data, lookup, system, proxy.renderers.View(),
+                                              materialScratch_, textureScratch_, rangeScratch_);
+    if (collected) {
+        meshScratch_.Clear();
+        meshKeyScratch_.Clear();
+        collected = PlumeCollectMeshResources(lookup, system, proxy.renderers.View(),
+                                              materialScratch_, meshScratch_, meshKeyScratch_,
+                                              leaseScratch_->leases, rangeScratch_);
+    }
+
+    if (!collected) {
+        // 장면은 옛 묶음을 가진다(텍스처 덮어쓰기는 에셋으로 찾으므로 다른 텍스처를 싣지 않는다).
         if (!proxy.resourcesWarned) {
             proxy.resourcesWarned = true;
             Log::Warning(LogPlumeRender,
@@ -277,16 +398,46 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
         return;
     }
 
-    if (PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
-        PlumeSceneSameList(textureScratch_, proxy.sentTextures)) {
+    if (PlumeSceneSameList(rangeScratch_, proxy.sentGroups) &&
+        PlumeSceneSameList(materialScratch_, proxy.sentMaterials) &&
+        PlumeSceneSameList(textureScratch_, proxy.sentTextures) &&
+        PlumeSceneSameList(meshKeyScratch_, proxy.sentMeshes)) {
         proxy.resourcesWarned = false;
+        RecordSentResources(proxy, system, false);
         return;
     }
 
-    if (auto set = scene_->SetParticleResources(proxy.primitive, materialScratch_.View(),
-                                                textureScratch_.View());
-        !set) {
-        PlumeRebaseSpriteMaterialTextures(proxy.renderers.View(), proxy.sentTextures.View());
+    // 바뀐 Mesh 묶음마다 앞 목록 처리를 보내기 전 장면 묶음 상태로 정한다(WorldIntegration
+    // SetParticleResources와 같은 판정 — 10.21.5절).
+    rotationScratch_.Clear();
+    Result<void> set = rotationScratch_.TryReserve(rangeScratch_.Size());
+    if (set) {
+        for (usize index = 0; index < rangeScratch_.Size(); ++index) {
+            PlumeMeshPriorRotation rotation = PlumeMeshPriorRotation::Keep;
+            if (proxy.renderers[index].kind == PlumeRendererKind::Mesh &&
+                !PlumeSceneSameGroup(proxy, index, materialScratch_, textureScratch_,
+                                     meshKeyScratch_, rangeScratch_[index])) {
+                const ParticleGroupState group =
+                    scene_->ParticleGroupOf(proxy.primitive, static_cast<uint32>(index));
+                if (!group.showsPrevious) {
+                    rotation = group.state == ParticleResourceState::Pending
+                                   ? PlumeMeshPriorRotation::Drop
+                                   : PlumeMeshPriorRotation::Carry;
+                }
+            }
+
+            (void)rotationScratch_.TryPushBack(static_cast<uint8>(rotation));
+        }
+
+        set = PlumeSceneGroups(materialScratch_, textureScratch_, meshScratch_, rangeScratch_,
+                               groupScratch_);
+    }
+
+    if (set) {
+        set = scene_->SetParticleResources(proxy.primitive, groupScratch_.View());
+    }
+
+    if (!set) {
         if (!proxy.resourcesWarned) {
             proxy.resourcesWarned = true;
             Log::Warning(LogPlumeRender,
@@ -299,14 +450,73 @@ void PlumeSceneSubsystem::SendRendererResources(EffectSceneProxy& proxy,
     }
 
     proxy.resourcesWarned = false;
+    RecordSentResources(proxy, system, true);
+}
 
-    // 기록이 실패하면 다음 tick에 같은 목록을 다시 보낸다(장면은 같은 목록을 그대로 받는다).
-    proxy.sentMaterials.Clear();
-    proxy.sentTextures.Clear();
-    if (!proxy.sentMaterials.TryAppend(materialScratch_.View()) ||
-        !proxy.sentTextures.TryAppend(textureScratch_.View())) {
+void PlumeSceneSubsystem::RecordSentResources(EffectSceneProxy& proxy, StringView system,
+                                              bool sent) noexcept {
+    bool recorded = true;
+    for (usize index = 0; index < proxy.renderers.Size(); ++index) {
+        PlumeRendererState& state = proxy.renderers[index];
+        if (state.kind != PlumeRendererKind::Mesh) {
+            continue;
+        }
+
+        PlumeMeshRendererState& mesh = state.mesh;
+        const PlumeMeshPriorRotation rotation =
+            sent ? static_cast<PlumeMeshPriorRotation>(rotationScratch_[index])
+                 : PlumeMeshPriorRotation::Keep;
+        if (rotation == PlumeMeshPriorRotation::Carry) {
+            mesh.priorEntries = Move(mesh.sentEntries);
+            mesh.sentEntries = Array<PlumeMeshEntry>(mesh.entries.GetAllocator());
+            mesh.hasPrior = true;
+            mesh.entriesUnsent = true;
+        } else if (rotation == PlumeMeshPriorRotation::Drop) {
+            mesh.priorEntries.Clear();
+            mesh.hasPrior = false;
+            mesh.entriesUnsent = true;
+        }
+
+        if (!mesh.entriesUnsent) {
+            continue;
+        }
+
+        if (!PlumeCopyMeshEntries(mesh.entries, mesh.sentEntries)) {
+            // 그리는 쪽이 받아들여진 묶음과 다른 목록을 쓰지 않게 이 렌더러의 목록을 비우고, 표현
+            // 기록도 비워 다음 tick에 다시 보낸다(그동안 이 렌더러는 그리지 않는다).
+            mesh.priorEntries.Clear();
+            mesh.hasPrior = false;
+            recorded = false;
+            continue;
+        }
+
+        mesh.entriesUnsent = false;
+    }
+
+    if (recorded && sent) {
         proxy.sentMaterials.Clear();
         proxy.sentTextures.Clear();
+        proxy.sentMeshes.Clear();
+        proxy.sentGroups.Clear();
+        recorded = proxy.sentMaterials.TryAppend(materialScratch_.View()) &&
+                   proxy.sentTextures.TryAppend(textureScratch_.View()) &&
+                   proxy.sentMeshes.TryAppend(meshKeyScratch_.View()) &&
+                   proxy.sentGroups.TryAppend(rangeScratch_.View());
+    }
+
+    // 기록이 실패하면 다음 tick에 같은 묶음을 다시 보낸다(장면은 내용이 같은 묶음을 그대로 둔다).
+    if (!recorded) {
+        proxy.sentMaterials.Clear();
+        proxy.sentTextures.Clear();
+        proxy.sentMeshes.Clear();
+        proxy.sentGroups.Clear();
+        if (!proxy.resourcesWarned) {
+            proxy.resourcesWarned = true;
+            Log::Warning(LogPlumeRender,
+                         "Plume system {System} effect component #{Slot} sent resources were not "
+                         "recorded (OutOfMemory); they are sent again at the next tick",
+                         system, proxy.component.slot);
+        }
     }
 }
 
@@ -355,21 +565,36 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
 
     sprites_->Clear();
     ++buildSerial_;
+    lastBuiltBatches_ = 0;
     for (EffectSceneProxy& proxy : proxies_) {
-        // 1. 행이 아직 실리지 않음(null 행 포함).
-        const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
-        if (object.slot.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
+        // null 행은 그릴 곳이 없다(UE 장면 proxy 없음 — Ribbon 정점 자료도 만들지 않는다).
+        if (proxy.primitive.IsNull() || !proxy.data || proxy.renderers.IsEmpty()) {
             continue;
         }
 
+        const render::RenderInstanceId object = scene_->ParticleInstanceOf(proxy.primitive);
         Result<void> added = Result<void>::Success();
         (void)world_->With<EffectComponent>(proxy.component, [&](EffectComponent& effect) noexcept {
-            // 2. 실효 그리기 거짓, 3. 인스턴스 없음·옛 실행 설정으로 돎, 4. 이 인스턴스의 값을
-            // 아직 읽지 않음(첫 tick 전 — 다시 만든 인스턴스 포함).
+            // 3. 인스턴스 없음·옛 실행 설정으로 돎, 4. 이 인스턴스의 값을 아직 읽지 않음(첫 tick
+            // 전 — 다시 만든 인스턴스 포함).
             const PlumeSystemInstance* instance = effect.Instance();
-            if (!effect.IsRenderingEffective() || instance == nullptr ||
-                effect.InstanceSystemData() != proxy.data.Get() ||
+            if (instance == nullptr || effect.InstanceSystemData() != proxy.data.Get() ||
                 instance->TickSerial() != proxy.readTickSerial) {
+                return;
+            }
+
+            // Ribbon 정점 자료는 건너뛰기 1·2·5–9보다 먼저 읽은 tick 번호로만 다시 만든다(10.21.4절
+            // PUD460 — 그리지 않은 build 뒤 일시정지 중에 그릴 수 있게 되어도 지금 입자 버퍼와 같은
+            // tick의 자료를 그린다).
+            if (auto updated = PlumeUpdateRibbonVertexData(
+                    *proxy.data, *instance, proxy.readTickSerial, proxy.renderers.View());
+                !updated) {
+                added = Move(updated);
+                return;
+            }
+
+            // 1. 행이 아직 실리지 않음, 2. 실효 그리기 거짓.
+            if (object.slot.IsNull() || !effect.IsRenderingEffective()) {
                 return;
             }
 
@@ -379,6 +604,7 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
             input.instance = instance;
             input.renderers = proxy.renderers.View();
             input.componentOrigin = effect.WorldLocation();
+            input.componentToWorld = effect.WorldMatrix();
             input.buildSerial = buildSerial_;
             input.scene = scene_;
             input.primitive = proxy.primitive;
@@ -390,7 +616,52 @@ Result<void> PlumeSceneSubsystem::BuildParticles(FrameArena& arena, Span<const r
         }
     }
 
-    return sprites_->Write(arena, out, overflowReported_);
+    auto written = sprites_->Write(arena, out, overflowReported_);
+    if (written) {
+        lastBuiltBatches_ = static_cast<uint32>(out.batches.Size());
+    }
+
+    return written;
+}
+
+void PlumeSceneSubsystem::NoteRuntimeData(
+    const SharedPtr<const PlumeSystemRuntimeData>& data) noexcept {
+    for (const PlumeRuntimeDataWarnings& warnings : dataWarnings_) {
+        if (warnings.data.Get() == data.Get()) {
+            return;
+        }
+    }
+
+    PlumeWarnUndrawnRenderers(*data);
+    PlumeRuntimeDataWarnings warnings(allocator_);
+    warnings.data = data;
+    (void)dataWarnings_.TryPushBack(Move(warnings));
+}
+
+void PlumeSceneSubsystem::PruneRuntimeDataWarnings() noexcept {
+    usize index = 0;
+    while (index < dataWarnings_.Size()) {
+        const PlumeSystemRuntimeData* data = dataWarnings_[index].data.Get();
+        bool used = false;
+        for (const EffectSceneProxy& proxy : proxies_) {
+            if (proxy.data.Get() == data) {
+                used = true;
+                break;
+            }
+        }
+
+        if (used) {
+            ++index;
+            continue;
+        }
+
+        // 차례는 뜻이 없으므로 마지막 원소를 그 자리로 옮긴다.
+        if (index + 1 != dataWarnings_.Size()) {
+            dataWarnings_[index] = Move(dataWarnings_[dataWarnings_.Size() - 1]);
+        }
+
+        (void)dataWarnings_.TryPopBack();
+    }
 }
 
 const EffectSceneProxy* PlumeSceneSubsystem::FindEffect(ObjectHandle component) const noexcept {
@@ -413,6 +684,7 @@ void PlumeSceneSubsystem::RemoveProxyAt(uint32 index) noexcept {
     }
 
     (void)proxies_.TryPopBack();
+    PruneRuntimeDataWarnings();
 }
 
 void PlumeSceneSubsystem::RemoveAllProxies() noexcept {
@@ -424,6 +696,7 @@ void PlumeSceneSubsystem::RemoveAllProxies() noexcept {
 
     proxies_.Clear();
     indexOf_.Clear();
+    dataWarnings_.Clear();
 }
 
 } // namespace rocks

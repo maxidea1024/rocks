@@ -1,10 +1,12 @@
 #include <TestSupport/Test.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <NetBase/NetMemory.h>
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NetTransport/NetCapture.h>
 #include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <stdio.h>
 
@@ -180,6 +182,38 @@ TEST(NetReport_WhatWaitedForAStalledPeerGivesNoRtt) {
     CHECK(Contains(text.View(), ",30.000\n"));
     // 둘을 다 쟀으면 (398 + 30) / 2다.
     CHECK(text.View().Find("214.000", StringComparison::CaseSensitive) == IndexNone);
+}
+
+TEST(NetReport_TellsWhatTheCaptureHid) {
+    for (const bool isGuarded : {false, true}) {
+        uint8 bytes[64] = {};
+        NetPacketWriter packet{Span<uint8>(bytes), NetMaxPacketItems};
+        for (const bool isSecret : {false, true}) {
+            NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Message);
+            NetMessageHead{.sequence = isSecret ? 8U : 7U, .isSecret = isSecret}.Write(bits);
+            bits.WriteBits(0, 24);
+            CHECK(packet.EndFrame());
+        }
+
+        NetCaptureWriter writer;
+        writer.Begin({.tickRate = 60, .buildId = "b"});
+        writer.AddConnection({.id = 4, .address = "a"});
+        NetCapturedPacket captured;
+        captured.connection = 4;
+        captured.number = 1;
+        captured.direction = NetCaptureDirection::Received;
+        captured.isGuarded = isGuarded;
+        captured.body = packet.Body();
+        writer.AddPacket(captured);
+        auto file = writer.TryFinish();
+        REQUIRE(file);
+        StringBuilder<> text(NetAllocator());
+        REQUIRE(WriteNetReport(file.Value(), {.showPacket = true, .packetNumber = 1}, text));
+        CHECK(Contains(text.View(), "guarded") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 8 part 1/1, 3 content bytes, hidden"));
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes, hidden") == isGuarded);
+        CHECK(Contains(text.View(), "sequence 7 part 1/1, 3 content bytes"));
+    }
 }
 
 TEST(NetReport_ShowsOnePacketAndEvents) {

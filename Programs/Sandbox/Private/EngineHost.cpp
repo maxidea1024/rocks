@@ -8,6 +8,7 @@
 #include "GraphicsDeviceTraits.h"
 #include "GraphicsSelfTest.h"
 #include "InputEventLog.h"
+#include "LevelChecks.h"
 #include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
@@ -526,6 +527,14 @@ public:
         filter_.Reset();
     }
 
+    // 레벨 검사를 붙인다(Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.4절).
+    // 장면 연결이 열린 뒤 부르고, 그 뒤 EndFrame마다 화면 SubmitFrame 앞에서 부른다. check·
+    // connection은 hook보다 오래 산다.
+    void AttachLevelCheck(LevelCheck* check, const RenderSceneConnection* connection) noexcept {
+        levelCheck_ = check;
+        levelCheckConnection_ = connection;
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 쇼케이스 공급 판정을 붙인다(MDS-4). 장면 연결이 열린 뒤 부르고, 그 뒤 EndFrame마다 화면
     // SubmitFrame 앞에서 판정한다. supply·connection은 hook보다 오래 산다.
@@ -765,6 +774,7 @@ public:
 #if SANDBOX_EDITOR_SOURCE
             UpdateSourceShowcase(engine);
 #endif
+            UpdateLevelCheck(engine);
             screen_->SubmitFrame(options_.client);
         }
 
@@ -1476,6 +1486,41 @@ private:
     }
 
 #endif
+    // 레벨 검사의 프레임 끝 일을 부른다(소스 쇼케이스와 같은 자리). World가 없으면(맵 여는 중)
+    // 건너뛴다.
+    void UpdateLevelCheck(Engine& engine) noexcept {
+        if (levelCheck_ == nullptr || levelCheckConnection_ == nullptr) {
+            return;
+        }
+
+        ++levelCheckFrames_;
+        (void)options_.client->WithInstance([&](GameInstance& instance) noexcept {
+            World* world = instance.CurrentWorld();
+            if (world == nullptr) {
+                return;
+            }
+
+#if SANDBOX_EDITOR_SOURCE
+            const bool busy =
+                options_.editorSource != nullptr && options_.editorSource->HasPendingWork();
+#else
+            const bool busy = false;
+#endif
+            ObjectHandle player;
+            (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0),
+                                           [&player](LocalPlayer& local) noexcept {
+                                               player = local.PlayerControllerHandle();
+                                           });
+            const SourceShowcaseFrame frame{
+                *world, *levelCheckConnection_, shaders::Host(), *screen_, player,
+                busy,   levelCheckFrames_};
+            ObjectAccessScope scope(world->Access());
+            if (levelCheck_->Update(frame)) {
+                engine.RequestExit();
+            }
+        });
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 소스 쇼케이스의 프레임 끝 일을 부른다. World가 없으면(맵 여는 중) 건너뛴다.
     void UpdateSourceShowcase(Engine& engine) noexcept {
@@ -1613,6 +1658,10 @@ private:
     // 창 모드 다음 프레임 끝 목표 시각(MonotonicNanoseconds)이다. 0이면 아직 없다.
     uint64 deadline_ = 0;
     platform::PreciseSleeper sleeper_;
+    // 레벨 검사와 그 장면 연결, 붙인 뒤의 프레임 수다. 붙이지 않았으면 null이다.
+    LevelCheck* levelCheck_ = nullptr;
+    const RenderSceneConnection* levelCheckConnection_ = nullptr;
+    uint64 levelCheckFrames_ = 0;
 #if SANDBOX_EDITOR_SOURCE
     // 쇼케이스 공급 판정(MDS-4)과 그 장면 연결이다. 붙이지 않았으면 null이다.
     MaterialShowcaseSupply* supply_ = nullptr;
@@ -2304,6 +2353,21 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 #endif
 
+    // 레벨 검사(`--level-check` — Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md
+    // 10.20.4절)다. World(엔진)보다 먼저 선언해 오래 산다. capture를 스스로 요청한다.
+    UniquePtr<LevelCheck> levelCheck;
+    if (options.levelCheck != SandboxLevelCheck::None) {
+        auto made = CreateLevelCheck(allocator, options.levelCheck, options.capturePath);
+        if (!made) {
+            Log::Error(LogSandboxHost, "The level check could not be created: {Error}",
+                       ErrorCodeName(made.Error()));
+            return 1;
+        }
+
+        levelCheck = Move(made.Value());
+        hookOptions.captureAtFrame = 0;
+    }
+
     const bool frameLocked = options.captureAudioPath != nullptr && options.fixedFrameDelta;
     const FrameLockedAudio frameLockedAudio(modules.Services(), frameLocked);
     if (frameLocked && !frameLockedAudio.Registered()) {
@@ -2574,6 +2638,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
 #endif
+    if (levelCheck) {
+        if (!sceneConnection) {
+            Log::Error(LogSandboxHost,
+                       "The level check needs the window render path and its render "
+                       "scene connection");
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        bridge.AttachLevelCheck(levelCheck.Get(), sceneConnection.Get());
+    }
+
     // 렌더 경로가 열리지 않았으면 첫 프레임을 기다리지 않고 Shaders 단계를 닫는다.
     if (shaderStepDeclared && !screenHost) {
         shaderStep.End();
@@ -2851,6 +2927,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
 #endif
+    if (levelCheck) {
+        levelCheck->LeaveWorld();
+    }
+
     releaseHud();
     if (!engine.Shutdown()) {
         exitCode = 1;
@@ -2968,6 +3048,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
 #endif
+    if (levelCheck && !levelCheck->Finish(screenHost->Renderer())) {
+        exitCode = 1;
+    }
 
     return exitCode;
 }

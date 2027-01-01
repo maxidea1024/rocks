@@ -9,6 +9,7 @@
 #include "../Mode/TerrainEditBlock.h"
 #include "../Mode/TerrainEditChoice.h"
 #include "../Mode/TerrainEditText.h"
+#include "../Mode/TerrainLayerBlock.h"
 #include "TerrainCommandReport.h"
 
 #include <Core/Containers/Array.h>
@@ -132,8 +133,9 @@ Result<int32> TerrainCommandTarget::ChooseTerrain(const TerrainCommandReport& re
         return Result<int32>::Failure(copied.Error());
     }
 
-    return tool_.HasOwner() ? Result<int32>::Success(TerrainCommandReport::Success)
-                            : report.FailedText(TerrainEditBlockText(TerrainEditBlock::NoOwner));
+    const TerrainEditBlock owner = TerrainOwnerBlock(tool_);
+    return owner == TerrainEditBlock::None ? Result<int32>::Success(TerrainCommandReport::Success)
+                                           : report.FailedText(TerrainEditBlockText(owner));
 }
 
 Result<int32> TerrainCommandTarget::ChooseLayer(const TerrainCommandReport& report,

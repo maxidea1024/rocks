@@ -3,16 +3,15 @@
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetTransport/NetMessageHead.h>
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Memory.h>
 
 namespace rocks::net {
 namespace {
 
-constexpr uint32 MessageSequenceBits = 10;
-constexpr uint32 MessageSequenceMask = (1U << MessageSequenceBits) - 1;
-constexpr uint32 MessageFragmentBits = 8;
-constexpr uint32 MessageMaxFragments = 1U << MessageFragmentBits;
+constexpr uint32 MessageSequenceMask = (1U << NetMessageHead::SequenceBits) - 1;
+constexpr uint32 MessageMaxFragments = NetMessageHead::MaxFragments;
 constexpr uint32 FragmentWordBits = 64;
 constexpr uint32 FragmentWordCount = MessageMaxFragments / FragmentWordBits;
 
@@ -62,6 +61,7 @@ struct NetReliableChannel::Outgoing {
     uint32 deliveredCount = 0;
     uint32 lowestPending = 0; // 이보다 앞에는 실을 조각이 없다
     usize cost = 0;           // 창의 크기 합에 센 값
+    bool isSecret = false;
 };
 
 struct NetReliableChannel::Incoming {
@@ -74,6 +74,7 @@ struct NetReliableChannel::Incoming {
     uint32 receivedCount = 0;
     usize lastBytes = 0; // 마지막 조각의 크기
     usize cost = 0;
+    bool isSecret = false;
 
     bool IsComplete() const noexcept {
         return receivedCount == fragmentCount;
@@ -116,7 +117,8 @@ NetMessageRoom NetReliableChannel::Room() const noexcept {
     return NetMessageRoom{.now = roomAfter(queuedBytes_), .largest = roomAfter(0)};
 }
 
-Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message) noexcept {
+Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message,
+                                            const NetMessageOptions& options) noexcept {
     if (message.IsEmpty() || message.Size() > desc_.maxMessageBytes) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -136,6 +138,7 @@ Result<uint32> NetReliableChannel::TryQueue(Span<const uint8> message) noexcept 
         return Result<uint32>::Failure(copied.Error());
     }
 
+    entry.isSecret = options.isSecret;
     entry.fragmentCount = FragmentCountOf(message.Size());
     entry.pendingCount = entry.fragmentCount;
     for (uint32 index = 0; index < entry.fragmentCount; ++index) {
@@ -198,14 +201,11 @@ bool NetReliableChannel::WriteNext(NetPacketWriter& packet, NetStatBlock& stats)
     const usize rest = entry.bytes.Size() - offset;
     const usize byteCount = rest < NetReliableFragmentBytes ? rest : NetReliableFragmentBytes;
     NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Message);
-    bits.WriteBits(sequence & MessageSequenceMask, MessageSequenceBits);
-    bits.WriteBool(entry.fragmentCount != 1);
-    if (entry.fragmentCount != 1) {
-        bits.WriteBits(fragment, MessageFragmentBits);
-        bits.WriteBits(entry.fragmentCount - 1, MessageFragmentBits);
-    }
-
-    bits.AlignToByte();
+    const NetMessageHead head{.sequence = sequence,
+                              .fragment = fragment,
+                              .fragmentCount = entry.fragmentCount,
+                              .isSecret = entry.isSecret};
+    head.Write(bits);
     bits.WriteBytes(Span<const uint8>(entry.bytes.Data() + offset, byteCount));
     packet.Track({.kind = NetPacketItemMessage, .id = fragment, .first = sequence});
     if (!packet.EndFrame()) {
@@ -267,21 +267,15 @@ void NetReliableChannel::DropDelivered() noexcept {
 }
 
 NetReliableOutcome NetReliableChannel::Receive(NetBitReader& reader) noexcept {
-    const uint32 low = static_cast<uint32>(reader.ReadBits(MessageSequenceBits));
-    uint32 fragment = 0;
-    uint32 fragmentCount = 1;
-    if (reader.ReadBool()) {
-        fragment = static_cast<uint32>(reader.ReadBits(MessageFragmentBits));
-        fragmentCount = static_cast<uint32>(reader.ReadBits(MessageFragmentBits)) + 1;
-        if (fragmentCount == 1) {
-            return NetReliableOutcome::Invalid;
-        }
+    NetMessageHead head;
+    if (!head.Read(reader)) {
+        return NetReliableOutcome::Invalid;
     }
 
-    reader.AlignToByte();
+    const uint32 fragment = head.fragment;
+    const uint32 fragmentCount = head.fragmentCount;
     const Span<const uint8> content = reader.TakeBytes(reader.RemainingBits() / NetBitsPerByte);
     if (reader.HasFailed() || content.IsEmpty() || content.Size() > NetReliableFragmentBytes ||
-        fragment >= fragmentCount ||
         (fragment + 1 != fragmentCount && content.Size() != NetReliableFragmentBytes) ||
         (fragmentCount - 1) * NetReliableFragmentBytes >= maxReceiveBytes_ ||
         fragment * NetReliableFragmentBytes + content.Size() > maxReceiveBytes_) {
@@ -289,7 +283,7 @@ NetReliableOutcome NetReliableChannel::Receive(NetBitReader& reader) noexcept {
     }
 
     // 다음에 전달할 순번에서 앞뒤로 가장 가까운 값이다.
-    const uint32 distance = (low - nextDelivery_) & MessageSequenceMask;
+    const uint32 distance = (head.sequence - nextDelivery_) & MessageSequenceMask;
     if (distance >= NetReliableWindow) {
         // 이미 전달한 것이 다시 왔다. 그보다 멀면 상대가 창을 넘겨 보냈다.
         const uint32 behind = MessageSequenceMask + 1 - distance;
@@ -316,13 +310,14 @@ NetReliableOutcome NetReliableChannel::Receive(NetBitReader& reader) noexcept {
 
         slot = Move(created.Value());
         slot->fragmentCount = fragmentCount;
+        slot->isSecret = head.isSecret;
         slot->cost = cost;
         receivingBytes_ += cost;
         ++heldCount_;
     }
 
     Incoming& entry = *slot;
-    if (entry.fragmentCount != fragmentCount) {
+    if (entry.fragmentCount != fragmentCount || entry.isSecret != head.isSecret) {
         return NetReliableOutcome::Invalid;
     }
 
@@ -356,6 +351,11 @@ Span<const uint8> NetReliableChannel::PeekReady() const noexcept {
                                    (slot->fragmentCount - 1) * NetReliableFragmentBytes +
                                        slot->lastBytes)
                : Span<const uint8>();
+}
+
+bool NetReliableChannel::IsReadySecret() const noexcept {
+    const UniquePtr<Incoming>& slot = receiving_[nextDelivery_ % NetReliableWindow];
+    return slot && slot->IsComplete() && slot->isSecret;
 }
 
 void NetReliableChannel::PopReady() noexcept {

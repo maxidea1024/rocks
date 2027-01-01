@@ -10,7 +10,7 @@
    - `Placement` 행의 `entity` 집합 = 본문 배치 기록의 instanceGuid 집합.
    - `LevelAsset::streaming` = 본문 `WorldSettings::streaming.enabled`.
    - 본문에 있는 Actor 사이 강한·weak 참조는 모두 표의 `references`에 있어야 한다(표에만 있는 것은 괜찮다 — 묶음이 커질 뿐이다). 펼친 노드에서 나가는 참조는 본문에 없어 표만 믿는다.
-   - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다.
+   - 펼친 노드 참조 행이 있는 Actor는 표의 `references`에 `Placement` 행이 하나는 있어야 한다. 행의 대상은 펼친 Actor의 entity라서 쿠킹이 배치를 펼치지 않고는 어느 배치인지 알 수 없다. 없으면 저장할 때 그 노드를 찾지 못해 편집기가 지켜 둔 참조다([Prefab 16.45.16절](../Prefab/38-Pf10Stages.ko.md)). 다시 저장해도 같으므로 오류가 아니라 Warning `UnresolvedEntityReference`다 — 레벨마다 한 줄이고 수와 첫 Actor를 적는다.
    - 인스턴스 Guid를 읽는 hook이 없거나 Guid가 빈 배치 원소는 행이 없고 주 본문에 남는다.
    - 배치의 prefab이 레벨 저장 뒤에 바뀌면 bounds와 나가는 참조가 낡을 수 있다. 배치 기록의 `baseRevision`이 지금 원형과 다르면 Warning `StreamingPlacementStale`이다 — 레벨마다 한 줄이고 수와 첫 배치(인스턴스와 에셋 — 진단의 `related`도 그 에셋)를 적는다. 배치 쿠커의 `LevelPlacementCooker::FindStalePlacement`가 답한다(쿠킹은 계속한다 — prefab 하나를 고칠 때마다 모든 레벨을 다시 저장하게 하지 않는다).
 3. 배치는 묶음·셀 규칙에서 Actor와 같게 다룬다.
@@ -158,6 +158,7 @@ UE Partitioned(1.2.7절)에 해당한다. 바깥 레벨이 스트리밍 레벨�
 | `StreamingDescriptorsStale` | 오류(CorruptData) | 기술자 표와 본문이 다름 — 다시 저장 |
 | `StreamingClusterFixed` | Warning | 묶음 어긋남 고침(3.2절 2) |
 | `StreamingPlacementStale` | Warning | 배치의 prefab이 레벨 저장 뒤 바뀜(3.1절 2) |
+| `UnresolvedEntityReference` | Warning | 저장할 때 prefab 노드를 찾지 못한 참조가 있음(3.1절 2) |
 | `StreamingUnknownGrid` | Warning | 없는 격자 이름(격자마다 한 번) |
 | `StreamingUnknownLayer` | Warning | 맵에 없는 층(층마다 한 번) |
 | `StreamingCellTooLarge` | 오류(InvalidArgument) | 단계 상한 넘음 |

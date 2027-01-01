@@ -1,3 +1,4 @@
+#include "NavigationNoticeRecorder.h"
 #include "RenderSceneTestSupport.h"
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -1228,12 +1229,14 @@ struct LoadRig {
     // Game World를 만들고 시작한다. withLoader면 ComponentAssetLoader를 넣고, bind면 manager에
     // 묶는다. withPhysics면 물리 장면(PhysicsWorldSubsystem)과 재질 해석 접점
     // (BodyMaterialResolverSubsystem)도 넣는다(loader와 함께만).
-    bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false) noexcept {
+    // 편집 World는 시작하지 않는다.
+    bool StartWorld(bool withLoader = true, bool bind = true, bool withPhysics = false,
+                    WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = "MeshLoads";
         desc.context = {0x4d4c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         desc.outerSubsystems = outer;
         if (withLoader) {
             usize count = withPhysics ? 3 : 1;
@@ -1263,7 +1266,12 @@ struct LoadRig {
             return false;
         }
 
-        return world->BeginPlay().IsOk();
+        // 플레이를 시작한 World에는 navigation을 걸 수 없다.
+        if (navigation != nullptr && !world->SetNavigationSystem(navigation)) {
+            return false;
+        }
+
+        return kind == WorldKind::Editor || world->BeginPlay().IsOk();
     }
 
     ComponentAssetLoader* Loader() const noexcept {
@@ -1549,6 +1557,8 @@ struct LoadRig {
     WorldSubsystemType subsystemTypes[4];
     // StartWorld가 렌더 장면을 만들어 붙일 연결이다(null이면 렌더 장면 없음). World보다 오래 산다.
     RenderSceneConnection* connection = nullptr;
+    // StartWorld가 World에 건다. 이 객체보다 오래 산다.
+    NavigationSystem* navigation = nullptr;
     // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
     OuterSubsystemLookup outer{};
     UniquePtr<World> world;
@@ -1646,6 +1656,32 @@ TEST(MeshLoad_DrawsThroughCachesOfAnotherManager) {
                   (sameManager ? lease->Object() : ObjectHandle{}));
             auto* scene = game.world->GetSubsystem<RenderSceneSubsystem>();
             CHECK(scene->PendingPrimitives() == 0 && scene->LivePrimitives() == 1);
+
+            // 입자 메시 칸도 같은 규칙이다(Docs/Design/Plume/10-Renderers/
+            // 10.21-Pu7eRenderConnection.ko.md 10.21.3절): 같은 manager면 lease 판으로 메시 행과
+            // 같은 캐시 항목, 아니면 lease를 줘도 장면이 null 판으로 바꾼다. 두 경우 모두 키(판
+            // 포함)가 메시 행과 같아 그 항목을 함께 쓰므로 캐시에 다시 묻지 않고 항목 수도 같다.
+            auto box = game.world->AddComponent<BoxComponent>(actor);
+            REQUIRE(box);
+            render::RenderLocalBounds bounds;
+            bounds.extent = Vec3d(1.0, 1.0, 1.0);
+            bounds.sphereRadius = 2.0;
+            auto particles = scene->AddParticlePrimitive(box.Value(), bounds);
+            REQUIRE(particles);
+            REQUIRE(!particles.Value().IsNull());
+            resources.lastMeshKey = RenderMeshKey{};
+            const uint32 meshesBefore = connection.LiveMeshes();
+            const ParticleMeshKey meshes[] = {{FixedId(MeshA), 0, lease}};
+            const ParticleResourceGroup groups[] = {{{}, {}, meshes}};
+            REQUIRE(scene->SetParticleResources(particles.Value(), groups));
+            CHECK(connection.LiveMeshes() == meshesBefore);
+            CHECK(resources.lastMeshKey.IsNull());
+            scene->RemovePrimitive(particles.Value());
+            (void)arena.Reset();
+            connection.Update();
+            RenderSceneFrame frame;
+            REQUIRE(connection.BuildFrame(arena, nullptr, nullptr, frame));
+            connection.Commit(true);
             game.CloseWorld();
         }
 
@@ -1683,6 +1719,42 @@ TEST(MeshLoad_ReplaceDiscardsStaleNotice) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+// Docs/Design/Navigation 15.4절: 읽는 중인 메시를 바꾸면 편집 World의 navigation에 앞 메시를
+// 버린다고 먼저 알린다. 다 읽은 메시를 바꿀 때와 게임 World에서는 그 알림이 없다.
+TEST(MeshLoad_ReplacingALoadTellsNavigation) {
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        rocks::test::navigation_notice::NavigationNoticeRecorder navigation;
+        LoadRig rig;
+        rig.navigation = &navigation;
+        REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, false, kind));
+        ObjectHandle actor;
+        ObjectHandle mesh;
+        REQUIRE(rig.Spawn(MeshA, actor, mesh));
+        const auto waits = [&]() noexcept {
+            auto pending = rig.world->With<PrimitiveComponent>(
+                mesh, [](const PrimitiveComponent& primitive) noexcept {
+                    return primitive.IsNavigationGeometryPending();
+                });
+            return pending && pending.Value();
+        };
+        CHECK(waits());
+        navigation.Clear();
+        REQUIRE(rig.SetMesh(mesh, MeshB));
+        CHECK(navigation.pendingChanges == (kind == WorldKind::Editor ? 1u : 0u));
+
+        navigation.Clear();
+        REQUIRE(rig.Settle());
+        CHECK(!waits());
+        CHECK(navigation.dataChanges > 0u);
+        CHECK(navigation.pendingChanges == 0u);
+
+        navigation.Clear();
+        REQUIRE(rig.SetMesh(mesh, MeshC));
+        CHECK(waits());
+        CHECK(navigation.pendingChanges == 0u);
+    }
+}
+
 // 33.7절 10(ERD168): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
 // 새 메시를 요청한다. 같은 값 편집은 요청하지 않고, undo로 돌아가면 옛 메시를 다시 요청한다.
 TEST(MeshLoad_EditRequestsNewMesh) {

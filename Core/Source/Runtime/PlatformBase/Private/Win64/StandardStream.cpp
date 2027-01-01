@@ -121,6 +121,11 @@ FileTransfer WriteStandardStream(StandardStream stream, const char* bytes, usize
     return result;
 }
 
+bool IsStandardInputPipe() noexcept {
+    const HANDLE handle = StandardHandle(STD_INPUT_HANDLE);
+    return handle != nullptr && GetFileType(handle) == FILE_TYPE_PIPE;
+}
+
 FileTransfer ReadStandardInput(void* buffer, usize capacity) noexcept {
     FileTransfer result;
     if (buffer == nullptr || capacity == 0) {

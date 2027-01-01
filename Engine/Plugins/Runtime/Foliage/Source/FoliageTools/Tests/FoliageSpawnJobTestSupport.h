@@ -64,6 +64,8 @@ public:
             foliage_spawn::MakeSpawnType(IsOther(wanted) ? 2 : 1, radius);
         values.asset = wanted.asset;
         values.initialSeedDensity = density;
+        // 시드가 같으면 두 종류가 같은 자리를 뽑아 한쪽이 모두 진다.
+        values.distributionSeed = IsOther(wanted) ? 1 : 0;
         return Result<FoliageSpawnTypeValues>::Success(Move(values));
     }
 
@@ -185,12 +187,20 @@ struct JobBench {
         };
         // 둘째 종류는 풀의 규칙으로 놓는 나무다.
         CHECK(tree.TryAssign(asset_test::FixedId(TreeType), StringView()));
+        AssetRequest request;
+        request.id = tree.asset;
+        auto ticket = bench.surface.plants.cooked.manager->RequestAsset(request);
+        CHECK(ticket && bench.surface.rig.Settle());
+        if (ticket) {
+            heldTree.Emplace(Move(ticket.Value()));
+        }
         source.other = &tree;
         source.makeOther = [](void* context) noexcept {
             auto& rig = *static_cast<JobBench*>(context);
+            const AssetId before = rig.bench.type.asset;
             CHECK(rig.bench.type.TryAssign(asset_test::FixedId(TreeType), StringView()));
             auto made = rig.bench.Capture(&FillGrass);
-            CHECK(rig.bench.type.TryAssign(asset_test::FixedId(GrassType), StringView()));
+            CHECK(rig.bench.type.TryAssign(before, StringView()));
             return made;
         };
     }
@@ -221,7 +231,8 @@ struct JobBench {
     // 다 돌린 job을 레벨에 심는다.
     FoliageStrokeOutcome Apply(FoliageSpawnJob& job) noexcept {
         auto applied = job.Apply(bench.sink, bench.search, Compare(job));
-        CHECK(applied && bench.surface.rig.Tick());
+        // 심은 식생의 메시를 다 읽어야 다음 일이 땅을 기다리지 않는다.
+        CHECK(applied && bench.surface.rig.Settle());
         return applied ? applied.Value() : FoliageStrokeOutcome{};
     }
 
@@ -237,24 +248,30 @@ struct JobBench {
     }
 
     usize CountOf(ObjectHandle owner) noexcept {
-        return CountOwned(Current(), AllKeys(bench), Current().GetEntityId(owner));
+        Array<FoliageInstanceKey> keys = KeysOf(FindType(GrassType));
+        CHECK(keys.TryAppend(KeysOf(FindType(TreeType)).View()));
+        return CountOwned(Current(), keys, Current().GetEntityId(owner));
     }
 
     // type의 식생의 수다.
     usize CountType(uint64 type) noexcept {
-        usize count = 0;
-        for (const FoliageInstanceKey& key : AllKeys(bench)) {
-            CHECK(Current().With<FoliageCellComponent>(
-                key.cell, [&](const FoliageCellComponent& cell) noexcept {
-                    count += cell.Types()[key.block].asset == asset_test::FixedId(type) ? 1 : 0;
-                }));
-        }
+        return FindType(type).Size();
+    }
 
-        return count;
+    // type의 식생 모두다.
+    Array<FoliageFoundInstance> FindType(uint64 type) noexcept {
+        SoftObjectRef<FoliageType> wanted(FoliageAllocator());
+        Array<FoliageFoundInstance> found(FoliageAllocator());
+        CHECK(wanted.TryAssign(asset_test::FixedId(type), StringView()) &&
+              bench.search.Focus(wanted, Vec3d::Zero(), 100000.0) &&
+              bench.search.Collect(Vec3d::Zero(), 100000.0, found));
+        return found;
     }
 
     StrokeBench bench;
     SoftObjectRef<FoliageType> tree;
+    // 아직 심지 않은 나무의 에셋을 메모리에 붙든다.
+    Optional<LoadTicket> heldTree;
     FakeSpawnSource source;
     ObjectHandle plate;
     ObjectHandle volume;

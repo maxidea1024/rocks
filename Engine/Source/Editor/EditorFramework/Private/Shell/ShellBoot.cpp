@@ -1,12 +1,12 @@
 #include "ShellBoot.h"
 
-#include "../Console/ShellConsole.h"
 #include "../Projects/CreatedProjectPaths.h"
 #include "../Projects/RecentProjects.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <ConsoleUi/ConsoleSession.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <EditorShellApi/EditorShell.h>
@@ -162,7 +162,7 @@ void LoadCreatedProjectPaths(Allocator& allocator, CreatedProjectPaths& created)
     }
 }
 
-void LoadConsoleHistory(Allocator& allocator, ShellConsole& console) noexcept {
+void LoadConsoleHistory(Allocator& allocator, ui::ConsoleSession& console) noexcept {
     String directory(allocator);
     auto found = UserDataDirectory(directory);
     if (found) {

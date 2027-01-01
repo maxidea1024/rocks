@@ -77,6 +77,6 @@
 
 **알리지 않는 것.** 지형을 옮기거나 돌린 것(정점 높이는 그대로다. 받는 쪽은 바닥 Actor의 이동으로 다룬다), 지형 전체를 지운 것(색인과 frame이 없다. 바닥 Actor를 지운 것으로 다룬다), 칠 layer의 weight, World 없이 `TerrainWorldMerge::Process`를 직접 부르는 commandlet(`TerrainWorldMergeOptions::heightChanges`로 직접 받는다).
 
-**바뀐 지형.** 크기 바꾸기(8.9.8절)는 새 GUID의 지형을 만들고 옛 지형을 지운다. `TerrainWorldSubsystem::OnTerrainReplaced()`가 (옛 GUID, 새 GUID)를 한 번 알려, 받는 쪽이 옛 지형에 묶은 것을 새 지형에 잇게 한다. 전체 병합을 요청한 뒤에 부르므로 높이는 아직 묻지 않는다. undo와 redo에서는 부르지 않는다.
+**바뀐 지형.** 크기 바꾸기(8.9.8절)는 새 GUID의 지형을 만들고 옛 지형을 지운다. `TerrainWorldSubsystem::OnTerrainReplaced()`가 (옛 GUID, 새 GUID)를 한 번 알려, 받는 쪽이 옛 지형에 묶은 것을 새 지형에 잇게 한다. 전체 병합을 요청한 뒤에 부르므로 높이는 아직 묻지 않는다. 옛 지형의 Actor는 지우기로 했을 뿐이라 World의 다음 Tick까지는 아직 찾힐 수 있다. undo와 redo에서는 부르지 않는다.
 
 **받는 쪽의 규칙.** 알림 안에서 지형을 고치지 않는다. 높이는 알림 안에서 질의하면 새 값이다.

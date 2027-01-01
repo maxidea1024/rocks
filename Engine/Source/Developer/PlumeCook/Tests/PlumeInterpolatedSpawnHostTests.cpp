@@ -12,6 +12,7 @@
 #include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeLimits.h>
 #include <Plume/PlumeResetMode.h>
+#include <Plume/PlumeSimTarget.h>
 #include <Plume/PlumeSimulationHost.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <TestSupport/Test.h>
@@ -101,6 +102,11 @@ constexpr StringView SdTagName = "Particles.Tag";
 constexpr StringView SdUpdateGroupName = "Particles.UpdateGroup";
 constexpr StringView SdIdName = "Particles.ID";
 
+constexpr const char* IhGpuMismatchTemplate =
+    "Emitter {Name} simulation target does not match its compiled GPU kernel; the emitter is "
+    "disabled";
+constexpr const char* IhGpuNotSupportedTemplate =
+    "Emitter {Name} uses GPU simulation, which is not supported yet; the emitter is disabled";
 constexpr const char* IhMismatchTemplate =
     "Emitter {Name} interpolated spawn setting does not match its compiled spawn script; it is "
     "disabled";
@@ -264,9 +270,11 @@ struct IhCompile {
 
 // 호스트·묶음·인스턴스 하나다(User.Speed 기본 IhSpeedBefore).
 struct IhRun {
-    IhRun(const PlumeCompiledSystemData& data, PlumeInterpolatedSpawnMode setting) noexcept
+    IhRun(const PlumeCompiledSystemData& data, PlumeInterpolatedSpawnMode setting,
+          PlumeSimTarget target = PlumeSimTarget::Cpu) noexcept
         : host(HostSettings()) {
         emitters[0].interpolatedSpawn = setting;
+        emitters[0].simTarget = target;
         users[0] = {
             IhSpeedName, PlumeTypes::Float,
             Span<const uint8>(reinterpret_cast<const uint8*>(&defaultSpeed), sizeof(defaultSpeed))};
@@ -740,6 +748,47 @@ TEST(PlumeCook_InterpolatedSpawnHostMismatch) {
     LogInstallScope installed(logs.logs);
     IhRun run(compile.compiled.data, PlumeInterpolatedSpawnMode::RunUpdateScript);
     CHECK(logs.Count(LogLevel::Warning, IhMismatchTemplate) == 0);
+}
+
+// 설정 simTarget과 컴파일 GPU kernel 유무가 어긋나면 그 이미터만 Disabled + 어긋남 경고다(두 방향 —
+// 08.27.4절). 맞으면(Gpu + kernel) PU9c 전이라 GPU 미지원 경고로 Disabled다. kernel 유무는 읽은
+// 데이터의 hasGpuKernel만 본다 — 시험은 CPU 컴파일 데이터에 그 칸을 세워 형식 읽기 결과를 흉내 낸다
+// (실제 GPU 컴파일·왕복은 PlumeSystemCompileGpuTests).
+TEST(PlumeCook_GpuKernelHostMismatch) {
+    ModuleBench bench;
+    REQUIRE(bench.ready && bench.ImportAll());
+    struct GpuCase {
+        bool kernel;
+        PlumeSimTarget setting;
+        usize mismatches;
+        usize notSupported;
+    };
+
+    const GpuCase cases[] = {{false, PlumeSimTarget::Gpu, 1, 0},
+                             {true, PlumeSimTarget::Cpu, 1, 0},
+                             {true, PlumeSimTarget::Gpu, 0, 1},
+                             {false, PlumeSimTarget::Cpu, 0, 0}};
+    for (const GpuCase& item : cases) {
+        IhCompile compile(bench, PlumeInterpolatedSpawnMode::NoInterpolation);
+        REQUIRE(compile.Clean());
+        PlumeCompiledEmitterData& compiled = compile.compiled.data.emitters[0];
+        REQUIRE(!compiled.hasGpuKernel);
+        compiled.hasGpuKernel = item.kernel;
+        pct::PlumeCompilerTestLogs logs;
+        LogInstallScope installed(logs.logs);
+        IhRun run(compile.compiled.data, PlumeInterpolatedSpawnMode::NoInterpolation, item.setting);
+        CHECK(logs.Count(LogLevel::Warning, IhGpuMismatchTemplate) == item.mismatches);
+        CHECK(logs.Count(LogLevel::Warning, IhGpuNotSupportedTemplate) == item.notSupported);
+        CHECK(logs.Count(LogLevel::Warning, IhMismatchTemplate) == 0);
+        for (usize frame = 0; frame < IhPauseFrame; ++frame) {
+            REQUIRE(static_cast<bool>(run.host.Tick(BenchDeltaTime)));
+        }
+
+        const bool disabled = item.mismatches + item.notSupported > 0;
+        CHECK((run.instance->Emitter(0).ExecutionState() == PlumeExecutionState::Disabled) ==
+              disabled);
+        CHECK((run.instance->Emitter(0).NumParticles() == 0) == disabled);
+    }
 }
 
 namespace {

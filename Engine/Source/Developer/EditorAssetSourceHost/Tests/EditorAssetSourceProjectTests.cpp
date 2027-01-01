@@ -124,6 +124,25 @@ TEST(EditorAssetSourceProject_StartsProjectPlugins) {
                      "NoSuchPlugin") == 1);
 }
 
+// 레벨 타입 모듈(PUD457 — Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.2절):
+// 세션이 에셋 명령과 같은 목록(LevelTypeModules)을 시작해, 레벨에 놓는 컴포넌트(EnginePlume 효과,
+// Ai 행동 트리, ScriptWorld 스크립트, WorldStreaming 스트리밍 소스)가 세션 타입 표에 있다. 빠지면
+// 그 타입이 든 레벨이 읽기 전용으로 열린다.
+TEST(EditorAssetSourceProject_StartsLevelTypeModules) {
+    CommandScene scene("source-project-level-types");
+    REQUIRE(scene.ready && scene.MakeDirectory("Content"));
+    EditorAssetSourceProject project;
+    REQUIRE(project.Open(test::ProcessModules(), scene.root.Root(), ProjectFixtureOptions()));
+    const StringView levelTypes[] = {"EffectComponent", "BehaviorTreeComponent",
+                                     "ScriptableComponent", "StreamingSourceComponent"};
+    for (const StringView name : levelTypes) {
+        CHECK(static_cast<bool>(
+            project.Types().AcquireByToolName(Span<const char>(name.Data(), name.ByteCount()))));
+    }
+
+    project.Close();
+}
+
 // Registry 문맥 상수: 원천·프로젝트 세션·명령은 서로 다르다.
 TEST(EditorAssetSourceProject_Contexts) {
     CHECK(!(EditorAssetSourceContext == EditorAssetSourceProjectContext));

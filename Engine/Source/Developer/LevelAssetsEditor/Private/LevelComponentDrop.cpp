@@ -267,11 +267,16 @@ Result<void> FindMismatchedLevelComponentData(Allocator& allocator, EditorPackag
             ConstructionContext transaction(temporary, checkAccess);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
             level_detail::LevelComponentMatch match;
+            level_detail::LevelVanishedRows vanished(allocator);
             if (!root) {
                 error = root.Error();
+            } else if (auto collected = vanished.Collect(*stage.Value(), temporary, checkAccess);
+                       !collected) {
+                error = collected.Error();
             } else if (auto matched = level_detail::MatchLevelComponentRows(
                            allocator, temporary, checkAccess, root.Value().Handle(), asset,
-                           pending.View(), stage.Value()->SkippedNodes(), match, &failedRows);
+                           pending.View(), stage.Value()->SkippedNodes(), vanished, match,
+                           &failedRows);
                        !matched) {
                 error = matched.Error();
             } else {

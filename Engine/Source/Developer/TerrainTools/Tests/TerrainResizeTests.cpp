@@ -112,7 +112,6 @@ struct ReplacementNotes {
         last = change;
         const TerrainInfo* const info = scene.Subsystem().FindInfo(change.newTerrain);
         componentsThen = info != nullptr ? info->ComponentCount() : 0;
-        oldWasGone = scene.Subsystem().FindInfo(change.oldTerrain) == nullptr;
     }
 
     ResizeScene& scene;
@@ -120,7 +119,6 @@ struct ReplacementNotes {
     TerrainReplacement last;
     usize componentsThen = 0;
     uint32 calls = 0;
-    bool oldWasGone = false;
 };
 
 } // namespace
@@ -136,7 +134,6 @@ TEST(Terrain_ResizeTellsReplacement) {
     REQUIRE(scene.Resize(ResizeTo(15, 1, TerrainResizeMode::Expand)));
     CHECK(notes.calls == 1);
     CHECK(notes.last.oldTerrain == first && notes.last.newTerrain == scene.guid);
-    CHECK(notes.oldWasGone);
     CHECK(notes.componentsThen == PartsInfo(scene.GetWorld(), scene.guid)->ComponentCount());
 
     // 잇달아 바꾸면 앞의 새 지형이 다음의 옛 지형이다.

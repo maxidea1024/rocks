@@ -45,6 +45,12 @@ struct NetMessageRoom {
     usize largest = 0; // 대기열이 비었을 때의 now. 이보다 큰 메시지는 기다려도 들어가지 않는다
 };
 
+// 신뢰 메시지를 보낼 때 고르는 것이다.
+struct NetMessageOptions {
+    // 내용에 비밀(토큰, 증명)이 있다. 보낸 쪽과 받는 쪽의 패킷 캡처가 내용을 남기지 않는다.
+    bool isSecret = false;
+};
+
 enum class NetReliableOutcome : uint8 {
     Accepted,
     Invalid,     // 규칙을 어긴 frame이다. 위반이다
@@ -71,7 +77,8 @@ public:
 
     // 복사해 넣고 순번을 돌려준다. 오류: 비었거나 maxMessageBytes보다 크면 InvalidArgument, 대기
     // 상한을 넘으면 CapacityExceeded, OutOfMemory.
-    Result<uint32> TryQueue(Span<const uint8> message) noexcept;
+    Result<uint32> TryQueue(Span<const uint8> message,
+                            const NetMessageOptions& options = {}) noexcept;
 
     // 지금 실을 것이 있는지다(창에 막힌 것은 뺀다).
     bool HasPending() const noexcept {
@@ -97,6 +104,9 @@ public:
     // 다음 순번의 메시지가 다 왔으면 그 내용이다. 없으면 비어 있다(빈 메시지는 없다). PopReady까지
     // 유효하다.
     Span<const uint8> PeekReady() const noexcept;
+
+    // PeekReady가 준 메시지를 보낸 쪽이 비밀로 표시했는지다. 준 것이 없으면 거짓이다.
+    bool IsReadySecret() const noexcept;
 
     // PeekReady가 준 메시지를 뺀다. 빼지 않으면 다음에 같은 것을 다시 준다.
     void PopReady() noexcept;

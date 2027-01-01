@@ -57,6 +57,14 @@ void CheckOnlyWholeMessagesAreRead(Span<uint8> buffer, usize byteCount, Reader&&
 
 } // namespace
 
+TEST(NetSessionMessages_OnlyKindsWithTokensAreSecret) {
+    for (uint32 kind = 0; kind < 256; ++kind) {
+        const bool isSecret = kind == static_cast<uint8>(NetSessionMessageKind::JoinRequest) ||
+                              kind == static_cast<uint8>(NetSessionMessageKind::JoinAccepted);
+        CHECK(IsNetSecretMessageKind(static_cast<uint8>(kind)) == isSecret);
+    }
+}
+
 TEST(NetSessionMessages_JoinRequestRoundTrip) {
     const uint8 token[] = {1, 2, 3, 4, 5};
     uint8 resume[NetResumeTokenBytes] = {};

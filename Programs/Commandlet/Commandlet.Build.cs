@@ -90,6 +90,8 @@ public sealed class CommandletHost : ModuleRules
         // WorldText: levels that hold a TextRenderComponent cook with its type (Docs/Design/Font chapter 18); it registers no shader types.
         // GameplayAudio comes from the Sandbox game (Docs/Design/AudioSystem section 3.64); it registers no shader types.
         // AnimationDebug comes from the Sandbox game (Docs/Design/AnimationGraph section 20.5); it registers no shader types.
+        // PlumeRender comes from the Sandbox game (Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md section 10.20.2); it registers no
+        // shader types (the Plume vertex inputs are RendererShaders types).
         // NetCommandlets (Developer): the net-report and net-query commands (Docs/Design/GameNetworking section 10.10).
         // LevelMeshBatchingCommandlets (Developer): the level-mesh-batch command (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.8).
         // PlumeCommandlets (Developer): the plume-refresh-static-values command (Docs/Design/Plume/10-Renderers/10.19-Pu6dMaterialContract.ko.md
@@ -103,6 +105,6 @@ public sealed class CommandletHost : ModuleRules
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "GameplayAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "FontTools", "TextLayoutBackend", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "ProceduralMesh", "DynamicMeshFramework", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "WorldText", "Material", "MaterialCook",
-            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "GameFonts", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PoseRetargetCommandlets", "PlantGraphExport"]
+            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "GameFonts", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PlumeCommandlets", "PlumeRender", "PoseRetargetCommandlets", "PlantGraphExport"]
     };
 }

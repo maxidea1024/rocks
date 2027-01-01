@@ -1,6 +1,7 @@
 #include "PlumeSystemBindings.h"
 
 #include "PlumeCompilerAllocator.h"
+#include "PlumeSystemCollections.h"
 
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
@@ -37,14 +38,17 @@ struct BindScript {
 };
 
 // 결합 메시지다. 자리는 그 메시지를 낸 스크립트(role·이미터 — uniform 읽기는 스크립트 단위라
-// callPath는 빔)이고, 같은 자리의 같은 메시지는 한 번이다. ParameterNotProvided는 원인이 선언
-// 하나라 subject당 하나(처음 읽은 스크립트 자리)다. false는 할당 실패뿐이다.
+// callPath는 빔)이고, 같은 자리의 같은 메시지(code·subject·detail·suggestion)는 한 번이다.
+// ParameterNotProvided는 원인이 선언 하나라 subject당 하나(처음 읽은 스크립트 자리)다. false는 할당
+// 실패뿐이다.
 bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, StringView subject,
-                    const BindScript& at) noexcept {
+                    const BindScript& at, StringView messageDetail = StringView(),
+                    StringView suggestion = StringView()) noexcept {
     const bool perSubject = code == PlumeCompileMessageCode::ParameterNotProvided;
     for (usize index = at.firstMessage; index < result.messages.Size(); ++index) {
         const PlumeCompileMessage& earlier = result.messages[index];
         if (earlier.code == code && earlier.subject.View() == subject &&
+            earlier.detail.View() == messageDetail && earlier.suggestion.View() == suggestion &&
             (perSubject || (earlier.role == at.role && earlier.emitter == at.emitterId))) {
             return true;
         }
@@ -55,7 +59,8 @@ bool BindAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code, S
     message.code = code;
     message.role = at.role;
     message.emitter = at.emitterId;
-    return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
+    return message.subject.TryAppend(subject) && message.detail.TryAppend(messageDetail) &&
+           message.suggestion.TryAppend(suggestion) && result.messages.TryPushBack(Move(message));
 }
 
 // 이미터 이름의 slot 번호다(대소문자 무시 — 이미터 이름 규칙). 없으면 -1이다.
@@ -128,6 +133,45 @@ bool BindCopyBytes(Span<const uint8> from, Array<uint8>& to) noexcept {
     return static_cast<bool>(to.TryAppend(from));
 }
 
+// 즉시 상수 하나의 요청 값 고르기다. matched는 이름·타입이 같고 길이도 맞는 요청 값(없으면 null —
+// 기본값을 쓴다)이고, reported면 problem 메시지(길이가 다르면 InvalidPinValue, 이름만 같으면
+// LiveConstantTypeMismatch)를 낸다.
+struct BindLiveValue {
+    const PlumeCompileConstant* matched = nullptr;
+    PlumeCompileMessageCode problem = PlumeCompileMessageCode::InternalError;
+    bool reported = false;
+};
+
+BindLiveValue BindChooseLiveValue(const PlumeSystemCompileRequest& request, StringView name,
+                                  PlumeTypeId type, usize defaultBytes) noexcept {
+    // UE OverrideModuleConstants.Find처럼 이름과 타입이 함께 같은 값을 찾는다.
+    BindLiveValue chosen;
+    bool otherType = false;
+    for (const PlumeCompileConstant& value : request.rapidIterationValues) {
+        if (!NameTextEquals(value.name, name)) {
+            continue;
+        }
+
+        if (value.type == type) {
+            chosen.matched = &value;
+            break;
+        }
+
+        otherType = true;
+    }
+
+    if (chosen.matched != nullptr && chosen.matched->value.Size() != defaultBytes) {
+        chosen.problem = PlumeCompileMessageCode::InvalidPinValue;
+        chosen.reported = true;
+        chosen.matched = nullptr;
+    } else if (chosen.matched == nullptr && otherType) {
+        chosen.problem = PlumeCompileMessageCode::LiveConstantTypeMismatch;
+        chosen.reported = true;
+    }
+
+    return chosen;
+}
+
 // 즉시 상수 번호다(규칙 4 — 처음 보면 더한다). 같은 이름 다른 타입이면 TypeMismatch를 더하고
 // -1이다. 값은 같은 이름·타입 요청 값, 없으면 기본값이다(이름만 같으면 LiveConstantTypeMismatch,
 // 길이가 다르면 InvalidPinValue).
@@ -158,39 +202,14 @@ Result<int32> BindLiveConstant(const PlumeSystemCompileRequest& request,
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // UE OverrideModuleConstants.Find처럼 이름과 타입이 함께 같은 값을 찾는다.
-    const PlumeCompileConstant* matched = nullptr;
-    bool otherType = false;
-    for (const PlumeCompileConstant& value : request.rapidIterationValues) {
-        if (!NameTextEquals(value.name, name)) {
-            continue;
-        }
-
-        if (value.type == uniform.type) {
-            matched = &value;
-            break;
-        }
-
-        otherType = true;
-    }
-
-    PlumeCompileMessageCode problem = PlumeCompileMessageCode::InternalError;
-    bool reported = false;
-    if (matched != nullptr && matched->value.Size() != uniform.defaultValue.Size()) {
-        problem = PlumeCompileMessageCode::InvalidPinValue;
-        reported = true;
-        matched = nullptr;
-    } else if (matched == nullptr && otherType) {
-        problem = PlumeCompileMessageCode::LiveConstantTypeMismatch;
-        reported = true;
-    }
-
-    if (reported && !BindAddMessage(result, problem, name, at)) {
+    const BindLiveValue chosen =
+        BindChooseLiveValue(request, name, uniform.type, uniform.defaultValue.Size());
+    if (chosen.reported && !BindAddMessage(result, chosen.problem, name, at)) {
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
     }
 
     const Span<const uint8> value =
-        matched != nullptr ? matched->value : uniform.defaultValue.View();
+        chosen.matched != nullptr ? chosen.matched->value : uniform.defaultValue.View();
     if (!BindCopyBytes(value, constant.value) ||
         !result.liveConstants.TryPushBack(Move(constant))) {
         return Result<int32>::Failure(ErrorCode::OutOfMemory);
@@ -225,6 +244,44 @@ Result<int32> BindUser(const PlumeSystemCompileRequest& request, StringView name
     }
 
     return Result<int32>::Success(BindUserMissing);
+}
+
+// 컬렉션 매개변수 근원이다(규칙 3a — Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절). 찾으면 컬렉션 매개변수 표 번호, 찾지 못하거나
+// 타입이 다르면 메시지(ParameterCollectionNotFound·ParameterCollectionParameterMissing — Error)를
+// 더하고 -1이다.
+Result<int32> BindCollection(const PlumeSystemCompileRequest& request, StringView name,
+                             PlumeTypeId type, const BindScript& at,
+                             PlumeCompiledSystem& result) noexcept {
+    using Out = Result<int32>;
+    NamePool& names = request.registry.Names();
+    auto found = detail::LookupPlumeCollection(request.collections, names, name);
+    if (!found) {
+        return Out::Failure(found.Error());
+    }
+
+    const detail::PlumeCollectionLookup& lookup = found.Value();
+    if (lookup.status == detail::PlumeCollectionLookupStatus::Found &&
+        lookup.parameter->type == type) {
+        return detail::AddPlumeCollectionParameter(names, lookup, result);
+    }
+
+    bool added = false;
+    if (lookup.status == detail::PlumeCollectionLookupStatus::Found ||
+        lookup.status == detail::PlumeCollectionLookupStatus::ParameterMissing) {
+        auto collection = names.Acquire(lookup.collection.collectionNamespace);
+        if (!collection) {
+            return Out::Failure(collection.Error());
+        }
+
+        added = BindAddMessage(result, PlumeCompileMessageCode::ParameterCollectionParameterMissing,
+                               name, at, collection.Value().View(), PlumeTypeRegistry::Name(type));
+    } else {
+        added = BindAddMessage(result, PlumeCompileMessageCode::ParameterCollectionNotFound, name,
+                               at, detail::PlumeCollectionProblemDetail(lookup.status));
+    }
+
+    return added ? Out::Success(-1) : Out::Failure(ErrorCode::OutOfMemory);
 }
 
 // 외부 값 하나(uniform 또는 시스템 단계 인스턴스 매개변수 — 8.15.3절)의 근원이다(규칙 1–3·5 —
@@ -278,6 +335,21 @@ Result<PlumeUniformSource> BindExternal(const PlumeSystemCompileRequest& request
         if (user.Value() == BindUserMismatch) {
             return Out::Success(PlumeUniformSource{});
         }
+    }
+
+    // 3a. 매개변수 컬렉션(메시지는 모두 Error라 ParameterNotProvided를 더하지 않는다).
+    if (detail::IsPlumeCollectionName(text)) {
+        auto collection = BindCollection(request, text, type, at, result);
+        if (!collection) {
+            return Out::Failure(collection.Error());
+        }
+
+        if (collection.Value() < 0) {
+            return Out::Success(PlumeUniformSource{});
+        }
+
+        return Out::Success(
+            PlumeUniformSource{PlumeUniformSourceKind::Collection, collection.Value(), context});
     }
 
     // 5. 근원 없음(UE는 매개변수 저장소 0으로 조용히 돈다 — PUD83).
@@ -390,9 +462,21 @@ Result<void> BindScriptSources(const PlumeSystemCompileRequest& request, const B
         }
     }
 
-    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절).
+    // 시스템 단계 인스턴스 매개변수도 같은 규칙이다(근원 Engine·User·Unbound — 8.15.3절). 컬렉션
+    // 값은 시스템 단계에서도 uniform이라(UE NiagaraHlslTranslator.cpp:6739) 인스턴스 매개변수
+    // 이름이 NPC.면 번역 모순이다(12.11.5절).
     script.parameterSources.Clear();
     for (const PlumeCompiledParameter& parameter : script.parameters) {
+        if (detail::IsPlumeCollectionName(parameter.name.View())) {
+            if (!BindAddMessage(result, PlumeCompileMessageCode::InternalError,
+                                parameter.name.View(), entry) ||
+                !script.parameterSources.TryPushBack(PlumeUniformSource{})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
         auto source = BindExternal(request, parameter.name.View(), parameter.type, entry, result);
         if (!source) {
             return Result<void>::Failure(source.Error());
@@ -430,6 +514,38 @@ Result<void> BindPlumeLinkInput(const PlumeSystemCompileRequest& request,
     return Result<void>::Success();
 }
 
+void MovePlumeLiveValueMessagesLast(const PlumeSystemCompileRequest& request,
+                                    PlumeCompiledSystem& result) noexcept {
+    // 즉시 상수 차례로 그 값 메시지를 끝으로 옮긴다. 결합이 낸 것은 같은 code·subject의 마지막
+    // 메시지다(결합은 스크립트 컴파일 뒤다). 끝으로 옮긴 것은 다시 찾지 않도록 앞부분만 본다.
+    usize kept = result.messages.Size();
+    for (const PlumeLiveConstant& constant : result.liveConstants) {
+        const BindLiveValue chosen = BindChooseLiveValue(
+            request, constant.name.View(), constant.type, constant.defaultValue.Size());
+        if (!chosen.reported) {
+            continue;
+        }
+
+        for (usize index = kept; index > 0; --index) {
+            PlumeCompileMessage& message = result.messages[index - 1];
+            if (message.code != chosen.problem || message.subject.View() != constant.name.View()) {
+                continue;
+            }
+
+            // 뒤 메시지를 한 칸씩 당기고 이 메시지를 맨 끝에 둔다(나머지 차례 유지).
+            PlumeCompileMessage moved = Move(message);
+            for (usize at = index - 1; at + 1 < result.messages.Size(); ++at) {
+                result.messages[at] = Move(result.messages[at + 1]);
+            }
+
+            result.messages[result.messages.Size() - 1] = Move(moved);
+
+            --kept;
+            break;
+        }
+    }
+}
+
 Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
                              PlumeCompiledSystem& result) noexcept {
     const usize firstMessage = result.messages.Size();
@@ -461,6 +577,15 @@ Result<void> BindPlumeSystem(const PlumeSystemCompileRequest& request,
         for (PlumeCompiledScript& handler : slot.eventHandlerScripts) {
             if (!scripts.TryPushBack(BindScript{&handler, emitter, PlumeScriptRole::ParticleEvent,
                                                 slot.id, firstMessage})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        // 시뮬레이션 단계 스크립트도 같다(08.32.6절 — 켜진 단계 차례).
+        for (PlumeCompiledScript& simStage : slot.simStageScripts) {
+            if (!scripts.TryPushBack(BindScript{&simStage, emitter,
+                                                PlumeScriptRole::ParticleSimulationStage, slot.id,
+                                                firstMessage})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }

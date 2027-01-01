@@ -10,6 +10,9 @@
 #include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Prefab/PrefabSpawn.h>
+#include <Prefab/PrefabSubsystem.h>
+#include <PrefabEditor/PrefabEditorSupply.h>
 
 namespace rocks::editor {
 
@@ -150,6 +153,10 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     }
 
     LogSkippedEditorSubsystems(allocator_, *world_);
+    if (auto supplied = SupplyPrefabs(set); !supplied) {
+        return fail(Move(supplied));
+    }
+
     auto opened = OpenLevel(allocator_, set, *world_, id, failure, true, &skippedTypes_);
     if (!opened) {
         return fail(Result<void>::Failure(opened.Error()));
@@ -174,6 +181,9 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
+    // 펼친 인스턴스를 저장에 옮기는 일이 아직 없다. 막지 않으면 고친 값이 저장할 때 조용히
+    // 사라진다.
+    document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));
     }
@@ -196,6 +206,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     opening.Keep();
     levelId_ = id;
     openResult_ = opened.Value();
+    navigationSavedOutdated_ = false;
     if (openResult_.readOnly) {
         Log::Warning(LogEditorBackend,
                      "The level was opened read-only ({Skipped} skipped objects, {Records} reset "
@@ -218,6 +229,28 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     ++generation_;
     Notify();
     return Result<void>::Success();
+}
+
+void EditorLevelSession::FinishScriptReload() noexcept {
+    auto* prefabs = world_ ? world_->GetSubsystem<PrefabSubsystem>() : nullptr;
+    if (prefabs != nullptr && prefabs->Prefabs() != nullptr) {
+        (void)prefabs->Prefabs()->RefreshVanishedInstances();
+    }
+}
+
+Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexcept {
+    // subsystem 목록이 없는 세션에는 없다. 그때 배치는 펼치지 않고 OpenLevel이 Warning을 남긴다.
+    auto* prefabs = world_->GetSubsystem<PrefabSubsystem>();
+    if (prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto supply = UniquePtr<PrefabEditorSupply>::TryMake(allocator_, allocator_, packages);
+    if (!supply) {
+        return Result<void>::Failure(supply.Error());
+    }
+
+    return prefabs->UseSupply(Move(supply.Value()));
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {
@@ -255,9 +288,28 @@ Result<LevelSaveResult> EditorLevelSession::Save(AssetDiagnostic* failure) noexc
     auto saved = document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
     if (saved) {
         ForgetAutosaved(levelId_);
+        const SavedLevelNavigation navigation = saved.Value().navigation;
+        navigationSavedOutdated_ = navigation == SavedLevelNavigation::Outdated;
+        navigationCurrentSaves_ += navigation == SavedLevelNavigation::Current ? 1u : 0u;
     }
 
     return saved;
+}
+
+bool EditorLevelSession::NoteNavigationRebuilt() noexcept {
+    if (IsOpen() && !IsReadOnly()) {
+        TransactionHistory& history = document_->History();
+        if (!history.CheckIdle()) {
+            return false;
+        }
+
+        const ObjectHandle level = openResult_.level;
+        history.MarkPackages(Span<const ObjectHandle>(&level, 1));
+        history.NoteUnrecorded();
+    }
+
+    navigationSavedOutdated_ = false;
+    return true;
 }
 
 bool EditorLevelSession::LevelPath(String& out) const noexcept {
@@ -469,6 +521,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};
+    navigationSavedOutdated_ = false;
     skippedTypes_.Clear();
     if (!config_.assets->IsOpen()) {
         return Result<void>::Success();

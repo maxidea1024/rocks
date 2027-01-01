@@ -17,6 +17,13 @@ enum class NetAddressKind : uint8 {
     Provider, // 플랫폼 provider의 peer 식별자(내용을 해석하지 않는 byte)
 };
 
+// 회선에서 datagram 앞에 붙는 IP와 UDP 머리의 byte다. 메모리 망도 IPv4처럼 센다. 그래야 가상 망에서
+// 잰 회선의 양을 실제와 견줄 수 있다. 이더넷의 몫은 들어 있지 않다.
+constexpr uint32 NetWireHeaderBytes(NetAddressKind kind) noexcept {
+    constexpr uint32 UdpBytes = 8;
+    return kind == NetAddressKind::Ipv6 ? 40 + UdpBytes : 20 + UdpBytes;
+}
+
 enum class NetAddressText : uint8 {
     Full,
     // IPv4의 마지막 octet과 IPv6의 뒤 80 bit, provider 식별자의 앞 4 byte 뒤를 가린다. 로그

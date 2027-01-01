@@ -153,6 +153,158 @@ TEST(UiFramework_WindowCommandsFollowTheirScope) {
     CHECK(!press());
 }
 
+namespace {
+
+// 같은 키에 묶인 창 명령과 메뉴 가속키다. 명령의 켜짐과 되풀이는 시험이 바꾼다.
+struct AcceleratorBench {
+    static constexpr Guid CommandId{1, 2};
+    static constexpr Guid MenuId{1, 3};
+    static constexpr KeyChord Chord{.key = input::Key::F4};
+
+    SystemAllocator allocator;
+    CommandSet commandSet{allocator};
+    CommandSet menuSet{allocator};
+    BindingManager bindings{allocator};
+    SharedPtr<CommandList> commands;
+    SharedPtr<CommandList> accelerators;
+    SharedPtr<Frame> root;
+    SharedPtr<Frame> content;
+    Application app{allocator};
+    bool enabled = true;
+    int commandCalls = 0;
+    int menuCalls = 0;
+
+    Result<void> MapCommand() noexcept {
+        return commands->Map(
+            CommandId,
+            {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ++commandCalls; }),
+             .canExecute = Delegate<bool()>::CreateLambda([this]() noexcept { return enabled; })});
+    }
+
+    bool Build() noexcept {
+        auto madeCommands =
+            SharedPtr<CommandList>::TryMake(allocator, allocator, commandSet, bindings);
+        auto madeMenus = SharedPtr<CommandList>::TryMake(allocator, allocator, menuSet, bindings);
+        auto madeRoot = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto madeContent = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!madeCommands || !madeMenus || !madeRoot || !madeContent) {
+            return false;
+        }
+
+        commands = Move(madeCommands.Value());
+        accelerators = Move(madeMenus.Value());
+        root = Move(madeRoot.Value());
+        content = Move(madeContent.Value());
+        app.SetRoot(root);
+        return commandSet.Add(CommandId, Invariant("Simulate"), {}, {Chord, {}}) &&
+               menuSet.Add(MenuId, Invariant("Select"), {}, {Chord, {}}) && MapCommand() &&
+               accelerators->Map(MenuId, {.execute = Delegate<void()>::CreateLambda(
+                                              [this]() noexcept { ++menuCalls; })}) &&
+               root->TryAddChild(content);
+    }
+
+    bool Press(bool repeat = false) noexcept {
+        const auto handled = app.RouteKey(0, input::InputEvent::KeyDown(Chord.key, repeat));
+        return handled && handled.Value();
+    }
+
+    // 앞 누름 뒤로 명령과 메뉴가 불린 수가 이것뿐인지 보고 0으로 되돌린다.
+    bool TookCalls(int expectedCommands, int expectedMenus) noexcept {
+        const bool same = commandCalls == expectedCommands && menuCalls == expectedMenus;
+        commandCalls = 0;
+        menuCalls = 0;
+        return same;
+    }
+};
+
+} // namespace
+
+// 창 명령의 단축키는 붙인 차례와 상관없이 메뉴 가속키를 이긴다(Docs/Design/UiToolkit 33.21절 3).
+TEST(UiFramework_WindowCommandsBeatAcceleratorsInAnyOrder) {
+    constexpr bool Orders[] = {true, false};
+    for (const bool acceleratorsFirst : Orders) {
+        AcceleratorBench bench;
+        REQUIRE(bench.Build());
+        if (acceleratorsFirst) {
+            REQUIRE(bench.app.AddWindowAccelerators(bench.accelerators));
+        }
+
+        REQUIRE(bench.app.AddWindowCommands(bench.commands));
+        if (!acceleratorsFirst) {
+            REQUIRE(bench.app.AddWindowAccelerators(bench.accelerators));
+        }
+
+        CHECK(bench.Press() && bench.TookCalls(1, 0));
+        // 명령이 없어지면 메뉴가 받는다. 떼기는 두 종류가 같은 함수다.
+        bench.app.RemoveWindowCommands(*bench.commands);
+        CHECK(bench.Press() && bench.TookCalls(0, 1));
+        bench.app.RemoveWindowCommands(*bench.accelerators);
+        CHECK(!bench.Press() && bench.TookCalls(0, 0));
+    }
+}
+
+// 묶인 명령이 꺼져 있거나 되풀이 입력을 받지 않아도 메뉴를 열지 않는다. 키는 처리 안 됨이다.
+TEST(UiFramework_DisabledShortcutsDoNotOpenMenus) {
+    AcceleratorBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.app.AddWindowAccelerators(bench.accelerators));
+    REQUIRE(bench.app.AddWindowCommands(bench.commands, bench.content));
+    bench.enabled = false;
+    CHECK(!bench.Press() && bench.TookCalls(0, 0));
+    bench.enabled = true;
+    CHECK(!bench.Press(true) && bench.TookCalls(0, 0));
+
+    // 범위가 보이지 않는 목록의 명령은 막지 않는다.
+    bench.content->SetVisibility(Visibility::Collapsed);
+    CHECK(bench.Press() && bench.TookCalls(0, 1));
+    bench.content->SetVisibility(Visibility::Visible);
+    CHECK(bench.Press() && bench.TookCalls(1, 0));
+
+    // 명령을 떼거나 단축키를 바꾸면 메뉴가 다시 받는다.
+    REQUIRE(bench.commands->Unmap(AcceleratorBench::CommandId));
+    CHECK(bench.Press() && bench.TookCalls(0, 1));
+    REQUIRE(bench.MapCommand());
+    CHECK(bench.Press() && bench.TookCalls(1, 0));
+    const CommandInfo* command = bench.commandSet.Find(AcceleratorBench::CommandId);
+    REQUIRE(command != nullptr &&
+            bench.bindings.SetChord(*command, 0, KeyChord{.key = input::Key::F5}));
+    CHECK(bench.Press() && bench.TookCalls(0, 1));
+}
+
+// 꺼진 전역 명령은 메뉴를 막고, 초점 경로의 꺼진 명령은 막지 않는다.
+TEST(UiFramework_AcceleratorsYieldToGlobalNotFocusCommands) {
+    AcceleratorBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.app.AddWindowAccelerators(bench.accelerators));
+    bench.enabled = false;
+    REQUIRE(bench.app.SetCommands({}, bench.commands));
+    CHECK(!bench.Press() && bench.TookCalls(0, 0));
+    REQUIRE(bench.app.SetCommands({}, {}));
+
+    auto button = SharedPtr<Button>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(button && bench.content->TryAddChild(button.Value()));
+    REQUIRE(bench.app.SetCommands(bench.content, bench.commands));
+    REQUIRE(bench.app.SetFocus(0, *button.Value()));
+    CHECK(bench.Press() && bench.TookCalls(0, 1));
+    bench.enabled = true;
+    CHECK(bench.Press() && bench.TookCalls(1, 0));
+}
+
+// 목록 하나는 명령이나 가속키 가운데 하나로만 붙는다. 명령을 찾는 함수는 가속키를 돌려주지 않는다.
+TEST(UiFramework_AcceleratorListsRegisterOnce) {
+    AcceleratorBench bench;
+    REQUIRE(bench.Build());
+    CHECK(bench.app.AddWindowAccelerators({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(bench.app.AddWindowAccelerators(bench.accelerators));
+    REQUIRE(bench.app.AddWindowCommands(bench.commands));
+    CHECK(bench.app.AddWindowAccelerators(bench.accelerators).Error() == ErrorCode::AlreadyExists);
+    CHECK(bench.app.AddWindowCommands(bench.accelerators).Error() == ErrorCode::AlreadyExists);
+    CHECK(bench.app.AddWindowAccelerators(bench.commands).Error() == ErrorCode::AlreadyExists);
+    CHECK(!bench.app.FindWindowCommands(*bench.content, AcceleratorBench::MenuId));
+    CHECK(bench.app.FindWindowCommands(*bench.content, AcceleratorBench::CommandId) ==
+          bench.commands);
+}
+
 // 초점 Element가 키를 처리하면 같은 키에 묶인 전역 명령은 돌지 않는다(Docs/Design/UiToolkit 50.1절
 // UV9 — UE SlateApplication.cpp 5047행 bubble OnKeyDown 뒤 5071행 미처리 키만 전역 처리기). caret을
 // 글자 앞에 둔 EditableText가 Delete로 한 글자를 지우면 전역 Delete 명령은 부르지 않고, 키를

@@ -87,6 +87,8 @@ constexpr ShellSelfTestCheck Checks[] = {
     {.name = "CurveCells", .seconds = 2, .scratchOnly = true},
     {.name = "UnsavedEdits", .seconds = 47, .scratchOnly = true},
     {.name = "Lighting", .seconds = 60, .scratchOnly = true},
+    // 아직 재지 않아 Lighting의 값을 빌렸다.
+    {.name = "Navigation", .seconds = 60, .scratchOnly = true},
     {.name = "LevelAssetMenu", .seconds = 13, .scratchOnly = true},
     {.name = "MeshPreview.StaticMesh", .seconds = 210, .scratchOnly = true},
     {.name = "MeshPreview.Import", .seconds = 2, .scratchOnly = true},

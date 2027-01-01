@@ -24,6 +24,7 @@ namespace rocks {
 namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
+class VanishedComponentRelocation;
 } // namespace detail
 
 class ScopedMovementUpdate;
@@ -648,6 +649,8 @@ private:
     friend class LevelTransformSaveSwap;
     // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
     friend struct detail::LevelStripAccess;
+    // 선언이 사라진 부착 부모의 자식을 편입 전에 다시 붙인다(World/VanishedComponents.h).
+    friend class detail::VanishedComponentRelocation;
 
     // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고, 남아 있는 자식들을
     // 루트로 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산). 살아남을 자식은

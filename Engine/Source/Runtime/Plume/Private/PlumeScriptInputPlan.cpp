@@ -198,12 +198,14 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
         item.previous = uniform.source.previous;
         const usize index = static_cast<usize>(uniform.source.index);
         const bool indexed = uniform.source.index >= 0;
-        // 이전 값 원소(08.18.4절): 보간 생성 스크립트의 Engine·User·InstanceAttribute만이고,
-        // Engine이 아니면 짝 uniform이 있어야 한다(이미터 이전 uniform 사본에서 그 slot을 읽는다).
+        // 이전 값 원소(08.18.4절): 보간 생성 스크립트의
+        // Engine·User·InstanceAttribute·Collection만이고, Engine이 아니면 짝 uniform이 있어야
+        // 한다(이미터 이전 uniform 사본에서 그 slot을 읽는다).
         if (item.previous) {
             const bool allowed = item.kind == PlumeUniformSourceKind::Engine ||
                                  item.kind == PlumeUniformSourceKind::User ||
-                                 item.kind == PlumeUniformSourceKind::InstanceAttribute;
+                                 item.kind == PlumeUniformSourceKind::InstanceAttribute ||
+                                 item.kind == PlumeUniformSourceKind::Collection;
             if (script.role != PlumeScriptRole::ParticleSpawnInterpolated || !allowed) {
                 return PlanResult::Failure(ErrorCode::CorruptData);
             }
@@ -271,6 +273,14 @@ Result<PlumeScriptInputPlan> PlumeScriptInputPlan::Build(const PlumeCompiledScri
             break;
         case PlumeUniformSourceKind::Unbound:
             break;
+        case PlumeUniformSourceKind::Collection:
+            // 값 채우기는 PU11a2다(Docs/Design/Plume/12-GameplayIntegration/
+            // 12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530 — 0으로 돌지 않는다).
+            Log::Error(LogPlume,
+                       "Plume uniform {Name} reads a parameter collection; parameter "
+                       "collection values are bound in PU11a2",
+                       uniform.name.View());
+            return PlanResult::Failure(ErrorCode::Unsupported);
         default:
             return PlanResult::Failure(ErrorCode::CorruptData);
         }

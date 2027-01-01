@@ -3,6 +3,7 @@
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabRevision.h>
+#include <Prefab/PrefabVanished.h>
 
 // 해석된 프리팹 원형 캐시다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d).
 namespace rocks {
@@ -216,7 +217,8 @@ void PrefabArchetypeCache::DetachDiscardObserver() noexcept {
 Result<SharedPtr<const PrefabArchetype>>
 GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegistry& types,
                    ClassDefaultsConfiguration configuration, const Package& package,
-                   const PrefabAsset& asset, AssetId id, AssetDiagnostic* failure) noexcept {
+                   const PrefabAsset& asset, AssetId id, AssetDiagnostic* failure,
+                   NamePool* names) noexcept {
     using Out = SharedPtr<const PrefabArchetype>;
     // 진단은 언제나 지역으로 받는다 — 기억하는 진단 코드가 호출자가 진단을 넘겼는지에 따라
     // 달라지지 않는다.
@@ -276,7 +278,12 @@ GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegist
         return finish(Result<Out>::Failure(copied.Error()));
     }
 
-    auto resolved = ResolvePrefabArchetype(allocator, types, configuration, Move(input), &local);
+    // 정리 실패도 해석 실패와 같게 기억한다.
+    auto refreshed =
+        RefreshVanishedPrefabInput(allocator, types, configuration, names, input, &local);
+    auto resolved =
+        refreshed ? ResolvePrefabArchetype(allocator, types, configuration, Move(input), &local)
+                  : Result<Out>::Failure(refreshed.Error());
     if (!resolved) {
         if (auto kept = cache.RememberFailure(id, key.Value(), resolved.Error(), local.code);
             !kept) {

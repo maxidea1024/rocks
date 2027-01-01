@@ -133,5 +133,14 @@ TEST(NetAddress_ProviderKeepsOpaqueBytes) {
     CHECK(!(address.Value() == longer.Value()));
 }
 
+// 회선의 양은 머리까지 센다. mapped 주소는 IPv4다.
+TEST(NetAddress_WireHeadersFollowTheKind) {
+    CHECK(NetWireHeaderBytes(NetAddress::Ipv4Loopback(1).Kind()) == 28);
+    CHECK(NetWireHeaderBytes(NetAddress::Ipv6Loopback(1).Kind()) == 48);
+    CHECK(NetWireHeaderBytes(NetAddress::Memory(1).Kind()) == 28);
+    auto mapped = NetAddress::TryParse("[::ffff:10.0.0.1]:1");
+    CHECK((mapped && NetWireHeaderBytes(mapped.Value().Kind()) == 28));
+}
+
 } // namespace net_address_tests_file
 } // namespace rocks::net::test

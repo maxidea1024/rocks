@@ -14,6 +14,7 @@ namespace rocks::ui {
 class Application;
 class BindingManager;
 class Button;
+class ConsoleSession;
 class DrawerBar;
 class Element;
 class TextShaper;
@@ -25,7 +26,6 @@ namespace rocks::editor {
 class ConsoleInput;
 class PanelRegistry;
 class ShellAssetBrowsing;
-class ShellConsole;
 
 // 셸 Output Log 서랍 ID다(20.10절 STD163 — UE "OutputLog" 서랍).
 inline constexpr StringView OutputLogDrawerId = "OutputLogDrawer";
@@ -51,7 +51,7 @@ public:
     // 셸 Output Log 서랍을 단다(패널 ShellOutputLogPanelId). console을 쓸 수 있으면 단추 뒤에 콘솔
     // 입력을 둔다(44.4.3 2 — null이거나 IsAvailable이 거짓이면 두지 않는다). console은 이 객체보다
     // 오래 산다. 오류: AddPanelDrawer의 오류.
-    Result<void> AddOutputLog(StringView panel, ShellConsole* console) noexcept;
+    Result<void> AddOutputLog(StringView panel, ui::ConsoleSession* console) noexcept;
 
     // PanelDrawerHost다.
     Result<void> AddPanelDrawer(StringView panel, PanelDrawer& drawer) noexcept override;
@@ -125,7 +125,7 @@ private:
 
     Entry* Find(StringView drawer) const noexcept;
     // 콘솔 입력을 만든다(Output Log 단추 뒤).
-    Result<SharedPtr<ui::Element>> MakeConsoleInput(ShellConsole& console) noexcept;
+    Result<SharedPtr<ui::Element>> MakeConsoleInput(ui::ConsoleSession& console) noexcept;
     // chord가 지금 콘솔 명령 단축키인지다(사용자가 바꾼 키를 따른다 — AttachCommands 전이면 거짓).
     bool IsConsoleKey(const ui::KeyChord& chord) const noexcept;
     void RunConsoleCommand() noexcept;
@@ -153,7 +153,7 @@ private:
     // 셸 Output Log 서랍 정보다(AddOutputLog — 이 객체가 쥔다).
     PanelDrawer outputLog_{};
     // Output Log 서랍이 단추 뒤에 둘 콘솔이다(AddOutputLog — 없으면 null).
-    ShellConsole* console_ = nullptr;
+    ui::ConsoleSession* console_ = nullptr;
     SharedPtr<ConsoleInput> consoleInput_;
     SharedPtr<ui::CommandList> commands_;
     ui::Application* app_ = nullptr;

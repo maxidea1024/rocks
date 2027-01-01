@@ -2,10 +2,12 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <Plume/EmitterPropertiesPort.h>
 #include <Plume/EmitterPropertiesPort.generated.h>
 #include <Plume/PlumeBounds.h>
@@ -18,6 +20,7 @@
 #include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeTypeId.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <Plume/PlumeUserPortView.h>
 #include <PlumeCompiler/PlumeCompileMessageCode.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
 #include <TestSupport/Test.h>
@@ -725,6 +728,44 @@ TEST(PlumeEmitterPropertiesPort_HostParticleSelf) {
     run.Tick();
     CHECK(run.SystemInt(*instance, "System.ALocal") == VmTrue);
     CHECK(logs.Count(LogLevel::Warning, ResolveTemplate) == 0);
+}
+
+TEST(PlumeEmitterPropertiesPort_HostGpuWords) {
+    // GPU word(08.31-Pu9g4EmitterPropertiesGpu.ko.md 8.31.3·8.31.7절): tick 뒤 인스턴스 포트
+    // 데이터로 부른 WriteGpuWords는 이번 프레임 경계 계산 뒤 값이다. 같은 tick의 시스템 스크립트 VM
+    // GetBounds는 지난 프레임(첫 tick은 무효)을 본다(PUD498). User 근원을 Other A로 둔다.
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    PortScriptEnv env;
+    PropertiesScene scene(env);
+    FullScene(scene);
+    scene.ReadUserLocalSpace("System.ULocal");
+    PropertiesRun run(env, scene, true);
+    DiscardPortObject(env, run.userSelf);
+    run.userSelf = MakePortObject(env, PlumeEmitterBindingMode::Other, "A");
+    PlumeSystemInstance* instance = run.Add(true);
+    run.Tick();
+    CHECK(run.SystemInt(*instance, "System.AValid") == VmFalse);
+    CHECK(run.SystemInt(*instance, "System.ULocal") == VmTrue);
+    REQUIRE(SameBox(instance->Emitter(SlotA).Bounds(), BoxLow, BoxHigh));
+    auto view = instance->UserPortData(0);
+    REQUIRE(static_cast<bool>(view));
+    constexpr uint32 Words = 15;
+    constexpr uint32 BoundsWord = 1;
+    constexpr uint32 FixedBoundsWord = 8;
+    uint32 words[Words] = {};
+    Array<uint32> data(env.allocator);
+    REQUIRE(
+        view.Value().runtime->WriteGpuWords(view.Value().data, Span<uint32>(words), data).IsOk());
+    CHECK(data.IsEmpty());
+    CHECK(words[0] == static_cast<uint32>(VmTrue));
+    for (const uint32 first : {BoundsWord, FixedBoundsWord}) {
+        CHECK(words[first] == static_cast<uint32>(VmTrue));
+        for (uint32 axis = 0; axis < Axes; ++axis) {
+            CHECK(words[first + 1 + axis] == platform::BitCast<uint32>(BoxLow));
+            CHECK(words[first + 1 + Axes + axis] == platform::BitCast<uint32>(BoxHigh));
+        }
+    }
 }
 
 TEST(PlumeEmitterPropertiesPort_HostUserSelf) {

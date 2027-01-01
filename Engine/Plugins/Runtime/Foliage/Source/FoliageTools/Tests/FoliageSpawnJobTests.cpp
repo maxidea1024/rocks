@@ -226,7 +226,7 @@ TEST(FoliageTools_RespawningIgnoresItsOwnTrees) {
 
 // 두 종류의 숲이다. 같은 종류를 두 번 적은 spawner는 한 번 적은 것과 같고, 적은 것마다 알린다.
 TEST(FoliageTools_RepeatedTypeGrowsOnce) {
-    FoliageLogs logs;
+    FoliageLogs logs("FoliageSpawn");
     JobBench rig;
     rig.source.listsOther = true;
     CHECK(rig.Respawn().added > 50);
@@ -337,7 +337,7 @@ TEST(FoliageTools_RestartedPlacingSeesTheNewGround) {
 // 땅에 하나도 닿지 않으면 옛것을 지운다. 손으로 칠한 것은 그대로다. 되돌리기 한 번으로 돌아온다.
 TEST(FoliageTools_RespawningWithoutGroundRemovesTheForest) {
     JobBench rig;
-    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount);
+    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount && rig.bench.surface.rig.Settle());
     const usize forest = rig.Respawn().added;
     REQUIRE(forest > 50);
     const Array<FoliageInstance> before = rig.bench.CopyAll();
@@ -390,7 +390,7 @@ TEST(FoliageTools_VolumesKeepTheirOwnFilters) {
 // 지우기는 고른 볼륨의 것만 지우고 한 번 기록한다. 지울 것이 없으면 기록하지 않는다.
 TEST(FoliageTools_ClearRemovesOnlyTheVolumes) {
     JobBench rig;
-    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount);
+    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount && rig.bench.surface.rig.Settle());
     const ObjectHandle other =
         AddForestVolume(rig.Current(), Vec3d(8000.0, 0.0, 0.0), Vec3d(1000.0, 1000.0, 100.0));
     (void)rig.bench.surface.AddPlate(0.0, 8000.0, 1000.0);
@@ -472,7 +472,7 @@ TEST(FoliageTools_ActorTypesSpawnTheirActors) {
     auto difference = job.Compare(actors.bench.sink);
     REQUIRE(difference);
     auto planted = job.Apply(actors.bench.sink, actors.bench.search, difference.Value());
-    REQUIRE(planted && actors.bench.surface.rig.Tick());
+    REQUIRE(planted && actors.bench.surface.rig.Settle());
     CHECK(planted.Value().added > 20 && actors.CountActors() == planted.Value().added);
     CHECK(actors.IsWhole());
 
@@ -512,7 +512,7 @@ TEST(FoliageTools_ActorTypesSpawnTheirActors) {
 // 장면의 한도까지는 심고 넘으면 막는다. 줄어드는 것은 막지 않는다.
 TEST(FoliageTools_SpawningMindsTheSceneLimit) {
     JobBench rig;
-    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount);
+    REQUIRE(rig.bench.PaintOnce(1000.0, 1000.0) == BrushCount && rig.bench.surface.rig.Settle());
     FoliageSpawnJob job = rig.Begin();
     REQUIRE(RunToEnd(job) == ErrorCode::None);
     const usize planted = job.Progress().planted;

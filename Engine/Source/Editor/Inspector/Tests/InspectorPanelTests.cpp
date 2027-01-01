@@ -7,6 +7,8 @@
 // 더해지면 트리가 따라간다.
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../EditorBackend/Tests/PlacedPrefabTestSupport.h"
+#include "../Private/PlacedPrefabGate.h"
 #include "InspectorPanelTestSupport.h"
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -75,6 +77,38 @@ TEST(InspectorPanel_ShowsTreeForOneActor) {
     REQUIRE(setup.scene.levels->Close(true));
     CHECK(!setup.TreeShown());
     CHECK(setup.panel->Components()->Model().Actor().IsNull());
+}
+
+// 레벨에 놓은 prefab 인스턴스는 읽기 전용이고 까닭이 있다(Docs/Design/Prefab 16.45.16절). 보통
+// Actor와 함께 고르면 같은 행이 함께 잠긴다.
+TEST(InspectorPanel_PlacedPrefabIsReadOnly) {
+    constexpr StringView EnabledField = "SaveActor/Activation/enabled";
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    InspectorPanelScene setup(env);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.OpenLevel());
+    placed_prefab_test::PlacedPrefabMark mark(setup.Level());
+    REQUIRE(mark.Place(setup.second));
+    const auto editable = [&](Span<const ObjectHandle> objects) noexcept {
+        const bool selected = setup.Select(objects);
+        const auto field = setup.panel->View()->FindField(EnabledField);
+        CHECK(selected && field.IsValid());
+        return field.IsEditable();
+    };
+    const ObjectHandle plain[] = {setup.first};
+    const ObjectHandle placed[] = {setup.second};
+    const ObjectHandle both[] = {setup.first, setup.second};
+    CHECK(editable(plain));
+    CHECK(!editable(placed));
+    CHECK(!editable(both));
+    CHECK(editable(plain));
+
+    editor::PlacedPrefabGate gate(*setup.scene.levels);
+    const editor::InspectorEditState refused = gate.EditState(setup.second, {});
+    CHECK(refused.readOnly && !refused.note.IsEmpty());
+    const editor::InspectorEditState allowed = gate.EditState(setup.first, {});
+    CHECK(!allowed.readOnly && allowed.note.IsEmpty());
 }
 
 TEST(InspectorPanel_TreePickSelectsComponents) {

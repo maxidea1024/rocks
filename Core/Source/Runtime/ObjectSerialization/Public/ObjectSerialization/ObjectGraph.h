@@ -512,6 +512,12 @@ struct ObjectGraphLoadOptions {
     //   skip[2] = 1;
     //   options.skipNodes = skip;
     Span<const uint8> skipNodes{};
+    // 참이면 소유 클래스의 선언 표에서 사라진 선언 subobject 노드와 그 Outer 자손을 만들지 않는다
+    // (Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.3절). 저장하거나 담은 뒤 클래스가 그
+    // 부분을 잃었을 수 있다. 그 노드를 가리키는 값은 null이 되고 나머지는 그대로 만들어진다
+    // (skipNodes의 노드와 같은 규칙). hooks가 있으면 사라진 노드마다 진단 UnknownNodeSkipped를 이유
+    // UnknownNodeSkippedSubobject로 한 번 낸다. 거짓이면 그런 그래프는 InvalidArgument다.
+    bool skipMissingSubobjects = false;
     // 미선언 enum·높은 버전·모르는 필드의 처리와 이 데이터에 없어야 하는 플래그(excludedFlags —
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
@@ -658,8 +664,12 @@ struct GraphNodeSummary {
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;
-    // skipNodes로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — skipped도 참이다).
+    // skipNodes나 skipMissingSubobjects로 건너뛴 노드인지다(그 노드와 Outer 자손 — skipped도
+    // 참이다).
     bool removed = false;
+    // 소유 클래스가 더는 선언하지 않는 선언 subobject 노드인지다(skipMissingSubobjects — removed도
+    // 참이다). 그 Outer 자손은 거짓이다. type은 비어 있고 version은 0이다.
+    bool vanished = false;
     // 이 노드 값 중 removed 노드를 가리키는 노드 참조 값 수다(배열 원소는 원소마다, 약한 참조
     // 포함 — 그 값은 null로 쓴다). 건너뛴 노드·삭제 표지 없는 Stage는 0이다. 프리팹 spawn이 삭제
     // 노드 참조 진단을 낸다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.2절).

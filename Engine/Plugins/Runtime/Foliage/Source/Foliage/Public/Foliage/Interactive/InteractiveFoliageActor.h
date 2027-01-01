@@ -75,6 +75,7 @@ public:
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
 protected:
+    Result<void> OnAwake() noexcept override;
     void OnStart() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
     void OnBeginOverlap(ObjectHandle otherActor) noexcept override;

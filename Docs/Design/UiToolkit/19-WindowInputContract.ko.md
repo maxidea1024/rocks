@@ -117,6 +117,7 @@
   - UE 통지 중 `NotifyTextChanged`·`NotifySelectionChanged`는 IMM에 쓸 데가 없다(IMM은 조합 범위 밖 글자를 묻지 않는다). TSF(UW4f3)가 같은 인터페이스에 더한다.
   - `CancelComposition`은 앱이 조합 중에 글자를 바꿀 때(Esc 되돌리기, 바인딩, 읽기 전용 전환) 문맥이 부른다. 문맥은 부르기 전에 스스로 미리보기를 버린다. 서비스는 OS 조합을 취소하고 남은 기록을 버린다.
   - Element는 자기 창의 서비스를 루트로 올라가며 찾는다(`SetTextInputService`·`FindTextInputService` — `SetPopupWorkArea`와 같은 방식). `Application::SetTextInputService`가 루트에 둔다.
+  - **주인(2027-01-01, [게임 안 콘솔](../GameConsole.ko.md) GC3).** 활성 문맥은 창마다 하나인데 포커스는 사용자마다 있다. 한 사용자가 화면을 덮고 입력을 독점하는 동안에는 `Application::SetTextInputOwner(user)`로 그 사용자를 주인으로 정한다. 주인이 있으면 `FindTextInputService(user)`는 다른 사용자에게 null을 주므로 그 포커스로는 문맥을 켤 수 없다. 주인이 바뀌면 포커스를 가진 요소에 `Element::OnTextInputOwnerChanged(user)`로 알린다. 잃는 쪽이 먼저 조합을 확정하고 끄고, 그다음 얻는 쪽이 켠다. 기본은 주인 없음이고 지금 동작과 같다.
   - 서비스 구현은 창 호스트가 한다. `ui::TextInputContext`를 `platform::TextInputClient`로 감싸 창에 넘기는 어댑터다(UiDemo `DemoTextInput`). UiCore·UiFramework는 PlatformWindow에 의존하지 않는다.
 - **`platform::TextInputClient`와 창 API(PlatformWindow, 창별).**
   - `TextInputClient`는 플랫폼이 부르는 문맥의 부분이다: `AllowsInputMethod`·`GetSelection`·`SetSelection`·`SetText`·`GetTextBounds`·`BeginComposition`·`UpdateCompositionRange`·`EndComposition`.

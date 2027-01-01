@@ -833,7 +833,8 @@ CommandResult WorldCommands::DuplicateActors(const CommandHeader& header,
 
     TransactionHistory& history = document->History();
     World& world = document->GetWorld();
-    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result)) {
+    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result,
+                      PlacedTargets::Allow)) {
         return result;
     }
 
@@ -922,7 +923,8 @@ CommandResult WorldCommands::SetActorsHidden(const CommandHeader& header,
 
     TransactionHistory& history = document->History();
     World& world = document->GetWorld();
-    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result)) {
+    if (!CheckTargets(*document, history.Registry(), history.Access(), actors, result,
+                      PlacedTargets::Allow)) {
         return result;
     }
 

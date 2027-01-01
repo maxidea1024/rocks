@@ -18,7 +18,7 @@ UE 5.8에서도 이 기능은 화면에 보이지 않는다. proxy가 휜 축과
 `InteractiveFoliageActor`는 `StaticMeshActor`를 잇는다. 루트는 메시(`InteractiveFoliageComponent`)이고 그 아래에 캡슐을 붙인다.
 
 - **메시**: 충돌 profile은 `NoCollision`, mobility는 Static이다(UE와 같다). 휘는 것은 정점이지 컴포넌트가 아니라 움직이지 않는다. 그래서 플레이 중에는 식물을 옮기거나 메시를 바꿀 수 없다.
-- **캡슐**: 스스로 움직이는 것(Pawn, PhysicsBody, Vehicle, Destructible)에만 Overlap이고 나머지 채널은 무시한다. 겹침 이벤트를 켠다. `OverlapAllDynamic`을 그대로 쓰면 레벨의 볼륨과 trigger, 이웃한 식생이 늘 닿아 있는 것이 된다.
+- **캡슐**: 스스로 움직이는 것(Pawn, PhysicsBody, Vehicle, Destructible)에만 Overlap이고 나머지 채널은 무시한다. 겹침 이벤트를 켠다. `OverlapAllDynamic`을 그대로 쓰면 레벨의 볼륨과 trigger, 이웃한 식생이 늘 닿아 있는 것이 된다. 채널별 응답은 World의 profile 표가 있어야 쓸 수 있으므로, 생성할 때는 profile 이름만 적고 응답은 `OnAwake`에서 좁힌다. 레벨에서 profile을 바꾼 액터는 건드리지 않는다.
 - **캡슐의 크기**: 크기는 메시에서 얻는다. 반지름은 메시 경계 구의 0.7배, 반 높이는 경계 상자 Z의 절반이다(UE `SetupCollisionCylinder`). 메시가 없으면 반지름 60, 반 높이 200이다. 옆으로 퍼진 메시는 반 높이가 반지름까지 커진다(캡슐의 규칙). 메시는 늦게 읽히므로 `InteractiveFoliageComponent`가 메시 정보가 바뀔 때마다(`OnMeshInfoChanged`) 액터에 알려 맞춘다. 읽는 중이면 그대로 두고, 크기가 그대로면 쓰지 않는다. 시작한 뒤에도 높이를 맞춰야 하므로 캡슐의 mobility는 Movable이다.
 - UE는 캡슐이 루트이고 메시의 원점에 놓인다. 식물의 원점은 밑동이라 캡슐의 반이 땅속에 있다. 여기서는 캡슐을 메시 경계의 가운데 높이에 둔다. 루트가 메시라 놓기, 끌어다 놓기, 메시 바꾸기는 `StaticMeshActor`와 같다.
 

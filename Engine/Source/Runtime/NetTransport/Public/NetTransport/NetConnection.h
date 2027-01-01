@@ -167,9 +167,25 @@ public:
     // 신뢰 메시지를 보낸다. 상대는 보낸 순서대로 OnMessage를 받는다. 내용은 복사한다. 순번을
     // 돌려준다. 이어지는 Send부터 예산에 맞춰 나간다.
     //   auto sequence = connection.TrySendMessage(writer.View());
+    //   auto joined = connection.TrySendMessage(request.View(), {.isSecret = true}); // 토큰이 든
+    //   것
     // 오류: 열린 연결이 아니면 NotReady, 비었거나 설정의 maxMessageBytes보다 크면 InvalidArgument,
     // 대기 상한을 넘으면 CapacityExceeded(연결은 ReliableOverflow로 닫힌다), OutOfMemory.
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept;
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options = {}) noexcept;
+
+    // OnMessage가 지금 받은 메시지를 상대가 비밀로 표시했는지다. 그 호출 안에서만 뜻이 있다. 비밀인
+    // 종류를 아는 계층이 견줘 어긋나면 Rejected로 답한다: 표시가 없으면 내 캡처에 비밀이 남고,
+    // 없어도 될 표시가 있으면 상대가 제 행동을 캡처에서 숨긴 것이다.
+    bool IsMessageSecret() const noexcept {
+        return reliable_.IsReadySecret();
+    }
+
+    // 상대를 들인 뒤에 부른다. 그 앞에 받은 패킷은 상대가 비밀을 표시했는지 믿을 수 없으므로 캡처가
+    // 모든 메시지의 내용을 지운다. 부르면 다음 패킷부터 표시된 것만 지운다.
+    void KeepCapturedMessages() noexcept {
+        keepsCapturedMessages_ = true;
+    }
 
     // 미룰 수 있는 큰 메시지를 넣기 전에 묻는다. now보다 크면 넣지 말고 앞의 것이 도착하기를
     // 기다린다. 메시지를 보낼 수 없는 연결(열리지 않았거나 닫는 중)이면 둘 다 0이다.
@@ -468,7 +484,8 @@ private:
     NetStatBlock stats_;
     NetConnectionEventLog events_;
     NetCaptureRing capture_;
-    Array<NetReceivedPacket*> queue_; // 끝점의 pool에서 빌린 것
+    bool keepsCapturedMessages_ = false; // KeepCapturedMessages
+    Array<NetReceivedPacket*> queue_;    // 끝점의 pool에서 빌린 것
 
     // 봉인했고 아직 소켓에 내지 않은 것이다.
     struct SealedDatagram {

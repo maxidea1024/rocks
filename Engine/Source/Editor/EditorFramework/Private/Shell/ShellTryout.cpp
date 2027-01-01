@@ -767,6 +767,7 @@ void ShellTryout::StartSession() noexcept {
     start.first = TryoutPlayerStart{
         .mapName = mapName.View(),
         .play = play,
+        .packages = &levels_.Packages(),
         .simulate = simulate_,
         .fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_,
         .newWindow = newWindow ? windows_ : nullptr,

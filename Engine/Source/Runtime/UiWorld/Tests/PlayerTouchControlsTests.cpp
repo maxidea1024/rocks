@@ -1,4 +1,5 @@
 #include "../../InputActions/Tests/InputAssetScene.h"
+#include "FixedTextShaper.h"
 #include "IdleViewportHost.h"
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -15,6 +16,8 @@
 #include <Input/InputState.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiScreens/Screen.h>
 #include <UiScreens/ScreenInputDevice.generated.h>
 #include <UiScreens/TouchControlsAsset.generated.h>
@@ -566,6 +569,44 @@ TEST(UiWorld_TouchControlsShareKeysWithTheKeyboard) {
     CHECK(bench.state.IsDown(Key::Space));
     REQUIRE(bench.Frame({InputEvent::KeyUp(Key::Space)}));
     CHECK(!bench.state.IsDown(Key::Space));
+}
+
+// 둘이 같은 키를 누른 채 덮는 입력 층을 열면 게임에는 놓음이 한 번만 간다. 그 뒤 손가락과 키를
+// 떼어도 더 가지 않는다.
+TEST(UiWorld_TouchControlsReleaseSharedKeysOnceForOverlayInput) {
+    using input::InputEvent;
+    using input::Key;
+    TouchBench bench;
+    REQUIRE(bench.Start(true) && bench.Settle());
+    auto shaper = SharedPtr<ui::FixedTextShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<ui::EditableText>::TryMake(bench.allocator, bench.allocator,
+                                                     shaper.Value(), ui::Platform{}, false);
+    REQUIRE(made && made.Value()->Initialize("", 12.0f));
+    const SharedPtr<ui::EditableText> layer = made.Value();
+    ui::CanvasSlot slot;
+    slot.alignment = {};
+    slot.offset = Vec4(0.0f, 0.0f, TouchScreen.x, TouchScreen.y);
+    REQUIRE(bench.viewport.OverlayLayer()->TryAddSlot(layer, slot));
+    layer->SetVisibility(ui::Visibility::Collapsed);
+    REQUIRE(bench.Paint());
+
+    REQUIRE(bench.Frame({InputEvent::KeyDown(Key::Space), TouchDown(0, TouchSpace)}));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.state.IsDown(Key::Space));
+    layer->SetVisibility(ui::Visibility::Visible);
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.viewport.BeginOverlayInput(layer, layer));
+    REQUIRE(bench.Frame());
+    CHECK(bench.CountToGame(input::InputEventType::KeyUp) == 1);
+    CHECK(!bench.state.IsDown(Key::Space));
+    REQUIRE(bench.Frame({InputEvent::KeyUp(Key::Space), TouchUp(0, TouchSpace)}));
+    CHECK(bench.CountToGame(input::InputEventType::KeyUp) == 0);
+
+    bench.viewport.EndOverlayInput();
+    REQUIRE(bench.viewport.OverlayLayer()->RemoveChild(*layer));
+    REQUIRE(bench.Frame());
+    CHECK(bench.CountToGame(input::InputEventType::KeyUp) == 0);
 }
 
 // 유실과 focus 상실은 잡고 있던 것을 놓는다. 손가락을 떼었다 다시 누르면 다시 잡힌다.

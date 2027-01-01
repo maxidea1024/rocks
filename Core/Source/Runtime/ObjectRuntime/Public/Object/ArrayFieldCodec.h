@@ -516,6 +516,10 @@ inline Result<void> DecodeByteArray(Array<uint8>* target, const FieldView& field
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    if (auto checked = context.CheckByteArray(count); !checked) {
+        return checked;
+    }
+
     uint64 applyWork = 0;
     if (!TryMultiply(uint64{count}, uint64{2}, applyWork) ||
         !TryAdd(applyWork, uint64{1}, applyWork)) {

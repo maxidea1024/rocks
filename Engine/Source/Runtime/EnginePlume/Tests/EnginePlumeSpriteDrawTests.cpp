@@ -178,7 +178,8 @@ TEST(EnginePlume_SpriteDrawSettingsErrors) {
 }
 
 // 시스템 그리기 순서는 모든 종류의 렌더러를 sortOrderHint 오름차순, 같으면 이미터 slot·렌더러
-// 번호 순으로 늘어놓고 Sprite 원소가 그 자리를 갖는다(PUD425).
+// 번호 순으로 늘어놓고 Sprite 원소가 그 자리를 갖는다(PUD425). 원소는 종류·종류 목록 안 번호를
+// 가진다(PU7e1b).
 TEST(EnginePlume_SpriteDrawOrder) {
     HandOptions options;
     options.secondEmitter = true;
@@ -197,13 +198,22 @@ TEST(EnginePlume_SpriteDrawOrder) {
     REQUIRE(made);
     const PlumeSystemRuntimeData& data = *made.Value();
     REQUIRE(data.rendererDrawOrder.Size() == 5);
+    // 원소마다 종류와 그 종류 목록 안 번호다(10.21.2절).
     const struct {
         uint32 emitter;
         uint32 renderer;
-    } order[] = {{0, 2}, {0, 1}, {0, 3}, {1, 0}, {0, 0}};
+        PlumeRendererKind kind;
+        uint32 index;
+    } order[] = {{0, 2, PlumeRendererKind::Light, 0},
+                 {0, 1, PlumeRendererKind::Sprite, 1},
+                 {0, 3, PlumeRendererKind::Sprite, 2},
+                 {1, 0, PlumeRendererKind::Sprite, 3},
+                 {0, 0, PlumeRendererKind::Sprite, 0}};
     for (usize index = 0; index < 5; ++index) {
         CHECK(data.rendererDrawOrder[index].emitter == order[index].emitter);
         CHECK(data.rendererDrawOrder[index].renderer == order[index].renderer);
+        CHECK(data.rendererDrawOrder[index].kind == order[index].kind);
+        CHECK(data.rendererDrawOrder[index].index == order[index].index);
     }
 
     REQUIRE(data.spriteRenderers.Size() == 4);

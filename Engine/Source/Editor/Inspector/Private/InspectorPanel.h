@@ -3,6 +3,7 @@
 #include "ComponentTree/ComponentTreeHost.h"
 #include "InspectorPanelShell.h"
 #include "InspectorPreferencesUse.h"
+#include "PlacedPrefabGate.h"
 
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -196,6 +197,8 @@ private:
     // 사용자 설정이다(모듈이 쥔다 — 29장 ST6d2c2 배율 잠금).
     InspectorPreferences& preferences_;
     InspectorPreferencesUse preferencesUse_;
+    // 보기보다 오래 산다(먼저 선언한다).
+    PlacedPrefabGate placedPrefabs_{worldSource_};
     SharedPtr<InspectorView> view_;
     SharedPtr<ui::Element> nameArea_;
     SharedPtr<ui::Splitter> split_;

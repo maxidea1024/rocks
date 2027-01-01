@@ -297,12 +297,12 @@ TEST(PlumeCompiler_StageDuplicateEmitters) {
 }
 
 TEST(PlumeCompiler_StageUnsupportedRoles) {
-    // 여섯 역할과 처리기(ParticleEvent — PU5g2) 밖은 UnsupportedRole이다.
+    // 여섯 역할, 처리기(ParticleEvent — PU5g2), 시뮬레이션 단계(ParticleSimulationStage — PU10a2a,
+    // CPU 대상은 UnsupportedTarget: PlumeScriptSimStageTests) 밖은 UnsupportedRole이다.
     ScriptEnv env;
     for (const PlumeScriptRole role :
-         {PlumeScriptRole::ParticleSimulationStage, PlumeScriptRole::ParticleSpawnInterpolated,
-          PlumeScriptRole::ParticleGpuCompute, PlumeScriptRole::Module,
-          PlumeScriptRole::Function}) {
+         {PlumeScriptRole::ParticleSpawnInterpolated, PlumeScriptRole::ParticleGpuCompute,
+          PlumeScriptRole::Module, PlumeScriptRole::Function}) {
         ScriptDoc doc(env);
         const Guid output = StageSystem(doc, role, {});
         CHECK(OnlyMessage(doc.Compile(output, role), PlumeCompileMessageCode::UnsupportedRole,

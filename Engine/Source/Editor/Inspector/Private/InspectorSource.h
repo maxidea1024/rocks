@@ -406,8 +406,8 @@ public:
         editGate_ = gate;
     }
 
-    // 버튼의 실패를 보일 셸 알림이다(Docs/Design/ScriptRuntime/55-EI13.ko.md b3-D7 — null이면
-    // Warning 로그만). 원본보다 오래 살아야 한다.
+    // 버튼과 되돌리기의 실패를 보일 셸 알림이다(Docs/Design/ScriptRuntime/55-EI13.ko.md b3-D7,
+    // WholeValueRevert.ko.md 3.9절 — null이면 Warning 로그만). 원본보다 오래 살아야 한다.
     void SetNotifications(EditorNotifications* notifications) noexcept {
         notifications_ = notifications;
     }
@@ -712,6 +712,8 @@ private:
     // 행의 persistId field로 알린다. 명령이 문서 구독자를 부르는 동안 표가 다시 지어질 수
     // 있으면(원소 수를 바꾸는 여러 명령 — 화면에 붙지 않은 보기는 바로 다시 짓는다) 이 꼴을 쓴다.
     void AfterCommand(StringView field, const CommandResult& result, StringView action) noexcept;
+    // 쓰기 전에 거부되었거나 기본값 제공자가 실패한 되돌리기를 로그와 셸 알림으로 알린다.
+    void WarnResetRefused(const InspectorNode& node, const CommandResult& result) noexcept;
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
     // 확정(Commit·End)이 거부·실패한 끌기를 시작 값으로 되돌리고 지운 뒤 값을 다시 읽는다(끌기에

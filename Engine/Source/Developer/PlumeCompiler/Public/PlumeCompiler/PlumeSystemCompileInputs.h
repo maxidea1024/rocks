@@ -16,6 +16,7 @@
 #include <Plume/PlumeRenderDefaults.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeSystem.h>
+#include <PlumeCompiler/PlumeCollectionResolver.h>
 #include <PlumeCompiler/PlumeSystemCompileRequest.h>
 
 // 자산에서 만든 시스템 합성 입력이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -52,12 +53,16 @@ struct ROCKS_PLUMECOMPILER_API PlumeSystemCompileInputs {
     const nodegraph::GraphDocument* systemGraph = nullptr;
     // 호출 해석기다(호출자가 둔다 — 자산 해석기는 편집기).
     const PlumeScriptResolver* scripts = nullptr;
+    // 컬렉션 해석기다(호출자가 둔다 — 쿠킹은 PlumeCookCollectionResolver).
+    const PlumeCollectionResolver* collections = nullptr;
     Guid spawnOutput;
     Guid updateOutput;
     Array<PlumeSystemCompileEmitter> emitters;
     Array<String> emitterNames;
     // 이미터마다 처리기 요청이다(emitters[i].eventHandlers가 가리킨다 — 08.21.2절).
     Array<Array<PlumeSystemCompileEventHandler>> eventHandlers;
+    // 이미터마다 시뮬레이션 단계 요청이다(emitters[i].simStages가 가리킨다 — 08.32.3절).
+    Array<Array<PlumeSystemCompileSimStage>> simStages;
     // 이미터마다 렌더러가 묶은 입자 속성·이전 값 속성 이름이다(emitters[i].rendererAttributes·
     // rendererPreviousAttributes가 가리킨다 — 10.12.4절).
     Array<Array<Name>> rendererAttributes;

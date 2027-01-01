@@ -170,8 +170,8 @@ private:
     // 주소를 알았다. 필요한 다음 준비로 넘어간다.
     void StartAskingKey() noexcept;
     void StartAttempt() noexcept;
-    void StartSession(NetSharedSecret secret) noexcept;
-    Result<void> TryStartSession(NetSharedSecret secret) noexcept;
+    void StartSession(SharedPtr<const NetSharedSecret> secret) noexcept;
+    Result<void> TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept;
     void ReleaseSession() noexcept;
 
     void OpenSessionWorld(GameInstance& game) noexcept;

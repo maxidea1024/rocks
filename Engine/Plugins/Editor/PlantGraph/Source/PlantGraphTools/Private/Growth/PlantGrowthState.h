@@ -63,23 +63,23 @@ struct GrowingBranch {
 // 그래서 앞에서부터 보면 뿌리에서 끝으로, 뒤에서부터 보면 끝에서 뿌리로 간다.
 class PlantGrowthState {
 public:
-    explicit PlantGrowthState(Allocator& allocator) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API explicit PlantGrowthState(Allocator& allocator) noexcept;
 
     // 뼈대를 읽는다. 붙은 점만 있는 가지는 버린다. 오류: 규칙을 어기거나 성장 자료가 없으면
     // InvalidArgument, 할당 실패.
-    Result<void> Load(const PlantSkeleton& skeleton) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<void> Load(const PlantSkeleton& skeleton) noexcept;
     // 빈 skeleton에 쓴다.
-    Result<void> Save(PlantSkeleton& skeleton) const noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<void> Save(PlantSkeleton& skeleton) const noexcept;
 
     // 번호를 주고 더한다. bud.branch와 previous는 이미 있는 것이다. 오류: 상한을 넘으면
     // CapacityExceeded, 할당 실패.
     Result<void> AddBud(GrowingBud bud) noexcept;
     // attach에서 나는 빈 가지를 더하고 색인을 준다. 바로 AddBud로 첫 눈을 넣는다.
-    Result<uint32> AddBranch(uint32 attach, uint64 key) noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<uint32> AddBranch(uint32 attach, uint64 key) noexcept;
 
     // isRemoved인 눈과 가지를 뺀다. 가지가 빠지면 그 눈과 아래 가지가, 눈이 빠지면 거기 붙은 가지가
     // 함께 빠진다. 남은 것의 차례는 그대로다.
-    Result<void> Compact() noexcept;
+    ROCKS_PLANTGRAPHTOOLS_API Result<void> Compact() noexcept;
 
     const GrowingBranch& BranchOf(const GrowingBud& bud) const noexcept {
         return branches[bud.branch];
@@ -130,9 +130,9 @@ struct PlantBudFrame {
 };
 
 // axis를 축으로 radians만큼 돈다. axis의 길이가 0이면 돌지 않는다.
-Quat TurnAbout(const Vec3& axis, float radians) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Quat TurnAbout(const Vec3& axis, float radians) noexcept;
 // from에서 to로 가는 가장 짧은 회전이다. 길이가 0인 쪽이 있으면 돌지 않는다.
-Quat TurnBetween(const Vec3& from, const Vec3& to) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Quat TurnBetween(const Vec3& from, const Vec3& to) noexcept;
 
 // 굵기 하나가 해마다 늘어나는 만큼(cm)이다. 씨앗의 굵기와 눈의 배율을 건다.
 float YearlyThickening(const PlantGrowthSettings& settings, const PlantBudGrowth& bud) noexcept;
@@ -140,9 +140,9 @@ float YearlyThickening(const PlantGrowthSettings& settings, const PlantBudGrowth
 // 한 해의 계산이다(Docs/Design/Foliage 16.5절의 차례). 오류: 할당 실패, SproutPlantBuds는 상한을
 // 넘으면 CapacityExceeded.
 Result<void> AgePlantBranches(const PlantGrowthStep& step) noexcept;
-Result<void> SproutPlantBuds(const PlantGrowthStep& step) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void> SproutPlantBuds(const PlantGrowthStep& step) noexcept;
 void ThickenPlantWood(const PlantGrowthStep& step) noexcept;
-Result<void> BendPlantBranches(const PlantGrowthStep& step) noexcept;
-Result<void> BreakPlantBranches(const PlantGrowthStep& step) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void> BendPlantBranches(const PlantGrowthStep& step) noexcept;
+ROCKS_PLANTGRAPHTOOLS_API Result<void> BreakPlantBranches(const PlantGrowthStep& step) noexcept;
 
 } // namespace rocks::plant

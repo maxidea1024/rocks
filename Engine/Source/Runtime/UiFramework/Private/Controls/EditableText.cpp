@@ -717,6 +717,12 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
     // 문맥 메뉴에서 돌아오는 초점이다 — 초점을 잃은 적이 없는 것처럼 둔다(UE HandleFocusReceived
     // ActiveContextMenu 검사, 22.7a절).
     if (contextMenu_.IsOpen() && focused_) {
+        // 메뉴가 초점을 쥔 동안에는 텍스트 입력의 주인이 바뀌어도 알림을 받지 못했다.
+        const bool allowed = static_cast<bool>(FindTextInputService(user));
+        if (allowed || textInput_) {
+            OnTextInputOwnerChanged(user, allowed);
+        }
+
         return;
     }
 
@@ -735,7 +741,7 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
         RequestCaretInView();
     }
 
-    textInput_ = FindTextInputService();
+    textInput_ = FindTextInputService(user);
     if (textInput_) {
         textInput_->Activate(*this);
     }
@@ -771,7 +777,30 @@ void EditableText::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexce
     }
 
     if (!textInput_) {
-        textInput_ = FindTextInputService();
+        textInput_ = FindTextInputService(user);
+        if (textInput_) {
+            textInput_->Activate(*this);
+        }
+    }
+}
+
+void EditableText::OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    if (!allowed) {
+        // 초점을 잃을 때처럼 만들던 글자를 확정하고 끈다. 초점은 쥔 채라 Commit은 하지 않는다.
+        if (auto service = Move(textInput_)) {
+            service->Deactivate(*this);
+        }
+
+        EndComposition();
+        return;
+    }
+
+    if (!textInput_) {
+        textInput_ = FindTextInputService(user);
         if (textInput_) {
             textInput_->Activate(*this);
         }

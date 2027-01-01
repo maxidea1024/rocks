@@ -34,6 +34,17 @@ CommandResult OutlinerRejected(const OutlinerEditTarget& target, CommandIssue is
     return result;
 }
 
+// 붙이기·떼기 판정의 거부다. prefab 인스턴스의 것이면 문서에 알려 까닭을 화면에 보인다.
+CommandResult OutlinerAttachRejected(const OutlinerEditTarget& target,
+                                     ActorAttachCheck check) noexcept {
+    if (check != ActorAttachCheck::PlacedPrefab) {
+        return OutlinerRejected(target, CommandIssue::InvalidTarget);
+    }
+
+    target.document->NotifyEditRefused(CommandIssue::PlacedPrefab);
+    return OutlinerRejected(target, CommandIssue::PlacedPrefab);
+}
+
 CommandHeader OutlinerHeader(const OutlinerEditTarget& target, uint64 revision,
                              uint64 transactionId = 0) noexcept {
     CommandHeader header;
@@ -271,13 +282,20 @@ ActorAttachCheck OutlinerActions::CheckAttach(World& world, Span<const ObjectHan
 
 ActorAttachCheck OutlinerActions::CheckDetach(World& world,
                                               Span<const ObjectHandle> dragged) noexcept {
+    ActorAttachCheck found = ActorAttachCheck::NotAttached;
     for (const ObjectHandle child : dragged) {
-        if (CheckDetachActor(world, child) == ActorAttachCheck::Allowed) {
-            return ActorAttachCheck::Allowed;
+        const ActorAttachCheck check = CheckDetachActor(world, child);
+        // 하나라도 prefab 인스턴스의 것이면 전체를 거부한다.
+        if (check == ActorAttachCheck::PlacedPrefab) {
+            return check;
+        }
+
+        if (check == ActorAttachCheck::Allowed) {
+            found = check;
         }
     }
 
-    return ActorAttachCheck::NotAttached;
+    return found;
 }
 
 CommandResult OutlinerActions::Attach(const OutlinerEditTarget& target, uint64 revision,
@@ -287,8 +305,9 @@ CommandResult OutlinerActions::Attach(const OutlinerEditTarget& target, uint64 r
         return OutlinerRejected(target, CommandIssue::UnknownDocument);
     }
 
-    if (CheckAttach(*target.world, dragged, parent) != ActorAttachCheck::Allowed) {
-        return OutlinerRejected(target, CommandIssue::InvalidTarget);
+    if (const ActorAttachCheck check = CheckAttach(*target.world, dragged, parent);
+        check != ActorAttachCheck::Allowed) {
+        return OutlinerAttachRejected(target, check);
     }
 
     const ObjectHandle parentRoot = OutlinerRootOf(*target.world, parent);
@@ -316,8 +335,9 @@ CommandResult OutlinerActions::Detach(const OutlinerEditTarget& target, uint64 r
         return OutlinerRejected(target, CommandIssue::UnknownDocument);
     }
 
-    if (CheckDetach(*target.world, dragged) != ActorAttachCheck::Allowed) {
-        return OutlinerRejected(target, CommandIssue::InvalidTarget);
+    if (const ActorAttachCheck check = CheckDetach(*target.world, dragged);
+        check != ActorAttachCheck::Allowed) {
+        return OutlinerAttachRejected(target, check);
     }
 
     const CommandResult begun =

@@ -1,5 +1,6 @@
 #include "PlumeSystemPorts.h"
 #include "PlumeCompilerAllocator.h"
+#include "PlumeSystemCollections.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
@@ -10,6 +11,7 @@
 #include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptRole.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <Plume/PlumeUserNamespace.h>
 
 namespace rocks::detail {
@@ -51,6 +53,12 @@ Result<void> PortsScripts(const PlumeSystemCompileRequest& request, PlumeCompile
 
         for (PlumeCompiledScript& handler : emitter.eventHandlerScripts) {
             if (!out.TryPushBack(PortsScript{&handler, slot, id})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        for (PlumeCompiledScript& simStage : emitter.simStageScripts) {
+            if (!out.TryPushBack(PortsScript{&simStage, slot, id})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -99,11 +107,53 @@ Result<void> PortsAddMessage(PlumeCompiledSystem& result, usize first, PlumeComp
     return Result<void>::Success();
 }
 
-// 근원 풀이 이름의 할당 종류다(9.9.2절).
+// 컬렉션 메시지다(PortsAddMessage와 같은 한 번 규칙 — detail·suggestion을 담는다).
+Result<void> PortsCollectionMessage(PlumeCompiledSystem& result, usize first,
+                                    PlumeCompileMessageCode code, StringView subject,
+                                    StringView messageDetail, StringView suggestion,
+                                    const PortsScript& at) noexcept {
+    for (usize index = first; index < result.messages.Size(); ++index) {
+        const PlumeCompileMessage& earlier = result.messages[index];
+        if (earlier.code == code && EqualsIgnoringAsciiCase(earlier.subject.View(), subject)) {
+            return Result<void>::Success();
+        }
+    }
+
+    PlumeCompileMessage message(PlumeCompilerAllocator());
+    message.code = code;
+    message.severity = PlumeCompileMessageSeverity(code);
+    message.role = at.script->role;
+    message.emitter = at.emitterId;
+    if (!message.subject.TryAppend(subject) || !message.detail.TryAppend(messageDetail) ||
+        !message.suggestion.TryAppend(suggestion) || !result.messages.TryPushBack(Move(message))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+// 찾은 컬렉션에 맞는 매개변수가 없다는 메시지다(subject 읽은 이름, detail 컬렉션 namespace,
+// suggestion 포트 타입 이름 — 12.11.6절).
+Result<void> PortsCollectionMissing(NamePool& names, PlumeCompiledSystem& result, usize first,
+                                    StringView subject, const PlumeCollectionLookup& found,
+                                    PlumeTypeId type, const PortsScript& at) noexcept {
+    auto space = names.Acquire(found.collection.collectionNamespace);
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+
+    return PortsCollectionMessage(result, first,
+                                  PlumeCompileMessageCode::ParameterCollectionParameterMissing,
+                                  subject, space.Value().View(), PlumeTypeRegistry::Name(type), at);
+}
+
+// 근원 풀이 이름의 할당 종류다(9.9.2절, Collection은 Docs/Design/Plume/12-GameplayIntegration/
+// 12.11-Pu11a1CollectionCompile.ko.md 12.11.6절).
 enum class PortsAssign : uint8 {
     None,
     User,
     Object,
+    Collection,
 };
 
 // 묶음 압축 상태다.
@@ -117,7 +167,8 @@ enum class PortsVisit : uint8 {
 struct PortsEntry {
     Name name;
     PortsAssign assign = PortsAssign::None;
-    // User면 userParameters 번호, Object면 origin 원소의 스크립트·원소 번호다.
+    // User면 userParameters 번호, Object면 origin 원소의 스크립트·원소 번호다. Collection이면 쓰지
+    // 않는다(원소마다 찾기로 매개변수를 다시 찾는다 — 찾기는 같은 답).
     usize decl = 0;
     usize script = 0;
     usize element = 0;
@@ -132,7 +183,8 @@ struct PortsEntry {
     usize terminal = 0;
 };
 
-// 근원 하나다(User면 a = 선언 번호, Object면 a·b = origin 스크립트·원소 번호).
+// 근원 하나다(User면 a = 선언 번호, Object면 a·b = origin 스크립트·원소 번호, Collection이면 a =
+// 컬렉션 매개변수 표 번호).
 struct PortsSourceKey {
     PortsAssign kind = PortsAssign::None;
     usize a = 0;
@@ -384,6 +436,65 @@ Result<void> PortsCollect(const PlumeSystemCompileRequest& request, NamePool& na
         }
     }
 
+    // 컬렉션(12.11.6절): 모든 Parameter 원소의 읽은 이름 가운데 NPC. 이름은 처음 나올 때 할당
+    // Collection이다. 찾지 못하면 메시지를 내고 그 이름을 막는다(막힌 이름은 뒤 메시지가 없다).
+    for (usize script = 0; script < scripts.Size(); ++script) {
+        for (const PlumeCompiledPort& port : scripts[script].script->ports) {
+            if (port.kind != PlumeCompiledPortKind::Parameter) {
+                continue;
+            }
+
+            auto lease = names.Acquire(port.mapRead);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            const StringView text = lease.Value().View();
+            if (!IsPlumeCollectionName(text)) {
+                continue;
+            }
+
+            auto index = PortsEntryOf(entries, port.mapRead);
+            if (!index) {
+                return Result<void>::Failure(index.Error());
+            }
+
+            PortsEntry& entry = entries[index.Value()];
+            if (entry.blocked || entry.bound || entry.assign != PortsAssign::None) {
+                continue;
+            }
+
+            auto found = LookupPlumeCollection(request.collections, names, text);
+            if (!found) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            const PlumeCollectionLookupStatus status = found.Value().status;
+            if (status == PlumeCollectionLookupStatus::Found) {
+                entry.assign = PortsAssign::Collection;
+                continue;
+            }
+
+            entry.blocked = true;
+            if (status == PlumeCollectionLookupStatus::ParameterMissing) {
+                if (auto added = PortsCollectionMissing(names, result, first, text, found.Value(),
+                                                        port.type, scripts[script]);
+                    !added) {
+                    return added;
+                }
+
+                continue;
+            }
+
+            if (auto added = PortsCollectionMessage(
+                    result, first, PlumeCompileMessageCode::ParameterCollectionNotFound, text,
+                    PlumeCollectionProblemDetail(status), StringView(), scripts[script]);
+                !added) {
+                return added;
+            }
+        }
+    }
+
     return PortsCheckSystemReads(names, scripts, first, result, entries);
 }
 
@@ -535,6 +646,38 @@ Result<void> PortsParameterSource(const PlumeSystemCompileRequest& request, Name
     }
 
     const PortsEntry& entry = entries[resolved];
+    if (assign == PortsAssign::Collection) {
+        auto lease = names.Acquire(entry.name);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto collection = LookupPlumeCollection(request.collections, names, lease.Value().View());
+        if (!collection) {
+            return Result<void>::Failure(collection.Error());
+        }
+
+        if (collection.Value().status != PlumeCollectionLookupStatus::Found) {
+            // 모으기가 찾았던 이름이다 — 찾기의 같은 답 계약을 어겼다.
+            return PortsAddMessage(result, first, PlumeCompileMessageCode::InternalError,
+                                   lease.Value().View(), at);
+        }
+
+        if (collection.Value().parameter->type != port.type) {
+            return PortsCollectionMissing(names, result, first, lease.Value().View(),
+                                          collection.Value(), port.type, at);
+        }
+
+        auto index = AddPlumeCollectionParameter(names, collection.Value(), result);
+        if (!index) {
+            return Result<void>::Failure(index.Error());
+        }
+
+        out = PortsSourceKey{assign, static_cast<usize>(index.Value()), 0};
+        found = true;
+        return Result<void>::Success();
+    }
+
     const PlumeTypeId type = assign == PortsAssign::User
                                  ? request.userParameters[entry.decl].type
                                  : scripts[entry.script].script->ports[entry.element].type;
@@ -554,7 +697,14 @@ Result<void> PortsAddSource(const PlumeSystemCompileRequest& request, NamePool& 
                             Span<const PortsScript> scripts, const PortsSourceKey& key,
                             PlumeCompiledSystem& result) noexcept {
     PlumeCompiledPortSourceData data(PlumeCompilerAllocator());
-    if (key.kind == PortsAssign::User) {
+    if (key.kind == PortsAssign::Collection) {
+        const PlumeCompiledCollectionParameterData& parameter = result.collectionParameters[key.a];
+        data.kind = PlumePortSourceKind::Collection;
+        data.type = parameter.type;
+        if (!data.name.TryAppend(parameter.name.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    } else if (key.kind == PortsAssign::User) {
         const PlumeUserParameterDecl& decl = request.userParameters[key.a];
         data.kind = PlumePortSourceKind::User;
         data.type = decl.type;
