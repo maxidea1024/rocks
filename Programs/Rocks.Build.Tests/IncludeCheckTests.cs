@@ -520,6 +520,7 @@ internal static class IncludeCheckTests
             (index == 2 ? "#include <member.h>\n" : "") + $"int Unit{index}() noexcept {{ return IN_PCH{(index == 2 ? " + MEMBER" : "")}; }}\n"))];
         string single = files.Write("src/single.cpp", "int Single() noexcept { return IN_PCH; }\n");
         string main = files.Write("app/main.cpp", "int Unit2() noexcept;\nint Single() noexcept;\nint main() { return Unit2() * 10 + Single(); }\n");
+        files.Settle();
         var library = new NativeModuleInput
         {
             Name = "BatchLib",
@@ -607,6 +608,22 @@ internal static class IncludeCheckTests
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, content);
             return path;
+        }
+
+        // 빌드는 컴파일 시작과 50 ms 안에 쓰인 파일과 폴더를 도는 중에 바뀐 것으로 본다. 빠른 컴퓨터에서는 작은 빌드가 그 안에 컴파일을 시작하므로,
+        // 처음부터 있던 것으로 볼 파일을 다 쓴 뒤 앞선 시각을 적는다.
+        public void Settle()
+        {
+            DateTime written = DateTime.UtcNow.AddSeconds(-1);
+            foreach (string path in Directory.EnumerateFiles(At("."), "*", SearchOption.AllDirectories))
+            {
+                File.SetLastWriteTimeUtc(path, written);
+            }
+
+            foreach (string path in Directory.EnumerateDirectories(At("."), "*", SearchOption.AllDirectories).Append(At(".")))
+            {
+                Directory.SetLastWriteTimeUtc(path, written);
+            }
         }
     }
 
@@ -707,6 +724,7 @@ internal static class IncludeCheckTests
             string[] sources = [.. Sources.Select(source => Write($"src/{source.Name}.cpp", source.Text))];
             string main = Write("app/main.cpp", "#include <stdio.h>\n" + string.Concat(Sources.Select(source => $"int Read_{source.Name}() noexcept;\n")) + "int main()\n{\n    printf(\"" +
                 string.Join(' ', Sources.Select(source => source.Name + "=%d")) + "\", " + string.Join(", ", Sources.Select(source => $"Read_{source.Name}()")) + ");\n    return 0;\n}\n");
+            Settle();
             Request = template with
             {
                 RootDirectory = At("."),
@@ -739,6 +757,7 @@ internal static class IncludeCheckTests
             string beside = Write("src/beside.cpp", "#if __has_include(<beside.h>)\n#error found\n#endif\nint Read_beside() noexcept { return 3; }\n");
             string mixed = Write("src/mixed.cpp", "#define NAME <shared.h>\n#include NAME\n#include <../side.h>\n#if __has_include(<../absent.h>)\n#endif\nint Read_mixed() noexcept { return SHARED; }\n");
             string main = Write("app/main.cpp", "int Read_up() noexcept;\nint main() { return Read_up(); }\n");
+            Settle();
             Request = template with
             {
                 RootDirectory = At("."),
