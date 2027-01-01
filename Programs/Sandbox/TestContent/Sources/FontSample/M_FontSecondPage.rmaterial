@@ -1,0 +1,189 @@
+// Font sample test (make_font_sample.py): A, R and G + 2B of page 1 of the color font.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "25e3857b-0d1d-59af-8fdc-bbbd4ebc6eb3",
+    "graphs": [
+      {
+        "id": "25e3857b-0d1d-59af-8fdc-bbbd4ebc6eb3",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "8a9a5e6d-fdc2-5608-be07-672679966c24",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "6319549c-a39e-5ad3-a696-fa8f196cd98b",
+            "type": "Material.FontSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "FontSampleProperties",
+              "value": {
+                "font": {
+                  "assetId": "aa2cab53-88d2-5053-a451-a3e6d8ebb663",
+                  "expectedClass": "Font"
+                },
+                "fontTexturePage": 1
+              }
+            }
+          },
+          {
+            "id": "762eeffe-f000-5917-9938-447e08b0082a",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "6dccf4cf-f8f4-5a92-8abd-3f0c34dd3f08",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.0
+              }
+            }
+          },
+          {
+            "id": "8438b827-74cf-544c-b450-1fb97ddea138",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "136f9d70-e3e8-5f08-9b01-12458a1e2895",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "bd0617ee-0e0f-5a4e-8fbb-d5bcd5e157cd",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "b37d0d28-0cb6-5bd5-bba8-9fd014bd497a",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "6319549c-a39e-5ad3-a696-fa8f196cd98b",
+              "B"
+            ],
+            "to": [
+              "762eeffe-f000-5917-9938-447e08b0082a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6dccf4cf-f8f4-5a92-8abd-3f0c34dd3f08",
+              "Result"
+            ],
+            "to": [
+              "762eeffe-f000-5917-9938-447e08b0082a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6319549c-a39e-5ad3-a696-fa8f196cd98b",
+              "G"
+            ],
+            "to": [
+              "8438b827-74cf-544c-b450-1fb97ddea138",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "762eeffe-f000-5917-9938-447e08b0082a",
+              "Result"
+            ],
+            "to": [
+              "8438b827-74cf-544c-b450-1fb97ddea138",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6319549c-a39e-5ad3-a696-fa8f196cd98b",
+              "A"
+            ],
+            "to": [
+              "136f9d70-e3e8-5f08-9b01-12458a1e2895",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6319549c-a39e-5ad3-a696-fa8f196cd98b",
+              "R"
+            ],
+            "to": [
+              "136f9d70-e3e8-5f08-9b01-12458a1e2895",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "136f9d70-e3e8-5f08-9b01-12458a1e2895",
+              "Result"
+            ],
+            "to": [
+              "bd0617ee-0e0f-5a4e-8fbb-d5bcd5e157cd",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "8438b827-74cf-544c-b450-1fb97ddea138",
+              "Result"
+            ],
+            "to": [
+              "bd0617ee-0e0f-5a4e-8fbb-d5bcd5e157cd",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bd0617ee-0e0f-5a4e-8fbb-d5bcd5e157cd",
+              "Result"
+            ],
+            "to": [
+              "b37d0d28-0cb6-5bd5-bba8-9fd014bd497a",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "b37d0d28-0cb6-5bd5-bba8-9fd014bd497a",
+              "Result"
+            ],
+            "to": [
+              "8a9a5e6d-fdc2-5608-be07-672679966c24",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

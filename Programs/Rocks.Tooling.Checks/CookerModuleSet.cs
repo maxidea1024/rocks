@@ -44,8 +44,7 @@ public static class CookerModuleSet
         IReadOnlyList<string> shaderTypeNames = PolicyChecks.ShaderTypeModuleNames(root);
         foreach ((NativePlatform platform, NativeArchitecture architecture) in Hosts)
         {
-            var context = new BuildContext(root, Path.Combine(root, "out", "policy-cooker"), platform, architecture, NativeConfiguration.Release);
-            LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+            LoadedRuleSet rules = PolicySources.Rules(root, rulesAssembly, platform, architecture, NativeConfiguration.Release);
 
             // 종류와 단계는 플랫폼마다 같지만 규칙이 조건을 달 수 있으므로 호스트마다 보고, 같은 실패는 한 번만 적는다.
             var declarations = new List<CheckFailure>();

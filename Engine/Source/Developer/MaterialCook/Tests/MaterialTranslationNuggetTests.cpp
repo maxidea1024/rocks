@@ -1274,6 +1274,26 @@ TEST(MaterialCook_ParameterKeyOrder) {
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     REQUIRE(repeated.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
     CHECK(ValidateMaterialParameterTable(repeated.View()).Error() == ErrorCode::CorruptData);
+
+    // 쿠킹 표에는 Font 종류가 없다. 글꼴 파라미터는 isFont가 켜진 Texture 항목이다(6.15절 5항).
+    const struct {
+        MaterialParameterType type;
+        bool isFont;
+        bool valid;
+    } kinds[] = {{MaterialParameterType::Texture, true, true},
+                 {MaterialParameterType::Texture, false, true},
+                 {MaterialParameterType::Font, false, false},
+                 {MaterialParameterType::Font, true, false},
+                 {MaterialParameterType::Scalar, true, false}};
+    for (const auto& kind : kinds) {
+        Array<MaterialParameterInfo> single(allocator);
+        REQUIRE(single.TryPushBack(make(1, 1, ParameterScopeKind::Global, {})));
+        single[0].type = kind.type;
+        single[0].isFont = kind.isFont;
+        auto valid = ValidateMaterialParameterTable(single.View());
+        CHECK(valid.IsOk() == kind.valid);
+        CHECK(kind.valid || valid.Error() == ErrorCode::CorruptData);
+    }
 }
 
 // 노드 없이 만들어진 출처(지형 14.6.2절)의 왕복이다. 이름·키·종류가 정해진 모양과 다르거나, 그
