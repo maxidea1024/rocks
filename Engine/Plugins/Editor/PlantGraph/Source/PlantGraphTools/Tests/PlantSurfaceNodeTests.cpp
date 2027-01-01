@@ -8,6 +8,7 @@
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantMeshBuilderSettings.generated.h>
 #include <PlantGraph/Nodes/PlantProfileNodeSettings.generated.h>
+#include <PlantGraphTools/Export/PlantBarkSheetNodes.h>
 
 namespace rocks::test::plant_surface_nodes_file {
 
@@ -327,6 +328,43 @@ TEST(PlantSurfaceNodes_BarkSheetTellsWhichStripIsWrong) {
                                                  OneStrip(settings);
                                              });
     CHECK(fails(PlantGraphProblemKind::BarkTooWide, 3));
+}
+
+// 접힌 노드를 지나, 쓰이는 시트만 찾는다.
+TEST(PlantSurfaceNodes_ListsTheSheetsOfATarget) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    SurfaceBench bench(env);
+    PlantTestDocument& document = bench.document;
+    const auto list = [&](Guid target) noexcept {
+        Array<PlantBarkSheetNode> sheets(env.allocator);
+        CHECK(ListPlantBarkSheets(env.nodes, env.objects, env.objects.OwnerAccess(),
+                                  document.document, target, sheets));
+        return sheets;
+    };
+    (void)document.Add("Plant.BarkSheet");
+    CHECK(list(bench.builder).IsEmpty());
+
+    const Guid folded = document.Add(nodegraph::CollapsedNodeTypeName);
+    document.Connect(folded, "Plants", bench.builder, "BarkSheet");
+    const PlantTestDocument::Inside inside = document.AddInside(folded);
+    document.document.graphs[inside.graph].outputs[0].type = env.Intern("BarkSheet");
+    const Guid sheet = document.Add("Plant.BarkSheet", inside.graph);
+    document.Connect(sheet, "Out", inside.exit, "Plants", inside.graph);
+    SetPlantSettings<PlantBarkSheetSettings>(document, sheet, OneStrip);
+    REQUIRE(document.isReady);
+    const Array<PlantBarkSheetNode> found = list(bench.builder);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].node == sheet && found[0].error == ErrorCode::None);
+    CHECK(found[0].settings.strips.Size() == 1);
+
+    // 읽을 수 없는 설정도 알린다.
+    nodegraph::NodePropertyWriter writer(env.allocator,
+                                         GeneratedType<PlantGrowerNodeSettings>::Schema());
+    document.SetRecord(sheet, writer.Finish());
+    const Array<PlantBarkSheetNode> broken = list(bench.builder);
+    REQUIRE(broken.Size() == 1);
+    CHECK(broken[0].node == sheet && broken[0].error != ErrorCode::None);
 }
 
 } // namespace rocks::test::plant_surface_nodes_file

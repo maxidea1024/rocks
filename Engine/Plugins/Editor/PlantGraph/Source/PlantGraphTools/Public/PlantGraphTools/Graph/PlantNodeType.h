@@ -83,6 +83,7 @@ inline constexpr uint32 PlantNodeVersion = 1;
 inline constexpr StringView PlantPointScatterNode = "Plant.PointScatter";
 inline constexpr StringView PlantSeedGeneratorNode = "Plant.SeedGenerator";
 inline constexpr StringView PlantExportNodeType = "Plant.Export";
+inline constexpr StringView PlantBarkSheetNodeType = "Plant.BarkSheet";
 
 // 모든 노드 종류다. 정적 data다.
 ROCKS_PLANTGRAPHTOOLS_API Span<const PlantNodeType> PlantNodeTypes() noexcept;
