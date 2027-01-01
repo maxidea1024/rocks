@@ -12,6 +12,7 @@
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorViewport/EditorViewportInteraction.h>
+#include <EditorViewport/Modes/EditorPickedItem.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
@@ -27,10 +28,11 @@ namespace rocks::editor {
 class EditCommands;
 class EditDocument;
 
-// 렌더 인스턴스 id와 묶음의 자리 → 컴포넌트 handle 함수 꼴이다(Docs/Design/RocksStrata 42.9절 4).
-// 비면 그 id나 자리는 지난 generation이거나 모르는 인스턴스다(빈 곳). 시험이 가짜를 건다.
+// 렌더 인스턴스 id와 묶음의 자리 → 컴포넌트와 그 인스턴스 번호 함수 꼴이다(Docs/Design/
+// RocksStrata 42.9절 4). 비면 그 id나 자리는 지난 generation이거나 모르는 인스턴스다(빈 곳). 시험이
+// 가짜를 건다.
 using LevelViewportComponentResolver =
-    Delegate<Optional<ObjectHandle>(render::RenderInstanceId, render::EditorPickInstanceSlot)>;
+    Delegate<Optional<EditorPickedItem>(render::RenderInstanceId, render::EditorPickInstanceSlot)>;
 
 // 편집 요소(모양 선·화살표·billboard) id → 컴포넌트 handle 함수 꼴이다(42.9절 4 — 결과의 packet
 // 프레임 번호와 요소 id, Renderer 49.8절). 비면 그 요소는 빈 곳이다. 시험이 가짜를 건다.
@@ -39,9 +41,10 @@ using LevelViewportElementResolver = Delegate<Optional<ObjectHandle>(uint64, uin
 // 지형 id → 지형 component다(비면 RenderSceneSubsystem::FindTerrainComponent — 시험이 가짜를 건다).
 using LevelViewportTerrainResolver = Delegate<Optional<ObjectHandle>(render::RenderTerrainId)>;
 
-// 클릭에 맞은 컴포넌트를 편집 모드에 먼저 묻는 함수 꼴이다(51.5절 — EditorMode::OnPicked). 빈
-// 곳이면 null이다. 참이면 모드가 받았고 선택은 바뀌지 않는다.
-using LevelViewportPickedHandler = Delegate<bool(const EditorViewportClick&, ObjectHandle)>;
+// 클릭에 맞은 것을 편집 모드에 먼저 묻는 함수 꼴이다(51.5절 — EditorMode::OnPicked). 빈 곳이면
+// 비었다. 참이면 모드가 받았고 선택은 바뀌지 않는다.
+using LevelViewportPickedHandler =
+    Delegate<bool(const EditorViewportClick&, const EditorPickedItem&)>;
 
 // picking 대기열 원소의 상태다(42.9절 3).
 enum class LevelViewportPickState : uint8 {
@@ -79,6 +82,8 @@ struct LevelViewportPickHit {
     ObjectHandle component{};
     // Actor::PickTarget으로 바꾸기 전의 컴포넌트다. 고를 것이 없어도 null이 아닐 수 있다.
     ObjectHandle picked{};
+    // picked의 인스턴스 번호다(EditorPickedItem::instance).
+    int32 instance = -1;
 
     bool IsEmpty() const noexcept {
         return actor.IsNull();
@@ -196,10 +201,15 @@ private:
     LevelViewportPickHit HitOfComponent(const Optional<ObjectHandle>& component) const noexcept;
     // 점 결과 칸 하나가 맞은 것이다(인스턴스·지형·편집 요소 칸).
     LevelViewportPickHit HitAt(const render::EditorPickResult& result, usize cell) const noexcept;
-    // 점 결과에서 고른 것이다(42.9절 1 — 자른 영역 가운데 칸 먼저, 비면 행 순서 첫 칸).
-    // wantsActor면 고를 Actor가 있는 칸, 아니면 맞은 컴포넌트가 있는 칸이다.
-    LevelViewportPickHit PickPoint(const render::EditorPickResult& result,
-                                   bool wantsActor) const noexcept;
+    // 점 결과의 칸을 차례로 visit에 준다(42.9절 1 — 자른 영역 가운데 칸 먼저, 그다음 행 순서).
+    // visit이 참을 돌려주면 멈춘다. 크기가 맞지 않는 결과면 부르지 않는다.
+    template <class Visit>
+    static void VisitPointCells(const render::EditorPickResult& result, Visit&& visit) noexcept;
+    // 점 결과에서 고를 Actor가 있는 첫 칸이 맞은 것이다.
+    LevelViewportPickHit PickPoint(const render::EditorPickResult& result) const noexcept;
+    // 점 결과에서 모드에 줄 것이다: 맞은 컴포넌트가 있는 첫 칸이다. 그보다 먼저 인스턴스 묶음의
+    // 사라진 자리를 만나면 옆의 것을 대신 주지 않고 비운다.
+    EditorPickedItem PickItem(const render::EditorPickResult& result) const noexcept;
     // 사각형 결과의 actor 집합이다(중복 없음, Spawn 순서). 오류: 할당 실패.
     Result<void> PickRect(const render::EditorPickResult& result,
                           Array<ObjectHandle>& out) const noexcept;

@@ -155,6 +155,10 @@ void EditorModeManager::SetServices(Delegate<const PanelServices*()>&& services)
     services_ = Move(services);
 }
 
+const PanelServices* EditorModeManager::Services() const noexcept {
+    return services_.IsBound() ? services_.Execute() : nullptr;
+}
+
 void EditorModeManager::SetBlockQuery(Delegate<EditorModeBlock()>&& query) noexcept {
     blockQuery_ = Move(query);
 }
@@ -256,7 +260,7 @@ Result<void> EditorModeManager::Switch(Entry* next) noexcept {
         return Result<void>::Failure(error);
     };
 
-    const PanelServices* services = services_.IsBound() ? services_.Execute() : nullptr;
+    const PanelServices* services = Services();
     if (next != nullptr && (services == nullptr || Block() == EditorModeBlock::NoLevel)) {
         return fail(*next, ErrorCode::NotReady);
     }

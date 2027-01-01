@@ -33,6 +33,14 @@ void EditorMode::OnPressLost(EditorViewportView& view) noexcept {
     (void)view;
 }
 
+bool EditorMode::OnWheel(EditorViewportView& view, const EditorViewportPointer& pointer,
+                         float notches) noexcept {
+    (void)view;
+    (void)pointer;
+    (void)notches;
+    return false;
+}
+
 void EditorMode::OnHover(EditorViewportView& view,
                          const Optional<EditorViewportPointer>& pointer) noexcept {
     (void)view;
@@ -53,10 +61,10 @@ bool EditorMode::OnMarquee(EditorViewportView& view,
 }
 
 bool EditorMode::OnPicked(EditorViewportView& view, const EditorViewportClick& click,
-                          ObjectHandle component) noexcept {
+                          const EditorPickedItem& item) noexcept {
     (void)view;
     (void)click;
-    (void)component;
+    (void)item;
     return false;
 }
 
@@ -118,6 +126,13 @@ bool EditorMode::HasPanel() const noexcept {
 Result<SharedPtr<ui::Element>> EditorMode::MakePanel(const PanelContext& context) noexcept {
     (void)context;
     return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
+}
+
+bool EditorMode::SelfCheck(EditorViewportView& view,
+                           const PanelSelfCheckContext& context) noexcept {
+    (void)view;
+    (void)context;
+    return true;
 }
 
 } // namespace rocks::editor

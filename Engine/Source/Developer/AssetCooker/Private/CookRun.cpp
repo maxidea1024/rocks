@@ -8,6 +8,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
 #include <Core/Optional.h>
 #include <Core/Graph/StrongComponents.h>
 #include <ContentHashing/ContentHasher.h>
@@ -40,7 +41,7 @@ public:
     CookWalk(Allocator& allocator, const CookRunRequest& request, CookRunResult& result) noexcept
         : allocator_(allocator), request_(request), result_(result), before_(allocator),
           order_(allocator), check_(allocator), checkEntry_(allocator), warnings_(allocator),
-          derived_(allocator) {
+          derived_(allocator), bodyTypes_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -289,6 +290,11 @@ private:
         }
 
         context.residentDependencies = resident.View();
+        bodyTypes_.Clear();
+        if (!request_.processors->UnavailableTypes().IsEmpty()) {
+            context.bodyTypes = &bodyTypes_;
+        }
+
         auto cooked = processor.Value()->Cook(context);
         if (!cooked && cooked.Error() == ErrorCode::OutOfMemory) {
             return cooked;
@@ -334,6 +340,15 @@ private:
             }
 
             Diagnose(AssetDiagnosticCode::CorruptPackage, target.id, {}, contents.Error());
+            return Release();
+        }
+
+        auto playable = CheckTypesInGame(entry, contents.Value());
+        if (!playable) {
+            return Result<void>::Failure(playable.Error());
+        }
+
+        if (!playable.Value()) {
             return Release();
         }
 
@@ -426,6 +441,55 @@ private:
         return Release();
     }
 
+    // 쿠킹한 패키지와 본문에 대상의 게임이 모르는 타입이 있으면 타입마다 진단하고 거짓이다
+    // (BuildTargets 3.15절 BD66 — 게임은 그 객체를 말없이 뺀다). 오류: 할당 실패.
+    Result<bool> CheckTypesInGame(const AssetIndexEntry& entry,
+                                  const PackageContents& contents) noexcept {
+        const Span<const CookUnavailableType> unavailable = request_.processors->UnavailableTypes();
+        if (unavailable.IsEmpty()) {
+            return Result<bool>::Success(true);
+        }
+
+        for (const PackageTypeVersion& type : contents.summary.types) {
+            if (auto pushed = bodyTypes_.TryPushBack(type.type); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+        }
+
+        algo::Sort(bodyTypes_.View(), &GuidLess);
+        bool available = true;
+        for (usize at = 0; at < bodyTypes_.Size(); ++at) {
+            const TypeId type = bodyTypes_[at];
+            const CookUnavailableType* row = at != 0 && bodyTypes_[at - 1] == type
+                                                 ? nullptr
+                                                 : FindCookUnavailableType(unavailable, type);
+            if (row == nullptr) {
+                continue;
+            }
+
+            available = false;
+            if (row->isPluginEnabled) {
+                Log::Error(LogCookRun,
+                           "Asset {Asset} contains {Type} from module {Module} of the {Plugin} "
+                           "plugin, which is not part of the {Platform} game; move the type to a "
+                           "runtime module or remove those objects",
+                           entry.path.View(), row->typeName.View(), row->module.View(),
+                           row->plugin.View(), request_.profile->id.View());
+            } else {
+                Log::Error(LogCookRun,
+                           "Asset {Asset} contains {Type} from the {Plugin} plugin, which is not "
+                           "part of the {Platform} game; enable the plugin for the game or remove "
+                           "those objects",
+                           entry.path.View(), row->typeName.View(), row->plugin.View(),
+                           request_.profile->id.View());
+            }
+
+            Diagnose(AssetDiagnosticCode::TypeNotInGame, entry.id, AssetId{type}, ErrorCode::None);
+        }
+
+        return Result<bool>::Success(available);
+    }
+
     // entry가 고른 Sparks 클래스가 함수에서 쓰는 에셋을 Hard 의존으로 out에 담는다(AssetId 순·중복
     // 없음 — CookContext::residentDependencies). 색인에서 찾을 수 없는 것은 대상 계산이 이미
     // 거부했다. 그래도 있으면 오류 MissingDependency다.
@@ -504,6 +568,8 @@ private:
     Array<CookDiagnostic> warnings_;
     // 처리 중인 대상이 선언한 파생 에셋이다(CookContext::derivedAssets).
     Array<AssetId> derived_;
+    // 처리 중인 대상의 쿠킹 결과에 든 타입이다(CookContext::bodyTypes).
+    Array<TypeId> bodyTypes_;
     ErrorCode error_ = ErrorCode::None;
 };
 

@@ -77,6 +77,35 @@ internal static class ReflectionHeaderScanTests
         Check(listing.HasFile("a.cpp") && !listing.HasFile("Public") && listing.HasDirectory("Public") && !listing.HasDirectory("a.cpp") &&
             snapshot.Directory(Path.Combine(module, "Missing")) is null, "files and directories are kept apart");
 
+        // 미리 읽은 기억도 같은 결과를 내고, 들어가지 않을 폴더의 헤더는 뒤의 찾기가 읽는다. 읽지 못하는 헤더의 오류는 찾기가 낸다.
+        var ahead = new SourceTreeSnapshot();
+        ReflectionHeaderScan.ReadAhead([module, Path.Combine(module, "Missing")], [second], ahead);
+        string changed = Path.Combine(second, "Hidden.h");
+        string content = File.ReadAllText(changed);
+        File.WriteAllText(marked, "class A {};\n");
+        File.WriteAllText(changed, "class B {};\n");
+        Check(Found([first], [hidden], ahead) == "Marked.h:False", "read ahead covers the module folder and stops at the excluded one: " +
+            Found([first], [hidden], ahead));
+        File.WriteAllText(marked, "ROCKS_CLASS()\nclass A {};\n");
+        File.WriteAllText(changed, content);
+        if (OperatingSystem.IsWindows())
+        {
+            var locked = new SourceTreeSnapshot();
+            using FileStream holder = new(marked, FileMode.Open, FileAccess.Read, FileShare.None);
+            ReflectionHeaderScan.ReadAhead([module], [], locked);
+            bool failed = false;
+            try
+            {
+                Found([first], [hidden], locked);
+            }
+            catch (IOException error)
+            {
+                failed = error.Message.Contains("Marked.h", StringComparison.Ordinal);
+            }
+
+            Check(failed, "a header that cannot be read fails in the search");
+        }
+
         // 읽은 뒤의 변경은 이 기억에 보이지 않고, 새 기억에는 보인다.
         File.WriteAllText(marked, "class A {};\n");
         File.WriteAllText(Path.Combine(module, "c.cpp"), "");

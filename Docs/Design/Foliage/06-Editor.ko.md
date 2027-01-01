@@ -6,18 +6,18 @@
 
 ## 6.1 식생 모드
 
-레벨 편집기의 모드 하나다([Rocks Strata 51장](../RocksStrata/51-EditorModes.ko.md)). 지형 모드와 같은 틀을 쓴다. `FoliageEditor`가 시작할 때 `LevelEditorModuleApi::Modes`에 등록한다.
+세부는 [11장](11-Fl3Details.ko.md)이다. 레벨 편집기의 모드 하나다([Rocks Strata 51장](../RocksStrata/51-EditorModes.ko.md)). 지형 모드와 같은 틀을 쓴다. `FoliageEditor`가 시작할 때 `LevelEditorModuleApi::Modes`에 등록한다.
 
 | 자리 | 내용 |
 |---|---|
-| 도구 줄 | Select, All, Deselect, Invalid, Lasso, Paint, Reapply, Single, Fill, Erase, Remove, Move(고른 것을 지금 편집하는 레벨로 옮김) |
-| 붓 설정 | 크기(250), 칠하기 밀도(0.5), 지우기 밀도(0), 하나씩 놓기와 고르는 방식(모두, 차례로), 지금 레벨에 놓기 |
+| 도구 줄 | Select, All, Deselect, Invalid, Lasso, Paint, Reapply, Single, Fill, Erase, Remove |
+| 붓 설정 | 크기(250), 칠하기 밀도(0.5), 지우기 밀도(0), 하나씩 놓기와 고르는 방식(모두, 차례로) |
 | 필터 | Terrain, Static Meshes, Foliage, Translucent(기본은 앞의 둘) |
 | 팔레트 | 식생 타입의 그림이나 목록, 켜고 끄기, 놓인 수, 찾기, 메시를 끌어다 놓아 타입 만들기 |
 | 아래쪽 | 고른 타입의 설정 |
 
 - 단축키는 UE와 같다: `[` `]` 붓 크기, Ctrl+`[` `]` 칠하기 밀도, Ctrl+Shift+`[` `]` 지우기 밀도, Ctrl+휠 붓 크기, Shift를 누른 채 칠하면 지우기, I를 누른 동안 하나씩 놓기, F 고른 것에 맞추기. 펜 압력을 읽는다. "Ctrl을 눌러야 칠하기" 설정도 넣는다.
-- 팔레트에서 타입을 다른 타입으로 바꾸면(Replace) 놓인 인스턴스가 모두 바뀐다. 고른 인스턴스의 타입을 팔레트에 비추는 설정을 둔다. 고른 인스턴스를 보통 액터로 굽는 Bake도 넣는다.
+- 팔레트에서 타입을 다른 타입으로 바꾸면(Replace) 놓인 인스턴스가 모두 바뀐다. 고른 인스턴스의 타입을 팔레트에서 고르는 명령을 둔다. 액터 식생을 보통 액터로 빼고 다시 넣는 Exclude Actors, Include Actors도 넣는다.
 - 한 획이 되돌리기 하나다. 획이 수만 개를 놓아도 바뀐 인스턴스만 기록한다(2.2절의 전용 단계).
 - 고른 인스턴스는 이동, 회전, 크기 gizmo로 옮기고, Alt를 누르고 끌어 복사하고, End로 바닥에 붙인다.
 - 충돌이 없는 메시에는 칠할 수 없다(2.3절). 그 메시 위에서 까닭을 알림으로 보인다.
@@ -46,4 +46,4 @@
 
 Asset Browser의 새로 만들기에 Plant Graph와 Plant Graph Instance를 넣는다. 새 그래프는 빈 화면이 아니라 씨앗에서 내보내기까지 이어진 작은 나무로 시작한다.
 
-`PlantGraph` 플러그인의 `Content`에 자체 예제를 둔다: 넓은잎나무, 침엽수, 덤불 그래프 하나씩과 잎 메시, 줄기 머티리얼. 텍스처는 텍스처 그래프로 만들어 저장소에 넣을 수 있게 한다.
+`PlantGraph` 플러그인에 프리셋을 넣고, 새로 만들 때 고르는 창과 노드 없이 값만 바꾸는 간단한 화면을 둔다([10장](10-Presets.ko.md)).
