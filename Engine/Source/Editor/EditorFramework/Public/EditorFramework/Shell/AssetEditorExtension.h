@@ -17,6 +17,7 @@ class BindingManager;
 class CommandList;
 class DockManager;
 class Element;
+class FontText;
 class UiRenderer;
 
 } // namespace rocks::ui
@@ -54,6 +55,9 @@ struct AssetEditorPreviewArgs {
     // 편집기가 계산한 화소를 텍스처로 올려 그릴 때 쓴다(소리의 Spectrogram 등). 만든 텍스처는
     // 내용의 release가 놓는다.
     ui::UiRenderer* renderer = nullptr;
+    // 셸이 글자를 그리는 곳이다. 저장하지 않은 글꼴로 글자를 그리는 편집기가 UiFontSource를 붙인다
+    // (Docs/Design/Font 17.9절). 붙인 소스는 내용의 release가 뗀다.
+    ui::FontText* text = nullptr;
     // 셸 명령·메뉴 등록부다(viewport 단축키와 툴바).
     EditorCommands* commands = nullptr;
     MenuRegistry* menus = nullptr;

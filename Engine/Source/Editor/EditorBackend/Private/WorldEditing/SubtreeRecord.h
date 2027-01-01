@@ -12,6 +12,7 @@
 #include <World/WorldTypes.h>
 
 namespace rocks {
+class TypeRegistry;
 class World;
 struct GraphExternal;
 } // namespace rocks
@@ -22,12 +23,13 @@ namespace rocks::editor::detail {
 // (Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 — 일반 하위 객체 기록이 받지 않는 형).
 // 등록되지 않은 형이면 그 조회 오류다.
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept;
+// 위와 같고 타입 등록부만 본다(World 없는 에셋 편집).
+Result<bool> IsWorldLedgerType(TypeRegistry& types, TypeId type) noexcept;
 
 // object의 형이 World 장부 형인지다(형을 읽지 못하면 그 오류).
 Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept;
 
-// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
-// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
+// world의 Registry를 동기 회수한다(RegistryCollect.h).
 void CollectNow(World& world, const char* what) noexcept;
 
 // start(포함)부터 Outer 사슬이 파괴 대기 아닌 이 World Actor에 닿는지 본다(40장 40.13절 1 — 일반
@@ -72,8 +74,9 @@ struct SubtreeEntry {
     // 않는 값이라 스냅샷에 없어 따로 쥔다 — UE는 같은 객체를 되살려 숨김이 남는다.
     bool hiddenInEditor = false;
     bool present = true;
-    // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). 쓰기
-    // 직전·기록 때(Describe Final)만 정한다. Warning 뒤 모든 적용에서 건너뛴다.
+    // 있음 쪽인데 지금 루트가 없다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). 쓰기 직전·기록
+    // 때(Describe Final)마다 다시 정하고 그 적용에서 건너뛴다. 다른 기록이 이번에 되살리지 못한
+    // 루트를 다음 적용에서 되살릴 수 있다.
     bool lost = false;
     // 마지막 Apply가 있음·없음을 바꿨다(통지 목록).
     bool changed = false;
@@ -141,7 +144,8 @@ public:
     // LastNativeData로 센다. 모두 되살린 뒤 끊어 둔 루트 사이 강한 참조와 이벤트 연결을 잇는다.
     Result<void> RestoreAll() noexcept;
 
-    // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
+    // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다). 있음 쪽은
+    // 잃은 항목(lost)도 센다.
     bool AnyPresent() const noexcept;
     bool AnyAbsent() const noexcept;
 

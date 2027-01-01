@@ -162,7 +162,19 @@ void InterestRig::Pass(uint32 count) noexcept {
             }
         }
 
-        interest.Judge({.nowMs = nowMs, .tickMs = tickMs}, *this);
+        const NetInterestPass pass{.nowMs = nowMs, .tickMs = tickMs};
+        if (judges == nullptr) {
+            interest.Judge(pass, *this);
+        } else {
+            REQUIRE(interest.TryReserveJudges(judges->WorkerCount()));
+            interest.StartJudge(pass);
+            // 없는 번호도 섞인다.
+            judges->Run(usize{connections} + 2, [&](usize at, uint32 worker) noexcept {
+                interest.JudgeOne(static_cast<uint32>(at) + 1, worker, *this);
+            });
+            interest.FinishJudge();
+        }
+
         for (uint32 number = 1; number <= connections; ++number) {
             interest.VisitMarked(number, [&](uint32 index) noexcept {
                 applied[number][index] = interest.IsNear(number, index);

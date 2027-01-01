@@ -167,10 +167,14 @@ Result<void> PrefabNodeTypeTable::Read(TypeRegistry& types,
                 }
             }
 
-            // 원형은 해석 때 소유 타입 표를 판정했다 — 없으면 계약 위반이다.
+            // 해석한 뒤에 스크립트를 다시 올려 선언이 사라졌고 원형을 정리하지 못했다(Docs/Design/
+            // Prefab/39-VanishedSubobjects.ko.md 16.46.2절 V8).
             if (type == TypeId{}) {
-                platform::Fatal(
-                    "Prefab override renumber: declared subobject missing from owner type");
+                Log::Error(LogPrefabRenumber,
+                           "Prefab archetype node {Node} is a class subobject that its class no "
+                           "longer declares; open the level again before editing this prefab",
+                           archetype.NodeInfo()[node].node);
+                return Result<void>::Failure(ErrorCode::Unsupported);
             }
         }
 

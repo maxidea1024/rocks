@@ -41,7 +41,7 @@ struct WriterRig {
         // 막대의 색이다. 쓰는 값과 겹치지 않는다.
         desc.barTexel[0][0] = Float16::FromBits(BarBits);
         CHECK(desc.atlases.TryPushBack(LightmapPreviewDesc::AtlasSize{AtlasSize, AtlasSize}));
-        auto made = LightmapPreview::Create(allocator, Move(desc), 1);
+        auto made = LightmapPreview::Create(allocator, Move(desc));
         CHECK(made);
         preview = Move(made.Value());
         preview->ShowBars(true);

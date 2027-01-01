@@ -351,6 +351,75 @@ TEST(SubobjectEdit_DeleteUndoRestoresOuterFieldsAndNativeData) {
     }
 }
 
+// 만들고 지운 편집의 redo에서 만들기가 이름을 빼앗겨 실패하면 지우기는 할 일이 없다. 이름을 되찾은
+// 뒤의 redo는 만들기와 지우기를 모두 한다(잃은 항목을 적용마다 다시 정한다).
+TEST(SubobjectEdit_FailedRestoreRecovers) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    RootRef<Object> other = fixture.MakeLoose(fixture.probe, "Other");
+    REQUIRE(other.IsValid());
+    ObjectHandle layer;
+    {
+        TransactionScope scope(history, "Create And Delete");
+        // 앞에 값 편집이 있어야 만들기가 실패해도 뒤 단계를 계속한다.
+        REQUIRE(fixture.EditPoint(fixture.probe, other.Handle()));
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        layer = created.Value();
+        const ObjectHandle layers[] = {layer};
+        REQUIRE(DestroySubobjectsRecorded(history, world, layers));
+    }
+
+    REQUIRE(history.Undo());
+    RootRef<Object> taken = fixture.MakeLoose(fixture.probe, "Layer");
+    REQUIRE(taken.IsValid());
+    auto partial = history.Redo();
+    REQUIRE(partial);
+    CHECK(partial.Value().structuralFailed == 1 && !fixture.IsAlive(layer));
+
+    REQUIRE(fixture.Objects().Discard(world.Access(), taken.Handle()));
+    taken.Reset();
+    REQUIRE(history.Undo());
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0);
+    CHECK(!fixture.IsAlive(layer) && fixture.Child(fixture.probe, "Layer").IsNull());
+}
+
+// 회수를 여러 번에 나눠 하는 가운데 undo해도 같은 handle로 되살린다.
+TEST(SubobjectEdit_UndoDuringDeferredReclaim) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle layer;
+    {
+        TransactionScope scope(history, "Create Layer");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        layer = created.Value();
+    }
+
+    RootRef<Object> held = [&]() noexcept {
+        auto pinned = fixture.Objects().TryPin<Object>(world.Access(), layer);
+        return pinned ? Move(pinned.Value()) : RootRef<Object>();
+    }();
+    REQUIRE(held.IsValid());
+    REQUIRE(history.Undo());
+    CHECK(!fixture.IsAlive(layer));
+    // 쥐던 것을 놓고 분류까지만 한다. 저장소는 아직 남아 있다.
+    held.Reset();
+    REQUIRE(fixture.Objects().Collect(world.Access(), nullptr, GcReclaim::Deferred));
+    REQUIRE(fixture.Objects().HasPendingReclaim());
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0 && fixture.IsAlive(layer));
+}
+
 // 남은 강한 참조는 끊기가 null로 기록한다(목록 빼기 없이 지움): undo가 참조까지 되돌린다.
 TEST(SubobjectEdit_DeleteCutsRemainingReferences) {
     SubobjectFixture fixture;

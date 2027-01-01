@@ -441,6 +441,61 @@ TEST(StructuralHold_RestoreActorSkipsVanishedSubobject) {
     REQUIRE(world.Shutdown());
 }
 
+// 지운 사이에 root 선언이 바뀌었으면 새 root가 옛 root의 자리와 부착 부모를 이어받고, 그 아래
+// 선언 부분도 자리를 지킨다.
+TEST(StructuralHold_RestoreActorNewRootInheritsPlace) {
+    HoldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto carrier = world.SpawnActor<SubobjectActor>();
+    auto actor = world.SpawnActor<SubobjectActor>();
+    REQUIRE(carrier && actor);
+    const auto rootOf = [&world](ObjectHandle owner) noexcept {
+        auto root =
+            world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    };
+    const ObjectHandle parent = rootOf(carrier.Value());
+    const ObjectHandle oldRoot = rootOf(actor.Value());
+    const Vec3d place(120.0, -35.0, 8.0);
+    const Vec3d partPlace(4.0, 5.0, 6.0);
+    ObjectHandle part;
+    REQUIRE(world.With<SubobjectActor>(
+        actor.Value(), [&](SubobjectActor& value) noexcept { part = value.Part(); }));
+    auto attached = world.With<SceneComponent>(oldRoot, [&](SceneComponent& root) noexcept {
+        return root.SetRelativeLocation(place).IsOk() && root.AttachTo(parent).IsOk();
+    });
+    REQUIRE(attached && attached.Value());
+    auto moved = world.With<SceneComponent>(part, [&](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(partPlace).IsOk();
+    });
+    REQUIRE(moved && moved.Value());
+
+    Array<uint8> bytes(fixture.allocator);
+    Array<ObjectHandle> imports(fixture.allocator);
+    REQUIRE(Snapshot(fixture, actor.Value(), bytes, imports));
+    REQUIRE(ForgetSubobject(bytes, GeneratedType<SubobjectActor>::Schema().subobjects[0].id));
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActor(actor.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    REQUIRE(world.RestoreActor(level, bytes.View(), imports.View(), hold, 2));
+    const ObjectHandle newRoot = rootOf(actor.Value());
+    CHECK(!newRoot.IsNull() && newRoot != oldRoot);
+    REQUIRE(world.With<SceneComponent>(newRoot, [&](SceneComponent& root) noexcept {
+        CHECK(root.Parent() == parent);
+        CHECK(root.RelativeTransform().translation == place);
+    }));
+    REQUIRE(world.With<SceneComponent>(part, [&](SceneComponent& value) noexcept {
+        CHECK(value.Parent() == newRoot);
+        CHECK(value.RelativeTransform().translation == partPlace);
+    }));
+    hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
 // Component 복원: 기록한 목록 위치로 돌아온다. 이름을 새 Component가 차지했으면 AlreadyExists이고
 // 슬롯은 다시 붙잡혀 이름이 비면 다시 시도할 수 있다.
 TEST(StructuralHold_RestoreComponentKeepsPositionAndName) {

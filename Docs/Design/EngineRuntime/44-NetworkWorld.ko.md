@@ -345,7 +345,7 @@ ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
 | 함수 | 뜻 |
 | --- | --- |
 | `World::TrackActorTransform(actor, ActorTransformTracking)` | `None`·`Own`·`WithParent`. 루트의 배치가 바뀌면 표시한다. `WithParent`는 부모에서 전해진 것도 표시한다. 루트를 바꾸면 따라간다 |
-| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지(`teleported`), Actor 자신의 배치가 바뀌었는지(`ownMoved`), 그 가운데 순간이동이 있었는지(`ownTeleported`)를 함께 준다. 뒤의 둘이 거짓이면 부모가 움직였을 뿐이다. 표시는 Actor 레코드의 bit이고, 목록에 넣지 못한 것이 있었으면 레코드를 훑어 꺼낸다 |
+| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지(`teleported`), Actor 자신의 배치가 바뀌었는지(`ownMoved`), 그 가운데 순간이동이 있었는지(`ownTeleported`), 자리만 바뀐 것이 아닐 수 있는지(`isRelinked`)를 함께 준다. `ownMoved`와 `ownTeleported`가 거짓이면 부모가 움직였을 뿐이다. `isRelinked`가 거짓이면 부모, socket, 절대 플래그, 용접, 루트가 그대로다. 표시는 목록의 항목에 적고, 목록에 넣을 메모리가 없으면 Actor 레코드에 적어 꺼낼 때 훑는다. 이미 없어진 Actor가 나올 수 있다 |
 | `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
 | `SceneComponent::WorldTransformOrComponents()` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 바꾸면 body의 운동 종류를 다시 정한다. 끄면 용접되지 않은 채 붙어 있던 시뮬레이션 루트를 뗀다 |

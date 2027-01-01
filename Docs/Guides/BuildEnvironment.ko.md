@@ -199,14 +199,15 @@ Rocks Strata, Sandbox Development와 셰이더 시험이 DXC·SPIRV-Cross·SPIRV
 | `The selected MSVC STL requires Clang 22 or newer (STL1000), but the compiler is Clang 21...` | PATH 첫 `clang-cl`이 22 미만인데 MSVC 14.5x STL을 골랐다 | 마법사 실행, 또는 7절 "Clang 21을 계속 쓰기" |
 | `Toolchain: ... is not a verified ... toolchain` 한 줄 | `Build/Toolchain.json` 검증 목록 밖 컴파일러. 빌드는 진행한다 | Windows는 마법사로 22.1.8. macOS는 3절 참고, 무시해도 된다 |
 | `... --require-verified-toolchain on accepts only verified toolchains` | `-p:RequireVerifiedToolchain=on`(또는 같은 환경 변수)에서 미검증 도구 모음 | 검증 도구 모음을 쓰거나 옵션을 뺀다 |
-| `Executable not found on PATH.`(clang-cl) | PATH에 LLVM `bin`이 없다 | 마법사 실행 뒤 새 터미널 |
+| `C++ compiler clang-cl not found: install LLVM ...` | PATH에 LLVM `bin`이 없다. 찾아본 폴더가 뒤에 나온다. Visual Studio에 함께 설치된 LLVM은 쓰지 않는다 | 마법사 실행 뒤 새 터미널 |
 | `Clang 20.1.8 is older than the minimum Clang 21 for Windows` | 옛 LLVM이 PATH 앞에 있다 | `where.exe clang-cl`로 찾아 순서를 고친다(마법사가 `Next:`로 알린다) |
 | `Visual Studio C++ toolchain 17.8 or newer not found ...` | vswhere가 17.8 이상의 완전한 C++ 도구 설치를 못 찾았다(VS 2019·미완료 설치는 건너뛴다) | 마법사 실행(Build Tools 설치) 또는 Visual Studio Installer에서 복구 |
 | `MSVC toolset 14.29... is older than the minimum 14.38.33130` | Developer 셸이나 `ROCKS_MSVC_TOOLSET`이 옛 도구 모음을 골랐다 | 보통 터미널에서 실행하거나 `ROCKS_MSVC_TOOLSET`을 지운다 |
 | `winget not found` | Windows Server·LTSC 등 winget이 없는 Windows다 | Microsoft Store의 App Installer를 설치하거나 부록 A |
 | 내려받기 실패(`Could not download ...`) | 네트워크·프록시 | 프록시면 `HTTPS_PROXY`를 설정하고 마법사를 다시 실행한다 |
-| `Visual Studio environment initialization failed: ...` | VsDevCmd 실패(SDK 누락, 깨진 설치) | Visual Studio Installer에서 Windows 11 SDK 추가 또는 복구 |
-| `ROCKS_MSVC_TOOLSET=14.44 is not the active MSVC toolset` | 그 도구 모음이 없거나 Developer PowerShell에서 실행했다 | 7절의 구성 요소 설치, 보통 터미널에서 실행 |
+| `Visual Studio environment initialization failed: cannot find ...` | 메시지에 적힌 폴더나 파일이 없다(SDK 누락, 깨진 설치) | Visual Studio Installer에서 Windows 11 SDK 추가 또는 복구 |
+| `ROCKS_MSVC_TOOLSET=14.44 is not installed in ...` | 그 도구 모음이 없다. 설치된 버전이 뒤에 나온다 | 7절의 구성 요소 설치 또는 `ROCKS_MSVC_TOOLSET`을 지운다 |
+| `ROCKS_MSVC_TOOLSET=14.44 is not the active MSVC toolset` | 다른 도구 모음의 Developer PowerShell에서 실행했다 | 보통 터미널에서 실행 |
 | `RMC3100: Rocks requires clang-format 21.1.6`(MetaCompiler) 또는 `Rocks requires clang-format 21.1.6` | `ROCKS_CLANG_FORMAT`이 비어 PATH의 다른 clang-format(LLVM 22.1.8에 든 22.1.8 등)을 썼다 | 마법사 실행 뒤 프로그램을 다시 연다 |
 | 환경 변수를 바꿨는데 빌드가 옛 clang-cl·clang-format을 쓴다 | 이미 떠 있던 터미널·IDE는 새 값을 모른다 | 터미널·VS Code·Visual Studio를 닫고 다시 연다 |
 | `InstallFormatter.ps1`이 `Access to the path is denied` | 빌드·시험이 그 `clang-format.exe`를 쓰는 중이다 | 빌드가 끝난 뒤 다시 실행한다 |
@@ -286,5 +287,6 @@ CI 기준, 로컬 미검증. 저장소 루트에서 진행한다.
 | 2 | 2026-11-21 | 리뷰 반영: 빠른 시작에서 Git 설치 뒤 새 터미널, FXC SDK 항목(셰이더 시험용 SDK 10.0.22621), VS 17.8·MSVC 14.38 하한, macOS·Linux의 고정 내려받기(Homebrew 불필요, `dotnet-install.sh` 제거), Linux 마법사 설치와 영구 설정, 문제 해결 행 추가 |
 | 3 | 2026-12-31 | FXC SDK 항목을 뺐다. FXC는 `ThirdPartyBootstrap`이 공식 패키지에서 받는다. 셰이더 도구가 필요한 프로그램을 바로잡았다 |
 | 4 | 2026-12-31 | 마법사가 서드파티 파일을 받고, `-WithIde`이면 `Rocks.slnx`도 만든다 |
+| 5 | 2027-01-01 | 빌드가 `VsDevCmd.bat` 없이 Visual Studio 환경을 만들면서 달라진 오류 문구를 고쳤다. Visual Studio에 딸린 LLVM은 쓰지 않는다 |
 
 TODO: 3절에 IDE에서 빌드하고 디버그하는 순서를 더한다([VS 프로젝트 파일 생성](../Design/ProjectFiles.ko.md)).

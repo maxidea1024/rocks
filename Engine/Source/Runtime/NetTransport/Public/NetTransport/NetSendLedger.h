@@ -119,6 +119,10 @@ public:
     // 보낸 keep-alive).
     void Record(const Packet& packet, Span<const NetPacketItem> items) noexcept;
 
+    // 적은 패킷이 실제로 소켓에 나간 때다. 봉인한 것을 모아 두었다가 내보내는 쪽이 부른다. 번호가
+    // 커지면 때도 같거나 늦어야 한다. 적지 않은 번호면 아무것도 하지 않는다.
+    void SetSentTime(uint64 number, uint64 sentNs) noexcept;
+
     // ACK frame 하나를 처리한다. nextNumber는 다음에 보낼 번호다(기록하지 않은 번호까지 센다).
     NetAckResult ProcessAck(const NetAckFrame& frame, uint64 nextNumber,
                             NetPacketFateSink& sink) noexcept;

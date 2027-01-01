@@ -3,6 +3,8 @@
 #include <MeshReduction/MeshSimplify.h>
 #include <Platform/FloatingPointEnvironment.h>
 
+#include "MeshPartOrder.h"
+#include "MeshPartPacking.h"
 #include "MeshReductionRuntime.h"
 
 #include <meshoptimizer.h>
@@ -67,6 +69,13 @@ struct SimplifyJob {
 bool KeepsLargestPart(const MeshSimplifyInput& input) noexcept {
     return input.keepLargestPart && input.removeSmallParts && input.targetTriangles != 0 &&
            input.mode != MeshSimplifyMode::IgnoreTopology;
+}
+
+// 모서리를 접어 줄이는 입력인지다. 이때는 떨어진 조각의 차례와 자리가 결과를 가르지 않게 한다.
+// 위상을 보지 않는 축소는 조각을 넘어 정점을 모으므로 조각을 옮길 수 없다.
+bool ReducesByEdges(const MeshSimplifyInput& input) noexcept {
+    return input.mode != MeshSimplifyMode::IgnoreTopology &&
+           static_cast<usize>(input.targetTriangles) * 3 < input.indices.Size();
 }
 
 // 위치가 같은 정점은 표시를 함께 가진다. 라이브러리는 한 위치의 정점들이 같은 표시를 갖기를 바란다.
@@ -222,6 +231,18 @@ Result<MeshSimplifyResult> SimplifyMesh(const MeshSimplifyInput& input) noexcept
         job.positionOwner = owners.View();
     }
 
+    mesh_reduction::MeshPartOrder parts(mesh_reduction::ReductionAllocator());
+    mesh_reduction::MeshPartPacking packing(mesh_reduction::ReductionAllocator());
+    if (ReducesByEdges(input)) {
+        if (auto shuffled = parts.Shuffle(input.positions, input.indices); !shuffled) {
+            return Result<MeshSimplifyResult>::Failure(shuffled.Error());
+        }
+
+        if (auto packed = packing.Pack(parts, input.positions); !packed) {
+            return Result<MeshSimplifyResult>::Failure(packed.Error());
+        }
+    }
+
     Array<Vec3> positions(mesh_reduction::ReductionAllocator());
     Array<float> attributes(mesh_reduction::ReductionAllocator());
     Array<uint32> indices(mesh_reduction::ReductionAllocator());
@@ -237,6 +258,8 @@ Result<MeshSimplifyResult> SimplifyMesh(const MeshSimplifyInput& input) noexcept
     }
 
     platform::RunWithDeterministicFloatingPoint(&RunSimplify, &job);
+    packing.Unpack(input.positions);
+    parts.Restore(input.indices.Left(static_cast<usize>(job.result.triangleCount) * 3));
     return Result<MeshSimplifyResult>::Success(job.result);
 }
 

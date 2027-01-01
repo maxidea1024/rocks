@@ -35,7 +35,7 @@ ROCKS_RENDERER_API uint64 RayTerrainShapeStamp(const RenderTerrainTable& table, 
 // 구획 기록이 하나씩이다. RaySceneInstances가 하나를 갖는다.
 //
 // 사용 예(RaySceneInstances::Update):
-//   terrain.BeginUpdate(table, views, records);
+//   terrain.BeginUpdate(table, views, records, frame);
 //   for (const RaySceneViewDesc& view : views) {
 //       terrain.AddView(input, view, culling, candidates, culled, sectionFlags);
 //   }
@@ -63,10 +63,10 @@ public:
 
     explicit RaySceneTerrain(Allocator& allocator) noexcept;
 
-    // 이번 적용에 없는 view의 상태와, 사라진 행의 기록을 놓는다. 놓은 것의 BLAS는 요청이 없어
-    // 캐시가 놓는다.
+    // 사라진 행의 기록과, RayGeometryKeepFrames 동안 광선을 쏘지 않은 view의 상태를 놓는다. 캐시도
+    // 그때 BLAS를 놓는다. 그 전에 다시 쏘는 view는 있던 BLAS를 이어 쓴다.
     void BeginUpdate(const RenderTerrainTable& table, Span<const RaySceneViewDesc> views,
-                     RaySceneRecords& records) noexcept;
+                     RaySceneRecords& records, uint64 frame) noexcept;
 
     // view에 넣을 component를 고르고 BLAS를 요청하고 후보를 더한다. culled는 거리와 크기로 뺀
     // 수를 더하고, sectionFlags는 넣은 것의 구획 flag(RayGeometry*)를 합친다. 오류: 할당 실패(다음
@@ -90,10 +90,12 @@ private:
         }
 
         ViewId view;
+        // 마지막으로 광선을 쏜 프레임이다.
+        uint64 tracedFrame = 0;
         Array<Row> rows;
     };
 
-    Result<View*> FindOrCreate(ViewId view, uint32 rowCount) noexcept;
+    Result<View*> FindOrCreate(ViewId view, uint32 rowCount, uint64 frame) noexcept;
     Result<void> RequestOpacity(const Input& input, const RayOpacityKey& key,
                                 const TerrainMaterialPick& pick, Row& entry) noexcept;
 

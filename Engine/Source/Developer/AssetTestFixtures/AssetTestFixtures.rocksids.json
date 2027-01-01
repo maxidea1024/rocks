@@ -2656,6 +2656,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditableOwnerAsset::level",
+      "id": "9c0bdf36a9ec4e5da597fd5ee553168b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableOwnerAsset::parts",
+      "id": "355033e02d8a4cdc81fbc9d7e1c6a77a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobject::level",
+      "id": "9ed16ccc37a44fb9898d139b718be284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobject::link",
+      "id": "c8bad62125364fc8a6b509ab1ff4810e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobject::sibling",
+      "id": "d154e2ff91b941c39714e777e48e6d15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobject::weak",
+      "id": "2b51280067bb4b589d439fa7df13903d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobjectPart::level",
+      "id": "f532eeb275534fa593b9657d474fab08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart::declared",
+      "id": "f4758ba3168442f4a190c3d03cc84bcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditorBundlePart::art",
       "id": "bcbea587e4204895b84aa24a3329ec1d",
       "aliases": [],
@@ -3572,6 +3628,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart::part",
+      "id": "12017bcf1f974fea85056290aa7f6898",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::asset_fixture::BagBundleAsset",
       "id": "699eef1bac6a4de9923facc4dadcf75b",
@@ -3988,6 +4051,34 @@
       "kind": "type",
       "name": "rocks::asset_fixture::EditableNodeWeight",
       "id": "c21d69abc749495c83f79e26a73bb21c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableOwnerAsset",
+      "id": "015e40de68df4a7f910ed9efd11550d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableSubobject",
+      "id": "82610b57c4c948a6bf96c649a015e4ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableSubobjectPart",
+      "id": "6f38a34ac28c45038665853ffaab3ad5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableSubobjectWithPart",
+      "id": "d4f79d20d49745b081c443ae4373ad55",
       "aliases": [],
       "retired": false
     },

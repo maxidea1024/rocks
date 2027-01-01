@@ -1,7 +1,6 @@
 #include "PrefabNodeJudge.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -37,9 +36,14 @@ Result<void> JudgePrefabNodes(World& world, const ObjectAccessContext& access,
                 }
             }
 
-            // 원형은 해석 때 소유 타입 표를 판정했다 — 없으면 계약 위반이다.
+            // 해석한 뒤에 스크립트를 다시 올려 선언이 사라졌고 원형을 정리하지 못했다(Docs/Design/
+            // Prefab/39-VanishedSubobjects.ko.md 16.46.2절 V8).
             if (type == TypeId{}) {
-                platform::Fatal("Prefab node judge: declared subobject missing from owner type");
+                Log::Error(LogPrefabNodeJudge,
+                           "Prefab node {Node} is a class subobject that its class no longer "
+                           "declares; open the level again before editing this prefab instance",
+                           node);
+                return Result<void>::Failure(ErrorCode::Unsupported);
             }
         }
 

@@ -20,8 +20,8 @@ class TexturePreviewPanel;
 //
 // 사용 예:
 //   layout.Attach(*panel);
-//   const InspectorInstanceLayout layouts[] = {layout.MakeLayout()};
-//   args.instanceLayouts = layouts;          // 세부를 만드는 동안만 읽는다
+//   layouts_[0] = layout.MakeLayout();   // 멤버 배열 — 보기가 빌려 다시 지을 때마다 읽는다
+//   args.instanceLayouts = layouts_;
 //   ...
 //   layout.Refresh();                        // 텍스처 정보가 바뀐 뒤
 //

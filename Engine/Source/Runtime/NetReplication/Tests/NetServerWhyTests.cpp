@@ -3,6 +3,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 연결이 객체를 왜 받거나 받지 않는지를 적는 글이다(Docs/Design/GameNetworking 7.31·7.32절). 까닭
@@ -604,21 +605,25 @@ TEST(NetServerWhy_MismatchesAreTold) {
 
 // 게임이 판정 도중에 물으면 답하지 않는다. 필터와 우선순위와 보내는 쪽이 모두 그렇다.
 struct Asker {
-    // 넷을 모두 묻고, 모두 판정하는 중이라고 했는지 적는다.
+    // 여덟을 모두 묻고, 모두 판정하는 중이라고 했는지 적는다.
     void Ask() const noexcept {
         ++asked;
-        for (uint32 which = 0; which < 4; ++which) {
+        for (uint32 which = 0; which < 8; ++which) {
             StringBuilder<> text(*allocator);
             const auto told = which == 0   ? server->DescribeWhy(id, {.connection = 1}, text)
                               : which == 1 ? server->DescribeScope({.connection = 1}, text)
                               : which == 2 ? server->DescribeGrid({}, text)
-                                           : server->DescribeFilters(text);
+                              : which == 3 ? server->DescribeFilters(text)
+                              : which == 4 ? server->DescribeObject(id, {}, {}, text)
+                              : which == 5 ? server->DescribeState(1, 1, text)
+                              : which == 6 ? server->DescribeInitialSync(1, text)
+                                           : server->DescribeTraffic({}, 1, text);
             isRefused = isRefused && told && text.View() == Judging;
         }
     }
 
     Allocator* allocator = nullptr;
-    const NetServerReplication* server = nullptr;
+    NetServerReplication* server = nullptr;
     NetObjectId id{};
     mutable uint32 asked = 0;
     mutable bool isRefused = true;
@@ -777,6 +782,9 @@ TEST(NetServerWhy_TheWidestMemberIsNamed) {
 // 필터마다 물은 수가 부른 수와 같다.
 TEST(NetServerWhy_FilterQuestionsAreCounted) {
     ReplicationTypes types;
+    NetJobWorkers workers(3);
+    NetJobRunner judges;
+    judges.SetWorkers(&workers.scheduler);
     FilterBed scene(types, 1); // 아무것도 묻지 않는 패스가 있다
     WhyReader why(types, scene.Server());
     CHECK(why.Filters() == "no filter is registered and no actor asks for one\n");
@@ -789,6 +797,13 @@ TEST(NetServerWhy_FilterQuestionsAreCounted) {
                                         "owners receive them\n"));
     scene.Add("Team", team);
     for (uint32 pass = 0; pass < 200; ++pass) {
+        // worker마다 센 것을 더한다. 어느 worker가 세었든 같다.
+        judges.SetShuffled(pass, 1 + pass % 4);
+        scene.bed.server.judges = pass % 3 == 0 ? nullptr : &judges;
+        if (pass % 3 == 2) {
+            judges.SetParallel();
+        }
+
         const uint32 before = team.asked;
         scene.Sync();
         StringBuilder<> expected(types.allocator);

@@ -46,7 +46,7 @@ struct LineMetrics {
 //   if (auto baked = baker(allocator, bytes, request, builder, failure); !baked) { ... }
 //   if (auto finished = builder.Finish(); !finished) { ... }
 //   for (const GlyphCell& cell : builder.Cells()) { ... }
-class GlyphCellBuilder final : public text::FontBakeSink {
+class ROCKS_FONTTOOLS_API GlyphCellBuilder final : public text::FontBakeSink {
 public:
     GlyphCellBuilder(Allocator& allocator, const BakeSettings& settings) noexcept;
 

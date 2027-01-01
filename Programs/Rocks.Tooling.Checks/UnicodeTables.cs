@@ -78,7 +78,7 @@ public static class UnicodeTables
     /// <summary>원본에서 생성한 헤더 텍스트다. 원본이 계약과 다르면(<see cref="FormatException"/>) 표를 만들지 않는다.</summary>
     public static string Generate(string root)
     {
-        (string version, SortedDictionary<string, string> hashes, Dictionary<string, string[]> texts) = ReadInputs(root);
+        (string version, SortedDictionary<string, string> hashes, Dictionary<string, string[]> texts) = ReadInputs(root, Inputs);
         var data = new Data();
         ParseUnicodeData(texts["UnicodeData.txt"], data);
         ParseNormalizationProps(texts["DerivedNormalizationProps.txt"], data);
@@ -96,7 +96,7 @@ public static class UnicodeTables
     /// <summary>다른 생성기가 쓰는 속성이다(<see cref="UnicodeProperties"/>).</summary>
     internal static UnicodeProperties LoadProperties(string root)
     {
-        (_, _, Dictionary<string, string[]> texts) = ReadInputs(root);
+        (_, _, Dictionary<string, string[]> texts) = ReadInputs(root, Inputs);
         var data = new Data();
         ParseUnicodeData(texts["UnicodeData.txt"], data);
         ParseScripts(texts["Scripts.txt"], texts["PropertyValueAliases.txt"], data);
@@ -105,8 +105,9 @@ public static class UnicodeTables
         return new(data.CombiningClass, data.Decomposition, data.Script, data.ScriptCodes, unified);
     }
 
-    // 원본을 manifest의 해시와 견주고 줄로 나눈다.
-    private static (string Version, SortedDictionary<string, string> Hashes, Dictionary<string, string[]> Texts) ReadInputs(string root)
+    /// <summary>names의 원본을 manifest의 해시와 견주고 줄로 나눈다(<see cref="UnicodeBlockTableGenerator"/>도 쓴다).</summary>
+    internal static (string Version, SortedDictionary<string, string> Hashes, Dictionary<string, string[]> Texts) ReadInputs(
+        string root, IReadOnlyList<string> names)
     {
         string library = Path.Combine(Path.GetFullPath(root), ThirdPartyManifest.CoreThirdPartyRoot, LibraryName);
         ThirdPartyManifest manifest = ThirdPartyManifest.Read(library);
@@ -118,7 +119,7 @@ public static class UnicodeTables
         string upstream = Path.Combine(library, manifest.UpstreamDirectory);
         var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
         var texts = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        foreach (string name in Inputs)
+        foreach (string name in names)
         {
             byte[] bytes = File.ReadAllBytes(Path.Combine(upstream, name));
             string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -208,7 +209,7 @@ public static class UnicodeTables
         public bool[] ScriptRightToLeft = [];                              // ScriptCodes와 같은 순서
     }
 
-    private static IEnumerable<string[]> Records(string[] lines)
+    internal static IEnumerable<string[]> Records(string[] lines)
     {
         foreach (string raw in lines)
         {
@@ -232,7 +233,7 @@ public static class UnicodeTables
         return value;
     }
 
-    private static (int First, int Last) Range(string text)
+    internal static (int First, int Last) Range(string text)
     {
         int dots = text.IndexOf("..", StringComparison.Ordinal);
         (int first, int last) = dots < 0 ? (Hex(text), Hex(text)) : (Hex(text[..dots]), Hex(text[(dots + 2)..]));

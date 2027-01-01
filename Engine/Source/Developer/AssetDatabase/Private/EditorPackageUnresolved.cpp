@@ -215,6 +215,15 @@ bool IsApprovedDrop(Span<const EditorApprovedDrop> approved, AssetId package,
     return false;
 }
 
+// 자리의 객체가 지워졌는지다. 지워진 객체는 저장되지 않으므로 잃을 참조가 없다. 실행 취소가 같은
+// handle로 되살리면 자리가 다시 맞는다.
+bool IsObjectGone(const ObjectRegistry& registry, const ObjectAccessContext& access,
+                  const PackageUnresolvedSite& site) noexcept {
+    auto state = registry.InspectLifecycle(access, site.object);
+    return state ? state.Value() != ObjectLifecycle::Alive
+                 : state.Error() == ErrorCode::StaleHandle;
+}
+
 // 자리가 컨테이너의 원소 안인지다.
 bool HasElement(const PackageUnresolvedSite& site) noexcept {
     for (const PathStep& step : site.path) {
@@ -238,7 +247,8 @@ bool IsListed(Span<const EditorUnresolvedReference> listed,
     return false;
 }
 
-// target을 가리키던 자리가 아직 비어 있는지다(자리가 없으면 참). 오류: 할당 실패다.
+// target을 가리키던 자리가 아직 비어 있는지다(자리가 없으면 참). 지워진 객체의 자리는 세지 않는다.
+// 오류: 할당 실패다.
 Result<bool> JudgeTarget(Allocator& allocator, ObjectRegistry& registry,
                          const ObjectAccessContext& access, const EditorPackageInfo& info,
                          AssetId target) noexcept {
@@ -249,12 +259,16 @@ Result<bool> JudgeTarget(Allocator& allocator, ObjectRegistry& registry,
         }
 
         hasSite = true;
+        if (IsObjectGone(registry, access, entry.site)) {
+            continue;
+        }
+
         auto nulls = UnresolvedSiteScan(allocator, registry, access, entry.site, nullptr).Run();
         if (!nulls && nulls.Error() == ErrorCode::OutOfMemory) {
             return Result<bool>::Failure(nulls.Error());
         }
 
-        // 읽을 수 없는 자리(이벤트 바인딩, 바뀐 형, 사라진 객체)는 남은 것으로 본다.
+        // 읽을 수 없는 자리(이벤트 바인딩, 바뀐 형)는 남은 것으로 본다.
         if (!nulls || nulls.Value() > entry.droppedNulls) {
             return Result<bool>::Success(true);
         }
@@ -357,6 +371,10 @@ EditorPackageSet::ListUnresolved(const EditorPackageInfo& info,
             }
 
             hasSite = true;
+            if (IsObjectGone(*registry_, access, site)) {
+                continue;
+            }
+
             EditorUnresolvedReference reference(out.GetAllocator());
             reference.record = record;
             auto nulls =
@@ -462,6 +480,11 @@ void EditorPackageSet::SettleUnresolved(EditorPackageInfo& info,
         EditorUnresolvedSite& entry = info.openUnresolvedSites[at];
         const bool drops = isDropped(entry.site.target);
         if (!drops && entry.droppedNulls == 0) {
+            continue;
+        }
+
+        // 지워진 객체의 참조는 버린 것이 아니다. 되살아나면 원래 대상을 다시 묻는다.
+        if (IsObjectGone(*registry_, access, entry.site)) {
             continue;
         }
 

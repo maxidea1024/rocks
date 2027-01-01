@@ -88,6 +88,7 @@ void RenderSceneSubsystem::PrepareInstanceLods(uint32 index, bool changed) noexc
                     instanceLods_.Prepare(primitive.instanceLods, *connection_, held, component);
             }
         });
+    primitive.instanceLodsError = prepared ? ErrorCode::None : prepared.Error();
     if (!prepared) {
         // 목록을 만들지 못했으면 다음 프레임에 다시 만든다. 만든 목록은 끝날 때까지 이어서 한다.
         primitive.instanceLodsStale =

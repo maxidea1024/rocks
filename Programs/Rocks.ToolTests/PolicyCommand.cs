@@ -120,6 +120,7 @@ internal static class PolicyCommand
             () => new(PolicyChecks.DeterministicMathSources(root)),
             () => new(PolicyChecks.CrtNumberConversions(root)),
             () => new(UnicodeTables.Check(root)),
+            () => new(UnicodeBlockTableGenerator.Check(root)),
             () => new(CldrTables.Check(root)),
             () => new(CollationTables.Check(root)),
             () => new(Json5UnicodeTablesGenerator.Check(root)),

@@ -217,6 +217,14 @@ TEST(PolyteFallback_ReducesManySimilarCards) {
             CheckShape(fallback);
             CHECK(fallback.indices.Size() / 3 <= target);
             CHECK(fallback.indices.Size() / 3 >= target / 2);
+            // 한쪽에 몰리지 않고 메시 전체에 남는다.
+            uint32 halves[2] = {};
+            for (usize index = 0; index < fallback.indices.Size(); index += 3) {
+                const Vec3& position = fallback.positions[fallback.indices[index]];
+                ++halves[position.y * 2.0f < dag.boxMin.y + dag.boxMax.y ? 0 : 1];
+            }
+
+            CHECK(halves[0] * 3 >= halves[1] * 2 && halves[1] * 3 >= halves[0] * 2);
         }
 
         // 오차만 목표로 주어 카드가 모두 없어도 되는 때에도 비지 않는다.

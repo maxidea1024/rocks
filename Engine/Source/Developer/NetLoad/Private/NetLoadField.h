@@ -56,6 +56,24 @@ private:
     Vec3d PlaceAt(const Walker& walker, uint32 tick) const noexcept;
     Result<ObjectHandle> TrySpawn(World& world, const Vec3d& place, uint32 number) noexcept;
     Result<ObjectHandle> TrySpawn(World& world, const SpawnParams& params, uint32 number) noexcept;
+    // Mixed에서 number번이 하는 일이다.
+    enum class Role : uint8 {
+        Carrier,
+        Sitter,
+        Stroller,
+        Circler,
+    };
+
+    static Role RoleOf(uint32 number) noexcept {
+        return static_cast<Role>(number % RoleCount);
+    }
+
+    // 이 tick에 걷는 속도(cm/s)다. 맵의 끝에서 뒤집힌다.
+    Vec3d VelocityAt(const Walker& walker, uint32 tick) const noexcept;
+    Result<ObjectHandle> TrySpawnCarrier(World& world, const Vec3d& place) noexcept;
+    // rider를 carrier의 루트에 붙인다.
+    Result<void> Board(World& world, ObjectHandle rider, ObjectHandle carrier) noexcept;
+    Result<void> MoveMixed(World& world, uint32 tick, uint32 number) noexcept;
     Result<void> MoveActor(World& world, ObjectHandle actor, const Vec3d& place, uint32 tick,
                            uint32 number) noexcept;
 
@@ -65,6 +83,7 @@ private:
     double side_ = 0.0;
     uint32 tick_ = 0;
     double tickSeconds_ = 0.0;
+    static constexpr uint32 RoleCount = 4;
     static constexpr uint32 TitleCount = 64;
     Name titles_[TitleCount];
     // 앞의 movers개가 걷는다.

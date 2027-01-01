@@ -374,15 +374,6 @@ Result<void> NetEndpoint::TrySendRaw(const NetAddress& address,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (isBuilding_) {
-        // 다음 송신 buffer는 만드는 중인 패킷의 것이다.
-        if (!PushBacklog(address, datagram)) {
-            lane_.Add(StatSocketSendDropped);
-        }
-
-        return Result<void>::Success();
-    }
-
     const Span<uint8> buffer = NextSendBuffer();
     platform::MemoryCopy(buffer.Data(), datagram.Data(), datagram.Size());
     CommitSend(address, datagram.Size());
@@ -631,26 +622,27 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
         server_->Update(nowNs);
     }
 
-    (void)stages_.Enter(NetStage::SendWrite);
-    const bool isTimed = lane_.Detail() >= NetStatDetailed && stages_.IsRunning();
+    (void)stages_.Enter(NetStage::SendApply);
     for (usize index = 0; index < connections_.Size(); ++index) {
-        if (!isTimed) {
-            SendConnection(*connections_[index], nowNs, tick);
-            continue;
-        }
-
-        // 묶음이 차면 쓰는 도중에 다른 연결의 것까지 소켓으로 나간다. 그 시간은 이 연결의 것이
-        // 아니다.
-        const uint64 flushed = stages_.Current().ElapsedNs(NetStage::SendFlush);
-        const uint64 begin = platform::MonotonicNanoseconds();
-        SendConnection(*connections_[index], nowNs, tick);
-        const uint64 elapsed = platform::MonotonicNanoseconds() - begin;
-        const uint64 inSocket = stages_.Current().ElapsedNs(NetStage::SendFlush) - flushed;
-        stages_.NoteConnection(elapsed > inSocket ? elapsed - inSocket : 0);
+        UpdateConnection(*connections_[index], nowNs, tick);
     }
 
-    Flush();
+    (void)stages_.Enter(NetStage::SendWrite);
+    const bool isDetailed = lane_.Detail() >= NetStatDetailed;
+    const bool isTimed = isDetailed && stages_.IsRunning();
+    jobs_.Run(connections_.Size(), [&](usize index, uint32 worker) noexcept {
+        NetConnection& connection = *connections_[index];
+        const uint64 begin = isTimed ? platform::MonotonicNanoseconds() : 0;
+        connection.BuildPackets(worker, isDetailed);
+        connection.buildNs_ = isTimed ? platform::MonotonicNanoseconds() - begin : 0;
+    });
+    stages_.NoteWork(NetStage::SendWrite, jobs_.LastTimes());
+
+    FlushSealed();
     (void)stages_.Enter(NetStage::SendFinish);
+    FinishConnections(isTimed);
+    // 작업이 센 것을 합친 뒤에 게시한다. 그래야 같은 송신의 패킷 수와 함께 나간다.
+    client_->OnFramesWritten();
     RemoveClosed(nowNs);
     (void)publisher_.Update(nowNs);
     if (socketError_ != ErrorCode::None) {
@@ -660,62 +652,72 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
     return Result<uint32>::Success(sentThisCall_);
 }
 
-void NetEndpoint::SendConnection(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept {
+void NetEndpoint::UpdateConnection(NetConnection& connection, uint64 nowNs, NetTick tick) noexcept {
     if (connection.state_ == NetConnectionState::Closed) {
         return;
     }
 
-    if (connection.state_ == NetConnectionState::Connecting) {
-        NetHandshakeClient& handshake = *connection.handshake_;
-        connection.nowNs_ = nowNs;
-        connection.tick_ = tick;
-        if (nowNs >= handshake.StartNs() + NetMsToNs(settings_.handshakeTimeoutMs)) {
-            connection.Close(NetCloseReason::Timeout);
-        } else if (handshake.IsSendDue(nowNs)) {
-            const Span<const uint8> hello = handshake.TakeHello(nowNs);
-            platform::MemoryCopy(NextSendBuffer().Data(), hello.Data(), hello.Size());
-            CommitSend(connection.remote_, hello.Size());
-            connection.AddEvent(NetConnectionEventKind::HelloSent, handshake.SentCount());
-        }
-
+    if (connection.state_ != NetConnectionState::Connecting) {
+        connection.UpdateTime(nowNs, tick);
         return;
     }
 
-    connection.UpdateTime(nowNs, tick);
-    NetAddress target;
-    while (connection.state_ == NetConnectionState::Open) {
-        const Span<uint8> buffer = NextSendBuffer();
-        isBuilding_ = true;
-        const usize byteCount = connection.BuildPathPacket(nowNs, tick, lane_, buffer, target);
-        isBuilding_ = false;
-        if (byteCount == 0) {
-            break;
+    NetHandshakeClient& handshake = *connection.handshake_;
+    connection.nowNs_ = nowNs;
+    connection.tick_ = tick;
+    if (nowNs >= handshake.StartNs() + NetMsToNs(settings_.handshakeTimeoutMs)) {
+        connection.FinishLater(NetCloseReason::Timeout);
+    } else if (handshake.IsSendDue(nowNs)) {
+        const Span<const uint8> hello = handshake.TakeHello(nowNs);
+        platform::MemoryCopy(NextSendBuffer().Data(), hello.Data(), hello.Size());
+        CommitSend(connection.remote_, hello.Size());
+        connection.AddEvent(NetConnectionEventKind::HelloSent, handshake.SentCount());
+    }
+}
+
+void NetEndpoint::FlushSealed() noexcept {
+    (void)stages_.Enter(NetStage::SendFlush);
+    // 왕복 시간에 만드는 시간이 섞이지 않게, 보낸 때는 소켓에 내기 바로 앞에 읽는다.
+    uint64 sentNs = socket_->NowNs();
+    for (UniquePtr<NetConnection>& connection : connections_) {
+        for (uint32 index = 0; index < connection->sealedCount_; ++index) {
+            if (sendCount_ == BatchCount) {
+                Flush();
+                sentNs = socket_->NowNs();
+            }
+
+            const NetConnection::SealedDatagram& sealed = connection->sealed_[index];
+            buffers_->sends[sendCount_++] = sealed.datagram;
+            connection->ledger_.SetSentTime(sealed.number, sentNs);
         }
 
-        CommitSend(target, byteCount);
+        connection->sealedCount_ = 0;
     }
 
-    uint32 count = 0;
-    bool more = true;
-    while (more && count < settings_.maxPacketsPerSend &&
-           connection.state_ != NetConnectionState::Closed) {
-        const Span<uint8> buffer = NextSendBuffer();
-        isBuilding_ = true;
-        const usize byteCount = connection.BuildPacket(nowNs, tick, lane_, buffer, more);
-        isBuilding_ = false;
-        if (byteCount == 0) {
-            break;
+    Flush();
+}
+
+void NetEndpoint::FinishConnections(bool isTimed) noexcept {
+    for (usize index = 0; index < connections_.Size(); ++index) {
+        NetConnection& connection = *connections_[index];
+        if (isTimed) {
+            stages_.NoteConnection(connection.buildNs_);
         }
 
-        CommitSend(connection.remote_, byteCount);
-        ++count;
-    }
+        if (connection.sealSampleNs_ != 0) {
+            lane_.Record(StatCryptoSealNs, static_cast<double>(connection.sealSampleNs_));
+            connection.sealSampleNs_ = 0;
+        }
 
-    connection.FinishSend();
-    connection.stats_.Record(StatPacketPerTick, count);
+        // 앞 연결의 알림에서 뒤 연결을 보면 아직 끝나지 않았다.
+        if (connection.isFinishing_ && connection.state_ != NetConnectionState::Closed) {
+            connection.FinishClose();
+        }
+    }
 }
 
 Span<uint8> NetEndpoint::NextSendBuffer() noexcept {
+    NetJobRunner::RequireOutsideJob("NetEndpoint was asked to send while packets are written");
     if (sendCount_ == BatchCount) {
         Flush();
     }

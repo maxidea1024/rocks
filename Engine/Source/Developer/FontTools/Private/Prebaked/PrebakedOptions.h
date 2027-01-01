@@ -41,6 +41,7 @@ struct BakeSettings {
 // options를 검사하고 out을 채운다. 명령과 임포트 기록에서 온 값은 Min·Max가 지켜지지 않으므로 모두
 // 본다. 거리장을 껐으면 거리장의 칸은 보지 않는다. 틀리면 InvalidArgument이고 옵션의 이름과 범위를
 // 로그에 적는다.
-Result<void> ResolveSettings(const PrebakedFontImportOptions& options, BakeSettings& out) noexcept;
+ROCKS_FONTTOOLS_API Result<void> ResolveSettings(const PrebakedFontImportOptions& options,
+                                                 BakeSettings& out) noexcept;
 
 } // namespace rocks::prebaked_font

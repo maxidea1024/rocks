@@ -149,8 +149,9 @@ NetFrameOutcome NetSessionClient::OnFrame(NetConnection& connection, NetFrameKin
                              : NetFrameOutcome::Rejected;
 }
 
-bool NetSessionClient::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {
-    return readyDelivered_ && handler_->WriteFrames(connection, packet);
+bool NetSessionClient::WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                                   uint32 worker) noexcept {
+    return readyDelivered_ && handler_->WriteFrames(connection, packet, worker);
 }
 
 void NetSessionClient::OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept {

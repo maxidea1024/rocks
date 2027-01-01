@@ -10,6 +10,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Localization/TextContext.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
@@ -265,7 +266,7 @@ TEST(StaticMeshOverlay_UvBox) {
     const StaticMeshUvEdge point{{0.5f, 0.5f}, {0.5f, 0.5f}};
     REQUIRE(edges.TryPushBack(inside) && edges.TryPushBack(outside) && edges.TryPushBack(point) &&
             selected.TryPushBack(inside));
-    bench.overlay->SetUvEdges(Move(edges), Move(selected), true);
+    CHECK(bench.overlay->SetUvEdges(Move(edges), Move(selected), true));
     REQUIRE(bench.Frame());
     const Vec2 origin = bench.overlay->UvBoxOrigin();
     const float size = bench.overlay->UvBoxSize();
@@ -283,6 +284,115 @@ TEST(StaticMeshOverlay_UvBox) {
     bench.overlay->ClearAll();
     REQUIRE(bench.Frame());
     CHECK(bench.overlay->UvBoxSize() == 0.0f && bench.Painted() == 0u);
+}
+
+// 잘못된 라이트맵 texel의 줄은 있는 것만 UV 줄 뒤에 놓인다. 펼친 채널이 없으면 없다.
+TEST(StaticMeshOverlay_LightmapLines) {
+    OverlayBench bench;
+    REQUIRE(bench.ready);
+    StaticMeshStats stats;
+    stats.lightmapResolution = 64;
+    stats.overlappingTexels = 1200;
+    stats.crowdedTexels = 7;
+    bench.overlay->SetStats(Optional<StaticMeshStats>(stats));
+    CHECK(bench.overlay->Lines().Size() == 7u);
+    stats.uvChannel = Optional<uint32>(1);
+    bench.overlay->SetStats(Optional<StaticMeshStats>(stats));
+    REQUIRE(bench.overlay->Lines().Size() == 10u);
+    CHECK(Reads(bench.overlay->Lines()[7], "Showing UV channel 1 for LOD 0") &&
+          Reads(bench.overlay->Lines()[8], "Overlapping lightmap texels: 1,200 of 64x64") &&
+          Reads(bench.overlay->Lines()[9], "Lightmap texels without enough padding: 7 of 64x64"));
+    stats.overlappingTexels = 0;
+    bench.overlay->SetStats(Optional<StaticMeshStats>(stats));
+    REQUIRE(bench.overlay->Lines().Size() == 9u);
+    CHECK(Reads(bench.overlay->Lines()[8], "Lightmap texels without enough padding: 7 of 64x64"));
+}
+
+// 칠할 자리는 바탕과 변 사이에 놓이고, 많으면 나눠 넘긴다. 상자가 없으면 받지 않는다.
+TEST(StaticMeshOverlay_PaintsUvMarks) {
+    OverlayBench bench;
+    REQUIRE(bench.ready);
+    const editor::LightmapUvMark mark{{0.25f, 0.5f}, {0.5f, 0.75f}};
+    Array<editor::LightmapUvMark> early(bench.allocator);
+    REQUIRE(early.TryPushBack(mark));
+    CHECK(!bench.overlay->SetUvMarks(Move(early)) && bench.overlay->UvMarks().IsEmpty());
+
+    Array<StaticMeshUvEdge> edges(bench.allocator);
+    REQUIRE(edges.TryPushBack({{0.0f, 0.0f}, {1.0f, 1.0f}}));
+    CHECK(bench.overlay->SetUvEdges(Move(edges), Array<StaticMeshUvEdge>(bench.allocator), true));
+    REQUIRE(bench.Frame());
+    const usize plain = bench.Painted();
+    Array<editor::LightmapUvMark> one(bench.allocator);
+    REQUIRE(one.TryPushBack(mark));
+    CHECK(bench.overlay->SetUvMarks(Move(one)));
+    REQUIRE(bench.overlay->UvMarks().Size() == 1u);
+    CHECK(bench.overlay->UvMarks()[0] == mark && bench.Painted() == plain + 1);
+
+    Array<editor::LightmapUvMark> many(bench.allocator);
+    for (usize index = 0; index < 20001; ++index) {
+        REQUIRE(many.TryPushBack(mark));
+    }
+
+    CHECK(bench.overlay->SetUvMarks(Move(many)) && bench.Painted() == plain + 3);
+    // 감춰도 남는다.
+    bench.overlay->ShowUvMarks(false);
+    CHECK(bench.overlay->UvMarks().IsEmpty() && bench.Painted() == plain);
+    bench.overlay->ShowUvMarks(true);
+    CHECK(bench.overlay->UvMarks().Size() == 20001u && bench.Painted() == plain + 3);
+    CHECK(bench.overlay->SetUvMarks(Array<editor::LightmapUvMark>(bench.allocator)) &&
+          bench.Painted() == plain);
+}
+
+// 상자가 라이트맵보다 작아도 한 texel은 화면의 한 픽셀로 칠하고, 상자를 벗어나지 않는다.
+TEST(StaticMeshUvBox_KeepsMarksVisible) {
+    SystemAllocator allocator;
+    auto made = SharedPtr<editor::StaticMeshUvBox>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    editor::StaticMeshUvBox& box = *made.Value();
+    constexpr float Side = 100.0f;
+    constexpr float Texel = 1.0f / 512.0f;
+    Array<editor::LightmapUvMark> marks(allocator);
+    REQUIRE(marks.TryPushBack({{0.0f, 1.0f - Texel}, {Texel, 1.0f}}));
+    box.SetMarks(Move(marks));
+    const float scales[] = {1.0f, 2.0f};
+    for (const float scale : scales) {
+        const Vec2 outer{Side + 2.0f, Side + 2.0f};
+        REQUIRE(box.Arrange(ui::Geometry::Root(outer, {.m00 = scale, .m11 = scale})));
+        ui::PaintList list(allocator);
+        REQUIRE(box.OnPaint(list, 0));
+        REQUIRE(list.Points().Size() == 6u);
+        Vec2 low = list.Points()[0].position;
+        Vec2 high = low;
+        for (const ui::PaintPoint& point : list.Points()) {
+            low = Vec2(math::Min(low.x, point.position.x), math::Min(low.y, point.position.y));
+            high = Vec2(math::Max(high.x, point.position.x), math::Max(high.y, point.position.y));
+        }
+
+        CHECK(math::Abs(high.x - low.x - 1.0f / scale) < 1.0e-3f &&
+              math::Abs(high.y - low.y - 1.0f / scale) < 1.0e-3f);
+        CHECK(low.x >= 1.0f - 1.0e-3f && high.y <= 1.0f + Side + 1.0e-3f);
+    }
+}
+
+// 상자를 만들지 못하면 보이지 않는다고 알리고, 다음에 다시 만든다.
+TEST(StaticMeshOverlay_ReportsMissingUvBox) {
+    SystemAllocator allocator;
+    rocks::test::NFailAllocator failing(allocator);
+    auto shaper = SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<StaticMeshOverlay>::TryMake(allocator, failing, shaper.Value());
+    REQUIRE(made);
+    StaticMeshOverlay& overlay = *made.Value();
+    failing.FailFromAttempt(1);
+    CHECK(!overlay.SetUvEdges(Array<StaticMeshUvEdge>(allocator),
+                              Array<StaticMeshUvEdge>(allocator), true));
+    CHECK(!overlay.UvBox() && !overlay.SetUvMarks(Array<editor::LightmapUvMark>(allocator)));
+    failing.DisableFailure();
+    CHECK(overlay.SetUvEdges(Array<StaticMeshUvEdge>(allocator), Array<StaticMeshUvEdge>(allocator),
+                             true));
+    CHECK(overlay.UvBox() && overlay.SetUvMarks(Array<editor::LightmapUvMark>(allocator)));
+    CHECK(!overlay.SetUvEdges(Array<StaticMeshUvEdge>(allocator),
+                              Array<StaticMeshUvEdge>(allocator), false));
 }
 
 } // namespace static_mesh_overlay_tests_file

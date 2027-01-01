@@ -27,6 +27,7 @@ class NavTileData;
 class WorkerScheduler;
 struct NavDroppedLink;
 struct NavGeometry;
+struct NavInstancedSurface;
 struct NavLevelAgent;
 class NavRelevantComponent;
 class NavigationSettingsOverride;
@@ -48,6 +49,7 @@ struct NavPathWatchList;
 struct NavAsyncPathList;
 struct NavIndexedElement;
 struct NavNoticeOrigin;
+struct NavPendingInstances;
 struct NavDirtyArea;
 struct NavDebugConfig;
 enum class NavDirtyFrozen : uint8;
@@ -242,6 +244,14 @@ public:
         return relevantCollectCount_;
     }
 
+    // 다음 Tick에 표면을 다시 만들 인스턴스 메시 수다(시험·진단 — 13.3절).
+    usize PendingInstancedCount() const noexcept;
+
+    // 바뀜을 따라가느라 인스턴스 메시를 다시 모은 횟수다(시험·진단 — 한 프레임 묶기 확인).
+    uint64 InstancedCollectCount() const noexcept {
+        return instancedCollectCount_;
+    }
+
     // agent의 coord가 활성 tile인지다(활성 tile 모드가 아니거나 agent가 범위 밖이면 거짓).
     bool IsTileActive(usize agent, NavTileCoord coord) const noexcept;
 
@@ -377,6 +387,9 @@ public:
     // 고정 형상이 담은 heightfield 수다(버린 것 포함).
     usize FrozenStoredHeightfieldCount() const noexcept;
 
+    // 고정 형상에서 쓰는 인스턴스 표면 수다(버린 것 제외 — 13.2절).
+    usize FrozenInstancedCount() const noexcept;
+
     // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
     usize NavLinkCount() const noexcept;
 
@@ -408,6 +421,8 @@ public:
 
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
+    void OnNavigationInstancesChanged(PrimitiveComponent& primitive,
+                                      Span<const Transform> transforms) noexcept override;
 
     // 올라온 설정 덮어쓰기를 등록한다(12.7절). NavigationSettingsOverride가 스스로 부른다. 게임을
     // 시작할 때 등록되어 있던 것은 등록한 차례로, 플레이 중에 등록한 것은 다음 Tick에 적용한다.
@@ -794,12 +809,48 @@ private:
     // 고정 형상이 더해지거나 빠진 상자를 dirty 영역으로 쌓는다(8.7.2절 규칙 6).
     void PushFrozenDirty(const Box<double>& bounds, const navigation::NavNoticeOrigin& origin,
                          navigation::NavDirtyFrozen frozen) noexcept;
+    // PushFrozenDirty를 요소가 닿는 상자마다 부른다.
+    void PushFrozenElement(const navigation::NavIndexedElement& element,
+                           const navigation::NavNoticeOrigin& origin,
+                           navigation::NavDirtyFrozen frozen) noexcept;
+    // 편입 통지의 형상을 고정할지다(고정 뒤 편입한 데이터 레벨과 저장 셀 — 5.5절 NV5d).
+    bool FreezesOnNotice(const navigation::NavNoticeOrigin& origin) const noexcept;
+    // 편입한 레벨의 형상을 고정하고 셀이면 영역을 쌓는다. 오류: FreezeElement의 오류.
+    Result<void> FreezeAdoptedElement(const PrimitiveComponent& primitive,
+                                      const navigation::NavNoticeOrigin& origin) noexcept;
+    // World 전체를 다시 고정하기를 기다리는 동안 온 형상의 영역을 쌓는다. 먼저 지은 이웃 셀의
+    // tile도 고정한 뒤 다시 짓는다. 셀이 아니면 아무것도 하지 않는다.
+    void PushAwaitingFreeze(const PrimitiveComponent& primitive,
+                            const navigation::NavNoticeOrigin& origin) noexcept;
+    void WarnNotFrozen(ObjectHandle handle, ErrorCode error) const noexcept;
+    // 고정한 뒤라 따라가지 않는 형상 바뀜을 처음 한 번 알린다.
+    void NoteIgnoredGeometry(const PrimitiveComponent& primitive,
+                             const navigation::NavNoticeOrigin& origin) noexcept;
     // 저장한 navmesh에 들지 않은 레벨의 modifier·링크를 실행 중 바뀜으로 쌓는다(색인을 채운 뒤와
     // 새 주 데이터를 붙인 뒤 — 8.7.2절 규칙 9). 오류: OutOfMemory.
     Result<void> PushUnstoredElements() noexcept;
     // 요소 상자를 dirty 영역으로 쌓는다(받는 종류만 — 경계 volume은 경계 비교, agent 높이 포함은
     // UseAgentHeight 표지).
     void PushElementDirty(const navigation::NavIndexedElement& element, ObjectHandle handle,
+                          const navigation::NavNoticeOrigin& origin) noexcept;
+    // Primitive 바뀜을 따라갈지다(게임 끝 중·Static·색인 채우기 전은 거짓 — Static은 처음 한 번
+    // 알린다).
+    bool FollowsElementChange(PrimitiveComponent& primitive, NavElementChange change) noexcept;
+    // 인스턴스 메시를 대기에 넣는다(13.3절). transforms가 있으면 바뀐 자리만 영역으로 쌓고, 비면
+    // 처리할 때 앞뒤 표면을 견준다.
+    void QueueInstances(PrimitiveComponent& primitive, const navigation::NavNoticeOrigin& origin,
+                        Span<const Transform> transforms) noexcept;
+    // 대기의 인스턴스 메시를 handle 순으로 다시 모아 색인과 고정 형상에 넣는다. frozenOnly면 고정할
+    // 것만 본다. 처리하지 못한 것이 남으면 거짓이다.
+    bool ProcessPendingInstances(bool frozenOnly) noexcept;
+    // 인스턴스 메시 하나를 다시 모은다. 오류: 수집과 색인의 오류(부른 쪽이 대기에 남긴다).
+    Result<void> UpdateInstances(PrimitiveComponent& primitive,
+                                 const navigation::NavPendingInstances& item) noexcept;
+    // 앞뒤 표면에서 다른 인스턴스의 상자를 쌓는다. 형상이 다르거나 너무 많으면 모든 칸 상자를
+    // 쌓는다. 없는 표면은 null이다.
+    void PushSurfaceChange(const NavInstancedSurface* before, const NavInstancedSurface* after,
+                           ObjectHandle handle, const navigation::NavNoticeOrigin& origin) noexcept;
+    void PushInstanceArea(const Box<double>& bounds,
                           const navigation::NavNoticeOrigin& origin) noexcept;
     // primitive 주인의 nav 관여 컴포넌트를 대기에 넣는다(2.7.1절 ND58 — 판정·대기 넣기만).
     void QueueOwnerRelevant(const PrimitiveComponent& primitive,
@@ -962,6 +1013,7 @@ private:
     HashMap<ObjectHandle, uint32> relevantOwners_;
     // nav 관여 컴포넌트를 다시 모은 횟수다.
     uint64 relevantCollectCount_ = 0;
+    uint64 instancedCollectCount_ = 0;
     // 설정 generateOnlyAroundInvokers와 그것이 실제로 켠 활성 tile 모드다.
     bool generateOnlyAroundInvokers_ = false;
     bool activeTiles_ = false;

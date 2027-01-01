@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "VirtualTextureEditor", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAnimation", "EditorTexture", "EditorFont", "EditorTextureGraph", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh", "EditorInputActions", "TranslationEditor", "LevelMeshBatchingEditor", "EditorCurves"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -363,6 +363,9 @@ public abstract class TestsModule : ModuleRules
         ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "TerrainMaterial"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
+        // The font face tests import real font files into the editor asset session test scene of EditorBackend and open the font face
+        // (Docs/Design/Font section 17.14).
+        ["EditorFont"] = ["AssetTestFixtures", "ContentHashing", "FontTools"],
         // The texture graph editor tests open packages in the editor asset session test scene of EditorBackend and show the graph with the
         // GraphView test commands and shaper (Docs/Design/TextureGraph.ko.md chapter 9).
         ["EditorTextureGraph"] = ["AssetTestFixtures", "ContentHashing"],
@@ -467,11 +470,11 @@ public abstract class TestsModule : ModuleRules
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab body tests encode archetypes of the world fixture actors and read the bodies back with the graph loader.
-        ["Prefab"] = ["ContentHashing", "WorldTestFixtures"],
+        ["Prefab"] = ["ContentHashing", "ReflectionTestFixtures", "WorldTestFixtures"],
         // The prefab editor tests reuse the editor package set scenes of the AssetDatabase tests, and the game-form archetype cache test runs on
         // the AssetRuntime manager test rig (Docs/Design/Prefab section 11.5). The level placement tests save and open levels with prefab
         // placements through the level editor (Docs/Design/Prefab section 14.7 PF5e2).
-        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
+        ["PrefabEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Engine", "LevelAssets", "LevelAssetsEditor", "ReflectionTestFixtures", "SaveGame", "WorldSave", "WorldStreaming", "WorldTestFixtures"],
         // The level mesh batching tests author levels with static mesh actors on the prefab placement scene, cook the batched prefab and trace
         // against it in a game world (Docs/Design/Prefab/35-Pf9cMeshBatch.ko.md section 16.43.6).
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",
@@ -487,7 +490,7 @@ public abstract class TestsModule : ModuleRules
         // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
-            "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
+            "GraphicsTypes", "ReflectionTestFixtures", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
         // PhysicsAssets: the joined physical material table (Docs/Design/MaterialSystem section 21.5).
         ["Material"] = ["AssetTestFixtures", "ContentHashing", "PhysicsAssets"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
@@ -862,6 +865,7 @@ public abstract class TestsModule : ModuleRules
         // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorFont"] = ["AssetRuntime", "EditorFramework"],
         // ShellUnsavedEdits.h: the Apply tests and the preview window tests drive the shell unsaved edits with the shell test support
         // (Docs/Design/AnimationBlend section 10, Docs/Design/AnimationGraph section 23).
         ["EditorAnimation"] = ["EditorFramework"],
@@ -940,7 +944,10 @@ public abstract class TestsModule : ModuleRules
         // LevelStripAccess.h: the placed reference tests edit the saved entity links of a level (Docs/Design/GameNetworking section 6.51).
         // PackageInternal.h: the Prefab test scene of the prefab tests.
         // NetRpcWire.h: the rogue peer of the RPC tests writes Rpc frames no client would send (Docs/Design/GameNetworking section 8.16).
-        ["NetGame"] = ["AssetRuntime", "Gameplay", "NetReplication", "World"],
+        // ChannelTestAccess.h (through NetJobTestSupport.h): the job tests end connections by using up the packet numbers and by breaking the sealer
+        // (Docs/Design/GameNetworking section 7.42).
+        ["NetGame"] = ["AssetRuntime", "Crypto", "Gameplay", "NetReplication", "World"],
+        ["NetTransport"] = ["Crypto"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

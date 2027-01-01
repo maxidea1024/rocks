@@ -81,6 +81,10 @@ struct PanelSelfCheckContext {
     // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
     // Docs/Design/AudioSystem 3.60.5절).
     bool sampleAssets = false;
+    // 참이면 다른 검사 없이 창이 에셋을 다 보일 때까지 drawFrames로 기다리기만 한다. 화면이 선 뒤를
+    // 보는 검사가 그 창의 검사를 되풀이하지 않게 한다(에셋 편집기 창 — Docs/Design/RocksStrata
+    // 16.15절). 지금은 메시 편집기만 읽는다.
+    bool waitsOnly = false;
     // null이 아니면 다른 검사 없이 이 에셋의 문맥 메뉴를 열어 menuFileName으로 캡처만 한다. 기능
     // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 58.6절).
     AssetId menuAsset{};

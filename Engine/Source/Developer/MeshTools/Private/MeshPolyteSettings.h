@@ -9,8 +9,9 @@
 namespace rocks::mesh_cook {
 
 // 계층의 설정만 채운 입력이다. 정점과 삼각형은 부르는 쪽이 채운다.
-PolyteDagInput MeshPolyteDagInput(const VirtualGeometrySettings& settings,
-                                  WorkerScheduler* scheduler, Allocator* scratch) noexcept;
+ROCKS_MESHTOOLS_API PolyteDagInput MeshPolyteDagInput(const VirtualGeometrySettings& settings,
+                                                      WorkerScheduler* scheduler,
+                                                      Allocator* scratch) noexcept;
 
 // 설정이 원본에서 버릴 만큼을 버린다(UE bTrimmed). 오류: 할당 실패.
 Result<void> TrimMeshPolyte(const VirtualGeometrySettings& settings, PolyteDag& dag) noexcept;

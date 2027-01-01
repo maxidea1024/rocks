@@ -25,13 +25,14 @@ struct CharacterSet {
 
 // options와 문자 파일 files에서 문자를 고른다. 까닭은 로그에 적는다. 오류: 뒤집히거나 유니코드를
 // 벗어난 구간 InvalidArgument, UTF-8이 아닌 글 CorruptData, 할당 실패.
-Result<void> SelectCharacters(const PrebakedFontImportOptions& options,
-                              Span<const AssetImportSource> files, CharacterSet& out) noexcept;
+ROCKS_FONTTOOLS_API Result<void> SelectCharacters(const PrebakedFontImportOptions& options,
+                                                  Span<const AssetImportSource> files,
+                                                  CharacterSet& out) noexcept;
 
 // 글자가 없으면 사용자에게 알릴 문자인지다. 제어 문자와 서식 문자는 글꼴에 없는 것이 보통이다.
-bool IsExpectedInFont(uint32 codePoint) noexcept;
+ROCKS_FONTTOOLS_API bool IsExpectedInFont(uint32 codePoint) noexcept;
 
 // 그렸는데 잉크가 없어도 되는 문자인지다(공백류, 제어 문자, 서식 문자).
-bool MayBeBlank(uint32 codePoint) noexcept;
+ROCKS_FONTTOOLS_API bool MayBeBlank(uint32 codePoint) noexcept;
 
 } // namespace rocks::prebaked_font

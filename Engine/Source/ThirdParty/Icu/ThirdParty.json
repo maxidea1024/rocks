@@ -620,7 +620,7 @@
     "source/common/uniset_props.cpp": "bbd71fc78ff010f6270c06c4e5a5642835f40c882484315d6fdedaee15cd2533",
     "source/common/unisetspan.cpp": "00a26469af0ae9de516cfa94c2e8c7f16711ed03414f463449cbc6aeac4bed89",
     "source/common/unisetspan.h": "43a534f5dc36e55d528c566b41e704f0fa4a1c397aadf9ec9ed6d747a4843191",
-    "source/common/unistr.cpp": "daa14081dcc47075ce5be3f70ac69d4379f64eb891ac449d32d1627e0ac4486e",
+    "source/common/unistr.cpp": "a3f1dc29d1b118389a046647fda48d96e433d137d8b7132befe02fda7c893df5",
     "source/common/unistr_case.cpp": "a1a7e84c60c6f57387c3c1d7a09c015e6b99a01b24b31677effe21dfd3bd4962",
     "source/common/unistr_case_locale.cpp": "ebb321f7899120c64f69a7d61dd668edc544e60bd2c14d3cce8f21c28711e2fc",
     "source/common/unistr_cnv.cpp": "518397fdd9dd0a34bb7243c9caf28666b9104674ef8399ccac103bd653225dcc",
@@ -804,6 +804,11 @@
       "file": "source/common/uinit.cpp",
       "upstreamSha256": "96aece841726158257cfdfd4b93b65c61470ae4390d3089c2739a3c05a20c62a",
       "reason": "Mark the parameter that the build without plugins and conversion (UCONFIG_NO_CONVERSION) does not use (-Wunused-parameter)."
+    },
+    {
+      "file": "source/common/unistr.cpp",
+      "upstreamSha256": "daa14081dcc47075ce5be3f70ac69d4379f64eb891ac449d32d1627e0ac4486e",
+      "reason": "Mark uprv_UnicodeStringDummy with [[maybe_unused]]: upstream keeps the function on purpose and never calls it, and its diagnostic lines hid -Wunused-function."
     }
   ],
   "patch": "Rocks.patch"

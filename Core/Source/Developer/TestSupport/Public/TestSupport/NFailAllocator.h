@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::test {
 
+// 할당은 여러 스레드가 함께 청해도 된다. 실패를 정하는 함수는 아무도 청하지 않는 동안 부른다.
 class NFailAllocator final : public Allocator {
 public:
     explicit NFailAllocator(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -34,14 +36,14 @@ public:
     }
 
     uint64 Attempts() const noexcept {
-        return attempts_;
+        return platform::AtomicLoad(&attempts_);
     }
 
     Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
-        ++attempts_;
+        const uint64 attempt = platform::AtomicFetchAdd(&attempts_, uint64{1}) + 1;
 
         if (failureAttempt_ != 0 &&
-            (attempts_ == failureAttempt_ || (persistent_ && attempts_ > failureAttempt_))) {
+            (attempt == failureAttempt_ || (persistent_ && attempt > failureAttempt_))) {
             return Result<void*>::Failure(ErrorCode::OutOfMemory);
         }
 

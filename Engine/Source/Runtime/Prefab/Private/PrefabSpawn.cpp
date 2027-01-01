@@ -932,6 +932,7 @@ struct PrefabSpawnAccess {
         load.retypedField = place != nullptr ? place->retypedField : RetypedFieldPolicy::Reject;
         // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
         prefab_override_apply::SpawnRequiredHooks requiredHooks;
+        requiredHooks.emptiedRequired = archetype.EmptiedRequired();
         load.hooks = &requiredHooks;
         // 인스턴스마다 원형 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
         // 16.38.1절 E5 — 판정·import 타입은 그래프마다).

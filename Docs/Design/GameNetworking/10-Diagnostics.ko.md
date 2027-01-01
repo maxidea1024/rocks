@@ -71,7 +71,7 @@ public:
 | 신뢰 | `reliable.sent`·`resent`·`delivered`, `reliable.queued_bytes`, `reliable.window_full`, `reliable.reorder_depth` | C·0 |
 | 주소 이동 | `path.migrated`(확인하고 주소를 바꿈), `path.probe_failed`(확인하지 못함) | C·0 |
 | 세션 | `session.join.accepted`·`rejected.<사유>`, `session.join.pending`(gauge)·`pending_timeout`, `session.join.auth_ms`·`time_ms`, `session.initial_sync.levels_ms`·`sync_ms`·`bytes`·`objects`·`blocked`·`timeouts`(6.68절), `session.close.<사유>`·`by_peer`, `session.reconnect.ok`·`expired`, `session.players`(gauge — 참가했거나 승인을 기다리는 수), `query.recv`·`answered`·`limited` | H·0 |
-| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.client_writes`(클라이언트의 코드가 받은 필드를 쓴 횟수 — 6.45절, 켰을 때만), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`·`destroy_ignored`(떼어 내기를 기다리는 자리에 온 파괴), `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_blocks`·`repl.level_block_pending`·`repl.untouched_objects`(gauge)·`repl.level_reports`·`repl.level_late_binds`·`repl.level_reloads`(6.57절), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.shared_hits`·`shared_misses`, `repl.large_records`(메시지로 보낸 레코드), `repl.large_waiting`(대기열에 자리가 없어 기다린 횟수), `repl.deferred`(메모리가 없어 뒤로 미룬 필드와 큰 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.initial_overwritten`(`OnAwake`가 덮은 받은 값)·`repl.suppressed_notifications`(값을 쓰는 동안 나온 다른 필드의 통지)·`repl.finish_failed`(만들기를 끝내지 못함)·`repl.previous_lost`(이전 값을 복사하지 못함) — 6.19절, `repl.detached`, `repl.detached_unfinished`(마지막 값을 다 쓰기 전에 번호가 다시 쓰이거나 받는 쪽을 비워 놓은 것), `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`·`apply_dropped`·`entries_skipped`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.local_replicated_class`, `repl.unresolved_refs`, `repl.waiting_parent`(gauge. 붙을 부모를 기다리느라 끝내거나 옮기지 못한 객체 — 6.32절), `quantize.clamped`·`rejected` | H·0, C·0 |
+| 복제 | `repl.objects`(gauge), `repl.dirty_objects`, `repl.quantized`·`repl.quantized_shared`(그 가운데 worker가 할 수 있던 것 — 7.37절)·`repl.unchanged_after_quantize`, `repl.missed_dirty`(6.4절), `repl.client_writes`(클라이언트의 코드가 받은 필드를 쓴 횟수 — 6.45절, 켰을 때만), `repl.created`·`destroyed`, `repl.create_replaced`·`destroy_unknown`·`destroy_ignored`(떼어 내기를 기다리는 자리에 온 파괴), `repl.stale_block_records`, `repl.epoch_skipped`, `repl.level_blocks`·`repl.level_block_pending`·`repl.untouched_objects`(gauge)·`repl.level_reports`·`repl.level_late_binds`·`repl.level_reloads`(6.57절), `repl.asset_waiting`(gauge), `repl.slots_awaiting_reuse`(gauge), `repl.records_sent`, `repl.large_records`(메시지로 보낸 레코드), `repl.large_waiting`(대기열에 자리가 없어 기다린 횟수), `repl.deferred`(메모리가 없어 뒤로 미룬 필드와 큰 레코드), `repl.oversize`(메시지에도 들어가지 않아 보내지 않은 것), `repl.initial_overwritten`(`OnAwake`가 덮은 받은 값)·`repl.suppressed_notifications`(값을 쓰는 동안 나온 다른 필드의 통지)·`repl.finish_failed`(만들기를 끝내지 못함)·`repl.previous_lost`(이전 값을 복사하지 못함) — 6.19절, `repl.detached`, `repl.detached_unfinished`(마지막 값을 다 쓰기 전에 번호가 다시 쓰이거나 받는 쪽을 비워 놓은 것), `repl.checksum_mismatch`, `repl.apply_retry`·`apply_rejected`·`apply_dropped`·`entries_skipped`, `repl.resent_records`, `repl.tokens`·`token_bytes`·`tokens_full`, `repl.local_replicated_class`, `repl.unresolved_refs`, `repl.waiting_parent`(gauge. 붙을 부모를 기다리느라 끝내거나 옮기지 못한 객체 — 6.32절), `quantize.clamped`·`rejected` | H·0, C·0 |
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심(7.31절) | 호스트: `interest.cell_moves`·`candidates`(거리를 잰 수)·`instant`·`instant_deferred`·`full`·`full_forced`, `interest.everywhere`(gauge). 연결: `interest.scope_size`(gauge)·`leave_pending`(gauge)·`entered`·`left`. 사용자 필터의 수와 시간은 통계가 아니라 `net.filters`가 보여 준다 | H·0, C·0 |
 | 우선순위(7.31절) | `priority.unsent_passes`(gauge)·`pending`(gauge)·`starved`(gauge)·`max_wait_ticks`(gauge), `priority.deferred`, `lod.skipped` | C·0 |
@@ -81,7 +81,7 @@ public:
 | 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
 | 예측 | `predict.matched`·`corrections`·`snaps`·`skipped`, `predict.resim_ticks`(히스토그램), `predict.error_cm`(히스토그램), `predict.resim_ms` | C·0 |
 | 되감기 | `rewind.queries`, `rewind.clamped`·`clamped_ms`, `rewind.candidates`, `rewind.ns`, `rewind.history_bytes` | H·0 |
-| tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.network_ms`, `tick.stage.<단계>.ms`(2.6·7.33절의 단계마다)·`work_ms`, `tick.stage.workers` | H·0, 단계별은 1 |
+| tick | `tick.measured_hz`, `tick.duration_ms`(히스토그램), `tick.dropped`, `tick.overrun`, `tick.network_ms`, `tick.stage.<단계>.ms`(2.6·7.33절의 단계마다)·`work_ms`, `tick.stage.workers`, `tick.stage.repaired`(부동소수점 환경을 고쳐 돈 횟수) | H·0, 단계별 시간은 1 |
 | 메모리 | `mem.total_bytes`, `mem.store_bytes`, `mem.connection_bytes`, `mem.record_pool_bytes`, `mem.history_bytes`, `mem.capture_bytes`, `mem.tick_allocs` | H·1 |
 
 - 표의 이름은 각 장에서 언급한 것과 같다. 새 계측 지점을 더할 때는 이 표에 먼저 올린다.
@@ -94,7 +94,7 @@ public:
 | 채널 | 내용 | 기본 |
 | --- | --- | --- |
 | `net` | 단계 구간: `net.receive`, `net.reconcile`, `net.step.begin`·`end`, `net.interpolate`, `net.send.*`(7.9절 표의 이름) | 켬 |
-| `net.detail` | 연결 작업 하나하나의 구간(연결 번호 인자), 양자화 chunk 구간 | 끔 |
+| `net.detail` | 연결 작업 하나하나의 구간(연결 번호 인자), 양자화 작업의 구간 | 끔 |
 | `net.packet` | 패킷 송수신 mark(연결, 번호, 크기, frame 요약) | 끔 |
 | `net.object` | 객체 생성·파괴·범위 들어옴·떠남 mark | 끔 |
 | `net.rpc` | RPC 송신·실행 mark(이름, 크기) | 끔 |
@@ -175,7 +175,7 @@ public:
 - **단계 1**: 연결 작업이 레코드를 쓸 때 앞뒤 bit 위치의 차를 타입 블록에 더한다(`schema.<타입>.bytes`). RPC·frame 종류도 같다. 레코드당 뺄셈 두 번이다.
 - **단계 2**: `net.stats.fields 1`이면 `NetBitWriter`에 **주석 sink**가 붙는다. 직렬화기가 필드를 쓸 때마다 (bit 시작, 길이, 종류, 객체, 타입, 필드)를 남긴다. 필드별 통계와 캡처 주석이 여기서 나온다.
 - `net.top`: 지난 1 s의 bit 순으로 20줄(6.43절). RPC의 수는 `net.rpcs`(8.19절)가 보인다. `schemas`는 단계 1, `objects`·`fields`와 연결별은 단계 2(`net.stats.fields`)다.
-- 보고 항목: 타입별 `byte/s`, 레코드당 평균 bit, 헤더 비율(index·mask·tick), 재전송 비율, 공통 레코드 사용률, delta 절약. "필드 값보다 헤더가 큰 타입"을 바로 찾을 수 있다.
+- 보고 항목: 타입별 `byte/s`, 레코드당 평균 bit, 헤더 비율(index·mask·tick), 재전송 비율, delta 절약. "필드 값보다 헤더가 큰 타입"을 바로 찾을 수 있다.
 - 정적 추정: `net.schema <타입>`은 필드마다 번호·이름·종류·최대 bit·조건·지정자와 줄이지 않은 벡터의 표시, 상태 크기, schema 해시를 보여 준다. 만들 수 없는 타입이면 필드 이름과 이유를 보여 준다. 연결이 없어도 된다(설계 단계에서 본다).
 
 ## 10.9 조건 시뮬레이터

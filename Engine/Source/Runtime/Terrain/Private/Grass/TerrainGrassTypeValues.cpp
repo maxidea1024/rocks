@@ -45,6 +45,7 @@ Result<void> CopyGrassVariety(const TerrainGrassVariety& from,
 
     to.rules = TerrainGrassRules::From(from);
     to.minLod = from.minLod;
+    to.worldPositionOffsetDisableDistance = from.worldPositionOffsetDisableDistance;
     to.lightingChannels = from.lightingChannels;
     to.receivesDecals = from.receivesDecals;
     to.affectDistanceFieldLighting = from.affectDistanceFieldLighting;

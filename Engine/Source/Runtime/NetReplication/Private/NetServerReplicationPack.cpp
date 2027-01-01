@@ -1,15 +1,17 @@
 #include "NetSendOrder.h"
-#include "NetServerReferences.h"
 #include "NetStateWire.h"
+#include "NetStateWriter.h"
 #include "NetTrafficMeter.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Platform/Fatal.h>
 #include <Platform/PlatformMath.h>
 
 // 패킷 하나에 무엇을 어떤 차례로 싣는지다(Docs/Design/GameNetworking 7.18·7.19절): 미룬 것, 필수
@@ -67,8 +69,13 @@ bool NetServerReplication::IsPending(const Connection& connection, Phase phase,
 }
 
 uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 index) const noexcept {
+    return IntervalOf(connection, index, *FindRecord(connection, index),
+                      interest_.DistanceOf(connection.number, index));
+}
+
+uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 index,
+                                        const Record& record, uint8 distance) const noexcept {
     const Slot& slot = slots_[index];
-    const Record& record = *FindRecord(connection, index);
     // 만들기와 없애기, 아직 싣지 않은 역할이나 구성, RPC, 끝내는 객체의 마지막 값이다.
     if (record.state != NetRecordState::Present || record.sent == 0 ||
         slot.structure > record.sent || (record.rpcs && !record.rpcsStalled) ||
@@ -78,8 +85,7 @@ uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 ind
 
     const bool usesDistance = slot.schedule.usesDistance && slot.owner != connection.number &&
                               !IsRequired(slot, connection, index);
-    return NetSendInterval(sendSettings_, slot.schedule.minInterval,
-                           interest_.DistanceOf(connection.number, index), usesDistance);
+    return sendTable_.IntervalOf(slot.schedule.minInterval, distance, usesDistance);
 }
 
 uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index) const noexcept {
@@ -90,10 +96,16 @@ uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index
 
 NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uint32 index,
                                                uint32 waited, uint32 interval) const noexcept {
+    return SendScoreOf(connection, index, *FindRecord(connection, index),
+                       interest_.DistanceOf(connection.number, index), waited, interval);
+}
+
+NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uint32 index,
+                                               const Record& record, uint8 distance, uint32 waited,
+                                               uint32 interval) const noexcept {
     const Slot& slot = slots_[index];
-    const Record& record = *FindRecord(connection, index);
     return NetSendScore{.priority = slot.schedule.priority,
-                        .distance = interest_.DistanceOf(connection.number, index),
+                        .distance = distance,
                         .isOwned = slot.owner == connection.number,
                         .isNew = record.state == NetRecordState::Creating,
                         .hasReliable = record.rpcs && !record.rpcsStalled &&
@@ -103,18 +115,17 @@ NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uin
 }
 
 bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index) const noexcept {
-    return IsSendTurn(connection, index, IntervalOf(connection, index));
+    return IsSendTurn(index, *FindRecord(connection, index), IntervalOf(connection, index));
 }
 
-bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index,
+bool NetServerReplication::IsSendTurn(uint32 index, const Record& record,
                                       uint32 interval) const noexcept {
     if (interval == 1) {
         return true;
     }
 
     const uint32 root = interest_.RootOf(index);
-    return NetIsSendTurn(revision_, FindRecord(connection, index)->sent, root != 0 ? root : index,
-                         interval);
+    return NetIsSendTurn(revision_, record.sent, root != 0 ? root : index, interval);
 }
 
 bool NetServerReplication::HasRequiredTurn(const Connection& connection) const noexcept {
@@ -127,8 +138,9 @@ bool NetServerReplication::HasRequiredTurn(const Connection& connection) const n
     return isFound;
 }
 
-void NetServerReplication::BuildQueue(Connection& connection) noexcept {
-    queue_->Start(static_cast<uint32>(slots_.Size()));
+void NetServerReplication::BuildQueue(NetStateWriter& writer,
+                                      Connection& connection) const noexcept {
+    writer.queue.Start(static_cast<uint32>(slots_.Size()), revision_);
     // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
     NetLinkCounts& counts = connection.counts;
     const bool isFirst = connection.queuedRevision != revision_;
@@ -148,8 +160,11 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
     net_pack_detail::VisitFrom(
         connection.pending[static_cast<usize>(Phase::Rest)], 0, static_cast<uint32>(slots_.Size()),
         [&](uint32 index) noexcept {
-            const uint32 interval = IntervalOf(connection, index);
-            if (!IsSendTurn(connection, index, interval)) {
+            // 객체마다 여러 번 찾으면 붐비는 곳에서는 이 순서를 정하는 일이 쓰는 일보다 크다.
+            const Record& record = *FindRecord(connection, index);
+            const uint8 distance = interest_.DistanceOf(connection.number, index);
+            const uint32 interval = IntervalOf(connection, index, record, distance);
+            if (!IsSendTurn(index, record, interval)) {
                 counts.skipped += isFirst ? 1 : 0;
                 return true;
             }
@@ -165,12 +180,13 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
             if (isFirst && (AreAllWritable() || IsWritable(slots_[index]))) {
                 const uint32 passes = NetWaitedPasses(waited, interval);
                 ++counts.pending;
-                counts.starved += passes > sendSettings_.starvePasses ? 1 : 0;
+                counts.starved += passes > sendTable_.Settings().starvePasses ? 1 : 0;
                 counts.longestWait = math::Max(counts.longestWait, passes);
             }
 
-            const NetSendScore of = SendScoreOf(connection, index, waited, interval);
-            double weight = WeightOf(sendSettings_, of);
+            const NetSendScore of =
+                SendScoreOf(connection, index, record, distance, waited, interval);
+            double weight = sendTable_.WeightOf(of);
             if (prioritizer_ != nullptr) {
                 weight = Weigh(connection, index,
                                {.object = FilterObjectOf(index),
@@ -182,14 +198,14 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
                                 .hasReliableRpc = of.hasReliable});
             }
 
-            queue_->Add(index, ScoreOf(sendSettings_, of, weight), revision_);
+            writer.queue.Add(index, sendTable_.ScoreOf(of, weight));
             return true;
         });
-    queue_->Build();
+    writer.queue.Build();
 }
 
-bool NetServerReplication::IsInPacket(uint32 index) const noexcept {
-    for (const Written& written : written_) {
+bool NetServerReplication::IsInPacket(const NetStateWriter& writer, uint32 index) noexcept {
+    for (const Written& written : writer.records) {
         if (written.index == index) {
             return true;
         }
@@ -233,7 +249,8 @@ void NetServerReplication::Forget(Connection& connection, Deferred kind, uint32 
 
 NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, uint32 index,
                                                               usize maxBits,
-                                                              usize maxRpcBits) noexcept {
+                                                              usize maxRpcBits) const noexcept {
+    NetStateWriter& writer = packing.writer;
     Connection& connection = packing.connection;
     NetPacketWriter& packet = packing.packet;
     if (packet.RemainingItems() == 0) {
@@ -241,23 +258,23 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
         return Attempt{.fit = Fit::NoItems};
     }
 
-    NetBitWriter& writer = packet.Bits();
+    NetBitWriter& bits = packet.Bits();
     Record& record = RecordOf(connection, index);
     // 여기에 들어가지 않으면 어느 패킷에도 들어가지 않는다.
-    const bool isAlone = packing.isRoomy && written_.IsEmpty();
-    const NetBitMark mark = writer.Mark();
-    const usize start = writer.BitPosition();
+    const bool isAlone = packing.isRoomy && writer.records.IsEmpty();
+    const NetBitMark mark = bits.Mark();
+    const usize start = bits.BitPosition();
     // 항목 하나는 레코드의 것이다.
-    references_->BeginRecord(packet.RemainingItems() - 1);
-    const usize fields = meter_->PendingFields();
-    const usize firstRpc = rpcs_->WrittenCount();
+    writer.tokens.BeginRecord(packet.RemainingItems() - 1);
+    const usize fields = connection.traffic.FieldCount();
+    const usize firstRpc = writer.calls.Size();
     RpcSpace rpcs{
         .items = packet.RemainingItems() - 1, .wanted = record.rpcs, .maxBits = maxRpcBits};
     const WriteOutcome outcome =
-        WriteRecord(packing.number, record, index, writer, rpcs, packing.context);
+        WriteRecord(writer, connection, record, index, bits, rpcs, packing.context);
     const bool isWritten = outcome == WriteOutcome::Written;
     const bool isPresent = record.state == NetRecordState::Present;
-    Attempt result{.bits = writer.BitPosition() - start,
+    Attempt result{.bits = bits.BitPosition() - start,
                    .rpcBits = rpcs.bits,
                    .isFirst = !packing.hasTried,
                    .isRpcHeadLeft = rpcs.isHeadLeft,
@@ -268,7 +285,7 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
     // 필드가 자리를 다 썼다. 이어지면 메시지로 함께 보낸다. 몫에 걸린 것은 자리가 없던 것이 아니다.
     const bool isCrowded = isWritten && isPresent && !isIdle && rpcs.headLeft &&
                            maxRpcBits == NoLimit &&
-                           rpcs_->NoteCrowded(packing.number, index, isAlone);
+                           rpcs_->NoteCrowded(connection.number, index, isAlone);
     const bool isOver = isWritten && result.bits > maxBits;
     if (isWritten && !isIdle && !isCrowded && !isOver) {
         packet.Track(
@@ -279,24 +296,25 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
                           .id = (index | uint32{record.epoch} << NetObjectId::IndexBits),
                           .first = record.sent,
                           .second = revision_});
-        for (const uint32 token : references_->RecordDefinitions()) {
+        for (const uint32 token : writer.tokens.RecordDefinitions()) {
             packet.Track(NetPacketItem{.kind = NetTokenItemKind, .id = token});
         }
 
-        rpcs_->Track(packing.number, packet, firstRpc);
-        (void)written_.TryPushBack(Written{.index = index,
-                                           .bits = static_cast<uint32>(result.bits),
-                                           .fieldsEnd = meter_->PendingFields()});
+        rpcs_->Track(connection.number, packet,
+                     writer.calls.View().Slice(firstRpc, writer.calls.Size() - firstRpc));
+        (void)writer.records.TryPushBack(Written{.index = index,
+                                                 .bits = static_cast<uint32>(result.bits),
+                                                 .fieldsEnd = connection.traffic.FieldCount()});
         packing.hasTried = true;
         packing.hasMore = packing.hasMore || (rpcs.left && isPresent);
         result.fit = Fit::Written;
         return result;
     }
 
-    writer.RollBack(mark);
-    references_->RollBackRecord();
-    meter_->DropFields(fields);
-    rpcs_->DropWritten(firstRpc);
+    bits.RollBack(mark);
+    writer.tokens.RollBackRecord();
+    connection.traffic.DropFields(fields);
+    (void)writer.calls.TryResize(firstRpc);
     if (outcome == WriteOutcome::Nothing) {
         SettleNothing(connection, index);
         return result;
@@ -338,7 +356,7 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
     return result;
 }
 
-bool NetServerReplication::WriteDeferred(Packing& packing, usize kind) noexcept {
+bool NetServerReplication::WriteDeferred(Packing& packing, usize kind) const noexcept {
     constexpr usize Share = net_pack_detail::DeferredShare;
     Connection& connection = packing.connection;
     const auto deferred = static_cast<Deferred>(kind);
@@ -378,7 +396,7 @@ bool NetServerReplication::WriteDeferred(Packing& packing, usize kind) noexcept 
     return isWritten;
 }
 
-void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noexcept {
+void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) const noexcept {
     using namespace net_pack_detail;
     Connection& connection = packing.connection;
     PendingObjects& pending = connection.pending[static_cast<usize>(Phase::Required)];
@@ -391,7 +409,7 @@ void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noe
         return (index + count - connection.lastCaller - 1) % count;
     };
     VisitFrom(pending, pending.cursor, count, [&](uint32 index) noexcept {
-        if (IsInPacket(index) || !IsSendTurn(connection, index)) {
+        if (IsInPacket(packing.writer, index) || !IsSendTurn(connection, index)) {
             return true;
         }
 
@@ -436,7 +454,8 @@ void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noe
     }
 }
 
-void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits, usize stopBits) noexcept {
+void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits,
+                                         usize stopBits) const noexcept {
     using namespace net_pack_detail;
     Connection& connection = packing.connection;
     PendingObjects& pending = connection.pending[static_cast<usize>(Phase::Destroy)];
@@ -449,7 +468,7 @@ void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits, usize 
 
     VisitFrom(pending, pending.cursor, static_cast<uint32>(slots_.Size()),
               [&](uint32 index) noexcept {
-                  if (IsInPacket(index)) {
+                  if (IsInPacket(packing.writer, index)) {
                       return true;
                   }
 
@@ -482,18 +501,18 @@ void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits, usize 
     pending.cursor = next != 0 ? next : pending.cursor;
 }
 
-void NetServerReplication::WriteRest(Packing& packing, usize stopBits) noexcept {
+void NetServerReplication::WriteRest(Packing& packing, usize stopBits) const noexcept {
     Connection& connection = packing.connection;
+    NetSendQueue& queue = packing.writer.queue;
     usize used = 0;
-    while (!queue_->IsEmpty() && packing.restMisses < net_pack_detail::MaxMisses &&
-           used < stopBits) {
+    while (!queue.IsEmpty() && packing.restMisses < net_pack_detail::MaxMisses && used < stopBits) {
         if (packing.packet.RemainingItems() == 0) {
             return; // 꺼내면 잊는다
         }
 
-        const uint32 index = queue_->Pop();
+        const uint32 index = queue.Pop();
         // 순서를 정한 뒤에 보낼 것이 없어졌을 수 있다.
-        if (!IsPending(connection, Phase::Rest, index) || IsInPacket(index)) {
+        if (!IsPending(connection, Phase::Rest, index) || IsInPacket(packing.writer, index)) {
             continue;
         }
 
@@ -502,16 +521,17 @@ void NetServerReplication::WriteRest(Packing& packing, usize stopBits) noexcept 
             used += done.bits;
             Forget(connection, Deferred::Rest, index);
         } else if (done.fit == Fit::Missed) {
-            queue_->SetAside();
+            queue.SetAside();
             ++packing.restMisses;
             Defer(connection, Deferred::Rest, index);
         }
     }
 }
 
-void NetServerReplication::WriteLeftRpcs(Packing& packing) noexcept {
+void NetServerReplication::WriteLeftRpcs(Packing& packing) const noexcept {
     using namespace net_pack_detail;
-    if (!queue_->IsEmpty() || queue_->SetAsideCount() != 0) {
+    const NetSendQueue& queue = packing.writer.queue;
+    if (!queue.IsEmpty() || queue.SetAsideCount() != 0) {
         return; // 아직 상태를 싣지 못한 것이 먼저다
     }
 
@@ -525,7 +545,7 @@ void NetServerReplication::WriteLeftRpcs(Packing& packing) noexcept {
         VisitFrom(pending, pending.cursor, static_cast<uint32>(slots_.Size()),
                   [&](uint32 index) noexcept {
                       const Record& record = RecordOf(connection, index);
-                      if (!record.rpcs || record.rpcsStalled || IsInPacket(index)) {
+                      if (!record.rpcs || record.rpcsStalled || IsInPacket(packing.writer, index)) {
                           return true;
                       }
 
@@ -553,29 +573,89 @@ void NetServerReplication::WriteLeftRpcs(Packing& packing) noexcept {
 }
 
 bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet,
-                                      const NetValueContext& given) noexcept {
+                                      const NetValueContext& context) noexcept {
     RequireNotSending();
+    const Sending sending(*this);
+    const bool hasMore = WriteStateAs(0, connection, packet, context);
+    TakeCounts(*writers_[0]);
+    TakeStats(*writers_[0], context.stats);
+    if (Connection* target = ConnectionOf(connection); target != nullptr) {
+        TakeNotes(*target);
+    }
+
+    return hasMore;
+}
+
+Result<void> NetServerReplication::TryReserveWriters(uint32 workers) noexcept {
+    RequireNotSending();
+    while (writers_.Size() < workers) {
+        auto made = TryMakeWriter(*references_, maxTokens_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto reserved = made.Value()->queue.TryReserve(queueSlots_); !reserved) {
+            return reserved;
+        }
+
+        if (auto added = writers_.TryPushBack(Move(made.Value())); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void NetServerReplication::FinishWrites(NetStatBlock* stats) noexcept {
+    RequireNotSending();
+    for (const UniquePtr<NetStateWriter>& writer : writers_) {
+        TakeCounts(*writer);
+        TakeStats(*writer, stats);
+        // 다음 송신은 정해 둔 순서를 이어 쓰지 않는다. 이어 쓰면 같은 worker가 다시 맡았는지에
+        // 따라 결과가 달라진다.
+        writer->queueConnection = 0;
+    }
+
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (connection) {
+            TakeNotes(*connection);
+        }
+    }
+}
+
+bool NetServerReplication::WriteStateAs(uint32 worker, uint32 connection, NetPacketWriter& packet,
+                                        const NetValueContext& given) const noexcept {
+    NetJobRunner::RequireWorker(
+        worker, "NetServerReplication::WriteStateAs was given the number of another worker");
     Connection* target = ConnectionOf(connection);
     if (target == nullptr || revision_ == 0 || HasFailed(connection)) {
         return false;
     }
 
-    const NetValueContext context = WithReferences(given);
-    references_->BeginFrame(target->knownTokens, context.stats);
+    target->claim.Take("Two jobs of one send wrote the state of the same connection");
+    if (worker >= writers_.Size()) {
+        platform::Fatal("NetServerReplication::WriteStateAs needs TryReserveWriters first");
+    }
+
+    NetStateWriter& writer = *writers_[worker];
+    NetValueContext context = WithReferences(given, writer);
+    context.stats = &writer.stats;
+    writer.tokens.BeginFrame(target->knownTokens);
     // 같은 패스의 다음 패킷은 정해 둔 순서를 이어 쓴다.
-    if (queueConnection_ != connection || queueRevision_ != revision_) {
-        BuildQueue(*target);
+    if (writer.queueConnection != connection || writer.queueRevision != revision_ ||
+        target->isQueueStale) {
+        BuildQueue(writer, *target);
     }
 
     // 메시지가 앞을 차지한 패킷에서는 들어가지 않아도 다음 패킷에 들어갈 수 있다.
     const bool isRoomy = packet.RemainingContentBytes() >= NetGuaranteedContentBytes;
-    NetBitWriter& writer = packet.BeginFrame(NetFrameKind::State);
-    WriteStateHeader(writer, NetStateHeader{.worldEpoch = worldEpoch_,
-                                            .revision = revision_,
-                                            .serverTick = serverTick_,
-                                            .indexBits = indexBits_});
-    written_.Clear();
-    Packing packing{.number = connection,
+    NetBitWriter& bits = packet.BeginFrame(NetFrameKind::State);
+    WriteStateHeader(bits, NetStateHeader{.worldEpoch = worldEpoch_,
+                                          .revision = revision_,
+                                          .serverTick = serverTick_,
+                                          .indexBits = indexBits_});
+    writer.records.Clear();
+    Packing packing{.writer = writer,
                     .connection = *target,
                     .packet = packet,
                     .context = context,
@@ -587,7 +667,7 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
     const bool hasDeferred = isDeferredTurn && WriteDeferred(packing, deferred);
 
     WriteRequired(packing, Half);
-    if (!queue_->IsEmpty()) {
+    if (!writer.queue.IsEmpty()) {
         // 한꺼번에 많이 없어져도 가까운 것의 갱신이 멈추지 않는다.
         WriteDestroys(packing, Half, NoLimit);
         WriteRest(packing, NoLimit);
@@ -595,24 +675,24 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
 
     WriteDestroys(packing, NoLimit, NoLimit);
     WriteLeftRpcs(packing);
-    queue_->ReturnSetAside();
-    const bool hasMore = packing.hasMore || !queue_->IsEmpty();
-    const bool isEmpty = written_.IsEmpty();
+    writer.queue.ReturnSetAside();
+    const bool hasMore = packing.hasMore || !writer.queue.IsEmpty();
+    const bool isEmpty = writer.records.IsEmpty();
     const bool isKept = !isEmpty && packet.EndFrame();
     if (!isKept) {
         if (isEmpty) {
             packet.CancelFrame();
         }
 
-        written_.Clear();
-        rpcs_->DropWritten(0);
-    } else if (context.stats != nullptr) {
-        context.stats->Add(StatReplTokenBytes, references_->DefinitionBits() / NetBitsPerByte);
+        writer.records.Clear();
+        writer.calls.Clear();
+    } else {
+        context.stats->Add(StatReplTokenBytes, writer.tokens.DefinitionBits() / NetBitsPerByte);
     }
 
     target->counts.deferred += isKept && hasDeferred ? 1 : 0;
 
-    CommitWritten(*target, context);
+    CommitWritten(writer, *target, context);
     // 메시지가 앞을 차지한 패킷에 아무것도 들어가지 않았으면 다음 것도 같다. 무엇이 막혔는지와
     // 무관하게 빈 패킷이 있어야 나아간다.
     target->wantsWholePacket = packing.isBlocked || (isEmpty && !isRoomy && hasMore);
@@ -621,15 +701,17 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
     }
 
     // 닫지 못했으면 꺼낸 것이 순서에 없다.
-    queueConnection_ = isKept || isEmpty ? connection : 0;
-    queueRevision_ = revision_;
+    writer.queueConnection = isKept || isEmpty ? connection : 0;
+    writer.queueRevision = revision_;
+    target->isQueueStale = false;
     // 앞에서 들어가지 않은 것을 뒤의 단계가 실었을 수 있다.
-    return hasMore && packet.HasLedgerSpace() && HasUnsent(*target);
+    return hasMore && packet.HasLedgerSpace() && HasUnsent(writer, *target);
 }
 
-bool NetServerReplication::HasUnsent(const Connection& connection) const noexcept {
+bool NetServerReplication::HasUnsent(const NetStateWriter& writer,
+                                     const Connection& connection) const noexcept {
     const auto count = static_cast<uint32>(slots_.Size());
-    bool isFound = !queue_->IsEmpty() || HasRequiredTurn(connection);
+    bool isFound = !writer.queue.IsEmpty() || HasRequiredTurn(connection);
     const auto visit = [&](Phase phase, bool needsRpcs) noexcept {
         if (isFound) {
             return;

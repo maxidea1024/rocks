@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Error.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/Name.h>
@@ -40,6 +41,9 @@ struct TerrainGrassPatch {
     // 구역의 나눔이나 메시가 달라지기 전의 컴포넌트다. 비어 있지 않으면 sections의 컴포넌트는
     // 숨어 있고, 필요한 구역이 다 놓인 프레임에 자리를 바꾼다.
     Array<ObjectHandle> retired{TerrainAllocator()};
+
+    // 숨은 동안, 기다리는 구역이 모두 실패한 것뿐이면 그 까닭이다.
+    ErrorCode swapError = ErrorCode::None;
 
     // 새로 고치는 동안만 쓴다: 이번에도 있는 patch다.
     bool kept = false;
