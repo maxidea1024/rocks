@@ -43,7 +43,8 @@ struct FoliageToolType {
 
     // 쿠킹한 판을 읽는 요청의 끝이다. 요청보다 오래 살 수 있어 나눠 쥔다.
     struct LoadEnd {
-        ErrorCode failure = ErrorCode::None;
+        // 끝날 때까지 NotReady다.
+        ErrorCode failure = ErrorCode::NotReady;
     };
 
     // 팔레트에 있거나 놓인 것이 있는지다. Refresh가 거짓인 것을 뺀다.

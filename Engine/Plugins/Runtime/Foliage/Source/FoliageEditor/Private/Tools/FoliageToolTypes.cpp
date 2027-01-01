@@ -230,7 +230,8 @@ void FoliageToolTypes::Reread(Span<const AssetId> types) noexcept {
         each->isStale = true;
         each->checksActors = true;
         // 앞에 실패한 요청은 다시 한다. 그사이 저장했을 수 있다.
-        if (each->loadEnd && each->loadEnd->failure != ErrorCode::None) {
+        if (each->loadEnd && each->loadEnd->failure != ErrorCode::None &&
+            each->loadEnd->failure != ErrorCode::NotReady) {
             each->ticket = {};
             each->loadEnd = {};
         }
@@ -411,7 +412,8 @@ Result<void> FoliageToolTypes::Load(FoliageToolType& entry) noexcept {
 
     entry.ticket = Move(ticket.Value());
     entry.loadEnd = Move(end.Value());
-    return Result<void>::Success();
+    // 방금 만든 에셋은 준비가 끝나야 로더의 테이블에 생긴다. 그 전에 읽으면 없는 에셋으로 보인다.
+    return Result<void>::Failure(ErrorCode::NotReady);
 }
 
 bool FoliageToolTypes::IsWaiting() const noexcept {
