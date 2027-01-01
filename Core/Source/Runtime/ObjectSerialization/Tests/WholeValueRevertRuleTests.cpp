@@ -1,3 +1,4 @@
+#include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/StructFixture.generated.h>
 #include <Base/Compiler.h>
@@ -14,6 +15,8 @@ using namespace rocks;
 namespace whole_value_revert_rule_tests_file {
 
 using namespace test::whole_value;
+using reflection_fixture::AssignHolder;
+using reflection_fixture::AssignTarget;
 using reflection_fixture::DefaultsRevert;
 using reflection_fixture::StructLeaf;
 
@@ -394,8 +397,8 @@ TEST(ClassDefaultsRevert_WholeValueRejections) {
     }
 }
 
-// 강한 참조를 담은 struct의 배열 멤버는 되돌리고(강한 참조는 상자에 담지 않는다), 참조 원소 배열은
-// 거부한다.
+// 강한 참조를 담은 struct의 배열 멤버는 되돌린다(배열 자리만 상자에 담으므로 강한 참조가 막지
+// 않는다).
 TEST(ClassDefaultsRevert_WholeValueBesideStrongReference) {
     SystemAllocator allocator;
     WholeWorld world(allocator, 7);
@@ -425,6 +428,41 @@ TEST(ClassDefaultsRevert_WholeValueBesideStrongReference) {
         target.Reset();
         pointee.Reset();
         CHECK(world.objects.Shutdown(world.objects.OwnerAccess()));
+    }
+}
+
+// 강한 참조를 담은 컨테이너와 정적 배열은 아직 되돌리지 않는다(B9n8): 계획이 거부하고 지금 참조가
+// 그대로다.
+TEST(ClassDefaultsRevert_WholeValueRejectsStrongReferences) {
+    SystemAllocator allocator;
+    WholeWorld world(allocator, 10);
+    {
+        const TypeId type = TypeIdOf<AssignHolder>();
+        auto source = world.New<AssignHolder>();
+        auto target = world.New<AssignHolder>();
+        auto pointee = world.New<AssignTarget>();
+        ObjectHandle handle = target.Handle();
+        const ObjectAccessContext access = world.objects.OwnerAccess();
+        EditNative<AssignHolder>(world.objects, handle, [&](AssignHolder& value) noexcept {
+            REQUIRE(world.objects.SetReference(access, handle, value.slots[0], pointee.Handle()));
+        });
+        const SavedObject baseline(allocator, world.objects, source.Handle());
+        for (const StringView text :
+             {StringView("slots"), StringView("group"), StringView("named"), StringView("items")}) {
+            RevertPlan plan(allocator);
+            const auto planned = PlanTo(allocator, world.objects, handle, baseline,
+                                        world.types.Path(type, text), plan);
+            CHECK(!planned && planned.Error() == ErrorCode::Unsupported);
+            CHECK(plan.operations.IsEmpty());
+        }
+
+        EditNative<AssignHolder>(world.objects, handle, [&](AssignHolder& value) noexcept {
+            CHECK(value.slots[0].Handle() == pointee.Handle());
+        });
+        source.Reset();
+        target.Reset();
+        pointee.Reset();
+        CHECK(world.objects.Shutdown(access));
     }
 }
 
