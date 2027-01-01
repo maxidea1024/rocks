@@ -189,6 +189,12 @@ public:
         return failure_;
     }
 
+    // 고아·검토 항목을 cooked에서도 거부하지 않고 진단만 남긴다
+    // (SpawnPrefabParams::acceptStaleOverrides). 적용 전에 부른다.
+    void AcceptStaleEntries() noexcept {
+        rejectStale_ = false;
+    }
+
     // 진단 경로 번호 표다(spawn은 원형 NodePaths() — 실효 노드가 그 길이 미만이면 그 번호, 추가
     // 노드는 0, MissingNode는 PrefabIssueNoPath, Docs/Design/Prefab 15.27절 PF6d3). 펼치기는 두지
     // 않는다(0 — 층 경로는 PrefabArchetypeLayer.path). 적용 전에 둔다.
@@ -332,8 +338,9 @@ private:
     const OverridePlan& plan_;
     Span<const PrefabNodeInfo> info_;
     uint32 skippedFlags_ = 0;
-    // Cooked 구성이다. editorFlags_는 걷어 내는 필드 플래그(Cooked면 EditorOnly, 아니면 0)다.
-    bool cooked_ = false;
+    // 고아·검토 항목이 적용을 거부하는지다(Cooked 구성이면 참으로 시작한다).
+    bool rejectStale_ = false;
+    // 걷어 내는 필드 플래그다(Cooked면 EditorOnly, 아니면 0).
     uint32 editorFlags_ = 0;
     FieldCodecHooks* requiredHooks_ = nullptr;
     Array<PrefabOverrideIssue>* sink_ = nullptr;

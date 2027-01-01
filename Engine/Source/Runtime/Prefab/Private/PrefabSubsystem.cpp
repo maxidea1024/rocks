@@ -4,16 +4,17 @@
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PrefabSubsystem)
 
-// 게임 World의 prefab 상태다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3).
+// World의 prefab 상태다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e3).
 namespace rocks {
 
 namespace prefab_subsystem {
 
 constexpr LogCategory LogPrefabSubsystem{"Prefab"};
 
-// Game World만 만든다(편집 World는 편집기가 묶고 Tryout은 PF5g다).
+// Tryout World는 아직 만들지 않는다.
 bool WantsPrefabs(const void* owner) noexcept {
-    return static_cast<const World*>(owner)->Kind() == WorldKind::Game;
+    const WorldKind kind = static_cast<const World*>(owner)->Kind();
+    return kind == WorldKind::Game || kind == WorldKind::Editor;
 }
 
 } // namespace prefab_subsystem
@@ -45,6 +46,11 @@ WorldSubsystemType PrefabSubsystem::Type() noexcept {
 
 Result<void> PrefabSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
+    // 편집기의 AssetManager에는 쿠킹한 prefab이 있고, 편집 World는 편집 중인 prefab을 펼친다.
+    if (world.Kind() == WorldKind::Editor) {
+        return Result<void>::Success();
+    }
+
     if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
         return BindManager(assets->Manager());
     }
@@ -68,6 +74,10 @@ Result<void> PrefabSubsystem::BindManager(AssetManager& manager) noexcept {
                                     : Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    if (prefabs_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
     if (auto attached = cache_.AttachDiscardObserver(manager); !attached) {
         return attached;
     }
@@ -77,34 +87,77 @@ Result<void> PrefabSubsystem::BindManager(AssetManager& manager) noexcept {
     desc.cache = &cache_;
     desc.assets = &manager;
     desc.configuration = ClassDefaultsConfiguration::Cooked;
+    if (auto made = Attach(desc, nullptr); !made) {
+        cache_.DetachDiscardObserver();
+        return made;
+    }
+
+    manager_ = &manager;
+    return Result<void>::Success();
+}
+
+Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply) noexcept {
+    if (closed_ || world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (supply == nullptr ||
+        (prefabs_ != nullptr && supply->Configuration() != prefabs_->Configuration())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = world_->Objects();
+    if (auto bound = supply->Bind(cache_, registry.Types(), registry.Names()); !bound) {
+        return bound;
+    }
+
+    const PrefabPlacementArchetypes archetypes = supply->Archetypes();
+    if (prefabs_ != nullptr) {
+        if (auto replaced = placements_->ReplaceArchetypes(archetypes); !replaced) {
+            return replaced;
+        }
+    } else {
+        PrefabWorldDesc desc;
+        desc.world = world_;
+        desc.cache = &cache_;
+        desc.configuration = supply->Configuration();
+        if (auto made = Attach(desc, &archetypes); !made) {
+            return made;
+        }
+    }
+
+    supply_ = Move(supply);
+    return Result<void>::Success();
+}
+
+Result<void> PrefabSubsystem::Attach(const PrefabWorldDesc& desc,
+                                     const PrefabPlacementArchetypes* archetypes) noexcept {
     auto prefabs = PrefabWorld::Create(allocator_, desc);
     if (!prefabs) {
         Log::Error(prefab_subsystem::LogPrefabSubsystem,
                    "Prefab subsystem could not create the prefab world ({Error})",
                    ErrorCodeName(prefabs.Error()));
-        cache_.DetachDiscardObserver();
         return Result<void>::Failure(prefabs.Error());
     }
 
-    auto placements = PrefabLevelPlacements::Create(allocator_, *prefabs.Value(),
-                                                    MakeResidentPrefabArchetypes(*prefabs.Value()));
+    auto placements = PrefabLevelPlacements::Create(
+        allocator_, *prefabs.Value(),
+        archetypes != nullptr ? *archetypes : MakeResidentPrefabArchetypes(*prefabs.Value()));
     if (!placements) {
         Log::Error(prefab_subsystem::LogPrefabSubsystem,
                    "Prefab subsystem could not bind level placements ({Error})",
                    ErrorCodeName(placements.Error()));
-        prefabs.Value().Reset();
-        cache_.DetachDiscardObserver();
         return Result<void>::Failure(placements.Error());
     }
 
     prefabs_ = Move(prefabs.Value());
     placements_ = Move(placements.Value());
-    manager_ = &manager;
     return Result<void>::Success();
 }
 
 void PrefabSubsystem::Detach() noexcept {
     placements_.Reset();
+    supply_.Reset();
     prefabs_.Reset();
     cache_.Clear();
     cache_.DetachDiscardObserver();

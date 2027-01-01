@@ -688,10 +688,8 @@ TEST(PrefabSubsystem_BindRollsBack) {
     CHECK(prefabs.Manager() == &manager);
 }
 
-// 생성 판정: Editor·Tryout World에는 PrefabSubsystem이 생기지 않는다(편집기가
-// PrefabEditorArchetypes로 묶고 Tryout은 PF5g다). Game World라도 manager를 받기 전에는 prefab
-// 상태가 없다.
-TEST(PrefabSubsystem_GameWorldOnly) {
+// 생성 판정: Game·Editor World에 생긴다. manager나 공급을 받기 전에는 prefab 상태가 없다.
+TEST(PrefabSubsystem_CreatedPerWorldKind) {
     PlacementScene scene("prefab-subsystem-kinds");
     REQUIRE(scene.ready);
     const WorldSubsystemType types[] = {PrefabSubsystem::Type()};
@@ -707,7 +705,7 @@ TEST(PrefabSubsystem_GameWorldOnly) {
         REQUIRE(made);
         REQUIRE(made.Value()->Initialize());
         PrefabSubsystem* prefabs = made.Value()->GetSubsystem<PrefabSubsystem>();
-        if (kind != WorldKind::Game) {
+        if (kind == WorldKind::Tryout) {
             CHECK(prefabs == nullptr);
         } else {
             REQUIRE(prefabs != nullptr);

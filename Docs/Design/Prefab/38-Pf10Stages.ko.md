@@ -102,6 +102,8 @@ public:
     virtual Result<PrefabPlacementSource> Resolve(AssetId asset, AssetDiagnostic* failure) noexcept = 0;
     // 배치의 사본을 이 공급의 원형에 맞춘다. 기본은 아무것도 하지 않는다.
     virtual Result<void> Adapt(PrefabPlacement& placement, AssetDiagnostic* failure) noexcept;
+    // 참이면 쿠킹 구성에서도 맞지 않는 override를 진단만 남기고 펼친다.
+    virtual bool AcceptsStaleOverrides() const noexcept;
 };
 
 // 레벨을 넣기 전에 한 번 부른다. 펼친 인스턴스나 보관한 배치가 있거나 배치 hook 안이면 Busy다.
@@ -121,7 +123,7 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 - Tryout에서 `OpenMap`으로 다른 맵에 가면 그 World는 쿠킹한 레벨을 AssetManager로 연다. 편집 중인 레벨이 아니므로 Game과 같은 길이다.
 
 **공급을 바꾸는 순서와 놓는 때.**
-- `UseSupply`는 `PrefabWorld`와 캐시가 있으면 그대로 두고 배치 서비스만 바꾼다. World는 배치 타입 하나에 묶음 하나만 받으므로 새 서비스를 옛것 옆에 묶을 수 없다. 새 공급의 `Bind`를 먼저 끝내고, 옛 서비스를 없앤 뒤 새 서비스를 묶는다. 묶기가 실패하면 옛 공급으로 다시 묶고 오류를 돌려준다.
+- `UseSupply`는 `PrefabWorld`와 배치 서비스가 있으면 그대로 두고 서비스가 부르는 원형 공급만 바꾼다(`PrefabLevelPlacements::ReplaceArchetypes`). 서비스를 없애고 다시 묶으면 그 사이의 실패를 되돌려야 하지만, 공급만 바꾸면 실패할 길이 없다. 새 공급의 `Bind`를 먼저 끝내고, 바꾼 뒤에 앞 공급을 없앤다.
 - `Deinitialize`에서 배치 서비스, 공급(기억한 원형까지), `PrefabWorld`, 캐시 순서로 놓는다. 소멸자까지 미루지 않는다. `ScriptGameSubsystem`은 내려갈 때 Sparks 타입을 쥔 것이 남아 있으면 Fatal이다.
 
 **Tryout은 편집기 구성이 아니라 쿠킹 구성으로 펼친다.** 11장 14.9절은 편집 World와 같은 편집기 구성을 묶으라고 했다. 다음 셋 때문에 바꾼다.
@@ -140,7 +142,7 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 - 만든 쿠킹 원형은 공급이 prefab마다 하나 기억하고, 편집기 키가 달라지면 바꾼다. `PrefabWorld`의 캐시에는 넣지 않는다. AssetManager가 준 쿠킹 원형과 키가 다를 수 있어 한 칸을 서로 밀어낸다.
 - 고아가 된 override처럼 쿠킹이 거부하는 진단은 Tryout에서 Warning이고 배치는 펼친다. 편집 World에 보이던 것이 Tryout에서 통째로 사라지면 까닭을 알기 어렵다. 쿠킹은 지금처럼 오류로 알린다. 거부하는 자리가 셋이다.
   - 원형과 배치의 쿠킹 부품은 진단을 목록으로 돌려주고, 쿠커만 그것을 오류로 만든다.
-  - spawn은 이 배치에만 쓰는 인자로 거부를 끈다. World 전체의 설정으로 두면 게임 코드가 부르는 `SpawnPrefab(lease)`까지 느슨해진다.
+  - spawn은 이 배치에만 쓰는 인자(`SpawnPrefabParams::acceptStaleOverrides`)로 거부를 끈다. World 전체의 설정으로 두면 게임 코드가 부르는 `SpawnPrefab(lease)`까지 느슨해진다.
 
 **Tryout은 배치의 prefab이 쓰는 Sparks 클래스 에셋도 미리 올린다.** 쿠킹은 원형의 본문 타입과 클래스 쓰임마다 클래스 에셋을 Hard 의존으로 더한다(`AddClassAssets`). 지금 Tryout의 `body.classTypes`에는 override가 더하거나 고른 타입만 있다. 공급이 펼칠 때 더하는 것은 안 된다. `HoldClassAssets`는 목록을 통째로 바꾸고 World Tick 안에서 부를 수 없는데, 스트리밍 셀은 프레임 중에 펼친다. 그래서 레벨을 인코딩할 때 모든 배치의 prefab에서 같은 타입을 모은다. 중첩 prefab, override가 더한 중첩, 본문에 합친 레벨의 배치까지 본다. 모으는 함수는 쿠커와 함께 쓴다.
 

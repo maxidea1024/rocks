@@ -9,6 +9,8 @@
 #include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Prefab/PrefabSubsystem.h>
+#include <PrefabEditor/PrefabEditorSupply.h>
 
 namespace rocks::editor {
 
@@ -158,6 +160,10 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     }
 
     LogSkippedEditorSubsystems(allocator_, *world_);
+    if (auto supplied = SupplyPrefabs(set); !supplied) {
+        return fail(Move(supplied));
+    }
+
     auto opened = OpenLevel(allocator_, set, *world_, id, failure, true, &skippedTypes_);
     if (!opened) {
         return fail(Result<void>::Failure(opened.Error()));
@@ -226,6 +232,21 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     ++generation_;
     Notify();
     return Result<void>::Success();
+}
+
+Result<void> EditorLevelSession::SupplyPrefabs(EditorPackageSet& packages) noexcept {
+    // subsystem 목록이 없는 세션에는 없다. 그때 배치는 펼치지 않고 OpenLevel이 Warning을 남긴다.
+    auto* prefabs = world_->GetSubsystem<PrefabSubsystem>();
+    if (prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto supply = UniquePtr<PrefabEditorSupply>::TryMake(allocator_, allocator_, packages);
+    if (!supply) {
+        return Result<void>::Failure(supply.Error());
+    }
+
+    return prefabs->UseSupply(Move(supply.Value()));
 }
 
 Result<void> EditorLevelSession::Close(bool discard) noexcept {

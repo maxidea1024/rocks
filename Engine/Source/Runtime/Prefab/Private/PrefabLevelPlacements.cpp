@@ -1,5 +1,6 @@
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Optional.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabPlacement.generated.h>
@@ -35,6 +36,25 @@ bool HasNestedInstance(const PrefabOverrideSet& set) noexcept {
     return false;
 }
 
+Result<void> CopyPlacementValue(const PrefabPlacement& value, PrefabPlacement& out) noexcept {
+    out.instanceGuid = value.instanceGuid;
+    out.levelInstanceGuid = value.levelInstanceGuid;
+    if (auto assigned = out.prefab.TryAssign(value.prefab); !assigned) {
+        return assigned;
+    }
+
+    out.baseRevision = value.baseRevision;
+    out.transform = value.transform;
+    out.layerRevisions.Clear();
+    out.entityFrame.Clear();
+    if (!out.layerRevisions.TryAppend(value.layerRevisions.View()) ||
+        !out.entityFrame.TryAppend(value.entityFrame.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return CopyPrefabOverrideSet(value.overrides, out.overrides);
+}
+
 // level의 index 원소(PrefabPlacement)를 out에 옮겨 적는다(Level 읽기 범위 밖에서 spawn한다 —
 // 편입이 Level을 바꾼다).
 Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
@@ -50,22 +70,7 @@ Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        out.instanceGuid = value->instanceGuid;
-        out.levelInstanceGuid = value->levelInstanceGuid;
-        if (auto assigned = out.prefab.TryAssign(value->prefab); !assigned) {
-            return assigned;
-        }
-
-        out.baseRevision = value->baseRevision;
-        out.transform = value->transform;
-        out.layerRevisions.Clear();
-        out.entityFrame.Clear();
-        if (!out.layerRevisions.TryAppend(value->layerRevisions.View()) ||
-            !out.entityFrame.TryAppend(value->entityFrame.View())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return CopyPrefabOverrideSet(value->overrides, out.overrides);
+        return CopyPlacementValue(*value, out);
     });
 }
 
@@ -92,6 +97,10 @@ private:
 struct PrefabLevelPlacementsAccess {
     static PrefabPlacementStats& Stats(PrefabLevelPlacements& placements) noexcept {
         return placements.stats_;
+    }
+
+    static uint32& Spawning(PrefabLevelPlacements& placements) noexcept {
+        return placements.spawning_;
     }
 
     // RetryFailedPrefabPlacements 본체다(16.6a절).
@@ -232,6 +241,22 @@ LevelPlacementMember PrefabLevelPlacements::OnMemberOf(World& world, ObjectHandl
     return member;
 }
 
+Result<void>
+PrefabLevelPlacements::ReplaceArchetypes(const PrefabPlacementArchetypes& archetypes) noexcept {
+    if (archetypes.resolve == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PruneFailed();
+    if (spawning_ != 0 || syncing_ != 0 || retrying_ != 0 || !failed_.IsEmpty() ||
+        prefabs_->InstanceCount() != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    archetypes_ = archetypes;
+    return Result<void>::Success();
+}
+
 Result<void> PrefabLevelPlacements::SetSync(const PrefabPlacementSyncHook& hook) noexcept {
     if (hook.sync == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -272,6 +297,7 @@ void PrefabLevelPlacements::ClearSync(const void* user) noexcept {
 Result<uint32> PrefabLevelPlacements::OnSpawn(World& world, ObjectHandle level,
                                               Span<const uint32> elements, void* user) noexcept {
     PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
+    prefab_level_placements::DepthScope spawning(self.spawning_);
     uint32 failed = 0;
     // 보관하지 못한 첫 오류다 — 나머지를 펼친 뒤 hook 오류로 돌려준다(World가 Save sync를 거부하고
     // 편집기 열기가 읽기 전용으로 둔다, 16.6a절).
@@ -550,11 +576,12 @@ Result<void> PrefabLevelPlacements::OnSync(World& world, ObjectHandle level,
 }
 
 Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
-                                              const PrefabPlacement& placement,
+                                              const PrefabPlacement& given,
                                               Array<PrefabOverrideIssue>* issues,
                                               AssetDiagnostic* failure) noexcept {
     using Out = Result<PrefabInstanceId>;
     PrefabPlacementStats& stats = PrefabLevelPlacementsAccess::Stats(placements);
+    prefab_level_placements::DepthScope spawning(PrefabLevelPlacementsAccess::Spawning(placements));
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -564,12 +591,27 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
         ++stats.failed;
         if (failure != nullptr && failure->error == ErrorCode::None) {
             failure->error = error;
-            failure->asset = placement.prefab.asset;
+            failure->asset = given.prefab.asset;
         }
 
         return Out::Failure(error);
     };
 
+    // 공급이 배치를 바꾸면 사본에 한다. 부른 쪽의 기록은 저장할 원래 모양이다(16.45.16절).
+    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
+    Optional<PrefabPlacement> adapted;
+    if (archetypes.adapt != nullptr) {
+        adapted.Emplace(placements.GetAllocator());
+        if (auto copied = prefab_level_placements::CopyPlacementValue(given, *adapted); !copied) {
+            return fail(copied.Error());
+        }
+
+        if (auto fitted = archetypes.adapt(*adapted, failure, archetypes.user); !fitted) {
+            return fail(fitted.Error());
+        }
+    }
+
+    const PrefabPlacement& placement = adapted ? *adapted : given;
     auto resolved = ResolvePrefabPlacement(placements, placement, failure);
     if (!resolved) {
         return fail(resolved.Error());
@@ -612,6 +654,7 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;
+    params.acceptStaleOverrides = archetypes.acceptStaleOverrides;
     PrefabWorld& prefabs = placements.Prefabs();
 
     // 층 원형이 있으면 그것으로 spawn한다(ResolvePrefabPlacement — 15.29.15절). lease가

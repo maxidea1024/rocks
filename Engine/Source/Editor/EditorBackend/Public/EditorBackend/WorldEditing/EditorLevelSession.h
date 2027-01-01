@@ -260,6 +260,9 @@ public:
     Result<void> ClosePackage(AssetId id, bool discard) noexcept override;
 
 private:
+    // 편집 World가 레벨의 prefab 배치를 packages의 prefab으로 펼치게 한다(Docs/Design/Prefab
+    // 16.45.16절). 레벨을 넣기 전에 부른다.
+    Result<void> SupplyPrefabs(EditorPackageSet& packages) noexcept;
     // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 테이블 해제·문서·World, 그다음
     // 집합에서 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만
     // 열린 채 남는다).
