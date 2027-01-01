@@ -176,8 +176,13 @@ Result<void> CheckStreamingCellTable(const StreamingCellTable& table, AssetId le
         !AllBelow(table.subobjectIndices, table.subobjects.Size()) ||
         !AllBelow(table.assetIndices, table.assets.Size()) ||
         !AllBelow(table.softIndices, table.assets.Size()) ||
-        !AllBelow(table.textureIndices, table.assets.Size())) {
+        !AllBelow(table.textureIndices, table.assets.Size()) ||
+        !AllBelow(table.hlodSourceCells, count)) {
         return StreamingCellTableCorrupt(level, 0, "an index is out of range");
+    }
+
+    if (table.hlodActors.Size() != table.hlodSourceCells.Size()) {
+        return StreamingCellTableCorrupt(level, 0, "the HLOD source columns differ in length");
     }
 
     for (const BulkDataRef& bulk : table.bulks) {
@@ -193,6 +198,7 @@ Result<void> CheckStreamingCellTable(const StreamingCellTable& table, AssetId le
     usize soft = 0;
     usize textures = 0;
     usize data = 0;
+    usize sources = 0;
     usize bulk = 0;
     for (usize index = 0; index < count; ++index) {
         const StreamingCellRow& cell = table.cells[index];
@@ -202,7 +208,8 @@ Result<void> CheckStreamingCellTable(const StreamingCellTable& table, AssetId le
             !Follows(cell.assets, table.assetIndices.Size(), assets) ||
             !Follows(cell.softReferences, table.softIndices.Size(), soft) ||
             !Follows(cell.textures, table.textureIndices.Size(), textures) ||
-            !Follows(cell.dataRows, rows, data)) {
+            !Follows(cell.dataRows, rows, data) ||
+            !Follows(cell.hlodSources, table.hlodActors.Size(), sources)) {
             return StreamingCellTableCorrupt(level, index, "a list does not follow the last cell");
         }
 
@@ -225,8 +232,31 @@ Result<void> CheckStreamingCellTable(const StreamingCellTable& table, AssetId le
     if (layers != table.layers.Size() || types != table.typeIndices.Size() ||
         subobjects != table.subobjectIndices.Size() || assets != table.assetIndices.Size() ||
         soft != table.softIndices.Size() || textures != table.textureIndices.Size() ||
-        data != rows || bulk != table.bulks.Size()) {
+        data != rows || sources != table.hlodActors.Size() || bulk != table.bulks.Size()) {
         return StreamingCellTableCorrupt(level, count, "rows are left after the last cell");
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ReadStreamingCellSources(const StreamingCellTable& table, usize index,
+                                      Array<HlodCellSource>& out) noexcept {
+    if (index >= table.cells.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out.Clear();
+    const StreamingCellRange& range = table.cells[index].hlodSources;
+    if (!Fits(range, table.hlodActors.Size()) || !Fits(range, table.hlodSourceCells.Size())) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (auto reserved = out.TryReserve(range.count); !reserved) {
+        return reserved;
+    }
+
+    for (usize row = range.first; row < usize{range.first} + range.count; ++row) {
+        (void)out.TryPushBack(HlodCellSource{table.hlodActors[row], table.hlodSourceCells[row]});
     }
 
     return Result<void>::Success();
@@ -307,7 +337,11 @@ Result<void> ReadStreamingCell(const StreamingCellTable& table, usize index,
         return read;
     }
 
-    return ReadDataRows(table, cell.dataRows, out.componentData);
+    if (auto read = ReadDataRows(table, cell.dataRows, out.componentData); !read) {
+        return read;
+    }
+
+    return ReadStreamingCellSources(table, index, out.hlodSources);
 }
 
 } // namespace rocks

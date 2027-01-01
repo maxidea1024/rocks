@@ -132,6 +132,11 @@ TEST(LevelHlodCook_AddsCellsAfterOrdinaryCells) {
         REQUIRE(cell != nullptr);
         CHECK(cell->hlod && cell->clientOnlyVisible && !cell->blockOnSlowStreaming &&
               cell->baseNavigation && cell->navigationData.IsEmpty());
+        // 저장한 소스 번호가 그 대신의 보통 셀을 가리킨다.
+        REQUIRE(cell->hlodSources.Size() == 1 && cell->hlodSources[0].sourceCell < 2);
+        CHECK(cell->hlodSources[0].actor ==
+              HlodCookScene::Entity(baked.SourceCell(sources[index])));
+        CHECK(level.cells[cell->hlodSources[0].sourceCell].x == sources[index]);
         CellBody body(scene.env.allocator);
         REQUIRE(level.Body(*cell, body));
         // HLOD 레벨의 WorldSettings는 따라오지 않는다.

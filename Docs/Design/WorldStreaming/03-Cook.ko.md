@@ -74,7 +74,7 @@ UE `GenerateObjectsClusters`(1.2.6절)와 같다. 묶음과 셀 배치(3.3절)�
 | `priority` | `int32` | 격자 `priority` + 셀 층 `priority` 합 |
 | `blockOnSlowStreaming`·`clientOnlyVisible` | `bool` | 격자 값 |
 | `hlod` | `bool` | 내려간 먼 셀을 대신 그리는 셀인지다 |
-| `hlodSources` | `Array<HlodCellSource>` | 든 `HlodActor`마다의 소스 셀 번호(entity 순). 셀 표의 새 형식이 오기 전에는 저장하지 않는다(HLOD 5.3절) |
+| `hlodSources` | `Array<HlodCellSource>` | 든 `HlodActor`마다의 소스 셀 번호(entity 순, HLOD 5.3절) |
 | `body`·`bodyCodec`·`bodyRawBytes`·`bodyTypes`·`bodySubobjects`·`objectCount`·`actorCount` | 주 본문과 같은 형 | 셀 본문(레벨 본문 인코딩 그대로 — 셀 Actor만) |
 | `assets` | `Array<SoftObjectRef<>>` | 셀 본문이 Hard로 쓰는 에셋(주 본문의 `assetReferences`에 해당) |
 | `softReferences` | `Array<SoftObjectRef<>>` | 셀 본문의 Soft 값 |
@@ -249,6 +249,7 @@ UE는 셀의 내용을 셀마다 만든 패키지에 두고 맵 쪽에는 셀 �
 | `bulks` | `Array<BulkDataRef>` | 비지 않은 bulk 참조. 셀마다 본문, componentData 행, navigation, 조명, 벽돌 순으로 넣는다 |
 | `dataRows` | `Array<StreamingCellDataRow>`, `Packed` | componentData 행의 숫자 칸(`codec`, `rawBytes`, bulk 번호, 타입 번호) |
 | `dataEntities`, `dataTypes`, `dataHashes`, `dataSubPaths` | `Array<Guid>`, `Array<Guid>`, `Array<ContentHash>`, `Array<String>` | 행의 나머지 칸. `dataTypes`는 같은 타입을 하나만 둔다 |
+| `hlodActors`, `hlodSourceCells` | `Array<Guid>`, `Array<uint32>` | HLOD 셀의 `hlodSources`(HlodActor의 entity와 소스 셀 번호). 같은 수다 |
 
 규칙:
 
@@ -259,7 +260,7 @@ UE는 셀의 내용을 셀마다 만든 패키지에 두고 맵 쪽에는 셀 �
 5. 읽는 쪽은 `ReadStreamingCell(table, index, record)`로 셀 하나를 꺼낸다. 로더의 셀 읽기, 조명, 시험이 이것을 쓴다. 로더는 셀 하나를 한 번만 꺼내 본문과 조명에 넘긴다. 셀 목록을 만드는 쪽은 `StreamingCellRow`와 이름, 층만 본다. `MakeStreamingCellInfo`는 Record를 받는 것(Tryout)과 표의 행을 받는 것 둘이다.
 6. 상한은 배열마다 적는다. 셀과 componentData 행은 1,048,576개다(3.6절 규칙 7). 나머지 배열도 기본값 65,536으로 남기지 않고 `MaxArrayElements`를 적는다. 실제로는 원소 누계가 먼저 막는다.
 7. 저장 모양이 바뀌므로 레벨 쿠킹 처리기의 버전을 올린다. 쿠킹 키에는 네이티브 타입 전체의 해시가 들어가므로(`CookKeys.cpp`의 `HashTypeTable`) 레벨만이 아니라 모든 쿠킹 패키지가 한 번 다시 만들어진다. 네이티브 타입을 바꾸는 다른 변경과 같은 묶음에 넣는다.
-8. HLOD가 셀 기록에 더할 원본 목록(Actor의 `Guid`와 원본 셀 번호)은 `Guid` 배열, `uint32` 배열, 행의 구간으로 싣는다. `Guid`는 `Packed`에 넣을 수 없다. 칸은 HLOD가 더한다.
+8. HLOD 셀의 소스 목록은 `hlodActors`, `hlodSourceCells`와 행의 구간 `hlodSources`로 싣는다. `Guid`는 `Packed`에 넣을 수 없어 행에 두지 않는다. 셀 목록을 만드는 쪽은 `ReadStreamingCellSources`로 이 목록만 꺼낸다.
 
 검사: `CheckStreamingCellTable`이 배열 길이의 짝, 구간(규칙 3), 모든 번호의 범위, `bulks`의 빈 값과 아무 행도 쓰지 않는 항목, 시작과 수의 합이 넘치는지를 본다. 어긋나면 `CorruptData`이고 Error 로그에 처음 어긋난 셀과 칸을 적는다. 주 레벨을 읽을 때 한 번 돌리고, 셀을 꺼낼 때는 그 셀의 범위만 다시 본다.
 

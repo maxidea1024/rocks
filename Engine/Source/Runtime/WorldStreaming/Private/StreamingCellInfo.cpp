@@ -55,8 +55,15 @@ MakeStreamingCellInfo(Allocator& allocator, const StreamingCellTable& table, usi
         return Result<StreamingCellInfo>::Failure(ErrorCode::CorruptData);
     }
 
-    return MakeInfo(allocator, table.names[index].View(),
-                    table.layers.View().Slice(row.layers.first, row.layers.count), row);
+    auto info = MakeInfo(allocator, table.names[index].View(),
+                         table.layers.View().Slice(row.layers.first, row.layers.count), row);
+    if (info) {
+        if (auto read = ReadStreamingCellSources(table, index, info.Value().hlodSources); !read) {
+            return Result<StreamingCellInfo>::Failure(read.Error());
+        }
+    }
+
+    return info;
 }
 
 } // namespace rocks
