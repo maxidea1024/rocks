@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -24,6 +25,8 @@ using rocks::Guid;
 using rocks::Level;
 using rocks::ModuleRegistration;
 using rocks::ObjectHandle;
+using rocks::ObjectLifecycle;
+using rocks::ObjectSlotHold;
 using rocks::Result;
 using rocks::RootRef;
 using rocks::Span;
@@ -530,6 +533,126 @@ TEST(World_RetagActorLedgers) {
     ListWorld created(8);
     REQUIRE(created.registered && created.world.Get() != nullptr);
     CHECK(created.world->RetagActorLedgers(late).Error() == ErrorCode::InvalidArgument);
+}
+
+// 장부 칸이 있는 Actor 묶음을 한 번에 없앤다: hold 하나가 모두를 잡고, 장부 통지가 없고, 다른
+// Actor와 목록은 그대로다. 같은 hold로 handle이 보존된다.
+TEST(World_DestroyActorsHoldsTheWholeGroup) {
+    ListWorld env(9);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    ListLedgerLog log;
+    REQUIRE(world.BindActorLedger(&OnListLedgerRelease, &log));
+    const ObjectHandle level = world.PersistentLevel();
+    ObjectHandle adopted[3];
+    const Guid ids[] = {Guid{0x4c39, 1}, Guid{0x4c39, 2}, Guid{0x4c39, 3}};
+    REQUIRE(env.Adopt(3, adopted, ids, {}, ListLedgerEntry, ListLedgerInstance));
+
+    Array<ObjectHandle> nodes(env.allocator);
+    REQUIRE(world.CollectSubtree(adopted[2], nodes));
+    REQUIRE(world.CollectSubtree(adopted[0], nodes));
+    const ObjectHandle doomed[] = {adopted[2], adopted[0]};
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActors(doomed, hold));
+    CHECK(hold.Size() == nodes.Size());
+    CHECK(world.GetActorState(adopted[0]).Value() == ActorState::PendingDestroy);
+    CHECK(world.GetActorState(adopted[2]).Value() == ActorState::PendingDestroy);
+    CHECK(world.GetActorLedgerEntry(adopted[0]) == 0);
+    // Entity ID는 요청할 때 놓는다(되살리기가 같은 ID를 쓴다).
+    CHECK(world.FindActorByEntityId(ids[0]).IsNull());
+    CHECK(world.FindActorByEntityId(ids[1]) == adopted[1]);
+
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(log.count == 0);
+    for (const ObjectHandle node : nodes) {
+        auto state = world.Objects().InspectLifecycle(world.Access(), node);
+        CHECK(state && state.Value() == ObjectLifecycle::Retired);
+    }
+
+    CHECK(world.Objects().Stats().heldSlots == nodes.Size());
+    const ObjectHandle left[] = {adopted[1]};
+    CHECK(env.ListsAre(level, {}, left));
+    CHECK(world.GetActorLedgerEntry(adopted[1]) == ListLedgerEntry);
+
+    hold.Release();
+    CHECK(world.Objects().Stats().heldSlots == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 하나라도 없앨 수 없으면 하나도 없애지 않는다.
+TEST(World_DestroyActorsIsAllOrNothing) {
+    ListWorld env(10);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    ListLedgerLog log;
+    REQUIRE(world.BindActorLedger(&OnListLedgerRelease, &log));
+    const ObjectHandle level = world.PersistentLevel();
+    ObjectHandle adopted[2];
+    const Guid ids[] = {Guid{0x4c3a, 1}, Guid{0x4c3a, 2}};
+    REQUIRE(env.Adopt(2, adopted, ids, {}, ListLedgerEntry, ListLedgerInstance));
+    auto gone = world.SpawnActor<SubobjectActor>();
+    REQUIRE(gone);
+    REQUIRE(world.DestroyActor(gone.Value()));
+
+    ObjectSlotHold hold;
+    const auto error = [&](Span<const ObjectHandle> actors) noexcept {
+        auto destroyed = world.DestroyActors(actors, hold);
+        return destroyed ? ErrorCode::None : destroyed.Error();
+    };
+    const auto unchanged = [&]() noexcept {
+        return hold.IsEmpty() &&
+               env.ListsAre(level, Span<const ObjectHandle>(&gone.Value(), 1), adopted) &&
+               world.GetActorState(adopted[0]).Value() != ActorState::PendingDestroy &&
+               world.GetActorLedgerInstance(adopted[0]) == ListLedgerInstance &&
+               world.FindActorByEntityId(ids[0]) == adopted[0];
+    };
+
+    CHECK(error({}) == ErrorCode::InvalidArgument);
+    const ObjectHandle stale[] = {adopted[0], ObjectHandle{}};
+    CHECK(error(stale) == ErrorCode::StaleHandle);
+    CHECK(unchanged());
+    const ObjectHandle pending[] = {adopted[0], gone.Value()};
+    CHECK(error(pending) == ErrorCode::InvalidArgument);
+    CHECK(unchanged());
+    const ObjectHandle twice[] = {adopted[0], adopted[1], adopted[0]};
+    CHECK(error(twice) == ErrorCode::InvalidArgument);
+    CHECK(unchanged());
+    const ObjectHandle settings = world.LevelWorldSettings(level);
+    if (!settings.IsNull()) {
+        const ObjectHandle guarded[] = {adopted[0], settings};
+        CHECK(error(guarded) == ErrorCode::InvalidArgument);
+        CHECK(unchanged());
+    }
+
+    // 다른 hold가 이미 잡은 Actor가 섞여도 같다.
+    {
+        Array<ObjectHandle> nodes(env.allocator);
+        REQUIRE(world.CollectSubtree(adopted[1], nodes));
+        auto other = world.Objects().HoldSlots(world.Access(), nodes.View());
+        REQUIRE(other);
+        CHECK(error(adopted) == ErrorCode::InvalidArgument);
+        CHECK(unchanged());
+    }
+
+    // 비지 않은 hold는 받지 않는다.
+    const ObjectHandle first[] = {adopted[0]};
+    const ObjectHandle second[] = {adopted[1]};
+    CHECK(error(first) == ErrorCode::None);
+    CHECK(error(second) == ErrorCode::InvalidArgument);
+    CHECK(world.GetActorState(adopted[1]).Value() != ActorState::PendingDestroy);
+    CHECK(log.count == 0);
+    hold.Release();
+    REQUIRE(world.Shutdown());
+
+    ListWorld game(11, WorldKind::Game);
+    REQUIRE(game.Ready());
+    auto actor = game.world->SpawnActor<SubobjectActor>();
+    REQUIRE(actor);
+    ObjectSlotHold unused;
+    const ObjectHandle actors[] = {actor.Value()};
+    CHECK(game.world->DestroyActors(actors, unused).Error() == ErrorCode::Unsupported);
+    REQUIRE(game.world->Shutdown());
 }
 
 } // namespace world_actor_list_tests_file

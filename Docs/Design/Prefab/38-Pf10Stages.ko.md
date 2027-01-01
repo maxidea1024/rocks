@@ -282,9 +282,9 @@ struct PrefabRemovedInstance {
     bool fromLevel = false;
 };
 
-// 추적 인스턴스를 World에서 없애고 추적 항목을 out에 넘긴다. nodes는 그래프 스냅샷의 노드 순서다.
-// 슬롯은 hold가 잡는다. 실패하면 아무것도 바뀌지 않는다.
-Result<void> RemoveInstance(PrefabInstanceId id, Span<const ObjectHandle> nodes, ObjectSlotHold& hold,
+// 추적 인스턴스를 World에서 없애고 추적 항목을 out에 넘긴다. 슬롯은 hold가 잡는다(Actor는
+// record->actors 순서). 실패하면 아무것도 바뀌지 않는다.
+Result<void> RemoveInstance(PrefabInstanceId id, ObjectSlotHold& hold,
                             PrefabRemovedInstance& out) noexcept;
 
 // 없앤 인스턴스를 다시 넣는다(편집 World 전용). roots는 record->actors와 순서와 수가 같고 아직 World에
@@ -293,8 +293,7 @@ Result<PrefabInstanceId> RestoreInstance(PrefabRemovedInstance& removed,
                                          Span<RootRef<Object>> roots) noexcept;
 
 // 여러 Actor를 한 번에 없앤다. 모두 검사하고 슬롯을 모두 잡은 뒤에 없애므로 몇 개만 없어지지 않는다.
-Result<void> World::DestroyActors(Span<const ObjectHandle> actors, Span<const ObjectHandle> nodes,
-                                  ObjectSlotHold& hold) noexcept;
+Result<void> World::DestroyActors(Span<const ObjectHandle> actors, ObjectSlotHold& hold) noexcept;
 ```
 
 - `RemoveInstance`는 살아 있는 Actor로 목록을 줄인다. 코드가 Actor 하나를 먼저 없앴으면 `record->actors`에 죽은 handle이 남아 있기 때문이다. `DetachInstance`가 이미 그렇게 한다.

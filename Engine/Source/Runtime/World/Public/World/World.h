@@ -2650,6 +2650,24 @@ public:
     Result<void> MoveActorsToList(Span<const ObjectHandle> actors, ActorAdoptList list,
                                   uint32 ledgerEntry = 0, uint32 ledgerInstance = 0) noexcept;
 
+    // actors를 되살릴 수 있게 한꺼번에 없앤다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절 —
+    // 편집기의 prefab 인스턴스 삭제). DestroyActor(actor, hold)와 다른 점은 셋이다: 모두 없애거나
+    // 하나도 없애지 않는다, hold 하나가 모든 부분 트리의 슬롯을 잡는다(Actor는 actors 순서),
+    // 외부 장부 칸이 있는 Actor도 받는다. 장부 칸은 요청할 때 비우므로 정리할 때 장부 통지가 없다 —
+    // 장부 주인이 계수를 직접 내린다. 정리와 회수, hold를 놓는 규칙은 DestroyActor와 같다.
+    //
+    // 사용 예:
+    //   ObjectSlotHold hold;
+    //   if (auto destroyed = world.DestroyActors(record.actors.View(), hold); !destroyed) {
+    //       return destroyed; // 모두 그대로다
+    //   }
+    //
+    // 오류: 편집 World가 아님 Unsupported, Created InvalidArgument·종료 이후 ShuttingDown,
+    // hook·tick 안 Busy, 스크립트 진입 안 WrongContext, 빈 actors·비지 않은 hold·중복·이미 파괴
+    // 대기· WorldSettings·레벨 스크립트 InvalidArgument, 이 World의 Actor가 아님 StaleHandle, 부분
+    // 트리 모으기·등록(ObjectRegistry::HoldSlots) 오류는 그 오류. 실패하면 아무것도 바꾸지 않는다.
+    Result<void> DestroyActors(Span<const ObjectHandle> actors, ObjectSlotHold& hold) noexcept;
+
     // 실행 중 생성 목록에 있고 이미 외부 장부 칸을 가진 Actor들의 장부 칸 둘(ledgerEntry·
     // ledgerInstance)만 바꾼다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O5 — 한 층
     // 풀기가 추적 인스턴스를 나눈다). 목록·순서·Entity·통지는 그대로다(장부 주인이 계수를 직접
