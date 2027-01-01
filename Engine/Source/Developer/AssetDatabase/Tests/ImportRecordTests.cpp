@@ -162,8 +162,8 @@ public:
 
     Array<uint8> Build() const noexcept {
         RecordLimits limits;
-        limits.archive.maxTotalBytes = 64 * 1024 * 1024;
-        limits.archive.maxValueBytes = 32 * 1024 * 1024;
+        limits.archive.maxTotalBytes = 128 * 1024 * 1024;
+        limits.archive.maxValueBytes = 64 * 1024 * 1024;
         RecordBuilder builder(*allocator_, schema, version, limits);
         for (const RawField& field : fields_) {
             CHECK(builder.AddField(field.id, field.wire, field.payload.View()));
@@ -689,7 +689,7 @@ TEST(ImportRecord_BoundaryValues) {
     }
 
     {
-        // 원본 8192개(role "r0".."r8191")·출력 8192개(key "k0000".."k8191", 역순으로 준다).
+        // 원본 8192개(role "r0".."r8191")·출력 262144개(key "k000000".."k262143", 역순으로 준다).
         static char roles[MaxImportSources][8];
         static char keys[MaxImportOutputs][8];
         static ImportSourceInput sources[MaxImportSources];
@@ -703,8 +703,8 @@ TEST(ImportRecord_BoundaryValues) {
 
         for (usize index = 0; index < MaxImportOutputs; ++index) {
             const usize at = MaxImportOutputs - 1 - index;
-            snprintf(keys[at], sizeof(keys[at]), "k%04u", static_cast<unsigned>(at));
-            outputs[index] = {StringView(keys[at], 5),
+            snprintf(keys[at], sizeof(keys[at]), "k%06u", static_cast<unsigned>(at));
+            outputs[index] = {StringView(keys[at], 7),
                               at == MaxImportOutputs - 1 ? Self : OutputAsset(1000 + at),
                               TextureType};
         }
@@ -719,7 +719,7 @@ TEST(ImportRecord_BoundaryValues) {
         REQUIRE(read.Value().sources.Size() == MaxImportSources);
         REQUIRE(read.Value().outputs.Size() == MaxImportOutputs);
         CHECK(SameText(read.Value().sources[MaxImportSources - 1].role, "r8191"));
-        CHECK(SameText(read.Value().outputs[0].outputKey, "k0000"));
+        CHECK(SameText(read.Value().outputs[0].outputKey, "k000000"));
         CHECK(read.Value().outputs[0].asset == OutputAsset(1000));
         CHECK(read.Value().outputs[MaxImportOutputs - 1].asset == Self);
     }
@@ -1297,8 +1297,8 @@ Array<uint8> BuildBroken(RawScene& scene, ReadBreak kind) noexcept {
     case ReadBreak::OutputsTooMany:
         for (usize index = scene.outputs.Size(); index <= MaxImportOutputs; ++index) {
             char key[8];
-            snprintf(key, sizeof(key), "z%04u", static_cast<unsigned>(index));
-            CHECK(scene.outputs.TryPushBack(OutputItem(scene.allocator, StringView(key, 5),
+            snprintf(key, sizeof(key), "z%06u", static_cast<unsigned>(index));
+            CHECK(scene.outputs.TryPushBack(OutputItem(scene.allocator, StringView(key, 7),
                                                        OutputAsset(100 + index), TextureType)));
         }
 

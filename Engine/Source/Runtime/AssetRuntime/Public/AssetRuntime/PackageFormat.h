@@ -46,7 +46,7 @@ inline constexpr uint64 PackageMaxSectionBytes = uint64{64} * 1024 * 1024;
 inline constexpr uint32 PackageMaxExports = 4096;
 
 // object import 수 상한이다(graph v2 maxExternalReferences와 같다).
-inline constexpr uint32 PackageMaxObjectImports = 65536;
+inline constexpr uint32 PackageMaxObjectImports = 131072;
 
 // 패키지 안 문자열(export·import 이름, 프로파일 id) 하나의 byte 상한이다.
 inline constexpr uint32 PackageMaxStringBytes = 4096;

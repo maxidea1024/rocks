@@ -27,7 +27,7 @@ offset size 필드
   2. `formatVersion`: 5.3절 규칙(`NewerVersion`·`UnsupportedVersion`).
   3. 나머지 헤더·섹션 표: `headerBytes` = 64, bulkAlignment 범위, 필수 섹션(5.2절 "항상 있음")의 존재와 생략 규칙이 있는 섹션의 비어 있지 않음, `fileBytes` 식과 Stat 크기 일치, tableCrc, kind 중복 금지, 물리 순서 = kind 순서, 각 섹션 `offset ≥ 64`·`offset ≤ sectionTableOffset`·`bytes ≤ sectionTableOffset − offset`, offset은 8(Bulk는 bulkAlignment) 정렬, 겹침 금지, 패딩은 정렬 공간뿐이며 0. 위반은 `CorruptPackage`.
   4. 섹션별: 모르는 kind는 Required면 에디터 `NewerVersion`·쿠킹 `UnsupportedVersion`이다. Required가 아니면 에디터는 그 섹션을 건너뛰고 읽기 전용으로 열고 쿠킹은 `UnsupportedVersion`이다. 아는 kind의 flags가 표와 다르면 `CorruptPackage`, `schemaVersion`은 5.3절 규칙. 섹션 crc32(PerEntryChecksum 제외)·내용 검증 위반은 `CorruptPackage`.
-- 상한: 파일 64 GiB, 비-Bulk 섹션 64 MiB, export 4096, object import 65536, 문자열 4 KiB. 위반은 `CorruptPackage`.
+- 상한: 파일 64 GiB, 비-Bulk 섹션 64 MiB, export 4096, object import 131072, 문자열 4 KiB. 위반은 `CorruptPackage`.
 - export와 참조 표기:
   - export 집합은 Outer 체인이 이 패키지에 닿는 모든 객체다(Outer 표에서 정한다 — 참조 순회로 정하지 않는다). 저장 불가 객체(클래스가 Transient·Deprecated인 객체와 그 부분 트리)는 `IsUnsaveableObject`로 걸러 빼고, 그 객체를 가리키는 참조는 null + 진단으로 저장한다(graph 저장 정책 Exclude — [리플렉션 B9](../ReflectionExtensions.ko.md) 9.2절). 패키지 정책 Registry의 자식 고리가 소속 객체를 붙잡으므로 이 집합은 GC 시점과 무관하다([ObjectFoundations](../ObjectFoundations.ko.md) 1.7절). export index는 1부터(0 = 패키지 자신). 저장 순서는 대표 에셋, 이후 Outer 깊이 우선이며 같은 Outer 안은 이름 순(4.2절 정렬)이다. writer가 이 순서를 정해(`CollectInners(DepthFirst)`) graph v2에 넘기고 graph v2의 localId k = export k다. graph v2 노드 표의 outer 0은 Exports outerIndex 0과 같이 패키지(기준 Outer)다(A0-O — ObjectFoundations 5.1절).
   - export 표의 유일성: export 1이 대표 에셋이고 그것만 Primary 표시·빈 이름·outerIndex 0을 가진다. 나머지 export는 outerIndex ≥ 1(자기 index보다 작다)이고 같은 Outer 안에서 이름이 유일하다. 위반은 `CorruptPackage`.
@@ -144,7 +144,7 @@ A1a 구현(`Engine/Source/Runtime/AssetRuntime` — `PackageFormat.h`·`PackageW
     - Prepare 대조(타입 표 하한 탐색, 읽기 전용 부분집합·import ↔ 의존 병합 순회)도 항목 수에 비례한다.
     - import 이름은 객체 이름 규칙(`ValidateNameComponent`)을 reader가 확인한다(`CorruptPackage`). 처음 구현은 로드의 `FindObject`가 `InvalidArgument`로 거부해 진단 코드가 None(할당 실패 분류)으로 나갔다.
     - 다른 패키지의 Package 객체 자체를 가리키는 참조는 저장이 `InvalidArgument`로 거부한다(import 대상은 대표 에셋과 그 아래 객체).
-    - 시험 `AssetPackage_ImportScale`이 깊이 2040 사슬 + 잎으로 import 65536개(상한)를 쓰기·읽기·Prepare·Instantiate까지 통과시키고 65537개는 쓰기 `CapacityExceeded`임을 본다.
+    - 시험 `AssetPackage_ImportScale`이 깊이 2040 사슬 + 잎으로 import 131072개(상한)를 쓰기·읽기·Prepare·Instantiate까지 통과시키고 131073개는 쓰기 `CapacityExceeded`임을 본다.
 14. **값 대조 규칙 보강**(빈틈 리뷰 반영):
     - Hard 의존은 expectedType이 0이 아니어야 하고(Hard가 아니면 0 — reader), 그 에셋의 대표 에셋 import(빈 이름)가 있으면 그 타입과 같아야 한다(Prepare — 둘 다 `CorruptPackage`). 로드는 대상 패키지 대표 에셋의 실제 타입이 expectedType의 파생인지 보고 아니면 `TypeMismatch`(section Dependencies), 대표 에셋이 없으면 `MissingDependency`다.
     - 빈 `BulkDataRef`(bulkId 0)는 rawBytes·SHA-256도 0이어야 한다. writer는 저장을 `InvalidArgument`로, 로드는 Objects `CorruptPackage`로 거부한다.

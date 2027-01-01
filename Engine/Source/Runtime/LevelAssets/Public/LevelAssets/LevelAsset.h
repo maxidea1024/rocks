@@ -69,8 +69,8 @@ public:
     // 본문 선언 subobject 노드의 subobject 기본값 지문 표(2.5절 — (owner, subobject) 정렬).
     ROCKS_PROPERTY(ReadOnly) Array<WorldBodySubobject> bodySubobjects;
     // 본문 Soft 값 가운데 함께 읽을 대상과 본문 Sparks 클래스의 스크립트 에셋(2.4절) — 패키지
-    // import라 Hard 의존이다.
-    ROCKS_PROPERTY(ReadOnly) ObjectRefArray<Object> assetReferences;
+    // import라 Hard 의존이다. 상한은 object import 상한(PackageMaxObjectImports)과 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 131072) ObjectRefArray<Object> assetReferences;
 #if ROCKS_WITH_EDITOR_DATA
     // EditorOnly 쓰임만 있는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다).
     ROCKS_PROPERTY(ReadOnly, EditorOnly) ObjectRefArray<Object> editorAssetReferences;
