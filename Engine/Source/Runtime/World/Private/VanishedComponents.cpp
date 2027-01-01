@@ -763,9 +763,10 @@ private:
         return slot != 0 && slot <= imports_.Size() ? imports_[slot - 1] : ObjectHandle{};
     }
 
-    // object가 이 transaction이 만든 객체인지다.
+    // object가 이 transaction이 만든 객체인지다. AcquireType은 이미 공개된 객체도 받으므로 쓰지
+    // 않는다.
     bool IsStaged(ObjectHandle object) noexcept {
-        return transaction_.AcquireType(object).IsOk();
+        return transaction_.Get<Object>(object).IsOk();
     }
 
     Result<bool> IsNative(ObjectHandle object, const void* native) noexcept {

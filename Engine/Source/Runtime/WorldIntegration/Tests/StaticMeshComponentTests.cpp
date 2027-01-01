@@ -720,7 +720,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
          94 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
          121 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 22 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

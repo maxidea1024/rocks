@@ -33,7 +33,8 @@ public static class MetadataRunner
     /// </summary>
     public static async Task<int> GenerateAsync(BuildContext context, NativeToolchain toolchain, MetadataPlan plan,
         TargetRules target, string compilerTool, CancellationToken cancellationToken, IReadOnlyList<string>? roots = null,
-        int? jobs = null, bool verifySources = false, MetadataSession? session = null, bool verification = false)
+        int? jobs = null, bool verifySources = false, MetadataSession? session = null, bool verification = false,
+        BuildPhases? phases = null)
     {
         // ActionGraph와 같이 모듈 이름은 대소문자를 무시해 비교한다.
         var byName = plan.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
@@ -280,6 +281,7 @@ public static class MetadataRunner
                 prepared.Add((run, arguments, phaseReport, dependencyRecord, definitionsPath));
             }
 
+            phases?.Mark("metadata.prepare");
             // 2단계: 판정·실행·후처리는 앞선 모듈이 끝난 뒤 돈다(MetadataModuleScheduler — 새 앞단은 함께, clang·shadow는 하나씩). 공유 상태(stage 쌍·보고·
             // 건너뜀·기록)는 moduleGate로 묶고, 판정은 그 시점의 stage 쌍 사본으로 한다(앞선 모듈의 쌍은 이미 들어 있다).
             object moduleGate = new();
@@ -299,6 +301,7 @@ public static class MetadataRunner
                 string actionId = "meta:" + run.Name;
                 StepJudgement? judgement = null;
                 IReadOnlyList<StepKeyPart> keyParts = [];
+                long judgeStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (session?.Store is StepRecordStore store)
                 {
                     // shadow 기록은 clang 기록과 key가 다르다(clang 기록의 hit가 두 앞단 대조를 건너뛰지 않게).
@@ -312,18 +315,23 @@ public static class MetadataRunner
                     judgement = store.Judge(actionId, keyParts, session.Memo, MetadataActions.Redirect(StagePairsSnapshot(), producedLater));
                 }
 
+                TimeSpan judged = System.Diagnostics.Stopwatch.GetElapsedTime(judgeStart);
                 // on이고 hit면 생성하지 않는다: 이 모듈의 "stage"는 게시본이다(2.7절 3항). 뒤 모듈의 --import·--include-dir가 stage를 가리키고
                 // import 내용 해시도 stage를 읽으므로, 게시본을 stage로 옮겨 인자·key를 shadow와 같게 둔다(파일 복사 — MetaCompiler 실행보다
                 // 훨씬 싸다).
                 if (session is { Skips: true } && judgement is { Hit: true })
                 {
+                    long copyStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     CopyPublishedToStage(run, StageRoot(run.Name), StageDescriptor(run.Name), StageBindingSchema(run.Name), Inventory(run.Name));
+                    TimeSpan copied = System.Diagnostics.Stopwatch.GetElapsedTime(copyStart);
                     lock (moduleGate)
                     {
                         stagePairs.AddRange(PairsOf(run));
                         skipped.Add(run.Name);
                         reports[run.Name] = ModuleReport(run.Name, "reflection", TimeSpan.Zero, null, null, null, judgement);
                         reports[run.Name]["skipped"] = true;
+                        reports[run.Name]["judgeMilliseconds"] = (long)judged.TotalMilliseconds;
+                        reports[run.Name]["copyMilliseconds"] = (long)copied.TotalMilliseconds;
                     }
 
                     session.NoteSkipped();
@@ -343,6 +351,7 @@ public static class MetadataRunner
                 {
                     System.Text.Json.Nodes.JsonObject moduleReport = ModuleReport(run.Name, "reflection", moduleElapsed, generated.Usage,
                         MetadataActions.ReadPhaseReport(phaseReport), MetadataActions.TypeCount(generated.StdOut, run.Name), judgement);
+                    moduleReport["judgeMilliseconds"] = (long)judged.TotalMilliseconds;
                     lock (moduleGate)
                     {
                         reports[run.Name] = moduleReport;
@@ -453,6 +462,7 @@ public static class MetadataRunner
                 return moduleCode;
             }
 
+            phases?.Mark("metadata.modules");
             // 명세별 inventory 검증은 생성 실행이 했다(--verify-inventory). 명세 사이 ID 중복 검증(SDK 동봉 명세 포함)만 여기서 한다.
             // 은퇴 항목만 남은 명세(ID 예약)도 넣어 예약된 ID·이름의 재사용을 막는다.
             var set = new List<string> { "ids", "verify-set" };
@@ -507,6 +517,7 @@ public static class MetadataRunner
                 return unique;
             }
 
+            phases?.Mark("metadata.identities");
             // 백업은 생성 include 디렉터리 밖에 둔다(복구에 실패해 남은 백업이 다음 게시의 잉여 파일로 지워지지 않게).
             long publishStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // 다시 생성한 모듈만 게시한다(건너뛴 모듈의 게시본은 그대로다 — 2.7절 6항).
@@ -545,6 +556,7 @@ public static class MetadataRunner
                 }
             }
 
+            phases?.Mark("metadata.publish");
             return 0;
         }
         catch (Exception error)

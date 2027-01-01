@@ -14,16 +14,17 @@ namespace {
 
 constexpr LogCategory LogPrefabReplacedRoots{"Prefab"};
 
-// 값 항목이 root의 배치 필드(또는 그 멤버)를 고친 것인지다.
+// 값 항목이 root의 배치 필드(또는 그 멤버)를 고친 것인지다. schema.name은 C++ 멤버 이름이고
+// 지정자 Name으로 준 도구 이름이 아니다.
 bool IsPlacementField(const Guid& field) noexcept {
     const auto named = [&](const FieldSchema& schema, StringView name) noexcept {
         return StringView(schema.name.Data(), schema.name.Size()) == name;
     };
     for (const FieldSchema& schema : GeneratedType<SceneComponent>::Schema().fields) {
         if (schema.id == field) {
-            return named(schema, "relativeTransform") || named(schema, "attachParent") ||
-                   named(schema, "attachSocket") || named(schema, "absoluteLocation") ||
-                   named(schema, "absoluteRotation") || named(schema, "absoluteScale");
+            return named(schema, "relative_") || named(schema, "attachParent_") ||
+                   named(schema, "attachSocket_") || named(schema, "absoluteLocation_") ||
+                   named(schema, "absoluteRotation_") || named(schema, "absoluteScale_");
         }
     }
 
