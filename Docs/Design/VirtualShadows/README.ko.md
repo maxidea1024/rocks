@@ -19,6 +19,7 @@
 | [11. 막는 물체 가림](11-Occlusion.ko.md) | 페이지마다의 HZB, 두 단계 고르기, 상태와 여유(VS7e) |
 | [12. Polyte의 소프트웨어 래스터](12-SoftwareRaster.ko.md) | 고르기, 목록, 셰이더, pass(VS7f) |
 | [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 시각화(VS8) |
+| [14. 인스턴스를 구간으로 올리기](14-InstanceRuns.ko.md) | 이어진 인스턴스 64개까지를 항목 하나로 올리고 GPU가 편다(VS10, 설계) |
 
 근거의 줄임말: `VSM/` = `Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/`, `VSS/` = `Engine/Shaders/Private/VirtualShadowMaps/`, `NS/` = `Engine/Shaders/Private/Nanite/`(UE 5.8).
 
