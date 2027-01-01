@@ -425,3 +425,13 @@ public:
 | 없는 동안 Sparks를 다시 올리면 지움으로 저장된다 | `RestoreInstance`의 잃은 노드 처리 |
 | 루트 없는 Actor에 더한 루트를 잃는다 | 거부 |
 | 끌기를 취소해도 표지와 빈 기록이 남는다 | 잠정 모음, 앞뒤 비교 |
+
+### 16.45.18 사라진 선언 부분을 건너뛰는 되살리기
+
+Actor를 지운 뒤 Sparks를 다시 올려 클래스가 선언 Component 하나를 잃으면, 담아 둔 그래프의 그 노드를 클래스 표에서 찾지 못한다. 그래프 로드는 그래프 전체를 `InvalidArgument`로 거부했고, 그래서 undo가 영영 실패했다. prefab만이 아니라 보통 Actor와 Component의 지우기도 그렇다.
+
+`ObjectGraphLoadOptions::skipMissingSubobjects`를 켜면 그 노드와 Outer 자손만 만들지 않는다. 규칙은 `skipNodes`의 노드와 같다. 가리키던 값은 null이 되고, `Nodes()`의 자리는 null이며, 사라진 노드마다 진단 `UnknownNodeSkipped`(이유 `UnknownNodeSkippedSubobject`)를 한 번 낸다. 손상(`CorruptData`)은 그대로 거부한다.
+
+- 켜는 곳은 메모리에 담은 그래프를 되살리는 쪽뿐이다. `World::RestoreActor`, `World::RestoreComponent`, 인스턴스 되살리기(16.45.17절)다. 패키지 읽기는 켜지 않는다. 파일의 선언 표가 다르면 다시 저장하거나 이주시켜야 하기 때문이다.
+- `World::RestoreActor`가 Level 묶음에 넣는 콜백은 null 자리를 지나간다.
+- 시험: `DefaultSubobject_MissingSubobjectSkipped`(그래프), `StructuralHold_RestoreActorSkipsVanishedSubobject`(묶인 Level의 Actor).

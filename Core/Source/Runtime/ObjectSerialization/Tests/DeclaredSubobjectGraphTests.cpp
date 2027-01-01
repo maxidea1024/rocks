@@ -113,6 +113,29 @@ usize FindBytes(Span<const uint8> bytes, Span<const uint8> needle) noexcept {
     return bytes.Size();
 }
 
+// bytes의 선언 subobject 항목(종류 1) id를 클래스 표에 없는 값으로 바꾼 사본을 out에 둔다. 클래스가
+// 그 부분을 더는 선언하지 않는 것과 같다.
+bool ForgetSubobjectEntry(Span<const uint8> bytes, const Guid& id, Array<uint8>& out) noexcept {
+    uint8 needle[1 + sizeof(Guid)];
+    needle[0] = test::graph::NodeKindDeclaredSubobject;
+    ArchiveWriter guidWriter(out.GetAllocator());
+    if (!guidWriter.WriteGuid(id) || !out.TryAppend(bytes)) {
+        return false;
+    }
+
+    for (usize index = 0; index < sizeof(Guid); ++index) {
+        needle[1 + index] = guidWriter.View()[index];
+    }
+
+    const usize at = FindBytes(out.View(), needle);
+    if (at >= out.Size()) {
+        return false;
+    }
+
+    out[at + 1] ^= 0xFF;
+    return true;
+}
+
 } // namespace
 
 TEST(GraphV3_DeclaredSubobjectNodeRoundTrip) {
@@ -234,24 +257,62 @@ TEST(DefaultSubobject_MissingSubobjectRejected) {
     REQUIRE(!owner.Handle().IsNull());
     auto bytes = SaveObjectGraph(allocator, fixture.registry, fixture.access, owner.Handle());
     REQUIRE(bytes);
-    // arm 항목(종류 1)의 SubobjectGuid를 클래스 표에 없는 값으로 바꾼다.
-    const Guid arm = GeneratedType<SubobjectOwner>::Schema().subobjects[1].id;
-    uint8 needle[1 + sizeof(Guid)];
-    needle[0] = test::graph::NodeKindDeclaredSubobject;
-    ArchiveWriter guidWriter(allocator);
-    REQUIRE(guidWriter.WriteGuid(arm));
-    for (usize index = 0; index < sizeof(Guid); ++index) {
-        needle[1 + index] = guidWriter.View()[index];
-    }
-
     Array<uint8> corrupted(allocator);
-    REQUIRE(corrupted.TryAppend(bytes.Value().View()));
-    const usize at = FindBytes(corrupted.View(), needle);
-    REQUIRE(at < corrupted.Size());
-    corrupted[at + 1] ^= 0xFF;
+    REQUIRE(ForgetSubobjectEntry(
+        bytes.Value().View(), GeneratedType<SubobjectOwner>::Schema().subobjects[1].id, corrupted));
     auto loaded = LoadObjectGraph(allocator, fixture.registry, fixture.types, fixture.access,
                                   corrupted.View());
     CHECK(!loaded && loaded.Error() == ErrorCode::InvalidArgument);
+}
+
+// skipMissingSubobjects는 사라진 선언 부분과 그 자손만 건너뛰고 나머지를 되살린다.
+TEST(DefaultSubobject_MissingSubobjectSkipped) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<Object> owner = fixture.SpawnOwner();
+    REQUIRE(!owner.Handle().IsNull());
+    const Fixture::View before = fixture.Read(owner.Handle());
+    // arm 아래의 객체도 함께 건너뛴다. 그것을 parts가 가리킨다.
+    auto below = fixture.registry.NewObject<SubobjectPart>(
+        fixture.access, TypeIdOf<SubobjectPart>(), before.arm, "below");
+    REQUIRE(below);
+    {
+        auto view =
+            fixture.registry.ResolveForWrite<SubobjectOwner>(fixture.access, owner.Handle());
+        REQUIRE(view);
+        REQUIRE(fixture.registry.AddReference(fixture.access, owner.Handle(),
+                                              view.Value().Get().Value()->parts,
+                                              below.Value().Handle()));
+    }
+
+    auto bytes = SaveObjectGraph(allocator, fixture.registry, fixture.access, owner.Handle());
+    REQUIRE(bytes);
+    Array<uint8> changed(allocator);
+    REQUIRE(ForgetSubobjectEntry(
+        bytes.Value().View(), GeneratedType<SubobjectOwner>::Schema().subobjects[1].id, changed));
+    struct CountSkips final : FieldCodecHooks {
+        Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+            skipped += diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped &&
+                               diagnostic.value == UnknownNodeSkippedSubobject
+                           ? 1u
+                           : 0u;
+            return Result<void>::Success();
+        }
+
+        uint32 skipped = 0;
+    } hooks;
+    ObjectGraphLoadOptions options;
+    options.skipMissingSubobjects = true;
+    options.hooks = &hooks;
+    auto loaded = LoadObjectGraph(allocator, fixture.registry, fixture.types, fixture.access,
+                                  changed.View(), options);
+    REQUIRE(loaded);
+    CHECK(hooks.skipped == 1);
+    const Fixture::View after = fixture.Read(loaded.Value().Handle());
+    CHECK(after.root == after.body && fixture.CountOf(after.body) == 1);
+    // 시험 클래스는 여전히 arm을 선언하므로 새로 만든 arm이 기본값으로 있다. below만 없다.
+    CHECK(after.parts == 3 && fixture.CountOf(after.arm) == 2);
 }
 
 TEST(DefaultSubobject_EditorBaselineRoundTrip) {

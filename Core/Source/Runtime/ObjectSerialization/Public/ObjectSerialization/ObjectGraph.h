@@ -499,6 +499,13 @@ struct ObjectGraphLoadOptions {
     //   skip[2] = 1;
     //   options.skipNodes = skip;
     Span<const uint8> skipNodes{};
+    // 참이면 소유 클래스의 선언 표에서 사라진 선언 subobject 노드와 그 Outer 자손을 만들지 않는다
+    // (Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.18절). 메모리에 담아 둔 그래프를 되살리는 쪽이
+    // 쓴다: 담은 뒤 스크립트를 다시 올려 클래스가 그 부분을 잃었을 수 있다. 그 노드를 가리키는 값은
+    // null이 되고 나머지는 그대로 되살아난다(skipNodes의 노드와 같은 규칙). hooks가 있으면 사라진
+    // 노드마다 진단 UnknownNodeSkipped를 이유 UnknownNodeSkippedSubobject로 한 번 낸다. 거짓이면
+    // 그런 그래프는 InvalidArgument다(패키지는 다시 저장해야 한다).
+    bool skipMissingSubobjects = false;
     // 미선언 enum·높은 버전·모르는 필드의 처리와 이 데이터에 없어야 하는 플래그(excludedFlags —
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
