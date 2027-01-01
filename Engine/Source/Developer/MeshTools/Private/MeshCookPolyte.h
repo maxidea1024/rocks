@@ -86,13 +86,15 @@ Result<void> CheckPolyteSettings(const CookContext& context,
 // 너겟에서 찾고 없으면 source로 만들어 넣는다. builds는 만든 횟수다(시험 — 너겟 적중이면 오르지
 // 않는다). 만들 수 없는 메시는 경고하고 out이 빈다. 오류(진단은 context.failure): verify 불일치
 // NuggetMismatch, required 너겟 캐시 실패, source의 오류, 할당 실패.
-Result<void> FindOrBuildPolyte(CookContext& context, const PolyteCookQuery& query,
-                               PolyteCookSource& source, CookedPolyte& out,
-                               uint64& builds) noexcept;
+ROCKS_MESHTOOLS_API Result<void> FindOrBuildPolyte(CookContext& context,
+                                                   const PolyteCookQuery& query,
+                                                   PolyteCookSource& source, CookedPolyte& out,
+                                                   uint64& builds) noexcept;
 
 // 만든 것의 수를 옮기고 표와 page를 가져온다. startedNs부터 오래 걸렸으면 로그를 남긴다.
-Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& built,
-                               uint32 sectionCount, uint64 startedNs, CookedPolyte& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void> TakeEncodedPolyte(const CookContext& context,
+                                                   MeshPolyteBuild& built, uint32 sectionCount,
+                                                   uint64 startedNs, CookedPolyte& out) noexcept;
 
 // cooked를 쿠킹 데이터 out에 옮긴다. byte는 bulk에 빌림으로 더하므로 쓰기가 끝날 때까지 cooked가
 // 살아 있어야 한다. 루트 page와 표는 패키지 안에, 나머지 page는 옆 파일에 둔다. 오류: bulk

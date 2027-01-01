@@ -24,7 +24,7 @@ namespace rocks::bake_preview {
 // 굽는 중의 미리보기에서 할당과 tile의 자리다(Docs/Design/Ignis 14.20.7절). 굽는 동안 바뀌지
 // 않으므로 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct BakePreviewLayout {
-    BakePreviewLayout() noexcept;
+    ROCKS_IGNIS_API BakePreviewLayout() noexcept;
 
     // tile이 가리키는 라이트맵 단위의 번호다(units). 단위의 자리와 맞지 않으면 BakeNoIndex다.
     uint32 FindUnit(const ignis::BakePreviewTile& tile) const noexcept;

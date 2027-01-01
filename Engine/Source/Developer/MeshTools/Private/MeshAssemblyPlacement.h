@@ -20,12 +20,13 @@ struct MeshPlacement {
     Vec3d origin{};
 };
 
-MeshPlacement PlacementOf(const Transform& transform) noexcept;
+ROCKS_MESHTOOLS_API MeshPlacement PlacementOf(const Transform& transform) noexcept;
 
-Vec3d PlacePoint(const MeshPlacement& placement, const Vec3d& point) noexcept;
+ROCKS_MESHTOOLS_API Vec3d PlacePoint(const MeshPlacement& placement, const Vec3d& point) noexcept;
 
 // inner를 놓은 것을 outer로 다시 놓는다.
-MeshPlacement CombinePlacements(const MeshPlacement& inner, const MeshPlacement& outer) noexcept;
+ROCKS_MESHTOOLS_API MeshPlacement CombinePlacements(const MeshPlacement& inner,
+                                                    const MeshPlacement& outer) noexcept;
 
 PolyteAttachmentTransform AttachmentTransformOf(const MeshPlacement& placement) noexcept;
 
@@ -39,13 +40,15 @@ const char* FindMeshAssemblyBonesProblem(const BoneHierarchy& bones,
 
 // 본마다 메시 공간의 bind pose를 out에 쓴다. 오류: 부모가 자식보다 뒤에 있거나 기준 pose의 수가
 // 다르면 InvalidArgument, 할당 실패.
-Result<void> ReadBindPoses(const BoneHierarchy& bones, Array<Mat4d>& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void> ReadBindPoses(const BoneHierarchy& bones,
+                                               Array<Mat4d>& out) noexcept;
 
 // 본에 상대적인 자리(MeshAssemblySpace::BoneRelative)를 메시 공간으로 옮긴다. 영향이 여럿이면 bind
 // pose를 가중치로 섞는다. 계약: FindMeshAssemblyBonesProblem이 null이고 bindPoses는
 // ReadBindPoses(bones)의 결과다.
-MeshPlacement PlaceOnBones(const MeshPlacement& placement, const BoneHierarchy& bones,
-                           Span<const Mat4d> bindPoses,
-                           Span<const MeshAssemblyBone> influences) noexcept;
+ROCKS_MESHTOOLS_API MeshPlacement PlaceOnBones(const MeshPlacement& placement,
+                                               const BoneHierarchy& bones,
+                                               Span<const Mat4d> bindPoses,
+                                               Span<const MeshAssemblyBone> influences) noexcept;
 
 } // namespace rocks::mesh_cook
