@@ -909,6 +909,11 @@ constexpr const char* TranslucentAfterDofModulatePassLabel = "Renderer.Transluce
 constexpr const char* TranslucencyComposePassLabel = "Renderer.TranslucencyCompose";
 constexpr const char* PostTranslucencyComposePassLabel = "Renderer.PostTranslucencyCompose";
 
+// 가상 그림자의 화면 마스크 pass 이름이다(위와 같다).
+constexpr const char* VirtualShadowDirectionalMaskPassLabel =
+    "Renderer.VirtualShadowDirectionalMask";
+constexpr const char* VirtualShadowLocalMaskPassLabel = "Renderer.VirtualShadowLocalMask";
+
 // 그래프의 first번 pass부터 이름이 name인 pass 수다.
 uint32 CountGraphPasses(const render::RenderGraph& graph, uint32 first, const char* name) noexcept {
     const StringView wanted(name);
@@ -19091,7 +19096,11 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     polyteCaps.deferredShaders = gpu.HasDeferredShaders();
     renderer.SetPolyteCaps(polyteCaps);
     UniquePtr<VirtualShadowSceneContent> scene;
-    if (ok && !skipped) {
+    // 가상 그림자를 쓰지 못하는 장치도 해 아래에서 atlas로 한 번 그려, 쓰지 않는 기능이 오류를 내지
+    // 않는지 본다.
+    const bool drawsAtlasOnly =
+        skipped && part == VirtualShadowScenePart::Objects && gpu.HasDeferredShaders();
+    if (ok && (!skipped || drawsAtlasOnly)) {
         auto made = UniquePtr<VirtualShadowSceneContent>::TryMake(allocator, allocator, content,
                                                                   cube, assets, part);
         if (made) {
@@ -19160,6 +19169,13 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
                                              outputs, frameRetired)
                               .IsOk() &&
                           outputs.Size() == 1;
+                if (isDrawn && shadow != VirtualShadowSceneShadow::Virtual) {
+                    Check(CountGraphPasses(graph, 0, VirtualShadowDirectionalMaskPassLabel) +
+                                  CountGraphPasses(graph, 0, VirtualShadowLocalMaskPassLabel) ==
+                              0,
+                          "scene VS a view without virtual shadows makes no screen masks");
+                }
+
                 if (isDrawn && isLast) {
                     auto handle = graph.ExportTexture(outputs[0].sceneColor);
                     isDrawn = handle.IsOk();
@@ -19186,6 +19202,7 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
         }
 
         Check(isDrawn, "scene VS draws and reads back its image");
+        Check(!renderer.VirtualShadows().HasFailed(), "scene VS virtual shadows never fail");
         if (isDrawn && !added.IsEmpty()) {
             // 장면의 광원은 하나이고, 넣고 빼는 동안 앞쪽 행만 쓴다.
             constexpr uint32 LightRows = 2;
@@ -19199,7 +19216,6 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
             Check(isRead == isVirtual && renderer.Shadows().views.IsEmpty() !=
                                              (shadow == VirtualShadowSceneShadow::Atlas),
                   "scene VS shadows its light the requested way");
-            Check(!isVirtual || shadows.IsUsable(), "scene VS virtual shadows stay available");
         }
 
         return isDrawn;
@@ -19209,6 +19225,15 @@ void RunVirtualShadowScenePart(graphics::Device& device, Allocator& allocator,
     constexpr uint32 UnlitFrames = 6;
     const uint32 frames = VirtualShadowSceneFrames(part);
     ok = ok && (skipped || draw(VirtualShadowSceneShadow::None, UnlitFrames, {}, {}, images.unlit));
+    if (ok && drawsAtlasOnly) {
+        const render::RenderLightAdd sun{
+            render::RenderLightId{SlotHandle{0, 1}},
+            VirtualShadowSceneLight(part, 0, VirtualShadowSceneShadow::Atlas)};
+        ok = draw(VirtualShadowSceneShadow::Atlas, 1, {},
+                  Span<const render::RenderLightAdd>(&sun, 1),
+                  images.Of(VirtualShadowSceneShadow::Atlas));
+    }
+
     render::RenderLightId present;
     for (uint32 light = 0; ok && !skipped && light < VirtualShadowSceneLightCount(part); ++light) {
         for (uint32 index = 0; ok && index < VirtualShadowSceneShadows; ++index) {

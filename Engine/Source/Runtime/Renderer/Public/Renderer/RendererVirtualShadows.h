@@ -124,6 +124,12 @@ public:
         unavailable_ = false;
     }
 
+    // MarkUnavailable 뒤로 MarkAvailable을 아직 부르지 않았는가다. 꺼 둔 기능이나 장치가 없는
+    // 기능은 실패가 아니다.
+    bool HasFailed() const noexcept {
+        return unavailable_;
+    }
+
     // 설정, 장치, 앞선 실패를 모두 본 답이다.
     bool IsUsable() const noexcept {
         return settings_.enabled && caps_.supported && !unavailable_;

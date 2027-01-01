@@ -263,9 +263,12 @@ TEST(RendererVirtualShadows_FallsBackToTheAtlas) {
     bench.renderer.SetVirtualShadowCaps({false});
     REQUIRE(bench.Frame());
     CHECK(usesAtlas());
+    // 쓸 수 없는 장치는 실패한 것이 아니다.
+    CHECK(!bench.Virtual().HasFailed());
     bench.renderer.SetVirtualShadowCaps({true});
 
     bench.renderer.VirtualShadows().MarkUnavailable("test", "Unsupported");
+    CHECK(bench.Virtual().HasFailed());
     REQUIRE(bench.Frame());
     CHECK(usesAtlas());
     // 같은 설정은 실패를 지우지 않는다.
@@ -273,6 +276,7 @@ TEST(RendererVirtualShadows_FallsBackToTheAtlas) {
     REQUIRE(bench.Frame());
     CHECK(usesAtlas());
     bench.renderer.VirtualShadows().MarkAvailable();
+    CHECK(!bench.Virtual().HasFailed());
     REQUIRE(bench.Frame());
     CHECK(bench.Virtual().Maps() != nullptr);
 
