@@ -14,12 +14,13 @@
 // 아무것도 회수하지 않는다.
 using namespace rocks;
 using namespace rocks::render;
+
+namespace renderer_gpu_shader_replace_tests_file {
+
 using rocks::render::renderer_gpu_virtual_shadow_tests::AllFeatures;
 using rocks::render::renderer_gpu_virtual_shadow_tests::Bench;
 using rocks::render::renderer_gpu_virtual_shadow_tests::HeapBench;
 using rocks::render::testing::RegistryShaderSet;
-
-namespace renderer_gpu_shader_replace_tests_file {
 
 // 시험 Project 라이브러리의 머티리얼 묶음이다.
 constexpr uint64 Bundle = 0x51;
