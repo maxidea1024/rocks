@@ -104,6 +104,6 @@ UE는 `zOffset`의 난수를 자리로 만들려 하지만 자리를 넣기 전�
 
 ## 2.6 닿으면 휘는 식생
 
-`InteractiveFoliageComponent`는 정적 메시 하나가 스프링처럼 휜다. 캐릭터가 캡슐에 닿거나 피해를 주면 힘을 받고, 강성(10), 제곱 강성(0.3), 감쇠(2)로 돌아온다. 값은 UE `AInteractiveFoliageActor`의 생성자와 같다. 휜 정도를 머티리얼에 넘겨 WPO로 그린다.
+`InteractiveFoliageActor`는 정적 메시 하나가 스프링처럼 휜다. 캐릭터가 캡슐에 닿거나 피해를 주면 힘을 받고, 강성(10), 제곱 강성(0.3), 감쇠(2)로 돌아온다. 값은 UE `AInteractiveFoliageActor`의 생성자와 같다. 휜 정도를 custom primitive data로 머티리얼에 넘겨 WPO로 그린다. 세부는 [14장](14-Fl6Details.ko.md)이다.
 
 액터마다 Tick이 하나라 수십 그루까지 쓰는 기능이다. 숲 전체가 캐릭터에 반응하는 것은 UE의 이 기능들에도 없어 이 문서에 넣지 않는다.
