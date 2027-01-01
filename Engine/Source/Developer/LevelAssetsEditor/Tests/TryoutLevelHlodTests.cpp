@@ -2,6 +2,7 @@
 #include "LevelHlodCookTestSupport.h"
 #include "TryoutCellsTestSupport.h"
 
+#include <AssetRuntime/AssetDiagnosticCode.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 
 // Tryout이 마지막으로 구운 HLOD를 셀로 잇는 시험이다(Docs/Design/Hlod 7.8절): 셀과 격자가 쿠킹과

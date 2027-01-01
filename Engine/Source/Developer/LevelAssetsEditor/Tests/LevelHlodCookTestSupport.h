@@ -108,10 +108,16 @@ struct HlodBakeScene {
 
         const Span<const StreamingActorDescriptor> rows = main->streamingDescriptors.View();
         for (usize row = 0; row < rows.Size(); ++row) {
+            // 늘 로드하는 Actor는 셀에 들지 않는다.
+            if (!rows[row].spatiallyLoaded) {
+                continue;
+            }
+
             const auto x = static_cast<int64>(rows[row].boundsMin.x) / CellSize;
             StreamingCellPlan cell(scene.env.allocator);
             for (usize other = 0; other < rows.Size(); ++other) {
-                if (static_cast<int64>(rows[other].boundsMin.x) / CellSize == x &&
+                if (rows[other].spatiallyLoaded &&
+                    static_cast<int64>(rows[other].boundsMin.x) / CellSize == x &&
                     !cell.rows.TryPushBack(static_cast<uint32>(other))) {
                     return false;
                 }

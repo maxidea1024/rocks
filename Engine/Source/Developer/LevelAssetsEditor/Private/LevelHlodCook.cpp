@@ -425,6 +425,17 @@ private:
                      : Result<Guid>::Failure(value.Error());
     }
 
+    Result<bool> IsReplicated(ObjectHandle actor) const noexcept {
+        auto borrowed = registry_.Resolve<Actor>(access_, actor);
+        if (!borrowed) {
+            return Result<bool>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        return value ? Result<bool>::Success(value.Value()->Replication().enabled)
+                     : Result<bool>::Failure(value.Error());
+    }
+
     // HLOD 레벨의 Actor를 굽기 결과와 짝짓고 셀 번호를 정한다. WorldSettings와 뺀 Actor는 HLOD
     // 레벨에 남아 함께 버려진다.
     Result<void> MatchActors(ObjectHandle level) noexcept {
@@ -480,6 +491,16 @@ private:
 
                 if (added.Value() == InsertOutcome::AlreadyPresent) {
                     return Corrupt(entity.Value(), "two actors share an entity");
+                }
+
+                auto replicated = IsReplicated(actors[index]);
+                if (!replicated) {
+                    return Forward(replicated.Error());
+                }
+
+                // 서버에는 HLOD 셀이 없다(7.5절).
+                if (replicated.Value()) {
+                    return Corrupt(entity.Value(), "an actor is replicated");
                 }
 
                 cell = *planned;

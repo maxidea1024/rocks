@@ -406,6 +406,20 @@ TEST(LevelHlodCook_RefusesReferencesToOtherLevels) {
     CHECK(CookFails(baked, ErrorCode::CorruptData, AssetDiagnosticCode::CorruptPackage));
 }
 
+// 서버에는 HLOD 셀이 없으므로 복제하는 Actor는 거절한다(7.5절).
+TEST(LevelHlodCook_RefusesReplicatedActors) {
+    HlodCookScene baked("level-hlod-cook-replicated");
+    REQUIRE(baked.ready);
+    const TwoCells actors(baked.scene);
+    const ObjectHandle actor = baked.Bake(0);
+    REQUIRE(!actor.IsNull());
+    bool set = false;
+    REQUIRE(baked.scene.world->With<SaveActor>(
+        actor, [&](SaveActor& value) noexcept { set = value.SetReplicated(true).IsOk(); }));
+    REQUIRE(set);
+    CHECK(CookFails(baked, ErrorCode::CorruptData, AssetDiagnosticCode::CorruptPackage));
+}
+
 // 리플렉션 밖 데이터 행은 HLOD 셀을 따라가고 뺀 Actor의 행은 남지 않는다.
 TEST(LevelHlodCook_MovesComponentRows) {
     HlodCookScene baked("level-hlod-cook-rows");
@@ -431,15 +445,18 @@ TEST(LevelHlodCook_MovesComponentRows) {
     REQUIRE(CookMain(scene, cooked, options));
     CookedStreamingLevel level(scene, cooked, 68);
     REQUIRE(level.asset != nullptr);
-    REQUIRE(level.asset->componentData.Size() == 2);
-    bool found = false;
-    for (const LevelComponentData& row : level.asset->componentData) {
-        CHECK(level.RowBytesAre(row, CellPayload));
-        found = found || row.entity == scene.world->GetEntityId(kept);
-        CHECK(!(row.entity == scene.world->GetEntityId(dropped)));
+    CHECK(level.asset->componentData.IsEmpty());
+    usize ordinaryRows = 0;
+    usize hlodRows = 0;
+    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const LevelComponentData& row : cell.componentData) {
+            CHECK(level.RowBytesAre(row, CellPayload));
+            CHECK(row.entity == scene.world->GetEntityId(cell.hlod ? kept : actors.near));
+            ++(cell.hlod ? hlodRows : ordinaryRows);
+        }
     }
 
-    CHECK(found);
+    CHECK(ordinaryRows == 1 && hlodRows == 1);
 }
 
 // 다시 구우면 레벨이 다시 쿠킹되고, 가리키지 않는 레벨의 키는 굽기와 무관하다(5.5절).

@@ -636,8 +636,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 저장 태그로 선언한 파생 에셋도 레벨이나 셀이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야
     // 쓰는 노드와 함께 로드되고 그동안 메모리에 남는다. 값 본문에는 그 id가 없다.
-    if (auto placed = level_detail::PlaceLevelDerivedAssets(derivedAssets, embedding.sources.View(),
-                                                            values.references, values.cells);
+    if (auto placed = level_detail::PlaceLevelDerivedAssets(
+            derivedAssets, embedding.sources.View(), hlod.source, values.references, values.cells);
         !placed) {
         return placed;
     }

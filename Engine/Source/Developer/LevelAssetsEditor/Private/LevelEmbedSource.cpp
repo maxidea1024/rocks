@@ -1,6 +1,7 @@
 #include "LevelEmbedCook.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <Base/Compiler.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelComponentTable.h>
