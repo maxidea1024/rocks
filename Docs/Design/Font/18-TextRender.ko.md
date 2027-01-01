@@ -171,6 +171,7 @@ UE는 세로 정렬을 render matrix로 한다. 결과는 같고, 정점에 넣�
 - 슬롯 0에 머티리얼을 정하지 않으면 `M_TextOpaque`로 그린다. 컴포넌트에 저장하지 않고 `MeshSlotMaterial`이 고정 id(`EngineTextMaterialId`)를 준다. 그래서 비운 칸과 정하지 않은 칸이 같다.
 - `M_TextTranslucent`의 불투명도는 `saturate((A - 0.5) ÷ max(|ddx A| + |ddy A|, 0.0001) + 0.5)`에 정점 색의 알파를 곱한 값이다.
 - 소스는 `Engine/SourceArt/Materials/`에 있고 임포트 명령은 파일 첫머리에 적었다.
+- `M_TextTranslucent`는 사용자가 골라 쓰는 에셋이라 필수 목록에 없고, 가리키는 에셋이 없으면 쿠킹에도 들지 않는다. 그래서 두 머티리얼의 셰이더는 EngineTests의 `MaterialCook_EngineTextMaterialsCompile`이 PC의 네 형식으로 컴파일해 본다. 소스만 고치고 다시 임포트하지 않으면 `MaterialCook_EngineTextMaterialAssets`가 실패한다.
 - Unlit은 이 설계의 결정이다. UE 머티리얼의 설정은 에셋이 소스 저장소에 없어 확인하지 못했다.
 - 거리장 페이지와 마스크 페이지 모두 A가 0.5인 곳이 글자의 경계다(16.3절). 그래서 `M_TextOpaque`는 어느 글꼴에도 맞는다.
 - 한글처럼 기본 글꼴에 없는 문자는 U+007F의 칸으로 보인다. 프로젝트가 그 문자를 구운 글꼴을 골라야 한다.

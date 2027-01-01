@@ -1,4 +1,5 @@
 #include "../../MaterialCompiler/Tests/MaterialNodeTestSupport.h"
+#include "EngineFileTestSupport.h"
 #include "MaterialBundleCompileTestSupport.h"
 #include "MaterialCookProcessorTestSupport.h"
 #include "MaterialVariantSceneTestSupport.h"
@@ -3626,37 +3627,6 @@ TEST(MaterialCook_ShaderBundlesCountJobs) {
         CHECK(jobs[0].formats == 1);
         CHECK(jobs[0].jobs == plans.Size());
     }
-}
-
-// 저장소 Engine 폴더 아래 relative 파일 경로다(시험 소스 위치 기준 — Engine/Source/Developer/
-// MaterialCook/Tests에서 네 단계 위).
-bool EnginePath(StringView relative, String& out) noexcept {
-    // 파일 이름과 디렉터리 넷(Tests·MaterialCook·Developer·Source)을 걷어 낸다. __FILE__가 뿌리
-    // 기준 상대 경로면(-fmacro-prefix-map) 앞부분이 "Engine/"이 된다(작업 디렉터리 = 저장소 뿌리).
-    constexpr uint32 LevelsBelowEngine = 5;
-    const StringView source(__FILE__);
-    usize cut = source.ByteCount();
-    for (uint32 level = 0; level < LevelsBelowEngine && cut > 0; ++level) {
-        --cut;
-        while (cut > 0 && source.Data()[cut - 1] != '/' && source.Data()[cut - 1] != '\\') {
-            --cut;
-        }
-    }
-
-    return out.TryAssign(StringView(source.Data(), cut)).IsOk() && out.TryAppend(relative).IsOk();
-}
-
-// 저장소 파일을 읽는다(엔진 원본·설정 — 1 MiB 안).
-constexpr uint64 MaxEngineFileBytes = 1024u * 1024u;
-
-bool ReadEngineFile(StringView relative, Allocator& allocator, Array<uint8>& out) noexcept {
-    String path(allocator);
-    bool existed = false;
-    return EnginePath(relative, path) &&
-           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxEngineFileBytes, out,
-                         existed)
-               .IsOk() &&
-           existed;
 }
 
 // EC4b(11.3절): 저장소 원본 M_DefaultSurface.rmaterial이 임포트되고(DefaultLit 격자·one-sided·
