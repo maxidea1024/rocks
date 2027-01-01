@@ -581,7 +581,8 @@ Result<void> TextToolCommand::ReadToolModules(StringView path) noexcept {
     for (usize index = 0; index < descriptor.ModuleCount(); ++index) {
         const ModuleDescriptor& module = descriptor.Module(index);
         if (module.type != DescriptorModuleType::Developer &&
-            module.type != DescriptorModuleType::Editor) {
+            module.type != DescriptorModuleType::Editor &&
+            module.type != DescriptorModuleType::UncookedOnly) {
             continue;
         }
 

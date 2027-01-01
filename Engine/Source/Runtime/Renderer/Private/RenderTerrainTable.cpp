@@ -302,7 +302,8 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
 }
 
 void RenderTerrainTable::SyncGpuRow(Row& row, GpuScene& gpuScene) noexcept {
-    const GpuSceneExternalEntry entry = TerrainGpuEntry(row.desc);
+    GpuSceneExternalEntry entry = TerrainGpuEntry(row.desc);
+    entry.worldOffsetExtent = row.worldOffsetExtent;
     if (row.gpuRow != NoTerrainGpuRow) {
         auto updated = gpuScene.UpdateExternalRow(row.gpuRow, entry);
         if (!updated && !row.gpuDirty) {
@@ -500,8 +501,46 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
     // 격자를 만들지 못했으면 다음 적용이 다시 만들고, 그때 칸이 바뀐다.
     changeCount_ += changed || lodGroupsDirty_ ? 1u : 0u;
+    worldOffsetsDirty_ = worldOffsetsDirty_ || changed;
     if (lodGroupsDirty_) {
         RebuildLodGroups();
+    }
+}
+
+void RenderTerrainTable::UpdateWorldOffsets(const RenderMaterialTable& materials,
+                                            GpuScene& gpuScene) noexcept {
+    if (!worldOffsetsDirty_) {
+        return;
+    }
+
+    worldOffsetsDirty_ = false;
+    for (Row& row : rows_) {
+        if (!row.alive) {
+            continue;
+        }
+
+        bool active = false;
+        bool bounded = true;
+        float extent = 0.0f;
+        for (const RenderMaterialId id : row.desc.materials) {
+            const RenderMaterial* const material = id.IsNull() ? nullptr : materials.Find(id);
+            if (material == nullptr || !material->traits.usesWpo) {
+                continue;
+            }
+
+            active = true;
+            bounded = bounded && material->maxWorldPositionOffset > 0.0f;
+            extent = math::Max(extent, material->maxWorldPositionOffset);
+        }
+
+        // 하나라도 끝을 모르면 자르지 않는다. 다른 머티리얼의 값으로 자르면 모양이 틀린다.
+        extent = bounded ? extent : 0.0f;
+        const bool changed = row.worldOffsetExtent != extent;
+        row.worldOffsetActive = active;
+        row.worldOffsetExtent = extent;
+        if (changed) {
+            SyncGpuRow(row, gpuScene);
+        }
     }
 }
 

@@ -51,11 +51,14 @@ enum class DescriptorModuleType : uint8 {
     Developer,
     Editor,
     ServerOnly,
-    ClientOnly
+    ClientOnly,
+    // 쿠킹 전 에셋에만 있는 형식·노드의 모듈이다(UE UncookedOnly). 에디터 데이터가 있는 타깃에만
+    // 들어간다.
+    UncookedOnly
 };
 
-inline constexpr StringView DescriptorModuleTypeNames[] = {"Runtime", "Developer", "Editor",
-                                                           "ServerOnly", "ClientOnly"};
+inline constexpr StringView DescriptorModuleTypeNames[] = {
+    "Runtime", "Developer", "Editor", "ServerOnly", "ClientOnly", "UncookedOnly"};
 
 // 게임 기능이 엔진 시작 때 자동으로 갈 상태다(C# GameFeatureState —
 // Docs/Design/ModularGameplay 5.1절).

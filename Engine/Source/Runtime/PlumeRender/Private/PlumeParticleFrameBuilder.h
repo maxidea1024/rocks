@@ -33,7 +33,7 @@ struct PlumeRuntimeSpriteRenderer;
 //
 // 수명: 장면 표현이 가지고 프레임마다 다시 쓴다(계획 목록 용량을 다시 쓴다). Add가 받은 입력은
 // Write까지 살아 있어야 한다. 스레드: 게임 lane 전용이다.
-class PlumeParticleFrameBuilder {
+class ROCKS_PLUMERENDER_API PlumeParticleFrameBuilder {
 public:
     explicit PlumeParticleFrameBuilder(Allocator& allocator) noexcept;
 

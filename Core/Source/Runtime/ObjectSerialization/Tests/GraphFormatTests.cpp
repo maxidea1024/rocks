@@ -100,7 +100,7 @@ bool Rejects(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types
 
 } // namespace
 
-// header: formatVersion이 3이 아니면 Unsupported(이전 형식은 읽지 않는다 — 하위호환 없음), 정의되지
+// header: formatVersion이 3·4가 아니면 Unsupported(그 이전 형식은 읽지 않는다), 정의되지
 // 않은 flags·NodeTable 없는 BaseOuter·NodeTable 없음(편의 복원)·nodeCount 0은 InvalidArgument,
 // nodeCount·externalCount 상한 초과는 CapacityExceeded, externalCount가 imports 수(여기서는 0)와
 // 다르면 InvalidArgument다.
@@ -131,7 +131,7 @@ TEST(GraphFormat_HeaderVersionFlagsAndCounts) {
             const Case cases[] = {
                 {test::graph::VersionOffset, 1, ErrorCode::Unsupported},
                 {test::graph::VersionOffset, 2, ErrorCode::Unsupported},
-                {test::graph::VersionOffset, 4, ErrorCode::Unsupported},
+                {test::graph::VersionOffset, 5, ErrorCode::Unsupported},
                 {test::graph::FlagsOffset, 4, ErrorCode::CorruptData},
                 {test::graph::FlagsOffset, 1 | 8, ErrorCode::CorruptData},
                 {test::graph::FlagsOffset, test::graph::BaseOuterFlag, ErrorCode::CorruptData},
@@ -148,6 +148,18 @@ TEST(GraphFormat_HeaderVersionFlagsAndCounts) {
                 test::graph::PatchU32(bytes, example.offset, example.value);
                 CHECK(Rejects(allocator, target, types, bytes.View(), example.error));
             }
+
+            // 묶음 배열이 든 그래프의 버전도 같은 내용으로 읽는다.
+            {
+                Array<uint8> packed(allocator);
+                REQUIRE(packed.TryAppend(valid.Value().View()));
+                test::graph::PatchU32(packed, test::graph::VersionOffset,
+                                      PackedObjectGraphFormatVersion);
+                CHECK(
+                    LoadObjectGraph(allocator, target, types, target.OwnerAccess(), packed.View()));
+            }
+
+            REQUIRE(target.Collect(target.OwnerAccess()));
 
             // NodeTable 없는 그래프는 복원 호출자가 노드 표를 줘야 한다(편의 복원은 거부).
             const test::graph::Node bare{CellType, 0, {}, record.Value().View()};

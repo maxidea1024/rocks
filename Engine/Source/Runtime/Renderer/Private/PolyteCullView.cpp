@@ -19,10 +19,6 @@ constexpr float PolyteMinPixelLimit = 0.01f;
 // 모든 cluster가 하드웨어 한계를 넘는 배율이다.
 constexpr float PolyteAlwaysHardwareScale = 1.0e20f;
 
-bool IsPolyteOrthographic(const PolyteCullCamera& camera) noexcept {
-    return camera.viewToClip[3][3] >= 1.0f;
-}
-
 void EncodePolyteMatrix(const shader::ShaderFloat4x4& matrix, shader::ShaderFloat4* rows) noexcept {
     for (usize row = 0; row < 4; ++row) {
         rows[row] =
@@ -53,6 +49,10 @@ shader::ShaderFloat4 EncodePolyteSizes(const PolyteCullCamera& camera) noexcept 
 
 } // namespace
 
+bool IsOrthographicPolyteCamera(const PolyteCullCamera& camera) noexcept {
+    return camera.viewToClip[3][3] >= 1.0f;
+}
+
 PolyteCullView MakePolyteCullView(const ViewConstants& constants,
                                   const shader::ShaderFloat3& forward, IntVec2 size) noexcept {
     PolyteCullView view;
@@ -79,9 +79,9 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
                           Span<shader::ShaderFloat4> out) noexcept {
     const PolyteCullCamera& current = view.current;
     const PolyteCullCamera& previous = view.previous;
-    const bool ortho = IsPolyteOrthographic(current);
+    const bool ortho = IsOrthographicPolyteCamera(current);
     const bool occlusion =
-        view.occlusion && previous.hzbMips != 0 && IsPolyteOrthographic(previous) == ortho;
+        view.occlusion && previous.hzbMips != 0 && IsOrthographicPolyteCamera(previous) == ortho;
     uint32 flags = ortho ? layout::PolyteViewOrtho : 0u;
     flags |= ortho && !view.nearClip ? layout::PolyteViewNoNearClip : 0u;
     flags |= occlusion ? layout::PolyteViewOcclusion : 0u;
@@ -99,7 +99,9 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
     out[layout::PolyteViewCameraHigh] = position(current.positionHigh, view.nearPlane);
     out[layout::PolyteViewCameraLow] = position(current.positionLow, lodScale);
     out[layout::PolyteViewPreviousCameraHigh] = position(previous.positionHigh, hardwareScale);
-    out[layout::PolyteViewPreviousCameraLow] = position(previous.positionLow, 0.0f);
+    out[layout::PolyteViewPreviousCameraLow] =
+        position(previous.positionLow,
+                 static_cast<float>(view.shadowMap * layout::PolyteViewMapScale + view.shadowMip));
     out[layout::PolyteViewForward] = position(view.forward, static_cast<float>(flags));
     out[layout::PolyteViewSizes] = EncodePolyteSizes(current);
     out[layout::PolyteViewPreviousSizes] = EncodePolyteSizes(previous);

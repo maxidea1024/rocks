@@ -98,7 +98,7 @@ namespace Rocks.Build.Cli
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", SdkExportCommand.VariantsOption, SdkExportCommand.EditorTargetOption, SdkExportCommand.ServerTargetOption, MetadataLayout.VerifySourcesOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
-                "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
+                "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "check", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
                 ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
@@ -278,14 +278,14 @@ namespace Rocks.Build.Cli
 
             var toolchain = knownToolchain ?? (android
                 ? await NativeToolchains.DiscoverAndroidAsync(androidAbi, androidApi, options.GetValueOrDefault("android-ndk"), cancellationToken)
-                : ios ? await NativeToolchains.DiscoverIosAsync(iosSimulator, options.GetValueOrDefault("compiler"), cancellationToken)
-                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken));
+                : ios ? await NativeToolchains.DiscoverIosAsync(iosSimulator, options.GetValueOrDefault("compiler"), cancellationToken, phases)
+                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken, phases));
             if (NativeToolchains.EnvironmentNotice(toolchain) is string notice)
             {
                 Console.WriteLine(notice);
             }
 
-            phases.Mark("prepare.toolchain");
+            phases.Mark("prepare.toolchain.other");
             // 옵션 값은 출력을 만들기 전에 확인하고, 미검증 실패는 아래 evidence를 시작한 뒤 FAIL로 남긴다(6.2절).
             bool requireVerified = ToolchainCheck.RequireVerified(options.GetValueOrDefault(ToolchainCheck.RequireVerifiedOption));
             if (!requireVerified && ToolchainCheck.Notice(toolchain) is string unverified)
@@ -803,6 +803,10 @@ namespace Rocks.Build.Cli
                             LinkTypes.SharedLibraryFileName(rules.Target.Name, hostModule.Name, toolchain.Platform, configuration))];
                     }
 
+                    // 하니스는 이 타깃이 만드는 프로그램의 시험만 등록한다(Docs/Design/BuildTargets 3.8절 BS8d7). 만드는데 파일이 없으면 시험이 실패한다.
+                    int harness = checks.FindIndex(check => check[0] == "native");
+                    checks[harness] = [.. checks[harness], .. TargetProgramArguments(rules, result.ModuleOutputs)];
+
                     // 시험 동반 타깃을 같은 구성·도구 체인·빌드 방식으로 빌드하고 그 실행 파일(동반 빌드 보고서의 모듈 출력)을 하니스에 넘긴다.
                     foreach ((string program, string programExecutable) in testPrograms)
                     {
@@ -942,7 +946,7 @@ namespace Rocks.Build.Cli
 
         internal static Dictionary<string, string> Parse(string[] args)
         {
-            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
+            var allowed = new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "destination", "sdk", "project", "platform", "android-abi", "android-api", "android-ndk", "adb", .. IosOptions, "library", "store", "mirror", "offline", "check", MetadataLayout.VerifySourcesOption, PlanOnlyOption, PublicHeaderChecks.Option, .. BuildModeOptions, "windows-sdk", RequireVerifiedToolchainOption, .. UnityProfileCommand.Options, .. ProjectFilesCommand.Options, .. SdkCommands.Options, .. SdkExportCommand.Options, .. NewProjectCommand.Options, .. SparksCommand.Options, SingleFileCommand.Option], StringComparer.Ordinal);
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < args.Length; index += 2)
             {
@@ -984,6 +988,24 @@ namespace Rocks.Build.Cli
             }
 
             return programs;
+        }
+
+        // 하니스(Rocks.ToolTests native)에 넘기는, 이 타깃이 시험 실행 파일 말고 만드는 실행 파일 목록이다(Docs/Design/BuildTargets 3.8절
+        // BS8d7). 타깃이 모듈 목록에 직접 적은 실행 파일만 센다. 시험 동반 타깃의 프로그램은 빌드한 뒤 --program으로 더한다.
+        internal static IReadOnlyList<string> TargetProgramArguments(LoadedRules rules, IReadOnlyDictionary<string, string> moduleOutputs)
+        {
+            var arguments = new List<string> { "--target-programs" };
+            foreach (string name in rules.Target.Modules)
+            {
+                NativeModuleInput? module = rules.Modules.FirstOrDefault(value => string.Equals(value.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (module is { Kind: NativeModuleKind.Executable } &&
+                    !string.Equals(module.Name, rules.Target.TestExecutable, StringComparison.OrdinalIgnoreCase))
+                {
+                    arguments.AddRange(["--program", module.Name + "=" + moduleOutputs[module.Name]]);
+                }
+            }
+
+            return arguments;
         }
 
         // 따로 빌드하는 타깃(시험 동반 타깃 BS8d6·선행 타깃 3.11절)의 출력 디렉터리다. 기본은 그 타깃의 기본 출력이고, 주 명령에 --output을

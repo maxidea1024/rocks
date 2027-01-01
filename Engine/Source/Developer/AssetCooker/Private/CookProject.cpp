@@ -366,6 +366,8 @@ struct ArtifactStageInputs {
     const AssetIndex* index = nullptr;
     // 단계 안의 병렬 실행이다(CookArtifactRequest::scheduler).
     WorkerScheduler* scheduler = nullptr;
+    // 단계가 띄우는 워커 프로세스 수다(CookArtifactRequest::workerProcesses).
+    uint32 workerProcesses = 0;
     // 부분 쿠킹의 병합 대상(이전 매니페스트)과 지운 에셋(AssetId 오름차순)이다. 쿠킹 패키지 목록에
     // 이전 항목을 더하는 데 쓴다(전체 쿠킹은 null·빈다).
     const CookedManifest* merge = nullptr;
@@ -490,6 +492,7 @@ Result<void> RunArtifactStages(Allocator& allocator, const ArtifactStageInputs& 
     artifactRequest.editorPackages = request.editorPackages;
     artifactRequest.index = request.index;
     artifactRequest.scheduler = request.scheduler;
+    artifactRequest.workerProcesses = request.workerProcesses;
     ArtifactStageSink sink(allocator, publisher, artifactRequest, *stage, result);
     Result<void> ran = Result<void>::Success();
     {
@@ -688,6 +691,7 @@ ArtifactStageInputs StageInputsOf(const CookProjectRequest& request) noexcept {
     inputs.editorPackages = request.packages;
     inputs.index = request.index;
     inputs.scheduler = request.scheduler;
+    inputs.workerProcesses = request.workerProcesses;
     return inputs;
 }
 

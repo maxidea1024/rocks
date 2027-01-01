@@ -6,6 +6,8 @@
 #include <PolyteBuild/PolyteCut.h>
 
 #include "PolyteAreaKeeping.h"
+#include "PolyteAttachedRoots.h"
+#include "PolyteClusterAppend.h"
 #include "PolyteMergedReduction.h"
 #include "PolyteWorkMesh.h"
 
@@ -40,9 +42,10 @@ struct Reduced {
     float error = 0.0f;
 };
 
+// target까지 한 번 줄인다. removeSmallParts면 떨어진 작은 조각을 먼저 없앤다.
 Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
                           Span<const uint8> flags, uint32 target, float maxError,
-                          Reduced& out) noexcept {
+                          bool removeSmallParts, Reduced& out) noexcept {
     out.positions.Clear();
     out.attributes.Clear();
     out.indices.Clear();
@@ -67,8 +70,8 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     input.targetTriangles = target;
     input.maxError = maxError;
     input.mode = MeshSimplifyMode::CrossSeams;
-    // 잎사귀 카드처럼 떨어진 조각은 접어서는 줄지 않는다.
-    input.removeSmallParts = true;
+    input.removeSmallParts = removeSmallParts;
+    input.keepLargestPart = removeSmallParts;
     auto reduced = SimplifyMesh(input);
     if (!reduced) {
         return Result<void>::Failure(reduced.Error());
@@ -78,22 +81,49 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     return out.indices.TryResize(static_cast<usize>(reduced.Value().triangleCount) * 3);
 }
 
+// target까지 줄인다. 떨어진 조각은 크기의 한도를 키워 가며 없애므로, 잎사귀 카드처럼 크기가 비슷한
+// 조각이 많으면 한도 하나에서 거의 모두 없어진다. 이때는 조각을 하나씩 접어 목표에서 멈춘다.
+Result<void> SimplifyTo(const WorkMesh& work, const ReductionWeights& weights,
+                        Span<const uint8> flags, uint32 target, float maxError,
+                        Reduced& out) noexcept {
+    if (auto done = SimplifyOnce(work, weights, flags, target, maxError, true, out); !done) {
+        return done;
+    }
+
+    const usize kept = out.indices.Size() / 3;
+    if (target >= work.TriangleCount() || kept >= target / 2) {
+        return Result<void>::Success();
+    }
+
+    Reduced folded(out.positions.GetAllocator());
+    if (auto done = SimplifyOnce(work, weights, flags, target, maxError, false, folded); !done) {
+        return done;
+    }
+
+    const usize triangles = folded.indices.Size() / 3;
+    if (triangles > kept && triangles <= target) {
+        out = Move(folded);
+    }
+
+    return Result<void>::Success();
+}
+
 // 두 목표를 모두 채울 때까지 줄인다.
 Result<void> SimplifyWithFlags(const WorkMesh& work, const ReductionWeights& weights,
                                Span<const uint8> flags, const Targets& targets,
                                Reduced& out) noexcept {
     const uint32 minimum = math::Min(targets.triangles, ErrorModeMinTriangles);
     const bool byError = targets.error > 0.0f && minimum < work.TriangleCount();
-    if (auto done = SimplifyOnce(work, weights, flags, byError ? minimum : work.TriangleCount(),
-                                 byError ? targets.error : NumericLimits<float>::Max(), out);
+    if (auto done = SimplifyTo(work, weights, flags, byError ? minimum : work.TriangleCount(),
+                               byError ? targets.error : NumericLimits<float>::Max(), out);
         !done) {
         return done;
     }
 
     return out.indices.Size() / 3 <= targets.triangles
                ? Result<void>::Success()
-               : SimplifyOnce(work, weights, flags, targets.triangles, NumericLimits<float>::Max(),
-                              out);
+               : SimplifyTo(work, weights, flags, targets.triangles, NumericLimits<float>::Max(),
+                            out);
 }
 
 // 두 목표를 채우되, 많이 나빠지지 않으면 UV 이음매를 지킨다(2.2절).
@@ -184,6 +214,65 @@ Result<void> WriteSections(const WorkMesh& work, uint32 sectionCount, const Redu
     return Result<void>::Success();
 }
 
+// 절단면의 cluster를 메시 하나로 합친다. 붙임의 것은 놓인 자리로 옮긴다.
+Result<void> MergeCut(const PolyteDag& dag, const PolyteCut& cut, Allocator& scratch,
+                      WorkMesh& work) noexcept {
+    if (dag.attachments.IsEmpty()) {
+        return MergePolyteClusters(dag.set, cut.clusters.View(), {}, work);
+    }
+
+    PolyteClusterSet set(scratch);
+    set.format = dag.set.format;
+    Array<uint32> clusters(scratch);
+    for (usize index = 0; index < cut.clusters.Size(); ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[cut.clusters[index]];
+        const uint32 number = cut.attachments[index];
+        const auto appended =
+            number == PolyteNoAttachment
+                ? AppendCluster(dag.set, cluster, set)
+                : AppendPlacedCluster(dag.set, cluster, dag.attachments[number],
+                                      Placement(dag.attachments[number].transform), set);
+        if (!appended || !clusters.TryPushBack(static_cast<uint32>(index))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return MergePolyteClusters(set, clusters.View(), {}, work);
+}
+
+uint32 CountSections(const WorkMesh& work) noexcept {
+    uint32 count = 0;
+    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
+        count = math::Max(count, work.Section(vertex) + 1);
+    }
+
+    return count;
+}
+
+Result<void> Expand(const PolyteDag& dag, const PolyteCutTarget& target, Allocator& scratch,
+                    PolyteFallbackMesh& out) noexcept {
+    out.format = dag.set.format;
+    PolyteCut cut(scratch);
+    if (auto found = FindPolyteCut(dag, target, cut); !found) {
+        return found;
+    }
+
+    WorkMesh work(scratch);
+    if (auto merged = MergeCut(dag, cut, scratch, work); !merged) {
+        return merged;
+    }
+
+    out.error = cut.error;
+    Reduced all(scratch);
+    if (!all.positions.TryAppend(work.positions.View()) ||
+        !all.attributes.TryAppend(work.attributes.View()) ||
+        !all.indices.TryAppend(work.indices.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return WriteSections(work, CountSections(work), all, scratch, out);
+}
+
 Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings, Allocator& scratch,
                    PolyteFallbackMesh& out) noexcept {
     out.format = dag.set.format;
@@ -200,7 +289,7 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
     }
 
     WorkMesh work(scratch);
-    if (auto merged = MergePolyteClusters(dag.set, cut.clusters.View(), {}, work); !merged) {
+    if (auto merged = MergeCut(dag, cut, scratch, work); !merged) {
         return merged;
     }
 
@@ -208,11 +297,7 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
         return Result<void>::Success();
     }
 
-    uint32 sectionCount = 0;
-    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
-        sectionCount = math::Max(sectionCount, work.Section(vertex) + 1);
-    }
-
+    const uint32 sectionCount = CountSections(work);
     Reduced reduced(scratch);
     const ReductionWeights weights = ChooseReductionWeights(work, settings.lerpUvs);
     if (auto done = SimplifyToTargets(work, weights, targets, scratch, reduced); !done) {
@@ -238,12 +323,35 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
     return WriteSections(work, sectionCount, reduced, scratch, out);
 }
 
+// settings가 있으면 줄이고 target이 있으면 펼치기만 한다.
 struct Job {
     const PolyteDag* dag = nullptr;
     const PolyteFallbackSettings* settings = nullptr;
+    const PolyteCutTarget* target = nullptr;
+    Allocator* scratch = nullptr;
     PolyteFallbackMesh* out = nullptr;
     Result<void> status = Result<void>::Success();
 };
+
+// job을 정해진 부동소수점 환경에서 하고, 성공하면 out을 바꾼다.
+Result<void> RunJob(Job& job, PolyteFallbackMesh& out) noexcept {
+    PolyteFallbackMesh result(out.positions.GetAllocator());
+    job.out = &result;
+    platform::RunWithDeterministicFloatingPoint(
+        [](void* context) noexcept {
+            auto& run = *static_cast<Job*>(context);
+            Allocator& scratch =
+                run.scratch != nullptr ? *run.scratch : run.out->positions.GetAllocator();
+            run.status = run.settings != nullptr ? Build(*run.dag, *run.settings, scratch, *run.out)
+                                                 : Expand(*run.dag, *run.target, scratch, *run.out);
+        },
+        &job);
+    if (job.status) {
+        out = Move(result);
+    }
+
+    return Move(job.status);
+}
 
 } // namespace polyte_fallback
 
@@ -251,26 +359,20 @@ struct Job {
 
 Result<void> BuildPolyteFallback(const PolyteDag& dag, const PolyteFallbackSettings& settings,
                                  PolyteFallbackMesh& out) noexcept {
-    Allocator& allocator = out.positions.GetAllocator();
-    PolyteFallbackMesh result(allocator);
     polyte_fallback::Job job;
     job.dag = &dag;
     job.settings = &settings;
-    job.out = &result;
-    platform::RunWithDeterministicFloatingPoint(
-        [](void* context) noexcept {
-            auto& build = *static_cast<polyte_fallback::Job*>(context);
-            Allocator& scratch = build.settings->scratch != nullptr
-                                     ? *build.settings->scratch
-                                     : build.out->positions.GetAllocator();
-            build.status = polyte_fallback::Build(*build.dag, *build.settings, scratch, *build.out);
-        },
-        &job);
-    if (job.status) {
-        out = Move(result);
-    }
+    job.scratch = settings.scratch;
+    return polyte_fallback::RunJob(job, out);
+}
 
-    return job.status ? Result<void>::Success() : Result<void>::Failure(job.status.Error());
+Result<void> ExpandPolyteMesh(const PolyteDag& dag, const PolyteCutTarget& target,
+                              Allocator* scratch, PolyteFallbackMesh& out) noexcept {
+    polyte_fallback::Job job;
+    job.dag = &dag;
+    job.target = &target;
+    job.scratch = scratch;
+    return polyte_fallback::RunJob(job, out);
 }
 
 } // namespace rocks

@@ -92,6 +92,7 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverdraw = 11u;
 // 화면을 칸으로 나눈다. 첫 칸은 원래 화면이고, 그 뒤의 칸 n은 종류 n이다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverview = 12u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeFallback = 13u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeAssemblyParts = 14u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewColumns = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewRows = 3u;
 

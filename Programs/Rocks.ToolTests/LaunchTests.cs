@@ -8,8 +8,8 @@ namespace Rocks.ToolTests;
 
 /// <summary>
 /// 공통 실행 계층(Launch, Docs/Design/CrashHandlingAndLaunch.ko.md LC3)의 자식 프로세스 시험이다. 시험 실행 파일(Programs/LaunchTests:
-/// LaunchProbe·LaunchWindowedProbe·LaunchEmbeddedHost)은 native 시험 실행 파일 옆에 있다. 유니코드 인자, 정상 시작·종료(도우미가
-/// 남지 않음), 명령줄 캡처 실패(초기화 실패), 종료 코드, 정적 소멸 한 번, 크래시 메타데이터의 빌드 식별·인자 수, Windows GUI
+/// LaunchProbe·LaunchWindowedProbe·LaunchEmbeddedHost)은 native 시험 실행 파일 옆에 있다. 그 프로그램을 만들지 않는 시험 타깃(EditorTests)에서는
+/// 등록하지 않는다(BuildTargets 3.8절 BS8d7). 유니코드 인자, 정상 시작·종료(도우미가 남지 않음), 명령줄 캡처 실패(초기화 실패), 종료 코드, 정적 소멸 한 번, 크래시 메타데이터의 빌드 식별·인자 수, Windows GUI
 /// subsystem, 내장 호스트를 단언한다. 자식마다 제한 시간을 둔다.
 /// </summary>
 internal static partial class LaunchTests
@@ -55,6 +55,12 @@ internal static partial class LaunchTests
 
     private const string StaticTeardownLine = "LAUNCH STATIC TEARDOWN";
 
+    private const string ConsoleProgram = "LaunchProbe";
+
+    private const string WindowedProgram = "LaunchWindowedProbe";
+
+    private const string EmbeddedProgram = "LaunchEmbeddedHost";
+
     [GeneratedRegex(@"LAUNCH ARG (\d+) ([0-9a-f]*)")]
     private static partial Regex ArgumentLine();
 
@@ -69,8 +75,35 @@ internal static partial class LaunchTests
 
     private sealed record LaunchResult(int ExitCode, string StdErr, bool HelperExitedWithParent);
 
+    /// <summary>
+    /// 이 하니스가 Launch 시험을 등록하는지다. 시험 타깃의 프로그램 목록을 받았는데(<c>--target-programs</c>) Launch 시험 프로그램이 하나도
+    /// 없으면 거짓이다. 일부만 있으면 타깃 구성 오류라 <see cref="ArgumentException"/>이다(Modular에는 내장 진입 프로그램이 없다).
+    /// </summary>
+    internal static bool HasPrograms(Options options)
+    {
+        if (!options.TargetPrograms)
+        {
+            return true;
+        }
+
+        string[] expected = options.Modular ? [ConsoleProgram, WindowedProgram] : [ConsoleProgram, WindowedProgram, EmbeddedProgram];
+        string[] missing = [.. expected.Where(name => !options.Programs.ContainsKey(name))];
+        if (missing.Length != 0 && missing.Length != expected.Length)
+        {
+            throw new ArgumentException("The test target builds only some of the Launch test programs; missing: " + string.Join(", ", missing));
+        }
+
+        return missing.Length == 0;
+    }
+
     public static void Register(TestSuite suite, Options options, IReadOnlyDictionary<string, string?> environment)
     {
+        if (!HasPrograms(options))
+        {
+            Console.WriteLine("Native.Launch.*: not registered; the test target does not build the Launch test programs.");
+            return;
+        }
+
         string directory = Path.GetDirectoryName(Path.GetFullPath(options.Required("native-executable")))!;
         bool windows = OperatingSystem.IsWindows();
         // 덤프·도우미는 Windows에서만, Asan 구성은 빼고 기대한다(설계 13.2절). Asan의 하드웨어 예외는 ASan이 보고한 뒤 death
@@ -101,9 +134,9 @@ internal static partial class LaunchTests
 
         // 넘겨받은 실행 파일(Modular 시험 동반 타깃 — Docs/Design/BuildTargets 3.8절 BS8d6)이 먼저이고, 없으면 시험 실행 파일 옆이다.
         string Program(string name) => options.Programs.TryGetValue(name, out string? path) ? path : Path.Combine(directory, name + (windows ? ".exe" : ""));
-        string console = Program("LaunchProbe");
-        string windowed = Program("LaunchWindowedProbe");
-        string embedded = Program("LaunchEmbeddedHost");
+        string console = Program(ConsoleProgram);
+        string windowed = Program(WindowedProgram);
+        string embedded = Program(EmbeddedProgram);
 
         // 자식을 띄우고 stderr를 줄 단위로 읽는다. 도우미 pid 줄을 읽는 순간 Process 객체를 잡아(pid 재사용 방지) 부모가 끝난 직후
         // 도우미가 이미 끝났는지 본다(정상 종료는 도우미를 먼저 끝낸다).

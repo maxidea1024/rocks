@@ -19,14 +19,22 @@ enum class FlattenProblemKind : uint8 {
     // 경계 입력 하나에 간선이 둘 이상 들어온다(평탄화는 입력 핀마다 간선 하나를 가정한다).
     MultipleEdges,
     // 중첩이 문서 그래프 수를 넘는다(GI16이 순환을 막으므로 손상 문서다).
-    TooDeep
+    TooDeep,
+    // 접힌 노드와 재경유만으로 된 고리다. 값을 만드는 노드가 없어 펼치면 연결이 사라진다. 값을
+    // 만드는 노드가 있는 고리는 문제가 아니다. 펼친 그래프에 고리로 남아 컴파일러가 진단한다.
+    Loop
 };
 
 struct FlattenProblem {
     FlattenProblemKind kind = FlattenProblemKind::None;
-    // 문제의 접힌 노드다.
+    // 문제의 접힌 노드다. Loop에서는 고리 위의 접힌 노드나 재경유이고, 노드마다 문제 하나다.
     Guid node{};
+    // 그 노드가 있는 그래프다.
+    Guid graph{};
 };
+
+// 사용자에게 보일 문구(영어)다. None은 빈 글이다.
+ROCKS_NODEGRAPH_API StringView FlattenProblemMessage(FlattenProblemKind kind) noexcept;
 
 // 하위 그래프에서 옮긴 노드와 그 원래 그래프다(진단 위치 — 편집기가 하위 그래프 안 노드를 찾는다).
 struct FlattenedNodeOwner {
@@ -39,12 +47,13 @@ struct FlattenedNodeOwner {
 // 더한다) 경계(Graph.Input·Graph.Output)를 지나는 간선을 다시 잇는다(중첩도 같은 반복이 만난다).
 // 연결 없는 경계 핀의 기본값(접힌 노드 입력·Graph.Output 입력의 inputDefaults)은 받는 쪽 입력의
 // 기본값이 된다. 하위 그래프를 찾지 못한 접힌 노드는 그대로 둔다(번역이 모르는 노드로 진단한다).
-// 비활성·간선 여럿·깊이 초과는 problem에 남기고 그 자리에서 멈춘다(false — out은 쓰다 만 것). 접힌
-// 노드가 없으면 out을 쓰지 않고 false다. 오류: 할당 실패.
+// 문제가 있으면 problems에 모두 담고(앞 내용은 지운다) false다. 바깥 그래프부터 노드 순서이며, 이때
+// out과 owners는 쓰지 않는다. 접힌 노드가 없으면 out을 쓰지 않고 false다. 오류: 할당 실패.
+// 예: if (problems.IsEmpty() && flattened.Value()) { graph = &out; }
 ROCKS_NODEGRAPH_API Result<bool> FlattenCollapsedGraphs(const GraphDocument& document,
                                                         const Graph& main, NamePool& names,
                                                         Graph& out,
                                                         Array<FlattenedNodeOwner>& owners,
-                                                        FlattenProblem& problem) noexcept;
+                                                        Array<FlattenProblem>& problems) noexcept;
 
 } // namespace rocks::nodegraph

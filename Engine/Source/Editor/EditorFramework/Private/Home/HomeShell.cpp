@@ -8,6 +8,7 @@
 #include "../Shell/ProjectsWindow.h"
 #include "../Shell/ShellBoot.h"
 #include "../Shell/ShellExit.h"
+#include "../Shell/ShellOutputFolder.h"
 #include "../Shell/ShellProjectSwitch.h"
 #include "../Shell/ShellSelfTestProject.h"
 
@@ -51,7 +52,7 @@ constexpr TextLiteral HomeTitleText = Loc("Shell.Home.Title", "Rocks Strata {Ver
 
 // 홈 self-test 최근 목록이다: 없는 기술자 다음 있는 self-test 기술자(맨 앞 = 있는 것)다.
 bool PrepareHomeSelfTestRecent(Allocator& allocator, RecentProjects& recent) noexcept {
-    auto loaded = recent.Load(SelfTestRecentDirectory);
+    auto loaded = recent.Load(SelfTestRecentFolder());
     if (!loaded) {
         Log::Error(LogEditorFramework, "The home self-test recent list could not be read ({Error})",
                    ErrorCodeName(loaded.Error()));
@@ -60,9 +61,9 @@ bool PrepareHomeSelfTestRecent(Allocator& allocator, RecentProjects& recent) noe
 
     String existing(allocator);
     String missing(allocator);
-    if (!ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectDirectory,
+    if (!ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestProjectFolder(),
                                                 SelfTestProjectName, existing) ||
-        !ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectDirectory,
+        !ShellProjectSwitch::MakeDescriptorPath(allocator, SelfTestMissingProjectFolder(),
                                                 SelfTestMissingProjectName, missing)) {
         Log::Error(LogEditorFramework, "The home self-test project paths could not be made");
         return false;

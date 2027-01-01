@@ -27,7 +27,7 @@ inline constexpr uint32 MaxLevelObjects = 1u << 20;
 inline constexpr uint32 MaxLevelTotalFields = 1u << 24;
 inline constexpr uint32 MaxLevelTotalElements = 1u << 26;
 inline constexpr usize MaxLevelBodyBytes = usize{1} << 30;
-inline constexpr usize MaxLevelValueBytes = usize{64} * 1024 * 1024;
+inline constexpr usize MaxLevelValueBytes = usize{256} * 1024 * 1024;
 
 // 레벨 본문의 graph 한도다. 외부 참조는 0이다(본문은 에셋 객체를 강한 참조로 가리키지 않는다 —
 // 2.3절). 작업량은 graph 기본 식 8 × (필드 + 원소 + byte)다.
@@ -93,6 +93,9 @@ struct LevelBodyEncodeResult {
 // PerPlatformFloat 같은 값을 그 프로파일의 값으로 쓴다. 비면(편집 저장·Tryout) 그대로 쓴다. Editor
 // 구성에 주면 InvalidArgument다.
 //
+// packStructArrays: WorldBodyEncodeOptions::packStructArrays다. 저장된 본문을 제자리에서 고칠 때만
+// 끈다(문구 재발급 — 원본과 같은 형식으로 써야 바뀐 값이 있는지를 byte로 알 수 있다).
+//
 // 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
 // Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 편입한
 // Level에 spawnedActors가 있는데 references가 null InvalidArgument(계약 위반 — 펼친 노드 weak가 행
@@ -101,8 +104,8 @@ ROCKS_LEVELASSETS_API Result<void>
 EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,
                 LevelBodyEncodeResult& out, WorldBodyRewrite rewrite = {},
-                Array<LevelExpandedReference>* references = nullptr,
-                StringView profileId = {}) noexcept;
+                Array<LevelExpandedReference>* references = nullptr, StringView profileId = {},
+                bool packStructArrays = true) noexcept;
 
 // 레벨 한도(MakeLevelGraphLimits)와 로그 이름으로 BeginWorldBody를 부른다(options.limits·label은
 // 덮어쓴다). 오류는 BeginWorldBody와 같다.

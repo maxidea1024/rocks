@@ -23,6 +23,10 @@ bool IsEditorMeshPass(MeshPass pass) noexcept {
            pass == MeshPass::EditorSelection;
 }
 
+bool IsVirtualShadowPass(MeshPass pass) noexcept {
+    return pass == MeshPass::VirtualShadowDepth || pass == MeshPass::VirtualShadowMaterial;
+}
+
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
     return pass == MeshPass::EditorSelection ? RendererEditorSelectionFormat
                                              : RendererHitProxyFormat;
@@ -169,6 +173,10 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     } else if (desc.pass == MeshPass::ShadowMaterial) {
         state.colorTargetCount = 0;
         state.depthStencil = ShadowDepthState();
+    } else if (IsVirtualShadowPass(desc.pass)) {
+        // 가상 그림자의 풀: 붙인 대상이 없고 PS가 풀에 직접 쓴다.
+        state.colorTargetCount = 0;
+        state.depthStencil = graphics::DepthStencilState{};
     } else if (desc.pass == MeshPass::VoxelMaterial) {
         // 재질 voxel화 slice(36.4b절 VC4a): RGBA16Float 셋 가산(겹친 조각 합 — 모으기가
         // 덮음으로 나눈다), 깊이 없음.
@@ -215,22 +223,23 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         state.depthStencil = DepthReadWrite();
     }
 
-    state.depthFormat = desc.pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
-                        : desc.pass == MeshPass::Distortion ||
-                                desc.pass == MeshPass::VoxelMaterial ||
-                                desc.pass == MeshPass::TranslucencyVolumeMark ||
-                                desc.pass == MeshPass::TranslucentShadowDepth ||
-                                desc.pass == MeshPass::RuntimeVirtualTexture ||
-                                (desc.pass == MeshPass::Translucent && desc.withoutDepth)
-                            ? graphics::PixelFormat::Unknown
-                            : desc.sceneDepthFormat;
+    state.depthFormat =
+        desc.pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
+        : desc.pass == MeshPass::Distortion || desc.pass == MeshPass::VoxelMaterial ||
+                desc.pass == MeshPass::TranslucencyVolumeMark ||
+                desc.pass == MeshPass::TranslucentShadowDepth ||
+                desc.pass == MeshPass::RuntimeVirtualTexture || IsVirtualShadowPass(desc.pass) ||
+                (desc.pass == MeshPass::Translucent && desc.withoutDepth)
+            ? graphics::PixelFormat::Unknown
+            : desc.sceneDepthFormat;
     state.sampleCount =
         desc.pass == MeshPass::ShadowMaterial || desc.pass == MeshPass::VoxelMaterial ||
                 desc.pass == MeshPass::TranslucencyVolumeMark ||
                 desc.pass == MeshPass::TranslucentShadowDepth ||
                 desc.pass == MeshPass::CustomDepth || desc.pass == MeshPass::TranslucentVelocity ||
                 desc.pass == MeshPass::RadiaCardCapture || desc.pass == MeshPass::RadiaFrontLayer ||
-                desc.pass == MeshPass::RuntimeVirtualTexture || IsEditorMeshPass(desc.pass)
+                desc.pass == MeshPass::RuntimeVirtualTexture || IsVirtualShadowPass(desc.pass) ||
+                IsEditorMeshPass(desc.pass)
             ? 1u
             : desc.viewSamples;
     // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
@@ -241,7 +250,9 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     }
 
     state.drawConstantBytes = sizeof(MeshDrawConstants);
-    state.bindings = MeshPassBindingNames();
+    state.bindings = desc.pass == MeshPass::ShadowMaterial || IsVirtualShadowPass(desc.pass)
+                         ? ShadowMaterialBindingNames()
+                         : MeshPassBindingNames();
     if (desc.pass == MeshPass::TranslucencyVolumeMark) {
         state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
         state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;
@@ -252,7 +263,7 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
 
 bool MaterialPassReadsViewSamples(MeshPass pass) noexcept {
     return pass != MeshPass::ShadowMaterial && pass != MeshPass::VoxelMaterial &&
-           pass != MeshPass::TranslucentShadowDepth;
+           pass != MeshPass::TranslucentShadowDepth && !IsVirtualShadowPass(pass);
 }
 
 } // namespace rocks::render

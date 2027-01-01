@@ -7,6 +7,7 @@
 #include "/Engine/Private/Polyte/PolyteBrickQuad.rsh"
 #include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolyteListItem.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 struct PolyteListBrickVaryings {
@@ -26,12 +27,21 @@ struct PolyteListBrick {
     PolyteListBrickVaryings varyings;
 };
 
-// toClip은 이 pass가 그리는 translated world → clip 행렬이고 projection은 그 투영이다.
-PolyteListBrick LoadPolyteListBrick(uint vertexId, uint instanceId, float4x4 toClip,
-                                    PolyteBrickProjection projection) {
-    const uint3 control = PolyteListDraw.polyteListDrawControl.xyz;
-    const uint first = polyteBinStateRead.Load((control.x * PolyteBinStateWords + PolyteBinStateStart) * 4u);
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster(polyteBinStateRead.Load((first + instanceId) * 4u));
+// brick을 놓을 화면이다.
+struct PolyteListBrickView {
+    float3 cameraHigh;
+    float3 cameraLow;
+    // cameraHigh + cameraLow에서 잰 위치 → clip이다.
+    float4x4 toClip;
+    PolyteBrickProjection projection;
+    // 픽셀 하나의 ndc 크기다.
+    float2 pixel;
+};
+
+// visible은 보이는 목록의 자리다(PolyteListVisible).
+PolyteListBrick LoadPolyteListBrickAt(uint visible, uint vertexId, PolyteListBrickView view) {
+    const PolyteBrickProjection projection = view.projection;
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = vertexId / PolyteBrickDrawVertices;
     PolyteListBrick result = (PolyteListBrick)0;
@@ -40,22 +50,35 @@ PolyteListBrick LoadPolyteListBrick(uint vertexId, uint instanceId, float4x4 toC
         const uint state = PolyteSectionState(draw.row, section);
         const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
         const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
-        const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+        const PolytePose pose =
+            LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
         const PolyteBrickPlacement placement = LoadPolyteBrickPlacement(
-            polytePages, polyteSkin, cluster, brick, index, voxels.size, draw.row, pose.current, false);
+            polytePages, polyteSkin, cluster, brick, index, voxels.size, draw.row, pose, false);
         const PolyteTransform transform =
             MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
-                                cameraPositionHigh, cameraPositionLow, toClip);
+                                view.cameraHigh, view.cameraLow, view.toClip);
         result.frame = ProjectPolyteBrick(placement, transform, projection);
         const PolyteBrickBounds bounds = BoundPolyteBrick(brick, result.frame, projection);
         result.visible = result.frame.isSolid && (state & PolyteSectionHidden) == 0u;
         result.nearest = bounds.nearest;
         result.varyings.brick = PackPolyteBrick(result.frame, brick, voxels.hasCoverage, index);
         result.varyings.source = uint4(draw.place, draw.row, section, state);
-        result.varyings.ndc = PolyteBrickQuadCorner(bounds, 2.0 / float2(control.yz), vertexId);
+        result.varyings.ndc = PolyteBrickQuadCorner(bounds, view.pixel, vertexId);
     }
 
     return result;
+}
+
+// 화면의 카메라로 그린다. toClip은 이 pass가 그리는 translated world → clip 행렬이고 projection은 그 투영이다.
+PolyteListBrick LoadPolyteListBrick(uint vertexId, uint instanceId, float4x4 toClip,
+                                    PolyteBrickProjection projection) {
+    PolyteListBrickView view;
+    view.cameraHigh = cameraPositionHigh;
+    view.cameraLow = cameraPositionLow;
+    view.toClip = toClip;
+    view.projection = projection;
+    view.pixel = 2.0 / float2(PolyteListDraw.polyteListDrawControl.yz);
+    return LoadPolyteListBrickAt(PolyteListVisible(instanceId), vertexId, view);
 }
 
 // 가림의 잡음은 움직이지 않는다: 그림자는 여러 프레임 남고, 집기와 선택은 프레임을 섞지 않는다.

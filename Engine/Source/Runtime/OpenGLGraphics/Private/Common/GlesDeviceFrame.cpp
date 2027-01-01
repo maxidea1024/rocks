@@ -496,7 +496,8 @@ void GlesDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle handle
     const TextureRecord* record = textures_.Find(handle.slot);
     const bool substitute = record == nullptr || record->writable;
     nullTextureBindings_ += substitute ? 1 : 0;
-    boundTextures_[stageIndex][slot] = substitute ? white_.slot : handle.slot;
+    // 대신 묶을 것은 그리기 때 고른다(BoundTexture).
+    boundTextures_[stageIndex][slot] = substitute ? SlotHandle{} : handle.slot;
 }
 
 void GlesDevice::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
@@ -505,7 +506,7 @@ void GlesDevice::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
         return;
     }
 
-    // 기록 시작 때와 같은 빈 칸이다(그리기 때 흰 텍스처로 풀고 세지 않는다).
+    // 기록 시작 때와 같은 빈 칸이다(그리기 때 대체 텍스처로 풀고 세지 않는다).
     boundTextures_[stageIndex][slot] = {};
 }
 

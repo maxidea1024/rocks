@@ -9,7 +9,6 @@
 #include <Material/MaterialPreviewSettings.h>
 #include <Material/ParameterCollection.h>
 #include <MaterialSchema/MaterialArtifact.h>
-#include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
@@ -55,7 +54,7 @@ public:
 #endif
           usage(allocator), parameterCollections(allocator), referencedTextures(allocator),
           referencedSparseVolumeTextures(allocator), referencedVirtualTextures(allocator),
-          renderTracePhysicalMaterials(allocator), virtualizedGeometryOverride(allocator),
+          referencedPhysicalMaterials(allocator), virtualizedGeometryOverride(allocator),
           parameters(allocator), artifacts(allocator), formatArtifacts(allocator) {
     }
 
@@ -104,9 +103,10 @@ public:
     // 셰이더 키에 들어가지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Physical Material", DisplayName = "Phys Material Mask")
     ObjectRef<PhysicalMaterialMask> physicalMaterialMask;
-    // TODO(MPQ-PhysicalMaterial): UE RenderTracePhysicalMaterialOutputs다. RenderTrace 출력 노드와
-    // 함께 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::MaterialAssetReference> renderTracePhysicalMaterials;
+    // 그래프와 그 함수·레이어 닫힘이 참조하는 물리 재질 테이블이다(UE
+    // RenderTracePhysicalMaterialOutputs의 재질 — 21.5절). referencedTextures와 같은 규칙으로 참조
+    // 동기화가 채운다. 출력 번호 순서는 MaterialArtifact::physicalMaterialOutputs에 있다.
+    ROCKS_PROPERTY() ObjectRefArray<PhysicalMaterial> referencedPhysicalMaterials;
     // 마스크의 색마다 주는 물리 재질이다(UE PhysicalMaterialMap[8]).
     ROCKS_PROPERTY(Edit, Category = "Physical Material Mask")
     MaskPhysicalMaterials physicalMaterialMap;

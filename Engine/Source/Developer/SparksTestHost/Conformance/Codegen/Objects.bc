@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.5.0"
 profile full
 content 96d448765379452a17aedccf64c1d3438d3a8de29f858c800b84ae0cd8b60e8d
 interface b9d0c2b2c62248c13aa278299d8daad01b45500c57337982c102d7d15b1f04f8
@@ -23,12 +23,12 @@ t14 = "Offset"
 t15 = "vec3"
 t16 = "Stats.Level"
 t17 = "Stats.Offset"
-t18 = ">A<s>"
-t19 = "Door.Names"
-t20 = "front"
-t21 = ">M<s,i64>"
-t22 = "Door.Scores"
-t23 = "a"
+t18 = "front"
+t19 = ">A<s>"
+t20 = "Door.Names"
+t21 = "a"
+t22 = ">M<s,i64>"
+t23 = "Door.Scores"
 t24 = "this"
 t25 = "Door"
 t26 = "Door.on Disable"
@@ -91,7 +91,7 @@ t82 = "x,f64>void"
 t83 = "Actor.Damaged"
 t84 = "Owner"
 t85 = "Damaged"
-t86 = "sparks 0.4.0"
+t86 = "sparks 0.5.0"
 t87 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
@@ -135,7 +135,7 @@ class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init base 5a7e0000000000
   event Opened args "x" params "by"
 
 function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
-  body e213c7b502b75d72b3cc5d2ba1728ede765a2737b94a879a7a4ac31ee9b68a62
+  body 20776e4c6e0c42a021861d3b3c19b22eb9cdf15e32c6f40b5682220e9a78bf4e
   param this: Door  r0  0000..0045
   @24:9
   0000  GETCTX  r1, ref0    ; 24:15
@@ -147,29 +147,29 @@ function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
   0008  MOV.R  r1, r3    ; 24:15
   0009  SETF.R  r0, r1, ref4    ; 24:9
   @25:9
-  0011  GETF.B  b0, r0, ref5    ; 25:9
-  0013  LOADI  s0, 2    ; 25:22
+  0011  LOADI  s0, 2    ; 25:22
+  0012  GETF.B  b0, r0, ref5    ; 25:9
   0014  SETSF.S  b0, s0, ref6    ; 25:9
   0016  SETF.B  r0, b0, ref5    ; 25:9
   @26:9
-  0018  GETF.B  b0, r0, ref5    ; 26:9
-  0020  GETSF.S  s0, b0, ref7    ; 26:9
-  0022  LOADK  s3, k0    ; 26:25
-  0023  MOV.S  s0, s3    ; 26:9
-  0024  SETSF.S  b0, s0, ref7    ; 26:9
+  0018  LOADK  s0, k0    ; 26:25
+  0019  GETF.B  b0, r0, ref5    ; 26:9
+  0021  GETSF.S  s1, b0, ref7    ; 26:9
+  0023  MOV.S  s1, s0    ; 26:9
+  0024  SETSF.S  b0, s1, ref7    ; 26:9
   0026  SETF.B  r0, b0, ref5    ; 26:9
   @27:9
-  0028  GETF.B  b0, r0, ref8    ; 27:9
-  0030  LOADI  s0, 0    ; 27:15
-  0031  LOADSTR  b1, t20    ; 27:20
-  0032  SETE  b0, s0, b1 [bx1 key sx1]    ; 27:9
-  0034  SETF.B  r0, b0, ref8    ; 27:9
+  0028  LOADI  s0, 0    ; 27:15
+  0029  LOADSTR  b0, t18    ; 27:20
+  0030  GETF.B  b1, r0, ref8    ; 27:9
+  0032  SETE  b1, s0, b0 [bx1 key sx1]    ; 27:9
+  0034  SETF.B  r0, b1, ref8    ; 27:9
   @28:9
-  0036  GETF.B  b0, r0, ref9    ; 28:9
-  0038  LOADSTR  b1, t23    ; 28:16
-  0039  LOADI  s0, 1    ; 28:23
-  0040  SETE  b0, b1, s0 [sx1 key bx1]    ; 28:9
-  0042  SETF.B  r0, b0, ref9    ; 28:9
+  0036  LOADSTR  b0, t21    ; 28:16
+  0037  LOADI  s0, 1    ; 28:23
+  0038  GETF.B  b1, r0, ref9    ; 28:9
+  0040  SETE  b1, b0, s0 [sx1 key bx1]    ; 28:9
+  0042  SETF.B  r0, b1, ref9    ; 28:9
   @29:5
   0044  RET  -    ; 29:5
 

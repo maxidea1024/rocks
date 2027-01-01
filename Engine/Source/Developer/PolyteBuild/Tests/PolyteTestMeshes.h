@@ -4,6 +4,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <PolyteBuild/PolyteCut.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <PolyteBuild/PolyteFallback.h>
 
@@ -58,12 +59,20 @@ void MakeTerrain(TestMesh& mesh, uint32 cells, float size, float height);
 // 서로 떨어진 잎사귀 카드(사각형)다.
 void MakeCards(TestMesh& mesh, uint32 count);
 
+// 격자에 놓은 정사각형 카드다. 한 변은 5 cm이고 97장마다 되풀이해 growth(cm)씩 커진다.
+void MakeSimilarCards(TestMesh& mesh, uint32 count, float growth);
+
 // 반지름 radius cm 공 안에 고르게 흩어진 잎(한 변 size cm인 사각형)이다. 아무 쪽으로나 향하고,
 // 위쪽 절반은 섹션 1이다.
 void MakeLeaves(TestMesh& mesh, uint32 count, float radius, float size);
 
-// 계층이 늘 지켜야 하는 것을 확인한다.
-void CheckHierarchy(const PolyteDag& dag);
+// 계층이 늘 지켜야 하는 것을 확인한다. 조립 메시면 부품과 붙임도 본다. 자른 계층은 잎의 단계와
+// 오차가 0이 아니어도 된다.
+void CheckHierarchy(const PolyteDag& dag, bool trimmed = false);
+
+// 절단면이 메시를 빈틈없이 한 번씩만 덮는지 본다: 잎마다, 그 잎에서 루트까지 가는 어느 길에서도
+// 고른 cluster가 꼭 하나다.
+void CheckCovers(const PolyteDag& dag, const PolyteCut& cut, Allocator& allocator);
 
 // 배열의 크기와 번호, 섹션 구간이 맞는지 본다.
 void CheckShape(const PolyteFallbackMesh& mesh);

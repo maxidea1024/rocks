@@ -11,4 +11,11 @@ namespace sandbox {
 //   3줄: 마스크 입자와 뒤쪽 벽에 드리운 그림자.
 ParticleSceneCase SpriteSceneCase() noexcept;
 
+// 카메라를 향하고 그림자를 드리우는 정사각형 sprite 하나를 묶음 하나로 더한다. material은
+// M_ParticleMasked다. 이 머티리얼이 남기는 반쪽(가로 size/2, 세로 size)의 가운데가 center다. 실패:
+// 할당하지 못함.
+bool AppendMaskedSceneSprite(rocks::render::RenderInstanceId object,
+                             rocks::render::RenderMaterialId material, const rocks::Vec3d& center,
+                             float size, ParticleSceneFrame& frame) noexcept;
+
 } // namespace sandbox

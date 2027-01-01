@@ -1,4 +1,5 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportInspectTestSupport.h"
+#include "../../../Developer/AssetDatabase/Tests/PluginTypeTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetReimport.h"
@@ -357,6 +358,69 @@ TEST(ShellAssetReimport_Failures) {
           history.UndoCount() == 0);
 }
 
+// 임포터가 없으면 원본이 없어도 파일을 묻지 않고 까닭을 알린다(Docs/Design/BuildTargets 3.15절
+// BD69).
+TEST(ShellAssetReimport_MissingImporter) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-importer-project", "shell-reimport-importer-engine");
+    REQUIRE(bench.ready);
+    plugin_type_test::PluginTypeScene stones(env.allocator, "shell-reimport-importer-plugin",
+                                             GeneratedType<TestImportOptions>::Id(),
+                                             PluginTypeState::Disabled);
+    REQUIRE(stones.ready);
+    bench.Session().SetPlugins(stones.plugins, *stones.loader);
+    bench.scene.token = AssetImporterRegistration{};
+    REQUIRE(bench.scene.RemoveSource("Rock.trock"));
+    int done = 0;
+    REQUIRE(bench.reimport->Request(
+        AssetReimportMode::Recorded,
+        ShellAssetReimport::DoneCallback::CreateLambda([&done](bool reimported) noexcept {
+            CHECK(!reimported);
+            ++done;
+        })));
+    CHECK(done == 1 && bench.modal->Count() == 0 && bench.errors.count == 1 &&
+          bench.errors.title.View() == "Reimport");
+    CHECK(bench.errors.message.View() ==
+          "'Rock' could not be reimported: it needs the Stones and Moss plugin, which this project "
+          "turns off.");
+
+    // 새 파일을 고르려 해도 같다.
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 2 && bench.reimport->CanReimport() &&
+          bench.Value() == 3);
+}
+
+// 확장자를 알리지 않는 임포터의 에셋은 파일을 묻지 않는다: 새 파일을 청하면 까닭을 알리고, 원본이
+// 없으면 재임포트가 없는 원본을 알린다(Docs/Design/BuildTargets 3.15절 BD69).
+TEST(ShellAssetReimport_SourceNotPickable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ReimportBench bench(env, "shell-reimport-bundle-project", "shell-reimport-bundle-engine");
+    REQUIRE(bench.ready);
+    AssetImporterInfo info = TestImporterInfo();
+    info.extensions = {};
+    TestImporter bundle(info);
+    bench.scene.token = AssetImporterRegistration{};
+    auto token = bench.scene.importers.Register(bundle);
+    REQUIRE(token);
+    REQUIRE(bench.reimport->Request(AssetReimportMode::NewFile));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 1);
+    CHECK(bench.errors.message.View() ==
+          "'Rock' could not be reimported: its importer (TestImporter) reads a set of files "
+          "written by a tool, not one chosen file.");
+
+    REQUIRE(bench.scene.RemoveSource("Rock.trock"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 0 && bench.errors.count == 2 && bundle.calls == 0 &&
+          bench.errors.message.View().Contains("MissingSource") && bench.Value() == 3);
+
+    // 원본이 있으면 기록된 원본으로 고친다.
+    REQUIRE(bench.scene.PutSource("Rock.trock", "value=7\noutputs=extra\n"));
+    REQUIRE(bench.reimport->Request(AssetReimportMode::Recorded));
+    CHECK(bench.Value() == 7 && bench.errors.count == 2 && bundle.calls == 1);
+}
+
 // 다른 에셋의 추가 출력, 임포트하지 않은 에셋, 쓸 수 없는 에셋은 꺼져 있다. 파일을 고르는 동안 쓸
 // 수 없게 되면 고른 뒤 알린다. 놓은 뒤에는 요청이 NotReady이고 떠 있던 물음의 결과를 버린다.
 TEST(ShellAssetReimport_Availability) {
@@ -386,6 +450,78 @@ TEST(ShellAssetReimport_Availability) {
     CHECK(bench.errors.count == 1 && bench.Value() == 3 && !bench.reimport->CanReimport() &&
           ErrorOf(bench.reimport->Request(AssetReimportMode::Recorded)) ==
               ErrorCode::InvalidArgument);
+}
+
+// 기록 없는 에셋은 그 타입을 채우는 임포터가 있을 때만 켜지고, 어느 방식으로 청해도 넣을 파일을
+// 묻는다. 넣기는 실행 취소 하나이고, 되돌리면 다시 처음 넣기다.
+TEST(ShellAssetReimport_FirstImport) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetImporterInfo info = TestImporterInfo();
+    info.id = PlainImporterId;
+    info.name = "Filler";
+    info.extensions = {};
+    info.fillsExistingAsset = true;
+    TestImporter filler(info);
+    ReimportBench bench(env, "shell-reimport-first-project", "shell-reimport-first-engine");
+    REQUIRE(bench.ready);
+    const AssetId plain = FixedId(0x5EE);
+    {
+        auto path = ParseLogicalPath(env.allocator, "/Game/Plain");
+        auto scope = bench.Session().BeginWrite();
+        REQUIRE(path && scope);
+        EditorPackageSet& packages = bench.Session().Packages();
+        REQUIRE(packages.Create(path.Value(), IdOf<TestAsset>(), plain) &&
+                packages.Save(plain, scope.Value().Lock(), EditorSaveOptions{}));
+    }
+
+    REQUIRE(bench.editing->Open(plain));
+    auto made = bench.MakeReimport(plain);
+    REQUIRE(made);
+    ShellAssetReimport& reimport = *made.Value();
+    reimport.SetElement(SharedPtr<ui::Element>(bench.root));
+    reimport.SetPresenter(bench.script.Presenter());
+    CHECK(!reimport.CanReimport());
+    auto token = bench.scene.importers.Register(filler);
+    REQUIRE(token);
+    CHECK(reimport.CanReimport());
+
+    const int32 before = bench.scene.ValueOf(plain);
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.script.shown == 1 && bench.script.title.View() == "Import 'Plain'" &&
+          filler.calls == 0 && bench.errors.count == 0 && bench.scene.ValueOf(plain) == before);
+    bench.script.fail = ErrorCode::IoError;
+    REQUIRE(reimport.Request(AssetReimportMode::NewFile));
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.errors.count == 1 && bench.errors.title.View() == "Import" &&
+          bench.errors.message.View() == "'Plain' could not be imported: IoError.");
+    bench.script.fail = ErrorCode::None;
+
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=12\n"));
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    REQUIRE(bench.Pick("Plain.trock"));
+    editor::TransactionHistory& history = bench.editing->Editing().History();
+    CHECK(filler.calls == 1 && bench.scene.ValueOf(plain) == 12 && history.UndoCount() == 1);
+    REQUIRE(bench.list->Count() == 1);
+    CHECK(NoticeText(*bench.list, 0) ==
+          "Successfully Imported: Plain (TestAsset) from file (Plain.trock)");
+
+    // 이제 기록이 있어 묻지 않는다.
+    REQUIRE(bench.scene.PutSource("Plain.trock", "value=13\n"));
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 0 && bench.scene.ValueOf(plain) == 13);
+    REQUIRE(bench.list->Count() == 2);
+    CHECK(NoticeText(*bench.list, 1) ==
+          "Successfully Reimported: Plain (TestAsset) from file (Plain.trock)");
+
+    REQUIRE(history.Undo());
+    REQUIRE(history.Undo());
+    CHECK(bench.scene.ValueOf(plain) == before && reimport.CanReimport());
+    REQUIRE(reimport.Request(AssetReimportMode::Recorded));
+    CHECK(bench.modal->Count() == 1);
+    REQUIRE(bench.Pick({}));
+    CHECK(bench.script.title.View() == "Import 'Plain'");
 }
 
 // 끝 알림은 시작한 재임포트마다 한 번이다: 고쳤으면 참, 실패·취소·대화상자 오류면 거짓이고, 그

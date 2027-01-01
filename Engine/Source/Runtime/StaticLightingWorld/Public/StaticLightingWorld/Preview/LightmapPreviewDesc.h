@@ -6,13 +6,12 @@
 #include <Core/Math/Float16.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
-#include <Object/ObjectHandle.h>
 #include <StaticLighting/LightBakeKey.h>
 #include <StaticLightingWorld/Preview/LightmapPreviewEntry.h>
 
 namespace rocks {
 
-// 굽는 중의 미리보기 하나의 모양이다(LevelLightingRegistry::BeginPreview). 굽는 동안 바뀌지 않는다.
+// 굽는 중의 미리보기 하나의 모양이다(LightmapPreview::Create). 굽는 동안 바뀌지 않는다.
 struct LightmapPreviewDesc {
     // 계수의 수(색, 방향)와 계수 하나의 채널 수다(RGBA16F).
     static constexpr usize CoefficientCount = 2;
@@ -24,11 +23,9 @@ struct LightmapPreviewDesc {
     };
 
     explicit LightmapPreviewDesc(Allocator& allocator) noexcept
-        : levels(allocator), atlases(allocator), entries(allocator), staticLights(allocator) {
+        : atlases(allocator), entries(allocator), staticLights(allocator) {
     }
 
-    // 굽는 Level이다. 켜진 동안 이 Level의 게시된 라이트맵은 화면에 없다.
-    Array<ObjectHandle> levels;
     Array<AtlasSize> atlases;
     // (key, lod) 오름차순이다.
     Array<LightmapPreviewEntry> entries;
@@ -45,7 +42,8 @@ struct LightmapPreviewDesc {
     Float16 barTexel[CoefficientCount][ChannelCount];
     // 하늘 가림을 함께 굽는 장면인지다.
     bool hasSkyOcclusion = false;
-    // CPU 그림의 상한(byte)이다. 0이면 상한이 없다. 텍스처도 같은 크기다.
+    // CPU 그림의 상한(byte)이다. 0이면 상한이 없다. 텍스처도 같은 크기다. 화면의 것과 준비 중인
+    // 것이 함께 있을 때는 둘의 합의 상한이다(LevelLightingRegistry::BeginNextPreview).
     uint64 maximumBytes = 0;
     // 굽기의 취소다. 취소되면 등록부가 다음 UpdateValidity에서 미리보기를 놓는다. 그래서 World를
     // 더 볼 수 없는 굽기도 화면을 되돌릴 수 있다. FinishPreview를 받은 뒤에는 보지 않는다.

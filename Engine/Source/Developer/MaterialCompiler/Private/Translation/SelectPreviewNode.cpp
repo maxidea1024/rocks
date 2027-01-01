@@ -264,10 +264,11 @@ bool Translator::IsNodeOfDocument(Guid id) const noexcept {
     return false;
 }
 
-Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& problem) noexcept {
-    const bool isFlat = problem.kind == nodegraph::FlattenProblemKind::None;
+Result<bool>
+Translator::SelectPreviewNode(Span<const nodegraph::FlattenProblem> problems) noexcept {
+    const bool isFlat = problems.IsEmpty();
     const auto reportFlatten = [&]() noexcept {
-        auto reported = ReportFlattenProblem(problem);
+        auto reported = ReportFlattenProblems(problems);
         return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
     };
     SystemAllocator scratch;

@@ -636,9 +636,7 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     inputs.svPosition = varyings.position;
     inputs.screenPosition = GpuSceneClipPosition(translated);
     // 표면에서 카메라로 향하는 방향이다(UE MaterialTemplate.ush:4702 — 직교면 −viewForward).
-    const float3 viewForward =
-        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-    inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
+    inputs.cameraVector = MaterialPassIsOrthographicView() ? -MaterialPassViewForward() : normalize(-translated);
 #if MATERIAL_TWO_SIDED
     inputs.twoSidedSign = MaterialPassTwoSidedSign(isFrontFace);
 #else

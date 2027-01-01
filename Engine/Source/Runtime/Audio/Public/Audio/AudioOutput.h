@@ -125,6 +125,7 @@ public:
 // - EnumerateDevices: 출력 장치를 out 앞에서부터 채우고 장치 전체 수를 돌려준다(out이 작으면
 //   앞부분만).
 // - Name: 실제로 쓰는 OS backend 이름(예: "WASAPI")이다. 로그용이며 Open 뒤에 확정된다.
+// - DeviceName: 연 장치의 이름이다(기본 장치로 열었으면 그때의 실제 장치). 로그와 화면용이다.
 // - LastNativeError: 마지막으로 실패한 호출의 OS·라이브러리 오류 코드다(없으면 0).
 //
 // 사용 예:
@@ -143,6 +144,16 @@ public:
     virtual Result<uint32> EnumerateDevices(Span<AudioDeviceInfo> out) noexcept = 0;
     virtual const char* Name() const noexcept = 0;
     virtual int32 LastNativeError() const noexcept = 0;
+
+    // 연 장치의 이름(UTF-8)을 out에 쓰고 NUL로 끝낸다. 돌려주는 값은 NUL을 뺀 byte 수다. out이
+    // 작으면 문자 경계에서 자른다. 열지 않았거나 이름을 모르면 0이고 빈 글이다.
+    virtual usize DeviceName(Span<char> out) const noexcept {
+        if (!out.IsEmpty()) {
+            out[0] = '\0';
+        }
+
+        return 0;
+    }
 
     // 장치 이벤트(AudioDeviceEvent* bit — OS·라이브러리 알림과 상태 확인)를 읽고 지운다(아무
     // 스레드 — 원자값만, 3.50.8절). 알림을 내지 않는 backend는 0이다.

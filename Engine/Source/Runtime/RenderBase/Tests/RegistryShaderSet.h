@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderBindingLayout.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
@@ -29,15 +30,17 @@ struct RegistryShaderSet {
     using LayoutFill = bool (*)(const shader::ShaderTypeDesc& type,
                                 shader::ShaderBindingLayout& layout) noexcept;
 
-    // features는 형식의 기능(shader::ShaderFeature*)이다. 기능을 요구하는 타입은 여기에 적어야
-    // 라이브러리에 담긴다.
+    // features는 형식의 기능(shader::ShaderFeature*)이고 renderPaths는 형식의 렌더 경로 비트다.
+    // 기능을 요구하거나 경로가 정해진 타입은 여기에 적어야 라이브러리에 담긴다(Deferred만 쓰는
+    // 셰이더는 shader::ShaderRenderPathDeferred를 준다).
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
                       const shader::ShaderTypeRegistry& registry, LayoutFill fill = nullptr,
-                      uint32 features = 0) noexcept
+                      uint32 features = 0,
+                      uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept
         : set(Desc(allocator, device, registry)) {
         Array<uint8> bytes(allocator);
         ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
-                             false, fill, features) &&
+                             false, fill, features, renderPaths) &&
                 set.OpenCooked(Move(bytes));
     }
 
@@ -46,12 +49,13 @@ struct RegistryShaderSet {
     // 라이브러리). materialBundle이 0이 아니면 Project 라이브러리에 엔진 조합을 그 묶음 id로 다시
     // 붙인 머티리얼 묶음 항목을 담는다(묶음 조회 시험). wrongTypeSet이면 타입 집합 SHA를 바꾼다.
     // features는 형식의 능력(shader::ShaderFeature*)이다. 그 능력을 요구하는 타입은 줄 때만 담긴다
-    // (compute 셰이더를 찾는 시험은 ShaderFeatureCompute를 준다).
+    // (compute 셰이더를 찾는 시험은 ShaderFeatureCompute를 준다). renderPaths도 같다.
     static bool BuildLibrary(Allocator& allocator, const shader::ShaderTypeRegistry& registry,
                              Array<uint8>& out,
                              shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
                              uint64 materialBundle = 0, bool wrongTypeSet = false,
-                             LayoutFill fill = nullptr, uint32 features = 0) noexcept {
+                             LayoutFill fill = nullptr, uint32 features = 0,
+                             uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept {
         shader::ShaderLibraryBuildDesc build;
         build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
@@ -60,6 +64,7 @@ struct RegistryShaderSet {
 
         build.facts.backend = shader::ShaderBackend::D3D12;
         build.facts.features = features;
+        build.facts.renderPaths = renderPaths;
         Array<shader::ShaderLibraryCombination> combinations(allocator);
         if (!shader::EnumerateShaderLibraryCombinations(registry.Types(), VertexInputs(registry),
                                                         build.facts, build.kind, false,

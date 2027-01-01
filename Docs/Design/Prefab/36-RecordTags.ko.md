@@ -25,7 +25,7 @@ UE에는 대응하는 것이 없다. UE는 쓰는 곳을 찾을 때 에셋을 �
 
 | 이름 | 모듈 | 내용 |
 |---|---|---|
-| `ScanWireRecords` | ObjectSerialization | `RewriteWireRecords`의 읽기 전용 짝. 값 하나에 든 struct record를 스키마 ID와 함께 모두 넘기고, 걷지 못한 자리의 수(`opaque`)를 준다. `Bytes`는 struct가 들 수 없는 값이므로 걷지 못한 자리로 세지 않는다. 세면 byte 배열이 있는 에셋은 다시 저장해도 확인되지 않는다 |
+| `ScanWireRecords` | ObjectSerialization | `RewriteWireRecords`의 읽기 전용 짝. 값 하나에 든 struct record를 스키마 ID와 함께 모두 넘기고, 걷지 못한 자리의 수(`opaque`)를 준다. `Bytes`는 struct가 들 수 없는 값이므로 걷지 못한 자리로 세지 않는다. 세면 byte 배열이 있는 에셋은 다시 저장해도 확인되지 않는다. `wants(user, type)`를 주면 참이라고 답한 struct만 넘긴다. 묶음 배열은 그 struct가 있을 때만 원소를 펼친다([PackedStructArray](../PackedStructArray.ko.md) 6.3절) |
 | `AssetTypeHookTable::CollectExtensions(kind, out)` | AssetRuntime | 한 종류로 등록된 확장을 등록 순서로 모은다 |
 | `LevelRecordTagsHook` | LevelAssetsEditor | `key`, `noneValue`, `unreadableKey`, `collect(allocator, record, values)`. `values`에 더한 글이 `key`의 값이 된다. 읽을 수 없는 record면 거짓을 돌려준다 |
 | `RegisterLevelRecordTags(table, structType, hook)` | LevelAssetsEditor | struct 타입에 정확히 등록한다. 빈 글과 예약된 키는 `InvalidArgument` |

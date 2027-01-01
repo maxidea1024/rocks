@@ -112,6 +112,7 @@ Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInpu
     source.textures = value.textures.View();
     source.collections = value.collections.View();
     source.steps = value.steps.View();
+    source.physicalMaterialOutputs = value.physicalMaterialOutputs.View();
     MaterialTranslationLinkInputs link =
         inputs.prepared.LinkInputs(inputs.catalog, inputs.prepared.RootId());
     link.translatedOnly = true;

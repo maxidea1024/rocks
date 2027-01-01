@@ -82,7 +82,7 @@ TEST(PolyteFallback_SkinnedMeshesFollowTheSetting) {
     const RenderMeshId id = renderer_test::BoxMeshId(SkinnedMeshIndex);
     REQUIRE(bench.meshes.Add(id, mesh.desc).IsOk());
     REQUIRE(bench.polyte.TrackMesh(SkinnedMeshIndex, desc).IsOk());
-    bench.meshes.SetPolyteRow(id, bench.polyte.RowOf(SkinnedMeshIndex));
+    bench.meshes.SetPolyteRow(id, bench.polyte.RowOf(SkinnedMeshIndex), 0);
 
     RenderInstanceAdd adds[2] = {
         renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0), PlainInstanceFlags, id),

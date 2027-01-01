@@ -13,7 +13,7 @@ namespace rocks::polyte_layout {
 #define ROCKS_POLYTE_CONSTANT inline constexpr rocks::uint32
 #endif
 
-ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 3u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 4u;
 
 // ---- 한도 ----
 // 정점 번호와 삼각형 번호는 cluster 안에서 센다.
@@ -190,8 +190,9 @@ ROCKS_POLYTE_CONSTANT PolyteNodeBoxCenter = 16u;
 // 올라올 때 채운다.
 ROCKS_POLYTE_CONSTANT PolyteNodeBoxExtent = 32u;
 // 칸마다 uint4: 묶음의 page 범위 — 첫 page(0) | page 수(16), 종류와 cluster 수, 본 목록의 자리(0) |
-// 수(27), 0이다. 본 목록은 노드 배열 뒤에 word마다 둘씩 이어진다(8.3절). 자리의 쿠킹 값은 목록 배열
-// 안의 word 번호이고 GPU 표에서는 표 전체의 word 번호다. 수가 0이면 본이 없거나 너무 많다.
+// 수(27), 붙임 번호 + 1(붙임 칸이 아니면 0)이다. 붙임 칸은 안쪽 칸이고 자식은 부품 트리의 뿌리다.
+// 본 목록은 노드 배열 뒤에 word마다 둘씩 이어진다(8.3절). 자리의 쿠킹 값은 목록 배열 안의 word
+// 번호이고 GPU 표에서는 표 전체의 word 번호다. 수가 0이면 본이 없거나 너무 많다.
 ROCKS_POLYTE_CONSTANT PolyteNodeChildInfo = 48u;
 ROCKS_POLYTE_CONSTANT PolyteNodeChildInfoWords = 4u;
 ROCKS_POLYTE_CONSTANT PolyteNodeBoneCountShift = 27u;
@@ -200,8 +201,20 @@ ROCKS_POLYTE_CONSTANT PolyteNodePageCountShift = 16u;
 ROCKS_POLYTE_CONSTANT PolyteNodePageMask = 65535u;
 ROCKS_POLYTE_CONSTANT PolyteNodeInterior = 1u << 31u;
 ROCKS_POLYTE_CONSTANT PolyteNodeLeaf = 1u << 30u;
+// 문 칸이다(11.4.2절). PolyteNodeInterior와 함께 선다. 칸의 구와 부모 오차는 묶음의 것 그대로라
+// 부모 cluster와 정확히 반대로 갈리고, 아래에는 그 묶음의 붙임 칸들이 있다. 자식 노드의 쿠킹 값은
+// PolyteNodeNotLoaded이고 묶음의 page가 모두 올라오면 채운다.
+ROCKS_POLYTE_CONSTANT PolyteNodeGate = 1u << 29u;
 ROCKS_POLYTE_CONSTANT PolyteNodeClusterCountMask = 65535u;
 ROCKS_POLYTE_CONSTANT PolyteNodeNotLoaded = ~0u;
+// 붙임까지 지나 가장 깊은 노드까지의 노드 수의 상한이다.
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxHierarchyDepth = 32u;
+// ---- 붙임 표: 붙임마다 float4 넷, 그 뒤에 본의 영향이 float4마다 둘(11.4.1절) ----
+// 0–2: 부품 공간 → 메시 공간 변환(본의 행렬과 같은 배치), 3: 늘어남(뒤집는 변환이면 음수), 영향이
+// 시작하는 float4, 영향 수, 부품 번호다. 영향은 본 번호와 가중치다. 정수는 float 값으로 적는다.
+ROCKS_POLYTE_CONSTANT PolyteAttachmentFloat4Count = 4u;
+ROCKS_POLYTE_CONSTANT PolyteAttachmentInfoFloat4 = 3u;
+ROCKS_POLYTE_CONSTANT PolyteAttachmentInfluencesPerFloat4 = 2u;
 // GPU 표에서는 잎 칸의 page 범위를 요청 번호의 범위로 바꾼다: 첫 번호(0) | page 수(24). page마다
 // 요청 번호가 하나 있고, 모두 루트 page인 범위(늘 올라와 있다)는 page 수가 0이다.
 ROCKS_POLYTE_CONSTANT PolyteNodeRequestCountShift = 24u;
@@ -221,8 +234,8 @@ ROCKS_POLYTE_CONSTANT PolytePlaceClusterBits = (1u << 12u) - 1u;
 // 번호만큼 뒤다. bit가 서면 더 자세한 cluster가 올라와 있지 않으므로 오차가 커도 그린다.
 ROCKS_POLYTE_CONSTANT PolyteLeafWordsPerUnit = 11u;
 // PolyteMeshes: 메시마다 uint4 하나 — 계층의 첫 노드, 계층 깊이(0이면 올라오지 않았다), 대체 메시의
-// 오차(cm, float의 bit), 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit 수(10) | UV 채널 수(14) |
-// 색 있음(18)이다.
+// 오차(cm, float의 bit), 형식이다. 형식은 위치 정밀도 + 20(0) | 법선 bit 수(6) | tangent 각 bit
+// 수(10) | UV 채널 수(14) | 색 있음(18)이다.
 ROCKS_POLYTE_CONSTANT PolyteMeshNormalBitsShift = 6u;
 ROCKS_POLYTE_CONSTANT PolyteMeshTangentBitsShift = 10u;
 ROCKS_POLYTE_CONSTANT PolyteMeshUvChannelsShift = 14u;

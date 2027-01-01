@@ -33,6 +33,7 @@ SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 l
     }
 
     if (!source.hasSource && lod == 0) {
+        choice.emptyBase = !mesh.assembly.IsEmpty();
         return choice;
     }
 
@@ -52,14 +53,15 @@ SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 l
 
     // 기준은 앞 LOD라 끝난다.
     const SkeletalLodBuildChoice from = ChooseSkeletalLodBuild(mesh, base);
-    if (!from.hasInput) {
+    if (!from.IsCooked()) {
         SkeletalLodBuildChoice none;
         none.sectionLod = lod;
         none.settings = source.build;
         return none;
     }
 
-    choice.hasInput = true;
+    choice.hasInput = from.hasInput;
+    choice.emptyBase = from.emptyBase;
     choice.dataLod = from.dataLod;
     choice.baked = from.baked;
     choice.data = from.data;
@@ -70,7 +72,7 @@ SkeletalLodBuildChoice ChooseSkeletalLodBuild(const SkeletalMesh& mesh, uint32 l
     }
 
     choice.settings.useHighPrecisionSkinWeights = from.settings.useHighPrecisionSkinWeights;
-    if (!mesh_cook::HasAllSections(mesh.sectionInfo.View(), lod, from.data->polygonGroupCount)) {
+    if (!mesh_cook::HasAllSections(mesh.sectionInfo.View(), lod, from.SectionCount())) {
         choice.sectionLod = from.sectionLod;
     }
 

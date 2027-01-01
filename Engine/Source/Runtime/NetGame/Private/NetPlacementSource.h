@@ -87,6 +87,11 @@ public:
     static void Clear(NetPlacement& next) noexcept;
 
     static void SetTransform(NetPlacement& next, const Transform& transform) noexcept;
+    // Attached로 쓴 placement가 가리키는 것이 아직 object의 scene이 바로 붙은 곳인지다. 다시 찾는
+    // 만큼 든다. 빠른 길로 쓴 것을 디버그 빌드에서 확인하는 데 쓴다. 선언한 자리의 번호는 보지
+    // 않는다. 게임이 그 필드에 다른 component를 넣어도 받는 쪽의 그 자리에는 처음 것이 있다.
+    bool IsStillAttached(NetObjectId object, const SceneComponent& scene,
+                         const NetPlacement& placement) const noexcept;
     // NetPlacement::absolute에 싣는 값이다.
     static uint8 AbsoluteFlags(const SceneComponent& component) noexcept;
 

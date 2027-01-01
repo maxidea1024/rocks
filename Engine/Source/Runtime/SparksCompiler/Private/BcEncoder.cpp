@@ -142,11 +142,11 @@ BytecodeEncoder::BytecodeEncoder(TypeChecker& checker, uint32 module, BytecodeMo
       stringNext_(checker.allocator_), refIndex_(checker.allocator_),
       functionIndex_(checker.allocator_), typeIndex_(checker.allocator_),
       fieldIndex_(checker.allocator_), memberRanges_(checker.allocator_),
-      order_(checker.allocator_), layoutOf_(checker.allocator_), firstPos_(checker.allocator_),
-      start_(checker.allocator_), end_(checker.allocator_), physFirst_(checker.allocator_),
-      stringOf_(checker.allocator_), blockAddress_(checker.allocator_),
-      addresses_(checker.allocator_), fixups_(checker.allocator_),
-      switchFixups_(checker.allocator_) {
+      memberNets_(checker.allocator_), order_(checker.allocator_), layoutOf_(checker.allocator_),
+      firstPos_(checker.allocator_), start_(checker.allocator_), end_(checker.allocator_),
+      physFirst_(checker.allocator_), stringOf_(checker.allocator_),
+      blockAddress_(checker.allocator_), addresses_(checker.allocator_),
+      fixups_(checker.allocator_), switchFixups_(checker.allocator_) {
 }
 
 bool BytecodeEncoder::Fail(ErrorCode error) noexcept {
@@ -739,6 +739,14 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
                 (type.flags & BytecodeTypeDeclared) != 0 &&
                 !AddEditRange(field, member.module, member.node, BytecodeEditOwner::StructMember,
                               static_cast<uint32>(out_.typeFields.Size()))) {
+                return NoBytecodeIndex;
+            }
+
+            // 형식 27: 이 모듈이 선언한 struct의 `@net` 멤버.
+            if ((item.attributes & BytecodeFieldNet) != 0 &&
+                (type.flags & BytecodeTypeDeclared) != 0 &&
+                !AddNetField(field, member.module, member.node, BytecodeEditOwner::StructMember,
+                             static_cast<uint32>(out_.typeFields.Size()))) {
                 return NoBytecodeIndex;
             }
 

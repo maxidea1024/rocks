@@ -310,6 +310,55 @@ void RunDraws(Device& device, Allocator& allocator, Bench& bench) noexcept {
     }
 }
 
+// 아무것도 묶지 않은 자리는 셰이더가 선언한 모양의 대체 텍스처를 읽는다: float는 흰색, 정수는
+// 0이다(RenderBase 9.13절 2항, 개정 124). 검증 오류는 부르는 쪽이 센다.
+void RunEmptySlots(Device& device, Bench& bench) noexcept {
+    PipelineDesc desc;
+    desc.colorFormats[0] = PixelFormat::RGBA8Unorm;
+    auto pipeline = shaders::CreateGraphicsPipeline(device, shaders::MultiTextureVS,
+                                                    shaders::EmptyTexturePS, desc);
+    Check(pipeline.IsOk(), "the pipeline that reads empty slots is created");
+    if (!pipeline) {
+        printf("    %.*s\n", static_cast<int>(device.LastError().ByteCount()),
+               device.LastError().Data());
+        return;
+    }
+
+    constexpr Rgba White = {255, 255, 255, 255};
+    constexpr Rgba ZeroIntegers = {255, 0, 0, 255};
+    const uint64 nullBefore = device.NullTextureBindings();
+    const uint64 ignoredBefore = device.IgnoredDraws();
+    const bool drawn = bench.Draw([&](CommandContext& commands) noexcept {
+        commands.SetPipeline(pipeline.Value());
+        commands.Draw(3);
+    });
+    bool shown = drawn && PixelIs(bench.pixels, TargetWidth - 1, ZeroIntegers);
+    for (uint32 column = 0; column + 1 < TargetWidth; ++column) {
+        shown = shown && PixelIs(bench.pixels, column, White);
+    }
+
+    Check(shown, "empty slots read a substitute of the declared shape and value type");
+    if (!shown) {
+        PrintPixels(bench.pixels);
+    }
+
+    Check(device.NullTextureBindings() == nullBefore && device.IgnoredDraws() == ignoredBefore,
+          "a draw with empty slots is drawn and not counted as a null binding");
+
+    // 없는 텍스처를 묶으면 세고, 읽는 것은 같다.
+    const shader::ShaderBindingLayout* layout = shaders::Layout(shaders::EmptyTexturePS);
+    auto cube = layout != nullptr ? FindTextureSlot(*layout, "EmptyCube")
+                                  : Result<uint32>::Failure(ErrorCode::NotFound);
+    Check(cube && bench.Draw([&](CommandContext& commands) noexcept {
+        commands.SetPipeline(pipeline.Value());
+        commands.SetTexture(ShaderStage::Pixel, cube.Value(), TextureHandle{});
+        commands.Draw(3);
+    }) && PixelIs(bench.pixels, 3, White),
+          "a null cube binding reads the white cube");
+    Check(device.NullTextureBindings() == nullBefore + 1, "a null cube binding is counted");
+    device.Retire(pipeline.Value());
+}
+
 } // namespace
 
 uint32 RunMultiTextureChecks(const char* name, Device& device, Allocator& allocator) noexcept {
@@ -336,6 +385,12 @@ uint32 RunMultiTextureChecks(const char* name, Device& device, Allocator& alloca
 
     bench.target = target.Value();
     RunDraws(device, allocator, bench);
+    if (shaders::Has(shaders::EmptyTexturePS)) {
+        RunEmptySlots(device, bench);
+    } else {
+        Check(false, "the shader that reads empty slots exists");
+    }
+
     device.Retire(bench.target);
     Check(device.WaitIdle().IsOk() && device.PendingRetireCount() == 0,
           "multi-texture check resources are reclaimed");

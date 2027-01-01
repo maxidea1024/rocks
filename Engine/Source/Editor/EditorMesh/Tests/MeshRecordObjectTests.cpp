@@ -14,6 +14,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialModule.h>
+#include <Mesh/Common/MeshAssembly.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
@@ -168,6 +169,44 @@ TEST(MeshRecordObject_StaticMeshRoundTrip) {
                    value.materialSlots.Size() == 1 &&
                    value.materialSlots[0].material.Handle() == surface &&
                    value.lightMapResolution == 256;
+        }));
+}
+
+// 조립 메시의 부품(struct 안의 참조 배열)과 붙이는 자리다(RocksStrata 17.11절 ST4c3a4).
+TEST(MeshRecordObject_AssemblyRoundTrip) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Fixture fixture(env);
+    REQUIRE(fixture.Start());
+    auto mesh = fixture.Make<StaticMesh>();
+    auto part = fixture.Make<StaticMesh>();
+    REQUIRE(mesh && part);
+    const ObjectHandle object = mesh.Value().Handle();
+    const ObjectHandle source = part.Value().Handle();
+    CHECK(fixture.RoundTrips<StaticMesh>(
+        object,
+        [&](StaticMesh& value) noexcept {
+            MeshAssembly& assembly = value.assembly;
+            MeshAssemblyAttachment attachment(env.allocator);
+            attachment.space = MeshAssemblySpace::BoneRelative;
+            auto added = fixture.registry.AddElement(fixture.access, object, assembly.parts);
+            return added && assembly.parts[0].materialSlots.TryPushBack(3) &&
+                   assembly.attachments.TryPushBack(Move(attachment)) &&
+                   fixture.registry.SetElementReference(fixture.access, object, assembly.parts,
+                                                        added.Value(), assembly.parts[0].staticMesh,
+                                                        source);
+        },
+        [&](const StaticMesh& value, bool edited) noexcept {
+            const MeshAssembly& assembly = value.assembly;
+            if (!edited) {
+                return assembly.parts.Size() == 0 && assembly.attachments.IsEmpty();
+            }
+
+            return assembly.parts.Size() == 1 && assembly.attachments.Size() == 1 &&
+                   assembly.parts[0].staticMesh.Handle() == source &&
+                   assembly.parts[0].materialSlots.Size() == 1 &&
+                   assembly.parts[0].materialSlots[0] == 3 &&
+                   assembly.attachments[0].space == MeshAssemblySpace::BoneRelative;
         }));
 }
 

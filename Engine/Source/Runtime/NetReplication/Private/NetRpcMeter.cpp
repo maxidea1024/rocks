@@ -45,6 +45,9 @@ bool NetRpcMeter::Row::IsUsed() const noexcept {
     return Traffic() != 0 || Dropped(NetRpcStage::Receive) != 0;
 }
 
+NetRpcSentCounts::NetRpcSentCounts() noexcept : rows_(NetAllocator()) {
+}
+
 NetRpcMeter::NetRpcMeter() noexcept : rows_(NetAllocator()), indices_(NetAllocator()) {
 }
 
@@ -85,6 +88,33 @@ const NetRpcMeter::Row* NetRpcMeter::Find(const Guid& rpc) const noexcept {
 void NetRpcMeter::Add(const Guid& rpc, NetRpcTally what, uint64 count) noexcept {
     if (Row* row = Find(rpc); row != nullptr) {
         row->counts[static_cast<usize>(what)] += count;
+    }
+}
+
+Result<void> NetRpcMeter::TryPrepare(NetRpcSentCounts& counts) const noexcept {
+    return counts.rows_.TryResize(rows_.Size());
+}
+
+void NetRpcMeter::AddTo(NetRpcSentCounts& counts, const Guid& rpc, NetRpcTally what,
+                        uint64 count) const noexcept {
+    if (const uint32* index = indices_.Find(rpc); index != nullptr) {
+        counts.rows_[*index].counts[static_cast<usize>(what)] += count;
+        counts.isUsed_ = true;
+    }
+}
+
+void NetRpcMeter::Take(NetRpcSentCounts& counts) noexcept {
+    if (!counts.isUsed_) {
+        return;
+    }
+
+    counts.isUsed_ = false;
+    for (usize index = 0; index < counts.rows_.Size(); ++index) {
+        for (usize what = 0; what < static_cast<usize>(NetRpcTally::Count); ++what) {
+            rows_[index].counts[what] += counts.rows_[index].counts[what];
+        }
+
+        counts.rows_[index] = {};
     }
 }
 

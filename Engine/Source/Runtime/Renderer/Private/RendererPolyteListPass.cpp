@@ -22,6 +22,7 @@
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 
+#include "EmptyShadowPool.h"
 #include "PolyteBinDraws.h"
 #include "RadiaLightingPasses.h"
 
@@ -87,6 +88,7 @@ graphics::PipelineBindingNames FixedBindingNames() noexcept {
     names.bufferViews[5] = PolyteBinRemapName;
     names.bufferViews[6] = PolyteSkinName;
     names.bufferViews[7] = PolyteInstanceCustomDataName;
+    names.bufferViews[8] = PolyteAttachmentsName;
     return names;
 }
 
@@ -175,7 +177,7 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
         materials.viewport = tile.viewport;
         materials.scissor = tile.scissor;
         materials.passName = StringView(record.name);
-        polyte_bins::Execute(pass, materials);
+        (void)polyte_bins::Execute(pass, materials);
     }
 }
 
@@ -292,6 +294,12 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
             }
 
             plan.binColumns[bin.number] = plan.columns++;
+        } else if (material == nullptr && plan.binColumns[bin.number] == 0 &&
+                   IsMaterialRetryable(bin.key.material)) {
+            // 이번에는 칸 0, 곧 구멍 없는 모양으로 그려진다.
+            if (auto pushed = plan.undrawnBins.TryPushBack(bin.number); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -299,34 +307,32 @@ Result<void> RendererGpu::AssignPolyteListColumns(graphics::Device& device, Poly
 }
 
 Result<void> RendererGpu::RecordPolyteListBins(
-    const SceneGpuFrame& frame, const PolyteListPassInputs& inputs, const PolyteListTile& tile,
+    const SceneGpuFrame& frame, const PolyteListBins& list, const graphics::PipelineDesc& state,
     GraphPassAccesses& accesses, Array<ImportedTexture>& importedTextures,
     Array<GraphTexture>& declared, Span<const polyte_bins::Draw>& out) noexcept {
-    const PolyteListPlan& plan = *inputs.plan;
-    auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tile.bins.Size());
+    auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(list.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
     }
 
-    const graphics::PipelineDesc state = PolyteListPipelineState(
-        inputs.pass, tile, sizeof(MeshDrawConstants), PolyteMeshPassBindingNames());
     usize count = 0;
-    for (const PolyteShadingBin& bin : tile.bins) {
-        const uint32 column = plan.binColumns[bin.number];
+    for (const PolyteShadingBin& bin : list.bins) {
+        const uint32 column = list.binColumns[bin.number];
         MaterialGpu* const material =
             column != 0 ? PrepareMaterial(frame.device, bin.key.material) : nullptr;
-        if (material == nullptr) {
-            continue;
-        }
-
         polyte_bins::Draw& draw = draws.Value()[count];
-        if (RecordPolyteBinDraw(frame, bin, *material,
-                                PolyteListShadersOf(inputs.pass, *material->polyte), state,
-                                accesses, importedTextures, declared, draw)) {
-            polyte_bins::UseListRow(draw, plan.lists.RowOf(tile.listView, column));
+        if (material != nullptr &&
+            RecordPolyteBinDraw(frame, bin, *material,
+                                PolyteListShadersOf(list.pass, *material->polyte), state, accesses,
+                                importedTextures, declared, draw)) {
+            polyte_bins::UseListRow(draw, list.lists->RowOf(list.listView, column));
             draw.displaced =
-                inputs.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
+                list.pass != PolyteListPass::RadiaCard && IsPolyteDisplaced(bin.key.material);
             ++count;
+        } else if (column != 0 && list.undrawnBins != nullptr) {
+            if (auto pushed = list.undrawnBins->TryPushBack(bin.number); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -370,6 +376,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
     Array<GraphTexture> declared(*allocator_);
+    bool drawsMaterials = false;
     for (usize index = 0; index < inputs.tiles.Size(); ++index) {
         const PolyteListTile& tile = inputs.tiles[index];
         polyte_list_pass::TileRecord& record = tiles.Value()[index];
@@ -397,16 +404,23 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
         record.viewport = tile.viewport;
         record.scissor = tile.scissor;
         record.stencilReference = tile.stencilReference;
-        if (auto recorded = RecordPolyteListBins(frame, inputs, tile, accesses, importedTextures,
+        const PolyteListBins bins{inputs.pass, tile.bins,     inputs.plan->binColumns.View(),
+                                  &lists,      tile.listView, inputs.undrawnBins};
+        const graphics::PipelineDesc state = PolyteListPipelineState(
+            inputs.pass, tile, sizeof(MeshDrawConstants), PolyteMeshPassBindingNames());
+        if (auto recorded = RecordPolyteListBins(frame, bins, state, accesses, importedTextures,
                                                  declared, record.materials);
             !recorded) {
             return recorded;
         }
+
+        drawsMaterials = drawsMaterials || !record.materials.IsEmpty();
     }
 
     radia_lighting::GraphViews views(graph);
     fixed->polyteScene.view = lists.culled.scene;
     fixed->polyteSkin.view = lists.culled.skin;
+    fixed->polyteAttachments.view = lists.culled.attachments;
     fixed->polyteInstanceCustomData.view = lists.culled.instanceCustomData;
     fixed->polytePages.view = polyte_.Binding()->pages;
     fixed->polyteSections.view = inputs.sections;
@@ -424,6 +438,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     }
 
     materials->polytePages.view = fixed->polytePages.view;
+    materials->polyteAttachments.view = fixed->polyteAttachments.view;
     materials->polyteVisibleRead.view = fixed->polyteVisibleRead.view;
     materials->polyteBinStateRead.view = fixed->polyteBinStateRead.view;
     materials->polyteSections.view = fixed->polyteSections.view;
@@ -441,6 +456,20 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
                         graphics::ResourceAccess::SrvGraphics)
             .BufferView(materials->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
             .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
+    }
+
+    if (drawsMaterials && inputs.pass == PolyteListPass::Shadow &&
+        frame.device.Caps().features.pixelStores) {
+        const auto pool = CreateEmptyShadowPool(graph);
+        if (!pool) {
+            return Result<void>::Failure(pool.Error());
+        }
+
+        const VirtualShadowDrawParameters& empty = *pool.Value();
+        materials->virtualShadowMaps.view = empty.virtualShadowMaps.view;
+        materials->virtualShadowTable.view = empty.virtualShadowTable.view;
+        materials->virtualShadowDepths.view = empty.virtualShadowDepths.view;
+        DeclareShadowPool(empty, accesses);
     }
 
     for (const GraphTexture target : inputs.colors) {

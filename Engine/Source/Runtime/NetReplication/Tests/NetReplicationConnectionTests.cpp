@@ -36,8 +36,8 @@ struct Sender final : public NetConnectionClient, public NetMessageSender {
         }
     }
 
-    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
-        return server.replication.WriteState(connection, packet, server.context);
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32 worker) noexcept override {
+        return server.replication.WriteStateAs(worker, connection, packet, server.context);
     }
 
     void OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept override {
@@ -58,6 +58,7 @@ struct Sender final : public NetConnectionClient, public NetMessageSender {
     }
 
     void SendLargeRecords() noexcept {
+        server.replication.FinishWrites(server.context.stats); // 앞 송신의 것이다
         if (link != nullptr) {
             (void)server.replication.SendLargeRecords(connection, *this, server.context);
         }

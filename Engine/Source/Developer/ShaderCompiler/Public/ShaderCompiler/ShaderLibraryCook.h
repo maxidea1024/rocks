@@ -63,6 +63,9 @@ inline constexpr Guid ShaderLibraryCookerGuid{0x52534c434f4f4b31ull, 0x9d2e4b7a1
 // 3: 형식 정의 해시 뒤 렌더 경로 u8(12.2절 SSD25 개정 75).
 inline constexpr uint32 ShaderLibraryCookKeyVersion = 3;
 
+// 이 시간을 넘긴 셰이더는 이름을 로그에 남긴다(ShaderSystem 16.7절 SSD111, UE와 같은 30초).
+inline constexpr uint32 DefaultSlowShaderJobMilliseconds = 30'000;
+
 struct ShaderLibraryCookDesc {
     Allocator* allocator = nullptr;
     // Freeze된 등록부다.
@@ -90,6 +93,9 @@ struct ShaderLibraryCookDesc {
     // Project 라이브러리에 더할 머티리얼 셰이더 묶음이다(16.5절 SSD88 — 형식 id로 고른다). Engine
     // 라이브러리면 비어 있어야 한다. 가리키는 값은 쿠킹이 끝날 때까지 살아 있어야 한다.
     Span<const MaterialShaderBundle> materialBundles{};
+    // 워커가 컴파일한 시간이 이 값(ms) 이상인 job마다 Info 한 줄을 남긴다. 0이면 새로 컴파일한
+    // job을 모두 남긴다(너겟 적중은 남기지 않는다).
+    uint32 slowJobMilliseconds = DefaultSlowShaderJobMilliseconds;
 };
 
 enum class ShaderLibraryCookOutcome : uint8 {

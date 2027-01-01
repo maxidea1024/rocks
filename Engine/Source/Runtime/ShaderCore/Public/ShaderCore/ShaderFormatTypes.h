@@ -110,7 +110,10 @@ enum ShaderDeviceRequirementBits : uint32 {
     DeviceRequiresVulkanDualSrcBlend = 1u << 8,
     // dual-source 블렌드: 데스크톱 core context(GL 3.3 core) 또는 ES context의
     // GL_EXT_blend_func_extended(정의 이름 "GL_blend_func_extended").
-    DeviceRequiresGlBlendFuncExtended = 1u << 9
+    DeviceRequiresGlBlendFuncExtended = 1u << 9,
+    // Vulkan fragmentStoresAndAtomics 기능(pixelStorage 기능의 장치 보장 — Docs/Design/
+    // VirtualShadows 5.6절 VSD13, 정의 이름 "VULKAN_FRAGMENT_STORES"). PC 형식만 요구한다.
+    DeviceRequiresVulkanFragmentStores = 1u << 10
 };
 
 // 형식의 플랫폼 분류 비트("platformClass" — Docs/Design/ShaderSystem 16.5절 SSD89, UE DDSPI

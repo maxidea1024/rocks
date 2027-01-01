@@ -3,6 +3,8 @@
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/SharedShaderNuggets.h>
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/Path.h>
@@ -54,6 +56,24 @@ bool SameCode(const ShaderCompileJobResult& left, const ShaderCompileJobResult& 
     const Array<uint8>& b = right.values.Part(ShaderNuggetValue::Code);
     return a.Size() == b.Size() && a.Size() > 0 && memcmp(a.Data(), b.Data(), a.Size()) == 0;
 }
+
+// 오래 걸린 셰이더 줄(ShaderSystem 16.7절 SSD111)을 센다.
+class SlowShaderLogCapture final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Info &&
+            event.message.Contains(" ms to compile", StringComparison::CaseSensitive)) {
+            ++count;
+            named += event.message.Contains("CookCompute", StringComparison::CaseSensitive) ? 1 : 0;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 모든 줄의 수와 그 가운데 CookCompute의 수다.
+    uint32 count = 0;
+    uint32 named = 0;
+};
 
 // 명령 출력을 모은다.
 struct Captured {
@@ -206,6 +226,28 @@ TEST(ShaderCompileManager_PlansWorkersAndBatchesLikeUe) {
 
     REQUIRE(PlanShaderBatches(bytes.View(), 1, DefaultShaderBatchJobs, 5, sizes));
     CHECK(SameSizes(sizes, {1, 1}));
+
+    // 원문이 큰 것부터이고 같으면 원래 순서다(16.7절 SSD109).
+    Array<usize> order(TestAllocator());
+    bytes.Clear();
+    for (const usize size : {usize{60}, usize{300}, usize{60}, usize{400}, usize{300}}) {
+        REQUIRE(bytes.TryPushBack(size * 1024));
+    }
+
+    REQUIRE(OrderShaderJobs(bytes.View(), order));
+    REQUIRE(order.Size() == 5);
+    CHECK(order[0] == 3 && order[1] == 1 && order[2] == 4 && order[3] == 0 && order[4] == 2);
+    // 직접광만 한 원문은 기본 상한에서 혼자 묶음이 되고, 작은 원문은 함께 묶인다.
+    Array<usize> ordered(TestAllocator());
+    for (const usize index : order) {
+        REQUIRE(ordered.TryPushBack(bytes[index]));
+    }
+
+    REQUIRE(PlanShaderBatches(ordered.View(), 1, DefaultShaderBatchJobs,
+                              DefaultShaderBatchSourceBytes, sizes));
+    CHECK(SameSizes(sizes, {1, 1, 1, 2}));
+    REQUIRE(OrderShaderJobs(Span<const usize>(), order));
+    CHECK(order.IsEmpty());
 
     // 0 인자는 거부한다.
     CHECK(PlanShaderBatches(bytes.View(), 0, 1, 1, sizes).Error() == ErrorCode::InvalidArgument);
@@ -487,6 +529,13 @@ TEST(ShaderCompileManager_CompilesDeterministically) {
         CHECK(SameCode(second[index], first[index]));
     }
 
+    // 실패와 진단도 배분과 무관하게 job 순서로 같다.
+    REQUIRE(second.Size() == first.Size());
+    for (usize index = 0; index < first.Size(); ++index) {
+        CHECK(second[index].status == first[index].status);
+        CHECK(second[index].diagnostics.View() == first[index].diagnostics.View());
+    }
+
     CHECK(secondProgress.total == 9 && secondProgress.completed == 7 &&
           secondProgress.failed == 2 && secondProgress.provisional == 0 &&
           secondProgress.batches == 7 && secondProgress.workersStarted == 3);
@@ -720,6 +769,277 @@ TEST(ShaderCompileManager_UsesTheNuggetCacheWhenTheSchedulerIsFull) {
     REQUIRE(scheduler.Shutdown());
 }
 
+// 붙든 워커를 푸는 gate다. sink가 나머지 job의 완료(잠정 완료 포함)를 다 받으면 풀린다.
+struct HeldUntilOthersFinish {
+    // 풀리지 않는 경우(남은 묶음이 붙든 채널에 갇힘)를 실패로 드러내는 상한이다. 정상 경로는
+    // 완료 이벤트로 바로 풀린다.
+    static constexpr uint32 GiveUpMilliseconds = 120'000;
+
+    explicit HeldUntilOthersFinish(uint64 others) noexcept : others(others) {
+    }
+
+    static void Finished(void* context, uint64 jobs) noexcept {
+        auto& self = *static_cast<HeldUntilOthersFinish*>(context);
+        if (self.finished.FetchAdd<platform::MemoryOrder::AcquireRelease>(jobs) + jobs >=
+            self.others) {
+            self.done.Signal();
+        }
+    }
+
+    static ShaderWorkerHeldAction Held(void* context, uint32, uint32, Span<const uint32>) noexcept {
+        auto& self = *static_cast<HeldUntilOthersFinish*>(context);
+        if (self.done.Wait(GiveUpMilliseconds) != platform::WaitResult::Signaled) {
+            self.gaveUp.Store<platform::MemoryOrder::Release>(1u);
+        }
+
+        return ShaderWorkerHeldAction::Release;
+    }
+
+    const uint64 others;
+    platform::Atomic<uint64> finished{0};
+    platform::Atomic<uint32> gaveUp{0};
+    platform::ManualResetEvent done;
+};
+
+// 워커 하나가 오래 걸리는 묶음을 도는 동안 나머지 워커가 남은 묶음을 모두 끝낸다(16.7절 SSD108).
+// 결과는 붙들지 않은 실행과 같다.
+TEST(ShaderCompileManager_FreeWorkersTakeTheRemainingBatches) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managershare", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_FreeWorkersTakeTheRemainingBatches: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    Array<ShaderCompileJobResult> expected(TestAllocator());
+    {
+        ShaderCompileManagerConfig config = test.Config("WorkPlain");
+        config.workerCount = 1;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        REQUIRE(manager.Compile(jobs.View(), expected));
+    }
+
+    // 붙들 job을 어디에 두어도 같다(보내는 순서의 앞과 뒤).
+    for (const usize heldJob : {usize{0}, jobs.Size() - 1}) {
+        Array<ShaderCompileJob> mixed(TestAllocator());
+        REQUIRE(mixed.TryAppend(jobs.View()));
+        mixed[heldJob].testHook = ShaderWorkerJobKind::Hold;
+        HeldUntilOthersFinish gate(jobs.Size() - 1);
+        ShaderCompileManagerConfig config = test.Config("WorkHeld");
+        config.workerCount = 2;
+        config.maxBatchJobs = 1;
+        config.testHooks = true;
+        config.channelHooks.held = &HeldUntilOthersFinish::Held;
+        config.channelHooks.context = &gate;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        ShaderCompileProgressSink sink;
+        sink.finished = &HeldUntilOthersFinish::Finished;
+        sink.context = &gate;
+        ShaderCompileControl control;
+        control.sinks = Span<const ShaderCompileProgressSink>(&sink, 1);
+        Array<ShaderCompileJobResult> results(TestAllocator());
+        REQUIRE(manager.Compile(mixed.View(), results, control));
+        CHECK(gate.gaveUp.Load<platform::MemoryOrder::Acquire>() == 0u);
+        REQUIRE(results.Size() == jobs.Size());
+        for (usize index = 0; index < jobs.Size(); ++index) {
+            if (index != heldJob) {
+                CHECK(results[index].status == ShaderCompileStatus::Success &&
+                      SameCode(results[index], expected[index]) &&
+                      results[index].diagnostics.View() == expected[index].diagnostics.View());
+            }
+        }
+
+        CHECK(manager.Progress().workersStarted == 2 && manager.Progress().batches == jobs.Size());
+    }
+}
+
+// 붙든 워커를 푸는 gate다. 나머지 job이 모두 너겟 캐시에 들어가면 풀리고, 풀기 전에 캐시에서 그
+// 값을 확인한다.
+struct HeldUntilOthersStored {
+    // 저장이 Compile 끝으로 밀렸을 때 멈추지 않고 실패로 드러내는 상한이다.
+    static constexpr uint32 GiveUpMilliseconds = 120'000;
+
+    HeldUntilOthersStored(NuggetCache& cache, Span<const ShaderCompileJobResult> expected,
+                          usize heldJob) noexcept
+        : cache(cache), expected(expected), heldJob(heldJob) {
+    }
+
+    static void Stored(void* context, usize jobs) noexcept {
+        auto& self = *static_cast<HeldUntilOthersStored*>(context);
+        self.stored += jobs;
+        if (self.stored >= self.expected.Size() - 1) {
+            self.done.Signal();
+        }
+    }
+
+    static ShaderWorkerHeldAction Held(void* context, uint32, uint32, Span<const uint32>) noexcept {
+        auto& self = *static_cast<HeldUntilOthersStored*>(context);
+        if (self.done.Wait(GiveUpMilliseconds) == platform::WaitResult::Signaled) {
+            for (usize index = 0; index < self.expected.Size(); ++index) {
+                NuggetCacheGet get;
+                get.bucket = NuggetBucketShader;
+                get.key = self.expected[index].key;
+                const bool isHit = self.cache.Get(get).status == NuggetStatus::Hit;
+                self.hits += isHit ? 1u : 0u;
+                self.heldHit = self.heldHit || (isHit && index == self.heldJob);
+            }
+        }
+
+        return ShaderWorkerHeldAction::Release;
+    }
+
+    NuggetCache& cache;
+    Span<const ShaderCompileJobResult> expected;
+    const usize heldJob;
+    // 저장한 job 수다(Compile을 부른 스레드만 쓴다).
+    usize stored = 0;
+    // 붙든 동안 캐시에 있던 결과 수다(채널 스레드가 쓰고 Compile 뒤에 읽는다).
+    usize hits = 0;
+    bool heldHit = false;
+    platform::ManualResetEvent done;
+};
+
+// 묶음 하나가 아직 도는 동안 먼저 끝난 묶음의 결과가 캐시에 들어가 있다(16.7절 SSD110). 그래서
+// 도중에 프로세스가 죽어도 끝난 셰이더는 남는다.
+TEST(ShaderCompileManager_StoresFinishedBatchesWhileOthersRun) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerstore", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_StoresFinishedBatchesWhileOthersRun: %s\n", skip);
+        }
+
+        return;
+    }
+
+    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json5", NuggetSettings));
+    char project[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Project", project, sizeof(project)));
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    NuggetSystemClock clock;
+    NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
+    REQUIRE(OpenShaderNuggetCache(cache, TestAllocator(), platform::PhysicalFileSystem(),
+                                  StringView(project), nullptr));
+    WorkerScheduler scheduler(TestAllocator());
+    REQUIRE(scheduler.Start(WorkerSchedulerConfig{2}));
+    // 키와 비교할 코드를 다른 캐시로 한 번 컴파일해 얻는다.
+    Array<ShaderCompileJobResult> expected(TestAllocator());
+    REQUIRE(test.fixture.Write("Other/Config/AssetNuggets.json5", NuggetSettings));
+    char other[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Other", other, sizeof(other)));
+    {
+        NuggetCache plain(TestAllocator(), platform::PhysicalFileSystem(), clock);
+        REQUIRE(OpenShaderNuggetCache(plain, TestAllocator(), platform::PhysicalFileSystem(),
+                                      StringView(other), nullptr));
+        ShaderCompileManagerConfig config = test.Config("WorkPlain");
+        config.cache = &plain;
+        config.workerCount = 1;
+        ShaderCompileManager manager(config);
+        REQUIRE(manager.Start());
+        REQUIRE(manager.Compile(jobs.View(), expected));
+        manager.Shutdown();
+        plain.Shutdown(0);
+    }
+
+    // 묶음 하나를 붙든다. 모든 묶음이 끝난 뒤에 저장하면 gate가 풀리지 않는다.
+    constexpr usize HeldJob = 0;
+    jobs[HeldJob].testHook = ShaderWorkerJobKind::Hold;
+    HeldUntilOthersStored gate(cache, expected.View(), HeldJob);
+    ShaderCompileManagerConfig config = test.Config("WorkHeld");
+    config.cache = &cache;
+    config.scheduler = &scheduler;
+    config.workerCount = 2;
+    config.maxBatchJobs = 1;
+    config.testHooks = true;
+    config.channelHooks.held = &HeldUntilOthersStored::Held;
+    config.channelHooks.context = &gate;
+    config.hooks.stored = &HeldUntilOthersStored::Stored;
+    config.hooks.context = &gate;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(manager.Compile(jobs.View(), results));
+    REQUIRE(results.Size() == expected.Size());
+    // 붙든 job만 빼고 모두 캐시에 있었다.
+    CHECK(gate.hits == jobs.Size() - 1 && !gate.heldHit);
+    for (usize index = 0; index < jobs.Size(); ++index) {
+        if (index != HeldJob) {
+            CHECK(results[index].status == ShaderCompileStatus::Success &&
+                  !results[index].cacheHit && SameCode(results[index], expected[index]));
+        }
+    }
+
+    manager.Shutdown();
+    cache.Shutdown(0);
+    REQUIRE(scheduler.Shutdown());
+}
+
+// 키가 같은 job의 수와 워커 시간을 센다(16.8절 SSD116의 측정). 다른 Compile의 job과는 겹치지
+// 않는다.
+TEST(ShaderCompileManager_CountsJobsWithTheSameInput) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerduplicate", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_CountsJobsWithTheSameInput: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    ShaderCompileManagerConfig config = test.Config("Work");
+    config.workerCount = 1;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    const ShaderCompileJob repeated[] = {jobs[0], jobs[1], jobs[0], jobs[0]};
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(manager.Compile(Span<const ShaderCompileJob>(repeated), results));
+    REQUIRE(results.Size() == 4);
+    CHECK(results[0].key == results[2].key && SameCode(results[0], results[2]));
+    const ShaderCompileProgress first = manager.Progress();
+    CHECK(first.duplicates == 2 && first.duplicateNanoseconds == results[2].compileNanoseconds +
+                                                                     results[3].compileNanoseconds);
+    REQUIRE(manager.Compile(Span<const ShaderCompileJob>(repeated, 2), results));
+    CHECK(manager.Progress().duplicates == first.duplicates);
+}
+
+// 작은 컴파일을 되풀이해도 이미 띄운 워커를 다시 쓴다(번호가 작은 빈 채널 — 16.7절 SSD108).
+TEST(ShaderCompileManager_ReusesTheStartedWorker) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("managerreuse", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileManager_ReusesTheStartedWorker: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    ShaderCompileManagerConfig config = test.Config("Work");
+    config.workerCount = 3;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    for (usize index = 0; index < jobs.Size(); ++index) {
+        ShaderCompileJobResult result(TestAllocator());
+        REQUIRE(manager.CompileNow(jobs[index], result));
+        CHECK(result.status == ShaderCompileStatus::Success);
+    }
+
+    CHECK(manager.Progress().workersStarted == 1 && manager.Progress().batches == jobs.Size());
+}
+
 TEST(ShaderCompileManager_IsolatesFailingBatch) {
     ManagerCase test;
     const char* skip = nullptr;
@@ -733,7 +1053,8 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
 
     Array<ShaderCompileJob> jobs(TestAllocator());
     test.Jobs(jobs);
-    jobs[1].testHook = ShaderWorkerJobKind::Crash;
+    // 원문 크기가 같은 둘째 job이 뒤에 오므로 죽은 워커 뒤에 묶음이 늘 남는다.
+    jobs[0].testHook = ShaderWorkerJobKind::Crash;
     ShaderCompileManagerConfig config = test.Config("Work");
     config.workerCount = 1;
     config.maxBatchJobs = 1;
@@ -743,7 +1064,7 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
     Array<ShaderCompileJobResult> results(TestAllocator());
     REQUIRE(manager.Compile(jobs.View(), results));
     for (usize index = 0; index < jobs.Size(); ++index) {
-        if (index == 1) {
+        if (index == 0) {
             CHECK(results[index].status == ShaderCompileStatus::WorkerFailed &&
                   !results[index].diagnostics.IsEmpty() &&
                   !results[index].values.Has(ShaderNuggetValue::Code));
@@ -762,7 +1083,7 @@ TEST(ShaderCompileManager_IsolatesFailingBatch) {
     ShaderCompileManager refusing(plain);
     REQUIRE(refusing.Start());
     ShaderCompileJobResult refused(TestAllocator());
-    REQUIRE(refusing.CompileNow(jobs[1], refused));
+    REQUIRE(refusing.CompileNow(jobs[0], refused));
     CHECK(refused.status == ShaderCompileStatus::InvalidJob);
 }
 
@@ -1044,7 +1365,16 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     CHECK(registry.RegisterVertexInputTypes(badInputs).Error() == ErrorCode::InvalidArgument);
     CHECK(registry.VertexInputTypes().IsEmpty());
     REQUIRE(registry.RegisterVertexInputTypes(CookVertexInputs));
+    // 두 번째 쿠킹이 너겟에 적중하게 캐시를 둔다.
+    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json5", NuggetSettings));
+    char project[ManagerPathBytes];
+    REQUIRE(test.fixture.Child("Project", project, sizeof(project)));
+    NuggetSystemClock clock;
+    NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
+    REQUIRE(OpenShaderNuggetCache(cache, TestAllocator(), platform::PhysicalFileSystem(),
+                                  StringView(project), nullptr));
     ShaderCompileManagerConfig config = test.Config("CookWork");
+    config.cache = &cache;
     ShaderCompileManager manager(config);
     REQUIRE(manager.Start());
     char output[ManagerPathBytes];
@@ -1065,6 +1395,15 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     // Freeze 뒤 정점 입력 타입 등록은 닫혔다.
     CHECK(registry.RegisterVertexInputTypes(CookVertexInputs).Error() == ErrorCode::ScopeClosed);
 
+    // 문턱 0이면 새로 컴파일한 job마다 이름 한 줄을 남긴다(SSD111).
+    SlowShaderLogCapture slow;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    LogSystem logs(TestAllocator(), logConfig);
+    REQUIRE(logs.Start());
+    REQUIRE(logs.AddSink(slow));
+    LogInstallScope installed(logs);
+    desc.slowJobMilliseconds = 0;
     const Result<void> cooked = CookShaderLibraries(desc, report);
     for (const ShaderLibraryCookJobFailure& failure : report.failures) {
         fprintf(stderr, "cook job %s %s %u: %s\n", failure.formatId, failure.typeName,
@@ -1082,6 +1421,10 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     // Compute 2 (거르기) + Pixel 1(정점 입력 B 거르기), Wave는 기능이 없어 빠진다.
     CHECK(d3d12.jobs == 6 && d3d12.entries == 6 && d3d12.failedJobs == 0);
     CHECK(vulkan.jobs == 3 && vulkan.entries == 3);
+    (void)logs.Pump();
+    CHECK(slow.count == d3d12.jobs + vulkan.jobs - d3d12.cacheHits - vulkan.cacheHits);
+    // Compute의 퍼뮤테이션 D3D12 셋과 Vulkan 둘이다(이름은 타입 이름이다).
+    CHECK(slow.named == 5);
     // 같은 원문·정의는 같은 코드다: Wave = Compute SCALE 1, Pixel A = Pixel B.
     CHECK(d3d12.codes == 4 && vulkan.codes == 3);
 
@@ -1137,6 +1480,10 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
     ShaderLibraryCookReport again(TestAllocator());
     REQUIRE(CookShaderLibraries(desc, again));
     REQUIRE(again.formats.Size() == 2);
+    // 너겟 적중은 컴파일하지 않았으므로 문턱 0에서도 남기지 않는다.
+    const uint32 compiledLines = slow.count;
+    (void)logs.Pump();
+    CHECK(again.formats[0].cacheHits == again.formats[0].jobs && slow.count == compiledLines);
     CHECK(again.formats[0].outcome == ShaderLibraryCookOutcome::Unchanged &&
           again.formats[1].outcome == ShaderLibraryCookOutcome::Unchanged);
     CHECK(again.formats[0].path.View() == d3d12.path.View() &&
@@ -1159,10 +1506,15 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
 
     // 개발 전용을 담으면 다른 파일이고 개발 전용 항목이 표시된다.
     desc.includeDevelopment = true;
+    // 문턱이 높으면 새로 컴파일해도 남기지 않는다.
+    desc.slowJobMilliseconds = NumericLimits<uint32>::Max();
     ShaderLibraryCookReport development(TestAllocator());
     REQUIRE(CookShaderLibraries(desc, development));
     CHECK(development.formats[0].outcome == ShaderLibraryCookOutcome::Written &&
           development.formats[0].entries == 8 && development.formats[1].entries == 4);
+    (void)logs.Pump();
+    CHECK(development.formats[0].cacheHits < development.formats[0].jobs &&
+          slow.count == compiledLines);
     CHECK(!(development.formats[0].path.View() == d3d12.path.View()));
     Array<uint8> developmentBytes(TestAllocator());
     ShaderLibraryView developmentView;
@@ -1186,6 +1538,7 @@ TEST(ShaderLibraryCook_CooksFiltersAndPublishes) {
           memcmp(memory.Data(), developmentBytes.Data(), memory.Size()) == 0);
     CHECK(!CompileShaderLibrary(desc, memoryReport, memory));
     manager.Shutdown();
+    cache.Shutdown(0);
 }
 
 namespace {

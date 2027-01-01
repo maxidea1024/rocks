@@ -5,6 +5,7 @@
 #include "BakeThreadPhase.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Ignis/BakeWorkerRunResult.h>
 #include <Ignis/BakedLightmapBuilder.h>
 #include <Ignis/BakedVolumeParts.h>
@@ -12,10 +13,18 @@
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 
+namespace rocks {
+
+class BakeExtractCache;
+struct BakeExtractResult;
+
+} // namespace rocks
+
 namespace rocks::bake_session {
 
-// worker를 기다리고 그 결과로 atlas를 만드는 스레드다(Docs/Design/Ignis 14.16.4절). 만든 atlas는
-// 게임 스레드가 가져갈 때까지 다음 것을 만들지 않으므로, 메모리에는 많아야 두 묶음이 있다.
+// worker를 기다리고 그 결과로 atlas를 만드는 스레드다(Docs/Design/Ignis 14.16.4절). 계산이 끝나면
+// 게임 스레드가 AllowBuild를 부를 때까지 기다린다. 그 사이에 장면을 고치면 이 결과를 버린다. 만든
+// atlas는 게임 스레드가 가져갈 때까지 다음 것을 만들지 않으므로, 메모리에는 많아야 두 묶음이 있다.
 class BakeSessionThread {
 public:
     BakeSessionThread() noexcept;
@@ -24,11 +33,20 @@ public:
     BakeSessionThread(const BakeSessionThread&) = delete;
     BakeSessionThread& operator=(const BakeSessionThread&) = delete;
 
-    // 한 번 부른다. 실패: NotReady(운영체제가 스레드를 만들지 못함).
-    Result<void> Start(const BakeSessionThreadDesc& desc) noexcept;
+    // 한 번 부른다. replaced는 이 시도가 대신하는 추출 결과다. 커서 부수는 데 오래 걸릴 수 있어
+    // 스레드가 부순다. 실패: NotReady(운영체제가 스레드를 만들지 못함).
+    Result<void> Start(const BakeSessionThreadDesc& desc,
+                       UniquePtr<BakeExtractResult> replaced = {}) noexcept;
 
-    // 스레드가 끝나기를 기다린다. 다 만들지 않았으면 그만두게 한다. worker를 바로 멈추려면 desc의
-    // cancel을 먼저 취소한다. 여러 번 불러도 된다.
+    // atlas를 만들게 한다. Phase가 Computed가 되기 전에 불러도 된다. 이때부터 desc의 extracted를
+    // 바꾸지 않는다. unused는 더 쓰지 않는 추출의 보관이다. 스레드가 부순다. 한 번 부른다.
+    void AllowBuild(UniquePtr<BakeExtractCache> unused = {}) noexcept;
+
+    // 다 만들지 않았으면 그만두게 한다. 끝나기를 기다리지 않는다. worker를 멈추려면 desc의 cancel을
+    // 먼저 취소한다. 여러 번 불러도 된다.
+    void RequestStop() noexcept;
+
+    // RequestStop을 부르고 스레드가 끝나기를 기다린다. 여러 번 불러도 된다.
     void Stop() noexcept;
 
     BakeThreadPhase Phase() const noexcept;
@@ -71,6 +89,8 @@ private:
     static void Entry(void* context) noexcept;
     BakeThreadOutcome Run() noexcept;
     Result<void> Build() noexcept;
+    // AllowBuild를 기다린다. 그만두라고 했으면 Cancelled다.
+    Result<void> WaitUntilAllowed() noexcept;
     // 앞의 atlas를 가져갈 때까지 기다린다. 그만두라고 했으면 Cancelled다.
     Result<void> WaitUntilTaken() noexcept;
     void SetPhase(BakeThreadPhase phase) noexcept;
@@ -81,12 +101,16 @@ private:
     BakedVolumeParts volume_;
     BakedLightmapBuilder builder_;
     BakeThreadOutcome outcome_;
+    // 스레드가 시작하자마자 부순다.
+    UniquePtr<BakeExtractResult> replaced_;
 
-    // 아래 셋을 지킨다. 그 밖의 값은 phase_가 바뀐 것을 본 뒤에 읽는다.
+    // 아래를 지킨다. 그 밖의 값은 phase_가 바뀐 것을 본 뒤에 읽는다.
     mutable platform::Mutex mutex_;
     platform::ConditionVariable changed_;
     BakeThreadPhase phase_ = BakeThreadPhase::Baking;
     bool isStopping_ = false;
+    bool isBuildAllowed_ = false;
+    UniquePtr<BakeExtractCache> unused_;
     Array<BakedLightmapImages> images_;
 
     platform::Thread thread_;

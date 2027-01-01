@@ -19,8 +19,9 @@ struct PlumeSystemRuntimeData;
 // 행 자원 묶음 번호는 상태 번호다(10.21.3절). 앞 내용을 지운다.
 // defaultPixelCoverage는 프로젝트 기본값(참이면 Enabled — UE DefaultPixelCoverageMode)이다.
 // 오류: OutOfMemory(그때 out은 비어 있다).
-Result<void> PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCoverage,
-                                      Array<PlumeRendererState>& out) noexcept;
+ROCKS_PLUMERENDER_API Result<void>
+PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCoverage,
+                         Array<PlumeRendererState>& out) noexcept;
 
 // 아직 그리지 않는 종류(Mesh·Light — PU7e4·e6 전)의 렌더러마다 Warning 한 줄을
 // 낸다(10.21.2절 미지원 종류 경고 — 조용히 그리지 않는 일이 없게 한다). 장면 subsystem이 실행
@@ -37,8 +38,9 @@ void PlumeReadRendererStates(const PlumeSystemRuntimeData& data,
 
 // 묶음의 pixel coverage를 푼다(NRS:597–637). materialBlend는 머티리얼의 실효 blend이고 null이면
 // 머티리얼이 없다(Automatic이면 끈다). enabled·colorBlend에 결과를 둔다.
-void PlumeResolveSpritePixelCoverage(PlumePixelCoverageMode mode, float blend,
-                                     const BlendMode* materialBlend, bool& enabled,
-                                     Vec4& colorBlend) noexcept;
+ROCKS_PLUMERENDER_API void PlumeResolveSpritePixelCoverage(PlumePixelCoverageMode mode, float blend,
+                                                           const BlendMode* materialBlend,
+                                                           bool& enabled,
+                                                           Vec4& colorBlend) noexcept;
 
 } // namespace rocks

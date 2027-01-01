@@ -165,7 +165,7 @@ bool MayCall(const NetRpcPeer& peer) noexcept {
 
 } // namespace
 
-NetServerRpcs::NetServerRpcs(const NetServerReplication& replication, ObjectRegistry& registry,
+NetServerRpcs::NetServerRpcs(NetServerReplication& replication, ObjectRegistry& registry,
                              const ObjectAccessContext& access, NetServerRpcHost& host,
                              const NetServerRpcsDesc& desc) noexcept
     : replication_(&replication), registry_(&registry), access_(access), host_(&host),

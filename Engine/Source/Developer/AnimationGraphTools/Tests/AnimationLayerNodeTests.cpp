@@ -112,9 +112,7 @@ TEST(AnimationLayerNode_Diagnostics) {
     scene.Connect(call, CallOutputPin, blend, "A");
     scene.Connect(layer, CallOutputPin, blend, "B");
     scene.Show(blend);
-    CHECK(!scene.Compile());
-    REQUIRE(scene.diagnostics.items.Size() == 1);
-    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::DuplicateCall));
+    CHECK(scene.FailsOnlyAt(Code::DuplicateCall, {{call}, {layer}}));
 }
 
 // 핀을 맞춰도 섞는 설정은 남는다.

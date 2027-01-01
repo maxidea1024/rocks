@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Collision/BodyCollisionDefaults.h>
 #include <Core/Text/Name.h>
+#include <Mesh/Common/MeshAssembly.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/MeshSocket.h>
@@ -58,6 +59,7 @@ public:
         :
 #if ROCKS_WITH_EDITOR_DATA
           sourceLods(allocator), sectionInfo(allocator), displacementMaps(allocator),
+          assembly(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
@@ -89,6 +91,10 @@ public:
     // 쓴다. 슬롯보다 짧아도 된다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings")
     StructRefArray<MeshDisplacementMap> displacementMaps;
+    // 이 메시에 더 붙이는 부품이다(UE NaniteSettings.NaniteAssemblyData — Build 의존,
+    // Docs/Design/Polyte 11장). 이 메시의 원본은 비어도 된다. 붙임은 수천 개일 수 있어 속성 창에
+    // 펼치지 않는다.
+    ROCKS_PROPERTY(EditorOnly) MeshAssembly assembly;
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")
     ObjectRef<StaticMesh> complexCollisionMesh;

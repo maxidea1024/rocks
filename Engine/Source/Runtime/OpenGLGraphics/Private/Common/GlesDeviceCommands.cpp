@@ -1,5 +1,7 @@
 #include "GlesDevice.h"
 
+#include <Graphics/EmptyPass.h>
+
 // GX3·GX4 명령 기록이다(GlesDevice.h): 파이프라인 고정 기능 상태, compute 프로그램·dispatch, 패스
 // attachment(BeginPass), 간접 그리기·dispatch, viewport·scissor·스텐실 기준, 버퍼·텍스처 복사, UAV
 // clear. GL은 명령 순서대로 실행하므로 전이는 없고, compute의 image·storage 쓰기는 dispatch 뒤,
@@ -307,6 +309,14 @@ Result<CommandContext*> GlesDevice::BeginPass(const PassDesc& pass) noexcept {
     if (pass.colorCount > caps_.limits.colorAttachments) {
         return fail(ErrorCode::Unsupported,
                     "pass has more color attachments than the device supports");
+    }
+
+    const char* emptyDetail = nullptr;
+    if (auto empty =
+            CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                           pass.colorCount != 0 || !pass.depth.texture.IsNull(), emptyDetail);
+        !empty) {
+        return fail(empty.Error(), emptyDetail);
     }
 
     // attachment 확인: 살아 있는 텍스처, view 아님, 용도(색은 framebuffer가 있는 RenderTarget),

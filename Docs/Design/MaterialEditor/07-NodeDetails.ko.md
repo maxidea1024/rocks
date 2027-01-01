@@ -6,7 +6,7 @@
 
 그래프에서 고른 노드의 속성을 Details 탭에서 보고 고친다(MED6). 상수 값, 텍스처, 파라미터 이름이 모두 여기서 바뀐다.
 
-상태: 개정 6(2026-12-30 — 7.6절 머티리얼의 Usage). ME2는 개정 5(2026-12-23)에서 끝났다.
+상태: 개정 7(2026-12-30 — 7.7절 핀을 만드는 배열 원소). 개정 6은 7.6절 머티리얼의 Usage다. ME2는 개정 5(2026-12-23)에서 끝났다.
 
 ### 7.1 확인한 사실
 
@@ -95,3 +95,15 @@
 - **구조.** UE처럼 창마다 거는 배치다(`AssetDetailsArgs::instanceLayouts`). `MaterialUsageLayout`이 `usage` 필드의 행을 숨기고 자기 줄을 넣는다. 사용자 정의 행만 남은 분류는 맨 뒤로 가므로 `SortCategories`로 7.4절 앞의 순서(Material, Layered Surface, Usage)를 지킨다. 창이 문서를 놓기 전에 배치도 문서를 놓는다.
 - **자동으로 켜지 않는다.** UE의 `bAutomaticallySetUsageInEditor`에 대응하는 설정은 없다. 쿠커가 참조에서 사용 대상을 더하기 때문이다(MaterialSystem 8.4절). 그래서 툴팁은 직접 켜야 하는 경우를 적는다: 코드가 실행 중에 붙이는 머티리얼, 유도하지 않는 Render Target.
 - **시험.** `MaterialUsageLayout_*`: 줄의 이름과 순서, 켜기·끄기·undo 하나, 같은 값, 되돌리기, 표에 없는 이름, 대소문자만 다른 이름, 영역에 따른 보임, 복사·붙여넣기, 읽기 전용, 문서를 놓은 뒤. 화면은 창의 self-check가 `MaterialUsages.ppm`으로 남긴다.
+
+### 7.7 핀을 만드는 배열 원소
+
+`Terrain.LayerBlend`의 `layers`, `Terrain.GrassOutput`의 `grassTypes`, `Terrain.PhysicalMaterialOutput`과 `RenderTrace.PhysicalMaterialOutput`의 `inputs`는 원소마다 핀을 만든다. 핀 키는 원소의 `id`로 만든다. Inspector의 더하기는 `id`가 0인 원소를, 복제는 `id`가 겹친 원소를 만들고, 둘 다 핀 계산이 `InvalidArgument`로 실패한다. 4장의 ME2 요구 사항인데 구현이 빠져 있었다.
+
+- **MED122 원소의 id와 이름은 편집할 때 맞춘다.** 속성 처리기(`KeepPinElementsDistinct`)가 문서에 쓰기 전에 고친다. 그래서 undo는 하나이고, 되돌리기와 붙여넣기도 지난다.
+  - **선언.** 노드 정의가 `PinElements`(`MaterialPinElementField`)로 배열, 원소 schema, 이름 필드를 알린다. 편집기는 노드 종류를 모른다. 잘못된 선언은 등록할 때 `InvalidArgument`다.
+  - **id.** 0이거나 겹친 원소는 새 id를 받는다. 같은 id가 여럿이면 문서에서 그 id를 갖던 자리의 원소가 지키고, 없으면 첫 원소가 지킨다. 원소 수가 그대로인데 0이거나 겹치거나 이 노드에 없던 id면 값을 덮은 것(되돌리기, 다른 노드에서 붙여넣기)이므로 그 자리의 옛 id를 돌려준다. 연결이 남는다.
+  - **이름.** `Terrain.GrassOutput`만 이름이 겹치지 않는다(UE `ValidateInputName`). 비면 "Input"이고 겹치면 "Grass_1"처럼 번호를 붙인다. 고친 원소의 이름만 바꾼다. UE는 겹친 원소 가운데 앞의 것을 바꾸므로 고치지 않은 핀의 이름이 달라진다. 결함으로 보고 따르지 않는다. LayerBlend의 layer 이름은 겹쳐도 된다(UE와 같다).
+  - 고칠 것이 없는 편집의 바이트는 그대로다. 옛 문서의 겹친 이름은 그 원소를 고칠 때만 바뀐다.
+- **MED123 물리 재질 핀은 에셋의 이름을 보인다.** UE `GetInputName`과 같다. 핀 계산은 에셋을 읽지 않으므로 서술 이름은 "Input 1"부터 세는 번호이고, 화면만 바꾼다(`MaterialAssetTitles::ReadPinName`, 노드 제목의 에셋 이름과 같은 길). 재질을 고르지 않았거나 모르는 에셋이면 번호 이름이 남는다. UE는 "None"을 보인다. 에셋의 이름을 바꾸면 다음 프레임에 따라온다.
+- **시험.** `MaterialPinElements_*`(더하기와 복제, 값 덮기, 고친 원소만 바뀜, LayerBlend의 값 보존과 id 발급 실패, 에셋 이름 핀), `MaterialNodeLibrary_PinElements`(선언 검사). 창의 self-check(`SelfCheckPinElements`)는 Details의 배열 명령으로 지형 grass 출력의 원소를 더해 처리기가 이어졌는지 본다. 화면은 `MaterialPinElements.ppm`이다.

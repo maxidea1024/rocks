@@ -95,7 +95,7 @@ Result<void> TextureGraphEvaluator::Open(const nodegraph::GraphDocument& documen
         return FailEvaluation(problem, TextureGraphProblemKind::BadDocument);
     }
 
-    nodegraph::FlattenProblem flatten;
+    Array<nodegraph::FlattenProblem> flatten(*allocator_);
     Array<nodegraph::FlattenedNodeOwner> owners(*allocator_);
     auto flattened =
         nodegraph::FlattenCollapsedGraphs(document, *main, nodes_->Names(), flat_, owners, flatten);
@@ -103,8 +103,14 @@ Result<void> TextureGraphEvaluator::Open(const nodegraph::GraphDocument& documen
         return Result<void>::Failure(flattened.Error());
     }
 
-    if (flatten.kind != nodegraph::FlattenProblemKind::None) {
-        return FailEvaluation(problem, TextureGraphProblemKind::BadCollapsedNode, flatten.node);
+    // 평가의 문제는 하나라 첫 문제의 자리를 쓴다.
+    if (!flatten.IsEmpty()) {
+        const nodegraph::FlattenProblem& first = flatten[0];
+        return FailEvaluation(problem,
+                              first.kind == nodegraph::FlattenProblemKind::Loop
+                                  ? TextureGraphProblemKind::Cycle
+                                  : TextureGraphProblemKind::BadCollapsedNode,
+                              first.node);
     }
 
     graph_ = flattened.Value() ? &flat_ : main;

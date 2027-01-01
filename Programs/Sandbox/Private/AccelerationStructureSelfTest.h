@@ -16,4 +16,18 @@ namespace sandbox {
 rocks::uint32 RunAccelerationStructureChecks(const char* name, rocks::graphics::Device& device,
                                              rocks::Allocator& allocator) noexcept;
 
+// 장치가 광선의 가장 짧은 거리(RayDesc::TMin)를 지키는지다.
+enum class RayNearLimit : rocks::uint8 {
+    Kept,
+    // 그보다 가까운 삼각형을 맞은 것으로 돌려준다. WARP 10.0.26100.10248이 그렇다.
+    Ignored,
+    // 검사를 만들거나 읽지 못했다. 까닭은 표준 출력에 적는다.
+    Unknown
+};
+
+// 구 하나의 안에서 광선을 쏘아 알아낸다(Docs/Design/RayScene 6.3절). 장치의 이름이나 버전으로
+// 가르지 않는다. ray query가 있는 장치에서 프레임 밖에 부른다.
+RayNearLimit ProbeRayNearLimit(rocks::graphics::Device& device,
+                               rocks::Allocator& allocator) noexcept;
+
 } // namespace sandbox

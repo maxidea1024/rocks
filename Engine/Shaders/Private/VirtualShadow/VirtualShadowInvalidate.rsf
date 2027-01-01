@@ -1,0 +1,105 @@
+// 바뀐 물체의 상자가 덮는 페이지를 버리라고 플래그 피라미드에 적는다(엔진 셰이더 타입 VirtualShadowInvalidateCompute —
+// Docs/Design/VirtualShadows 9.3절). 프레임의 첫 실행에서 VirtualShadowUpdatePagesCompute 앞에 돈다. thread 하나가 상자와
+// 광원의 짝 하나를 맡아 그 광원의 맵과 mip을 돈다. CPU 기준은 Renderer/VirtualShadowInvalidation.h의
+// VirtualShadowInvalidatedPages다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowOverlap.rsh"
+
+// 상자와 맵의 원점은 카메라에서 잰 float다. 크기에 이 값을 곱한 것이 빼고 곱하며 생기는 오차를 덮는다.
+static const float VirtualShadowInvalidationSlack = 1.0 / 2097152.0;
+
+struct VirtualShadowInvalidatedBox {
+    uint firstMap;
+    uint maps;
+    uint flags;
+    float3 center;
+    float3 extent;
+};
+
+VirtualShadowInvalidatedBox LoadVirtualShadowInvalidation(uint index) {
+    const uint base = index * VirtualShadowInvalidationWords;
+    const uint3 head = virtualShadowInvalidations.Load3((base + VirtualShadowInvalidationFirstMap) * 4u);
+    VirtualShadowInvalidatedBox result;
+    result.firstMap = head.x;
+    result.maps = head.y;
+    result.flags = head.z;
+    result.center = asfloat(virtualShadowInvalidations.Load3((base + VirtualShadowInvalidationCenter) * 4u));
+    result.extent = asfloat(virtualShadowInvalidations.Load3((base + VirtualShadowInvalidationExtent) * 4u));
+    return result;
+}
+
+float LargestOf(float3 value) {
+    return max(value.x, max(value.y, value.z));
+}
+
+// 상자를 맵에 투영한다. 세계의 축에 나란한 상자라 물체의 변환은 단위 행렬이다.
+HzbBox ProjectInvalidatedBox(VirtualShadowInvalidatedBox box, uint mapNumber, VirtualShadowPageMap map) {
+    const HzbCamera camera =
+        VirtualShadowMapCamera(mapNumber, map, float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    HzbObject object;
+    object.positionHigh = float3(0.0, 0.0, 0.0);
+    object.column0 = float4(1.0, 0.0, 0.0, 0.0);
+    object.column1 = float4(0.0, 1.0, 0.0, 0.0);
+    object.column2 = float4(0.0, 0.0, 1.0, 0.0);
+    const float size = LargestOf(abs(box.center)) + LargestOf(abs(camera.positionLow)) + LargestOf(box.extent);
+    return HzbProjectBox(object, camera, box.center, box.extent + size * VirtualShadowInvalidationSlack);
+}
+
+// 페이지 사각형(양 끝을 포함한다)을 담는 가장 또렷한 단의 칸들에 bits를 켠다.
+void MarkInvalidatedPages(VirtualShadowPageMap map, uint mip, uint4 pages, uint bits) {
+    uint level = mip;
+    [loop] while (any(pages.zw - pages.xy >= VirtualShadowInvalidationCells)) {
+        pages >>= 1u;
+        ++level;
+    }
+
+    const uint base = VirtualShadowFlagsStart(map, mip);
+    [loop] for (uint y = pages.y; y <= pages.w; ++y) {
+        [loop] for (uint x = pages.x; x <= pages.z; ++x) {
+            virtualShadowFlags.InterlockedOr((base + VirtualShadowCellOf(mip, level, uint2(x, y))) * 4u, bits);
+        }
+    }
+}
+
+void InvalidateVirtualShadowMap(VirtualShadowInvalidatedBox box, uint mapNumber) {
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(mapNumber);
+    // 정적 층이 바뀐 페이지는 읽는 층도 다시 만든다(3.6절).
+    const uint bits = VirtualShadowPageInvalidDynamic |
+                      ((box.flags & VirtualShadowInvalidationStatic) != 0u ? VirtualShadowPageInvalidStatic : 0u);
+    const bool whole = (box.flags & VirtualShadowInvalidationWholeMap) != 0u;
+    HzbBox projected = (HzbBox)0;
+    if (!whole) {
+        projected = ProjectInvalidatedBox(box, mapNumber, map);
+        if (!projected.between || projected.outside) {
+            return;
+        }
+    }
+
+    // 방향광의 맵은 mip이 하나다.
+    const uint mips = (map.flags & VirtualShadowMapClipmap) != 0u ? map.firstMip + 1u : VirtualShadowMipCount;
+    [loop] for (uint mip = map.firstMip; mip < mips; ++mip) {
+        const int size = int(VirtualShadowMapTexels >> mip);
+        uint4 texels = uint4(0u, 0u, uint(size - 1), uint(size - 1));
+        if (!whole) {
+            // 화소의 가운데를 덮지 않는 상자도 한 texel 넓히면 자리가 있다.
+            const HzbRect rect = HzbRectOf(projected, int2(size, size));
+            texels = uint4(max(rect.pixels.xy - 1, int2(0, 0)), min(rect.pixels.zw + 1, int2(size - 1, size - 1)));
+        }
+
+        MarkInvalidatedPages(map, mip, texels >> VirtualShadowPageShift, bits);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void VirtualShadowInvalidateCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < VirtualShadowPages.virtualShadowCache.x) {
+        const VirtualShadowInvalidatedBox box = LoadVirtualShadowInvalidation(index);
+        uint maps = box.maps;
+        [loop] while (maps != 0u) {
+            const uint map = firstbitlow(maps);
+            maps &= maps - 1u;
+            InvalidateVirtualShadowMap(box, box.firstMap + map);
+        }
+    }
+}

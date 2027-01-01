@@ -559,8 +559,9 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
         // LevelAsset은 ShellLevels 몫, Material 넷은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
-        // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫, 입력 셋은 EditorInputActions 몫이다(겹치면
-        // 그 등록이 AlreadyExists — MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
+        // EditorMesh 몫, 텍스처 다섯은 EditorTexture 몫, 글꼴 둘은 EditorFont 몫, 입력 셋은
+        // EditorInputActions 몫이다(겹치면 그 등록이 AlreadyExists —
+        // MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절).
         CHECK(rows[at].toolName != "LevelAsset");
         CHECK(rows[at].toolName != "Material");
         CHECK(rows[at].toolName != "MaterialInstance");
@@ -574,6 +575,8 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
         CHECK(rows[at].toolName != "TextureCube");
         CHECK(rows[at].toolName != "TextureCubeArray");
         CHECK(rows[at].toolName != "TextureGraph");
+        CHECK(rows[at].toolName != "Font");
+        CHECK(rows[at].toolName != "FontFace");
         CHECK(rows[at].toolName != "InputAction");
         CHECK(rows[at].toolName != "InputContext");
         CHECK(rows[at].toolName != "HapticEffectAsset");
@@ -654,15 +657,16 @@ TEST(AssetKindRegistry_Placement) {
 }
 
 // 기본값으로 만들 수 있는 셸 종류는 정한 것뿐이다(33장 33.12절 13).
+// 글꼴 에셋은 셸이 아니라 EditorFont가 만드는 규칙과 함께 등록한다.
 TEST(ShellAssetKinds_CreatableRows) {
     usize creatable = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
         creatable += row.create ? 1 : 0;
-        CHECK(row.create == (row.toolName == "PhysicalMaterial" ||
-                             row.toolName == "PhysicalMaterialMask" || row.toolName == "Font"));
+        CHECK(row.create ==
+              (row.toolName == "PhysicalMaterial" || row.toolName == "PhysicalMaterialMask"));
     }
 
-    CHECK(creatable == 3);
+    CHECK(creatable == 2);
 }
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {

@@ -22,3 +22,6 @@
 - [16.4 컴파일 경고·FXC 분류·워커 분배](16.04-CompileFollowups.ko.md)
 - [16.5 머티리얼 셰이더 묶음·형식 플랫폼 분류](16.05-MaterialBundles.ko.md)
 - [16.6 셰이더 준비 시작 경로 단축](16.06-StartupPath.ko.md)
+- [16.7 셰이더 컴파일 작업 배분과 오래 걸리는 셰이더](16.07-WorkDistribution.ko.md)
+- [16.8 워커의 죽음과 멈춤](16.08-WorkerFailures.ko.md)
+- [16.9 엔진 플러그인의 셰이더 폴더](16.09-PluginShaders.ko.md)

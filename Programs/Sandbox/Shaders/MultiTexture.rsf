@@ -45,3 +45,39 @@ float4 MultiPS(MultiVertex input) : SV_Target0 {
 
     return input.color;
 }
+
+// 아무것도 묶지 않은 자리를 읽는다. 열마다 모양이나 값의 종류가 다르다.
+Texture2D<float4> EmptyPlane;
+SamplerState EmptyPlaneSampler;
+Texture2DArray<float4> EmptyLayers;
+SamplerState EmptyLayersSampler;
+Texture3D<float4> EmptyVolume;
+SamplerState EmptyVolumeSampler;
+TextureCube<float4> EmptyCube;
+SamplerState EmptyCubeSampler;
+Texture2D<uint4> EmptyCodes;
+Texture2DArray<int> EmptySigned;
+
+float4 EmptyPS(float4 position : SV_Position) : SV_Target0 {
+    uint column = uint(position.x);
+    if (column == 0) {
+        return EmptyPlane.SampleLevel(EmptyPlaneSampler, float2(0.5, 0.5), 0.0);
+    }
+
+    if (column == 1) {
+        return EmptyLayers.SampleLevel(EmptyLayersSampler, float3(0.5, 0.5, 0.0), 0.0);
+    }
+
+    if (column == 2) {
+        return EmptyVolume.SampleLevel(EmptyVolumeSampler, float3(0.5, 0.5, 0.5), 0.0);
+    }
+
+    if (column == 3) {
+        return EmptyCube.SampleLevel(EmptyCubeSampler, float3(1.0, 0.0, 0.0), 0.0);
+    }
+
+    // 정수는 0이다. 0이 아니면 초록과 파랑이 달라진다.
+    uint4 codes = EmptyCodes.Load(int3(0, 0, 0));
+    int value = EmptySigned.Load(int4(0, 0, 0, 0));
+    return float4(1.0, all(codes == 0) ? 0.0 : 1.0, value == 0 ? 0.0 : 1.0, 1.0);
+}

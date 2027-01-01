@@ -54,6 +54,8 @@ constexpr uint32 VolumetricFogCloudShadowSamplingSlot = 2;
 constexpr uint32 VolumetricFogRadiaTranslucencySlot = 3;
 constexpr uint32 VolumetricFogRadiaProbeTableSlot = 4;
 constexpr uint32 VolumetricFogRadiaProbeCellsSlot = 5;
+// 가상 그림자의 표다(Docs/Design/VirtualShadows 8.8절 — LightScattering만).
+constexpr uint32 VolumetricFogVirtualShadowPagesSlot = 6;
 // 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
 constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
@@ -81,6 +83,7 @@ graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass)
         names.bufferViews[VolumetricFogRadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
         names.bufferViews[VolumetricFogRadiaProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
         names.bufferViews[VolumetricFogRadiaProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
+        names.bufferViews[VolumetricFogVirtualShadowPagesSlot] = "forwardLight_virtualShadowPages";
         break;
     case VolumetricFogPass::FinalIntegration:
         names.writableTextures[0] = "integratedTarget";
@@ -253,6 +256,8 @@ void FillVolumetricFogLighting(const DeferredLightingInputs& lighting,
     parameters.forwardLight.lightData.view = lighting.lightData;
     parameters.forwardLight.lightGrid.view = lighting.lightGrid;
     parameters.forwardLight.shadowAtlas.texture = lighting.shadowAtlas;
+    parameters.forwardLight.virtualShadowPages.view = lighting.virtualShadows.pages;
+    parameters.forwardLight.virtualShadowPool.texture = lighting.virtualShadows.pool;
     parameters.forwardLight.skyLightCube.texture = lighting.skyLightCube;
     parameters.forwardLight.skyIrradiance.texture = lighting.skyIrradiance;
     parameters.forwardLight.preintegratedGf.texture = lighting.preintegratedGf;

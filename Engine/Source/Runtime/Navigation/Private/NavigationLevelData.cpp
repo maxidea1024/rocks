@@ -49,6 +49,11 @@ void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
 
     // 편입 창을 닫는다(5.5절 NV5d — 그 뒤 BeginPlay·게임 갱신의 바뀜은 실행 중 바뀜이다).
     if (dynamic_) {
+        // 고정할 인스턴스 메시는 BeginPlay가 바꾸기 전의 형상을 쓴다(13.3절).
+        if (dynamic_->index.IsActive()) {
+            (void)ProcessPendingInstances(true);
+        }
+
         (void)dynamic_->adoptingLevels.Erase(level);
     }
 }
@@ -154,6 +159,11 @@ Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
 
         if (!dynamic_->index.IsActive()) {
             return Result<uint32>::Failure(ErrorCode::NotReady);
+        }
+
+        // 색인으로 고르기 전에 대기 중인 인스턴스 메시를 넣는다(13.3절).
+        if (!ProcessPendingInstances(false)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
         }
     }
 

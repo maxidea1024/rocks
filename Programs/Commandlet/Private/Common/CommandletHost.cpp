@@ -6,7 +6,6 @@
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include <AssetCommandlets/LevelDataCommandlet.h>
-#include <AssetDatabase/AssetImporterSetRegistry.h>
 #include <AssetNugget/SharedShaderNuggets.h>
 #include "ContentSignCommandlet.h"
 #include "ScriptModuleCommandlet.h"
@@ -54,7 +53,6 @@
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
-#include <UnrealExchange/UnrealExchangeImporterSet.h>
 
 #include <stdio.h>
 
@@ -63,28 +61,18 @@ namespace {
 
 constexpr LogCategory LogCommandletHost{"Commandlet.Host"};
 
-// Unreal 교환 플러그인 모듈 이름이다(호스트가 시작해 옵션 타입을 등록한다).
-constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
-
 // 프로젝트를 열지 않는 명령(엔진 콘텐츠로 가져오기)도 쓰는 임포터 플러그인 모듈이다. Startup에서
-// 자기 임포터 묶음을 AssetImporterSetRegistry에 올린다.
-constexpr StringView ImporterPluginModules[] = {"GltfImporter", "UsdImporter"};
+// 자기 임포터 묶음을 AssetImporterSetRegistry에 올린다. 프로젝트가 끈 플러그인의 모듈도 시작한다.
+// 그 임포터를 쓰지 않는 일은 OpenSession이 맡는다(Docs/Design/BuildTargets 3.15절 BD68).
+constexpr StringView ImporterPluginModules[] = {"GltfImporter", "UsdImporter", "UnrealExchange"};
 
-// 명령 호스트의 임포터 칸은 하나라서(AssetCommandContext::importers) 임포터를 한 묶음으로 등록한다:
-// 제품 임포터 묶음(ProductAssetImporters — 에디터 셸과 같은 묶음, Docs/Design/RocksStrata 23장
-// STD50) → 시작한 플러그인이 올린 묶음(Docs/Design/BuildTargets 3.13절 BD53) → Unreal 교환 A2f
-// 임포터(텍스처 다섯·정적 메시 — Docs/Design/UnrealExchange 10.6절 9번, 5.5절 10번 — 일반
-// asset-reimport도 교환 에셋을 다시 임포트한다). 교환 임포터는 플러그인이고 옵션 타입이
-// UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
+// 명령 호스트의 제품 임포터 묶음이다(ProductAssetImporters — 에디터 셸과 같은 묶음,
+// Docs/Design/RocksStrata 23장 STD50). 플러그인의 임포터는 OpenSession이 등록부에서 등록한다.
 struct HostImporters {
-    ModuleLoader* modules = nullptr;
     ProductImporterSet product;
-    UnrealExchangeImporterSet unrealImporters;
-    bool unrealExchange = false;
 
     // 임포터 플러그인 모듈을 시작한다. 시작하지 못한 모듈의 임포터만 빠진다(까닭은 Warning).
     void StartPlugins(ModuleLoader& loader) noexcept {
-        modules = &loader;
         for (const StringView name : ImporterPluginModules) {
             if (const ModuleLoadReport loaded = loader.Load(name); !loaded.IsOk()) {
                 Log::Warning(LogCommandletHost,
@@ -92,8 +80,6 @@ struct HostImporters {
                              StringView(loaded.message));
             }
         }
-
-        unrealExchange = loader.Load(UnrealExchangeModuleName).IsOk();
     }
 };
 
@@ -106,22 +92,7 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
     auto& importers = *static_cast<HostImporters*>(state);
     importers.product.font.SetInspector(&text::InspectFontFile);
     importers.product.prebakedFont.SetBaker(&text::BakeFontGlyphs);
-    if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
-        return product;
-    }
-
-    const auto* plugins = importers.modules != nullptr
-                              ? importers.modules->Services().Find<AssetImporterSetRegistry>()
-                              : nullptr;
-    if (plugins != nullptr) {
-        if (auto registered = plugins->RegisterAll(table, tokens); !registered) {
-            return registered;
-        }
-    }
-
-    return importers.unrealExchange
-               ? RegisterUnrealExchangeImporters(&importers.unrealImporters, table, tokens)
-               : Result<void>::Success();
+    return RegisterProductImporters(&importers.product, table, tokens);
 }
 
 Result<int32> CoreCheck(void*, Span<const StringView> args, CommandletOutput& output) noexcept {
@@ -411,10 +382,8 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
                                 &cookScripts};
     // 종류별 임포터다(Docs/Design/UnrealExchange 10.5절 7번 — 텍스처 10.6절·4.6절).
     ExchangeServiceKind exchangeServices;
-    UnrealExchangeCommandContext unrealContext{&assetContext, {}};
-    if (productImporters.unrealExchange) {
-        unrealContext.kinds = {&RegisterExchangeServiceKinds, &exchangeServices};
-    }
+    UnrealExchangeCommandContext unrealContext{&assetContext,
+                                               {&RegisterExchangeServiceKinds, &exchangeServices}};
     const bool settingsReady = BootSettings(settings, modules);
     // asset-cook이 쿠킹 프로젝트 층을 넣고 처리기가 그 값을 읽는다(PhysicsModule 7.1.30절 PH6e3c).
     if (settingsReady) {

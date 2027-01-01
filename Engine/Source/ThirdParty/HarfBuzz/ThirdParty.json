@@ -196,7 +196,7 @@
     "src/hb-bit-set-invertible.hh": "88291acf80e3523f6e691a8fbd82ec0dd8f277fd400bca3c4e1c8f894f26ea7c",
     "src/hb-bit-set.hh": "ed4c0b14e38b59820f28c7a34e7588c315bd836e566a92c2e6608e094eaf2574",
     "src/hb-bit-vector.hh": "cf04f39e2a38c297777d5714e641e2f192904e8e6103ac745c63a9fd156dd880",
-    "src/hb-blob.cc": "c2acba1bc99929996eef56989579b2762077bb69d396dc4f4e070508271c8a67",
+    "src/hb-blob.cc": "c6b63f72d89d59b731503de4482cc3888f44f0663e0686ffa9d765ba27bcd9ac",
     "src/hb-blob.h": "710fe0a1be3b3a344154939be9bf6cc30674f6abd4ae0fcc0d3144b9d6b9a6bd",
     "src/hb-blob.hh": "f5c7be3d6fb057bcda705cc1ed1102923678600d70c9edcf7c75709f8d137a74",
     "src/hb-buffer-deserialize-json.hh": "8fb43286ed2238c53c84c8384930b54d892bb0c1ed4a36128c96764f51c9b748",
@@ -436,9 +436,9 @@
     "src/hb-raster.hh": "10f32d4960735358502e9df4e281d5e4131cc13459a4b1e784c4a1d49acf409f",
     "src/hb-repacker.hh": "38c803671c729dc1d043cae80697c417b85f842a3865380d0be332db76eafc95",
     "src/hb-result.hh": "94c3e59f58268871cef90356c0867822658ad353faa588b3fedd776e8f31dcc5",
-    "src/hb-sanitize.hh": "bd1c2fdaf48e415a090157df5bc243a7d858aa79e951d670e04b0f8a362499c6",
+    "src/hb-sanitize.hh": "3ce1affbf78952170577eb60b27ad0a5f83e36102ef283223b3d7b93f9e2aa2c",
     "src/hb-script-list.h": "898de25adaf9253471d9f1351a6c90e3547e1470dd2f468ab19a86561868182b",
-    "src/hb-serialize.hh": "87ada1d08554fa3321341d18c04549ba11126084f9891b59b7fa42c2c8d9f52a",
+    "src/hb-serialize.hh": "c920775b43c7f5d08a5b0ccffff31ba6accf70fa20a3da3a349ce02d31d94aaf",
     "src/hb-set-digest.hh": "1c28fce757504caac550e087d1035b7dbdc6eebabbe188104ee49b2e8dadc216",
     "src/hb-set.cc": "68a4a7bc456b217b82d1e0bd6d995257e6be595c537c202f043b6aad18f4b0e9",
     "src/hb-set.h": "f19c6a8dea1733d749f6cebe6a7366a9ece37a0020bd1153b233f1fbb72d3440",
@@ -1214,6 +1214,11 @@
   ],
   "modifications": [
     {
+      "file": "src/hb-blob.cc",
+      "upstreamSha256": "c2acba1bc99929996eef56989579b2762077bb69d396dc4f4e070508271c8a67",
+      "reason": "Cast the %p arguments of the blob debug messages to const void * (-Wformat-pedantic: %p takes a void pointer). The format attribute applies where __GNUC__ is defined, and Apple clang also rejects char pointers there, so these two arguments failed on macOS."
+    },
+    {
       "file": "src/hb-ft.cc",
       "upstreamSha256": "833c36c7a6e7c341647d91ce28937151ed2a91e26c205ed0eec618a648ce9c4a",
       "reason": "strncpy copies a byte string of known length that is shorter than the buffer and is followed by buf[len] = '\\0', so hb_memcpy gives the same C string; the Microsoft CRT marks strncpy deprecated and the engine warning rules reject -Wdeprecated-declarations."
@@ -1227,6 +1232,16 @@
       "file": "src/hb-ot-post-table.hh",
       "upstreamSha256": "fe8c8b1046cd287bb837435177a14f71ebc29e8eedf6e432bc392b500863ad83",
       "reason": "strncpy copies a byte string of known length that is shorter than the buffer and is followed by buf[len] = '\\0', so hb_memcpy gives the same C string; the Microsoft CRT marks strncpy deprecated and the engine warning rules reject -Wdeprecated-declarations."
+    },
+    {
+      "file": "src/hb-sanitize.hh",
+      "upstreamSha256": "bd1c2fdaf48e415a090157df5bc243a7d858aa79e951d670e04b0f8a362499c6",
+      "reason": "Cast the %p arguments of the sanitize debug messages to const void * (-Wformat-pedantic: %p takes a void pointer). The format attribute applies where __GNUC__ is defined, and Apple clang also rejects char pointers there, so these fifteen arguments failed on macOS."
+    },
+    {
+      "file": "src/hb-serialize.hh",
+      "upstreamSha256": "87ada1d08554fa3321341d18c04549ba11126084f9891b59b7fa42c2c8d9f52a",
+      "reason": "Cast the %p arguments of the serialize debug messages to const void * (-Wformat-pedantic: %p takes a void pointer). The format attribute applies where __GNUC__ is defined, and Apple clang also rejects char pointers there, so these four arguments failed on macOS."
     },
     {
       "file": "src/hb-shape-plan.cc",

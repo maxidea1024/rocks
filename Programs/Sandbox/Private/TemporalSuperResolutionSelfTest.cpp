@@ -9,6 +9,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/FsrUpscaler.h>
 #include <Renderer/LensDistortion.h>
 #include <Renderer/LensDistortionGpu.h>
 #include <Renderer/PostChainGpu.h>
@@ -266,27 +267,35 @@ struct FrameDesc {
     render::LensDistortionPlan lens;
     // settings.visualizationMode의 가시화를 함께 그린다.
     bool visualize = false;
+    // 이 엔진의 초해상 대신 FSR로 돌린다.
+    bool fsr = false;
 };
 
 class Harness {
 public:
     Harness(graphics::Device& device, Allocator& allocator, render::ShaderSet& shaders) noexcept
-        : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders), output(allocator),
-          builtInOutput(allocator), shown(allocator), device_(device), allocator_(allocator),
-          shaders_(shaders), session_(device, allocator, &SuperResolutionCheck), color_(allocator),
-          depth_(allocator), velocity_(allocator), translucency_(allocator), gbuffer_(allocator),
-          retired_(allocator) {
+        : upscaler(allocator, device.Caps().limits.textureSize2D, &shaders),
+          fsr(allocator, &shaders), output(allocator), builtInOutput(allocator), shown(allocator),
+          device_(device), allocator_(allocator), shaders_(shaders),
+          session_(device, allocator, &SuperResolutionCheck), color_(allocator), depth_(allocator),
+          velocity_(allocator), translucency_(allocator), gbuffer_(allocator), retired_(allocator) {
     }
 
     ~Harness() {
         upscaler.ReleaseAll();
         SuperResolutionCheck(upscaler.HistoryCount() == 0, "ReleaseAll drops every history");
+        fsr.ReleaseAll();
+        SuperResolutionCheck(fsr.ContextCount() == 0, "ReleaseAll drops every FSR history");
         RetireReleased();
         session_.Retire(builtInHistory_);
     }
 
     bool Supported() const noexcept {
         return upscaler.QueryCaps(device_.Caps()).supported;
+    }
+
+    bool FsrSupported() const noexcept {
+        return fsr.QueryCaps(device_.Caps()).supported;
     }
 
     bool Open() noexcept {
@@ -313,7 +322,16 @@ public:
         return ok;
     }
 
+    // 프레임 하나의 pass를 모두 넣은 그래프를 실패시킨다. 아무것도 그려지지 않는다.
+    bool RunFailing(const FrameDesc& desc) noexcept {
+        FrameRun run{this, &desc, render::RenderHandle{}};
+        const bool ok = BuildInputs(desc) && session_.RunFailing(&Harness::AddFrame, &run);
+        RetireReleased();
+        return ok;
+    }
+
     render::SuperResolutionUpscaler upscaler;
+    render::FsrUpscaler fsr;
     Image output;
     Image builtInOutput;
     // 가시화 그림이다.
@@ -434,6 +452,9 @@ private:
         const Vec2d jitter = JitterOf(desc);
         const Pattern& pattern = desc.pattern;
         inputs.view = desc.view;
+        inputs.nearPlane = static_cast<float>(NearPlane);
+        inputs.tanHalfFov =
+            Vec2(1.0f, static_cast<float>(OutputSize.y) / static_cast<float>(OutputSize.x));
         inputs.colorRectMin = ViewMin;
         inputs.colorExtent = ExtentOf(desc);
         inputs.renderSize = desc.renderSize;
@@ -456,7 +477,10 @@ private:
         inputs.rotationalClipToPrevClip = inputs.clipToPrevClip;
         render::GraphTexture visualization;
         inputs.visualization = desc.visualize ? &visualization : nullptr;
-        auto written = self.upscaler.AddPasses(graph, cache, inputs);
+        render::TemporalUpscalerAdapter& adapter =
+            desc.fsr ? static_cast<render::TemporalUpscalerAdapter&>(self.fsr)
+                     : static_cast<render::TemporalUpscalerAdapter&>(self.upscaler);
+        auto written = adapter.AddPasses(graph, cache, inputs);
         if (!written || !captures.Add(written.Value(), self.output, OutputSize, true)) {
             return false;
         }
@@ -495,6 +519,7 @@ private:
     void RetireReleased() noexcept {
         retired_.Clear();
         upscaler.TakeRetiredHandles(retired_);
+        fsr.TakeRetiredHandles(retired_);
         for (const render::RenderHandle handle : retired_) {
             session_.Retire(handle);
         }
@@ -1207,6 +1232,96 @@ void CheckCut(Harness& harness, Allocator& allocator) noexcept {
                          "a retired view drops its history");
 }
 
+bool KeepOutput(const Image& output, Image& kept) noexcept {
+    if (!kept.Resize(OutputSize, true)) {
+        return false;
+    }
+
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                kept.Set(x, y, channel, output.At(x, y, channel));
+            }
+        }
+    }
+
+    return true;
+}
+
+bool SameOutput(const Image& a, const Image& b) noexcept {
+    bool same = true;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                same = same && a.At(x, y, channel) == b.At(x, y, channel);
+            }
+        }
+    }
+
+    return same;
+}
+
+// 그래프가 통째로 실패한 프레임(다른 기능의 오류여도 같다) 뒤에도 다음 프레임이 그려진다. 실패한
+// 그래프가 이력을 새로 만들었으면(벌을 처음 쓰는 프레임) 그 이력은 없는
+// 것이므로 다음 프레임은 새 view의 첫 프레임과 같다. 이어 쓰던 이력이면 계속 이어 간다.
+void CheckFailedGraph(Harness& harness, Allocator& allocator, bool fsr, bool kept) noexcept {
+    constexpr uint32 FramesAfter = 3;
+    const uint32 failures[] = {0, 1, 2, 9};
+    // 이력 자리를 처음 쓰는 프레임의 수다. 이력은 두 자리를 번갈아 쓴다(FSR도 같다). 남기는
+    // 프레임이 있으면 첫 프레임이 그 자리를 따로 쓴다.
+    const uint32 restarts = kept ? 3 : 2;
+    uint32 viewIndex = fsr ? 20 : (kept ? 40 : 60);
+    for (const uint32 failing : failures) {
+        FrameDesc frame;
+        frame.fsr = fsr;
+        frame.renderSize = TwoThirdsSize;
+        frame.view = render::ViewId{SlotHandle{viewIndex, 1}};
+        ++viewIndex;
+        if (kept) {
+            UseKeptFrames(frame.settings);
+        }
+
+        bool ok = true;
+        for (uint32 index = 0; ok && index < failing; ++index) {
+            frame.index = index;
+            frame.reset = index == 0;
+            ok = harness.Run(frame);
+        }
+
+        frame.index = failing;
+        frame.reset = failing == 0;
+        ok = ok && harness.RunFailing(frame);
+        frame.index = failing + 1;
+        frame.reset = false;
+        ok = ok && harness.Run(frame);
+        SuperResolutionCheck(ok, "the frame after a failed graph is drawn");
+        Image after(allocator);
+        if (!ok || !KeepOutput(harness.output, after)) {
+            continue;
+        }
+
+        FrameDesc first = frame;
+        first.view = render::ViewId{SlotHandle{viewIndex, 1}};
+        ++viewIndex;
+        if (!harness.Run(first)) {
+            continue;
+        }
+
+        const bool same = SameOutput(after, harness.output);
+        printf("    %s%s: graph %u failed, the next frame %s\n", fsr ? "FSR" : "super resolution",
+               kept ? " with kept frames" : "", failing,
+               same ? "starts a new history" : "continues the history");
+        SuperResolutionCheck(same == (failing < restarts),
+                             "only a history made by the failed graph restarts");
+        for (uint32 index = 0; ok && index < FramesAfter; ++index) {
+            ++frame.index;
+            ok = harness.Run(frame);
+        }
+
+        SuperResolutionCheck(ok, "the frames after a failed graph keep drawing");
+    }
+}
+
 // 화소가 gray × (red, green, blue)인가다. gray는 그 자리 출력의 평균이고 가시화의 색은 그 배다.
 bool TintIs(const Image& shown, const Image& output, int32 x, int32 y,
             const double (&tint)[3]) noexcept {
@@ -1567,6 +1682,14 @@ uint32 RunTemporalSuperResolutionChecks(const char* name, graphics::Device& devi
         CheckThinGeometry(harness, allocator);
         CheckRatioChange(harness, allocator);
         CheckCut(harness, allocator);
+        CheckFailedGraph(harness, allocator, false, false);
+        CheckFailedGraph(harness, allocator, false, true);
+        if (harness.FsrSupported()) {
+            CheckFailedGraph(harness, allocator, true, false);
+        } else {
+            printf("  [SKIP] %s: FSR is not supported\n", name);
+        }
+
         CheckAlpha(harness);
         CheckVisualization(harness, allocator);
         CheckLensStill(harness, allocator);

@@ -186,11 +186,14 @@ struct RenderMaterialUpdate {
     RenderMaterialDisplacement displacement;
 };
 
-// 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).
+// 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip). section의
+// Polyte 대체 머티리얼도 함께 바꾼다. polyteMaterial이 null이면 그 section에는 대체가 없다
+// (RenderInstanceDesc::polyteSectionMaterials).
 struct RenderMaterialAssignment {
     RenderInstanceId instance;
     uint32 section = 0;
     RenderMaterialId material;
+    RenderMaterialId polyteMaterial = {};
 };
 
 } // namespace rocks::render

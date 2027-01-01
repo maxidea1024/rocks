@@ -103,9 +103,9 @@ struct ConditionScene : NamedNodeScene {
     bool Compiles(Guid node, StringView pin, float expected) noexcept {
         nodegraph::Graph flat(env.Memory());
         Array<nodegraph::FlattenedNodeOwner> owners(env.Memory());
-        nodegraph::FlattenProblem problem;
-        auto flattened = nodegraph::FlattenCollapsedGraphs(document.document, document.Find(graph),
-                                                           env.assets.names, flat, owners, problem);
+        Array<nodegraph::FlattenProblem> problems(env.Memory());
+        auto flattened = nodegraph::FlattenCollapsedGraphs(
+            document.document, document.Find(graph), env.assets.names, flat, owners, problems);
         if (!flattened || !flattened.Value()) {
             return false;
         }

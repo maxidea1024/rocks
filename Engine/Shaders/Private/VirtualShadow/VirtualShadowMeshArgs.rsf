@@ -1,0 +1,29 @@
+// 고른 항목의 수로 간접 그리기 인자를 만들고, 정점 셰이더가 읽을 자리마다의 머리를 적는다(엔진 셰이더 타입
+// VirtualShadowMeshArgsCompute — Docs/Design/VirtualShadows 5.5절). 첫 thread가 정렬의 인자와 통계도 적는다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshes.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowMeshArgsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, VirtualShadowMeshGroupSize);
+    const uint slots = VirtualShadowMeshes.virtualShadowMeshSizes.y;
+    if (slot < slots) {
+        const uint3 draw = virtualShadowMeshInputs.Load3((VirtualShadowMeshes.virtualShadowMeshPlaces.w +
+                                                          slot / VirtualShadowMeshWindowSizes *
+                                                              VirtualShadowMeshTemplateWords) *
+                                                         4u);
+        const uint instances = virtualShadowMeshCounts.Load(slot * 4u) * draw.z;
+        const uint at = (VirtualShadowMeshDrawArguments + slot * VirtualShadowMeshDrawArgumentWords) * 4u;
+        virtualShadowMeshArguments.Store4(at, uint4(draw.x, instances, draw.y, 0u));
+        virtualShadowMeshArguments.Store(at + 16u, 0u);
+        const uint first =
+            slots * VirtualShadowMeshHeadWords + virtualShadowOffsets[slot] * VirtualShadowMeshInstanceWords;
+        virtualShadowMeshInstances.Store2(slot * VirtualShadowMeshHeadWords * 4u, uint2(first, draw.z));
+    }
+
+    if (slot == 0u) {
+        WriteDispatchArguments(virtualShadowMeshArguments, VirtualShadowMeshSortArguments * 4u,
+                               DispatchArgumentsForThreads(VirtualShadowMeshItemCount(), VirtualShadowMeshGroupSize));
+        virtualShadowMeshStats[uint2(0u, (uint)VirtualShadowMeshes.virtualShadowMeshCameraHigh.w)] =
+            virtualShadowMeshState.Load(VirtualShadowMeshStateItems * 4u);
+    }
+}

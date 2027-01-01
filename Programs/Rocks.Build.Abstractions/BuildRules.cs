@@ -102,6 +102,12 @@ public abstract class TargetRules
 {
     public abstract string Name { get; }
 
+    /// <summary>
+    /// 이 타깃을 선언한 규칙 타입이다. 규칙 로드는 모듈 목록을 펼친 타깃을 다른 타입으로 감싸 돌려주므로(<see cref="RuleLoader.WithRuntimeModules"/>,
+    /// <see cref="RuleLoader.WithCompanions"/>) 규칙 타입이 필요한 쪽은 <see cref="object.GetType"/>이 아니라 이것을 쓴다. 규칙은 재정의하지 않는다.
+    /// </summary>
+    public virtual Type RuleType => GetType();
+
     public abstract IReadOnlyList<string> Modules { get; }
 
     /// <summary>

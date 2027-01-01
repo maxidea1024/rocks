@@ -12,12 +12,15 @@
 // NodeTable이 있는 그래프를 한 트랜잭션으로 공개)다.
 namespace rocks {
 
-// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문의
-// "codec wire 버전"이 이것이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드' — 바꾸면 모든
-// 지문이 바뀐다).
+// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문은
+// 따로 센다(ClassDefaultsFormatVersion).
 // 3(2026-11-28 — Docs/Design/Prefab 10.4절): NodeTable 항목 앞에 노드 종류 byte(0 객체, 1 선언
 // subobject)를 둔다.
 inline constexpr uint32 ObjectGraphFormatVersion = 3;
+// 4(2026-12-31 — Docs/Design/PackedStructArray.ko.md 3.3절): 숫자 struct 배열을 묶음
+// (WireType::PackedRecords)으로 담은 그래프다. 묶음을 모르는 옛 빌드가 값을 조용히 버리지 않고
+// 거부하게 한다. 묶음이 없는 그래프는 3으로 적는다. 읽기는 둘 다 받는다.
+inline constexpr uint32 PackedObjectGraphFormatVersion = 4;
 
 // byte 한도는 파일/필드와 migration 결과 누계다. peak RAM은 소유 index·필드 색인·참조 token·output
 // 복사도 포함한다. work는 codec의 반복/복사 비용이며 신뢰된 ctor/accessor/migration/hook의 임의
@@ -226,6 +229,9 @@ struct ObjectGraphSaveOptions {
     // 그 밖의 레코드 실패는 저장 실패다.
     GraphBaseline baseline = GraphBaseline::None;
     const GraphOverrides* overrides = nullptr;
+    // 거짓이면 Packed를 지정한 배열도 원소마다 Record로 쓴다(Docs/Design/PackedStructArray.ko.md
+    // 2.1절). 옛 본문과 같은 byte를 다시 만들어 견줄 때와 앞뒤 측정에만 끈다.
+    bool packStructArrays = true;
     // 참이면 객체 참조를 담을 수 있는 필드만 encode하고 출력 byte를 만들지 않는다(참조 집합만 보는
     // 검사용 — Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.6절 LP3f, World 저장 검증).
     // 방문하는 필드: FieldKind::ObjectReference, 이벤트 필드, 대상 형식(컨테이너면 원소·값, Map은
@@ -768,7 +774,7 @@ public:
     // 순서와 오류: 호출 검사(생성자가 기억한 오류 → 진행 중 Busy → 순서 InvalidArgument — 상태
     // 불변) → 옵션(hook 없는 ReportAndDefault·LoadNewerSkippingUnknown, maxObjects·
     // maxExternalReferences 2^31 − 1 초과 InvalidArgument) → envelope(magic InvalidArgument,
-    // formatVersion이 ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은
+    // 받지 않는 formatVersion(3·4가 아님)이면 Unsupported, 정의되지 않은
     // flags·NodeTable 없는 BaseOuter· nodeCount 0·길이 부족 InvalidArgument,
     // nodeCount·externalCount 상한 CapacityExceeded, NodeTable 노드 타입 0·남는 byte
     // InvalidArgument) → 노드 출처(NodeTable과 input.nodes가 둘 다 있거나 둘 다 없음, NodeTable의
@@ -987,7 +993,7 @@ private:
 // 생존 객체가 아님 StaleHandle(파괴 요청·cutoff 포함 — 단계형 2b와 같은 코드), 타입 표 할당
 // OutOfMemory) → 소유 스레드·접근 문맥(WrongThread·
 // WrongContext — Stage 생성자) → envelope(magic InvalidArgument, formatVersion이
-// ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
+// 3·4가 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
 // BaseOuter·nodeCount 0·길이 부족 InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded,
 // NodeTable 노드 타입 0·남는 byte InvalidArgument) → 노드 출처(NodeTable 없음·BaseOuter 비트와
 // baseOuter 불일치·imports 수가 externalCount와 다름 InvalidArgument) →
@@ -1061,9 +1067,10 @@ struct GraphNodeTableEntry {
 //
 // 오류(실패하면 out은 빈다): limits의 maxObjects·maxExternalReferences가 2^31 − 1 초과
 // InvalidArgument, envelope 손상(magic·정의되지 않은 flags·nodeCount 0·길이 부족·항목 타입 0·모르는
-// 노드 종류·소유 노드 없는(outer 0) 선언 subobject 항목·남는 byte) CorruptData, formatVersion이 3이
-// 아님 Unsupported, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 없음 InvalidArgument,
-// 자기 번호 이상을 가리키는 outer CorruptData, 작업량 한도 CapacityExceeded, 할당 실패 OutOfMemory.
+// 노드 종류·소유 노드 없는(outer 0) 선언 subobject 항목·남는 byte) CorruptData, formatVersion이
+// 3·4가 아님 Unsupported, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 없음
+// InvalidArgument, 자기 번호 이상을 가리키는 outer CorruptData, 작업량 한도 CapacityExceeded, 할당
+// 실패 OutOfMemory.
 ROCKS_OBJECTSERIALIZATION_API Result<void>
 ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGraphLimits& limits,
                    Array<GraphNodeTableEntry>& out) noexcept;
@@ -1085,5 +1092,21 @@ ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGr
 ROCKS_OBJECTSERIALIZATION_API Result<uint32>
 ReadGraphExternalCount(Allocator& allocator, Span<const uint8> bytes,
                        const ObjectGraphLimits& limits) noexcept;
+
+// graph bytes의 형식 버전(ObjectGraphFormatVersion 또는 PackedObjectGraphFormatVersion)을 머리
+// 8byte만 보고 읽는다. 저장된 byte의 해시와 견주려고 다시 저장할 때, 묶음이 생기기 전에 저장한
+// 본문이면 ObjectGraphSaveOptions::packStructArrays를 끄는 데 쓴다(Docs/Design/
+// PackedStructArray.ko.md 6.2절). 뒤 내용은 검사하지 않는다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   auto version = ReadGraphFormatVersion(body);
+//   if (!version) {
+//       return Result<void>::Failure(version.Error());
+//   }
+//   options.packStructArrays = version.Value() >= PackedObjectGraphFormatVersion;
+//
+// 오류: 8byte보다 짧거나 magic이 다름 CorruptData, 모르는 버전 Unsupported.
+ROCKS_OBJECTSERIALIZATION_API Result<uint32>
+ReadGraphFormatVersion(Span<const uint8> bytes) noexcept;
 
 } // namespace rocks
