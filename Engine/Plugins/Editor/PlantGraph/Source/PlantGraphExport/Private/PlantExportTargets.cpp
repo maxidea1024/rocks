@@ -62,6 +62,10 @@ public:
         return CheckWritable();
     }
 
+    Result<void> NameOnly() noexcept {
+        return Name(0);
+    }
+
 private:
     bool HasIssue() const noexcept {
         return out_.issue != PlantExportIssue::None;
@@ -316,6 +320,11 @@ private:
 };
 
 } // namespace
+
+Result<void> NamePlantExport(AssetService& service, const PlantTargetRequest& request,
+                             PlantExportTargets& out) noexcept {
+    return TargetFinder(service, request, out).NameOnly();
+}
 
 Result<void> FindPlantExportTargets(AssetService& service, const PlantTargetRequest& request,
                                     PlantExportTargets& out) noexcept {

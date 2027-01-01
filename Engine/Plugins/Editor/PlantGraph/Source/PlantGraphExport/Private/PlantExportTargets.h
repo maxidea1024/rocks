@@ -45,6 +45,11 @@ struct PlantTargetRequest {
     bool needsPhysics = false;
 };
 
+// 세 에셋의 경로만 정한다. Append여도 번호를 붙이지 않는다. 쓸 수 없는 경로면 성공하고 issue에
+// 적는다. 오류: 할당 실패.
+Result<void> NamePlantExport(AssetService& service, const PlantTargetRequest& request,
+                             PlantExportTargets& out) noexcept;
+
 // 세 에셋의 경로와 거기 있는 것을 정한다. 아무것도 만들지 않는다. 고칠 에셋은 열어서 저장할 수
 // 있는지 본다. 연 것은 부른 쪽이 닫는다. 만들지 않을 것의 경로도 채운다.
 //

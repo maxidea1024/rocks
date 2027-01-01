@@ -77,6 +77,7 @@ inline constexpr uint32 PlantNodeVersion = 1;
 // 새 그래프에 놓는 두 노드다.
 inline constexpr StringView PlantPointScatterNode = "Plant.PointScatter";
 inline constexpr StringView PlantSeedGeneratorNode = "Plant.SeedGenerator";
+inline constexpr StringView PlantExportNodeType = "Plant.Export";
 
 // 모든 노드 종류다. 정적 data다.
 ROCKS_PLANTGRAPHTOOLS_API Span<const PlantNodeType> PlantNodeTypes() noexcept;
