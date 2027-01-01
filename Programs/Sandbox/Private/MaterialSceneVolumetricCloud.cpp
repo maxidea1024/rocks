@@ -355,6 +355,8 @@ SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
     input.settings = settings;
     input.sampleCountMax =
         rocks::render::VolumetricCloudSampleCountMax(settings, cloud, reflection);
+    input.nearSampleSpacingCm =
+        rocks::render::VolumetricCloudNearSampleSpacingCm(settings, reflection);
     input.shadowSampleCount =
         rocks::render::VolumetricCloudShadowSampleCount(settings, cloud, reflection);
     input.shadowTracingDistanceCm =

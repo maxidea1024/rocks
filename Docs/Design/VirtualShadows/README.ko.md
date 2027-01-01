@@ -1,6 +1,6 @@
 # 가상 그림자(Virtual Shadows) 설계
 
-기준일: 2027-01-02, 개정 45. 상태: **구현 중**(VS1–VS7과 VS8a–VS8c 끝. 장면 VS는 D3D12에서 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2027-01-02, 개정 51. 상태: **구현 중**(VS1–VS8 끝. 장면 VS는 D3D12에서 확인). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 광원마다 16384 × 16384짜리 그림자 맵이 있는 것처럼 다루고, 화면이 실제로 읽는 128 × 128 조각(페이지)에만 메모리를 주고 그린다. 가까운 곳은 화소만큼 또렷하고 먼 곳은 성기며, 움직이지 않은 곳은 지난 프레임에 그린 것을 다시 쓴다. UE의 Virtual Shadow Maps에 해당한다.
 
@@ -18,7 +18,8 @@
 | [10. 화면 마스크의 구현](10-ScreenMask.ko.md) | 그림자 맵 안의 광선, 난수, 두 CS, 조명에 잇기, 실패, VS7의 나누기(VS7) |
 | [11. 막는 물체 가림](11-Occlusion.ko.md) | 페이지마다의 HZB, 두 단계 고르기, 상태와 여유(VS7e) |
 | [12. Polyte의 소프트웨어 래스터](12-SoftwareRaster.ko.md) | 고르기, 목록, 셰이더, pass(VS7f) |
-| [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 보기 모드(VS8) |
+| [13. 풀의 압박, 캐시 방식, 품질](13-PressureQuality.ko.md) | 전역 bias, `shadowCacheBehavior`, 작은 광원, 품질 묶음, 시각화(VS8) |
+| [14. 인스턴스를 구간으로 올리기](14-InstanceRuns.ko.md) | 이어진 인스턴스 64개까지를 항목 하나로 올리고 GPU가 편다(VS10) |
 
 근거의 줄임말: `VSM/` = `Engine/Source/Runtime/Renderer/Private/VirtualShadowMaps/`, `VSS/` = `Engine/Shaders/Private/VirtualShadowMaps/`, `NS/` = `Engine/Shaders/Private/Nanite/`(UE 5.8).
 
@@ -68,4 +69,12 @@
 | 40 | 2027-01-01 | VS8a의 구현: `VirtualShadowPoolPressure`(한 번에 적어도 0.05 올리고, 목표가 0이면 여유 없이 내림), 경고는 bias가 상한인데도 넘칠 때만(3.7절). 13.3절을 구현에 맞게 고침(까닭 셋, 값을 바꾸는 길) |
 | 41 | 2027-01-01 | VS8b의 구현: `shadowCacheBehavior`(컴포넌트와 지형), 까닭을 가르는 `RenderScene::ShadowShapeFrame`, 넓혀서 기억하는 상자. 묶음의 LOD 목록을 바꿔도 캐시된 그림자가 남던 결함을 고침. 13.3절에 거리로 자르는 묶음과 절반 넘게 바꾼 묶음을 더함 |
 | 42 | 2027-01-01 | VS8c의 구현: 맵 플래그 `VirtualShadowMapFrozen`, `VirtualShadowMapList`의 `IsFrozen`·`Redraws`·`Defer`, 빠진 물체를 채우는 상자의 표시 `VirtualShadowChange::fillsHole`, 설정 `max_small_light_updates`. 13.4절에 작은 광원이 되는 화면 크기와 무효화 목록이 넘쳤을 때의 규칙을 더하고, 장면 VC에 작은 광원을 넣음 |
+| 43 | 2027-01-01 | VS8d의 구현: 품질 묶음 `quality.shadow`(13.5절). 기본값이 등급 3에 맞춰 바뀜: 볼륨 안개 격자 8화소 × 128장, 풀 4096쪽, 방향광 bias −1.5, 광선 8/4, `render.shadow.object.preshadow_resolution_factor` 1. 7.3절의 표도 고침 |
+| 44 | 2027-01-01 | VS8e의 구현(13.6절): 보기 모드 대신 `ViewDesc::virtualShadowVisualization`으로 두어 평소의 프레임을 그린 뒤 덮음, `RendererVirtualShadows::LightStats`, 편집기 메뉴. 가상 그림자를 끈 화면도 빈 풀 때문에 화면 마스크를 만들던 결함을 고침(그린 페이지 기록이 있는가로 판정) |
 | 45 | 2027-01-02 | 마스크가 없는 프레임은 폭이 1인 빈 마스크를 묶고 직접광 pass는 null을 거절(10.6절). 장면 VS의 투과, 광원 열여덟, 구름의 배치와 정답을 고침(10.9절). D3D12(RTX 3070 Ti)에서 장면 VS 전체가 통과. 43과 44는 VS8d와 VS8e의 번호다 |
+| 46 | 2027-01-02 | 품질 묶음에 작게 보이는 물체를 그림자에서 빼는 문턱 `render.shadow.caster_radius_threshold`를 넣음(13.5절, Renderer 26.5절) |
+| 47 | 2027-01-02 | VS10의 설계(14장, VSD29): 인스턴스마다 올리던 후보를 UE처럼 이어진 인스턴스의 구간으로 바꿈, 단계 a–c, 먼저 잴 것 |
+| 48 | 2027-01-02 | VS10a의 코드: `InstanceRunBatcher`, `MeshChunks`, `Scene/InstanceRuns.rsh`. 5.5절의 후보와 9.7절의 LOD를 14장에 맞춤 |
+| 49 | 2027-01-02 | 거리로 자리를 자르는 인스턴스 묶음을 UE처럼 정적 층에 캐시함(4.1절, VSD30). `ShadowCasterAnimates`, 행이 기억하는 `valueRevision`. 장면 VC는 경계를 지난 프레임에 묶음의 거리를 조금 바꿔 모든 프레임을 견줌 |
+| 50 | 2027-01-02 | VS10a의 앞뒤를 잰 결과(14.8절): 프레임 간격이 47 → 30 ms, GPU가 묶음. VS10b와 VS10c를 미룸 |
+| 51 | 2027-01-02 | 프레임마다의 페이지 수와 무효화 상자의 수를 Trace의 `counter` 채널로 낸다(13.6절) |

@@ -248,6 +248,87 @@ void RunUsages(Device& device, Allocator& allocator) noexcept {
     }
 }
 
+// 내용이 0인 버퍼와 업로드 기록의 버퍼 복사다. 제출 없이 이어서 불러 순서를 본다.
+void RunBufferGrowth(Device& device, Allocator& allocator) noexcept {
+    constexpr usize OldSize = 256;
+    // 4의 배수가 아닌 크기도 끝까지 0이어야 한다.
+    constexpr usize OddSize = 1027;
+    constexpr usize NewSize = 1024;
+    Array<uint8> zeros(allocator);
+    Array<uint8> old(allocator);
+    Pattern(old, OldSize, 11);
+    if (!zeros.TryResize(OddSize) || old.Size() != OldSize) {
+        Check(false, "buffer growth memory");
+        return;
+    }
+
+    platform::MemorySet(zeros.Data(), 0, zeros.Size());
+    auto odd = device.CreateZeroedBuffer({OddSize, BufferUsage::Vertex, 0});
+    Check(odd && ReadMatches(device, odd.Value(), 0, zeros.View(), allocator),
+          "a zeroed buffer reads back as zeros");
+
+    const BufferUsage usage = BufferUsage::ShaderRead;
+    auto current = device.CreateBuffer({OldSize, usage, 0}, old.View());
+    auto grown = device.CreateZeroedBuffer({NewSize, usage, 0});
+    if (!odd || !current || !grown) {
+        Check(false, "buffer growth resources");
+        PrintLastError(device);
+        return;
+    }
+
+    // 복사 앞의 갱신은 복사에 들고, 뒤의 갱신은 원본이든 대상이든 순서대로 남는다.
+    Array<uint8> first(allocator);
+    Array<uint8> second(allocator);
+    Pattern(first, 32, 120);
+    Pattern(second, 32, 200);
+    const bool recorded =
+        device.UpdateBuffer(current.Value(), 0, first.View()).IsOk() &&
+        device.UploadBufferFromBuffer(grown.Value(), 0, current.Value(), 0, OldSize).IsOk() &&
+        device.UpdateBuffer(current.Value(), 0, second.View()).IsOk() &&
+        device.UpdateBuffer(grown.Value(), 64, second.View()).IsOk() &&
+        // 방금 쓴 대상을 다시 원본으로 쓴다.
+        device.UploadBufferFromBuffer(odd.Value(), 512, grown.Value(), 32, 64).IsOk();
+    Array<uint8> expected(allocator);
+    Array<uint8> chained(allocator);
+    const bool sized = expected.TryResize(NewSize).IsOk() && chained.TryResize(OddSize).IsOk();
+    if (sized) {
+        platform::MemorySet(expected.Data(), 0, expected.Size());
+        platform::MemoryCopy(expected.Data(), old.Data(), OldSize);
+        platform::MemoryCopy(expected.Data(), first.Data(), first.Size());
+        platform::MemoryCopy(expected.Data() + 64, second.Data(), second.Size());
+        platform::MemorySet(chained.Data(), 0, chained.Size());
+        platform::MemoryCopy(chained.Data() + 512, expected.Data() + 32, 64);
+        platform::MemoryCopy(old.Data(), second.Data(), second.Size());
+    }
+
+    // 원본은 복사 뒤 바로 놓아도 된다.
+    Check(sized && recorded && ReadMatches(device, current.Value(), 0, old.View(), allocator),
+          "a buffer copy source keeps later updates");
+    device.Retire(current.Value());
+    Check(sized && recorded && ReadMatches(device, grown.Value(), 0, expected.View(), allocator),
+          "a grown buffer holds the copied contents, later updates and zeros");
+    Check(sized && recorded && ReadMatches(device, odd.Value(), 0, chained.View(), allocator),
+          "a buffer copy reads what an earlier copy wrote");
+
+    Check(device.UploadBufferFromBuffer(grown.Value(), 0, grown.Value(), 0, 64).Error() ==
+                  ErrorCode::InvalidArgument &&
+              device.UploadBufferFromBuffer(grown.Value(), NewSize - 32, odd.Value(), 0, 64)
+                      .Error() == ErrorCode::InvalidArgument &&
+              device.UploadBufferFromBuffer(grown.Value(), 0, current.Value(), 0, 64).Error() ==
+                  ErrorCode::StaleHandle &&
+              device.CreateZeroedBuffer(
+                        {AccelerationStructureAlignment, BufferUsage::AccelerationStructure, 0})
+                      .Error() == ErrorCode::InvalidArgument,
+          "buffer copies and zeroed buffers reject bad requests");
+    // 제출하지 않은 복사의 원본을 놓는다.
+    const bool pending = device.UploadBufferFromBuffer(odd.Value(), 0, grown.Value(), 0, 64).IsOk();
+    device.Retire(grown.Value());
+    platform::MemoryCopy(chained.Data(), expected.Data(), 64);
+    Check(sized && pending && ReadMatches(device, odd.Value(), 0, chained.View(), allocator),
+          "a buffer copy outlives the handle of its source");
+    device.Retire(odd.Value());
+}
+
 // 형식마다 typed view 생성 ⇔ TexelBufferRead(Read)·TexelBufferWrite(ReadWrite) 능력이다.
 void RunTexelFormats(Device& device, Allocator& allocator) noexcept {
     Array<uint8> zeros(allocator);
@@ -795,6 +876,7 @@ uint32 RunBufferChecks(const char* name, Device& device, Allocator& allocator) n
 
     bench.target = target.Value();
     RunUsages(device, allocator);
+    RunBufferGrowth(device, allocator);
     RunTexelFormats(device, allocator);
     RunViewNegatives(device, bench);
     RunDraws(device, bench);

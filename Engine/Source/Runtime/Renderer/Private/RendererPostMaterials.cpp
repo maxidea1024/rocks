@@ -494,10 +494,11 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
         if (!material->recordFailureReported) {
             material->recordFailureReported = true;
             Log::Error(LogRenderer,
-                       "Post process material {Index}:{Generation} could not be recorded{Link}; "
+                       "Post process material {Index}:{Generation} could not be recorded "
+                       "(pipeline: {Reason}); "
                        "it is not drawn",
                        item.material.slot.index, item.material.slot.generation,
-                       context_.cache->LastLinkFailure());
+                       context_.cache->LastFailure().View());
         }
 
         return Result<bool>::Success(false);

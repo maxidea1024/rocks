@@ -280,6 +280,7 @@ TEST(RenderGraph_PoolEvictionWaitsForFenceCompletion) {
     GraphResourcePoolConfig config;
     config.budgetBytes = 0;
     config.retainFrames = 1;
+    config.bufferRetainFrames = 1;
     GraphBench bench(config);
     bench.device.HoldCompletions(true);
     {
@@ -311,6 +312,44 @@ TEST(RenderGraph_PoolEvictionWaitsForFenceCompletion) {
     CHECK(bench.pool.Stats().resources == 0);
     CHECK(bench.pool.Stats().evicted == 1);
     CHECK(bench.Count(RecordingDevice::Op::RetireTexture) == 1);
+}
+
+// 버퍼는 예산과 상관없이 bufferRetainFrames를 쓰지 않아야 축출하고, 텍스처는 예산 안이면 남는다.
+// 이어진 몇 프레임만 쉬는 버퍼를 매번 새로 만들지 않기 위해서다.
+TEST(RenderGraph_PoolKeepsBuffersForTheirOwnFrameCount) {
+    GraphResourcePoolConfig config;
+    config.retainFrames = 1;
+    config.bufferRetainFrames = 5;
+    GraphBench bench(config);
+    {
+        RenderGraph graph(bench.Next());
+        auto texture = graph.CreateTexture(TargetDesc(), "Transient");
+        graphics::BufferDesc desc = BufferOf(256);
+        desc.usage = graphics::BufferUsage::ShaderWrite | graphics::BufferUsage::Raw;
+        auto buffer = graph.CreateBuffer(desc, "Idle");
+        REQUIRE(texture && buffer);
+        GraphPassAccesses draws(graph);
+        draws.RenderTarget(texture.Value());
+        REQUIRE(graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                              draws, Draw()));
+        GraphPassAccesses writes(graph);
+        writes.Buffer(buffer.Value(), ResourceAccess::UavCompute);
+        REQUIRE(graph.AddPass(ComputeName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                              writes, [](GraphPassContext&) noexcept {}));
+        REQUIRE(graph.Execute());
+    }
+
+    const uint64 used = bench.frame;
+    bench.device.CompleteAll();
+    while (bench.frame < used + config.bufferRetainFrames) {
+        CHECK(bench.Count(RecordingDevice::Op::RetireBuffer) == 0);
+        RenderGraph graph(bench.Next());
+        REQUIRE(graph.Execute());
+    }
+
+    CHECK(bench.Count(RecordingDevice::Op::RetireBuffer) == 1);
+    CHECK(bench.Count(RecordingDevice::Op::RetireTexture) == 0);
+    CHECK(bench.pool.Stats().resources == 1);
 }
 
 // pass마다 GpuScope 구간(marker push·pop, pass 이름)을 둔다.

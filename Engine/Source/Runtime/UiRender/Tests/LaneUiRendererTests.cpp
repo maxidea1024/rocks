@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/PipelineCreationLog.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
@@ -1145,6 +1146,30 @@ TEST(UiRender_LaneRendererBuildsGammaAndLinearSets) {
     CHECK(device.LivePipelines() == testing::UiOpenPipelineCount);
     gamma.Close(device);
     CHECK(device.LivePipelines() == 0);
+}
+
+// UI는 캐시를 거치지 않지만 집합의 기록에는 남는다(Docs/Design/PipelinePrewarm 4.1절).
+TEST(UiRender_LaneRendererWritesTheCreationLog) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    testing::UiShaderRegistry types(allocator);
+    REQUIRE(types.ready);
+    render::PipelineCreationLog log;
+    render::testing::RegistryShaderSet shaders(allocator, device, types.registry,
+                                               &testing::FillUiLayout, 0, &log);
+    REQUIRE(shaders.ready);
+    UiLaneRenderer renderer(allocator);
+    REQUIRE(renderer.Open(device, shaders.set, testing::LinearWindow));
+    CHECK(log.Stats().Created() == testing::UiOpenPipelineCount && log.Stats().failed == 0);
+    CHECK(log.Stats().Created() == device.PipelineCreateCalls());
+    render::PipelineCreationRecord slowest[render::PipelineCreationLog::SlowestCount];
+    const usize count = log.Slowest(slowest);
+    CHECK(count == render::PipelineCreationLog::SlowestCount);
+    for (usize index = 0; index < count; ++index) {
+        CHECK(slowest[index].shaders[0][0] != '\0' && slowest[index].shaders[1][0] != '\0');
+    }
+
+    renderer.Close(device);
 }
 
 // 창 없이 표면만 담은 대상은 자기 그래프로 표면을 모두 그리고, 끝나면 뒤의 그래프가 읽을 수 있는

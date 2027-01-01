@@ -24,7 +24,8 @@
 //
 // 용량: 128K 행으로 시작하고 모자라면 는다. 장치 버퍼가 아직 없으면(SetBufferRows를 부른 적이 없다)
 // 바로 늘고, 있으면 WantedRows로 알린다: 렌더러가 그 크기의 새 버퍼를 만들어 SetBufferRows로 알리면
-// 다음 Update가 용량을 올리고 모든 행을 다시 올린다. 행이 없는 인스턴스는 대기 목록(장면 행 순)에
+// 다음 Update가 용량을 올린다. 렌더러는 그 Update의 업로드 앞에 옛 버퍼의 행을 새 버퍼로 GPU에서
+// 복사한다. 그래서 바뀐 행만 올린다. 행이 없는 인스턴스는 대기 목록(장면 행 순)에
 // 있고 다음 Update가 다시 잡는다. 더 늘릴 수 없으면 Log Error다(필요한 수가 바뀔 때마다 한 번).
 //
 // 라이트맵(30.6.3절 RS7e1)을 가진 인스턴스는 GPU 행을 하나 더 받아 라이트맵 자료를 둔다. 두 행은
@@ -215,7 +216,9 @@ public:
         return CanGrow() ? wantedRows_ : rows_.Capacity();
     }
 
-    // 준비한 가장 큰 버퍼의 행 수다. 다음 Update부터 그만큼 쓴다.
+    // 준비한 가장 큰 버퍼의 행 수다. 다음 Update부터 그만큼 쓴다. Capacity()가 커진 뒤의 첫
+    // 업로드보다 먼저 옛 버퍼의 행을 모두 새 버퍼에 옮겨야 한다(모든 행을 다시 올리지 않는다).
+    // 옮기지 못했으면 그 업로드를 하지 않거나 RequestResync를 부른다.
     void SetBufferRows(uint32 rows) noexcept {
         bufferRows_ = rows > bufferRows_ ? rows : bufferRows_;
     }

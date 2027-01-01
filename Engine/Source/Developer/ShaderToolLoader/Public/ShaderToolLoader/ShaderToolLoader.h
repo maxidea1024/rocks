@@ -380,10 +380,10 @@ struct DxcIncludeSource {
 
 // DXC 컴파일 한 번의 입력이다. 모든 view는 호출 동안 살아 있어야 한다.
 struct DxcCompileRequest {
-    // UTF-8 원문이다.
+    // UTF-8 원문이다. 진단의 위치는 원문의 #line이 정한다. 주 파일 이름은 받지 않는다(UE
+    // D3DShaderCompilerDXC.cpp와 같다): DXC는 Windows에서 '/'로 시작하는 인자를 옵션으로 읽어,
+    // "/Engine/…"이 엔트리 이름(/E)을 덮는다.
     StringView source;
-    // 주 파일 이름(진단 위치와 상대 include의 기준)이다. 비면 DXC 기본 이름이다.
-    StringView sourceName;
     // DXC 명령 인자(UTF-8)다. 예: {"-E", "main", "-T", "cs_6_6", "-HV", "2021", "-DUSE_FOG=1"}.
     Span<const StringView> arguments;
     // null이면 #include를 찾지 못한다.
@@ -416,7 +416,6 @@ struct DxcCompileResult {
 //   const StringView arguments[] = {"-E", "main", "-T", "ps_6_6"};
 //   DxcCompileRequest request;
 //   request.source = text;
-//   request.sourceName = "/Engine/Private/Sample.rsf";
 //   request.arguments = arguments;
 //   DxcCompileResult result(allocator);
 //   if (auto ran = CompileWithDxc(tools.Dxc(), request, result); ran && result.compiled) { ... }

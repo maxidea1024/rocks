@@ -72,6 +72,7 @@
 #include "ImageAtomic64SelfTest.h"
 #include "LayeredRadiaSurfaceSelfTest.h"
 #include "LayeredVisualizeSelfTest.h"
+#include "PipelineCompileSelfTest.h"
 #include "PixelStorageSelfTest.h"
 #include "PolyteCullSelfTest.h"
 #include "PolyteExportSelfTest.h"
@@ -1064,6 +1065,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunTextureCopyRegionChecks(name, device, result.triangle.GetAllocator());
     // GPU 블록 압축(VirtualTexture VT0c): BC·ETC2·EAC 열 가지, CPU 디코더와 장치의 결과.
     failures += RunBlockCompressionChecks(name, device, result.triangle.GetAllocator());
+    // 여러 스레드가 함께 만드는 파이프라인(PipelinePrewarm 5장 PPW2).
+    failures += RunPipelineCompileChecks(name, device, result.triangle.GetAllocator());
     // PS storage image 쓰기(Renderer 52.11절 TLV5b1, RenderBase 개정 93).
     failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
     // 가상 텍스처의 풀·페이지 테이블·피드백(VirtualTexture VT2).

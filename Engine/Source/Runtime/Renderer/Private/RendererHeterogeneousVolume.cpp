@@ -2067,9 +2067,9 @@ Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
         if (!recorded && !material->recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} heterogeneous volume could not be "
-                       "recorded{Link}; the heterogeneous volume is not drawn",
+                       "recorded (pipeline: {Reason}); the heterogeneous volume is not drawn",
                        item.material.slot.index, item.material.slot.generation,
-                       cache.LastLinkFailure());
+                       cache.LastFailure().View());
             material->recordFailureReported = true;
         }
     }
@@ -2587,12 +2587,13 @@ Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeSh
         if (!recorded) {
             if (!material->recordFailureReported) {
                 material->recordFailureReported = true;
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} heterogeneous volume shadow "
-                           "map could not be recorded{Link}; the volume is left out of "
-                           "heterogeneous volume shadow and camera maps",
-                           caster.material.slot.index, caster.material.slot.generation,
-                           cache.LastLinkFailure());
+                Log::Error(
+                    LogRenderer,
+                    "Render material {Index}:{Generation} heterogeneous volume shadow "
+                    "map could not be recorded (pipeline: {Reason}); the volume is left out of "
+                    "heterogeneous volume shadow and camera maps",
+                    caster.material.slot.index, caster.material.slot.generation,
+                    cache.LastFailure().View());
             }
 
             return CasterResult::Success(GraphBufferView{});

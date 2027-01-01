@@ -178,6 +178,30 @@ struct alignas(16) VirtualShadowMaskConstants {
     shader::ShaderFloat4 virtualShadowMaskScale;
 };
 
+// 화소가 읽는 페이지를 색으로 보이는 CS의 자원이다(13.6절).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowVisualizeResources")
+struct alignas(16) VirtualShadowVisualizeParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowLightData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowLightGrid;
+    // 페이지 기록이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowRecords;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        virtualShadowVisualized;
+};
+
+// 위 CS의 상수다(16 byte): virtualShadowVisualize = (종류(Shared/VirtualShadowVisualizeLayout.h),
+// 0, 결과의 폭, 높이).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowVisualizeRoot", RootConstants)
+struct alignas(16) VirtualShadowVisualizeConstants {
+    shader::ShaderUint4 virtualShadowVisualize;
+};
+
 // 보통 메시를 페이지에 나눠 놓는 CS들의 자원이다(5.5절). 버퍼의 배치는
 // Shared/VirtualShadowMeshLayout.h다. CS마다 저마다 일부만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshResources")
@@ -207,11 +231,12 @@ struct alignas(16) VirtualShadowMeshParameters {
         virtualShadowMeshStats;
 };
 
-// 그 상수다(64 byte — 뜻은 VirtualShadow/VirtualShadowMeshes.rsh).
+// 그 상수다(80 byte — 뜻은 VirtualShadow/VirtualShadowMeshes.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshes", RootConstants)
 struct alignas(16) VirtualShadowMeshConstants {
     shader::ShaderUint4 virtualShadowMeshSizes;
     shader::ShaderUint4 virtualShadowMeshPlaces;
+    shader::ShaderUint4 virtualShadowMeshRuns;
     shader::ShaderFloat4 virtualShadowMeshCameraHigh;
     shader::ShaderFloat4 virtualShadowMeshCameraLow;
 };

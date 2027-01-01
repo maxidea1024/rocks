@@ -6,6 +6,7 @@
 #include "VirtualShadowMaskBench.h"
 #include "VirtualShadowMaskExpectation.h"
 #include "VirtualShadowMaskScene.h"
+#include "VirtualShadowVisualizeSelfTest.h"
 
 #include <Core/Containers/Array.h>
 #include <Renderer/PolyteGpu.h>
@@ -263,6 +264,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
     if (bench.Open()) {
         RunRounds<DirectionalTest>(bench, allocator, Rounds);
         RunRounds<LocalTest>(bench, allocator, LocalRounds);
+        ::sandbox::RunVirtualShadowVisualizeRounds(bench, allocator);
         bench.Close();
     }
 

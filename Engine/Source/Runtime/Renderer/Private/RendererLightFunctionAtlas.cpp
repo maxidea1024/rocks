@@ -200,10 +200,11 @@ Result<void> RendererGpu::AddLightFunctionAtlasPasses(
                             .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
-                Log::Error(LogRenderer,
-                           "Render material {Index}:{Generation} light function atlas draw could "
-                           "not be recorded{Link}; its slot is drawn as no light function",
-                           id.slot.index, id.slot.generation, cache.LastLinkFailure());
+                Log::Error(
+                    LogRenderer,
+                    "Render material {Index}:{Generation} light function atlas draw could "
+                    "not be recorded (pipeline: {Reason}); its slot is drawn as no light function",
+                    id.slot.index, id.slot.generation, cache.LastFailure().View());
                 material->recordFailureReported = true;
             }
 

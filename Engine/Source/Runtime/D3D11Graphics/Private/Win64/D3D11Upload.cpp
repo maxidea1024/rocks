@@ -298,6 +298,35 @@ Result<void> D3D11Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     return pushed;
 }
 
+Result<void> D3D11Device::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                 BufferHandle source, uint64 sourceOffset,
+                                                 uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    const BufferRecord* to = buffers_.Find(destination.slot);
+    const BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    UploadOp op;
+    op.kind = UploadOp::Kind::CopyRegion;
+    op.destination = to->buffer.Get();
+    op.destinationX = static_cast<uint32>(destinationOffset);
+    op.copySource = from->buffer.Get();
+    op.hasBox = true;
+    op.box = {static_cast<UINT>(sourceOffset), 0, 0, static_cast<UINT>(sourceOffset + size), 1, 1};
+    return PushUpload(op);
+}
+
 Result<void> D3D11Device::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
                                           TextureHandle source, uint32 sourceMip,
                                           uint32 mipCount) noexcept {
@@ -352,9 +381,33 @@ StagingStats D3D11Device::StagingStatistics() const noexcept {
     return staging_->Stats();
 }
 
-// size byte 업로드 원본 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-// 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용 메모리를
-// 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
+// 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
+bool D3D11Device::GrowUploadRing(uint64 size) noexcept {
+    const uint64 bytes = ring_.GrownCapacity(size);
+    if (bytes == 0 || !dedicated_.TryEnsureCapacity(dedicated_.Size() + 1)) {
+        return false;
+    }
+
+    auto memory = allocator_.Allocate(static_cast<usize>(bytes), UploadAlignment);
+    if (!memory) {
+        return false;
+    }
+
+    DedicatedUpload old;
+    old.memory = ringData_;
+    old.fenceValue = ring_.NewestFence();
+    old.uploadPending = ring_.HasOpenAllocations();
+    auto pushed = dedicated_.TryPushBack(old);
+    (void)pushed;
+    ringData_ = static_cast<uint8*>(memory.Value());
+    ring_.Grow(bytes);
+    return true;
+}
+
+// size byte 업로드 원본 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 메모리를 잡고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<D3D11Device::UploadSpace> D3D11Device::StageUpload(uint64 size) noexcept {
     for (;;) {
         ring_.Reclaim(fence_->GetCompletedValue());
@@ -363,7 +416,13 @@ Result<D3D11Device::UploadSpace> D3D11Device::StageUpload(uint64 size) noexcept 
             return Result<UploadSpace>::Success(UploadSpace{ringData_ + offset.Value()});
         }
 
-        if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing(size)) {
+            continue;
+        }
+
+        // ring보다 크면 비워도 들어가지 않는다.
+        if (offset.Error() != ErrorCode::CapacityExceeded || size > ring_.Capacity() ||
+            !ownership_.IsOwner()) {
             break;
         }
 
@@ -684,7 +743,7 @@ Result<uint64> D3D11Device::FlushUploadsLocked() noexcept {
 
     for (const UploadOp& op : uploadOps_) {
         if (op.kind == UploadOp::Kind::CopyRegion) {
-            immediate_->CopySubresourceRegion(op.destination, op.subresource, 0, 0, 0,
+            immediate_->CopySubresourceRegion(op.destination, op.subresource, op.destinationX, 0, 0,
                                               op.copySource, op.sourceSubresource,
                                               op.hasBox ? &op.box : nullptr);
         } else {

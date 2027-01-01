@@ -84,6 +84,10 @@ struct VirtualShadowStateInputs {
 // 늦게 옴, 그리는 거리의 경계)이 변경 목록에 없기 때문이다. Update를 부르지 않은 프레임이 사이에
 // 있어도 빠지는 것이 없다.
 //
+// 알리지 않는 것이 하나 있다: 인스턴스 묶음이 카메라의 거리로 자르는 자리(fadeEndDistance)가 그
+// 경계를 지난 것이다. 그런 자리의 그림자는 덮는 페이지를 다음에 그릴 때 나타나거나 사라진다(UE와
+// 같다).
+//
 // 사용 예(프레임마다. 맵의 목록을 정한 뒤, 물체를 고르기 전이다):
 //   if (auto updated = state.Update(inputs); !updated) {
 //       maps.Reset(); // 그려 둔 것을 모두 버린다. 기억이 앞서 나가도 틀리지 않는다.
@@ -177,7 +181,8 @@ private:
         Vec3 extent;
         uint32 generation = 0;
         uint64 shapeFrame = 0;
-        uint32 materialRevision = 0;
+        // 머티리얼의 값과, 거리로 자리를 자르는 묶음의 거리가 바뀌면 달라지는 값이다.
+        uint32 valueRevision = 0;
         // 그리는 거리 안인 화면 칸의 bit다.
         uint32 views = 0;
         // 마지막으로 바뀐 갱신(updates_)이다.

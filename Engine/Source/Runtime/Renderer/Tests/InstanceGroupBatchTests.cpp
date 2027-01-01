@@ -183,6 +183,43 @@ TEST(InstanceGroupBatch_VelocityTakesMovingSlots) {
     CHECK(bench.indices.IsEmpty());
 }
 
+// 꽉 찬 chunk와 빈자리가 있는 chunk가 이어져도 자리 순으로 모두 적고, 상한이 꽉 찬 chunk의 가운데에
+// 걸리면 거기서 멈춘다.
+TEST(InstanceGroupBatch_WritesFullAndPartialChunks) {
+    constexpr uint32 SlotCount = 140;
+    constexpr uint32 Hole = 70;
+    BatchScene bench;
+    REQUIRE(bench.ready);
+    GroupUpdate update(bench.allocator, GroupId(0), GroupValues(SlotCount));
+    for (uint32 slot = 0; slot < SlotCount; ++slot) {
+        if (slot != Hole) {
+            update.Spawn(slot, GroupLocalAt(100.0 * slot, 0.0, 0.0));
+        }
+    }
+
+    RenderInstanceAdd add{GroupId(0), bench.Desc(Mat4d::Identity())};
+    add.desc.sectionMaterials = renderer_test::DrawSectionMaterials;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(&update.View(), 1);
+    REQUIRE(bench.Apply(changes));
+
+    constexpr uint32 GroupRow[] = {0};
+    auto undrawn = bench.Build(GroupRow, MeshPass::PositionDepth);
+    REQUIRE(undrawn && undrawn.Value() == 0 && bench.indices.Size() == SlotCount - 1);
+    for (uint32 index = 0; index < SlotCount - 1; ++index) {
+        CHECK(bench.Is(index, bench.SlotGpuRow(index < Hole ? index : index + 1), index));
+    }
+
+    CHECK(bench.CandidatesMatch(GroupRow));
+
+    constexpr uint32 Limit = 40;
+    undrawn = bench.Build(GroupRow, MeshPass::PositionDepth, false, Limit);
+    REQUIRE(undrawn && undrawn.Value() == SlotCount - 1 - Limit);
+    REQUIRE(bench.indices.Size() == Limit && bench.candidates.Size() == Limit);
+    CHECK(bench.Is(Limit - 1, bench.SlotGpuRow(Limit - 1), Limit - 1));
+}
+
 // 상한을 넘으면 들어가는 데까지 그리고 나머지 수를 돌려준다.
 TEST(InstanceGroupBatch_CutsAtTheIndexLimit) {
     BatchScene bench;

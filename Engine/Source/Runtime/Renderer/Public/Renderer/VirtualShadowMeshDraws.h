@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/InstanceRunBatcher.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 namespace rocks::render {
@@ -17,25 +18,23 @@ class RenderMaterialTable;
 class RenderScene;
 class VirtualShadowCasters;
 class VirtualShadowMapList;
-struct InstanceGroupLods;
 struct RenderViewResult;
 struct VirtualShadowMeshRow;
 
-// 가상 그림자에 그릴 보통 메시의 인스턴스 하나와 광원 하나의 짝이다. 셰이더가 읽는 배치다
-// (Shared/VirtualShadowMeshLayout.h의 VirtualShadowMeshCandidate*).
-struct VirtualShadowMeshCandidate {
-    // VirtualShadowCaster::row와 같다.
-    uint32 row = 0;
+// 그리는 법이 같은 인스턴스의 갈래다(Docs/Design/VirtualShadows 14.3절): 광원, 물체, LOD, 컬 방향이
+// 같다. 인스턴스의 구간(InstanceRun)이 이 번호를 payload로 갖는다. 셰이더가 읽는 배치다
+// (Shared/VirtualShadowMeshLayout.h의 VirtualShadowMeshGroup*).
+struct VirtualShadowMeshGroup {
+    // VirtualShadowCaster::row의 플래그다. GPU 행의 자리는 0이다.
+    uint32 flags = 0;
     // VirtualShadowMeshDraws::Lights의 번호다.
     uint32 light = 0;
-    // 그 광원의 맵 가운데 닿는 것의 bit다.
-    uint32 maps = 0;
-    // 이 인스턴스가 드는 그리기의 번호가 DrawLists의 어디에 몇 개 있는가다.
+    // 이 인스턴스들이 드는 그리기의 번호가 DrawLists의 어디에 몇 개 있는가다. 하나는 있다.
     uint32 firstDraw = 0;
     uint32 drawCount = 0;
 };
 
-// 후보의 광원이다(배치는 VirtualShadowMeshLight*).
+// 갈래의 광원이다(배치는 VirtualShadowMeshLight*).
 struct VirtualShadowMeshLight {
     // VirtualShadowMapList의 첫 맵 번호다.
     uint32 firstMap = 0;
@@ -46,13 +45,19 @@ struct VirtualShadowMeshLight {
 
 // 화면 하나에 그릴 것을 읽는 범위다. GPU에 올리는 쪽은 이것만 본다.
 struct VirtualShadowMeshDrawView {
-    Span<const VirtualShadowMeshCandidate> candidates;
-    // 후보가 드는 그리기의 번호다(후보의 firstDraw와 drawCount).
+    // 인스턴스의 구간과 그 묶음이다(InstanceRunBatcher). 구간의 payload는 groups의 번호이고, mask는
+    // 그 광원의 맵 가운데 닿는 것의 bit다.
+    Span<const uint32> batches;
+    Span<const InstanceRun> runs;
+    Span<const VirtualShadowMeshGroup> groups;
+    // 갈래가 드는 그리기의 번호다(갈래의 firstDraw와 drawCount).
     Span<const uint32> drawLists;
     Span<const VirtualShadowMeshLight> lights;
     // 화면 카메라에서 잰 위치(cm)다.
     Span<const shader::ShaderFloat3> cameras;
     uint32 drawCount = 0;
+    // 구간이나 갈래가 배치의 칸을 넘어 목록이 비었다. 그리면 그림자가 빠진다.
+    bool overflowed = false;
 };
 
 // 그리기 batch의 항목 하나가 그리는 인스턴스 수다. 입자는 입자마다 하나이고, 나머지는 1이다.
@@ -93,10 +98,12 @@ struct VirtualShadowViewRow {
 //       (void)draws.AddLight(maps, light, contextView, distanceViews, casters, lods);
 //   }
 //   (void)draws.Finish(scene, {views, &materials, &particles});
-//   ... draws.Candidates()가 비지 않았으면 draws.View()를 VirtualShadowMeshGpu에 준다 ...
+//   ... draws.HasWork()이면 draws.View()를 VirtualShadowMeshGpu에 준다 ...
 class VirtualShadowMeshDraws {
 public:
-    ROCKS_RENDERER_API explicit VirtualShadowMeshDraws(Allocator& allocator) noexcept;
+    // maxRuns는 InstanceRunBatcher의 한도다.
+    ROCKS_RENDERER_API explicit VirtualShadowMeshDraws(
+        Allocator& allocator, uint32 maxRuns = InstanceRun::MaxRuns) noexcept;
 
     // 앞의 결과를 비운다. camera는 화면 카메라의 world 위치(cm)다.
     ROCKS_RENDERER_API void Begin(const Vec3d& camera) noexcept;
@@ -112,8 +119,10 @@ public:
                                              const VirtualShadowCasters& casters,
                                              const InstanceLodSelection* lods = nullptr) noexcept;
 
-    // 그리기를 묶고 후보에 목록을 적는다. 그릴 섹션이 없는 인스턴스는 뺀다. sources에 없는 화면의
-    // 지형과 입자는 그리지 않는다. 오류: 할당 실패(결과가 빈다).
+    // 그리기를 묶고 인스턴스의 구간을 만든다. 그릴 섹션이 없는 인스턴스는 뺀다. sources에 없는
+    // 화면의 지형과 입자는 그리지 않는다. 구간이 배치의 칸을 넘으면 성공하되 구간을 비우고
+    // VirtualShadowMeshDrawView::overflowed를 켠다. 프레임은 이어지고 VirtualShadowMeshGpu가 실패해
+    // 이 장면의 그림자가 atlas로 돌아간다(8.6절). 오류: 할당 실패(결과가 빈다).
     ROCKS_RENDERER_API Result<void> Finish(const RenderScene& scene,
                                            const VirtualShadowViewSources& sources = {}) noexcept;
 
@@ -126,10 +135,6 @@ public:
 
     Span<const uint32> DrawLists() const noexcept {
         return lists_.View();
-    }
-
-    Span<const VirtualShadowMeshCandidate> Candidates() const noexcept {
-        return candidates_.View();
     }
 
     Span<const VirtualShadowMeshLight> Lights() const noexcept {
@@ -157,34 +162,56 @@ public:
         return cameras_.View();
     }
 
+    // View를 VirtualShadowMeshGpu에 줘야 하는가다. 넘쳤을 때도 참이다.
+    bool HasWork() const noexcept {
+        return overflowed_ || !runs_.Batches().IsEmpty();
+    }
+
     // 다음 Begin까지 쓸 수 있다.
     VirtualShadowMeshDrawView View() const noexcept {
-        return {Candidates(), DrawLists(), Lights(), Cameras(), static_cast<uint32>(draws_.Size())};
+        return {runs_.Batches(),
+                runs_.Runs(),
+                groups_.View(),
+                DrawLists(),
+                Lights(),
+                Cameras(),
+                static_cast<uint32>(draws_.Size()),
+                overflowed_};
     }
 
 private:
-    // 물체 하나의 후보다. Finish가 물체의 목록을 적는다. 그때까지 후보의 firstDraw는 LOD의
-    // 순번이다.
+    // 갈래 하나가 될 인스턴스다. 그리기의 목록은 Finish가 안다.
     struct Part {
         // 지형이면 RenderTerrainTable의 행이다.
         uint32 row = 0;
         uint32 view = 0;
         bool terrain = false;
-        uint32 first = 0;
-        uint32 upright = 0;
-        uint32 mirrored = 0;
-        // 인스턴스마다 LOD를 고른 묶음인가다.
-        bool selectsLods = false;
+        bool mirrored = false;
+        uint32 lod = 0;
+        uint32 light = 0;
+        uint32 flags = 0;
+        // slots_의 범위와 그 인스턴스 수다.
+        ElementRange slots;
+        uint32 instances = 0;
     };
 
-    // 광원 하나의 물체에서 후보마다의 LOD 순번을 적는다.
-    void SetLodOrders(const VirtualShadowMeshRow& row, uint32 first,
-                      const InstanceLodSelection& lods, const InstanceGroupLods& group) noexcept;
-    Result<void> AppendRows(const Part& part) noexcept;
+    // 갈래가 그리는 chunk 하나의 자리다.
+    struct PartSlots {
+        uint32 firstGpuRow = 0;
+        uint32 maps = 0;
+        uint64 slots = 0;
+    };
+
+    // 물체 하나를 LOD와 컬 방향마다의 Part로 나눈다.
+    Result<void> AddMeshRow(const VirtualShadowMeshRow& row, const VirtualShadowCasters& casters,
+                            uint32 light, uint32 view, const InstanceLodSelection* lods) noexcept;
 
     Result<void> BuildRows(const RenderScene& scene) noexcept;
     Result<void> BuildViewRows(const RenderScene& scene,
                                const VirtualShadowViewSources& sources) noexcept;
+    // part가 드는 그리기(lists_의 범위)다.
+    ElementRange DrawsOf(const RenderScene& scene, const Part& part) const noexcept;
+    Result<void> BuildRuns(const RenderScene& scene) noexcept;
     Result<ElementRange> AppendTerrainDraw(const RenderScene& scene,
                                            const VirtualShadowViewSources& sources,
                                            const VirtualShadowViewRow& row) noexcept;
@@ -193,12 +220,15 @@ private:
     Vec3d camera_{};
     Array<InstanceBatch> draws_;
     Array<uint32> lists_;
-    Array<VirtualShadowMeshCandidate> candidates_;
+    InstanceRunBatcher runs_;
+    Array<VirtualShadowMeshGroup> groups_;
     Array<VirtualShadowMeshLight> lights_;
     Array<shader::ShaderFloat3> cameras_;
     Array<Part> parts_;
+    Array<PartSlots> slots_;
     Array<ShadowRowDraws> rows_;
     Array<VirtualShadowViewRow> viewRows_;
+    bool overflowed_ = false;
 };
 
 } // namespace rocks::render

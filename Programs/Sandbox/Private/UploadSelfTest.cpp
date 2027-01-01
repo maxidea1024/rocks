@@ -15,10 +15,9 @@ using namespace rocks::graphics;
 
 // offscreen 대상 크기다.
 constexpr uint32 TargetSize = 32;
-// ring wrap 시험의 텍스처 한 변과 갱신 횟수다(256×256×4 = 256 KiB, 20번이면 기본 ring 4 MiB를
-// 넘는다).
+// ring 시험의 텍스처 한 변과 갱신 한 번의 byte 수다(256×256×4 = 256 KiB).
 constexpr uint32 WrapTextureSize = 256;
-constexpr uint32 WrapUpdates = 20;
+constexpr uint64 WrapUpdateBytes = uint64{WrapTextureSize} * WrapTextureSize * 4;
 // 갱신 몇 번마다 프레임을 하나 그려 앞 묶음을 제출하는지다.
 constexpr uint32 WrapUpdatesPerFrame = 4;
 
@@ -418,13 +417,20 @@ void RunTextureRegionCompressed(Bench& bench) noexcept {
     device.Retire(texture.Value());
 }
 
+// 지금 ring을 한 번 넘게 쓰는 갱신 횟수다. ring은 앞 시험에서 자랐을 수 있다.
+uint32 RingFillUpdates(const UploadStats& stats) noexcept {
+    return static_cast<uint32>(stats.ringCapacity / WrapUpdateBytes) + WrapUpdatesPerFrame;
+}
+
+// 프레임마다 내용을 읽어 GPU를 기다리므로 ring은 자라지 않고 돈다.
 void RunRingWrap(Bench& bench, bool ring) noexcept {
     const UploadStats before = bench.device->UploadStatistics();
+    const uint32 updates = RingFillUpdates(before);
     auto texture = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
     Array<uint8> pixels(bench.pixels.GetAllocator());
     bool ok = texture.IsOk();
-    for (uint32 index = 0; ok && index < WrapUpdates; ++index) {
-        const bool last = index + 1 == WrapUpdates;
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        const bool last = index + 1 == updates;
         ok =
             Fill(pixels, WrapTextureSize, WrapTextureSize, last || index % 2 == 1 ? Blue : Green) &&
             bench.device->UpdateTexture(texture.Value(), 0, pixels.View()).IsOk();
@@ -437,7 +443,7 @@ void RunRingWrap(Bench& bench, bool ring) noexcept {
           "many updates through the upload ring keep the last content");
     if (ring) {
         const UploadStats after = bench.device->UploadStatistics();
-        Check(after.ringWraps > before.ringWraps && after.ringCapacity == DefaultUploadRingBytes,
+        Check(after.ringWraps > before.ringWraps && after.ringCapacity == before.ringCapacity,
               "upload ring wraps after its fences complete");
         printf("  %s upload ring: %llu wraps, %llu dedicated uploads\n", backendName,
                static_cast<unsigned long long>(after.ringWraps),
@@ -446,6 +452,132 @@ void RunRingWrap(Bench& bench, bool ring) noexcept {
 
     if (texture) {
         bench.device->Retire(texture.Value());
+    }
+}
+
+// 제출 없이 ring보다 많이 올린다. 기다리거나 전용 staging을 쓰지 않고 ring이 자라야 하고, 옛 버퍼에
+// 쓴 앞 갱신까지 모두 실행되어야 한다.
+void RunRingGrowth(Bench& bench, bool ring) noexcept {
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    auto last = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    Array<uint8> pixels(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && last.IsOk() && bench.device->WaitIdle().IsOk();
+    const UploadStats before = bench.device->UploadStatistics();
+    const uint32 updates = RingFillUpdates(before);
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        ok =
+            Fill(pixels, WrapTextureSize, WrapTextureSize, index == 0 ? Green : Blue) &&
+            bench.device->UpdateTexture(index == 0 ? first.Value() : last.Value(), 0, pixels.View())
+                .IsOk();
+    }
+
+    const UploadStats after = bench.device->UploadStatistics();
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "an update written before the ring grew keeps its content");
+    Check(ok && bench.Draw(last.Value()) && CenterIs(bench.pixels, Blue),
+          "updates written after the ring grew keep the last content");
+    if (ring && before.ringCapacity < MaxUploadRingBytes) {
+        Check(after.ringCapacity == before.ringCapacity * 2 && after.pending &&
+                  after.dedicatedUploads == before.dedicatedUploads,
+              "a full upload ring grows instead of waiting");
+    }
+
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (last) {
+        bench.device->Retire(last.Value());
+    }
+}
+
+// 이미 제출해 GPU가 읽고 있을 수 있는 묶음을 둔 채, 지금 ring보다 큰 갱신 하나로 ring을 키운다. 옛
+// 버퍼는 그 묶음의 fence 뒤에 놓여야 한다. 제출 바로 뒤에 키우므로 GPU가 대개 아직 읽는 중이지만,
+// 벌써 끝냈을 수도 있다. 어느 쪽이든 결과는 같아야 하고, 어느 쪽이었는지는 단언하지 않는다.
+void RunRingGrowthAfterSubmit(Bench& bench, bool ring) noexcept {
+    // 큰 갱신은 ring보다 한 행 크다. ring이 그 두 배로 자랄 수 있을 때만 본다.
+    constexpr uint32 LargeWidth = 2048;
+    const uint64 capacity = bench.device->UploadStatistics().ringCapacity;
+    if (!ring || capacity > MaxUploadRingBytes / 2) {
+        return;
+    }
+
+    // 텍스처와 픽셀을 모두 제출 전에 준비한다. 큰 텍스처는 초기 픽셀이 없는 렌더 타깃이라 만들 때
+    // ring을 쓰지 않는다.
+    TextureDesc desc;
+    desc.width = LargeWidth;
+    desc.height = static_cast<uint32>(capacity / (uint64{LargeWidth} * 4)) + 1;
+    desc.usage = TextureUsage::RenderTarget;
+    desc.sampler.filter = Filter::Point;
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    auto large = bench.device->CreateTexture(desc, {});
+    Array<uint8> green(bench.pixels.GetAllocator());
+    Array<uint8> blue(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && large.IsOk() &&
+              Fill(green, WrapTextureSize, WrapTextureSize, Green) &&
+              Fill(blue, desc.width, desc.height, Blue) && bench.device->WaitIdle().IsOk() &&
+              bench.device->UpdateTexture(first.Value(), 0, green.View()).IsOk();
+    const UploadStats before = bench.device->UploadStatistics();
+    ok = ok && bench.device->SubmitUploads().IsOk() &&
+         bench.device
+             ->UpdateTextureRegion(large.Value(), 0, TextureRegion2D{0, 0, desc.width, desc.height},
+                                   uint64{desc.width} * 4, blue.View())
+             .IsOk();
+    const UploadStats after = bench.device->UploadStatistics();
+    Check(ok && before.ringCapacity == capacity && after.ringCapacity == capacity * 2 &&
+              after.dedicatedUploads == before.dedicatedUploads,
+          "one upload larger than the ring grows it after a submit");
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "an update submitted before the ring grew keeps its content");
+    Check(ok && bench.Draw(large.Value()) && CenterIs(bench.pixels, Blue),
+          "the upload that grew the ring keeps its content");
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (large) {
+        bench.device->Retire(large.Value());
+    }
+}
+
+// 상한까지 자란 ring에 제출 없이 더 올린다. 더 자라지 않고, 쌓인 업로드를 제출하고 기다려 자리를
+// 만든다. 앞에 쓴 것과 뒤에 쓴 것의 순서가 바뀌지 않아야 한다.
+void RunRingLimit(Bench& bench, bool ring) noexcept {
+    if (!ring) {
+        return;
+    }
+
+    auto first = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    auto last = bench.Texture(WrapTextureSize, WrapTextureSize, Red);
+    Array<uint8> green(bench.pixels.GetAllocator());
+    Array<uint8> blue(bench.pixels.GetAllocator());
+    bool ok = first.IsOk() && last.IsOk() && Fill(green, WrapTextureSize, WrapTextureSize, Green) &&
+              Fill(blue, WrapTextureSize, WrapTextureSize, Blue);
+    // 자라는 동안 옛 버퍼에 쓴 몫까지 더해도 이 횟수 안에 상한에 닿고, 그 뒤로 한 바퀴를 더 돈다.
+    const uint32 updates = static_cast<uint32>(MaxUploadRingBytes / WrapUpdateBytes) * 3;
+    const UploadStats before = bench.device->UploadStatistics();
+    ok = ok && bench.device->UpdateTexture(first.Value(), 0, green.View()).IsOk();
+    for (uint32 index = 0; ok && index < updates; ++index) {
+        const bool isBlue = index + 1 == updates || index % 2 == 1;
+        ok = bench.device->UpdateTexture(last.Value(), 0, (isBlue ? blue : green).View()).IsOk();
+    }
+
+    const UploadStats after = bench.device->UploadStatistics();
+    Check(ok && after.ringCapacity == MaxUploadRingBytes,
+          "the upload ring grows to its limit and stops");
+    // 기다려 자리를 만든 것이지 전용 staging으로 빠진 것이 아니다.
+    Check(ok && after.dedicatedUploads == before.dedicatedUploads,
+          "a full upload ring at its limit waits instead of using dedicated staging");
+    Check(ok && bench.Draw(first.Value()) && CenterIs(bench.pixels, Green),
+          "the first update survives a full upload ring at its limit");
+    Check(ok && bench.Draw(last.Value()) && CenterIs(bench.pixels, Blue),
+          "the last update wins with a full upload ring at its limit");
+    if (first) {
+        bench.device->Retire(first.Value());
+    }
+
+    if (last) {
+        bench.device->Retire(last.Value());
     }
 }
 
@@ -554,6 +686,127 @@ void RunReadback(Bench& bench) noexcept {
     }
 }
 
+// before 뒤로 읽기 reads번에 새로 만든 버퍼가 created개를 넘지 않았는가다. 버퍼를 다시 쓰는 장치는
+// D3D12뿐이다.
+bool ReusedReadbacks(const Bench& bench, const UploadStats& before, uint64 reads,
+                     uint64 created) noexcept {
+    const UploadStats now = bench.device->UploadStatistics();
+    const uint64 made = now.readbackBuffersCreated - before.readbackBuffersCreated;
+    const uint64 reused = now.readbackBuffersReused - before.readbackBuffersReused;
+    if (bench.device->Info().backend != Backend::D3D12) {
+        return made == 0 && reused == 0;
+    }
+
+    if (made > created || made + reused != reads) {
+        printf("    %llu readback buffers created and %llu reused in %llu reads\n",
+               static_cast<unsigned long long>(made), static_cast<unsigned long long>(reused),
+               static_cast<unsigned long long>(reads));
+        return false;
+    }
+
+    return true;
+}
+
+// 놓은 readback의 버퍼를 장치가 다시 쓸 수 있다. 이어서 읽어도 앞의 내용이 섞이지 않고, 아직 읽지
+// 않은 요청의 내용을 뒤의 요청이 덮지 않는지 본다.
+void RunReadbackReuse(Bench& bench) noexcept {
+    const Color colors[] = {Red, Green, Blue, Red, Blue, Green};
+    bool same = true;
+    ReadbackRequest held;
+    Array<uint8> heldPixels(bench.pixels.GetAllocator());
+    Array<uint8> read(bench.pixels.GetAllocator());
+    const auto matches = [&](const ReadbackRequest& request, Span<const uint8> expected) noexcept {
+        auto waited = bench.device->WaitFence(request.completion);
+        if (!waited || !read.TryResize(static_cast<usize>(request.bytes))) {
+            return false;
+        }
+
+        auto copied = bench.device->TryReadback(request.handle, read.View());
+        return copied && copied.Value() && read.Size() == expected.Size() &&
+               platform::MemoryCompare(read.Data(), expected.Data(), read.Size()) == 0;
+    };
+    const UploadStats before = bench.device->UploadStatistics();
+    for (const Color& color : colors) {
+        auto texture = bench.Texture(2, 2, color);
+        const bool drawn = texture && bench.Draw(texture.Value());
+        auto request = drawn ? bench.device->RequestReadback(bench.target)
+                             : Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
+        same = same && request;
+        if (texture) {
+            bench.device->Retire(texture.Value());
+        }
+
+        if (!request) {
+            break;
+        }
+
+        // 첫 요청은 끝까지 들고 있는다.
+        if (held.handle.IsNull()) {
+            held = request.Value();
+            same = same && heldPixels.TryAppend(bench.pixels.View()).IsOk();
+            continue;
+        }
+
+        same = same && matches(request.Value(), bench.pixels.View());
+        bench.device->ReleaseReadback(request.Value().handle);
+    }
+
+    same = same && !held.handle.IsNull() && matches(held, heldPixels.View());
+    if (!held.handle.IsNull()) {
+        bench.device->ReleaseReadback(held.handle);
+    }
+
+    Check(same, "readbacks in a row keep their own pixels");
+    // 색마다 두 번 읽는다(Draw의 ReadPixels와 요청). 함께 살아 있는 것은 첫 요청과 하나뿐이다.
+    Check(ReusedReadbacks(bench, before, 12, 2), "readbacks in a row reuse their buffers");
+
+    // 끝나기를 기다리지 않고 놓은 요청은 바로 뒤의 읽기를 흐리지 않는다. 마지막으로 그린 것은
+    // colors의 끝 색이다.
+    bool kept = true;
+    for (uint32 round = 0; round < 8; ++round) {
+        auto dropped = bench.device->RequestReadback(bench.target);
+        if (dropped) {
+            bench.device->ReleaseReadback(dropped.Value().handle);
+        }
+
+        auto next = bench.device->RequestReadback(bench.target);
+        kept = kept && dropped && next && matches(next.Value(), bench.pixels.View());
+        if (next) {
+            bench.device->ReleaseReadback(next.Value().handle);
+        }
+    }
+
+    Check(kept, "a readback released before it completes does not disturb the next one");
+
+    // 버퍼 읽기도 같은 버퍼를 다시 쓴다.
+    uint8 data[64] = {};
+    BufferDesc desc;
+    desc.size = sizeof(data);
+    desc.usage = BufferUsage::ShaderRead;
+    auto buffer = bench.device->CreateBuffer(desc, Span<const uint8>(data, sizeof(data)));
+    const UploadStats beforeBuffers = bench.device->UploadStatistics();
+    constexpr uint32 BufferReads = 20;
+    bool equal = buffer.IsOk();
+    for (uint32 round = 0; equal && round < BufferReads; ++round) {
+        for (uint8& value : data) {
+            value = static_cast<uint8>(round + 1);
+        }
+
+        uint8 out[sizeof(data)] = {};
+        equal = bench.device->UpdateBuffer(buffer.Value(), 0, Span<const uint8>(data, sizeof(data)))
+                    .IsOk() &&
+                bench.device->ReadBuffer(buffer.Value(), 0, Span<uint8>(out, sizeof(out))).IsOk() &&
+                platform::MemoryCompare(out, data, sizeof(data)) == 0;
+    }
+
+    Check(equal, "buffer reads in a row return the latest content");
+    Check(!equal || ReusedReadbacks(bench, beforeBuffers, BufferReads, 1),
+          "buffer reads in a row reuse their buffer");
+    if (buffer) {
+        bench.device->Retire(buffer.Value());
+    }
+}
+
 // 다른 스레드의 자원 생성 결과다.
 struct CreatorThread {
     Device* device = nullptr;
@@ -618,8 +871,12 @@ uint32 RunUploadChecks(const char* name, Device& device, sample::Renderer& rende
     RunTextureRegion(bench);
     RunTextureRegionCompressed(bench);
     RunRingWrap(bench, deferredUploads);
+    RunRingGrowth(bench, deferredUploads);
+    RunRingGrowthAfterSubmit(bench, deferredUploads);
+    RunRingLimit(bench, deferredUploads);
     RunStaging(bench, deferredUploads);
     RunReadback(bench);
+    RunReadbackReuse(bench);
     RunOtherThreadCreation(bench);
     device.Retire(bench.target);
     Check(device.WaitIdle().IsOk(), "upload checks finish idle");

@@ -432,9 +432,8 @@ void GpuScene::AdoptBufferRows() noexcept {
         return;
     }
 
-    // 새 버퍼는 비어 있다. 살아 있는 모든 행을 다시 올린다.
+    // 새 버퍼에는 옛 버퍼의 행이 그대로 있다(SetBufferRows의 계약). 다시 올리지 않는다.
     rows_.RaiseCapacity(math::Min(bufferRows_, maxRows_));
-    resync_ = true;
 }
 
 uint32 GpuScene::GrownRows(uint64 needed) const noexcept {

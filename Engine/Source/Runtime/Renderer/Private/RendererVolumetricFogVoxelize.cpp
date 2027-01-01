@@ -350,9 +350,9 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
             if (!material->recordFailureReported) {
                 Log::Error(LogRenderer,
                            "Render material {Index}:{Generation} volumetric fog voxelization "
-                           "could not be recorded{Link}; its volume is not added",
+                           "could not be recorded (pipeline: {Reason}); its volume is not added",
                            batch.material.slot.index, batch.material.slot.generation,
-                           cache.LastLinkFailure());
+                           cache.LastFailure().View());
                 material->recordFailureReported = true;
             }
 

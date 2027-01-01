@@ -63,6 +63,23 @@ Result<void> ValidateBufferDesc(const BufferDesc& desc) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> CheckBufferCopy(const BufferDesc& destination, uint64 destinationOffset,
+                             const BufferDesc& source, uint64 sourceOffset, uint64 size) noexcept {
+    const BufferUsage usage = destination.usage | source.usage;
+    if (!AllowsBufferTransfer(usage) || HasAnyBufferUsage(usage, BufferUsage::Constant)) {
+        return Invalid();
+    }
+
+    // 뺄셈으로 비교해 시작 + 크기의 넘침을 피한다.
+    if (size == 0 || size % 4 != 0 || destinationOffset % 4 != 0 || sourceOffset % 4 != 0 ||
+        destinationOffset > destination.size || size > destination.size - destinationOffset ||
+        sourceOffset > source.size || size > source.size - sourceOffset) {
+        return Invalid();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<ResolvedBufferView> ResolveBufferView(const BufferDesc& buffer,
                                              const BufferViewDesc& view) noexcept {
     using Resolved = Result<ResolvedBufferView>;

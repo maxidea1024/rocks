@@ -38,7 +38,7 @@
 | 상수 블록 `ConstantBlock` | uniform buffer | 셰이더 상수 버퍼의 런타임 객체. 수명은 `PerDraw`·`PerFrame`·`Persistent`. HLSL `ConstantBuffer<T>`와 이름을 나눈다 |
 | 공유 상수 slot `SharedConstantSlot` | static uniform buffer slot | 패스 전체에 한 번 묶는 상수 블록 자리 |
 | 파이프라인 캐시(공용어) `PipelineCache` | `PipelineStateCache`(RHI) | 내용 키로 파이프라인을 한 번만 만든다 |
-| 파이프라인 미리 준비 `PipelinePrewarm` | PSO precache | 비동기 사전 생성(후속) |
+| 파이프라인 미리 준비 `PipelinePrewarm` | PSO precache | 비동기 사전 생성([설계](../PipelinePrewarm/README.ko.md), 일부 구현) |
 | 정점 입력 타입 `VertexInputType` | vertex factory | 메시 정점을 셰이더에 공급하는 방식의 등록 단위 |
 | 정점 배치 `VertexLayout`, 정점 stream(공용어) | vertex declaration, stream component | 속성·stream·stride |
 | 상태 프리셋 `StatePreset` | `TStaticBlendState` 등 | 이름 붙은 블렌드·래스터·깊이 조합 |
