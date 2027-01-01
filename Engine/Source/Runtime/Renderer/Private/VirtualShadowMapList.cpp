@@ -27,6 +27,11 @@ bool SameProjection(const VirtualShadowProjection& a, const VirtualShadowProject
 
 } // namespace virtual_shadow_map_list
 
+bool VirtualShadowMapList::Light::IsSmall() const noexcept {
+    return !clipmap && idleFrames == 0 &&
+           naturalMip == virtual_shadow_layout::VirtualShadowMipCount - 1;
+}
+
 VirtualShadowMapList::VirtualShadowMapList(Allocator& allocator) noexcept
     : lights_(allocator), clipmaps_(allocator), previousLights_(allocator),
       previousClipmaps_(allocator), idleLights_(allocator), maps_(allocator),
@@ -130,6 +135,7 @@ void VirtualShadowMapList::Continue(Light& light, uint32 previous) const noexcep
     }
 
     const Light& before = previousLights_[previous];
+    light.deferredSince = before.deferredSince;
     if (IsSameLight(before, light)) {
         light.changes = 0;
         light.stillFrames = math::Min(before.stillFrames + 1, VirtualShadowMovementFrames);
@@ -147,7 +153,8 @@ double VirtualShadowMapList::Movement(uint64 lightKey, uint64 viewKey,
 }
 
 Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const RenderLightDesc& light,
-                                                   double finestMip, double distance) noexcept {
+                                                   double finestMip, double distance,
+                                                   double poolBias) noexcept {
     const uint32 mapCount = VirtualShadowLocalMapCount(light);
     if (finished_ || mapCount == 0 || (!lights_.IsEmpty() && lights_.Last().clipmap)) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
@@ -158,8 +165,11 @@ Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const Render
     Continue(added, previous);
     added.key = lightKey;
     added.mapCount = mapCount;
+    const Light* const before = previous != NoLight ? &previousLights_[previous] : nullptr;
     added.wantedMip = SelectVirtualShadowFirstMip(
-        finestMip, previous != NoLight ? previousLights_[previous].wantedMip : VirtualShadowNoMip);
+        finestMip, before != nullptr ? before->wantedMip : VirtualShadowNoMip);
+    added.naturalMip = SelectVirtualShadowFirstMip(
+        finestMip - poolBias, before != nullptr ? before->naturalMip : VirtualShadowNoMip);
     added.firstMip = added.wantedMip;
     added.distance = distance;
     const uint32 index = static_cast<uint32>(lights_.Size());
@@ -320,12 +330,14 @@ Result<bool> VirtualShadowMapList::KeepIdle(const VirtualShadowMissingLight& mis
     Light kept = previousLights_[missing.previous];
     const Light now = Describe(light);
     if (kept.idleFrames >= VirtualShadowIdleLightFrames || !kept.UsesStaticLayer() ||
-        !IsSameLight(kept, now) || kept.usesMask != now.usesMask) {
+        !IsSameLight(kept, now) || kept.usesMask != now.usesMask || kept.deferredSince != 0) {
         return Result<bool>::Success(false);
     }
 
     Continue(kept, missing.previous);
     kept.view = VirtualShadowAllViews;
+    kept.frozen = false;
+    kept.redraws = false;
     ++kept.idleFrames;
     if (auto pushed = idleLights_.TryPushBack(kept); !pushed) {
         return Result<bool>::Failure(pushed.Error());
@@ -369,6 +381,7 @@ Result<uint64> VirtualShadowMapList::AppendIdleLights(uint64 usedBytes) noexcept
         for (uint32 number = 0; number < light.mapCount; ++number) {
             VirtualShadowMap& map = maps_[firstMap + number];
             map.view = VirtualShadowAllViews;
+            map.frozen = false;
             map.idle = true;
         }
     }
@@ -410,6 +423,50 @@ void VirtualShadowMapList::RemapLight(usize index) noexcept {
             remaps_[previous->firstMap + old] = {light.firstMap + static_cast<uint32>(step), shift};
         }
     }
+}
+
+Result<void> VirtualShadowMapList::SelectFrozenLights() noexcept {
+    Array<uint32> waiting(lights_.GetAllocator());
+    for (usize index = 0; index < lights_.Size(); ++index) {
+        Light& light = lights_[index];
+        const Light* const before =
+            light.previous != NoLight ? &previousLights_[light.previous] : nullptr;
+        // 막 작아졌거나 막 돌아온 광원은 지난 프레임에 낡은 것으로 표시한 페이지를 먼저 다시
+        // 그린다.
+        light.frozen = settings_.cache && light.IsSmall() && before != nullptr &&
+                       before->IsSmall() && light.changes == 0 && before->UsesStaticLayer();
+        if (light.deferredSince == 0) {
+            continue;
+        }
+
+        if (!light.frozen) {
+            light.redraws = true;
+            light.deferredSince = 0;
+        } else if (auto pushed = waiting.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    waiting.Sort([this](uint32 left, uint32 right) noexcept {
+        const uint64 leftSince = lights_[left].deferredSince;
+        const uint64 rightSince = lights_[right].deferredSince;
+        return leftSince != rightSince ? leftSince < rightSince : left < right;
+    });
+    const usize count = math::Min(waiting.Size(), usize{settings_.maxSmallLightUpdates});
+    for (usize index = 0; index < count; ++index) {
+        Light& light = lights_[waiting[index]];
+        light.frozen = false;
+        light.redraws = true;
+        light.deferredSince = 0;
+    }
+
+    for (const Light& light : lights_) {
+        for (uint32 number = 0; number < light.mapCount; ++number) {
+            maps_[light.firstMap + number].frozen = light.frozen;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> VirtualShadowMapList::AssignMaps() noexcept {
@@ -493,6 +550,10 @@ Result<void> VirtualShadowMapList::Finish() noexcept {
     }
 
     loweredLights_ = lowered.Value();
+    if (auto selected = SelectFrozenLights(); !selected) {
+        return selected;
+    }
+
     if (auto sized = remaps_.TryResize(previousMaps_.Size()); !sized) {
         return sized;
     }
@@ -524,6 +585,30 @@ uint32 VirtualShadowMapList::MapCount(uint32 light) const noexcept {
 
 uint64 VirtualShadowMapList::ViewKey(uint32 light) const noexcept {
     return lights_[light].viewKey;
+}
+
+bool VirtualShadowMapList::IsFrozen(uint32 light) const noexcept {
+    return lights_[light].frozen;
+}
+
+bool VirtualShadowMapList::Redraws(uint32 light) const noexcept {
+    return lights_[light].redraws;
+}
+
+void VirtualShadowMapList::Defer(uint32 light) noexcept {
+    Light& target = lights_[light];
+    if (target.IsSmall() && target.deferredSince == 0) {
+        target.deferredSince = serial_;
+    }
+}
+
+uint32 VirtualShadowMapList::DeferredLights() const noexcept {
+    uint32 count = 0;
+    for (const Light& light : lights_) {
+        count += light.deferredSince != 0 ? 1u : 0u;
+    }
+
+    return count;
 }
 
 uint32 VirtualShadowMapList::FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept {

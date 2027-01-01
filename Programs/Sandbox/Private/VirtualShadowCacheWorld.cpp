@@ -78,14 +78,21 @@ constexpr double LampRadius = 2500.0;
 constexpr double SpotRadius = 900.0;
 constexpr double SpotOuterDegrees = 62.0;
 constexpr double SpotInnerDegrees = 56.0;
+// Box 5의 비스듬한 위다. 처음 카메라에서 이만한 반경이면 마지막 mip만 읽고, 그림자가 옅어져 사라질
+// 만큼 작지는 않다. 카메라가 다가가면 더는 작지 않다.
+const Vec3d SmallLampPosition(240.0, 300.0, 260.0);
+constexpr double SmallLampRadius = 300.0;
 constexpr float RectHalfSize = 8.0f;
 constexpr uint32 Sun = 0;
 constexpr uint32 Lamp = 1;
 constexpr uint32 Spot = 2;
+constexpr uint32 SmallLamp = 3;
+static_assert(Spot == VirtualShadowCacheSpotRow && SmallLamp == VirtualShadowCacheSmallLampRow);
 // 광원마다 다른 채널이 밝다. 한 광원의 그림자만 틀려도 그 채널이 어긋난다.
 constexpr Vec3d SunColor(3.0, 0.3, 0.3);
 constexpr Vec3d LampColor(3.0e4, 4.0e5, 3.0e4);
 constexpr Vec3d SpotColor(5.0e4, 5.0e4, 6.0e5);
+constexpr Vec3d SmallLampColor(8.0e4, 0.0, 8.0e4);
 
 // 머티리얼이 초마다 100 cm 올리므로 많아야 30 cm다.
 constexpr uint32 WavePeriod = 30;
@@ -161,6 +168,7 @@ VirtualShadowCacheWorld::VirtualShadowCacheWorld(VirtualShadowCachePart part,
                                    ? render::RenderLightKind::Point
                                    : render::RenderLightKind::Rect;
     state_.lights[Spot].kind = render::RenderLightKind::Spot;
+    state_.lights[SmallLamp].kind = render::RenderLightKind::Point;
     ResetCamera();
 }
 
@@ -315,6 +323,9 @@ bool VirtualShadowCacheWorld::Play(Stage stage, uint32 step) noexcept {
     case Stage::RestAndMoveNext:
         if (step == 0) {
             Box(4).position += Vec3d(-60.0, -40.0, 30.0);
+        } else if (step == 40) {
+            // 작은 광원의 그림자는 다음 프레임에 따라온다.
+            Box(5).position += Vec3d(-30.0, 40.0, -20.0);
         } else if (step == 102) {
             // 100프레임을 쉰 상자는 정적 층으로 돌아갔다. 옆의 것을 옮긴다.
             Box(0).position += Vec3d(-30.0, -60.0, 0.0);
@@ -586,6 +597,14 @@ render::RenderLightDesc VirtualShadowCacheWorld::LightOf(const State& state,
         desc.tangent = radia_test::RadiaLightTangent(desc.direction);
         desc.color = SunColor;
         desc.sourceRadius = part_ == VirtualShadowCachePart::Rigid ? WideSunSine : 0.0f;
+        return desc;
+    }
+
+    if (light == SmallLamp) {
+        desc.color = SmallLampColor;
+        desc.attenuationRadius = SmallLampRadius;
+        desc.position = SmallLampPosition + source.offset;
+        desc.castShadows = part_ == VirtualShadowCachePart::Rigid;
         return desc;
     }
 

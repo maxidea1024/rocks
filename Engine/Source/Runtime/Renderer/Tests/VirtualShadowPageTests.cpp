@@ -873,17 +873,21 @@ TEST(VirtualShadowPages_MissingPagesMoveTheMask) {
 // 임의의 요청과 이동을 되풀이한다: 받은 요청은 표에 있고, 없는 칸은 가장 가까운 성긴 페이지를
 // 가리키고, 플래그와 mask의 위 칸은 아래 칸을 빠뜨리지 않는다.
 TEST(VirtualShadowPages_RandomFrames) {
+    constexpr uint32 PoolPages = 220;
     SystemAllocator allocator;
     VirtualShadowMapList maps(allocator);
-    VirtualShadowPageReference pages(allocator, 300);
+    VirtualShadowPageReference pages(allocator, PoolPages);
     VirtualShadowRunCounter runs;
     RandomStream random(97);
+    RandomStream staleRandom(98);
     Array<VirtualShadowPageMark> marks(allocator);
     Array<VirtualShadowCellMark> cells(allocator);
     Vec3d camera;
     uint32 failed = 0;
     uint32 idleMaps = 0;
     uint32 uncachedPages = 0;
+    uint32 frozenPages = 0;
+    uint32 redrawnFrozenPages = 0;
     double shift = 0.0;
     for (uint32 frame = 0; frame < 60; ++frame) {
         // 첫 전구는 여덟 프레임마다 움직이다 멈춘다.
@@ -896,8 +900,9 @@ TEST(VirtualShadowPages_RandomFrames) {
         maps.Begin(SmallSettings());
         const uint32 lamps = random.NextUInt32Below(4);
         for (uint32 lamp = 0; lamp < lamps; ++lamp) {
-            REQUIRE(
-                maps.AddLocalLight(lamp, lampAt(lamp), random.NextFloatInRange(0.0f, 4.0f), 10.0));
+            // 둘째 전구는 늘 아주 작아 이어서 보이는 동안 변화를 미룬다.
+            const double finest = random.NextFloatInRange(0.0f, 4.0f);
+            REQUIRE(maps.AddLocalLight(lamp, lampAt(lamp), lamp == 1 ? 9.0 : finest, 10.0));
         }
 
         const auto sun = maps.AddClipmap(SunKey, 0, 1, Sun(), camera);
@@ -1005,6 +1010,11 @@ TEST(VirtualShadowPages_RandomFrames) {
             CHECK(entry == expected);
         }
 
+        // 늘 변하는 물체가 일부 페이지를 낡게 한다.
+        for (uint32 count = 0; count < 8; ++count) {
+            pages.MarkStale(pages.Order()[staleRandom.NextUInt32Below(PoolPages)]);
+        }
+
         // 맵과 mip마다 맨 위 플래그 칸은 이번에 쓴 페이지의 플래그를 모두 모은 것이고, 페이지
         // 사각형은 그 페이지들을 꼭 맞게 감싼다. mask의 맨 위 칸은 켜진 칸이 있는 페이지가 있을
         // 때만 켜진다. 거친 페이지가 있는 마지막 단계의 mask는 늘 비어 있다.
@@ -1030,6 +1040,10 @@ TEST(VirtualShadowPages_RandomFrames) {
 
                     const uint32 entry = pages.Table()[CellOf(map, mip, page.x, page.y)];
                     const bool drawn = (entry & VirtualShadowTableDrawDynamic) != 0;
+                    // 변화를 미루는 맵은 두 층을 함께 그린다.
+                    CHECK(!map.frozen || drawn == ((entry & VirtualShadowTableDrawStatic) != 0));
+                    frozenPages += map.frozen && !drawn ? 1u : 0u;
+                    redrawnFrozenPages += map.frozen && drawn ? 1u : 0u;
                     uncachedPages += map.usesStaticLayer ? 0u : 1u;
                     CHECK(map.usesStaticLayer || (entry & VirtualShadowTableDrawStatic) == 0);
                     bits |= VirtualShadowPageAllocated |
@@ -1066,7 +1080,10 @@ TEST(VirtualShadowPages_RandomFrames) {
         }
     }
 
-    CHECK(failed > 0 && idleMaps != 0 && uncachedPages != 0);
+    CHECK(failed > 0);
+    CHECK(idleMaps != 0);
+    CHECK(uncachedPages != 0);
+    CHECK(frozenPages != 0 && redrawnFrozenPages != 0);
 }
 
 // 거친 페이지가 있는 단계는 거르지 않으므로, 화소가 읽는 페이지의 동적 층도 다음 프레임에 그대로

@@ -34,6 +34,7 @@ inline constexpr float VirtualShadowMaxNormalBias = 100.0f;
 inline constexpr uint32 VirtualShadowMaxRays = 64;
 inline constexpr uint32 VirtualShadowMaxRaySamples = 64;
 inline constexpr float VirtualShadowMaxScreenRayLength = 0.1f;
+inline constexpr uint32 VirtualShadowMaxSmallLightUpdates = 1024;
 
 // 가상 그림자의 설정이다(Docs/Design/VirtualShadows 7.3절 — CVar render.virtual_shadows.*).
 struct VirtualShadowSettings {
@@ -49,6 +50,9 @@ struct VirtualShadowSettings {
     // 화소가 읽지 않는 페이지를 풀에 남기는 프레임 수다(1 이상). 길면 다시 본 곳을 새로 그리지
     // 않지만, 그동안 바뀐 물체를 다시 그리는 일이 는다.
     uint32 maxPageAge = 1000;
+    // 화면에서 아주 작아 마지막 mip만 읽는 지역 광원은 물체가 움직여도 바로 다시 그리지 않고 차례를
+    // 기다린다. 프레임마다 다시 그릴 광원의 수다. 0이면 광원이 가까워질 때까지 다시 그리지 않는다.
+    uint32 maxSmallLightUpdates = 1;
     // 방향광의 clipmap 단계 범위다. 단계 L은 카메라 둘레 2^(L+1) cm를 맡는다.
     int32 firstClipmapLevel = 6;
     int32 lastClipmapLevel = 22;

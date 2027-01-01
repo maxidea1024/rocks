@@ -360,6 +360,8 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
     const bool changedKind = (kinds & (RowUnbounded | RowDeforms | RowOffsetByDistance)) != 0;
     const bool whole = acted || changedKind ||
                        (kinds & (RowPolyte | RowComplete | RowUndrawn)) != 0 || !isComplete;
+    // 그려 둔 페이지에 이 물체가 빠져 있을 수 있다.
+    const bool fillsHole = (old.flags & RowUndrawn) != 0 || (kinds & now.flags & RowComplete) != 0;
     const usize firstChange = changes_.Size();
 
     bool changedPart = false;
@@ -424,6 +426,8 @@ Result<void> VirtualShadowSceneState::UpdateKnownRow(const RenderScene& scene, u
         if (auto added = AddRowBox(now, touchesStatic); !added) {
             return added;
         }
+
+        changes_.Last().fillsHole = fillsHole;
     } else {
         // 그리는 거리의 경계를 지난 화면에서만 나타나거나 사라진다.
         const uint32 crossed = (old.views ^ now.views) & usedSlots_;
@@ -605,6 +609,7 @@ VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) 
                                               known.heightmapRevision == now.heightmapRevision &&
                                               known.materials == now.materials);
         const bool same = known.present == now.present && (!now.present || (sameBox && sameShape));
+        const bool fillsHole = known.present && known.undrawn;
         if (same) {
             known = now;
             if (auto updated = UpdateTerrainLods(inputs, static_cast<uint32>(index), now, false);
@@ -625,6 +630,8 @@ VirtualShadowSceneState::UpdateTerrains(const VirtualShadowStateInputs& inputs) 
             if (auto added = AddTerrainBox(now); !added) {
                 return added;
             }
+
+            changes_.Last().fillsHole = fillsHole;
         }
 
         known = now;

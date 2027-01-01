@@ -368,7 +368,7 @@ Result<void> RendererVirtualShadows::AddLocalLights(const VirtualShadowBuildInpu
 
         const auto added =
             maps.AddLocalLight(renderer_virtual_shadows::KeyOf(table.IdOf(local.row).slot), desc,
-                               local.finestMip, local.distance);
+                               local.finestMip, local.distance, poolBias_);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
@@ -522,10 +522,9 @@ Result<void> RendererVirtualShadows::UpdateState(const VirtualShadowBuildInputs&
     return state.Update(current);
 }
 
-Result<void>
-RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
-                                             const VirtualShadowMapList& maps,
-                                             const VirtualShadowSceneState& state) noexcept {
+Result<void> RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
+                                                          const VirtualShadowSceneState& state,
+                                                          VirtualShadowMapList& maps) noexcept {
     Array<VirtualShadowInvalidationLight> lights(*allocator_);
     // 쉬는 광원도 받는다. 다시 보일 때 그동안 바뀐 것이 반영되어 있어야 한다.
     for (uint32 index = 0; index < maps.LightCount(); ++index) {
@@ -534,18 +533,30 @@ RendererVirtualShadows::CollectInvalidations(WorkerScheduler& scheduler,
             light.viewSlot = state.SlotOf(maps.ViewKey(index));
         }
 
+        light.frozen = maps.IsFrozen(index);
+        light.redraws = maps.Redraws(index);
         if (auto pushed = lights.TryPushBack(light); !pushed) {
             return pushed;
         }
     }
 
-    return AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(), scheduler,
-                                            invalidations_);
+    Array<uint32> deferred(*allocator_);
+    if (auto added = AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), state.Changes(),
+                                                      scheduler, invalidations_, deferred);
+        !added) {
+        return added;
+    }
+
+    for (const uint32 light : deferred) {
+        maps.Defer(light);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs& inputs,
-                                                  const VirtualShadowMapList& maps,
-                                                  const VirtualShadowSceneState& state) noexcept {
+                                                  const VirtualShadowSceneState& state,
+                                                  VirtualShadowMapList& maps) noexcept {
     const RenderScene& scene = *inputs.scene;
     const PolyteRowSource& polyte = *inputs.polyte;
     const Span<const RenderViewResult> screens = inputs.views.Slice(0, inputs.screenViews);
@@ -583,6 +594,11 @@ Result<void> RendererVirtualShadows::CollectDraws(const VirtualShadowBuildInputs
                                 rules, inputs.casterRows, *inputs.scheduler);
             !collected) {
             return collected;
+        }
+
+        // 늘 변하는 물체는 이번에 그려도 다음 프레임에 낡는다.
+        if (casters.HasDeforming()) {
+            maps.Defer(index);
         }
 
         light.casters = {static_cast<uint32>(polyteCasters_.Size()),
@@ -723,11 +739,11 @@ Result<void> RendererVirtualShadows::BuildFrame(const VirtualShadowBuildInputs& 
         return updated;
     }
 
-    if (auto collected = CollectInvalidations(*inputs.scheduler, maps, entry.state); !collected) {
+    if (auto collected = CollectInvalidations(*inputs.scheduler, entry.state, maps); !collected) {
         return collected;
     }
 
-    if (auto collected = CollectDraws(inputs, maps, entry.state); !collected) {
+    if (auto collected = CollectDraws(inputs, entry.state, maps); !collected) {
         return collected;
     }
 

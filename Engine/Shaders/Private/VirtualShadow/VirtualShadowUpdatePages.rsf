@@ -89,8 +89,13 @@ bool VirtualShadowMayRefine(uint lodPage, uint drawn) {
            VirtualShadowPages.virtualShadowFrame.y - drawn >= VirtualShadowLodRetryFrames;
 }
 
+// 동적 층이 낡았다고 적는다. 변화를 미루는 맵은 낡음을 보지 않으므로 바로 버린다(13.4절).
+uint WithStaleVirtualShadow(uint state, bool frozen) {
+    return frozen ? state & ~VirtualShadowDynamicValid : state | VirtualShadowDynamicStale;
+}
+
 // 더 자세한 단계를 기다리는 층을 버린다(9.6절). 프레임마다 풀의 일부만 본다.
-uint RefineVirtualShadowPage(uint page, VirtualShadowRecord record) {
+uint RefineVirtualShadowPage(uint page, VirtualShadowRecord record, bool frozen) {
     const uint window = VirtualShadowPages.virtualShadowCache.w;
     const uint first = window & ((1u << VirtualShadowLodWindowCountShift) - 1u);
     uint state = record.state;
@@ -102,7 +107,7 @@ uint RefineVirtualShadowPage(uint page, VirtualShadowRecord record) {
 
         if ((state & VirtualShadowDynamicLodPending) != 0u &&
             VirtualShadowMayRefine(record.dynamicLodPage, record.drawn)) {
-            state |= VirtualShadowDynamicStale;
+            state = WithStaleVirtualShadow(state, frozen);
         }
     }
 
@@ -134,20 +139,27 @@ uint UpdateVirtualShadowPage(uint page) {
         const uint2 place = VirtualShadowRecordPage(record.state);
         const uint cell = map.table + VirtualShadowCellOf(map.firstMip, mip, place);
         const uint request = virtualShadowRequests.Load(cell * 4u);
+        const bool frozen = (map.flags & VirtualShadowMapFrozen) != 0u;
         if (VirtualShadowPages.virtualShadowCache.x != 0u) {
             const uint invalid = GatherVirtualShadowInvalidation(map, mip, place);
             record.state &= (invalid & VirtualShadowPageInvalidStatic) != 0u ? ~VirtualShadowStaticValid : ~0u;
-            record.state |= (invalid & VirtualShadowPageInvalidDynamic) != 0u ? VirtualShadowDynamicStale : 0u;
+            if ((invalid & VirtualShadowPageInvalidDynamic) != 0u) {
+                record.state = WithStaleVirtualShadow(record.state, frozen);
+            }
         }
 
         if ((runFlags & VirtualShadowRunFirst) != 0u) {
             record.state &= (runFlags & VirtualShadowRunRedraw) != 0u ? ~(VirtualShadowStaticValid | VirtualShadowDynamicValid) : ~0u;
             record.state &= ~VirtualShadowOverflownLayers(page, record);
-            record.state = RefineVirtualShadowPage(page, record);
+            record.state = RefineVirtualShadowPage(page, record, frozen);
         }
 
-        if ((record.state & VirtualShadowDynamicStale) != 0u &&
-            VirtualShadowRedrawsStale(map, record.state, request)) {
+        if (frozen) {
+            // 그 사이에 층을 옮긴 물체가 있으면 한 층만 그릴 때 그림자가 둘이 되거나 사라진다.
+            const uint bothValid = VirtualShadowStaticValid | VirtualShadowDynamicValid;
+            record.state &= (record.state & bothValid) != bothValid ? ~bothValid : ~0u;
+        } else if ((record.state & VirtualShadowDynamicStale) != 0u &&
+                   VirtualShadowRedrawsStale(map, record.state, request)) {
             record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicValid);
         }
 

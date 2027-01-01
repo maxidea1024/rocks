@@ -717,13 +717,21 @@ TEST(VirtualShadowSceneState_UndrawnTerrain) {
         state.ReportUndrawnTerrain(1);
         REQUIRE(states.Update() && state.Changes().Size() == 1);
         CHECK(state.Changes()[0].center == adds[1].desc.bounds.origin);
-        CHECK(state.Changes()[0].touchesStatic);
+        CHECK(state.Changes()[0].touchesStatic && state.Changes()[0].fillsHole);
     }
 
     REQUIRE(states.Update() && state.Changes().IsEmpty());
     state.ReportUndrawnTerrain(2);
     state.ReportUndrawnTerrain(3);
     REQUIRE(states.Update() && state.Changes().IsEmpty());
+
+    // 모양이 바뀐 것은 빠진 것을 채우는 것이 아니다.
+    TerrainRenderDesc desc = adds[1].desc;
+    ++desc.heightmapRevision;
+    REQUIRE(states.Change(1, desc) && !state.Changes().IsEmpty());
+    for (const VirtualShadowChange& change : state.Changes()) {
+        CHECK(!change.fillsHole);
+    }
 }
 
 // 머티리얼이 흔드는 지형은 늘 동적 층이다. 상자가 최대 변위만큼 넓고, 상자가 그대로면 알릴 것이

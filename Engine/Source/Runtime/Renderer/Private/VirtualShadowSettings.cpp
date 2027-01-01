@@ -42,6 +42,8 @@ VirtualShadowSettings ClampVirtualShadowSettings(const VirtualShadowSettings& se
         math::IsFinite(settings.screenRayLength)
             ? math::Clamp(settings.screenRayLength, 0.0f, VirtualShadowMaxScreenRayLength)
             : 0.0f;
+    out.maxSmallLightUpdates =
+        math::Min(settings.maxSmallLightUpdates, VirtualShadowMaxSmallLightUpdates);
     return out;
 }
 

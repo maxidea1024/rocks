@@ -149,6 +149,8 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
 
             (void)out.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
         });
+        hasDeforming_ =
+            hasDeforming_ || (out.Size() != first && (flags & polyte_layout::PolyteDeforms) != 0);
         return static_cast<uint32>(out.Size() - first);
     };
     if (entry.polyte) {
@@ -197,6 +199,8 @@ Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> ma
             !pushed) {
             return pushed;
         }
+
+        hasDeforming_ = hasDeforming_ || (flags & polyte_layout::PolyteDeforms) != 0;
     }
 
     return Result<void>::Success();
@@ -213,6 +217,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     meshRows_.Clear();
     meshCasters_.Clear();
     terrainRows_.Clear();
+    hasDeforming_ = false;
     Result<void> status = SelectRows(maps, rules, rows);
     if (status) {
         status = SelectVirtualShadowInstances(*scene_, maps, rules.distanceViews, groupRows_.View(),

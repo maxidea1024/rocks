@@ -350,8 +350,14 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
 
             page.staticValid =
                 page.staticValid && (invalid & layout::VirtualShadowPageInvalidStatic) == 0;
-            page.dynamicStale =
-                page.dynamicStale || (invalid & layout::VirtualShadowPageInvalidDynamic) != 0;
+            // 변화를 미루는 맵은 낡음을 보지 않는다. 다시 그려야 하면 바로 버린다.
+            const auto markStale = [&]() noexcept {
+                (map.frozen ? page.dynamicValid : page.dynamicStale) = !map.frozen;
+            };
+            if ((invalid & layout::VirtualShadowPageInvalidDynamic) != 0) {
+                markStale();
+            }
+
             // 목록이 넘친 프레임에 그린 층에는 빠진 물체가 있을 수 있다.
             if (first) {
                 page.staticValid = page.staticValid && !redraw_.Redraws(number, page.staticDrawn);
@@ -369,7 +375,7 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
                 }
 
                 if (page.dynamicLodPending && refines(page.dynamicLodPage, page.drawn)) {
-                    page.dynamicStale = true;
+                    markStale();
                     ++refinedLayers_;
                 }
             }
@@ -384,7 +390,11 @@ Result<void> VirtualShadowPageReference::UpdatePages(const VirtualShadowPageRun&
                 static_cast<uint32>(fromFirst) / layout::VirtualShadowTurnLevels %
                         layout::VirtualShadowTurnCount !=
                     static_cast<uint32>(run.maps->Serial() % layout::VirtualShadowTurnCount);
-            if (page.dynamicStale && isOwner && !waits) {
+            if (map.frozen) {
+                const bool valid = page.staticValid && page.dynamicValid;
+                page.staticValid = valid;
+                page.dynamicValid = valid;
+            } else if (page.dynamicStale && isOwner && !waits) {
                 page.dynamicStale = false;
                 page.dynamicValid = false;
             }

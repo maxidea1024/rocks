@@ -41,6 +41,15 @@ constinit CVar<int32> MaxPageAgeVar =
               "r.Shadow.Virtual.Cache.MaxPageAgeSinceLastRequest).")
         .Range(1, static_cast<int32>(VirtualShadowMaxPageAge));
 
+constinit CVar<int32> MaxSmallLightUpdatesVar =
+    cvar::Var("render.virtual_shadows.max_small_light_updates",
+              static_cast<int32>(Defaults.maxSmallLightUpdates))
+        .Help(
+            "Point, spot and rect lights that are tiny on screen do not redraw their shadows when "
+            "objects move near them. This many of them catch up each frame, the longest waiting "
+            "first (UE r.Shadow.Virtual.MaxDistantUpdatePerFrame).")
+        .Range(0, static_cast<int32>(VirtualShadowMaxSmallLightUpdates));
+
 constinit CVar<int32> FirstLevelVar =
     cvar::Var("render.virtual_shadows.clipmap.first_level", Defaults.firstClipmapLevel)
         .Help("Finest clipmap level of a directional light. Level L covers 2^(L+1) cm around the "
@@ -128,10 +137,11 @@ Result<void> RegisterVirtualShadowCVars(config::ConfigContext& context) noexcept
     namespace cvars = virtual_shadow_cvars_detail;
     return context.Register(
         cvars::EnabledVar, cvars::CacheVar, cvars::OcclusionVar, cvars::MaxPagesVar,
-        cvars::MaxPageAgeVar, cvars::FirstLevelVar, cvars::LastLevelVar, cvars::DirectionalBiasVar,
-        cvars::DirectionalMovingBiasVar, cvars::LocalBiasVar, cvars::LocalMovingBiasVar,
-        cvars::NormalBiasVar, cvars::DirectionalRaysVar, cvars::LocalRaysVar,
-        cvars::DirectionalSamplesVar, cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
+        cvars::MaxPageAgeVar, cvars::MaxSmallLightUpdatesVar, cvars::FirstLevelVar,
+        cvars::LastLevelVar, cvars::DirectionalBiasVar, cvars::DirectionalMovingBiasVar,
+        cvars::LocalBiasVar, cvars::LocalMovingBiasVar, cvars::NormalBiasVar,
+        cvars::DirectionalRaysVar, cvars::LocalRaysVar, cvars::DirectionalSamplesVar,
+        cvars::LocalSamplesVar, cvars::ScreenRayLengthVar);
 }
 
 VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
@@ -142,6 +152,7 @@ VirtualShadowSettings VirtualShadowSettingsFromCVars() noexcept {
     settings.occlusion = cvars::OcclusionVar.Get();
     settings.maxPages = static_cast<uint32>(cvars::MaxPagesVar.Get());
     settings.maxPageAge = static_cast<uint32>(cvars::MaxPageAgeVar.Get());
+    settings.maxSmallLightUpdates = static_cast<uint32>(cvars::MaxSmallLightUpdatesVar.Get());
     settings.firstClipmapLevel = cvars::FirstLevelVar.Get();
     settings.lastClipmapLevel = cvars::LastLevelVar.Get();
     settings.directionalBias = {cvars::DirectionalBiasVar.Get(),

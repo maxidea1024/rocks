@@ -54,6 +54,8 @@ struct VirtualShadowMap {
     bool coarseOnly = false;
     // 거짓이면 모든 물체를 읽는 층(동적 층)에 바로 그린다. 쉬지 않고 움직이는 광원이다.
     bool usesStaticLayer = true;
+    // 바뀐 물체와 늘 변하는 물체를 바로 다시 그리지 않는다(IsFrozen). 두 층은 함께만 유효하다.
+    bool frozen = false;
     // 이번 프레임에 아무 화면도 읽지 않는다(KeepIdle). 페이지를 요청하지도 그리지도 않고, 바뀐
     // 물체가 버리게 하는 것만 받는다. view는 VirtualShadowAllViews다.
     bool idle = false;
@@ -120,6 +122,14 @@ struct VirtualShadowMissingLight {
 // 반경, 조명 채널이고 방향광은 방향과 조명 채널이다. 쉬지 않고 바뀌는 광원의 맵은 usesStaticLayer가
 // 거짓이다.
 //
+// 화면에서 아주 작아 마지막 mip만 읽는 지역 광원은 물체의 변화를 미룬다(13.4절). 미룬 것이 있는
+// 광원은 프레임마다 VirtualShadowSettings::maxSmallLightUpdates개씩, 오래 밀린 것부터 새로 그린다.
+//
+// 사용 예(Finish 뒤):
+//   if (maps.Redraws(light)) { ... 그 광원의 두 층을 모두 버린다 ... }
+//   if (maps.IsFrozen(light) && 바뀐 물체가 닿는다) { maps.Defer(light); }
+//   if (늘 변하는 물체가 닿는다) { maps.Defer(light); }
+//
 // 오류가 나면 그 프레임의 목록은 쓰지 않는다. 다음 Begin부터 다시 쓸 수 있고 지난 페이지는 모두
 // 놓인다.
 //
@@ -140,9 +150,13 @@ public:
 
     // 지역 광원 하나를 더하고 목록에서의 번호를 준다. finestMip은 화면들이 읽을 수 있는 가장
     // 또렷한 mip(VirtualShadowFinestMip의 최솟값)이고 distance는 가장 가까운 카메라까지의
-    // 거리(cm)다. 오류: 방향광이거나 방향광 뒤에 더하면 InvalidArgument, 할당 실패면 OutOfMemory다.
+    // 거리(cm)다. poolBias는 finestMip 가운데 풀이 차서 성기게 한
+    // 몫(VirtualShadowPoolPressure::Bias) 이다. 이 몫 때문에 마지막 mip만 읽게 된 광원의 변화는
+    // 미루지 않는다. 오류: 방향광이거나 방향광 뒤에 더하면 InvalidArgument, 할당 실패면
+    // OutOfMemory다.
     ROCKS_RENDERER_API Result<uint32> AddLocalLight(uint64 lightKey, const RenderLightDesc& light,
-                                                    double finestMip, double distance) noexcept;
+                                                    double finestMip, double distance,
+                                                    double poolBias = 0.0) noexcept;
 
     // 방향광 하나를 화면 view의 clipmap으로 더하고 목록에서의 번호를 준다. viewKey는 프레임이
     // 바뀌어도 같은 화면을 가리키는 값이다. 오류: 방향광이 아니면 InvalidArgument, 할당 실패면
@@ -176,8 +190,8 @@ public:
 
     // 더하지 않은 광원을 쉬는 광원으로 남긴다. 곧 다시 보일 때 그려 둔 페이지를 이어 쓴다. light는
     // 그 광원의 지금 값이다. VirtualShadowIdleLightFrames보다 오래 쉬었거나, 광원이 바뀌었거나,
-    // 정적 층을 쓰지 않던 광원이면 남기지 않고 거짓을 준다. 오류: Finish 뒤에 부르면
-    // InvalidArgument, 할당 실패면 OutOfMemory다.
+    // 정적 층을 쓰지 않던 광원이거나, 미룬 변화가 있으면(Defer) 남기지 않고 거짓을 준다. 오류:
+    // Finish 뒤에 부르면 InvalidArgument, 할당 실패면 OutOfMemory다.
     ROCKS_RENDERER_API Result<bool> KeepIdle(const VirtualShadowMissingLight& missing,
                                              const RenderLightDesc& light) noexcept;
 
@@ -202,6 +216,18 @@ public:
     // 사용 예:
     //   cells[ForwardLightShadowRow].y = ForwardLightVirtualShadowValue(maps.FirstReadMap(light));
     ROCKS_RENDERER_API uint32 FirstReadMap(uint32 light) const noexcept;
+    // 물체의 변화를 미루는 광원인가다. 바뀐 물체의 상자로 페이지를 버리지 않는다. 다만 빠진 물체를
+    // 채우는 상자(VirtualShadowChange::fillsHole)로는 버린다.
+    ROCKS_RENDERER_API bool IsFrozen(uint32 light) const noexcept;
+    // 미룬 변화를 이번에 그리는 광원인가다. 차례가 왔거나 더는 작지 않다. 페이지는 그대로 두고 두
+    // 층의 내용을 모두 버려야 한다.
+    ROCKS_RENDERER_API bool Redraws(uint32 light) const noexcept;
+    // 이 광원에 아직 그리지 않은 변화가 있다. 처음 부른 프레임이 차례의 기준이다. 아주 작지 않은
+    // 광원은 변화를 미루지 않으므로 무동작이다.
+    ROCKS_RENDERER_API void Defer(uint32 light) noexcept;
+    // 아직 그리지 않은 변화가 있는 광원의 수다. 0이면 모든 그림자가 지금의 장면과 같다.
+    ROCKS_RENDERER_API uint32 DeferredLights() const noexcept;
+
     // 방향광이 지난 프레임의 표에서 갖던 맵이다. 지역 광원은 늘 없음이다.
     //
     // 사용 예(화면 number의 앞쪽 pass):
@@ -263,6 +289,13 @@ private:
         double distance = 0.0;
         // 지역 광원이 닿는 반경이다. 밖의 물체는 그리지 않으므로 넓어지면 옛 페이지를 못 쓴다.
         double radius = 0.0;
+        // 지역 광원: 풀이 차지 않았다면 원했을 가장 또렷한 mip이다.
+        uint32 naturalMip = 0;
+        // 아직 그리지 않은 변화가 처음 생긴 serial_이다. 0이면 없다.
+        uint64 deferredSince = 0;
+        // 이번 프레임에 물체의 변화를 미루는가, 미룬 것을 그리는가다.
+        bool frozen = false;
+        bool redraws = false;
         VirtualShadowProjection projection;
         // 방향광: clipmaps_에서 단계들이 시작하는 자리다.
         uint32 firstLevel = 0;
@@ -279,6 +312,9 @@ private:
         bool UsesStaticLayer() const noexcept {
             return changes < VirtualShadowUncachedChanges;
         }
+
+        // 화면이 읽는 아주 작은 지역 광원인가다.
+        bool IsSmall() const noexcept;
     };
 
     // 종류, 채널, 반경, 투영만 채운다. 방향광의 투영은 축만 뜻이 있다.
@@ -295,6 +331,8 @@ private:
     uint32 FirstReadMapOf(const Light& light, uint32 blockCount) const noexcept;
     // 지난 거친 페이지가 모두 이번 맵으로 옮겨 가는가다.
     bool KeepsCoarsePages(const Light& previous) const noexcept;
+    // 이번 프레임에 변화를 미룰 광원과, 미룬 것을 그릴 광원을 정한다.
+    Result<void> SelectFrozenLights() noexcept;
     Result<void> AssignMaps() noexcept;
     void RemapLight(usize index) noexcept;
 

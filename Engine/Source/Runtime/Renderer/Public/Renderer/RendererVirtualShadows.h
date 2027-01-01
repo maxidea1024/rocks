@@ -238,11 +238,13 @@ private:
     Result<void> UpdateState(const VirtualShadowBuildInputs& inputs,
                              const VirtualShadowMapList& maps,
                              VirtualShadowSceneState& state) const noexcept;
-    Result<void> CollectInvalidations(WorkerScheduler& scheduler, const VirtualShadowMapList& maps,
-                                      const VirtualShadowSceneState& state) noexcept;
+    // 둘은 아주 작은 광원에 미룬 변화가 있는지도 maps에 적는다(13.4절).
+    Result<void> CollectInvalidations(WorkerScheduler& scheduler,
+                                      const VirtualShadowSceneState& state,
+                                      VirtualShadowMapList& maps) noexcept;
     Result<void> CollectDraws(const VirtualShadowBuildInputs& inputs,
-                              const VirtualShadowMapList& maps,
-                              const VirtualShadowSceneState& state) noexcept;
+                              const VirtualShadowSceneState& state,
+                              VirtualShadowMapList& maps) noexcept;
     Result<SceneMaps*> MapsFor(RenderSceneId scene) noexcept;
     Result<void> BuildFrame(const VirtualShadowBuildInputs& inputs, SceneMaps& entry) noexcept;
     // 이 화면이 그 광원을 광선 추적 마스크로 읽는가다.

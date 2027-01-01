@@ -57,6 +57,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapStaticLayer = 1u << 1u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapCoarseOnly = 1u << 2u;
 // 이 화면이 직교 투영이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapOrthographicView = 1u << 3u;
+// 물체의 변화를 미루는 아주 작은 광원이다. 낡음(VirtualShadowDynamicStale)을 보지 않고, 두 층은 함께만 유효하다(13.4절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapFrozen = 1u << 4u;
 
 // ---- 표의 묶음: 64칸은 한 맵의 것이다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowBlockCells = 64u;

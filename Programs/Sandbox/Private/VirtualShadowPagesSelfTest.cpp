@@ -39,7 +39,7 @@ TraceScopeName PoolFillPass("SelfTest.VirtualShadowPoolFill");
 constexpr uint32 MaxViews = 2;
 constexpr uint64 SunKey = 100;
 constexpr uint32 MarksPerView = 40;
-constexpr uint32 CellMarksPerView = 60;
+constexpr uint32 CellMarksPerView = 90;
 constexpr uint32 InvalidationsPerFrame = 12;
 // 화면마다 HZB의 상태를 고쳐 쓰는 페이지의 수와 그 간격이다. 풀의 크기와 서로소라 겹치지 않는다.
 constexpr uint32 HzbWritesPerView = 32;
@@ -216,6 +216,9 @@ private:
     // 쉬는 광원과, 정적 층을 쓰지 않는 맵의 수다.
     uint32 idleSeen_ = 0;
     uint32 uncachedSeen_ = 0;
+    // 물체의 변화를 미루는 맵의 페이지 가운데 그대로 쓴 것과 다시 그린 것의 수다.
+    uint32 frozenKept_ = 0;
+    uint32 frozenDrawn_ = 0;
     // 요청한 페이지에 켠 칸 표시와, 페이지가 없는 단계에 켠 것의 수다.
     uint32 cellMarks_ = 0;
     uint32 finerCellMarks_ = 0;
@@ -286,9 +289,9 @@ bool PagesTest::BuildMaps(const CaseDesc& desc) noexcept {
     };
     const uint32 lamps = random_.NextUInt32Below(4);
     for (uint32 lamp = 0; lamp < lamps; ++lamp) {
-        ok = ok &&
-             maps_.AddLocalLight(lamp, lampOf(lamp), random_.NextFloatInRange(0.0f, 4.0f), 10.0)
-                 .IsOk();
+        // 둘째 전구는 늘 마지막 mip만 읽는다. 이어서 보이는 동안 물체의 변화를 미룬다.
+        const double finest = random_.NextFloatInRange(0.0f, 4.0f);
+        ok = ok && maps_.AddLocalLight(lamp, lampOf(lamp), lamp == 1 ? 9.0 : finest, 10.0).IsOk();
     }
 
     render::RenderLightDesc sun;
@@ -1150,6 +1153,13 @@ bool PagesTest::Compare(const CaseDesc& desc, Reference& reference, bool fill) n
         reference.NoteOverflow();
     }
 
+    for (const Reference::Page& page : reference.Pages()) {
+        if (ok && page.used && maps_.Maps()[page.map].frozen &&
+            page.requested >= views_[0].numbers.run) {
+            ++(page.drawn == frame_ ? frozenDrawn_ : frozenKept_);
+        }
+    }
+
     if (ok) {
         CompareRedraw(reference);
         (void)CompareWords(tableHandle_, reference.Table(), "the page table matches the reference");
@@ -1242,6 +1252,8 @@ void PagesTest::Close() noexcept {
     (void)Check(listOverflows_ > 3 && redrawFrames_ > 6, "full lists make pages redraw");
     (void)Check(refinedLayers_ > 20, "coarsely drawn layers are drawn again");
     (void)Check(idleSeen_ != 0 && uncachedSeen_ != 0, "some lights rest and some never stop");
+    (void)Check(frozenKept_ > 5 && frozenDrawn_ > 5,
+                "pages of very small lights are kept and drawn");
     (void)Check(cellMarks_ > 100 && finerCellMarks_ > 100,
                 "cells are marked on given and on missing pages");
     (void)Check(hzbStaticBuilt_ > 100 && hzbBuilt_ > hzbStaticBuilt_ + 20 && hzbPreviousSeen_ > 20,

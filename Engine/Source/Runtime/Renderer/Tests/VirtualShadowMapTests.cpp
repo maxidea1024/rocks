@@ -598,7 +598,7 @@ TEST(VirtualShadowTables_FitManyLights) {
 TEST(VirtualShadowSettings_Clamp) {
     const VirtualShadowSettings defaults;
     CHECK((ClampVirtualShadowSettings(defaults) == defaults));
-    CHECK(!defaults.enabled && defaults.cache);
+    CHECK(!defaults.enabled && defaults.cache && defaults.maxSmallLightUpdates == 1);
     VirtualShadowSettings low;
     low.maxPages = 1;
     low.maxPageAge = 0;
@@ -611,6 +611,8 @@ TEST(VirtualShadowSettings_Clamp) {
     low.directionalRays = {0, 0};
     low.localRays = {3, 0};
     low.screenRayLength = -1.0f;
+    // 0은 작은 광원의 변화를 화면에서 커질 때까지 그리지 않는다는 뜻이라 남는다.
+    low.maxSmallLightUpdates = 0;
     low = ClampVirtualShadowSettings(low);
     CHECK(low.maxPages == VirtualShadowMinPages && low.maxPageAge == 1);
     CHECK(low.firstClipmapLevel == 0 && low.lastClipmapLevel == 0);
@@ -619,7 +621,7 @@ TEST(VirtualShadowSettings_Clamp) {
     CHECK(low.normalBias == 0.0f);
     CHECK((low.directionalRays == VirtualShadowRayCounts{0, 1}));
     CHECK((low.localRays == VirtualShadowRayCounts{3, 1}));
-    CHECK(low.screenRayLength == 0.0f);
+    CHECK(low.screenRayLength == 0.0f && low.maxSmallLightUpdates == 0);
     low.screenRayLength = platform::PlatformMath::QuietNaN<float>();
     CHECK(ClampVirtualShadowSettings(low).screenRayLength == 0.0f);
     VirtualShadowSettings high;
@@ -631,6 +633,7 @@ TEST(VirtualShadowSettings_Clamp) {
     high.directionalRays = {1000, 1000};
     high.localRays = {1u << 31, 1u << 31};
     high.screenRayLength = 2.0f;
+    high.maxSmallLightUpdates = ~0u;
     high = ClampVirtualShadowSettings(high);
     CHECK(high.maxPages == VirtualShadowMaxPages);
     CHECK(high.maxPageAge == VirtualShadowMaxPageAge);
@@ -640,6 +643,7 @@ TEST(VirtualShadowSettings_Clamp) {
     const VirtualShadowRayCounts most{VirtualShadowMaxRays, VirtualShadowMaxRaySamples};
     CHECK(high.directionalRays == most && high.localRays == most);
     CHECK(high.screenRayLength == VirtualShadowMaxScreenRayLength);
+    CHECK(high.maxSmallLightUpdates == VirtualShadowMaxSmallLightUpdates);
 }
 
 // 설정은 CVar에서 온다. 품질 묶음 없이도 기본값은 설정 struct와 같다.
@@ -673,7 +677,8 @@ TEST(VirtualShadowSettings_FromCVars) {
         {"render.virtual_shadows.rays.local", "5"},
         {"render.virtual_shadows.samples.directional", "4"},
         {"render.virtual_shadows.samples.local", "16"},
-        {"render.virtual_shadows.screen_ray_length", "0.03"}};
+        {"render.virtual_shadows.screen_ray_length", "0.03"},
+        {"render.virtual_shadows.max_small_light_updates", "3"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -693,6 +698,7 @@ TEST(VirtualShadowSettings_FromCVars) {
     expected.directionalRays = {0, 4};
     expected.localRays = {5, 16};
     expected.screenRayLength = 0.03f;
+    expected.maxSmallLightUpdates = 3;
     expected.localBias = {1.0f, 2.0f};
     expected.normalBias = 0.25f;
     CHECK((RendererSystemSettingsFromCVars().virtualShadows == expected));

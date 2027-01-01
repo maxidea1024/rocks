@@ -130,6 +130,11 @@ public:
         return terrainRows_.View();
     }
 
+    // 고른 것 가운데 제자리에서 늘 변하는 물체(VirtualShadowSceneState::Deforms)가 있는가다.
+    bool HasDeforming() const noexcept {
+        return hasDeforming_;
+    }
+
 private:
     struct Row {
         uint32 row = 0;
@@ -159,6 +164,7 @@ private:
     Array<VirtualShadowMeshRow> meshRows_;
     Array<VirtualShadowCaster> meshCasters_;
     Array<VirtualShadowTerrainRow> terrainRows_;
+    bool hasDeforming_ = false;
 };
 
 } // namespace rocks::render

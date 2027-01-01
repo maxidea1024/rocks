@@ -19086,6 +19086,25 @@ public:
         return renderer_.VirtualShadows().IsRead(VirtualShadowCacheSpotRow);
     }
 
+    // 작은 광원이 아직 그리지 않은 변화가 있는가다. 그러면 그림자가 지금의 장면과 다를 수 있다.
+    bool HasDeferredShadows() const noexcept {
+        const render::VirtualShadowMapList* const maps = renderer_.VirtualShadows().Maps();
+        return maps != nullptr && maps->DeferredLights() != 0;
+    }
+
+    // 작은 광원이 물체의 변화를 미루는가와, 미룬 것을 이번 프레임에 그렸는가다.
+    bool FreezesSmallLamp() const noexcept {
+        const render::RendererVirtualShadows& shadows = renderer_.VirtualShadows();
+        const uint32 light = shadows.LightOf(VirtualShadowCacheSmallLampRow, 0);
+        return light != render::NoVirtualShadow && shadows.Maps()->IsFrozen(light);
+    }
+
+    bool RedrawsSmallLamp() const noexcept {
+        const render::RendererVirtualShadows& shadows = renderer_.VirtualShadows();
+        const uint32 light = shadows.LightOf(VirtualShadowCacheSmallLampRow, 0);
+        return light != render::NoVirtualShadow && shadows.Maps()->Redraws(light);
+    }
+
     void Close(Array<render::RenderHandle>& removals) noexcept {
         Array<render::RenderHandle> closed(*allocator_);
         gpu_.Close(*device_, closed);
@@ -19266,6 +19285,9 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
     // 켠 쪽이 가려져서 버린 것이 있던 프레임의 수(보통 메시, Polyte)다.
     uint32 hiddenMeshFrames = 0;
     uint32 hiddenPolyteFrames = 0;
+    // 작은 광원이 변화를 미룬 프레임과, 미룬 것을 그린 프레임의 수다.
+    uint32 frozenFrames = 0;
+    uint32 redrawnFrames = 0;
     bool isUncachedWhole = true;
     bool isSpotUnseen = true;
     uint64 firstStill = 0;
@@ -19362,7 +19384,9 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
         }
 
         isSpotUnseen = isSpotUnseen && (!now.looksAway || !renderers[Cached]->ReadsSpot());
-        if (now.compares) {
+        frozenFrames += renderers[Cached]->FreezesSmallLamp() ? 1u : 0u;
+        redrawnFrames += renderers[Cached]->RedrawsSmallLamp() ? 1u : 0u;
+        if (now.compares && !renderers[Cached]->HasDeferredShadows()) {
             report("cache on against off",
                    CompareVirtualShadowCacheImages(cachedImage, uncachedImage));
         } else {
@@ -19412,6 +19436,8 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
                static_cast<unsigned long long>(sums[Uncached]));
         printf("    scene VC %s: occluders hid meshes in %u frames and Polyte clusters in %u\n",
                VirtualShadowCachePartName(part), hiddenMeshFrames, hiddenPolyteFrames);
+        printf("    scene VC %s: the small lamp waited in %u frames and was drawn again in %u\n",
+               VirtualShadowCachePartName(part), frozenFrames, redrawnFrames);
         Check(wrongFrames == 0, "scene VC draws the same shadows with and without the cache");
         Check(hiddenMeshFrames > 0 && hiddenPolyteFrames > 0,
               "scene VC skips meshes and Polyte clusters behind an occluder");
@@ -19427,6 +19453,8 @@ void RunVirtualShadowCachePart(graphics::Device& device, Allocator& allocator,
         Check(sampled * 2 > total && sums[Uncached] > 0,
               "scene VC reads the page counts of most frames");
         if (part == VirtualShadowCachePart::Rigid) {
+            Check(frozenFrames * 3 > total && redrawnFrames > 5,
+                  "scene VC puts off the changes around a small lamp and draws them later");
             Check(sums[Cached] * 2 < sums[Uncached], "scene VC reuses pages with the cache");
             Check(stillSamples > 0 && isStillClean,
                   "scene VC draws no page while nothing changes with the cache");

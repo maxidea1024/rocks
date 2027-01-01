@@ -16,9 +16,12 @@
 namespace sandbox {
 
 inline constexpr rocks::uint32 VirtualShadowCacheBoxes = 6;
-inline constexpr rocks::uint32 VirtualShadowCacheLights = 3;
+inline constexpr rocks::uint32 VirtualShadowCacheLights = 4;
 // 감쇠 반경이 작아 화면 밖으로 나갈 수 있는 광원의 행이다.
 inline constexpr rocks::uint32 VirtualShadowCacheSpotRow = 2;
+// 화면에서 아주 작아 물체의 변화를 미루는 광원의 행이다(13.4절). Rigid에서만 그림자를 드리운다. 늘
+// 변하는 물체가 곁에 있으면 밀린 것이 없는 프레임이 없어 두 그림을 견줄 수 없다.
+inline constexpr rocks::uint32 VirtualShadowCacheSmallLampRow = 3;
 inline constexpr rocks::uint32 VirtualShadowCacheSlots = 6;
 inline constexpr rocks::uint32 VirtualShadowCacheMaxSections = 4;
 

@@ -65,3 +65,4 @@
 | 39 | 2027-01-01 | VS8의 설계(13장): 전역 bias의 식(되돌려받은 bias에 절반의 log2를 더함)과 되튐 막기, 캐시 방식 넷의 층과 무효화, 작은 광원은 물체의 변화만 미루고 광원이 바뀌면 바로 그림, 품질 묶음 `quality.shadow`, 보기 모드 둘. 2.3·3.7·4.1·7.1절을 여기에 맞춤 |
 | 40 | 2027-01-01 | VS8a의 구현: `VirtualShadowPoolPressure`(한 번에 적어도 0.05 올리고, 목표가 0이면 여유 없이 내림), 경고는 bias가 상한인데도 넘칠 때만(3.7절). 13.3절을 구현에 맞게 고침(까닭 셋, 값을 바꾸는 길) |
 | 41 | 2027-01-01 | VS8b의 구현: `shadowCacheBehavior`(컴포넌트와 지형), 까닭을 가르는 `RenderScene::ShadowShapeFrame`, 넓혀서 기억하는 상자. 묶음의 LOD 목록을 바꿔도 캐시된 그림자가 남던 결함을 고침. 13.3절에 거리로 자르는 묶음과 절반 넘게 바꾼 묶음을 더함 |
+| 42 | 2027-01-01 | VS8c의 구현: 맵 플래그 `VirtualShadowMapFrozen`, `VirtualShadowMapList`의 `IsFrozen`·`Redraws`·`Defer`, 빠진 물체를 채우는 상자의 표시 `VirtualShadowChange::fillsHole`, 설정 `max_small_light_updates`. 13.4절에 작은 광원이 되는 화면 크기와 무효화 목록이 넘쳤을 때의 규칙을 더하고, 장면 VC에 작은 광원을 넣음 |

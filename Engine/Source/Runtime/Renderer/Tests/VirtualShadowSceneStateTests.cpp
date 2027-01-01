@@ -268,6 +268,11 @@ TEST(VirtualShadowSceneState_WaitingRowsStayDirty) {
         // 기다리던 것이 끝난 때에도 한 번 더 낸다.
         const usize count = step == 0 ? 2u : (waits || wasWaiting ? 1u : 0u);
         CHECK(bench.HasChanges(count, true));
+        // 기다리던 행이 다 왔을 때만 빠졌던 것을 채운다.
+        for (const VirtualShadowChange& change : bench.state.Changes()) {
+            CHECK(change.fillsHole == (wasWaiting && !waits));
+        }
+
         wasWaiting = waits;
         REQUIRE(step != 0 || waits);
         REQUIRE(bench.scene.Apply());
@@ -290,12 +295,14 @@ TEST(VirtualShadowSceneState_UndrawnRowsAreDrawnAgain) {
         bench.state.ReportUndrawn(0);
         REQUIRE(bench.Rest(1));
         CHECK(bench.HasChanges(1, true) && bench.state.IsStatic(0));
+        CHECK(bench.state.Changes()[0].fillsHole);
     }
 
     REQUIRE(bench.Rest(1) && bench.state.Changes().IsEmpty());
     bench.state.ReportUndrawn(1);
     REQUIRE(bench.Rest(1));
     CHECK(bench.HasChanges(1, false) && !bench.state.IsStatic(1));
+    CHECK(bench.state.Changes()[0].fillsHole);
     CHECK(Covers(bench.state.Changes()[0], Vec3d(150.0, -50.0, -50.0), Vec3d(250.0, 50.0, 50.0)));
 
     // 늘 변하는 물체와 모르는 행은 적지 않는다.
@@ -325,6 +332,18 @@ TEST(VirtualShadowSceneState_UndrawnRowsAreDrawnAgain) {
     }
 
     CHECK(bench.state.IsStatic(1));
+
+    // 그리지 못한 물체가 움직였으면 새 자리만 채운다. 옮기기만 한 물체는 채우는 것이 아니다.
+    for (uint32 step = 0; step < 2; ++step) {
+        if (step == 0) {
+            bench.state.ReportUndrawn(1);
+        }
+
+        REQUIRE(bench.Move(1, renderer_test::TranslationOf(200.0, 70.0 + step)));
+        REQUIRE(bench.Update() && bench.state.Changes().Size() == 2);
+        CHECK(!bench.state.Changes()[0].fillsHole);
+        CHECK(bench.state.Changes()[1].fillsHole == (step == 0));
+    }
 }
 
 // bin으로 적으면 그 bin을 쓰는 Polyte 물체가 모두, 그것만 나온다.

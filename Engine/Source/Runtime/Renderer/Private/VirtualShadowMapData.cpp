@@ -41,6 +41,7 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const VirtualShadowScre
     out[VirtualShadowMapFlags] = (map.usesStaticLayer ? VirtualShadowMapStaticLayer : 0u) |
                                  (map.clipmap ? VirtualShadowMapClipmap : 0u) |
                                  (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u) |
+                                 (map.frozen ? VirtualShadowMapFrozen : 0u) |
                                  (screen.orthographic ? VirtualShadowMapOrthographicView : 0u);
     out[VirtualShadowMapTable] = map.table;
     out[VirtualShadowMapPageFlags] = map.pageFlags;
