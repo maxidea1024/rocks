@@ -67,7 +67,12 @@ public static class ProcessRunner
     public const int MaximumConcurrentProcesses = 64;
     private static readonly ProcessCleanupBudget Budget = new(MaximumConcurrentProcesses);
 
-    public static async Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken = default)
+    public static Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken = default) =>
+        RunAsync(spec, deadlineStart: null, cancellationToken);
+
+    // deadlineStart를 주면 Timeout을 시작할 때가 아니라 그 작업이 끝난 때(실패·취소 포함)부터 잰다. 제한이 지난 뒤의 동작을 보는 시험이 자식의 시작
+    // 시간에 기대지 않으려고 쓴다. deadlineStart가 끝나지 않으면 제한도 없으므로 부르는 쪽이 끝남을 보장한다.
+    internal static async Task<ProcessResult> RunAsync(ProcessSpec spec, Task? deadlineStart, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentException.ThrowIfNullOrWhiteSpace(spec.FileName);
@@ -103,7 +108,12 @@ public static class ProcessRunner
         }
 
         // TimeLimit이 있으면 WatchAsync가 취소한다(타이머는 PC가 잠든 시간도 센다).
-        using var timeout = spec.TimeLimit is null ? new CancellationTokenSource(limit) : new CancellationTokenSource();
+        using var timeout = spec.TimeLimit is null && deadlineStart is null ? new CancellationTokenSource(limit) : new CancellationTokenSource();
+        if (spec.TimeLimit is null && deadlineStart is not null)
+        {
+            _ = CancelAfterAsync(timeout, deadlineStart, limit);
+        }
+
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         var start = new ProcessStartInfo(spec.FileName)
         {
@@ -246,6 +256,16 @@ public static class ProcessRunner
             // timeout 이후에도 실제 정리가 끝날 때까지 예약을 보유한다. 미완료 상태를 재사용하지 않는다.
             reservation.ReleaseAfter(cleanupTask ?? Task.CompletedTask);
         }
+    }
+
+    private static async Task CancelAfterAsync(CancellationTokenSource timeout, Task deadlineStart, TimeSpan limit)
+    {
+        await deadlineStart.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ForceYielding);
+        try
+        {
+            timeout.CancelAfter(limit);
+        }
+        catch (ObjectDisposedException) { } // 실행이 먼저 끝났다.
     }
 
     // 기준 시간이 지나면 process와 자손의 자원 사용을 보고, 끊어야 하면 timeout을 취소하고 그 까닭을 돌려준다. stop이 취소되면 null로 끝난다.
