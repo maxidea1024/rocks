@@ -109,6 +109,9 @@ public:
     usize SnapshotBytes() const noexcept override;
     StructuralNativeData LastNativeData() const noexcept override;
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
+    // 노드의 있음과 배치의 자리(Level, 배치 열쇠)를 쓰고 Level에 기댄다. 펼치지 못한 배치는 객체가
+    // 없어 배치의 자리로만 부딪힘을 본다. 떼었다 붙이는 바깥 부착의 자리도 낸다.
+    Result<void> VisitClaims(StepClaimVisitor& visitor) const noexcept override;
 
 private:
     // entry의 노드 목록을 지금 상태로 만든다(추적 인스턴스가 없으면 비운다).

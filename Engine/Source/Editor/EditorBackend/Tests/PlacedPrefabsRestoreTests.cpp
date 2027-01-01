@@ -1,6 +1,7 @@
 #include "PlacedPrefabEditTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <EditorBackend/Transactions/ReversalPlan.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/PlacedPrefabs.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
@@ -13,7 +14,7 @@
 
 // 지운 prefab 인스턴스를 undo로 되살리는 시험이다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절
 // PF10b4): 들어오는 참조, 섞인 목록, 한 Transaction의 놓기와 지우기, 서로 가리키는 루트, 코드가
-// 먼저 없앤 Actor, 등록 hook의 실패, 펼치지 못한 배치.
+// 먼저 없앤 Actor, 등록 hook의 실패, 펼치지 못한 배치, 고른 거래만 되돌리기.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -26,6 +27,7 @@ using editor::FindPlacedPrefab;
 using editor::ListPlacedPrefabs;
 using editor::PlacePrefabsRecorded;
 using editor::RemovePlacedPrefabsRecorded;
+using editor::ReversalPlan;
 using editor::TransactionScope;
 using world_fixture::PrefabEventComponent;
 
@@ -322,9 +324,11 @@ TEST(PlacedPrefabRestore_UnexpandedPlacement) {
     CHECK(kept.prefab == FixedId(UnknownAssetId));
     CHECK(kept.transform.translation == Vec3d(40.0, 0.0, 0.0));
     CHECK(scene.ActorsOf(kept.key).IsEmpty());
-    for (uint32 step = 0; step < 2; ++step) {
+    uint64 removals[2] = {};
+    for (uint64& removal : removals) {
         TransactionScope scope(history, "Delete Unexpanded");
         REQUIRE(RemovePlacedPrefabsRecorded(history, world, Span<const Guid>(&kept.key, 1)));
+        removal = history.OpenId();
     }
 
     CHECK(placements.FailedCount(scene.Level()) == 0 && history.UndoCount() == 2);
@@ -334,6 +338,63 @@ TEST(PlacedPrefabRestore_UnexpandedPlacement) {
     CHECK(placements.FailedCount(scene.Level()) == 2);
     REQUIRE(history.Redo());
     CHECK(placements.FailedCount(scene.Level()) == 1 && scene.PlacedCount() == 2);
+
+    // 객체가 없는 배치의 지우기도 골라서 되돌린다.
+    auto reversed = history.Reverse(Span<const uint64>(removals, 1), {}, "Reverse");
+    REQUIRE(reversed);
+    CHECK(reversed.Value().kept == 0);
+    CHECK(placements.FailedCount(scene.Level()) == 2 && scene.PlacedCount() == 3);
+}
+
+// 고른 거래만 되돌린다. 인스턴스의 단계는 그 인스턴스하고만 부딪히고 같은 레벨의 다른 편집과는
+// 부딪히지 않는다.
+TEST(PlacedPrefabRestore_ReversesChosenTransactions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.Start());
+    World& world = scene.GetWorld();
+    TransactionHistory& history = scene.History();
+    const auto place = [&](double x, Guid& key) noexcept {
+        TransactionScope scope(history, "Place");
+        const PrefabPlace places[] = {PlaceAt(GroupPrefabId, x)};
+        return PlacePrefabsRecorded(history, world, scene.Level(), places, Span<Guid>(&key, 1))
+                   ? history.OpenId()
+                   : 0;
+    };
+    const auto remove = [&](const Guid& key) noexcept {
+        TransactionScope scope(history, "Delete");
+        return RemovePlacedPrefabsRecorded(history, world, Span<const Guid>(&key, 1))
+                   ? history.OpenId()
+                   : 0;
+    };
+
+    Guid first;
+    Guid second;
+    const uint64 placed = place(100.0, first);
+    REQUIRE(placed != 0 && place(200.0, second) != 0);
+    REQUIRE(scene.PlacedCount() == 3);
+
+    // 뒤에 다른 인스턴스를 놓았어도 앞의 것을 되돌린다.
+    const uint64 chosen[] = {placed};
+    auto reversed = history.Reverse(chosen, {}, "Reverse");
+    REQUIRE(reversed);
+    CHECK(reversed.Value().kept == 0);
+    CHECK(scene.PlacedCount() == 2);
+    CHECK(scene.ActorsOf(first).IsEmpty() && scene.ActorsOf(second).Size() == 1);
+    REQUIRE(history.Undo());
+    CHECK(scene.PlacedCount() == 3 && scene.ActorsOf(first).Size() == 1);
+
+    // 뒤에 그 인스턴스를 지웠으면 놓기를 되돌리지 않는다.
+    const uint64 removal[] = {remove(first)};
+    REQUIRE(removal[0] != 0);
+    ReversalPlan plan(env.allocator);
+    REQUIRE(history.PlanReversal(chosen, {}, plan));
+    CHECK(plan.reversible == 0 && !plan.items.IsEmpty());
+
+    // 지우기만 고르면 같은 인스턴스가 돌아온다.
+    REQUIRE(history.Reverse(removal, {}, "Reverse"));
+    CHECK(scene.PlacedCount() == 3 && scene.ActorsOf(first).Size() == 1);
 }
 
 } // namespace placed_prefabs_restore_tests_file

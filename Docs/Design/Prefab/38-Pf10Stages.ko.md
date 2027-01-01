@@ -242,6 +242,7 @@ void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 - 그래프는 인스턴스의 모든 루트를 담은 하나다(`SaveObjectGraphSet`). 옵션, 강한 import의 고정, `ReleaseCoveredPins`와 `RefreshPins`의 규칙은 `SubtreeRecord`와 같다.
 - 명시 표지는 쥐지 않는다. 서비스가 열쇠로 쥐고 인스턴스가 없는 동안에도 둔다.
 - 새 단계는 모두 Level을 기준 객체로 준다(`VisitPackageAnchors`). 저장한 뒤 undo하면 레벨이 dirty다.
+- 고른 거래만 되돌리기([RocksStrata 15.16절](../RocksStrata/15-Transactions.ko.md))에는 노드의 있음과 배치의 자리(Level, 배치 열쇠)를 쓴다고 말하고 Level에 기댄다(`VisitClaims`). 기본 구현을 쓰면 Level 전체를 만들고 없앤 것이 되어 같은 레벨의 모든 편집과 부딪힌다. 펼치지 못한 배치는 객체가 없어 배치의 자리로만 본다.
 - 크기는 스냅샷에 추적 항목과 override 집합을 더한 것이다. 원형은 공유하므로 세지 않는다.
 
 없애기(삭제, 놓기의 undo):
@@ -404,6 +405,7 @@ public:
 시험은 16.45.10절의 놓기, 지우기, 중간 실패, 참조, 만남(원형 저장이 없는 줄), 등록 자리, 동기화, 옮기기, 막기와 아래다.
 - 밖에서 강하게 참조하는 인스턴스의 지우기 → undo → redo → undo. 첫 undo만 보면 덮개의 결함이 드러나지 않는다.
 - 한 Transaction에서 놓고 지운 뒤 undo와 redo.
+- 고른 거래만 되돌리기(RocksStrata 15.16절). 다른 인스턴스의 편집과는 부딪히지 않고, 뒤에 지운 인스턴스의 놓기는 남는다.
 - 여럿을 놓다가 마지막이 실패하면 World와 기록부가 처음과 같다. 여럿을 지울 때 회수는 한 번이다.
 - 루트 둘이 서로 강하게 참조하는 prefab. Actor 하나를 코드가 먼저 없앤 인스턴스.
 - 등록 hook이 한 번 실패한 뒤 undo를 다시 하면 성공한다.

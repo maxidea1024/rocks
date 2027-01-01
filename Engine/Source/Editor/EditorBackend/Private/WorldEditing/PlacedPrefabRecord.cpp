@@ -560,6 +560,34 @@ void PlacedPrefabRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) cons
     attach_.VisitPackageAnchors(visitor);
 }
 
+Result<void> PlacedPrefabRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    Array<ObjectHandle> now(allocator_);
+    for (const UniquePtr<PlacedPrefabEntry>& entry : entries_) {
+        visitor.Visit(StepClaim{entry->target.level, entry->target.key, StepClaimKind::Write});
+        visitor.Visit(StepClaim{entry->target.level, {}, StepClaimKind::Inside});
+        for (const ObjectHandle node : entry->nodes) {
+            visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+        }
+
+        if (!entry->present) {
+            continue;
+        }
+
+        // 기록한 뒤 인스턴스 안에 더한 객체도 함께 없어진다.
+        now.Clear();
+        if (auto listed = AppendInstanceNodes(world_, *services_.prefabs, entry->target, now);
+            !listed) {
+            return listed;
+        }
+
+        for (const ObjectHandle node : now) {
+            visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+        }
+    }
+
+    return attach_.VisitClaims(visitor);
+}
+
 Result<void> RemovePlacedUnrecorded(TransactionHistory& history, World& world,
                                     Span<const PlacedPrefabTarget> targets) noexcept {
     const PlacedPrefabServices services = FindPlacedPrefabServices(world);
