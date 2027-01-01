@@ -34,9 +34,10 @@
 // __LINE__·__FILE__ 제외 — 매크로 전개 결과도 본다). 조건 밖 원문의 내장 이름은 그대로 남아 실제
 // 컴파일러가 펼친다.
 //
-// 출력: 원문 줄 구조를 유지한다. 토큰은 원문 줄 위치에 놓이고(같은 파일에서 MaxShaderBlankLineRun
-// 줄 이하로 건너뛰면 빈 줄, 더 건너뛰거나 파일이 바뀌면 #line N "<가상 경로>"), 원문 토큰 앞의
-// 공백·탭은 그대로, 주석은 공백 하나가 된다. 줄 끝은 '\n'이다. 같은 입력이면 같은 byte다(작업
+// 출력 꼴은 둘이다(ShaderSourceLayout). SourceLines는 원문 줄 구조를 유지한다: 토큰은 원문 줄
+// 위치에 놓이고(같은 파일에서 MaxShaderBlankLineRun 줄 이하로 건너뛰면 빈 줄, 더 건너뛰거나 파일이
+// 바뀌면 #line N "<가상 경로>"), 원문 토큰 앞의 공백·탭은 그대로, 주석은 공백 하나가 된다.
+// Compact는 컴파일할 글만 남긴다(16.10절 SSD124). 줄 끝은 '\n'이다. 같은 입력이면 같은 byte다(작업
 // 디렉터리·mount한 실제 디렉터리와 무관하다).
 //
 // 사용 예:
@@ -65,8 +66,20 @@ inline constexpr uint32 MaxShaderMacroExpansionDepth = 256;
 inline constexpr usize MaxShaderPreprocessOutputBytes = usize{64} * 1024 * 1024;
 // 같은 파일 안에서 이 줄 수 이하로 건너뛰면 #line 대신 빈 줄을 낸다(clang -E와 같은 값).
 inline constexpr uint32 MaxShaderBlankLineRun = 8;
+// Compact 꼴의 첫 #line이 쓰는 가상 경로다. 컴파일러의 진단에 이 경로가 나오면
+// RestoreShaderLocations(ShaderSourceLocations.h)가 원래 경로·줄·열로 바꾼다.
+inline constexpr char CompactShaderSourcePath[] = "/Engine/Generated/CompactSource.rsh";
 // 강제 include하는 플랫폼 머리다(SC10).
 inline constexpr char ShaderPlatformHeaderPath[] = "/Engine/Public/Platform.rsh";
+
+// 전처리 출력의 꼴이다(Docs/Design/ShaderSystem 16.10절 SSD124). 두 꼴의 토큰은 순서와 글이 같다.
+enum class ShaderSourceLayout : uint8 {
+    // 원문의 줄과 경로를 #line과 빈 줄로 남긴다. 디버그 심볼을 만드는 job과 사람이 읽을 때 쓴다.
+    SourceLines,
+    // 주석·빈 줄·들여쓰기를 바꿔도 같은 글이 나온다. 첫 줄의 #line 하나(CompactShaderSourcePath)
+    // 뒤로 토큰이 있는 논리 줄마다 한 줄이고, 줄 앞 공백은 없고 토큰 사이 공백은 하나다.
+    Compact
+};
 
 // 한도 묶음이다. 기본값이 제품 값이며, 시험은 경계를 싸게 재려고 줄인 값을 준다.
 struct ShaderPreprocessLimits {
@@ -128,10 +141,11 @@ struct ROCKS_SHADERCOMPILER_API PreprocessedShader {
 // <루트>/Generated/ include는 소스 트리의 GeneratedSource다). 실패하면 out은 비어 있고 결과에
 // 위치(가상 경로·줄)와 세부가 있다. out은 먼저 비운다. cache가 있으면 트리 파일은 캐시로 읽는다
 // (16.6절 SSD98 — 결과는 캐시 없이와 byte가 같다). cache의 트리가 tree가 아니거나 파일 한도가
-// limits.fileBytes와 다르면 InvalidArgument다.
+// limits.fileBytes와 다르면 InvalidArgument다. layout은 출력의 꼴이다.
 ROCKS_SHADERCOMPILER_API ShaderSourceStatus PreprocessShader(
     const ShaderSourceTree& tree, StringView entryPath, Span<const ShaderDefine> defines,
     PreprocessedShader& out, const ShaderPreprocessLimits& limits = {},
-    Span<const ShaderGeneratedInclude> generated = {}, ShaderSourceCache* cache = nullptr) noexcept;
+    Span<const ShaderGeneratedInclude> generated = {}, ShaderSourceCache* cache = nullptr,
+    ShaderSourceLayout layout = ShaderSourceLayout::SourceLines) noexcept;
 
 } // namespace rocks::shader

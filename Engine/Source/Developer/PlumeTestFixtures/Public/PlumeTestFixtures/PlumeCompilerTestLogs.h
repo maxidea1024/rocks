@@ -35,6 +35,11 @@ struct PlumeCompilerTestLogs {
         return capture.Count(level, text);
     }
 
+    uint32 CountContaining(LogLevel level, StringView part) noexcept {
+        (void)logs.Pump();
+        return capture.CountContaining(level, part);
+    }
+
     uint32 CountWith(LogLevel level, StringView text, StringView properties) noexcept {
         (void)logs.Pump();
         return capture.CountWith(level, text, properties);

@@ -47,7 +47,7 @@ PolyteListBrick LoadPolyteListBrickAt(uint visible, uint vertexId, PolyteListBri
     PolyteListBrick result = (PolyteListBrick)0;
     if (index < cluster.brickCount) {
         const uint section = LoadPolyteSection(polytePages, cluster, index);
-        const uint state = PolyteSectionState(draw.row, section);
+        const uint state = PolyteSectionState(draw.row, draw.flags, section);
         const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
         const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, index);
         const PolytePose pose =

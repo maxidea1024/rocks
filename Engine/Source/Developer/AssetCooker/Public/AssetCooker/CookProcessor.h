@@ -264,6 +264,22 @@ public:
         return Result<void>::Success();
     }
 
+    // 색인을 읽어 entry가 저장한 의존에 없는 Hard 의존을 out 끝에 더한다(Docs/Design/AssetSystem
+    // 10.7절 — 예: Plume 시스템이 이름으로 읽는 매개변수 컬렉션, 색인 태그로 namespace를 푼다).
+    // 뜻은 AppendCookDependencies와 같다(쿠커가 저장한 Hard와 같게 보고, Cook이 남기는 Hard는 준
+    // 것의 부분 집합이어도 된다). 같은 색인이면 같은 답이어야 하고(부분·전체 쿠킹이 같다 —
+    // WriteDerivedKey와 같은 규칙) 패키지를 열지 않는다. 스레드 규칙은 ClassifyCookDependency와
+    // 같다(대상 계산과 에디터 준비 폐포가 동시에 부른다 — 색인 읽기와 할당만 한다). 기본은 더하지
+    // 않는다. 오류: 색인 조회 오류, 할당 실패.
+    virtual Result<void> AppendIndexedCookDependencies(const AssetIndexEntry& entry,
+                                                       const AssetIndex& index,
+                                                       Array<AssetId>& out) const noexcept {
+        (void)entry;
+        (void)index;
+        (void)out;
+        return Result<void>::Success();
+    }
+
     // 이 타입의 에셋을 하드 의존 예산(TargetProfile hardDependencyBudgetKb)으로 보는지다. 참이면
     // 게시 전에 에셋마다 Hard 의존 폐포의 패키지 크기를 본다(PrimaryAsset은 타입과 무관하게 본다).
     // 한 번에 통째로 만드는 에셋(prefab)이 참이다. 기본은 거짓이다.

@@ -152,11 +152,14 @@ struct BlendBench {
             const bool terrain = expected[index] < 0;
             const uint32 gpuRow =
                 terrain ? terrainGpuRow : gpuScene->GpuRowOf(static_cast<uint32>(expected[index]));
+            // 메시는 모두 보이므로 후보 번호가 행 번호다. 투명 지형은 늘 그린다(27.10절).
+            const uint32 candidate = render::InstanceCandidateFinalGroup |
+                                     (terrain ? render::InstanceCandidateAlwaysSelected
+                                              : static_cast<uint32>(expected[index]));
             if (batch.pass != MeshPass::Translucent || batch.count != 1 ||
                 (batch.terrainRow != render::NoTerrainRow) != terrain ||
                 renderer.InstanceIndices()[batch.offset] != gpuRow ||
-                renderer.InstanceCandidates()[batch.offset] !=
-                    render::InstanceCandidateUnculledGroup) {
+                renderer.InstanceCandidates()[batch.offset] != candidate) {
                 return false;
             }
         }

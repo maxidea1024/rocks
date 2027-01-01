@@ -18,6 +18,7 @@ internal static partial class SelfTests
         ApplePropertyLocationTests.Register(suite);
         IdentityInventoryTests.Register(suite, options);
         PolicySourcesTests.Register(suite);
+        ModularExportTests.Register(suite);
         StableIdManifestTests.Register(suite, options);
         SparksVSCodeTests.Register(suite, options);
         StableIdMergeTests.Register(suite);

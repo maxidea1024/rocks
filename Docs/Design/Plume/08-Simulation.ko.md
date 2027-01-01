@@ -84,7 +84,8 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - 반복 원천: Particles(살아 있는 입자 전부), DataPort(격자·렌더 타깃 등 포트가 정한 원소 수와 차원), DirectSet(사용자 정한 원소 수 1–3D).
 - 반복 횟수(binding 가능), 실행 조건(Always·OnSimulationReset·NotOnSimulationReset), 사용 여부 binding, 부분 갱신 끄기(쓰지 않은 속성 복사 생략 금지), 입자 반복 상태 범위(속성 값이 범위에 있는 입자만), dispatch 차원·thread 수 override, 강제 선형 dispatch.
 - 단계 묶음 반복(UE `SimStageExecutionLoops`): 여러 단계를 N번 되풀이(유체 압력 반복 등).
-- GPU가 기본 대상이다. CPU 이미터의 단계는 Particles 원천만 지원하고(UE도 DataInterface 반복은 GPU 전용), 그 밖은 컴파일 오류다.
+- GPU 이미터에서만 돈다. CPU 이미터에 켜진 단계가 있으면 컴파일 오류다(UE 5.8도 CPU 단계를 지원하지 않는다 — 스택 Error "Simulation stages are not supported on CPU", NiagaraStackSimulationStageGroup.cpp:113–149. UE는 단계 없이 돌리지만 Plume은 막는다 — PUD501). 개정 228 전의 "CPU는 Particles 원천만 지원"은 사실 오류였다(8.32절).
+- PU10 나눔·자산 필드·검사·kernel 단계 함수는 [8.32절](08-Simulation/08.32-Pu10aSimulationStages.ko.md)에 있다.
 
 ## 8.9 공간
 
@@ -101,6 +102,8 @@ UE는 월드 관리자가 tick 그룹마다 tick 함수를 걸고, 컴포넌트 
 - **결정성**: 시스템·이미터 `determinism`이 켜지면 (1) 무작위는 시드 난수만(시드 값은 UE처럼 따로 둔다 — `Engine.System.RandomSeed` = 인스턴스 시드 + 컴포넌트 시드 offset, `Emitter.RandomSeed` = 이미터 시드 + offset, 8.16.4절), (2) 같은 입력·같은 프레임 간격이면 같은 바이트 결과. VM 쪽(행 번호 기반 난수, 행 순서 출력 압축, 행 번호 순 영속 ID — 7.6·7.13·7.14절)은 결정성 flag와 무관하게 항상 분할·폭·아키텍처와 무관하므로(PUD42·PUD46·PUD48), flag가 바꾸는 것은 무작위 원천과 시간 처리다. CPU는 x64·Arm64 사이도 bitwise 동일을 시험한다. GPU는 허용 오차다(PUO3).
 
 ## 8.11 GPU 시뮬레이션
+
+PU9 단계 나눔·렌더 요청·HLSL 백엔드 모양은 [8.25절](08-Simulation/08.25-Pu9GpuPlan.ko.md)에 있다.
 
 | 요소 | 내용 | UE 대응 |
 |---|---|---|
@@ -143,3 +146,11 @@ GPU 경로는 Renderer의 compute·간접 dispatch·async compute 규칙을 따�
 - [8.22 World 연결·`EffectComponent`(PU5h)](08-Simulation/08.22-Pu5hWorldAndComponent.ko.md)
 - [8.23 실효 phase 다시 계산·solo·시간·경계 API(PU5h3c)](08-Simulation/08.23-Pu5h3cPhaseSoloTime.ko.md)
 - [8.24 효과 생성 함수·효과 Actor·카탈로그(PU5h4)](08-Simulation/08.24-Pu5h4SpawnFunctions.ko.md)
+- [8.25 GPU 시뮬레이션 계획(PU9)](08-Simulation/08.25-Pu9GpuPlan.ko.md)
+- [8.26 PU9a HLSL 백엔드](08-Simulation/08.26-Pu9aHlslBackend.ko.md)
+- [8.27 PU9b1 GPU kernel 컴파일과 형식](08-Simulation/08.27-Pu9b1GpuCompileFormat.ko.md)
+- [8.28 PU9g1 포트 GPU 함수 틀](08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md)
+- [8.29 PU9g2 렌더러 정보·MousePosition 포트 GPU 함수](08-Simulation/08.29-Pu9g2InfoPortsGpu.ko.md)
+- [8.30 PU9g3a 배열 포트 GPU 읽기](08-Simulation/08.30-Pu9g3ArrayPortsGpuRead.ko.md)
+- [8.31 PU9g4 EmitterPropertiesPort GPU 함수](08-Simulation/08.31-Pu9g4EmitterPropertiesGpu.ko.md)
+- [8.32 PU10a 시뮬레이션 단계 — 자산·컴파일·kernel 단계 함수](08-Simulation/08.32-Pu10aSimulationStages.ko.md)

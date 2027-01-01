@@ -148,7 +148,7 @@ void PolyteVelocityExportPixel(float4 position : SV_Position, out float4 velocit
         LoadPolyteExportClip(PolyteExportPreviousClip));
     current.toClip = LoadPolyteExportClip(PolyteExportClipNoJitter);
     const uint state =
-        PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, surface.triangleIndex));
+        PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, surface.triangleIndex));
     velocity = EncodeSceneVelocity(PolyteClipPosition(current, motion.current),
                                    PolyteClipPosition(previous, motion.previous),
                                    (state & PolyteSectionPixelAnimation) != 0u ? VelocityPixelAnimation : 0.0);

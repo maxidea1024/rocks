@@ -10,9 +10,13 @@ namespace rocks::render {
 
 namespace {
 
-// InstanceIndices에 있는 항목 수다. 입자 묶음은 항목이 없다(53.13절 FU13).
-uint32 ListEntryCount(const InstanceBatch& batch) noexcept {
-    return batch.particleDraw == NoParticleDraw ? batch.count : 0u;
+// InstanceIndices에 둔 항목의 범위다. 입자 묶음은 많아야 하나다(27.10절).
+ElementRange ListEntriesOf(const InstanceBatch& batch) noexcept {
+    if (batch.particleDraw == NoParticleDraw) {
+        return ElementRange{batch.offset, batch.count};
+    }
+
+    return batch.listEntry == NoBatchListEntry ? ElementRange{} : ElementRange{batch.listEntry, 1};
 }
 
 } // namespace
@@ -32,7 +36,8 @@ InstanceCullRange FindInstanceCullRange(Span<const Span<const InstanceBatch>> li
     };
     for (const Span<const InstanceBatch>& list : lists) {
         for (const InstanceBatch& batch : list) {
-            add(batch.offset, ListEntryCount(batch));
+            const ElementRange entries = ListEntriesOf(batch);
+            add(entries.first, entries.count);
         }
     }
 
@@ -52,9 +57,9 @@ void FillInstanceCullStarts(const InstanceCullRange& range,
                             Span<uint32> starts) noexcept {
     for (const Span<const InstanceBatch>& list : lists) {
         for (const InstanceBatch& batch : list) {
-            const uint32 entries = ListEntryCount(batch);
-            for (uint32 index = 0; index < entries; ++index) {
-                starts[batch.offset - range.begin + index] = batch.offset;
+            const ElementRange entries = ListEntriesOf(batch);
+            for (uint32 index = 0; index < entries.count; ++index) {
+                starts[entries.first - range.begin + index] = entries.first;
             }
         }
     }

@@ -355,6 +355,55 @@ TEST(ShaderCompileProgress_CancelRunningBatch) {
     CHECK(manager.Progress().workersStarted == 2);
 }
 
+// 맡긴 요청의 상한(maxRetainedSourceBytes)을 넘어 아직 맡기지 않은 묶음도 취소로 끝난다.
+TEST(ShaderCompileProgress_CancelsBatchesThatWaitForMemory) {
+    ManagerCase test;
+    const char* skip = nullptr;
+    if (!test.Make("progresscancelwaiting", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderCompileProgress_CancelsBatchesThatWaitForMemory: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    test.Jobs(jobs);
+    // 원문 크기가 같은 둘만 남겨 붙들 job이 늘 먼저 가게 한다.
+    REQUIRE(jobs.TryRemoveAt(2, jobs.Size() - 2));
+    jobs[0].testHook = ShaderWorkerJobKind::Hold;
+    auto source = CancelSource::Create(TestAllocator());
+    REQUIRE(source);
+    HeldCancel held;
+    held.source = &source.Value();
+    ShaderCompileManagerConfig config = test.Config("Work");
+    config.workerCount = 1;
+    config.maxBatchJobs = 1;
+    config.maxRetainedSourceBytes = 1;
+    config.testHooks = true;
+    config.channelHooks.held = &CancelAndKeep;
+    config.channelHooks.context = &held;
+    ShaderCompileManager manager(config);
+    REQUIRE(manager.Start());
+    SinkTotals totals;
+    const ShaderCompileProgressSink sinks[] = {totals.Sink()};
+    ShaderCompileControl control;
+    control.cancel = source.Value().Token();
+    control.sinks = Span<const ShaderCompileProgressSink>(sinks);
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    const Result<void> compiled = manager.Compile(jobs.View(), results, control);
+    CHECK(!compiled && compiled.Error() == ErrorCode::Cancelled);
+    REQUIRE(results.Size() == jobs.Size());
+    for (const ShaderCompileJobResult& result : results) {
+        CHECK(result.status == ShaderCompileStatus::Cancelled);
+    }
+
+    CHECK(totals.Added() == jobs.Size() && totals.Finished() == jobs.Size());
+    const ShaderCompileProgress progress = manager.Progress();
+    // 둘째 묶음은 맡기지 않았다.
+    CHECK(progress.cancelled == jobs.Size() && progress.batches == 1 && progress.provisional == 0);
+}
+
 // shader-compile --progress=jsonl: 표준 출력은 모두 JSONL v1이고 begin·마지막 계수·end succeeded가
 // 있으며 결과 줄은 표준 오류다. hub 취소 대기 뒤 실행하면 종료 코드 130·end cancelled다.
 TEST(ShaderCompileProgress_CommandWritesJsonlAndCancels) {

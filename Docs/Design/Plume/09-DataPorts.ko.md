@@ -99,7 +99,7 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 | `PlatformSetPort` | PlatformSet | CPU·GPU | B | `PlatformFilter` |
 | `OcclusionPort` | Occlusion | GPU | B | 깊이 버퍼 |
 | `SceneBufferPort` | GBuffer | GPU | B | Renderer 장면 텍스처(Forward에선 깊이·색만 — 없는 버퍼 함수는 컴파일 오류) |
-| `VectorFieldPort` | VectorField | CPU·GPU | B | 벡터장 자산(FGA 임포트 — PU15에서 `PlumeVectorField` 자산 추가) |
+| `VectorFieldPort` | VectorField | CPU·GPU | C(PU15 — PUD516) | 벡터장 자산(FGA 임포트 — PU15에서 `PlumeVectorField` 자산 추가, 포트도 함께) |
 | `DebugDrawPort` | DebugDraw | CPU·GPU | A | 디버그 그리기(RS13) |
 | `StaticMeshIndirectPort` | StaticMeshIndirect | GPU | C | GPU scene 메시 |
 | `ArrayMeshPort` | ArrayMesh | CPU·GPU | C | — |

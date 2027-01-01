@@ -265,6 +265,32 @@ TEST(PolyteRasterReference_FollowsTheSectionStates) {
           ErrorCode::CorruptData);
 }
 
+// 그림자를 끈 섹션은 그림자를 그리는 cluster에서만 숨긴 섹션과 같다.
+TEST(PolyteRasterReference_ShadowsSkipSectionsWithoutShadow) {
+    SystemAllocator allocator;
+    RasterScene scene(allocator);
+    scene.Look(500.0f, Vec3(1.0f, 1.0f, 1.0f));
+    REQUIRE(scene.sections.TryResize(1 + RasterSections));
+    scene.cull.scene[GpuSceneWorldOffsetFloat4].w = 2.0f;
+    scene.sections[1] = polyte_layout::PolyteSectionHidden;
+    scene.Draw();
+    const uint32 hidden = scene.Compare().covered;
+    scene.sections[1] = polyte_layout::PolyteSectionNoShadow;
+    scene.Draw();
+    const PolyteRasterMismatch whole = scene.Compare();
+    CHECK(whole.IsMatch() && whole.covered > hidden);
+
+    // 같은 그림을 그림자의 것으로 보면 끈 섹션의 화소가 틀렸다.
+    for (usize item = 0; item < scene.visible.Size(); item += polyte_layout::PolyteItemWords) {
+        scene.visible[item] |= polyte_layout::PolyteDrawsShadow;
+    }
+
+    CHECK(!scene.Compare().IsMatch());
+    scene.Draw();
+    const PolyteRasterMismatch shadow = scene.Compare();
+    CHECK(shadow.IsMatch() && shadow.covered == hidden);
+}
+
 TEST(PolyteRasterReference_FindsWrongPixels) {
     SystemAllocator allocator;
     RasterScene scene(allocator);
@@ -301,14 +327,41 @@ TEST(PolyteRasterReference_FindsWrongPixels) {
 
 TEST(PolyteCullView_RasterModeSetsTheHardwareScale) {
     PolyteCullView view = MakeCullView(Vec3(0.0f, 0.0f, 0.0f));
+    PolyteSettings settings;
     const auto scale = [&](PolyteRasterMode mode) {
         view.raster = mode;
         shader::ShaderFloat4 rows[PolyteCullViewRows];
-        EncodePolyteCullView(view, PolyteSettings{}, rows);
+        EncodePolyteCullView(view, settings, rows);
         return rows[polyte_layout::PolyteViewPreviousCameraHigh].w;
     };
     CHECK(scale(PolyteRasterMode::Software) == 0.0f);
     CHECK(scale(PolyteRasterMode::Auto) > 0.0f);
     CHECK(scale(PolyteRasterMode::Hardware) > scale(PolyteRasterMode::Auto) * 1.0e6f);
+    // 끄면 고르던 view도 모두 하드웨어다.
+    const float always = scale(PolyteRasterMode::Hardware);
+    settings.computeRaster = false;
+    CHECK(scale(PolyteRasterMode::Auto) == always);
+}
+
+TEST(PolyteCullReference_ComputeRasterCanBeTurnedOff) {
+    SystemAllocator allocator;
+    RasterScene scene(allocator);
+    scene.Look(2000.0f, Vec3(1.0f, 1.0f, 1.0f));
+    const auto countHardware = [&](bool compute, usize& all) {
+        PolyteCullReferenceInputs inputs = scene.cull.Inputs(scene.view);
+        inputs.settings.computeRaster = compute;
+        Array<PolyteCullChoice> choices(allocator);
+        CHECK(SelectPolyteClusters(inputs, choices));
+        usize count = 0;
+        for (const PolyteCullChoice& choice : choices) {
+            count += choice.hardware == PolyteCullAnswer::Yes ? 1u : 0u;
+        }
+
+        all = choices.Size();
+        return count;
+    };
+    usize all = 0;
+    CHECK(countHardware(true, all) < all);
+    CHECK(countHardware(false, all) == all && all != 0);
 }
 } // namespace polyte_raster_tests_file

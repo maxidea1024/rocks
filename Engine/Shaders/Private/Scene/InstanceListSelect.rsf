@@ -13,6 +13,8 @@ ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> InstanceListSelected;
 
 static const uint InstanceListGroupSize = 128u;
 static const uint InstanceListCandidateIndexMask = 0x0FFFFFFFu;
+// 표지를 읽지 않고 뽑는 항목이다(InstanceCandidateAlwaysSelected — 27.10절).
+static const uint InstanceListAlwaysSelected = 0x40000000u;
 
 [numthreads(128, 1, 1)]
 void InstanceListSelectCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
@@ -25,7 +27,12 @@ void InstanceListSelectCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_
     // 소속이 아닌 항목(다른 묶음)은 표지를 읽지 않는다(그 후보 번호는 이 view 표지 범위 밖일 수 있다).
     uint chosen = 0u;
     if ((candidate & InstanceList.counts.w) != 0u) {
-        chosen = (InstanceListFlags[candidate & InstanceListCandidateIndexMask] & InstanceList.counts.z) != 0u ? 1u : 0u;
+        if ((candidate & InstanceListAlwaysSelected) != 0u) {
+            chosen = 1u;
+        } else {
+            const uint marker = InstanceListFlags[candidate & InstanceListCandidateIndexMask];
+            chosen = (marker & InstanceList.counts.z) != 0u ? 1u : 0u;
+        }
     }
 
     InstanceListSelected[index] = chosen;

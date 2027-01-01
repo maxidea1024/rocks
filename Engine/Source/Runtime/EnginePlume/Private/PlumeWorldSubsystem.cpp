@@ -59,6 +59,14 @@ bool IsFiniteEditorView(const PlumeEditorView& view) noexcept {
 }
 #endif
 
+// Plume World subsystem을 만들지다(PUD166·PUD454): Game·Editor·Tryout·Preview World이고 전용 서버
+// World가 아닐 때 참이다. 서버는 화면을 그리지 않으므로 효과를 돌리지 않는다(UE NC 1324–1333 —
+// 모듈은 두고 활성만 건너뜀). subsystem이 없으면 효과 컴포넌트는 활성 요청을 조용히 끝낸다.
+bool PlumeWorldSubsystemWanted(const void* owner) noexcept {
+    return WorldSubsystemWithPreview(owner) &&
+           !static_cast<const World*>(owner)->IsDedicatedServer();
+}
+
 } // namespace
 
 PlumeWorldSubsystem::PlumeWorldSubsystem(Allocator& allocator) noexcept
@@ -81,7 +89,7 @@ WorldSubsystemType PlumeWorldSubsystem::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
-    type.shouldCreate = &WorldSubsystemWithPreview;
+    type.shouldCreate = &PlumeWorldSubsystemWanted;
     return type;
 }
 

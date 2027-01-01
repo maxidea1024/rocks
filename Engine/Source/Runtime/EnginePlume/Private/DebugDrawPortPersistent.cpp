@@ -261,6 +261,15 @@ bool ForEachScript(const PlumeCompiledSystemData& data, const PlumeSystemInstanc
 
             ++index;
         }
+
+        // 단계 스크립트는 처리기 뒤다(형식 14 — 08.32.9.1절).
+        for (const PlumeCompiledScriptData& stage : emitter.simStageScripts) {
+            if (!visit(index, stage, local)) {
+                return false;
+            }
+
+            ++index;
+        }
     }
 
     return true;

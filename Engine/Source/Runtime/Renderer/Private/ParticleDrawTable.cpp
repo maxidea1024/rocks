@@ -28,8 +28,6 @@ namespace {
 
 // cutout 정점 하나(실수 둘)의 dword 수다.
 constexpr uint32 ParticleCutoutVertexWords = 2;
-// 모든 LOD의 입자를 넣는 목록이다.
-constexpr uint32 AnyMeshLod = 0xFFFF'FFFFu;
 // 그리기 하나가 낼 수 있는 항목 수의 상한이다(불투명 여섯 + custom depth).
 constexpr usize ParticleItemsPerDraw = 8;
 // 레코드의 머티리얼 기본값 표 번호와 셰이더 표가 같아야 한다.
@@ -104,6 +102,14 @@ const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept
     return nullptr;
 }
 
+// 입자 순서를 따지는 투명인가다(53.13절 5.3). Additive와 Modulate sprite는 순서가 색을 바꾸지 않아
+// 정렬하지 않는다. 다른 모양은 투명이면 모두 정렬한다(UE와 같다).
+bool SortsTranslucent(RenderParticleShape shape,
+                      const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return shape != RenderParticleShape::Sprite ||
+           (traits.blendMode != BlendMode::Additive && traits.blendMode != BlendMode::Modulate);
+}
+
 } // namespace
 
 ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept {
@@ -113,7 +119,8 @@ ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept {
 
 ParticleDrawTable::ParticleDrawTable(Allocator& allocator) noexcept
     : draws_(allocator), words_(allocator), lists_(allocator), entries_(allocator),
-      scratch_(allocator), materialOverrides_(allocator), substitutedReported_(allocator) {
+      scratch_(allocator), materialOverrides_(allocator), substitutedReported_(allocator),
+      orders_(allocator) {
 }
 
 void ParticleDrawTable::Clear() noexcept {
@@ -121,6 +128,8 @@ void ParticleDrawTable::Clear() noexcept {
     draws_.Clear();
     words_.Clear();
     lists_.Clear();
+    orders_.Clear();
+    recordsOrders_ = wantsOrders_;
     materialOverrides_.Clear();
     meshes_ = nullptr;
     viewSerial_ = 0;
@@ -294,7 +303,8 @@ void ParticleDrawTable::AppendItems(uint32 draw, const RenderMaterialTable& mate
 
     add(MeshPass::Wireframe);
     if (TranslucentPassNeeded(traits)) {
-        lists_[particle.list].translucent = true;
+        IndexList& list = lists_[particle.list];
+        list.sortsTranslucent = list.sortsTranslucent || SortsTranslucent(particle.shape, traits);
         add(MeshPass::Translucent);
         if (DistortionPassNeeded(traits)) {
             add(MeshPass::Distortion);
@@ -468,7 +478,7 @@ Result<void> ParticleDrawTable::AddMeshDraws(uint32 batch, uint32 recordElement,
     const bool perParticle = mesh.lodMode == RenderMeshParticleLodMode::PerParticle;
     for (uint32 index = 0; index < mesh.lods.Size(); ++index) {
         if (perParticle || index == 0) {
-            if (auto added = AddList(batch, perParticle ? index : AnyMeshLod); !added) {
+            if (auto added = AddList(batch, perParticle ? index : ParticleAnyMeshLod); !added) {
                 return added;
             }
         }
@@ -498,7 +508,7 @@ Result<void> ParticleDrawTable::AddDraws(uint32 batch, uint32 recordElement,
         return AddMeshDraws(batch, recordElement, materials);
     }
 
-    if (auto added = AddList(batch, AnyMeshLod); !added) {
+    if (auto added = AddList(batch, ParticleAnyMeshLod); !added) {
         return added;
     }
 
@@ -525,6 +535,7 @@ Result<void> ParticleDrawTable::Build(const RenderParticleFrame& particles,
     particles_ = particles;
     settings_ = settings;
     meshes_ = &meshes;
+    frame_ = frame;
     maxWords_ = static_cast<uint64>(maxElements) * WordsPerElement;
 
     // 검사를 통과한 묶음의 레코드와 표(cutout 정점·ribbon 표) 크기를 먼저 정한다.
@@ -692,8 +703,10 @@ void ParticleDrawTable::SetGpuRows(const GpuScene& gpuScene) noexcept {
 }
 
 void ParticleDrawTable::BeginView(const ParticleSortView& view) noexcept {
-    // 같은 view면 만든 색인을 다시 쓴다(그림자 view 여럿이 한 카메라로 거리를 잰다).
-    if (viewSerial_ != 0 && view_.sort == view.sort && view_.origin == view.origin &&
+    // 같은 view면 만든 색인을 다시 쓴다(그림자 view 여럿이 한 카메라로 거리를 잰다). 차례를
+    // 기록할 때는 카메라가 같아도 화면마다 새로 만들어 적는다.
+    const bool sameScreen = !recordsOrders_ || view_.view == view.view;
+    if (viewSerial_ != 0 && sameScreen && view_.sort == view.sort && view_.origin == view.origin &&
         view_.forward == view.forward && view_.lodDistanceFactor == view.lodDistanceFactor &&
         view_.viewToClip == view.viewToClip) {
         return;
@@ -783,7 +796,7 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
     const ParticleDraw& particle = draws_[draw];
     IndexList& list = lists_[particle.list];
     // 묶음이 LOD 하나를 쓰면 고르지 않은 LOD는 그리지 않는다.
-    if (particle.shape == RenderParticleShape::Mesh && list.meshLod == AnyMeshLod &&
+    if (particle.shape == RenderParticleShape::Mesh && list.meshLod == ParticleAnyMeshLod &&
         ObjectMeshLod(*list.batch->mesh, list.sceneRow, scene) != particle.meshLod) {
         return Result<ParticleIndexRange>::Success(ParticleIndexRange{});
     }
@@ -798,9 +811,46 @@ Result<ParticleIndexRange> ParticleDrawTable::Indices(uint32 draw,
     if (range) {
         list.view = viewSerial_;
         list.range = range.Value();
+        if (recordsOrders_ && !view_.view.IsNull() &&
+            particle.shape != RenderParticleShape::Ribbon) {
+            RecordOrder(list);
+        }
     }
 
     return range;
+}
+
+void ParticleDrawTable::RecordOrder(const IndexList& list) noexcept {
+    ParticleOrder order;
+    order.frame = frame_;
+    order.view = view_.view;
+    order.object = list.batch->object;
+    order.meshLod = list.meshLod;
+    order.sorted = list.sorted;
+    order.range = list.range;
+    for (const RenderParticleBatch& batch : particles_.batches) {
+        if (&batch == list.batch) {
+            break;
+        }
+
+        order.batch += batch.object == order.object ? 1u : 0u;
+    }
+
+    if (!orders_.TryPushBack(order)) {
+        // 일부만 남기면 빠진 묶음을 그리지 않은 것으로 읽는다.
+        orders_.Clear();
+        recordsOrders_ = false;
+        if (!orderFailureReported_) {
+            orderFailureReported_ = true;
+            Log::Error(LogRenderer, "The particle order of a frame could not be recorded because "
+                                    "memory ran out (reported once)");
+        }
+    }
+}
+
+Span<const uint32> ParticleDrawTable::OrderIndices(const ParticleOrder& order) const noexcept {
+    return order.IsIdentity() ? Span<const uint32>()
+                              : words_.View().Slice(order.range.start, order.range.count);
 }
 
 bool ParticleDrawTable::HasListRoom(uint64 count) noexcept {
@@ -844,12 +894,12 @@ Result<ParticleIndexRange> ParticleDrawTable::RibbonSegments(const IndexList& li
 
     range.count = static_cast<uint32>(instances);
     // 리본마다의 순서는 투명일 때만 본다(UE와 같다).
-    WriteRibbonSegments(ribbon, subSegments, view_.sort && list.translucent, view_.origin,
+    WriteRibbonSegments(ribbon, subSegments, view_.sort && list.sortsTranslucent, view_.origin,
                         words_.Data() + range.start);
     return Result<ParticleIndexRange>::Success(range);
 }
 
-Result<ParticleIndexRange> ParticleDrawTable::ParticleIndices(const IndexList& list,
+Result<ParticleIndexRange> ParticleDrawTable::ParticleIndices(IndexList& list,
                                                               const RenderScene& scene) noexcept {
     const RenderParticleBatch& batch = *list.batch;
     const RenderMeshParticleBatch* const mesh =
@@ -873,11 +923,12 @@ Result<ParticleIndexRange> ParticleDrawTable::ParticleIndices(const IndexList& l
     // 읽을 속성이 없으면 정렬하지 않는다(UE — SortAttributeOffset이 INDEX_NONE).
     const bool sorted =
         view_.sort && mode != RenderParticleSortMode::None &&
-        (list.translucent || !batch.sort.onlyWhenTranslucent) &&
+        (list.sortsTranslucent || !batch.sort.onlyWhenTranslucent) &&
         (customSort ? batch.sort.customAttribute : positions.offset) != RenderParticleNoAttribute;
+    list.sorted = sorted;
     const RenderParticleCull& cull = batch.cull;
     // 입자마다 고른 LOD가 이 목록의 LOD인 입자만 넣는다.
-    const bool perParticleLod = mesh != nullptr && list.meshLod != AnyMeshLod;
+    const bool perParticleLod = mesh != nullptr && list.meshLod != ParticleAnyMeshLod;
     const uint32 meshIndexAttribute =
         mesh != nullptr ? mesh->meshIndexAttribute : RenderParticleNoAttribute;
     const bool culled = cull.visibilityTagAttribute != RenderParticleNoAttribute ||

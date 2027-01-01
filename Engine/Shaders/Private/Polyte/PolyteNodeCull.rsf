@@ -119,9 +119,13 @@ void PolyteNodeCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
                             PushPolyteClusters(item, info & PolyteNodeClusterCountMask, post);
                         }
                     }
-                } else if (box.occluded && !post) {
+                } else if (box.deferred) {
                     item.target = node | (1u << (PolyteItemChildShift + child));
                     PushPolyteNode(item, true);
+#if POLYTE_VIRTUAL_SHADOWS
+                } else if (box.occluded) {
+                    CountPolyteHidden(PolyteStateHiddenNodes);
+#endif
                 }
             }
         }

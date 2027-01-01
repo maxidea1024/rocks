@@ -35,6 +35,8 @@
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeSimTarget.h>
+#include <Plume/PlumeSimulationStage.h>
 #include <Plume/PlumeSystem.generated.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -104,6 +106,16 @@ struct SystemCookShape {
     Span<const AssetId> systemCalls{};
     Span<const AssetId> scriptCalls{};
     Span<const AssetId> inlineCalls{};
+    // 컬렉션 태그 시험의 이어지지 않은 읽기 노드다(이름마다 float MapGet 하나 — 시스템 그래프·
+    // 이미터 버전 그래프·스크립트 버전 그래프·이미터 버전 인라인 스크립트 그래프,
+    // Docs/Design/Plume/ 12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md 12.11.12절).
+    Span<const StringView> systemReads{};
+    Span<const StringView> emitterReads{};
+    Span<const StringView> scriptReads{};
+    Span<const StringView> inlineReads{};
+    // 비지 않으면 입자 갱신이 이 float 매개변수(NPC.<namespace>.<이름>)를 읽어
+    // Particles.Collected에 쓴다(컬렉션 쿠킹 끝에서 끝 시험 — 쿠킹 attribute 다듬기를 끈다).
+    StringView collectionRead{};
     // 시스템 패키지 id 아래 값이다(로드 시험이 한 매니페스트에 시스템 둘을 둔다).
     uint64 systemLow = SystemCookSystemLow;
     // slot의 이미터 참조를 비워 두는가다(이미터 없음 진단).
@@ -154,6 +166,10 @@ struct SystemCookShape {
     // 이미터 의존 쿠킹 시험 — 9.10.8절). 이미터 생성·갱신·입자 생성은 통과이고, 입자 갱신은 포트
     // Input EmitterFx(secondPortNode)를 Scale해 Particles.PortA에 쓴다(PortCookScene에서만).
     bool secondEmitter = false;
+    // slot A를 GPU 이미터로 두고 시뮬레이션 단계 하나(SystemCookStageName)가 포트 Input
+    // EmitterFx(stagePortNode)를 Scale해 Particles.PortA에 쓰는가다(단계 스크립트 포트 의존 —
+    // 08.32.9.1절, PortCookScene에서만, emitterPort와 함께 고르지 않는다).
+    bool stagePort = false;
     // 0보다 크면 slot A 이미터 갱신이 Emitter.Info 생성 정보(프레임마다 이 수)를 쓴다(PU8d2b 쿠킹
     // 실행 시험 — 09.10-Pu8dPortRuntime.ko.md 9.10.9절). 0이면 생성하지 않는다.
     int32 spawnCount = 0;
@@ -219,6 +235,10 @@ inline constexpr StringView SystemCookShowName = "Emitter.Show";
 // PU8c2 포트 모양의 이름이다.
 inline constexpr StringView SystemCookSystemPortName = "SystemFx";
 inline constexpr StringView SystemCookEmitterPortName = "EmitterFx";
+// stagePort 모양의 단계 이름·id다.
+inline constexpr StringView SystemCookStageName = "Sample";
+inline constexpr uint64 SystemCookStageHigh = 0x57A6;
+inline constexpr uint64 SystemCookStageLow = 0xC00C;
 inline constexpr StringView SystemCookEmitterBareName = "EmitterGx";
 inline constexpr StringView SystemCookEmitterUnusedName = "EmitterUnused";
 inline constexpr StringView SystemCookModulePortName = "ModuleFx";
@@ -345,7 +365,8 @@ struct SystemCookOut {
 // 이미 연 패키지를 돌려주는 의존 열기다(그 밖 id는 NotFound).
 class SystemCookOpener final : public CookDependencyOpener {
 public:
-    static constexpr uint32 MaxEntries = 4;
+    // 가장 많이 쓰는 시험은 Mesh static bool 쌍(머티리얼 둘·메시·파생 instance 둘 = 5)이다.
+    static constexpr uint32 MaxEntries = 8;
 
     void Add(AssetId asset, ObjectHandle package) noexcept {
         Need(count_ < MaxEntries, "opener is full");
@@ -393,6 +414,13 @@ inline Guid SystemCookCall(ScriptDoc& doc, AssetId script, Guid version) noexcep
 inline void SystemCookLooseCalls(ScriptDoc& doc, Span<const AssetId> calls) noexcept {
     for (const AssetId call : calls) {
         (void)SystemCookCall(doc, call, Guid{});
+    }
+}
+
+// 이어지지 않은 float 읽기 노드들이다(컬렉션 태그 시험).
+inline void SystemCookLooseReads(ScriptDoc& doc, Span<const StringView> reads) noexcept {
+    for (const StringView read : reads) {
+        (void)doc.MapGet({{read, "float"}});
     }
 }
 
@@ -527,6 +555,7 @@ struct SystemCookScene {
         }
 
         SystemCookLooseCalls(accel, shape.scriptCalls);
+        SystemCookLooseReads(accel, shape.scriptReads);
         scriptVersion =
             AddScriptVersion(script, "V1", SystemCookVersion(SystemCookScriptVersionLow), accel);
         At<PlumeScript>(script).exposedVersion = SystemCookVersion(SystemCookScriptVersionLow);
@@ -613,9 +642,20 @@ struct SystemCookScene {
         particleUpdateNode = emitterDoc.particleUpdate;
         if (shape.emitterPort || shape.userPort || shape.userCurvePort || shape.rendererInfoPort ||
             shape.userExportPort || shape.userStaticMesh || shape.userSkeletalMesh ||
-            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA) {
+            shape.userCollisionQuery || shape.particleRead == SystemCookParticleRead::OtherInA ||
+            !shape.collectionRead.IsEmpty()) {
             Guid front = emitterDoc.map;
             StringView frontPin = "Output";
+            if (!shape.collectionRead.IsEmpty()) {
+                const Guid get = emitterDoc.doc.MapGet({{shape.collectionRead, "float"}});
+                const Guid set = emitterDoc.doc.MapSet({{"Particles.Collected", "float"}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                emitterDoc.doc.Connect(get, shape.collectionRead, set, "Particles.Collected");
+                emitterDoc.doc.Connect(front, frontPin, set, "Source");
+                front = set;
+                frontPin = "Dest";
+            }
+
             if (shape.emitterPort) {
                 emitterPortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
                 emitterBareNode = PortInput(emitterDoc.doc, SystemCookEmitterBareName);
@@ -716,14 +756,35 @@ struct SystemCookScene {
             emitterDoc.Pass(emitterDoc.particleUpdate);
         }
 
+        if (shape.stagePort) {
+            Need(!shape.emitterPort, "the stage port shape replaces the emitter port shape");
+            PlumeSimulationStage stage(env.allocator);
+            stage.id = Guid{SystemCookStageHigh, SystemCookStageLow};
+            stage.name = env.Intern(SystemCookStageName);
+            const Guid output =
+                emitterDoc.doc.Output(PlumeScriptRole::ParticleSimulationStage, stage.id);
+            Guid front;
+            StringView frontPin;
+            emitterDoc.Front(output, front, frontPin);
+            stagePortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
+            SystemCookScaleInto(emitterDoc.doc, front, frontPin, stagePortNode, "Output",
+                                "Particles.PortA");
+            emitterDoc.doc.Connect(front, frontPin, output, "Source");
+            PlumeEmitterVersion& version = At<PlumeEmitterVersion>(emitterVersion);
+            version.simTarget = PlumeSimTarget::Gpu;
+            Need(version.simStages.TryPushBack(Move(stage)).IsOk(), "stage was not added");
+        }
+
+        SystemCookLooseReads(emitterDoc.doc, shape.emitterReads);
         emitterDoc.doc.Canonicalize();
         At<PlumeEmitterVersion>(emitterVersion).graph = Move(emitterDoc.doc.document);
 
-        if (!shape.inlineCalls.IsEmpty()) {
+        if (!shape.inlineCalls.IsEmpty() || !shape.inlineReads.IsEmpty()) {
             const ObjectHandle inlineScript = NewInner<PlumeScript>(emitterVersion, "Inline");
             AddRef(emitterVersion, &PlumeEmitterVersion::inlineScripts, inlineScript);
             ScriptDoc inlineDoc(env);
             SystemCookLooseCalls(inlineDoc, shape.inlineCalls);
+            SystemCookLooseReads(inlineDoc, shape.inlineReads);
             (void)AddScriptVersion(inlineScript, "V1",
                                    SystemCookVersion(SystemCookInlineVersionLow), inlineDoc);
         }
@@ -749,6 +810,7 @@ struct SystemCookScene {
             }
 
             SystemCookLooseCalls(systemDoc.doc, shape.systemCalls);
+            SystemCookLooseReads(systemDoc.doc, shape.systemReads);
             systemDoc.doc.Canonicalize();
             At<PlumeSystem>(system).graph = Move(systemDoc.doc.document);
         }
@@ -835,7 +897,7 @@ struct SystemCookScene {
         if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
             shape.userCurvePort || shape.secondEmitter || shape.rendererInfoPort ||
             shape.userExportPort || shape.userDebugDraw || shape.userStaticMesh ||
-            shape.userSkeletalMesh || shape.userCollisionQuery) {
+            shape.userSkeletalMesh || shape.userCollisionQuery || !shape.collectionRead.IsEmpty()) {
             At<PlumeSystem>(system).cookOptions.trimAttributesOnCook =
                 shape.particleRead != SystemCookParticleRead::None;
         }
@@ -1268,6 +1330,8 @@ struct SystemCookScene {
     ObjectHandle secondEmitter{};
     ObjectHandle secondEmitterVersion{};
     Guid secondPortNode{};
+    // stagePort 모양의 포트 Input 노드 id다(고르지 않으면 빈 id).
+    Guid stagePortNode{};
     // PU8f5 ParticleRead 모양의 포트 Input 노드 id다(고르지 않은 자리는 빈 id).
     Guid emitterReadNode{};
     Guid secondReadNode{};

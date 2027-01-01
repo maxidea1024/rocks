@@ -2,6 +2,7 @@
 // Docs/Design/VirtualShadows 3.2·3.6절): 표의 "그려도 된다" bit, 플래그와 mask의 피라미드, 페이지 사각형, 초기화할
 // 페이지의 목록.
 #include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
 
 void MarkVirtualShadowRect(uint map, uint mip, uint kind, uint2 page) {
     const uint base =
@@ -21,24 +22,8 @@ void MarkVirtualShadowFlags(VirtualShadowPageMap map, uint mip, uint2 page, uint
     }
 }
 
-// 8 × 8칸의 mask를 가로세로 반으로 줄여(네 칸의 OR) 위 페이지의 네 조각 가운데 page의 자리에 놓는다.
-uint2 ReduceVirtualShadowMask(uint2 mask, uint2 page) {
-    uint reduced = 0u;
-    [loop] for (uint y = 0u; y < 4u; ++y) {
-        const uint word = y < 2u ? mask.x : mask.y;
-        const uint rows = (word >> (16u * (y & 1u))) & 0xFFFFu;
-        const uint pairs = (rows | (rows >> 8u)) & 0xFFu;
-        const uint joined = pairs | (pairs >> 1u);
-        const uint bits =
-            (joined & 1u) | ((joined >> 1u) & 2u) | ((joined >> 2u) & 4u) | ((joined >> 3u) & 8u);
-        reduced |= bits << (8u * y + 4u * (page.x & 1u));
-    }
-
-    return (page.y & 1u) == 0u ? uint2(reduced, 0u) : uint2(0u, reduced);
-}
-
 void MarkVirtualShadowMask(VirtualShadowPageMap map, uint2 page) {
-    if (map.mask == VirtualShadowNone) {
+    if (!VirtualShadowCullsByMask(map)) {
         return;
     }
 
@@ -56,6 +41,13 @@ void AddVirtualShadowInitPage(uint page, uint mode) {
     uint place = 0u;
     virtualShadowState.InterlockedAdd(VirtualShadowStateInitPages * 4u, 1u, place);
     virtualShadowInitPages.Store(place * 4u, page | (mode << VirtualShadowInitModeShift));
+}
+
+// HZB의 원본인 층을 지운다. 지난 HZB는 짐작에만 쓴다. 성긴 Polyte가 그려져 있던 층의 것은 짐작에도 쓰지 않는다. 자기의
+// 자세한 단계를 가려서 그 page를 요청하지 못하게 할 수 있다(11.2절).
+uint ClearedVirtualShadowHzb(uint hzb, bool lodPending) {
+    const bool built = (hzb & (VirtualShadowHzbReady | VirtualShadowHzbPrevious)) != 0u;
+    return built && !lodPending ? VirtualShadowHzbPrevious : 0u;
 }
 
 [numthreads(64, 1, 1)]
@@ -105,15 +97,22 @@ void VirtualShadowPreparePagesCompute(uint3 groupId : SV_GroupID, uint groupInde
     }
 
     if (drawDynamic) {
-        // 받는 곳 mask를 쓰면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다. 거친 페이지는 모든 칸에 그린다.
-        const bool partial = map.mask != VirtualShadowNone && detail;
+        if (drawStatic || !usesStatic) {
+            const uint pending = usesStatic ? VirtualShadowStaticLodPending : VirtualShadowDynamicLodPending;
+            record.hzb = ClearedVirtualShadowHzb(record.hzb, (record.state & pending) != 0u);
+        }
+
+        // 받는 곳 mask로 거르면 읽지 않는 칸에 그리지 않으므로 다음 실행이 믿을 수 없다.
+        const bool partial = VirtualShadowCullsByMask(map);
         record.state = partial ? record.state & ~VirtualShadowDynamicValid : record.state | VirtualShadowDynamicValid;
-        // 지금의 모양으로 그린다. 제자리에서 변하는 물체는 이 뒤의 culling이 다시 적는다.
-        record.state &= ~VirtualShadowDynamicStale;
+        // 지금의 모양으로 그린다. 제자리에서 변하는 물체와 성긴 Polyte는 이 뒤의 culling이 다시 적는다.
+        record.state &= ~(VirtualShadowDynamicStale | VirtualShadowDynamicLodPending |
+                          (drawStatic ? VirtualShadowStaticLodPending : 0u));
         const bool wasDetail = (record.state & VirtualShadowDrawnDetail) != 0u;
         const bool allDetail = detail && (drawStatic || !usesStatic || wasDetail);
         record.state = allDetail ? record.state | VirtualShadowDrawnDetail : record.state & ~VirtualShadowDrawnDetail;
         record.drawn = VirtualShadowPages.virtualShadowFrame.y;
+        record.staticDrawn = drawStatic ? record.drawn : record.staticDrawn;
         StoreVirtualShadowRecord(page, record);
     }
 

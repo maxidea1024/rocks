@@ -3,6 +3,7 @@
 #include <Core/Result.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/Primitives/PrimitiveTypes.h>
+#include <World/Primitives/ShadowCacheBehavior.h>
 
 namespace rocks {
 
@@ -26,6 +27,7 @@ struct ROCKS_TERRAIN_API TerrainSharedRenderSettings {
     bool castFarShadow = true;
     bool castHiddenShadow = false;
     bool castShadowAsTwoSided = false;
+    ShadowCacheBehavior shadowCacheBehavior = ShadowCacheBehavior::Auto;
     bool affectDistanceFieldLighting = true;
     bool affectDynamicIndirectLighting = true;
     LightingChannels lightingChannels{};

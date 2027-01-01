@@ -3,7 +3,8 @@
 //
 // root 상수 VirtualShadowMeshes: virtualShadowMeshSizes = (후보 수, (그리기, 창 크기) 자리 수, 항목의 용량, 풀의 가로 페이지
 // 수), virtualShadowMeshPlaces = 입력에서 (그리기 목록, 광원, 카메라, 그리기의 틀)이 시작하는 word, virtualShadowMeshCamera*
-// = 화면 카메라의 위치 상위와 하위다. 상위의 w는 이 실행이 통계 판에서 쓰는 줄이다.
+// = 화면 카메라의 위치 상위와 하위다. 상위의 w는 이 실행이 통계 판에서 쓰는 줄이고, 하위의 w는 0이 아니면 막는 물체의
+// HZB(virtualShadowHzb — 11장)를 본다는 뜻이다.
 #pragma once
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"

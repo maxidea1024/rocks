@@ -141,5 +141,7 @@ RT5a의 대상은 skinned 메시(morph와 천을 포함)와 켜진 WPO가 있는
 ## 4.11 장면에서 빼는 설정
 
 - 컴포넌트의 `visibleInRayTracing`(UE `bVisibleInRayTracing`, 기본 참)을 끄면 그 인스턴스는 광선 추적 장면에 없다. 메시는 렌더 인스턴스의 flag `RenderInstanceNoRayTracing`, 지형은 `TerrainRenderDesc::visibleInRayTracing`으로 온다. 경로 추적에서도 보이지 않는다. 거리장과 Radia 카드, 그림자 맵에는 남는다.
+- 메시 섹션의 `castShadow`를 끄면 그 구획은 `RayGeometryCastShadow`가 없어 그림자 광선만 지나간다(UE `MeshBatch.CastRayTracedShadow = CastShadow && Section.bCastShadow`). 경로 추적의 그림자 광선도 같다. 끈 구획과 켠 구획이 섞인 메시는 광선이 구획을 봐야 하므로 non-opaque다.
+- 메시 섹션의 `visibleInRayTracing`을 끄거나(UE `Segment.bEnabled`) 섹션을 숨기면 그 구획은 `RayGeometryHidden`이다. 전에는 둘 다 광선에 남았다.
 - `RenderInstancePolyteOnly` 행(지형의 Polyte 메시)은 넣지 않는다. 같은 땅을 4.8절이 넣는다. UE도 `ULandscapeNaniteComponent`를 광선 추적에서 뺀다.
 - 지형의 풀은 기본으로 뺀다. CVar `terrain.grass.ray_tracing`(UE `r.RayTracing.Geometry.LandscapeGrass`, 기본 0)을 켜면 풀 컴포넌트가 `visibleInRayTracing`을 켠다.

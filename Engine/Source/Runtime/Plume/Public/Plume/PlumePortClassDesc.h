@@ -6,6 +6,7 @@
 #include <Meta/TypeSchema.h>
 #include <Plume/PlumePortClassFlags.h>
 #include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortGpuDesc.h>
 #include <Plume/PlumePortIssueFunction.h>
 #include <Plume/PlumePortIssueKindDesc.h>
 #include <Plume/PlumePortRuntimeFlags.h>
@@ -29,8 +30,10 @@ namespace rocks {
 // - issueKinds·collectIssues: 편집기 문제 종류 테이블과 수집 함수(Docs/Design/Plume/09-DataPorts/
 //   09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절 — PUD413). 둘 다 비거나 둘 다 있다. 칸은 모든
 //   빌드에 있고, 편집 데이터가 없는 빌드는 비워 둔다(수집 함수 몸은 편집 데이터 빌드에만).
+// - gpu: GPU 서술(Docs/Design/Plume/08-Simulation/08.28-Pu9g1PortGpuFunctions.ko.md 8.28.1절).
+//   targets에 Gpu가 있는 함수가 있으면 반드시 있고 그 함수들과 이름이 맞는다. 없으면 null.
 // 수명: 등록표는 이 struct를 값으로 복사하지만 functions 테이블과 모든 문자열(StringView)은 주소를
-// 쥐므로 프로세스 끝까지 살아야 한다(정적 저장소).
+// 쥐므로 프로세스 끝까지 살아야 한다(정적 저장소). gpu 서술도 같다.
 struct PlumePortClassDesc {
     TypeId objectType;
     StringView memberPinName;
@@ -42,6 +45,7 @@ struct PlumePortClassDesc {
     PlumePortClassFlags classFlags = PlumePortClassFlags::None;
     Span<const PlumePortIssueKindDesc> issueKinds;
     PlumePortIssueFunction collectIssues = nullptr;
+    const PlumePortGpuDesc* gpu = nullptr;
 };
 
 } // namespace rocks

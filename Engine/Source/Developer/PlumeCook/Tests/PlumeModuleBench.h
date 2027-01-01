@@ -26,6 +26,7 @@
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
 #include <PlumeSchema/PlumePortCalls.h>
+#include <PlumeTools/PlumeGraphChain.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
@@ -94,13 +95,14 @@ inline constexpr BenchPortPin BenchPortPins[] = {
     {.script = PlumeEngineScriptSubUVAnimationId, .pin = "DefaultScaleCurve", .type = "CurvePort"},
 };
 
-// script 호출 노드의 입력 핀 목록 inputs에 그 모듈의 포트 핀을 더한다(BenchPortPins — 없으면
+// script 호출 노드의 입력 핀 서술 inputs 끝에 그 모듈의 포트 핀을 더한다(BenchPortPins — 없으면
 // 그대로).
-inline void BenchAppendPortPins(plume_compiler_test::ScriptEnv& env, Array<PlumeGraphPin>& inputs,
-                                AssetId script) noexcept {
+inline void BenchAppendPortPins(Array<PlumeGraphPinSpec>& inputs, AssetId script) noexcept {
     for (const BenchPortPin& port : BenchPortPins) {
         if (port.script == script) {
-            env.Pins(inputs, {{port.pin, port.type}});
+            plume_compiler_test::Need(
+                inputs.TryPushBack(PlumeGraphPinSpec{port.pin, port.type}).IsOk(),
+                "port pin failed");
         }
     }
 }
@@ -437,18 +439,18 @@ private:
 inline Guid BenchModuleCallStatics(plume_compiler_test::ScriptDoc& doc, StringView name,
                                    const PlumeEngineScriptEntry& entry,
                                    Span<const BenchStaticValue> statics) noexcept {
-    PlumeCallNodeProperties properties(doc.env.allocator);
-    properties.name = doc.env.Intern(name);
-    properties.script = entry.id;
-    properties.scriptVersion = entry.versionId;
-    doc.env.Pins(properties.inputs, {{"Source", "parameterMap"}});
+    Array<PlumeGraphPinSpec> inputs(doc.env.allocator);
     for (const BenchStaticValue& input : statics) {
-        doc.env.Pins(properties.inputs, {{input.pin, input.type, true}});
+        plume_compiler_test::Need(
+            inputs.TryPushBack(PlumeGraphPinSpec{input.pin, input.type, true}).IsOk(),
+            "static pin failed");
     }
 
-    BenchAppendPortPins(doc.env, properties.inputs, entry.id);
-    doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
-    const Guid call = doc.Add(PlumeNodeKind::Call, properties);
+    BenchAppendPortPins(inputs, entry.id);
+    const Guid call = plume_compiler_test::ScriptDoc::Made(
+        doc.builder.CallModule(name, entry.id, entry.versionId,
+                               Span<const PlumeGraphPinSpec>(inputs.Data(), inputs.Size())),
+        "module call failed");
     for (const BenchStaticValue& input : statics) {
         if (input.stored) {
             doc.SetValue(call, input.pin, plume_compiler_test::IntBytes({input.value}));
@@ -476,7 +478,9 @@ inline Guid BenchModuleCall(plume_compiler_test::ScriptDoc& doc, StringView name
     return BenchModuleCallStatics(doc, name, entry, Span<const BenchStaticValue>(values, count));
 }
 
-// 단계 맵 사슬이다: 노드를 차례로 잇고 마지막 맵을 출력 노드에 넣는다.
+// 단계 맵 사슬이다: 노드를 차례로 잇고 마지막 맵을 출력 노드에 넣는다. 잇기는 PlumeTools
+// PlumeGraphChain이 한다(PUD452 — 실패는 시험 준비 실패). 지금 맵(node·pin)은 시험이 직접 읽고 바꿀
+// 수 있다.
 struct BenchChain {
     BenchChain(plume_compiler_test::ScriptDoc& docIn, Guid map) noexcept
         : doc(docIn), node(map), pin("Output") {
@@ -484,49 +488,53 @@ struct BenchChain {
 
     // next의 Source에 지금 맵을 넣고 next의 Dest를 다음 맵으로 둔다.
     void Then(Guid next) noexcept {
-        doc.Connect(node, pin, next, "Source");
-        node = next;
-        pin = "Dest";
+        Step([&](PlumeGraphChain& chain) noexcept { return chain.Then(next).IsOk(); });
     }
 
     // name(타입 type)에 저장 값 bytes를 쓴다.
     void Write(StringView name, StringView type, const Array<uint8>& bytes) noexcept {
-        const Guid set = doc.MapSet({{name, type}});
-        doc.SetValue(set, name, bytes);
-        Then(set);
+        Step([&](PlumeGraphChain& chain) noexcept {
+            return static_cast<bool>(chain.Write(name, type, bytes.View()));
+        });
     }
 
     // static 맵 쓰기다: name(static 타입 type)에 저장 값 bytes를 쓴다(뒤 모듈의 static 읽기가
     // 받는다 — 6.12.7절 static 값 전파, 예: Particles.RotationalVelocityEnabled).
     void WriteStatic(StringView name, StringView type, const Array<uint8>& bytes) noexcept {
-        const Guid set = doc.MapSet({{name, type, true}});
-        doc.SetValue(set, name, bytes);
-        Then(set);
+        Step([&](PlumeGraphChain& chain) noexcept {
+            return static_cast<bool>(chain.Write(name, type, bytes.View(), true));
+        });
     }
 
     // value 노드의 pin 출력을 target(타입 type)에 쓴다.
-    void Store(Guid value, StringView pin, StringView target, StringView type) noexcept {
-        const Guid set = doc.MapSet({{target, type}});
-        doc.Connect(value, pin, set, target);
-        Then(set);
+    void Store(Guid value, StringView valuePin, StringView target, StringView type) noexcept {
+        Step([&](PlumeGraphChain& chain) noexcept {
+            return static_cast<bool>(chain.Store(value, valuePin, target, type));
+        });
     }
 
     // 지금 맵에서 from을 읽어 to(같은 타입)에 쓴다.
     void Copy(StringView from, StringView to, StringView type) noexcept {
-        const Guid get = doc.MapGet({{from, type}});
-        const Guid set = doc.MapSet({{to, type}});
-        doc.Connect(node, pin, get, "Source");
-        doc.Connect(get, from, set, to);
-        Then(set);
+        Step([&](PlumeGraphChain& chain) noexcept { return chain.Copy(from, to, type).IsOk(); });
     }
 
     void End(Guid output) noexcept {
-        doc.Connect(node, pin, output, "Source");
+        Step([&](PlumeGraphChain& chain) noexcept { return chain.End(output).IsOk(); });
     }
 
     plume_compiler_test::ScriptDoc& doc;
     Guid node;
     StringView pin;
+
+private:
+    // 지금 맵에서 사슬 한 걸음을 돌리고 새 앞을 받는다.
+    template <class Fn>
+    void Step(Fn&& fn) noexcept {
+        PlumeGraphChain chain(doc.builder, node, pin);
+        plume_compiler_test::Need(fn(chain), "bench chain step failed");
+        node = chain.Front();
+        pin = chain.FrontPin();
+    }
 };
 
 // 모듈 입력 덮기다: value가 기본값 base와 bit로 다를 때만 chain에 name(float)으로 쓴다(같으면

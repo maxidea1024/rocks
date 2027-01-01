@@ -1,4 +1,5 @@
 #include "../../../../Shaders/Shared/ParticleSpriteRecordLayout.h"
+#include "CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -11,6 +12,7 @@
 #include <Renderer/ParticleSort.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 입자 그리기 표의 시험이다(Docs/Design/Renderer 53.13절 FU13a): Particles 장면 행, 묶음 검사와
@@ -237,6 +239,112 @@ TEST(ParticleDrawTable_BatchesFollowTheFrame) {
     REQUIRE(bench.Build(RenderParticleFrame{}));
     CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
     CHECK(bench.table.ContractViolations() == 0);
+}
+
+// 간추리는 pass의 입자 묶음은 목록에 항목 하나를 둔다(27.10절). 후보 번호는 행의 번호이고, 직접
+// 그리는 pass는 항목을 두지 않는다. 목록이 차면 항목이 있어야 하는 묶음만 빠진다.
+TEST(ParticleDrawTable_CulledBatchesHaveOneListEntry) {
+    constexpr uint32 Final = render::InstanceCandidateFinalGroup;
+    Bench bench;
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()},
+                                      {Instance(1), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+    const float values[9] = {};
+    RenderParticleBatch batches[2] = {PositionBatch(3), PositionBatch(2)};
+    batches[1].object = Instance(1);
+    RenderParticleFrame frame = FrameOf(values, batches[0]);
+    frame.batches = batches;
+    REQUIRE(bench.Build(frame));
+    bench.table.BeginView(ParticleSortView{});
+    const uint32 rows[] = {0, 1};
+    Array<uint32> indices(bench.allocator);
+    Array<uint32> candidates(bench.allocator);
+    Array<render::InstanceBatch> drawn(bench.allocator);
+    const auto build = [&](uint32 group, usize maxIndices) noexcept {
+        indices.Clear();
+        candidates.Clear();
+        drawn.Clear();
+        return render::AppendInstanceBatches(
+            bench.scene, bench.gpu, rows, render::MeshPass::BasePass, maxIndices, bench.allocator,
+            indices, drawn, false, &candidates, group, nullptr, 0, &bench.table);
+    };
+    auto undrawn = build(Final, 16);
+    REQUIRE((undrawn && undrawn.Value() == 0 && drawn.Size() == 2));
+    REQUIRE((indices.Size() == 2 && candidates.Size() == 2));
+    for (uint32 index = 0; index < 2; ++index) {
+        CHECK(drawn[index].count == 3 - index);
+        CHECK(drawn[index].listEntry == index);
+        CHECK(drawn[index].offset == ParticleIdentityIndices);
+        CHECK(indices[index] == bench.gpu.GpuRowOf(index));
+        CHECK(candidates[index] == (index | Final));
+    }
+
+    undrawn = build(Final, 1);
+    REQUIRE((undrawn && drawn.Size() == 1));
+    CHECK((undrawn.Value() == 1 && indices.Size() == 1 && candidates.Size() == 1));
+    CHECK((drawn[0].count == 3 && drawn[0].listEntry == 0));
+
+    undrawn = build(render::InstanceCandidateUnculledGroup, 0);
+    REQUIRE((undrawn && undrawn.Value() == 0 && drawn.Size() == 2));
+    CHECK((indices.IsEmpty() && candidates.IsEmpty()));
+    CHECK(drawn[0].listEntry == render::NoBatchListEntry);
+}
+
+// 반투명 입자 묶음의 항목이다. 판정 입력이 없는 pass(그림자, 편집 덧그리기)는 항목을 두지 않는다.
+TEST(ParticleDrawTable_TranslucentBatchesHaveOneListEntry) {
+    constexpr uint32 Final = render::InstanceCandidateFinalGroup;
+    constexpr uint32 Always = Final | render::InstanceCandidateAlwaysSelected;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Translucent;
+    SystemAllocator allocator;
+    const renderer_test::TestMaterial glass(allocator, options);
+    Bench bench;
+    REQUIRE((glass.ready && bench.materials.table.Add(Material(1), glass.Desc())));
+    // 먼 물체가 먼저 그려진다.
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), ParticleObject(Mat4d::Translation(Vec3d(100.0, 0.0, 0.0)))},
+        {Instance(1), ParticleObject(Mat4d::Translation(Vec3d(900.0, 0.0, 0.0)))}};
+    REQUIRE(bench.AddObjects(adds));
+    const float values[9] = {};
+    RenderParticleBatch batches[2] = {PositionBatch(3), PositionBatch(2)};
+    batches[0].material = Material(1);
+    batches[1].material = Material(1);
+    batches[1].object = Instance(1);
+    RenderParticleFrame frame = FrameOf(values, batches[0]);
+    frame.batches = batches;
+    REQUIRE(bench.Build(frame));
+    bench.table.BeginView(ParticleSortView{});
+    const uint32 rows[] = {0, 1};
+    const uint32 candidateList[] = {1};
+    const render::DrawRows candidateRows(candidateList);
+    Array<uint32> indices(bench.allocator);
+    Array<uint32> candidates(bench.allocator);
+    Array<render::InstanceBatch> drawn(bench.allocator);
+    const auto build = [&](const render::TranslucentCullInputs& cull, usize maxIndices) noexcept {
+        indices.Clear();
+        candidates.Clear();
+        drawn.Clear();
+        return render::AppendTranslucentBatches(
+            bench.scene, bench.gpu, rows, render::MeshPass::Translucent, Vec3d(), maxIndices,
+            bench.allocator, indices, drawn, &candidates, 0, &bench.table, false, {}, cull);
+    };
+    const render::TranslucentCullInputs cull{&candidateRows, &bench.materials.table};
+    auto undrawn = build(cull, 16);
+    REQUIRE((undrawn && undrawn.Value() == 0 && drawn.Size() == 2 && indices.Size() == 2));
+    CHECK((drawn[0].count == 2 && drawn[0].listEntry == 0));
+    CHECK((drawn[1].count == 3 && drawn[1].listEntry == 1));
+    CHECK((indices[0] == bench.gpu.GpuRowOf(1) && indices[1] == bench.gpu.GpuRowOf(0)));
+    // 행 1은 첫 후보이고 행 0은 후보가 아니다.
+    CHECK((candidates[0] == Final && candidates[1] == Always));
+
+    undrawn = build(cull, 1);
+    REQUIRE((undrawn && undrawn.Value() == 1 && drawn.Size() == 1));
+    CHECK((drawn[0].count == 2 && indices.Size() == 1 && candidates.Size() == 1));
+
+    undrawn = build({}, 0);
+    REQUIRE((undrawn && undrawn.Value() == 0 && drawn.Size() == 2));
+    CHECK((indices.IsEmpty() && candidates.IsEmpty()));
+    CHECK(drawn[0].listEntry == render::NoBatchListEntry);
 }
 
 // 입자는 섹션 상태가 없다: 외곽선을 끈 섹션을 거르는 편집 pass(49.10절)에서도 모두 그리고, 집기는
@@ -547,6 +655,144 @@ TEST(ParticleDrawTable_SortModes) {
     CHECK(Same(bench.Order(ParticleSortView{}), particleOrder));
 }
 
+// 차례를 기록하면 화면마다, 묶음마다 하나씩 남는다. 묶음 번호는 그 물체의 묶음만 세고(빈 묶음도
+// 센다), 색인이 없는 차례는 0, 1, 2 …다. 그림자 view는 남기지 않고, 끄면 다음 Build에서 비운다.
+TEST(ParticleDrawTable_RecordsTheOrder) {
+    Bench bench;
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()},
+                                      {Instance(1), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+    const float values[6] = {10.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    RenderParticleBatch batches[4] = {PositionBatch(2), PositionBatch(0), PositionBatch(2),
+                                      PositionBatch(2)};
+    batches[0].object = Instance(1);
+    batches[0].sort.mode = RenderParticleSortMode::ViewDepth;
+    batches[0].sort.onlyWhenTranslucent = false;
+    batches[3].sort = batches[0].sort;
+    RenderParticleFrame particles;
+    particles.values = values;
+    particles.batches = batches;
+
+    ParticleSortView screens[2];
+    screens[0].view = render::ViewId{SlotHandle{3, 1}};
+    screens[1].view = render::ViewId{SlotHandle{4, 1}};
+    REQUIRE(bench.Build(particles));
+    REQUIRE(bench.table.Draws().Size() == 3);
+    CHECK(bench.Order(screens[0], 0).Size() == 2);
+    CHECK(bench.table.Orders().IsEmpty());
+
+    // 켠 것은 다음 Build부터 듣는다.
+    bench.table.SetRecordsOrder(true);
+    CHECK(bench.Order(screens[1], 0).Size() == 2);
+    CHECK(bench.table.Orders().IsEmpty());
+    REQUIRE(bench.Build(particles));
+    const uint32 farFirst[2] = {1, 0};
+    for (const ParticleSortView& screen : screens) {
+        for (uint32 draw = 0; draw < 3; ++draw) {
+            CHECK(bench.Order(screen, draw).Size() == 2);
+        }
+
+        // 같은 화면에서 다시 물으면 만든 목록을 쓴다.
+        CHECK(Same(bench.Order(screen, 0), farFirst));
+    }
+
+    ParticleSortView shadow = screens[1];
+    shadow.sort = false;
+    shadow.view = render::ViewId{};
+    CHECK(bench.Order(shadow, 0).Size() == 2);
+
+    const Span<const render::ParticleOrder> orders = bench.table.Orders();
+    REQUIRE(orders.Size() == 6);
+    for (uint32 index = 0; index < 6; ++index) {
+        const render::ParticleOrder& order = orders[index];
+        const uint32 draw = index % 3;
+        CHECK(order.frame == bench.frame);
+        CHECK(order.view == screens[index / 3].view);
+        CHECK(order.object == (draw == 0 ? Instance(1) : Instance(0)));
+        CHECK(order.batch == draw);
+        CHECK(order.meshLod == render::ParticleAnyMeshLod);
+        CHECK(order.range.count == 2);
+        CHECK(order.sorted == (draw != 1));
+        CHECK(order.IsIdentity() == (draw == 1));
+        const Span<const uint32> indices = bench.table.OrderIndices(order);
+        CHECK(draw == 1 ? indices.IsEmpty()
+                        : indices.Size() == 2 && indices[0] == 1 && indices[1] == 0);
+    }
+
+    bench.table.SetRecordsOrder(false);
+    CHECK(bench.table.Orders().Size() == 6);
+    REQUIRE(bench.Build(particles));
+    CHECK(bench.table.Orders().IsEmpty());
+    CHECK(bench.Order(screens[0], 0).Size() == 2);
+    CHECK(bench.table.Orders().IsEmpty());
+}
+
+// 기록할 메모리가 모자라도 그리기 색인은 그대로다. 그 프레임의 기록은 모두 비우고 Error를 한 번
+// 남긴다.
+TEST(ParticleDrawTable_OrderRecordSurvivesMemoryFailure) {
+    Bench bench;
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+    const float values[6] = {10.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    RenderParticleBatch batch = PositionBatch(2);
+    batch.sort.mode = RenderParticleSortMode::ViewDepth;
+    batch.sort.onlyWhenTranslucent = false;
+    ParticleSortView screen;
+    screen.view = render::ViewId{SlotHandle{3, 1}};
+    const uint32 farFirst[2] = {1, 0};
+
+    renderer_test::CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    test::NFailAllocator failing(bench.allocator);
+    // 화면마다 기록 하나다. 기록 배열이 처음 자라는 자리와, 이미 기록이 있을 때 다시 자라는 자리를
+    // 모두 지난다.
+    constexpr uint32 ScreenCount = 40;
+    uint32 lostFrames = 0;
+    for (uint32 failAt = 0; failAt < ScreenCount; ++failAt) {
+        // 표가 늘린 배열을 간직하므로 자리마다 새 표로 시험한다.
+        ++bench.frame;
+        ParticleDrawTable table(failing);
+        table.SetRecordsOrder(true);
+        REQUIRE(table.Build(FrameOf(values, batch), bench.settings, MaxElements, bench.meshes,
+                            bench.materials, bench.scene, bench.frame));
+        bool lost = false;
+        for (uint32 index = 0; index < ScreenCount; ++index) {
+            screen.view = render::ViewId{SlotHandle{index, 1}};
+            table.BeginView(screen);
+            const usize before = table.Orders().Size();
+            if (index == failAt) {
+                failing.FailFromAttempt(1);
+            }
+
+            const Result<ParticleIndexRange> range = table.Indices(0, bench.scene);
+            failing.DisableFailure();
+            if (!range) {
+                // 색인 자리를 얻지 못한 그리기는 기록하지 않는다.
+                CHECK(table.Orders().Size() == before);
+                continue;
+            }
+
+            CHECK(range.Value().count == 2);
+            CHECK(table.Words()[range.Value().start] == farFirst[0]);
+            CHECK(table.Words()[range.Value().start + 1] == farFirst[1]);
+            lost = lost || table.Orders().Size() != before + 1;
+            CHECK(table.Orders().Size() == (lost ? 0 : before + 1));
+        }
+
+        lostFrames += lost ? 1 : 0;
+        // 다음 프레임은 다시 기록한다.
+        ++bench.frame;
+        REQUIRE(table.Build(FrameOf(values, batch), bench.settings, MaxElements, bench.meshes,
+                            bench.materials, bench.scene, bench.frame));
+        table.BeginView(screen);
+        CHECK(table.Indices(0, bench.scene).IsOk() && table.Orders().Size() == 1);
+    }
+
+    CHECK(lostFrames != 0);
+    CHECK(logs.Count(LogLevel::Error, "The particle order of a frame could not be recorded because "
+                                      "memory ran out (reported once)") == lostFrames);
+}
+
 // local 공간 입자는 물체 행렬을 거친 world 위치로 잰다: 물체가 뒤를 보면 순서가 뒤집힌다. world
 // 공간 입자는 물체 행렬을 쓰지 않고 worldOrigin에 더한다.
 TEST(ParticleDrawTable_SortUsesWorldPositions) {
@@ -657,6 +903,42 @@ TEST(ParticleDrawTable_TranslucentOrder) {
     CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
     const uint32 depthOrder[2] = {1, 0};
     CHECK(Same(bench.Order(ParticleSortView{}), depthOrder));
+}
+
+// sprite는 순서가 색을 바꾸는 투명만 정렬한다. onlyWhenTranslucent를 끄면 모두 정렬한다.
+TEST(ParticleDrawTable_SpritesSortOnlyOrderDependentBlends) {
+    struct Case {
+        BlendMode blendMode;
+        bool sorted;
+    };
+
+    const Case cases[] = {
+        {BlendMode::Translucent, true},  {BlendMode::Additive, false},
+        {BlendMode::Modulate, false},    {BlendMode::AlphaComposite, true},
+        {BlendMode::AlphaHoldout, true}, {BlendMode::TranslucentColoredTransmittance, true}};
+    const float values[6] = {10.0f, 20.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const uint32 farToNear[2] = {1, 0};
+    const uint32 plain[2] = {0, 1};
+    for (const Case& entry : cases) {
+        Bench bench;
+        renderer_test::TestMaterialOptions options;
+        options.blendMode = entry.blendMode;
+        const renderer_test::TestMaterial material(bench.allocator, options);
+        REQUIRE(material.ready && bench.materials.table.Add(Material(1), material.Desc()));
+        const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()}};
+        REQUIRE(bench.AddObjects(adds));
+        RenderParticleBatch batch = PositionBatch(2);
+        batch.material = Material(1);
+        batch.sort.mode = RenderParticleSortMode::ViewDepth;
+        REQUIRE(bench.Build(FrameOf(values, batch)));
+        CHECK(bench.table.Draws().Size() == 1);
+        CHECK(Same(bench.Order(ParticleSortView{}), entry.sorted ? farToNear : plain));
+
+        ++bench.frame;
+        batch.sort.onlyWhenTranslucent = false;
+        REQUIRE(bench.Build(FrameOf(values, batch)));
+        CHECK(Same(bench.Order(ParticleSortView{}), farToNear));
+    }
 }
 
 // 묶음의 덮어쓰기 상수는 같은 값을 준 머티리얼의 상수와 같다. 목록이 같은 이웃 묶음은 한 벌을 같이

@@ -21,8 +21,8 @@
 | PU8 | 데이터 포트 틀 + 등급 A 포트(9.4절) | PU5, Mesh·Animation·Physics 질의 | 포트마다 CPU golden, 외부 등록 예제 포트 |
 | PU9 | GPU 시뮬레이션: HLSL 백엔드, `PlumeGpuSimulator`, 인스턴스 수·free ID·간접 인자·GPU 정렬·readback, 반투명 지연, GPU 렌더러 경로(sprite·ribbon GPU 초기화·mesh), 등급 A 포트의 GPU 함수, GPU 전용 Texture 계열 포트 | PU7, PU8, ShaderSystem compute 컴파일, EngineShaders A21 정렬, RenderGraph async compute | 같은 효과 CPU·GPU 결과 허용 오차 일치, GPU 기준 영상, readback 지연 n프레임 시험 |
 | PU10 | 시뮬레이션 단계·격자: 단계 필드 전부, 단계 묶음 반복, 등급 B 격자 포트(Grid2D/3D·Neighbor·Raster·RenderTarget 계열) | PU9 | 격자 예제(연기 2D·입자 이웃 질의) golden·기준 영상 |
-| PU11 | 효과 채널(처리기 넷·포트·게임 API), 매개변수 컬렉션, 등급 B 나머지 포트 | PU9 | 채널 tick 순서 gate 시험(현재·이전 프레임), 컬렉션 값 전파 |
-| PU12 | 규모: 품질 CVarGroup, `PlatformFilter`(쿠킹 거르기 포함), 스케일 프로필·판정·컬링 반응·전역 예산, 풀링, cull proxy | PU5, TargetProfiles, CVarSystem | 판정 시험(거리·수·가시성·예산), 풀 세대 검사, 쿠킹 거르기 결과 |
+| PU11 | 효과 채널(처리기 셋·포트·게임 API), 매개변수 컬렉션, 등급 B 나머지 포트(`VectorFieldPort`는 PU15 — PUD516). 나눔은 12.10절 | PU9(GPU 쪽만 — PUD517) | 채널 tick 순서 gate 시험(현재·이전 프레임), 컬렉션 값 전파 |
+| PU12 | 규모: 품질 CVarGroup, `PlatformFilter`(쿠킹 거르기 포함)와 `PlatformSetPort`(9.4절), 스케일 프로필·판정·컬링 반응·전역 예산, 풀링, cull proxy | PU5, TargetProfiles, CVarSystem | 판정 시험(거리·수·가시성·예산), 풀 세대 검사, 쿠킹 거르기 결과 |
 | PU13 | 기록(기록·재생·비교·JSON·포트 기록 hook)과 `RecordingReaderPort` | PU9 | 기록 두 번 비교 0 차이(결정성 시스템), 재생 기준 영상 = 실시간 |
 | PU14 | 해석 이미터: 자산·모듈 27종·분포 표현식·CPU SIMD·GPU 경로 | PU9 | 모듈별 golden(UE 식), CPU·GPU 일치 |
 | PU15 | Component·Decal·Volume 렌더러, 등급 C 포트, 벡터장 자산, 애니메이션 알림, Sparks 노출 | PU9, 각 포트 선행 | 렌더러 기준 영상, 포트별 시험 |

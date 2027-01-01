@@ -814,6 +814,25 @@ TEST(Renderer_InstanceCullLists) {
         CHECK(mixedStarts[index] == expected[index]);
     }
 
+    // 간추리는 pass의 입자 묶음은 입자가 몇이든 항목 하나다. 지형 뒤의 목록(반투명)도 이어진다.
+    render::InstanceBatch listed = particles;
+    listed.listEntry = First + 7;
+    render::InstanceBatch glass;
+    glass.offset = First + 8;
+    glass.count = 2;
+    const render::InstanceBatch translucentList[] = {listed, glass};
+    const Span<const render::InstanceBatch> allLists[] = {mixedList, baseList, translucentList};
+    const render::InstanceCullRange whole = render::FindInstanceCullRange(allLists, terrain);
+    CHECK(whole.begin == First && whole.count == 10 && whole.covered == 10 && whole.IsContiguous());
+    uint32 wholeStarts[10] = {};
+    render::FillInstanceCullStarts(whole, allLists, terrain, wholeStarts);
+    for (uint32 index = 0; index < 7; ++index) {
+        CHECK(wholeStarts[index] == expected[index]);
+    }
+
+    CHECK(wholeStarts[7] == First + 7);
+    CHECK(wholeStarts[8] == First + 8 && wholeStarts[9] == First + 8);
+
     // 지형만 있는 view와 빈 view다.
     const Span<const Span<const render::InstanceBatch>> none;
     terrain[1].listEntry = First + 6;
