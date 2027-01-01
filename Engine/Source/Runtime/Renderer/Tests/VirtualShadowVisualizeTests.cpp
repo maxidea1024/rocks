@@ -1,5 +1,5 @@
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "VirtualShadowGpuBench.h"
 #include "VirtualShadowRendererBench.h"
 

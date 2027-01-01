@@ -1,6 +1,6 @@
 #include "../../RenderBase/Tests/RegistryShaderSet.h"
 #include "../../RenderGraph/Tests/GraphTestSupport.h"
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "FrameShaderLayouts.h"
 #include "RendererTestMaterials.h"
 #include "VirtualShadowGpuBench.h"
@@ -48,7 +48,7 @@
 // 셰이더가 없거나 실패하면 atlas로 돌아간다. 그림의 값은 실제 장치의 자기 시험이 본다.
 namespace rocks::render::renderer_gpu_virtual_shadow_tests {
 
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 // 화면 하나가 차례로 넣는 pass다(8.5절). 사이에 다른 pass가 있어도 된다.
 constexpr StringView ViewPasses[] = {

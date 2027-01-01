@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "VirtualShadowGpuBench.h"
 
 #include <RenderBase/EngineShaderTypes.h>
@@ -156,7 +156,7 @@ TEST(RendererLaneScenes_FollowsTheShadersOfTheOwner) {
 
     first.Retire();
     {
-        renderer_test::CapturedLogs captured;
+        render::testing::CapturedLogs captured;
         LogInstallScope installed(captured.logs);
         ShaderSet closed(Desc(bench, shader::ShaderLibraryKind::Engine));
         scenes.FollowShaders(bench.cache, &closed, nullptr);

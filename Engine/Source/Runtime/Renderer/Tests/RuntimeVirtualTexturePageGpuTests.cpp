@@ -14,13 +14,13 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 // 그린 페이지를 압축하거나 모아 풀로 복사하는 pass의 시험이다(Docs/Design/VirtualTexture 6.5절).
 // 기록 장치로 pass와 복사의 자리를 본다. 색은 Sandbox self-test가 본다.
 using namespace rocks;
 using namespace rocks::render;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 namespace runtime_virtual_texture_page_gpu_tests_file {
 

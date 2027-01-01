@@ -17,7 +17,7 @@
 - 캐시마다 통계를 두지 않는다. 캐시 주인이 넷이고(장면 lane, 도우미 작업, 텍스처 미리보기, Sandbox 화면) UI는 캐시가 없어서, 캐시에 두면 합계를 아무도 모른다.
 - 기록이 걸리지 않은 집합(시험이 직접 연 집합)은 재지 않는다. 시간도 읽지 않는다.
 
-재는 것은 `PipelineCreationTimer`다. 쓰는 곳은 셋이다: `PipelineCache`의 그래픽·compute `FindOrCreate`, `CreateUiPipeline`, UI 머티리얼 파이프라인. 적중은 재지 않는다. 캐시는 잠금을 놓은 뒤에 기록한다.
+UI는 `PipelineCreationTimer`로 잰다(`CreateUiPipeline`, UI 머티리얼 파이프라인). 캐시는 렌더 lane과 작업 스레드가 함께 쓰는 `MakePipeline` 하나에서 재고, 누가 기다렸는지를 안 뒤에 원인을 정해 잠금 밖에서 적는다. 적중은 재지 않는다.
 
 Metal 장치 안의 화면 형식 변형(`MetalResources.mm` `PipelineStateFor`, `MetalFrame.mm` `CopyPipelineFor`)은 셰이더 집합을 거치지 않아 잡히지 않는다. Mac 빌드를 확인할 수 있을 때 PPW8에서 넣는다.
 
@@ -31,10 +31,14 @@ Metal 장치 안의 화면 형식 변형(`MetalResources.mm` `PipelineStateFor`,
 | `hitches` | 한도를 넘게 막힌 수 |
 | `creatingFrames`, `creatingFrameNanoseconds` | 파이프라인을 만든 프레임의 수와 lane 시간 합 |
 | `creatingBlockedNanoseconds` | 그 프레임들 안에서 막힌 시간 합 |
-| `quietFrames`, `quietFrameNanoseconds` | 만들지 않은 프레임의 수와 lane 시간 합 |
+| `firstUses` | 미리 만든 것 가운데 그리는 데 쓴 수 |
+| `firstUseFrames`, `firstUseFrameNanoseconds` | 만들지는 않았지만 미리 만든 것을 처음 쓴 프레임의 수와 lane 시간 합 |
+| `quietFrames`, `quietFrameNanoseconds` | 만들지도, 미리 만든 것을 처음 쓰지도 않은 프레임의 수와 lane 시간 합 |
 
 - 렌더 lane이 `render.pipeline.hitch_threshold_ms`(기본 20) 이상 막히면 `hitches`를 늘리고 Warning을 남긴다. 처음 8번은 모두, 그 뒤로는 60번에 한 번 적는다(RenderBase 5.7절 느린 프레임 진단과 같은 규칙). 0이면 경고하지 않는다.
 - 가장 느린 20개는 기록 전체를 남긴다. 드라이버 시간이 긴 것이 앞이다. 실패한 만들기도 넣는다. 이름은 사본이다. 집합이 바뀌면 라이브러리의 이름이 사라진다.
+- `Prewarm`은 막힌 시간이 0이고 프레임 번호도 0이다. `Late`의 막힌 시간은 기다린 시간이며, 기다리다 렌더 lane이 직접 만들었으면 만든 시간도 더한다.
+- 집합이 회수되어 그만둔 것은 만든 수에도 실패에도 넣지 않는다.
 - 모든 시간은 ns다(잰 값).
 
 ### 4.3 프레임 시간
@@ -52,7 +56,7 @@ lane 렌더러(`SceneLaneRenderer`, `UiLaneRenderer`, 미리보기, Sandbox 화�
 ### 4.4 보고
 
 - `EngineRenderResources::Retire`는 만든 것이 있으면 Info 한 줄로 합계를 남긴다.
-- `render.pipeline.report`를 켜면 렌더 lane이 다음 프레임에 합계, 4.3절의 두 평균, 가장 느린 20개를 한 번 적는다. 껐다가 켜면 다시 적는다. 명령이 아니라 변수인 까닭: 기록은 렌더 lane에 있고, 설정은 이미 프레임 꾸러미로 그곳에 간다. 전역 목록을 두지 않아도 된다.
+- `render.pipeline.report`를 켜면 렌더 lane이 다음 프레임에 합계, 4.3절의 세 평균, 가장 느린 20개를 한 번 적는다. 껐다가 켜면 다시 적는다. 명령이 아니라 변수인 까닭: 기록은 렌더 lane에 있고, 설정은 이미 프레임 꾸러미로 그곳에 간다. 전역 목록을 두지 않아도 된다.
 
 ### 4.5 기준 측정
 

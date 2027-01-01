@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "SplineMeshBench.h"
 
 #include <Base/InitializerList.h>
@@ -21,9 +21,9 @@ using render::RenderInstanceTransform;
 using render::RenderSplineMeshDesc;
 using render::RenderSplineMeshUpdate;
 using render::SceneChangeList;
+using render::testing::CapturedLogs;
 using renderer_test::BentBounds;
 using renderer_test::BentSpline;
-using renderer_test::CapturedLogs;
 using renderer_test::InstanceAddOf;
 using renderer_test::InstanceId;
 using renderer_test::SplineAddOf;

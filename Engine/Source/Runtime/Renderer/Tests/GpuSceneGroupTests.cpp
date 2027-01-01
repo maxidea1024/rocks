@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "InstanceGroupBench.h"
 
 #include <RenderData/SceneChangeList.h>
@@ -19,8 +19,8 @@ using render::NoGpuSceneRow;
 using render::RenderInstanceAdd;
 using render::RenderInstanceId;
 using render::SceneChangeList;
+using render::testing::CapturedLogs;
 using renderer_test::AllSlots;
-using renderer_test::CapturedLogs;
 using renderer_test::GroupBench;
 using renderer_test::GroupId;
 using renderer_test::GroupLocalAt;

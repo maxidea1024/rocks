@@ -1,4 +1,4 @@
-#include "../../Renderer/Tests/CapturedLogs.h"
+#include "CapturedLogs.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
@@ -153,7 +153,7 @@ TEST(PipelineCreationLog_FrameScope) {
 
 // 한도 이상 막히면 센다. 경고는 처음 8번과 그 뒤 60번마다다.
 TEST(PipelineCreationLog_WarnsAboutHitches) {
-    renderer_test::CapturedLogs captured;
+    render::testing::CapturedLogs captured;
     LogInstallScope installed(captured.logs);
     PipelineCreationLog log;
     log.ApplySettings({.hitchThresholdMs = 3});
@@ -176,7 +176,7 @@ TEST(PipelineCreationLog_WarnsAboutHitches) {
 
 // 보고는 켤 때 한 번이다. 만든 것이 없으면 합계를 적지 않는다.
 TEST(PipelineCreationLog_ReportsOnce) {
-    renderer_test::CapturedLogs captured;
+    render::testing::CapturedLogs captured;
     LogInstallScope installed(captured.logs);
     PipelineCreationLog log;
     log.ReportTotals();

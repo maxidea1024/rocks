@@ -20,7 +20,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RendererTestMaterials.h"
 
 // 렌더러가 쓰는 런타임 가상 텍스처의 한 프레임을 시험한다(Docs/Design/VirtualTexture 6.7절). 기록
@@ -28,7 +28,7 @@
 // 본다.
 using namespace rocks;
 using namespace rocks::render;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 using renderer_test::TestMaterialContext;
 
 namespace runtime_virtual_texture_gpu_tests_file {

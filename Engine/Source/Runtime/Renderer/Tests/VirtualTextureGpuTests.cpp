@@ -12,7 +12,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 // 가상 텍스처의 GPU 쪽 시험이다(Docs/Design/VirtualTexture 4장, 10.2절). 기록 장치로 pass와 자원,
 // readback의 흐름을 본다. 그린 값은 Sandbox self-test가 본다.
@@ -632,7 +632,7 @@ TEST(VirtualTextureGpu_FeedbackBringsPages) {
 }
 
 TEST(VirtualTextureGpu_WarnsOnceAboutASmallPool) {
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     Bench bench;
     REQUIRE(bench.opened);
@@ -886,7 +886,7 @@ TEST(VirtualTextureGpu_AFailedSceneKeepsTheOthers) {
 TEST(VirtualTextureGpu_RemembersARejectedPipeline) {
     Bench bench;
     REQUIRE(bench.opened);
-    renderer_test::CapturedLogs captured;
+    render::testing::CapturedLogs captured;
     LogInstallScope installed(captured.logs);
     RenderGraph graph(bench.graphs.Next());
     const SceneGpuFrame frame{bench.graphs.device, bench.graphs.handles, graph,

@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "DistanceFieldSceneBench.h"
 #include "RadiaTestScene.h"
 #include "SplineMeshBench.h"
@@ -27,9 +27,9 @@ using render::RenderInstanceAdd;
 using render::RenderInstanceId;
 using render::SceneChangeList;
 using render::SplineMeshElementCount;
+using render::testing::CapturedLogs;
 using renderer_test::AllSlots;
 using renderer_test::BentSpline;
-using renderer_test::CapturedLogs;
 using renderer_test::GroupBench;
 using renderer_test::GroupId;
 using renderer_test::GroupUpdate;

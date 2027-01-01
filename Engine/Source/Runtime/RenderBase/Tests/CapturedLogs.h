@@ -8,13 +8,13 @@
 
 #include <string.h>
 
-// 렌더러가 쓴 로그를 세는 시험 도구다.
+// 시험하는 코드가 쓴 로그를 세는 도구다.
 //
 //   CapturedLogs logs;
 //   LogInstallScope installed(logs.logs);
-//   ... 렌더러 코드 ...
+//   ... 시험할 코드 ...
 //   CHECK(logs.Count(LogLevel::Error, "GPU Scene is full: ...") == 1);
-namespace rocks::renderer_test {
+namespace rocks::render::testing {
 
 // 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
 class TemplateCapture final : public RuntimeLogSink {
@@ -99,4 +99,4 @@ struct CapturedLogs {
     LogSystem logs;
 };
 
-} // namespace rocks::renderer_test
+} // namespace rocks::render::testing
