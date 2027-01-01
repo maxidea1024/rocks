@@ -20,6 +20,9 @@ StringView PlantExportFaultMessage(PlantExportFault fault) noexcept {
         return "The mesh has too many material slots.";
     case PlantExportFault::TooManyBodies:
         return "The plant has too many bones with collision. Use Trunk Only, or reduce the bones.";
+    case PlantExportFault::EmptyLeafMesh:
+        return "A leaf mesh has no triangles that can be copied. Turn on Create Assembly, or use "
+               "another leaf mesh.";
     }
 
     return {};

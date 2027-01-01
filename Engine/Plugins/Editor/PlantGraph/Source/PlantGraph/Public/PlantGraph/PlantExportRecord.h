@@ -12,7 +12,8 @@
 
 namespace rocks::plant {
 
-// 내보낸 메시의 슬롯과 그때 적은 머티리얼이다.
+// 내보낸 메시의 슬롯과 그때 그래프가 준 머티리얼이다. 사람이 바꾼 것을 지켰으면 메시에 적은 것과
+// 다르다. 적은 것을 남기면 다음에 내보낼 때 바꾼 것인지 알 수 없다.
 ROCKS_STRUCT()
 struct PlantExportedSlot {
     ROCKS_GENERATED_BODY()
@@ -42,7 +43,7 @@ struct PlantExportRecord {
     ROCKS_PROPERTY() SoftObjectRef<Asset> skeleton;
     ROCKS_PROPERTY() SoftObjectRef<Asset> physics;
     ROCKS_PROPERTY() Array<PlantExportedSlot> slots;
-    // 적은 충돌의 해시다. 만들지 않았으면 0이다.
+    // 쓰고 난 에셋에서 읽은 충돌의 해시다. 만들지 않았으면 0이다.
     ROCKS_PROPERTY() ContentHash collision {};
     // 내보낸 내용의 해시다. 0이면 마지막 내보내기가 끝나지 못했다.
     ROCKS_PROPERTY() ContentHash fingerprint {};

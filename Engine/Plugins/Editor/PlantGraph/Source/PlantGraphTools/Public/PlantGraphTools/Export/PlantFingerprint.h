@@ -19,8 +19,4 @@ ROCKS_PLANTGRAPHTOOLS_API ContentHash
 FingerprintPlantExport(const PlantExportSettings& settings, const PlantExportDraft& draft,
                        Span<const AssetId> leafMeshes) noexcept;
 
-// 충돌만의 해시다. 캡슐이 없으면 0이다.
-ROCKS_PLANTGRAPHTOOLS_API ContentHash
-FingerprintPlantCapsules(const PlantExportDraft& draft) noexcept;
-
 } // namespace rocks::plant

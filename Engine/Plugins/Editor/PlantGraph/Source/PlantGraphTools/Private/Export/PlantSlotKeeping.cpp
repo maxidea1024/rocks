@@ -34,13 +34,31 @@ bool IsSameSlot(SlotMatch match, const PlantExportSlot& slot, StringView oldName
     case SlotMatch::NameAndMaterial:
         return isSameName && isSameMaterial;
     case SlotMatch::Material:
-        // 빈 슬롯은 여럿일 수 있어 머티리얼로는 가릴 수 없다.
-        return isSameMaterial && !oldMaterial.IsNull();
+        return isSameMaterial;
     case SlotMatch::Name:
         return isSameName;
     }
 
     return false;
+}
+
+// 짝이 없는 빈 슬롯이 옛것과 새것에 하나씩인지다. 여럿이면 머티리얼로는 가릴 수 없다.
+bool HasOneEmptyPair(Span<const PlantExportSlot> slots, Span<const bool> isMatched,
+                     Span<const PlantMeshSlot> before, Span<const bool> isTaken,
+                     const PlantExportRecord* record) noexcept {
+    usize emptySlots = 0;
+    for (usize index = 0; index < slots.Size(); ++index) {
+        emptySlots += !isMatched[index] && slots[index].material.asset.IsNull() ? 1 : 0;
+    }
+
+    usize emptyBefore = 0;
+    for (usize old = 0; old < before.Size(); ++old) {
+        const PlantExportedSlot* const recorded =
+            isTaken[old] ? nullptr : FindRecorded(record, before[old].name);
+        emptyBefore += recorded != nullptr && recorded->material.asset.IsNull() ? 1 : 0;
+    }
+
+    return emptySlots == 1 && emptyBefore == 1;
 }
 
 } // namespace
@@ -70,6 +88,9 @@ Result<void> KeepPlantSlotMaterials(Span<const PlantExportSlot> slots,
     // 않는다.
     for (const SlotMatch match :
          {SlotMatch::NameAndMaterial, SlotMatch::Material, SlotMatch::Name}) {
+        const bool canMatchEmpty =
+            match != SlotMatch::Material ||
+            HasOneEmptyPair(slots, isMatched.View(), before, isTaken.View(), record);
         for (usize old = 0; old < before.Size(); ++old) {
             const PlantExportedSlot* const recorded = FindRecorded(record, before[old].name);
             // 기록이 있는데 거기 없는 슬롯은 사람이 더한 LOD의 것이다.
@@ -79,6 +100,10 @@ Result<void> KeepPlantSlotMaterials(Span<const PlantExportSlot> slots,
             }
 
             const AssetId exported = recorded != nullptr ? recorded->material.asset : AssetId{};
+            if (exported.IsNull() && !canMatchEmpty) {
+                continue;
+            }
+
             for (usize index = 0; index < slots.Size(); ++index) {
                 if (isMatched[index] ||
                     !IsSameSlot(match, slots[index], before[old].name, exported)) {

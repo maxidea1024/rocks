@@ -78,16 +78,6 @@ public:
             Add(capsule.length);
             Add(capsule.bone);
         }
-
-        // 몸은 본의 이름으로 적는다.
-        AddBoneNames(draft);
-    }
-
-    void AddBoneNames(const PlantExportDraft& draft) noexcept {
-        Add(static_cast<uint64>(draft.bones.Size()));
-        for (const PlantExportBone& bone : draft.bones) {
-            Add(bone.name.View());
-        }
     }
 
     void AddMesh(const MeshSource& mesh) noexcept {
@@ -149,7 +139,9 @@ ContentHash FingerprintPlantExport(const PlantExportSettings& settings,
     hasher.Add(static_cast<uint32>(settings.shapePreservation));
     hasher.AddMesh(draft.mesh);
     hasher.AddCapsules(draft);
+    hasher.Add(static_cast<uint64>(draft.bones.Size()));
     for (const PlantExportBone& bone : draft.bones) {
+        hasher.Add(bone.name.View());
         hasher.Add(bone.parent);
         hasher.Add(bone.pose);
     }
@@ -174,16 +166,6 @@ ContentHash FingerprintPlantExport(const PlantExportSettings& settings,
         hasher.Add(attachment.bone);
     }
 
-    return hasher.Finish();
-}
-
-ContentHash FingerprintPlantCapsules(const PlantExportDraft& draft) noexcept {
-    if (draft.capsules.IsEmpty()) {
-        return {};
-    }
-
-    DraftHasher hasher;
-    hasher.AddCapsules(draft);
     return hasher.Finish();
 }
 

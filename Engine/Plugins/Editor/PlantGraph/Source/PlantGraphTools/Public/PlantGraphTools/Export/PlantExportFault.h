@@ -14,7 +14,9 @@ enum class PlantExportFault : uint8 {
     TooManyVertices,
     TooManyBones,
     TooManySlots,
-    TooManyBodies
+    TooManyBodies,
+    // 펼칠 잎 메시에 삼각형이 없다.
+    EmptyLeafMesh
 };
 
 // 영어 문구다. None이면 빈 글이다. 정적 data다.

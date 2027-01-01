@@ -136,6 +136,41 @@ TEST(PlantSlotKeeping_FollowsTheMaterial) {
     CHECK(bench.Gives({2, 9}));
 }
 
+// 빈 슬롯도 하나뿐이면 밀린 자리를 따라간다. 여럿이면 이름으로 잇는다.
+TEST(PlantSlotKeeping_FollowsTheEmptySlot) {
+    KeepBench one;
+    one.Recorded({{"Trunk", 0}});
+    one.Mesh({{"Trunk", 9}});
+    one.Graph({{"Trunk", 3}, {"Trunk2", 0}});
+    CHECK(one.Gives({3, 9}));
+
+    KeepBench swapped;
+    swapped.Recorded({{"Trunk", 0}, {"Trunk2", 2}});
+    swapped.Mesh({{"Trunk", 9}, {"Trunk2", 2}});
+    swapped.Graph({{"Trunk", 2}, {"Trunk2", 0}});
+    CHECK(swapped.Gives({2, 9}));
+
+    KeepBench many;
+    many.Recorded({{"Trunk", 0}, {"Oak_Leaf", 0}});
+    many.Mesh({{"Trunk", 8}, {"Oak_Leaf", 9}});
+    many.Graph({{"Trunk", 3}, {"Birch_Leaf", 0}});
+    CHECK(many.Gives({8, 0}));
+}
+
+// 기록에는 그래프의 머티리얼이 남으므로 몇 번을 다시 내보내도 바꾼 것이 남는다.
+TEST(PlantSlotKeeping_KeepsTheEditEveryTime) {
+    KeepBench bench;
+    bench.Recorded({{"Trunk", 1}});
+    bench.Mesh({{"Trunk", 9}});
+    bench.Graph({{"Trunk", 1}});
+    for (uint32 time = 0; time < 3; ++time) {
+        CHECK(bench.Gives({9}));
+        bench.before[0].material = bench.materials[0];
+        REQUIRE(
+            bench.record.slots[0].material.TryAssign(bench.slots[0].material.asset, StringView()));
+    }
+}
+
 // 기록이 없으면 이름이 같은 것을 지킨다. 기록에 없는 슬롯은 따로 넣은 LOD의 것이라 쓰지 않는다.
 TEST(PlantSlotKeeping_WithoutARecord) {
     KeepBench bench;
@@ -178,22 +213,18 @@ TEST(PlantFingerprint_CoversTheContent) {
     REQUIRE(bone.name.TryAssign("Root"));
     REQUIRE(bench.draft.bones.TryPushBack(Move(bone)));
     CHECK(bench.IsChanged());
-}
-
-TEST(PlantFingerprint_CollisionStandsAlone) {
-    PrintBench bench;
-    CHECK(FingerprintPlantCapsules(bench.draft) == ContentHash());
+    bench.draft.bones[0].pose.translation.x = 3.0;
+    CHECK(bench.IsChanged());
+    bench.draft.bones[0].parent = 0;
+    CHECK(bench.IsChanged());
+    bench.draft.parts[0].slots[0] = 1;
+    CHECK(bench.IsChanged());
     PlantExportCapsule capsule;
     capsule.radius = 1.0f;
-    capsule.length = 2.0f;
     REQUIRE(bench.draft.capsules.TryPushBack(capsule));
     CHECK(bench.IsChanged());
-    const ContentHash one = FingerprintPlantCapsules(bench.draft);
-    CHECK(!(one == ContentHash()));
-    bench.draft.mesh.Positions()[0].x = 4.0f;
-    CHECK(FingerprintPlantCapsules(bench.draft) == one);
-    bench.draft.capsules[0].radius = 3.0f;
-    CHECK(!(FingerprintPlantCapsules(bench.draft) == one));
+    bench.draft.capsules[0].length = 2.0f;
+    CHECK(bench.IsChanged());
 }
 
 } // namespace rocks::test::plant_export_keeping

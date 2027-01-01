@@ -100,6 +100,9 @@ private:
             const PlantLeafMesh& leaf = input_.leafMeshes[mesh];
             attachments += leafCounts_[mesh] * leaf.attachmentCount;
             vertices += leafCounts_[mesh] * leaf.geometry.positions.Size();
+            if (IsExpanded() && leafCounts_[mesh] > 0 && leaf.geometry.indices.IsEmpty()) {
+                return Fail(PlantExportFault::EmptyLeafMesh, mesh, 0, ErrorCode::InvalidArgument);
+            }
         }
 
         if (IsExpanded()) {

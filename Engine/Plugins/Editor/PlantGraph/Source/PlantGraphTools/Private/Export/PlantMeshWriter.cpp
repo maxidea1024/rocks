@@ -89,6 +89,17 @@ Result<void> PlantMeshWriter::AddTrunk(const PlantBody& body, Span<const uint32>
         }
     }
 
+    // 가지는 정점을 나눠 쓰지 않으므로 변을 한 번에 모은다. 가지마다 모으면 굵은 줄기 때문에 커진
+    // 집합을 작은 가지마다 비우게 된다.
+    auto edges = CollectEdges(body.mesh.indices.View());
+    if (edges) {
+        edges = AddEdges(0);
+    }
+
+    if (!edges) {
+        return edges;
+    }
+
     for (const PlantTrunkPart& part : body.mesh.parts) {
         if (part.indexCount == 0) {
             continue;
@@ -100,15 +111,8 @@ Result<void> PlantMeshWriter::AddTrunk(const PlantBody& body, Span<const uint32>
         }
 
         const auto indices = body.mesh.indices.View().Slice(part.firstIndex, part.indexCount);
-        auto done = CollectEdges(indices);
-        if (done) {
-            done = AddEdges(0);
-        }
-        if (done) {
-            done = AddTriangles(indices, 0, group.Value());
-        }
-        if (!done) {
-            return done;
+        if (auto added = AddTriangles(indices, 0, group.Value()); !added) {
+            return added;
         }
     }
 

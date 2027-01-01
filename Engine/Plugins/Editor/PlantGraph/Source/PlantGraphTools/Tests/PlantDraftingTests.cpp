@@ -1,4 +1,5 @@
 // 내보낼 메시의 내용과 Export 노드의 시험이다(Docs/Design/Foliage 19.10절).
+#include "../Private/Export/PlantSlotList.h"
 #include "PlantBodyTestSupport.h"
 #include "PlantNodeTestSupport.h"
 
@@ -327,9 +328,67 @@ TEST(PlantDrafting_ReportsWhatDoesNotFit) {
     bench.body.mesh.indices.Clear();
     CHECK(bench.TryBuild().Error() == ErrorCode::InvalidArgument);
     CHECK(bench.problem.fault == PlantExportFault::EmptyTrunk);
-    for (uint8 fault = 1; fault <= static_cast<uint8>(PlantExportFault::TooManyBodies); ++fault) {
+    for (uint8 fault = 1; fault <= static_cast<uint8>(PlantExportFault::EmptyLeafMesh); ++fault) {
         CHECK(!PlantExportFaultMessage(static_cast<PlantExportFault>(fault)).IsEmpty());
     }
+}
+
+// 펼친 정점은 더하기 전에 센다. 삼각형이 없는 잎 메시는 쓸 때만 막는다.
+TEST(PlantDrafting_ChecksLeavesBeforeExpanding) {
+    DraftBench bench;
+    bench.settings.createAssembly = false;
+    bench.AddMesh(TriangleLeaf("Empty"));
+    bench.leafMeshes[0].geometry.indices.Clear();
+    bench.AddMesh(TriangleLeaf("Big"));
+    PlantLeafGeometry& big = bench.leafMeshes[1].geometry;
+    REQUIRE(big.positions.TryResize(PlantExportDraft::MaxVertices / 4));
+    for (uint32 leaf = 0; leaf < 4; ++leaf) {
+        bench.AddLeaf(1);
+    }
+
+    CHECK(bench.TryBuild().Error() == ErrorCode::CapacityExceeded);
+    CHECK(bench.problem.fault == PlantExportFault::TooManyVertices);
+    CHECK(bench.problem.count == PlantExportDraft::MaxVertices + bench.body.mesh.vertices.Size());
+
+    bench.foliage.leaves.Clear();
+    bench.AddLeaf(0, 0.0f);
+    bench.Build();
+    bench.AddLeaf(0);
+    CHECK(bench.TryBuild().Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.problem.fault == PlantExportFault::EmptyLeafMesh && bench.problem.count == 0);
+    bench.settings.createAssembly = true;
+    bench.Build();
+}
+
+TEST(PlantSlotList_StopsAtTheLimit) {
+    Array<PlantExportSlot> slots(TestAllocator());
+    while (slots.Size() < PlantExportDraft::MaxSlots) {
+        CHECK(slots.TryPushBack(PlantExportSlot(TestAllocator())));
+    }
+
+    SoftObjectRef<MaterialBase> bark(TestAllocator());
+    REQUIRE(bark.TryAssign(AssetId{Guid{2, 1}}, StringView()));
+    REQUIRE(slots[7].material.TryAssign(bark));
+    PlantSlotList list(slots);
+    const SoftObjectRef<MaterialBase> none(TestAllocator());
+    CHECK(list.Add(none, "Leaf").Error() == ErrorCode::CapacityExceeded);
+    // 이미 있는 머티리얼은 자리가 더 들지 않는다.
+    CHECK(list.Add(bark, "Leaf").Value() == 7);
+    CHECK(slots.Size() == PlantExportDraft::MaxSlots);
+}
+
+TEST(PlantDrafting_ReportsTooManyBones) {
+    DraftBench bench;
+    PlantSkeleton pole(TestAllocator());
+    BuildPole(pole, PlantBones::MaxBones + 1, 10.0f);
+    KeepSectionsWhole(pole);
+    bench.body = PlantBody(TestAllocator());
+    REQUIRE(BuildPlantBody(PlainSettings(), pole, nullptr, bench.body));
+    PlantSkeletonFault fault = PlantSkeletonFault::None;
+    REQUIRE(bench.tree.Build(bench.body.skeleton, fault));
+    bench.settings.exportFoliage = false;
+    CHECK(bench.TryBuild().Error() == ErrorCode::CapacityExceeded);
+    CHECK(bench.problem.fault == PlantExportFault::TooManyBones);
 }
 
 // 물리 에셋이 받는 수보다 많은 본에 캡슐이 들면 실패한다. 정적 메시는 그렇지 않다.

@@ -32,6 +32,7 @@ struct PlantDraftInput {
 struct PlantDraftProblem {
     PlantExportFault fault = PlantExportFault::None;
     // 넘친 것의 수와 한도다. TooManyBones의 수는 한도보다 하나 많은 것까지만 센다.
+    // EmptyLeafMesh면 수가 아니라 잎 메시의 번호다.
     usize count = 0;
     usize limit = 0;
 };
