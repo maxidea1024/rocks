@@ -9,6 +9,10 @@
 #include "FoliageTerrainTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -18,8 +22,8 @@ namespace {
 
 using namespace rocks::test::foliage_spawn_job;
 
-// 가상의 에셋이다. 요청은 다음 Settle에 실패로 끝난다.
-constexpr uint64 MissingMaterial = 0x7f58;
+constexpr uint64 PlateMaterial = 0x7f58;
+constexpr uint64 IceMaterial = 0x7f5b;
 constexpr uint64 FirstFloor = 0x7f59;
 constexpr uint64 SecondFloor = 0x7f5a;
 constexpr double FloorScale = 15.0;
@@ -34,6 +38,26 @@ bool WaitsForGround(FoliageSpawnJob& job) noexcept {
     }
 
     return true;
+}
+
+// 머티리얼과 물리 재질을 하나씩 더한다. 아무도 쥐지 않아, 가리킨 컴포넌트가 처음 읽는다.
+bool AddMaterials(PlantAssets& plants, Span<MemoryBulkSource>) noexcept {
+    ObjectRegistry& registry = *plants.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    auto painted =
+        NewPackage(registry, access, asset_test::FixedId(PlateMaterial), PackageKind::Cooked);
+    auto icy = NewPackage(registry, access, asset_test::FixedId(IceMaterial), PackageKind::Cooked);
+    if (!painted || !icy) {
+        return false;
+    }
+
+    const ObjectHandle material = asset_test::Make<Material>(
+        registry, GeneratedType<Material>::Id(), painted.Value().Handle(), "");
+    const ObjectHandle ice = asset_test::Make<PhysicalMaterial>(
+        registry, GeneratedType<PhysicalMaterial>::Id(), icy.Value().Handle(), "");
+    return !material.IsNull() && !ice.IsNull() &&
+           plants.cooked.Add(Move(painted.Value()), PlateMaterial) &&
+           plants.cooked.Add(Move(icy.Value()), IceMaterial);
 }
 
 // x가 0보다 작은 쪽이 검고 나머지가 빨간 400 cm 바닥 둘이다. 얇은 충돌 상자가 있다.
@@ -72,7 +96,9 @@ ObjectHandle AddSolidFloor(JobBench& rig, double z) noexcept {
     auto added = world.AddComponent<StaticMeshComponent>(rig.bench.surface.AddActor());
     CHECK(added && world.With<StaticMeshComponent>(
                        added.Value(), [z](StaticMeshComponent& floor) noexcept -> Result<void> {
-                           auto set = floor.SetStaticMesh(MeshRef(FirstFloor));
+                           // 컴포넌트의 기본은 움직이는 물체라 땅으로 보지 않는다.
+                           auto set = floor.SetCollisionProfileName("BlockAll");
+                           set = set ? floor.SetStaticMesh(MeshRef(FirstFloor)) : Move(set);
                            return set ? floor.SetRelativeTransform(
                                             Transform(Quatd::Identity(), Vec3d(0.0, 0.0, z),
                                                       Vec3d(FloorScale, FloorScale, 1.0)))
@@ -90,13 +116,13 @@ void FillRedGrass(FoliageTypeStaticMesh& type) noexcept {
 
 // 재질을 처음 읽는 컴포넌트에는 아직 충돌이 없다. 그사이 심으면 광선이 바위를 지나간다.
 TEST(FoliageTools_SpawningWaitsForTheMaterials) {
-    JobBench rig;
+    JobBench rig(&FillGrass, &AddMaterials);
     World& world = rig.Current();
     REQUIRE(rig.Respawn().added > 50);
     SoftObjectRef<MaterialBase> material(FoliageAllocator());
     SoftObjectRef<Object> ice(FoliageAllocator());
-    REQUIRE(material.TryAssign(asset_test::FixedId(MissingMaterial), StringView()) &&
-            ice.TryAssign(asset_test::FixedId(MissingMaterial), StringView()));
+    REQUIRE(material.TryAssign(asset_test::FixedId(PlateMaterial), StringView()) &&
+            ice.TryAssign(asset_test::FixedId(IceMaterial), StringView()));
     REQUIRE(world.With<ProceduralMeshComponent>(
         rig.plate, [&material](ProceduralMeshComponent& plate) noexcept {
             return plate.SetMaterial(0, material);

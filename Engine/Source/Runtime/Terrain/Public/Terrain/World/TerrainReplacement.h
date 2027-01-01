@@ -14,7 +14,8 @@ namespace rocks {
 //
 // 에디터 데이터 빌드에만 있다.
 struct TerrainReplacement {
-    // 지워진 지형이다. 이미 찾을 수 없다.
+    // 지우는 지형이다. Actor를 지우기로 했을 뿐이라, World의 다음 Tick까지는 FindInfo가 아직 찾을
+    // 수 있다.
     Guid oldTerrain{};
     // 대신하는 지형이다. component가 모두 놓여 있다.
     Guid newTerrain{};

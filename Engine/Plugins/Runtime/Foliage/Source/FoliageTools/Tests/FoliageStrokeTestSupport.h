@@ -117,6 +117,7 @@ struct StrokeBench {
         request.id = type.asset;
         auto held = surface.plants.cooked.manager->RequestAsset(request);
         REQUIRE(held && surface.rig.Settle());
+        heldType.Emplace(Move(held.Value()));
         grass = Capture(edit);
         REQUIRE(grass);
     }
@@ -213,6 +214,8 @@ struct StrokeBench {
     SurfaceBench surface;
     FoliageInstanceSearch search;
     SoftObjectRef<FoliageType> type;
+    // 놓은 것이 없는 동안에도 에셋을 메모리에 붙든다.
+    Optional<LoadTicket> heldType;
     RecordingSink sink;
     Optional<FoliagePaintType> grass;
     // 만든 편집하는 판의 수다.

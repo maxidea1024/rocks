@@ -299,7 +299,7 @@ public abstract class TestsModule : ModuleRules
         ["PlantGraphTools"] = ["Ai", "AssetTestFixtures", "ConfigTestFixtures", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "World"],
         // The foliage tool tests build on the display bench of the Foliage tests, which runs a game with cooked assets (Ai to Gameplay).
         ["FoliageTools"] = ["Ai", "AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "LevelAssets", "LevelAssetsEditor",
-            "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "ProductCookProcessors", "TargetProfiles"],
+            "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "PhysicsAssets", "ProductCookProcessors", "TargetProfiles"],
         // The editor tests of foliage paint with the stroke benches of the FoliageTools tests and open levels with the EditorBackend session test
         // support.
         ["FoliageEditor"] = ["Ai", "AssetDatabase", "AssetTestFixtures", "Collision", "Config", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay",

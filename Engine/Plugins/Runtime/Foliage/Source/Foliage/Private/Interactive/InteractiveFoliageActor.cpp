@@ -25,6 +25,8 @@ namespace {
 
 // 메시 경계 구의 반지름에 곱한다(UE SetupCollisionCylinder).
 constexpr double CapsuleRadiusShare = 0.7;
+// 게임 World에서 깨어나면 FeelOnlyMovers가 응답을 줄인다.
+constexpr StringView CapsuleProfile = "OverlapAllDynamic";
 constexpr int32 MaxBendDataIndex = 32;
 
 // 수직 원기둥 하나다(cm).
@@ -57,6 +59,30 @@ bool FindToucherCylinder(World& world, ObjectHandle actor, FoliageCylinder& cyli
                .IsOk();
 }
 
+// 레벨의 볼륨과 trigger는 WorldStatic이거나 WorldDynamic이다. 그 안에 있는 식생이 내내 휘어 있지
+// 않게, 스스로 움직이는 것만 느낀다. 사람이 고른 충돌은 그대로 둔다.
+Result<void> FeelOnlyMovers(CapsuleComponent& shape) noexcept {
+    if (!EqualsIgnoringAsciiCase(shape.CollisionProfileName(), CapsuleProfile)) {
+        return Result<void>::Success();
+    }
+
+    if (auto ignored = shape.SetCollisionResponseToAllChannels(CollisionResponse::Ignore);
+        !ignored) {
+        return ignored;
+    }
+
+    for (const CollisionChannel channel :
+         {CollisionChannel::Pawn, CollisionChannel::PhysicsBody, CollisionChannel::Vehicle,
+          CollisionChannel::Destructible}) {
+        if (auto felt = shape.SetCollisionResponseToChannel(channel, CollisionResponse::Overlap);
+            !felt) {
+            return felt;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 InteractiveFoliageActor::InteractiveFoliageActor(Allocator& allocator) noexcept
@@ -82,25 +108,8 @@ InteractiveFoliageActor::InitSubobjectDefaults(SubobjectDefaultsContext& context
                 return sized;
             }
 
-            if (auto profile = shape.SetCollisionProfileName("OverlapAllDynamic"); !profile) {
+            if (auto profile = shape.SetCollisionProfileName(CapsuleProfile); !profile) {
                 return profile;
-            }
-
-            // 레벨의 볼륨과 trigger는 WorldStatic이거나 WorldDynamic이다. 그 안에 있는 식생이 내내
-            // 휘어 있지 않게, 스스로 움직이는 것만 느낀다.
-            if (auto ignored = shape.SetCollisionResponseToAllChannels(CollisionResponse::Ignore);
-                !ignored) {
-                return ignored;
-            }
-
-            for (const CollisionChannel channel :
-                 {CollisionChannel::Pawn, CollisionChannel::PhysicsBody, CollisionChannel::Vehicle,
-                  CollisionChannel::Destructible}) {
-                if (auto felt =
-                        shape.SetCollisionResponseToChannel(channel, CollisionResponse::Overlap);
-                    !felt) {
-                    return felt;
-                }
             }
 
             shape.SetGenerateOverlapEvents(true);
@@ -161,6 +170,17 @@ void InteractiveFoliageActor::FitCapsule(const StaticMeshComponent& mesh) noexce
                      "The capsule of interactive foliage was not fitted to its mesh: {Error}",
                      ErrorCodeName(fitted.Error()));
     }
+}
+
+Result<void> InteractiveFoliageActor::OnAwake() noexcept {
+    if (auto awakened = StaticMeshActor::OnAwake(); !awakened) {
+        return awakened;
+    }
+
+    // 채널의 응답은 World의 충돌 표가 있어야 바꿀 수 있어 선언 컴포넌트의 기본값으로 둘 수 없다.
+    return capsule.Handle().IsNull()
+               ? Result<void>::Success()
+               : GetWorld().With<CapsuleComponent>(capsule.Handle(), &FeelOnlyMovers);
 }
 
 void InteractiveFoliageActor::OnStart() noexcept {
