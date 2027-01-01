@@ -65,7 +65,7 @@ Result<void> TransactionHistory::CollectOpenObjects(Array<ObjectHandle>& out) co
         return Result<void>::Success();
     }
 
-    for (const UniquePtr<TransactionStep>& step : transactions_[transactions_.Size() - 1]->steps_) {
+    for (const TransactionStepLink& step : transactions_[transactions_.Size() - 1]->steps_) {
         for (const UniquePtr<TransactionTarget>& target : step->targets) {
             bool isConfirmed = false;
             for (const TransactionField& field : target->fields) {
