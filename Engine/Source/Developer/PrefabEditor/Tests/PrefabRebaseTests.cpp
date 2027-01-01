@@ -116,9 +116,10 @@ bool StartWrapped(EditorSide& side, MissingSupply& supply, uint64 salt) noexcept
     side.source.types = &scene.env.types;
     side.source.allocator = &scene.env.allocator;
     supply.inner = MakePrefabPlacementArchetypes(side.source);
-    auto bound =
-        PrefabLevelPlacements::Create(scene.env.allocator, *side.prefabs,
-                                      PrefabPlacementArchetypes{&MissingSupply::Resolve, &supply});
+    PrefabPlacementArchetypes archetypes;
+    archetypes.resolve = &MissingSupply::Resolve;
+    archetypes.user = &supply;
+    auto bound = PrefabLevelPlacements::Create(scene.env.allocator, *side.prefabs, archetypes);
     if (!bound) {
         return false;
     }
