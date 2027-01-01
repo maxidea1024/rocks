@@ -25,6 +25,9 @@ struct NetMetricsSettings {
     uint32 intervalMs = NetMetricsDefaultIntervalMs;
     // 묶음마다 JSON 한 줄을 붙이는 파일이다. 비면 로그에만 쓴다.
     StringView filePath{};
+    // 월드의 레벨 명단을 두는 파일이다(net.levels.file, 7.58절). 간격이 0이어도 쓴다. 비면 쓰지
+    // 않는다.
+    StringView levelsPath{};
     // statsd를 받는 곳이다. "IP:port"만 된다. 비면 보내지 않는다.
     StringView statsd{};
     // statsd 이름의 앞이다. NetMetricsMaxPrefixBytes까지다. 비면 "rocks.<기계 이름>.<port>"다.
@@ -33,7 +36,8 @@ struct NetMetricsSettings {
     uint32 stopTimeoutMs = NetMetricsWriter::DefaultStopMs;
 };
 
-// net.metrics.*의 지금 값이다. 게임 스레드에서 부른다. 글은 다음 설정 적용까지 유효하다.
+// net.metrics.*와 net.levels.file의 지금 값이다. 게임 스레드에서 부른다. 글은 다음 설정 적용까지
+// 유효하다.
 ROCKS_NETDIAGNOSTICS_API NetMetricsSettings NetMetricsSetting() noexcept;
 
 struct NetMetricsDesc {
@@ -83,8 +87,8 @@ public:
     NetMetrics(const NetMetrics&) = delete;
     NetMetrics& operator=(const NetMetrics&) = delete;
 
-    // 지금부터 모은다. statsd의 주소가 틀렸으면 오류를 남기고 그것 없이 돈다. 오류: 이미 켰으면
-    // Busy, NetMetricsWriter::TryStart의 것.
+    // 지금부터 모은다. statsd의 주소가 틀렸거나 명단과 지표의 파일이 같으면 오류를 남기고 그것 없이
+    // 돈다. 오류: 이미 켰으면 Busy, NetMetricsWriter::TryStart의 것.
     Result<void> TryStart(NetEndpoint& endpoint, const NetMetricsDesc& desc) noexcept;
 
     bool IsStarted() const noexcept {
@@ -99,6 +103,11 @@ public:
 
     // tick마다 부른다. 간격이 지났으면 묶음을 넘긴다.
     void Update(const NetMetricsState& state) noexcept;
+
+    // 레벨 명단의 파일을 쓰는지다.
+    bool WritesLevels() const noexcept;
+    // 명단의 파일을 바꾸게 한다(NetMetricsWriter::PostLevels). WritesLevels일 때만 부른다.
+    void PostLevels(UniquePtr<NetMetricsDocument>&& levels) noexcept;
 
     // 마지막 묶음을 내보내고 끝낸다. NetMetricsSettings::stopTimeoutMs까지 기다린다. 켜지 않았으면
     // 아무것도 하지 않는다.

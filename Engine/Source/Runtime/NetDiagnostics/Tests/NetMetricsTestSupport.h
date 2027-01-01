@@ -5,6 +5,7 @@
 #include <Core/FileRead.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
@@ -111,10 +112,14 @@ public:
         {
             platform::LockGuard guard(mutex_);
             ++opens_;
+            lastOpened_.Clear();
+            (void)lastOpened_.TryAppend(StringView(path, bytes));
             changed_.NotifyAll();
-            while (isShut_) {
+            while (isShut_ && passes_ == 0) {
                 (void)changed_.Wait(mutex_);
             }
+
+            passes_ -= isShut_ ? 1 : 0;
 
             if (failures_ != 0) {
                 --failures_;
@@ -147,6 +152,23 @@ public:
         return physical_.Stat(path, bytes, info);
     }
 
+    platform::FileStatus Replace(const char* from, usize fromBytes, const char* to,
+                                 usize toBytes) noexcept override {
+        {
+            platform::LockGuard guard(mutex_);
+            if (replaceFailures_ != 0) {
+                --replaceFailures_;
+                return {platform::FileCode::Busy, 32};
+            }
+        }
+
+        const platform::FileStatus replaced = physical_.Replace(from, fromBytes, to, toBytes);
+        platform::LockGuard guard(mutex_);
+        ++replaces_;
+        changed_.NotifyAll();
+        return replaced;
+    }
+
     platform::FileStatus MakeDirectory(const char* path, usize bytes) noexcept override {
         return physical_.MakeDirectory(path, bytes);
     }
@@ -154,6 +176,19 @@ public:
     void Shut() noexcept {
         platform::LockGuard guard(mutex_);
         isShut_ = true;
+    }
+
+    // 닫아 둔 채로 여는 것 하나만 지나가게 한다.
+    void PassOne() noexcept {
+        platform::LockGuard guard(mutex_);
+        ++passes_;
+        changed_.NotifyAll();
+    }
+
+    // 마지막으로 열려고 한 경로가 begin으로 시작하는지다.
+    bool HasOpened(StringView begin) noexcept {
+        platform::LockGuard guard(mutex_);
+        return lastOpened_.View().StartsWith(begin);
     }
 
     void Release() noexcept {
@@ -168,6 +203,20 @@ public:
         failures_ = count;
     }
 
+    // 다음 바꿔 놓기 count번이 실패한다.
+    void FailReplaces(uint32 count) noexcept {
+        platform::LockGuard guard(mutex_);
+        replaceFailures_ = count;
+    }
+
+    // 파일을 모두 count번 바꿔 놓을 때까지 기다린다.
+    void WaitForReplaces(uint32 count) noexcept {
+        platform::LockGuard guard(mutex_);
+        while (replaces_ < count) {
+            (void)changed_.Wait(mutex_);
+        }
+    }
+
     // 다음 쓰기 하나가 반만 쓰고 실패한다.
     void BreakWrite() noexcept {
         platform::LockGuard guard(mutex_);
@@ -180,6 +229,12 @@ public:
         while (opens_ < count) {
             (void)changed_.Wait(mutex_);
         }
+    }
+
+    // 지금까지 여는 자리에 온 수다.
+    uint32 Opens() noexcept {
+        platform::LockGuard guard(mutex_);
+        return opens_;
     }
 
     // 파일을 모두 count번 닫을 때까지 기다린다.
@@ -215,6 +270,10 @@ private:
             return inner->Size(bytes);
         }
 
+        platform::FileStatus Flush() noexcept override {
+            return inner->Flush();
+        }
+
         platform::FileStatus Close() noexcept override {
             const platform::FileStatus closed = inner->Close();
             owner->NoteClosed();
@@ -246,9 +305,13 @@ private:
     platform::Mutex mutex_;
     platform::ConditionVariable changed_;
     Handle handle_;
+    StringBuilder<> lastOpened_ ROCKS_GUARDED_BY(mutex_){NetAllocator()};
     uint32 opens_ ROCKS_GUARDED_BY(mutex_) = 0;
+    uint32 passes_ ROCKS_GUARDED_BY(mutex_) = 0;
     uint32 closes_ ROCKS_GUARDED_BY(mutex_) = 0;
     uint32 failures_ ROCKS_GUARDED_BY(mutex_) = 0;
+    uint32 replaces_ ROCKS_GUARDED_BY(mutex_) = 0;
+    uint32 replaceFailures_ ROCKS_GUARDED_BY(mutex_) = 0;
     bool isShut_ ROCKS_GUARDED_BY(mutex_) = false;
     bool breaksWrite_ ROCKS_GUARDED_BY(mutex_) = false;
 };

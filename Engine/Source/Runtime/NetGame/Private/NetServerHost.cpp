@@ -4,6 +4,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetJoinOptions.h"
+#include "NetLevelsDocument.h"
 #include "NetRosterText.h"
 #include "NetSchemaCompare.h"
 
@@ -103,6 +104,9 @@ Result<PlayerJoinInfo> MakeJoinInfo(NetSessionPlayer& player, bool masksAddresse
     info.developer = (player.AuthFlags() & NetAuthDeveloper) != 0;
     return Made::Success(info);
 }
+
+// 레벨 명단을 다시 쓰는 가장 짧은 간격이다. 봇은 1초마다 읽는다.
+constexpr uint32 LevelsIntervalMs = 250;
 
 constexpr StringView BuildConfiguration = ROCKS_BUILD_RELEASE != 0       ? "Release"
                                           : ROCKS_BUILD_DEVELOPMENT != 0 ? "Development"
@@ -720,6 +724,31 @@ void NetServerHost::Send() noexcept {
     const AllocationStats after = CountAllocations();
     AddAllocations(before, after);
     RecordStages(after);
+    PostLevels();
+}
+
+void NetServerHost::PostLevels() noexcept {
+    if (!replication_ || !metrics_.WritesLevels() || !replication_->HaveLevelsChanged()) {
+        return;
+    }
+
+    // 레벨을 줄지어 올리는 동안 tick마다 명단을 복사하지 않는다.
+    const uint64 nowNs = session_.Endpoint().NowNs();
+    if (levelsSequence_ != 0 && nowNs - levelsPostedNs_ < NetMsToNs(LevelsIntervalMs)) {
+        return;
+    }
+
+    auto made = UniquePtr<NetLevelsDocument>::TryMake(NetAllocator());
+    if (!made || !replication_->TryListLevels(made.Value()->roster)) {
+        return; // 다음 tick에 다시 한다
+    }
+
+    NetLevelRoster& roster = made.Value()->roster;
+    roster.run = session_.Instance();
+    roster.worldNumber = session_.WorldNumber();
+    roster.sequence = ++levelsSequence_;
+    levelsPostedNs_ = nowNs;
+    metrics_.PostLevels(Move(made.Value()));
 }
 
 void NetServerHost::SendOnce() noexcept {
