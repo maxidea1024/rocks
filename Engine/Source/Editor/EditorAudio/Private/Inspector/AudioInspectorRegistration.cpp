@@ -25,6 +25,7 @@
 #include <Localization/Loc.h>
 #include <Platform/Clock.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Lists/ListView.h>
 
 namespace rocks::editor {
 

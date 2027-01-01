@@ -27,7 +27,7 @@ public static partial class PolicyChecks
         foreach (string path in NativeSources(root, OwnedSourceRoots))
         {
             string relative = Relative(root, path);
-            string code = WithoutComments(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutComments(PolicySources.ReadText(path));
             foreach (Match match in ErrorDirective.Matches(code))
             {
                 if (Hangul.IsMatch(match.Groups["text"].Value))

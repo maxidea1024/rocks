@@ -75,3 +75,4 @@
 | 75 | 2026-12-31 | 3.15절 BD68: `DisabledPluginImporters`는 임포터의 타입을 보지 않는다. 끈 플러그인의 타입이 세션에 등록돼 있지 않으면 묶음 전체가 빠져 플러그인의 이름을 알리지 못했다(`UnrealExchangeCommand_PluginDisabled`가 찾음). 71–74는 BS15c와 BS15d의 것이다 |
 | 76 | 2026-12-31 | 3.3절: 모든 타깃을 플랫폼과 구성마다 계획해 보는 정책 `target-reach`. Sandbox의 창 글자 입력 self-test는 `SandboxSource`에만 둠 |
 | 77 | 2027-01-01 | 3.8절 BS8d7: 하니스는 시험 타깃이 만드는 프로그램의 시험만 등록한다. `EditorTests`의 `/t:Test`가 만들지 않는 Launch 시험 프로그램을 찾다가 실패했다 |
+| 78 | 2027-01-01 | 3.8절 BS8d8: 상수 초기값에 담은 다른 모듈의 생성 함수 주소(`&GeneratedType<X>::Schema` 등)를 정책 `modular-constant-address`가 찾는다 |
