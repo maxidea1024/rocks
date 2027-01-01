@@ -106,6 +106,26 @@ void CodeView::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept {
     }
 }
 
+void CodeView::OnTextInputOwnerChanged(uint32 user, bool allowed) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    if (!allowed) {
+        // 초점을 잃을 때처럼 만들던 글자를 확정하고 끈다. 초점은 그대로다.
+        if (auto service = Move(textInput_)) {
+            service->Deactivate(*this);
+        }
+
+        EndComposition();
+        return;
+    }
+
+    if (!textInput_) {
+        ActivateTextInput();
+    }
+}
+
 KeyReply CodeView::OnKeyEvent(const KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
     if (!focused_ || focusUser_ != key.user || !labels_) {

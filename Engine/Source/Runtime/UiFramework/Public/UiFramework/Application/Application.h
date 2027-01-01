@@ -128,6 +128,17 @@ public:
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
     // 마커 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
     Result<void> SetTextInputService(SharedPtr<TextInputService> service) noexcept;
+    // 텍스트 입력을 user가 독점하게 한다. 빈 값이면 독점을 끝낸다(처음 상태 — 마지막에 초점을 받은
+    // 편집 요소가 켠다). 사용자마다 초점이 있지만 IME는 창에 하나라, 한 사용자가 화면을 덮고 입력을
+    // 모두 받는 동안 다른 사용자의 초점이 IME를 가져가지 못하게 한다(Docs/Design/UiToolkit 19.2절).
+    // 초점을 쥔 요소에 Element::OnTextInputOwnerChanged로 알린다. 잃는 쪽이 먼저 조합을 확정하고,
+    // 그다음 얻는 쪽이 켠다. 초점은 바꾸지 않는다. 오류: 초점 알림 안에서 부르면 Busy, 할당 실패.
+    //
+    // 사용 예(게임 화면을 덮는 콘솔):
+    //   REQUIRE(app.SetTextInputOwner(consoleUser));
+    //   ... 콘솔이 열린 동안 ...
+    //   (void)app.SetTextInputOwner({});
+    Result<void> SetTextInputOwner(Optional<uint32> user) noexcept;
     // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 초점 요소가 맡으면
     // (Element::OnTextInputRecord) 서비스를 부르지 않는다. 서비스가 없으면 false다.
     bool ProcessTextInput(uint32 record) noexcept;
@@ -500,6 +511,15 @@ public:
     // 패드 누름을 취소로 끝낸다(끊김·UI 밖으로 넘김 — 뗌을 보내면 버튼이 눌린다). 화면 입력
     // 경로(ScreenInputRouter)가 UI 입력을 끌 때도 부른다.
     void CancelGamepadKeys(uint32 user) noexcept;
+    // user의 입력이 잠시 끊긴다(다른 사용자가 화면을 덮고 입력을 모두 받기 시작함). 초점 경로의
+    // 키와 패드 누름을 취소로 끝내고, hover와 툴팁, 포인터 자리, 눌린 수정키를 잊는다. 뗌이 이
+    // 사용자에게 오지 않기 때문이다. 초점은 그대로 둔다. 포인터 capture는 CancelPointers로 따로
+    // 푼다.
+    //
+    // 사용 예:
+    //   app.CancelPointers(PointerSource::Mouse);
+    //   app.SuspendUserInput(playerUser);
+    void SuspendUserInput(uint32 user) noexcept;
     // 보내지 않고 패드 상태만 기억한다(UI가 이 입력을 받지 않을 때 — 다음 누름·뗌 판정이 맞게).
     void SyncGamepadState(uint32 user, uint32 index, const input::GamepadSnapshot& pad) noexcept;
     Result<bool> RouteKey(uint32 userId, const input::InputEvent& event) noexcept;

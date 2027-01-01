@@ -16,6 +16,9 @@ constexpr LogCategory LogGameViewportUi{"UiWorld"};
 // 어느 플레이어에게도 가지 않은 패드 상태·창 사건을 UI에 알릴 때의 사용자 번호다(플레이어 번호는
 // 0부터 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
 constexpr uint32 GameViewportUnroutedUser = NumericLimits<uint32>::Max();
+// 덮는 입력 층의 UI 사용자 번호다. 플레이어 번호와 겹치지 않아 게임이 플레이어의 focus를 바꿔도
+// 층은 그대로다.
+constexpr uint32 GameViewportOverlayUser = GameViewportUnroutedUser - 1;
 
 // 창 대상의 clear 색이다(장면 위 Load라 쓰이지 않는다 — 계약상 값만 둔다).
 constexpr LinearColor GameViewportUnusedClear{0.0f, 0.0f, 0.0f, 1.0f};
@@ -100,10 +103,12 @@ GameViewportUi::~GameViewportUi() noexcept {
         input->OnViewportDestroyed();
     }
 
+    overlayActive_ = false;
     ReleaseCapture();
     DetachRenderer();
     app_.SetRoot({});
     entries_.Clear();
+    overlay_ = {};
     fullScreen_ = {};
     players_ = {};
     root_ = {};
@@ -118,10 +123,12 @@ Result<void> GameViewportUi::Create() noexcept {
     auto root = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto players = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
     auto fullScreen = SharedPtr<ui::AnchorCanvas>::TryMake(allocator_, allocator_);
-    if (!root || !players || !fullScreen) {
-        return Result<void>::Failure(!root      ? root.Error()
-                                     : !players ? players.Error()
-                                                : fullScreen.Error());
+    auto overlay = SharedPtr<ui::AnchorCanvas>::TryMake(allocator_, allocator_);
+    if (!root || !players || !fullScreen || !overlay) {
+        return Result<void>::Failure(!root         ? root.Error()
+                                     : !players    ? players.Error()
+                                     : !fullScreen ? fullScreen.Error()
+                                                   : overlay.Error());
     }
 
     // 층 묶음 자신은 맞지 않고 자식만 맞는다. 위 층의 빈 자리가 아래 층 Widget의 포인터를 가리지
@@ -129,6 +136,7 @@ Result<void> GameViewportUi::Create() noexcept {
     root.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
     players.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
     fullScreen.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
+    overlay.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
     if (auto added = root.Value()->TryAddSlot(players.Value(), PlayerLayersZOrder); !added) {
         return added;
     }
@@ -137,9 +145,14 @@ Result<void> GameViewportUi::Create() noexcept {
         return added;
     }
 
+    if (auto added = root.Value()->TryAddSlot(overlay.Value(), OverlayLayerZOrder); !added) {
+        return added;
+    }
+
     root_ = Move(root.Value());
     players_ = Move(players.Value());
     fullScreen_ = Move(fullScreen.Value());
+    overlay_ = Move(overlay.Value());
     app_.SetRoot(root_);
     // 첫 상태의 잠금(LockAlways 등)을 건다.
     SyncWindow();
@@ -174,17 +187,31 @@ void GameViewportUi::SetWindowFocused(bool focused, bool captureAllowed) noexcep
 
     const bool regained = !windowFocused_;
     windowFocused_ = true;
-    const bool permanent = ui::IsPermanentCapture(state_.captureMode);
-    // 크기가 정해지기 전이면 기준점이 없다(UE 마우스 경로도 GetSizeXY() != 0을 본다).
-    const bool sized = width_ != 0 && height_ != 0;
-    if (regained && captureAllowed && permanent && sized && !state_.ignoreInput && !captured_) {
-        // UE OnFocusReceived는 viewport 가운데에서 capture한다(AcquireFocusAndCapture(Size / 2)).
-        BeginCapture(ViewportCenter(), PressCaptureIsRelative());
+    // 창 focus를 잃으면 UI focus도 모두 비워진다. 글자의 첫 IME 기록은 키 사건보다 먼저 지금 켜진
+    // 편집 칸으로 가므로 여기서 되돌린다.
+    if (overlayActive_) {
+        RestoreOverlayFocus();
+    }
+
+    if (regained && captureAllowed && ResumePermanentCapture()) {
         return;
     }
 
     // focus가 있으면 커서는 PC 값을 따른다(GetCursor).
     SyncWindow();
+}
+
+bool GameViewportUi::ResumePermanentCapture() noexcept {
+    // 크기가 정해지기 전이면 기준점이 없다(UE 마우스 경로도 GetSizeXY() != 0을 본다).
+    const bool sized = width_ != 0 && height_ != 0;
+    if (overlayActive_ || captured_ || !windowFocused_ || !sized || state_.ignoreInput ||
+        !ui::IsPermanentCapture(state_.captureMode)) {
+        return false;
+    }
+
+    // UE OnFocusReceived는 viewport 가운데에서 capture한다(AcquireFocusAndCapture(Size / 2)).
+    BeginCapture(ViewportCenter(), PressCaptureIsRelative());
+    return true;
 }
 
 void GameViewportUi::LoseWindowFocus() noexcept {
@@ -382,7 +409,7 @@ void GameViewportUi::RemoveTouchControls(ObjectHandle player) noexcept {
 
 bool GameViewportUi::BlocksGameInput(ObjectHandle player) const noexcept {
     const PlayerEntry* entry = FindPlayer(player);
-    return state_.ignoreInput ||
+    return overlayActive_ || state_.ignoreInput ||
            (entry != nullptr && entry->router != nullptr && entry->router->BlocksGameInput());
 }
 
@@ -402,6 +429,231 @@ Result<uint32> GameViewportUi::PlayerUser(ObjectHandle player) const noexcept {
 
 const SharedPtr<ui::AnchorCanvas>& GameViewportUi::FullScreenLayer() const noexcept {
     return fullScreen_;
+}
+
+const SharedPtr<ui::AnchorCanvas>& GameViewportUi::OverlayLayer() const noexcept {
+    return overlay_;
+}
+
+Result<void> GameViewportUi::BeginOverlayInput(const SharedPtr<ui::Element>& layer,
+                                               const SharedPtr<ui::Element>& focus) noexcept {
+    if (!root_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (overlayActive_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!layer || !focus || !layer->IsWithin(*root_) || !focus->IsWithin(*layer)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 여기부터의 알림(조합 확정, hover, focus)이 게임 코드를 부를 수 있다. 그 안에서 보아도 이미
+    // 열린 것이다.
+    overlayInput_ = layer;
+    overlayFocus_ = focus;
+    overlayActive_ = true;
+    overlayBeginning_ = true;
+    overlayEndPending_ = false;
+    overlayFocusWarned_ = false;
+    // 플레이어의 편집 칸이 조합하던 글자를 확정한다. 팝업이 닫히며 focus를 받는 칸도 IME를 켜지
+    // 못하게 가장 먼저 한다.
+    if (auto owned = app_.SetTextInputOwner(GameViewportOverlayUser); !owned) {
+        // 아직 바꾼 것이 없다.
+        overlayActive_ = false;
+        overlayBeginning_ = false;
+        overlayInput_ = {};
+        overlayFocus_ = {};
+        return owned;
+    }
+
+    app_.DismissPopups();
+    app_.CancelAllPointers();
+    LeaveWorldPointers(false);
+    // 알림이 플레이어를 지울 수 있어 매번 다시 본다.
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        app_.SuspendUserInput(entries_[index].user);
+    }
+
+    captured_ = false;
+    auto focused = app_.SetFocus(GameViewportOverlayUser, focus);
+    overlayBeginning_ = false;
+    if (!focused) {
+        overlayEndPending_ = false;
+        EndOverlayInput();
+        return focused;
+    }
+
+    overlayBegan_ = true;
+    SyncWindow();
+    return Result<void>::Success();
+}
+
+void GameViewportUi::EndOverlayInput() noexcept {
+    if (!overlayActive_) {
+        return;
+    }
+
+    if (overlayBeginning_) {
+        overlayEndPending_ = true;
+        return;
+    }
+
+    // 층이 연 팝업을 닫으면 focus가 층으로 돌아온다. 그다음 비운다.
+    app_.DismissPopups();
+    if (auto cleared = app_.SetFocus(GameViewportOverlayUser, SharedPtr<ui::Element>{}); !cleared) {
+        // focus 알림 안이다. 입력은 그때까지 층이 받는다.
+        overlayEndPending_ = true;
+        return;
+    }
+
+    // 비우는 동안 처리기가 먼저 끝냈을 수 있다.
+    if (!overlayActive_) {
+        return;
+    }
+
+    overlayActive_ = false;
+    overlayEndPending_ = false;
+    overlayInput_ = {};
+    overlayFocus_ = {};
+    app_.CancelAllPointers();
+    app_.SuspendUserInput(GameViewportOverlayUser);
+    if (auto released = app_.SetTextInputOwner({}); !released) {
+        Log::Warning(LogGameViewportUi,
+                     "Text input could not be returned to the game UI after an overlay: {Error}",
+                     ErrorCodeName(released.Error()));
+    }
+
+    if (!ResumePermanentCapture()) {
+        SyncWindow();
+    }
+}
+
+bool GameViewportUi::HasOverlayInput() const noexcept {
+    return overlayActive_;
+}
+
+bool GameViewportUi::TakeOverlayInputBegan() noexcept {
+    const bool began = overlayBegan_;
+    overlayBegan_ = false;
+    return began;
+}
+
+bool GameViewportUi::IsOverlayElement(const SharedPtr<ui::Element>& element) const noexcept {
+    const SharedPtr<ui::Element> layer = overlayInput_.Lock();
+    const ui::Element* at = layer ? element.Get() : nullptr;
+    // 팝업 층은 viewport의 뿌리에 붙으므로 그 층을 연 요소로 건너가며 올라간다. 단계 수 한도는
+    // 층을 연 요소가 그 층 안에 있는 순환을 끊는다(Application의 누름 경로와 같은 크기).
+    constexpr uint32 MaxSteps = 4096;
+    for (uint32 step = 0; at != nullptr && step < MaxSteps; ++step) {
+        if (at == layer.Get()) {
+            return true;
+        }
+
+        const ui::Element* const parent = at->Parent();
+        if (parent == nullptr) {
+            return false;
+        }
+
+        const SharedPtr<ui::Element> owner = parent->HostedPopupOwner(*at);
+        at = owner ? owner.Get() : parent;
+    }
+
+    return false;
+}
+
+void GameViewportUi::RestoreOverlayFocus() noexcept {
+    // 창 focus가 없으면 키가 오지 않는다. 되찾을 때 되돌린다.
+    if (!overlayActive_ || overlayBeginning_ || overlayEndPending_ || !windowFocused_ ||
+        IsOverlayElement(app_.GetFocus(GameViewportOverlayUser))) {
+        return;
+    }
+
+    const SharedPtr<ui::Element> focus = overlayFocus_.Lock();
+    if (!focus) {
+        return;
+    }
+
+    if (auto restored = app_.SetFocus(GameViewportOverlayUser, focus);
+        !restored && !overlayFocusWarned_) {
+        overlayFocusWarned_ = true;
+        Log::Warning(LogGameViewportUi,
+                     "The element that covers the game input cannot take keyboard focus: {Error}",
+                     ErrorCodeName(restored.Error()));
+    }
+}
+
+void GameViewportUi::CheckOverlay() noexcept {
+    if (!overlayActive_ || overlayBeginning_) {
+        return;
+    }
+
+    if (overlayEndPending_) {
+        EndOverlayInput();
+        return;
+    }
+
+    const SharedPtr<ui::Element> layer = overlayInput_.Lock();
+    const SharedPtr<ui::Element> focus = overlayFocus_.Lock();
+    if (layer && focus && layer->IsWithin(*root_) && focus->IsWithin(*layer)) {
+        return;
+    }
+
+    Log::Warning(LogGameViewportUi,
+                 "The element that covers the game input is gone; call EndOverlayInput before "
+                 "removing it. The game receives input again");
+    EndOverlayInput();
+}
+
+Result<InputRoute> GameViewportUi::RouteOverlay(ObjectHandle player,
+                                                const input::InputEvent& event) noexcept {
+    input::InputEvent routed = event;
+    routed.userId = GameViewportOverlayUser;
+    if (IsWindowEvent(event.type)) {
+        // 라우터는 창 focus를 잃으면 패드 기억을 비운다. UI 알림이 플레이어를 지우기 전에 알린다.
+        auto told = Result<bool>::Success(false);
+        if (const auto* entry = FindPlayer(player); entry != nullptr) {
+            input::InputEvent noted = event;
+            noted.userId = entry->user;
+            told = RouteUnhandled(entry->router, noted);
+        }
+
+        // 라우터가 실패해도 viewport의 focus와 capture 상태는 맞춘다.
+        const auto ui = RouteWindow(routed);
+        if (!told || !ui) {
+            return Result<InputRoute>::Failure(!told ? told.Error() : ui.Error());
+        }
+
+        return Result<InputRoute>::Success(InputRoute::ToGame);
+    }
+
+    if (event.type == input::InputEventType::GamepadState) {
+        // 층은 패드로 조작하지 않는다. 닫은 뒤 누른 채인 단추가 새 누름으로 보이지 않게 UI, 월드
+        // 위젯, 라우터가 상태만 기억한다.
+        NoteGamepadState(player, event);
+        if (const auto* entry = FindPlayer(player); entry != nullptr && entry->router != nullptr) {
+            input::InputEvent noted = event;
+            noted.userId = entry->user;
+            entry->router->NoteHandled(noted);
+        }
+
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
+    if (IsPointerEvent(event.type)) {
+        TrackPointer(event);
+        TrackButtons(event);
+    } else {
+        RestoreOverlayFocus();
+    }
+
+    auto handled = adapter_.Route(routed);
+    // 층 밖을 눌렀거나 팝업이 닫혀 focus가 비었을 수 있다. 다음 글자의 첫 IME 기록이 오기 전에
+    // 되돌린다.
+    RestoreOverlayFocus();
+    return handled ? Result<InputRoute>::Success(InputRoute::ToUi)
+                   : Result<InputRoute>::Failure(handled.Error());
 }
 
 ui::Application& GameViewportUi::App() noexcept {
@@ -459,6 +711,7 @@ void GameViewportUi::BeginFrame() noexcept {
 
     recordedFrame_ = false;
     app_.BeginFrame();
+    CheckOverlay();
 }
 
 Result<void> GameViewportUi::UpdateBatch(ui::UiDrawBuffer& buffer) noexcept {
@@ -561,6 +814,11 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
         return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
+    CheckOverlay();
+    if (overlayActive_) {
+        return RouteOverlay(player, event);
+    }
+
     const auto* entry = FindPlayer(player);
     if (entry == nullptr) {
         return Result<InputRoute>::Failure(ErrorCode::NotFound);
@@ -597,8 +855,7 @@ Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
     return router != nullptr ? router->RouteUnhandled(event) : Result<bool>::Success(false);
 }
 
-Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input::InputEvent& event,
-                                                ui::ScreenInputRouter* router) noexcept {
+void GameViewportUi::TrackPointer(const input::InputEvent& event) noexcept {
     // 자리 없는 단추·휠 사건은 마지막 자리에서 일어난 것이다.
     const bool placed =
         event.type == input::InputEventType::MouseMove ? !event.relative : event.hasPointerPosition;
@@ -611,7 +868,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
         lastPointer_ = Vec2(event.x, event.y);
         pointerKnown_ = true;
     }
+}
 
+Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input::InputEvent& event,
+                                                ui::ScreenInputRouter* router) noexcept {
+    TrackPointer(event);
     TrackButtons(event);
     const uint32 index = PlayerIndex(player);
     // capture 중 마우스는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
@@ -984,7 +1245,9 @@ Result<void> GameViewportUi::NoteWindowEvent(ObjectHandle player,
     }
 
     input::InputEvent routed = event;
-    routed.userId = entry != nullptr ? entry->user : GameViewportUnroutedUser;
+    routed.userId = overlayActive_     ? GameViewportOverlayUser
+                    : entry != nullptr ? entry->user
+                                       : GameViewportUnroutedUser;
     auto noted = RouteWindow(routed);
     // RouteInput처럼 커서 보임·잠금을 바뀐 viewport 상태에 맞춘다.
     SyncWindow();
@@ -1091,7 +1354,7 @@ void GameViewportUi::ReleaseCapture() noexcept {
 }
 
 void GameViewportUi::CaptureNow() noexcept {
-    if (!windowFocused_ || state_.ignoreInput ||
+    if (overlayActive_ || !windowFocused_ || state_.ignoreInput ||
         state_.captureMode == ui::MouseCaptureMode::NoCapture) {
         return;
     }
@@ -1163,7 +1426,7 @@ bool GameViewportUi::IsPlayerCursorHidden() const noexcept {
 bool GameViewportUi::ViewportHasFocus() const noexcept {
     // UE FSceneViewport::HasFocus(SceneViewport.cpp 111–114행): 첫 Slate 사용자의 focus가 viewport
     // Widget이다. Rocks에서는 창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음이다.
-    if (!windowFocused_) {
+    if (!windowFocused_ || overlayActive_) {
         return false;
     }
 
@@ -1187,7 +1450,8 @@ bool GameViewportUi::CursorShown() const noexcept {
 }
 
 bool GameViewportUi::IsCursorOverWorld() const noexcept {
-    return cursorInside_ && CursorShown() && app_.HitTest(cursorPosition_) == nullptr;
+    return !overlayActive_ && cursorInside_ && CursorShown() &&
+           app_.HitTest(cursorPosition_) == nullptr;
 }
 
 bool GameViewportUi::PressCaptureIsRelative() const noexcept {
@@ -1300,6 +1564,9 @@ void GameViewportUi::SyncWindow() noexcept {
         lock = fullscreen_ || captured_;
         break;
     }
+
+    // 덮는 층이 열린 동안에는 가두지 않는다(캡처는 BeginOverlayInput이 풀었다).
+    lock = lock && !overlayActive_;
 
     if (lock != mouseLocked_) {
         if (auto set = host_.SetMouseLocked(lock); !set) {
