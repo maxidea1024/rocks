@@ -135,7 +135,6 @@ TEST(UnrealExchange_GrassTypeSettingRows) {
 
         const JsonEdit dropped[] = {
             {"settings.GrassVarieties.0.bUseLandscapeLightmap", "true"},
-            {"settings.GrassVarieties.0.InstanceWorldPositionOffsetDisableDistance", "500"},
             {"settings.GrassVarieties.1.ShadowCacheInvalidationBehavior", R"("Rigid")"},
         };
         for (const JsonEdit& edit : dropped) {
@@ -197,6 +196,7 @@ TEST(UnrealExchangeGrassType_ImportCommand) {
                                      "varieties[0].startCullDistance.defaultValue=1500",
                                      "varieties[0].endCullDistance.defaultValue=3500",
                                      "varieties[0].minLod=2",
+                                     "varieties[0].worldPositionOffsetDisableDistance=2500",
                                      "varieties[0].allowedDensityRange.min=0.25",
                                      "varieties[0].allowedDensityRange.max=0.75",
                                      "varieties[0].scaling=LockXY",
@@ -221,6 +221,7 @@ TEST(UnrealExchangeGrassType_ImportCommand) {
                                      "varieties[1].grassMesh=none",
                                      "varieties[1].grassDensity.defaultValue=400",
                                      "varieties[1].scaling=Uniform",
+                                     "varieties[1].worldPositionOffsetDisableDistance=0",
                                      "enableDensityScaling=false"};
         CHECK(OutHasAll(tool, fields));
         CHECK(!tool.Out("grassDensity.levels[0]") && !tool.Out("varieties[2]"));
@@ -228,7 +229,7 @@ TEST(UnrealExchangeGrassType_ImportCommand) {
         REQUIRE(Keep(tool, before));
         const StringView importInfo[] = {GrassAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0 &&
-              tool.Out("import.importer=unreal_grass_type 1 current"));
+              tool.Out("import.importer=unreal_grass_type 2 current"));
 
         // 값과 참조를 고친 뒤 재임포트하면 새 임포트와 같은 결과다.
         const StringView edit[] = {GrassAsset, "enableDensityScaling=true",

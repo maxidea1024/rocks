@@ -28,6 +28,8 @@ class Device;
 
 namespace rocks::editor {
 
+class ShellSelfTestPlan;
+
 // EditorFramework 모듈의 수명 객체이자 셸 구현이다(Docs/Design/RocksStrata 16.2·16.3절).
 class EditorFrameworkModule final : public EditorShell {
 public:
@@ -80,7 +82,9 @@ public:
 private:
     // RunShell이 만든 장치 위에서 렌더 lane을 열고 셸(주 창 또는 홈 창)을 끝까지 돌린다. 돌아올 때
     // lane과 렌더러 자원이 모두 닫혀 있다 — RunShell이 그 뒤 장치 검증 오류를 센다.
-    int32 RunOnDevice(const EditorShellArgs& args, graphics::Device& device) noexcept;
+    // selfTestPlan은 셸 self-test가 돌 검사다(다른 실행과 홈 창 self-test는 null).
+    int32 RunOnDevice(const EditorShellArgs& args, graphics::Device& device,
+                      ShellSelfTestPlan* selfTestPlan) noexcept;
 
     // 셸 글꼴 묶음이다. 셸을 다시 실행해도 파일을 다시 읽지 않게 모듈이 쥔다(16.4절).
     UniquePtr<ui::ToolFontSet> fonts_;

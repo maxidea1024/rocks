@@ -60,6 +60,13 @@ constexpr TextLiteral SkippedText =
     Loc("StaticMeshEditor.Stats.Skipped", "Too many elements to draw: {View}");
 constexpr TextLiteral UvTitleText =
     Loc("StaticMeshEditor.Stats.UvTitle", "Showing UV channel {Channel} for LOD {Lod}");
+// 라이트맵이 읽는 채널의 잘못된 texel이다(Docs/Design/Ignis 14.19.7절 — UE에는 없다).
+constexpr TextLiteral OverlappingTexelsText =
+    Loc("StaticMeshEditor.Stats.OverlappingTexels",
+        "Overlapping lightmap texels: {Count} of {Size}x{Size}");
+constexpr TextLiteral CrowdedTexelsText =
+    Loc("StaticMeshEditor.Stats.CrowdedTexels",
+        "Lightmap texels without enough padding: {Count} of {Size}x{Size}");
 
 constexpr LinearColor White{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr LinearColor Shadow{0.0f, 0.0f, 0.0f, 1.0f};
@@ -209,12 +216,23 @@ Result<void> StaticMeshOverlay::BuildLines(const StaticMeshStats& stats) noexcep
         }
     }
 
-    if (added && stats.uvChannel.HasValue()) {
-        added = AddLine(
-            UvTitleText.Format({{"Channel", stats.uvChannel.Value()}, {"Lod", stats.lod}}), false);
+    return added && stats.uvChannel.HasValue() ? BuildUvLines(stats) : Move(added);
+}
+
+Result<void> StaticMeshOverlay::BuildUvLines(const StaticMeshStats& stats) noexcept {
+    Result<void> added = AddLine(
+        UvTitleText.Format({{"Channel", stats.uvChannel.Value()}, {"Lod", stats.lod}}), false);
+    if (added && stats.overlappingTexels != 0) {
+        added = AddLine(OverlappingTexelsText.Format({{"Count", stats.overlappingTexels},
+                                                      {"Size", stats.lightmapResolution}}),
+                        true);
     }
 
-    return added;
+    return added && stats.crowdedTexels != 0
+               ? AddLine(CrowdedTexelsText.Format(
+                             {{"Count", stats.crowdedTexels}, {"Size", stats.lightmapResolution}}),
+                         true)
+               : Move(added);
 }
 
 Result<void> StaticMeshOverlay::AddLine(Text&& text, bool warning) noexcept {
@@ -285,7 +303,7 @@ void StaticMeshOverlay::SetSockets(Span<const ViewportNameLabel> sockets, NamePo
     }
 }
 
-void StaticMeshOverlay::SetUvEdges(Array<StaticMeshUvEdge>&& edges,
+bool StaticMeshOverlay::SetUvEdges(Array<StaticMeshUvEdge>&& edges,
                                    Array<StaticMeshUvEdge>&& selected, bool shown) noexcept {
     if (shown && !uvBox_) {
         auto made = SharedPtr<StaticMeshUvBox>::TryMake(allocator_, allocator_);
@@ -307,11 +325,26 @@ void StaticMeshOverlay::SetUvEdges(Array<StaticMeshUvEdge>&& edges,
     }
 
     InvalidateArrangement();
+    return shown;
 }
 
 void StaticMeshOverlay::SetSelectedUvEdges(Array<StaticMeshUvEdge>&& selected) noexcept {
     if (uvBox_) {
         uvBox_->SetSelected(Move(selected));
+    }
+}
+
+bool StaticMeshOverlay::SetUvMarks(Array<LightmapUvMark>&& marks) noexcept {
+    if (uvBox_) {
+        uvBox_->SetMarks(Move(marks));
+    }
+
+    return static_cast<bool>(uvBox_);
+}
+
+void StaticMeshOverlay::ShowUvMarks(bool shown) noexcept {
+    if (uvBox_) {
+        uvBox_->ShowMarks(shown);
     }
 }
 
@@ -322,7 +355,8 @@ void StaticMeshOverlay::ClearAll() noexcept {
     }
 
     if (uvShown_) {
-        SetUvEdges(Array<StaticMeshUvEdge>(allocator_), Array<StaticMeshUvEdge>(allocator_), false);
+        (void)SetUvEdges(Array<StaticMeshUvEdge>(allocator_), Array<StaticMeshUvEdge>(allocator_),
+                         false);
     }
 }
 

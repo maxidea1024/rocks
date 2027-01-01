@@ -9,6 +9,7 @@ namespace rocks {
 
 struct BakeExtractResult;
 class EditorPackageSet;
+class World;
 
 } // namespace rocks
 
@@ -24,6 +25,10 @@ namespace rocks::bake_session {
 // 실패: OutOfMemory. 읽을 수 없는 자료는 실패가 아니라 거짓이다.
 Result<bool> IsBakeCurrent(EditorPackageSet& packages, const BakeExtractResult& extracted,
                            StringView workerVersion, bool isStreaming) noexcept;
+
+// IsBakeCurrent와 같고, 주 Level이 스트리밍 레벨인지를 world에서 읽는다. 게임 스레드에서 부른다.
+Result<bool> IsSceneCurrent(World& world, EditorPackageSet& packages,
+                            const BakeExtractResult& extracted, StringView workerVersion) noexcept;
 
 // World에 있지만 게시하지 않는 Level 가운데, 구운 조명이 extracted의 장면과 맞지 않는 것을 out에
 // 더한다(LightBakeOutcome::staleLevels). 라이트맵 텍스처가 사라진 것도 넣고,

@@ -18,6 +18,8 @@ struct TerrainGrassFrame {
     Vec3d scale = Vec3d::One();
     // 지형 공간의 카메라들이다.
     Array<Vec3d> views{TerrainAllocator()};
+    // 지형 공간의 쥔 자리들이다(TerrainGrassHold). 카메라와 섞지 않는다.
+    Array<Vec3d> holdViews{TerrainAllocator()};
     // 지형 root가 Movable이다. grass도 Movable이라야 게임 중에 따라 움직인다.
     bool movable = false;
     // 거짓이면 이 지형의 grass를 모두 지운다.

@@ -956,6 +956,10 @@
       "source": "High Quality Gaussian DoF on Mobile",
       "context": "rocks::PostProcessSettings::mobileHqGaussian DisplayName"
     },
+    "1c16f25c-2b0c-a748-dd53-a2d47f92c48f": {
+      "source": "Navigation Geometry Export",
+      "context": "rocks::NavigationGeometryExport DisplayName"
+    },
     "1c2890ed-7611-9d16-6281-c1adc6cfa2c1": {
       "source": "PhysicsHandle",
       "context": "Category PhysicsHandle"
@@ -5984,6 +5988,10 @@
       "source": "Actor Overlap Began",
       "context": "rocks::Actor::actorOverlapBegan DisplayName"
     },
+    "ae4b3d74-3332-db0e-e83c-779b61faa065": {
+      "source": "Never",
+      "context": "rocks::NavigationGeometryExport::Never DisplayName"
+    },
     "ae983f4a-b8b0-b97a-590a-5c5630294b6e": {
       "source": "World Layer Entry",
       "context": "rocks::WorldLayerEntry DisplayName"
@@ -6636,6 +6644,10 @@
       "source": "Indirect Volume",
       "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectVolume DisplayName"
     },
+    "c1a06cb8-3414-c15d-2025-a6aae02d97e7": {
+      "source": "When the geometry of the primitive is added to the navigation mesh.",
+      "context": "rocks::PrimitiveComponent::navigationGeometryExport_ Help"
+    },
     "c2099035-5012-0ae1-b976-5e0b47f06252": {
       "source": "Camera Tracking Focus Settings",
       "context": "rocks::CameraTrackingFocusSettings DisplayName"
@@ -7076,6 +7088,10 @@
       "source": "Group 27",
       "context": "rocks::NavAvoidanceMask::Group27 DisplayName"
     },
+    "ceba535b-8825-32df-27db-94557fbbeba9": {
+      "source": "Navigation Geometry Export",
+      "context": "rocks::PrimitiveComponent::navigationGeometryExport_ DisplayName"
+    },
     "cee94d24-ab5a-dd58-f65c-52a79d8ca5cb": {
       "source": "Terminal Velocity",
       "context": "rocks::PhysicsVolume::terminalVelocity_ DisplayName"
@@ -7087,6 +7103,10 @@
     "cef70ef1-86e4-e358-7750-b02052083ad0": {
       "source": "Bokeh Size",
       "context": "rocks::PostProcessSettings::lensFlareBokehSize DisplayName"
+    },
+    "cefdc3f5-630b-2a44-c915-4eee6374dda7": {
+      "source": "When Collidable",
+      "context": "rocks::NavigationGeometryExport::WhenCollidable DisplayName"
     },
     "cf1569f9-85ee-0ac4-5030-782d3f31e0c1": {
       "source": "Time to move through all control points.",
@@ -8835,6 +8855,10 @@
     "ff56af41-cd7f-efea-9111-19751a2fd587": {
       "source": "Tip Altitude",
       "context": "rocks::SkyAtmosphereTentDistribution::tipAltitude DisplayName"
+    },
+    "ff5dd5cd-e8eb-8a18-4586-56450130fef6": {
+      "source": "Always",
+      "context": "rocks::NavigationGeometryExport::Always DisplayName"
     },
     "ff6875a1-a4f6-3a5c-5a30-afa6c7f672a6": {
       "source": "Color used to draw the shape.",

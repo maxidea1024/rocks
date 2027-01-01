@@ -744,8 +744,12 @@ bool MeshPreview::IsSettled() const noexcept {
 }
 
 bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept {
-    if (!context.drawFrames.IsBound() || !context.capture.IsBound() || !HasScene() ||
-        scenes_ == nullptr) {
+    if (context.waitsOnly && (!context.drawFrames.IsBound() || !HasScene() || scenes_ == nullptr)) {
+        return false;
+    }
+
+    if (!context.drawFrames.IsBound() || (!context.capture.IsBound() && !context.waitsOnly) ||
+        !HasScene() || scenes_ == nullptr) {
         return true;
     }
 
@@ -759,6 +763,10 @@ bool MeshPreview::SelfCheck(const PanelSelfCheckContext& context) const noexcept
                        MeshPreviewKindName(kind_));
             return false;
         }
+    }
+
+    if (context.waitsOnly) {
+        return context.drawFrames.Execute();
     }
 
     const bool skeletal = kind_ == MeshEditorKind::Skeletal;

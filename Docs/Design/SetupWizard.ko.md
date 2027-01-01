@@ -1,6 +1,6 @@
 # 설치 마법사 설계
 
-기준일: 2026-12-31, 개정 6. 저장소를 받은 뒤 가장 먼저 실행하는 설치 마법사(`Setup.bat`·`Setup.sh`)를 정한다. 사용 순서는
+기준일: 2027-01-01, 개정 7. 저장소를 받은 뒤 가장 먼저 실행하는 설치 마법사(`Setup.bat`·`Setup.sh`)를 정한다. 사용 순서는
 [빌드 환경 설정](../Guides/BuildEnvironment.ko.md)에 있다.
 
 ## 1. 목표
@@ -131,3 +131,4 @@
 | 4 | 2026-11-27 | ISPC 항목을 더했다([BuildTargets 3.12절](BuildTargets/03-Design/03.12-IspcSources.ko.md) BD45 — 텍스처 압축기 BC6H·BC7의 ISPC 원본). Windows·macOS 모두 `Build/InstallIspc.ps1`이 고정 압축 파일(`ispc.packages`, SHA-256)에서 실행 파일만 꺼내고 `ROCKS_ISPC`를 설정한다. CI는 `Install pinned ISPC` 단계를 둔다 |
 | 5 | 2026-12-31 | FXC SDK 항목과 SDK 22621을 뺐다. Visual Studio가 같은 버전 번호로 더 새 파일을 설치해서 고정한 FXC와 다르다(GitHub 러너에서 잼). 이제 bootstrap이 공식 패키지에서 받는다([셰이더 시스템](ShaderSystem/08-ThirdPartyToolBuild.ko.md) 8절 2항) |
 | 6 | 2026-12-31 | Windows에 서드파티 항목과 `-WithIde`의 VS 솔루션 항목을 더했다. 새 컴퓨터에서 사람이 `ThirdPartyBootstrap`과 `GenerateProjectFiles`를 따로 돌려야 했다. 설치 단계의 출력이 `Invoke-RocksSetup`의 반환값에 섞여, 실제로 설치한 실행이 끝에서 종료 코드 변환 오류로 죽던 것을 고쳤다. macOS는 아직 `ThirdPartyBootstrap`을 따로 돌린다 |
+| 7 | 2027-01-01 | 빈 Windows에서 처음 돌려 나온 결함 둘을 고쳤다. PATH에 없는 드라이브의 폴더가 남아 있으면 LLVM 점검이 오류로 끝나 설치하지 않던 것, `NUGET_PACKAGES`가 `\`로 끝나지 않으면 도구 빌드가 실패하던 것([트러블슈팅 7.93](../Guides/Troubleshooting.ko.md)) |

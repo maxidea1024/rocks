@@ -487,6 +487,45 @@ TEST(NetReplication_InitialOnlyFieldsFollowTheirPart) {
     CHECK(client.Get<ReplicatedWriter>(next.id)->speed == 6);
 }
 
+// 보일 필드가 하나도 없는 부분도 만들기 레코드에는 빈 mask로 실린다. 빠지면 받는 쪽이 다음 부분의
+// 것을 이 부분의 것으로 읽는다.
+TEST(NetReplication_CreationsCarryPartsWithNothingVisible) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    ClientSide client(types);
+    const uint32 connection = Connect(server);
+    Subject subject(server);
+    auto hidden = server.Make<ReplicatedWriter>();
+    auto last = server.Make<ReplicatedWriter>();
+    REQUIRE(server.replication.AddSubobject(subject.id, hidden.Handle(), server.context));
+    REQUIRE(server.replication.AddSubobject(subject.id, last.Handle(), server.context));
+    for (const StringView field : {"speed", "gold", "rank", "height", "title", "marks", "hit"}) {
+        REQUIRE(server.replication.SetFieldReplicated(
+            hidden.Handle(), server.FieldId(hidden.Handle(), field), false));
+    }
+
+    REQUIRE(subject.Get().SetSpeed(1));
+    REQUIRE(server.Get(hidden).SetSpeed(2));
+    REQUIRE(server.Get(last).SetSpeed(3));
+    REQUIRE(server.Get(last).SetGold(4));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    REQUIRE((client.Get<ReplicatedWriter>(subject.id, 1) != nullptr &&
+             client.Get<ReplicatedWriter>(subject.id, 2) != nullptr));
+    CHECK(client.Get<ReplicatedWriter>(subject.id)->speed == 1);
+    CHECK(client.Get<ReplicatedWriter>(subject.id, 1)->speed == 0);
+    CHECK(client.Get<ReplicatedWriter>(subject.id, 2)->speed == 3);
+    CHECK(client.Get<ReplicatedWriter>(subject.id, 2)->gold == 4);
+
+    // 다시 열면 그동안의 값이 간다.
+    REQUIRE(server.replication.SetFieldReplicated(hidden.Handle(),
+                                                  server.FieldId(hidden.Handle(), "speed"), true));
+    server.Pass();
+    (void)Deliver(server, client, connection);
+    CHECK(client.Get<ReplicatedWriter>(subject.id, 1)->speed == 2);
+    CHECK(server.replication.IsSettled(connection));
+}
+
 // 생성이 도착했는지 아직 모르는 채 부탁해도 마지막 값이 간다.
 TEST(NetReplication_ResendsFollowAnUnansweredCreation) {
     ReplicationTypes types;

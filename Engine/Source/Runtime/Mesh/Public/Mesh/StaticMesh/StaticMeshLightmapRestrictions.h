@@ -65,6 +65,11 @@ ROCKS_MESH_API uint32 StaticMeshRenderLodTexCoordCount(const StaticMeshRenderLod
 ROCKS_MESH_API StaticMeshLightmapSettings EnforceStaticMeshLightmapRestrictions(
     const StaticMesh& mesh, Span<const StaticMeshLodUvInfo> builtLods) noexcept;
 
+// 메시 대신 메시의 lightMapResolution과 lightMapCoordinateIndex를 받는다. 메시를 닫은 뒤에 쓴다.
+ROCKS_MESH_API StaticMeshLightmapSettings
+EnforceStaticMeshLightmapRestrictions(int32 lightMapResolution, int32 lightMapCoordinateIndex,
+                                      Span<const StaticMeshLodUvInfo> builtLods) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 // 원본 LOD로 하는 라이트맵 설정 제약이다(UE bUseRenderData = false — StaticMeshEditorTools.cpp:305,
 // 임포트가 쓴다). 해상도·좌표 번호 규칙은 위와 같고 NumUVs만 원본에서 센다.

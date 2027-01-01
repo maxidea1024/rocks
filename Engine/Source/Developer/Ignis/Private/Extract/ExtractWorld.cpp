@@ -1,6 +1,7 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "../Fingerprint/InstanceValues.h"
 #include "BakeLevels.h"
+#include "ExtractGameLane.h"
 #include "ExtractMeshUse.h"
 #include "ExtractState.h"
 #include "IsComponent.h"
@@ -24,6 +25,8 @@
 #include <World/Environment/VolumetricCloudComponent.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
@@ -50,7 +53,8 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
 // World 순회다(Docs/Design/Ignis 14.8.4절 "순회"·"메시 인스턴스" 1항·"광원"·"하늘"·"볼륨·portal").
-// 조작 집합(편입된 모든 Level)에서 값만 모으고, 굽기 집합 여부는 메시 snapshot에 적어 둔다.
+// 조작 집합(편입된 모든 Level)에서 값만 모으고, 굽기 집합 여부는 메시 snapshot에 적어 둔다. World는
+// 창구의 일에서만 읽는다: 컴포넌트 목록을 먼저 만들고 컴포넌트마다 하나씩 읽는다.
 namespace rocks::bake_extract {
 
 namespace extract_world {
@@ -109,9 +113,9 @@ Mat4d RemoveShear(const Mat4d& matrix) noexcept {
 
 // ISM 인스턴스마다 world 행렬(인스턴스 지역 × 컴포넌트 → shear 제거 — UE ISM 렌더·GPU Lightmass와
 // 같다)을 모은다(14.8.4절 IG3e1).
-Result<void> CollectInstanceWorlds(ExtractState& state, ObjectHandle component,
+Result<void> CollectInstanceWorlds(World& world, ObjectHandle component,
                                    MeshComponent& snapshot) noexcept {
-    return state.world.With<InstancedStaticMeshComponent>(
+    return world.With<InstancedStaticMeshComponent>(
         component, [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
             const Array<InstancedStaticMeshInstanceData>& instances = value.PerInstanceSmData();
             if (auto reserved = snapshot.instanceWorlds.TryReserve(instances.Size()); !reserved) {
@@ -166,11 +170,11 @@ Result<BakeInstanceOwner> OwnerOf(World& world, ObjectHandle actor) noexcept {
 // 정적 메시 컴포넌트를 snapshot으로 모은다(14.8.4절 메시 인스턴스 1항 — 보임, 메시 있음, Static
 // 또는 ForceSurface). instanced면 ISM이다(인스턴스마다 가림 인스턴스 — IG3e1, 인스턴스가 없으면
 // 넣지 않는다). Movable이면 하늘에만 보일 수 있는 후보다.
-Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                         ObjectHandle component, bool instanced) noexcept {
+Result<void> CollectMesh(ExtractState& state, World& world, const LevelScope& scope,
+                         ObjectHandle actor, ObjectHandle component, bool instanced) noexcept {
     // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
     InstanceValues values;
-    if (auto read = ReadInstanceValues(state.world, component, values); !read) {
+    if (auto read = ReadInstanceValues(world, component, values); !read) {
         return read;
     }
 
@@ -183,7 +187,7 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
     bool visible = false;
     bool castsRealTimeShadow = false;
     ComponentMobility mobility = ComponentMobility::Static;
-    auto read = state.world.With<StaticMeshComponent>(
+    auto read = world.With<StaticMeshComponent>(
         component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
             visible = value.GetVisibleFlag();
             mobility = value.Mobility();
@@ -239,7 +243,7 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
 
     const bool surface = mobility == ComponentMobility::Static ||
                          snapshot.lightmapType == LightmapType::ForceSurface;
-    if (!visible || state.world.IsActorHiddenInGame(actor) || mesh.IsNull() ||
+    if (!visible || world.IsActorHiddenInGame(actor) || mesh.IsNull() ||
         (!surface && !snapshot.visibleInSkyCapture)) {
         return Result<void>::Success();
     }
@@ -253,7 +257,7 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
 
     if (instanced) {
         snapshot.instanced = true;
-        if (auto collected = CollectInstanceWorlds(state, component, snapshot); !collected) {
+        if (auto collected = CollectInstanceWorlds(world, component, snapshot); !collected) {
             return collected;
         }
 
@@ -262,19 +266,19 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         }
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
 
     auto location =
-        state.world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
     if (!location) {
         return Result<void>::Failure(location.Error());
     }
 
     if (!scope.isStandalone) {
-        auto owner = OwnerOf(state.world, actor);
+        auto owner = OwnerOf(world, actor);
         if (!owner) {
             return Result<void>::Failure(owner.Error());
         }
@@ -293,11 +297,11 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
 
 // 굽기가 다루지 않는 종류의 컴포넌트다. 하늘에 보이면 IGN036으로 알린다(14.12.5절).
 template <class T>
-Result<void> CollectSkipped(ExtractState& state, ObjectHandle actor,
+Result<void> CollectSkipped(ExtractState& state, World& world, ObjectHandle actor,
                             ObjectHandle component) noexcept {
     SkySkippedPrimitive record;
     bool visible = false;
-    auto read = state.world.With<T>(component, [&](T& value) noexcept {
+    auto read = world.With<T>(component, [&](T& value) noexcept {
         visible = value.GetVisibleFlag() && IsVisibleInSkyCapture(value);
         record.isStatic = value.Mobility() == ComponentMobility::Static;
         const ComponentBounds& bounds = value.Bounds();
@@ -308,11 +312,11 @@ Result<void> CollectSkipped(ExtractState& state, ObjectHandle actor,
         return read;
     }
 
-    if (!visible || state.world.IsActorHiddenInGame(actor)) {
+    if (!visible || world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -325,22 +329,22 @@ Result<void> CollectSkipped(ExtractState& state, ObjectHandle actor,
 // 대기·높이 안개·구름 컴포넌트 하나를 records에 넣는다. fill(T&, Record&)이 값을 읽고 화면에
 // 보이는지 돌려준다.
 template <class T, class Record, class Fill>
-Result<void> CollectMedium(ExtractState& state, ObjectHandle actor, ObjectHandle component,
-                           Array<Record>& records, Fill&& fill) noexcept {
+Result<void> CollectMedium(ExtractState& state, World& world, ObjectHandle actor,
+                           ObjectHandle component, Array<Record>& records, Fill&& fill) noexcept {
     Record record;
     bool visible = false;
-    auto read = state.world.With<T>(component, [&](T& value) noexcept {
+    auto read = world.With<T>(component, [&](T& value) noexcept {
         visible = value.GetVisibleFlag() && fill(value, record);
     });
     if (!read) {
         return read;
     }
 
-    if (!visible || state.world.IsActorHiddenInGame(actor)) {
+    if (!visible || world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -351,11 +355,11 @@ Result<void> CollectMedium(ExtractState& state, ObjectHandle actor, ObjectHandle
 }
 
 // 렌더 장면에 있는 directional을 적는다. light와 skyOnlyLight는 그 광원의 번호다.
-Result<void> CollectDirectional(ExtractState& state, ObjectHandle component,
+Result<void> CollectDirectional(ExtractState& state, World& world, ObjectHandle component,
                                 const LightValues& values, const LightBakeKey& key, uint32 light,
                                 uint32 skyOnlyLight) noexcept {
     DirectionalRecord record;
-    auto read = state.world.With<DirectionalLightComponent>(
+    auto read = world.With<DirectionalLightComponent>(
         component, [&record](DirectionalLightComponent& value) noexcept {
             FillRenderCloudLight(value, record.desc);
         });
@@ -384,10 +388,10 @@ Result<void> CollectDirectional(ExtractState& state, ObjectHandle component,
 
 // 광원 하나를 모은다(14.8.4절 광원 — Static·Stationary, affectsWorld, 세기 있음). Movable은 하늘에
 // 보이는 먼 표면만 비춘다(14.12.5절).
-Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
+Result<void> CollectLight(ExtractState& state, World& world, const LevelScope& scope,
                           ObjectHandle component) noexcept {
     LightValues values;
-    if (auto read = ReadLightValues(state.world, component, values); !read) {
+    if (auto read = ReadLightValues(world, component, values); !read) {
         return read;
     }
 
@@ -399,7 +403,7 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -409,8 +413,8 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
             isBaked ? static_cast<uint32>(state.lights.Size()) : DirectionalRecord::NotUsed;
         const uint32 skyOnlyLight = isSkyOnly ? static_cast<uint32>(state.skyOnlyLights.Size())
                                               : DirectionalRecord::NotUsed;
-        if (auto added =
-                CollectDirectional(state, component, values, key.Value(), light, skyOnlyLight);
+        if (auto added = CollectDirectional(state, world, component, values, key.Value(), light,
+                                            skyOnlyLight);
             !added) {
             return added;
         }
@@ -463,34 +467,33 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope,
 }
 
 // 하늘 광원 하나를 후보로 모은다(14.8.4절 하늘 — Static·Stationary, affectsWorld).
-Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
+Result<void> CollectSky(ExtractState& state, World& world, ObjectHandle component) noexcept {
     SkyRecord record(state.allocator);
     BakeSky& sky = record.sky;
     bool included = false;
     bool emptyCubemap = false;
-    auto read =
-        state.world.With<SkyLightComponent>(component, [&](SkyLightComponent& value) noexcept {
-            const ComponentMobility mobility = value.Mobility();
-            included = mobility != ComponentMobility::Movable && value.AffectsWorld();
-            sky.mobility = ToBakeMobility(mobility);
-            sky.castShadow = value.CastsShadows() && value.CastsStaticShadows();
-            sky.lowerHemisphereIsBlack = value.IsLowerHemisphereBlack();
-            sky.lowerHemisphereColor = value.LowerHemisphereColor();
-            sky.color = value.LinearLightColor();
-            sky.intensity = value.Intensity();
-            sky.indirectLightingIntensity = value.IndirectLightingIntensity();
-            record.isCaptured = value.SourceType() == SkyLightSourceType::CapturedScene;
-            record.position = value.WorldLocation();
-            record.distanceThreshold = math::Max(static_cast<double>(value.SkyDistanceThreshold()),
-                                                 MinSkyDistanceThreshold);
-            record.emissiveOnly = value.CapturesEmissiveOnly();
-            record.cubemap = value.Cubemap().asset;
-            record.cloudOcclusion.present = true;
-            FillRenderCloudAmbientOcclusion(value, record.cloudOcclusion);
-            record.cubemapAngle = value.SourceCubemapAngle();
-            record.cubemapResolution = static_cast<uint32>(value.CubemapResolution());
-            emptyCubemap = record.cubemap.IsNull();
-        });
+    auto read = world.With<SkyLightComponent>(component, [&](SkyLightComponent& value) noexcept {
+        const ComponentMobility mobility = value.Mobility();
+        included = mobility != ComponentMobility::Movable && value.AffectsWorld();
+        sky.mobility = ToBakeMobility(mobility);
+        sky.castShadow = value.CastsShadows() && value.CastsStaticShadows();
+        sky.lowerHemisphereIsBlack = value.IsLowerHemisphereBlack();
+        sky.lowerHemisphereColor = value.LowerHemisphereColor();
+        sky.color = value.LinearLightColor();
+        sky.intensity = value.Intensity();
+        sky.indirectLightingIntensity = value.IndirectLightingIntensity();
+        record.isCaptured = value.SourceType() == SkyLightSourceType::CapturedScene;
+        record.position = value.WorldLocation();
+        record.distanceThreshold =
+            math::Max(static_cast<double>(value.SkyDistanceThreshold()), MinSkyDistanceThreshold);
+        record.emissiveOnly = value.CapturesEmissiveOnly();
+        record.cubemap = value.Cubemap().asset;
+        record.cloudOcclusion.present = true;
+        FillRenderCloudAmbientOcclusion(value, record.cloudOcclusion);
+        record.cubemapAngle = value.SourceCubemapAngle();
+        record.cubemapResolution = static_cast<uint32>(value.CubemapResolution());
+        emptyCubemap = record.cubemap.IsNull();
+    });
     if (!read) {
         return read;
     }
@@ -499,7 +502,7 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -528,12 +531,12 @@ Result<void> CollectSky(ExtractState& state, ObjectHandle component) noexcept {
 }
 
 // 중요도·밀도 볼륨 역할 하나를 모은다(보이는 것). 형상이 없으면 IGN028이다.
-Result<void> CollectVolume(ExtractState& state, const LevelScope& scope, ObjectHandle component,
-                           bool density) noexcept {
+Result<void> CollectVolume(ExtractState& state, World& world, const LevelScope& scope,
+                           ObjectHandle component, bool density) noexcept {
     VolumeRecord record;
     bool visible = false;
     LightBakeVolumeShapeStatus status = LightBakeVolumeShapeStatus::Ok;
-    auto read = state.world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
+    auto read = world.With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
         visible = value.GetVisibleFlag();
         status = LightBakeVolumeShapeOf(value, record.shape);
     });
@@ -546,7 +549,7 @@ Result<void> CollectVolume(ExtractState& state, const LevelScope& scope, ObjectH
     }
 
     if (density) {
-        auto range = state.world.With<VolumeLightmapDensityVolumeComponent>(
+        auto range = world.With<VolumeLightmapDensityVolumeComponent>(
             component, [&](VolumeLightmapDensityVolumeComponent& value) noexcept {
                 record.allowedMipLevelMin = static_cast<uint32>(value.AllowedMipLevelMin());
                 record.allowedMipLevelMax = static_cast<uint32>(value.AllowedMipLevelMax());
@@ -556,7 +559,7 @@ Result<void> CollectVolume(ExtractState& state, const LevelScope& scope, ObjectH
         }
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -574,14 +577,14 @@ Result<void> CollectVolume(ExtractState& state, const LevelScope& scope, ObjectH
 }
 
 // portal 하나를 모은다(보이는 것 — 변환은 world 변환).
-Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept {
+Result<void> CollectPortal(ExtractState& state, World& world, ObjectHandle component) noexcept {
     PortalRecord record;
     bool visible = false;
-    auto read = state.world.With<LightBakePortalComponent>(
-        component, [&](LightBakePortalComponent& value) noexcept {
-            visible = value.GetVisibleFlag();
-            record.world = value.WorldMatrix();
-        });
+    auto read = world.With<LightBakePortalComponent>(component,
+                                                     [&](LightBakePortalComponent& value) noexcept {
+                                                         visible = value.GetVisibleFlag();
+                                                         record.world = value.WorldMatrix();
+                                                     });
     if (!read) {
         return read;
     }
@@ -590,7 +593,7 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -602,13 +605,13 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
 // 아직 굽지 않는 종류의 컴포넌트다(지형 — 14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다
 // Info IGN010만 낸다. target은 그 detail이다. 가림에도 넣지 않는다(지형은 조합 머티리얼 instance가
 // 없다).
-Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                             ObjectHandle component, uint64 target) noexcept {
-    if (!scope.inBuildSet || state.world.IsActorHiddenInGame(actor)) {
+Result<void> CollectNotBaked(ExtractState& state, World& world, const LevelScope& scope,
+                             ObjectHandle actor, ObjectHandle component, uint64 target) noexcept {
+    if (!scope.inBuildSet || world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
 
-    auto visible = state.world.With<SceneComponent>(
+    auto visible = world.With<SceneComponent>(
         component, [](SceneComponent& value) noexcept { return value.GetVisibleFlag(); });
     if (!visible) {
         return Result<void>::Failure(visible.Error());
@@ -618,7 +621,7 @@ Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, Objec
         return Result<void>::Success();
     }
 
-    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    auto key = MakeLightBakeKey(world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
     }
@@ -627,35 +630,42 @@ Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, Objec
                          IgnisDiagnosticSeverity::Info, component, key.Value(), target);
 }
 
+// 지우는 중이 아닌 컴포넌트인지다.
+bool IsReadable(World& world, ObjectHandle component) noexcept {
+    return !component.IsNull() && !world.IsPendingDestroy(component) &&
+           IsA<Component>(world, component);
+}
+
 // 컴포넌트 하나를 종류에 따라 모은다(파생 먼저).
-Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                              ObjectHandle component) noexcept {
-    World& world = state.world;
-    if (component.IsNull() || world.IsPendingDestroy(component)) {
-        return Result<void>::Success();
+Result<void> CollectComponent(ExtractState& state, World& world, const LevelScope& scope,
+                              ObjectHandle actor, ObjectHandle component) noexcept {
+    // 목록에 적은 뒤로 사라졌다(다른 일 사이에 스크립트를 다시 읽는 등). 이 물체만 빼고 읽으면 어느
+    // 때의 장면도 아니므로, 처음부터 다시 읽게 한다.
+    if (world.IsPendingDestroy(actor) || !IsReadable(world, component)) {
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     if (IsA<TerrainComponent>(world, component)) {
-        return CollectNotBaked(state, scope, actor, component, TerrainTarget);
+        return CollectNotBaked(state, world, scope, actor, component, TerrainTarget);
     }
 
     // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).
     if (IsA<InstancedStaticMeshComponent>(world, component)) {
-        return CollectMesh(state, scope, actor, component, true);
+        return CollectMesh(state, world, scope, actor, component, true);
     }
 
     // 스플라인으로 휘는 메시도 여기다. 휘는 일은 메시 단계가 한다(ExtractBentMeshes.cpp).
     if (IsA<StaticMeshComponent>(world, component)) {
-        return CollectMesh(state, scope, actor, component, false);
+        return CollectMesh(state, world, scope, actor, component, false);
     }
 
     if (IsA<SkyLightComponent>(world, component)) {
-        return CollectSky(state, component);
+        return CollectSky(state, world, component);
     }
 
     if (IsA<SkyAtmosphereComponent>(world, component)) {
         return CollectMedium<SkyAtmosphereComponent>(
-            state, actor, component, state.atmospheres,
+            state, world, actor, component, state.atmospheres,
             [](SkyAtmosphereComponent& value, AtmosphereRecord& record) noexcept {
                 record.desc = MakeRenderSkyAtmosphereDesc(value);
                 return record.desc.present;
@@ -664,7 +674,7 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
     if (IsA<HeightFogComponent>(world, component)) {
         return CollectMedium<HeightFogComponent>(
-            state, actor, component, state.fogs,
+            state, world, actor, component, state.fogs,
             [](HeightFogComponent& value, FogRecord& record) noexcept {
                 record.desc = MakeRenderHeightFogDesc(value);
                 return record.desc.present && value.IsFogVisible();
@@ -673,7 +683,7 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
 
     if (IsA<VolumetricCloudComponent>(world, component)) {
         return CollectMedium<VolumetricCloudComponent>(
-            state, actor, component, state.clouds,
+            state, world, actor, component, state.clouds,
             [](VolumetricCloudComponent& value, CloudRecord& record) noexcept {
                 record.desc = MakeRenderVolumetricCloudDesc(value);
                 record.material = value.Material().asset;
@@ -682,93 +692,107 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
     }
 
     if (IsA<SkinnedMeshComponent>(world, component)) {
-        return CollectSkipped<SkinnedMeshComponent>(state, actor, component);
+        return CollectSkipped<SkinnedMeshComponent>(state, world, actor, component);
     }
 
     if (IsA<HeterogeneousVolumeComponent>(world, component)) {
-        return CollectSkipped<HeterogeneousVolumeComponent>(state, actor, component);
+        return CollectSkipped<HeterogeneousVolumeComponent>(state, world, actor, component);
     }
 
     if (IsBakeLightComponent(world, component)) {
-        return CollectLight(state, scope, component);
+        return CollectLight(state, world, scope, component);
     }
 
     if (IsA<LightBakeImportanceVolumeComponent>(world, component)) {
-        return CollectVolume(state, scope, component, false);
+        return CollectVolume(state, world, scope, component, false);
     }
 
     if (IsA<VolumeLightmapDensityVolumeComponent>(world, component)) {
-        return CollectVolume(state, scope, component, true);
+        return CollectVolume(state, world, scope, component, true);
     }
 
     if (IsA<LightBakePortalComponent>(world, component)) {
-        return CollectPortal(state, component);
+        return CollectPortal(state, world, component);
     }
 
     return Result<void>::Success();
 }
 
-Result<void> CollectActor(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                          Array<ObjectHandle>& components) noexcept {
+// 훑을 컴포넌트 하나다. scope는 WorldList::scopes 번호다.
+struct ListedComponent {
+    ObjectHandle actor{};
+    ObjectHandle component{};
+    uint32 scope = 0;
+};
+
+// 훑을 Level과 컴포넌트다(Level → Actor → 컴포넌트 순).
+struct WorldList {
+    explicit WorldList(Allocator& allocator) noexcept : scopes(allocator), components(allocator) {
+    }
+
+    Array<LevelScope> scopes;
+    Array<ListedComponent> components;
+};
+
+// actor의 컴포넌트를 목록에 더한다.
+Result<void> ListActor(World& world, ObjectHandle actor, uint32 scope, WorldList& list) noexcept {
     // 저장하지 않는 Actor(지형의 grass)는 굽지 않는다. 카메라가 온 길에 따라 있고 없어서, 넣으면
     // 같은 레벨의 결과가 구울 때마다 달라진다.
-    if (actor.IsNull() || state.world.IsPendingDestroy(actor) ||
-        state.world.IsTransientActor(actor)) {
+    if (actor.IsNull() || world.IsPendingDestroy(actor) || world.IsTransientActor(actor)) {
         return Result<void>::Success();
     }
 
 #if ROCKS_WITH_EDITOR_DATA
     // 끌어 놓기의 미리보기는 레벨의 것이 아니다(RocksStrata 42.10절 6).
-    if (state.world.IsEditorPreviewActor(actor)) {
+    if (world.IsEditorPreviewActor(actor)) {
         return Result<void>::Success();
     }
 #endif
 
-    components.Clear();
-    auto listed = state.world.With<Actor>(
-        actor, [&](Actor& value) noexcept { return components.TryAppend(value.Components()); });
-    if (!listed) {
-        return listed;
-    }
+    return world.With<Actor>(actor, [&](Actor& value) noexcept -> Result<void> {
+        for (const ObjectHandle component : value.Components()) {
+            // 목록을 만들 때 이미 읽을 수 없는 것은 다시 읽어도 같으므로 여기서 뺀다.
+            if (!IsReadable(world, component)) {
+                continue;
+            }
 
-    for (const ObjectHandle component : components) {
-        if (auto collected = CollectComponent(state, scope, actor, component); !collected) {
-            return collected;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> CollectLevel(ExtractState& state, const LevelScope& scope) noexcept {
-    Array<ObjectHandle> actors(state.allocator);
-    auto listed = state.world.With<Level>(scope.level, [&](Level& value) noexcept -> Result<void> {
-        if (auto placed = actors.TryAppend(value.Actors()); !placed) {
-            return placed;
+            if (auto pushed = list.components.TryPushBack(ListedComponent{actor, component, scope});
+                !pushed) {
+                return pushed;
+            }
         }
 
-        return actors.TryAppend(value.SpawnedActors());
+        return Result<void>::Success();
     });
+}
+
+// scope번 Level의 컴포넌트를 목록에 더한다.
+Result<void> ListLevel(World& world, uint32 scope, Allocator& allocator, WorldList& list) noexcept {
+    Array<ObjectHandle> actors(allocator);
+    auto listed =
+        world.With<Level>(list.scopes[scope].level, [&](Level& value) noexcept -> Result<void> {
+            if (auto placed = actors.TryAppend(value.Actors()); !placed) {
+                return placed;
+            }
+
+            return actors.TryAppend(value.SpawnedActors());
+        });
     if (!listed) {
-        return listed;
+        return Result<void>::Failure(ListedObjectError(listed.Error()));
     }
 
-    Array<ObjectHandle> components(state.allocator);
     for (const ObjectHandle actor : actors) {
-        if (auto collected = CollectActor(state, scope, actor, components); !collected) {
-            return collected;
+        if (auto added = ListActor(world, actor, scope, list); !added) {
+            return added;
         }
     }
 
     return Result<void>::Success();
 }
 
-} // namespace
-
-} // namespace extract_world
-
-Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLevels) noexcept {
-    World& world = state.world;
+// 훑을 Level을 목록과 state.levels에 담는다. 지우는 중인 Level은 뺀다.
+Result<void> ListLevels(ExtractState& state, World& world, Span<const ObjectHandle> buildLevels,
+                        WorldList& list) noexcept {
     if (auto checked = CheckBuildLevels(world, buildLevels); !checked) {
         return checked;
     }
@@ -802,7 +826,7 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
             continue;
         }
 
-        extract_world::LevelScope scope;
+        LevelScope scope;
         scope.level = level;
         auto asset = world.GetLevelAsset(level);
         auto instance = world.GetLevelInstanceGuid(level);
@@ -814,20 +838,52 @@ Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLev
         scope.target.levelInstance = instance.Value();
         const bool isInstance = !(scope.target.levelInstance == Guid{});
         scope.isStandalone = isInstance && standaloneInstances.Contains(scope.target.levelInstance);
-        scope.inBuildSet =
-            level != world.PersistentLevel() &&
-            extract_world::InBuildSet(buildLevels, isInstance ? world.MainLevel() : level);
+        scope.inBuildSet = level != world.PersistentLevel() &&
+                           InBuildSet(buildLevels, isInstance ? world.MainLevel() : level);
         const TargetLevelRecord record{scope.target, level == world.MainLevel(), scope.inBuildSet};
         if (auto pushed = state.levels.TryPushBack(record); !pushed) {
             return pushed;
         }
 
-        if (auto collected = extract_world::CollectLevel(state, scope); !collected) {
-            return collected;
+        if (auto pushed = list.scopes.TryPushBack(scope); !pushed) {
+            return pushed;
         }
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+} // namespace extract_world
+
+Result<void> CollectWorld(ExtractState& state, Span<const ObjectHandle> buildLevels) noexcept {
+    using namespace extract_world;
+    WorldList list(state.allocator);
+    if (auto listed = state.lane.Run(ExtractJobKind::Setup,
+                                     [&](ExtractGame& game) noexcept {
+                                         return ListLevels(state, game.world, buildLevels, list);
+                                     });
+        !listed) {
+        return listed;
+    }
+
+    if (auto listed = state.lane.RunEach(
+            ExtractJobKind::ListComponents, list.scopes.Size(),
+            [&](ExtractGame& game, usize scope) noexcept {
+                return ListLevel(game.world, static_cast<uint32>(scope), state.allocator, list);
+            });
+        !listed) {
+        return listed;
+    }
+
+    return state.lane.RunEach(ExtractJobKind::ReadComponent, list.components.Size(),
+                              [&](ExtractGame& game, usize index) noexcept {
+                                  const ListedComponent& item = list.components[index];
+                                  return CollectComponent(state, game.world,
+                                                          list.scopes[item.scope], item.actor,
+                                                          item.component);
+                              });
 }
 
 } // namespace rocks::bake_extract

@@ -433,6 +433,52 @@ TEST(ShellSparksEditScripts_ProjectSharesProgramChanges) {
     CHECK(all == 1);
 }
 
+// 열린 레벨의 객체가 바뀔 때마다 알린다. 빌려 쓰던 객체는 적용보다 늦게 바뀌고, 그때도 알린다.
+TEST(ShellSparksEditScripts_NotifiesChangedObjects) {
+    Logs logs;
+    EditBench bench("objects");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.Open());
+    const ObjectHandle marker = bench.SpawnMarker();
+    REQUIRE(!marker.IsNull());
+    bench.Tick();
+    uint32 changed = 0;
+    bench.edit.SetObjectsListener([](void* count) noexcept { ++*static_cast<uint32*>(count); },
+                                  &changed);
+    bench.Tick();
+    CHECK(changed == 0);
+    // 실패한 컴파일은 객체를 바꾸지 않는다.
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.Tick();
+    CHECK(changed == 0);
+
+    {
+        World& world = bench.LevelWorld();
+        auto held = world.Objects().Resolve<Actor>(world.Access(), marker);
+        REQUIRE(held);
+        REQUIRE(bench.Write(bench.addedModule));
+        bench.SaveCompiled();
+        CHECK(changed == 1);
+        CHECK(bench.edit.Session()->Runtime()->PendingReplacements() == 1);
+        bench.Tick();
+        CHECK(changed == 1);
+    }
+
+    bench.Tick();
+    CHECK(bench.edit.Session()->Runtime()->PendingReplacements() == 0);
+    CHECK(changed == 2);
+    bench.Tick();
+    CHECK(changed == 2);
+    CHECK(bench.Read(marker, EditAddedId) == 5);
+
+    bench.edit.SetObjectsListener(nullptr, nullptr);
+    REQUIRE(bench.Write(bench.rebasedModule));
+    bench.SaveCompiled();
+    CHECK(changed == 2);
+}
+
 // 받은 알림을 차례로 모은다. transactions는 받은 자리에서 Transaction을 연 수다.
 struct EditChangeLog {
     EditBench* bench = nullptr;

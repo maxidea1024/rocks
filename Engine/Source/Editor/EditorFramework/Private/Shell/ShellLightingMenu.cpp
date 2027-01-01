@@ -29,6 +29,11 @@ constexpr TextLiteral PreviewTip =
     Loc("Shell.Menu.Build.PreviewLightingTip",
         "Shows the lighting in the level viewport while it is being built. If this is off when a "
         "build starts, that build has no preview.");
+constexpr TextLiteral FollowText = Loc("Shell.Menu.Build.FollowEdits", "Update While Editing");
+constexpr TextLiteral FollowTip =
+    Loc("Shell.Menu.Build.FollowEditsTip",
+        "Starts the build over with the new scene when you edit the level during the build. Turn "
+        "it off to finish a long build with the scene it started with.");
 constexpr TextLiteral BarsText = Loc("Shell.Menu.Build.ProgressBars", "Show Progress Bars");
 constexpr TextLiteral BarsTip =
     Loc("Shell.Menu.Build.ProgressBarsTip",
@@ -218,6 +223,25 @@ Result<void> ShellLightingMenu::AddPreviewChecks() noexcept {
                             [preferences]() noexcept { return preferences->ShowsPreview(); }),
                         .check = ui::MenuCheckKind::Check,
                         .toolTip = Text(PreviewTip)}});
+        !added) {
+        return added;
+    }
+
+    // 아래 둘은 미리보기가 있어야 뜻이 있다.
+    if (auto added = registry_.AddEntry(
+            owner_, ShellBuildMenuName, ShellBuildLightingSection,
+            {.kind = MenuEntryKind::Action,
+             .name = ShellFollowEditsEntry,
+             .label = FollowText,
+             .action = {.execute = Delegate<void()>::CreateLambda([preferences]() noexcept {
+                            preferences->SetFollowsEdits(!preferences->FollowsEdits());
+                        }),
+                        .canExecute = Delegate<bool()>::CreateLambda(
+                            [preferences]() noexcept { return preferences->ShowsPreview(); }),
+                        .isChecked = Delegate<bool()>::CreateLambda(
+                            [preferences]() noexcept { return preferences->FollowsEdits(); }),
+                        .check = ui::MenuCheckKind::Check,
+                        .toolTip = Text(FollowTip)}});
         !added) {
         return added;
     }

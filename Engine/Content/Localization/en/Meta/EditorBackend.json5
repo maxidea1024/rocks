@@ -184,6 +184,10 @@
       "source": "Game Gets Mouse Control",
       "context": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl DisplayName"
     },
+    "7b959d97-21ea-b9c4-923a-2aa10719f8ef": {
+      "source": "Update While Editing",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits DisplayName"
+    },
     "7c6d5a97-0745-fd35-3bb9-bf6884830d4e": {
       "source": "Solo Audio in First Player",
       "context": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer DisplayName"
@@ -351,6 +355,10 @@
     "bf5227b3-dff4-2bf3-be68-863f2d62868e": {
       "source": "Mouse Control Label Position",
       "context": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition DisplayName"
+    },
+    "bfa3b73b-ff36-6836-2e5f-9296db3a3664": {
+      "source": "Whether a lighting build starts over with the new scene when you edit the level during the build. This needs Preview While Building.",
+      "context": "rocks::editor::LightingBuildUserSettings::followEdits Help"
     },
     "c125ad3d-29e6-8f29-b047-d0cccdd47ff2": {
       "source": "Properties",

@@ -119,7 +119,9 @@ float RasterBaseColor(const RaySurfaceImages& images, int32 pixel, uint32 channe
 RaySurfaceDifference CompareRaySurface(const RaySurfaceImages& images, RaySurfaceKind kind,
                                        const RaySurfaceFilter& filter) noexcept {
     RaySurfaceDifference result;
-    result.readable = ImagesFit(images, kind);
+    const usize pixels = static_cast<usize>(images.width) * static_cast<usize>(images.height);
+    result.readable =
+        ImagesFit(images, kind) && (filter.skipped.IsEmpty() || filter.skipped.Size() == pixels);
     if (!result.readable) {
         return result;
     }
@@ -130,7 +132,9 @@ RaySurfaceDifference CompareRaySurface(const RaySurfaceImages& images, RaySurfac
             const int32 pixel = y * images.width + x;
             Vec3 low;
             Vec3 high;
-            if (!RasterRange(images, pixel, kind, low, high)) {
+            const bool skipped =
+                !filter.skipped.IsEmpty() && filter.skipped[static_cast<usize>(pixel)] != 0;
+            if (skipped || !RasterRange(images, pixel, kind, low, high)) {
                 continue;
             }
 

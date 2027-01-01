@@ -1,4 +1,9 @@
+#include "../Validity/PassingFailure.h"
+#include "Cache/BakeExtractCache.h"
+#include "Cache/NoteRead.h"
+#include "ExtractGameLane.h"
 #include "ExtractState.h"
+#include "TextureInputDigest.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
@@ -10,7 +15,7 @@
 
 // 머티리얼 텍스처 검사다(Docs/Design/Ignis 14.9.4절 "검사와 빌드를 나눈다" — 결정 IGD58): 조합마다
 // 굽기가 닿는 slot(BakeMaterialScan::textures)의 텍스처를 한 번씩 검사하고, slot의 검사 결과 번호와
-// 크기를 채운다. byte는 읽지 않는다. 게임 스레드에서 한다.
+// 크기를 채운다. byte는 읽지 않는다. 텍스처를 여는 일만 창구에 맡긴다.
 namespace rocks::bake_extract {
 
 namespace extract_material_textures {
@@ -31,110 +36,196 @@ struct SlotCheck {
 // 검사 단계의 공유 값이다.
 struct TexturePass {
     ExtractState& state;
-    // 텍스처 → ExtractState::materialTextures 번호다.
-    HashMap<ObjectHandle, uint32> sources;
+    // 텍스처 → ExtractState::materialTextureChecks 번호다.
+    HashMap<AssetId, uint32, SeededHash<AssetId>> index;
 };
 
-// 텍스처의 검사 결과 번호를 찾거나 만든다. 원본 없는 텍스처는 처음 만난 조합에 IGN023을 낸다.
-Result<uint32> SourceOf(TexturePass& pass, const MaterialRecord& record, ObjectHandle texture,
-                        Guid node) noexcept {
-    ExtractState& state = pass.state;
-    if (const uint32* found = pass.sources.Find(texture); found != nullptr) {
-        return Result<uint32>::Success(*found);
+// record의 번역이 닿는 텍스처를 목록에 더한다.
+Result<void> ListTextures(TexturePass& pass, const MaterialRecord& record) noexcept {
+    if (!record.values) {
+        return Result<void>::Success();
     }
 
-    bake_texture::BakeTextureSource source(state.allocator);
-    if (auto described = bake_texture::DescribeBakeTexture(state.allocator, state.packages,
-                                                           state.profile, texture, source);
-        !described) {
-        return Result<uint32>::Failure(described.Error());
+    Allocator& allocator = pass.state.allocator;
+    Array<MaterialTextureCheck>& checks = pass.state.materialTextureChecks;
+    const MaterialTranslationRecord& translation = *pass.state.translations[record.translation];
+    for (const bake_material::BakeScanTexture& scanned : translation.scan.textures) {
+        const AssetId texture = record.values->slotTextures[scanned.slot];
+        if (texture.IsNull() || pass.index.Find(texture) != nullptr) {
+            continue;
+        }
+
+        const uint32 number = static_cast<uint32>(checks.Size());
+        if (auto pushed = checks.TryPushBack(MaterialTextureCheck(texture, allocator)); !pushed) {
+            return pushed;
+        }
+
+        if (auto inserted = pass.index.Insert(texture, number); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
     }
 
-    if (source.cooked && !source.failure.failed) {
+    return Result<void>::Success();
+}
+
+// 텍스처를 열어 검사한다(창구의 일). 못 쓰는 텍스처는 check에 남긴다. 오류: 할당 실패, 해시를
+// 만들지 못함.
+Result<void> CheckTexture(ExtractState& state, ExtractGame& game,
+                          MaterialTextureCheck& check) noexcept {
+    const auto unavailable = [&](ErrorCode error) noexcept {
+        check.unavailable = true;
+        check.isPassing = bake_validity::IsPassingFailure(error);
+        return error == ErrorCode::OutOfMemory ? Result<void>::Failure(error)
+                                               : Result<void>::Success();
+    };
+    auto package = game.Open(check.texture);
+    if (!package) {
+        return unavailable(package.Error());
+    }
+
+    ObjectRegistry& registry = game.packages.Registry();
+    const ObjectAccessContext access = game.packages.Access();
+    auto texture = registry.FindChild(access, package.Value(), "");
+    if (!texture) {
+        return unavailable(texture.Error());
+    }
+
+    {
+        auto type = registry.AcquireType(access, texture.Value());
+        if (!type) {
+            return unavailable(type.Error());
+        }
+
+        if (!MaterialTextureKindOf(type.Value(), check.kind)) {
+            check.kind = material::IrTextureKind::None;
+            return Result<void>::Success();
+        }
+
+        TextureDimension dimension = TextureDimension::Texture2D;
+        check.renderTarget = RenderTargetDimensionOf(type.Value(), dimension);
+        if (check.renderTarget) {
+            return Result<void>::Success();
+        }
+    }
+
+    if (auto described = bake_texture::DescribeBakeTexture(
+            state.allocator, game.packages, state.profile, texture.Value(), check.source);
+        !described || check.source.failure.failed) {
+        check.isPassing = check.source.failure.isPassing;
+        return described;
+    }
+
+    auto digest = TextureInputDigest(state.allocator, game.packages, check.source);
+    if (!digest) {
+        return Result<void>::Failure(digest.Error());
+    }
+
+    check.digest = digest.Value();
+    return Result<void>::Success();
+}
+
+// 텍스처를 검사하고, 읽은 판과 기댄 에셋을 적는다.
+Result<void> ReadTexture(ExtractState& state, ExtractGame& game,
+                         MaterialTextureCheck& check) noexcept {
+    if (auto checked = CheckTexture(state, game, check); !checked) {
+        return checked;
+    }
+
+    if (auto noted = NoteRead(state, game, check.texture, check.dependencies); !noted) {
+        return noted;
+    }
+
+    if (auto noted = NoteRead(state, game, check.source.compositePackage, check.dependencies);
+        !noted) {
+        return noted;
+    }
+
+    check.isComplete = true;
+    return Result<void>::Success();
+}
+
+// 검사 결과를 처음 쓰는 slot이 번호를 매겨 추출 상태로 옮긴다. 원본 없는 텍스처는 그 조합에
+// IGN023을 낸다.
+Result<void> AddSource(ExtractState& state, const MaterialRecord& record,
+                       MaterialTextureCheck& check, Guid node) noexcept {
+    if (check.source.cooked && !check.source.failure.failed) {
         if (auto added = AddMaterialDiagnostic(
                 state, record, IgnisDiagnosticCode::TextureSourceMissing,
                 IgnisDiagnosticSeverity::Warning, MaterialTextureDetail, node);
             !added) {
-            return Result<uint32>::Failure(added.Error());
+            return added;
         }
     }
 
-    const uint32 index = static_cast<uint32>(state.materialTextures.Size());
-    if (auto pushed = state.materialTextures.TryPushBack(Move(source)); !pushed) {
-        return Result<uint32>::Failure(pushed.Error());
+    const auto number = static_cast<uint32>(state.materialTextures.Size());
+    if (auto pushed = state.materialTextures.TryPushBack(Move(check.source)); !pushed) {
+        return pushed;
     }
 
-    if (auto inserted = pass.sources.Insert(texture, index); !inserted) {
-        return Result<uint32>::Failure(inserted.Error());
-    }
-
-    return Result<uint32>::Success(index);
+    check.number = number;
+    return state.materialTextureDigests.TryPushBack(check.digest);
 }
 
-// slot의 텍스처를 검사한다. 오류: 할당 실패.
+// slot의 텍스처를 쓸 수 있는지 가른다. 오류: 할당 실패.
 Result<SlotCheck> CheckSlot(TexturePass& pass, const MaterialRecord& record,
-                            const material::IrTexture& slot, ObjectHandle texture,
+                            const material::IrTexture& slot, const AssetId& texture,
                             Guid node) noexcept {
     ExtractState& state = pass.state;
-    SlotCheck check;
+    SlotCheck result;
     if (texture.IsNull()) {
-        // 에디터 패키지 집합은 없는 의존을 null로 잇는다. id가 있는데 손잡이가 비면 열 수 없는
+        // 에디터 패키지 집합은 없는 의존을 null로 잇는다. 기본 텍스처의 id가 있는데 비면 열 수 없는
         // 것이다.
         const bool empty = slot.defaultAsset == Guid{};
-        check.reason = empty ? MaterialTextureEmptySlot : MaterialTextureCannotBuild;
-        check.cause = empty ? AssetDiagnosticCode::None : AssetDiagnosticCode::MissingDependency;
-        return Result<SlotCheck>::Success(check);
+        result.reason = empty ? MaterialTextureEmptySlot : MaterialTextureCannotBuild;
+        result.cause = empty ? AssetDiagnosticCode::None : AssetDiagnosticCode::MissingDependency;
+        return Result<SlotCheck>::Success(result);
     }
 
-    auto type = state.packages.Registry().AcquireType(state.packages.Access(), texture);
-    if (!type) {
-        if (type.Error() == ErrorCode::OutOfMemory) {
-            return Result<SlotCheck>::Failure(type.Error());
+    MaterialTextureCheck& check = state.materialTextureChecks[*pass.index.Find(texture)];
+    state.hasPassingFailure = state.hasPassingFailure || check.isPassing;
+    if (check.unavailable) {
+        result.reason = MaterialTextureCannotBuild;
+        return Result<SlotCheck>::Success(result);
+    }
+
+    if (check.kind == material::IrTextureKind::None || check.kind != slot.kind) {
+        result.reason = MaterialTextureWrongClass;
+        return Result<SlotCheck>::Success(result);
+    }
+
+    if (check.renderTarget) {
+        result.reason = MaterialTextureRenderTarget;
+        return Result<SlotCheck>::Success(result);
+    }
+
+    if (check.number == bake_material::NoBakeTextureSource) {
+        if (auto added = AddSource(state, record, check, node); !added) {
+            return Result<SlotCheck>::Failure(added.Error());
         }
-
-        check.reason = MaterialTextureCannotBuild;
-        return Result<SlotCheck>::Success(check);
     }
 
-    material::IrTextureKind kind = material::IrTextureKind::None;
-    if (!MaterialTextureKindOf(type.Value(), kind) || kind != slot.kind) {
-        check.reason = MaterialTextureWrongClass;
-        return Result<SlotCheck>::Success(check);
-    }
-
-    if (TextureDimension dimension = TextureDimension::Texture2D;
-        RenderTargetDimensionOf(type.Value(), dimension)) {
-        check.reason = MaterialTextureRenderTarget;
-        return Result<SlotCheck>::Success(check);
-    }
-
-    auto index = SourceOf(pass, record, texture, node);
-    if (!index) {
-        return Result<SlotCheck>::Failure(index.Error());
-    }
-
-    const bake_texture::BakeTextureSource& source = state.materialTextures[index.Value()];
+    const bake_texture::BakeTextureSource& source = state.materialTextures[check.number];
     if (source.failure.failed) {
-        check.reason = source.failure.missing ? MaterialTextureNoData : MaterialTextureCannotBuild;
-        check.cause = source.failure.cause;
-        return Result<SlotCheck>::Success(check);
+        result.reason = source.failure.missing ? MaterialTextureNoData : MaterialTextureCannotBuild;
+        result.cause = source.failure.cause;
+        return Result<SlotCheck>::Success(result);
     }
 
     // 쿠킹 데이터의 차원이 클래스와 다르면(손상된 에셋) 표본할 수 없다.
     if (source.kind != slot.kind) {
-        check.reason = MaterialTextureCannotBuild;
-        check.cause = AssetDiagnosticCode::TypeMismatch;
-        return Result<SlotCheck>::Success(check);
+        result.reason = MaterialTextureCannotBuild;
+        result.cause = AssetDiagnosticCode::TypeMismatch;
+        return Result<SlotCheck>::Success(result);
     }
 
-    check.source = index.Value();
-    return Result<SlotCheck>::Success(check);
+    result.source = check.number;
+    return Result<SlotCheck>::Success(result);
 }
 
 // 텍스처 자리들에 slot과 같은 자리이거나 같은 텍스처이면서 자료를 얻지 못한 것이 있는지다.
 bool HasFailed(const material::IrModule& module, const bake_material::BakeMaterialValues& values,
                Span<const bake_material::BakeScanTexture> textures, const material::IrTexture& slot,
-               const ObjectHandle& texture) noexcept {
+               const AssetId& texture) noexcept {
     for (const bake_material::BakeScanTexture& scanned : textures) {
         if (values.slotSources[scanned.slot] != bake_material::NoBakeTextureSource) {
             continue;
@@ -194,17 +285,17 @@ Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record,
         }
 
         const material::IrTexture& slot = module.Textures()[texture.slot];
-        const ObjectHandle& handle = values.slotTextures[texture.slot];
+        const AssetId& asset = values.slotTextures[texture.slot];
         if (HasFailed(module, values,
                       Span<const bake_material::BakeScanTexture>(textures.Data(), index), slot,
-                      handle)) {
+                      asset)) {
             continue;
         }
 
         if (surface != nullptr) {
             const MaterialTranslationRecord& base = *state.translations[surface->translation];
             if (HasFailed(base.translation.module, *surface->values, base.scan.textures.View(),
-                          slot, handle)) {
+                          slot, asset)) {
                 continue;
             }
         }
@@ -220,13 +311,78 @@ Result<void> ResolveRecord(TexturePass& pass, MaterialRecord& record,
     return Result<void>::Success();
 }
 
+// 간직한 검사를 넣고, 없는 것의 번호를 missing에 더한다.
+Result<void> TakeKept(ExtractState& state, Array<uint32>& missing) noexcept {
+    for (uint32 number = 0; number < state.materialTextureChecks.Size(); ++number) {
+        MaterialTextureCheck& check = state.materialTextureChecks[number];
+        Optional<MaterialTextureCheck> kept;
+        if (state.cache != nullptr) {
+            kept = state.cache->materialTextures.Take(check.texture);
+        }
+
+        if (!kept.HasValue()) {
+            if (auto pushed = missing.TryPushBack(number); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        check = Move(kept.Value());
+        if (auto noted = NoteKept(state, check.dependencies.View()); !noted) {
+            return noted;
+        }
+    }
+
+    if (state.cache != nullptr) {
+        state.cache->made.materialTextures = static_cast<uint32>(missing.Size());
+    }
+
+    return Result<void>::Success();
+}
+
+// 굽기가 닿는 텍스처를 모두 모아 간직하지 않은 것을 하나씩 연다.
+Result<void> CheckTextures(TexturePass& pass) noexcept {
+    ExtractState& state = pass.state;
+    for (const MaterialRecord& record : state.materials) {
+        if (auto listed = ListTextures(pass, record); !listed) {
+            return listed;
+        }
+    }
+
+    for (const MaterialRecord& record : state.skyMaterials) {
+        if (auto listed = ListTextures(pass, record); !listed) {
+            return listed;
+        }
+    }
+
+    if (auto listed = ListTextures(pass, state.cloudMaterial); !listed) {
+        return listed;
+    }
+
+    Array<uint32> missing(state.allocator);
+    if (auto taken = TakeKept(state, missing); !taken) {
+        return taken;
+    }
+
+    return state.lane.RunEach(ExtractJobKind::CheckMaterialTexture, missing.Size(),
+                              [&](ExtractGame& game, usize index) noexcept {
+                                  return ReadTexture(state, game,
+                                                     state.materialTextureChecks[missing[index]]);
+                              });
+}
+
 } // namespace
 
 } // namespace extract_material_textures
 
 Result<void> ResolveMaterialTextures(ExtractState& state) noexcept {
-    extract_material_textures::TexturePass pass{state,
-                                                HashMap<ObjectHandle, uint32>(state.allocator)};
+    extract_material_textures::TexturePass pass{
+        state, HashMap<AssetId, uint32, SeededHash<AssetId>>(state.allocator)};
+    if (auto checked = extract_material_textures::CheckTextures(pass); !checked) {
+        return checked;
+    }
+
     for (MaterialRecord& record : state.materials) {
         if (auto resolved = extract_material_textures::ResolveRecord(pass, record); !resolved) {
             return resolved;

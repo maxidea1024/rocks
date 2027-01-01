@@ -233,7 +233,7 @@ struct MaterialDraw {
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
 // 가상 그림자의 풀에도 그리는 그림자 머티리얼 pass의 이름 표다.
-graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept;
+ROCKS_RENDERER_API graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept;
 
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
 ROCKS_RENDERER_API graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;

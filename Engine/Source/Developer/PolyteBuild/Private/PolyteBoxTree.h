@@ -11,7 +11,7 @@
 namespace rocks::polyte_build {
 
 // 이진 트리다. 만든 뒤에는 여러 스레드가 함께 읽는다.
-class BoxTree {
+class ROCKS_POLYTEBUILD_API BoxTree {
 public:
     struct Box {
         Vec3 min{};

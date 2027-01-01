@@ -1,5 +1,5 @@
-// 가상 그림자에 보통 메시를 그리는 목록의 배치다(Docs/Design/VirtualShadows 5.5절). C++와 셰이더가 함께 쓴다. 자리는 모두
-// uint(4 byte) 단위다.
+// 가상 그림자에 보통 메시를 그리는 목록의 배치다(Docs/Design/VirtualShadows 5.5절). C++와 셰이더가
+// 함께 쓴다. 자리는 모두 uint(4 byte) 단위다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -14,7 +14,8 @@ namespace rocks::render::virtual_shadow_layout {
 #endif
 
 // ---- CPU가 올리는 입력: 후보, 그리기 목록, 광원, 카메라, 그리기의 틀이 차례로 이어진다 ----
-// 후보: GPU Scene 행 | 플래그(PolyteCullLayout.h의 후보와 같다), 광원 번호, 맵 mask, 그리기 목록에서의 시작과 수다.
+// 후보: GPU Scene 행 | 플래그(PolyteCullLayout.h의 후보와 같다), 광원 번호, 맵 mask, 그리기
+// 목록에서의 시작과 수다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateWords = 5u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateRow = 0u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshCandidateLight = 1u;
@@ -33,7 +34,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowSizes = 3u;
 // 그 자리를 싣는 MeshDraw.drawFlags의 시작 bit다. 아래 bit는 MeshDrawFlag*다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshDrawShift = 9u;
 
-// ---- 창의 첫 word: 처음 페이지 x(0) y(7), 폭과 높이 − 1(14, 19), 층(24), mip(25). 둘째 word는 맵 번호다 ----
+// ---- 창의 첫 word: 처음 페이지 x(0) y(7), 폭과 높이 − 1(14, 19), 층(24), mip(25). 둘째 word는 맵
+// 번호다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowPageYShift = 7u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowPageMask = 127u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowWidthShift = 14u;
@@ -43,7 +45,8 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowLayerShift = 24u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowMipShift = 25u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowMipMask = 7u;
 
-// ---- 지형의 깊이를 광원에서 멀어지는 쪽으로 미는 거리(cm)다(UE LandscapeProxy.h의 NonNaniteVirtualShadowMapConstantDepthBias) ----
+// ---- 지형의 깊이를 광원에서 멀어지는 쪽으로 미는 거리(cm)다(UE LandscapeProxy.h의
+// NonNaniteVirtualShadowMapConstantDepthBias) ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTerrainPush = 150u;
 
 // ---- 고른 항목(정렬하기 전): 자리, GPU Scene 행, 창의 word 둘 ----

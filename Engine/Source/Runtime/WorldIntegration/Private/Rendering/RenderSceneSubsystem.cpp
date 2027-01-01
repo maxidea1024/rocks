@@ -44,6 +44,7 @@
 
 #include "IdleMovableCommands.h"
 #include "RenderLightReader.h"
+#include "RenderMaterialHoldList.h"
 #include "ShadowSettings.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
@@ -352,6 +353,12 @@ void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
     // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
     renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);
+    if (materialHolds_) {
+        // 남은 핸들은 이제 빈다.
+        materialHolds_->Close();
+        materialHolds_.Reset();
+    }
+
     ClearWorldScenes(world);
 }
 
@@ -424,6 +431,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         staticLighting_.Clear(world_, *connection_);
         renderTargets_.Drawing().Detach(true);
+        if (materialHolds_) {
+            materialHolds_->Detach(*connection_);
+        }
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
@@ -467,6 +477,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     }
 
     connection_ = connection;
+    if (materialHolds_) {
+        materialHolds_->Attach();
+    }
+
     renderTargets_.Drawing().Attach(*connection, runtimeMaterials_, world_);
     ++connectionSerial_;
     scene_ = added.Value();
@@ -1394,6 +1408,10 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         return Result<void>::Success();
     }
 
+    if (materialHolds_) {
+        materialHolds_->Acquire(*connection_);
+    }
+
     // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
     // 섞이지 않지만 테이블이 자라지 않게).
     if (!editorSelections_.IsEmpty()) {
@@ -1573,6 +1591,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     PrepareLightTextures();
     PrepareSparseVolumes();
     postProcessAssets_.Prepare(*world_, *connection_);
+    // 이번 프레임의 새 사용자가 모두 잡은 뒤에 놓는다(Docs/Design/MaterialHold 4.1절).
+    if (materialHolds_) {
+        materialHolds_->FinishPrepare(*connection_, polyteUse_.usesOverrides);
+    }
+
     return Result<void>::Success();
 }
 
@@ -1707,6 +1730,7 @@ bool RenderSceneSubsystem::PrepareRuntimeMesh(MeshComponent& component,
     if (!primitive.sceneMesh) {
         auto used = connection_->UseSceneMesh(mesh);
         if (!used) {
+            primitive.prepareError = used.Error();
             if (!primitive.sceneMeshFailureReported) {
                 primitive.sceneMeshFailureReported = true;
                 Log::Warning(LogRenderScene,
@@ -1734,6 +1758,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
     if (!primitive.materialsUsed) {
         if (!primitive.materials.TryResize(sections) ||
             !primitive.materialIds.TryResize(sections)) {
+            primitive.prepareError = ErrorCode::OutOfMemory;
             return false;
         }
 
@@ -1809,6 +1834,7 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     primitive.stalled = false;
+    primitive.prepareError = ErrorCode::None;
     bool ready = false;
     bool restore = false;
     bool empty = false;
@@ -1822,6 +1848,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         if (mesh.IsNull() || !loaded) {
             primitive.stalled = mesh.IsNull() || !AwaitsMeshLoad(primitive.component);
             if (primitive.stalled) {
+                primitive.prepareError =
+                    mesh.IsNull() ? ErrorCode::None : ErrorCode::DependencyFailed;
                 DropPredecessor(primitive);
             }
 
@@ -1842,6 +1870,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             auto used = connection_->UseMesh(mesh, held);
             if (!used) {
                 // 다음 프레임에 다시 잡는다(할당 실패·id 한도는 풀릴 수 있다).
+                primitive.prepareError = used.Error();
                 if (!primitive.meshErrorReported) {
                     primitive.meshErrorReported = true;
                     Log::Error(LogRenderScene,
@@ -1860,6 +1889,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         MeshRenderInfo info;
         const bool found = connection_->FindMesh(mesh, info);
         const bool failed = found && info.state == MeshRenderState::Failed;
+        primitive.prepareError = failed ? info.error : ErrorCode::None;
         // 빈 메시는 그릴 것도 기다릴 것도 없다(MeshAnimationAssets 5.5.2절 5) — 옛 그림을 바로
         // 뺀다.
         empty = found && info.state == MeshRenderState::Empty;
@@ -1965,6 +1995,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
 bool RenderSceneSubsystem::AssignInstance(Primitive& primitive) noexcept {
     auto instance = AllocateInstance();
     if (!instance) {
+        primitive.prepareError = instance.Error();
         return false;
     }
 
@@ -2019,7 +2050,7 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
     RenderSceneInstanceLighting lighting;
     if (!movable) {
         lighting = staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
-                                                info.lightmapTexCoordIndex);
+                                                info.lightmapTexCoordIndex, primitive.mesh.asset);
     }
 
     // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을
@@ -2583,6 +2614,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.texturesSettling = WaitsForTextures(out.pendingLoads);
     textureWaitEnded_ = textureWaitEnded_ || (texturesSettling_ && !out.texturesSettling);
     texturesSettling_ = out.texturesSettling;
+    if (materialHolds_ && connection_ != nullptr) {
+        materialHolds_->Judge(*connection_);
+    }
+
     return Result<void>::Success();
 }
 

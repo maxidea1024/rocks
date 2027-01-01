@@ -302,7 +302,7 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
 
             posed = component.HasSkinningFrame();
             current = component.PredictedLod();
-            told = component.LodForDesired(component.DesiredLodFromRender());
+            told = component.LodForToldDesired();
             wanted = told;
             const ComponentBounds& bounds = component.Bounds();
             desired = SelectSkinnedMeshLod(lodViews_.View(), bounds.origin, bounds.sphereRadius,

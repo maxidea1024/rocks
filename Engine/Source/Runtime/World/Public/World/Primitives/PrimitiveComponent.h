@@ -34,6 +34,7 @@
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/LightBakePrimitiveSettings.h>
 #include <World/Primitives/LightmapType.h>
+#include <World/Primitives/NavigationGeometryExport.h>
 #include <World/Primitives/ShadowCacheBehavior.h>
 
 namespace rocks {
@@ -677,6 +678,19 @@ public:
         }
     }
 
+    // 형상을 언제 navmesh에 넣는지다(UE bHasCustomNavigableGeometry — Docs/Design/Navigation
+    // 13.4절). 기본은 충돌이 막을 때만이다.
+    rocks::NavigationGeometryExport NavigationGeometryExport() const noexcept {
+        return navigationGeometryExport_;
+    }
+
+    // 바뀌면 navigation system에 DataChanged를 알린다. 오류: 범위 밖 enum(InvalidArgument).
+    //
+    // 사용 예:
+    //   // 충돌이 없는 덤불도 길에서 뺀다.
+    //   (void)bush.SetNavigationGeometryExport(NavigationGeometryExport::Always);
+    Result<void> SetNavigationGeometryExport(rocks::NavigationGeometryExport value) noexcept;
+
     // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
     // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
     // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
@@ -705,9 +719,20 @@ public:
     // 않는다. 파생·소유 Actor가 자기 navigation 값(NavModifierVolume area 등)을 바꿀 때 부른다.
     void NotifyNavigationDataChanged() noexcept;
 
+    // 인스턴스 일부가 바뀌었음을 navigation system에 알린다(13.3절). HasNavigationInstances가 참인
+    // 파생이 부른다. transforms는 바뀐 인스턴스의 앞·뒤 월드 transform이다(더함은 새 것, 지움은 옛
+    // 것, 옮김은 둘 다). 비면 모두 바뀐 것으로 본다. 등록 전이거나 navigation system이 없으면
+    // 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   const Transform changed[] = {before, after};
+    //   NotifyNavigationInstancesChanged(Span<const Transform>(changed, 2));
+    void NotifyNavigationInstancesChanged(Span<const Transform> transforms) noexcept;
+
     // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):
     // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
-    // Block이다. World 장부 밖이면 거짓이다.
+    // Block이다. navigationGeometryExport가 Always면 충돌을 보지 않고, Never면 거짓이다. World 장부
+    // 밖이면 거짓이다.
     virtual bool IsNavigationRelevant() const noexcept;
 
     // 형상 대신 area modifier를 내는 동적 장애물인지다(ShapeComponent::IsDynamicObstacle —
@@ -808,6 +833,27 @@ public:
     // 파생이 샘플을 따로 낼 때 재정의한다. heightfield 원소의 샘플은 여러 스레드가 함께 읽으므로
     // 넘긴 뒤 바꾸지 않는다. 오류: BuildBodyGeometry와 같다.
     virtual Result<void> BuildNavigationGeometry(BodyGeometry& geometry) const noexcept;
+
+    // navmesh 형상을 여러 자리에 놓는지다(UE
+    // FNavigationRelevantData::NavDataPerInstanceTransformDelegate —
+    // Docs/Design/Navigation 13.2절). 참이면 BuildNavigationGeometry의 형상을 컴포넌트 월드
+    // transform이 아니라 AppendNavigationInstances가 준 transform마다 놓는다. 기본은 거짓이다.
+    virtual bool HasNavigationInstances() const noexcept {
+        return false;
+    }
+
+    // 형상을 놓을 월드 transform을 인스턴스 번호 차례로 out 끝에 더한다. body를 만들지 않는
+    // 인스턴스(scale이 거의 0)는 뺀다. HasNavigationInstances가 참인 파생이 재정의하고, 게임
+    // 스레드에서 부른다. 기본은 아무것도 더하지 않는다. 오류: 할당 실패(out은 더하던 중일 수
+    // 있다).
+    //
+    // 사용 예(파생):
+    //   for (const Transform& local : instances_) {
+    //       if (!out.TryPushBack(Compose(local))) {
+    //           return Result<void>::Failure(ErrorCode::OutOfMemory);
+    //       }
+    //   }
+    virtual Result<void> AppendNavigationInstances(Array<Transform>& out) const noexcept;
 
     // 형상 크기가 0인지다(UE IsZeroExtent — 기본 거짓, Box·Sphere·Capsule이 재정의). 컴포넌트
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
@@ -1858,6 +1904,12 @@ protected:
                           "the primitive.")
     bool fillCollisionUnderneathForNavigation_ = false;
     ROCKS_SETTER(AssignFillCollisionUnderneathForNavigation, fillCollisionUnderneathForNavigation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnNavigationFieldAssigned",
+                   Name = "navigationGeometryExport", Edit, Advanced, Category = "Navigation",
+                   Help = "When the geometry of the primitive is added to the navigation mesh.")
+    rocks::NavigationGeometryExport navigationGeometryExport_ =
+        rocks::NavigationGeometryExport::WhenCollidable;
+    ROCKS_SETTER(AssignNavigationGeometryExport, navigationGeometryExport_)
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE

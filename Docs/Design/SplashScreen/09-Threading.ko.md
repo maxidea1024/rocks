@@ -44,7 +44,10 @@
 2. 주 창을 보이고 **보인 뒤 한 프레임을 더 present한다**(숨긴 창에 그린 present가 보이는 순간 화면에 남는다는 보장이 flip model·DWM에 없다).
 3. 주 창을 앞으로 가져온다(2·3은 `platform::Window::ShowAndActivate` 하나 — 개정 2에서 PlatformWindow에 더함, Windows는 `ShowWindow` + `SetForegroundWindow`). 같은 프로세스의 스플래시가 전경이면 허용된다. 사용자가 시작 중에 다른 앱으로 옮겼으면 실패하는데, 이때는 강제하지 않는다(OS가 작업 표시줄 단추를 깜빡인다).
 4. `StartupProgress::Finish()` → `SplashScreen::Hide()`. 첫 프레임을 낸 프레임 끝(1 뒤)에 `MarkReady()`를 불러 최소 표시 대기를 단계 시간에서 뺀다(SP5, 8.2절). 넘기기 전에 엔진이 끝나면(시작 중 창 닫기·짧은 `--frames`·실패) 호스트가 `Finish(Abandoned·Failed)`로 닫는다(단계 시간 로그·SP5 프로필 없음).
-- Sandbox(SP1)는 프레임 수와 최소 표시 시간으로 정한다: 엔진 프레임 1 이상이 끝났고 `CanHide()`가 참인 첫 프레임 끝에 `ShowAndActivate`, 그다음 프레임 끝에 Hide(호스트 루프 다리의 `EndFrame` — 9.7절).
+- Sandbox는 첫 화면의 준비와 최소 표시 시간으로 정한다(개정 13): 아래 준비가 끝났고 `CanHide()`가 참인 첫 프레임 끝에 `ShowAndActivate`, 그다음 프레임 끝에 Hide(호스트 루프 다리의 `EndFrame` — 9.7절). `MarkReady()`도 준비가 끝난 프레임에 부른다(8.2절 — 내용을 읽고 처음 그리는 일은 시작 일이다).
+  - **준비.** 읽는 것이 없는 프레임이 `render::MaxFrameSlots`보다 많이 이어졌다. 읽는 것이 없다는 것은 셋이 모두 참이라는 뜻이다: 컴포넌트가 기다리는 에셋이 없고 지형의 Polyte 묶음이 정해졌다(`ComponentAssetsReady`), 장면과 렌더 캐시가 읽는 것이 없다(`ScreenHost::LoadFreeFrames`), UI가 읽는 에셋 브러시가 없다(`UiAssetBrushes::Update`가 거짓). 텍스처의 큰 mip은 기다리지 않는다(움직이는 장면에서는 끝나지 않는다). 슬롯을 다시 쓰는 프레임은 그 슬롯의 앞 프레임이 끝나기를 기다리므로, 이 수를 넘으면 이어진 첫 프레임은 기록과 GPU 실행이 모두 끝났다. 그 프레임이 처음 만드는 파이프라인의 멈춤도 이때는 지나갔다. 빈 월드도 같은 규칙으로 바로 넘어간다. 렌더 경로가 없는 창은 엔진 프레임 하나면 된다.
+  - **상한.** 첫 프레임을 낸 뒤 10초(`MaxFirstContentWaitSeconds`)가 지나도 준비되지 않으면 Warning을 한 번 남기고 넘긴다(판정은 `FirstScreenGate`, 시험 8d). 읽지 못하는 에셋 하나가 창을 영영 숨기지 않게 한다.
+  - **까닭.** 개정 12까지는 첫 프레임만 보고 넘겼다. 그 프레임에는 장면과 에셋 브러시가 아직 없어, 단추의 바탕만 보인 채 첫 내용 프레임이 파이프라인을 만드는 동안(공중 항모 데모 로그에서 0.3–2.4초) 화면이 멈췄다. UE는 맵과 그 하드 참조를 다 읽은 뒤에 로딩 화면을 닫는다.
 - 주 창을 먼저 보이므로 UE의 guard 창(1.4절)이 필요 없고 빈 화면 틈도 없다. 시작 중 Fatal이나 정상 종료 요청으로 주 창 없이 끝나면 `SplashScreen` 소멸이 Hide한다.
 
 ### 9.5 대화상자

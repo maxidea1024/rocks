@@ -516,6 +516,10 @@
       "source": "Terrain Z",
       "context": "rocks::TerrainPatchZeroHeight::TerrainZ DisplayName"
     },
+    "2d2b3221-353f-99a5-c8b3-41b848f9cecf": {
+      "source": "Distance beyond which materials no longer move the vertices, for example to sway in the wind. 0 always moves them.",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance Help"
+    },
     "2d2f9b6e-9a5d-96d2-7f41-585b0a2848cc": {
       "source": "Edit Layers",
       "context": "Category Edit Layers"
@@ -2335,6 +2339,10 @@
     "da596217-a2b1-c5ac-e076-7225086a7a37": {
       "source": "Half-Width",
       "context": "rocks::TerrainSplinePoint::width DisplayName"
+    },
+    "dad64a5c-e21b-6456-4e1e-60af3efb9fec": {
+      "source": "World Position Offset Disable Distance",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance DisplayName"
     },
     "db456075-96d9-46dc-adbb-d541e977fac1": {
       "source": "Terrain Target Layer Settings",

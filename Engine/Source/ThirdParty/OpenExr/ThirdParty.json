@@ -205,7 +205,7 @@
     "src/lib/OpenEXRCore/part_attr.c": "86eea0595c622d78b43507b2ade5ca51abd72d3f718bcb931eb74b22c5b12afe",
     "src/lib/OpenEXRCore/preview.c": "33d73c9a39ce200308c46d10541c01d1a17b3b8bf9c1e03746cb119856fe9b67",
     "src/lib/OpenEXRCore/std_attr.c": "34561535e5b298c4d913ca68a8b21fe95177a064fed67280c3ae35bfe1ef08c3",
-    "src/lib/OpenEXRCore/string.c": "270276b4c55b55a9f3aaec18f3a0f6028b0073d4abd2b221cda82bdba9af0429",
+    "src/lib/OpenEXRCore/string.c": "f16e845ed45abea5bdd6cf1b2b5bff510b9619fdaf3c21c56822a7b7b475db3c",
     "src/lib/OpenEXRCore/string_vector.c": "b00a5f9990e3bdf25732b0075f252c7fd00bc1ea5b2ba5fe870437fe209625d6",
     "src/lib/OpenEXRCore/unpack.c": "ba46384b32ed0bd9fab83051ea9cc9c6cd6f196e9a4d7484cef6f61a986115e1",
     "src/lib/OpenEXRCore/validation.c": "dc9ef10fa91cff49281cc756e9cb8bf7c6ffd2d7211816bd3fc1d54df0ff51ce",
@@ -304,62 +304,62 @@
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 126,
+      "line": 136,
       "text": "#    pragma warning(push)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 127,
+      "line": 137,
       "text": "#    pragma warning(disable : 4996)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 131,
+      "line": 141,
       "text": "#    pragma GCC diagnostic push"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 132,
+      "line": 142,
       "text": "#    pragma GCC diagnostic ignored \"-Wstringop-truncation\""
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 139,
+      "line": 149,
       "text": "#    pragma warning(pop)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 143,
+      "line": 153,
       "text": "#    pragma GCC diagnostic pop"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 204,
+      "line": 214,
       "text": "#    pragma warning(push)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 205,
+      "line": 215,
       "text": "#    pragma warning(disable : 4996)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 209,
+      "line": 219,
       "text": "#    pragma GCC diagnostic push"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 210,
+      "line": 220,
       "text": "#    pragma GCC diagnostic ignored \"-Wstringop-truncation\""
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 217,
+      "line": 227,
       "text": "#    pragma warning(pop)"
     },
     {
       "file": "src/lib/OpenEXRCore/string.c",
-      "line": 221,
+      "line": 231,
       "text": "#    pragma GCC diagnostic pop"
     }
   ],
@@ -461,6 +461,11 @@
       "file": "src/lib/OpenEXRCore/parse_header.c",
       "upstreamSha256": "0c0dc41d85f40e16a199fd11b44c32ed81004768d1d074f5751bcf71e81f7414",
       "reason": "Compare the read size with the file size as unsigned (the file size is positive in that branch) and the attribute size with an int32_t sizeof (-Wsign-compare), and print sizeof with %zu instead of %ld (-Wformat); behavior is unchanged."
+    },
+    {
+      "file": "src/lib/OpenEXRCore/string.c",
+      "upstreamSha256": "270276b4c55b55a9f3aaec18f3a0f6028b0073d4abd2b221cda82bdba9af0429",
+      "reason": "exr_copy_text writes the same bytes as strncpy (the text up to its terminator, then zeros up to the size). The Microsoft CRT marks strncpy deprecated, and the upstream diagnostic lines hid -Wdeprecated-declarations."
     }
   ],
   "patch": "Rocks.patch"

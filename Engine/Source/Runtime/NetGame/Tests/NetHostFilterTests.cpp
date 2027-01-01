@@ -7,6 +7,7 @@
 #include <NetReplication/NetServerReplication.h>
 #include <Platform/Process.h>
 #include <TestSupport/HostFailure.h>
+#include <Platform/Atomics.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/ProcessProbe.h>
 #include <World/Actor.generated.h>
@@ -31,8 +32,8 @@ class CountingPrioritizer final : public NetPrioritizer {
 public:
     double Weigh(const NetFilterConnection& connection,
                  const NetPriorityObject& object) const noexcept override {
-        ++asked;
-        lastConnection = connection.connectionId;
+        platform::AtomicFetchAdd(&asked, 1u);
+        platform::AtomicStore(&lastConnection, connection.connectionId);
         return object.engineWeight;
     }
 
@@ -203,6 +204,48 @@ TEST(NetHostFilter_WorksWithoutAServer) {
     CHECK(host.AddFilter(name, team));
 }
 
+// 필터가 묻는 도중에 NetHost의 진단을 불러도 판정하는 중이라고만 답한다.
+TEST(NetHostFilter_NothingIsToldWhileJudging) {
+    class Asking final : public NetFilter {
+    public:
+        bool Allows(const NetFilterConnection& connection,
+                    const NetFilterObject& object) const noexcept override {
+            ++asked;
+            StringBuilder<32> target(NetAllocator());
+            target.AppendFormat("{}",
+                                table->Host().ServerReplication()->Find(object.actor).Index());
+            for (uint32 which = 0; which < 3; ++which) {
+                StringBuilder<> text(NetAllocator());
+                NetHost& host = table->Host();
+                const auto told =
+                    which == 0   ? host.DescribeWhy(target.View(), connection.connectionId, text)
+                    : which == 1 ? host.DescribeObject(target.View(), connection.connectionId, text)
+                                 : host.DescribeScope(connection.connectionId, text);
+                isRefused = isRefused && told &&
+                            text.View() == "the server is choosing what to send; ask again after "
+                                           "this pass\n";
+            }
+
+            return true;
+        }
+
+        Table* table = nullptr;
+        mutable uint32 asked = 0;
+        mutable bool isRefused = true;
+    };
+
+    Asking asking;
+    Table table(NetMode::DedicatedServer);
+    asking.table = &table;
+    table.config.gcWorkers = 0; // NetHost는 게임 스레드에서 쓴다
+    REQUIRE(table.Start());
+    JoinAndStart(table, 0);
+    REQUIRE(table.Host().AddFilter(Named(table, "Asking"), asking));
+    const ObjectHandle shown = SpawnHidden(table, "Asking", 0);
+    table.Run(5);
+    CHECK((asking.asked != 0 && asking.isRefused && Receives(table, 0, shown)));
+}
+
 // 두 곳 어디에 더하다 메모리가 없어도 더하지 않은 것과 같고 다시 더할 수 있다.
 TEST(NetHostFilter_FailedAddsAreUndone) {
     uint32 failures = 0;
@@ -215,6 +258,7 @@ TEST(NetHostFilter_FailedAddsAreUndone) {
         GameRule open(Rule::Open);
         open.isOpen = true;
         Table table(NetMode::DedicatedServer);
+        table.config.gcWorkers = 1; // 필터의 자리는 worker마다 있다
         REQUIRE(table.Start());
         JoinAndStart(table, 0);
         NetHost& host = table.Host();
@@ -238,7 +282,74 @@ TEST(NetHostFilter_FailedAddsAreUndone) {
         CHECK(Receives(table, 0, shown));
     }
 
-    CHECK(failures == 2);
+    CHECK(failures >= 2); // 호스트의 것과 복제의 것이다. 복제의 것은 worker마다 는다
+}
+
+// 연결을 쓰는 작업의 자리를 잡지 못하면 상태만 멈춘다. 접속은 남고, 메모리가 생기면 잃은 것 없이
+// 이어진다.
+TEST(NetHostFilter_StateWaitsForTheMemoryOfItsJobs) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride memory(failing);
+    GameRule open(Rule::Open);
+    open.isOpen = true;
+    Table table(NetMode::DedicatedServer);
+    GameLogCounter logs(system);
+    table.config.gcWorkers = 0; // 있으면 worker마다의 자리를 이미 잡아 두었다
+    REQUIRE(table.Start());
+    JoinAndStart(table, 0);
+    JoinAndStart(table, 1);
+    NetHost& host = table.Host();
+    REQUIRE(host.AddFilter(Named(table, "Open"), open));
+    const ObjectHandle hidden = SpawnHidden(table, "Open", 0);
+    table.Run(10);
+    NetServerReplication& replication = *host.ServerReplication();
+    const NetObjectId id = replication.Find(hidden);
+    const uint32 link = LinkAt(table, 0);
+    REQUIRE(replication.RecordState(link, id) == NetRecordState::Present);
+    const uint32 before = logs.errors;
+    host.ServerSession()->Endpoint().Jobs().SetShuffled(1, 4);
+    CHECK(table.Current()->DestroyActor(hidden));
+    const uint32 frames = table.peers[0].frames;
+    for (uint32 frame = 0; frame < 20; ++frame) {
+        failing.FailFromAttempt(1);
+        table.Step();
+        failing.DisableFailure();
+    }
+
+    CHECK((logs.errors == before + 1 && table.peers[0].frames == frames));
+    CHECK(replication.RecordState(link, id) == NetRecordState::Destroying);
+    CHECK((table.peers[0].closed == 0 && table.peers[1].closed == 0));
+    table.Run(10);
+    CHECK((table.peers[0].frames > frames && logs.errors == before + 1));
+    CHECK(replication.RecordState(link, id) == NetRecordState::None);
+}
+
+// 첫 송신부터 자리를 잡지 못해도 까닭을 한 번 남긴다. 자리가 생겼다가 다시 없어지면 또 남긴다.
+TEST(NetHostFilter_ShortagesOfTheFirstSendAreLogged) {
+    SystemAllocator system;
+    rocks::test::NFailAllocator failing(system);
+    ScopedNetAllocatorOverride memory(failing);
+    Table table(NetMode::DedicatedServer);
+    GameLogCounter logs(system);
+    logs.expectedText = "There was no memory for the jobs that write the connections";
+    REQUIRE(table.Start());
+    NetJobRunner& jobs = table.Host().ServerSession()->Endpoint().Jobs();
+    const auto starve = [&](uint32 workers) noexcept {
+        jobs.SetShuffled(1, workers);
+        for (uint32 frame = 0; frame < 5; ++frame) {
+            failing.FailFromAttempt(1);
+            table.Step();
+            failing.DisableFailure();
+        }
+    };
+    starve(4);
+    CHECK(logs.expected == 1);
+    table.Run(2);
+    starve(8);
+    CHECK(logs.expected == 2);
+    JoinAndStart(table, 0);
+    CHECK(logs.expected == 2);
 }
 
 // 필터를 모두 넘기지 못한 World는 열리지 않는다. 빠진 채 열리면 그것을 쓰는 Actor가 보이지 않는다.

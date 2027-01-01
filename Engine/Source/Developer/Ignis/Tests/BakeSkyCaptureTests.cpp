@@ -1,6 +1,7 @@
 // CapturedScene 하늘의 대기·안개·하반구 시험이다(Docs/Design/Ignis 14.12.4·14.12.8절): cube의
 // texel을 렌더러의 CPU 참조를 직접 부른 값과 비교하고, 대기·안개·태양 고르기, 크기 규칙, 진단을
 // 본다. 먼 기하는 BakeSkyCaptureGeometryTests.cpp다.
+#include "ExtractBothWays.h"
 #include "IgnisSkyCaptureFixture.h"
 
 #include <Base/InitializerList.h>
@@ -265,7 +266,7 @@ TEST(BakeSkyCapture_Resolution) {
         BakeExtractOptions options = fixture.Options();
         options.evaluateSurfaces = false;
         BakeExtractResult result;
-        REQUIRE(ExtractBakeScene(fixture.GetWorld(), options, result).IsOk());
+        REQUIRE(ExtractBothWays(fixture.GetWorld(), options, result, fixture.cache).IsOk());
         REQUIRE(result.scene.sky.HasValue());
         CHECK(result.scene.sky.Value().resolution == test.expected);
         CHECK(result.scene.sky.Value().faces.IsEmpty());

@@ -115,6 +115,7 @@ struct NetInterestWhy {
 //   interest.SetPlace(car, position, false); // 움직인 것이다
 //   interest.VisitNewRoots([&](uint32 root) noexcept { /* 지금 자리로 SetPlace */ });
 //   interest.VisitStale([&](uint32 member, uint32 root) noexcept {
+//       interest.SetPlace(member, PositionOf(member), false);
 //       interest.SetOffset(member, DistanceBetween(member, root));
 //   });
 //   interest.SetViews(connection, views);
@@ -273,7 +274,8 @@ public:
     ROCKS_NETREPLICATION_API void SetOffset(uint32 index, double offset) noexcept;
 
     // 거리를 다시 정해야 하는 구성원을 준다. fn(구성원, 뿌리). 뿌리 자신은 주지 않는다. fn은
-    // SetOffset과 NoteScale(그 뿌리)만 부른다. Judge가 반경을 다시 구하면 비워진다.
+    // SetOffset과 NoteScale(그 뿌리), 구성원의 SetPlace만 부른다. Judge가 반경을 다시 구하면
+    // 비워진다.
     template <typename Fn>
     void VisitStale(Fn&& fn) const noexcept {
         for (const uint32 root : stale_) {
@@ -301,7 +303,7 @@ public:
     ROCKS_NETREPLICATION_API void RemoveDependency(uint32 source, uint32 target) noexcept;
 
     // 이 연결에 이 객체의 문이 열렸을 수 있다. 의존이 있는 객체만 다시 판정한다.
-    ROCKS_NETREPLICATION_API void NoteOpened(uint32 connection, uint32 index) noexcept;
+    ROCKS_NETREPLICATION_API void NoteOpened(uint32 connection, uint32 index) const noexcept;
 
     // 다음 Judge가 이 연결을 처음부터 판정한다. 가진 셀이 바뀐 때다.
     ROCKS_NETREPLICATION_API void ForceFull(uint32 connection) noexcept;
@@ -314,16 +316,17 @@ public:
     // 참이면 이 객체는 EndPass가 자리 잡게 하지 않는다.
     ROCKS_NETREPLICATION_API void SetHeld(uint32 index, bool isHeld) noexcept;
     // 이 연결에서 결과가 바뀌었다. VisitMarked가 준다.
-    ROCKS_NETREPLICATION_API void Mark(uint32 connection, uint32 index) noexcept;
+    ROCKS_NETREPLICATION_API void Mark(uint32 connection, uint32 index) const noexcept;
     // 떠나는 중으로 두거나 그만둔다. 소유하지 않은 연결에서 떠나는 중인 원본은 의존한 것을 끌어오지
     // 않는다. since는 떠나기 시작한 때다(NetInterestPass::nowMs).
     ROCKS_NETREPLICATION_API void SetLeaving(uint32 connection, uint32 index, bool isLeaving,
-                                             uint64 sinceMs = 0) noexcept;
+                                             uint64 sinceMs = 0) const noexcept;
     // 떠나는 중이고, 그때부터 떠남 지연이 지났는가.
     ROCKS_NETREPLICATION_API bool HasLeft(uint32 connection, uint32 index,
                                           uint64 nowMs) const noexcept;
     // 다른 객체의 떠나는 중과 때를 그대로 옮긴다.
-    ROCKS_NETREPLICATION_API void CopyLeaving(uint32 connection, uint32 from, uint32 to) noexcept;
+    ROCKS_NETREPLICATION_API void CopyLeaving(uint32 connection, uint32 from,
+                                              uint32 to) const noexcept;
 
     bool IsHeld(uint32 index) const noexcept {
         return (objects_[index].flags & Held) != 0;
@@ -347,9 +350,30 @@ public:
         return Span<const Vec3d>(receiver.views, receiver.viewCount);
     }
 
-    // 연결마다 무엇이 가까운지 정한다.
+    // 연결마다 무엇이 가까운지 정한다. 아래의 셋을 혼자 차례로 부르는 것과 같다.
     ROCKS_NETREPLICATION_API void Judge(const NetInterestPass& pass,
                                         const NetInterestGates& gates) noexcept;
+
+    // Judge를 나눈 것이다. 가운데의 것은 연결끼리 얽히지 않으므로 여러 스레드가 나눠 부른다.
+    //
+    //   auto reserved = interest.TryReserveJudges(jobs.WorkerCount());
+    //   interest.StartJudge(pass);
+    //   jobs.Run(count, [&](usize index, uint32 worker) noexcept {
+    //       interest.JudgeOne(static_cast<uint32>(index) + 1, worker, gates);
+    //   });
+    //   interest.FinishJudge();
+    //
+    // StartJudge와 FinishJudge 사이에는 연결 하나를 고치는 const 함수(Mark, SetLeaving,
+    // CopyLeaving, NoteOpened)만 부른다. 그 연결의 JudgeOne 앞에, 같은 스레드에서다.
+    ROCKS_NETREPLICATION_API void StartJudge(const NetInterestPass& pass) noexcept;
+    // 연결마다 한 번 부른다. 없는 연결이면 아무것도 하지 않는다. 같은 worker로 둘을 함께 부르지
+    // 않는다. gates도 여러 스레드가 함께 부른다. worker가 이 본문이 받은 번호가 아니거나
+    // TryReserveJudges로 늘린 수를 넘으면 Fatal이다.
+    ROCKS_NETREPLICATION_API void JudgeOne(uint32 number, uint32 worker,
+                                           const NetInterestGates& gates) const noexcept;
+    ROCKS_NETREPLICATION_API void FinishJudge() noexcept;
+    // JudgeOne이 받을 worker 번호의 수를 늘린다. 하나는 언제나 있다. 실패해도 앞의 것은 그대로다.
+    ROCKS_NETREPLICATION_API Result<void> TryReserveJudges(uint32 workers) noexcept;
 
     // 이 연결에서 이 객체가 왜 가깝거나 먼지다. 판정이 쓰는 함수로 구하고 아무것도 바꾸지 않는다.
     // 자리와 시점은 마지막에 받은 것이다. 연결이 있어야 한다.
@@ -557,6 +581,24 @@ private:
         bool isTableFull = false; // hasFailed인 까닭이다
     };
 
+    // 이만큼은 미리 잡아 둔다. 더 원하면 그때 늘린다.
+    static constexpr uint32 StartRoots = 8'192;
+
+    // JudgeOne을 부르는 worker 하나의 것이다. 이웃한 것과 캐시 줄을 나누지 않는다.
+    struct alignas(64) Judging {
+        Judging() noexcept;
+
+        // 판정하는 연결이 원하는 뿌리다. bit와 목록이 같은 것을 담고, 부르지 않는 동안 비어 있다.
+        Array<uint64> wanted;
+        Array<uint32> roots;
+        // roots를 늘리지 못했다. 그 연결은 끝낸다.
+        bool hasFailed = false;
+        // 이번 패스에 판정한 것이다.
+        uint32 candidates = 0;
+        uint32 full = 0;
+        uint32 fullForced = 0;
+    };
+
     static bool Has(const Array<uint64>& bits, uint32 index) noexcept {
         return (bits[index / WordBits] >> (index % WordBits) & 1) != 0;
     }
@@ -614,27 +656,29 @@ private:
     double WantedReach(uint32 root, uint32& widest) const noexcept;
     void PlaceRoot(uint32 root, double reach) noexcept;
     bool GatherInstant() noexcept;
-    void StartInherited() noexcept;
+    void StartInherited(Connection& connection) const noexcept;
+    static Result<void> TryCoverJudging(Judging& judging, uint32 count) noexcept;
     bool IsFullDue(uint32 number, const Connection& connection, uint64 period) const noexcept;
     void JudgeConnection(uint32 number, Connection& connection, bool isFull,
-                         const NetInterestGates& gates) noexcept;
-    void WantAll(uint32 number, const Connection& connection,
-                 const NetInterestGates& gates) noexcept;
-    void WantInstant(uint32 number, const Connection& connection,
-                     const NetInterestGates& gates) noexcept;
+                         const NetInterestGates& gates, Judging& judging) const noexcept;
+    void WantAll(uint32 number, const Connection& connection, const NetInterestGates& gates,
+                 Judging& judging) const noexcept;
+    void WantInstant(uint32 number, const Connection& connection, const NetInterestGates& gates,
+                     Judging& judging) const noexcept;
     void WantOne(uint32 number, const Connection& connection, uint32 index,
-                 const NetInterestGates& gates) noexcept;
-    void WantTargets(uint32 number, const Connection& connection,
-                     const NetInterestGates& gates) noexcept;
-    void Want(uint32 root) noexcept;
+                 const NetInterestGates& gates, Judging& judging) const noexcept;
+    void WantTargets(uint32 number, const Connection& connection, const NetInterestGates& gates,
+                     Judging& judging) const noexcept;
+    static void Want(Judging& judging, uint32 root) noexcept;
+    static void ForgetWanted(Judging& judging) noexcept;
     // Spatial이 아닌 원본이 의존한 것을 끌어오는가. 떠나는 중이면 아니다. 다만 소유한 것은 필터의
     // 답과 무관하게 남는다.
     static bool IsStaying(uint32 number, const Connection& connection, uint32 source,
                           const NetInterestGates& gates) noexcept;
     void BringTargets(uint32 number, const Connection& connection, uint32 source,
-                      const NetInterestGates& gates) noexcept;
+                      const NetInterestGates& gates, Judging& judging) const noexcept;
     void BringTarget(uint32 number, const Connection& connection, uint32 target,
-                     const NetInterestGates& gates) noexcept;
+                     const NetInterestGates& gates, Judging& judging) const noexcept;
     bool IsKept(const Connection& connection, uint32 root) const noexcept;
     bool IsInRange(const Connection& connection, Span<const Vec3d> views,
                    uint32 root) const noexcept;
@@ -649,12 +693,12 @@ private:
                    const NetInterestGates& gates) const noexcept;
     uint8 Measure(const Connection& connection, uint32 root) const noexcept;
     void AgreeGroup(uint32 number, Connection& connection, uint32 root,
-                    const NetInterestGates& gates) noexcept;
-    void AdmitWanted(Connection& connection) noexcept;
-    void ReleaseUnwanted(uint32 number, Connection& connection,
-                         const NetInterestGates& gates) noexcept;
+                    const NetInterestGates& gates) const noexcept;
+    void AdmitWanted(Connection& connection, const Judging& judging) const noexcept;
+    void ReleaseUnwanted(uint32 number, Connection& connection, const NetInterestGates& gates,
+                         const Judging& judging) const noexcept;
     void ReleaseGroup(uint32 number, Connection& connection, uint32 root,
-                      const NetInterestGates& gates) noexcept;
+                      const NetInterestGates& gates) const noexcept;
 
     NetInterestSettings settings_;
     NetInterestGrid grid_;
@@ -682,9 +726,11 @@ private:
     // 이번에 모든 연결과 견줄 뿌리와, Spatial이 아닌 원본이다. 겹치지 않는다.
     Array<uint32> instant_;
 
-    // 판정하는 연결 하나가 원하는 뿌리다. NW9에서는 worker마다 있다.
-    Array<uint64> wanted_;
-    Array<uint32> wantedRoots_;
+    // worker 번호로 찾는다. 객체나 연결이 있으면 하나는 있다. 게임 스레드도 0번을 잠시 빌린다.
+    Array<UniquePtr<Judging>> judging_;
+    // StartJudge가 정한다.
+    uint64 fullPeriod_ = 1;
+    bool isInstantOverflow_ = false;
 
     uint64 pass_ = 0;
     uint64 nowMs_ = 0;

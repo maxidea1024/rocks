@@ -215,7 +215,19 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
     }
 
     PostPending();
+    NotifyObjects();
     NotifyChange();
+}
+
+void ShellSparksEditScripts::NotifyObjects() noexcept {
+    if (!objectsChanged_) {
+        return;
+    }
+
+    objectsChanged_ = false;
+    if (objectsListener_ != nullptr && !closing_) {
+        objectsListener_(objectsContext_);
+    }
 }
 
 void ShellSparksEditScripts::NotifyChange() noexcept {
@@ -528,6 +540,7 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
         }
 
         const ScriptEditChanges changes = session.DrainEditChanges();
+        objectsChanged_ = !changes.IsEmpty();
         SelectionSet& selection = document->Selection();
         bool fallBack = changes.incomplete;
         if (!fallBack && !changes.IsEmpty()) {

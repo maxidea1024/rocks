@@ -612,6 +612,39 @@ TEST(NavDebugDraw_GeometryDrawsHeightfields) {
     CHECK(lines.IsEmpty());
 }
 
+// 인스턴스 표면은 상자가 면 거리 안에 드는 인스턴스만 그린다.
+TEST(NavDebugDraw_GeometryDrawsInstances) {
+    SystemAllocator allocator;
+    Array<Vec3d> vertices(allocator);
+    Array<uint32> indices(allocator);
+    Array<Transform> instances(allocator);
+    const Vec3d corners[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(100.0, 0.0, 0.0), Vec3d(0.0, 100.0, 0.0)};
+    const uint32 numbers[] = {0, 1, 2};
+    const Vec3d offset(3000.0, -2000.0, 50.0);
+    REQUIRE(vertices.TryAppend(Span<const Vec3d>(corners)));
+    REQUIRE(indices.TryAppend(Span<const uint32>(numbers)));
+    REQUIRE(instances.TryPushBack(Transform::Identity()));
+    REQUIRE(instances.TryPushBack(Transform(Quatd::Identity(), offset, Vec3d(2.0, 2.0, 2.0))));
+    auto surface = NavInstancedSurface::Create(Move(vertices), Move(indices), Move(instances));
+    REQUIRE(surface);
+    navigation::NavDebugCollection collection;
+    REQUIRE(collection.geometry.AddInstancedSurface(surface.Value()));
+    collection.valid = true;
+
+    LineBatcher lines(allocator);
+    navigation::DrawDebugCollection(collection, Center, lines);
+    CHECK(CountTriangles(lines, GeometryColor) == 2u);
+
+    lines.Flush();
+    collection.fillDistance = 500.0;
+    navigation::DrawDebugCollection(collection, offset, lines);
+    REQUIRE(lines.Triangles().Size() == 1u);
+    CHECK(lines.Triangles()[0].b == offset + Vec3d(200.0, 0.0, 0.0));
+    lines.Flush();
+    navigation::DrawDebugCollection(collection, offset * 0.5, lines);
+    CHECK(lines.IsEmpty());
+}
+
 // 색인이 그대로이고 view가 여유 안이면 다시 모으지 않는다.
 TEST(NavDebugDraw_CollectionIsReused) {
     AttachFixture fixture{StringView(DynamicLayer)};

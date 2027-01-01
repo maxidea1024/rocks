@@ -4180,6 +4180,10 @@
       "source": "Node Color",
       "context": "rocks::material::NamedRerouteDeclarationProperties::nodeColor DisplayName"
     },
+    "a526f487-3ed1-6d58-76eb-113c8b0fb78b": {
+      "source": "Physical Material Outputs",
+      "context": "rocks::material::MaterialArtifact::physicalMaterialOutputs DisplayName"
+    },
     "a52edb51-3710-5dd1-c451-6d0261b480bf": {
       "source": "Slider Min",
       "context": "rocks::material::ScalarParameterProperties::sliderMin DisplayName"

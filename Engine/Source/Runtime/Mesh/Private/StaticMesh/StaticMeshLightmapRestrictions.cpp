@@ -14,13 +14,12 @@ namespace rocks {
 
 namespace {
 
-StaticMeshLightmapSettings Apply(const StaticMesh& mesh, uint32 numUvs) noexcept {
+StaticMeshLightmapSettings Apply(int32 resolution, int32 coordinateIndex, uint32 numUvs) noexcept {
     StaticMeshLightmapSettings out;
-    out.lightMapResolution = math::Max(mesh.lightMapResolution, StaticMeshMinLightMapResolution);
-    out.lightMapCoordinateIndex =
-        math::Clamp(mesh.lightMapCoordinateIndex, 0, static_cast<int32>(numUvs) - 1);
-    out.changed = out.lightMapResolution != mesh.lightMapResolution ||
-                  out.lightMapCoordinateIndex != mesh.lightMapCoordinateIndex;
+    out.lightMapResolution = math::Max(resolution, StaticMeshMinLightMapResolution);
+    out.lightMapCoordinateIndex = math::Clamp(coordinateIndex, 0, static_cast<int32>(numUvs) - 1);
+    out.changed =
+        out.lightMapResolution != resolution || out.lightMapCoordinateIndex != coordinateIndex;
     return out;
 }
 
@@ -33,6 +32,13 @@ uint32 StaticMeshRenderLodTexCoordCount(const StaticMeshRenderLod& lod) noexcept
 StaticMeshLightmapSettings
 EnforceStaticMeshLightmapRestrictions(const StaticMesh& mesh,
                                       Span<const StaticMeshLodUvInfo> builtLods) noexcept {
+    return EnforceStaticMeshLightmapRestrictions(mesh.lightMapResolution,
+                                                 mesh.lightMapCoordinateIndex, builtLods);
+}
+
+StaticMeshLightmapSettings
+EnforceStaticMeshLightmapRestrictions(int32 lightMapResolution, int32 lightMapCoordinateIndex,
+                                      Span<const StaticMeshLodUvInfo> builtLods) noexcept {
     uint32 numUvs = StaticMeshLightmapMaxTexCoords;
     if (builtLods.IsEmpty()) {
         numUvs = 1;
@@ -44,7 +50,7 @@ EnforceStaticMeshLightmapRestrictions(const StaticMesh& mesh,
         }
     }
 
-    return Apply(mesh, numUvs);
+    return Apply(lightMapResolution, lightMapCoordinateIndex, numUvs);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -96,7 +102,7 @@ EnforceStaticMeshLightmapRestrictionsFromSource(const StaticMesh& mesh, NamePool
         numUvs = static_cast<uint32>(math::Min(channels, static_cast<int64>(numUvs)));
     }
 
-    return Apply(mesh, numUvs);
+    return Apply(mesh.lightMapResolution, mesh.lightMapCoordinateIndex, numUvs);
 }
 #endif
 

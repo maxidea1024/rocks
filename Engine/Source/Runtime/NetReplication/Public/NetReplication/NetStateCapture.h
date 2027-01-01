@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Memory/UniquePtr.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetStateStore.h>
@@ -23,6 +25,11 @@ struct NetCaptureResult {
     uint32 fields = 0;    // 양자화한 필드
     uint32 unchanged = 0; // 그 가운데 상태가 그대로인 필드
     uint32 deferred = 0;  // 메모리가 없어 다음 패스로 미룬 필드
+    uint32 shared = 0;    // 양자화한 필드 가운데 작업이 담은 것
+    uint32 jobs = 0;      // 나눠 돈 작업
+    uint32 batches = 0;   // 작업을 모아 돌린 횟수
+    uint32 offered = 0;   // 나눠 맡길 수 있던 스레드. 부른 스레드도 센다
+    NetJobTimes work{};   // 그 작업들에서 보낸 시간
 };
 
 // 권한 쪽 객체의 값을 NetStateStore로 옮긴다(Docs/Design/GameNetworking 6.4·6.16절). 등록한 객체의
@@ -98,11 +105,28 @@ public:
     // 양자화를 거절한 필드(상한을 넘은 문자열 등)는 이전 상태가 남고 값이 다시 쓰일 때까지 두며,
     // 메모리가 없어 실패한 필드는 dirty로 남아 다음 패스에 다시 한다.
     //
-    // 오류: 잘못된 revision이면 InvalidArgument, 바뀐 객체의 목록을 잡지 못하면 OutOfMemory. 둘 다
-    // 아무것도 하지 않았다. 객체를 읽을 수 없으면(다른 스레드 등) Registry의 오류이고, 그때까지 한
-    // 것은 Changed에 있다.
+    // jobs를 주면 숫자와 변환처럼 평범한 필드를 나눠 양자화한다. 참조나 이름이 든 필드도 나누되,
+    // 번호의 표나 가리키는 대상의 기록을 고쳐야 하면 이 스레드가 한다. 결과는 같다. 주지 않으면 이
+    // 스레드가 모두 한다(Docs/Design/GameNetworking 7.37절). 도는 동안 표시하거나 더하거나 빼면
+    // Fatal이다. NetReferenceCodec 안에서 그러면 안 된다.
+    //
+    // 오류: 잘못된 revision이면 InvalidArgument, 바뀐 객체의 목록이나 작업의 자리를 하나도 잡지
+    // 못하면 OutOfMemory. 둘 다 아무것도 하지 않았다. 객체를 읽을 수 없으면(다른 스레드 등)
+    // Registry의 오류이고, 그때까지 한 것은 Changed에 있다.
     ROCKS_NETREPLICATION_API Result<NetCaptureResult>
-    Capture(uint32 revision, const NetValueContext& context) noexcept;
+    Capture(uint32 revision, const NetValueContext& context, NetJobRunner* jobs = nullptr) noexcept;
+
+    // 마지막 Capture가 한 일이다. 도중에 오류로 끝났으면 그때까지의 것이다.
+    const NetCaptureResult& LastResult() const noexcept {
+        return last_;
+    }
+
+    // 작업 하나가 맡는 객체와 한 번에 모아 돌리는 작업의 수를 줄인다. 1부터 기본값까지로 자른다.
+    // 결과는 같다. 시험이 적은 객체로 작업과 묶음의 경계를 본다.
+    ROCKS_NETREPLICATION_API void LimitBatches(uint32 objects, uint32 jobs) noexcept;
+
+    // 작업의 자리와 목록이 쓰는 byte 수다.
+    ROCKS_NETREPLICATION_API usize MemoryBytes() const noexcept;
 
     // 마지막 Capture에서 생기거나 값이 바뀐 객체다. 그 뒤에 빠지거나 회수된 객체는 여기서도 빠진다.
     // 다음 Capture, 추가, 제거, 회수 가운데 먼저 오는 것까지 유효하다.
@@ -146,6 +170,7 @@ public:
     // 다시 읽게 표시한다. 안에서 이것을 바꾸지 않는다.
     template <class CanName>
     void MarkMissing(CanName&& canName) noexcept {
+        RequireNotCapturing();
         uses_.VisitMissing([&](const NetReferenceUser& user, uint64 target) noexcept {
             if (canName(TargetOf(target))) {
                 MarkUser(user);
@@ -161,6 +186,11 @@ public:
     }
 
 private:
+    struct Job;
+    struct PlainResult;
+
+    static constexpr uint32 MaxBatchJobs = 64;
+
     // NetReferenceTarget::KeyOf와 짝이다.
     ROCKS_NETREPLICATION_API ObjectHandle TargetOf(uint64 target) const noexcept;
     ROCKS_NETREPLICATION_API void MarkUser(const NetReferenceUser& user) noexcept;
@@ -170,13 +200,20 @@ private:
 
     Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object, TypeId as) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
-    // refs를 한 번에 빌려 차례로 담는다. BorrowBatch::MaxCount개까지다. 오류: 객체를 읽을 수 없으면
-    // Registry의 오류이고 하나도 담지 않았다. 없어진 것은 오류가 아니다.
-    Result<void> CaptureBatch(Span<const NetStateRef> refs, const NetValueContext& context,
-                              NetCaptureResult& result) noexcept;
-    // 생겼거나 값이 바뀌었는지를 돌려준다.
-    bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
-                       NetCaptureResult& result) noexcept;
+    // dirty 객체 count개를 담을 작업의 자리를 잡는다. 모자라도 하나라도 있으면 성공이다.
+    Result<void> TryReserveJobs(usize count) noexcept;
+    // 작업이 맡은 객체를 한 번에 빌린다. 오류: 객체를 읽을 수 없으면 Registry의 오류이고 하나도
+    // 빌리지 않았다. 없어진 것은 오류가 아니다.
+    Result<void> Borrow(Job& job) noexcept;
+    // 빌려 둔 앞의 count개 작업을 담고 돌려준다.
+    void CaptureBatch(usize count, const NetValueContext& context, NetJobRunner& runner,
+                      NetCaptureResult& result) noexcept;
+    // 평범한 필드를 상태에 담고 결과를 job에 적는다. 여러 스레드가 서로 다른 job으로 함께 부른다.
+    // known은 읽기만 한다.
+    void QuantizePlain(Job& job, const NetReferenceCodec* known) const noexcept;
+    // 생겼거나 값이 바뀌었는지를 돌려준다. plain에 이미 담은 것이 있으면 그 결과를 쓴다.
+    bool CaptureObject(NetStateRef ref, const Object& object, const PlainResult& plain,
+                       const NetValueContext& context, NetCaptureResult& result) noexcept;
     // 필드 하나를 양자화하고 그것이 가리키는 대상을 적는다. 적지 못하면 recorded가 거짓이고 그
     // 필드는 다음에 다시 해야 한다.
     Result<bool> QuantizeField(NetStateRef ref, const Object& object, usize field,
@@ -193,6 +230,9 @@ private:
                         const NetValueContext& context) noexcept;
     void DropChanged(NetStateRef ref) noexcept;
     void Forget(ObjectHandle object, NetStateRef ref) noexcept;
+    void Detach(ObjectHandle object) noexcept;
+    // Capture가 도는 동안이면 Fatal이다. 담은 뒤에 선 표시는 조용히 사라질 수 있다.
+    ROCKS_NETREPLICATION_API void RequireNotCapturing() const noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -205,6 +245,12 @@ private:
     NetReferenceIndex uses_;
     // 지금 양자화하는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;
+    // Capture가 쓰는 작업의 자리다. 늘기만 하고 MaxBatchJobs를 넘지 않는다.
+    Array<UniquePtr<Job>> jobs_;
+    uint32 jobObjects_ = 0;
+    uint32 batchJobs_ = MaxBatchJobs;
+    NetCaptureResult last_;
+    bool capturing_ = false;
     uint32 lastRevision_ = 0;
     uint32 lostCount_ = 0;
     // VerifyDirty가 다음에 볼 refs_의 자리다.
