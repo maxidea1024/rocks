@@ -22,6 +22,9 @@ public:
 
 **소스 변환.** Component를 `HlodSource`로 바꾸는 함수를 `HlodSourceTable`에 Component 종류마다 등록한다. 가장 가까운 기반 종류의 것을 쓴다. 변환은 다음을 정한다: 메시와 쓰는 LOD의 기하, 정점을 옮기는 변형(스플라인 메시의 휨), 인스턴스 변환 목록(행렬이다. 비틀린 부모 아래의 물체는 shear가 있어 `Transform`에 담기지 않는다), 머티리얼, 그리는 설정. 등록이 없는 종류는 소스가 아니고 보고에 수로 남는다. 변환은 그 Component를 인스턴스로 그릴 수 있는지도 답한다(shear가 없는 정적 메시와 그 인스턴스만 그렇다).
 
+- 변환은 `HlodSourceConverter`를 구현한 객체다. 맡은 클래스(`ComponentType`), 자기 빌더의 이름(`Builder`, 대개 비어 있음), `Convert`를 답한다. 표는 클래스마다 하나만 받고, 등록하지 않은 클래스를 물으면 "변환 없음"이 아니라 오류다.
+- 숨김, Movable, `includeInHlod`처럼 모든 종류에 같은 조건(2.3.2절)은 부르기 전에 굽기가 본다. 변환은 그릴 것이 없을 때(메시가 비었거나 인스턴스가 없음)만 거짓을 답한다.
+
 - 머티리얼은 에셋이다. override, 메시 슬롯 순으로 고르고, key와 결과에는 슬롯마다 고른 에셋을 적는다. 머티리얼을 굽는 빌더에는 그 에셋의 Polyte 대체를 준다. 단, [Polyte 12.2절](../Polyte/12-MaterialOverride.ko.md)의 판정으로 대체를 쓰는 Component일 때만이고, CVar는 기본값으로 본다. 가까이에서 보이는 것이 대체이기 때문이다(UE `GetMaterial`도 그렇다). 그대로 쓰는 빌더에는 원래 에셋을 준다. 런타임이 대체를 고른다. **런타임 머티리얼**(`MeshComponent::CreateRuntimeMaterial`)은 대신에 나오지 않는다. 저장되지 않고, 렌더 장면이 없는 명령 프로세스에서는 만들어지지 않는다(`NotReady`). construction이 `CreateRuntimeMaterial(index, source)`로 머티리얼까지 바꾸는 때는 `source`가 override로 남아야 한다. 지금 코드는 장면을 먼저 보아 `source`를 버리므로, 대입을 앞으로 옮긴다(HL4. UE도 먼저 대입한다). 따로 만든 것을 `SetRuntimeMaterial`로 거는 슬롯은 걸기 전의 에셋으로 구워진다. 에디터의 Details가 이런 Component에 대신의 모습이 다를 수 있다고 알린다(7.9절). 물체마다 색을 바꾸려면 custom primitive data나 머티리얼 인스턴스 에셋을 쓴다.
 - 그리기 거리와 인스턴스의 컬링 거리는 그리는 설정이라 인스턴스 빌더가 옮긴다. 메시 묶기처럼 정적 메시의 거리는 인스턴스의 거리로 바꿔 적고, 거리가 있는 인스턴스 Component는 혼자 한 묶음이 된다(Prefab 16.43.3절의 3, `MeshBatchRecord.cpp`). Component의 거리로 두면 묶음이 통째로 사라진다. 다른 빌더는 보지 않는다(UE와 같다). 가까이에서만 보이는 물체는 `includeInHlod`를 끈다.
 - 주 화면에 보이지 않는 메시(`renderInMainPass`가 꺼졌거나 `visibleInSceneCaptureOnly`, `onlyOwnerSee`, `holdout`이 켜진 것)는 기하를 합치는 빌더(`Merge`, `Simplify`, `Wrap`)에서 뺀다(`HlodSourceSkipped`). 합치면 그 설정이 사라져 그림자만 내던 상자가 멀리서 보인다. 인스턴스 빌더는 설정을 옮기므로 그대로 둔다.
