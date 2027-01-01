@@ -1,8 +1,12 @@
+#include "ServeScene.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NumberText.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <NetLoad/NetLoadServe.h>
 #include <NetLoad/NetLoadSummary.h>
+#include <Platform/StandardStream.h>
 #include <stdio.h>
 
 // 네트워킹 부하 측정 도구다(Docs/Design/GameNetworking 7.34절). 장면마다 여러 번 돌려 가운데 값을
@@ -12,8 +16,15 @@
 //   [--connections N] [--actors N] [--movers N] [--neighbors N] [--map-side <cm>] [--burst N]
 //   [--burst-level N] [--crowd N] [--crowd-movers N] [--tick-rate N] [--warm N] [--ticks N]
 //   [--send-rate N] [--seed N]
-//   [--set <CVar>=<값>]...
+//   [--set <CVar>=<값>]... (--set=<CVar>=<값>도 같다)
 // --scene이 없으면 모두 돌린다. --json은 표 대신 장면마다 한 줄을 쓴다.
+//
+// 사용: NetBench --serve [--scene steady|crowd|mixed] [--bind <IP>] [--port N]
+//   [--exit-on-input-end] [장면의 인자와 --set]
+// 재는 대신 장면 하나의 서버를 OS 소켓과 실제 시계로 띄운다(7.59절). 접속자는 NetBot이 붙인다.
+// --connections는 정원이다. --scene이 없으면 steady, --bind가 없으면 127.0.0.1, --port가 없으면
+// 7777이다. --exit-on-input-end는 표준 입력인 pipe가 끝나면 서버를 끝낸다. --runs, --json,
+// --warm, --ticks는 함께 줄 수 없다.
 namespace {
 
 using namespace rocks;
@@ -38,6 +49,13 @@ struct BenchOptions {
     bool scenes[NetLoadSceneCount] = {};
     bool isJson = false;
     uint32 runs = 3;
+    // 재기만의 인자와, 서버만의 인자를 주었는지다.
+    bool hasRunOption = false;
+    bool hasServeOption = false;
+    bool isServing = false;
+    bool exitsOnInputEnd = false;
+    uint32 port = NetDefaultGamePort;
+    NetAddress address = NetAddress::Ipv4Loopback(0);
     NetLoadSetting settings[MaxSettings];
     usize settingCount = 0;
 };
@@ -231,67 +249,141 @@ bool ParseSetting(StringView text, BenchOptions& options) noexcept {
     return true;
 }
 
-bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
+bool ParseAddress(StringView text, BenchOptions& options) noexcept {
+    auto parsed = NetAddress::TryParse(text);
+    if (!parsed || !parsed.Value().IsIp() || parsed.Value().Port() != 0) {
+        return false;
+    }
+
+    options.address = parsed.Value();
+    return true;
+}
+
+// 값이 없는 인자다.
+bool ParseFlag(StringView name, BenchOptions& options) noexcept {
+    if (name == StringView("--json")) {
+        options.isJson = true;
+        options.hasRunOption = true;
+        return true;
+    }
+
+    if (name == StringView("--serve")) {
+        options.isServing = true;
+        return true;
+    }
+
+    if (name == StringView("--exit-on-input-end")) {
+        options.exitsOnInputEnd = true;
+        options.hasServeOption = true;
+        return true;
+    }
+
+    return false;
+}
+
+bool ParseNumber(StringView name, StringView value, BenchOptions& options) noexcept {
+    enum class Use : uint8 {
+        Both,
+        Run,
+        Serve
+    };
+
     NetLoadDesc& load = options.load;
     const struct {
         StringView name;
         uint32* value;
+        Use use = Use::Both;
     } numbers[] = {
-        {"--runs", &options.runs},
-        {"--connections", &load.connections},
-        {"--actors", &load.actors},
-        {"--movers", &load.movers},
-        {"--neighbors", &load.neighbors},
-        {"--burst", &load.burstActors},
-        {"--burst-level", &load.burstLevelActors},
-        {"--crowd", &load.crowdActors},
-        {"--crowd-movers", &load.crowdMovers},
-        {"--tick-rate", &load.tickRate},
-        {"--warm", &load.warmTicks},
-        {"--ticks", &load.ticks},
-        {"--send-rate", &load.sendRate},
+        {"--runs", &options.runs, Use::Run},  {"--port", &options.port, Use::Serve},
+        {"--connections", &load.connections}, {"--actors", &load.actors},
+        {"--movers", &load.movers},           {"--neighbors", &load.neighbors},
+        {"--burst", &load.burstActors},       {"--burst-level", &load.burstLevelActors},
+        {"--crowd", &load.crowdActors},       {"--crowd-movers", &load.crowdMovers},
+        {"--tick-rate", &load.tickRate},      {"--warm", &load.warmTicks, Use::Run},
+        {"--ticks", &load.ticks, Use::Run},   {"--send-rate", &load.sendRate},
     };
+    for (const auto& number : numbers) {
+        if (number.name == name) {
+            options.hasRunOption = options.hasRunOption || number.use == Use::Run;
+            options.hasServeOption = options.hasServeOption || number.use == Use::Serve;
+            auto parsed = TryParseUInt32(value);
+            *number.value = parsed ? parsed.Value() : 0;
+            return parsed.IsOk();
+        }
+    }
+
+    return false;
+}
+
+bool ParseValue(StringView name, StringView value, BenchOptions& options) noexcept {
+    if (name == StringView("--scene")) {
+        return ParseScene(value, options);
+    }
+
+    if (name == StringView("--set")) {
+        return ParseSetting(value, options);
+    }
+
+    if (name == StringView("--bind")) {
+        options.hasServeOption = true;
+        return ParseAddress(value, options);
+    }
+
+    if (name == StringView("--seed")) {
+        auto seed = TryParseUInt64(value);
+        options.load.seed = seed ? seed.Value() : 0;
+        return seed.IsOk();
+    }
+
+    if (name == StringView("--map-side")) {
+        auto side = TryParseDouble(value);
+        options.load.mapSide = side ? side.Value() : 0.0;
+        return side.IsOk();
+    }
+
+    return ParseNumber(name, value, options);
+}
+
+// 서버는 장면 하나만 띄운다.
+bool ChooseServedScene(BenchOptions& options) noexcept {
+    usize chosen = 0;
+    for (usize scene = 0; scene < NetLoadSceneCount; ++scene) {
+        if (options.scenes[scene]) {
+            options.load.scene = static_cast<NetLoadScene>(scene);
+            ++chosen;
+        }
+    }
+
+    return chosen <= 1 && IsServableScene(options.load.scene);
+}
+
+bool Parse(Span<const StringView> arguments, BenchOptions& options) noexcept {
+    constexpr StringView SetPrefix = "--set=";
     for (usize index = 0; index < arguments.Size(); ++index) {
         const StringView name = arguments[index];
-        if (name == StringView("--json")) {
-            options.isJson = true;
+        if (ParseFlag(name, options)) {
             continue;
         }
 
-        if (++index == arguments.Size()) {
-            return false;
-        }
-
-        const StringView value = arguments[index];
-        bool isRead = false;
-        if (name == StringView("--scene")) {
-            isRead = ParseScene(value, options);
-        } else if (name == StringView("--set")) {
-            isRead = ParseSetting(value, options);
-        } else if (name == StringView("--seed")) {
-            auto seed = TryParseUInt64(value);
-            isRead = seed.IsOk();
-            load.seed = isRead ? seed.Value() : 0;
-        } else if (name == StringView("--map-side")) {
-            auto side = TryParseDouble(value);
-            isRead = side.IsOk();
-            load.mapSide = isRead ? side.Value() : 0.0;
-        } else {
-            for (const auto& number : numbers) {
-                if (number.name == name) {
-                    auto parsed = TryParseUInt32(value);
-                    isRead = parsed.IsOk();
-                    *number.value = isRead ? parsed.Value() : 0;
-                }
+        if (name.StartsWith(SetPrefix)) {
+            const usize start = SetPrefix.ByteCount();
+            if (!ParseSetting(name.SliceBytes(start, name.ByteCount() - start), options)) {
+                return false;
             }
+
+            continue;
         }
 
-        if (!isRead) {
+        if (++index == arguments.Size() || !ParseValue(name, arguments[index], options)) {
             return false;
         }
     }
 
-    return options.runs != 0 && options.runs <= NetLoadMaxRuns;
+    if (options.isServing) {
+        return !options.hasRunOption && options.port <= 65'535 && ChooseServedScene(options);
+    }
+
+    return !options.hasServeOption && options.runs != 0 && options.runs <= NetLoadMaxRuns;
 }
 
 int RunMain(launch::ApplicationContext& context) noexcept {
@@ -301,7 +393,19 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         return ExitUsage;
     }
 
+    if (options.exitsOnInputEnd && !platform::IsStandardInputPipe()) {
+        // 파일과 null 장치는 바로 끝이라 뜨자마자 끝난다.
+        fprintf(stderr, "NetBench: --exit-on-input-end needs a pipe as the standard input\n");
+        return ExitUsage;
+    }
+
     options.load.settings = Span<const NetLoadSetting>(options.settings, options.settingCount);
+    if (options.isServing) {
+        return ServeScene(context, options.load,
+                          options.address.WithPort(static_cast<uint16>(options.port)),
+                          options.exitsOnInputEnd);
+    }
+
     bool hasScene = false;
     for (const bool isChosen : options.scenes) {
         hasScene = hasScene || isChosen;
@@ -321,12 +425,22 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     return 0;
 }
 
+// 서버로 돌 때만 Ctrl-C와 SIGTERM을 받아 정상 종료한다. 재는 중이면 바로 끝난다.
+void ConfigureRun(Span<const StringView> arguments,
+                  launch::ApplicationSettings& settings) noexcept {
+    for (const StringView argument : arguments) {
+        settings.handleTerminationRequests =
+            settings.handleTerminationRequests || argument == StringView("--serve");
+    }
+}
+
 // 무인 측정 도구다. 실패가 대화상자에서 멈추지 않게 OS·CRT 오류 대화상자를 끈다.
 const launch::ApplicationDescription& Describe() noexcept {
     static constexpr launch::ApplicationDescription Description{
         .name = "NetBench",
         .kind = launch::ApplicationKind::Tool,
         .settings = {.suppressSystemErrorDialogs = true},
+        .configure = &ConfigureRun,
         .run = &RunMain};
     return Description;
 }
