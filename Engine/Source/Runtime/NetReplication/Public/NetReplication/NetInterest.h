@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetReplication/NetInterestGrid.h>
 #include <NetReplication/NetSparsePages.h>
 
@@ -54,6 +55,9 @@ struct NetInterestPass {
     uint64 nowMs = 0;
     // 서버를 열 때 정한 tick 간격이다. 잰 시간이 아니다.
     double tickMs = 0.0;
+    // 같은 때의 NetEndpoint::Watched다. 클라이언트의 보고를 기다리는 시한(cellWaitMs)은 이것으로
+    // 잰다. 나머지는 nowMs로 잰다.
+    NetWatchedTime watched{};
 };
 
 // 마지막 Judge가 한 일이다.
@@ -482,11 +486,6 @@ public:
 
     const NetInterestGrid& Grid() const noexcept {
         return grid_;
-    }
-
-    // 마지막 Judge가 받은 NetInterestPass::nowMs다.
-    uint64 NowMs() const noexcept {
-        return nowMs_;
     }
 
     const NetInterestCounts& Counts() const noexcept {

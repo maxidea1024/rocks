@@ -7,8 +7,10 @@
 #include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <MeshTools/MeshTypeHooks.h>
 #include <Object/CookedLevelData.h>
 #include <Physics/PhysicsShapeCook.h>
+#include <Texture/Texture.generated.h>
 #include <World/Physics/BodyGeometry.h>
 #include <World/Physics/ConvexHullPoints.h>
 #include <WorldIntegration/Components/SplineMeshCollision.h>
@@ -28,6 +30,8 @@ using namespace rocks::test::spline_mesh_cook;
 constexpr uint64 RoadId = 5611;
 constexpr uint64 OtherRoadId = 5612;
 constexpr uint64 ComplexId = 5613;
+constexpr uint64 HeightsId = 5614;
+constexpr uint64 PlainId = 5615;
 // 충돌 LOD나 복잡 충돌 메시만 덮는 y다. 다른 메시는 y 0–100이다.
 constexpr double WideY = 150.0;
 constexpr double WideScale = 2.0;
@@ -187,6 +191,47 @@ TEST(SplineMeshCook_TrianglesFollowCollisionSource) {
         CHECK(fabs(height - SlopeAt(500.0)) < HeightTolerance);
         CHECK(!scene.HeightAt(500.0, WideY, false, height));
         REQUIRE(scene.WithSpline(node, [](SplineMeshComponent& component) noexcept {
+            CHECK(component.SetCollisionProfileName(StringView("NoCollision")));
+        }));
+        REQUIRE(scene.runtime.world->Tick(1.0 / 60.0));
+    }
+}
+
+// 높이 그림으로 미는 메시의 행은 쿠킹한 메시와 같은 민 모양을 휜다. 미는 메시를 복잡 충돌로 쓰는
+// 메시도 같다. 민 두께가 진행 축에 드는 곡선도 실행 중 컴포넌트가 행을 쓴다(상자가 다르면 키가
+// 어긋난다).
+TEST(SplineMeshCook_DisplacedMeshBendsItsCookedShape) {
+    SplineCookScene scene("spline-mesh-cook-displaced");
+    SplineCookMesh pushed = RoadMesh(RoadId);
+    pushed.heights = HeightsId;
+    SplineCookMesh byMesh = RoadMesh(OtherRoadId);
+    byMesh.complex = RoadId;
+    const SplineCookMesh meshes[] = {pushed, byMesh};
+    REQUIRE(scene.Start(meshes));
+    for (const uint64 mesh : {RoadId, OtherRoadId}) {
+        const ObjectHandle node = scene.AddSpline(mesh);
+        REQUIRE(!node.IsNull());
+        Array<uint8> bytes(scene.env.allocator);
+        REQUIRE(scene.Cook(node, bytes));
+        CHECK(scene.warnings.IsEmpty());
+        REQUIRE(UseRow(scene, node, mesh, bytes.View()));
+        for (const double x : {250.0, 500.0, 750.0}) {
+            double height = 0.0;
+            REQUIRE(scene.HeightAt(x, QuadSide * 0.5, true, height));
+            // 비탈에 수직으로 민 거리라 세로로는 조금 더 멀다.
+            const double push = SlopeAt(x) - height;
+            CHECK(push > QuadPush - HeightTolerance && push < QuadPush * 1.1);
+        }
+
+        REQUIRE(scene.WithSpline(node, [](SplineMeshComponent& component) noexcept {
+            component.SetForwardAxis(SplineMeshAxis::Z);
+        }));
+        REQUIRE(scene.Cook(node, bytes));
+        auto row = SplineMeshCookedCollision::TryRead(bytes.View(), scene.env.allocator);
+        REQUIRE(row && row.Value()->triangles);
+        REQUIRE(scene.WithSpline(node, [&](SplineMeshComponent& component) noexcept {
+            CHECK(row.Value()->key ==
+                  SplineMeshCookedCollision::KeyOf(component.Curve(), FixedId(mesh)));
             CHECK(component.SetCollisionProfileName(StringView("NoCollision")));
         }));
         REQUIRE(scene.runtime.world->Tick(1.0 / 60.0));
@@ -397,6 +442,36 @@ TEST(SplineMeshCook_KeyFollowsInputs) {
     const ContentHash changed = levelKey();
     CHECK(!scene.cooker.SetPhysicsSettings(invalid));
     CHECK(levelKey() == changed);
+}
+
+// 메시를 만들 때 원본을 읽는 에셋이 바뀌어도 키가 바뀐다: 복잡 충돌 메시와 그것을 미는 높이 그림.
+// 메시와 관계없는 에셋은 바꾸지 않는다.
+TEST(SplineMeshCook_KeyFollowsHeightMaps) {
+    SplineCookScene scene("spline-mesh-cook-key-heights");
+    // 높이 그림을 Build 의존으로 적는 hook이다.
+    Array<AssetTypeHookRegistration> meshHooks(scene.env.allocator);
+    REQUIRE(RegisterMeshTypeHooks(nullptr, scene.hooks, meshHooks));
+    SplineCookMesh pushed = RoadMesh(ComplexId);
+    pushed.heights = HeightsId;
+    SplineCookMesh road = RoadMesh(RoadId);
+    road.complex = ComplexId;
+    const SplineCookMesh meshes[] = {pushed, road, RoadMesh(PlainId)};
+    REQUIRE(scene.Start(meshes));
+    // 저장이 의존의 종류를 정한다.
+    const auto keep = [](StaticMesh&) noexcept {};
+    REQUIRE((scene.EditMesh(ComplexId, keep) && scene.EditMesh(RoadId, keep)));
+    const ObjectHandle node = scene.AddSpline(RoadId);
+    const ObjectHandle direct = scene.AddSpline(ComplexId);
+    const ObjectHandle plain = scene.AddSpline(PlainId);
+    REQUIRE(!node.IsNull() && !direct.IsNull() && !plain.IsNull());
+    const ContentHash before = scene.Key(node);
+    const ContentHash directBefore = scene.Key(direct);
+    const ContentHash plainBefore = scene.Key(plain);
+    REQUIRE(scene.EditAsset<Texture2D>(
+        HeightsId, [](Texture2D& texture) noexcept { texture.addressX = TextureAddress::Clamp; }));
+    CHECK(scene.Key(node) != before);
+    CHECK(scene.Key(direct) != directBefore);
+    CHECK(scene.Key(plain) == plainBefore);
 }
 
 // 이어지는 같은 메시는 소스를 한 번만 만든다. 메시를 고치거나 다른 메시가 오면 다시 만든다.

@@ -1,3 +1,5 @@
+#include "../Effects/GlassBackground.h"
+
 #include <UiFramework/Layout/Frame.h>
 
 namespace rocks::ui {
@@ -23,7 +25,8 @@ Result<void> Frame::Construct(Args&& args) noexcept {
 }
 
 Frame::Frame(Allocator& allocator) noexcept
-    : Element(allocator), color_(*this, {1, 1, 1, 1}), desiredSize_(*this, {}) {
+    : Element(allocator), allocator_(allocator), color_(*this, {1, 1, 1, 1}),
+      desiredSize_(*this, {}) {
 }
 
 Result<void> Frame::TryAddChild(const SharedPtr<Element>& child) noexcept {
@@ -191,14 +194,41 @@ Result<void> Frame::Arrange(const Geometry& geometry) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Frame::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (styleBrush_) {
-        return list.TryAddBrush(GetGeometry(),
-                                styleBrush_->Resolve(list.Theme(), list.ColorContext()),
-                                color_.Get(), layer);
+Result<void> Frame::SetGlass(const Optional<GlassStyle>& style) noexcept {
+    if (style ? glass_ && *glass_ == *style : !glass_) {
+        return Result<void>::Success();
     }
 
-    return list.TryAddBrush(GetGeometry(), brush_, color_.Get(), layer);
+    if (style && !IsValidGlassStyle(*style)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!style) {
+        glass_.Reset();
+    } else if (glass_) {
+        *glass_ = *style;
+    } else {
+        auto made = UniquePtr<GlassStyle>::TryMake(allocator_, *style);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        glass_ = Move(made.Value());
+    }
+
+    InvalidatePaint();
+    return Result<void>::Success();
+}
+
+const GlassStyle* Frame::GetGlass() const noexcept {
+    return glass_.Get();
+}
+
+Result<void> Frame::OnPaint(PaintList& list, int32 layer) const noexcept {
+    const Brush brush =
+        styleBrush_ ? styleBrush_->Resolve(list.Theme(), list.ColorContext()) : brush_;
+    return glass_ ? AddGlassBackground(list, GetGeometry(), brush, *glass_, color_.Get(), layer)
+                  : list.TryAddBrush(GetGeometry(), brush, color_.Get(), layer);
 }
 
 } // namespace rocks::ui

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
+#include <Core/Optional.h>
 #include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/TextStyle.h>
 #include <UiCore/VectorImageKey.h>
 
@@ -13,6 +15,8 @@ namespace rocks::ui {
 // 강조가 패널 끝까지 닿는다 — 강조 경계가 또렷한 VS Code식으로 개선).
 struct MenuStyle {
     StyleBrush background{};
+    // 있으면 background를 유리로 그린다(Docs/Design/UiToolkit 43.11절).
+    Optional<GlassStyle> glass{};
     StyleBrush outline{};
     Vec4 panelPadding{};
     ButtonStyle row{};
@@ -28,10 +32,15 @@ struct MenuStyle {
     float separatorThickness = 0.0f;
     Vec4 separatorPadding{};
     TextStyle label{};
+    // 항목 이름 아래의 둘째 줄이다. 그 줄이 있는 항목은 위아래로 descriptionPadding만큼 더 높다.
+    TextStyle description{};
+    float descriptionPadding = 0.0f;
     TextStyle keybinding{};
     TextStyle heading{};
     Vec4 headingPadding{};
     VectorImageKey checkIcon{};
+    // 켜면 체크 표시를 아이콘 앞이 아니라 항목의 오른쪽 끝에 그린다.
+    bool checksAtEnd = false;
     VectorImageKey subMenuIcon{};
     StyleBrush radioOff{};
     StyleBrush radioOn{};

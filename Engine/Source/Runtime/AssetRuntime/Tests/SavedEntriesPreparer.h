@@ -77,7 +77,11 @@ public:
         for (Handle& handle : handles_) {
             if (handle.used && handle.status.state == AssetPrepareState::Pending &&
                 handle.asset != held) {
-                Deliver(handle, sink);
+                if (handle.asset == broken) {
+                    Fail(handle, ErrorCode::CorruptData);
+                } else {
+                    Deliver(handle, sink);
+                }
             }
         }
 
@@ -142,6 +146,8 @@ public:
 
     // 준비를 끝내지 않을 에셋이다. 쿠킹이 오래 걸리는 에셋을 흉내 낸다. 비우면 다음 Pump에 끝난다.
     AssetId held{};
+    // 준비가 CorruptData로 실패할 에셋이다. 쿠킹하지 못하는 에셋을 흉내 낸다.
+    AssetId broken{};
 
 private:
     struct Handle {

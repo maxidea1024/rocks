@@ -380,6 +380,11 @@ public:
         return renderer.UpdateTexture(id, pixels);
     }
 
+    Result<void> UpdateTextureRegion(UiTextureId id, const UiTextureRegion& region, usize rowPitch,
+                                     Span<const uint8> pixels) noexcept override {
+        return renderer.UpdateTextureRegion(id, region, rowPitch, pixels);
+    }
+
     Result<void> ResizeRenderTarget(UiTextureId id, uint32 w, uint32 h) noexcept override {
         return renderer.ResizeRenderTarget(id, w, h);
     }

@@ -145,6 +145,24 @@ inline bool IsLinkReparse(DWORD attributes, DWORD reparseTag) noexcept {
            IsReparseTagNameSurrogate(reparseTag);
 }
 
+// path가 앱 실행 별칭인지다(%LOCALAPPDATA%\\Microsoft\\WindowsApps의 python.exe 등). 실행할 수
+// 있지만 열어서 읽을 수는 없는 파일이라 CreateFileW가 ERROR_CANT_ACCESS_FILE로 실패한다.
+inline bool PathIsAppAlias(const wchar_t* path) noexcept {
+    HANDLE handle = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    const bool queried =
+        GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag, sizeof(tag)) != 0;
+    CloseHandle(handle);
+    return queried && (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+           tag.ReparseTag == IO_REPARSE_TAG_APPEXECLINK;
+}
+
 // 경로 자체가 link(이름 대체 reparse point)인지 link를 따라가지 않고 handle로 확인한다(부모
 // 디렉터리 목록 권한이 필요 없다). 열 수 없으면 false다.
 inline bool PathIsLink(const wchar_t* path) noexcept {

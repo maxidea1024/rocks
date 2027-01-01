@@ -983,6 +983,11 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
         drawn = renderer_.DrawWindows(buffer);
     }
 
+    // 창과 끼운 화면은 이미 그렸다고 적었다. 버린 것을 알려 다음 차례에 다시 그리게 한다.
+    if (!drawn) {
+        renderer_.NoteDroppedTargets(buffer.Targets().Size());
+    }
+
     buffer.Clear();
     // 한도를 넘었으면 atlas를 비운다. revision이 올라 다음 그리기가 목록을 다시 만든다.
     (void)icons_.AdvanceFrame();
@@ -1526,6 +1531,15 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         hostActions = hostActions || window->app_.HasPendingHostActions();
     }
 
+    // 배치하는 중에 다시 생긴 측정 요청은 다음 프레임이 처리한다(33.29절). 배치마다 다시 요청하는
+    // 요소가 있어도 CPU를 다 쓰지 않게 0으로 두지 않는다. 그리지 않는 창은 배치하지 않으므로 보지
+    // 않는다.
+    bool layoutPending = false;
+    for (const auto& window : windows_) {
+        layoutPending =
+            layoutPending || (window->app_.HasPendingLayout() && IsDrawn(*window->window_));
+    }
+
     // 간격 때문에 미룬 접근성 발행이 있으면 그 간격 안에 깬다(53.14.5절). 그리지 않는 창은 발행도
     // 하지 않으므로 보지 않는다.
     uint32 idleCap = MaxIdleWaitMilliseconds;
@@ -1536,7 +1550,8 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         }
     }
 
-    const uint32 cap = backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : idleCap;
+    const uint32 cap =
+        backgroundPending_ || hostActions || layoutPending ? BackgroundUpdateMilliseconds : idleCap;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
 

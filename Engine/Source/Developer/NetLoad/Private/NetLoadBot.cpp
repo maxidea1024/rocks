@@ -64,7 +64,7 @@ Result<void> NetLoadBot::Step(NetTick tick) noexcept {
 }
 
 uint64 NetLoadBot::DroppedDatagrams() noexcept {
-    return session_.Endpoint().LaneStats().Total(StatSocketSimDropped);
+    return session_.Endpoint().LaneTotal(StatSocketSimDropped);
 }
 
 void NetLoadBot::OnJoinAccepted(const NetJoinAccepted& accepted) noexcept {

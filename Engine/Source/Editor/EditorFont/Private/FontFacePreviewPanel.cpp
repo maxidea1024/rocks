@@ -7,27 +7,19 @@
 #include "EditedFontFiles.h"
 #include "EditedFontSource.h"
 #include "EditorFontLog.h"
-#include "FontFaceIssueText.h"
+#include "FontFaceNames.h"
+#include "PreviewFace.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
-#include <Font/FontConversions.h>
-#include <Font/FontFace.generated.h>
-#include <Font/FontFace.h>
-#include <Font/FontValidation.h>
 #include <Localization/Loc.h>
-#include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/FontStyle.h>
-#include <UiFramework/Application/Application.h>
-#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -67,12 +59,6 @@ constexpr TextLiteral ProjectNoteText =
         "Rasterization in the project settings to preview them.");
 constexpr TextLiteral NoRendererText =
     Loc("FontFaceEditor.Preview.NoRenderer", "The preview is not available here.");
-constexpr TextLiteral NoFileText = Loc(
-    "FontFaceEditor.Preview.NoFile", "This font face has no font file. Choose one with Reimport.");
-constexpr TextLiteral UnreadableFileText =
-    Loc("FontFaceEditor.Preview.UnreadableFile", "The font file could not be read ({Error}).");
-constexpr TextLiteral UnreadableFaceText =
-    Loc("FontFaceEditor.Preview.UnreadableFace", "The font face could not be read ({Error}).");
 
 constexpr ui::VectorImageKey RowsIcon = ui::VectorImageKey::FromPath("Common/Visible");
 // 크기 칸이 세 자리 수를 보일 폭이다.
@@ -92,7 +78,9 @@ using namespace font_face_preview_panel_file;
 FontFacePreviewPanel::FontFacePreviewPanel(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                                            const FontFacePreviewPanelArgs& args) noexcept
     : StackPanel(allocator, ui::StackDirection::Vertical), allocator_(allocator),
-      shaper_(Move(shaper)), args_(args), sampleText_(allocator) {
+      shaper_(Move(shaper)), args_(args),
+      update_(*this, Delegate<void()>::CreateRaw(this, &FontFacePreviewPanel::Refresh)),
+      sampleText_(allocator) {
 }
 
 FontFacePreviewPanel::~FontFacePreviewPanel() noexcept {
@@ -152,6 +140,7 @@ Result<void> FontFacePreviewPanel::Initialize() noexcept {
     }
 
     listening_ = true;
+    update_.Request();
     return Result<void>::Success();
 }
 
@@ -161,7 +150,7 @@ void FontFacePreviewPanel::Release() noexcept {
     }
 
     released_ = true;
-    timer_.Reset();
+    update_.Stop();
     if (listening_) {
         args_.document->RemoveListener(*this);
         listening_ = false;
@@ -205,7 +194,8 @@ Result<void> FontFacePreviewPanel::BuildSamples() noexcept {
         SharedPtr<ui::ScrollView>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::Grid>::TryMake(allocator_, allocator_);
-    auto message = ui::MakePlainLabel(allocator_, shaper_, Text(NoFileText), ui::NormalFontSize);
+    auto message =
+        ui::MakePlainLabel(allocator_, shaper_, Text(NoRendererText), ui::NormalFontSize);
     if (!rows || !columns || !stack || !grid || !message) {
         return Result<void>::Failure(!message ? message.Error() : ErrorCode::OutOfMemory);
     }
@@ -404,60 +394,21 @@ Result<void> FontFacePreviewPanel::Arrange(const ui::Geometry& geometry) noexcep
     // 만드느라 배치도 다시 한다.
     if (!released_ && args_.text != nullptr) {
         const bool isProjectEnabled = args_.text->RasterPolicy().enabled;
-        dirty_ =
-            dirty_ || (comparesModes_ && !isProjectEnabled) || (showsNote_ && isProjectEnabled);
+        if ((comparesModes_ && !isProjectEnabled) || (showsNote_ && isProjectEnabled)) {
+            update_.Request();
+        }
     }
 
-    if (dirty_) {
-        StartRefresh();
-    }
+    update_.OnArranged();
 
     return StackPanel::Arrange(geometry);
 }
 
 void FontFacePreviewPanel::OnRevisionChanged(const EditDocument&, uint64) noexcept {
-    RequestRefresh();
-}
-
-void FontFacePreviewPanel::RequestRefresh() noexcept {
-    dirty_ = true;
-    StartRefresh();
-}
-
-void FontFacePreviewPanel::StartRefresh() noexcept {
-    if (timer_ || released_ || !initialized_) {
-        return;
-    }
-
-    ui::Application* const app = ui::Application::Find(*this);
-    const SharedPtr<ui::Element> self =
-        Parent() != nullptr ? Parent()->FindChild(this) : SharedPtr<ui::Element>{};
-    if (app == nullptr || !self) {
-        return;
-    }
-
-    FontFacePreviewPanel* panel = this;
-    auto timer =
-        app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda([panel](double) noexcept {
-                                 if (panel->dirty_) {
-                                     // 한 프레임을 더 돈다. 바뀐 글꼴은 다음 프레임에 글자에
-                                     // 나타난다.
-                                     panel->Refresh();
-                                     return;
-                                 }
-
-                                 panel->timer_.Reset();
-                             }));
-    if (!timer) {
-        Report(timer.Error());
-        return;
-    }
-
-    timer_ = Move(timer.Value());
+    update_.Request();
 }
 
 void FontFacePreviewPanel::Refresh() noexcept {
-    dirty_ = false;
     if (released_ || !grid_) {
         return;
     }
@@ -477,48 +428,15 @@ bool FontFacePreviewPanel::ReadSubject(Subject& out, Text& problem) noexcept {
         return false;
     }
 
-    const auto fail = [&problem](const TextLiteral& pattern, ErrorCode error) noexcept {
-        problem = Text::Format(pattern, {{"Error", Text::FromValue(ErrorCodeName(error))}});
-        return false;
-    };
-    const TransactionHistory& history = args_.document->History();
-    ObjectRegistry& registry = history.Registry();
-    Array<FontFaceIssue> issues(allocator_);
-    if (auto checked = ValidateFontFace(registry, history.Access(), args_.face, issues); !checked) {
-        return fail(UnreadableFaceText, checked.Error());
-    }
-
-    if (!issues.IsEmpty()) {
-        problem = Text(FontFaceIssueText(issues[0]));
+    PreviewFace face;
+    if (!ReadPreviewFace(allocator_, *args_.packages, *args_.files, args_.face, true, face,
+                         problem)) {
         return false;
     }
 
-    BulkDataRef source;
-    {
-        auto borrowed = registry.Resolve<FontFace>(history.Access(), args_.face);
-        auto face =
-            borrowed ? borrowed.Value().Get() : Result<FontFace*>::Failure(borrowed.Error());
-        if (!face) {
-            return fail(UnreadableFaceText, face.Error());
-        }
-
-        source = face.Value()->sourceData;
-        out.desc = MakeFontFaceDesc(*face.Value(), {}, 0, true);
-    }
-
-    if (source.IsEmpty()) {
-        problem = Text(NoFileText);
-        return false;
-    }
-
-    auto file = args_.files->Open(*args_.packages, args_.asset, source);
-    if (!file) {
-        return fail(UnreadableFileText, file.Error());
-    }
-
-    out.file = Move(file.Value());
+    out.file = Move(face.file);
+    out.desc = Move(face.desc);
     subFace_ = math::Clamp(subFace_, 0, static_cast<int32>(out.file->faces.Size()) - 1);
-    out.desc.data = out.file->data;
     out.desc.subFaceIndex = subFace_;
     out.conditions = {.isFaceEnabled = out.desc.distanceField.enabled,
                       .isProjectEnabled = args_.text->RasterPolicy().enabled,
@@ -586,40 +504,8 @@ Result<void> FontFacePreviewPanel::UpdateFaces(const EditedFontFile& file) noexc
         return Result<void>::Success();
     }
 
-    // 이름이 같은 face가 있을 수 있어 번호를 앞에 둔다.
-    Array<String> names(allocator_);
-    Array<StringView> views(allocator_);
-    for (usize index = 0; index < file.faces.Size(); ++index) {
-        const text::FontFaceInfo& face = file.faces[index];
-        auto name =
-            TryFormat(allocator_, "{}: {} {}", index, face.family.View(), face.style.View());
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (auto added = names.TryPushBack(Move(name.Value())); !added) {
-            return added;
-        }
-    }
-
-    for (const String& name : names) {
-        if (auto added = views.TryPushBack(name.View()); !added) {
-            return added;
-        }
-    }
-
-    bool isSame = faceBox_->OptionCount() == views.Size();
-    for (usize index = 0; isSame && index < views.Size(); ++index) {
-        isSame = faceBox_->OptionAt(index) == views[index];
-    }
-
-    Result<void> ready = isSame ? Result<void>::Success() : faceBox_->SetOptions(views.View());
-    if (ready && faceBox_->SelectedIndex() != subFace_) {
-        ready = faceBox_->Select(subFace_);
-    }
-
     faceBox_->SetVisibility(ui::Visibility::Visible);
-    return ready;
+    return ShowFontFaceNames(*faceBox_, file, subFace_);
 }
 
 Result<void> FontFacePreviewPanel::UpdateRow(FontFacePreviewRow row, const text::FontFaceDesc& desc,
@@ -728,13 +614,13 @@ void FontFacePreviewPanel::SetPreviewSize(int32 size) noexcept {
 
 void FontFacePreviewPanel::ToggleRow(FontFacePreviewRow row) noexcept {
     chosen_ ^= FontFacePreviewRowBit(row);
-    RequestRefresh();
+    update_.Request();
 }
 
 void FontFacePreviewPanel::SelectSubFace(int32 index) noexcept {
     if (index != subFace_) {
         subFace_ = index;
-        RequestRefresh();
+        update_.Request();
     }
 }
 

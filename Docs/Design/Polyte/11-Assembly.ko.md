@@ -290,7 +290,7 @@ page에서 위치를 읽는 길은 셋이다: 래스터와 내보내기와 목�
 
 다른 메시가 조립 메시를 `complexCollisionMesh`나 `distanceFieldReplacementMesh`로 쓰면 그 메시를 쿠킹하면서 펼친 메시를 다시 만든다. 쿠킹하기 전의 bounds(레벨 저장)는 바탕 상자와, 놓은 자리마다의 부품 상자를 감싼다. 부품은 이미 열려 있고 빌드하지 않는다.
 
-Ignis는 라이트맵 LOD를 `BuildStaticMeshBakeLods`(바탕뿐, 라이트맵 UV 없음)로, 빛을 가리는 모양을 `BuildStaticMeshBakeOccluder`로 얻는다. 굽기 모양 키에는 붙임의 변환과 부품마다의 키가 든다.
+Ignis는 조립 메시의 굽기 모양을 `ReadStaticMeshBakeOccluder`(게임 스레드)와 `BuildStaticMeshBakeOccluder`(아무 스레드)로 얻는다. 라이트맵 LOD는 만들지 않는다. 굽기 모양 키에는 붙임의 변환, 부품마다의 키, 바탕과 부품의 변위가 든다([Ignis 14.8.9절](../Ignis/14-Stages/14.8.9-AssemblyMeshes.ko.md)).
 
 **너겟 키.** Polyte와 LOD(충돌을 담는다)의 키에 Polyte 설정, 붙임 목록, 부품마다의 LOD 0 입력 키(`ReferencedMeshInput::key`)와 슬롯 이름, 부품의 변위 키를 넣는다. 거리장과 카드의 키는 LOD 0의 byte로 만들므로 따로 넣을 것이 없다. 부품 메시는 `Build` 의존이라 부품을 고치면 조립 메시를 다시 만든다. 부품의 계층은 따로 캐시하지 않는다. 같은 부품을 여러 조립 메시가 쓰는 프로젝트에서 쿠킹 시간이 문제가 되면 그때 부품 bucket을 더한다.
 

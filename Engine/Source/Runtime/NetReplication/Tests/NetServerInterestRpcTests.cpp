@@ -241,28 +241,32 @@ TEST(NetServerInterestRpc_BindingArgumentsAreKnown) {
 
 // 묶음을 끝내 구하지 못하는 인자다. 정한 시간이 지나면 null로 가고, 끝내는 객체도 놓인다.
 TEST(NetServerInterestRpc_UnjudgedArgumentsEndTheWait) {
+    constexpr uint64 StepMs = 250; // 멈춘 시간은 이만큼만 센다
     ReplicationTypes types;
-    InterestBed scene(types, 1);
-    const auto speaker = scene.bed.Add();
-    const auto lost = scene.bed.Add({.filter = NetObjectFilter::Spatial, .sync = false});
-    scene.Sync();
-    Show(scene, speaker, lost);
-    scene.bed.Server(speaker).SendTell(1);
-    scene.Server().StopReplication(speaker.id, scene.bed.server.context);
-    scene.Sync(4);
-    CHECK((scene.bed.HeardCount(speaker) == 0 && scene.bed.Client().host.detached == 0));
-    scene.bed.now += (PatienceMs - 1) * RpcEventBed::MsNs;
-    scene.bed.Pass();
-    CHECK(scene.bed.Rpcs().PendingCalls(scene.bed.Connection()) == 2);
-    TestPacket none;
-    scene.bed.Write(none);
-    CHECK(none.bytes == 0);
-    scene.bed.now += RpcEventBed::MsNs;
-    scene.Sync(3);
-    CHECK(scene.bed.Client().host.detached == 1);
-    CHECK(!scene.Server().IsRegistered(speaker.id));
-    CHECK(scene.bed.Rpcs().PendingCalls(scene.bed.Connection()) == 0);
-    CHECK(scene.bed.Got(StatRpcUnresolvedArg) == 1);
+    for (const uint64 stallMs : {StepMs, uint64{30'000}}) {
+        InterestBed scene(types, 1);
+        const auto speaker = scene.bed.Add();
+        const auto lost = scene.bed.Add({.filter = NetObjectFilter::Spatial, .sync = false});
+        scene.Sync();
+        Show(scene, speaker, lost);
+        scene.bed.Server(speaker).SendTell(1);
+        scene.Server().StopReplication(speaker.id, scene.bed.server.context);
+        scene.Sync(4);
+        CHECK((scene.bed.HeardCount(speaker) == 0 && scene.bed.Client().host.detached == 0));
+        scene.bed.now += stallMs * RpcEventBed::MsNs;
+        scene.Sync();
+        scene.bed.Elapse((PatienceMs - StepMs - 1) * RpcEventBed::MsNs);
+        CHECK(scene.bed.Rpcs().PendingCalls(scene.bed.Connection()) == 2);
+        TestPacket none;
+        scene.bed.Write(none);
+        CHECK(none.bytes == 0);
+        scene.bed.now += RpcEventBed::MsNs;
+        scene.Sync(3);
+        CHECK(scene.bed.Client().host.detached == 1);
+        CHECK(!scene.Server().IsRegistered(speaker.id));
+        CHECK(scene.bed.Rpcs().PendingCalls(scene.bed.Connection()) == 0);
+        CHECK(scene.bed.Got(StatRpcUnresolvedArg) == 1);
+    }
 }
 
 // 판정받지 못했어도 소유자에게는 이미 있다. 그 연결의 것은 기다리지 않는다.
@@ -351,7 +355,7 @@ TEST(NetServerInterestRpc_UnjudgedObjectsSpeakToTheirReceivers) {
         if (isEnded) {
             scene.Server().Unregister(object.id);
         } else {
-            scene.bed.now += PatienceMs * RpcEventBed::MsNs;
+            scene.bed.Elapse(PatienceMs * RpcEventBed::MsNs);
         }
 
         scene.Sync(2);
@@ -411,12 +415,11 @@ TEST(NetServerInterestRpc_CallsWithoutReceiversAreTold) {
     scene.Sync();
     for (uint32 call = 0; call < 3; ++call) {
         scene.bed.Server(lost).SendTell(1);
-        scene.bed.now += 100 * RpcEventBed::MsNs;
+        scene.bed.Elapse(100 * RpcEventBed::MsNs);
     }
 
     const auto wait = [&](uint64 ms, usize held, uint32 warnings) noexcept {
-        scene.bed.now += ms * RpcEventBed::MsNs;
-        scene.bed.Pass();
+        scene.bed.Elapse(ms * RpcEventBed::MsNs);
         CHECK((scene.bed.Rpcs().HeldCalls() == held && logs.warnings == warnings));
     };
     wait(PatienceMs - 301, 3, 1);

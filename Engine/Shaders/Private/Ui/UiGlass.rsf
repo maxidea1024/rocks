@@ -15,7 +15,7 @@ struct UiGlassConstants {
     float4 resultRect;
     // x = 결과 줄인 배율 D, yz = 빛 방향(화면, 빛이 오는 쪽), w = 반사광 띠 폭(지역).
     float4 light;
-    // x = 모서리 매끄러움 s(지수는 모서리마다 GlassCornerExponent), y = 모양 수, z = 합칠 거리 k.
+    // x = 모서리 매끄러움 s(지수는 모서리마다 GlassCornerExponent), y = 모양 수, z = 합칠 거리 k, w = 밝기 상한(0은 없음).
     float4 shape;
     // x = 턱 폭, y = 두께, z = 굴절률, w = 분산.
     float4 optics;
@@ -126,6 +126,19 @@ float GlassRefractionOffset(float distance, float ior) {
     return height * (sinIn * cosOut - cosIn * sinOut) / (cosIn * cosOut + sinIn * sinOut);
 }
 
+// 배경의 밝기를 상한 안으로 누르는 배율이다(43.12절 — GlassHighlightScale). 색은 대상 값이고
+// premultiplied라 상한에도 alpha를 곱한다.
+float GlassHighlightScale(float3 color, float alpha) {
+    const float bound = Draw.shape.w * alpha;
+    if (bound <= 0.0) {
+        return 1.0;
+    }
+
+    const float3 positive = max(color, 0.0);
+    const float ratio = sqrt(dot(positive * positive, GlassLumaWeights)) / bound;
+    return pow(1.0 + ratio * ratio * ratio, -1.0 / 3.0);
+}
+
 // 화면 위치의 결과 UV다(결과 bilinear 경계로 자른다 — 경계 = 0.5 D / 결과 덮는 크기).
 float2 GlassResultUv(float2 position) {
     const float2 bounds = 0.5 * Draw.light.x * Draw.resultRect.zw;
@@ -181,6 +194,7 @@ float4 UiGlassPixel(UiGlassOutput input) : SV_Target0 {
     const float luma = dot(refracted, GlassLumaWeights);
     float3 color = luma + (refracted - luma) * Draw.color.x;
     color *= Draw.color.y;
+    color *= GlassHighlightScale(color, center.a);
     // 대상은 premultiplied라 색조·반사광도 굴절 표본 alpha를 곱한다(43.4절·43.10절 1).
     color = lerp(color, Draw.tint.rgb * center.a, Draw.tint.a);
 

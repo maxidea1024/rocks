@@ -12,6 +12,8 @@ enum class CodeTokenKind : uint8 {
     Operator,
     Keyword,
     Type,
+    // 자료의 키 이름이다(JSON·YAML). 값인 글과 가른다.
+    Property,
     String,
     Number,
     Comment,

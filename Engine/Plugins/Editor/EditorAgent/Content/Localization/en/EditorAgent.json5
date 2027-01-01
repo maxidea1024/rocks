@@ -5,88 +5,1096 @@
   "domain": "EditorAgent",
   "use": "tools",
   "texts": {
-    "EditorAgent.Chat.AgentToolTip": {
-      "source": "The agent that answers. Choosing another one starts a new chat. Add your own agents in Editor Preferences under AI Agent."
+    "EditorAgent.Access.NewerVersion": {
+      "source": "A newer version of the editor wrote this chat. You can only read it here."
     },
-    "EditorAgent.Chat.Fault.Ended": {
-      "source": "{Agent} ended before it answered. {Reason}"
+    "EditorAgent.Access.OtherAgent": {
+      "source": "This chat was with {Agent}, which is not available now."
     },
-    "EditorAgent.Chat.Fault.Forgot": {
-      "source": "The agent could not continue the earlier chat. It does not remember it."
+    "EditorAgent.Access.OtherEditor": {
+      "source": "Another editor is using this chat. You can only read it here."
     },
-    "EditorAgent.Chat.Fault.NoEditor": {
-      "source": "The agent could not connect to this editor. It cannot see or change the level."
+    "EditorAgent.Access.Unreadable": {
+      "source": "The record of this chat could not be read."
     },
-    "EditorAgent.Chat.Fault.NotStarted": {
-      "source": "{Agent} did not start. Check that it is installed and runs in a terminal. {Reason}"
+    "EditorAgent.Actions.Earlier": {
+      "source": "Show {Count, plural, one {# earlier action} other {# earlier actions}}",
+      "args": {
+        "Count": "number"
+      }
     },
-    "EditorAgent.Chat.Fault.SignIn": {
-      "source": "{Agent} needs you to sign in. Sign in with its own program in a terminal, then send again. {Reason}"
+    "EditorAgent.Actions.Title": {
+      "source": "{Count, plural, one {# action} other {# actions}}",
+      "args": {
+        "Count": "number"
+      }
     },
-    "EditorAgent.Chat.Fault.StoppedEarly": {
-      "source": "The agent stopped before it finished ({Reason})."
+    "EditorAgent.Actions.TitleFailed": {
+      "source": "{Count, plural, one {# action} other {# actions}}, {Failed} failed",
+      "args": {
+        "Count": "number"
+      }
     },
-    "EditorAgent.Chat.Hint": {
-      "source": "Ask about the open level or tell the agent what to change. It edits the level right away, and undo takes an edit back. It cannot save."
+    "EditorAgent.Agents.Heading": {
+      "source": "AGENT"
     },
-    "EditorAgent.Chat.InputHint": {
-      "source": "Message (Shift+Enter for a new line)"
+    "EditorAgent.Agents.MissingTip": {
+      "source": "Not installed. Choose it to see how to install it"
     },
-    "EditorAgent.Chat.New": {
-      "source": "New Chat"
+    "EditorAgent.Agents.Settings": {
+      "source": "Agent Settings…"
     },
-    "EditorAgent.Chat.NewToolTip": {
-      "source": "Clears this chat and starts a new one. Changes to the level stay."
+    "EditorAgent.Announce.Done": {
+      "source": "{Agent} answered. {Answer}"
     },
-    "EditorAgent.Chat.Panel": {
-      "source": "AI Agent"
+    "EditorAgent.Announce.Failed": {
+      "source": "{Agent} stopped because of a problem"
     },
-    "EditorAgent.Chat.Problem.BridgeMissing": {
-      "source": "The RocksAgent program was not found next to the editor. Build RocksStrata again."
+    "EditorAgent.Answer.AllowCommand": {
+      "source": "Allow this command in this chat"
     },
-    "EditorAgent.Chat.Problem.Failed": {
-      "source": "The agent could not be started. See the output log for the reason."
+    "EditorAgent.Answer.AllowFiles": {
+      "source": "Allow file edits in this chat"
     },
-    "EditorAgent.Chat.Problem.NotListening": {
-      "source": "This editor cannot accept agents. See the output log for the reason."
+    "EditorAgent.Answer.AllowInChat": {
+      "source": "Allow in this chat"
     },
-    "EditorAgent.Chat.Problem.TurnedOff": {
-      "source": "This project turns the EditorAgent plugin off."
+    "EditorAgent.Answer.AllowLevel": {
+      "source": "Allow level edits in this chat"
     },
-    "EditorAgent.Chat.Request": {
-      "source": "{Agent} asks to run: {Action}"
+    "EditorAgent.Answer.AllowOnce": {
+      "source": "Allow once"
     },
-    "EditorAgent.Chat.Send": {
+    "EditorAgent.Answer.ApprovePlan": {
+      "source": "Approve"
+    },
+    "EditorAgent.Answer.Deny": {
+      "source": "Deny"
+    },
+    "EditorAgent.Answer.KeepPlanning": {
+      "source": "Keep planning"
+    },
+    "EditorAgent.Answer.SendAnswers": {
       "source": "Send"
     },
-    "EditorAgent.Chat.Status.Asking": {
-      "source": "The agent waits for your answer."
+    "EditorAgent.Answer.Skip": {
+      "source": "Skip"
     },
-    "EditorAgent.Chat.Status.Retrying": {
-      "source": "No answer from the model. Trying again…"
+    "EditorAgent.Attach.Actors": {
+      "source": "Selected Objects"
     },
-    "EditorAgent.Chat.Status.Stopping": {
-      "source": "Stopping… Press Stop again to end the agent program."
+    "EditorAgent.Attach.ActorsTip": {
+      "source": "Keep what is selected now, even if you select something else before sending"
     },
-    "EditorAgent.Chat.Status.Tokens": {
-      "source": "Last answer: {Read, number} tokens read ({Cached, number} from cache), {Written, number} written",
+    "EditorAgent.Attach.File": {
+      "source": "Image or File..."
+    },
+    "EditorAgent.Attach.FileFailed": {
+      "source": "{File} could not be attached."
+    },
+    "EditorAgent.Attach.FileTip": {
+      "source": "Let the agent look at a picture or read a file"
+    },
+    "EditorAgent.Attach.FileTitle": {
+      "source": "Attach Files"
+    },
+    "EditorAgent.Attach.Heading": {
+      "source": "ATTACH"
+    },
+    "EditorAgent.Attach.Log": {
+      "source": "Output Log Errors"
+    },
+    "EditorAgent.Attach.LogTip": {
+      "source": "Attach the newest warnings and errors of the Output Log"
+    },
+    "EditorAgent.Attach.Viewport": {
+      "source": "Viewport Screenshot"
+    },
+    "EditorAgent.Attach.ViewportTip": {
+      "source": "Let the agent see what the viewport shows now"
+    },
+    "EditorAgent.Bubble.Copy": {
+      "source": "Copy"
+    },
+    "EditorAgent.Bubble.Edit": {
+      "source": "Edit and send again"
+    },
+    "EditorAgent.Bypass.Message": {
+      "source": "The agent will run any command, change any file and use the network without asking. Use this only for work you can throw away.\n\nIt lasts until you change the mode, start a new chat or close the editor. Continue?"
+    },
+    "EditorAgent.Bypass.Title": {
+      "source": "Bypass Permissions"
+    },
+    "EditorAgent.Changes.Actors": {
+      "source": "{Count, plural, one {# actor} other {# actors}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Changes.AllKept": {
+      "source": "Everything here was changed again later, so there is nothing to undo."
+    },
+    "EditorAgent.Changes.Attached": {
+      "source": "Moved to another parent"
+    },
+    "EditorAgent.Changes.Cancel": {
+      "source": "Cancel"
+    },
+    "EditorAgent.Changes.ChatWorking": {
+      "source": "The agent is working. Wait until it is done, or stop it."
+    },
+    "EditorAgent.Changes.Commands": {
+      "source": "This answer also ran commands. Files that a command changed are not listed here."
+    },
+    "EditorAgent.Changes.Created": {
+      "source": "New"
+    },
+    "EditorAgent.Changes.Deleted": {
+      "source": "Deleted"
+    },
+    "EditorAgent.Changes.Field": {
+      "source": "{Field}: {Before} → {After}"
+    },
+    "EditorAgent.Changes.Fields": {
+      "source": "{Count, plural, one {# field} other {# fields}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Changes.FileChanged": {
+      "source": "{File} was changed after this answer, so it was left as it is."
+    },
+    "EditorAgent.Changes.FileEdited": {
+      "source": "Changed later"
+    },
+    "EditorAgent.Changes.FileEditedToolTip": {
+      "source": "The file was changed after this answer. Reverting it would lose that change."
+    },
+    "EditorAgent.Changes.FileFailed": {
+      "source": "{File} could not be written. It is unchanged."
+    },
+    "EditorAgent.Changes.FileNotKept": {
+      "source": "Not kept"
+    },
+    "EditorAgent.Changes.FileNotKeptToolTip": {
+      "source": "The whole content before the change is not kept: the file is too large, the chat holds too much, or the agent did not send it."
+    },
+    "EditorAgent.Changes.FileOutside": {
+      "source": "Outside the project"
+    },
+    "EditorAgent.Changes.FileOutsideToolTip": {
+      "source": "The editor only writes files in the project folder."
+    },
+    "EditorAgent.Changes.FileReverted": {
+      "source": "Reverted"
+    },
+    "EditorAgent.Changes.FileUnreadable": {
+      "source": "Could not be read"
+    },
+    "EditorAgent.Changes.FileUnreadableToolTip": {
+      "source": "The file is missing, in use, or not UTF-8 text."
+    },
+    "EditorAgent.Changes.Files": {
+      "source": "{Count, plural, one {# file} other {# files}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Changes.GameRunning": {
+      "source": "Stop the game to undo or redo changes."
+    },
+    "EditorAgent.Changes.Join": {
+      "source": "{First}, {Next}"
+    },
+    "EditorAgent.Changes.More": {
+      "source": "{Count, plural, one {# more change} other {# more changes}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Changes.MoreFields": {
+      "source": "{Count, plural, one {# more field} other {# more fields}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Changes.Nothing": {
+      "source": "No change remains"
+    },
+    "EditorAgent.Changes.OtherLevel": {
+      "source": "The level was opened again after these changes, so they can no longer be undone here."
+    },
+    "EditorAgent.Changes.PartAdded": {
+      "source": "Added {Part}"
+    },
+    "EditorAgent.Changes.PartAttached": {
+      "source": "Moved {Part} to another parent"
+    },
+    "EditorAgent.Changes.PartField": {
+      "source": "{Part} / {Field}: {Before} → {After}"
+    },
+    "EditorAgent.Changes.PartRemoved": {
+      "source": "Removed {Part}"
+    },
+    "EditorAgent.Changes.PartlyUndone": {
+      "source": "Partly undone"
+    },
+    "EditorAgent.Changes.ReadOnly": {
+      "source": "The level is read-only."
+    },
+    "EditorAgent.Changes.Reapply": {
+      "source": "Reapply"
+    },
+    "EditorAgent.Changes.ReapplyToolTip": {
+      "source": "Write the change to the file again."
+    },
+    "EditorAgent.Changes.Redo": {
+      "source": "Redo Level Changes"
+    },
+    "EditorAgent.Changes.RedoFailed": {
+      "source": "The changes could not be applied again. Nothing was changed."
+    },
+    "EditorAgent.Changes.RedoToolTip": {
+      "source": "Apply again what was undone here. Later edits stay."
+    },
+    "EditorAgent.Changes.Revert": {
+      "source": "Revert"
+    },
+    "EditorAgent.Changes.RevertAll": {
+      "source": "Revert All Files"
+    },
+    "EditorAgent.Changes.RevertAllToolTip": {
+      "source": "Put back every file this answer changed. A file that was changed again later stays as it is."
+    },
+    "EditorAgent.Changes.RevertToolTip": {
+      "source": "Put the file back as it was before this answer. This is not in the undo history, but you can reapply the change here."
+    },
+    "EditorAgent.Changes.Review": {
+      "source": "Review"
+    },
+    "EditorAgent.Changes.ReviewToolTip": {
+      "source": "See every change and choose which ones to undo"
+    },
+    "EditorAgent.Changes.Show": {
+      "source": "Select this actor and move the camera to it"
+    },
+    "EditorAgent.Changes.ShowLine": {
+      "source": "Select what was changed and move the camera to it"
+    },
+    "EditorAgent.Changes.StateEdited": {
+      "source": "Edited later"
+    },
+    "EditorAgent.Changes.StateKept": {
+      "source": "In use, so it stays"
+    },
+    "EditorAgent.Changes.StateRemoved": {
+      "source": "Deleted later"
+    },
+    "EditorAgent.Changes.StateTooOld": {
+      "source": "Too old to undo"
+    },
+    "EditorAgent.Changes.Title": {
+      "source": "{What} changed"
+    },
+    "EditorAgent.Changes.TooOld": {
+      "source": "These changes are no longer in the undo history."
+    },
+    "EditorAgent.Changes.Undo": {
+      "source": "Undo Level Changes"
+    },
+    "EditorAgent.Changes.UndoAll": {
+      "source": "Undo Level and Files"
+    },
+    "EditorAgent.Changes.UndoAllToolTip": {
+      "source": "Take back what this answer did to the level, and put the files it changed back. A file that was changed again later stays as it is."
+    },
+    "EditorAgent.Changes.UndoFailed": {
+      "source": "The changes could not be undone. Nothing was changed."
+    },
+    "EditorAgent.Changes.UndoSelected": {
+      "source": "Undo Selected ({Count})"
+    },
+    "EditorAgent.Changes.UndoSome": {
+      "source": "Undo {Count} of {Total}"
+    },
+    "EditorAgent.Changes.UndoToolTip": {
+      "source": "Take back what this answer did to the level. Later edits stay, and this is one step in the undo history."
+    },
+    "EditorAgent.Changes.Undone": {
+      "source": "Undone"
+    },
+    "EditorAgent.Changes.UndoneByHistory": {
+      "source": "You took these changes back with Undo. Redo in the Edit menu brings them back."
+    },
+    "EditorAgent.Changes.UserEditing": {
+      "source": "Finish the edit in progress first."
+    },
+    "EditorAgent.Chat.Untitled": {
+      "source": "New Chat"
+    },
+    "EditorAgent.Chats.CopyMarkdown": {
+      "source": "Copy as Markdown"
+    },
+    "EditorAgent.Chats.Delete": {
+      "source": "Delete"
+    },
+    "EditorAgent.Chats.Find": {
+      "source": "Find in Chat"
+    },
+    "EditorAgent.Chats.Month": {
+      "source": "PREVIOUS 30 DAYS"
+    },
+    "EditorAgent.Chats.More": {
+      "source": "Chat options"
+    },
+    "EditorAgent.Chats.New": {
+      "source": "New Chat"
+    },
+    "EditorAgent.Chats.Nothing": {
+      "source": "No chats found"
+    },
+    "EditorAgent.Chats.Older": {
+      "source": "OLDER"
+    },
+    "EditorAgent.Chats.Pin": {
+      "source": "Pin"
+    },
+    "EditorAgent.Chats.Pinned": {
+      "source": "PINNED"
+    },
+    "EditorAgent.Chats.Rename": {
+      "source": "Rename"
+    },
+    "EditorAgent.Chats.Search": {
+      "source": "Search chats"
+    },
+    "EditorAgent.Chats.ShowMore": {
+      "source": "Show more"
+    },
+    "EditorAgent.Chats.Today": {
+      "source": "TODAY"
+    },
+    "EditorAgent.Chats.Unpin": {
+      "source": "Unpin"
+    },
+    "EditorAgent.Chats.Week": {
+      "source": "PREVIOUS 7 DAYS"
+    },
+    "EditorAgent.Chats.Yesterday": {
+      "source": "YESTERDAY"
+    },
+    "EditorAgent.Chip.Remove": {
+      "source": "Remove {Name}"
+    },
+    "EditorAgent.Composer.Attach": {
+      "source": "Attach"
+    },
+    "EditorAgent.Composer.FirstHint": {
+      "source": "What can I do for you?"
+    },
+    "EditorAgent.Composer.More": {
+      "source": "More options"
+    },
+    "EditorAgent.Composer.NextHint": {
+      "source": "What should I do next?"
+    },
+    "EditorAgent.Composer.Send": {
+      "source": "Send"
+    },
+    "EditorAgent.Composer.Stop": {
+      "source": "Stop (Esc)"
+    },
+    "EditorAgent.Decision.Allowed": {
+      "source": "You allowed this once"
+    },
+    "EditorAgent.Decision.AllowedInChat": {
+      "source": "You allowed this in this chat"
+    },
+    "EditorAgent.Decision.Answered": {
+      "source": "You answered"
+    },
+    "EditorAgent.Decision.Approved": {
+      "source": "You approved the plan"
+    },
+    "EditorAgent.Decision.Chose": {
+      "source": "You chose \"{Answer}\""
+    },
+    "EditorAgent.Decision.Declined": {
+      "source": "You did not allow this"
+    },
+    "EditorAgent.Decision.KeptPlanning": {
+      "source": "You asked for a better plan"
+    },
+    "EditorAgent.Decision.NoAnswer": {
+      "source": "No answer"
+    },
+    "EditorAgent.Decision.Skipped": {
+      "source": "You skipped the question"
+    },
+    "EditorAgent.Decision.WithNote": {
+      "source": "{Said}: {Note}"
+    },
+    "EditorAgent.Decision.Withdrawn": {
+      "source": "This ended before you answered"
+    },
+    "EditorAgent.Delete.Message": {
+      "source": "Delete \"{Title}\"? This cannot be undone.\n\nChanges the agent made to the project stay. {Agent} may keep its own record of the chat."
+    },
+    "EditorAgent.Delete.Title": {
+      "source": "Delete Chat"
+    },
+    "EditorAgent.Diff.Added": {
+      "source": "+{Count}"
+    },
+    "EditorAgent.Diff.More": {
+      "source": "{Count, plural, one {# more line} other {# more lines}}. Open the file to see the rest.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Diff.NewFile": {
+      "source": "New file"
+    },
+    "EditorAgent.Diff.Removed": {
+      "source": "−{Count}"
+    },
+    "EditorAgent.Diff.Skipped": {
+      "source": "{Count, plural, one {# line} other {# lines}} not changed",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Duration.Minutes": {
+      "source": "{Minutes}m {Seconds}s"
+    },
+    "EditorAgent.Duration.MinutesPadded": {
+      "source": "{Minutes}m 0{Seconds}s"
+    },
+    "EditorAgent.Duration.Seconds": {
+      "source": "{Seconds}s"
+    },
+    "EditorAgent.Duration.Short": {
+      "source": "<1s"
+    },
+    "EditorAgent.Exit.Question": {
+      "source": "{Count, plural, one{An agent is} other{# agents are}} still working. Stop now? What was already changed stays, and you can continue the chat later.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Exit.Stop": {
+      "source": "Stop Agent"
+    },
+    "EditorAgent.Exit.Title": {
+      "source": "The Assistant Is Working"
+    },
+    "EditorAgent.Fault.Damaged": {
+      "source": "A part of this chat could not be read"
+    },
+    "EditorAgent.Fault.Ended": {
+      "source": "{Agent} ended before it answered"
+    },
+    "EditorAgent.Fault.Forgot": {
+      "source": "The agent does not remember the earlier chat"
+    },
+    "EditorAgent.Fault.NoEditor": {
+      "source": "The agent could not connect to this editor"
+    },
+    "EditorAgent.Fault.NotChanged": {
+      "source": "The agent did not accept your choice"
+    },
+    "EditorAgent.Fault.NotOffered": {
+      "source": "A choice you made before is not offered now"
+    },
+    "EditorAgent.Fault.NotStarted": {
+      "source": "{Agent} did not start"
+    },
+    "EditorAgent.Fault.PicturesDropped": {
+      "source": "The pictures were not sent"
+    },
+    "EditorAgent.Fault.Reported": {
+      "source": "Something went wrong"
+    },
+    "EditorAgent.Fault.SignIn": {
+      "source": "Sign in to {Agent}"
+    },
+    "EditorAgent.Fault.StoppedEarly": {
+      "source": "The agent stopped before it finished"
+    },
+    "EditorAgent.FaultHelp.Damaged": {
+      "source": "The rest is shown. The editor may have closed while it was writing."
+    },
+    "EditorAgent.FaultHelp.Ended": {
+      "source": "The chat is kept. Send your message again to continue it."
+    },
+    "EditorAgent.FaultHelp.Forgot": {
+      "source": "Your next message starts a new session. The messages above stay here, but the agent has not read them."
+    },
+    "EditorAgent.FaultHelp.NoEditor": {
+      "source": "It cannot see or change the level. Reconnect to start its program again."
+    },
+    "EditorAgent.FaultHelp.NotOffered": {
+      "source": "{Agent} uses its default instead."
+    },
+    "EditorAgent.FaultHelp.NotStarted": {
+      "source": "Check that the program is installed and runs in a terminal."
+    },
+    "EditorAgent.FaultHelp.PicturesDropped": {
+      "source": "{Agent} does not take pictures. It was told what they show."
+    },
+    "EditorAgent.FaultHelp.SignIn": {
+      "source": "Sign in with {Agent} in a terminal, then send your message again."
+    },
+    "EditorAgent.Find.Close": {
+      "source": "Close"
+    },
+    "EditorAgent.Find.Hint": {
+      "source": "Find in chat"
+    },
+    "EditorAgent.Help.Ask": {
+      "source": "What is \"{Name}\"?"
+    },
+    "EditorAgent.LevelEdits.Allow": {
+      "source": "Allow"
+    },
+    "EditorAgent.LevelEdits.Ask": {
+      "source": "Ask"
+    },
+    "EditorAgent.LevelEditsNote.Allow": {
+      "source": "You can undo the changes"
+    },
+    "EditorAgent.LevelEditsNote.Ask": {
+      "source": "Asks before each change"
+    },
+    "EditorAgent.Link.Asset": {
+      "source": "{Path}\nClick to show this asset. Click twice to open it."
+    },
+    "EditorAgent.Link.NoAsset": {
+      "source": "There is no asset at {Path}."
+    },
+    "EditorAgent.Link.NoFile": {
+      "source": "{Path} could not be shown."
+    },
+    "EditorAgent.Link.NoObject": {
+      "source": "That object is no longer in the open level."
+    },
+    "EditorAgent.Link.NoneLeft": {
+      "source": "None of these are in the open level or the project anymore."
+    },
+    "EditorAgent.Link.Object": {
+      "source": "Click to select this object. Click twice to move the camera to it."
+    },
+    "EditorAgent.Link.SelectAll": {
+      "source": "Select all"
+    },
+    "EditorAgent.Link.SelectAllTip": {
+      "source": "Select the {Count} objects and assets of this table."
+    },
+    "EditorAgent.Menu.Ask": {
+      "source": "Ask Assistant"
+    },
+    "EditorAgent.Menu.AskAssetsTip": {
+      "source": "Ask the AI agent about the selected assets"
+    },
+    "EditorAgent.Menu.AskLogTip": {
+      "source": "Ask the AI agent about the selected log lines"
+    },
+    "EditorAgent.Menu.AskSelectionTip": {
+      "source": "Ask the AI agent about the selected objects"
+    },
+    "EditorAgent.Menu.OpenToolTip": {
+      "source": "Ask an AI agent that sees and edits the open level"
+    },
+    "EditorAgent.Menu.Section": {
+      "source": "AI"
+    },
+    "EditorAgent.Mode.Auto": {
+      "source": "Auto"
+    },
+    "EditorAgent.Mode.Bypass": {
+      "source": "Bypass permissions"
+    },
+    "EditorAgent.Mode.Files": {
+      "source": "Accept edits"
+    },
+    "EditorAgent.Mode.Level": {
+      "source": "Edit level"
+    },
+    "EditorAgent.Mode.Manual": {
+      "source": "Manual"
+    },
+    "EditorAgent.Mode.Plan": {
+      "source": "Plan"
+    },
+    "EditorAgent.ModeNote.Auto": {
+      "source": "The agent decides when to ask"
+    },
+    "EditorAgent.ModeNote.Bypass": {
+      "source": "Never asks, runs any command"
+    },
+    "EditorAgent.ModeNote.Files": {
+      "source": "Changes the level and text files"
+    },
+    "EditorAgent.ModeNote.Level": {
+      "source": "Changes the level, asks about files"
+    },
+    "EditorAgent.ModeNote.Manual": {
+      "source": "Asks before each change"
+    },
+    "EditorAgent.ModeNote.Plan": {
+      "source": "Makes a plan, changes nothing"
+    },
+    "EditorAgent.Notice.Connected": {
+      "source": "Connected"
+    },
+    "EditorAgent.Notice.Connecting": {
+      "source": "Connecting…"
+    },
+    "EditorAgent.Notice.CopyCommand": {
+      "source": "Copy Command"
+    },
+    "EditorAgent.Notice.Log": {
+      "source": "Open Output Log"
+    },
+    "EditorAgent.Notice.Reconnect": {
+      "source": "Reconnect"
+    },
+    "EditorAgent.Notice.Retry": {
+      "source": "Try Again"
+    },
+    "EditorAgent.Notice.Settings": {
+      "source": "Agent Settings"
+    },
+    "EditorAgent.Option.Effort": {
+      "source": "Effort"
+    },
+    "EditorAgent.Option.LevelEdits": {
+      "source": "Level Edits"
+    },
+    "EditorAgent.Option.Mode": {
+      "source": "Mode"
+    },
+    "EditorAgent.Option.ModeNote": {
+      "source": "Mode: what the agent may do without asking. What you allowed in the agent's own settings runs without asking in every mode."
+    },
+    "EditorAgent.Option.Model": {
+      "source": "Model"
+    },
+    "EditorAgent.Panel.Name": {
+      "source": "Assistant"
+    },
+    "EditorAgent.Picture.Enlarge": {
+      "source": "Show the picture larger"
+    },
+    "EditorAgent.Picture.NoChat": {
+      "source": "Start a chat first."
+    },
+    "EditorAgent.Picture.NotTaken": {
+      "source": "This agent cannot look at pictures."
+    },
+    "EditorAgent.Picture.PasteFailed": {
+      "source": "The picture on the clipboard could not be read."
+    },
+    "EditorAgent.Picture.TooMany": {
+      "source": "A message can hold up to {Count} pictures."
+    },
+    "EditorAgent.Picture.ViewportFailed": {
+      "source": "The viewport could not be captured."
+    },
+    "EditorAgent.Plan.Progress": {
+      "source": "{Done} of {Count}"
+    },
+    "EditorAgent.Plan.Title": {
+      "source": "Tasks"
+    },
+    "EditorAgent.Problem.BridgeMissing": {
+      "source": "The RocksAgent program was not found next to the editor. Build RocksStrata again."
+    },
+    "EditorAgent.Problem.Failed": {
+      "source": "The agent could not be started. See the output log for the reason."
+    },
+    "EditorAgent.Problem.NotAllowed": {
+      "source": "Rocks Strata has not run this program for this project before."
+    },
+    "EditorAgent.Problem.NotInstalled": {
+      "source": "The agent program was not found on this computer."
+    },
+    "EditorAgent.Problem.NotListening": {
+      "source": "This editor cannot accept agents. See the output log for the reason."
+    },
+    "EditorAgent.Problem.TurnedOff": {
+      "source": "This project turns the EditorAgent plugin off."
+    },
+    "EditorAgent.Request.AnswerHint": {
+      "source": "Your answer"
+    },
+    "EditorAgent.Request.Command": {
+      "source": "{Agent} wants to run a command"
+    },
+    "EditorAgent.Request.Cut": {
+      "source": "This is longer than shown here. Read the rest in the agent's own program before you allow it."
+    },
+    "EditorAgent.Request.Files": {
+      "source": "{Agent} wants to change {Count, plural, one {a file} other {# files}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Request.Folder": {
+      "source": "Runs in {Folder}"
+    },
+    "EditorAgent.Request.Level": {
+      "source": "{Agent} wants to change the level"
+    },
+    "EditorAgent.Request.Other": {
+      "source": "{Agent} asks: {Title}"
+    },
+    "EditorAgent.Request.OtherHint": {
+      "source": "Something else"
+    },
+    "EditorAgent.Request.Plan": {
+      "source": "{Agent} made a plan"
+    },
+    "EditorAgent.Request.Question": {
+      "source": "{Agent} has {Count, plural, one {a question} other {# questions}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Request.Waiting": {
+      "source": "+{Count} more"
+    },
+    "EditorAgent.Request.Why": {
+      "source": "Tell the agent why or what to do instead"
+    },
+    "EditorAgent.Request.WhyHint": {
+      "source": "What to do instead. Enter sends it."
+    },
+    "EditorAgent.Setup.Adopt": {
+      "source": "Continue with {Agent}"
+    },
+    "EditorAgent.Setup.Allow": {
+      "source": "Allow {Agent} to run?"
+    },
+    "EditorAgent.Setup.AllowButton": {
+      "source": "Allow in this project"
+    },
+    "EditorAgent.Setup.AllowNote": {
+      "source": "It runs with your permissions and can use the network. What it may change without asking is up to the mode below."
+    },
+    "EditorAgent.Setup.CannotStart": {
+      "source": "{Agent} cannot start"
+    },
+    "EditorAgent.Setup.Check": {
+      "source": "Check Again"
+    },
+    "EditorAgent.Setup.CopyCommand": {
+      "source": "Copy command"
+    },
+    "EditorAgent.Setup.Folder": {
+      "source": "Project folder: {Folder}"
+    },
+    "EditorAgent.Setup.Install": {
+      "source": "{Agent} is not installed"
+    },
+    "EditorAgent.Setup.Log": {
+      "source": "Output Log"
+    },
+    "EditorAgent.Setup.LookedAt": {
+      "source": "There is no program at {Program}."
+    },
+    "EditorAgent.Setup.LookedInPath": {
+      "source": "{Program} was not found in the folders of the PATH variable."
+    },
+    "EditorAgent.Setup.LookedInPlaces": {
+      "source": "It was not found in the folders of the PATH variable or in these places:"
+    },
+    "EditorAgent.Setup.OpenSite": {
+      "source": "Open the site"
+    },
+    "EditorAgent.Setup.ReadOnly": {
+      "source": "This chat is read-only"
+    },
+    "EditorAgent.Setup.ReadsProject": {
+      "source": "This agent reads the settings in the project folder and can run the commands written there. Allow it only for projects you trust."
+    },
+    "EditorAgent.Setup.Settings": {
+      "source": "Agent Settings"
+    },
+    "EditorAgent.Start.Heading": {
+      "source": "Let’s get started"
+    },
+    "EditorAgent.Start.Tip": {
+      "source": "<Strong>Tip:</> Press <Key>F1</> while hovering over anything in the editor to ask about it."
+    },
+    "EditorAgent.Status.Asks": {
+      "source": "The Assistant is waiting for your answer"
+    },
+    "EditorAgent.Status.Open": {
+      "source": "Open Assistant"
+    },
+    "EditorAgent.Status.ToolTip": {
+      "source": "Open or close the Assistant"
+    },
+    "EditorAgent.Status.Unseen": {
+      "source": "The Assistant has a new answer"
+    },
+    "EditorAgent.Status.Works": {
+      "source": "The Assistant is working"
+    },
+    "EditorAgent.Tell.OtherEditor": {
+      "source": "Another editor is using this chat. Nothing was changed."
+    },
+    "EditorAgent.Tell.Unsaved": {
+      "source": "The chats could not be saved. They are kept until the editor closes. See the output log for the reason."
+    },
+    "EditorAgent.Thought.Done": {
+      "source": "Thought"
+    },
+    "EditorAgent.Thought.DoneIn": {
+      "source": "Thought for {Duration}"
+    },
+    "EditorAgent.Thought.Now": {
+      "source": "Thinking…"
+    },
+    "EditorAgent.Title.Chats": {
+      "source": "Show or hide the chats"
+    },
+    "EditorAgent.Title.Context": {
+      "source": "{Percent}% full"
+    },
+    "EditorAgent.Title.ContextTip": {
+      "source": "How much of the chat the agent can still remember. When it is full the agent shortens the older part. A new chat starts empty."
+    },
+    "EditorAgent.Tool.Assets": {
+      "source": "Find assets"
+    },
+    "EditorAgent.Tool.AssetsSubject": {
+      "source": "Find assets: {Subject}"
+    },
+    "EditorAgent.Tool.Delete": {
+      "source": "Delete a file"
+    },
+    "EditorAgent.Tool.DeleteFile": {
+      "source": "Delete {Subject}"
+    },
+    "EditorAgent.Tool.Edit": {
+      "source": "Change the level"
+    },
+    "EditorAgent.Tool.EditAFile": {
+      "source": "Edit a file"
+    },
+    "EditorAgent.Tool.EditCount": {
+      "source": "Make {Count, plural, one {# change} other {# changes}} to the level",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Tool.EditFile": {
+      "source": "Edit {Subject}"
+    },
+    "EditorAgent.Tool.Fetch": {
+      "source": "Search the web"
+    },
+    "EditorAgent.Tool.FetchPage": {
+      "source": "Open {Subject}"
+    },
+    "EditorAgent.Tool.Find": {
+      "source": "Find objects"
+    },
+    "EditorAgent.Tool.FindSubject": {
+      "source": "Find {Subject}"
+    },
+    "EditorAgent.Tool.Get": {
+      "source": "Read objects"
+    },
+    "EditorAgent.Tool.GetCount": {
+      "source": "Read {Count, plural, one {# object} other {# objects}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Tool.LevelName": {
+      "source": "Rocks Strata: {Name}"
+    },
+    "EditorAgent.Tool.Log": {
+      "source": "Read the output log"
+    },
+    "EditorAgent.Tool.Move": {
+      "source": "Move a file"
+    },
+    "EditorAgent.Tool.MoveFile": {
+      "source": "Move {Subject}"
+    },
+    "EditorAgent.Tool.Read": {
+      "source": "Read a file"
+    },
+    "EditorAgent.Tool.ReadFile": {
+      "source": "Read {Subject}"
+    },
+    "EditorAgent.Tool.Run": {
+      "source": "Run a command"
+    },
+    "EditorAgent.Tool.RunCommand": {
+      "source": "Run {Subject}"
+    },
+    "EditorAgent.Tool.Search": {
+      "source": "Search files"
+    },
+    "EditorAgent.Tool.SearchFor": {
+      "source": "Search for {Subject}"
+    },
+    "EditorAgent.Tool.Select": {
+      "source": "Change the selection"
+    },
+    "EditorAgent.Tool.SelectCount": {
+      "source": "Select {Count, plural, one {# object} other {# objects}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "EditorAgent.Tool.State": {
+      "source": "Look at the level"
+    },
+    "EditorAgent.Tool.Think": {
+      "source": "Think"
+    },
+    "EditorAgent.Tool.Undo": {
+      "source": "Undo changes to the level"
+    },
+    "EditorAgent.Tool.Unnamed": {
+      "source": "Use a tool"
+    },
+    "EditorAgent.Tool.View": {
+      "source": "Look through the viewport"
+    },
+    "EditorAgent.ToolRow.Activity": {
+      "source": "WHAT IT DID"
+    },
+    "EditorAgent.ToolRow.Copy": {
+      "source": "Copy all"
+    },
+    "EditorAgent.ToolRow.Cut": {
+      "source": "The rest is not shown"
+    },
+    "EditorAgent.ToolRow.Error": {
+      "source": "ERROR"
+    },
+    "EditorAgent.ToolRow.Input": {
+      "source": "INPUT"
+    },
+    "EditorAgent.ToolRow.Output": {
+      "source": "RESULT"
+    },
+    "EditorAgent.ToolState.Cancelled": {
+      "source": "Stopped"
+    },
+    "EditorAgent.ToolState.Declined": {
+      "source": "You did not allow this"
+    },
+    "EditorAgent.ToolState.Done": {
+      "source": "Done"
+    },
+    "EditorAgent.ToolState.Failed": {
+      "source": "Failed"
+    },
+    "EditorAgent.ToolState.Running": {
+      "source": "Working"
+    },
+    "EditorAgent.ToolState.Unknown": {
+      "source": "The agent did not tell the result"
+    },
+    "EditorAgent.ToolState.Waiting": {
+      "source": "Waits for your answer"
+    },
+    "EditorAgent.Transcript.ToEnd": {
+      "source": "Go to the newest message"
+    },
+    "EditorAgent.Turn.Copy": {
+      "source": "Copy answer"
+    },
+    "EditorAgent.Turn.Details": {
+      "source": "{When}\n{Read, number} tokens read ({Cached, number} from cache)\n{Written, number} tokens written",
       "args": {
         "Cached": "number",
         "Read": "number",
         "Written": "number"
       }
     },
-    "EditorAgent.Chat.Status.Working": {
-      "source": "Working…"
+    "EditorAgent.Turn.Interrupted": {
+      "source": "The editor closed before this ended"
     },
-    "EditorAgent.Chat.Stop": {
+    "EditorAgent.Turn.MayNotSend": {
+      "source": "Wait until the agent is done, or stop it"
+    },
+    "EditorAgent.Turn.Retry": {
+      "source": "Send again"
+    },
+    "EditorAgent.Turn.RetryOnly": {
+      "source": "Send Again"
+    },
+    "EditorAgent.Turn.Stopped": {
+      "source": "Stopped"
+    },
+    "EditorAgent.Turn.UndoAndRetry": {
+      "source": "Undo Changes and Send"
+    },
+    "EditorAgent.Turn.When": {
+      "source": "{When, date, medium} {When, time, short}",
+      "args": {
+        "When": "date"
+      }
+    },
+    "EditorAgent.Turn.WhenAndDuration": {
+      "source": "{When, date, medium} {When, time, short}\nTook {Duration}",
+      "args": {
+        "When": "date"
+      }
+    },
+    "EditorAgent.Waiting.Edit": {
+      "source": "Edit this message"
+    },
+    "EditorAgent.Waiting.Held": {
+      "source": "Not sent because the agent stopped"
+    },
+    "EditorAgent.Waiting.Next": {
+      "source": "Sent when the agent is done"
+    },
+    "EditorAgent.Waiting.OnlyAttachments": {
+      "source": "(attachments only)"
+    },
+    "EditorAgent.Waiting.Others": {
+      "source": "Sent when another chat is done"
+    },
+    "EditorAgent.Waiting.Remove": {
+      "source": "Remove this message"
+    },
+    "EditorAgent.Waiting.Send": {
+      "source": "Send now"
+    },
+    "EditorAgent.Working.Asking": {
+      "source": "Waits for your answer below."
+    },
+    "EditorAgent.Working.KeepWaiting": {
+      "source": "Keep Waiting"
+    },
+    "EditorAgent.Working.Quiet": {
+      "source": "No news from the agent for two minutes."
+    },
+    "EditorAgent.Working.Retrying": {
+      "source": "No answer from the model. Trying again…"
+    },
+    "EditorAgent.Working.Starting": {
+      "source": "Starting the agent…"
+    },
+    "EditorAgent.Working.Stop": {
       "source": "Stop"
     },
-    "EditorAgent.Menu.OpenToolTip": {
-      "source": "Chat with an AI agent that sees and edits the open level"
+    "EditorAgent.Working.Stopping": {
+      "source": "Stopping… Press Stop again to end the agent program."
     },
-    "EditorAgent.Menu.Section": {
-      "source": "AI"
+    "EditorAgent.Working.Working": {
+      "source": "Working…"
     }
   }
 }

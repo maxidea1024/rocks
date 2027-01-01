@@ -22,8 +22,8 @@ inline constexpr StringView ShellLayoutName = "StrataShell";
 // Outliner를 주 영역 오른쪽에(24장 STD63). 5: Inspector를 Outliner 아래에(29장 STD107). 6: UE 기본
 // 배치(20.9절 STD157 — 가운데 레벨 뷰포트 자리, 오른쪽 가장자리 기둥, Tool Parts 닫힘). 7: 아래
 // Output Log·Asset Browser 묶음을 없앰(상태 표시줄 서랍으로 연다 — 20.10절 STD163). 8: 떠 있던
-// 패널이 주 창에 붙어 저장된 배치를 버림(20.12절 STD169).
-inline constexpr uint32 ShellLayoutVersion = 8;
+// 패널이 주 창에 붙어 저장된 배치를 버림(20.12절 STD169). 9: Inspector 몫을 UE와 같게(20.9절).
+inline constexpr uint32 ShellLayoutVersion = 9;
 
 // 셸 배치 폴더(UserDataDirectory + /RocksStrata/Config/Layouts — 20.2절 STD33)를 out에 쓴다(셸
 // 배치·에셋 편집기 배치 — MaterialEditor 5.7절 ME1b3 세부 11). 오류: 사용자 폴더를 찾지 못한

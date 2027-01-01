@@ -25,4 +25,4 @@
 - GPU atlas 업로드·batch·셰이더 — UiToolkit `UiRender`, [엔진 셰이더](../EngineShaders/README.ko.md) 4.19절(UI)
 - Canvas 자체(그리기 목록·HUD·stat 표시) — 아직 설계가 없다. 이 문서는 Canvas가 쓸 글꼴 API만 정한다(7.2절).
 - 지역화(culture·`Text`) — Localization 설계. 이 문서는 culture 이름을 인자로 받는다.
-- `TextRenderComponent`의 컴포넌트·프록시 — [컴포넌트 목록](../ComponentCatalog/README.ko.md) CM5
+- `TextRenderComponent`의 컴포넌트·프록시 — [컴포넌트 목록](../ComponentCatalog/README.ko.md) CM5, 설계는 [18장](18-TextRender.ko.md)

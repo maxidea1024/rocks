@@ -13,6 +13,7 @@
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
 #include <UiRender/UiShaderTypes.h>
+#include <string.h>
 
 // 게임 lane 쪽 UI 렌더러 시험이다(Docs/Design/UiToolkit 18.4·18.7절 — lane 분리). draw buffer를
 // 프레임 arena로 복사한 packet이 원본과 독립인지, 텍스처 id가 렌더 handle·sampling으로 바뀌는지,
@@ -452,6 +453,58 @@ TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
 
     REQUIRE(bench.lane.Shutdown());
     CHECK(bench.lane.Handles().Count() == 0);
+}
+
+// 영역 갱신은 사각형의 행만 붙여 lane에 넘긴다(Docs/Design/UiToolkit 49.7절).
+TEST(UiRender_LaneRendererSendsOnlyTheRowsOfARegion) {
+    testing::LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        // 4 × 4 회색조 원본이다. 화소 값은 행 * 16 + 열이다.
+        constexpr uint32 Side = 4;
+        uint8 source[Side * Side];
+        for (uint32 index = 0; index < Side * Side; ++index) {
+            source[index] = static_cast<uint8>(index / Side * 16 + index % Side);
+        }
+
+        auto image = renderer.CreateTexture({.width = Side,
+                                             .height = Side,
+                                             .format = UiTextureFormat::R8,
+                                             .usage = UiTextureUsage::Dynamic,
+                                             .sampling = UiTextureSampling::Mask},
+                                            source);
+        REQUIRE(image);
+        REQUIRE(bench.Settle());
+        const uint64 before = renderer.TextureContentRevision();
+        const usize start = 1 * Side + 2;
+        REQUIRE(renderer.UpdateTextureRegion(
+            image.Value(), {2, 1, 2, 3}, Side,
+            Span<const uint8>(source + start, sizeof(source) - start)));
+        REQUIRE(bench.Settle());
+        CHECK((bench.device.LastTextureRegion() == graphics::TextureRegion2D{2, 1, 2, 3}));
+        CHECK(bench.device.LastTextureRegionPitch() == 2);
+        const uint8 expected[] = {0x12, 0x13, 0x22, 0x23, 0x32, 0x33};
+        const Span<const uint8> sent = bench.device.LastTextureRegionPixels();
+        REQUIRE(sent.Size() == sizeof(expected));
+        CHECK(memcmp(sent.Data(), expected, sizeof(expected)) == 0);
+        CHECK(renderer.TextureContentRevision() == before + 1);
+
+        // 거부한 갱신은 lane에 가지 않고 revision도 그대로다.
+        CHECK(renderer.UpdateTextureRegion(image.Value(), {3, 0, 2, 1}, Side, source).Error() ==
+              ErrorCode::InvalidArgument);
+        auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        REQUIRE(target);
+        CHECK(renderer.UpdateTextureRegion(target.Value(), {0, 0, 1, 1}, Side, source).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(renderer.UpdateTextureRegion(UiTextureId{}, {0, 0, 1, 1}, Side, source).Error() ==
+              ErrorCode::NotFound);
+        CHECK(renderer.TextureContentRevision() == before + 1);
+        renderer.ReleaseTexture(image.Value());
+        renderer.ReleaseTexture(target.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
 }
 
 // 텍스처 내용 revision이다(Docs/Design/UiToolkit 41.18절 1항): 화소 갱신·렌더 타깃 크기 변경·

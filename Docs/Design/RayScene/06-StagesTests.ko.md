@@ -49,7 +49,7 @@ RD11은 RT4, RT4b, RT7c가 끝나면 끝이다.
 
 | 백엔드 | 장치 | 확인한 능력 |
 | --- | --- | --- |
-| D3D12 | WARP | raytracing tier 1.1, SM 6.7. 10.0.26100.10248은 광선의 TMin보다 가까운 삼각형도 맞은 것으로 돌려준다([문제 해결 7.71](../../Guides/Troubleshooting.ko.md)) |
+| D3D12 | WARP | raytracing tier 1.1, SM 6.7. 시험은 1.0.23으로 고정한다([고정한 WARP](../PinnedWarp.ko.md)). Windows에 든 10.0.26100.10248은 광선의 TMin보다 가까운 삼각형도 맞은 것으로 돌려준다([문제 해결 7.71](../../Guides/Troubleshooting.ko.md)). 두 판 모두 공유 모서리의 광선을 가끔 놓친다(7.74) |
 | Vulkan | lavapipe(Mesa 26.2) | `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`, scratch 정렬 8 |
 
 하드웨어에서의 시간과 드라이버 차이는 이 PC에서 확인할 수 없다. 문서와 보고에 "하드웨어 미확인"으로 적는다.

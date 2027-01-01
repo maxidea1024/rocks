@@ -1,5 +1,6 @@
 #include "RootRecord.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/ObjectRemapTable.h>
@@ -87,6 +88,17 @@ usize RootRecord::BoxCount() const noexcept {
 
 void RootRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
     visitor.Visit(actor_);
+}
+
+Result<void> RootRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    visitor.Visit(StepClaim{actor_, RootClaimField, StepClaimKind::Write});
+    for (const ObjectHandle root : {before_, after_}) {
+        if (!root.IsNull()) {
+            visitor.Visit(StepClaim{root, {}, StepClaimKind::Use});
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor::detail

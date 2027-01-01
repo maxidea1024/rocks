@@ -7,6 +7,7 @@
 #include <Core/Guid.h>
 #include <Core/Optional.h>
 #include <Localization/Text.h>
+#include <ToolElements/ToolBars/ToolBarOverlay.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Menus/MenuAction.h>
 
@@ -55,6 +56,14 @@ struct MenuEntryDesc {
     // 툴바에서 이 칸만의 글자 보이기다(비면 툴바의 값 —
     // ToolBarBuilder::SetNextBlockLabelVisibility). 메뉴 채우기는 무시한다.
     Optional<bool> showLabel{};
+    // Action의 툴바 단추에 겹쳐 그릴 배지가 상태에 따라 바뀔 때 준다(action.overlayIcon 대신이다).
+    // 항목을 다시 등록해 배지를 바꾸면 에디터의 모든 툴바가 다시 지어지고 열린 메뉴가 닫힌다. 메뉴
+    // 채우기는 무시한다.
+    //
+    // 사용 예:
+    //   .liveOverlay = Delegate<ui::ToolBarOverlay()>::CreateLambda(
+    //       [this]() noexcept { return Badge(state_); })
+    Delegate<ui::ToolBarOverlay()> liveOverlay{};
     // SubMenu의 툴바 콤보가 아래 화살표를 보이는가다(Docs/Design/RocksStrata 44.4.5절).
     bool downArrow = true;
     // SubMenu를 툴바에서 바로 앞 단추의 선택지 콤보로 그린다(Docs/Design/RocksStrata 44.4.1 1 — UE

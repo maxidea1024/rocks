@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../EditorQuestion.h"
 #include "AnimationCompositionWorkspace.h"
 
 #include <Animation/Composition/AnimationLinkMethod.h>
@@ -9,6 +8,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <EditorFramework/Dialogs/EditorQuestion.h>
 #include <Localization/Text.h>
 
 namespace rocks {

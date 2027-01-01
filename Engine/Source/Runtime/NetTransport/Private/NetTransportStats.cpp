@@ -48,6 +48,13 @@ constinit NetStat StatHandshakeDroppedFull{
     "net.handshake.dropped.full", NetStatKind::Counter,
     NetStatScope::Host,           NetStatAlways,
     NetStatUnit::Count,           "Connections refused because the endpoint is full"};
+constinit NetStat StatHandshakeDroppedAddress{
+    "net.handshake.dropped.address",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Repeated Hello messages that came from another address"};
 constinit NetStat StatHandshakeDroppedBadKey{
     "net.handshake.dropped.bad_key",
     NetStatKind::Counter,
@@ -67,6 +74,14 @@ constinit NetStat StatSocketUnknownIndex{
     "net.socket.unknown_index", NetStatKind::Counter,
     NetStatScope::Lane,         NetStatAlways,
     NetStatUnit::Count,         "Transport datagrams for no known connection"};
+constinit NetStat StatSocketRecvQueueFull{
+    "net.socket.recv_queue_full", NetStatKind::Counter,
+    NetStatScope::Lane,           NetStatAlways,
+    NetStatUnit::Count,           "Times the receive lane stopped because its queue was full"};
+constinit NetStat StatSocketLanePings{
+    "net.socket.lane_pings", NetStatKind::Counter,
+    NetStatScope::Lane,      NetStatAlways,
+    NetStatUnit::Count,      "Pings the receive lane sent while the game thread was stalled"};
 constinit NetStat StatSocketSendDropped{
     "net.socket.send_dropped", NetStatKind::Counter,
     NetStatScope::Lane,        NetStatAlways,
@@ -320,10 +335,13 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatHandshakeDroppedFormat,
                               &StatHandshakeDroppedHalfOpenFull,
                               &StatHandshakeDroppedBadKey,
+                              &StatHandshakeDroppedAddress,
                               &StatHandshakeDroppedFull,
                               &StatHandshakeTimeMs,
                               &StatSocketUnknownType,
                               &StatSocketUnknownIndex,
+                              &StatSocketRecvQueueFull,
+                              &StatSocketLanePings,
                               &StatSocketSendDropped,
                               &StatCryptoSealNs,
                               &StatCryptoOpenNs,
