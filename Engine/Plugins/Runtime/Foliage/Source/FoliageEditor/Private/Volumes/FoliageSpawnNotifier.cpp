@@ -43,8 +43,7 @@ ui::NotificationCompletionState SpawnEndState(const FoliageSpawnReport& report) 
         return ui::NotificationCompletionState::None;
     }
 
-    const bool plantedNothing = !report.isClear && report.added + report.removed + report.kept == 0;
-    return report.error != ErrorCode::None || plantedNothing
+    return report.error != ErrorCode::None || report.HasNothing()
                ? ui::NotificationCompletionState::Fail
                : ui::NotificationCompletionState::Success;
 }
@@ -164,11 +163,13 @@ void FoliageSpawnNotifier::OnSpawnEnded(const FoliageSpawnReport& report) noexce
         return;
     }
 
+    // 알림은 셸이 사라진 뒤에도 잠시 남는다.
     const editor::PanelServices* const shell = parts_.shell.Execute();
-    const StringView asset = FindFoliageAssetName(shell->assets, report.problem);
+    const StringView asset =
+        shell != nullptr ? FindFoliageAssetName(shell->assets, report.problem) : StringView();
     WarnSpawnNotice(item->SetText(FoliageSpawnEndText(report, asset)));
     WarnSpawnNotice(item->SetSubText(FoliageSpawnEndDetail(report)));
-    if (IsSpawnLogged(report)) {
+    if (IsSpawnLogged(report) && shell != nullptr && shell->notifications != nullptr) {
         ui::NotificationInfo link(FoliageAllocator());
         if (shell->notifications->AddShowLogLink(link)) {
             WarnSpawnNotice(item->SetHyperlink(Move(link.onHyperlink), link.hyperlinkText));

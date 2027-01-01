@@ -20,7 +20,6 @@
 #include <Foliage/Volumes/FoliageVolumeBox.generated.h>
 #include <Foliage/Volumes/FoliageVolumeBox.h>
 #include <FoliageTools/Spawn/FoliageSpawnVolume.h>
-#include <FoliageTools/Spawn/FoliageVolumeRows.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
@@ -110,8 +109,8 @@ FoliageVolumeBlock FoliageVolumeSession::CheckClear(ObjectHandle actor) noexcept
         return FoliageVolumeBlock::NoVolume;
     }
 
-    return HasFoliageVolumePlants(world_, actor) ? FoliageVolumeBlock::None
-                                                 : FoliageVolumeBlock::NoPlants;
+    return planted_.HasPlants(world_, actor) ? FoliageVolumeBlock::None
+                                             : FoliageVolumeBlock::NoPlants;
 }
 
 FoliageVolumeBlock FoliageVolumeSession::Choose(Span<const ObjectHandle> actors, VolumeCheck check,

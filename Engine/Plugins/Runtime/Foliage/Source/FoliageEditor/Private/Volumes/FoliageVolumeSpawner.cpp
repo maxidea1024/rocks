@@ -204,9 +204,12 @@ void FoliageVolumeSpawner::End(FoliageSpawnReport& report) noexcept {
 }
 
 void FoliageVolumeSpawner::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
-    // 자기가 심는 동안에는 job_이 Ready이고 곧 끝난다. 그 밖의 편집은 땅을 바꿨을 수 있다.
+    // 자기가 심는 동안에는 job_이 Ready이고 곧 끝난다. 그 밖의 편집은 땅을 바꿨을 수 있다. 값만
+    // 되돌린 것은 contentChanged가 거짓이므로 종류로 본다.
     const bool hasEnded = event.kind == editor::TransactionEventKind::Finalized ||
                           event.kind == editor::TransactionEventKind::Unrecorded ||
+                          event.kind == editor::TransactionEventKind::UndoApplied ||
+                          event.kind == editor::TransactionEventKind::RedoApplied ||
                           event.contentChanged;
     if (!job_ || sink_.IsOpen() || !hasEnded) {
         return;

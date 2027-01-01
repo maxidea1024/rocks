@@ -1,5 +1,6 @@
 // 다시 뿌리는 일의 알림과 팔레트의 수의 시험이다(Docs/Design/Foliage 13.9절, 13.11절 FL5d).
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../Private/Volumes/FoliageSpawnNotifier.h"
@@ -21,11 +22,12 @@ struct NotifierRig {
     explicit NotifierRig(ForestScene& scene) noexcept
         : notifier(
               {.shell = Delegate<const editor::PanelServices*()>::CreateLambda(
-                   [&scene]() noexcept { return &scene.services; }),
+                   [this, &scene]() noexcept { return hasShell ? &scene.services : nullptr; }),
                .cancelled = Delegate<void()>::CreateLambda([this]() noexcept { ++cancels; }),
                .continued = Delegate<void()>::CreateLambda([this]() noexcept { ++proceeds; })}) {
     }
 
+    bool hasShell = true;
     uint32 cancels = 0;
     uint32 proceeds = 0;
     FoliageSpawnNotifier notifier;
@@ -101,6 +103,11 @@ TEST(FoliageEditor_SpawnNoticeTellsTheResult) {
     cleared.removed = 1;
     FoliageSpawnReport same;
     same.kept = 7;
+    // 옛 숲을 지웠지만 새로 심은 것이 없다.
+    FoliageSpawnReport bare;
+    bare.removed = 5;
+    FoliageSpawnReport skipped;
+    skipped.twins = 2;
     FoliageSpawnReport broken;
     broken.error = ErrorCode::CorruptData;
     broken.problem = scene.forest;
@@ -111,6 +118,9 @@ TEST(FoliageEditor_SpawnNoticeTellsTheResult) {
         {cleared, "Removed 1 foliage instance"},
         {same, "The procedural foliage is already up to date with 7 foliage instances"},
         {{}, "Unable to spawn instances. Ensure a large enough surface exists within the volume."},
+        {bare,
+         "Unable to spawn instances. Ensure a large enough surface exists within the volume."},
+        {skipped, "Planted 0, removed 0 and kept 0 foliage instances"},
         {broken,
          "No foliage was planted because Forest cannot be used. The output log has the details."},
         {large, "The forest has too many plants. Reduce the density of the foliage types or the "
@@ -121,6 +131,7 @@ TEST(FoliageEditor_SpawnNoticeTellsTheResult) {
         CHECK(SaysText(FoliageSpawnEndText(each.report, asset), each.text));
     }
 
+    CHECK(SaysText(FoliageSpawnEndDetail(bare), "Removed 5 foliage instances"));
     FoliageSpawnReport detail;
     detail.added = 1;
     CHECK(FoliageSpawnEndDetail(detail).IsEmpty());
@@ -136,6 +147,34 @@ TEST(FoliageEditor_SpawnNoticeTellsTheResult) {
     REQUIRE(scene.Notice()->GetCompletionState() == State::Success);
     scene.Forest().Clear(Span<const ObjectHandle>(&volume, 1));
     CHECK(scene.notices->Count() == 2);
+}
+
+// 한 그루도 서 있지 않으면 옛것을 지웠어도 실패로 보인다. 셸이 먼저 사라져도 결과를 적는다.
+TEST(FoliageEditor_SpawnNoticeShowsFailures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ForestScene scene(env);
+    REQUIRE(scene.Start());
+    NotifierRig rig(scene);
+    rig.notifier.OnSpawnProgress({});
+    ui::NotificationItem* const bare = scene.Notice();
+    REQUIRE(bare != nullptr);
+    FoliageSpawnReport report;
+    report.removed = 5;
+    rig.notifier.OnSpawnEnded(report);
+    CHECK(bare->GetCompletionState() == State::Fail);
+
+    report.error = ErrorCode::CorruptData;
+    report.problem = scene.forest;
+    for (const bool hasShell : {true, false}) {
+        scene.services.notifications = &scene.notifications;
+        rig.notifier.OnSpawnProgress({});
+        scene.services.notifications = nullptr;
+        rig.hasShell = hasShell;
+        rig.notifier.OnSpawnEnded(report);
+    }
+
+    CHECK(scene.notices->Count() == 3);
 }
 
 // 셸이 없거나 알림이 없어도 일은 된다.

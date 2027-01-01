@@ -1,6 +1,7 @@
 // 식생 볼륨과 식생이 기억하는 볼륨의 시험이다(Docs/Design/Foliage 13.5절, 13.6절, 13.11절 FL5b):
 // 등록과 기본값, 막는 볼륨의 대상, 줄의 변경과 되돌리기, 정리, 쿠킹.
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include "../Private/Stroke/FoliageStrokeEdits.h"

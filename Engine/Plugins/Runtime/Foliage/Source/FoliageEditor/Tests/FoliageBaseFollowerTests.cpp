@@ -352,6 +352,30 @@ TEST(FoliageEditor_VolumePlantsNeedAWritableLevel) {
     CHECK(rig.rig.Undo() && rig.IsUntouched());
 }
 
+// 볼륨의 식생이 여러 칸에 있어도 함께 없어진다. 볼륨과 바닥을 한 번에 지워도 되돌리기 하나다.
+TEST(FoliageEditor_VolumeAndItsGroundGoTogether) {
+    GrassGround ground;
+    World& world = ground.bench.Current();
+    REQUIRE(ground.bench.PaintOnce(-1000.0, -1000.0) > 0 && ground.bench.CountCells() > 1);
+    auto volume =
+        world.SpawnActor<FoliageVolume>(SpawnParams::At(Transform{}, world.PersistentLevel()));
+    REQUIRE(volume && OwnAll(world, AllKeys(ground.bench), world.GetEntityId(volume.Value())));
+    const usize owned = ground.bench.CountAll();
+    const usize loose = ground.bench.PaintOnce(-1000.0, 1000.0);
+    REQUIRE(loose > 0 && ground.bench.CountAll() == owned + loose);
+    FollowRig rig(ground.bench, ground.plate);
+    const auto destroy = [&](Span<const ObjectHandle> actors) noexcept {
+        editor::TransactionScope scope(rig.History(), "Delete");
+        return editor::DestroyActorsRecorded(rig.History(), rig.Current(), actors).IsOk();
+    };
+    const ObjectHandle both[] = {volume.Value(), rig.OwnerOf(ground.plate)};
+    CHECK(destroy(Span<const ObjectHandle>(both, 1)) && ground.bench.CountAll() == loose);
+    CHECK(rig.rig.Undo() && rig.IsUntouched());
+    CHECK(destroy(both) && ground.bench.CountAll() == 0);
+    CHECK(rig.History().UndoCount() == 1);
+    CHECK(rig.rig.Undo() && rig.IsUntouched());
+}
+
 // 생성 함수가 같은 이름으로 다시 만든 컴포넌트는 같은 바닥이다. 식생은 지우지 않고 새 자리로
 // 옮긴다.
 TEST(FoliageEditor_PlantsFollowTheRemadeComponent) {

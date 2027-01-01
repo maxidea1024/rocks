@@ -8,6 +8,8 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/LevelInstanceActor.generated.h>
 #include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
@@ -62,7 +64,8 @@ struct Fixture {
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), structure(allocator, documents) {
         registered = RegisterWorldTypes(modules).IsOk() &&
-                     (!meshActors || RegisterWorldIntegrationTypes(modules).IsOk());
+                     (!meshActors || (RegisterWorldIntegrationTypes(modules).IsOk() &&
+                                      RegisterLevelAssetsTypes(modules).IsOk()));
         WorldDesc desc;
         desc.name = "OutlinerActions";
         desc.context = {0x4F55544C41ull, 1u};
@@ -687,6 +690,20 @@ TEST(OutlinerActions_PlaceAssetActorsWritesRootField) {
     CHECK(misplaced.status == CommandStatus::Rejected);
     CHECK(misplaced.issue == CommandIssue::UnknownField);
     CHECK(fixture.document->History().UndoCount() == before + 1);
+    const OutlinerAssetPlacement levels[] = {{.actor = ObjectTypeIdOf<LevelInstanceActor>(),
+                                              .rootField = "level",
+                                              .isActorField = true,
+                                              .labelBase = "House",
+                                              .asset = ball}};
+    auto house =
+        OutlinerActions::PlaceAssetActors(target, fixture.Revision(), levels, Vec3d::Zero(), false);
+    REQUIRE(house.IsSuccess());
+    auto shownLevel = fixture.world->With<LevelInstanceActor>(
+        house.created, [](const LevelInstanceActor& value) noexcept { return value.level.asset; });
+    CHECK(shownLevel && shownLevel.Value() == ball);
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(house.created));
 
     // 여럿이면 같은 자리에 차례로 놓고 모두 고르며, 기록은 준 제목 하나다(42.10절 5).
     const OutlinerAssetPlacement pair[] = {{.actor = ObjectTypeIdOf<StaticMeshActor>(),

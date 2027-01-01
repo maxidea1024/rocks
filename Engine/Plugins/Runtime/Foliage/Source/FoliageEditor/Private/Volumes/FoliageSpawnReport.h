@@ -28,6 +28,12 @@ struct FoliageSpawnReport {
     usize twins = 0;
     // 읽기 전용 레벨의 것이라 바꾸지 못한 수다.
     usize refused = 0;
+
+    // 다시 뿌렸는데 볼륨에 한 그루도 없는지다. 옛것을 지웠어도 그렇다. 건너뛰거나 바꾸지 못한 것이
+    // 있으면 거짓이다. 그 까닭은 따로 말한다.
+    constexpr bool HasNothing() const noexcept {
+        return error == ErrorCode::None && !isClear && added + kept + twins + refused == 0;
+    }
 };
 
 } // namespace rocks

@@ -4,6 +4,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include "../Private/Volumes/FoliagePlantedVolumes.h"
 #include "../Private/Volumes/FoliageSpawnText.h"
 #include "../Private/Volumes/FoliageVolumeBlock.h"
 #include "../Private/Volumes/FoliageVolumeCommands.h"
@@ -257,6 +258,54 @@ TEST(FoliageEditor_StoppedVolumesLeaveTheLevel) {
     scene.Forest().Respawn(only);
     REQUIRE(DeleteActor(scene, volume) && scene.Finish());
     CHECK(scene.CountBushes() == 0);
+}
+
+// 다른 레벨을 열거나 Tryout으로 World를 멈추거나 편집기를 닫으면, 계산하는 일이 있어도 그만둔다.
+TEST(FoliageEditor_ForestsStopWithTheirLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ForestScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle volume = scene.AddVolume(0.0, 200.0);
+    scene.Forest().Respawn(Span<const ObjectHandle>(&volume, 1));
+    REQUIRE(scene.Forest().IsRunning());
+    scene.worldServices.Suspend();
+    CHECK(scene.service.Volumes() == nullptr);
+    scene.Frame();
+    REQUIRE(scene.service.Volumes() != nullptr);
+    CHECK(!scene.Forest().IsRunning() && scene.CountBushes() == 0);
+
+    scene.Forest().Respawn(Span<const ObjectHandle>(&volume, 1));
+    REQUIRE(scene.Forest().IsRunning());
+    REQUIRE(scene.level.levels->Open(FixedId(editor_level_session_test::MainLevelId)));
+    REQUIRE(scene.service.Volumes() != nullptr && !scene.Forest().IsRunning());
+    CHECK(scene.CountBushes() == 0);
+
+    const ObjectHandle next = scene.AddVolume(0.0, 200.0);
+    scene.Forest().Respawn(Span<const ObjectHandle>(&next, 1));
+    CHECK(scene.Forest().IsRunning());
+    // 도는 채로 장면이 없어진다.
+}
+
+// 볼륨을 아는 칸이 그대로면 식생을 다시 보지 않는다.
+TEST(FoliageEditor_PlantedVolumesAreRemembered) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ForestScene scene(env);
+    REQUIRE(scene.Start());
+    const ObjectHandle volume = scene.AddVolume(0.0, 200.0);
+    FoliagePlantedVolumes planted;
+    const auto has = [&]() noexcept { return planted.HasPlants(scene.Current(), volume); };
+    CHECK(!planted.HasPlants(scene.Current(), {}) && planted.Searches() == 0);
+    CHECK(!has() && !has() && planted.Searches() == 1);
+    // 볼륨을 모르는 칸은 얼마나 칠해도 보지 않는다.
+    REQUIRE(PaintBushes(scene, 0.0) > 0);
+    CHECK(!has() && planted.Searches() == 1);
+    REQUIRE(scene.Grow(volume));
+    CHECK(has() && has() && planted.Searches() == 2);
+    scene.Forest().Clear(Span<const ObjectHandle>(&volume, 1));
+    CHECK(!has() && !has() && planted.Searches() == 3);
+    CHECK(scene.Undo() && has() && scene.Redo() && !has());
 }
 
 // 켠 볼륨만 숲의 타일 크기를 보인다. 숲의 값을 고치면 따라간다.

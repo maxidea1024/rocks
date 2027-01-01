@@ -140,11 +140,11 @@ Text FoliageSpawnEndText(const FoliageSpawnReport& report, StringView asset) noe
         return CountText(SpawnClearedText, report.removed);
     }
 
-    if (report.added + report.kept + report.removed == 0) {
+    if (report.HasNothing()) {
         return Text(SpawnNothingText);
     }
 
-    if (report.added + report.removed == 0) {
+    if (report.added + report.removed == 0 && report.kept > 0) {
         return Text::Format(SpawnUnchangedText, {{"Kept", static_cast<int64>(report.kept)}});
     }
 
@@ -154,6 +154,10 @@ Text FoliageSpawnEndText(const FoliageSpawnReport& report, StringView asset) noe
 }
 
 Text FoliageSpawnEndDetail(const FoliageSpawnReport& report) noexcept {
+    if (report.HasNothing() && report.removed > 0) {
+        return CountText(SpawnClearedText, report.removed);
+    }
+
     if (report.error != ErrorCode::None || report.twins + report.refused == 0) {
         return Text();
     }

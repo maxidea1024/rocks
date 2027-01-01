@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Tools/FoliageTypeOpener.h"
+#include "FoliagePlantedVolumes.h"
 #include "FoliageSpawnNotifier.h"
 #include "FoliageVolumeBlock.h"
 #include "FoliageVolumeSpawner.h"
@@ -118,6 +119,7 @@ private:
     Delegate<bool()> canEditLevel_;
     Delegate<int32()> gridSize_;
     Opener opener_;
+    FoliagePlantedVolumes planted_;
     FoliageSpawnNotifier notifier_;
     // 위의 둘을 빌린다.
     FoliageVolumeSpawner spawner_;

@@ -12,6 +12,7 @@
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
 #include <Foliage/Cells/FoliageBaseRef.h>
@@ -24,6 +25,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogFoliageBases{"FoliageBases"};
 
 // 한 번에 옮길 바닥 하나다.
 struct FoliageBaseShift {
@@ -345,6 +348,7 @@ Result<void> FoliageEditState::RemoveVolumes(Span<const FoliageRowKey> rows) noe
     using Out = Result<void>;
     HashSet<FoliageRowKey> gone(FoliageAllocator());
     HashSet<usize> touched(FoliageAllocator());
+    usize locked = 0;
     for (const FoliageRowKey& row : rows) {
         auto cell = FindOrReadCell(row.cell);
         if (!cell) {
@@ -357,7 +361,12 @@ Result<void> FoliageEditState::RemoveVolumes(Span<const FoliageRowKey> rows) noe
                                                    hasRow = row.row < component.Volumes().Size() &&
                                                             !component.Volumes()[row.row].IsNull();
                                                });
-        if (cell.Value() == cells.Size() || !cells[cell.Value()].canEdit || !hasRow) {
+        if (cell.Value() == cells.Size() || !hasRow) {
+            continue;
+        }
+
+        if (!cells[cell.Value()].canEdit) {
+            ++locked;
             continue;
         }
 
@@ -368,6 +377,13 @@ Result<void> FoliageEditState::RemoveVolumes(Span<const FoliageRowKey> rows) noe
         if (auto added = touched.Add(cell.Value()); !added) {
             return Out::Failure(added.Error());
         }
+    }
+
+    if (locked > 0) {
+        Log::Warning(LogFoliageBases,
+                     "{Count} foliage cells are in a read-only level and keep the plants of a "
+                     "removed volume",
+                     locked);
     }
 
     for (const usize cell : touched) {

@@ -27,9 +27,6 @@ struct FollowRig {
         before = painted.CopyAll();
         feet = FeetOf(painted.Current(), keys);
         REQUIRE(!keys.IsEmpty());
-        // 경로는 모든 컴포넌트에서 같다.
-        auto lease = Current().Objects().Types().Acquire(ObjectTypeIdOf<SceneComponent>());
-        REQUIRE(lease && ParsePropertyPath(lease.Value(), StringView("relativeTransform"), path));
     }
 
     FoliageFollowHooks Hooks() noexcept {
@@ -53,37 +50,14 @@ struct FollowRig {
         return rig.History();
     }
 
-    static EditWrite WriteShift(void* user, ObjectHandle object, uint32) noexcept {
-        auto& self = *static_cast<FollowRig*>(user);
-        auto written = self.Current().With<SceneComponent>(
-            object, [&self](SceneComponent& component) noexcept {
-                Transform moved = component.RelativeTransform();
-                moved.translation = moved.translation + self.shift;
-                return component.SetRelativeTransform(moved);
-            });
-        return written ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
-                       : EditWrite{EditWriteState::NotWritten, false, written.Error()};
-    }
-
     // 열린 Transaction에서 component를 by만큼 옮긴다.
     void Shift(ObjectHandle component, const Vec3d& by) noexcept {
-        shift = by;
-        const EditItem items[] = {{path.View(), EditChangeKind::Committed}};
-        auto edited = EditObjects(Current().Objects(), Current().Access(),
-                                  {Span<const ObjectHandle>(&component, 1),
-                                   Span<const EditItem>(items), EditOrigin::User},
-                                  &FollowRig::WriteShift, this);
-        CHECK(edited && edited.Value().written == 1);
+        rig.Shift(component, by);
     }
 
     // 되돌리기 하나로 component를 by만큼 옮긴다.
     void ShiftOnce(ObjectHandle component, const Vec3d& by) noexcept {
-        {
-            editor::TransactionScope scope(History(), "Move");
-            Shift(component, by);
-        }
-
-        CHECK(rig.bench.surface.rig.Tick());
+        rig.ShiftOnce(component, by);
     }
 
     // 기록 없이 옮긴다.
@@ -136,8 +110,6 @@ struct FollowRig {
     // 편집하는 타입이 있는 곳이다. 없으면 null이다.
     FoliageTypeOpener* types = nullptr;
     FoliageBaseFollower follower;
-    PropertyPathBuffer path;
-    Vec3d shift{};
     Array<FoliageInstanceKey> keys{FoliageAllocator()};
     Array<FoliageInstance> before{FoliageAllocator()};
     Array<Vec3d> feet{FoliageAllocator()};

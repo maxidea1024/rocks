@@ -450,6 +450,24 @@ TEST(FoliageTools_PlantsOfARemovedVolumeAreRemoved) {
 
     CHECK(rig.bench.CountAll() == rig.keys.Size());
     CHECK(CountOwned(world, AllKeys(rig.bench), volume) == owned.Size());
+    // 끝내다가 실패해도 그대로고, 고칠 수 없는 칸은 건드리지 않는다.
+    rig.bench.sink.canPrepare = false;
+    {
+        FoliageBaseEdit edit = rig.Begin();
+        CHECK(edit.RemoveVolumes(rows.View()));
+        CHECK(edit.Finish(rig.changes).Error() == ErrorCode::OutOfMemory);
+    }
+
+    CHECK(CountOwned(world, AllKeys(rig.bench), volume) == owned.Size());
+    rig.bench.sink.canPrepare = true;
+    rig.bench.sink.canEdit = false;
+    {
+        FoliageBaseEdit edit = rig.Begin();
+        CHECK(edit.RemoveVolumes(rows.View()) && rig.bench.CountAll() == rig.keys.Size());
+    }
+
+    CHECK(CountOwned(world, AllKeys(rig.bench), volume) == owned.Size());
+    rig.bench.sink.canEdit = true;
 
     FoliageBaseEdit edit = rig.Begin();
     // 표 밖의 줄은 지나간다.
