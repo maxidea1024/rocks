@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/LevelComponentData.h>
+#include <LevelAssets/LevelHlodData.h>
 #include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
@@ -55,7 +56,7 @@ public:
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
           lightingData(allocator), streamingCells(allocator), streamingLayerTypes(allocator),
-          lightingTextures(allocator), lightingBulk(allocator) {
+          lightingTextures(allocator), lightingBulk(allocator), hlodData(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -147,6 +148,10 @@ public:
     // lightingPart의 깊이 맵과 볼륨 층이 번호로 가리키는 bulk다(ReadLightingPart의 bulk). 레벨과
     // 함께 읽지 않고 쓸 때 읽는다.
     ROCKS_PROPERTY(ReadOnly) Array<BulkDataRef> lightingBulk;
+    // HLOD 굽기 결과다(Docs/Design/Hlod 2.4절). id는 LevelHlodDataId(이 레벨)다. HLOD 굽기만
+    // 바꾼다. 편집 저장은 그대로 두고 복제는 비운다. 쿠킹 패키지에서는 늘 비어 있다. 쿠킹이 자료를
+    // 읽어 셀로 나눠 싣는다. 에셋 색인에는 태그 Hlod.LevelData로 적는다.
+    ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelHlodData> hlodData;
 };
 
 } // namespace rocks

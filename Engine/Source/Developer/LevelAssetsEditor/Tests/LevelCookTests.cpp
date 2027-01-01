@@ -797,4 +797,31 @@ TEST(LevelCook_FollowsLightingData) {
     CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
 }
 
+// HLOD 자료 간선은 어느 레벨에서나 Skip이다(Docs/Design/Hlod 2.4절). 조명 자료의 판정은 그대로다.
+TEST(LevelCook_SkipsHlodData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 lightingId = 0x4c4447;
+    constexpr uint64 hlodId = 0x484c4f;
+    LevelCookProcessor processor(env.allocator);
+    TargetProfile profile(env.allocator);
+    AssetIndexEntry entry(env.allocator);
+    const PackageDependencyEntry hlod{FixedId(hlodId), PackageDependencyKind::Soft};
+    const PackageDependencyEntry hard{FixedId(hlodId), PackageDependencyKind::Hard};
+    const PackageDependencyEntry lighting{FixedId(lightingId), PackageDependencyKind::Soft};
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Default);
+
+    const auto addTag = [&](StringView key, uint64 id) noexcept {
+        auto text = TryFormat(env.allocator, "{}", FixedId(id));
+        PackageTag tag(env.allocator);
+        return text && tag.key.TryAssign(key) && tag.value.TryAssign(text.Value().View()) &&
+               entry.tags.TryPushBack(Move(tag));
+    };
+    REQUIRE(addTag(LevelHlodDataTagKey, hlodId));
+    REQUIRE(addTag(LevelLightingDataTagKey, lightingId));
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Skip);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    CHECK(processor.ClassifyCookDependency(entry, profile, lighting) == CookDependencyRule::Follow);
+}
+
 } // namespace level_cook_tests_file

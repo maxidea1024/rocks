@@ -13,5 +13,6 @@ public sealed class Hlod : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime: the Asset base class. CoreTypeBindings: the Name fields. Material: the material references of the bake settings.
-    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Material"];
+    // World: the actor of the baked result and the stage limit.
+    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Material", "World"];
 }

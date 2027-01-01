@@ -1702,11 +1702,17 @@ AssetId LightingIdOf(EditorPackageSet& set, uint64 id) noexcept {
     return level != nullptr ? level->lightingData.asset : AssetId{};
 }
 
+// id 레벨 대표 에셋의 hlodData 대상이다(열 수 없으면 빈 값).
+AssetId HlodDataIdOf(EditorPackageSet& set, uint64 id) noexcept {
+    const LevelAsset* level = GroupLevelAsset(set, id);
+    return level != nullptr ? level->hlodData.asset : AssetId{};
+}
+
 } // namespace
 
 // Docs/Design/Ignis 14.6.7절: 편집 열기는 LevelAsset.lightingData id를 Level 레코드에 넘기고(Tryout
 // 복제 본문도 같은 id), 편집 저장·사본 저장은 값을 그대로 쓰며, 복제는 사본의 값을 비운다(원본은
-// 그대로).
+// 그대로). HLOD 자료도 저장과 복제에서 같다(Docs/Design/Hlod 2.4절).
 TEST(LevelEditing_LightingDataPaths) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1741,6 +1747,7 @@ TEST(LevelEditing_LightingDataPaths) {
         auto value = borrowed.Value().Get();
         REQUIRE(value);
         REQUIRE(value.Value()->lightingData.TryAssign(FixedId(LitDataId), ""));
+        REQUIRE(value.Value()->hlodData.TryAssign(LevelHlodDataId(FixedId(LitMainId)), ""));
     }
 
     String copyPath(env.allocator);
@@ -1781,6 +1788,7 @@ TEST(LevelEditing_LightingDataPaths) {
     EditorPackageSet reopened(env.allocator, config);
     REQUIRE(reopened.Initialize());
     CHECK(LightingIdOf(reopened, LitMainId) == FixedId(LitDataId));
+    CHECK(HlodDataIdOf(reopened, LitMainId) == LevelHlodDataId(FixedId(LitMainId)));
 
     // 복제는 사본의 조명 자료를 비운다(다른 레벨 자료를 공유하지 않는다).
     auto copyLogical = ParseLogicalPath(env.allocator, "/Game/Maps/LitCopy");
@@ -1790,6 +1798,8 @@ TEST(LevelEditing_LightingDataPaths) {
                           &warnings));
     CHECK(LightingIdOf(set, LitCopyId).IsNull());
     CHECK(LightingIdOf(set, LitMainId) == FixedId(LitDataId));
+    CHECK(HlodDataIdOf(set, LitCopyId).IsNull());
+    CHECK(HlodDataIdOf(set, LitMainId) == LevelHlodDataId(FixedId(LitMainId)));
 }
 
 } // namespace level_editing_tests_file

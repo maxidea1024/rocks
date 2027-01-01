@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::HlodActor::stage",
+      "id": "deceef785ba6445b8bea5c8ae3367f3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HlodInstancesSettings::allowPolyte",
       "id": "ab2e7b5a734d4b4fb9d83eb29d774e70",
       "aliases": [],
@@ -425,6 +432,20 @@
       "kind": "field",
       "name": "rocks::HlodWrapSettings::windingThreshold",
       "id": "8904d9c4c3cd4326b863655f50507329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::HlodActor::sceneRoot",
+      "id": "521a397cb16e4e939ace35167fd49904",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::HlodActor",
+      "id": "c5cac5d885d742dc934ba61698924c77",
       "aliases": [],
       "retired": false
     },

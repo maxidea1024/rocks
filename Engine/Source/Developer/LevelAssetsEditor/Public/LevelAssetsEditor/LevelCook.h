@@ -126,7 +126,8 @@ public:
     // cookSoftReferences와 무관하게 레벨과 늘 함께 쿠킹한다(Docs/Design/Ignis 14.6.9절 IG1c2, UE
     // ULevel::MapBuildData). 스트리밍 레벨은 자료를 자기 패키지에 나눠
     // 싣으므로 Through다(자료의 텍스처만 대상 — 14.17.4절). 쿠킹 패키지의 참조는 Soft
-    // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). 그 밖은 Default다. 할당하지 않고
+    // 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25). HLOD 자료 간선(태그
+    // LevelHlodDataTagKey)은 Skip이다. 그 밖은 Default다. 할당하지 않고
     // 상태를 보지 않는다.
     CookDependencyRule
     ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,

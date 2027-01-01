@@ -5,15 +5,13 @@
 #include <Core/Text/StringView.h>
 #include <Hlod/HlodLayerLink.h>
 #include <Hlod/HlodLayerProblem.h>
+#include <World/Streaming/HlodStages.h>
 
 // HLOD 층 에셋의 규칙이다(Docs/Design/Hlod 2.1절). 저장 검사와 굽기가 함께 쓴다. 에셋을 열지
 // 않으므로 부모는 부르는 쪽이 따라간다.
 namespace rocks {
 
 class HlodLayerAsset;
-
-// HLOD 단계 수의 상한이다. 단계 번호는 0부터다.
-inline constexpr uint32 MaxHlodStages = 8;
 
 // 층이 만드는 메시의 머티리얼이 소스의 것인지 구운 것인지다.
 ROCKS_HLOD_API HlodLayerMaterials HlodLayerMaterialsOf(const HlodLayerAsset& layer) noexcept;
