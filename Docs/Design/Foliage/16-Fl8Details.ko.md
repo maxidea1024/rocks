@@ -199,6 +199,8 @@ UE `ExecuteGrowthCycle`의 차례다. 3.4절을 식으로 적는다.
 - 그 밖의 Grower 설정: `growthCycles` 1(1–200), `randomSeed` 7023, `senescence` 켬, 잎 메시, 장애물 목록(메시와 자세).
 - 잎 메시를 정하지 않으면 안에 든 작은 잎(20 × 12 cm의 마름모꼴, 삼각형 둘)을 쓴다. 메시를 불러올 필요가 없다.
 
+**노드.** Grower(`Plant.Grower`)는 `Growth` 갈래, 설정 노드 열은 `Growth Settings` 갈래에 둔다. 저장되는 이름은 `Plant.`에 핀 이름을 붙인 것이다. 무게만 `Plant.GrowthGravity`다. 다 자란 뼈대를 휘는 `Plant.Gravity`가 이미 있다. 거는 곳이 있는 다섯의 설정 struct는 `Plant…NodeSettings`이고 거는 곳은 처음에 모두 켜져 있다. 나머지 다섯은 묶음의 struct를 그대로 쓴다.
+
 **이름.** 이 장의 식은 UE의 이름으로 적었다. 코드의 이름은 다음과 같다: `incrementalRadius` → `yearlyRadius`, `plantTargetLength` → `plantLength`, `branchTargetLength` → `branchLength`, `splitThreshold` → `splitChance`, `senescence` → `isSenescent`, `cellDensity` → `youngStiffness`와 `matureStiffness`, `cellDevelopmentTime` → `stiffeningYears`, `minGravitationalDot` → `minUpwardness`, `retentionRadius` → `retention`, Kill과 Degrade → Fall과 Degrade, 땅의 Kill·Deflect·Ignore → Remove·Lie·Ignore. 길이는 모두 cm다.
 
 **입력 핀.** Grower의 입력은 `Skeleton`(아무것도 잇지 않으면 원점의 씨앗 하나다. 이은 뼈대가 비었으면 결과도 비어 있다. `growth`가 없는 뼈대는 문제로 알린다)과 설정 열이다. 거는 곳이 있는 다섯은 연결을 여럿 받는다. 이은 설정은 Grower 안의 같은 값을 덮고, 편집기는 덮인 값을 회색으로 보인다(UE와 같다). 설정 핀은 고급 핀으로 접어 둔다.
@@ -207,8 +209,8 @@ UE `ExecuteGrowthCycle`의 차례다. 3.4절을 식으로 적는다.
 
 **핀의 변화.** 지금의 계획은 핀마다 연결 하나가 꼭 있어야 한다.
 
-- `PlantNodePin`에 `isOptional`과 `allowsMany`를 더한다. 계획의 단계는 입력을 (핀, 앞 단계)의 목록으로 갖고, 계산은 핀 번호로 값들을 얻는다. 지문에는 핀마다의 수도 넣는다.
-- `PlantPinType`에 설정 묶음 열을 더한다. `PlantValue`는 설정 struct 하나도 담는다.
+- `PlantNodePin`에 `isOptional`과 `allowsMany`를 더한다. 계획의 단계는 입력을 (핀, 앞 단계)의 목록으로 갖고, 계산은 핀 번호로 값들을 얻는다. 지문에는 어느 핀의 것인지도 넣는다.
+- `PlantPinType`에 설정 묶음 열을 더한다. `PlantValue`는 설정 묶음 하나(`PlantGrowthLayer`)도 담는다. 같은 노드가 재경유로 두 번 온 것은 하나로 센다.
 - **NodeGraph의 펴기.** `FlattenCollapsedGraphs`는 접힌 노드의 입력 경계 하나에 간선이 여럿이면 멈췄다. 여럿을 받는 Data 핀을 쓰는 첫 도메인이 여기다. 인자 `FlattenSharedInputs::Link`를 주면 경계 핀의 `maxEdges`까지 받아 간선마다 안쪽의 받는 핀에 잇는다(NodeGraph 10.1절 개정 94). 기본은 예전과 같아 다른 도메인은 달라지지 않는다. 그 함수는 안쪽 핀이 몇을 받는지 모른다. 하나만 받는 핀에 여럿이 오면 식물 그래프의 계획이 "연결이 여럿"으로 알린다.
 
 **값을 섞기 좋게.** 설정 노드를 Grower 둘에 이으면 값을 한 곳에서 고칠 수 있다. 이것이 Grower 안의 값과 따로 노드를 두는 까닭이다. 설정 노드를 고르면 보일 것이 없다고 적는다.

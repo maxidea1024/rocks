@@ -9,6 +9,7 @@
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
 #include <PlantGraphTools/Graph/PlantValue.h>
 #include <PlantGraphTools/Graph/PlantValueCache.h>
+#include <Task/WorkerScheduler.h>
 
 // 계획을 계산한다(Docs/Design/Foliage 15.5절). 앞의 결과를 기억해, 설정 하나를 바꾸면 그 노드와
 // 뒤의 노드만 다시 계산한다. 고른 노드의 결과를 기억하고 있으면 그 앞은 보지도 않는다.
@@ -43,9 +44,10 @@ public:
 
     explicit PlantGraphRunner(Allocator& allocator, usize cacheBytes = DefaultCacheBytes) noexcept;
 
-    // 오류: 노드가 계산할 수 없으면 InvalidArgument와 output.problems, 취소면 Cancelled, 할당 실패.
-    Result<void> Run(const PlantGraphPlan& plan, const CancelToken& cancel,
-                     Output& output) noexcept;
+    // scheduler가 있으면 노드가 일을 나눈다. 결과는 같다. 오류: 노드가 계산할 수 없으면
+    // InvalidArgument와 output.problems, 취소면 Cancelled, 할당 실패.
+    Result<void> Run(const PlantGraphPlan& plan, const CancelToken& cancel, Output& output,
+                     WorkerScheduler* scheduler = nullptr) noexcept;
 
     // 기억한 결과를 버린다.
     void ClearCache() noexcept {

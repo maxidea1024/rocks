@@ -34,6 +34,14 @@ namespace rocks::plant {
 
 class ROCKS_PLANTGRAPHTOOLS_API PlantGraphPlan {
 public:
+    // 단계의 입력 하나다.
+    struct StepInput {
+        // 종류의 입력 핀 차례다.
+        uint32 pin = 0;
+        // 그 값을 내는 단계다. 늘 이 단계보다 앞이다.
+        uint32 step = 0;
+    };
+
     // 노드 하나의 계산이다.
     struct Step {
         explicit Step(Allocator& allocator) noexcept : inputs(allocator) {
@@ -43,8 +51,8 @@ public:
         // 노드가 든 그래프다(접힌 노드 안이면 그 하위 그래프).
         Guid graph{};
         UniquePtr<PlantNodeWork> work;
-        // 종류의 입력 핀 차례로, 그 값을 내는 단계다. 늘 이 단계보다 앞이다.
-        Array<uint32> inputs;
+        // 핀 차례다. 잇지 않은 선택 입력은 없고, 여럿을 이은 핀은 그 수만큼 있다.
+        Array<StepInput> inputs;
         // 결과를 정하는 것(종류, 판, 설정, 입력)의 지문이다.
         ContentHash fingerprint;
     };

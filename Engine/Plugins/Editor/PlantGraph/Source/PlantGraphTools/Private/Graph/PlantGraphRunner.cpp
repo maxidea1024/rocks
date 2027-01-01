@@ -24,8 +24,9 @@ public:
     using Warning = PlantValueCache::Warning;
 
     PlantRun(Allocator& allocator, PlantValueCache& cache, const PlantGraphPlan& plan,
-             const CancelToken& cancel) noexcept
-        : allocator_(allocator), cache_(cache), plan_(plan), cancel_(cancel), states_(allocator) {
+             const CancelToken& cancel, WorkerScheduler* scheduler) noexcept
+        : allocator_(allocator), cache_(cache), plan_(plan), cancel_(cancel), scheduler_(scheduler),
+          states_(allocator) {
     }
 
     // 오류: PlantGraphRunner::Run과 같다.
@@ -48,9 +49,9 @@ public:
             }
 
             // 큰 식물의 중간 결과를 끝까지 쥐지 않는다.
-            for (const uint32 input : plan_.Steps()[index].inputs) {
-                if (states_[input].lastReader == index) {
-                    states_[input].value = PlantValue();
+            for (const PlantGraphPlan::StepInput& input : plan_.Steps()[index].inputs) {
+                if (states_[input.step].lastReader == index) {
+                    states_[input.step].value = PlantValue();
                 }
             }
         }
@@ -143,8 +144,8 @@ private:
             }
 
             states_[index].isMissing = true;
-            for (const uint32 input : steps[index].inputs) {
-                State& source = states_[input];
+            for (const PlantGraphPlan::StepInput& input : steps[index].inputs) {
+                State& source = states_[input.step];
                 // 뒤에서부터 오므로 처음 만난 것이 마지막으로 읽는 단계다.
                 if (!source.isNeeded) {
                     source.isNeeded = true;
@@ -176,11 +177,12 @@ private:
 
         const PlantGraphPlan::Step& step = plan_.Steps()[index];
         State& state = states_[index];
-        Array<PlantValue> inputs(allocator_);
-        for (const uint32 input : step.inputs) {
-            auto added = inputs.TryPushBack(states_[input].value);
+        Array<PlantNodeInput> inputs(allocator_);
+        for (const PlantGraphPlan::StepInput& input : step.inputs) {
+            const State& source = states_[input.step];
+            auto added = inputs.TryPushBack(PlantNodeInput{input.pin, source.value});
             if (added) {
-                added = AddNew(states_[input].warnings.View(), state.warnings);
+                added = AddNew(source.warnings.View(), state.warnings);
             }
 
             if (!added) {
@@ -189,7 +191,11 @@ private:
         }
 
         Array<PlantGraphProblem> warnings(allocator_);
-        PlantNodeCall call{allocator_, inputs.View(), cancel_, warnings};
+        PlantNodeCall call{.allocator = allocator_,
+                           .inputs = inputs.View(),
+                           .cancel = cancel_,
+                           .warnings = warnings,
+                           .scheduler = scheduler_};
         auto value = step.work->Run(call);
         ++computedSteps;
         if (!value) {
@@ -238,6 +244,7 @@ private:
     PlantValueCache& cache_;
     const PlantGraphPlan& plan_;
     const CancelToken& cancel_;
+    WorkerScheduler* scheduler_;
     Array<State> states_;
     PlantGraphProblem failure_;
 };
@@ -249,11 +256,11 @@ PlantGraphRunner::PlantGraphRunner(Allocator& allocator, usize cacheBytes) noexc
 }
 
 Result<void> PlantGraphRunner::Run(const PlantGraphPlan& plan, const CancelToken& cancel,
-                                   Output& output) noexcept {
+                                   Output& output, WorkerScheduler* scheduler) noexcept {
     output.values.Clear();
     output.problems.Clear();
     output.computedSteps = 0;
-    PlantRun run(allocator_, cache_, plan, cancel);
+    PlantRun run(allocator_, cache_, plan, cancel, scheduler);
     auto ran = run.Run(output.computedSteps);
     if (auto told = run.TakeProblems(output.problems); !told) {
         return told;

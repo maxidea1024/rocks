@@ -16,7 +16,7 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
     case PlantGraphProblemKind::CollapsedTooDeep:
         return "Collapsed nodes are nested too deeply";
     case PlantGraphProblemKind::NoOutput:
-        return "The collapsed node has nothing to show";
+        return "The node has nothing to show";
     case PlantGraphProblemKind::UnknownNode:
         return "The graph has a node of an unknown type";
     case PlantGraphProblemKind::Cycle:
@@ -25,6 +25,10 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "A connection does not fit the input";
     case PlantGraphProblemKind::MissingInput:
         return "An input is not connected";
+    case PlantGraphProblemKind::ManyConnections:
+        return "An input that takes one connection has more than one";
+    case PlantGraphProblemKind::SamePlace:
+        return "Two settings nodes set the same part of the plant";
     case PlantGraphProblemKind::BadSettings:
         return "The settings of the node could not be read";
     case PlantGraphProblemKind::NeedsGrowth:

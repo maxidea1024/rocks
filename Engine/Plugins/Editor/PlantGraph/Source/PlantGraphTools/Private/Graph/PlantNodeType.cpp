@@ -1,7 +1,19 @@
+#include "PlantGrowthNodes.h"
 #include "PlantNodeWorks.h"
 
+#include <PlantGraph/Growth/PlantAgeSenescenceSettings.generated.h>
+#include <PlantGraph/Growth/PlantFoliageSettings.generated.h>
+#include <PlantGraph/Growth/PlantGrowerSettings.generated.h>
+#include <PlantGraph/Growth/PlantGrowthGravitySettings.generated.h>
+#include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
+#include <PlantGraph/Growth/PlantLightSenescenceSettings.generated.h>
+#include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantBifurcationNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
+#include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
+#include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
 #include <PlantGraph/Nodes/PlantRadiusSettings.generated.h>
 #include <PlantGraph/Nodes/PlantRemoveBranchesSettings.generated.h>
@@ -41,7 +53,7 @@ Result<PlantValue> RunPointScatter(const PlantPointScatterSettings& settings,
 Result<PlantValue> RunSeedGenerator(const PlantSeedSettings& settings,
                                     PlantNodeCall& call) noexcept {
     PlantSkeleton skeleton(call.allocator);
-    if (auto made = PlantSeedStems(settings, call.inputs[0].Seeds(), skeleton, call.cancel);
+    if (auto made = PlantSeedStems(settings, call.inputs[0].value.Seeds(), skeleton, call.cancel);
         !made) {
         return Result<PlantValue>::Failure(made.Error());
     }
@@ -52,7 +64,7 @@ Result<PlantValue> RunSeedGenerator(const PlantSeedSettings& settings,
 // 들어온 뼈대의 사본을 Edit로 고친다.
 template <class Settings, auto Edit>
 Result<PlantValue> RunPlantEdit(const Settings& settings, PlantNodeCall& call) noexcept {
-    const PlantValue& input = call.inputs[0];
+    const PlantValue& input = call.inputs[0].value;
     PlantSkeleton skeleton(call.allocator);
     if (auto copied = skeleton.CopyFrom(input.Skeleton()); !copied) {
         return Result<PlantValue>::Failure(copied.Error());
@@ -69,6 +81,50 @@ constexpr PlantNodePin SeedsInput[] = {{"Seeds", PlantPinType::Seeds}};
 constexpr PlantNodePin SkeletonInput[] = {{"Skeleton", PlantPinType::Skeleton}};
 constexpr StringView SeedCategory = "Seeds";
 constexpr StringView EditCategory = "Edit Skeleton";
+constexpr StringView GrowthCategory = "Growth";
+constexpr StringView GrowthSettingsCategory = "Growth Settings";
+
+// 설정 묶음의 핀이다. 거는 곳이 있는 묶음은 여럿을 받는다.
+constexpr PlantNodePin LayerPin(StringView key, PlantPinType type,
+                                bool allowsMany = false) noexcept {
+    return {
+        .key = key,
+        .type = type,
+        .isOptional = true,
+        .allowsMany = allowsMany,
+        .isAdvanced = true,
+    };
+}
+
+constexpr PlantNodePin GrowerInputs[] = {
+    {.key = "Skeleton", .type = PlantPinType::Skeleton, .isOptional = true},
+    LayerPin("Growth", PlantPinType::Growth),
+    LayerPin("Phyllotaxy", PlantPinType::Phyllotaxy, true),
+    LayerPin("Bifurcation", PlantPinType::Bifurcation, true),
+    LayerPin("Auxin", PlantPinType::Auxin, true),
+    LayerPin("Phototropism", PlantPinType::Phototropism, true),
+    LayerPin("Directional", PlantPinType::Directional, true),
+    LayerPin("Gravity", PlantPinType::Gravity),
+    LayerPin("Foliage", PlantPinType::Foliage),
+    LayerPin("AgeSenescence", PlantPinType::AgeSenescence),
+    LayerPin("LightSenescence", PlantPinType::LightSenescence),
+};
+
+// Grower에 거는 설정 노드의 행이다.
+template <class Settings, PlantPinType Pin>
+constexpr PlantNodeType LayerRow(StringView type, StringView displayName, StringView keywords,
+                                 StringView tooltip) noexcept {
+    PlantNodeType row;
+    row.type = type;
+    row.displayName = displayName;
+    row.category = GrowthSettingsCategory;
+    row.keywords = keywords;
+    row.tooltip = tooltip;
+    row.output = Pin;
+    row.settings = &PlantSettingsSchema<Settings>;
+    row.makeWork = &PlantLayerWork<Settings, Pin>::Make;
+    return row;
+}
 
 // 뼈대를 고치는 노드의 행이다.
 template <class Settings, auto Edit>
@@ -125,6 +181,42 @@ constexpr PlantNodeType PlantNodeRows[] = {
     EditRow<PlantRadiusSettings, &RecomputePlantRadius>(
         "Plant.RecomputeRadius", "Recompute Radius", "thickness point scale taper",
         "Decides the thickness of the branches again."),
+    {.type = "Plant.Grower",
+     .displayName = "Grower",
+     .category = GrowthCategory,
+     .keywords = "grow tree branch year",
+     .tooltip = "Grows plants year by year from seeds, or goes on from grown plants.",
+     .inputs = GrowerInputs,
+     .settings = &PlantSettingsSchema<PlantGrowerSettings>,
+     .makeWork = &MakePlantWork<PlantGrowerSettings, &RunPlantGrower>},
+    LayerRow<PlantGrowthSettings, PlantPinType::Growth>(
+        "Plant.Growth", "Growth", "length radius gradient generation",
+        "Length, radius, and which buds of a Grower grow."),
+    LayerRow<PlantPhyllotaxyNodeSettings, PlantPinType::Phyllotaxy>(
+        "Plant.Phyllotaxy", "Phyllotaxy", "bud arrangement spiral whorl",
+        "How a Grower places buds on the trunk, branches, or leaves."),
+    LayerRow<PlantBifurcationNodeSettings, PlantPinType::Bifurcation>(
+        "Plant.Bifurcation", "Bifurcation", "split fork", "How the tips of a Grower split."),
+    LayerRow<PlantAuxinNodeSettings, PlantPinType::Auxin>(
+        "Plant.Auxin", "Auxin", "apical dominance suppress",
+        "How the tips of a Grower keep the buds below them from growing."),
+    LayerRow<PlantPhototropismNodeSettings, PlantPinType::Phototropism>(
+        "Plant.Phototropism", "Phototropism", "light sun", "How a Grower turns toward the light."),
+    LayerRow<PlantDirectionalNodeSettings, PlantPinType::Directional>(
+        "Plant.Directional", "Directional", "random angle",
+        "Random directions of the buds of a Grower."),
+    LayerRow<PlantGrowthGravitySettings, PlantPinType::Gravity>(
+        "Plant.GrowthGravity", "Growth Gravity", "weight bend break ground",
+        "Weight, bending, and breaking while a Grower grows."),
+    LayerRow<PlantFoliageSettings, PlantPinType::Foliage>(
+        "Plant.Foliage", "Foliage", "leaf shade",
+        "Leaves that shade and weigh on the plant of a Grower."),
+    LayerRow<PlantAgeSenescenceSettings, PlantPinType::AgeSenescence>(
+        "Plant.AgeSenescence", "Age Senescence", "old fall degrade",
+        "How old branches of a Grower fall."),
+    LayerRow<PlantLightSenescenceSettings, PlantPinType::LightSenescence>(
+        "Plant.LightSenescence", "Light Senescence", "shade fall",
+        "How shaded branches of a Grower fall."),
 };
 
 } // namespace

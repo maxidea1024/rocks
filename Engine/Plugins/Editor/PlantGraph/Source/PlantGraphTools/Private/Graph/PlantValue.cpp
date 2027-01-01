@@ -32,8 +32,15 @@ Result<PlantValue> PlantValue::FromSkeleton(Allocator& allocator, PlantSkeleton&
     return Result<PlantValue>::Success(Move(value));
 }
 
+PlantValue PlantValue::FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept {
+    PlantValue value;
+    value.layer_ = Move(layer);
+    return value;
+}
+
 usize PlantValue::ByteSize() const noexcept {
-    usize bytes = 0;
+    // 설정 묶음은 모두 Grower의 설정보다 작다.
+    usize bytes = layer_ ? sizeof(PlantGrowerSettings) : 0;
     if (seeds_) {
         bytes += seeds_->points.Capacity() * sizeof(PlantSeedPoint);
     }

@@ -24,7 +24,8 @@ bool IsCallerError(ErrorCode error) noexcept {
 
 PlantPlanBuilder::PlantPlanBuilder(const Settings& settings) noexcept
     : settings_(settings), nodes_(settings.allocator), byId_(settings.allocator),
-      nextEdge_(settings.allocator), stack_(settings.allocator) {
+      nextEdge_(settings.allocator), inputs_(settings.allocator), waitingEdges_(settings.allocator),
+      passed_(settings.allocator), found_(settings.allocator), stack_(settings.allocator) {
 }
 
 Result<void> PlantPlanBuilder::Report(PlantGraphProblemKind kind, uint32 index,
@@ -77,76 +78,141 @@ Result<void> PlantPlanBuilder::Index() noexcept {
     return Result<void>::Success();
 }
 
-const nodegraph::GraphEdge* PlantPlanBuilder::FindEdge(const NodeState& state,
-                                                       Name pin) const noexcept {
-    for (uint32 edge = state.firstEdge; edge != None; edge = nextEdge_[edge]) {
-        const nodegraph::GraphEdge& found = settings_.graph.edges[edge];
-        if (pin.IsNone() || found.toPin == pin) {
-            return &found;
+Result<void> PlantPlanBuilder::AddEdges(uint32 index, Name pin) noexcept {
+    for (uint32 edge = nodes_[index].firstEdge; edge != None; edge = nextEdge_[edge]) {
+        if (pin.IsNone() || settings_.graph.edges[edge].toPin == pin) {
+            if (auto added = waitingEdges_.TryPushBack(edge); !added) {
+                return added;
+            }
         }
     }
 
-    return nullptr;
+    return Result<void>::Success();
 }
 
-Result<uint32> PlantPlanBuilder::Follow(const nodegraph::GraphEdge* edge,
-                                        uint32 consumer) noexcept {
-    using Found = Result<uint32>;
-    const auto fail = [this](PlantGraphProblemKind kind, uint32 index) noexcept {
-        auto reported = Report(kind, index);
-        return reported ? Found::Success(None) : Found::Failure(reported.Error());
-    };
-    // 재경유만으로 된 순환에서 끝나게 노드 수까지만 간다.
-    for (usize step = 0; step <= nodes_.Size(); ++step) {
-        if (edge == nullptr) {
-            return fail(PlantGraphProblemKind::MissingInput, consumer);
-        }
-
-        const uint32* const index = byId_.Find(edge->fromNode);
-        if (index == nullptr) {
-            return fail(PlantGraphProblemKind::BadConnection, consumer);
-        }
-
-        const NodeState& state = nodes_[*index];
-        if (state.type != nullptr) {
-            return edge->fromPin == settings_.nodes.Catalog().OutputKey()
-                       ? Found::Success(*index)
-                       : fail(PlantGraphProblemKind::BadConnection, consumer);
-        }
-
-        if (!settings_.nodes.Registry().IsReroute(state.node->type)) {
-            return fail(PlantGraphProblemKind::UnknownNode, *index);
-        }
-
-        // 재경유의 입력은 하나다.
-        edge = FindEdge(state, Name());
+Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin) noexcept {
+    waitingEdges_.Clear();
+    passed_.Clear();
+    found_.Clear();
+    isBroken_ = false;
+    if (auto added = AddEdges(consumer, pin); !added) {
+        return added;
     }
 
-    return fail(PlantGraphProblemKind::Cycle, consumer);
+    const bool isConnected = !waitingEdges_.IsEmpty();
+    for (usize next = 0; next < waitingEdges_.Size(); ++next) {
+        const nodegraph::GraphEdge& edge = settings_.graph.edges[waitingEdges_[next]];
+        if (auto followed = FollowEdge(edge, consumer); !followed) {
+            return followed;
+        }
+    }
+
+    // 모두 재경유이고 그 입력이 모두 이어져 있으면 재경유만으로 된 고리다.
+    return isConnected && found_.IsEmpty() && !isBroken_
+               ? Report(PlantGraphProblemKind::Cycle, consumer)
+               : Result<void>::Success();
+}
+
+Result<void> PlantPlanBuilder::Break(PlantGraphProblemKind kind, uint32 index) noexcept {
+    isBroken_ = true;
+    return Report(kind, index);
+}
+
+Result<void> PlantPlanBuilder::FollowEdge(const nodegraph::GraphEdge& edge,
+                                          uint32 consumer) noexcept {
+    const uint32* const index = byId_.Find(edge.fromNode);
+    if (index == nullptr) {
+        return Break(PlantGraphProblemKind::BadConnection, consumer);
+    }
+
+    const NodeState& state = nodes_[*index];
+    if (state.type != nullptr) {
+        if (edge.fromPin != settings_.nodes.Catalog().OutputKey()) {
+            return Break(PlantGraphProblemKind::BadConnection, consumer);
+        }
+
+        return found_.Contains(*index) ? Result<void>::Success() : found_.TryPushBack(*index);
+    }
+
+    if (!settings_.nodes.Registry().IsReroute(state.node->type)) {
+        return Break(PlantGraphProblemKind::UnknownNode, *index);
+    }
+
+    if (passed_.Contains(*index)) {
+        return Result<void>::Success();
+    }
+
+    if (state.firstEdge == None) {
+        return Break(PlantGraphProblemKind::MissingInput, consumer);
+    }
+
+    if (auto added = passed_.TryPushBack(*index); !added) {
+        return added;
+    }
+
+    return AddEdges(*index, Name());
+}
+
+Result<void> PlantPlanBuilder::TakeInputs(uint32 consumer, uint32 pin) noexcept {
+    const PlantNodePin& expected = nodes_[consumer].type->inputs[pin];
+    if (found_.Size() > 1 && !expected.allowsMany) {
+        return Report(PlantGraphProblemKind::ManyConnections, consumer);
+    }
+
+    for (const uint32 source : found_) {
+        auto taken = nodes_[source].type->output == expected.type
+                         ? inputs_.TryPushBack(Input{pin, source})
+                         : Report(PlantGraphProblemKind::BadConnection, consumer);
+        if (!taken) {
+            return taken;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> PlantPlanBuilder::Open(uint32 index) noexcept {
     const PlantNodeType& type = *nodes_[index].type;
     nodes_[index].visit = Visit::Open;
-    for (usize pin = 0; pin < type.inputs.Size(); ++pin) {
+    nodes_[index].firstInput = static_cast<uint32>(inputs_.Size());
+    nodes_[index].nextInput = nodes_[index].firstInput;
+    for (uint32 pin = 0; pin < type.inputs.Size(); ++pin) {
         const Name key = settings_.nodes.Catalog().InputKey(nodes_[index].node->type, pin);
-        auto source = Follow(FindEdge(nodes_[index], key), index);
-        if (!source) {
-            return Result<void>::Failure(source.Error());
+        if (auto followed = Follow(index, key); !followed) {
+            return followed;
         }
 
-        uint32 input = source.Value();
-        if (input != None && nodes_[input].type->output != type.inputs[pin].type) {
-            input = None;
-            if (auto reported = Report(PlantGraphProblemKind::BadConnection, index); !reported) {
+        if (waitingEdges_.IsEmpty() && !type.inputs[pin].isOptional) {
+            if (auto reported = Report(PlantGraphProblemKind::MissingInput, index); !reported) {
                 return reported;
             }
         }
 
-        nodes_[index].inputs[pin] = input;
+        if (auto taken = TakeInputs(index, pin); !taken) {
+            return taken;
+        }
     }
 
+    nodes_[index].inputEnd = static_cast<uint32>(inputs_.Size());
     return stack_.TryPushBack(index);
+}
+
+bool PlantPlanBuilder::HasSamePlace(const NodeState& state) const noexcept {
+    uint32 taken = 0;
+    for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
+        const uint32 places = nodes_[inputs_[at].node].places;
+        if (at == state.firstInput || inputs_[at].pin != inputs_[at - 1].pin) {
+            taken = 0;
+        }
+
+        if ((taken & places) != 0) {
+            return true;
+        }
+
+        taken |= places;
+    }
+
+    return false;
 }
 
 Result<void> PlantPlanBuilder::Collect(uint32 index, Array<PlantGraphPlan::Step>& steps) noexcept {
@@ -161,7 +227,7 @@ Result<void> PlantPlanBuilder::Collect(uint32 index, Array<PlantGraphPlan::Step>
 
     while (!stack_.IsEmpty()) {
         NodeState& state = nodes_[stack_.Last()];
-        if (state.nextInput == state.type->inputs.Size()) {
+        if (state.nextInput == state.inputEnd) {
             const uint32 done = stack_.Last();
             (void)stack_.TryPopBack();
             if (auto finished = Finish(done, steps); !finished) {
@@ -171,8 +237,8 @@ Result<void> PlantPlanBuilder::Collect(uint32 index, Array<PlantGraphPlan::Step>
             continue;
         }
 
-        const uint32 input = state.inputs[state.nextInput++];
-        if (input == None || nodes_[input].visit == Visit::Done) {
+        const uint32 input = inputs_[state.nextInput++].node;
+        if (nodes_[input].visit == Visit::Done) {
             continue;
         }
 
@@ -198,6 +264,11 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
                    : Report(PlantGraphProblemKind::BadSettings, index, work.Error());
     }
 
+    state.places = work.Value()->Places();
+    if (HasSamePlace(state)) {
+        return Report(PlantGraphProblemKind::SamePlace, index);
+    }
+
     // 문제가 하나라도 있으면 계획은 버려진다. 남은 노드의 문제만 마저 찾는다.
     if (!settings_.problems.IsEmpty()) {
         return Result<void>::Success();
@@ -214,13 +285,16 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     hasher.Update(
         Span<const uint8>(reinterpret_cast<const uint8*>(&type.revision), sizeof(type.revision)));
     HashPart(hasher, record);
-    for (usize pin = 0; pin < type.inputs.Size(); ++pin) {
-        const uint32 input = nodes_[state.inputs[pin]].step;
+    for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
+        const PlantGraphPlan::StepInput input{inputs_[at].pin, nodes_[inputs_[at].node].step};
         if (auto added = step.inputs.TryPushBack(input); !added) {
             return added;
         }
 
-        hasher.Update(Span<const uint8>(steps[input].fingerprint.bytes));
+        // 잇지 않은 핀이 있으므로 어느 핀인지도 넣는다.
+        hasher.Update(
+            Span<const uint8>(reinterpret_cast<const uint8*>(&input.pin), sizeof(input.pin)));
+        hasher.Update(Span<const uint8>(steps[input.step].fingerprint.bytes));
     }
 
     step.fingerprint = hasher.Finish();
@@ -251,15 +325,29 @@ Result<void> PlantPlanBuilder::Run(Span<const Guid> targets, Array<PlantGraphPla
                 continue;
             }
 
-            auto source = Follow(FindEdge(state, Name()), index);
-            if (!source) {
-                return Result<void>::Failure(source.Error());
+            if (auto followed = Follow(index, Name()); !followed) {
+                return followed;
             }
 
-            index = source.Value();
-            if (index == None) {
+            if (found_.Size() != 1) {
+                const auto kind = found_.IsEmpty() ? PlantGraphProblemKind::MissingInput
+                                                   : PlantGraphProblemKind::ManyConnections;
+                if (auto reported = Report(kind, index); !reported) {
+                    return reported;
+                }
+
                 continue;
             }
+
+            index = found_[0];
+        }
+
+        if (IsPlantSettingsPin(nodes_[index].type->output)) {
+            if (auto reported = Report(PlantGraphProblemKind::NoOutput, index); !reported) {
+                return reported;
+            }
+
+            continue;
         }
 
         if (auto collected = Collect(index, steps); !collected) {

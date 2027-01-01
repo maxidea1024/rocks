@@ -297,7 +297,8 @@ Result<void> PlantGraphOpener::Flatten(Array<PlantGraphProblem>& problems) noexc
 
     Array<nodegraph::FlattenProblem> found(allocator_);
     auto flattened =
-        nodegraph::FlattenCollapsedGraphs(document_, kept, nodes_.Names(), flat_, owners_, found);
+        nodegraph::FlattenCollapsedGraphs(document_, kept, nodes_.Names(), flat_, owners_, found,
+                                          nodegraph::FlattenSharedInputs::Link);
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }

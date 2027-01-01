@@ -76,8 +76,11 @@ Result<void> PlantGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
             }
 
             entry.inputs[pinCount] = key.Value();
-            pins[pinCount++] = nodegraph::InputPin(
-                key.Value(), static_cast<nodegraph::PinTypeId>(pin.type), pin.key);
+            nodegraph::PinDescriptor& described = pins[pinCount++];
+            described = nodegraph::InputPin(key.Value(),
+                                            static_cast<nodegraph::PinTypeId>(pin.type), pin.key);
+            described.maxEdges = pin.allowsMany ? nodegraph::UnlimitedEdges : uint16{1};
+            described.advanced = pin.isAdvanced;
         }
 
         pins[pinCount++] = nodegraph::OutputPin(

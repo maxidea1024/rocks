@@ -17,7 +17,7 @@ enum class PlantGraphProblemKind : uint8 {
     CollapsedDisabled,
     CollapsedManyEdges,
     CollapsedTooDeep,
-    // 고른 접힌 노드나 그 경계 노드에 보일 값이 없다.
+    // 고른 노드에 보일 값이 없다: 나가는 것이 없는 접힌 노드나 그 경계, 설정 노드.
     NoOutput,
     // 등록하지 않은 노드 종류다.
     UnknownNode,
@@ -27,6 +27,10 @@ enum class PlantGraphProblemKind : uint8 {
     BadConnection,
     // 이어야 하는 입력이 비었다.
     MissingInput,
+    // 하나만 받는 입력에 연결이 여럿이다. 접힌 노드를 펴면 생길 수 있다.
+    ManyConnections,
+    // 설정 노드 둘이 식물의 같은 곳에 걸렸다.
+    SamePlace,
     // 노드의 설정을 읽을 수 없다.
     BadSettings,
     // 성장 자료가 있어야 하는 노드에 그것이 없는 뼈대가 왔다.

@@ -1,8 +1,13 @@
 // 노드 설정의 기본 곡선, 복사, 검증이다(Docs/Design/Foliage 15.4절). 범위는 선언의 Min과 Max와
 // 같다.
 #include <Core/Math/MathUtility.h>
+#include <PlantGraph/Nodes/PlantAuxinNodeSettings.h>
+#include <PlantGraph/Nodes/PlantBifurcationNodeSettings.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.h>
+#include <PlantGraph/Nodes/PlantDirectionalNodeSettings.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.h>
+#include <PlantGraph/Nodes/PlantPhototropismNodeSettings.h>
+#include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.h>
 #include <PlantGraph/Nodes/PlantRadiusSettings.h>
 #include <PlantGraph/Nodes/PlantRemoveBranchesSettings.h>
@@ -133,6 +138,30 @@ Result<void> PlantRadiusSettings::TryCopyFrom(const PlantRadiusSettings& other) 
     radiusScale = other.radiusScale;
     taperTolerance = other.taperTolerance;
     return Result<void>::Success();
+}
+
+Result<void> PlantAuxinNodeSettings::Validate(const PlantAuxinNodeSettings& settings) noexcept {
+    return PlantAuxinSettings::Validate(settings.settings);
+}
+
+Result<void>
+PlantBifurcationNodeSettings::Validate(const PlantBifurcationNodeSettings& settings) noexcept {
+    return PlantBifurcationSettings::Validate(settings.settings);
+}
+
+Result<void>
+PlantDirectionalNodeSettings::Validate(const PlantDirectionalNodeSettings& settings) noexcept {
+    return PlantDirectionalSettings::Validate(settings.settings);
+}
+
+Result<void>
+PlantPhototropismNodeSettings::Validate(const PlantPhototropismNodeSettings& settings) noexcept {
+    return PlantPhototropismSettings::Validate(settings.settings);
+}
+
+Result<void>
+PlantPhyllotaxyNodeSettings::Validate(const PlantPhyllotaxyNodeSettings& settings) noexcept {
+    return PlantPhyllotaxySettings::Validate(settings.settings);
 }
 
 } // namespace rocks::plant

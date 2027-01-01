@@ -50,18 +50,35 @@ private:
         Visit visit = Visit::New;
         bool isReported = false;
         uint32 firstEdge = None;
-        // 입력 핀 차례의 앞 노드다. 이은 것이 없으면 None이다.
-        uint32 inputs[PlantGraphCatalog::MaxInputs] = {};
+        // inputs_에서 이 노드의 입력이 있는 구간이다. nextInput은 다음에 볼 것이다.
+        uint32 firstInput = 0;
+        uint32 inputEnd = 0;
         uint32 nextInput = 0;
+        // 설정 노드가 값을 거는 곳들이다(PlantNodeWork::Places).
+        uint32 places = 0;
         uint32 step = None;
     };
 
+    // 입력 핀과 그 값을 내는 노드다.
+    struct Input {
+        uint32 pin = 0;
+        uint32 node = 0;
+    };
+
     Result<void> Index() noexcept;
-    // pin으로 들어오는 첫 간선이다. pin이 None이면 아무 간선이나다.
-    const nodegraph::GraphEdge* FindEdge(const NodeState& state, Name pin) const noexcept;
-    // edge를 거슬러 재경유가 아닌 노드를 찾는다. 이은 것이 없거나 문제가 있으면 None이다. 문제는
-    // consumer의 것으로 알린다.
-    Result<uint32> Follow(const nodegraph::GraphEdge* edge, uint32 consumer) noexcept;
+    // index의 pin으로 들어오는 간선을 waitingEdges_에 더한다. pin이 None이면 모든 간선이다.
+    Result<void> AddEdges(uint32 index, Name pin) noexcept;
+    // consumer의 pin에 이은 노드들을 재경유를 지나 found_에 모은다. 두 길로 온 노드는 한 번만
+    // 든다. 문제는 consumer의 것으로 알린다.
+    Result<void> Follow(uint32 consumer, Name pin) noexcept;
+    // 간선 하나를 거슬러 간다.
+    Result<void> FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer) noexcept;
+    // Follow가 끝까지 가지 못한 까닭을 알린다.
+    Result<void> Break(PlantGraphProblemKind kind, uint32 index) noexcept;
+    // found_를 consumer의 pin번째 입력으로 둔다.
+    Result<void> TakeInputs(uint32 consumer, uint32 pin) noexcept;
+    // 같은 핀에 이은 설정 노드들이 같은 곳에 걸렸는지다.
+    bool HasSamePlace(const NodeState& state) const noexcept;
     // index를 열고 입력 노드를 찾는다.
     Result<void> Open(uint32 index) noexcept;
     // index와 그 앞의 노드를 모두 steps에 넣는다.
@@ -76,6 +93,12 @@ private:
     HashMap<Guid, uint32> byId_;
     // 간선마다, 같은 노드로 들어오는 다음 간선이다.
     Array<uint32> nextEdge_;
+    Array<Input> inputs_;
+    // Follow가 쓰는 것이다: 볼 간선, 이미 지난 재경유, 찾은 노드.
+    Array<uint32> waitingEdges_;
+    Array<uint32> passed_;
+    Array<uint32> found_;
+    bool isBroken_ = false;
     Array<uint32> stack_;
 };
 

@@ -3,6 +3,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <PlantGraphTools/Graph/PlantGrowthLayer.h>
 #include <PlantGraphTools/Graph/PlantPinType.h>
 #include <PlantGraphTools/Seeds/PlantSeeds.h>
 #include <PlantGraphTools/Skeleton/PlantSkeleton.h>
@@ -36,13 +37,23 @@ public:
     static Result<PlantValue> FromSkeleton(Allocator& allocator, PlantSkeleton&& skeleton,
                                            PlantSkeletonFault& fault) noexcept;
 
+    // layer는 비지 않았다.
+    static PlantValue FromLayer(SharedPtr<const PlantGrowthLayer> layer) noexcept;
+
     bool IsEmpty() const noexcept {
-        return !seeds_ && !grown_;
+        return !seeds_ && !grown_ && !layer_;
     }
 
     // 값이 그 핀 형식인지다. 빈 값은 어느 형식도 아니다.
     bool Is(PlantPinType type) const noexcept {
-        return type == PlantPinType::Seeds ? static_cast<bool>(seeds_) : static_cast<bool>(grown_);
+        switch (type) {
+        case PlantPinType::Seeds:
+            return static_cast<bool>(seeds_);
+        case PlantPinType::Skeleton:
+            return static_cast<bool>(grown_);
+        default:
+            return layer_ && layer_->Type() == type;
+        }
     }
 
     // Is(Seeds)일 때만 부른다.
@@ -57,6 +68,11 @@ public:
 
     const PlantSkeletonTree& Tree() const noexcept {
         return grown_->tree;
+    }
+
+    // Is(설정 묶음)일 때만 부른다.
+    const PlantGrowthLayer& Layer() const noexcept {
+        return *layer_;
     }
 
     // 내용이 차지한 바이트다.
@@ -74,6 +90,7 @@ private:
 
     SharedPtr<const PlantSeeds> seeds_;
     SharedPtr<const Grown> grown_;
+    SharedPtr<const PlantGrowthLayer> layer_;
 };
 
 } // namespace rocks::plant

@@ -24,7 +24,7 @@ namespace rocks::plant {
 class ROCKS_PLANTGRAPHTOOLS_API PlantGraphCatalog {
 public:
     // 한 종류의 입력 핀 수 상한이다.
-    static constexpr usize MaxInputs = 2;
+    static constexpr usize MaxInputs = 11;
 
     explicit PlantGraphCatalog(Allocator& allocator) noexcept;
     ~PlantGraphCatalog() noexcept;

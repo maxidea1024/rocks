@@ -11,7 +11,10 @@ namespace rocks::plant {
 namespace {
 
 // 핀 타입 표다(색인 = PlantPinType 값).
-constexpr nodegraph::PinTypeInfo PlantPinTypeInfos[] = {{"Seeds"}, {"Skeleton"}};
+constexpr nodegraph::PinTypeInfo PlantPinTypeInfos[] = {
+    {"Seeds"},       {"Skeleton"}, {"Growth"},        {"Phyllotaxy"},
+    {"Bifurcation"}, {"Auxin"},    {"Phototropism"},  {"Directional"},
+    {"Gravity"},     {"Foliage"},  {"AgeSenescence"}, {"LightSenescence"}};
 static_assert(sizeof(PlantPinTypeInfos) / sizeof(PlantPinTypeInfos[0]) == PlantPinTypeCount,
               "every plant pin type needs a name");
 

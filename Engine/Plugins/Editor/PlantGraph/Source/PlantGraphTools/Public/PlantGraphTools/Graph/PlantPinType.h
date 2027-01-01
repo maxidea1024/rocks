@@ -10,9 +10,25 @@ enum class PlantPinType : uint8 {
     // 식물이 자랄 자리들이다(PlantSeeds).
     Seeds,
     // 나무의 점과 가지다(PlantSkeleton).
-    Skeleton
+    Skeleton,
+    // 아래는 Grower에 거는 설정 묶음이다(PlantGrowthLayer — 16.7절).
+    Growth,
+    Phyllotaxy,
+    Bifurcation,
+    Auxin,
+    Phototropism,
+    Directional,
+    Gravity,
+    Foliage,
+    AgeSenescence,
+    LightSenescence
 };
 
-inline constexpr uint32 PlantPinTypeCount = 2;
+inline constexpr uint32 PlantPinTypeCount = 12;
+
+// 식물이 아니라 설정을 나르는지다. 그런 값은 보일 것이 없다.
+constexpr bool IsPlantSettingsPin(PlantPinType type) noexcept {
+    return type >= PlantPinType::Growth;
+}
 
 } // namespace rocks::plant

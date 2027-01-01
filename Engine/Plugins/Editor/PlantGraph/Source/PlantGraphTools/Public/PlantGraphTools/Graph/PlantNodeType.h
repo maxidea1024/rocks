@@ -26,11 +26,17 @@ struct PlantSettingsSource {
     Span<const uint8> record;
 };
 
-// 입력 핀 하나다. 모두 이어야 한다.
+// 입력 핀 하나다.
 struct PlantNodePin {
     // 저장되는 이름이다. 바꾸지 않는다.
     StringView key;
     PlantPinType type = PlantPinType::Skeleton;
+    // 잇지 않아도 되는지다.
+    bool isOptional = false;
+    // 연결을 여럿 받는지다. 아니면 하나다.
+    bool allowsMany = false;
+    // 편집기가 접어 두는 고급 핀인지다.
+    bool isAdvanced = false;
 };
 
 struct PlantNodeType {

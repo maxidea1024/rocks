@@ -66,6 +66,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantAuxinNodeSettings::isOnBranches",
+      "id": "611e80f6a8654e4685bec9e34a24b930",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantAuxinNodeSettings::isOnTrunk",
+      "id": "583bf377a85149a3a46fd64d4ed52341",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantAuxinNodeSettings::settings",
+      "id": "1c180a3233bd4a99a262b9ad648cc8fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantAuxinSettings::apicalDominance",
       "id": "90626fb655434c328b4e53d8946bbc41",
       "aliases": [],
@@ -82,6 +103,27 @@
       "kind": "field",
       "name": "rocks::plant::PlantAuxinSettings::radicalAuxin",
       "id": "8734987ab7ec4b318b27d073f5f1d90d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBifurcationNodeSettings::isOnBranches",
+      "id": "6edd12174597469792b442bb38cd84bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBifurcationNodeSettings::isOnTrunk",
+      "id": "43c15332deca4ff189292cb77d811463",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantBifurcationNodeSettings::settings",
+      "id": "5887648075824ad4aab8c06f98b6d4a7",
       "aliases": [],
       "retired": false
     },
@@ -152,6 +194,27 @@
       "kind": "field",
       "name": "rocks::plant::PlantCarveSettings::carve",
       "id": "7fccabd37f7a47d99741f7d4e01036b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDirectionalNodeSettings::isOnBranches",
+      "id": "767a6429756f4de3885b49be2c7cb145",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDirectionalNodeSettings::isOnTrunk",
+      "id": "1af134368ae04a09b7fcc89666920a54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantDirectionalNodeSettings::settings",
+      "id": "80f4491ffcce462aae7be4c9d386becb",
       "aliases": [],
       "retired": false
     },
@@ -724,6 +787,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantPhototropismNodeSettings::isOnBranches",
+      "id": "82ff66f862b74dcf8515240b7e3c6778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhototropismNodeSettings::isOnTrunk",
+      "id": "9b604e737a9e42f49d6ba95ddb794b0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhototropismNodeSettings::settings",
+      "id": "e31deb143aa246ecb61eb886f5b978e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantPhototropismSettings::apical",
       "id": "0d5083d09a894149a9fd418d4985b065",
       "aliases": [],
@@ -754,6 +838,34 @@
       "kind": "field",
       "name": "rocks::plant::PlantPhototropismSettings::lightRequirement",
       "id": "46a1f908a91c433097e4f87f9065dec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhyllotaxyNodeSettings::isOnBranches",
+      "id": "6ac1886582f944cab4ce687d37640502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhyllotaxyNodeSettings::isOnLeaves",
+      "id": "71d664bd40c641b0b45d7e5ce4b1e352",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhyllotaxyNodeSettings::isOnTrunk",
+      "id": "491a4c4404aa43d6855b745145666fa5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantPhyllotaxyNodeSettings::settings",
+      "id": "a807b5128bd34e338082b2d44d918a1b",
       "aliases": [],
       "retired": false
     },
@@ -1074,6 +1186,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantAuxinNodeSettings",
+      "id": "738daa793cac468e900833f9c4285e65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantAuxinSettings",
       "id": "669220a70ab3409dba6a954fc2f186a2",
       "aliases": [],
@@ -1083,6 +1202,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantBendMode",
       "id": "45355af9618c490a8d2fc8728b10298b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantBifurcationNodeSettings",
+      "id": "40e1b15b372b461c82f449682aa2e165",
       "aliases": [],
       "retired": false
     },
@@ -1104,6 +1230,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantCarveSettings",
       "id": "c5c7d2c6260a461080d3b3af5f5ae053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantDirectionalNodeSettings",
+      "id": "3a0994ada10c4d68b4df47e79ea32bf8",
       "aliases": [],
       "retired": false
     },
@@ -1172,8 +1305,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantPhototropismNodeSettings",
+      "id": "2ab93d1923af4fb9bf93505abc2571da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantPhototropismSettings",
       "id": "22495e15f8ea46d39cf4222ffcf41075",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantPhyllotaxyNodeSettings",
+      "id": "dc20598ac54948c89fdecc7b276966d7",
       "aliases": [],
       "retired": false
     },

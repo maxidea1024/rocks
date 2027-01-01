@@ -134,7 +134,7 @@ TEST(PlantGraphPlan_OrdersOnlyTheNodesOfTheTarget) {
     REQUIRE(steps.Size() == 3);
     CHECK(steps[0].node == chain.scatter && steps[1].node == chain.seeds);
     CHECK(steps[2].node == chain.scale && steps[2].graph == PlantMainGraphId);
-    CHECK(steps[2].inputs.Size() == 1 && steps[2].inputs[0] == 1);
+    CHECK(steps[2].inputs.Size() == 1 && steps[2].inputs[0].step == 1);
     CHECK(chain.document.plan.Targets().Size() == 1 && chain.document.plan.Targets()[0] == 2);
 
     // 여러 노드를 고르면 함께 쓰는 앞 노드는 한 번만 담긴다.
