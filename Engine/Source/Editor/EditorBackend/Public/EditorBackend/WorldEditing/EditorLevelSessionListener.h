@@ -28,6 +28,12 @@ public:
         (void)session;
     }
 
+    // 열린 레벨의 읽기 전용이 풀렸다(EditorLevelSession::RemoveSkippedObjects). 레벨과 문서는
+    // 그대로다. IsReadOnly()를 기억해 둔 화면이 다시 묻는다. 기본은 아무 일도 없다.
+    virtual void OnLevelReadOnlyChanged(EditorLevelSession& session) noexcept {
+        (void)session;
+    }
+
 protected:
     ~EditorLevelSessionListener() = default;
 };

@@ -177,7 +177,8 @@ inline bool SameMatrix(const render::RenderInstanceMatrix& matrix,
     return true;
 }
 
-// 장면의 자리가 컴포넌트의 인스턴스와 모두 같은지다.
+// 장면의 자리가 컴포넌트의 인스턴스와 모두 같은지다. random은 준 값이 있으면 그것과, 없으면 seed와
+// 번호로 구한 것과 견준다.
 inline bool SameAsComponent(const SceneCopy& scene,
                             const InstancedStaticMeshComponent& ism) noexcept {
     usize occupied = 0;
@@ -186,6 +187,11 @@ inline bool SameAsComponent(const SceneCopy& scene,
     }
 
     if (occupied != static_cast<usize>(ism.GetInstanceCount())) {
+        return false;
+    }
+
+    const Span<const float> given = ism.PerInstanceRandoms();
+    if (!given.IsEmpty() && given.Size() != occupied) {
         return false;
     }
 
@@ -200,8 +206,9 @@ inline bool SameAsComponent(const SceneCopy& scene,
         state = state * 196314165u + 907633515u;
         const SceneCopy::Slot& slot = scene.slots[id.slot];
         const Transform local = ism.GetInstanceTransform(index).Value();
-        if (!slot.occupied || slot.generation != id.generation ||
-            slot.random != static_cast<float>(state >> 9) * LcgScale ||
+        const float expected = given.IsEmpty() ? static_cast<float>(state >> 9) * LcgScale
+                                               : given[static_cast<usize>(index)];
+        if (!slot.occupied || slot.generation != id.generation || slot.random != expected ||
             !SameMatrix(slot.matrix, local)) {
             return false;
         }

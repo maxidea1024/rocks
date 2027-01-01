@@ -10,6 +10,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -284,6 +285,61 @@ TEST(PrimitiveCollision_CustomSetters) {
         REQUIRE(shape.SetCollisionObjectType(CollisionChannel::WorldStatic));
         CHECK(shape.CollisionProfileName() == CustomCollisionProfileName);
         CHECK(shape.GetBodySettings().objectType == CollisionChannel::WorldStatic);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// body 값을 통째로 넣는다: 사본이고, 범위를 맞추고, profile을 쓰면 충돌 값은 profile의 것이다.
+TEST(PrimitiveCollision_SetBodySettings) {
+    CollisionWorldFixture fixture(true);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle box = fixture.Add<BoxComponent>(fixture.Spawn());
+    REQUIRE(!box.IsNull());
+    CHECK(world.With<BoxComponent>(box, [&](BoxComponent& shape) noexcept {
+        BodySettings settings(fixture.allocator);
+        settings.objectType = CollisionChannel::PhysicsBody;
+        settings.collisionEnabled = CollisionEnabled::QueryOnly;
+        settings.linearDamping = -2.0f;
+        settings.massScale = 3.0f;
+        settings.overrideMass = true;
+        settings.massInKgOverride = 0.0f;
+        {
+            ChannelResponse ignored(fixture.allocator);
+            REQUIRE(ignored.channel.TryAssign("Camera"));
+            ignored.response = CollisionResponse::Ignore;
+            REQUIRE(settings.customResponses.TryPushBack(Move(ignored)));
+        }
+
+        // profile 값이 이긴다. 나머지 칸은 넣은 값이다.
+        REQUIRE(shape.SetCollisionProfileName("Pawnlike"));
+        REQUIRE(shape.SetBodySettings(settings));
+        const BodySettings& body = shape.GetBodySettings();
+        CHECK(body.objectType == CollisionChannel::Pawn &&
+              body.collisionEnabled == CollisionEnabled::QueryAndPhysics);
+        CHECK(HasCustomResponse(body, "Visibility", CollisionResponse::Ignore) &&
+              !HasCustomResponse(body, "Camera", CollisionResponse::Ignore));
+        CHECK(body.massScale == 3.0f && body.overrideMass && body.linearDamping == 0.0f &&
+              body.massInKgOverride == MinBodyMassKilograms);
+
+        // "Custom"이면 충돌 값도 넣은 것이다. 넣은 쪽을 바꿔도 따라가지 않는다.
+        REQUIRE(shape.SetCollisionProfileName(CustomCollisionProfileName));
+        REQUIRE(shape.SetBodySettings(settings));
+        CHECK(body.objectType == CollisionChannel::PhysicsBody &&
+              body.collisionEnabled == CollisionEnabled::QueryOnly);
+        settings.customResponses.Clear();
+        CHECK(HasCustomResponse(body, "Camera", CollisionResponse::Ignore));
+        auto resolved = shape.TryResolveCollision();
+        REQUIRE(resolved);
+        CHECK(resolved.Value().responses.Get(CollisionChannel::Camera) ==
+              CollisionResponse::Ignore);
+
+        // 유한하지 않은 값은 거부하고 바꾸지 않는다.
+        settings.massScale = 9.0f;
+        settings.centerOfMassOffset.y = platform::PlatformMath::QuietNaN<double>();
+        CHECK(shape.SetBodySettings(settings).Error() == ErrorCode::InvalidArgument);
+        CHECK(body.massScale == 3.0f);
     }));
     REQUIRE(world.Shutdown());
 }

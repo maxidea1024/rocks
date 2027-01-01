@@ -26,6 +26,13 @@ public:
         (void)document;
     }
 
+    // 있던 Actor가 목록에서 빠지거나 다시 들었다(Actor::SetListedInOutliner). 내용이 아니라
+    // revision은 그대로다. 문서를 고치지 않는 규칙은 OnVisibilityChanged와 같다. 기본은 아무것도
+    // 하지 않는다.
+    virtual void OnActorListChanged(const EditDocument& document) noexcept {
+        (void)document;
+    }
+
 protected:
     ~DocumentListener() = default;
 };

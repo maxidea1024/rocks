@@ -637,7 +637,7 @@ public:
     bool OnClick(editor::EditorViewportView& view,
                  const editor::EditorViewportClick& click) noexcept override;
     bool OnPicked(editor::EditorViewportView& view, const editor::EditorViewportClick& click,
-                  ObjectHandle component) noexcept override;
+                  const editor::EditorPickedItem& item) noexcept override;
     bool NeedsTick() const noexcept override;
     void Tick(editor::EditorViewportView& view, double seconds) noexcept override;
     Optional<input::MouseCursor>
