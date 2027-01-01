@@ -641,10 +641,6 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
     if (finding.problem != MaterialTextureProblem::None) {
         made.nameWarning = DescribeMaterialTextureFinding(finding);
         made.nameWarningIsError = finding.IsError();
-        // 줄에서는 잘릴 수 있다.
-        made.toolTip =
-            Text::Format(Text(InstanceDescribedText), {{"Description", made.nameWarning.Clone()},
-                                                       {"Place", Move(made.toolTip)}});
     }
 
     return Result<void>::Success();

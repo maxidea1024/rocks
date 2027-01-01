@@ -359,6 +359,7 @@ struct StartEngineTree {
 // 엔진 모듈이 World catalog에 올리는 World Subsystem 이름이다(40.3절 표의 "넣음").
 constexpr const char* EngineOfferedWorldSubsystems[] = {"Physics",
                                                         "BodyMaterialResolver",
+                                                        "ParameterCollections",
                                                         "RenderScene",
                                                         "Audio",
                                                         "ComponentAssetLoader",

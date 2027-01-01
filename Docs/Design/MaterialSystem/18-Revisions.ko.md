@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 229 | 2027-01-01 | 9.8절: 컬렉션의 World 값 설계(Plume PUR31). World Subsystem `ParameterCollectionSubsystem`이 `AssetId`마다 값을 갖고, 이름으로 읽고 바꾸며, 바뀐 이름을 알린다. 단계 PCV1–PCV4. 결정 MD17. 코드는 없다(224–228은 다른 작업이 쓴다) |
 | 228 | 2027-01-01 | 6.15절 FS4: 두 노드의 상태를 구현으로 바꾸고 선행 `MPQ-Font`를 표에서 뺐다(19.4.1절). 장치 시험 장면 FT와 시험 콘텐츠 `/Game/FontSample`을 정했다. Unreal 교환 시험 묶음의 "번역하지 않는 노드"는 `MaterialExpressionTextureCollection`이다 |
 | 227 | 2027-01-01 | 6.15절: 1항의 비용 설명 정정(구운 페이지는 스트리밍하지 않아 override가 있으면 모든 페이지가 전체 크기로 남음, UI 지적), 9항의 Build 의존은 Font가 자기 페이지를 선언하는 것으로 바꿈 |
 | 226 | 2027-01-01 | 6.15절 리뷰 반영(독립 검토, UI): 페이지 텍스처의 사실을 노드 자리에서 키에 씀, 쿠킹한 표의 `isFont` 표시와 글꼴 파라미터 목록 `ListMaterialFontParameters`, 페이지를 고르는 규칙을 함수 하나로, 종류가 어긋난 override는 버림, 함께 고칠 곳(지형 풀 해시, Build 의존), UE 근거 둘 정정 |
