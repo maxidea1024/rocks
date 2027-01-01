@@ -84,8 +84,8 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
 
 PrefabEditService::PrefabEditService(Allocator& allocator, PrefabWorld& prefabs,
                                      TransactionHistory& history) noexcept
-    : allocator_(allocator), prefabs_(prefabs), history_(history), rules_(prefabs),
-      marks_(allocator, prefabs), recorder_(allocator, prefabs, marks_, history) {
+    : allocator_(allocator), prefabs_(prefabs), rules_(prefabs), marks_(allocator, prefabs),
+      recorder_(allocator, prefabs, marks_, history) {
 }
 
 CommandIssue PrefabEditService::FieldIssue(ObjectHandle object,

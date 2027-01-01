@@ -243,7 +243,7 @@ Result<bool> PrefabNodeDefaults::UnitDiffers(Span<const Guid> unit) noexcept {
     }
 
     auto same = SameWireValue(allocator_, wire, payload.View(), live.wireType, live.payload);
-    return same ? Result<bool>::Success(!same.Value()) : same;
+    return same ? Result<bool>::Success(!same.Value()) : Result<bool>::Failure(same.Error());
 }
 
 Result<void> PrefabNodeDefaults::Plan(PropertyPath path) noexcept {

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <ObjectSerialization/ObjectRecord.h>
@@ -5,6 +6,7 @@
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabSpawn.h>
+#include <Serialization/Archive.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
@@ -391,6 +393,7 @@ void PrefabRevertPlanner::ClearPlans() noexcept {
 }
 
 bool PrefabRevertPlanner::WouldChange(bool& comparable) const noexcept {
+#if ROCKS_WITH_EDITOR_DATA
     comparable = true;
     bool changes = false;
     for (usize index = 0; index < plans_.Size(); ++index) {
@@ -404,11 +407,15 @@ bool PrefabRevertPlanner::WouldChange(bool& comparable) const noexcept {
             }
         }
 
-        changes = changes ||
-                  RevertWouldChange(registry_, access_, nodes_[planNodes_[index]], plans_[index]);
+        changes = changes || rocks::detail::RevertWouldChange(
+                                 registry_, access_, nodes_[planNodes_[index]], plans_[index]);
     }
 
     return changes;
+#else
+    comparable = false;
+    return false;
+#endif
 }
 
 Result<void> PrefabRevertPlanner::InstanceUnit(usize node, Span<const Guid> unit, uint32& wire,
@@ -423,6 +430,32 @@ Result<void> PrefabRevertPlanner::InstanceUnit(usize node, Span<const Guid> unit
     payload.Clear();
     if (auto copied = payload.TryAppend(value.payload); !copied) {
         return copied;
+    }
+
+    if (unit[unit.Size() - 1] == softEntityField_ && wire == static_cast<uint32>(WireType::Guid)) {
+        // 단위가 entity 멤버 자체면 RewriteWireValueGuids가 보지 않는다.
+        auto reader = ArchiveReader::Create(value.payload);
+        if (!reader) {
+            return Result<void>::Failure(reader.Error());
+        }
+
+        auto stored = reader.Value().ReadGuid();
+        if (!stored) {
+            return Result<void>::Failure(stored.Error());
+        }
+
+        auto entity = RemapEntity(stored.Value(), this);
+        if (!entity) {
+            return Result<void>::Failure(entity.Error());
+        }
+
+        ArchiveWriter writer(allocator_);
+        if (auto written = writer.WriteGuid(entity.Value()); !written) {
+            return written;
+        }
+
+        payload.Clear();
+        return payload.TryAppend(writer.View());
     }
 
     auto changed = RewriteWireValueGuids(

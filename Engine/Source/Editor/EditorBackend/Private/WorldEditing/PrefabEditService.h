@@ -70,7 +70,6 @@ private:
 
     Allocator& allocator_;
     PrefabWorld& prefabs_;
-    TransactionHistory& history_;
     detail::PlacedPrefabRules rules_;
     detail::PrefabMarkStore marks_;
     detail::PrefabMarkRecorder recorder_;
