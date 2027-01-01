@@ -121,7 +121,7 @@
 
 ## 4.7 `PlumeParameterCollection`
 
-`{ namespace: Name, parameters: Array<{name, type, default}>, sourceMaterialCollection: Optional<ObjectRef<MaterialParameterCollection>> }`. 컬렉션 값은 `NPC.<namespace>.<매개변수>` 이름공간으로 스크립트가 읽는다(UE `NPC.`). 머티리얼 컬렉션과 연결하면 같은 값을 머티리얼도 본다. 인스턴스 자산은 값 override만 가진다. 월드는 컬렉션마다 기본 인스턴스 하나를 가진다(12.5절).
+`{ namespace: Name, parameters: Array<{name, type, default}>, sourceMaterialCollection: Optional<ObjectRef<MaterialParameterCollection>> }`. 컬렉션 값은 `NPC.<namespace>.<매개변수>` 이름공간으로 스크립트가 읽는다(UE `NPC.`). 컬렉션은 태그 `PlumeCollectionNamespace`(소문자 namespace)를, 시스템·스크립트는 읽는 namespace 태그 `PlumeCollectionRead`와 표지 `PlumeCollectionReadVersion`을 낸다. 쿠킹은 이 태그로 컬렉션을 시스템의 Hard 의존으로 더한다(12.11.3절·12.11.9절). 머티리얼 컬렉션과 연결하면 같은 값을 머티리얼도 본다. 인스턴스 자산은 값 override만 가진다. 월드는 컬렉션마다 기본 인스턴스 하나를 가진다(12.5절).
 
 ## 4.8 `PlumeParameterLibrary`
 

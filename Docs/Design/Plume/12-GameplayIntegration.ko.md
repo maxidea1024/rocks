@@ -97,3 +97,4 @@ EIP 21절 그대로: 개별 입자를 복제하지 않는다. 복제 대상은 �
 ## 절 목록
 
 - [12.10 PU11 효과 채널·매개변수 컬렉션·등급 B 나머지 포트 계획](12-GameplayIntegration/12.10-Pu11Plan.ko.md)
+- [12.11 PU11a1 컬렉션 컴파일](12-GameplayIntegration/12.11-Pu11a1CollectionCompile.ko.md)

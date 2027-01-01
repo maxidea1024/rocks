@@ -315,3 +315,4 @@
 - [24.203 PU10a2b kernel 단계 함수 설계](24-Revisions/24.203-Pu10a2bKernelStages.ko.md)
 - [24.204 PU10a2c 단계 형식 설계](24-Revisions/24.204-Pu10a2cStageFormat.ko.md)
 - [24.205 PU11 계획](24-Revisions/24.205-Pu11Plan.ko.md)
+- [24.206 PU11a1 컬렉션 컴파일 설계](24-Revisions/24.206-Pu11a1CollectionCompile.ko.md)
