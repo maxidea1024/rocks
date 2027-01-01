@@ -72,6 +72,8 @@
 - 조명이나 navigation 자료만 들고 Actor가 없는 셀은 견주지 않는다. 쿠킹이 그런 셀을 만들지만 굽기는 그 셀을 모른다.
 - Warning은 셀마다 내지 않고 레벨마다 한 줄에 수와 앞의 세 이름을 적는다. 쿠킹 설정 `failOnStaleHlod`(기본 거짓)를 켜면 Warning 대신 실패한다. 내보낼 판을 만들 때 쓴다.
 - 낡음은 레벨을 쿠킹할 때만 본다. 앞 쿠킹의 결과를 그대로 쓰는 레벨은 보지 않으므로 이 설정을 레벨의 쿠킹 키에 넣는다(5.5절). 넣지 않으면 Warning으로 한 번 쿠킹한 뒤 설정을 켜도 낡은 레벨이 그대로 나간다.
+- 경고와 `failOnStaleHlod`의 실패는 진단 `HlodOutOfDate` 하나다. 다른 레벨의 자료를 가리키는 것도 그렇다. `neverCook`으로 뺀 결과는 낡은 것이 아니므로 `NeverCookReferenced` 경고이고 실패하지 않는다.
+- 셀 행의 해시(`HashHlodSourceRows`)와 격자 정하기(`PlanHlodGrids`)는 `WorldStreamingEditor`의 순수 함수다. 굽기와 쿠킹이 같은 함수를 불러야 비교가 맞는다. 쿠킹은 Actor 표의 (소스 격자, 단계, 층)으로 격자를 다시 정해 본다.
 - 레벨에 `defaultHlodLayer`가 있는데 한 번도 굽지 않았으면 Info 한 줄이다. 작업 중인 레벨에서 흔한 일이라 경고로 두지 않는다.
 
 ## 5.5 쿠킹 키와 대상
