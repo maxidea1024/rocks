@@ -229,7 +229,6 @@ private:
     static void SetBuild(Build& build) noexcept {
         build.recomputeNormals = false;
         build.recomputeTangents = true;
-        build.generateLightmapUVs = false;
         build.buildScale = Vec3d::One();
     }
 
@@ -242,6 +241,8 @@ private:
         StaticMeshImportLod lod;
         lod.source = &write_.draft.mesh;
         SetBuild(lod.build);
+        // 스킨 메시의 빌드는 이 설정을 쓰지 않아, 적으면 쿠킹이 경고한다.
+        lod.build.generateLightmapUVs = false;
         StaticMeshImportSpec spec;
         spec.lods = {&lod, 1};
         spec.slots = slots_.View();
@@ -274,6 +275,9 @@ private:
         SkeletalMeshImportLod lod;
         lod.source = &write_.draft.mesh;
         SetBuild(lod.build);
+        // 기본값은 삼각형을 반으로 줄인다.
+        lod.reduction.percentTriangles = 1.0f;
+        lod.reduction.percentVertices = 1.0f;
         SkeletalMeshImportSpec spec;
         spec.lods = {&lod, 1};
         spec.bones = bones.View();
@@ -284,6 +288,7 @@ private:
     }
 
     Result<void> Finish(StaticMesh& mesh, Span<const ObjectHandle> materials) noexcept {
+        mesh.sourceLods[0].build.generateLightmapUVs = false;
         return FinishShared(mesh, materials);
     }
 

@@ -297,7 +297,7 @@ public abstract class TestsModule : ModuleRules
         ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "Physics", "WorldIntegration"],
         // The plant mesh tests cook meshes with the AI scene support (AiCookedSceneSupport.h).
         // The plant export tests write to a project in a memory file system and import a leaf mesh from a mesh source.
-        ["PlantGraphExport"] = ["Animation", "AssetTestFixtures", "Material", "Mesh", "MeshSource", "MeshTools", "NodeGraph", "ObjectSerialization", "PhysicsAssets"],
+        ["PlantGraphExport"] = ["Animation", "AssetCommandlets", "AssetCooker", "AssetNugget", "AssetTestFixtures", "Material", "Mesh", "MeshSource", "MeshTools", "NodeGraph", "ObjectSerialization", "PhysicsAssets", "ProductAssetHooks"],
         ["PlantGraphTools"] = ["Ai", "AssetTestFixtures", "ConfigTestFixtures", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "World"],
         // The foliage tool tests build on the display bench of the Foliage tests, which runs a game with cooked assets (Ai to Gameplay).
         ["FoliageTools"] = ["Ai", "AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "LevelAssets", "LevelAssetsEditor",

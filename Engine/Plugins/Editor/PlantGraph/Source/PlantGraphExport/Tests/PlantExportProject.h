@@ -10,6 +10,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
@@ -59,7 +60,9 @@ struct PlantTree {
 //   project.Read<SkeletalMesh>("/Game/Trees/Oak_Mesh", [](const SkeletalMesh& mesh) { ... });
 class PlantExportProject {
 public:
-    explicit PlantExportProject(const char* tag) noexcept;
+    // version은 에셋을 저장한 엔진이다.
+    explicit PlantExportProject(const char* tag,
+                                EngineVersion version = asset_test::TestEngineVersion) noexcept;
 
     PlantTree Tree() noexcept {
         return PlantTree(env, Id(BarkPath), Id(LeafPath));
@@ -126,6 +129,7 @@ public:
     bool ready = false;
 
 private:
+    EngineVersion version_;
     ObjectHandle Create(StringView path, TypeId type) noexcept;
     void AddLeaf() noexcept;
 

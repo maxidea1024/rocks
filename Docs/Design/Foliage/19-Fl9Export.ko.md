@@ -47,7 +47,7 @@
 | `parts`, `attachments` | 잎 메시와, 놓은 자리·따를 본·슬롯 대응(조립 메시만) |
 | `capsules` | 충돌 캡슐과 그 본 |
 
-**줄기.** 삼각형을 그대로 옮긴다. 법선은 `PlantTrunkVertex`의 것을 쓰고, tangent는 빌드가 UV 0에서 구한다. 그래서 LOD 0의 빌드 설정에서 `recomputeNormals`(끔), `recomputeTangents`(켬), `generateLightmapUVs`(끔), 빌드 배율(1)은 다시 내보낼 때도 늘 적는다. UV는 세 벌이다. 라이트맵 UV는 만들지 않는다. 가중치는 18.3절이고 0인 것은 적지 않는다. 줄기에 삼각형이 하나도 없으면 내보내지 않고 알린다.
+**줄기.** 삼각형을 그대로 옮긴다. 법선은 `PlantTrunkVertex`의 것을 쓰고, tangent는 빌드가 UV 0에서 구한다. 그래서 LOD 0의 빌드 설정에서 `recomputeNormals`(끔), `recomputeTangents`(켬), 빌드 배율(1)은 다시 내보낼 때도 늘 적는다. `generateLightmapUVs`(끔)는 정적 메시에만 적는다. 스킨 메시의 빌드는 이 설정을 쓰지 않아, 기본값이 아니면 쿠킹이 `UnsupportedSetting`으로 경고한다. 스킨 메시의 LOD 0은 축소 비율을 1로 적는다. 기본값(0.5)이면 쿠킹이 줄기의 삼각형을 반으로 줄인다. UV는 세 벌이다. 라이트맵 UV는 만들지 않는다. 가중치는 18.3절이고 0인 것은 적지 않는다. 줄기에 삼각형이 하나도 없으면 내보내지 않고 알린다.
 
 **본.** 본이 값에 없으면 `strength` 0으로 만든다(18.1절). 이름은 뿌리 본이 `Root`, 나머지가 `Branch<가지>_<그 가지에서 몇째 본>`이다. 가지의 번호는 `PlantBranch::number`다. 가지를 빼도 남은 가지의 번호와 이름이 그대로라 그 본에 단 소켓이 남는다. 정적 메시는 본을 만들지 않는다.
 

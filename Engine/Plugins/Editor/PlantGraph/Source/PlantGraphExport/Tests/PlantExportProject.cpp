@@ -78,13 +78,13 @@ void PlantTree::RemoveNode(Guid node) noexcept {
     }
 }
 
-PlantExportProject::PlantExportProject(const char* tag) noexcept
+PlantExportProject::PlantExportProject(const char* tag, EngineVersion version) noexcept
     : root(tag), engineRoot(env.allocator), layout(env.allocator),
       // 파일 시스템은 배치가 정한 폴더의 철자를 쓴다.
       isPlaced(engineRoot.TryAssign(root.Root()).IsOk() && engineRoot.TryAppend("/Engine").IsOk() &&
                layout.Initialize(root.Root(), engineRoot.View()).IsOk()),
       files(env.allocator, layout.Root()), hooks(env.allocator, env.types), clock(0),
-      items(env.allocator), missing_(env.allocator) {
+      items(env.allocator), version_(version), missing_(env.allocator) {
     ready = env.isReady && root.made && isPlaced && files.Ready() &&
             lock.Acquire(layout, 0).IsOk() && RegisterAnimationTypes(env.registration).IsOk() &&
             RegisterMaterialTypes(env.registration).IsOk() &&
@@ -110,8 +110,8 @@ void PlantExportProject::Reopen() noexcept {
     config.packages.types = &env.types;
     config.packages.files = &files;
     config.packages.hooks = &hooks;
-    config.packages.read.engineVersion = asset_test::TestEngineVersion;
-    config.packages.writeEngineVersion = asset_test::TestEngineVersion;
+    config.packages.read.engineVersion = version_;
+    config.packages.writeEngineVersion = version_;
     config.packages.registryContext = ContextId{RegistryNumber, ++openCount_};
     config.packages.registryOptions.names = &env.names;
     config.clock = &clock;
