@@ -125,10 +125,9 @@ Result<void> CollectFaults(Array<const NetStat*>& faults) noexcept {
     return Result<void>::Success();
 }
 
-uint32 IntervalWithin(uint32 intervalMs) noexcept {
-    return intervalMs == 0
-               ? 0
-               : math::Clamp(intervalMs, NetMetricsMinIntervalMs, NetMetricsMaxIntervalMs);
+uint32 IntervalWithin(uint32 intervalMs, bool keepsSamples) noexcept {
+    const uint32 most = keepsSamples ? NetMetricsMaxSampledIntervalMs : NetMetricsMaxIntervalMs;
+    return intervalMs == 0 ? 0 : math::Clamp(intervalMs, NetMetricsMinIntervalMs, most);
 }
 
 // 연결 하나가 지금까지 보내고 받은 것이다.
@@ -263,6 +262,7 @@ struct NetMetrics::Impl {
 
     uint32 intervalMs = 0;
     uint32 stopTimeoutMs = 0;
+    bool keepsSamples = false;
     uint64 beginNs = 0;
     uint64 sampledNs = 0;
     uint64 sequence = 0;
@@ -513,6 +513,7 @@ Result<void> NetMetrics::TryStart(NetEndpoint& endpoint, const NetMetricsDesc& d
 
     Impl& impl = *made.Value();
     impl.stopTimeoutMs = desc.settings.stopTimeoutMs;
+    impl.keepsSamples = desc.settings.keepsSamples && !desc.settings.filePath.IsEmpty();
     NetMetricsIdentity identity;
     identity.run = desc.run;
     identity.maxPlayers = desc.maxPlayers;
@@ -553,6 +554,7 @@ Result<void> NetMetrics::TryStart(NetEndpoint& endpoint, const NetMetricsDesc& d
 
     NetMetricsWriterDesc writer;
     writer.filePath = desc.settings.filePath;
+    writer.keepsSamples = impl.keepsSamples;
     writer.levelsPath = desc.settings.levelsPath;
     auto isShared = IsSameFile(writer.levelsPath, writer.filePath);
     if (!isShared) {
@@ -626,8 +628,12 @@ uint64 NetMetrics::BatchCount() const noexcept {
 }
 
 void NetMetrics::SetInterval(uint32 intervalMs) noexcept {
-    const uint32 wanted = IntervalWithin(intervalMs);
-    if (endpoint_ == nullptr || wanted == impl_->intervalMs) {
+    if (endpoint_ == nullptr) {
+        return;
+    }
+
+    const uint32 wanted = IntervalWithin(intervalMs, impl_->keepsSamples);
+    if (wanted == impl_->intervalMs) {
         return;
     }
 

@@ -17,6 +17,8 @@ class NetEndpoint;
 inline constexpr uint32 NetMetricsDefaultIntervalMs = 10'000;
 inline constexpr uint32 NetMetricsMinIntervalMs = 1'000;
 inline constexpr uint32 NetMetricsMaxIntervalMs = 60'000;
+// keepsSamples일 때의 상한이다. 줄이 길어진다.
+inline constexpr uint32 NetMetricsMaxSampledIntervalMs = 10'000;
 inline constexpr usize NetMetricsMaxPrefixBytes = 200;
 
 // 어디에 얼마마다 내보낼지다. 글은 빌린 것이다.
@@ -25,6 +27,9 @@ struct NetMetricsSettings {
     uint32 intervalMs = NetMetricsDefaultIntervalMs;
     // 묶음마다 JSON 한 줄을 붙이는 파일이다. 비면 로그에만 쓴다.
     StringView filePath{};
+    // 파일의 줄에 tick마다의 값을 그대로 싣는다("samples"). 로그와 statsd에는 가지 않는다. 여러
+    // 묶음의 분위 값을 정확히 구하는 도구가 켠다. 간격은 NetMetricsMaxSampledIntervalMs까지가 된다.
+    bool keepsSamples = false;
     // 월드의 레벨 명단을 두는 파일이다(net.levels.file, 7.58절). 간격이 0이어도 쓴다. 비면 쓰지
     // 않는다.
     StringView levelsPath{};

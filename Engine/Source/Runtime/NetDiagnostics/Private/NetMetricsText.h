@@ -20,6 +20,17 @@ ROCKS_NETDIAGNOSTICS_API Result<void> WriteNetMetricsLine(const NetMetricsIdenti
                                                           NetMetricsBatch& batch,
                                                           StringBuilderBase& line) noexcept;
 
+// 값 하나가 samples에서 차지하는 가장 흔한 길이다. 이만큼 자리를 잡아 둔다.
+inline constexpr usize NetMetricsSampleBytes = 10;
+
+// WriteNetMetricsLine의 줄 끝("}"와 줄바꿈)을 대신하는 글이다: ,"samples":{"tick_ms":[…],
+// "network_ms":[…]}}와 줄바꿈. 값은 tick의 차례대로이고 ms로 소수 넷째 자리까지다. 줄을 쓰면 배열이
+// 정렬되므로 먼저 부른다. 오류: text의 것.
+ROCKS_NETDIAGNOSTICS_API Result<void> WriteNetMetricsSamples(const NetMetricsBatch& batch,
+                                                             StringBuilderBase& text) noexcept;
+// 위의 글이 대신하는, 줄 끝의 byte 수다.
+inline constexpr usize NetMetricsLineEndBytes = 2;
+
 // statsd의 글을 datagram 크기로 나눠 받는다.
 class NetMetricsStatsdSink {
 public:

@@ -895,8 +895,9 @@ TEST(NetMetrics_SettingsAreGuarded) {
     CHECK(NetMetricsSetting().intervalMs == NetMetricsDefaultIntervalMs);
     CHECK(NetMetricsSetting().filePath.IsEmpty() && NetMetricsSetting().statsd.IsEmpty());
     CHECK(NetMetricsSetting().stopTimeoutMs == NetMetricsWriter::DefaultStopMs);
-    for (const StringView line : {"net.metrics.file x", "net.metrics.statsd x", "net.levels.file x",
-                                  "net.metrics.prefix x", "net.metrics.interval_ms 0"}) {
+    for (const StringView line :
+         {"net.metrics.file x", "net.metrics.statsd x", "net.levels.file x", "net.metrics.prefix x",
+          "net.metrics.interval_ms 0", "net.metrics.samples true"}) {
         (void)settings.ExecuteConsoleLine(line, {});
     }
 
@@ -904,6 +905,11 @@ TEST(NetMetrics_SettingsAreGuarded) {
     CHECK(NetMetricsSetting().intervalMs == 0);
     CHECK(NetMetricsSetting().filePath.IsEmpty() && NetMetricsSetting().statsd.IsEmpty());
     CHECK(NetMetricsSetting().prefix.IsEmpty() && NetMetricsSetting().levelsPath.IsEmpty());
+    CHECK(!NetMetricsSetting().keepsSamples);
+    REQUIRE(
+        settings.AddAssignment(config::ConfigLayer::Session, "--set", "net.metrics.samples", "true"));
+    REQUIRE(settings.Sync());
+    CHECK(NetMetricsSetting().keepsSamples);
     // 명령줄이 주는 꼴이다. 경로는 따옴표 없이 온다.
     // 뒤에 넣은 것이 앞의 --set=을 이긴다.
     REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "--set", "net.metrics.file",

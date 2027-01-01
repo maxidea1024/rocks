@@ -5,6 +5,7 @@
 #include "NetMetricsLog.h"
 #include "NetMetricsText.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
@@ -29,6 +30,9 @@ constexpr double SummarySeconds = 60.0;
 // 요약 하나는 다 차기 직전에 가장 긴 묶음이 더해질 때 가장 길다. 뒤의 수는 간격을 넘겨 만든 묶음의
 // 여유다.
 constexpr double SummaryMostSeconds = (SummarySeconds + NetMetricsMaxIntervalMs * 1e-3) * 1.25;
+
+// 간격을 넘겨 만든 묶음의 여유다. NetMetrics가 tick의 자리를 잡는 비와 같다.
+constexpr double SampleRoom = 1.25;
 
 } // namespace
 
@@ -144,6 +148,10 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     }
 
     void Write(NetMetricsBatch& batch) noexcept {
+        // 줄을 쓰면 값이 정렬되어 tick의 차례를 잃는다.
+        samples.Clear();
+        const bool hasSamples =
+            keepsSamples && static_cast<bool>(WriteNetMetricsSamples(batch, samples));
         FixedStringBuilder line{Span<char>(lineStorage)};
         if (auto written = WriteNetMetricsLine(identity, batch, line); !written) {
             if (MayLog()) {
@@ -176,7 +184,11 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
 
         // 막힐 수 있는 것을 맨 뒤에 둔다.
         if (!filePath.IsEmpty()) {
-            WriteFile(line.View());
+            const StringView text = line.View();
+            WriteFile(hasSamples
+                          ? StringView(text.Data(), text.ByteCount() - NetMetricsLineEndBytes)
+                          : text,
+                      hasSamples ? samples.View() : StringView());
         }
     }
 
@@ -219,7 +231,8 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
                !file.ReadExact(&last, 1).status || last != '\n';
     }
 
-    void WriteFile(StringView line) noexcept {
+    // line과 tail이 한 줄이다.
+    void WriteFile(StringView line, StringView tail) noexcept {
         if (!isEndKnown) {
             isLineBroken = EndsInsideLine();
             isEndKnown = true;
@@ -234,11 +247,17 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
                 isLineBroken = !status;
             }
 
-            if (status) {
-                const platform::FileTransfer written = file.WriteAll(line.Data(), line.ByteCount());
-                status = written.status;
-                isLineBroken = !status && written.bytes != 0;
+            usize writtenBytes = 0;
+            for (const StringView part : {line, tail}) {
+                if (status && !part.IsEmpty()) {
+                    const platform::FileTransfer written =
+                        file.WriteAll(part.Data(), part.ByteCount());
+                    status = written.status;
+                    writtenBytes += written.bytes;
+                }
             }
+
+            isLineBroken = isLineBroken || (!status && writtenBytes != 0);
 
             const platform::FileStatus closed = file.Close();
             status = status ? closed : status;
@@ -282,6 +301,8 @@ struct NetMetricsWriter::State final : private NetMetricsStatsdSink {
     NetStatBlock unusedStats;
     NetMetricsSummary summary;
     char lineStorage[NetMetricsMaxLineBytes];
+    bool keepsSamples = false;
+    StringBuilder<> samples{NetAllocator()};
     bool isEndKnown = false;
     bool isLineBroken = false;
     bool isFailureTold = false;
@@ -358,6 +379,14 @@ Result<void> NetMetricsWriter::TryStart(const NetMetricsWriterDesc& desc,
         ready = state.summary.TryReserve(
             static_cast<usize>(SummaryMostSeconds * state.identity.tickRate),
             state.identity.faults.Size());
+    }
+
+    state.keepsSamples = desc.keepsSamples;
+    if (ready && desc.keepsSamples) {
+        // tick마다 값이 둘이다.
+        ready = state.samples.TryReserve(static_cast<usize>(NetMetricsMaxSampledIntervalMs * 1e-3 *
+                                                            SampleRoom * state.identity.tickRate) *
+                                         2 * NetMetricsSampleBytes);
     }
 
     if (!ready) {

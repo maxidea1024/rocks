@@ -34,6 +34,12 @@ constinit CVar<String> MetricsFileVar =
         .Help("File that gets one line of JSON for every batch of server metrics. Empty writes "
               "them to the log only. Read when the server starts.")
         .ConsoleReadOnly();
+constinit CVar<bool> MetricsSamplesVar =
+    cvar::Var("net.metrics.samples", false)
+        .Help("Adds the times of every tick to the lines of net.metrics.file, for tools that "
+              "combine batches. Batches are then at most 10 seconds long. Read when the server "
+              "starts.")
+        .ConsoleReadOnly();
 constinit CVar<String> LevelsFileVar =
     cvar::Var("net.levels.file", "")
         .Help("File that always holds the current list of replicated levels as JSON. Bots read "
@@ -321,6 +327,7 @@ NetMetricsSettings NetMetricsSetting() noexcept {
     using namespace net_diagnostics_detail;
     return {.intervalMs = static_cast<uint32>(MetricsIntervalVar.Get()),
             .filePath = MetricsFileVar.Get(),
+            .keepsSamples = MetricsSamplesVar.Get(),
             .levelsPath = LevelsFileVar.Get(),
             .statsd = MetricsStatsdVar.Get(),
             .prefix = MetricsPrefixVar.Get(),
@@ -330,9 +337,9 @@ NetMetricsSettings NetMetricsSetting() noexcept {
 Result<void> RegisterNetDiagnosticsSettings(config::ConfigContext& context) noexcept {
     using namespace net_diagnostics_detail;
     return context.Register(
-        CaptureDirectoryVar, MaxDumpsVar, MetricsIntervalVar, MetricsFileVar, LevelsFileVar,
-        MetricsStatsdVar, MetricsPrefixVar, MetricsStopTimeoutVar, ConnectionsCommand,
-        ConnectionCommand, StatsCommand, ResetStatsCommand, SimulationCommand,
+        CaptureDirectoryVar, MaxDumpsVar, MetricsIntervalVar, MetricsFileVar, MetricsSamplesVar,
+        LevelsFileVar, MetricsStatsdVar, MetricsPrefixVar, MetricsStopTimeoutVar,
+        ConnectionsCommand, ConnectionCommand, StatsCommand, ResetStatsCommand, SimulationCommand,
         ConnectionSimulationCommand, FreezeCommand, CaptureCommand, RebindCommand, FailPathCommand);
 }
 
