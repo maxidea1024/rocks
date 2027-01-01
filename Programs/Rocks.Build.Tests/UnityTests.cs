@@ -259,9 +259,9 @@ internal static class UnityTests
 
         // 도구 빌드 ID manifest는 유니티 켬·끔에서 같다(compile 부분이 논리 명령이고 link의 object가 원본 소스 키 목록이다).
         NativeBuildRequest versioned = unity with { EngineVersion = new EngineVersion(1, 2, 3) };
-        string unityManifest = BuildInfoGenerator.Manifest(versioned, ActionGraph.Create(versioned), "UnityApp", new string('0', 64), new FileDigests());
+        string unityManifest = BuildInfoGenerator.Manifest(versioned, ActionGraph.Create(versioned), "UnityApp", new string('0', 64), new FileDigests()).ToString();
         NativeBuildRequest versionedStandalone = versioned with { Unity = false };
-        string plainManifest = BuildInfoGenerator.Manifest(versionedStandalone, ActionGraph.Create(versionedStandalone), "UnityApp", new string('0', 64), new FileDigests());
+        string plainManifest = BuildInfoGenerator.Manifest(versionedStandalone, ActionGraph.Create(versionedStandalone), "UnityApp", new string('0', 64), new FileDigests()).ToString();
         Check(unityManifest == plainManifest && unityManifest.Contains("arg: obj:src:src/member0.cpp\n", StringComparison.Ordinal) &&
             !unityManifest.Contains(".Unity.", StringComparison.Ordinal) && !unityManifest.Contains("-MF", StringComparison.Ordinal),
             "the tool build ID manifest must not depend on the unity mode:\n" + unityManifest + "\n---\n" + plainManifest);

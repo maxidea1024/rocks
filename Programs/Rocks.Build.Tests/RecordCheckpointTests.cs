@@ -125,8 +125,13 @@ internal static class RecordCheckpointTests
             told.Release();
         });
         int turns = 0;
+        var lateWaits = new List<CancellationToken>();
         Task running = checkpoints.RunAsync(new CheckpointSchedule(token => turns++ == 0 ? Task.CompletedTask : Task.Delay(Timeout.Infinite, token),
-            () => taken.Release(), late.WaitAsync), stop.Token);
+            () => taken.Release(), token =>
+            {
+                lateWaits.Add(token);
+                return late.WaitAsync(token);
+            }), stop.Token);
         for (int count = 1; count <= 2; count++)
         {
             late.Release();
@@ -137,9 +142,10 @@ internal static class RecordCheckpointTests
 
         release.Set();
         await taken.WaitAsync();
-        // 끝난 확인은 더 알리지 않는다. 기다리던 것이 취소됐으므로 새 때를 아무도 받지 않는다.
-        late.Release();
-        Check(notices.Count == 3 && notices[2].StartsWith("Build records: saved 1 action record(s)", StringComparison.Ordinal) && late.CurrentCount == 1,
+        // 끝난 확인은 더 알리지 않는다: 알림 둘 뒤의 셋째 기다림이 취소됐고 새로 기다리지 않는다. 신호를 하나 더 주고 남은 수를 세면 안 된다.
+        // SemaphoreSlim은 취소된 대기자를 나중에 빼므로 그 대기자가 신호를 가져갈 때가 있다.
+        Check(notices.Count == 3 && notices[2].StartsWith("Build records: saved 1 action record(s)", StringComparison.Ordinal) && lateWaits.Count == 3 &&
+            lateWaits[2].IsCancellationRequested,
             "a finished check is reported once and is no longer late: " + string.Join(" | ", notices));
         // 낮춘 스레드는 CPU가 꽉 찬 PC에서 컴파일러에 밀려 끝나지 않는다(2026-12-31, 25분 동안 CPU 2초).
         Check(priority == ThreadPriority.Normal, $"a check runs at normal priority: {priority}");
