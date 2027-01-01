@@ -47,9 +47,10 @@ bool MayDisplace(const StaticMesh& mesh) noexcept;
 //
 // 오류(진단은 context.failure, related는 텍스처의 패키지): 의존을 열 수 없음 MissingDependency,
 // 원본이 없거나 2D가 아닌 텍스처 InvalidSource, 유한하지 않은 값 InvalidSetting, 할당 실패.
-Result<void> CollectMeshDisplacement(CookContext& context, ObjectHandle mesh,
-                                     const VirtualGeometrySettings& settings,
-                                     Array<MeshDisplacementSource>& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void>
+CollectMeshDisplacement(CookContext& context, ObjectHandle mesh,
+                        const VirtualGeometrySettings& settings,
+                        Array<MeshDisplacementSource>& out) noexcept;
 
 // 결과를 바꾸는 값을 키에 적는다. sources가 비었으면 아무것도 적지 않는다.
 void WriteMeshDisplacementKey(NuggetKeyWriter& writer, Span<const MeshDisplacementSource> sources,

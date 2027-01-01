@@ -326,7 +326,7 @@ internal sealed class Options
     {
         Options result = new();
         HashSet<string> allowed = new(StringComparer.Ordinal) { "root", "json", "seed", "native-executable",
-            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "host-module", "engine", "work", "rules" };
+            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "output", "host-module", "engine", "work", "rules" };
         for (int index = 0; index < arguments.Length; ++index)
         {
             string argument = arguments[index];
