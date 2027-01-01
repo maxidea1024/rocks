@@ -354,6 +354,19 @@ TEST(OutlinerModel_HidesUnlistedActors) {
     REQUIRE(LevelSelection::Collect(world, {}, LevelSelectionKind::All, {}, out));
     REQUIRE(out.Size() == 1);
     CHECK(out[0] == shown);
+
+    // Actor 하나만 뺐다 다시 넣는다(Actor::SetListedInOutliner).
+    const auto list = [&](bool listed) noexcept {
+        return world.With<Actor>(
+            shown, [listed](Actor& actor) noexcept { actor.SetListedInOutliner(listed); });
+    };
+    const uint64 revision = world.OutlinerListRevision();
+    REQUIRE(list(false));
+    CHECK(world.OutlinerListRevision() == revision + 1);
+    REQUIRE(list(false) && model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(world.OutlinerListRevision() == revision + 1 && model.RootCount() == 0);
+    REQUIRE(list(true) && model.Rebuild(world, fixture.Level(), OutlinerTestLevelName));
+    CHECK(world.OutlinerListRevision() == revision + 2 && model.RootCount() == 1);
 }
 
 // 자식 고르기는 Actor가 정한 부모를 따른다. 그 부모가 다른 레벨이면 뿌리다.

@@ -108,9 +108,11 @@ struct AssetThumbnailExtension {
     // 참이면 대상과, 닿은 에셋 가운데 대상과 같은 타입인 것의 Soft 의존도 키에 넣는다(늦게
     // 로드하는 메시 필드를 담은 Prefab).
     bool followsSoftDependencies = false;
+    // 참이면 그림에 에셋 이름이 있다(글꼴). 이름도 키에 넣어, 이름을 바꾸면 새로 만든다.
+    bool showsName = false;
     // 참이면 그림은 찍어 둔 한 장이다(레벨 — 52.4절 16). 에셋 내용이 바뀌어도 그대로 두고,
-    // AssetThumbnailService::Refresh를 부를 때만 새로 만든다. findSubject·followsSoftDependencies는
-    // 쓰지 않는다.
+    // AssetThumbnailService::Refresh를 부를 때만 새로 만든다. findSubject·followsSoftDependencies·
+    // showsName은 쓰지 않는다.
     bool isSnapshot = false;
     uint32 version = 1;
     ModuleLease lease{};

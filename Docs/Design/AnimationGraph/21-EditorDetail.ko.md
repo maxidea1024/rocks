@@ -90,6 +90,8 @@ UE의 기본 배치(`AnimationBlueprintEditorMode.cpp`, v1.6)와 같은 자리, 
 - **맞추는 때를 창이 정한다.** `AppliedEditsHold`에는 편집마다 맞추는 것(`SetLive(true)`)과 `Apply`밖에 없다. `EditorFramework`에 둘을 더한다: 지금 상태로 한 번 맞추는 `UpdatePreview`와, 미리 보기는 건드리지 않고 적용만 하는 `Apply(ApplyPreview::Keep)`. 이 창은 `SetLive(false)`로 두고 검사가 끝난 뒤 맞출 것이 있을 때만 `UpdatePreview`를 부른다. 거짓이면(앞에 쓴 것이 아직 나오는 중) 다음 프레임에 다시 부른다. 그 사이에 문서가 바뀌었으면 검사부터 다시 한다.
 - **이 그래프가 부르는 그래프**가 적용되면 다시 컴파일한다. 적용하거나 저장한 때는 `AppliedAssetReader::StampApplied`를 프레임마다 견주어 안다(머티리얼 창이 부르는 함수를 보는 방법과 같다). 부르는 그래프를 다른 창에서 고치는 중이면 그 그래프의 적용한 서명을 쓴다. UE도 부르는 그래프를 컴파일해야 바깥에 보인다.
 - 컴파일은 게임 스레드에서 한다. 노드 2,000개짜리 그래프에서 10 ms를 넘으면 자동 검사를 작업 스레드로 옮긴다. AG9b에서 재고 결과를 이 절에 적는다. 그때 게임 스레드에서 문서, 파라미터, 서명, 에셋 정보의 사본을 뜨고 `CompileAnimationGraph`만 옮긴다. `CompileAnimationGraphAsset`은 registry의 소유 스레드에서만 부를 수 있다.
+  - `Programs/AnimationGraphBench`로 잰다. 노드 100·500·2,000개인 문서 둘의 `CompileAnimationGraph`(소스 맵 포함)다. 하나는 주 그래프에 섞기가 나무 모양으로 있고, 하나는 상태 기계 하나에 상태마다 자세 그래프와 나가는 전이 둘이 있다. 진단이 하나라도 있으면 실패로 끝난다.
+  - 에셋 정보와 불린 그래프의 서명을 읽는 시간은 들지 않는다. 앱 안에서 재는 것(24.1절의 AG9b5)이 그것까지 본다.
 - 창이 없는 Save All은 21.2절의 hook이 맡는다. 오류가 있어도 멈추지 않고 로그에 남긴다.
 
 **적용한 서명(AG9a).** 서명은 불린 그래프의 문서에서 읽는다(19.3절). 그 문서가 바로 다른 창에서 고치는 객체이므로, 그대로 두면 창의 검사는 고치는 중인 서명을 보고 쿠킹은 적용한 서명을 본다. `CompileAnimationGraphAsset`과 `UpdateAnimationGraphProgram`에 갈음할 서명의 목록을 더한다.

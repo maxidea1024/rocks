@@ -275,6 +275,11 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
 
     desc.endpoint.stats.role = NetStatRole::Server;
     desc.endpoint.socket.memoryNetwork = host.memoryNetwork;
+    if (host.memoryNetwork != nullptr) {
+        // 가상 시각으로 도는 망이다. 읽는 스레드가 따로 돌면 결과가 달라진다.
+        desc.endpoint.receiveMode = NetReceiveMode::Inline;
+    }
+
     desc.endpoint.socket.port = host.port >= 0                ? static_cast<uint16>(host.port)
                                 : shared_.settings != nullptr ? NetServerPortSetting()
                                                               : NetDefaultGamePort;
@@ -393,7 +398,7 @@ void NetServerHost::StartPlayers(GameInstance& game) noexcept {
             continue;
         }
 
-        if (entry.start.IsLate(session_.Endpoint().NowNs(), timeoutMs)) {
+        if (entry.start.IsLate(session_.Endpoint().Watched(), timeoutMs)) {
             StringBuilder<256> text(NetAllocator());
             (void)entry.start.DescribeWait(*replication_, entry.link, text);
             Log::Warning(LogNetGame,
@@ -734,7 +739,9 @@ void NetServerHost::Replicate() noexcept {
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire(),
-                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_},
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1),
+                           .tickMs = tickMs_,
+                           .watched = session_.Endpoint().Watched()},
                           &session_.Endpoint().Jobs());
     for (const Entry& entry : players_) {
         if (entry.link != 0) {
@@ -1162,7 +1169,7 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     for (Entry& known : players_) {
         if (known.player.Handle() == handle) {
             SyncPlayer(known);
-            known.start.Begin(session_.Endpoint().NowNs(),
+            known.start.Begin(session_.Endpoint().NowNs(), session_.Endpoint().Watched(),
                               player.Connection().Stats().Total(StatPacketSentBytes));
         }
     }

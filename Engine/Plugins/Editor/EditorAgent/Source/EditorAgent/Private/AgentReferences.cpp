@@ -29,7 +29,7 @@ ObjectHandle AgentReferences::ObjectOf(StringView text) const noexcept {
         }
     }
 
-    return ids_.HandleOf(ParseAgentId(text));
+    return ids_.ObjectOf(ParseAgentId(text), world_);
 }
 
 Result<void> AgentReferences::Resolve(StringView text, TypeId, TextReferenceKind kind,

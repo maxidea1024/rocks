@@ -8,6 +8,7 @@
 #include <Crypto/Mac.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetBase/NetWatchedTime.h>
 #include <NetTransport/NetHandshakeLimits.h>
 #include <NetTransport/NetPrefixLimiter.h>
 #include <NetTransport/NetProtocol.h>
@@ -22,13 +23,17 @@ struct NetHalfOpen {
     uint8 ephemeral[crypto::ChannelKeyBytes] = {};
     uint8 welcome[NetWelcomeBytes] = {};
     crypto::ChannelSession session; // 연결로 오르면 비어 있다
+    // Welcome을 보낸 유일한 주소다. 세션을 아는 상대는 여기서 받은 것이므로, 연결은 이 주소로 연다.
+    NetAddress address;
     uint32 localIndex = 0;
-    uint64 startNs = 0;
+    uint64 startNs = 0;       // 통계의 것이다
+    NetWatchedTime startedAt; // 시한은 이것으로 잰다
     bool completed = false;
 };
 
 // 서버 쪽 handshake와 방어다(Docs/Design/GameNetworking 3.3·3.12절). 소켓을 모른다: datagram을 받아
-// 보낼 응답을 만든다. 할당은 받아들인 handshake마다 한 번이다.
+// 보낼 응답을 만든다. 할당은 받아들인 handshake마다 한 번이다. 끝나지 않은 것의 시한은 watched로,
+// 한도와 쿠키 비밀의 교체는 nowNs로 잰다.
 class ROCKS_NETTRANSPORT_API NetHandshakeServer {
 public:
     // 응답 하나의 최대 크기다. 모든 응답은 Hello보다 작다(증폭 방지).
@@ -48,13 +53,15 @@ public:
     // 쓰이지 않는 번호를 하나 만든다(실패하면 0).
     template <class MakeIndex>
     usize HandleHello(Span<const uint8> hello, const NetAddress& address, uint64 nowNs,
-                      NetStatBlock& stats, Span<uint8> reply, MakeIndex&& makeIndex) noexcept {
+                      NetWatchedTime watched, NetStatBlock& stats, Span<uint8> reply,
+                      MakeIndex&& makeIndex) noexcept {
         NetHalfOpen* accepted = nullptr;
         const usize early = Screen(hello, address, nowNs, stats, reply, accepted);
         if (accepted == nullptr) {
             return early;
         }
 
+        accepted->startedAt = watched;
         return Accept(*accepted, hello, makeIndex(), stats, reply);
     }
 
@@ -69,7 +76,7 @@ public:
     void MarkCompleted(NetHalfOpen& entry) noexcept;
 
     // 시한이 지난 것을 지우고 쿠키 비밀을 교체한다. 자주 불러도 된다.
-    void Update(uint64 nowNs) noexcept;
+    void Update(uint64 nowNs, NetWatchedTime watched) noexcept;
 
     uint32 PendingCount() const noexcept {
         return pendingCount_;

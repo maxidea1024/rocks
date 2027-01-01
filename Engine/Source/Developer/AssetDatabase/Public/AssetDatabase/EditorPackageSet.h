@@ -308,6 +308,9 @@ struct EditorPackageInfo {
     PackageFingerprint fingerprint{};
     // 더 새 타입·커스텀 버전·섹션, 다른 스키마·더 새 버전 ImportRecord로 읽기 전용이다.
     bool readOnly = false;
+    // 위의 까닭으로 처음부터 읽기 전용으로 열렸다. MarkReadOnly가 켠 것은 들지 않는다
+    // (ClearReadOnly가 가른다).
+    bool openedReadOnly = false;
     // 편집 정책으로 저장하지 않는 패키지다(MarkWriteProtected — 쓸 수 없는 콘텐츠 `/Engine`,
     // Docs/Design/MaterialEditor 5.7절 ME1b4). readOnly와 달리 내용은 파일과 같아 복제·굽기·
     // reimport·참조는 그대로 되고 저장만 거부된다(자동 저장 사본도 건너뛴다).
@@ -332,6 +335,16 @@ struct EditorPackageInfo {
     uint64 openGeneration = 0;
     bool dirty = false;
     bool unsaved = false;
+    // 되돌린 재임포트의 출력이다(Docs/Design/AssetSystem 7.1절 32의 3.2 — WithdrawUnsaved가 켠다).
+    // 아무도 쓰지 않으면 저장할 것이 아니다. 이때 dirty는 SyncReferences가 정한다: 고쳤거나,
+    // 저장된 파일이 가리키거나, 저장될 수 있는 다른 열린 패키지가 강하게 가리키면 참이다. 파일이
+    // 없는 패키지에만 있다.
+    bool withdrawn = false;
+    // 빠진 뒤 고쳤다. MarkDirty와 SetDirty가 정한다.
+    bool withdrawnEdited = false;
+    // 아직 파일이 없는 이 패키지를 가리키는 다른 패키지가 저장됐다. 이 패키지의 파일이 생길 때까지
+    // 켜져 있다.
+    bool usedByFile = false;
     // 파일이 사라졌다고 표시했다(MarkMissing — 19.6절): 늘 dirty이고 다음 저장이 같은 파일 이름으로
     // 새로 쓴다(대상이 다시 생겼으면 ExternalModification). 저장이 성공하면 꺼진다.
     bool missing = false;
@@ -511,6 +524,23 @@ public:
     //   (void)set.SetDirty(heroId, false);
     Result<void> SetDirty(AssetId id, bool dirty) noexcept;
 
+    // 파일이 아직 없는 새 패키지를 "빠짐"으로 둔다(Docs/Design/AssetSystem 7.1절 32의 3.2 — 만든
+    // 재임포트를 되돌린 출력). 열린 채 두고, 쓰이지 않으면 저장 물음과 자동 저장이 건너뛴다. 쓰이는
+    // 지는 다음 SyncReferences가 정하고 그때까지 dirty는 참이다. edited는 이미 사용자가 고친
+    // 것인지다(참이면 쓰이지 않아도 저장할 것이다). 세대를 올린다. 오류: 열리지 않음 NotFound,
+    // 파일이 있는 패키지 InvalidArgument(그대로 둔다).
+    //
+    // 사용 예(되돌릴 때와 다시 할 때):
+    //   (void)set.WithdrawUnsaved(pageId);
+    //   (void)set.SyncReferences(); // 아무도 쓰지 않으면 dirty가 꺼진다
+    //   ...
+    //   (void)set.RestoreUnsaved(pageId);
+    Result<void> WithdrawUnsaved(AssetId id, bool edited = false) noexcept;
+
+    // 빠진 패키지를 보통의 새 패키지로 되돌린다(늘 dirty). 빠지지 않은 새 패키지에 불러도 된다.
+    // 세대를 올린다. 오류: WithdrawUnsaved와 같다.
+    Result<void> RestoreUnsaved(AssetId id) noexcept;
+
     // 열린 패키지 파일을 디스크와 대조한다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절 —
     // 셸이 창 활성화·저장 앞에 부른다). 헤더 + 섹션 테이블 지문만 읽고 저장의 외부 변경 판정과 같은
     // 비교를 쓴다. 새 패키지는 NotSaved(디스크를 보지 않는다), 파일이 없으면 Missing, 지문이 같으면
@@ -536,6 +566,16 @@ public:
     // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
     // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
     Result<void> MarkReadOnly(AssetId id) noexcept;
+    // MarkReadOnly가 켠 읽기 전용을 푼다. 사용자가 파일과 다른 지금 내용을 저장하기로 분명히 골랐을
+    // 때만 부른다(Docs/Design/BuildTargets 3.15절 BD65). dirty는 바꾸지 않는다. 읽기 전용이
+    // 아니면 할 일이 없다. 오류: 열리지 않음 NotFound, 파일이 더 새 형식이라 처음부터 읽기 전용인
+    // 패키지 Unsupported(풀 수 없다).
+    //
+    // 사용 예:
+    //   if (accepted && set.ClearReadOnly(levelId)) {
+    //       (void)set.MarkDirty(levelId);
+    //   }
+    Result<void> ClearReadOnly(AssetId id) noexcept;
     // 열린 패키지를 쓰기 보호한다(저장이 PermissionDenied로 거부한다 — 진단 코드 None, 자동 저장
     // 사본도 건너뛴다). 편집기가 고쳐 저장하면 안 되는 콘텐츠(`/Engine`)를 열 때 쓴다(Docs/Design/
     // MaterialEditor 5.7절 ME1b4 — 셸 에셋 창·레벨). MarkReadOnly와 달리 복제·굽기·참조는 막지
@@ -950,6 +990,10 @@ public:
     // 오류) 관찰자는 그 호출 사이의 편집만 쌓는다(키 상한 observerMaxKeys) — 편집만 오래 하는
     // host는 직접 불러도 된다. 오류: Initialize 전 InvalidArgument, TakeChanges의 오류, 할당
     // 실패(꺼낸 묶음을 쥔 채 다음 호출이 다시 적용한다 — 잃지 않는다).
+    //
+    // 끝에 빠진 패키지(EditorPackageInfo::withdrawn)의 dirty를 다시 정한다. 저장할 것을 모으는
+    // 쪽은 dirty를 읽기 전에 부른다. 실패하면 빠진 패키지는 모두 dirty다(확인하지 못한 것을 버리지
+    // 않는다).
     Result<void> SyncReferences() noexcept;
 
     // 다른 열린 패키지에서 id 패키지의 객체로 들어오는 강한 참조 다중도 합이다(SyncReferences
@@ -1362,6 +1406,13 @@ private:
     Array<RootRef<Object>> roots_;
     // Package handle → id 테이블이다(FindByPackage — open_과 함께 넣고 뺀다).
     HashMap<ObjectHandle, AssetId> packageIds_;
+    // 관찰자의 참조 변화를 간선 테이블에 적용한다(SyncReferences의 앞부분).
+    Result<void> ApplyReferenceChanges() noexcept;
+    // 빠진 패키지의 dirty를 다시 정한다. known이 거짓이면(간선을 모른다) 모두 dirty다.
+    void SettleWithdrawn(bool known) noexcept;
+    // package가 가리키는, 아직 파일이 없는 패키지의 usedByFile을 켠다(저장이 부른다).
+    void KeepReferencedUnsaved(ObjectHandle package) noexcept;
+
     // 엔진 쓰기 구간의 잠금과 깊이다(BeginEngineWrite).
     AssetDatabaseLock engineLock_;
     uint32 engineWriteDepth_ = 0;

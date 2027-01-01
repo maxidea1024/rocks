@@ -1,5 +1,7 @@
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
+#include <RenderBase/Tests/LogErrorCapture.h>
 #include <RenderBase/Tests/RecordingDevice.h>
 
 #include <AssetRuntime/AssetManager.h>
@@ -120,8 +122,8 @@ struct MeshRig {
     MeshRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), lodBytes(allocator), fineField(allocator),
-          coarseField(allocator), io(allocator), worker(allocator), streamed(allocator),
-          device(allocator), lane(allocator, device) {
+          coarseField(allocator), preparer(allocator), io(allocator), worker(allocator),
+          streamed(allocator), device(allocator), lane(allocator, device) {
         ready = RegisterMeshTypes(modules).IsOk() && names.Initialize().IsOk();
         RegistryOptions options;
         options.names = &names;
@@ -402,14 +404,16 @@ struct MeshRig {
 
     // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다(매니페스트는 AssetId 오름차순 —
     // AddMesh를 id 오름차순으로 부른다).
-    bool Start() noexcept {
+    // refreshable이면 준비자가 있는 원천 모드다.
+    bool Start(bool refreshable = false) noexcept {
         FillManifestHeader(manifest);
         if (!ValidateCookedManifest(manifest, allocator)) {
             return false;
         }
 
         for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
+            if (!io.Add(paths[index].View(), files[index].View()) ||
+                !preparer.Save(manifest.entries[index])) {
                 return false;
             }
         }
@@ -425,6 +429,7 @@ struct MeshRig {
         config.loader.worker = &worker;
         config.registryContext = ContextId{ManagerContextHigh, 1};
         config.registryOptions.names = &names;
+        config.preparer = refreshable ? &preparer : nullptr;
         config.streamedIo = &streamed;
         auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
         if (!made) {
@@ -552,6 +557,7 @@ struct MeshRig {
     Array<uint8> fineField;
     Array<uint8> coarseField;
     StringView root = "cooked";
+    SavedEntriesPreparer preparer;
     TestPackageIo io;
     TestLoaderWorker worker;
     GateStreamedIo streamed;
@@ -639,6 +645,31 @@ TEST(WorldIntegration_MeshRenderCacheFailures) {
     REQUIRE(rig.lane.DrainRetires());
     CHECK(rig.lane.Handles().Count() == 0);
     REQUIRE(cache.Release(StaticKey(FixedId(MeshB))));
+}
+
+// 준비가 실패하면 원인은 이미 남아 있으므로 캐시는 Warning을 남기지 않는다. 읽기가 실패하면 캐시가
+// 알린다. 상태는 둘 다 Failed다(AssetSystem 22.11절).
+TEST(WorldIntegration_MeshRenderCacheDoesNotRepeatReportedFailures) {
+    for (const bool isPrepareFailure : {false, true}) {
+        texture_cache_test::LogErrorCapture logs("WorldIntegration.Meshes");
+        REQUIRE(logs.started);
+        MeshRig rig;
+        REQUIRE(rig.ready && rig.AddMesh({MeshA}) && rig.Start(true));
+        if (isPrepareFailure) {
+            rig.preparer.broken = FixedId(MeshA);
+        } else {
+            TestPackageIo::File* file = rig.io.FindFile(rig.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        REQUIRE(rig.cache->Acquire(StaticKey(FixedId(MeshA))));
+        REQUIRE(rig.Settle());
+        (void)rig.cache->Update();
+        CHECK(rig.InfoOf(MeshA).state == MeshRenderState::Failed);
+        CHECK(logs.Errors() == 0 && logs.Warnings() == (isPrepareFailure ? 0u : 1u));
+        REQUIRE(rig.cache->Release(StaticKey(FixedId(MeshA))));
+    }
 }
 
 // LOD가 하나도 없는 빈 메시(MeshAnimationAssets 5.5.2절 5)는 정적·skinned 모두 Empty다: 오류도

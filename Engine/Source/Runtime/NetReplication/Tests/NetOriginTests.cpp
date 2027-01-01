@@ -564,7 +564,13 @@ TEST(NetOrigin_WaitsForThePrefab) {
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
     CHECK((logs.warnings == 0 && client.stats.Value(StatReplAssetWaiting) == 0));
     CHECK(!waits(lateId)); // 에셋은 다 읽었다
-    now += 5'000'000'000;
+    for (uint32 step = 0; step < 24; ++step) {
+        now += 200'000'000;
+        CHECK(client.replication.ApplyPending(client.context, now) == 1);
+    }
+
+    CHECK(logs.warnings == 0);
+    now += 200'000'000;
     CHECK(client.replication.ApplyPending(client.context, now) == 1);
     CHECK((logs.warnings == 1 && logs.errors == 0));
     client.host.spawnError = ErrorCode::None;

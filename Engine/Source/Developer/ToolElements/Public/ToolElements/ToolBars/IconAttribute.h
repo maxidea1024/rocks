@@ -24,8 +24,8 @@ public:
     explicit IconAttribute(Element& owner) noexcept;
 
     // icon 칸을 source의 아이콘에 묶는다. shown은 칸이 지금 보이는 아이콘이고 size는 아이콘 크기다.
-    // 앞선 묶음은 풀린다. icon·source가 비면 묶음만 푼다. source가 빈 키를 돌려주는 동안은 앞
-    // 아이콘이 남는다.
+    // 앞선 묶음은 풀린다. icon·source가 비면 묶음만 푼다. source가 빈 키를 돌려주는 동안과
+    // 약하게 묶은 대상이 사라진 뒤에는 앞 아이콘이 남는다.
     void Bind(SharedPtr<Frame> icon, Vec2 size, VectorImageKey shown,
               Delegate<VectorImageKey()>&& source) noexcept;
 

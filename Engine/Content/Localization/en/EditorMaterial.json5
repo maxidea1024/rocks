@@ -648,6 +648,21 @@
     "MaterialEditor.Instance.EnumValues": {
       "source": "Static Enum Parameter Values"
     },
+    "MaterialEditor.Instance.Font.Missing": {
+      "source": "This font is missing or cannot be opened."
+    },
+    "MaterialEditor.Instance.Font.MissingPage": {
+      "source": "Font page {Page} has no texture. Reimport the font."
+    },
+    "MaterialEditor.Instance.Font.NotPrebaked": {
+      "source": "This font draws its glyphs on demand. Only prebaked fonts can be used in a material."
+    },
+    "MaterialEditor.Instance.Font.PageOutOfRange": {
+      "source": "Font page {Page} does not exist. The font has {Count, plural, one {# page} other {# pages}}.",
+      "args": {
+        "Count": "number"
+      }
+    },
     "MaterialEditor.Instance.FontValues": {
       "source": "Font Parameter Values"
     },

@@ -76,6 +76,18 @@ Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, Erro
     return Result<void>::Failure(error);
 }
 
+// 원인을 방금 Error 로그로 남긴 실패다. 위층이 같은 실패를 다시 Error로 남기지 않는다(AssetSystem
+// 22.11절 EPS23). 로그를 남기지 않은 실패에는 쓰지 않는다 — 아무도 알리지 않게 된다.
+Result<void> CookFailReported(const CookContext& context, AssetDiagnosticCode code, ErrorCode error,
+                              AssetId related = {}, uint64 detail = 0) noexcept {
+    Result<void> failed = CookFail(context, code, error, related, detail);
+    if (context.failure != nullptr) {
+        context.failure->reported = true;
+    }
+
+    return failed;
+}
+
 // (품질, 형식) 대상 하나다.
 struct MaterialCookTargetSlot {
     StringView formatId;
@@ -296,8 +308,9 @@ public:
             return CookFail(context_, AssetDiagnosticCode::None, conflict.Error());
         }
 
+        // 충돌은 파라미터 테이블이 찾은 자리에서 남긴다.
         if (conflict.Value()) {
-            return CookFail(
+            return CookFailReported(
                 context_, AssetDiagnosticCode::MaterialTranslationFailed,
                 ErrorCode::InvalidArgument, {},
                 static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict));
@@ -372,8 +385,8 @@ public:
                        "Material {Asset}: the {What} nugget conflicts with a different value under "
                        "the same key",
                        assetId_, what);
-            return CookFail(context_, AssetDiagnosticCode::NuggetMismatch,
-                            ErrorCode::InvalidArgument);
+            return CookFailReported(context_, AssetDiagnosticCode::NuggetMismatch,
+                                    ErrorCode::InvalidArgument);
         }
 
         if (!stored.failed) {
@@ -603,8 +616,8 @@ private:
                            "Material {Asset} translation differs from the nugget for format "
                            "{Format}",
                            assetId_, target.formatId);
-                return CookFail(context_, AssetDiagnosticCode::NuggetMismatch,
-                                ErrorCode::InvalidArgument);
+                return CookFailReported(context_, AssetDiagnosticCode::NuggetMismatch,
+                                        ErrorCode::InvalidArgument);
             }
         }
 
@@ -625,7 +638,7 @@ private:
                            "Material {Asset}: the translation value for format {Format} does not "
                            "read back ({Error})",
                            assetId_, target.formatId, read.Error());
-                return CookFail(context_, AssetDiagnosticCode::None, read.Error());
+                return CookFailReported(context_, AssetDiagnosticCode::None, read.Error());
             }
 
             keep = Move(decoded.Value());
@@ -682,6 +695,7 @@ private:
         input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         input.virtualTextures = sources_.VirtualTextures();
+        input.fonts = sources_.Fonts();
         input.previewNode = viewedNode_;
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);
@@ -709,8 +723,8 @@ private:
                            "Material {Asset} translation read {Dependency} that the node reference "
                            "declarations did not gather",
                            graphAsset_, AssetId{dependency.asset});
-                return CookFail(context_, AssetDiagnosticCode::MaterialDependencyUndeclared,
-                                ErrorCode::InvalidArgument, AssetId{dependency.asset});
+                return CookFailReported(context_, AssetDiagnosticCode::MaterialDependencyUndeclared,
+                                        ErrorCode::InvalidArgument, AssetId{dependency.asset});
             }
         }
 
@@ -775,8 +789,14 @@ private:
             }
         }
 
-        return CookFail(context_, AssetDiagnosticCode::MaterialTranslationFailed,
-                        ErrorCode::InvalidArgument, related, code);
+        // 진단 목록에 Error가 없으면 남긴 것도 없다. 그때는 위층이 알린다.
+        if (first) {
+            return CookFail(context_, AssetDiagnosticCode::MaterialTranslationFailed,
+                            ErrorCode::InvalidArgument, related, code);
+        }
+
+        return CookFailReported(context_, AssetDiagnosticCode::MaterialTranslationFailed,
+                                ErrorCode::InvalidArgument, related, code);
     }
 
     // 값의 경고를 쿠킹 경고로 옮긴다(대상 사이 같은 (asset, node, code, 문구)는 한 번).
@@ -1274,7 +1294,7 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
                        "Graphics backend {Backend} has no shader format list in "
                        "the target profile",
                        backend.View());
-            return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+            return CookFailReported(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
         }
 
         for (const String& format : list->formats) {
@@ -1282,7 +1302,8 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
             if (facts == nullptr) {
                 Log::Error(LogMaterialCook, "Shader format {Format} has no format definition facts",
                            format.View());
-                return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+                return CookFailReported(context, AssetDiagnosticCode::None,
+                                        ErrorCode::InvalidArgument);
             }
 
             // 프로젝트 셰이더 설정도 들어간다(편집기 재빌드도 이 함수를 지난다).
@@ -1312,10 +1333,10 @@ Result<void> CheckPrerequisites(CookContext& context, const T& object, bool cook
     }
 
     if (blocked.Value()) {
-        return CookFail(context, AssetDiagnosticCode::MaterialTranslationFailed,
-                        ErrorCode::InvalidArgument,
-                        context.entry != nullptr ? context.entry->id : AssetId{},
-                        static_cast<uint64>(material::MaterialDiagnosticCode::PrerequisiteMissing));
+        return CookFailReported(
+            context, AssetDiagnosticCode::MaterialTranslationFailed, ErrorCode::InvalidArgument,
+            context.entry != nullptr ? context.entry->id : AssetId{},
+            static_cast<uint64>(material::MaterialDiagnosticCode::PrerequisiteMissing));
     }
 
     return Result<void>::Success();
@@ -1508,7 +1529,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
                    "Material instance {Asset}: restoring the editor values after writing the "
                    "cooked package failed ({Error}); the object keeps the cooked tables",
                    self, restored);
-        return CookFail(context, AssetDiagnosticCode::None, restored);
+        return CookFailReported(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();
@@ -1532,7 +1553,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
     // 서로 다른 쿠킹이 같은 셰이더 묶음 Record 키를 쓰지 않게 cookKey가 있어야 한다.
     if (context.cookKey == ContentHash{}) {
         Log::Error(LogMaterialCook, "Material cook was called without a package cook key");
-        return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+        return CookFailReported(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
     ObjectRegistry& registry = *context.registry;
@@ -1680,7 +1701,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
                    "Material {Asset}: restoring the editor values after writing the cooked package "
                    "failed ({Error}); the object keeps the cooked tables",
                    context.entry != nullptr ? context.entry->id : AssetId{}, restored);
-        return CookFail(context, AssetDiagnosticCode::None, restored);
+        return CookFailReported(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();

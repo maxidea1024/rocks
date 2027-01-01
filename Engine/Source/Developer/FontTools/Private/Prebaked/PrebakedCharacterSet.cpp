@@ -62,7 +62,7 @@ bool AddText(BitArray& set, StringView text) noexcept {
 
 Result<void> AddRanges(BitArray& set, Span<const FontCodePointRange> ranges) noexcept {
     for (const FontCodePointRange& range : ranges) {
-        if (range.first > range.last || range.last >= CodePointCount) {
+        if (!IsValidCodePointRange(range)) {
             Log::Error(LogFontTools,
                        "The character range U+{First:04X} to U+{Last:04X} is not valid; the first "
                        "character must not be after the last one, and the last one can be U+10FFFF "
@@ -96,6 +96,10 @@ bool IsPrintable(uint32 codePoint) noexcept {
 bool IsExpectedInFont(uint32 codePoint) noexcept {
     const GeneralCategory category = GetGeneralCategory(static_cast<char32_t>(codePoint));
     return category != GeneralCategory::Cc && category != GeneralCategory::Cf;
+}
+
+bool IsValidCodePointRange(const FontCodePointRange& range) noexcept {
+    return range.first <= range.last && range.last < CodePointCount;
 }
 
 bool MayBeBlank(uint32 codePoint) noexcept {

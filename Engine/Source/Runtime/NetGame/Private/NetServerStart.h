@@ -3,6 +3,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetStatBlock.h>
+#include <NetBase/NetWatchedTime.h>
 
 namespace rocks::net {
 
@@ -14,13 +15,14 @@ class NetWorldReplication;
 // 번에 하나 쓴다. 세션은 모르고, 시각은 부르는 쪽이 준다.
 //
 // 사용 예:
-//   start.Begin(nowNs, sentBytes);                    // 로그인했다
+//   start.Begin(nowNs, watched, sentBytes);           // 로그인했다
 //   start.Advance(replication, link, nowNs);          // 송신마다, SendMessages 뒤
 //   if (start.IsSynced(replication, link)) { ... }    // 수신마다, 결말을 받은 뒤
 //   start.Finish(replication, link, playerId, nowNs, sentBytes, stats); // PlayerStart를 보냈다
 class NetServerStart {
 public:
-    void Begin(uint64 nowNs, uint64 sentBytes) noexcept;
+    // watched는 같은 때의 NetEndpoint::Watched다. 시한은 그것으로 잰다.
+    void Begin(uint64 nowNs, NetWatchedTime watched, uint64 sentBytes) noexcept;
 
     void Advance(NetWorldReplication& replication, uint32 link, uint64 nowNs) noexcept;
 
@@ -32,7 +34,7 @@ public:
     bool IsSynced(const NetWorldReplication& replication, uint32 link) const noexcept;
 
     // timeoutMs가 0이면 언제나 거짓이다.
-    bool IsLate(uint64 nowNs, uint32 timeoutMs) const noexcept;
+    bool IsLate(NetWatchedTime watched, uint32 timeoutMs) const noexcept;
 
     // 시작했다. 걸린 것을 통계와 로그에 남긴다.
     void Finish(const NetWorldReplication& replication, uint32 link, uint32 playerId, uint64 nowNs,
@@ -57,6 +59,7 @@ private:
     // 0이면 아직이다.
     uint64 begunNs_ = 0;
     uint64 syncingNs_ = 0;
+    NetWatchedTime begunAt_;
     // 로그인할 때까지 이 연결에 보낸 byte다.
     uint64 sentBytes_ = 0;
 };

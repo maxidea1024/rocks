@@ -14,6 +14,9 @@
     "AssetCategory.Basic": {
       "source": "Basic"
     },
+    "AssetCategory.Foliage": {
+      "source": "Foliage"
+    },
     "AssetCategory.Gameplay": {
       "source": "Gameplay"
     },
@@ -139,6 +142,9 @@
     },
     "AssetWindow.Error.Open": {
       "source": "The asset could not be opened ({Error}, {Diagnostic})."
+    },
+    "AssetWindow.Error.Rebuild": {
+      "source": "The asset window could not be updated and was closed ({Error}). Your changes are kept. Open the asset again to continue."
     },
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
@@ -271,6 +277,9 @@
     },
     "Import.Failure.FailedDiagnostic": {
       "source": "{Error}: {Diagnostic}"
+    },
+    "Import.Failure.FontNotPrebaked": {
+      "source": "this font is On Demand; change its Font Type to Prebaked to bake it again"
     },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
@@ -470,6 +479,12 @@
     "Shell.Commands.DuplicateToolTip": {
       "source": "Duplicates the current selection"
     },
+    "Shell.Commands.Explain": {
+      "source": "Explain This"
+    },
+    "Shell.Commands.ExplainToolTip": {
+      "source": "Asks the Assistant about the item under the mouse cursor"
+    },
     "Shell.Commands.MainFrameCategory": {
       "source": "Main Frame"
     },
@@ -562,6 +577,12 @@
     },
     "Shell.Commands.SelectAllToolTip": {
       "source": "Selects everything in the current scope"
+    },
+    "Shell.Commands.SidePanel": {
+      "source": "Toggle Side Panel"
+    },
+    "Shell.Commands.SidePanelToolTip": {
+      "source": "Opens or closes the panel at the right side of this window"
     },
     "Shell.Commands.Simulate": {
       "source": "Simulate"
@@ -926,6 +947,45 @@
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
     },
+    "Shell.MissingObjects.CancelToolTip": {
+      "source": "Leave the level read-only, so the objects stay in its file"
+    },
+    "Shell.MissingObjects.Failed": {
+      "source": "The missing objects could not be removed ({Error})"
+    },
+    "Shell.MissingObjects.Notice": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.NoticeDetail": {
+      "source": "Their types are not available. The level is read-only until they are removed."
+    },
+    "Shell.MissingObjects.NoticeDismiss": {
+      "source": "Dismiss"
+    },
+    "Shell.MissingObjects.NoticeRemove": {
+      "source": "Remove Missing Objects..."
+    },
+    "Shell.MissingObjects.Plugins": {
+      "source": "To keep them, cancel and bring back their plugins:"
+    },
+    "Shell.MissingObjects.Question": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}} because their types are not available. If you remove them, the next save deletes them from the level file. Objects that were attached to them stay in the level and may move.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.Remove": {
+      "source": "Remove Objects"
+    },
+    "Shell.MissingObjects.RemoveToolTip": {
+      "source": "Make the level editable without the missing objects. The file changes when you save."
+    },
+    "Shell.MissingObjects.Title": {
+      "source": "Remove Missing Objects"
+    },
     "Shell.MissingPlugins.Disabled": {
       "source": "{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor."
     },
@@ -1256,6 +1316,28 @@
     },
     "Shell.SaveContent.Title": {
       "source": "Save Content"
+    },
+    "Shell.SidePanel.Close": {
+      "source": "Close"
+    },
+    "Shell.SidePanel.CloseKeyToolTip": {
+      "source": "Closes the side panel. {Key} opens it again.",
+      "note": "Key is a keyboard shortcut such as Alt+F1."
+    },
+    "Shell.SidePanel.CloseToolTip": {
+      "source": "Closes the side panel."
+    },
+    "Shell.SidePanel.DockAsTab": {
+      "source": "Dock as Tab"
+    },
+    "Shell.SidePanel.DockAsTabToolTip": {
+      "source": "Moves this panel into the layout as a tab."
+    },
+    "Shell.SidePanel.MoveToSide": {
+      "source": "Move to Side Panel"
+    },
+    "Shell.SidePanel.MoveToSideToolTip": {
+      "source": "Moves this panel next to the layout, at the right side of the window."
     },
     "Shell.SourceCode.Editor.SystemDefault": {
       "source": "the default application"

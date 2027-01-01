@@ -61,8 +61,8 @@ public:
 
 | 영역 | 이름(`net.` 생략) | 범위·단계 |
 | --- | --- | --- |
-| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(수신 lane의 줄이 차서 버림, 7.40절) | L·0 |
-| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한), `handshake.time_ms`(히스토그램) | H·0 |
+| 소켓 | `socket.recv_datagrams`·`recv_bytes`·`sent_datagrams`·`sent_bytes`, `socket.send_blocked`(송신 버퍼 참), `socket.send_failed`(그 datagram만의 실패), `socket.recv_overflow`(OS 버림), `socket.recv_truncated`(buffer보다 김), `socket.batch_size`(히스토그램), `socket.send_dropped`(송신 버퍼가 풀리지 않아 끝점이 버림. 수신 lane이 내지 못한 `Ping`도 든다), `socket.sim_dropped`(조건 시뮬레이터가 버림), `socket.unknown_type`, `socket.unknown_index`, `socket.recv_queue_full`(줄이 차서 수신 lane이 읽기를 멈춘 횟수, 7.52절), `socket.lane_pings`(게임 스레드가 멈춘 동안 수신 lane이 보낸 `Ping`, 7.53절) | L·0 |
+| handshake | `handshake.hello`·`cookie_sent`·`cookie_forced`·`welcome`·`completed`, `handshake.dropped.rate`·`.format`·`.half_open_full`·`.bad_key`·`.full`(연결 수 상한)·`.address`(같은 `Hello`가 다른 주소에서 옴), `handshake.time_ms`(히스토그램) | H·0 |
 | 암호 | `crypto.seal_ns`·`open_ns`(표본 측정), `crypto.open_failed`, `crypto.replay_rejected` | L·1 |
 | 패킷 | `packet.sent`·`recv`·`sent_bytes`·`recv_bytes`·`lost`·`late`·`duplicate`, `packet.ack_unknown`, `packet.record_pool_full`, `packet.size`(히스토그램), `packet.wasted_bits`(NW5 — bit 단위로 채우는 frame이 생길 때), `packet.per_tick`(히스토그램) | C·0 |
 | frame | `frame.<종류>.bytes`·`count`(종류 13개, 3.5절) | C·1 |
@@ -275,7 +275,7 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 ## 10.13 연결 이벤트 이력
 
 - 연결마다 최근 256건의 사건 ring을 항상 둔다(단계 0): `{tick, 시각, 종류, 값 둘}`.
-- 종류(위반은 값에 어느 위반인지 남긴다): 상태 변화, handshake 단계, 주소 이동, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고, 범위의 큰 변화(1초에 하나, 7.31절).
+- 종류(위반은 값에 어느 위반인지 남긴다): 상태 변화, handshake 단계, 주소 이동, RTT 급증(평활값의 2배 초과), 연속 손실(3개 이상), rate 조절, 신뢰 대기열 고수위, 위반, RPC 버림·거절, 시계 재설정, 보정 snap, 초기 동기화 시작·끝, timeout 경고, 범위의 큰 변화(1초에 하나, 7.31절), 수신 lane이 살림(`KeptAlive`. 1초 이상 멈췄을 때 멈춘 ms와 보낸 `Ping`의 수, 7.53절), 상대가 멈춘 동안의 손실을 손실률에서 뺌(`LossForgiven`. 뺀 패킷 수와 그 뒤의 속도, 7.54절).
 - 연결이 닫히면 이력을 `LogNetConn`에 쓴다(비정상 사유는 `Info`로 전부, 정상 종료는 `Debug`). 닫힌 연결 최근 32개의 이력과 마지막 통계는 메모리에 남겨 `net.conn`으로 나중에 볼 수 있다.
 - 캡처 dump와 크래시 보고에 포함된다.
 
@@ -286,7 +286,7 @@ wire가 달라지는 `record_guards`와 `checksum`은 서버가 정하고 접속
 - `net.metrics.interval`(기본 10 s)마다 한 묶음: 단계 0 호스트 집계, 연결 사이 분포(RTT·손실·rate·굶음의 p50·p95·최댓값), tick 시간 p50·p99·최댓값과 넘침 수, 프로세스 전체와 네트워크 단계별 CPU 시간, 메모리, 송수신 byte(UDP·IP 머리 포함)와 패킷 수, 종료 사유별 수. 용량 산정표(11.7절)와 같은 항목·단위다.
 - 내보내는 곳: (a) 로그 한 줄 JSON(`LogNetMetrics`) (b) `--net-metrics-file <경로>` JSON lines (c) `net.metrics.statsd <주소:port>` statsd 형식 UDP. 서버가 HTTP endpoint를 열지는 않는다(수집기 쪽에서 변환한다).
 - 60 s마다 사람이 읽는 요약 한 줄을 `LogNet`에 쓴다.
-- 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_overflow` > 0.
+- 경보로 삼을 값: `tick.overrun`·`tick.dropped` 증가, `priority.starved` > 0 지속, `session.close.reliable_overflow`·`timeout` 급증, `handshake.dropped.*` 급증, `socket.recv_queue_full`·`socket.recv_overflow` > 0.
 
 ## 10.15 봇 클라이언트
 

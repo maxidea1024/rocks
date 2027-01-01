@@ -85,6 +85,16 @@ public:
     // 새 송신 단계의 것을 모두 보내고 도착시킨다. 본문은 돌리지 않는다. 패킷의 수를 돌려준다.
     uint32 Carry(usize capacity = TestPacketBytes) noexcept;
     void Run() noexcept;
+
+    // 서버가 멈추지 않고 이만큼 돈다. 걸음마다 Run을 한다. now를 한 번에 옮기면 멈춘 것이다.
+    void Elapse(uint64 ns) noexcept {
+        for (uint64 step = 0; ns != 0; ns -= step) {
+            step = ns < 200 * MsNs ? ns : 200 * MsNs;
+            now += step;
+            Run();
+        }
+    }
+
     // 보내고 돌린다.
     void Exchange(usize capacity = TestPacketBytes) noexcept;
 

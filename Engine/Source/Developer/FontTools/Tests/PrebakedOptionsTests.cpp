@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <FontTools/PrebakedFontOptionIssue.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -194,6 +195,43 @@ TEST(PrebakedOptions_DistanceField) {
         });
     };
     CHECK(accepts(64, 64) && !accepts(65, 64) && accepts(1024, 4) && !accepts(1024, 5));
+}
+
+// 편집기가 굽기 전에 보일 까닭이다. 처음 잘못 하나를 자리와 함께 준다.
+TEST(PrebakedOptions_Check) {
+    using Kind = PrebakedFontOptionIssue::Kind;
+    SystemAllocator allocator;
+    PrebakedFontImportOptions options(allocator);
+    CHECK(CheckPrebakedFontOptions(options).kind == Kind::None);
+
+    options.padding.y = 257;
+    PrebakedFontOptionIssue issue = CheckPrebakedFontOptions(options);
+    CHECK(issue.kind == Kind::OutOfRange && issue.option == "padding.y" && issue.value == 257.0 &&
+          issue.minimum == 0 && issue.maximum == 256);
+    options.padding.y = 1;
+
+    options.characterSet = static_cast<FontImportCharacterSet>(3);
+    CHECK(CheckPrebakedFontOptions(options).kind == Kind::UnknownCharacterSet);
+    options.characterSet = FontImportCharacterSet::Default;
+
+    // 배율은 64로 올라가고, 높이 100에는 32까지 쓸 수 있다.
+    options.distanceFieldAlpha = true;
+    options.height = 100;
+    options.distanceFieldScale = 33;
+    issue = CheckPrebakedFontOptions(options);
+    CHECK(issue.kind == Kind::ScaleTooLarge && issue.option == "distanceFieldScale" &&
+          issue.value == 64.0 && issue.maximum == 32);
+    options.distanceFieldAlpha = false;
+    CHECK(CheckPrebakedFontOptions(options).kind == Kind::None);
+
+    REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x41, 0x41)));
+    REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x10000, 0x10FFFF)));
+    CHECK(CheckPrebakedFontOptions(options).kind == Kind::None);
+    REQUIRE(options.unicodeRanges.TryPushBack(FontCodePointRange(0x42, 0x41)));
+    issue = CheckPrebakedFontOptions(options);
+    CHECK(issue.kind == Kind::InvalidRange && issue.item == 2);
+    options.unicodeRanges[2] = FontCodePointRange(0x41, 0x110000);
+    CHECK(CheckPrebakedFontOptions(options).kind == Kind::InvalidRange);
 }
 
 } // namespace prebaked_options_tests_file

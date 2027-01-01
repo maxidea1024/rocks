@@ -231,7 +231,7 @@ private:
         // 이 레벨을 기다려 주는 연결이 있을 수 있다(Peer::awaited).
         bool isAwaited = false;
         bool hasWaitStart = false;
-        uint64 waitStartMs = 0;
+        NetWatchedTime waitStart{};
     };
 
     // 연결이 추가 block 하나에 관해 들은 것이다.
@@ -329,7 +329,7 @@ private:
     // HasCells를 거짓으로 만드는 레벨인가.
     bool IsMissing(Peer& peer, NetServerLevelId id, bool isKept) const noexcept;
     // 기다려 주는 시간이 지난 레벨을 그만 기다린다. 판정 앞에 부른다.
-    void AdvanceWaits(uint64 nowMs) noexcept;
+    void AdvanceWaits(NetWatchedTime watched) noexcept;
 
     // 상대가 이 레벨을 올려 두었고 이쪽이 닫지 않았다. 번호를 다 받았는지는 보지 않는다.
     static bool Holds(Peer& peer, const Guid& key) noexcept;
@@ -400,6 +400,7 @@ private:
     Array<UniquePtr<Peer>> peers_;   // 연결 번호 - 1의 자리다
     Array<uint8> message_;
     Array<NetLevelRun> runs_;
+    NetWatchedTime watched_{}; // 마지막 AdvanceWaits가 받은 때다
     uint32 lastSerial_ = 0;
     uint32 publishedCount_ = 0;
     // Waiting이거나 Sending인 항목의 수다.

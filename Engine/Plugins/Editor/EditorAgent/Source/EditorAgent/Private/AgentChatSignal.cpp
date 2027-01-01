@@ -26,8 +26,28 @@ Result<void> AgentChatSignalWriter::Put(AgentChatSignalKind kind, StringView tex
     return Result<void>::Success();
 }
 
-StringView AgentChatTextOf(JsonValue value) noexcept {
-    return value.IsString() ? value.GetString() : StringView();
+Result<void> AgentChatSignalWriter::PutTool(AgentChatTool&& tool) noexcept {
+    auto made = UniquePtr<AgentChatTool>::TryMake(allocator, Move(tool));
+    auto added =
+        made ? Add(AgentChatSignalKind::Tool, {}) : Result<AgentChatSignal*>::Failure(made.Error());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    added.Value()->tool = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void> AgentChatSignalWriter::Ask(AgentChatRequest&& request) noexcept {
+    auto made = UniquePtr<AgentChatRequest>::TryMake(allocator, Move(request));
+    auto added = made ? Add(AgentChatSignalKind::Asked, {})
+                      : Result<AgentChatSignal*>::Failure(made.Error());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    added.Value()->request = Move(made.Value());
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

@@ -5,6 +5,7 @@
 #include <Localization/Text.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiCore/Styles/TextStyle.h>
+#include <UiFramework/Text/RichText/RichTextColorRange.h>
 #include <UiFramework/Text/RichText/RichTextDecorator.h>
 #include <UiFramework/Text/RichText/RichTextIconDecorator.h>
 #include <UiFramework/Text/RichText/RichTextLink.h>
@@ -63,6 +64,9 @@ public:
     const Text& GetText() const noexcept;
     // 태그를 벗긴 원문이다(인라인 객체 자리는 U+FFFC).
     StringView GetPlainText() const noexcept;
+    // 원문의 at byte에 놓인 인라인 객체의 대신 글이다(AccessibleText에 들어가는 글). 객체가 없으면
+    // 비어 있다. 원문에서 찾은 자리와 대신 글까지 든 글의 자리를 맞출 때 쓴다.
+    Optional<StringView> ObjectAlternateAt(usize at) const noexcept;
     // 기본 글꼴과 색을 바꾸고 다시 만든다. 실패하면 앞 스타일과 화면을 유지한다.
     Result<void> SetTextStyle(const TextStyle& style) noexcept;
     // 태그 없는 글자의 run 스타일이다(Docs/Design/UiToolkit 53.9.2절 5항). 값 있는 항목이
@@ -157,6 +161,26 @@ public:
     Result<void> CopySelection() noexcept;
     bool IsContextMenuOpen() const noexcept;
 
+    // 원문 byte 구간들의 바탕을 color로 칠한다(찾은 글 강조 — 27.8a절). 코드 글자 같은 스타일의
+    // 바탕을 그 구간에서만 덮고, 고른 글과 링크 밑줄은 그대로다. 빈 ranges는 강조를 지운다. 글자가
+    // 바뀌면 지워진다. begin > end이거나 원문 밖이면 InvalidArgument다.
+    //
+    // 사용 예(GetPlainText에서 찾은 두 곳):
+    //   const TextByteRange found[] = {{0, 4}, {20, 24}};
+    //   (void)rich.SetHighlightRanges(found, ColorRef::FromTheme(ThemeSlot::Highlight));
+    Result<void> SetHighlightRanges(Span<const TextByteRange> ranges, ColorRef color) noexcept;
+    // 원문 byte 구간마다 글자색을 덮는다(구문 색 — 27.8b절). 다시 셰이핑하지 않는다. 구간은
+    // 앞에서부터 겹치지 않아야 하고, 링크의 색은 덮지 않는다. 빈 colors는 지운다. 글자가 바뀌면
+    // 지워진다. 순서가 어긋나거나 원문 밖이면 InvalidArgument이고 앞의 색이 남는다.
+    //
+    // 사용 예("if x"의 if):
+    //   const RichTextColorRange colors[] = {{.begin = 0, .end = 2, .color = keyword}};
+    //   (void)rich.SetColorRanges(colors);
+    Result<void> SetColorRanges(Span<const RichTextColorRange> colors) noexcept;
+    // 원문 byte 구간의 첫 보이는 줄 조각 상자다(이 요소 로컬, 줄 높이). 말줄임으로 숨었거나 아직
+    // 배치하지 않았으면 비어 있다.
+    Optional<Box2<float>> RangeBounds(usize begin, usize end) const noexcept;
+
     // 원문에서 객체 자리를 alt 글자로 바꾼 것이다(27.9절).
     // 글 전체가 글자 노드 하나이고, 링크만 따로 노드가 있다.
     AccessibleRole GetAccessibleRole() const noexcept override;
@@ -193,6 +217,7 @@ private:
         FontStyle font{};
         Optional<ColorRef> color{};
         Optional<ColorRef> highlight{};
+        float highlightRadius = 0;
         bool underline = false;
         bool strikeThrough = false;
     };
@@ -270,8 +295,9 @@ private:
     // 창 좌표 아래 링크 번호다(보이는 클러스터의 줄 높이 상자). 없으면 MaxSize다.
     usize LinkAt(Vec2 window) const noexcept;
     void SetHoveredLink(usize link) noexcept;
-    // 기본 장식에 hover·초점 링크의 실선 밑줄을 입혀 레이블에 준다(배치는 그대로).
-    void UpdateLinkDecorations() noexcept;
+    // 기본 장식에 hover·초점 링크의 실선 밑줄, 글자색 구간, 강조 구간의 바탕을 입혀 레이블에
+    // 준다(배치는 그대로).
+    void UpdateDecorations() noexcept;
     // 초점 자식이 초점을 얻거나 잃었다.
     void OnLinkFocusChanged() noexcept;
     Result<void> InstallToolTip() noexcept;
@@ -337,8 +363,12 @@ private:
     Array<LinkRecord> links_;
     // 클러스터마다 링크 번호(없으면 MaxSize)다.
     Array<usize> clusterLinks_;
-    // hover·초점을 입히기 전 클러스터 장식이다(링크는 점선).
+    // hover·초점과 강조를 입히기 전 클러스터 장식이다(링크는 점선).
     Array<LabelDecoration> baseDecorations_;
+    // SetHighlightRanges가 준 구간과 색이다.
+    Array<TextByteRange> highlights_;
+    ColorRef highlightColor_{};
+    Array<RichTextColorRange> colors_;
     // 마지막으로 성공한 다시 만들기의 기본 글꼴이다(RestoreLabel이 쓴다).
     FontStyle shownFont_{};
     // 마지막으로 성공한 다시 만들기가 글꼴을 기다리는 상태였다(RestoreLabel이 쓴다).

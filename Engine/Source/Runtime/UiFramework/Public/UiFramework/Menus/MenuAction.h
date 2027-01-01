@@ -37,9 +37,15 @@ struct MenuAction {
     // 조작("Dbl-Click" 등)을 알릴 때 쓴다. 비어 있으면 AddEntry의 shortcut을 보인다. 툴바에는
     // 보이지 않는다.
     Text keybinding{};
+    // 항목 이름 아래에 작고 흐리게 보일 한 줄이다. 고르기 전에 뜻을 알아야 하는 선택에 쓴다. 비면
+    // 항목은 한 줄이다. 낭독기에는 요약으로 읽힌다.
+    Text description{};
     // 고른 뒤에도 메뉴를 열어 둔다. 한 번에 여러 개를 켜고 끄는 메뉴에 쓴다(UE
     // bShouldCloseWindowAfterMenuSelection의 반대). 하위 메뉴 항목에는 뜻이 없다.
     bool keepsMenuOpen = false;
+    // 고를 수는 있지만 지금 바로 쓰지 못하는 항목이다(설치하지 않은 프로그램 등). 이름과 아이콘을
+    // 흐리게 그린다. 흐림은 낭독기에 닿지 않으므로 까닭을 toolTip에 적는다.
+    bool isDimmed = false;
 };
 
 } // namespace rocks::ui

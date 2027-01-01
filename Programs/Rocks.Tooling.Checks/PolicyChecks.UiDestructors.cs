@@ -29,7 +29,7 @@ public static partial class PolicyChecks
         foreach (string path in Files(root, UiElementCastRoots).Where(path =>
             path.EndsWith(".h", StringComparison.Ordinal) || path.EndsWith(".cpp", StringComparison.Ordinal)))
         {
-            string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+            string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
             foreach (Match start in UiDestructorStart.Matches(code))
             {
                 int open = start.Index + start.Length - 1;

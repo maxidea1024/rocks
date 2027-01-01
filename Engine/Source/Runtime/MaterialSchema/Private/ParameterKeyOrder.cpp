@@ -62,6 +62,13 @@ int32 CompareParameterKeys(const ParameterKey& left, const ParameterKey& right) 
 }
 
 Result<void> ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noexcept {
+    for (const MaterialParameterInfo& parameter : parameters) {
+        if (parameter.type == MaterialParameterType::Font ||
+            (parameter.isFont && parameter.type != MaterialParameterType::Texture)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
     for (usize index = 1; index < parameters.Size(); ++index) {
         if (CompareParameterKeys(parameters[index - 1].key, parameters[index].key) >= 0) {
             return Result<void>::Failure(ErrorCode::CorruptData);

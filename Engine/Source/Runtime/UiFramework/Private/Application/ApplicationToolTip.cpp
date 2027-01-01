@@ -123,15 +123,46 @@ private:
     bool belowOwner_;
 };
 
-// 툴팁을 가졌어도 지금은 소유자가 되지 않는 요소다 — 메뉴가 열린 MenuAnchor(Docs/Design/
-// UiToolkit 20.16절, UE SComboButton::GetFilteredToolTipText). 소유자 찾기는 부모로 계속 간다.
-bool IsToolTipSuppressed(const Element& element) noexcept {
+bool IsOpenMenuAnchor(const Element& element) noexcept {
     const auto* anchor = ElementCast<MenuAnchor>(&element);
     return anchor && anchor->IsOpen();
 }
 
+// 메뉴가 열린 MenuAnchor와 그 안의 요소는 툴팁의 소유자가 되지 않는다. 열린 메뉴를 가리기
+// 때문이다(Docs/Design/UiToolkit 20.16절).
 bool OffersToolTip(const Element& element) noexcept {
-    return element.HasToolTip() && !IsToolTipSuppressed(element);
+    if (!element.HasToolTip()) {
+        return false;
+    }
+
+    for (const Element* node = &element; node; node = node->Parent()) {
+        if (IsOpenMenuAnchor(*node)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// leaf에서 root까지 가며 처음 툴팁을 가진 요소다. 그 길에 메뉴가 열린 MenuAnchor가 있으면 부모의
+// 툴팁도 메뉴를 가리므로 아무도 아니다.
+Element* FindToolTipSource(Element* leaf, const Element* root) noexcept {
+    Element* found = nullptr;
+    for (Element* node = leaf; node; node = node->Parent()) {
+        if (IsOpenMenuAnchor(*node)) {
+            return nullptr;
+        }
+
+        if (!found && node->HasToolTip()) {
+            found = node;
+        }
+
+        if (node == root) {
+            break;
+        }
+    }
+
+    return found;
 }
 } // namespace
 
@@ -245,10 +276,7 @@ void Application::ObserveToolTip(const PointerEvent& event, Element* hit,
         i = FindToolTip(user);
     }
 
-    Element* owner = hit;
-    while (owner && !OffersToolTip(*owner)) {
-        owner = owner == scope.Get() ? nullptr : owner->Parent();
-    }
+    Element* const owner = FindToolTipSource(hit, scope.Get());
 
     if (i < toolTips_.Size()) {
         auto& state = toolTips_[i];
@@ -309,23 +337,14 @@ SharedPtr<Element> Application::FindToolTipOwner(const SharedPtr<Element>& focus
         return {};
     }
 
-    for (Element* node = focus.Get(); node; node = node->Parent()) {
-        if (OffersToolTip(*node)) {
-            if (node == focus.Get()) {
-                return focus;
-            }
-
-            return node == root_.Get()
-                       ? root_
-                       : (node->Parent() ? node->Parent()->FindChild(node) : SharedPtr<Element>{});
-        }
-
-        if (node == root_.Get()) {
-            break;
-        }
+    Element* const node = FindToolTipSource(focus.Get(), root_.Get());
+    if (!node || node == focus.Get()) {
+        return node ? focus : SharedPtr<Element>{};
     }
 
-    return {};
+    return node == root_.Get()
+               ? root_
+               : (node->Parent() ? node->Parent()->FindChild(node) : SharedPtr<Element>{});
 }
 
 bool Application::ShowFocusToolTip(uint32 user) noexcept {

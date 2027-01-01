@@ -4,7 +4,14 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/VectorImageKey.h>
+
+namespace rocks {
+
+class Text;
+
+} // namespace rocks
 
 namespace rocks::ui {
 

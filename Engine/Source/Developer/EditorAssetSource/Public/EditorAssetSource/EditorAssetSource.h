@@ -299,8 +299,8 @@ public:
     // 함수를 보이는 머티리얼). 타입과 의존은 사본의 것이다.
     // 머티리얼의 용도(누가 쓰는가)는 original의 것이다. use는 사본을 어떻게 보이는가다(EPS20):
     // 보이는 스킨 메시가 쓰는 셰이더를 더하고, 노드 하나만 보이게 한다. 이미 있으면 바꾸고(같은
-    // 파일이어도 된다), 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면 그 뒤
-    // preview의 준비는 NotFound다.
+    // 파일이어도 된다), 파일 규칙은 SetEditedCopy와 같다. ClearEditedCopy(preview)로 거두면
+    // preview의 남은 준비는 Cancelled로 끝나고 그 뒤의 준비는 NotFound다(EPS22).
     //
     // 사용 예:
     //   (void)packages.WriteAliasCopy(material, preview, path);

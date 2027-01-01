@@ -13,6 +13,8 @@ struct MaterialCookReference {
     AssetId asset{};
     // 대표 에셋 handle이다(열지 못했거나 역할 클래스가 아니면 null — 번역이 그 노드에서 진단한다).
     ObjectHandle object{};
+    // 글꼴의 페이지 번호다(Font 역할만). 같은 글꼴의 두 페이지는 참조가 둘이다.
+    int32 page = 0;
 };
 
 } // namespace rocks

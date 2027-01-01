@@ -21,6 +21,7 @@ public:
     bool RemoveChild(Element& child) noexcept override;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
+    Vec2 MeasureForWidth(float width) noexcept override;
 
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 

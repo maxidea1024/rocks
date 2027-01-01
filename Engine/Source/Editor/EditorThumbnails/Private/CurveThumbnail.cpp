@@ -1,6 +1,5 @@
 #include "CurveThumbnail.h"
 
-#include "ThumbnailAssetLoad.h"
 #include "ThumbnailLineMask.h"
 
 #include <Core/Math/Color.h>
@@ -14,6 +13,7 @@
 #include <CurveAssets/CurveAsset.h>
 #include <Curves/TangentCurve.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
+#include <EditorFramework/Thumbnails/ThumbnailAssetLoad.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <RasterCodec/RasterDecode.h>

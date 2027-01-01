@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <NetBase/NetBitReader.h>
+#include <NetBase/NetWatchedClock.h>
 #include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetObjectHost.h>
@@ -472,8 +473,8 @@ private:
         bool discarded = false;
         // 끝의 하나가 에셋을 읽는 중이다.
         bool loading = false;
-        // 지나온 것 가운데 에셋을 가장 늦게까지 읽은 때다(Slot::loadedAtNs).
-        uint64 loadedAtNs = 0;
+        // 지나온 것 가운데 에셋을 가장 늦게까지 읽은 때다(Slot::loadedAt).
+        NetWatchedTime loadedAt{};
         NetObjectId last{}; // 마지막에 본 것이다
     };
 
@@ -509,7 +510,7 @@ private:
         // 같은 신원의 앞 객체가 없어지기를 기다린다(NetObjectHost::Spawn의 AlreadyExists).
         bool waitingEntity = false;
         // 에셋을 읽고 있던 마지막 시각이다. 이것을 기다리는 객체의 기한은 이때부터다(NoteWaits).
-        uint64 loadedAtNs = 0;
+        NetWatchedTime loadedAt{};
         // 합이 달랐고 전체 상태를 기다린다.
         bool mismatched = false;
         // 합이 달라 전체를 받았고, 그 뒤로 같다고 확인한 적이 없다.
@@ -565,7 +566,7 @@ private:
         bool waitTold = false;
         uint64 waitingSinceNs = 0;
         // 기한을 세기 시작한 때다. 기다리는 대상이 에셋을 읽은 시간은 뺀다(IsWaitOverdue).
-        uint64 waitCountedFromNs = 0;
+        NetWatchedTime waitCountedFrom{};
         // PlacementOf의 답과, 그것을 물은 때의 progress_다. Ready가 아니고 그 뒤로 바뀐 것이 없으면
         // 다시 묻지 않는다.
         NetPlacementAnswer answer{};
@@ -902,7 +903,7 @@ private:
     bool ChooseFromCycles(WaitFrom from) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
     // 부모를 기다리는 객체의 기다림이, 에셋을 읽는 중인 객체에서 끝나는지다.
-    bool IsWaitOverdue(uint32 index, Slot& slot, uint64 nowNs) noexcept;
+    bool IsWaitOverdue(uint32 index, Slot& slot) noexcept;
     // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
     static constexpr uint64 WaitLimitNs = 5'000'000'000;
     static constexpr uint32 WaitLimitSeconds = 5;
@@ -919,7 +920,7 @@ private:
     // 오래 기다린 객체를 놓는다(NetClientReplicationPlace.cpp).
 
     // 오지 않을 부모를 오래 기다린, 떼어 낼 객체를 놓는다.
-    void ReleaseOverdue(uint64 nowNs, const NetValueContext& context) noexcept;
+    void ReleaseOverdue(const NetValueContext& context) noexcept;
     bool ForceOneOfCycle() noexcept;
     // 이 자리의(EverySlot이면 모든) 떼어 낼 객체에 forced를 세운다.
     void MarkForced(uint32 index) noexcept;
@@ -1017,6 +1018,9 @@ private:
     uint32 readServerTick_ = 0; // readRevision_의 것이다
     // 지금 적용하는 묶음의 순번이다(적용 기록). 받은 것이 없는 적용이면 0이다.
     uint32 stepRevision_ = 0;
+    // 부모를 기다리는 시한의 시계다. ApplyPending마다 간다. 이쪽이 멈춰 있던 동안에는 부모도
+    // 만들어지지 않았다. 접속이 끝난 뒤에도 이어지므로 끝점의 것을 쓰지 않는다.
+    NetWatchedClock waitClock_;
     // 읽은 frame과 메시지의 수다.
     uint32 frame_ = 0;
     // 기다리는 떼어 내기가 있는지 본 frame이다(MustApplyBeforeReuse).

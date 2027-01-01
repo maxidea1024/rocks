@@ -81,9 +81,45 @@ Result<void> NullUiRenderer::UpdateTexture(UiTextureId texture, Span<const uint8
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto allowed = TakeUpdateFailure(); !allowed) {
+        return allowed;
+    }
+
     ++stats_.textureUpdates;
+    stats_.textureUpdateBytes += pixels.Size();
     NoteTextureContentChanged(texture);
     return Result<void>::Success();
+}
+
+Result<void> NullUiRenderer::UpdateTextureRegion(UiTextureId texture, const UiTextureRegion& region,
+                                                 usize rowPitch,
+                                                 Span<const uint8> pixels) noexcept {
+    const auto* found = textures_.Find(texture);
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto checked = CheckUiTextureRegion(*found, region, rowPitch, pixels.Size()); !checked) {
+        return checked;
+    }
+
+    if (auto allowed = TakeUpdateFailure(); !allowed) {
+        return allowed;
+    }
+
+    ++stats_.textureUpdates;
+    ++stats_.textureRegionUpdates;
+    stats_.textureUpdateBytes +=
+        static_cast<uint64>(region.width) * region.height * UiTextureBytesPerPixel(found->format);
+    lastRegion_ = region;
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
+}
+
+Result<void> NullUiRenderer::TakeUpdateFailure() noexcept {
+    const ErrorCode error = nextUpdateError_;
+    nextUpdateError_ = ErrorCode::None;
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
 Result<void> NullUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 width,

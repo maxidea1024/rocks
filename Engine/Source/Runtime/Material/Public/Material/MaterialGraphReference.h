@@ -2,6 +2,7 @@
 
 #include <Object/AssetId.h>
 #include <Base/Guid.h>
+#include <Base/Types.h>
 #include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialAssetReferenceRole.h>
 
@@ -22,6 +23,9 @@ struct MaterialGraphReference {
     // 샘플이라 기본값이 아니다. 번역 키는 이런 텍스처 위치만 AssetId 없이 사실로 쓴다(12.8절
     // MS3d1).
     bool parameterDefault = false;
+    // 역할이 Font인 참조가 읽는 페이지 번호다(MaterialAssetReferenceField::pageField). 다른 역할은
+    // 0이다.
+    int32 page = 0;
 };
 
 } // namespace rocks
