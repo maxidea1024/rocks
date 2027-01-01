@@ -138,8 +138,9 @@ function Find-RocksExecutable([string] $Name, [string] $PathValue) {
         $directory = $directory.Trim().Trim('"')
         if (-not $directory) { continue }
         foreach ($suffix in $suffixes) {
-            $candidate = Join-Path $directory ($Name + $suffix)
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+            # Not Join-Path: it throws when the entry names a drive that no longer exists, which PATH often keeps after a disk change.
+            $candidate = $directory.TrimEnd('\', '/') + '\' + $Name + $suffix
+            if ([IO.File]::Exists($candidate)) { return $candidate }
         }
     }
 
@@ -853,6 +854,12 @@ function Invoke-RocksSelfTest {
     Assert-Rocks ((Join-RocksPathFront ';;C:\a;' 'C:\llvm\bin') -eq 'C:\llvm\bin;C:\a') 'path: empty items dropped'
     $local = Join-Path $env:LOCALAPPDATA 'Rocks\bin'
     Assert-Rocks ((Join-RocksPathFront '%LOCALAPPDATA%\Rocks\bin;C:\a' $local) -eq "$local;C:\a") 'path: %VARIABLE% spelling is the same directory'
+
+    $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) })
+    $free = [string] (68..90 | ForEach-Object { [string] [char] $_ } | Where-Object { $used -notcontains $_ } | Select-Object -First 1)
+    $system = Join-Path $env:SystemRoot 'System32'
+    Assert-Rocks ((Find-RocksExecutable 'cmd' "${free}:\gone\bin;$system\") -eq "$system\cmd.exe") 'path search: an entry on a missing drive is skipped'
+    Assert-Rocks ($null -eq (Find-RocksExecutable 'rocks-no-such-tool' "${free}:\gone\bin;$system")) 'path search: not found'
 
     # Registry writes go to a scratch subkey so the real user environment is never touched.
     # The key sits directly under Software so deleting it leaves no parent key behind.
