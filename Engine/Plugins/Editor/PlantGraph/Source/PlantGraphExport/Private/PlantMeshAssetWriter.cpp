@@ -1,6 +1,7 @@
 // 내보낼 나무를 메시 에셋에 쓴다(Docs/Design/Foliage 19.4–19.6절).
 #include "PlantMeshAssetWriter.h"
 
+#include "PlantAssetAccess.h"
 #include "PlantGraphExportLog.h"
 #include "PlantPhysicsWriter.h"
 
@@ -18,31 +19,6 @@
 namespace rocks::plant {
 
 namespace {
-
-// 읽는 동안만 쓰는 것이라 body 안에서 에셋을 열지 않는다.
-template <class T, class Body>
-Result<void> ReadPlantAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
-                            ObjectHandle object, Body&& body) noexcept {
-    auto borrowed = registry.Resolve<T>(access, object);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? body(*value.Value()) : Result<void>::Failure(value.Error());
-}
-
-template <class T, class Body>
-Result<void> EditPlantAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
-                            ObjectHandle object, Body&& body) noexcept {
-    auto borrowed = registry.ResolveForWrite<T>(access, object);
-    if (!borrowed) {
-        return Result<void>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    return value ? body(*value.Value()) : Result<void>::Failure(value.Error());
-}
 
 bool AreSameNames(Span<const StringView> left, Span<const StringView> right) noexcept {
     if (left.Size() != right.Size()) {
