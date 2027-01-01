@@ -17,6 +17,8 @@ constexpr AssetId HlodLevel{Guid{0x4c56, 1}};
 constexpr Guid FirstCell{0x4345, 1};
 constexpr Guid SecondCell{0x4345, 2};
 constexpr Guid HlodCell{0x4346, 1};
+// 표의 모든 셀 뒤에 온다.
+constexpr Guid UnknownCell{0x4347, 1};
 
 // 바른 자료다: 단계 0의 셀 둘과 대신 하나, 단계 1의 셀 하나와 대신 하나.
 struct HlodDataScene {
@@ -119,7 +121,8 @@ TEST(LevelHlodData_GridRules) {
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.grids[0].sourceLoadingRange = 0; }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.grids[1].grid.name = Name{}; }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.grids[1].sourceGrid = Name{}; }));
-    CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.grids[1].stage = 8; }));
+    CHECK(IsCorruptAfter([](HlodDataScene& scene) { CHECK(scene.AddGrid("Main:Late", 8)); }));
+    CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.grids[1].grid.origin.y = NAN; }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) {
         scene.data.grids[1].grid.name = scene.data.grids[0].grid.name;
     }));
@@ -132,12 +135,20 @@ TEST(LevelHlodData_CellRules) {
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { CHECK(scene.AddCell(HlodCell, 1)); }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { CHECK(scene.AddCell(Guid{9, 9}, 0)); }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { CHECK(scene.AddCell(Guid{9, 9}, 8)); }));
+    // 같은 단계 안의 차례가 뒤바뀌었다.
+    CHECK(IsCorruptAfter([](HlodDataScene& scene) {
+        scene.data.cells[0].cell = SecondCell;
+        scene.data.cells[1].cell = FirstCell;
+    }));
 }
 
 TEST(LevelHlodData_ActorRules) {
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.actors[0].entity = Guid{1, 1}; }));
-    CHECK(IsCorruptAfter(
-        [](HlodDataScene& scene) { CHECK(scene.data.actors[0].layer.TryAssign(AssetId{}, "")); }));
+    CHECK(IsCorruptAfter([](HlodDataScene& scene) {
+        HlodActorRecord& actor = scene.data.actors[0];
+        CHECK(actor.layer.TryAssign(AssetId{}, ""));
+        actor.entity = HlodActorEntityId(AssetId{}, actor.sourceCell);
+    }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.actors[0].grid = 2; }));
     // 다른 단계의 격자다.
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.actors[0].grid = 1; }));
@@ -145,9 +156,14 @@ TEST(LevelHlodData_ActorRules) {
     CHECK(IsCorruptAfter([](HlodDataScene& scene) { scene.data.actors[0].boundsMax.z = NAN; }));
     CHECK(
         IsCorruptAfter([](HlodDataScene& scene) { scene.data.actors[0].boundsMax.y = INFINITY; }));
+    // 같은 단계 안의 차례가 뒤바뀌었다.
+    CHECK(IsCorruptAfter([](HlodDataScene& scene) {
+        scene.data.actors.Clear();
+        CHECK(scene.AddActor(NearLayer, SecondCell, 0) && scene.AddActor(NearLayer, FirstCell, 0));
+    }));
     // 표에 없는 셀, 다른 단계의 셀, 겹친 기록이다.
     CHECK(IsCorruptAfter(
-        [](HlodDataScene& scene) { CHECK(scene.AddActor(FarLayer, Guid{9, 9}, 1)); }));
+        [](HlodDataScene& scene) { CHECK(scene.AddActor(FarLayer, UnknownCell, 1)); }));
     CHECK(IsCorruptAfter([](HlodDataScene& scene) {
         scene.data.actors.Clear();
         CHECK(scene.AddActor(NearLayer, HlodCell, 0));

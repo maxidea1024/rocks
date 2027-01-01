@@ -28,12 +28,17 @@ bool ActorLess(const HlodActorRecord& left, const HlodActorRecord& right) noexce
     return GuidLess(left.layer.asset.value, right.layer.asset.value);
 }
 
+bool IsFinite(const Vec3d& value) noexcept {
+    return math::IsFinite(value.x) && math::IsFinite(value.y) && math::IsFinite(value.z);
+}
+
 bool AreGridsValid(Span<const HlodGridRecord> grids) noexcept {
     for (usize index = 0; index < grids.Size(); ++index) {
         const HlodGridRecord& record = grids[index];
         if (record.stage >= MaxHlodStages || record.grid.cellSize <= 0 ||
             record.grid.loadingRange <= 0 || record.sourceLoadingRange <= 0 ||
-            record.grid.name.IsNone() || record.sourceGrid.IsNone()) {
+            !IsFinite(record.grid.origin) || record.grid.name.IsNone() ||
+            record.sourceGrid.IsNone()) {
             return false;
         }
 

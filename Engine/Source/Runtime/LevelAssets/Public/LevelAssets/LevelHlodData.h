@@ -28,7 +28,8 @@ inline constexpr uint32 LevelHlodDataFormatVersion = 1;
 // 복사한 레벨은 원본의 자료를 자기 것으로 쓰지 않는다.
 //
 // 표의 규칙(Validate가 본다):
-// - grids: 단계 순. 이름은 비지 않고 서로 다르다. 크기와 범위는 1 이상이다.
+// - grids: 단계 순. 이름은 비지 않고 서로 다르다. 크기와 범위는 1 이상이고
+//   원점은 유한하다.
 // - cells: (단계, cell) 순, 겹치지 않는다.
 // - actors: (단계, sourceCell, layer) 순, 겹치지 않는다. sourceCell은 같은 단계의 cells에 있고
 //   grid는 같은 단계의 격자다.

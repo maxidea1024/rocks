@@ -1784,6 +1784,7 @@ TEST(LevelEditing_LightingDataPaths) {
     const PackageFingerprint original = set.Find(FixedId(LitMainId))->fingerprint;
     REQUIRE(other.OpenFromCopy(FixedId(LitMainId), copyPath.View(), mainPath.Value(), &original));
     CHECK(LightingIdOf(other, LitMainId) == FixedId(LitDataId));
+    CHECK(HlodDataIdOf(other, LitMainId) == LevelHlodDataId(FixedId(LitMainId)));
     // 편집 저장한 파일을 새 집합으로 다시 열어도 같은 값이다(메모리 값만 보지 않는다).
     EditorPackageSet reopened(env.allocator, config);
     REQUIRE(reopened.Initialize());
