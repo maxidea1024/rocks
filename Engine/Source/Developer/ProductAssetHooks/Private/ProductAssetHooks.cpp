@@ -7,6 +7,7 @@
 #include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <Font/FontAssetHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialAssetHooks.h>
 #include <MeshComponentCook/SkeletalMeshSlotTags.h>
@@ -53,6 +54,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 글꼴 빌드 의존(MaterialSystem 6.15절 — 머티리얼이 읽는 페이지 텍스처).
+    if (auto registered = RegisterFontAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

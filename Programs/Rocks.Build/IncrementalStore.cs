@@ -351,6 +351,20 @@ internal static class Fingerprints
         return (written >= moment - ClockStep && written <= DateTime.UtcNow + ClockStep) || (!File.Exists(path) && !Directory.Exists(path));
     }
 
+    /// <summary>
+    /// <paramref name="moment"/>(UTC) 전에 쓰인 파일을, 돌아온 뒤의 시각으로 물은 <see cref="WrittenSince"/>가 거짓으로 답하게 될 때까지 기다린다.
+    /// 기다리지 않으면 저장하자마자 시작한 빌드에서 그 파일을 읽은 액션이 "도는 동안 바뀌었다"며 실패한다. 이미 지났으면(실제 타깃의 빌드는
+    /// 계획에만 몇 초가 든다) 바로 돌아온다.
+    /// </summary>
+    internal static async Task WaitPastClockStepAsync(DateTime moment, CancellationToken cancellationToken)
+    {
+        // 기다리는 동안 시계가 뒤로 가면 남은 시간이 처음보다 길어진다. 그때는 더 기다리지 않는다.
+        for (TimeSpan left = moment + ClockStep - DateTime.UtcNow; left >= TimeSpan.Zero && left <= ClockStep; left = moment + ClockStep - DateTime.UtcNow)
+        {
+            await Task.Delay(left + TimeSpan.FromMilliseconds(1), cancellationToken);
+        }
+    }
+
     /// <summary>기억한 값을 쓰지 않고 파일을 읽는다.</summary>
     internal static string ComputeFileHash(string path)
     {
