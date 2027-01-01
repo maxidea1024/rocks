@@ -292,8 +292,9 @@ void RunDraws(Device& device, Allocator& allocator, Bench& bench) noexcept {
               "sampler switches in one recording ignore no draw");
 
         // 6) 텍스처 둘을 그리기마다 번갈아 묶는다. D3D12는 ring을 다 쓴 뒤 다른 heap으로 갈아탄다
-        //    (9.11절, 개정 134). VS table과 Sampler table은 갈아타기 훨씬 전에 복사한 것이라, 새
-        //    heap에서 다시 걸지 않으면 마지막 그리기의 VS 열과 샘플러 열이 틀린다.
+        //    (9.11절, 개정 134). VS table은 갈아타기 훨씬 전에 복사한 것이라, 옛
+        //    heap의 자리를 잊지 않으면 마지막 그리기의 VS 열이 틀린다. Sampler heap은 바뀌지
+        //    않는다.
         const uint64 ignoredBeforeTextures = device.IgnoredDraws();
         Check(albedoSlot && bench.Draw([&](CommandContext& commands) noexcept {
             commands.SetPipeline(first.Value());

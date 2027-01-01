@@ -62,9 +62,9 @@ D3D12Device::~D3D12Device() {
     if (mostOnlineUsed_ != 0) {
         Log::Info(LogGraphicsD3D12,
                   "D3D12 used up to {Descriptors} shader-visible descriptors in one recording (the "
-                  "shared ring has {Ring}), with up to {Heaps} extra heaps; {Created} extra heaps "
-                  "were created",
-                  mostOnlineUsed_, OnlineDescriptorsPerQueue, onlineHeaps_.MostPerRecording(),
+                  "shared ring has {Ring}), and kept up to {Heaps} extra heaps; {Created} extra "
+                  "heaps were created",
+                  mostOnlineUsed_, OnlineDescriptorsPerQueue, onlineHeaps_.MostHeld(),
                   onlineHeaps_.Created());
     }
 

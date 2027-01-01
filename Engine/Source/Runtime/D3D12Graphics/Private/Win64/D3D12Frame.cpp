@@ -334,7 +334,6 @@ void D3D12Device::ResetBindings() noexcept {
     samplerTables_.Clear();
     // 새 기록은 queue의 ring부터 쓴다.
     extraHeap_ = nullptr;
-    extraUsed_ = 0;
 
     onlineExhaustedLogged_ = false;
     bufferStates_.Clear();

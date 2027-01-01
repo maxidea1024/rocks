@@ -288,6 +288,8 @@ void RunComputeWrites(Bench& bench) noexcept {
 // D3D12 장치가 queue마다 두는 descriptor ring의 칸 수다(D3D12DeviceImpl.h
 // OnlineDescriptorsPerQueue). 그보다 많이 쓰는 기록은 다른 heap으로 갈아타야 한다.
 constexpr uint32 DescriptorRingSize = 131'072;
+// ring이 찬 기록 바로 뒤에 기다리지 않고 내는 작은 기록의 수다.
+constexpr uint32 RecordingsAfterRollOver = 24;
 
 // 기록 하나가 descriptor ring을 다 써도 뒤의 clear·dispatch·그리기가 그대로 실행된다. 빈 ring에서
 // ring 끝의 left칸 앞까지 채운 뒤 table 셋(쓰기 2칸, VS 1칸, PS 1칸)을 거므로, left마다 다른
@@ -327,7 +329,7 @@ void RunDescriptorRollOver(Bench& bench) noexcept {
 
     Check(ready, "descriptor roll-over views");
     const uint64 ignoredBefore = device.IgnoredDraws();
-    constexpr uint32 MostLeft = 5;
+    constexpr uint32 MostLeft = 7;
     for (uint32 left = 0; ready && left <= MostLeft; ++left) {
         // 앞 제출이 모두 끝나야 ring 전체가 빈다.
         Check(device.WaitIdle().IsOk(), "wait for an empty descriptor ring");
@@ -364,6 +366,38 @@ void RunDescriptorRollOver(Bench& bench) noexcept {
         Check(ReadWords(device, bench.allocator, scratch.Value(), words, 8) &&
                   words[0] == left + 100 && words[7] == left + 100,
               "a clear past the descriptor ring writes the buffer");
+    }
+
+    // 앞 기록이 ring을 아직 쥐고 있어도 뒤의 작은 기록이 모두 제대로 그린다.
+    if (ready) {
+        bool recorded = device.WaitIdle().IsOk();
+        auto full = device.BeginOffscreen(bench.target, {});
+        for (uint32 index = 0; full && index < DescriptorRingSize && recorded; ++index) {
+            recorded = full.Value()->ClearWritableBufferView(scratchWrite.Value(), 1).IsOk();
+        }
+
+        recorded = recorded && full && device.EndFrame().IsOk();
+        for (uint32 index = 0; index < RecordingsAfterRollOver && recorded; ++index) {
+            auto frame = device.BeginOffscreen(bench.target, {});
+            recorded = frame.IsOk();
+            if (frame) {
+                CommandContext& commands = *frame.Value();
+                commands.SetPipeline(writer.Value());
+                SetFill(commands, Constants(0.0f, FullScreen, index % 2 == 0 ? 1.0f : 0.25f, 0.5f,
+                                            0.0f, 1.0f));
+                commands.SetWritableBufferView(0, itemsWrite.Value());
+                commands.SetWritableBufferView(1, codesWrite.Value());
+                commands.Dispatch(1);
+                commands.SetPipeline(reader.Value());
+                commands.SetBufferView(0, itemsRead.Value());
+                commands.SetBufferView(1, codesRead.Value());
+                commands.Draw(3);
+                recorded = device.EndFrame().IsOk();
+            }
+        }
+
+        Check(recorded && bench.Read(bench.target) && bench.PixelIs(4, 4, {64, 128, 96, 255}),
+              "recordings right after a full descriptor ring draw");
     }
 
     Check(device.IgnoredDraws() == ignoredBefore, "no draw past the descriptor ring is ignored");

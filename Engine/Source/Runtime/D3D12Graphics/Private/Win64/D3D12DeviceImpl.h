@@ -1183,11 +1183,12 @@ private:
     Result<uint64> AllocateTransient(UploadRingAllocator& ring, uint64 size,
                                      uint64 alignment) noexcept;
     // shader-visible ring에서 count칸을 잡아 첫 칸의 CPU·GPU handle을 준다. ring이 찼으면 기다리지
-    // 않고 새 heap으로 갈아탄다(RollOverOnline). 그러면 앞에서 건 table이 모두 풀린다.
+    // 않고 새 heap으로 갈아탄다(SwitchOnlineHeap). 그러면 앞에서 건 table이 모두 풀린다.
     bool AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
                         D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept;
-    // 지금 기록이 쓸 descriptor heap을 OnlineHeapPool의 것으로 바꿔 건다. 만들지 못하면 거짓이다.
-    bool RollOverOnline() noexcept;
+    // 지금 기록이 쓸 descriptor heap을 OnlineHeapPool의 것으로 바꿔 건다.
+    void SwitchOnlineHeap(ID3D12DescriptorHeap* heap) noexcept;
+    void ReportOnlineHeapFailure(HRESULT failure) noexcept;
     // 지금 기록의 descriptor heap과 sampler heap을 명령 목록에 건다.
     void BindOnlineHeaps() noexcept;
     // 앞에서 복사한 SRV·UAV·CBV table을 잊는다.
@@ -1747,11 +1748,10 @@ private:
     TransientRings graphicsRings_;
     TransientRings computeRings_;
     ComRef<ID3D12DescriptorHeap> online_;
-    // ring을 다 쓴 기록이 갈아타는 heap들이다. extraHeap_은 지금 기록이 쓰는 것이고(null이면 ring),
-    // extraUsed_는 그 heap에서 쓴 칸 수, onlineSwitches_는 지금까지 갈아탄 횟수다.
+    // ring이 찬 기록이 갈아타는 heap들이다. extraHeap_은 지금 기록이 쓰는 것이고(null이면 ring),
+    // onlineSwitches_는 지금까지 갈아탄 횟수다.
     OnlineHeapPool onlineHeaps_;
     ID3D12DescriptorHeap* extraHeap_ = nullptr;
-    uint32 extraUsed_ = 0;
     uint64 onlineSwitches_ = 0;
     // 지금 기록이 쓴 칸 수와 기록 하나가 쓴 가장 많은 칸 수다(종료 로그가 적는다).
     uint64 onlineUsed_ = 0;

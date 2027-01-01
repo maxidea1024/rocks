@@ -295,14 +295,30 @@ bool D3D12Device::AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
 
     if (heap == nullptr) {
         // ring이 찼거나(앞 프레임이 아직 쓰는 칸을 기다리지 않는다) 이미 갈아탔다.
-        if ((extraHeap_ == nullptr || OnlineDescriptorsPerQueue - extraUsed_ < count) &&
-            !RollOverOnline()) {
-            return false;
-        }
+        const OnlineHeapPool::Slots slots = onlineHeaps_.Take(
+            device_.Get(), computeRecording_,
+            computeRecording_ ? ComputeCompletedValue() : fence_->GetCompletedValue(), count);
+        if (slots.heap != nullptr) {
+            if (slots.heap != extraHeap_) {
+                SwitchOnlineHeap(slots.heap);
+            }
 
-        heap = extraHeap_;
-        index = extraUsed_;
-        extraUsed_ += count;
+            heap = slots.heap;
+            index = slots.first;
+        } else {
+            // 새 heap을 만들지 못하면 앞 제출이 ring을 비울 때까지 기다린다.
+            TransientRings& rings = ActiveRings();
+            auto offset = extraHeap_ == nullptr
+                              ? AllocateTransient(rings.descriptors, count, 1)
+                              : Result<uint64>::Failure(ErrorCode::CapacityExceeded);
+            if (!offset) {
+                ReportOnlineHeapFailure(slots.failure);
+                return false;
+            }
+
+            heap = online_.Get();
+            index = rings.descriptorBase + offset.Value();
+        }
     }
 
     onlineUsed_ += count;
@@ -313,35 +329,29 @@ bool D3D12Device::AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
     return true;
 }
 
-bool D3D12Device::RollOverOnline() noexcept {
-    HRESULT failure = S_OK;
-    ID3D12DescriptorHeap* const heap = onlineHeaps_.Take(
-        device_.Get(), computeRecording_,
-        computeRecording_ ? ComputeCompletedValue() : fence_->GetCompletedValue(), failure);
-    if (heap == nullptr) {
-        if (!onlineExhaustedLogged_) {
-            onlineExhaustedLogged_ = true;
-            Log::Error(LogGraphicsD3D12,
-                       "D3D12 could not create another shader-visible descriptor heap ({Result}); "
-                       "further draws in the recording are ignored",
-                       static_cast<uint32>(failure));
-        }
-
-        return false;
+void D3D12Device::ReportOnlineHeapFailure(HRESULT failure) noexcept {
+    if (onlineExhaustedLogged_) {
+        return;
     }
 
+    onlineExhaustedLogged_ = true;
+    Log::Error(LogGraphicsD3D12,
+               "D3D12 could not create another shader-visible descriptor heap ({Result}); further "
+               "draws in the recording are ignored",
+               static_cast<uint32>(failure));
+}
+
+void D3D12Device::SwitchOnlineHeap(ID3D12DescriptorHeap* heap) noexcept {
     if (onlineSwitches_++ == 0) {
         Log::Info(LogGraphicsD3D12,
-                  "A D3D12 recording needs more than the shared ring of {Descriptors} descriptors; "
-                  "it moves on to extra heaps",
+                  "D3D12 recordings in flight need more than the shared ring of {Descriptors} "
+                  "descriptors; they move on to extra heaps",
                   OnlineDescriptorsPerQueue);
     }
 
     extraHeap_ = heap;
-    extraUsed_ = 0;
     ForgetViewTables();
     BindOnlineHeaps();
-    return true;
 }
 
 void D3D12Device::BindOnlineHeaps() noexcept {
@@ -391,7 +401,6 @@ void D3D12Device::CloseTransientRings(bool compute, uint64 fence) noexcept {
     rings.samplers.CloseBatch(fence);
     onlineHeaps_.Close(fence, fence_->GetCompletedValue(), ComputeCompletedValue());
     extraHeap_ = nullptr;
-    extraUsed_ = 0;
     mostOnlineUsed_ = onlineUsed_ > mostOnlineUsed_ ? onlineUsed_ : mostOnlineUsed_;
     onlineUsed_ = 0;
 }
