@@ -16,8 +16,7 @@
 namespace rocks {
 
 struct PlumeCompiledSimStageLoop {
-    explicit PlumeCompiledSimStageLoop(Allocator& allocator) noexcept
-        : numLoopsBinding(allocator) {
+    explicit PlumeCompiledSimStageLoop(Allocator& allocator) noexcept : numLoopsBinding(allocator) {
     }
 
     int32 numLoops = 1;

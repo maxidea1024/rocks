@@ -620,8 +620,9 @@ TEST(PlumeCompiler_SimStageLoops) {
         loops[0].numLoopsBinding = env.Intern("User.Loops");
         scene.loops = loops;
         CHECK(scene.LoopsPass(SimRequestStageCount));
-        const SimRequestRange expected[] = {
-            {1, StringView(), 0, 0}, {SimRequestLoops, "User.Loops", 1, 2}, {1, StringView(), 3, 3}};
+        const SimRequestRange expected[] = {{1, StringView(), 0, 0},
+                                            {SimRequestLoops, "User.Loops", 1, 2},
+                                            {1, StringView(), 3, 3}};
         CHECK(SimRequestRanges(scene.Compile(SimRequestStageCount), expected));
     }
 

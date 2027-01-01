@@ -481,8 +481,8 @@ Result<void> PlumeResolveSimStageThreads(const PlumeSystemCompileRequest& reques
             }
 
             PlumeCompiledSimStageInfo& info = slot.simStageInfos[infoIndex++];
-            auto threads = SimStagesOverrideThreads(request, *entry.stage, emitter.name,
-                                                    emitter.id, result, info);
+            auto threads = SimStagesOverrideThreads(request, *entry.stage, emitter.name, emitter.id,
+                                                    result, info);
             if (!threads) {
                 return Result<void>::Failure(threads.Error());
             }

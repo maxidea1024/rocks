@@ -22,7 +22,8 @@ namespace rocks {
 struct ROCKS_PLUME_API PlumeCompiledSimStageLoopData {
     PlumeCompiledSimStageLoopData() noexcept;
     PlumeCompiledSimStageLoopData(PlumeCompiledSimStageLoopData&& other) noexcept = default;
-    PlumeCompiledSimStageLoopData& operator=(PlumeCompiledSimStageLoopData&& other) noexcept = default;
+    PlumeCompiledSimStageLoopData&
+    operator=(PlumeCompiledSimStageLoopData&& other) noexcept = default;
     PlumeCompiledSimStageLoopData(const PlumeCompiledSimStageLoopData&) = delete;
     PlumeCompiledSimStageLoopData& operator=(const PlumeCompiledSimStageLoopData&) = delete;
 

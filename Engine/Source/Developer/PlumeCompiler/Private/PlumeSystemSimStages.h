@@ -23,9 +23,9 @@ namespace rocks::detail {
 //   partialParticleUpdate는 !disablePartialParticleUpdate && writesParticles && !writesAlive &&
 //   readsOwnParticles[slot] == 0(PUD506), setAttributes는 부분 쓰기일 때 쓴 속성의 layout 변수
 //   번호 오름차순(layout에 없으면 컴파일러 결함 — InternalError, subject 속성 이름).
-// - 상태 반복: 속성을 PlumeResolveBinding(Particles)으로 풀어 layout의 int 하나 변수를 찾는다(없거나
-//   맞지 않으면 ParticleStateAttributeMissing, subject 속성 이름). writesParticles이고 부분 쓰기가
-//   아니면 ParticleStateIterationInvalid(subject 단계 이름).
+// - 상태 반복: 속성을 PlumeResolveBinding(Particles)으로 풀어 layout의 int 하나 변수를
+//   찾는다(없거나 맞지 않으면 ParticleStateAttributeMissing, subject 속성 이름).
+//   writesParticles이고 부분 쓰기가 아니면 ParticleStateIterationInvalid(subject 단계 이름).
 // - 실행 조건·반복 수·원소 수 binding(8.32.9.2절): 풀린 이름과 기본값, 원소 수는 DirectSet 차원이
 //   쓰는 칸만.
 // 또 켜진 GPU 이미터의 단계 스크립트가 모두 성공했으면(단계 0개 포함) slot.simStageLoops에 묶음

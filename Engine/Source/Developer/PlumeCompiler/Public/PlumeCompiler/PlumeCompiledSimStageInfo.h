@@ -37,9 +37,10 @@ namespace rocks {
 
 struct PlumeCompiledSimStageInfo {
     explicit PlumeCompiledSimStageInfo(Allocator& allocator) noexcept
-        : name(allocator), setAttributes(allocator), enabledBinding(allocator), numIterationsBinding(allocator),
-          elementCountBindingX(allocator), elementCountBindingY(allocator),
-          elementCountBindingZ(allocator), iterationPort(allocator) {
+        : name(allocator), setAttributes(allocator), enabledBinding(allocator),
+          numIterationsBinding(allocator), elementCountBindingX(allocator),
+          elementCountBindingY(allocator), elementCountBindingZ(allocator),
+          iterationPort(allocator) {
     }
 
     Guid id;
