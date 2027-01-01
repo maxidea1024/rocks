@@ -42,6 +42,12 @@ struct LevelCookReferences {
     Array<SoftObjectRef<>> soft;
 };
 
+// 쿠킹한 본문 body의 노드 형과 값이 고른 클래스, placementTypes(배치가 만들 수 있는 타입)를
+// context.bodyTypes에 더한다(null이면 아무것도 하지 않는다 — BuildTargets 3.15절 BD66). 주 본문과
+// 셀 본문마다 부른다. 오류(진단은 context): 할당 실패.
+Result<void> AppendCookedBodyTypes(CookContext& context, Span<const TypeId> placementTypes,
+                                   const LevelBodyEncodeResult& body) noexcept;
+
 // 본문의 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(LevelPackage 2.4절 — 저장과 같은 규칙). 레벨
 // 하나의 본문들을 차례로 넘기면 없는 대상의 경고를 되풀이하지 않는다.
 class LevelCookReferenceReader {

@@ -626,7 +626,12 @@ struct GraphNodeSummary {
     // 선언 subobject 노드(graph 형식 3 종류 1)인지와 그 SubobjectGuid다.
     bool declaredSubobject = false;
     Guid subobjectId{};
-    // Record 저장 버전이다(처음부터 건너뛴 노드는 0 — Record를 읽지 않는다).
+    // Record를 저장한 타입이다. 저장한 뒤 소유 클래스의 SubobjectClass 교체가 바뀌었거나 저장한
+    // 클래스가 등록되지 않은 선언 subobject 노드만 type과 다르다(Docs/Design/Prefab 16.40.5절).
+    // 저장할 때 만든 타입 표는 이 타입으로 찾는다.
+    TypeId recordType{};
+    // Record 저장 버전이다(recordType 기준 — 그 타입이 등록되지 않았어도 Record header의 값이다).
+    // 건너뛴 노드(skipped)는 0이다.
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;

@@ -1,7 +1,5 @@
 #include "MaterialMaskThumbnail.h"
 
-#include "ThumbnailAssetLoad.h"
-
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Collision/MaterialMaskColor.h>
@@ -11,6 +9,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
+#include <EditorFramework/Thumbnails/ThumbnailAssetLoad.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <PhysicsAssets/PhysicalMaterialMask.generated.h>
