@@ -13,6 +13,7 @@
 #include <Foliage/Volumes/FoliageVolume.h>
 #include <Foliage/Volumes/FoliageVolumeBox.generated.h>
 #include <FoliageTools/Edit/FoliageCleanup.h>
+#include <World/Primitives/ShapeLineList.h>
 
 namespace rocks::test::foliage_volume_tests_file {
 
@@ -90,6 +91,42 @@ TEST(FoliageTools_VolumeDefaults) {
             CHECK(value.CollisionProfileName() == StringView("NoCollision"));
         }));
     }
+}
+
+// 상자가 닿는 타일의 경계를 가운데 높이에 긋는다. 너무 많으면 테두리만 긋는다.
+TEST(FoliageTools_VolumeDrawsItsTiles) {
+    StrokeBench bench;
+    World& world = bench.Current();
+    const Transform place(Quatd::Identity(), Vec3d(500.0, -500.0, 40.0), Vec3d(6.0, 2.0, 1.0));
+    auto volume = world.SpawnActor<FoliageVolume>(SpawnParams::At(place, world.PersistentLevel()));
+    REQUIRE(volume);
+    ObjectHandle box;
+    REQUIRE(world.With<FoliageVolume>(
+        volume.Value(), [&box](const FoliageVolume& value) noexcept { box = value.BoxHandle(); }));
+    ShapeLineList lines(FoliageAllocator());
+    const auto draw = [&](float tileSize) noexcept {
+        lines.Clear();
+        CHECK(world.With<FoliageVolumeBox>(box, [&](FoliageVolumeBox& value) noexcept {
+            CHECK(value.HasEditorSelectionLines());
+            value.ShowTiles(tileSize);
+            value.AppendEditorSelectionLines(lines);
+        }));
+    };
+    draw(0.0f);
+    CHECK(lines.Lines().IsEmpty());
+    // x는 −100에서 1100까지라 타일 셋, y는 −700에서 −300까지라 하나다.
+    draw(1000.0f);
+    REQUIRE(lines.Lines().Size() == 6);
+    for (const ShapeLine& line : lines.Lines()) {
+        CHECK(line.start.z == 40.0 && line.end.z == 40.0 && line.color == Color::Yellow());
+        for (const Vec3d& point : {line.start, line.end}) {
+            CHECK(point.x >= -1000.0 && point.x <= 2000.0);
+            CHECK(point.y >= -1000.0 && point.y <= 0.0);
+        }
+    }
+
+    draw(10.0f);
+    CHECK(lines.Lines().Size() == 4);
 }
 
 // 볼륨을 지우면 줄이 빈다. 그 변경은 바닥 표를 건드리지 않고, 되돌리고 다시 할 수 있다.

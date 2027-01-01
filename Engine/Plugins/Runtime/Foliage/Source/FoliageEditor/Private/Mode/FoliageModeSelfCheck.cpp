@@ -106,9 +106,10 @@ FoliageModeSelfCheck::FoliageModeSelfCheck(FoliageEditorMode& mode,
                                            const editor::PanelSelfCheckContext& context,
                                            const editor::PanelServices& services, World& world,
                                            editor::WorldDocument& document,
-                                           FoliageEditorPanel& panel) noexcept
+                                           FoliageEditorPanel& panel,
+                                           FoliageVolumeSession* volumes) noexcept
     : mode_(mode), view_(view), context_(context), services_(services), world_(world),
-      document_(document), panel_(panel) {
+      document_(document), panel_(panel), volumes_(volumes) {
 }
 
 bool FoliageModeSelfCheck::Run() noexcept {
@@ -117,7 +118,7 @@ bool FoliageModeSelfCheck::Run() noexcept {
     const FoliagePaletteLook look = mode_.PaletteLook();
     const bool isDone = CheckEmptyPalette() && CheckNewType() && CheckPaint() && CheckSelect() &&
                         CheckMove() && CheckGroundMove() && CheckDelete() && CheckLassoAndErase() &&
-                        CheckScreens() && MeasureLargeAmounts();
+                        CheckScreens() && CheckVolume() && MeasureLargeAmounts();
     mode_.SetTool(tool);
     mode_.SetValues(values);
     mode_.SetPaletteLook(look);

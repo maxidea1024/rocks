@@ -33,6 +33,10 @@ constexpr TextLiteral UnknownKind = Loc("Foliage.Palette.UnknownKind", "Foliage 
 constexpr TextLiteral ItemToolTip =
     Loc("Foliage.Palette.Item.ToolTip",
         "{Name}\nSource Asset Type: {Type}\nInstance Count: {Count, number}");
+constexpr TextLiteral GrownItemToolTip =
+    Loc("Foliage.Palette.Item.GrownToolTip",
+        "{Name}\nSource Asset Type: {Type}\nInstance Count: {Count, number}\nPlaced by Procedural "
+        "Foliage Volumes: {Grown, number}");
 constexpr TextLiteral BrokenToolTip =
     Loc("Foliage.Palette.Item.Broken",
         "This foliage type cannot be painted. The asset is missing or its settings are not valid.");
@@ -83,10 +87,11 @@ Text FoliageItemToolTip(const FoliagePaletteItem& item,
                         const editor::AssetKindRegistry* kinds) noexcept {
     const editor::AssetKindDesc* const kind =
         kinds != nullptr ? kinds->Find(FoliageItemClass(item)) : nullptr;
-    return ItemToolTip.Format(
-        {{"Name", FoliageItemName(item)},
-         {"Type", kind != nullptr ? kind->displayName.Clone() : Text(UnknownKind)},
-         {"Count", static_cast<int64>(item.placed)}});
+    return (item.grown > 0 ? GrownItemToolTip : ItemToolTip)
+        .Format({{"Name", FoliageItemName(item)},
+                 {"Type", kind != nullptr ? kind->displayName.Clone() : Text(UnknownKind)},
+                 {"Count", static_cast<int64>(item.placed)},
+                 {"Grown", static_cast<int64>(item.grown)}});
 }
 
 Text FoliageItemProblem(const FoliagePaletteItem& item) noexcept {

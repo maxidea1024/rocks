@@ -23,7 +23,8 @@ class World;
 
 // 바닥이 바뀐 것을 그 위의 식생이 따라가게 하는 일이다(Docs/Design/Foliage 12장). 바닥을 가리키는
 // 칸의 표도 함께 고친다. 여러 바닥을 한 번에 넘겨야 한다: 칸을 넘은 식생이 다음 칸의 같은 바닥에
-// 들어가 두 번 움직이지 않는다. 되돌리기 기록은 Finish가 한 번에 한다. 끝내지 않고 없애면 취소다.
+// 들어가 두 번 움직이지 않는다. 지운 볼륨이 심은 식생도 여기서 지운다. 되돌리기 기록은 Finish가 한
+// 번에 한다. 끝내지 않고 없애면 취소다.
 //
 // 사용 예(바위 하나가 움직였다):
 //   auto edit = FoliageBaseEdit::Begin(world, sink);
@@ -67,6 +68,14 @@ public:
 
     // 바닥이 지워졌다. 위의 식생을 지우고 줄을 비운다. 식생의 Actor도 지운다.
     Result<void> Remove(Span<const FoliageRowKey> rows) noexcept;
+
+    // 볼륨이 지워졌다. 그것이 심은 식생을 지우고 볼륨 표의 줄을 비운다(13.9절). 식생의 Actor도
+    // 지운다. 지운 식생이 바닥을 따라 움직이거나 복사되지 않게, 다른 것보다 먼저 부른다.
+    //
+    // 사용 예(볼륨의 줄은 CollectFoliageVolumeRows와 같은 줄이다):
+    //   const FoliageRowKey row{cell, 0};
+    //   auto removed = edit.Value().RemoveVolumes(Span<const FoliageRowKey>(&row, 1));
+    Result<void> RemoveVolumes(Span<const FoliageRowKey> rows) noexcept;
 
     // 없어진 지형 컴포넌트 위의 식생을 그 자리의 새 컴포넌트에 잇고 옛 줄을 비운다. 식생은 움직이지
     // 않는다. 지형이나 그 자리의 컴포넌트가 없으면 식생을 지운다. 지형의 크기나 region의 격자를

@@ -13,17 +13,10 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <EngineAssets/ComponentAssetLoader.h>
 #include <Foliage/Cells/FoliageCellComponent.generated.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
-#include <Foliage/FoliageType.generated.h>
-#include <Foliage/FoliageTypeActor.generated.h>
-#include <Foliage/FoliageTypeActor.h>
 #include <FoliageTools/Actors/FoliageActorEdits.h>
-#include <Object/ObjectAccessContext.h>
-#include <Object/ObjectRegistry.h>
-#include <Task/TaskLane.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -36,6 +29,7 @@ Result<void> FoliageToolTypes::Refresh() noexcept {
     for (UniquePtr<FoliageToolType>& each : types_) {
         each->isListed = false;
         each->placed = 0;
+        each->grown = 0;
         each->checksActors = true;
     }
 
@@ -83,6 +77,7 @@ Result<void> FoliageToolTypes::ListPlaced() noexcept {
         return Result<void>::Success();
     }
 
+    HashMap<FoliageRowKey, Grown> grown(FoliageAllocator());
     Array<ObjectHandle> cells(FoliageAllocator());
     auto listed = foliage->AppendCells(cells);
     for (usize index = 0; listed && index < cells.Size(); ++index) {
@@ -100,6 +95,8 @@ Result<void> FoliageToolTypes::ListPlaced() noexcept {
                     if (entry) {
                         entry.Value()->isListed = true;
                         entry.Value()->placed += count;
+                        entry.Value()->grown += CountGrown(
+                            cell, {cells[index], static_cast<uint32>(block)}, grown_, grown);
                     } else {
                         listed = Result<void>::Failure(entry.Error());
                     }
@@ -107,7 +104,32 @@ Result<void> FoliageToolTypes::ListPlaced() noexcept {
             });
     }
 
+    grown_ = Move(grown);
     return listed;
+}
+
+usize FoliageToolTypes::CountGrown(const FoliageCellComponent& cell, const FoliageRowKey& key,
+                                   const HashMap<FoliageRowKey, Grown>& known,
+                                   HashMap<FoliageRowKey, Grown>& next) noexcept {
+    // 손으로만 칠한 칸이 대부분이다.
+    if (cell.Volumes().IsEmpty()) {
+        return 0;
+    }
+
+    Grown grown;
+    grown.revision = cell.BlockRevision(key.row);
+    const Grown* const before = known.Find(key);
+    if (before != nullptr && before->revision == grown.revision) {
+        grown.count = before->count;
+    } else {
+        for (const FoliageInstance& plant : cell.Blocks()[key.row].instances) {
+            grown.count += plant.volume != FoliageInstance::NoVolume ? 1 : 0;
+        }
+    }
+
+    // 적지 못하면 다음에 다시 센다.
+    (void)next.Insert(key, grown);
+    return grown.count;
 }
 
 Result<FoliageToolType*> FoliageToolTypes::Ensure(const SoftObjectRef<FoliageType>& type) noexcept {
@@ -230,10 +252,7 @@ void FoliageToolTypes::Reread(Span<const AssetId> types) noexcept {
         each->isStale = true;
         each->checksActors = true;
         // 앞에 실패한 요청은 다시 한다. 그사이 저장했을 수 있다.
-        if (each->loadEnd && each->loadEnd->failure != ErrorCode::None) {
-            each->ticket = {};
-            each->loadEnd = {};
-        }
+        each->reader.Retry();
     }
 }
 
@@ -290,127 +309,13 @@ usize FoliageToolTypes::CountStale(const FoliageToolType& entry) noexcept {
 }
 
 Result<void> FoliageToolTypes::Read(FoliageToolType& entry) noexcept {
-    auto source = sources_.Open(entry.type.asset);
-    if (!source) {
-        return Result<void>::Failure(source.Error());
+    auto paint = entry.reader.Read(world_, sources_, entry.type);
+    entry.isActor = entry.reader.IsActor();
+    if (!paint) {
+        return Result<void>::Failure(paint.Error());
     }
 
-    ObjectAccessScope scope(source.Value().registry->OwnerAccess());
-    auto actor = ReadActor(entry, source.Value());
-    return !actor && actor.Error() == ErrorCode::TypeMismatch ? ReadMesh(entry, source.Value())
-                                                              : Move(actor);
-}
-
-Result<void> FoliageToolTypes::ReadActor(FoliageToolType& entry,
-                                         const FoliageOpenType& source) noexcept {
-    ClassRef<Actor> actorClass;
-    auto known = WithOpenFoliageType<FoliageTypeActor>(
-        source, [&actorClass](const FoliageTypeActor& type) noexcept {
-            actorClass = type.actorClass;
-            return Result<void>::Success();
-        });
-    entry.isActor = known.IsOk();
-    if (!known) {
-        return known;
-    }
-
-    if (!entry.probe || entry.probedClass != actorClass.Id()) {
-        entry.probe.Reset();
-        auto begun = FoliageActorProbe::Begin(world_, actorClass);
-        if (!begun) {
-            return Result<void>::Failure(begun.Error());
-        }
-
-        auto kept = UniquePtr<FoliageActorProbe>::TryMake(FoliageAllocator(), Move(begun.Value()));
-        if (!kept) {
-            return Result<void>::Failure(kept.Error());
-        }
-
-        entry.probe = Move(kept.Value());
-        entry.probedClass = actorClass.Id();
-    }
-
-    auto shape = entry.probe->Measure();
-    if (!shape) {
-        if (shape.Error() != ErrorCode::NotReady) {
-            // 재는 Actor가 없어졌다. 다음에 다시 만든다.
-            entry.probe.Reset();
-        }
-
-        return Result<void>::Failure(shape.Error());
-    }
-
-    return WithOpenFoliageType<FoliageTypeActor>(
-        source, [&](const FoliageTypeActor& type) noexcept -> Result<void> {
-            auto made = FoliagePaintType::CaptureActor(world_, entry.type, type, shape.Value());
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            entry.paint.Emplace(Move(made.Value()));
-            return Result<void>::Success();
-        });
-}
-
-Result<void> FoliageToolTypes::ReadMesh(FoliageToolType& entry,
-                                        const FoliageOpenType& source) noexcept {
-    if (auto loading = Load(entry); !loading) {
-        return loading;
-    }
-
-    return WithOpenFoliageType<FoliageType>(
-        source, [&](const FoliageType& type) noexcept -> Result<void> {
-            auto made = FoliagePaintType::Capture(world_, entry.type, type);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            entry.paint.Emplace(Move(made.Value()));
-            return Result<void>::Success();
-        });
-}
-
-Result<void> FoliageToolTypes::Load(FoliageToolType& entry) noexcept {
-    if (entry.loadEnd) {
-        return entry.loadEnd->failure == ErrorCode::None
-                   ? Result<void>::Success()
-                   : Result<void>::Failure(entry.loadEnd->failure);
-    }
-
-    auto* loader = world_.GetSubsystem<ComponentAssetLoader>();
-    AssetManager* manager = loader != nullptr ? loader->Manager() : nullptr;
-    if (manager == nullptr) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
-    }
-
-    auto end = SharedPtr<FoliageToolType::LoadEnd>::TryMake(FoliageAllocator());
-    if (!end) {
-        return Result<void>::Failure(end.Error());
-    }
-
-    auto ready = AssetReadyCallback::TryCreate(
-        FoliageAllocator(),
-        [kept = end.Value()](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
-            kept->failure = lease ? ErrorCode::None : lease.Error();
-        });
-    if (!ready) {
-        return Result<void>::Failure(ready.Error());
-    }
-
-    AssetRequest request;
-    request.id = entry.type.asset;
-    auto ticket = manager->RequestAsset(request);
-    if (!ticket) {
-        return Result<void>::Failure(ticket.Error());
-    }
-
-    if (auto listening = manager->OnReady(ticket.Value(), TaskLane::Game, Move(ready.Value()));
-        !listening) {
-        return listening;
-    }
-
-    entry.ticket = Move(ticket.Value());
-    entry.loadEnd = Move(end.Value());
+    entry.paint.Emplace(Move(paint.Value()));
     return Result<void>::Success();
 }
 

@@ -21,7 +21,10 @@ struct FoliagePaletteItem {
     String name{FoliageAllocator()};
     // 에셋의 클래스다. 없는 에셋이면 0이다.
     TypeId assetClass{};
+    // 손으로 놓은 수다.
     usize placed = 0;
+    // 볼륨이 심은 수다. placed에 들지 않는다.
+    usize grown = 0;
     // 에셋의 값과 어긋난 액터의 수다.
     usize staleActors = 0;
     bool isEnabled = true;

@@ -53,6 +53,16 @@ constexpr FoliageCommandRow FoliageCommandRows[] = {
      Loc("Foliage.Commands.ReflectSelectionToolTip",
          "Select the foliage types of the selected instances in the palette"),
      {}},
+    {FoliageResimulateCommand,
+     Loc("Foliage.Commands.Resimulate", "Resimulate Procedural Foliage"),
+     Loc("Foliage.Commands.ResimulateToolTip",
+         "Grow the forests of the selected procedural foliage volumes again"),
+     {}},
+    {FoliageClearVolumesCommand,
+     Loc("Foliage.Commands.ClearVolumes", "Clear Procedural Foliage"),
+     Loc("Foliage.Commands.ClearVolumesToolTip",
+         "Remove the foliage that the selected procedural foliage volumes planted"),
+     {}},
 };
 
 } // namespace

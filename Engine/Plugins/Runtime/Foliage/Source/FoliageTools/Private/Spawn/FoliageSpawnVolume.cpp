@@ -5,7 +5,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include <Core/Diagnostics/Log.h>
+#include "FoliageSpawnLog.h"
+
 #include <Core/Move.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
 #include <Foliage/Volumes/FoliageBlockingVolume.generated.h>
@@ -18,8 +19,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogFoliageSpawn("FoliageSpawn");
 
 Result<FoliageSpawnBox> ReadFoliageSpawnBox(World& world, ObjectHandle box) noexcept {
     return world.With<FoliageVolumeBox>(

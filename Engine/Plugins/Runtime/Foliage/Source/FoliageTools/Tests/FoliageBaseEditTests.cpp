@@ -425,6 +425,47 @@ TEST(FoliageTools_FollowingPlantsKeepTheirVolume) {
     CHECK(CountOwned(world, AllKeys(rig.bench), volume) == before * 2);
 }
 
+// 지운 볼륨의 식생만 없어지고 줄이 빈다. 취소하면 그대로다.
+TEST(FoliageTools_PlantsOfARemovedVolumeAreRemoved) {
+    BaseBench rig(0.0);
+    World& world = rig.Current();
+    REQUIRE(rig.keys.Size() > 1);
+    Array<FoliageInstanceKey> owned(FoliageAllocator());
+    for (usize index = 1; index < rig.keys.Size(); ++index) {
+        REQUIRE(owned.TryPushBack(rig.keys[index]));
+    }
+
+    const Guid volume{7, 7};
+    REQUIRE(OwnAll(world, owned, volume));
+    Array<FoliageRowKey> rows(FoliageAllocator());
+    for (const FoliageInstanceKey& key : owned) {
+        const FoliageRowKey row{key.cell, ValueOf(world, key).volume};
+        REQUIRE(rows.Contains(row) || rows.TryPushBack(row));
+    }
+
+    {
+        FoliageBaseEdit edit = rig.Begin();
+        CHECK(edit.RemoveVolumes(rows.View()) && rig.bench.CountAll() == 1);
+    }
+
+    CHECK(rig.bench.CountAll() == rig.keys.Size());
+    CHECK(CountOwned(world, AllKeys(rig.bench), volume) == owned.Size());
+
+    FoliageBaseEdit edit = rig.Begin();
+    // 표 밖의 줄은 지나간다.
+    REQUIRE(rows.TryPushBack(FoliageRowKey{rig.keys[0].cell, 99}));
+    REQUIRE(edit.RemoveVolumes(rows.View()));
+    auto finished = edit.Finish(rig.changes);
+    REQUIRE(finished && finished.Value());
+    const Array<FoliageInstanceKey> left = AllKeys(rig.bench);
+    REQUIRE(left.Size() == 1);
+    CHECK(left[0] == rig.keys[0] && ValueOf(world, left[0]) == rig.before[0]);
+    CHECK(world.With<FoliageCellComponent>(rows[0].cell,
+                                           [&](const FoliageCellComponent& cell) noexcept {
+                                               CHECK(cell.Volumes()[rows[0].row].IsNull());
+                                           }));
+}
+
 TEST(FoliageTools_PlantsOfARemovedVolumeCrossAsPainted) {
     BaseBench rig(0.0);
     World& world = rig.Current();

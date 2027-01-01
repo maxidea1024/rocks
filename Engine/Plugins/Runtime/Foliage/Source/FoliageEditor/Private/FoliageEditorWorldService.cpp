@@ -18,6 +18,7 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorViewport/Modes/EditorModeManager.h>
 #include <Foliage/Display/FoliageWorldSubsystem.h>
@@ -48,18 +49,30 @@ bool FoliageEditorWorldService::CanEditLevel() const noexcept {
 }
 
 bool FoliageEditorWorldService::CanWriteLevel() const noexcept {
-    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
+    const editor::PanelServices* const shell = Shell();
     return shell != nullptr && shell->levels != nullptr && shell->levels->IsOpen() &&
            !shell->levels->IsReadOnly();
 }
 
+const editor::PanelServices* FoliageEditorWorldService::Shell() const noexcept {
+    return modes_ != nullptr ? modes_->Services() : nullptr;
+}
+
+const FoliageSettings* FoliageEditorWorldService::ProjectSettings() const noexcept {
+    const editor::PanelServices* const shell = Shell();
+    return shell == nullptr || shell->settings == nullptr
+               ? nullptr
+               : static_cast<const FoliageSettings*>(
+                     shell->settings->FindSettings(GeneratedType<FoliageSettings>::Id()));
+}
+
+int32 FoliageEditorWorldService::GridSize() const noexcept {
+    const FoliageSettings* const project = ProjectSettings();
+    return project != nullptr ? project->gridSize : FoliageSettings::DefaultGridSize;
+}
+
 bool FoliageEditorWorldService::FollowsTerrain() const noexcept {
-    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
-    const auto* const project =
-        shell == nullptr || shell->settings == nullptr
-            ? nullptr
-            : static_cast<const FoliageSettings*>(
-                  shell->settings->FindSettings(GeneratedType<FoliageSettings>::Id()));
+    const FoliageSettings* const project = ProjectSettings();
     return project != nullptr ? project->followTerrain : FoliageSettings{}.followTerrain;
 }
 
@@ -104,10 +117,33 @@ Result<void> FoliageEditorWorldService::Open(World& world,
         return attached;
     }
 
+    auto volumes = UniquePtr<FoliageVolumeSession>::TryMake(
+        FoliageAllocator(),
+        FoliageVolumeSession::Parts{
+            .world = world,
+            .history = history,
+            .openType = Delegate<Result<FoliageOpenType>(const AssetId&)>::CreateRaw(
+                this, &FoliageEditorWorldService::OpenType),
+            .canEditLevel =
+                Delegate<bool()>::CreateRaw(this, &FoliageEditorWorldService::CanEditLevel),
+            .shell = Delegate<const editor::PanelServices*()>::CreateRaw(
+                this, &FoliageEditorWorldService::Shell),
+            .workers =
+                Delegate<WorkerScheduler*()>::CreateRaw(&spawnWorker_, &FoliageSpawnWorker::Start),
+            .gridSize = Delegate<int32()>::CreateRaw(this, &FoliageEditorWorldService::GridSize)});
+    if (!volumes) {
+        return Result<void>::Failure(volumes.Error());
+    }
+
+    if (auto attached = volumes.Value()->Attach(); !attached) {
+        return attached;
+    }
+
     auto opened = worlds_.TryPushBack(FoliageEditorWorld{.world = &world,
                                                          .history = &history,
                                                          .selection = Move(selection.Value()),
-                                                         .bases = Move(follower.Value())});
+                                                         .bases = Move(follower.Value()),
+                                                         .volumes = Move(volumes.Value())});
     isSuspended_ = false;
     pieces_.Reset();
     return opened;
@@ -137,8 +173,19 @@ FoliageEditorWorld* FoliageEditorWorldService::FindMutable(const World& world) n
     return const_cast<FoliageEditorWorld*>(Find(world));
 }
 
+FoliageVolumeSession* FoliageEditorWorldService::Volumes() noexcept {
+    return worlds_.IsEmpty() || isSuspended_ ? nullptr : worlds_[0].volumes.Get();
+}
+
+Span<const ObjectHandle> FoliageEditorWorldService::SelectedActors() const noexcept {
+    const editor::PanelServices* const shell = Shell();
+    const editor::WorldDocument* const document =
+        shell != nullptr && shell->levels != nullptr ? shell->levels->Document() : nullptr;
+    return document != nullptr ? document->Selection().Elements() : Span<const ObjectHandle>();
+}
+
 editor::TransactionHistory* FoliageEditorWorldService::AssetHistory() const noexcept {
-    const editor::PanelServices* const shell = modes_ != nullptr ? modes_->Services() : nullptr;
+    const editor::PanelServices* const shell = Shell();
     editor::AssetEditing* const assets =
         shell != nullptr && shell->assets != nullptr ? shell->assets->ReimportEditing() : nullptr;
     return assets != nullptr ? &assets->History() : nullptr;
@@ -230,6 +277,7 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
     }
 
     state->bases->Tick();
+    state->volumes->Tick();
     editor::TransactionHistory* const assetHistory = service.AssetHistory();
     state->updates.Run({.world = world,
                         .levelHistory = *state->history,
@@ -246,9 +294,12 @@ void FoliageEditorWorldService::Tick(void* context, World& world) noexcept {
 }
 
 void FoliageEditorWorldService::Suspended(void* context, World& world) noexcept {
-    (void)world;
-    // Tryout 동안에는 견주지 못한다. 낡은 경고를 남기지 않고 단추를 끈다.
     auto& service = *static_cast<FoliageEditorWorldService*>(context);
+    if (FoliageEditorWorld* const state = service.FindMutable(world); state != nullptr) {
+        state->volumes->Cancel();
+    }
+
+    // Tryout 동안에는 견주지 못한다. 낡은 경고를 남기지 않고 단추를 끈다.
     service.isSuspended_ = true;
     service.pieces_.Reset();
 }

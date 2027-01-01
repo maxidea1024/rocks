@@ -101,10 +101,12 @@ struct FoliageEditState {
 
     // keys를 읽어 targets를 칸, 묶음, 식생 번호의 차례로 채운다.
     Result<void> Collect(Span<const FoliageInstanceKey> wanted) noexcept;
-    // cells[cell]에서 바닥이 rows에 있는 식생을 targets에 더한다. 이미 있는 것은 그대로다. within이
-    // 있으면 밑동이 그 안에 있는 것만 더한다. 다 더한 뒤 SortTargets를 부른다.
+    // cells[cell]에서 table의 값(바닥이나 볼륨의 줄)이 rows에 있는 식생을 targets에 더한다. 이미
+    // 있는 것은 그대로다. within이 있으면 밑동이 그 안에 있는 것만 더한다. 다 더한 뒤 SortTargets를
+    // 부른다.
     Result<void> CollectRows(usize cell, const HashSet<FoliageRowKey>& rows,
-                             const GroundAreas* within = nullptr) noexcept;
+                             const GroundAreas* within = nullptr,
+                             uint32 FoliageInstance::* table = &FoliageInstance::base) noexcept;
     // rows 가운데 고칠 수 있고 비지 않은 것을 usable에 담고, 그 위의 식생을 CollectRows로 모두 모아
     // 차례대로 놓는다.
     Result<void> CollectOnBases(Span<const FoliageRowKey> rows, HashSet<FoliageRowKey>& usable,
@@ -138,6 +140,7 @@ struct FoliageEditState {
     Optional<Transform> StoredBasePlace(const FoliageRowKey& row) noexcept;
     Result<void> MoveBases(Span<const FoliageBaseMove> moves) noexcept;
     Result<void> RemoveBases(Span<const FoliageRowKey> rows) noexcept;
+    Result<void> RemoveVolumes(Span<const FoliageRowKey> rows) noexcept;
     Result<void> RebindBases(Span<const FoliageBaseRebind> rebinds) noexcept;
     Result<void> SnapToTerrain(const FoliageTerrainSnap& snap) noexcept;
     // target의 밑동을 surface(월드)로 옮긴 값이다. normal이 있으면 회전도 그것에 다시 맞춘다. 바닥
@@ -150,6 +153,9 @@ struct FoliageEditState {
     Result<SoftObjectRef<FoliageType>> TypeOf(ObjectHandle cell, uint32 block) noexcept;
     // marks가 참인 식생을 지우고 targets에서 뺀다. marks는 targets의 차례다.
     Result<void> RemoveMarked(Span<const bool> marks) noexcept;
+    // table의 값이 rows에 있는 식생을 모두 지운다. 그 식생은 이미 targets에 있다.
+    Result<void> RemoveRows(const HashSet<FoliageRowKey>& rows,
+                            uint32 FoliageInstance::* table) noexcept;
     // 바닥의 줄을 비운다. 위의 식생은 이미 없다.
     Result<void> ClearBase(const FoliageRowKey& row) noexcept;
 

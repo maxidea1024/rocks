@@ -242,14 +242,14 @@ Result<void> LevelViewportDropPreview::CreateOne(const OutlinerEditTarget& targe
         return fail(finished.Error());
     }
 
-    const ObjectHandle root = DropPreviewRootOf(world, actor);
+    const ObjectHandle owner = placement->isActorField ? actor : DropPreviewRootOf(world, actor);
     PropertyPathBuffer path;
-    if (root.IsNull()) {
+    if (owner.IsNull()) {
         return fail(ErrorCode::NotFound);
     }
 
     if (auto parsed =
-            ParsePropertyPath(world.Objects(), world.Access(), root, placement->rootField, path);
+            ParsePropertyPath(world.Objects(), world.Access(), owner, placement->rootField, path);
         !parsed) {
         return fail(parsed.Error());
     }
@@ -257,7 +257,7 @@ Result<void> LevelViewportDropPreview::CreateOne(const OutlinerEditTarget& targe
     FieldValue value(allocator_);
     value.kind = ValueKind::SoftObjectReference;
     value.guid = item.asset.value;
-    if (auto written = PathWrite(world.Objects(), world.Access(), root, path.View(), value);
+    if (auto written = PathWrite(world.Objects(), world.Access(), owner, path.View(), value);
         !written) {
         return fail(written.Error());
     }

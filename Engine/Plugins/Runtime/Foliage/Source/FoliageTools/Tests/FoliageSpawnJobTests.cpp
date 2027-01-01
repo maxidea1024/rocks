@@ -9,6 +9,7 @@
 #include "FoliageFillTestSupport.h"
 #include "FoliageSpawnJobTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Function.h>
 #include <Platform/Atomics.h>
 #include <Platform/Thread.h>

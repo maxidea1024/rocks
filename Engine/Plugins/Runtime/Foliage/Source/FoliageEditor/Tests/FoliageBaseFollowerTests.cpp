@@ -7,6 +7,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
+#include <Foliage/Volumes/FoliageVolume.generated.h>
+#include <Foliage/Volumes/FoliageVolume.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Clock.h>
@@ -323,6 +325,31 @@ TEST(FoliageEditor_PlantsGoWithTheirBase) {
     }
 
     CHECK(moved == onPart);
+}
+
+// 식생을 고칠 수 없으면 볼륨을 지워도 그것이 심은 식생은 남는다. 고칠 수 있으면 같은 되돌리기에서
+// 없어진다.
+TEST(FoliageEditor_VolumePlantsNeedAWritableLevel) {
+    GrassGround ground;
+    World& world = ground.bench.Current();
+    auto volume =
+        world.SpawnActor<FoliageVolume>(SpawnParams::At(Transform{}, world.PersistentLevel()));
+    REQUIRE(volume);
+    const ObjectHandle doomed = volume.Value();
+    REQUIRE(OwnAll(world, AllKeys(ground.bench), world.GetEntityId(doomed)));
+    FollowRig rig(ground.bench, ground.plate);
+    const auto destroy = [&]() noexcept {
+        editor::TransactionScope scope(rig.History(), "Delete Volume");
+        return editor::DestroyActorsRecorded(rig.History(), rig.Current(),
+                                             Span<const ObjectHandle>(&doomed, 1))
+            .IsOk();
+    };
+    rig.canWrite = false;
+    CHECK(destroy() && rig.IsUntouched());
+    CHECK(rig.rig.Undo() && rig.IsUntouched());
+    rig.canWrite = true;
+    CHECK(destroy() && ground.bench.CountAll() == 0);
+    CHECK(rig.rig.Undo() && rig.IsUntouched());
 }
 
 // 생성 함수가 같은 이름으로 다시 만든 컴포넌트는 같은 바닥이다. 식생은 지우지 않고 새 자리로

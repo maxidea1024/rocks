@@ -3,6 +3,7 @@
 #include "Details/FoliagePieceChecks.h"
 #include "FoliageEditorTypeSource.h"
 #include "FoliageEditorWorld.h"
+#include "Volumes/FoliageSpawnWorker.h"
 
 #include <Base/Compiler.h>
 
@@ -18,15 +19,18 @@
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
 struct FoliageOpenType;
+struct FoliageSettings;
 
 namespace editor {
 
 class EditorModeManager;
 class EditorWorldServices;
+struct PanelServices;
 
 } // namespace editor
 
@@ -82,6 +86,13 @@ public:
         return pieces_;
     }
 
+    // 열린 편집 World의 식생 볼륨을 다시 뿌리고 지우는 것이다. 열린 World가 없거나 Tryout 동안은
+    // null이다. 다음 Open이나 Close까지 유효하다.
+    FoliageVolumeSession* Volumes() noexcept;
+
+    // 열린 레벨에서 고른 Actor다. 컴포넌트가 섞일 수 있다. 다음에 고를 때까지 유효하다.
+    Span<const ObjectHandle> SelectedActors() const noexcept;
+
     // world를 열었다. 서비스 목록이 부른다. 오류: 이미 열림 InvalidArgument, 할당 실패.
     Result<void> Open(World& world, editor::TransactionHistory& history) noexcept;
 
@@ -100,6 +111,12 @@ private:
     static void Suspended(void* context, World& world) noexcept;
 
     FoliageEditorWorld* FindMutable(const World& world) noexcept;
+    // 셸의 재료다. 없으면 null이다.
+    const editor::PanelServices* Shell() const noexcept;
+    // 프로젝트의 식생 설정이다. 읽을 곳이 없으면 null이다.
+    const FoliageSettings* ProjectSettings() const noexcept;
+    // 새 칸의 크기(cm)다. 설정을 읽을 곳이 없으면 기본값이다.
+    int32 GridSize() const noexcept;
     // 바뀐 땅에 식생을 붙이는지다(FoliageSettings::followTerrain). 설정을 읽을 곳이 없으면
     // 기본값이다.
     bool FollowsTerrain() const noexcept;
@@ -114,6 +131,8 @@ private:
     Delegate<void(Span<const AssetId>)> packagesListener_;
     // Register가 만든다.
     Optional<FoliageEditorTypeSource> typeSource_;
+    // worlds_가 쓴다.
+    FoliageSpawnWorker spawnWorker_;
     Array<FoliageEditorWorld> worlds_{FoliageAllocator()};
     // 첫 World에서 본다.
     FoliagePieceChecks pieces_;

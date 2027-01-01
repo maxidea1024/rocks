@@ -8,6 +8,7 @@
 #include "FoliageSpawnJobTestSupport.h"
 #include "FoliageTerrainTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 

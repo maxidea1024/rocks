@@ -5,15 +5,14 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include <Core/Diagnostics/Log.h>
+#include "FoliageSpawnLog.h"
+
 #include <Core/Move.h>
 #include <FoliageTools/Spawn/FoliageSpawnSource.h>
 
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogFoliageSpawn{"FoliageSpawn"};
 
 // 읽는 중이면 거짓이고, 그 밖의 오류면 asset을 탓한다.
 Result<bool> StopFoliageRead(ErrorCode error, const AssetId& asset, AssetId& problem) noexcept {

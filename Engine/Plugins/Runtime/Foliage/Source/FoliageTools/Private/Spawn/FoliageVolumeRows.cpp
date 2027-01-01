@@ -9,10 +9,45 @@
 #include "FoliageCellVolumes.h"
 
 #include <Core/Containers/Array.h>
+#include <Foliage/Cells/FoliageCellComponent.generated.h>
+#include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/FoliageAllocator.h>
 #include <World/World.h>
 
 namespace rocks {
+
+namespace {
+
+// cell에 volume이 심은 식생이 있는지다. entity는 volume의 엔티티 번호다.
+bool CellHasVolumePlants(World& world, ObjectHandle cell, ObjectHandle volume, const Guid& entity,
+                         Array<ObjectHandle>& rows) noexcept {
+    bool mayHave = false;
+    (void)world.With<FoliageCellComponent>(cell,
+                                           [&](const FoliageCellComponent& component) noexcept {
+                                               for (const SoftEntityId& row : component.Volumes()) {
+                                                   mayHave = mayHave || row.entity == entity;
+                                               }
+                                           });
+    if (!mayHave || !ResolveFoliageCellVolumes(world, cell, rows)) {
+        return false;
+    }
+
+    bool has = false;
+    (void)world.With<FoliageCellComponent>(
+        cell, [&](const FoliageCellComponent& component) noexcept {
+            for (const FoliageEditBlock& block : component.Blocks()) {
+                for (const FoliageInstance& plant : block.instances) {
+                    if (plant.volume < rows.Size() && rows[plant.volume] == volume) {
+                        has = true;
+                        return;
+                    }
+                }
+            }
+        });
+    return has;
+}
+
+} // namespace
 
 Result<void> CollectFoliageVolumeRows(World& world, ObjectHandle volume,
                                       HashSet<FoliageRowKey>& out) noexcept {
@@ -44,6 +79,23 @@ Result<void> CollectFoliageVolumeRows(World& world, ObjectHandle volume,
     }
 
     return Result<void>::Success();
+}
+
+bool HasFoliageVolumePlants(World& world, ObjectHandle volume) noexcept {
+    const Guid entity = world.GetEntityId(volume);
+    Array<ObjectHandle> cells(FoliageAllocator());
+    if (entity == Guid{} || !CollectFoliageCells(world, cells)) {
+        return false;
+    }
+
+    Array<ObjectHandle> rows(FoliageAllocator());
+    for (const ObjectHandle cell : cells) {
+        if (CellHasVolumePlants(world, cell, volume, entity, rows)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks

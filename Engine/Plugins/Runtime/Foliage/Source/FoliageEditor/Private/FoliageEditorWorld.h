@@ -3,6 +3,7 @@
 #include "Bases/FoliageBaseFollower.h"
 #include "Selection/FoliageSelectionState.h"
 #include "Types/FoliageTypeUpdates.h"
+#include "Volumes/FoliageVolumeSession.h"
 
 #include <Base/Compiler.h>
 
@@ -31,6 +32,8 @@ struct FoliageEditorWorld {
     FoliageTypeUpdates updates{};
     // 움직이거나 지워진 바닥을 식생이 따라가게 한다. 비어 있지 않다.
     UniquePtr<FoliageBaseFollower> bases{};
+    // 식생 볼륨을 다시 뿌리고 지운다. 비어 있지 않다.
+    UniquePtr<FoliageVolumeSession> volumes{};
 };
 
 } // namespace rocks

@@ -22,10 +22,11 @@ struct PlacementAsset {
 
     // 지금 논리 경로다.
     String path;
-    // 만들 Actor와 그 루트에서 에셋을 쓸 필드다. rootField는 종류를 등록한 모듈의 문자열이라 찾은
-    // 자리에서만 쓴다.
+    // 만들 Actor와 그 루트(isActorField면 Actor 자신)에서 에셋을 쓸 필드다. rootField는 종류를
+    // 등록한 모듈의 문자열이라 찾은 자리에서만 쓴다.
     TypeId actor{};
     StringView rootField{};
+    bool isActorField = false;
     // 에셋 종류의 아이콘이다(비면 Actor 클래스 아이콘을 쓴다).
     ui::VectorImageKey icon{};
 };

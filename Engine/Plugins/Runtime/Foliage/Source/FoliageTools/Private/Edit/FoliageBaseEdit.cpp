@@ -83,6 +83,11 @@ Result<void> FoliageBaseEdit::Remove(Span<const FoliageRowKey> rows) noexcept {
     return open ? state_->RemoveBases(rows) : rocks::Move(open);
 }
 
+Result<void> FoliageBaseEdit::RemoveVolumes(Span<const FoliageRowKey> rows) noexcept {
+    auto open = CheckOpen();
+    return open ? state_->RemoveVolumes(rows) : rocks::Move(open);
+}
+
 Result<void> FoliageBaseEdit::Rebind(Span<const FoliageBaseRebind> rebinds) noexcept {
     auto open = CheckOpen();
     return open ? state_->RebindBases(rebinds) : rocks::Move(open);
@@ -141,7 +146,9 @@ Vec3d FoliageEditState::FootOf(const Cell& cell, const FoliageInstance& instance
 }
 
 Result<void> FoliageEditState::CollectRows(usize cell, const HashSet<FoliageRowKey>& rows,
-                                           const GroundAreas* within) noexcept {
+                                           const GroundAreas* within,
+                                           uint32 FoliageInstance::* table) noexcept {
+    static_assert(FoliageInstance::NoBase == FoliageInstance::NoVolume);
     using Out = Result<void>;
     const ObjectHandle component = cells[cell].component;
     const auto isWithin = [&](const FoliageInstance& instance) noexcept {
@@ -154,8 +161,8 @@ Result<void> FoliageEditState::CollectRows(usize cell, const HashSet<FoliageRowK
                 for (const FoliageInstance& instance : value.Blocks()[block].instances) {
                     const FoliageInstanceKey key{component, static_cast<uint32>(block),
                                                  instance.id};
-                    if (instance.base == FoliageInstance::NoBase ||
-                        !rows.Contains(FoliageRowKey{component, instance.base}) ||
+                    if (instance.*table == FoliageInstance::NoBase ||
+                        !rows.Contains(FoliageRowKey{component, instance.*table}) ||
                         keys.Contains(key) || (within != nullptr && !isWithin(instance))) {
                         continue;
                     }
@@ -317,17 +324,7 @@ Result<void> FoliageEditState::RemoveBases(Span<const FoliageRowKey> rows) noexc
         return collected;
     }
 
-    Array<bool> marks(FoliageAllocator());
-    if (auto reserved = marks.TryReserve(targets.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const Target& target : targets) {
-        (void)marks.TryPushBack(target.now.base != FoliageInstance::NoBase &&
-                                gone.Contains(FoliageRowKey{target.key.cell, target.now.base}));
-    }
-
-    if (auto removed = RemoveMarked(marks.View()); !removed) {
+    if (auto removed = RemoveRows(gone, &FoliageInstance::base); !removed) {
         return removed;
     }
 
@@ -342,6 +339,73 @@ Result<void> FoliageEditState::RemoveBases(Span<const FoliageRowKey> rows) noexc
     }
 
     return Result<void>::Success();
+}
+
+Result<void> FoliageEditState::RemoveVolumes(Span<const FoliageRowKey> rows) noexcept {
+    using Out = Result<void>;
+    HashSet<FoliageRowKey> gone(FoliageAllocator());
+    HashSet<usize> touched(FoliageAllocator());
+    for (const FoliageRowKey& row : rows) {
+        auto cell = FindOrReadCell(row.cell);
+        if (!cell) {
+            return Out::Failure(cell.Error());
+        }
+
+        bool hasRow = false;
+        (void)world.With<FoliageCellComponent>(row.cell,
+                                               [&](const FoliageCellComponent& component) noexcept {
+                                                   hasRow = row.row < component.Volumes().Size() &&
+                                                            !component.Volumes()[row.row].IsNull();
+                                               });
+        if (cell.Value() == cells.Size() || !cells[cell.Value()].canEdit || !hasRow) {
+            continue;
+        }
+
+        if (auto added = gone.Add(row); !added) {
+            return Out::Failure(added.Error());
+        }
+
+        if (auto added = touched.Add(cell.Value()); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    for (const usize cell : touched) {
+        if (auto collected = CollectRows(cell, gone, nullptr, &FoliageInstance::volume);
+            !collected) {
+            return collected;
+        }
+    }
+
+    SortTargets();
+    if (auto removed = RemoveRows(gone, &FoliageInstance::volume); !removed) {
+        return removed;
+    }
+
+    for (const FoliageRowKey& row : gone) {
+        isChanged = true;
+        if (auto cleared = edits.SetVolume(row.cell, row.row, SoftEntityId(FoliageAllocator()));
+            !cleared) {
+            return cleared;
+        }
+    }
+
+    return Out::Success();
+}
+
+Result<void> FoliageEditState::RemoveRows(const HashSet<FoliageRowKey>& rows,
+                                          uint32 FoliageInstance::* table) noexcept {
+    Array<bool> marks(FoliageAllocator());
+    if (auto reserved = marks.TryReserve(targets.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const Target& target : targets) {
+        (void)marks.TryPushBack(target.now.*table != FoliageInstance::NoBase &&
+                                rows.Contains(FoliageRowKey{target.key.cell, target.now.*table}));
+    }
+
+    return RemoveMarked(marks.View());
 }
 
 Result<void> FoliageEditState::ClearBase(const FoliageRowKey& row) noexcept {

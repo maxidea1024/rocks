@@ -56,6 +56,9 @@ constexpr TextLiteral RemoveTypeTitle = Loc("Foliage.Remove.Title", "Remove Foli
 constexpr TextLiteral RemoveTypeQuestion =
     Loc("Foliage.Remove.Question",
         "This also removes {Count} foliage instances from the level. Do you want to continue?");
+constexpr TextLiteral SpawnerNotCreatedText =
+    Loc("Foliage.Notice.SpawnerNotCreated",
+        "The foliage spawner could not be created. The output log has the details.");
 constexpr TextLiteral TypeNotCreatedText =
     Loc("Foliage.Notice.TypeNotCreated",
         "The foliage type could not be created. The output log has the details.");
@@ -98,6 +101,8 @@ Text FoliageEditNoticeText(const FoliageEditNotice& notice) noexcept {
         return WithCount(InvalidUndecidedText, notice.count);
     case FoliageEditNoticeKind::TypeNotCreated:
         return Text(TypeNotCreatedText);
+    case FoliageEditNoticeKind::SpawnerNotCreated:
+        return Text(SpawnerNotCreatedText);
     case FoliageEditNoticeKind::EditFailed:
         break;
     }

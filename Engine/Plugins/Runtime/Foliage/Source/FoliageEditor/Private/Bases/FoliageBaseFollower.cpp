@@ -106,6 +106,10 @@ void FoliageBaseFollower::OnTransactionEvent(const editor::TransactionEvent& eve
     // 앞서 미룬 이동은 이 Transaction의 것이 아니다.
     world_.FlushDeferredEditEffects();
     auto refreshed = index_.Refresh(world_);
+    if (refreshed) {
+        refreshed = volumes_.Read(world_);
+    }
+
     isReady_ = refreshed.IsOk();
     if (!refreshed) {
         Log::Warning(LogFoliageEditor,
@@ -118,7 +122,13 @@ void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& histo
                                                uint64 id) noexcept {
     (void)history;
     (void)id;
-    if (!isReady_ || index_.Cells().IsEmpty() || !hooks_.canWrite.Execute()) {
+    if (!isReady_ || index_.Cells().IsEmpty()) {
+        DropEdited();
+        return;
+    }
+
+    if (!hooks_.canWrite.Execute()) {
+        WarnAboutKeptPlants();
         DropEdited();
         return;
     }
@@ -147,6 +157,17 @@ void FoliageBaseFollower::OnTransactionClosing(editor::TransactionHistory& histo
     }
 
     DropEdited();
+}
+
+void FoliageBaseFollower::WarnAboutKeptPlants() const noexcept {
+    HashSet<ObjectHandle> touched(FoliageAllocator());
+    Array<FoliageRowKey> gone(FoliageAllocator());
+    if (CollectTouched(touched) && volumes_.AppendGoneRows(world_, touched, gone) &&
+        !gone.IsEmpty()) {
+        Log::Warning(LogFoliageEditor,
+                     "The plants of a deleted foliage volume were kept because the foliage cannot "
+                     "be edited now.");
+    }
 }
 
 Result<void> FoliageBaseFollower::CollectTouched(HashSet<ObjectHandle>& out) const noexcept {
@@ -194,6 +215,10 @@ Result<void> FoliageBaseFollower::Plan(const HashSet<ObjectHandle>& touched,
     FoliageBaseCopies copies(world_);
     if (auto read = copies.Read(history_); !read) {
         return read;
+    }
+
+    if (auto found = volumes_.AppendGoneRows(world_, touched, out.goneVolumes); !found) {
+        return found;
     }
 
     for (const FoliageBaseCell& cell : index_.Cells()) {
@@ -302,6 +327,10 @@ Result<void> FoliageBaseFollower::Run(const FoliageBasePlan& plan) noexcept {
         auto edit = FoliageBaseEdit::Begin(world_, sink);
         if (!edit) {
             return Result<void>::Failure(edit.Error());
+        }
+
+        if (auto removed = edit.Value().RemoveVolumes(plan.goneVolumes.View()); !removed) {
+            return removed;
         }
 
         // 원본의 식생이 아직 처음 자리에 있을 때 한다.

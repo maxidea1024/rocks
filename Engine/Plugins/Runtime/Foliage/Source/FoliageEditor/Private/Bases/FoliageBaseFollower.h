@@ -6,6 +6,7 @@
 #include "FoliageBasePlan.h"
 #include "FoliageFollowHooks.h"
 #include "FoliageGroundChanges.h"
+#include "FoliageVolumeStarts.h"
 
 #include <Base/Compiler.h>
 
@@ -40,6 +41,8 @@ class TransactionHistory;
 // 바닥이 움직이거나 복제되거나 지워지거나 지형의 높이가 바뀌면 그 위의 식생이 따라가게 한다
 // (Docs/Design/Foliage 12장). Transaction을 닫기 직전에, 그 Transaction이 건드린 바닥만 본다. 고친
 // 식생은 같은 Transaction에 들어가 되돌리기 한 번으로 함께 돌아온다. 식생 모드가 꺼져 있어도 한다.
+//
+// 식생 볼륨을 지우면 그것이 심은 식생도 같은 Transaction에서 지운다(13.9절).
 //
 // 기록 없이 움직인 바닥, 되돌리기와 다시 하기, 열 때 이미 어긋나 있던 바닥은 따라가지 않는다. 기록
 // 없이 바뀐 땅은 다음 Tick에 기록 없이 따라간다.
@@ -83,6 +86,8 @@ private:
     Result<void> PlanTerrain(const FoliageRowKey& row, const Guid& terrain,
                              FoliageBasePlan& out) const noexcept;
     Result<void> Run(const FoliageBasePlan& plan) noexcept;
+    // 식생을 고칠 수 없을 때 볼륨을 지웠으면, 심은 식생이 남았다고 로그에 적는다.
+    void WarnAboutKeptPlants() const noexcept;
 
     TerrainWorldSubsystem* Terrains() const noexcept;
     void OnHeightsChanged(const TerrainHeightsChange& change) noexcept;
@@ -102,7 +107,8 @@ private:
     SharedPtr<FoliageSelectionState> selection_;
     FoliageFollowHooks hooks_;
     FoliageBaseIndex index_;
-    // index_가 지금 열린 Transaction을 열 때의 것인지다.
+    FoliageVolumeStarts volumes_;
+    // index_와 volumes_가 지금 열린 Transaction을 열 때의 것인지다.
     bool isReady_ = false;
     // 지금 열린 Transaction이 바꾼 땅과 바꿔 놓은 지형이다. 뒤의 것은 온 차례다.
     FoliageGroundChanges edited_;
