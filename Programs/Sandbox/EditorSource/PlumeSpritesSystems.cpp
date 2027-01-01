@@ -52,7 +52,6 @@ constexpr uint64 SpritesEmitterStride = 16;
 // 그래프 노드 id 위 값의 앞부분이다(뒤 16 bit에 그래프 번호).
 constexpr uint64 SpritesNodeHigh = 0x504c53504e000000ull;
 
-constexpr StringView SpritesMaterialPath = "/Game/Materials/M_ParticleTranslucent";
 constexpr StringView SpritesVersionName = "V1";
 constexpr StringView SpritesRendererName = "Sprite";
 // 결정적 이미터의 시드다(08.21절 — 결정적 이미터는 인스턴스 시드를 0으로 쓴다).
@@ -68,6 +67,11 @@ constexpr StringView CallShape = "ShapeLocation";
 constexpr StringView CallVelocity = "AddVelocity";
 constexpr StringView CallSolve = "SolveForcesAndVelocity";
 constexpr StringView CallParticleState = "ParticleState";
+constexpr StringView CallGravity = "GravityForce";
+constexpr StringView CallDrag = "Drag";
+constexpr StringView CallScaleColor = "ScaleColor";
+constexpr StringView CallScaleSize = "ScaleSpriteSize";
+constexpr StringView CallRotationRate = "SpriteRotationRate";
 
 // 모듈 static enum 값이다(PlumeLibraryEnums.cpp 차례 — UE enum 차례).
 constexpr int32 SizeUniform = 1;          // PlumeSizeScaleMode Uniform
@@ -77,9 +81,24 @@ constexpr int32 LoopDurationInfinite = 1; // PlumeInfiniteLoopDuration Infinite
 constexpr int32 LifeCycleSelf = 1;        // PlumeEmitterLifeCycleMode Self
 constexpr int32 LoopBehaviorOnce = 1;     // PlumeEmitterStateOptions Once
 constexpr int32 OffsetModeDefault = 0; // PlumeOffsetMode Default(기본값 None은 Offset을 읽지 않음)
+constexpr int32 LifetimeRandom = 1;    // PlumeLifetimeMode Random
+constexpr int32 SpriteRotationRandom = 1; // PlumeSpriteRotationMode Random
+constexpr int32 VelocityInCone = 2;       // PlumeVelocityMode InCone
+// PlumeScaleSpriteSizeMode Uniform이다(기본 Uniform Curve는 PU8 전 컴파일되지 않는다).
+constexpr int32 ScaleSizeUniform = 0;
+constexpr StringView NormalizedAgeName = "Particles.NormalizedAge";
 
 constexpr usize ColorChannels = 4;
 constexpr usize Vec3Channels = 3;
+
+// 렌더러 머티리얼 번호와 경로다(10.20절 장면 기본 반투명, 10.22절 둥근 반투명·가산).
+constexpr uint32 SpritesMaterialScene = 0;
+constexpr uint32 SpritesMaterialSoft = 1;
+constexpr uint32 SpritesMaterialAdditive = 2;
+constexpr usize SpritesMaterialCount = 3;
+constexpr StringView SpritesMaterialPaths[SpritesMaterialCount] = {
+    "/Game/Materials/M_ParticleTranslucent", "/Game/Materials/M_ParticleSoft",
+    "/Game/Materials/M_ParticleSoftAdditive"};
 
 // 이미터 하나의 모양이다(10.20.3절 표).
 struct SpritesEmitter {
@@ -100,6 +119,30 @@ struct SpritesEmitter {
     bool twoClusters = false;
     PlumeSortMode sortMode = PlumeSortMode::None;
     int32 sortOrderHint = 0;
+
+    // 아래는 불 장면(10.22절)만 쓰는 값이다. 기본값이면 그 모듈을 두지 않는다(10.20절 그래프
+    // 그대로).
+    //
+    // 0보다 크면 수명이 [lifetime, lifetimeMax] 무작위다.
+    float lifetimeMax = 0.0f;
+    // 생성 위치 오프셋(cm — Shape Location Offset)이다.
+    float offset[Vec3Channels] = {0.0f, 0.0f, 0.0f};
+    // 0보다 크면 Add Velocity를 원뿔(축 +Z, 이 각도 — 도)로 두고 속력은 speed다.
+    float coneAngle = 0.0f;
+    float speed = 0.0f;
+    // Gravity Force(cm/s²)·Drag 값이다(모두 0이면 그 모듈 없음).
+    float gravity[Vec3Channels] = {0.0f, 0.0f, 0.0f};
+    float drag = 0.0f;
+    // 회전을 무작위로 시작하고 초당 rotationRate도 돈다(0이면 Sprite Rotation Rate 없음).
+    bool randomRotation = false;
+    float rotationRate = 0.0f;
+    // 수명 끝에 알파를 0으로 줄이고 RGB 배율을 colorEnd로 바꾼다(Scale Color — fade 거짓이면 없음).
+    bool fade = false;
+    float colorEnd[Vec3Channels] = {1.0f, 1.0f, 1.0f};
+    // 0보다 크면 수명 끝의 크기 배율이다(Scale Sprite Size Uniform).
+    float sizeEnd = 0.0f;
+    // 렌더러 머티리얼 번호다(SpritesContext::materials — 0은 장면 기본 머티리얼).
+    uint32 material = 0;
 };
 
 // 깊이 정렬 장면의 앞(카메라 쪽 −X)·뒤 묶음이다(불투명도 0.5).
@@ -176,6 +219,70 @@ static_assert(PlumeSpritesSystems[PlumeSpritesOrderHint].spriteRenderers ==
 static_assert(PlumeSpritesSystems[PlumeSpritesMany].spriteRenderers ==
               sizeof(ManyEmitters) / sizeof(ManyEmitters[0]));
 
+// 불 장면(10.22절 표)의 이미터 셋이다. 연기를 먼저 그리고(sortOrderHint 0) 가산 불꽃·불티를 위에
+// 그린다.
+constexpr SpritesEmitter CampfireEmitters[] = {
+    {.name = "Smoke",
+     .spawnRate = 14.0f,
+     .lifetime = 3.0f,
+     .color = {0.07f, 0.065f, 0.06f, 0.35f},
+     .size = 40.0f,
+     .sizeMax = 60.0f,
+     .box = {40.0f, 40.0f, 10.0f},
+     .sortMode = PlumeSortMode::ViewDepth,
+     .sortOrderHint = 0,
+     .lifetimeMax = 4.5f,
+     .offset = {0.0f, 0.0f, 80.0f},
+     .coneAngle = 10.0f,
+     .speed = 70.0f,
+     .gravity = {0.0f, 0.0f, 15.0f},
+     .drag = 0.4f,
+     .randomRotation = true,
+     .rotationRate = 15.0f,
+     .fade = true,
+     .sizeEnd = 3.5f,
+     .material = SpritesMaterialSoft},
+    {.name = "Flames",
+     .spawnRate = 90.0f,
+     .lifetime = 0.7f,
+     .color = {1.0f, 0.5f, 0.12f, 0.5f},
+     .size = 25.0f,
+     .sizeMax = 45.0f,
+     .box = {50.0f, 50.0f, 10.0f},
+     .sortOrderHint = 1,
+     .lifetimeMax = 1.3f,
+     .coneAngle = 15.0f,
+     .speed = 120.0f,
+     .gravity = {0.0f, 0.0f, 80.0f},
+     .drag = 0.6f,
+     .randomRotation = true,
+     .rotationRate = 40.0f,
+     .fade = true,
+     .colorEnd = {1.0f, 0.25f, 0.05f},
+     .sizeEnd = 0.35f,
+     .material = SpritesMaterialAdditive},
+    {.name = "Embers",
+     .spawnRate = 35.0f,
+     .lifetime = 1.0f,
+     .color = {1.0f, 0.7f, 0.3f, 1.0f},
+     .size = 3.0f,
+     .sizeMax = 6.0f,
+     .box = {40.0f, 40.0f, 10.0f},
+     .sortOrderHint = 1,
+     .lifetimeMax = 2.0f,
+     .coneAngle = 35.0f,
+     .speed = 380.0f,
+     .gravity = {0.0f, 0.0f, -250.0f},
+     .drag = 0.8f,
+     .fade = true,
+     .colorEnd = {1.0f, 0.3f, 0.05f},
+     .material = SpritesMaterialAdditive},
+};
+static_assert(PlumeFireSystem.spriteRenderers ==
+              sizeof(CampfireEmitters) / sizeof(CampfireEmitters[0]));
+// 불 장면 시스템의 그래프 번호다(10.20절 시스템 1–4 다음).
+constexpr uint64 CampfireSystemNumber = PlumeSpritesSystemCount + 1;
+
 // 실패를 Error로 남기고 그 오류를 돌려준다.
 Result<void> SpritesFail(StringView what, StringView subject, ErrorCode error) noexcept {
     Log::Error(LogPlumeSprites, "Plume sprites: {What} ({Subject}): {Error}", what, subject,
@@ -194,7 +301,8 @@ struct SpritesContext {
     EditorPackageSet& packages;
     ObjectRegistry& registry;
     ObjectAccessContext access;
-    ObjectHandle material;
+    // 렌더러 머티리얼이다(SpritesEmitter::material 번호 — 장면이 쓰는 것만 연다).
+    ObjectHandle materials[SpritesMaterialCount] = {};
 };
 
 // 패키지의 대표 에셋이다.
@@ -481,6 +589,75 @@ Result<void> SpritesTwoClusters(PlumeGraphBuilder& graph, PlumeGraphChain& chain
     return stored ? Result<void>::Success() : Result<void>::Failure(stored.Error());
 }
 
+// Add Velocity를 원뿔 모드(축 +Z, emitter.coneAngle도, 속력 emitter.speed)로 잇는다(10.22절).
+Result<void> SpritesConeVelocity(SpritesContext& context, PlumeGraphBuilder& graph,
+                                 PlumeGraphChain& chain, const SpritesEmitter& emitter) noexcept {
+    const float axis[] = {0.0f, 0.0f, 1.0f};
+    const float angle[] = {emitter.coneAngle};
+    const float speed[] = {emitter.speed};
+    const struct {
+        StringView input;
+        StringView type;
+        Span<const float> values;
+    } inputs[] = {{"Cone Axis", "vec3", Span<const float>(axis)},
+                  {"Cone Angle", "float", Span<const float>(angle)},
+                  {"Velocity Speed", "float", Span<const float>(speed)}};
+    for (const auto& input : inputs) {
+        if (auto written = SpritesWrite(chain, CallVelocity, input.input, input.type, input.values);
+            !written) {
+            return written;
+        }
+    }
+
+    auto velocity =
+        SpritesThen(context, graph, chain, CallVelocity, PlumeEngineScriptAddVelocityId);
+    if (!velocity) {
+        return Result<void>::Failure(velocity.Error());
+    }
+
+    return SpritesStatic(graph, velocity.Value(), "Velocity Mode", VelocityInCone);
+}
+
+// `<call>.<input>`(type)에 수명 비율 값 Lerp(start, end, Particles.NormalizedAge)를 쓴다(커브 대신
+// — 10.22절 PUD552). start·end는 type의 성분 수다.
+Result<void> SpritesOverLife(PlumeGraphBuilder& graph, PlumeGraphChain& chain, StringView call,
+                             StringView input, StringView type, Span<const float> start,
+                             Span<const float> end) noexcept {
+    const PlumeGraphPinSpec reads[] = {{NormalizedAgeName, "float"}};
+    auto get = graph.MapGet(Span<const PlumeGraphPinSpec>(reads));
+    // A·B는 잇지 않는 숫자 핀이라 타입과 값을 둔다(PlumeGraphBuilder::Op).
+    const PlumeGraphPinSpec types[] = {{"A", type}, {"B", type}};
+    auto lerp = graph.Op("Numeric::Lerp", Span<const PlumeGraphPinSpec>(types));
+    if (!get || !lerp) {
+        return Result<void>::Failure(!get ? get.Error() : lerp.Error());
+    }
+
+    if (auto linked = graph.Connect(chain.Front(), chain.FrontPin(), get.Value(), "Source");
+        !linked) {
+        return linked;
+    }
+
+    if (auto linked = graph.Connect(get.Value(), NormalizedAgeName, lerp.Value(), "C"); !linked) {
+        return linked;
+    }
+
+    if (auto set = graph.SetFloats(lerp.Value(), "A", start); !set) {
+        return set;
+    }
+
+    if (auto set = graph.SetFloats(lerp.Value(), "B", end); !set) {
+        return set;
+    }
+
+    const SpritesInputName name(call, input);
+    if (!name.Fits(call, input)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto stored = chain.Store(lerp.Value(), "Result", name.View(), type);
+    return stored ? Result<void>::Success() : Result<void>::Failure(stored.Error());
+}
+
 // 입자 생성: (두 묶음 고르기) → Initialize Particle → (Shape Location) → (Add Velocity).
 Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& graph,
                                   const PlumeEmitterGraphNodes& nodes,
@@ -496,11 +673,23 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         return written;
     }
 
+    const bool randomLifetime = emitter.lifetimeMax > 0.0f;
     const float lifetime[] = {emitter.lifetime};
+    const float lifetimeMax[] = {emitter.lifetimeMax};
     if (auto written =
-            SpritesWrite(chain, CallInitialize, "Lifetime", "float", Span<const float>(lifetime));
+            SpritesWrite(chain, CallInitialize,
+                         randomLifetime ? StringView("Lifetime Min") : StringView("Lifetime"),
+                         "float", Span<const float>(lifetime));
         !written) {
         return written;
+    }
+
+    if (randomLifetime) {
+        if (auto written = SpritesWrite(chain, CallInitialize, "Lifetime Max", "float",
+                                        Span<const float>(lifetimeMax));
+            !written) {
+            return written;
+        }
     }
 
     const bool randomSize = emitter.sizeMax > 0.0f;
@@ -528,11 +717,27 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         return Result<void>::Failure(initialize.Error());
     }
 
-    // Lifetime Mode(DirectSet)·Color Mode(DirectSet)는 callee 기본값이라 두지 않는다.
+    // Lifetime Mode(DirectSet)·Color Mode(DirectSet)는 callee 기본값이라 무작위일 때만 둔다.
     if (auto set = SpritesStatic(graph, initialize.Value(), "Sprite Size Mode",
                                  randomSize ? SizeRandomUniform : SizeUniform);
         !set) {
         return set;
+    }
+
+    if (randomLifetime) {
+        if (auto set = SpritesStatic(graph, initialize.Value(), "Lifetime Mode", LifetimeRandom);
+            !set) {
+            return set;
+        }
+    }
+
+    // 무작위 회전은 Sprite Rotation Angle Min·Max 기본값(0–360도)을 쓴다.
+    if (emitter.randomRotation) {
+        if (auto set = SpritesStatic(graph, initialize.Value(), "Sprite Rotation Mode",
+                                     SpriteRotationRandom);
+            !set) {
+            return set;
+        }
     }
 
     if (SpritesAnyNonZero(emitter.box)) {
@@ -540,6 +745,16 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
                 SpritesWrite(chain, CallShape, "Box Size", "vec3", Span<const float>(emitter.box));
             !written) {
             return written;
+        }
+
+        // 위치 오프셋이다(Offset Mode Default 가지만 읽는다 — 아래 static).
+        const bool offset = SpritesAnyNonZero(emitter.offset);
+        if (offset) {
+            if (auto written = SpritesWrite(chain, CallShape, "Offset", "vec3",
+                                            Span<const float>(emitter.offset));
+                !written) {
+                return written;
+            }
         }
 
         auto shape =
@@ -553,8 +768,7 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
             return set;
         }
 
-        // 두 묶음의 위치 오프셋(Offset 입력)은 Offset Mode Default 가지만 읽는다.
-        if (emitter.twoClusters) {
+        if (emitter.twoClusters || offset) {
             if (auto set = SpritesStatic(graph, shape.Value(), "Offset Mode", OffsetModeDefault);
                 !set) {
                 return set;
@@ -562,7 +776,11 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
         }
     }
 
-    if (SpritesAnyNonZero(emitter.velocity)) {
+    if (emitter.coneAngle > 0.0f) {
+        if (auto cone = SpritesConeVelocity(context, graph, chain, emitter); !cone) {
+            return cone;
+        }
+    } else if (SpritesAnyNonZero(emitter.velocity)) {
         if (auto written = SpritesWrite(chain, CallVelocity, "Velocity", "vec3",
                                         Span<const float>(emitter.velocity));
             !written) {
@@ -579,14 +797,106 @@ Result<void> SpritesParticleSpawn(SpritesContext& context, PlumeGraphBuilder& gr
     return chain.End(nodes.particleSpawn);
 }
 
-// 입자 갱신: Solve Forces and Velocity → Particle State(수명이 끝나면 죽임).
+// 입자 갱신: (Gravity Force → Drag) → Solve Forces and Velocity → (Scale Color → Scale Sprite
+// Size → Sprite Rotation Rate) → Particle State(수명이 끝나면 죽임). 괄호 안은 그 값을 정한
+// 이미터만 둔다(10.22절).
 Result<void> SpritesParticleUpdate(SpritesContext& context, PlumeGraphBuilder& graph,
-                                   const PlumeEmitterGraphNodes& nodes) noexcept {
+                                   const PlumeEmitterGraphNodes& nodes,
+                                   const SpritesEmitter& emitter) noexcept {
     PlumeGraphChain chain(graph, nodes.map, "Output");
+    if (SpritesAnyNonZero(emitter.gravity)) {
+        if (auto written = SpritesWrite(chain, CallGravity, "Gravity", "vec3",
+                                        Span<const float>(emitter.gravity));
+            !written) {
+            return written;
+        }
+
+        auto gravity =
+            SpritesThen(context, graph, chain, CallGravity, PlumeEngineScriptGravityForceId);
+        if (!gravity) {
+            return Result<void>::Failure(gravity.Error());
+        }
+    }
+
+    if (emitter.drag > 0.0f) {
+        const float drag[] = {emitter.drag};
+        if (auto written = SpritesWrite(chain, CallDrag, "Drag", "float", Span<const float>(drag));
+            !written) {
+            return written;
+        }
+
+        auto dragged = SpritesThen(context, graph, chain, CallDrag, PlumeEngineScriptDragId);
+        if (!dragged) {
+            return Result<void>::Failure(dragged.Error());
+        }
+    }
+
     auto solve =
         SpritesThen(context, graph, chain, CallSolve, PlumeEngineScriptSolveForcesAndVelocityId);
     if (!solve) {
         return Result<void>::Failure(solve.Error());
+    }
+
+    if (emitter.fade) {
+        const float one[] = {1.0f};
+        const float zero[] = {0.0f};
+        const float white[] = {1.0f, 1.0f, 1.0f};
+        if (auto alpha = SpritesOverLife(graph, chain, CallScaleColor, "Scale Alpha", "float",
+                                         Span<const float>(one), Span<const float>(zero));
+            !alpha) {
+            return alpha;
+        }
+
+        if (auto rgb =
+                SpritesOverLife(graph, chain, CallScaleColor, "Scale RGB", "vec3",
+                                Span<const float>(white), Span<const float>(emitter.colorEnd));
+            !rgb) {
+            return rgb;
+        }
+
+        // Scale Mode 0(RGB and Alpha Separately)·토글 셋 참은 callee 기본값이다.
+        auto scaled =
+            SpritesThen(context, graph, chain, CallScaleColor, PlumeEngineScriptScaleColorId);
+        if (!scaled) {
+            return Result<void>::Failure(scaled.Error());
+        }
+    }
+
+    if (emitter.sizeEnd > 0.0f) {
+        const float one[] = {1.0f};
+        const float end[] = {emitter.sizeEnd};
+        if (auto factor = SpritesOverLife(graph, chain, CallScaleSize, "Uniform Scale Factor",
+                                          "float", Span<const float>(one), Span<const float>(end));
+            !factor) {
+            return factor;
+        }
+
+        auto sized =
+            SpritesThen(context, graph, chain, CallScaleSize, PlumeEngineScriptScaleSpriteSizeId);
+        if (!sized) {
+            return Result<void>::Failure(sized.Error());
+        }
+
+        if (auto set =
+                SpritesStatic(graph, sized.Value(), "Scale Sprite Size Mode", ScaleSizeUniform);
+            !set) {
+            return set;
+        }
+    }
+
+    if (emitter.rotationRate != 0.0f) {
+        const float rate[] = {emitter.rotationRate};
+        if (auto written = SpritesWrite(chain, CallRotationRate, "Rotation Rate", "float",
+                                        Span<const float>(rate));
+            !written) {
+            return written;
+        }
+
+        auto rotated = SpritesThen(context, graph, chain, CallRotationRate,
+                                   PlumeEngineScriptSpriteRotationRateId);
+        if (!rotated) {
+            return Result<void>::Failure(rotated.Error());
+        }
     }
 
     auto state =
@@ -626,7 +936,7 @@ Result<void> SpritesEmitterGraph(SpritesContext& context, nodegraph::GraphDocume
         return spawn;
     }
 
-    if (auto update = SpritesParticleUpdate(context, graph, nodes.Value()); !update) {
+    if (auto update = SpritesParticleUpdate(context, graph, nodes.Value(), emitter); !update) {
         return update;
     }
 
@@ -674,8 +984,17 @@ Result<PlumeEmitterObjects> SpritesEmitterObjects(SpritesContext& context, Objec
     properties.sortMode = emitter.sortMode;
     properties.sortOnlyWhenTranslucent = true;
     properties.sortOrderHint = emitter.sortOrderHint;
+    const ObjectHandle material = emitter.material < SpritesMaterialCount
+                                      ? context.materials[emitter.material]
+                                      : ObjectHandle{};
+    if (material.IsNull()) {
+        Log::Error(LogPlumeSprites, "Plume sprites: the emitter {Emitter} has no material",
+                   emitter.name);
+        return Result<PlumeEmitterObjects>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto set = context.registry.SetReference(context.access, renderer.Value(),
-                                                 properties.material, context.material);
+                                                 properties.material, material);
         !set) {
         return Result<PlumeEmitterObjects>::Failure(set.Error());
     }
@@ -731,11 +1050,11 @@ Result<ObjectHandle> SpritesOpenSystem(SpritesContext& context,
     return created;
 }
 
-// 시스템 하나를 조립하고 저장한다.
+// 시스템 하나를 조립하고 저장한다. systemNumber는 그래프·버전·슬롯 id 번호다(1부터 — 장면마다
+// 다르다).
 Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock& lock,
-                               usize systemIndex) noexcept {
-    const PlumeSpritesSystem& spec = PlumeSpritesSystems[systemIndex];
-    const Span<const SpritesEmitter> emitters = SpritesEmitterSets[systemIndex];
+                               const PlumeSpritesSystem& spec, Span<const SpritesEmitter> emitters,
+                               uint64 systemNumber) noexcept {
     auto package = SpritesOpenSystem(context, spec);
     if (!package) {
         return Result<void>::Failure(package.Error());
@@ -753,7 +1072,7 @@ Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock&
                            ErrorCode::CapacityExceeded);
     }
 
-    const uint64 systemBase = (systemIndex + 1) * SpritesEmitterStride;
+    const uint64 systemBase = systemNumber * SpritesEmitterStride;
     for (usize index = 0; index < emitters.Size(); ++index) {
         const uint64 graphNumber = systemBase + index;
         auto objects = SpritesEmitterObjects(context, system.Value(), graphNumber, emitters[index]);
@@ -842,42 +1161,72 @@ Result<void> SpritesSaveSystem(SpritesContext& context, const AssetDatabaseLock&
     return Result<void>::Success();
 }
 
+// 장면이 쓰는 머티리얼(needed의 번호)을 열어 context에 둔다.
+Result<void> SpritesOpenMaterials(SpritesContext& context, Span<const uint32> needed) noexcept {
+    for (const uint32 number : needed) {
+        const StringView materialPath = SpritesMaterialPaths[number];
+        auto path = ParseLogicalPath(context.allocator, materialPath);
+        if (!path) {
+            return SpritesFailOf(path, "the material path is not valid", materialPath);
+        }
+
+        AssetDiagnostic failure;
+        auto materialPackage = context.packages.Open(path.Value(), nullptr, &failure);
+        if (!materialPackage) {
+            return SpritesFailOf(materialPackage, "the particle material did not open",
+                                 materialPath);
+        }
+
+        auto material = SpritesRepresentative(context, materialPackage.Value());
+        if (!material) {
+            return SpritesFailOf(material, "the particle material asset is missing", materialPath);
+        }
+
+        context.materials[number] = material.Value();
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> SavePlumeSpritesSystems(Allocator& allocator, EditorPackageSet& packages,
                                      const AssetDatabaseLock& lock) noexcept {
-    SpritesContext context{allocator, packages, packages.Registry(), packages.Access(),
-                           ObjectHandle{}};
+    SpritesContext context{allocator, packages, packages.Registry(), packages.Access()};
     if (context.registry.Names() == nullptr) {
         return SpritesFail("the project has no name pool", "", ErrorCode::InvalidArgument);
     }
 
-    auto path = ParseLogicalPath(allocator, SpritesMaterialPath);
-    if (!path) {
-        return SpritesFailOf(path, "the material path is not valid", SpritesMaterialPath);
+    const uint32 needed[] = {SpritesMaterialScene};
+    if (auto opened = SpritesOpenMaterials(context, Span<const uint32>(needed)); !opened) {
+        return opened;
     }
 
-    AssetDiagnostic failure;
-    auto materialPackage = packages.Open(path.Value(), nullptr, &failure);
-    if (!materialPackage) {
-        return SpritesFailOf(materialPackage, "the particle material did not open",
-                             SpritesMaterialPath);
-    }
-
-    auto material = SpritesRepresentative(context, materialPackage.Value());
-    if (!material) {
-        return SpritesFailOf(material, "the particle material asset is missing",
-                             SpritesMaterialPath);
-    }
-
-    context.material = material.Value();
     for (usize index = 0; index < PlumeSpritesSystemCount; ++index) {
-        if (auto saved = SpritesSaveSystem(context, lock, index); !saved) {
+        if (auto saved = SpritesSaveSystem(context, lock, PlumeSpritesSystems[index],
+                                           SpritesEmitterSets[index], index + 1);
+            !saved) {
             return saved;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> SavePlumeFireSystems(Allocator& allocator, EditorPackageSet& packages,
+                                  const AssetDatabaseLock& lock) noexcept {
+    SpritesContext context{allocator, packages, packages.Registry(), packages.Access()};
+    if (context.registry.Names() == nullptr) {
+        return SpritesFail("the project has no name pool", "", ErrorCode::InvalidArgument);
+    }
+
+    const uint32 needed[] = {SpritesMaterialSoft, SpritesMaterialAdditive};
+    if (auto opened = SpritesOpenMaterials(context, Span<const uint32>(needed)); !opened) {
+        return opened;
+    }
+
+    return SpritesSaveSystem(context, lock, PlumeFireSystem,
+                             Span<const SpritesEmitter>(CampfireEmitters), CampfireSystemNumber);
 }
 
 } // namespace sandbox

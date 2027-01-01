@@ -27,6 +27,9 @@ enum class SandboxShowcase : rocks::uint8 {
     // Plume 스프라이트 장면(`--showcase plume-sprites` — Docs/Design/Plume/10-Renderers/
     // 10.20-Pu6eSandboxScene.ko.md 10.20.3절)이다.
     PlumeSprites,
+    // Plume 불 장면(`--showcase plume-fire` — Docs/Design/Plume/10-Renderers/
+    // 10.22-FireShowcase.ko.md)이다.
+    PlumeFire,
 };
 
 // SkyCarrierContent 쿠킹과 그래픽스 옵션창을 쓰는 데모인가다.
@@ -44,7 +47,8 @@ constexpr bool IsTextureStreamingShowcase(SandboxShowcase showcase) noexcept {
 constexpr bool IsSourceShowcase(SandboxShowcase showcase) noexcept {
     return showcase == SandboxShowcase::TerrainHoles ||
            showcase == SandboxShowcase::TerrainMountain ||
-           showcase == SandboxShowcase::TerrainDisplay || showcase == SandboxShowcase::PlumeSprites;
+           showcase == SandboxShowcase::TerrainDisplay ||
+           showcase == SandboxShowcase::PlumeSprites || showcase == SandboxShowcase::PlumeFire;
 }
 
 } // namespace sandbox

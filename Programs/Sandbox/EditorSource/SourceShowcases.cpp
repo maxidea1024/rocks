@@ -1,5 +1,6 @@
 #include "SourceShowcases.h"
 
+#include "PlumeFireShowcase.h"
 #include "PlumeSpritesShowcase.h"
 #include "TerrainDisplayShowcase.h"
 #include "TerrainHolesShowcase.h"
@@ -43,6 +44,9 @@ Result<UniquePtr<SourceShowcase>> CreateSourceShowcase(Allocator& allocator,
     case SandboxShowcase::PlumeSprites:
         return AsSourceShowcase(
             UniquePtr<PlumeSpritesShowcase>::TryMake(allocator, allocator, packages, capturePath));
+    case SandboxShowcase::PlumeFire:
+        return AsSourceShowcase(
+            UniquePtr<PlumeFireShowcase>::TryMake(allocator, allocator, packages, capturePath));
     case SandboxShowcase::None:
     case SandboxShowcase::Materials:
     case SandboxShowcase::SkyCarrier:

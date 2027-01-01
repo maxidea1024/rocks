@@ -137,6 +137,10 @@
 //                                  읽는다(없으면 종료 1). 실행은 --fixed-frame-delta가 있어야 하고,
 //                                  쿠킹 Sandbox --level-check=plume-sprites와 같은 레벨 검사를
 //                                  돌려 판정한 뒤 스스로 끝낸다.
+//                                  --showcase plume-fire는 Plume 모닥불 장면이다(Docs/Design/
+//                                  Plume/10-Renderers/10.22-FireShowcase.ko.md — 받는 인자는
+//                                  plume-sprites와 같고 판정은 없다). --capture가 있으면 불이
+//                                  준비된 뒤 화면 셋(경로, 경로-1.png, 경로-2.png)을 남기고 끝낸다.
 //                                  --window-size <W>x<H>는 창의 client 영역 크기(픽셀)다(기본
 //                                  1280x720, 변마다 16–16384, --window가 있어야 한다)
 //                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
@@ -306,6 +310,7 @@ int Usage() noexcept {
             "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
             "--showcase terrain-mountain | --showcase terrain-display | --showcase plume-sprites | "
+            "--showcase plume-fire | "
             "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] [--level-check=plume-sprites] "
@@ -820,13 +825,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             } else if (Is(showcase, "texture-streaming-whole")) {
                 options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
-                       Is(showcase, "terrain-display") || Is(showcase, "plume-sprites")) {
+                       Is(showcase, "terrain-display") || Is(showcase, "plume-sprites") ||
+                       Is(showcase, "plume-fire")) {
 #if SANDBOX_EDITOR_SOURCE
                 options.showcase =
                     Is(showcase, "terrain-holes")      ? sandbox::SandboxShowcase::TerrainHoles
                     : Is(showcase, "terrain-mountain") ? sandbox::SandboxShowcase::TerrainMountain
                     : Is(showcase, "terrain-display")  ? sandbox::SandboxShowcase::TerrainDisplay
-                                                       : sandbox::SandboxShowcase::PlumeSprites;
+                    : Is(showcase, "plume-sprites")    ? sandbox::SandboxShowcase::PlumeSprites
+                                                       : sandbox::SandboxShowcase::PlumeFire;
 #else
                 fprintf(stderr,
                         "error: --showcase %.*s needs the SandboxSource target outside Release "

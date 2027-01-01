@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlumeFireScene.h"
 #include "PlumeSpritesScene.h"
 
 #include <Core/Memory/Allocator.h>
@@ -26,5 +27,12 @@ namespace sandbox {
 rocks::Result<void> SavePlumeSpritesSystems(rocks::Allocator& allocator,
                                             rocks::EditorPackageSet& packages,
                                             const rocks::AssetDatabaseLock& lock) noexcept;
+
+// 불 장면의 모닥불 시스템(PlumeFireScene.h의 PlumeFireSystem — 10.22절)을 packages의 `/Game/Plume/`
+// 아래에 조립해 저장한다. 머티리얼은 `/Game/Materials/M_ParticleSoft`(연기)와
+// `M_ParticleSoftAdditive`(불꽃·불티)다. 오류·스레드는 SavePlumeSpritesSystems와 같다.
+rocks::Result<void> SavePlumeFireSystems(rocks::Allocator& allocator,
+                                         rocks::EditorPackageSet& packages,
+                                         const rocks::AssetDatabaseLock& lock) noexcept;
 
 } // namespace sandbox

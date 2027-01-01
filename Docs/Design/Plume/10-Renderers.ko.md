@@ -119,3 +119,4 @@ UE `UNiagaraSpriteRendererProperties` 필드 전부를 같은 의미로 둔다.
 - [10.19 PU6d 머티리얼 계약](10-Renderers/10.19-Pu6dMaterialContract.ko.md)
 - [10.20 PU6e 클라이언트 대상 연결과 Sandbox Sprite 장면](10-Renderers/10.20-Pu6eSandboxScene.ko.md)
 - [10.21 PU7e 렌더 연결 — Ribbon·Mesh·Light](10-Renderers/10.21-Pu7eRenderConnection.ko.md)
+- [10.22 불 장면(Sandbox plume-fire)](10-Renderers/10.22-FireShowcase.ko.md)
