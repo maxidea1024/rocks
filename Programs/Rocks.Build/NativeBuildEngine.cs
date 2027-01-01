@@ -111,10 +111,12 @@ public sealed class NativeBuildEngine
             // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다. 확실한 include 소유 위반은
             // 정식 빌드와 같이 실패다(Docs/Design/BuildTargets 3.5절 BS1c). 파일은 이미 썼으므로 실패한 계획의 compile DB도 쓸 수 있다.
             var planOwnership = new IncludeOwnership(request, plan.Actions);
-            string? planFailure = planOwnership.Collect(new IncludePreflight(request, plan.Actions, planOwnership,
-                new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan)).Run(cancellationToken: cancellationToken),
+            var planInputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan);
+            string? planFailure = planOwnership.Collect(new IncludePreflight(request, plan.Actions, planOwnership, planInputs).Run(cancellationToken: cancellationToken),
                 new HashSet<string>(), false).Failure;
             Phase("include-preflight");
+            string? planChanges = PchChanges.Describe(plan.Actions, planInputs, request.RootDirectory);
+            Phase("pch-changes");
             return new NativeBuildResult
             {
                 IdeCompiles = IdePlanner.Select(plan, request.OutputDirectory),
@@ -129,7 +131,7 @@ public sealed class NativeBuildEngine
                 UnityBatches = plan.UnityBatches.Count,
                 PchActions = plan.Actions.Count(action => action.Kind == "Pch"),
                 AdaptiveSeparated = plan.AdaptiveSeparated,
-                Notices = plan.Notices,
+                Notices = planChanges is null ? plan.Notices : [.. plan.Notices, planChanges],
                 PlanOnly = true,
                 Phases = phases,
                 ToolchainFingerprint = prepared.ToolchainFingerprint
@@ -154,6 +156,12 @@ public sealed class NativeBuildEngine
         // 다시 컴파일할 소스의 include 소유 위반을 컴파일 전에 찾는다(Docs/Design/BuildTargets 3.5절 BS1c). 있으면 컴파일을 시작하지 않는다.
         CompileFreshness freshness = CompileFreshness.Of(plan.Actions, toolchainKey, store, inputs, request.MaxParallelism, cancellationToken);
         Phase("compile-freshness");
+        if (PchChanges.Describe(plan.Actions, inputs, request.RootDirectory) is string pchChanges)
+        {
+            Console.WriteLine(pchChanges);
+        }
+
+        Phase("pch-changes");
         var ownership = new IncludeOwnership(request, plan.Actions);
         IReadOnlyList<IncludeOwnership.Violation> early = new IncludePreflight(request, plan.Actions, ownership, inputs)
             .Run(action => !freshness.IsCurrent(action), cancellationToken);

@@ -530,6 +530,16 @@ README의 "action key·`compile_commands.json`·BuildInfo manifest는 모두 `Na
 - 경로 정규화(`BuildInfo.cs` `NormalizeArgument`)에 새 경로 인자를 더한다: `/FI`·`-include`, `/Fp`·`-include-pch`, `/Yc`·`/Yu`, `/clang:-MF`·`-MF`. 정규화하지 못한 호스트 경로는 지금처럼 예외다.
 - archive와 link 부분은 지금처럼 물리 action으로 만든다. 묶음 object는 묶음 구성이 바뀌면 이름이 바뀌므로, link의 object 목록은 원본 소스 키 목록(`obj:<소스 키>`)으로 대신 적는다.
 
+### 8.8 PCH의 헤더가 바뀐 것을 알림
+
+PCH가 여는 헤더 하나가 바뀌면 그 PCH를 쓰는 컴파일이 모두 다시 돈다. 2027-01-01에 `Platform/Memory.h`의 선언 하나가 있는 묶음과 없는 묶음을 같은 출력 폴더에서 이어 짓자, EngineTests의 컴파일 약 4,060개 가운데 2,777개가 다시 돌았다. 이 헤더는 공유 PCH에 들어 있다.
+
+- 빌드는 컴파일을 시작하기 전에, `--plan-only on`은 `note:`로 한 줄을 알린다: `Precompiled headers changed since the last build: at least N of M compile actions run again because of <헤더>`. 실패가 아니다.
+- 견주는 것은 지난 빌드가 남긴 PCH의 의존 기록과 지금 파일의 내용이다. 기록이 없는 첫 빌드와 바뀐 것이 없는 빌드는 아무 줄도 내지 않는다.
+- N은 바뀐 PCH를 쓰는 컴파일의 수다. PCH를 쓰지 않으면서 같은 헤더를 여는 컴파일과 다른 까닭으로 도는 것은 들지 않으므로 "at least"다.
+- 헤더는 다섯 개까지 적는다. 걸린 시간은 빌드 증거의 `native.pch-changes`에 남는다. PoseBench Debug(PCH 둘)에서 2–5 ms였다.
+- 드물게 쓰는 선언은 공유 PCH가 여는 헤더에 넣지 않고 작은 헤더에 둔다.
+
 ## 9. 묶음 충돌
 
 ### 9.1 위험
@@ -815,3 +825,4 @@ UB6에서 묶음 TU와 PCH action의 최대 메모리를 실측해, 동시 실�
 | 1(정밀 include 검증) | 2026-12-31 | 4.1절: 헤더 이름 목록을 정밀 include 검증으로 바꾸는 단계를 적었다(BuildReuse 10장, `ROCKS_INCLUDE_CHECK`). 처음에는 shadow다 |
 | 1(기록 저장의 우선순위) | 2026-12-31 | 4.5절을 고쳤다: 도는 중의 확인 스레드를 낮은 우선순위로 돌리지 않고, 확인이 간격보다 오래 걸리면 도는 중에 알린다. CPU가 꽉 찬 PC에서 저장이 36분 동안 멈춘 것을 보았다 |
 | 1(도구 모음 구간) | 2027-01-01 | 13.2절의 `prepare.toolchain`을 넷으로 나눴다 |
+| 1(PCH 변경 알림) | 2027-01-01 | 8.8절을 더했다: 공유 PCH가 여는 헤더가 바뀌면 다시 돌 컴파일의 수와 헤더를 컴파일 전에 알린다 |

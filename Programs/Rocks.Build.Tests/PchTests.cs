@@ -231,14 +231,24 @@ internal static class PchTests
                 argument == "-include-pch" || argument.EndsWith(".pch", StringComparison.Ordinal)),
             "logical compile commands must force-include the PCH prefix and header instead of using the PCH binary: " + string.Join(" ", logical.Arguments));
 
+        // PCH의 헤더가 바뀐 것을 컴파일 전에 알린다(Docs/Design/UnityBuildPch.ko.md 8.8절).
+        async Task<string?> ChangeNotice() => (await Build(build with { PlanOnly = true })).Notices
+            .SingleOrDefault(line => line.StartsWith("Precompiled headers changed", StringComparison.Ordinal));
+        Check(await ChangeNotice() is null, "a first build has no PCH change to report");
         NativeBuildResult cold = await Build(build);
         Check(cold.PchActions == 1 && pch.Outputs.All(File.Exists) && cold.Actions.Single(action => action.Kind == "Pch").Executed &&
             await Runs(build, cold, "PchApp", 24), "the PCH build must publish every PCH output and produce a working executable");
         Check((await Build(build)).ExecutedActions == 0, "an unchanged PCH build must execute zero actions");
 
         // 같은 크기의 헤더 변경: PCH action은 내용으로 다시 돌고(clang의 입력 검증에 기대지 않는다) 소비 번역 단위도 다시 컴파일된다.
+        Check(await ChangeNotice() is null, "an unchanged PCH is not reported");
         File.WriteAllText(pchHeader, headerText.Replace("return 5;", "return 6;", StringComparison.Ordinal));
+        int compileCount = plan.Actions.Count(action => action.Kind == "Compile");
+        string? notice = await ChangeNotice();
+        Check(notice == $"Precompiled headers changed since the last build: at least 3 of {compileCount} compile actions run again because of lib/PchLib.h",
+            "a changed PCH header is reported with its users before compiling: " + notice);
         NativeBuildResult edited = await Build(build);
+        Check(await ChangeNotice() is null, "a rebuilt PCH is not reported again");
         Check(new FileInfo(pchHeader).Length == headerText.Length && edited.Actions.Single(action => action.Kind == "Pch").Executed &&
             edited.Actions.Count(action => action.Kind == "Compile" && action.Module == "PchLib" && action.Executed) == 4 &&
             await Runs(build, edited, "PchApp", 28),
