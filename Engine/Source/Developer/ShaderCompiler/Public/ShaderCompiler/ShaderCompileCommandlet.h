@@ -15,6 +15,7 @@
 //   shader-compile [--project=<dir>] --format=<id> [--format=<id>]...
 //                  [--define=<NAME>=<VALUE>]... [--option=<name>=<value>]... [--out=<dir>]
 //                  [--workers=<n>] [--no-cache] [--keep-input]
+//                  [--source-layout=compact|lines]
 //                  [--progress=console|jsonl] [--no-progress] [--parent-control]
 //                  <virtual path>:<entry>:<vertex|pixel|compute>...
 //
@@ -33,6 +34,9 @@
 //     16.3절 SSD73)을 같은 폴더에 심볼 이름(D3D PDB), 이름이 없으면 <name>.<entry>.<stage>.spv로
 //     쓴다. 끝에 관리자 계수 요약 한 줄이다(진행 줄은 찍지 않는다 — 진행 표시는 Progress 모듈 몫,
 //     진행 보고 12절).
+//   - 글의 꼴: 기본(compact)은 주석·빈 줄·#line을 뺀 글을 컴파일한다(16.10절 SSD124). lines는 원래
+//     줄과 경로가 남은 글이라 --keep-input이 남긴 워커 입력을 사람이 읽기 좋다. 두 꼴은 키가
+//     다르고 컴파일 결과와 진단의 위치는 같다.
 //   - 진행(진행 보고 9.5절 CommandProgress, PG5): 최상위 작업 "Compiling shaders"(Background,
 //   사용자
 //     취소 가능)의 작업 수준 계수다. --progress=jsonl이면 표준 출력은 JSONL v1이고 job 결과

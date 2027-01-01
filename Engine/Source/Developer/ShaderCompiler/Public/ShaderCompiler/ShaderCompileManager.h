@@ -31,6 +31,8 @@
 //   Progress는 도는 동안 아무 스레드에서나 불러도 된다.
 // - 작업 디렉터리: `<workRoot>/<PID>/<n>/`. 시작할 때 자기 `<PID>`를 비우고, 다른 `<PID>` 가운데 그
 //   프로세스가 살아 있지 않은 것을 지운다(PID 재사용으로 살아 보이는 것은 남긴다 — SC4).
+// - 원문: 기본은 주석·빈 줄·#line을 뺀 글을 컴파일한다(16.10절 SSD124 — 주석만 고치면 키가 같다).
+//   진단의 위치는 원래 파일·줄·열로 되돌린다(SSD125).
 // - 너겟: bucket shader, key = job 키. 값 0(Code)이 없는 적중은 손상으로 다시 컴파일한다.
 //   Miss·Corrupt·DigestChanged·Dropped는 다시 컴파일해 게시, Cancelled는 job 취소, 캐시 실패는
 //   required면 job 오류(CacheFailed)이고 아니면 진단만이다. Put Conflict는 결정성 위반으로 통계를
@@ -71,6 +73,9 @@ inline constexpr uint32 DefaultShaderBatchJobs = 10;
 // 묶음 하나의 전처리 원문 합 상한이다. 직접광 전체를 담은 원문(280 KiB쯤)이 늘 혼자 묶음이 되는
 // 값이다. 작은 원문은 여럿이 묶인다(16.7절 SSD109).
 inline constexpr usize DefaultShaderBatchSourceBytes = usize{256} * 1024;
+// Compile 한 번이 들고 있는 전처리한 글의 합과, 워커에 맡겨 둔 요청의 합의 상한이다(저마다 256
+// MiB, 16.10절). 넘는 job은 글을 버리고 컴파일할 때 다시 만든다.
+inline constexpr usize MaxRetainedShaderSourceBytes = usize{256} * 1024 * 1024;
 // 너겟 일괄 요청 하나의 항목 상한이다(10절 개정 90). 요청은 항목마다 작업 하나를 내므로 스케줄러
 // 기본 한도(WorkerSchedulerConfig::maxInFlight 256)보다 작아야 한다.
 inline constexpr usize ShaderNuggetRequestItems = 128;
@@ -183,6 +188,11 @@ struct ShaderCompileManagerConfig {
     uint32 maxBatchJobs = DefaultShaderBatchJobs;
     usize maxBatchSourceBytes = DefaultShaderBatchSourceBytes;
     bool keepInput = false;
+    // 컴파일할 글의 꼴이다(16.10절 SSD124). debugSymbols를 켠 job은 늘 SourceLines다. 진단의 위치는
+    // 어느 꼴이든 원래 파일·줄·열이다.
+    ShaderSourceLayout sourceLayout = ShaderSourceLayout::Compact;
+    // 전처리한 글의 메모리 상한이다(기본값이 제품 값이고 시험은 줄인 값을 준다).
+    usize maxRetainedSourceBytes = MaxRetainedShaderSourceBytes;
     // 시험 hook job(ShaderCompileJob::testHook)을 받는 워커다(SC7).
     bool testHooks = false;
     // 모든 채널에 거는 시험 hook이다(SC7 held — 제품 코드는 걸지 않는다).
@@ -260,8 +270,11 @@ struct ShaderCompileJobResult {
     // 실패 job의 진단, 또는 성공 job의 경고(warningsAsErrors false·D3D11 대체 경로 — ShaderSystem
     // 16.4절 SSD79·SSD80)와 너겟 메모(캐시 실패·Conflict)다. 너겟 적중 job에는 경고가 없다.
     String diagnostics;
-    // 전처리 결과(키 5행 입력)다.
+    // 전처리 결과다. 글은 비어 있을 수 있다(maxRetainedSourceBytes를 넘겨 버림).
     PreprocessedShader preprocessed;
+    // 전처리한 글의 byte 수와 해시(키 5행)다. 글을 버렸어도 남는다.
+    usize sourceBytes = 0;
+    ContentHash sourceHash{};
     // 워커가 이 job을 컴파일한 시간이다(ShaderSystem 16.7절 SSD111). 너겟 적중과 워커에 가지 않은
     // job은 0이다. 실행마다 다르므로 키·너겟·라이브러리에 넣지 않는다.
     uint64 compileNanoseconds = 0;
