@@ -39,7 +39,7 @@ struct PlantExportRecord {
 
     ROCKS_PROPERTY() Guid node;
     ROCKS_PROPERTY() SoftObjectRef<Asset> mesh;
-    // 아래 둘은 만들지 않았으면 비었다.
+    // 아래 둘은 만든 적이 없으면 비었다. 충돌을 꺼 메시에서 떼어 낸 물리 에셋도 남는다.
     ROCKS_PROPERTY() SoftObjectRef<Asset> skeleton;
     ROCKS_PROPERTY() SoftObjectRef<Asset> physics;
     ROCKS_PROPERTY() Array<PlantExportedSlot> slots;
