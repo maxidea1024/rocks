@@ -864,7 +864,7 @@ Result<void> DraftLevelStreaming(Allocator& allocator, World& world, ObjectHandl
 
     if (const auto missing = assetBounds.FindMissing(); missing.count != 0) {
         Log::Warning(level_streaming::LogLevelStreaming,
-                     "Level {Level} uses {Count} mesh assets whose size could not be read (first: "
+                     "Level {Level} uses {Count} assets whose size could not be read (first: "
                      "{Asset}, {Error}); their components do not widen the streaming bounds",
                      asset.value, static_cast<uint64>(missing.count), missing.first.value,
                      ErrorCodeName(missing.error));

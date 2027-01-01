@@ -53,7 +53,7 @@ constexpr StringView StrataRuntimeModules[] = {
     "UiScreens",         "UiWebBrowser",
     "UiWidget",          "UiWorld",
     "WorldConditions",   "WorldIntegration",
-    "WorldStreaming",
+    "WorldStreaming",    "WorldText",
 };
 
 // 이름으로 싣는 셸, 런타임, 기능 모듈의 수다. loads의 칸은 부르는 쪽이 이 수에 플러그인 모듈의 수를

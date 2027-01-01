@@ -19,12 +19,13 @@ struct ScriptServiceClass;
 
 // Sparks를 World에 잇는 WorldSubsystem이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
 // EI3b1c). Initialize에서 바깥 계층 창의 키 `SubsystemKeyOf<ScriptSession>()`로 session을 찾아
-// ScriptSession::BindWorld로 묶고, 스크립트 엔진 단계 자리 넷(EI3a)에 콜백을 둔다:
+// ScriptSession::BindWorld로 묶고, 스크립트 엔진 단계 자리 다섯(EI3a, 58장)에 콜백을 둔다:
 //
-//   ScriptInput        BeginFrame → OpenStage → RunWantedStarts(paused) (프레임 경계·입력·미룬
-//   Start) ScriptFixedResume  FixedStep → SettleStarts              (고정 step 재개) ScriptResume
-//   Advance(game, ui, paused) → SettleStarts (프레임마다 정확히 한 번) ScriptFrameEnd     남은 VM
-//   요청 확인(처음 한 번 Error)
+// - ScriptInput: BeginFrame → OpenStage → RunWantedStarts(paused) (프레임 경계·입력·미룬 Start)
+// - ScriptStarted: RunWaitingRpcs → SettleStarts (객체의 시작을 기다리던 RPC)
+// - ScriptFixedResume: FixedStep → SettleStarts (고정 step 재개)
+// - ScriptResume: Advance(game, ui, paused) → SettleStarts (프레임마다 정확히 한 번)
+// - ScriptFrameEnd: 남은 VM 요청 확인(처음 한 번 Error)
 //
 // 묶을 때 그 World Registry에 문맥 객체(ScriptWorldContext — Sparks `World`, ScriptInputSystem —
 // Sparks `Input`, 20장 24.13절 c4b-D1)를 하나씩 만들어 runtime 문맥으로 두고, World BeginPlay에 그
@@ -206,6 +207,7 @@ private:
     };
 
     static Result<void> RunInput(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunStarted(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunFixedResume(World& world, const TickContext& context,
                                        void* user) noexcept;
     static Result<void> RunResume(World& world, const TickContext& context, void* user) noexcept;

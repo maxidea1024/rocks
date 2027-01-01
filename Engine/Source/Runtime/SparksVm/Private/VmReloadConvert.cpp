@@ -18,7 +18,8 @@ enum class ConvertHead : uint8 {
     None,
     Array,
     Set,
-    Map
+    Map,
+    NetArray // NetArray·NetList(NetMap·NetSet은 Map·Set 버퍼라 그 종류로 옮긴다)
 };
 
 // 컨테이너 표기를 푼 결과다(Map은 key·값, Array·Set은 first 하나).
@@ -62,8 +63,10 @@ ConvertGeneric ConvertSplit(StringView core) noexcept {
     const struct {
         StringView prefix;
         ConvertHead head;
-    } heads[] = {
-        {"Array<", ConvertHead::Array}, {"Set<", ConvertHead::Set}, {"Map<", ConvertHead::Map}};
+    } heads[] = {{"Array<", ConvertHead::Array},      {"Set<", ConvertHead::Set},
+                 {"Map<", ConvertHead::Map},          {"NetArray<", ConvertHead::NetArray},
+                 {"NetList<", ConvertHead::NetArray}, {"NetSet<", ConvertHead::Set},
+                 {"NetMap<", ConvertHead::Map}};
     for (const auto& candidate : heads) {
         if (!core.StartsWith(candidate.prefix) || !core.EndsWith(">")) {
             continue;
@@ -519,9 +522,10 @@ VmBuffer* VmReloadConverter::StructAt(uint32 oldType, uint32 newType, const VmBu
 VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
                                          uint32 depth) noexcept {
     const ConvertGeneric generic = ConvertSplit(core);
-    const VmBufferKind kind = generic.head == ConvertHead::Array ? VmBufferKind::Array
-                              : generic.head == ConvertHead::Set ? VmBufferKind::Set
-                                                                 : VmBufferKind::Map;
+    const VmBufferKind kind = generic.head == ConvertHead::Array      ? VmBufferKind::Array
+                              : generic.head == ConvertHead::NetArray ? VmBufferKind::NetArray
+                              : generic.head == ConvertHead::Set      ? VmBufferKind::Set
+                                                                      : VmBufferKind::Map;
     if (old->kind != kind) {
         Fail(ErrorCode::InvalidArgument); // 표기와 버퍼 종류가 다르다(계약 위반)
         return nullptr;
@@ -534,7 +538,9 @@ VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
     }
 
     const uint32 keyBank = old->keyBank;
-    const uint32 keySlots = old->keySlots;
+    // NetArray의 key 자리는 원소 ID다. 옮길 값에서 빼고 NewContainer가 old에서 물려받는다.
+    const uint32 idSlots = kind == VmBufferKind::NetArray ? old->keySlots : 0;
+    const uint32 keySlots = old->keySlots - idSlots;
     const uint32 valueBank = old->valueBank;
     const uint32 valueSlots = old->valueSlots;
     const uint32 marker = kind == VmBufferKind::Set
@@ -542,7 +548,8 @@ VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
                               : EncodeContainerMarker(valueBank, valueSlots, keyBank, keySlots);
     if (depth > MaxConvertDepth) {
         lossy_ = true; // 깊이 상한 — 빈 컨테이너(c2-D4)
-        auto empty = execution_->NewContainer(kind, marker, Span<const uint64>());
+        auto empty = execution_->NewContainer(kind, marker, Span<const uint64>(),
+                                              idSlots != 0 ? old : nullptr);
         if (!empty) {
             Fail(empty.Error());
             return nullptr;
@@ -551,10 +558,10 @@ VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
         return empty.Value();
     }
 
-    const StringView keyText = kind == VmBufferKind::Array ? StringView() : generic.first;
-    const StringView valueText = kind == VmBufferKind::Map     ? generic.second
-                                 : kind == VmBufferKind::Array ? generic.first
-                                                               : StringView();
+    const StringView keyText = VmIsList(kind) ? StringView() : generic.first;
+    const StringView valueText = kind == VmBufferKind::Map ? generic.second
+                                 : VmIsList(kind)          ? generic.first
+                                                           : StringView();
     const uint32 stride = keySlots + valueSlots;
     Array<uint64> elements(*allocator_);
     if (!elements.TryResize(usize(old->count) * stride)) {
@@ -591,7 +598,7 @@ VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
     };
     const uint64* source = ConvertSlots(old);
     for (uint32 element = 0; element < old->count; ++element) {
-        const uint64* from = source + usize(element) * stride;
+        const uint64* from = source + usize(element) * (idSlots + stride) + idSlots;
         uint64* to = elements.Data() + written * stride;
         if (keySlots != 0) {
             if (!ValueAt(keyText, keyBank, keySlots, from, nullptr, to, depth)) {
@@ -623,8 +630,10 @@ VmBuffer* VmReloadConverter::ContainerAt(StringView core, const VmBuffer* old,
     }
 
     // NewContainer는 Buf 원소를 빌려 받는다(자기 참조를 더한다) — 만든 쪽 참조는 놓는다.
+    // 목록의 원소는 빠지지 않으므로 자리마다 앞의 ID가 그대로 이어진다.
     auto made = execution_->NewContainer(kind, marker,
-                                         Span<const uint64>(elements.Data(), written * stride));
+                                         Span<const uint64>(elements.Data(), written * stride),
+                                         idSlots != 0 ? old : nullptr);
     releaseAll();
     if (!made) {
         Fail(made.Error());

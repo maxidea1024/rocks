@@ -29,7 +29,8 @@ public:
     virtual void OnClosed(Span<const AssetId> ids) noexcept = 0;
     // 전부터 열려 있던 id 패키지의 값을 임포트가 편집 기록 없이
     // 바꿨다(AssetImportContext::EditAsset과 전파 — 실패해 저장하지 않은 것도 부른다). 패키지는
-    // 열린 채다. 앞선 기록을 되돌리면 새 값을 옛 값으로 덮으므로, 편집 기반은 그 기록을 버린다.
+    // 열린 채다. 앞선 기록을 되돌리면 새 값을 옛 값으로 덮으므로, 편집 기반은 그 기록을 버리고
+    // 내용이 바뀌었다고 창과 레벨에 알린다.
     // 콜백 안에서 집합을 바꾸면 안 된다. 실패하지 않는다. 기본은 아무것도 하지 않는다.
     virtual void OnContentReplaced(AssetId id) noexcept {
         (void)id;

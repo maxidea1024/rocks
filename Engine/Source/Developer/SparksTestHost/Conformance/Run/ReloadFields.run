@@ -6,11 +6,11 @@
 # execution that uses a removed field (directly or through a callee) is cancelled even with keep, and
 # a kept execution writes fields whose offsets moved in two reloads; a disabled instance gets no
 # connections; a faulting new `$init` (here: the instruction budget) refuses the reload unchanged.
-new #1 Lamp -> ok (28 steps)
-new #2 Lamp -> ok (28 steps)
-new #3 Lamp -> ok (28 steps)
+new #1 Lamp -> ok (30 steps)
+new #2 Lamp -> ok (30 steps)
+new #3 Lamp -> ok (30 steps)
 new #4 Plain -> ok (3 steps)
-new #5 Lamp -> ok (28 steps)
+new #5 Lamp -> ok (30 steps)
 hook #1 Enable -> ok (35 steps)
   host AudioSystem.StartLoop(#7, none) -> #8
   host AudioSystem.StartLoop(#7, none) -> #9
@@ -29,7 +29,7 @@ hook #3 Enable -> ok (35 steps)
 Lamp.Watch(#2, #1) -> void (5 steps)
 Lamp.Watch(#3, #1) -> void (5 steps)
 Lamp.Watch(#5, #1) -> void (5 steps)
-Lamp.Bump(#2) -> void (28 steps)
+Lamp.Bump(#2) -> void (30 steps)
 Plain.Touch(#4) -> void (3 steps)
 Lamp.Fire(#1, 1) -> void (7 steps)
   log info "peer ping v1 1"

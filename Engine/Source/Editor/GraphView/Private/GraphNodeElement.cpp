@@ -17,6 +17,7 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::editor {
 
@@ -1364,7 +1365,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 제목 칸 아래 구분선이다(MEG3 — 위 가장자리 띠는 테두리 뒤에 그린다).
     if (style_.titleDividerWidth > 0.0f) {
         const float width =
-            math::Min(GraphNodeWholePixels(geometry, style_.titleDividerWidth), title.Size().y);
+            math::Min(ui::WholePixels(geometry, style_.titleDividerWidth), title.Size().y);
         const Box2<float> divider({title.min.x, title.max.y - width}, title.max);
         if (auto painted = fill(divider, faded(style_.titleDividerColor)); !painted) {
             return painted;
@@ -1436,7 +1437,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         const LinearColor stripe =
             disabled ? WithAlpha(content_.titleColor, style_.disabledTitleTextAlpha)
                      : content_.titleColor;
-        const float height = GraphNodeWholePixels(geometry, style_.titleStripeHeight);
+        const float height = ui::WholePixels(geometry, style_.titleStripeHeight);
         const Box2<float> band(title.min,
                                {title.max.x, title.min.y + math::Min(height, title.Size().y)});
         if (auto painted = fill(band, stripe); !painted) {

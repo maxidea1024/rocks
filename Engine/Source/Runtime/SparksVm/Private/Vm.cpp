@@ -415,6 +415,13 @@ Result<VmCallResult> VmExecution::MakeFault(VmFaultKind kind, uint32 word, uint6
         result.fault.location = module_->locations[word];
     }
 
+    // 상한을 넘긴 SETF는 바로 이 fault로 온다.
+    if (limitedField_ != NoBytecodeIndex) {
+        result.fault.limitedField = limitedField_;
+        result.fault.elementLimit = link_->localFields_[limitedField_].elementLimit;
+        limitedField_ = NoBytecodeIndex;
+    }
+
     // 디버거는 stack을 풀기 전에 멈춘다(SparksDebugger 4.4절). 결과는 바꾸지 않는다.
     if (debugger_ != nullptr) {
         debugger_->Fault(*this, kind, word);
@@ -435,6 +442,7 @@ void VmExecution::Unwind() noexcept {
 
     ReleaseRange(0, buffers_.Size());
     frames_.Clear();
+    writtenInPlace_ = nullptr;
 }
 
 void VmExecution::ReleaseHeld(const VmLinkedModule& link, uint32 function, uint64* refs,
@@ -767,10 +775,7 @@ void VmExecution::Release(VmBuffer* buffer) noexcept {
             hostValueRelease_(hostValueContext_, payload[0]);
         }
 
-        const bool container = current->kind == VmBufferKind::Array ||
-                               current->kind == VmBufferKind::Map ||
-                               current->kind == VmBufferKind::Set;
-        if (container && (keys || values)) {
+        if (VmHoldsElements(current->kind) && (keys || values)) {
             const uint32 stride = uint32(current->keySlots) + current->valueSlots;
             const uint64* slots = reinterpret_cast<const uint64*>(current->Bytes());
             for (uint32 element = 0; element < current->count; ++element) {

@@ -56,6 +56,11 @@ public:
     // 끝에 Refresh로 다시 잡는다. 끝난 대상은 부르는 쪽이 먼저 거른다.
     bool Remap(const ObjectRemapTable& table) noexcept;
 
+    // 강한 import의 대상이다(고정하지 못했거나 놓은 것도 든다). 다음 Pin·Remap·Clear까지 유효하다.
+    Span<const ObjectHandle> Targets() const noexcept {
+        return targets_.View();
+    }
+
     // handle이 강한 import인지다(고정하지 못했거나 놓은 것도 센다).
     bool Has(ObjectHandle handle) const noexcept;
 

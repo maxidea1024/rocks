@@ -41,6 +41,8 @@ public:
     void SetOnFinished(Delegate<void()>&& callback) noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
+    // 자식을 그 폭에서 잰 높이에 배율을 곱한다(Docs/Design/UiToolkit 20.19절).
+    Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 
 private:

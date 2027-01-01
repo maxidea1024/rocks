@@ -243,6 +243,8 @@ private:
     class Pick;
     // 타입 이름 공간에서 찾는다(모듈 최상위·import·엔진·언어).
     uint32 LookupType(uint32 module, StringView name) const noexcept;
+    // 이름만 예약한 타입(`WorldPosition`·`NetTimer`)을 썼다(S0318).
+    void ReportReservedType(SourceId source, SourceSpan span, StringView name) noexcept;
     uint32 ResolveTypeNode(const BodyContext& context, uint32 typeNode) noexcept;
     // Path 노드를 타입 심볼로 해석한다(못 하면 진단을 내고 NoSymbol). recordNode면 그 Path의
     // 타입도 기록한다(기반 목록·`as?`).

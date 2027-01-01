@@ -311,12 +311,15 @@ struct Fixture {
 
     // Character를 at에 놓고 Controller(기본 AI Controller)가 조종하게 한다(Possess → Restart → 기본
     // 모드). AI Controller는 Tick마다 control rotation을 Pawn 방향·focus로 정하므로(UE와 같다),
-    // control rotation을 직접 두는 시험은 기반 Controller를 쓴다.
+    // control rotation을 직접 두는 시험은 기반 Controller를 쓴다. 겹친 채 시작하려면 method를
+    // AlwaysSpawn으로 준다.
     template <class ControllerType = AiController>
-    bool SpawnCharacter(const Vec3d& at, ObjectHandle& character, ObjectHandle& movement) noexcept {
+    bool SpawnCharacter(const Vec3d& at, ObjectHandle& character, ObjectHandle& movement,
+                        SpawnCollisionMethod method = SpawnCollisionMethod::Default) noexcept {
         World& world = Current();
-        auto spawned = world.SpawnActor<Character>(
-            SpawnParams::At(Transform(Quatd::Identity(), at, Vec3d::One())));
+        SpawnParams params = SpawnParams::At(Transform(Quatd::Identity(), at, Vec3d::One()));
+        params.spawnCollision = method;
+        auto spawned = world.SpawnActor<Character>(params);
         auto ai = world.SpawnActor<ControllerType>();
         if (!spawned || !ai) {
             return false;

@@ -17,6 +17,7 @@
 #include <Gameplay/PlayerController.h>
 #include <World/Actor.generated.h>
 #include <World/Editor/EditorSpriteIds.h>
+#include <World/Physics/Encroachment.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -122,6 +123,10 @@ Result<void> GameplayWorldSubsystem::Initialize(World& world) noexcept {
 void GameplayWorldSubsystem::Deinitialize(World& world) noexcept {
     world.ClearEngineStage(EngineStage::CameraUpdate);
     world_ = nullptr;
+}
+
+bool GameplayWorldSubsystem::IsPopulating() const noexcept {
+    return world_ != nullptr && world_->IsPopulating();
 }
 
 Result<void> GameplayWorldSubsystem::UpdateCameras(World& world, const TickContext& context,
@@ -231,61 +236,13 @@ Result<void> GameDirector::StartPlay() noexcept {
         gameState_, [](GameState& state) noexcept { return state.HandleBeginPlay(); });
 }
 
-ObjectHandle GameDirector::FindPlayerStart(ObjectHandle, StringView incomingName) noexcept {
-    StringView wanted = incomingName;
-    if (wanted.IsEmpty()) {
-        StringView option;
-        if (FindMapOption(Options(), "start", option)) {
-            wanted = option;
-        }
-    }
-
-    // 이름 일치 중 Spawn 순번 최소 → PlayerStart 중 Spawn 순번 최소 → null(19.2절). Level 배열이나
-    // 목록의 순서에 기대지 않는다.
-    World& world = GetWorld();
-    ObjectHandle named;
-    ObjectHandle first;
-    uint64 namedOrder = NumericLimits<uint64>::Max();
-    uint64 firstOrder = NumericLimits<uint64>::Max();
-    const auto consider = [&](ObjectHandle actor) noexcept {
-        if (!IsLiveActor(world, actor)) {
-            return;
-        }
-
-        auto matched = world.With<PlayerStart>(actor, [wanted](PlayerStart& start) noexcept {
-            return !wanted.IsEmpty() && start.PlayerStartTag() == wanted;
-        });
-        if (!matched) {
-            return;
-        }
-
-        const uint64 order = SpawnOrderOf(world, actor);
-        if (order < firstOrder) {
-            firstOrder = order;
-            first = actor;
-        }
-
-        if (matched.Value() && order < namedOrder) {
-            namedOrder = order;
-            named = actor;
-        }
-    };
-    // 접속마다 부르므로 World의 Actor 수에 비례하면 안 된다(ERD267). 목록은 게임 hook이 도는
-    // World의 Subsystem에만 있다. 나머지(GameInstance 없이 만든 World, 편집 World)는 Actor에서
-    // 찾는다.
-    const auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
-    if (gameplay != nullptr && world.Kind() != WorldKind::Editor) {
-        for (const ObjectHandle start : gameplay->PlayerStarts()) {
-            consider(start);
-        }
-    } else {
-        world.ForEachActor(consider);
-    }
-
-    return !named.IsNull() ? named : first;
-}
-
 namespace {
+
+// 시작 위치 하나와 그 Spawn 순번이다.
+struct OrderedStart {
+    ObjectHandle actor;
+    uint64 order = 0;
+};
 
 // actor root의 월드 Transform이다(root가 없으면 NotFound).
 Result<Transform> StartTransform(World& world, ObjectHandle actor) noexcept {
@@ -303,7 +260,154 @@ Result<Transform> StartTransform(World& world, ObjectHandle actor) noexcept {
         root.Value(), [](SceneComponent& scene) noexcept { return scene.TryWorldTransform(); });
 }
 
+bool HasPawn(World& world, ObjectHandle controller) noexcept {
+    const auto pawn = world.With<Controller>(
+        controller, [](Controller& value) noexcept { return value.PawnHandle(); });
+    return pawn && !pawn.Value().IsNull();
+}
+
+// starts(Spawn 순번 차례) 가운데 pawnType을 놓을 첫 빈자리다. 빈자리가 없으면 옮겨서 놓을 수 있는
+// 첫 자리이고, 그것도 없거나 알 수 없으면 null이다(19.2절 ERD277).
+ObjectHandle FindFreeStart(World& world, TypeId pawnType,
+                           Span<const OrderedStart> starts) noexcept {
+    // 놓아 볼 견본이다. 깨우지 않으므로 hook이 불리지 않는다.
+    SpawnParams params;
+    params.transient = true;
+    const auto sample = world.SpawnActorDeferred(pawnType, params);
+    if (!sample) {
+        return {};
+    }
+
+    // Spawn하면 루트의 상대 값에 시작 위치를 곱한 자리에 선다(17.3절).
+    const auto root = world.With<Actor>(
+        sample.Value(), [](Actor& value) noexcept { return value.RootComponent(); });
+    const bool hasRoot = root && !root.Value().IsNull();
+    Transform relative;
+    if (hasRoot) {
+        (void)world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            relative = scene.RelativeTransform();
+        });
+    }
+
+    // 크기도 시작 위치를 따르므로 루트에 값을 넣어 본다. 루트가 없으면 막히지 않는다.
+    const auto place = [&](const Transform& at) noexcept -> Result<void> {
+        if (!hasRoot) {
+            return Result<void>::Success();
+        }
+
+        return world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(at);
+        });
+    };
+    ObjectHandle adjustable;
+    ObjectHandle found;
+    for (const OrderedStart& start : starts) {
+        const auto transform = StartTransform(world, start.actor);
+        if (!transform) {
+            continue;
+        }
+
+        const auto at = Transform::TryMultiply(relative, transform.Value());
+        if (!at || !place(at.Value())) {
+            continue;
+        }
+
+        const Vec3d location = at.Value().translation;
+        const auto spot = FindTeleportSpot(world, sample.Value(), location, at.Value().rotation);
+        if (!spot || !spot.Value().HasValue()) {
+            continue;
+        }
+
+        if (spot.Value().Value() == location) {
+            found = start.actor;
+            break;
+        }
+
+        if (adjustable.IsNull()) {
+            adjustable = start.actor;
+        }
+    }
+
+    (void)world.DestroyActor(sample.Value());
+    return found.IsNull() ? adjustable : found;
+}
+
 } // namespace
+
+ObjectHandle GameDirector::FindPlayerStart(ObjectHandle controller,
+                                           StringView incomingName) noexcept {
+    StringView wanted = incomingName;
+    if (wanted.IsEmpty()) {
+        StringView option;
+        if (FindMapOption(Options(), "start", option)) {
+            wanted = option;
+        }
+    }
+
+    // 이름이 맞는 것이 있으면 그것들, 없으면 모두가 후보다. 후보 중 빈 것, 옮겨서 놓을 수 있는 것,
+    // 아무것이나의 차례로 Spawn 순번 최소를 고른다(19.2절). Level 배열이나 목록의 순서에 기대지
+    // 않는다.
+    World& world = GetWorld();
+    Array<OrderedStart> starts(world.Objects().ObjectAllocator());
+    ObjectHandle first;
+    uint64 firstOrder = NumericLimits<uint64>::Max();
+    bool named = false;
+    bool listed = true;
+    const auto consider = [&](ObjectHandle actor) noexcept {
+        if (!IsLiveActor(world, actor)) {
+            return;
+        }
+
+        auto matched = world.With<PlayerStart>(actor, [wanted](PlayerStart& start) noexcept {
+            return !wanted.IsEmpty() && start.PlayerStartTag() == wanted;
+        });
+        if (!matched) {
+            return;
+        }
+
+        if (named && !matched.Value()) {
+            return;
+        }
+
+        if (matched.Value() && !named) {
+            named = true;
+            starts.Clear();
+            firstOrder = NumericLimits<uint64>::Max();
+            listed = true;
+        }
+
+        const uint64 order = SpawnOrderOf(world, actor);
+        if (order < firstOrder) {
+            firstOrder = order;
+            first = actor;
+        }
+
+        listed = listed && starts.TryPushBack({actor, order}).IsOk();
+    };
+    // 접속마다 부르므로 World의 Actor 수에 비례하면 안 된다(ERD267). 목록은 게임 hook이 도는
+    // World의 Subsystem에만 있다. 나머지(GameInstance 없이 만든 World, 편집 World)는 Actor에서
+    // 찾는다.
+    const auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && world.Kind() != WorldKind::Editor) {
+        for (const ObjectHandle start : gameplay->PlayerStarts()) {
+            consider(start);
+        }
+    } else {
+        world.ForEachActor(consider);
+    }
+
+    // 고를 것이 없거나 새 Pawn을 만들지 않으면 겹침을 보지 않는다.
+    if (!listed || starts.Size() < 2 || HasPawn(world, controller) || MustSpectate(controller)) {
+        return first;
+    }
+
+    starts.Sort([](const OrderedStart& left, const OrderedStart& right) noexcept {
+        return left.order < right.order;
+    });
+    const TypeId type = defaultPawnType != TypeId{} ? defaultPawnType : ObjectTypeIdOf<Pawn>();
+    const ObjectHandle free = FindFreeStart(world, type, starts.View());
+    return free.IsNull() ? first : free;
+}
 
 Result<void> GameDirector::ApproveJoin(const PlayerJoinInfo&, StringBuilderBase&) noexcept {
     return Result<void>::Success();
@@ -499,10 +603,11 @@ Result<ObjectHandle> GameDirector::SpawnDefaultPawnFor(ObjectHandle, ObjectHandl
     World& world = GetWorld();
     const TypeId type = defaultPawnType != TypeId{} ? defaultPawnType : ObjectTypeIdOf<Pawn>();
     SpawnParams params;
-    if (!start.IsNull()) {
-        if (auto transform = StartTransform(world, start)) {
-            params = SpawnParams::At(transform.Value());
-        }
+    if (auto transform = StartTransform(world, start)) {
+        params = SpawnParams::At(transform.Value());
+    } else {
+        // 원점은 누가 고른 자리가 아니다. 막혀 있어도 Pawn은 준다(19.2절 ERD278).
+        params.spawnCollision = SpawnCollisionMethod::AdjustOrSpawn;
     }
 
     auto spawned = world.SpawnActorDeferred(type, params);
