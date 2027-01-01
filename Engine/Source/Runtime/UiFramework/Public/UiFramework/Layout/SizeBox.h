@@ -29,6 +29,8 @@ public:
     // 정한 폭과 최대 폭 안에서 내용을 잰다. 칸을 채우게 놓으면 내용은 칸의 폭을 받아 잰 것보다
     // 낮아질 수 있다. 최대 폭을 정했으면 채우지 말고 정렬해 놓는다.
     Vec2 MeasureForWidth(float width) noexcept override;
+    // 부모가 폭을 모두 주면 내용도 그 폭을 받으므로, 정한 폭과 최대 폭이 아니라 그 폭에서 잰다.
+    Vec2 MeasureFillingWidth(float width) noexcept override;
 
     Result<void> Arrange(const Geometry& geometry) noexcept override;
 

@@ -1,6 +1,7 @@
 #include "PackageInternal.h"
 
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageRangeReader.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Compression/CompressedBlocks.h>
@@ -372,7 +373,8 @@ struct ClassDefaultsJudgement {
 
 // lease 클래스의 저장 당시(summary 행)와 지금 레코드를 맞춘다. 오류는 레코드를 만드는 일시
 // 실패(할당 등)다.
-Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const TypeLease& lease,
+Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, TypeRegistry& types,
+                                                  const TypeLease& lease,
                                                   const PackageSummary& summary,
                                                   bool cooked) noexcept {
     // 행은 TypeId 오름차순이다(ReadClassDefaultsList가 확인했다) — 이진 탐색.
@@ -386,19 +388,19 @@ Result<ClassDefaultsJudgement> JudgeClassDefaults(Allocator& allocator, const Ty
             ? &summary.classDefaults[at]
             : nullptr;
 
-    auto status = ClassifyClassDefaults(lease, allocator);
+    auto status = ResolvePackageClassDefaults(types, lease,
+                                              cooked ? ClassDefaultsConfiguration::Cooked
+                                                     : ClassDefaultsConfiguration::Editor,
+                                              allocator);
     if (!status) {
         return Result<ClassDefaultsJudgement>::Failure(status.Error());
     }
 
     ClassDefaultsJudgement judgement;
     switch (status.Value().availability) {
-    case ClassDefaultsAvailability::Present: {
-        const ContentHash now = status.Value().defaults->Fingerprint(
-            cooked ? ClassDefaultsConfiguration::Cooked : ClassDefaultsConfiguration::Editor);
-        judgement.same = stored != nullptr && stored->fingerprint == now;
+    case ClassDefaultsAvailability::Present:
+        judgement.same = stored != nullptr && stored->fingerprint == status.Value().fingerprint;
         break;
-    }
 
     case ClassDefaultsAvailability::WithoutRecord:
         judgement.same = stored == nullptr;
@@ -423,7 +425,10 @@ Result<T> SectionFailure(AssetDiagnostic* failure, ErrorCode error, AssetId asse
     return Corrupt<T>(failure, asset, SectionKindValue(kind), detail);
 }
 
-Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noexcept {
+// schemaVersion이 2면 선언 subobject 항목이 하나 이상 있고, 1이면 하나도 없다(AS 5.8절 — 같은
+// 내용의 byte가 하나로 정해진다).
+Result<void> ReadExports(Span<const uint8> bytes, uint32 schemaVersion,
+                         PackageContents& contents) noexcept {
     ArchiveReader in = OpenTable(bytes);
     auto count = in.ReadU32();
     if (!count || count.Value() == 0 || count.Value() > PackageMaxExports) {
@@ -434,6 +439,7 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
         return reserved;
     }
 
+    bool anyDeclared = false;
     for (uint32 index = 0; index < count.Value(); ++index) {
         auto name = in.ReadStringView();
         auto type = in.ReadGuid();
@@ -448,10 +454,20 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
         entry.type = type.Value();
         entry.outerIndex = outer.Value();
         entry.flags = flags.Value();
+        if ((entry.flags & static_cast<uint32>(PackageExportFlags::DeclaredSubobject)) != 0) {
+            auto subobject = in.ReadGuid();
+            if (!subobject || subobject.Value() == Guid{}) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            entry.subobjectId = subobject.Value();
+            anyDeclared = true;
+        }
+
         (void)contents.exports.TryPushBack(entry);
     }
 
-    if (!in.AtEnd()) {
+    if (!in.AtEnd() || anyDeclared != (schemaVersion == PackageExportsSubobjectSchemaVersion)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -460,7 +476,8 @@ Result<void> ReadExports(Span<const uint8> bytes, PackageContents& contents) noe
 
 // export 표 구조를 검증한다: export 1만 Primary·빈 이름·outer 0, 나머지는 이름 있음·outer ≥
 // 1·자기보다 앞, 정의된 flags만(EditorOnly는 v1 예약), 깊이 우선 순서(outer는 바로 앞 export이거나
-// 그 조상), 같은 Outer 안 이름 byte 오름차순(중복 없음), 타입 0 아님.
+// 그 조상), 같은 Outer 안 이름 byte 오름차순(중복 없음), 타입 0 아님, 선언 subobject의 outer는 보통
+// 객체이고 그 아래 SubobjectGuid가 겹치지 않음(AS 5.8절).
 Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& contents) noexcept {
     const Array<PackageExportEntry>& exports = contents.exports;
     // 깊이 우선 경로(export index, 그 아래 마지막 자식 이름)다.
@@ -475,13 +492,17 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         return Result<uint64>::Failure(reserved.Error());
     }
 
+    constexpr uint32 DeclaredFlag = static_cast<uint32>(PackageExportFlags::DeclaredSubobject);
+    Array<const PackageExportEntry*> declared(allocator);
     (void)path.TryPushBack(PathFrame{});
     for (usize position = 0; position < exports.Size(); ++position) {
         const PackageExportEntry& entry = exports[position];
         const uint32 index = static_cast<uint32>(position + 1);
         const bool primary = (entry.flags & static_cast<uint32>(PackageExportFlags::Primary)) != 0;
-        if ((entry.flags & ~static_cast<uint32>(PackageExportFlags::Primary)) != 0 ||
-            entry.type == TypeId{}) {
+        const bool subobject = (entry.flags & DeclaredFlag) != 0;
+        if ((entry.flags & ~(static_cast<uint32>(PackageExportFlags::Primary) | DeclaredFlag)) !=
+                0 ||
+            (primary && subobject) || entry.type == TypeId{}) {
             return Result<uint64>::Failure(ErrorCode::CorruptData);
         }
 
@@ -492,6 +513,16 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         } else if (primary || entry.name.ByteCount() == 0 || entry.outerIndex == 0 ||
                    entry.outerIndex >= index) {
             return Result<uint64>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (subobject) {
+            if ((exports[entry.outerIndex - 1].flags & DeclaredFlag) != 0) {
+                return Result<uint64>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto pushed = declared.TryPushBack(&entry); !pushed) {
+                return Result<uint64>::Failure(pushed.Error());
+            }
         }
 
         // outer가 경로에 있어야 한다(깊이 우선). 경로를 outer까지 줄인다.
@@ -512,6 +543,18 @@ Result<uint64> ValidateExports(Allocator& allocator, const PackageContents& cont
         parent.lastChild = entry.name;
         (void)path.TryPushBack(PathFrame{index, {}, false});
         (void)position;
+    }
+
+    declared.Sort([](const PackageExportEntry* left, const PackageExportEntry* right) noexcept {
+        return left->outerIndex != right->outerIndex
+                   ? left->outerIndex < right->outerIndex
+                   : GuidLess(left->subobjectId, right->subobjectId);
+    });
+    for (usize index = 1; index < declared.Size(); ++index) {
+        if (declared[index - 1]->outerIndex == declared[index]->outerIndex &&
+            declared[index - 1]->subobjectId == declared[index]->subobjectId) {
+            return Result<uint64>::Failure(ErrorCode::CorruptData);
+        }
     }
 
     return Result<uint64>::Success(0);
@@ -1383,7 +1426,8 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
             return Corrupt<PackageContents>(failure, asset, kind, 0);
         }
 
-        if (entry.schemaVersion != PackageSectionSchemaVersion) {
+        if (entry.schemaVersion < PackageSectionSchemaVersion ||
+            entry.schemaVersion > PackageSectionMaxSchemaVersion(entry.kind)) {
             if (cooked || entry.schemaVersion < PackageSectionSchemaVersion) {
                 return Unsupported<PackageContents>(failure,
                                                     AssetDiagnosticCode::UnsupportedVersion, asset,
@@ -1420,7 +1464,7 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
             read = ReadSummary(allocator, bytes, contents.header.kind, contents.summary);
             break;
         case PackageSectionKind::Exports:
-            read = ReadExports(bytes, contents);
+            read = ReadExports(bytes, entry.schemaVersion, contents);
             break;
         case PackageSectionKind::ObjectImports:
             read = ReadImports(bytes, contents);
@@ -1551,7 +1595,8 @@ Result<PackageContents> ReadPackageFrom(Allocator& allocator, PackageByteSource&
 
             // 클래스 기본값 판정(A5c): 저장 쪽(행 + 지문 / 행 없음)과 지금 쪽(그 구성의 레코드
             // 있음 + 지문 / 레코드 없는 타입 / 레코드 실패)을 맞춘다.
-            auto judged = JudgeClassDefaults(allocator, lease.Value(), contents.summary, cooked);
+            auto judged = JudgeClassDefaults(allocator, *options.types, lease.Value(),
+                                             contents.summary, cooked);
             if (!judged) {
                 return Resource<PackageContents>(failure, judged.Error(), asset, 0);
             }

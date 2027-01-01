@@ -55,7 +55,13 @@ Geometry SlotPlacement::PlaceChild(Vec2 natural, const Geometry& area,
 
 Result<void> SlotPlacement::ArrangeChild(Element& child, const Geometry& area,
                                          FlowDirection flow) const noexcept {
-    return child.ArrangeIfNeeded(PlaceChild(child.GetDesiredSize(), area, flow));
+    Vec2 natural = child.GetDesiredSize();
+    if (horizontal != StackAlignment::Fill || vertical != StackAlignment::Fill) {
+        const float width = math::Max(0.0f, area.size.x - padding.x - padding.z);
+        natural = child.MeasureToPlace(width, horizontal == StackAlignment::Fill);
+    }
+
+    return child.ArrangeIfNeeded(PlaceChild(natural, area, flow));
 }
 
 } // namespace rocks::ui

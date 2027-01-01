@@ -653,9 +653,13 @@ public:
     virtual Vec2 ComputeDesiredSize(float) const noexcept;
 
     // 폭 width 안에 놓을 때의 원하는 크기다(줄바꿈 글자가 좁은 칸에서 높아지는 것을 배치 전에 안다
-    // — UE는 다음 프레임에 바로잡는다). 기본은 GetDesiredSize()다. 글자·틀·세로 쌓기가 재정의한다.
-    // 배치 직전에만 부르고, 글자는 그 폭으로 줄을 미리 나눠 둔다.
+    // — UE는 다음 프레임에 바로잡는다). x는 그 폭 안에서 내용이 원하는 폭이고, y는 그 x로 놓을 때의
+    // 높이다. 기본은 GetDesiredSize()다. 글자·틀·세로 쌓기가 재정의한다. 재정의는 재기만 하고 지금
+    // 배치(글의 줄, 자식의 자리)를 바꾸지 않는다. 같은 배치에서 다른 폭으로 여러 번 부를 수 있다.
     virtual Vec2 MeasureForWidth(float width) noexcept;
+    // 원하는 폭과 상관없이 폭 width를 모두 받을 때의 크기다(y가 그 폭의 높이다). 기본은
+    // MeasureForWidth와 같다. 스스로 정한 폭이 있어 둘이 다른 요소(SizeBox)만 재정의한다.
+    virtual Vec2 MeasureFillingWidth(float width) noexcept;
 
     const Geometry& GetGeometry() const noexcept;
 
@@ -684,8 +688,15 @@ public:
     const SlotPlacement* GetSlotPlacement() const noexcept;
     // slot 여백을 더한 원하는 크기다.
     Vec2 SlotDesiredSize() const noexcept;
-    // slot 여백을 뺀 폭으로 측정하고 여백을 더한다.
-    Vec2 MeasureInSlot(float width) noexcept;
+    // slot 여백을 뺀 폭으로 측정하고 여백을 더한다. fillsWidth는 부모가 이 폭을 모두 주는지다.
+    // 부모가 정렬해 놓으면 false를 주고, 잰 x로 놓는다(Docs/Design/UiToolkit 20.19절).
+    //
+    // 사용 예(세로로 쌓는 부모):
+    //   const Vec2 size = child->MeasureInSlot(geometry.size.x, alignment == StackAlignment::Fill);
+    Vec2 MeasureInSlot(float width, bool fillsWidth = true) noexcept;
+    // MeasureForWidth(fillsWidth면 MeasureFillingWidth)의 값을 기억해 준다. slot은 보지 않는다. 이
+    // 하위 트리에 측정·배치 요청이 없었고 폭이 같으면 다시 재지 않는다.
+    Vec2 MeasureToPlace(float width, bool fillsWidth) noexcept;
     // slot 여백·정렬을 적용해 area 안에 배치한다. 좌우 뒤집기는 부모 호스트의
     // SlotFlowDirection()을 따른다(Docs/Design/UiToolkit 47.3.2절).
     Result<void> ArrangeInSlot(const Geometry& area) noexcept;
@@ -990,6 +1001,10 @@ private:
     bool volatile_ = false;
     bool forceVolatile_ = false;
     Geometry allotted_{};
+    // MeasureToPlace가 마지막으로 잰 폭(음수면 없음)과 그 크기다. 측정·배치 요청이 지운다.
+    float measuredWidth_ = -1;
+    bool measuredFilling_ = false;
+    Vec2 measuredSize_{};
     uint64 paintRevision_ = 0;
     uint64 subtreePaintRevision_ = 0;
     uint64 planRevision_ = 0;

@@ -132,7 +132,7 @@ Result<void> Detach(AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;  
 
 **bounds.**
 - `ComponentBounds{Vec3d origin; Vec3d boxExtent; double sphereRadius;}`(UE `FBoxSphereBounds`).
-- `virtual ComponentBounds CalcBounds(const Transform& world) const`. 기본은 월드 위치의 점이다(extent 0, 반지름 0 — UE `USceneComponent::CalcBounds`와 같다).
+- `virtual ComponentBounds CalcBounds(const Transform& world) const`. 기본은 지역 bounds(`TryLocalBounds` — 24.3.6절)가 있으면 그것을 `world`로 옮긴 값이고, 없으면 월드 위치의 점이다(extent 0, 반지름 0 — UE `USceneComponent::CalcBounds`와 같다).
 - `Bounds()`는 캐시다. 월드 Transform이 바뀌면 다음 `Bounds()` 호출에서 다시 계산한다(dirty).
 
 **Transform 변경 통지.**

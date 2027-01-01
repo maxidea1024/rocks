@@ -60,8 +60,9 @@ RuntimeMaterialStore::RuntimeMaterialStore(Allocator& allocator,
 }
 
 RuntimeMaterialStore::~RuntimeMaterialStore() noexcept {
-    for (const Record& record : records_) {
+    for (Record& record : records_) {
         DropTextureUses(record.values);
+        DropFontPage(record);
     }
 }
 
@@ -101,6 +102,7 @@ Result<void> RuntimeMaterialStore::Release(RuntimeMaterialId id) noexcept {
     }
 
     DropTextureUses(record->values);
+    DropFontPage(*record);
     return records_.TryRemove(id.slot);
 }
 
@@ -139,6 +141,14 @@ void RuntimeMaterialStore::DropTextureUse(const RuntimeMaterialTexture& texture)
 void RuntimeMaterialStore::DropTextureUses(const Array<RuntimeMaterialValue>& values) noexcept {
     for (const RuntimeMaterialValue& value : values) {
         DropTextureUse(value.texture);
+    }
+}
+
+void RuntimeMaterialStore::DropFontPage(Record& record) noexcept {
+    if (record.hasFontPage) {
+        DropTextureUse(record.fontPage.texture);
+        record.fontPage.texture = {};
+        record.hasFontPage = false;
     }
 }
 
@@ -277,6 +287,42 @@ Result<void> RuntimeMaterialStore::Store(RuntimeMaterialId id,
     return Result<void>::Success();
 }
 
+Result<void> RuntimeMaterialStore::SetFontPage(RuntimeMaterialId id,
+                                               const RuntimeMaterialTexture& page) noexcept {
+    Record* record = FindRecord(id);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (record->hasFontPage && record->fontPage.texture == page) {
+        return Result<void>::Success();
+    }
+
+    if (auto used = AddTextureUse(page); !used) {
+        return used;
+    }
+
+    DropFontPage(*record);
+    record->fontPage.texture = page;
+    record->hasFontPage = true;
+    NoteRuntimeValueChange(*record, true);
+    return Result<void>::Success();
+}
+
+Result<void> RuntimeMaterialStore::ClearFontPage(RuntimeMaterialId id) noexcept {
+    Record* record = FindRecord(id);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (record->hasFontPage) {
+        DropFontPage(*record);
+        NoteRuntimeValueChange(*record, true);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> RuntimeMaterialStore::Clear(RuntimeMaterialId id,
                                          const RuntimeMaterialParameter& parameter) noexcept {
     Record* record = FindRecord(id);
@@ -304,8 +350,9 @@ Result<void> RuntimeMaterialStore::ClearAll(RuntimeMaterialId id) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (!record->values.IsEmpty()) {
+    if (!record->values.IsEmpty() || record->hasFontPage) {
         DropTextureUses(record->values);
+        DropFontPage(*record);
         record->values.Clear();
         NoteRuntimeValueChange(*record, true);
     }
@@ -394,16 +441,29 @@ Result<void> RuntimeMaterialStore::ReplaceValues(const Record& source, Record& t
         (void)values.TryPushBack(Move(copy));
     }
 
+    if (source.hasFontPage) {
+        if (auto used = AddTextureUse(source.fontPage.texture); !used) {
+            return used;
+        }
+    }
+
     for (usize index = 0; index < values.Size(); ++index) {
         if (auto used = AddTextureUse(values[index].texture); !used) {
             while (index-- > 0) {
                 DropTextureUse(values[index].texture);
             }
 
+            if (source.hasFontPage) {
+                DropTextureUse(source.fontPage.texture);
+            }
+
             return used;
         }
     }
 
+    DropFontPage(target);
+    target.fontPage.texture = source.fontPage.texture;
+    target.hasFontPage = source.hasFontPage;
     DropTextureUses(target.values);
     target.values = Move(values);
     target.nextSerial = keepsSerials ? source.nextSerial : serial;
@@ -415,13 +475,20 @@ void RuntimeMaterialStore::DropLaneTextures() noexcept {
     laneUses_.Clear();
     for (Record& record : records_) {
         const usize before = record.values.Size();
+        const bool dropsPage = record.hasFontPage && !record.fontPage.texture.lane.IsNull();
+        if (dropsPage) {
+            // 사용 수는 위에서 모두 지웠다.
+            record.fontPage.texture = {};
+            record.hasFontPage = false;
+        }
+
         for (usize index = before; index > 0; --index) {
             if (!record.values[index - 1].texture.lane.IsNull()) {
                 (void)record.values.TryRemoveAt(index - 1);
             }
         }
 
-        if (record.values.Size() != before) {
+        if (dropsPage || record.values.Size() != before) {
             NoteRuntimeValueChange(record, true);
         }
     }
