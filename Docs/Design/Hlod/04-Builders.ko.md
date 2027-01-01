@@ -45,7 +45,7 @@ public:
 소스 메시를 그대로 쓰되 같은 것끼리 묶어 가장 낮은 LOD로 그린다. 텍스처도 머티리얼도 새로 만들지 않아 메모리가 가장 적게 늘고, 가까운 단계에 맞다.
 
 1. `LevelMeshBatching`의 `GroupMeshes`로 묶는다. 그 코드는 지금 그 모듈의 Private에 있으므로 내놓는다(8.4절 요청 R4). 묶는 기준은 그리는 설정 전부와 `hlodBatching`이다. 먼저 HLOD에 뜻이 없는 설정을 기본값으로 바꿔 더 잘 묶이게 한다: Mobility, 충돌, navigation, overlap, 편집 전용 값(UE `FHLODISMComponentDescriptor`와 같다)과 그림자 캐시, 라이트맵 크기, LOD 강제(Rocks가 더한 것이다. 셋 다 HLOD에서는 3번이나 7.6절이 새로 정한다).
-2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 인스턴스가 하나면 `StaticMeshComponent`다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 아래 3과 4는 똑같이 듣는다.
+2. 묶음마다 `HlodInstancedStaticMeshComponent` 하나를 만든다. 소스가 `StaticMeshComponent` 하나면 `StaticMeshComponent`다. 소스가 인스턴스 Component면 인스턴스가 하나여도 바꾸지 않는다. 정적 메시에는 인스턴스별 값과 씨앗을 둘 곳이 없다. 인스턴스별 값(custom data)은 옮긴다. 묶음의 소스가 인스턴스 Component 하나면 실제 난수 씨앗(`EffectiveRandomSeed`)을 적고 인스턴스의 차례를 지킨다. 그래야 `PerInstanceRandom`이 원래와 같다. 여럿을 합치거나 `filter`가 인스턴스를 빼면 달라질 수 있다. 인스턴스로 그릴 수 없는 소스(스플라인 메시)는 묶지 않고 휨까지 그대로 가진 같은 종류의 Component 하나로 옮긴다. 아래 3과 4는 똑같이 듣는다.
 3. 쓸 LOD를 강제한다. `instances.lod`가 `Lowest`면 마지막 LOD, `ByDistance`면 가시 거리에서 화면 크기로 고른 LOD다. 기본은 `Lowest`(UE와 같다).
 4. Polyte 메시는 LOD 강제 대신 클러스터 고르기에 맡긴다. `instances.allowPolyte`(기본 참)가 거짓이면 대체 메시(fallback)의 마지막 LOD로 그린다.
 
