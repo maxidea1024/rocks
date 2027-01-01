@@ -3,7 +3,6 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Prefab/PrefabSpawn.h>
 #include <Prefab/PrefabSubsystem.h>
-#include <PrefabEditor/PrefabExplicitSeed.h>
 #include <PrefabEditor/PrefabInheritedText.h>
 
 namespace rocks::editor {
@@ -26,7 +25,7 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
         return Result<Out>::Failure(ErrorCode::NotReady);
     }
 
-    auto made = Out::TryMake(allocator, allocator, *subsystem.Prefabs());
+    auto made = Out::TryMake(allocator, allocator, *subsystem.Prefabs(), document.History());
     if (!made) {
         return Result<Out>::Failure(made.Error());
     }
@@ -39,37 +38,18 @@ Result<UniquePtr<PrefabEditService>> PrefabEditService::Create(Allocator& alloca
     }
 
     made.Value()->sync_ = Move(sync.Value());
-    // 문서가 먼저 사라지므로 떼지 않는다.
+    // 마지막에 건다. 문서가 먼저 사라지므로 떼지 않는다.
+    if (auto started = made.Value()->recorder_.Start(document.Editing().Observers()); !started) {
+        return Result<Out>::Failure(started.Error());
+    }
+
     document.SetInheritedTextHook({&FindInheritedText, subsystem.Prefabs()});
     return made;
 }
 
-PrefabEditService::PrefabEditService(Allocator& allocator, PrefabWorld& prefabs) noexcept
-    : allocator_(allocator), prefabs_(prefabs), marks_(allocator) {
-}
-
-Result<PrefabExplicitOverrides*>
-PrefabEditService::Marks(const PrefabInstanceRecord& record) noexcept {
-    using Out = PrefabExplicitOverrides*;
-    if (const auto* known = marks_.Find(record.key); known != nullptr) {
-        return Result<Out>::Success(known->Get());
-    }
-
-    auto seeded = UniquePtr<PrefabExplicitOverrides>::TryMake(allocator_, allocator_);
-    if (!seeded) {
-        return Result<Out>::Failure(seeded.Error());
-    }
-
-    if (auto filled = SeedPrefabExplicitOverrides(prefabs_, record, *seeded.Value()); !filled) {
-        return Result<Out>::Failure(filled.Error());
-    }
-
-    auto added = marks_.FindOrAdd(Guid(record.key), Move(seeded.Value()));
-    if (!added) {
-        return Result<Out>::Failure(added.Error());
-    }
-
-    return Result<Out>::Success(added.Value().value->Get());
+PrefabEditService::PrefabEditService(Allocator& allocator, PrefabWorld& prefabs,
+                                     TransactionHistory& history) noexcept
+    : marks_(allocator, prefabs), recorder_(allocator, prefabs, marks_, history) {
 }
 
 Result<void> PrefabEditService::FillInput(PrefabInstanceId instance,

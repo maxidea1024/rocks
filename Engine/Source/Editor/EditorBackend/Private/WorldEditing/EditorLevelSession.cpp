@@ -188,8 +188,8 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(started));
     }
 
-    // 명시 표지를 편집에서 더하는 일이 아직 없다. 막지 않으면 원형과 같은 값으로 고친 것이 저장할
-    // 때 조용히 사라진다.
+    // 기본값으로 되돌리기가 아직 클래스의 기본값을 쓰고, 밖의 객체를 가리키는 편집을 가려 막지
+    // 못한다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.17절 "막기(E8)"). 그래서 모두 막는다.
     document_->SetPlacedPrefabsLocked(true);
     if (auto registered = documents_.Register(*document_); !registered) {
         return fail(Result<void>::Failure(registered.Error()));

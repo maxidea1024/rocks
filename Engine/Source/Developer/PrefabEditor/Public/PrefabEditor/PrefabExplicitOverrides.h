@@ -71,7 +71,30 @@ struct PrefabExplicitNode {
     OverrideSet units;
     // 명시 key다((field, keyKind, key byte) 순 — 중복 없음).
     Array<PrefabExplicitKey> keys;
+
+    bool IsEmpty() const noexcept {
+        return units.IsEmpty() && keys.IsEmpty();
+    }
 };
+
+// 노드 하나의 표지가 바뀐 차이다(DiffPrefabExplicitNodes). undo 기록이 쥔다.
+struct PrefabExplicitChange {
+    explicit PrefabExplicitChange(Allocator& allocator) noexcept
+        : added(allocator), removed(allocator) {
+    }
+
+    bool IsEmpty() const noexcept {
+        return added.IsEmpty() && removed.IsEmpty();
+    }
+
+    PrefabExplicitNode added;
+    PrefabExplicitNode removed;
+};
+
+// before에서 after로 바뀐 표지를 out에 쓴다(out은 들어올 때 비운다). 오류: 할당 실패(out은 빈다).
+ROCKS_PREFABEDITOR_API Result<void> DiffPrefabExplicitNodes(const PrefabExplicitNode& before,
+                                                            const PrefabExplicitNode& after,
+                                                            PrefabExplicitChange& out) noexcept;
 
 // 인스턴스 하나의 명시 override 집합이다. 노드 열쇠는 주소 Entity(DerivePrefabAddressEntity —
 // 빈 경로면 NodeGuid)다. 항목은 찾기만 하고 열거하지 않는다.
@@ -133,6 +156,20 @@ public:
     void RemoveKey(PrefabNodeRef node, const Guid& field, const PathKey& key) noexcept;
     // node의 명시 항목을 모두 지운다(노드를 지우거나 되돌릴 때).
     void Forget(PrefabNodeRef node) noexcept;
+    // node의 명시 항목을 out에 복사한다(없으면 out을 비운다). 편집 전후를 견줄 때 쓴다. 오류: 할당
+    // 실패(out은 빈다).
+    Result<void> CopyNode(PrefabNodeRef node, PrefabExplicitNode& out) const noexcept;
+    // node의 명시 항목에서 remove를 빼고 add를 더한다. 이미 없는 것을 빼거나 이미 있는 것을 더하는
+    // 것은 무동작이다. 항목은 이 집합에서 얻은 것이어야 한다(CopyNode, DiffPrefabExplicitNodes.
+    // 스키마로 다시 검사하지 않는다). 실패하면 집합은 그대로다. 오류: 주소 검사(위)
+    // InvalidArgument, 할당 실패.
+    //
+    // 사용 예(한 편집의 표지를 되돌린다):
+    //   PrefabExplicitChange change(allocator);
+    //   if (auto made = DiffPrefabExplicitNodes(before, after, change); !made) { ... }
+    //   (void)explicitOverrides.ChangeNode(address, change.removed, change.added);
+    Result<void> ChangeNode(PrefabNodeRef node, const PrefabExplicitNode& add,
+                            const PrefabExplicitNode& remove) noexcept;
     // archetype의 주소 별칭(PrefabArchetype::Aliases)을 따라 옛 주소 표지를 대상 정규 주소로
     // 옮긴다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 명시 표지 — 노드 열쇠가 주소
     // Entity라 선언 subobject의 옛 주소와 정규 주소의 열쇠가 다르다). 두 열쇠가 같으면 건너뛰고,

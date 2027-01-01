@@ -110,6 +110,65 @@ usize ExplicitKeyPosition(Span<const PrefabExplicitKey> keys, const Guid& field,
     return low;
 }
 
+// 명시 key의 정렬 순서다(field, keyKind, key byte).
+int CompareExplicitKeys(const PrefabExplicitKey& left, const PrefabExplicitKey& right) noexcept {
+    if (!(left.field == right.field)) {
+        return GuidLess(left.field, right.field) ? -1 : 1;
+    }
+
+    if (left.keyKind != right.keyKind) {
+        return left.keyKind < right.keyKind ? -1 : 1;
+    }
+
+    return CompareExplicitBytes(left.key.View(), right.key.View());
+}
+
+// key의 사본을 out 끝에 더한다. 오류: 할당 실패.
+Result<void> AppendExplicitKeyCopy(const PrefabExplicitKey& key,
+                                   Array<PrefabExplicitKey>& out) noexcept {
+    PrefabExplicitKey copy(out.GetAllocator());
+    copy.field = key.field;
+    copy.keyKind = key.keyKind;
+    if (auto copied = copy.key.TryAppend(key.key.View()); !copied) {
+        return copied;
+    }
+
+    return out.TryPushBack(Move(copy));
+}
+
+// left에 있고 right에 없는 표지를 out에 더한다. 둘 다 정렬돼 있어 나란히 한 번 걷는다.
+Result<void> AppendExplicitDifference(const PrefabExplicitNode& left,
+                                      const PrefabExplicitNode& right,
+                                      PrefabExplicitNode& out) noexcept {
+    for (usize index = 0; index < left.units.Count(); ++index) {
+        const Span<const Guid> unit = left.units.At(index);
+        if (right.units.Contains(unit)) {
+            continue;
+        }
+
+        if (auto added = out.units.Add(unit); !added) {
+            return added;
+        }
+    }
+
+    usize at = 0;
+    for (const PrefabExplicitKey& key : left.keys) {
+        while (at < right.keys.Size() && CompareExplicitKeys(right.keys[at], key) < 0) {
+            ++at;
+        }
+
+        if (at < right.keys.Size() && CompareExplicitKeys(right.keys[at], key) == 0) {
+            continue;
+        }
+
+        if (auto added = AppendExplicitKeyCopy(key, out.keys); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // field가 명시 key를 받는 필드인지다(최상위 key 단위 필드 — 복제 제외·Transient 아님).
 bool ExplicitKeyField(const FieldSchema& field) noexcept {
     return IsPrefabKeyField(field) && (field.flags & ExplicitRejectedFlags) == 0;
@@ -620,28 +679,6 @@ Result<void> PrefabExplicitOverrides::MoveEntry(const Guid& from, const Guid& to
         return reserved;
     }
 
-    auto order = [](const PrefabExplicitKey& left, const PrefabExplicitKey& right) noexcept {
-        if (!(left.field == right.field)) {
-            return GuidLess(left.field, right.field) ? -1 : 1;
-        }
-
-        if (left.keyKind != right.keyKind) {
-            return left.keyKind < right.keyKind ? -1 : 1;
-        }
-
-        return CompareExplicitBytes(left.key.View(), right.key.View());
-    };
-    auto push = [&](const PrefabExplicitKey& key) noexcept -> Result<void> {
-        PrefabExplicitKey copy(allocator);
-        copy.field = key.field;
-        copy.keyKind = key.keyKind;
-        if (auto copied = copy.key.TryAppend(key.key.View()); !copied) {
-            return copied;
-        }
-
-        (void)keys.TryPushBack(Move(copy));
-        return Result<void>::Success();
-    };
     usize left = 0;
     usize right = 0;
     while (left < target->keys.Size() || right < source.keys.Size()) {
@@ -651,10 +688,11 @@ Result<void> PrefabExplicitOverrides::MoveEntry(const Guid& from, const Guid& to
         } else if (right == source.keys.Size()) {
             compared = -1;
         } else {
-            compared = order(target->keys[left], source.keys[right]);
+            compared = CompareExplicitKeys(target->keys[left], source.keys[right]);
         }
 
-        Result<void> pushed = compared <= 0 ? push(target->keys[left]) : push(source.keys[right]);
+        Result<void> pushed =
+            AppendExplicitKeyCopy(compared <= 0 ? target->keys[left] : source.keys[right], keys);
         if (!pushed) {
             return pushed;
         }
@@ -669,6 +707,104 @@ Result<void> PrefabExplicitOverrides::MoveEntry(const Guid& from, const Guid& to
     return Result<void>::Success();
 }
 
+Result<void> PrefabExplicitOverrides::CopyNode(PrefabNodeRef address,
+                                               PrefabExplicitNode& out) const noexcept {
+    out.units = OverrideSet(*allocator_);
+    out.keys.Clear();
+    Guid node;
+    const PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
+    if (entry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    PrefabExplicitNode copy(*allocator_);
+    if (auto assigned = copy.units.TryAssign(entry->units); !assigned) {
+        return assigned;
+    }
+
+    for (const PrefabExplicitKey& key : entry->keys) {
+        if (auto added = AppendExplicitKeyCopy(key, copy.keys); !added) {
+            return added;
+        }
+    }
+
+    out = Move(copy);
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExplicitOverrides::ChangeNode(PrefabNodeRef address,
+                                                 const PrefabExplicitNode& add,
+                                                 const PrefabExplicitNode& remove) noexcept {
+    Guid node;
+    if (!KeyOf(address, node)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 바뀐 뒤의 항목을 따로 만들고 할당이 모두 끝난 뒤에 바꾼다.
+    Allocator& allocator = *allocator_;
+    PrefabExplicitNode next(allocator);
+    const PrefabExplicitNode empty(allocator);
+    const PrefabExplicitNode* found = nodes_.Find(node);
+    const PrefabExplicitNode& current = found != nullptr ? *found : empty;
+    if (auto assigned = next.units.TryAssign(current.units); !assigned) {
+        return assigned;
+    }
+
+    for (usize index = 0; index < remove.units.Count(); ++index) {
+        next.units.Remove(remove.units.At(index));
+    }
+
+    for (usize index = 0; index < add.units.Count(); ++index) {
+        if (auto added = next.units.Add(add.units.At(index)); !added) {
+            return added;
+        }
+    }
+
+    // 세 목록 모두 정렬돼 있다. 더하는 것이 빼는 것보다 먼저다.
+    usize left = 0;
+    usize right = 0;
+    usize dropped = 0;
+    while (left < current.keys.Size() || right < add.keys.Size()) {
+        int compared = 0;
+        if (left == current.keys.Size()) {
+            compared = 1;
+        } else if (right == add.keys.Size()) {
+            compared = -1;
+        } else {
+            compared = CompareExplicitKeys(current.keys[left], add.keys[right]);
+        }
+
+        const PrefabExplicitKey& key = compared < 0 ? current.keys[left] : add.keys[right];
+        while (dropped < remove.keys.Size() && CompareExplicitKeys(remove.keys[dropped], key) < 0) {
+            ++dropped;
+        }
+
+        const bool removed = compared < 0 && dropped < remove.keys.Size() &&
+                             CompareExplicitKeys(remove.keys[dropped], key) == 0;
+        if (!removed) {
+            if (auto added = AppendExplicitKeyCopy(key, next.keys); !added) {
+                return added;
+            }
+        }
+
+        left += compared <= 0 ? 1 : 0;
+        right += compared >= 0 ? 1 : 0;
+    }
+
+    if (next.IsEmpty()) {
+        (void)nodes_.Erase(node);
+        return Result<void>::Success();
+    }
+
+    auto entry = Acquire(node);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    *entry.Value() = Move(next);
+    return Result<void>::Success();
+}
+
 const OverrideSet* PrefabExplicitOverrides::Units(PrefabNodeRef address) const noexcept {
     Guid node;
     const PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
@@ -679,6 +815,24 @@ Span<const PrefabExplicitKey> PrefabExplicitOverrides::Keys(PrefabNodeRef addres
     Guid node;
     const PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
     return entry != nullptr ? entry->keys.View() : Span<const PrefabExplicitKey>();
+}
+
+Result<void> DiffPrefabExplicitNodes(const PrefabExplicitNode& before,
+                                     const PrefabExplicitNode& after,
+                                     PrefabExplicitChange& out) noexcept {
+    Allocator& allocator = out.added.keys.GetAllocator();
+    out = PrefabExplicitChange(allocator);
+    PrefabExplicitChange change(allocator);
+    if (auto added = AppendExplicitDifference(after, before, change.added); !added) {
+        return added;
+    }
+
+    if (auto removed = AppendExplicitDifference(before, after, change.removed); !removed) {
+        return removed;
+    }
+
+    out = Move(change);
+    return Result<void>::Success();
 }
 
 Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, PrefabNodeRef node,
