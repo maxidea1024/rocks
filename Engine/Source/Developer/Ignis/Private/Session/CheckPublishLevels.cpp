@@ -44,7 +44,7 @@ ErrorCode PublishError(EditorPackageSet& packages, AssetId level) noexcept {
         return isDataReadOnly.Error();
     }
 
-    // Level 파일은 처음 구울 때만 바뀐다.
+    // Level 파일은 연결이 바뀔 때만(처음 굽거나 다른 Level과 자료를 함께 가리킬 때) 바뀐다.
     auto isLevelReadOnly = target.isLinked ? Result<bool>::Success(false)
                                            : IsReadOnlyFile(packages, target.levelPath.View());
     if (!isLevelReadOnly) {
