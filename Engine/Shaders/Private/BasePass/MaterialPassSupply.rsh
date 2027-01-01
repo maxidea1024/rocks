@@ -1,6 +1,6 @@
 // 머티리얼 pass의 문맥 공급 함수다(Docs/Design/Renderer 21.6·21.6.1절). 공급 기능 VIEW·VERTEX·
-// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 101개를 정의한다(VIEW 37,
-// VERTEX 4, PRIMITIVE 60 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
+// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 103개를 정의한다(VIEW 37,
+// VERTEX 4, PRIMITIVE 62 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
 //
 // 생성 머티리얼 원문(/Engine/Generated/Material.rsh — MaterialCommon.rsh 끝)이 이 매크로를 부르므로 그
 // 앞에 선언돼야 하고, 문맥 구조체 타입이 필요하므로 MaterialContext.rsh 뒤에 와야 한다. 그래서 pass는

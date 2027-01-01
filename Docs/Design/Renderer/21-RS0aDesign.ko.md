@@ -100,7 +100,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 머티리얼 pass는 `MATERIAL_SUPPLY_VIEW`·`MATERIAL_SUPPLY_VERTEX`·`MATERIAL_SUPPLY_PRIMITIVE`를 1로 정의한 뒤 `MaterialContext.rsh` → 공급 함수 `/Engine/Private/BasePass/MaterialPassSupply.rsh` → `/Engine/Private/Material/MaterialCommon.rsh` 순으로 include한다(공급 함수는 생성 원문 `/Engine/Generated/Material.rsh` — `MaterialCommon.rsh` 끝 — 보다 먼저 선언돼야 하고 문맥 구조체 타입이 필요하다. 개정 20). PRIMITIVE 값과 `TexCoord`는 pass가 `Evaluate*` 전에 채우는 정적 상태(현재 인스턴스·단계별 UV)를 읽는다(문맥 구조체는 생성 표가 정해 인스턴스 칸이 없다). 나머지 기능(SKIN·LIGHTMAP·LIGHT·SKY·SCENE 등)은 공급하지 않으므로 UE 기본값이다(21.4절).
 
-- **함수 수.** VIEW 37(개정 611 — `DepthOfFieldFunction`), VERTEX 4(개정 136 — `TransformTangentNormalToWorld`), PRIMITIVE 60(생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
+- **함수 수.** VIEW 37(개정 611 — `DepthOfFieldFunction`), VERTEX 4(개정 136 — `TransformTangentNormalToWorld`), PRIMITIVE 62(개정 936 — custom primitive data의 이전 값 둘, 생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
 
 | 묶음 | 함수 예 | 출처 |
 |---|---|---|

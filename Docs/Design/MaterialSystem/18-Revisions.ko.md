@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 230 | 2027-01-01 | 6.10절: `CustomPrimitiveData1`과 `CustomPrimitiveData4`가 이전 정점 문맥에서 이전 프레임의 값을 읽는다([렌더러 58장](../Renderer/58-CustomPrimitiveDataDesign.ko.md)). 번역 결과가 달라지므로 `MaterialTranslationRuleVersion`을 18로 올렸다. 225–229는 아직 합치지 않은 다른 브랜치가 썼다 |
 | 224 | 2026-12-31 | 8.3절: 머티리얼 셰이더 특성 `animatesPixelShape`(버전 28). opacity mask나 pixel depth offset이 시간이나 카메라를 읽는지 IR에서 찾아, 그림자 캐시가 늘 다시 그릴 물체를 가려낸다([VirtualShadows](../VirtualShadows/09-CacheBuild.ko.md) 9.7절). 정규 바이트가 1 byte 늘어 모든 머티리얼을 다시 쿠킹한다 |
 | 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
