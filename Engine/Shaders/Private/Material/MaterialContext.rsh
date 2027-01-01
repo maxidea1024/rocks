@@ -576,7 +576,9 @@ static MaterialInputs MaterialNeighborY;
 #define MaterialContextTransformInstanceVectorToTranslatedWorld(c, a0) MaterialPassTransformInstanceVectorToTranslatedWorld(c, a0)
 #define MaterialContextPreviousTransformInstanceVectorToTranslatedWorld(c, a0) MaterialPassPreviousTransformInstanceVectorToTranslatedWorld(c, a0)
 #define MaterialContextCustomPrimitiveData1(c, a0) MaterialPassCustomPrimitiveData1(c, a0)
+#define MaterialContextPreviousCustomPrimitiveData1(c, a0) MaterialPassPreviousCustomPrimitiveData1(c, a0)
 #define MaterialContextCustomPrimitiveData4(c, a0) MaterialPassCustomPrimitiveData4(c, a0)
+#define MaterialContextPreviousCustomPrimitiveData4(c, a0) MaterialPassPreviousCustomPrimitiveData4(c, a0)
 #else
 #define MaterialContextObjectBounds(c) float3(0.0, 0.0, 0.0)
 #define MaterialContextObjectOrientation(c) float3(0.0, 0.0, 0.0)
@@ -644,7 +646,9 @@ static MaterialInputs MaterialNeighborY;
 #define MaterialContextTransformInstanceVectorToTranslatedWorld(c, a0) float3(0.0, 0.0, 0.0)
 #define MaterialContextPreviousTransformInstanceVectorToTranslatedWorld(c, a0) float3(0.0, 0.0, 0.0)
 #define MaterialContextCustomPrimitiveData1(c, a0) (0.0)
+#define MaterialContextPreviousCustomPrimitiveData1(c, a0) (0.0)
 #define MaterialContextCustomPrimitiveData4(c, a0) float4(0.0, 0.0, 0.0, 0.0)
+#define MaterialContextPreviousCustomPrimitiveData4(c, a0) float4(0.0, 0.0, 0.0, 0.0)
 #endif
 
 #if MATERIAL_SUPPLY_SKIN

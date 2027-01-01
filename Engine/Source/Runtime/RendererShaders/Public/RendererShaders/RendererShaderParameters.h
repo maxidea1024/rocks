@@ -277,9 +277,10 @@ struct alignas(16) ForwardLightResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaTranslucency;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaWorldProbeTable;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
-    // 가상 그림자의 페이지 표와 그 끝에 이어진 맵 자료, 그리고 깊이의 풀이다(Docs/Design/VirtualShadows
-    // 8.3절). 가상 그림자를 읽는 조명·반투명·물·안개·구름만 읽는다. 쓰지 않는 화면은 맵 하나보다 작은
-    // 버퍼와 1×1 풀이고, 풀에 그리지 않는 형식은 읽지 않는다.
+    // 가상 그림자의 페이지 표와 그 끝에 이어진 맵 자료, 그리고 깊이의
+    // 풀이다(Docs/Design/VirtualShadows 8.3절). 가상 그림자를 읽는 조명·반투명·물·안개·구름만
+    // 읽는다. 쓰지 않는 화면은 맵 하나보다 작은 버퍼와 1×1 풀이고, 풀에 그리지 않는 형식은 읽지
+    // 않는다.
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowPages;
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> virtualShadowPool;
 };
@@ -412,8 +413,8 @@ struct alignas(16) ShadowDepthConstants {
     // 정점 셰이더가 쓰는 카메라 위치다. 수가 0이면 거리로 버리지 않는다. 크기는
     // MaxShadowCullCameras다.
     shader::ShaderFloat4 shadowCullCameras[4];
-    // 가상 그림자의 풀에 그리면 (1, 보이는 목록의 창이 시작하는 word, 0, 0)이다(Docs/Design/VirtualShadows
-    // 5.6절). 이때 위의 값은 읽지 않는다.
+    // 가상 그림자의 풀에 그리면 (1, 보이는 목록의 창이 시작하는 word, 0,
+    // 0)이다(Docs/Design/VirtualShadows 5.6절). 이때 위의 값은 읽지 않는다.
     shader::ShaderUint4 shadowPool;
 };
 
@@ -3871,6 +3872,8 @@ struct alignas(16) HeterogeneousVolumeConstants {
     // 0/1, 가림 광선 수 x, y)와 (가림 볼륨 해상도 xyz, 가림 광선의 길이 cm)다(float).
     shader::ShaderFloat4 hvIndirect;
     shader::ShaderFloat4 hvAmbientOcclusion;
+    // 컴포넌트의 custom primitive data다(Docs/Design/Renderer 58.5절). 쓰지 않은 값은 0이다.
+    shader::ShaderFloat4 hvCustomPrimitiveData[9];
 };
 
 } // namespace rocks::render

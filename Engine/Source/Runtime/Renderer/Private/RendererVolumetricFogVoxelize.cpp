@@ -372,6 +372,7 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         const GraphBufferView sceneBuffers[] = {
             sceneParameters->sceneResources.instanceData.view,
             sceneParameters->sceneResources.instanceIndices.view,
+            sceneParameters->sceneResources.instanceCustomData.view,
             sceneParameters->sceneResources.skinData.view,
             sceneParameters->sceneResources.morphDeltas.view,
             sceneParameters->sceneResources.clothVertices.view,
