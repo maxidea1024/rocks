@@ -4,6 +4,7 @@
 #include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/GpuSceneLayout.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // custom primitive data의 GPU 배치 시험이다(Docs/Design/Renderer 58.3절, 58.9절 시험 2).
@@ -193,6 +194,61 @@ TEST(CustomPrimitiveDataGpu_GroupSlotsShareTheValues) {
     const render::GpuInstanceGroupRows* rows = bench.gpu.Groups().Find(0);
     REQUIRE(rows != nullptr && rows->elementsPerSlot == 1);
     CHECK(bench.custom.Float4s()[rows->custom.first + 2].x == 2.0f);
+}
+
+// 묶음이 너무 커져 그리지 못하면 바뀌지 않은 값의 자리도 놓는다. 그 자리까지 미리 잡으므로 할당이
+// 어디에서 실패해도 갱신이 실패로 끝나고, 놓은 자리를 잃지 않는다.
+TEST(CustomPrimitiveDataGpu_OversizedGroupsReserveTheirReleases) {
+    constexpr uint32 GroupCount = 16;
+    constexpr uint32 MaxRows = 1024;
+    const float values[] = {1.0f, 2.0f};
+    for (uint32 attempt = 1; attempt < 64; ++attempt) {
+        CustomDataBench bench;
+        REQUIRE(bench.ready);
+        test::NFailAllocator failing(bench.allocator);
+        render::GpuScene gpu(failing,
+                             render::GpuSceneDesc{MaxRows, renderer_test::GroupBenchFrameSlots});
+        const auto send = [&](uint32 slots, Span<const RenderInstanceAdd> adds) noexcept {
+            render::RenderInstanceGroupUpdate updates[GroupCount];
+            for (uint32 index = 0; index < GroupCount; ++index) {
+                updates[index] = renderer_test::AllSlots(
+                    GroupId(index), GroupValues(slots, 4),
+                    renderer_test::MakeLinePayload(bench.allocator, slots, 100.0, 4));
+            }
+
+            render::SceneChangeList changes;
+            changes.adds = adds;
+            changes.instanceGroupUpdates = updates;
+            ++bench.frame;
+            return bench.scene.ApplyInstanceChanges(changes, bench.meshes, bench.materials,
+                                                    bench.frame) &&
+                   gpu.Update(bench.scene, bench.meshes, bench.frame);
+        };
+        RenderInstanceAdd adds[GroupCount];
+        for (uint32 index = 0; index < GroupCount; ++index) {
+            adds[index] = RenderInstanceAdd{GroupId(index), bench.Desc(Mat4d::Identity())};
+            adds[index].desc.customPrimitiveData = values;
+        }
+
+        REQUIRE(send(4, adds));
+        gpu.MarkUploaded();
+        for (uint32 index = 0; index < GroupCount; ++index) {
+            REQUIRE(gpu.GroupRowsOf(index).count != 0);
+        }
+
+        failing.FailOnAttempt(attempt);
+        const bool updated = send(MaxRows + 1, {});
+        const bool hasFailed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        CHECK(updated != hasFailed);
+        if (!hasFailed) {
+            // 이 갱신의 할당 수를 넘었다.
+            CHECK(attempt > 1 && gpu.GroupRowsOf(0).count == 0);
+            return;
+        }
+    }
+
+    CHECK(false);
 }
 
 // 직전 업로드를 잃은 뒤의 갱신은 값과 가리키는 자리를 모두 다시 올린다.

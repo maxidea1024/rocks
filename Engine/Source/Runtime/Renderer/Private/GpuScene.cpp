@@ -859,6 +859,8 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
             continue;
         }
 
+        // 묶음을 둘 곳이 없으면 그대로 둔 custom primitive data의 자리도 놓는다.
+        bounds.groups.primitiveDataRemoved += !relinks && PrimitiveDataOf(row).count != 0 ? 1u : 0u;
         const uint32 rows = PreferredRows(group->SlotCount(), held != nullptr, maxRows_);
         // 옛 구간을 놓고 새 구간을 잡거나, 옛 구간에 남아 바뀐 자리만 올린다.
         const usize changed = held != nullptr ? group->ChangedSlots(frame).Size() : 0u;

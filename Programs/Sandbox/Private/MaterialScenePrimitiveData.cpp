@@ -117,6 +117,11 @@ bool HasHistory(PrimitiveDataScenePart part) noexcept {
     return part == PrimitiveDataScenePart::Volume || part == PrimitiveDataScenePart::Fog;
 }
 
+// WPO가 미는 물체가 velocity를 쓰는 부분이다.
+bool WritesVelocity(PrimitiveDataScenePart part) noexcept {
+    return part == PrimitiveDataScenePart::Meshes || part == PrimitiveDataScenePart::Polyte;
+}
+
 } // namespace
 
 const char* PrimitiveDataScenePartName(PrimitiveDataScenePart part) noexcept {
@@ -426,15 +431,20 @@ void CheckPrimitiveDataScene(PrimitiveDataScenePart part,
             check(display.beyond <= pixels * 4.0 * SceneImageEdgeFraction &&
                       side.beyond <= pixels * 4.0 * SceneImageEdgeFraction,
                   "scene CP custom primitive data draws the same picture as constants");
-        } else {
+        } else if (!HasHistory(part) || step + 1 == PrimitiveDataSceneFrames) {
+            // 이력을 섞는 부분은 새 색이 한 프레임 더 쌓인 마지막 프레임에서 본다.
             check(display.beyond > VisiblePixels,
                   "scene CP custom primitive data with another color draws another picture");
         }
 
         check(depth.beyond <= pixels * SceneImageEdgeFraction,
               "scene CP custom primitive data writes the same depth as moved objects");
-        // 지형을 옮기는 값 교체는 velocity를 쓰지 않는다.
-        const bool comparesVelocity = part != PrimitiveDataScenePart::Terrain || step != LiftStep;
+        // WPO가 있는 물체는 멈춰 있어도 velocity를 쓰고 기준의 물체는 움직인 프레임에만 쓰므로,
+        // 메시와 Polyte는 움직인 프레임만 견준다. 지형은 velocity를 쓰지 않는데 기준의 지형은 값
+        // 교체로 옮기므로 그 프레임을 뺀다.
+        const bool comparesVelocity =
+            WritesVelocity(part) ? step == LiftStep
+                                 : part != PrimitiveDataScenePart::Terrain || step != LiftStep;
         check(!comparesVelocity || velocity.beyond <= pixels * 2.0 * SceneImageEdgeFraction,
               "scene CP custom primitive data writes the same velocity as moved objects");
         check(atlas.beyond <= static_cast<double>(left.atlas.Size() / 2) * SceneImageEdgeFraction,
@@ -451,19 +461,25 @@ void CheckPrimitiveDataScene(PrimitiveDataScenePart part,
     const usize visible = CountPixelsBeforeWall(values.frames[0].depth);
     const SceneImageDifference moved = CompareSceneDepth(still.depth, lifted.depth);
     const SceneImageDifference shadows = CompareSceneShadowAtlas(still.atlas, lifted.atlas);
-    const usize stillVelocity = CountWrittenVelocity(still.velocity);
-    const usize liftedVelocity = CountWrittenVelocity(lifted.velocity);
+    const usize stillVelocity = CountMovingVelocity(still.velocity);
+    const usize liftedVelocity = CountMovingVelocity(lifted.velocity);
+    // 높이가 그대로인 다음 프레임에는 이전 값도 새 값이어야 한다.
+    const usize settledVelocity = CountMovingVelocity(values.frames[LiftStep + 1].velocity);
     printf("    scene CP %s: near pixels %llu, the offset changed depth %llu and shadows %llu, "
-           "velocity pixels %llu then %llu\n",
+           "moving pixels %llu, %llu, then %llu\n",
            name, static_cast<unsigned long long>(visible),
            static_cast<unsigned long long>(moved.beyond),
            static_cast<unsigned long long>(shadows.beyond),
            static_cast<unsigned long long>(stillVelocity),
-           static_cast<unsigned long long>(liftedVelocity));
+           static_cast<unsigned long long>(liftedVelocity),
+           static_cast<unsigned long long>(settledVelocity));
     check(visible > VisiblePixels, "scene CP objects are visible");
     check(moved.beyond != 0 && shadows.beyond != 0,
           "scene CP a changed offset moves the objects and their shadows");
-    check(part == PrimitiveDataScenePart::Terrain || liftedVelocity > stillVelocity,
+    const usize edgePixels = static_cast<usize>(pixels * SceneImageEdgeFraction);
+    check(stillVelocity <= edgePixels && settledVelocity <= edgePixels,
+          "scene CP an unchanged offset writes no motion");
+    check(!WritesVelocity(part) || liftedVelocity > VisiblePixels,
           "scene CP a changed offset writes velocity");
 }
 
