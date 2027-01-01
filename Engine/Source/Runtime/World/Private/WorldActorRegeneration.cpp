@@ -355,6 +355,108 @@ void AssignCarriedFields(ObjectRegistry& registry, const ObjectAccessContext& ac
 } // namespace detail
 #endif
 
+Result<void> World::CaptureLostParentPlacement(ObjectHandle child, ObjectHandle parent,
+                                               LostParentPlacement& out) noexcept {
+    out = LostParentPlacement{};
+    if (parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto owner =
+        With<Component>(parent, [](Component& value) noexcept { return value.GetOwner(); });
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    out.actor = owner.Value();
+    auto root = With<Actor>(out.actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    out.root = root.Value();
+    out.keepSocket = parent == out.root;
+    Transform rootWorld;
+    if (!out.root.IsNull()) {
+        auto read = With<SceneComponent>(out.root, [&rootWorld](SceneComponent& scene) noexcept {
+            rootWorld = scene.WorldTransformOrComponents();
+        });
+        if (!read) {
+            return read;
+        }
+    }
+
+    const bool direct = out.keepSocket;
+    return With<SceneComponent>(child, [&out, &rootWorld, direct](SceneComponent& scene) noexcept {
+        const Transform stored = scene.RelativeTransform();
+        const Transform placed = scene.WorldTransformOrComponents();
+        const Transform3d local =
+            placed.ToTransform3d().RelativeToDiscardShear(rootWorld.ToTransform3d());
+        const auto keepAbsolute = [&scene, &stored](const Transform& value) noexcept {
+            return Transform(scene.IsAbsoluteRotation() ? stored.rotation : value.rotation,
+                             scene.IsAbsoluteLocation() ? stored.translation : value.translation,
+                             scene.IsAbsoluteScale() ? stored.scale : value.scale);
+        };
+        out.world = keepAbsolute(placed);
+        out.relative =
+            direct ? stored
+                   : keepAbsolute(Transform(local.rotation, local.translation, local.scale));
+    });
+}
+
+Result<void> World::RestoreRegenerationAttachment(ObjectHandle child, ObjectHandle parent,
+                                                  StringView socket, const Transform& relative,
+                                                  usize index, const LostParentPlacement& lost,
+                                                  ActorRegenerationRemap remap,
+                                                  void* user) noexcept {
+    const auto attach = [&](ObjectHandle target, StringView name, const Transform& value) noexcept {
+        return With<SceneComponent>(child, [&](SceneComponent& scene) noexcept {
+            return scene.RestoreAttachment(target, name, value, index);
+        });
+    };
+    if (parent.IsNull()) {
+        return attach(parent, StringView(), relative);
+    }
+
+    // 부모의 Actor는 새 객체가 되었는데 부모는 짝이 없으면 새 revision이 그 부모를 잃었다.
+    const ObjectHandle mapped = remap(user, parent);
+    const ObjectHandle actor = lost.actor.IsNull() ? lost.actor : remap(user, lost.actor);
+    if (!mapped.IsNull() && (mapped != parent || actor == lost.actor)) {
+        return attach(mapped, socket, relative);
+    }
+
+    // 실행 중에 정한 root는 그 부분의 되쓰기가 아직 두지 않았을 수 있으므로 짝을 먼저 본다.
+    ObjectHandle root = lost.root.IsNull() ? lost.root : remap(user, lost.root);
+    if (root == lost.root) {
+        auto current =
+            With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        root = current ? current.Value() : ObjectHandle{};
+    }
+
+    if (!root.IsNull()) {
+        // Static은 Static에만 붙는다(AttachTo와 같다).
+        const auto isStatic = [this](ObjectHandle component) noexcept {
+            auto mobility = With<SceneComponent>(
+                component, [](SceneComponent& scene) noexcept { return scene.Mobility(); });
+            return mobility && mobility.Value() == ComponentMobility::Static;
+        };
+        if (!isStatic(child) || isStatic(root)) {
+            auto attached = attach(root, lost.keepSocket ? socket : StringView(), lost.relative);
+            // 순환이면 떼어 둔다.
+            if (attached || attached.Error() != ErrorCode::InvalidArgument) {
+                return attached;
+            }
+        }
+    }
+
+    LogContextScope context("World", Name());
+    Log::Warning(LogWorld,
+                 "Regenerated Actor #{Actor} has no root that component #{Child} can attach to; "
+                 "its old parent #{Parent} is gone, so it is detached where it was",
+                 actor.slot, child.slot, parent.slot);
+    return attach(ObjectHandle{}, StringView(), lost.world);
+}
+
 Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
                                              ActorRegenerationRecord& record) noexcept {
     record.Clear();
@@ -418,6 +520,11 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
             }
 
             record.parentIndex = placed.Value();
+            if (auto kept =
+                    CaptureLostParentPlacement(record.root, record.parent, record.lostParent);
+                !kept) {
+                return fail(kept.Error());
+            }
         }
 
         // 앵커(추적 인스턴스 최상위 root — 앵커 없음은 NotFound)와 frame이다(c6a-D3). 그 밖의 조회
@@ -483,6 +590,10 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
             attachment.child = child;
             attachment.parent = component;
             attachment.index = position;
+            if (auto kept = CaptureLostParentPlacement(child, component, attachment.lost); !kept) {
+                return fail(kept.Error());
+            }
+
             auto copied =
                 With<SceneComponent>(child, [&attachment](SceneComponent& scene) noexcept {
                     attachment.relative = scene.RelativeTransform();
@@ -1268,11 +1379,9 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
         movedRoot != record.root && movedRoot != root &&
         static_cast<bool>(With<SceneComponent>(movedRoot, [](SceneComponent&) noexcept {}));
     if (!root.IsNull() && !record.root.IsNull() && !rootElsewhere) {
-        const ObjectHandle parent = map(record.parent);
-        auto placed = With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
-            return scene.RestoreAttachment(parent, record.parentSocket.View(), record.rootRelative,
-                                           record.parentIndex);
-        });
+        auto placed = RestoreRegenerationAttachment(root, record.parent, record.parentSocket.View(),
+                                                    record.rootRelative, record.parentIndex,
+                                                    record.lostParent, remap, user);
         if (!placed) {
             return placed;
         }
@@ -1289,25 +1398,9 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
             continue;
         }
 
-        ObjectHandle parent = map(attachment.parent);
-        if (parent == attachment.parent) {
-            // 옛 부모 component가 새 revision에 없다 — 새 root에 붙인다(UE ApplyAttachments).
-            parent = root;
-        }
-
-        if (parent.IsNull()) {
-            LogContextScope context("World", Name());
-            Log::Warning(LogWorld,
-                         "Regenerated Actor #{Actor} has no root component; component #{Child} "
-                         "that was attached to #{Parent} stays detached",
-                         actor.slot, attachment.child.slot, attachment.parent.slot);
-            continue;
-        }
-
-        auto attached = With<SceneComponent>(attachment.child, [&](SceneComponent& scene) noexcept {
-            return scene.RestoreAttachment(parent, attachment.socket.View(), attachment.relative,
-                                           attachment.index);
-        });
+        auto attached = RestoreRegenerationAttachment(
+            attachment.child, attachment.parent, attachment.socket.View(), attachment.relative,
+            attachment.index, attachment.lost, remap, user);
         if (attached) {
             continue;
         }
@@ -1461,6 +1554,10 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
         }
 
         record.parentIndex = index.Value();
+        if (auto kept = CaptureLostParentPlacement(component, record.parent, record.lostParent);
+            !kept) {
+            return fail(kept.Error());
+        }
     }
 
     for (usize position = 0; position < children.Size(); ++position) {
@@ -1641,11 +1738,9 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
     // 새 component를 옛 자리(옮긴 부모·socket·상대 transform·자리)에 둔다. 부모가 없으면 상대 값이
     // 월드 값이다.
     if (record.scene) {
-        const ObjectHandle parent = map(record.parent);
-        auto placed = With<SceneComponent>(component, [&](SceneComponent& value) noexcept {
-            return value.RestoreAttachment(parent, record.parentSocket.View(), record.relative,
-                                           record.parentIndex);
-        });
+        auto placed = RestoreRegenerationAttachment(
+            component, record.parent, record.parentSocket.View(), record.relative,
+            record.parentIndex, record.lostParent, remap, user);
         if (!placed) {
             return placed;
         }

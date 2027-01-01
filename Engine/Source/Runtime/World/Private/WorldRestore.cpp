@@ -10,6 +10,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/VanishedComponents.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 
@@ -22,6 +23,14 @@ namespace {
 
 // 클러스터 가입 prepare가 받는 값이다(Commit 전 — Spawn·AddComponent와 같은 규칙).
 struct RestoreCluster {
+    ObjectHandle level;
+};
+
+// Actor 되살리기의 prepare가 받는 값이다. level이 null이면 클러스터에 가입하지 않는다.
+struct RestoreActorPrepare {
+    Allocator& allocator;
+    Span<const uint8> snapshot;
+    Span<const ObjectHandle> imports;
     ObjectHandle level;
 };
 
@@ -66,40 +75,56 @@ Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
     const bool clustered = levelRecord->clustered;
     const Guid instanceGuid = levelRecord->instanceGuid;
     ObjectAccessScope scope(Access());
-    RestoreCluster join{level};
+    RestoreActorPrepare prepare{allocator_, snapshot, imports, clustered ? level : ObjectHandle{}};
     ObjectGraphLoadOptions options;
     options.imports = imports;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;
+    // 없는 동안 스크립트를 다시 올려 선언 부분이 사라졌어도 나머지를 되살린다.
+    options.skipMissingSubobjects = true;
     options.deferredEvents = onLoaded.deferredEvents;
     if (onLoaded.limits != nullptr) {
         options.limits = *onLoaded.limits;
     }
 
-    if (clustered) {
-        // Actor가 소속이면 그 아래 노드도 소속이다(JoinLevelCluster·Spawn과 같다).
-        options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
-                              void* user) noexcept -> Result<void> {
-            const ObjectHandle target = static_cast<RestoreCluster*>(user)->level;
-            if (auto joined = transaction.JoinCluster(nodes[0], target); !joined) {
-                return joined;
-            }
+    options.prepare = +[](ConstructionContext& transaction, Span<const ObjectHandle> nodes,
+                          void* user) noexcept -> Result<void> {
+        const RestoreActorPrepare& restoring = *static_cast<RestoreActorPrepare*>(user);
+        if (auto moved = RelocateVanishedComponents(restoring.allocator, transaction,
+                                                    restoring.snapshot, nodes, restoring.imports);
+            !moved) {
+            return moved;
+        }
 
-            if (!JoinsCluster(transaction, nodes[0])) {
-                return Result<void>::Success();
-            }
-
-            for (usize index = 1; index < nodes.Size(); ++index) {
-                if (auto member = transaction.JoinCluster(nodes[index], target); !member) {
-                    return member;
-                }
-            }
-
+        const ObjectHandle target = restoring.level;
+        if (target.IsNull()) {
             return Result<void>::Success();
-        };
-        options.prepareUser = &join;
-    }
+        }
+
+        // Actor가 소속이면 그 아래 노드도 소속이다(JoinLevelCluster·Spawn과 같다).
+        if (auto joined = transaction.JoinCluster(nodes[0], target); !joined) {
+            return joined;
+        }
+
+        if (!JoinsCluster(transaction, nodes[0])) {
+            return Result<void>::Success();
+        }
+
+        for (usize index = 1; index < nodes.Size(); ++index) {
+            // 클래스에서 사라져 건너뛴 선언 부분의 자리는 null이다.
+            if (nodes[index].IsNull()) {
+                continue;
+            }
+
+            if (auto member = transaction.JoinCluster(nodes[index], target); !member) {
+                return member;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    options.prepareUser = &prepare;
 
     auto loaded =
         LoadObjectGraph(allocator_, objects_, objects_.Types(), Access(), snapshot, Move(options));
@@ -236,6 +261,8 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;
+    // 없는 동안 스크립트를 다시 올려 선언 부분이 사라졌어도 나머지를 되살린다.
+    options.skipMissingSubobjects = true;
     options.deferredEvents = onLoaded.deferredEvents;
     if (onLoaded.limits != nullptr) {
         options.limits = *onLoaded.limits;

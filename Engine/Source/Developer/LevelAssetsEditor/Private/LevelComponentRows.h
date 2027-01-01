@@ -10,6 +10,12 @@
 // 레벨 componentData 행의 에디터 저장·열기 단계다(Docs/Design/LevelPackage/07-ComponentData.ko.md
 // 7.3절 — native 편집 데이터, NativeEditDataPurpose::LevelSave). SaveLevel·SaveLevelCopy·OpenLevel·
 // 행 버리기가 함께 쓴다.
+namespace rocks {
+
+class WorldBodyStage;
+
+} // namespace rocks
+
 namespace rocks::level_detail {
 
 // 저장할 행 하나다. stage가 참이면 bytes를 새 bulk로 둔다(아니면 row.data가 이미 최종 값 — 빈
@@ -73,6 +79,38 @@ struct LevelComponentPending {
 Result<void> ReadLevelComponentRows(PackageBulkSource& source, Span<const LevelComponentData> rows,
                                     Array<LevelComponentPending>& out) noexcept;
 
+// 본문 해석이 건너뛴 사라진 선언 Component의 행을 가르는 표다(Docs/Design/Prefab/
+// 39-VanishedSubobjects.ko.md 16.46.5절). 사라진 부분의 이름은 파일에 없으므로 Actor와 타입으로
+// 찾는다. 행의 경로가 풀리지 않거나 다른 타입의 객체로 풀릴 때만 Take를 부른다.
+//
+// 사용 예:
+//   LevelVanishedRows vanished(allocator);
+//   if (auto read = vanished.Collect(*stage, registry, access); !read) { ... }   // Commit 뒤
+//   if (vanished.Take(row.entity, row.type)) { ... }   // 이 행은 버린다
+class LevelVanishedRows {
+public:
+    explicit LevelVanishedRows(Allocator& allocator) noexcept : rows_(allocator) {
+    }
+
+    // stage의 사라진 노드를 Actor와 타입으로 모은다(이전 내용은 지운다). 오류: 노드를 만들기 전
+    // InvalidArgument, 객체 접근 오류, 할당 실패.
+    Result<void> Collect(const WorldBodyStage& stage, ObjectRegistry& registry,
+                         const ObjectAccessContext& access) noexcept;
+
+    // entity의 Actor에 type의 사라진 노드가 남아 있으면 하나를 쓰고 참이다. 노드 하나는 행 하나만
+    // 설명한다(나머지 맞지 않는 행은 그대로 실패로 남는다).
+    bool Take(const Guid& entity, const TypeId& type) noexcept;
+
+private:
+    struct Entry {
+        Guid entity;
+        TypeId type;
+        bool taken = false;
+    };
+
+    Array<Entry> rows_;
+};
+
 // 대조 결과다(7.3절 열기 3·4).
 struct LevelComponentMatch {
     // 대조·적용에 실패한 행 수다(Warning — 열기는 읽기 전용).
@@ -81,16 +119,18 @@ struct LevelComponentMatch {
     uint32 skipped = 0;
     // write hook이 있는데 행이 없는 노드 수다(Info — 형의 생성 상태).
     uint32 missing = 0;
+    // 클래스가 더는 선언하지 않는 Component의 행이라 버린 수다(Warning 하나 — 읽기 전용이 아니다).
+    uint32 vanished = 0;
 };
 
 // rows를 level(registry의 편입 전 Level) 아래 노드에 찾아 ReadNodeNativeEditData(LevelSave)로
 // 읽는다. 실패마다 Warning이고 failedRows가 있으면 그 행 색인을 붙인다. skippedNodes는 해석이
-// 건너뛴 노드 수다(LP9 — 소유 Actor가 없는 행을 대조에서 뺀다). 오류: Actor 표 만들기의 오류, 할당
-// 실패.
+// 건너뛴 노드 수다(LP9 — 소유 Actor가 없는 행을 대조에서 뺀다). vanished는 사라진 선언 Component의
+// 표다(그 행은 버린다). 오류: Actor 표 만들기의 오류, 할당 실패.
 Result<void> MatchLevelComponentRows(Allocator& allocator, ObjectRegistry& registry,
                                      const ObjectAccessContext& access, ObjectHandle level,
                                      AssetId asset, Span<const LevelComponentPending> rows,
-                                     uint32 skippedNodes, LevelComponentMatch& out,
-                                     Array<usize>* failedRows) noexcept;
+                                     uint32 skippedNodes, LevelVanishedRows& vanished,
+                                     LevelComponentMatch& out, Array<usize>* failedRows) noexcept;
 
 } // namespace rocks::level_detail

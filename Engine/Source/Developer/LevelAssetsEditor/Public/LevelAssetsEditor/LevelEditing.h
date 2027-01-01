@@ -103,6 +103,10 @@ struct LevelOpenResult {
     uint32 skippedObjects = 0;
     uint32 droppedEntries = 0;
     uint32 failedActors = 0;
+    // 소유 클래스가 더는 선언하지 않아 버린 Component(선언 subobject) 수다(Docs/Design/Prefab/
+    // 39-VanishedSubobjects.ko.md 16.46절, 클래스마다 Warning). 읽기 전용 판정에 들지 않는다.
+    // 클래스를 되돌리고 저장하지 않은 채 다시 열면 값이 돌아오고, 저장하면 파일에서 사라진다.
+    uint32 vanishedSubobjects = 0;
     // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절). 혼자서는
     // 읽기 전용 판정에 들지 않는다(저장이 원소를 그대로 둔다 — Prefab 16.6a절, Warning 로그).
     uint32 failedPlacements = 0;
