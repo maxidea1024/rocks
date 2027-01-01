@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "CustomPrimitiveDataBench.h"
 
 #include <Base/InitializerList.h>
@@ -20,7 +20,7 @@ using render::RenderInstanceTransform;
 using render::RenderMaxCustomPrimitiveData;
 using render::RowCustomPrimitiveData;
 using render::SceneChangeList;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 using renderer_test::CustomDataBench;
 using renderer_test::InstanceId;
 

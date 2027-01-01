@@ -1,7 +1,8 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "CustomPrimitiveDataBench.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/GpuSceneLayout.h>
 #include <TestSupport/NFailAllocator.h>
@@ -15,7 +16,7 @@ namespace custom_primitive_data_gpu_scene_tests_file {
 using render::ElementRange;
 using render::GpuSceneExternalEntry;
 using render::RenderInstanceAdd;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 using renderer_test::CustomDataBench;
 using renderer_test::GroupId;
 using renderer_test::GroupUpdate;
@@ -265,6 +266,50 @@ TEST(CustomPrimitiveDataGpu_SurvivesResync) {
     CHECK(Reads(bench, InstanceRow(bench, 0), first, first));
     CHECK(Reads(bench, InstanceRow(bench, 1), second, None));
     CHECK(Reads(bench, InstanceRow(bench, 2), second, second));
+}
+
+// 버퍼가 늘 때 옮겨 온 행도 값을 읽는다. 값은 그 두 프레임에 바뀌어도 된다(55.4절 "용량").
+TEST(CustomPrimitiveDataGpu_SurvivesBufferGrowth) {
+    constexpr uint32 Added = 1000;
+    CustomDataBench bench(100000, 64);
+    REQUIRE(bench.ready);
+    const float first[] = {1.0f, 2.0f};
+    const float larger[] = {3.0f, 4.0f, 5.0f, 6.0f, 7.0f};
+    const RenderInstanceAdd adds[] = {bench.WithValues(0, first), bench.WithValues(1, None),
+                                      bench.WithValues(2, larger)};
+    REQUIRE(bench.AddAll(adds));
+    REQUIRE(bench.Idle());
+    REQUIRE(bench.Idle());
+    const uint32 before = bench.bufferRows;
+
+    // 용량을 넘기는 프레임에 물체 0의 값이 더 긴 자리로 옮긴다.
+    Array<RenderInstanceAdd> many(bench.allocator);
+    for (uint32 index = 0; index < Added; ++index) {
+        REQUIRE(many.TryPushBack(bench.WithValues(3 + index, first)));
+    }
+
+    const render::RenderCustomPrimitiveDataUpdate update{InstanceId(0), larger};
+    render::SceneChangeList growing;
+    growing.adds = many.View();
+    growing.customPrimitiveDataUpdates =
+        Span<const render::RenderCustomPrimitiveDataUpdate>(&update, 1);
+    REQUIRE(bench.Apply(growing));
+    CHECK(bench.bufferRows == before && bench.nextRows > before);
+    CHECK(Reads(bench, InstanceRow(bench, 0), larger, first));
+
+    // 새 버퍼로 바꾸는 프레임에 물체 1이 값을 처음 얻는다. 그대로인 물체 2의 행은 다시 올리지
+    // 않는다.
+    REQUIRE(bench.Send(1, first));
+    REQUIRE(bench.bufferRows > before && bench.gpu.WaitingRows().IsEmpty());
+    const uint32 still = bench.gpu.GpuRowOf(2);
+    for (const render::GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+        CHECK(range.firstRow > still || range.firstRow + range.rowCount <= still);
+    }
+
+    CHECK(Reads(bench, InstanceRow(bench, 0), larger, larger));
+    CHECK(Reads(bench, InstanceRow(bench, 1), first, None));
+    CHECK(Reads(bench, InstanceRow(bench, 2), larger, larger));
+    CHECK(Reads(bench, InstanceRow(bench, 2 + Added), first, first));
 }
 
 GpuSceneExternalEntry EntryWith(Span<const float> values) noexcept {
