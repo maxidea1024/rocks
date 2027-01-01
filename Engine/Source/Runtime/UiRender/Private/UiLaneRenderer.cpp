@@ -6,6 +6,7 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <TraceCapture/TraceCpuScope.h>
@@ -2656,6 +2657,8 @@ void UiLaneRenderer::FollowProjectShaders(graphics::Device& device) noexcept {
 void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& packet) noexcept {
     CpuScope frameScope(UiLaneRenderName);
     lastFrame_ = context.FrameNumber();
+    render::PipelineCreationFrame pipelineFrame(
+        resources_ != nullptr ? &resources_->PipelineLog() : nullptr, context.FrameNumber());
     if (!IsOpen()) {
         NoteDroppedTargets(packet.Targets().Size());
         context.ReportFailure(ErrorCode::NotReady);

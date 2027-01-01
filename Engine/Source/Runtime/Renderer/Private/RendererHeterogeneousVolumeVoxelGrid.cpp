@@ -765,10 +765,11 @@ Result<void> RendererGpu::AddHeterogeneousVolumeVoxelGridPasses(
                 material->recordFailureReported = true;
                 Log::Error(LogRenderer,
                            "Render material {Index}:{Generation} heterogeneous volume voxel grid "
-                           "rasterization could not be recorded{Link}; the volume is left out of "
+                           "rasterization could not be recorded (pipeline: {Reason}); the volume "
+                           "is left out of "
                            "the voxel grid",
                            item.material.slot.index, item.material.slot.generation,
-                           cache.LastLinkFailure());
+                           cache.LastFailure().View());
             }
 
             continue;

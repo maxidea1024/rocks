@@ -6,10 +6,12 @@
 #include <Graphics/DeviceMemoryCounter.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
+#include <Graphics/PipelineCompileContext.h>
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/TimestampRing.h>
+#include <Platform/Thread.h>
 
 namespace rocks::render::testing {
 
@@ -66,6 +68,8 @@ public:
         UploadFromStaging,
         // value는 MipCopies()의 순번이다.
         CopyTextureMips,
+        // value는 BufferUploadCopies()의 순번이다.
+        UploadBufferFromBuffer,
         RequestReadback,
         WriteTimestamp,
         PushMarker,
@@ -326,6 +330,11 @@ public:
         return structureBuilds_.View();
     }
 
+    // CreateBufferView가 받은 desc다(성공한 것을 부른 순서로).
+    Span<const graphics::BufferViewDesc> BufferViewLog() const noexcept {
+        return bufferViewLog_.View();
+    }
+
     // 명시 전이 기록이다(GX5). 전이마다 하나다.
     Span<const TransitionCall> TransitionLog() const noexcept {
         return transitions_.View();
@@ -462,6 +471,9 @@ public:
                                      uint64 inputTime) noexcept override;
     Result<graphics::BufferHandle> CreateBuffer(const graphics::BufferDesc& desc,
                                                 Span<const uint8> initial) noexcept override;
+    // CreateBuffer와 같이 기록하고 ZeroedBufferCount를 올린다.
+    Result<graphics::BufferHandle>
+    CreateZeroedBuffer(const graphics::BufferDesc& desc) noexcept override;
     Result<graphics::TextureSubresources>
     GetTextureSubresources(graphics::TextureHandle texture) const noexcept override;
     Result<graphics::TextureViewInfo>
@@ -551,6 +563,9 @@ public:
     Result<void> UploadBufferFromStaging(graphics::BufferHandle buffer, uint64 destinationOffset,
                                          graphics::StagingHandle staging, uint64 sourceOffset,
                                          uint64 size) noexcept override;
+    Result<void> UploadBufferFromBuffer(graphics::BufferHandle destination,
+                                        uint64 destinationOffset, graphics::BufferHandle source,
+                                        uint64 sourceOffset, uint64 size) noexcept override;
     void ReleaseStaging(graphics::StagingHandle staging) noexcept override;
     graphics::StagingStats StagingStatistics() const noexcept override;
     Result<graphics::ReadbackRequest> RequestReadback(graphics::TextureHandle target,
@@ -561,6 +576,31 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 받아들인 UploadBufferFromBuffer 하나다(부른 순서). updatesBefore는 그 앞에 받은 UpdateBuffer
+    // 수다(복사와 갱신의 순서를 본다).
+    struct BufferUploadCopy {
+        graphics::BufferHandle destination;
+        uint64 destinationOffset = 0;
+        graphics::BufferHandle source;
+        uint64 sourceOffset = 0;
+        uint64 size = 0;
+        usize updatesBefore = 0;
+    };
+
+    Span<const BufferUploadCopy> BufferUploadCopies() const noexcept {
+        return bufferUploadCopies_.View();
+    }
+
+    // CreateZeroedBuffer로 만든 버퍼 수다.
+    uint32 ZeroedBufferCount() const noexcept {
+        return zeroedBuffers_;
+    }
+
+    // None이 아니면 UploadBufferFromBuffer가 이 오류로 실패한다.
+    void SetBufferUploadCopyError(ErrorCode error) noexcept {
+        bufferCopyError_ = error;
+    }
 
     // 받아들인 CopyTextureMips 하나다(부른 순서).
     struct MipCopy {
@@ -705,9 +745,58 @@ public:
         failsDrawConstants_ = true;
     }
 
-    // 파이프라인 만들기를 실제 backend가 셰이더를 거부할 때처럼 DependencyFailed로 실패하게 한다.
-    void SetPipelineFailure(bool fails) noexcept {
-        failsPipelines_ = fails;
+    // 파이프라인 만들기를 실패하게 한다. 기본 오류는 실제 backend가 셰이더를 거부할 때의
+    // DependencyFailed다.
+    void SetPipelineFailure(bool fails, ErrorCode error = ErrorCode::DependencyFailed) noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        pipelineError_ = fails ? error : ErrorCode::None;
+    }
+
+    // 파이프라인 만들기의 능력이다(DeviceInfo::pipelineCompile, 기본 Concurrent). 장치를 쓰기 전에
+    // 부른다.
+    void SetPipelineCompileMode(graphics::PipelineCompileMode mode) noexcept {
+        pipelineCompileMode_ = mode;
+    }
+
+    // 문맥을 걸고 만든 파이프라인이 SetPipelineFailure로 실패했을 때 문맥의 error에 적는 문구다.
+    static constexpr StringView RefusedPipelineText = "the recording device refused the pipeline";
+
+    // 다음 파이프라인 만들기 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 드라이버가 만드는
+    // 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 두 이벤트는 그 호출이 끝날 때까지
+    // 산다.
+    void HoldNextPipeline(platform::ManualResetEvent& entered,
+                          platform::ManualResetEvent& open) noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        pipelineEntered_ = &entered;
+        pipelineOpen_ = &open;
+    }
+
+    // HoldNextPipeline으로 멈춘 호출의 스레드 우선순위다. 멈출 때, 다시 갈 때, 드라이버에서
+    // 돌아온 뒤(end 다음)의 차례다. 그 호출이 끝난 뒤에 읽는다.
+    struct HeldPriorities {
+        platform::ThreadPriority entered = platform::ThreadPriority::Highest;
+        platform::ThreadPriority released = platform::ThreadPriority::Highest;
+        platform::ThreadPriority returned = platform::ThreadPriority::Highest;
+    };
+
+    HeldPriorities LastHeldPriorities() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
+        return heldPriorities_;
+    }
+
+    // CreateShader가 실제 backend처럼 InvalidArgument로 거절하게 한다. 문맥이 걸려 있으면
+    // RefusedShaderText를 적는다.
+    void SetShaderFailure(bool fails) noexcept {
+        platform::LockGuard lock(shaderGate_);
+        failsShaders_ = fails;
+    }
+
+    static constexpr StringView RefusedShaderText = "the recording device refused the shader";
+
+    // 장치 셰이더를 놓을 때마다 잠금 밖에서 부른다(null이면 끈다). 집합을 회수하는 도중을 본다.
+    void SetShaderRetireHook(void (*hook)(void* context) noexcept, void* context) noexcept {
+        shaderRetireHook_ = hook;
+        shaderRetireContext_ = context;
     }
 
     // CreateShader를 arrivals번째 호출이 들어올 때까지 붙잡는다(명시 gate — 경쟁하는 생성이 모두
@@ -818,17 +907,20 @@ public:
 
     // CreatePipeline 호출 수(실패 포함)다.
     uint64 PipelineCreateCalls() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         return pipelineCreateCalls_;
     }
 
     // 살아 있는(Retire되지 않은) 파이프라인 수다(교체·닫기가 옛 파이프라인을 모두 Retire했는지).
     usize LivePipelines() const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         return pipelines_.Size();
     }
 
     // 그래픽 파이프라인의 첫 색 대상 형식(desc.colorFormats[0])이다. 모르는 handle(Retire된 것,
     // compute 포함)은 Unknown이다.
     graphics::PixelFormat PipelineColorFormat(graphics::PipelineHandle pipeline) const noexcept {
+        platform::LockGuard lock(pipelineGate_);
         for (const PipelineFormat& entry : pipelineFormats_) {
             if (entry.pipeline == pipeline) {
                 return entry.format;
@@ -1111,6 +1203,9 @@ private:
     Result<void> CopyPassTarget(graphics::TextureHandle destination) noexcept override;
     // 그리기 하나의 깊이·stencil 상태를 넣는다(DrawDepthStates).
     void NoteDrawDepthState() noexcept;
+    bool HasPipeline(graphics::PipelineHandle pipeline) const noexcept;
+    // 호출을 세고, 걸어 둔 멈춤과 실패를 따른다.
+    Result<void> EnterPipelineCreation(graphics::PipelineCompileContext* compile) noexcept;
     // pass 시작 하나의 깊이 attachment를 넣고 지금 pass 상태를 바꾼다(PassDepthTargets).
     void NotePassDepthTarget(const PassDepthTarget& target) noexcept;
     Result<uint64> WriteTimestamp() noexcept override;
@@ -1128,6 +1223,8 @@ private:
     void CheckPendingOverlap(Span<const graphics::ResourceTransition> transitions) noexcept;
 
     void Record(Op op, uint64 value = 0) noexcept;
+    // 검사를 마친 버퍼를 표에 넣고 생성을 기록한다.
+    Result<graphics::BufferHandle> AddBuffer(const graphics::BufferDesc& desc) noexcept;
     void CheckDeclared(graphics::ResourceAccess tracked,
                        graphics::ResourceAccess declared) noexcept;
     void Defer(graphics::CountedDeviceMemory counted = {}) noexcept;
@@ -1152,12 +1249,21 @@ private:
     platform::ManualResetEvent* createTextureEntered_ = nullptr;
     platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
+    ErrorCode bufferCopyError_ = ErrorCode::None;
+    uint32 zeroedBuffers_ = 0;
     ErrorCode stagingUploadError_ = ErrorCode::None;
     ErrorCode copyTextureMipsError_ = ErrorCode::None;
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
     uint32 drawConstantSuccesses_ = 0;
     bool failsDrawConstants_ = false;
-    bool failsPipelines_ = false;
+    // 파이프라인 만들기는 실제 장치처럼 어느 스레드에서나 부를 수 있다. 아래 셋과 pipelines_,
+    // pipelineFormats_, pipelineCreateCalls_를 이 잠금이 지킨다.
+    mutable platform::Mutex pipelineGate_;
+    ErrorCode pipelineError_ = ErrorCode::None;
+    graphics::PipelineCompileMode pipelineCompileMode_ = graphics::PipelineCompileMode::Concurrent;
+    platform::ManualResetEvent* pipelineEntered_ = nullptr;
+    platform::ManualResetEvent* pipelineOpen_ = nullptr;
+    HeldPriorities heldPriorities_;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
@@ -1181,8 +1287,8 @@ private:
     Array<PlacedState> placedBuffers_;
     graphics::DeviceOwnership ownership_;
     SlotArray<graphics::ResourceAccess> buffers_;
-    // 버퍼 slot 번호마다 BufferDesc::stride다(구조화 view의 GetBufferViewInfo).
-    Array<uint32> bufferStrides_;
+    // 버퍼 slot 번호마다의 설정이다(구조화 view의 GetBufferViewInfo, 복사 규칙 검사).
+    Array<graphics::BufferDesc> bufferDescs_;
     // 버퍼 slot 번호마다 센 메모리다.
     Array<graphics::CountedDeviceMemory> bufferMemory_;
     Allocator& allocator_;
@@ -1191,6 +1297,7 @@ private:
     Array<StructureBuild> structureBuilds_;
     Array<TextureRegionCopy> textureRegionCopies_;
     Array<BufferUpdateCall> bufferUpdates_;
+    Array<BufferUploadCopy> bufferUploadCopies_;
     // 열린 분리 전이 짝과 그 전이다.
     graphics::SplitTransitionTracker splits_;
     struct PendingTransition {
@@ -1266,12 +1373,16 @@ private:
     SlotArray<uint8> shaders_;
     platform::ManualResetEvent shaderRelease_{true};
     uint32 shaderHold_ = 0;
+    bool failsShaders_ = false;
+    void (*shaderRetireHook_)(void* context) noexcept = nullptr;
+    void* shaderRetireContext_ = nullptr;
     uint32 shaderArrivals_ = 0;
     uint64 createdShaders_ = 0;
     uint64 retiredShaders_ = 0;
     graphics::ShaderHandle lastVertexShader_;
     graphics::ShaderHandle lastComputeShader_;
     SlotArray<BufferViewState> bufferViews_;
+    Array<graphics::BufferViewDesc> bufferViewLog_;
     SlotArray<ConstantState> constantBuffers_;
     uint64 pipelineCreateCalls_ = 0;
     Array<Retired> retired_;
@@ -1300,6 +1411,8 @@ private:
     bool timestampsSupported_ = true;
     Call calls_[MaxCalls];
     usize callCount_ = 0;
+    // 다른 스레드의 파이프라인 만들기도 calls_에 적는다.
+    platform::Mutex callGate_;
     bool recordsCalls_ = true;
     bool acceptsBufferCommands_ = false;
     graphics::ClockCalibration fixedCalibration_;

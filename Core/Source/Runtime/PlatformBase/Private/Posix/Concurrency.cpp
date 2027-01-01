@@ -171,11 +171,21 @@ void ApplyCurrentThreadOptions(const ThreadState& state) noexcept {
     }
 
     if (state.priority != ThreadPriority::Normal) {
-        PosixSetCurrentThreadPriority(state.priority);
+        static_cast<void>(PosixSetThreadPriority(pthread_self(), PosixThreadId(), state.priority));
     }
 }
 
+bool SetNativeThreadPriority(ThreadState& state, ThreadPriority priority) noexcept {
+    return PosixSetThreadPriority(*reinterpret_cast<pthread_t*>(state.native),
+                                  state.systemId.Load<MemoryOrder::Acquire>(), priority);
+}
+
 } // namespace detail
+
+bool TrySetCurrentThreadPriority(ThreadPriority priority) noexcept {
+    return static_cast<uint32>(priority) <= static_cast<uint32>(ThreadPriority::Highest) &&
+           detail::PosixSetThreadPriority(pthread_self(), detail::PosixThreadId(), priority);
+}
 
 bool TryGetCurrentThreadPriority(ThreadPriority& priority) noexcept {
     return detail::PosixGetCurrentThreadPriority(priority);

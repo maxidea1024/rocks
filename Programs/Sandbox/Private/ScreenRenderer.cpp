@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/DisplayOutput.h>
@@ -391,21 +392,12 @@ void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
 }
 
 bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexcept {
-    // 감시 재컴파일의 셰이더 교체(ShaderSystem 16.3절 SSD76): 프레임 경계에서 새 집합으로 바꾸면
-    // 옛 집합의 파이프라인은 캐시에서 회수되었으므로 요청(집합·항목)을 다시 만든다.
-    const bool swapped = resources_.ApplyShaderUpdates(cache_.Get());
-    // 엔진 집합이 바뀌었으면 장면 renderer도 새 집합으로 옮긴다(Renderer 23.10절 RS0b6 — 실패는
-    // RendererGpu가 Error로 남기고 지금 집합을 유지한다).
-    if (swapped && scenes_.IsOpen()) {
-        if (render::ShaderSet* engine = resources_.Shaders()) {
-            (void)scenes_.SetEngineShaders(*cache_, *engine);
-        }
-    }
-
-    // Project 집합 교체(MaterialSystem 11.6절 MDS-3 세부)도 따른다(같은 집합이면 아무 일도 하지
-    // 않는다 — 실패는 RendererLaneScenes가 Error로 남기고 지금 집합으로 그린다).
-    if (scenes_.IsOpen()) {
-        (void)scenes_.SetProjectShaders(*cache_, resources_.ProjectShaders());
+    // 감시 재컴파일의 셰이더 교체(ShaderSystem 16.3절 SSD76)다. 장면 렌더러가 열려 있으면 옛
+    // 파이프라인은 장면 렌더러가 새 집합을 연 뒤에 회수하므로 여기서는 캐시를 넘기지 않는다.
+    const bool follows = scenes_.IsOpen();
+    const bool swapped = resources_.ApplyShaderUpdates(follows ? nullptr : cache_.Get());
+    if (follows) {
+        scenes_.FollowShaders(*cache_, resources_.Shaders(), resources_.ProjectShaders());
     }
 
     if (!swapped) {
@@ -1057,6 +1049,9 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
+    render::PipelineCreationLog& pipelineLog = renderer.resources_.PipelineLog();
+    render::PipelineCreationFrame pipelineFrame(&pipelineLog, context.FrameNumber());
+    pipelineLog.ApplySettings(packet.system.pipelineCreation);
     const graphics::SwapChainHandle swapChain = renderer.ui_.WindowSwapChain(packet.window);
     if (swapChain.IsNull() || !renderer.resources_.IsReady() || packet.width == 0 ||
         packet.height == 0) {

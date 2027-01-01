@@ -283,13 +283,22 @@ Result<BufferHandle> VulkanDevice::CreateBuffer(const BufferDesc& desc,
     return CreateBufferIn(desc, initial, nullptr);
 }
 
+Result<BufferHandle> VulkanDevice::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreateBufferIn(desc, {}, nullptr, true);
+}
+
 Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                                  const Placement* placement) noexcept {
+                                                  const Placement* placement,
+                                                  bool zeroed) noexcept {
     // placed 버퍼는 초기 데이터가 없다(내용은 획득 뒤 쓴다). 가속 구조 저장소의 내용은 빌드만 쓴다.
     const bool structure = HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure);
     const bool uploads = placement == nullptr && !structure;
     auto valid = ValidateBufferDesc(desc);
-    if (!valid || initial.Size() != (uploads ? desc.size : 0u)) {
+    if (!valid || initial.Size() != (uploads && !zeroed ? desc.size : 0u)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -363,7 +372,8 @@ Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<c
         return Result<BufferHandle>::Success(BufferHandle{added.Value()});
     }
 
-    auto copied = RecordBufferUpload(buffer, 0, initial);
+    auto copied =
+        zeroed ? RecordBufferZero(buffer, desc.size) : RecordBufferUpload(buffer, 0, initial);
     if (!copied) {
         // 업로드 기록이 이미 이 버퍼를 참조했을 수 있으므로 회수 경로로 놓는다.
         BufferRecord* stored = buffers_.Find(added.Value());

@@ -490,9 +490,9 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
                 if (!material->recordFailureReported) {
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} decal draw could not be "
-                               "recorded{Link}; the decal is skipped",
+                               "recorded (pipeline: {Reason}); the decal is skipped",
                                decal.material.slot.index, decal.material.slot.generation,
-                               cache.LastLinkFailure());
+                               cache.LastFailure().View());
                     material->recordFailureReported = true;
                 }
 

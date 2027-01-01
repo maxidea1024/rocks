@@ -139,9 +139,9 @@ private:
 };
 
 // UTF-8 인자를 UTF-16으로 바꿔 storage에 잇달아 두고 시작 주소를 pointers에 둔다.
-bool ConvertArguments(Span<const StringView> arguments, StringView sourceName,
-                      Array<wchar_t>& storage, Array<const wchar_t*>& pointers) noexcept {
-    usize units = sourceName.ByteCount() + 1;
+bool ConvertArguments(Span<const StringView> arguments, Array<wchar_t>& storage,
+                      Array<const wchar_t*>& pointers) noexcept {
+    usize units = 0;
     for (const StringView argument : arguments) {
         units += argument.ByteCount() + 1;
     }
@@ -169,8 +169,7 @@ bool ConvertArguments(Span<const StringView> arguments, StringView sourceName,
         }
     }
 
-    // IDxcCompiler3는 위치 인자를 주 파일 이름으로 쓴다.
-    return sourceName.IsEmpty() || convert(sourceName);
+    return true;
 }
 
 } // namespace dxc_compile_detail
@@ -207,7 +206,7 @@ ShaderToolLoadStatus CompileWithDxc(const DxcFunctions& functions, const DxcComp
 
     Array<wchar_t> storage(result.object.GetAllocator());
     Array<const wchar_t*> arguments(result.object.GetAllocator());
-    if (!ConvertArguments(request.arguments, request.sourceName, storage, arguments)) {
+    if (!ConvertArguments(request.arguments, storage, arguments)) {
         status.code = ShaderToolLoadCode::InvalidArgument;
         return status;
     }

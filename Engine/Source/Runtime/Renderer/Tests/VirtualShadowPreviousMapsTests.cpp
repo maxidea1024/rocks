@@ -1,3 +1,5 @@
+#include "VirtualShadowTestSettings.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
@@ -113,7 +115,7 @@ TEST(VirtualShadowPreviousMaps_FollowTheViewAndTheLight) {
     maps.Reset();
     REQUIRE(Frame(maps, left));
     CHECK(maps.Previous(0).IsNone());
-    maps.Begin(VirtualShadowSettings{});
+    maps.Begin(PlainVirtualShadowSettings());
     REQUIRE(Frame(maps, left));
     CHECK(maps.Previous(0).IsNone());
     REQUIRE(Frame(maps, left));
@@ -207,7 +209,7 @@ TEST(VirtualShadowPreviousMaps_ChangedMapsDoNotSurvive) {
     CHECK(!maps.Previous(0).IsNone() && !maps.Previous(0).survivesFirstRun);
 
     // 거친 단계를 없애면 남지 않고, 또렷한 단계만 없애면 남는다.
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     REQUIRE(Frame(maps, screen, settings));
     REQUIRE(Frame(maps, screen, settings));
     settings.firstClipmapLevel += 2;

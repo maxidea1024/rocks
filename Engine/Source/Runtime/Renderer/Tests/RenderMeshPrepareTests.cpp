@@ -1,5 +1,5 @@
 #include "RaySceneTestBench.h"
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 #include <Base/InitializerList.h>
 #include <RenderBase/RenderLane.h>
@@ -149,7 +149,7 @@ TEST(RenderMeshPrepare_UnusableGeometryIsDone) {
 TEST(RenderMeshPrepare_FullTriangleTableIsDone) {
     PrepareBench bench;
     REQUIRE(bench.ready);
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     // 남은 자리를 메시 하나로 채운다.
     const uint32 used = bench.geometries.Slot(0).triangleCount;
@@ -368,7 +368,7 @@ TEST(RenderMeshPrepare_DeformedSurfacesWaitForTablesOnly) {
 TEST(RenderMeshPrepare_StopsWaitingAfterTheLimit) {
     PrepareBench bench;
     REQUIRE(bench.ready);
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     for (uint32 round = 0; round < 2; ++round) {
         const Prepare prepare = bench.Send(SplitMesh, OpaqueSections);
@@ -555,7 +555,7 @@ TEST(RenderMeshPrepare_InvalidRequestsFail) {
     REQUIRE(bench.Add(particles));
     const Prepare first = bench.Send(SplitMesh, OpaqueSections);
     REQUIRE(first);
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     struct Case {
         RenderMeshId mesh;

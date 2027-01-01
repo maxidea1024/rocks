@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
+#include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibrary.h>
@@ -42,6 +43,7 @@
 // 집합은 lease가 모두 풀린 뒤 파괴한다(파괴 때 남은 lease는 Fatal 대신 assert로 잡는다).
 namespace rocks::render {
 
+class PipelineCreationLog;
 class ShaderSet;
 
 // 집합의 상태다.
@@ -96,6 +98,9 @@ struct ShaderSetDesc {
     // 기대하는 셰이더 형식 id(예: "D3D12_SM6")다. 라이브러리 형식 id와 같아야 하고 그 형식의
     // backend 코드 종류가 장치 코드 종류와 같아야 한다.
     StringView formatId;
+    // 이 집합의 셰이더로 파이프라인을 만든 시간을 적는 기록이다(Docs/Design/PipelinePrewarm 4.1절).
+    // null이면 재지 않는다. 집합보다 오래 산다.
+    PipelineCreationLog* pipelineLog = nullptr;
 };
 
 // 공급자에게 넘기는 요청이다. 포인터는 CompleteProvision까지 유효하다.
@@ -224,7 +229,7 @@ public:
     // WaitingForProvider가 끝날 때까지 기다린다(스레드 안전). 결과 상태를 돌려준다.
     ShaderSetState WaitUntilSettled() noexcept;
 
-    // 스레드 안전 조회다.
+    // 스레드 안전 조회다. State는 잠금을 잡지 않으므로 그리기마다 불러도 된다.
     ShaderSetState State() const noexcept;
     ShaderSetProblem Problem() const noexcept;
     // 실패의 영어 설명(타입 이름·퍼뮤테이션 등)이다. 다음 열기까지 유효하다.
@@ -233,6 +238,11 @@ public:
     // 집합 epoch다(프로세스 안 고유, 셰이더 교체마다 새 집합 — 9.8절). 파이프라인 캐시 키에 든다.
     uint64 Epoch() const noexcept {
         return epoch_;
+    }
+
+    // 파이프라인 만들기 기록이다(ShaderSetDesc::pipelineLog). 보통 PipelineCreationTimer가 읽는다.
+    PipelineCreationLog* PipelineLog() const noexcept {
+        return desc_.pipelineLog;
     }
 
     // --- Ready 상태에서만 의미가 있다(아니면 비었거나 NotReady) ---
@@ -279,7 +289,11 @@ public:
     // 지킨다, RenderBase 5.4절 GX11). 실패: Ready 아님 NotReady, Retire됨 Destroyed, 번호 밖
     // InvalidArgument, 항목의 런타임 확인 기능이 장치에 없음 Unsupported(만들지 않는다 — 9.2절),
     // 장치 생성 실패는 그 오류.
-    Result<graphics::ShaderHandle> DeviceShader(uint32 entry) noexcept;
+    //
+    // compile을 걸면 장치가 거절한 까닭을 Device::LastError 대신 거기에 적는다. 장치를 소유하지
+    // 않은 스레드는 걸어야 한다.
+    Result<graphics::ShaderHandle>
+    DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile = nullptr) noexcept;
 
     // 게시한 장치 셰이더 수(시험·통계)다.
     uint32 PublishedShaders() const noexcept;
@@ -308,6 +322,7 @@ private:
     Result<void> Validate() noexcept;
     Result<void> FailWith(ShaderSetProblem problem, const char* detail) noexcept;
     void Settle() noexcept;
+    void SetState(ShaderSetState state) noexcept;
     bool RuntimeFeaturesSupported(uint32 features) const noexcept;
 
     Allocator& allocator_;
@@ -315,7 +330,9 @@ private:
     uint64 epoch_ = 0;
     mutable platform::Mutex gate_;
     platform::ManualResetEvent settled_{true};
-    ShaderSetState state_ = ShaderSetState::Closed;
+    // ShaderSetState다. 쓸 때는 gate_를 잡는다. 파이프라인 캐시가 그리기마다 읽으므로 읽을 때는
+    // 잡지 않는다.
+    platform::Atomic<uint32> state_{static_cast<uint32>(ShaderSetState::Closed)};
     ShaderSetProblem problem_ = ShaderSetProblem::None;
     char detail_[256] = {};
     Array<uint8> bytes_;
