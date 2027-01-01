@@ -37,6 +37,8 @@ using world_fixture::SaveActor;
 inline constexpr int64 FirstCellX = 0;
 inline constexpr int64 BareCellX = 2;
 inline constexpr int64 SecondCellX = 5;
+// CellSceneOptions::mapSide의 셀들이 시작하는 칸이다(x와 y 모두).
+inline constexpr int64 MapCellStart = 100;
 inline constexpr Vec3d FirstPlace{100.0, 100.0, 0.0};
 inline constexpr Vec3d BarePlace{2100.0, 100.0, 0.0};
 inline constexpr Vec3d SecondPlace{5100.0, 100.0, 0.0};
@@ -137,6 +139,8 @@ struct CellSceneOptions {
     const level_lighting_test::LitLevelOptions* lighting = nullptr;
     // 있으면 구운 레벨의 볼륨을 이것으로 바꾼다(lighting과 함께만 쓴다).
     const level_volume_test::VolumeSource* volume = nullptr;
+    // 0이 아니면 Actor 하나짜리 셀을 이만큼의 제곱 수로 더 둔다(MapCellStart 칸부터).
+    uint32 mapSide = 0;
     // 0이 아니면 매니페스트에서 뺄 텍스처다.
     uint64 missingTexture = 0;
 };
@@ -195,6 +199,16 @@ struct CellLoadScene {
 
         if (options.twoAssets && !assign(PointActor<SaveActor>(source, SecondPlace), NightId)) {
             return false;
+        }
+
+        for (uint32 index = 0; index < options.mapSide * options.mapSide; ++index) {
+            const int64 x = MapCellStart + index % options.mapSide;
+            const int64 y = MapCellStart + index / options.mapSide;
+            const Vec3d place(static_cast<double>(x * CellSize) + FirstPlace.x,
+                              static_cast<double>(y * CellSize) + FirstPlace.y, 0.0);
+            if (PointActor<SaveActor>(source, place).IsNull()) {
+                return false;
+            }
         }
 
         if (options.payload && !AddPayload(source, bare, CellPayload)) {
