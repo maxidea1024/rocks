@@ -64,6 +64,7 @@
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Shared/VolumetricCloudNoiseDefinitions.h"
 
 #include "/Engine/Private/Fog/VolumetricCloudMaterialSupply.rsh"
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
@@ -495,10 +496,14 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
         float closestWeightedT = 0.0;
         float closestWeights = 0.0;
         // 첫 표본 위치다(UE :796–805 — 주 view는 frame mod 8의 파란 잡음). UE는 장면 픽셀 좌표로 읽지만, 1/4
-        // 추적에서는 표를 네 칸씩 건너뛰어 이웃 텍셀의 값이 뭉친다. 추적 텍셀 좌표로 읽는다(44.5g절 VC8c 15).
+        // 추적에서는 표를 네 칸씩 건너뛰어 이웃 텍셀의 값이 뭉친다. 추적 텍셀 좌표로 읽는다(44.5g절 VC8c 15). 표는
+        // 그대로 두고 값을 프레임마다 옮긴다: 재구성이 한 자리를 네 프레임마다 추적하므로 mod 8이면 자리마다 두 값만
+        // 만나 점이 남는다(18).
         const uint2 noisePixel = uint2(svPosition.xy);
-        const float jitter = cloudTraceDepthMap.w != 0u ? BlueNoiseScalar(systemTextures_blueNoise, noisePixel, frameIndexMod8)
-                                                        : VolumetricCloudFixedJitter;
+        const float noiseShift = float((stateFrameIndex * VOLUMETRIC_CLOUD_TRACE_NOISE_STEP) >> 16u) * (1.0 / 65536.0);
+        const float jitter = cloudTraceDepthMap.w != 0u
+                                 ? frac(BlueNoiseScalar(systemTextures_blueNoise, noisePixel, 0u) + noiseShift)
+                                 : VolumetricCloudFixedJitter;
         float t = tMin + jitter * stepCm;
         // 보수 밀도 0 건너뛰기 수(UE StepSizeOnZeroConservativeDensity)와 첫 표본 번호다.
         uint skipSamples = cloudControl.w;
