@@ -41,6 +41,8 @@ jobs:
       # Reflection metadata runs both front ends and compares their outputs byte for byte; the clang front end keeps its checks until they move to
       # generated checks (Docs/Design/ReflectionHeaderParser.ko.md HP5b, HPD15). Local builds use the header front end by default.
       ROCKS_META_FRONTEND: shadow
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh
@@ -233,6 +235,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RequireVerifiedToolchain: 'on'
+      # CI always compiles: results are never restored from a shared store (Docs/Design/BuildReuse section 3.5).
+      ROCKS_COMPILE_STORE: 'off'
     defaults:
       run:
         shell: pwsh

@@ -28,9 +28,9 @@
 | MI3 | 의존 DAG 병렬(2.9절) | `MetadataRunner.cs` |
 | MI4 | MI0 결과에 따라 MetaCompiler 고정 비용 | `Rocks.MetaCompiler/CompilerDriver.cs` |
 | SCS2(구현) | 경로 독립 object(3.4.1절)와 object·PCH 이름 변경 — 한 병합으로 묶는다 | `ActionGraph.cs`(`TargetCompileArguments`·`ObjectOf`·link), `Pch.cs`, `BuildInfo.cs`, `ProjectFiles/IntelliSenseArguments.cs`, `CompilationDatabase.cs` |
-| SCS3 | 저장소 본체: 배치·1차 key 정규화·항목 형식·blob·게시·조회·증분 정리·hook | `Programs/Rocks.Build/CompileStore/`(`StoreLayout`·`StoreKey`·`StoreEntry`·`StoreBlobs`·`StoreCollect` — 클래스당 파일) |
-| SCS4 | native 연결: 판정 순서, 복원, 빌드 끝 게시 대기 목록, 보고·요약 줄, 설정, CI 작업 흐름의 `ROCKS_COMPILE_STORE=off` | `NativeBuildEngine.cs`, `Executor.cs`, `NativeBuildModels.cs`(보고), `Rocks.Build.Cli/Program.cs`, `.github/workflows/foundation.yml` |
-| SCS5 | 메타 결과 공유(3.7절), 도구 경로 독립 빌드(`PathMap`·`ContinuousIntegrationBuild`) | `MetadataRunner.cs`, `ShaderParameterRunner.cs`, `Programs/Directory.Build.props` |
+| SCS3(구현) | 저장소 본체: 배치·1차 key 정규화·항목 형식·blob·게시·조회·증분 정리·hook | `Programs/Rocks.Build/CompileStore/`(`StoreLayout`·`StoreEntry`·`SharedCompileStore`·`StoreCollector`·`CompileStoreSession` — 클래스당 파일) |
+| SCS4(구현) | native 연결: 판정 순서, 복원, 빌드 끝 게시 대기 목록, 보고·요약 줄, 설정, CI 작업 흐름의 `ROCKS_COMPILE_STORE=off` | `NativeBuildEngine.cs`, `Executor.cs`, `NativeBuildModels.cs`(보고), `Rocks.Build.Cli/Program.cs`, `.github/workflows/foundation.yml` |
+| SCS5(구현) | 메타 결과 공유(3.7절), 도구 경로 독립 빌드(`PathMap`, commit 번호 빼기) | `MetadataResultStore.cs`, `MetadataRunner.cs`, `MetadataSession.cs`, `Programs/Directory.Build.props` |
 | SCS6 | 구성·플랫폼별 결정성 확인(T2)과 경로 독립 목록 확장, 끝 측정(5.3절)과 문서 개정 | `NativeCompileProfile.cs`·시험·문서 |
 
 ### 5.3 측정
@@ -46,3 +46,18 @@
 7. S3: 새 작업 사본(C 뒤 하루치 origin)에서 Commandlet Debug. 1.7절의 34%(지금 include 규칙)·67%(상한)와 비교한다.
 8. S4: S3 작업 사본에서 UIDemo 뒤 Sandbox. 1.7절의 46%와 비교한다.
 9. S5: S3 작업 사본에 Core/Public 헤더 하나를 더하는 commit을 만들고 다시 빌드. SCS1 전에는 거의 전부, 뒤에는 0에 가깝게 실행되어야 한다.
+
+#### 5.3.1 PoseBench 실측(2027-01-02 00:44–00:57, SCS4까지, 메타 공유 전)
+
+i9-12900K, Debug, 작업 4개, `--header-checks off`. 다른 작업이 CPU를 45–65% 쓰고 있었으므로 벽시계는 어림값이다. 두 작업 사본은 같은 commit이다.
+
+| 빌드 | 실행 | 받음 | native 액션 | 전체 |
+|---|---|---|---|---|
+| 첫 작업 사본, 빈 저장소 | 432 | 0 | 259초 | 360초 |
+| 둘째 작업 사본, 빈 출력 | 51 | 381 | 15초 | 91초 |
+| 둘째, 변경 없음 | 0 | 0 | 0초 | 28초 |
+| 둘째, 빈 출력, `verify` | 432 | 0(견줌 381, 다름 0) | 223초 | 269초 |
+
+- 컴파일 381개를 모두 받았다. 실행한 51개는 PCH·archive·link·BuildInfo·ISPC다.
+- 저장소는 335 MiB(항목 381개 3.4 MiB)다. 게시에 4초가 들었다.
+- 둘째 작업 사본에 남은 시간의 가장 큰 몫은 메타 단계 39초였다. SCS5가 줄이려는 부분이다.
