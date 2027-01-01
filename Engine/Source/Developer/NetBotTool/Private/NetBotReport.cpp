@@ -98,6 +98,9 @@ void WriteBots(const NetBotRun& run, Json& json) noexcept {
 
     // 잰 것이 없으면 적지 않는다. 0으로 적으면 늦지 않은 것으로 읽힌다.
     if (status.steps != 0) {
+        json.Count("turns", status.steps);
+        json.Count("late_turns", status.lateSteps);
+        json.Count("stalled_turns", status.stalledSteps);
         json.Real("late_pct", Percent(status.lateSteps, status.steps));
         json.Real("longest_late_ms", status.longestLateMs);
     }
@@ -180,8 +183,6 @@ Result<void> WriteNetBotReport(const NetBotRun& run, StringBuilderBase& out) noe
     WriteBots(run, json);
     json.Count("playing_at_end", run.StatusBeforeLeaving().playing);
     json.Real("playing_s", static_cast<double>(status.playingNs) * 1e-9);
-    json.Count("turns", status.steps);
-    json.Count("late_turns", status.lateSteps);
     json.End();
     json.Begin("received");
     json.Count("payload_bytes", status.receivedBytes);

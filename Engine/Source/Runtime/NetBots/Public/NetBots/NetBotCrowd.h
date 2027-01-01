@@ -58,6 +58,9 @@ struct NetBotCrowdDesc {
     Array<Array<uint8>> tokens{NetAllocator()};
 };
 
+// 봇의 차례가 이보다 늦었으면 봇을 돌린 기계가 멈췄던 것이다.
+inline constexpr uint64 NetBotStallNs = 100'000'000;
+
 // 봇들을 모두 더한 상태다. 봇은 waiting, joining, playing, left, failed 가운데 하나에만 든다.
 struct ROCKS_NETBOTS_API NetBotCrowdStatus {
     // 접속할 차례를 기다린다.
@@ -105,6 +108,8 @@ struct ROCKS_NETBOTS_API NetBotCrowdStatus {
     // 아니라 봇을 돌린 기계의 것이다.
     uint64 steps = 0;
     uint64 lateSteps = 0;
+    // NetBotStallNs보다 늦은 것이다. lateSteps에도 든다.
+    uint64 stalledSteps = 0;
     double longestLateMs = 0.0;
 
     NetBotCrowdStatus() noexcept;

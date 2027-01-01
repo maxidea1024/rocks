@@ -4,6 +4,7 @@
 #include <NetBotTool/NetSweepPlan.h>
 #include <NetBotTool/NetSweepWindow.h>
 #include <Platform/File.h>
+#include <Platform/PlatformMath.h>
 
 // 측정점 하나를 한 번 재는 것이다(Docs/Design/GameNetworking 7.59절).
 namespace rocks::net {
@@ -56,11 +57,27 @@ protected:
 struct NetSweepBots {
     uint32 playing = 0;
     uint32 errors = 0;
+    // Travel로 서버를 떠난 횟수다.
+    uint64 travels = 0;
     // 닫힌 까닭마다의 수다. 나가라고 해서 나간 것은 들지 않는다.
     uint32 reasons[NetCloseReasonCount] = {};
-    // 가장 많이 늦은 것이다.
-    double latePercent = 0.0;
+    // 뜬 때부터 봇이 받은 차례와, 늦은 것, NetBotStallNs보다 늦은 것이다.
+    uint64 turns = 0;
+    uint64 lateTurns = 0;
+    uint64 stalledTurns = 0;
     double longestLateMs = 0.0;
+};
+
+// 어떤 동안에 재는 것을 방해한 것이다.
+struct NetSweepNoise {
+    uint64 turns = 0;
+    uint64 lateTurns = 0;
+    uint64 stalledTurns = 0;
+    // 서버와 봇이 아닌 프로세스가 쓴 core다. 알 수 없으면 NaN이다. 그때는 판정에 쓰지 않는다.
+    double otherCpuCores = platform::PlatformMath::QuietNaN<double>();
+
+    // 이어진 동안 하나를 더한다. otherCpuCores는 많은 쪽이다.
+    ROCKS_NETBOTTOOL_API void Merge(const NetSweepNoise& other) noexcept;
 };
 
 // 차례대로 뒤의 것이 이긴다.
@@ -81,11 +98,18 @@ struct NetSweepEvidence {
     bool isStopped = false;
     bool hasLostBots = false; // 봇의 프로세스가 죽었다
     bool haveAllJoined = true;
+    // 재는 동안 서버마다의 연결이 청한 수보다 적어졌으면 그 수다.
+    bool hasLostConnections = false;
+    uint32 fewestConnections = 0;
+    // 재는 동안 봇이 Travel로 서버를 떠났다.
+    bool hasTraveled = false;
     NetSweepBots bots;
     // 서버가 그 사유로 닫은 연결의 수다.
     uint32 closes[NetCloseReasonCount] = {};
-    // 알 수 없으면 NaN이다. 그때는 판정에 쓰지 않는다.
-    double otherCpuCores = 0.0;
+    // 값을 잰 동안과, 봇을 띄운 때부터 끝까지의 것이다. 재기 앞에 방해받은 것은 잰 값을 더럽히지
+    // 않지만, 서버가 버티지 못한 것처럼 보이게 한다.
+    NetSweepNoise measured;
+    NetSweepNoise whole;
     double allowedCpuCores = 0.0;
 };
 
@@ -112,7 +136,8 @@ struct NetSweepRunResult {
     NetSweepNumbers numbers{NetAllocator()};
     NetSweepLoad load;
     NetSweepBots bots;
-    double otherCpuCores = 0.0;
+    // 값을 잰 동안의 것이다.
+    NetSweepNoise noise;
     // 서버가 지표에 적은 것이다. 지표가 없었으면 빈 글이다.
     String build{NetAllocator()};
     String configuration{NetAllocator()};

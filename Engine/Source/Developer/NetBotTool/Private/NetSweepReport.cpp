@@ -14,6 +14,12 @@ Span<const NetSweepMetric> MetricsOf(const NetSweepPlan& plan) noexcept {
     return plan.measuresJoin ? NetSweepJoinMetrics() : NetSweepSteadyMetrics();
 }
 
+// 점의 값이 있는지다. 도중에 실패한 점에서 앞의 실행만으로 가운데 값을 내지 않는다.
+bool HasValues(const NetSweepPoint& point) noexcept {
+    return point.usedRuns != 0 &&
+           (point.verdict == NetSweepVerdict::Measured || point.verdict == NetSweepVerdict::Limit);
+}
+
 // 실제 플레이가 아니라 만든 장면의 값인지다.
 bool IsScene(const NetSweepPlan& plan) noexcept {
     return plan.program.View() == SceneProgram;
@@ -147,11 +153,14 @@ void WriteAttempt(const NetSweepPlan& plan, const NetSweepPoint& point,
     json.Text("files", files.View());
     json.Text("verdict", NetSweepVerdictName(result.verdict));
     json.TextIfAny("why", result.why.View());
-    json.Real("other_cpu_cores", result.otherCpuCores);
+    // 값을 잰 동안의 것이다.
+    json.Real("other_cpu_cores", result.noise.otherCpuCores);
+    json.Count("bot_turns", result.noise.turns);
+    json.Count("late_bot_turns", result.noise.lateTurns);
+    json.Count("stalled_bot_turns", result.noise.stalledTurns);
     json.Begin("bots");
     json.Count("playing", result.bots.playing);
     json.Count("errors", result.bots.errors);
-    json.Real("late_pct", result.bots.latePercent);
     json.Real("longest_late_ms", result.bots.longestLateMs);
     json.Begin("reasons");
     for (uint8 code = 0; code < NetCloseReasonCount; ++code) {
@@ -192,7 +201,7 @@ Result<void> WritePoint(const NetSweepPlan& plan, const NetSweepPoint& point, Js
     json.Count("attempts", point.attempts.Size());
     json.Count("used_runs", point.usedRuns);
     json.Count("over_budget_runs", point.overRuns);
-    if (point.usedRuns != 0) {
+    if (HasValues(point)) {
         json.Begin("values");
         const Span<const NetSweepMetric> metrics = MetricsOf(plan);
         for (usize metric = 0; metric < metrics.Size(); ++metric) {
@@ -249,16 +258,23 @@ constexpr Column SteadyColumns[] = {{"cpu_cores", "CPU cores"},
 
 constexpr Column JoinColumns[] = {
     {"join_seconds", "join s"},
+    {"measured_seconds", "measured s"},
     {"joins", "joins"},
     {"tick_p99_ms", "tick p99 ms"},
     {"tick_max_ms", "tick max ms"},
     {"sync_p95_ms_worst_window", "sync p95 ms (worst window)"},
-    {"cpu_ms_per_join", "CPU ms per join (calculated)"},
+    {"cpu_ms_per_join_least", "CPU ms per join, at least (calculated)"},
+    {"cpu_ms_per_join_most", "at most (calculated)"},
     {"sent_bytes_per_join", "sent KiB per join (calculated)", 1.0 / 1024.0},
-    {"dropped_ticks", "dropped ticks"}};
+    {"dropped_ticks", "dropped ticks"},
+    {"workers", "workers"}};
 
 Result<void> AppendCell(const NetSweepPoint& point, const Column& column,
                         Span<const NetSweepMetric> metrics, StringBuilderBase& out) noexcept {
+    if (!HasValues(point)) {
+        return out.TryAppend(" - |");
+    }
+
     usize metric = 0;
     while (metric + 1 < metrics.Size() && metrics[metric].name != column.metric) {
         ++metric;

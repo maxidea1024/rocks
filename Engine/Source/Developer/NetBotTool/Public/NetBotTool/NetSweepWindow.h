@@ -8,6 +8,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetStageClock.h>
 #include <NetTransport/NetProtocol.h>
+#include <Platform/PlatformMath.h>
 
 // 서버가 쓴 지표 파일에서 측정점의 값을 구한다(Docs/Design/GameNetworking 7.56·7.59절).
 namespace rocks::net {
@@ -48,13 +49,13 @@ struct NetSweepWindow {
     // IP와 UDP의 머리를 더한 것이다.
     uint64 sentWireBytes = 0;
     uint64 receivedWireBytes = 0;
-    // 연결마다의 보낸 양(bit/s)의 p95와, 가장 많이 굶은 연결의 객체 수다.
-    double sentBpsP95 = 0.0;
-    double starvedMost = 0.0;
+    // 연결마다의 보낸 양(bit/s)의 p95와, 가장 많이 굶은 연결의 객체 수다. 연결이 없었으면 NaN이다.
+    double sentBpsP95 = platform::PlatformMath::QuietNaN<double>();
+    double starvedMost = platform::PlatformMath::QuietNaN<double>();
 
-    // 접속이다. 없었으면 0이다.
     uint32 joins = 0;
-    double syncMsP95 = 0.0;
+    // 접속이 없었으면 NaN이다.
+    double syncMsP95 = platform::PlatformMath::QuietNaN<double>();
     // 서버가 그 사유로 닫은 연결의 수다.
     uint32 closes[NetCloseReasonCount] = {};
 };
@@ -84,6 +85,11 @@ ROCKS_NETBOTTOOL_API NetSweepPick PickNetSweepWindows(Span<const NetSweepWindow>
                                                       const NetSweepRange& range,
                                                       Span<const NetSweepWindow>& picked) noexcept;
 
+// 접속을 잰 묶음에서 앞과 뒤의 접속이 없는 것을 뺀다. 연결이 생긴 묶음부터, 받아들였거나 처음
+// 상태를 다 보낸 마지막 묶음까지다. 그런 묶음이 없으면 windows 그대로다.
+ROCKS_NETBOTTOOL_API Span<const NetSweepWindow>
+TrimNetSweepJoin(Span<const NetSweepWindow> windows) noexcept;
+
 // 값 하나의 뜻이다.
 struct NetSweepMetric {
     StringView name;
@@ -102,8 +108,10 @@ ROCKS_NETBOTTOOL_API Span<const NetSweepMetric> NetSweepSteadyMetrics() noexcept
 ROCKS_NETBOTTOOL_API Result<void> MeasureNetSweepSteady(NetSweepSpans servers, double otherCpuCores,
                                                         NetSweepNumbers& numbers) noexcept;
 
-// 들어오는 동안의 값이다. after는 모두 들어온 뒤의 묶음이다. 접속 하나의 CPU와 byte는 joining의
-// 것에서 after의 것(같은 길이로 맞춘다)을 빼고 접속의 수로 나눈 것이다.
+// 들어오는 동안의 값이다. joining은 TrimNetSweepJoin으로 다듬은 것이고 after는 모두 들어온 뒤의
+// 묶음이다. 접속 하나의 몫은 joining의 것에서 이미 들어온 연결의 것을 빼고 접속의 수로 나눈 것이다.
+// byte에서는 after의 연결마다의 것을 뺀다. CPU는 연결과 상관없는 몫을 따로 잴 수 없어 둘을 준다.
+// least는 모두가 연결과 상관없다고 보고, most는 모두가 연결의 몫이라고 보고 뺀 것이다.
 ROCKS_NETBOTTOOL_API Span<const NetSweepMetric> NetSweepJoinMetrics() noexcept;
 ROCKS_NETBOTTOOL_API Result<void> MeasureNetSweepJoin(NetSweepSpans joining, NetSweepSpans after,
                                                       double joinSeconds, double otherCpuCores,

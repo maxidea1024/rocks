@@ -84,6 +84,7 @@ void NetBotCrowdStatus::Merge(const NetBotCrowdStatus& other) noexcept {
     skippedLevels += other.skippedLevels;
     steps += other.steps;
     lateSteps += other.lateSteps;
+    stalledSteps += other.stalledSteps;
     longestLateMs = other.longestLateMs > longestLateMs ? other.longestLateMs : longestLateMs;
 }
 
