@@ -11,10 +11,8 @@ namespace rocks::plant {
 
 // 배열을 지녀 allocator로 만들고 TryCopyFrom으로 복사하는 설정이다.
 template <class Settings>
-concept PlantSettingsWithMemory = requires(Settings& to, const Settings& from) {
-    to.TryCopyFrom(from);
-    from.HasDefaultCurves();
-};
+concept PlantSettingsWithMemory =
+    requires(Settings& to, const Settings& from) { to.TryCopyFrom(from); };
 
 template <class Settings>
 Settings MakePlantSettings(Allocator& allocator) noexcept {
@@ -29,7 +27,7 @@ Settings MakePlantSettings(Allocator& allocator) noexcept {
 // 된다. 오류: 할당 실패.
 template <class Settings>
 Result<void> CheckNewPlantSettings(const Settings& settings) noexcept {
-    if constexpr (PlantSettingsWithMemory<Settings>) {
+    if constexpr (requires { settings.HasDefaultCurves(); }) {
         return settings.HasDefaultCurves() ? Result<void>::Success()
                                            : Result<void>::Failure(ErrorCode::OutOfMemory);
     } else {

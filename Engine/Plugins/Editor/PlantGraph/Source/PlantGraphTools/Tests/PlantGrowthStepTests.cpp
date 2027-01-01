@@ -3,6 +3,7 @@
 #include "../Private/Growth/PlantLeafing.h"
 #include "PlantGrowingTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <PlantGraphTools/Edits/PlantSkeletonEdits.h>
 
 namespace rocks::test::plant_growing {

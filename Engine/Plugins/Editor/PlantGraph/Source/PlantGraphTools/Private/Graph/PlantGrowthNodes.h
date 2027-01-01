@@ -36,11 +36,6 @@ private:
         Transform3d placement;
     };
 
-    // mesh를 얻고 triangles에 삼각형의 수를 더한다.
-    static Result<void> Take(const PlantSettingsSource& source,
-                             const SoftObjectRef<StaticMesh>& mesh,
-                             SharedPtr<const PlantSourceMesh>& out, usize& triangles) noexcept;
-
     PlantGrowerNodeSettings settings_;
     SharedPtr<const PlantSourceMesh> leafMesh_;
     Array<Obstacle> obstacles_;

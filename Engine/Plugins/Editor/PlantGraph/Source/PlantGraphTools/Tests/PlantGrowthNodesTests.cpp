@@ -1,13 +1,15 @@
 // Grower와 설정 노드의 시험이다(Docs/Design/Foliage 16.7절, 16.11절 "노드").
-#include "PlantGraphToolsTestEnv.h"
 #include "PlantGrowingTestSupport.h"
+#include "PlantNodeTestSupport.h"
 
-#include <ObjectSerialization/StructRecord.h>
+#include <Base/InitializerList.h>
 #include <PlantGraph/Growth/PlantFoliageSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowerSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
 #include <Task/WorkerScheduler.h>
@@ -27,26 +29,9 @@ struct GrowerBench {
         SetGrower([](PlantGrowerSettings&) noexcept {});
     }
 
-    // 노드의 설정을 적는다. 정하지 않은 것은 기본값이다.
     template <class Settings, class Fill>
     void Set(Guid node, Fill&& fill) noexcept {
-        ObjectRegistry& objects = document.env.objects;
-        const auto save = [&](Settings& settings) noexcept {
-            fill(settings);
-            auto lease =
-                objects.Types().AcquireValueType(GeneratedType<Settings>::Id(), TypeKind::Struct);
-            REQUIRE(lease);
-            document.SetRecord(node,
-                               SaveStructRecord(document.env.allocator, objects,
-                                                objects.OwnerAccess(), lease.Value(), &settings));
-        };
-        if constexpr (requires(Settings& settings) { settings.HasDefaultCurves(); }) {
-            Settings settings(objects.ObjectAllocator());
-            save(settings);
-        } else {
-            Settings settings;
-            save(settings);
-        }
+        SetPlantSettings<Settings>(document, node, fill);
     }
 
     // Grower의 설정을 적는다. 해의 수는 늘 5다.
@@ -96,7 +81,7 @@ struct GrowerBench {
     Guid grower;
 };
 
-// 설정 묶음마다 기본값을 알아볼 값 하나다. 거는 곳이 있는 묶음은 모든 곳의 것이 든다.
+// 설정 묶음마다 기본값을 알아볼 값 하나다. 거는 곳이 있는 묶음은 처음에 켜진 곳의 것이 든다.
 struct LayerProbe {
     PlantPinType type;
     Array<float*> (*values)(PlantGrowerSettings& settings) noexcept;
@@ -109,14 +94,33 @@ Array<float*> ProbeValues(Values&... values) noexcept {
     return all;
 }
 
+// type 노드의 설정이 layer일 때 그것을 to에 덮는다.
+template <class Settings>
+bool PlantSettingsLayerOf(PlantToolsEnv& env, StringView type, const Settings& layer,
+                          PlantGrowerSettings& to) noexcept {
+    PlantTestDocument document(env);
+    const Guid node = document.Add(type);
+    SetPlantSettings<Settings>(document, node,
+                               [&](Settings& settings) noexcept { settings = layer; });
+    const nodegraph::GraphNode& made = document.Main().nodes[0];
+    const PlantNodeType* const found = env.nodes.Catalog().Find(made.type);
+    auto work = found->makeWork(
+        {env.allocator, env.objects, env.objects.OwnerAccess(), made.properties.bytes.View()});
+    Array<PlantGraphProblem> warnings(env.allocator);
+    const CancelToken cancel;
+    PlantNodeCall call{
+        .allocator = env.allocator, .inputs = {}, .cancel = cancel, .warnings = warnings};
+    auto value = work ? work.Value()->Run(call) : Result<PlantValue>::Failure(work.Error());
+    return value && value.Value().Layer().ApplyTo(to).IsOk();
+}
+
 using Grow = PlantGrowerSettings;
 constexpr LayerProbe LayerProbes[] = {
     {PlantPinType::Growth,
      [](Grow& to) noexcept { return ProbeValues(to.growth.segmentLength, to.growth.corymb); }},
     {PlantPinType::Phyllotaxy,
      [](Grow& to) noexcept {
-         return ProbeValues(to.trunkPhyllotaxy.axilAngle, to.branchPhyllotaxy.axilAngle,
-                            to.leafPhyllotaxy.axilAngle);
+         return ProbeValues(to.trunkPhyllotaxy.axilAngle, to.branchPhyllotaxy.axilAngle);
      }},
     {PlantPinType::Bifurcation,
      [](Grow& to) noexcept {
@@ -300,7 +304,6 @@ TEST(PlantGrowerNode_ManySettingsNodesShareAPin) {
     GrowerBench bench(env);
     bench.SetGrower([](PlantGrowerSettings& settings) noexcept {
         settings.isBranchPhyllotaxySame = false;
-        settings.isLeafPhyllotaxySame = false;
         settings.trunkPhyllotaxy.axilAngle = 10.0f;
         settings.branchPhyllotaxy.axilAngle = 70.0f;
     });
@@ -326,6 +329,110 @@ TEST(PlantGrowerNode_ManySettingsNodesShareAPin) {
     const Guid both = bench.AddPhyllotaxy(true, true, 20.0f);
     bench.document.Connect(both, "Out", bench.grower, "Phyllotaxy");
     CHECK(bench.document.FailsWith(bench.grower, PlantGraphProblemKind::SamePlace, bench.grower));
+}
+
+// 걸지 않은 곳은 그대로다. "줄기와 같게"인 가지는 덮인 줄기를 따라간다.
+TEST(PlantGrowerNode_LayersLeaveTheOtherPlacesAlone) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    GrowerBench bench(env);
+    // 안에 적은 것만의 결과와, layer 노드까지 이은 것의 결과를 견준다.
+    const auto isSame = [&](auto&& before, auto&& fillLayer, auto&& expected) noexcept {
+        bench.SetGrower(expected);
+        bench.document.Main().edges.Clear();
+        const PlantSkeleton inside = bench.Grown();
+        bench.SetGrower(before);
+        const Guid layer = bench.document.Add("Plant.Phyllotaxy");
+        bench.Set<PlantPhyllotaxyNodeSettings>(layer, fillLayer);
+        bench.document.Connect(layer, "Out", bench.grower, "Phyllotaxy");
+        return plant_growing::IsSamePlant(inside, bench.Grown());
+    };
+    const auto steep = [](PlantGrowerSettings& settings) noexcept {
+        settings.trunkPhyllotaxy.axilAngle = 80.0f;
+        settings.foliage.density = 6;
+    };
+    const auto place = [](bool isOnTrunk, bool isOnLeaves) noexcept {
+        return [isOnTrunk, isOnLeaves](PlantPhyllotaxyNodeSettings& layer) noexcept {
+            layer.isOnTrunk = isOnTrunk;
+            layer.isOnBranches = false;
+            layer.isOnLeaves = isOnLeaves;
+            layer.settings.axilAngle = 15.0f;
+        };
+    };
+    CHECK(isSame(steep, place(false, false), steep));
+    CHECK(isSame(steep, place(false, true), [&](PlantGrowerSettings& settings) noexcept {
+        steep(settings);
+        settings.isLeafPhyllotaxySame = false;
+        settings.leafPhyllotaxy.axilAngle = 15.0f;
+    }));
+    CHECK(isSame(steep, place(true, false), [&](PlantGrowerSettings& settings) noexcept {
+        steep(settings);
+        settings.trunkPhyllotaxy.axilAngle = 15.0f;
+    }));
+
+    // 가지의 것이 있는 나머지 묶음도 같다.
+    PlantGrowerSettings settings(env.allocator);
+    PlantAuxinNodeSettings auxin;
+    auxin.isOnBranches = false;
+    PlantPhototropismNodeSettings light;
+    light.isOnBranches = false;
+    PlantDirectionalNodeSettings random;
+    random.isOnBranches = false;
+    CHECK(PlantSettingsLayerOf(env, "Plant.Auxin", auxin, settings) &&
+          PlantSettingsLayerOf(env, "Plant.Phototropism", light, settings) &&
+          PlantSettingsLayerOf(env, "Plant.Directional", random, settings));
+    CHECK(settings.isBranchAuxinSame && settings.isBranchPhototropismSame &&
+          settings.isBranchDirectionalSame);
+    auxin.isOnBranches = true;
+    light.isOnBranches = true;
+    random.isOnBranches = true;
+    CHECK(PlantSettingsLayerOf(env, "Plant.Auxin", auxin, settings) &&
+          PlantSettingsLayerOf(env, "Plant.Phototropism", light, settings) &&
+          PlantSettingsLayerOf(env, "Plant.Directional", random, settings));
+    CHECK(!settings.isBranchAuxinSame && !settings.isBranchPhototropismSame &&
+          !settings.isBranchDirectionalSame);
+}
+
+// 선택 입력에 이은 빈 재경유는 잇지 않은 것과 같다. 접힌 노드 안에서도 그렇다.
+TEST(PlantGrowerNode_LooseReroutesAreNotConnections) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    GrowerBench bench(env);
+    PlantTestDocument& document = bench.document;
+    const PlantSkeleton plain = bench.Grown();
+    const Guid loose = document.Add("Graph.Reroute");
+    const Guid next = document.Add("Graph.Reroute");
+    document.Connect(loose, "Out", next, "In");
+    document.Connect(next, "Out", bench.grower, "Growth");
+    document.Connect(loose, "Out", bench.grower, "Phyllotaxy");
+    CHECK(plant_growing::IsSamePlant(plain, bench.Grown()));
+    // 여럿을 받는 핀에서는 나머지가 그대로 걸린다.
+    const Guid trunk = bench.AddPhyllotaxy(true, false, 10.0f);
+    document.Connect(trunk, "Out", bench.grower, "Phyllotaxy");
+    CHECK(!plant_growing::IsSamePlant(plain, bench.Grown()));
+    // 꼭 있어야 하는 입력에서는 여전히 문제다.
+    const Guid scale = document.AddAfter(loose, "Plant.Scale");
+    CHECK(document.FailsWith(scale, PlantGraphProblemKind::MissingInput, scale));
+    // 재경유만의 고리는 선택 입력에서도 문제다.
+    const Guid first = document.Add("Graph.Reroute");
+    const Guid second = document.Add("Graph.Reroute");
+    document.Connect(first, "Out", second, "In");
+    document.Connect(second, "Out", first, "In");
+    const Guid looped = document.AddAfter(first, "Plant.Grower", "Growth");
+    CHECK(document.FailsWith(looped, PlantGraphProblemKind::Cycle, looped));
+
+    const Guid owner = document.Add(nodegraph::CollapsedNodeTypeName);
+    const PlantTestDocument::Inside inside = document.AddInside(owner, "Growth");
+    const Guid grower = document.Add("Plant.Grower", inside.graph);
+    bench.Set<PlantGrowerNodeSettings>(grower, [](PlantGrowerNodeSettings& settings) noexcept {
+        settings.grower.growthCycles = 5;
+    });
+    const Guid passed = document.Add("Graph.Reroute", inside.graph);
+    document.Connect(inside.entry, "Places", passed, "In", inside.graph);
+    document.Connect(passed, "Out", grower, "Growth", inside.graph);
+    document.Connect(grower, "Out", inside.exit, "Plants", inside.graph);
+    bench.grower = owner;
+    CHECK(plant_growing::IsSamePlant(plain, bench.Grown()));
 }
 
 // 접힌 노드의 경계를 여럿이 지난다. 하나만 받는 핀에 여럿이 오면 문제다.
@@ -429,47 +536,6 @@ TEST(PlantGrowerNode_GoesOnAndUsesWorkers) {
 
 namespace {
 
-// 번호마다 네모 한 장을 주는 메시 소스다. 번호가 곧 변의 길이(cm)다.
-class SquareMeshes final : public PlantMeshSource {
-public:
-    Result<SharedPtr<const PlantSourceMesh>>
-    Find(const SoftObjectRef<StaticMesh>& mesh) noexcept override {
-        using Out = Result<SharedPtr<const PlantSourceMesh>>;
-        ++finds;
-        if (failure != ErrorCode::None) {
-            return Out::Failure(failure);
-        }
-
-        const float half = (static_cast<float>(mesh.asset.value.low) + extraSide) * 0.5f;
-        constexpr uint32 Corners[] = {0, 1, 2, 0, 2, 3};
-        Array<Vec3> positions(allocator);
-        Array<uint32> indices(allocator);
-        for (const Vec3& corner : {Vec3(-half, -half, 0.0f), Vec3(half, -half, 0.0f),
-                                   Vec3(half, half, 0.0f), Vec3(-half, half, 0.0f)}) {
-            CHECK(positions.TryPushBack(corner));
-        }
-
-        CHECK(indices.TryReserve(squares * 6));
-        for (usize square = 0; square < squares; ++square) {
-            CHECK(indices.TryAppend(Span<const uint32>(Corners)));
-        }
-
-        auto made = SharedPtr<PlantSourceMesh>::TryMake(allocator, allocator);
-        CHECK(made && made.Value()->Fill(Move(positions), Move(indices)));
-        return Out::Success(SharedPtr<const PlantSourceMesh>(Move(made.Value())));
-    }
-
-    Allocator& allocator = plant_skeleton::TestAllocator();
-    ErrorCode failure = ErrorCode::None;
-    float extraSide = 0.0f;
-    usize squares = 1;
-    uint32 finds = 0;
-};
-
-AssetId SquareOf(uint64 side) noexcept {
-    return AssetId{Guid{0x53515541524553ull, side}};
-}
-
 // 메시를 쓰는 Grower다. 빛이 부족하면 눈이 자라지 않게 해 그늘이 결과에 보인다.
 struct ShadedBench : GrowerBench {
     explicit ShadedBench(PlantToolsEnv& env) : GrowerBench(env) {
@@ -560,8 +626,12 @@ TEST(PlantGrowerNode_TellsWhyAMeshIsMissing) {
     ShadedBench bench(env);
     const Guid grower = bench.grower;
     bench.SetMeshes(0, 2000);
+    bench.SetMeshes(30, 2000);
     bench.meshes.failure = ErrorCode::NotReady;
     CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::MeshLoading, grower));
+    // 하나가 불러오는 중이어도 나머지를 마저 찾는다.
+    CHECK(bench.meshes.finds == 2);
+    bench.SetMeshes(0, 2000);
     bench.meshes.failure = ErrorCode::NotFound;
     CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::BadMesh, grower));
     CHECK(bench.document.problems[0].error == ErrorCode::NotFound);

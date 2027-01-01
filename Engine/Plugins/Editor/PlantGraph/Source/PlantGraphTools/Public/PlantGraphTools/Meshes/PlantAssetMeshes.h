@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/AssetVersionWatch.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
@@ -42,9 +43,8 @@ private:
         // 끝날 때까지 NotReady다.
         ErrorCode failure = ErrorCode::NotReady;
         AssetLease lease;
-        // 끝났을 때의 에셋의 판과, 관리자가 마친 다시 읽기의 수다.
-        uint32 revision = 0;
-        uint64 refreshes = 0;
+        // 요청할 때의 판이다. 불러오는 동안 다시 저장되면 끝난 뒤에 한 번 더 부른다.
+        AssetVersionWatch version;
     };
 
     struct Entry {

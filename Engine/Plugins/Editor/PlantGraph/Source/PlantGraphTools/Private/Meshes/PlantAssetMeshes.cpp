@@ -65,15 +65,11 @@ bool PlantAssetMeshes::NeedsLoad(const Entry& entry) const noexcept {
     }
 
     const Load& load = *entry.load;
-    switch (load.failure) {
-    case ErrorCode::NotReady:
-        return false;
-    case ErrorCode::None:
-        return manager_.AssetRevision(entry.reference.asset) != load.revision;
-    default:
-        // 실패한 에셋은 상주하지 않아 판이 오르지 않는다.
-        return manager_.CompletedRefreshes() != load.refreshes;
-    }
+    // 메모리가 모자랐던 것은 에셋의 잘못이 아니라 바로 다시 해 본다.
+    return load.failure == ErrorCode::OutOfMemory ||
+           (load.failure != ErrorCode::NotReady &&
+            load.version.NeedsRequest(manager_, entry.reference.asset,
+                                      load.failure != ErrorCode::None));
 }
 
 Result<void> PlantAssetMeshes::Start(Entry& entry) noexcept {
@@ -84,11 +80,9 @@ Result<void> PlantAssetMeshes::Start(Entry& entry) noexcept {
 
     const AssetId asset = entry.reference.asset;
     auto ready = AssetReadyCallback::TryCreate(
-        allocator_, [kept = load.Value(), &manager = manager_,
-                     asset](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+        allocator_,
+        [kept = load.Value()](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
             kept->failure = lease ? ErrorCode::None : lease.Error();
-            kept->revision = manager.AssetRevision(asset);
-            kept->refreshes = manager.CompletedRefreshes();
             if (lease) {
                 kept->lease = Move(lease.Value());
             }
@@ -97,6 +91,7 @@ Result<void> PlantAssetMeshes::Start(Entry& entry) noexcept {
         return Result<void>::Failure(ready.Error());
     }
 
+    load.Value()->version.Note(manager_, asset);
     AssetRequest request;
     request.id = asset;
     auto ticket = manager_.RequestAsset(request);

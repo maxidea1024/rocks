@@ -14,8 +14,12 @@ Result<void> PlantObstacleSettings::TryCopyFrom(const PlantObstacleSettings& oth
 }
 
 Result<void> PlantObstacleSettings::Validate(const PlantObstacleSettings& settings) noexcept {
-    return settings.placement.IsValid() ? settings.mesh.Validate()
-                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!settings.placement.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto inside = settings.placement.TryInverseTransformPoint(Vec3d());
+    return inside ? settings.mesh.Validate() : Result<void>::Failure(inside.Error());
 }
 
 Result<void> PlantGrowerNodeSettings::TryCopyFrom(const PlantGrowerNodeSettings& other) noexcept {

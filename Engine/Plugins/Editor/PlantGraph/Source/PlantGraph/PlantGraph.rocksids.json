@@ -199,6 +199,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantColliderSettings::mesh",
+      "id": "c1022fb416e244d9bd0133d2eb99b51f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantColliderSettings::mode",
+      "id": "cb1b71e12e1447fab18e29088c4c9531",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantColliderSettings::placement",
+      "id": "c9b1e0a2dc8b481399fb9327041e7925",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantColliderSettings::smoothness",
+      "id": "5d290e446fd34ed6b038acac427d6e8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantColliderSettings::smoothnessStrength",
+      "id": "e4a01e52208e44e19f349da7037fc3e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantDirectionalNodeSettings::isOnBranches",
       "id": "767a6429756f4de3885b49be2c7cb145",
       "aliases": [],
@@ -780,6 +815,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantInteractionSettings::colliders",
+      "id": "b93426b3a4544613ab1a537abe2c442e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantLightSenescenceSettings::maxYears",
       "id": "7420f3056bb641c88a5182985330aafa",
       "aliases": [],
@@ -1270,6 +1312,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantColliderMode",
+      "id": "e2c160db79724bc387d9295a77fb7733",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantColliderSettings",
+      "id": "5bbf16efc5f04883a9199c8bbe968f69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantDirectionalNodeSettings",
       "id": "3a0994ada10c4d68b4df47e79ea32bf8",
       "aliases": [],
@@ -1335,6 +1391,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantGrowthSettings",
       "id": "8bf99ffdc77345ae95310b816df11408",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantInteractionSettings",
+      "id": "0eb5a33130c342378ac24a27ef5fb7c4",
       "aliases": [],
       "retired": false
     },

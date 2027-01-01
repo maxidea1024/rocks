@@ -1,4 +1,5 @@
 #include "PlantGrowthNodes.h"
+#include "PlantInteractionNode.h"
 #include "PlantNodeWorks.h"
 
 #include <PlantGraph/Growth/PlantAgeSenescenceSettings.generated.h>
@@ -12,6 +13,7 @@
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
@@ -181,6 +183,14 @@ constexpr PlantNodeType PlantNodeRows[] = {
     EditRow<PlantRadiusSettings, &RecomputePlantRadius>(
         "Plant.RecomputeRadius", "Recompute Radius", "thickness point scale taper",
         "Decides the thickness of the branches again."),
+    {.type = "Plant.ObjectInteraction",
+     .displayName = "Object Interaction",
+     .category = EditCategory,
+     .keywords = "collider avoid trim topiary wall obstacle",
+     .tooltip = "Bends plants around meshes, or cuts them where they enter or leave one.",
+     .inputs = SkeletonInput,
+     .settings = &PlantSettingsSchema<PlantInteractionSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantInteractionWork>},
     {.type = "Plant.Grower",
      .displayName = "Grower",
      .category = GrowthCategory,

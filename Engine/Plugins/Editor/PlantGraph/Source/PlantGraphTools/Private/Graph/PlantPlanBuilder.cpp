@@ -84,7 +84,7 @@ Result<void> PlantPlanBuilder::AddEdges(uint32 index, Name pin) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin) noexcept {
+Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin, bool isOptional) noexcept {
     waitingEdges_.Clear();
     passed_.Clear();
     found_.Clear();
@@ -96,7 +96,7 @@ Result<void> PlantPlanBuilder::Follow(uint32 consumer, Name pin) noexcept {
     const bool isConnected = !waitingEdges_.IsEmpty();
     for (usize next = 0; next < waitingEdges_.Size(); ++next) {
         const nodegraph::GraphEdge& edge = settings_.graph.edges[waitingEdges_[next]];
-        if (auto followed = FollowEdge(edge, consumer); !followed) {
+        if (auto followed = FollowEdge(edge, consumer, isOptional); !followed) {
             return followed;
         }
     }
@@ -112,8 +112,8 @@ Result<void> PlantPlanBuilder::Break(PlantGraphProblemKind kind, uint32 index) n
     return Report(kind, index);
 }
 
-Result<void> PlantPlanBuilder::FollowEdge(const nodegraph::GraphEdge& edge,
-                                          uint32 consumer) noexcept {
+Result<void> PlantPlanBuilder::FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer,
+                                          bool isOptional) noexcept {
     const uint32* const index = byId_.Find(edge.fromNode);
     if (index == nullptr) {
         return Break(PlantGraphProblemKind::BadConnection, consumer);
@@ -137,6 +137,11 @@ Result<void> PlantPlanBuilder::FollowEdge(const nodegraph::GraphEdge& edge,
     }
 
     if (state.firstEdge == None) {
+        if (isOptional) {
+            isBroken_ = true;
+            return Result<void>::Success();
+        }
+
         return Break(PlantGraphProblemKind::MissingInput, consumer);
     }
 
@@ -172,7 +177,7 @@ Result<void> PlantPlanBuilder::Open(uint32 index) noexcept {
     nodes_[index].nextInput = nodes_[index].firstInput;
     for (uint32 pin = 0; pin < type.inputs.Size(); ++pin) {
         const Name key = settings_.nodes.Catalog().InputKey(nodes_[index].node->type, pin);
-        if (auto followed = Follow(index, key); !followed) {
+        if (auto followed = Follow(index, key, type.inputs[pin].isOptional); !followed) {
             return followed;
         }
 
@@ -321,7 +326,7 @@ Result<void> PlantPlanBuilder::Run(Span<const Guid> targets, Array<PlantGraphPla
                 continue;
             }
 
-            if (auto followed = Follow(index, Name()); !followed) {
+            if (auto followed = Follow(index, Name(), false); !followed) {
                 return followed;
             }
 

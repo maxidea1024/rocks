@@ -175,6 +175,31 @@ TEST(PlantAssetMeshes_LoadsAndFollowsTheAsset) {
     CHECK(scene.cooked.Settle());
 }
 
+// 불러오는 동안 다시 저장해도 옛 내용으로 굳지 않는다.
+TEST(PlantAssetMeshes_NoticesASaveWhileLoading) {
+    RockScene changed(0x504c4d45534bull, 80.0f);
+    RockScene scene(0x504c4d45534cull, 30.0f);
+    REQUIRE(changed.isReady && scene.isReady);
+    {
+        PlantAssetMeshes meshes(scene.env.allocator, *scene.cooked.manager);
+        const SoftObjectRef<StaticMesh> rock = scene.Reference(RockMesh);
+        CHECK(!meshes.Find(rock) && meshes.IsLoading());
+        REQUIRE(scene.cooked.Save(changed.cooked, RockMesh));
+        auto found = meshes.Find(rock);
+        for (uint32 round = 0; round < 4 && !found && found.Error() == ErrorCode::NotReady;
+             ++round) {
+            REQUIRE(scene.cooked.Settle());
+            found = meshes.Find(rock);
+        }
+
+        REQUIRE(found && found.Value()->Open());
+        CHECK(found.Value()->Open().Value()->Max().z == 80.0f);
+        CHECK(!meshes.IsLoading());
+    }
+
+    CHECK(scene.cooked.Settle());
+}
+
 // 읽을 수 없는 메시는 그 까닭을 돌려주고, 기다리는 것으로 세지 않는다.
 TEST(PlantAssetMeshes_TellsWhyAMeshCannotBeRead) {
     RockScene scene(0x504c4d45534aull, 30.0f);

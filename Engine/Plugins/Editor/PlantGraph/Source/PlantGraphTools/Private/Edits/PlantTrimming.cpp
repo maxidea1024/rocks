@@ -1,5 +1,6 @@
 // Carve, Remove Branches, Simplify 노드의 계산이다(Docs/Design/Foliage 15.4절 — UE PVCarve,
 // PVRemoveBranches, PVSimplifyPlantSkeleton).
+#include "PlantCutting.h"
 #include "PlantMeasures.h"
 
 #include <Base/InitializerList.h>
@@ -14,25 +15,8 @@ namespace rocks::plant {
 
 namespace {
 
-// 자른 자리로 옮긴 점은 앞 점에서 적어도 마디의 이만큼 떨어진다(UE와 같다).
-constexpr float LeastCutFraction = 0.1f;
 // 자를 값의 비교에 두는 여유다(UE와 같다).
 constexpr float CarveTolerance = 0.0001f;
-
-// 뺄 점과 가지의 표시다.
-struct PlantRemovalMarks {
-    explicit PlantRemovalMarks(Allocator& allocator) noexcept
-        : points(allocator), branches(allocator) {
-    }
-
-    Result<void> Begin(const PlantSkeleton& skeleton) noexcept {
-        auto sized = points.TryResize(skeleton.points.Size());
-        return sized ? branches.TryResize(skeleton.branches.Size()) : Move(sized);
-    }
-
-    Array<bool> points;
-    Array<bool> branches;
-};
 
 float CarveValue(const PlantPoint& point, PlantCarveBasis basis) noexcept {
     switch (basis) {
@@ -47,16 +31,6 @@ float CarveValue(const PlantPoint& point, PlantCarveBasis basis) noexcept {
     }
 
     return point.lengthFromRoot;
-}
-
-// 두 점 사이의 점이다. 번호와 성장 자료는 to의 것이다.
-PlantPoint PointBetween(const PlantPoint& from, const PlantPoint& to, float fraction) noexcept {
-    PlantPoint made = to;
-    made.position = Lerp(from.position, to.position, fraction);
-    made.radius = math::Lerp(from.radius, to.radius, fraction);
-    made.lengthFromRoot = math::Lerp(from.lengthFromRoot, to.lengthFromRoot, fraction);
-    made.lengthFromSeed = math::Lerp(from.lengthFromSeed, to.lengthFromSeed, fraction);
-    return made;
 }
 
 // 끝부터 자르기다. source는 자르기 전이고 skeleton을 고친다.
@@ -108,37 +82,9 @@ private:
             return;
         }
 
-        // cutAt의 점은 자른 자리로 옮겨 남긴다. 거기부터 붙어 있던 가지는 뺀다.
-        for (const uint32 child : tree_.Children(index)) {
-            if (tree_.AttachIndex(child) >= cutAt) {
-                marks_.branches[child] = true;
-            }
-        }
-
-        for (usize at = cutAt + 1; at < points.Size(); ++at) {
-            marks_.points[points[at]] = true;
-        }
-
-        const uint32 before = points[cutAt - 1];
-        const uint32 last = points[cutAt];
-        const Interval<float> step(Fraction(before), Fraction(last));
-        const float fraction = math::Clamp(FractionWithin(step, cut_), LeastCutFraction, 1.0f);
-        skeleton_.points[last] =
-            PointBetween(source_.points[before], source_.points[last], fraction);
-        ShrinkRadius(points, cutAt, branch.IsTrunk(),
-                     (static_cast<float>(cutAt) + fraction) / static_cast<float>(points.Size()));
-    }
-
-    // 남은 점의 굵기를 남은 점 수의 비율로 줄인다.
-    void ShrinkRadius(Span<const uint32> points, usize last, bool isTrunk, float ratio) noexcept {
-        const float base = source_.points[points[0]].radius;
-        const float tip = source_.points[points[last]].radius;
-        const float newTip = skeleton_.points[points[last]].radius * ratio;
-        for (usize at = isTrunk ? 0 : 1; at <= last; ++at) {
-            const float fraction =
-                FractionWithin(Interval<float>(tip, base), source_.points[points[at]].radius);
-            skeleton_.points[points[at]].radius = math::Lerp(newTip, base * ratio, fraction);
-        }
+        const Interval<float> step(Fraction(points[cutAt - 1]), Fraction(points[cutAt]));
+        const float fraction = math::Clamp(FractionWithin(step, cut_), LeastPlantCutFraction, 1.0f);
+        CutPlantBranch(source_, tree_, {index, cutAt, fraction}, skeleton_, marks_);
     }
 
     const PlantSkeletonTree& tree_;
@@ -187,10 +133,10 @@ BottomCut CarveTrunk(const PlantSkeletonTree& tree, uint32 trunk, float carve,
     const PlantPoint& above = skeleton.points[points[next]];
     PlantPoint& kept = skeleton.points[points[base]];
     const Interval<float> step(kept.lengthFromRoot, above.lengthFromRoot);
-    const float fraction = math::Clamp(FractionWithin(step, cut), LeastCutFraction, 1.0f);
+    const float fraction = math::Clamp(FractionWithin(step, cut), LeastPlantCutFraction, 1.0f);
     const float ground = skeleton.points[points[0]].position.z;
     const uint32 number = kept.budNumber;
-    kept = PointBetween(kept, above, fraction);
+    kept = PlantPointBetween(kept, above, fraction);
     kept.budNumber = number;
     return {.drop = kept.position.z - ground,
             .length = kept.lengthFromRoot,

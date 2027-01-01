@@ -22,7 +22,7 @@ struct ROCKS_PLANTGRAPH_API PlantPhyllotaxyNodeSettings {
     bool isOnBranches = true;
     ROCKS_PROPERTY(Edit, Category = "Applies To", DisplayName = "Leaves",
                    Help = "Leaves use these settings.")
-    bool isOnLeaves = true;
+    bool isOnLeaves = false;
     ROCKS_PROPERTY(Edit, Category = "Phyllotaxy", FlattenStruct)
     PlantPhyllotaxySettings settings;
 };

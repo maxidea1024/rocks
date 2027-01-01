@@ -71,10 +71,12 @@ private:
     // index의 pin으로 들어오는 간선을 waitingEdges_에 더한다. pin이 None이면 모든 간선이다.
     Result<void> AddEdges(uint32 index, Name pin) noexcept;
     // consumer의 pin에 이은 노드들을 재경유를 지나 found_에 모은다. 두 길로 온 노드는 한 번만
-    // 든다. 문제는 consumer의 것으로 알린다.
-    Result<void> Follow(uint32 consumer, Name pin) noexcept;
+    // 든다. 문제는 consumer의 것으로 알린다. isOptional이면 들어오는 것이 없는 재경유는 잇지 않은
+    // 것과 같다.
+    Result<void> Follow(uint32 consumer, Name pin, bool isOptional) noexcept;
     // 간선 하나를 거슬러 간다.
-    Result<void> FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer) noexcept;
+    Result<void> FollowEdge(const nodegraph::GraphEdge& edge, uint32 consumer,
+                            bool isOptional) noexcept;
     // Follow가 끝까지 가지 못한 까닭을 알린다.
     Result<void> Break(PlantGraphProblemKind kind, uint32 index) noexcept;
     // found_를 consumer의 pin번째 입력으로 둔다.
@@ -100,6 +102,7 @@ private:
     Array<uint32> waitingEdges_;
     Array<uint32> passed_;
     Array<uint32> found_;
+    // 끝까지 가지 못한 간선이 있는지다.
     bool isBroken_ = false;
     Array<uint32> stack_;
 };

@@ -1,6 +1,7 @@
 #include "PlantGrowthNodes.h"
 
-#include <ContentHashing/ContentHasher.h>
+#include "PlantNodeMeshes.h"
+
 #include <Core/Move.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraphTools/Growth/PlantGrowing.h>
@@ -36,17 +37,6 @@ PlantSkeletonFault FaultOfGrowing(ErrorCode error) noexcept {
     }
 }
 
-PlantGraphProblemKind ProblemOfMesh(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::NotReady:
-        return PlantGraphProblemKind::MeshLoading;
-    case ErrorCode::CapacityExceeded:
-        return PlantGraphProblemKind::MeshTooLarge;
-    default:
-        return PlantGraphProblemKind::BadMesh;
-    }
-}
-
 } // namespace
 
 Result<void> ApplyPlantLayer(const PlantGrowthSettings& from, PlantGrowerSettings& to) noexcept {
@@ -55,18 +45,18 @@ Result<void> ApplyPlantLayer(const PlantGrowthSettings& from, PlantGrowerSetting
 
 Result<void> ApplyPlantLayer(const PlantPhyllotaxyNodeSettings& from,
                              PlantGrowerSettings& to) noexcept {
-    to.isBranchPhyllotaxySame = false;
-    to.isLeafPhyllotaxySame = false;
     if (from.isOnTrunk) {
         to.trunkPhyllotaxy = from.settings;
     }
 
     if (from.isOnBranches) {
         to.branchPhyllotaxy = from.settings;
+        to.isBranchPhyllotaxySame = false;
     }
 
     if (from.isOnLeaves) {
         to.leafPhyllotaxy = from.settings;
+        to.isLeafPhyllotaxySame = false;
     }
 
     return Result<void>::Success();
@@ -86,13 +76,13 @@ Result<void> ApplyPlantLayer(const PlantBifurcationNodeSettings& from,
 }
 
 Result<void> ApplyPlantLayer(const PlantAuxinNodeSettings& from, PlantGrowerSettings& to) noexcept {
-    to.isBranchAuxinSame = false;
     if (from.isOnTrunk) {
         to.trunkAuxin = from.settings;
     }
 
     if (from.isOnBranches) {
         to.branchAuxin = from.settings;
+        to.isBranchAuxinSame = false;
     }
 
     return Result<void>::Success();
@@ -100,13 +90,13 @@ Result<void> ApplyPlantLayer(const PlantAuxinNodeSettings& from, PlantGrowerSett
 
 Result<void> ApplyPlantLayer(const PlantPhototropismNodeSettings& from,
                              PlantGrowerSettings& to) noexcept {
-    to.isBranchPhototropismSame = false;
     if (from.isOnTrunk) {
         to.trunkPhototropism = from.settings;
     }
 
     if (from.isOnBranches) {
         to.branchPhototropism = from.settings;
+        to.isBranchPhototropismSame = false;
     }
 
     return Result<void>::Success();
@@ -114,13 +104,13 @@ Result<void> ApplyPlantLayer(const PlantPhototropismNodeSettings& from,
 
 Result<void> ApplyPlantLayer(const PlantDirectionalNodeSettings& from,
                              PlantGrowerSettings& to) noexcept {
-    to.isBranchDirectionalSame = false;
     if (from.isOnTrunk) {
         to.trunkDirectional = from.settings;
     }
 
     if (from.isOnBranches) {
         to.branchDirectional = from.settings;
+        to.isBranchDirectionalSame = false;
     }
 
     return Result<void>::Success();
@@ -154,14 +144,11 @@ Result<void> PlantGrowerWork::Load(const PlantSettingsSource& source) noexcept {
         return loaded;
     }
 
-    ContentHasher hasher;
-    usize triangles = 0;
+    PlantNodeMeshes meshes(source);
     if (!settings_.leafMesh.IsNull()) {
-        if (auto found = Take(source, settings_.leafMesh, leafMesh_, triangles); !found) {
+        if (auto found = meshes.Take(settings_.leafMesh, leafMesh_); !found) {
             return found;
         }
-
-        hasher.Update(Span<const uint8>(leafMesh_->Hash().bytes));
     }
 
     // 메시를 아직 고르지 않은 줄은 없는 것으로 본다.
@@ -172,43 +159,16 @@ Result<void> PlantGrowerWork::Load(const PlantSettingsSource& source) noexcept {
 
         Obstacle taken;
         taken.placement = obstacle.placement.ToTransform3d();
-        if (auto found = Take(source, obstacle.mesh, taken.mesh, triangles); !found) {
+        if (auto found = meshes.Take(obstacle.mesh, taken.mesh); !found) {
             return found;
         }
 
-        hasher.Update(Span<const uint8>(taken.mesh->Hash().bytes));
         if (auto added = obstacles_.TryPushBack(Move(taken)); !added) {
             return added;
         }
     }
 
-    outsideHash_ = hasher.Finish();
-    return Result<void>::Success();
-}
-
-Result<void> PlantGrowerWork::Take(const PlantSettingsSource& source,
-                                   const SoftObjectRef<StaticMesh>& mesh,
-                                   SharedPtr<const PlantSourceMesh>& out,
-                                   usize& triangles) noexcept {
-    using Found = Result<SharedPtr<const PlantSourceMesh>>;
-    auto found = source.meshes != nullptr ? source.meshes->Find(mesh)
-                                          : Found::Failure(ErrorCode::Unsupported);
-    auto error = found ? ErrorCode::None : found.Error();
-    if (found) {
-        out = Move(found.Value());
-        triangles += out->TriangleCount();
-        error = triangles > PlantNodeTriangleLimit ? ErrorCode::CapacityExceeded : ErrorCode::None;
-    }
-
-    if (error == ErrorCode::None) {
-        return Result<void>::Success();
-    }
-
-    if (source.problem != nullptr) {
-        *source.problem = ProblemOfMesh(error);
-    }
-
-    return Result<void>::Failure(error);
+    return meshes.Finish(outsideHash_);
 }
 
 Result<PlantValue> PlantGrowerWork::Run(PlantNodeCall& call) const noexcept {
