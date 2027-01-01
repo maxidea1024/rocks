@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 229 | 2027-01-01 | 9.8절: 컬렉션의 World 값 설계(Plume PUR31). World Subsystem `ParameterCollectionSubsystem`이 `AssetId`마다 값을 갖고, 이름으로 읽고 바꾸며, 바뀐 이름을 알린다. 단계 PCV1–PCV4. 결정 MD17. 코드는 없다(224–228은 다른 작업이 쓴다) |
 | 223 | 2026-12-31 | 6.10절·결정 MD15: SceneDepthWithoutWater를 Single Layer Water 재질에서 연다. 셰이딩 모델 조건을 번역 끝에 보고, 공급하지 않는 pass는 0 대신 노드의 fallback을 준다. 번역 규칙 버전 17(216–222는 다른 작업이 쓴다) |
 | 222 | 2026-12-31 | 21장 RT5의 Sandbox 장면 SP: 물리 재질을 묻는 광선을 실제 장치에서 CPU로 아는 답과 견준다(21.11절 8번). 시험 머티리얼 `/Game/SurfaceTrace` 넷, `Sandbox` 타깃과 시험 콘텐츠의 `RenderTrace` 플러그인 |
 | 221 | 2026-12-31 | 21장 RT3b: 렌더러가 요청한 섹션을 1 × 1 픽셀 view로 그린다([Renderer 17장](../Renderer/17-Stages.ko.md) TNR10 다음 행). 21.6절에서 고친 것: 요청이 장면의 시간을 가져온다. view의 위치는 깊이 범위의 가까운 끝이다. 깊이 범위는 두 구간을 1 cm씩 늘린 뒤 겹친다. 변위 한도가 없는 WPO는 거리 전체를 쓴다. 숨긴 섹션과 메시가 끈 섹션은 건너뛴다 |

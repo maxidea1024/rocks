@@ -102,5 +102,99 @@
 - **머티리얼당 개수.** 처음에는 2개다. UE 값과 같다(`RE/Public/ParameterCollection.h:13–18`). pass 셰이더 하나의 상수 버퍼는 공유 slot 5 + 정적 조명 1 + 머티리얼 블록 1 + 컬렉션 2 + pass 1 = 최대 10으로 형식 정의 상한 12–14 안이다(RenderBase 9.5절, 개정 5). 늘리려면 이 예산을 다시 본다.
 - **크기 상한(개정 5).** GLES는 상수 버퍼·루트 상수가 모두 uniform `vec4` 배열이라 단계의 합(렌더러 공유 slot·정적 조명·머티리얼 블록·컬렉션·pass 상수·루트 상수)이 PS 에뮬레이션 `vec4` 224 안이어야 하고, 셰이더 워커가 job 형식 상한으로 그 합을 검사한다(셰이더 시스템 7.2절 4항, RenderBase 9.5절). 그래서 컬렉션 하나의 `float4` 상한 = (224 − 렌더러 쪽 합 − 루트 상수 8 − 머티리얼 블록 상한) ÷ 2로 정한다. 렌더러 쪽 합이 구조체 확정(Renderer RS0) 뒤 정해지므로 값도 그때 정하고, 렌더러 추정(약 100, Renderer 15.2절)으로는 컬렉션당 약 50이다. 넘으면 컬렉션 에셋 저장·쿠킹 오류다(UE는 경고만 낸다).
 - **바인딩.** 컬렉션은 공유 상수 slot(RenderBase 9.5절)이다. slot 등록은 정적 표가 아니라 컬렉션 에셋 identity로 하는 동적 등록이다(16절 MRB4). 생성 원문은 `cbuffer MaterialCollection<k>`로 내고, layout 서명은 컬렉션 layout의 SHA-256이다.
-- **값.** World마다 `ParameterCollectionState`가 있고 게임 lane이 값을 바꾼다. 바뀐 값은 프레임 packet으로 넘어가고 렌더 lane이 컬렉션 상수 블록을 갱신한다.
+- **값.** World마다 컬렉션별 값이 있고 게임 lane이 바꾼다(9.8절). 바뀐 값은 프레임 packet으로 넘어가고 렌더 lane이 컬렉션 상수 블록을 갱신한다.
 - **키.** 컬렉션 **layout**(파라미터 목록·순서)이 번역 키에 들어간다. 기본값·실행 중 값은 들어가지 않는다. UE는 컬렉션 StateId를 셰이더 맵 키에 넣는다(`RE/Public/MaterialShared.h:1351–1354`).
+
+### 9.8 컬렉션의 World 값
+
+Plume 요청 PUR31([Plume 12.10.3절](../Plume/12-GameplayIntegration/12.10-Pu11Plan.ko.md))과 게임 코드가 쓴다. 9.7절 "값"을 이 절이 구체로 정한다. 단계는 PCV1(값과 알림), PCV2(렌더 상수), PCV3(Sparks), PCV4(Sandbox 장면)다. PCV1은 렌더 없이 혼자 쓸 수 있다.
+
+**UE 5.8 방식.**
+
+| 항목 | 동작 | 근거 |
+|---|---|---|
+| 소유 | World가 컬렉션마다 `UMaterialParameterCollectionInstance` 하나. 없으면 처음 물을 때 만든다 | `RE/Private/World.cpp:1936–1953`, `:1981–2011` |
+| 값 | 이름 → 바꾼 값 맵 둘(scalar·vector). 없는 이름이면 거짓 | `RE/Private/Materials/ParameterCollection.cpp:969–1045` |
+| 알림 | 값을 바꾼 그 자리에서 (이름, 값) 하나씩. 같은 값을 다시 넣으면 없다 | 같은 곳, `RE/Public/Materials/MaterialParameterCollectionInstance.h:65–77` |
+| 렌더 | 프레임 끝에 한 번 상수 버퍼를 갱신한다. 전용 서버는 하지 않는다 | `RE/Private/LevelTick.cpp:1391–1405`, `ParameterCollection.cpp:1081–1096` |
+| 되돌리기 | `ForceReturnToDefaultValues` | `ParameterCollection.cpp:1113–1119` |
+
+**자리(MD17).** WorldIntegration의 World Subsystem `ParameterCollectionSubsystem`(`WorldIntegration/Materials/ParameterCollectionSubsystem.h`)이다. 모듈이 World Subsystem 목록에 올리므로 게임·편집·전용 서버 World에 모두 있다. 값은 World 것이다: 새 World(레벨 이동, Tryout)는 기본값에서 시작하고, 에셋은 바뀌지 않는다. 네트워크로 복제하지 않는다(UE와 같다).
+
+**키는 `AssetId`다.** World 객체는 에셋 객체를 직접 쥐지 않는다([EngineRuntime 30.1절](../EngineRuntime/README.ko.md)). UE는 이미 메모리에 있는 에셋을 받으므로 바로 답하지만, Rocks는 읽는 중일 수 있다. 그래서 컬렉션마다 상태가 있다.
+
+| 상태 | 뜻 | Set | Get |
+|---|---|---|---|
+| `Unused` | 아무도 쓰지 않았다 | 읽기를 시작하고 `Loading`처럼 | `NotReady`(읽기를 시작하지 않는다 — const 함수다) |
+| `Loading` | 읽는 중 | 적어 두고 성공. 같은 이름·종류는 뒤의 값이 이긴다 | `NotReady` |
+| `Ready` | 값이 있다 | 바로 바뀐다 | 지금 값 |
+| `Failed` | 읽지 못했다 | 읽기 오류를 돌려주고 적지 않는다 | 읽기 오류 |
+
+- 이미 상주한 에셋이면 `Use`나 첫 `Set` 안에서 바로 `Ready`가 된다(`AssetManager::AcquireResidentLease`). 컬렉션을 쓰는 머티리얼이 레벨과 함께 올라왔으면 대개 이 경우다(머티리얼의 Hard 참조).
+- 적어 둔 값은 `Ready`가 될 때 넣는다. 그때 없는 이름이나 다른 종류는 Warning을 이름마다 한 번 남기고 버린다.
+- 한 번 쓴 컬렉션은 World가 끝날 때까지 lease를 쥔다. UE는 에셋이 GC되면 값을 조용히 잃는다. Rocks는 값이 참조 여부에 따라 사라지지 않는다.
+
+**API.**
+
+```cpp
+enum class ParameterCollectionState : uint8 { Unused, Loading, Ready, Failed };
+
+// 바뀐 까닭이다.
+enum class ParameterCollectionChangeKind : uint8 {
+    Ready,    // 값을 쓸 수 있게 됐다. 이름은 전부다.
+    Values,   // Set·ResetValues로 값이 바뀌었다.
+    Reloaded, // 에디터에서 다시 저장한 에셋으로 바꿨다. 이름은 값이 달라졌거나 새로 생긴 것이다.
+    Failed    // 읽지 못했다. 이름은 없다.
+};
+
+struct ParameterCollectionChange {
+    AssetId collection;
+    ParameterCollectionChangeKind kind;
+    // 지금 값이 달라진 이름이다(겹치지 않는다). 알림 함수 안에서만 유효하다.
+    Span<const Name> scalars;
+    Span<const Name> vectors;
+};
+
+using ParameterCollectionObserver = Delegate<void(const ParameterCollectionChange&)>;
+using ParameterCollectionObserverHandle = uint64; // 0은 없음
+
+class ParameterCollectionSubsystem final : public WorldSubsystem {
+public:
+    Result<ParameterCollectionState> Use(AssetId collection) noexcept;
+    ParameterCollectionState State(AssetId collection) const noexcept;
+
+    Result<void> SetScalar(AssetId collection, Name parameter, float value) noexcept;
+    Result<void> SetVector(AssetId collection, Name parameter, const LinearColor& value) noexcept;
+    Result<float> GetScalar(AssetId collection, Name parameter) const noexcept;
+    Result<LinearColor> GetVector(AssetId collection, Name parameter) const noexcept;
+    Result<void> ResetValues(AssetId collection) noexcept;
+
+    // 깊은 base부터의 순서이고 겹치지 않는다. 다음 Set·Use·Pump까지 유효하다.
+    Result<Span<const Name>> ScalarNames(AssetId collection) const noexcept;
+    Result<Span<const Name>> VectorNames(AssetId collection) const noexcept;
+
+    Result<ParameterCollectionObserverHandle>
+    AddObserver(AssetId collection, ParameterCollectionObserver observer) noexcept;
+    void RemoveObserver(ParameterCollectionObserverHandle handle) noexcept;
+};
+```
+
+- **이름 찾기.** 자기 파라미터를 먼저 보고 base 사슬을 따라간다(UE `GetScalarParameterByName`). scalar와 vector는 따로 찾는다. base와 자식에 같은 이름이 있으면 `Get`은 자식 것을 읽고, `Set`은 이름이 같은 파라미터를 모두 바꾼다(UE `GetParameterData`가 이름으로 덮는 것과 같다). 오류: null 컬렉션이나 빈 이름 `InvalidArgument`, 없는 이름 `NotFound`, 이름이 다른 종류로만 있으면 `TypeMismatch`, 다른 pool의 이름 `WrongContext`(9.6절과 같다).
+- **기본값.** `FlattenParameterCollection`이 펼친 값이다. UE의 `Get`은 바꾼 값이 없으면 base 파라미터의 `DefaultValue`를 돌려줘, 자식이 base override로 덮은 값을 무시한다(`ParameterCollection.cpp:1067–1079`). 그리는 값(`GetParameterData`)과 다르므로 분명한 결함이다. Rocks의 `Get`은 늘 그리는 값이다.
+- **같은 값.** 비트로 견준다(9.6절과 같다 — NaN을 거듭 넣어도 알림이 되풀이되지 않는다). 기본값과 같은 값을 처음 넣으면 바꾼 값으로 기억하되 알리지 않는다. UE는 이때도 알린다.
+- **알림.** `Set`이 돌아오기 전에 그 자리에서 부른다(게임 스레드). `Ready`·`Failed`·`Reloaded`는 AssetManager의 Pump(프레임 시작, World Tick 전)에서 온다. 상주한 에셋의 `Ready`는 그것을 부른 `Use`나 `Set` 안에서 온다. 이미 `Ready`인 컬렉션에 건 관찰자에게는 지난 일을 다시 알리지 않는다. 건 뒤 `State`를 본다.
+- **알림 안에서 할 수 있는 일.** 이 객체의 모든 함수를 부를 수 있다. 그 안에서 더한 관찰자는 다음 알림부터 받고, 뺀 관찰자는 바로 더 부르지 않는다. 안에서 값을 바꾸면 안쪽 알림이 먼저 끝난다. 관찰자가 사라질 때는 스스로 `RemoveObserver`를 부른다.
+- **다시 저장(에디터).** 새 판이 준비되면 기본값과 이름을 바꾸고 World에서 바꾼 값은 이름으로 옮긴다. 없어진 이름이나 종류가 바뀐 이름의 값은 Warning을 남기고 버린다. 새 판을 읽지 못하면 옛 값을 그대로 쓴다. 요청은 `ComponentAssetLoader::RequestChangedAssets`와 같은 자리(`RenderSceneConnection`)가 시작한다. base 컬렉션만 다시 저장해도 자식을 새로 펼친다(Hard 의존).
+
+Plume의 쓰임(PU11a3)은 이렇다: 연결된 컬렉션마다 `AddObserver` → `Use` → `Ready`면 `ScalarNames`·`VectorNames`로 모두 읽고, 그 뒤에는 알림의 이름만 다시 읽는다. 쿠킹에서 이름과 타입이 필요하면 World 없이 `FlattenParameterCollection`을 쓴다.
+
+**펼친 값의 이름.** `FlattenedParameterCollection`에 항목과 순서가 같은 `names : Array<Name>`과 `levels : Array<uint32>`(가장 깊은 base가 0)를 더한다. 쿠킹 layout과 서명은 그대로다(이름은 셰이더에 들어가지 않는다).
+
+**렌더 상수(PCV2).** PCV1의 값 저장소가 지금 `float4` 배열과 판 번호를 갖고 있으므로 PCV2는 그것을 옮기기만 한다. 정해진 것과 남은 것은 이렇다.
+
+- 값은 World마다 다르므로 블록은 (렌더 장면, 컬렉션)마다 하나다. 프레임에 여러 번 바꿔도 packet을 만들 때 마지막 값을 한 번 보낸다(UE `FlushDeferredParameterCollectionInstanceUpdates`).
+- 장면이 없는 그리기(머티리얼 미리보기)는 기본값 블록을 쓴다(UE `GDefaultMaterialParameterCollectionInstances`).
+- 머티리얼이 쿠킹된 때의 layout과 지금 컬렉션의 layout이 다르면(에디터에서 컬렉션만 먼저 바뀐 동안) 묶지 않고 기본 머티리얼로 그린다. 다른 자리의 값을 읽지 않게 하려는 것이다.
+- 남은 것: `MaterialCollection<k>`를 그리기에 묶는 자리(16절 MRB4), `RenderMaterialTable`의 `Collections` 판정을 없애는 조건, GLES의 크기 상한 값. Rendering과 함께 PCV2를 시작할 때 정한다.
+
+**시험(PCV1).** 기본값(base 둘, 가까운 override), `Get`이 덮은 기본값을 돌려줌, 이름이 겹치는 base와 자식, 오류 넷, 같은 값·NaN·기본값과 같은 첫 값의 알림 없음, 읽기 전에 적은 값(순서, 없는 이름, 다른 종류), 상주한 에셋은 바로 `Ready`, 읽기 실패, World 둘의 값이 따로임, 알림 안의 Set·Add·Remove, 다시 저장(값 유지, 없어진 이름, 기본값만 바뀜, base만 바뀜, 새 판 실패), World가 먼저 끝난 뒤 온 통지, 렌더 연결이 없는 World.
