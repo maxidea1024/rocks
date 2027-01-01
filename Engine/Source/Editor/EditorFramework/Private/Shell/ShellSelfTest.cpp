@@ -574,8 +574,8 @@ bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
     return areaSized && statusSized && menu != nullptr && headers;
 }
 
-// 픽셀 표본 검사다(16.14절): 메뉴 막대·독 영역·상태 표시줄을 그렸고(가운데가 창 바탕이 아님), 메뉴
-// 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
+// 픽셀 표본 검사다(16.14절): 독 영역과 상태 표시줄의 서랍 단추를 그렸고(가운데가 창 바탕이 아님),
+// 메뉴 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
 void CheckPixels(const ShellImageView& image, Color background, const ShellContent& content,
                  const ui::MenuBar& menu, const auto& expect) noexcept {
     const auto rectOf = [&image](const ui::Element& element) noexcept {
@@ -588,10 +588,13 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     // 메뉴 막대는 제목 줄 위에 제 바탕 없이 놓인다(20장 — 가운데 화소가 창 바탕일 수 있다). 막대는
     // 아래 메뉴 이름 글자 검사로 본다.
     expect(IsPaintedOver(image, areaRect, background), "the dock area is painted");
-    expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
     expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
     expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
+    // 상태 표시줄의 바탕은 창 바탕과 같은 색이고 다른 색은 구획이다. 막대 한가운데는 창 폭에 따라
+    // 창 바탕과 거의 같은 색인 콘솔 입력 칸일 수 있어, 폭과 상관없이 제자리인 서랍 단추에서 본다.
     const ui::Button* logButton = content.drawers->FindButton(OutputLogDrawerId);
+    expect(logButton != nullptr && IsPaintedOver(image, rectOf(*logButton), background),
+           "the status bar is painted");
     expect(logButton != nullptr && HasMarksOnOwnBackground(image, rectOf(*logButton)),
            "the Output Log drawer button is drawn");
     expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ShellViewportPanelId))),

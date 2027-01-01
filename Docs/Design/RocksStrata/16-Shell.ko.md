@@ -1,4 +1,5 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
+| 18 | 상태 표시줄의 픽셀 검사를 서랍 단추에서 봄(16.15절 "작은 화면"): 한가운데는 창 폭에 따라 콘솔 입력 칸이다 |
 
 ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 10(2026-12-22 — self-test가 그래픽 검증을 켜고 창을 하나도 띄우지 않음, `--graphics-validation`·`--gpu-validation`, 16.5·16.6절); 개정 9(2026-12-18 — 셸의 시작 단계 넘기기 16.14절; 개정 8 2026-12-16 — self-test 프레임 돌리기 규칙 16.14절; 개정 7 2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
@@ -134,7 +135,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - **창 그림**(O2): `DemoRasterImages`를 UiWindowHost `Rendering/WindowRasterImages`로 옮긴다(이름은 Rocks식 — 엔진 SVG 하나를 크기마다 래스터화). 경로·크기 상수(Rocks 로고 창 아이콘, 스포이드 커서와 hotspot)도 함께 둔다. 셸은 둘을 읽어 `UiWindowSet::SetWindowImages`에 건다. 못 읽으면 원인 Warning 뒤 OS 기본 아이콘·Crosshair다(UiDemo와 같다). UiDemo는 UI 세션의 UiDemo 편집 구간이 끝난 뒤 이것으로 바꾸고 `DemoRasterImages`를 지운다.
 - **창 캡처**: `UiWindowSet::CaptureWindow(UiWindow&, Array<uint8>& rgba, uint32& width, uint32& height)` — 그 창의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려 RGBA(위→아래, 4 byte/픽셀)로 읽는다. Step 밖에서 부른다. 한 번도 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas revision과 맞지 않으면(크기 조절 반영 전·atlas 비움 뒤 — 틀린 그림을 성공으로 내지 않게) `NotReady`이고 호출자는 Step을 한 번 더 돈다(self-test는 `MaxCaptureAttempts`(3)까지). 숨긴 창도 된다(self-test).
 - **PPM**: `EncodePpm(rgba, width, height, out)`(UiWindowHost `Capture/PpmImage.h` — P6 RGB). UiDemo 갤러리 캡처의 PPM 쓰기도 위 편집 구간 뒤 이것으로 바꾼다.
-- **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 메뉴 막대·독 영역·상태 표시줄 영역의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
+- **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 독 영역과 상태 표시줄의 Output Log 서랍 단추의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
 - **self-test 프레임 돌리기**(`DrawShellFrames`): 조작 뒤 Step을 `ShellCheckFrames`(3)번 돌려 미룬 일(창 빼기·메뉴·도구 막대 다시 짓기·레이아웃)을 반영한다. 실패는 Step 오류뿐이다(원인 이름 Error 로그). Step은 바뀐 것이 있을 때만 다시 그리므로(`UiWindowSet::Step`이 참 = 다시 그린 창 있음) "세 프레임 동안 다시 그린 창 없음"은 실패가 아니다 — 그것을 실패로 보면 앞 조작에서 이미 다 그린 뒤 같은 상태를 다시 확인하는 검사(같은 에셋 다시 열기 뒤 캡처, 창 닫기, 모달 버튼 뒤)가 비동기 일이 언제 끝나는지에 따라 갈렸다(개정 8 전 "The shell drew no frame" 실패 여섯 건). 그리기 확인은 캡처 몫이다: 한 번도 그리지 않은 창은 `CaptureWindow`가 NotReady이고 `Capture`는 Step을 한 번 더 돌고 다시 찍어 `MaxCaptureAttempts`(3)번째에도 NotReady면 실패한다(그래서 그리지 못하는 셸은 주 창 캡처에서 실패한다). 한 번 그린 창은 캡처가 늘 그 마지막 batch로 성공하므로, 조작 뒤 내용이 그려졌는지는 캡처한 그림의 픽셀 표본(`HasMarksOnOwnBackground` 등)이 본다.
 - **`--snapshot`**: self-test처럼 숨긴 창·WARP 장치·배율 1로 셸을 조립해 몇 프레임 그린 뒤 캡처해 `Saved/RocksStrata/Shell.ppm`(현재 폴더 기준 — UiDemo `Saved/UiDemo`와 같은 자리)에 원자 교체로 쓴다(`WriteFileAtomically`). 사람 확인 자료이고 통과 기준이 아니다. 쓰기 실패는 원인 이름과 Error, 종료 코드 `SnapshotFailed`(10).
 - **ShaderCompileWorker 찾기**: 출력을 지정한 빌드(CI `/p:NativeOutput=X`)는 선행 타깃을 `X-shadercompileworker`에 둔다(빌드 도구 `SeparateTargetOutput`). `FindShaderCompileWorker`가 이 자리도 찾는다(ST3e에서 드러남 — 시험 `ShaderWorkerLocation*`).
@@ -173,6 +174,7 @@ self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 �
   - 툴바의 콤보는 폭이 모자라면 넘침 메뉴로 들어간다. 메뉴를 여는 검사는 `ToolBarMenuCheck`로 연다. 콤보가 보이면 그 단추로, 넘쳤으면 넘침 메뉴의 줄로 연다. 줄에 이름이 없으면 사람이 고를 수 없으므로 실패다.
   - 플레이어 창이 겹치지 않는지는 320×240 창으로 본다. 기본 크기(640×480) 둘은 1024 화면에 나란히 들지 않고, 그때 놓는 규칙(57.4절 4, UE와 같음)은 맨 윗줄로 되돌아가 겹쳐 놓는다.
   - 물체의 색을 세는 검사는 픽셀 수가 아니라 창 넓이의 몫(0.5%)으로 본다.
+  - 상태 표시줄을 그렸는지는 막대 한가운데가 아니라 Output Log 서랍 단추에서 본다. 폭이 1024이면 한가운데가 콘솔 입력 칸이고, 그 색(0F0F0F)은 창 바탕(151515)과 허용치(8) 안에서 같다.
   - 화면의 그림을 견주는 검사는 찍기 전에 포인터를 창 밖으로 옮기고 툴팁을 닫는다. 앞 검사가 둔 포인터 아래의 툴팁이 느린 컴퓨터에서 그림을 덮는다.
 - **시험.** 고르기(그대로, `*`, 대소문자, 맞지 않는 이름, 빈 항목), 빼기, 기대는 것 더하기와 뺀 것에 기대는 오류, 나누기(모두 모으면 전부, 몫마다 기대는 것이 있음, 같은 답, 빈 몫, 틀린 글), 표의 이름이 겹치지 않고 `needs`가 앞에 있음, 돌지 않은 것 찾기를 EditorTests가 장치 없이 본다.
 
