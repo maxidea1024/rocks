@@ -41,6 +41,7 @@ ui::ButtonStyle RowStyle(bool selected) noexcept {
         selected ? AssistantStyle::FilledButton(ui::ThemeSlot::Primary, ui::ThemeSlot::PrimaryHover,
                                                 AssistantStyle::ChatRowRadius)
                  : AssistantStyle::PlainButton(AssistantStyle::ChatRowRadius);
+    style.normalForeground = AssistantStyle::Bright();
     if (selected) {
         style.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::White);
         style.hoveredForeground = style.normalForeground;
@@ -99,12 +100,15 @@ Result<void> AssistantChatRow::Build(StringView id) noexcept {
         narrowName_->SetOverflow(ui::TextOverflow::Fade);
     }
 
-    agent_ = parts_.Label(Text(), AssistantStyle::Small(), AssistantStyle::Dim());
-    more_ = parts_.MenuButton(
-        parts_.Icon(assistant_icons::More, AssistantStyle::IconSize,
-                    ui::ColorRef{ui::ColorSource::Foreground}),
-        AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Below,
-        /*checksAtEnd*/ false, ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
+    agent_ = parts_.Label(Text(), AssistantStyle::Small(), AssistantStyle::Faint());
+    // 고른 줄의 파란 바탕 위에도 놓인다.
+    ui::ButtonStyle moreStyle = AssistantStyle::PlainButton(AssistantStyle::ChipRadius);
+    moreStyle.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::White);
+    more_ = parts_.MenuButton(parts_.Icon(assistant_icons::More, AssistantStyle::IconSize,
+                                          ui::ColorRef{ui::ColorSource::Foreground}),
+                              moreStyle, ui::MenuPlacement::Below,
+                              /*checksAtEnd*/ false,
+                              ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
     context_ = parts_.ContextMenu(ui::MenuFill::CreateRaw(this, &AssistantChatRow::FillMenu));
     const Text more = Loc("EditorAgent.Chats.More", "Chat options");
     parts_.Name(more_, more);
@@ -230,10 +234,11 @@ void AssistantChatRow::ShowMark(Mark mark) noexcept {
 }
 
 void AssistantChatRow::ShowMore() noexcept {
-    const bool shows = !IsRenaming() && (shown_.selected || hovers_ > 0 || more_->IsOpen());
+    // 좁은 줄에는 표시와 ⋮와 글자가 모두 들어가지 않는다. 표시가 있으면 고른 줄도 어느 대화인지
+    // 앞 글자로 알리고, ⋮는 올렸을 때 나온다.
+    const bool rests = shown_.selected && !(shown_.narrow && mark_ != Mark::None);
+    const bool shows = !IsRenaming() && (rests || hovers_ > 0 || more_->IsOpen());
     more_->SetVisibility(shows ? ui::Visibility::Visible : ui::Visibility::Collapsed);
-    // 좁은 줄에는 표시와 ⋮와 글자가 모두 들어가지 않는다. 표시만 있으면 어느 대화인지 앞 글자로
-    // 안다.
     narrowName_->SetVisibility(shown_.narrow && (mark_ == Mark::None || !shows)
                                    ? ui::Visibility::HitTestInvisible
                                    : ui::Visibility::Collapsed);

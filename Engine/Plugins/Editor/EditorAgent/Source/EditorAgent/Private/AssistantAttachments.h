@@ -61,8 +61,10 @@ public:
     void AddSelection(Array<AgentChatAttachment>& out) noexcept;
 
     // selection에서 attached에 이미 있는 객체를 뺀다. 같은 것이 두 번 보이거나 가지 않게 한다.
+    // dropped가 있으면 뺀 것을 그 뒤에 옮긴다.
     static void DropRepeated(Array<AgentChatAttachment>& selection,
-                             Span<const AgentChatAttachment> attached) noexcept;
+                             Span<const AgentChatAttachment> attached,
+                             Array<AgentChatAttachment>* dropped = nullptr) noexcept;
 
     // 만들지 못하면(지운 Actor, 없는 에셋) 거짓이고 out은 그대로다. 이미 붙은 것이면 새것으로 그
     // 자리를 바꾼다.

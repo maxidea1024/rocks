@@ -87,7 +87,7 @@ Result<void> AssistantToolRow::Build() noexcept {
         parts.Paragraph(Text(), AssistantStyle::Body(), ui::ColorRef{ui::ColorSource::Foreground});
     time_ = parts.Label(Text(), AssistantStyle::Body(), AssistantStyle::Dim());
     chevron_ =
-        parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim());
+        parts.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Bright());
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
     ui::StackSlot wide = ui::Fill(1);
     wide.alignment = ui::StackAlignment::Center;
@@ -144,7 +144,7 @@ Result<void> AssistantToolRow::Refresh(const AgentChat& chat) noexcept {
 
     open_ = entry->fold == AgentChatFold::Open;
     parts.SetIcon(chevron_, open_ ? ui::icons::ChevronUp : ui::icons::ChevronDown,
-                  AssistantStyle::ChevronSize, AssistantStyle::Dim());
+                  AssistantStyle::ChevronSize, AssistantStyle::Bright());
     const StringView why = AssistantText::FailureLine(tool);
     tellsWhy_ = !open_ && !why.IsEmpty();
     failure_->SetVisibility(tellsWhy_ ? ui::Visibility::Visible : ui::Visibility::Collapsed);

@@ -75,6 +75,8 @@ struct AssistantStyle {
 
     // 바탕 없는 단추다. 올리거나 누르면 둥근 바탕이 나온다.
     static ui::ButtonStyle PlainButton(float radius) noexcept;
+    // 글이 본문만큼 밝은 줄이다. 바탕은 PlainButton과 같다.
+    static ui::ButtonStyle RowButton(float radius) noexcept;
     // 늘 바탕이 있는 단추다.
     static ui::ButtonStyle FilledButton(ui::ThemeSlot fill, ui::ThemeSlot hover,
                                         float radius) noexcept;
@@ -119,7 +121,13 @@ struct AssistantStyle {
             .typeface = ui::Typeface::Medium, .size = CaptionSize, .letterSpacing = CaptionSpacing};
     }
 
-    static ui::ColorRef Dim() noexcept {
+    // 글의 밝기는 넷이다. 본문은 테마의 Foreground이고, 제목과 이름은 그보다 밝고, 보조 글과 평소의
+    // 단추 아이콘은 조금 어둡다. 끝난 일처럼 물러나 있을 것만 Faint다.
+    static ui::ColorRef Bright() noexcept;
+    static ui::ColorRef Dim() noexcept;
+
+    // 놓인 단추의 글자색을 따라 옅어진다. 고른 줄의 밝은 바탕 위에서도 쓸 수 있다.
+    static ui::ColorRef Faint() noexcept {
         return ui::ColorRef{ui::ColorSource::SubduedForeground};
     }
 

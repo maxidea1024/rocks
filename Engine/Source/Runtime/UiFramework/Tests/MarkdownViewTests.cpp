@@ -243,6 +243,7 @@ TEST(UiFramework_MarkdownViewStylesInlineCodeAndTableHeader) {
     style.inlineCode = ColorRef::FromTheme(ThemeSlot::Header);
     style.inlineCodeRadius = 5;
     style.tableHeaderText = ColorRef::FromTheme(ThemeSlot::Success);
+    style.tableText = ColorRef::FromTheme(ThemeSlot::Warning);
     REQUIRE(bench.view->SetMarkdown(Text::FromValue("a`b`\n\n| h |\n|---|\n| c |")));
     bench.view->SetStyle(style);
     const LabelDecoration& code = bench.view->BlockElement(0)->Label()->Decorations()[1];
@@ -251,13 +252,18 @@ TEST(UiFramework_MarkdownViewStylesInlineCodeAndTableHeader) {
     CHECK(!bench.view->BlockElement(0)->Label()->Decorations()[0].highlight.HasValue());
 
     usize header = 0;
+    usize cell = 0;
     for (usize i = 0; i < bench.view->BlockCount(); ++i) {
         const MarkdownBlock& block = bench.view->Document()->Blocks()[i];
-        header = block.kind == MarkdownBlockKind::TableCell && block.header ? i : header;
+        if (block.kind == MarkdownBlockKind::TableCell) {
+            (block.header ? header : cell) = i;
+        }
     }
 
-    REQUIRE(header != 0);
+    REQUIRE(header != 0 && cell != 0);
     CHECK(bench.view->BlockElement(header)->Label()->GetColor() == *style.tableHeaderText);
+    CHECK(bench.view->BlockElement(cell)->Label()->GetColor() == *style.tableText);
+    CHECK(bench.view->BlockElement(0)->Label()->GetColor() != *style.tableText);
     // 머리 칸만 있는 표로 마지막에 셰이핑한 글꼴을 본다.
     REQUIRE(bench.view->SetMarkdown(Text::FromValue("| h |\n|---|")));
     CHECK(bench.shaper->runs.Last().font.typeface == Typeface::Bold);

@@ -78,7 +78,7 @@ AssistantPanel::AssistantPanel(const PanelContext& context, const Args& args) no
       attachments_(context.allocator, args.tools.Ids(), context.levels, context.assets,
                    context.types),
       navigator_(context, args.tools.Ids(), *this), painted_(context.allocator),
-      shownChat_(context.allocator), selection_(context.allocator) {
+      shownChat_(context.allocator), selection_(context.allocator), repeated_(context.allocator) {
 }
 
 AssistantPanel::~AssistantPanel() noexcept = default;
@@ -122,6 +122,7 @@ SharedPtr<AssistantTitleBar> AssistantPanel::MakeTitleBar() noexcept {
              })}));
     parts_.Check(
         ui::EnableEllipsis(*title_->Label(), allocator_, parts_.Shaper(), AssistantStyle::Body()));
+    title_->Label()->SetColor(AssistantStyle::Bright());
     parts_.Check(bar->Build(parts_, toggle_, title_, end));
     return bar;
 }
@@ -133,9 +134,8 @@ SharedPtr<ui::Element> AssistantPanel::MakeTip() noexcept {
     }
 
     parts_.Check(tip->Initialize({.font = AssistantStyle::Body(), .color = AssistantStyle::Dim()}));
-    parts_.Check(
-        tip->Styles().Set("Strong", {.typeface = ui::Typeface::Bold,
-                                     .color = AssistantStyle::Slot(ui::ThemeSlot::White)}));
+    parts_.Check(tip->Styles().Set(
+        "Strong", {.typeface = ui::Typeface::Bold, .color = AssistantStyle::Bright()}));
     // 키 모양의 밝은 배지다.
     parts_.Check(tip->Styles().Set("Key", {.color = AssistantStyle::Slot(ui::ThemeSlot::Recessed),
                                            .highlight = AssistantStyle::Dim(),
@@ -157,7 +157,7 @@ SharedPtr<ui::Element> AssistantPanel::MakeHeading() noexcept {
     auto heading =
         parts_.Paragraph(Loc("EditorAgent.Start.Heading", "Let’s get started"),
                          {.typeface = ui::Typeface::Bold, .size = AssistantStyle::HeadingSize},
-                         AssistantStyle::Slot(ui::ThemeSlot::White));
+                         AssistantStyle::Bright());
     if (heading) {
         parts_.Check(
             heading->SetLayoutOptions(0, rocks::text::TextAlignment::Center, WrapsToWidth));
@@ -407,6 +407,7 @@ void AssistantPanel::ReadSelection() noexcept {
     attachesSelection_ = attaches;
     selectionSeen_ = serial;
     selection_.Clear();
+    repeated_.Clear();
     if (attaches) {
         attachments_.AddSelection(selection_);
     }
@@ -414,8 +415,16 @@ void AssistantPanel::ReadSelection() noexcept {
 
 void AssistantPanel::DropRepeatedSelection() noexcept {
     if (const Array<AgentChatAttachment>* const attached = Attached(); attached != nullptr) {
-        AssistantAttachments::DropRepeated(selection_, attached->View());
+        AssistantAttachments::DropRepeated(selection_, attached->View(), &repeated_);
     }
+}
+
+void AssistantPanel::RestoreRepeatedSelection() noexcept {
+    for (AgentChatAttachment& hidden : repeated_) {
+        static_cast<void>(selection_.TryPushBack(Move(hidden)));
+    }
+
+    repeated_.Clear();
 }
 
 void AssistantPanel::ShowChat(const AgentChatSession* session) noexcept {
@@ -677,6 +686,7 @@ AssistantLayout::Heights AssistantPanel::MeasureHeights(Vec2 size, float column)
     const float asks = measure(*asks_);
     heights.floats = setup + asks + waiting > 0 ? floatStack_->MeasureForWidth(column).y : 0.0f;
     heights.firstFloat = setup > 0 ? setup : asks > 0 ? asks : waiting;
+    heights.find = IsFinding() ? find_->GetDesiredSize().y : 0.0f;
     heights.mentions = composer_->Mentions()->Count();
     heights.mentionRow = AssistantMentionList::RowHeight;
     heights.mentionPadding = AssistantMentionList::Padding;
@@ -703,7 +713,7 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
 
     const SharedPtr<AssistantMentionList>& mentions = composer_->Mentions();
     mentions->SetRoom(layout.mentions);
-    transcript_->SetInsets(layout.coveredTop, layout.coveredBottom);
+    transcript_->SetInsets(layout.coveredTop, layout.coveredBottom, layout.findRoom);
     struct Spot {
         const SharedPtr<ui::Element> element;
         Vec2 at;

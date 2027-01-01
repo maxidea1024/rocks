@@ -21,7 +21,7 @@ constexpr float RowGap = 8.0f;
 constexpr Vec4 RowPadding{8, 0, 8, 0};
 
 ui::ButtonStyle RowStyle(bool chosen) noexcept {
-    ui::ButtonStyle style = AssistantStyle::PlainButton(RowRadius);
+    ui::ButtonStyle style = AssistantStyle::RowButton(RowRadius);
     style.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Hover, RowRadius);
     if (chosen) {
         style.normal = style.hovered;

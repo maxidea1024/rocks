@@ -49,7 +49,7 @@ ui::ButtonStyle SendStyle(bool ready) noexcept {
     if (ready) {
         style.normalForeground = AssistantStyle::Slot(ui::ThemeSlot::White);
     } else {
-        style.disabledForeground = AssistantStyle::Slot(ui::ThemeSlot::White25);
+        style.disabledForeground = AssistantStyle::Slot(ui::ThemeSlot::Hover2);
     }
 
     return style;
@@ -146,10 +146,10 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
                middle);
     choice.nameBox = parts_.Pad({NameGap, 0, 0, 0}, choice.name);
     parts_.Add(row, choice.nameBox, name);
-    parts_.Add(
-        row,
-        parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize, AssistantStyle::Dim()),
-        chevron);
+    parts_.Add(row,
+               parts_.Icon(ui::icons::ChevronDown, AssistantStyle::ChevronSize,
+                           ui::ColorRef{ui::ColorSource::Foreground}),
+               chevron);
     const usize index = choices_.Size();
     choice.button = parts_.MenuButton(
         row, AssistantStyle::PlainButton(AssistantStyle::ChipRadius), ui::MenuPlacement::Above,

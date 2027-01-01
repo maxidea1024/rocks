@@ -65,7 +65,7 @@
 - `SetCodeColorizer(MarkdownCodeColorizer)`: 코드 블록을 만들 때 `(언어, 코드, 색 구간 out)`으로 부른다. 돌려준 구간을 `RichText::SetColorRanges`로 입힌다. UiFramework는 언어를 모른다. 토큰기는 ToolElements에 있고(53.13.3a절) 쓰는 쪽이 잇는다. 정하지 않았거나 구간이 비면 지금처럼 한 색이다. 마크다운이 흘러오는 동안 바뀐 블록만 다시 부른다.
 - 언어가 없는 코드 블록에는 부르지 않는다. 색을 못 만들면 경고를 남기고 한 색으로 보인다.
 - 문장 안 코드(`` ` ``)는 27.8c절의 둥근 바탕이다. `MarkdownStyle`의 `inlineCode`(바탕)·`inlineCodeRadius`·`inlineCodeText`(글자색, 없으면 둘레 글의 색)로 정한다.
-- 표의 머리 칸은 `tableHeaderBold`(기본 참)와 `tableHeaderText`(없으면 본문의 색)로 정한다. Assistant는 UE처럼 굵지 않은 회색을 쓴다. 이미 있는 `tableHeader`는 머리 줄의 바탕이다.
+- 표의 머리 칸은 `tableHeaderBold`(기본 참)와 `tableHeaderText`(없으면 본문의 색)로 정하고, 나머지 칸의 색은 `tableText`(없으면 본문의 색)로 정한다. Assistant는 UE처럼 굵지 않은 회색을 쓴다. 이미 있는 `tableHeader`는 머리 줄의 바탕이다.
 - 글은 모두 `centersLines`(27.5a절)다. 글머리표와 체크 상자는 첫 줄의 글자 가운데에 맞춘다.
 - 표 아래 요소(`SetTableFooter`)와 다음 블록 사이에도 블록 간격을 둔다.
 

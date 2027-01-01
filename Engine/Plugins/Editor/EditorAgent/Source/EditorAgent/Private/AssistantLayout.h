@@ -54,6 +54,8 @@ struct AssistantLayout {
         float floats = 0;
         // 그 가운데 맨 위의 것이다.
         float firstFloat = 0;
+        // 열어 둔 찾기 칸이다. 닫혀 있으면 0이다.
+        float find = 0;
         usize mentions = 0;
         float mentionRow = 0;
         float mentionPadding = 0;
@@ -83,6 +85,8 @@ struct AssistantLayout {
     float findLeft = 0;
     float findTop = 0;
     float findWidth = 0;
+    // 찾기 칸이 대화의 위에서 가리는 높이다. 맨 위의 글은 그만큼 내려와 가려지지 않는다.
+    float findRoom = 0;
     float mentionsTop = 0;
     // 들어가는 줄 수다. 0이면 목록을 보이지 않는다.
     usize mentions = 0;

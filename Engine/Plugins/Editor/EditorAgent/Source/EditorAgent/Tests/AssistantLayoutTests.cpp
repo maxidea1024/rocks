@@ -96,6 +96,19 @@ TEST(AssistantLayout_PassesUnderTheTopmostOnly) {
           alone.composerTop + OneLine - AssistantStyle::ComposerRadius);
 }
 
+// 찾기 칸을 열면 대화의 자리는 그대로이고 칸이 가리는 높이만 알린다.
+TEST(AssistantLayout_TellsWhatTheFindBarCovers) {
+    const Vec2 size{480, 900};
+    const auto columns = AssistantLayout::ReadColumns(size, false);
+    AssistantLayout::Heights heights = Bare();
+    const AssistantLayout closed(size, columns, heights);
+    heights.find = 33;
+    const AssistantLayout open(size, columns, heights);
+    CHECK(closed.findRoom == 0);
+    CHECK(AssistantStyle::TitleHeight + open.findRoom == open.findTop + 33);
+    CHECK(open.chatTop == closed.chatTop && open.chatHeight == closed.chatHeight);
+}
+
 // 카드는 대화 칸의 60%를 넘지 않고, 낮은 창에서는 대화가 96을 가질 만큼만 받는다.
 TEST(AssistantLayout_LimitsTheCard) {
     CHECK(AssistantLayout::CardRoom(2000, OneLine, 0) == (2000 - 42.0f) * 0.6f);

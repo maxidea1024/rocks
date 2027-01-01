@@ -224,7 +224,7 @@ void AssistantRequestCard::AddQuestions(const AgentChatRequest& request,
                                       ui::ColorRef{ui::ColorSource::Foreground}));
             if (!choice.note.IsEmpty()) {
                 parts.Add(lines, parts.Paragraph(Text::FromValue(choice.note.View()),
-                                                 AssistantStyle::Small(), AssistantStyle::Dim()));
+                                                 AssistantStyle::Small(), AssistantStyle::Faint()));
             }
 
             auto button =
