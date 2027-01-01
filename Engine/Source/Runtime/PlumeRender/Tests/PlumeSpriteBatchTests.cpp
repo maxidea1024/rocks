@@ -318,6 +318,7 @@ TEST(PlumeRender_SpriteBatchStatesDrawOrder) {
     REQUIRE(data.Add(particles, empty, false) != nullptr);
     REQUIRE(data.Add(particles, empty, false) != nullptr);
     REQUIRE(data.data.ribbonRenderers.TryEmplaceBack(TestAllocator()));
+    REQUIRE(data.data.meshRenderers.TryEmplaceBack(TestAllocator()));
     // 그리기 순서: Mesh 0, Sprite 1, Ribbon 0, Sprite 0.
     PlumeRendererDrawSlot mesh;
     mesh.kind = PlumeRendererKind::Mesh;
