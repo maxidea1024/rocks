@@ -250,7 +250,7 @@ internal static class CLanguageTests
         string c17 = windows ? "/clang:-std=c17" : "-std=c17";
         string c23 = windows ? "/clang:-std=c23" : "-std=c23";
         List<string> Compile(NativeBuildRequest from, string module, string file) =>
-            ActionGraph.Create(from).Actions.Single(action => action.Kind == "Compile" && action.Module == module && action.Arguments.Contains(file)).Arguments.ToList();
+            ActionGraph.Create(from).Actions.Single(action => action.Kind == "Compile" && action.Module == module && action.Source == file).Arguments.ToList();
         List<string> chosen = Compile(request, "C23Lib", source);
         Check(chosen.IndexOf(c17) >= 0 && chosen.IndexOf(c23) > chosen.IndexOf(c17), "C23 must follow the C17 of the profile: " + string.Join(' ', chosen));
         Check(!Compile(request, "C23Lib", cpp).Contains(c23), "C++ translation units of the same module must not receive the C standard");
