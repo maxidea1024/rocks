@@ -1502,7 +1502,7 @@
 
 ### 7.101 올리는 양이 많은 프레임에만 CPU가 GPU를 기다리며 멈춘다
 
-- **증상:** GPU는 노는데 렌더 스레드가 업로드(`AllocateUpload`) 안에서 fence를 기다린다. 물체가 적은 화면에서는 멀쩡하다.
+- **증상:** GPU는 노는데 렌더 스레드가 업로드(`D3D12Device::StageUpload`) 안에서 fence를 기다린다. 물체가 적은 화면에서는 멀쩡하다.
 - **원인:** 업로드 ring이 4 MiB로 고정이었다. 몇 프레임의 몫이 그보다 크면 앞 프레임의 GPU 일이 끝나야 자리가 났다.
 - **고침:** 자리가 없으면 기다리지 않고 ring을 두 배로 키운다(64 MiB까지. RenderBase 4.4절, 개정 130). 시험은 `UploadRing_GrowsToItsLimit`과 Sandbox의 `RunRingGrowth`에 있다. 그래도 기다리면 ring보다 큰 업로드나 `DeviceDesc::uploadRingBytes`로 고정한 크기를 본다.
 
