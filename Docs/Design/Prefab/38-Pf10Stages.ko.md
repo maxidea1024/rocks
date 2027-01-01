@@ -86,12 +86,12 @@ Result<Guid> MakePrefabFromActorsRecorded(TransactionHistory& history, World& wo
 
 #### 16.45.16 PF10a 세부 설계
 
-상태: 설계다. 교차 검증 뒤에 구현한다. E2의 큰 결정은 그대로이고, 코드를 읽으며 정한 세부와 바꾼 것을 적는다.
+상태: 설계다. 교차 검증(2027-01-01)의 지적을 반영했다. E2의 큰 결정은 그대로이고, 코드를 읽으며 정한 세부와 바꾼 것을 적는다.
 
 **원형 공급을 `PrefabSubsystem`이 갖는다.** Tryout Engine의 타입은 World가 끝나면 등록이 풀리므로 원형을 쥔 것도 World와 함께 사라져야 한다. 그래서 공급을 호출자가 빌려주지 않고 subsystem에 넘긴다.
 
 ```cpp
-// 배치의 원형을 대는 쪽이다. PrefabSubsystem이 소유하고 World가 끝날 때 먼저 없앤다.
+// 배치의 원형을 대는 쪽이다. PrefabSubsystem이 소유한다. 배치 서비스가 가리키므로 그보다 나중에 없앤다.
 class PrefabPlacementSupply {
 public:
     virtual ~PrefabPlacementSupply() = default;
@@ -104,7 +104,7 @@ public:
     virtual Result<void> Adapt(PrefabPlacement& placement, AssetDiagnostic* failure) noexcept;
 };
 
-// 레벨을 넣기 전에 한 번 부른다. 펼친 인스턴스나 보관한 배치가 있으면 Busy다.
+// 레벨을 넣기 전에 한 번 부른다. 펼친 인스턴스나 보관한 배치가 있거나 배치 hook 안이면 Busy다.
 Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply) noexcept;
 ```
 
@@ -114,8 +114,15 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 | Tryout | Game과 같다. AssetManager가 없으면 묶지 않는다 | 편집 중인 레벨을 넣을 때만 `UseSupply`로 쿠킹 모양 공급을 준다 |
 | Editor | 아무것도 묶지 않는다 | `EditorLevelSession::Open`이 `UseSupply`로 편집기 공급을 준다 |
 
-- 미리보기 World와 `EditorLevelWorld`는 `UseSupply`를 부르지 않는다. 묶지 않은 subsystem은 World의 배치 hook 자리를 차지하지 않으므로 `EditorLevelWorld`가 지금처럼 스스로 묶을 수 있다.
+- 미리보기 World는 `UseSupply`를 부르지 않는다. 묶지 않은 subsystem은 World의 배치 hook 자리를 차지하지 않는다. `EditorLevelWorld`에는 World subsystem이 없으므로 지금처럼 스스로 묶는다.
+- `Initialize`가 World의 종류를 본다. 지금은 `WantsPrefabs`가 Game만 만들어서 검사가 없다. Editor에서 AssetManager에 묶으면 안 된다.
+- subsystem 목록이 없는 편집 세션은 `PrefabSubsystem`도 없다. 그때 배치는 지금처럼 펼치지 않고 Warning을 남긴다.
+- Tryout은 레벨을 넣는 길이 둘이다. 주 레벨은 `PrepareTryoutWorld`, 아니면 `PopulateTryoutWorld`가 바로 넣는다. 두 길 모두 `HoldLevelAssets`를 부르는 자리에서 공급을 주고, 공급은 부를 때마다 새로 만든다.
 - Tryout에서 `OpenMap`으로 다른 맵에 가면 그 World는 쿠킹한 레벨을 AssetManager로 연다. 편집 중인 레벨이 아니므로 Game과 같은 길이다.
+
+**공급을 바꾸는 순서와 놓는 때.**
+- `UseSupply`는 `PrefabWorld`와 캐시가 있으면 그대로 두고 배치 서비스만 바꾼다. World는 배치 타입 하나에 묶음 하나만 받으므로 새 서비스를 옛것 옆에 묶을 수 없다. 새 공급의 `Bind`를 먼저 끝내고, 옛 서비스를 없앤 뒤 새 서비스를 묶는다. 묶기가 실패하면 옛 공급으로 다시 묶고 오류를 돌려준다.
+- `Deinitialize`에서 배치 서비스, 공급(기억한 원형까지), `PrefabWorld`, 캐시 순서로 놓는다. 소멸자까지 미루지 않는다. `ScriptGameSubsystem`은 내려갈 때 Sparks 타입을 쥔 것이 남아 있으면 Fatal이다.
 
 **Tryout은 편집기 구성이 아니라 쿠킹 구성으로 펼친다.** 11장 14.9절은 편집 World와 같은 편집기 구성을 묶으라고 했다. 다음 셋 때문에 바꾼다.
 - Tryout World는 EditorOnly Component를 `Unsupported`로 거부한다. 편집기 원형에는 그것이 들어 있다.
@@ -128,10 +135,16 @@ Result<void> PrefabSubsystem::UseSupply(UniquePtr<PrefabPlacementSupply> supply)
 3. `Adapt`가 배치의 사본에서 빠진 노드의 항목을 빼고, 플랫폼별 값을 편집기 프로파일로 풀고, `baseRevision`과 `layerRevisions`를 이 원형의 키로 바꾼다. 키가 다르면 쿠킹 구성은 배치를 거부한다.
 
 - 2와 3은 쿠커의 `PrepareSource`, `CookPlacement`와 같은 코드다. `CookContext`를 쓰지 않는 부품으로 떼어 쿠커와 공급이 함께 쓴다.
-- 만든 쿠킹 원형은 공급이 (prefab, 편집기 키)마다 기억한다. `PrefabWorld`의 캐시에는 넣지 않는다. AssetManager가 준 쿠킹 원형과 키가 다를 수 있어 한 칸을 서로 밀어낸다.
-- 고아가 된 override처럼 쿠킹이 거부하는 진단은 Tryout에서 Warning이고 배치는 펼친다. 편집 World에 보이던 것이 Tryout에서 통째로 사라지면 까닭을 알기 어렵다. 쿠킹은 지금처럼 오류로 알린다. `PrefabWorldDesc`에 이것을 고르는 값을 더하고 Tryout만 켠다.
+- `Adapt`는 `SpawnPrefabPlacement`가 배치의 사본에 부른다. 배치 hook만이 아니라 `RetryFailedPrefabPlacements`도 이 함수로 펼치기 때문이다. 펼치지 못해 보관하는 원소는 바꾸기 전 모양이다.
+- Tryout World에는 쿠킹한 레벨의 배치도 들어올 수 있다. 본문에 합치지 않은 레벨 인스턴스는 AssetManager로 올린다. 그래서 `baseRevision`을 먼저 본다. 이 공급의 쿠킹 키와 같으면 이미 쿠킹한 배치이므로 그대로 둔다. 아니면 맞추고, 편집기 키와도 다르면 지금 편집 World처럼 `PrefabPlacementRevisionChanged` Warning을 남긴다.
+- 만든 쿠킹 원형은 공급이 prefab마다 하나 기억하고, 편집기 키가 달라지면 바꾼다. `PrefabWorld`의 캐시에는 넣지 않는다. AssetManager가 준 쿠킹 원형과 키가 다를 수 있어 한 칸을 서로 밀어낸다.
+- 고아가 된 override처럼 쿠킹이 거부하는 진단은 Tryout에서 Warning이고 배치는 펼친다. 편집 World에 보이던 것이 Tryout에서 통째로 사라지면 까닭을 알기 어렵다. 쿠킹은 지금처럼 오류로 알린다. 거부하는 자리가 셋이다.
+  - 원형과 배치의 쿠킹 부품은 진단을 목록으로 돌려주고, 쿠커만 그것을 오류로 만든다.
+  - spawn은 이 배치에만 쓰는 인자로 거부를 끈다. World 전체의 설정으로 두면 게임 코드가 부르는 `SpawnPrefab(lease)`까지 느슨해진다.
 
-**값 편집의 거부는 한곳이다.** 편집기의 값 쓰기는 모두 `EditObjects`, `EditField`, `InteractiveEdit`를 지나고, 명령과 Inspector는 먼저 `CanEditTargets`를 묻는다. 그래서 `EditObservers`에 문지기를 하나 둔다.
+**Tryout은 배치의 prefab이 쓰는 Sparks 클래스 에셋도 미리 올린다.** 쿠킹은 원형의 본문 타입과 클래스 쓰임마다 클래스 에셋을 Hard 의존으로 더한다(`AddClassAssets`). 지금 Tryout의 `body.classTypes`에는 override가 더하거나 고른 타입만 있다. 공급이 펼칠 때 더하는 것은 안 된다. `HoldClassAssets`는 목록을 통째로 바꾸고 World Tick 안에서 부를 수 없는데, 스트리밍 셀은 프레임 중에 펼친다. 그래서 레벨을 인코딩할 때 모든 배치의 prefab에서 같은 타입을 모은다. 중첩 prefab, override가 더한 중첩, 본문에 합친 레벨의 배치까지 본다. 모으는 함수는 쿠커와 함께 쓴다.
+
+**값 편집의 거부는 한곳이다.** 편집기의 값 쓰기는 모두 `EditObjects`, `EditField`, `InteractiveEdit`를 지나고, 명령은 먼저 `CanEditTargets`를 묻는다. 그래서 `EditObservers`에 문지기를 하나 둔다. 타입에 `canEdit` hook이 없는 객체도 막아야 하므로 `FindRefusedTarget`이 hook을 찾기 전에 묻는다.
 
 ```cpp
 // 형이 아니라 편집기가 정하는 거부다. 거짓이면 그 객체의 편집이 CanEdit 거부와 같이 Unsupported다.
@@ -142,14 +155,42 @@ public:
 void EditObservers::SetGuard(const EditGuard* guard) noexcept;
 ```
 
-- 편집 World의 `WorldDocument`가 문지기를 건다. 인스턴스의 Actor와 그 안의 객체면 거부한다. 임시로 숨기기는 값이 아니라 World의 상태라 이 길을 지나지 않고, 인스턴스에도 된다. 출처가 Propagation이나 Undo면 묻지 않는다.
+- `EditorLevelSession`이 편집 World에 문지기를 건다. `WorldDocument`에 두면 뒤에 만들 prefab 편집 창까지 막는다. 인스턴스의 Actor와 그 안의 객체면 거부한다. 임시로 숨기기는 값이 아니라 World의 상태라 이 길을 지나지 않고, 인스턴스에도 된다. 출처가 Propagation이나 Undo면 묻지 않는다.
 - 도구가 이 길을 모르고 써도 조용히 잃지 않는다. PF10a에는 저장 동기화가 없어서, 막지 못한 값은 저장할 때 사라진다.
 - PF10b는 문지기를 없애지 않고 E4와 E8의 거부로 좁힌다.
 
-**구조 편집의 거부.** `StructuralEdits`의 기록 함수(지우기, 붙이기, 떼기, Component 더하기·빼기, 하위 객체 더하기·빼기)와 `CheckActorDuplicate`, `CheckComponentDuplicate`, `CheckAttachActor`가 인스턴스의 객체를 받으면 아무것도 하지 않고 `Unsupported`다. 목록에 하나라도 섞여 있으면 전체를 거부한다. 지금 지우기는 `Fatal`이므로 이 검사가 기록보다 앞선다.
+**배치한 객체인지 묻는 함수는 하나다.** `EditorBackend`에 `IsPlacedPrefabObject(world, object)`를 둔다. 객체에서 Actor까지 올라가 World 장부의 항목이 있는지 본다(`GetActorLedgerEntry`). 복제가 이미 쓰는 기준이다. `SpawnedActors`에 있는지로 보면 안 된다. 끌어 놓기의 미리보기 Actor도 거기에 있다. 문지기, 구조 편집, 명령 검사, 폴더, 메시 묶기, Simulation 변경 지키기, Inspector가 모두 이 함수를 쓴다. 그래서 어느 것도 Prefab 모듈에 의존하지 않는다.
 
-**까닭을 알린다.** `CommandIssue::PlacedPrefab`을 더한다. 명령은 대상 검사에서 이 까닭으로 거부하고, 화면의 알림은 이 값으로 글을 고른다. Inspector는 행의 편집 상태에 같은 글을 넣어 읽기 전용과 툴팁으로 보인다. 글은 하나다.
+**구조 편집의 거부.** 기록이나 Transaction을 시작하기 전에 거부한다. 지금 지우기는 기록하는 길에서 `Fatal`이고, 기록하지 않는 길에서는 인스턴스의 Actor를 조용히 부순다.
 
-**읽기 전용으로 여는 조건.** 고아 참조가 있으면 펼치지 못한 배치가 없어도 읽기 전용이다.
+| 편집 | 거부하는 것 |
+|---|---|
+| 지우기, 떼기, Component 더하기·빼기, 하위 객체 더하기·빼기 | 대상이 배치한 객체. 목록에 하나라도 있으면 전체 |
+| 붙이기 | 자식이나 부모가 배치한 객체. 보통 Actor를 인스턴스에 붙이는 것도 거부한다 |
+| Component 복제 | 배치한 Component. 거부 까닭에 값을 더한다 |
+| Actor 복제 | 지금처럼 인스턴스의 Actor만 빼고 나머지를 복제하며 까닭을 알린다(`ActorDuplicateRefusal::PrefabInstance`). 바꾸지 않는다 |
+| 폴더 옮기기 | 선택에 배치한 Actor가 있으면 Transaction을 열기 전에 전체 |
+| 폴더 지우기 | 배치한 Actor는 건너뛴다. 인스턴스 때문에 폴더를 지우지 못하면 안 된다 |
+| 메시 묶기 다시 하기 | 지금은 `PrefabNode`만 본다. override가 더한 Actor도 거부한다 |
+| Simulation 변경 지키기 | 배치한 Actor는 모으지 않고 몇 개를 뺐는지 한 번 알린다. 그것뿐이면 명령을 끈다 |
+
+**까닭을 알린다.** `CommandIssue::PlacedPrefab`을 더한다. 명령의 대상 검사가 `CanEditTargets`보다 먼저 배치한 객체인지 보고 이 까닭으로 거부한다. `CanEditTargets`는 몇 번째 대상인지만 돌려주므로 까닭을 알 수 없다. 화면의 알림은 이 값으로 글을 고른다. Inspector는 스스로 `canEdit` hook을 부르고 hook이 없는 타입은 묻지 않으므로, 이미 있는 `InspectorEditGate`로 읽기 전용과 툴팁을 준다. 글은 하나다.
+
+**고아 참조는 지키고, 레벨은 고칠 수 있게 연다.** 처음에는 고아 참조가 있으면 읽기 전용으로 열려고 했다. 그러면 레벨이 약하게 가리키던 prefab 노드 하나를 지웠을 때 그 레벨을 다시는 고칠 수 없다. 읽기 전용을 푸는 명령은 아직 없다. UE는 못 찾은 참조를 비우고 저장 때 잃는다. 우리는 행을 지킨다.
+- 편집 World에서 대상을 찾지 못한 행이 있으면 World가 그 Level의 행 목록을 순서대로 보관한다. 참조 자리는 지금처럼 null이다.
+- 저장 검증이 만든 행에 보관한 행을 원래 순서의 자리에 끼워 넣는다. 그래서 고치지 않고 저장하면 같은 byte다.
+- 끼우지 않는 경우: 그 자리에 값이 있음, 자리까지의 배열 원소 수가 열 때와 다름, 가리키던 객체가 이 Level에 없음. 앞의 둘은 보관에서도 뺀다. 마지막은 지우기를 undo할 수 있으므로 남긴다.
+- 그 자리에 값을 넣었다가 저장하지 않고 다시 비우면 보관한 행이 되살아난다. 값의 변화를 따로 좇지 않는다.
+- `RetryFailedPrefabPlacements`가 배치를 펼치면 보관한 행을 다시 이어 본다.
+- 경로나 가리키던 객체가 잘못된 행은 보관하지 못한다. 지금처럼 Error를 남기고, 펼치지 못한 배치와 함께 있을 때만 읽기 전용이다.
+
+**그대로 저장하면 같은 byte라는 기준의 범위.** 스트리밍 기술 행의 범위·참조·격자는 펼친 Actor에서 계산한다. 그래서 펼치지 않는 지금의 Strata가 마지막으로 저장했거나 그 뒤에 prefab이 바뀐 레벨은 처음 저장할 때 달라진다. 기준은 펼친 채 저장했고 prefab이 그대로인 레벨이며, 그 밖의 레벨은 한 번 저장한 뒤 다시 저장하면 같아야 한다.
+
+**낡은 배치의 경고.** PF10a에는 저장 동기화가 없어 저장해도 `baseRevision`이 그대로다. "레벨을 다시 저장할 때까지"라는 경고의 글이 틀리게 되므로 PF10b까지는 저장을 권하지 않는 글로 바꾼다. 값만 새로 적지 않는다. override를 함께 옮기지 않으면 낡았다는 표시만 사라진다.
 
 **패키지의 수명.** 펼치면서 연 prefab 패키지는 레벨의 다른 의존과 같다. 레벨을 닫아도 열린 채 두고 에셋 세션이 끝날 때 닫는다. 열기가 실패하면 그 호출이 연 것을 지금처럼 닫는다.
+
+**구현하며 확인할 것.**
+- 편집 World에서 편집기 서비스가 `EditObjects` 밖으로 인스턴스의 Component에 쓰는 곳(지형, 식생, 메시 데이터).
+- `EditObjects`로 쓰지만 사용자의 편집이 아닌 서비스가 문지기에 막히지 않는지.
+- 공급이 패키지 registry를 읽을 때 필요한 `ObjectAccessScope`. 레벨 쿠킹의 배치 부품은 따로 연다.
