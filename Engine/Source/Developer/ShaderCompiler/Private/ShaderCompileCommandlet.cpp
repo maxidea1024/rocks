@@ -32,7 +32,8 @@ constexpr char CommandName[] = "shader-compile";
 constexpr char Usage[] =
     "usage: shader-compile [--project=<dir>] --format=<id> [--format=<id>]... "
     "[--define=<NAME>=<VALUE>]... [--option=<name>=<value>]... [--out=<dir>] [--workers=<n>] "
-    "[--no-cache] [--keep-input] [--progress=console|jsonl] [--no-progress] [--parent-control] "
+    "[--no-cache] [--keep-input] [--source-layout=compact|lines] [--progress=console|jsonl] "
+    "[--no-progress] [--parent-control] "
     "<virtual path>:<entry>:<vertex|pixel|compute>...\n";
 // 진행 작업 제목이다(진행 보고 12장 — UE "Compiling Shaders" 알림 자리).
 constexpr TextLiteral CompileTaskTitle =
@@ -97,6 +98,8 @@ struct Arguments {
     StringView project;
     StringView out;
     StringView workers;
+    // 컴파일할 글의 꼴이다(compact·lines, 비면 compact).
+    StringView sourceLayout;
     bool noCache = false;
     bool keepInput = false;
     bool help = false;
@@ -157,8 +160,9 @@ bool Parse(Span<const StringView> args, Arguments& out, const char*& reason) noe
                 return false;
             }
 
-            StringView* const single[] = {&out.project, &out.out, &out.workers};
-            const char* const singleNames[] = {"--project", "--out", "--workers"};
+            StringView* const single[] = {&out.project, &out.out, &out.workers, &out.sourceLayout};
+            const char* const singleNames[] = {"--project", "--out", "--workers",
+                                               "--source-layout"};
             bool matched = false;
             for (usize index = 0; index < sizeof(single) / sizeof(single[0]); ++index) {
                 if (name == StringView(singleNames[index])) {
@@ -222,6 +226,12 @@ bool Parse(Span<const StringView> args, Arguments& out, const char*& reason) noe
             reason = "out of memory";
             return false;
         }
+    }
+
+    if (!out.sourceLayout.IsEmpty() && out.sourceLayout != "compact" &&
+        out.sourceLayout != "lines") {
+        reason = "--source-layout is compact or lines";
+        return false;
     }
 
     if (!out.help && out.jobs.IsEmpty()) {
@@ -514,6 +524,8 @@ private:
         config.workRoot = workRoot_.View();
         config.workerCount = workers;
         config.keepInput = arguments_.keepInput;
+        config.sourceLayout = arguments_.sourceLayout == "lines" ? ShaderSourceLayout::SourceLines
+                                                                 : ShaderSourceLayout::Compact;
         Result<int32> result = Result<int32>::Success(ExitSucceeded);
         {
             ShaderCompileManager manager(config);

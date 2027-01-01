@@ -22,6 +22,7 @@
 #define DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES forwardLight_virtualShadowPages
 #define DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL forwardLight_virtualShadowPool
 #define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_MASKS 1
 // UE Deferred 수신자 bias(26.7절 — Forward+는 쓰지 않는다).
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
 // UE USE_TRANSMISSION — profile 픽셀의 투과 광원 투과(32.6.19절 — Forward+는 UE FORWARD_SHADING처럼 쓰지 않는다).

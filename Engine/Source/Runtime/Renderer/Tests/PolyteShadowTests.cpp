@@ -127,8 +127,13 @@ struct CasterBench {
                lists.AppendPolyte(chunks, movingChunks, shadows, range).IsOk();
     }
 
+    // PolyteDrawsShadow를 뺀 값이다. 모든 후보가 그 bit를 가져야 하므로 없으면 맞는 행이 없는
+    // 값이다.
     uint32 Caster(uint32 index) const noexcept {
-        return shadows.polyteCasters[range.polyteOffset + index];
+        const uint32 caster = shadows.polyteCasters[range.polyteOffset + index];
+        return (caster & polyte_layout::PolyteDrawsShadow) != 0
+                   ? caster & ~polyte_layout::PolyteDrawsShadow
+                   : ~0u;
     }
 
     uint32 GpuRow(uint32 row) const noexcept {

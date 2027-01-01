@@ -90,11 +90,25 @@ TEST(WorldIntegration_StaticMeshRenderDescMapsStreams) {
     REQUIRE(desc.sections.Size() == 2);
     CHECK(desc.sections[0].firstIndex == 0 && desc.sections[0].indexCount == 3);
     CHECK(desc.sections[1].firstIndex == 3 && desc.sections[1].indexCount == 3);
+    CHECK(desc.sections[0].castShadow && desc.sections[0].visibleInRayTracing);
+    CHECK(!desc.sections[0].disabled);
     CHECK(desc.texCoordCount == 3);
     CHECK(desc.vertexCount == 4);
     CHECK(desc.bounds.center == Vec3d(0.0, 0.0, 5.0));
     CHECK(desc.bounds.extent == Vec3d(50.0, 50.0, 5.0));
     CHECK(desc.bounds.sphereRadius == 71.0);
+
+    // 섹션의 설정은 저마다 따로 옮긴다.
+    for (uint32 setting = 0; setting < 3; ++setting) {
+        fixture.lod.sections[1].castShadow = setting != 0;
+        fixture.lod.sections[1].visibleInRayTracing = setting != 1;
+        fixture.lod.sections[1].disabled = setting == 2;
+        REQUIRE(MakeStaticMeshRenderDesc(fixture.lod, Bulk, fixture.bounds, out));
+        const render::RenderMeshSection& section = out.desc.sections[1];
+        CHECK(section.castShadow == (setting != 0));
+        CHECK(section.visibleInRayTracing == (setting != 1));
+        CHECK(section.disabled == (setting == 2) && out.desc.sections[0].castShadow);
+    }
 
     // Short4Snorm 기저는 stride 16, 법선 offset +8이다. 색이 없으면 stream이 하나 준다.
     fixture.lod.data.rawBytes = 224;

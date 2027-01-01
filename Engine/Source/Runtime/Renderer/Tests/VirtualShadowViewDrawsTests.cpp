@@ -377,6 +377,110 @@ TEST(VirtualShadowCasters_SelectsTerrain) {
     CHECK(bench.casters->TerrainRows().IsEmpty());
 }
 
+// 화소의 모양이 달라지는 머티리얼의 지형은, 정점을 옮기지 않아도 늘 동적 층에 그린다.
+TEST(VirtualShadowCasters_AnimatedTerrainStaysDynamic) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    options.animatesPixelShape = true;
+    options.shaderSet = 0x72;
+    const renderer_test::TestMaterial blinking(allocator, options);
+    ViewDrawsBench bench;
+    constexpr RenderMaterialId BlinkingId{SlotHandle{13, 1}};
+    REQUIRE(bench.ready && blinking.ready &&
+            bench.scene.materials.table.Add(BlinkingId, blinking.Desc()));
+    const RenderMaterialId mixed[] = {DrawMaterialId, BlinkingId};
+    RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+    adds[1].desc.materials = mixed;
+    REQUIRE(bench.AddTerrains(adds));
+    const RenderTerrainTable& table = bench.scene.scene.Terrains();
+    CHECK(!table.ShapeChanges(0) && table.ShapeChanges(1));
+    CHECK(!table.WorldOffsetActive(1) && !table.HasUnboundedWorldOffset(1));
+
+    VirtualShadowCasterRules rules;
+    rules.terrain = true;
+    REQUIRE(bench.Collect(bench.lights.lamp, {}, rules));
+    const Span<const VirtualShadowTerrainRow> rows = bench.casters->TerrainRows();
+    REQUIRE(rows.Size() == 2);
+    CHECK(rows[0].caster.row == (table.GpuRow(0) | polyte_layout::PolyteDrawsStatic));
+    CHECK(rows[1].caster.row == (table.GpuRow(1) | polyte_layout::PolyteDeforms));
+
+    VirtualShadowSceneState state(bench.scene.allocator);
+    const PolyteRowSource source(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                                 bench.scene.polyte);
+    VirtualShadowStateInputs inputs;
+    inputs.scene = &bench.scene.scene;
+    inputs.polyte = &source;
+    inputs.terrain = true;
+    inputs.materials = &bench.scene.materials.table;
+    inputs.scheduler = &bench.scheduler;
+    REQUIRE(state.Update(inputs) && state.Changes().Size() == 2);
+    CHECK(state.Changes()[0].touchesStatic && !state.Changes()[1].touchesStatic);
+}
+
+// 지형이 고른 캐시 방식이 층을 정한다(13.3절). 고르는 곳과 견주는 곳이 같은 답을 쓴다.
+TEST(VirtualShadowCasters_TerrainCacheBehaviorChoosesTheLayer) {
+    constexpr RenderShadowCacheBehavior Behaviors[] = {
+        RenderShadowCacheBehavior::Auto, RenderShadowCacheBehavior::Always,
+        RenderShadowCacheBehavior::Rigid, RenderShadowCacheBehavior::Static};
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.usesWpo = true;
+    options.shaderSet = 0x73;
+    const renderer_test::TestMaterial waving(allocator, options);
+    ViewDrawsBench bench;
+    constexpr RenderMaterialId WavingId{SlotHandle{13, 1}};
+    REQUIRE(bench.ready && waving.ready &&
+            bench.scene.materials.table.Add(WavingId, waving.Desc()));
+    const RenderMaterialId materials[] = {WavingId, WavingId};
+    // 앞의 넷은 가만히 있는 머티리얼, 뒤의 넷은 흔들리는 머티리얼이다.
+    RenderTerrainAdd adds[8];
+    for (uint32 row = 0; row < 8; ++row) {
+        adds[row] = RenderTerrainAdd{Terrain(row), TerrainAt(200.0 * row)};
+        adds[row].desc.shadowCacheBehavior = Behaviors[row % 4];
+        if (row >= 4) {
+            adds[row].desc.materials = materials;
+        }
+    }
+
+    REQUIRE(bench.AddTerrains(adds));
+    const RenderTerrainTable& table = bench.scene.scene.Terrains();
+    constexpr bool Dynamic[] = {false, true, false, false, true, true, false, false};
+    for (uint32 row = 0; row < 8; ++row) {
+        CHECK(table.ShapeChanges(row) == Dynamic[row]);
+        CHECK(table.WorldOffsetActive(row) == (row >= 4));
+    }
+
+    VirtualShadowSceneState state(bench.scene.allocator);
+    const PolyteRowSource source(bench.scene.scene, bench.scene.gpu, bench.scene.meshes,
+                                 bench.scene.polyte);
+    VirtualShadowStateInputs inputs;
+    inputs.scene = &bench.scene.scene;
+    inputs.polyte = &source;
+    inputs.terrain = true;
+    inputs.materials = &bench.scene.materials.table;
+    inputs.scheduler = &bench.scheduler;
+    REQUIRE(state.Update(inputs) && state.Changes().Size() == 8);
+    for (uint32 row = 0; row < 8; ++row) {
+        CHECK(state.Changes()[row].touchesStatic == !Dynamic[row]);
+    }
+
+    VirtualShadowCasterRules rules;
+    rules.terrain = true;
+    REQUIRE(bench.Collect(bench.lights.lamp, {}, rules));
+    for (const VirtualShadowTerrainRow& item : bench.casters->TerrainRows()) {
+        uint32 row = 0;
+        while (row < 8 && table.GpuRow(row) != (item.caster.row & polyte_layout::PolyteRowMask)) {
+            ++row;
+        }
+
+        REQUIRE(row < 8);
+        CHECK(((item.caster.row & polyte_layout::PolyteDeforms) != 0) == Dynamic[row]);
+        CHECK(((item.caster.row & polyte_layout::PolyteDrawsStatic) != 0) == !Dynamic[row]);
+    }
+}
+
 // 지형의 상태를 지난번과 견주는 시험이다(9.1절). 물체는 없다.
 struct TerrainStateBench {
     explicit TerrainStateBench(ViewDrawsBench& owner) : bench(owner), state(owner.scene.allocator) {
@@ -389,9 +493,33 @@ struct TerrainStateBench {
         inputs.scene = &bench.scene.scene;
         inputs.polyte = &source;
         inputs.terrain = terrain;
+        VirtualShadowStateView views[ViewCount];
+        for (uint32 index = 0; index < viewCount; ++index) {
+            views[index] = VirtualShadowStateView{index + 1u, &bench.screens[index], shifts[index]};
+        }
+
+        const uint64 second = 2;
+        inputs.views = Span<const VirtualShadowStateView>(views, viewCount);
+        inputs.idleViews = Span<const uint64>(&second, idleSecond ? 1u : 0u);
+        if (viewCount != 0) {
+            inputs.localTerrainLods = bench.screens[0].terrainLods.View();
+        }
+
         inputs.materials = &bench.scene.materials.table;
         inputs.scheduler = &bench.scheduler;
         return state.Update(inputs).IsOk();
+    }
+
+    // 화면이 모든 지형을 이 LOD로 그린다.
+    void SetLod(uint32 view, float value) noexcept {
+        for (float& lod : bench.screens[view].terrainLods) {
+            lod = value;
+        }
+    }
+
+    // 이 화면의 방향광에 내는 상자의 bit다.
+    uint32 ViewBit(uint32 view) const noexcept {
+        return 1u << state.SlotOf(view + 1u);
     }
 
     // 지형 하나를 갱신하고 견준다.
@@ -404,7 +532,115 @@ struct TerrainStateBench {
 
     ViewDrawsBench& bench;
     VirtualShadowSceneState state;
+    // 가상 그림자를 읽는 화면의 수와, 화면마다 방향광을 읽는가(worldOffsetShift)다.
+    uint32 viewCount = 0;
+    int32 shifts[ViewCount] = {};
+    // 둘째 화면은 읽지 않지만 그 페이지를 남겨 두었다.
+    bool idleSecond = false;
 };
+
+// LOD가 0.25보다 크게 달라지면 다시 그려야 하는 높이 차다. 화면에서 작아도 마찬가지다.
+void MakeLodsMatter(TerrainRenderDesc& desc, Span<const float> deltas) noexcept {
+    desc.mipToMipMaxDeltas = deltas;
+    desc.lod0ScreenSizeSquared = 0.03f;
+    desc.lod1ScreenSizeSquared = 0.02f;
+}
+
+struct LinearDeltas {
+    LinearDeltas() noexcept {
+        usize index = 0;
+        for (int32 source = 0; source <= terrain_draw_bench::MaxLod; ++source) {
+            for (int32 target = source + 1; target <= terrain_draw_bench::MaxLod; ++target) {
+                values[index++] = 1000.0f * static_cast<float>(target - source);
+            }
+        }
+    }
+
+    float values[15];
+};
+
+// 지형을 그리는 LOD가 그려 둔 것과 많이 달라지면 그 화면의 방향광과, 첫 화면이면 지역 광원에
+// 상자를 낸다. 견주는 것은 화면마다 그린 LOD의 범위다.
+TEST(VirtualShadowSceneState_TerrainLods) {
+    ViewDrawsBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId plain[] = {DrawMaterialId};
+    const RenderMaterialId limited[] = {LimitedId};
+    const LinearDeltas deltas;
+    // 둘째에는 높이 차의 표가 없고 셋째는 늘 흔들린다. 둘은 LOD로 상자를 내지 않는다.
+    RenderTerrainAdd adds[] = {TerrainOf(0, plain), TerrainOf(1, plain), TerrainOf(2, limited)};
+    MakeLodsMatter(adds[0].desc, deltas.values);
+    MakeLodsMatter(adds[2].desc, deltas.values);
+    REQUIRE(bench.AddTerrains(adds));
+    TerrainStateBench states(bench);
+    states.viewCount = 2;
+    const VirtualShadowSceneState& state = states.state;
+    const auto only = [&](uint32 views, bool local) noexcept {
+        if (!states.Update() || state.Changes().Size() != 1) {
+            return false;
+        }
+
+        const VirtualShadowChange& change = state.Changes()[0];
+        return change.center == adds[0].desc.bounds.origin && change.touchesStatic &&
+               !change.unbounded && change.views == views && change.localLights == local;
+    };
+    const auto quiet = [&]() noexcept { return states.Update() && state.Changes().IsEmpty(); };
+    REQUIRE(states.Update() && state.Changes().Size() == 3);
+    REQUIRE(quiet());
+
+    // 첫 화면: 0.25 → 0.45는 그대로이고, 0.05는 0.45와 많이 다르다.
+    states.SetLod(0, 0.45f);
+    CHECK(quiet());
+    states.SetLod(0, 0.05f);
+    CHECK(only(states.ViewBit(0), true));
+    CHECK(quiet());
+    states.SetLod(0, 0.25f);
+    CHECK(quiet());
+
+    // 둘째 화면의 LOD는 지역 광원과 상관없다.
+    states.SetLod(1, 3.25f);
+    CHECK(only(states.ViewBit(1), false));
+    CHECK(quiet());
+
+    // 두 화면이 함께 바뀌어도 상자는 하나다.
+    states.SetLod(0, 2.0f);
+    states.SetLod(1, 1.0f);
+    CHECK(only(states.ViewBit(0) | states.ViewBit(1), true));
+
+    // 방향광을 읽지 않는 동안의 LOD는 적지 않는다. 다시 읽을 때 그려 둔 것과 견준다.
+    states.shifts[1] = VirtualShadowNoDirectionalShift;
+    states.SetLod(1, 4.0f);
+    CHECK(quiet());
+    states.shifts[1] = 0;
+    CHECK(only(states.ViewBit(1), false));
+
+    // 쉬었다 돌아온 화면도 그렇다.
+    states.viewCount = 1;
+    states.idleSecond = true;
+    states.SetLod(1, 1.0f);
+    CHECK(quiet());
+    states.viewCount = 2;
+    states.idleSecond = false;
+    CHECK(only(states.ViewBit(1), false));
+
+    // 페이지를 남기지 않은 화면은 처음부터 다시 그리므로 알릴 것이 없다.
+    states.viewCount = 1;
+    CHECK(quiet());
+    states.viewCount = 2;
+    states.SetLod(1, 4.0f);
+    CHECK(quiet());
+
+    // 높이가 바뀐 프레임에는 모든 곳에 상자 하나이고, 그때의 LOD부터 다시 적는다.
+    states.SetLod(0, 0.0f);
+    TerrainRenderDesc desc = adds[0].desc;
+    ++desc.heightmapRevision;
+    const RenderTerrainUpdate update{Terrain(0), desc};
+    SceneChangeList changes;
+    changes.terrainUpdates = Span<const RenderTerrainUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(only(NumericLimits<uint32>::Max(), true));
+    CHECK(quiet());
+}
 
 // 지형은 모양이나 머티리얼이 바뀔 때만 상자를 낸다. 상자가 그대로면 하나, 옮기면 옛 것과 새 것이다.
 TEST(VirtualShadowSceneState_TerrainChanges) {
@@ -481,13 +717,21 @@ TEST(VirtualShadowSceneState_UndrawnTerrain) {
         state.ReportUndrawnTerrain(1);
         REQUIRE(states.Update() && state.Changes().Size() == 1);
         CHECK(state.Changes()[0].center == adds[1].desc.bounds.origin);
-        CHECK(state.Changes()[0].touchesStatic);
+        CHECK(state.Changes()[0].touchesStatic && state.Changes()[0].fillsHole);
     }
 
     REQUIRE(states.Update() && state.Changes().IsEmpty());
     state.ReportUndrawnTerrain(2);
     state.ReportUndrawnTerrain(3);
     REQUIRE(states.Update() && state.Changes().IsEmpty());
+
+    // 모양이 바뀐 것은 빠진 것을 채우는 것이 아니다.
+    TerrainRenderDesc desc = adds[1].desc;
+    ++desc.heightmapRevision;
+    REQUIRE(states.Change(1, desc) && !state.Changes().IsEmpty());
+    for (const VirtualShadowChange& change : state.Changes()) {
+        CHECK(!change.fillsHole);
+    }
 }
 
 // 머티리얼이 흔드는 지형은 늘 동적 층이다. 상자가 최대 변위만큼 넓고, 상자가 그대로면 알릴 것이

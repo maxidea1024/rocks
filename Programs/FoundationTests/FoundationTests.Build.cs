@@ -294,7 +294,9 @@ public abstract class TestsModule : ModuleRules
         // The font asset tests (Docs/Design/Font section 10 FV8) save and load packages with the asset test support.
         // The foliage type tests round trip foliage packages with the asset fixtures, and the settings tests read a Config test fixture context
         // (Docs/Design/Foliage/08-Fl1Details.ko.md). The cook processor tests classify dependencies of an index entry for target profiles.
-        ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "WorldIntegration"],
+        ["Foliage"] = ["Ai", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "Physics", "WorldIntegration"],
+        // The plant mesh tests cook meshes with the AI scene support (AiCookedSceneSupport.h).
+        ["PlantGraphTools"] = ["Ai", "AssetTestFixtures", "ConfigTestFixtures", "Engine", "EngineAssets", "Gameplay", "ObjectSerialization", "World"],
         // The foliage tool tests build on the display bench of the Foliage tests, which runs a game with cooked assets (Ai to Gameplay).
         ["FoliageTools"] = ["Ai", "AssetCooker", "AssetDatabase", "AssetNugget", "AssetTestFixtures", "Collision", "ConfigTestFixtures", "ContentHashing", "Engine", "EngineAssets", "Gameplay", "LevelAssets", "LevelAssetsEditor",
             "Material", "Mesh", "MeshSource", "ModuleLoader", "ObjectSerialization", "ProductCookProcessors", "TargetProfiles"],
@@ -952,6 +954,7 @@ public abstract class TestsModule : ModuleRules
         ["TerrainTools"] = ["AssetRuntime"],
         ["Foliage"] = ["AssetRuntime"],
         ["FoliageTools"] = ["AssetRuntime"],
+        ["PlantGraphTools"] = ["AssetRuntime"],
         ["FoliageEditor"] = ["AssetRuntime"],
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["GameFeatures"] = ["AssetRuntime"],

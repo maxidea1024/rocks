@@ -139,6 +139,10 @@ struct MirrorCut {
         uint32 unit = 0;
         uint32 cluster = 0;
         uint32 attachment = PolyteNoAttachment;
+        // 메시에 더 자세한 것이 없거나, 지금은 없거나, 포기한 page에 있어 앞으로도 없다.
+        bool finest = false;
+        bool leaf = false;
+        bool abandoned = false;
     };
 
     // 삼각형마다 셋이다. 붙임의 것은 부품 공간 그대로다.

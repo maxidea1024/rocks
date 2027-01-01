@@ -39,6 +39,10 @@ inline constexpr shader::ShaderParameterLayout VirtualShadowLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<PolyteVirtualShadowParameters>(),
     shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
+inline constexpr shader::ShaderParameterLayout VirtualShadowRasterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
@@ -126,6 +130,14 @@ constexpr shader::ShaderTypeDesc MakeVirtualShadowType(const shader::ShaderTypeN
     desc.parameterLayouts = VirtualShadowLayouts;
     desc.shouldCompile = &ShouldCompileVirtualShadow;
     desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeVirtualShadowRasterType() noexcept {
+    shader::ShaderTypeDesc desc = MakeComputeType(
+        PolyteVirtualShadowRasterComputeType,
+        "/Engine/Private/Polyte/PolyteVirtualShadowRaster.rsf", VirtualShadowRasterLayouts);
+    desc.shouldCompile = &ShouldCompileVirtualShadow;
     return desc;
 }
 
@@ -231,6 +243,8 @@ inline constexpr shader::ShaderTypeDesc VirtualShadowVoxelVertexDesc =
     MakeVirtualShadowType(PolyteVirtualShadowVoxelVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc VirtualShadowVoxelPixelDesc =
     MakeVirtualShadowType(PolyteVirtualShadowVoxelPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc VirtualShadowRasterComputeDesc =
+    MakeVirtualShadowRasterType();
 inline constexpr shader::ShaderTypeDesc ViewDepthVertexDesc =
     MakeViewDepthType(PolyteViewDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ViewDepthPixelDesc =

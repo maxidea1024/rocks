@@ -98,13 +98,8 @@ double TranslucentShadowStartOffsetScale(const TranslucentShadowSetup& setup) no
 
 double TranslucentShadowScreenRadius(const RenderView& view, const Vec3d& center,
                                      double radius) noexcept {
-    // UE ScreenScale(투영 M[0][0]·M[1][1] × 화면 반 크기 가운데 큰 값 — LocalLightScreenRadius와
-    // 같다).
-    const double screenScale =
-        math::Max(view.renderSize.x * 0.5 * view.viewToClipNoJitter.At(0, 0),
-                  view.renderSize.y * 0.5 * view.viewToClipNoJitter.At(1, 1));
     const double distance = (center - view.cameraLocation).Length();
-    return screenScale * radius / math::Max(distance, 1.0);
+    return ShadowScreenScale(view) * radius / math::Max(distance, 1.0);
 }
 
 LocalShadowResolution ComputeTranslucentShadowResolution(double screenRadius, float resolutionScale,

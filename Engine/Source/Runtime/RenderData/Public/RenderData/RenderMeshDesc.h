@@ -70,6 +70,11 @@ struct RenderMeshSection {
     // 어떤 pass도 그리지 않는 섹션이다(쿠킹 MeshRenderSection::disabled — UE
     // FSkelMeshRenderSection::bDisabled). 섹션 번호와 머티리얼 자리는 그대로 있다.
     bool disabled = false;
+    // 그림자를 드리운다(쿠킹 MeshRenderSection::castShadow — Renderer 26.5절). 끄면 화면에는 보이고
+    // 그림자에서만 빠진다. 물체의 RenderInstanceCastShadow도 켜져 있어야 드리운다.
+    bool castShadow = true;
+    // 광선 추적 장면에 넣는다(쿠킹 MeshRenderSection::visibleInRayTracing — RayScene 4.11절).
+    bool visibleInRayTracing = true;
 };
 
 // 삼각형 묶음 하나의 삼각형 수다(section의 마지막 묶음만 적을 수 있다 — Renderer 36.7.2절 VC8b).

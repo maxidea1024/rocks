@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/IntVector.h>
 #include <Foliage/Cells/FoliageCellComponent.h>
 #include <Foliage/FoliageSettings.h>
@@ -38,10 +39,12 @@ public:
     // 루트가 칸의 가운데에 회전과 크기 변화 없이 있는지다.
     bool IsInPlace() const noexcept;
 
+#if ROCKS_WITH_EDITOR
     // 번호가 같은 칸이 둘이 되므로 복제하지 않는다. 식생은 바닥의 사본을 따라 복사된다.
     bool CanBeDuplicated() const noexcept override {
         return false;
     }
+#endif
 
     // 격자 안의 칸 번호다.
     ROCKS_PROPERTY(DisplayOnly, Category = "Foliage",

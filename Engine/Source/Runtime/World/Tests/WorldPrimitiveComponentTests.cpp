@@ -285,6 +285,9 @@ TEST(Primitive_SettersValidateWithoutMobility) {
         CHECK(shape.LightmapType() == LightmapType::Default);
         shape.SetLightmapType(LightmapType::ForceVolumetric);
         CHECK(shape.LightmapType() == LightmapType::ForceVolumetric);
+        CHECK(shape.ShadowCacheBehavior() == ShadowCacheBehavior::Auto);
+        shape.SetShadowCacheBehavior(ShadowCacheBehavior::Rigid);
+        CHECK(shape.ShadowCacheBehavior() == ShadowCacheBehavior::Rigid);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(shape.LightBakeSettings() == LightBakePrimitiveSettings{});
         LightBakePrimitiveSettings bake;
@@ -726,10 +729,11 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), 복제 마커
     // 둘(replicated·replicateTransform), customPrimitiveData(24.3.11절),
     // selectable·fillCollisionUnderneathForNavigation·visibleInRayTracing·navigationGeometryExport
-    // 넷, 가상 텍스처 다섯(Docs/Design/VirtualTexture 8.1절), Shape가 4(동적 장애물 area —
-    // Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root
-    // 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
+    // 넷, 가상 텍스처 다섯(Docs/Design/VirtualTexture 8.1절), shadowCacheBehavior(VirtualShadows
+    // VS8b), Shape가 4(동적 장애물 area — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를
+    // 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집
+    // 전용 필드가 넷 더 있다(label — LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers —
+    // WorldStreaming 2.3절).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
@@ -739,15 +743,15 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         90 + PrimitiveBakeFields + ComponentEditorFields, true},
+         91 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         94 + PrimitiveBakeFields + ComponentEditorFields, true},
+         95 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         95 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
-         95 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          96 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         96 + PrimitiveBakeFields + ComponentEditorFields, false},
+        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         97 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 21 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 22 + ActorEditorFields,
          false},
@@ -803,6 +807,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
 
             // 굽기 필드 저장 왕복(Ignis 14.8.1절).
             shape.SetLightmapType(LightmapType::ForceSurface);
+            shape.SetShadowCacheBehavior(ShadowCacheBehavior::Static);
 #if ROCKS_WITH_EDITOR_DATA
             LightBakePrimitiveSettings bake;
             bake.shadowIndirectOnly = true;
@@ -948,6 +953,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         CHECK(data.Size() == 3 && data[0] == 0.0f && data[1] == 0.25f && data[2] == 0.5f);
         CHECK(shape->CustomPrimitiveData().Size() == 3 && shape->CustomPrimitiveData()[0] == 0.0f);
         CHECK(shape->LightmapType() == LightmapType::ForceSurface);
+        CHECK(shape->ShadowCacheBehavior() == ShadowCacheBehavior::Static);
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(shape->LightBakeSettings().shadowIndirectOnly);
         CHECK(shape->LightBakeSettings().useEmissiveForStaticLighting);

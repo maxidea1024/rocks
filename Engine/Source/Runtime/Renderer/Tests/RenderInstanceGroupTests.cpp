@@ -574,6 +574,40 @@ TEST(RenderInstanceGroup_ReserveFailureKeepsTheGroup) {
     CHECK(CurrentX(group, 499) == 49900.0f);
 }
 
+// 인스턴스가 다른 것으로 바뀐 것과 옮기기만 한 것을 가른다. 가상 그림자의 Static은 옮긴 것만 보지
+// 않는다.
+TEST(RenderInstanceGroup_ChangesTellMembersFromMoves) {
+    SystemAllocator heap;
+    const RenderInstanceGroupValues values = GroupValues(8);
+    RenderInstanceGroup group(heap);
+    const RenderInstanceGroupUpdate first =
+        AllSlots(LineScene::Id, values, MakeLinePayload(heap, 8, 100.0));
+    REQUIRE(group.Reserve(first));
+    (void)group.Apply(first, 1);
+    const auto apply = [&](GroupUpdate& update, uint64 frame) noexcept {
+        CHECK(group.Reserve(update.View()) && group.Violation(update.View(), frame) == nullptr);
+        return group.Apply(update.View(), frame);
+    };
+    const auto next = [&]() noexcept { return GroupUpdate(heap, LineScene::Id, values); };
+
+    GroupUpdate moved = next();
+    moved.Place(3, GroupLocalAt(0.0, 500.0, 0.0));
+    const RenderInstanceGroup::Changes move = apply(moved, 2);
+    CHECK(move.shape && !move.members);
+
+    GroupUpdate replaced = next();
+    replaced.Spawn(3, GroupLocalAt(0.0, 500.0, 0.0), 0.0f, 2);
+    const RenderInstanceGroup::Changes replace = apply(replaced, 3);
+    CHECK(replace.shape && replace.members);
+
+    GroupUpdate removed = next();
+    GroupUpdate::Push(removed.emptied, 3u);
+    CHECK(apply(removed, 4).members);
+    GroupUpdate added = next();
+    added.Spawn(3, GroupLocalAt(0.0, 0.0, 0.0), 0.0f, 3);
+    CHECK(apply(added, 5).members);
+}
+
 // 장면은 새 인스턴스의 용량을 잡은 뒤 묶음을 비우고 갱신을 적용한다. 비워도 잡은 용량이 남는다.
 TEST(RenderInstanceGroup_ResetKeepsTheReservedSpace) {
     SystemAllocator system;
