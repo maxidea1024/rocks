@@ -317,6 +317,8 @@ struct LevelLoader::Request {
     uint64 navigationRawBytes = 0;
     // 셀의 LevelAdoptOptions::baseNavigation이다.
     bool baseNavigation = true;
+    // 셀의 LevelAdoptOptions::hasNetKey다.
+    bool hasNetKey = true;
     StreamedBulk navigationStreamed;
     BulkReadHandle navigationRead;
     ReadMark navigationMark;
@@ -1490,6 +1492,8 @@ ErrorCode LevelLoader::CopyCellBody(Request& request, const LevelAsset& level) c
     request.navigationCodec = cell.navigationCodec;
     request.navigationRawBytes = cell.navigationRawBytes;
     request.baseNavigation = cell.baseNavigation;
+    // 전용 서버에는 HLOD 셀이 없다(Docs/Design/Hlod 7.5절).
+    request.hasNetKey = !cell.hlod;
     if (!request.types.TryAppend(cell.bodyTypes.View()) ||
         !request.subobjects.TryAppend(cell.bodySubobjects.View()) ||
         !request.cellAssets.TryReserve(cell.assets.Size())) {
@@ -2019,6 +2023,7 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     adopt.levelTransform = request.options.levelTransform;
     adopt.streamingCell = request.options.streamingCell;
     adopt.baseNavigation = request.baseNavigation;
+    adopt.hasNetKey = request.hasNetKey;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

@@ -399,7 +399,7 @@ ST10d1b(RocksStrata 54장)가 더하는 알림은 다음과 같다.
 | `World::SetEntityLinkFilter(filter, owner)` | 연결을 채우기 바로 앞에 묻는 곳 하나. 채울 자리를 받는다. 거짓이면 채우지 않고 연결을 버린다 |
 | `World::TakeEntityLinkNotice(object, field)` | 지금 알리는 변경이 연결이 채운 자리인지. 한 번 답하면 잊는다. 그 통지를 받은 게임의 쓰기와 가린다 |
 | `World::DropActorEntityLinks(actor, keeps, owner)` | Actor와 그 component의 연결마다 남길지 묻고 버린다. 클라이언트의 복제가 Actor를 놓기 바로 앞에 부른다 |
-| `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
+| `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없거나, 편입할 때 `LevelAdoptOptions::hasNetKey`를 껐으면(전용 서버에 없는 HLOD 셀) 빈 값 |
 | `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
 | `SavedActorArrival::replicated` | `removed`인 Actor가 없어질 때 클라이언트에도 알릴 것이었다(복제하던 중이거나 `StopReplication(false)`로 클라이언트에서 없앴다 — `World::TellsClientsOfDestroy`). `WorldSaveSource`가 파괴를 적을 때 함께 적는다. 명단에 없던 Actor의 끝을 알리는 데 쓴다. World는 명단에 없던 그런 Actor의 ID를 Level 레코드에 남긴다(`World::RemovedNetActors(level)`). 명단에 있던 것이 거짓이면 `keptOnClients`를 세운다. 적을 메모리가 없으면 명단이 온전하지 않은 것으로 한다 |
 | `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(명단에 들지 못한 배치의 수와 첫 오류). 배치의 실패가 모두 명단을 줄이지는 않는다. Actor를 World에 넣은 뒤 hook이 실패한 배치의 Actor는 명단에 있고 끝난 구성원이다. 그래서 실패한 수가 아니라, 실패가 있을 때 명단에 넣은 묶음의 수를 배치의 수와 견준다. 모르는 타입이라 건너뛴 Actor와 component의 수(`skippedObjects`)도 적는다. 온전함은 바꾸지 않는다(게임 네트워킹 6.50절) |

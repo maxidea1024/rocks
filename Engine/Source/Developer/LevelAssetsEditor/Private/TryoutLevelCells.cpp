@@ -617,6 +617,8 @@ Result<PreparedLevel> PrepareTryoutCell(Allocator& allocator, World& tryout,
     adopt.levelAsset = body.level;
     adopt.streamingCell = static_cast<int32>(cell);
     adopt.baseNavigation = record.baseNavigation;
+    // 쿠킹한 셀과 같다(Docs/Design/Hlod 7.5절).
+    adopt.hasNetKey = !record.hlod;
     // 원인은 읽은 자리에서 로그로 남긴다.
     ErrorCode nativeError = ErrorCode::None;
     auto prepared = level_detail::PrepareTryoutCookedBody(allocator, tryout, body, cooked,
