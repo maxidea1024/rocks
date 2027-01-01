@@ -560,6 +560,90 @@ TEST(CookTargets_ThroughPartialCook) {
     CHECK(SameTargets(out, passed));
 }
 
+namespace {
+
+// 굽기 결과가 든 폴더의 장면이다(모두 Maps 아래):
+// - Data(TestAsset, 도구가 만듦): Soft → Level(태그 Through.Soft)·Mesh(태그 Strip.Hq).
+// - Level: Hard → Mesh. Level·Mesh·Old의 소유자는 Data이고 Data는 Old를 가리키지 않는다.
+// - Model(TestAsset, 임포트한 것)과 그 출력 Skin. Model은 Skin을 가리키지 않는다.
+// - Tool(DerivedGameAsset — 규칙으로는 뿌리가 되지 않는 타입).
+constexpr uint64 BakeDataId = 740;
+constexpr uint64 BakeLevelId = 741;
+constexpr uint64 BakeMeshId = 742;
+constexpr uint64 BakeOldId = 743;
+constexpr uint64 BakeModelId = 744;
+constexpr uint64 BakeSkinId = 745;
+constexpr uint64 BakeToolId = 746;
+const uint64 BakeTextIds[] = {BakeLevelId, BakeMeshId};
+const Dep BakeDataDeps[] = {{BakeLevelId, K::Soft}, {BakeMeshId, K::Soft}};
+const Dep BakeLevelDeps[] = {{BakeMeshId, K::Hard}, {BakeDataId, K::ImportOwner}};
+const Dep BakeOwnedDeps[] = {{BakeDataId, K::ImportOwner}};
+const Dep BakeSkinDeps[] = {{BakeModelId, K::ImportOwner}};
+
+} // namespace
+
+// 디렉터리로 닿은 굽기 결과다(Docs/Design/Hlod 5.5절): 거쳐 가는 간선의 에셋, 도구가 만든 소유자가
+// 더는 가리키지 않는 에셋, 도구가 읽는 타입은 뿌리가 되지 않는다. 다른 간선이 닿거나 경로로 정하면
+// 대상이고, 임포트한 소유자가 가리키지 않는 출력은 남는다.
+TEST(CookTargets_BakedFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    IdTexts ids(env.allocator, BakeTextIds);
+    REQUIRE(ids.ready);
+    const PackageTagInput tags[] = {{ThroughTagKey, ids(BakeLevelId)},
+                                    {StripTagKey, ids(BakeMeshId)}};
+    const Node nodes[] = {
+        {"Maps/Data.rasset", BakeDataId, NodeType::Test, BakeDataDeps, tags, true},
+        {"Maps/Level.rasset", BakeLevelId, NodeType::Base, BakeLevelDeps},
+        {"Maps/Mesh.rasset", BakeMeshId, NodeType::Base, BakeOwnedDeps},
+        {"Maps/Old.rasset", BakeOldId, NodeType::Base, BakeOwnedDeps},
+        {"Maps/Model.rasset", BakeModelId},
+        {"Maps/Skin.rasset", BakeSkinId, NodeType::Base, BakeSkinDeps},
+        {"Maps/Tool.rasset", BakeToolId, NodeType::Derived}};
+    CookScene scene(env);
+    REQUIRE(scene.Build(nodes));
+    DefaultCookProcessor fallback;
+    StripProcessor strip;
+    const ToolInputCookProcessor tool;
+    CookProcessorTable table(env.allocator, env.types, fallback);
+    REQUIRE(table.Register(IdOf<TestAsset>(), strip));
+    REQUIRE(table.Register(IdOf<DerivedGameAsset>(), tool));
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    profile.highQualityLightmaps = false;
+    const auto compute = [&](Span<const StringView> paths, CookTargetSet& out) noexcept {
+        CookTargetRequest request = scene.Request(paths);
+        request.processors = &table;
+        request.profile = &profile;
+        return ComputeCookTargets(env.allocator, request, out).IsOk();
+    };
+
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/"));
+    CookTargetSet out(env.allocator);
+    // Mesh는 거쳐 간 Level의 Hard로 대상이다.
+    const uint64 expected[] = {BakeDataId, BakeMeshId, BakeModelId, BakeSkinId};
+    REQUIRE(compute({}, out));
+    CHECK(SameTargets(out, expected) && out.diagnostics.IsEmpty() && out.excluded.IsEmpty());
+    const StringView directory[] = {"/Game/Maps/"};
+    REQUIRE(compute(directory, out));
+    CHECK(SameTargets(out, expected) && out.diagnostics.IsEmpty());
+
+    // PrimaryAsset 규칙으로 고른 것도 같다.
+    scene.ResetSettings();
+    REQUIRE(AddRule(scene.settings, "BaseGameAsset", directory));
+    REQUIRE(compute({}, out));
+    const uint64 byRule[] = {BakeSkinId};
+    CHECK(SameTargets(out, byRule) && out.diagnostics.IsEmpty());
+
+    // 경로로 정한 에셋은 그대로 대상이다.
+    scene.ResetSettings();
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/Old") &&
+            Push(scene.settings.alwaysCook, "/Game/Maps/Tool"));
+    REQUIRE(compute({}, out));
+    const uint64 named[] = {BakeOldId, BakeToolId};
+    CHECK(SameTargets(out, named) && out.diagnostics.IsEmpty());
+}
+
 // 없는 대상의 진단은 Soft와 같은 경고다.
 TEST(CookTargets_ThroughMissingAsset) {
     AssetEnv env;

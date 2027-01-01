@@ -295,6 +295,15 @@ public:
         return false;
     }
 
+    // 이 타입의 에셋이 디렉터리나 PrimaryAsset 규칙만으로 쿠킹의 뿌리가 될 수 있는지다
+    // (Docs/Design/AssetSystem 10.2절 "HL2 개정"). 거짓은 도구의 입력이나 중간 결과라 게임이 읽지
+    // 않는 타입이다(예: 레벨의 HLOD 굽기 결과). `/Game/Maps/`처럼 그런 에셋을 품은 디렉터리를
+    // 쿠킹해도 진단 없이 빠진다. 에셋 경로로 지정했거나 다른 에셋의 간선이 닿으면 그대로 대상이다.
+    // 할당하지 않고 상태를 보지 않는다.
+    virtual bool CanBeRuleRoot() const noexcept {
+        return true;
+    }
+
     // 이 타입의 에셋이 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` —
     // Docs/Design/Localization 6.5절)을 가질 수 있는지다. 거짓이면 대상 계산이 그 타입의 판을 쿠킹
     // 오류 LocalizedVariantTypeNotSupported로 거부한다(LZ5d2c — 원본 AssetId로 다른 자료와 맞물리는
@@ -328,6 +337,29 @@ class DefaultCookProcessor final : public CookProcessor {
 public:
     NuggetProcessorId Identity() const noexcept override {
         return DefaultCookProcessorId;
+    }
+};
+
+// 사람이 만드는 도구 설정 에셋의 처리기 정체성이다.
+inline constexpr NuggetProcessorId ToolInputCookProcessorId{
+    Guid{0x524f434b544f4f4cull, 0x0000000000000001ull},
+    Guid{0x524f434b544f4f56ull, 0x0000000000000001ull}};
+
+// 에디터 도구만 읽는 설정 에셋의 처리기다(예: HLOD 층). 디렉터리 쿠킹에 딸려 나가지 않는다. 게임
+// 에셋이 참조하면 기본 처리기처럼 쿠킹한다. 상태가 없어 여러 타입이 하나를 함께 쓴다.
+//
+// 사용 예:
+//   if (auto added = table.Register(GeneratedType<HlodLayerAsset>::Id(), toolInput); !added) {
+//       return added;
+//   }
+class ToolInputCookProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return ToolInputCookProcessorId;
+    }
+
+    bool CanBeRuleRoot() const noexcept override {
+        return false;
     }
 };
 
