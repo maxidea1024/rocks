@@ -7,8 +7,8 @@
 // 픽셀 중심이다(Renderer 31.9절 — 표본 위치 SV_Position은 backend마다 달라 쓰지 않는다).
 // min/max 판 VolumetricCloudComposeMinMaxPixel·VolumetricCloudComposeMinMaxMsaaPixel(44.5g절 VC8c — UE
 // PERMUTATION_MINMAXDEPTH_AVAILABLE 1 :1221–1424, MSAA와 독립)은 재구성 깊이 (앞, 장면, closest, furthest)로 이웃
-// 넷의 closest·furthest 가운데 픽셀 거리에 가장 가까운 것을 고르고, 모두 멀거나 범위가 좁으면 bilinear다. 끄는 거리 안의
-// 물체가 걸치면 넷을 픽셀 거리로 맞춘 값의 깊이 가중 평균이다(VC8c 9 — UE와 다르다).
+// 넷의 깊이 범위가 좁으면 bilinear, 깊이 경계이거나 끄는 거리 안의 물체가 걸치면 넷을 픽셀 거리로 맞춘 값의 깊이 가중
+// 평균이다(VC8c 9·19 — UE는 픽셀 거리에 가장 가까운 텍셀 하나를 고르고, 모두 멀면 경계에서도 bilinear다).
 // 한 표본 판 VolumetricCloudComposeNearestPixel·VolumetricCloudComposeNearestMsaaPixel(44.5g절 VC8e1 — UE
 // UpsamplingMode 2 :908–920, Mode 2·3)은 원본이 view 크기에 맞춰 늘어난 것으로 보고 view UV에서 한 번 bilinear로
 // 읽는다. 픽셀 거리가 앞 깊이보다 멀면 늦은 안개를 덮어 내고, 아니면 버린다.
@@ -33,10 +33,10 @@ static const float VolumetricCloudComposeMinDeviceZ = 0.000000000001;
 // 거리 가중 배율과 bilinear로 가는 상대 차(UE WeightMultiplier 1000, ThresholdToBilinear 0.1)다.
 static const float VolumetricCloudComposeWeightMultiplier = 1000.0;
 static const float VolumetricCloudComposeBilinearThreshold = 0.1;
-// min/max 판의 앞 깊이 버림 여유(UE 0.001 km)와 bilinear로 가는 깊이 범위(UE DepthDifferenceToBilinearKm 1)다.
+// min/max 판의 앞 깊이 버림 여유(UE 0.001 km)와 깊이 경계로 보는 범위(UE DepthDifferenceToBilinearKm 1)다.
 static const float VolumetricCloudComposeBehindOffsetKm = 0.001;
 static const float VolumetricCloudComposeBilinearRangeKm = 1.0;
-// 가까운 물체 갈래(VC8c 9)의 깊이 가중 배율(상대 차 1/300이면 가중 반)과 투과율 아래 끝(log 보간)이다.
+// 깊이 가중 갈래(VC8c 9·19)의 깊이 가중 배율(상대 차 1/300이면 가중 반)과 투과율 아래 끝(log 보간)이다.
 static const float VolumetricCloudComposeNearWeightMultiplier = 300.0;
 // 추적 깊이의 상한(km — VolumetricCloudMaxHalfFloat)이다.
 static const float VolumetricCloudComposeMaxTraceKm = 65504.0;
@@ -199,19 +199,6 @@ float4 VolumetricCloudComposeShadeHoldout(float2 pixelCenter, float sceneDeviceZ
     return float4(0.0, 0.0, 0.0, holdout);
 }
 
-// 후보 깊이 candidateKm이 지금 고른 것보다 픽셀 거리에 가까우면 후보로 바꾼다(UE :1257–1320 — 같으면 앞의 것).
-void VolumetricCloudComposeSelect(int2 candidate, float candidateKm, bool candidateClosest, float pixelKm,
-                                  inout int2 coord, inout float selectedKm, inout bool selectedClosest,
-                                  inout float gap) {
-    const float candidateGap = abs(pixelKm - candidateKm);
-    if (candidateGap < gap) {
-        coord = candidate;
-        selectedKm = candidateKm;
-        selectedClosest = candidateClosest;
-        gap = candidateGap;
-    }
-}
-
 // 앞 결과 low와 뒤 결과 high 사이 fraction(0–1) 거리의 (휘도, 투과율)이다. 소멸이 고르면 투과율은 거리의 지수라 log로
 // 보간하고, 휘도는 줄어든 투과율만큼 는다.
 float4 VolumetricCloudComposeBetween(float4 low, float4 high, float fraction) {
@@ -250,11 +237,11 @@ float4 VolumetricCloudComposeAt(int2 coord, float4 depth, float pixelKm) {
     return result;
 }
 
-// 가까운 물체가 걸친 픽셀의 합성 값이다(44.5g절 VC8c 9). bilinear 가중 × 깊이 가중으로 넷을 평균하므로 텍셀 하나를 고르는
+// 깊이 경계나 가까운 물체가 걸친 픽셀의 합성 값이다(44.5g절 VC8c 9·19). bilinear 가중 × 깊이 가중으로 넷을 평균하므로 텍셀 하나를 고르는
 // 갈래의 2 × 2 네모와, 구름의 평균 거리(앞 깊이)로 버리는 갈래의 구멍이 없다. pixelKm은 추적 깊이의 상한(65504 km)
 // 이하다 — 하늘 픽셀의 깊이 차가 하늘 텍셀에서 0이다.
-float4 VolumetricCloudComposeNear(float2 pixelCenter, float pixelKm, int2 coord0, int2 coord1, int2 coord2, int2 coord3,
-                                  float4 depth0, float4 depth1, float4 depth2, float4 depth3) {
+float4 VolumetricCloudComposeWeighted(float2 pixelCenter, float pixelKm, int2 coord0, int2 coord1, int2 coord2,
+                                      int2 coord3, float4 depth0, float4 depth1, float4 depth2, float4 depth3) {
     const float4 closestKm = float4(depth0.z, depth1.z, depth2.z, depth3.z);
     const float4 furthestKm = float4(depth0.w, depth1.w, depth2.w, depth3.w);
     float4 gap = min(abs(pixelKm - closestKm), abs(pixelKm - furthestKm));
@@ -267,12 +254,18 @@ float4 VolumetricCloudComposeNear(float2 pixelCenter, float pixelKm, int2 coord0
     const float relative = VolumetricCloudComposeNearWeightMultiplier / max(pixelKm, VolumetricCloudComposeBehindOffsetKm);
     float4 weights = float4(0.5625, 0.1875, 0.0625, 0.1875) / (gap * relative + 1.0);
     weights /= dot(weights, float4(1.0, 1.0, 1.0, 1.0));
-    const float4 result = weights.x * VolumetricCloudComposeAt(coord0, depth0, pixelKm) +
-                          weights.y * VolumetricCloudComposeAt(coord1, depth1, pixelKm) +
-                          weights.z * VolumetricCloudComposeAt(coord2, depth2, pixelKm) +
-                          weights.w * VolumetricCloudComposeAt(coord3, depth3, pixelKm);
-    const float frontKm = min(dot(weights, float4(depth0.x, depth1.x, depth2.x, depth3.x)), pixelKm);
-    return VolumetricCloudLateFog(pixelCenter, frontKm, result);
+    const float4 cloud0 = VolumetricCloudComposeAt(coord0, depth0, pixelKm);
+    const float4 cloud1 = VolumetricCloudComposeAt(coord1, depth1, pixelKm);
+    const float4 cloud2 = VolumetricCloudComposeAt(coord2, depth2, pixelKm);
+    const float4 cloud3 = VolumetricCloudComposeAt(coord3, depth3, pixelKm);
+    const float4 result = weights.x * cloud0 + weights.y * cloud1 + weights.z * cloud2 + weights.w * cloud3;
+    // 늦은 안개를 덮을 거리는 구름이 가린 만큼 가중한 앞 깊이다. 구름이 없는 텍셀의 앞 깊이는 광선의 끝이라, 그대로
+    // 평균하면 가까운 구름이 먼 안개 색이 된다(19). 덮개가 없으면 안개도 없어 거리는 아무 값이나 된다.
+    const float4 cover = weights * (1.0 - float4(cloud0.a, cloud1.a, cloud2.a, cloud3.a));
+    const float4 frontKm = min(float4(depth0.x, depth1.x, depth2.x, depth3.x), pixelKm);
+    const float coverSum = dot(cover, float4(1.0, 1.0, 1.0, 1.0));
+    const float fogKm = coverSum > 0.0 ? dot(cover, frontKm) / coverSum : pixelKm;
+    return VolumetricCloudLateFog(pixelCenter, fogKm, result);
 }
 
 // min/max 합성 값이다(44.5g절 VC8c). 이웃 넷의 깊이는 (x 앞, y 장면, z closest, w furthest) km다.
@@ -284,70 +277,42 @@ float4 VolumetricCloudComposeShadeMinMax(float2 pixelCenter, float sceneDeviceZ)
     int2 coord3;
     int2 offset;
     VolumetricCloudComposeNeighbors(pixelCenter, coord0, coord1, coord2, coord3, offset);
-    float4 depth0 = cloudDepth.Load(int3(coord0, 0));
-    float4 depth1 = cloudDepth.Load(int3(coord1, 0));
-    float4 depth2 = cloudDepth.Load(int3(coord2, 0));
-    float4 depth3 = cloudDepth.Load(int3(coord3, 0));
+    const float4 depth0 = cloudDepth.Load(int3(coord0, 0));
+    const float4 depth1 = cloudDepth.Load(int3(coord1, 0));
+    const float4 depth2 = cloudDepth.Load(int3(coord2, 0));
+    const float4 depth3 = cloudDepth.Load(int3(coord3, 0));
     const float4 frontKm = float4(depth0.x, depth1.x, depth2.x, depth3.x);
     const float disableKm = cloudReconstructHistory.z;
     const float4 closestKm = float4(depth0.z, depth1.z, depth2.z, depth3.z);
+    const float4 furthestKm = float4(depth0.w, depth1.w, depth2.w, depth3.w);
     const bool water = VolumetricCloudComposeWaterPixel(pixelCenter);
     // 끄는 거리 안의 물체가 이웃이나 픽셀에 있다. 물은 추적 깊이에 없으므로 물 픽셀은 이웃만 본다(Forward+는 모든 픽셀이
     // 물 픽셀이다).
     const bool nearSurface = any(closestKm < disableKm) || (!water && pixelKm < disableKm);
-    // 물 픽셀은 furthest를 물 거리로 자르고(UE :1225–1232 — 무한 깊이 구름이 뽑히지 않게), 물 앞 구름이 없으면
-    // 덮지 않는다(UE :1240–1245). 가까운 물체 갈래는 자르지 않은 깊이로 픽셀 거리에 맞춘다.
-    if (water && !nearSurface) {
-        depth0.w = min(depth0.w, pixelKm);
-        depth1.w = min(depth1.w, pixelKm);
-        depth2.w = min(depth2.w, pixelKm);
-        depth3.w = min(depth3.w, pixelKm);
-        if (!any(frontKm < pixelKm)) {
-            discard;
-        }
-    }
-
-    // 넷의 앞 깊이가 모두 픽셀 뒤면 덮을 구름이 없다(UE :1335–1345). 앞 깊이는 furthest까지의 구름 평균 거리라 구름 속
-    // 가까운 물체에는 맞지 않는다.
-    if (!nearSurface && all(frontKm > pixelKm + VolumetricCloudComposeBehindOffsetKm)) {
-        discard;
-    }
-
-    // furthest·closest 가운데 픽셀 거리에 가장 가까운 텍셀이다(순서 w0, z0, w1, z1, …).
-    int2 coord = coord0;
-    float selectedKm = depth0.w;
-    bool selectedClosest = false;
-    float gap = abs(pixelKm - depth0.w);
-    VolumetricCloudComposeSelect(coord0, depth0.z, true, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord1, depth1.w, false, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord1, depth1.z, true, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord2, depth2.w, false, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord2, depth2.z, true, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord3, depth3.w, false, pixelKm, coord, selectedKm, selectedClosest, gap);
-    VolumetricCloudComposeSelect(coord3, depth3.z, true, pixelKm, coord, selectedKm, selectedClosest, gap);
-
-    // 넷 모두 앞 깊이가 closest 앞이고, 깊이 범위가 좁거나 모든 깊이가 끄는 거리 이상이면 bilinear다(UE :1348–1370).
-    const float4 furthestKm = float4(depth0.w, depth1.w, depth2.w, depth3.w);
-    const float4 sceneKm = float4(depth0.y, depth1.y, depth2.y, depth3.y);
+    // 이웃의 깊이가 갈리면 거리와 상관없이 깊이 경계다(44.5g절 VC8c 19). bilinear는 하늘 쪽 구름을 먼 능선에 섞고, 텍셀
+    // 하나를 고르면 2 × 2 네모가 보인다. 물은 추적 깊이에 없어 맞는 텍셀이 없으므로, 물인 것을 아는 픽셀은 뺀다(UE
+    // :1396–1408, 개정 928). Forward+는 물을 가리지 못해 모든 픽셀이 water다.
+    const bool knownWater = water && cloudTraceLayout.w == 0u;
     const float4 highKm = max(closestKm, furthestKm);
     const float4 lowKm = min(closestKm, furthestKm);
     const float rangeKm =
         max(max(highKm.x, highKm.y), max(highKm.z, highKm.w)) - min(min(lowKm.x, lowKm.y), min(lowKm.z, lowKm.w));
-    const bool allFront = all(frontKm <= closestKm);
-    const bool allFar = all(sceneKm >= disableKm) && all(closestKm >= disableKm) && all(furthestKm >= disableKm);
+    const bool depthEdge = nearSurface || (!knownWater && rangeKm >= VolumetricCloudComposeBilinearRangeKm);
+    // 경계가 아닌데 넷의 앞 깊이가 모두 픽셀 뒤면 덮을 구름이 없다(UE :1335–1345, 물은 :1240–1245). 앞 깊이는
+    // furthest까지의 구름 평균 거리라 구름 속 물체나, 앞에 옅은 구름이 걸린 먼 능선에는 맞지 않는다.
+    const bool behind =
+        water ? !any(frontKm < pixelKm) : all(frontKm > pixelKm + VolumetricCloudComposeBehindOffsetKm);
+    if (!depthEdge && behind) {
+        discard;
+    }
+
     // FXC는 discard 뒤 이른 return을 미초기화로 보므로(X4000) 값 하나로 한 번 돌려준다.
     float4 composed;
-    if (nearSurface) {
-        composed = VolumetricCloudComposeNear(pixelCenter, min(pixelKm, VolumetricCloudComposeMaxTraceKm), coord0, coord1,
-                                              coord2, coord3, depth0, depth1, depth2, depth3);
-    } else if (allFront && (rangeKm < VolumetricCloudComposeBilinearRangeKm || allFar)) {
-        composed = VolumetricCloudComposeBilinear(coord0, offset);
+    if (depthEdge || (!knownWater && any(frontKm > closestKm))) {
+        composed = VolumetricCloudComposeWeighted(pixelCenter, min(pixelKm, VolumetricCloudComposeMaxTraceKm), coord0,
+                                                  coord1, coord2, coord3, depth0, depth1, depth2, depth3);
     } else {
-        // 경계: 고른 텍셀의 closest 또는 furthest 결과다. 늦은 안개는 그 텍셀의 전체 해상도 픽셀과 고른 깊이로
-        // 덮는다(UE ApplyFogToCloudFromUVsAndDepth :762–769).
-        const float4 result = selectedClosest ? cloudSecondary.Load(int3(coord, 0)) : cloudColor.Load(int3(coord, 0));
-        const float2 fogPixel = float2(coord) * VolumetricCloudComposeFullResolutionScale + viewRectMin;
-        composed = VolumetricCloudLateFog(fogPixel, selectedKm, result);
+        composed = VolumetricCloudComposeBilinear(coord0, offset);
     }
 
     return composed;

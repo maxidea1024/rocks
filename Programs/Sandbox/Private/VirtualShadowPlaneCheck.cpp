@@ -90,6 +90,10 @@ void VirtualShadowPlaneCheck::Check(const VirtualShadowTestPage& page) noexcept 
                 continue;
             }
 
+            if (!page.IsLit(x, y)) {
+                continue;
+            }
+
             const double placeX =
                 page.page.x * static_cast<double>(VirtualShadowPageTexels) + x + 0.5;
             const double placeY =

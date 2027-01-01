@@ -23,6 +23,7 @@ struct MeshPassParameters;
 struct PolyteBinding;
 struct SceneGpuFrame;
 struct VirtualShadowPageBuffers;
+class VirtualShadowPagesGpu;
 
 // 화면 하나의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteVirtualShadowDrawInputs {
@@ -36,6 +37,8 @@ struct PolyteVirtualShadowDrawInputs {
     // 페이지 관리의 목록과 자원이다. FinishView와 MergeView 사이에 그린다.
     const VirtualShadowMapList* maps = nullptr;
     const VirtualShadowPageBuffers* pages = nullptr;
+    // pages를 준 쪽이다. pages의 hzb가 있으면 있어야 한다. 그린 페이지의 HZB를 여기서 다시 만든다.
+    VirtualShadowPagesGpu* pageManager = nullptr;
     uint32 poolPages = 0;
     Span<const PolyteVirtualShadowLight> lights;
     // 페이지를 요청한 화면의 View 상수가 든 공유 상수다. 머티리얼 칸이 있으면 View는
@@ -56,8 +59,10 @@ struct PolyteVirtualShadowDrawInputs {
 };
 
 // Polyte 메시를 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.4절). 광원의 맵과 mip마다
-// cluster를 고르고, 겹치는 페이지 창마다 하드웨어 래스터로 그린다. 픽셀 셰이더가 깊이를 풀에
-// 원자 연산으로 쓰므로 렌더 타깃이 없다.
+// cluster를 고르고, 겹치는 페이지 창마다 작은 삼각형은 compute로(12장), 나머지는 하드웨어
+// 래스터로 그린다. 셰이더가 깊이를 풀에 원자 연산으로 쓰므로 렌더 타깃이 없다. 페이지에 HZB가
+// 있으면 막는 물체에 가려진 것을 두 단계로 거르고(11.4절), 돌아왔을 때 HZB는 그린 것까지 담고
+// 있다.
 //
 // 사용 예(렌더 lane, 프레임마다):
 //   shadows.BeginFrame(frame, settings);                  // 그래프 기록 전
@@ -99,12 +104,26 @@ public:
         return lists_.Culling();
     }
 
+    // PolyteCullGpu::SetDeferredLimit과 같다(시험).
+    void SetDeferredLimit(uint32 limit) noexcept {
+        lists_.SetDeferredLimit(limit);
+    }
+
 private:
     // 고정 기능과 voxel의 칸이다.
     static constexpr usize ColumnCount = 2;
 
+    // 광원 묶음 하나를 고르고 그린다. last는 이 화면의 마지막 묶음인가다.
+    Result<void> AddBatch(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                          const PolyteVirtualShadowDrawInputs& inputs, const PolyteListInputs& list,
+                          bool last) noexcept;
+    // software면 compute가 채우는 pass도 넣는다.
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs& inputs,
-                           const PolyteListOutput& lists) noexcept;
+                           const PolyteListOutput& lists, bool software) noexcept;
+    // 고른 것 가운데 삼각형이 작은 cluster를 compute로 채운다(12.4절).
+    Result<void> AddSoftware(const SceneGpuFrame& frame,
+                             const PolyteVirtualShadowDrawInputs& inputs,
+                             const PolyteListOutput& lists) noexcept;
     // 이 프레임의 ShadowDepth 상수다. 머티리얼 셰이더에 풀이 대상임과 창의 자리를 알린다.
     Result<const ConstantBlock*> PoolConstants(graphics::Device& device,
                                                uint32 windowStart) noexcept;
@@ -117,6 +136,8 @@ private:
     uint64 frame_ = NumericLimits<uint64>::Max();
     uint32 vertices_[ColumnCount] = {};
     FullscreenPixelShader pixels_[ColumnCount];
+    PostShaderPass software_;
+    SharedConstantSlotMap softwareSlots_;
     bool open_ = false;
 };
 

@@ -1052,6 +1052,10 @@
       "source": "Mouse",
       "context": "rocks::PointerHitSource::Mouse DisplayName"
     },
+    "1ef61d45-6a0b-ff10-b9db-18bb7a795556": {
+      "source": "Rigid",
+      "context": "rocks::ShadowCacheBehavior::Rigid DisplayName"
+    },
     "1ef7b4c9-f10f-ce73-beec-b1c366dba5b0": {
       "source": "Layer Bottom Altitude",
       "context": "rocks::VolumetricCloudComponent::layerBottomAltitude_ DisplayName"
@@ -2488,6 +2492,10 @@
       "source": "Bloom Tint",
       "context": "rocks::LightComponent::bloomTint_ DisplayName"
     },
+    "47e0bdb0-dffc-64c0-1786-855f8d70f76c": {
+      "source": "What makes virtual shadows redraw this primitive. Rigid ignores world position offset and skinning, and Static also ignores movement.",
+      "context": "rocks::PrimitiveComponent::shadowCacheBehavior_ Help"
+    },
     "47fba70f-1f3b-2e5a-8f36-be9bc677f472": {
       "source": "Can Character Step Up On",
       "context": "rocks::PrimitiveComponent::canCharacterStepUpOn_ DisplayName"
@@ -2815,6 +2823,10 @@
     "52006bdc-5505-8433-a077-479bded8d0bd": {
       "source": "Override Vignette Center",
       "context": "rocks::PostProcessSettings::overrideVignetteCenter DisplayName"
+    },
+    "52314751-dbd0-6721-851a-509205322523": {
+      "source": "Shadow Cache Behavior",
+      "context": "rocks::PrimitiveComponent::shadowCacheBehavior_ DisplayName"
     },
     "5273ceb8-eaa2-52d8-3c44-5b1d80efff5e": {
       "source": "Eighth bit (128), ignore depth",
@@ -3355,6 +3367,10 @@
     "62373604-f01e-cf6c-0b36-6f5112ae078c": {
       "source": "Rotation Follows Velocity",
       "context": "rocks::ProjectileMovementComponent::rotationFollowsVelocity_ DisplayName"
+    },
+    "62419424-e9c5-1242-bc8e-e24dd7c3e310": {
+      "source": "Static",
+      "context": "rocks::ShadowCacheBehavior::Static DisplayName"
     },
     "624558e3-b834-0a22-408f-68b0e9434d3e": {
       "source": "Normal",
@@ -4143,6 +4159,10 @@
     "7a832a16-c46b-6f93-0986-654f6380f54b": {
       "source": "Override Path Tracing Enable Emissive Materials",
       "context": "rocks::PostProcessSettings::overridePathTracingEnableEmissiveMaterials DisplayName"
+    },
+    "7acb1426-d394-e1f8-abe1-2c7f44e932cc": {
+      "source": "Auto",
+      "context": "rocks::ShadowCacheBehavior::Auto DisplayName"
     },
     "7adc6e8f-e1bc-a65a-a206-88f5ec3ffbd9": {
       "source": "Volumetric Cloud",
@@ -6564,6 +6584,10 @@
       "source": "Receives Decals",
       "context": "rocks::PrimitiveComponent::receivesDecals_ DisplayName"
     },
+    "bf8659ed-12ac-cc2a-0a3a-6e3fa739f59e": {
+      "source": "Always",
+      "context": "rocks::ShadowCacheBehavior::Always DisplayName"
+    },
     "bf86d12d-f9c2-ef71-cb18-03b73fc233dd": {
       "source": "Fog Height Falloff",
       "context": "rocks::HeightFogData::fogHeightFalloff DisplayName"
@@ -7383,6 +7407,10 @@
     "d5a89f8e-b22d-e31f-12ca-97bb9d0e5677": {
       "source": "View Sample Count Scale",
       "context": "rocks::VolumetricCloudComponent::viewSampleCountScale_ DisplayName"
+    },
+    "d5b4a648-90c7-fd1f-fa75-8eef655a7a66": {
+      "source": "Shadow Cache Behavior",
+      "context": "rocks::ShadowCacheBehavior DisplayName"
     },
     "d5d3f0a9-9da9-f4a6-3bab-01fad3a0b33e": {
       "source": "Treat the relative scale as a world scale.",

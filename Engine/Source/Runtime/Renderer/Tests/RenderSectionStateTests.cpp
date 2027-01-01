@@ -284,6 +284,34 @@ TEST(RenderSectionState_HiddenWorldOffsetLeavesBounds) {
     CHECK(bench.scene.WorldOffsetExtent(0) == 20.0f);
 }
 
+// 화소의 모양이 달라지는 머티리얼을 쓰는 섹션이 하나라도 보이면 그림자를 늘 다시 그린다
+// (Docs/Design/VirtualShadows 9.7절). 정점은 움직이지 않으므로 velocity와 bounds는 그대로다.
+TEST(RenderSectionState_AnimatedShapesDeformTheShadow) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    options.animatesPixelShape = true;
+    const renderer_test::TestMaterial blinking(allocator, options);
+    SectionBench bench;
+    REQUIRE(bench.ready && blinking.ready && bench.materials.Add(Material(2), blinking.Desc()));
+    const RenderMaterialId plain[] = {Material(0), Material(0), Material(0)};
+    const RenderMaterialId mixed[] = {Material(0), Material(2), Material(0)};
+    REQUIRE(bench.Add(Instance(0), Mesh, plain, {}) && bench.Add(Instance(1), Mesh, mixed, {}));
+    CHECK(!bench.scene.AnimatesPixelShape(0) && !render::ShadowCasterDeforms(bench.scene, 0));
+    CHECK(bench.scene.AnimatesPixelShape(1) && render::ShadowCasterDeforms(bench.scene, 1));
+    CHECK(render::ShadowCasterOftenMoving(bench.scene, 1));
+    CHECK(!bench.scene.WorldOffsetActive(1) && !bench.scene.HasPixelAnimation(1));
+    CHECK(bench.scene.WorldBounds(1).boxExtent == Vec3d(50.0, 50.0, 50.0));
+
+    // 숨긴 섹션은 세지 않는다.
+    const uint8 hidden[] = {0, Hidden, 0};
+    REQUIRE(bench.Update(Instance(1), hidden));
+    CHECK(!bench.scene.AnimatesPixelShape(1) && !render::ShadowCasterDeforms(bench.scene, 1));
+    REQUIRE(bench.Update(Instance(1), {}));
+    CHECK(bench.scene.AnimatesPixelShape(1));
+}
+
 // 섹션 숨김은 행을 GPU에 다시 올리지 않아도 voxel을 다시 만들게 한다(36.7.3절): 추적기가 행을 다시
 // 보게 ShapeFrame이 오르고 section 해시가 달라진다. 외곽선 bit와 같은 값은 그대로다. 모두 숨기면
 // voxel 대상이 아니다.

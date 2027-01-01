@@ -1093,7 +1093,7 @@ Result<void> Element::Prepass(float scale) noexcept {
     }
 
     arrangeDirty_ = true;
-    measuredWidth_ = -1;
+    ForgetMeasurements();
     if (scale != measuredScale_) {
         layoutDirty_ = true;
         (void)MarkPaintPlanDirty();
@@ -1211,7 +1211,7 @@ void Element::InvalidatePaintPlan() noexcept {
 Element& Element::MarkArrangementDirty() noexcept {
     for (auto* p = this; p; p = p->parent_) {
         p->arrangeDirty_ = true;
-        p->measuredWidth_ = -1;
+        p->ForgetMeasurements();
     }
 
     return MarkPaintDirty();

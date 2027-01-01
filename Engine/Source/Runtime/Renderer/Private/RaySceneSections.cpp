@@ -62,6 +62,14 @@ uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexc
     return flags;
 }
 
+uint32 RaySectionFlagsOf(uint32 materialFlags, bool isVisible, bool castsShadow) noexcept {
+    if (!isVisible) {
+        return RayGeometryHidden;
+    }
+
+    return castsShadow ? materialFlags : materialFlags & ~uint32{RayGeometryCastShadow};
+}
+
 RayOpacityUse RayOpacityUseOf(uint32 sectionFlags, const RenderMaterial* material,
                               bool pathTraced) noexcept {
     constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;

@@ -49,15 +49,15 @@ public:
 
     // key의 머티리얼에 사용자를 하나 더한다. 오류: 부모가 없거나 저장소가 모름 InvalidArgument·
     // NotFound, 할당 실패(사용자는 늘지 않는다).
-    Result<RuntimeMaterialId> Acquire(RuntimeMaterialStore& store,
-                                      const TextRenderPageKey& key) noexcept;
+    ROCKS_WORLDTEXT_API Result<RuntimeMaterialId> Acquire(RuntimeMaterialStore& store,
+                                                          const TextRenderPageKey& key) noexcept;
     // 사용자를 하나 뺀다. 모르는 key는 무동작이다.
-    void Release(const TextRenderPageKey& key) noexcept;
+    ROCKS_WORLDTEXT_API void Release(const TextRenderPageKey& key) noexcept;
     // Update가 할 일이 있는가다.
-    bool NeedsUpdate(const RuntimeMaterialStore& store) const noexcept;
+    ROCKS_WORLDTEXT_API bool NeedsUpdate(const RuntimeMaterialStore& store) const noexcept;
     // 쓰지 않는 머티리얼을 지우고, 값이 바뀐 런타임 부모를 따라간다. 메모리가 모자라 복사하지 못한
     // 값은 다음 Update가 다시 복사한다.
-    void Update(RuntimeMaterialStore& store) noexcept;
+    ROCKS_WORLDTEXT_API void Update(RuntimeMaterialStore& store) noexcept;
 
 private:
     struct Entry {

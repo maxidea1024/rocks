@@ -353,6 +353,25 @@ TEST(ParticleMeshDraw_SectionsShareTheList) {
     CHECK(bench.HasOrder(0, plain));
 }
 
+// mesh 입자는 Additive여도 투명이면 정렬한다(sprite와 다르다 — UE와 같다).
+TEST(ParticleMeshDraw_SortsEveryTranslucentBlend) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Additive;
+    const renderer_test::TestMaterial additive(bench.allocator, options);
+    const RenderMaterialId additiveId{SlotHandle{2, 1}};
+    REQUIRE(additive.ready && bench.materials.table.Add(additiveId, additive.Desc()));
+    MeshData data;
+    data.sections[0].material = additiveId;
+    data.batch.sort.mode = render::RenderParticleSortMode::ViewDistance;
+    REQUIRE(bench.Build(data));
+    REQUIRE(bench.table.Draws().Size() == 1);
+    bench.table.BeginView(ViewAt(0.0));
+    const uint32 farToNear[] = {3, 2, 1, 0};
+    CHECK(bench.HasOrder(0, farToNear));
+}
+
 // Volume 머티리얼을 쓰는 mesh 묶음은 섹션마다 하나씩 볼륨 안개에 들어간다(53.13d절 FU13d). 표면
 // 머티리얼을 쓰는 섹션은 빠진다.
 TEST(ParticleMeshDraw_VolumeSectionsFillTheFog) {
@@ -510,6 +529,35 @@ TEST(ParticleMeshDraw_PerParticleLods) {
     const uint32 withoutLarge[] = {2};
     CHECK(bench.HasOrder(0, withLarge));
     CHECK(bench.HasOrder(2, withoutLarge));
+}
+
+// 입자마다 LOD를 고르면 LOD마다 차례를 하나씩 기록한다. 그린 입자만 들어간다.
+TEST(ParticleMeshDraw_RecordsTheOrderPerLod) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    MeshData data;
+    data.UseLods(RenderMeshParticleLodMode::PerParticle);
+    bench.table.SetRecordsOrder(true);
+    REQUIRE(bench.Build(data));
+    ParticleSortView view = ViewAt(110.0);
+    view.view = render::ViewId{SlotHandle{0, 1}};
+    bench.table.BeginView(view);
+    const uint32 particles[MeshCount][2] = {{0, 0}, {1, 0}, {2, 3}};
+    const uint32 counts[MeshCount] = {1, 1, 2};
+    for (uint32 lod = 0; lod < MeshCount; ++lod) {
+        CHECK(bench.HasOrder(lod, Span<const uint32>(particles[lod], counts[lod])));
+    }
+
+    REQUIRE(bench.table.Orders().Size() == MeshCount);
+    for (uint32 lod = 0; lod < MeshCount; ++lod) {
+        const render::ParticleOrder& order = bench.table.Orders()[lod];
+        CHECK(order.meshLod == lod && order.batch == 0 && !order.sorted && !order.IsIdentity());
+        const Span<const uint32> indices = bench.table.OrderIndices(order);
+        REQUIRE(indices.Size() == counts[lod]);
+        for (uint32 at = 0; at < counts[lod]; ++at) {
+            CHECK(indices[at] == particles[lod][at]);
+        }
+    }
 }
 
 // 메시 번호가 다른 입자는 뺀다. 거리는 입자 위치가 아니라 메시 구의 중심에서 잰다.

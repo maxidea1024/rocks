@@ -22,7 +22,7 @@ PolyteRasterCorner LoadPolyteRasterCorner(uint visible, uint vertexId, uint skip
     result.side = PolyteCullNone;
     if (result.triangleIndex < cluster.triangleCount) {
         const uint section = LoadPolyteSection(polytePages, cluster, result.triangleIndex);
-        const uint state = PolyteSectionState(draw.row, section);
+        const uint state = PolyteSectionState(draw.row, draw.flags, section);
         if ((state & skipped) == 0u) {
             const uint corner = LoadPolyteTriangle(polytePages, cluster, result.triangleIndex)[vertexId % 3u];
             const PolytePose pose =

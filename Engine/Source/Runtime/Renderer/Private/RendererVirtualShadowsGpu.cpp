@@ -14,15 +14,9 @@
 #include <RendererShaders/VirtualShadowShaderParameters.h>
 
 #include "RadiaLightingPasses.h"
+#include "VirtualShadowMaskLights.h"
 
 namespace rocks::render {
-
-namespace renderer_virtual_shadows_gpu {
-
-// 요청되지 않은 페이지를 남기는 프레임 수다(Docs/Design/VirtualShadows 3.5절).
-constexpr uint32 MaxPageAge = 1000;
-
-} // namespace renderer_virtual_shadows_gpu
 
 RendererVirtualShadowsGpu::ViewBlocks::ViewBlocks(Allocator& allocator) noexcept
     : view(allocator, shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -32,7 +26,7 @@ RendererVirtualShadowsGpu::ViewBlocks::ViewBlocks(Allocator& allocator) noexcept
 }
 
 RendererVirtualShadowsGpu::RendererVirtualShadowsGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), polyte_(allocator), scenes_(allocator) {
+    : allocator_(&allocator), polyte_(allocator), maskLights_(allocator), scenes_(allocator) {
 }
 
 Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
@@ -41,11 +35,16 @@ Result<void> RendererVirtualShadowsGpu::Open(ShaderSet& shaders,
     scene_ = nullptr;
     slots_ = &slots;
     request_ = VirtualShadowRequestShaders{};
+    mask_ = VirtualShadowMaskShaders{};
     if (auto opened = polyte_.Open(shaders, slots); !opened) {
         return opened;
     }
 
     if (auto opened = OpenVirtualShadowRequest(*allocator_, shaders, slots, request_); !opened) {
+        return opened;
+    }
+
+    if (auto opened = OpenVirtualShadowMask(*allocator_, shaders, slots, mask_); !opened) {
         return opened;
     }
 
@@ -158,16 +157,27 @@ Result<void> RendererVirtualShadowsGpu::OpenFrame(const SceneGpuFrame& frame,
     VirtualShadowPagesInputs pages;
     pages.maps = inputs.shadows->Maps();
     pages.viewCount = viewCount;
-    pages.poolPages = inputs.shadows->Settings().maxPages;
-    pages.maxPageAge = renderer_virtual_shadows_gpu::MaxPageAge;
+    const VirtualShadowSettings& settings = inputs.shadows->Settings();
+    pages.poolPages = settings.maxPages;
+    pages.maxPageAge = settings.maxPageAge;
     pages.frame = static_cast<uint32>(frame.number);
     pages.scans = inputs.scans;
     pages.invalidations = inputs.shadows->Invalidations();
+    pages.polyteRevision = inputs.polyteRevision;
     // 지난 그래프는 이미 실행됐다. 빠진 것이 무엇인지 알 수 없으므로 모두 다시 그린다.
-    pages.discardAll = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
+    const bool failed = platform::AtomicExchange(&entry.drawFailures, 0u) != 0;
+    const PolyteDrawSettings polyteDraws{
+        inputs.polyte.maxPixelsPerEdge, inputs.polyte.minPixelsPerEdgeHardware,
+        inputs.polyte.dicingRate, inputs.polyte.computeRaster, inputs.polyte.tessellation};
+    const bool changed = !(polyteDraws == entry.polyteDraws);
+    pages.redrawAll = failed || changed || !settings.cache;
+    pages.occlusion = settings.occlusion;
+    pages.poolBias = static_cast<float>(inputs.shadows->PoolBias());
     if (auto begun = entry.pages.BeginFrame(frame, pages); !begun) {
         return begun;
     }
+
+    entry.polyteDraws = polyteDraws;
 
     if (auto begun = entry.meshes.BeginFrame(frame, viewCount); !begun) {
         return begun;
@@ -231,7 +241,7 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
 
     const RendererVirtualShadows& shadows = *inputs_.shadows;
     auto pages = scene_->pages.BeginView(
-        frame, nextView_, VirtualShadowScreenOf(inputs.view->view, shadows.Settings().normalBias));
+        frame, nextView_, VirtualShadowScreenOf(inputs.view->view, shadows.Settings()));
     if (!pages) {
         return Out::Failure(pages.Error());
     }
@@ -255,7 +265,8 @@ RendererVirtualShadowsGpu::BeginView(const SceneGpuFrame& frame,
         }
     }
 
-    if (auto finished = scene_->pages.FinishView(frame, shadows.View(nextView_).marks.View());
+    if (auto finished = scene_->pages.FinishView(frame, shadows.View(nextView_).marks.View(),
+                                                 shadows.View(nextView_).cells.View());
         !finished) {
         return Out::Failure(finished.Error());
     }
@@ -328,6 +339,7 @@ Result<void> RendererVirtualShadowsGpu::AddPolyte(const SceneGpuFrame& frame,
 
     inputs.maps = inputs_.shadows->Maps();
     inputs.pages = &target_.pages;
+    inputs.pageManager = &scene_->pages;
     inputs.poolPages = inputs_.shadows->Settings().maxPages;
     inputs.lights = inputs_.shadows->View(nextView_).polyteLights.View();
     inputs.bindings = target_.bindings;
@@ -354,6 +366,65 @@ Result<void> RendererVirtualShadowsGpu::EndView(const SceneGpuFrame& frame) noex
     }
 
     return scene_->meshes.EndFrame(frame);
+}
+
+Result<VirtualShadowMaskTargets> RendererVirtualShadowsGpu::AddMasks(
+    const SceneGpuFrame& frame, const RenderViewResult& view, const RenderLightTable& lights,
+    const VirtualShadowSettings& settings, VirtualShadowMaskInputs inputs) noexcept {
+    using Out = Result<VirtualShadowMaskTargets>;
+    auto hasLocal = SelectVirtualShadowMaskLights(view.lights, lights, view.lightGrid, maskLights_);
+    if (!hasLocal) {
+        return Out::Failure(hasLocal.Error());
+    }
+
+    if (settings.directionalRays.rays > 0) {
+        inputs.directionalLights = maskLights_.View();
+        inputs.directional = settings.directionalRays;
+    }
+
+    if (settings.localRays.rays > 0 && hasLocal.Value()) {
+        inputs.local = settings.localRays;
+    } else {
+        inputs.lightGrid = GraphBufferView{};
+    }
+
+    if (inputs.directionalLights.IsEmpty() && inputs.lightGrid.IsNull()) {
+        return Out::Success(VirtualShadowMaskTargets{});
+    }
+
+    inputs.renderSize = view.view.renderSize;
+    inputs.screenRayLength = settings.screenRayLength;
+    // 시간 누적이 있는 화면만 잡음을 옮긴다(10.3절).
+    inputs.noiseFrame =
+        view.constants.temporalAaParams.y > 1.0f ? view.constants.stateFrameIndex : 0u;
+    return AddVirtualShadowMaskPasses(frame.graph, frame.cache, frame.shaders, mask_, inputs);
+}
+
+const RendererVirtualShadowsGpu::SceneEntry*
+RendererVirtualShadowsGpu::Find(RenderSceneId scene) const noexcept {
+    for (const UniquePtr<SceneEntry>& entry : scenes_) {
+        if (entry->scene == scene) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+VirtualShadowPageStats RendererVirtualShadowsGpu::StatsOf(RenderSceneId scene) const noexcept {
+    const SceneEntry* const entry = Find(scene);
+    return entry != nullptr ? entry->pages.Stats() : VirtualShadowPageStats{};
+}
+
+VirtualShadowHiddenStats RendererVirtualShadowsGpu::HiddenOf(RenderSceneId scene) const noexcept {
+    const SceneEntry* const entry = Find(scene);
+    if (entry == nullptr) {
+        return {};
+    }
+
+    const PolyteCullCounters& polyte = polyte_.Culling().Counters();
+    return VirtualShadowHiddenStats{polyte.hiddenInstances, polyte.hiddenNodes,
+                                    polyte.hiddenClusters, entry->meshes.HiddenItems()};
 }
 
 void RendererVirtualShadowsGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,

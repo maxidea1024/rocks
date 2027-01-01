@@ -115,7 +115,7 @@ void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
             }
 
             ++compared;
-            const double jitter = VolumetricCloudSceneBlueNoiseJitter(run, x, y, 1.0);
+            const double jitter = VolumetricCloudSceneBlueNoiseJitter(run, x, y);
             const rocks::render::VolumetricCloudLayerReferenceResult expected =
                 VolumetricCloudSceneOrthoReference(run.mode, originCm, forward, jitter,
                                                    view.orthoFarPlane);

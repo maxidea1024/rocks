@@ -435,8 +435,10 @@ TEST(VirtualShadowLightLife_IdlePagesReceiveInvalidations) {
         }
 
         boxes.Clear();
+        Array<uint32> deferred(allocator);
         REQUIRE(AppendVirtualShadowInvalidations(maps.Maps(), lights.View(), changes, scheduler,
-                                                 boxes));
+                                                 boxes, deferred));
+        CHECK(deferred.IsEmpty());
         const VirtualShadowPageMark marks[] = {{0, 0, true, 64, 64, 64, 64},
                                                {0, 0, true, 5, 5, 5, 5}};
         runs.BeginFrame(1, 1000);

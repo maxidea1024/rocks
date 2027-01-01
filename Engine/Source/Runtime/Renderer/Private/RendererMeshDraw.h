@@ -15,6 +15,7 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/TerrainBindingSlots.h>
 #include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
 
@@ -37,8 +38,9 @@ struct DrawBatch {
     uint32 sectionCount = 0;
     uint32 instanceOffset = 0;
     uint32 instanceCount = 0;
-    // 간접 인자가 읽는 InstanceIndices 묶음 시작이다. NoDrawListEntry면 instanceOffset이다. 지형은
-    // instanceOffset이 LOD 블록 시작이라 따로 둔다(45.2.12절 TNR1d1).
+    // 간접 인자가 읽는 InstanceIndices 항목이다. 있으면 그 항목 하나가 instanceCount개를 대신하고,
+    // NoDrawListEntry면 항목이 instanceOffset부터 instanceCount개다. 지형은 instanceOffset이 LOD
+    // 블록 시작이고 입자는 입자 색인 목록의 시작이라 따로 둔다(45.2.12절 TNR1d1, 27.10절).
     uint32 listEntry = NoDrawListEntry;
     const MaterialDraw* material = nullptr;
     // 그리기마다 다른 viewport·scissor·공유 상수 묶음(그림자 atlas 타일 — 26.6절)이다. null이면
@@ -71,9 +73,6 @@ struct DrawBatch {
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;
-    // GPU 간추리기 목록에 없는 그리기(입자 — 53.13절 FU13)다. 간접 인자로 바꾸지 않고, 가려진
-    // 물체를 다시 그리는 2차 depth prepass에 넣지 않는다.
-    bool direct = false;
     // 입자 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 그리기 flag).
     bool particleIdentity = false;
     // 화소 애니메이션 머티리얼의 velocity 그리기다(54.1절 5 — 그리기 flag).
@@ -97,6 +96,22 @@ struct DrawBatch {
     const TerrainBindingSlots* terrainSlots = nullptr;
     GraphTexture terrainHeightmap;
 };
+
+// draws의 섹션마다 간접 인자 template(IndirectArgsTemplateUints개)을 순서대로 채운다(27.7절). out은
+// 섹션 수의 합 × IndirectArgsTemplateUints칸이다.
+inline void FillIndirectArgsTemplates(Span<const DrawBatch> draws, Span<uint32> out) noexcept {
+    usize at = 0;
+    for (const DrawBatch& draw : draws) {
+        const bool oneEntry = draw.listEntry != NoDrawListEntry;
+        for (uint32 section = 0; section < draw.sectionCount; ++section) {
+            out[at++] = draw.sections[section].indexCount;
+            out[at++] = draw.sections[section].firstIndex;
+            out[at++] = oneEntry ? draw.listEntry : draw.instanceOffset;
+            out[at++] = oneEntry ? 1u : draw.instanceCount;
+            out[at++] = oneEntry ? draw.instanceCount : 1u;
+        }
+    }
+}
 
 // 깊이 상태에 스텐실 bit 하나의 쓰기를 더한다(UE SetDepthStencilStateForBasePass — 스텐실
 // Always·통과 Replace, 쓰기 mask는 그 bit만, 기준 값은 그리기마다, 30.5절 RS7d0·53.8절 FU8).

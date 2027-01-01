@@ -12,7 +12,8 @@ struct RenderMaterial;
 // 규칙이다(Docs/Design/RayScene 1.4절). 메시와 지형이 함께 쓴다.
 //
 // 사용 예(구획마다):
-//   const uint32 flags = RayGeometryFlagsOf(material, view.pathTraced);
+//   const uint32 flags = RaySectionFlagsOf(RayGeometryFlagsOf(material, view.pathTraced),
+//                                          state.IsInRayScene(), state.CastsShadow());
 //   AddRaySection(flags, rowFlags, first, firstFlags, traits);
 //   ...
 //   instance.SetHitGroup(record, RayInstanceFlagsOf(traits));
@@ -21,6 +22,10 @@ struct RenderMaterial;
 // RayGeometryHidden이다. 물(SingleLayerWater)과 RayGeometrySubsurface는 pathTraced일 때만 있다
 // (10.14.6·12.5절).
 uint32 RayGeometryFlagsOf(const RenderMaterial* material, bool pathTraced) noexcept;
+
+// 머티리얼의 flag에 메시 섹션의 설정을 더한다(4.11절). 광선 추적에서 뺀 섹션은
+// RayGeometryHidden이고, 그림자를 끈 섹션은 RayGeometryCastShadow가 없다.
+uint32 RaySectionFlagsOf(uint32 materialFlags, bool isVisible, bool castsShadow) noexcept;
 
 // 구획이 읽는 삼각형 테이블이다.
 enum class RayOpacityUse : uint8 {

@@ -107,6 +107,8 @@ struct PolytePageStreaming::Mesh {
     RenderStreamSource* source = nullptr;
     bool tracked = true;
     bool ready = false;
+    // 포기한 page가 있다.
+    bool hasFailedPages = false;
     bool failureReported = false;
 };
 
@@ -477,6 +479,7 @@ void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
     }
 
     mesh.ready = false;
+    mesh.hasFailedPages = false;
 }
 
 void PolytePageStreaming::EncodeRow(uint32 row, const Mesh& mesh) noexcept {
@@ -533,13 +536,14 @@ Result<void> PolytePageStreaming::Update() noexcept {
 
 Result<void> PolytePageStreaming::GrowLeaves() noexcept {
     const usize words = usize{pages_.SlotCount()} * polyte_layout::PolyteStreamingPageUnits *
-                        polyte_layout::PolyteLeafWordsPerUnit;
+                        polyte_layout::PolyteLeafUnitWords;
     return leaves_.Size() < words ? leaves_.TryResize(words) : Result<void>::Success();
 }
 
 Result<void> PolytePageStreaming::ReserveInstall(const Mesh& mesh, uint32 page) noexcept {
     const PolytePageRecord record = mesh.tables.Page(page);
-    usize leafMarks = record.clusterCount / PolyteLeafWordBits + 1;
+    // 잎 bit와 포기한 page를 기다리는 bit다.
+    usize leafMarks = (usize{record.clusterCount} / PolyteLeafWordBits + 1) * 2;
     usize nodeMarks = 0;
     for (uint32 index = 0; index < record.partCount; ++index) {
         const PolytePartRecord part = mesh.tables.Part(record.firstPart + index);
@@ -567,15 +571,49 @@ void PolytePageStreaming::PlacePage(Mesh& mesh, uint32 page, uint32 unit,
     mesh.pages[page].state = PageState::Resident;
 
     // 새 cluster는 모두 "지금은 잎"이다. 자식 묶음을 이을 때 지운다.
-    const uint32 firstWord = unit * polyte_layout::PolyteLeafWordsPerUnit;
+    const uint32 firstWord = unit * polyte_layout::PolyteLeafUnitWords;
     const uint32 clusters = mesh.tables.Page(page).clusterCount;
     for (uint32 first = 0; first < clusters; first += PolyteLeafWordBits) {
         const uint32 count = math::Min(clusters - first, PolyteLeafWordBits);
         const uint32 word = firstWord + first / PolyteLeafWordBits;
         leaves_[word] =
             count == PolyteLeafWordBits ? NumericLimits<uint32>::Max() : (1u << count) - 1u;
+        leaves_[word + polyte_layout::PolyteLeafWordsPerUnit] = 0;
         (void)dirtyLeaves_.Mark(word);
+        (void)dirtyLeaves_.Mark(word + polyte_layout::PolyteLeafWordsPerUnit);
     }
+
+    // 이 page가 없는 동안 포기한 page를 기다리는 cluster다. 그 word는 위에서 모두 표시했다.
+    for (uint32 other = 0; mesh.hasFailedPages && other < mesh.pages.Size(); ++other) {
+        if (mesh.pages[other].state == PageState::Failed) {
+            ForEachParent(mesh, other, [&](uint32 parent) noexcept {
+                if (parent >> PolytePlacePageShift == page) {
+                    (void)SetAbandoned(mesh, parent);
+                }
+            });
+        }
+    }
+}
+
+template <typename Function>
+void PolytePageStreaming::ForEachParent(const Mesh& mesh, uint32 page,
+                                        const Function& function) noexcept {
+    const PolytePageRecord record = mesh.tables.Page(page);
+    for (uint32 index = 0; index < record.partCount; ++index) {
+        const uint32 number = mesh.tables.Part(record.firstPart + index).group;
+        for (const uint32 parent : mesh.tables.Parents(mesh.tables.Group(number))) {
+            function(parent);
+        }
+    }
+}
+
+uint32 PolytePageStreaming::SetAbandoned(const Mesh& mesh, uint32 parent) noexcept {
+    const uint32 cluster = parent & PolytePlaceClusterMask;
+    const uint32 word =
+        mesh.pages[parent >> PolytePlacePageShift].unit * polyte_layout::PolyteLeafUnitWords +
+        polyte_layout::PolyteLeafWordsPerUnit + cluster / PolyteLeafWordBits;
+    leaves_[word] |= 1u << (cluster % PolyteLeafWordBits);
+    return word;
 }
 
 void PolytePageStreaming::WriteSlot(const Mesh& mesh, uint32 slot, uint32 place) noexcept {
@@ -627,7 +665,7 @@ void PolytePageStreaming::LinkGroups(Mesh& mesh, uint32 page) noexcept {
             const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
             const uint32 cluster = parent & PolytePlaceClusterMask;
             const uint32 word =
-                unit * polyte_layout::PolyteLeafWordsPerUnit + cluster / PolyteLeafWordBits;
+                unit * polyte_layout::PolyteLeafUnitWords + cluster / PolyteLeafWordBits;
             leaves_[word] &= ~(1u << (cluster % PolyteLeafWordBits));
             (void)dirtyLeaves_.Mark(word);
         }
@@ -725,13 +763,26 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
     return Result<void>::Success();
 }
 
-void PolytePageStreaming::FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept {
+Result<void> PolytePageStreaming::FailPage(Mesh& mesh, uint32 page, ErrorCode error) noexcept {
+    usize parents = 0;
+    ForEachParent(mesh, page, [&](uint32) noexcept { ++parents; });
+    if (auto reserved = dirtyLeaves_.Reserve(parents); !reserved) {
+        return reserved;
+    }
+
     // 이 page와 그것에 기대는 page는 다시 읽지 않는다. 그 자리는 거친 단계로 그린다.
     AbandonPage(mesh, page, PageState::Failed);
+    mesh.hasFailedPages = true;
+    // 그 거친 cluster는 기다려도 더 자세해지지 않는다.
+    ForEachParent(mesh, page, [&](uint32 parent) noexcept {
+        if (mesh.pages[parent >> PolytePlacePageShift].state == PageState::Resident) {
+            (void)dirtyLeaves_.Mark(SetAbandoned(mesh, parent));
+        }
+    });
     // 메시가 곧 없어진다(다리 층이 소스를 먼저 닫았다). 알릴 것이 없다.
     if (mesh.failureReported || error == ErrorCode::None || error == ErrorCode::ShuttingDown ||
         error == ErrorCode::Cancelled) {
-        return;
+        return Result<void>::Success();
     }
 
     mesh.failureReported = true;
@@ -739,6 +790,7 @@ void PolytePageStreaming::FailPage(Mesh& mesh, uint32 page, ErrorCode error) noe
                  "Polyte page {Page} of render mesh {Mesh} could not be read ({Error}); the mesh "
                  "keeps the coarser detail there (reported once per mesh)",
                  page, mesh.meshIndex, ErrorCodeName(error));
+    return Result<void>::Success();
 }
 
 Result<bool> PolytePageStreaming::FinishRead(Read& read, uint32& installed) noexcept {
@@ -776,14 +828,14 @@ Result<bool> PolytePageStreaming::FinishRead(Read& read, uint32& installed) noex
             error = started.Error();
         }
 
-        FailPage(mesh, read.page, error);
-        return Out::Success(true);
+        auto given = FailPage(mesh, read.page, error);
+        return given ? Out::Success(true) : Out::Failure(given.Error());
     }
 
     for (const uint32 other : mesh.tables.Dependencies(record)) {
         if (mesh.pages[other].state == PageState::Failed) {
-            FailPage(mesh, read.page, ErrorCode::None);
-            return Out::Success(true);
+            auto given = FailPage(mesh, read.page, ErrorCode::None);
+            return given ? Out::Success(true) : Out::Failure(given.Error());
         }
 
         if (mesh.pages[other].state != PageState::Resident) {
@@ -1038,7 +1090,7 @@ Result<void> PolytePageStreaming::EvictPage(Mesh& mesh, uint32 page) noexcept {
             const uint32 unit = mesh.pages[parent >> PolytePlacePageShift].unit;
             const uint32 cluster = parent & PolytePlaceClusterMask;
             const uint32 word =
-                unit * polyte_layout::PolyteLeafWordsPerUnit + cluster / PolyteLeafWordBits;
+                unit * polyte_layout::PolyteLeafUnitWords + cluster / PolyteLeafWordBits;
             leaves_[word] |= 1u << (cluster % PolyteLeafWordBits);
             (void)dirtyLeaves_.Mark(word);
         }
@@ -1113,7 +1165,10 @@ Result<void> PolytePageStreaming::IssueReads() noexcept {
         }
 
         if (failed) {
-            FailPage(*mesh, wanted.page, ErrorCode::None);
+            if (auto given = FailPage(*mesh, wanted.page, ErrorCode::None); !given) {
+                return given;
+            }
+
             continue;
         }
 
@@ -1184,8 +1239,8 @@ Result<void> PolytePageStreaming::StartRead(uint32 row, Mesh& mesh, uint32 page)
             return abandon(started.Error());
         }
 
-        FailPage(mesh, page, started.Error());
-        return Result<void>::Success();
+        auto given = FailPage(mesh, page, started.Error());
+        return given ? Move(given) : abandon(given.Error());
     }
 
     ++mesh.reads;

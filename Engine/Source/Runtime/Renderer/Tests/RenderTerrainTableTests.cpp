@@ -334,6 +334,15 @@ TEST(Renderer_TerrainTableRejects) {
     CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) == nullptr);
     flatBlocks[1] = Vec2(2.0f, 1.0f);
     CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) != nullptr);
+    // 높이 차의 표는 LOD 여섯의 짝마다 하나이거나 비어 있다.
+    const float deltas[16] = {};
+    TerrainRenderDesc measured = TerrainAt(0.0);
+    measured.mipToMipMaxDeltas = Span<const float>(deltas, 15);
+    CHECK(RenderTerrainTable::ValidateDesc(measured) == nullptr);
+    measured.mipToMipMaxDeltas = Span<const float>(deltas, 14);
+    CHECK(RenderTerrainTable::ValidateDesc(measured) != nullptr);
+    measured.mipToMipMaxDeltas = Span<const float>(deltas, 16);
+    CHECK(RenderTerrainTable::ValidateDesc(measured) != nullptr);
     // 구멍의 channel은 넷뿐이다.
     TerrainRenderDesc holed = TerrainAt(0.0);
     holed.holeChannel = 3;

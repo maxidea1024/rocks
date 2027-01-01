@@ -14,6 +14,8 @@
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteVirtualShadowGpu.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowHiddenStats.h>
+#include <Renderer/VirtualShadowMaskGpu.h>
 #include <Renderer/VirtualShadowMeshGpu.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
 #include <Renderer/VirtualShadowReads.h>
@@ -24,6 +26,7 @@ namespace rocks::render {
 class RendererVirtualShadows;
 class SharedConstantBindings;
 struct LightGridPipelines;
+class RenderLightTable;
 struct RenderViewResult;
 struct VirtualShadowDrawParameters;
 
@@ -37,6 +40,8 @@ struct VirtualShadowFrameInputs {
     const RendererVirtualShadows* shadows = nullptr;
     // PolyteShadowSettingsOf의 결과다.
     PolyteSettings polyte;
+    // 이 프레임의 PolyteGpu::Prepare 뒤의 PolytePageStreaming::Revision이다.
+    uint32 polyteRevision = 0;
     // 앞쪽 합을 구하는 CS들이다.
     const LightGridPipelines* scans = nullptr;
 };
@@ -81,6 +86,7 @@ struct VirtualShadowPoolTarget {
 //       ... list로 보통 메시를 그린다 ...
 //       (void)shadows.AddPolyte(frame, polyte);
 //       (void)shadows.EndView(frame);                 // 마지막 화면이면 프레임도 닫는다
+//       auto masks = shadows.AddMasks(frame, view, lights, inputs); // 그 화면의 직접광 앞
 //   }
 //
 // 도중에 실패하면 Fail을 부른다. 그 프레임의 남은 화면은 열지 않고, 다음 BeginFrame은 빈 풀에서
@@ -139,6 +145,15 @@ public:
     // 그래프 오류.
     ROCKS_RENDERER_API Result<void> EndView(const SceneGpuFrame& frame) noexcept;
 
+    // 닫은 화면의 그림자를 광선으로 읽어 화면 마스크를 만든다(10장). inputs에는 reads, bindings,
+    // lightData, lightGrid, 깊이와 GBuffer, blueNoise를 채워 준다. 나머지는 이 함수가 채운다.
+    // 마스크를 쓰는 광원이 없거나 설정의 광선 수가 0인 종류는 결과가 null이고, 그러면 조명이 그림자
+    // 맵을 한 번 읽는다. 오류: 열지 않았거나 inputs가 모자라면 InvalidArgument, 할당·그래프 오류.
+    ROCKS_RENDERER_API Result<VirtualShadowMaskTargets>
+    AddMasks(const SceneGpuFrame& frame, const RenderViewResult& view,
+             const RenderLightTable& lights, const VirtualShadowSettings& settings,
+             VirtualShadowMaskInputs inputs) noexcept;
+
     // 이 프레임에는 더 그리지 않는다.
     void Fail() noexcept {
         scene_ = nullptr;
@@ -149,6 +164,13 @@ public:
     // 모든 장면의 것을 놓는다. 셰이더는 열린 채다.
     ROCKS_RENDERER_API void Release(graphics::Device& device,
                                     Array<RenderHandle>& retired) noexcept;
+
+    // 장면의 가장 최근 통계다. 풀이 없는 장면이면 모두 0이다.
+    ROCKS_RENDERER_API VirtualShadowPageStats StatsOf(RenderSceneId scene) const noexcept;
+
+    // 가려져 그리지 않은 수다. 풀이 없는 장면이면 모두 0이고, 설정에서 가림을 끄고 그린 프레임의
+    // 것도 0이다.
+    ROCKS_RENDERER_API VirtualShadowHiddenStats HiddenOf(RenderSceneId scene) const noexcept;
 
     // 풀을 가진 장면의 수다.
     usize SceneCount() const noexcept {
@@ -164,6 +186,18 @@ private:
         ConstantBlock shadowDepth;
     };
 
+    // Polyte를 어떻게 그리는지 정하는 설정이다. 바뀌면 남은 페이지를 모두 다시 그린다(9.9절).
+    // 스트리밍이 낮춘 화질은 조금씩 자주 바뀌므로 넣지 않는다.
+    struct PolyteDrawSettings {
+        float maxPixelsPerEdge = 0.0f;
+        float minPixelsPerEdgeHardware = 0.0f;
+        float dicingRate = 0.0f;
+        bool computeRaster = false;
+        bool tessellation = false;
+
+        bool operator==(const PolyteDrawSettings&) const noexcept = default;
+    };
+
     struct SceneEntry {
         SceneEntry(Allocator& allocator, RenderSceneId id) noexcept
             : scene(id), pages(allocator), meshes(allocator), blocks(allocator) {
@@ -174,12 +208,15 @@ private:
         uint64 lastFrame = 0;
         // VirtualShadowPoolTarget::failures가 가리킨다.
         uint32 drawFailures = 0;
+        // 풀에 남은 페이지를 그린 설정이다.
+        PolyteDrawSettings polyteDraws;
         VirtualShadowPagesGpu pages;
         VirtualShadowMeshGpu meshes;
         // 화면 번호마다 하나다.
         Array<UniquePtr<ViewBlocks>> blocks;
     };
 
+    const SceneEntry* Find(RenderSceneId scene) const noexcept;
     static void ReleaseEntry(graphics::Device& device, SceneEntry& entry,
                              Array<RenderHandle>& retired) noexcept;
     Result<SceneEntry*> EntryFor(ShaderSet& shaders, RenderSceneId scene) noexcept;
@@ -195,6 +232,8 @@ private:
     bool open_ = false;
     PolyteVirtualShadowGpu polyte_;
     VirtualShadowRequestShaders request_;
+    VirtualShadowMaskShaders mask_;
+    Array<VirtualShadowMaskLight> maskLights_;
     Array<UniquePtr<SceneEntry>> scenes_;
 
     // 이 장면의 프레임이다. scene_이 null이면 열 화면이 없다.

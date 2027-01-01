@@ -18,6 +18,7 @@
 #include "/Engine/Private/Math/MatrixMath.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
+#include "/Engine/Private/Scene/WorldOffsetRange.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
 #include "/Engine/Generated/RendererShaders/MeshDrawConstants.rsh"
@@ -270,12 +271,16 @@ float3 GpuSceneTranslatedWorldPosition(GpuSceneInstance instance, float3 localPo
 }
 
 // WPO를 평가하는가다(Renderer 53.5절 FU5, UE ShouldEnableWorldPositionOffset): 인스턴스가 켜 두었고
-// 카메라에서 bounds 중심까지가 끄기 거리보다 가깝다. 머티리얼의 "늘 평가"는 부르는 쪽이 본다.
-bool GpuSceneEvaluatesWorldOffset(GpuSceneInstance instance) {
+// 카메라에서 bounds 중심까지가 끄기 거리보다 가깝다. 가상 그림자의 맵이 정하면(rangeSquared가 0보다 크면) 카메라 대신 그
+// 값과 견준다(Docs/Design/VirtualShadows 9.7절). 머티리얼의 "늘 평가"는 부르는 쪽이 본다.
+bool GpuSceneEvaluatesWorldOffset(GpuSceneInstance instance, float rangeSquared) {
     const float3 center = GpuSceneTranslatedWorldPosition(instance, instance.localBoundsCenter);
     const bool withinDistance = instance.worldOffsetDisableDistanceSquared <= 0.0 ||
                       dot(center, center) < instance.worldOffsetDisableDistanceSquared;
-    return withinDistance && (instance.flags & GpuSceneInstanceFlagWorldOffsetOff) == 0u;
+    const bool evaluates =
+        rangeSquared > 0.0 ? !WorldOffsetStopsInRange(instance.worldOffsetDisableDistanceSquared, rangeSquared)
+                           : withinDistance;
+    return evaluates && (instance.flags & GpuSceneInstanceFlagWorldOffsetOff) == 0u;
 }
 
 // 최대 변위로 자른 WPO다(UE ClampWorldPositionOffset — 성분마다).
