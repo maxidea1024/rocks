@@ -20,8 +20,8 @@ using platform::windows::ComRef;
 // (RenderBase 9.11절 5항, UE FD3D12LocalOnlineHeap::RollOver).
 //
 // - 기록이 끝나면 Close가 그 기록이 쓴 heap에 제출 fence를 적고, GPU가 다 쓴 뒤에 다시 준다.
-// - IdleRecordings번의 기록 동안 쓰지 않은 heap은 놓는다. 그래서 잠깐 넘친 장면이 지나가면 메모리가
-//   돌아온다.
+// - IdleRecordings번의 기록 동안 쓰지 않은 heap은 놓는다(프레임 하나가 기록 여럿이라 수 초다). 잠깐
+//   넘친 장면이 지나가면 메모리가 돌아온다.
 // - 장치의 잠금 안에서만 부른다.
 class OnlineHeapPool {
 public:
@@ -46,7 +46,7 @@ public:
     }
 
 private:
-    static constexpr uint32 IdleRecordings = 256;
+    static constexpr uint32 IdleRecordings = 4096;
 
     struct Entry {
         ComRef<ID3D12DescriptorHeap> heap;

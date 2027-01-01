@@ -1753,6 +1753,9 @@ private:
     ID3D12DescriptorHeap* extraHeap_ = nullptr;
     uint32 extraUsed_ = 0;
     uint64 onlineSwitches_ = 0;
+    // 지금 기록이 쓴 칸 수와 기록 하나가 쓴 가장 많은 칸 수다(종료 로그가 적는다).
+    uint64 onlineUsed_ = 0;
+    uint64 mostOnlineUsed_ = 0;
     uint32 onlineIncrement_ = 0;
     // Sampler table ring(queue마다 OnlineSamplersPerQueue칸)이다. samplers_는 CPU 전용 원본이다.
     ComRef<ID3D12DescriptorHeap> onlineSamplers_;

@@ -305,6 +305,7 @@ bool D3D12Device::AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
         extraUsed_ += count;
     }
 
+    onlineUsed_ += count;
     cpu = heap->GetCPUDescriptorHandleForHeapStart();
     cpu.ptr += static_cast<SIZE_T>(index) * onlineIncrement_;
     gpu = heap->GetGPUDescriptorHandleForHeapStart();
@@ -391,6 +392,8 @@ void D3D12Device::CloseTransientRings(bool compute, uint64 fence) noexcept {
     onlineHeaps_.Close(fence, fence_->GetCompletedValue(), ComputeCompletedValue());
     extraHeap_ = nullptr;
     extraUsed_ = 0;
+    mostOnlineUsed_ = onlineUsed_ > mostOnlineUsed_ ? onlineUsed_ : mostOnlineUsed_;
+    onlineUsed_ = 0;
 }
 
 D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::BoundConstantAddress(uint32 stage, uint32 slot,

@@ -22,6 +22,10 @@ constexpr uint32 TargetWidth = 5;
 constexpr int ColorTolerance = 2;
 // 샘플러를 번갈아 묶는 그리기 수다. table이 샘플러 셋이라 다시 쓰지 않으면 1024칸 ring을 넘는다.
 constexpr uint32 SamplerSwitchDraws = 1024;
+// 텍스처를 번갈아 묶는 그리기 수다. PS table이 텍스처 넷이라 D3D12의 descriptor ring 131,072칸을
+// 넘는다.
+constexpr uint32 TextureSwitchDraws = 33'000;
+static_assert(TextureSwitchDraws % 2 == 0, "the last draw must bind the second texture");
 // RGBA8 texel 하나의 byte 수다.
 constexpr uint32 TexelBytes = 4;
 
@@ -286,6 +290,27 @@ void RunDraws(Device& device, Allocator& allocator, Bench& bench) noexcept {
 
         Check(device.IgnoredDraws() == ignoredBeforeSwitches,
               "sampler switches in one recording ignore no draw");
+
+        // 6) 텍스처 둘을 그리기마다 번갈아 묶는다. D3D12는 ring을 다 쓴 뒤 다른 heap으로 갈아탄다
+        //    (9.11절, 개정 134). VS table과 Sampler table은 갈아타기 훨씬 전에 복사한 것이라, 새
+        //    heap에서 다시 걸지 않으면 마지막 그리기의 VS 열과 샘플러 열이 틀린다.
+        const uint64 ignoredBeforeTextures = device.IgnoredDraws();
+        Check(albedoSlot && bench.Draw([&](CommandContext& commands) noexcept {
+            commands.SetPipeline(first.Value());
+            (void)batch.Apply(commands);
+            for (uint32 draw = 0; draw < TextureSwitchDraws; ++draw) {
+                commands.SetTexture(ShaderStage::Pixel, albedoSlot.Value(),
+                                    draw % 2 == 0 ? detailTexture.Value() : albedoTexture.Value());
+                commands.Draw(3);
+            }
+        }) && bench.Shows(ClampedAlbedo),
+              "the last draw is right after more texture switches than the descriptor ring holds");
+        if (!bench.Shows(ClampedAlbedo)) {
+            PrintPixels(bench.pixels);
+        }
+
+        Check(device.IgnoredDraws() == ignoredBeforeTextures,
+              "texture switches in one recording ignore no draw");
 
         Check(device.NullTextureBindings() == nullBeforeClear,
               "clearing a texture slot is not counted as a null binding");
