@@ -120,10 +120,27 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
     LogContextScope context("World", Name());
     LevelExpandedReferenceResult result;
     ObjectAccessScope scope(Access());
+    // 보관할 행의 번호와 배열 원소 수다.
+    struct Kept {
+        uint32 row = 0;
+        Array<uint32> counts;
+    };
+    Array<Kept> kept(allocator_);
+    const bool keeps = !cooked && kind_ == WorldKind::Editor;
+    const auto keep = [&](uint32 index) noexcept {
+        Kept entry{index, Array<uint32>(allocator_)};
+        auto noted = NoteOrphanedReference(rows[index], entry.counts);
+        if (!noted || !noted.Value()) {
+            return noted ? Result<void>::Success() : Result<void>::Failure(noted.Error());
+        }
+
+        return kept.TryPushBack(Move(entry));
+    };
     String pathText(allocator_);
     String subPathText(allocator_);
     PathStep steps[MaxPropertyPathSteps];
-    for (const LevelExpandedReference& row : rows) {
+    for (uint32 index = 0; index < rows.Size(); ++index) {
+        const LevelExpandedReference& row = rows[index];
         const ObjectHandle referrer = row.referrer.Handle();
         const Span<const PathStep> path = level_reference_rows::LoadPath(row.path.View(), steps);
         const bool validPath = !path.IsEmpty();
@@ -150,6 +167,10 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
         const ObjectHandle target =
             actor.IsNull() ? ObjectHandle{} : DescendEntityPath(actor, row.target.subPath.View());
         if (target.IsNull()) {
+            if (auto noted = keeps ? keep(index) : Result<void>::Success(); !noted) {
+                return giveBack(noted.Error());
+            }
+
             describe();
             if (cooked) {
                 Log::Error(LogWorld,
@@ -178,6 +199,10 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
                 return giveBack(restored.Error());
             }
 
+            if (auto noted = keeps ? keep(index) : Result<void>::Success(); !noted) {
+                return giveBack(noted.Error());
+            }
+
             describe();
             Log::Error(LogWorld,
                        "Level slot {Level} reference from {Referrer} at {Path} to expanded prefab "
@@ -190,6 +215,34 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
         }
 
         ++result.applied;
+    }
+
+    if (!kept.IsEmpty()) {
+        auto made = UniquePtr<detail::KeptLevelReferences>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return giveBack(made.Error());
+        }
+
+        detail::KeptLevelReferences& held = *made.Value();
+        if (auto reserved = held.entries.TryReserve(rows.Size()); !reserved) {
+            return giveBack(reserved.Error());
+        }
+
+        // 이은 행도 저장한 순서를 알기 위해 함께 둔다. 여기부터는 실패하지 않는다.
+        for (LevelExpandedReference& row : rows) {
+            detail::KeptLevelReference entry(allocator_);
+            entry.row = Move(row);
+            (void)held.entries.TryPushBack(Move(entry));
+        }
+
+        for (Kept& entry : kept) {
+            held.entries[entry.row].counts = Move(entry.counts);
+            held.entries[entry.row].kept = true;
+        }
+
+        held.count = static_cast<uint32>(kept.Size());
+        result.kept = held.count;
+        FindLevelRecord(level)->keptReferences = Move(made.Value());
     }
 
     return Result<LevelExpandedReferenceResult>::Success(result);

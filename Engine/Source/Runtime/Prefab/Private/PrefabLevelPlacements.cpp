@@ -132,6 +132,15 @@ struct PrefabLevelPlacementsAccess {
             (void)removed;
         }
 
+        // 배치가 없어 비워 둔 참조를 잇는다(16.45.16절). 실패해도 보관한 행은 남아 저장된다.
+        if (auto restored = placements.Prefabs().GetWorld().RestoreKeptReferences(level);
+            !restored) {
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Level slot {Level} references to prefab nodes could not be restored "
+                       "({Error})",
+                       level.slot, ErrorCodeName(restored.Error()));
+        }
+
         return Result<uint32>::Success(remaining);
     }
 };

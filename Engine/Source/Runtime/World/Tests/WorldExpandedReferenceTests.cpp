@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -6,6 +7,7 @@
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -26,6 +28,7 @@
 // World::ApplyLevelExpandedReferences(되살리기·고아· 레벨 인스턴스 지역 값·남의 Level), 쿠킹
 // Strip의 행 고치기.
 using namespace rocks;
+using test::NFailAllocator;
 using world_fixture::EditorMarkerActor;
 using world_fixture::EditorMarkerComponent;
 using world_fixture::ExpandedReferenceProbe;
@@ -462,6 +465,210 @@ TEST(WorldExpandedReference_ApplyResolvesInsideLevelInstance) {
     CHECK(strayApplied.Value().applied == 0 && strayApplied.Value().orphaned == 1);
     CHECK(env.ReadWeak(loadedProbe, "locked") == ObjectHandle{});
     REQUIRE(world.Shutdown());
+}
+
+// 편집 World는 대상을 찾지 못한 행을 보관해 저장 검증이 만든 행 사이의 제자리에 다시 끼운다. 자리에
+// 값을 넣었거나 배열의 원소 수를 바꾸면 버리고, referrer를 지웠으면 끼우지 않는다. 대상이 생기면
+// 잇는다. 끼우다 할당이 실패하면 아무것도 바뀌지 않는다.
+TEST(WorldExpandedReference_KeepsOrphansForSave) {
+    ReferenceWorld env(WorldKind::Editor);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const ObjectHandle level = world.PersistentLevel();
+    const ObjectHandle probe = env.SpawnProbe(level);
+    const ObjectHandle other = env.SpawnProbe(level);
+    const ObjectHandle expanded = env.Expand(ExpandedEntity);
+    REQUIRE(!probe.IsNull() && !other.IsNull() && !expanded.IsNull());
+    const auto refer = [&](ExpandedReferenceProbe& value) noexcept {
+        value.single = WeakObjectRef<Object>(expanded);
+        value.locked = WeakObjectRef<Object>(expanded);
+        value.link.target = WeakObjectRef<Object>(expanded);
+        for (usize index = 0; index < 3; ++index) {
+            REQUIRE(value.list.TryPushBack(WeakObjectRef<Object>(expanded)));
+        }
+    };
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, refer));
+    REQUIRE(world.With<ExpandedReferenceProbe>(other, refer));
+    const auto collect = [&](Array<LevelExpandedReference>& rows) noexcept {
+        Array<LevelDiagnostic> found(env.allocator);
+        return ValidateLevelForSave(world.Objects(), world.Objects().Types(), world.Access(), level,
+                                    LevelCheckPoint::EditorSave, found, &rows)
+            .IsOk();
+    };
+    const auto same = [](const Array<LevelExpandedReference>& left,
+                         const Array<LevelExpandedReference>& right) noexcept {
+        bool equal = left.Size() == right.Size();
+        for (usize index = 0; equal && index < left.Size(); ++index) {
+            const LevelExpandedReference& a = left[index];
+            const LevelExpandedReference& b = right[index];
+            equal = a.referrer.Handle() == b.referrer.Handle() && a.editorOnly == b.editorOnly &&
+                    a.target.entity == b.target.entity &&
+                    SameText(a.target.subPath, b.target.subPath.View()) &&
+                    a.path.Size() == b.path.Size();
+            for (usize step = 0; equal && step < a.path.Size(); ++step) {
+                equal = a.path[step].field == b.path[step].field &&
+                        a.path[step].indexed == b.path[step].indexed &&
+                        a.path[step].index == b.path[step].index;
+            }
+        }
+
+        return equal;
+    };
+
+    // 저장한 행이다. 객체마다 여섯이고 그 가운데 하나 걸러 하나의 대상이 없어졌다.
+    Array<LevelExpandedReference> stored(env.allocator);
+    REQUIRE(collect(stored));
+    REQUIRE(stored.Size() == 12);
+    for (usize index = 0; index < stored.Size(); index += 2) {
+        stored[index].target.entity = MissingEntity;
+    }
+
+    const auto clear = [](ExpandedReferenceProbe& value) noexcept {
+        value.single = WeakObjectRef<Object>();
+        value.locked = WeakObjectRef<Object>();
+        value.link.target = WeakObjectRef<Object>();
+        for (WeakObjectRef<Object>& item : value.list) {
+            item = WeakObjectRef<Object>();
+        }
+    };
+    const auto load = [&]() noexcept {
+        REQUIRE(world.With<ExpandedReferenceProbe>(probe, clear));
+        REQUIRE(world.With<ExpandedReferenceProbe>(other, clear));
+        Array<LevelExpandedReference> rows(env.allocator);
+        for (const LevelExpandedReference& row : stored) {
+            LevelExpandedReference copy(env.allocator);
+            copy.referrer = row.referrer;
+            copy.target.entity = row.target.entity;
+            REQUIRE(copy.target.subPath.TryAssign(row.target.subPath.View()));
+            REQUIRE(copy.path.TryAppend(row.path.View()));
+            copy.editorOnly = row.editorOnly;
+            REQUIRE(rows.TryPushBack(Move(copy)));
+        }
+
+        REQUIRE(detail::LevelGraphTestAccess::SetExpandedReferences(world, level, Move(rows)));
+        auto applied = world.ApplyLevelExpandedReferences(level, false);
+        REQUIRE(applied);
+        CHECK(applied.Value().applied == 6 && applied.Value().orphaned == 6);
+        CHECK(applied.Value().kept == 6);
+    };
+    const auto keptCount = [&]() noexcept {
+        auto count = world.GetKeptReferenceCount(level);
+        return count ? count.Value() : ~uint32{0};
+    };
+
+    load();
+    CHECK(env.RowCount(level) == 0 && keptCount() == 6);
+    // 고치지 않았으면 저장할 행이 읽은 행과 같다. 두 번 저장해도 같다.
+    for (int32 pass = 0; pass < 2; ++pass) {
+        Array<LevelExpandedReference> rows(env.allocator);
+        REQUIRE(collect(rows));
+        CHECK(rows.Size() == 6);
+        REQUIRE(world.MergeKeptReferences(level, rows));
+        CHECK(same(rows, stored));
+        CHECK(keptCount() == 6);
+    }
+
+    // 끼우는 동안의 할당 실패는 행과 보관을 바꾸지 않는다.
+    {
+        NFailAllocator failing(env.allocator);
+        Array<LevelExpandedReference> rows(failing);
+        REQUIRE(collect(rows));
+        Array<LevelExpandedReference> before(env.allocator);
+        REQUIRE(collect(before));
+        bool merged = false;
+        for (uint64 attempt = 1; attempt < 200 && !merged; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            auto done = world.MergeKeptReferences(level, rows);
+            merged = done.IsOk();
+            if (!merged) {
+                CHECK(done.Error() == ErrorCode::OutOfMemory);
+                CHECK(same(rows, before) && keptCount() == 6);
+            }
+        }
+
+        failing.DisableFailure();
+        CHECK(merged && same(rows, stored));
+    }
+
+    // probe의 배열을 늘리면 그 배열의 보관만 버린다. 다른 자리에는 값을 넣는다.
+    usize listRows = 0;
+    usize probeRows = 0;
+    for (usize index = 0; index < stored.Size(); index += 2) {
+        if (stored[index].referrer.Handle() == probe) {
+            ++probeRows;
+            listRows += stored[index].path[0].indexed ? 1 : 0;
+        }
+    }
+
+    REQUIRE(probeRows == 3 && listRows != 0);
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, [](ExpandedReferenceProbe& value) noexcept {
+        REQUIRE(value.list.TryPushBack(WeakObjectRef<Object>()));
+    }));
+    {
+        Array<LevelExpandedReference> rows(env.allocator);
+        REQUIRE(collect(rows));
+        REQUIRE(world.MergeKeptReferences(level, rows));
+        CHECK(rows.Size() == 12 - listRows);
+        CHECK(keptCount() == 6 - listRows);
+    }
+
+    REQUIRE(world.With<ExpandedReferenceProbe>(probe, refer));
+    {
+        Array<LevelExpandedReference> rows(env.allocator);
+        REQUIRE(collect(rows));
+        const usize fresh = rows.Size();
+        REQUIRE(world.MergeKeptReferences(level, rows));
+        CHECK(rows.Size() == fresh + 3);
+        CHECK(keptCount() == 3);
+    }
+
+    // 지운 객체의 행은 끼우지 않는다.
+    REQUIRE(world.DestroyComponent(other));
+    REQUIRE(world.Settle());
+    {
+        Array<LevelExpandedReference> rows(env.allocator);
+        REQUIRE(collect(rows));
+        const usize fresh = rows.Size();
+        REQUIRE(world.MergeKeptReferences(level, rows));
+        CHECK(rows.Size() == fresh);
+    }
+
+    CHECK(world.GetKeptReferenceCount(probe).Error() == ErrorCode::StaleHandle);
+    REQUIRE(world.Shutdown());
+}
+
+// 보관한 행의 대상이 생기면 빈 자리를 채운다. 쿠킹 길과 게임 World는 보관하지 않는다.
+TEST(WorldExpandedReference_RestoresKeptOrphans) {
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        ReferenceWorld env(kind);
+        REQUIRE(env.Ready());
+        World& world = *env.world;
+        const ObjectHandle level = world.PersistentLevel();
+        const ObjectHandle probe = env.SpawnProbe(level);
+        REQUIRE(!probe.IsNull());
+        for (const bool cooked : {true, false}) {
+            Array<LevelExpandedReference> rows(env.allocator);
+            REQUIRE(rows.TryPushBack(env.Row(probe, "single", ExpandedEntity, "")));
+            REQUIRE(rows.TryPushBack(env.Row(probe, "locked", ExpandedEntity, "part")));
+            REQUIRE(rows.TryPushBack(env.Row(probe, "link.target", MissingEntity, "")));
+            REQUIRE(detail::LevelGraphTestAccess::SetExpandedReferences(world, level, Move(rows)));
+            auto applied = world.ApplyLevelExpandedReferences(level, cooked);
+            REQUIRE(applied);
+            CHECK(applied.Value().orphaned == 3);
+            CHECK(applied.Value().kept == (kind == WorldKind::Editor && !cooked ? 3u : 0u));
+        }
+
+        const ObjectHandle expanded = env.Expand(ExpandedEntity);
+        REQUIRE(!expanded.IsNull());
+        auto remaining = world.RestoreKeptReferences(level);
+        REQUIRE(remaining);
+        const bool editor = kind == WorldKind::Editor;
+        CHECK(remaining.Value() == (editor ? 1u : 0u));
+        CHECK(env.ReadWeak(probe, "single") == (editor ? expanded : ObjectHandle{}));
+        CHECK(env.ReadWeak(probe, "locked") == (editor ? env.PartOf(expanded) : ObjectHandle{}));
+        CHECK(env.ReadWeak(probe, "link.target") == ObjectHandle{});
+        REQUIRE(world.Shutdown());
+    }
 }
 
 // 쿠킹 Strip은 editorOnly 행, referrer가 null인 행, 뺀 EditorOnly Actor 아래 referrer의 행을 순서를

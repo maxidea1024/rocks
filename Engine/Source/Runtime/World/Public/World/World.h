@@ -26,6 +26,7 @@
 #include <Core/Optional.h>
 #include <World/EntityLinkTable.h>
 #include <World/EntityRef.h>
+#include <World/KeptLevelReferences.h>
 #include <World/Level.h>
 #include <World/ActorNoise.h>
 #include <World/ActorPlacement.h>
@@ -3043,8 +3044,37 @@ public:
     // 사용 예:
     //   auto applied = world.ApplyLevelExpandedReferences(level, cookedLoad);
     //   if (applied) { orphaned = applied.Value().orphaned; }
+    //
+    // 편집 World이고 cooked가 거짓이면 되살리지 못한 행을 보관한다(Docs/Design/Prefab/
+    // 38-Pf10Stages.ko.md 16.45.16절). 저장이 MergeKeptReferences로 그 행을 다시 내므로 prefab에서
+    // 노드가 사라진 것만으로 레벨의 참조를 잃지 않는다. 경로가 지금 타입에 없거나 referrer가 없는
+    // 행은 보관하지 못한다.
     Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
                                                                       bool cooked) noexcept;
+
+    // level에서 보관하고 있는 참조 행 수다. 오류: 이 World의 Level이 아님 StaleHandle.
+    Result<uint32> GetKeptReferenceCount(ObjectHandle level) const noexcept;
+
+    // 저장 검증(ValidateLevelForSave)이 만든 rows에 보관한 행을 저장돼 있던 순서의 자리에 끼워
+    // 넣는다. 고치지 않은 레벨이면 읽은 행과 같은 목록이 된다. 그 자리에 값이 들었거나 자리까지의
+    // 배열 원소 수가 열 때와 다르면 끼우지 않고 보관에서도 뺀다. referrer를 지웠으면 끼우지 않고
+    // 보관은 남긴다(지우기를 되돌릴 수 있다).
+    //
+    // 사용 예(레벨 저장):
+    //   auto checked = ValidateLevelForSave(objects, types, access, level,
+    //                                       LevelCheckPoint::EditorSave, found, &rows);
+    //   if (auto merged = world.MergeKeptReferences(level, rows); !merged) { return merged; }
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 행 수가 MaxLevelExpandedReferences를 넘음
+    // CapacityExceeded, 할당 실패. 오류면 rows와 보관은 그대로다.
+    Result<void> MergeKeptReferences(ObjectHandle level,
+                                     Array<LevelExpandedReference>& rows) noexcept;
+
+    // 보관한 행의 대상이 생겼으면 비어 있는 자리를 그 대상으로 채우고 아직 남은 수를
+    // 돌려준다(펼치지 못한 배치를 다시 펼친 뒤에 부른다). 로드와 같이 변경 통지를 내지 않는다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
+    Result<uint32> RestoreKeptReferences(ObjectHandle level) noexcept;
 
     // level의 셀 사이 참조 행(Level entityLinks — Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.2절)을
     // World의 연결 표로 옮기고, 이 Level이 가져온 대상을 기다리던 자리를 채운다(레벨 편입·배치
@@ -3806,6 +3836,9 @@ private:
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
         // 원소 수다(Docs/Design/Prefab 16.6a절 — 0이 아니면 Save 목적 sync를 거부한다).
         uint32 unkeptPlacements = 0;
+        // 대상을 찾지 못한 펼친 노드 참조 행이다(편집 World만 — Docs/Design/Prefab 16.45.16절).
+        // 없으면 null이다.
+        UniquePtr<detail::KeptLevelReferences> keptReferences;
         // 이 Level의 WorldSettings다(Docs/Design/WorldSettings 2.3절 — 없으면 null). 레코드를 지울
         // 때·재생성 옮기기가 고친다.
         ObjectHandle worldSettings;
@@ -3951,6 +3984,14 @@ private:
     void JudgeEntityLinksTo(const Guid& entity) noexcept;
     // 재생성한 객체로 연결을 옮기고 바꾼 handle 수를 돌려준다.
     uint32 RemapEntityLinks(ActorRegenerationRemap remap, void* user) noexcept;
+    // 재생성한 객체로 보관한 참조 행의 referrer를 옮긴다.
+    void RemapKeptReferences(ActorRegenerationRemap remap, void* user) noexcept;
+    // 대상을 찾지 못한 row를 보관할 수 있는지다. 참이면 counts는 경로의 배열 원소 수다. 오류: 할당
+    // 실패.
+    Result<bool> NoteOrphanedReference(const LevelExpandedReference& row,
+                                       Array<uint32>& counts) noexcept;
+    // referrer가 level의 본문에 저장될 객체인지다(지운 Actor와 Component의 것이면 거짓).
+    bool IsReferrerSaved(ObjectHandle referrer, ObjectHandle level) const noexcept;
     void WarnEntityLink(ObjectHandle referrer, Span<const PathStep> path, const Guid& entity,
                         ErrorCode error) noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).

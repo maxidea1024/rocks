@@ -798,6 +798,13 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         }
     }
 
+    // 대상을 찾지 못해 보관한 행도 저장한다(Docs/Design/Prefab/38-Pf10Stages.ko.md 16.45.16절).
+    if (auto merged = world.MergeKeptReferences(level, expandedReferences); !merged) {
+        Log::Error(LogLevelEditing, "Level {Level} kept references could not be saved: {Error}",
+                   asset.value, ErrorCodeName(merged.Error()));
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+    }
+
     // 3·4. 본문(Editor 구성).
     LevelBodyEncodeResult& encoded = out.encoded;
     if (auto made =
@@ -1326,6 +1333,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
     result.orphanedReferences = adopted.Value().orphanedReferences;
+    result.keptReferences = adopted.Value().keptReferences;
     result.failedComponentData = componentRead.match.failed;
     result.worldSettingsRepair = repair;
     result.retypedFields = hooks.retypedFields;
@@ -1333,12 +1341,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     // 펼치지 못한 배치만으로는 아니다: 배치 hook 계약상 저장 sync가 그 원소를 원래 byte 그대로 다시
     // 내거나 저장을 거부하고(hook이 통째로 실패하면 World가 저장 sync를 거부한다), hook·sync가 없는
     // 타입은 World가 원소를 그대로 둔다(Prefab 16.6a절 — UE도 깨진 참조 Actor를 둔 채 저장한다).
-    // 다만 고아 참조 행이 함께 있으면 그 행이 펼치지 못한 배치의 노드를 가리켰을 수 있어(저장하면
-    // null로 남는다) 읽기 전용이다 — 고아가 다른 까닭일 수도 있는 보수적 근사다.
-    // sync가 묶인 hook이 통째로 실패한 원소가 있으면 저장 sync가 거부되므로 처음부터 읽기 전용이다
-    // (편집한 뒤 저장에서야 막히지 않게).
+    // 고아 참조 행도 World가 보관해 저장이 다시 내므로 읽기 전용이 아니다(Prefab 16.45.16절).
+    // 보관하지 못한 고아가 함께 있으면 그 행이 펼치지 못한 배치의 노드를 가리켰을 수 있어 읽기
+    // 전용이다. sync가 묶인 hook이 통째로 실패한 원소가 있으면 저장 sync가 거부되므로 처음부터 읽기
+    // 전용이다 (편집한 뒤 저장에서야 막히지 않게).
     const bool orphanedByFailedPlacement =
-        result.failedPlacements != 0 && result.orphanedReferences != 0;
+        result.failedPlacements != 0 && result.orphanedReferences != result.keptReferences;
     auto unkept = world.GetUnkeptLevelPlacements(result.level);
     if (!unkept) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, unkept.Error(), asset);
@@ -1400,11 +1408,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
         }
-    } else if (result.failedPlacements != 0) {
+    } else if (result.failedPlacements != 0 || result.keptReferences != 0) {
         Log::Warning(LogLevelEditing,
-                     "Level {Level} has {FailedPlacements} placements that could not be expanded; "
-                     "they are kept and saved unchanged",
-                     asset.value, result.failedPlacements);
+                     "Level {Level} has {FailedPlacements} placements that could not be expanded "
+                     "and {Kept} references to prefab nodes that were not found; they are kept and "
+                     "saved unchanged",
+                     asset.value, result.failedPlacements, result.keptReferences);
     }
 
     // 수리가 본문을 고쳤으면 다시 저장해야 한다(0번 옮김만이어도 저장 byte가 바뀐다 — 4.3절).
