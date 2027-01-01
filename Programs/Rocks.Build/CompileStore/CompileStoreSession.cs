@@ -74,11 +74,11 @@ internal sealed class CompileStoreSession
     private bool Writes => settings.Mode is CompileStoreMode.On or CompileStoreMode.Verify;
 
     /// <summary>
-    /// 이 빌드가 쓸 창구다. 끈 빌드, object가 작업 사본의 자리에 기대는 구성, 정밀 include 검증을 켜지 않은 빌드, 시간을 재는 빌드(<c>--timing</c>)는 null이다.
+    /// 이 빌드가 쓸 창구다. 끈 빌드, object가 작업 사본의 자리에 기대는 구성, 정밀 include 검증을 켜지 않은 빌드, 시간을 재는 빌드(<c>--timing</c>, unity-profile)는 null이다.
     /// </summary>
     public static CompileStoreSession? Start(NativeBuildRequest request, NativePlan plan, string toolchainKey, BuildInputs inputs, CompileStoreHooks? hooks = null)
     {
-        if (request.CompileStore is not { Mode: not CompileStoreMode.Off } settings || request.Timing ||
+        if (request.CompileStore is not { Mode: not CompileStoreMode.Off } settings || request.Timing || request.MeasureProcesses ||
             inputs.Includes is not { Mode: NativeIncludeCheck.On } includes ||
             !ActionGraph.MakesWorkspaceIndependentObjects(request.Toolchain.Platform, request.Configuration))
         {
@@ -172,7 +172,8 @@ internal sealed class CompileStoreSession
         Report.Miss(CompileStoreMiss.Absent);
         foreach (string path in staged)
         {
-            File.Delete(path);
+            // 지우지 못해도 컴파일러가 같은 자리에 다시 쓴다.
+            SharedCompileStore.Remove(path);
         }
 
         return false;
@@ -231,7 +232,7 @@ internal sealed class CompileStoreSession
         });
         if (!Stopped)
         {
-            Attempt(() => new StoreCollector(store.Layout, settings).Run(), null);
+            Attempt(() => new StoreCollector(store.Layout, settings).Run(store.Added), null);
         }
     }
 
@@ -310,7 +311,8 @@ internal sealed class CompileStoreSession
     private string? KeyOf(NativeAction action, out PchContext? pch)
     {
         pch = null;
-        var tokens = new List<string> { KeyFormat, toolchainKey, action.Kind, action.Id, action.Tool, "inputs" };
+        // 출력 폴더의 이름은 생성 소스의 상대 경로와 생성 헤더의 디버그 정보에 남는다. 이름이 다르면 object도 다르다.
+        var tokens = new List<string> { KeyFormat, toolchainKey, workspace.Relative(workspace.Output), action.Kind, action.Id, action.Tool, "inputs" };
         foreach (string input in action.Inputs)
         {
             tokens.Add(workspace.Normalize(input));

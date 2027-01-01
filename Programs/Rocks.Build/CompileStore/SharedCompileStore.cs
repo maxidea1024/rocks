@@ -29,6 +29,9 @@ internal sealed class SharedCompileStore
 
     public StoreLayout Layout { get; }
 
+    /// <summary>이 창구로 shard마다 새로 넣은 byte 수다. 정리가 전체 크기를 어림하는 데 쓴다.</summary>
+    public long[] Added { get; } = new long[StoreLayout.Shards];
+
     /// <summary>이 key의 후보를 이름 순으로 읽는다. 깨진 항목은 지우고 <paramref name="damaged"/>로 알린다.</summary>
     public IEnumerable<(string Path, StoreEntry Entry)> Candidates(string key, Action damaged)
     {
@@ -114,6 +117,7 @@ internal sealed class SharedCompileStore
             }
 
             Appear(temporary, path);
+            Interlocked.Add(ref Added[StoreLayout.ShardOf(expected)], size);
         }
         finally
         {
@@ -150,6 +154,7 @@ internal sealed class SharedCompileStore
             Stamp(temporary);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.Move(temporary, path, overwrite: true);
+            Interlocked.Add(ref Added[StoreLayout.ShardOf(entry.Key)], bytes.Length);
         }
         finally
         {

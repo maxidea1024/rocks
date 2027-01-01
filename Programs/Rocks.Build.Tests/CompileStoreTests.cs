@@ -21,6 +21,8 @@ internal static class CompileStoreTests
         pass("compile store entries: round trip, damaged header, body, key and size");
         Collects(Path.Combine(folder, "collect"));
         pass("compile store collection: retention, candidate limit, size limit, one shard at a time, lock held elsewhere");
+        MetadataResults(Path.Combine(folder, "metadata"));
+        pass("metadata results: moved to another worktree with its own paths, refused when they name the first one, damaged, changed or different");
         if (request.Toolchain.Platform != NativePlatform.Windows)
         {
             pass("compile store builds skipped (Windows clang-cl only)");
@@ -122,6 +124,22 @@ internal static class CompileStoreTests
         Check(!File.Exists(leftover) && File.Exists(writing), "files of dead processes go after a day");
         Check(collector.Run() is not null && !File.Exists(elsewhere), "the next run takes the next shard");
 
+        // 다시 재지 않은 shard는 넣은 양만큼 커진 것으로 본다. 그 합이 한도를 넘으면 시간 한도 안에서 모두 다시 잰다.
+        new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run();
+        string late = Put(layout.Blob(Hash("80", 1)), 10, 24 * 30);
+        Check(new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run() is not null && File.Exists(late), "under the limit only one shard is read");
+        long[] added = new long[StoreLayout.Shards];
+        added[0x90] = settings.MaximumBytes + 1;
+        new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run(added);
+        Check(!File.Exists(late), "what a build added counts at once");
+
+        // 쓰지 않은 지 오래된 옛 형식 판만 지운다.
+        string old = Put(Path.Combine(folder, "v0", "collect.stamp"), 1, 24 * 30);
+        string used = Put(Path.Combine(folder, "v2", "collect.stamp"), 1, 24);
+        string other = Put(Path.Combine(folder, "vault", "collect.stamp"), 1, 24 * 30);
+        collector.Run();
+        Check(!Directory.Exists(Path.GetDirectoryName(old)) && File.Exists(used) && File.Exists(other), "unused old versions are removed");
+
         // 한도를 넘으면 시간 한도 안에서 모든 shard를 줄인다. 오래 쓰지 않은 것부터 지운다.
         string[] large = [.. Enumerable.Range(0, 200).SelectMany(shard => Enumerable.Range(1, 4).Select(number =>
             Put(layout.Blob(Hash(shard.ToString("x2", System.Globalization.CultureInfo.InvariantCulture), number)), 400, number)))];
@@ -129,6 +147,86 @@ internal static class CompileStoreTests
         new StoreCollector(layout, settings) { Budget = TimeSpan.FromMinutes(5) }.Run();
         Check(large.Where(File.Exists).All(path => !path.EndsWith("4.blob", StringComparison.Ordinal)) && large.Count(File.Exists) == 400,
             "a shard over its share keeps its most recently used files: " + large.Count(File.Exists));
+    }
+
+    private static void MetadataResults(string folder)
+    {
+        var settings = new CompileStoreSettings(Path.Combine(folder, "store"), CompileStoreMode.On);
+        string near = Path.Combine(folder, "near");
+        string far = Path.Combine(folder, "far 사본");
+        string nearOut = Path.Combine(near, "out", "one-debug");
+        string farOut = Path.Combine(far, "out", "other-debug");
+        string temporary = Path.Combine(folder, "pack.tmp");
+        static string Inventory(string root) => "{\n  \"file\": \"" + System.Text.Json.JsonEncodedText.Encode(Path.Combine(root, "a", "A.h")) + "\"\n}\n";
+        static string Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+            return path;
+        }
+
+        string header = Write(Path.Combine(nearOut, "Generated", "M", "A.generated.h"), "#pragma once\n// <R>\n");
+        string inventory = Write(Path.Combine(nearOut, "Metadata", "M.inventory.json"), Inventory(near));
+        string probe = Write(Path.Combine(near, "a", "A.h"), "");
+        Write(Path.Combine(far, "a", "A.h"), "");
+        MetadataResultStore first = MetadataResultStore.Open(settings, near, nearOut)!;
+        MetadataResultStore second = MetadataResultStore.Open(settings, far, farOut)!;
+        Check(MetadataResultStore.Open(null, near, nearOut) is null && MetadataResultStore.Open(settings with { Mode = CompileStoreMode.Off }, near, nearOut) is null, "no store");
+        string key = MetadataResultStore.KeyOf(new[] { "--input", probe }.Select(first.Normalize));
+        Check(key == MetadataResultStore.KeyOf(new[] { "--input", Path.Combine(far, "a", "A.h") }.Select(second.Normalize)), "the same input has the same key in both worktrees");
+
+        string? Add(MetadataResultStore store, string name, string stdout = "")
+        {
+            string[] files = [header, inventory];
+            return store.Add(name, key, [.. files.Select(path => new MetadataResultFile(path, path))], files.ToDictionary(path => path, Hashing.Sha256File),
+                new(stdout, "", [probe]), temporary);
+        }
+
+        string staged = Path.Combine(folder, "staged");
+        MetadataResult? Restore() => second.Restore(key, temporary, path => Path.Combine(staged, Path.GetRelativePath(farOut, path)));
+        Check(Restore() is null && Add(first, "M", "note " + probe + "\n") is null && first.Published == 1, "publish");
+        MetadataResult result = Restore() ?? throw new InvalidOperationException("the second worktree must find the result");
+        Check(result.StdOut == "note " + Path.Combine(far, "a", "A.h") + "\n" && result.Probes.Single() == Path.Combine(far, "a", "A.h"), "messages and probes name the second worktree");
+        Check(File.ReadAllText(Path.Combine(staged, "Metadata", "M.inventory.json")) == Inventory(far) &&
+            File.ReadAllText(Path.Combine(staged, "Generated", "M", "A.generated.h")) == File.ReadAllText(header), "the inventory is rewritten, other files are not");
+        Check(second.Restore(key, temporary, _ => null) is null && !File.Exists(temporary), "an unknown place refuses the result");
+        Check(Restore() is null, "a refused result is removed");
+
+        // 확인했던 헤더가 여기 없으면 받지 않는다.
+        Add(first, "M");
+        File.Delete(Path.Combine(far, "a", "A.h"));
+        Check(Restore() is null, "a missing probed header");
+        Write(Path.Combine(far, "a", "A.h"), "");
+        Check(Restore() is not null, "the entry was kept");
+        string blob = Directory.GetFiles(settings.Directory, "*.blob", SearchOption.AllDirectories).Single();
+        File.WriteAllBytes(blob, File.ReadAllBytes(blob)[..^1]);
+        Check(Restore() is null && second.Errors == 0, "a damaged result");
+
+        // 작업 사본의 자리를 담은 생성물은 넣지 않는다.
+        int before = first.Published;
+        foreach (string text in new[] { near + "\\x.h", near.Replace('\\', '/') + "/x.h", "out/one-debug/x.h" })
+        {
+            string original = File.ReadAllText(header);
+            File.WriteAllText(header, "// " + text);
+            Check(Add(first, "M")?.Contains("A.generated.h names this worktree", StringComparison.Ordinal) == true, "a result that names its worktree: " + text);
+            File.WriteAllText(header, original);
+        }
+
+        // 잰 뒤에 바뀐 파일이다.
+        Dictionary<string, string> hashes = new() { [header] = Hashing.Sha256File(header) };
+        string kept = File.ReadAllText(header);
+        File.AppendAllText(header, "x");
+        Check(first.Add("M", key, [new(header, header)], hashes, new("", "", []), temporary) is null && first.Published == before, "a file that changed after it was measured");
+
+        // 같은 key인데 내용이 다르다.
+        File.WriteAllText(header, kept);
+        Add(first, "M");
+        MetadataResultStore verifier = MetadataResultStore.Open(settings with { Mode = CompileStoreMode.Verify }, near, nearOut)!;
+        Add(verifier, "M");
+        Check(!verifier.Restores && verifier.Differences.Count == 0, "verify agrees");
+        File.WriteAllText(header, kept + "y");
+        Add(verifier, "M");
+        Check(verifier.Differences.ContainsKey("M"), "verify notices a different result");
     }
 
     private static async Task SharesAsync(Workspace near, Workspace far)
@@ -294,6 +392,8 @@ internal static class CompileStoreTests
 
         NativeBuildResult timing = await new NativeBuildEngine().BuildAsync(first.Request with { Timing = true, CompileStore = new(store, CompileStoreMode.On) });
         Check(timing.CompileStore is null, "a timing build does not use the store");
+        NativeBuildResult measured = await new NativeBuildEngine().BuildAsync(first.Request with { MeasureProcesses = true, CompileStore = new(store, CompileStoreMode.On) });
+        Check(measured.CompileStore is null, "a build that measures its compilers does not use the store");
     }
 
     private static NativeActionResult[] Compiled(NativeBuildResult result) => [.. result.Actions.Where(action => action.Kind == "Compile" && action.Executed)];

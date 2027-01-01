@@ -441,7 +441,8 @@ namespace Rocks.Build.Cli
                 var plan = layout.Metadata;
                 FileHashCache.BuildInputs.Refresh();
                 // 메타 단계 세션: 입력 메모(native와 함께 쓴다)·판정 기록·보고(Docs/Design/BuildReuse 2장).
-                MetadataSession metaSession = MetadataSession.Create(context, toolchain);
+                MetadataSession metaSession = MetadataSession.Create(context, toolchain,
+                    CompileStoreSettings.FromEnvironment(root, options.GetValueOrDefault(CompileStoreOption)));
                 var metaStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 var metadata = await MetadataRunner.GenerateAsync(context, toolchain, plan, rules.Target,
                     HostTool(root, "Rocks.MetaCompiler"), cancellationToken, buildRoots, jobs: Jobs(options), verifySources: VerifyMetadataSources(options),
@@ -1051,9 +1052,10 @@ namespace Rocks.Build.Cli
 
         internal static void Print(NativeBuildResult result)
         {
-            foreach (var action in result.Actions.Where(action => action.Executed))
+            // 받은 액션은 컴파일러가 남긴 글이 있을 때만 알린다(컴파일했을 때와 같은 경고가 보이게).
+            foreach (var action in result.Actions.Where(action => action.Executed || (action.Restored && (action.StdOut.Length != 0 || action.StdErr.Length != 0))))
             {
-                Console.WriteLine($"[{action.Kind}] {action.Module}: {action.Id}");
+                Console.WriteLine($"[{action.Kind}] {action.Module}: {action.Id}{(action.Restored ? " (restored)" : "")}");
                 Console.Write(action.StdOut);
                 Console.Error.Write(action.StdErr);
                 if (Environment.GetEnvironmentVariable("ROCKS_IDE_BUILD") == "1" && IdeErrorLine(action) is string line)

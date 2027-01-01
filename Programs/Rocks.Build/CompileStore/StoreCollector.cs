@@ -23,7 +23,8 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
     internal sealed record Progress(int Next, long[] Sizes);
 
     /// <summary>정리한다. 지운 byte 수다. 정리 중인 프로세스가 있으면 null이다.</summary>
-    public long? Run()
+    /// <param name="added">이 빌드가 shard마다 넣은 byte 수다. 한 번에 shard 하나만 다시 재므로 나머지는 이것으로 어림한다.</param>
+    public long? Run(IReadOnlyList<long>? added = null)
     {
         Directory.CreateDirectory(layout.Root);
         using FileStream? held = TryLock();
@@ -33,6 +34,11 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
         }
 
         Progress progress = Read();
+        for (int shard = 0; added is not null && shard < StoreLayout.Shards; ++shard)
+        {
+            progress.Sizes[shard] += progress.Sizes[shard] < 0 ? 0 : added[shard];
+        }
+
         long freed = 0;
         long started = TimeProvider.System.GetTimestamp();
         int next = progress.Next;
@@ -129,6 +135,16 @@ internal sealed class StoreCollector(StoreLayout layout, CompileStoreSettings se
             settings.Clock.GetUtcNow().UtcDateTime - file.LastWriteTimeUtc > TemporaryLifetime))
         {
             SharedCompileStore.Remove(file.FullName);
+        }
+
+        // 옛 판을 쓰는 작업 사본이 아직 있을 수 있다. 마지막 정리가 오래된 것만 지운다.
+        foreach (string other in Directories(layout.Container).Where(path => StoreLayout.IsVersion(Path.GetFileName(path)) && !NativeToolchains.PathComparer.Equals(path, layout.Root)))
+        {
+            string stamp = Path.Combine(other, Path.GetFileName(layout.CollectStamp));
+            if (File.Exists(stamp) && settings.Clock.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(stamp) > settings.Retention)
+            {
+                Directory.Delete(other, true);
+            }
         }
     }
 

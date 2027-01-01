@@ -46,5 +46,11 @@ internal sealed class StoreLayout
     /// <summary>SHA-256의 소문자 hex인가. 파일 이름으로 쓰기 전에 본다.</summary>
     public static bool IsHash(string? text) => text is { Length: 64 } && text.All(value => value is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
+    /// <summary>형식 판의 폴더 이름인가. 저장소 폴더에 있는 다른 것은 건드리지 않는다.</summary>
+    public static bool IsVersion(string name) => name.Length > 1 && name[0] == 'v' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
+
+    /// <summary>key나 해시가 놓이는 shard의 번호다.</summary>
+    public static int ShardOf(string hash) => Convert.ToInt32(hash[..2], 16);
+
     private static string Name(int shard) => shard.ToString("x2", System.Globalization.CultureInfo.InvariantCulture);
 }

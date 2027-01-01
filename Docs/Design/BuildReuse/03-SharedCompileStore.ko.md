@@ -93,6 +93,7 @@ Windows clang-cl compile에 다음을 더한다(`ActionGraph.TargetCompileArgume
 - 이름 변경과 위 인자는 모든 action을 한 번 다시 컴파일하게 하므로 한 병합으로 묶는다(하위 호환은 두지 않는다).
 - link: `/pdbsourcepath:<루트>`를 더한다. lld-link가 PDB의 상대 소스 경로를 링크한 작업 사본의 절대 경로로 바꾼다. link는 저장하지 않으므로 작업 사본마다 다르다.
 - 도구 빌드 ID(UnityBuildPch 8.7절)는 새 매핑 인자와 `/pdbsourcepath`의 경로를 경로 키로 바꾼다. IntelliSense 인자 변환(`IntelliSenseArguments`)은 새 인자를 버린다.
+- 설치 SDK로 지은 게임: SDK 라이브러리의 디버그 경로도 상대 경로라 게임의 PDB는 게임 루트 아래를 가리킨다. 엔진 소스 안으로 들어가려면 디버거의 소스 검색 폴더에 엔진 작업 사본을 더한다. 전에는 SDK를 만든 작업 사본의 절대 경로였다.
 - macOS·Android(clang++)는 아직 바꾸지 않았다. SCS6에서 같은 인자를 넣고 그 기계에서 T2를 통과하면 경로 독립 목록(`ActionGraph.MakesWorkspaceIndependentObjects`)에 더한다.
 - Coverage: 커버리지 기록이 소스의 절대 경로를 담아 object가 다르다(실측). `-fcoverage-compilation-dir=.`와 `-fcoverage-prefix-map`을 더하면 같아지지만, llvm-cov가 작업 사본 루트에서 상대 경로를 푸는지 확인하기 전에는 경로 결속이다(SCS6).
 
@@ -139,15 +140,19 @@ action 하나의 판정 순서(`NativeBuildEngine`·`Executor`):
 - 사용 시각은 파일 수정 시각이다. 받은 항목과 blob의 시각을 갱신한다(1시간보다 오래된 것만).
 - 정리(`StoreCollector`)는 빌드 끝마다 `collect.lock`을 기다리지 않고 잡을 수 있으면 shard(`<p0p1>`) 하나의 항목과 blob을 함께 본다. 못 잡으면 건너뛴다. 전체 크기(shard마다 마지막으로 잰 크기의 합)가 한도를 넘었거나 아직 재지 않은 shard가 있으면 2초 안에서 다음 shard도 본다. 한 번에 하나만 보면 큰 빌드가 이어질 때 한도를 크게 넘는다.
 - 지우는 것: 14일 넘게 쓰지 않은 파일, 1차 key 하나의 후보 가운데 최근 8개 밖의 것, shard의 몫(한도/256)을 넘으면 몫의 90%까지 오래된 것부터. 항목이 가리키는 blob인지는 조사하지 않는다 — 항목이 남고 blob이 지워지면 조회가 miss로 보고 그 항목을 지운다.
+- 다시 재지 않은 shard의 크기는 마지막 측정에 이 빌드가 넣은 양을 더해 어림한다. 14일 넘게 쓰지 않은 옛 형식 판의 폴더(`v<번호>`)도 지운다.
 - 한도는 기본 32 GiB이고 `ROCKS_COMPILE_STORE_MAX_GB`로 바꾼다. 24시간 지난 임시 파일을 지운다. 시각은 주입한 시계로 판단한다.
 - 규모(실측): Commandlet Debug 한 번의 object가 2,872개·491 MiB다. 32 GiB면 서로 다른 입력의 전체 빌드 60번쯤을 담는다. C: 여유 공간은 523 GB다.
 
 ### 3.7 메타 결과 공유(SCS5)
 
-- 메타 action(2.2절)의 기록은 native compile과 같은 구조(선언 입력 key + 의존 기록 + 출력 해시)다. 그래서 같은 저장소에 같은 방식으로 넣는다: 1차 key는 2.3절의 key를 3.3.2절 규칙으로 정규화한 것이고, 후보는 정규화한 의존 기록(열거·존재 확인 포함)이며, blob은 생성 파일·descriptor·binding schema다.
-- 경로 독립인지 따로 확인해야 한다. 생성 헤더·생성 소스는 루트 기준 include 철자라 절대 경로가 없다(1.8절 실측). 그러나 **identity inventory는 원본 절대 경로를 담는다** — 저장할 때 `<R>`로 정규화하고 복원할 때 지금 루트로 되돌리거나, 저장소에서 빼고 복원 뒤 그 모듈의 `ids verify`만 다시 돈다. 권장은 정규화다(descriptor·binding schema에도 같은 검사를 T5-9에서 한다).
-- 도구 ID는 도구 디렉터리 내용이다(2.3절). 작업 사본마다 따로 빌드한 MetaCompiler의 어셈블리·PDB가 빌드 경로를 담으면 작업 사본 사이 도구 ID가 달라 공유되지 않는다. 그래서 도구 프로젝트를 경로 독립으로 빌드한다: `Deterministic`(.NET SDK 기본), `ContinuousIntegrationBuild=true`, `PathMap=$(RepoRoot)=/_/`(`Programs/Directory.Build.props`). T5-9가 두 루트에서 빌드한 도구 byte를 비교한다.
-- 새 작업 사본의 첫 빌드는 지역 기록이 없어 메타 단계 전체(512초 — 1.2절)를 돈다. 가까운 commit의 다른 작업 사본이 같은 입력으로 만든 모듈은 이 저장소에서 받는다. 받은 모듈은 지역 기록도 남겨 다음 빌드부터는 지역 hit다. 저장소 게시는 메타 단계의 안정 검사(2.6절)를 통과한 실행에서만 한다(B3와 같은 규칙).
+- 대상은 리플렉션 모듈의 생성 결과다(`MetadataResultStore`): 생성 헤더·소스, descriptor, binding schema, identity inventory를 묶은 blob 하나와 도구가 남긴 글. `ROCKS_META_INCREMENTAL=on`이고 새 앞단(header)일 때만 쓴다.
+- key는 2.3절의 key와 같은 값을 3.3.2절 규칙으로 정규화한 것이다. 새 앞단은 key가 담은 파일(모듈의 헤더, import descriptor, 정의 헤더, 명세)만 읽는다(기록 117개 모듈에서 key 밖의 의존 0개 — 2027-01-02 실측). key 밖의 파일을 읽었거나 폴더를 열거한 실행은 넣지 않는다(`MetadataRunner.SharingOf`).
+- **identity inventory만 소스의 절대 경로를 담는다**(같은 실측). `<R>`로 바꿔 두고 받을 때 지금 루트로 되돌린다. 다른 생성물이 작업 사본의 경로나 출력 폴더 이름을 담으면 넣지 않고 그 이유를 알린다.
+- 출력 폴더가 `<O>`로 정규화되므로 같은 작업 사본의 다른 타깃과도 나눠 쓴다.
+- 받은 결과는 stage에 풀고 생성한 것과 같은 길로 게시한다. 지역 기록도 남아 다음 빌드부터는 지역 hit다. 넣는 것은 메타 단계의 안정 검사(2.6절)를 통과한 실행이 게시본을 다시 해시하며 한다.
+- **도구가 작업 사본과 commit에 기대지 않아야 한다.** 도구 ID는 도구 디렉터리의 내용이다(2.3절). .NET SDK는 기본으로 commit 번호를 어셈블리의 `InformationalVersion`에, 소스의 절대 경로를 PDB에 넣는다. 그래서 commit한 뒤 도구를 다시 지으면 소스가 그대로여도 메타데이터를 모두 다시 만들었다 — 공유와 상관없이 모든 작업 사본이 내던 비용이다(EngineTests 2–21분). `Programs/Directory.Build.props`가 둘을 끈다(`IncludeSourceRevisionInInformationalVersion`, `PathMap`). Visual Studio 안의 빌드는 중단점 때문에 실제 경로를 둔다. 도구가 최신인지 보는 검사(`SourceFreshness`)는 `/_/`를 저장소 루트로 읽는다.
+- 셰이더 파라미터(모듈 셋)는 clang으로 읽어 key 밖의 헤더에 기댄다. 먼저 찾아지는 새 헤더를 지역 판정이 보지 않으므로 아직 나눠 쓰지 않는다.
 - `meta-ids-set`은 출력이 없어 저장소에 넣지 않는다(검사 자체가 수 초다).
 
 ### 3.8 시험 환경

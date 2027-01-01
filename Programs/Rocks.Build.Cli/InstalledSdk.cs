@@ -981,7 +981,8 @@ public static class InstalledSdk
         var declaredInputs = GameInputSnapshot.DeclaredInputs(context, plan);
         var initialDeclared = GameInputSnapshot.Capture(project, output, sdk, declaredInputs);
         // 메타 단계 세션(Docs/Design/BuildReuse 2장 — 도구 ID는 SDK의 MetaCompiler 디렉터리다).
-        MetadataSession metaSession = MetadataSession.Create(context, toolchain);
+        MetadataSession metaSession = MetadataSession.Create(context, toolchain,
+            CompileStoreSettings.FromEnvironment(project, options.GetValueOrDefault(BuildCommand.CompileStoreOption)));
         var metadata = await MetadataRunner.GenerateAsync(context, toolchain, plan, rules.Target,
             Path.Combine(sdk, "Tools/Rocks.MetaCompiler/Rocks.MetaCompiler.dll"), cancellationToken, targets,
             jobs: BuildCommand.Jobs(options), verifySources: BuildCommand.VerifyMetadataSources(options), session: metaSession);

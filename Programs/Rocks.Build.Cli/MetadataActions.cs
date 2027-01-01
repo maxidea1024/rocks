@@ -34,7 +34,10 @@ internal static class MetadataActions
     }
 
     /// <summary>stage 루트를 자리 표시로 바꾸고 출력과 무관한 옵션(값 포함)을 뺀 인자 digest다.</summary>
-    public static string ArgumentsDigest(IReadOnlyList<string> arguments, string? stage)
+    public static string ArgumentsDigest(IReadOnlyList<string> arguments, string? stage) => ToolchainIdentity.Digest(KeyedArguments(arguments, stage));
+
+    /// <summary><see cref="ArgumentsDigest"/>가 해시하는 인자 목록이다.</summary>
+    public static List<string> KeyedArguments(IReadOnlyList<string> arguments, string? stage)
     {
         var kept = new List<string>();
         for (int index = 0; index < arguments.Count; ++index)
@@ -48,13 +51,16 @@ internal static class MetadataActions
             kept.Add(stage is null ? arguments[index] : ReplacePrefix(arguments[index], stage, "<STAGE>"));
         }
 
-        return ToolchainIdentity.Digest(kept);
+        return kept;
     }
 
     /// <summary>
     /// 파일 목록의 내용 digest다. stage 아래 파일(이번 실행이 만든 것)은 메모를 거치지 않고 직접 해시한다. 없는 파일은 "missing"이다.
     /// </summary>
-    public static string ContentsDigest(MetadataSession session, IEnumerable<string> paths, string? stage)
+    public static string ContentsDigest(MetadataSession session, IEnumerable<string> paths, string? stage) => ToolchainIdentity.Digest(Contents(session, paths, stage));
+
+    /// <summary><see cref="ContentsDigest"/>가 해시하는 목록이다: 파일마다 경로(stage는 자리 표시)와 내용 해시.</summary>
+    public static List<string> Contents(MetadataSession session, IEnumerable<string> paths, string? stage)
     {
         var tokens = new List<string>();
         foreach (string path in paths)
@@ -64,7 +70,7 @@ internal static class MetadataActions
             tokens.Add(!File.Exists(full) ? "missing" : stage is not null && DirectoryPath.IsAtOrUnder(full, stage) ? Hashing.Sha256File(full) : session.Memo.Content(full));
         }
 
-        return ToolchainIdentity.Digest(tokens);
+        return tokens;
     }
 
     /// <summary>
