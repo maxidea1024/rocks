@@ -15,7 +15,7 @@
 | FL9e | 정적 메시와 펼친 스킨 메시로 내보내기, 다시 내보내기, 명령줄 |
 | FL9f | 줄기 단면 에셋(Plant Profile), 변위 텍스처, Trunk Texture Setup |
 
-FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의 다섯으로 나무 하나가 끝까지 만들어지기 때문이다. FL9b부터의 상세는 그 단계를 시작할 때 이 장에 더한다.
+FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의 다섯으로 나무 하나가 끝까지 만들어지기 때문이다. FL9b의 상세는 17.11절부터다. 그 뒤의 상세는 단계를 시작할 때 더한다.
 
 노드를 잇는 차례는 UE와 같다: 뼈대 → (Graft Distributor) → Mesh Builder → Foliage Distributor → Bone Reduction → Export.
 
@@ -201,3 +201,142 @@ FL9f를 끝에 두는 까닭은 줄기를 더 좋게 하는 기능이고, 앞의
 | UV | 손계산, Fit, 이음매를 돌린 자리, 좁은 `uRange`, 뒤 항목의 Fit, 가지를 빼도 남은 것이 그대로 |
 | 머티리얼 | 방식과 펴기마다, 항목이 적을 때, 합친 슬롯, 빈 머티리얼, 항목 0개, 세대가 하나뿐인 Fit, 갈라진 줄기의 양쪽이 같은 슬롯 |
 | 노드 | 설정 노드를 꽂은 것과 안에 적은 것이 같음, 성장 자료가 없는 뼈대(다빈치와 Age는 오류), 범위의 끝 값, 취소, 스레드 수를 바꿔도 같음 |
+
+## 17.11 잎의 값과 노드
+
+UE 쪽 근거는 `PVFoliage.cpp`, `PVHormoneDistributionHelper.cpp`, `PVParametricDistributionHelper.cpp`, `PVDistributionHelper.cpp`, `PVDistributionParams.h`다.
+
+| 노드 | 입력 → 출력 | 하는 일 |
+|---|---|---|
+| Foliage Palette | → `FoliagePalette` | 놓을 메시의 목록 |
+| Foliage Distributor | `Mesh`, `FoliagePalette`, (분포 설정 넷) → `Mesh` | 메시가 된 나무에 잎을 더한다. 이어 놓으면 잎이 쌓인다 |
+| Parametric Distribution, Hormone Distribution, Distribution Orientation, Distribution Conditions | → 같은 이름의 핀 | 분포 설정. Foliage Distributor와 Graft Distributor(FL9c)가 함께 받는다 |
+
+- 잎은 `PlantFoliage`다: 메시 목록과 잎의 목록. 잎마다 메시 번호, 자리, 회전, 크기, 가지, 붙은 자리(몸의 뼈대의 바로 앞 점과 다음 점까지의 비율), 뿌리에서 잰 길이를 적는다. 본은 붙은 자리로 고른다(4.3절).
+- `PlantValue`는 몸(`PlantBody`)과 잎을 따로 나눠 쥔다. 잎을 더하는 노드가 정점 수백만 개를 복사하지 않는다.
+- 이어 놓은 노드가 같은 메시를 쓰면 목록의 한 줄로 합친다. 내보낼 때 메시 하나가 부품 하나다.
+- 잎은 100만 개까지다. 넘으면 "너무 크다"로 알린다.
+- 놓는 자리는 몸의 뼈대에서 잰다. 줄인 메시의 표면과 어긋나지 않는다(17.6절).
+- **팔레트의 항목**: 메시, 가리개(`isMask`), 조건 값 일곱. 가리개가 뽑히면 그 자리는 비운다. 메시를 고르지 않은 항목은 없는 것으로 본다(장애물 목록과 같다). 없는 메시와 삼각형이 없는 메시는 문제로 알린다. 놓을 것이 하나도 없으면 경고하고 나무를 그대로 낸다.
+- 메시는 정적 메시다. 잎은 본 하나를 단단히 따르므로(4.3절) UE가 받는 스킨 메시가 여기서 더 하는 일이 없다.
+- **잎 메시의 축.** 잎이 뻗는 쪽이 +Z, 앞면이 +Y다(UE `GetFoliageTransform`). Grower의 잎 메시는 뻗는 쪽이 +X다(16.5절). UE도 둘이 다르고, 팔레트의 잎은 그대로 쓰는 에셋이 많아 UE를 따른다. 설명에 적는다.
+
+## 17.12 분포 설정
+
+**공통**(Foliage Distributor): `mode`(Hormone), `randomSeed`(123456), `maskDistance`(0cm), `trunkOffset`(0). `maskDistance`는 앞 노드들이 놓은 잎의 자리에서 이보다 가까운 자리를 뺀다. 같은 노드의 잎끼리는 보지 않는다. `trunkOffset`은 가지의 굵기의 이 배만큼 잎 쪽으로 옮긴다. 1이면 껍질 위다.
+
+**잎차례**(두 방식이 같은 묶음을 쓴다): `type`, `form`(Octastichous), `minBuds`(2), `maxBuds`(3), `additionalAngle`, `offset`, `isReset`, `isTipSingle`(켬). `type`은 Parametric이 Spiral, Hormone이 Alternate다. 각과 수는 성장의 것과 같은 함수로 낸다(16.5절). `maxBuds`가 작으면 `minBuds`로 본다.
+
+| Parametric | 기본값(범위) |
+|---|---|
+| `density` | 45(0–10,000) |
+| `spacingBasis`, `spacingCurve` | Plant, 0→1 |
+| `range` | 0–1 |
+| `firstGeneration`, `lastGeneration` | 1, 100(1–100) |
+| `axilAngle`, `axilAngleRandom`, `axilAngleBasis`, `axilAngleCurve` | 35°(−90–90), 0–0(−45–45), Plant, 0→1(−1–1) |
+| `scale`, `scaleRandom`, `scaleBasis`, `scaleCurve`, `branchScaleImpact` | 1(0–10), 1–1(0–2), Plant, 1→0.1, 0(0–1) |
+
+| Hormone | 기본값(범위) |
+|---|---|
+| `ethyleneThreshold` | 0.85(0–1) |
+| `spacing`, `spacingCurve`, `spacingCurveEffect` | 30cm(0.1–10,000), 0→1, 0(0–1) |
+| `maxPerBranch` | −1(−1–1,000). −1은 끝이 없다 |
+| `isAxilAngleSet`, `axilAngle`, `axilAngleCurve`, `axilAngleCurveMax`, `axilAngleCurveEffect` | 켬, 35°(−90–90), 0→1, 45°(0–90), 0(0–1) |
+| `scale`, `scaleLimits`, `scaleRandom`, `scaleCurve`, `branchScaleImpact` | 1(0–100), 0.5–1(0–100), 1–1(0–100), 0→1, 0(0–1) |
+
+**방향**: 조준(뻗는 쪽)과 정면의 목록, 무작위 회전의 목록, 끝에서 맞추기 둘(켬). 조준의 항목은 `affectsTip`(끔), `blendBasis`(PlantGradient), `isDual`(끔), 벡터 둘마다 종류, 축(+Z), 세기(1), 섞는 곡선(0→1)이다. 종류는 Branch Up Flatten, Axis Flatten, Axis Aim, Light Optimal, Light Avoid이고, 정면은 Flatten 첫째 대신 Apical과 Branch가 있다. 무작위 회전은 축(Roll, Pitch, Yaw)과 각의 범위(−180–180°)다.
+
+**조건**: 일곱마다 `isActive`(끔), `weight`(1), `offset`(0), 그리고 `cutoff`(0.3), `minCandidates`(1).
+
+## 17.13 자리
+
+가지를 차례로 보며 자리를 정한다. 길이는 모두 가지를 따라 잰 것이다. 점이 하나뿐이거나 길이가 0인 가지는 건너뛴다.
+
+**자리의 값.** 자리는 가지의 비율 `s`(밑동 0, 끝 1)다. 점 사이의 값은 앞뒤를 섞는다. 가지의 첫 점은 부모의 점이라 굵기는 `baseRadii`, 방향과 세대는 가지의 둘째 점의 것(첫 마디의 방향으로 돌린 것)을 쓴다. 빛과 호르몬은 부모의 점에서 섞는다.
+
+**식물의 비율**은 밑동에서 0, 모든 가지의 끝에서 1이다. 가지는 붙은 자리의 값 `b`에서 시작해 `b + (1 − b) × s`다.
+
+**Parametric.**
+
+1. 가지의 세대(끝눈의 것, 17.2절)가 `firstGeneration`–`lastGeneration` 밖이면 건너뛴다.
+2. 자리의 수 `n`은 Branch면 `density × 가지 길이 ÷ 가장 긴 가지`, Plant면 `density × (평균 길이와 가장 긴 길이를 0.33으로 섞은 것) ÷ 가장 긴 가지`를 내림한 것이고, 적어도 1이다. `density`가 0이면 놓지 않는다.
+3. `j`번째의 비율은 `range`의 `spacingCurve(j ÷ (n − 1))` 자리다. 자리가 하나면 `range`의 끝이다. Plant면 식물의 비율이므로 `b`보다 작은 것은 건너뛰고 `s`로 바꾼다.
+4. 기울기는 `axilAngle × 곡선 + 무작위`를 −90–90으로 자른 것이다. 0이면 가지에서 곧게 서고, 90이면 가지를 따라 눕는다. 곡선의 가로는 식물이나 가지의 비율을 `range` 안에서 0–1로 놓은 것이다.
+5. 크기는 `곡선 × 무작위 × scale`이다. 가로가 Branch면 `lerp(1, 가지 길이 ÷ 가장 긴 가지, branchScaleImpact)`를 더 곱한다.
+
+**Hormone.** 끝에서 밑동으로 간다.
+
+1. 걸음은 `spacing × (1 + 10 × spacingCurve(s) × spacingCurveEffect)`다. 끝에서 시작해 밑동에 이르거나 `maxPerBranch`개가 될 때까지 간다.
+2. 에틸렌이 `ethyleneThreshold`를 넘는 자리는 비운다. 0.001은 봐준다.
+3. 기울기는 `lerp(axilAngle, 곡선 × axilAngleCurveMax, axilAngleCurveEffect)`다. **0이면 가지를 따라 눕고 90이면 곧게 선다.** `isAxilAngleSet`을 끄면 곧게 선다. 정면은 가장 밝은 쪽이다.
+4. 크기는 `곡선`과 `곡선 × (굵기(m) + 0.1)`을 `branchScaleImpact`로 섞어 0–1로 자르고, `scaleLimits` 사이로 옮겨 `scale`과 무작위를 곱한 것이다.
+5. 기울기와 크기의 곡선은 가로가 **끝에서 0**, 밑동에서 1이다. 간격의 곡선은 반대다(UE와 같다). 설명에 적는다.
+
+두 방식의 기울기가 반대인 것은 UE의 계산을 따른 것이다. 기본값이 그 계산에 맞춰져 있다. UE의 설명은 Parametric도 "0이면 가지를 따라"라고 하지만 계산과 다르다.
+
+**돌려나기.** 둘레의 방향은 가지의 첫 `axillary`에서 시작한다. `isReset`이면 `apical × up`이다. `offset`만큼 돌리고 자리마다 잎차례의 각만큼 더 돌린 뒤, 첫 방향에서 그 자리의 방향으로 가는 회전으로 옮긴다. 가지의 밑동에 떨어진 자리는 놓지 않고 한 번 돌기만 한다. 바로 앞 자리에서 0.001cm 안이면 돌지도 않고 건너뛴다. 한 자리의 여럿은 그 자리의 방향을 축으로 고르게 돈다.
+
+**끝.** 가지 끝에서 0.1cm 안의 자리다. `isTipSingle`이면 하나만 놓는다.
+
+**무작위.** 잎마다 가지의 키(17.7절)와 가지 안의 번호로 뽑는다(16.3절). 가지 하나를 빼도 남은 잎은 그대로다. `PlantRandomUse`에 `SiteCount`, `SiteScale`, `SiteAngle`, `SiteTurn`, `SitePick`, `SiteOrder`를 더한다.
+
+## 17.14 방향과 고르기
+
+**방향**은 차례대로 건다.
+
+1. 끝이면 맞추기를 켠 것만: 조준은 `apical`, 정면은 가지의 `up`.
+2. 조준의 항목마다 돌릴 회전을 낸다. 둘이면 `slerp(첫째, 둘째, 곡선(바탕))`, 하나면 `slerp(그대로, 둘째, 곡선(바탕))`이다. 저마다 `세기`만큼 간다. 조준과 정면을 함께 돌린다. 다음 항목은 **앞 항목의 결과**에서 시작한다.
+3. 정면의 항목도 같고 정면만 돌린다.
+4. 무작위 회전. 축은 조준(Roll), `조준 × 정면`(Pitch), 그 둘에 수직(Yaw)이다.
+5. 잎의 Z는 조준, Y는 정면에서 조준 성분을 뺀 것이다. 나란하면 수직인 아무 축이다.
+
+섞는 바탕은 식물과 가지의 비율, 그것을 0–1로 늘인 것, 조준의 높이다. 늘이는 범위는 Parametric이 `range`, Hormone이 에틸렌이 문턱을 넘지 않은 점들의 범위(식물은 전체, 가지는 가지마다)다.
+
+**조건의 값**은 전체 점의 가장 작은 값과 큰 값을 0과 1로 놓는다. 모두 같으면 0이다.
+
+| 조건 | 값 |
+|---|---|
+| Light | `light.available` |
+| Scale | 굵기. 범위는 잎이 놓일 수 있는 점(Hormone은 에틸렌, Parametric은 `range`)에서만 잰다 |
+| UpAlignment | `(apical의 z + 1) ÷ 2`. 아래 0, 옆 0.5, 위 1 |
+| Tip | 끝이면 1 |
+| Health | `(1 − 에틸렌) ÷ (1 + 나이와 그늘의 쇠퇴 가운데 큰 수)` |
+| Height | 높이 |
+| Generation | 눈의 세대 |
+
+**고르기.** 켠 조건이 없으면 항목 가운데 아무것이다. 있으면 항목마다 `Σ |항목의 값 − (자리의 값 + offset)| × weight`를 내어 가장 작은 것과 큰 것을 0과 1로 놓는다(모두 같으면 0). `cutoff`보다 작은 것들, 그것이 `minCandidates`보다 적으면 가까운 것부터 그 수만큼에서 하나를 뽑는다. 같은 값의 차례는 자리마다 무작위다.
+
+**성장 자료가 없는 뼈대.** Parametric은 놓을 수 있다. 방향은 마디에서 얻는다. Hormone, Light와 Health 조건, 빛을 쓰는 방향은 "성장 자료가 필요하다"로 알린다.
+
+## 17.15 잎이 UE와 다른 점
+
+| UE | Rocks |
+|---|---|
+| 자리가 하나뿐인 짧은 가지는 그 자리가 밑동이라 잎이 없다. `density`가 1일 때만 끝에 놓는다 | 늘 끝에 놓는다 |
+| `density` 0도 가지마다 한 번 센다 | 놓지 않는다 |
+| 식물의 비율을 점의 차례로 재어, 메시의 촘촘함이 바뀌면 잎이 움직인다 | 길이로 잰다 |
+| Plant로 놓을 때 가지의 비율 자리에 곡선의 값을 쓴다 | 실제 비율 |
+| `maxPerBranch` −1이 "끝이 없다"지만 메시의 점 수에서 멈춘다 | 끝이 없다 |
+| `spacing`이 0이면 끝에 점의 수만큼 겹쳐 놓는다 | 0.1cm가 가장 작다 |
+| 자리가 꼭 점 위면 앞뒤 마디에서 두 번 놓는다 | 한 번 |
+| 여러 눈을 가지의 첫 방향을 축으로 돌려, 휜 가지에서 기운다 | 그 자리의 방향 |
+| 방향의 둘째 항목도 처음의 조준에서 회전을 내어, 겹치면 지나친다. 설명은 앞 결과에서 잇는다고 한다 | 앞 결과에서 |
+| 건강이 `1 − 에틸렌 ÷ (쇠퇴 + 1)`이라 쇠퇴할수록 건강하다 | 쇠퇴할수록 약하다 |
+| 무작위 회전이 −1–1이고 설명(360°)과 계산(180°)이 다르다. 씨앗이 모두 같아 세 축이 함께 움직인다 | 도(°)이고 항목마다 따로 뽑는다 |
+| 난수를 차례로 뽑아 가지 하나를 빼면 모두 바뀐다 | 가지마다 |
+| 가지의 첫 마디에서 껍질로 옮기는 만큼을 부모의 굵기로 잰다 | 가지의 굵기 |
+| `Rotation`이 자리마다 더해져 `additionalAngle`과 같은 일을 한다 | `additionalAngle`만 둔다 |
+| 조건의 설명이 "점수가 문턱보다 낮으면 빼고, 가지마다 적어도 이만큼 놓는다"로 계산과 다르다 | 설명을 계산에 맞춘다 |
+| 세대의 제한을 켜고 끄는 값 둘이 따로 있고, 끝 세대의 기본이 0이라 켜면 모두 사라진다 | 처음과 끝만 둔다 |
+
+## 17.16 잎의 시험
+
+| 자리 | 볼 것 |
+|---|---|
+| Parametric | 곧은 줄기의 손계산, Plant와 Branch의 수, 곡선과 `range`, 짧은 가지, `density` 0과 1, 세대, 기울기 0과 90, 크기의 두 바탕, 메시의 촘촘함을 바꿔도 자리가 같음 |
+| Hormone | 간격, 곡선, `maxPerBranch`, 문턱, 점 위에 꼭 놓인 자리, 기울기 0과 90, 크기의 범위, 끔 |
+| 잎차례 | 종류마다의 각, 여럿, 끝의 하나, `isReset`, 휜 가지에서도 가지에 수직 |
+| 방향 | 종류마다, 둘을 섞기, 세기 0, 끝, 두 항목을 이음, 회전의 축, 축이 서로 수직이고 오른쪽·왼쪽이 맞음, 나란한 정면 |
+| 고르기 | 켠 것이 없음, 조건마다, 문턱, 적은 후보, 모두 같은 값, 가리개, 빈 팔레트 |
+| 이어 놓기 | 잎이 쌓임, 같은 메시를 합침, `maskDistance`의 안과 밖(칸의 경계), 몸을 복사하지 않음 |
+| 노드 | 설정 노드를 꽂은 것과 안에 적은 것이 같음, 성장 자료가 없는 뼈대, 없는 메시와 빈 메시, 너무 많은 잎, 취소, 가지를 빼도 남은 것이 그대로 |
