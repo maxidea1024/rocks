@@ -19,8 +19,8 @@ struct AgentChatPick {
 // 대화 목록에 필요한 것이다. 대화의 내용은 열 때 읽는다.
 struct AgentChatRecord {
     explicit AgentChatRecord(Allocator& allocator) noexcept
-        : id(allocator), agent(allocator), command(allocator), title(allocator),
-          session(allocator), picks(allocator) {
+        : id(allocator), agent(allocator), command(allocator), title(allocator), session(allocator),
+          picks(allocator) {
     }
 
     // 폴더의 이름이다(IsAgentChatId).

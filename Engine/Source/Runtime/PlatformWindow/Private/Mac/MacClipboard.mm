@@ -5,9 +5,9 @@
 #include <Cocoa/Cocoa.h>
 #undef __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES
 
-// macOS 클립보드다(일반 NSPasteboard의 NSPasteboardTypeString, 그림은 PNG와 TIFF). Windows와 같은 계약으로
-// UTF-8을 주고받는다. 줄 끝은 그대로 둔다(macOS 텍스트는 LF다). 창 호스트의 게임 lane에서 부르고,
-// AppKit 호출은 메인 스레드로 넘긴다.
+// macOS 클립보드다(일반 NSPasteboard의 NSPasteboardTypeString, 그림은 PNG와 TIFF). Windows와 같은
+// 계약으로 UTF-8을 주고받는다. 줄 끝은 그대로 둔다(macOS 텍스트는 LF다). 창 호스트의 게임 lane에서
+// 부르고, AppKit 호출은 메인 스레드로 넘긴다.
 namespace rocks::platform {
 
 namespace {
@@ -62,8 +62,7 @@ struct ImageRequest {
 void ReadImageOnMainThread(void* raw) noexcept {
     auto& request = *static_cast<ImageRequest*>(raw);
     NSPasteboard* board = [NSPasteboard generalPasteboard];
-    NSString* type =
-        [board availableTypeFromArray:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
+    NSString* type = [board availableTypeFromArray:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
     if (type == nil) {
         return;
     }

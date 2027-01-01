@@ -28,8 +28,8 @@ Result<void> AgentChatSignalWriter::Put(AgentChatSignalKind kind, StringView tex
 
 Result<void> AgentChatSignalWriter::PutTool(AgentChatTool&& tool) noexcept {
     auto made = UniquePtr<AgentChatTool>::TryMake(allocator, Move(tool));
-    auto added = made ? Add(AgentChatSignalKind::Tool, {})
-                      : Result<AgentChatSignal*>::Failure(made.Error());
+    auto added =
+        made ? Add(AgentChatSignalKind::Tool, {}) : Result<AgentChatSignal*>::Failure(made.Error());
     if (!added) {
         return Result<void>::Failure(added.Error());
     }

@@ -7,7 +7,7 @@ namespace rocks::editor {
 namespace {
 
 constexpr StringView TextExtensions[] = {".spark", ".hlsl", ".hlsli", ".md",
-                                         ".txt",    ".csv",  ".json",  ".json5"};
+                                         ".txt",   ".csv",  ".json",  ".json5"};
 constexpr StringView ClosedFolders[] = {"Saved", "Config", "Plugins", "node_modules"};
 
 bool IsOpenPart(StringView part) noexcept {
