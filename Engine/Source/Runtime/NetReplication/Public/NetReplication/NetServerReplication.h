@@ -1268,6 +1268,13 @@ private:
         NetJobClaim claim; // 지금 이 연결의 것을 쓰는 작업이다
     };
 
+    // 갱신 하나에 실은 NetDelta 필드를 센 것이다(7.75절).
+    struct DeltaCounts {
+        uint32 partial = 0;
+        uint32 whole = 0;
+        uint32 unitsSkipped = 0;
+    };
+
     struct Written {
         uint32 index = 0;
         uint32 start = 0; // 쓴 버퍼의 첫 bit부터
@@ -1276,6 +1283,7 @@ private:
         usize fieldsEnd = 0;
         // NetStateWriter::calls에서 이 레코드의 RPC가 끝나는 곳이다.
         usize callsEnd = 0;
+        DeltaCounts delta;
     };
 
     // 레코드 하나에 싣는 부분 하나다. 값을 찾고 고르는 일은 부분마다 한 번만 한다.
@@ -1290,8 +1298,7 @@ private:
     };
 
     // 갱신에 실을 단위다. NetDelta 필드가 아니면 0이다.
-    uint64 UnitsToWrite(const WrittenPart& part, uint32 field,
-                        const NetValueContext& context) const noexcept;
+    uint64 UnitsToWrite(const WrittenPart& part, uint32 field, DeltaCounts& counts) const noexcept;
 
     // 레코드 하나에 RPC를 싣는 자리다.
     struct RpcSpace {
@@ -1686,9 +1693,8 @@ private:
                    NetPacketWriter& packet) const noexcept;
     void CommitWritten(NetStateWriter& writer, Connection& connection,
                        const NetValueContext& context) const noexcept;
-    // fieldsEnd는 Connection::traffic에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
-    void CommitRecord(NetStateWriter& writer, Connection& connection, uint32 index, usize bits,
-                      usize fieldsEnd, const NetValueContext& context) const noexcept;
+    void CommitRecord(NetStateWriter& writer, Connection& connection, const Written& written,
+                      const NetValueContext& context) const noexcept;
     // 작업 하나가 센 레코드와 RPC를 합친다.
     void TakeCounts(NetStateWriter& writer) noexcept;
     // stats가 null이면 그 수는 버린다.
