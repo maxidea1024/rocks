@@ -6,6 +6,7 @@ using Rocks.Tooling.Common;
 /// <list type="bullet">
 /// <item>두 작업 사본: 받은 것, 받은 뒤의 지역 기록, 실행 파일과 PDB, 컴파일러의 글.</item>
 /// <item>받으면 안 되는 경우: 바뀐 헤더, 먼저 찾아지는 새 헤더, PCH의 <c>__has_include</c> 답, 인자, 도는 중에 바뀐 입력.</item>
+/// <item>헤더·생성 헤더·PCH 헤더·컴파일러가 바뀐 새 작업 사본의 object가 저장소 없이 지은 것과 byte까지 같다.</item>
 /// <item>깨진 파일, 읽는 중의 삭제, IO 오류, 방식(read·verify)과 설정.</item>
 /// <item>정리: 오래된 것, 후보 수, 크기, 다른 프로세스의 잠금.</item>
 /// </list>
@@ -35,6 +36,8 @@ internal static class CompileStoreTests
         pass("compile store: a second workspace restores every compile, runs, debugs with its own paths and keeps a normal local record");
         await RefusesAsync(near, far);
         pass("compile store: changed headers, new earlier headers, PCH __has_include answers and arguments are compiled, not restored");
+        await MatchesACleanBuildAsync(near, folder);
+        pass("compile store: after a header, a generated header, the PCH header or the compiler changed, a new workspace gets the objects of a build without the store");
         await UnstableAsync(request, folder);
         pass("compile store: a build whose inputs change while it runs publishes nothing");
         await DamageAsync(request, folder);
@@ -293,6 +296,64 @@ internal static class CompileStoreTests
         Check((await near.BuildAsync()).ExecutedActions == 0, "other workspaces do not disturb the first one");
     }
 
+    // 저장소에 다른 입력의 결과가 가득할 때 새 작업 사본을 짓는다. 몇 개를 받았는지만 보지 않고, 저장소 없이 지은 같은 작업 사본과 object의 byte를 견준다.
+    private static async Task MatchesACleanBuildAsync(Workspace near, string folder)
+    {
+        NativeBuildResult published = await near.BuildAsync();
+        int compiles = published.Actions.Count(action => action.Kind == "Compile");
+
+        async Task Expect(string name, Action<Workspace> change, int compiled, bool different, string what)
+        {
+            Workspace shared = near.Another(name);
+            change(shared);
+            NativeBuildResult result = await shared.BuildAsync();
+            Workspace clean = near.Another(name + " clean");
+            change(clean);
+            clean.Mode = CompileStoreMode.Off;
+            NativeBuildResult expected = await clean.BuildAsync();
+            Check(expected.CompileStore is null, "the comparison build must not use the store");
+            Check(Compiled(result).Length == compiled && result.RestoredActions == compiles - compiled, $"{what}: {result.CompileStore!.Summary(CompileStoreMode.On)}");
+            int changed = 0;
+            foreach (NativeActionResult action in expected.Actions.Where(action => action.Kind == "Compile"))
+            {
+                byte[] wanted = File.ReadAllBytes(action.OutputPath);
+                Check(File.ReadAllBytes(result.Actions.Single(other => other.Id == action.Id).OutputPath).AsSpan().SequenceEqual(wanted), $"{what}: {action.Id} differs from a build without the store");
+                changed += File.ReadAllBytes(published.Actions.Single(other => other.Id == action.Id).OutputPath).AsSpan().SequenceEqual(wanted) ? 0 : 1;
+            }
+
+            // 입력을 바꾼 것이 object를 실제로 바꿨어야 옛 결과를 받은 것을 알아볼 수 있다.
+            Check(changed != 0 == different, $"{what}: {changed} objects differ from the published ones");
+        }
+
+        static void Edit(Workspace workspace, string relative, string from, string to)
+        {
+            string path = Path.Combine(workspace.Root, relative);
+            string text = File.ReadAllText(path);
+            Check(text.Contains(from, StringComparison.Ordinal), "fixture text: " + relative);
+            File.WriteAllText(path, text.Replace(from, to, StringComparison.Ordinal));
+        }
+
+        await Expect("same", _ => { }, 0, false, "nothing changed");
+        await Expect("header", workspace => Edit(workspace, Path.Combine("lib", "Inline.h"), "return __FILE__;", "return \"header\";"), 3, true, "a header changed");
+        await Expect("generated", workspace => Edit(workspace, Path.Combine("out", "preset", "Generated", "Made.h"), "return __FILE__;", "return \"generated\";"), 3, true,
+            "a generated header changed");
+        await Expect("pch header", workspace => Edit(workspace, Path.Combine("lib", "Lib.h"), "double weight;", "double weight; double height = 0;"), 2, true, "the PCH header changed");
+
+        // 컴파일러의 판이 다르면 모두 컴파일한다. 같은 컴파일러를 이름만 바꿔 쓰므로 object는 같다.
+        NativeToolchain toolchain = near.Request.Toolchain;
+        await Expect("version", workspace => workspace.Use(toolchain with { Identity = toolchain.Identity + " other version" }), compiles, false, "the compiler has another version");
+        // 판의 이름과 자리는 같은데 툴체인 파일의 내용만 바뀐 경우다.
+        string part = Path.Combine(folder, "toolchain part.bin");
+        File.WriteAllText(part, "first");
+        NativeToolchain extended = toolchain with { FingerprintPaths = [.. toolchain.FingerprintPaths, part] };
+        Workspace before = near.Another("toolchain before");
+        before.Use(extended);
+        Check(Compiled(await before.BuildAsync()).Length == compiles, "an unknown toolchain file is another toolchain");
+        await Expect("toolchain same", workspace => workspace.Use(extended), 0, false, "the same toolchain files");
+        File.WriteAllText(part, "other!");
+        await Expect("toolchain after", workspace => workspace.Use(extended), compiles, false, "a toolchain file changed in place");
+    }
+
     private static async Task UnstableAsync(NativeBuildRequest request, string folder)
     {
         string store = Path.Combine(folder, "unstable store");
@@ -438,6 +499,8 @@ internal static class CompileStoreTests
         public Workspace Another(string name) => new(source, Path.Combine(Path.GetDirectoryName(Root)!, name), store);
 
         public void Change(Func<NativeModuleInput, NativeModuleInput> change) => Request = Request with { Modules = [.. Request.Modules.Select(change)] };
+
+        public void Use(NativeToolchain toolchain) => Request = Request with { Toolchain = toolchain };
 
         public async Task<NativeBuildResult> BuildAsync(CompileStoreHooks? hooks = null)
         {
