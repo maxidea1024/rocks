@@ -17,6 +17,7 @@ public sealed class NativeBuildEngine
     {
         // 단계별 벽시계 시간이다(빌드 증거 native.* — Docs/Design/ReflectionHeaderParser.ko.md HP7c, no-op 빌드의 고정 비용을 재려고).
         var phases = new List<NativeBuildPhase>();
+        DateTime invoked = DateTime.UtcNow;
         long phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
         void Phase(string name)
         {
@@ -154,6 +155,11 @@ public sealed class NativeBuildEngine
         IReadOnlyList<IncludeOwnership.Violation> early = new IncludePreflight(request, plan.Actions, ownership, inputs)
             .Run(action => !freshness.IsCurrent(action), cancellationToken);
         Phase("include-preflight");
+        if (plan.Actions.Any(action => !freshness.IsCurrent(action)))
+        {
+            await Fingerprints.WaitPastClockStepAsync(invoked, cancellationToken);
+        }
+
         int announced = 0;
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
         var slots = new ActionSlots(request.MaxParallelism);

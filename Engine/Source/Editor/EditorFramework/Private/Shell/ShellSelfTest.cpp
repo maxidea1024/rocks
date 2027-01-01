@@ -2842,6 +2842,18 @@ bool CaptureModalWindow(Allocator& allocator, ui::UiWindowSet& windows,
            WriteShellCapture(allocator, image, fileName);
 }
 
+// 검사가 연 대화상자(활성 모달 창)에 key를 보낸다. 없거나 창이 받지 않으면 거짓이다.
+bool SendModalKey(ui::UiWindowSet& windows, const input::InputEvent& key) noexcept {
+    ui::UiWindow* const modal = DrawShellFrames(windows) ? windows.ActiveModalWindow() : nullptr;
+    if (modal == nullptr) {
+        Log::Error(LogEditorFramework, "A key was sent to a modal window but none is open");
+        return false;
+    }
+
+    const auto handled = modal->App().RouteKey(0, key);
+    return handled && handled.Value() && DrawShellFrames(windows);
+}
+
 // 적용하지 않은 값의 닫기 물음 검사다(33.15절, MeshEditor 9.7절). 끝내기 사슬은 메시 창의 물음에서
 // Cancel하면 멈추고, No면 Save Content로 이어진다(Don't Save로 다음 할 일까지 간다 — 창은 열린 채
 // 값을 쥔다). 이어서 창 닫기 요청에 Yes로 답하면 적용하고 닫힌다. 물음은 활성 모달이고 캡처를
@@ -3806,9 +3818,17 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             return DrawShellFrames(windows) && CaptureShellWindow(windows, primary, image) &&
                    WriteShellCapture(allocator, image, fileName);
         };
+        const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
+            return CaptureModalWindow(allocator, windows, fileName);
+        };
         const PanelSelfCheckContext checkContext{
             .scratchProject = true,
             .capture = PanelSelfCheckCapture::CreateLambda(capture),
+            .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
+            .sendModalKey = PanelSelfCheckModalKey::CreateLambda(
+                [&windows](const input::InputEvent& key) noexcept {
+                    return SendModalKey(windows, key);
+                }),
             .panels = &panels,
             .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                 [&windows]() noexcept { return DrawShellFrames(windows); })};

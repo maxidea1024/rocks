@@ -23,11 +23,13 @@ namespace material_function_instance_preview_file {
 
 namespace {
 
-// override 원소가 에셋 객체를 가리키면(텍스처 세 종류) 그 객체다.
+// override 원소가 에셋 객체를 가리키면(텍스처 세 종류와 글꼴) 그 객체다.
 template <typename Item>
 ObjectHandle OverrideObject(const Item& item) noexcept {
     if constexpr (requires { item.value.Handle(); }) {
         return item.value.Handle();
+    } else if constexpr (requires { item.font.Handle(); }) {
+        return item.font.Handle();
     } else {
         return {};
     }

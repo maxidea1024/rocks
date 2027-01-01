@@ -236,6 +236,8 @@ UE 근거: `UStaticMeshComponent::UpdateCollisionFromStaticMesh`(`StaticMeshComp
 
 **World.** `PrimitiveComponent::UseExternalCollision(defaults)`(공개 — UE `UseExternalCollisionProfile` → `LoadProfileData`). UE는 외부 값을 인스턴스 필드에 복사하므로 Rocks도 자기 값으로 들인다(참조를 쥐지 않는다): 이름이 표의 profile이면 이름(redirect 뒤)과 profile 값(bodySettings 사용자 지정 칸 — UE `ReadConfig`), "Custom"이면 이름 "Custom"과 세 값, 표에 없는 이름이면 그 이름과 자기 값이다(Warning `CollisionProfileMissing`). UE는 `InvalidateCollisionProfileName`으로 이름을 "Custom"으로 바꾸지만 Rocks는 등록 때의 없는 profile 규칙(이름을 두고 알린다 — CollisionData 5절)을 따른다. 그래야 설정 문맥이 없는 World(빈 표)에서도 이름이 바뀌어 저장되지 않는다. 바뀐 값은 `UpdateBodyCollision`으로 body에 반영한다. 할당 실패면 값 유지. 들인 값은 자기 값이라 사용자 지정 setter·`GetBodySettings`·profile 이름 setter가 따로 처리할 것이 없다.
 
+`PrimitiveComponent::SetBodySettings(settings)`는 body 값을 통째로 넣는다(UE `FBodyInstance::CopyBodyInstancePropertiesFrom`. 식생 타입이 가진 body 값을 표시 컴포넌트로 옮길 때 쓴다). 값은 복사하고, 편집과 같이 범위를 맞춘 뒤 profile(또는 메시 기본 충돌)의 값을 다시 옮긴다. 그래서 충돌 profile을 바꾸려면 이름을 먼저 정한다. 등록된 컴포넌트는 body를 새로 만든다. 값이 같으면 아무것도 하지 않는다. 유한하지 않은 값은 `InvalidArgument`이고, 할당에 실패하면 값이 그대로다.
+
 **WorldIntegration.** `StaticMeshLoadInfo::defaultCollision` 사본(컴포넌트 할당기로 복사, `BodyCollisionDefaults::Reset`으로 비운다). `ApplyLoadedMeshInfo`가 `useDefaultCollision_`이면 `UseExternalCollision`을 부른다(UE `UpdateCollisionFromStaticMesh` — UE는 `OnRegister`·메시 컴파일 끝, Rocks는 메시가 비동기로 들어오므로 사본 넣기가 그 자리다. 다시 등록하면 다시 요청·넣기라 UE처럼 다시 들인다). 실패하면 Warning이다. 표지 setter만으로는 바로 적용하지 않는다(다음 사본 넣기 때 — UE도 등록 때만). 사용자 지정 setter는 표지를 그대로 두고(UE와 같다) profile 이름 setter가 표지를 끈다. `SupportsDefaultCollision`(컴포넌트 BodySetup = 메시 BodySetup)은 Rocks에서 늘 참이다(컴포넌트 BodySetup 대체가 없다).
 
 **메시 인스턴스 hull 공유는 PH6e로 옮긴다**(쿠킹 형상 너겟이 메시 쪽 공유 형상을 들고 온다 — 실행 중 hull은 Debug·Development 편의라 인스턴스마다 만든다).

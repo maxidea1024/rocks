@@ -403,6 +403,15 @@ public:
     //   actor.SetTemporarilyHiddenInEditor(true);   // 편집 viewport에서 사라진다
     void SetTemporarilyHiddenInEditor(bool hidden) noexcept;
 
+    // IsListedInOutliner의 기본 답을 바꾼다(UE bListedInSceneOutliner —
+    // Docs/Design/RocksStrata 24.5절 세부 14). 클래스는 아무것이나 될 수 있지만 다른 것의 일부로
+    // 다뤄야 하는 Actor(식생으로 놓은 Actor)를 가진 쪽이 쓴다. 저장, 복제, 되돌리기에 들지 않으므로
+    // 그 Actor가 새로 생길 때마다 다시 부른다. 가진 쪽이 없어지면 보통 Actor로 보인다.
+    //
+    // 사용 예:
+    //   actor.SetListedInOutliner(false);   // 목록에서 빠지고 고를 수 없다
+    void SetListedInOutliner(bool listed) noexcept;
+
     // 편집기가 잠시 보이는 Actor인지다(UE bIsEditorPreviewActor — SpawnParams::editorPreview로만
     // 정한다, Docs/Design/RocksStrata 42.10절 6). 저장과 World::ForEachActor에서 빠진다.
     bool IsEditorPreview() const noexcept {
@@ -488,9 +497,10 @@ public:
 
     // 에디터의 Outliner와 레벨 선택 명령이 이 Actor를 보이고 고르는지다(UE AActor::
     // IsListedInSceneOutliner — Docs/Design/RocksStrata 24.5절 세부 14). 거짓이면 어떤 길로도
-    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다.
+    // 선택되지 않는다. 사용자가 놓지 않은 Actor(맵 설정, 지형의 grass)가 재정의한다. 기본은
+    // SetListedInOutliner의 값이다.
     virtual bool IsListedInOutliner() const noexcept {
-        return true;
+        return listedInOutliner_;
     }
 
     // 편집기가 이 Actor를 복제해도 되는지다(UE AActor::ShouldExport — Docs/Design/RocksStrata/
@@ -1166,6 +1176,8 @@ private:
     // 편집기가 잠시 보이는 Actor다(42.10절 6 — World가 Spawn 때 정한다). 위와 같은 까닭으로 자리는
     // 모든 빌드에 있다.
     ROCKS_NATIVE() bool editorPreview_ = false;
+    // Outliner에 보이는지다(SetListedInOutliner). 위와 같은 까닭으로 자리는 모든 빌드에 있다.
+    ROCKS_NATIVE() bool listedInOutliner_ = true;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     // 실행 중 API가 쥔 효과다(HoldEditEffect).

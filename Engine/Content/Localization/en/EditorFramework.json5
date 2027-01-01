@@ -14,6 +14,9 @@
     "AssetCategory.Basic": {
       "source": "Basic"
     },
+    "AssetCategory.Foliage": {
+      "source": "Foliage"
+    },
     "AssetCategory.Gameplay": {
       "source": "Gameplay"
     },
@@ -943,6 +946,45 @@
     },
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
+    },
+    "Shell.MissingObjects.CancelToolTip": {
+      "source": "Leave the level read-only, so the objects stay in its file"
+    },
+    "Shell.MissingObjects.Failed": {
+      "source": "The missing objects could not be removed ({Error})"
+    },
+    "Shell.MissingObjects.Notice": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.NoticeDetail": {
+      "source": "Their types are not available. The level is read-only until they are removed."
+    },
+    "Shell.MissingObjects.NoticeDismiss": {
+      "source": "Dismiss"
+    },
+    "Shell.MissingObjects.NoticeRemove": {
+      "source": "Remove Missing Objects..."
+    },
+    "Shell.MissingObjects.Plugins": {
+      "source": "To keep them, cancel and bring back their plugins:"
+    },
+    "Shell.MissingObjects.Question": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}} because their types are not available. If you remove them, the next save deletes them from the level file. Objects that were attached to them stay in the level and may move.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.Remove": {
+      "source": "Remove Objects"
+    },
+    "Shell.MissingObjects.RemoveToolTip": {
+      "source": "Make the level editable without the missing objects. The file changes when you save."
+    },
+    "Shell.MissingObjects.Title": {
+      "source": "Remove Missing Objects"
     },
     "Shell.MissingPlugins.Disabled": {
       "source": "{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor."

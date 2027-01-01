@@ -384,6 +384,7 @@ private:
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
     // 임시 숨김이 바뀌었다(명령·undo·redo — 눈 칸과 보임 정렬을 다시 맞춘다).
     void OnVisibilityChanged(const EditDocument& document) noexcept override;
+    void OnActorListChanged(const EditDocument& document) noexcept override;
     // 현재 폴더가 바뀌었다(명령·undo·redo — 행의 표시를 다시 묶는다).
     void OnCurrentFolderChanged(const EditDocument& document) noexcept override;
     void OnSelectionChanged(const SelectionSet& selection,

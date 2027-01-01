@@ -470,6 +470,23 @@ internal static class IncludeCheckTests
         File.Delete(earlier);
         await project.BuildAsync(NativeIncludeCheck.On);
 
+        // 켠 빌드가 틀린 판정으로 낡은 것을 다시 썼으면, 되돌린 첫 빌드가 다시 컴파일한다. shadow는 무엇이 틀렸는지도 알린다.
+        foreach (NativeIncludeCheck fallback in new[] { NativeIncludeCheck.Shadow, NativeIncludeCheck.Off })
+        {
+            Edit(cache, records => records.ForEach(record => (record["Includes"]?["Rivals"] as JsonArray)?.Add(earlier)));
+            File.WriteAllText(earlier, "#pragma once\n#define VALUE 7\n");
+            await project.BuildAsync(NativeIncludeCheck.On);
+            Check((await project.BuildAsync(NativeIncludeCheck.On)).ExecutedActions == 0 && !(await project.RunAsync()).StartsWith("value=7 ", StringComparison.Ordinal),
+                "the altered record makes the build reuse an old object: " + await project.RunAsync());
+            NativeBuildResult healed = await project.BuildAsync(fallback);
+            Check((await project.RunAsync()).StartsWith("value=7 ", StringComparison.Ordinal), $"{fallback} recompiles the old object: {await project.RunAsync()}");
+            Check(fallback == NativeIncludeCheck.Off || (healed.IncludeCheck!.Differences.Count == 1 && healed.IncludeCheck.Differences.Values.Single().Contains("value.h", StringComparison.Ordinal)),
+                "shadow names what was reused wrongly: " + string.Join(", ", healed.IncludeCheck?.Differences.Values ?? []));
+            File.Delete(earlier);
+            await project.BuildAsync(fallback);
+            await project.BuildAsync(NativeIncludeCheck.On);
+        }
+
         // 틀린 판정이 컴파일을 깨뜨리면 견줄 의존 기록이 없다. 실패 자체가 틀렸다는 증거다.
         Edit(cache, records => records.ForEach(record => (record["Includes"]?["Rivals"] as JsonArray)?.Add(earlier)));
         File.WriteAllText(earlier, "#error hidden\n");
@@ -489,7 +506,7 @@ internal static class IncludeCheckTests
         try
         {
             foreach ((string? value, NativeIncludeCheck? expected) in new (string?, NativeIncludeCheck?)[]
-                     { (null, NativeIncludeCheck.Shadow), ("on", NativeIncludeCheck.On), ("shadow", NativeIncludeCheck.Shadow), ("off", NativeIncludeCheck.Off), ("yes", null) })
+                     { (null, NativeIncludeCheck.On), ("on", NativeIncludeCheck.On), ("shadow", NativeIncludeCheck.Shadow), ("off", NativeIncludeCheck.Off), ("yes", null) })
             {
                 Environment.SetEnvironmentVariable(NativeIncludeChecks.Variable, value);
                 NativeIncludeCheck? read;

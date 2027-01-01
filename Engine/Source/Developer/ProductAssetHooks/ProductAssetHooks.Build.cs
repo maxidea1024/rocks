@@ -35,7 +35,7 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // MotionWarpingWorld: the component of prefabs and levels that warps root motion (section 4.3).
     // AnimationBudget: the budgeted skeletal mesh component of prefabs and levels (Docs/Design/AnimationBudget.ko.md section 3.2).
     // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
-    // Font: the font face and font assets (Docs/Design/Font chapter 4).
+    // Font: the font face and font assets (Docs/Design/Font chapter 4) and the build dependencies of fonts on their page textures.
     // UiWebBrowser: the web browser widget of widget assets (Docs/Design/UiToolkit/54-WebBrowser.ko.md).
     // TextureGraph: the texture graph asset (Docs/Design/TextureGraph.ko.md chapter 3).
     protected override string[] PrivateDependencies =>

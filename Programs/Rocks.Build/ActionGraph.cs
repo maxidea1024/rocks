@@ -459,6 +459,12 @@ internal static class ActionGraph
                     arguments.Add(request.Toolchain.Platform == NativePlatform.Windows ? "/EHsc" : "-fexceptions");
                 }
 
+                // C23을 쓰는 서드파티(NativeModuleInput.CStandard)도 프로필의 C17 뒤에 둔다.
+                if (module.CStandard == CLanguageStandard.C23 && language == NativeLanguage.C)
+                {
+                    arguments.Add(request.Toolchain.Platform == NativePlatform.Windows ? "/clang:-std=c23" : "-std=c23");
+                }
+
                 // ThinLTO는 코드 생성 옵션이라 AST 프로필(NativeCompileProfile)에 넣지 않는다. 모듈이 끄면(LinkTimeOptimization)
                 // Release에서도 일반 object로 남는다.
                 if (module.LinkTimeOptimization && UsesThinLto(request.Configuration, module.Optimization))

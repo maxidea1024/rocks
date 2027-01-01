@@ -199,17 +199,18 @@ EditorPackageSet* EditorWorldServices::AssetPackages() noexcept {
     return OpenAssetBlock() == ErrorCode::None ? &assets_->Packages() : nullptr;
 }
 
-void EditorWorldServices::NotifyPackagesChanged(Span<const AssetId> packages) noexcept {
+void EditorWorldServices::NotifyPackagesChanged(Span<const AssetId> packages,
+                                                PackagesChangeCause cause) noexcept {
     if (world_ == nullptr || ending_) {
         return;
     }
 
     if (calling_) {
-        QueuePackages(packages);
+        QueuePackages(packages, cause);
         return;
     }
 
-    DispatchPackages(packages);
+    DispatchPackages(packages, cause);
     FlushPackages();
 }
 
@@ -219,7 +220,7 @@ void EditorWorldServices::NotifyPackagesClosed(Span<const AssetId> ids) noexcept
     }
 
     // 집합 Close 도중이다 — 다음 바깥 호출이 전달한다(40.19절 2, 개정 40).
-    QueuePackages(ids);
+    QueuePackages(ids, PackagesChangeCause::Unknown);
 }
 
 void EditorWorldServices::Tick() noexcept {
@@ -270,7 +271,9 @@ void EditorWorldServices::Suspend() noexcept {
     FlushPackages();
 }
 
-void EditorWorldServices::QueuePackages(Span<const AssetId> packages) noexcept {
+void EditorWorldServices::QueuePackages(Span<const AssetId> packages,
+                                        PackagesChangeCause cause) noexcept {
+    pendingCause_ = !pending_ || pendingCause_ == cause ? cause : PackagesChangeCause::Unknown;
     pending_ = true;
     if (pendingUnknown_) {
         return;
@@ -293,7 +296,9 @@ void EditorWorldServices::QueuePackages(Span<const AssetId> packages) noexcept {
     }
 }
 
-void EditorWorldServices::DispatchPackages(Span<const AssetId> packages) noexcept {
+void EditorWorldServices::DispatchPackages(Span<const AssetId> packages,
+                                           PackagesChangeCause cause) noexcept {
+    cause_ = cause;
     for (usize at = 0; at < entries_.Size(); ++at) {
         Entry& entry = entries_[at];
         if (!entry.running || entry.packagesChanged == nullptr) {
@@ -304,6 +309,8 @@ void EditorWorldServices::DispatchPackages(Span<const AssetId> packages) noexcep
         entry.packagesChanged(entry.context, *world_, packages);
         calling_ = false;
     }
+
+    cause_ = PackagesChangeCause::Unknown;
 }
 
 void EditorWorldServices::FlushPackages() noexcept {
@@ -323,7 +330,7 @@ void EditorWorldServices::FlushPackages() noexcept {
         const bool unknown = pendingUnknown_;
         pending_ = false;
         pendingUnknown_ = false;
-        DispatchPackages(unknown ? Span<const AssetId>{} : packages.View());
+        DispatchPackages(unknown ? Span<const AssetId>{} : packages.View(), pendingCause_);
     }
 }
 

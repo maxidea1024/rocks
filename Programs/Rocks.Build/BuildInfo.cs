@@ -538,16 +538,26 @@ internal static class BuildInfoGenerator
 
         string[] rootStrings = new[] { root, output, request.SdkDirectory }.Where(value => value is not null)
             .Select(value => Path.TrimEndingDirectorySeparator(DirectoryPath.Full(value!))).ToArray();
-        void RequirePortable(string normalized, string id, string argument)
+        // 같은 인자(include 디렉터리·정의·경고 등)가 compile마다 되풀이된다. 결과는 인자만으로 정해지므로 철자마다 한 번만 바꾸고 검사한다.
+        var normalizedArguments = new Dictionary<string, string>(StringComparer.Ordinal);
+        string Portable(string argument, string id)
         {
-            foreach (string rootString in rootStrings)
+            if (!normalizedArguments.TryGetValue(argument, out string? normalized))
             {
-                if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
+                normalized = NormalizeArgument(argument, paths);
+                foreach (string rootString in rootStrings)
                 {
-                    throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
-                        "after normalization; add the argument form to the BuildInfo path normalization.");
+                    if (ContainsHostPath(normalized, rootString, OperatingSystem.IsWindows()))
+                    {
+                        throw new InvalidOperationException($"BuildInfo: {id} argument '{argument}' still contains the host path {rootString} " +
+                            "after normalization; add the argument form to the BuildInfo path normalization.");
+                    }
                 }
+
+                normalizedArguments.Add(argument, normalized);
             }
+
+            return normalized;
         }
 
         // 한 모듈의 논리 명령이 함께 쓰는 앞부분의 줄이다. 소스마다 다시 만들지 않는다 — include가 수백 개라 큰 타깃에서 이 줄만 백 MB를
@@ -566,9 +576,7 @@ internal static class BuildInfoGenerator
                     var text = new StringBuilder();
                     foreach (string argument in arguments)
                     {
-                        string normalized = NormalizeArgument(argument, paths);
-                        RequirePortable(normalized, compile.Action, argument);
-                        text.Append("arg: ").Append(normalized).Append('\n');
+                        text.Append("arg: ").Append(Portable(argument, compile.Action)).Append('\n');
                     }
 
                     made = Encoding.UTF8.GetBytes(text.ToString());
@@ -600,9 +608,7 @@ internal static class BuildInfoGenerator
                     continue;
                 }
 
-                string normalized = NormalizeArgument(argument, paths);
-                RequirePortable(normalized, id, argument);
-                lines.Add(normalized);
+                lines.Add(Portable(argument, id));
             }
 
             if (objectPosition >= 0)

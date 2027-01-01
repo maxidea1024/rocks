@@ -28,6 +28,15 @@ internal static class DependencyTests
             return path;
         }
 
+        // 빌드를 부르기 직전에 쓴 파일은 액션이 도는 동안 바뀐 파일로 보이지 않고, 액션이 시작한 뒤에 쓴 파일은 보인다.
+        string saved = Write("clock step.h", "#pragma once\n");
+        await Fingerprints.WaitPastClockStepAsync(DateTime.UtcNow, CancellationToken.None);
+        DateTime begun = DateTime.UtcNow;
+        Check(!Fingerprints.WrittenSince(saved, begun), "a file saved just before the build counts as changed during an action");
+        File.AppendAllText(saved, "// changed\n");
+        Check(Fingerprints.WrittenSince(saved, begun), "a file changed after an action started must be noticed");
+        pass("a file saved just before the build is not taken for a change during an action");
+
         string first = Directory.CreateDirectory(Path.Combine(fixture, "include first")).FullName;
         string second = Directory.CreateDirectory(Path.Combine(fixture, "include second")).FullName;
         string alphaHeader = Write("include second/alpha.h", "#pragma once\ninline int Alpha() noexcept { return 1; }\n");

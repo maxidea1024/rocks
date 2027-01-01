@@ -18,11 +18,12 @@ enum class AssetCategory : uint32 {
     UI = 1u << 6,
     Input = 1u << 7,
     Gameplay = 1u << 8,
-    Misc = 1u << 9
+    Foliage = 1u << 9,
+    Misc = 1u << 10
 };
 
 // 범주 수다(AssetCategoryAt의 범위).
-inline constexpr uint32 AssetCategoryCount = 10;
+inline constexpr uint32 AssetCategoryCount = 11;
 
 // 범주 bit다(AssetKindDesc::categories에 OR로 넣는다).
 inline constexpr uint32 AssetCategoryBit(AssetCategory category) noexcept {

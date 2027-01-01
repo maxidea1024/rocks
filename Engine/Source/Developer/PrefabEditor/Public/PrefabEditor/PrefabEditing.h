@@ -132,7 +132,9 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 // 등), 중첩 root가 그 배치로 shear Unsupported·PrefabTransformShear, 본문 root가 중첩 인스턴스의
 // 노드(원형 Actor·세션 추가 Actor) InvalidArgument·PrefabUnsaveableNode, EncodePrefabBody의
 // 오류(행으로 담을 수 없는 본문 → 중첩 참조 PrefabExternalReference, 행 대상 깊이 초과
-// PrefabDepthExceeded, 행 수 초과 PrefabCrossReferenceLimit 등), 노드 정보 자기 검사 실패,
+// PrefabDepthExceeded, 행 수 초과 PrefabCrossReferenceLimit 등), 본문·중첩·variant의 객체에 native
+// 편집 데이터(지형, 칠한 식생)가 있음 Unsupported·PrefabUnsaveableNode(prefab 패키지는 그 데이터를
+// 담지 않는다 — LevelPackage 7.3절), 노드 정보 자기 검사 실패,
 // ValidatePrefabComposition의 오류, 순환 InvalidArgument·PrefabCycle, CheckPrefabResolveChain의 그
 // 밖 오류(깊이·노드 수·없는 중첩), Required Soft 대상 없음 MissingDependency, 의존 패키지 열기
 // 오류, 저장 오류, 할당 실패.

@@ -172,6 +172,11 @@ public enum CodeOptimization { Default, Never, Always }
 /// </summary>
 public enum NativeLanguage { Cpp, C, ObjectiveCpp, ObjectiveC }
 
+/// <summary>
+/// C 번역 단위의 표준이다(<see cref="NativeModuleInput.CStandard"/>). 기본은 C17이다.
+/// </summary>
+public enum CLanguageStandard { C17, C23 }
+
 /// <summary>호스트 실행 도구와 target SDK/ABI 신원을 분리하여 전달한다.</summary>
 public sealed record NativeToolchain
 {
@@ -451,6 +456,11 @@ public sealed record NativeModuleInput
     // 뒤에). 서드파티 모듈만 켤 수 있고(ThirdParty.json exceptions — Docs/Design/Ignis 14.10.2절), 예외가 그 라이브러리 밖으로 나가면 안
     // 된다. dependency로 전파하지 않는다.
     public bool Exceptions { get; init; }
+
+    // 이 모듈의 C 번역 단위(.c)를 컴파일하는 표준이다. C23은 -std=c23을 프로필의 -std=c17 뒤에 둔다. 서드파티 모듈만 바꿀 수 있고
+    // (ThirdParty.json cStandard — 가중치 파일을 #embed로 넣는 Open Image Denoise), 아니면 입력 오류다(Docs/Design/Compression.ko.md
+    // 3.3절). Objective-C·C++ 번역 단위와 dependency에는 영향이 없다.
+    public CLanguageStandard CStandard { get; init; } = CLanguageStandard.C17;
 
     // 리플렉션 메타데이터 헤더의 include 철자다(이 모듈의 public 또는 private include 디렉터리 기준,
     // Docs/Design/ReflectionFoundations.ko.md 1.1·1.10절). 모듈 규칙은 쓰지 않는다 — MetadataLayout이 ModuleDirectory 안 include

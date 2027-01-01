@@ -184,8 +184,9 @@ struct PrefabApplyPlan {
 // 지금 원형 공급을 보지 않는다). 수집 진단(issues의 위치)은 목표와 상관없이 P 기준 plan 번호다 —
 // 목표 plan 번호로 보려면 origins로 옮긴다.
 //
-// 오류: 추적하지 않은 id Unsupported, 낡은 id StaleHandle, CollectPrefabOverrides의 오류, 수집
-// 번호 대응에 없는 살아 있는 항목 주소 InvalidArgument(Error 로그 — 계약 위반), 참조 걷기 오류
+// 오류: 추적하지 않은 id Unsupported, 낡은 id StaleHandle, CollectPrefabOverrides의 오류,
+// 인스턴스의 객체에 native 편집 데이터(지형, 칠한 식생)가 있음 Unsupported·PrefabUnsaveableNode,
+// 수집 번호 대응에 없는 살아 있는 항목 주소 InvalidArgument(Error 로그 — 계약 위반), 참조 걷기 오류
 // (손상 CorruptData·TypeMismatch 등), 원형 공급 오류(Error 로그), input.variant가 P 원형과 다름·
 // archetypes 없이 target이 0 아님·target이 목표 표 밖·target 0 아님인데 I가 낡음 InvalidArgument
 // (Error 로그), 목표 집합의 참조 번호를 믿고 다시 쓸 수 없음 InvalidArgument(Error 로그 —
