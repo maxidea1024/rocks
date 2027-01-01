@@ -98,7 +98,14 @@ Result<FoliageInstance> MovedWithFoliageBase(const FoliageInstance& instance, co
         Quatd upright = turn * wasUpright;
         if (isAligned) {
             // 맞춘 법선은 저장하지 않으므로 두 회전에서 구한다.
-            const Vec3d normal = (was * wasUpright.Conjugate()).GetUpVector();
+            // 저장한 회전은 float이라 길이가 1에서 조금 벗어나 있다. 그대로 쓰면 정반대로 뒤집힌
+            // 법선을 알아보지 못한다.
+            auto align = (was * wasUpright.Conjugate()).TryNormalize();
+            if (!align) {
+                return Out::Failure(align.Error());
+            }
+
+            const Vec3d normal = align.Value().GetUpVector();
             const Vec3d turned = turn.RotateVector(normal);
             const Vec3d wanted = keepsSlope ? turned : MovedFoliageNormal(normal, before, after);
             next = keepsSlope ? next : ShortestFoliageTurn(turned, wanted) * next;

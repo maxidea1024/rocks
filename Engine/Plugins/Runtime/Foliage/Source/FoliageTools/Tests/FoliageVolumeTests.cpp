@@ -195,10 +195,10 @@ TEST(FoliageTools_VolumesAreSavedButNotCooked) {
     UniquePtr<ObjectRegistry> registry = MakeLoadRegistry(scene.env, 1);
     LoadedCookedLevel loaded;
     REQUIRE(registry && LoadCooked(scene.env, *registry, sink.Bytes(), loaded));
-    // 남는 Actor는 칸 하나다.
+    // 남는 Actor는 칸과, 새 레벨에 늘 있는 WorldSettings다.
     const LevelAsset* cooked = Pointer<LevelAsset>(*registry, loaded.asset);
     REQUIRE(cooked != nullptr);
-    CHECK(cooked->actorCount == 1 && cooked->componentData.Size() == 1);
+    CHECK(cooked->actorCount == 2 && cooked->componentData.Size() == 1);
     for (const WorldBodyType& type : cooked->bodyTypes) {
         CHECK(type.type != GeneratedType<FoliageVolume>::Id() &&
               type.type != GeneratedType<FoliageBlockingVolume>::Id() &&

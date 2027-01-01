@@ -35,11 +35,22 @@ struct GroundBench {
             REQUIRE(!cells[column].IsNull());
         }
 
-        REQUIRE(bench.surface.rig.Tick() && bench.PaintOnce(700.0, 350.0) == BrushCount);
+        REQUIRE(bench.surface.rig.Tick() && PaintAcross(turn) == BrushCount);
         REQUIRE(bench.surface.rig.Settle());
         keys = AllKeys(bench);
         before = bench.CopyAll();
         feet = FeetOf(Current(), keys);
+    }
+
+    // 두 칸의 경계에 지형의 면을 따라 한 번 칠한다.
+    usize PaintAcross(const Quatd& turn) noexcept {
+        FoliageBrush brush = StrokeBench::BrushAt(700.0, 350.0);
+        brush.center = turn.RotateVector(brush.center);
+        brush.normal = turn.RotateVector(brush.normal);
+        FoliageStroke stroke = bench.Begin();
+        auto painted = stroke.Paint(*bench.grass, brush);
+        CHECK(painted && stroke.Finish());
+        return painted ? painted.Value().added : 0;
     }
 
     World& Current() noexcept {
