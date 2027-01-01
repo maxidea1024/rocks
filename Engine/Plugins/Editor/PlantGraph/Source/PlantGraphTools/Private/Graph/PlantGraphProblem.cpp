@@ -31,6 +31,12 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
         return "Two settings nodes set the same part of the plant";
     case PlantGraphProblemKind::BadSettings:
         return "The settings of the node could not be read";
+    case PlantGraphProblemKind::MeshLoading:
+        return "A mesh of the node is still loading";
+    case PlantGraphProblemKind::BadMesh:
+        return "A mesh of the node could not be read";
+    case PlantGraphProblemKind::MeshTooLarge:
+        return "The meshes of the node have too many triangles";
     case PlantGraphProblemKind::NeedsGrowth:
         return "The node needs a plant that was grown from seeds";
     case PlantGraphProblemKind::TooLarge:

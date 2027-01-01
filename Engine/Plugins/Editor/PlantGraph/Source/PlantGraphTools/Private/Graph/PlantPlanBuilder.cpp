@@ -1,19 +1,13 @@
 #include "PlantPlanBuilder.h"
 
-#include <ContentHashing/ContentHasher.h>
+#include "PlantHashPart.h"
+
 #include <Core/Move.h>
 
 // 계산의 차례를 만든다(Docs/Design/Foliage 15.5절).
 namespace rocks::plant {
 
 namespace {
-
-// 길이를 먼저 넣어 이어 붙인 두 값이 섞이지 않게 한다.
-void HashPart(ContentHasher& hasher, Span<const uint8> bytes) noexcept {
-    const auto size = static_cast<uint64>(bytes.Size());
-    hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(&size), sizeof(size)));
-    hasher.Update(bytes);
-}
 
 // 문서의 잘못이 아니라 부른 쪽이나 메모리의 문제인 오류인지다.
 bool IsCallerError(ErrorCode error) noexcept {
@@ -257,11 +251,12 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     state.visit = Visit::Done;
     const PlantNodeType& type = *state.type;
     const Span<const uint8> record = state.node->properties.bytes.View();
-    auto work = type.makeWork({settings_.allocator, settings_.objects, settings_.access, record});
+    auto problem = PlantGraphProblemKind::BadSettings;
+    auto work = type.makeWork({settings_.allocator, settings_.objects, settings_.access, record,
+                               settings_.meshes, &problem});
     if (!work) {
-        return IsCallerError(work.Error())
-                   ? Result<void>::Failure(work.Error())
-                   : Report(PlantGraphProblemKind::BadSettings, index, work.Error());
+        return IsCallerError(work.Error()) ? Result<void>::Failure(work.Error())
+                                           : Report(problem, index, work.Error());
     }
 
     state.places = work.Value()->Places();
@@ -280,11 +275,11 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
     step.work = Move(work.Value());
 
     ContentHasher hasher;
-    HashPart(hasher, Span<const uint8>(reinterpret_cast<const uint8*>(type.type.Data()),
-                                       type.type.ByteCount()));
+    HashPlantPart(hasher, Span<const uint8>(reinterpret_cast<const uint8*>(type.type.Data()),
+                                            type.type.ByteCount()));
     hasher.Update(
         Span<const uint8>(reinterpret_cast<const uint8*>(&type.revision), sizeof(type.revision)));
-    HashPart(hasher, record);
+    HashPlantPart(hasher, record);
     for (uint32 at = state.firstInput; at < state.inputEnd; ++at) {
         const PlantGraphPlan::StepInput input{inputs_[at].pin, nodes_[inputs_[at].node].step};
         if (auto added = step.inputs.TryPushBack(input); !added) {
@@ -297,6 +292,7 @@ Result<void> PlantPlanBuilder::Finish(uint32 index, Array<PlantGraphPlan::Step>&
         hasher.Update(Span<const uint8>(steps[input.step].fingerprint.bytes));
     }
 
+    hasher.Update(Span<const uint8>(step.work->OutsideHash().bytes));
     step.fingerprint = hasher.Finish();
     state.step = static_cast<uint32>(steps.Size());
     return steps.TryPushBack(Move(step));

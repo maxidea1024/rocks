@@ -99,9 +99,9 @@ private:
     Settings settings_;
 };
 
-template <class Settings, auto Compute>
-Result<UniquePtr<PlantNodeWork>> MakePlantWork(const PlantSettingsSource& source) noexcept {
-    using Work = PlantComputeWork<Settings, Compute>;
+// Work를 만들어 설정을 읽힌다. Work는 allocator로 만들고 `Result<void> Load(source)`가 있다.
+template <class Work>
+Result<UniquePtr<PlantNodeWork>> MakeLoadedPlantWork(const PlantSettingsSource& source) noexcept {
     using Made = Result<UniquePtr<PlantNodeWork>>;
     auto work = UniquePtr<Work>::TryMake(source.allocator, source.allocator);
     if (!work) {
@@ -113,6 +113,11 @@ Result<UniquePtr<PlantNodeWork>> MakePlantWork(const PlantSettingsSource& source
     }
 
     return Made::Success(UniquePtr<PlantNodeWork>(Move(work.Value())));
+}
+
+template <class Settings, auto Compute>
+Result<UniquePtr<PlantNodeWork>> MakePlantWork(const PlantSettingsSource& source) noexcept {
+    return MakeLoadedPlantWork<PlantComputeWork<Settings, Compute>>(source);
 }
 
 } // namespace rocks::plant

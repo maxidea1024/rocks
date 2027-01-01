@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Mesh/MeshBuildSettings.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyWriter.h>
@@ -28,8 +29,8 @@ struct PlantToolsEnv {
         : types(allocator), registration(types, allocator), names(allocator),
           areNamesReady(names.Initialize().IsOk()),
           objects(allocator, types, {0x504c414e54544f4full, 1}), nodes(allocator, names) {
-        isReady = areNamesReady && RegisterPlantGraphTypes(registration).IsOk() &&
-                  nodes.Initialize().IsOk();
+        isReady = areNamesReady && RegisterMeshTypes(registration).IsOk() &&
+                  RegisterPlantGraphTypes(registration).IsOk() && nodes.Initialize().IsOk();
     }
 
     ~PlantToolsEnv() noexcept {
@@ -156,7 +157,7 @@ struct PlantTestDocument {
     Result<void> Build(Span<const Guid> targets) noexcept {
         problems.Clear();
         return plan.Build(env.nodes, env.objects, env.objects.OwnerAccess(), document, targets,
-                          problems);
+                          problems, meshes);
     }
 
     Result<void> Build(Guid target) noexcept {
@@ -174,6 +175,8 @@ struct PlantTestDocument {
     nodegraph::GraphDocument document;
     Array<plant::PlantGraphProblem> problems;
     plant::PlantGraphPlan plan;
+    // 노드의 메시를 주는 곳이다. 없어도 된다.
+    plant::PlantMeshSource* meshes = nullptr;
     uint64 nodeCount = 0;
     bool isReady = false;
 };

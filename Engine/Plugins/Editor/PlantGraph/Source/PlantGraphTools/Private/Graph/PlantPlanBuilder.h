@@ -24,6 +24,8 @@ public:
         // 접힌 노드에서 꺼낸 노드의 원래 그래프다.
         Span<const nodegraph::FlattenedNodeOwner> owners;
         Array<PlantGraphProblem>& problems;
+        // 없어도 된다.
+        PlantMeshSource* meshes = nullptr;
     };
 
     explicit PlantPlanBuilder(const Settings& settings) noexcept;

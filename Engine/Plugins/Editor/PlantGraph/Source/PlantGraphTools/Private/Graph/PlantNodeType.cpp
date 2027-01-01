@@ -3,7 +3,6 @@
 
 #include <PlantGraph/Growth/PlantAgeSenescenceSettings.generated.h>
 #include <PlantGraph/Growth/PlantFoliageSettings.generated.h>
-#include <PlantGraph/Growth/PlantGrowerSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthGravitySettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
 #include <PlantGraph/Growth/PlantLightSenescenceSettings.generated.h>
@@ -12,6 +11,7 @@
 #include <PlantGraph/Nodes/PlantCarveSettings.generated.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
+#include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
@@ -187,8 +187,8 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .keywords = "grow tree branch year",
      .tooltip = "Grows plants year by year from seeds, or goes on from grown plants.",
      .inputs = GrowerInputs,
-     .settings = &PlantSettingsSchema<PlantGrowerSettings>,
-     .makeWork = &MakePlantWork<PlantGrowerSettings, &RunPlantGrower>},
+     .settings = &PlantSettingsSchema<PlantGrowerNodeSettings>,
+     .makeWork = &MakeLoadedPlantWork<PlantGrowerWork>},
     LayerRow<PlantGrowthSettings, PlantPinType::Growth>(
         "Plant.Growth", "Growth", "length radius gradient generation",
         "Length, radius, and which buds of a Grower grow."),

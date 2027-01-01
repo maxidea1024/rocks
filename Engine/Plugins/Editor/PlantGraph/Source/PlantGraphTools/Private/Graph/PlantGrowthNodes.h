@@ -5,17 +5,47 @@
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.h>
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.h>
+#include <PlantGraph/Nodes/PlantGrowerNodeSettings.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.h>
 #include <PlantGraphTools/Graph/PlantGrowthLayer.h>
 
-// Grower와 그 설정 노드의 계산이다(Docs/Design/Foliage 16.7절). 노드 종류 표(PlantNodeType.cpp)가
-// 읽는다.
+// Grower와 그 설정 노드의 계산이다(Docs/Design/Foliage 16.7, 16.8절). 노드 종류
+// 표(PlantNodeType.cpp)가 읽는다.
 namespace rocks::plant {
 
-// 식물을 키운다. 입력은 뼈대와 설정 묶음들이다.
-Result<PlantValue> RunPlantGrower(const PlantGrowerSettings& settings,
-                                  PlantNodeCall& call) noexcept;
+// Grower의 계산이다. 입력은 뼈대와 설정 묶음들이다. 빛을 가리는 메시는 계획을 만들 때 얻어 둔다.
+class PlantGrowerWork final : public PlantNodeWork {
+public:
+    explicit PlantGrowerWork(Allocator& allocator) noexcept
+        : settings_(allocator), obstacles_(allocator) {
+    }
+
+    // 오류: 설정을 읽는 오류, 메시를 얻는 오류(source.problem에 까닭을 적는다).
+    Result<void> Load(const PlantSettingsSource& source) noexcept;
+
+    Result<PlantValue> Run(PlantNodeCall& call) const noexcept override;
+
+    ContentHash OutsideHash() const noexcept override {
+        return outsideHash_;
+    }
+
+private:
+    struct Obstacle {
+        SharedPtr<const PlantSourceMesh> mesh;
+        Transform3d placement;
+    };
+
+    // mesh를 얻고 triangles에 삼각형의 수를 더한다.
+    static Result<void> Take(const PlantSettingsSource& source,
+                             const SoftObjectRef<StaticMesh>& mesh,
+                             SharedPtr<const PlantSourceMesh>& out, usize& triangles) noexcept;
+
+    PlantGrowerNodeSettings settings_;
+    SharedPtr<const PlantSourceMesh> leafMesh_;
+    Array<Obstacle> obstacles_;
+    ContentHash outsideHash_;
+};
 
 // 설정 노드의 값을 Grower의 설정에 덮는다(PlantGrowthLayer::ApplyTo).
 Result<void> ApplyPlantLayer(const PlantGrowthSettings& from, PlantGrowerSettings& to) noexcept;

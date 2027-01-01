@@ -1,5 +1,8 @@
 #include "PlantGrowthNodes.h"
 
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Move.h>
+#include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraphTools/Growth/PlantGrowing.h>
 #include <PlantGraphTools/Seeds/PlantSeeding.h>
 
@@ -30,6 +33,17 @@ PlantSkeletonFault FaultOfGrowing(ErrorCode error) noexcept {
         return PlantSkeletonFault::BadValue;
     default:
         return PlantSkeletonFault::None;
+    }
+}
+
+PlantGraphProblemKind ProblemOfMesh(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::NotReady:
+        return PlantGraphProblemKind::MeshLoading;
+    case ErrorCode::CapacityExceeded:
+        return PlantGraphProblemKind::MeshTooLarge;
+    default:
+        return PlantGraphProblemKind::BadMesh;
     }
 }
 
@@ -135,11 +149,72 @@ Result<void> ApplyPlantLayer(const PlantLightSenescenceSettings& from,
     return Result<void>::Success();
 }
 
-Result<PlantValue> RunPlantGrower(const PlantGrowerSettings& settings,
-                                  PlantNodeCall& call) noexcept {
+Result<void> PlantGrowerWork::Load(const PlantSettingsSource& source) noexcept {
+    if (auto loaded = LoadPlantSettings(source, settings_); !loaded) {
+        return loaded;
+    }
+
+    ContentHasher hasher;
+    usize triangles = 0;
+    if (!settings_.leafMesh.IsNull()) {
+        if (auto found = Take(source, settings_.leafMesh, leafMesh_, triangles); !found) {
+            return found;
+        }
+
+        hasher.Update(Span<const uint8>(leafMesh_->Hash().bytes));
+    }
+
+    // 메시를 아직 고르지 않은 줄은 없는 것으로 본다.
+    for (const PlantObstacleSettings& obstacle : settings_.obstacles) {
+        if (obstacle.mesh.IsNull()) {
+            continue;
+        }
+
+        Obstacle taken;
+        taken.placement = obstacle.placement.ToTransform3d();
+        if (auto found = Take(source, obstacle.mesh, taken.mesh, triangles); !found) {
+            return found;
+        }
+
+        hasher.Update(Span<const uint8>(taken.mesh->Hash().bytes));
+        if (auto added = obstacles_.TryPushBack(Move(taken)); !added) {
+            return added;
+        }
+    }
+
+    outsideHash_ = hasher.Finish();
+    return Result<void>::Success();
+}
+
+Result<void> PlantGrowerWork::Take(const PlantSettingsSource& source,
+                                   const SoftObjectRef<StaticMesh>& mesh,
+                                   SharedPtr<const PlantSourceMesh>& out,
+                                   usize& triangles) noexcept {
+    using Found = Result<SharedPtr<const PlantSourceMesh>>;
+    auto found = source.meshes != nullptr ? source.meshes->Find(mesh)
+                                          : Found::Failure(ErrorCode::Unsupported);
+    auto error = found ? ErrorCode::None : found.Error();
+    if (found) {
+        out = Move(found.Value());
+        triangles += out->TriangleCount();
+        error = triangles > PlantNodeTriangleLimit ? ErrorCode::CapacityExceeded : ErrorCode::None;
+    }
+
+    if (error == ErrorCode::None) {
+        return Result<void>::Success();
+    }
+
+    if (source.problem != nullptr) {
+        *source.problem = ProblemOfMesh(error);
+    }
+
+    return Result<void>::Failure(error);
+}
+
+Result<PlantValue> PlantGrowerWork::Run(PlantNodeCall& call) const noexcept {
     using Grown = Result<PlantValue>;
     PlantGrowerSettings applied(call.allocator);
-    if (auto copied = applied.TryCopyFrom(settings); !copied) {
+    if (auto copied = applied.TryCopyFrom(settings_.grower); !copied) {
         return Grown::Failure(copied.Error());
     }
 
@@ -169,6 +244,28 @@ Result<PlantValue> RunPlantGrower(const PlantGrowerSettings& settings,
 
     PlantGrowthInputs inputs;
     inputs.scheduler = call.scheduler;
+    if (leafMesh_) {
+        auto opened = leafMesh_->Open();
+        if (!opened) {
+            return Grown::Failure(opened.Error());
+        }
+
+        inputs.leafMesh = opened.Value();
+    }
+
+    Array<PlantObstacle> obstacles(call.allocator);
+    for (const Obstacle& obstacle : obstacles_) {
+        auto opened = obstacle.mesh->Open();
+        if (!opened) {
+            return Grown::Failure(opened.Error());
+        }
+
+        if (auto added = obstacles.TryPushBack({opened.Value(), obstacle.placement}); !added) {
+            return Grown::Failure(added.Error());
+        }
+    }
+
+    inputs.obstacles = obstacles.View();
     if (auto grown = GrowPlants(applied, inputs, skeleton, call.cancel); !grown) {
         call.fault = FaultOfGrowing(grown.Error());
         return Grown::Failure(grown.Error());

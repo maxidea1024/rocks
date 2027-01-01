@@ -33,6 +33,12 @@ enum class PlantGraphProblemKind : uint8 {
     SamePlace,
     // 노드의 설정을 읽을 수 없다.
     BadSettings,
+    // 노드가 쓰는 메시를 아직 불러오는 중이다. 끝나면 계획을 다시 만든다.
+    MeshLoading,
+    // 노드가 쓰는 메시를 읽을 수 없다.
+    BadMesh,
+    // 노드가 쓰는 메시들의 삼각형이 PlantNodeTriangleLimit를 넘었다.
+    MeshTooLarge,
     // 성장 자료가 있어야 하는 노드에 그것이 없는 뼈대가 왔다.
     NeedsGrowth,
     // 뼈대가 크기의 상한을 넘었다.
@@ -51,7 +57,7 @@ struct PlantGraphProblem {
     Guid graph{};
     // BrokenResult와 TooLarge가 어긴 규칙이다.
     PlantSkeletonFault fault = PlantSkeletonFault::None;
-    // BadSettings의 까닭이다.
+    // BadSettings와 BadMesh의 까닭이다.
     ErrorCode error = ErrorCode::None;
     // FewerSeeds의 모자란 수다.
     uint32 count = 0;

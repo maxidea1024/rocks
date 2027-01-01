@@ -3,6 +3,7 @@
 #include <Core/CancelToken.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <PlantGraphTools/Graph/PlantGraphProblem.h>
@@ -58,6 +59,11 @@ public:
     // 설정 노드가 값을 거는 곳들의 비트다. 같은 핀에 이은 둘의 비트가 겹치면 계획이 문제로 알린다.
     virtual uint32 Places() const noexcept {
         return 0;
+    }
+
+    // 설정이 가리키는 바깥 내용(메시)의 지문이다. 내용이 바뀌면 다시 계산하게 단계의 지문에 든다.
+    virtual ContentHash OutsideHash() const noexcept {
+        return {};
     }
 };
 

@@ -1,7 +1,5 @@
 #include <FoliageTools/Placement/FoliagePaintType.h>
 
-#include "../Surface/FoliageMeshVertices.h"
-
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -16,6 +14,7 @@
 #include <Foliage/FoliageTypeActor.h>
 #include <Foliage/FoliageTypeStaticMesh.generated.h>
 #include <Foliage/FoliageTypeStaticMesh.h>
+#include <Mesh/StaticMesh/WithStaticMeshLodVertices.h>
 #include <Object/ObjectRegistry.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/StaticMeshLoadInfo.h>
@@ -44,8 +43,8 @@ Result<void> ReadFoliageShape(ObjectRegistry& registry, ObjectHandle mesh, const
         out.bounds = StaticMeshComponentBounds(data.box, data.sphereRadius);
     }
 
-    auto read = WithFoliageMeshVertices(
-        registry, mesh, [&out](const StaticMeshLodVertices& vertices) noexcept -> Result<void> {
+    auto read = WithStaticMeshLodVertices(
+        registry, mesh, 0, [&out](const StaticMeshLodVertices& vertices) noexcept -> Result<void> {
             out.footprint = MeasureFoliageFootprint(vertices);
             return Result<void>::Success();
         });

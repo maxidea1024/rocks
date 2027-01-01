@@ -7,6 +7,7 @@
 #include <PlantGraph/Growth/PlantGrowerSettings.generated.h>
 #include <PlantGraph/Growth/PlantGrowthSettings.generated.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.generated.h>
+#include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantPointScatterSettings.generated.h>
 #include <Task/WorkerScheduler.h>
@@ -51,9 +52,9 @@ struct GrowerBench {
     // Grower의 설정을 적는다. 해의 수는 늘 5다.
     template <class Fill>
     void SetGrower(Fill&& fill) noexcept {
-        Set<PlantGrowerSettings>(grower, [&fill](PlantGrowerSettings& settings) noexcept {
-            settings.growthCycles = 5;
-            fill(settings);
+        Set<PlantGrowerNodeSettings>(grower, [&fill](PlantGrowerNodeSettings& settings) noexcept {
+            settings.grower.growthCycles = 5;
+            fill(settings.grower);
         });
     }
 
@@ -344,8 +345,9 @@ TEST(PlantGrowerNode_CollapsedNodesPassManySettings) {
     const PlantTestDocument::Inside inside = document.AddInside(owner, "Phyllotaxy");
     document.document.graphs[inside.graph].inputs[0].maxEdges = nodegraph::UnlimitedEdges;
     const Guid grower = document.Add("Plant.Grower", inside.graph);
-    bench.Set<PlantGrowerSettings>(
-        grower, [](PlantGrowerSettings& settings) noexcept { settings.growthCycles = 5; });
+    bench.Set<PlantGrowerNodeSettings>(grower, [](PlantGrowerNodeSettings& settings) noexcept {
+        settings.grower.growthCycles = 5;
+    });
     document.Connect(inside.entry, "Places", grower, "Phyllotaxy", inside.graph);
     document.Connect(grower, "Out", inside.exit, "Plants", inside.graph);
     document.Connect(trunk, "Out", owner, "Places");
@@ -423,6 +425,159 @@ TEST(PlantGrowerNode_GoesOnAndUsesWorkers) {
     plant_growing::PlantSeedsAt(direct, origin, 0.1f);
     REQUIRE(GrowPlants(settings, {}, direct) && GrowPlants(settings, {}, direct));
     CHECK(plant_growing::IsSamePlant(direct, twice));
+}
+
+namespace {
+
+// 번호마다 네모 한 장을 주는 메시 소스다. 번호가 곧 변의 길이(cm)다.
+class SquareMeshes final : public PlantMeshSource {
+public:
+    Result<SharedPtr<const PlantSourceMesh>>
+    Find(const SoftObjectRef<StaticMesh>& mesh) noexcept override {
+        using Out = Result<SharedPtr<const PlantSourceMesh>>;
+        ++finds;
+        if (failure != ErrorCode::None) {
+            return Out::Failure(failure);
+        }
+
+        const float half = (static_cast<float>(mesh.asset.value.low) + extraSide) * 0.5f;
+        constexpr uint32 Corners[] = {0, 1, 2, 0, 2, 3};
+        Array<Vec3> positions(allocator);
+        Array<uint32> indices(allocator);
+        for (const Vec3& corner : {Vec3(-half, -half, 0.0f), Vec3(half, -half, 0.0f),
+                                   Vec3(half, half, 0.0f), Vec3(-half, half, 0.0f)}) {
+            CHECK(positions.TryPushBack(corner));
+        }
+
+        CHECK(indices.TryReserve(squares * 6));
+        for (usize square = 0; square < squares; ++square) {
+            CHECK(indices.TryAppend(Span<const uint32>(Corners)));
+        }
+
+        auto made = SharedPtr<PlantSourceMesh>::TryMake(allocator, allocator);
+        CHECK(made && made.Value()->Fill(Move(positions), Move(indices)));
+        return Out::Success(SharedPtr<const PlantSourceMesh>(Move(made.Value())));
+    }
+
+    Allocator& allocator = plant_skeleton::TestAllocator();
+    ErrorCode failure = ErrorCode::None;
+    float extraSide = 0.0f;
+    usize squares = 1;
+    uint32 finds = 0;
+};
+
+AssetId SquareOf(uint64 side) noexcept {
+    return AssetId{Guid{0x53515541524553ull, side}};
+}
+
+// 메시를 쓰는 Grower다. 빛이 부족하면 눈이 자라지 않게 해 그늘이 결과에 보인다.
+struct ShadedBench : GrowerBench {
+    explicit ShadedBench(PlantToolsEnv& env) : GrowerBench(env) {
+        document.meshes = &meshes;
+    }
+
+    // 0이면 잎 메시나 장애물을 정하지 않는다. 장애물은 식물 위에 떠 있다.
+    void SetMeshes(uint64 leafSide, uint64 obstacleSide) noexcept {
+        Set<PlantGrowerNodeSettings>(grower, [&](PlantGrowerNodeSettings& settings) noexcept {
+            Shade(settings.grower);
+            CHECK(leafSide == 0 || settings.leafMesh.TryAssign(SquareOf(leafSide), StringView()));
+            // 메시를 고르지 않은 줄은 없는 것과 같다.
+            for (const uint64 side : {uint64{0}, obstacleSide}) {
+                PlantObstacleSettings obstacle(settings.obstacles.GetAllocator());
+                obstacle.placement.translation = Vec3d(0.0, 0.0, 400.0);
+                CHECK(side == 0 || obstacle.mesh.TryAssign(SquareOf(side), StringView()));
+                CHECK(settings.obstacles.TryPushBack(Move(obstacle)));
+            }
+        });
+    }
+
+    static void Shade(PlantGrowerSettings& settings) noexcept {
+        settings.growthCycles = 5;
+        settings.trunkPhototropism.lightRequirement = 0.5f;
+    }
+
+    SquareMeshes meshes;
+};
+
+} // namespace
+
+// 잎 메시와 장애물이 빛을 가린다. 결과는 같은 메시를 GrowPlants에 준 것과 같다.
+TEST(PlantGrowerNode_MeshesShadeThePlant) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    ShadedBench bench(env);
+    bench.SetMeshes(0, 0);
+    const PlantSkeleton open = bench.Grown();
+    CHECK(bench.meshes.finds == 0);
+    bench.SetMeshes(0, 2000);
+    const PlantSkeleton shaded = bench.Grown();
+    CHECK(bench.meshes.finds == 1 && !plant_growing::IsSamePlant(open, shaded));
+    bench.SetMeshes(30, 0);
+    const PlantSkeleton leafy = bench.Grown();
+
+    const auto grow = [&](uint64 leafSide, uint64 obstacleSide) noexcept {
+        PlantGrowerSettings settings(env.allocator);
+        ShadedBench::Shade(settings);
+        PlantSkeleton plant(env.allocator);
+        const Vec3 origin[] = {Vec3()};
+        plant_growing::PlantSeedsAt(plant, origin, 0.1f);
+        SoftObjectRef<StaticMesh> reference(env.allocator);
+        CHECK(reference.TryAssign(SquareOf(leafSide + obstacleSide), StringView()));
+        auto mesh = bench.meshes.Find(reference);
+        CHECK(mesh && mesh.Value()->Open());
+        PlantObstacle obstacle;
+        obstacle.mesh = mesh.Value()->Open().Value();
+        obstacle.placement.translation = Vec3d(0.0, 0.0, 400.0);
+        PlantGrowthInputs inputs;
+        inputs.leafMesh = leafSide != 0 ? obstacle.mesh : nullptr;
+        inputs.obstacles = Span<const PlantObstacle>(&obstacle, obstacleSide != 0 ? 1 : 0);
+        CHECK(GrowPlants(settings, inputs, plant));
+        return plant;
+    };
+    CHECK(plant_growing::IsSamePlant(shaded, grow(0, 2000)));
+    CHECK(plant_growing::IsSamePlant(leafy, grow(30, 0)));
+}
+
+// 메시의 내용이 바뀌면 다시 계산한다. 같은 내용이면 기억한 것을 쓴다.
+TEST(PlantGrowerNode_MeshContentIsPartOfTheFingerprint) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    ShadedBench bench(env);
+    bench.SetMeshes(30, 2000);
+    (void)bench.Grown();
+    CHECK(bench.output.computedSteps == 1);
+    (void)bench.Grown();
+    CHECK(bench.output.computedSteps == 0);
+    bench.meshes.extraSide = 1.0f;
+    (void)bench.Grown();
+    CHECK(bench.output.computedSteps == 1);
+}
+
+// 쓸 수 없는 메시는 까닭마다 다른 문제로 알린다.
+TEST(PlantGrowerNode_TellsWhyAMeshIsMissing) {
+    PlantToolsEnv env;
+    REQUIRE(env.isReady);
+    ShadedBench bench(env);
+    const Guid grower = bench.grower;
+    bench.SetMeshes(0, 2000);
+    bench.meshes.failure = ErrorCode::NotReady;
+    CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::MeshLoading, grower));
+    bench.meshes.failure = ErrorCode::NotFound;
+    CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::BadMesh, grower));
+    CHECK(bench.document.problems[0].error == ErrorCode::NotFound);
+    bench.meshes.failure = ErrorCode::OutOfMemory;
+    auto built = bench.document.Build(grower);
+    CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
+
+    bench.meshes.failure = ErrorCode::None;
+    bench.meshes.squares = PlantNodeTriangleLimit / 4;
+    bench.SetMeshes(30, 2000);
+    CHECK(bench.document.Build(grower));
+    bench.meshes.squares = PlantNodeTriangleLimit / 4 + 1;
+    CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::MeshTooLarge, grower));
+
+    bench.document.meshes = nullptr;
+    CHECK(bench.document.FailsWith(grower, PlantGraphProblemKind::BadMesh, grower));
 }
 
 } // namespace rocks::test

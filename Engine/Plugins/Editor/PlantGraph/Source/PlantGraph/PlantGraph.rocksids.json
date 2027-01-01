@@ -325,6 +325,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantGrowerNodeSettings::grower",
+      "id": "3f75a5de8f3c41eba32b6d13d219a697",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGrowerNodeSettings::leafMesh",
+      "id": "e64baf2f618f4ab587c8c1c79183c5ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGrowerNodeSettings::obstacles",
+      "id": "789ce7b7dcee43859a3f16106393ec39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantGrowerSettings::ageSenescence",
       "id": "0f2e698c68864c03b6c835123fc2719e",
       "aliases": [],
@@ -782,6 +803,20 @@
       "kind": "field",
       "name": "rocks::plant::PlantLightSenescenceSettings::threshold",
       "id": "1da9ba76d01f42239ef887196a6723b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantObstacleSettings::mesh",
+      "id": "6b0be2a2cfab41c7b74551de30950b65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantObstacleSettings::placement",
+      "id": "871727a2385648b8996f8e7800f93e35",
       "aliases": [],
       "retired": false
     },
@@ -1277,6 +1312,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::plant::PlantGrowerNodeSettings",
+      "id": "b2ac851e6e4d4ffeb898d0864ed1d786",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::plant::PlantGrowerSettings",
       "id": "a4f889636e764f06b4e3736127b39cc9",
       "aliases": [],
@@ -1300,6 +1342,13 @@
       "kind": "type",
       "name": "rocks::plant::PlantLightSenescenceSettings",
       "id": "42d8327213834ea78cb8f687087ed1b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantObstacleSettings",
+      "id": "88f994df268d4ab3bb9e7d7e9ca0d2f8",
       "aliases": [],
       "retired": false
     },
