@@ -409,7 +409,7 @@ ROCKS_OBJECTSERIALIZATION_API bool RevertWouldChange(ObjectRegistry& registry,
 } // namespace detail
 
 // 기준 값의 참조 번호(0 아님)를 handle로 바꾼다(PlanRevertTo가 계획 동안 부른다). null handle을
-// 돌려주면 null로 쓴다 (지운 대상). 실패를 돌려주면 계획이 그 오류로 멈춘다.
+// 돌려주면 null로 쓴다(지운 대상). 실패를 돌려주면 계획이 그 오류로 멈춘다.
 using RevertReferenceResolver = Result<ObjectHandle> (*)(void* user, uint32 local) noexcept;
 
 // PlanRevertTo의 기준 값이다: 경로 위치(마지막 단계가 Key면 그 컨테이너 필드)의 저장 wire와
