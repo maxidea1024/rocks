@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
@@ -189,6 +190,54 @@ TEST(UiFramework_ScrollViewMeasuresItsContentAtTheWidthItGets) {
     // 폭 100에서는 맞고 막대 칸을 빼면 넘치는 내용은 막대 없이 둔다.
     show(4900);
     CHECK(shown == PolicyView);
+    app.Shutdown();
+}
+
+// 낮은 칸에서 막대가 생겼어도 칸이 돌아오면 높이와 막대도 돌아온다. 지난 배치의 막대 칸을 빼고
+// 재면 좁은 폭으로 접은 높이를 알리고, 내용이 들어가는 칸에서도 막대가 남는다.
+TEST(UiFramework_ScrollViewForgetsTheBarWhenItsContentFitsAgain) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto made = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    // 폭 100에서 높이 49다. 막대 칸을 빼면 50을 넘는다.
+    auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, 4900.0f);
+    REQUIRE((made && content && made.Value()->TryAddChild(content.Value())));
+    ScrollView& scroll = *made.Value();
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 20}, {}), 1));
+    CHECK(scroll.GetMaxScrollOffset() > 0);
+    CHECK(content.Value()->GetGeometry().size.x == 100 - ReserveExtent());
+    CHECK(scroll.MeasureForWidth(100) == Vec2(100, 49));
+    // 잰 높이를 받은 그 프레임에 막대가 없어진다. 칸이 반올림만큼 낮아도 같다.
+    for (const float height : {49.0f, 49.0f - 1.0f / 128.0f}) {
+        REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 20}, {}), 1));
+        REQUIRE(app.UpdatePaintCache(Geometry::Root({100, height}, {}), 1));
+        CHECK(scroll.GetMaxScrollOffset() == 0);
+        CHECK(content.Value()->GetGeometry().size.x == 100);
+    }
+
+    app.Shutdown();
+}
+
+// 넘치는 내용은 막대가 없는 폭과 있는 폭에서 한 번씩 잰다. 스크롤만 하면 다시 재지 않는다.
+TEST(UiFramework_ScrollingDoesNotMeasureTheContentAgain) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, 20000.0f);
+    REQUIRE((scroll && content && scroll.Value()->TryAddChild(content.Value())));
+    app.SetRoot(scroll.Value());
+    // 막대 칸이 생기면 측정을 한 번 더 부르므로 두 프레임 뒤에 센다.
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+    const int32 settled = content.Value()->measures;
+    for (const float offset : {5.0f, 10.0f, 15.0f}) {
+        REQUIRE(scroll.Value()->SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+        CHECK(scroll.Value()->GetScrollOffset() == offset);
+    }
+
+    CHECK(content.Value()->measures == settled);
     app.Shutdown();
 }
 

@@ -14,7 +14,7 @@ namespace rocks::material::detail {
 // 색처럼 물체 밖의 것이다. 화면 위치와 프레임 번호로 만드는 잡음은 거짓이다. 잡음은 어느 프레임의
 // 것이든 옳은 표본이고, 그것까지 세면 흐려지는 식생이 모두 매 프레임 다시 그려진다. name은 문맥 값
 // 테이블(MaterialContextValues)의 이름이다.
-bool IsChangingContextValue(StringView name) noexcept;
+ROCKS_MATERIALCOMPILER_API bool IsChangingContextValue(StringView name) noexcept;
 
 // module의 opacity mask나 pixel depth offset이 위의 값에 닿는가다. usesMask가 거짓이면 opacity
 // mask는 보지 않는다. ShadowPassSwitch는 그림자의 쪽만 본다. Custom HLSL은 무엇을 읽는지 알 수
@@ -23,7 +23,7 @@ bool IsChangingContextValue(StringView name) noexcept;
 // 사용 예:
 //   auto changes = PixelShapeChanges(module, blendMode == BlendMode::Masked, allocator);
 //   if (!changes) { return Result<void>::Failure(changes.Error()); }
-Result<bool> PixelShapeChanges(const IrModule& module, bool usesMask,
-                               Allocator& allocator) noexcept;
+ROCKS_MATERIALCOMPILER_API Result<bool> PixelShapeChanges(const IrModule& module, bool usesMask,
+                                                          Allocator& allocator) noexcept;
 
 } // namespace rocks::material::detail
