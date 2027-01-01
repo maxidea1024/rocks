@@ -92,9 +92,9 @@ Result<void> CountStreamedBricks(World& world, VolumeLightmapReport& report) noe
             return;
         }
 
-        for (const StreamingCellRecord& cell : level.Value()->streamingCells) {
+        for (const StreamingCellRow& cell : level.Value()->streamingCells.cells) {
             ++report.cells;
-            report.brickCells += cell.lightingVolume.IsEmpty() ? 0u : 1u;
+            report.brickCells += cell.lightingVolume == StreamingCellRow::NoBulk ? 0u : 1u;
         }
     });
     return opened ? Move(read) : Result<void>::Failure(opened.Error());

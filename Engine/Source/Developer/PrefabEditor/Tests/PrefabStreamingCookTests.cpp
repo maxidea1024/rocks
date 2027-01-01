@@ -156,7 +156,9 @@ TEST(PrefabStreamingCook_PlacementsFollowTheirCells) {
 
     // 두 배치는 다른 셀이다. 첫 배치를 가리키는 Actor와 그 참조 행이 첫 배치의 셀에 있다.
     uint32 withKeeper = 0;
-    for (const StreamingCellRecord& cell : level->streamingCells) {
+    for (usize index = 0; index < level->streamingCells.Size(); ++index) {
+        StreamingCellRecord cell(scene.env.allocator);
+        REQUIRE(ReadStreamingCell(level->streamingCells, index, cell));
         PlacedBody body;
         REQUIRE(read(cell, body));
         CHECK(body.placements == 1);

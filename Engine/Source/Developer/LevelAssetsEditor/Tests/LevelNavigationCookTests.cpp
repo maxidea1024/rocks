@@ -88,7 +88,7 @@ TEST(LevelNavigationCook_SplitsTilesIntoCells) {
         CookedStreamingLevel level(scene, first, serial++);
         REQUIRE(level.asset != nullptr);
         // 묶음 셋 가운데 하나는 Actor의 셀에 합쳐지고, 먼 Actor의 셀에는 tile이 없다.
-        REQUIRE(level.asset->streamingCells.Size() == StripChunks + 1);
+        REQUIRE(level.cells.Size() == StripChunks + 1);
         const WorldBodyCodec codec =
             option.codec == CookBulkCodec::Zstd ? WorldBodyCodec::Zstd : WorldBodyCodec::None;
         Array<uint8> bytes(scene.env.allocator);
@@ -139,7 +139,7 @@ TEST(LevelNavigationCook_ChunkSizeDecidesTheCells) {
     REQUIRE(level.asset != nullptr);
     usize withTiles = 0;
     Array<uint8> bytes(scene.env.allocator);
-    for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+    for (const StreamingCellRecord& cell : level.cells) {
         if (cell.navigationData.IsEmpty()) {
             continue;
         }
@@ -174,11 +174,11 @@ TEST(LevelNavigationCook_KeepsUndividedData) {
         REQUIRE(CookMain(scene, cooked, {}));
         CookedStreamingLevel level(scene, cooked, serial++);
         REQUIRE(level.asset != nullptr);
-        CHECK(level.asset->streamingCells.Size() == (streaming ? 2u : 0u));
+        CHECK(level.cells.Size() == (streaming ? 2u : 0u));
         Array<uint8> bytes(scene.env.allocator);
         REQUIRE(ReadMain(level, bytes));
         CHECK(SameNavigation(bytes.View(), source.View()));
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        for (const StreamingCellRecord& cell : level.cells) {
             CHECK(cell.navigationData.IsEmpty());
         }
     }
@@ -202,8 +202,8 @@ TEST(LevelNavigationCook_LevelsWithoutUsableData) {
         CookedStreamingLevel level(scene, cooked, serial++);
         REQUIRE(level.asset != nullptr);
         CHECK(level.asset->navigationData.IsEmpty());
-        REQUIRE(level.asset->streamingCells.Size() == 2);
-        for (const StreamingCellRecord& cell : level.asset->streamingCells) {
+        REQUIRE(level.cells.Size() == 2);
+        for (const StreamingCellRecord& cell : level.cells) {
             CHECK(cell.navigationData.IsEmpty());
         }
     }

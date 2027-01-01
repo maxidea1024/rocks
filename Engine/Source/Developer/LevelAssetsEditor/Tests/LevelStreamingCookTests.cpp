@@ -166,10 +166,10 @@ TEST(LevelStreamingCook_SplitsActorsIntoCells) {
     REQUIRE(level.asset != nullptr);
     CHECK(level.asset->streaming);
     CHECK(level.asset->streamingDescriptors.IsEmpty());
-    REQUIRE(level.asset->streamingCells.Size() == 7);
+    REQUIRE(level.cells.Size() == 7);
 
     // 표의 순서: 주 격자의 공간 셀(칸·층 순), 주 격자의 공간 밖 셀, 다음 격자다.
-    const Array<StreamingCellRecord>& cells = level.asset->streamingCells;
+    const Array<StreamingCellRecord>& cells = level.cells;
     const struct {
         uint16 grid;
         bool spatial;
@@ -257,8 +257,8 @@ TEST(LevelStreamingCook_CellAssetsAreCookTargets) {
     REQUIRE(CookMain(scene, cooked, {}));
     CookedStreamingLevel level(scene, cooked, 25);
     REQUIRE(level.asset != nullptr);
-    REQUIRE(level.asset->assetReferences.IsEmpty() && level.asset->streamingCells.Size() == 1 &&
-            level.asset->streamingCells[0].assets.Size() == 1);
+    REQUIRE(level.asset->assetReferences.IsEmpty() && level.cells.Size() == 1 &&
+            level.cells[0].assets.Size() == 1);
 
     CookSettings settings(scene.env.allocator);
     EngineContentSettings engineContent(scene.env.allocator);
@@ -414,10 +414,10 @@ TEST(LevelStreamingCook_ProfilesAndDeterminism) {
 
         CookedStreamingLevel level(scene, first, serial++);
         REQUIRE(level.asset != nullptr);
-        REQUIRE(level.asset->streamingCells.Size() == 4);
+        REQUIRE(level.cells.Size() == 4);
         const bool packed = option.codec == CookBulkCodec::Zstd;
         for (usize index = 0; index < 4; ++index) {
-            const StreamingCellRecord& cell = level.asset->streamingCells[index];
+            const StreamingCellRecord& cell = level.cells[index];
             CellBody body(scene.env.allocator);
             REQUIRE(level.Body(cell, body));
             CHECK(level.inPackage == !option.sidecar);
@@ -562,8 +562,8 @@ TEST(LevelStreamingCook_MovesRowsWithActors) {
     REQUIRE(CookMain(scene, cooked, options));
     CookedStreamingLevel level(scene, cooked, 30);
     REQUIRE(level.asset != nullptr);
-    REQUIRE(level.asset->streamingCells.Size() == 1);
-    const StreamingCellRecord& cell = level.asset->streamingCells[0];
+    REQUIRE(level.cells.Size() == 1);
+    const StreamingCellRecord& cell = level.cells[0];
     REQUIRE(level.asset->componentData.Size() == 1 && cell.componentData.Size() == 1);
     CHECK(level.asset->componentData[0].entity == scene.world->GetEntityId(always));
     CHECK(cell.componentData[0].entity == scene.world->GetEntityId(streamed));
@@ -702,7 +702,7 @@ TEST(LevelStreamingCook_ReportsBodyTypes) {
         REQUIRE(CookMain(scene, cooked, options));
         CookedStreamingLevel level(scene, cooked, streaming ? 51 : 50);
         REQUIRE(level.asset != nullptr);
-        CHECK(level.asset->streamingCells.Size() == (streaming ? 1u : 0u));
+        CHECK(level.cells.Size() == (streaming ? 1u : 0u));
         CHECK(has(types, ObjectTypeIdOf<SaveActor>()));
         CHECK(has(types, ObjectTypeIdOf<world_fixture::SaveComponent>()));
         CHECK(!has(types, ObjectTypeIdOf<EditorMarkerActor>()));
@@ -728,8 +728,7 @@ TEST(LevelStreamingCook_LevelsWithoutCells) {
         REQUIRE(CookMain(scene, cooked, {}));
         CookedStreamingLevel level(scene, cooked, 40);
         REQUIRE(level.asset != nullptr);
-        CHECK(!level.asset->streaming && level.asset->streamingCells.IsEmpty() &&
-              level.asset->actorCount == 2);
+        CHECK(!level.asset->streaming && level.cells.IsEmpty() && level.asset->actorCount == 2);
     }
 
     REQUIRE(EnableStreaming(scene));
@@ -739,8 +738,7 @@ TEST(LevelStreamingCook_LevelsWithoutCells) {
     REQUIRE(CookMain(scene, cooked, {}));
     CookedStreamingLevel level(scene, cooked, 41);
     REQUIRE(level.asset != nullptr);
-    CHECK(level.asset->streaming && level.asset->streamingCells.IsEmpty() &&
-          level.asset->actorCount == 2);
+    CHECK(level.asset->streaming && level.cells.IsEmpty() && level.asset->actorCount == 2);
 }
 
 // 격자·층·묶음의 어긋남은 경고이고 쿠킹은 이어진다.
@@ -788,7 +786,7 @@ TEST(LevelStreamingCook_Warnings) {
 
     CookedStreamingLevel level(scene, cooked, 50);
     REQUIRE(level.asset != nullptr);
-    CHECK(level.asset->streamingCells.Size() == 4);
+    CHECK(level.cells.Size() == 4);
     // 맵 층 순서대로 종류를 싣는다. 에셋이 없는 층은 Editor 종류로 다룬다.
     const Array<WorldLayerType>& layerTypes = level.asset->streamingLayerTypes;
     REQUIRE(layerTypes.Size() == 3);
@@ -910,7 +908,7 @@ TEST(LevelStreamingCook_MapSingletonsIgnoreLayers) {
     REQUIRE(CookMain(scene, cooked, {}));
     CookedStreamingLevel level(scene, cooked, 70);
     REQUIRE(level.asset != nullptr);
-    CHECK(level.asset->streamingCells.IsEmpty() && level.asset->actorCount == 2);
+    CHECK(level.cells.IsEmpty() && level.asset->actorCount == 2);
 }
 
 } // namespace rocks::level_streaming_cook_tests_file
