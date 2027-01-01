@@ -11,7 +11,7 @@ namespace rocks::ui {
 namespace {
 
 // 부모가 여백을 더하고 빼며 생긴 반올림이다. 이만큼 모자란 칸은 넘친 것이 아니다.
-constexpr float OverflowTolerance = 1.0f / 64.0f;
+constexpr float ScrollFitTolerance = 1.0f / 64.0f;
 
 } // namespace
 
@@ -107,7 +107,7 @@ Result<void> ScrollView::Arrange(const Geometry& geometry) noexcept {
     // 막대 칸이 없을 때 들어가면 막대를 두지 않는다. 지난 배치에 막대가 있었는지는 보지 않는다:
     // 막대 칸을 뺀 폭에서만 넘치는 글은 한 번 생긴 막대를 스스로 없애지 못한다.
     float length = measure(false);
-    const bool overflowing = length + padding > viewport + OverflowTolerance;
+    const bool overflowing = length + padding > viewport + ScrollFitTolerance;
     if (vertical && overflowing && ReservedBarExtent(true) != ReservedBarExtent(false)) {
         // 막대 칸만큼 좁아진다. 좁을수록 낮아지는 내용(비율을 지키는 그림)은 칸을 두면 맞고 빼면
         // 넘치므로 넘치는 쪽으로 정한다.
