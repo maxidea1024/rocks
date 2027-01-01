@@ -143,10 +143,13 @@ ui::MenuStyle AssistantStyle::Menu(bool checksAtEnd, bool glass) noexcept {
 
     style.row.hovered = ui::StyleBrush::RoundedBox(ui::ThemeSlot::Hover, MenuRowRadius);
     style.row.pressed = style.row.hovered;
+    style.row.normalForeground = Bright();
     style.iconSize = MenuIconSize;
     style.iconPadding = MenuIconPadding;
     style.label.font.size = BodySize;
     style.description.font.size = CaptionSize;
+    style.description.color = Dim();
+    style.keybinding.color = Dim();
     style.descriptionPadding = MenuDescriptionPadding;
     style.heading.font = Caption();
     style.heading.color = Dim();
