@@ -36,7 +36,7 @@ namespace rocks {
 
 struct PlumeCookCollectionReads;
 
-class PlumeCookCollectionResolver final : public PlumeCollectionResolver {
+class ROCKS_PLUMECOOK_API PlumeCookCollectionResolver final : public PlumeCollectionResolver {
 public:
     // owner는 로그에 쓰는 쿠킹 대상 id다. index·ownerEntry가 null이면 미리 열 것이 없다(모든
     // 답이 잘못됨). excluded는 쿠킹에서 뺀 에셋(id 순 — CookContext::excluded)이다.

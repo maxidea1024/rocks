@@ -425,6 +425,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeSystemCompileKeyBytes.h",
         // 시험이 너겟 위 컴파일 캐시를 쿠킹 처리기 없이 직접 만든다(Plume PU5h3b2 — 8.22.12절).
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
+        // 시험이 컬렉션 읽기 모으기와 미리 연 해석기를 직접 부른다(Plume PU11a1 — 12.11절, EngineModular 링크).
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionReads.h",
+        "Engine/Source/Developer/PlumeCook/Private/PlumeCookCollectionResolver.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
         // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
@@ -512,7 +515,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetComponentWriter.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeRendererStates.h",
         "Engine/Source/Runtime/PlumeRender/Private/PlumeParticleFrameBuilder.h",
-        "Engine/Source/Runtime/PlumeRender/Private/PlumeSpriteMaterials.h",
+        // 시험이 World 등록부 에셋 찾기와 Ribbon 정점 다시 만들기를 직접 부른다(Plume PU6 — 10.21절, EngineModular 링크).
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRegistryAssetLookup.h",
+        "Engine/Source/Runtime/PlumeRender/Private/PlumeRibbonVertexUpdate.h",
         "Engine/Source/Runtime/Renderer/Private/RendererVirtualShadowDraws.h",
         "Engine/Source/Runtime/TextLayoutBackend/Private/TextLibraries.h",
         "Engine/Source/Runtime/WebBrowserChromium/Private/ChromiumFactory.h",

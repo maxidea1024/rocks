@@ -26,7 +26,7 @@ PlumeBuildRendererStates(const PlumeSystemRuntimeData& data, bool defaultPixelCo
 // 아직 그리지 않는 종류(Mesh·Light — PU7e4·e6 전)의 렌더러마다 Warning 한 줄을
 // 낸다(10.21.2절 미지원 종류 경고 — 조용히 그리지 않는 일이 없게 한다). 장면 subsystem이 실행
 // 설정마다 한 번 부른다.
-void PlumeWarnUndrawnRenderers(const PlumeSystemRuntimeData& data) noexcept;
+ROCKS_PLUMERENDER_API void PlumeWarnUndrawnRenderers(const PlumeSystemRuntimeData& data) noexcept;
 
 // tick 직후 binding·enabled 값을 읽고 tick 간격과 nextBuild(이 tick 뒤 첫 장면 build 번호)를
 // 적는다(UE PostSystemTick 렌더러 값 읽기 — Sprite는 binding·enabled·보이기 tag·머티리얼,

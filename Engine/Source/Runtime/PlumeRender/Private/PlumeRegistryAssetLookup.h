@@ -14,7 +14,7 @@ class World;
 // World에서는 늘 null id다(부르는 쪽이 렌더러마다 한 번 알린다).
 //
 // 수명: World보다 짧게 산다(PlumeSceneSubsystem이 가진다). 스레드: World 게임 스레드 전용이다.
-class PlumeRegistryAssetLookup final : public PlumeRenderAssetLookup {
+class ROCKS_PLUMERENDER_API PlumeRegistryAssetLookup final : public PlumeRenderAssetLookup {
 public:
     explicit PlumeRegistryAssetLookup(World& world) noexcept : world_(world), meshInfo_(world) {
     }

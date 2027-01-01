@@ -25,10 +25,11 @@ struct PlumeSystemRuntimeData;
 // 인스턴스마다 Warning 한 번이다(그 리본은 그리지 않는다). 앞 자료가 다른 인스턴스(tick 표지 위
 // 32bit)의 것이면 먼저 평활과 경고 표지를 새로 시작한다. 오류: OutOfMemory(자료는 지우고
 // generatedTickSerial은 앞 값으로 되돌린다 — 같은 tick의 다음 build가 다시 만든다).
-Result<void> PlumeRegenerateRibbon(const PlumeRuntimeRibbonRenderer& ribbon,
-                                   const ParticleBuffer* particles, uint64 tickSerial,
-                                   StringView system, uint32 renderer,
-                                   PlumeRibbonRendererState& state) noexcept;
+ROCKS_PLUMERENDER_API Result<void> PlumeRegenerateRibbon(const PlumeRuntimeRibbonRenderer& ribbon,
+                                                         const ParticleBuffer* particles,
+                                                         uint64 tickSerial, StringView system,
+                                                         uint32 renderer,
+                                                         PlumeRibbonRendererState& state) noexcept;
 
 // states(data로 만든 장면 표현의 렌더러 상태) 가운데 Ribbon마다, generatedTickSerial이 tickSerial
 // (장면 표현이 값을 읽은 인스턴스 tick 표지)과 다르고 인스턴스·이미터가 완료가 아니면

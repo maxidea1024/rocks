@@ -34,7 +34,8 @@ struct PlumeCookCollectionReads {
 // PlumeCollectionRead 태그 값을 out에 모은다. Hard 간선과 스크립트가 아닌 항목은 따라가지 않는다.
 // 색인에 없거나 같은 id가 여럿인 Build 대상은 건너뛴다(쿠커가 따로 진단한다). out을 비우고 채운다.
 // 오류: 할당 실패, 색인 조회의 그 밖의 오류.
-Result<void> CollectPlumeCookCollectionReads(const AssetIndexEntry& entry, const AssetIndex& index,
-                                             PlumeCookCollectionReads& out) noexcept;
+ROCKS_PLUMECOOK_API Result<void>
+CollectPlumeCookCollectionReads(const AssetIndexEntry& entry, const AssetIndex& index,
+                                PlumeCookCollectionReads& out) noexcept;
 
 } // namespace rocks
