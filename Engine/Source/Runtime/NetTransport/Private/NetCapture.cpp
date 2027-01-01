@@ -390,13 +390,13 @@ void NetCaptureWriter::AddConnection(const NetCaptureConnection& connection) noe
 
 void NetCaptureWriter::AddNames(const NetCaptureNames& names, uint32& number) noexcept {
     for (usize index = 0; index < names_.Size(); ++index) {
-        if (names_[index] == &names) {
+        if (names_[index] == names.Serial()) {
             number = static_cast<uint32>(index) + 1;
             return;
         }
     }
 
-    if (auto kept = names_.TryPushBack(&names); !kept) {
+    if (auto kept = names_.TryPushBack(names.Serial()); !kept) {
         error_ = kept.Error();
         return;
     }

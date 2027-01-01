@@ -89,8 +89,7 @@ struct NetMessageNoteHead {
 // 오래 살므로 아무것도 가리키지 않는 byte로 둔다. 여러 연결이 함께 쥔다.
 class NetCaptureNames {
 public:
-    explicit NetCaptureNames(Array<uint8>&& content) noexcept : content_(Move(content)) {
-    }
+    ROCKS_NETTRANSPORT_API explicit NetCaptureNames(Array<uint8>&& content) noexcept;
 
     NetCaptureNames(const NetCaptureNames&) = delete;
     NetCaptureNames& operator=(const NetCaptureNames&) = delete;
@@ -99,8 +98,14 @@ public:
         return content_.View();
     }
 
+    // 이 프로세스에서 한 번만 쓰는 번호다. 놓은 표의 자리에 새 표가 생겨도 다르다.
+    uint64 Serial() const noexcept {
+        return serial_;
+    }
+
 private:
     Array<uint8> content_;
+    uint64 serial_;
 };
 
 } // namespace rocks::net

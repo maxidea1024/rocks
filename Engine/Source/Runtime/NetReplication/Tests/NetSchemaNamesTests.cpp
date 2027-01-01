@@ -219,6 +219,41 @@ TEST(NetSchemaNames_UnusableNodesAreNotRead) {
     CHECK((!array.IsReadable() && !array.isSound));
 }
 
+// 작은 글이 메모리에서 몇십 배가 되므로 크기와 필드 수에 상한이 있다.
+TEST(NetSchemaNames_TooLargeTablesAreRefused) {
+    for (const uint32 count :
+         {static_cast<uint32>(NetMaxSchemaFields), static_cast<uint32>(NetMaxSchemaFields) + 1}) {
+        Array<uint8> bytes(NetAllocator());
+        ByteWriter writer(bytes);
+        writer.WriteU32LE(1);
+        writer.WriteU32LE(0);
+        writer.WriteU32LE(count);
+        for (uint32 field = 0; field < count; ++field) {
+            writer.WriteU32LE(0);
+            writer.WriteU8(static_cast<uint8>(NetValueForm::String));
+            writer.WriteU8(0);
+        }
+
+        writer.WriteU32LE(0);
+        NetSchemaNames names;
+        CHECK(names.TryRead(bytes.View()).IsOk() == (count == NetMaxSchemaFields));
+    }
+
+    // 나머지는 옳은 표다: 타입 하나의 이름이 길다.
+    for (const usize size : {NetMaxCaptureNamesBytes, NetMaxCaptureNamesBytes + 1}) {
+        constexpr usize Around = 4 * sizeof(uint32);
+        Array<uint8> bytes(NetAllocator());
+        ByteWriter writer(bytes);
+        writer.WriteU32LE(1);
+        writer.WriteU32LE(static_cast<uint32>(size - Around));
+        REQUIRE(bytes.TryResize(size));
+        NetSchemaNames names;
+        const auto read = names.TryRead(bytes.View());
+        CHECK((read.IsOk() == (size == NetMaxCaptureNamesBytes)));
+        CHECK((read || read.Error() == ErrorCode::CorruptData));
+    }
+}
+
 // 잘린 내용과 길이가 다른 쪽지는 값 대신 bit를 보인다.
 TEST(NetSchemaNames_BitsAreShownWhenTheValueIsUnsure) {
     Table table(NetValueForm::Integer, NetMathType::None, ValueKind::UInt8);

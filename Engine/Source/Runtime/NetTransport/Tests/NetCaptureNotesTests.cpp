@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Base/PlacementNew.h>
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetTestFixtures/NetConnectionBed.h>
@@ -262,6 +263,35 @@ TEST(NetCaptureNotes_RetiredMessagesKeepOnlyTheirHead) {
     CHECK(sender.notes.IsCut());
 }
 
+// 대기열에 쪽지를 담을 메모리가 없으면 메시지는 가고 주석은 버렸다고 적는다.
+TEST(NetCaptureNotes_MessagesGoWithoutMemoryForNotes) {
+    SystemAllocator system;
+    uint32 cuts = 0;
+    bool hasFailed = true;
+    for (uint64 attempt = 1; hasFailed; ++attempt) {
+        REQUIRE(attempt < 50);
+        NFailAllocator failing(system);
+        ScopedNetAllocatorOverride scope(failing);
+        Sender sender;
+        const uint8 message[2] = {1, 2};
+        failing.FailOnAttempt(attempt);
+        const auto queued =
+            sender.channel.TryQueue(message, {.note = RecordNote, .firstNote = FirstNote});
+        hasFailed = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        if (!queued) {
+            CHECK((hasFailed && queued.Error() == ErrorCode::OutOfMemory));
+            continue;
+        }
+
+        sender.Write(true);
+        CHECK(sender.notes.IsCut() == hasFailed);
+        cuts += hasFailed ? 1 : 0;
+    }
+
+    CHECK(cuts != 0);
+}
+
 #if ROCKS_WITH_NET_CAPTURE
 
 TEST(NetCaptureNotes_RingKeepsThemWithTheirPacket) {
@@ -449,6 +479,21 @@ TEST(NetCaptureNotes_FilesCarryTheNames) {
               ErrorCode::CorruptData);
     }
 
+    // 표의 번호는 1부터 하나씩이다.
+    const uint8 chunk[] = {1, 0, 0, 0, 1, 1, 1};
+    usize found = 0;
+    for (usize at = 0; at + sizeof(chunk) <= file.Value().Size(); ++at) {
+        if (IsSame(file.Value().Slice(at, sizeof(chunk)), chunk)) {
+            Array<uint8> renumbered(NetAllocator());
+            REQUIRE(renumbered.TryAppend(file.Value()));
+            renumbered[at] = 2;
+            CHECK(TryReadNetCapture(renumbered.View(), ignored).Error() == ErrorCode::CorruptData);
+            ++found;
+        }
+    }
+
+    CHECK(found == 1);
+
     // 바뀐 byte는 읽히거나 틀린 것이다. 읽힌 것의 자리는 모두 본문 안이다.
     struct InsideReader final : public NetCaptureVisitor {
         void OnNames(uint32 number, Span<const uint8>) noexcept override {
@@ -480,6 +525,44 @@ TEST(NetCaptureNotes_FilesCarryTheNames) {
             changed[at] = static_cast<uint8>(changed[at] ^ change);
         }
     }
+}
+
+// 연속 캡처는 표보다 오래 산다. 놓은 표의 자리에 생긴 새 표를 앞의 것으로 알지 않는다.
+TEST(NetCaptureNotes_FilesTellReusedAddressesApart) {
+    Array<uint8> first(NetAllocator());
+    Array<uint8> second(NetAllocator());
+    REQUIRE((first.TryPushBack(uint8{1}) && first.TryPushBack(uint8{1})));
+    REQUIRE((second.TryPushBack(uint8{2}) && second.TryPushBack(uint8{2})));
+    alignas(NetCaptureNames) uint8 place[sizeof(NetCaptureNames)];
+    NetCaptureWriter writer;
+    writer.Begin({});
+    for (Array<uint8>* content : {&first, &second}) {
+        auto* names = ::new (static_cast<void*>(place)) NetCaptureNames(Move(*content));
+        for (uint64 number = 0; number < 2; ++number) {
+            const Noted noted(number);
+            NetCapturedPacket packet = noted.packet;
+            packet.names = names;
+            writer.AddPacket(packet);
+        }
+
+        names->~NetCaptureNames();
+    }
+
+    struct Tables final : public NetCaptureVisitor {
+        void OnNames(uint32 number, Span<const uint8> content) noexcept override {
+            CHECK((number == ++count && content.Size() == 2 && content[0] == number));
+        }
+
+        void OnPacket(const NetCapturedPacket& packet) noexcept override {
+            CHECK(packet.namesNumber == packets++ / 2 + 1);
+        }
+
+        uint32 count = 0;
+        uint32 packets = 0;
+    } tables;
+    auto file = writer.TryFinish();
+    REQUIRE((file && TryReadNetCapture(file.Value(), tables)));
+    CHECK((tables.count == 2 && tables.packets == 4));
 }
 
 // 아무 일도 하지 않는 세션이다. 메시지는 모두 받는다.
@@ -558,12 +641,17 @@ TEST(NetCaptureNotes_ConnectionsFollowTheSetting) {
 
     // 끄면 적지 않고, 버렸다고도 하지 않는다.
     bed.Client(0).SetCaptureNotes(false);
+    CHECK(!connection->WantsMessageNotes());
     REQUIRE(connection->TrySendMessage(message, {.note = RecordNote}));
     const uint64 before = connection->Capture().TotalCount();
     bed.Run(10);
     CHECK((connection->Capture().TotalCount() > before && !connection->WantsMessageNotes()));
     count = CountNotes(connection->Capture(), next.Get());
     CHECK((count.noted == 3 && count.cut == 1));
+
+    // 다시 켜면 다음 송신을 기다리지 않고 바로 넣는 메시지부터다.
+    bed.Client(0).SetCaptureNotes(true);
+    CHECK(connection->WantsMessageNotes());
 }
 
 #endif

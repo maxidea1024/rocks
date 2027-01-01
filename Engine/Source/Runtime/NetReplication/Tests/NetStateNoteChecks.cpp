@@ -80,11 +80,16 @@ uint32 CheckStateNotes(const NetSchemaTable& table, const NetSchemaNames& names,
     const NetStateHeader header = ReadStateHeader(head);
     CHECK(!head.HasFailed());
     usize end = head.BitPosition();
+    usize lastField = 0; // 이 부분에서 앞 필드의 끝. 0이면 아직 없다
     uint32 count = 0;
     NetStateNoteReader notes(note, content.Size() * NetBitsPerByte);
     NetStateNote item;
     while (notes.Next(item)) {
         ++count;
+        if (item.kind != NetNoteKind::Field) {
+            lastField = 0;
+        }
+
         if (item.kind == NetNoteKind::Record) {
             CHECK(item.start == end);
             NetBitReader reader = At(content, item.start);
@@ -100,6 +105,9 @@ uint32 CheckStateNotes(const NetSchemaTable& table, const NetSchemaNames& names,
 
             end = usize{item.start} + item.bits;
         } else if (item.kind == NetNoteKind::Field) {
+            // 한 부분의 필드는 이어져 있다. 값을 풀지 못하는 것의 자리와 길이도 이것으로 본다.
+            CHECK((lastField == 0 || item.start == lastField));
+            lastField = usize{item.start} + item.bits;
             CheckField(table, names, content, item);
         } else if (item.kind == NetNoteKind::Rpc) {
             NetBitReader reader = At(content, item.start);

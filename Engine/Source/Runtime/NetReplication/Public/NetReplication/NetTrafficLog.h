@@ -38,7 +38,7 @@ public:
 
     NetTrafficLog() noexcept;
 
-    // 끄면 비우고 메모리를 놓는다.
+    // 끄면 비우고, 쪽지도 적지 않으면 메모리를 놓는다. 송신마다 불러도 된다.
     void SetOn(bool isOn) noexcept;
 
     bool IsEmpty() const noexcept {

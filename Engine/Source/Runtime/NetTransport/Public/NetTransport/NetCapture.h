@@ -154,7 +154,7 @@ public:
 
     void Begin(const NetCaptureInfo& info) noexcept;
     void AddConnection(const NetCaptureConnection& connection) noexcept;
-    // packet.names가 처음 보는 표이면 먼저 쓴다. 그 표는 TryFinish까지 살아 있어야 한다.
+    // packet.names가 처음 보는 표이면 먼저 쓴다. 그 표는 이 호출 동안만 살아 있으면 된다.
     void AddPacket(const NetCapturedPacket& packet) noexcept;
     void AddEvent(uint32 connection, const NetConnectionEvent& event) noexcept;
 
@@ -171,7 +171,7 @@ private:
     void AddNames(const NetCaptureNames& names, uint32& number) noexcept;
 
     Array<uint8> bytes_;
-    Array<const NetCaptureNames*> names_; // 이미 쓴 표. 번호는 자리 + 1이다
+    Array<uint64> names_; // 이미 쓴 표의 Serial. 번호는 자리 + 1이다
     ErrorCode error_ = ErrorCode::None;
 };
 

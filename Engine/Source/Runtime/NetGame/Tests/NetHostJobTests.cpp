@@ -83,6 +83,7 @@ struct Outcome {
     uint64 hostStats = 0;
     uint64 events = 0;
     usize bodyBytes = 0;
+    usize noteBytes = 0;
     String log{NetAllocator()};
     String gameLog{NetAllocator()};
 };
@@ -208,6 +209,12 @@ struct Hall {
                     continue;
                 }
 
+                CHECK(!packet.isNotesCut);
+                out.noteBytes += packet.notes.Size();
+                for (const uint8 byte : packet.notes) {
+                    out.bodies = out.bodies * 1'099'511'628'211 + byte + 1;
+                }
+
                 out.bodyBytes += packet.body.Size();
                 for (const uint8 byte : packet.body) {
                     out.bodies = out.bodies * 1'099'511'628'211 + byte + 1;
@@ -298,6 +305,9 @@ TEST(NetHostJobs_EveryModeSendsTheSamePackets) {
 
         const Outcome& first = outcomes[0];
         CHECK((outcome.bodyBytes > 100'000 && outcome.bodyBytes == first.bodyBytes));
+#if ROCKS_WITH_NET_CAPTURE
+        CHECK((outcome.noteBytes > 10'000 && outcome.noteBytes == first.noteBytes));
+#endif
         CHECK((outcome.bodies == first.bodies && outcome.stats == first.stats));
         CHECK((outcome.hostStats == first.hostStats && outcome.events == first.events));
         CHECK((!outcome.log.IsEmpty() && outcome.log.View() == first.log.View()));

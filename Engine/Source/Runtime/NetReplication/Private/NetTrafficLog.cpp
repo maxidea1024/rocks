@@ -12,7 +12,9 @@ void NetTrafficLog::SetOn(bool isOn) noexcept {
     if (!isOn) {
         Clear();
         records_.Empty();
-        fields_.Empty();
+        if (!hasNotes_) { // 쪽지를 적는 동안은 송신마다 다시 잡지 않게 둔다
+            fields_.Empty();
+        }
     }
 }
 

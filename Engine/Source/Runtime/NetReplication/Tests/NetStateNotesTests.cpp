@@ -469,6 +469,83 @@ TEST(NetStateNotes_DestroysCarryTheirLastCalls) {
     bed.Resolve(packet, true);
 }
 
+// 조종하던 객체라도 없애는 레코드에는 그 정밀도로 쓴 것이 없다.
+TEST(NetStateNotes_DestroysHaveNoController) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    const auto connection = server.replication.AddConnection(0);
+    REQUIRE(connection);
+    auto root = server.Make<ReplicatedModel>();
+    const auto id = server.replication.Register({.root = root.Handle()}, server.context);
+    REQUIRE((id && server.replication.SetController(id.Value(), connection.Value())));
+    for (const bool isGone : {false, true}) {
+        if (isGone) {
+            server.replication.Unregister(id.Value());
+        }
+
+        server.Pass();
+        TestPacket packet;
+        WritePacket(server, connection.Value(), packet, FullPacket);
+        NetStateNoteReader notes(packet.Notes(), 8 * FullPacket);
+        NetStateNote note;
+        REQUIRE(notes.Next(note));
+        CHECK((note.action == (isGone ? NetNotedAction::Destroy : NetNotedAction::Create)));
+        CHECK(note.isController == !isGone);
+        Resolve(server, connection.Value(), packet, true);
+    }
+}
+
+// 한 송신에서 패킷 여럿을 쓰고 나서야 통계를 걷는다. 뒤의 패킷의 쪽지에 앞의 것의 필드가 없다.
+TEST(NetStateNotes_LaterPacketsKeepToTheirOwnFields) {
+    ReplicationTypes types;
+    ServerSide server(types);
+    const auto connection = server.replication.AddConnection(0);
+    REQUIRE(connection);
+    server.replication.SetTrafficDetail(true);
+    server.replication.AdvanceTraffic(0);
+    RootRef<ReplicatedWriter> writers[20];
+    for (auto& writer : writers) {
+        writer = server.Make<ReplicatedWriter>();
+        REQUIRE(server.replication.Register({.root = writer.Handle()}, server.context));
+    }
+
+    server.Pass();
+    REQUIRE(server.replication.TryReserveWriters(1));
+    TestPacket packets[3];
+    for (TestPacket& packet : packets) {
+        WritePacketAs(server, 0, connection.Value(), packet, 120); // 쪽지가 본문과 맞는지도 본다
+        CHECK((packet.noteBytes != 0 && !packet.isNoteCut));
+    }
+
+    server.replication.FinishWrites(&server.stats);
+    for (TestPacket& packet : packets) {
+        Resolve(server, connection.Value(), packet, true);
+    }
+}
+
+// 통계를 끈 채로 쪽지를 적어도 송신마다 메모리를 다시 잡지 않는다. 쪽지도 끄면 놓는다.
+TEST(NetStateNotes_TheFieldLogKeepsItsMemory) {
+    SystemAllocator system;
+    NFailAllocator counting(system);
+    ScopedNetAllocatorOverride scope(counting);
+    NetTrafficLog log;
+    const auto write = [&](bool hasNotes) noexcept {
+        const uint64 before = counting.Attempts();
+        log.SetOn(false);
+        log.BeginNotes(hasNotes);
+        for (uint32 field = 0; field < 100; ++field) {
+            log.AddField({.field = field});
+        }
+
+        CHECK(log.FieldCount() == (hasNotes ? 100 : 0));
+        return counting.Attempts() - before;
+    };
+    CHECK(write(true) != 0);
+    CHECK((write(true) == 0 && write(true) == 0 && write(false) == 0));
+    CHECK(write(false) == 0);
+    CHECK(write(true) != 0);
+}
+
 // 쪽지의 필드 bit를 모두 더하면 net.top이 센 것과 같다.
 TEST(NetStateNotes_SumsMatchTheTraffic) {
     ReplicationTypes types;

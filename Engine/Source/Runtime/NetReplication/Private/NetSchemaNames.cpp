@@ -248,6 +248,10 @@ Result<void> ReadTypes(ByteReader& reader, Array<NetNamedType>& types) noexcept 
         NetNamedType& named = types.Last();
         named.name = ReadText(reader);
         const uint32 fieldCount = reader.ReadU32LE();
+        if (fieldCount > NetMaxSchemaFields) {
+            reader.MarkFailed();
+        }
+
         for (uint32 field = 0; field < fieldCount && !reader.Failed(); ++field) {
             if (auto added = named.fields.TryPushBack(ReadField(reader)); !added) {
                 return added;
@@ -292,6 +296,10 @@ TryMakeNetCaptureNames(const NetSchemaTable& table) noexcept {
         return Made::Failure(writer.Error());
     }
 
+    if (bytes.Size() > NetMaxCaptureNamesBytes) {
+        return Made::Failure(ErrorCode::CapacityExceeded);
+    }
+
     auto names = SharedPtr<NetCaptureNames>::TryMake(NetAllocator(), Move(bytes));
     return names ? Made::Success(Move(names.Value())) : Made::Failure(names.Error());
 }
@@ -301,6 +309,10 @@ NetSchemaNames::NetSchemaNames() noexcept : types_(NetAllocator()) {
 
 Result<void> NetSchemaNames::TryRead(Span<const uint8> content) noexcept {
     types_.Clear();
+    if (content.Size() > NetMaxCaptureNamesBytes) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     ByteReader reader(content);
     auto done = ReadTypes(reader, types_);
     if (!done) {

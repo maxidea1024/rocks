@@ -9,9 +9,14 @@
 
 namespace rocks::net {
 
+// 이름 표 하나의 상한이다. 읽은 표는 메모리에서 몇십 배가 되므로, 틀린 파일이 메모리를 다 쓰지 않게
+// 한다.
+inline constexpr usize NetMaxCaptureNamesBytes = usize{8} << 20;
+
 // 쪽지의 번호에 이름과 값 푸는 법을 붙이는 표를 만든다(Docs/Design/GameNetworking 7.66절). 표는
 // 타입을 쥐지 않으므로 타입의 등록을 막지 않고 World보다 오래 살아도 된다. World마다 하나를 만들어
-// 그 World의 연결 모두에 준다(NetConnection::SetCaptureNames). 오류: OutOfMemory.
+// 그 World의 연결 모두에 준다(NetConnection::SetCaptureNames). 오류: OutOfMemory, 표가
+// NetMaxCaptureNamesBytes보다 크면 CapacityExceeded.
 ROCKS_NETREPLICATION_API Result<SharedPtr<const NetCaptureNames>>
 TryMakeNetCaptureNames(const NetSchemaTable& table) noexcept;
 

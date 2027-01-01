@@ -1,8 +1,10 @@
 #include <NetTransport/NetCaptureNotes.h>
 
 #include <Base/Endian.h>
+#include <Core/Move.h>
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetProtocol.h>
+#include <Platform/Atomics.h>
 
 namespace rocks::net {
 namespace {
@@ -12,7 +14,13 @@ constexpr usize MaxNotesBytes = 0xFFFF;
 
 static_assert(NetMaxBodyBytes <= 0xFFFF);
 
+constinit uint64 LastNamesSerial = 0;
+
 } // namespace
+
+NetCaptureNames::NetCaptureNames(Array<uint8>&& content) noexcept
+    : content_(Move(content)), serial_(platform::AtomicFetchAdd(&LastNamesSerial, uint64{1}) + 1) {
+}
 
 NetPacketNotes::NetPacketNotes() noexcept : bytes_(NetAllocator()) {
 }
