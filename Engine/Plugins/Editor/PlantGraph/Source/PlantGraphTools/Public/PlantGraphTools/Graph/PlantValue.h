@@ -30,6 +30,8 @@
 // 스레드: 여러 스레드가 함께 읽을 수 있다. 수명: allocator는 마지막 복사본보다 오래 산다.
 namespace rocks::plant {
 
+struct PlantGraftPalette;
+
 class ROCKS_PLANTGRAPHTOOLS_API PlantValue {
 public:
     // 빈 값이다.
@@ -49,6 +51,10 @@ public:
     // 오류: 할당 실패.
     static Result<PlantValue> FromPalette(Allocator& allocator, PlantPalette&& palette) noexcept;
 
+    // 오류: 할당 실패.
+    static Result<PlantValue> FromGraftPalette(Allocator& allocator,
+                                               PlantGraftPalette&& palette) noexcept;
+
     // 이 값의 나무에 foliage를 단 값이다. 나무는 나눠 쓰고, 앞의 잎은 바꾼다. Is(Mesh)일 때만
     // 부른다. 오류: 할당 실패.
     Result<PlantValue> WithFoliage(Allocator& allocator, PlantFoliage&& foliage) const noexcept;
@@ -59,7 +65,7 @@ public:
     static PlantValue FromLayer(SharedPtr<const PlantDistributionLayer> layer) noexcept;
 
     bool IsEmpty() const noexcept {
-        return !seeds_ && !grown_ && !built_ && !palette_ && !layer_ && !bodyLayer_ &&
+        return !seeds_ && !grown_ && !built_ && !palette_ && !grafts_ && !layer_ && !bodyLayer_ &&
                !distributionLayer_;
     }
 
@@ -74,6 +80,8 @@ public:
             return static_cast<bool>(built_);
         case PlantPinType::FoliagePalette:
             return static_cast<bool>(palette_);
+        case PlantPinType::GraftPalette:
+            return static_cast<bool>(grafts_);
         default:
             return (layer_ && layer_->Type() == type) ||
                    (bodyLayer_ && bodyLayer_->Type() == type) ||
@@ -112,6 +120,11 @@ public:
     // Is(FoliagePalette)일 때만 부른다.
     const PlantPalette& Palette() const noexcept {
         return *palette_;
+    }
+
+    // Is(GraftPalette)일 때만 부른다.
+    const PlantGraftPalette& GraftPalette() const noexcept {
+        return *grafts_;
     }
 
     // Is(Grower의 설정 묶음)일 때만 부른다.
@@ -156,6 +169,7 @@ private:
     SharedPtr<const Built> built_;
     SharedPtr<const PlantFoliage> foliage_;
     SharedPtr<const PlantPalette> palette_;
+    SharedPtr<const PlantGraftPalette> grafts_;
     SharedPtr<const PlantGrowthLayer> layer_;
     SharedPtr<const PlantBodyLayer> bodyLayer_;
     SharedPtr<const PlantDistributionLayer> distributionLayer_;

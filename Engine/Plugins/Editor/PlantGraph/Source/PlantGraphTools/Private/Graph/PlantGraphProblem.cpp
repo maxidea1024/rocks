@@ -46,7 +46,7 @@ StringView PlantGraphProblemMessage(PlantGraphProblemKind kind) noexcept {
     case PlantGraphProblemKind::FewerSeeds:
         return "Some seeds did not fit with this spacing";
     case PlantGraphProblemKind::EmptyPalette:
-        return "The palette has no mesh to place";
+        return "The palette has nothing to place";
     }
 
     return StringView();

@@ -182,7 +182,17 @@ Result<void> PlantPlanBuilder::Open(uint32 index) noexcept {
     nodes_[index].visit = Visit::Open;
     nodes_[index].firstInput = static_cast<uint32>(inputs_.Size());
     nodes_[index].nextInput = nodes_[index].firstInput;
+    // 읽을 수 없는 설정은 Finish가 알린다.
+    auto open = settings_.nodes.Catalog().OpenInputs(settings_.allocator, *nodes_[index].node);
+    if (!open) {
+        return Result<void>::Failure(open.Error());
+    }
+
     for (uint32 pin = 0; pin < type.inputs.Size(); ++pin) {
+        if ((open.Value() >> pin & 1) == 0) {
+            continue;
+        }
+
         const Name key = settings_.nodes.Catalog().InputKey(nodes_[index].node->type, pin);
         if (auto followed = Follow(index, key, type.inputs[pin].isOptional); !followed) {
             return followed;

@@ -619,6 +619,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::distribution",
+      "id": "166842494a364b8bb02a06b75ed44d08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::isLightEstimated",
+      "id": "7767295de2284a7785486483b02318bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftDistributorSettings::radiusMatch",
+      "id": "5bb26d7bd6314c8d8c2bfe777f84d7e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftEntry::conditions",
+      "id": "3544c25a67a04946ad6a745fa1137a7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftEntry::isMask",
+      "id": "c8e1c278a0ad467987ae030794a2cb7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::plant::PlantGraftPaletteSettings::entries",
+      "id": "72109a562185488ab4f8d3fc2b160f33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::plant::PlantGravitySettings::angleCorrection",
       "id": "7842f2471a814c5a8bac36c857623379",
       "aliases": [],
@@ -2364,6 +2406,27 @@
       "kind": "type",
       "name": "rocks::plant::PlantGradientBlend",
       "id": "40ab1ac82fa5481eac053df85cbec111",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftDistributorSettings",
+      "id": "5d83c52a410142c597697ba89c0ed585",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftEntry",
+      "id": "1e9d96a8802b4bdebfbb0316e19bd171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::plant::PlantGraftPaletteSettings",
+      "id": "437b275fd52b4639a4ace4366731f137",
       "aliases": [],
       "retired": false
     },

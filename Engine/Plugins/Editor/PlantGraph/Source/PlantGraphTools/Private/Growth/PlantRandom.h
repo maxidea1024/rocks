@@ -14,6 +14,9 @@ enum class PlantRandomUse : uint32 {
     SideKey = 3,
     SplitKey = 4,
     LostKey = 5,
+    // 마디에 새로 넣은 점과 접붙인 나무다.
+    PointKey = 6,
+    GraftKey = 7,
     // 해를 넣는 자리다. SideChoice는 다시 해 보기를 켰을 때만 넣는다.
     TipChoice = 16,
     SideChoice = 17,

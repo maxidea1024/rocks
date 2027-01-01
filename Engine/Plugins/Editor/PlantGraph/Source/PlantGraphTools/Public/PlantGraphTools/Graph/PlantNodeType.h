@@ -53,6 +53,10 @@ struct PlantNodeType {
     StringView keywords;
     StringView tooltip;
     Span<const PlantNodePin> inputs;
+    // 설정에 따라 열리는 핀이 달라지는 노드만 둔다. 열린 inputs를 비트로 낸다(0번 핀이 가장 낮은
+    // 비트). null이면 모두 열려 있다. record는 설정 Record이고 비었으면 기본값이다. 닫힌 핀은
+    // 편집기에 없고, 남은 연결은 계획이 보지 않는다. 오류: 읽을 수 없는 Record, 할당 실패.
+    Result<uint32> (*openInputs)(Allocator& allocator, Span<const uint8> record) noexcept = nullptr;
     // 출력은 하나이고 이름은 PlantNodeOutputPin이다.
     PlantPinType output = PlantPinType::Skeleton;
     // 계산의 판이다. 같은 설정과 입력이 다른 결과를 내게 고치면 올린다.

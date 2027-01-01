@@ -34,10 +34,12 @@ enum class PlantPinType : uint8 {
     ParametricDistribution,
     HormoneDistribution,
     DistributionOrientation,
-    DistributionConditions
+    DistributionConditions,
+    // 붙일 작은 나무의 목록이다(PlantGraftPalette — 17.17절).
+    GraftPalette
 };
 
-inline constexpr uint32 PlantPinTypeCount = 21;
+inline constexpr uint32 PlantPinTypeCount = 22;
 
 // Grower에 거는 설정 묶음인지다.
 constexpr bool IsPlantGrowthSettingsPin(PlantPinType type) noexcept {
@@ -51,7 +53,8 @@ constexpr bool IsPlantBodySettingsPin(PlantPinType type) noexcept {
 
 // 가지에 놓는 노드에 거는 설정 묶음인지다.
 constexpr bool IsPlantDistributionPin(PlantPinType type) noexcept {
-    return type >= PlantPinType::ParametricDistribution;
+    return type >= PlantPinType::ParametricDistribution &&
+           type <= PlantPinType::DistributionConditions;
 }
 
 // 식물이 아니라 설정이나 목록을 나르는지다. 그런 값은 보일 것이 없다.

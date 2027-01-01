@@ -1,4 +1,5 @@
 #include "PlantFoliageNodes.h"
+#include "PlantGraftNodes.h"
 #include "PlantGrowthNodes.h"
 #include "PlantInteractionNode.h"
 #include "PlantLayerWork.h"
@@ -23,6 +24,8 @@
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliageDistributorSettings.generated.h>
 #include <PlantGraph/Nodes/PlantFoliagePaletteSettings.generated.h>
+#include <PlantGraph/Nodes/PlantGraftDistributorSettings.generated.h>
+#include <PlantGraph/Nodes/PlantGraftPaletteSettings.generated.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.generated.h>
 #include <PlantGraph/Nodes/PlantGrowerNodeSettings.generated.h>
 #include <PlantGraph/Nodes/PlantInteractionSettings.generated.h>
@@ -101,6 +104,7 @@ constexpr StringView GrowthSettingsCategory = "Growth Settings";
 constexpr StringView MeshCategory = "Mesh";
 constexpr StringView MeshSettingsCategory = "Mesh Settings";
 constexpr StringView FoliageCategory = "Foliage";
+constexpr StringView GraftCategory = "Graft";
 constexpr StringView DistributionCategory = "Distribution Settings";
 
 // 설정 묶음이 놓이는 범주다.
@@ -156,6 +160,40 @@ constexpr PlantNodePin FoliageDistributorInputs[] = {
 static_assert(FoliageDistributorInputs[FoliageDistributorMeshPin].type == PlantPinType::Mesh &&
               FoliageDistributorInputs[FoliageDistributorPalettePin].type ==
                   PlantPinType::FoliagePalette);
+
+// 항목의 수만큼 열린다(OpenGraftPins). PlantGraphCatalog::MaxInputs가 이 수를 담는다.
+constexpr PlantNodePin GraftPaletteInputs[] = {
+    {.key = "Graft1", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft2", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft3", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft4", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft5", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft6", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft7", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft8", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft9", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft10", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft11", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft12", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft13", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft14", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft15", .type = PlantPinType::Skeleton, .isOptional = true},
+    {.key = "Graft16", .type = PlantPinType::Skeleton, .isOptional = true},
+};
+static_assert(Span<const PlantNodePin>(GraftPaletteInputs).Size() ==
+              PlantGraftPaletteSettings::MaxEntries);
+
+constexpr PlantNodePin GraftDistributorInputs[] = {
+    {"Skeleton", PlantPinType::Skeleton},
+    {"GraftPalette", PlantPinType::GraftPalette},
+    LayerPin("ParametricDistribution", PlantPinType::ParametricDistribution),
+    LayerPin("HormoneDistribution", PlantPinType::HormoneDistribution),
+    LayerPin("DistributionOrientation", PlantPinType::DistributionOrientation),
+    LayerPin("DistributionConditions", PlantPinType::DistributionConditions),
+};
+static_assert(GraftDistributorInputs[GraftDistributorSkeletonPin].type == PlantPinType::Skeleton &&
+              GraftDistributorInputs[GraftDistributorPalettePin].type ==
+                  PlantPinType::GraftPalette);
 
 // 다른 노드에 거는 설정 노드의 행이다.
 template <class Settings, PlantPinType Pin>
@@ -308,6 +346,25 @@ constexpr PlantNodeType PlantNodeRows[] = {
      .output = PlantPinType::Mesh,
      .settings = &PlantSettingsSchema<PlantFoliageDistributorSettings>,
      .makeWork = &MakePlantWork<PlantFoliageDistributorSettings, &RunFoliageDistributor>},
+    {.type = "Plant.GraftPalette",
+     .displayName = "Graft Palette",
+     .category = GraftCategory,
+     .keywords = "branch twig small plant list",
+     .tooltip = "Lists the small plants that a Graft Distributor joins to branches.",
+     .inputs = GraftPaletteInputs,
+     .openInputs = &OpenGraftPins,
+     .output = PlantPinType::GraftPalette,
+     .settings = &PlantSettingsSchema<PlantGraftPaletteSettings>,
+     .makeWork = &MakePlantWork<PlantGraftPaletteSettings, &RunGraftPalette>},
+    {.type = "Plant.GraftDistributor",
+     .displayName = "Graft Distributor",
+     .category = GraftCategory,
+     .keywords = "branch twig join attach place scatter",
+     .tooltip = "Joins the small plants of a palette to the branches of a plant.",
+     .inputs = GraftDistributorInputs,
+     .output = PlantPinType::Skeleton,
+     .settings = &PlantSettingsSchema<PlantGraftDistributorSettings>,
+     .makeWork = &MakePlantWork<PlantGraftDistributorSettings, &RunGraftDistributor>},
     LayerRow<PlantParametricSettings, PlantPinType::ParametricDistribution>(
         "Plant.ParametricDistribution", "Parametric Distribution", "spacing density angle scale",
         "Places that a distributor in Parametric mode uses."),
