@@ -305,6 +305,8 @@ public abstract class TestsModule : ModuleRules
         ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Progress", "TextLayoutBackend"],
         // The game font service tests read the ui.font settings from a Config test fixture context (Docs/Design/Font section 15.6).
         ["GameFonts"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Font", "TextLayoutBackend"],
+        // The console tests build their settings from a Config test fixture context.
+        ["GameConsole"] = ["ConfigTestFixtures"],
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],
