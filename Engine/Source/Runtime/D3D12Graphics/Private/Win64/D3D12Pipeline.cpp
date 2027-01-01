@@ -642,14 +642,18 @@ const TextureRecord* D3D12Device::SamplerTexture(uint32 stage, uint32 pair) cons
 // descriptor heap을 만들지 못했거나, 묶지 않은 텍스처를 대신할 것이 없으면 거짓이다(그리기를
 // 무시한다).
 bool D3D12Device::ApplyRootBindings(const PipelineRecord& pipeline) noexcept {
-    const uint64 switches = onlineSwitches_;
-    if (!ApplyRootTables(pipeline)) {
-        return false;
-    }
+    // 거는 중에 heap을 갈아탔으면 앞 table은 옛 heap을 가리키므로 처음부터 다시 건다. 채우던 heap을
+    // 이어받으면 그 heap도 도중에 찰 수 있다. 그다음은 빈 heap이고 그리기 하나의 table이 모두
+    // 들어가므로 많아야 세 번이다.
+    uint64 switches = 0;
+    do {
+        switches = onlineSwitches_;
+        if (!ApplyRootTables(pipeline)) {
+            return false;
+        }
+    } while (onlineSwitches_ != switches);
 
-    // 거는 중에 heap을 갈아탔으면 앞 table은 옛 heap을 가리킨다. 그리기 하나의 table은 새 heap에
-    // 모두 들어가므로 한 번만 다시 건다.
-    return onlineSwitches_ == switches || ApplyRootTables(pipeline);
+    return true;
 }
 
 bool D3D12Device::ApplyRootTables(const PipelineRecord& pipeline) noexcept {
