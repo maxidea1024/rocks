@@ -45,10 +45,11 @@ public:
     void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
 
     static constexpr double MaxShownTiles = 1024.0;
+#endif
 
 private:
-    float shownTileSize_ = 0.0f;
-#endif
+    // 고르면 보일 타일의 크기다(cm). 편집기 데이터가 있을 때만 쓴다.
+    ROCKS_NATIVE() float shownTileSize_ = 0.0f;
 };
 
 } // namespace rocks
