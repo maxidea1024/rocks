@@ -192,9 +192,11 @@ JSON 한 줄이다. 이름과 단위는 10.3절의 통계에서 `net.`을 뺀 �
 
 ### 재는 서버
 
-`NetBench --serve`는 7.34절의 장면을 OS 소켓과 실제 시계로 돌린다. `NetLoad`가 서버와 장면만 도는 공개 진입점을 낸다: 망은 없어도 되고, port와 엔진 설정을 고치는 hook을 받는다. `ServerLoop`를 잇고 tick 통계를 내는 것은 `NetBench` 실행 파일이 한다(`DedicatedServer`는 서버 전용 모듈이라 `NetLoad`가 의존할 수 없다). 로그는 비동기로 한다.
+`NetBench --serve`는 7.34절의 장면을 OS 소켓과 실제 시계로 돌린다. `NetLoad`가 서버와 장면만 도는 공개 진입점(`ServeNetLoad`)을 낸다. 듣는 주소와, 엔진 설정을 고치는 hook과, 시작을 알리는 hook을 받는다. 포트는 다른 서버처럼 `net.server.port`다. `ServerLoop`를 잇고 tick 통계를 내는 것은 `NetBench` 실행 파일이 한다(`DedicatedServer`는 서버 전용 모듈이라 `NetLoad`가 의존할 수 없다). 로그는 비동기로 한다.
 
-- 장면은 steady, crowd, mixed만이다. burst와 busy는 봇이 장면에 맞춰 움직여야 한다.
+- 장면은 steady, crowd, mixed만이다. 나머지는 봇이 장면에 맞춰 움직여야 한다. 한 번에 하나만 띄운다.
+- `--connections`는 정원이다. 재기만의 인자(`--runs`, `--json`, `--warm`, `--ticks`)는 함께 줄 수 없다. 지표와 캡처는 실제 서버처럼 CVar의 기본값대로 돈다.
+- `--bind <IP>`가 없으면 127.0.0.1에서 듣는다. 재는 서버가 바깥에 열리지 않는다.
 - 접속자의 Pawn은 장면이 걷게 한다. 나간 접속자의 자리는 다시 쓴다.
 - 실제 플레이가 아니므로 결과는 "장면의 값"으로 적는다(11.7절).
 
@@ -210,23 +212,26 @@ JSON5다. 사람이 고친다.
 {
   server: { program: "NetBench", args: ["--serve", "--scene", "steady"], port: 7777, count: 1 },
   base: { connections: 100, actors: 100000, tickRate: 60, neighbors: 150, sendRate: 64000 },
-  axes: { connections: [1, 25, 50, 200, 500, 1000], tickRate: [20, 30] },   // 한 축씩 바꾼다
-  pass: { actors: "--actors {}", neighbors: "--neighbors {}", tickRate: "--tick-rate {}", sendRate: "--set=net.rate.max={}" },
+  axes: { connections: [1, 25, 50, 200, 500, 1000], tickRate: [20, 30] },   // 한 축씩, 가벼운 것부터
+  pass: { connections: "--connections {}", actors: "--actors {}", neighbors: "--neighbors {}", tickRate: "--tick-rate {}", sendRate: "--set=net.rate.max={}" },
   levels: "persistent", joinRate: 15, warmSeconds: 30, measureSeconds: 120, runs: 3,
   affinity: { server: "0-11", bots: "12-19" }, otherCpuCores: 0.5,
 }
 ```
 
-- `connections`, `joinRate`, `servers`는 도구가 아는 이름이다. 나머지는 `pass`가 서버에 넘기는 법을 적는다. 빈칸에서 인자로 나눈 뒤 `{}`를 값으로 바꾼다. **`base`든 `axes`든 `pass`에 없는 이름이 있으면 시작하지 않는다.** 넘기지 못한 값을 조건으로 적는 일이 없다.
-- 지표의 `server`에 든 실제 값(tick rate, 정원, 객체 수, worker 수)이 청한 것과 다르면 그 점은 실패다. `NetBench`도 `--set=<이름>=<값>`을 받게 한다.
-- 도구가 언제나 정하는 것: `net.session.max_players`, `net.session.max_pending`, `net.handshake.prefix_rate`·`prefix_burst`·`cookie_rate`·`cookie_threshold`, `net.metrics.interval_ms=1000`, `net.metrics.samples=1`. 결과의 조건에 싣는다.
-- `net.metrics.samples`가 켜져 있으면 파일의 줄에만 tick마다의 두 값을 그대로 싣는다. 로그와 statsd에는 가지 않는다. 자리는 켤 때 간격 × tick rate로 따로 잡고, 켜면 간격은 10초까지다. 여러 묶음의 분위 값은 원래 값을 모아 다시 구한다. 분위의 평균을 내지 않는다.
+- `program`이 이름뿐이면 `NetBot`과 함께 빌드한 프로그램을 찾는다(`FindCompanionProgram`). 구분자가 있으면 경로다.
+- `connections`, `joinRate`, `servers`는 도구가 아는 이름이다. 나머지는 `pass`가 서버에 넘기는 법을 적는다. 빈칸에서 인자로 나눈 뒤 `{}`를 값으로 바꾼다. **`base`든 `axes`든 `pass`에 없는 이름이 있으면 시작하지 않는다.** 넘기지 못한 값을 조건으로 적는 일이 없다. 아는 이름도 `pass`에 적으면 서버에도 넘긴다. `NetBench`는 `--connections`로 번호의 상한을 정하므로 넘겨야 한다.
+- 축의 값은 수이고 **가벼운 것부터** 적는다. 오름이나 내림 한쪽이어야 한다. 도구는 적은 차례로 돌며 한계에 닿으면 그 뒤를 재지 않는다. 연결은 늘수록 무겁지만 worker는 늘수록 가볍다. 기준값이 축에 없으면 제자리에 끼운다.
+- 모르는 칸, 틀린 형식, 범위 밖의 값은 줄과 칸을 적고 시작하지 않는다.
+- 지표의 `server`에 든 실제 값이 청한 것과 다르면 그 점은 실패다. 견주는 이름은 `tickRate`, `connections`(정원), `actors`(객체가 그보다 적으면 실패), `workers`(지표의 `server.workers`. 게임 스레드도 센다)다. `NetBench`도 `--set=<이름>=<값>`을 받게 한다.
+- 도구가 언제나 정하는 것: `net.server.port`, `net.metrics.file`, `net.levels.file`, `net.session.max_players`, `net.session.max_pending`, `net.handshake.prefix_rate`·`prefix_burst`·`cookie_rate`·`cookie_threshold`, `net.metrics.interval_ms=1000`, `net.metrics.samples=true`. 결과의 조건에 싣는다.
+- `net.metrics.samples`가 켜져 있으면 파일의 줄에만 tick마다의 두 값을 그대로 싣는다. 로그와 statsd에는 가지 않는다. 칸은 `samples`의 `tick_ms`와 `network_ms`이고 tick의 차례대로다. 분위 값을 구하려고 모은 것을 정렬하기 앞에 쓰므로 자리를 따로 잡지 않는다. 켜면 간격은 10초까지다. 서버가 시작할 때 한 번 읽는다(`ConsoleReadOnly`). 여러 묶음의 분위 값은 원래 값을 모아 다시 구한다. 분위의 평균을 내지 않는다.
 
 ### 측정점 하나
 
 1. 서버를 `count`개 띄운다. 서버 i는 `port + i`이고 지표와 명단 파일이 저마다 다르다. 자식이 끝났는지 계속 본다.
-2. 명단 파일이 `complete`이고, 상태 질의에 답하고, 답의 `instance`가 그 파일의 `run`과 같을 때까지 기다린다(60초). 그 port에 있던 다른 서버에 붙지 않는다.
-3. 봇도 **자식 프로세스**다(`NetBot`을 다시 띄운다). 서버마다 하나이고 `connections`개를 붙인다. 부모는 서버와 봇의 출력 pipe를 계속 읽는다. 읽지 않으면 자식이 쓰기에서 멈춘다. 모두 `Playing`이 될 때까지 기다린다(접속 수 ÷ `joinRate` + 60초).
+2. 명단 파일이 `complete`일 때까지 기다린다(60초). 서버는 듣기 시작한 뒤에 명단을 쓴다. 그 파일의 `run`을 봇에 `--instance`로 준다. 봇은 상태 질의의 답이 그 `instance`가 아니면 붙지 않고 실패한다. 그 port에 있던 다른 서버에 붙지 않는다.
+3. 봇도 **자식 프로세스**다(`NetBot`을 다시 띄운다). 서버마다 하나이고 `connections`개를 붙인다. 부모는 서버와 봇의 출력 pipe를 계속 읽는다. 읽지 않으면 자식이 쓰기에서 멈춘다. 서버의 출력은 원본 옆에 `.log`로 남긴다. 모두 `Playing`이 될 때까지 기다린다(접속 수 ÷ `joinRate` + 60초).
 4. 준비 시간이 지난 뒤 처음 온전한 묶음부터 `seconds`의 합이 측정 시간에 닿을 때까지의 묶음을 쓴다. 고르는 것은 `seq`이고 시계를 견주지 않는다. 긴 멈춤으로 길어진 묶음도 그 안에 든다. 번호가 빠졌으면 실패다.
 5. 봇의 입력을 닫아 내보내고, 봇이 끝나면 서버의 입력을 닫고, 스스로 끝나기를 30초 기다린다. 끝나지 않으면 강제로 끝내고 실패로 적는다.
 
@@ -243,18 +248,21 @@ JSON5다. 사람이 고친다.
 | 서버의 한계 | 과부하의 까닭(`Timeout`, `ReliableOverflow`, `JoinTimeout`, `StartTimeout`)으로 어느 쪽에서든 연결이 닫힘, 시한 안에 모두 `Playing`이 되지 못함, 또는 실행의 절반이 넘게 넘침 | 값과 까닭(사유, 넘친 수, 가장 긴 단계)을 싣고 **그 축의 더 큰 값은 재지 않는다** |
 
 - 실행 하나의 **넘침**은 `tick.overrun`이 tick의 0.1%를 넘거나 `tick.dropped`가 0보다 큰 것이다. `overrun`은 예산을 한 번만 넘겨도 센다. 120초면 7,200번 가운데 하나라, OS가 tick 하나를 밀어낸 것으로 축이 끊긴다. 넘친 수는 언제나 싣는다.
+- 실패, 닫힌 연결, 다 들어오지 못한 것은 그 실행에서 정해지므로 남은 실행을 돌지 않는다. 넘침은 실행을 다 돌고 정한다.
+- 오염된 실행만 한 번 더 잰다. 또 그러면 그 실행만 값이 없다. 값이 있는 실행이 하나도 없으면 그 점이 오염됨이다.
 - 봇의 종료 코드 1은 닫힌 연결이 있다는 뜻이라 그 까닭으로 가른다.
 - 한 실행에만 넘침이 있으면 값과 함께 "3 가운데 1"로 적고 이어 간다.
 - 다른 프로세스의 CPU는 `QueryCpuTimes`의 기계 값에서 서버와 봇과 도구의 것을 뺀다. 자식의 CPU는 `Process`에 읽는 함수를 더해 얻는다. 읽을 수 없는 기계면 `other_cpu: unknown`이고 근거로 쓰지 못한다고 표시한다. 시작 앞에 빈 기계의 값을 5초 재어 함께 싣는다. loopback의 커널 일이 여기에 얼마나 섞이는지는 g5에서 먼저 재고 한도를 고친다.
-- 축은 기준값까지 넣어 작은 것부터 돈다. 기준 점은 여러 축이 함께 쓴다.
+- 축은 기준값까지 넣어 적은 차례로 돈다. 기준 점은 여러 축이 함께 쓴다. 기준 점에서 한계에 닿았으면 어느 축에서든 그 뒤를 재지 않는다.
 - 잰 실행의 수와 쓴 실행의 수를 함께 싣는다.
 
 ### 결과
 
-`--out <폴더>`는 비어 있어야 한다. `points/<점>-<실행>-<시도>-<서버>.jsonl`(원본), 같은 이름의 봇 보고, `result.json`, `result.md`를 쓴다. 점이 끝날 때마다 새로 쓰므로 Ctrl-C 뒤에도 잰 것까지 남는다.
+`--out <폴더>`는 비어 있어야 한다. `points/<점>-<실행>-<시도>-<서버>.jsonl`(원본), 같은 이름의 봇 보고, `result.json`, `result.md`를 쓴다. 점이 끝날 때마다 새로 쓰므로 Ctrl-C 뒤에도 잰 것까지 남는다. 종료 코드는 0이면 모든 점이 값이나 한계로 끝났고, 1이면 실패나 오염된 점이 있거나 도중에 그만뒀고, 2면 인자나 파일이 틀렸다.
 
 - `result.json`: 형식 번호, `setup: local`, 조건(`--commit`, 서버가 답한 빌드 ID, 구성, CPU 이름과 core 수, OS, worker 수, core 나누기, 도구가 정한 CVar), 점의 목록. 빌드 ID가 도중에 바뀌면 끝낸다.
 - 점마다 번호, 바꾼 값, 판정, 실행마다의 값과 가운데·최소·최대, 봇의 보고, 원본 파일이 있다.
+- 값은 서버가 여럿이면 모두를 더한 것이다. tick의 분위 값은 모든 서버의 표본을 모아 구한다. 연결마다의 p95는 원래 값이 없으므로 묶음의 p95 가운데 가장 큰 것을 `worst_window`로 적는다. 평균은 회선 byte를 접속 수와 시간으로 나눈 것이다.
 - 표는 도구가 만든다. 비용 식의 계수와 `--plan`은 NW21이 이 파일로 만들고, `local`은 근거로 받지 않는다.
 
 **접속 폭주.** `joinRate`를 축으로 두고 `measure: "join"`을 준다. 구간은 첫 접속부터 마지막 `Playing`까지다. 묶음의 `join`과 tick p99, 걸린 시간을 싣는다. 연결 하나의 CPU와 byte는 구간의 것에서 모두 들어온 뒤 같은 길이의 것을 빼고 접속 수로 나눈 **계산한 값**이다.
