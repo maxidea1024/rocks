@@ -149,7 +149,7 @@ public sealed class NativeBuildEngine
         FileHashCache.BuildInputs.Share();
         Phase("input-snapshot");
         // 이름 목록은 컴파일을 시작하기 전의 것이어야 한다(Docs/Design/BuildReuse 10.4절).
-        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.OutputDirectory, request.RootDirectory);
+        IncludeCheck? includes = IncludeCheck.Start(request.IncludeCheck, plan, request.Toolchain, request.RootDirectory, request.OutputDirectory);
         Phase("include-inventory");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo) { Includes = includes };

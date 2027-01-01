@@ -221,7 +221,7 @@ internal static class IncludeCheckTests
         IReadOnlyList<DependencyEntry> dependencies = DependencyRecord.Read(action.DependencyRecord!)!;
         IncludeCheck Fresh()
         {
-            var check = new IncludeCheck(NativeIncludeCheck.On, plan, project.Request.Toolchain, project.Request.OutputDirectory);
+            var check = new IncludeCheck(NativeIncludeCheck.On, plan, project.Request.Toolchain, project.Request.RootDirectory, project.Request.OutputDirectory);
             check.Prepare();
             return check;
         }
@@ -260,7 +260,7 @@ internal static class IncludeCheckTests
 
         // 잠긴 헤더는 상태를 알 수 없게 할 뿐이고, 풀리면 다시 읽는다.
         bool locked = true;
-        var reading = new IncludeCheck(NativeIncludeCheck.On, plan, project.Request.Toolchain, project.Request.OutputDirectory,
+        var reading = new IncludeCheck(NativeIncludeCheck.On, plan, project.Request.Toolchain, project.Request.RootDirectory, project.Request.OutputDirectory,
             path => locked && path.EndsWith("value.h", StringComparison.Ordinal) ? throw new IOException("the file is locked") : File.ReadAllText(path));
         state = reading.Capture(action, dependencies);
         Check(state.Names == IncludeState.Unknown && state.Reason == "the file is locked", "a file that cannot be read makes the state unknown");
@@ -313,6 +313,9 @@ internal static class IncludeCheckTests
         await project.BuildAsync(NativeIncludeCheck.On);
         string source = project.At("src/names.cpp");
         string text = File.ReadAllText(source);
+        // Windows에서는 소스를 루트 기준 상대 경로로 넘긴다.
+        string passed = project.Request.Toolchain.Platform == NativePlatform.Windows
+            ? new WorkspacePaths(project.Request.RootDirectory, project.Request.OutputDirectory).Relative(source) : source;
 
         // 이 액션이 끝난 바로 뒤에 changed를 고친다.
         async Task<NativeBuildResult> ChangeDuring(string changed)
@@ -325,7 +328,7 @@ internal static class IncludeCheckTests
                 RunProcess = async (spec, stop) =>
                 {
                     ProcessResult process = await ProcessRunner.RunAsync(spec, stop);
-                    if (spec.Arguments.Contains(source))
+                    if (spec.Arguments.Contains(passed))
                     {
                         File.WriteAllText(changed, content + "// changed during the build\n");
                     }
@@ -589,7 +592,7 @@ internal static class IncludeCheckTests
     private static string[] Stale(NativeBuildRequest request, Func<NativeAction, string> name)
     {
         NativePlan plan = ActionGraph.Create(request);
-        var check = new IncludeCheck(NativeIncludeCheck.On, plan, request.Toolchain, request.OutputDirectory);
+        var check = new IncludeCheck(NativeIncludeCheck.On, plan, request.Toolchain, request.RootDirectory, request.OutputDirectory);
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan) { Includes = check };
         CompileFreshness freshness = CompileFreshness.Of(plan.Actions, Fingerprints.Toolchain(request.Toolchain), new IncrementalStore(request.OutputDirectory), inputs, 4,
             CancellationToken.None);
