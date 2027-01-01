@@ -281,7 +281,11 @@ Result<ObjectHandle> PlantPackageMeshes::ReadLeaf(const SoftObjectRef<StaticMesh
         return refuse(object.Error());
     }
 
-    auto path = packages_.Layout().ParsePath(packages_.Find(mesh.asset)->logicalPath.View());
+    // logicalPath는 아직 저장하지 않은 패키지에만 있다.
+    const EditorPackageInfo& info = *packages_.Find(mesh.asset);
+    auto path = info.unsaved
+                    ? packages_.Layout().ParsePath(info.logicalPath.View())
+                    : packages_.Layout().TryMakeLogicalPath(info.mount, info.fileName.View());
     if (!path) {
         return refuse(path.Error());
     }

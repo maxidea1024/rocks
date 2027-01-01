@@ -412,7 +412,7 @@ private:
         StringBuilder line(allocator_);
         String warning(allocator_);
         auto warned = line.TryAppendFormat("{} cannot keep a record of this export ({}), so the "
-                                           "next export cannot tell which materials were edited",
+                                           "next export cannot tell what was edited",
                                            item.graphPath, ErrorCodeName(step.Error()));
         if (warned) {
             warned = warning.TryAssign(line.View());

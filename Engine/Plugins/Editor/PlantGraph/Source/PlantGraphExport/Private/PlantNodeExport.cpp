@@ -182,7 +182,11 @@ Result<void> PlantNodeExport::FindTargets() noexcept {
     item_.mesh = targets_.mesh.existing;
     item_.issue = targets_.issue;
     if (targets_.issue != PlantExportIssue::None) {
-        return Stop("{}: {}", targets_.issuePath, PlantExportIssueMessage(targets_.issue));
+        return targets_.diagnostic.code != AssetDiagnosticCode::None
+                   ? Stop("{}: {} ({})", targets_.issuePath,
+                          PlantExportIssueMessage(targets_.issue),
+                          AssetDiagnosticName(targets_.diagnostic.code))
+                   : Stop("{}: {}", targets_.issuePath, PlantExportIssueMessage(targets_.issue));
     }
 
     if (targets_.isSkipped) {
@@ -568,7 +572,8 @@ Result<void> PlantNodeExport::Write() noexcept {
         replacesCollision_ = untouched.Value();
         if (!replacesCollision_) {
             if (auto warned =
-                    Warn("the collision of {} was edited, so it is kept", targets_.mesh.path);
+                    Warn("the collision of {} is not what this graph exported last, so it is kept",
+                         targets_.mesh.path);
                 !warned) {
                 return warned;
             }
