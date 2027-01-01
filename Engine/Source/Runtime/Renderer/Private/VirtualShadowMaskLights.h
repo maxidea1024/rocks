@@ -21,8 +21,9 @@ struct ViewLights;
 //                                                 directional);
 //
 // directional은 비운 뒤 채운다. 돌려주는 값은 마스크를 쓰는 지역 광원이 있는가다. 오류: 할당 실패.
-Result<bool> SelectVirtualShadowMaskLights(const ViewLights& lights, const RenderLightTable& table,
-                                           const ViewLightGrid& grid,
-                                           Array<VirtualShadowMaskLight>& directional) noexcept;
+ROCKS_RENDERER_API Result<bool>
+SelectVirtualShadowMaskLights(const ViewLights& lights, const RenderLightTable& table,
+                              const ViewLightGrid& grid,
+                              Array<VirtualShadowMaskLight>& directional) noexcept;
 
 } // namespace rocks::render
