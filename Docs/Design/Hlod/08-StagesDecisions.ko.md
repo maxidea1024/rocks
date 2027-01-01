@@ -72,7 +72,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | R6 | Strata | 7.9절의 화면. `--run=` 실행에서 종료 요청(Ctrl-C)을 받고 `ShellCommandletContext`로 내놓기(3.7.2절). 이것은 이 일에서 하고 리뷰를 부탁한다. **선행 조건:** 바뀐 것이 없는 레벨도 저장할 수 있게 하기. `ShellLevels::CanSave`가 지금 dirty를 보는데 UE(`FLevelEditorActionCallbacks::CanSaveWorld`)는 보지 않는다. 끊긴 참조를 푸는 길이고 조명 굽기에도 필요해 Strata가 먼저 고친다(2027-01-01). RocksStrata 24장의 STD67과 메뉴의 켜짐 조건도 함께 바뀐다 |
 | R7 | Rendering(텍스처 스트리밍) | 끝남(2027-01-01). `TextureStreamingBuildDataComponent`는 카탈로그에서 제외했다. Rocks의 텍스처 스트리밍은 레벨 빌드 데이터를 쓰지 않는다 |
 | R8 | 메시(`MeshTools`·`EditorProceduralMesh`), Ignis | `LayoutLightmapUvs`와 `StaticMeshDraft`·`WriteStaticMeshDraft`를 공개 헤더로. 레벨 굽기 잠금(`BakeSessionFolder`의 잠금 부분)을 다른 굽기가 쥘 수 있게 내놓기 |
-| R9 | Networking | HLOD 셀의 Level에 net key를 주지 않기(7.5절) |
+| R9 | Networking | HLOD 셀의 Level에 net key를 주지 않기(7.5절). 계약 확인을 받았다. 구현은 HL3에서 이 일이 하고 리뷰를 부탁한다 |
 | R10 | 에셋 시스템 | 소유 기록의 출력 상한(`MaxImportOutputs`)을 262,144로, 패키지의 import와 쿠킹 의존의 상한(`PackageMaxObjectImports`, 그래프의 `maxExternalReferences`, `CookedManifestMaxDependencies`)과 `LevelAsset::assetReferences`의 `MaxElements`를 131,072로 올리기. 기록을 쓰고 읽는 Record 한도도 함께 올린다: 출력 목록의 `RecordListLimits`(지금 65,536개, 4 MiB)와 부모 Record의 `ArchiveLimits`(값 4 MiB, 전체 16 MiB, 처리 수). 출력 하나가 약 200 byte라 52 MB쯤이다. 색인 캐시가 읽는 상한과 비용도 본다(3.6절). 에셋 여럿의 저장과 삭제를 묶어 색인을 한 번에 고치게 하기: 지금은 하나마다 색인 전체를 다시 정렬하고(`AssetIndex::PlanPublish`), 삭제는 모든 간선도 훑어(`AssetIndex::Referencers`) 에셋 수의 제곱으로 는다. 먼저 목표 크기에서 잰다 |
 | R11 | Components(맡기로 했다. 2027-01-01) | 쿠킹한 레벨의 셀 표(`LevelAsset::streamingCells`)를 평평한 배열로 펴서 쓰고 읽기(WorldStreaming 3.12절. bulk에 두면 저장기가 그 안의 bulk 번호와 Soft 의존을 보지 못한다). 지금은 패키지 그래프의 기본 한도라 HLOD 없이도 셀 약 10,500–15,000개에서 쿠킹이 실패한다(어림, 3.6절). HLOD와 상관없는 엔진의 문제라 먼저 고친다. HL2의 선행 조건이고 16 km 완료 조건(8.5절)이 이것에 기댄다. 먼저 셀 수를 늘린 시험으로 재현한다 |
 
@@ -107,7 +107,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | 항목 | 확인할 때 |
 |---|---|
 | 셀을 내릴 때 대신의 보이기가 소스의 렌더 제거보다 늦게 packet에 드는 일이 없는지 | HL3. 늦으면 한 프레임 먼저 보인다 |
-| 16 km 맵의 `LevelHlodData`가 그래프 한도(필드 누계 1,048,576, 64 MiB) 안인지 | HL1. 넘으면 표를 bulk로 옮긴다 |
+| 16 km 맵의 `LevelHlodData`가 그래프 한도(필드 누계 1,048,576, 64 MiB) 안인지 | HL1. 시험 `LevelHlodData_TargetMapRoundTrip`이 목표 크기의 자료를 쓰고 읽는다(빌드 전). 넘으면 표를 bulk로 옮긴다 |
 | 셀 표가 실제로 몇 셀에서 걸리는지 | R11의 재현 시험 |
 | 에셋 약 240,000개를 저장하고 지우는 시간 | HL4. R10의 묶음 전과 뒤를 잰다 |
 | xatlas의 결과가 컴파일러와 최적화 수준에 따라 달라지는지 | HL5. 다르면 key에 도구 체인을 넣는다 |
