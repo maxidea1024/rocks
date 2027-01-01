@@ -632,7 +632,7 @@ public abstract class TestsModule : ModuleRules
             "StaticLighting", "StaticLightingTypes", "Texture", "World", "WorldIntegration", "WorldStreaming"],
         // The preview feed tests (section 14.20, IG-V5) read the preview settings from a Config test fixture context.
         ["Ignis"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "D3D12Graphics", "Graphics", "GraphicsTypes",
-            "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
+            "IgnisRunner", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "Material", "MaterialRuntime", "Mesh", "MeshSource", "MeshTools", "PinnedWarp", "RenderData", "RendererShaders", "ShaderCompiler", "StaticLightingWorld", "Terrain", "Texture", "World",
             "WorldIntegration", "WorldTestFixtures"],
         // The bounds tests of the virtual texture volume (Docs/Design/VirtualTexture section 9.1.1) place boxes and a terrain in the level scene of
         // the terrain editor tests and look at the rows with the notification test shaper.
