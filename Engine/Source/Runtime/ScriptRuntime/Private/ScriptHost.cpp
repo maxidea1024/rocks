@@ -77,6 +77,50 @@ enum class ScriptIgnoredReason : uint32 {
 // DiagLevelScriptDestroyRejected — ScriptRuntime은 World에 의존하지 않는다).
 constexpr StringView LevelScriptDestroyRejectedCode = "LevelScriptDestroyRejected";
 
+// 돌지 않은 RPC를 알리는 말이다(sparks::VmRpcDrop 순서).
+constexpr StringView RpcDropTexts[] = {
+    "was dropped: it does not run on this machine and Sparks cannot send it yet",
+    "was dropped: its object was destroyed or isolated before it ran",
+    "was dropped: a reload changed or removed it before it ran",
+    "was dropped: an object argument that cannot be null was destroyed before it ran",
+    "was dropped: its body is not in this build",
+    "was dropped: too many calls already wait for its object to start",
+    "was refused by its Validate function; this call still ran, but one from the network would be "
+    "dropped",
+};
+static_assert(sizeof(RpcDropTexts) / sizeof(RpcDropTexts[0]) ==
+                  static_cast<usize>(sparks::VmRpcDrop::Count),
+              "RpcDropTexts must cover every VmRpcDrop");
+
+RpcTarget EngineRpcTarget(sparks::BytecodeRpcTarget target) noexcept {
+    switch (target) {
+    case sparks::BytecodeRpcTarget::Server:
+        return RpcTarget::Server;
+    case sparks::BytecodeRpcTarget::AllClients:
+        return RpcTarget::AllClients;
+    case sparks::BytecodeRpcTarget::OwnerClient:
+    case sparks::BytecodeRpcTarget::Count:
+        break;
+    }
+
+    return RpcTarget::OwnerClient;
+}
+
+// 돌지 않은 RPC 하나를 알린다. 위치의 명령은 CALLRPC라 그 참조가 RPC 이름이다.
+void ReportRpcDrop(const sparks::VmIgnoredSite& site, uint32 drop) noexcept {
+    StringView module;
+    StringView function;
+    SiteNames(site.module, site.function, module, function);
+    const sparks::BytecodeModule& code = site.module->Module();
+    const uint32 word = code.words[code.functions[site.function].firstWord + site.address];
+    const StringView rpc = code.String(code.refs[sparks::DecodeBx(word)].name);
+    Log::Warning(LogSparks,
+                 "RPC {Rpc} {Reason} ({Module}:{Line}:{Column} in {Function}). Later calls here "
+                 "are counted, not logged",
+                 rpc, RpcDropTexts[drop], module, site.location.line, site.location.column,
+                 function);
+}
+
 // VM Ref 값의 slot 칸 위치다(상위 32비트 — SR-D2).
 constexpr uint32 SlotShift = 32;
 constexpr uint64 GenerationMask = NumericLimits<uint32>::Max();
@@ -3081,7 +3125,61 @@ void ScriptHost::NoteRefused(sparks::VmHostCall& call, StringView function, Obje
     call.Ignore(static_cast<uint32>(ScriptIgnoredReason::LevelScriptDestroy));
 }
 
+bool ScriptHost::RunsRpcHere(uint64 receiver, sparks::BytecodeRpcTarget target) noexcept {
+    static_cast<void>(receiver);
+    return registry_ == nullptr ||
+           registry_->RouteUnsentRpc(EngineRpcTarget(target)) == RpcRoute::Local;
+}
+
+bool ScriptHost::RpcWaits(uint64 receiver, uint64& root) noexcept {
+    root = receiver;
+    if (startWaitQuery_ == nullptr) {
+        return false;
+    }
+
+    ObjectHandle group;
+    const bool waits = startWaitQuery_(startWaitContext_, FromVm(receiver), group);
+    if (auto encoded = ToVm(group); encoded && encoded.Value() != 0) {
+        root = encoded.Value();
+    }
+
+    return waits;
+}
+
+void ScriptHost::BeginRpc(uint64 receiver, sparks::BytecodeRpcTarget target) noexcept {
+    if (registry_ == nullptr) {
+        return;
+    }
+
+    detail::RpcCall call;
+    call.registry = registry_;
+    call.object = FromVm(receiver);
+    call.target = EngineRpcTarget(target);
+    call.serverTick = registry_->RpcServerTick();
+    openRpc_ = InitializeAt<detail::RpcScope>(rpcScope_, call);
+}
+
+void ScriptHost::EndRpc() noexcept {
+    if (openRpc_ != nullptr) {
+        DestroyAt(openRpc_);
+        openRpc_ = nullptr;
+    }
+}
+
+bool ScriptHost::IsRpcFromNetwork() noexcept {
+    const detail::RpcCall* const call = detail::RpcScope::Current();
+    return call != nullptr && call->fromNetwork;
+}
+
 void ScriptHost::OnIgnored(const sparks::VmIgnoredSite& site) noexcept {
+    if ((site.reason & sparks::VmRpcDropReason) != 0) {
+        const uint32 drop = site.reason & ~sparks::VmRpcDropReason;
+        if (drop < static_cast<uint32>(sparks::VmRpcDrop::Count)) {
+            ReportRpcDrop(site, drop);
+            return;
+        }
+    }
+
     if (site.reason != static_cast<uint32>(ScriptIgnoredReason::LevelScriptDestroy)) {
         Log::Error(LogScriptHost, "Sparks recorded an ignored request with unknown reason {Reason}",
                    site.reason);
@@ -3120,6 +3218,14 @@ void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept
                    "Sparks code run by an editor button tried a change that undo cannot restore "
                    "({Error}, the fault below)",
                    ErrorCodeName(EditorScriptScope::Failure(*registry_)));
+    }
+
+    if (fault.limitedField != sparks::NoBytecodeIndex && fault.module != nullptr) {
+        const sparks::BytecodeModule& bytecode = fault.module->Module();
+        Log::Error(LogSparks,
+                   "'{Field}' holds at most {Limit} elements (its MaxCount), so the added element "
+                   "was refused (the fault below)",
+                   bytecode.String(bytecode.refs[fault.limitedField].name), fault.elementLimit);
     }
 
     if (instance == 0) {

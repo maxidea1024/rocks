@@ -73,4 +73,38 @@ Result<uint32> ReadGraphExternalCount(Allocator& allocator, Span<const uint8> by
     return Result<uint32>::Success(envelope.Value().externalCount);
 }
 
+Result<uint32> ReadGraphFormatVersion(Span<const uint8> bytes) noexcept {
+    constexpr usize HeadBytes = sizeof(Magic) + sizeof(uint32);
+    if (bytes.Size() < HeadBytes) {
+        return Result<uint32>::Failure(ErrorCode::CorruptData);
+    }
+
+    auto head = ArchiveReader::Create(bytes.Slice(0, HeadBytes), ArchiveLimits{});
+    if (!head) {
+        return Result<uint32>::Failure(head.Error());
+    }
+
+    auto magic = head.Value().ReadRaw(sizeof(Magic));
+    if (!magic) {
+        return Result<uint32>::Failure(magic.Error());
+    }
+
+    for (usize index = 0; index < sizeof(Magic); ++index) {
+        if (magic.Value()[index] != Magic[index]) {
+            return Result<uint32>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    auto version = head.Value().ReadU32();
+    if (!version) {
+        return Result<uint32>::Failure(version.Error());
+    }
+
+    if (version.Value() != FormatVersion && version.Value() != PackedFormatVersion) {
+        return Result<uint32>::Failure(ErrorCode::Unsupported);
+    }
+
+    return version;
+}
+
 } // namespace rocks

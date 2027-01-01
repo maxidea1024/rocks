@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetSchemaDigest.h"
+#include "NetServerBots.h"
 #include "NetServerCalls.h"
 #include "NetServerCommands.h"
 #include "NetServerStart.h"
@@ -10,6 +11,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <NetDiagnostics/NetMetrics.h>
 #include <NetGame/NetHostTypes.h>
 #include <NetGame/NetPlayer.h>
 #include <NetReplication/NetServerRpcs.h>
@@ -136,7 +138,9 @@ private:
     void ReportUnconfirmed(const Entry& entry, NetCloseReason reason) const noexcept;
     NetFrameOutcome OnFrame(NetSessionPlayer& player, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
+    void OnFramesWritten() noexcept override;
     bool WantsWholePacket(NetSessionPlayer& player) noexcept override;
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
                               Span<const uint8> message) noexcept override;
@@ -161,6 +165,8 @@ private:
     bool TryStart(GameInstance& game, Entry& entry, NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
+    // 연결을 쓰는 작업마다의 자리를 잡는다. 실패하면 이번에는 상태를 보내지 않고 다음에 다시 한다.
+    void ReserveWriters() noexcept;
     // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,
     // 모두 MaxWrittenRosters개까지다.
     void WriteRoster(const Guid& key) noexcept;
@@ -174,6 +180,14 @@ private:
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;
+    // 운영 지표를 켠다. 켜지 못해도 서버는 돈다.
+    void StartMetrics(StringView serverName, uint32 tickRate) noexcept;
+    NetMetricsState MetricsState() noexcept;
+    // 이 서버가 스스로 돌리는 봇을 들이거나, 이미 있으면 새 월드로 데려온다.
+    void OpenBots() noexcept;
+    // 내보낸 레벨이 바뀌었으면 명단을 파일로 쓰게 하고(net.levels.file) 봇에게 준다. 월드를 열
+    // 때마다 레벨이 없어도 한 번 한다. 재는 구간 밖에서 부른다.
+    void PostLevels() noexcept;
     void UpdateTick() noexcept;
     void RecordTickStats() noexcept;
     // 끝점의 시계가 모은 단계의 시간을 통계에 넣고 비운다.
@@ -213,11 +227,25 @@ private:
     uint64 lastStepNs_ = 0;
     // 통계에 이미 더한 값이다.
     NetTickStats recordedTicks_;
+    // 전용 서버가 듣는 동안만 돈다. 세션의 끝점을 읽는다.
+    NetMetrics metrics_;
+    // 세션보다 먼저 없앤다.
+    NetServerBots bots_;
+    // 마지막으로 내놓은 명단의 차례와 때다. 월드가 바뀌어도 이어 센다.
+    uint32 levelsSequence_ = 0;
+    uint64 levelsPostedNs_ = 0;
+    // 마지막 송신을 나눠 맡은 스레드 수다. 게임 스레드도 든다.
+    uint32 workers_ = 1;
     // 듣기 시작할 때 정하고 접속하는 쪽에 알린 것이다.
     double tickMs_ = 0.0;
+    uint16 tickRate_ = 0;
     uint32 checksumInterval_ = 0;
     bool recordGuards_ = false;
     bool listening_ = false;
+    // 이번 송신의 작업이 상태를 쓸 자리가 있다.
+    bool canWriteState_ = false;
+    // 자리가 없다고 로그에 남겼다. 자리가 생기면 다시 끈다.
+    bool isShortageTold_ = false;
 };
 
 } // namespace rocks::net

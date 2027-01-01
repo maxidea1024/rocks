@@ -232,11 +232,17 @@ internal static class IncludeOwnershipTests
             Check(!textual.Succeeded && textual.ExecutedActions == 0 && textual.Failure!.Contains("Gamma/Tests/GammaPchTests.cpp: includes", StringComparison.Ordinal),
                 "the same include is a violation without the PCH: " + textual.Failure);
 
-            // 계획만 세우면 실패하지 않고 알린다.
+            // 계획만 세워도 같은 문구로 실패한다. compile DB는 남고, 고치면 통과하며 보고 파일이 사라진다.
             NativeBuildResult planned = await builder.BuildAsync(Request(Modules(betaGroup, gammaGroup, gammaSource: chained), "out-plan") with { PlanOnly = true });
-            Check(planned.Succeeded && planned.Notices.Any(line => line.StartsWith("Include ownership: Gamma/Private/GammaChain.cpp", StringComparison.Ordinal) ||
-                line.Contains("Gamma/Private/GammaChain.cpp: includes", StringComparison.Ordinal)),
-                "a plan-only run reports the violation as a notice: " + string.Join(" | ", planned.Notices));
+            string planReport = Path.Combine(fixture, "out-plan", IncludeOwnership.ReportFileName);
+            Check(!planned.Succeeded && planned.PlanOnly && planned.ExecutedActions == 0 &&
+                planned.Failure!.Contains("Include ownership check failed", StringComparison.Ordinal) &&
+                planned.Failure.Contains("Gamma/Private/GammaChain.cpp: includes", StringComparison.Ordinal) && File.Exists(planReport),
+                "a plan-only run fails with the violation: " + planned.Failure);
+            Check(File.Exists(planned.CompilationDatabasePath), "a failed plan still writes the compilation database");
+            NativeBuildResult replanned = await builder.BuildAsync(Request(Modules(betaGroup, gammaGroup), "out-plan") with { PlanOnly = true });
+            Check(replanned.Succeeded && replanned.PlanOnly && replanned.Failure is null && !File.Exists(planReport),
+                "a plan without violations succeeds and removes the old report: " + replanned.Failure);
             pass("include ownership: certain violations stop the build before compilation; the records find the rest");
         }
 

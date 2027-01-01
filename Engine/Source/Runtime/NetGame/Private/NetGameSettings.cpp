@@ -67,6 +67,17 @@ constinit CVar<bool> LogRpcVar =
               "in a second; the rest are only counted.");
 #endif
 
+#if ROCKS_WITH_NET_BOTS
+constinit CVar<int32> BotsCountVar =
+    cvar::Var("net.bots.count", 0)
+        .Help("Bots that a dedicated server runs in its own process. They join through a socket "
+              "like players and take their places, receive what a player would, and send no "
+              "input. Applies to servers started afterwards.")
+        .Range(0, static_cast<int32>(NetMaxServerBots))
+        .Clamp()
+        .ConsoleReadOnly();
+#endif
+
 constexpr NetReplicationSettings Defaults{};
 
 constinit CVar<int32> MaxObjectsVar =
@@ -263,6 +274,11 @@ constinit CVar<bool> FieldStatsVar =
     cvar::Var("net.stats.fields", false)
         .Help("Measure how many bits a server sends for every object and field. net.top shows "
               "them.");
+constinit CVar<bool> SendParallelVar =
+    cvar::Var("net.send.parallel", Defaults.sendParallel)
+        .Help("Let a server share the work of every connection with the worker threads of the "
+              "engine. What it sends is the same either way, so turn it off to find out whether a "
+              "problem comes from the threads.");
 
 } // namespace
 
@@ -282,7 +298,7 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     if (registered) {
         registered = context.Register(LodNearVar, LodMidVar, LodNearIntervalVar, LodMidIntervalVar,
                                       LodFarIntervalVar, PriorityCreateBoostVar,
-                                      PriorityRpcBoostVar, PriorityStarveVar);
+                                      PriorityRpcBoostVar, PriorityStarveVar, SendParallelVar);
     }
 
     if (!registered) {
@@ -295,6 +311,12 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     }
 #endif
 
+#if ROCKS_WITH_NET_BOTS
+    if (auto bots = context.Register(BotsCountVar); !bots) {
+        return bots;
+    }
+#endif
+
     return net_game_detail::RegisterCommands(context);
 }
 
@@ -304,6 +326,14 @@ uint16 NetServerPortSetting() noexcept {
 
 bool NetAllowUnverifiedPlayersSetting() noexcept {
     return AllowUnverifiedPlayersVar.Get();
+}
+
+uint32 NetServerBotsSetting() noexcept {
+#if ROCKS_WITH_NET_BOTS
+    return static_cast<uint32>(BotsCountVar.Get());
+#else
+    return 0;
+#endif
 }
 
 StringView NetServerNameSetting() noexcept {
@@ -354,6 +384,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.logRpc = LogRpcVar.Get();
 #endif
     settings.fieldStats = FieldStatsVar.Get();
+    settings.sendParallel = SendParallelVar.Get();
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());

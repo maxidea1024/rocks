@@ -28,8 +28,9 @@ enum class MaterialAssetReferenceRole : uint8 {
     SparseVolumeTexture = 8,
     // toon profile(ToonProfile — Hard, 렌더러 profile 테이블 행 — ToonShading 4.2절).
     ToonProfile = 9,
-    // 물리 재질(PhysicalMaterial — Build 의존. 번역은 내용을 읽지 않는다. 지형 물리 재질 출력을
-    // 읽는 쪽이 출력 번호와 짝지운다, Docs/Design/Terrain 14.6.3절).
+    // 물리 재질(PhysicalMaterial — Hard, referencedPhysicalMaterials, 21.5절). 번역은 내용을 읽지
+    // 않고 출력 번호와 재질을 짝지운 목록만 만든다(MaterialCustomOutputKind::assetField). 지형 물리
+    // 재질 출력은 충돌 쿠킹이 노드를 직접 읽어 짝지운다(Docs/Design/Terrain 14.6.3절).
     PhysicalMaterial = 10,
     // specular profile(SpecularProfile — Hard, 렌더러 profile 테이블 행 — LayeredSurface 12.3절).
     SpecularProfile = 11,
@@ -39,11 +40,14 @@ enum class MaterialAssetReferenceRole : uint8 {
     Opaque = 12,
     // 런타임 가상 텍스처(RuntimeVirtualTexture — Hard, referencedVirtualTextures,
     // Docs/Design/VirtualTexture 7.5절).
-    VirtualTexture = 13
+    VirtualTexture = 13,
+    // 글꼴(Font — Build 의존). 번역은 참조 선언의 pageField가 정한 페이지 텍스처를
+    // 읽는다(6.15절).
+    Font = 14
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::VirtualTexture;
+    MaterialAssetReferenceRole::Font;
 
 } // namespace rocks::material

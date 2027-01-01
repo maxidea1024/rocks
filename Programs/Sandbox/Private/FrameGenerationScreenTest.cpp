@@ -347,6 +347,10 @@ private:
 
 uint32 CheckFrameGenerationScreen() noexcept {
     using namespace FrameGenerationScreenTest_cpp;
+    if (!RunsOnMainScreenGraphics("frame generation")) {
+        return 2;
+    }
+
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {

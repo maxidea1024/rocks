@@ -694,6 +694,33 @@ inline constexpr uint32 LayeredGBufferResolveStaticShadow = 8;
 // 14.3절)를 더한 것이다.
 ROCKS_SHADER_TYPE_NAME(LayeredClosureLightingPixelType, "LayeredClosureLightingPixel");
 ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflectionPixel");
+
+// Deferred 조명 PS 타입이 구별하는 퍼뮤테이션 비트다(ShaderSystem 16.7절 SSD112). 나머지 비트는
+// 결과를 바꾸지 않으므로 그 비트를 켠 퍼뮤테이션은 컴파일하지 않는다. 퍼뮤테이션을 찾는 쪽은 id를
+// 이 값과 AND한다. 예: Toon 직접광 PS의 id 7(세 비트 모두 켬)은 4로 찾는다.
+// - DefaultLit 전용 PS와 Toon PS는 모델이 상수라 ClearCoat·Eye 해독 결과를 쓰지 않는다.
+// - 여러 겹 화소의 PS는 closure를 단어에서 읽고, closure 모델에 Eye가 없다.
+constexpr uint32 DeferredLightingPermutationMask(const shader::ShaderTypeName& type) noexcept {
+    if (type.hash == DeferredDefaultLitPixelType.hash) {
+        return 0;
+    }
+
+    if (type.hash == DeferredToonLightingPixelType.hash) {
+        return DeferredToonUnifiedDiffuse;
+    }
+
+    if (type.hash == ReflectionEnvironmentToonPixelType.hash) {
+        return ReflectionEnvironmentToonQuantization;
+    }
+
+    if (type.hash == LayeredClosureLightingPixelType.hash ||
+        type.hash == LayeredClosureReflectionPixelType.hash) {
+        return DeferredLightingClearCoatBottomNormal;
+    }
+
+    return DeferredLightingClearCoatBottomNormal | DeferredLightingIrisNormal;
+}
+
 // 겉층의 거친 굴절을 흐리는 PS다(LayeredSurface 11.2절, 원문
 // /Engine/Private/Layered/LayeredRoughRefraction.rsf — 렌더 경로 DeferredLayered만, 퍼뮤테이션
 // 없음). FullscreenTriangleVertex와 짝으로 가로·세로 두 번 그린다.
@@ -1130,6 +1157,11 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMateria
 // 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
 ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
 ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
+// 광선이 맞은 표면의 물리 재질을 그린다(Docs/Design/MaterialSystem 21.6절, 원문
+// /Engine/Private/BasePass/SurfaceMaterialTracePass.rsf — 머티리얼 타입, 메시 정점 입력만,
+// SurfaceMaterialTraceNeeded일 때만). 엔진 기본 머티리얼에는 없다.
+ROCKS_SHADER_TYPE_NAME(SurfaceMaterialTraceVertexType, "SurfaceMaterialTraceVertex");
+ROCKS_SHADER_TYPE_NAME(SurfaceMaterialTracePixelType, "SurfaceMaterialTracePixel");
 // 머티리얼을 render target에 그린다(Docs/Design/RenderTargetTexture 7장, 원문
 // /Engine/Private/BasePass/RenderTargetQuadPass.rsf — 머티리얼 타입, RenderTargetQuad 정점 입력만,
 // Surface 영역만).
@@ -1312,9 +1344,9 @@ inline constexpr uint32 InstanceListGroupSize = 128;
 inline constexpr uint32 IndirectArgsGroupSize = 64;
 // 판정 후보의 늘 보임 비트(WPO 인스턴스 — 27.3절)다. 하위 비트는 GPU Scene 행이다.
 inline constexpr uint32 InstanceCullAlwaysVisibleBit = 0x80000000u;
-// 간접 인자 template(indexCount, firstIndex, 묶음 시작, 묶음 수)과
+// 간접 인자 template(indexCount, firstIndex, 묶음 시작, 묶음의 항목 수, 항목마다 인스턴스 수)과
 // 인자(DrawIndexedIndirectArguments)의 uint 수다.
-inline constexpr uint32 IndirectArgsTemplateUints = 4;
+inline constexpr uint32 IndirectArgsTemplateUints = 5;
 inline constexpr uint32 IndirectArgsUints = 5;
 
 // HZB 텍스처 형식 퍼뮤테이션 값이다(HZB_FORMAT — 결정 RA6).
@@ -1551,6 +1583,10 @@ HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexce
 // TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
 ROCKS_RENDERERSHADERS_API bool
 TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// SurfaceMaterialTrace*: Surface 영역이고 RenderTracePhysicalMaterial 출력이 있다(MaterialSystem
+// 21.6절).
+ROCKS_RENDERERSHADERS_API bool
+SurfaceMaterialTraceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // RuntimeVirtualTexture*: Surface 영역이고 RuntimeVirtualTextureOutput 노드에 연결한 출력이 있거나
 // 엔진 기본 머티리얼이다(Docs/Design/VirtualTexture 6.3절). PS는 출력마다 더 거른다
 // (RendererShaders/VirtualTextureShaderTypes.h RuntimeVirtualTexturePassOutputs).

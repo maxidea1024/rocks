@@ -580,6 +580,10 @@ private:
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
     // 갖는다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept;
+    // 핀을 만드는 배열 원소의 self-check다(MaterialEditor 7.7절): Details에서 지형 grass 출력의
+    // 원소를 더하면 원소마다 다른 핀이 생기고 undo 하나씩 되돌아간다. 그래프는 처음과 같아진다.
+    // 실패는 Error 로그와 거짓이다.
+    bool SelfCheckPinElements(const PanelSelfCheckContext& context) noexcept;
     // Usage self-check다(MaterialEditor 7.6절): 사용 대상 하나를 켜면 undo 하나로 되돌아가고,
     // UserInterface 머티리얼은 Static Mesh만 보인다. 머티리얼은 처음과 같아진다. 프레임을 그릴 수
     // 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.

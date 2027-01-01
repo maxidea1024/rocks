@@ -19,6 +19,7 @@
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/StaticLayerWeightParameters.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
 #include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
@@ -39,14 +40,15 @@ enum class ReferenceTable : uint8 {
     SparseVolumeTextures,
     VirtualTextures,
     ToonProfiles,
-    SpecularProfiles
+    SpecularProfiles,
+    PhysicalMaterials
 };
 
 constexpr ReferenceTable AllTables[] = {
     ReferenceTable::Textures,           ReferenceTable::Collections,
     ReferenceTable::SubsurfaceProfiles, ReferenceTable::SparseVolumeTextures,
     ReferenceTable::VirtualTextures,    ReferenceTable::ToonProfiles,
-    ReferenceTable::SpecularProfiles};
+    ReferenceTable::SpecularProfiles,   ReferenceTable::PhysicalMaterials};
 
 // role이 table에 드는가.
 bool InTable(MaterialAssetReferenceRole role, ReferenceTable table) noexcept {
@@ -66,6 +68,8 @@ bool InTable(MaterialAssetReferenceRole role, ReferenceTable table) noexcept {
         return role == MaterialAssetReferenceRole::ToonProfile;
     case ReferenceTable::SpecularProfiles:
         return role == MaterialAssetReferenceRole::SpecularProfile;
+    case ReferenceTable::PhysicalMaterials:
+        return role == MaterialAssetReferenceRole::PhysicalMaterial;
     }
 
     return false;
@@ -159,16 +163,17 @@ Result<void> ExchangeField(const MaterialCookGatherContext& context, ObjectHandl
     return Result<void>::Success();
 }
 
-// 일곱 테이블을 필드와 맞바꾼다(ExchangeField). 하나라도 실패하면 이미 바꾼 테이블도 되돌린다: 반만
+// 여덟 테이블을 필드와 맞바꾼다(ExchangeField). 하나라도 실패하면 이미 바꾼 테이블도 되돌린다: 반만
 // 바뀐 테이블이 에셋에 남으면 그다음 저장이 그것을 디스크에 쓴다.
 template <typename TextureField, typename CollectionField, typename SubsurfaceField,
-          typename VolumeField, typename VirtualField, typename ToonField, typename SpecularField>
+          typename VolumeField, typename VirtualField, typename ToonField, typename SpecularField,
+          typename PhysicalField>
 Result<void> ExchangeFields(const MaterialCookGatherContext& context, ObjectHandle owner,
                             TextureField& textures, CollectionField& collections,
                             SubsurfaceField& subsurfaceProfiles, VolumeField& volumes,
                             VirtualField& virtualTextures, ToonField& toonProfiles,
-                            SpecularField& specularProfiles, MaterialReferenceTables& own,
-                            bool& changed) noexcept {
+                            SpecularField& specularProfiles, PhysicalField& physicalMaterials,
+                            MaterialReferenceTables& own, bool& changed) noexcept {
     const auto exchange = [&](ReferenceTable table) noexcept -> Result<void> {
         switch (table) {
         case ReferenceTable::Textures:
@@ -185,10 +190,12 @@ Result<void> ExchangeFields(const MaterialCookGatherContext& context, ObjectHand
         case ReferenceTable::ToonProfiles:
             return ExchangeField(context, owner, toonProfiles, own.toonProfiles, changed);
         case ReferenceTable::SpecularProfiles:
+            return ExchangeField(context, owner, specularProfiles, own.specularProfiles, changed);
+        case ReferenceTable::PhysicalMaterials:
             break;
         }
 
-        return ExchangeField(context, owner, specularProfiles, own.specularProfiles, changed);
+        return ExchangeField(context, owner, physicalMaterials, own.physicalMaterials, changed);
     };
 
     for (usize at = 0; at < sizeof(AllTables) / sizeof(AllTables[0]); ++at) {
@@ -235,6 +242,8 @@ Array<ObjectHandle>& TableOf(MaterialReferenceTables& tables, ReferenceTable tab
         return tables.toonProfiles;
     case ReferenceTable::SpecularProfiles:
         return tables.specularProfiles;
+    case ReferenceTable::PhysicalMaterials:
+        return tables.physicalMaterials;
     case ReferenceTable::VirtualTextures:
         return tables.virtualTextures;
     case ReferenceTable::SparseVolumeTextures:
@@ -274,21 +283,24 @@ Result<void> KeepExisting(const ObjectRefArray<T>& field, Array<ObjectHandle>& v
     return Result<void>::Success();
 }
 
-// 일곱 필드에 있던 참조를 own에 더한다.
+// 여덟 필드에 있던 참조를 own에 더한다.
 template <typename TextureField, typename CollectionField, typename SubsurfaceField,
-          typename VolumeField, typename VirtualField, typename ToonField, typename SpecularField>
+          typename VolumeField, typename VirtualField, typename ToonField, typename SpecularField,
+          typename PhysicalField>
 Result<void>
 KeepExistingFields(const TextureField& textures, const CollectionField& collections,
                    const SubsurfaceField& subsurfaceProfiles, const VolumeField& volumes,
                    const VirtualField& virtualTextures, const ToonField& toonProfiles,
-                   const SpecularField& specularProfiles, MaterialReferenceTables& own) noexcept {
+                   const SpecularField& specularProfiles, const PhysicalField& physicalMaterials,
+                   MaterialReferenceTables& own) noexcept {
     Result<void> kept = KeepExisting(textures, own.textures);
     kept = kept ? KeepExisting(collections, own.collections) : Move(kept);
     kept = kept ? KeepExisting(subsurfaceProfiles, own.subsurfaceProfiles) : Move(kept);
     kept = kept ? KeepExisting(volumes, own.sparseVolumeTextures) : Move(kept);
     kept = kept ? KeepExisting(virtualTextures, own.virtualTextures) : Move(kept);
     kept = kept ? KeepExisting(toonProfiles, own.toonProfiles) : Move(kept);
-    return kept ? KeepExisting(specularProfiles, own.specularProfiles) : Move(kept);
+    kept = kept ? KeepExisting(specularProfiles, own.specularProfiles) : Move(kept);
+    return kept ? KeepExisting(physicalMaterials, own.physicalMaterials) : Move(kept);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -580,7 +592,8 @@ Result<void> ExchangeMaterialReferences(const MaterialCookGatherContext& context
         return ExchangeFields(context, object, value.referencedTextures, value.parameterCollections,
                               value.subsurfaceProfiles, value.referencedSparseVolumeTextures,
                               value.referencedVirtualTextures, value.toonProfiles,
-                              value.specularProfiles, own, changed);
+                              value.specularProfiles, value.referencedPhysicalMaterials, own,
+                              changed);
     } else if (borrow.Error() != ErrorCode::TypeMismatch) {
         return Result<void>::Failure(borrow.Error());
     }
@@ -596,7 +609,7 @@ Result<void> ExchangeMaterialReferences(const MaterialCookGatherContext& context
     return ExchangeFields(context, object, value.layerTextures, value.layerCollections,
                           value.layerSubsurfaceProfiles, value.layerSparseVolumeTextures,
                           value.layerVirtualTextures, value.layerToonProfiles,
-                          value.layerSpecularProfiles, own, changed);
+                          value.layerSpecularProfiles, value.layerPhysicalMaterials, own, changed);
 }
 
 namespace {
@@ -620,7 +633,8 @@ Result<void> ApplyReferenceTables(const MaterialCookGatherContext& context, Obje
         kept = KeepExistingFields(value.referencedTextures, value.parameterCollections,
                                   value.subsurfaceProfiles, value.referencedSparseVolumeTextures,
                                   value.referencedVirtualTextures, value.toonProfiles,
-                                  value.specularProfiles, tables.own);
+                                  value.specularProfiles, value.referencedPhysicalMaterials,
+                                  tables.own);
     } else {
         auto instance = registry.Resolve<MaterialInstance>(context.access, object);
         auto pointer = instance ? instance.Value().Get()
@@ -630,10 +644,10 @@ Result<void> ApplyReferenceTables(const MaterialCookGatherContext& context, Obje
         }
 
         const MaterialInstance& value = *pointer.Value();
-        kept = KeepExistingFields(value.layerTextures, value.layerCollections,
-                                  value.layerSubsurfaceProfiles, value.layerSparseVolumeTextures,
-                                  value.layerVirtualTextures, value.layerToonProfiles,
-                                  value.layerSpecularProfiles, tables.own);
+        kept = KeepExistingFields(
+            value.layerTextures, value.layerCollections, value.layerSubsurfaceProfiles,
+            value.layerSparseVolumeTextures, value.layerVirtualTextures, value.layerToonProfiles,
+            value.layerSpecularProfiles, value.layerPhysicalMaterials, tables.own);
     }
 
     return kept ? ExchangeMaterialReferences(context, object, tables.own, changed) : Move(kept);

@@ -49,7 +49,15 @@ struct MeshPolyte {
         counts.nodes = nodeCount;
         counts.nodeBoneWords = nodeBoneWordCount;
         counts.bones = boneCount;
+        counts.subtrees = subtreeCount;
+        counts.attachments = attachmentCount;
+        counts.influenceRows = influenceRowCount;
         return counts;
+    }
+
+    // 부품을 여러 번 놓은 조립 메시인지다.
+    bool IsAssembly() const noexcept {
+        return attachmentCount != 0;
     }
 
     // 비운다(할당기는 그대로).
@@ -76,14 +84,20 @@ struct MeshPolyte {
     ROCKS_PROPERTY() uint32 nodeBoneWordCount = 0;
     // 영향이 가리키는 본의 수다(renderData LOD 0 boneMap의 크기). 정적 메시는 0이다.
     ROCKS_PROPERTY() uint32 boneCount = 0;
-    // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다. culling의 단계 수 상한이다.
+    // 조립 메시의 부품 수와 붙임 수, 붙임 표에서 본의 영향이 차지하는 float4
+    // 수다(Docs/Design/Polyte 11장). 조립 메시가 아니면 모두 0이다.
+    ROCKS_PROPERTY() uint32 subtreeCount = 0;
+    ROCKS_PROPERTY() uint32 attachmentCount = 0;
+    ROCKS_PROPERTY() uint32 influenceRowCount = 0;
+    // 뿌리에서 붙임을 지나 가장 깊은 잎 칸까지의 노드 수다. culling의 단계 수 상한이다.
     ROCKS_PROPERTY() uint32 hierarchyDepth = 0;
     ROCKS_PROPERTY() uint32 clusterCount = 0;
     // clusterCount 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다(Docs/Design/Polyte 10장).
     ROCKS_PROPERTY() uint32 voxelClusterCount = 0;
     ROCKS_PROPERTY() uint32 brickCount = 0;
     ROCKS_PROPERTY() uint32 voxelCount = 0;
-    // 가장 자세한 단계의 삼각형 수다(통계).
+    // 가장 자세한 단계의 삼각형 수다(통계). 붙임은 놓인 자리마다 세고, 32 bit를 넘으면 그
+    // 최댓값이다.
     ROCKS_PROPERTY() uint32 triangleCount = 0;
     // 대체 메시(renderData LOD 0)가 원본의 표면에서 벗어난 크기(cm)다. 줄이지 않은
     // 메시와 스킨 메시는 0이다. 광선은 대체 메시에 닿으므로, 그린 표면과의 차이를 이 값으로 안다.

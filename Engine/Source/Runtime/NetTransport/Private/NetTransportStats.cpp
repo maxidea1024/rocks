@@ -48,6 +48,13 @@ constinit NetStat StatHandshakeDroppedFull{
     "net.handshake.dropped.full", NetStatKind::Counter,
     NetStatScope::Host,           NetStatAlways,
     NetStatUnit::Count,           "Connections refused because the endpoint is full"};
+constinit NetStat StatHandshakeDroppedAddress{
+    "net.handshake.dropped.address",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Repeated Hello messages that came from another address"};
 constinit NetStat StatHandshakeDroppedBadKey{
     "net.handshake.dropped.bad_key",
     NetStatKind::Counter,
@@ -67,6 +74,18 @@ constinit NetStat StatSocketUnknownIndex{
     "net.socket.unknown_index", NetStatKind::Counter,
     NetStatScope::Lane,         NetStatAlways,
     NetStatUnit::Count,         "Transport datagrams for no known connection"};
+constinit NetStat StatSocketRecvQueueFull{
+    "net.socket.recv_queue_full", NetStatKind::Counter,
+    NetStatScope::Lane,           NetStatAlways,
+    NetStatUnit::Count,           "Times the receive lane stopped because its queue was full"};
+constinit NetStat StatSocketLaneBusy{
+    "net.socket.lane_busy_ns", NetStatKind::Counter,
+    NetStatScope::Lane,        NetStatAlways,
+    NetStatUnit::Nanoseconds,  "Time the receive thread spent reading and sending keep-alives"};
+constinit NetStat StatSocketLanePings{
+    "net.socket.lane_pings", NetStatKind::Counter,
+    NetStatScope::Lane,      NetStatAlways,
+    NetStatUnit::Count,      "Pings the receive lane sent while the game thread was stalled"};
 constinit NetStat StatSocketSendDropped{
     "net.socket.send_dropped", NetStatKind::Counter,
     NetStatScope::Lane,        NetStatAlways,
@@ -78,11 +97,12 @@ constinit NetStat StatCryptoOpenNs{"net.crypto.open_ns",     NetStatKind::Histog
                                    NetStatScope::Lane,       NetStatDetailed,
                                    NetStatUnit::Nanoseconds, "Time to open one packet (sampled)"};
 constinit NetStat StatCryptoOpenFailed{
-    "net.crypto.open_failed", NetStatKind::Counter, NetStatScope::Lane,
-    NetStatDetailed,          NetStatUnit::Count,   "Packets that failed authentication"};
+    "net.crypto.open_failed", NetStatKind::Counter,
+    NetStatScope::Lane,       NetStatAlways,
+    NetStatUnit::Count,       "Packets that failed authentication"};
 constinit NetStat StatCryptoReplayRejected{
     "net.crypto.replay_rejected", NetStatKind::Counter,
-    NetStatScope::Lane,           NetStatDetailed,
+    NetStatScope::Lane,           NetStatAlways,
     NetStatUnit::Count,           "Packets rejected as repeated or too old"};
 constinit NetStat StatPacketSent{"net.packet.sent", NetStatKind::Counter, NetStatScope::Connection,
                                  NetStatAlways,     NetStatUnit::Count,   "Packets sent"};
@@ -320,10 +340,14 @@ Result<void> TryRegisterNetTransportStats() noexcept {
                               &StatHandshakeDroppedFormat,
                               &StatHandshakeDroppedHalfOpenFull,
                               &StatHandshakeDroppedBadKey,
+                              &StatHandshakeDroppedAddress,
                               &StatHandshakeDroppedFull,
                               &StatHandshakeTimeMs,
                               &StatSocketUnknownType,
                               &StatSocketUnknownIndex,
+                              &StatSocketRecvQueueFull,
+                              &StatSocketLanePings,
+                              &StatSocketLaneBusy,
                               &StatSocketSendDropped,
                               &StatCryptoSealNs,
                               &StatCryptoOpenNs,

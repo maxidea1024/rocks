@@ -59,8 +59,8 @@ uint32 SignatureOfContextValues() noexcept {
 // 적중한다. 이 시험이 실패하면 MaterialTranslationRuleVersion을 올리고 두 값을 새로 적는다. 새 행을
 // 더하기만 했으면 전에 성공한 번역의 결과가 그대로이므로 서명만 새로 적는다.
 TEST(MaterialTranslationRuleVersion_FollowsTheContextValueTable) {
-    constexpr uint32 KnownVersion = 16;
-    constexpr uint32 KnownSignature = 0x90a56b2cu;
+    constexpr uint32 KnownVersion = 17;
+    constexpr uint32 KnownSignature = 0x950be4b4u;
     const uint32 signature = SignatureOfContextValues();
     if (signature != KnownSignature) {
         printf("  the context value table has signature 0x%08x\n", signature);

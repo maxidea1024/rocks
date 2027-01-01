@@ -741,11 +741,12 @@ Result<PrefabInstanceId> RemoveNestedLayer(const PrefabNestedEditTarget& target,
         }
     }
 
-    // 수집 → P'(항목 값 그대로의 instanceGuid·prefab·baseRevision·transform).
+    // 수집 → P'(항목 값 그대로의 instanceGuid·prefab·baseRevision). transform은 S Capture의 레벨
+    // 좌표다 — 추적 항목은 World 좌표라 옮긴 Level에서 다르다(Docs/Design/Prefab 16.45.13절).
     PrefabPlacement placement(allocator);
     placement.instanceGuid = record.instanceGuid;
     placement.baseRevision = record.resolvedRevision;
-    placement.transform = record.transform;
+    placement.transform = prepared.current.placement.transform;
     if (!placement.entityFrame.TryAppend(record.entityFrame.View())) {
         return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
     }

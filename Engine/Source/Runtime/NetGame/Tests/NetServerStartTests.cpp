@@ -374,6 +374,19 @@ TEST(NetServerStart_RemovesPlayersThatTakeTooLong) {
         CHECK(lobby.table.Host().PlayerCount() == 0);
     }
 
+    {
+        // 멈춘 시간은 들지 않는다.
+        Lobby stalled(1000);
+        REQUIRE(stalled.table.Start());
+        stalled.First().refusesFrames = true;
+        stalled.Enter();
+        stalled.Run(Second / 2);
+        stalled.table.network.Advance(uint64{30 * Second} * FrameNs);
+        stalled.Run(10);
+        CHECK(stalled.First().closed == 0);
+        CHECK(stalled.RunUntil([&]() noexcept { return stalled.First().closed == 1; }, Second / 2));
+    }
+
 #if !ROCKS_BUILD_RELEASE
     Lobby patient(0);
     REQUIRE(patient.table.Start());

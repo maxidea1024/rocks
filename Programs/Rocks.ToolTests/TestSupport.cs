@@ -115,6 +115,9 @@ internal sealed class TestSuite
     // 다른 시험과 겹치지 않게 병렬 묶음이 끝난 뒤 하나씩 돈다.
     public void Add(string name, Func<Task> action, bool exclusive = false) => tests.Add(name, new TestCase(action, exclusive));
 
+    // 등록한 시험 이름이다(이름 순서).
+    public IReadOnlyCollection<string> Names => tests.Keys;
+
     // 이름이 조건에 맞는 시험만 남긴다(--filter). 남은 시험이 없으면 RunAsync가 실패한다.
     public void Retain(Func<string, bool> keep)
     {
@@ -269,8 +272,12 @@ internal sealed class Options
     public List<string> ClangArguments { get; } = [];
 
     // --program <이름>=<경로>(여러 번): native 하니스가 쓸 다른 실행 파일이다(Modular 시험 동반 타깃 — Docs/Design/BuildTargets 3.8절
-    // BS8d6). 없는 이름은 시험 실행 파일 옆에서 찾는다.
+    // BS8d6). 없는 이름은 시험 실행 파일 옆에서 찾는다(--target-programs가 있으면 그 타깃이 만들지 않는 프로그램이다).
     public Dictionary<string, string> Programs { get; } = new(StringComparer.Ordinal);
+
+    // --target-programs: --program 목록이 시험 타깃이 만드는 실행 파일 전부다(test 명령이 준다 — BuildTargets 3.8절 BS8d7). 목록에 없는
+    // 프로그램의 시험은 등록하지 않는다. 목록에 있는데 파일이 없으면 시험이 실패한다. 손으로 돌릴 때는 주지 않는다.
+    public bool TargetPrograms { get; private set; }
 
     // --host-module <경로>: Modular 시험 실행 파일의 호스트 공유 라이브러리다(크래시 probe 함수가 그 안에 있다 — BS8d6). 없으면 Monolithic이다.
     public string? HostModule => Optional("host-module");
@@ -319,7 +326,7 @@ internal sealed class Options
     {
         Options result = new();
         HashSet<string> allowed = new(StringComparer.Ordinal) { "root", "json", "seed", "native-executable",
-            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "host-module", "engine", "work", "rules" };
+            "compiler", "metacompiler", "meta-frontend", "formatter", "dotnet", "compile-commands", "jobs", "filter", "only", "output", "host-module", "engine", "work", "rules" };
         for (int index = 0; index < arguments.Length; ++index)
         {
             string argument = arguments[index];
@@ -331,6 +338,17 @@ internal sealed class Options
                 }
 
                 result.Asan = true;
+                continue;
+            }
+
+            if (argument == "--target-programs")
+            {
+                if (result.TargetPrograms)
+                {
+                    throw new ArgumentException("Duplicate --target-programs");
+                }
+
+                result.TargetPrograms = true;
                 continue;
             }
 
@@ -389,6 +407,32 @@ internal static class SelfProcess
         }
 
         actual.AddRange(arguments);
-        return new(executable, actual, workingDirectory, StandardInput: input, Timeout: timeout ?? TimeSpan.FromSeconds(15));
+        return new(executable, actual, workingDirectory, StandardInput: input, Timeout: timeout ?? TimeSpan.FromSeconds(60));
     }
+
+    // 자식이 ReportReady를 부른 뒤부터 deadline을 재며 실행한다. 제한이 지난 뒤의 동작을 보는 시험이 쓴다: 바쁜 컴퓨터에서는 자식이 켜지는 데만 제한을
+    // 넘길 수 있다. 준비를 알리지 않는 자식은 ReadyLimit 뒤부터 잰다. onReady는 준비를 알린 때 부른다.
+    public static Task<ProcessResult> RunWithDeadlineAfterReadyAsync(IReadOnlyList<string> arguments, string workingDirectory,
+        TimeSpan deadline, string? input = null, Action? onReady = null)
+    {
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ProcessSpec command = Command(arguments, workingDirectory, deadline, input) with
+        {
+            OnErrorLine = line =>
+            {
+                if (line == ReadyLine)
+                {
+                    onReady?.Invoke();
+                    ready.TrySetResult();
+                }
+            }
+        };
+        return ProcessRunner.RunAsync(command, ready.Task.WaitAsync(ReadyLimit), CancellationToken.None);
+    }
+
+    // 시험의 자식이 준비를 마쳤다고 알린다(RunWithDeadlineAfterReadyAsync).
+    public static void ReportReady() => Console.Error.Write(ReadyLine + "\n");
+
+    private const string ReadyLine = "ready";
+    private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(60);
 }

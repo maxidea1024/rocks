@@ -11,12 +11,14 @@ WorldBodyCookKeyRows::WorldBodyCookKeyRows(Allocator& allocator) noexcept
     : allocator_(&allocator), cached_(allocator) {
 }
 
-void WorldBodyCookKeyRows::Bind(TypeRegistry* types) noexcept {
+void WorldBodyCookKeyRows::Bind(TypeRegistry* types,
+                                Span<const CookUnavailableType> unavailable) noexcept {
     if (types_ != types) {
         cached_.Clear();
     }
 
     types_ = types;
+    unavailable_ = unavailable;
 }
 
 Result<const WorldBodyCookKeyRows::Cached*> WorldBodyCookKeyRows::Find(TypeId type) const noexcept {
@@ -80,6 +82,10 @@ Result<void> WorldBodyCookKeyRows::Write(NuggetKeyWriter& writer,
 
         const Cached& row = *cached.Value();
         writer.WriteGuid(row.type);
+        if (FindCookUnavailableType(unavailable_, row.type) != nullptr) {
+            writer.WriteU32(2);
+        }
+
         if (row.error != ErrorCode::None) {
             writer.WriteU32(1);
             writer.WriteU32(static_cast<uint32>(row.error));

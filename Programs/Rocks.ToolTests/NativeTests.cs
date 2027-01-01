@@ -567,8 +567,12 @@ internal static class NativeTests
                     using TemporaryDirectory fixture = new();
                     string library = "Core/Source/ThirdParty/Fake";
                     string body = hides ? "int Fake(int unused) { return 0; }\n" : "int Fake(int used) { return used; }\n";
+                    // 사본은 지시문 줄 말고는 원본과 byte가 같아야 한다. UTF-8이 아닌 데이터의 길이를 컴파일할 때 확인한다.
+                    const string embed = "#ifdef __has_embed\n#if __has_embed(\"data.bin\")\nextern const unsigned char fakeData[];\n" +
+                        "const unsigned char fakeData[] = {\n#embed \"data.bin\"\n};\n_Static_assert(sizeof(fakeData) == 4, \"embedded bytes\");\n#endif\n#endif\n";
                     fixture.Write(library + "/fake-1.0/fake.c", "#pragma clang diagnostic ignored \"-Wunused-parameter\"\n" +
-                                                                "#pragma warning(disable : 4100)\n" + body);
+                                                                "#pragma warning(disable : 4100)\n" + embed + body);
+                    File.WriteAllBytes(fixture.FilePath(library + "/fake-1.0/data.bin"), [0xB0, 0xA1, 0xFF, 0x00]);
                     fixture.Write(library + "/ThirdParty.json", JsonSerializer.Serialize(new Dictionary<string, object>
                     {
                         ["schema"] = 1,
@@ -591,8 +595,8 @@ internal static class NativeTests
                     string source = Path.GetFullPath(fixture.FilePath(library + "/fake-1.0/fake.c"));
                     bool clangCl = Path.GetFileNameWithoutExtension(compiler).Equals("clang-cl", StringComparison.OrdinalIgnoreCase);
                     string[] arguments = clangCl
-                        ? [compiler, "/nologo", "/W4", "/WX", "/clang:-std=c17", "/c", "/TC", source, "/Fo" + fixture.FilePath("fake.obj")]
-                        : [compiler, "-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-c", "-x", "c", source, "-o", fixture.FilePath("fake.o")];
+                        ? [compiler, "/nologo", "/W4", "/WX", "/clang:-std=c2x", "/c", "/TC", source, "/Fo" + fixture.FilePath("fake.obj")]
+                        : [compiler, "-std=c2x", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-c", "-x", "c", source, "-o", fixture.FilePath("fake.o")];
                     fixture.Write("compile_commands.json", JsonSerializer.Serialize(new[] { new { directory = fixture.Root, file = source, arguments } }));
                     try
                     {

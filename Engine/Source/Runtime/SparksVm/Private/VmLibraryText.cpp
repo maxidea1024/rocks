@@ -6,8 +6,8 @@
 #include "VmArithmetic.h"
 #include "VmLibrary.h"
 
-// 문자열·Format·Parse·Log·Assert 언어 함수다(Docs/Design/SparksVm.ko.md 6a절, SL 부록 B). 문자열은
-// UTF-8 byte 열이고 위치·길이는 byte 단위다(`CharCount`만 code point).
+// 문자열·Format·Parse·Log·Assert·FromNetwork 언어 함수다(Docs/Design/SparksVm.ko.md 6a절, SL 부록
+// B). 문자열은 UTF-8 byte 열이고 위치·길이는 byte 단위다(`CharCount`만 code point).
 
 namespace rocks::sparks::detail {
 
@@ -394,6 +394,11 @@ VmFaultKind LanguageAssert(T& call) noexcept {
     return VmFaultKind::AssertFailed;
 }
 
+VmFaultKind LanguageFromNetwork(T& call) noexcept {
+    call.s[0] = VmLibrary::FromNetwork(call) ? 1 : 0;
+    return VmFaultKind::None;
+}
+
 constexpr VmLibraryEntry VmTextTable[] = {
     {"string.Length", "s>i64", StringLength},
     {"string.CharCount", "s>i64", StringCharCount},
@@ -415,6 +420,7 @@ constexpr VmLibraryEntry VmTextTable[] = {
     {"Log.Error", "s>void", LogError},
     {"Log.Debug", "s>void", LogDebug},
     {"Assert", "b,s>void", LanguageAssert},
+    {"FromNetwork", ">b", LanguageFromNetwork},
 };
 
 } // namespace

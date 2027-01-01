@@ -119,6 +119,9 @@ enum class LayeredSceneDecal : rocks::uint8 {
 
 enum class LayeredSceneLighting : rocks::uint8 {
     Dynamic,
+    // Dynamic에서 point 자리만 rect light다. 셰이딩 모델마다의 rect 반사가 두 저장에서 같은지만
+    // 본다(셰이더 시스템 16.7절 SSD113).
+    Rect,
     Baked
 };
 
@@ -184,7 +187,8 @@ bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept;
 bool LayeredSceneRoughDiffuse(LayeredSceneFrame frame) noexcept;
 // SpecularProfile 벽의 profile 곡선이다. 두 곡선 모두 각도와 무관한 색이다.
 rocks::render::RenderSpecularProfileSample LayeredSceneSpecularProfile() noexcept;
-// directional과 point다. Dynamic이면 그림자가 없고, Baked면 정적 그림자 채널을 받은 Stationary다.
+// directional과 point(Rect면 rect light)다. Baked가 아니면 그림자가 없고, Baked면 정적 그림자
+// 채널을 받은 Stationary다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index,
                                                  LayeredSceneLighting lighting) noexcept;
 // SlabAPoint 프레임의 point다. Baked면 태양과 같은 채널을 읽어 일부만 가려진다.
@@ -197,6 +201,10 @@ rocks::Mat4d LayeredScenePanelTransform() noexcept;
 rocks::Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept;
 
 using LayeredSceneCheck = void (*)(bool, const char*) noexcept;
+
+// Rect 실행이 정말 rect light로 비췄는가다: Unlit 말고는 모든 상자의 색이 Dynamic 실행과 다르다.
+void CheckRectLayeredScene(const LayeredSceneImages& point, const LayeredSceneImages& rect,
+                           LayeredSceneCheck check) noexcept;
 
 void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
                        LayeredSceneLighting lighting, LayeredSceneCheck check) noexcept;

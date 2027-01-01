@@ -16,6 +16,14 @@ public:
     void AddLate(uint64 nowNs, uint32 count) noexcept;
     void Reset() noexcept;
 
+    // 지금까지 센 것을 적어 둔다. 상대의 소식이 이어지는 동안 거듭 부른다.
+    void Mark(uint64 nowNs) noexcept;
+
+    // 마지막 Mark 뒤에 센 손실을 없던 것으로 한다. 상대가 멈춰 있어 소식이 없던 동안 시간으로
+    // 정한 손실은 회선의 것이 아니다(7.54절). 받은 것으로 센 것은 남는다.
+    // 없앤 수를 돌려준다.
+    uint32 ForgiveSinceMark() noexcept;
+
     // 0–100이다. 그 구간에 결말이 난 패킷이 없으면 0이다. bucketCount는 LongBuckets 이하다.
     double Percent(uint64 nowNs, uint32 bucketCount) const noexcept;
 
@@ -36,6 +44,7 @@ private:
     Bucket Sum(uint64 nowNs, uint32 bucketCount) const noexcept;
 
     Bucket buckets_[LongBuckets] = {};
+    Bucket marked_; // 적어 둔 때의 구간과 그때까지 그 구간에 센 것이다
 };
 
 } // namespace rocks::net

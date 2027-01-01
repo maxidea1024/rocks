@@ -27,6 +27,8 @@ internal static class ThirdPartyKindTests
 
     private const string SystemLibrary = "Engine/Source/ThirdParty/FakeSystemTool";
 
+    private const string PackageLibrary = "Engine/Source/ThirdParty/FakeTestTool";
+
     private const string DownloadLibrary = "Engine/Source/ThirdParty/FakeDownload";
 
     private static readonly string HashA = new('a', 64);
@@ -43,6 +45,7 @@ internal static class ThirdPartyKindTests
         suite.Add("Policy.ThirdPartyBinarySdkAndSystem", SdkAndSystemKinds);
         suite.Add("Policy.ThirdPartyBinaryBlake3", BinaryBlake3);
         suite.Add("Policy.ThirdPartyBinaryDownload", DownloadKind);
+        suite.Add("Policy.ThirdPartyBinaryPackage", PackageKind);
     }
 
     // download 출처(BuildTargets 3.5절 개정 45): commit 고정 URL·SHA-256·크기, 역할 header·link·redist, link의 runtimeLibrary, 저장소 기준
@@ -407,7 +410,13 @@ internal static class ThirdPartyKindTests
                          "{\"url\": \"https://example.invalid/a.tar.gz\", \"sha256\": \"" + HashA + "\", \"size\": 1}")),
                      ("sdk binary with committed files", manifest => manifest["licenses"] = new JsonArray()),
                      ("unsupported sdk", manifest => manifest["sdk"]!["name"] = "Other SDK"),
-                     ("unknown sdk field", manifest => manifest["sdk"]!["path"] = "Redist")
+                     ("unknown sdk field", manifest => manifest["sdk"]!["path"] = "Redist"),
+                     ("sdk package without a digest", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"https://example.invalid/a.nupkg\", \"size\": 1, \"root\": \"c\"}")),
+                     ("sdk package over http", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"http://example.invalid/a.nupkg\", \"sha256\": \"" + HashA + "\", \"size\": 1, \"root\": \"c\"}")),
+                     ("sdk package root outside the package", manifest => manifest["sdk"]!["package"] = JsonNode.Parse(
+                         "{\"url\": \"https://example.invalid/a.nupkg\", \"sha256\": \"" + HashA + "\", \"size\": 1, \"root\": \"../c\"}"))
                  })
         {
             ExpectManifestFailure(label, SdkLibrary, SdkManifest(), change);
@@ -425,6 +434,63 @@ internal static class ThirdPartyKindTests
         {
             ExpectManifestFailure(label, SystemLibrary, SystemManifest(), change);
         }
+    }
+
+    // package 출처(Docs/Design/PinnedWarp.ko.md 2절): 시험만 쓰는 파일과 라이선스 고지만 담고, 셰이더 도구 표와 재배포 목록에 들어가지 않는다.
+    private static void PackageKind()
+    {
+        using (TemporaryDirectory fixture = new())
+        {
+            WriteManifestNode(fixture, PackageLibrary, PackageManifest());
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            ThirdPartyManifest manifest = ThirdPartyManifest.Read(fixture.FilePath(PackageLibrary));
+            ThirdPartyHost host = manifest.Binary!.Host("windows-x64");
+            Verify.That(manifest.Binary.Origin == ThirdPartyBinaryOrigin.Package && !manifest.HasUpstream && !manifest.IsShaderTool &&
+                        manifest.Binary.Package is { Size: 9, FileName: "fake.1.0.nupkg" } package && package.Sha256 == HashA && host.Archive is null &&
+                        host.StoreKey == ThirdPartyHost.ListDigest(host.Files) &&
+                        host.Files[0] is { Path: "fake.dll", PackagePath: "build/x64/fake.dll", Role: ThirdPartyFileRole.Test, Size: 7 },
+                "package binary fields were not read");
+            Verify.That(!ShaderToolTableSource.Generate(fixture.Root, "windows-x64").Contains(manifest.Name, StringComparison.Ordinal),
+                "a test library must stay out of the shader tool table");
+
+            // record-blake3는 packagePath 다음 줄의 sha256도 파일 항목으로 보고, 패키지의 sha256은 건드리지 않는다.
+            string original = File.ReadAllText(fixture.FilePath(PackageLibrary + "/ThirdParty.json"));
+            string hashC = new('c', 64);
+            File.WriteAllText(fixture.FilePath(PackageLibrary + "/ThirdParty.json"),
+                ThirdPartyBlake3Record.Apply(original, new Dictionary<string, string> { [HashA] = hashC, [HashB] = hashC }));
+            NoFailures(PolicyChecks.ThirdParty(fixture.Root));
+            Verify.That(ThirdPartyManifest.Read(fixture.FilePath(PackageLibrary)).Binary!.Host("windows-x64").Files.All(file => file.Blake3 == hashC),
+                "blake3 of a package file was not recorded");
+        }
+
+        foreach ((string label, Action<JsonObject> change) in new (string, Action<JsonObject>)[]
+                 {
+                     ("package file with the redist role", manifest => HostFile(manifest)["role"] = "redist"),
+                     ("package file with the runtime role", manifest => HostFile(manifest)["role"] = "runtime"),
+                     ("package file without packagePath", manifest => HostFile(manifest).Remove("packagePath")),
+                     ("package file outside the package", manifest => HostFile(manifest)["packagePath"] = "../fake.dll"),
+                     ("package file without a digest", manifest => HostFile(manifest).Remove("sha256")),
+                     ("package without a digest", manifest => manifest["package"]!.AsObject().Remove("sha256")),
+                     ("package over http", manifest => manifest["package"]!["url"] = "http://example.invalid/fake.1.0.nupkg"),
+                     ("package with a root", manifest => manifest["package"]!["root"] = "c"),
+                     ("both package and sdk", manifest => manifest["sdk"] = JsonNode.Parse("{\"name\": \"Windows SDK\", \"version\": \"10.0\"}")),
+                     ("package binary with committed files", manifest => manifest["licenses"] = new JsonArray())
+                 })
+        {
+            ExpectManifestFailure(label, PackageLibrary, PackageManifest(), change);
+        }
+
+        // 시험용 파일은 다른 출처에 적지 못한다.
+        ExpectManifestFailure("test role in an sdk binary", SdkLibrary, SdkManifest(), manifest => HostFile(manifest)["role"] = "test");
+        ExpectBinaryFailure("test role in a built binary", fixture => WriteBinaryFixture(fixture, manifest => HostFile(manifest)["role"] = "test"));
+        using TemporaryDirectory download = new();
+        JsonObject downloaded = DownloadManifest();
+        WriteDownloadFixture(download, downloaded);
+        NoFailures(PolicyChecks.ThirdParty(download.Root));
+        HostFile(downloaded)["role"] = "test";
+        WriteDownloadFixture(download, downloaded);
+        Verify.That(PolicyChecks.ThirdParty(download.Root).Any(failure => failure.Message.Contains("only a package binary has test files", StringComparison.Ordinal)),
+            "test role in a download binary escaped audit");
     }
 
     // ---- fixture ----
@@ -552,6 +618,27 @@ internal static class ThirdPartyKindTests
             ["windows-x64"] = new
             {
                 files = new[] { new { path = "fake_47.dll", sdkPath = "Redist/D3D/x64/fake_47.dll", sha256 = HashA, size = 7, role = "runtime" } }
+            }
+        },
+        ["notes"] = new[] { "fixture" }
+    })!.AsObject();
+
+    private static JsonObject PackageManifest() => JsonSerializer.SerializeToNode(new Dictionary<string, object>
+    {
+        ["schema"] = 1,
+        ["kind"] = "binary",
+        ["name"] = "FakeTestTool",
+        ["version"] = "1.0",
+        ["package"] = new { url = "https://example.invalid/fake.1.0.nupkg", sha256 = HashA, size = 9 },
+        ["hosts"] = new Dictionary<string, object>
+        {
+            ["windows-x64"] = new
+            {
+                files = new[]
+                {
+                    new { path = "fake.dll", packagePath = "build/x64/fake.dll", sha256 = HashB, size = 7, role = "test" },
+                    new { path = "LICENSE.TXT", packagePath = "LICENSE.TXT", sha256 = HashA, size = 5, role = "notice" }
+                }
             }
         },
         ["notes"] = new[] { "fixture" }

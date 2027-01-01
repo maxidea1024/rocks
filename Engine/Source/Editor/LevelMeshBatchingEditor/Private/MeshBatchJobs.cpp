@@ -7,11 +7,11 @@
 #include "LevelMeshBatchingEditorLog.h"
 #include "MeshBatchProgress.h"
 #include "MeshBatchSummary.h"
-#include "OpenedPackages.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/OpenedPackages.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
@@ -24,6 +24,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/MeshBatchActions.h>
+#include <EditorBackend/WorldEditing/PlacedPrefab.h>
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelMeshBatching/LevelMeshBatch.h>
@@ -277,7 +278,7 @@ bool IsMeshBatchActor(World& world, ObjectHandle actor) noexcept {
     auto type = world.Objects().AcquireType(world.Access(), actor);
     auto origin = world.Objects().GetOrigin(world.Access(), actor);
     return type && origin && type.Value().IsNativeA(NativeTypeKey<LevelMeshBatchActor>()) &&
-           origin.Value() != ObjectOrigin::PrefabNode;
+           origin.Value() != ObjectOrigin::PrefabNode && !IsPlacedPrefabObject(world, actor);
 }
 
 Result<void> CollectMeshBatchActors(World& world, Array<ObjectHandle>& out) noexcept {

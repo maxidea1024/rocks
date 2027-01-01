@@ -90,6 +90,27 @@ void RichText::ClearSelection() noexcept {
     SetSelectionPoints(selectionCaret_, selectionCaret_);
 }
 
+Optional<StringView> RichText::ObjectAlternateAt(usize at) const noexcept {
+    // 객체는 자리 순서로 있다.
+    usize low = 0;
+    usize high = objects_.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (objects_[middle].byte < at) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    if (low == objects_.Size() || objects_[low].byte != at) {
+        return {};
+    }
+
+    const ObjectRecord& object = objects_[low];
+    return altText_.View().SliceBytes(object.altOffset, object.altLength);
+}
+
 Result<void> RichText::SelectedText(String& out) const noexcept {
     usize begin = 0;
     usize end = 0;

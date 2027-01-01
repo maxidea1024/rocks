@@ -44,6 +44,8 @@ struct PolyteSceneBench {
     // 정적 조명을 받는 머티리얼이다(나머지는 Unlit이다).
     static constexpr render::RenderMaterialId LitId{SlotHandle{10, 1}};
     static constexpr uint32 AtlasCount = 2;
+    // 메시 0과 같은 Polyte이고 섹션이 그림자를 드리우지 않는 메시의 번호다.
+    static constexpr uint32 UnshadowedMesh = 40;
     static constexpr uint32 FrameSlots = 2;
     // 메시의 한 섹션이 갖는 UV 밀도다.
     static constexpr float UvDensities[render::RenderMeshPolyteUvChannels] = {128.0f, 0.5f, 0.0f,
@@ -53,11 +55,13 @@ struct PolyteSceneBench {
 
     using Options = renderer_test::TestMaterialOptions;
 
-    PolyteSceneBench() noexcept
+    // growthRows는 GPU Scene의 처음 행 수이자 늘리는 단위다. 작게 주면 버퍼가 늘기를 기다리는
+    // 물체를 만들 수 있다.
+    explicit PolyteSceneBench(uint32 growthRows = render::GpuSceneGrowthRows) noexcept
         : encoded(allocator), source(allocator, encoded), mesh(50.0), meshes(allocator),
           materials(allocator), scene(allocator, Scene),
-          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots}), polyte(allocator),
-          atlases(allocator) {
+          gpu(allocator, render::GpuSceneDesc{GpuRows, FrameSlots, 0, growthRows}),
+          polyte(allocator), atlases(allocator) {
         BuildPolyteSphere(encoded);
         desc = encoded.Desc(&source);
         desc.uvDensities = Span<const float>(UvDensities, render::RenderMeshPolyteUvChannels);
@@ -106,9 +110,12 @@ struct PolyteSceneBench {
         scene.SetLightmapAtlases(&atlases);
         ready = ready && meshes.Add(renderer_test::BoxMeshId(), withPolyte).IsOk() &&
                 meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&
-                polyte.TrackMesh(0, desc).IsOk();
+                AddUnshadowedMesh(withPolyte) && polyte.TrackMesh(0, desc).IsOk();
         if (ready) {
-            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0));
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0),
+                                polyte.AttachmentsOf(0));
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(UnshadowedMesh), polyte.RowOf(0),
+                                polyte.AttachmentsOf(0));
         }
     }
 
@@ -130,6 +137,8 @@ struct PolyteSceneBench {
         }
 
         gpu.MarkUploaded();
+        // 렌더러처럼 원하는 크기의 버퍼를 만들어 둔다. 다음 프레임부터 쓴다.
+        gpu.SetBufferRows(gpu.WantedRows());
         return true;
     }
 
@@ -225,6 +234,13 @@ struct PolyteSceneBench {
     bool ready = false;
 
 private:
+    bool AddUnshadowedMesh(render::RenderMeshDesc copy) noexcept {
+        render::RenderMeshSection section = copy.sections[0];
+        section.castShadow = false;
+        copy.sections = Span<const render::RenderMeshSection>(&section, 1);
+        return meshes.Add(renderer_test::BoxMeshId(UnshadowedMesh), copy).IsOk();
+    }
+
     template <typename Edit>
     bool AddMaterial(render::RenderMaterialId id, Edit edit) noexcept {
         Options options;

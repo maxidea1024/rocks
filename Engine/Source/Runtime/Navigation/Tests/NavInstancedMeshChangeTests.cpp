@@ -168,13 +168,7 @@ ObjectHandle AddScattered(AttachFixture& fixture, bool failing, ObjectHandle lev
 }
 
 bool RegisterScattered(AttachFixture& fixture) noexcept {
-    auto token = RegisterNativeClass<NavScatteredBoxComponent>(fixture.types);
-    if (!token) {
-        return false;
-    }
-
-    fixture.fieldTokens[fixture.fieldTokenCount++] = token.Value();
-    return true;
+    return fixture.RegisterTestClass<NavScatteredBoxComponent>();
 }
 
 } // namespace

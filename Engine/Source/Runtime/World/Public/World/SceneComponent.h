@@ -24,6 +24,7 @@ namespace rocks {
 namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
+class VanishedComponentRelocation;
 } // namespace detail
 
 class ScopedMovementUpdate;
@@ -469,6 +470,11 @@ public:
         return rootMovedByServer_ || partMovedByServer_;
     }
 
+    // 앵커(World::SetComponentAnchor)가 있는지다. 있으면 배치를 읽는 데 World의 앵커 표가 든다.
+    bool HasAnchor() const noexcept {
+        return anchored_;
+    }
+
     // World::TrackActorTransform이 추적하는 Actor의 루트이면 그 범위다. 아니면 None이다.
     ActorTransformTracking PlacementTracking() const noexcept {
         return placementTracking_;
@@ -504,15 +510,16 @@ public:
         return false;
     }
 
-    // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
+    // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 지역 bounds(TryLocalBounds)를
+    // world로 옮긴 값이고, 없으면 위치의 점(extent·반지름 0)이다.
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
 
     // 에셋이 아직 오지 않아 CalcBounds가 크기를 모르는 Component면, 에셋의 지역 bounds를 source에
     // 물어 월드 경계를 bounds에 쓰고 참이다. 그 값은 같은 지역 bounds의 에셋을 읽은 뒤의
     // CalcBounds(world)와 같다. 거짓이면 bounds는 그대로이고 CalcBounds를 쓴다: 에셋을 기다리지
     // 않는다. source가 모르는 에셋은 크기가 없는 것으로 치므로 거짓이거나 CalcBounds와 같은
-    // 값이다. 레벨 저장이 스트리밍 행을 적을 때 쓴다(Docs/Design/WorldStreaming
-    // 2.5.1절).
+    // 값이다. 기본은 TryLocalBoundsFromAssets의 값을 world로 옮긴다. 레벨 저장이 스트리밍 행을 적을
+    // 때 쓴다(Docs/Design/WorldStreaming 2.5.1절).
     virtual bool TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
                                      ComponentBounds& bounds) const noexcept;
 
@@ -642,6 +649,8 @@ private:
     friend class LevelTransformSaveSwap;
     // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
     friend struct detail::LevelStripAccess;
+    // 선언이 사라진 부착 부모의 자식을 편입 전에 다시 붙인다(World/VanishedComponents.h).
+    friend class detail::VanishedComponentRelocation;
 
     // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고, 남아 있는 자식들을
     // 루트로 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산). 살아남을 자식은
@@ -688,9 +697,10 @@ protected:
         (void)welded;
     }
 
-    // 용접이 바뀐 뒤 부른다. 자리는 그대로지만 배치와 함께 보낸다. 추적하는 루트면 소유 Actor를,
-    // 추적하는 component면 자기를 움직인 것으로 적는다.
-    void MarkWeldChanged() noexcept;
+    // 용접, 부모, socket, 절대 플래그가 바뀐 뒤 부른다. 추적하는 루트면 소유 Actor를, 추적하는
+    // component면 자기를 다시 붙은 것으로 적는다(MovedActor::isRelinked). 자리만 바뀐 것으로 적으면
+    // 복제가 앞의 부모와 용접을 그대로 보낸다.
+    void MarkRelinked() noexcept;
 
     // 생성자에서 SetReplicateTransform의 클래스 기본값을 정한다(통지 없이).
     void InitializeReplicateTransform(bool replicated) noexcept {

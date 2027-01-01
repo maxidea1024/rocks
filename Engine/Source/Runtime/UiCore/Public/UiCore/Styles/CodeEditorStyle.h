@@ -15,6 +15,8 @@ struct CodeSyntaxColors {
     ColorRef operators{};
     ColorRef keyword{};
     ColorRef type{};
+    // 자료의 키 이름이다(JSON·YAML).
+    ColorRef property{};
     ColorRef string{};
     ColorRef number{};
     ColorRef comment{};

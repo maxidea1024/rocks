@@ -1,0 +1,52 @@
+// 표에 없는 요청에 페이지를 준다(엔진 셰이더 타입 VirtualShadowAllocatePagesCompute — Docs/Design/VirtualShadows 3.5절
+// 5번). 줄 페이지는 차례 목록의 앞쪽(비었거나 오래 쓰지 않은 것)이다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowAllocate.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowAllocatePagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint block = UnwrapLinearGroupId(groupId);
+    const uint blocks = VirtualShadowPages.virtualShadowPool.z;
+    VirtualShadowNewRequest request = (VirtualShadowNewRequest)0;
+    if (block < blocks) {
+        request = FindVirtualShadowNewRequest(block, groupIndex);
+    }
+
+    const uint counted = request.wanted ? 1u << (16u * request.tier) : 0u;
+    const uint before = GroupPrefixSumUint(counted, groupIndex);
+    const uint total = GroupSumUint(counted, groupIndex);
+    if (block >= blocks) {
+        return;
+    }
+
+    const uint free = virtualShadowState.Load(VirtualShadowStateFree * 4u);
+    if (request.wanted) {
+        // 묶음 안에서도 뒤쪽 칸이 먼저다.
+        const uint shift = 16u * request.tier;
+        const uint rank = ((total >> shift) & 0xFFFFu) - 1u - ((before >> shift) & 0xFFFFu);
+        const uint place = virtualShadowOffsets[VirtualShadowCountPlace(block, request.tier)] + rank;
+        if (place < free) {
+            const uint page = virtualShadowOrder.Load((VirtualShadowOrderPages + place) * 4u);
+            VirtualShadowRecord record;
+            record.map = request.cell.map;
+            record.state = PackVirtualShadowRecordPage(request.cell.page, request.cell.mip) |
+                           (VirtualShadowGroupUsed << VirtualShadowGroupShift) |
+                           (request.detail ? 0u : VirtualShadowCoarseRequest);
+            record.requested = VirtualShadowPages.virtualShadowRun.x;
+            record.drawn = 0u;
+            record.staticLodPage = 0u;
+            record.staticDrawn = 0u;
+            record.dynamicLodPage = 0u;
+            record.hzb = 0u;
+            StoreVirtualShadowRecord(page, record);
+            virtualShadowTable.Store(request.place * 4u, VirtualShadowTableEntry(page));
+        }
+    }
+
+    if (block == 0u && groupIndex == 0u) {
+        const uint wanted = virtualShadowOffsets[2u * blocks];
+        const uint given = min(wanted, free);
+        virtualShadowState.Store2(VirtualShadowStateNew * 4u, uint2(wanted, wanted - given));
+        // 준 페이지는 이제 가장 최근에 쓴 것이다. 목록을 그만큼 돌린다.
+        virtualShadowOrder.Store(VirtualShadowOrderHead * 4u, given % VirtualShadowPages.virtualShadowPool.x);
+    }
+}

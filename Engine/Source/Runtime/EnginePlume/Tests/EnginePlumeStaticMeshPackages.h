@@ -19,7 +19,7 @@
 
 // StaticMesh 포트 시험의 쿠킹 메시 패키지다(Docs/Design/Plume/09-DataPorts/
 // 09.20.10-Pu8g3EditorTestsDecisions.ko.md 9.20.13절). EnginePlume World 시험 틀
-// (EnginePlumeStaticMeshWorld.h)과 PlumeCook 끝에서 끝 시험(PlumeStaticMeshCookTests.cpp)이 같은
+// (EnginePlumeStaticMeshWorldRig.h)과 PlumeCook 끝에서 끝 시험(PlumeStaticMeshCookTests.cpp)이 같은
 // 사각형 메시를 쓴다. 다른 모듈의 Private 헤더를 읽지 않는다.
 namespace rocks::static_mesh_package_test {
 

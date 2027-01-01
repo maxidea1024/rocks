@@ -7,6 +7,7 @@
 #include <Shared/PolyteLayout.h>
 #include <Task/ParallelFor.h>
 
+#include "PolyteAttachmentCode.h"
 #include "PolyteClusterCode.h"
 #include "PolyteHierarchy.h"
 #include "PolytePagePlan.h"
@@ -46,7 +47,7 @@ public:
     Encoder(const PolyteDag& dag, const PolyteEncodeSettings& settings, Allocator& scratch,
             PolyteEncodedMesh& out, PolyteEncodeIssue& issue) noexcept
         : dag_(dag), settings_(settings), out_(out), issue_(issue), pieces_(scratch),
-          codes_(scratch), plan_(scratch), scratch_(scratch) {
+          codes_(scratch), plan_(scratch), partGrids_(scratch), scratch_(scratch) {
     }
 
     Result<void> Run() noexcept {
@@ -71,14 +72,10 @@ public:
             return ordered;
         }
 
-        auto grid = ChoosePositionGrid(dag_.set, settings_.positionPrecision);
-        if (!grid) {
-            issue_ = PolyteEncodeIssue::PositionRange;
-            return Result<void>::Failure(grid.Error());
+        if (auto chosen = ChooseGrids(); !chosen) {
+            return chosen;
         }
 
-        format_.grid = grid.Value();
-        out_.positionPrecision = format_.grid.Precision();
         if (auto measured = Measure(); !measured) {
             return measured;
         }
@@ -93,10 +90,75 @@ public:
             return NoteSize(built);
         }
 
+        if (auto written = WriteAttachments(dag_, format_.boneWeightBits, out_); !written) {
+            return written;
+        }
+
         return WritePages();
     }
 
 private:
+    // 부품은 자기 공간에서 자기 격자에 놓는다. 이웃 부품과 함께 쓰는 정점이 없으므로 격자가 달라도
+    // 틈이 생기지 않는다.
+    Result<void> ChooseGrids() noexcept {
+        const auto choose = [this](Span<const PolyteCluster> clusters, int32 finer,
+                                   PositionGrid& out) noexcept {
+            auto grid = ChoosePositionGrid(clusters, settings_.positionPrecision, finer);
+            if (!grid) {
+                issue_ = PolyteEncodeIssue::PositionRange;
+                return Result<void>::Failure(grid.Error());
+            }
+
+            out = grid.Value();
+            return Result<void>::Success();
+        };
+        const Span<const PolyteCluster> clusters = dag_.set.clusters.View();
+        const usize parts = dag_.parts.Size();
+        Array<float> stretches(scratch_);
+        if (!partGrids_.TryResize(parts) || !stretches.TryResize(parts)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const PolyteAttachment& attachment : dag_.attachments) {
+            float& stretch = stretches[attachment.part];
+            stretch = math::Max(stretch, attachment.stretch);
+        }
+
+        usize firstMeshCluster = 0;
+        for (usize index = 0; index < parts; ++index) {
+            const PolyteAssemblyPart& part = dag_.parts[index];
+            if (auto chosen = choose(clusters.Slice(part.firstCluster, part.clusterCount),
+                                     stretches[index] > 0.0f ? FinerPrecision(stretches[index]) : 0,
+                                     partGrids_[index]);
+                !chosen) {
+                return chosen;
+            }
+
+            firstMeshCluster = usize{part.firstCluster} + part.clusterCount;
+        }
+
+        if (auto chosen =
+                choose(clusters.Slice(firstMeshCluster, clusters.Size() - firstMeshCluster), 0,
+                       format_.grid);
+            !chosen) {
+            return chosen;
+        }
+
+        out_.positionPrecision = format_.grid.Precision();
+        return Result<void>::Success();
+    }
+
+    CodeFormat FormatOf(const ClusterPiece& piece) const noexcept {
+        CodeFormat format = format_;
+        const uint32 part = dag_.PartOfCluster(piece.source);
+        if (part < partGrids_.Size()) {
+            format.grid = partGrids_[part];
+            format.boneWeightBits = 0;
+        }
+
+        return format;
+    }
+
     template <class Body>
     Result<void> ForEach(usize count, const Body& body) noexcept {
         struct Job {
@@ -128,6 +190,8 @@ private:
     Result<void> NoteSize(const Result<void>& failed) noexcept {
         if (failed.Error() == ErrorCode::CapacityExceeded) {
             issue_ = PolyteEncodeIssue::TooLarge;
+        } else if (failed.Error() == ErrorCode::Unsupported) {
+            issue_ = PolyteEncodeIssue::TooDeep;
         }
 
         return Result<void>::Failure(failed.Error());
@@ -257,7 +321,7 @@ private:
         }
 
         return ForEach(pieces_.Size(), [this](usize index) noexcept {
-            MeasureCluster(dag_.set, pieces_[index], format_, codes_[index]);
+            MeasureCluster(dag_.set, pieces_[index], FormatOf(pieces_[index]), codes_[index]);
         });
     }
 
@@ -314,7 +378,8 @@ private:
 
         for (uint32 index = 0; index < page.clusterCount; ++index) {
             const ClusterCode& code = codes_[pieces[index]];
-            WriteCluster(dag_.set, pieces_[pieces[index]], format_, code, places, index, words);
+            const ClusterPiece& piece = pieces_[pieces[index]];
+            WriteCluster(dag_.set, piece, FormatOf(piece), code, places, index, words);
             places.info += code.infoWords;
             places.triangles += code.triangleWords;
             places.positions += code.positionWords;
@@ -331,6 +396,8 @@ private:
     Array<ClusterPiece> pieces_;
     Array<ClusterCode> codes_;
     PagePlan plan_;
+    // 부품마다의 위치 격자다. format_의 것은 바탕 메시와 거친 단계의 것이다.
+    Array<PositionGrid> partGrids_;
     Allocator& scratch_;
 };
 

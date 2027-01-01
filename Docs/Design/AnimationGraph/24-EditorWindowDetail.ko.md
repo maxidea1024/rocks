@@ -34,7 +34,7 @@ Viewport와 Preview Parameters 탭은 AG9c가 더한다. AG9b의 배치는 21.3�
 | `AnimationGraphCommands` | 창 명령의 목록: Find, Home, 연결선 모양 | AG9b1 |
 | `AnimationGraphChecker` | 문서나 가리키는 에셋이 바뀌면 다음 프레임에 한 번 배열을 맞추고 컴파일해 진단과 대응표를 낸다 | AG9b2 |
 | `AnimationGraphApplying` | `AppliedEditsHold`를 쥔다. Compile, 미리 보기 맞추기, 저장된 때 알기, 닫기 전의 물음 | AG9b2 |
-| `AnimationGraphQuestion` | 닫기 전의 물음, Members의 물음, 실패의 알림을 띄우는 대화상자 하나. 창 위에 띄우고 답을 받는 일은 컴포지션 편집기와 함께 쓰는 `EditorQuestion`이 한다 | AG9b2 |
+| `AnimationGraphQuestion` | 닫기 전의 물음, Members의 물음, 실패의 알림을 띄우는 대화상자 하나. 창 위에 띄우고 답을 받는 일은 컴포지션 편집기와 함께 쓰는 `EditorQuestion`(`EditorFramework`)이 한다 | AG9b2 |
 | `AnimationGraphSignatures` | 열린 창마다 적용한 서명 하나. 등록이 갖고 창과 hook이 함께 쓴다 | AG9b2 |
 | `AnimationGraphMessages` | Messages 탭의 목록(`MessageLogListView`가 보인다) | AG9b2 |
 | `AnimationGraphMembersView` | Members 탭(`Members` 폴더). 목록, 이름 칸, 명령과 메뉴, 물음, 끌어 놓기 | AG9b3b |
@@ -290,7 +290,7 @@ Result<AnimationGraphParameter> ReadAnimationParameterText(text, names, allocato
 | 커브 | 스켈레톤의 커브 | 표시하지 않는다. 스켈레톤에 적히지 않은 커브도 클립에 있을 수 있다 |
 | 동기 그룹 | 이 그래프에서 쓰는 이름 | 표시하지 않는다. 이름을 새로 정하는 칸이다 |
 
- 노란 표시는 그 줄의 이름 아래에 까닭을 적은 한 줄이다. 배열이면 배열의 줄에 처음 없는 이름을 적는다. 스켈레톤을 고르지 않았으면 스켈레톤에서 읽는 이름은 표시하지 않는다. 지금 설정에서 쓰지 않는 이름(마스크로 고를 때의 본, 직접 그린 전이의 프로필)도 표시하지 않는다. 한 번에 표시하는 줄은 256개까지다. 넘는 것은 배열의 줄에만 보인다.
+ 노란 표시는 그 줄의 아래에 까닭을 적은 글이다. 행의 폭을 다 쓰고 길면 줄을 바꾼다(UiToolkit 35.21절). 그래서 이름의 툴팁에 같은 글을 넣지 않는다. 툴팁은 필드의 설명이다. 배열이면 배열의 줄에 처음 없는 이름을 적는다. 스켈레톤을 고르지 않았으면 스켈레톤에서 읽는 이름은 표시하지 않는다. 지금 설정에서 쓰지 않는 이름(마스크로 고를 때의 본, 직접 그린 전이의 프로필)도 표시하지 않는다. 한 번에 표시하는 줄은 256개까지다. 넘는 것은 배열의 줄에만 보인다.
 - **줄을 다시 짓는 때**는 보일 줄이 달라질 때뿐이다. 값만 바뀌면 칸을 맞춘다. 다시 지으면 고치던 칸이 초점을 잃는다. 그래서 줄의 구성을 글로 적어 두고 견준다.
 - **여러 노드**를 고르면 종류가 같을 때만 속성을 보이고 함께 바꾼다. 종류가 다르면 설명만 보인다. UE도 노드의 클래스가 다르면 공통 부분만 보인다.
 

@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LayeredClosureLimit.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
@@ -63,6 +64,9 @@ struct DeferredLightingInputs {
     GraphBufferView lightGrid;
     // 장면 그림자 atlas(26.7절)다.
     GraphTexture shadowAtlas;
+    // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 직접광, 물 합성, 볼륨 안개가
+    // 읽는다. 없는 화면도 빈 것을 준다.
+    VirtualShadowReads virtualShadows;
     // sky light cube·SH 텍스처·PreintegratedGF(30.2절 RS7a2 — sky light가 없으면 검은 cube·0
     // 버퍼)다.
     GraphTexture skyLightCube;
@@ -92,6 +96,11 @@ struct DeferredLightingInputs {
     // 광선 추적 그림자 마스크(Docs/Design/RayScene 7.2절 — 직접광 pass만 읽는다, 없는 프레임은
     // CreateRayShadowMaskEmpty의 1×1×1). 직접광 pass는 null을 거부한다.
     GraphTexture rayShadowMask;
+    // 가상 그림자의 화면 마스크다(Docs/Design/VirtualShadows 6.1절 — 직접광 pass만 읽는다).
+    // 마스크가 없는 프레임은 FillEmptyVirtualShadowMasks의 1×1이고, 그 종류의 광원은 그림자 맵을 한
+    // 번 읽는다. 직접광 pass는 null을 거부한다.
+    GraphTexture virtualShadowDirectionalMask;
+    GraphTexture virtualShadowLocalMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;
@@ -129,7 +138,8 @@ struct DeferredLightingInputs {
 // LayeredClosureReflectionPixelType(LayeredSurface 8.7절), Toon 픽셀의
 // DeferredToonLightingPixelType· ReflectionEnvironmentToonPixelType(ToonShading 6.5절)이다(같은
 // 파라미터·퍼뮤테이션). typePermutation은 그 타입에만 있는 퍼뮤테이션 비트다
-// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization — 다른 타입은 0).
+// (DeferredToonUnifiedDiffuse, ReflectionEnvironmentToonQuantization — 다른 타입은 0). 그 타입의
+// 결과를 바꾸지 않는 설정은 무시한다(DeferredLightingPermutationMask).
 ROCKS_RENDERER_API Result<void>
 OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders, const SharedConstantSlotTable& slots,
                      bool clearCoatBottomNormal, bool irisNormal, DeferredLightingShaders& out,

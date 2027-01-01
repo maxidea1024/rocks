@@ -107,7 +107,7 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | 상태 | 처리 |
 |---|---|
 | 섹션 숨김(메시 편집기 섹션 끄기, 컴포넌트의 머티리얼 구간 숨김) | 두 래스터 bin 모두 "그리지 않음" |
-| `castShadow` 꺼진 섹션 | 그림자 래스터 bin만 "그리지 않음" |
+| `castShadow` 꺼진 섹션 | 그림자 view에서만 숨긴 섹션과 같다(아래 "섹션의 그림자") |
 | 카드 캡처 제외(`affectDistanceFieldLighting` 등) | 섹션의 값은 거리장과 카드를 만들 때, 인스턴스의 값은 카드를 놓을 때 본다. 캡처는 보통 메시처럼 가리지 않으므로 표에 상태가 없다 |
 | 양면 머티리얼 | 뒷면을 버리지 않는 bit |
 | 화소 애니메이션 머티리얼 | velocity에 표시를 쓰는 bit |
@@ -121,6 +121,8 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit(보통 메시의 머티리얼 depth 항목이 있는 섹션)가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다. velocity만 머티리얼이 정하는 섹션은 고정 기능으로 래스터한다.
 
 숨김과 외곽선 bit는 `RenderScene::SectionStates`에서 온다. 숨긴 섹션은 보통 메시의 그리기 항목이 없지만 cluster는 메시 전체에서 고르므로, 표의 `PolyteSectionHidden`이 있어야 빠진다. 외곽선 bit만 바뀐 행도 `ChangedSectionRows()`에 넣는다(그리기 항목과 그림자 캐시는 그대로다).
+
+**섹션의 그림자(개정 92).** 그림자는 래스터 bin을 따로 두지 않는다. `castShadow`를 끈 섹션의 상태에 `PolyteSectionNoShadow`를 켜고, 그림자의 후보(그림자 atlas와 가상 그림자)에는 `PolyteDrawsShadow`를 붙인다. 후보의 bit는 `PolyteDrawsTwoSided`처럼 보이는 cluster까지 그대로 간다. 셰이더는 섹션 상태를 늘 cluster의 bit와 함께 읽는다(`PolyteSectionState`): 둘 다 서 있으면 `PolyteSectionHidden`을 더해 준다. 그래서 고정 기능 칸, 머티리얼 목록, 변위 patch, voxel이 모두 같은 판정으로 빠지고 셰이더 조합도 늘지 않는다. UE Nanite는 그림자 pass에서 `bCastShadow`가 없는 래스터 bin을 건너뛴다(`NaniteCullRaster.cpp:5665`).
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 
@@ -159,6 +161,7 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 | Overdraw | 픽셀을 덮은 삼각형 수 `n`을 `1 − 2^(−0.15 · n)`으로 바꿔 plasma 색 지도에 넣는다 |
 | Overview | 화면을 4 × 3으로 나눠 원래 화면과 위의 열한 종류를 함께 보인다 |
 | Fallback | 보통 메시로 그린 인스턴스와 그 이유(6.5.2절). UE에 없다 |
+| Assembly Parts | 조립 메시의 부품마다 다른 색이다(11장). 조립 메시 자신의 cluster(바탕과, 부품을 합쳐 줄인 단계)는 어두운 파랑, 조립 메시가 아니면 회색이다. UE는 붙임마다 색이 다르다. 여기서는 붙임마다의 색을 Clusters에서 보므로 부품으로 나눈다 |
 
 UE의 Primitives는 넣지 않는다. Rocks의 GPU Scene 행은 프리미티브이자 인스턴스라 Instances와 같은 그림이다. 인스턴스 메시가 들어오면(PYD42) 더한다.
 

@@ -33,11 +33,10 @@ double Clamp(double value, double minimum, double maximum) noexcept {
     return value < minimum ? minimum : (value > maximum ? maximum : value);
 }
 
-// 광원 기저: axisZ = 빛이 나아가는 방향(−light.direction), axisY = tangent, axisX = Y × Z.
-void FillBasis(const RenderLightDesc& light, ShadowViewSetup& out) noexcept {
-    out.axisZ = -light.direction;
-    out.axisY = light.tangent;
-    out.axisX = Cross(out.axisY, out.axisZ);
+void FillBasis(const ShadowBasis& basis, ShadowViewSetup& out) noexcept {
+    out.axisX = basis.x;
+    out.axisY = basis.y;
+    out.axisZ = basis.z;
 }
 
 // 안쪽 해상도에 맞춘 투영의 타일 배율(inner/tile)이다.
@@ -351,7 +350,7 @@ ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
     setup.viewIndex = viewIndex;
     setup.index = cascadeIndex;
     setup.cascade = cascade;
-    FillBasis(light, setup);
+    FillBasis(LightShadowBasis(light), setup);
     const uint32 tile = MaxU(settings.csmResolution, 2 * ShadowBorder + 1);
     setup.tileResolution = tile;
     setup.innerResolution = tile - 2 * ShadowBorder;
@@ -370,7 +369,7 @@ ShadowViewSetup MakeVoxelSunShadow(const RenderLightDesc& light, uint32 lightRow
     setup.lightRow = lightRow;
     setup.viewIndex = viewIndex;
     setup.index = level;
-    FillBasis(light, setup);
+    FillBasis(LightShadowBasis(light), setup);
     // clipmap 창(VoxelClipmap::Update와 같은 식)이다.
     const int32 pages = static_cast<int32>(voxels.pagesPerAxis);
     const double pageSize = VoxelPageSizeOfLevel(voxels, level);
@@ -457,11 +456,46 @@ void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& s
     setup.maxSlopeBias = settings.maxSlopeScaleDepthBias;
 }
 
+ShadowBasis LightShadowBasis(const RenderLightDesc& light) noexcept {
+    ShadowBasis basis;
+    basis.z = -light.direction;
+    basis.y = light.tangent;
+    basis.x = Cross(basis.y, basis.z);
+    return basis;
+}
+
+double SpotShadowCotHalfFov(const RenderLightDesc& light) noexcept {
+    // cos 89°다.
+    constexpr double MinCosine = 0.0174524064;
+    const double cosine = Clamp(light.cosOuterCone, MinCosine, 1.0);
+    const double sine = math::Sqrt(math::Max(1.0 - cosine * cosine, 0.0));
+    return sine > 0.0 ? cosine / sine : 1.0e6;
+}
+
+ShadowBasis PointShadowFaceBasis(uint32 face) noexcept {
+    // −X, +X, −Y, +Y, −Z, +Z(UE CubeDirections)와 각 면의 위 축이다.
+    const Vec3d directions[ShadowPointFaceCount] = {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
+                                                    {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0},
+                                                    {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}};
+    const Vec3d ups[ShadowPointFaceCount] = {{0.0, 0.0, 1.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 1.0},
+                                             {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+    const uint32 index = face < ShadowPointFaceCount ? face : 0;
+    ShadowBasis basis;
+    basis.z = directions[index];
+    basis.y = ups[index];
+    basis.x = Cross(basis.y, basis.z);
+    return basis;
+}
+
+double ShadowScreenScale(const RenderView& view) noexcept {
+    const bool isOrthographic = view.projection == ViewProjection::Orthographic;
+    const double x = isOrthographic ? 1.0 : view.viewToClipNoJitter.At(0, 0);
+    const double y = isOrthographic ? 1.0 : view.viewToClipNoJitter.At(1, 1);
+    return math::Max(view.renderSize.x * 0.5 * x, view.renderSize.y * 0.5 * y);
+}
+
 double LocalLightScreenRadius(const RenderView& view, const RenderLightDesc& light) noexcept {
-    // UE ProjectionScale(투영 M[0][0]·M[1][1] — 원근은 cot, 직교는 2/폭)다.
-    const double screenScale =
-        math::Max(view.renderSize.x * 0.5 * view.viewToClipNoJitter.At(0, 0),
-                  view.renderSize.y * 0.5 * view.viewToClipNoJitter.At(1, 1));
+    const double screenScale = ShadowScreenScale(view);
     if (light.kind == RenderLightKind::Spot) {
         // UE FSpotLightSceneProxy::GetEffectiveScreenRadius(원뿔 끝 내접 구 — 나눗셈 없는 근사
         // 그대로).
@@ -528,7 +562,7 @@ ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, 
     setup.index = index;
     setup.casterRow = casterRow;
     setup.selfShadowOnly = selfShadowOnly;
-    FillBasis(light, setup);
+    FillBasis(LightShadowBasis(light), setup);
     setup.origin = center;
     setup.halfWidth = math::Max(radius, MinObjectRadius);
     setup.depthRange = setup.halfWidth;
@@ -611,11 +645,11 @@ ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
     ShadowViewSetup setup;
     setup.kind = ShadowViewKind::Spot;
     setup.lightRow = lightRow;
-    FillBasis(light, setup);
+    FillBasis(LightShadowBasis(light), setup);
     setup.origin = light.position;
     const double cosOuter = Clamp(light.cosOuterCone, -1.0, 1.0);
     const double sinOuter = math::Sqrt(math::Max(1.0 - cosOuter * cosOuter, 0.0));
-    setup.cotHalfFov = sinOuter > 0.0 ? cosOuter / sinOuter : 1.0e6;
+    setup.cotHalfFov = SpotShadowCotHalfFov(light);
     // UE ComputeBoundingSphereForCone(원뿔 경계 구 — Sphere.h:394–407).
     constexpr double CosQuarterPi = 0.70710678118;
     const double radius = light.attenuationRadius;
@@ -648,16 +682,7 @@ ShadowViewSetup MakePointFaceShadow(const RenderLightDesc& light, uint32 lightRo
     setup.lightRow = lightRow;
     setup.index = face;
     setup.origin = light.position;
-    // −X, +X, −Y, +Y, −Z, +Z(UE CubeDirections)와 각 면의 위 축이다.
-    const Vec3d directions[ShadowPointFaceCount] = {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
-                                                    {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0},
-                                                    {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}};
-    const Vec3d ups[ShadowPointFaceCount] = {{0.0, 0.0, 1.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 1.0},
-                                             {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
-    const uint32 index = face < ShadowPointFaceCount ? face : 0;
-    setup.axisZ = directions[index];
-    setup.axisY = ups[index];
-    setup.axisX = Cross(setup.axisY, setup.axisZ);
+    FillBasis(PointShadowFaceBasis(face), setup);
     setup.cotHalfFov = 1.0;
     setup.nearZ = ShadowPointNear;
     setup.farZ = math::Max(light.attenuationRadius, ShadowPointNear + 1.0);

@@ -80,6 +80,9 @@ public:
 
     // Enter에 넘길 셸 재료를 묻는 함수를 단다(레벨 편집기 — 셸이 실행 중이 아니면 null).
     void SetServices(Delegate<const PanelServices*()>&& services) noexcept;
+    // 그 셸 재료다. 셸이 실행 중이 아니면 null이다. 모드가 꺼져 있을 때도 셸 재료가 필요한 기능
+    // 모듈이 부를 때마다 새로 묻는다.
+    const PanelServices* Services() const noexcept;
 
     // 편집할 수 없는 까닭을 묻는 함수를 단다(레벨 편집기). 비면 늘 None이다.
     void SetBlockQuery(Delegate<EditorModeBlock()>&& query) noexcept;

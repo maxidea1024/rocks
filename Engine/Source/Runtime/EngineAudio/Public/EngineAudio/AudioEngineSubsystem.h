@@ -1269,6 +1269,8 @@ private:
     void NotifySubtitlesEnded(PlaybackHandle handle) noexcept;
     void FreeSlot(uint32 slot) noexcept;
     float MasterGainTarget(Engine& engine) const noexcept;
+    // 비활성 창 때문에 음량이 바뀌기 시작하거나 끝난 때를 로그에 남긴다(3.68.2절).
+    void LogUnfocusedVolume(Engine& engine) noexcept;
     // audio.otherapps.interrupt에 맞춰 오디오 포커스를 요청하거나 놓는다(프레임마다).
     void UpdateAudioFocus(Engine& engine) noexcept;
     void ReleaseAudioFocus() noexcept;
@@ -1509,6 +1511,8 @@ private:
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
+    // 비활성 창의 음량을 쓰는 중이라고 알렸는지다.
+    bool unfocusedVolumeLogged_ = false;
     // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
     bool suspended_ = false;
     // 뒤로 간 동안의 저장을 끝내는 중이다. callback이 청한 저장은 바깥 호출이 이어서 끝낸다.

@@ -5,8 +5,16 @@
 
 #pragma once
 
+#ifdef __cplusplus
+
 namespace oidn::blobs::weights {
 
-  extern const unsigned char rtlightmap_hdr[1830792];
+  extern "C" const unsigned char rtlightmap_hdr[1830792];
 
 } // namespace oidn::blobs::weights
+
+#else
+
+extern const unsigned char rtlightmap_hdr[1830792];
+
+#endif

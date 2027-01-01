@@ -12,7 +12,7 @@ namespace rocks::text::detail {
 // 초기화 앞뒤 어느 때나 부를 수 있다.
 //
 // ICU는 판이 다른 자료도 등록을 받아 주고 나중에 항목을 찾지 못한다. 그래서 등록하기 전에 본다.
-bool MatchesLinkedIcu(Span<const uint8> icuData) noexcept;
+ROCKS_TEXTLAYOUTBACKEND_API bool MatchesLinkedIcu(Span<const uint8> icuData) noexcept;
 
 // InitializeTextLibraries의 본체다.
 Result<void> Initialize(Span<const uint8> icuData) noexcept;

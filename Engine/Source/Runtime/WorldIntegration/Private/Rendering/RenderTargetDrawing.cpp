@@ -583,6 +583,7 @@ void RenderTargetDrawing::FillTime(RenderTargetDrawQueue::Entry& entry) const no
     entry.time = time.time;
     entry.realTime = time.realTime;
     entry.deltaTime = time.deltaTime;
+    entry.realDeltaTime = time.realDeltaTime;
 }
 
 // --- 머티리얼 ---
@@ -751,6 +752,7 @@ Result<void> RenderTargetDrawing::Prepare(RenderTargetDrawQueue::Entry& entry,
     out.time = entry.time;
     out.realTime = entry.realTime;
     out.deltaTime = entry.deltaTime;
+    out.realDeltaTime = entry.realDeltaTime;
     return Result<void>::Success();
 }
 

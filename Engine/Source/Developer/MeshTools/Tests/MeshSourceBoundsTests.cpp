@@ -9,8 +9,10 @@
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/MeshAssemblyBuilder.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <MeshTools/StaticMeshBuilder.h>
+#include <MeshTools/StaticMeshSourceBounds.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
@@ -178,6 +180,33 @@ TEST(MeshSourceBounds_StaticMesh) {
     CHECK(SameBox(box, Vec3d(-4.0, -QuadSize - 5.0, -6.0), Vec3d(2.0 * QuadSize + 1.0, 2.0, 3.0)));
 }
 
+// 다른 에셋의 확장이 부르는 함수는 정적 메시의 확장과 같은 상자를 주고, 정적 메시가 아니면
+// 실패한다.
+TEST(MeshSourceBounds_ReadForOtherAssets) {
+    SourceBoundsScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<StaticMesh>("Static");
+    const ObjectHandle skinned = scene.Make<SkeletalMesh>("Skinned");
+    REQUIRE(!mesh.IsNull() && !skinned.IsNull());
+    const auto read = [&scene](ObjectHandle object, Box<double>& box) noexcept {
+        return ReadStaticMeshSourceBounds(scene.allocator, *scene.registry, scene.Access(), object,
+                                          box);
+    };
+    Box<double> box;
+    auto empty = read(mesh, box);
+    CHECK(empty && !empty.Value());
+    REQUIRE(scene.Edit<StaticMesh>(mesh, [&](StaticMesh& value) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasSource = true;
+        value.positiveBoundsExtension = Vec3d(1.0, 2.0, 3.0);
+        return scene.StoreQuad(1.0f, lod.source) && value.sourceLods.TryPushBack(Move(lod)).IsOk();
+    }));
+    auto found = read(mesh, box);
+    REQUIRE(found && found.Value());
+    CHECK(SameBox(box, Vec3d(0.0, 0.0, 0.0), Vec3d(QuadSize + 1.0, QuadSize + 2.0, 3.0)));
+    CHECK(!read(skinned, box) && !read(ObjectHandle{}, box));
+}
+
 // 교환으로 구운 LOD는 구운 원본을 쓰고 빌드 크기를 다시 곱하지 않는다(쿠킹과 같다).
 TEST(MeshSourceBounds_BakedStaticMesh) {
     constexpr float bakedScale = 4.0f;
@@ -198,6 +227,48 @@ TEST(MeshSourceBounds_BakedStaticMesh) {
                   Vec3d(QuadSize * bakedScale, QuadSize * bakedScale, 0.0)));
 }
 
+// 조립 메시는 바탕과, 놓은 자리마다의 부품 상자를 감싼다. 바탕이 없거나 부품이 조립 메시여도 된다.
+TEST(MeshSourceBounds_AssembledStaticMesh) {
+    SourceBoundsScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle leaf = scene.Make<StaticMesh>("Leaf");
+    const ObjectHandle branch = scene.Make<StaticMesh>("Branch");
+    const ObjectHandle tree = scene.Make<StaticMesh>("Tree");
+    REQUIRE(!leaf.IsNull() && !branch.IsNull() && !tree.IsNull());
+    const auto fill = [&](StaticMesh& value) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.hasSource = true;
+        return scene.StoreQuad(1.0f, lod.source) && value.sourceLods.TryPushBack(Move(lod)).IsOk();
+    };
+    REQUIRE(scene.Edit<StaticMesh>(leaf, fill) && scene.Edit<StaticMesh>(tree, fill));
+    const auto attach = [&](ObjectHandle owner, ObjectHandle part, const Vec3d& place,
+                            double scale) noexcept {
+        MeshAssemblyBuilder builder(*scene.registry, scene.Access(), owner);
+        Transform transform;
+        transform.translation = place;
+        transform.scale = Vec3d(scale, scale, scale);
+        auto number = builder.AddPart(part, MeshAssemblySlotMerge::SameIndex);
+        return number && builder.AddAttachment(number.Value(), transform).IsOk();
+    };
+    REQUIRE(attach(branch, leaf, Vec3d(0.0, 0.0, 50.0), 1.0));
+    Box<double> box;
+    auto read = scene.Read<StaticMesh>(scene.allocator, branch, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(0.0, 0.0, 50.0), Vec3d(QuadSize, QuadSize, 50.0)));
+
+    REQUIRE(attach(tree, branch, Vec3d(1000.0, 0.0, 0.0), 2.0) &&
+            attach(tree, leaf, Vec3d(0.0, -500.0, 0.0), 1.0) &&
+            attach(tree, branch, Vec3d(0.0, 0.0, 0.0), -1.0));
+    read = scene.Read<StaticMesh>(scene.allocator, tree, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(-QuadSize, -500.0, -50.0),
+                  Vec3d(1000.0 + 2.0 * QuadSize, 2.0 * QuadSize, 100.0)));
+
+    // 자신을 담으면 끝나지 않으므로 오류다.
+    REQUIRE(attach(branch, tree, Vec3d(0.0, 0.0, 0.0), 1.0));
+    CHECK(!scene.Read<StaticMesh>(scene.allocator, tree, box));
+}
+
 TEST(MeshSourceBounds_SkeletalMesh) {
     SourceBoundsScene scene;
     REQUIRE(scene.ready);
@@ -215,6 +286,69 @@ TEST(MeshSourceBounds_SkeletalMesh) {
     auto read = scene.Read<SkeletalMesh>(scene.allocator, mesh, box);
     REQUIRE(read && read.Value());
     CHECK(SameBox(box, Vec3d(-10.0, 0.0, 0.0), Vec3d(QuadSize, QuadSize, 0.0)));
+}
+
+// 스킨 조립 메시는 바탕과 부품을 감싼다. BoneRelative면 본의 bind pose에서 놓는다. 부품은 정적
+// 메시도 스킨 메시도 된다. 바탕은 없어도 된다.
+TEST(MeshSourceBounds_AssembledSkeletalMesh) {
+    SourceBoundsScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle leaf = scene.Make<StaticMesh>("Leaf");
+    const ObjectHandle limb = scene.Make<SkeletalMesh>("Limb");
+    const ObjectHandle body = scene.Make<SkeletalMesh>("Body");
+    REQUIRE(!leaf.IsNull() && !limb.IsNull() && !body.IsNull());
+    const auto fill = [&](auto& value, auto lod) noexcept {
+        lod.hasSource = true;
+        return scene.StoreQuad(1.0f, lod.source) && value.sourceLods.TryPushBack(Move(lod)).IsOk();
+    };
+    REQUIRE(scene.Edit<StaticMesh>(leaf, [&](StaticMesh& value) noexcept {
+        return fill(value, StaticMeshSourceLod(scene.allocator));
+    }) && scene.Edit<SkeletalMesh>(limb, [&](SkeletalMesh& value) noexcept {
+        return fill(value, SkeletalMeshSourceLod(scene.allocator));
+    }));
+    const Name bones[] = {scene.names.TryIntern("root").Value(),
+                          scene.names.TryIntern("tip").Value()};
+    REQUIRE(scene.Edit<SkeletalMesh>(body, [&](SkeletalMesh& value) noexcept {
+        for (uint32 number = 0; number < 2; ++number) {
+            BoneInfo bone(scene.allocator);
+            bone.name = bones[number];
+            bone.parentIndex = number == 0 ? NoParentBone : 0;
+            Transform pose;
+            pose.translation = Vec3d(0.0, 0.0, number == 0 ? 10.0 : 200.0);
+            if (!value.bones.bones.TryPushBack(Move(bone)) ||
+                !value.bones.referencePose.TryPushBack(pose)) {
+                return false;
+            }
+        }
+
+        return true;
+    }));
+    MeshAssemblyBuilder builder(*scene.registry, scene.Access(), body);
+    const auto attach = [&](ObjectHandle part, const Vec3d& place, MeshAssemblySpace space,
+                            Name name) noexcept {
+        Transform transform;
+        transform.translation = place;
+        MeshAssemblyBone bone;
+        bone.name = name;
+        auto number = builder.AddPart(part, MeshAssemblySlotMerge::SameIndex);
+        return number && builder
+                             .AddAttachment(number.Value(), transform, space,
+                                            Span<const MeshAssemblyBone>(&bone, 1))
+                             .IsOk();
+    };
+    Box<double> box;
+    REQUIRE(attach(limb, Vec3d(5.0, 0.0, 1.0), MeshAssemblySpace::BoneRelative, bones[1]));
+    auto read = scene.Read<SkeletalMesh>(scene.allocator, body, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(5.0, 0.0, 211.0), Vec3d(5.0 + QuadSize, QuadSize, 211.0)));
+
+    REQUIRE(attach(leaf, Vec3d(0.0, 300.0, 0.0), MeshAssemblySpace::Local, bones[1]) &&
+            scene.Edit<SkeletalMesh>(body, [&](SkeletalMesh& value) noexcept {
+                return fill(value, SkeletalMeshSourceLod(scene.allocator));
+            }));
+    read = scene.Read<SkeletalMesh>(scene.allocator, body, box);
+    REQUIRE(read && read.Value());
+    CHECK(SameBox(box, Vec3d(0.0, 0.0, 0.0), Vec3d(5.0 + QuadSize, 300.0 + QuadSize, 211.0)));
 }
 
 // 쿠킹이 버리는 정점(삼각형이 쓰지 않는 정점, 퇴화 삼각형)은 상자에 들지 않는다. 같은 원본을 실제로

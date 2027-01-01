@@ -47,6 +47,8 @@ struct CellCook {
 struct CellCookOptions {
     // 거짓이면 본문이 패키지 안에 든다(서버 프로필).
     bool sidecar = true;
+    // 참이면 그리는 대상(클라이언트)의 프로필이다. HLOD는 이때만 쿠킹한다.
+    bool draws = false;
     CookBulkCodec codec = CookBulkCodec::None;
     // 거짓이면 HQ 라이트맵을 쓰지 않는 프로필이다.
     bool highQualityLightmaps = true;
@@ -61,6 +63,8 @@ struct CellCookOptions {
     const CookProcessorTable* processors = nullptr;
     // null이면 쿠커를 더하지 않은 처리기다.
     const LevelCookProcessor* processor = nullptr;
+    // 있으면 쿠킹한 본문이 만드는 타입을 받는다(CookContext::bodyTypes).
+    Array<TypeId>* bodyTypes = nullptr;
 };
 
 inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
@@ -76,6 +80,13 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     const PackageWriteOptions expected = asset_test::CookedOptions();
     profile.bulkCodec = options.codec;
     profile.highQualityLightmaps = options.highQualityLightmaps;
+    if (options.draws) {
+        String backend(scene.env.allocator);
+        if (!backend.TryAssign("D3D12") || !profile.graphicsBackends.TryPushBack(Move(backend))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(scene.set, opens);
     LevelCookProcessor plain(scene.env.allocator);
@@ -97,6 +108,7 @@ inline Result<void> CookMain(DescriptorScene& scene, CellCook& out,
     context.failure = &out.failure;
     context.dependencies = options.dependencies != nullptr ? options.dependencies : &opener;
     context.warnings = &out.warnings;
+    context.bodyTypes = options.bodyTypes;
     // 저장 태그로 선언한 파생 에셋이다(실행기가 채우는 값과 같다).
     Array<AssetId> derived(scene.env.allocator);
     auto collected =

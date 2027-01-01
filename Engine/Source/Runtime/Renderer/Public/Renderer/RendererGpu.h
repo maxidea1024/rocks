@@ -51,6 +51,7 @@
 #include <Renderer/PolyteStatistics.h>
 #include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteViewGpu.h>
+#include <Renderer/RendererVirtualShadowsGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -133,6 +134,7 @@
 #include <Renderer/StaticShadowCaps.h>
 #include <Renderer/VolumeLightmapGpu.h>
 #include <Renderer/LightmapTexelBuffer.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumeLightmapSamplesGpu.h>
 #include <Renderer/VolumeLightmapUploadPlan.h>
 #include <ShaderCore/ShaderType.h>
@@ -165,6 +167,7 @@ namespace rocks::render {
 
 struct RayTerrainGeometry;
 struct MaterialVertexLayout;
+struct SurfaceTraceRange;
 struct MaterialTextureBinding;
 struct MaterialPagedTextureBinding;
 class GraphPassAccesses;
@@ -196,6 +199,7 @@ struct RenderMesh;
 class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
+struct VirtualShadowViewFrame;
 class SharedConstantBindings;
 class ShaderSet;
 
@@ -885,6 +889,12 @@ public:
     // Project 집합에 Deferred 경로의 셰이더가 있는가다(집합이 없으면 참 — 아직 모른다).
     bool HasDeferredShaders() const noexcept;
 
+    // 엔진 셰이더 집합에 가상 그림자의 셰이더가 있는가다. 장치 능력과 함께
+    // Renderer::SetVirtualShadowCaps로 넣는다.
+    bool HasVirtualShadowShaders() const noexcept {
+        return virtualShadowsOpen_;
+    }
+
     // 이 장치와 셰이더로 런타임 가상 텍스처를 그릴 수 있는가다(Docs/Design/VirtualTexture 결정
     // VTD14). 호스트가 Renderer::SetVirtualTextureSupport로 넣는다.
     bool SupportsVirtualTextures(const graphics::Device& device) const noexcept {
@@ -1014,11 +1024,33 @@ public:
     // 장면의 볼륨 라이트맵 통계다(장면이 없으면 모두 0).
     VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept;
 
+    // 장면의 가상 그림자 통계다. GPU가 센 수라 몇 프레임 전의 값이다. 가상 그림자의 풀이 없는
+    // 장면이면 모두 0이다.
+    //
+    // 사용 예:
+    //   const VirtualShadowPageStats stats = gpu.VirtualShadowStatsOf(scene);
+    //   // 장면이 멈춰 있으면 stats.initializedPages가 0이다(다시 그린 페이지가 없다).
+    VirtualShadowPageStats VirtualShadowStatsOf(RenderSceneId scene) const noexcept {
+        return virtualShadows_.StatsOf(scene);
+    }
+
+    // 가상 그림자에서 막는 물체에 가려져 그리지 않은 수다. 뜻과 늦는 정도는 위와 같다.
+    VirtualShadowHiddenStats VirtualShadowHiddenOf(RenderSceneId scene) const noexcept {
+        return virtualShadows_.HiddenOf(scene);
+    }
+
     // 이번 프레임 AddScenePasses가 그린 grass map(55.7절 TNR10)의 readback을 lane에 게시하고
     // handle을 retired에 붙인다. PostEditorPickReadbacks와 같은 때에 부른다. packets의 모든 요청이
     // 통지를 꼭 하나 받는다: 그린 것은 그림, 그리지 못한 것은 그 오류, 장면을 기록하지 않은 것은
     // NotReady다(tag EncodeTerrainGrassMapTag).
     void PostTerrainGrassReadbacks(RenderLane& lane, bool executed,
+                                   Span<const RendererFramePacket> packets,
+                                   Array<RenderHandle>& retired) noexcept;
+
+    // 이번 프레임 AddScenePasses가 그린 표면 물리 재질(Docs/Design/MaterialSystem 21.6절)의
+    // readback을 게시한다. 부르는 때와 통지 규칙은 PostTerrainGrassReadbacks와 같다(tag
+    // EncodeSurfaceMaterialTraceTag).
+    void PostSurfaceTraceReadbacks(RenderLane& lane, bool executed,
                                    Span<const RendererFramePacket> packets,
                                    Array<RenderHandle>& retired) noexcept;
 
@@ -1737,18 +1769,19 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : replacedInstanceData(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
-              terrainGrassViewConstants(allocator), targetDrawViewConstants(allocator),
-              translucentVelocityViewConstants(allocator), shadowConstants(allocator),
-              shadowViewConstants(allocator), translucentShadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), virtualTextureViewConstants(allocator),
-              virtualTexturePassConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
-              dynamicGiSkyLightConstants(allocator), volumetricCloudConstants(allocator),
-              volumetricCloudShadowConstants(allocator), latestVolumetricCloudShadow(allocator),
-              cloudShadowSamplingConstants(allocator), cloudSkyAoSamplingConstants(allocator),
+              terrainGrassViewConstants(allocator), surfaceTraceViewConstants(allocator),
+              targetDrawViewConstants(allocator), translucentVelocityViewConstants(allocator),
+              shadowConstants(allocator), shadowViewConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
+              virtualTextureViewConstants(allocator), virtualTexturePassConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), dynamicGiSkyLightConstants(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              cloudSkyAoSamplingConstants(allocator),
               translucencyLightingVolumeConstants(allocator),
               translucencyVolumeMarkViewConstants(allocator),
               translucencyVolumeMarkConstants(allocator),
@@ -1804,6 +1837,8 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
         Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
+        // 표면 물리 재질 요청 순번마다 View 상수 블록이다(Docs/Design/MaterialSystem 21.6절).
+        Array<UniquePtr<ConstantBlock>> surfaceTraceViewConstants;
         // render target 그리기 요청의 자리마다 View 블록 하나다(Docs/Design/RenderTargetTexture
         // 7.2절).
         Array<UniquePtr<ConstantBlock>> targetDrawViewConstants;
@@ -2264,6 +2299,8 @@ private:
         Array<ImportedTexture>* importedTextures = nullptr;
         const MeshPassParameters* sceneParameters = nullptr;
         GraphTexture shadowAtlas;
+        // 그 그림자가 가상 그림자일 때 읽는 표와 풀이다(Docs/Design/VirtualShadows 8.4절).
+        VirtualShadowReads virtualShadows;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -2418,6 +2455,8 @@ private:
         uint32 attributeMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
+        // pass만의 자원(OpenPass의 passLayout)의 지도다. 없으면 null이다.
+        UniquePtr<ShaderResourceMap> passMap;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — 지형 셰이더가 아니면 모두 없음).
         TerrainBindingSlots terrainSlots;
     };
@@ -2483,8 +2522,9 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
-        // Polyte 정점 입력 pass의 자원(OpenMaterialPass의 polyteLayout) 지도다(다른 pass는 null).
-        UniquePtr<ShaderResourceMap> polyteMap;
+        // pass만의 자원(OpenMaterialPass의 passLayout)의 지도다. 셰이더가 하나도 쓰지 않으면
+        // null이다.
+        UniquePtr<ShaderResourceMap> passMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
@@ -2568,18 +2608,18 @@ private:
               velocity(allocator), shadow(allocator), wireframe(allocator),
               lightmapDensity(allocator), hitProxy(allocator), editorSelection(allocator),
               polyteCustomDepth(allocator), voxel(allocator), radia(allocator),
-              frontLayer(allocator), terrainGrass(allocator), targetDraw(allocator),
-              rayDeform(allocator), rayOpacity(allocator), rayHitSurface(allocator),
-              rayDecalSurface(allocator), translucent(allocator), translucentBaked(allocator),
-              translucentVolume(allocator), translucentVolumeBaked(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              waterBaked(allocator), waterGBufferBaked(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              frontLayer(allocator), terrainGrass(allocator), surfaceTrace(allocator),
+              targetDraw(allocator), rayDeform(allocator), rayOpacity(allocator),
+              rayHitSurface(allocator), rayDecalSurface(allocator), translucent(allocator),
+              translucentBaked(allocator), translucentVolume(allocator),
+              translucentVolumeBaked(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), waterBaked(allocator), waterGBufferBaked(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               pathTracingClouds{MaterialPassShaders(allocator), MaterialPassShaders(allocator),
@@ -2670,6 +2710,11 @@ private:
         // pass 아님)이다. 셰이더가 없으면 요청이 DependencyFailed를 받는다.
         MaterialPassShaders terrainGrass;
         bool hasTerrainGrass = false;
+        // 광선이 맞은 표면의 물리 재질(Docs/Design/MaterialSystem 21.6절 — 메시 입력만,
+        // RenderTracePhysicalMaterial 출력이 있는 머티리얼, 묶음 필수 pass 아님)이다. 셰이더가
+        // 없으면 요청이 DependencyFailed를 받는다.
+        MaterialPassShaders surfaceTrace;
+        bool hasSurfaceTrace = false;
         // 런타임 가상 텍스처의 페이지를 그리는 pass(Docs/Design/VirtualTexture 6.3절)다. 번호가
         // RuntimeVirtualTexturePassOutput이다. 머티리얼이 내지 않는 출력과 셰이더가 없는 것은
         // null이다. 뒤의 것은 그릴 때 알린다.
@@ -3082,7 +3127,17 @@ private:
                           const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out,
-                          shader::VertexInputTypeId vertexInput) noexcept;
+                          shader::VertexInputTypeId vertexInput,
+                          const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
+    // 가상 그림자의 셰이더(Docs/Design/VirtualShadows 8.1절)를 연다. 집합에 없으면(그 형식이
+    // 지원하지 않음) 닫힌 채 두고, 다른 까닭으로 열지 못하면 Error를 낸다.
+    void OpenVirtualShadows(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    Result<void> OpenVirtualShadowDepth(ShaderSet& shaders,
+                                        const SharedConstantSlotTable& slots) noexcept;
+    // 위치 전용 pass의 대상, 깊이, 래스터, 이름 표다. 정점 배치와 셰이더는 부르는 쪽이 채운다.
+    void SetPositionPassState(graphics::PipelineDesc& state, MeshPass pass, graphics::CullMode cull,
+                              uint32 sampleCount,
+                              const CustomDepthStencil& customStencil) const noexcept;
     // 정적 메시가 아닌 정점 입력(DeformedMeshInput·Terrain)의 위치 전용 pass 파이프라인이다(배치는
     // VS attributeMask로 만든 메시 배치). shaders는 그 정점 입력의 위치 전용 셰이더다. input은 실패
     // 로그의 정점 입력 이름이다. 비었으면 로그 없이 오류만 준다(호출자가 알린다 — 지형은 행마다 한
@@ -3128,10 +3183,12 @@ private:
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
+    // passLayout은 장면 자원 말고 pass가 따로 묶는 자원의 구조체다: Polyte 정점 입력의 것이거나
+    // 가상 그림자의 풀(VirtualShadowDrawParameters)이다.
     Result<void>
     OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                      uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
-                     const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
+                     const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).
@@ -3143,6 +3200,9 @@ private:
     // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
     // 해 보지 않는다. 아직 만들지 않았거나 메모리가 모자랐던 것이면 거짓이다.
     bool HasFailedMaterial(RenderMaterialId id) const noexcept;
+    // PrepareMaterial이 null을 준 머티리얼을 다음 프레임에 다시 하면 만들 수 있는가다. 메모리가
+    // 모자랐던 것만 참이다.
+    bool IsMaterialRetryable(RenderMaterialId id) const noexcept;
     // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
     // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
@@ -3250,6 +3310,8 @@ private:
     struct TerrainDrawOutcome {
         bool incomplete = false;
         bool pending = false;
+        // 제대로 그리지 못한 것 가운데 다시 하면 그려질 수 있는 것이 있는가다.
+        bool retryable = false;
         bool translucentVolume = false;
         bool translucencyVolumeMarkMissing = false;
     };
@@ -3343,6 +3405,78 @@ private:
     void FailTerrainGrass(uint32 request, ErrorCode error) noexcept;
     // 게시하지 않은 결과를 버린다(handle은 retired로).
     void DropTerrainGrassResults(Array<RenderHandle>& retired) noexcept;
+
+    // 광선이 맞은 표면의 물리 재질이다(Docs/Design/MaterialSystem 21.6절 —
+    // RendererSurfaceTrace.cpp).
+    //
+    // 요청 하나의 결과다. TerrainGrassExport와 같은 규칙이다.
+    struct SurfaceTraceExport {
+        uint32 request = 0;
+        ErrorCode error = ErrorCode::None;
+        RenderHandle handle;
+    };
+
+    // 한 장면 기록 동안 같은 값이다(AddScenePasses가 채운다).
+    struct SurfaceTraceFrame {
+        graphics::Device* device = nullptr;
+        RenderHandleTable* handles = nullptr;
+        RenderGraph* graph = nullptr;
+        PipelineCache* cache = nullptr;
+        SceneBuffers* buffers = nullptr;
+        const RenderScene* scene = nullptr;
+        const GpuScene* gpuScene = nullptr;
+        Array<ImportedBuffer>* imported = nullptr;
+        Array<ImportedTexture>* importedTextures = nullptr;
+        Array<RenderHandle>* retired = nullptr;
+    };
+
+    // 이번 장면의 요청을 모두 그린다. parameters와 bufferReads는 AddTerrainGrassPasses와 같다.
+    // 그리지 못한 요청은 오류를 남기고 넘어간다. 오류: 할당 실패.
+    Result<void> AddSurfaceTracePasses(SurfaceTraceFrame& frame,
+                                       const MeshPassParameters& parameters,
+                                       Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청 하나를 그리고 내보낸 handle을 준다. 오류는 요청의 결과다(21.6절 "실패"). index는 요청의
+    // 자리(View 블록)다.
+    Result<RenderHandle> AddSurfaceTracePass(SurfaceTraceFrame& frame,
+                                             const RenderSurfaceMaterialTraceRequest& request,
+                                             usize index, const MeshPassParameters& parameters,
+                                             Span<const GraphBufferView> bufferReads) noexcept;
+    // 요청을 검사하고 그릴 깊이 범위를 준다. 광선이 닿는 표면이 없으면 비어 있다. 오류:
+    // InvalidArgument(그릴 것이 없거나 너무 많음)·NotFound(행이나 섹션이 없음).
+    static Result<Optional<SurfaceTraceRange>>
+    SurfaceTraceRangeOf(const SurfaceTraceFrame& frame,
+                        const RenderSurfaceMaterialTraceRequest& request) noexcept;
+    // 요청의 섹션을 모두 기록한다. SurfaceTraceRangeOf가 받아들인 요청이어야 한다. indices에는
+    // 그리는 인스턴스의 GPU 행을 담는다. 하나라도 그릴 수 없으면 그 오류다.
+    Result<Span<const DrawBatch>>
+    RecordSurfaceTraceDraws(SurfaceTraceFrame& frame,
+                            const RenderSurfaceMaterialTraceRequest& request,
+                            GraphPassAccesses& accesses, Array<uint32>& indices) noexcept;
+    // 섹션 하나를 기록한다(인스턴스와 그리기 번호는 부르는 쪽이 채운다).
+    Result<void> RecordSurfaceTraceDraw(SurfaceTraceFrame& frame,
+                                        const RenderSurfaceTraceDraw& draw,
+                                        GraphPassAccesses& accesses, Array<GraphTexture>& declared,
+                                        DrawBatch& out) noexcept;
+    // 정점과 index 버퍼를 import해 pass 접근에 선언하고 out에 둔다. 오류: NotReady(업로드를
+    // 기다림)·DependencyFailed(올리지 못함)·import 실패.
+    Result<void> BindSurfaceTraceMesh(SurfaceTraceFrame& frame, const RenderMesh& mesh,
+                                      const MaterialVertexLayout& layout,
+                                      GraphPassAccesses& accesses, DrawBatch& out) noexcept;
+    // 그릴 머티리얼이다. 엔진 기본 머티리얼로 바꾸지 않는다. 오류: NotReady(기다림)·
+    // Unsupported(출력이 없음)·DependencyFailed(그릴 수 없음).
+    Result<MaterialGpu*> SurfaceTraceMaterialOf(SurfaceTraceFrame& frame,
+                                                RenderMaterialId id) noexcept;
+    // 광선을 따라 보는 view의 공유 상수 묶음이다.
+    Result<const SharedConstantBindings*>
+    BindSurfaceTraceView(SurfaceTraceFrame& frame, const RenderSurfaceMaterialTraceRequest& request,
+                         usize index, const SurfaceTraceRange& range) noexcept;
+    Result<ConstantBlock*> SurfaceTraceViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 그래프가 실행되는 동안 그 요청이 실패했다고 적는다.
+    void FailSurfaceTrace(uint32 request, ErrorCode error) noexcept;
+    // 모든 결과의 handle을 retired로 넘기고 비운다.
+    void RetireSurfaceTraceResults(Array<RenderHandle>& retired) noexcept;
+    // 게시하지 않은 결과가 있으면 알리고 버린다.
+    void DropSurfaceTraceResults(Array<RenderHandle>& retired) noexcept;
 
     // render target 그리기다(Docs/Design/RenderTargetTexture 7장 — RendererTargetDraws.cpp).
     //
@@ -3481,6 +3615,8 @@ private:
         GraphTexture sceneDepth;
         GraphBufferView lightData;
         GraphTexture shadowAtlas;
+        // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 없는 화면도 빈 것을 준다.
+        VirtualShadowReads virtualShadows;
         // 먼 하늘빛 LUT와 볼륨 안개 적분 볼륨이다(47.5d절 HV5 — 안개 평가, 없는 view는 검정 LUT·빈
         // 볼륨).
         GraphTexture distantSkyLightLut;
@@ -3755,7 +3891,7 @@ private:
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {
         explicit PolyteListPlan(Allocator& allocator) noexcept
-            : binColumns(allocator), displaced(allocator) {
+            : binColumns(allocator), displaced(allocator), undrawnBins(allocator) {
         }
 
         bool IsEmpty() const noexcept {
@@ -3769,6 +3905,9 @@ private:
         uint32 columns = 1;
         // 변위 머티리얼의 칸들이다(PolyteListInputs::displaced).
         Array<PolyteDisplacedColumn> displaced;
+        // 이번에 제대로 그리지 못했지만 다시 하면 그려질 수 있는 bin이다. 차례가 없고 겹칠 수 있다.
+        // 그림자처럼 결과를 다음 프레임에 남기는 쪽이 본다.
+        Array<uint32> undrawnBins;
     };
 
     // 그림자 묶음 하나의 목록이다(5.8.2절).
@@ -3808,6 +3947,8 @@ private:
         const MeshPassParameters* parameters = nullptr;
         // 섹션 상태 표(R32Uint)다.
         GraphBufferView sections;
+        // PolyteListBins의 같은 이름과 같다.
+        Array<uint32>* undrawnBins = nullptr;
     };
 
     // Radia 카드 페이지 하나에 그릴 Polyte 물체다(5.8.4절).
@@ -3856,13 +3997,28 @@ private:
     // MaterialGpu::polyte다.
     static const MaterialPassShaders& PolyteListShadersOf(PolyteListPass pass,
                                                           const MaterialGpu& material) noexcept;
-    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 오류: 할당 실패.
+    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 머티리얼의 자리를
+    // 잡지 못한 bin도 0으로 남고 plan.undrawnBins에 적는다. 오류: 할당 실패.
     Result<void> AssignPolyteListColumns(graphics::Device& device, PolyteListPass pass,
                                          Span<const PolyteShadingBin> bins,
                                          PolyteListPlan& plan) noexcept;
-    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame,
-                                      const PolyteListPassInputs& inputs,
-                                      const PolyteListTile& tile, GraphPassAccesses& accesses,
+    // 목록의 view 하나에서 머티리얼 셰이더로 그릴 bin들이다.
+    struct PolyteListBins {
+        PolyteListPass pass = PolyteListPass::Shadow;
+        Span<const PolyteShadingBin> bins;
+        // PolyteListPlan의 같은 이름과 같다.
+        Span<const uint32> binColumns;
+        const PolyteListOutput* lists = nullptr;
+        uint32 listView = 0;
+        // 기록하지 못한 bin을 더한다(PolyteListPlan::undrawnBins). null이면 적지 않는다.
+        Array<uint32>* undrawnBins = nullptr;
+    };
+
+    // state는 pass의 상태이고 셰이더는 이 함수가 채운다. 갖추지 못한 머티리얼은 뺀다. out은 그래프
+    // arena의 것이다. 오류: 할당 실패.
+    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame, const PolyteListBins& list,
+                                      const graphics::PipelineDesc& state,
+                                      GraphPassAccesses& accesses,
                                       Array<ImportedTexture>& importedTextures,
                                       Array<GraphTexture>& declared,
                                       Span<const polyte_bins::Draw>& out) noexcept;
@@ -3918,6 +4074,16 @@ private:
                                    const polyte_bins::TilePassInputs& tiles,
                                    const PolyteBasePassInputs& inputs, GraphPassAccesses& accesses,
                                    Array<ImportedTexture>& importedTextures) noexcept;
+    // 가상 그림자의 열린 화면에 Polyte 물체를 그린다(Docs/Design/VirtualShadows 5.4절). materials가
+    // 거짓이면 머티리얼이 깊이를 정하는 섹션도 고정 기능 셰이더로 그린다. parameters는 장면
+    // 자원이고 그래프 arena의 것이다. 이번에 제대로 그리지 못했지만 다시 하면 그려질 수 있는 셰이딩
+    // bin을 undrawnBins에 번호 오름차순으로 담는다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> AddVirtualShadowPolyte(const SceneGpuFrame& frame,
+                                        const VirtualShadowViewFrame& view,
+                                        const PolyteSceneBuffers& scene, bool materials,
+                                        const MeshPassParameters& parameters,
+                                        Array<ImportedTexture>& importedTextures,
+                                        Array<uint32>& undrawnBins) noexcept;
     // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
     // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
     // nullptr이다.
@@ -4126,6 +4292,9 @@ private:
     // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, velocity, 광원 데이터를
     // 채워 넘긴다. 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를
     // 돌려준다. 그때 조명은 그림자 맵을 읽는다. 누적한 신호는 buffers의 이력에 담는다.
+    // 이 화면의 그림자 광선이 쓸 광선 장면이다. 쏘지 않으면 null이다.
+    const RaySceneBinding* RayShadowSceneOf(RenderSceneId scene,
+                                            const RenderViewResult& view) const noexcept;
     Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                        RenderSceneId scene, const RenderViewResult& view,
                                        RayShadowInputs& inputs) noexcept;
@@ -4307,6 +4476,8 @@ private:
     // 셰이더와 열렸는가, 없다고 알렸는가(한 번)다.
     static constexpr uint32 EditorTerrainInput = DeformedMeshInputCount + 1;
     static constexpr uint32 EditorMeshInputCount = EditorTerrainInput + 1;
+    // 그 순번의 정점 입력이다.
+    static shader::VertexInputTypeId EditorMeshInputOf(uint32 input) noexcept;
     PassShaders hitProxyShaders_[EditorMeshInputCount];
     PassShaders editorSelectionShaders_[EditorMeshInputCount];
     bool hitProxyOpen_[EditorMeshInputCount] = {};
@@ -4352,6 +4523,13 @@ private:
     bool frameClothReady_ = false;
     // 위치 전용 그림자 depth(26.6절)다.
     PassShaders shadowShaders_;
+    // 가상 그림자의 풀에 그리는 셰이더(정점 입력마다 — hitProxyShaders_와 같은 번호)다.
+    // virtualShadowsOpen_은 virtualShadows_까지 모두 열렸는가다.
+    class VirtualShadowMaterials;
+    PassShaders virtualShadowDepthShaders_[EditorMeshInputCount];
+    bool virtualShadowsOpen_ = false;
+    // 셰이더를 새로 열었다. 다음 프레임이 앞선 실패를 지운다.
+    bool virtualShadowsReopened_ = false;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
     bool shadowAtlasLimitReported_ = false;
     // 그림자 캐시 복사 PS와 그 VS 항목(43.5c절 BW3a), 마지막 프레임의 그림자 view별 캐시 방식이다.
@@ -4707,6 +4885,10 @@ private:
     // PostTerrainGrassReadbacks가 게시하고 비운다.
     Array<TerrainGrassExport> terrainGrassResults_;
     uint64 terrainGrassResultsFrame_ = 0;
+    // 이번 프레임 AddScenePasses가 남긴 표면 물리 재질 결과와 그 프레임 번호다.
+    // PostSurfaceTraceReadbacks가 게시하고 비운다.
+    Array<SurfaceTraceExport> surfaceTraceResults_;
+    uint64 surfaceTraceResultsFrame_ = 0;
     // 이번 프레임 AddScenePasses가 남긴 render target 그리기 결과와 그 프레임 번호다.
     // PostTargetDrawResults가 게시하고 비운다.
     Array<RenderTargetDrawResult> targetDrawResults_;
@@ -4846,6 +5028,8 @@ private:
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
     PolyteListGpu polyteCardLists_;
+    // 가상 그림자의 풀과 그릴 목록이다(Docs/Design/VirtualShadows 8.1절).
+    RendererVirtualShadowsGpu virtualShadows_;
     // PolyteListPass마다의, 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 카드에는 없다. 정점 셰이더는
     // 픽셀 셰이더가 열렸을 때만 읽는다.
     FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];

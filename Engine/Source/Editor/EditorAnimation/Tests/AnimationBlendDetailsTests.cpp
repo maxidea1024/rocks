@@ -192,6 +192,8 @@ TEST(EditorAnimation_BlendDetailsBoneProfile) {
     REQUIRE(row != 0 && bench.Source().Describe(row, item));
     CHECK(item.nameWarningIsError &&
           ShowsAs(item.nameWarning.text, "The skeleton has no blend profile named Gone."));
+    // 이름의 툴팁은 필드의 설명 그대로다.
+    CHECK(!ShowsAs(item.toolTip.text, "The skeleton has no blend profile named Gone."));
     SharedPtr<ui::Element> cell = bench.Cell(row);
     ui::TextComboBox* list = Part<ui::TextComboBox>(cell);
     REQUIRE(list != nullptr && list->OptionCount() == 3 && list->SelectedIndex() == 2);

@@ -8,6 +8,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <LevelAssets/LevelAsset.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <StaticLighting/LightingPartPayload.h>
@@ -33,8 +34,10 @@ public:
     LevelLoaderLighting& operator=(const LevelLoaderLighting&) = delete;
 
     // level의 주 몫이나 cell(NoStreamingCell이 아니면) 몫의 정보를 옮긴다. 몫이 없으면 빈
-    // 상태로 성공한다. cell은 셀 표 안이다. 오류: 할당 실패.
-    Result<void> Open(AssetId asset, const LevelAsset& level, int32 cell) noexcept;
+    // 상태로 성공한다. record는 그 셀의 기록이고 주 몫이면 null이다. 부르는 동안만
+    // 본다. 오류: 할당 실패.
+    Result<void> Open(AssetId asset, const LevelAsset& level, int32 cell,
+                      const StreamingCellRecord* record) noexcept;
 
     // 아직 읽을 몫이 있는지다(없거나 버렸으면 거짓).
     bool IsActive() const noexcept {

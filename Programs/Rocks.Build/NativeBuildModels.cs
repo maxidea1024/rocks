@@ -172,6 +172,11 @@ public enum CodeOptimization { Default, Never, Always }
 /// </summary>
 public enum NativeLanguage { Cpp, C, ObjectiveCpp, ObjectiveC }
 
+/// <summary>
+/// C 번역 단위의 표준이다(<see cref="NativeModuleInput.CStandard"/>). 기본은 C17이다.
+/// </summary>
+public enum CLanguageStandard { C17, C23 }
+
 /// <summary>호스트 실행 도구와 target SDK/ABI 신원을 분리하여 전달한다.</summary>
 public sealed record NativeToolchain
 {
@@ -452,6 +457,11 @@ public sealed record NativeModuleInput
     // 된다. dependency로 전파하지 않는다.
     public bool Exceptions { get; init; }
 
+    // 이 모듈의 C 번역 단위(.c)를 컴파일하는 표준이다. C23은 -std=c23을 프로필의 -std=c17 뒤에 둔다. 서드파티 모듈만 바꿀 수 있고
+    // (ThirdParty.json cStandard — 가중치 파일을 #embed로 넣는 Open Image Denoise), 아니면 입력 오류다(Docs/Design/Compression.ko.md
+    // 3.3절). Objective-C·C++ 번역 단위와 dependency에는 영향이 없다.
+    public CLanguageStandard CStandard { get; init; } = CLanguageStandard.C17;
+
     // 리플렉션 메타데이터 헤더의 include 철자다(이 모듈의 public 또는 private include 디렉터리 기준,
     // Docs/Design/ReflectionFoundations.ko.md 1.1·1.10절). 모듈 규칙은 쓰지 않는다 — MetadataLayout이 ModuleDirectory 안 include
     // 디렉터리의 표지(ROCKS_CLASS·ROCKS_STRUCT·ROCKS_ENUM) 헤더를 찾아 채우고(규칙이 채우면 거부한다), 생성 include 디렉터리
@@ -678,11 +688,14 @@ public static class LinkTypes
     public static string ApiDefine(NativeModuleInput module, bool own, NativeLinkType linkType, NativePlatform platform)
     {
         // 미리 빌드한 공유 라이브러리 모듈(PrebuiltShared)은 소스가 없어도 공유 라이브러리가 있다 — 쓰는 쪽은 import다.
-        bool hasBinary = module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0 ||
-            module.PrebuiltShared;
+        bool hasBinary = HasCompiledSources(module) || module.PrebuiltShared;
         string value = linkType == NativeLinkType.Monolithic || !hasBinary ? "" : own ? ExportSpelling(platform) : ImportSpelling(platform);
         return ApiMacro(module.Name) + "=" + value;
     }
+
+    /// <summary>C++·C 번역 단위가 되는 소스가 있는가다. ISPC 원본은 세지 않는다(API 매크로를 쓰지 않는다).</summary>
+    internal static bool HasCompiledSources(NativeModuleInput module) =>
+        module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0;
 
     /// <summary>
     /// 링크 방식이 그 구성을 빌드할 수 있는가다. Modular는 Debug·Development만이다(배포·sanitizer·coverage 구성은 Monolithic — 입력 검사와
@@ -808,6 +821,9 @@ public sealed record NativeBuildRequest
     // 액션의 도구 프로세스를 돌린다. null이면 ProcessRunner다. 시험이 액션 하나를 붙잡아 둘 때 쓴다.
     internal Func<ProcessSpec, CancellationToken, Task<ProcessResult>>? RunProcess { get; init; }
 
+    // include 결과를 확인하는 방식이다(환경 변수 ROCKS_INCLUDE_CHECK — Docs/Design/BuildReuse 10.6절). action key와 도구 빌드 ID에는 들어가지 않는다.
+    public NativeIncludeCheck IncludeCheck { get; init; } = NativeIncludeChecks.FromEnvironment();
+
     // 설치 SDK 게임 빌드의 SDK 루트다(그 밖에는 null). 도구 빌드 ID의 경로 키 `sdk:`의 기준이다.
     public string? SdkDirectory { get; init; }
 
@@ -831,6 +847,11 @@ public sealed record NativeBuildRequest
     // 도구 빌드 ID와 compile_commands.json에는 반영되지 않는다.
     public bool Adaptive { get; init; }
 
+    // RootDirectory가 속한 작업 사본에서 이 빌드를 시작할 때 받은 `git status --porcelain=v1 -z --untracked-files=all` 출력이다(예: 빌드 증거의
+    // BuildEvidence.GitStatusAtStart). 있으면 엔진이 작업 파일을 구하려고 status를 다시 부르지 않는다. null이면 엔진이 부른다. 그 뒤에 고친
+    // 파일은 묶음에 남아 묶음째 다시 컴파일되고 다음 빌드에서 분리된다(내용은 action key가 보므로 결과는 맞다).
+    public string? WorkingCopyStatus { get; init; }
+
     // 작업 파일 집합(정규 절대 경로)이다. null이면 Adaptive에 따라 엔진이 구한다. 시험이 git 없이 집합을 주입할 때 쓴다.
     internal IReadOnlySet<string>? WorkingSet { get; init; }
 
@@ -849,6 +870,7 @@ public sealed record NativeBuildRequest
 
     // 계획만 세우는가(명령 옵션 --plan-only on). true면 생성 TU·묶음 파일·compile_commands.json까지 쓰고 action은 하나도 실행하지 않는다
     // (증분 기록도 건드리지 않는다). clangd 입력이나 묶음 구성을 빌드 없이 얻을 때 쓴다. 결과의 Actions는 비어 있고 PlanOnly가 참이다.
+    // 확실한 include 소유 위반이 있으면 파일을 쓴 뒤 실패로 끝난다.
     public bool PlanOnly { get; init; }
 
     // 계획 방식이다(Docs/Design/ProjectFiles.ko.md 8.1절). Ide는 IDE 프로젝트 파일 생성용 계획으로, 출력에 아무것도 쓰지 않고 생성물의
@@ -944,4 +966,7 @@ public sealed record NativeBuildResult
     // Modular 타깃의 모듈 manifest 경로다(Docs/Design/BuildTargets 3.8절 BS8d1 — ModuleManifests). Monolithic·모듈 표 제공 모듈에 닿지
     // 않는 빌드·실패한 빌드는 null이다.
     public string? ModuleManifestPath { get; init; }
+
+    // include 결과의 새 판정을 지금 판정과 견준 결과다(Docs/Design/BuildReuse 10.6절). 판정을 껐으면 null이다.
+    public IncludeCheckReport? IncludeCheck { get; init; }
 }

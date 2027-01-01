@@ -779,6 +779,18 @@ TEST(PrefabRebase_CookedBatchRejectsUnapplied) {
         CHECK(scene.prefabs->LiveActors(FixedId(PrefabId)) == live);
     }
 
+    // 낡은 항목을 받겠다고 한 인스턴스는 그 항목만 빼고 진단과 함께 만든다(16.45.16절 Tryout).
+    for (usize index = 0; index < 2; ++index) {
+        SpawnPrefabParams accepting = scene.Params();
+        Array<PrefabOverrideIssue> issues(env.allocator);
+        accepting.overrides = rejected[index];
+        accepting.issues = &issues;
+        accepting.acceptStaleOverrides = true;
+        REQUIRE(SpawnPrefab(*scene.prefabs, scene.PrefabLease(), accepting));
+        REQUIRE(!issues.IsEmpty());
+        CHECK(issues[0].code == codes[index]);
+    }
+
     params[1].overrides = &clean;
     REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
     REQUIRE(out.Size() == BatchCount);

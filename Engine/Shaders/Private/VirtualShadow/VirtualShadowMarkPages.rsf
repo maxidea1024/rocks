@@ -1,0 +1,37 @@
+// CPU가 정한 자리를 표시한다(엔진 셰이더 타입 VirtualShadowMarkPagesCompute — Docs/Design/VirtualShadows 3.4절의 거친
+// 페이지와 10.10절의 반투명). 플래그가 있으면 페이지를 요청하고, 없으면 받는 곳 mask로 거르는 맵의 칸을 켠다.
+#include "/Engine/Private/VirtualShadow/VirtualShadowPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
+
+[numthreads(64, 1, 1)]
+void VirtualShadowMarkPagesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index >= VirtualShadowPages.virtualShadowPool.w) {
+        return;
+    }
+
+    const uint4 mark = virtualShadowMarks.Load4(index * VirtualShadowMarkWords * 4u);
+    const uint mip = mark.y & 0xFFu;
+    const uint flags = mark.y >> 8u;
+    const uint2 low = uint2(mark.z & 0xFFFFu, mark.z >> 16u);
+    const uint2 high = uint2(mark.w & 0xFFFFu, mark.w >> 16u);
+    const uint2 lowPage = low / VirtualShadowMaskCells;
+    const uint2 highPage = high / VirtualShadowMaskCells;
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(mark.x);
+    [loop] for (uint y = lowPage.y; y <= highPage.y; ++y) {
+        [loop] for (uint x = lowPage.x; x <= highPage.x; ++x) {
+            const uint cell = VirtualShadowCellOf(map.firstMip, mip, uint2(x, y));
+            if (flags != 0u) {
+                virtualShadowRequests.InterlockedOr((map.table + cell) * 4u, flags);
+            } else if (VirtualShadowCullsByMask(map)) {
+                const uint2 origin = uint2(x, y) * VirtualShadowMaskCells;
+                const uint2 bits =
+                    VirtualShadowMaskBits(max(low, origin) - origin,
+                                          min(high, origin + (VirtualShadowMaskCells - 1u)) - origin);
+                const uint address = (map.mask + cell * VirtualShadowMaskWords) * 4u;
+                virtualShadowFlags.InterlockedOr(address, bits.x);
+                virtualShadowFlags.InterlockedOr(address + 4u, bits.y);
+            }
+        }
+    }
+}

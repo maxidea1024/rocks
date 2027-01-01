@@ -10,9 +10,6 @@ namespace rocks::render {
 
 namespace {
 
-// 광원 데이터에서 contact shadow·층의 칸이다(LightGrid.h의 표).
-constexpr uint32 LightContactRow = 9;
-
 // 고를 광원 하나와 그 순서다.
 struct Candidate {
     RayShadowLight light;
@@ -142,8 +139,9 @@ Result<void> SelectRayShadowLights(const RenderView& view, const ViewLights& lig
             return pushed;
         }
 
-        float& cell =
-            grid.forwardLightData[light.lightIndex * ForwardLightFloat4Count + LightContactRow].w;
+        float& cell = grid.forwardLightData[light.lightIndex * ForwardLightFloat4Count +
+                                            ForwardLightContactRow]
+                          .w;
         cell = PackRayShadowCell(cell > 0.5f, static_cast<uint32>(layer) + 1);
     }
 

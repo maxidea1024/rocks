@@ -29,6 +29,9 @@ struct MaterialArtifactLinks {
     // specularProfiles ++ 사슬 layerSpecularProfiles)다. 노드에 profile이 없으면
     // DefaultSpecularProfileReference다(LayeredSurface 12.3절).
     Span<const uint32> specularProfiles{};
+    // 물리 재질 출력(출력 번호 순)마다 artifact 주인의 물리 재질 번호(루트
+    // referencedPhysicalMaterials ++ 사슬 layerPhysicalMaterials)다(21.5절).
+    Span<const uint32> physicalMaterialOutputs{};
 };
 
 } // namespace rocks

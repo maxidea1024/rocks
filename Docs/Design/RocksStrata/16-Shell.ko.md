@@ -53,7 +53,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 호스트 `Run` 순서다.
 
-1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절)·`--graphics-validation`·`--gpu-validation`(개정 10 — UE `-d3ddebug`·`-gpuvalidation`: 장치를 검증 계층·GPU 기반 검증으로 만든다, 끝날 때 오류 수를 Error로 남긴다). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
+1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절)·`--graphics-validation`·`--gpu-validation`(개정 10 — UE `-d3ddebug`·`-gpuvalidation`: 장치를 검증 계층·GPU 기반 검증으로 만든다, 끝날 때 오류 수를 Error로 남긴다)·`--warp`(개정 13 — UE `-warp`: 그래픽 카드 대신 CPU로 그린다. D3D11·D3D12만이고 다른 backend면 경고하고 카드를 쓴다). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
 4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
@@ -134,10 +134,59 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - **창 그림**(O2): `DemoRasterImages`를 UiWindowHost `Rendering/WindowRasterImages`로 옮긴다(이름은 Rocks식 — 엔진 SVG 하나를 크기마다 래스터화). 경로·크기 상수(Rocks 로고 창 아이콘, 스포이드 커서와 hotspot)도 함께 둔다. 셸은 둘을 읽어 `UiWindowSet::SetWindowImages`에 건다. 못 읽으면 원인 Warning 뒤 OS 기본 아이콘·Crosshair다(UiDemo와 같다). UiDemo는 UI 세션의 UiDemo 편집 구간이 끝난 뒤 이것으로 바꾸고 `DemoRasterImages`를 지운다.
 - **창 캡처**: `UiWindowSet::CaptureWindow(UiWindow&, Array<uint8>& rgba, uint32& width, uint32& height)` — 그 창의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려 RGBA(위→아래, 4 byte/픽셀)로 읽는다. Step 밖에서 부른다. 한 번도 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas revision과 맞지 않으면(크기 조절 반영 전·atlas 비움 뒤 — 틀린 그림을 성공으로 내지 않게) `NotReady`이고 호출자는 Step을 한 번 더 돈다(self-test는 `MaxCaptureAttempts`(3)까지). 숨긴 창도 된다(self-test).
 - **PPM**: `EncodePpm(rgba, width, height, out)`(UiWindowHost `Capture/PpmImage.h` — P6 RGB). UiDemo 갤러리 캡처의 PPM 쓰기도 위 편집 구간 뒤 이것으로 바꾼다.
-- **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 메뉴 막대·독 영역·상태 표시줄 영역의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
+- **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 독 영역과 상태 표시줄의 Output Log 서랍 단추의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
 - **self-test 프레임 돌리기**(`DrawShellFrames`): 조작 뒤 Step을 `ShellCheckFrames`(3)번 돌려 미룬 일(창 빼기·메뉴·도구 막대 다시 짓기·레이아웃)을 반영한다. 실패는 Step 오류뿐이다(원인 이름 Error 로그). Step은 바뀐 것이 있을 때만 다시 그리므로(`UiWindowSet::Step`이 참 = 다시 그린 창 있음) "세 프레임 동안 다시 그린 창 없음"은 실패가 아니다 — 그것을 실패로 보면 앞 조작에서 이미 다 그린 뒤 같은 상태를 다시 확인하는 검사(같은 에셋 다시 열기 뒤 캡처, 창 닫기, 모달 버튼 뒤)가 비동기 일이 언제 끝나는지에 따라 갈렸다(개정 8 전 "The shell drew no frame" 실패 여섯 건). 그리기 확인은 캡처 몫이다: 한 번도 그리지 않은 창은 `CaptureWindow`가 NotReady이고 `Capture`는 Step을 한 번 더 돌고 다시 찍어 `MaxCaptureAttempts`(3)번째에도 NotReady면 실패한다(그래서 그리지 못하는 셸은 주 창 캡처에서 실패한다). 한 번 그린 창은 캡처가 늘 그 마지막 batch로 성공하므로, 조작 뒤 내용이 그려졌는지는 캡처한 그림의 픽셀 표본(`HasMarksOnOwnBackground` 등)이 본다.
 - **`--snapshot`**: self-test처럼 숨긴 창·WARP 장치·배율 1로 셸을 조립해 몇 프레임 그린 뒤 캡처해 `Saved/RocksStrata/Shell.ppm`(현재 폴더 기준 — UiDemo `Saved/UiDemo`와 같은 자리)에 원자 교체로 쓴다(`WriteFileAtomically`). 사람 확인 자료이고 통과 기준이 아니다. 쓰기 실패는 원인 이름과 Error, 종료 코드 `SnapshotFailed`(10).
 - **ShaderCompileWorker 찾기**: 출력을 지정한 빌드(CI `/p:NativeOutput=X`)는 선행 타깃을 `X-shadercompileworker`에 둔다(빌드 도구 `SeparateTargetOutput`). `FindShaderCompileWorker`가 이 자리도 찾는다(ST3e에서 드러남 — 시험 `ShaderWorkerLocation*`).
+
+### 16.15 self-test를 고르고 나누기(개정 12)
+
+self-test는 창이 늘면서 한 번에 60분이 넘게 걸린다. 끝의 창 하나가 실패해도 처음부터 다시 돌려야 한다. 그래서 검사마다 이름을 붙이고, 고르고, 나누어 따로 돌린다. 인자가 없으면 앞과 같이 전부, 같은 차례로 돈다.
+
+| 인자(`--self-test`와 함께) | 뜻 |
+|---|---|
+| `--self-test-only=<이름,…>` | 이 검사만 돈다 |
+| `--self-test-skip=<이름,…>` | 이 검사를 뺀다. only와 함께 쓰면 고른 것에서 뺀다 |
+| `--self-test-part=<k>/<n>` | 고른 것을 n으로 나눈 k번째(1부터)만 돈다. n개를 모두 돌리면 빠지는 검사가 없다 |
+| `--self-test-list` | 고른 검사의 이름과 걸리는 시간(초)을 도는 차례로 알리고 끝낸다. 창과 장치를 만들지 않는다 |
+| `--self-test-folder=<폴더>` | self-test 프로젝트와 캡처를 둘 폴더다. 없으면 `Saved/RocksStrata`다. 여러 개를 함께 돌리면 저마다 다른 폴더를 준다 |
+| `--self-test-screen=<폭>x<높이>` | 작업 영역이 이만한 화면에서 도는 것처럼 창을 놓는다. CI의 화면은 1024x768이고 작업 표시줄을 빼면 `1024x720`이다. 작은 화면에서만 나는 실패를 큰 화면의 컴퓨터에서 다시 볼 때 쓴다 |
+| `--ui-scale=<%>` | 창이 이 배율의 모니터에 있는 것처럼 연다(100–500). self-test가 아닌 실행에도 준다. 배율이 100%인 컴퓨터에서 150%와 200%의 화면을 볼 때 쓴다. Windows가 배율 메시지를 다른 프로그램에서 받지 않아 밖에서는 바꿀 수 없다 |
+
+- **이름.** `Tryout`, `Level.Viewport`, `NewAsset.StaticMesh`처럼 점으로 묶는다. 끝에 `*`를 쓰면 앞이 같은 것 모두다(`NewAsset.*`). 대소문자는 가리지 않는다. 어느 검사와도 맞지 않는 이름이 하나라도 있거나, 고른 것이 없거나, 인자의 값이 비었으면 그 이름을 Error로 알리고 `InvalidArguments`로 끝낸다. 오타 하나로 아무것도 검사하지 않고 통과하면 안 된다.
+- **기대는 검사.** 앞 검사가 만든 것을 쓰는 검사는 표의 `needs`에 그 이름을 적는다(둘까지). 고르면 함께 돈다. 기대는 검사를 skip으로 뺐으면 오류다. 기대는 것이 없으면 건너뛰지 않고 실패한다. Save Content 물음은 앞의 머티리얼 창 검사가 열어 둔 사본을 썼는데, 자기 사본을 만들도록 바꿔 따로 돌 수 있다.
+
+| 검사 | 기대는 것 |
+|---|---|
+| `SampleAssets` | `NewAsset.SoundGraph`가 만든 소리 에셋 |
+| `Level.Tryout`, `Level.Viewport` | 레벨에 끌어다 놓는, `NewAsset.SoundGraph`가 만든 소리 에셋 |
+| `Level.Tryout`, `Level.Picture`, `Level.Viewport` | `Level`이 만들어 연 레벨 |
+| `MeshPreview.SkeletalMesh`, `Sample.*` | `MeshPreview.Import`가 임포트한 스킨 메시 |
+
+- **나누기.** 표의 `seconds`(잰 시간)로 오래 걸리는 것부터, 그것을 더했을 때 가장 적게 걸리는 몫에 넣는다. 기대는 검사가 그 몫에 없으면 그 시간도 더해 센다. 그래서 비싼 것에 기대는 검사는 같은 몫으로 모이고, 싼 준비는 몫마다 되풀이된다. 같은 인자는 늘 같은 몫을 준다. `seconds`는 나누는 데만 쓰므로 틀려도 검사 결과는 같다. 몫이 비면 오류다.
+- **빠진 것을 알림.** 표에 없는 이름으로 묻거나, 골랐는데 돌지 않은 검사가 있으면 self-test가 실패한다. 표와 코드가 어긋난 채 검사가 조용히 사라지지 않는다.
+- **늘 하는 것.** 셸 구조 검사와 끝의 "열린 레벨이 없다" 검사는 고르지 않아도 한다. 다른 검사가 모두 그 위에 선다.
+- **사용자 프로젝트.** 콘텐츠를 바꾸는 검사(`scratchOnly`)는 self-test가 만든 프로젝트에서만 있다. 프로젝트를 준 실행에서 그 이름을 고르면 맞는 것이 없다는 오류다.
+- **되풀이 없애기.** 에셋 새로 고침 검사(`AssetRefresh`)는 메시가 보일 때까지 기다리려고 메시 편집기의 창 검사를 통째로 한 번 더 돌았다(200초). 로드가 끝날 때까지 기다리는 것으로 바꾼다. 그 창 검사는 `MeshPreview.StaticMesh`가 한다.
+- **함께 돌릴 때.** self-test는 폴더의 `SelfTest.lock`을 잠그고 돈다. 같은 폴더를 쓰는 self-test가 이미 돌고 있으면 그 프로젝트를 지우지 않고 오류로 끝낸다. 프로젝트와 캡처 말고 나누어 쓰는 것은 엔진 콘텐츠와 셰이더 캐시인데, 에디터 여러 개가 함께 쓰는 자리라 그대로 둔다. WARP는 CPU를 모두 쓰므로 프로세스 수만큼 빨라지지는 않는다.
+- **작은 화면(개정 15).** 검사는 화면 크기에 기대지 않는다. CI의 화면은 1024×720이라 에셋 창이 666×468로 열리고, 그 크기에서 네 검사가 실패했다. 제품은 맞게 움직였고 검사가 큰 창을 짐작했다.
+  - 툴바의 콤보는 폭이 모자라면 넘침 메뉴로 들어간다. 메뉴를 여는 검사는 `ToolBarMenuCheck`로 연다. 콤보가 보이면 그 단추로, 넘쳤으면 넘침 메뉴의 줄로 연다. 줄에 이름이 없으면 사람이 고를 수 없으므로 실패다.
+  - 플레이어 창이 겹치지 않는지는 320×240 창으로 본다. 기본 크기(640×480) 둘은 1024 화면에 나란히 들지 않고, 그때 놓는 규칙(57.4절 4, UE와 같음)은 맨 윗줄로 되돌아가 겹쳐 놓는다.
+  - 물체의 색을 세는 검사는 픽셀 수가 아니라 창 넓이의 몫(0.5%)으로 본다.
+  - 상태 표시줄을 그렸는지는 막대 한가운데가 아니라 Output Log 서랍 단추에서 본다. 폭이 1024이면 한가운데가 콘솔 입력 칸이고, 그 색(0F0F0F)은 창 바탕(151515)과 허용치(8) 안에서 같다.
+  - 캡처에서 볼 자리는 그리기가 꼭짓점을 맞추는 규칙(가까운 정수, .5는 올림)으로 구한다(`ToPixelRect`). 소수점을 버리면 배치가 244.5 같은 자리일 때 한 화소 위를 보고, 지평선이 칸 경계에 걸린 썸네일에서 허용치를 넘는다.
+  - 목록의 행을 보는 검사는 그 행을 보이는 데로 옮기고 행 요소가 있는지부터 본다. 낮은 Outliner에는 행이 셋쯤만 보이고, 화면 밖의 행은 요소가 없다. 행이 없어도 참이 되는 "표시가 없다"로 끝내지 않는다.
+  - 화면의 그림을 견주는 검사는 찍기 전에 포인터를 창 밖으로 옮기고 툴팁을 닫는다. 앞 검사가 둔 포인터 아래의 툴팁이 느린 컴퓨터에서 그림을 덮는다.
+- **시험.** 고르기(그대로, `*`, 대소문자, 맞지 않는 이름, 빈 항목), 빼기, 기대는 것 더하기와 뺀 것에 기대는 오류, 나누기(모두 모으면 전부, 몫마다 기대는 것이 있음, 같은 답, 빈 몫, 틀린 글), 표의 이름이 겹치지 않고 `needs`가 앞에 있음, 돌지 않은 것 찾기를 EditorTests가 장치 없이 본다.
+
+### 16.16 켜 둔 에디터의 화면 찍기(개정 16)
+
+사람이 쓰는 것처럼 움직인 에디터의 화면을 스크립트가 찍어 확인할 때 쓴다. 창 그림을 OS에서 얻으면 원격 접속이 끊기거나 화면이 잠긴 동안에는 마지막 그림만 나온다. self-test의 캡처(16.14절)처럼 GPU에서 읽으면 늘 된다.
+
+- **켜기.** `--capture-requests=<폴더>`를 준 실행에서만 한다. 없으면 파일을 보지 않는다. `--self-test`·`--snapshot`과 함께 쓰면 `InvalidArguments`다. 홈 창만 띄운 실행은 하지 않는다.
+- **요청.** 폴더에 `capture.request`를 둔다. 내용은 찍을 이름이고 글자·숫자·`-`·`_`만 64자까지다. 다른 이름으로 쓴 뒤 옮겨야 반쯤 쓴 파일을 읽지 않는다. 에디터는 쉬는 동안 입력을 기다리므로 창에 아무 메시지나 보내 깨운다.
+- **답.** 열린 창마다 `<이름>-<번호>.ppm`을 쓰고 요청 파일을 지운다. 0번이 주 창이고 나머지는 연 차례다. 지워진 것이 끝났다는 표시다.
+- **아직 그리지 않은 창.** 요청을 두고 30프레임까지 다시 찍는다. 그래도 그려지지 않은 창은 빼고 Warning을 남긴다.
 
 ### 16.11 개정 기록
 
@@ -154,3 +203,11 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 9 | 셸의 시작 단계 넘기기(16.14절 — 사용자 보고 "스플래시가 5–7%에서 한참 멈춘다"): `EditorShellArgs::enterStartupStage`로 장치 생성 직전 Shaders, lane 시작 뒤 FirstFrame. 셰이더 컴파일이 FirstFrame 첫머리에 문구 없이 묻혀 있었다 |
 | 10 | 16.5절 1·16.6절 STD300(사용자 보고 "자동 시험 끝에 빨강·초록 화면이 잠깐 보인다", 종료 때 사용 중 GPU 자원 해제): self-test가 창을 하나도 띄우지 않음, 그래픽 검증을 늘 켜고 오류가 있으면 실패, `--graphics-validation`·`--gpu-validation` |
 | 11 | 16.7절 CI: Editor 빌드와 self-test를 따로 된 job으로 나누고 셰이더 도구 셋을 받게 함(도구가 없어 self-test가 시작하지 못했다) |
+| 12 | self-test를 고르고 나누기(16.15절, 리뷰 반영: 둘에 기대는 검사, 폴더 잠금, 빈 값 오류): 검사마다 이름, `--self-test-only`·`--self-test-skip`·`--self-test-part`·`--self-test-list`·`--self-test-folder`, 기대는 검사, 빠진 검사 알림, 에셋 새로 고침 검사의 되풀이 없애기 |
+| 13 | 16.5절 1: `--warp`. 그래픽 카드를 다른 일이 쓰는 동안에도 에디터를 띄워 화면을 확인할 수 있어야 한다 |
+| 14 | `--self-test-screen`(16.15절): CI에서만 실패하는 검사를 같은 크기의 화면에서 다시 돌려 볼 수 있어야 한다 |
+| 15 | 작은 화면에서도 통과하는 self-test(16.15절): `ToolBarMenuCheck`, 작은 플레이어 창, 창 넓이로 정하는 색 기준. CI의 실패 여섯의 원인이 창 크기였다 |
+| 16 | `--capture-requests`(16.16절): 켜 둔 에디터의 창을 GPU에서 읽어 찍는다. 원격 접속이 끊긴 동안에는 창 그림을 얻을 수 없어 화면 확인이 멈췄다 |
+| 17 | `--ui-scale`(16.15절): 높은 배율의 화면을 확인할 길이 없었다. PlatformWindow에 `SetWindowScaleOverride` |
+| 18 | 상태 표시줄의 픽셀 검사를 서랍 단추에서 봄(16.15절 "작은 화면"): 한가운데는 창 폭에 따라 콘솔 입력 칸이다 |
+| 19 | 작은 화면의 self-test 실패 둘(16.15절 "작은 화면"): 캡처의 자리를 그리기처럼 반올림, 보이지 않는 목록 행을 보이게 한 뒤 검사 |

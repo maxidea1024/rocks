@@ -57,18 +57,23 @@ struct TextureDocument {
         return document.graphs[0];
     }
 
+    // Add와 Connect가 넣는 그래프다.
+    nodegraph::Graph& Target() noexcept {
+        return document.graphs[target];
+    }
+
     Guid Add(StringView type) noexcept {
         nodegraph::GraphNode node(env.allocator);
         node.id = Guid{TextureNodeIdHigh, ++nodeCount};
         node.type = env.Intern(type);
         node.typeSchemaVersion = TextureNodeVersion;
         const Guid id = node.id;
-        ready = Main().nodes.TryPushBack(Move(node)).IsOk() && ready;
+        ready = Target().nodes.TryPushBack(Move(node)).IsOk() && ready;
         return id;
     }
 
     nodegraph::GraphNode& Node(Guid id) noexcept {
-        for (nodegraph::GraphNode& node : Main().nodes) {
+        for (nodegraph::GraphNode& node : Target().nodes) {
             if (node.id == id) {
                 return node;
             }
@@ -83,7 +88,7 @@ struct TextureDocument {
         edge.fromPin = env.Intern(fromPin);
         edge.toNode = to;
         edge.toPin = env.Intern(toPin);
-        ready = Main().edges.TryPushBack(edge).IsOk() && ready;
+        ready = Target().edges.TryPushBack(edge).IsOk() && ready;
     }
 
     // value.kind는 핀에서 정한다. schema가 거부하면 거짓이다.
@@ -157,6 +162,8 @@ struct TextureDocument {
     nodegraph::GraphDocument document;
     nodegraph::GraphPinValueReject reject;
     uint64 nodeCount = 0;
+    // Target의 번호다. 하위 그래프를 채울 때 바꾼다.
+    usize target = 0;
     bool ready = false;
 };
 

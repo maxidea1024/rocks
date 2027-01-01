@@ -16,9 +16,10 @@
 #include "/Engine/Private/Polyte/PolyteDeform.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacementTable.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
-#include "/Engine/Private/Polyte/PolyteSkin.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
 #include "/Engine/Private/Polyte/PolyteTessellation.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+#include "/Engine/Private/Polyte/PolyteWindow.rsh"
 #include "/Engine/Shared/PolyteShadingLayout.h"
 
 // 어느 줄에도 들지 않는다.
@@ -28,13 +29,19 @@ uint PolyteTessellationRowOffset(uint row, uint field) {
     return (PolyteTessellationHeaderWords + row * PolyteBinStateWords + field) * 4u;
 }
 
+// 모든 view가 줄을 함께 쓰는가다(가상 그림자). 이때 보이는 cluster마다 창이 하나 있다.
+bool PolyteTessellationSharesRows() {
+    return (PolyteTessellate.polyteTessellationSizes.w & PolyteListSharedRows) != 0u;
+}
+
 // 섹션을 그리는 줄이다. 밀지 않거나 숨긴 섹션, 이 pass가 그리지 않는 섹션은 줄이 없다.
 uint PolyteTessellationRowOf(uint state, uint view) {
-    const uint columns = PolyteTessellate.polyteTessellationSizes.w;
+    const uint columns = PolyteTessellate.polyteTessellationSizes.w & ~PolyteListSharedRows;
+    const uint firstRow = PolyteTessellationSharesRows() ? 0u : view * columns;
     const uint bin = state >> PolyteSectionBinShift;
     const uint column = columns != 0u ? polyteBinRemap[bin] : bin;
     const bool drawn = (state & (PolyteSectionDisplaced | PolyteSectionHidden)) == PolyteSectionDisplaced;
-    return drawn && column != 0u ? view * columns + column : PolyteNoTessellationRow;
+    return drawn && column != 0u ? firstRow + column : PolyteNoTessellationRow;
 }
 
 // ---- 바탕 삼각형 ----
@@ -85,6 +92,23 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
     const PolyteTransform transform =
         MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4, cameraHigh.xyz,
                             polyteViews[view + PolyteViewCameraLow].xyz, base.toClip);
+    if (PolyteTessellationSharesRows()) {
+        // 거리 1 cm에 있는 1 cm의 픽셀 수는 맵 전체의 투영에서 잰다.
+        const float3 up = float3(base.toClip[0].y, base.toClip[1].y, base.toClip[2].y);
+        const float height = polyteViews[view + PolyteViewSizes].y;
+        base.use = PolyteDisplacementInView(base.use, 0.5 * length(up) * height,
+                                            (viewFlags & PolyteViewOrtho) != 0u ? 1.0 : cameraHigh.w);
+        // 창 밖의 patch는 그려도 버려지므로 화면을 창으로 좁힌다. 위치를 옮기는 식에는 toClip을 쓰지 않는다.
+        const uint visible = (surface >> PolyteVisibilityTriangleBits) - 1u;
+        const uint windows = PolyteWindowStart(PolyteTessellate.polyteTessellationSizes.z);
+        const VirtualShadowWindow window =
+            DecodePolyteWindow(polyteVisibleRead.Load2((windows + visible * PolyteWindowWords) * 4u));
+        [unroll]
+        for (uint axis = 0u; axis < 4u; ++axis) {
+            base.toClip[axis] = VirtualShadowWindowClip(window, base.toClip[axis]);
+        }
+    }
+
     const float pad = polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].x;
     const float3 axisX = float3(base.toClip[0].x, base.toClip[1].x, base.toClip[2].x);
     const float3 axisY = float3(base.toClip[0].y, base.toClip[1].y, base.toClip[2].y);
@@ -95,14 +119,15 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
     base.scale = PolyteLargestScale(transform.column0.xyz, transform.column1.xyz, transform.column2.xyz);
     base.always = (draw.flags & PolyteAlwaysVisible) != 0u;
     base.clipsNear = (viewFlags & (PolyteViewOrtho | PolyteViewNoNearClip)) == 0u;
-    const PolyteSkinPose pose = LoadPolyteSkinPose(polyteScene, polyteSkin, draw.row, cluster);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
     const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
     const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface & PolyteVisibilityTriangleMask);
     [unroll]
     for (uint corner = 0u; corner < 3u; ++corner) {
         base.positions[corner] = PolyteTranslatedPosition(
             transform, DeformPolytePosition(deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster,
-                                                                            corners[corner], pose.current)));
+                                                                            corners[corner], pose)));
     }
 
     return base;
@@ -206,7 +231,8 @@ void PolyteTessellateClustersCompute(uint3 groupId : SV_GroupID, uint groupIndex
     const uint ranges =
         added.used && added.cluster.brickCount == 0u ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
-        const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
+        const uint section = LoadPolyteRangeSection(polytePages, added.cluster, range);
+        const uint state = PolyteSectionState(added.row, added.flags, section);
         if (PolyteTessellationRowOf(state, added.view) != PolyteNoTessellationRow) {
             uint at = 0u;
             polyteTessellation.InterlockedAdd(PolyteTessellationClusters * 4u, 1u, at);
@@ -265,7 +291,7 @@ void PolyteTessellateTrianglesCompute(uint3 groupId : SV_GroupID, uint groupInde
         return;
     }
 
-    const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, triangleIndex));
+    const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, triangleIndex));
     const uint row = PolyteTessellationRowOf(state, draw.view);
     if (row != PolyteNoTessellationRow) {
         const PolyteBaseTriangle base =
@@ -293,7 +319,7 @@ void PolyteTessellateSplitCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
                 LoadPolyteDrawCluster((pending.x >> PolyteVisibilityTriangleBits) - 1u);
             const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
             const uint state = PolyteSectionState(
-                draw.row, LoadPolyteSection(polytePages, cluster, pending.x & PolyteVisibilityTriangleMask));
+                draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, pending.x & PolyteVisibilityTriangleMask));
             const PolyteBaseTriangle base =
                 LoadPolyteBaseTriangle(draw, cluster, pending.x, PolyteTessellationRowOf(state, draw.view));
             const uint3 factors = PolytePatchFactors(base, PolytePlacesOf(base, pending.yzw));

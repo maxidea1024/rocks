@@ -10,6 +10,8 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <StaticLighting/LightBakeKey.h>
 #include <StaticLightingWorld/Preview/LightmapPreviewDesc.h>
 #include <StaticLightingWorld/Preview/LightmapPreviewDisplay.h>
@@ -27,13 +29,16 @@ namespace rocks {
 // 켜고 끄는 때는 렌더 장면이 정한다. 초벌이 모두 왔고(CompleteInitial) 그때까지의 그림을 다
 // 올렸으면 World 전체를 한 번에 바꾼다. 그 전에는 지금 조명으로 그린다.
 //
-// 수명: LevelLightingRegistry가 갖는다. EndPreview, 새 BeginPreview, World 종료에 사라지므로 주소를
-// 간직하지 않고 매번 LevelLightingRegistry::Preview로 다시 얻는다. 같은 것인지는 Serial로 안다.
+// 수명: 등록부에 넣으면 LevelLightingRegistry가 갖는다. EndPreview, 새 BeginPreview, 준비 중인
+// 것으로 바뀜, World 종료에 사라지므로 주소를 간직하지 않고 매번
+// LevelLightingRegistry::FindPreview로 다시 얻는다. 같은 것인지는 Serial로 안다.
 //
-// 스레드: 게임 스레드 전용이다. 볼륨만 렌더 lane이 읽는다.
+// 스레드: 등록부에 넣은 뒤에는 게임 스레드 전용이다. 볼륨만 렌더 lane이 읽는다. Create는 어느
+// 스레드에서나 부른다(allocator가 그것을 견디면).
 //
 // 사용 예(굽기 세션):
-//   auto begun = registry->BeginPreview(Move(desc));
+//   auto created = LightmapPreview::Create(allocator, Move(desc));
+//   auto begun = registry->BeginNextPreview(Move(created.Value()));
 //   ... tile마다: begun.Value()->Write(region, color, direction, sky);
 //   ... 초벌이 끝나면: begun.Value()->CompleteInitial(Move(volume));
 //   ... 게시한 뒤: registry->FinishPreview(published);
@@ -48,8 +53,8 @@ public:
     // desc의 그림을 0으로 채워 만든다. 오류: 크기가 0인 atlas, 순서가 틀리거나 겹치는 항목이나
     // 광원, 없는 atlas를 가리키는 항목 InvalidArgument, maximumBytes 초과 CapacityExceeded, 할당
     // 실패.
-    static Result<UniquePtr<LightmapPreview>>
-    Create(Allocator& allocator, LightmapPreviewDesc&& desc, uint64 serial) noexcept;
+    static Result<UniquePtr<LightmapPreview>> Create(Allocator& allocator,
+                                                     LightmapPreviewDesc&& desc) noexcept;
 
     // Create만 쓴다.
     explicit LightmapPreview(LightmapPreviewDesc&& desc, Allocator& allocator,
@@ -70,7 +75,23 @@ public:
         return desc_;
     }
 
+    // 굽는 Level이다. 켜진 동안 이 Level의 게시된 라이트맵은 화면에 없다. 처음에는 비어 있다.
+    Span<const ObjectHandle> Levels() const noexcept {
+        return levels_.View();
+    }
+
     // --- 굽기 세션 ---
+    // 굽는 Level을 정한다. 굽는 동안 Level이 내려갔다 다시 올라오면 handle이 달라지므로 다시
+    // 부른다. 오류: 할당 실패(앞의 목록이 남는다).
+    Result<void> SetLevels(Span<const ObjectHandle> levels) noexcept;
+
+    // 이 그림을 구운 뒤 라이트맵 UV가 바뀐 메시를 정한다. 그 메시의 항목은 쓰지 않는다. 메시를
+    // 되돌려 목록에서 빠지면 다시 쓴다. meshes는 Guid 오름차순이고 겹치지 않는다. 오류: 순서가 틀린
+    // 목록 InvalidArgument, 할당 실패(앞의 목록이 남는다).
+    //
+    // 예: preview->SetChangedMeshes(changed.View());   // 아무것도 바뀌지 않았으면 빈 목록
+    Result<void> SetChangedMeshes(Span<const AssetId> meshes) noexcept;
+
     // region의 값을 줄 순서로 바꾸고 바뀐 자리로 적는다. color와 direction은 texel마다
     // CoefficientChannels개, skyOcclusion은 texel마다 하나다(하늘 가림을 굽지 않으면 비운다). 오류:
     // atlas 밖의 자리나 크기가 맞지 않는 값 InvalidArgument(아무것도 바꾸지 않는다).
@@ -115,6 +136,14 @@ public:
 
     const SharedPtr<const LightmapPreviewVolume>& Volume() const noexcept {
         return volume_;
+    }
+
+    // SetChangedMeshes의 목록에 있는 메시인지다.
+    bool IsChangedMesh(const AssetId& mesh) const noexcept;
+
+    // SetChangedMeshes가 목록을 바꾼 횟수다. 달라졌으면 항목의 답을 다시 묻는다.
+    uint32 ChangedMeshesRevision() const noexcept {
+        return changedMeshesRevision_;
     }
 
     // (key, lod) 항목의 번호다. 없으면 desc.entries의 크기다.
@@ -198,6 +227,9 @@ private:
     LightmapPreviewRegion RegionOf(usize block) const noexcept;
 
     LightmapPreviewDesc desc_;
+    Array<ObjectHandle> levels_;
+    // Guid 오름차순이다.
+    Array<AssetId> changedMeshes_;
     Array<Image> images_;
     Array<Block> blocks_;
     // 블록의 줄마다 막대인 칸의 bit다(블록마다 BlockSize개).
@@ -209,6 +241,7 @@ private:
     usize changedBlocks_ = 0;
     // TakeChanged가 다음에 볼 블록이다.
     usize cursor_ = 0;
+    uint32 changedMeshesRevision_ = 0;
     bool isInitialComplete_ = false;
     bool isHidden_ = false;
     bool areBarsShown_ = false;

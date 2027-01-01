@@ -130,7 +130,8 @@ private:
     void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
     void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
@@ -169,8 +170,8 @@ private:
     // 주소를 알았다. 필요한 다음 준비로 넘어간다.
     void StartAskingKey() noexcept;
     void StartAttempt() noexcept;
-    void StartSession(NetSharedSecret secret) noexcept;
-    Result<void> TryStartSession(NetSharedSecret secret) noexcept;
+    void StartSession(SharedPtr<const NetSharedSecret> secret) noexcept;
+    Result<void> TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept;
     void ReleaseSession() noexcept;
 
     void OpenSessionWorld(GameInstance& game) noexcept;

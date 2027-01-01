@@ -303,9 +303,20 @@ Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit,
 }
 
 usize SelectionSet::Prune() noexcept {
+    return PruneWith([this](ObjectHandle handle) noexcept { return document_.Contains(handle); });
+}
+
+usize SelectionSet::PruneUnselectable() noexcept {
+    return PruneWith([this](ObjectHandle handle) noexcept {
+        return document_.Contains(handle) && document_.IsSelectable(handle);
+    });
+}
+
+template <class Keeps>
+usize SelectionSet::PruneWith(Keeps keeps) noexcept {
     usize dead = 0;
     for (const ObjectHandle handle : elements_) {
-        dead += document_.Contains(handle) ? 0 : 1;
+        dead += keeps(handle) ? 0 : 1;
     }
 
     if (dead == 0) {
@@ -316,7 +327,7 @@ usize SelectionSet::Prune() noexcept {
     Array<ObjectHandle> next(allocator_);
     if (next.TryReserve(elements_.Size() - dead)) {
         for (const ObjectHandle handle : elements_) {
-            if (document_.Contains(handle)) {
+            if (keeps(handle)) {
                 (void)next.TryPushBack(handle);
             }
         }
@@ -324,7 +335,7 @@ usize SelectionSet::Prune() noexcept {
         Replace(next);
     } else {
         for (usize index = elements_.Size(); index > 0; --index) {
-            if (!document_.Contains(elements_[index - 1])) {
+            if (!keeps(elements_[index - 1])) {
                 (void)index_.Erase(elements_[index - 1]);
                 (void)elements_.TryRemoveAt(index - 1, 1);
             }

@@ -148,7 +148,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 출력 노드의 핀 가운데 지금 도메인과 블렌드 모드에서 꺼진 것(8장)은 따라가지 않는다. UE는 꺼진 핀에 이은 파라미터도 보인다. 고쳐도 아무 변화가 없는 줄이므로 빼고, Show Inactive를 켜면 보인다.
 - **같은 키가 둘 이상**이면 하나다. 복사한 노드는 `parameterId`가 같을 수 있다. 닿는 노드가 먼저고, 둘 다 닿으면 앞의 것이다. 값이 다르면 쿠킹이 충돌을 진단한다.
 - **재귀.** 도는 호출은 처음 만난 데서 멈춘다. 번역이 진단한다.
-- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다. 글꼴, 텍스처 컬렉션, 파라미터 컬렉션은 실행이 아직 적용하지 않지만 저장한 값은 그대로 보인다.
+- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다. 쓸 수 없는 글꼴 페이지로 덮은 것도 건너뛴다([MaterialSystem 6.15절](../MaterialSystem/06-IR/FontSamples.ko.md) 3항). 텍스처 컬렉션, 파라미터 컬렉션은 실행이 아직 적용하지 않지만 저장한 값은 그대로 보인다.
 - **오류.** 부모가 없으면 NotFound, 사슬이 돌거나 너무 길면 CorruptData다. 찾지 못한 함수가 있으면 그 안의 파라미터만 빠지고 목록은 나온다. 읽을 수 없는 파라미터 노드가 있어도 나온다.
 - **함수 인스턴스**(15.7절)는 임시 머티리얼 인스턴스로 바꿔 같은 길로 읽는다(MED120).
 
@@ -159,7 +159,8 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 1. **대리 객체.** 창은 자기 문서 하나에 객체를 둘 종류 만든다. 속성 객체 `MaterialInstanceObject` 하나와, 줄마다 `MaterialParameterObject` 하나다. UE `UMaterialEditorInstanceConstant`와 `UDEditor*ParameterValue`의 구실이다. 값 객체가 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 채널, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
    - 대리 편집이 확정되면 바뀐 줄과 속성을 인스턴스에 `EditCommands::EditFields` 하나로 쓴다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
    - 켜고 끈 사용 대상과 사용자 scene texture의 이름도 배열이므로 줄이다. 파라미터의 줄과 같은 객체를 쓴다. 머티리얼이 쓰는 출력 이름의 override는 키 None에 담는다(UE와 같다). 렌더도 그 키를 읽는다.
-   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, 텍스처 컬렉션) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
+   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(텍스처 컬렉션) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
+   - 글꼴은 한 줄 아래에 "Font Value"와 "Font Page"의 두 자식 줄이다(`MaterialFontValue`). 체크, 되돌리기, 복사는 두 값을 함께 다룬다. 복사한 글은 `(FontValue=…,FontPage=0)`이다.
    - override 배열은 키 순서로 둔다. 같은 키가 둘이면 처음 것만 쓰고 편집할 때 나머지를 지운다.
    - 끄는 동안은 프레임마다 지금 값을 열린 Transaction에 쓴다. 놓으면 undo 하나가 남고 취소하면 끌기 전 값이다. Transaction은 필드마다 처음 값만 담으므로 여러 번 써도 자라지 않는다.
    - 끄는 동안의 값도 미리보기와 레벨에 보인다(ME9b4). 창은 자기 에셋을 `ShellAppliedEdits::SetShownWhileEditing`으로 표시하고, 저장하지 않은 사본은 이 에셋만 Transaction이 열려 있어도 쓴다(RocksStrata 50장 STD320).
@@ -236,7 +237,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 부모 사슬이나 함수에 적용하지 않은 편집이 있으면 적용한 판을 진단한다. 미리보기와 같은 판이다(MED118).
   - 셰이더의 주인을 읽지 못하면 "The shaders of this material have errors."이고 링크는 없다.
   - 이 인스턴스가 셰이더를 따로 가지면 같은 진단이 센 수를 머티리얼 창처럼 오른쪽 아래에 "Shaders: N"으로 보인다(12.5절 MED34, UE `FMaterialInstanceEditor::Tick`). 물려받으면 보이지 않는다. UE는 "Shaders: 0"이다.
-- **텍스처 줄의 경고**(UE `RefreshOnScreenTextureWarnings`)**.** 파라미터 이름 아래에 아이콘과 함께 보이고, 이름 칸보다 길면 줄을 바꾼다(`InspectorCustomRow::nameWarning`). 툴팁의 맨 앞에도 있다. 위에서부터 처음 맞는 하나만 알린다.
+- **텍스처 줄의 경고**(UE `RefreshOnScreenTextureWarnings`)**.** 파라미터의 이름과 값 아래에 행 전체 폭으로 아이콘과 함께 보이고, 길면 줄을 바꾼다(`InspectorCustomRow::nameWarning`). 줄에서 다 보이므로 툴팁에는 되풀이하지 않는다. 위에서부터 처음 맞는 하나만 알린다.
 
 | 까닭 | 정도 | UE |
 |---|---|---|
@@ -245,13 +246,15 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 가상 텍스처를 읽는 노드에 보통 텍스처, 또는 그 반대 | 오류 | 아래 줄과 같은 경고다. 고칠 설정이 달라서 나눈다 |
 | 압축과 sRGB가 정하는 샘플러 종류가 노드의 것과 다름 | 경고 | "Warning: … samples … as …." |
 | Normal이나 Masks로 읽는데 텍스처의 sRGB가 켜짐 | 경고 | "Warning: … samples texture as '…'. SRGB should be disabled for '…'." |
+| 글꼴을 열 수 없거나, 미리 구운 글꼴이 아니거나, 페이지가 없거나, 페이지의 텍스처가 비었음 | 오류 | 없다(조용히 부모의 값을 쓴다) |
 
+  - 글꼴 줄은 고른 페이지의 텍스처를 같은 표로 본다. 글꼴 노드에는 샘플러 종류가 없으므로 기본 페이지(함수 인스턴스가 바꿨으면 그것)의 것과 견준다.
   - Data와 Distance Field Font는 가상 텍스처인지를 가리지 않는다. 그런 노드는 어느 쪽 텍스처든 받는다.
   - 보이는 줄만 본다. 닫힌 텍스처는 연다. 텍스처의 설정이 바뀌면 다시 본다(`MaterialDependencies`).
   - UE는 Runtime Virtual Texture 파라미터에서도 재질 종류, 페이지 테이블의 묶음, adaptive 설정이 다르면 경고한다. Rocks에는 그 에셋 클래스가 아직 없어 파라미터에 칸이 없다(15.5절 1). 클래스가 생기면 칸과 함께 더한다.
   - CVar `material_editor.check_instance_textures`(기본 켬)로 끈다(UE `r.MaterialEditor.EnableTextureValidation`). 끄고 켜면 열린 창에도 바로 보인다.
 - **저장된 판의 알림.** 고친 패키지의 사본을 넘길 수 없으면 미리보기 왼쪽 아래의 알림 글("Live Update is off."와 같은 자리)이 저장된 판을 보인다는 것과 까닭을 알린다. 까닭은 셋이다: 저장한 적이 없음, 읽기 전용(`/Engine` 포함), 찾지 못한 참조. 창은 `ShellAppliedEdits::WhyUnshown`으로 묻는다. 고친 것이 없으면 저장된 판이 곧 지금 판이라 알리지 않는다.
-- 시험은 `MaterialInstanceTextureCheckTests`(까닭마다의 판정과 글, 따라갈 에셋), `MaterialInstanceErrorsTests`(셰이더의 주인, 고친 뒤의 갱신), `MaterialInstanceDetailsTests`(줄의 경고와 텍스처 설정의 변경), `MaterialInstanceWindowTests`(띠와 링크), `EditorPreviewSceneTests`(띠의 자리), `ShellUnsavedEditsTests`·`ShellAppliedEditsTests`(까닭 셋)가 본다. self-check는 `MaterialInstanceWarnings`를 찍는다.
+- 시험은 `MaterialInstanceTextureCheckTests`(까닭마다의 판정과 글, 따라갈 에셋), `MaterialInstanceErrorsTests`(셰이더의 주인, 고친 뒤의 갱신), `MaterialInstanceDetailsTests`(줄의 경고와 텍스처 설정의 변경), `MaterialInstanceFontTests`(글꼴 줄의 쓰기와 되돌리기, 두 자식 줄, 까닭), `MaterialInstanceWindowTests`(띠와 링크), `EditorPreviewSceneTests`(띠의 자리), `ShellUnsavedEditsTests`·`ShellAppliedEditsTests`(까닭 셋)가 본다. self-check는 `MaterialInstanceWarnings`를 찍는다.
 
 ### 15.6 ME9d 세부 — 함수 창
 
@@ -517,3 +520,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 34 | 2026-12-26 | ME9g: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |
 | 35 | 2026-12-26 | ME9g 리뷰 반영: 묶음을 옮기면 안의 묶음도 함께 감, 취소한 끌기의 값을 레벨에서 되돌림, 렌더 lane이 읽는 파라미터를 제자리에서 고치지 않음(15.9절) |
 | 36 | 2026-12-28 | 15.5절 2: 빠져 있던 Specular Profile 칸을 넣음. Specular와 Toon은 덮은 profile이 있으면 그래프가 쓰지 않아도 보임. 사용 대상에 빠져 있던 SplineMesh와 RenderTargetQuad를 넣음. 15.11절: 물리 재질 마스크는 UE처럼 칸을 두지 않음 |
+| 37 | 2027-01-01 | 15.5절: 글꼴 파라미터의 줄(글꼴과 페이지)과 쓸 수 없는 글꼴 페이지의 알림([MaterialSystem 6.15절](../MaterialSystem/06-IR/FontSamples.ko.md) 7항, FS3) |

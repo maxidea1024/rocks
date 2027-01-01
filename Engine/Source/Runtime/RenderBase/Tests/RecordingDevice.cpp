@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Hash/Crc32.h>
+#include <Graphics/EmptyPass.h>
 #include <Graphics/PacedFrameGate.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -21,12 +22,13 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       textureRegionCopies_(allocator), bufferUpdates_(allocator), splits_(allocator),
       pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
       boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
-      drawInputs_(allocator), passDepthTargets_(allocator), swapChains_(allocator),
-      pacedPresents_(allocator), shaders_(allocator), bufferViews_(allocator),
-      constantBuffers_(allocator), retired_(allocator), readbacks_(allocator),
+      drawInputs_(allocator), dispatchInputs_(allocator), indirectDispatchInputs_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), pacedPresents_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
-      mipCopies_(allocator), stagingUploads_(allocator), timestamps_(allocator),
-      timestampPool_(allocator) {
+      mipCopies_(allocator), stagingUploads_(allocator), lastRegionPixels_(allocator),
+      timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
     tickSource_.pool = &timestampPool_;
     // compute 그룹 수 한도는 D3D12와 같은 축별 65535다(SetComputeGroupLimit로 바꾼다).
@@ -138,6 +140,8 @@ Result<void> RecordingDevice::UpdateTextureRegion(TextureHandle texture, uint32 
     pendingUpload_ = true;
     lastRegion_ = region;
     lastRegionPitch_ = sourceRowPitch;
+    lastRegionPixels_.Clear();
+    (void)lastRegionPixels_.TryAppend(pixels);
     Record(Op::UpdateTextureRegion, (static_cast<uint64>(mipLevel) << 32) | pixels.Size());
     return Result<void>::Success();
 }
@@ -1302,7 +1306,7 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
             return Result<CommandContext*>::Failure(ErrorCode::Unsupported);
         }
 
-        if (pass.colorCount != 0 || !pass.depth.texture.IsNull()) {
+        if (pass.colorCount != 0 || !pass.depth.texture.IsNull() || !pass.emptyExtent.IsZero()) {
             return Result<CommandContext*>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1313,6 +1317,17 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         Record(Op::BeginCompute);
         return Result<CommandContext*>::Success(this);
     }
+
+    // 렌더 타깃 없는 패스의 규칙은 실제 장치와 같은 함수로 본다.
+    const char* emptyDetail = nullptr;
+    if (auto empty = graphics::CheckEmptyPass(caps_.limits, pass.emptyExtent,
+                                              pass.colorCount != 0 || !pass.depth.texture.IsNull(),
+                                              emptyDetail);
+        !empty) {
+        return Result<CommandContext*>::Failure(empty.Error());
+    }
+
+    emptyExtent_ = pass.emptyExtent;
 
     // attachment는 살아 있는 텍스처여야 한다(attachment 없는 패스는 compute·복사 기록이다).
     for (uint32 index = 0; index < pass.colorCount; ++index) {
@@ -1830,6 +1845,10 @@ void RecordingDevice::Dispatch(uint32 groupCountX, uint32 groupCountY,
         return;
     }
 
+    if (keepsDrawInputs_ && !dispatchInputs_.TryPushBack(drawInput_)) {
+        ++validationErrors_;
+    }
+
     Record(Op::Dispatch, DispatchValue(groupCountX, groupCountY, groupCountZ));
 }
 
@@ -1843,6 +1862,11 @@ void RecordingDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) no
     }
 
     if (!HasAnyAccess(*tracked, ResourceAccess::IndirectArgs)) {
+        ++validationErrors_;
+    }
+
+    if (keepsDrawInputs_ &&
+        !indirectDispatchInputs_.TryPushBack(IndirectDispatchInput{drawInput_, offset})) {
         ++validationErrors_;
     }
 
@@ -1900,7 +1924,8 @@ Result<void> RecordingDevice::CopyBuffer(BufferHandle destination, uint64 destin
     (void)source;
     (void)sourceOffset;
     (void)size;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 Result<void> RecordingDevice::BuildBottomLevels(Span<const BottomLevelBuild> builds) noexcept {
@@ -1997,7 +2022,8 @@ Result<void> RecordingDevice::ClearWritableBufferView(BufferViewHandle view,
                                                       uint32 value) noexcept {
     (void)view;
     (void)value;
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    return acceptsBufferCommands_ ? Result<void>::Success()
+                                  : Result<void>::Failure(ErrorCode::Unsupported);
 }
 
 void RecordingDevice::Retire(BufferHandle buffer) noexcept {

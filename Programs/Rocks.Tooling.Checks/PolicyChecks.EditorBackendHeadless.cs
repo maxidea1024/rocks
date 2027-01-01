@@ -34,7 +34,7 @@ public static partial class PolicyChecks
             }
 
             int line = 0;
-            foreach (string text in File.ReadAllText(path, StrictUtf8).Split('\n'))
+            foreach (string text in PolicySources.ReadText(path).Split('\n'))
             {
                 ++line;
                 string code = text.Contains("//", StringComparison.Ordinal) ? text[..text.IndexOf("//", StringComparison.Ordinal)] : text;

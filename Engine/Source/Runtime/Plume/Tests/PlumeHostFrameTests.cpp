@@ -367,7 +367,10 @@ TEST(Plume_HostMoveInstanceDisabled) {
     CHECK(arriving->State() == PlumeSystemInstanceState::None);
     CHECK(completions == 1);
     CHECK(logs.Count(DisabledTemplate) == 1);
-    CHECK(logs.Count(GpuTemplate) == 1);
+    // 두 묶음이 같은 컴파일 결과를 써야 옮기기 검사에 닿으므로 GPU 묶음의 이미터는 kernel 없는
+    // 결과와 Gpu 설정의 어긋남으로 꺼진다(08.27.4절 — 스크립트가 없는 것은 같다).
+    CHECK(logs.Count(GpuMismatchTemplate) == 1);
+    CHECK(logs.Count(GpuTemplate) == 0);
 }
 
 // setter(8.22.2절): 시드 offset은 바로 바꾸고(시스템 시드는 다음 모으기, 이미터 시드는 다음 재설정

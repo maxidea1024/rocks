@@ -63,4 +63,7 @@
 - [실제 엔진 schema 완성(EI12)](53-EI12.ko.md)
 - [prefab 안의 Sparks 클래스(EI11)](54-EI11.ko.md)
 - [편집 World에서 부르는 Sparks 함수(EI13)](55-EI13.ko.md)
+- [복제 필드 등록과 표준 복제 타입(EI7b)](56-EI7b.ko.md)
+- [필드 목록을 복사하지 않고 고치기](57-FieldInPlace.ko.md)
+- [자기 기기에서 도는 RPC(EI7d1)](58-Rpc.ko.md)
 - [struct의 이름 멤버](52-StructNames.ko.md)

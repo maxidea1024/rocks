@@ -28,6 +28,15 @@ internal static class DependencyTests
             return path;
         }
 
+        // 빌드를 부르기 직전에 쓴 파일은 액션이 도는 동안 바뀐 파일로 보이지 않고, 액션이 시작한 뒤에 쓴 파일은 보인다.
+        string saved = Write("clock step.h", "#pragma once\n");
+        await Fingerprints.WaitPastClockStepAsync(DateTime.UtcNow, CancellationToken.None);
+        DateTime begun = DateTime.UtcNow;
+        Check(!Fingerprints.WrittenSince(saved, begun), "a file saved just before the build counts as changed during an action");
+        File.AppendAllText(saved, "// changed\n");
+        Check(Fingerprints.WrittenSince(saved, begun), "a file changed after an action started must be noticed");
+        pass("a file saved just before the build is not taken for a change during an action");
+
         string first = Directory.CreateDirectory(Path.Combine(fixture, "include first")).FullName;
         string second = Directory.CreateDirectory(Path.Combine(fixture, "include second")).FullName;
         string alphaHeader = Write("include second/alpha.h", "#pragma once\ninline int Alpha() noexcept { return 1; }\n");
@@ -86,19 +95,23 @@ internal static class DependencyTests
         Check(Compiled(await Build()).SequenceEqual([betaId]), "the other header edit must recompile only its translation unit");
         // header 디렉터리 밖으로 벗어난 include도 의존 기록에 있다.
         File.WriteAllText(outsideHeader, "#pragma once\ninline int Outside() noexcept { return 5; }\n");
+        // 빌드는 컴파일 시작과 50 ms 안에 쓰인 파일을 도는 중에 바뀐 것으로 본다. 빠른 컴퓨터에서는 이 작은 빌드가 그 안에 컴파일을 시작하므로 앞선 시각을 적는다.
+        File.SetLastWriteTimeUtc(outsideHeader, DateTime.UtcNow.AddSeconds(-1));
         NativeBuildResult outside = await Build();
         Check(Compiled(outside).SequenceEqual([alphaId]) && (await Run(outside)) is 62 or -1,
             "an include outside the header directories must be tracked by the dependency record");
         pass("a header edit recompiles only the translation units that opened it, including an include outside the header directories");
 
-        // __has_include 반례: 없던 헤더가 생기면 이름 목록이 바뀌어 그 디렉터리를 보는 TU가 다시 컴파일되고 결과가 바뀐다.
+        // __has_include 반례: 없던 헤더가 생기면 이름 목록이 바뀌어 그 디렉터리를 보는 TU가 다시 컴파일되고 결과가 바뀐다. 정밀 include 검증
+        // (Docs/Design/BuildReuse 10장)을 켜면 그 이름을 묻는 TU만 다시 컴파일한다.
+        string[] consumers = NativeIncludeChecks.FromEnvironment() == NativeIncludeCheck.On ? [betaId] : [.. new[] { alphaId, betaId }.Order(StringComparer.Ordinal)];
         string optional = Write("include second/optional.h", "#pragma once\n#define OPTIONAL_VALUE 30\n");
         NativeBuildResult withOptional = await Build();
-        Check(Compiled(withOptional).SequenceEqual(new[] { alphaId, betaId }.Order(StringComparer.Ordinal)) && (await Run(withOptional)) is 92 or -1,
+        Check(Compiled(withOptional).SequenceEqual(consumers) && (await Run(withOptional)) is 92 or -1,
             "a new header must rebuild the consumers of that include directory (__has_include)");
         File.Delete(optional);
         NativeBuildResult withoutOptional = await Build();
-        Check(Compiled(withoutOptional).Length == 2 && (await Run(withoutOptional)) is 62 or -1, "a deleted header must rebuild its consumers");
+        Check(Compiled(withoutOptional).SequenceEqual(consumers) && (await Run(withoutOptional)) is 62 or -1, "a deleted header must rebuild its consumers");
         // 새 shadow header: 앞선 include 디렉터리에 같은 철자가 생기면 다시 빌드되어 그 헤더를 쓴다.
         string shadow = Write("include first/alpha.h", "#pragma once\ninline int Alpha() noexcept { return 3; }\n");
         NativeBuildResult shadowed = await Build();

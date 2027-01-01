@@ -76,6 +76,8 @@ view는 float4 스물한 행이다(`Shared/PolyteCullLayout.h`): 현재와 이�
 
 노드 목록과 cluster 후보 목록은 저마다 버퍼 하나이고 Main은 앞에서부터, Post는 뒤에서부터 쓴다. 넣을 때는 합계 카운터를 먼저 올려 용량 안일 때만 자기 쪽 카운터를 올린다. 그래서 두 쪽이 만나지 않고, 합계 카운터의 마지막 값이 필요한 용량이 된다. 보이는 cluster 목록도 같은 방식으로 소프트웨어 래스터 것은 앞에서부터, 하드웨어 것은 뒤에서부터 쓴다. Post는 Main의 뒤에 이어 쓰고, Post가 시작할 때의 두 카운터 값을 적어 두어 래스터가 Post에서 더해진 것만 그린다.
 
+목록에는 쓰지 않은 자리가 남는다. 버퍼는 재사용한 메모리라 그 자리에는 다른 pass의 옛 값이 있을 수 있고, 소프트웨어 cluster가 없는 프레임에는 0번도 그렇다. 그래서 할 일이 없는 스레드는 목록에서 읽은 값을 주소로 쓰지 않는다. 범위를 확인한 뒤에 읽거나, 항목을 통째로 0으로 바꾼 뒤에 page를 읽는다. 0번 page 자리는 cluster가 있는 프레임이면 늘 버퍼 안이다. D3D는 버퍼 밖 읽기에 0을 주어 잘못이 드러나지 않지만, Vulkan은 `robustBufferAccess` 없이는 결과를 정하지 않는다.
+
 ### 5.4.3 pass
 
 | 차례 | CS | 일 |
@@ -105,6 +107,8 @@ cluster마다 둘 중 하나를 고른다.
 
 모서리의 투영 길이는 LOD 구에서 가장 작은 거리로 어림한 위쪽 한계다. 그래서 소프트웨어로 가는 삼각형은 어느 축으로도 한계 픽셀보다 넓지 않다. 한계의 최댓값이 64인 것은 정수 계산이 32비트에 들게 하기 위해서다(PYD21).
 
+`render.polyte.compute_raster`(기본 켬, UE `r.Nanite.ComputeRasterization`)를 끄면 `Auto`인 view의 모든 cluster가 하드웨어로 간다. 그림은 같다. 그림이 이상할 때 어느 래스터의 탓인지 가르고 비용을 견줄 때 쓴다.
+
 ### 5.5.1 정점
 
 두 방식은 같은 함수(`Polyte/PolytePage.rsh`, `Polyte/PolyteRaster.rsh`)로 같은 차례로 정점을 구하고 모두 `precise`를 붙인다. 격자 위치를 풀고, GPU Scene의 현재 변환과 카메라 위치의 상위와 하위로 translated world를 만들고, view의 clip 행렬(jitter 포함)을 곱한다. 이웃 cluster가 서로 다른 방식으로 그려져도 같은 정점은 같은 clip 값이다.
@@ -118,6 +122,8 @@ thread group 하나(64 thread)가 cluster 하나를 맡는다. 정점을 모두 
 3. 정점에서 상자를 구해 픽셀 중심이 들 수 있는 범위로 줄이고 view 사각형으로 자른다.
 4. 상자의 첫 픽셀 중심을 원점으로 옮긴 정수 모서리식 셋을 만든다. 왼쪽과 위 모서리가 아니면 1을 뺀다. 상자가 4픽셀보다 넓으면 줄마다 시작과 끝을 나눗셈으로 구하고, 아니면 모두 본다.
 5. 깊이는 화면에서 선형인 device Z를 무게중심 좌표로 보간한다.
+
+정점 뒤의 계산은 `PolyteRasterTriangle.rsh`, brick은 `PolyteRasterVoxels.rsh`에 있고 가상 그림자의 소프트웨어 래스터(VirtualShadows 12장)와 함께 쓴다. 화소를 쓰는 함수(`WritePolyteRasterPixel`)와 자르는 사각형만 쓰는 쪽이 정한다.
 
 모서리식이 정수라서 이웃한 두 삼각형이 같은 픽셀을 함께 채우거나 함께 놓치지 않는다. UE는 같은 식을 float로 계산한다.
 
@@ -218,7 +224,7 @@ culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단�
 | 머티리얼 섹션 | 그 bin | `polyteBinRemap[bin]`의 칸 |
 | 목록 용량 | `max_material_clusters` | 보이는 목록의 용량 + `max_material_clusters` |
 
-`polyteBinRemap`은 bin 번호를 칸으로 바꾸는 표다. 이 pass에서 머티리얼 셰이더가 필요 없는 bin은 칸 0으로 간다. 예를 들어 그림자는 pixel depth offset을 쓰지 않으므로, 그것만 쓰는 머티리얼은 고정 기능으로 그린다. 칸은 이 호출의 view들이 실제로 쓰고 이 pass의 머티리얼 셰이더가 필요한 bin에만 준다. 그래서 표의 크기가 장면의 머티리얼 수가 아니라 그 수에 비례한다.
+`polyteBinRemap`은 bin 번호를 칸으로 바꾸는 표다. 이 pass에서 머티리얼 셰이더가 필요 없는 bin은 칸 0으로 간다. 예를 들어 그림자는 pixel depth offset을 쓰지 않으므로, 그것만 쓰는 머티리얼은 고정 기능으로 그린다. 칸은 이 호출의 view들이 실제로 쓰고 이 pass의 머티리얼 셰이더가 필요한 bin에만 준다. 그래서 표의 크기가 장면의 머티리얼 수가 아니라 그 수에 비례한다. 셰이더가 아직 없는 bin도 칸 0이다. 변위 섹션도 같다: 셰이더가 없으면 작은 삼각형의 목록(9.4절)에 없으므로 칸 0이 밀지 않은 모양을 그린다.
 
 voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막 칸에 voxel cluster를 모은다(10.6.5절).
 
@@ -247,7 +253,7 @@ voxel을 가진 메시가 있으면 view마다 칸을 하나 더하고 마지막
 | 칸 | 셰이더 |
 |---|---|
 | 0 | `PolyteShadowDepthVertex`·`PolyteShadowDepthPixel`. 정점은 page에서 읽고, 깊이는 `ShadowDepthCommon.rsh`의 식이다 |
-| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다 |
+| 1부터 | `PolyteShadowMaterialVertex`·`PolyteShadowMaterialPixel`. 정점 입력 `Polyte`의 머티리얼 셰이더이고 Masked나 WPO를 쓰는 머티리얼만 컴파일한다. 가상 그림자의 풀에도 같은 셰이더로 그린다(PYD90) |
 
 view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `ShadowDepth`)는 보통 메시의 그 그림자 view와 같은 것이다. 뒷면은 5.5.3절처럼 PS가 섹션마다 버린다. 보통 메시의 그림자 항목도 base pass와 같은 cull을 쓰므로 섹션 상태의 양면 bit 하나로 같아진다.
 

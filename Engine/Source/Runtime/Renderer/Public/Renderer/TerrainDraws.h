@@ -192,6 +192,28 @@ AppendTerrainCullEntries(const RenderTerrainTable& table, const RenderMaterialTa
                          uint32 maxIndices, Array<TerrainDrawItem>& draws, Array<uint32>& indices,
                          Array<uint32>& candidates, Array<uint32>& cullRows) noexcept;
 
+// 지형 행이 그림자를 드리울 수 있는가다: 살아 있고 GPU 행과 LOD 칸이 있고 castShadow이며, polyte의
+// 메시가 대신 드리우지 않는다. polyte가 null이면 메시가 대신하지 않는 것으로 본다. 머티리얼은 보지
+// 않는다(ChooseTerrainShadowItem).
+ROCKS_RENDERER_API bool TerrainRowCastsShadow(const RenderTerrainTable& table, uint32 row,
+                                              const TerrainPolyteChoice* polyte) noexcept;
+
+// 그림자를 드리우는 지형 행(TerrainRowCastsShadow)의 그리기 항목을 고른다. 그림자 atlas와 가상
+// 그림자가 함께 쓴다. lodValue는 그림자를 보는 화면의 LOD 블록에서 그 행의 칸 값이다. 투명과 Volume
+// 머티리얼이거나 머티리얼을 기다리면 거짓이고 out은 그대로다. shadowRevision이 있으면 고른
+// 머티리얼의 RenderMaterial::shadowRevision을 적는다.
+//
+// 사용 예:
+//   TerrainDrawItem item;
+//   if (TerrainRowCastsShadow(table, row, &polyte) &&
+//       ChooseTerrainShadowItem(table, materials, row, lods[table.LodCell(row)], item)) {
+//       Draw(item);
+//   }
+ROCKS_RENDERER_API bool ChooseTerrainShadowItem(const RenderTerrainTable& table,
+                                                const RenderMaterialTable& materials, uint32 row,
+                                                float lodValue, TerrainDrawItem& out,
+                                                uint64* shadowRevision = nullptr) noexcept;
+
 // 그림자 view 하나의 지형 caster 항목을 out 끝에 붙인다(45.2.9절). caster는 살아 있고 GPU 행·LOD
 // 칸이 있고 castShadow이며 ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)인
 // 행이다(숨은 행도 — 메시처럼 visibleInMainPass를 보지 않는다). 투명·Volume 머티리얼은 빠지고 물은

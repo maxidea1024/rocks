@@ -217,6 +217,7 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         return updated.Error();
     }
 
+    TerrainWorldMergeNoteHoles(state, index, data.merged.weights.View(), result.View());
     data.merged.weights = Move(result);
     state.entries[index].layerSetChanged = !same.Value();
     return ErrorCode::None;

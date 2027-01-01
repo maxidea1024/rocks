@@ -8,6 +8,7 @@
 #include <ScriptLevelHooks/ScriptClassKeys.h>
 #include <ScriptRuntime/ScriptModuleReferences.h>
 #include <SparksVm/Bytecode.h>
+#include <SparksVm/Opcode.h>
 
 // 레벨 cookKey의 Sparks 클래스 입력 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절
 // b2-D3·b2-D7): 모듈 셋(기반 클래스 Lib ← 파생 Main, 관계없는 Other)에서 파생 클래스 키는 두 모듈의
@@ -148,10 +149,12 @@ StringView PathOf(const sparks::BytecodeModule& module) noexcept {
     return module.String(module.path);
 }
 
-// 모듈 하나의 (경로, contentHash, 에셋 리터럴 답) 기록이다(ScriptClassKeys의 기록 모양).
+// 모듈 하나의 (경로, compiler version, contentHash, 에셋 리터럴 답) 기록이다(ScriptClassKeys의 기록
+// 모양).
 void WriteModule(NuggetKeyWriter& writer, const sparks::BytecodeModule& module,
                  Span<const AssetId> literals = {}) noexcept {
     writer.WriteString(PathOf(module));
+    writer.WriteString(module.String(module.compiler));
     writer.WriteBytes(Span<const uint8>(module.contentHash, sparks::BytecodeHashBytes));
     writer.WriteU32(static_cast<uint32>(literals.Size()));
     for (const AssetId& literal : literals) {
@@ -204,8 +207,9 @@ TEST(ScriptModuleReferences_Path) {
     CHECK(!ScriptModuleReferencesPath(program.Lib(), PathOf(program.Other())));
 }
 
-// Derived 키는 U32(2) 뒤 Lib·Main 순(경로 순 — 정의 모듈이 먼저가 아니다), Base·Other 키는 자기
-// 모듈 하나다. 모르는 형은 거짓이고 writer는 빈 것과 같다. Build 전에도 거짓이다.
+// 키는 bytecode 형식 버전으로 시작한다(형식이 오르면 다시 굽는다). Derived는 U32(2) 뒤 Lib·Main
+// 순(경로 순 — 정의 모듈이 먼저가 아니다), Base·Other 키는 자기 모듈 하나다. 모르는 형은 거짓이고
+// writer는 빈 것과 같다. Build 전에도 거짓이다.
 TEST(ScriptClassKeys_ClosureInPathOrder) {
     HookTypes types;
     REQUIRE(types.prepared);
@@ -221,6 +225,7 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     REQUIRE(keys.Build(*program.program, nullptr));
 
     NuggetKeyWriter derived;
+    derived.WriteU32(sparks::BytecodeFormatVersion);
     derived.WriteU32(2);
     WriteModule(derived, program.Lib());
     WriteModule(derived, program.Main());
@@ -229,6 +234,7 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     CHECK(written);
 
     NuggetKeyWriter base;
+    base.WriteU32(sparks::BytecodeFormatVersion);
     base.WriteU32(1);
     WriteModule(base, program.Lib());
     WriteResident(base);
@@ -236,6 +242,7 @@ TEST(ScriptClassKeys_ClosureInPathOrder) {
     CHECK(written);
 
     NuggetKeyWriter other;
+    other.WriteU32(sparks::BytecodeFormatVersion);
     other.WriteU32(1);
     WriteModule(other, program.Other());
     WriteResident(other);
@@ -308,6 +315,7 @@ TEST(ScriptClassKeys_FollowsLiteralAssets) {
 
     const AssetId found[] = {asset_test::FixedId(FirstAsset)};
     NuggetKeyWriter expected;
+    expected.WriteU32(sparks::BytecodeFormatVersion);
     expected.WriteU32(2);
     WriteModule(expected, program.Lib(), found);
     WriteModule(expected, program.Main());
@@ -316,6 +324,7 @@ TEST(ScriptClassKeys_FollowsLiteralAssets) {
 
     const AssetId missing[] = {AssetId{}};
     NuggetKeyWriter blind;
+    blind.WriteU32(sparks::BytecodeFormatVersion);
     blind.WriteU32(1);
     WriteModule(blind, program.Lib(), missing);
     WriteResident(blind);

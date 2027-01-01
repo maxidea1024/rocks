@@ -1,10 +1,13 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 스크롤 막대 표시 정책 시험이다(Docs/Design/UiToolkit 23.6절 — UE SScrollBar GetThumbOpacity·
 // ShouldBeVisible·bHideWhenNotInUse·AlwaysShowScrollbar): 불투명도 식(주입 시각 0·0.2·0.3·0.4초),
@@ -127,6 +130,145 @@ TEST(UiFramework_ScrollBarReserveShrinksContentAndOverlayDoesNot) {
     CHECK(fits.content->GetGeometry().size.x == PolicyView.x - ReserveExtent());
     CHECK(fits.scroll->GetThumbOpacity() == ScrollThumbNormalOpacity);
     fits.app.Shutdown();
+}
+
+namespace {
+
+// 폭에 따라 높이가 달라지는 내용이다(접히는 글). 원하는 크기는 앞 배치의 폭을 따른다.
+class FoldingContent final : public Element {
+    ROCKS_UI_ELEMENT(FoldingContent, Element)
+
+public:
+    explicit FoldingContent(Allocator& allocator, float area) noexcept
+        : Element(allocator), area_(area), shown_(10) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {shown_, area_ / shown_};
+    }
+
+    Vec2 MeasureForWidth(float width) noexcept override {
+        ++measures;
+        return {width, area_ / width};
+    }
+
+    Result<void> Arrange(const Geometry& geometry) noexcept override {
+        shown_ = geometry.size.x;
+        return Element::Arrange(geometry);
+    }
+
+    int32 measures = 0;
+
+private:
+    float area_;
+    float shown_;
+};
+
+} // namespace
+
+// 처음 보이는 프레임에도 놓일 폭에서의 높이로 넘침을 정한다. 앞 폭(여기서는 10)의 높이로 정하면
+// 없는 막대가 한 프레임 보인다.
+TEST(UiFramework_ScrollViewMeasuresItsContentAtTheWidthItGets) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    Vec2 shown;
+    const auto show = [&](float area) noexcept {
+        auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+        auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, area);
+        REQUIRE(scroll && content && scroll.Value()->TryAddChild(content.Value()));
+        app.SetRoot(scroll.Value());
+        REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+        shown = content.Value()->GetGeometry().size;
+    };
+    // 폭 100에서 40이라 맞는다. 막대도 막대 칸도 없다.
+    show(4000);
+    CHECK(shown == PolicyView);
+    // 폭 100에서 60이라 넘친다. 막대 칸을 뺀 폭으로 다시 잰다.
+    const float narrow = PolicyView.x - ReserveExtent();
+    show(6000);
+    CHECK(shown == Vec2(narrow, 6000 / narrow));
+    // 폭 100에서는 맞고 막대 칸을 빼면 넘치는 내용은 막대 없이 둔다.
+    show(4900);
+    CHECK(shown == PolicyView);
+    app.Shutdown();
+}
+
+// 낮은 칸에서 막대가 생겼어도 칸이 돌아오면 높이와 막대도 돌아온다. 지난 배치의 막대 칸을 빼고
+// 재면 좁은 폭으로 접은 높이를 알리고, 내용이 들어가는 칸에서도 막대가 남는다.
+TEST(UiFramework_ScrollViewForgetsTheBarWhenItsContentFitsAgain) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto made = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    // 폭 100에서 높이 49다. 막대 칸을 빼면 50을 넘는다.
+    auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, 4900.0f);
+    REQUIRE((made && content && made.Value()->TryAddChild(content.Value())));
+    ScrollView& scroll = *made.Value();
+    app.SetRoot(made.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 20}, {}), 1));
+    CHECK(scroll.GetMaxScrollOffset() > 0);
+    CHECK(content.Value()->GetGeometry().size.x == 100 - ReserveExtent());
+    CHECK(scroll.MeasureForWidth(100) == Vec2(100, 49));
+    // 잰 높이를 받은 그 프레임에 막대가 없어진다. 칸이 반올림만큼 낮아도 같다.
+    for (const float height : {49.0f, 49.0f - 1.0f / 128.0f}) {
+        REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 20}, {}), 1));
+        REQUIRE(app.UpdatePaintCache(Geometry::Root({100, height}, {}), 1));
+        CHECK(scroll.GetMaxScrollOffset() == 0);
+        CHECK(content.Value()->GetGeometry().size.x == 100);
+    }
+
+    app.Shutdown();
+}
+
+// 넘치는 내용은 막대가 없는 폭과 있는 폭에서 한 번씩 잰다. 스크롤만 하면 다시 재지 않는다.
+TEST(UiFramework_ScrollingDoesNotMeasureTheContentAgain) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    auto content = SharedPtr<FoldingContent>::TryMake(allocator, allocator, 20000.0f);
+    REQUIRE((scroll && content && scroll.Value()->TryAddChild(content.Value())));
+    app.SetRoot(scroll.Value());
+    // 막대 칸이 생기면 측정을 한 번 더 부르므로 두 프레임 뒤에 센다.
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+    const int32 settled = content.Value()->measures;
+    for (const float offset : {5.0f, 10.0f, 15.0f}) {
+        REQUIRE(scroll.Value()->SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(Geometry::Root(PolicyView, {}), 1));
+        CHECK(scroll.Value()->GetScrollOffset() == offset);
+    }
+
+    CHECK(content.Value()->measures == settled);
+    app.Shutdown();
+}
+
+// 스크롤 창은 배치할 때마다 칸의 폭으로 재지만, 글은 놓인 폭의 자리에 남는다. 글의 기하가 그대로라
+// 다시 놓지 않으면 칸의 가운데로 옮겨진 채 그려진다.
+TEST(UiFramework_ScrollViewMeasuringDoesNotMoveCenteredText) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    auto made = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(scroll && column && made);
+    TextLabel& label = *made.Value();
+    const text::TextCluster letters[] = {{.byteEnd = 1, .advance = 50},
+                                         {.byteEnd = 2, .advance = 50}};
+    REQUIRE(label.SetShapedText("AB", letters, {}, 12, false));
+    REQUIRE(label.SetLayoutOptions(0, text::TextAlignment::Center, false));
+    REQUIRE(column.Value()->TryAddSlot(made.Value(), {.alignment = StackAlignment::Start}));
+    REQUIRE(scroll.Value()->TryAddChild(column.Value()));
+    app.SetRoot(scroll.Value());
+    const auto draw = [&](float height) noexcept {
+        CHECK(app.UpdatePaintCache(Geometry::Root({300, height}, {}), 1));
+        CHECK(label.GetGeometry().size.x == 100);
+        return label.Layout().VisualClusters()[0].x;
+    };
+    CHECK(draw(50) == 0);
+    // 이미 보이는 것을 보이게 해 달라는 요청은 스크롤 창만 다시 놓는다.
+    scroll.Value()->RequestScrollIntoView(made.Value(), ScrollIntoViewAlignment::Nearest);
+    CHECK(draw(50) == 0);
+    CHECK(draw(60) == 0);
+    app.Shutdown();
 }
 
 TEST(UiFramework_HideWhenNotInUseFadesAfterScrollingAndReleasesItsTimer) {

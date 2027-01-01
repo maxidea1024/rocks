@@ -10,7 +10,7 @@
 // 입력: 상수 slot TranslucencyLightingVolume(cascade min·invSize)·View(앞 방향), root 상수
 // TranslucencyLightingVolumeInjectRoot(cascade, 첫 항목, 항목 수, 표지 — bit 0 정확한 rect, bit 1 directional CSM),
 // 항목 translucencyVolumeInjectEntries(항목마다 uint 여덟 — 번호, min xyz, max xyz 미포함, 선택: 아래 16 bit 그림자
-// 선택 0 = 없음·k + 1 = 그림자 view k, bit 16 batch 항목), 광원 데이터(Deferred 조명과 같은 배치 —
+// 선택 0 = 없음·k + 1 = 그림자 view k, bit 16 batch 항목, bit 17 가상 그림자를 읽는 항목), 광원 데이터(Deferred 조명과 같은 배치 —
 // Lighting/DirectLighting.rsh LoadForwardLight, 그림자 view·광원 함수 정보·HV 기록 포함), 그림자 atlas(52.7절 TLV3a —
 // Load만), 광원 profile atlas(광원 함수 slice)·구름 그림자 맵 둘(상수 slot CloudShadowSampling)·HV 그림자 맵·AVSM
 // 버퍼(52.8절 TLV3b — Deferred 조명과 같은 자원), 볼륨 라이트맵의 행과 층 텍스처(30.7.4절 RS7e5b — directional의 정적
@@ -32,6 +32,10 @@
 #define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
 #define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
 #define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_PAGES forwardLight_virtualShadowPages
+#define DIRECT_LIGHTING_VIRTUAL_SHADOW_POOL forwardLight_virtualShadowPool
+#define DIRECT_LIGHTING_VIRTUAL_SHADOWS 1
+#define DIRECT_LIGHTING_SHADOW_VOLUME 1
 // 대기 광원 directional의 구름 그림자(DirectLightingCloudShadow)와 HV 그림자 표본(52.8절 TLV3b)이다.
 #define DIRECT_LIGHTING_CLOUD_SHADOW 1
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
@@ -50,6 +54,7 @@
 static const uint TranslucencyVolumeInjectEntryUints = 8u;
 static const uint TranslucencyVolumeInjectEntryShadowMask = 0xFFFFu;
 static const uint TranslucencyVolumeInjectEntryBatched = 0x10000u;
+static const uint TranslucencyVolumeInjectEntryVirtualShadow = 0x20000u;
 static const uint TranslucencyVolumeInjectFlagAccurateRect = 1u;
 static const uint TranslucencyVolumeInjectFlagDirectionalCsm = 2u;
 // cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush 0.03 × 512 × 1 ÷ 해상도 — C++
@@ -189,6 +194,18 @@ float TranslucencyVolumeSeparateShadowFactors(uint lightIndex, ForwardLight ligh
     return factor;
 }
 
+// 가상 그림자의 가시도다(Docs/Design/VirtualShadows 8.8절). 칸은 화소가 아니므로 거친 페이지를 읽는다. 풀에 그리지 않는
+// 형식에는 이 항목이 오지 않는다.
+float TranslucencyVolumeVirtualShadow(ForwardLight light, float3 P) {
+#if DIRECT_LIGHTING_READS_VIRTUAL_SHADOWS
+    return ForwardVirtualShadowTerms(light, P, float3(0.0, 0.0, 0.0), 0.0, ShadowNoSubsurfaceDensity,
+                                     (ForwardProfileTransmission)0, false, false)
+        .x;
+#else
+    return 1.0;
+#endif
+}
+
 // 채널 0 directional의 구운 가림이다. 켜진 볼륨이 없거나 그 밖이면 1이다.
 float TranslucencyVolumeSunVisibility(float3 P) {
     float visibility = 1.0;
@@ -215,6 +232,7 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
                                    bool directionalCsm, inout float4 ambient, inout float4 directional) {
     const uint shadowSelect = entrySelect & TranslucencyVolumeInjectEntryShadowMask;
     const bool batchedEntry = (entrySelect & TranslucencyVolumeInjectEntryBatched) != 0u;
+    const bool readsVirtualShadow = (entrySelect & TranslucencyVolumeInjectEntryVirtualShadow) != 0u;
     const ForwardLight light = LoadForwardLight(lightIndex);
     const float4 volumeMin = TranslucencyVolumeInjectMin(cascade);
     const float voxelSize = TranslucencyVolumeInjectInvSize(cascade).w;
@@ -327,6 +345,10 @@ void TranslucencyVolumeInjectLight(uint lightIndex, uint entrySelect, uint3 coor
     }
 
     if (contributes) {
+        if (readsVirtualShadow && (!directionalLight || directionalCsm)) {
+            shadow *= TranslucencyVolumeVirtualShadow(light, lightingPosition);
+        }
+
         if (!batchedEntry) {
             // 따로 항목(directional 포함): 광원 함수(fade 없음)·구름·HV는 조명 위치에서 그림자 항에 곱한다(52.8절).
             shadow *= TranslucencyVolumeSeparateShadowFactors(lightIndex, light, lightingPosition);

@@ -1,6 +1,9 @@
 #include <Core/Hash/TypeHash.h>
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
+#include "VmContainerLayout.h"
+#include "VmLibrary.h"
+#include "VmValues.h"
 
 // 컨테이너 명령이다(Docs/Design/SparksVm.ko.md 2.2절, LC5b2). 원소 배열은 삽입 순서이고 원소 하나는
 // key slot 뒤 값 slot이다. Map·Set은 원소 배열 뒤에 열린 주소 해시 색인(원소 번호 + 1, 0은 빈
@@ -38,24 +41,11 @@ struct VmBankView {
     VmBuffer** b = nullptr;
 };
 
-struct VmLayout {
-    uint32 valueBank = 0;
-    uint32 valueSlots = 0;
-    uint32 keyBank = 0;
-    uint32 keySlots = 0;
-};
-
-VmLayout VmDecodeMarker(uint32 marker) noexcept {
-    VmLayout layout;
-    layout.valueSlots = marker & 0x1F;
-    layout.valueBank = (marker >> 5) & 0x3;
-    layout.keySlots = (marker >> 8) & 0x1F;
-    layout.keyBank = (marker >> 13) & 0x3;
-    return layout;
-}
+using detail::VmDecodeMarker;
+using detail::VmLayout;
 
 bool VmHashed(const VmBuffer* buffer) noexcept {
-    return buffer->kind == VmBufferKind::Map || buffer->kind == VmBufferKind::Set;
+    return VmIsHashed(buffer->kind);
 }
 
 uint32 VmStride(const VmBuffer* buffer) noexcept {
@@ -182,15 +172,18 @@ void VmLoadKey(uint64* key, const VmBankView& banks, uint32 bank, uint32 at,
 } // namespace
 
 VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, uint64 budget,
-                                 ErrorCode& error) noexcept {
-    // 공유된 버퍼(참조 둘 이상)는 복제하고, 자리가 모자라면 늘린다(SparksVm 2.2절 COW). 빈
-    // 컨테이너는 표지의 배치를 적는다(Set은 원소를 key 자리에).
+                                 const WriteInputs& inputs, ErrorCode& error) noexcept {
+    // 공유된 버퍼(참조 둘 이상)는 복제하고, 자리가 모자라면 늘린다(SparksVm 2.2절 COW). 참조가
+    // 둘이어도 다른 하나가 곧 되쓸 자리면 그대로 고친다. 빈 컨테이너는 표지의 배치를 적는다(Set은
+    // 원소를 key 자리에).
     VmBuffer* current = slot;
     if (current == nullptr) {
         return VmFaultKind::ContractViolation; // null 컨테이너(`T?`)는 컴파일러가 먼저 꺼낸다
     }
 
-    if (current->references == 1 && current->capacity >= needed) {
+    if (current->capacity >= needed &&
+        (current->references == 1 ||
+         (current->references == 2 && WritesBackInPlace(slot, needed, inputs)))) {
         return VmFaultKind::None;
     }
 
@@ -207,9 +200,10 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
             layout.keySlots = layout.valueSlots;
             layout.valueBank = 0;
             layout.valueSlots = 0;
-        } else if (current->kind == VmBufferKind::Array) {
-            layout.keyBank = 0;
-            layout.keySlots = 0;
+        } else if (VmIsList(current->kind)) {
+            // NetArray의 key 자리는 원소 ID다.
+            layout.keyBank = VmScalarBank;
+            layout.keySlots = current->kind == VmBufferKind::NetArray ? 1 : 0;
         }
     }
 
@@ -253,6 +247,7 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
     grown->indexCapacity = static_cast<uint32>(indexCapacity);
     grown->count = current->count;
     grown->depth = current->depth;
+    grown->nextElementId = current->nextElementId;
     const uint64 used = uint64(current->count) * stride;
     if (used != 0) {
         platform::MemoryCopy(VmSlots(grown), VmSlots(current), used * sizeof(uint64));
@@ -283,6 +278,7 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
         }
 
         --current->references;
+        ++copiedContainers_;
     }
 
     slot = grown;
@@ -290,10 +286,13 @@ VmFaultKind VmExecution::Reserve(VmBuffer*& slot, uint64 needed, uint32 marker, 
 }
 
 Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
-                                            Span<const uint64> elements) noexcept {
+                                            Span<const uint64> elements,
+                                            const VmBuffer* previous) noexcept {
     // 원소 배치를 검사하고, 빈 컨테이너에 Reserve로 자리를 만든 뒤 원소를 차례로 넣는다(Map·Set은
     // 색인도 — 같은 key는 InvalidArgument).
-    if (kind != VmBufferKind::Array && kind != VmBufferKind::Map && kind != VmBufferKind::Set) {
+    if (!VmHoldsElements(kind) ||
+        (previous != nullptr &&
+         (kind != VmBufferKind::NetArray || previous->kind != VmBufferKind::NetArray))) {
         return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -331,9 +330,10 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
     }
 
     VmBuffer* buffer = empty.buffer;
+    buffer->nextElementId = previous != nullptr ? previous->nextElementId : 1;
     ErrorCode error = ErrorCode::None;
     const VmFaultKind fault =
-        count == 0 ? VmFaultKind::None : Reserve(buffer, count, marker, 0, error);
+        count == 0 ? VmFaultKind::None : Reserve(buffer, count, marker, 0, WriteInputs(), error);
     if (error != ErrorCode::None || fault != VmFaultKind::None) {
         Release(buffer);
         return Result<VmBuffer*>::Failure(error != ErrorCode::None ? error
@@ -348,9 +348,16 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
             return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
         }
 
-        uint64* target = VmSlots(buffer) + element * stride;
+        uint64* target = VmSlots(buffer) + element * VmStride(buffer);
+        const bool identified = kind == VmBufferKind::NetArray;
+        if (identified) {
+            *target++ = previous != nullptr && element < previous->count
+                            ? *VmContainerElement(previous, static_cast<uint32>(element))
+                            : detail::VmTakeElementId(buffer);
+        }
+
         for (uint64 slot = 0; slot < stride; ++slot) {
-            const bool key = slot < buffer->keySlots;
+            const bool key = !identified && slot < buffer->keySlots;
             target[slot] = source[slot];
             if ((key ? buffer->keyBank : buffer->valueBank) == VmBufBank) {
                 Retain(VmChild(source[slot]));
@@ -364,6 +371,7 @@ Result<VmBuffer*> VmExecution::NewContainer(VmBufferKind kind, uint32 marker,
         }
     }
 
+    detail::VmFinishElementIds(buffer);
     return Result<VmBuffer*>::Success(buffer);
 }
 
@@ -374,6 +382,12 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
     const uint32 bb = DecodeB(word);
     const uint32 c = DecodeC(word);
     const VmLayout layout = VmDecodeMarker(marker);
+    // 넣는 값과 key다. 자기를 담게 되는 쓰기를 가른다(ScriptRuntime 57장 ip-D2).
+    VmBuffer* written[2] = {};
+    WriteInputs inputs;
+    inputs.buffers = Span<VmBuffer* const>(written, 2);
+    // 이 명령이 사슬에서 처음 고치는 명령인지다. 그러면 값이 정말 바뀌는지 적는다(ip-D5).
+    const bool first = writtenInPlace_ == nullptr;
     // 캡처의 component 초안은 원소·key로 담지 않는다(EI2f9 f9-D3 — 초안은 instance 자리 하나).
     if (op == Opcode::Append || op == Opcode::Put || op == Opcode::SetE) {
         const uint32 valueAt = op == Opcode::Append ? bb : c;
@@ -389,6 +403,9 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             (op != Opcode::Append && layout.keyBank == VmBufBank && !VmMayHoldChild(banks.b[bb]))) {
             return VmFaultKind::ContractViolation;
         }
+
+        written[0] = layout.valueBank == VmBufBank ? banks.b[valueAt] : nullptr;
+        written[1] = op != Opcode::Append && layout.keyBank == VmBufBank ? banks.b[bb] : nullptr;
     }
 
     // 표지의 묶음이 버퍼의 배치(key 자리면 useKey)와 같은지다. 배치가 아직 없는(빈) 버퍼는 맞는
@@ -439,6 +456,18 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             previous[slot] = target[slot];
         }
 
+        if (first && writtenInPlace_ != nullptr) {
+            bool same = true;
+            for (uint32 slot = 0; slot < slots && same; ++slot) {
+                same =
+                    bank == VmBufBank
+                        ? VmValuesSame(VmChild(previous[slot]), banks.b[at + slot], *this)
+                        : previous[slot] == (bank == VmScalarBank ? banks.s : banks.r)[at + slot];
+            }
+
+            inPlaceChanged_ = !same;
+        }
+
         VmStore(buffer, target, banks, bank, at, slots);
         for (uint32 slot = 0; slot < slots && bank == VmBufBank; ++slot) {
             Release(VmChild(previous[slot]));
@@ -451,7 +480,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
         const uint32 found = VmFind(banks.b[at], key);
         VmBuffer*& slot = banks.b[at];
         const uint64 needed = found == VmNoElement ? uint64(slot->count) + 1 : slot->count;
-        if (const VmFaultKind fault = Reserve(slot, needed, marker, budget, error);
+        if (const VmFaultKind fault = Reserve(slot, needed, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }
@@ -484,10 +513,12 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
     switch (op) {
     case Opcode::NewA:
     case Opcode::NewSet:
-    case Opcode::NewM: {
+    case Opcode::NewM:
+    case Opcode::NewNa: {
         const VmBufferKind kind = op == Opcode::NewA     ? VmBufferKind::Array
                                   : op == Opcode::NewSet ? VmBufferKind::Set
-                                                         : VmBufferKind::Map;
+                                  : op == Opcode::NewM   ? VmBufferKind::Map
+                                                         : VmBufferKind::NetArray;
         const Allocation allocation = AllocateBytes(kind, 0, budget);
         error = allocation.error;
         if (allocation.buffer != nullptr) {
@@ -512,7 +543,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             }
 
             if (const VmFaultKind fault =
-                    Reserve(slot, uint64(slot->count) + 1, marker, budget, error);
+                    Reserve(slot, uint64(slot->count) + 1, marker, budget, inputs, error);
                 fault != VmFaultKind::None || error != ErrorCode::None) {
                 return fault;
             }
@@ -524,18 +555,24 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::None;
         }
 
-        if (slot == nullptr || slot->kind != VmBufferKind::Array) {
+        if (slot == nullptr || !VmIsList(slot->kind)) {
             return VmFaultKind::ContractViolation;
         }
 
-        if (const VmFaultKind fault = Reserve(slot, uint64(slot->count) + 1, marker, budget, error);
+        if (const VmFaultKind fault =
+                Reserve(slot, uint64(slot->count) + 1, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }
 
-        VmStore(slot, VmSlots(slot) + uint64(slot->count) * VmStride(slot), banks, layout.valueBank,
-                bb, layout.valueSlots);
+        uint64* target = VmSlots(slot) + uint64(slot->count) * VmStride(slot);
+        if (slot->kind == VmBufferKind::NetArray) {
+            *target = detail::VmTakeElementId(slot);
+        }
+
+        VmStore(slot, target + slot->keySlots, banks, layout.valueBank, bb, layout.valueSlots);
         ++slot->count;
+        detail::VmFinishElementIds(slot);
         return VmFaultKind::None;
     }
     case Opcode::Put:
@@ -547,7 +584,8 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
 
         return assign(a, bb, c);
     case Opcode::SetE: {
-        // SETE A B C: 컨테이너 A[key B] = 값 C. Array는 범위 밖이면 IndexOutOfRange.
+        // SETE A B C: 컨테이너 A[key B] = 값 C. 목록은 범위 밖이면 IndexOutOfRange이고, 원소 ID는
+        // 그대로다.
         VmBuffer*& slot = banks.b[a];
         if (slot == nullptr) {
             return VmFaultKind::ContractViolation;
@@ -563,8 +601,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
                        : VmFaultKind::ContractViolation;
         }
 
-        if (slot->kind != VmBufferKind::Array || layout.keyBank != VmScalarBank ||
-            layout.keySlots != 1) {
+        if (!VmIsList(slot->kind) || layout.keyBank != VmScalarBank || layout.keySlots != 1) {
             return VmFaultKind::ContractViolation;
         }
 
@@ -573,7 +610,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::IndexOutOfRange;
         }
 
-        if (const VmFaultKind fault = Reserve(slot, slot->count, marker, budget, error);
+        if (const VmFaultKind fault = Reserve(slot, slot->count, marker, budget, inputs, error);
             fault != VmFaultKind::None || error != ErrorCode::None) {
             return fault;
         }
@@ -589,7 +626,7 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::ContractViolation;
         }
 
-        if (container != nullptr && container->kind == VmBufferKind::Array) {
+        if (container != nullptr && VmIsList(container->kind)) {
             if (layout.keyBank != VmScalarBank || layout.keySlots != 1) {
                 return VmFaultKind::ContractViolation;
             }
@@ -638,12 +675,13 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::IndexOutOfRange;
         }
 
-        // GETKEY는 Map·Set의 key 자리, GETVAL은 Map·Array의 값 자리다. 받는 종류를 하나씩 적는다 —
-        // 문자열·struct·Result는 capacity가 0이어도 count가 0이 아니라 matches만으로는 걸러지지
-        // 않는다.
+        // GETKEY는 Map·Set의 key 자리, GETVAL은 Map·목록의 값 자리다(원소 ID는 읽지 못한다). 받는
+        // 종류를 하나씩 적는다 — 문자열·struct·Result는 capacity가 0이어도 count가 0이 아니라
+        // matches만으로는 걸러지지 않는다.
         const bool key = op == Opcode::GetKey;
-        const bool readable = container->kind == VmBufferKind::Map ||
-                              container->kind == (key ? VmBufferKind::Set : VmBufferKind::Array);
+        const bool readable =
+            container->kind == VmBufferKind::Map ||
+            (key ? container->kind == VmBufferKind::Set : VmIsList(container->kind));
         if (!readable || !matches(container, layout.valueBank, layout.valueSlots, key)) {
             return VmFaultKind::ContractViolation;
         }
@@ -661,8 +699,23 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
 
 namespace rocks::sparks::detail {
 
-uint32 VmContainerFind(VmBuffer* buffer, const uint64* key) noexcept {
-    return VmFind(buffer, key);
+uint32 VmContainerFind(const VmBuffer* buffer, const uint64* key) noexcept {
+    return VmFind(const_cast<VmBuffer*>(buffer), key); // 읽기만 한다
+}
+
+uint32 VmTakeElementId(VmBuffer* buffer) noexcept {
+    return buffer->nextElementId++;
+}
+
+void VmFinishElementIds(VmBuffer* buffer) noexcept {
+    if (buffer->kind != VmBufferKind::NetArray || buffer->nextElementId <= VmLastElementId) {
+        return;
+    }
+
+    buffer->nextElementId = 1;
+    for (uint32 element = 0; element < buffer->count; ++element) {
+        VmSlots(buffer)[uint64(element) * VmStride(buffer)] = VmTakeElementId(buffer);
+    }
 }
 
 void VmContainerIndexInsert(VmBuffer* buffer, uint32 element) noexcept {

@@ -68,8 +68,9 @@ struct BytecodeStableId {
 struct BytecodeRef {
     BytecodeRefKind kind = BytecodeRefKind::Function;
     uint32 name = NoBytecodeIndex; // 표시 이름(`Owner.Name`)의 문자열 번호
-    // 종류별 보조 번호: Function은 함수 표 번호, Literal은 리터럴 글자의 문자열 번호, 타입 인자를
-    // 단 호출(`Find<Hp>`)은 첫 타입 인자의 Type 참조 번호.
+    // 종류별 보조 번호: Function은 함수 표 번호, Literal은 리터럴 글자의 문자열 번호, RpcFunction은
+    // 매개변수 형태(BytecodeRpc::signature와 같은 글)의 문자열 번호, 타입 인자를 단
+    // 호출(`Find<Hp>`)은 첫 타입 인자의 Type 참조 번호.
     uint32 detail = NoBytecodeIndex;
     // Literal: 이름 지정 인자 표(문자열 번호 — `이름=bank글자;…`, 창에 놓는 순서), 없으면 NoIndex.
     uint32 arguments = NoBytecodeIndex;
@@ -353,6 +354,40 @@ struct BytecodeHook {
     BytecodeReentry reentry = BytecodeReentry::None;
 };
 
+// 표준 복제 컨테이너 필드의 원소 이벤트다(형식 28 — ScriptRuntime 56장 7b-D21·D32). handler의
+// 마지막 경로 마디가 그 필드다.
+enum class BytecodeElementEvent : uint8 {
+    None, // 이벤트나 필드 전체의 Changed
+    Removed,
+    Added,
+    Changed, // NetSet에는 없다(값이 곧 ID다)
+    Reset,   // 원소 이벤트를 내지 못했다: 목록을 처음부터 다시 읽는다
+    Count
+};
+
+// 언어의 이벤트 이름이다(`ItemRemoved`·`ItemAdded`·`ItemChanged`·`Reset`). None은 빈 글자다.
+ROCKS_SPARKSVM_API const char* BytecodeElementEventName(BytecodeElementEvent event) noexcept;
+
+// 필드 타입 표기가 뜻하는 표준 복제 컨테이너다(SL 14.5절).
+enum class BytecodeNetContainer : uint8 {
+    None,
+    Array,
+    List,
+    Map,
+    Set
+};
+
+// 필드 타입 표기(`NetArray<int>`)의 종류다. 다른 타입은 None이다.
+//   if (BytecodeNetContainerOf(module.String(field.type)) != BytecodeNetContainer::None) { ... }
+ROCKS_SPARKSVM_API BytecodeNetContainer BytecodeNetContainerOf(StringView type) noexcept;
+
+// 타입 표기 type의 필드에 event가 있는지다: 표준 복제 컨테이너만, NetSet은 Changed가 없다.
+ROCKS_SPARKSVM_API bool BytecodeHasElementEvent(StringView type,
+                                                BytecodeElementEvent event) noexcept;
+
+// 표준 복제 컨테이너가 `MaxCount:`를 생략했을 때의 원소 수 상한이다(엔진 NetSchema와 같다).
+inline constexpr uint32 BytecodeNetContainerDefaultCount = 1024;
+
 struct BytecodeHandler {
     uint32 path = NoBytecodeIndex;  // 경로 글자(빈 글자는 자기 이벤트 — 표시용)
     uint32 event = NoBytecodeIndex; // 이벤트 이름(표시용)
@@ -363,8 +398,10 @@ struct BytecodeHandler {
     // 마지막 마디가 감시 필드다.
     uint32 firstPath = 0;
     uint32 pathCount = 0;
-    // 이벤트 참조(Event — Changed와 풀지 못한 경로는 NoBytecodeIndex).
+    // 이벤트 참조(Event — Changed·원소 이벤트와 풀지 못한 경로는 NoBytecodeIndex).
     uint32 eventRef = NoBytecodeIndex;
+    // 형식 28: None이 아니면 event가 그 이름이고 eventRef는 비었다.
+    BytecodeElementEvent element = BytecodeElementEvent::None;
 };
 
 struct BytecodeEvent {
@@ -460,6 +497,93 @@ struct BytecodeEditorButton {
     BytecodeStableId id{}; // FunctionId(발급 대기면 0)
 };
 
+// 복제 필드가 가는 연결이다(형식 27 — 엔진 NetFieldCondition과 같은 순서).
+enum class BytecodeNetCondition : uint8 {
+    None,
+    OwnerOnly,
+    SkipOwner,
+    InitialOnly,
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeNetConditionName(BytecodeNetCondition condition) noexcept;
+
+// 복제 필드 표지 비트다(형식 27).
+inline constexpr uint8 BytecodeNetPredicted = 1u << 0;
+inline constexpr uint8 BytecodeNetRange = 1u << 1; // rangeKind·min·max를 썼다
+inline constexpr uint8 BytecodeNetFlagMask = BytecodeNetPredicted | BytecodeNetRange;
+
+// `MaxCount:`·`MaxElementBytes:`의 상한이다(엔진 NetMaxElementCount와 같다).
+inline constexpr uint32 BytecodeNetMaxCount = 65'535;
+
+// 실수 범위를 정밀도로 나눈 칸 수다. 나누어떨어지는 범위가 계산 오차로 한 칸 늘지 않게, 정수에
+// 오차만큼 가까우면 그 정수다. 엔진 NetFixedRange와 같은 식이고 SparksNetLimitTests가 대조한다.
+// BytecodeNetRangeFits가 참인 값만 받는다.
+ROCKS_SPARKSVM_API uint64 BytecodeNetRangeSteps(double minimum, double maximum,
+                                                double precision) noexcept;
+
+// 엔진이 받는 실수 범위인지다: 모두 유한하고 minimum < maximum, precision > 0, 칸 수는 2^32 -
+// 1까지.
+ROCKS_SPARKSVM_API bool BytecodeNetRangeFits(double minimum, double maximum,
+                                             double precision) noexcept;
+
+// `@net` 필드 하나의 지정자다(형식 27 — ScriptRuntime 56장 7b-D5·D10, CLAS 구역 끝). host가 엔진의
+// FieldNetMeta로 옮긴다. `@net` 클래스 필드와 이 모듈이 선언한 struct의 `@net` 멤버마다 하나씩
+// 있고, owner(ClassField 먼저) 다음 field 번호 오름차순이다. 쓰지 않은 칸은 기본값이다. struct
+// 멤버는 값을 줄이는 칸(범위·정밀도·상한)만 쓴다.
+struct BytecodeNetField {
+    BytecodeEditOwner owner = BytecodeEditOwner::ClassField;
+    BytecodeNetCondition condition = BytecodeNetCondition::None;
+    uint8 flags = 0; // BytecodeNet* 표지
+    BytecodeEditNumberKind rangeKind = BytecodeEditNumberKind::Int;
+    uint32 field = NoBytecodeIndex;
+    uint32 group = NoBytecodeIndex; // 그룹 이름의 문자열 번호
+    // 범위의 두 끝이다(BytecodeEditRange와 같은 표현).
+    uint64 min = 0;
+    uint64 max = 0;
+    double precision = 0.0;
+    uint32 maxCount = 0;
+    uint32 maxElementBytes = 0;
+};
+
+// RPC 본문이 도는 곳이다(형식 29 — 엔진 RpcTarget과 같은 순서).
+enum class BytecodeRpcTarget : uint8 {
+    Server,
+    AllClients,
+    OwnerClient,
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeRpcTargetName(BytecodeRpcTarget target) noexcept;
+
+// RPC 표지 비트다(형식 29).
+inline constexpr uint8 BytecodeRpcReliable = 1u << 0;
+inline constexpr uint8 BytecodeRpcSkipOwner = 1u << 1; // AllClients만
+inline constexpr uint8 BytecodeRpcOverride = 1u << 2;  // 기반 클래스의 RPC를 재정의했다
+inline constexpr uint8 BytecodeRpcFlagMask =
+    BytecodeRpcReliable | BytecodeRpcSkipOwner | BytecodeRpcOverride;
+
+// bank 하나의 frame slot 수 상한이다(레지스터 번호가 8 bit다).
+inline constexpr uint32 BytecodeFrameSlots = 256;
+
+// `@rpc` 메서드 하나다(형식 29 — ScriptRuntime 58장 rp-D11, CLAS 구역 끝). 이 모듈의 클래스가
+// 선언하거나 재정의한 것마다 하나씩이고 클래스 번호, 함수 번호 순이다. 재정의한 것은 원래 선언의
+// 값을 그대로 갖는다. 쓰지 않은 칸은 기본값이다.
+struct BytecodeRpc {
+    uint32 classIndex = NoBytecodeIndex;
+    uint32 function = NoBytecodeIndex; // 그 클래스의 메서드(functions 번호)다. 돌려주는 값이 없다
+    BytecodeRpcTarget target = BytecodeRpcTarget::Server;
+    uint8 flags = 0; // BytecodeRpc* 표지
+    uint32 burst = 0;
+    double rateLimit = 0.0;             // 초당 횟수(0은 기본값)
+    uint32 validator = NoBytecodeIndex; // 검증 함수의 메서드 이름(문자열 번호)
+    // 매개변수의 형태 표기를 `, `로 이은 글이다(문자열 번호). 앞 revision이 부른 값을 읽을 수
+    // 있는지 가른다.
+    uint32 signature = NoBytecodeIndex;
+    // null이면 안 되는 객체 매개변수의 bit다(this 제외 Ref slot 순).
+    uint64 requiredRefs[BytecodeFrameSlots / 64] = {};
+};
+
 struct BytecodeFunction {
     uint32 name = NoBytecodeIndex; // 표시 이름의 문자열 번호
     uint32 firstWord = 0;
@@ -497,8 +621,8 @@ public:
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
           liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator),
-          classInterfaces(allocator), editorButtons(allocator), statements(allocator),
-          locals(allocator) {
+          classInterfaces(allocator), editorButtons(allocator), netFields(allocator),
+          rpcs(allocator), statements(allocator), locals(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -550,6 +674,10 @@ public:
     Array<BytecodeStableId> classInterfaces;
     // 형식 26: `@editorButton` 함수 표(CLAS 구역 끝 classInterfaces 뒤 — 클래스·함수 순).
     Array<BytecodeEditorButton> editorButtons;
+    // 형식 27: 복제 필드 표(CLAS 구역 끝 editorButtons 뒤).
+    Array<BytecodeNetField> netFields;
+    // 형식 29: RPC 표(CLAS 구역 끝 netFields 뒤).
+    Array<BytecodeRpc> rpcs;
     // 형식 25: 디버거 표(DBUG 구역 끝). 문장은 단어 번호 순(단어마다 하나까지), 지역 변수는
     // 함수·시작 주소·bank·레지스터 순이다.
     Array<BytecodeStatement> statements;

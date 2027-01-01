@@ -56,7 +56,7 @@ bitfield bool은 새 종류가 아니다(`Bool`, wire Bool(1) — 14절).
 
 - 끝에 `ValueType key{}`를 붙인다. Map만 쓴다(그 밖은 Opaque).
 - `element`의 뜻을 넓힌다: Array·StaticArray·Set의 원소, Map의 값, Optional의 내부 형식.
-- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 1,048,576 — 지금과 같다). StaticArray는 **정확한 원소 수 N**이다.
+- `maxElements`: Array·Map·Set은 길이 상한(기본 65,536, 최대 16,777,216 — 배열과 같다). StaticArray는 **정확한 원소 수 N**이다.
 - `value.type`: 지금의 Enum·Struct·ObjectReference·SoftObjectReference에 더해 WeakObjectReference(기대 대상, 0 = Object)·ClassReference(Base 클래스 ID, 필수)·InstancedStruct(Base struct ID, 0 = 제한 없음).
 - `FieldTargetType`(MS/TypeSchema.h:149-151)은 컨테이너 종류(Array·StaticArray·Set·Map·Optional)면 `element`를 돌려준다. 새 `FieldKeyType`이 Map 키를 돌려준다.
 - 등록 규칙(RF 3.5절) 개정: `kind == ObjectReference` ⇔ value가 ObjectReference이거나, Array·StaticArray의 원소가 ObjectReference이거나, Map의 값이 ObjectReference(ObjectRefMap)다. WeakObjectReference는 `FieldKind::Value`다.
@@ -646,6 +646,7 @@ A5 `Downscale` 플랫폼별 값(AS 451행 계약):
 | `SaveGame` | 64 | 세이브게임 저장은 이 플래그가 있는 필드·멤버만 쓴다 | 세이브게임 계층(후속) |
 | `TextExportTransient` | 128 | 복사 텍스트에서 뺀다 | ReflectionText Copy |
 | `TextMapMergeByKey` | 256 | JSON import가 그 Map을 키별로 병합한다(옵션 Replace여도 — Map 필드만, 아니면 RMC2202) | ReflectionText ImportJson |
+| `Packed` | 524288 | 숫자 struct 배열을 객체 그래프에 묶어 저장한다([PackedStructArray](PackedStructArray.ko.md)). 전파하지 않는다 | 그래프 저장 |
 
 - **복제 저장**: 복제 호출자가 `excludedFlags`를 정한다. 에셋 복제 = DuplicateTransient | NonTryoutDuplicateTransient, Tryout 복제 = DuplicateTransient. 복제본 로드는 정책 없이 읽는다(빠진 필드 = 기준). decode 정책은 지금 제외 필드가 Record에 있으면 거부한다. prefab은 원형 본문에 이 필드를 보존하고 spawn 복원이 건너뛰어야 하므로, PF2가 decode 정책 칸 `skippedFlags`(있으면 건너뛰고 생성자 값을 유지, Required 검사에서도 뺌)를 더한다([Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.3절 7항, D20 — 2026-11-28). 전부 저장(RCM 65행)의 override 집합 기록에서도 이 필드들의 경로를 뺀다.
 - **포함 필터** `includeFlags`(`FieldEncodePolicy`·`FieldDecodePolicy`, 0이면 끔): 0이 아니면 **필드·struct 멤버마다 자기 플래그**에 이 비트가 없으면 쓰지 않는다(UE처럼 멤버마다 표시 — 사용자 결정 U5, PR:1051-1055와 UT:543). SaveGame struct 필드의 멤버도 각각 SaveGame이어야 쓰인다. 배열 원소·Map 값·Optional 내부·InstancedStruct 내용의 struct 멤버에도 같은 규칙을 쓴다.
@@ -1152,6 +1153,7 @@ public:
 | RMC2209(새) | MetaCompiler | Deprecated가 아닌 타입의 필드가 Deprecated 클래스를 가리킴 |
 | RMC2213(새, 2026-12-04 LP1) | MetaCompiler | `SoftObjectRef<T>`(컨테이너 원소·Map 값·Soft Map 키 포함)의 T가 WorldOnly 클래스(상속 포함) — World 객체 참조는 `SoftEntityId`([LevelPackage](LevelPackage/04-CookDuplicateReferences.ko.md) 4.3절) |
 | RMC2214(새, 2026-12-19 StateTree SR2b1) | MetaCompiler | binding 용도 지정자 조합 위반: `BindInput`·`BindOutput`·`BindContext` 중 둘 이상, `BindOptional`이 `BindInput` 없이, EditorOnly 필드의 binding 지정자([StateTree](StateTree/07-PropertyBinding.ko.md) 7.3절 — 등록 `ValidBindingFieldFlags`와 같은 규칙) |
+| RMC2215(새, 2026-12-31 PA4) | MetaCompiler | `Packed` 조건 위반: struct 원소의 `Array`가 아닌 필드, 원소(중첩 포함)에 숫자·bool·enum이 아닌 멤버, `Transient`·`EditorOnly`·`DuplicateTransient`·`NonTryoutDuplicateTransient` 멤버, 멤버 없는 struct, 구성 노드 4,096개 초과([PackedStructArray](PackedStructArray.ko.md) 2.2절 — 런타임 등록도 같은 규칙) |
 | RMC2301(뜻 변경) | MetaCompiler | struct 상속 규칙 위반: 리플렉션 base 둘 이상, 필드 있는 비리플렉션 base, virtual·non-public base, virtual 함수, Binds 미러가 base이거나 base를 가짐 |
 | RMC2303(확장) | MetaCompiler | 깊이 초과에 InstancedStruct<Base>의 위치 깊이 + Base 깊이를 더한다 |
 | RMC2304(확장) | MetaCompiler | 배열 원소로 쓸 수 없는 형식에 Optional·Map·Set·StaticArray를 더한다 |
@@ -1949,6 +1951,7 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
     - **통지**: 상자를 게시할 때마다 최상위 필드를 한 번 알린다(struct 멤버 수와 무관). 묶이지 않는 연산은 전처럼 연산마다 알린다.
     - **실패**: 게시 전에 실패하면(할당 실패, hook 거부, 값 규칙) 그 struct는 그대로다. 같은 계획에서 앞서 게시한 연산과 다른 struct는 게시된 채로 남는다(계획 전체는 원자적이지 않다 — setter 필드만 전체가 원자적이다). `ApplyRevertCounted`의 적용 수에는 실패한 struct의 연산이 들어가지 않는다.
     - **그대로인 것**: 멤버 하나만 되돌려 최종 값이 hook을 어기면 InvalidArgument다. 기준 값 자체가 hook을 어겨도 InvalidArgument이고 값은 그대로다. prefab 제자리 갱신은 이때 전처럼 되돌린 뒤 다시 spawn한다.
+  - **B9n7(값 통째 되돌리기 — 2027-01-01)**: 컨테이너·InstancedStruct·PropertyBag은 기준 payload를 상자에 통째로 decode한다([값 통째 되돌리기](WholeValueRevert.ko.md)). 위 B9n5의 재생 연산(`ClearPropertyBag`·`SetPropertyBagDescs`)과 "재생하지 못하는 멤버" 규칙을 대신한다: struct 원소 배열, weak 참조 원소, 비지 않은 InstancedStruct를 담은 묶음도 되돌린다. 상자 자리와 통지는 B9n6 그대로다. 담긴 형식이 등록되지 않은 값은 계속 Unsupported이고, 강한 참조를 담은 컨테이너는 B9n8이다.
   - **B9n4c(후속 — SR0b4a 다음)**: 배치 TypeId는 서술만으로 정해져 revision을 모른다. Sparks enum·struct·클래스가 `RegisterRevision`된 뒤 같은 서술로 Acquire하면 lease 0으로 남은 옛 배치(멤버 lease가 retired 레코드)를 다시 쓴다. 고칠 점: Acquire가 재사용할 배치의 멤버 lease 중 retired가 있으면 그 배치를 쓰지 않고 배치 struct를 `RegisterRevision`으로 새 revision으로 올린다 — 새 묶음은 새 멤버 모양을 쓰고, 옛 묶음이 살아 있으면 옛 배치로 남으며, lease 0이면 옛 레코드가 바로 회수된다. 시험: Sparks struct revision 뒤 같은 서술 묶음이 새 revision 배치를 쓰고, 옛 묶음은 옛 배치로 남는다.
     - 구현에서 정한 점(SR0b4c):
       - 판정: 배치가 쥔 멤버 값 형식·Map 키 형식 lease(`typeLeases_`·`keyLeases_`) 중 하나라도 `IsCurrent()`가 거짓이면 낡은 배치다. 멤버 struct 안쪽 형식의 revision은 host가 그 struct도 다시 등록하므로(TR-D7) 바로 멤버만 본다.
@@ -1983,7 +1986,7 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | B9n4b | 에디터 소비자 — Inspector 요약·컨테이너 명령(28.6절) | SR0b4b |
 | B9n5 | 비지 않은 묶음 기준으로 되돌리기(28.6절 B9n5) | — |
 | B9n6 | 검증 hook이 있는 struct를 상자 하나로 되돌리기(28.6절 B9n6) | B9n5 |
-| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md) — 구현 전) | B9n6 |
+| B9n7 | struct 배열 등 상자에 담을 수 있는 모든 값을 통째로 되돌리기([값 통째 되돌리기](WholeValueRevert.ko.md)) | B9n6 |
 | B9n8 | 강한 참조를 담은 컨테이너·정적 배열 되돌리기(같은 문서 5절 — 구현 전) | B9n7 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.

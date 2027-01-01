@@ -38,12 +38,14 @@ class ShellAssetEditors;
 class ShellDrawers;
 class ShellExitPrompts;
 class ShellSaveContent;
+class ShellSelfTestPlan;
 class ShellSparksDictionary;
 class ShellStatusBarToolBar;
 class ShellToolBar;
 class ShellTryout;
 struct ShellHomeParts;
 struct ShellLightingParts;
+struct ShellNavigationParts;
 class ShellAutosave;
 class ShellProgress;
 class ShellProjectSwitch;
@@ -73,8 +75,12 @@ class ShellSceneRendering;
 // Tryout 검사(35.13절 6·35.14절 5)는 self-test 프로젝트에서 tryout으로 Play·Pause·Skip·Resume·
 // Stop·레벨 닫기를 본다. 장면 렌더 검사(37장 ST9b1)는 scenes의 시험 입구로 프레임마다 안개 색을
 // 바꿔 같은 Step 뒤 렌더 타깃 캡처를 본다(RunSceneRenderingSelfTest). 조명 굽기 검사(Docs/Design/
-// Ignis 14.16.10절)는 self-test 프로젝트의 작은 레벨을 굽는다(RunLightingSelfTest). Home 탭
-// 검사(43.4.4절 8)는 home의 탭과 두 메뉴 막대를 본다(RunHomeTabSelfTest·RunLevelTabTitleSelfTest).
+// Ignis 14.16.10절)는 self-test 프로젝트의 작은 레벨을 굽는다(RunLightingSelfTest). navmesh 짓기
+// 검사(Docs/Design/Navigation 15.8절)는 작은 레벨의 navmesh를 짓는다(RunNavigationSelfTest). Home
+// 탭 검사(43.4.4절 8)는 home의 탭과 두 메뉴 막대를
+// 본다(RunHomeTabSelfTest·RunLevelTabTitleSelfTest).
+// plan이 고른 검사만 한다(16.15절). 구조 검사와 끝의 레벨 없음 검사는 늘 한다. 고른 검사가 돌지
+// 않았으면 실패다.
 // hasScripts는 self-test 프로젝트에 다른 프로젝트의 Sparks 프로그램을 실었는지다(확장 검사에
 // 넘긴다).
 int32 RunShellSelfTest(
@@ -91,8 +97,8 @@ int32 RunShellSelfTest(
     ShellToolBar& toolBar, const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules, ShellSceneRendering& scenes,
-    const ShellLightingParts& lighting, const ShellHomeParts& home,
-    ShellAssetBrowsing& browsing) noexcept;
+    const ShellLightingParts& lighting, const ShellNavigationParts& navigation,
+    const ShellHomeParts& home, ShellAssetBrowsing& browsing, ShellSelfTestPlan& plan) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

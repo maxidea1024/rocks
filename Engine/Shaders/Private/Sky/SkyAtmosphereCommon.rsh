@@ -146,7 +146,8 @@ float SkyLightShadow(SkyIntegration input, uint light, float3 planetPosition) {
             atmosphereSkyCameraTranslated.xyz + (world - atmosphereCameraPlanetKm.xyz) * SkyKilometersToCentimeters;
         shadow = saturate(lerp(1.0, SampleCloudShadowTransmittance(light, translated), strength));
 #if defined(SKY_OPAQUE_SHADOW)
-        shadow *= AtmosphereOpaqueShadow(opaque, translated);
+        // 대기의 표본 위치는 늘 이 화면의 카메라에서 잰다. 단계를 고르는 점은 옮기지 않는다.
+        shadow *= AtmosphereOpaqueShadow(opaque, translated, float3(0.0, 0.0, 0.0), SkyOpaqueShadowMapOffset());
 #endif
     }
 #endif

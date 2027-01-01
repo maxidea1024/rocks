@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -17,6 +18,7 @@
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RenderSurfaceMaterialTrace.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <RenderBase/RenderHandle.h>
@@ -29,10 +31,18 @@
 #include <WorldIntegration/Rendering/InstanceLodLists.h>
 #include <WorldIntegration/Rendering/MeshLodTable.h>
 #include <WorldIntegration/Rendering/MeshPrepareRequest.h>
+#include <WorldIntegration/Rendering/ParticleGroupState.h>
 #include <WorldIntegration/Rendering/ParticleMaterialState.h>
+#include <WorldIntegration/Rendering/ParticleMeshView.h>
+#include <WorldIntegration/Rendering/ParticleResourceGroup.h>
 #include <WorldIntegration/Rendering/RenderParticleSource.h>
+#include <WorldIntegration/Rendering/RenderPrimitiveReadiness.h>
 #include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
-#include <WorldIntegration/Rendering/TerrainGrassMapQueue.h>
+#include <WorldIntegration/Rendering/ReadbackRequestQueue.h>
+#include <WorldIntegration/Rendering/SceneSurfaceMaterialTrace.h>
+#include <WorldIntegration/Rendering/SceneSurfaceMaterialTraceResult.h>
+#include <WorldIntegration/Rendering/SurfaceMaterialTraceEntry.h>
+#include <WorldIntegration/Rendering/TerrainGrassMapEntry.h>
 #include <WorldIntegration/Rendering/TerrainPolyteLinks.h>
 #include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 #include <WorldIntegration/Rendering/VirtualTextureVolumeSender.h>
@@ -41,7 +51,9 @@
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Rendering/PolyteOverrideSections.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderMaterialHold.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
@@ -208,6 +220,23 @@ public:
         return renderTargets_;
     }
 
+    // 곧 쓸 머티리얼을 미리 올려 쥔다(Docs/Design/MaterialHold). 에셋과 이 World의 런타임
+    // 머티리얼을 받는다. 준비는 다음 프레임부터 시작하고, 핸들의 State가 어디까지 갔는지를 준다.
+    // 읽기 실패도 여기가 아니라 State가 알린다. 같은 머티리얼을 여러 번 쥐면 핸들마다 따로 센다.
+    //
+    // 쥔 동안 그 머티리얼의 텍스처는 모든 mip이 메모리에 남고, 놓은 뒤에도 최대 120프레임 남는다.
+    // 큰 텍스처를 쓰는 머티리얼을 오래 쥐면 다른 텍스처의 스트리밍 예산이 준다. 런타임 머티리얼은
+    // 값을 모두 정한 뒤에 쥐는 것이 좋다.
+    //
+    // 오류: null이면 InvalidArgument, 이 World의 것이 아닌 런타임 머티리얼이면 NotFound, World가
+    // 끝났으면 ShuttingDown, 할당 실패. 게임 스레드에서만 부른다.
+    //
+    // 사용 예(컷 3초 전):
+    //   auto held = scene->HoldMaterial(valleyClouds);
+    //   if (!held) { return held.Error(); }
+    //   valleyCloudsHold_ = Move(held.Value());     // 사라지거나 Reset하면 놓는다
+    Result<RenderMaterialHold> HoldMaterial(const SceneMaterialRef& material) noexcept;
+
     // 이 World의 가상 텍스처 볼륨을 렌더러로 보내는 곳이다(Docs/Design/VirtualTexture 5.3절).
     const VirtualTextureVolumeSender& VirtualTextureVolumes() const noexcept {
         return virtualTextureVolumes_;
@@ -286,6 +315,13 @@ public:
     // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
     // 무동작이다.
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
+    // 프리미티브를 지금 그릴 수 있는가다. 마지막으로 만들고 Commit한 프레임까지의 답이므로 막 넣은
+    // 것은 Waiting이다. 화면에 들어오는지(컬링)와 렌더러의 인스턴스 한도는 보지 않는다. 메시와
+    // 머티리얼을 모두 찾아보므로 프레임마다 모든 물체에 부르지 않는다.
+    // 실행 중 만든 메시(MeshComponent::RuntimeMesh)는 받아들여지면 Drawn이다. 장치가 그 버퍼를
+    // 만들지 못한 것은 여기서 알 수 없고 업로드 작업이 오류를 남긴다. 입자 행도 받아들여지면
+    // Drawn이고, 묶음의 머티리얼은 ParticleMaterialOf로 묻는다.
+    RenderPrimitiveReadiness PrimitiveReadiness(RenderPrimitiveId primitive) const noexcept;
 
     // --- 입자 행(Docs/Design/Renderer 23.7절, Docs/Design/Plume 10.18.3절) ---
     // 입자 물체 하나(RenderInstanceKind::Particles)를 장면에 넣는다. 메시·머티리얼을 기다리지 않아
@@ -294,15 +330,19 @@ public:
     // 값으로 읽고, 정적 조명 플래그와 런타임 가상 텍스처는 싣지 않는다(입자에는 구운 조명이 없고,
     // 입자 묶음은 가상 텍스처 pass에 그리지 않는다 — virtualTextures가 있으면 Warning 한 번).
     // 변환·제거는 MarkTransformDirty·ResetSceneVelocity·RemovePrimitive를 쓴다. 제거는 대신할 것을
-    // 기다리지 않고 바로 뺀다. 연결이 없으면 null id다. 오류: component가 PrimitiveComponent가
-    // 아님·bounds가 유효하지 않음(비유한·음수 크기) InvalidArgument, 할당 실패.
+    // 기다리지 않고 바로 뺀다. 연결이 없으면 null id다. occlusionTest는 물체가 가려졌을 때 입자를
+    // 그리지 않을지 정한다(Docs/Design/Renderer 27.10절). 바꾸려면 행을 빼고 다시 넣는다. 오류:
+    // component가 PrimitiveComponent가 아님·bounds가 유효하지 않음(비유한·음수 크기)
+    // InvalidArgument, 할당 실패.
     //
     // 사용 예(효과 컴포넌트의 Render 상태):
     //   auto added = scene->AddParticlePrimitive(component, bounds);  // CreateSystemState(Render)
     //   scene->SetParticleBounds(added.Value(), next);                // 경계가 바뀐 tick
     //   scene->RemovePrimitive(added.Value());                        // DestroySystemState(Render)
     Result<RenderPrimitiveId>
-    AddParticlePrimitive(ObjectHandle component, const render::RenderLocalBounds& bounds) noexcept;
+    AddParticlePrimitive(ObjectHandle component, const render::RenderLocalBounds& bounds,
+                         render::RenderOcclusionTest occlusionTest =
+                             render::RenderOcclusionTest::Automatic) noexcept;
     // 입자 행의 local bounds(cm)를 바꾼다. 추가 전이면 추가 값을, 추가 뒤면 다음 packet의
     // boundsUpdates를 바꾼다(한 프레임 여러 번은 마지막 값). packet이 거부되면 다음 packet에 다시
     // 싣는다. null id(연결 없음)는 아무것도 하지 않는 성공이다. 오류: bounds가 유효하지 않음
@@ -312,27 +352,47 @@ public:
     // 입자 행의 장면 인스턴스다. 추가가 렌더러에 갔거나 이번 BuildFrame packet에 실렸을 때만이고,
     // 그 전이나 모르는 id면 null이다. 입자 공급자는 null이면 그 물체의 묶음을 내지 않는다.
     render::RenderInstanceId ParticleInstanceOf(RenderPrimitiveId primitive) const noexcept;
-    // 입자 행이 묶음에 쓸 머티리얼과 덮어쓰기 텍스처를 통째로 바꾼다(칸 번호는 목록 순). 새 목록을
-    // 먼저 잡고, 옛 목록은 새 목록 뒤의 packet이 받아들여진 뒤 놓는다(그동안 그리던 묶음이 놓인
-    // 자원을 가리키지 않는다). 사용은 행이 가진다: 행 제거와 연결 바꿈이 함께 놓는다. null
-    // 머티리얼은 "머티리얼 없음"(엔진 기본)이고 null 텍스처는 덮어쓰지 않는 칸이다. 요청에 실패한
-    // 칸은 Failed다(Warning 한 번). BuildFrame과 Commit 사이와 입자 공급자 안에서 부르면 Fatal이다.
-    // 오류: 입자 행이 아닌 id·지운 id NotFound, 할당 실패(앞 목록이 남는다). null id는 아무것도
-    // 하지 않는 성공이다.
+    // 입자 행이 묶음에 쓸 자원을 렌더러별 묶음으로 통째로 바꾼다(Docs/Design/Plume/10-Renderers/
+    // 10.21-Pu7eRenderConnection.ko.md 10.21.3절, Renderer 23.7절 PUR25 — 묶음 번호는 groups 차례,
+    // 칸 번호는 묶음 안 목록 순). 내용이 같은 묶음은 그대로 두고, 바뀐 묶음은 새 사용을 먼저
+    // 잡는다. 옛 묶음이 다 정해졌으면(칸마다 Ready나 Failed) 새 묶음의 칸이 다 정해질 때까지 칸
+    // 묻기가 옛 묶음을 답하고(ParticleGroupOf의 showsPrevious), 그 뒤 옛 묶음을 놓을 목록으로
+    // 넘긴다(받아들여진 packet 뒤에 놓는다 — 그동안 그리던 묶음이 놓인 자원을 가리키지 않는다).
+    // 처음 넣은 묶음과 다 정해지지 않은 채 바뀐 묶음은 앞 것이 없어 칸마다 답한다. 사용은 행이
+    // 가진다: 행 제거와 연결 바꿈이 함께 놓는다. null 머티리얼은 "머티리얼 없음"(엔진 기본), null
+    // 텍스처는 덮어쓰지 않는 칸, null 메시는 빈 칸(Ready)이다. 요청에 실패한 칸은 Failed다(Warning
+    // 한 번). 메시 칸은 정적 메시 LOD이고(ParticleMeshKey — lease가 있으면 메시 행과 같은 캐시
+    // 항목), 캐시 항목이 Empty면 Failed와 Warning 한 번(캐시 항목마다)이다. BuildFrame과 Commit
+    // 사이와 입자 공급자 안에서 부르면 Fatal이다. 오류: 입자 행이 아닌 id·지운 id NotFound, 할당
+    // 실패(앞 묶음이 남는다). null id는 아무것도 하지 않는 성공이다.
+    //
+    // 사용 예(Plume 장면 표현 — 렌더러 상태마다 묶음 하나):
+    //   const ParticleResourceGroup groups[] = {{materials, textures, {}}, {{}, {}, meshes}};
+    //   if (auto set = scene->SetParticleResources(primitive, groups); !set) { /* 앞 묶음 */ }
     Result<void> SetParticleResources(RenderPrimitiveId primitive,
-                                      Span<const SceneMaterialRef> materials,
-                                      Span<const AssetId> textures) noexcept;
-    // 머티리얼 칸 index의 상태와 렌더 id다. Ready는 이번 packet까지 보내면 렌더러가 그 머티리얼을
-    // 가진다는 뜻이다(입자 공급자 안에서 묻는다). 모르는 id·칸은 Pending이다(묶음을 내지 않는다).
-    ParticleMaterialState ParticleMaterialOf(RenderPrimitiveId primitive,
+                                      Span<const ParticleResourceGroup> groups) noexcept;
+    // 묶음 group의 상태다(칸 묻기가 답하는 묶음 — ParticleGroupState). 모르는 id·묶음은
+    // Pending이다.
+    ParticleGroupState ParticleGroupOf(RenderPrimitiveId primitive, uint32 group) const noexcept;
+    // 묶음 group의 머티리얼 칸 index의 상태와 렌더 id다. Ready는 이번 packet까지 보내면 렌더러가 그
+    // 머티리얼을 가진다는 뜻이다(입자 공급자 안에서 묻는다). 모르는 id·묶음·칸은 Pending이다(묶음을
+    // 내지 않는다).
+    ParticleMaterialState ParticleMaterialOf(RenderPrimitiveId primitive, uint32 group,
                                              uint32 index) const noexcept;
-    // 머티리얼 칸 index의 렌더 정보다(매개변수 순 번호·blend·판 번호를 읽는다). 칸이 비었거나
-    // 사용자가 없으면 거짓이다.
-    bool FindParticleMaterial(RenderPrimitiveId primitive, uint32 index,
+    // 묶음 group의 머티리얼 칸 index의 렌더 정보다(매개변수 순 번호·blend·판 번호를 읽는다). 칸이
+    // 비었거나 사용자가 없으면 거짓이다.
+    bool FindParticleMaterial(RenderPrimitiveId primitive, uint32 group, uint32 index,
                               MaterialRenderInfo& out) const noexcept;
-    // 텍스처 칸 index가 Ready면 정보를 채우고 참이다(아니면 그 덮어쓰기를 싣지 않는다).
-    bool FindParticleTexture(RenderPrimitiveId primitive, uint32 index,
+    // 묶음 group이 지금 답하는 칸(옛 묶음을 보여 주는 동안은 옛 칸) 가운데 텍스처 texture가 있고
+    // Ready면 정보를 채우고 참이다(아니면 그 덮어쓰기를 싣지 않는다). 칸 번호가 아니라 에셋으로
+    // 찾으므로 바꾸는 동안 텍스처 수가 달라도 다른 텍스처를 답하지 않는다(Plume 10.21.3절).
+    bool FindParticleTexture(RenderPrimitiveId primitive, uint32 group, AssetId texture,
                              TextureRenderInfo& out) const noexcept;
+    // 묶음 group의 메시 칸 index의 상태다. Ready면 out에 렌더 id와 캐시 표시 값(섹션·섹션 머티리얼
+    // slot)을 채운다(메시 추가가 렌더러에 갔거나 이번 packet에 실렸을 때만 Ready — 아니면 Pending).
+    // 빈 칸(null 메시)은 Ready이고 out.id가 null이다. 모르는 id·묶음·칸은 Pending이다.
+    ParticleResourceState ParticleMeshOf(RenderPrimitiveId primitive, uint32 group, uint32 index,
+                                         ParticleMeshView& out) const noexcept;
     // 이 World의 입자 프레임 공급자를 건다(null이면 뗀다). BuildFrame과 Commit 사이나 공급자 안에서
     // 바꾸면 Fatal이다. 공급자는 떼기 전까지 살아 있어야 한다.
     void SetParticleSource(RenderParticleSource* source) noexcept;
@@ -546,6 +606,30 @@ public:
         return static_cast<uint32>(terrainTextures_.Count());
     }
 
+    // --- 표면의 물리 재질(Docs/Design/MaterialSystem 21.7절 — UE RenderTrace) ---
+    // 광선이 처음 맞는 메시 표면에서 머티리얼의 물리 재질 출력을 읽어 달라고 한다. 0이 아닌 번호를
+    // 주고, 취소하지 않으면 TakeSurfaceMaterialTrace에 결과가 꼭 하나 나온다(보통 몇 프레임 뒤).
+    // 물리 재질 출력이 없는 표면은 가리지 않는다. 화면에 그리는 LOD의 표면이 대상이다.
+    //
+    // 오류: 렌더 연결이 없으면(전용 서버 포함) NotFound, 컴포넌트가 없거나 방향의 길이가 0이거나
+    // 거리가 0보다 크지 않거나 유한하지 않은 값이면 InvalidArgument, 할당 실패. 표면에서 답을
+    // 얻지 못한 까닭은 결과의 error로 나온다.
+    //
+    // 사용 예(게임 코드는 RenderTrace 플러그인을 쓴다):
+    //   auto request = scene->RequestSurfaceMaterialTrace(
+    //       {.components = Span<const ObjectHandle>(&hit.component, 1),
+    //        .start = hit.traceStart, .direction = hit.traceEnd - hit.traceStart});
+    //   ... 프레임마다 ...
+    //   SceneSurfaceMaterialTraceResult result;
+    //   while (scene->TakeSurfaceMaterialTrace(result)) {
+    //       if (result.error == ErrorCode::None && result.hit) { ... result.physicalMaterial ... }
+    //   }
+    Result<uint32> RequestSurfaceMaterialTrace(const SceneSurfaceMaterialTrace& wanted) noexcept;
+    // 요청을 버린다(결과가 나오지 않는다). 모르는 번호면 무동작이다.
+    void CancelSurfaceMaterialTrace(uint32 request) noexcept;
+    // 끝난 결과 하나를 옮기고 참을 준다. 없으면 거짓이다.
+    bool TakeSurfaceMaterialTrace(SceneSurfaceMaterialTraceResult& out) noexcept;
+
     // 라이트맵이 없는 정적 메시가 구우면 받을 라이트맵의 크기를 답하는 함수를
     // 건다(Docs/Design/Ignis 14.19.3절 — 편집 보기 모드 Lightmap Density가 보인다). 기본값이면 묻지
     // 않고 모두 0이다(게임). 다음 Prepare가 모든 정적 메시를 다시 묻는다.
@@ -610,7 +694,17 @@ public:
                                        render::RendererFramePacket& packet) noexcept;
     // grass map 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
     bool DeliverTerrainGrassMap(uint32 request, ErrorCode error, Span<const uint8> pixels) noexcept;
-    // lane이 통지를 잃었다. 보낸 grass map과 render target 그리기 요청을 끝낸다.
+    // 기다리는 표면 물리 재질 요청을 packet에 싣거나 끝낸다. packet.changes를 만든 뒤에 부른다.
+    // 오류: arena 할당 실패.
+    Result<void> BuildSurfaceMaterialTraces(FrameArena& arena,
+                                            render::RendererFramePacket& packet) noexcept;
+    // 그 결과 하나를 받는다. 이 월드가 기다리는 요청이 아니면 거짓이다.
+    bool DeliverSurfaceMaterialTrace(uint32 request, ErrorCode error,
+                                     Span<const uint8> pixel) noexcept;
+    // 장치를 잃었다. 끝나지 않은 grass map 요청을 NotReady로, 표면 물리 재질과 render target 그리기
+    // 요청을 Destroyed로 끝낸다. 미리 쥔 머티리얼은 다른 연결이 붙을 때까지 Failed다.
+    void LoseDevice() noexcept;
+    // lane이 통지를 잃었다. 보낸 grass map, 표면 물리 재질, render target 그리기 요청을 끝낸다.
     void NoteNoticesLost() noexcept;
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
@@ -805,6 +899,9 @@ private:
         Array<render::RenderMaterialId> materialIds;
         // 요청하지 못한 머티리얼이 있다(그 section의 materials도 null이다).
         bool lacksMaterial = false;
+        // section 순 Polyte 대체 머티리얼이다. 쓰지 않으면 null이다. 뒤는 다시 골라야 하는가다.
+        UniquePtr<PolyteOverrideSections> polyteOverrides;
+        bool polyteOverridesDirty = true;
         render::RenderInstanceId instance;
         // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
         RenderSceneInstanceLighting lighting;
@@ -858,6 +955,8 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // 마지막 준비가 실패한 까닭이다. Pending일 때만 본다. 다음 준비가 지우고 다시 적는다.
+        ErrorCode prepareError = ErrorCode::None;
         // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
         TextureUserRecord textures;
         // textures를 적을 때의 간접 메시(RevisionOf)다. 뒤는 렌더러가 갖고 있는 것이 앞과 다를 때만
@@ -890,6 +989,8 @@ private:
         bool instanceLodsWhole = false;
         // 목록을 새로 만들 차례다(실패했던 머티리얼이 살아났거나 메모리가 모자랐다).
         bool instanceLodsStale = false;
+        // 목록을 만들거나 준비하지 못한 까닭이다. 다음 프레임에 다시 해서 되면 없어진다.
+        ErrorCode instanceLodsError = ErrorCode::None;
         // 간접 조명이 표면을 읽을 때 그릴 LOD(EngineRuntime 30.9.7절 ML5d)다. 위와 같이 쓰려는 것과
         // 렌더러가 갖고 있는 것이고 LOD는 하나다.
         uint32 indirectMesh = InstanceLodLists::None;
@@ -1127,6 +1228,13 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // PrimitiveReadiness의 판정에서 앞 모습(predecessor)을 뺀 것이다.
+    RenderPrimitiveReadiness JudgePrimitive(const Primitive& primitive) const noexcept;
+    // 그리고 있는 프리미티브의 답에 Polyte 대체 머티리얼의 상태를 더한다.
+    void JudgePolyteOverrides(const Primitive& primitive,
+                              RenderPrimitiveReadiness& out) const noexcept;
+    // 렌더러가 고를 LOD 가운데 아직 준비하거나 보낼 것이 있는가다.
+    bool AwaitsInstanceLods(const Primitive& primitive) const noexcept;
 
     // 입자 행의 머티리얼 칸이다. used면 연결 사용자를 잡았다(요청이 실패한 칸은 잡지 않고 failed).
     struct ParticleMaterialSlot {
@@ -1136,10 +1244,6 @@ private:
         // Prepare가 정한 상태와 실패를 알렸는지다.
         ParticleResourceState state = ParticleResourceState::Pending;
         bool reported = false;
-        // 바꾸기 전에 Ready였던 머티리얼이다(hasPrevious면 사용을 잡았다). 새 머티리얼이 Pending인
-        // 동안 묶음이 이것을 쓰고, Ready·Failed가 되면 놓을 목록으로 넘긴다(PUD431).
-        SceneMaterialRef previous;
-        bool hasPrevious = false;
     };
 
     // 입자 행의 텍스처 칸이다. used면 연결 사용자를 잡았다.
@@ -1148,29 +1252,71 @@ private:
         bool used = false;
     };
 
+    // 입자 행의 메시 칸이다(키 판은 lease의 객체 — null이면 캐시가 스스로 요청). used면 연결
+    // 사용자를 잡았고 id가 그 렌더 메시 id다(요청이 실패한 칸은 잡지 않고 failed).
+    struct ParticleMeshSlot {
+        RenderMeshKey key;
+        render::RenderMeshId id;
+        bool used = false;
+        bool failed = false;
+        ParticleResourceState state = ParticleResourceState::Pending;
+    };
+
+    // 입자 행 자원 묶음 하나의 칸들이다(PUR25 — 10.21.3절).
+    struct ParticleGroupSlots {
+        explicit ParticleGroupSlots(Allocator& allocator) noexcept
+            : materials(allocator), textures(allocator), meshes(allocator) {
+        }
+
+        Array<ParticleMaterialSlot> materials;
+        Array<ParticleTextureSlot> textures;
+        Array<ParticleMeshSlot> meshes;
+    };
+
+    // 입자 행 자원 묶음이다. 바꾼 묶음의 새 칸이 다 정해질 때까지 칸 묻기는 previous를 답한다
+    // (hasPrevious — 다 정해지면 previous를 놓을 목록으로 넘긴다, PUD431 확장).
+    struct ParticleGroup {
+        explicit ParticleGroup(Allocator& allocator) noexcept
+            : current(allocator), previous(allocator) {
+        }
+
+        ParticleGroupSlots current;
+        ParticleGroupSlots previous;
+        bool hasPrevious = false;
+    };
+
     // 입자 행(RenderInstanceKind::Particles — 10.18.3절)의 장면 쪽 값이다. 키는 프리미티브 칸이다.
     struct ParticleRow {
         explicit ParticleRow(Allocator& allocator) noexcept
-            : materials(allocator), textures(allocator), staleMaterials(allocator),
-              staleTextures(allocator) {
+            : groups(allocator), staleMaterials(allocator), staleTextures(allocator),
+              staleMeshes(allocator) {
         }
 
         render::RenderLocalBounds bounds;
+        render::RenderOcclusionTest occlusionTest = render::RenderOcclusionTest::Automatic;
         // 다음 packet에 bounds를 실을지와 이번 packet에 실었는지다.
         bool boundsDirty = false;
         bool boundsInFlight = false;
-        Array<ParticleMaterialSlot> materials;
-        Array<ParticleTextureSlot> textures;
+        Array<ParticleGroup> groups;
         // 바뀐 뒤 아직 놓지 않은 옛 사용이다(다음 받아들여진 packet 뒤에 놓는다).
         Array<SceneMaterialRef> staleMaterials;
         Array<AssetId> staleTextures;
+        Array<RenderMeshKey> staleMeshes;
         bool virtualTextureReported = false;
     };
 
     ParticleRow* FindParticleRow(RenderPrimitiveId primitive) noexcept;
     const ParticleRow* FindParticleRow(RenderPrimitiveId primitive) const noexcept;
-    // 입자 행 칸 하나의 머티리얼 상태를 정한다(실패는 Warning 한 번).
+    // 입자 행 묶음 칸의 상태를 정하고(실패는 Warning 한 번), 새 칸이 다 정해진 묶음의 옛 묶음을
+    // 놓을 목록으로 넘긴다.
     void PrepareParticleMaterials(ParticleRow& row, ObjectHandle component) noexcept;
+    // 묶음 칸들의 상태를 정한다(PrepareParticleMaterials 몫).
+    void PrepareParticleSlots(ParticleGroupSlots& slots, ObjectHandle component) noexcept;
+    // 묶음 칸들이 잡은 사용을 row의 놓을 목록으로 넘기고 칸의 used를 내린다. 용량은 부르는 쪽이
+    // 먼저 잡는다(넣기에 실패한 것이 있으면 거짓 — 그 사용은 행이 놓지 못한다).
+    bool StaleParticleSlots(ParticleRow& row, ParticleGroupSlots& slots) noexcept;
+    // 묶음이 칸 묻기에 답할 칸들이다(새 칸이 다 정해지기 전이면 옛 묶음).
+    static const ParticleGroupSlots& ShownParticleSlots(const ParticleGroup& group) noexcept;
     // 입자 행이 잡은 사용을 모두 놓을 목록에 넘기고 표에서 뺀다.
     void ReleaseParticleRow(uint32 index) noexcept;
     // 받아들여진 packet 뒤 옛 사용을 놓을 목록에 넘기고, 거부되면 bounds를 다시 싣게 한다.
@@ -1202,6 +1348,8 @@ private:
         const MeshUvDensity* sharedDensity = nullptr;
         Span<const SceneMaterialRef> materials;
         Span<const render::RenderMaterialId> drawn;
+        // 그리지 않는 section을 엔진 기본 머티리얼로 세지 않고 건너뛴다(Polyte 대체 머티리얼).
+        bool skipsUndrawn = false;
     };
 
     // 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/TextureStreaming 5.7.4절).
@@ -1259,7 +1407,8 @@ private:
 
     // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
     struct SkinnedLodPreload {
-        explicit SkinnedLodPreload(Allocator& allocator) noexcept : materials(allocator) {
+        explicit SkinnedLodPreload(Allocator& allocator) noexcept
+            : materials(allocator), polyteOverrides(allocator) {
         }
 
         RenderMeshKey mesh{};
@@ -1271,6 +1420,9 @@ private:
         uint32 serial = 0;
         // section마다 잡은 머티리얼이다(잡지 않은 칸은 비어 있다).
         Array<SceneMaterialRef> materials;
+        // section마다 잡은 Polyte 대체 머티리얼이다(없으면 비어 있다). 대체가 하나도 없으면 목록도
+        // 비어 있다.
+        Array<SceneMaterialRef> polyteOverrides;
         // 다음에 그릴 크기로 텍스처를 미리 올리게 하는 기록과, 그것을 기다린 프레임 수다.
         TextureUserRecord textures;
         uint32 textureWaitFrames = 0;
@@ -1286,9 +1438,12 @@ private:
     struct SkinnedPolyteBlocker {
         // LOD 0의 메시다. 새 판이 오면 다시 본다.
         RenderMeshKey mesh{};
-        // 막은 머티리얼과 그 슬롯이다. 사용자를 하나 잡는다. null이면 메시를 올리지 못했거나
-        // 메시에 그릴 Polyte가 없다.
+        // 컴포넌트가 그 슬롯에 쓰는 머티리얼이다. 사용자를 하나 잡는다. null이면 메시를 올리지
+        // 못했거나 메시에 그릴 Polyte가 없다.
         SceneMaterialRef material;
+        // material의 Polyte 대체 머티리얼이다. 없으면 null이다. 사용자를 하나 잡는다. 로드하지
+        // 못한 것도 잡아야 그 사실이 남는다. 놓으면 다시 로드해 보려고 막은 것을 풀게 된다.
+        SceneMaterialRef polyteOverride;
         uint32 slot = 0;
         // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
         uint32 serial = 0;
@@ -1331,6 +1486,7 @@ private:
     // 프레임에 다시 찾는다.
     void BlockSkinnedPolyte(ObjectHandle component, const RenderMeshKey& mesh,
                             const SceneMaterialRef& material, uint32 slot) noexcept;
+    void ReleasePolyteBlocker(SkinnedPolyteBlocker& blocker) noexcept;
     RenderMeshKey SkinnedMeshKeyOf(ObjectHandle component, int32 lod) const noexcept;
     // 컴포넌트가 이미 lod로 바뀌었지만 아직 그리지 않으면 올린 자원을 계속 쥔다.
     void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
@@ -1344,6 +1500,12 @@ private:
     // section 머티리얼을 컴포넌트의 지금 값으로 맞춘다. 요청하지 못한 것이 있으면 거짓이다.
     bool UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
                              SkinnedLodPreload& preload) noexcept;
+    // preload가 LOD 0이면 그 section들의 Polyte 대체 머티리얼을 잡는다. 요청하지 못한 것이 있으면
+    // 거짓이다.
+    bool UsePreloadOverrides(ObjectHandle component, const MeshRenderInfo& info,
+                             SkinnedLodPreload& preload) noexcept;
+    // 쓸 수 있는 머티리얼의 자원과 셰이더가 준비됐는지다. 실패한 것은 기다리지 않는다.
+    bool IsPreloadMaterialReady(const SceneMaterialRef& material) const noexcept;
     void ReleasePreloadMaterial(SceneMaterialRef& material) noexcept;
     void ReleasePreload(SkinnedLodPreload& preload) noexcept;
     // preload의 텍스처를 적고, 아직 기다려야 하는지 본다(AwaitsTextures와 같은 규칙).
@@ -1374,6 +1536,33 @@ private:
     Result<void> BuildInstanceLods(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitInstanceLods(Primitive& primitive, bool accepted) noexcept;
     void ReleaseInstanceLods(Primitive& primitive) noexcept;
+    // --- Polyte 대체 머티리얼(RenderScenePolyteOverrides.cpp — Docs/Design/Polyte 12.4절) ---
+    // material을 Polyte로 그릴 때 대신 쓸 머티리얼이다. 로드하지 못한 것일 수도 있다. material이
+    // 준비되지 않았거나, 대체가 없거나, 렌더러가 대체를 쓰지 않으면 null이다.
+    SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
+    // material의 section을 Polyte로 그릴 때 실제로 쓰는 머티리얼이다. 로드하지 못한 대체는 쓰지
+    // 않는다.
+    SceneMaterialRef PolyteMaterialOf(const SceneMaterialRef& material) const noexcept;
+    // component가 mesh를 그릴 때 대체 머티리얼을 쓰는지다. view의 렌더 경로는 보지 않는다.
+    bool UsesPolyteOverrides(ObjectHandle component, render::RenderInstanceKind kind,
+                             const MeshRenderInfo& mesh) const noexcept;
+    // 렌더러의 답이 바뀌었으면 모든 프리미티브가 대체를 다시 고르게 한다.
+    void NotePolyteUse() noexcept;
+    // 대체를 고르고 잡는다. 렌더러에 보낼 것이 없는 옛 대체는 놓는다. 옛 모습을 대신하는
+    // 프리미티브의 대체를 아직 기다려야 하면 거짓이다.
+    bool PreparePolyteOverrides(Primitive& primitive) noexcept;
+    // 대체를 원래 머티리얼에 맞춘다. 오류: 할당 실패(다음 Prepare가 다시 한다).
+    Result<void> ChoosePolyteOverrides(Primitive& primitive) noexcept;
+    // 셰이더까지 준비된 대체를 쓰게 하고, 모두 정해졌는지 본다.
+    bool SettlePolyteOverrides(PolyteOverrideSections& overrides, bool& changed) const noexcept;
+    void ReleasePolyteOverrides(Primitive& primitive) noexcept;
+    // 새 판이 나왔거나 살아난 머티리얼을 쓰는 프리미티브가 대체를 다시 고르게 한다.
+    void NotePolyteOverridesRefreshed(const RenderResourceSwap& swap) noexcept;
+    // 추가나 메시 교체에 실을 대체 목록이다(없으면 비어 있다). 오류: 할당 실패.
+    Result<Span<const render::RenderMaterialId>> CopyPolyteOverrides(FrameArena& arena,
+                                                                     Primitive& primitive) noexcept;
+    // 렌더러에 있는 행의 바뀐 대체를 싣는다. 오류: 할당 실패.
+    Result<void> BuildPolyteOverrides(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // --- 간접 메시(RenderSceneIndirectMeshes.cpp — EngineRuntime 30.9.7절 ML5d) ---
     // 간접 메시가 필요한지와 LOD를 고르는 값을 정한다. PrepareIndirectMesh보다 먼저 부른다.
     void UpdateIndirectMeshNeed() noexcept;
@@ -1559,6 +1748,20 @@ private:
                                                  const EditorSections* sections,
                                                  uint8 mask) const noexcept;
 
+    using TerrainGrassMapQueue = ReadbackRequestQueue<TerrainGrassMapEntry>;
+    using SurfaceMaterialTraceQueue = ReadbackRequestQueue<SurfaceMaterialTraceEntry>;
+
+    // component의 물리 재질 출력이 있는 섹션을 entry와 draws에 더한다. 장면에 없는 component와
+    // 숨긴 섹션은 건너뛴다. 오류: 아직 읽는 메시나 머티리얼이 있으면 NotReady, 준비에 실패한
+    // 머티리얼이 있으면 DependencyFailed, 그리기가 SurfaceMaterialTraceMaxDraws개를 넘으면
+    // CapacityExceeded, 할당 실패.
+    Result<void> AppendSurfaceTraceDraws(FrameArena& arena, ObjectHandle component,
+                                         SurfaceMaterialTraceEntry& entry,
+                                         Array<render::RenderSurfaceTraceDraw>& draws) noexcept;
+    // entry가 이번 packet에서 그릴 목록이다(arena). 오류: 위의 오류, 그릴 것이 없으면 Unsupported.
+    Result<Span<const render::RenderSurfaceTraceDraw>>
+    BuildSurfaceTraceDraws(FrameArena& arena, SurfaceMaterialTraceEntry& entry) noexcept;
+
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
         render::RenderHandle handle;
@@ -1636,7 +1839,7 @@ private:
 
     // 요청이 그릴 데이터가 요청한 때의 것이고 이번 packet까지 보내면 렌더러에 있는가다. 아니면
     // 요청을 끝낼 오류다.
-    Result<void> CheckGrassMapRequest(const TerrainGrassMapQueue::Entry& request) noexcept;
+    Result<void> CheckGrassMapRequest(const TerrainGrassMapEntry& request) noexcept;
     // component가 LOD 0에 그리는 머티리얼과, 그것이 런타임 머티리얼이면 값의 번호다(아니면 0).
     static const SceneMaterialRef& GrassMapMaterial(const TerrainEntry& entry) noexcept;
     uint64 GrassMapMaterialVersion(const TerrainEntry& entry) const noexcept;
@@ -1721,6 +1924,8 @@ private:
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
+    // 미리 쥔 머티리얼이다. 처음 쥘 때 만든다(HoldMaterial).
+    SharedPtr<detail::RenderMaterialHoldList> materialHolds_;
     RenderSceneStaticLighting staticLighting_;
     // 굽지 않은 정적 메시의 라이트맵 크기 질의와 다음 Prepare가 다시 물을 것인가다.
     RenderUnbuiltLightmapQuery unbuiltLightmapQuery_;
@@ -1779,6 +1984,9 @@ private:
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;
+    // 대체 머티리얼을 고를 때 본 렌더러의 답과, 고르다 메모리가 모자란 것을 이미 알렸는지다.
+    render::RenderPolyteUse polyteUse_;
+    bool polyteOverrideFailureReported_ = false;
     // PrepareSkinnedLod가 다시 쓰는 목록이다. 첫 칸이 leader다.
     Array<SkinnedLodMember> lodMembers_;
     uint32 lodSerial_ = 0;
@@ -1914,6 +2122,10 @@ private:
     // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
     bool cloudDirty_ = false;
     bool cloudInFlight_ = false;
+    // 렌더러가 쥔 구름 머티리얼의 사용자를 잡고 있는 구름 컴포넌트다. 없으면 null이다. 이것이 살아
+    // 있는 동안 새 구름의 머티리얼이 올라오는 중이면 앞 구름을 그대로 그린다.
+    ObjectHandle cloudMaterialOwner_{};
+    ObjectHandle cloudMaterialOwnerInFlight_{};
     // Stationary Light Overlap 광원 목록(Ignis 14.19.4절 — 다시 보내기는 대기와 같은 규칙)이다.
     Array<render::RenderOverlapLight> stationaryLightOverlap_;
     bool hasStationaryLightOverlap_ = false;
@@ -1934,6 +2146,7 @@ private:
     TerrainEditorDisplaySender terrainEditorDisplays_;
     TerrainPolyteLinks terrainPolyteLinks_;
     TerrainGrassMapQueue terrainGrassMaps_;
+    SurfaceMaterialTraceQueue surfaceMaterialTraces_;
     VirtualTextureVolumeSender virtualTextureVolumes_;
     // 등록된 볼륨 컴포넌트다. 연결과 상관없이 남는다.
     Array<ObjectHandle> virtualTextureVolumeComponents_;

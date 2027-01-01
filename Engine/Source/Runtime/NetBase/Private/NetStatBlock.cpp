@@ -92,6 +92,32 @@ void NetStatBlock::Clear() noexcept {
     }
 }
 
+void NetStatBlock::Take(NetStatBlock& from) noexcept {
+    for (uint32 index = 0; index < from.statCount_; ++index) {
+        const NetStat& stat = NetStatRegistry::At(index);
+        if (stat.Scope() != from.scope_) {
+            continue;
+        }
+
+        if (stat.Kind() != NetStatKind::Counter) {
+            const bool isUsed = stat.Kind() == NetStatKind::Gauge
+                                    ? from.HasValue(stat)
+                                    : LoadCell(from.cells_[stat.Cell() + MinimumCell]) != UnsetBits;
+            if (isUsed) {
+                platform::Fatal("NetStatBlock::Take can only take counters");
+            }
+
+            continue;
+        }
+
+        uint64& cell = from.cells_[stat.Cell()];
+        if (const uint64 count = LoadCell(cell); count != 0) {
+            Add(stat, count);
+            StoreCell(cell, 0);
+        }
+    }
+}
+
 void NetStatBlock::Set(const NetStat& stat, double value) noexcept {
     uint64* cell = CellOf(stat, NetStatKind::Gauge);
     if (cell != nullptr && platform::PlatformMath::IsFinite(value)) {

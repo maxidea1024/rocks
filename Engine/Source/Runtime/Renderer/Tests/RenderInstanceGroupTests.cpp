@@ -419,6 +419,68 @@ TEST(RenderInstanceGroup_ShapeFrameFollowsShape) {
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
 }
 
+// 모양이 바뀐 자리는 옛 행렬과 함께 한 번씩만 나오고, 값만 받은 자리는 따로 나온다. 다음 프레임에는
+// 남지 않는다.
+TEST(RenderInstanceGroup_ShapeChangesKeepTheOldTransforms) {
+    LineScene bench(100, 1);
+    REQUIRE(bench.ready);
+    GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(100, 1));
+    update.Place(10, GroupLocalAt(5.0, 0.0, 0.0));
+    GroupUpdate::Push(update.emptied, 20u);
+    const float one[] = {1.0f};
+    update.Custom(30, one);
+    REQUIRE(bench.ApplyUpdate(update.View()));
+    REQUIRE(!bench.Group().AllChanged(bench.frame));
+    const auto changes = bench.Group().ShapeChanges(bench.frame);
+    REQUIRE(changes.Size() == 2);
+    bool moved = false;
+    bool emptied = false;
+    for (const RenderInstanceGroup::ShapeChange& change : changes) {
+        moved |= change.slot == 10 && change.wasOccupied && change.old.columns[0][3] == 1000.0f;
+        emptied |= change.slot == 20 && change.wasOccupied && change.old.columns[0][3] == 2000.0f;
+    }
+
+    CHECK(moved && emptied && !bench.Group().IsOccupied(20));
+    const Span<const uint32> values = bench.Group().ValueSlots(bench.frame);
+    REQUIRE(values.Size() == 1);
+    CHECK(values[0] == 30);
+
+    // 빈 자리를 다시 채우면 옛 모양이 없다.
+    GroupUpdate refill(bench.allocator, LineScene::Id, GroupValues(100, 1));
+    refill.Spawn(20, GroupLocalAt(7.0, 0.0, 0.0), 0.5f, 2);
+    REQUIRE(bench.ApplyUpdate(refill.View()));
+    REQUIRE(bench.Group().ShapeChanges(bench.frame).Size() == 1);
+    CHECK(bench.Group().ShapeChanges(bench.frame)[0].slot == 20);
+    CHECK(!bench.Group().ShapeChanges(bench.frame)[0].wasOccupied);
+
+    // 앞 프레임에 움직인 자리는 GPU 항목만 다시 올린다. 모양이 바뀐 것은 아니다.
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    CHECK(bench.Group().ShapeChanges(bench.frame).IsEmpty());
+    CHECK(bench.Group().ValueSlots(bench.frame).IsEmpty());
+}
+
+// 묶음 전체의 모양(변환, 플래그)이 바뀐 프레임과 자리만 바뀐 프레임을 가린다.
+TEST(RenderInstanceGroup_RowShapeFrameIgnoresSlots) {
+    LineScene bench(4);
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Apply(SceneChangeList{}));
+    const uint64 before = bench.Group().RowShapeFrame();
+    CHECK(before < bench.frame);
+    GroupUpdate update(bench.allocator, LineScene::Id, GroupValues(4));
+    update.Place(1, GroupLocalAt(5.0, 0.0, 0.0));
+    REQUIRE(bench.ApplyUpdate(update.View()));
+    CHECK(bench.Group().RowShapeFrame() == before);
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+
+    RenderInstanceTransform transform;
+    transform.id = LineScene::Id;
+    transform.localToWorld = Mat4d::Translation(Vec3d(0.0, 0.0, 50.0));
+    SceneChangeList changes;
+    changes.transforms = Span<const RenderInstanceTransform>(&transform, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.Group().RowShapeFrame() == bench.frame);
+}
+
 // chunk 상자의 면은 float에서 바깥으로 반올림하므로 손으로 구한 값과 조금 다르다.
 bool IsNear(const Vec3d& actual, const Vec3d& expected) noexcept {
     return (actual - expected).Length() < 1e-3;
@@ -510,6 +572,40 @@ TEST(RenderInstanceGroup_ReserveFailureKeepsTheGroup) {
     (void)group.Apply(grow.View(), 2);
     CHECK(group.SlotCount() == 500 && group.LiveCount() == 500);
     CHECK(CurrentX(group, 499) == 49900.0f);
+}
+
+// 인스턴스가 다른 것으로 바뀐 것과 옮기기만 한 것을 가른다. 가상 그림자의 Static은 옮긴 것만 보지
+// 않는다.
+TEST(RenderInstanceGroup_ChangesTellMembersFromMoves) {
+    SystemAllocator heap;
+    const RenderInstanceGroupValues values = GroupValues(8);
+    RenderInstanceGroup group(heap);
+    const RenderInstanceGroupUpdate first =
+        AllSlots(LineScene::Id, values, MakeLinePayload(heap, 8, 100.0));
+    REQUIRE(group.Reserve(first));
+    (void)group.Apply(first, 1);
+    const auto apply = [&](GroupUpdate& update, uint64 frame) noexcept {
+        CHECK(group.Reserve(update.View()) && group.Violation(update.View(), frame) == nullptr);
+        return group.Apply(update.View(), frame);
+    };
+    const auto next = [&]() noexcept { return GroupUpdate(heap, LineScene::Id, values); };
+
+    GroupUpdate moved = next();
+    moved.Place(3, GroupLocalAt(0.0, 500.0, 0.0));
+    const RenderInstanceGroup::Changes move = apply(moved, 2);
+    CHECK(move.shape && !move.members);
+
+    GroupUpdate replaced = next();
+    replaced.Spawn(3, GroupLocalAt(0.0, 500.0, 0.0), 0.0f, 2);
+    const RenderInstanceGroup::Changes replace = apply(replaced, 3);
+    CHECK(replace.shape && replace.members);
+
+    GroupUpdate removed = next();
+    GroupUpdate::Push(removed.emptied, 3u);
+    CHECK(apply(removed, 4).members);
+    GroupUpdate added = next();
+    added.Spawn(3, GroupLocalAt(0.0, 0.0, 0.0), 0.0f, 3);
+    CHECK(apply(added, 5).members);
 }
 
 // 장면은 새 인스턴스의 용량을 잡은 뒤 묶음을 비우고 갱신을 적용한다. 비워도 잡은 용량이 남는다.

@@ -41,8 +41,8 @@ TypeChecker::TypeChecker(NameBinder& binder) noexcept
       engineImplementations_(binder.allocator_), dispatchPairs_(binder.allocator_),
       resourceWaits_(binder.allocator_), authorityHandlers_(binder.allocator_),
       replicatedAuthorityHandlers_(binder.allocator_), stripMarks_(binder.allocator_),
-      storable_(binder.allocator_), dispatchFirst_(binder.allocator_),
-      dispatchBodies_(binder.allocator_) {
+      storable_(binder.allocator_), netStructs_(binder.allocator_),
+      dispatchFirst_(binder.allocator_), dispatchBodies_(binder.allocator_) {
 }
 
 uint32 TypeFacts::SymbolOf(uint32 type) const noexcept {
@@ -343,6 +343,13 @@ NumericInfo TypeChecker::Numeric(uint32 type) const noexcept {
 
 bool TypeChecker::IsLanguage(uint32 type, StringView name) const noexcept {
     return TypeFacts(compilation_).IsLanguage(type, name);
+}
+
+CollectionInfo TypeChecker::CollectionOf(uint32 type) const noexcept {
+    const uint32 symbol = SymbolOf(type);
+    return symbol == NoSymbol || compilation_.symbols_[symbol].kind != SymbolKind::PreludeType
+               ? CollectionInfo{}
+               : CollectionOfName(compilation_.symbols_[symbol].name);
 }
 
 bool TypeChecker::IsReference(uint32 type) const noexcept {

@@ -169,13 +169,19 @@ Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, R
                                         surfaces.Value());
 }
 
+const RaySceneBinding* RendererGpu::RayShadowSceneOf(RenderSceneId scene,
+                                                     const RenderViewResult& view) const noexcept {
+    return view.rayShadows.IsEmpty() || !rayShadow_.IsOpen()
+               ? nullptr
+               : rayScenes_.FindBinding(scene, view.view.id);
+}
+
 Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, SceneBuffers& buffers,
                                                 RenderSceneId scene, const RenderViewResult& view,
                                                 RayShadowInputs& inputs) noexcept {
     using Out = Result<GraphTexture>;
-    const RaySceneBinding* binding =
-        view.rayShadows.IsEmpty() ? nullptr : rayScenes_.FindBinding(scene, view.view.id);
-    if (binding == nullptr || !rayShadow_.IsOpen()) {
+    const RaySceneBinding* const binding = RayShadowSceneOf(scene, view);
+    if (binding == nullptr) {
         return CreateRayShadowMaskEmpty(frame.graph);
     }
 

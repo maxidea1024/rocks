@@ -25,11 +25,16 @@ enum class NetLoadScene : uint8 {
     Busy,
     // Steady에 더해, 접속자 모두가 매 tick 바뀌는 5,000개 속에 모여 있다.
     Crowd,
+    // Steady와 수는 같지만 움직이는 것이 넷에 하나씩 다르다: 포탑이 도는 탈것, 거기 붙어 가만히
+    // 있는 것, 거기 붙어 걷는 것, 원을 그리며 도는 것. 모두 속도가 있다.
+    Mixed,
+    // Steady에 더해, 접속자마다 초당 RPC 20번(신뢰 절반)을 서버로 부른다.
+    Upstream,
 };
 
-inline constexpr usize NetLoadSceneCount = 4;
+inline constexpr usize NetLoadSceneCount = 6;
 
-// "steady", "burst", "busy", "crowd"다.
+// "steady", "burst", "busy", "crowd", "mixed", "upstream"이다.
 ROCKS_NETLOAD_API StringView NetLoadSceneName(NetLoadScene scene) noexcept;
 
 struct NetLoadSetting {
@@ -90,6 +95,14 @@ struct NetLoadTotals {
     uint64 rpcsEnqueued = 0;
     uint64 rpcsConfirmed = 0;
     uint64 rpcsUnreliableSent = 0;
+    // 서버가 접속자에게서 받은 RPC와, 그 가운데 본문을 돌린 것이다.
+    uint64 rpcsReceived = 0;
+    uint64 rpcsExecuted = 0;
+    // 서버가 양자화한 필드와, 그 가운데 작업이 담은 것이다.
+    uint64 fieldsQuantized = 0;
+    uint64 fieldsShared = 0;
+    // 부동소수점 환경이 달라 고쳐 돈 횟수다.
+    uint64 repairedRuns = 0;
     // 망의 조건이 버린 것이다. 접속할 때부터 센다.
     uint64 droppedDatagrams = 0;
     // 등록된 객체의 수다: 재기 시작할 때, 가장 많았을 때, 끝날 때.
@@ -108,12 +121,18 @@ struct NetLoadTotals {
     uint64 storeBytes = 0;
     uint64 objectBytes = 0;
     uint64 connectionBytes = 0;
+    // 한 번에 너무 많이 바뀌어 바로 판정하지 못하고 다음 전체 판정에 맡긴 묶음이다.
+    // plaintextHash처럼 접속할 때부터 센다. 0이 아니면 보낸 내용이 바뀐 것을 적은 순서에 달려 있어,
+    // 그 순서를 바꾼 코드와는 plaintextHash가 다를 수 있다.
+    uint64 deferredJudgements = 0;
     // 연결 하나가 받는 객체의 평균이다.
     double meanScope = 0.0;
     // 여기까지다. 아래는 tick마다 본 것 가운데 가장 큰 것이다. 굶은 객체의 수(모든 연결의 합)와,
     // 보낼 차례가 밀린 객체가 가장 많은 연결의 그 수다.
     uint32 mostStarved = 0;
     uint32 mostPending = 0;
+    // 한 tick의 일을 함께 한 스레드의 수다.
+    uint32 mostWorkers = 0;
     // 맵의 한 변(cm)이다.
     double mapSide = 0.0;
 };

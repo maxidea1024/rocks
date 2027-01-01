@@ -136,6 +136,18 @@ public:
         changeContext_ = context;
     }
 
+    // 편집 World의 Sparks 객체가 새 것으로 바뀐 뒤 부를 함수다(하나). 문서의 판은 그대로라 문서를
+    // 보는 쪽은 모른다. 빌려 쓰던 객체는 프로그램 적용보다 늦게 바뀌므로 SetChangeListener와 따로
+    // 온다. Tick 끝에 많아야 한 번 부른다. 다시 세울 때는 World가 닫혀 있어 부르지 않는다. 그 밖은
+    // SetChangeListener와 같다.
+    //   editScripts.SetObjectsListener(
+    //       [](void* self) noexcept { static_cast<ShellLightBake*>(self)->NoteEdited(); }, &bake);
+    using ObjectsListener = void (*)(void* context) noexcept;
+    void SetObjectsListener(ObjectsListener listener, void* context) noexcept {
+        objectsListener_ = listener;
+        objectsContext_ = context;
+    }
+
     // 표에 넣은 session이다(없으면 nullptr — 시험·진단).
     ScriptSession* Session() const noexcept;
 
@@ -179,6 +191,7 @@ private:
     }
 
     void NotifyChange() noexcept;
+    void NotifyObjects() noexcept;
     void CloseRebuildNotices() noexcept;
 
     Allocator& allocator_;
@@ -208,6 +221,10 @@ private:
     bool changePending_ = false;
     ChangeListener changeListener_ = nullptr;
     void* changeContext_ = nullptr;
+    // 이번 Tick에 열린 레벨의 객체가 바뀌었다.
+    bool objectsChanged_ = false;
+    ObjectsListener objectsListener_ = nullptr;
+    void* objectsContext_ = nullptr;
     WeakPtr<ui::NotificationItem> loadNotice_;
     WeakPtr<ui::NotificationItem> reopenNotice_;
     WeakPtr<ui::NotificationItem> failureNotice_;

@@ -7,6 +7,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/InstanceCullLists.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Base/InitializerList.h>
@@ -829,12 +830,15 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
     quiet.worldPositionOffsetWritesVelocity = false;
     render::RenderInstanceDesc forced = InstanceWith(unlimited);
     forced.evaluateWorldPositionOffset = false;
-    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)},
-                                      {Instance(1), off},
-                                      {Instance(2), quiet},
-                                      {Instance(3), InstanceWith(stillOnly)},
-                                      {Instance(4), InstanceWith(unlimited)},
-                                      {Instance(5), forced}};
+    // 끄는 거리가 있어도 "늘 평가" 머티리얼의 section이 하나라도 있으면 꺼지지 않는다.
+    render::RenderInstanceDesc stopping = InstanceWith(mixed);
+    stopping.worldPositionOffsetDisableDistance = 500.0;
+    render::RenderInstanceDesc stubborn = InstanceWith(unlimited);
+    stubborn.worldPositionOffsetDisableDistance = 500.0;
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), stopping}, {Instance(1), off},
+        {Instance(2), quiet},    {Instance(3), InstanceWith(stillOnly)},
+        {Instance(4), stubborn}, {Instance(5), forced}};
     REQUIRE(bench.Add(adds));
     const struct {
         bool active;
@@ -849,6 +853,7 @@ TEST(RenderMaterial_WorldOffsetBoundsAndVelocity) {
         CHECK(bench.scene.WorldOffsetExtent(row) == expected[row].extent);
         CHECK(render::HasInstanceVelocity(bench.scene, row) == expected[row].velocity);
         CHECK(bench.scene.OcclusionExempt(row) == expected[row].exempt);
+        CHECK(bench.scene.WorldOffsetStopsByDistance(row) == (row == 0));
         const double pad = static_cast<double>(expected[row].extent);
         const BoxSphereBounds<double>& bounds = bench.scene.WorldBounds(row);
         CHECK(bounds.boxExtent == Vec3d(50.0 + pad, 50.0 + pad, 50.0 + pad));
@@ -960,6 +965,43 @@ TEST(RenderMaterial_DisplacementGrowsTheBounds) {
     CHECK(limited[render::GpuSceneBoundsPadFloat4].x == 11.0f);
 }
 
+// HZB 판정에서 빼는 행이다(27.10절): 판정 방식 셋 × 보통, custom depth, 한도 없는 정점 이동.
+TEST(RenderMaterial_OcclusionTestPicksTheExemptRows) {
+    using render::RenderOcclusionTest;
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions wavingOptions;
+    wavingOptions.usesWpo = true;
+    const renderer_test::TestMaterial still(bench.allocator, {});
+    const renderer_test::TestMaterial waving(bench.allocator, wavingOptions);
+    REQUIRE((bench.AddMaterial(Material(0), still) && bench.AddMaterial(Material(1), waving)));
+    const RenderMaterialId stillOnly[] = {Material(0), Material(0)};
+    const RenderMaterialId wavingOnly[] = {Material(1), Material(1)};
+    const RenderOcclusionTest tests[] = {RenderOcclusionTest::Automatic, RenderOcclusionTest::Never,
+                                         RenderOcclusionTest::Always};
+    RenderInstanceAdd adds[9];
+    for (uint32 index = 0; index < 9; ++index) {
+        adds[index] = {Instance(index), InstanceWith(index % 3 == 2 ? wavingOnly : stillOnly)};
+        adds[index].desc.customDepth.enabled = index % 3 == 1;
+        adds[index].desc.occlusionTest = tests[index / 3];
+    }
+
+    REQUIRE(bench.Add(adds));
+    const bool expected[9] = {false, true, true, true, true, true, false, false, false};
+    uint32 rows[9] = {};
+    for (uint32 index = 0; index < 9; ++index) {
+        rows[index] = index;
+        CHECK(bench.scene.OcclusionTest(index) == tests[index / 3]);
+        CHECK(bench.scene.OcclusionExempt(index) == expected[index]);
+    }
+
+    uint32 candidates[9] = {};
+    render::FillInstanceCullCandidates(bench.scene, bench.gpu, rows, candidates);
+    for (uint32 index = 0; index < 9; ++index) {
+        CHECK(((candidates[index] & render::InstanceCullAlwaysVisibleBit) != 0) == expected[index]);
+    }
+}
+
 // 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은
 // (행, section)마다 인스턴스 하나로 카메라에서 먼 것부터, 같은 거리면 행·section 순이다.
 TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
@@ -1006,7 +1048,9 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
               batches[index].offset == index);
         CHECK(batches[index].section == expectedSections[index]);
         CHECK(indices[index] == bench.gpu.GpuRowOf(expectedRows[index]));
-        CHECK(candidates[index] == 0u);
+        // 판정 입력이 없으면 늘 그린다(27.10절).
+        CHECK(candidates[index] ==
+              (render::InstanceCandidateFinalGroup | render::InstanceCandidateAlwaysSelected));
         // 카메라가 원점이라 카메라 → 중심이 world bounds 중심이다(51.5.9절 PP2d).
         CHECK(batches[index].cameraToBounds == bench.scene.WorldBounds(expectedRows[index]).origin);
     }

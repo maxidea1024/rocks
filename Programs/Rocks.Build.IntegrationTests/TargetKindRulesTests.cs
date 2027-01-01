@@ -65,7 +65,8 @@ internal static class TargetKindRulesTests
         NativeModuleInput[] valid =
         [
             Module("Base", ModuleType.Runtime), Module("Tools", ModuleType.Developer, "Base"), Module("Net", ModuleType.ServerOnly, "Base"),
-            Module("Render", ModuleType.ClientOnly, "Base"), Module("Strata", ModuleType.Editor, "Tools", "Net", "Render"),
+            Module("Render", ModuleType.ClientOnly, "Base"), Module("Nodes", ModuleType.UncookedOnly, "Tools", "Net", "Render"),
+            Module("Strata", ModuleType.Editor, "Tools", "Net", "Render", "Nodes"),
             new() { Name = "Tests", Kind = NativeModuleKind.Executable, Sources = [], PrivateDependencies = ["Tools", "Strata"] }
         ];
         ModuleTypeRules.ValidateDependencies(valid);
@@ -77,7 +78,9 @@ internal static class TargetKindRulesTests
                      ("ServerOnly -> ClientOnly", [.. valid, Module("Auth", ModuleType.ServerOnly, "Render")], "Auth (ServerOnly) -> Render (ClientOnly)"),
                      ("Developer -> Editor (dynamic)", [.. valid, Module("Cook", ModuleType.Developer) with { DynamicModules = ["Strata"] }],
                          "Cook (Developer) -> Strata (Editor)"),
-                     ("ClientOnly -> Developer", [.. valid, Module("Hud", ModuleType.ClientOnly, "Tools")], "Hud (ClientOnly) -> Tools (Developer)")
+                     ("ClientOnly -> Developer", [.. valid, Module("Hud", ModuleType.ClientOnly, "Tools")], "Hud (ClientOnly) -> Tools (Developer)"),
+                     ("Developer -> UncookedOnly", [.. valid, Module("Cook", ModuleType.Developer, "Nodes")], "Cook (Developer) -> Nodes (UncookedOnly)"),
+                     ("UncookedOnly -> Editor", [.. valid, Module("Graph", ModuleType.UncookedOnly, "Strata")], "Graph (UncookedOnly) -> Strata (Editor)")
                  })
         {
             try

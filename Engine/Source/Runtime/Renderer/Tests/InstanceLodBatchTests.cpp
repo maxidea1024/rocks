@@ -204,6 +204,7 @@ TEST(InstanceLodScene_MergesTheMaterialValues) {
     options.usesWpo = true;
     options.maxWorldPositionOffset = 50.0f;
     options.hasPixelAnimation = true;
+    options.animatesPixelShape = true;
     options.usesDisplacement = true;
     options.displacement.magnitude = 8.0f;
     options.displacement.center = 0.25f;
@@ -212,6 +213,7 @@ TEST(InstanceLodScene_MergesTheMaterialValues) {
     REQUIRE(bench.ready && moving.ready && bench.materials.table.Add(OtherId, moving.Desc()));
     REQUIRE(bench.Fill());
     CHECK(!bench.scene.WorldOffsetActive(0) && bench.scene.BoundsPad(0) == 0.0f);
+    CHECK(!bench.scene.AnimatesPixelShape(0));
 
     // 셋째 LOD만 쓰는 머티리얼이다.
     LodList list;
@@ -219,6 +221,7 @@ TEST(InstanceLodScene_MergesTheMaterialValues) {
     REQUIRE(bench.SendLods(GroupId(0), list.View()));
     CHECK(bench.scene.WorldOffsetActive(0) && bench.scene.WorldOffsetExtent(0) == 50.0f);
     CHECK(bench.scene.HasPixelAnimation(0) && bench.scene.BoundsPad(0) == 56.0f);
+    CHECK(bench.scene.AnimatesPixelShape(0));
     CHECK(!bench.scene.FirstLodWorldOffsetActive(0));
     CHECK(bench.scene.FirstLodWorldOffsetExtent(0) == 0.0f);
     CHECK(bench.scene.DirtyRows().Size() == 1);
@@ -239,6 +242,7 @@ TEST(InstanceLodScene_MergesTheMaterialValues) {
     // 목록을 지우면 첫 LOD의 값만 남는다.
     REQUIRE(bench.SendLods(GroupId(0), {}));
     CHECK(!bench.scene.WorldOffsetActive(0) && !bench.scene.HasPixelAnimation(0));
+    CHECK(!bench.scene.AnimatesPixelShape(0));
     CHECK(bench.scene.BoundsPad(0) == 0.0f && bench.scene.DrawLodCount(0) == 1);
 }
 

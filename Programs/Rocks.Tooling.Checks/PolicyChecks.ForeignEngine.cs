@@ -89,7 +89,7 @@ public static partial class PolicyChecks
 
     private static void AddNamespaceFailures(string path, string relative, Regex pattern, string message, List<CheckFailure> failures)
     {
-        string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
+        string code = WithoutCommentsAndLiterals(PolicySources.ReadText(path));
         int line = 0;
         foreach (string text in code.Split('\n'))
         {

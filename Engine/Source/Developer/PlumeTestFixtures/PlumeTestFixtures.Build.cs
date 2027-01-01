@@ -19,7 +19,9 @@ public sealed class PlumeTestFixtures : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 
     // PlumeCompiler, PlumeVm, PlumeSchema, Plume and NodeGraph for the graphs, compiles and runs; ObjectRuntime, ObjectSerialization and
-    // MetaSchema for the registries and node property records.
+    // MetaSchema for the registries and node property records; PlumeTools for the graph assembly the stage documents wrap (PlumeGraphBuilder —
+    // Docs/Design/Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md PUD452).
     protected override string[] PublicDependencies =>
-        ["Core", "MetaSchema", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "Plume", "PlumeSchema", "PlumeVm", "PlumeCompiler"];
+        ["Core", "MetaSchema", "ObjectRuntime", "ObjectSerialization", "NodeGraph", "Plume", "PlumeSchema", "PlumeVm", "PlumeCompiler",
+            "PlumeTools"];
 }

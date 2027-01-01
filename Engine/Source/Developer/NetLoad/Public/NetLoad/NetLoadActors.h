@@ -32,9 +32,23 @@ public:
     ROCKS_PROPERTY(Replicated) Name title;
 };
 
+// 포탑이 도는 탈것이다. 둘째 component의 자리도 복제한다. Mixed 장면이 쓴다.
+ROCKS_CLASS()
+class NetLoadCarrier final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit NetLoadCarrier(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().enabled = true;
+    }
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+    ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<SceneComponent> turret;
+};
+
 // 접속자의 Pawn이다. 이 자리의 둘레가 그 접속자에게 간다. 받는 봇은 RPC를 돌리지 않는다.
 ROCKS_CLASS()
-class NetLoadPawn final : public Pawn {
+class NetLoadPawn : public Pawn {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -53,6 +67,26 @@ public:
     ROCKS_RPC_SENDER(SendShow, NetLoadPawn::Show)
 
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+};
+
+// 접속자가 서버를 부르는 Pawn이다. Upstream 장면이 쓴다. 본문이 없어 RPC를 받는 비용만 남는다.
+ROCKS_CLASS()
+class NetLoadCaller final : public NetLoadPawn {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit NetLoadCaller(Allocator& allocator) noexcept : NetLoadPawn(allocator) {
+    }
+
+    ROCKS_FUNCTION(Rpc = "Server", Reliable) void Press(int32 value) noexcept {
+        (void)value;
+    }
+    ROCKS_RPC_SENDER(SendPress, NetLoadCaller::Press)
+
+    ROCKS_FUNCTION(Rpc = "Server", Unreliable) void Aim(int32 value) noexcept {
+        (void)value;
+    }
+    ROCKS_RPC_SENDER(SendAim, NetLoadCaller::Aim)
 };
 
 } // namespace rocks::net

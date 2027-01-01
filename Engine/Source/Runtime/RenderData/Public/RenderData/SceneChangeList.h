@@ -13,11 +13,13 @@
 #include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderOcclusionTest.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
 #include <RenderData/RenderInstanceLods.h>
 #include <RenderData/RenderInstanceMeshPrepare.h>
 #include <RenderData/RenderPrimitiveVirtualTexture.h>
+#include <RenderData/RenderShadowCacheBehavior.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderSplineMeshDesc.h>
@@ -224,6 +226,11 @@ struct RenderInstanceDesc {
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 가려졌을 때 그리기를 건너뛰는 방식(Renderer 27.10절)이다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderOcclusionTest occlusionTest = RenderOcclusionTest::Automatic;
+    // 무엇이 달라졌을 때 가상 그림자를 다시 그리는가다(Docs/Design/VirtualShadows 13.3절). 입자는
+    // 늘 달라지므로 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderShadowCacheBehavior shadowCacheBehavior = RenderShadowCacheBehavior::Auto;
     // 런타임 가상 텍스처에 그리기와 주 pass에서 빼기다(Docs/Design/VirtualTexture 8장). 바꾸려면
     // 인스턴스를 다시 추가한다.
     RenderPrimitiveVirtualTextureDesc virtualTexture;
@@ -244,6 +251,15 @@ struct RenderInstanceDesc {
     // 수와 같아야 한다(다르거나 모르는 bit면 계약 위반 — 그 추가를 거부). 추가와 함께 주면 첫
     // 프레임부터 숨은 섹션이 비치지 않는다. 장면이 복사한다(packet arena 수명).
     Span<const uint8> sectionStates;
+    // section 순 Polyte 대체 머티리얼이다(UE Nanite Override Material — Docs/Design/Polyte 12장).
+    // Polyte로 그릴 때만 sectionMaterials 대신 쓴다. 비면 대체가 없다. 아니면 수가 메시 section
+    // 수와 같아야 하고(다르면 그 추가를 거부), null인 칸은 sectionMaterials의 것을 쓴다.
+    // Particles와 RenderInstancePolyteOnly는 비운다. 장면이 복사한다(packet arena 수명).
+    //
+    // 사용 예: 첫 section만 Polyte에서 다른 머티리얼로 그린다.
+    //   const RenderMaterialId polyteMaterials[] = {maskedLeaf, {}};
+    //   desc.polyteSectionMaterials = polyteMaterials;
+    Span<const RenderMaterialId> polyteSectionMaterials;
 };
 
 struct RenderMeshAdd {
@@ -301,6 +317,9 @@ struct RenderInstanceMeshUpdate {
     // 구운 조명은 LOD마다 다르다. 규칙은 RenderInstanceDesc와 같다.
     RenderStaticLightingDesc staticLighting;
     RenderUnbuiltLightmapDesc unbuiltLightmap;
+    // 새 메시의 Polyte 대체 머티리얼이다. 규칙은 RenderInstanceDesc와 같고, 비면 앞의 대체를
+    // 없앤다.
+    Span<const RenderMaterialId> polyteSectionMaterials = {};
 };
 
 // 간접 조명이 표면을 읽을 때 그릴 메시다(Docs/Design/Renderer 53.14.7절). Radia 카드 캡처와

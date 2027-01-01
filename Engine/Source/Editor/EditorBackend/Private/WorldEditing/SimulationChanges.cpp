@@ -119,8 +119,8 @@ class SimulationCopier {
 public:
     SimulationCopier(Allocator& allocator, WorldDocument& document, World& game) noexcept
         : allocator_(allocator), document_(document), edit_(document.GetWorld()), game_(game),
-          actors_(allocator), components_(allocator), placements_(allocator), numbers_(allocator),
-          handles_(allocator) {
+          actors_(allocator), placed_(allocator), components_(allocator), placements_(allocator),
+          numbers_(allocator), handles_(allocator) {
     }
 
     // objects의 Actor를 겹치지 않게 모은다.
@@ -177,6 +177,8 @@ private:
     World& edit_;
     World& game_;
     Array<ObjectHandle> actors_;
+    // 모으지 않은 prefab 인스턴스의 Actor다.
+    Array<ObjectHandle> placed_;
     Array<ObjectHandle> components_;
     Array<SimulationPlacement> placements_;
     // 편집 객체의 참조 번호다(1부터 — handles_의 색인 + 1).
@@ -189,6 +191,18 @@ Result<void> SimulationCopier::CollectActors(Span<const ObjectHandle> objects) n
         const ObjectHandle actor = game_.GetOwningActor(object);
         if (actor.IsNull() || game_.IsPendingDestroy(actor) ||
             actors_.Find(actor) != Array<ObjectHandle>::NotFound) {
+            continue;
+        }
+
+        // 레벨에서 고칠 수 없는 것은 모으지 않는다. 같은 Actor를 두 번 세지 않게 따로 적는다.
+        if (const ObjectHandle target = Counterpart(actor);
+            !target.IsNull() && document_.TargetIssue(target) == CommandIssue::PlacedPrefab) {
+            if (placed_.Find(actor) == Array<ObjectHandle>::NotFound) {
+                if (auto pushed = placed_.TryPushBack(actor); !pushed) {
+                    return pushed;
+                }
+            }
+
             continue;
         }
 
@@ -240,6 +254,7 @@ Result<bool> SimulationCopier::HasChanges() noexcept {
 }
 
 Result<void> SimulationCopier::Keep(SimulationChanges& changes) noexcept {
+    changes.placedPrefabs = static_cast<uint32>(placed_.Size());
     Array<uint32> properties(allocator_);
     if (auto resized = properties.TryResize(actors_.Size()); !resized) {
         return resized;

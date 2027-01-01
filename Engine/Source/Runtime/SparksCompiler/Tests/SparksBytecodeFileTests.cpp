@@ -171,6 +171,28 @@ class Ranged : WorldService {
 }
 )";
 
+// 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5) 시험의 모듈이다. Local과 Gear.Weight는 `@net`이
+// 없다.
+constexpr StringView NetFieldProgram = R"(struct Gear {
+    @net(MaxCount: 16) var Label: string = "";
+    var Weight: int = 0;
+    @net(Min: 0, Max: 1, Precision: 0.5) var Fill: float32 = 0.0;
+}
+
+class Netted : WorldService {
+    @net var Plain: int = 0;
+    var Local: int = 0;
+    @net(OwnerOnly, Predicted) var Charge: float = 0.0;
+    @net(SkipOwner, Group: "Team") var Marked: bool = false;
+    @net(Min: -5, Max: 10) var Small: int8 = 0;
+    @net(Min: 1, Max: 9) var Count: uint64? = null;
+    @net(MaxCount: 4, MaxElementBytes: 24) var Names: Map<int, string> = [];
+    @net(InitialOnly, Precision: 0.1) var Spot: vec3 = vec3(0.0, 0.0, 0.0);
+    @net(MaxCount: 32) var Note: string? = null;
+    @net var Held: Gear = Gear();
+}
+)";
+
 // `@editorButton` 함수 표(형식 26 — ScriptRuntime 55장 55.4절) 시험의 모듈이다. 파생 class가 먼저
 // 선언돼도 기반 class가 앞 번호다. Panel은 초기화 본문, hook, handler와 버튼 아닌 메서드를 함께
 // 갖는다.
@@ -187,6 +209,52 @@ open class Panel : WorldService {
     fn Total(): int { return Count; }
     @editorButton fn Check(): Result<void> { return; }
     fn Plain() {}
+}
+)";
+
+// RPC 테이블(형식 29 — ScriptRuntime 58장 rp-D11) 시험의 모듈이다. 부르는 곳이 없는 RPC도 싣는다.
+// 기반이 앞 번호인 것과 재정의, null이면 안 되는 객체 자리를 함께 본다.
+constexpr StringView RpcProgram = R"(struct Gear {
+    var Weight: int = 0;
+}
+
+open class Base : WorldService {
+    @rpc(Server, Reliable, Validate: Positive, RateLimit: 2.5, Burst: 7)
+    open fn Take(value: int, first: Base?, second: Base) {
+        _ = value;
+        _ = first;
+        _ = second;
+    }
+
+    fn Positive(value: int, first: Base?, second: Base): bool {
+        _ = first;
+        _ = second;
+        return value > 0;
+    }
+
+    fn Plain() {}
+    async fn Slow() { await NextTick(); }
+}
+
+class Child : Base {
+    var Count: int = 1;
+    on Awake() {
+        AllClients.Tell(Gear(Weight: 1), [2]);
+    }
+
+    override fn Take(value: int, first: Base?, second: Base) {
+        _ = value;
+        _ = first;
+        _ = second;
+    }
+
+    @rpc(AllClients, SkipOwner) fn Tell(gear: Gear, names: Array<int>) {
+        _ = gear;
+        _ = names;
+    }
+
+    @rpc(OwnerClient) fn Ask() {}
+    fn Total(): int { return Count; }
 }
 )";
 
@@ -418,7 +486,7 @@ TEST(SparksBytecodeFile_RoundTripIsByteIdentical) {
     CHECK(same);
     StringBuilder<4096> dump(allocator);
     REQUIRE(AppendBytecodeDump(dump, loaded));
-    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.4.0\"\nprofile full\n"));
+    CHECK(dump.View().StartsWith("module \"Main\"\ncompiler \"sparks 0.8.0\"\nprofile full\n"));
     CHECK(dump.View().Contains("SWITCH"));
     CHECK(dump.View().Contains("LOADK"));
 }
@@ -439,6 +507,11 @@ TEST(SparksBytecodeFile_FormatTampering) {
           BytecodeLoadError::BadMagic);
     CHECK(tampered([](Array<uint8>& bytes) noexcept { bytes[4] += 1; }) ==
           BytecodeLoadError::UnsupportedVersion);
+    // 앞 형식의 파일도 내용을 보기 전에 버전으로 거부한다.
+    CHECK(tampered([](Array<uint8>& bytes) noexcept {
+              CHECK(bytes[4] == BytecodeFormatVersion);
+              bytes[4] = static_cast<uint8>(BytecodeFormatVersion - 1);
+          }) == BytecodeLoadError::UnsupportedVersion);
     CHECK(tampered([](Array<uint8>& bytes) noexcept {
               static_cast<void>(bytes.TryResize(bytes.Size() - 1));
           }) == BytecodeLoadError::Truncated);
@@ -1174,6 +1247,149 @@ TEST(SparksBytecodeFile_EditorButtonTable) {
           }) == Bad);
 }
 
+// RPC 테이블(형식 29): 선언한 RPC와 재정의가 클래스·함수 순으로 하나씩이고 재정의는 처음 선언의
+// 값을 싣는다. 왕복이 같은 byte이고 덤프가 보인다. verifier는 순서·중복, 메서드가 아닌 함수,
+// 돌려주는 값이 있거나 멈추는 함수, 대상에 맞지 않는 인자, 매개변수 밖의 bit를, 읽기는 정의 밖 대상
+// byte를 거부한다.
+TEST(SparksBytecodeFile_RpcTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, RpcProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum : usize {
+        BaseTake,
+        ChildTake,
+        Tell,
+        Ask
+    };
+    REQUIRE(loaded.rpcs.Size() == Ask + 1);
+    const auto nameOf = [&](usize at) noexcept {
+        return loaded.String(loaded.functions[loaded.rpcs[at].function].name);
+    };
+    CHECK((nameOf(BaseTake) == "Base.Take" && nameOf(ChildTake) == "Child.Take"));
+    CHECK((nameOf(Tell) == "Child.Tell" && nameOf(Ask) == "Child.Ask"));
+    constexpr usize Takes[] = {BaseTake, ChildTake};
+    for (const usize at : Takes) {
+        const BytecodeRpc& rpc = loaded.rpcs[at];
+        CHECK(rpc.classIndex == at);
+        CHECK(rpc.target == BytecodeRpcTarget::Server);
+        CHECK(rpc.flags == (BytecodeRpcReliable | (at == ChildTake ? BytecodeRpcOverride : 0)));
+        CHECK((rpc.rateLimit == 2.5 && rpc.burst == 7));
+        CHECK(loaded.String(rpc.validator) == "Positive");
+        CHECK(rpc.requiredRefs[0] == 2); // 둘째 객체만 null이면 안 된다
+    }
+
+    CHECK(loaded.rpcs[Tell].target == BytecodeRpcTarget::AllClients);
+    CHECK(loaded.rpcs[Tell].flags == BytecodeRpcSkipOwner);
+    CHECK(loaded.rpcs[Ask].target == BytecodeRpcTarget::OwnerClient);
+    CHECK((loaded.rpcs[Ask].flags == 0 && loaded.rpcs[Ask].validator == NoBytecodeIndex));
+    CHECK(loaded.String(loaded.rpcs[Ask].signature) == "");
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    CHECK(platform::MemoryCompare(again.Data(), file.Data(), file.Size()) == 0);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("rpc0 = Base.Take Server reliable "));
+    CHECK(dump.View().Contains("rpc2 = Child.Tell AllClients "));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    constexpr BytecodeLoadError Good = BytecodeLoadError::None;
+    using Rpc = BytecodeRpc;
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        return verify([&](BytecodeModule& m) noexcept { change(m.rpcs[at]); });
+    };
+    auto withFunction = [&](uint32 classIndex, StringView name) noexcept {
+        return verify([&](BytecodeModule& m) noexcept {
+            static_cast<void>(m.rpcs.TryResize(1));
+            m.rpcs[0] = Rpc();
+            m.rpcs[0].classIndex = classIndex;
+            m.rpcs[0].signature = loaded.rpcs[Ask].signature;
+            for (uint32 at = 0; at < m.functions.Size(); ++at) {
+                if (m.String(m.functions[at].name) == name) {
+                    m.rpcs[0].function = at;
+                }
+            }
+        });
+    };
+    CHECK(verify([](BytecodeModule&) noexcept {}) == Good);
+    CHECK(withFunction(0, "Base.Plain") == Good);
+    CHECK(withFunction(1, "Base.Plain") == Bad); // 다른 클래스의 메서드
+    CHECK(withFunction(2, "Base.Plain") == Bad); // 없는 클래스
+    CHECK(withFunction(0, "Base.None") == Bad);
+    CHECK(withFunction(1, "Child.$init") == Bad);
+    CHECK(withFunction(1, "Child.Awake") == Bad);
+    CHECK(withFunction(1, "Child.Total") == Bad); // 돌려주는 값이 있다
+    CHECK(withFunction(0, "Base.Slow") == Bad);   // 멈출 수 있다
+
+    // 대상에 맞지 않는 인자와 없는 문자열이다.
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.target = BytecodeRpcTarget::Count; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.flags = 0x80; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.flags = BytecodeRpcSkipOwner; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.rateLimit = 1.0; }) == Bad);
+    CHECK(withEntry(Ask, [](Rpc& r) noexcept { r.signature = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.rpcs[Ask].validator = m.rpcs[BaseTake].validator;
+          }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.burst = 0; }) == Good);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.burst = 0x8000'0000u; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.rateLimit = 0.0; }) == Bad); // burst만 남았다
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.rateLimit = -1.0; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept {
+              r.rateLimit = NumericLimits<double>::Max() * 2.0;
+          }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.validator = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.rpcs[BaseTake].validator = m.rpcs[Tell].signature; // 이름이 아니다
+          }) == Bad);
+    // null이면 안 되는 자리는 this를 뺀 객체 매개변수 안이다.
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[0] = 3; }) == Good);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[0] = 4; }) == Bad);
+    CHECK(withEntry(BaseTake, [](Rpc& r) noexcept { r.requiredRefs[3] = uint64(1) << 63; }) == Bad);
+    // 부르는 쪽의 참조도 같은 서명을 싣는다. 없으면 거부한다.
+    usize call = 0;
+    while (call + 1 < loaded.refs.Size() &&
+           loaded.refs[call].kind != BytecodeRefKind::RpcFunction) {
+        ++call;
+    }
+
+    REQUIRE(loaded.refs[call].kind == BytecodeRefKind::RpcFunction);
+    CHECK(loaded.refs[call].detail == loaded.rpcs[Tell].signature);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.refs[call].detail = NoBytecodeIndex; }) ==
+          Bad);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.refs[call].detail = static_cast<uint32>(m.stringOffsets.Size());
+          }) == Bad);
+    // 순서와 중복이다.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Rpc swapped = m.rpcs[Tell];
+              m.rpcs[Tell] = m.rpcs[Ask];
+              m.rpcs[Ask] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.rpcs[Ask] = m.rpcs[Tell]; }) == Bad);
+
+    // 정의 밖 대상 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    BytecodeModule changed(allocator);
+    REQUIRE(ReadBytecodeFile(file.View(), changed, rejection));
+    changed.rpcs[Ask].target = static_cast<BytecodeRpcTarget>(9);
+    Array<uint8> broken(allocator);
+    REQUIRE(WriteBytecodeFile(changed, broken));
+    CHECK(ReadError(allocator, broken.View()) == Bad);
+}
+
 // `@edit` 범위 표(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1): 클래스 필드 항목이 필드 순으로
 // 먼저, struct 멤버 항목이 뒤에 오고 값은 필드 종류대로(정수 정확한 값, float32도 double)다. 왕복이
 // 같은 byte이고 덤프가 보인다. verifier는 정의 밖 owner·종류·표지, 빈 표지, 범위 밖·bit 없는 필드,
@@ -1347,6 +1563,297 @@ TEST(SparksBytecodeFile_EditRangeTable) {
         Array<uint8> bad(allocator);
         REQUIRE(WriteBytecodeFile(changed, bad));
         CHECK(ReadError(allocator, bad.View()) == Bad);
+    }
+}
+
+// 복제 필드 표(형식 27 — ScriptRuntime 56장 7b-D5): `@net` 클래스 필드가 인자가 없어도 하나씩 필드
+// 순으로, 그 뒤에 `@net` struct 멤버가 온다. 왕복이 같은 byte이고 덤프가 보인다. verifier는 정의 밖
+// 값, 순서·중복, 짝이 없는 항목과 빠진 항목, 컴파일러가 거부하는 인자 조합을, 읽기는 정의 밖 owner·
+// 조건·종류 byte를 거부한다.
+TEST(SparksBytecodeFile_NetFieldTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, NetFieldProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum Entry : usize {
+        Plain,
+        Charge,
+        Marked,
+        Small,
+        Count,
+        Names,
+        Spot,
+        Note,
+        Held,
+        Label,
+        Fill
+    };
+    REQUIRE(loaded.netFields.Size() == Fill + 1);
+    const auto nameOf = [&](usize at) noexcept {
+        const BytecodeNetField& net = loaded.netFields[at];
+        return loaded.String(net.owner == BytecodeEditOwner::ClassField
+                                 ? loaded.classFields[net.field].name
+                                 : loaded.typeFields[net.field].name);
+    };
+    CHECK(nameOf(Plain) == "Plain" && nameOf(Held) == "Held");
+    CHECK(nameOf(Label) == "Label" && nameOf(Fill) == "Fill");
+    CHECK(loaded.netFields[Plain].flags == 0);
+    CHECK(loaded.netFields[Plain].group == NoBytecodeIndex);
+    CHECK(loaded.netFields[Charge].condition == BytecodeNetCondition::OwnerOnly);
+    CHECK(loaded.netFields[Charge].flags == BytecodeNetPredicted);
+    CHECK(loaded.netFields[Marked].condition == BytecodeNetCondition::SkipOwner);
+    CHECK(loaded.String(loaded.netFields[Marked].group) == "Team");
+    CHECK(loaded.netFields[Small].flags == BytecodeNetRange);
+    CHECK(loaded.netFields[Small].rangeKind == BytecodeEditNumberKind::Int);
+    CHECK(static_cast<int64>(loaded.netFields[Small].min) == -5);
+    CHECK(loaded.netFields[Small].max == 10);
+    CHECK(loaded.netFields[Count].rangeKind == BytecodeEditNumberKind::UInt);
+    CHECK(loaded.netFields[Names].maxCount == 4);
+    CHECK(loaded.netFields[Names].maxElementBytes == 24);
+    CHECK(loaded.netFields[Spot].condition == BytecodeNetCondition::InitialOnly);
+    CHECK(loaded.netFields[Spot].precision == 0.1);
+    CHECK(loaded.netFields[Note].maxCount == 32);
+    CHECK(loaded.netFields[Label].owner == BytecodeEditOwner::StructMember);
+    CHECK(platform::BitCast<double>(loaded.netFields[Fill].max) == 1.0);
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("net0 = Netted.Plain everyone\n"));
+    CHECK(dump.View().Contains("net1 = Netted.Charge owner-only predicted\n"));
+    CHECK(dump.View().Contains("net2 = Netted.Marked skip-owner group=Team\n"));
+    CHECK(dump.View().Contains("net3 = Netted.Small everyone min=-5 max=10\n"));
+    CHECK(dump.View().Contains("net5 = Netted.Names everyone count=4 element-bytes=24\n"));
+    CHECK(dump.View().Contains("net9 = Gear.Label everyone count=16\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    // 항목 하나의 칸을 바꾼다.
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        return verify([&](BytecodeModule& m) noexcept { change(m.netFields[at]); });
+    };
+    using Net = BytecodeNetField;
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.owner = BytecodeEditOwner::Count; }) == Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.condition = BytecodeNetCondition::Count; }) ==
+          Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.rangeKind = BytecodeEditNumberKind::Count; }) ==
+          Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.flags = 1u << 2; }) == Bad);
+    CHECK(withEntry(Held, [](Net& n) noexcept { n.field = 999; }) == Bad);
+    // 그룹 이름: 없는 문자열, 식별자가 아닌 문자열.
+    CHECK(withEntry(Marked, [](Net& n) noexcept { n.group = 9999; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.netFields[Marked].group = m.classFields[m.netFields[Names].field].type;
+          }) == Bad);
+    // Predicted는 조건 없음이나 OwnerOnly뿐이고 그룹이 없다.
+    CHECK(withEntry(Marked, [](Net& n) noexcept { n.flags = BytecodeNetPredicted; }) == Bad);
+    CHECK(withEntry(Charge, [](Net& n) noexcept {
+              n.condition = BytecodeNetCondition::InitialOnly;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.netFields[Charge].group = m.netFields[Marked].group;
+          }) == Bad);
+    CHECK(withEntry(Charge, [](Net& n) noexcept { n.condition = BytecodeNetCondition::None; }) ==
+          BytecodeLoadError::None);
+    // 범위: 표지 없는 값, 같은 두 끝, 뒤집힘, 타입 밖, 다른 종류, 숫자가 아닌 필드.
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.max = 1; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.max = n.min; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.min = 11; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept { n.max = 128; }) == Bad);
+    CHECK(withEntry(Small, [](Net& n) noexcept {
+              n.rangeKind = BytecodeEditNumberKind::UInt;
+              n.min = 0;
+          }) == Bad);
+    CHECK(withEntry(Held, [](Net& n) noexcept {
+              n.flags = BytecodeNetRange;
+              n.max = 1;
+          }) == Bad);
+    // 실수 범위는 정밀도가 있어야 하고 칸 수가 2^32 - 1까지다.
+    CHECK(withEntry(Fill, [](Net& n) noexcept { n.precision = 0.0; }) == Bad);
+    CHECK(withEntry(Fill, [](Net& n) noexcept { n.precision = 1.0e-10; }) == Bad);
+    CHECK(withEntry(Fill, [](Net& n) noexcept {
+              n.max = platform::BitCast<uint64>(4294967295.0);
+              n.precision = 1.0;
+          }) == BytecodeLoadError::None);
+    CHECK(withEntry(Fill, [](Net& n) noexcept {
+              n.max = platform::BitCast<uint64>(4294967296.0);
+              n.precision = 1.0;
+          }) == Bad);
+    // 정밀도는 실수와 vec3, 음수와 비유한은 아니다.
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.precision = 1.0; }) == Bad);
+    CHECK(withEntry(Spot, [](Net& n) noexcept { n.precision = -1.0; }) == Bad);
+    CHECK(withEntry(Spot, [](Net& n) noexcept {
+              n.precision = NumericLimits<double>::Max() * 2.0;
+          }) == Bad);
+    // 상한: 값의 범위와 필드 타입.
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxCount = BytecodeNetMaxCount; }) ==
+          BytecodeLoadError::None);
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxCount = BytecodeNetMaxCount + 1; }) == Bad);
+    CHECK(withEntry(Names, [](Net& n) noexcept { n.maxElementBytes = BytecodeNetMaxCount + 1; }) ==
+          Bad);
+    CHECK(withEntry(Plain, [](Net& n) noexcept { n.maxCount = 1; }) == Bad);
+    CHECK(withEntry(Note, [](Net& n) noexcept { n.maxElementBytes = 1; }) == Bad);
+    // struct 멤버는 값 인자만, 하나 이상이다.
+    CHECK(withEntry(Label, [](Net& n) noexcept { n.maxCount = 0; }) == Bad);
+    CHECK(withEntry(Label,
+                    [](Net& n) noexcept { n.condition = BytecodeNetCondition::OwnerOnly; }) == Bad);
+    CHECK(withEntry(Label, [](Net& n) noexcept { n.flags = BytecodeNetPredicted; }) == Bad);
+    // 순서·중복, 빠진 항목, `@net` bit가 없는 필드의 항목.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Net swapped = m.netFields[Plain];
+              m.netFields[Plain] = m.netFields[Charge];
+              m.netFields[Charge] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const Net swapped = m.netFields[Held];
+              m.netFields[Held] = m.netFields[Label];
+              m.netFields[Label] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.netFields[Charge] = m.netFields[Plain]; }) ==
+          Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              static_cast<void>(m.netFields.TryResize(m.netFields.Size() - 1));
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classFields[m.netFields[Plain].field].attributes &= ~BytecodeFieldNet;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classFields[m.netFields[Plain].field + 1].attributes |= BytecodeFieldNet;
+          }) == Bad);
+
+    // 정의 밖 owner·조건·종류 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    for (usize which = 0; which < 3; ++which) {
+        BytecodeModule changed(allocator);
+        BytecodeRejection read;
+        REQUIRE(ReadBytecodeFile(file.View(), changed, read));
+        Net& entry = changed.netFields[Plain];
+        if (which == 0) {
+            entry.owner = static_cast<BytecodeEditOwner>(9);
+        } else if (which == 1) {
+            entry.condition = static_cast<BytecodeNetCondition>(9);
+        } else {
+            entry.rangeKind = static_cast<BytecodeEditNumberKind>(9);
+        }
+
+        Array<uint8> bad(allocator);
+        REQUIRE(WriteBytecodeFile(changed, bad));
+        CHECK(ReadError(allocator, bad.View()) == Bad);
+    }
+}
+
+// 원소 이벤트 handler(형식 28 — ScriptRuntime 56장 7b-D27): 종류가 왕복에 남고, verifier는 감시
+// 필드의 타입과 어긋나는 종류·이름·참조·재진입을 거부한다.
+TEST(SparksBytecodeFile_ElementHandlers) {
+    constexpr StringView Source = R"(class Bag : Actor {
+    @net let Items = NetArray<int>();
+    @net let Marks = NetSet<int>();
+    @net(MaxElementBytes: 64) let Score = NetMap<string, int>();
+    var Plain: Array<int> = [];
+
+    on Items.ItemRemoved(item: int) { _ = item; }
+    on Items.ItemAdded(item: int) { _ = item; }
+    on Score.ItemChanged(key: string) { _ = key; }
+    on Marks.Reset() {}
+    on Marks.Changed() {}
+    on Plain.Changed() {}
+}
+)";
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, Source));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    enum Entry : usize {
+        Removed,
+        Added,
+        Changed,
+        Reset,
+        Whole,
+        Other
+    };
+    REQUIRE(loaded.handlers.Size() == Other + 1);
+    constexpr BytecodeElementEvent Expected[] = {
+        BytecodeElementEvent::Removed, BytecodeElementEvent::Added, BytecodeElementEvent::Changed,
+        BytecodeElementEvent::Reset,   BytecodeElementEvent::None,  BytecodeElementEvent::None};
+    for (usize at = 0; at < loaded.handlers.Size(); ++at) {
+        CHECK(loaded.handlers[at].element == Expected[at]);
+        CHECK(loaded.handlers[at].eventRef == NoBytecodeIndex);
+    }
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    auto withEntry = [&](usize at, auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module, module.handlers[at]);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    using Module = BytecodeModule;
+    using Handler = BytecodeHandler;
+    CHECK(withEntry(Added, [](Module&, Handler&) noexcept {}) == BytecodeLoadError::None);
+    // 정의 밖 종류, 이름과 다른 종류, 종류와 다른 이름.
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.element = BytecodeElementEvent::Count;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.element = BytecodeElementEvent::Removed;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module& m, Handler& h) noexcept {
+              h.event = m.handlers[Whole].event;
+          }) == Bad);
+    // 이벤트 참조, 재진입 표시, 빈 경로.
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept { h.eventRef = 0; }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept {
+              h.reentry = BytecodeReentry::Restart;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module&, Handler& h) noexcept { h.pathCount = 0; }) == Bad);
+    // NetSet에는 바뀐 원소가 없고, 보통 배열에는 원소 이벤트가 없다.
+    CHECK(withEntry(Changed, [](Module& m, Handler& h) noexcept {
+              h.firstPath = m.handlers[Reset].firstPath;
+          }) == Bad);
+    CHECK(withEntry(Added, [](Module& m, Handler& h) noexcept {
+              h.firstPath = m.handlers[Other].firstPath;
+          }) == Bad);
+    // 파일의 정의 밖 종류는 읽을 때 거부한다.
+    BytecodeModule broken(allocator);
+    REQUIRE(ReadBytecodeFile(file.View(), broken, rejection));
+    broken.handlers[Added].element = BytecodeElementEvent::Count;
+    Array<uint8> hostile(allocator);
+    if (WriteBytecodeFile(broken, hostile)) {
+        CHECK(ReadError(allocator, hostile.View()) == Bad);
     }
 }
 
@@ -1573,7 +2080,8 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     CHECK(basedDump.View().Contains("native-base"));
 
     // 읽기: 마지막 native 항목(48 byte)의 종류와 채움 byte. CLAS 구역에서 그 뒤에는 클래스
-    // interface 표(형식 23)와 버튼 테이블(형식 26)이 있다.
+    // interface 표(형식 23), 버튼 테이블(형식 26), 복제 필드 테이블(형식 27), RPC 테이블(형식 29)이
+    // 있다.
     usize classes = NoBytecodeIndex;
     for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
         const usize at = SectionAt(file.View(), section);
@@ -1588,8 +2096,12 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
                          (uint32(file[classes + 6]) << 16) | (uint32(file[classes + 7]) << 24);
     const usize interfaceTable = 4 + 16 * loaded.classInterfaces.Size();
     const usize buttonTable = 4 + 24 * loaded.editorButtons.Size();
-    const usize last =
-        classes + 8 + length - buttonTable - interfaceTable - (1 + 3 + 16 + 16 + 4 + 4 + 4);
+    REQUIRE(loaded.netFields.IsEmpty());
+    REQUIRE(loaded.rpcs.IsEmpty());
+    constexpr usize NetTable = 4;
+    constexpr usize RpcTable = 4;
+    const usize last = classes + 8 + length - RpcTable - NetTable - buttonTable - interfaceTable -
+                       (1 + 3 + 16 + 16 + 4 + 4 + 4);
     auto tampered = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);
         static_cast<void>(copy.TryAppend(file.View()));

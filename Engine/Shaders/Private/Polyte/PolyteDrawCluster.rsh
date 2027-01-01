@@ -4,6 +4,7 @@
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Shared/PolyteCullLayout.h"
+#include "/Engine/Shared/PolyteVisibilityLayout.h"
 
 // 보이는 cluster 하나다.
 struct PolyteDrawCluster {
@@ -11,8 +12,17 @@ struct PolyteDrawCluster {
     uint row;
     uint flags;
     uint view;
+    // 붙임 번호 + 1이다(0이면 붙임에 속하지 않는다).
+    uint attachment;
     uint place;
 };
+
+// 섹션 상태 표의 값을 이 cluster에 맞춘다. clusterFlags는 PolyteDrawCluster.flags다. 그림자를 그릴 때는 그림자를 끈 섹션이
+// 숨긴 섹션과 같다.
+uint PolyteDrawnSectionState(uint state, uint clusterFlags) {
+    const bool noShadow = (clusterFlags & PolyteDrawsShadow) != 0u && (state & PolyteSectionNoShadow) != 0u;
+    return noShadow ? state | PolyteSectionHidden : state;
+}
 
 // place는 목록의 자리(0부터)다.
 PolyteDrawCluster LoadPolyteDrawCluster(uint place) {
@@ -22,5 +32,6 @@ PolyteDrawCluster LoadPolyteDrawCluster(uint place) {
     result.flags = words.x & ~PolyteRowMask;
     result.place = words.y;
     result.view = words.z & PolyteItemViewMask;
+    result.attachment = (words.z >> PolyteItemAttachmentShift) & PolyteItemAttachmentMask;
     return result;
 }

@@ -5,14 +5,16 @@
 #include <Core/Text/Name.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Plume/PlumeIterationSource.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
-#include <PlumeCompiler/PlumeSpawnLink.h>
+#include <PlumeCompiler/PlumeCollectionResolver.h>
 #include <PlumeCompiler/PlumeCompileConstant.h>
 #include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
+#include <PlumeCompiler/PlumeSpawnLink.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeCompiler/PlumeStaticValue.h>
 
@@ -26,7 +28,7 @@
 //   auto compiled = CompilePlumeScript(request);
 //
 // 수명:
-// 문서·등록표·attributes·discardedAttributes·staticValues·variables·scripts·emitterName·emitters·rapidIterationValues·
+// 문서·등록표·attributes·discardedAttributes·staticValues·variables·scripts·collections·emitterName·emitters·rapidIterationValues·
 // missingDefaults·spawnWrittenAttributes는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
@@ -76,6 +78,9 @@ struct PlumeScriptCompileRequest {
     Span<const PlumeCompileVariable> variables;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
+    // 코드 노드의 "NPC.<namespace>." 낱말 타입을 찾는다(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절). null이면 그 낱말은 타입이 없다.
+    const PlumeCollectionResolver* collections = nullptr;
     // 이미터 고유 이름이다(UE unique emitter name). 입자 단계·혼자 컴파일하는 이미터 단계의
     // `Emitter` 별칭, 즉시 상수 이름 "Constants.<emitterName>.<입력>"과 Translator.CallID 기준에
     // 쓴다. 비면 별칭이 없고 즉시 상수 이름은 별칭 뒤 이름 그대로다. 시스템 단계는 쓰지 않는다.
@@ -103,6 +108,10 @@ struct PlumeScriptCompileRequest {
     bool updateInitialValues = true;
     Name eventName;
     bool eventSourceDisabled = false;
+    // 시뮬레이션 단계 스크립트(ParticleSimulationStage)의 반복 원천이다(08.32.6절 — 다른 단계는
+    // 쓰지 않는다). Particles가 아니면 입자 속성 읽기·쓰기·남김 mask 쓰기가 UnsupportedFeature이고
+    // 입자 데이터셋을 출력하지 않는다(PUD507).
+    PlumeIterationSource stageSource = PlumeIterationSource::Particles;
     // 참(편집기)이면 즉시 상수는 uniform이고, 거짓(쿠킹)이면 rapidIterationValues로 굽는다
     // (이름·타입이 같은 값, 없으면 기본값, 없으면 0).
     bool rapidIteration = true;

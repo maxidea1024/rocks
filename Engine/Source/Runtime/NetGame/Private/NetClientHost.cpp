@@ -212,7 +212,7 @@ void NetClientHost::StartAttempt() noexcept {
         return;
     }
 
-    // 세션이 키를 가져가므로 시도할 때마다 만든다.
+    // 시도할 때마다 만든다. 다음 주소로 넘어가는 일은 드물다.
     auto job = NetClientJob::TryDerive(password_.View(), serverKey_.id);
     if (!job) {
         Fail(job.Error(), "The password could not be prepared");
@@ -230,15 +230,17 @@ void NetClientHost::UpdateDerivingSecret() noexcept {
 
     auto secret = job_->TakeSecret();
     job_.Reset();
-    if (!secret) {
-        Fail(secret.Error(), "The password could not be prepared");
+    auto shared = secret ? SharedPtr<NetSharedSecret>::TryMake(NetAllocator(), Move(secret.Value()))
+                         : Result<SharedPtr<NetSharedSecret>>::Failure(secret.Error());
+    if (!shared) {
+        Fail(shared.Error(), "The password could not be prepared");
         return;
     }
 
-    StartSession(Move(secret.Value()));
+    StartSession(Move(shared.Value()));
 }
 
-void NetClientHost::StartSession(NetSharedSecret secret) noexcept {
+void NetClientHost::StartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
     phase_ = Phase::InSession;
     auto started = TryStartSession(Move(secret));
     if (started) {
@@ -259,7 +261,7 @@ void NetClientHost::StartSession(NetSharedSecret secret) noexcept {
     Fail(started.Error(), "The connection could not be started");
 }
 
-Result<void> NetClientHost::TryStartSession(NetSharedSecret secret) noexcept {
+Result<void> NetClientHost::TryStartSession(SharedPtr<const NetSharedSecret> secret) noexcept {
     NetSessionClientDesc desc;
     if (shared_.settings != nullptr) {
         ApplyNetTransportSettings(desc.endpoint);
@@ -343,7 +345,9 @@ void NetClientHost::UpdateStart(GameInstance& game) noexcept {
 
     const uint32 timeoutMs = shared_.StartTimeoutMs();
     // hook이 접속을 끝내거나 World를 없앨 수 있다. 그 뒤로는 멤버를 다시 본다.
-    switch (start_.Update(game, *world_, *receiver_, session_->Endpoint().NowNs(), timeoutMs)) {
+    const NetEndpoint& endpoint = session_->Endpoint();
+    switch (
+        start_.Update(game, *world_, *receiver_, endpoint.NowNs(), endpoint.Watched(), timeoutMs)) {
     case NetStartResult::Waiting:
     case NetStartResult::Started:
     case NetStartResult::Running:
@@ -480,13 +484,13 @@ void NetClientHost::OnJoinAccepted(const NetJoinAccepted&) noexcept {
 
 void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     // World는 받은 GameState가 시작한다. 여기서는 플레이어를 시작해도 된다는 것만 적는다.
-    start_.Allow(start, session_->Endpoint().NowNs());
+    start_.Allow(start, session_->Endpoint().NowNs(), session_->Endpoint().Watched());
     if (calls_) {
         calls_->SetStarted();
     }
 }
 
-bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept {
+bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
     return calls_ && calls_->WriteFrames(packet);
 }
 

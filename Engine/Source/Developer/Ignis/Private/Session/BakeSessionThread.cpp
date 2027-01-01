@@ -1,7 +1,9 @@
 #include "BakeSessionThread.h"
 
+#include "../Extract/Cache/BakeExtractCache.h"
 #include "../IgnisAllocator.h"
 
+#include <Core/Assert.h>
 #include <Ignis/BakeExtractResult.h>
 #include <Ignis/ReadBakedDepthMaps.h>
 #include <Ignis/ReadBakedVolume.h>
@@ -35,8 +37,10 @@ BakeSessionThread::~BakeSessionThread() {
     Stop();
 }
 
-Result<void> BakeSessionThread::Start(const BakeSessionThreadDesc& desc) noexcept {
+Result<void> BakeSessionThread::Start(const BakeSessionThreadDesc& desc,
+                                      UniquePtr<BakeExtractResult> replaced) noexcept {
     desc_ = desc;
+    replaced_ = Move(replaced);
     platform::ThreadOptions options;
     options.name = "LightBakeSession";
     const platform::ThreadStatus started = thread_.Start(&Entry, this, options);
@@ -44,18 +48,31 @@ Result<void> BakeSessionThread::Start(const BakeSessionThreadDesc& desc) noexcep
                                                       : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-void BakeSessionThread::Stop() noexcept {
-    if (!thread_.IsJoinable()) {
-        return;
+void BakeSessionThread::AllowBuild(UniquePtr<BakeExtractCache> unused) noexcept {
+    {
+        platform::LockGuard lock(mutex_);
+        ROCKS_ASSERT(!isBuildAllowed_);
+        isBuildAllowed_ = true;
+        unused_ = Move(unused);
     }
 
+    changed_.NotifyAll();
+}
+
+void BakeSessionThread::RequestStop() noexcept {
     {
         platform::LockGuard lock(mutex_);
         isStopping_ = true;
     }
 
     changed_.NotifyAll();
-    (void)thread_.Join();
+}
+
+void BakeSessionThread::Stop() noexcept {
+    if (thread_.IsJoinable()) {
+        RequestStop();
+        (void)thread_.Join();
+    }
 }
 
 BakeThreadPhase BakeSessionThread::Phase() const noexcept {
@@ -81,11 +98,16 @@ bool BakeSessionThread::TakeImages(Array<BakedLightmapImages>& out) noexcept {
 void BakeSessionThread::Entry(void* context) noexcept {
     auto& self = *static_cast<BakeSessionThread*>(context);
     self.outcome_ = self.Run();
+    if (self.desc_.bakeThreadEnding != nullptr) {
+        self.desc_.bakeThreadEnding(self.desc_.bakeThreadEndingContext);
+    }
+
     self.SetPhase(BakeThreadPhase::Done);
 }
 
 BakeThreadOutcome BakeSessionThread::Run() noexcept {
     using namespace BakeSessionThread_cpp;
+    replaced_.Reset();
     if (auto ran = RunBakeWorker(desc_.worker, run_); !ran) {
         return OutcomeOf(ran.Error());
     }
@@ -94,6 +116,10 @@ BakeThreadOutcome BakeSessionThread::Run() noexcept {
         BakeThreadOutcome out;
         out.status = run_.status;
         return out;
+    }
+
+    if (auto allowed = WaitUntilAllowed(); !allowed) {
+        return OutcomeOf(allowed.Error());
     }
 
     auto built = Build();
@@ -152,6 +178,19 @@ Result<void> BakeSessionThread::Build() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> BakeSessionThread::WaitUntilAllowed() noexcept {
+    UniquePtr<BakeExtractCache> unused;
+    platform::LockGuard lock(mutex_);
+    phase_ = BakeThreadPhase::Computed;
+    while (!isStopping_ && !isBuildAllowed_) {
+        (void)changed_.Wait(mutex_);
+    }
+
+    // 잠금을 놓은 뒤에 부순다.
+    unused = Move(unused_);
+    return isStopping_ ? Result<void>::Failure(ErrorCode::Cancelled) : Result<void>::Success();
 }
 
 Result<void> BakeSessionThread::WaitUntilTaken() noexcept {

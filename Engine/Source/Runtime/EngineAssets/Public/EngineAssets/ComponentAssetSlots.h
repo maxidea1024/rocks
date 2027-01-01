@@ -119,11 +119,13 @@ inline constexpr uint32 ComponentVirtualTextureAssetSlot =
     ComponentPostProcessLayerAssetSlotFirst + ComponentPostProcessLayerAssetSlotCount;
 
 // 노드의 것 대신 쓸 리타깃 에셋 slot이다(PoseRetargetComponent — PoseRetarget 5.3절).
-inline constexpr uint32 ComponentPoseRetargetAssetSlot =
-    ComponentPostProcessLayerAssetSlotFirst + ComponentAnimationLayerAssetSlotCount;
+inline constexpr uint32 ComponentPoseRetargetAssetSlot = ComponentVirtualTextureAssetSlot + 1;
 
 // 컨트롤 rig 에셋 slot이다(ControlRigComponent — ControlRig 12.1절).
 inline constexpr uint32 ComponentControlRigAssetSlot = ComponentPoseRetargetAssetSlot + 1;
+
+// 월드 글자의 글꼴 slot이다(TextRenderComponent — Font 18.6절).
+inline constexpr uint32 ComponentTextFontAssetSlot = ComponentControlRigAssetSlot + 1;
 
 static_assert(ComponentMaterialSlotFirst > ComponentPreviewBaseClipAssetSlot,
               "material slots must not overlap the fixed component asset slots");

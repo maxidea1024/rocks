@@ -491,7 +491,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     const ObjectHandle freshRoot = fixture.AddScene(fresh.Value(), true);
     REQUIRE(!freshRoot.IsNull());
 
-    // 되쓰기: arm은 새 revision에 없다 — rider는 새 root에 기록한 상대 값으로 붙는다.
+    // 되쓰기: arm은 새 revision에 없다 — rider는 새 root에 붙고 보이던 자리를 지킨다(arm의 자리
+    // (0, 20, 0)이 상대 값에 더해진다).
     RegenRemap remap;
     remap.Add(target.Value(), fresh.Value());
     remap.Add(targetRoot, freshRoot);
@@ -513,7 +514,8 @@ TEST(ActorRegeneration_EndSpawnRestoreRoundTrip) {
     CHECK(fixture.SocketIs(badgeRoot, "Pin"));
     CHECK(Near(fixture.RelativeOf(badgeRoot), Vec3d(1.0, 2.0, 3.0)));
     CHECK(fixture.ParentOf(riderRoot) == freshRoot);
-    CHECK(Near(fixture.RelativeOf(riderRoot), Vec3d(0.0, 0.0, 5.0)));
+    CHECK(Near(fixture.RelativeOf(riderRoot), Vec3d(0.0, 20.0, 5.0)));
+    CHECK(Near(fixture.WorldOf(riderRoot), riderWorld));
     // badge(자리 1 → 끝), rider(자리 0) 순으로 붙였다.
     CHECK(fixture.ChildAt(freshRoot, 0) == riderRoot);
     CHECK(fixture.ChildAt(freshRoot, 1) == badgeRoot);
@@ -1135,6 +1137,23 @@ TEST(ActorRegeneration_RemapsNativeHandles) {
     REQUIRE(world.Shutdown());
 }
 
+// 꺼낸 이동에는 이미 없어진 것이 남아 있을 수 있다. 그것을 뺀다.
+void DropGone(World& world, Array<MovedActor>& moved) noexcept {
+    for (usize index = moved.Size(); index-- != 0;) {
+        if (!world.HasActor(moved[index].actor)) {
+            CHECK(moved.TryRemoveAt(index));
+        }
+    }
+}
+
+void DropGone(World& world, Array<MovedComponent>& moved) noexcept {
+    for (usize index = moved.Size(); index-- != 0;) {
+        if (world.GetOwningActor(moved[index].component).IsNull()) {
+            CHECK(moved.TryRemoveAt(index));
+        }
+    }
+}
+
 struct RegenNotices {
     static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
         auto& self = *static_cast<RegenNotices*>(context);
@@ -1219,6 +1238,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
             root, [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
         CHECK(held && held.Value() == !released);
         REQUIRE(world.TakeMovedActors(moved));
+        DropGone(world, moved);
         REQUIRE(moved.Size() == 1);
         CHECK(moved[0].actor == fresh.Value());
         auto link = world.With<Actor>(follower.Value(),
@@ -1318,8 +1338,9 @@ TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
         });
         CHECK(held && held.Value() == !released);
         REQUIRE(world.TakeMovedComponents(moved));
+        DropGone(world, moved);
         CHECK(moved.Size() == 1 && moved[0].component == fresh.Value() &&
-              moved[0].actor == owner.Value());
+              moved[0].actor == owner.Value() && moved[0].isRelinked);
         REQUIRE(world.TakeRerootedActors(rerooted));
         CHECK(rerooted.Size() == (released ? 0u : 1u));
         CHECK((released || rerooted[0] == owner.Value()));

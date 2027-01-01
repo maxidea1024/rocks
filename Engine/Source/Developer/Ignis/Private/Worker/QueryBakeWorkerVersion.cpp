@@ -14,8 +14,6 @@ namespace QueryBakeWorkerVersion_cpp {
 
 namespace {
 
-// 프로그램을 띄우고 한 줄을 받는 시간이다. 백신이 처음 실행을 검사하는 시간까지 넉넉히 둔다.
-constexpr uint32 QueryTimeoutMilliseconds = 60'000;
 constexpr usize OutputBytes = 4096;
 
 StringView DenoiserArgument(const BakeWorkerVersionQuery& query) noexcept {
@@ -87,7 +85,8 @@ Result<void> QueryBakeWorkerVersion(const BakeWorkerVersionQuery& query, String&
     platform::ProcessRunOptions options;
     options.output = output;
     options.outputCapacity = sizeof(output);
-    options.timeoutMilliseconds = QueryTimeoutMilliseconds;
+    options.timeoutMilliseconds =
+        query.limitMilliseconds != 0 ? query.limitMilliseconds : platform::InfiniteTimeout;
     const platform::ProcessRunResult run = platform::RunProcess(info, options);
     if (!run.status) {
         return AddWorkerFailure(ignis::BakeWorkerFailure::NotStarted, run.status.nativeError,
@@ -95,7 +94,7 @@ Result<void> QueryBakeWorkerVersion(const BakeWorkerVersionQuery& query, String&
     }
 
     if (run.timedOut) {
-        return AddWorkerFailure(ignis::BakeWorkerFailure::Stalled, QueryTimeoutMilliseconds,
+        return AddWorkerFailure(ignis::BakeWorkerFailure::Stalled, query.limitMilliseconds,
                                 diagnostics);
     }
 

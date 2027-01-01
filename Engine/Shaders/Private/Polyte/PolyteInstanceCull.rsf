@@ -1,10 +1,14 @@
 // Polyte 인스턴스 culling이다(엔진 셰이더 타입 PolyteInstanceCullCompute — Docs/Design/Polyte 5.4절, UE
 // NaniteInstanceCulling.usf). CPU 가시성이 고른 후보마다 thread 하나로 상자를 보고 뿌리 노드를 넣는다. Main에서 가려진
-// 것은 보류 목록에 두고 Post가 그 목록을 다시 본다.
+// 것은 보류 목록에 두고 Post가 그 목록을 다시 본다. 가상 그림자에서는 후보 하나가 광원 하나의 여러 맵과 mip을 보고, 보류는 맵과
+// mip마다 한다(Docs/Design/VirtualShadows 5.2절과 11.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
 #include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
 #include "/Engine/Shared/InstanceGroupLayout.h"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
+#endif
 
 // 묶음의 인스턴스가 그리기 거리 안에 있는가다(Docs/Design/Renderer 55.5절, UE NaniteCullingCommon.ush의 DrawDistance).
 // view의 거리 카메라 가운데 어느 하나에서 인스턴스 bounds 중심까지의 거리로 본다. Polyte에는 정점 셰이더가 버리는 길이
@@ -34,43 +38,175 @@ bool PolyteInstanceInRange(uint row, uint view, HzbObject object, HzbCamera came
     return inRange;
 }
 
+// 메시의 뿌리 노드 번호(x)와 계층의 깊이(y)다. 깊이가 0이면 아직 올라오지 않았다.
+uint2 LoadPolyteInstanceMesh(uint row) {
+    const uint meshRow = (uint)polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].z;
+    return meshRow != 0u ? polyteMeshes[max(meshRow, 1u) - 1u].xy : uint2(0u, 0u);
+}
+
+// 뿌리를 넣은 인스턴스로 센다.
+void PushPolyteRoot(PolyteItem item, bool toPost) {
+    uint instances = 0u;
+    polyteState.InterlockedAdd(PolyteStateInstances * 4u, 1u, instances);
+    PushPolyteNode(item, toPost);
+}
+
+#if POLYTE_VIRTUAL_SHADOWS
+// 보류한다. 목록에 자리가 없으면 거짓이고, 그때는 그려야 한다.
+bool DeferPolyteInstance(uint row, uint view) {
+    uint at = 0u;
+    polyteState.InterlockedAdd(PolyteStatePostInstances * 4u, 1u, at);
+    const bool fits = at < PolyteCull.polyteShadowPool.z;
+    if (fits) {
+        polytePostInstances.Store2(at * (PolyteCandidateWords * 4u), uint2(row, view));
+    }
+
+    return fits;
+}
+
+// 맵 하나의 mip들을 본다. firstView는 그 맵의 첫 view다.
+void CullPolyteMapInstance(PolyteItem candidate, uint firstView, uint mips) {
+    const uint row = candidate.row & PolyteRowMask;
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    PolyteShadowView shadow = LoadPolyteShadowView(firstView);
+    // 노드와 cluster는 이 맵에 맞게 고친 플래그를 이어받는다.
+    PolyteItem item = candidate;
+    item.row = VirtualShadowRowInMap(candidate.row, polyteScene[base + GpuSceneWorldOffsetFloat4].y, shadow.map);
+    const PolyteView view = LoadPolyteView(firstView);
+    const HzbObject object = LoadPolyteObject(row, false);
+    const HzbCamera camera = LoadPolyteCamera(firstView, view.flags, false);
+    if (!PolyteInstanceInRange(row, firstView, object, camera)) {
+        return;
+    }
+
+    float3 center = polyteScene[base + GpuSceneBoundsCenterFloat4].xyz;
+    float3 extent = polyteScene[base + GpuSceneBoundsExtentFloat4].xyz;
+    // 행의 상자는 이미 휜 메시를 감싼다.
+    PadPolyteBox(row, object, NoPolyteCullBend(), center, extent);
+    const HzbBox box = HzbProjectBox(object, camera, center, extent);
+    const float radius = VirtualShadowProjectedRadius(shadow.map, object, camera, center, extent);
+    [loop] for (uint mip = 0u; mip < mips; ++mip) {
+        const VirtualShadowOverlap overlap =
+            FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
+        const float coarse = VirtualShadowDrawsStaticLayer(item.row, shadow.data) ? VirtualShadowCoarseStaticRadius
+                                                                                 : VirtualShadowCoarsePolyteRadius;
+        const float size = radius / float(1u << shadow.mip);
+        const bool always = (item.row & PolyteAlwaysVisible) != 0u;
+        MarkVirtualShadowStale(item.row, shadow.map, shadow.data, shadow.mip, box, size, coarse,
+                               PolyteCull.polyteShadowPool.x);
+        if (overlap.visible && (always || VirtualShadowDrawsSize(shadow.data, overlap.detail, size, coarse))) {
+            item.view = firstView + mip;
+            uint answer = VirtualShadowSeen;
+            if (PolyteCull.polyteControl.x == PolyteCullMain) {
+                answer = FindVirtualShadowOcclusion(polyteHzb, item.row, shadow.map, shadow.data, shadow.mip, box,
+                                                    overlap.pages, false, PolyteCull.polyteShadowPool.x);
+            }
+
+            if (answer == VirtualShadowSeen ||
+                (answer == VirtualShadowDeferred && !DeferPolyteInstance(item.row, item.view))) {
+                PushPolyteRoot(item, false);
+            } else if (answer == VirtualShadowHidden) {
+                CountPolyteHidden(PolyteStateHiddenInstances);
+            }
+        }
+
+        ++shadow.mip;
+    }
+}
+
+// 보류한 맵과 mip 하나를 이번 HZB로 다시 본다. 크기와 그리기 거리와 낡음은 Main이 이미 보았다. 행의 플래그는 그 맵에 맞게 고친
+// 것이다.
+void CullPolyteDeferredInstance(uint index) {
+    const uint2 deferred = polytePostInstances.Load2(index * (PolyteCandidateWords * 4u));
+    const uint row = deferred.x & PolyteRowMask;
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    PolyteItem item;
+    item.row = deferred.x;
+    item.target = LoadPolyteInstanceMesh(row).x | (PolyteItemAllChildren << PolyteItemChildShift);
+    item.view = deferred.y;
+    item.attachment = 0u;
+    const PolyteView view = LoadPolyteView(item.view);
+    const PolyteBoxTest box =
+        TestPolyteBox(item, view, LoadPolyteObject(row, false), LoadPolyteCamera(item.view, view.flags, false),
+                      NoPolyteCullBend(), polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
+                      polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+    if (box.visible && !box.occluded) {
+        PushPolyteRoot(item, true);
+    } else if (box.occluded) {
+        CountPolyteHidden(PolyteStateHiddenInstances);
+    }
+}
+
+void CullPolyteCandidate(uint index) {
+    if (PolyteIsPost()) {
+        CullPolyteDeferredInstance(index);
+        return;
+    }
+
+    const uint3 candidate = polyteCandidates.Load3(index * (PolyteMapCandidateWords * 4u));
+    const uint2 mesh = LoadPolyteInstanceMesh(candidate.x & PolyteRowMask);
+    if (mesh.y == 0u) {
+        return;
+    }
+
+    PolyteItem item;
+    item.row = candidate.x;
+    item.target = mesh.x | (PolyteItemAllChildren << PolyteItemChildShift);
+    item.view = 0u;
+    item.attachment = 0u;
+    // 한 광원의 맵들은 가장 또렷한 mip이 같다. 방향광의 맵은 mip이 하나다.
+    const PolyteShadowView first = LoadPolyteShadowView(candidate.y);
+    const bool clipmap = (first.data.flags & VirtualShadowMapClipmap) != 0u;
+    const uint mips = clipmap ? 1u : VirtualShadowMipCount - first.mip;
+    uint maps = candidate.z;
+    [loop] while (maps != 0u) {
+        const uint map = firstbitlow(maps);
+        maps &= maps - 1u;
+        CullPolyteMapInstance(item, candidate.y + map * mips, mips);
+    }
+}
+#else
+void CullPolyteCandidate(uint index) {
+    const bool post = PolyteIsPost();
+    const uint offset = index * (PolyteCandidateWords * 4u);
+    const uint2 candidate = post ? polytePostInstances.Load2(offset) : polyteCandidates.Load2(offset);
+    PolyteItem item;
+    item.row = candidate.x;
+    item.target = 0u;
+    item.view = candidate.y;
+    item.attachment = 0u;
+    const uint base = (item.row & PolyteRowMask) * GpuSceneInstanceFloat4Count;
+    const uint2 mesh = LoadPolyteInstanceMesh(item.row & PolyteRowMask);
+    if (mesh.y != 0u) {
+        const PolyteView view = LoadPolyteView(item.view);
+        const HzbObject object = LoadPolyteObject(item.row & PolyteRowMask, false);
+        const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
+        // 행의 상자는 이미 휜 메시를 감싼다.
+        const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, NoPolyteCullBend(),
+                                                polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
+                                                polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+        const bool inRange = PolyteInstanceInRange(item.row & PolyteRowMask, item.view, object, camera);
+        if (!inRange) {
+            // 다른 단계에서도 답이 같으므로 보류하지 않는다.
+        } else if (box.visible && !box.occluded) {
+            item.target = mesh.x | (PolyteItemAllChildren << PolyteItemChildShift);
+            PushPolyteRoot(item, post);
+        } else if (box.deferred) {
+            uint at = 0u;
+            polyteState.InterlockedAdd(PolyteStatePostInstances * 4u, 1u, at);
+            polytePostInstances.Store2(at * (PolyteCandidateWords * 4u), candidate);
+        }
+    }
+}
+#endif
+
 [numthreads(64, 1, 1)]
 void PolyteInstanceCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
-    const bool post = PolyteIsPost();
-    const uint count = post ? polyteState.Load(PolyteStatePostInstances * 4u) : PolyteCull.polyteControl.y;
+    const uint count =
+        PolyteIsPost() ? min(polyteState.Load(PolyteStatePostInstances * 4u), PolyteCull.polyteShadowPool.z)
+                       : PolyteCull.polyteControl.y;
     if (index < count) {
-        const uint offset = index * (PolyteCandidateWords * 4u);
-        const uint2 candidate = post ? polytePostInstances.Load2(offset) : polyteCandidates.Load2(offset);
-        PolyteItem item;
-        item.row = candidate.x;
-        item.target = 0u;
-        item.view = candidate.y;
-        const uint base = (item.row & PolyteRowMask) * GpuSceneInstanceFloat4Count;
-        const uint meshRow = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].z;
-        const uint2 mesh = meshRow != 0u ? polyteMeshes[max(meshRow, 1u) - 1u].xy : uint2(0u, 0u);
-        // 깊이가 0이면 아직 올라오지 않았다.
-        if (mesh.y != 0u) {
-            const PolyteView view = LoadPolyteView(item.view);
-            const HzbObject object = LoadPolyteObject(item.row & PolyteRowMask, false);
-            const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
-            // 행의 상자는 이미 휜 메시를 감싼다.
-            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, NoPolyteCullBend(),
-                                                    polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
-                                                    polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
-            const bool inRange = PolyteInstanceInRange(item.row & PolyteRowMask, item.view, object, camera);
-            if (!inRange) {
-                // 다른 단계에서도 답이 같으므로 보류하지 않는다.
-            } else if (box.visible && !box.occluded) {
-                uint instances = 0u;
-                polyteState.InterlockedAdd(PolyteStateInstances * 4u, 1u, instances);
-                item.target = mesh.x | (PolyteItemAllChildren << PolyteItemChildShift);
-                PushPolyteNode(item, post);
-            } else if (box.occluded && !post) {
-                uint at = 0u;
-                polyteState.InterlockedAdd(PolyteStatePostInstances * 4u, 1u, at);
-                polytePostInstances.Store2(at * (PolyteCandidateWords * 4u), candidate);
-            }
-        }
+        CullPolyteCandidate(index);
     }
 }

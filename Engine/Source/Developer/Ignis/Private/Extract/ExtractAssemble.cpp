@@ -1,6 +1,8 @@
 #include "../Fingerprint/BakeFingerprints.h"
 #include "BakeTargetLevelLess.h"
+#include "ExtractGameLane.h"
 #include "ExtractState.h"
+#include "IsComponent.h"
 #include "LightValues.h"
 
 #include <Base/NumericLimits.h>
@@ -9,6 +11,10 @@
 #include <IgnisCore/Scene/BakeShadowChannels.h>
 #include <Material/EngineMaterialIds.h>
 #include <StaticLighting/Lightmap/LightmapConstants.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/World.h>
 #include <string.h>
 
@@ -112,7 +118,7 @@ Result<void> FillMesh(const MeshAsset& asset, uint32 variant, uint32 lod, BakeMe
     out.asset = asset.asset;
     out.variant = variant;
     out.lod = lod;
-    const bool hasLightmapUvs = asset.lightmapChannel < built.texCoordChannels;
+    const bool hasLightmapUvs = !asset.isAssembly && asset.lightmapChannel < built.texCoordChannels;
     if (!out.positions.TryReserve(vertices) || !out.normals.TryReserve(vertices) ||
         !out.tangents.TryReserve(vertices) || !out.uv0.TryReserve(vertices) ||
         !out.lightmapUvs.TryReserve(hasLightmapUvs ? vertices : 0) ||
@@ -162,22 +168,79 @@ void SortByKey(Array<T>& values, KeyOf keyOf) noexcept {
 // bakedObjects에 아직 없는 컴포넌트다.
 constexpr uint32 NoObject = NumericLimits<uint32>::Max();
 
-// 방금 더한 할당의 객체를 적는다. object는 그 컴포넌트의 bakedObjects 번호이고, 처음이면 만든다.
-Result<void> AddAllocationObject(ExtractState& state, ObjectHandle component, uint32& object,
-                                 BakeExtractResult& out) noexcept {
+// 방금 더한 할당의 객체를 적는다. object는 그 컴포넌트의 bakedObjects 번호이고, 처음이면 objects에
+// 더해 매긴다(MakeBakedObjects가 objects를 bakedObjects로 바꾼다).
+Result<void> AddAllocationObject(ObjectHandle component, uint32& object,
+                                 Array<ObjectHandle>& objects, BakeExtractResult& out) noexcept {
     if (object == NoObject) {
-        auto reference = state.world.MakeEntityRef(out.bakedObjects.GetAllocator(), component);
-        if (!reference) {
-            return Result<void>::Failure(reference.Error());
-        }
-
-        object = static_cast<uint32>(out.bakedObjects.Size());
-        if (auto pushed = out.bakedObjects.TryPushBack(Move(reference.Value())); !pushed) {
+        object = static_cast<uint32>(objects.Size());
+        if (auto pushed = objects.TryPushBack(component); !pushed) {
             return pushed;
         }
     }
 
     return out.allocationObjects.TryPushBack(object);
+}
+
+// 라이트맵을 받는 메시를 out.lightmapMeshes에 적는다. isLightmapped는 state.meshes마다다. 휜 모양은
+// 곧은 메시와 에셋과 UV가 같아 하나가 된다.
+Result<void> ListLightmapMeshes(const ExtractState& state, Span<const bool> isLightmapped,
+                                BakeExtractResult& out) noexcept {
+    Array<BakeLightmapMesh> meshes(state.allocator);
+    for (usize index = 0; index < state.meshes.Size(); ++index) {
+        const MeshAsset& mesh = state.meshes[index];
+        if (!isLightmapped[index]) {
+            continue;
+        }
+
+        if (auto pushed = meshes.TryPushBack({mesh.asset, mesh.uvKey}); !pushed) {
+            return pushed;
+        }
+    }
+
+    algo::Sort(meshes.View(),
+               [](const BakeLightmapMesh& left, const BakeLightmapMesh& right) noexcept {
+                   return AssetLess(left.mesh, right.mesh);
+               });
+    for (const BakeLightmapMesh& mesh : meshes) {
+        const usize count = out.lightmapMeshes.Size();
+        if (count > 0 && out.lightmapMeshes[count - 1].mesh == mesh.mesh) {
+            continue;
+        }
+
+        if (auto pushed = out.lightmapMeshes.TryPushBack(mesh); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 적어 둔 물체의 참조를 만든다. 그 사이에 사라졌으면 NotReady다. 지운 물체는 메모리를 거두기 전까지
+// World 밖의 물체로 보이므로, 오류 대신 물체가 있는지를 본다.
+Result<EntityRef> ReferTo(World& world, Allocator& allocator, ObjectHandle object) noexcept {
+    auto reference = world.MakeEntityRef(allocator, object);
+    const bool isGone = !reference && !IsA<Component>(world, object) && !IsA<Actor>(world, object);
+    return isGone ? Result<EntityRef>::Failure(ErrorCode::NotReady) : Move(reference);
+}
+
+// 할당이 있는 컴포넌트의 참조를 만든다.
+Result<void> MakeBakedObjects(ExtractState& state, Span<const ObjectHandle> objects,
+                              BakeExtractResult& out) noexcept {
+    if (auto reserved = out.bakedObjects.TryReserve(objects.Size()); !reserved) {
+        return reserved;
+    }
+
+    return state.lane.RunEach(ExtractJobKind::MakeEntityRef, objects.Size(),
+                              [&](ExtractGame& game, usize index) noexcept -> Result<void> {
+                                  auto reference = ReferTo(
+                                      game.world, out.bakedObjects.GetAllocator(), objects[index]);
+                                  if (!reference) {
+                                      return Result<void>::Failure(reference.Error());
+                                  }
+
+                                  return out.bakedObjects.TryPushBack(Move(reference.Value()));
+                              });
 }
 
 // 순회한 Level에 번호를 준다: 주 Level이 0이고 나머지는 1부터 (에셋 id, 인스턴스 Guid) 순이다.
@@ -357,6 +420,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
     // 컴포넌트마다 out.bakedObjects 번호다.
     Array<uint32> componentObjects(state.allocator);
+    Array<ObjectHandle> objects(state.allocator);
     if (!scene.instances.TryReserve(order.Size()) || !out.instanceLevels.TryReserve(order.Size()) ||
         !out.instanceOwners.TryReserve(order.Size()) ||
         !out.instanceFingerprints.TryReserve(order.Size()) ||
@@ -366,6 +430,12 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
     for (uint32& object : componentObjects) {
         object = NoObject;
+    }
+
+    // 메시마다 라이트맵을 받는 인스턴스가 있는지다.
+    Array<bool> isLightmapped(state.allocator);
+    if (auto sized = isLightmapped.TryResize(state.meshes.Size()); !sized) {
+        return sized;
     }
 
     for (const uint32 recordNumber : order) {
@@ -414,6 +484,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
 
         if (record.resolution > 0) {
+            isLightmapped[component.mesh] = true;
             instance.allocation = static_cast<uint32>(scene.allocations.Size());
             const BakeAllocation allocation{static_cast<uint32>(scene.instances.Size()),
                                             record.resolution, mesh.lightmapChannel};
@@ -421,8 +492,8 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
                 return pushed;
             }
 
-            if (auto added = AddAllocationObject(state, component.component,
-                                                 componentObjects[record.component], out);
+            if (auto added = AddAllocationObject(component.component,
+                                                 componentObjects[record.component], objects, out);
                 !added) {
                 return added;
             }
@@ -434,7 +505,11 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         (void)out.instanceFingerprints.TryPushBack(fingerprint);
     }
 
-    return Result<void>::Success();
+    if (auto listed = ListLightmapMeshes(state, isLightmapped.View(), out); !listed) {
+        return listed;
+    }
+
+    return MakeBakedObjects(state, objects.View(), out);
 }
 
 // 정적 그림자 채널을 정하고 채널이 모자란 광원마다 IGN007을 낸다(14.11.2절). state.lights와
@@ -582,6 +657,7 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
 Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
     algo::Sort(state.diagnostics.View(), DiagnosticLess);
+    out.hasPassingFailure = state.hasPassingFailure;
     if (auto reserved = out.diagnostics.TryReserve(state.diagnostics.Size()); !reserved) {
         return reserved;
     }
@@ -595,15 +671,6 @@ Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexce
         diagnostic.detail = pending.detail;
         diagnostic.asset = pending.asset;
         diagnostic.node = pending.node;
-        if (pending.hasObject) {
-            auto reference = state.world.MakeEntityRef(allocator, pending.object);
-            if (!reference) {
-                return Result<void>::Failure(reference.Error());
-            }
-
-            diagnostic.object = Move(reference.Value());
-        }
-
         if (pending.severity == IgnisDiagnosticSeverity::Error) {
             out.status = BakeExtractStatus::Blocked;
         }
@@ -611,7 +678,21 @@ Result<void> FillDiagnostics(ExtractState& state, BakeExtractResult& out) noexce
         (void)out.diagnostics.TryPushBack(Move(diagnostic));
     }
 
-    return Result<void>::Success();
+    return state.lane.RunEach(ExtractJobKind::MakeEntityRef, state.diagnostics.Size(),
+                              [&](ExtractGame& game, usize index) noexcept -> Result<void> {
+                                  const PendingDiagnostic& pending = state.diagnostics[index];
+                                  if (!pending.hasObject) {
+                                      return Result<void>::Success();
+                                  }
+
+                                  auto reference = ReferTo(game.world, allocator, pending.object);
+                                  if (!reference) {
+                                      return Result<void>::Failure(reference.Error());
+                                  }
+
+                                  out.diagnostics[index].object = Move(reference.Value());
+                                  return Result<void>::Success();
+                              });
 }
 
 } // namespace

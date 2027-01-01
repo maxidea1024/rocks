@@ -122,6 +122,8 @@ inline constexpr rocks::uint32 WaterCubeBackdropCount = 2;
 // 굴절 물 큐브(M_WaterRefract — IndexOfRefraction 1.33, RS9d3b)다. 다른 값은 M_Water와 같다.
 inline constexpr rocks::uint32 WaterCubeRefract = 3;
 inline constexpr double WaterCubeRefractionIor = 1.33;
+// 굴절 큐브 재질의 emissive = (SceneDepthWithoutWater − PixelDepth) × 이 값이다(M_WaterRefract).
+inline constexpr double WaterCubeDepthEmissiveScale = 0.001;
 inline constexpr rocks::uint32 WaterCubeCount = 4;
 inline constexpr double WaterCubeBaseColor[3] = {0.1, 0.2, 0.3};
 inline constexpr double WaterCubeRoughness = 0.1;
@@ -530,6 +532,9 @@ struct ShadingModelSceneReadback {
     bool deferredCustomData = true;
     // 장면 종류다(큐브 표와 대조 함수가 갈린다).
     ShadingModelSceneKind kind = ShadingModelSceneKind::ShadingModels;
+    // point 자리의 광원을 장면 O의 rect light로 바꾼다(장면 H·I·J·K의 면 광원 판 — 셰이더 시스템
+    // 16.7절 SSD113). 큐브와 표면은 kind 그대로다.
+    bool rectLight = false;
     // 장면 G holdout 판(46.5절 HO2)의 렌더러 지원(RendererDesc::supportPrimitiveAlphaHoldout)과
     // view 알파 전파(PostSettings::propagateAlpha)다. 다른 실행은 둘 다 끔이다.
     bool alphaHoldoutSupport = false;
@@ -956,6 +961,14 @@ void CheckTranslucentContactShadowScene(const char* label, const ShadingModelSce
 void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& comparison,
                          const ShadingModelSceneReadback& run,
                          ShadingModelSceneCheck check) noexcept;
+
+// 장면 G 밖의 셰이딩 모델(장면 H·I·J·K)을 rect light로 비춘 판(run.rectLight)의 직접광 두 경로를
+// CPU 식과 대조한다. comparison은 같은 장면의 point 판이다. 큐브마다 CPU 기대값이 대조 허용보다
+// 다른 픽셀이 있어야 한다: rect 반사를 빠뜨리거나 다른 lobe의 값을 쓰는 구현이면 그 픽셀이
+// 어긋난다.
+void CheckRectLightModels(const char* label, const ShadingModelSceneReadback& comparison,
+                          const ShadingModelSceneReadback& run,
+                          ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

@@ -32,6 +32,8 @@ struct PolyteBinding {
     GraphBufferView hierarchy;
     GraphBufferView meshes;
     GraphBufferView leaves;
+    // 조립 메시의 붙임 표다(RGBA32Float). 조립 메시가 없어도 있다.
+    GraphBufferView attachments;
     // culling이 필요한 page를 적는 판이다.
     PolytePageRequestBoard requests;
     // culling이 계층을 내려가는 단계 수다.
@@ -39,9 +41,11 @@ struct PolyteBinding {
     // voxel cluster를 가진 메시가 있다. 없으면 voxel을 그리는 pass와 목록을 만들지
     // 않는다(10.6.1절).
     bool hasVoxels = false;
+    // 여기까지 올라온 page의 번호(PolytePageStreaming::Revision의 아래 32 bit)다.
+    uint32 revision = 0;
 };
 
-// Polyte의 GPU 버퍼다: page 버퍼와 계층·메시·잎 bit 표를 갖고 CPU 상태(RendererPolyte)를 따라
+// Polyte의 GPU 버퍼다: page 버퍼와 계층·메시·잎 bit·붙임 표를 갖고 CPU 상태(RendererPolyte)를 따라
 // 올린다. page 버퍼는 두 배씩 늘리고 옛 내용을 그래프에서 복사한다. RendererGpu가 하나를 갖는다.
 //
 // 사용 예(장면 pass 앞):
@@ -94,6 +98,7 @@ private:
     SceneTableBuffer hierarchy_;
     SceneTableBuffer meshes_;
     SceneTableBuffer leaves_;
+    SceneTableBuffer attachments_;
     PolytePageRequestsGpu requests_;
     // 이번 그래프의 자원이다.
     PolyteBinding binding_;

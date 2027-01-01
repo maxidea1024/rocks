@@ -144,14 +144,16 @@ TEST(SoundGraphMembers_SharedInputsMakeOnePatchPin) {
 
     // 기본값이 다르면 핀 이름 겹침이다.
     SoundDocument clash(env);
-    (void)clash.AddInput("Sound.Input.Float", "Amount", MemberLevel);
+    const Guid level = clash.AddInput("Sound.Input.Float", "Amount", MemberLevel);
     const Guid other = clash.AddInput("Sound.Input.Float", "Amount", MemberLevel + 1.0f);
     REQUIRE(clash.ready);
     REQUIRE(CollectSoundGraphPatchInterface(clash.document, env.catalog, env.names, env.allocator,
                                             pins, problems));
-    REQUIRE(problems.Size() == 1);
+    REQUIRE(problems.Size() == 2);
     CHECK(problems[0].code == SoundGraphDiagnosticCode::PatchPinNameClash);
-    CHECK(problems[0].node == other);
+    CHECK(problems[0].node == level);
+    CHECK(problems[1].code == SoundGraphDiagnosticCode::PatchPinNameClash);
+    CHECK(problems[1].node == other);
 }
 
 // 목록: 종류와 이름 순이고, 같은 입력·변수의 노드는 한 멤버, 값 출력은 노드마다 멤버다. 기본값이

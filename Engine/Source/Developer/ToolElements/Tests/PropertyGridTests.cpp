@@ -6,6 +6,7 @@
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridRowIndent.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/StyleRegistry.h>
@@ -244,6 +245,15 @@ public:
     }
 
     bool Describe(uint64 key, PropertyGridItem& out) const noexcept override {
+        const bool found = DescribeRow(key, out);
+        if (found && warnsEveryRow) {
+            out.nameWarning = PropertyGridText(Text::FromValue(warningText));
+        }
+
+        return found;
+    }
+
+    bool DescribeRow(uint64 key, PropertyGridItem& out) const noexcept {
         out = {};
         out.persistId = "Sample";
         // Tags 원소는 지금 원소 수 안의 키 전부다(원소 메뉴가 늘리고 줄인다).
@@ -331,6 +341,7 @@ public:
             out.containerKind = tagsContainer;
             out.arrayCount = tagCount;
             out.displayName = Loc("Test.PropertyGrid.Tags", "Tags");
+            out.undetermined = tagsMixed;
             out.readOnly = tagsReadOnly;
             out.fixedCount = tagsFixed;
             out.valueWidth = tagsWidth;
@@ -386,7 +397,7 @@ public:
 
     Result<SharedPtr<Element>> MakeNameElement(const PropertyGridItem& item,
                                                Allocator& allocator) noexcept override {
-        // 이름 아래에 글이나 경고를 다는 시험은 격자가 만든 이름을 본다.
+        // Cast Shadow에 글이나 경고를 다는 시험은 격자가 만든 이름을 본다.
         if (item.key != CastShadowKey || notedRows || warnedRows) {
             return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
         }
@@ -564,6 +575,8 @@ public:
     Text notesToggleToolTip{};
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
+    // 여러 대상의 원소 수가 갈린 섞임이다("Multiple Values").
+    bool tagsMixed = false;
     // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
     bool tagsFixed = false;
     PropertyGridContainerKind tagsContainer = PropertyGridContainerKind::Array;
@@ -587,9 +600,11 @@ public:
     bool otherLocationHelp = false;
     // Cast Shadow의 이름을 흐리게 하고 아래에 글을 단다.
     bool notedRows = false;
-    // Cast Shadow의 이름 아래에 경고(또는 오류)를 단다.
+    // Cast Shadow에 경고(또는 오류)를 단다.
     bool warnedRows = false;
     bool brokenRows = false;
+    // 모든 항목에 경고를 준다(이름 칸은 원본이 만든 것 그대로다).
+    bool warnsEveryRow = false;
     StringView warningText = "Needs a light";
 
 private:
@@ -1752,6 +1767,8 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     REQUIRE(editor->Set<float>(PropertyGridSearchPaddingMetric.name, 9.0f));
     REQUIRE(editor->Set<float>(PropertyGridIndexGapMetric.name, 5.0f));
     REQUIRE(editor->Set<float>(PropertyGridElementMenuGapMetric.name, 4.0f));
+    REQUIRE(editor->Set<float>(PropertyGridWarningIconGapMetric.name, 8.0f));
+    REQUIRE(editor->Set<Vec4>(PropertyGridWarningPaddingMetric.name, Vec4(0, 1, 5, 6)));
     REQUIRE(editor->Set<Vec4>(PropertyGridValuePaddingMetric.name, Vec4(14, 0, 3, 0)));
     REQUIRE(editor->Set<Vec4>(PropertyGridRightPaddingMetric.name, Vec4(3, 0, 3, 0)));
     REQUIRE(editor->Set<Vec4>(PropertyGridTablePaddingMetric.name, Vec4(0, 0, 0, 3)));
@@ -1759,6 +1776,8 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     bench.Frame(0);
     bench.Frame(0);
     CHECK(grid.Spacing().searchPadding == 9.0f && grid.Spacing().valuePadding == Vec4(14, 0, 3, 0));
+    CHECK(grid.Spacing().warningIconGap == 8.0f &&
+          grid.Spacing().warningPadding == Vec4(0, 1, 5, 6));
     const auto before = [](const Element& child) noexcept {
         return StaticElementCast<StackPanel>(child.Parent())->FindSlotLayout(child)->before;
     };
@@ -2186,7 +2205,7 @@ TEST(ToolElements_PropertyGridNameNotes) {
     bench.app.Shutdown();
 }
 
-// 이름 아래의 경고 줄이다(RocksStrata 29장 ST6d13). 이름 아래 글의 다음이고 아이콘이 앞에 있다.
+// 열 아래에 행 전체 폭으로 보이는 경고 줄이다(35.21절). 이름 아래 글보다 아래고 아이콘이 앞에 있다.
 // 오류면 색이 다르다. 검색하지 않는다.
 TEST(ToolElements_PropertyGridNameWarnings) {
     SystemAllocator allocator;
@@ -2219,8 +2238,8 @@ TEST(ToolElements_PropertyGridNameWarnings) {
     }
 }
 
-// 이름 칸보다 긴 경고는 잘리지 않고 줄을 바꾼다. 행 전체에는 들어가는 길이여도 그렇다. 행이 그만큼
-// 높아져 다음 행과 겹치지 않고, 짧은 경고로 바뀌면 도로 낮아진다.
+// 행보다 긴 경고는 잘리지 않고 줄을 바꾼다. 행이 그만큼 높아져 다음 행과 겹치지 않고, 짧은 경고로
+// 바뀌면 도로 낮아진다.
 TEST(ToolElements_PropertyGridNameWarningWraps) {
     SystemAllocator allocator;
     GridBench bench(allocator);
@@ -2232,8 +2251,9 @@ TEST(ToolElements_PropertyGridNameWarningWraps) {
     REQUIRE(shadow);
     const float oneLine = shadow->GetGeometry().size.y;
 
-    constexpr StringView Long = "This one needs a light in the level";
-    static_assert(static_cast<float>(Long.ByteCount()) * GridGlyphAdvance <
+    constexpr StringView Long =
+        "This one needs a light in the level, and the light has to be allowed to move";
+    static_assert(static_cast<float>(Long.ByteCount()) * GridGlyphAdvance >
                   PropertyGridTestWindow.x);
     bench.source.warningText = Long;
     REQUIRE(grid.Refresh());
@@ -2249,7 +2269,7 @@ TEST(ToolElements_PropertyGridNameWarningWraps) {
     const Geometry& row = shadow->GetGeometry();
     CHECK(label.size.y + 0.01f >= warning->ComputeDesiredSize(1).y);
     CHECK(label.render.Apply({}).y + label.size.y <= row.render.Apply({}).y + row.size.y);
-    // 여러 줄이 된 이름 칸의 글은 행의 위아래 경계에 닿지 않는다.
+    // 글은 행의 위아래 경계에 닿지 않는다.
     const TextLabel* name = FindGridLabel(*shadow, "Cast Shadow");
     REQUIRE(name);
     CHECK(name->GetGeometry().render.Apply({}).y >= row.render.Apply({}).y + 4);
@@ -2373,6 +2393,349 @@ TEST(ToolElements_PropertyGridNameToolTipSurvivesStateUpdates) {
     CHECK(!FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
     CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
     CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the light sits"));
+    bench.app.Shutdown();
+}
+
+namespace property_grid_tests_file {
+
+constexpr StringView RowWarning = "Needs a light";
+// 모든 행이 경고를 달고도 화면에 드는 창이다.
+constexpr Vec2 WarnedRowsWindow{420, 1600};
+constexpr float RowTolerance = 0.01f;
+
+Vec2 WindowTopLeft(const Element& element) noexcept {
+    return element.GetGeometry().layout.Apply({});
+}
+
+Vec2 WindowBottomRight(const Element& element) noexcept {
+    return element.GetGeometry().layout.Apply(element.GetGeometry().size);
+}
+
+bool SameEdge(float left, float right) noexcept {
+    return math::Abs(left - right) <= RowTolerance;
+}
+
+// row 아래의 들여쓰기 띠를 위에서부터 out에 넣는다. 넣지 못하면 거짓이다.
+bool CollectIndents(Element& row, Array<const PropertyGridRowIndent*>& out) noexcept {
+    if (const auto* indent = ElementCast<PropertyGridRowIndent>(&row)) {
+        return static_cast<bool>(out.TryPushBack(indent));
+    }
+
+    for (usize i = 0; i < row.ChildCount(); ++i) {
+        if (!CollectIndents(*row.ChildAt(i), out)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace property_grid_tests_file
+
+// 경고는 이름 칸이 아니라 행의 폭을 쓴다. 이름 칸보다 긴 단어가 끊기지 않고, 열 폭을 바꿔도 경고의
+// 자리와 행의 높이가 그대로다(35.21절).
+TEST(ToolElements_PropertyGridWarningUsesTheWholeRow) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    constexpr StringView LongWord = "AnimationCompositionSlotGroupName";
+    bench.source.warnedRows = true;
+    bench.source.warningText = LongWord;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    PropertyGridPropertyRow* shadow = bench.PropertyRow(CastShadowKey);
+    REQUIRE(shadow && shadow->NameLabel() && shadow->Columns());
+    const TextLabel* warning = FindGridLabel(*shadow, LongWord);
+    REQUIRE(warning);
+    const Element& nameCell = *shadow->NameLabel()->Parent();
+    REQUIRE(static_cast<float>(LongWord.ByteCount()) * GridGlyphAdvance >
+            nameCell.GetGeometry().size.x);
+    CHECK(warning->Layout().Lines().Size() == 1);
+    CHECK(WindowBottomRight(*warning).x > WindowBottomRight(nameCell).x);
+    CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*shadow->Columns()).y);
+
+    const Geometry before = warning->GetGeometry();
+    const float rowHeight = shadow->GetGeometry().size.y;
+    const float nameWidth = nameCell.GetGeometry().size.x;
+    grid.Columns().SetValueRatio(0.85f);
+    bench.Frame(0);
+    bench.Frame(0);
+    REQUIRE(bench.PropertyRow(CastShadowKey) == shadow);
+    CHECK(nameCell.GetGeometry().size.x < nameWidth);
+    CHECK(warning->GetGeometry() == before);
+    CHECK(shadow->GetGeometry().size.y == rowHeight);
+    bench.app.Shutdown();
+}
+
+// 아이콘은 이름이 시작하는 자리에서 시작한다. 깊은 행과 편집 조건 체크 상자가 있는 행도 같다.
+// 들여쓰기 띠는 경고 줄까지 끊기지 않는다(35.21절).
+TEST(ToolElements_PropertyGridWarningAlignsWithTheName) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    REQUIRE(grid.SetExpanded(ShadowsGroupKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    constexpr uint64 Keys[] = {LocationKey, NotesKey, SoftnessKey};
+    for (const uint64 key : Keys) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(key);
+        REQUIRE(row && row->NameLabel());
+        const TextLabel* warning = FindGridLabel(*row, RowWarning);
+        REQUIRE(warning);
+        const Element* icon = FindElementBefore(*row, *warning);
+        REQUIRE(icon);
+        CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*row->NameLabel()).x));
+    }
+
+    CHECK(bench.PropertyRow(NotesKey)->EditCondition());
+    PropertyGridPropertyRow* deep = bench.PropertyRow(SoftnessKey);
+    Array<const PropertyGridRowIndent*> indents(allocator);
+    REQUIRE(CollectIndents(*deep, indents));
+    REQUIRE(indents.Size() == 2);
+    CHECK(indents[0]->GetGeometry().size.x > 0);
+    CHECK(indents[0]->GetGeometry().size.x == indents[1]->GetGeometry().size.x);
+    CHECK(!indents[0]->IsContinued() && indents[1]->IsContinued());
+    CHECK(SameEdge(WindowTopLeft(*indents[0]).x, WindowTopLeft(*indents[1]).x));
+    CHECK(SameEdge(WindowTopLeft(*indents[0]).y, WindowTopLeft(*deep).y));
+    CHECK(SameEdge(WindowBottomRight(*indents[0]).y, WindowTopLeft(*indents[1]).y));
+    CHECK(SameEdge(WindowBottomRight(*indents[1]).y,
+                   WindowBottomRight(*deep).y - PropertyGridRowSeparator));
+    bench.app.Shutdown();
+}
+
+// 배열 원소, 원본이 이름 칸을 만든 행, 한 행 전체를 쓰는 행도 내용 아래에 경고를 보인다. 열 부분의
+// 높이는 경고가 없을 때와 같다. 범주에는 없다(35.21절).
+TEST(ToolElements_PropertyGridWarningShowsOnEveryRowShape) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    REQUIRE(grid.SetExpanded(ShadowsGroupKey, true));
+    bench.Frame(0);
+    constexpr uint64 ColumnKeys[] = {LocationKey, NotesKey, FirstTagKey, CastShadowKey};
+    float heights[] = {0, 0, 0, 0};
+    for (usize i = 0; i < 4; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(ColumnKeys[i]);
+        REQUIRE(row && row->Columns());
+        heights[i] = row->Columns()->GetGeometry().size.y;
+    }
+
+    bench.source.warnsEveryRow = true;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    bench.Frame(0);
+    for (usize i = 0; i < 4; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(ColumnKeys[i]);
+        REQUIRE(row && row->Columns());
+        const TextLabel* warning = FindGridLabel(*row, RowWarning);
+        REQUIRE(warning);
+        CHECK(row->Columns()->GetGeometry().size.y == heights[i]);
+        CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*row->Columns()).y);
+        CHECK(WindowBottomRight(*warning).y < WindowBottomRight(*row).y);
+    }
+
+    REQUIRE(bench.source.customName);
+    Element* bias = grid.RowElement(BiasKey);
+    REQUIRE(bias && bench.source.wholeRow);
+    const TextLabel* warning = FindGridLabel(*bias, RowWarning);
+    REQUIRE(warning);
+    const Element* icon = FindElementBefore(*bias, *warning);
+    REQUIRE(icon);
+    CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*bench.source.wholeRow).x));
+    CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*bench.source.wholeRow).y);
+
+    Element* category = grid.RowElement(TransformKey);
+    REQUIRE(category);
+    CHECK(!FindGridLabel(*category, RowWarning));
+
+    // 경고가 없어지면 같은 행이 도로 낮아지고 줄이 남지 않는다.
+    bench.source.warnsEveryRow = false;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    bench.Frame(0);
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location);
+    CHECK(!FindGridLabel(*location, RowWarning));
+    CHECK(location->GetGeometry().size.y == heights[0] + PropertyGridRowSeparator);
+    bench.app.Shutdown();
+}
+
+// 경고 줄은 행의 상태와 입력을 따른다: 꺼진 행에서 이름처럼 흐리고 들여쓰기 띠는 그대로다. 그
+// 위에서 이름의 툴팁과 행 메뉴가 열린다(35.21절).
+TEST(ToolElements_PropertyGridWarningFollowsTheRow) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    constexpr bool States[] = {false, true};
+    for (const bool enabled : States) {
+        bench.source.notesEnabled = enabled;
+        REQUIRE(grid.UpdateItemStates());
+        bench.Frame(0);
+        PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+        REQUIRE(notes && notes->NameLabel());
+        const TextLabel* warning = FindGridLabel(*notes, RowWarning);
+        REQUIRE(warning);
+        const Element* icon = FindElementBefore(*notes, *warning);
+        REQUIRE(icon);
+        const float name = notes->NameLabel()->GetRenderOpacity();
+        CHECK((name == 1.0f) == enabled);
+        CHECK(warning->GetRenderOpacity() == name && icon->GetRenderOpacity() == name);
+        CHECK(warning->Parent()->GetRenderOpacity() == 1.0f);
+    }
+
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location);
+    const TextLabel* warning = FindGridLabel(*location, RowWarning);
+    REQUIRE(warning);
+    CHECK(HoverForToolTip(bench, *warning));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
+
+    REQUIRE(grid.RowMenu());
+    const Geometry& geometry = warning->GetGeometry();
+    bench.Click(geometry.render.Apply(geometry.size * 0.5f), input::MouseButton::Right);
+    bench.Frame(0);
+    CHECK(grid.RowMenu()->IsOpen() && bench.MenuEntry("Copy Display Name"));
+    bench.app.Shutdown();
+}
+
+// 접으면 경고 줄도 행과 함께 없어지고 아래 행이 올라온다. 다시 펴면 같은 높이로 하나씩만 돌아온다.
+// 접힌 동안 경고가 없어졌으면 다시 쓴 행에 옛 글이 남지 않는다(35.21절).
+TEST(ToolElements_PropertyGridWarningFollowsCollapsing) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    bench.source.warningText =
+        "This one needs a light in the level, and the light has to be allowed to move";
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    constexpr uint64 Keys[] = {LocationKey, NotesKey, TagsKey, FirstTagKey, CastShadowKey};
+    float heights[] = {0, 0, 0, 0, 0};
+    for (usize i = 0; i < 5; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(Keys[i]);
+        REQUIRE(row);
+        const TextLabel* warning = FindGridLabel(*row, bench.source.warningText);
+        REQUIRE(warning);
+        REQUIRE(warning->Layout().Lines().Size() > 1);
+        heights[i] = row->GetGeometry().size.y;
+    }
+
+    Element* rendering = grid.RowElement(RenderingKey);
+    REQUIRE(rendering);
+    const float renderingTop = WindowTopLeft(*rendering).y;
+
+    // 묶음을 접어도 묶음 자신의 경고는 남는다.
+    REQUIRE(grid.SetExpanded(TagsKey, false));
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(FirstTagKey));
+    Element* transform = grid.RowElement(TransformKey);
+    rendering = grid.RowElement(RenderingKey);
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    REQUIRE(transform && rendering && tags);
+    CHECK(SameEdge(WindowTopLeft(*rendering).y, WindowBottomRight(*transform).y));
+    CHECK(CountGridLabels(*tags, bench.source.warningText) == 1);
+    CHECK(tags->GetGeometry().size.y == heights[2]);
+
+    REQUIRE(grid.SetExpanded(TransformKey, true));
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    for (usize i = 0; i < 5; ++i) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(Keys[i]);
+        REQUIRE(row && row->Columns());
+        const TextLabel* warning = FindGridLabel(*row, bench.source.warningText);
+        REQUIRE(warning);
+        CHECK(CountGridLabels(*row, bench.source.warningText) == 1);
+        CHECK(row->GetGeometry().size.y == heights[i]);
+        CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*row->Columns()).y);
+    }
+
+    rendering = grid.RowElement(RenderingKey);
+    REQUIRE(rendering);
+    CHECK(SameEdge(WindowTopLeft(*rendering).y, renderingTop));
+
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    bench.source.warnsEveryRow = false;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    REQUIRE(grid.SetExpanded(TransformKey, true));
+    bench.Frame(0);
+    bench.Frame(0);
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location && location->Columns());
+    CHECK(CountGridLabels(*bench.root, bench.source.warningText) == 0);
+    CHECK(location->GetGeometry().size.y ==
+          location->Columns()->GetGeometry().size.y + PropertyGridRowSeparator);
+    bench.app.Shutdown();
+}
+
+// 여러 대상의 값이 갈린 행도 경고를 이름에 맞춰 열 아래에 보인다. 편집 조건이 갈린 행은 편집할 수
+// 있으므로 경고도 흐리지 않고, 값을 하나로 맞춰도 그대로다(35.12·35.21절).
+TEST(ToolElements_PropertyGridWarningShowsWithMixedValues) {
+    using namespace property_grid_tests_file;
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window = WarnedRowsWindow;
+    bench.source.warnsEveryRow = true;
+    bench.source.notesMixed = true;
+    bench.source.tagsMixed = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    bench.Frame(0);
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    REQUIRE(tags);
+    CHECK(FindGridLabel(*tags, "Multiple Values"));
+    constexpr uint64 Keys[] = {NotesKey, TagsKey};
+    for (const uint64 key : Keys) {
+        PropertyGridPropertyRow* row = bench.PropertyRow(key);
+        REQUIRE(row && row->NameLabel() && row->Columns());
+        const TextLabel* warning = FindGridLabel(*row, RowWarning);
+        REQUIRE(warning);
+        const Element* icon = FindElementBefore(*row, *warning);
+        REQUIRE(icon);
+        CHECK(CountGridLabels(*row, RowWarning) == 1);
+        CHECK(warning->GetRenderOpacity() == 1.0f && icon->GetRenderOpacity() == 1.0f);
+        CHECK(SameEdge(WindowTopLeft(*icon).x, WindowTopLeft(*row->NameLabel()).x));
+        CHECK(WindowTopLeft(*warning).y >= WindowBottomRight(*row->Columns()).y);
+    }
+
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Indeterminate);
+    const float height = notes->GetGeometry().size.y;
+    bench.ClickElement(*notes->EditCondition());
+    REQUIRE(grid.UpdateItemStates());
+    bench.Frame(0);
+    notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
+    const TextLabel* warning = FindGridLabel(*notes, RowWarning);
+    REQUIRE(warning);
+    CHECK(warning->GetRenderOpacity() == 1.0f);
+    CHECK(notes->GetGeometry().size.y == height);
     bench.app.Shutdown();
 }
 

@@ -49,6 +49,24 @@ inline constexpr double ShadowSpotMinNear = 0.1;
 inline constexpr double ShadowPointNear = 1.0;
 // point 면 수와 면 순서(UE CubeDirections — −X, +X, −Y, +Y, −Z, +Z)다.
 inline constexpr uint32 ShadowPointFaceCount = 6;
+
+// 그림자 투영의 기저다. z는 빛이 나아가는 방향, y는 맵의 위쪽, x = y × z다.
+struct ShadowBasis {
+    Vec3d x{1.0, 0.0, 0.0};
+    Vec3d y{0.0, 1.0, 0.0};
+    Vec3d z{0.0, 0.0, 1.0};
+};
+
+// directional과 spot의 기저다(광원의 방향과 접선에서 만든다).
+ROCKS_RENDERER_API ShadowBasis LightShadowBasis(const RenderLightDesc& light) noexcept;
+
+// point와 rect의 면 하나의 기저다(ShadowPointFaceCount 순서). 범위를 벗어난 번호는 0번 면이다.
+ROCKS_RENDERER_API ShadowBasis PointShadowFaceBasis(uint32 face) noexcept;
+
+// spot의 바깥 원뿔을 담는 원근 투영의 cot(반화각)이다. 투영 하나가 담을 수 있는 89°로 자르므로 늘
+// 0보다 크다.
+ROCKS_RENDERER_API double SpotShadowCotHalfFov(const RenderLightDesc& light) noexcept;
+
 // 해상도 fade alpha가 이보다 작으면 그림자를 만들지 않는다(UE 1/256 — ShadowSetup.cpp:4353)다.
 inline constexpr float ShadowMinFadeAlpha = 1.0f / 256.0f;
 // atlas 최소 크기다(26.4절).
@@ -375,6 +393,10 @@ ROCKS_RENDERER_API VoxelSunLevel MakeVoxelSunLevel(const ShadowViewSetup& setup,
 ROCKS_RENDERER_API void ApplyShadowResolution(const RenderLightDesc& light,
                                               const ShadowSettings& settings,
                                               ShadowViewSetup& setup) noexcept;
+
+// 구의 화면 반지름(픽셀)을 구할 때 (반지름 ÷ 카메라까지의 거리)에 곱하는 값이다(UE ScreenScale).
+// 직교 화면은 폭을 보지 않고 시야각 90°인 화면처럼 잰다. 그림자의 해상도와 fade를 정할 때만 쓴다.
+ROCKS_RENDERER_API double ShadowScreenScale(const RenderView& view) noexcept;
 
 // local 광원의 view 화면 반지름(픽셀)이다(UE GetEffectiveScreenRadius — spot은 원뿔 끝 내접 구,
 // point는 반경 구).

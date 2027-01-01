@@ -28,7 +28,8 @@ inline constexpr ContextId CookedAssetsContext{0x4d4f4e5441474547ull, 1};
 inline constexpr usize CookedManifestMaxBytes = 1024 * 1024;
 
 // scene의 /Game/ 전부를 셰이더 없는 대상 프로필 profile로 쿠킹한다. engine은 빈 임시 엔진
-// 디렉터리다(저장소의 Engine/Saved를 건드리지 않는다). 실패하면 명령의 출력을 찍고 거짓이다.
+// 디렉터리다(저장소의 Engine/Saved를 건드리지 않는다). 엔진 플러그인이 없으므로 프로젝트의
+// 플러그인을 끈다. 실패하면 명령의 출력을 찍고 거짓이다.
 inline bool CookScene(Tool& tool, Scene& scene, Scene& engine, StringView profile,
                       commandlet_host::AssetCookProcessorSetup processors) noexcept {
     StringBuilder<256> profileFile(scene.allocator);
@@ -37,7 +38,8 @@ inline bool CookScene(Tool& tool, Scene& scene, Scene& engine, StringView profil
         !profileArgument.TryAppendFormat("--profile={}", profile) ||
         !engine.WriteText(profileFile.View(), "{}\n") ||
         !engine.WriteText("Config/EngineContent.json5", "{\"requiredAssets\": []}\n") ||
-        !scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n")) {
+        !scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n") ||
+        !scene.WriteText("Scene.rocksproject", PlainProjectDescriptor)) {
         return false;
     }
 

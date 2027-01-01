@@ -1,5 +1,5 @@
 module "Main"
-compiler "sparks 0.4.0"
+compiler "sparks 0.8.0"
 profile full
 content 73906b1e1725d1399dfda33270095fd76cffb61ba749f60ad992db149ff31ae4
 interface 9ecf4d50fe5411403dd6e4f695806f41d1a2f07fc69cf7d0d2efa0baa0f25f38
@@ -22,7 +22,7 @@ t14 = "Seconds"
 t15 = "float"
 t16 = "Frames"
 t17 = "int"
-t18 = "sparks 0.4.0"
+t18 = "sparks 0.8.0"
 t19 = "Main"
 ref0 = language Time.Delta args ">f64"
 ref1 = language Time.FixedDelta args ">f64"

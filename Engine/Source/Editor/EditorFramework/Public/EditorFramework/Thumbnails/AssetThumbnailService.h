@@ -145,6 +145,11 @@ public:
         return hasPendingWork_;
     }
 
+    // 만들지 못해 종류 아이콘으로 남은 일의 수다(시험·진단). 섬네일이 없는 종류는 세지 않는다.
+    uint32 FailureCount() const noexcept {
+        return failureCount_;
+    }
+
     // 무대를 쥐고 있는가다(시험·진단).
     bool HasStage() const noexcept {
         return static_cast<bool>(stage_);
@@ -306,6 +311,9 @@ private:
     bool MixEdits(ContentHash& key) const noexcept;
     // 쥔 쪽이 있고 만들 차례인 항목 가운데 가장 먼저 요청한 것이다(없으면 null).
     Entry* NextUnpainted() noexcept;
+    // 지금 그리면 저장하지 않은 모습이 들어가는지다: 대상이나 거기서 닿는 에셋의 패키지가 고쳐진
+    // 채 열려 있다. 이런 그림은 파일에 남기지 않는다. closure_를 다시 쓴다.
+    bool ShowsUnsaved(const Entry& entry, const AssetThumbnailExtension& extension) noexcept;
     // 다음 Tick에 할 일이 있는가를 다시 셈한다.
     void NotePendingWork() noexcept;
 
@@ -335,6 +343,8 @@ private:
     uint64 kindRevision_ = 0;
     uint64 editRevision_ = 0;
     uint64 extensionRevision_ = 0;
+    // 에셋을 옮기기 전에 워커를 멈추려고 패키지 집합에 건 것이다.
+    DelegateHandle readStop_;
     uint64 nextOrder_ = 1;
     uint64 nextHandle_ = 1;
     uint64 painted_ = 0;
@@ -342,6 +352,7 @@ private:
     ErrorCode reportedWrite_ = ErrorCode::None;
     // 다음 Tick에 할 일이 있는가다(NotePendingWork).
     bool hasPendingWork_ = false;
+    uint32 failureCount_ = 0;
 };
 
 } // namespace rocks::editor

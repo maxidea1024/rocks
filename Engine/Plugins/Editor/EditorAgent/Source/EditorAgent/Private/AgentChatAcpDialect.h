@@ -16,73 +16,102 @@ namespace rocks::editor {
 // 이런 에이전트는 파일을 쓰고 명령을 실행하는 자기 도구가 있다. 허락을 물으면 늘 사용자에게
 // 넘기고 대신 답하지 않는다.
 //
-// 차례: initialize → session/new 또는 session/resume → session/prompt. 준비되기 전에 한 말은 들고
-// 있다가 보낸다.
+// 차례: initialize → session/new 또는 session/resume → (Ready) → session/prompt.
 class AgentChatAcpDialect final : public AgentChatDialect {
 public:
     explicit AgentChatAcpDialect(Allocator& allocator) noexcept;
 
     Result<void> Open(const AgentChatCommand& command, StringBuilderBase& out) noexcept override;
-    Result<void> Say(StringView text, StringBuilderBase& out) noexcept override;
+    Result<void> Say(const AgentChatSay& say, StringBuilderBase& out) noexcept override;
     Result<void> Read(StringView line, Array<AgentChatSignal>& signals,
                       StringBuilderBase& out) noexcept override;
-    Result<void> Answer(usize option, StringBuilderBase& out) noexcept override;
+    Result<void> Answer(const AgentChatRequest& request, const AgentChatAnswer* answer,
+                        StringView note, StringBuilderBase& out) noexcept override;
+    Result<void> Choose(StringView option, StringView value,
+                        StringBuilderBase& out) noexcept override;
+    Result<void> NameChat(StringView about, StringBuilderBase& out) noexcept override;
     bool Cancel(StringBuilderBase& out) noexcept override;
 
+    bool TakesImages() const noexcept override {
+        return takesImages_;
+    }
+
+    bool CanResume() const noexcept override {
+        return resumes_;
+    }
+
 private:
-    enum class Phase : uint8 {
-        Closed,
-        Greeting, // initialize의 답을 기다린다
-        Resuming, // session/resume의 답을 기다린다
-        Creating, // session/new의 답을 기다린다
-        Ready
+    // 우리가 보낸 요청의 종류다. 답은 종류에 맞게 읽는다.
+    enum class Call : uint8 {
+        Greet,
+        Resume,
+        Create,
+        Prompt,
+        Choose
     };
 
-    // 사용자의 답을 기다리는 허락 하나다. id는 되돌려 줄 JSON 그대로다.
-    struct Request {
-        explicit Request(Allocator& allocator) noexcept : id(allocator), options(allocator) {
+    struct Sent {
+        explicit Sent(Allocator& allocator) noexcept : option(allocator), value(allocator) {
         }
 
-        String id;
-        Array<String> options;
+        uint64 id = 0;
+        Call call = Call::Greet;
+        // Choose에서만 쓴다.
+        String option;
+        String value;
     };
 
-    // 요청의 머리("params":까지)와 꼬리를 쓴다. 사이에 params 값을 쓴다.
-    void BeginRequest(JsonWriter& json, StringView method) noexcept;
+    // 요청의 머리("params":{까지)를 쓰고 표에 적는다. EndMessage가 꼬리를 쓴다.
+    Result<void> BeginRequest(Call call, StringView method, JsonWriter& json) noexcept;
     static Result<void> EndMessage(JsonWriter& json) noexcept;
-    Result<void> Greet(StringBuilderBase& out) noexcept;
-    Result<void> OpenSession(Phase phase, StringBuilderBase& out) noexcept;
-    Result<void> Prompt(StringView text, StringBuilderBase& out) noexcept;
-    static Result<void> Reply(const Request& request, StringView option,
-                              StringBuilderBase& out) noexcept;
-    Result<void> RefuseMethod(JsonValue id, StringBuilderBase& out) noexcept;
+    Result<void> OpenSession(Call call, StringBuilderBase& out) noexcept;
+    static Result<void> Reply(StringView id, StringView option, StringBuilderBase& out) noexcept;
+    static Result<void> RefuseMethod(JsonValue id, StringBuilderBase& out) noexcept;
+    // id의 요청을 표에서 꺼낸다. 없으면 거짓이다.
+    bool TakeSent(JsonValue id, Sent& sent) noexcept;
+    bool IsAsked(StringView key) const noexcept;
+    void ForgetAsked(StringView key) noexcept;
+    // 아직 답하지 않은 물음을 거뒀다고 알린다.
+    Result<void> Withdraw(AgentChatSignalWriter& signals) noexcept;
 
-    Result<void> ReadAnswer(JsonValue root, AgentChatSignalWriter& signals,
-                            StringBuilderBase& out) noexcept;
+    Result<void> ReadReply(JsonValue root, AgentChatSignalWriter& signals,
+                           StringBuilderBase& out) noexcept;
     Result<void> ReadGreeting(JsonValue result, AgentChatSignalWriter& signals,
                               StringBuilderBase& out) noexcept;
-    Result<void> ReadSession(JsonValue result, AgentChatSignalWriter& signals,
-                             StringBuilderBase& out) noexcept;
+    Result<void> ReadSession(JsonValue result, AgentChatSignalWriter& signals) noexcept;
     Result<void> ReadStop(JsonValue result, AgentChatSignalWriter& signals) noexcept;
-    Result<void> ReadError(JsonValue error, AgentChatSignalWriter& signals,
+    Result<void> ReadError(const Sent& sent, JsonValue error, AgentChatSignalWriter& signals,
                            StringBuilderBase& out) noexcept;
     Result<void> ReadUpdate(JsonValue update, AgentChatSignalWriter& signals) noexcept;
     Result<void> ReadPermission(JsonValue root, AgentChatSignalWriter& signals,
                                 StringBuilderBase& out) noexcept;
+    Result<void> ReadChosen(const Sent& sent, JsonValue result,
+                            AgentChatSignalWriter& signals) noexcept;
+    Result<void> PutOptions(AgentChatSignalWriter& signals) noexcept;
 
     Allocator& allocator_;
     JsonDocument json_; // 되쓰는 작업 공간이다
-    Phase phase_ = Phase::Closed;
     uint64 lastId_ = 0;
-    // 답을 기다리는 요청의 번호다. 차례대로만 보내므로 하나다. 0이면 없다.
-    uint64 awaited_ = 0;
+    // 답을 기다리는 요청이다.
+    Array<Sent> sent_;
+    // 사용자의 답을 기다리는 물음의 id다(받은 JSON 그대로).
+    Array<String> asked_;
+    // 지금 고를 수 있는 것이다.
+    Array<AgentChatOption> options_;
     uint32 editorProcess_ = 0;
     String bridge_;
     String directory_;
+    String token_;
     String session_;
-    // 준비되면 보낼 말이다.
-    String queued_;
-    Array<Request> requests_;
+    bool ready_ = false;
+    bool prompting_ = false;
+    bool takesImages_ = false;
+    bool resumes_ = false;
+    // session/resume이 아니라 session/load만 있는 에이전트다. 그때는 지난 말이 다시 온다.
+    bool loads_ = false;
+    bool replaying_ = false;
+    // configOptions를 준다. 거짓이면 옛 modes와 models다.
+    bool configures_ = false;
 };
 
 } // namespace rocks::editor

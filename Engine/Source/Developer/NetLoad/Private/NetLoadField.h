@@ -19,7 +19,11 @@ class NetLoadServer;
 // 장면의 Actor와 접속자의 자리다. 자리는 번호와 tick만으로 정해지므로 같은 seed면 언제나 같다.
 class NetLoadField {
 public:
+    // desc는 IsValid여야 한다.
     explicit NetLoadField(const NetLoadDesc& desc) noexcept;
+
+    // 어느 장면에나 드는 값이 맞는지다.
+    static bool IsValid(const NetLoadDesc& desc) noexcept;
 
     // 재기 전부터 있을 Actor를 모두 만든다. 오류: World의 것, OutOfMemory.
     Result<void> TryFill(NetLoadServer& server) noexcept;
@@ -34,7 +38,7 @@ public:
     // Pawn의 소유자에게 RPC 하나를 보낸다. 아직 없는 Pawn이면 아무것도 하지 않는다.
     void CallPawn(World& world, ObjectHandle pawn, uint32 number, bool reliable) noexcept;
 
-    // 접속자가 지금의 tick에 있을 자리다. player는 시작한 차례다.
+    // 접속자가 지금의 tick에 있을 자리다. player는 NetLoadServer::Pawns의 번호다.
     Vec3d PlayerPlace(uint32 player) const noexcept;
 
     // 맵의 한 변(cm)이다. desc가 정하지 않았으면 맵의 가장자리에서 먼 접속자의 둘레에 걷는 것
@@ -56,6 +60,24 @@ private:
     Vec3d PlaceAt(const Walker& walker, uint32 tick) const noexcept;
     Result<ObjectHandle> TrySpawn(World& world, const Vec3d& place, uint32 number) noexcept;
     Result<ObjectHandle> TrySpawn(World& world, const SpawnParams& params, uint32 number) noexcept;
+    // Mixed에서 number번이 하는 일이다.
+    enum class Role : uint8 {
+        Carrier,
+        Sitter,
+        Stroller,
+        Circler,
+    };
+
+    static Role RoleOf(uint32 number) noexcept {
+        return static_cast<Role>(number % RoleCount);
+    }
+
+    // 이 tick에 걷는 속도(cm/s)다. 맵의 끝에서 뒤집힌다.
+    Vec3d VelocityAt(const Walker& walker, uint32 tick) const noexcept;
+    Result<ObjectHandle> TrySpawnCarrier(World& world, const Vec3d& place) noexcept;
+    // rider를 carrier의 루트에 붙인다.
+    Result<void> Board(World& world, ObjectHandle rider, ObjectHandle carrier) noexcept;
+    Result<void> MoveMixed(World& world, uint32 tick, uint32 number) noexcept;
     Result<void> MoveActor(World& world, ObjectHandle actor, const Vec3d& place, uint32 tick,
                            uint32 number) noexcept;
 
@@ -65,6 +87,7 @@ private:
     double side_ = 0.0;
     uint32 tick_ = 0;
     double tickSeconds_ = 0.0;
+    static constexpr uint32 RoleCount = 4;
     static constexpr uint32 TitleCount = 64;
     Name titles_[TitleCount];
     // 앞의 movers개가 걷는다.

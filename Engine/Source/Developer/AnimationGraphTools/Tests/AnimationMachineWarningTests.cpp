@@ -261,9 +261,8 @@ TEST(AnimationMachineWarnings_SlotsInDifferentStates) {
     scene.ConnectIn(state.graph, second, "Pose", blend, "B");
     scene.ConnectIn(state.graph, blend, "Pose", state.result, "Result");
     CHECK(scene.Compile().IsOk());
-    REQUIRE(scene.diagnostics.items.Size() == 1);
-    CHECK(scene.diagnostics.items[0].code == static_cast<uint32>(Code::DuplicateSlot));
-    CHECK(scene.diagnostics.items[0].graph == state.graph);
+    CHECK(scene.HasOnlyAt(Code::DuplicateSlot, {{first, state.graph}, {second, state.graph}},
+                          nodegraph::GraphDiagnosticSeverity::Warning));
 }
 
 } // namespace animation_machine_warning_tests

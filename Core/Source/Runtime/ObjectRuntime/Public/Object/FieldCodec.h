@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Object/FieldEncodeContext.h>
+#include <Object/PackedDecodeSpace.h>
 #include <Object/PropertyBagTypes.h>
+#include <Serialization/PackedRecordsReader.h>
 
 // 필드 codec의 문맥·정책이다(Docs/Design/ReflectionFoundations.ko.md 6.1–6.4절 — hook 묶음과 진단·
 // 외부 참조 정보는 Object/FieldCodecHooks.h). 생성 codec
@@ -37,6 +39,19 @@ public:
         note->field = field;
         note->storedWire = storedWire;
         note->found = true;
+    }
+
+    // 바이트 배열(Array<uint8>)을 읽기 전에 그 필드 위치에서 byte 수로 부른다(바이트 배열은 원소
+    // 누계 AddElements에 세지 않는다). 실패를 돌려주면 읽기가 그 오류로 멈춘다. 기본은 성공이다.
+    virtual Result<void> CheckByteArray(usize) noexcept {
+        return Result<void>::Success();
+    }
+
+    // 적용(2단계)이 다 채운 struct 값마다 검증 hook(Validate)을 부르는지다. 거짓이면 부른 쪽이 값
+    // 전체를 다 채운 뒤 직접 검증한다(분리된 값에 쓰는 DecodeDetached —
+    // DetachedValue::ValidateTree가 거부를 byte 손상과 가른다). 기본은 참이다.
+    bool ValidatesStructs() const noexcept {
+        return validatesStructs_;
     }
 
     // 이 유효 플래그의 필드·멤버가 이 데이터에 없어야 하는지다(policy.excludedFlags — 쿠킹 로드의
@@ -149,6 +164,36 @@ public:
         return ValueArrayReader::Open(Move(opened.Value()), elementWire, maxCount, shape);
     }
 
+    // struct 원소 배열을 묶음으로 저장한 필드(wire PackedRecords — Docs/Design/
+    // PackedStructArray.ko.md 4.2절)를 연다. wire가 PackedRecords가 아니면 TypeMismatch다. 구성은
+    // Scratch에 두므로 반환 reader는 이 문맥보다 먼저 끝나야 하고, 값은 필드 payload를 빌린다.
+    // 최상위 필드는 2단계가 단독 reader로 다시 여는 몫(payload byte)을 미리 청구한다
+    // (OpenRecordList와 같다).
+    Result<PackedRecordsReader> OpenPackedRecords(const FieldView& field) noexcept {
+        if (field.wireType != static_cast<uint32>(WireType::PackedRecords)) {
+            return Result<PackedRecordsReader>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (depth_ == 0) {
+            if (auto reserved = ReserveApply(field.payload.Size()); !reserved) {
+                return Result<PackedRecordsReader>::Failure(reserved.Error());
+            }
+        }
+
+        auto opened = OpenValue(field);
+        if (!opened) {
+            return Result<PackedRecordsReader>::Failure(opened.Error());
+        }
+
+        return PackedRecordsReader::Open(Scratch(), Move(opened.Value()), MaxArrayElements);
+    }
+
+    // 묶음 배열을 읽는 데 쓰는 한도와 할당기다. 기본은 Unsupported다(struct 배열을 해석하지 않는
+    // 문맥은 묶음도 받지 않는다).
+    virtual Result<PackedDecodeSpace> OpenPackedSpace() noexcept {
+        return Result<PackedDecodeSpace>::Failure(ErrorCode::Unsupported);
+    }
+
     // struct 원소 배열 필드(wire RecordList)를 연다. wire가 RecordList가 아니면 TypeMismatch다.
     // 항목 schema는 itemSchema, 항목 버전 범위는 (1, UINT32_MAX)이며(버전 판정은 codec) 목록 한도는
     // 직렬화기가 정한다(그래프는 {MaxArrayElements, maxValueBytes, maxValueBytes − 12} — 저장
@@ -179,6 +224,32 @@ public:
     virtual Result<Span<const uint8>> MigrateStruct(TypeId type, uint32 fromVersion,
                                                     uint32 toVersion,
                                                     Span<const uint8> record) noexcept = 0;
+
+    // MigrateStruct에서 콜백만 부른다: 결과를 보관하지 않고 작업량도 청구하지 않는다(묶음 배열의
+    // 원소마다 부르며 청구는 codec이 원소 수로 한 번에 한다). own은 type이 등록한
+    // 마이그레이션이다(없으면 nullptr). 1단계만 부른다. 결과는 OpenPackedSpace의 allocator로 만든
+    // 값이며 그 envelope는 부른 쪽이 확인한다. 기본은 Unsupported다.
+    virtual Result<Array<uint8>> MigrateDetached(TypeId type, uint32 fromVersion, uint32 toVersion,
+                                                 Span<const uint8> record,
+                                                 RecordMigration own) noexcept {
+        (void)type;
+        (void)fromVersion;
+        (void)toVersion;
+        (void)record;
+        (void)own;
+        return Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 이관해 다시 모은 배열 하나(필드 하나짜리 Record)를 MigrateStruct의 결과와 같은 순서 줄에
+    // 보관하고 그 view를 돌려준다. 이관 보관 한도와 작업량에는 이 byte만 센다. 2단계는
+    // MigrateStruct(type, fromVersion, …)로 꺼낸다. 1단계만 부른다. 기본은 Unsupported다.
+    virtual Result<Span<const uint8>> KeepMigratedField(TypeId type, uint32 fromVersion,
+                                                        Array<uint8>&& bytes) noexcept {
+        (void)type;
+        (void)fromVersion;
+        (void)bytes;
+        return Result<Span<const uint8>>::Failure(ErrorCode::Unsupported);
+    }
 
     // 이 struct ID를 1단계에서 관찰하는지다(로드 시작 때 직렬화기가 정한 목록).
     bool IsObservedStruct(TypeId type) const noexcept {
@@ -342,6 +413,11 @@ protected:
     // 직렬화기가 연 reader를 Record 스택에 넣는다(B5 RecordList 항목 reader도 같은 경로).
     Result<RecordScope> PushRecord(RecordReader&& reader) noexcept;
 
+    // ValidatesStructs를 정한다(해석 전에 부른다).
+    void SetValidatesStructs(bool validates) noexcept {
+        validatesStructs_ = validates;
+    }
+
     // 관찰할 struct ID다(ID 순으로 정렬된 span — 로드 동안 유효해야 한다).
     void SetObservedStructs(Span<const TypeId> sorted) noexcept {
         observed_ = sorted;
@@ -382,6 +458,7 @@ private:
     // placement new가 돌려준 포인터다(저장소 주소를 다시 해석하지 않는다).
     RecordReader* slots_[MaxRecordDepth] = {};
     uint32 depth_ = 0;
+    bool validatesStructs_ = true;
 };
 
 // FieldDecodeContext의 Record 스택 한 칸을 쥔다(RAII). 이동할 수 있고(이동된 원본은 아무것도 하지

@@ -13,7 +13,9 @@ namespace rocks::sparks::detail {
 
 namespace {
 
+// 순서가 BytecodeNetCondition의 None 다음과 같다.
 constexpr StringView NetConditions[] = {"OwnerOnly", "SkipOwner", "InitialOnly"};
+constexpr usize NetConditionCount = sizeof(NetConditions) / sizeof(NetConditions[0]);
 constexpr StringView NetPredicted = "Predicted";
 constexpr StringView NetPredictedCondition = "OwnerOnly"; // `Predicted`와 함께 쓰는 유일한 조건
 
@@ -24,15 +26,17 @@ enum NetArgument : uint32 {
     NetMax,
     NetPrecision,
     NetMaxCount,
+    NetMaxElementBytes,
     NetArgumentCount
 };
 
-constexpr StringView NetArgumentNames[NetArgumentCount] = {"Group", "Min", "Max", "Precision",
-                                                           "MaxCount"};
-constexpr StringView NetContainers[] = {"Array", "Map", "Set"};
+constexpr StringView NetArgumentNames[NetArgumentCount] = {
+    "Group", "Min", "Max", "Precision", "MaxCount", "MaxElementBytes"};
 
+// 순서가 BytecodeRpcTarget과 같다.
 constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
-constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
+constexpr StringView RpcReliable = "Reliable"; // 쓰지 않으면 `Unreliable`이다
+constexpr StringView RpcReliability[] = {RpcReliable, "Unreliable"};
 constexpr StringView RpcSkipOwner = "SkipOwner";
 constexpr StringView RpcSkipOwnerTarget = "AllClients";
 constexpr StringView RpcServerTarget = "Server";
@@ -71,9 +75,14 @@ bool IsPositiveNumber(const ConstantValue& value) noexcept {
     return math::IsFinite(number) && number > 0.0;
 }
 
-// 1 이상 int32 범위의 정수인지다(`MaxCount:`·`Burst:`).
+// 1 이상 int32 범위의 정수인지다(`Burst:`).
 bool IsPositiveCount(const ConstantValue& value) noexcept {
     return FitsInt32(value) && !value.negative && value.magnitude >= 1;
+}
+
+// `@net`의 상한(원소 수, 문자열 byte)이 될 수 있는 값인지다.
+bool IsNetLimit(const ConstantValue& value) noexcept {
+    return IsPositiveCount(value) && value.magnitude <= BytecodeNetMaxCount;
 }
 
 } // namespace
@@ -160,18 +169,40 @@ bool TypeChecker::CheckRangeOrder(const CheckContext& context, uint32 last, uint
 }
 
 void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declaration,
-                                    Span<const uint32> arguments) noexcept {
+                                    uint32 attribute, Span<const uint32> arguments) noexcept {
     const Compilation& c = compilation_;
     const SyntaxTree& tree = c.trees_[context.module];
     const uint32 field = c.NodeSymbol(context.module, tree.Child(declaration, 2));
     const uint32 written = field == NoSymbol ? NoType : FieldType(field);
     // `T?` 필드는 값이 있을 때의 타입으로 본다(없음은 따로 한 bit를 보낸다).
     const uint32 type = written == NoType ? NoType : NonOptional(written);
+    // struct 멤버는 값을 줄이는 인자만 받는다(ScriptRuntime 56장 7b-D10).
+    const uint32 owner = field == NoSymbol ? NoSymbol : c.symbols_[field].owner;
+    if (owner != NoSymbol && c.symbols_[owner].kind == SymbolKind::Struct) {
+        uint32 wrong = arguments.IsEmpty() ? attribute : NoNode;
+        for (const uint32 argument : arguments) {
+            const StringView key = ArgumentKey(context.module, argument);
+            if (wrong == NoNode && (key.IsEmpty() || key == NetArgumentNames[NetGroup])) {
+                wrong = argument;
+            }
+        }
+
+        if (wrong != NoNode) {
+            ReportAttributeArgument(context, wrong,
+                                    "On a struct field '@net' takes 'Min:', 'Max:', 'Precision:', "
+                                    "'MaxCount:' and 'MaxElementBytes:', at least one of them.",
+                                    "Write '@net(MaxCount: 32)', and choose who receives the value "
+                                    "on the class field that holds the struct.");
+            return;
+        }
+    }
+
     StringView condition;
     bool predicted = false;
-    uint32 seen[NetArgumentCount] = {NoNode, NoNode, NoNode, NoNode, NoNode};
+    uint32 seen[NetArgumentCount] = {NoNode, NoNode, NoNode, NoNode, NoNode, NoNode};
     ConstantValue minimum;
     ConstantValue maximum;
+    ConstantValue precision;
     bool named = false;
     for (const uint32 argument : arguments) {
         const StringView key = ArgumentKey(context.module, argument);
@@ -197,6 +228,14 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
                     return;
                 }
 
+                if (IsNetCollection(type)) {
+                    ReportAttributeArgument(context, argument,
+                                            "'Predicted' cannot be used on 'NetArray', 'NetList', "
+                                            "'NetMap' and 'NetSet' fields.",
+                                            "Remove 'Predicted'.");
+                    return;
+                }
+
                 predicted = true;
                 continue;
             }
@@ -213,8 +252,8 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
         const usize slot = NetWordIndex(NetArgumentNames, key);
         if (slot == NetArgumentCount || seen[slot] != NoNode) {
             ReportAttributeArgument(context, argument,
-                                    "'@net' takes 'Group:', 'Min:', 'Max:', 'Precision:' and "
-                                    "'MaxCount:' once each.",
+                                    "'@net' takes 'Group:', 'Min:', 'Max:', 'Precision:', "
+                                    "'MaxCount:' and 'MaxElementBytes:' once each.",
                                     "Write '@net(Min: 0, Max: 100)'.");
             return;
         }
@@ -229,9 +268,12 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
                 return;
             }
 
-            if (!PlainString(tree, value) || EmptyLiteral(NodeSource(context.module, value))) {
+            if (!PlainString(tree, value) ||
+                !IdentifierLiteral(NodeSource(context.module, value))) {
                 ReportAttributeArgument(
-                    context, at, "'Group' is a string that is not empty and has no interpolation.",
+                    context, at,
+                    "'Group' is a string of ASCII letters, digits and '_' that does not start "
+                    "with a digit.",
                     "Write '@net(Group: \"Team\")'.");
                 return;
             }
@@ -245,14 +287,16 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
 
             break;
         case NetPrecision:
-            if (type != NoType && Numeric(type).kind != NumericKind::Float && !IsVector(type)) {
+            if (type != NoType && Numeric(type).kind != NumericKind::Float &&
+                !IsLanguage(type, "vec3")) {
                 ReportAttributeArgument(context, argument,
-                                        "'Precision' is only for float and vector fields.",
+                                        "'Precision' is only for float and 'vec3' fields.",
                                         "Remove 'Precision:'.");
                 return;
             }
 
-            if (!IsPositiveNumber(AttributeNumber(context.module, value, false, true))) {
+            precision = AttributeNumber(context.module, value, false, true);
+            if (!IsPositiveNumber(precision)) {
                 ReportAttributeArgument(context, at,
                                         "'Precision' is a number or a number constant greater "
                                         "than 0.",
@@ -262,24 +306,38 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
 
             break;
         case NetMaxCount: {
-            bool counted = type == NoType || type == stringType_;
-            for (const StringView container : NetContainers) {
-                counted = counted || IsLanguage(type, container);
-            }
-
-            if (!counted) {
-                ReportAttributeArgument(
-                    context, argument,
-                    "'MaxCount' is only for 'string', 'Array', 'Map' and 'Set' fields.",
-                    "Remove 'MaxCount:'.");
+            if (type != NoType && type != stringType_ && !IsCollection(type)) {
+                ReportAttributeArgument(context, argument,
+                                        "'MaxCount' is only for 'string' and container fields.",
+                                        "Remove 'MaxCount:'.");
                 return;
             }
 
-            if (!IsPositiveCount(AttributeNumber(context.module, value, true, true))) {
-                ReportAttributeArgument(context, at,
-                                        "'MaxCount' is an integer of 1 or more in the int32 "
-                                        "range.",
+            if (!IsNetLimit(AttributeNumber(context.module, value, true, true))) {
+                ReportAttributeArgument(context, at, "'MaxCount' is an integer from 1 to 65535.",
                                         "Write '@net(MaxCount: 64)'.");
+                return;
+            }
+
+            break;
+        }
+        case NetMaxElementBytes: {
+            const bool map = CollectionOf(type).kind == CollectionKind::Map;
+            const bool holdsText =
+                type == NoType ||
+                (IsCollection(type) &&
+                 (Argument(type, 0) == stringType_ || (map && Argument(type, 1) == stringType_)));
+            if (!holdsText) {
+                ReportAttributeArgument(context, argument,
+                                        "'MaxElementBytes' is only for containers of 'string'.",
+                                        "Remove 'MaxElementBytes:'.");
+                return;
+            }
+
+            if (!IsNetLimit(AttributeNumber(context.module, value, true, true))) {
+                ReportAttributeArgument(context, at,
+                                        "'MaxElementBytes' is an integer from 1 to 65535.",
+                                        "Write '@net(MaxCount: 16, MaxElementBytes: 32)'.");
                 return;
             }
 
@@ -301,9 +359,134 @@ void TypeChecker::CheckNetArguments(const CheckContext& context, uint32 declarat
         // 원문에서 뒤에 쓴 쪽을 가리킨다(`@edit`과 같다).
         const bool minimumLast =
             tree.Node(seen[NetMin]).span.begin > tree.Node(seen[NetMax]).span.begin;
-        static_cast<void>(
-            CheckRangeOrder(context, seen[minimumLast ? NetMin : NetMax], type, minimum, maximum));
+        const uint32 last = seen[minimumLast ? NetMin : NetMax];
+        static_cast<void>(CheckRangeOrder(context, last, type, minimum, maximum) &&
+                          CheckNetRange(context, last, type, minimum, maximum, precision));
     }
+}
+
+bool TypeChecker::CheckNetRange(const CheckContext& context, uint32 last, uint32 type,
+                                const ConstantValue& minimum, const ConstantValue& maximum,
+                                const ConstantValue& precision) noexcept {
+    const NumericKind kind = type == NoType ? NumericKind::None : Numeric(type).kind;
+    if (kind == NumericKind::None) {
+        return true;
+    }
+
+    const bool wider = kind == NumericKind::Float ? BoundOf(maximum) > BoundOf(minimum)
+                                                  : EditRangeIntegerGreater(maximum, minimum);
+    if (!wider) {
+        ReportAttributeArgument(context, last, "'Min' and 'Max' of '@net' must differ.",
+                                "Write a range that holds every value the field can have.");
+        return false;
+    }
+
+    if (kind != NumericKind::Float) {
+        return true;
+    }
+
+    if (precision.kind == ConstantValue::Kind::None) {
+        ReportAttributeArgument(context, last, "A range of a float field needs 'Precision:'.",
+                                "Write '@net(Min: 0, Max: 1, Precision: 0.01)'.");
+        return false;
+    }
+
+    if (!BytecodeNetRangeFits(BoundOf(minimum), BoundOf(maximum), BoundOf(precision))) {
+        ReportAttributeArgument(context, last,
+                                "The range has more than 4294967295 steps of 'Precision'.",
+                                "Write a larger 'Precision:' or a smaller range.");
+        return false;
+    }
+
+    return true;
+}
+
+bool TypeChecker::NetAttributeOf(uint32 module, uint32 declaration, uint32 type,
+                                 NetFieldAttribute& out) noexcept {
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 attributes = tree.Child(declaration, 1);
+    if (attributes == NoNode || tree.Node(attributes).kind != SyntaxKind::List) {
+        return false;
+    }
+
+    out = NetFieldAttribute{};
+    for (const uint32 attribute : tree.Children(attributes)) {
+        if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
+            TokenText(module, attribute) != "net") {
+            continue;
+        }
+
+        const uint32 list = tree.Child(attribute, 0);
+        if (list == NoNode || tree.Node(list).kind != SyntaxKind::List) {
+            return true;
+        }
+
+        const NumericKind kind =
+            type == NoType ? NumericKind::None : Numeric(NonOptional(type)).kind;
+        const bool integer = kind == NumericKind::Signed || kind == NumericKind::Unsigned;
+        bool hasMinimum = false;
+        bool hasMaximum = false;
+        for (const uint32 argument : tree.Children(list)) {
+            const StringView key = ArgumentKey(module, argument);
+            const uint32 value = tree.Child(argument, 1);
+            if (key.IsEmpty()) {
+                const StringView word = ArgumentWord(module, argument);
+                const usize condition = NetWordIndex(NetConditions, word);
+                if (word == NetPredicted) {
+                    out.predicted = true;
+                } else if (!word.IsEmpty() && condition < NetConditionCount) {
+                    out.condition = static_cast<BytecodeNetCondition>(condition + 1);
+                } else {
+                    out.readable = false;
+                }
+
+                continue;
+            }
+
+            // 상한 인자다. 규칙에 맞지 않으면 읽지 못한 것이다.
+            auto limit = [&](uint32& into) noexcept {
+                const ConstantValue number = AttributeNumber(module, value, true, true);
+                out.readable = out.readable && IsNetLimit(number);
+                into = IsNetLimit(number) ? static_cast<uint32>(number.magnitude) : 0;
+            };
+            switch (NetWordIndex(NetArgumentNames, key)) {
+            case NetGroup:
+                out.readable = out.readable && PlainString(tree, value) &&
+                               IdentifierLiteral(NodeSource(module, value));
+                out.group = out.readable ? NodeSource(module, value) : StringView();
+                break;
+            case NetMin:
+                out.minimum = AttributeNumber(module, value, integer, false);
+                hasMinimum = out.minimum.kind != ConstantValue::Kind::None;
+                break;
+            case NetMax:
+                out.maximum = AttributeNumber(module, value, integer, false);
+                hasMaximum = out.maximum.kind != ConstantValue::Kind::None;
+                break;
+            case NetPrecision: {
+                const ConstantValue number = AttributeNumber(module, value, false, true);
+                out.readable = out.readable && IsPositiveNumber(number);
+                out.precision = IsPositiveNumber(number) ? BoundOf(number) : 0.0;
+                break;
+            }
+            case NetMaxCount:
+                limit(out.maxCount);
+                break;
+            case NetMaxElementBytes:
+                limit(out.maxElementBytes);
+                break;
+            default:
+                out.readable = false;
+                break;
+            }
+        }
+
+        out.hasRange = hasMinimum && hasMaximum;
+        out.readable = out.readable && hasMinimum == hasMaximum;
+        return true;
+    }
+
+    return false;
 }
 
 void TypeChecker::CheckRpcArguments(const CheckContext& context, uint32 attribute,
@@ -415,6 +598,68 @@ void TypeChecker::CheckRpcArguments(const CheckContext& context, uint32 attribut
     }
 }
 
+bool TypeChecker::RpcAttributeOf(uint32 function, RpcFunctionAttribute& out) noexcept {
+    uint32 module = 0;
+    const uint32 attribute = RpcAttribute(function, module);
+    if (attribute == NoNode) {
+        return false;
+    }
+
+    out = RpcFunctionAttribute{};
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 list = tree.Child(attribute, 0);
+    const Span<const uint32> arguments = list == NoNode || tree.Node(list).kind != SyntaxKind::List
+                                             ? Span<const uint32>()
+                                             : tree.Children(list);
+    const usize target = arguments.IsEmpty()
+                             ? sizeof(RpcTargets) / sizeof(RpcTargets[0])
+                             : NetWordIndex(RpcTargets, ArgumentWord(module, arguments[0]));
+    if (target >= sizeof(RpcTargets) / sizeof(RpcTargets[0])) {
+        out.readable = false;
+        return true;
+    }
+
+    out.target = static_cast<BytecodeRpcTarget>(target);
+    for (usize index = 1; index < arguments.Size(); ++index) {
+        const uint32 argument = arguments[index];
+        const StringView key = ArgumentKey(module, argument);
+        const uint32 value = tree.Child(argument, 1);
+        if (key.IsEmpty()) {
+            const StringView word = ArgumentWord(module, argument);
+            out.reliable = out.reliable || word == RpcReliable;
+            out.skipOwner = out.skipOwner || word == RpcSkipOwner;
+            out.readable =
+                out.readable && (IsNetWord(RpcReliability, word) || word == RpcSkipOwner);
+            continue;
+        }
+
+        switch (NetWordIndex(RpcArgumentNames, key)) {
+        case RpcRateLimit: {
+            const ConstantValue number = AttributeNumber(module, value, false, true);
+            out.readable = out.readable && IsPositiveNumber(number);
+            out.rateLimit = IsPositiveNumber(number) ? BoundOf(number) : 0.0;
+            break;
+        }
+        case RpcBurst: {
+            const ConstantValue number = AttributeNumber(module, value, true, true);
+            out.readable = out.readable && IsPositiveCount(number);
+            out.burst = IsPositiveCount(number) ? static_cast<uint32>(number.magnitude) : 0;
+            break;
+        }
+        case RpcValidate:
+            out.readable =
+                out.readable && value != NoNode && tree.Node(value).kind == SyntaxKind::Identifier;
+            out.validator = out.readable ? TokenText(module, value) : StringView();
+            break;
+        default:
+            out.readable = false;
+            break;
+        }
+    }
+
+    return true;
+}
+
 uint32 TypeChecker::RpcValidateArgument(uint32 module, uint32 function) const noexcept {
     const SyntaxTree& tree = compilation_.trees_[module];
     const uint32 attributes = tree.Child(function, 1);
@@ -464,24 +709,26 @@ constexpr LanguageAttributeArgument AttributeArgumentTable[] = {
     {"edit", "Min:", StageNamed, false, "", false, "The smallest value the editor accepts.", ""},
     {"edit", "Max:", StageNamed, false, "", false, "The largest value the editor accepts.", ""},
     {"net", "OwnerOnly", StageFirst, false, "", false,
-     "Replicates only to the connection that owns the object.", ""},
+     "Replicates only to the connection that owns the object.", "", true},
     {"net", "SkipOwner", StageFirst, false, "", false,
-     "Replicates to every connection except the owner.", ""},
+     "Replicates to every connection except the owner.", "", true},
     {"net", "InitialOnly", StageFirst, false, "", false,
-     "Sent once when the object is created; later changes are not sent.", ""},
+     "Sent once when the object is created; later changes are not sent.", "", true},
     {"net", "Predicted", StageSecond, false, "OwnerOnly", true,
      "The controlling client writes it ahead of the server in 'NetStep' and is corrected later.",
-     ""},
+     "", true},
     {"net", "Group:", StageNamed, false, "", false,
-     "Replicates only to connections that are in this group of the object.", "Predicted"},
+     "Replicates only to connections that are in this group of the object.", "Predicted", true},
     {"net", "Min:", StageNamed, false, "", false,
      "The smallest value sent. Written together with 'Max:'.", ""},
     {"net", "Max:", StageNamed, false, "", false,
      "The largest value sent. Written together with 'Min:'.", ""},
     {"net", "Precision:", StageNamed, false, "", false,
-     "The step to which float and vector values are rounded when sent.", ""},
+     "The step to which float and 'vec3' values are rounded when sent.", ""},
     {"net", "MaxCount:", StageNamed, false, "", false,
      "The most string bytes or container elements sent. A longer value is not sent.", ""},
+    {"net", "MaxElementBytes:", StageNamed, false, "", false,
+     "The most bytes of each string in the container. 1024 when omitted.", ""},
     {"rpc", "Server", StageFirst, false, "", false,
      "The owning client calls it and the server runs it.", ""},
     {"rpc", "AllClients", StageFirst, false, "", false,

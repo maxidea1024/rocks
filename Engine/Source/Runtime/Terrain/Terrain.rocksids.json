@@ -549,6 +549,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance",
+      "id": "eba3229a8be44fecb37afa7b9b446560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainLayerInfo::blendGroup",
       "id": "1256501fc4ae4de9af3968e83a36f5b4",
       "aliases": [],
@@ -1174,6 +1181,13 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::sectionBase",
       "id": "c41ecb0f8dfa4c58a3530f2cdb66ab39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::shadowCacheBehavior",
+      "id": "cf9d2e2de68947769ca1034eef07525e",
       "aliases": [],
       "retired": false
     },

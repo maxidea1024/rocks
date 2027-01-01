@@ -4,6 +4,12 @@
 
 #include <Core/Result.h>
 
+namespace rocks {
+
+class AssetDatabaseLock;
+
+} // namespace rocks
+
 namespace sandbox {
 
 namespace screen {
@@ -31,6 +37,16 @@ public:
     // 화면 없는 에디터 World를 채운 뒤 Complete를 부르고 저장한다(SourceLevelSave.h). 그때는
     // Update와 Finish를 부르지 않는다.
     virtual rocks::Result<void> Populate(rocks::World& world) noexcept = 0;
+
+    // `--save-level`이 World를 만들기 전에 한 번 부른다. 레벨이 참조할 에셋 패키지(예: 효과
+    // 시스템)를 이 쇼케이스가 만들 때, 그 패키지를 먼저 저장해 AssetId를 확정한다(Docs/Design/
+    // Plume/10-Renderers/10.20-Pu6eSandboxScene.ko.md 10.20.3절 PUD451). lock은 프로젝트의 잡은
+    // 쓰기 잠금이다. 다시 저장해도 같은 AssetId를 쓴다. 오류면 레벨을 저장하지 않고 실행이 종료
+    // 코드 1로 끝난다(까닭은 구현이 Error로 남긴다). 만들 패키지가 없으면 둘 필요가 없다.
+    virtual rocks::Result<void> SaveAssets(const rocks::AssetDatabaseLock& lock) noexcept {
+        (void)lock;
+        return rocks::Result<void>::Success();
+    }
 
     // Update가 단계로 나눠 장면을 바꾸는 쇼케이스가, 레벨로 저장할 모습을 여기서 한 번에 만든다
     // (`--save-level`만 부른다). Populate가 장면을 다 만들면 둘 필요가 없다.

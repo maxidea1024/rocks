@@ -7,6 +7,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshParticleBatch.h>
 #include <RenderData/RenderParticles.h>
 #include <RenderData/RenderRibbonBatch.h>
@@ -34,6 +35,7 @@ class GpuScene;
 class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
+struct RenderView;
 
 // 색인 목록이 없다는 시작 값이다(입자 번호 = 인스턴스 번호).
 inline constexpr uint32 ParticleIdentityIndices = 0xFFFF'FFFFu;
@@ -65,6 +67,9 @@ struct ParticleDraw {
     const RenderParticleBatch* batch = nullptr;
 };
 
+// 모든 LOD의 입자를 넣은 목록의 LOD 값이다.
+inline constexpr uint32 ParticleAnyMeshLod = 0xFFFF'FFFFu;
+
 // 정렬·거리 컬링, ribbon 나눔, mesh LOD를 정하는 view다.
 struct ParticleSortView {
     Vec3d origin{};
@@ -75,7 +80,14 @@ struct ParticleSortView {
     double lodDistanceFactor = 1.0;
     // 화면 크기를 재는 투영이다(mesh LOD).
     Mat4d viewToClip = Mat4d::Identity();
+    // 차례를 기록할 화면이다(ParticleOrder). null이면 기록하지 않는다(그림자, capture).
+    ViewId view{};
 };
+
+// 그림자를 보는 화면 view에서 입자의 목록을 정하는 값이다. 깊이만 쓰므로 정렬하지 않고, 거리
+// 컬링과 나눔 수는 화면의 카메라로 정한다(53.13절 — UE의 그림자 view도 카메라 view의 원점을
+// 지킨다).
+ROCKS_RENDERER_API ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept;
 
 // 그리기 하나가 읽는 목록이다. sprite·mesh면 입자 색인, ribbon이면 나눔 수와 구간 목록(53.13b절
 // 3)이다.
@@ -84,6 +96,37 @@ struct ParticleIndexRange {
     uint32 start = ParticleIdentityIndices;
     // 그릴 instance 수다(sprite·mesh는 입자, ribbon은 구간의 나눔).
     uint32 count = 0;
+};
+
+// 화면 하나에서 묶음 하나의 입자를 그린 차례다(53.13절 5.4). 시험과 도구가 읽는다.
+//
+// 사용 예(렌더 lane):
+//   renderer.SetRecordsParticleOrder(true);
+//   ... ApplyFrame 뒤 ...
+//   for (const ParticleOrder& order : renderer.Particles().Orders()) {
+//       const Span<const uint32> particles = renderer.Particles().OrderIndices(order);
+//       for (uint32 at = 0; at < order.range.count; ++at) {
+//           const uint32 particle = order.IsIdentity() ? at : particles[at];
+//       }
+//   }
+struct ParticleOrder {
+    // ApplyFrame의 프레임 번호다.
+    uint64 frame = 0;
+    ViewId view;
+    // 입자 행이다.
+    RenderInstanceId object;
+    // 그 행이 이번 프레임에 준 묶음 가운데 몇 번째인가다(그리지 않은 묶음도 센다).
+    uint32 batch = 0;
+    // 이 목록이 그리는 메시 LOD다. LOD로 갈리지 않으면 ParticleAnyMeshLod다.
+    uint32 meshLod = ParticleAnyMeshLod;
+    // 정렬했는가다. 정렬 방식이 None이거나 머티리얼이 순서를 따지지 않으면 거짓이다.
+    bool sorted = false;
+    ParticleIndexRange range;
+
+    // 색인이 없는가다. 참이면 차례는 0부터 range.count까지다.
+    bool IsIdentity() const noexcept {
+        return range.start == ParticleIdentityIndices;
+    }
 };
 
 class ParticleDrawTable {
@@ -114,6 +157,21 @@ public:
     // 없다). 오류: 할당 실패.
     ROCKS_RENDERER_API Result<ParticleIndexRange> Indices(uint32 draw,
                                                           const RenderScene& scene) noexcept;
+
+    // 화면에서 그린 차례를 기록할지다. 기본은 끔이고 다음 Build부터 듣는다. 끄면 비용이 없다.
+    void SetRecordsOrder(bool records) noexcept {
+        wantsOrders_ = records;
+    }
+
+    // 마지막 프레임에 화면마다, 목록마다 하나씩 기록한 차례다(ribbon은 없다). 다음 Build까지
+    // 유효하다. 기록할 메모리가 모자랐던 프레임은 비어 있다(Error 한 번).
+    Span<const ParticleOrder> Orders() const noexcept {
+        return orders_.View();
+    }
+
+    // 그린 차례의 입자 번호 order.range.count개다. order.IsIdentity()면 비어 있다. 이번
+    // Orders()의 값만 넘긴다.
+    ROCKS_RENDERER_API Span<const uint32> OrderIndices(const ParticleOrder& order) const noexcept;
 
     // packet을 더 읽지 않게 하고 Words를 원소 크기(4 dword)로 채운다. 오류: 할당 실패.
     ROCKS_RENDERER_API Result<void> EndFrame() noexcept;
@@ -148,10 +206,12 @@ private:
         const RenderParticleBatch* batch = nullptr;
         // 이 LOD를 고른 입자만 넣는다(AnyMeshLod면 모두).
         uint32 meshLod = 0;
-        // 이 목록을 쓰는 그리기 가운데 투명이 있다.
-        bool translucent = false;
+        // 이 목록을 쓰는 그리기 가운데 입자 순서를 따지는 투명이 있다(53.13절 5.3).
+        bool sortsTranslucent = false;
         // range를 만든 view다.
         uint32 view = 0;
+        // range를 정렬했다.
+        bool sorted = false;
         ParticleIndexRange range;
     };
 
@@ -165,6 +225,7 @@ private:
 
     const char* BatchViolation(const RenderParticleBatch& batch, const RenderScene& scene,
                                const RenderMaterialTable& materials) const noexcept;
+    void RecordOrder(const IndexList& list) noexcept;
     // 묶음을 그리기로 펼친다. 그릴 머티리얼이 없으면 아무것도 더하지 않는다. 오류: 할당 실패.
     Result<void> AddDraws(uint32 batch, uint32 recordElement,
                           RenderMaterialTable& materials) noexcept;
@@ -192,8 +253,7 @@ private:
     void WriteSpriteRecord(const RenderParticleBatch& batch, uint32 recordElement,
                            uint32 cutoutStart) noexcept;
     // 정렬·컬링한 입자 색인(sprite·mesh)이다.
-    Result<ParticleIndexRange> ParticleIndices(const IndexList& list,
-                                               const RenderScene& scene) noexcept;
+    Result<ParticleIndexRange> ParticleIndices(IndexList& list, const RenderScene& scene) noexcept;
     Result<ParticleIndexRange> RibbonSegments(const IndexList& list,
                                               const RenderScene& scene) noexcept;
     // 묶음이 LOD 하나를 쓰는 방식에서 지금 view의 LOD다.
@@ -226,6 +286,12 @@ private:
     const RenderMeshTable* meshes_ = nullptr;
     ParticleSortView view_;
     uint32 viewSerial_ = 0;
+    // 그린 차례의 기록이다(53.13절 5.4). wantsOrders_는 다음 Build부터 recordsOrders_가 된다.
+    Array<ParticleOrder> orders_;
+    uint64 frame_ = 0;
+    bool wantsOrders_ = false;
+    bool recordsOrders_ = false;
+    bool orderFailureReported_ = false;
     // words_ 안 float·half 값의 시작 dword와 올린 수다.
     uint32 floatStart_ = 0;
     uint32 floatCount_ = 0;

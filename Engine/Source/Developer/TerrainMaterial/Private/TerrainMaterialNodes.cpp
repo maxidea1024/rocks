@@ -35,6 +35,7 @@ using material::MaterialNodeFlags;
 using material::MaterialOutput;
 using material::MaterialOutputCheck;
 using material::MaterialPinDefinition;
+using material::MaterialPinElementField;
 using material::MaterialPinFlags;
 using material::MaterialPinType;
 
@@ -74,11 +75,29 @@ constexpr MaterialAssetReferenceField TerrainGrassReferences[] = {
      &GeneratedType<TerrainGrassInput>::Schema, &GeneratedType<TerrainGrassType>::Id},
 };
 
+// 편집기가 원소의 id와 이름을 맞춘다. layer 이름은 겹쳐도 된다(UE와 같다).
+constexpr MaterialPinElementField TerrainLayerElements[] = {
+    {.field = "layers", .elementSchema = &GeneratedType<TerrainBlendLayer>::Schema},
+};
+constexpr MaterialPinElementField TerrainGrassElements[] = {
+    {.field = "grassTypes",
+     .elementSchema = &GeneratedType<TerrainGrassInput>::Schema,
+     .nameField = "name",
+     .emptyName = "Input"},
+};
+constexpr MaterialPinElementField TerrainPhysicalMaterialElements[] = {
+    {.field = "inputs",
+     .elementSchema = &GeneratedType<TerrainPhysicalMaterialInput>::Schema,
+     .assetField = "physicalMaterial",
+     .pinPrefix = terrain_material::TerrainPhysicalMaterialPinPrefix},
+};
+
 constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
     MaterialNode(TerrainLayerBlendNodeType)
         .Properties(&GeneratedType<TerrainLayerBlendProperties>::Schema)
         .Pins(TerrainAnyResultPins)
         .DynamicPins(&terrain_material::LayerBlendPins)
+        .PinElements(TerrainLayerElements)
         .Menu("Terrain Layer Blend", TerrainMenuCategory, "Landscape Weight Height Alpha",
               "Blends terrain paint layers by weight, height or alpha."),
     MaterialNode(TerrainLayerWeightNodeType)
@@ -111,6 +130,7 @@ constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
         .Properties(&GeneratedType<TerrainGrassOutputProperties>::Schema)
         .DynamicPins(&terrain_material::GrassOutputPins)
         .AssetReferences(TerrainGrassReferences)
+        .PinElements(TerrainGrassElements)
         .NewProperties(&terrain_material::NewGrassOutputProperties)
         .Menu("Terrain Grass Output", TerrainMenuCategory, "Landscape",
               "Outputs the density of each grass type."),
@@ -118,6 +138,7 @@ constexpr MaterialNodeDefinition TerrainNodeDefinitions[] = {
         .Properties(&GeneratedType<TerrainPhysicalMaterialOutputProperties>::Schema)
         .DynamicPins(&terrain_material::PhysicalMaterialOutputPins)
         .AssetReferences(TerrainPhysicalMaterialReferences)
+        .PinElements(TerrainPhysicalMaterialElements)
         .Menu("Terrain Physical Material Output", TerrainMenuCategory, "Landscape",
               "Outputs the weight of each physical material."),
 };

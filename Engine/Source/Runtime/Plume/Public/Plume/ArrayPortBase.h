@@ -12,7 +12,8 @@ namespace rocks {
 // 09.13-Pu8f2ArrayPorts.ko.md 9.13.1절). 하위 class는 값 배열 칸 values를 더한다.
 // - maxElements: 0보다 크면 스크립트 Add가 넘지 않는 원소 수다(Resize는 보지 않는다 — UE 그대로).
 //   음수는 실행 객체 만들기(MakeRuntime)가 InvalidArgument로 거절한다.
-// - gpuSyncMode: GPU 배열 동기화 방식(PU9 — CPU 단계에서는 값만 저장한다).
+// - gpuSyncMode: GPU 배열 동기화 방식(GPU 읽기가 CPU 수정을 보는가 — 08.30.2절, 쓰기·readback은
+//   PU9g3b).
 //
 // 사용 예(효과 컴포넌트 override 객체):
 //   port.maxElements = 64;   // 스크립트 Add는 64개까지

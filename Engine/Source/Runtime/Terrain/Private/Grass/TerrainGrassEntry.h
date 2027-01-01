@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Error.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/SharedPtr.h>
@@ -35,6 +36,11 @@ struct TerrainGrassEntry {
     uint64 patchSettings = 0;
     uint64 patchOverrides = 0;
     Vec3d patchScale;
+    // patches를 입력에 맞추지 못한 까닭이다. 다음 Tick에 다시 한다.
+    ErrorCode refreshError = ErrorCode::None;
+    // 읽는 중이거나 읽지 못한 종류가 있다. 그 종류의 거리는 모른다.
+    bool hasLoadingType = false;
+    bool hasFailedType = false;
 
     // 구역의 컴포넌트가 든 Actor의 번호와 넣어 둔 holdout이다(TerrainGrassProxy).
     uint64 actorSerial = 0;

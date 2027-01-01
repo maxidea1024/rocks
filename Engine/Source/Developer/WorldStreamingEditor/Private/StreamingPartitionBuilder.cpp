@@ -387,7 +387,7 @@ Result<void> StreamingPartitionBuilder::BuildCells() noexcept {
 
     for (uint32 index = 0; index < clusters_.Size(); ++index) {
         Cluster& cluster = clusters_[index];
-        if (!cluster.spatial && cluster.layers.count == 0) {
+        if (!cluster.spatial && cluster.layers.count == 0 && !input_.persistentRowsInCells) {
             cluster.cell = PersistentCell;
             continue;
         }

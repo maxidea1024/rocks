@@ -50,13 +50,15 @@ public:
     // Moved 자세로 움직인 표면의 점 local이 이전 프레임에 있던 자리다(둘 다 인스턴스 local, cm).
     // pages는 page 버퍼 전체, place는 보이는 목록의 cluster 자리, surface는 그 안의 삼각형이나
     // brick 번호다. 삼각형은 세 정점의 가중치가 같아야 한다(잎이 그렇다). 실패(깨진 page, 할당)하면
-    // 거짓이다.
+    // 거짓이다. attachment는 그 표면이 속한 붙임(번호 + 1, 0이면 없음)이고 table은 인스턴스의 붙임
+    // 표다. 붙임의 표면은 정점이 아니라 붙임의 본을 따라간다.
     bool FindPrevious(rocks::Span<const rocks::uint32> pages, rocks::uint32 place,
-                      rocks::uint32 surface, rocks::Vec3d& local) noexcept;
+                      rocks::uint32 surface, rocks::Span<const rocks::uint32> table,
+                      rocks::uint32 attachment, rocks::Vec3d& local) noexcept;
 
 private:
     const rocks::PolytePageView* FindPage(rocks::Span<const rocks::uint32> pages,
-                                          rocks::uint32 unit) noexcept;
+                                          rocks::uint32 unit, bool assembly) noexcept;
 
     rocks::Array<rocks::shader::ShaderFloat4> values_;
     // 연 page와, page 자리마다의 번호다. 여는 값이 비싸 다시 열지 않는다.

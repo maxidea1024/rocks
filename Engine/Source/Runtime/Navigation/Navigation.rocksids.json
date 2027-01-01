@@ -766,6 +766,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::editorTileCollectMilliseconds",
+      "id": "6ff85506965c4d7abe4001e121c349aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::generateOnlyAroundInvokers",
       "id": "729a2295431f477c849ffa04a79da87b",
       "aliases": [],

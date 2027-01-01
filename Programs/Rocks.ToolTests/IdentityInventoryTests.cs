@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Rocks.MetaCompiler;
 using Rocks.Tooling.Common;
@@ -37,6 +39,61 @@ internal static class IdentityInventoryTests
             Verify.That(before == SourceSnapshot.Capture(temp.Root), "run output folders changed source evidence");
             temp.Write("Engine/Source/Runtime/Engine/Public/Engine/Saved/SaveGame.h", "2");
             Verify.That(before != SourceSnapshot.Capture(temp.Root), "a source folder named Saved escaped source evidence");
+        });
+        // 나란히 읽어도 digest는 정렬한 경로 순서의 sha256(경로 NUL sha256(내용))이다. 기록된 옛 값과 견주므로 바뀌면 안 된다.
+        suite.Add("SourceSnapshot.DigestFollowsSortedPaths", () =>
+        {
+            using TemporaryDirectory temp = new();
+            var files = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["global.json"] = "{}", ["Data/Deep/x.rocksids.json"] = "id" };
+            for (int index = 0; index < 300; index++)
+            {
+                files[$"Engine/Source/M{index % 7}/Sub{index % 3}/F{index}.cpp"] = "content " + index;
+            }
+
+            using IncrementalHash expected = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach ((string path, string content) in files)
+            {
+                temp.Write(path, content);
+                expected.AppendData(Encoding.UTF8.GetBytes(path + "\0"));
+                expected.AppendData(SHA256.HashData(File.ReadAllBytes(temp.FilePath(path))));
+            }
+
+            SourceSnapshot snapshot = SourceSnapshot.Capture(temp.Root);
+            Verify.Equal(files.Count, snapshot.FileCount, "source file count");
+            Verify.Equal(Convert.ToHexStringLower(expected.GetHashAndReset()), snapshot.Digest, "source digest");
+        });
+        // 메인 작업 사본 아래의 worktree는 다른 작업 사본이다. 거기서 고친 명세를 이 빌드의 소스 변경으로 보면 안 된다.
+        suite.Add("SourceSnapshot.IgnoresNestedCheckouts", () =>
+        {
+            using TemporaryDirectory temp = new();
+            temp.Write(".git/HEAD", "ref");
+            temp.Write("Data/own.rocksids.json", "1");
+            temp.Write(".claude/worktrees/other/.git", "gitdir: elsewhere");
+            temp.Write(".claude/worktrees/other/a.rocksids.json", "1");
+            temp.Write(".claude/worktrees/other/Engine/Source/b.rocksids.json", "1");
+            SourceSnapshot before = SourceSnapshot.Capture(temp.Root);
+            Verify.Equal(1, before.FileCount, "a nested checkout was counted");
+            temp.Write(".claude/worktrees/other/Engine/Source/b.rocksids.json", "2");
+            Verify.Equal(before, SourceSnapshot.Capture(temp.Root), "a nested checkout changed source evidence");
+        });
+        // 나란히 읽다가 난 오류도 묶음(AggregateException)이 아니라 원래 종류로 나온다. 부르는 쪽은 IOException을 잡아 증거에 적는다.
+        suite.Add("SourceSnapshot.KeepsReadErrorType", () =>
+        {
+            using TemporaryDirectory temp = new();
+            temp.Write("Engine/Source/A.cpp", "a");
+            temp.Write("Engine/Source/B.cpp", "b");
+            using FileStream locked = new(temp.FilePath("Engine/Source/B.cpp"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            Exception? error = null;
+            try
+            {
+                SourceSnapshot.Capture(temp.Root);
+            }
+            catch (Exception caught)
+            {
+                error = caught;
+            }
+
+            Verify.That(error is IOException, "a read error lost its type: " + error?.GetType().Name);
         });
         // 산출물 폴더가 .gitignore에만 있으면, 그 프로젝트를 쿠킹하는 동안 도는 빌드가 소스 변경으로 보고 실패한다.
         suite.Add("SourceSnapshot.RunOutputFoldersMatchGitIgnore", () =>

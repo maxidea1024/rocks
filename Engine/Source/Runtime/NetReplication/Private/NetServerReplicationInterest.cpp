@@ -199,6 +199,7 @@ void NetServerReplication::CheckRequired(Connection& connection) noexcept {
 
 Result<void> NetServerReplication::SetCells(uint32 root,
                                             Span<const NetServerLevelId> levels) noexcept {
+    RequireNotSending();
     ROCKS_ASSERT(interest_.RootOf(root) == root && interest_.HasPlace(root));
     auto options = OptionsOf(slots_[root]);
     if (!options) {
@@ -220,23 +221,47 @@ Result<void> NetServerReplication::SetCells(uint32 root,
     return Result<void>::Success();
 }
 
-void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
+void NetServerReplication::JudgePass(const NetInterestPass& pass, NetJobRunner* jobs) noexcept {
     RequireNotSending();
     EnterStage(NetStage::SendJudge);
+    const bool hasCustoms = StartFilters();
+    interest_.VisitCellRoots([this](uint32 root) noexcept {
+        interest_.SetAwaitsCells(root,
+                                 interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
+    });
+    levels_->AdvanceWaits(pass.watched);
+    interest_.StartJudge(pass);
+
+    // 나눠 돌 메모리가 없으면 혼자 한다. 하나의 것은 언제나 있다.
+    NetJobRunner alone;
+    NetJobRunner& runner = jobs != nullptr && TryReserveJudges(jobs->WorkerCount()) ? *jobs : alone;
+    const Gates gates(*this);
+    runner.Run(connections_.Size(), [&](usize at, uint32 worker) noexcept {
+        Connection* connection = connections_[at].Get();
+        if (connection == nullptr) {
+            return;
+        }
+
+        connection->claim.Take("Two jobs of one send judged the same connection");
+        if (hasCustoms) {
+            FollowFilters(*connection, worker, pass.nowMs);
+        }
+
+        interest_.JudgeOne(connection->number, worker, gates);
+    });
+    if (stages_ != nullptr) {
+        stages_->NoteWork(NetStage::SendJudge, runner.LastTimes());
+    }
+
+    interest_.FinishJudge();
+    FinishFilters();
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
-    JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
         if (connection && connection->checksRequired && !HasFailed(connection->number)) {
             CheckRequired(*connection);
         }
     }
 
-    interest_.VisitCellRoots([this](uint32 root) noexcept {
-        interest_.SetAwaitsCells(root,
-                                 interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
-    });
-    levels_->AdvanceWaits(pass.nowMs);
-    interest_.Judge(pass, Gates(*this));
     EnterStage(NetStage::SendApply);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (!connections_[number - 1] || HasFailed(number)) {
@@ -332,6 +357,7 @@ void NetServerReplication::CountScope(uint32 connection) noexcept {
 
 NetLinkCounts NetServerReplication::LinkCounts(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     if (target == nullptr) {
         return {};
     }
@@ -347,11 +373,13 @@ bool NetServerReplication::IsLeaving(uint32 connection, uint32 index) const noex
 
 const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     return target != nullptr ? &target->history : nullptr;
 }
 
 bool NetServerReplication::MatchesScope(uint32 connection, NetObjectId id) const noexcept {
     const Connection* target = ConnectionOf(connection);
+    RequireReadable(target);
     const uint32 index = id.Index();
     if (target == nullptr || HasFailed(connection) || id.IsNull() || !(IdAt(index) == id) ||
         slots_[index].state != SlotState::Live) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Crypto/Channel.h>
@@ -30,6 +31,12 @@ public:
         return startNs_;
     }
 
+    // 첫 Hello를 보낸 뒤로 지난 시간이다. 서버가 이 접속을 이보다 먼저 알았을 수는 없다. 아직
+    // 보내지 않았으면 0이다.
+    uint64 NsSinceFirstHello(uint64 nowNs) const noexcept {
+        return nowNs > firstSendNs_ ? nowNs - firstSendNs_ : 0;
+    }
+
     // 내 Hello에 대한 CookieReply면 쿠키를 넣고 바로 다시 보내게 한다. 아니면 거짓이다.
     bool AcceptCookie(Span<const uint8> datagram, uint64 nowNs) noexcept;
 
@@ -44,6 +51,10 @@ public:
         return rejectVersion_;
     }
 
+    // 새 키로 처음부터 다시 시작한다. 앞의 Hello에 대한 답은 이제 내 것이 아니다. 한 번만 된다:
+    // 아주 드물게 도는 끝점도 언젠가 열려야 한다. 거짓이면 아무것도 바뀌지 않았다.
+    bool TryRestart(uint64 nowNs) noexcept;
+
     // Welcome을 읽어 세션을 만든다. 내 것이 아니거나 위조면 AuthenticationFailed이고 상태는
     // 그대로다.
     Result<crypto::ChannelSession> TryAcceptWelcome(Span<const uint8> datagram,
@@ -52,14 +63,17 @@ public:
 private:
     bool IsEchoOfHello(const uint8* echo) const noexcept;
 
+    crypto::ChannelPublicKey serverKey_;
     crypto::NoiseHandshake noise_;
     uint8 hello_[NetMaxDatagramBytes] = {};
     uint64 startNs_ = 0;
+    uint64 firstSendNs_ = NumericLimits<uint64>::Max();
     uint64 nextSendNs_ = 0;
     uint64 intervalNs_ = 0;
     uint32 sentCount_ = 0;
     uint32 rejectVersion_ = 0;
     NetRejectReason rejectReason_ = NetRejectReason::None;
+    bool hasRestarted_ = false;
 };
 
 } // namespace rocks::net

@@ -5,6 +5,7 @@
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
 #include "IrResultQueries.h"
+#include "PixelShapeQueries.h"
 
 // 셰이더 특성 유도다(Docs/Design/MaterialSystem 8.3절 "유도 규칙").
 namespace rocks::material {
@@ -34,6 +35,8 @@ constexpr StringView TemporalResponsivenessOutputName = "TemporalResponsivenessO
 // 지형 머티리얼 모듈(TerrainMaterialNodes)이 등록하는 이름이다.
 constexpr StringView TerrainGrassOutputName = "GrassWeight";
 constexpr StringView TerrainPhysicalMaterialOutputName = "PhysicalMaterial";
+// RenderTrace 플러그인(RenderTraceMaterialNodes)이 등록하는 이름이다.
+constexpr StringView SurfaceTraceOutputName = "RenderTracePhysicalMaterial";
 constexpr StringView MotionVectorOffsetOutputName = "MotionVectorWorldOffsetOutput";
 // usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
 constexpr uint64 SceneTextureMaskBits = 32;
@@ -141,6 +144,13 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.usesDisplacement =
         detail::FindIrResult(module, IrEntry::Displacement, "Displacement") != nullptr;
     out.usesOpacityMask = desc.blendMode == BlendMode::Masked;
+    auto shapeChanges =
+        detail::PixelShapeChanges(module, out.usesOpacityMask, out.customOutputs.GetAllocator());
+    if (!shapeChanges) {
+        return Result<void>::Failure(shapeChanges.Error());
+    }
+
+    out.animatesPixelShape = shapeChanges.Value();
     out.usesDistortion = UsesDistortion(desc);
     // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력).
     // displacement는 Polyte 정점 입력만 움직이므로 셰이더 타입의 조건이 따로
@@ -150,6 +160,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.usesMotionVectorOffset = false;
     // 지형 충돌은 WPO만 있는 머티리얼도 읽는다(높이를 굽는 지형).
     out.usesTerrainGrass = out.usesWpo;
+    out.usesSurfaceMaterialTrace = false;
     for (const IrCustomOutput& output : module.CustomOutputs()) {
         firstPerson = firstPerson || output.name == FirstPersonOutputName;
         out.usesTemporalResponsiveness =
@@ -158,6 +169,9 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
             out.usesMotionVectorOffset || output.name == MotionVectorOffsetOutputName;
         out.usesTerrainGrass = out.usesTerrainGrass || output.name == TerrainGrassOutputName ||
                                output.name == TerrainPhysicalMaterialOutputName;
+        out.usesSurfaceMaterialTrace =
+            out.usesSurfaceMaterialTrace ||
+            (desc.domain == MaterialDomain::Surface && output.name == SurfaceTraceOutputName);
     }
 
     out.virtualTextureOutputs = translation.virtualTextureOutputMask;

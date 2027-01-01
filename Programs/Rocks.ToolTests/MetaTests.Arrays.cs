@@ -30,7 +30,7 @@ internal static partial class MetaTests
         "explicit Value(rocks::Allocator& allocator) noexcept : ints(allocator), names(allocator), modes(allocator), softs(allocator), " +
         "leaves(allocator), refs(allocator), anyRefs(allocator), holders(allocator), bundle(allocator) {}\n" +
         "ROCKS_PROPERTY() rocks::Array<rocks::int32> ints;\nROCKS_PROPERTY(MaxElements = 8) rocks::Array<rocks::String> names;\n" +
-        "ROCKS_PROPERTY(MaxElements = 1048576) rocks::Array<Mode> modes;\nROCKS_PROPERTY(Required) rocks::Array<rocks::SoftObjectRef<Value>> softs;\n" +
+        "ROCKS_PROPERTY(MaxElements = 16777216) rocks::Array<Mode> modes;\nROCKS_PROPERTY(Required) rocks::Array<rocks::SoftObjectRef<Value>> softs;\n" +
         "ROCKS_PROPERTY() rocks::Array<Leaf> leaves;\nROCKS_PROPERTY(Required) rocks::ObjectRefArray<Value> refs;\n" +
         "ROCKS_PROPERTY() rocks::ObjectRefArray<> anyRefs;\nROCKS_PROPERTY() rocks::StructRefArray<Holder> holders;\nROCKS_PROPERTY() Bundle bundle;\n};\n" +
         "ROCKS_CLASS(WorldOnly)\nstruct WorldValue : public rocks::Object {\nexplicit WorldValue(rocks::Allocator& allocator) noexcept : bundle(allocator) {}\n" +
@@ -74,7 +74,7 @@ internal static partial class MetaTests
 
             Expect("ints", "Value", "Int32", null, 65536, false);
             Expect("names", "Value", "Utf8String", null, 8, false);
-            Expect("modes", "Value", "Enum", Id("probe::Mode"), 1048576, false);
+            Expect("modes", "Value", "Enum", Id("probe::Mode"), 16777216, false);
             Expect("softs", "Value", "SoftObjectReference", Id("probe::Value"), 65536, true);
             Expect("leaves", "Value", "Struct", Id("probe::Leaf"), 65536, false);
             Expect("refs", "ObjectReference", "ObjectReference", Id("probe::Value"), 65536, true);
@@ -94,7 +94,7 @@ internal static partial class MetaTests
                 ("#include <Object/NativeMemberTraits.h>", "struct specializations include the member trait header"),
                 ("{ValueKind::Array, Guid{}}, nullptr, Span<const char>(\"\", 0), Span<const char>(\"\", 0), {ValueKind::Int32, Guid{}}, 65536u}", "array schema with element and default maxElements"),
                 ("{ValueKind::Utf8String, Guid{}}, 8u}", "explicit MaxElements"),
-                (", 1048576u}", "largest MaxElements"),
+                (", 16777216u}", "largest MaxElements"),
                 ("FieldKind::ObjectReference, 8u, Span<const char>(\"refs\", 4)", "ObjectRefArray field kind and Required flag"),
                 ("NativeTypeKey<::probe::Mode>()", "enum element native key"),
                 ("NativeTypeKey<::probe::Leaf>()", "struct element native key"),
@@ -233,8 +233,8 @@ internal static partial class MetaTests
             }.Select(type => ArrayPreamble + "struct Value;\n" + ArrayStructs + $"ROCKS_CLASS()\nstruct Value : public rocks::Object {{\nROCKS_PROPERTY() {type} ints;\n}};\n}}\n"),
             "RMC2000", "array element");
         AddRejectGroup(context, "Meta.ArrayMaxElementsRangeIsChecked", [
-            ArrayPreamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(MaxElements = 1048577) rocks::Array<rocks::int32> ints;\n};\n}\n"],
-            "RMC2000", "exceeds 1048576");
+            ArrayPreamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(MaxElements = 16777217) rocks::Array<rocks::int32> ints;\n};\n}\n"],
+            "RMC2000", "exceeds 16777216");
         AddRejectGroup(context, "Meta.ArrayRequiredNeedsReferenceElements", new[]
             {
                 "ROCKS_PROPERTY(Required) rocks::Array<rocks::int32> ints;",

@@ -482,6 +482,29 @@ TEST(UiWebBrowser_RoutesKeysAndComposition) {
     CHECK(bench.input->active == nullptr);
 }
 
+// 다른 사용자가 텍스트 입력을 가져가면 만들던 글자를 확정하고, 돌려받으면 다시 켠다.
+TEST(UiWebBrowser_YieldsTextInputToOwner) {
+    constexpr uint32 OtherUser = 5;
+    BrowserBench bench;
+    REQUIRE(bench.Open());
+    auto& calls = bench.engine.calls;
+    REQUIRE(bench.app.SetFocus(0, *bench.view));
+    calls.observer->OnTextInputChanged(true);
+    REQUIRE(bench.input->active != nullptr);
+    const char16_t syllable[] = {u'\uD55C'};
+    bench.input->active->BeginComposition();
+    bench.input->active->SetText(0, 0, syllable);
+    REQUIRE(bench.app.SetTextInputOwner(OtherUser));
+    CHECK(calls.committed.Size() == 1 && calls.cancels == 0);
+    CHECK(bench.input->active == nullptr && calls.focused);
+    // 그동안 페이지의 입력 칸이 바뀌어도 켜지 않는다.
+    calls.observer->OnTextInputChanged(false);
+    calls.observer->OnTextInputChanged(true);
+    CHECK(bench.input->active == nullptr);
+    REQUIRE(bench.app.SetTextInputOwner({}));
+    CHECK(bench.input->active != nullptr);
+}
+
 // 위젯은 처음 주소를 열고 페이지의 알림을 사건으로 내며, 화면에서 놓으면 페이지를 닫는다.
 TEST(UiWebBrowser_WidgetOpensUrlAndBroadcastsEvents) {
     BrowserBench bench;

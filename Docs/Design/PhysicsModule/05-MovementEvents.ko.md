@@ -125,6 +125,7 @@ if (moved && !moved.Value()) { /* 놓을 자리가 없다. Actor는 그대로다
 - 구·상자·캡슐은 자기 형상을 `EncroachEpsilon`(0.15 cm)만큼 줄여 본다. 벽에 딱 붙은 자리를 막힌 것으로 보지 않게 한다. 다른 컴포넌트는 자기 body로 보고, 빠져나갈 방향은 세지 못한다.
 - 빠져나갈 방향은 겹친 body마다 최소 이동(MTD)을 더한 것이다. 하나라도 셀 수 없으면 방향이 없는 것이다. 일부만으로 밀면 벽 반대쪽으로 나갈 수 있다. 컴포넌트가 여럿이면 앞의 방향과 나란한 몫을 빼고 더한다.
 - 함께 옮겨지는 Actor(루트 아래에 붙은 것)는 보지 않는다. UE는 `ChildActorComponent`의 Actor만 뺀다.
+- 파괴를 요청한 Actor와 컴포넌트는 보지 않는다. Rocks는 프레임 끝에 정리하므로 그때까지 body가 남는다. UE는 바로 등록을 푼다. 없앤 자리에 같은 프레임에 새로 놓을 수 있어야 한다.
 
 **자리 찾기.** 그 자리가 비었으면 그대로다. 막혔으면 방향의 Z만, XY만, 둘 다를 차례로 해 본다. 아직 시작하지 않은 Actor(`Playing` 전)는 XY의 부호와 축을 바꾼 여덟 가지를 모두 해 본다. 게임 중에는 첫 것만 본다. 벽 반대쪽으로 넘어가지 않게 하려는 것이다. 모두 막혔으면 자리가 없다.
 
@@ -136,4 +137,71 @@ UE와 다른 점:
 - UE는 루트의 bounds 중심이 Actor 위치와 다르면 그 차이를 더한 자리에서 겹침을 본다. 형상을 두 번 옮긴 셈이라 엉뚱한 자리를 본다. Rocks는 옮겨질 자리에서 본다.
 - UE는 자기 body로 보는 컴포넌트에서 겹치기만 해도(막지 않아도) 막힌 것으로 본다. Rocks는 막는 것만 본다.
 
-Actor를 만들 때 자리를 고르는 UE의 `ESpawnActorCollisionHandlingMethod`도 같은 함수를 쓴다. Rocks는 아직 두지 않았고, 생기면 `FindTeleportSpot`을 쓴다.
+Actor를 만들 때 자리를 고르는 규칙은 [5.7절](#57-spawn할-때의-충돌)이고 같은 함수를 쓴다.
+
+## 5.7 Spawn할 때의 충돌
+
+Actor를 막힌 자리에 만들 때 어떻게 할지를 정한다. UE `ESpawnActorCollisionHandlingMethod`(`E/Classes/Engine/EngineTypes.h:4411`)와 `AActor::PostActorConstruction`(`E/Private/Actor.cpp:4430`)이다.
+
+```cpp
+SpawnParams params = SpawnParams::At(muzzle);
+params.spawnCollision = SpawnCollisionMethod::AdjustOrFail;
+auto crate = world.SpawnActor<Crate>(params);
+if (!crate && crate.Error() == ErrorCode::NotFound) { /* 놓을 자리가 없다 */ }
+```
+
+| `SpawnCollisionMethod` | 막혔을 때 | UE |
+|---|---|---|
+| `Default` | 더 낮은 순위의 값을 따른다. 끝까지 `Default`면 `AlwaysSpawn`이다 | `Undefined` |
+| `AlwaysSpawn` | 검사하지 않고 그 자리에 만든다 | `AlwaysSpawn` |
+| `AdjustOrSpawn` | `FindTeleportSpot`이 찾은 자리로 옮긴다. 없으면 그 자리에 만든다 | `AdjustIfPossibleButAlwaysSpawn` |
+| `AdjustOrFail` | `FindTeleportSpot`이 찾은 자리로 옮긴다. 없으면 만들지 않는다 | `AdjustIfPossibleButDontSpawnIfColliding` |
+| `FailIfBlocked` | 만들지 않는다 | `DontSpawnIfColliding` |
+
+**값을 정하는 순서.** `SpawnParams::spawnCollision`이 `Default`가 아니면 그것이다. 아니면 Actor의 `spawnCollision` 필드다. 필드는 클래스 생성자가 기본값을 정하고, 지연 Spawn이면 `FinishSpawning` 전에 바꿀 수 있다. `Actor`의 기본값은 `AlwaysSpawn`, `Pawn`의 기본값은 `AdjustOrFail`이다(UE `E/Private/Pawn.cpp:93`). 인자로 준 값은 이번 Spawn에만 쓰고 필드를 바꾸지 않는다. UE는 인자의 값을 필드에 써서 남긴다.
+
+**때.** `FinishSpawning`에서 모든 Component `OnAwake` 뒤, `OnFrameworkPostAwake` 앞이다(UE `InitializeComponents`와 `PostInitializeComponents` 사이). Component가 모두 등록되어 body가 있고, 자동 Possess처럼 자리를 읽는 일은 아직 하지 않았다.
+
+**옮기기.** `TeleportTo`와 같다. 속도를 만들지 않고 아직 시작하지 않은 Actor이므로 옆 방향 여덟 가지를 모두 본다. 아직 초기화하는 중이라 루트가 `Static`이어도 옮긴다(UE와 같다). 옮기는 동안 이벤트를 받은 코드가 이 Actor를 없앴으면 Spawn은 실패한다.
+
+**실패.** `OnAwake`가 실패한 것과 같은 길로 정리한다. `OnAwake`는 성공했으므로 `OnDestroy`를 받는다. `SpawnActor`와 `FinishSpawning`은 `NotFound`를 돌려주고 Warning 로그(`SpawnBlocked`)에 타입과 자리를 적는다. hook이 `NotFound`로 실패해도 같은 오류이므로 둘을 가르려면 로그를 본다. 검사 자체가 실패하면(할당 실패) 그 오류로 실패한다.
+
+**경우별 적용.** 규칙은 게임 코드가 새 Actor를 놓을 때만 쓴다. 이미 자리가 정해진 것을 되살릴 때는 쓰지 않는다.
+
+| 만드는 길 | 적용 | 까닭 |
+|---|---|---|
+| `SpawnActor`, `SpawnActorDeferred` + `FinishSpawning`(게임 World, `BeginPlay` 앞뒤 모두) | 예 | UE도 `bActorsInitialized` 뒤의 모든 Spawn에 쓴다 |
+| Sparks의 Actor Spawn | 예(클래스의 값) | 위와 같은 함수다 |
+| 게임 코드의 prefab Spawn(`SpawnPrefab`) | 예(아래 규칙) | UE에서 블루프린트 Actor를 만드는 일에 해당한다 |
+| 맵을 채우는 함수(`MapDesc::populate`) 안의 Spawn | 인자로 준 값만 | 놓는 차례에 따라 결과가 달라지지 않게 클래스의 값은 보지 않는다. UE에서는 `bActorsInitialized` 앞이다 |
+| 편집 World의 Spawn | 아니요 | UE 편집 World는 Actor를 초기화하지 않아 이 단계에 오지 않는다. 끌어 놓기의 자리는 편집기가 정한다 |
+| 레벨 읽기와 스트리밍, 레벨에 놓인 prefab 펼치기 | 아니요 | UE `RouteActorInitialize`에는 이 단계가 없다. 디자이너가 놓은 자리를 지킨다 |
+| `World::AdoptActors`로 직접 편입 | 구간(`ActorAdoptGroup::spawnCollision`)이 정한 대로, 기본 `AlwaysSpawn` | 부르는 쪽이 새로 놓는 것인지 되살리는 것인지 안다 |
+| 복제로 받은 Actor와 prefab의 부분(`PrefabPartialSpawn`) | 아니요(`AlwaysSpawn`) | 자리는 서버가 정했다(UE `E/Private/PackageMapClient.cpp:762`) |
+| 저장한 Actor와 prefab을 되살리기(WorldSave) | 아니요(`AlwaysSpawn`) | 저장할 때 있던 자리다. 만들지 않으면 저장 내용을 잃는다 |
+| 편집 중 클래스가 바뀌어 다시 만들기(재생성) | 아니요 | 전에 있던 자리다 |
+| Controller, PlayerState, GameState 같은 프레임워크 Actor | 기본 `AlwaysSpawn` | 충돌이 없다. Pawn이 만드는 AI Controller는 인자로 `AlwaysSpawn`을 준다(UE `E/Private/Pawn.cpp:395`) |
+
+**prefab.** `SpawnPrefabParams::spawnCollision`이 같은 뜻이고, `Default`면 최상위 루트 Actor의 필드를 따른다. `SpawnPrefabArchetype`도 같다.
+
+- 묶음의 모든 Actor가 깨어난 뒤, 켜기(`OnEnable`) 전에 한 번 본다. 루트 아래에 붙은 다른 Actor의 body도 있어야 하기 때문이다. 그래서 `OnFrameworkPostAwake`는 이미 불렸다. 클래스 Spawn과 다른 점이다.
+- 최상위 루트가 하나일 때만 쓴다. 인스턴스 override를 적용해 더하거나 뺀 뒤의 수다. 여럿이면 `Default`는 `AlwaysSpawn`이다. 하나만 밀면 서로의 배치가 깨진다. 다른 값을 직접 주면 `InvalidArgument`다.
+- `attachParent`를 주면 쓰지 않는다. 붙는 자리가 곧 놓일 자리다(UE `ChildActorComponent`도 `AlwaysSpawn`을 준다). 다른 값을 직접 주면 `InvalidArgument`다.
+- 추적하는 인스턴스도 된다. 옮겨도 앵커는 그대로이고, 만든 뒤 게임이 루트를 옮긴 것과 같다.
+- 실패하면 그 인스턴스 전체를 파괴하고 `NotFound`를 돌려준다. `SpawnPrefabBatch`는 그 줄의 `actors`만 비우고 나머지를 만든다.
+
+**알아 둘 것.**
+
+- `OnAwake`는 옮기기 전의 자리를 본다. 자리를 기억하는 일은 `OnFrameworkPostAwake`나 `BeginPlay`에서 한다.
+- hook 안에서 만든 Actor에게는 바깥 Actor의 body도 막는 것이다. 몸 안에서 총알을 만들면 `AlwaysSpawn`을 주거나 이동 무시 목록에 넣는다.
+- body가 있는 것만 막는다. 아직 읽지 않은 스트리밍 셀, 메시를 다 읽지 못한 컴포넌트는 막지 않는다.
+- `FailIfBlocked`도 Actor를 만든 뒤에 본다. UE는 만들기 전에 클래스 기본 객체로 한 번 더 본다. Rocks에는 그 객체가 없다. 결과는 같고 `OnAwake`와 `OnDestroy`가 불리는 것만 다르다.
+- 막혀도 실패하지 않는 UE `bNoFail`은 `AlwaysSpawn`이나 `AdjustOrSpawn`을 주는 것으로 대신한다.
+- UE는 `ALight`, `ABrush`, `ATriggerBase`, `ANavigationObjectBase`에도 `AdjustOrFail`에 해당하는 값을 준다. Rocks에서는 Pawn만이다. 나머지는 막는 충돌이 없거나 디자이너가 놓는 것이라 `AlwaysSpawn`으로 둔다. UE `ADefaultPawn`과 `ASpectatorPawn`에 대응하는 Pawn을 더할 때는 UE처럼 `AlwaysSpawn`을 준다.
+
+**저장과 쿠킹.** `Actor`에 리플렉션 필드 `spawnCollision`이 하나 는다.
+
+- 이미 저장한 레벨과 prefab은 고치지 않아도 된다. 없는 필드는 클래스 기본값으로 읽는다. 클래스 기본값의 지문이 바뀌므로 열 때 `ClassDefaultsChanged` 경고가 나오고, 다시 저장하면 없어진다([클래스 메타데이터](../RuntimeClassMetadata.ko.md)).
+- **쿠킹한 레벨과 prefab은 다시 쿠킹해야 한다.** 모든 Actor 클래스의 쿠킹 지문이 바뀌어 옛 쿠킹본은 `UnsupportedVersion`으로 열리지 않는다. 지문이 cookKey에 들어 있으므로 쿠킹을 다시 돌리면 해당하는 것만 새로 만든다([레벨 패키지](../LevelPackage/04-CookDuplicateReferences.ko.md) 4장). 메시, 텍스처, 셰이더는 그대로다.
+
+시험: 값마다 빈자리·옮길 수 있는 자리·옮길 수 없는 자리, 인자와 필드의 순서, 지연 Spawn에서 필드 바꾸기, 검사가 `OnFrameworkPostAwake` 앞인지, 실패한 뒤 Actor·body가 남지 않음, 파괴를 요청한 것이 막지 않음, 위의 "경우별 적용" 줄마다 하나(`PhysicsSpawn_*`, `PrefabSpawnCollision_*`, `NetSpawnCollision_*`, `WorldSave_BlockedActorsReturnToTheirPlace`).

@@ -722,6 +722,7 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 0.0);
     CHECK(desc.distanceFieldSelfShadowBias == 0.0f);
+    CHECK(desc.shadowCacheBehavior == render::RenderShadowCacheBehavior::Auto);
 
     REQUIRE(
         rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
@@ -737,6 +738,21 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 2500.0);
     CHECK(desc.distanceFieldSelfShadowBias == 15.0f);
+
+    // 가상 그림자의 캐시 방식(VirtualShadows 13.3절)은 바꿀 때마다 인스턴스를 다시 추가한다.
+    constexpr ShadowCacheBehavior Behaviors[] = {
+        ShadowCacheBehavior::Always, ShadowCacheBehavior::Rigid, ShadowCacheBehavior::Static};
+    constexpr render::RenderShadowCacheBehavior Sent[] = {
+        render::RenderShadowCacheBehavior::Always, render::RenderShadowCacheBehavior::Rigid,
+        render::RenderShadowCacheBehavior::Static};
+    for (usize index = 0; index < 3; ++index) {
+        REQUIRE(rig.world->With<StaticMeshComponent>(
+            component, [behavior = Behaviors[index]](StaticMeshComponent& value) noexcept {
+                value.SetShadowCacheBehavior(behavior);
+            }));
+        REQUIRE(added());
+        CHECK(desc.shadowCacheBehavior == Sent[index]);
+    }
 }
 
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
@@ -2458,8 +2474,22 @@ TEST(WorldIntegration_RenderSceneLightFunction) {
     CHECK(frame.packets[0].changes.pendingLoads == 0);
     rig.connection->Commit(true);
 
-    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    // 바꾼 머티리얼이 올라오는 동안에는 보내지 않고 렌더러가 쥔 앞 것을 놓지 않는다.
+    broken.state = MaterialRenderState::Loading;
     REQUIRE(setFunction(rect, BrokenLightFunctionAsset));
+    for (int32 waiting = 0; waiting < 3; ++waiting) {
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.lightUpdates.IsEmpty() &&
+              frame.packets[0].changes.materialRemoves.IsEmpty());
+        CHECK(frame.packets[0].changes.pendingLoads == 1);
+        rig.connection->Commit(true);
+        REQUIRE(rig.Settle());
+    }
+
+    CHECK(rig.resources.Find(LightFunctionAsset)->releases == 0);
+
+    // 실패한 머티리얼: Warning 한 번 뒤 광원 함수 없이 보낸다. 옛 머티리얼은 받아들여진 뒤 놓인다.
+    broken.state = MaterialRenderState::Failed;
     REQUIRE(rig.Frame(frame));
     (void)logs.Pump();
     REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);

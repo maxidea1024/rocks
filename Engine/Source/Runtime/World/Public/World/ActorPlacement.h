@@ -27,10 +27,11 @@ struct MovedActor {
     bool ownMoved = false;
     // 이어지지 않은 이동 가운데 Actor 자신의 것이 있었다.
     bool ownTeleported = false;
-    // 모두 부모 없는 루트가 스스로 적은 것이다. 참이면 그동안 붙거나 떼이거나 루트가 바뀌지
-    // 않았으므로, 붙은 곳에서 구한 것을 다시 구하지 않아도 된다. 다만 막 뗀 것도 참일 수 있다. 앞에
-    // 붙어 있었는지는 쓰는 쪽이 안다. World::MarkActorMoved(handle)로 적은 것은 언제나 거짓이다.
-    bool isLoose = false;
+    // 자리만 바뀐 것이 아닐 수 있다. 거짓이면 그동안 루트가 무엇인지, 루트의 부모와 socket, 절대
+    // 플래그, 용접이 그대로이고 부모 쪽에서 다시 정하라고 한 일(MarkAttachedMoved)도 없다. 그래서
+    // 붙은 곳에서 구한 것을 다시 구하지 않아도 된다. World::MarkActorMoved(handle)로 적은 것은
+    // 언제나 참이다.
+    bool isRelinked = false;
 };
 
 // Component 하나가 바뀐 것을 World가 어디까지 적을지다(World::TrackComponentTransform —
@@ -54,6 +55,8 @@ struct MovedComponent {
     ObjectHandle actor{};
     // 지난번 뒤로 이어지지 않은 이동(TeleportMode가 None이 아닌 것)이 있었다.
     bool teleported = false;
+    // MovedActor::isRelinked와 같다. 켜짐이나 보임이 바뀌었을 때도 참이다.
+    bool isRelinked = false;
 };
 
 // 서버에서 받은 배치다(SceneComponent::ApplyReceivedPlacement).

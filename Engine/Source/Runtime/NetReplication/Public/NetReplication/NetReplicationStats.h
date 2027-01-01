@@ -11,6 +11,8 @@ extern ROCKS_NETREPLICATION_API constinit NetStat StatQuantizeRejected;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplObjects;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplDirtyObjects;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplQuantized;
+// 그 가운데 작업이 담은 것이다. 나머지는 게임 스레드가 했다.
+extern ROCKS_NETREPLICATION_API constinit NetStat StatReplQuantizedShared;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplUnchanged;
 extern ROCKS_NETREPLICATION_API constinit NetStat StatReplMissedDirty;
 

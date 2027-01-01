@@ -32,6 +32,10 @@ constexpr LanguageName Names[] = {
     {"Array", K::PreludeType, 1, ""},
     {"Set", K::PreludeType, 1, ""},
     {"Map", K::PreludeType, 2, ""},
+    {"NetArray", K::PreludeType, 1, ""},
+    {"NetList", K::PreludeType, 1, ""},
+    {"NetMap", K::PreludeType, 2, ""},
+    {"NetSet", K::PreludeType, 1, ""},
     {"Result", K::PreludeType, 1, ""},
     {"Soft", K::PreludeType, 1, ""},
     {"Row", K::TypeLiteral, 1, ""},
@@ -48,6 +52,8 @@ constexpr LanguageName Names[] = {
     {"Clock", K::PreludeType, 0, ""},
     {"Object", K::PreludeType, 0, ""},
     {"WorldPosition", K::ReservedType, 0, ""},
+    {"NetTimer", K::ReservedType, 0, ""},
+    {"NetStopwatch", K::ReservedType, 0, ""},
     {"Log", K::PreludeValue, 0, ""},
     {"Assert", K::PreludeValue, 0, ""},
     {"Math", K::PreludeValue, 0, ""},
@@ -94,6 +100,34 @@ constexpr StringView OnPrefix = "On";
 
 Span<const LanguageName> LanguageNames() noexcept {
     return Span<const LanguageName>(Names, sizeof(Names) / sizeof(Names[0]));
+}
+
+CollectionInfo CollectionOfName(StringView name) noexcept {
+    struct Entry {
+        StringView name;
+        CollectionInfo info;
+    };
+    constexpr Entry Entries[] = {
+        {"Array", {CollectionKind::List, false, "Array"}},
+        {"Map", {CollectionKind::Map, false, "Map"}},
+        {"Set", {CollectionKind::Set, false, "Set"}},
+        {"NetArray", {CollectionKind::List, true, "Array"}},
+        {"NetList", {CollectionKind::List, true, "Array"}},
+        {"NetMap", {CollectionKind::Map, true, "Map"}},
+        {"NetSet", {CollectionKind::Set, true, "Set"}},
+    };
+    for (const Entry& entry : Entries) {
+        if (entry.name == name) {
+            return entry.info;
+        }
+    }
+
+    return CollectionInfo{};
+}
+
+bool HasElementEvent(const CollectionInfo& collection, BytecodeElementEvent event) noexcept {
+    return collection.net && event != BytecodeElementEvent::None &&
+           (collection.kind != CollectionKind::Set || event != BytecodeElementEvent::Changed);
 }
 
 bool IsLanguageOwnedName(StringView name) noexcept {

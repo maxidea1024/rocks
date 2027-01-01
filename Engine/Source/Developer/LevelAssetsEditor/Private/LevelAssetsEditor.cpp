@@ -16,6 +16,7 @@
 #include <LevelAssetsEditor/LevelDuplicateRecord.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
@@ -134,6 +135,13 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
     const AssetId lighting = value.Value()->lightingData.asset;
     if (!lighting.IsNull()) {
         if (auto added = AddAssetTag(sink, LevelLightingDataTagKey, lighting); !added) {
+            return added;
+        }
+    }
+
+    const AssetId hlod = value.Value()->hlodData.asset;
+    if (!hlod.IsNull()) {
+        if (auto added = AddAssetTag(sink, LevelHlodDataTagKey, hlod); !added) {
             return added;
         }
     }
@@ -392,8 +400,9 @@ struct LevelCopySource {
 
     BulkDataRef body{};
     AssetId original{};
-    // 원본에 조명 자료가 있는지다(복제는 사본 칸을 비운다 — Docs/Design/Ignis 14.6.7절).
-    bool lit = false;
+    // 원본에 조명 자료나 HLOD 자료가 있는지다(복제는 사본 칸을 비운다 — Docs/Design/Ignis
+    // 14.6.7절, Docs/Design/Hlod 2.4절).
+    bool hasBakedData = false;
     uint32 objectCount = 0;
     Array<WorldBodyType> types;
     Array<WorldBodySubobject> subobjects;
@@ -432,7 +441,7 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
 
     out.body = level.body;
     out.original = level.Id();
-    out.lit = !level.lightingData.asset.IsNull() || level.lightingData.objectPath.ByteCount() != 0;
+    out.hasBakedData = !level.lightingData.IsNull() || !level.hlodData.IsNull();
     out.objectCount = level.objectCount;
     Array<LevelEntityLevel> rows(level.entityLevels.GetAllocator());
     if (!out.types.TryAppend(level.bodyTypes.View()) ||
@@ -767,7 +776,8 @@ class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
     explicit LevelDuplicateFields(Allocator& allocator) noexcept
         : entityLevels(allocator), componentData(allocator), streamingDescriptors(allocator),
-          embeddedLevels(allocator), standaloneLevels(allocator), lightingData(allocator) {
+          embeddedLevels(allocator), standaloneLevels(allocator), lightingData(allocator),
+          hlodData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -795,6 +805,8 @@ public:
     // 사본의 조명 자료다(늘 비어 있다 — 다른 레벨의 자료를 공유하지 않는다, Entity Guid도 다시
     // 매겨져 맞지 않는다: Docs/Design/Ignis 14.6.7절).
     SoftObjectRef<LevelLightingData> lightingData;
+    // 사본의 HLOD 자료다(늘 비어 있다 — 자료의 id가 원본 레벨의 것이다: Docs/Design/Hlod 2.4절).
+    SoftObjectRef<LevelHlodData> hlodData;
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -830,6 +842,9 @@ private:
         SoftObjectRef<LevelLightingData> heldLighting = Move(pointer.Value()->lightingData);
         pointer.Value()->lightingData = Move(lightingData);
         lightingData = Move(heldLighting);
+        SoftObjectRef<LevelHlodData> heldHlod = Move(pointer.Value()->hlodData);
+        pointer.Value()->hlodData = Move(hlodData);
+        hlodData = Move(heldHlod);
         return Result<void>::Success();
     }
 };
@@ -1025,7 +1040,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
     if (changedRows != 0 || !source.componentData.IsEmpty() || !source.descriptors.IsEmpty() ||
-        !source.embeddedLevels.IsEmpty() || !source.standaloneLevels.IsEmpty() || source.lit) {
+        !source.embeddedLevels.IsEmpty() || !source.standaloneLevels.IsEmpty() ||
+        source.hasBakedData) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());
@@ -1059,6 +1075,8 @@ struct LevelTextReissueWork {
     const AssetTypeHookContext* context = nullptr;
     Span<const Guid> chosen{};
     LevelBodyEncodeResult* encoded = nullptr;
+    // 원본 본문이 숫자 struct 배열을 묶었는지다. 새 본문도 같은 형식으로 쓴다.
+    bool packStructArrays = true;
 };
 
 // 배치 원소 타입의 hook이다(제자리 문구 재발급 — user는 LevelTextReissueWork, 없으면 null).
@@ -1082,15 +1100,17 @@ Result<void> ReissueLevelTextsWork(void* user, ObjectRegistry& temporary,
 
     return EncodeLevelBody(context.registry.ObjectAllocator(), temporary, context.types, access,
                            root, LevelSaveConfig::Editor, *work->encoded,
-                           WorldBodyRewrite{{}, context.asset, work->chosen});
+                           WorldBodyRewrite{{}, context.asset, work->chosen}, nullptr, {},
+                           work->packStructArrays);
 }
 
 // LevelAsset 제자리 문구 재발급 hook이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
 // text-fix-ids `--apply`). 본문을 임시 Registry에 올려 배치 override payload의 고른 id를 바꾸고
 // (RewriteLevelPlacementTextIds), 본문을 자기 id와 고른 id로 다시 인코딩해(WorldBodyRewrite
-// textIds) 본문 bulk를 바꾼다. Entity·instance Guid·Soft 값·행은 그대로다. 다시 인코딩한 byte가
-// 원본과 같으면(고른 id가 본문에 없음) 바꾸지 않는다. 오류: 본문 읽기·해석·인코딩 오류, 클래스
-// 배치가 저장 뒤 바뀜 Unsupported(Error 로그 — 먼저 다시 저장), 할당 실패.
+// textIds) 본문 bulk를 바꾼다. 본문의 배열 형식(묶음 전 버전 3)은 원본을 따른다. Entity·instance
+// Guid·Soft 값·행은 그대로다. 다시 인코딩한 byte가 원본과 같으면(고른 id가 본문에 없음) 바꾸지
+// 않는다. 오류: 본문 읽기·해석·인코딩 오류, 클래스 배치가 저장 뒤 바뀜 Unsupported(Error 로그 —
+// 먼저 다시 저장), 할당 실패.
 Result<void> ReissueLevelTexts(const AssetTypeHookContext& context, Span<const Guid> chosen,
                                AssetDuplicateSink& sink) noexcept {
     Allocator& allocator = context.registry.ObjectAllocator();
@@ -1104,8 +1124,14 @@ Result<void> ReissueLevelTexts(const AssetTypeHookContext& context, Span<const G
         return Result<void>::Failure(bytes.Error());
     }
 
+    auto version = ReadGraphFormatVersion(bytes.Value());
+    if (!version) {
+        return Result<void>::Failure(version.Error());
+    }
+
     LevelBodyEncodeResult encoded(allocator);
-    LevelTextReissueWork work{&context, chosen, &encoded};
+    LevelTextReissueWork work{&context, chosen, &encoded,
+                              version.Value() >= PackedObjectGraphFormatVersion};
     if (auto done = WithLevelCopy(context, source, bytes.Value(), "text reissue",
                                   &ReissueLevelTextsWork, &work);
         !done) {

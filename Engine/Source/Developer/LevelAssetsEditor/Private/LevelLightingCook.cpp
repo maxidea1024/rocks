@@ -8,7 +8,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <LevelAssets/StreamingCellRecord.generated.h>
+#include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <StaticLighting/Volume/PackedVolumeLayers.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>

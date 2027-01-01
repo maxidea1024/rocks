@@ -108,6 +108,7 @@ public:
         float time = 0.0f;
         float realTime = 0.0f;
         float deltaTime = 0.0f;
+        float realDeltaTime = 0.0f;
         RenderTargetDrawDone done;
     };
 

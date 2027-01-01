@@ -14,6 +14,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
@@ -194,6 +195,8 @@ struct VolumetricCloudTraceInputs {
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphBufferView lightData;
     GraphTexture shadowAtlas;
+    // 가상 그림자의 표와 풀이다(Docs/Design/VirtualShadows 8.8절). 없는 화면도 빈 것을 준다.
+    VirtualShadowReads virtualShadows;
     // view light grid(44.5h절 VC7b — local 광원 퍼뮤테이션만 읽는다, localLights면 null이 아니어야
     // 한다)다.
     GraphBufferView lightGrid;
@@ -284,6 +287,8 @@ struct VolumetricCloudAerialPerspectiveResources {
     GraphTexture cloudSkyAoMap;
     GraphBufferView opaqueLightData;
     GraphTexture opaqueShadowAtlas;
+    // 그 광원이 가상 그림자를 쓸 때 읽는 표와 풀이다(표의 null은 거부).
+    VirtualShadowReads opaqueVirtualShadows;
 };
 
 // 구름 위 안개 pass의 자원이다: 먼 하늘빛 LUT(height fog — 대기가 없으면 1×1 검정)와 볼륨 안개

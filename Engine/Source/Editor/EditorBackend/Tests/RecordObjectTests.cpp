@@ -43,8 +43,8 @@ constexpr uint64 PackageLow = 1;
 // 할당 실패 시험이 도는 횟수의 상한이다(이 안에 모든 할당 지점을 지난다).
 constexpr uint64 MaxAttempts = 400;
 
-// 모든 필드를 기록할 수 있는 AssignNestHolder와 그럴 수 없는 AssignHolder(정적 배열 참조·Registry
-// 컨테이너를 담은 struct)를 한 패키지에 둔다.
+// 모든 필드를 기록할 수 있는 AssignNestHolder와 그럴 수 없는 AssignHolder(정적 배열 참조)를
+// 한 패키지에 둔다.
 struct Fixture {
     explicit Fixture(Allocator& allocator_) noexcept
         : allocator(allocator_), types(allocator_), registration(types, allocator_),

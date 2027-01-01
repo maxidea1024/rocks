@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <sched.h>
 #include <stdio.h>
@@ -40,6 +41,18 @@ int PosixFullSync(int descriptor) noexcept {
         return -1;
     }
     return fsync(descriptor);
+}
+
+bool PosixTryProcessResidentMemory(uint64& bytes) noexcept {
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info),
+                  &count) != KERN_SUCCESS) {
+        return false;
+    }
+
+    bytes = static_cast<uint64>(info.resident_size);
+    return true;
 }
 
 uint64 PosixThreadId() noexcept {

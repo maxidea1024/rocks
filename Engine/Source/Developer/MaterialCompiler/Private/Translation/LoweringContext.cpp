@@ -534,8 +534,9 @@ void LoweringContext::NoteTexCoordManipulation() noexcept {
 }
 
 Result<void> LoweringContext::DeferError(IrValueId value, MaterialDiagnosticCode code,
-                                         StringView message) noexcept {
-    return translator_.DeferError(value, code, node_.id, message);
+                                         StringView message,
+                                         DeferredModelCondition models) noexcept {
+    return translator_.DeferError(value, code, node_.id, message, models);
 }
 
 Result<bool> LoweringContext::UseUserSceneTexture(StringView name, uint32& index) noexcept {
@@ -583,6 +584,16 @@ LoweringContext::FindSparseVolumeTexture(Guid asset) const noexcept {
 
 const MaterialVirtualTextureFacts* LoweringContext::FindVirtualTexture(Guid asset) const noexcept {
     for (const MaterialVirtualTextureFacts& facts : translator_.Input().virtualTextures) {
+        if (facts.asset == asset) {
+            return &facts;
+        }
+    }
+
+    return nullptr;
+}
+
+const MaterialFontFacts* LoweringContext::FindFont(Guid asset) const noexcept {
+    for (const MaterialFontFacts& facts : translator_.Input().fonts) {
         if (facts.asset == asset) {
             return &facts;
         }

@@ -10,6 +10,66 @@
 
 namespace rocks::render {
 
+Result<void> Renderer::AddVirtualShadowShapes(const RenderLightTable& lights, usize viewIndex,
+                                              Array<ShadowViewSetup>& shapes) const noexcept {
+    const RenderViewResult& view = views_[viewIndex];
+    const auto add = [&](uint32 row) noexcept -> Result<void> {
+        const RenderLightDesc& light = lights.Desc(row);
+        if (!light.castVolumetricShadow ||
+            virtualShadows_.LightOf(row, viewIndex) == NoVirtualShadow) {
+            return Result<void>::Success();
+        }
+
+        if (light.kind == RenderLightKind::Directional) {
+            const RenderLightDesc sun =
+                ApplyLightShadowRule(light, ResolveLightShadowRule(light, shadowSettings_.unbuilt,
+                                                                   view.readsStaticShadows));
+            CsmCascade cascades[MaxShadowCascades];
+            const uint32 count = ComputeCsmCascades(view.view, sun, shadowSettings_, cascades);
+            for (uint32 cascade = 0; cascade < count; ++cascade) {
+                if (auto pushed = shapes.TryPushBack(
+                        MakeCascadeShadow(sun, row, static_cast<uint32>(viewIndex), cascade,
+                                          cascades[cascade], shadowSettings_));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            return Result<void>::Success();
+        }
+
+        // 해상도는 타일 테두리의 폭에만 쓰인다. 맵의 해상도는 이종 볼륨 설정이 정한다.
+        const uint32 resolution = shadowSettings_.maxResolution;
+        if (light.kind == RenderLightKind::Spot) {
+            return shapes.TryPushBack(
+                MakeSpotShadow(light, row, resolution, 1.0f, shadowSettings_));
+        }
+
+        for (uint32 face = 0; face < ShadowPointFaceCount; ++face) {
+            if (auto pushed = shapes.TryPushBack(
+                    MakePointFaceShadow(light, row, face, resolution, 1.0f, shadowSettings_));
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    for (const uint32 row : view.lights.directional) {
+        if (auto added = add(row); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+        if (auto added = add(view.lights.local[index]); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept {
     uint32 overLimit = 0;
     uint32 setupFailures = 0;
@@ -51,14 +111,29 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
 
     const HeterogeneousVolumeVoxelGrid* voxelGrid =
         gridPipeline ? &heterogeneousVolumeGrid_ : nullptr;
+    Array<ShadowViewSetup> shapes(*allocator_);
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
         const bool wanted = volumesWanted(result);
+        Span<const ShadowViewSetup> shadowViews = shadows_.GroupViews(result.shadowGroup);
+        if (wanted && heterogeneousVolume_.shadows &&
+            virtualShadows_.NumberOf(viewIndex) != NoVirtualShadow) {
+            shapes.Clear();
+            if (auto copied = shapes.TryAppend(shadowViews); !copied) {
+                return copied;
+            }
+
+            if (auto added = AddVirtualShadowShapes(scene.Lights(), viewIndex, shapes); !added) {
+                return added;
+            }
+
+            shadowViews = shapes.View();
+        }
+
         if (auto built = BuildHeterogeneousVolumeShadowView(
                 scene.HeterogeneousVolumes(), scene.Lights(), result.lights, result.lightGrid,
-                shadows_.GroupViews(result.shadowGroup), static_cast<uint32>(viewIndex),
-                heterogeneousVolume_, result.view, wanted, result.heterogeneousVolumeShadows,
-                voxelGrid);
+                shadowViews, static_cast<uint32>(viewIndex), heterogeneousVolume_, result.view,
+                wanted, result.heterogeneousVolumeShadows, voxelGrid);
             !built) {
             return built;
         }

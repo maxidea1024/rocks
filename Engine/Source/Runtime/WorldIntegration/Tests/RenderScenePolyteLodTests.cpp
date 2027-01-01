@@ -21,11 +21,14 @@ constexpr int32 FarLod = 2;
 constexpr render::RenderPolyteUse Draws{true, true};
 constexpr render::RenderPolyteUse OnlyOpaque{true, false};
 constexpr render::RenderPolyteUse DrawsNothing{false, true};
+constexpr render::RenderPolyteUse IgnoresNearOverride{true, true, false};
 // LOD 0만 slot 1을 쓴다. 그 머티리얼이 LOD 0의 Polyte만 막게 한다.
 constexpr uint32 NearSlots[] = {0, 1};
 constexpr uint32 FarSlots[] = {0};
 constexpr AssetId NearMaterial = LightFunctionAsset;
 constexpr AssetId OtherNearMaterial = BrokenLightFunctionAsset;
+// NearMaterial의 Polyte 대체 머티리얼이다.
+constexpr AssetId NearOverride{Guid{0x5253504c00000000ull, 1}};
 // 막은 것을 찾고, 새 LOD를 올리고, 컴포넌트가 바꾸고, 옛것을 놓기까지 넉넉한 프레임 수다.
 constexpr int32 SettleFrames = 6;
 
@@ -350,6 +353,60 @@ static void CheckBlockingMaterial(bool hidesUnused) noexcept {
 TEST(WorldIntegration_PolyteLodRemembersTheBlockingMaterial) {
     for (const bool hidesUnused : {false, true}) {
         CheckBlockingMaterial(hidesUnused);
+    }
+}
+
+// 대체 머티리얼이 있으면 그것으로 판정하고(Docs/Design/Polyte 12.4절), LOD 0을 올릴 때 함께
+// 기다린다.
+static void CheckOverrideDecides(bool hidesUnused) noexcept {
+    PolyteRig rig;
+    rig.resources.hidesUnused = hidesUnused;
+    FakeResources::Entry& near = rig.resources.Ensure(NearMaterial);
+    near.polyte = PolyteMaterialSupport::Unsupported;
+    near.polyteOverride = NearOverride;
+    FakeResources::Entry& replacement = rig.resources.Ensure(NearOverride);
+    replacement.state = MaterialRenderState::Ready;
+    REQUIRE(rig.ShowFar());
+    CHECK(rig.Settles(FarLod, 0) && rig.Users(NearOverride) == 1);
+
+    // 렌더러가 대체를 쓰지 않으면 원래 머티리얼이 막는다.
+    REQUIRE(rig.Answer(IgnoresNearOverride));
+    CHECK(rig.Settles(FarLod, FarLod));
+    CHECK(rig.Users(NearOverride) == 0 && rig.Users(NearMaterial) == 1);
+
+    // 다시 쓰면 대체가 준비될 때까지 지금 LOD를 그린다.
+    replacement.state = MaterialRenderState::Loading;
+    REQUIRE(rig.Answer(Draws));
+    CHECK(rig.KeepsLods(FarLod, FarLod) && rig.Users(NearOverride) == 1);
+    replacement.state = MaterialRenderState::Ready;
+    CHECK(rig.Settles(FarLod, 0));
+
+    // 대체가 막으면 원래 머티리얼과 함께 잡아 둔다.
+    replacement.polyte = PolyteMaterialSupport::Unsupported;
+    CHECK(rig.Settles(FarLod, FarLod));
+    CHECK(rig.Users(NearOverride) == 1 && rig.Users(NearMaterial) == 1);
+
+    // 로드하지 못한 대체는 없는 것으로 보되 잡아 둔다. 놓으면 다시 로드해 보려고 LOD 0을 되풀이해
+    // 올린다.
+    replacement.polyte = PolyteMaterialSupport::Opaque;
+    CHECK(rig.Settles(FarLod, 0));
+    replacement.state = MaterialRenderState::Failed;
+    CHECK(rig.Settles(FarLod, FarLod));
+    CHECK(rig.Users(NearOverride) == 1 && rig.Users(NearMaterial) == 1);
+    replacement.state = MaterialRenderState::Ready;
+    CHECK(rig.Settles(FarLod, 0));
+
+    // 대체를 없애고 저장하면 원래 머티리얼로 판정한다.
+    near.polyteOverride = AssetId{};
+    near.polyte = PolyteMaterialSupport::Opaque;
+    rig.resources.listedMaterials[0] = NearMaterial;
+    CHECK(rig.Settles(FarLod, 0));
+    CHECK(rig.Users(NearOverride) == 0 && rig.Users(NearMaterial) == 1);
+}
+
+TEST(WorldIntegration_PolyteLodJudgesTheOverrideMaterial) {
+    for (const bool hidesUnused : {false, true}) {
+        CheckOverrideDecides(hidesUnused);
     }
 }
 

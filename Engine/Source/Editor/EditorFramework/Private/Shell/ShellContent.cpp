@@ -1,18 +1,21 @@
 #include "ShellContent.h"
 
-#include "../Console/ShellConsole.h"
 #include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <ConsoleUi/ConsoleSession.h>
+#include <ConsoleUi/OutputLog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Drawers/DrawerStyle.h>
-#include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -109,15 +112,27 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
             }
 
             ui::OutputLog::Args args{.sink = source->sink, .barEnd = context.barEnd};
-            ShellConsole* console = source->console;
+            ui::ConsoleSession* console = source->console;
             if (context.panel == ShellOutputLogPanelId && console != nullptr &&
                 console->IsAvailable()) {
                 args.onCommand =
-                    Delegate<void(StringView)>::CreateRaw(console, &ShellConsole::Execute);
+                    Delegate<void(StringView)>::CreateRaw(console, &ui::ConsoleSession::Execute);
                 args.onSuggestions = ui::SuggestionTextBox::SuggestionFactory::CreateRaw(
-                    console, &ShellConsole::Suggest);
+                    console, &ui::ConsoleSession::Suggest);
                 args.onHistory = ui::SuggestionTextBox::HistoryFactory::CreateRaw(
-                    console, &ShellConsole::ListHistory);
+                    console, &ui::ConsoleSession::ListHistory);
+            }
+
+            if (source->menus != nullptr) {
+                args.fillRowMenu =
+                    Delegate<Result<void>(ui::MenuBuilder&, ui::OutputLog&)>::CreateLambda(
+                        [menus = source->menus](ui::MenuBuilder& menu,
+                                                ui::OutputLog& shown) noexcept {
+                            MenuFillContext fill;
+                            Result<void> filled = fill.Add(shown);
+                            return filled ? menus->Fill(ShellOutputLogContextMenuName, menu, fill)
+                                          : Move(filled);
+                        });
             }
 
             if (auto ready = view.Value()->Initialize(Move(args)); !ready) {
@@ -225,14 +240,23 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     auto areaLayer = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
     // 독 영역 위 주 툴바 줄 자리다(20.11절 STD164 — UE 툴바는 탭이 아닌 고정 줄).
     auto toolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-    if (!areaLayer || !toolBar) {
-        return Result<ShellContent>::Failure(!areaLayer ? areaLayer.Error() : toolBar.Error());
+    // 옆 칸은 독 영역만 나눈다. 서랍은 옆 칸까지 덮는다(20.13절 1).
+    auto side = SharedPtr<ui::SideDrawerArea>::TryMake(allocator, allocator);
+    if (!areaLayer || !toolBar || !side) {
+        return Result<ShellContent>::Failure(!areaLayer ? areaLayer.Error()
+                                             : !toolBar ? toolBar.Error()
+                                                        : side.Error());
     }
 
     auto added = stack.Value()->TryAddSlot(toolBar.Value(), ui::Auto);
     if (added) {
-        added = areaLayer.Value()->TryAddSlot(area.Value(), ShellAreaLayer);
+        added = side.Value()->SetContent(area.Value());
     }
+
+    if (added) {
+        added = areaLayer.Value()->TryAddSlot(side.Value(), ShellAreaLayer);
+    }
+
     if (added) {
         added = drawers.Value()->Attach(areaLayer.Value(), ShellDrawerLayer);
     }
@@ -296,6 +320,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     content.toolBar = toolBar.Value();
     content.area = area.Value();
     content.drawers = drawers.Value();
+    content.side = side.Value();
     content.statusBar = status.Value().root;
     content.notifications = notifications.Value();
     content.notificationArea = notificationArea.Value();

@@ -14,6 +14,9 @@
     "AssetCategory.Basic": {
       "source": "Basic"
     },
+    "AssetCategory.Foliage": {
+      "source": "Foliage"
+    },
     "AssetCategory.Gameplay": {
       "source": "Gameplay"
     },
@@ -83,12 +86,6 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
-    "AssetKind.Font": {
-      "source": "Font"
-    },
-    "AssetKind.FontFace": {
-      "source": "Font Face"
-    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
@@ -146,6 +143,9 @@
     "AssetWindow.Error.Open": {
       "source": "The asset could not be opened ({Error}, {Diagnostic})."
     },
+    "AssetWindow.Error.Rebuild": {
+      "source": "The asset window could not be updated and was closed ({Error}). Your changes are kept. Open the asset again to continue."
+    },
     "AssetWindow.Error.Save": {
       "source": "The asset could not be saved ({Error}, {Diagnostic})."
     },
@@ -154,6 +154,18 @@
     },
     "AssetWindow.Error.Title": {
       "source": "Asset"
+    },
+    "AssetWindow.Import.Failed": {
+      "source": "''{Name}'' could not be imported: {Reason}."
+    },
+    "AssetWindow.Import.FailedTitle": {
+      "source": "Import"
+    },
+    "AssetWindow.Import.SucceededFrom": {
+      "source": "Successfully Imported: {Name} ({Type}) from file ({File})"
+    },
+    "AssetWindow.Import.Title": {
+      "source": "Import ''{Name}''"
     },
     "AssetWindow.Reimport.Failed": {
       "source": "''{Name}'' could not be reimported: {Reason}."
@@ -202,6 +214,9 @@
     },
     "EditorFramework.ClassPicker.Select": {
       "source": "Select"
+    },
+    "EditorFramework.EditRefused.PlacedPrefab": {
+      "source": "This actor belongs to a prefab instance. It cannot be edited in the level yet."
     },
     "EditorFramework.Menu.RedoTitle": {
       "source": "Redo {Title}"
@@ -254,6 +269,9 @@
     "ElementTree.UntitledWindow": {
       "source": "(untitled window)"
     },
+    "Import.Failure.DisabledPlugin": {
+      "source": "it needs the {Plugin} plugin, which this project turns off"
+    },
     "Import.Failure.EditOpen": {
       "source": "another edit is still in progress"
     },
@@ -263,8 +281,26 @@
     "Import.Failure.FailedDiagnostic": {
       "source": "{Error}: {Diagnostic}"
     },
+    "Import.Failure.FontNotPrebaked": {
+      "source": "this font is On Demand; change its Font Type to Prebaked to bake it again"
+    },
     "Import.Failure.Locked": {
       "source": "another process has locked the project"
+    },
+    "Import.Failure.PluginNotInBuild": {
+      "source": "it needs the {Plugin} plugin, which is not part of this editor build"
+    },
+    "Import.Failure.PluginNotStarted": {
+      "source": "the {Plugin} plugin it needs did not start"
+    },
+    "Import.Failure.RetiredImporter": {
+      "source": "the {Plugin} plugin no longer has its importer ({Importer})"
+    },
+    "Import.Failure.SourceNotPickable": {
+      "source": "its importer ({Importer}) reads a set of files written by a tool, not one chosen file"
+    },
+    "Import.Failure.UnknownImporter": {
+      "source": "its importer ({Importer}) is not available"
     },
     "Import.FileDialog.AllFiles": {
       "source": "All Import Files"
@@ -446,6 +482,12 @@
     "Shell.Commands.DuplicateToolTip": {
       "source": "Duplicates the current selection"
     },
+    "Shell.Commands.Explain": {
+      "source": "Explain This"
+    },
+    "Shell.Commands.ExplainToolTip": {
+      "source": "Asks the Assistant about the item under the mouse cursor"
+    },
     "Shell.Commands.MainFrameCategory": {
       "source": "Main Frame"
     },
@@ -538,6 +580,12 @@
     },
     "Shell.Commands.SelectAllToolTip": {
       "source": "Selects everything in the current scope"
+    },
+    "Shell.Commands.SidePanel": {
+      "source": "Toggle Side Panel"
+    },
+    "Shell.Commands.SidePanelToolTip": {
+      "source": "Opens or closes the panel at the right side of this window"
     },
     "Shell.Commands.Simulate": {
       "source": "Simulate"
@@ -677,6 +725,12 @@
     "Shell.Lighting.Completed": {
       "source": "Lighting build completed"
     },
+    "Shell.Lighting.EditBlocked": {
+      "source": "The edited level cannot be built"
+    },
+    "Shell.Lighting.EditBlockedDetail": {
+      "source": "The lighting is not saved until the problems are fixed or the edit is undone."
+    },
     "Shell.Lighting.Failed": {
       "source": "Lighting build failed"
     },
@@ -701,6 +755,9 @@
         "Time": "duration"
       }
     },
+    "Shell.Lighting.Unreadable": {
+      "source": "The edited level could not be read ({Error}). The build tries again by itself."
+    },
     "Shell.MajorTab.Home": {
       "source": "Home"
     },
@@ -716,6 +773,12 @@
     "Shell.Menu.Build.BuildLightingTip": {
       "source": "Builds the static lighting of the open level."
     },
+    "Shell.Menu.Build.BuildPaths": {
+      "source": "Build Paths"
+    },
+    "Shell.Menu.Build.BuildPathsTip": {
+      "source": "Builds the navmesh of the open level."
+    },
     "Shell.Menu.Build.BuildingTip": {
       "source": "Lighting is already being built."
     },
@@ -724,6 +787,18 @@
     },
     "Shell.Menu.Build.CancelLightingTip": {
       "source": "Stops the lighting build that is running."
+    },
+    "Shell.Menu.Build.CancelNavigation": {
+      "source": "Cancel Navigation Build"
+    },
+    "Shell.Menu.Build.CancelNavigationTip": {
+      "source": "Stops the navigation build that is running."
+    },
+    "Shell.Menu.Build.FollowEdits": {
+      "source": "Update While Editing"
+    },
+    "Shell.Menu.Build.FollowEditsTip": {
+      "source": "Starts the build over with the new scene when you edit the level during the build. Turn it off to finish a long build with the scene it started with."
     },
     "Shell.Menu.Build.High": {
       "source": "High"
@@ -739,6 +814,24 @@
     },
     "Shell.Menu.Build.MediumTip": {
       "source": "Less noise than Preview."
+    },
+    "Shell.Menu.Build.Navigation": {
+      "source": "Navigation"
+    },
+    "Shell.Menu.Build.NavigationBuildingTip": {
+      "source": "Navigation is already being built."
+    },
+    "Shell.Menu.Build.NavigationDisabledTip": {
+      "source": "Navigation is turned off for the open level."
+    },
+    "Shell.Menu.Build.NavigationNoLevelTip": {
+      "source": "Open a level to build its navmesh."
+    },
+    "Shell.Menu.Build.NavigationReadOnlyTip": {
+      "source": "The open level is read-only, so its navmesh cannot be saved."
+    },
+    "Shell.Menu.Build.NavigationTryoutTip": {
+      "source": "Stop the Tryout to build navigation."
     },
     "Shell.Menu.Build.NoLevelTip": {
       "source": "Open a level to build its lighting."
@@ -781,6 +874,12 @@
     },
     "Shell.Menu.Build.TryoutTip": {
       "source": "Stop the Tryout to build lighting."
+    },
+    "Shell.Menu.Build.UpdateNavigation": {
+      "source": "Update Navigation Automatically"
+    },
+    "Shell.Menu.Build.UpdateNavigationTip": {
+      "source": "Rebuilds the navmesh where the level changes. If this is off, use Build Paths to update it."
     },
     "Shell.Menu.Edit": {
       "source": "Edit"
@@ -887,6 +986,45 @@
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
     },
+    "Shell.MissingObjects.CancelToolTip": {
+      "source": "Leave the level read-only, so the objects stay in its file"
+    },
+    "Shell.MissingObjects.Failed": {
+      "source": "The missing objects could not be removed ({Error})"
+    },
+    "Shell.MissingObjects.Notice": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.NoticeDetail": {
+      "source": "Their types are not available. The level is read-only until they are removed."
+    },
+    "Shell.MissingObjects.NoticeDismiss": {
+      "source": "Dismiss"
+    },
+    "Shell.MissingObjects.NoticeRemove": {
+      "source": "Remove Missing Objects..."
+    },
+    "Shell.MissingObjects.Plugins": {
+      "source": "To keep them, cancel and bring back their plugins:"
+    },
+    "Shell.MissingObjects.Question": {
+      "source": "{Level} opened without {Count, plural, one {# object} other {# objects}} because their types are not available. If you remove them, the next save deletes them from the level file. Objects that were attached to them stay in the level and may move.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Shell.MissingObjects.Remove": {
+      "source": "Remove Objects"
+    },
+    "Shell.MissingObjects.RemoveToolTip": {
+      "source": "Make the level editable without the missing objects. The file changes when you save."
+    },
+    "Shell.MissingObjects.Title": {
+      "source": "Remove Missing Objects"
+    },
     "Shell.MissingPlugins.Disabled": {
       "source": "{Asset} needs the {Plugin} plugin, which this project turns off. Turn it on in {ProjectFile} and restart the editor."
     },
@@ -927,6 +1065,27 @@
     },
     "Shell.MissingReferences.Title": {
       "source": "Missing References"
+    },
+    "Shell.Navigation.Cancelled": {
+      "source": "Navigation building cancelled."
+    },
+    "Shell.Navigation.Completed": {
+      "source": "Navigation building completed."
+    },
+    "Shell.Navigation.Failed": {
+      "source": "Navigation building failed."
+    },
+    "Shell.Navigation.FailedDetail": {
+      "source": "A navmesh could not be built. The output log has the details."
+    },
+    "Shell.Navigation.Remaining": {
+      "source": "Building Navigation ({N, number})",
+      "args": {
+        "N": "number"
+      }
+    },
+    "Shell.Navigation.Title": {
+      "source": "Building Navigation"
     },
     "Shell.NewProject.BadLocation": {
       "source": "The folder path is invalid"
@@ -1217,6 +1376,28 @@
     },
     "Shell.SaveContent.Title": {
       "source": "Save Content"
+    },
+    "Shell.SidePanel.Close": {
+      "source": "Close"
+    },
+    "Shell.SidePanel.CloseKeyToolTip": {
+      "source": "Closes the side panel. {Key} opens it again.",
+      "note": "Key is a keyboard shortcut such as Alt+F1."
+    },
+    "Shell.SidePanel.CloseToolTip": {
+      "source": "Closes the side panel."
+    },
+    "Shell.SidePanel.DockAsTab": {
+      "source": "Dock as Tab"
+    },
+    "Shell.SidePanel.DockAsTabToolTip": {
+      "source": "Moves this panel into the layout as a tab."
+    },
+    "Shell.SidePanel.MoveToSide": {
+      "source": "Move to Side Panel"
+    },
+    "Shell.SidePanel.MoveToSideToolTip": {
+      "source": "Moves this panel next to the layout, at the right side of the window."
     },
     "Shell.SourceCode.Editor.SystemDefault": {
       "source": "the default application"

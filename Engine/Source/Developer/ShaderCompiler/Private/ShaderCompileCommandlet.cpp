@@ -15,6 +15,7 @@
 #include <Platform/Process.h>
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
+#include <ShaderCompiler/PluginShaderSources.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderWorkerLocation.h>
 #include <ShaderCompilerCommon/ShaderDebugSymbols.h>
@@ -31,7 +32,8 @@ constexpr char CommandName[] = "shader-compile";
 constexpr char Usage[] =
     "usage: shader-compile [--project=<dir>] --format=<id> [--format=<id>]... "
     "[--define=<NAME>=<VALUE>]... [--option=<name>=<value>]... [--out=<dir>] [--workers=<n>] "
-    "[--no-cache] [--keep-input] [--progress=console|jsonl] [--no-progress] [--parent-control] "
+    "[--no-cache] [--keep-input] [--source-layout=compact|lines] [--progress=console|jsonl] "
+    "[--no-progress] [--parent-control] "
     "<virtual path>:<entry>:<vertex|pixel|compute>...\n";
 // 진행 작업 제목이다(진행 보고 12장 — UE "Compiling Shaders" 알림 자리).
 constexpr TextLiteral CompileTaskTitle =
@@ -96,6 +98,8 @@ struct Arguments {
     StringView project;
     StringView out;
     StringView workers;
+    // 컴파일할 글의 꼴이다(compact·lines, 비면 compact).
+    StringView sourceLayout;
     bool noCache = false;
     bool keepInput = false;
     bool help = false;
@@ -156,8 +160,9 @@ bool Parse(Span<const StringView> args, Arguments& out, const char*& reason) noe
                 return false;
             }
 
-            StringView* const single[] = {&out.project, &out.out, &out.workers};
-            const char* const singleNames[] = {"--project", "--out", "--workers"};
+            StringView* const single[] = {&out.project, &out.out, &out.workers, &out.sourceLayout};
+            const char* const singleNames[] = {"--project", "--out", "--workers",
+                                               "--source-layout"};
             bool matched = false;
             for (usize index = 0; index < sizeof(single) / sizeof(single[0]); ++index) {
                 if (name == StringView(singleNames[index])) {
@@ -221,6 +226,12 @@ bool Parse(Span<const StringView> args, Arguments& out, const char*& reason) noe
             reason = "out of memory";
             return false;
         }
+    }
+
+    if (!out.sourceLayout.IsEmpty() && out.sourceLayout != "compact" &&
+        out.sourceLayout != "lines") {
+        reason = "--source-layout is compact or lines";
+        return false;
     }
 
     if (!out.help && out.jobs.IsEmpty()) {
@@ -431,6 +442,25 @@ private:
                         mounted.message);
         }
 
+        // 적은 경로의 엔진 플러그인을 연결한다. 그 모듈은 이 실행 파일에 없어도 된다.
+        Array<StringView> paths(allocator_);
+        for (const JobSpec& job : arguments_.jobs) {
+            if (!paths.TryPushBack(job.path)) {
+                return Result<int32>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        String problem(allocator_);
+        if (auto plugins =
+                MountPluginShaderSourcesOf(tree, StringView(engine_), paths.View(), problem);
+            !plugins) {
+            if (plugins.Error() == ErrorCode::OutOfMemory) {
+                return Result<int32>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Fail(output_, ExitFailed, "shader-compile: %s\n", problem.CStr());
+        }
+
         char shaders[MaxCommandPathBytes];
 
         if (arguments_.project.IsEmpty()) {
@@ -494,6 +524,8 @@ private:
         config.workRoot = workRoot_.View();
         config.workerCount = workers;
         config.keepInput = arguments_.keepInput;
+        config.sourceLayout = arguments_.sourceLayout == "lines" ? ShaderSourceLayout::SourceLines
+                                                                 : ShaderSourceLayout::Compact;
         Result<int32> result = Result<int32>::Success(ExitSucceeded);
         {
             ShaderCompileManager manager(config);

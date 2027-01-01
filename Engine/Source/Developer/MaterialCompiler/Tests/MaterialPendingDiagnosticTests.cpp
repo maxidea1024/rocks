@@ -2,9 +2,9 @@
 
 #include "MaterialGraphFixture.h"
 
-// MS2c1 시험이다(Docs/Design/MaterialSystem 6.10절 늦은 진단, 19.2.1절): TODO 노드(FontSample —
-// MPQ-Font)와 모르는 노드는 static 해석·DCE 뒤 살아 있을 때만 진단하고, 조건 값 가지로만 닿으면
-// 경고다(번역은 성공하고 원문은 그 자리를 0으로 낸다).
+// MS2c1 시험이다(Docs/Design/MaterialSystem 6.10절 늦은 진단, 19.2.1절): TODO
+// 노드(TextureCollection — MPQ-TextureCollection)와 모르는 노드는 static 해석·DCE 뒤 살아 있을 때만
+// 진단하고, 조건 값 가지로만 닿으면 경고다(번역은 성공하고 원문은 그 자리를 0으로 낸다).
 using namespace rocks;
 using namespace rocks::material;
 namespace material_pending_diagnostic_tests_file {
@@ -24,17 +24,18 @@ TEST(MaterialPending_ReachedTodoNodeIsError) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     GraphFixture fixture(env);
-    const Guid font = fixture.Add("Material.FontSample");
-    fixture.Connect(font, "R", OutputNodeId, "AmbientOcclusion");
+    const Guid collection = fixture.Add("Material.TextureCollection");
+    fixture.Connect(collection, "TextureCount", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation out(env.allocator);
     REQUIRE(Translate(fixture, Traits(), out));
     CHECK(!out.succeeded);
-    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, font));
+    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, collection));
+    constexpr StringView Prerequisite = "MPQ-TextureCollection";
     bool named = false;
     for (const nodegraph::GraphDiagnostic& diagnostic : out.diagnostics.items) {
         const StringView text = diagnostic.message.View();
-        for (usize at = 0; at + 8 <= text.ByteCount(); ++at) {
-            named = named || StringView(text.Data() + at, 8) == StringView("MPQ-Font");
+        for (usize at = 0; at + Prerequisite.ByteCount() <= text.ByteCount(); ++at) {
+            named = named || StringView(text.Data() + at, Prerequisite.ByteCount()) == Prerequisite;
         }
     }
 
@@ -46,10 +47,10 @@ TEST(MaterialPending_DeadNodesAreSilent) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     GraphFixture fixture(env);
-    const Guid font = fixture.Add("Material.FontSample");
+    const Guid collection = fixture.Add("Material.TextureCollection");
     const Guid unknown = fixture.Add("Material.DoesNotExist");
     const Guid add = fixture.Add("Material.Add");
-    fixture.Connect(font, "R", add, "A");
+    fixture.Connect(collection, "TextureCount", add, "A");
     fixture.Connect(unknown, "Result", add, "B");
     const Guid lerp = fixture.Add("Material.LinearInterpolate");
     fixture.Connect(AddConstant(fixture, 0.25f), "Result", lerp, "A");
@@ -69,10 +70,10 @@ TEST(MaterialPending_ConditionalBranchWarns) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     GraphFixture fixture(env);
-    const Guid font = fixture.Add("Material.FontSample");
+    const Guid collection = fixture.Add("Material.TextureCollection");
     const Guid select = fixture.Add("Material.RenderPathSwitch");
     fixture.Connect(AddConstant(fixture, 0.1f), "Result", select, "Default");
-    fixture.Connect(font, "R", select, "Deferred");
+    fixture.Connect(collection, "TextureCount", select, "Deferred");
     fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation out(env.allocator);
     REQUIRE(Translate(fixture, Traits(), out));
@@ -86,13 +87,13 @@ TEST(MaterialPending_ConditionalBranchWarns) {
 
     // 같은 노드가 조건 밖으로도 닿으면 오류다.
     GraphFixture both(env);
-    const Guid shared = both.Add("Material.FontSample");
+    const Guid shared = both.Add("Material.TextureCollection");
     const Guid path = both.Add("Material.RenderPathSwitch");
     both.Connect(AddConstant(both, 0.1f), "Result", path, "Default");
-    both.Connect(shared, "R", path, "Deferred");
+    both.Connect(shared, "TextureCount", path, "Deferred");
     const Guid add = both.Add("Material.Add");
     both.Connect(path, "Result", add, "A");
-    both.Connect(shared, "G", add, "B");
+    both.Connect(shared, "TextureCount", add, "B");
     both.Connect(add, "Result", OutputNodeId, "AmbientOcclusion");
     MaterialTranslation plain(env.allocator);
     REQUIRE(Translate(both, Traits(), plain));

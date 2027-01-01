@@ -191,6 +191,18 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
+        auto migrated = MigrateDetached(type, fromVersion, toVersion, record,
+                                        frame->structure.StructOps().migrate);
+        if (!migrated) {
+            return Result<Span<const uint8>>::Failure(migrated.Error());
+        }
+
+        return KeepMigratedField(type, fromVersion, Move(migrated.Value()));
+    }
+
+    Result<Array<uint8>> MigrateDetached(TypeId type, uint32 fromVersion, uint32 toVersion,
+                                         Span<const uint8> record,
+                                         RecordMigration own) noexcept override {
         // 로드 옵션 override를 먼저 묻고(Unsupported면 다음), 타입이 등록한 마이그레이션을 쓴다.
         Result<Array<uint8>> migrated = Result<Array<uint8>>::Failure(ErrorCode::Unsupported);
         if (options_.migrateStruct) {
@@ -198,16 +210,16 @@ public:
                                               options_.migrationUser);
         }
 
-        const RecordMigration own = frame->structure.StructOps().migrate;
         if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
-            migrated = own(allocator_, type, fromVersion, toVersion, record);
+            return own(allocator_, type, fromVersion, toVersion, record);
         }
 
-        if (!migrated) {
-            return Result<Span<const uint8>>::Failure(migrated.Error());
-        }
+        return migrated;
+    }
 
-        const usize bytes = migrated.Value().Size();
+    Result<Span<const uint8>> KeepMigratedField(TypeId type, uint32 fromVersion,
+                                                Array<uint8>&& content) noexcept override {
+        const usize bytes = content.Size();
         if (bytes > budget_.limits.maxBytes ||
             bytes > budget_.limits.maxMigrationBytes - budget_.migrationBytes) {
             return Result<Span<const uint8>>::Failure(ErrorCode::CapacityExceeded);
@@ -225,13 +237,19 @@ public:
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
-        stored.bytes = Move(migrated.Value());
+        stored.bytes = Move(content);
         if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
         return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
+    }
+
+    Result<PackedDecodeSpace> OpenPackedSpace() noexcept override {
+        return Result<PackedDecodeSpace>::Success(MakePackedDecodeSpace(
+            allocator_, budget_.limits, budget_.limits.maxMigrationBytes - budget_.migrationBytes,
+            budget_.limits.maxTotalElements - budget_.elements));
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -684,6 +702,7 @@ BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
     if (!stored) {
         if (stored.Error() == ErrorCode::NotFound && options.skipUnknownNodeTypes) {
             node.storedType = header.Value().schema;
+            node.version = header.Value().schemaVersion;
             return Out::Success(StoredSubobjectType::Unregistered);
         }
 
@@ -698,7 +717,7 @@ BindStoredSubobjectType(TypeRegistry& types, LoadNode& node,
 
 // 1단계: 선언 subobject 노드(graph 형식 3 — Docs/Design/Prefab 10.4절)의 타입·이름을 소유 노드
 // 타입의 펼친 subobject 표에서 채운다. 소유 노드는 앞의 객체 노드여야 하고(아니면 CorruptData),
-// 표에 SubobjectGuid가 없으면(클래스에서 사라졌다 — 하위호환 없음, 다시 저장한다) InvalidArgument다
+// 표에 SubobjectGuid가 없으면(클래스에서 사라졌다) InvalidArgument다
 // (같은 (소유 노드, SubobjectGuid) 두 번은 형제 유일성이 CorruptData로 거부한다). 이름은 소유 필드
 // 도구 이름이다(소유 노드의 lease가 Stage 수명 동안 그 byte를 붙잡는다). 객체 노드는 무동작이다.
 Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) noexcept {
@@ -723,13 +742,8 @@ Result<void> ResolveDeclaredSubobjectNode(Array<LoadNode>& nodes, usize index) n
 
         node.type = owner.subobjects[entry].type;
         node.subobjectIndex = static_cast<uint32>(entry);
-        for (const FieldSchema& field : owner.fields) {
-            if (field.id == node.subobjectId) {
-                const Span<const char> name = EffectiveToolName(field);
-                node.name = StringView(name.Data(), name.Size());
-            }
-        }
-
+        const Span<const char> name = SubobjectObjectName(owner, node.subobjectId);
+        node.name = StringView(name.Data(), name.Size());
         return Result<void>::Success();
     }
 
@@ -1122,6 +1136,17 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
             node.type = desc.type;
             node.outer = desc.outer;
             node.name = desc.name;
+            // 타입과 이름은 ResolveDeclaredSubobjectNode가 소유 타입의 표에서 다시 정한다. 저장한
+            // 타입은 Record 헤더에도 있고 둘이 달라서는 안 된다(보통 노드는 Record를 열 때 본다).
+            if (desc.subobjectId != Guid{}) {
+                auto header = ReadRecordHeader(node.source);
+                if (header && header.Value().schema != desc.type) {
+                    return Output::Failure(ErrorCode::CorruptData);
+                }
+
+                node.kind = NodeKindDeclaredSubobject;
+                node.subobjectId = desc.subobjectId;
+            }
         }
     }
 
@@ -1200,23 +1225,28 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
     usize references = 0;
     usize nameBytes = 0;
     usize declaredSubobjects = 0;
+    Array<uint32> vanished(allocator);
     for (usize index = 0; index < nodes.Size(); ++index) {
         // 삭제 건너뛰기(skipNodes — Docs/Design/Prefab 13.5절 P4-D5): 표지 노드와 Outer가 삭제로
         // 건너뛴 노드인 노드. 진단은 내지 않는다(호출자가 고른 것이다). 선언 subobject 노드를 직접
         // 표지하면 InvalidArgument다(소유 객체가 늘 만든다 — 소유 노드를 표지한다).
-        if (options.skipNodes.Size() != 0) {
-            LoadNode& node = nodes[index];
-            const bool marked = options.skipNodes[index] != 0;
+        // 사라진 선언 subobject(skipMissingSubobjects)의 자손도 이 길로 건너뛴다.
+        const auto remove = [&]() noexcept {
+            nodes[index].skipped = true;
+            nodes[index].removed = true;
+            data.envelope.anyRemoved = true;
+            identity.Skip(nodes[index]);
+        };
+        {
+            const LoadNode& node = nodes[index];
+            const bool marked = options.skipNodes.Size() != 0 && options.skipNodes[index] != 0;
             if (marked && node.kind == NodeKindDeclaredSubobject) {
                 return Output::Failure(ErrorCode::InvalidArgument);
             }
 
             if (marked ||
                 (node.outer != 0 && node.outer <= index && nodes[node.outer - 1].removed)) {
-                node.skipped = true;
-                node.removed = true;
-                data.envelope.anyRemoved = true;
-                identity.Skip(node);
+                remove();
                 continue;
             }
         }
@@ -1256,7 +1286,28 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         }
 
         if (auto resolved = ResolveDeclaredSubobjectNode(nodes, index); !resolved) {
-            return Output::Failure(resolved.Error());
+            // InvalidArgument는 표에 그 항목이 없을 때만 온다(손상은 CorruptData다).
+            if (!options.skipMissingSubobjects || resolved.Error() != ErrorCode::InvalidArgument) {
+                return Output::Failure(resolved.Error());
+            }
+
+            remove();
+            nodes[index].vanished = true;
+            if (auto noted = vanished.TryPushBack(static_cast<uint32>(index)); !noted) {
+                return Output::Failure(noted.Error());
+            }
+
+            if (options.hooks != nullptr) {
+                FieldDiagnostic diagnostic;
+                diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
+                diagnostic.objectIndex = static_cast<uint32>(index);
+                diagnostic.value = UnknownNodeSkippedSubobject;
+                if (auto reported = options.hooks->Report(diagnostic); !reported) {
+                    return Output::Failure(reported.Error());
+                }
+            }
+
+            continue;
         }
 
         auto decoded = DecodeNode(allocator, types, nodes[index], static_cast<uint32>(index),
@@ -1271,6 +1322,27 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         // 생성 몫이다(노드마다 MaxClassSubobjects 이하).
         if (nodes[index].kind == NodeKindObject) {
             declaredSubobjects += nodes[index].lease.Schema().subobjects.Size();
+        }
+    }
+
+    // 사라진 노드는 이름이 없어 형제 유일성 검사를 지나간다. 같은 (소유 노드, SubobjectGuid)가
+    // 둘이면 클래스가 바뀐 것이 아니라 손상이다.
+    if (vanished.Size() > 1) {
+        if (auto spent = data.budget.Spend(uint64{vanished.Size()} * 64); !spent) {
+            return Output::Failure(spent.Error());
+        }
+
+        algo::Sort(vanished.View(), [&nodes](uint32 left, uint32 right) noexcept {
+            return nodes[left].outer != nodes[right].outer
+                       ? nodes[left].outer < nodes[right].outer
+                       : GuidLess(nodes[left].subobjectId, nodes[right].subobjectId);
+        });
+        for (usize index = 1; index < vanished.Size(); ++index) {
+            const LoadNode& previous = nodes[vanished[index - 1]];
+            const LoadNode& current = nodes[vanished[index]];
+            if (previous.outer == current.outer && previous.subobjectId == current.subobjectId) {
+                return Output::Failure(ErrorCode::CorruptData);
+            }
         }
     }
 

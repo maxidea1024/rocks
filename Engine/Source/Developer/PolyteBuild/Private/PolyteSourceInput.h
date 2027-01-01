@@ -11,7 +11,8 @@ bool ValidSource(const PolyteSourceVertices& source, Span<const uint32> indices,
 
 PolyteVertexFormat ChooseSourceFormat(const PolyteSourceVertices& source, bool tangents) noexcept;
 
-// 속성을 정점마다 이어진 배열로 바꿔 out 끝에 더한다. 오류: 할당 실패.
+// 속성을 정점마다 이어진 배열로 바꿔 out 끝에 더한다. format이 메시보다 넓으면 없는 색은 흰색이고
+// 없는 UV와 본의 영향은 0이다. tangent는 메시에 있어야 한다. 오류: 할당 실패.
 Result<void> GatherAttributes(const PolyteSourceVertices& source, const PolyteVertexFormat& format,
                               Array<float>& out) noexcept;
 

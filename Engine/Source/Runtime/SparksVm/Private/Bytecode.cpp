@@ -1,5 +1,7 @@
 #include <SparksVm/Bytecode.h>
 
+#include <Core/Math/MathUtility.h>
+
 // 참조 표 종류의 이름이다(덤프).
 
 namespace rocks::sparks {
@@ -34,6 +36,101 @@ const char* BytecodeEditNumberKindName(BytecodeEditNumberKind kind) noexcept {
     }
 
     return "?";
+}
+
+const char* BytecodeNetConditionName(BytecodeNetCondition condition) noexcept {
+    switch (condition) {
+    case BytecodeNetCondition::None:
+        return "everyone";
+    case BytecodeNetCondition::OwnerOnly:
+        return "owner-only";
+    case BytecodeNetCondition::SkipOwner:
+        return "skip-owner";
+    case BytecodeNetCondition::InitialOnly:
+        return "initial-only";
+    case BytecodeNetCondition::Count:
+        break;
+    }
+
+    return "?";
+}
+
+const char* BytecodeElementEventName(BytecodeElementEvent event) noexcept {
+    switch (event) {
+    case BytecodeElementEvent::None:
+        return "";
+    case BytecodeElementEvent::Removed:
+        return "ItemRemoved";
+    case BytecodeElementEvent::Added:
+        return "ItemAdded";
+    case BytecodeElementEvent::Changed:
+        return "ItemChanged";
+    case BytecodeElementEvent::Reset:
+        return "Reset";
+    case BytecodeElementEvent::Count:
+        break;
+    }
+
+    return "?";
+}
+
+const char* BytecodeRpcTargetName(BytecodeRpcTarget target) noexcept {
+    switch (target) {
+    case BytecodeRpcTarget::Server:
+        return "Server";
+    case BytecodeRpcTarget::AllClients:
+        return "AllClients";
+    case BytecodeRpcTarget::OwnerClient:
+        return "OwnerClient";
+    case BytecodeRpcTarget::Count:
+        break;
+    }
+
+    return "?";
+}
+
+BytecodeNetContainer BytecodeNetContainerOf(StringView type) noexcept {
+    return type.StartsWith("NetArray<")  ? BytecodeNetContainer::Array
+           : type.StartsWith("NetList<") ? BytecodeNetContainer::List
+           : type.StartsWith("NetMap<")  ? BytecodeNetContainer::Map
+           : type.StartsWith("NetSet<")  ? BytecodeNetContainer::Set
+                                         : BytecodeNetContainer::None;
+}
+
+bool BytecodeHasElementEvent(StringView type, BytecodeElementEvent event) noexcept {
+    const BytecodeNetContainer kind = BytecodeNetContainerOf(type);
+    return kind != BytecodeNetContainer::None && event != BytecodeElementEvent::None &&
+           event < BytecodeElementEvent::Count &&
+           (kind != BytecodeNetContainer::Set || event != BytecodeElementEvent::Changed);
+}
+
+namespace {
+
+double NetRangeStepCount(double minimum, double maximum, double precision) noexcept {
+    constexpr double DoubleEpsilon = 0x1p-52;
+    constexpr double MaxTolerance = 0.25;
+    const double ratio = (maximum - minimum) / precision;
+    const double nearest = math::Floor(ratio + 0.5);
+    const double tolerance =
+        4.0 * DoubleEpsilon * ((math::Abs(minimum) + math::Abs(maximum)) / precision);
+    const bool whole = nearest >= 1.0 && math::Abs(ratio - nearest) <=
+                                             (tolerance < MaxTolerance ? tolerance : MaxTolerance);
+    return whole ? nearest : math::Ceil(ratio);
+}
+
+} // namespace
+
+uint64 BytecodeNetRangeSteps(double minimum, double maximum, double precision) noexcept {
+    ROCKS_ASSERT(BytecodeNetRangeFits(minimum, maximum, precision));
+    return static_cast<uint64>(NetRangeStepCount(minimum, maximum, precision));
+}
+
+bool BytecodeNetRangeFits(double minimum, double maximum, double precision) noexcept {
+    constexpr double MaxSteps = 0xFFFF'FFFF;
+    const double span = maximum - minimum;
+    return math::IsFinite(minimum) && math::IsFinite(maximum) && math::IsFinite(precision) &&
+           math::IsFinite(span) && span > 0.0 && precision > 0.0 &&
+           NetRangeStepCount(minimum, maximum, precision) <= MaxSteps;
 }
 
 const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {

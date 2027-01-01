@@ -3,11 +3,11 @@
 #include "StaticMeshPortSettings.h"
 
 #include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
+#include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/StringView.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
@@ -100,6 +100,8 @@ bool Found(const StaticMeshPortFound& out) noexcept {
 }
 
 // User 에셋 값이 정적 메시면 그 에셋·객체다(UE ResolveStaticMesh(ObjectFrom) — Cast<UStaticMesh>).
+// 에셋 매니저 Registry의 실행 문맥을 연다: World tick 안에서는 World 문맥이 열려 있어 다른
+// Registry의 Borrow를 Get이 WrongContext로 거부한다(ObjectRefs.h Borrow::Get).
 void UserAssetMesh(AssetManager* manager, ObjectHandle object, StaticMeshPortFound& out) noexcept {
     if (manager == nullptr || object.IsNull()) {
         return;
@@ -107,27 +109,21 @@ void UserAssetMesh(AssetManager* manager, ObjectHandle object, StaticMeshPortFou
 
     ObjectRegistry& registry = manager->Registry();
     const ObjectAccessContext access = registry.OwnerAccess();
-    if (object.registry != registry.HandleDomain() ||
-        !registry.Resolve<StaticMesh>(access, object)) {
+    if (object.registry != registry.HandleDomain()) {
         return;
     }
 
-    auto outermost = registry.GetOutermost(access, object);
-    if (!outermost) {
+    const ObjectAccessScope scope(access);
+    if (!registry.Resolve<StaticMesh>(access, object)) {
         return;
     }
 
-    auto package = registry.Resolve<Package>(access, outermost.Value());
-    if (!package) {
+    auto id = OutermostPackageId(registry, access, object);
+    if (!id || id.Value().IsNull()) {
         return;
     }
 
-    auto value = package.Value().Get();
-    if (!value) {
-        return;
-    }
-
-    out.meshAsset = value.Value()->Id();
+    out.meshAsset = id.Value();
     out.meshObject = object;
 }
 

@@ -25,8 +25,9 @@ struct ServerFixture {
 
     Span<const uint8> Handle(Span<const uint8> hello, const NetAddress& from,
                              uint64 nowNs = Second) noexcept {
-        const usize size = server.HandleHello(hello, from, nowNs, stats, Span<uint8>(reply),
-                                              [this]() noexcept { return nextIndex++; });
+        const usize size =
+            server.HandleHello(hello, from, nowNs, NetWatchedTime(nowNs), stats, Span<uint8>(reply),
+                               [this]() noexcept { return nextIndex++; });
         return Span<const uint8>(reply, size);
     }
 
@@ -91,8 +92,13 @@ TEST(NetHandshake_RetransmissionGetsTheSameWelcome) {
     REQUIRE(again.Size() == NetWelcomeBytes);
     CHECK(platform::MemoryEquals(first, again.Data(), NetWelcomeBytes));
     CHECK(fixture.nextIndex == 2 && fixture.server.PendingCount() == 1);
+    // 다른 주소에는 답하지 않는다. 연결은 Welcome을 보낸 주소로 연다.
+    CHECK(fixture.Handle(hello, Peer(10)).IsEmpty());
+    CHECK(fixture.stats.Total(StatHandshakeDroppedAddress) == 1);
+    REQUIRE(fixture.server.Find(1) != nullptr);
+    CHECK(fixture.server.Find(1)->address == Peer(9));
     // 시한이 지나면 잊는다. 그 뒤의 같은 Hello는 새 handshake다.
-    fixture.server.Update(Second * 7);
+    fixture.server.Update(Second * 7, NetWatchedTime(Second * 7));
     CHECK(fixture.server.PendingCount() == 0 && !fixture.server.IsIndexUsed(1));
     CHECK(fixture.Handle(hello, Peer(9), Second * 7).Size() == NetWelcomeBytes);
     CHECK(fixture.nextIndex == 3);
@@ -141,15 +147,15 @@ TEST(NetHandshake_CookieSurvivesOneKeyChange) {
     REQUIRE(client.TryStart(fixture.server.PublicKey(), Second));
     REQUIRE(client.AcceptCookie(fixture.Handle(client.TakeHello(Second), Peer(9)), Second));
     const Span<const uint8> hello = client.TakeHello(Second);
-    fixture.server.Update(Second * 122);
-    fixture.server.Update(Second * 243);
+    fixture.server.Update(Second * 122, NetWatchedTime(Second * 122));
+    fixture.server.Update(Second * 243, NetWatchedTime(Second * 243));
     CHECK(KindOf(fixture.Handle(hello, Peer(9), Second * 243)) == NetDatagramKind::CookieReply);
     ServerFixture other;
     REQUIRE(other.Start(limits));
     NetHandshakeClient second;
     REQUIRE(second.TryStart(other.server.PublicKey(), Second));
     REQUIRE(second.AcceptCookie(other.Handle(second.TakeHello(Second), Peer(9)), Second));
-    other.server.Update(Second * 122);
+    other.server.Update(Second * 122, NetWatchedTime(Second * 122));
     CHECK(KindOf(other.Handle(second.TakeHello(Second * 122), Peer(9), Second * 122)) ==
           NetDatagramKind::Welcome);
 }

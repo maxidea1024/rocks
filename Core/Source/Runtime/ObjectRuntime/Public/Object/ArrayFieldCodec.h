@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/TypeTraits.h>
+#include <Object/PackedArrayFieldCodec.h>
 #include <Object/PropertyBagFieldCodec.h>
 
 // 필드 codec 사슬의 다섯째 조각으로 배열 필드 codec이다(Docs/Design/ReflectionFoundations.ko.md
@@ -149,6 +150,23 @@ Result<uint32> EncodeArrayField(const Container& array, ArchiveWriter& out,
 
         return Result<uint32>::Success(static_cast<uint32>(WireType::Bytes));
     } else {
+        // 소유 타입이 Packed로 지정한 숫자 struct 배열은 그래프에 묶음 하나로 쓴다(Docs/Design/
+        // PackedStructArray.ko.md 4.1절). NetArray·NetList도 원소는 이어진 배열이다. 빈 배열과
+        // 멤버를 빼는 저장은 아래의 RecordList다.
+        if constexpr (ReflectedStructField<Element>::Supported && !Traits::Registry) {
+            if (count != 0 && HasFlag(field.flags, FieldFlags::Packed) &&
+                context.PacksStructArrays()) {
+                auto packed = EncodePackedArray(array.Data(), count, sizeof(Element), out, context);
+                if (!packed) {
+                    return Result<uint32>::Failure(packed.Error());
+                }
+
+                if (packed.Value()) {
+                    return Result<uint32>::Success(static_cast<uint32>(WireType::PackedRecords));
+                }
+            }
+        }
+
         return EncodeArrayElements<Element>(array, count, out, context);
     }
 }
@@ -498,6 +516,10 @@ inline Result<void> DecodeByteArray(Array<uint8>* target, const FieldView& field
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    if (auto checked = context.CheckByteArray(count); !checked) {
+        return checked;
+    }
+
     uint64 applyWork = 0;
     if (!TryMultiply(uint64{count}, uint64{2}, applyWork) ||
         !TryAdd(applyWork, uint64{1}, applyWork)) {
@@ -747,6 +769,120 @@ Result<void> DecodeStructArray(ConstructionContext* construction, ObjectHandle o
     return ReserveArrayApply(context, count, elementBytes, 0);
 }
 
+// 묶음 배열 codec이 채울 컨테이너의 함수표다. 원소는 DecodeStructArray와 같은 방법으로 만든다.
+template <class S>
+PackedArrayTarget MakePackedArrayTarget(StructRefArray<S>& target) noexcept {
+    PackedArrayTarget result;
+    result.array = &target;
+    result.element = [](void* array, usize index) noexcept -> void* {
+        return &(*static_cast<StructRefArray<S>*>(array))[index];
+    };
+    result.resize = [](void* array, ConstructionContext* construction, ObjectHandle owner,
+                       usize count) noexcept -> Result<void> {
+        if (construction == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return construction->AssignElements(owner, *static_cast<StructRefArray<S>*>(array), count);
+    };
+    return result;
+}
+
+// 원소 단위 복제 컨테이너도 기반인 Array로 채운다.
+template <class S>
+PackedArrayTarget MakePackedArrayTarget(Array<S>& target) noexcept {
+    PackedArrayTarget result;
+    result.array = &target;
+    result.contiguous = true;
+    result.element = [](void* array, usize index) noexcept -> void* {
+        return static_cast<Array<S>*>(array)->Data() + index;
+    };
+    result.resize = [](void* array, ConstructionContext*, ObjectHandle,
+                       usize count) noexcept -> Result<void> {
+        Array<S>& values = *static_cast<Array<S>*>(array);
+        values.Clear();
+        if (auto reserved = values.TryReserve(count); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            Result<S*> added = Result<S*>::Failure(ErrorCode::Unsupported);
+            if constexpr (IsConstructibleV<S, Allocator&>) {
+                added = values.TryEmplaceBack(values.GetAllocator());
+            } else {
+                added = values.TryEmplaceBack();
+            }
+
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    return result;
+}
+
+// 묶음으로 저장한 struct 원소 배열(wire PackedRecords)의 decode다(Docs/Design/
+// PackedStructArray.ko.md 4.2절). 필드의 Packed 지정과 무관하게 읽는다. 옛 버전 struct가 있으면
+// 1단계가 이관해 보관한 값(필드 하나짜리 Record)을 두 단계가 보통 배열처럼 읽는다. 그 값은 원소의
+// 구성이 달라졌으면 RecordList일 수 있다.
+template <class Container>
+Result<void> DecodePackedStructArray(ConstructionContext* construction, ObjectHandle owner,
+                                     Container* target, const FieldView& field,
+                                     FieldDecodeContext& context) noexcept {
+    using Element = typename ArrayField<Container>::Element;
+    usize elementBytes = sizeof(Element);
+    if constexpr (ArrayField<Container>::Registry) {
+        elementBytes += sizeof(void*);
+        // Registry 컨테이너는 적용만 채운다(관찰 struct는 참조를 담지 않는다).
+        target = construction != nullptr ? target : nullptr;
+    }
+
+    PackedArrayTarget filled;
+    if (target != nullptr) {
+        if constexpr (ArrayField<Container>::Registry) {
+            filled = MakePackedArrayTarget(*target);
+        } else {
+            Array<Element>& values = *target;
+            filled = MakePackedArrayTarget(values);
+        }
+    }
+
+    const PackedArrayTarget* const sink = target != nullptr ? &filled : nullptr;
+    auto opened = OpenPackedArray(field, context);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    if (opened.Value().migrated.IsEmpty()) {
+        return DecodePackedArray(construction, owner, sink, elementBytes, opened.Value().reader,
+                                 context);
+    }
+
+    const TypeSchema& schema = context.Current()->structure.Schema();
+    auto scope = context.OpenMigratedRecord(opened.Value().migrated, schema.id, schema.version);
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    auto migrated = context.CurrentRecord()->Next();
+    if (!migrated) {
+        return Result<void>::Failure(migrated.Error());
+    }
+
+    if (migrated.Value().wireType == static_cast<uint32>(WireType::RecordList)) {
+        return DecodeStructArray(construction, owner, target, migrated.Value(), context);
+    }
+
+    auto reader = context.OpenPackedRecords(migrated.Value());
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    return DecodePackedArray(construction, owner, sink, elementBytes, reader.Value(), context);
+}
+
 // 지금 위치(배열 필드)의 저장값 field를 해석한다(5.6절). 세 방식은 struct와 같다: 검증
 // (construction·target null — 원소를 할당하지 않는다), 관찰(construction null, target = 관찰 임시
 // 값 안의 컨테이너 — ObservationScratch 원소로 채운다, 참조 없는 struct라 Array<E>만 온다), 적용(둘
@@ -772,7 +908,7 @@ Result<void> DecodeArrayField(ConstructionContext* construction, ObjectHandle ow
         return Result<void>::Failure(wire.Error());
     }
 
-    if (field.wireType != wire.Value()) {
+    if (!FieldAcceptsWire(schema, field.wireType, context.ReferenceWireType())) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -783,6 +919,10 @@ Result<void> DecodeArrayField(ConstructionContext* construction, ObjectHandle ow
     if constexpr (ReflectedStructField<Element>::Supported) {
         if (!MatchesStructView<Element>(context)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (field.wireType != wire.Value()) {
+            return DecodePackedStructArray(construction, owner, target, field, context);
         }
 
         return DecodeStructArray(construction, owner, target, field, context);

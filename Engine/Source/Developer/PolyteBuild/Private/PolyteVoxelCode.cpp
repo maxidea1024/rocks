@@ -28,7 +28,7 @@ uint32 ClusterVoxelLimit(const PolyteVertexFormat& format) noexcept {
     return math::Min((PolyteRootPageWords - Fixed) * 32 / bits, PolyteClusterMaxVoxels);
 }
 
-void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster,
+void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster, bool skinned,
                    ClusterCode& out) noexcept {
     const Span<const PolyteBrick> bricks = set.Bricks(cluster);
     int32 lows[3] = {bricks[0].x, bricks[0].y, bricks[0].z};
@@ -38,7 +38,7 @@ void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster,
         lows[1] = math::Min(lows[1], brick.y);
         lows[2] = math::Min(lows[2], brick.z);
         lastBone = math::Max(lastBone, uint32{brick.bone});
-        if (set.format.influences != 0) {
+        if (skinned) {
             out.bones.Add(brick.bone);
         }
     }
@@ -50,7 +50,7 @@ void MeasureBricks(const PolyteClusterSet& set, const PolyteCluster& cluster,
     out.boxMin = cluster.boxMin;
     out.boxMax = cluster.boxMax;
     out.positionWords = PolyteBrickHeaderWords + cluster.brickCount * PolyteBrickWords;
-    if (set.format.influences != 0) {
+    if (skinned) {
         out.influences = 1;
         out.boneIndexBits = BitsForRange(lastBone);
         out.skinWords =

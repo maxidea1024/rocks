@@ -26,7 +26,7 @@ Rocks도 같은 구조로 한다. 그래서 Rocks.Build에 공유 라이브러�
      - 호스트 키는 `windows-x64`·`macos-arm64`처럼 아키텍처를 포함한다(계획 §2.5: x64·ARM64 산출물을 섞지 않는다).
      - 지원 개발 호스트는 Windows·macOS뿐이다(`Programs/Rocks.Build/Toolchain.cs:21–25`).
      - 포매터 설치(`Build/InstallFormatter.ps1`, `out/toolchains`)는 빌드 입력이 아니므로 기존 관례를 유지한다.
-   - `role` 값: `runtime`(워커가 여는 공유 라이브러리), `redist`(Runtime 실행 파일 옆에 복사만 하는 재배포 파일, 9절 Agility SDK), `symbols`(PDB·dSYM), `tool`(워커가 실행하는 프로그램), `notice`. 링크하지 않으므로 import library는 두지 않는다. `runtime`과 `tool`은 셰이더 도구에만 쓴다. 이 두 role의 파일이 있으면 셰이더 도구로 보고 도구 표에 넣는다(9절). 셰이더와 상관없이 실행 중에 여는 라이브러리(CEF, DLSS, XeSS)는 `redist`다.
+   - `role` 값: `runtime`(워커가 여는 공유 라이브러리), `redist`(Runtime 실행 파일 옆에 복사만 하는 재배포 파일, 9절 Agility SDK), `symbols`(PDB·dSYM), `tool`(워커가 실행하는 프로그램), `notice`, `test`(시험만 여는 파일, 출처 `package` 전용 — [고정한 WARP](../PinnedWarp.ko.md) 2절). 링크하지 않으므로 import library는 두지 않는다. `runtime`과 `tool`은 셰이더 도구에만 쓴다. 이 두 role의 파일이 있으면 셰이더 도구로 보고 도구 표에 넣는다(9절). 셰이더와 상관없이 실행 중에 여는 라이브러리(CEF, DLSS, XeSS)는 `redist`다.
    - **공개 헤더는 저장소에 둔다.** 같은 버전의 `dxcapi.h`·`spirv_cross_c.h`·`libspirv.h`는 작은 텍스트 파일이므로 `Engine/Source/ThirdParty/<Lib>/Include/`에 커밋하고 manifest가 파일 SHA-256을 가진다(외부 include 옵션이 금지이므로 기존 `adapterHeaders`와 같은 방식으로 경고 0을 확인한다). 그래서 워커와 ShaderFormat 모듈은 bootstrap 없이 빌드되고, 기본 빌드와 Foundation CI는 사용자 저장소에 기대지 않는다. bootstrap이 필요한 것은 워커가 도구를 여는 실행·시험뿐이다.
    - **저장 위치.** 바이너리는 저장소와 `out/`에 두지 않는다.
      - 사용자 단위 내용 주소 저장소를 쓴다. Windows는 `%LOCALAPPDATA%\Rocks\ThirdParty\<archive sha256>\`, macOS는 `~/Library/Application Support/Rocks/ThirdParty/<archive sha256>/`이다. archive 단위로 풀어 둔다: 한 도구의 공유 라이브러리가 같은 디렉터리의 다른 라이브러리에 의존할 수 있기 때문이다(P10 `Open`이 같은 디렉터리 의존을 푼다). `Caches`는 OS가 지울 수 있어 쓰지 않는다. 선택 미러 경로도 둔다.
@@ -36,7 +36,10 @@ Rocks도 같은 구조로 한다. 그래서 Rocks.Build에 공유 라이브러�
    - 받은 파일은 임시 경로에 쓰고 archive·파일 SHA-256을 검사한 뒤 옮긴다. 검사에 실패하면 오류다. macOS에서는 SHA 검사 뒤 quarantine 확장 속성(`com.apple.quarantine`)을 확인해 지운다(브라우저로 받은 미러 파일을 `dlopen`하면 Gatekeeper가 막는다). 저장소의 파일은 그 밖에는 고치지 않는다(install name 수정과 서명은 도구 빌드에서 끝낸다).
    - **로드 규칙.** binary 항목의 파일을 여는 것은 `Programs/ShaderCompileWorker`와 그 안의 `Developer/ShaderFormat*`뿐이다(9절).
    - **FXC.** System32의 `d3dcompiler_47.dll`은 OS 빌드마다 다르므로 쓰지 않는다.
-     - 버전을 고정한 Windows SDK를 설치하고, bootstrap이 그 SDK의 버전별 사본 `bin/10.0.22621.0/x64/d3dcompiler_47.dll`을 SHA-256 검사 뒤 저장소로 복사한다(개정 22).
+     - 버전을 고정한 Windows SDK를 설치하고, bootstrap이 그 SDK의 버전별 사본 `bin/10.0.22621.0/x64/d3dcompiler_47.dll`을 SHA-256 검사 뒤 저장소로 복사한다(개정 22). 그 파일이 없거나 고정한 것과 다르면 공식 패키지에서 받는다(개정 124).
+       - SDK 설치기와 Visual Studio 구성 요소는 같은 버전 번호로 나중에 고친 파일을 준다(2026-12-31 실측: GitHub 러너에서 구성 요소 `Windows11SDK.22621`을 설치하니 같은 경로의 파일이 `ce013eb1…`이었다). 그래서 새 컴퓨터에서는 SDK를 설치해도 bootstrap이 실패했다.
+       - 대신 받는 것은 Microsoft의 NuGet 패키지 `Microsoft.Windows.SDK.CPP` 10.0.22621.2428이다. 고정한 파일이 `c/bin/10.0.22621.0/x64/d3dcompiler_47.dll`에 byte까지 같다. 패키지(158 MB)와 꺼낸 파일을 각각 SHA-256으로 확인한다. 패키지의 사용 조건은 Windows SDK와 같다. 주소와 SHA는 manifest의 `sdk.package`에 있고, 우리가 다시 게시하지 않는다.
+       - 받은 파일의 저장 위치는 파일 SHA-256이라 전과 같다. 이미 받은 컴퓨터는 다시 받지 않는다.
        - 버전 구분 없는 `Redist/D3D/x64/d3dcompiler_47.dll`은 쓰지 않는다. 나중에 설치한 SDK가 같은 경로를 덮어쓴다(2026-11-21 실측: SDK 10.0.26100을 설치한 기계에서 그 파일이 10.0.26100.9457, `1da540a0…`가 되어 bootstrap이 SHA 불일치로 실패했다).
        - 버전별 사본은 같은 파일 버전 10.0.22621.2428·크기 4,916,728 B이지만 SHA-256이 `Redist` 본과 다르다(`289767b4…` 대 `af7b99be…`). 고정은 버전별 사본 쪽으로 한다.
        - 버전별 사본은 REDIST.TXT 목록에 없다(목록은 `Redist\D3D\x64\` 경로로 적는다). bootstrap의 저장소 복사는 설치한 사람 자신의 기계에서 쓰는 것이라 재배포가 아니다. 개발 도구 묶음에 넣어 다른 사람에게 줄 때는 아래 재배포 조건대로 `Redist\D3D\x64` 본을 써야 하고, 그 묶음을 만들 때 그 본을 따로 고정한다.

@@ -35,6 +35,14 @@ inline constexpr shader::ShaderParameterLayout ViewDepthLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
     shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
+inline constexpr shader::ShaderParameterLayout VirtualShadowLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteVirtualShadowParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
+inline constexpr shader::ShaderParameterLayout VirtualShadowRasterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteVirtualShadowRasterParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
@@ -57,6 +65,26 @@ inline bool FormatHasPolyte(const shader::ShaderFormatFacts& format) noexcept {
 inline bool ShouldCompile(shader::VertexInputTypeId, uint32,
                           const shader::ShaderFormatFacts& format) noexcept {
     return FormatHasPolyte(format);
+}
+
+// 가상 그림자의 풀에 그릴 수 있는 형식이다: 픽셀 셰이더가 텍스처에 원자 연산으로 쓴다
+// (Docs/Design/VirtualShadows 결정 VSD5).
+inline bool FormatHasVirtualShadows(const shader::ShaderFormatFacts& format) noexcept {
+    return FormatHasPolyte(format) && (format.features & shader::ShaderFeaturePixelStorage) != 0;
+}
+
+inline bool ShouldCompileVirtualShadow(shader::VertexInputTypeId, uint32,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    return FormatHasVirtualShadows(format);
+}
+
+// 화면을 고르는 culling이다. 퍼뮤테이션 1이 가상 그림자의 view를 고른다.
+inline constexpr shader::ShaderPermutationDimension ViewCullDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(PolyteVirtualShadowsDimension)};
+
+inline bool ShouldCompileViewCull(shader::VertexInputTypeId, uint32 permutation,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return permutation == 0 ? FormatHasPolyte(format) : FormatHasVirtualShadows(format);
 }
 
 constexpr shader::ShaderTypeDesc MakeRasterType(const shader::ShaderTypeName& type,
@@ -84,6 +112,33 @@ MakeComputeType(const shader::ShaderTypeName& type, const char* path,
 constexpr shader::ShaderTypeDesc MakeCullType(const shader::ShaderTypeName& type,
                                               const char* path) noexcept {
     return MakeComputeType(type, path, CullLayouts);
+}
+
+constexpr shader::ShaderTypeDesc MakeViewCullType(const shader::ShaderTypeName& type,
+                                                  const char* path) noexcept {
+    shader::ShaderTypeDesc desc = MakeCullType(type, path);
+    desc.permutation.dimensions = ViewCullDimensions;
+    desc.shouldCompile = &ShouldCompileViewCull;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeVirtualShadowType(const shader::ShaderTypeName& type,
+                                                       uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, "/Engine/Private/Polyte/PolyteVirtualShadowDepth.rsf",
+                                   type.name, stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VirtualShadowLayouts;
+    desc.shouldCompile = &ShouldCompileVirtualShadow;
+    desc.requiredFeatures = shader::ShaderFeaturePixelStorage;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeVirtualShadowRasterType() noexcept {
+    shader::ShaderTypeDesc desc = MakeComputeType(
+        PolyteVirtualShadowRasterComputeType,
+        "/Engine/Private/Polyte/PolyteVirtualShadowRaster.rsf", VirtualShadowRasterLayouts);
+    desc.shouldCompile = &ShouldCompileVirtualShadow;
+    return desc;
 }
 
 constexpr shader::ShaderTypeDesc
@@ -118,12 +173,12 @@ constexpr shader::ShaderTypeDesc MakeSurfaceType(const shader::ShaderTypeName& t
     return desc;
 }
 
-inline constexpr shader::ShaderTypeDesc InstanceCullComputeDesc =
-    MakeCullType(PolyteInstanceCullComputeType, "/Engine/Private/Polyte/PolyteInstanceCull.rsf");
+inline constexpr shader::ShaderTypeDesc InstanceCullComputeDesc = MakeViewCullType(
+    PolyteInstanceCullComputeType, "/Engine/Private/Polyte/PolyteInstanceCull.rsf");
 inline constexpr shader::ShaderTypeDesc NodeCullComputeDesc =
-    MakeCullType(PolyteNodeCullComputeType, "/Engine/Private/Polyte/PolyteNodeCull.rsf");
+    MakeViewCullType(PolyteNodeCullComputeType, "/Engine/Private/Polyte/PolyteNodeCull.rsf");
 inline constexpr shader::ShaderTypeDesc ClusterCullComputeDesc =
-    MakeCullType(PolyteClusterCullComputeType, "/Engine/Private/Polyte/PolyteClusterCull.rsf");
+    MakeViewCullType(PolyteClusterCullComputeType, "/Engine/Private/Polyte/PolyteClusterCull.rsf");
 inline constexpr shader::ShaderTypeDesc CullArgsComputeDesc =
     MakeCullType(PolyteCullArgsComputeType, "/Engine/Private/Polyte/PolyteCullArgs.rsf");
 inline constexpr shader::ShaderTypeDesc CullCountersComputeDesc =
@@ -180,6 +235,16 @@ inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
     MakeShadowDepthType(PolyteShadowDepthPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc VirtualShadowVertexDesc =
+    MakeVirtualShadowType(PolyteVirtualShadowVertexType, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc VirtualShadowPixelDesc =
+    MakeVirtualShadowType(PolyteVirtualShadowPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc VirtualShadowVoxelVertexDesc =
+    MakeVirtualShadowType(PolyteVirtualShadowVoxelVertexType, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc VirtualShadowVoxelPixelDesc =
+    MakeVirtualShadowType(PolyteVirtualShadowVoxelPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc VirtualShadowRasterComputeDesc =
+    MakeVirtualShadowRasterType();
 inline constexpr shader::ShaderTypeDesc ViewDepthVertexDesc =
     MakeViewDepthType(PolyteViewDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ViewDepthPixelDesc =

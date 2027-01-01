@@ -2,7 +2,14 @@
 
 #include <AssetCooker/CookKeys.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/PackageClassDefaults.h>
+#include <AssetTestFixtures/DeclaredSubobjectAssets.generated.h>
+#include <AssetTestFixtures/DeclaredSubobjectAssets.h>
+#include <AssetTestFixtures/TestAssets.generated.h>
 #include <Core/FileError.h>
+#include <Object/GeneratedFieldCodec.h>
+#include <Object/ModuleRegistration.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <ContentHashing/ContentHasher.h>
@@ -19,7 +26,109 @@ namespace cook_keys_tests_file {
 
 using namespace rocks::cook_test;
 
+// 숫자만 담은 struct와 그 배열 하나를 가진 struct다(타입 표 지문의 Packed 시험).
+struct KeyPoint {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct PointTable {
+    explicit PointTable(Allocator& allocator) noexcept : points(allocator) {
+    }
+
+    Array<KeyPoint> points;
+};
+
+} // namespace cook_keys_tests_file
+
+namespace rocks {
+
+template <>
+struct GeneratedType<cook_keys_tests_file::KeyPoint> {
+    static constexpr bool ContainsStrongReference = false;
+    static constexpr bool ContainsReferenceArray = false;
+
+    static constexpr TypeId Id() noexcept {
+        return TypeId{0x436f6f6b4b657954ull, 3};
+    }
+
+    static void Trace(const cook_keys_tests_file::KeyPoint&, TraceVisitor&) noexcept {
+    }
+};
+
+template <>
+struct GeneratedType<cook_keys_tests_file::PointTable> {
+    static constexpr bool ContainsStrongReference = false;
+    static constexpr bool ContainsReferenceArray = false;
+
+    static constexpr TypeId Id() noexcept {
+        return TypeId{0x436f6f6b4b657954ull, 1};
+    }
+
+    static void Trace(const cook_keys_tests_file::PointTable&, TraceVisitor&) noexcept {
+    }
+};
+
+} // namespace rocks
+
+namespace cook_keys_tests_file {
+
 namespace {
+
+FieldSchema FloatField(Guid id, Span<const char> name) noexcept {
+    FieldSchema field;
+    field.id = id;
+    field.name = name;
+    field.value = {ValueKind::Float32, TypeId{}};
+    return field;
+}
+
+// PointTable과 그 원소 struct를 등록한다. flags는 배열 필드의 FieldFlags다.
+struct PackedTableTypes {
+    PackedTableTypes(TypeRegistry& types, Allocator& allocator, uint32 flags) noexcept
+        : registration(types, allocator) {
+        constexpr Guid PointsId{0x436f6f6b4b657954ull, 2};
+        FieldSchema field;
+        field.id = PointsId;
+        field.flags = flags;
+        field.name = {"points", 6};
+        field.value = {ValueKind::Array, TypeId{}};
+        field.element = {ValueKind::Struct, TypeIdOf<KeyPoint>()};
+        field.maxElements = MaxPoints;
+        TypeSchema schema;
+        schema.id = GeneratedType<PointTable>::Id();
+        schema.version = 1;
+        schema.fields = Span<const FieldSchema>(&field, 1);
+        schema.name = {"PointTable", 10};
+        const RuntimeStructFieldOps fieldOps[] = {
+            detail::StructFieldOps<PointTable, &PointTable::points>(PointsId)};
+        RuntimeStructOps ops = MakeRuntimeStructOps<PointTable>();
+        ops.fields = fieldOps;
+        constexpr Guid XId{0x436f6f6b4b657954ull, 4};
+        constexpr Guid YId{0x436f6f6b4b657954ull, 5};
+        const FieldSchema pointFields[] = {FloatField(XId, {"x", 1}), FloatField(YId, {"y", 1})};
+        TypeSchema point;
+        point.id = GeneratedType<KeyPoint>::Id();
+        point.version = 1;
+        point.fields = pointFields;
+        point.name = {"KeyPoint", 8};
+        const RuntimeStructFieldOps pointFieldOps[] = {
+            detail::StructFieldOps<KeyPoint, &KeyPoint::x>(XId),
+            detail::StructFieldOps<KeyPoint, &KeyPoint::y>(YId)};
+        RuntimeStructOps pointOps = MakeRuntimeStructOps<KeyPoint>();
+        pointOps.fields = pointFieldOps;
+        ready = registration.RegisterStructIfAbsent(point, pointOps).IsOk() &&
+                registration.RegisterStructIfAbsent(schema, ops).IsOk();
+    }
+
+    bool Unregister() noexcept {
+        return registration.Unregister().IsOk();
+    }
+
+    static constexpr uint32 MaxPoints = 16;
+    ModuleRegistration registration;
+    bool ready = false;
+};
 
 // 시험 처리기다(정체성·설정 키를 바꿔 가며 쓴다).
 class TestProcessor final : public CookProcessor {
@@ -45,6 +154,25 @@ public:
     bool writeSettings = false;
     uint32 settings = 0;
     bool failWriter = false;
+};
+
+// 의존 하나를 거쳐 가는 처리기다.
+class PassingProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0xFA11, 1}, Guid{0xFA11, 2}};
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)entry;
+        (void)profile;
+        return dependency.asset == through ? CookDependencyRule::Through
+                                           : CookDependencyRule::Default;
+    }
+
+    AssetId through{};
 };
 
 // 설정 키를 재정의하지 않는 처리기다(기본 WriteSettingsKey — 아무것도 쓰지 않는다).
@@ -390,6 +518,81 @@ TEST(CookKeys_ClassDefaultsChangeKeys) {
     CHECK(!KeyOf(missing, AId)->hasKey && !KeyOf(missing, LId)->hasKey);
 }
 
+// 쿠커의 테이블은 패키지 writer·reader와 같은 함수로 만든다. 선언 subobject를 가진 타입의 행도
+// 패키지에 적히는 지문과 같다(Docs/Design/AssetSystem 5.8절).
+TEST(CookKeys_ClassDefaultsMatchThePackageRow) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookClassDefaultsTable table(env.allocator);
+    REQUIRE(BuildCookClassDefaults(env.allocator, env.types, table));
+    const TypeId declared = IdOf<asset_fixture::DeclaredAsset>();
+    const TypeId types[] = {declared, IdOf<BaseGameAsset>()};
+    for (const TypeId& type : types) {
+        const CookClassDefaults* row = table.Find(type);
+        auto lease = env.types.Acquire(type);
+        REQUIRE(row != nullptr && lease);
+        auto state = ResolvePackageClassDefaults(env.types, lease.Value(),
+                                                 ClassDefaultsConfiguration::Cooked, env.allocator);
+        REQUIRE(state);
+        CHECK(row->availability == state.Value().availability);
+        CHECK(row->availability == ClassDefaultsAvailability::Present);
+        CHECK(row->cooked == state.Value().fingerprint);
+        auto own = AcquireClassDefaults(lease.Value(), env.allocator);
+        REQUIRE(own);
+        const ContentHash record = own.Value()->Fingerprint(ClassDefaultsConfiguration::Cooked);
+        CHECK((row->cooked == record) == (type != declared));
+    }
+}
+
+// 선언 subobject의 기본값 hook 하나가 실패해도 나머지 타입의 행은 있다. 할당 실패는 테이블 전체의
+// 실패다.
+TEST(CookKeys_ClassDefaultsHookFailureStaysInItsRow) {
+    using asset_fixture::DeclaredAsset;
+    using asset_fixture::DeclaredPart;
+    struct Case {
+        Result<void> (*hook)(SubobjectDefaultsContext&) noexcept;
+        ErrorCode error;
+        bool wholeTable;
+    };
+    const Case cases[] = {{[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::NotFound);
+                           },
+                           ErrorCode::NotFound, false},
+                          {[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::InvalidArgument);
+                           },
+                           ErrorCode::InvalidArgument, false},
+                          {[](SubobjectDefaultsContext&) noexcept {
+                               return Result<void>::Failure(ErrorCode::OutOfMemory);
+                           },
+                           ErrorCode::OutOfMemory, true}};
+    for (const Case& one : cases) {
+        SystemAllocator allocator;
+        TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<Asset>::Register(types));
+        REQUIRE(GeneratedType<asset_fixture::TestSoftDefaultPart>::Register(types));
+        REQUIRE(GeneratedType<DeclaredPart>::Register(types));
+        RuntimeTypeOps ops = GeneratedType<DeclaredAsset>::Ops();
+        ops.initSubobjectDefaults = one.hook;
+        REQUIRE(types.Register(GeneratedType<DeclaredAsset>::Schema(), Move(ops)));
+        CookClassDefaultsTable table(allocator);
+        const Result<void> built = BuildCookClassDefaults(allocator, types, table);
+        if (one.wholeTable) {
+            CHECK(!built && built.Error() == one.error);
+            CHECK(table.rows.IsEmpty());
+            continue;
+        }
+
+        REQUIRE(built);
+        const CookClassDefaults* failed = table.Find(IdOf<DeclaredAsset>());
+        const CookClassDefaults* part = table.Find(IdOf<DeclaredPart>());
+        REQUIRE(failed != nullptr && part != nullptr);
+        CHECK(failed->availability == ClassDefaultsAvailability::Failed);
+        CHECK(failed->diagnostic.error == one.error);
+        CHECK(part->availability == ClassDefaultsAvailability::Present);
+    }
+}
+
 // 입력마다: 바뀌어야 할 키만 바뀐다.
 TEST(CookKeys_InputsChangeKeys) {
     AssetEnv env;
@@ -580,6 +783,60 @@ TEST(CookKeys_DecisionsAndTypeTable) {
     REQUIRE(env.types.Unregister(token.Value()));
 }
 
+// 거쳐 간 에셋의 내용은 거쳐 간 쪽이 읽는다. P → Q(거쳐 감) → X에서 X를 빼면 P의 키가 바뀌고, P와
+// 상관없는 대상의 키는 그대로다(예: 레벨 → HLOD 자료 → HLOD 레벨).
+TEST(CookKeys_ExclusionsBehindPassedAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 QId = 71;
+    const Dep pDeps[] = {{QId, K::Soft}};
+    const Dep qDeps[] = {{XId, K::Soft}};
+    const Node nodes[] = {{"Maps/P.rasset", PId, NodeType::Test, pDeps},
+                          {"Maps/L.rasset", LId, NodeType::Test},
+                          {"Baked/Q.rasset", QId, NodeType::Test, qDeps},
+                          {"Never/X.rasset", XId}};
+    CookScene scene(env);
+    REQUIRE(scene.Build(nodes));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/Maps/"));
+    scene.settings.cookSoftReferences = true;
+    PassingProcessor processor;
+    processor.through = FixedId(QId);
+    CookProcessorTable table(env.allocator, env.types, processor);
+    TargetProfile profile(env.allocator);
+    const auto compute = [&](CookTargetSet& targets, CookKeySet& keys) noexcept {
+        CookTargetRequest request = scene.Request();
+        request.processors = &table;
+        request.profile = &profile;
+        if (!ComputeCookTargets(env.allocator, request, targets) || targets.HasErrors()) {
+            return false;
+        }
+
+        CookKeyRequest wanted;
+        wanted.index = &scene.index;
+        wanted.files = &scene.files;
+        wanted.types = &env.types;
+        wanted.processors = &table;
+        wanted.targets = &targets;
+        wanted.profile = &profile;
+        wanted.profileSettings = ContentHasher::Hash(Span<const uint8>());
+        return ComputeCookKeys(env.allocator, wanted, keys).IsOk() && keys.diagnostics.IsEmpty();
+    };
+
+    CookTargetSet before(env.allocator);
+    CookKeySet base(env.allocator);
+    REQUIRE(compute(before, base));
+    CHECK(before.excluded.IsEmpty() && TargetOf(before, QId) == nullptr);
+    REQUIRE(Push(scene.settings.neverCook, "/Game/Never/"));
+    CookTargetSet after(env.allocator);
+    CookKeySet excluded(env.allocator);
+    REQUIRE(compute(after, excluded));
+    REQUIRE(after.excluded.Size() == 1 && after.excluded[0] == FixedId(XId));
+    const uint64 reader[] = {PId};
+    const uint64 other[] = {LId};
+    CHECK(CookChanged(base, excluded, reader, true) && SameBuild(base, excluded, PId));
+    CHECK(CookChanged(base, excluded, other, false));
+}
+
 // 스크립트가 등록한 타입은 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7):
 // 표지가 있는 enum을 더해도 모든 키가 그대로이고, 같은 enum이 표지 없이 들어가면 cook이 바뀐다.
 TEST(CookKeys_ScriptTypesStayOut) {
@@ -614,6 +871,36 @@ TEST(CookKeys_ScriptTypesStayOut) {
     CHECK(!(changed.typeTable == base.typeTable));
     CHECK(CookChanged(base, changed, KeyTargets, true));
     REQUIRE(env.types.Unregister(native.Value()));
+}
+
+// Packed 필드(Docs/Design/PackedStructArray.ko.md 3.4절): 버전이 같아도 배열 필드에 Packed를 달면
+// 타입 표 지문과 모든 cook이 바뀌고 build key는 그대로다. 떼면 처음 등록과 같은 지문이다.
+TEST(CookKeys_PackedFieldsEnterTheTypeTable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    KeyScene scene(env);
+    REQUIRE(scene.ready);
+    PackedTableTypes tagged(env.types, env.allocator, 0);
+    REQUIRE(tagged.ready);
+    CookKeySet before(env.allocator);
+    REQUIRE(Baseline(scene, before));
+    REQUIRE(tagged.Unregister());
+
+    PackedTableTypes packed(env.types, env.allocator, static_cast<uint32>(FieldFlags::Packed));
+    REQUIRE(packed.ready);
+    CookKeySet after(env.allocator);
+    REQUIRE(Baseline(scene, after));
+    CHECK(!(after.typeTable == before.typeTable));
+    CHECK(CookChanged(before, after, KeyTargets, true) &&
+          BuildChanged(before, after, KeyTargets, false));
+    REQUIRE(packed.Unregister());
+
+    PackedTableTypes again(env.types, env.allocator, 0);
+    REQUIRE(again.ready);
+    CookKeySet back(env.allocator);
+    REQUIRE(Baseline(scene, back));
+    CHECK(back.typeTable == before.typeTable);
+    REQUIRE(again.Unregister());
 }
 
 // 미리 구한 타입 표 지문(CookKeyRequest::typeTable — Docs/Design/AssetSystem 22.4.2 2):

@@ -13,8 +13,8 @@
 
 // 머티리얼의 참조 테이블이다(Docs/Design/MaterialSystem 12.8절 "참조 동기화"·"참조 테이블을 다시
 // 만드는 쿠킹" — UE FMaterialCachedExpressionData::ReferencedTextures). Material의 Hard 필드
-// referencedTextures·
-// parameterCollections·subsurfaceProfiles·referencedSparseVolumeTextures·toonProfiles와 레이어
+// referencedTextures·parameterCollections·subsurfaceProfiles·referencedSparseVolumeTextures·
+// referencedVirtualTextures·toonProfiles·specularProfiles·referencedPhysicalMaterials와 레이어
 // 스택을 덮은 인스턴스의 layer… 필드는 그래프와 함수·레이어 닫힘이 닿는 에셋이다. artifact의
 // 번호는 이 테이블의 위치다. 쿠킹은 테이블을 늘 그래프에서 다시 만든다. 저장된 필드는 색인의 의존
 // 기록이고, 함수가 바뀐 뒤 다시 저장하지 않으면 뒤처진다.

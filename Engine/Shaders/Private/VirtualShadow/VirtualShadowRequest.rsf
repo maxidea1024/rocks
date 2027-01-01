@@ -1,0 +1,177 @@
+// 화면의 화소가 읽을 그림자 페이지를 요청한다(엔진 셰이더 타입 VirtualShadowRequestCompute — Docs/Design/VirtualShadows
+// 3.4절). 가로세로 2화소마다 하나가, 그 화소를 비추는 광원마다 읽을 페이지와, 화소가 페이지 가장자리에 가까우면 그 이웃까지
+// 표시한다. 받는 곳 mask로 거르는 맵이면 모든 화소가 둘레의 칸을 켠다(10.10절). 물이 있는 화면은 물의 깊이로 한 번 더 돈다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowRequestConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VirtualShadowRequestParameters.rsh"
+#define DIRECT_LIGHTING_LIGHT_GRID virtualShadowLightGrid
+#define VIRTUAL_SHADOW_LIGHT_DATA virtualShadowLightData
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Private/Lighting/ForwardLightGrid.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowCommon.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiver.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowReceiverMask.rsh"
+
+static const uint VirtualShadowRequestStride = 2u;
+// 페이지의 가장자리에서 이 안(페이지의 5%)이면 이웃 페이지도 요청한다.
+static const float VirtualShadowRequestBorder = 0.05 * float(VirtualShadowPageTexels);
+
+// 이미 켜진 bit는 다시 쓰지 않는다. 화소 수백 개가 같은 칸을 표시하기 때문이다. 읽은 값이 낡았어도 한 번 더 쓸 뿐이다.
+void MarkVirtualShadowRequest(VirtualShadowPageMap map, uint mip, uint2 page) {
+    const uint wanted = VirtualShadowRequested | VirtualShadowRequestDetail;
+    const uint address = (map.table + VirtualShadowCellOf(map.firstMip, mip, page)) * 4u;
+    if ((virtualShadowRequests.Load(address) & wanted) != wanted) {
+        virtualShadowRequests.InterlockedOr(address, wanted);
+    }
+}
+
+void MarkVirtualShadowMaskWords(VirtualShadowPageMap map, uint2 page, uint2 cells) {
+    const uint address = (map.mask + VirtualShadowCellOf(0u, 0u, page) * VirtualShadowMaskWords) * 4u;
+    const uint2 missing = cells & ~virtualShadowFlags.Load2(address);
+    if (missing.x != 0u) {
+        virtualShadowFlags.InterlockedOr(address, missing.x);
+    }
+
+    if (missing.y != 0u) {
+        virtualShadowFlags.InterlockedOr(address + 4u, missing.y);
+    }
+}
+
+// texel 둘레 radius 안의 칸을 켠다. 켜는 페이지가 요청되지 않았으면 그 칸은 쓰이지 않는다.
+void MarkVirtualShadowMask(VirtualShadowPageMap map, float2 texel, float radius) {
+    const float last = float(VirtualShadowMapTexels - 1u);
+    const uint2 low = uint2(clamp(texel - radius, 0.0, last)) / VirtualShadowMaskCellTexels;
+    const uint2 high = uint2(clamp(texel + radius, 0.0, last)) / VirtualShadowMaskCellTexels;
+    const uint2 lowPage = low / VirtualShadowMaskCells;
+    const uint2 highPage = high / VirtualShadowMaskCells;
+    [loop] for (uint y = lowPage.y; y <= highPage.y; ++y) {
+        [loop] for (uint x = lowPage.x; x <= highPage.x; ++x) {
+            const uint2 page = uint2(x, y);
+            const uint2 origin = page * VirtualShadowMaskCells;
+            const uint2 first = max(low, origin) - origin;
+            const uint2 end = min(high, origin + (VirtualShadowMaskCells - 1u)) - origin;
+            MarkVirtualShadowMaskWords(map, page, VirtualShadowMaskBits(first, end));
+        }
+    }
+}
+
+// 화소가 읽는 범위의 칸을 켠다. thick은 빛이 지나는 표면이라 광선을 넓게 쏘는 화소다.
+void MarkVirtualShadowReads(VirtualShadowPlace place, bool thick) {
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(place.map);
+    if (VirtualShadowCullsByMask(map)) {
+        const uint word = thick ? VirtualShadowMapThickMaskRadius : VirtualShadowMapMaskRadius;
+        MarkVirtualShadowMask(map, place.texel, LoadVirtualShadowMapFloat(place.map, word));
+    }
+}
+
+// side는 이 화소가 맡는 대각선 방향이다. 이웃한 화소 넷이 네 방향을 나눠 맡는다.
+void RequestVirtualShadowPages(VirtualShadowPlace place, float2 side) {
+    const VirtualShadowPageMap map = LoadVirtualShadowMap(place.map);
+    const uint2 page = uint2(place.texel) / VirtualShadowPageTexels;
+    MarkVirtualShadowRequest(map, place.mip, page);
+    const float last = float((VirtualShadowMapTexels >> place.mip) - 1u);
+    const uint2 other =
+        uint2(clamp(place.texel + side * VirtualShadowRequestBorder, 0.0, last)) / VirtualShadowPageTexels;
+    if (any(other != page)) {
+        MarkVirtualShadowRequest(map, place.mip, other);
+    }
+}
+
+// 화면의 화소 하나가 받는 표면이다.
+struct VirtualShadowScreenPixel {
+    // 그림자를 받는 표면이 있다. 거짓이면 나머지는 뜻이 없다.
+    bool lit;
+    VirtualShadowReceiver receiver;
+    float viewDepth;
+};
+
+VirtualShadowScreenPixel LoadVirtualShadowScreen(uint2 viewPixel) {
+    VirtualShadowScreenPixel result = (VirtualShadowScreenPixel)0;
+    if (any(float2(viewPixel) >= renderSize)) {
+        return result;
+    }
+
+    const int3 pixel = int3(int2(viewPixel) + int2(viewRectMin), 0);
+    float depth = sceneDepth.Load(pixel);
+    float packedModel = gbufferB.Load(pixel).w;
+    float3 normal = gbufferA.Load(pixel).xyz * 2.0 - 1.0;
+    if (VirtualShadowRequestRoot.virtualShadowRequest.y != 0u) {
+        // GBuffer는 물 아래 화소의 것이다. 이 모델은 등진 면도 요청하므로 법선은 판정에 쓰이지 않는다.
+        const float surface = waterDepth.Load(pixel);
+        depth = surface < depth ? 0.0 : surface;
+        packedModel = EncodeGBufferShadingModel(ShadingModelSingleLayerWater);
+        normal = float3(0.0, 0.0, 1.0);
+    }
+
+    if (depth > 0.0 && DecodeGBufferShadingModel(packedModel) != ShadingModelUnlit) {
+        const float2 uv = (float2(viewPixel) + 0.5) * invRenderSize;
+        const float4 homogeneous = mul(float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), clipToTranslatedWorld);
+        result.lit = true;
+        result.receiver.position = homogeneous.xyz / homogeneous.w;
+        result.receiver.normal = normalize(normal);
+        result.receiver.packedModel = packedModel;
+        result.viewDepth = mul(float4(result.receiver.position, 1.0), translatedWorldToView).z;
+    }
+
+    return result;
+}
+
+// 화소 하나를 비추는 광원마다 읽을 자리를 표시한다. representative가 거짓이면 받는 곳 mask만 켠다. mask는 방향광에만 있으므로
+// 지역 광원은 보지 않는다.
+void MarkVirtualShadowReceiver(VirtualShadowScreenPixel pixel, uint2 viewPixel, float2 side, bool representative) {
+    const float packedModel = pixel.receiver.packedModel;
+    // 광선의 마스크는 물 아래 화소의 것이다. 그래서 물은 광선 추적 광원도 그림자 맵으로 읽는다.
+    const bool includeCoarseOnly = VirtualShadowRequestRoot.virtualShadowRequest.y != 0u ||
+                                   VirtualShadowRequestRoot.virtualShadowRequest.x != 0u ||
+                                   IsGBufferLayeredPixel(packedModel);
+    const uint directionalCount = forwardLightCounts.x;
+    ForwardLightCell cell = (ForwardLightCell)0;
+    if (representative && forwardLightCounts.y > 0u) {
+        const float2 center = float2(viewPixel) + viewRectMin + 0.5;
+        cell = LoadForwardLightCell(ForwardLightGridCell(float4(center, 0.0, 1.0), pixel.viewDepth));
+    }
+
+    const uint lightCount = directionalCount + cell.count;
+    [loop] for (uint item = 0u; item < lightCount; ++item) {
+        const uint lightIndex =
+            item < directionalCount ? item : directionalCount + ForwardLightCellEntry(cell, item - directionalCount);
+        const VirtualShadowLight light = LoadVirtualShadowLight(lightIndex);
+        if (light.map == 0u || !ReceivesVirtualShadow(light, pixel.receiver)) {
+            continue;
+        }
+
+        const uint firstMap = light.map - 1u;
+        // 광선 추적 광원은 화면의 마스크를 읽는다. 여러 겹 화소는 그때도 투과의 두께를 그림자 맵에서 읽는다.
+        if (!includeCoarseOnly && (LoadVirtualShadowMap(firstMap).flags & VirtualShadowMapCoarseOnly) != 0u) {
+            continue;
+        }
+
+        const VirtualShadowPlace place =
+            FindVirtualShadowPlace(firstMap, light.kind, pixel.receiver.position, pixel.viewDepth);
+        if (place.inside) {
+            if (representative) {
+                RequestVirtualShadowPages(place, side);
+            }
+
+            // 여러 겹 화소는 겹마다 투과가 다를 수 있다. 넓은 쪽으로 켠다.
+            MarkVirtualShadowReads(place,
+                                   IsVirtualShadowTransmissive(light, packedModel) || IsGBufferLayeredPixel(packedModel));
+        }
+    }
+}
+
+[numthreads(8, 8, 1)]
+void VirtualShadowRequestCompute(uint3 threadId : SV_DispatchThreadID) {
+    const float2 side = float2(threadId.xy & 1u) * 2.0 - 1.0;
+    // 페이지는 화소 넷 가운데 하나가 요청하고, 받는 곳 mask는 넷이 모두 켠다. 비스듬한 면에서는 이웃한 화소가 그림자
+    // 맵에서 몇 칸 떨어져 있다.
+    [loop] for (uint index = 0u; index < VirtualShadowRequestStride * VirtualShadowRequestStride; ++index) {
+        const uint2 viewPixel = threadId.xy * VirtualShadowRequestStride +
+                                uint2(index % VirtualShadowRequestStride, index / VirtualShadowRequestStride);
+        const VirtualShadowScreenPixel pixel = LoadVirtualShadowScreen(viewPixel);
+        if (pixel.lit) {
+            MarkVirtualShadowReceiver(pixel, viewPixel, side, index == 0u);
+        }
+    }
+}

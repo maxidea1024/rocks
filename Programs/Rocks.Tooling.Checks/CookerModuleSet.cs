@@ -8,7 +8,8 @@ namespace Rocks.Tooling.Checks;
 /// 쿠커 모듈 집합 정책이다(Docs/Design/BuildTargets 3.10절 1·4항 BS10, rule <c>cooker-module-set</c>). 쿠커(Commandlet 타깃)는 셰이더 타입을
 /// 등록하는 모듈을 출시 타깃과 같게 시작해야 하므로, Commandlet이 빌드되는 호스트(Windows x64·macOS arm64)마다 저장소 규칙을 Release로 평가해
 /// 출시 타깃(Game·Client — Server는 셰이더를 쿠킹하지 않는다)의 링크 폐포에 든 엔진 Runtime·ClientOnly 모듈(실행 파일·플러그인 모듈 제외 —
-/// 플러그인 몫은 3.10절 2항, ML5b 뒤)이 Commandlet 폐포에 모두 있는지 본다. 사용 예: <c>CookerModuleSet.Check(root, rulesAssembly)</c>.
+/// 플러그인 몫은 3.10절 2항, ML5b 뒤)이 Commandlet 폐포에 모두 있는지 본다. 셰이더 타입을 등록하는 모듈의 종류·단계와 두 쪽의 집합이 같은지도
+/// 본다(<see cref="ShaderTypeModules"/>). 사용 예: <c>CookerModuleSet.Check(root, rulesAssembly)</c>.
 /// </summary>
 public static class CookerModuleSet
 {
@@ -40,10 +41,16 @@ public static class CookerModuleSet
         }
 
         var failures = new List<CheckFailure>();
+        IReadOnlyList<string> shaderTypeNames = PolicyChecks.ShaderTypeModuleNames(root);
         foreach ((NativePlatform platform, NativeArchitecture architecture) in Hosts)
         {
-            var context = new BuildContext(root, Path.Combine(root, "out", "policy-cooker"), platform, architecture, NativeConfiguration.Release);
-            LoadedRuleSet rules = RuleLoader.LoadAll(rulesAssembly, context);
+            LoadedRuleSet rules = PolicySources.Rules(root, rulesAssembly, platform, architecture, NativeConfiguration.Release);
+
+            // 종류와 단계는 플랫폼마다 같지만 규칙이 조건을 달 수 있으므로 호스트마다 보고, 같은 실패는 한 번만 적는다.
+            var declarations = new List<CheckFailure>();
+            IReadOnlyList<ShaderTypeModule> shaderTypes = ShaderTypeModules.Describe(shaderTypeNames, rules.Modules, rules.Plugins, declarations);
+            declarations.AddRange(ShaderTypeModules.CheckDeclarations(shaderTypes));
+            failures.AddRange(declarations.Where(failure => !failures.Contains(failure)));
             TargetRules? cooker = rules.Targets.FirstOrDefault(target => target.Name == CookerTarget);
             if (cooker is null)
             {
@@ -86,6 +93,13 @@ public static class CookerModuleSet
             if (cookerModules is not null)
             {
                 failures.AddRange(Analyze(rules.Modules, cookerModules, shipping, platform));
+
+                // 실행 파일은 플러그인을 거쳐 닿은 엔진 모듈도 시작하므로 플러그인 모듈의 의존까지 따라간다.
+                var byName = rules.Modules.ToDictionary(module => module.Name, StringComparer.Ordinal);
+                HashSet<string> Linked(string target, IReadOnlyList<string> selected) => LinkClosure.Reachable(selected, byName,
+                    (name, _) => throw new ArgumentException($"target {target}: unknown module {name}"));
+                failures.AddRange(ShaderTypeModules.CheckClosures(shaderTypes, Linked(CookerTarget, cookerModules),
+                    [.. shipping.Select(target => (target.Name, (IReadOnlySet<string>)Linked(target.Name, target.Modules)))], platform));
             }
         }
 

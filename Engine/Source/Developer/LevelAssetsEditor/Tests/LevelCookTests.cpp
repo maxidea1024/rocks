@@ -3,6 +3,7 @@
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/CookUnavailableType.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -533,7 +534,9 @@ TEST(LevelCook_CooksLevelPackage) {
 // 다음 실행 — 에서 보인다. 시험은 등록마다 새 AssetEnv로 그 실행을 흉내 낸다.
 namespace {
 
-bool DeriveTunableKey(int32 level, ContentHash& out) noexcept {
+// unavailable이 있으면 게임이 모르는 타입 목록으로 건다.
+bool DeriveTunableKey(int32 level, ContentHash& out,
+                      const CookUnavailableType* unavailable = nullptr) noexcept {
     world_fixture::TunableActor::SetTunedLevel(level);
     AssetEnv env;
     if (!env.Ready() || !RegisterWorldTypes(env.modules) ||
@@ -559,6 +562,10 @@ bool DeriveTunableKey(int32 level, ContentHash& out) noexcept {
     LevelCookProcessor processor(env.allocator);
     DefaultCookProcessor fallback;
     CookProcessorTable table(env.allocator, env.types, fallback);
+    if (unavailable != nullptr) {
+        table.SetUnavailableTypes(Span<const CookUnavailableType>(unavailable, 1));
+    }
+
     if (!RegisterLevelCookProcessor(&processor, table)) {
         return false;
     }
@@ -586,6 +593,25 @@ TEST(LevelCook_DerivedKeyReactsToDefaults) {
     world_fixture::TunableActor::SetTunedLevel(0);
     CHECK(tuned != original);
     CHECK(restored == original);
+}
+
+// 게임이 모르는 타입이 본문에 있으면 유도 키가 바뀐다(플러그인을 켜고 게시한 결과를 끈 뒤에 다시
+// 쓰지 않는다 — Docs/Design/BuildTargets 3.15절 BD66). 본문에 없는 타입이면 그대로다.
+TEST(LevelCook_DerivedKeyFollowsUnavailableTypes) {
+    SystemAllocator allocator;
+    CookUnavailableType row{.type = GeneratedType<world_fixture::TunableActor>::Id(),
+                            .typeName = String(allocator),
+                            .plugin = String(allocator),
+                            .module = String(allocator)};
+    ContentHash original{};
+    ContentHash blocked{};
+    ContentHash unrelated{};
+    REQUIRE(DeriveTunableKey(0, original));
+    REQUIRE(DeriveTunableKey(0, blocked, &row));
+    row.type = GeneratedType<SaveActor>::Id();
+    REQUIRE(DeriveTunableKey(0, unrelated, &row));
+    CHECK(blocked != original);
+    CHECK(unrelated == original);
 }
 
 namespace {
@@ -795,6 +821,51 @@ TEST(LevelCook_FollowsLightingData) {
     CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Through);
     CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
     CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
+}
+
+// HLOD 자료 간선은 그리는 프로필의 스트리밍 레벨이 자기 자료를 가리킬 때만 Through이고 나머지는
+// Skip이다(Docs/Design/Hlod 5.5절). 조명 자료의 판정은 그대로다.
+TEST(LevelCook_ClassifiesHlodData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 lightingId = 0x4c4447;
+    constexpr uint64 levelId = 0x4c564c;
+    const AssetId hlodId = LevelHlodDataId(FixedId(levelId));
+    const AssetId foreignId = LevelHlodDataId(FixedId(levelId + 1));
+    LevelCookProcessor processor(env.allocator);
+    TargetProfile profile(env.allocator);
+    AssetIndexEntry entry(env.allocator);
+    entry.id = FixedId(levelId);
+    const PackageDependencyEntry hlod{hlodId, PackageDependencyKind::Soft};
+    const PackageDependencyEntry foreign{foreignId, PackageDependencyKind::Soft};
+    const PackageDependencyEntry hard{hlodId, PackageDependencyKind::Hard};
+    const PackageDependencyEntry lighting{FixedId(lightingId), PackageDependencyKind::Soft};
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Default);
+
+    const auto addTag = [&](StringView key, AssetId id) noexcept {
+        auto text = TryFormat(env.allocator, "{}", id);
+        PackageTag tag(env.allocator);
+        return text && tag.key.TryAssign(key) && tag.value.TryAssign(text.Value().View()) &&
+               entry.tags.TryPushBack(Move(tag));
+    };
+    REQUIRE(addTag(LevelHlodDataTagKey, hlodId) && addTag(LevelHlodDataTagKey, foreignId));
+    REQUIRE(addTag(LevelLightingDataTagKey, FixedId(lightingId)));
+    String backend(env.allocator);
+    REQUIRE(backend.TryAssign("D3D12") && profile.graphicsBackends.TryPushBack(Move(backend)));
+    // 스트리밍을 켜지 않은 레벨은 자료를 읽지 않는다.
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Skip);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    CHECK(processor.ClassifyCookDependency(entry, profile, lighting) == CookDependencyRule::Follow);
+
+    PackageTag streaming(env.allocator);
+    REQUIRE(streaming.key.TryAssign(LevelStreamingTagKey) && streaming.value.TryAssign("1") &&
+            entry.tags.TryPushBack(Move(streaming)));
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Through);
+    CHECK(processor.ClassifyCookDependency(entry, profile, foreign) == CookDependencyRule::Skip);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    // 전용 서버다.
+    profile.graphicsBackends.Clear();
+    CHECK(processor.ClassifyCookDependency(entry, profile, hlod) == CookDependencyRule::Skip);
 }
 
 } // namespace level_cook_tests_file

@@ -263,10 +263,12 @@ TranslucencyVolumeLightingDirectional(const Vec4d& ambient, const Vec3d& directi
 // bit다(TranslucencyLightingVolumeInject.rsf와 같다). 선택의 아래 16 bit는 그림자 선택(0 = 그림자
 // 없음, k + 1 = 광원의 그림자 view k — directional은 단 k, local은 0, 52.7절 TLV3a)이고 bit 16은
 // batch 항목 표지(UE InjectBatchMainCS 식 — 광원 함수를 voxel 중심에서 fade와 함께 곱한다, 52.8절
-// TLV3b)다.
+// TLV3b)다. bit 17은 가상 그림자를 읽는 항목이다(Docs/Design/VirtualShadows 8.8절 — 광원마다 항목
+// 하나, 그림자 선택은 0).
 inline constexpr uint32 TranslucencyLightingVolumeInjectEntryUints = 8;
 inline constexpr uint32 TranslucencyLightingVolumeInjectEntryShadowMask = 0xFFFFu;
 inline constexpr uint32 TranslucencyLightingVolumeInjectEntryBatched = 1u << 16;
+inline constexpr uint32 TranslucencyLightingVolumeInjectEntryVirtualShadow = 1u << 17;
 inline constexpr uint32 TranslucencyLightingVolumeInjectFlagAccurateRect = 1;
 inline constexpr uint32 TranslucencyLightingVolumeInjectFlagDirectionalCsm = 2;
 // cube 그림자 수신 쪽 bias 배율(UE VolumeLightingCommonSampling.ush — 0.03 × 512 × 1 ÷ 해상도)과
@@ -330,8 +332,9 @@ struct TranslucencyLightingVolumeInjection {
 // 아님 ∨ 정확한 rect) ∧ 그림자 광원 아님 ∧ HV 그림자 기록 없음(광원 칸 10.y < 0 — 52.8절)).
 // batch 항목은 선택에 TranslucencyLightingVolumeInjectEntryBatched를 켠다. lightData는 그 view의
 // 광원 데이터(그림자 view 포함 — 배치 표지를 읽는다)다. 그림자 광원(배치된 그림자 view가 있는 광원
-// — 52.7절)은 따로 광원이고 directional은 배치된 단마다, local은 하나의 항목이다. out을 비우고
-// 채운다. 오류: 할당 실패.
+// — 52.7절)은 따로 광원이고 directional은 배치된 단마다, local은 하나의 항목이다. 가상 그림자를
+// 읽는 광원(ForwardLightShadowRow의 y가 음수)도 따로 광원이고, directional이라도 항목은 하나다.
+// out을 비우고 채운다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 BuildTranslucencyLightingVolumeInjection(const TranslucencyLightingVolumeBounds& bounds,
                                          const TranslucencyLightingVolumeSettings& settings,
@@ -365,6 +368,10 @@ struct TranslucencyVolumeInjectSamplers {
                                   const Vec3d& position) noexcept = nullptr;
     // 볼륨 라이트맵에 구운 채널 0 directional의 가림이다(30.7.4절 RS7e5b — 볼륨이 없으면 null).
     double (*sunVisibility)(const void* context, const Vec3d& position) noexcept = nullptr;
+    // 가상 그림자의 가시도(0–1)다. TranslucencyLightingVolumeInjectEntryVirtualShadow 항목에서만
+    // 부른다(directional은 directionalCsm일 때만).
+    double (*virtualShadow)(const void* context, uint32 lightIndex,
+                            const Vec3d& position) noexcept = nullptr;
 };
 
 struct TranslucencyVolumeInjectOptions {

@@ -727,7 +727,7 @@ static MaterialInputs MaterialNeighborY;
 #define MaterialContextBufferUvFromViewportUv(c, a0) float2(0.0, 0.0)
 #define MaterialContextSceneDepthAt(c, a0) (0.0)
 #define MaterialContextSceneColorAt(c, a0) float4(0.0, 0.0, 0.0, 0.0)
-#define MaterialContextSceneDepthWithoutWaterAt(c, a0, a1) (0.0)
+#define MaterialContextSceneDepthWithoutWaterAt(c, a0, a1) (a1)
 #define MaterialContextSceneTextureDefaultUv(c, a0) float2(0.0, 0.0)
 #define MaterialContextSceneTextureUvFromViewportUv(c, a0, a1) float2(0.0, 0.0)
 #define MaterialContextSceneTextureClampUv(c, a0, a1) float2(0.0, 0.0)

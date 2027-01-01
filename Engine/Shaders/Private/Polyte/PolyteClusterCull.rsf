@@ -1,18 +1,26 @@
 // Polyte cluster culling이다(엔진 셰이더 타입 PolyteClusterCullCompute — Docs/Design/Polyte 5.3–5.5절, UE
 // NaniteClusterCulling.usf). 후보마다 thread 하나로 자기 오차가 허용 오차 이하인지(또는 지금은 잎인지)와 상자를 보고, 화면
-// 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다.
+// 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다. 가상 그림자에서는 겹치는 페이지를
+// 창으로 나눠 창마다 항목 하나를 낸다(Docs/Design/VirtualShadows 5.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
+#endif
 
-// counts는 cluster 머리의 처음 두 word다.
-void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
+// counts는 cluster 머리의 처음 두 word다. 넣은 자리를 주고, 용량을 넘었으면 용량을 준다.
+uint EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
     const uint capacity = PolyteCull.polyteCapacity.z;
+    uint place = capacity;
     uint total = 0u;
     polyteState.InterlockedAdd(PolyteStateVisible * 4u, 1u, total);
     if (total < capacity) {
         uint at = 0u;
         polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
-        polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
-                             uint3(item.row, item.target, item.view | (hardware ? PolyteItemHardware : 0u)));
+        place = hardware ? capacity - 1u - at : at;
+        polyteVisible.Store3(place * (PolyteItemWords * 4u),
+                             EncodePolyteItem(item, item.target) |
+                                 uint3(0u, 0u, hardware ? PolyteItemHardware : 0u));
         // voxel cluster면 brick의 수다.
         const uint primitives = ((counts.y >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u;
         if ((counts.x & PolyteVoxels) == 0u) {
@@ -25,23 +33,81 @@ void EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
                 // 하드웨어 목록에 든 것만 적으므로 용량을 넘지 않는다.
                 uint draw = 0u;
                 polyteState.InterlockedAdd(PolyteStateHardwareVoxels * 4u, 1u, draw);
-                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u,
-                                    capacity - 1u - at);
+                polyteVisible.Store((capacity * PolyteItemWords + draw * PolyteVoxelDrawWords) * 4u, place);
+            }
+        }
+    }
+
+    return place;
+}
+
+#if POLYTE_VIRTUAL_SHADOWS
+// cluster가 겹치는 페이지 pages(양 끝을 포함한다)를 창으로 나눠, 그릴 페이지가 있는 창마다 항목 하나를 낸다.
+void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
+    const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    const bool toStatic = VirtualShadowDrawsStaticLayer(item.row, shadow.data);
+    const uint uncached = VirtualShadowUncachedOf(toStatic);
+    const uint2 last = pages.zw;
+    const uint span = VirtualShadowSmallWindowPages;
+    // 창이 하나뿐이면 부르는 쪽이 이미 같은 플래그를 보았다.
+    const bool single = all(last - pages.xy < span);
+    [loop] for (uint y = pages.y; y <= last.y; y += span) {
+        [loop] for (uint x = pages.x; x <= last.x; x += span) {
+            const uint4 covered = uint4(x, y, min(uint2(x, y) + (span - 1u), last));
+            if (!single && (GatherVirtualShadowFlags(shadow.data, shadow.mip, covered) & uncached) == 0u) {
+                continue;
+            }
+
+            // 그릴 페이지만 감싸게 줄인다.
+            VirtualShadowDrawnPages drawn = NoVirtualShadowDrawnPages();
+            AddVirtualShadowDrawnPages(drawn, shadow.data, shadow.mip, covered, toStatic, true,
+                                       PolyteCull.polyteShadowPool.x);
+            if (drawn.low.x <= drawn.high.x) {
+                VirtualShadowWindow window;
+                window.page = drawn.low;
+                window.pages = drawn.high - drawn.low + 1u;
+                window.span = span;
+                window.layer = toStatic ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer;
+                window.mip = shadow.mip;
+                window.map = shadow.map;
+                const uint capacity = PolyteCull.polyteCapacity.z;
+                const uint place = EmitPolyteCluster(item, true, counts);
+                if (place < capacity) {
+                    polyteVisible.Store2((PolyteWindowStart(capacity) + place * PolyteWindowWords) * 4u,
+                                         EncodePolyteWindow(window));
+                }
             }
         }
     }
 }
 
-// cluster의 상자를 이번 pose로 옮긴다(8.6절). header는 cluster 머리의 byte 자리, page는 그 page의 첫 byte다.
-PolyteSkinnedBox PolyteClusterBox(uint row, uint page, uint header, float3 center, float3 extent) {
+// 지금 가진 것 가운데 가장 자세해서 그린 cluster다. 더 자세한 단계가 올라오면 달라질 페이지에 적는다. sphere는 휜 LOD
+// 구이고 더 자세한 단계를 모두 감싼다. 이 cluster의 상자가 닿지 않는 페이지에도 자세한 단계는 닿을 수 있다.
+void NotePolyteLodPending(PolyteItem item, HzbObject object, HzbCamera camera, float4 sphere) {
+    const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    float3 center = sphere.xyz;
+    float3 extent = sphere.www;
+    PadPolyteBox(item.row & PolyteRowMask, object, NoPolyteCullBend(), center, extent);
+    MarkVirtualShadowLodPending(item.row, shadow.map, shadow.data, shadow.mip,
+                                HzbProjectBox(object, camera, center, extent), PolyteCull.polyteShadowPool.y,
+                                PolyteCull.polyteShadowPool.x);
+}
+#endif
+
+// cluster의 상자를 이번 pose로 옮긴다(8.6절, 부품이면 11.5.2절). header는 cluster 머리의 byte 자리, page는 그 page의
+// 첫 byte다.
+PolyteSkinnedBox PolyteClusterBox(uint row, PolyteAttachment attachment, uint page, uint header, float3 center,
+                                  float3 extent) {
     PolyteSkinnedBox box = PolyteRigidBox(center, extent);
     const uint skin = polytePages.Load(header + PolyteClusterFlagsWord * 4u);
     uint pose = 0u;
-    if (((skin >> PolyteInfluenceCountShift) & PolyteInfluenceCountMask) != 0u) {
-        pose = LoadPolyteRowPose(polyteScene, polyteSkin, row).current;
+    if (((skin >> PolyteInfluenceCountShift) & PolyteInfluenceCountMask) != 0u || attachment.influenceCount != 0u) {
+        pose = LoadPolyteRowBones(polyteScene, polyteSkin, row, false);
     }
 
-    if (pose != 0u) {
+    if (attachment.placed) {
+        box = PlacePolyteBox(PosePolyteAttachment(polyteSkin, polyteAttachments, attachment, pose), center, extent);
+    } else if (pose != 0u) {
         const uint count = polytePages.Load(header + PolyteClusterTriangleWord * 4u) >> PolyteBoneCountShift;
         const uint list = page + ((skin >> PolyteSkinPlaceShift) & PolyteOffsetMask) * 4u;
         if (count == 0u) {
@@ -75,34 +141,59 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         const uint cluster = item.target & PolytePlaceClusterBits;
         const uint page = unit * PolyteRootPageWords * 4u;
         const uint header = page + (PolytePageHeaderWords + cluster * PolyteClusterWords) * 4u;
-        const PolyteCullBend bend = LoadPolyteCullBend(item.row & PolyteRowMask, false);
-        precise const float4 sphere =
-            BendPolyteSphere(bend, asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u)));
+        const uint row = item.row & PolyteRowMask;
+        const PolyteAttachment attachment =
+            LoadPolyteAttachment(polyteScene, polyteAttachments, row, item.attachment);
+        const PolyteCullBend bend = LoadPolyteCullBend(row, false);
+        precise const float4 sphere = BendPolyteSphere(
+            bend, PlacePolyteSphere(attachment, asfloat(polytePages.Load4(header + PolyteClusterLodSphere * 4u))));
         const uint4 center = polytePages.Load4(header + PolyteClusterBoxCenter * 4u);
         const float3 extent = asfloat(polytePages.Load3(header + PolyteClusterBoxExtent * 4u));
-        const uint leafWord = polyteLeaves[unit * PolyteLeafWordsPerUnit + cluster / 32u];
+        const uint leafPlace = unit * PolyteLeafUnitWords + cluster / 32u;
+        const uint leafWord = polyteLeaves[leafPlace];
         const PolyteView view = LoadPolyteView(item.view);
         const HzbCamera camera = LoadPolyteCamera(item.view, view.flags, false);
-        const HzbObject object = LoadPolyteObject(item.row & PolyteRowMask, false);
+        const HzbObject object = LoadPolyteObject(row, false);
         const float3 axisScale = HzbAxisScale(object);
         const float largestAxis = max(axisScale.x, max(axisScale.y, axisScale.z));
         precise const float projected = PolyteProjectedScale(view, object, camera, largestAxis, sphere);
         precise const float smallestAxis =
             max(min(axisScale.x, min(axisScale.y, axisScale.z)) * bend.errorScale, PolyteMinAxisScale);
-        precise const float threshold = view.lodScale * smallestAxis * f16tof32(center.w & 0xFFFFu);
+        precise const float threshold =
+            view.lodScale * smallestAxis * (f16tof32(center.w & 0xFFFFu) * attachment.stretch);
         const bool leaf = ((leafWord >> (cluster % 32u)) & 1u) != 0u;
         if (projected > threshold || leaf) {
             const PolyteSkinnedBox posed =
-                PolyteClusterBox(item.row & PolyteRowMask, page, header, asfloat(center.xyz), extent);
+                PolyteClusterBox(row, attachment, page, header, asfloat(center.xyz), extent);
             const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
+#if POLYTE_VIRTUAL_SHADOWS
+            // 가려진 것은 그리지 않으므로 다시 그릴 까닭도 없다. 보류한 것은 Post가 적는다.
+            if (leaf && projected <= threshold && !box.occluded) {
+                const bool finest =
+                    (polytePages.Load(header + PolyteClusterFlagsWord * 4u) & PolyteClusterFinest) != 0u;
+                const uint abandoned = polyteLeaves[leafPlace + PolyteLeafWordsPerUnit];
+                if (!finest && ((abandoned >> (cluster % 32u)) & 1u) == 0u) {
+                    NotePolyteLodPending(item, object, camera, sphere);
+                }
+            }
+#endif
+
             if (box.visible && !box.occluded) {
-                // 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
+                const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
+#if POLYTE_VIRTUAL_SHADOWS
+                EmitPolyteWindows(item, box.pages, counts);
+#else
+                // 붙임이나 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;
-                EmitPolyteCluster(item, box.crossesNear || projected < edge,
-                                  polytePages.Load2(header + PolyteClusterVertexWord * 4u));
-            } else if (box.occluded && !post) {
+                EmitPolyteCluster(item, box.crossesNear || projected < edge, counts);
+#endif
+            } else if (box.deferred) {
                 PushPolyteClusters(item, 1u, true);
+#if POLYTE_VIRTUAL_SHADOWS
+            } else if (box.occluded) {
+                CountPolyteHidden(PolyteStateHiddenClusters);
+#endif
             }
         }
     }

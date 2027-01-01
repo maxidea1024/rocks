@@ -97,9 +97,11 @@ public:
 
     // component의 구운 조명이다. 유효한 결과가 없거나 준비 전이면 빈 값이다. 라이트맵 없이 빛을
     // 가리기만 한 물체는 isBaked만 참이고 atlas가 null이다. lod는 읽을 라이트맵의 LOD
-    // 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV 채널이다.
+    // 번호(MeshRenderInfo::lightmapLod)이고, texCoordIndex는 메시의 라이트맵 UV 채널이다. mesh는
+    // component가 지금 그리는 메시다.
     RenderSceneInstanceLighting FindInstance(World& world, ObjectHandle component, uint32 lod,
-                                             uint32 texCoordIndex) const noexcept;
+                                             uint32 texCoordIndex,
+                                             const AssetId& mesh) const noexcept;
 
     // 광원 component의 구운 결과다. 유효한 항목이 없거나 준비 전이면 isValid가 거짓이다.
     RenderSceneLightLighting FindLight(World& world, ObjectHandle component) const noexcept;
@@ -119,7 +121,7 @@ public:
     // 지난번에 부른 뒤로 화면에 있는 미리보기의 텍스처를 고쳤는가다. 부르면 지운다.
     bool TakePreviewUploaded() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
-        return preview_.TakeNewTexels();
+        return ShownPreview().TakeNewTexels();
 #else
         return false;
 #endif
@@ -196,9 +198,26 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     // 미리보기를 켜고 끄고 change에 적는다. 게시한 판이 모두 정해진 미리보기는 끝낸다. 켜지거나
     // 꺼졌으면 참이다.
+    // 화면을 굽는 중이던 앞의 미리보기에서 다음 것으로 바꾸는 것도 여기서 한다.
     bool PreparePreview(World& world, LevelLightingRegistry* registry,
                         RenderSceneConnection& connection,
                         RenderSceneLightingChange& change) noexcept;
+    // 준비하던 것이 켤 수 있게 되었거나, 만들지 못해 화면의 것이 자리를 비워야 하면 화면의 것으로
+    // 바꾸고 참을 돌려준다.
+    bool SwitchPreview(LevelLightingRegistry& registry, RenderSceneConnection& connection) noexcept;
+
+    RenderSceneLightmapPreview& ShownPreview() noexcept {
+        return previews_[shownPreview_];
+    }
+
+    const RenderSceneLightmapPreview& ShownPreview() const noexcept {
+        return previews_[shownPreview_];
+    }
+
+    RenderSceneLightmapPreview& NextPreview() noexcept {
+        return previews_[1 - shownPreview_];
+    }
+
     // 미리보기를 끝내며 게시한 판의 텍스처와 볼륨이 모두 정해졌는가다.
     bool IsPublishSettled(const LevelLightingRegistry& registry) const noexcept;
     // source의 항목에 닿는 광원 light가 지금 동적으로 그려지지 않는가다(FindLight와 같은 규칙).
@@ -214,7 +233,9 @@ private:
     HashMap<uint64, uint32> dataNumbers_;
     RenderSceneVolumeLightmaps volumes_;
 #if ROCKS_WITH_EDITOR_DATA
-    RenderSceneLightmapPreview preview_;
+    // 화면의 것(또는 처음으로 켤 것)과, 그 자리를 이을 것이다.
+    RenderSceneLightmapPreview previews_[2];
+    uint32 shownPreview_ = 0;
 #endif
     // 마지막 Prepare가 쓰기 시작한 셀이다.
     Array<ObjectHandle> readyCells_;

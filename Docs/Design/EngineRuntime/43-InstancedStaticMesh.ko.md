@@ -25,7 +25,7 @@
 
 | 필드 | 기본 | 뜻·범위 |
 |---|---|---|
-| `perInstanceSmData` | 빈 배열 | 인스턴스 목록(`Array<InstancedStaticMeshInstanceData>`, UE `PerInstanceSMData` — EditAnywhere). 인스턴스 번호 = 배열 번호 |
+| `perInstanceSmData` | 빈 배열 | 인스턴스 목록(`Array<InstancedStaticMeshInstanceData>`, UE `PerInstanceSMData` — EditAnywhere). 인스턴스 번호 = 배열 번호. `Packed` 필드라 레벨·prefab 본문에 묶어 저장한다([PackedStructArray](../PackedStructArray.ko.md), UE `BulkSerialize`) |
 | `numCustomDataFloats` | 0 | 인스턴스마다의 custom float 수(UE `NumCustomDataFloats` — EditAnywhere). 음수 거부 |
 | `perInstanceSmCustomData` | 빈 배열 | custom data(`Array<float>`, 길이 = 인스턴스 수 × `numCustomDataFloats`, 인스턴스 순서대로 이어 붙임 — UE `PerInstanceSMCustomData`, `EditFixedSize`: 편집기에서 길이를 바꾸지 못한다) |
 | `instancingRandomSeed` | 0 | PerInstanceRandom seed(UE `InstancingRandomSeed`). 값은 저장·prefab에서 그대로 오간다(0도 값이다). 0의 해석(UE는 편집기가 채운다)은 렌더 단계 CM6a4가 정한다 |
@@ -309,6 +309,14 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 
 **한 번에 넣기.** `Result<void> SetInstances(InstancedStaticMeshInstances&& instances)`를 더한다. `InstancedStaticMeshInstances`는 워커에서 만들 수 있다. `Assign(인스턴스, custom data, custom float 수)`가 배열을 받으며 검증한다(변환, 길이, 비유한). 하나라도 어긋나면 `InvalidArgument`이고 바뀌지 않는다. `Prepare(seed, 메시 bounds)`는 렌더에 보낼 배열(float 3×4, random)과 합친 bounds를 만든다. 워커가 미리 부른다. 부르지 않았거나 seed가 다르면 보낼 때 컴포넌트가 만든다. `SetInstances`는 배열을 옮겨 담고 전체 재구성(43.2절의 `OnInstancesRebuilt`와 `Reset`)을 한 번 한다. 렌더 배열은 바뀌지 않는 공유 객체라 프레임 arena로 복사하지 않고 소유권만 렌더 lane에 넘긴다. 그래서 65536개를 넣는 게임 스레드 일은 배열 옮기기뿐이다. 조건은 셋이다: 충돌이 꺼져 있고, `Prepare`의 seed가 `EffectiveRandomSeed`와 같고, bounds가 지금 메시의 것이다. `InstancedStaticMeshInstances`의 allocator는 그 뒤로 컴포넌트와 렌더 lane이 쓰므로 여러 스레드에서 쓸 수 있고 둘보다 오래 살아야 한다. 다른 allocator의 배열은 `Assign`이 복사한다. 보이지 않는 컴포넌트는 준비한 렌더 배열을 보일 때까지 쥐고 있는다. `Prepare`의 bounds는 메시 bounds가 같을 때만 쓰고, 컴포넌트 공간의 상자를 돌리는 것이라 컴포넌트가 회전했으면 인스턴스마다 구한 것보다 조금 크다. UE `AcceptPrebuiltTree`(HISM)에 대응한다.
 
+**인스턴스마다 준 random.** random은 보통 seed와 번호로 정해진다. 그래서 하나를 지우면 뒤 인스턴스의 색이 모두 바뀐다. 식생처럼 인스턴스가 자기 값을 가져야 하면 `InstancedStaticMeshInstances::SetRandoms(배열)`을 `Assign` 뒤에 부른다. 인스턴스마다 하나이고 0 이상 1 미만이다. 어긋나면 `InvalidArgument`이고 바뀌지 않는다. `Assign`은 앞에 준 random을 버리고, `SetRandoms`는 앞에 `Prepare`한 것을 버린다. 컴포넌트는 `SetInstances`로 받은 random을 인스턴스와 함께 옮긴다.
+
+- 지우면 그 인스턴스의 것만 빠지고 나머지는 그대로다. 그래서 random을 다시 보내지 않는다.
+- 더한 인스턴스는 seed와 번호로 구한 값을 받고, 그 뒤로는 그 값을 갖는다.
+- 인스턴스를 비우거나 필드로 고치면(편집기, 저장 데이터) 준 random을 버리고 seed로 돌아간다.
+- 저장하지도 복사하지도 않는다. 자료를 가진 쪽이 다시 준다.
+- 주지 않은 컴포넌트는 지금과 같다. UE에는 없다(UE 식생은 묶음의 seed에서 구하므로 하나를 지우면 뒤의 값이 바뀐다).
+
 **편집 picking.** 결과의 GPU 행이 인스턴스 자리면 slot과 그림을 그린 때의 세대가 함께 온다. `RenderSceneSubsystem::FindInstance(instance, PrimitiveInstanceId)`가 컴포넌트와 인스턴스 번호를 준다. 그 사이에 자리가 다른 인스턴스로 바뀌었으면 `StaleHandle`이고 아무것도 고르지 않는다(UE `HInstancedStaticMeshInstance`). 지금 에디터는 컴포넌트를 고른다. 인스턴스 하나 고르기는 Strata 인스턴스 편집 몫이다.
 
 | ID | 항목 | 결정 | 근거 |
@@ -327,5 +335,5 @@ UE 근거(`IDM.cpp` = `E/Private/InstancedStaticMesh/ISMInstanceDataManager.cpp`
 2. 통지: 종류마다 `instanceId`, 콜백 안 `FindInstance`.
 3. 변경 모으기: 가운데 하나 지우기가 비움 하나와 뒤 random, 같은 자리 두 번 바꾸기가 한 번, 1024개 이상에서 변환의 절반을 넘으면 모든 자리(표시는 그대로), 받아들여지지 않은 packet 뒤 합쳐 다시 보냄, 컴포넌트 이동은 인스턴스 0개. 같은 프레임의 지우기 → 더하기는 `Reset` 변환 하나(비움 없음), 받아들여지지 않은 `Teleport` 뒤의 보통 이동에도 표시가 남음, 한 packet의 teleport와 보통 이동.
 4. random: UE `FRandomStream` 값 대조(seed 1·42·−7의 앞 16개), 건너뛰기와 차례 계산이 같음, seed 0이 다시 열어도 같음, 가운데를 지우고 저장해 다시 연 값이 지운 직후와 같음.
-5. `SetInstances`: 워커에서 만든 65536개, 어긋난 길이·비유한 거부와 무변경, `Reset` 한 번.
+5. `SetInstances`: 워커에서 만든 65536개, 어긋난 길이·비유한 거부와 무변경, `Reset` 한 번. 준 random: 미리 만든 배열에 그대로, 가운데 지우기와 끝을 옮기는 지우기가 random을 보내지 않음, 더한 인스턴스 뒤에 앞을 지워도 값이 남음, seed를 바꿔도 그대로, 비우거나 필드로 고치면 seed로, 범위 밖 거부.
 6. 장면 연결: 추가와 같은 packet에 모든 자리, 그 뒤에는 바뀐 자리만, 거부된 추가·갱신을 다시 실음, 마지막 인스턴스를 지우면 제거, 다시 더하면 추가, 숨김과 다시 보임, 머티리얼을 기다리는 동안 앞 인스턴스에 갱신, LOD를 되돌려도 갱신이 이어짐, 컴포넌트 이동은 변환만.

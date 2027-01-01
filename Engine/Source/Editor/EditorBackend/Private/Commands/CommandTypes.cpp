@@ -63,6 +63,8 @@ StringView CommandIssueName(CommandIssue issue) noexcept {
         return "InvalidValue";
     case CommandIssue::DocumentRule:
         return "DocumentRule";
+    case CommandIssue::PlacedPrefab:
+        return "PlacedPrefab";
     }
 
     return "Unknown";

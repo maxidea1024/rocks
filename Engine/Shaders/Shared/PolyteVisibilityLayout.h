@@ -60,6 +60,8 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNotOutlined = 16u;
 // 머티리얼이 표면을 민다. PolyteSectionMaterialRaster도 함께 선다. cluster 목록 대신 작은 삼각형의
 // 목록으로 그린다(9.4절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDisplaced = 32u;
+// 그림자에서만 숨긴다(메시 섹션의 castShadow 끔 — Docs/Design/Renderer 26.5절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNoShadow = 64u;
 // 섹션의 UV 밀도(cm ÷ UV 1, 채널 0–3의 half 넷)는 상태 앞에 word 둘씩 거꾸로 있다: 줄의 시작 − 1 −
 // 2 × (섹션 + 1).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionDensityWords = 2u;
@@ -92,6 +94,7 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverdraw = 11u;
 // 화면을 칸으로 나눈다. 첫 칸은 원래 화면이고, 그 뒤의 칸 n은 종류 n이다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverview = 12u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeFallback = 13u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeAssemblyParts = 14u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewColumns = 4u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewRows = 3u;
 

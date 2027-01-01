@@ -446,14 +446,14 @@ protected:
 
 ### 5.1 형식
 
-개정(2026-11-28, [Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.2절 — PF1c1에서 구현, 형식 3): NodeTable 항목에 노드 종류 칸을 더한다. 종류 "선언 subobject"는 새 객체를 만들지 않고 "노드 k(소유 객체)의 SubobjectGuid g"를 가리키며, 복원 2a가 소유 노드를 만들 때 생긴 subobject를 그 노드 번호에 묶는다. A1 Exports는 아직 바꾸지 않는다(에셋 클래스에 subobject가 없다). 형식 버전은 3이 되고(하위호환 없음) 클래스 기본값 지문이 함께 바뀐다. 노드별 차이 기준(subobject 노드 = subobject 기본값 레코드)은 PF1c2다. 도달 검사는 소유 노드에서 그 선언 subobject 노드로 닿는다고 본다. 선언 subobject 가리기(종류 1)·Root/부착 부모 강제 쓰기, 1단계 해석, 2a 묶기와 새 실패(`InitSubobjectDefaults`·표 이름 충돌), 2b 뒤 소유 목록 다시 짜기는 [Prefab](Prefab/07-Pf1ClassSubobjects.ko.md) 10.4절이 정본이다.
+개정(2026-11-28, [Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.2절 — PF1c1에서 구현, 형식 3): NodeTable 항목에 노드 종류 칸을 더한다. 종류 "선언 subobject"는 새 객체를 만들지 않고 "노드 k(소유 객체)의 SubobjectGuid g"를 가리키며, 복원 2a가 소유 노드를 만들 때 생긴 subobject를 그 노드 번호에 묶는다. 패키지의 Exports는 같은 노드 종류를 자기 항목에 적는다([AssetSystem 5.8절](AssetSystem/05.8-DeclaredSubobjects.ko.md), 2027-01-01). 형식 버전은 3이 되고(하위호환 없음) 클래스 기본값 지문이 함께 바뀐다. 노드별 차이 기준(subobject 노드 = subobject 기본값 레코드)은 PF1c2다. 도달 검사는 소유 노드에서 그 선언 subobject 노드로 닿는다고 본다. 선언 subobject 가리기(종류 1)·Root/부착 부모 강제 쓰기, 1단계 해석, 2a 묶기와 새 실패(`InitSubobjectDefaults`·표 이름 충돌), 2b 뒤 소유 목록 다시 짜기는 [Prefab](Prefab/07-Pf1ClassSubobjects.ko.md) 10.4절이 정본이다.
 
 모든 정수 little-endian, Guid·문자열·Bytes는 Archive 규칙이다(정수는 고정 폭 — `Archive.h`).
 
 ```
 offset size 필드
 0      8    magic "ROCKSGRF"
-8      4    formatVersion = 3           (그 밖은 Unsupported — 이전 형식은 읽지 않는다, 하위호환 없음)
+8      4    formatVersion = 3 또는 4    (4는 묶음 배열이 든 그래프 — PackedStructArray 3.3절. 그 밖은 Unsupported)
 12     4    flags: NodeTable(1) | BaseOuter(2)   (BaseOuter는 NodeTable과만, 정의되지 않은 비트는 InvalidArgument)
 16     4    nodeCount (1..maxObjects)
 20     4    externalCount (0..maxExternalReferences)

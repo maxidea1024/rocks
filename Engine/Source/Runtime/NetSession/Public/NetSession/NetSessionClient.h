@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Crypto/Channel.h>
@@ -19,8 +20,9 @@ struct NetSessionClientDesc {
     crypto::ChannelPublicKey serverPublicKey;
     // 글과 byte는 TryConnect 동안만 유효하면 된다.
     NetJoinRequest request;
-    // 서버 비밀번호다. 있으면 request.token은 비워 둔다. 증명은 연결이 열린 뒤 만든다.
-    NetSharedSecret secret;
+    // 서버 비밀번호다. 있으면 request.token은 비워 둔다. 증명은 연결이 열린 뒤 만든다. 만드는 데
+    // 오래 걸리므로 같은 서버에 여럿이 붙으면 하나를 함께 가리킨다.
+    SharedPtr<const NetSharedSecret> secret;
 };
 
 enum class NetSessionClientState : uint8 {
@@ -82,7 +84,7 @@ public:
         return NetFrameOutcome::Rejected;
     }
 
-    virtual bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept {
+    virtual bool WriteFrames(NetConnection&, NetPacketWriter&, uint32 /*worker*/) noexcept {
         return false;
     }
 
@@ -128,8 +130,8 @@ public:
     NetSessionClient& operator=(const NetSessionClient&) = delete;
 
     // 접속을 시작한다. handler는 세션보다 오래 산다. 오류: 두 번째 부름이면 AlreadyExists, 요청이
-    // 규칙에 어긋나거나 비밀번호와 토큰을 함께 주면 InvalidArgument, 그 밖은
-    // NetEndpoint::TryInitialize·TryConnect와 같다. 실패한 세션은 버린다.
+    // 규칙에 어긋나거나 비밀번호와 토큰을 함께 주거나 비밀번호의 키가 비었으면 InvalidArgument, 그
+    // 밖은 NetEndpoint::TryInitialize·TryConnect와 같다. 실패한 세션은 버린다.
     Result<void> TryConnect(NetSessionClientDesc desc, NetSessionClientHandler& handler) noexcept;
 
     // NetEndpoint의 같은 이름 함수와 같다.
@@ -173,7 +175,8 @@ private:
 
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
@@ -198,7 +201,7 @@ private:
     // frame은 신뢰 메시지를 앞지를 수 있다. 서버가 아직 로드 중으로 알 때 닿으면 위반이다.
     uint32 readySequence_ = 0;
     bool readyDelivered_ = false;
-    NetSharedSecret secret_;
+    SharedPtr<const NetSharedSecret> secret_;
     Array<uint8> requestBytes_{NetAllocator()};
     Array<uint8> acceptedBytes_{NetAllocator()}; // accepted_가 가리킨다
     NetJoinAccepted accepted_;

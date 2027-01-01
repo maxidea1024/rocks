@@ -2,6 +2,7 @@
 
 #include "SubtreeRecord.h"
 
+#include "../Transactions/RegistryCollect.h"
 #include "ImportExternals.h"
 #include "StructuralGraphLimits.h"
 
@@ -70,30 +71,14 @@ bool SubtreeHoldHas(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
 } // namespace
 
 void CollectNow(World& world, const char* what) noexcept {
-    ObjectRegistry& objects = world.Objects();
-    const GcPhase phase = objects.CollectionPhase();
-    Result<void> closed = Result<void>::Success();
-    if (phase == GcPhase::Marking) {
-        closed = objects.CancelCollection(world.Access());
-    } else if (phase != GcPhase::Idle) {
-        closed = objects.FinishCollectionDeferringReclaim(world.Access());
-    }
-
-    if (!closed) {
-        Log::Warning(LogEditorBackend,
-                     "{What} could not close the running incremental collection ({Error})", what,
-                     ErrorCodeName(closed.Error()));
-        return;
-    }
-
-    if (auto collected = objects.Collect(world.Access()); !collected) {
-        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
-                     what, ErrorCodeName(collected.Error()));
-    }
+    CollectNow(world.Objects(), world.Access(), what);
 }
 
 Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept {
-    TypeRegistry& types = world.Objects().Types();
+    return IsWorldLedgerType(world.Objects().Types(), type);
+}
+
+Result<bool> IsWorldLedgerType(TypeRegistry& types, TypeId type) noexcept {
     const TypeId ledger[] = {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Component>(),
                              ObjectTypeIdOf<Level>()};
     for (const TypeId base : ledger) {
@@ -212,8 +197,9 @@ Result<void> SubtreeRecord::DescribeEntries(DescribeMode mode) noexcept {
         return Result<void>::Success();
     }
 
+    // 잃은 항목도 다시 본다. 앞의 적용에서 다른 기록이 되살리지 못했던 루트가 돌아왔을 수 있다.
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present || entry->lost) {
+        if (!entry->present) {
             continue;
         }
 
@@ -225,10 +211,7 @@ Result<void> SubtreeRecord::DescribeEntries(DescribeMode mode) noexcept {
     return RebuildObjects();
 }
 
-Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noexcept {
-    entry.nodes.Clear();
-    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
-    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+bool SubtreeRecord::IsRootLive(const SubtreeEntry& entry) const noexcept {
     // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
     // 하 4).
     // 일반 하위 객체는 장부가 없다 — 루트부터 Actor까지의 자리를 본다(40.13절 2).
@@ -251,10 +234,17 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
         break;
     }
 
-    if (!state || state.Value() != ObjectLifecycle::Alive || pending) {
+    return state && state.Value() == ObjectLifecycle::Alive && !pending;
+}
+
+Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noexcept {
+    entry.nodes.Clear();
+    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
+    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+    if (!IsRootLive(entry)) {
         // 준비 때는 같은 Transaction의 앞 단계가 아직 되살리지 않았을 수 있다(만들고 지운 한
         // Transaction의 undo — 삭제 기록이 먼저 되살린다). 쓰기 직전에 다시 본다.
-        if (mode == DescribeMode::Final) {
+        if (mode == DescribeMode::Final && !entry.lost) {
             Log::Warning(LogEditorBackend,
                          "{Kind} #{Slot} was destroyed outside the transaction history; its "
                          "recorded change is skipped",
@@ -269,6 +259,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noe
         return collected;
     }
 
+    entry.lost = false;
     const ObjectHandle root = entry.root;
     if (roots_ == Roots::Subobject) {
         auto outer = world_.Objects().GetOuter(world_.Access(), root);
@@ -329,8 +320,7 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.snapshot.Empty();
     entry.nativeData.Empty();
     entry.imports.Empty();
-    entry.strongImports.Empty();
-    entry.pins.Empty();
+    entry.pins.Clear();
     entry.orders.Empty();
     entry.orderedChildren.Empty();
     entry.hiddenInEditor = false;
@@ -434,55 +424,16 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
     entry.hiddenInEditor = HasActorRoots() && world_.IsActorTemporarilyHiddenInEditor(entry.root);
 #endif
 
-    PinImports(entry, saved.Value().Externals());
+    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다
+    // (17.11절 c2 리뷰).
+    if (auto pinned = entry.pins.Pin(world_.Objects(), world_.Access(), saved.Value().Externals(),
+                                     entry.root);
+        !pinned) {
+        return pinned;
+    }
+
     entry.snapshot = saved.Value().TakeBytes();
     return Result<void>::Success();
-}
-
-void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
-    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
-    // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
-    entry.pins.Clear();
-    entry.strongImports.Clear();
-    usize strong = 0;
-    for (const GraphExternal& external : externals) {
-        strong += external.weakOnly ? 0 : 1;
-    }
-
-    usize failed = 0;
-    ErrorCode firstError = ErrorCode::None;
-    Result<void> reserved = entry.pins.TryReserve(strong);
-    if (reserved) {
-        reserved = entry.strongImports.TryReserve(strong);
-    }
-
-    if (!reserved) {
-        failed = strong;
-        firstError = reserved.Error();
-    }
-
-    for (usize index = 0; failed == 0 && index < externals.Size(); ++index) {
-        if (externals[index].weakOnly) {
-            continue;
-        }
-
-        (void)entry.strongImports.TryPushBack(externals[index].target);
-        auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
-        if (!pin) {
-            ++failed;
-            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
-            continue;
-        }
-
-        (void)entry.pins.TryPushBack(Move(pin.Value()));
-    }
-
-    if (failed != 0) {
-        Log::Warning(LogEditorBackend,
-                     "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
-                     "alive ({Error}); restoring it may fail",
-                     failed, RootNoun(), entry.root.slot, ErrorCodeName(firstError));
-    }
 }
 
 Result<void> SubtreeRecord::RebuildObjects() noexcept {
@@ -560,7 +511,7 @@ void SubtreeRecord::CutRootLinks() noexcept {
     bool linked = false;
     for (usize index = 0; cut && index < entries_.Size(); ++index) {
         const SubtreeEntry& entry = *entries_[index];
-        for (const ObjectHandle target : entry.strongImports) {
+        for (const ObjectHandle target : entry.pins.Targets()) {
             const uint32 root = RootOf(nodes.View(), target);
             linked = linked || (entry.present && !entry.lost && root != OutsideRoots &&
                                 root != static_cast<uint32>(index));
@@ -727,7 +678,7 @@ void SubtreeRecord::Finish() noexcept {
 
 Result<void> SubtreeRecord::RestoreAll() noexcept {
     lastNative_ = {};
-    bool pending = false;
+    bool pending = AnyAbsent() && HasRunningReclaim(world_.Objects());
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
             continue;
@@ -874,7 +825,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
 bool SubtreeRecord::AnyPresent() const noexcept {
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present && !entry->lost) {
+        if (entry->present) {
             return true;
         }
     }
@@ -961,12 +912,7 @@ Span<const ObjectHandle> SubtreeRecord::CreatedObjects() const noexcept {
 
 void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        for (usize index = entry->pins.Size(); index > 0; --index) {
-            if (covering.Covers(entry->pins[index - 1].Handle())) {
-                (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
-            }
-        }
-
+        entry->pins.ReleaseCovered(covering);
         // covering이 이 루트를 없앴으면 놓고 되살렸으면 다시 쥔다(40.13절 3).
         if (roots_ == Roots::Subobject && covering.Covers(entry->root)) {
             SyncPresentPinOrWarn(*entry);
@@ -981,36 +927,7 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
             continue;
         }
 
-        entry->pins.Clear();
-        usize failed = 0;
-        ErrorCode firstError = ErrorCode::None;
-        if (auto reserved = entry->pins.TryReserve(entry->strongImports.Size()); !reserved) {
-            failed = entry->strongImports.Size();
-            firstError = reserved.Error();
-        }
-
-        for (usize index = 0; failed == 0 && index < entry->strongImports.Size(); ++index) {
-            const ObjectHandle target = entry->strongImports[index];
-            if (history.IsCovered(target)) {
-                continue;
-            }
-
-            auto pin = world_.Objects().TryPin<Object>(world_.Access(), target);
-            if (!pin) {
-                ++failed;
-                firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
-                continue;
-            }
-
-            (void)entry->pins.TryPushBack(Move(pin.Value()));
-        }
-
-        if (failed != 0) {
-            Log::Warning(LogEditorBackend,
-                         "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
-                         "alive again ({Error}); restoring it may fail",
-                         failed, RootNoun(), entry->root.slot, ErrorCodeName(firstError));
-        }
+        entry->pins.Refresh(history, entry->root);
     }
 }
 
@@ -1142,6 +1059,33 @@ void SubtreeRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noe
     }
 
     attach_.VisitPackageAnchors(visitor);
+}
+
+Result<void> SubtreeRecord::VisitClaims(StepClaimVisitor& visitor) const noexcept {
+    Array<ObjectHandle> now(allocator_);
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        for (const ObjectHandle node : entry->nodes) {
+            visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+        }
+
+        // 기록한 뒤 안에 더한 객체도 함께 없어진다.
+        if (entry->present && !entry->lost && IsRootLive(*entry)) {
+            now.Clear();
+            if (auto collected = world_.CollectSubtree(entry->root, now); !collected) {
+                return collected;
+            }
+
+            for (const ObjectHandle node : now) {
+                visitor.Visit(StepClaim{node, {}, StepClaimKind::Exists});
+            }
+        }
+
+        if (!entry->owner.IsNull()) {
+            visitor.Visit(StepClaim{entry->owner, {}, StepClaimKind::Inside});
+        }
+    }
+
+    return attach_.VisitClaims(visitor);
 }
 
 } // namespace rocks::editor::detail

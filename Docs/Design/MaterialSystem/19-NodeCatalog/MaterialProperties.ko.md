@@ -22,7 +22,7 @@
 | `PhysMaterial` | 462 | `physicalMaterial : ObjectRef<PhysicalMaterial>`(Hard) | 구현(물리 PH7b1a — 개정 66) | — |
 | `PhysMaterialMask` | 466 | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>` | 구현(물리 PH15c) | |
 | `PhysicalMaterialMap` | 470 | `physicalMaterialMap : MaskPhysicalMaterials` | 구현(물리 PH15c) | |
-| `RenderTracePhysicalMaterialOutputs` | 474 | `renderTracePhysicalMaterials` | 필드 + TODO | MPQ-PhysicalMaterial, RenderTrace 플러그인 출력 노드와 짝 |
+| `RenderTracePhysicalMaterialOutputs` | 474 | `referencedPhysicalMaterials` | 필드 | `ObjectRefArray<PhysicalMaterial>`(Hard — 21.5절). 참조 동기화로 채운다. 출력 번호의 순서는 쿠킹 데이터(`MaterialArtifact::physicalMaterialOutputs`)가 갖는다 |
 | `MaterialDomain` | 481 | `traits.domain` | 필드 | Renderer 14.2 영역 번호표 |
 | `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 LayeredSurface 10장, AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
@@ -204,7 +204,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `TextureCollectionParameterValues` | `textureCollectionOverrides` | 필드 + TODO(MPQ-TextureCollection) |
 | `RuntimeVirtualTextureParameterValues` | `virtualTextureOverrides` | 구현(VirtualTexture 7.5절 VT5a) |
 | `SparseVolumeTextureParameterValues` | `sparseVolumeTextureOverrides` | 구현(6.14절 MS12a2) |
-| `FontParameterValues` | `fontOverrides : Array<FontParameterOverride>`(글꼴 + page) | 필드 + TODO(MPQ-Font) |
+| `FontParameterValues` | `fontOverrides : Array<FontParameterOverride>`(글꼴 + page) | 구현([6.15절](../06-IR/FontSamples.ko.md)) |
 | `UserSceneTextureOverrides` | `userSceneTextureOverrides` | 필드(효과는 Renderer 후처리) |
 | `EnumerationObjects` | — | 다른 곳(스칼라 파라미터의 열거 표시는 파라미터 노드 속성) |
 | `StaticParametersRuntime`·`bHasStaticPermutationResource` | `staticSwitchOverrides`·`staticComponentMaskOverrides`·`staticEnumOverrides`, static 변형 유무는 계산 | 필드 |

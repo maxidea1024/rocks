@@ -633,7 +633,7 @@
       "context": "Category Extend Box"
     },
     "ca3d131f-a667-44cf-5e09-aea75aee9e90": {
-      "source": "Single-channel Resolution",
+      "source": "Single-Channel Distance Field Resolution (px/em)",
       "context": "rocks::FontDistanceFieldSettings::sdfPpem DisplayName"
     },
     "cc7e7345-7007-f443-71fc-777cdaa47db6": {
@@ -681,7 +681,7 @@
       "context": "rocks::FontFace::overrideAscent DisplayName"
     },
     "db8e9151-3168-9374-7228-6798da600360": {
-      "source": "Multi-channel Resolution",
+      "source": "Multi-Channel Distance Field Resolution (px/em)",
       "context": "rocks::FontDistanceFieldSettings::msdfPpem DisplayName"
     },
     "dfa6a533-ccc5-4d60-f721-07ea23d8331f": {

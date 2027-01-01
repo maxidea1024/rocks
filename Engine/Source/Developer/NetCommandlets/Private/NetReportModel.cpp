@@ -158,6 +158,17 @@ void NetReportModel::ReadFrames(const NetCapturedPacket& packet) noexcept {
 }
 
 void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 timeNs) noexcept {
+    // 횟수가 바뀌었으면 상대가 멈췄다 풀렸다. 이 ACK보다 먼저 보낸 것은 상대의 소켓에서 기다렸을 수
+    // 있어 왕복 시간이 아니다. NetConnection이 재는 규칙과 같다.
+    NetReportConnection* measured = FindConnection(connection);
+    if (measured != nullptr && ack.stallCount != measured->stallCount) {
+        measured->stallCount = ack.stallCount;
+        if (measured->startsWithoutSample < NetAckMaxStartsWithoutSample) {
+            ++measured->startsWithoutSample;
+            measured->measuredFromNs = timeNs;
+        }
+    }
+
     // 뒤에서부터 본다. 하위 16 bit가 같은 가장 최근 것이 largest다.
     uint64 largest = 0;
     bool found = false;
@@ -196,7 +207,12 @@ void NetReportModel::ApplyAck(uint32 connection, const NetAckFrame& ack, uint64 
         }
 
         packet.delivered = true;
-        if (distance == 0 && packet.eliciting) {
+        if (distance == 0 && packet.eliciting &&
+            (measured == nullptr || packet.timeNs >= measured->measuredFromNs)) {
+            if (measured != nullptr) {
+                measured->startsWithoutSample = 0;
+            }
+
             const uint64 delay = uint64{ack.delayUs} * ReportNanosecondsPerMicrosecond;
             const uint64 elapsed = timeNs - packet.timeNs;
             if (NetReportSecond* second = SecondAt(timeNs)) {

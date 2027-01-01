@@ -117,6 +117,44 @@ public:
         return changeCount_;
     }
 
+    // 머티리얼이 바뀌었다고 알린다. 다음 UpdateWorldOffsets가 다시 본다.
+    void MarkMaterialsChanged() noexcept {
+        worldOffsetsDirty_ = true;
+    }
+
+    // 행마다 머티리얼의 최대 WPO 변위를 구해 GPU 행에 적고, 모양이 달라지는지도
+    // 구한다(Docs/Design/VirtualShadows 5.5절). 프레임마다 머티리얼과 지형을 적용한 뒤,
+    // GpuScene::Update 앞에 부른다. 바뀐 것이 없으면 무동작이다.
+    void UpdateWorldOffsets(const RenderMaterialTable& materials, GpuScene& gpuScene) noexcept;
+
+    // 정점을 옮기는 머티리얼이 하나라도 있는가다. 값은 마지막 UpdateWorldOffsets의 것이다.
+    bool WorldOffsetActive(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive;
+    }
+
+    // 지형이 그대로여도 프레임마다 그림자가 달라질 수 있는가다: 정점을 옮기는 머티리얼이나 화소의
+    // 모양이 달라지는 머티리얼(MaterialShaderTraits::animatesPixelShape)이 하나라도 있다. 값은
+    // 마지막 UpdateWorldOffsets의 것이다. 지형이 고른 캐시 방식(TerrainRenderDesc의
+    // shadowCacheBehavior)이 Auto가 아니면 그 방식이 답을 정한다: Always는 늘 참, 나머지는
+    // 거짓이다.
+    bool ShapeChanges(uint32 row) const noexcept {
+        const RenderShadowCacheBehavior behavior = rows_[row].desc.shadowCacheBehavior;
+        return behavior == RenderShadowCacheBehavior::Auto
+                   ? rows_[row].worldOffsetActive || rows_[row].animatesPixelShape
+                   : behavior == RenderShadowCacheBehavior::Always;
+    }
+
+    // 정점이 옮겨지는 최대 거리(cm)다. 옮기지 않거나, 최대 변위를 주지 않은 머티리얼이 있으면
+    // 0이다.
+    float WorldOffsetExtent(uint32 row) const noexcept {
+        return rows_[row].worldOffsetExtent;
+    }
+
+    // 정점이 얼마나 옮겨지는지 모르는가다. 상자로 가려 빼면 안 된다.
+    bool HasUnboundedWorldOffset(uint32 row) const noexcept {
+        return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
+    }
+
     // local → world 행렬식이 음수인가다(감김이 뒤집혀 cull이 Front다 — 메시와 같다).
     bool NegativeDeterminant(uint32 row) const noexcept {
         return rows_[row].negativeDeterminant;
@@ -215,6 +253,9 @@ private:
         uint32 generation = 0;
         uint32 sentFlags = 0;
         bool negativeDeterminant = false;
+        bool worldOffsetActive = false;
+        float worldOffsetExtent = 0.0f;
+        bool animatesPixelShape = false;
         uint32 gpuRow = NoTerrainGpuRow;
         // GPU 행 값 교체가 실패해 다음 Apply가 다시 올린다.
         bool gpuDirty = false;
@@ -254,6 +295,7 @@ private:
     Array<uint32> lodGroupOf_;
     uint32 lodCellCount_ = 0;
     bool lodGroupsDirty_ = false;
+    bool worldOffsetsDirty_ = false;
     // 행 값 revision counter다(Revision).
     uint64 revisionCounter_ = 0;
     uint64 changeCount_ = 0;

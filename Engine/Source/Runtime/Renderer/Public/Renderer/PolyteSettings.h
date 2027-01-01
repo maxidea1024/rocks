@@ -14,6 +14,8 @@ struct PolyteSettings {
     // 거짓이면 스킨 메시는 Polyte 데이터가 있어도 보통 메시로 그린다(8장, UE
     // r.Nanite.AllowSkinnedMeshes).
     bool allowSkinned = true;
+    // 거짓이면 Polyte로 그릴 때도 원래 머티리얼을 쓴다(12장, UE r.Nanite.MaterialOverrides).
+    bool materialOverrides = true;
     // 스트리밍 page가 쓰는 GPU 메모리(MiB)다. 루트 page는 여기에 넣지 않는다(UE
     // r.Nanite.Streaming.StreamingPoolSize).
     uint32 streamingPoolMb = 512;
@@ -27,6 +29,9 @@ struct PolyteSettings {
     float maxPixelsPerEdge = 1.0f;
     // 모서리가 이보다 긴 cluster는 하드웨어로 그린다(UE r.Nanite.MinPixelsPerEdgeHW).
     float minPixelsPerEdgeHardware = 32.0f;
+    // 거짓이면 모든 cluster를 하드웨어로 그린다. 그림이 이상할 때 어느 래스터의 탓인지 가르고
+    // 비용을 견줄 때 쓴다(UE r.Nanite.ComputeRasterization).
+    bool computeRaster = true;
     // culling 목록이 자랄 수 있는 항목 수다(UE r.Nanite.MaxNodes·MaxCandidateClusters·
     // MaxVisibleClusters).
     uint32 maxNodes = 8u << 20;

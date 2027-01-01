@@ -61,6 +61,15 @@ struct ProcessStartInfo {
     // NotOpen이다). 도구의 진단 출력을 순서대로 한 버퍼에 모을 때 쓴다.
     bool mergeErrorIntoOutput = false;
     ProcessPriority priority = ProcessPriority::Normal;
+    // 자식과 자손이 쓸 논리 프로세서다. bit n이 n번이고 0이면 부모의 것을 물려준다. 자식은 첫
+    // 명령을 돌기 전부터 이 안에서만 돌고, 자식의 LogicalProcessorCount도 이 수다. 이 기계에 없는
+    // 프로세서가 있으면 InvalidArgument다. 지금은 프로세서 그룹이 하나인(논리 프로세서 64개까지)
+    // Windows에서만 되고 그 밖은 Unsupported다. LaunchDetachedProcess는 0만 받는다.
+    //
+    // 사용 예(서버와 부하 도구가 서로의 시간을 뺏지 않게 나눈다):
+    //   server.processors = 0x0FFF;    // 0–11
+    //   bots.processors = 0xF'F000;    // 12–19
+    uint64 processors = 0;
 };
 
 // 관측한 종료의 종류다.
@@ -176,6 +185,19 @@ public:
 
     // Wait가 끝남을 관측했으면 true와 결과를 준다. 아직이면 false다(exit는 바꾸지 않는다).
     bool GetExit(ProcessExit& exit) const noexcept;
+
+    // 자식과 자손이 지금까지 쓴 CPU 시간(사용자 + 커널, ns)을 더해 준다. 오래 도는 자식이 일하고
+    // 있는지, 멈췄는지를 벽시계 대신 판정하는 데 쓴다(바쁜 기계에서 굶는 자식을 멈춘 것으로 보지
+    // 않는다). 직접 자식이 끝난 뒤에도 Close 전이면 부를 수 있다.
+    // - Windows: job에 들었던 모든 프로세스의 합이다(끝난 자손도 든다). 줄지 않는다.
+    // - macOS: 살아 있는 자식·자손과 그들이 회수한 자식의 합이다. 끝났지만 아직 회수되지 않은
+    // 자손의
+    //   몫은 빠지므로 잠시 줄 수 있다. 직접 자식이 끝났으면 OS 원인 코드로 실패할 수 있다.
+    // 시작 전이면 NotOpen이다. 실패하면 nanoseconds를 바꾸지 않는다.
+    // 사용 예:
+    //   uint64 used = 0;
+    //   if (process.CpuTime(used) && used == before) { ... 그동안 아무 일도 하지 않았다 ... }
+    FileStatus CpuTime(uint64& nanoseconds) const noexcept;
 
     // 자식과 자손을 강제 종료한다(기다리지 않는다. 결과는 Wait로 확인한다). 직접 자식이 이미
     // 끝났으면 종료 종류는 그대로 두고 남은 자손만 끝낸다. 이미 요청했으면 Success다. 실패하면

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Error.h>
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Grass/TerrainGrassTypeBinding.h>
@@ -26,6 +27,8 @@ struct TerrainGrassProxy {
 
     // 위 값을 한 번이라도 읽었다. 그 뒤로는 읽지 못해도 앞의 값을 쓴다.
     bool isRead = false;
+    // 마지막으로 본 Tick에 읽지 못한 까닭이다.
+    ErrorCode readError = ErrorCode::None;
     // 마지막으로 본 Tick이다.
     uint64 visited = 0;
 };

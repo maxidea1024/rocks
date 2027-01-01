@@ -61,10 +61,10 @@ struct WorkSource {
 
 // 위치와 속성이 bit까지 같고 갈래가 같은 정점을 하나로 합쳐 work를 채운다. 꼭짓점 둘이 같은 자리인
 // 삼각형은 뺀다. 오류: 할당 실패.
-Result<void> BuildWorkMesh(const WorkSource& source, WorkMesh& work) noexcept;
+ROCKS_POLYTEBUILD_API Result<void> BuildWorkMesh(const WorkSource& source, WorkMesh& work) noexcept;
 
 // 삼각형의 섹션이다. 꼭짓점의 섹션이 다르면(경계를 넘은 축소) 셋 가운데 많은 쪽이다.
-uint32 TriangleSection(const WorkMesh& work, const uint32* corners) noexcept;
+ROCKS_POLYTEBUILD_API uint32 TriangleSection(const WorkMesh& work, const uint32* corners) noexcept;
 
 // 삼각형의 넓이(cm²)다.
 float TriangleArea(const Vec3& a, const Vec3& b, const Vec3& c) noexcept;

@@ -8,7 +8,7 @@ namespace rocks::net {
 
 // handshake의 version 칸과 Open frame에 싣는다. 다르면 붙지 않는다. 이 파일의 값, 접속
 // 메시지(NetSession)와 복제 frame(NetReplication)의 형식 가운데 무엇이든 바꾸면 올린다.
-inline constexpr uint32 NetProtocolVersion = 3;
+inline constexpr uint32 NetProtocolVersion = 5;
 
 // UDP payload 상한이다. IPv6 최소 MTU 안이라 조각나지 않는다.
 inline constexpr usize NetMaxDatagramBytes = 1200;
@@ -49,6 +49,9 @@ enum class NetFrameKind : uint8 {
 };
 
 inline constexpr uint8 NetFrameKindCount = 14;
+
+// Ping과 Pong의 내용이다. 0인 Ping은 Pong을 부르지 않고 ACK만 부른다.
+inline constexpr uint32 NetPingNonceBits = 64;
 
 // UDP와 IP 머리의 크기다. 대역을 셀 때 더한다.
 inline constexpr usize NetIpv4OverheadBytes = 28;

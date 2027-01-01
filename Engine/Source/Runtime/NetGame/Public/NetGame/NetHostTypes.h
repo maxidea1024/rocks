@@ -132,6 +132,9 @@ struct NetReplicationSettings {
     NetRpcSettings rpc{};
     // RPC의 부름과 버림과 실행을 한 줄씩 로그로 남긴다. 출시 빌드에서는 남기지 않는다.
     bool logRpc = false;
+    // 접속자마다의 송신을 엔진의 worker와 나눠 한다. 끄면 게임 스레드가 모두 한다. 나가는 것은
+    // 같으므로, 껐을 때 증상이 없어지면 스레드의 문제다. 도는 동안 바꿔도 된다.
+    bool sendParallel = true;
 };
 
 // net.client.start_timeout_ms의 기본값이다.
@@ -156,6 +159,9 @@ struct NetHostDesc {
     StringView buildId;
     // 음수면 net.server.port다.
     int32 port = -1;
+    // 서버가 듣는 IP 주소다. 비었으면 이 기계의 모든 주소다. 포트는 보지 않는다. IP가 아니면
+    // TryConfigure가 InvalidArgument로 실패한다. memoryNetwork가 있으면 쓰지 않는다.
+    NetAddress bindAddress;
     // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
     NetReplicationSettings replication;
     // 서버가 시작해도 된다고 한 뒤 이만큼(ms) 안에 시작하지 못하면 접속을 끝낸다. 에셋만 남았으면

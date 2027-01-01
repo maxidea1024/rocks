@@ -16,6 +16,24 @@
 // atlas 배치, 그림자 view마다 caster 판정과 묶음.
 namespace rocks::render {
 
+namespace renderer_shadows {
+
+// 지난 표의 맵을 가리키는 불투명 그림자 칸이다(셰이더 Lighting/AtmosphereOpaqueShadow.rsh의
+// source).
+shader::ShaderFloat4 PreviousShadowOf(const VirtualShadowPreviousMaps& previous) noexcept {
+    return shader::ShaderFloat4{ForwardLightVirtualShadowValue(previous.firstReadMap), 0.0f, 0.0f,
+                                1.0f};
+}
+
+// from에서 잰 점을 to에서 잰 점으로 바꾸려고 더하는 값(cm)이다. double로 뺀 뒤 float로 준다.
+shader::ShaderFloat4 OffsetCell(const Vec3d& from, const Vec3d& to) noexcept {
+    const Vec3d offset = from - to;
+    return shader::ShaderFloat4{static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                static_cast<float>(offset.z), 0.0f};
+}
+
+} // namespace renderer_shadows
+
 namespace {
 
 // 선형 색의 휘도(Rec.709 계수 — 그림자 directional 고르기)다.
@@ -78,11 +96,8 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
     return false;
 }
 
-namespace {
-
-// Mobility와 상관없이 그림자 깊이가 프레임마다 달라질 수 있는가다.
-bool ChangesOnItsOwn(const RenderScene& scene, uint32 row) noexcept {
-    if (scene.WorldOffsetActive(row)) {
+bool ShadowCasterDeforms(const RenderScene& scene, uint32 row) noexcept {
+    if (scene.WorldOffsetActive(row) || scene.AnimatesPixelShape(row)) {
         return true;
     }
 
@@ -94,14 +109,12 @@ bool ChangesOnItsOwn(const RenderScene& scene, uint32 row) noexcept {
                                   scene.Kind(row) != RenderInstanceKind::SplineMesh;
 }
 
-} // namespace
-
 bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
-    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ChangesOnItsOwn(scene, row);
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ShadowCasterDeforms(scene, row);
 }
 
 bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept {
-    return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ChangesOnItsOwn(scene, row);
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ShadowCasterDeforms(scene, row);
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -175,7 +188,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         const RenderLightDesc& light = lights.Desc(*directionalRow);
         const LightShadowRule rule = ResolveLightShadowRule(light, shadowSettings_.unbuilt,
                                                             views[viewIndex].readsStaticShadows);
-        if (!rule.isDynamic) {
+        if (!rule.isDynamic || virtualShadows_.Reads(viewIndex, rule)) {
             continue;
         }
 
@@ -212,7 +225,7 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
             const RenderLightDesc& desc = lights.Desc(row);
             const LightShadowRule rule =
                 ResolveLightShadowRule(desc, shadowSettings_.unbuilt, view.readsStaticShadows);
-            if (!rule.isDynamic) {
+            if (!rule.isDynamic || virtualShadows_.Reads(viewIndex, rule)) {
                 continue;
             }
 
@@ -329,9 +342,41 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
     return shadows_.groups.TryPushBack(group);
 }
 
+Result<void> Renderer::BuildVirtualShadows(const RenderScene& scene, const PolyteRowSource& polyte,
+                                           Span<const uint32> casterRows, usize screenViews,
+                                           const uint32* directionalRow) noexcept {
+    if (!virtualShadows_.HasReaders()) {
+        return Result<void>::Success();
+    }
+
+    // 지형을 대신하는 메시는 이번에 대신하는 것만 넘긴다.
+    Array<uint32> rows(*allocator_);
+    if (auto copied = rows.TryAppend(casterRows); !copied) {
+        return copied;
+    }
+
+    terrainPolyte_.FilterInstances(scene, terrainSettings_.allowShadows, rows);
+    VirtualShadowBuildInputs inputs;
+    inputs.scene = &scene;
+    inputs.polyte = &polyte;
+    inputs.views = Views();
+    inputs.screenViews = screenViews;
+    inputs.directionalRow = directionalRow;
+    inputs.casterRows = rows.View();
+    inputs.shadows = &shadowSettings_;
+    inputs.terrain = terrainSettings_.allowShadows;
+    inputs.terrainPolyte = &terrainPolyte_;
+    inputs.localLods = GroupShadowLods(shadows_.groups[0]);
+    inputs.materials = &materials_;
+    inputs.particles = &particles_;
+    inputs.scheduler = scheduler_;
+    return virtualShadows_.Build(inputs);
+}
+
 Result<void> Renderer::SelectSharedShadowLods(const RenderScene& scene) noexcept {
     const ShadowViewGroup& group = shadows_.groups[0];
-    if (group.viewCount < 2 || group.shadowCount == 0) {
+    // 가상 그림자로 읽는 광원은 묶음의 그림자 수에 들지 않는다.
+    if (group.viewCount < 2 || (group.shadowCount == 0 && !virtualShadows_.HasReaders())) {
         shadows_.instanceLods.Clear();
         return Result<void>::Success();
     }
@@ -414,6 +459,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         views_[firstCapture++].shadowGroup = 0;
     }
 
+    if (auto begun = virtualShadows_.BeginFrame(views, enabled ? firstCapture : 0); !begun) {
+        return begun;
+    }
+
     const usize captureGroups = viewCount_ - firstCapture;
     if (auto reserved = shadows_.groups.TryReserve(captureGroups + 1); !reserved) {
         return reserved;
@@ -481,6 +530,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 return pushed;
             }
         }
+    }
+
+    if (auto built = BuildVirtualShadows(scene, polyteRows, candidates.View(), firstCapture,
+                                         hasDirectional ? &chosen : nullptr);
+        !built) {
+        return built;
     }
 
     uint32 pointRow = 0;
@@ -638,15 +693,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         range.staticCasterCount =
             static_cast<uint32>(shadows_.staticCasters.Size()) - range.staticCasterOffset;
-        // 입자는 정렬하지 않고, 거리 컬링은 이 그림자를 보는 view의 카메라로 한다(53.13절 — UE
-        // 그림자 view도 카메라 view의 원점을 지킨다). local 그림자를 view 여럿이 같이 쓰면 첫
-        // view다.
+        // local 그림자를 view 여럿이 같이 쓰면 첫 view의 입자 목록이다.
         const uint32 particleView = setup.kind == ShadowViewKind::Cascade
                                         ? setup.viewIndex
                                         : static_cast<uint32>(distanceGroup.firstView);
-        const RenderView& camera = Views()[particleView].view;
-        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false,
-                                              camera.lodDistanceFactor, camera.viewToClip});
+        particles_.BeginView(ShadowParticleSortView(Views()[particleView].view));
         // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {
@@ -713,6 +764,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                      volumetricCloud_.skyCaptureShadowFromOpaque &&
                                      cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
     const ShadowViewSetup* captureShadowSetup = nullptr;
+    // 그 화면이 가상 그림자로 읽으면 단이 없다. capture는 지난 프레임의 표를 읽는다
+    // (Docs/Design/VirtualShadows 8.4절).
+    bool captureShadowChosen = false;
+    VirtualShadowPreviousMaps capturePrevious;
+    Vec3d captureViewCamera;
     // 대기의 불투명 그림자(53.6절 — UE bCastShadowsOnAtmosphere·r.SkyAtmosphere.
     // SampleLightShadowmap): 대기 광원 0·1 가운데 그림자 directional이고 castShadowsOnAtmosphere인
     // 광원은 view마다 같은 단(배치된 가장 먼 cascade)을 대기 적분이 읽는다.
@@ -751,6 +807,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             float fade = 1.0f;
             const LightShadowRule rule =
                 ResolveLightShadowRule(desc, shadowSettings_.unbuilt, result.readsStaticShadows);
+            // 가상 그림자로 읽는 광원은 맵 번호를 적는다(Docs/Design/VirtualShadows 8.2절). atlas의
+            // view는 자기에게만 드리우는 물체별 그림자뿐이다.
+            const uint32 virtualLight = virtualShadows_.LightOf(row, viewIndex);
+            const bool isVirtual = virtualLight != NoVirtualShadow;
             for (const ShadowViewSetup& setup : groupShadows) {
                 // VoxelSun은 voxel 주입만 읽는다(36.6e절 BW5e — 화면 조명 칸에 넣지 않는다).
                 // 다른 view만 쓰는 그림자도 넣지 않는다.
@@ -759,7 +819,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     setup.kind != ShadowViewKind::VoxelSun &&
                     (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex) &&
                     (setup.kind != ShadowViewKind::Object || !setup.forMaskedViews ||
-                     rule.usesMask);
+                     rule.usesMask) &&
+                    (!isVirtual || setup.selfShadowOnly);
                 if (!mine) {
                     continue;
                 }
@@ -843,9 +904,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 }
             }
 
-            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] =
-                shader::ShaderFloat4{static_cast<float>(base), static_cast<float>(count), fade,
-                                     desc.shadowSharpen * 7.0f + 1.0f};
+            float shadowMaps = static_cast<float>(count);
+            if (isVirtual) {
+                shadowMaps = ForwardLightVirtualShadowValue(
+                    virtualShadows_.Maps()->FirstReadMap(virtualLight));
+                fade = virtualShadows_.FadeOf(virtualLight);
+            }
+
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] = shader::ShaderFloat4{
+                static_cast<float>(base), shadowMaps, fade, desc.shadowSharpen * 7.0f + 1.0f};
             return Result<void>::Success();
         };
 
@@ -862,29 +929,65 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
         }
 
-        if (captureShadowSetup == nullptr && captureFound != nullptr && !result.skyLightCapture &&
-            !result.reflectionCapture) {
-            captureShadowSetup = captureFound;
-        }
-
         result.volumetricCloudConstants.cloudOpaqueShadow =
             shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         for (shader::ShaderFloat4& shadow : result.skyOpaqueShadow) {
             shadow = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         }
 
-        if (farCascadeFound) {
+        result.volumetricCloudConstants.cloudOpaqueShadowLevelOffset = {};
+        result.volumetricCloudConstants.cloudOpaqueShadowMapOffset = {};
+        result.skyLutReadsPreviousShadow = false;
+        result.skyLutOpaqueShadowMapOffset = {};
+        for (shader::ShaderFloat4& shadow : result.skyLutOpaqueShadow) {
+            shadow = {};
+        }
+
+        // 이 화면이 그 광원을 가상 그림자로 읽으면 단이 없다. 맵 번호를 적는다(음수 —
+        // Docs/Design/VirtualShadows 8.4절).
+        const uint32 virtualSun =
+            hasDirectional ? virtualShadows_.LightOf(chosen, viewIndex) : NoVirtualShadow;
+        const VirtualShadowPreviousMaps previousSun =
+            virtualSun != NoVirtualShadow ? virtualShadows_.Maps()->Previous(virtualSun)
+                                          : VirtualShadowPreviousMaps{};
+        // 하늘빛 capture는 특정 화면의 것이 아니다. 묶음 0에서 그 그림자를 읽는 첫 화면의 것을
+        // 쓴다.
+        if (captureOpaqueShadow && !captureShadowChosen && result.shadowGroup == 0 &&
+            !result.skyLightCapture && !result.reflectionCapture &&
+            (virtualSun != NoVirtualShadow || captureFound != nullptr)) {
+            captureShadowChosen = true;
+            captureShadowSetup = captureFound;
+            capturePrevious = previousSun;
+            captureViewCamera = result.view.cameraLocation;
+        }
+
+        if (virtualSun != NoVirtualShadow || farCascadeFound) {
             const ShadowDistanceFade fade = ComputeShadowDistanceFade(
                 ShadowedLight(lights.Desc(chosen), shadowSettings_, result), shadowSettings_);
-            const shader::ShaderFloat4 shadow{static_cast<float>(farCascadeAt),
-                                              static_cast<float>(fade.scale),
-                                              static_cast<float>(fade.offset), 1.0f};
+            const shader::ShaderFloat4 shadow =
+                virtualSun != NoVirtualShadow
+                    ? shader::ShaderFloat4{ForwardLightVirtualShadowValue(
+                                               virtualShadows_.Maps()->FirstReadMap(virtualSun)),
+                                           0.0f, 0.0f, 1.0f}
+                    : shader::ShaderFloat4{static_cast<float>(farCascadeAt),
+                                           static_cast<float>(fade.scale),
+                                           static_cast<float>(fade.offset), 1.0f};
             if (result.volumetricCloud && cloudOpaqueShadow) {
                 result.volumetricCloudConstants.cloudOpaqueShadow = shadow;
             }
 
             if (result.skyAtmosphere && skyOpaqueShadow) {
                 result.skyOpaqueShadow[skyShadowLight] = shadow;
+                // 대기 LUT은 이 화면의 표보다 먼저 돈다. 둘째 화면부터는 앞 화면이 페이지를 새로
+                // 준 뒤이므로 지난 거친 페이지가 그대로일 때만 읽는다.
+                result.skyLutReadsPreviousShadow = virtualSun != NoVirtualShadow;
+                if (!previousSun.IsNone() &&
+                    (virtualShadows_.NumberOf(viewIndex) == 0 || previousSun.survivesFirstRun)) {
+                    result.skyLutOpaqueShadow[skyShadowLight] =
+                        renderer_shadows::PreviousShadowOf(previousSun);
+                    result.skyLutOpaqueShadowMapOffset = renderer_shadows::OffsetCell(
+                        result.view.cameraLocation, previousSun.camera);
+                }
             }
         }
     }
@@ -892,6 +995,8 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // capture 구름 불투명 그림자 데이터(44.5f절 VC6d3): 고른 cascade를 capture 위치 기준으로 다시
     // 묶어(face view의 translated world가 capture 위치다) face 구름 상수가 그 첫 칸을 가리킨다.
     skyLight_.cloudOpaqueShadow = false;
+    // capture는 어느 화면의 표보다도 먼저 돈다.
+    skyLight_.cloudVirtualShadow = !capturePrevious.IsNone();
     if (captureShadowSetup != nullptr) {
         PackShadowViewData(*captureShadowSetup, *cloudLight, shadowSettings_,
                            skyLight_.desc.capturePosition, shadows_.atlas.size,
@@ -905,6 +1010,17 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         skyLight_.cloudOpaqueShadow = true;
+    } else if (skyLight_.cloudVirtualShadow) {
+        // face 구름의 표본 위치는 capture의 위치에서 잰다.
+        const Vec3d& origin = skyLight_.desc.capturePosition;
+        for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
+            face.cloudConstants.cloudOpaqueShadow =
+                renderer_shadows::PreviousShadowOf(capturePrevious);
+            face.cloudConstants.cloudOpaqueShadowLevelOffset =
+                renderer_shadows::OffsetCell(origin, captureViewCamera);
+            face.cloudConstants.cloudOpaqueShadowMapOffset =
+                renderer_shadows::OffsetCell(origin, capturePrevious.camera);
+        }
     }
 
     if (overLimit != lastShadowOverLimit_ && overLimit > 0) {

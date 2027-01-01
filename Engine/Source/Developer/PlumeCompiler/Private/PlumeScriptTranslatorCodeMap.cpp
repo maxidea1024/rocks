@@ -1,5 +1,6 @@
 #include "PlumeScriptTranslator.h"
 #include "PlumeCompileMessageRules.h"
+#include "PlumeSystemCollections.h"
 #include "PlumeTranslatorNames.h"
 
 #include <Core/Text/StringBuilder.h>
@@ -481,6 +482,25 @@ PlumeTypeId PlumeScriptTranslator::CodeMapKnownType(FrontCodeContext& context, N
         }
 
         return type.Value();
+    }
+
+    // 7. 매개변수 컬렉션 선언(Docs/Design/Plume/12-GameplayIntegration/
+    // 12.11-Pu11a1CollectionCompile.ko.md 12.11.5절 PUD531 — UE HandleExternalVariableRead →
+    // FindMatchingCollection). 찾지 못하면 타입 없음이고, 컬렉션 메시지는 그 이름의 uniform 결합이
+    // 낸다.
+    if (detail::IsPlumeCollectionName(text)) {
+        auto found =
+            detail::LookupPlumeCollection(request_.collections, request_.registry.Names(), text);
+        if (!found) {
+            outOfMemory_ = outOfMemory_ || found.Error() == ErrorCode::OutOfMemory;
+            erroneous = true;
+            return PlumeTypeId();
+        }
+
+        if (found.Value().status == detail::PlumeCollectionLookupStatus::Found) {
+            isStatic = false;
+            return found.Value().parameter->type;
+        }
     }
 
     return PlumeTypeId();

@@ -1,0 +1,119 @@
+// Polyte의 작은 삼각형과 voxel을 가상 그림자의 풀에 직접 채운다(엔진 셰이더 타입 PolyteVirtualShadowRasterCompute —
+// Docs/Design/VirtualShadows 12장, UE NaniteRasterizer.usf MicropolyRasterize의 VSM 갈래). 그룹 하나가 창 하나를 그린다.
+// 그리는 섹션과 버리는 쪽, 정점의 식은 하드웨어 쪽(PolyteVirtualShadowDepth.rsf)과 같다.
+//
+// root 상수 PolyteListDraw의 polyteListDrawControl.w가 창이 시작하는 word다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteVirtualShadowRasterParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteCullSide.rsh"
+#include "/Engine/Private/Polyte/PolyteDeform.rsh"
+#include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolyteListSection.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolytePose.rsh"
+#include "/Engine/Private/Polyte/PolyteVirtualShadow.rsh"
+#include "/Engine/Private/Polyte/PolyteVirtualShadowBrick.rsh"
+#include "/Engine/Shared/PolyteCullLayout.h"
+
+static const uint PolyteShadowRasterThreads = 64u;
+static const uint PolyteShadowWindowCells = VirtualShadowSmallWindowPages * VirtualShadowSmallWindowPages;
+static const uint PolyteShadowWindowTexels = VirtualShadowSmallWindowPages * VirtualShadowPageTexels;
+
+// 창의 페이지마다의 표 칸이다. 그리지 않을 페이지는 0이다.
+groupshared uint PolyteShadowPages[PolyteShadowWindowCells];
+
+// pixel은 창의 화소, layer는 풀의 층이다. 하드웨어가 잘라 낼 먼 면 뒤(0보다 작은 깊이)는 버리고, 가까운 면에 누른 정점
+// 사이의 반올림이 넘긴 만큼은 되돌린다.
+void WritePolyteRasterPixel(int2 pixel, float depth, uint layer) {
+    const uint2 local = uint2(pixel) >> VirtualShadowPageShift;
+    const uint entry = PolyteShadowPages[local.y * VirtualShadowSmallWindowPages + local.x];
+    if (entry != 0u && depth > 0.0) {
+        InterlockedMax(virtualShadowDepths[uint3(VirtualShadowPoolTexel(entry, uint2(pixel)), layer)],
+                       asuint(min(depth, 1.0)));
+    }
+}
+
+#include "/Engine/Private/Polyte/PolyteRasterTriangle.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterVoxels.rsh"
+
+[numthreads(PolyteShadowRasterThreads, 1, 1)]
+void PolyteVirtualShadowRasterCompute(uint3 groupId : SV_GroupID, uint thread : SV_GroupIndex) {
+    const uint begin = polyteStateRead.Load(PolyteStateMainSoftware * 4u);
+    const uint count = polyteStateRead.Load(PolyteStateSoftware * 4u);
+    const uint visible = begin + UnwrapLinearGroupId(groupId);
+    // 접은 dispatch의 마지막 줄에는 남는 그룹이 있다.
+    const bool used = visible < count;
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(used ? visible : 0u);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const VirtualShadowTarget target =
+        LoadPolyteShadowTarget(used ? visible : 0u, PolyteListDraw.polyteListDrawControl.w);
+    const PolyteDeform deform = LoadPolyteDeform(draw.row, false);
+    const PolytePose pose =
+        LoadPolytePose(polyteScene, polyteSkin, polyteAttachments, draw.row, draw.attachment, cluster, false);
+    if (thread < PolyteShadowWindowCells) {
+        const uint2 local =
+            uint2(thread % VirtualShadowSmallWindowPages, thread / VirtualShadowSmallWindowPages);
+        PolyteShadowPages[thread] = used ? VirtualShadowDrawnEntry(target.window, target.table, local) : 0u;
+    }
+
+    if (used && cluster.brickCount == 0u) {
+        const PolyteTransform transform =
+            MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                                cameraPositionHigh, cameraPositionLow, (float4x4)0);
+        [loop]
+        for (uint vertex_ = thread; vertex_ < cluster.vertexCount; vertex_ += PolyteShadowRasterThreads) {
+            precise const float3 local = DeformPolytePosition(
+                deform, LoadPolytePosedPosition(polytePages, polyteSkin, cluster, vertex_, pose));
+            const float4 clip = VirtualShadowTargetClip(target, PolyteTranslatedPosition(transform, local));
+            const float3 device = clip.xyz / clip.w;
+            const float2 pixel =
+                float2(device.x * 0.5 + 0.5, device.y * -0.5 + 0.5) * float(PolyteShadowWindowTexels);
+            PolyteGroupPoints[vertex_] = int2(round(pixel * float(PolyteSubpixels)));
+            PolyteGroupDepths[vertex_] = device.z;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (used) {
+        const int2 lastTexel = int2(target.window.pages * VirtualShadowPageTexels) - 1;
+        const bool flipped = PolyteIsFlipped(draw.row, deform, pose.mirrored);
+        [loop]
+        for (uint index = thread; index < cluster.triangleCount; index += PolyteShadowRasterThreads) {
+            const uint state = PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, index));
+            const bool twoSided = PolyteCullSideOf(state, draw.flags, flipped) == PolyteCullNone;
+            const uint3 corners = LoadPolyteTriangle(polytePages, cluster, index);
+            PolyteScreenTriangle tri;
+            if (IsPolyteListSection(state) &&
+                SetupPolyteTriangle(corners, flipped, twoSided, int4(0, 0, lastTexel), tri)) {
+                FillPolyteTriangle(tri, target.window.layer);
+            }
+        }
+
+        if (cluster.brickCount != 0u) {
+            // brick은 맵 전체에서 센 texel로 그린다. 창을 나누는 자리가 달라져도 가림의 잡음이 같다.
+            const PolyteShadowBrickMap map = LoadPolyteShadowBrickMap(target);
+            const int2 origin = int2(target.window.page * VirtualShadowPageTexels);
+            PolyteBrickScreen screen;
+            screen.transform =
+                MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                                    cameraPositionHigh, cameraPositionLow + map.origin, map.toClip);
+            screen.projection = PolyteShadowBrickProjection(map.projection);
+            screen.size = float(VirtualShadowMapTexels >> target.window.mip).xx;
+            screen.clip = int4(origin, origin + lastTexel);
+            screen.origin = origin;
+            screen.noiseFrame = 0u;
+            [loop]
+            for (uint brick = thread; brick < cluster.brickCount; brick += PolyteShadowRasterThreads) {
+                const uint state =
+                    PolyteSectionState(draw.row, draw.flags, LoadPolyteSection(polytePages, cluster, brick));
+                if ((state & PolyteSectionHidden) == 0u) {
+                    FillPolyteBrick(draw, cluster, brick, screen, target.window.layer);
+                }
+            }
+        }
+    }
+}

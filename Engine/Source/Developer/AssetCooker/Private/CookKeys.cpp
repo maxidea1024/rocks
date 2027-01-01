@@ -1,10 +1,13 @@
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/CookHardEdges.h>
+#include <AssetCooker/CookTargets.h>
 #include <AssetRuntime/AssetDiagnosticCode.h>
+#include <AssetRuntime/PackageClassDefaults.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Graph/StrongComponents.h>
 
 namespace rocks {
@@ -12,6 +15,12 @@ namespace rocks {
 namespace {
 
 using NodeMap = HashMap<AssetId, uint32, SeededHash<AssetId>>;
+
+// 타입 표 지문에 덧붙이는 Packed 필드 하나다(HashTypeTable).
+struct PackedField {
+    TypeId type{};
+    Guid field{};
+};
 
 // SCC 묶음 판정에 쓰는 "아직 어느 묶음도 아님" 마커다.
 constexpr uint32 NoComponent = NumericLimits<uint32>::Max();
@@ -348,7 +357,7 @@ private:
 
     // 대상 하나의 cookKey 지역 입력이다. 문자열은 모두 유효한 UTF-8이고(경로 키는 LogicalPath,
     // bundle 이름은 PackageTags reader가 검증) 해시 기록기는 할당하지 않으므로 실패하지 않는다.
-    ContentHash CookLocalKey(usize at) const noexcept {
+    Result<ContentHash> CookLocalKey(usize at) noexcept {
         const CookTarget& target = request_.targets->targets[at];
         const AssetIndexEntry& entry = *nodes_[at];
         NuggetKeyWriter writer;
@@ -367,22 +376,15 @@ private:
             }
         }
 
-        // 이 대상의 제외된 Soft 의존(저장 순서 = AssetId 순)이다.
-        const Array<AssetId>& excluded = request_.targets->excluded;
-        uint64 count = 0;
-        for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            count += dependency.kind == PackageDependencyKind::Soft &&
-                             IsExcluded(excluded, dependency.asset)
-                         ? 1
-                         : 0;
+        // 이 대상의 제외된 Soft 의존이다.
+        Array<AssetId> excluded(allocator_);
+        if (auto collected = CollectExcluded(entry, excluded); !collected) {
+            return Result<ContentHash>::Failure(collected.Error());
         }
 
-        writer.WriteList(count);
-        for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            if (dependency.kind == PackageDependencyKind::Soft &&
-                IsExcluded(excluded, dependency.asset)) {
-                writer.WriteGuid(dependency.asset.value);
-            }
+        writer.WriteList(excluded.Size());
+        for (const AssetId& asset : excluded) {
+            writer.WriteGuid(asset.value);
         }
 
         writer.WriteDigest(buildKeys_[at]);
@@ -407,7 +409,73 @@ private:
 
         auto key = writer.Finish();
         ROCKS_ASSERT(key);
-        return key.Value();
+        return key;
+    }
+
+    // entry와, entry에서 거쳐 가는(CookDependencyRule::Through) 에셋의 제외된 Soft 의존을 out에
+    // 더한다. 거쳐 간 에셋의 내용은 entry의 처리기가 읽으므로 그 에셋이 가리키는 것을 뺐는지도
+    // entry의 입력이다(예: 레벨이 읽는 HLOD 자료의 HLOD 레벨). 에셋마다 저장 순서(AssetId 순)이고,
+    // 거쳐 가는 에셋은 만난 순서다.
+    Result<void> CollectExcluded(const AssetIndexEntry& entry, Array<AssetId>& out) noexcept {
+        const Array<AssetId>& excluded = request_.targets->excluded;
+        if (excluded.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        Array<const AssetIndexEntry*> passed(allocator_);
+        HashSet<AssetId, SeededHash<AssetId>> seen(allocator_);
+        if (auto pushed = passed.TryPushBack(&entry); !pushed) {
+            return pushed;
+        }
+
+        if (auto added = seen.Add(entry.id); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        for (usize index = 0; index < passed.Size(); ++index) {
+            const AssetIndexEntry& from = *passed[index];
+            auto classifier = FindCookDependencyClassifier(request_.processors, from);
+            if (!classifier) {
+                return Result<void>::Failure(classifier.Error());
+            }
+
+            for (const PackageDependencyEntry& dependency : from.dependencies) {
+                if (dependency.kind == PackageDependencyKind::Soft &&
+                    IsExcluded(excluded, dependency.asset)) {
+                    if (auto pushed = out.TryPushBack(dependency.asset); !pushed) {
+                        return pushed;
+                    }
+
+                    continue;
+                }
+
+                if (CookDependencyFollowed(classifier.Value(), request_.profile, from, dependency,
+                                           false, request_.index) != CookDependencyReach::Through) {
+                    continue;
+                }
+
+                auto target = request_.index->FindById(dependency.asset);
+                if (!target) {
+                    // 없거나 둘인 의존은 대상 계산과 처리기가 진단한다.
+                    continue;
+                }
+
+                auto added = seen.Add(dependency.asset);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (added.Value() == InsertOutcome::AlreadyPresent) {
+                    continue;
+                }
+
+                if (auto pushed = passed.TryPushBack(target.Value()); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
     }
 
     // 대상의 export 클래스가 모두 기본값 테이블에 있고 실패가 아닌지 본다(아니면 진단 — 미등록
@@ -460,7 +528,12 @@ private:
                 continue;
             }
 
-            cookLocal_[at] = CookLocalKey(at);
+            auto local = CookLocalKey(at);
+            if (!local) {
+                return Result<void>::Failure(local.Error());
+            }
+
+            cookLocal_[at] = local.Value();
         }
 
         Array<uint32> first(allocator_);
@@ -480,6 +553,31 @@ private:
         }
 
         return MixDerivedKeys(count);
+    }
+
+    // 게임이 모르는 export 타입을 쓰고 있으면 참이다(BuildTargets 3.15절 BD66). 플러그인이 켜져
+    // 있을 때 게시한 결과를 끈 뒤에 검사 없이 다시 쓰지 않게 한다. 없으면 쓰지 않으므로 키가
+    // 그대로다. 본문 타입은 본문 처리기가 자기 유도 키에 넣는다.
+    bool WriteUnavailableTypes(NuggetKeyWriter& writer,
+                               const AssetIndexEntry& entry) const noexcept {
+        const Span<const CookUnavailableType> types = request_.processors->UnavailableTypes();
+        uint64 count = 0;
+        for (const TypeId& type : entry.exportTypes) {
+            count += FindCookUnavailableType(types, type) != nullptr ? 1 : 0;
+        }
+
+        if (count == 0) {
+            return false;
+        }
+
+        writer.WriteList(count);
+        for (const TypeId& type : entry.exportTypes) {
+            if (FindCookUnavailableType(types, type) != nullptr) {
+                writer.WriteGuid(type);
+            }
+        }
+
+        return true;
     }
 
     // 처리기가 색인에서 유도한 입력(WriteDerivedKey — MaterialSystem 16절 MAS5)을 대상 자신의
@@ -508,7 +606,8 @@ private:
                 return Result<void>::Failure(scripted.Error());
             }
 
-            if (!wrote.Value() && !scripted.Value()) {
+            const bool limited = WriteUnavailableTypes(derived, entry);
+            if (!wrote.Value() && !scripted.Value() && !limited) {
                 continue;
             }
 
@@ -554,26 +653,55 @@ private:
     CookClassDefaultsTable ownDefaults_;
 };
 
-// ForEachClassDefaults 방문자다: 레코드 유무로 행을 더하고 일시 실패만 오류로 돌려준다.
+struct CookDefaultsVisit {
+    Allocator& allocator;
+    TypeRegistry& types;
+    CookClassDefaultsTable& table;
+};
+
+// 타입과 상관없이 표 만들기를 멈출 오류인지다. 나머지는 그 타입만의 실패다(예: subobject 기본값
+// hook이 돌려준 NotFound).
+bool StopsCookClassDefaults(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::ShuttingDown ||
+           error == ErrorCode::WrongThread || error == ErrorCode::WrongContext;
+}
+
+// ForEachClassDefaults 방문자다: 패키지 writer·reader와 같은 함수로 행을 만든다(선언 subobject의
+// 기본값도 든다 — AssetSystem 5.8절). 한 타입의 실패는 Failed 행이 된다. 그 타입을 쓰는 에셋만
+// 진단이 나고 나머지는 쿠킹된다.
 Result<void> AddCookClassDefaults(void* user, TypeId type, const ClassDefaults* defaults,
                                   const ClassDefaultsDiagnostic& diagnostic) noexcept {
-    auto& table = *static_cast<CookClassDefaultsTable*>(user);
-    CookClassDefaults row;
-    row.type = type;
-    row.diagnostic = diagnostic;
-    if (defaults != nullptr) {
-        row.availability = ClassDefaultsAvailability::Present;
-        row.cooked = defaults->Fingerprint(ClassDefaultsConfiguration::Cooked);
-    } else if (!IsRememberedClassDefaultsFailure(diagnostic)) {
-        return Result<void>::Failure(diagnostic.error != ErrorCode::None ? diagnostic.error
-                                                                         : ErrorCode::OutOfMemory);
-    } else {
-        row.availability = IsClassWithoutDefaults(diagnostic.reason)
-                               ? ClassDefaultsAvailability::WithoutRecord
-                               : ClassDefaultsAvailability::Failed;
+    auto& visit = *static_cast<CookDefaultsVisit*>(user);
+    if (defaults == nullptr && StopsCookClassDefaults(diagnostic.error)) {
+        return Result<void>::Failure(diagnostic.error);
     }
 
-    return table.rows.TryPushBack(row);
+    auto lease = visit.types.Acquire(type);
+    if (!lease) {
+        // 방문하는 사이에 해제된 타입은 건너뛴다(ForEachClassDefaults와 같다).
+        return lease.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                    : Result<void>::Failure(lease.Error());
+    }
+
+    auto state = ResolvePackageClassDefaults(visit.types, lease.Value(),
+                                             ClassDefaultsConfiguration::Cooked, visit.allocator);
+    CookClassDefaults row;
+    row.type = type;
+    if (!state) {
+        if (StopsCookClassDefaults(state.Error())) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        row.diagnostic.reason = ClassDefaultsReason::EncodeFailed;
+        row.diagnostic.error = state.Error();
+        row.diagnostic.type = type;
+        return visit.table.rows.TryPushBack(row);
+    }
+
+    row.availability = state.Value().availability;
+    row.cooked = state.Value().fingerprint;
+    row.diagnostic = state.Value().diagnostic;
+    return visit.table.rows.TryPushBack(row);
 }
 
 } // namespace
@@ -589,7 +717,8 @@ const CookClassDefaults* CookClassDefaultsTable::Find(TypeId type) const noexcep
 Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
                                     CookClassDefaultsTable& out) noexcept {
     out.rows.Clear();
-    if (auto visited = ForEachClassDefaults(types, allocator, &AddCookClassDefaults, &out);
+    CookDefaultsVisit visit{allocator, types, out};
+    if (auto visited = ForEachClassDefaults(types, allocator, &AddCookClassDefaults, &visit);
         !visited) {
         out.rows.Clear();
         return visited;
@@ -603,7 +732,7 @@ Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
     return Result<void>::Success();
 }
 
-Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& types) noexcept {
+Result<ContentHash> HashTypeTable(Allocator& allocator, TypeRegistry& types) noexcept {
     Array<TypeVersionEntry> list(allocator);
     if (auto listed = types.ListTypeVersions(list); !listed) {
         return Result<ContentHash>::Failure(listed.Error());
@@ -626,6 +755,36 @@ Result<ContentHash> HashTypeTable(Allocator& allocator, const TypeRegistry& type
         writer.WriteGuid(entry.type);
         writer.WriteU32(static_cast<uint32>(entry.kind));
         writer.WriteU32(entry.version);
+    }
+
+    // Packed 필드다. 칸마다 (타입, 필드) 쌍이고 하나도 없으면 아무것도 쓰지 않는다.
+    Array<PackedField> packed(allocator);
+    for (const TypeVersionEntry& entry : list) {
+        if (entry.script || (entry.kind != TypeKind::Class && entry.kind != TypeKind::Struct)) {
+            continue;
+        }
+
+        auto lease = entry.kind == TypeKind::Class
+                         ? types.Acquire(entry.type)
+                         : types.AcquireValueType(entry.type, TypeKind::Struct);
+        if (!lease) {
+            return Result<ContentHash>::Failure(lease.Error());
+        }
+
+        for (const FieldSchema& field : lease.Value().Schema().fields) {
+            if (HasFlag(field.flags, FieldFlags::Packed) &&
+                !packed.TryPushBack(PackedField{entry.type, field.id})) {
+                return Result<ContentHash>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    if (!packed.IsEmpty()) {
+        writer.WriteList(packed.Size());
+        for (const PackedField& field : packed) {
+            writer.WriteGuid(field.type);
+            writer.WriteGuid(field.field);
+        }
     }
 
     return writer.Finish();

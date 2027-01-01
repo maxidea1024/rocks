@@ -1,3 +1,4 @@
+#include "RoundHighlight.h"
 #include "TextLabelReveal.h"
 
 #include <UiFramework/Text/TextLabel.h>
@@ -10,6 +11,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <UiCore/WholePixels.h>
 
 namespace rocks::ui {
 
@@ -54,6 +56,7 @@ Vec4 InkMargin(Vec2 shadowOffset, LinearColor shadowColor, const FontOutline& ou
 bool IsValidDecoration(const LabelDecoration& decor) noexcept {
     return (!decor.color || decor.color->IsValid()) &&
            (!decor.highlight || decor.highlight->IsValid()) &&
+           math::IsFinite(decor.highlightRadius) && decor.highlightRadius >= 0 &&
            math::IsFinite(decor.underlineOffset) && math::IsFinite(decor.lineThickness) &&
            decor.lineThickness >= 0 &&
            (decor.underline == LabelUnderline::None || decor.underline == LabelUnderline::Solid ||
@@ -796,9 +799,12 @@ Result<void> TextLabel::TryAddChild(const SharedPtr<Element>&) noexcept {
 }
 
 Vec2 TextLabel::MeasureForWidth(float width) noexcept {
-    // 그 폭으로 줄을 다시 나눈 결과의 크기다. 실패하면(폭이 유한하지 않음 등) 지금 크기다.
-    (void)ArrangeForWidth(math::Max(0.0f, width));
-    return ComputeDesiredSize(1);
+    // 줄을 나누는 폭이 지금과 같으면 크기도 같다.
+    const float allotted = math::Max(0.0f, width);
+    return WrapLimit(wrapWidth_, autoWrap_, allotted) ==
+                   WrapLimit(wrapWidth_, autoWrap_, allottedWidth_)
+               ? ComputeDesiredSize(1)
+               : MeasureText(allotted);
 }
 
 Vec2 TextLabel::MeasureText(float width, Optional<text::TextWrapPolicy> policy) const noexcept {
@@ -882,7 +888,7 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 선택 바탕은 글리프 아래라 줄마다 그리는 길로 간다(27.8절). 외곽선은 채움 바로 앞이다(45.2절
     // 7항).
     if (!HasClusterPaint() && selectionBegin_ == selectionEnd_ && !IsPartlyRevealed()) {
-        auto painted = PaintOutlineGlyphs(list, area, positioned_.View(), layer);
+        auto painted = PaintOutlineGlyphs(list, area, positioned_.View(), 1, layer);
         if (painted) {
             painted = list.TryAddGlyphRun(area, positioned_.View(), color, layer);
         }
@@ -892,7 +898,7 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
         }
 
         for (const auto& line : layout_.Lines()) {
-            auto drawn = PaintDecorations(list, area, layer, line, 0, line.visualCount);
+            auto drawn = PaintDecorations(list, area, layer, line, 0, line.visualCount, 1);
             if (!drawn) {
                 return drawn;
             }
@@ -905,7 +911,7 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
     const SpanPhase phases[] = {SpanPhase::Background, SpanPhase::Outline, SpanPhase::Content};
     for (const SpanPhase phase : phases) {
         for (const auto& line : layout_.Lines()) {
-            auto drawn = PaintSpan(list, area, layer, line, 0, line.visualCount, color, phase);
+            auto drawn = PaintSpan(list, area, layer, line, 0, line.visualCount, color, 1, phase);
             if (!drawn) {
                 return drawn;
             }
@@ -917,19 +923,21 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
 
 Result<void> TextLabel::PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                                   const text::TextLine& line, usize first, usize count,
-                                  LinearColor color, SpanPhase phase) const noexcept {
+                                  LinearColor color, float opacity,
+                                  SpanPhase phase) const noexcept {
     return VisitRevealed(line, first, count, [&](usize begin, usize size) noexcept {
-        return PaintRevealedSpan(list, area, layer, line, begin, size, color, phase);
+        return PaintRevealedSpan(list, area, layer, line, begin, size, color, opacity, phase);
     });
 }
 
 Result<void> TextLabel::PaintRevealedSpan(PaintList& list, const Geometry& area, int32 layer,
                                           const text::TextLine& line, usize first, usize count,
-                                          LinearColor color, SpanPhase phase) const noexcept {
+                                          LinearColor color, float opacity,
+                                          SpanPhase phase) const noexcept {
     if (phase == SpanPhase::Background) {
-        auto painted = PaintHighlights(list, area, layer, line, first, count);
+        auto painted = PaintHighlights(list, area, layer, line, first, count, opacity);
         if (painted) {
-            painted = PaintSelection(list, area, layer, line, first, count);
+            painted = PaintSelection(list, area, layer, line, first, count, opacity);
         }
 
         return painted;
@@ -942,21 +950,21 @@ Result<void> TextLabel::PaintRevealedSpan(PaintList& list, const Geometry& area,
 
         const usize glyphBegin = visualGlyphStarts_[line.firstVisual + first];
         const usize glyphEnd = visualGlyphStarts_[line.firstVisual + first + count];
-        return PaintOutlineGlyphs(list, area,
-                                  {positioned_.Data() + glyphBegin, glyphEnd - glyphBegin}, layer);
+        return PaintOutlineGlyphs(
+            list, area, {positioned_.Data() + glyphBegin, glyphEnd - glyphBegin}, opacity, layer);
     }
 
-    auto painted = PaintGlyphSpans(list, area, layer, line, first, count, color);
+    auto painted = PaintGlyphSpans(list, area, layer, line, first, count, color, opacity);
     if (painted) {
-        painted = PaintDecorations(list, area, layer, line, first, count);
+        painted = PaintDecorations(list, area, layer, line, first, count, opacity);
     }
 
     return painted;
 }
 
 Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, int32 layer,
-                                        const text::TextLine& line, usize firstIndex,
-                                        usize count) const noexcept {
+                                        const text::TextLine& line, usize firstIndex, usize count,
+                                        float opacity) const noexcept {
     if (decorations_.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -965,19 +973,50 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
     for (usize begin = firstIndex; begin < firstIndex + count;) {
         const auto& first = visual[line.firstVisual + begin];
         const Optional<ColorRef> highlight = decorations_[first.logicalIndex].highlight;
+        const float radius = decorations_[first.logicalIndex].highlightRadius;
+        const auto continues = [&](usize index) noexcept {
+            const LabelDecoration& next =
+                decorations_[visual[line.firstVisual + index].logicalIndex];
+            return next.highlight == highlight && next.highlightRadius == radius;
+        };
         usize end = begin + 1;
-        while (end < firstIndex + count &&
-               decorations_[visual[line.firstVisual + end].logicalIndex].highlight == highlight) {
+        while (end < firstIndex + count && continues(end)) {
             ++end;
         }
 
         const auto& last = visual[line.firstVisual + end - 1];
         const float length = last.x + last.advance - first.x;
-        if (highlight && length > 0) {
+        if (highlight && length > 0 && radius > 0) {
+            // 옆 글자와 떼려고 비운 폭은 칠하지 않는다.
+            const float left = first.x + clusters_[first.logicalIndex].spaceLeft;
+            const float right = last.x + last.advance - clusters_[last.logicalIndex].spaceRight;
+            float ascent = 0;
+            float descent = 0;
+            for (usize index = begin; index < end; ++index) {
+                const text::TextCluster& cluster =
+                    clusters_[visual[line.firstVisual + index].logicalIndex];
+                const float base = baseline_ > 0 ? baseline_ : lineHeight_;
+                ascent = math::Max(ascent, cluster.hasMetrics ? cluster.ascent : base);
+                descent =
+                    math::Max(descent, cluster.hasMetrics ? cluster.descent : lineHeight_ - base);
+            }
+
+            const auto box = area.MakeChild(
+                {right - left + 2 * RoundHighlightReach, ascent + descent},
+                {1, 0, 0, 1, left - RoundHighlightReach, line.y + line.baseline - ascent}, {}, {});
+            LinearColor fill = highlight->Resolve(list.Theme(), list.ColorContext());
+            fill.a *= opacity;
+            const Brush brush = StyleBrush::RoundedBox(fill, radius, {}, 0)
+                                    .Resolve(list.Theme(), list.ColorContext());
+            if (auto added = list.TryAddBrush(box, brush, {1, 1, 1, 1}, layer); !added) {
+                return added;
+            }
+        } else if (highlight && length > 0) {
             const auto box =
                 area.MakeChild({length, line.height}, {1, 0, 0, 1, first.x, line.y}, {}, {});
-            auto added =
-                list.TryAddBox({box, highlight->Resolve(list.Theme(), list.ColorContext()), layer});
+            LinearColor fill = highlight->Resolve(list.Theme(), list.ColorContext());
+            fill.a *= opacity;
+            auto added = list.TryAddBox({box, fill, layer});
             if (!added) {
                 return added;
             }
@@ -990,8 +1029,8 @@ Result<void> TextLabel::PaintHighlights(PaintList& list, const Geometry& area, i
 }
 
 Result<void> TextLabel::PaintSelection(PaintList& list, const Geometry& area, int32 layer,
-                                       const text::TextLine& line, usize firstIndex,
-                                       usize count) const noexcept {
+                                       const text::TextLine& line, usize firstIndex, usize count,
+                                       float opacity) const noexcept {
     if (selectionBegin_ == selectionEnd_) {
         return Result<void>::Success();
     }
@@ -1003,7 +1042,7 @@ Result<void> TextLabel::PaintSelection(PaintList& list, const Geometry& area, in
         return start >= selectionBegin_ && clusters_[logical].byteEnd <= selectionEnd_;
     };
     LinearColor color = selectionColor_.Resolve(list.Theme(), list.ColorContext());
-    color.a *= selectionOpacity_;
+    color.a *= selectionOpacity_ * opacity;
     // 이웃한 선택 클러스터를 한 상자로 그린다(시각 순서 — RTL 조각도 x로 이어진다).
     for (usize begin = firstIndex; begin < firstIndex + count;) {
         if (!selected(begin)) {
@@ -1035,7 +1074,7 @@ Result<void> TextLabel::PaintSelection(PaintList& list, const Geometry& area, in
 
 Result<void> TextLabel::PaintGlyphSpans(PaintList& list, const Geometry& area, int32 layer,
                                         const text::TextLine& line, usize firstIndex, usize count,
-                                        LinearColor color) const noexcept {
+                                        LinearColor color, float opacity) const noexcept {
     if (visualGlyphStarts_.IsEmpty() || count == 0) {
         return Result<void>::Success();
     }
@@ -1043,13 +1082,15 @@ Result<void> TextLabel::PaintGlyphSpans(PaintList& list, const Geometry& area, i
     const auto visual = layout_.VisualClusters();
     // 같은 색의 이웃 클러스터를 한 글리프 run으로 그린다(지정 색은 레이블 색 대신 — 27.3절).
     const auto colorAt = [&](usize index) noexcept -> LinearColor {
-        if (decorations_.IsEmpty()) {
-            return color;
+        LinearColor resolved = color;
+        if (!decorations_.IsEmpty()) {
+            const Optional<ColorRef>& own =
+                decorations_[visual[line.firstVisual + index].logicalIndex].color;
+            resolved = own ? own->Resolve(list.Theme(), list.ColorContext()) : color;
         }
 
-        const Optional<ColorRef>& own =
-            decorations_[visual[line.firstVisual + index].logicalIndex].color;
-        return own ? own->Resolve(list.Theme(), list.ColorContext()) : color;
+        resolved.a *= opacity;
+        return resolved;
     };
     for (usize begin = firstIndex; begin < firstIndex + count;) {
         const LinearColor runColor = colorAt(begin);
@@ -1103,20 +1144,21 @@ Result<void> TextLabel::PaintShadowGlyphs(PaintList& list, const Geometry& geome
 }
 
 Result<void> TextLabel::PaintOutlineGlyphs(PaintList& list, const Geometry& geometry,
-                                           Span<const PaintGlyph> glyphs,
+                                           Span<const PaintGlyph> glyphs, float opacity,
                                            int32 layer) const noexcept {
     if (!outline_.IsVisible() || glyphs.IsEmpty()) {
         return Result<void>::Success();
     }
 
     // 글자색 알파는 곱하지 않는다(채움만 반투명하게 하는 separateFillAlpha — UE와 같다).
-    const LinearColor color = outline_.color.Resolve(list.Theme(), list.ColorContext());
+    LinearColor color = outline_.color.Resolve(list.Theme(), list.ColorContext());
+    color.a *= opacity;
     return list.TryAddGlyphOutlineRun(geometry, glyphs, RasterOutline(), color, layer);
 }
 
 Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, int32 layer,
-                                         const text::TextLine& line, usize firstIndex,
-                                         usize count) const noexcept {
+                                         const text::TextLine& line, usize firstIndex, usize count,
+                                         float opacity) const noexcept {
     if (!underline_ && !strikeThrough_ && decorations_.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -1146,10 +1188,12 @@ Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, 
 
         const auto& last = visual[line.firstVisual + end - 1];
         const float length = last.x + last.advance - first.x;
-        const LinearColor color =
+        LinearColor color =
             decor.color ? decor.color->Resolve(list.Theme(), list.ColorContext()) : labelColor;
+        color.a *= opacity;
         const bool fontMetrics = decor.lineThickness > 0;
-        const float thickness = fontMetrics ? decor.lineThickness : paragraphThickness;
+        const float thickness =
+            WholePixels(area, fontMetrics ? decor.lineThickness : paragraphThickness);
         const auto solid = [&](float y) noexcept {
             const auto box =
                 area.MakeChild({length, thickness}, {1, 0, 0, 1, first.x, line.y + y}, {}, {});

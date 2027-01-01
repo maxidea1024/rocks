@@ -1247,11 +1247,14 @@ constexpr MaterialContextValue ContextValues[] = {
     ContextValue("SceneColorAt", "", MaterialPinType::Float4, MaterialContextValueForm::Function, 1,
                  MaterialContextFeature::Scene, AllMaterialDomains, MaterialPixelStage,
                  MaterialCapabilityTier::Mobile, MaterialDerivative::NotAware, {}, false),
-    // UE MaterialExpressionSceneDepthWithoutWater(uv, fallback).
-    ContextValue("SceneDepthWithoutWaterAt", "", MaterialPinType::Float1,
-                 MaterialContextValueForm::Function, 2, MaterialContextFeature::Scene,
-                 AllMaterialDomains, MaterialPixelStage, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::NotAware, {}, false),
+    // UE MaterialExpressionSceneDepthWithoutWater(uv, fallback). 물 없는 깊이를 읽을 수 없는 pass는
+    // fallback을 돌려준다(MaterialTemplate.ush:2489, 2529–2531).
+    WithDefaultArgument(ContextValue("SceneDepthWithoutWaterAt", "", MaterialPinType::Float1,
+                                     MaterialContextValueForm::Function, 2,
+                                     MaterialContextFeature::Scene, AllMaterialDomains,
+                                     MaterialPixelStage, MaterialCapabilityTier::Mobile,
+                                     MaterialDerivative::NotAware, {}, false),
+                        1),
     // UE GetDefaultSceneTextureUV(Parameters, id).
     ContextValue("SceneTextureDefaultUv", "", MaterialPinType::Float2,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Scene,

@@ -22,8 +22,13 @@ struct ShaderFormatFacts;
 
 } // namespace shader
 
-// 조명 굽기 한 번의 입력이다(Docs/Design/Ignis 14.16.4절). 포인터가 가리키는 것은 세션이 끝날
-// 때까지 산다. 글자와 배열은 Start가 복사한다.
+// 굽는 동안 고친 것을 다시 읽기까지 기다리는 시간의 기본값이다.
+inline constexpr uint32 DefaultLightBakeEditDelayMilliseconds = 500;
+// Update 한 번에 바뀌었는지 보는 에셋의 수의 기본값이다.
+inline constexpr uint32 DefaultLightBakeAssetChecksPerUpdate = 256;
+
+// 조명 굽기 한 번의 입력이다(Docs/Design/Ignis 14.16.4절). 포인터와 formats가 가리키는 것은 세션이
+// 끝날 때까지 살고 바뀌지 않는다. 글자와 그 밖의 배열은 Start가 복사한다.
 struct LightBakeRequest {
     // 라이트맵을 굽는 Level이다. 비면 World의 모든 Level이다(BakeExtractOptions::buildLevels).
     Span<const ObjectHandle> buildLevels;
@@ -63,12 +68,29 @@ struct LightBakeRequest {
     // 미리보기의 라이트맵에 진행 막대를 그린다. 굽는 동안 LightBakeSession::SetPreviewBars로
     // 바꾼다.
     bool showsPreviewBars = true;
+    // 참이면 굽는 동안 장면을 고칠 때 고친 장면으로 다시 굽는다(14.20.9절). 저장하는 것은 마지막
+    // 장면의 결과다. 이때 LightBakeSession::Start는 장면을 읽기를 기다리지 않는다. preview가
+    // 거짓이거나 미리보기가 멈췄으면 따라가지 않는다. 굽는 동안
+    // LightBakeSession::SetFollowingEdits로 바꾼다.
+    bool followEdits = false;
+    // 고친 뒤 이만큼 조용하면 다시 읽는다.
+    uint32 editDelayMilliseconds = DefaultLightBakeEditDelayMilliseconds;
+    // Update 한 번에 바뀌었는지 보는 에셋의 수다. 1 이상이다. 저장하기 전에는 장면의 에셋을 모두
+    // 본 뒤에 저장한다.
+    uint32 assetChecksPerUpdate = DefaultLightBakeAssetChecksPerUpdate;
     CancelToken cancel;
     // 비어 있으면 이 실행 파일 옆에서 IgnisWorker를 찾는다.
     StringView workerPath;
+    // worker의 일이 이 시간 동안 나아가지 않거나, 판을 묻는 worker가 이 시간 안에 답하지 않으면
+    // 멈춘 것으로 보고 끝낸다. 0이면 끝없이 기다린다.
     uint32 stallLimitMilliseconds = DefaultBakeWorkerStallMilliseconds;
     // worker의 명령줄 끝에 더 붙일 인자다(시험용).
     Span<const StringView> extraWorkerArguments;
+    // 굽기 스레드가 끝났다고 알리기 바로 앞에 그 스레드에서 부른다(시험용 — 14.20.10절). 다시
+    // 띄운 굽기마다 한 번이다. 돌아올 때까지 그 굽기는 끝나지 않은 것이고, 세션을 부수면
+    // 돌아오기를 기다린다. bakeThreadEndingContext는 세션보다 오래 산다.
+    void (*bakeThreadEnding)(void* context) noexcept = nullptr;
+    void* bakeThreadEndingContext = nullptr;
 };
 
 } // namespace rocks

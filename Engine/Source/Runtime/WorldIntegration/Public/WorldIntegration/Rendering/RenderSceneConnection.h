@@ -20,6 +20,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/MissingMips.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
+#include <WorldIntegration/Rendering/RenderMaterialHoldStatus.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -241,6 +242,10 @@ public:
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
     bool IsMeshSendable(const RenderMeshKey& mesh) const noexcept;
+    // 사용자가 있는 메시 항목의 Empty(LOD 없음)를 처음 알릴 때 참이다(항목마다 한 번 — 입자 메시
+    // 칸이 Warning을 낼지 정한다, Plume 10.21.3절). 사용자가 없는 키면 참이다(기억하지 못하지만
+    // 조용히 넘기지 않는다).
+    bool ReportEmptyMeshOnce(const RenderMeshKey& mesh) noexcept;
     bool IsMaterialSendable(const SceneMaterialRef& material) const noexcept;
     // 사용자가 있는 머티리얼의 렌더 id다(없으면 null — 사용자 수는 그대로다).
     render::RenderMaterialId MaterialIdOf(const SceneMaterialRef& material) const noexcept;
@@ -277,6 +282,35 @@ public:
     //   if (!latest && latest.Error() == ErrorCode::NotReady) { return; } // 다음 프레임에 다시
     Result<void> RequireLatestMaterial(const SceneMaterialRef& material,
                                        MissingMips missingMips) noexcept;
+    // 미리 쥔 머티리얼(RenderSceneSubsystem::HoldMaterial)이 어디까지 준비됐는지를 지금 판으로
+    // 판정한다(Docs/Design/MaterialHold 3.2절). Empty와 NoRenderer는 나오지 않는다. 사용자가 없는
+    // 머티리얼이면 Loading이다. 월드의 변경을 만든 뒤에 묻는다.
+    //
+    // RequireLatestMaterial은 저장한 내용 그대로를 한 번 그리는 쪽의 답이라 다르다. 여기서는 새
+    // 판을 기다리는 동안에도 앞 판이 나오면 Ready이고, 읽지 못한 텍스처, 큰 mip, sparse volume
+    // texture가 있어도 Ready이며 error로 알린다. 모든 mip을 스스로 요구하지 않는다
+    // (RequireFullTextures를 따로 부른다).
+    //
+    // 사용 예(UseMaterial로 잡은 뒤, 프레임마다):
+    //   connection.RequireFullTextures(material);
+    //   const RenderMaterialHoldStatus status = connection.JudgeHeldMaterial(material);
+    //   if (status.state == RenderMaterialHoldState::Loading) { return; } // 다음 프레임에 다시
+    RenderMaterialHoldStatus JudgeHeldMaterial(const SceneMaterialRef& material) const noexcept;
+    // Polyte로 그릴 때 material 대신 쓸 머티리얼이다(MaterialRenderInfo::polyteOverride — 로드하지
+    // 못한 것일 수도 있다). 준비되지 않았거나 없으면 null이다. 답은 새 판에서 바뀔 수 있다.
+    //
+    // 사용 예(대체도 함께 잡는다):
+    //   const SceneMaterialRef polyte = connection.PolyteOverrideOf(material);
+    //   if (!polyte.IsNull()) { (void)connection.UseMaterial(polyte, kind); }
+    SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
+    // material의 물리 재질 출력마다의 재질이다(MaterialRenderInfo::physicalMaterialOutputs). 이번
+    // packet까지 보내면 렌더러가 그리는 판의 것이고, 그런 출력이 없으면 비어 있다. 출력이 있으면
+    // 화면처럼 그릴 수 있는지도 본다(지금 올라온 mip으로 읽는다). 돌려준 span은 이번 BuildFrame
+    // 동안 유효하다. 월드의 변경을 만든 뒤에 묻는다(Docs/Design/MaterialSystem 21.7절).
+    //
+    // 오류: RequireLatestMaterial과 같다. 출력이 없는 머티리얼은 텍스처와 셰이더를 보지 않는다.
+    Result<Span<const AssetId>>
+    FindPhysicalMaterialOutputs(const SceneMaterialRef& material) const noexcept;
     // material이 읽는 텍스처의 모든 mip을 요구한다. 아직 물을 차례가 아닌 머티리얼을 미리 올릴 때
     // 부른다. 요구는 마지막으로 부른 뒤 BuildFrame 120번 동안 남는다. 준비되지 않은 머티리얼과
     // null에는 아무것도 하지 않는다. 할당에 실패하면 다음 호출이 다시 한다.
@@ -604,6 +638,9 @@ private:
         bool profileFailureReported = false;
         // 머티리얼 SVT 목록 기록 실패를 알렸다(위와 같은 규칙).
         bool sparseVolumeFailureReported = false;
+        // 입자 메시 칸이 이 메시 항목의 Empty(LOD 없음)를 알렸다(항목마다 한 번 — Plume
+        // 10.21.3절 PUD464).
+        bool emptyReported = false;
         // 머티리얼이나 라이트맵 atlas의 내용이 바뀌어 렌더러에 다시 보내야 한다(added일 때만 —
         // 받아들여지면 지운다).
         bool replaceNeeded = false;
@@ -912,12 +949,25 @@ private:
     // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
     void DeliverTargetDraw(const render::RenderNotice& notice,
                            const render::RenderTargetDrawTag& draw) noexcept;
+    // 이번 packet까지 보내면 렌더러에 있는 판이 저장한 내용 그대로면 그 정보다. 오류: 새 판이나
+    // 보내기를 기다리면 NotReady, 머티리얼이나 가장 나중의 새 판이 실패했거나 사용자가 없으면
+    // DependencyFailed.
+    Result<MaterialRenderInfo> FindLatestMaterial(const SceneMaterialRef& material) const noexcept;
+    // Ready인 info의 텍스처와 셰이더로 그릴 수 있는가다. 오류는 RequireLatestMaterial과 같다.
+    Result<void> CheckMaterialDrawable(const MaterialRenderInfo& info,
+                                       MissingMips missingMips) const noexcept;
     // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(RequireLatestMaterial의
     // 텍스처 몫). info는 Ready다. 오류: 읽거나 올리는 중이거나 아직 덜 올라왔으면 NotReady, 실패한
     // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed. 큰 mip만 읽지 못한 텍스처는 missingMips를
     // 따른다.
     Result<void> CheckMaterialTextures(const MaterialRenderInfo& info,
                                        MissingMips missingMips) const noexcept;
+    // JudgeHeldMaterial의 텍스처 몫이다. 모든 mip이 올라오는 중인 텍스처가 있으면 거짓이다. 읽지
+    // 못한 텍스처나 큰 mip이 있으면 lacksTexture를 참으로 한다(없으면 그대로 둔다). info는 Ready다.
+    bool JudgeHeldTextures(const MaterialRenderInfo& info, bool& lacksTexture) const noexcept;
+    // material의 sparse volume texture 가운데 실패했거나 요청이 거부된 것이 있는가다.
+    bool LacksSparseVolume(const SceneMaterialRef& material, const Shared& shared,
+                           const MaterialRenderInfo& info) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;

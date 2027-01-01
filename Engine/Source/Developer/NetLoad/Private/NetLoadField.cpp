@@ -4,9 +4,13 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetLoad/NetLoadActors.generated.h>
 #include <NetLoad/NetLoadActors.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -25,7 +29,15 @@ constexpr uint64 LoadLevelEntities = 0x4e4c'4f41'4445'4e54;
 constexpr double LoadWalkSpeed = 600.0;     // cm/s
 constexpr double LoadCrowdRadius = 2'500.0; // cm
 constexpr uint32 LoadValueTicks = 16;       // 걷는 것은 이 tick마다 값도 하나 바뀐다
+// Mixed의 것이다.
+constexpr double LoadCircleRadius = 300.0; // cm
+constexpr double LoadDeckRadius = 100.0;   // cm
+constexpr double LoadDeckHeight = 90.0;    // cm
+constexpr double LoadDeckSpeed = 150.0;    // cm/s
+constexpr double LoadTurretSpeed = 90.0;   // 도/s
 constexpr double LoadPi = 3.14159265358979323846;
+// 맵이 가질 수 있는 가장 긴 변(cm)이다.
+constexpr double LoadMaxMapSide = 1e9;
 
 double LoadFraction(RandomStream& random) noexcept {
     return static_cast<double>(random.NextUInt32()) / 4'294'967'296.0;
@@ -38,7 +50,29 @@ double Bounce(double value, double side) noexcept {
     return rest > side ? period - rest : rest;
 }
 
+// 맵의 끝에서 되돌아오는 길이면 -1이다.
+double BounceSign(double value, double side) noexcept {
+    const double period = 2.0 * side;
+    return value - period * math::Floor(value / period) > side ? -1.0 : 1.0;
+}
+
+Result<void> SetVelocity(World& world, ObjectHandle component, const Vec3d& velocity) noexcept {
+    return world.With<SceneComponent>(
+        component, [&](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); });
+}
+
+Result<ObjectHandle> RootOf(World& world, ObjectHandle actor) noexcept {
+    return world.With<Actor>(actor,
+                             [](const Actor& value) noexcept { return value.RootComponent(); });
+}
+
 } // namespace
+
+bool NetLoadField::IsValid(const NetLoadDesc& desc) noexcept {
+    return desc.connections != 0 && desc.neighbors != 0 && desc.movers <= desc.actors &&
+           desc.crowdMovers <= desc.crowdActors && desc.tickRate >= 10 && desc.tickRate <= 240 &&
+           desc.mapSide >= 0.0 && desc.mapSide < LoadMaxMapSide;
+}
 
 NetLoadField::NetLoadField(const NetLoadDesc& desc) noexcept
     : desc_(desc), tickSeconds_(1.0 / static_cast<double>(desc.tickRate)) {
@@ -80,6 +114,13 @@ Vec3d NetLoadField::PlaceAt(const Walker& walker, uint32 tick) const noexcept {
                  Bounce(walker.start.y + walker.step.y * steps, side_), 0.0);
 }
 
+Vec3d NetLoadField::VelocityAt(const Walker& walker, uint32 tick) const noexcept {
+    const double steps = static_cast<double>(tick);
+    return Vec3d(walker.step.x * BounceSign(walker.start.x + walker.step.x * steps, side_),
+                 walker.step.y * BounceSign(walker.start.y + walker.step.y * steps, side_), 0.0) /
+           tickSeconds_;
+}
+
 Vec3d NetLoadField::PlayerPlace(uint32 player) const noexcept {
     const bool isCrowd = desc_.scene == NetLoadScene::Crowd;
     const Walker walker = WalkerOf(LoadPawnStream, player, isCrowd);
@@ -111,6 +152,46 @@ Result<ObjectHandle> NetLoadField::TrySpawn(World& world, const SpawnParams& par
     return made;
 }
 
+Result<ObjectHandle> NetLoadField::TrySpawnCarrier(World& world, const Vec3d& place) noexcept {
+    auto made = world.SpawnActor<NetLoadCarrier>(
+        SpawnParams::At(Transform(Quatd::Identity(), place, Vec3d::One())));
+    if (!made) {
+        return made;
+    }
+
+    auto turret = world.With<NetLoadCarrier>(
+        made.Value(), [](const NetLoadCarrier& value) noexcept { return value.turret.Handle(); });
+    if (!turret) {
+        return turret;
+    }
+
+    auto set = world.With<Component>(
+        turret.Value(), [](Component& value) noexcept { return value.SetReplicated(true); });
+    if (!set) {
+        return Result<ObjectHandle>::Failure(set.Error());
+    }
+
+    return made;
+}
+
+Result<void> NetLoadField::Board(World& world, ObjectHandle rider, ObjectHandle carrier) noexcept {
+    auto deck = RootOf(world, carrier);
+    auto root = RootOf(world, rider);
+    if (!deck || !root) {
+        return Result<void>::Failure(deck ? root.Error() : deck.Error());
+    }
+
+    return world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+        if (auto attached =
+                scene.AttachTo(deck.Value(), AttachmentRules::SnapToTargetNotIncludingScale());
+            !attached) {
+            return attached;
+        }
+
+        return scene.SetRelativeLocation(Vec3d(0.0, 0.0, LoadDeckHeight));
+    });
+}
+
 Result<void> NetLoadField::TryFill(NetLoadServer& server) noexcept {
     for (uint32 index = 0; index < TitleCount; ++index) {
         StringBuilder<32> text(allocator_);
@@ -129,9 +210,19 @@ Result<void> NetLoadField::TryFill(NetLoadServer& server) noexcept {
     World& world = server.CurrentWorld();
     for (uint32 number = 0; number < desc_.actors; ++number) {
         const Walker walker = WalkerOf(LoadActorStream, number, false);
-        auto made = TrySpawn(world, walker.start, number);
+        const bool isMixed = desc_.scene == NetLoadScene::Mixed && number < desc_.movers;
+        auto made = isMixed && RoleOf(number) == Role::Carrier
+                        ? TrySpawnCarrier(world, walker.start)
+                        : TrySpawn(world, walker.start, number);
         if (!made) {
             return Result<void>::Failure(made.Error());
+        }
+
+        if (isMixed && (RoleOf(number) == Role::Sitter || RoleOf(number) == Role::Stroller)) {
+            const ObjectHandle carrier = actors_[number - number % RoleCount];
+            if (auto boarded = Board(world, made.Value(), carrier); !boarded) {
+                return boarded;
+            }
         }
 
         if (number < desc_.movers) {
@@ -181,13 +272,75 @@ Result<void> NetLoadField::MoveActor(World& world, ObjectHandle actor, const Vec
     return moved;
 }
 
+Result<void> NetLoadField::MoveMixed(World& world, uint32 tick, uint32 number) noexcept {
+    const ObjectHandle actor = actors_[number];
+    const Walker& walker = walkers_[number];
+    const Role role = RoleOf(number);
+    if (role == Role::Sitter) {
+        return Result<void>::Success(); // 탈것이 옮긴다
+    }
+
+    auto root = RootOf(world, actor);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    const double seconds = static_cast<double>(tick) * tickSeconds_;
+    if (role == Role::Stroller) {
+        const double angle = seconds * LoadDeckSpeed / LoadDeckRadius;
+        const Vec3d toward(math::Cos(angle), math::Sin(angle), 0.0);
+        auto moved = world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(toward * LoadDeckRadius +
+                                             Vec3d(0.0, 0.0, LoadDeckHeight));
+        });
+        if (!moved) {
+            return moved;
+        }
+
+        return SetVelocity(world, root.Value(), Vec3d(-toward.y, toward.x, 0.0) * LoadDeckSpeed);
+    }
+
+    if (role == Role::Circler) {
+        const double angle = seconds * LoadWalkSpeed / LoadCircleRadius;
+        const Vec3d toward(math::Cos(angle), math::Sin(angle), 0.0);
+        auto moved =
+            MoveActor(world, actor, walker.start + toward * LoadCircleRadius, tick, number);
+        if (!moved) {
+            return moved;
+        }
+
+        return SetVelocity(world, root.Value(), Vec3d(-toward.y, toward.x, 0.0) * LoadWalkSpeed);
+    }
+
+    auto turret = world.With<NetLoadCarrier>(actor, [&](NetLoadCarrier& value) noexcept {
+        auto moved = value.SetActorLocation(PlaceAt(walker, tick));
+        return moved ? Result<ObjectHandle>::Success(value.turret.Handle())
+                     : Result<ObjectHandle>::Failure(moved.Error());
+    });
+    if (!turret) {
+        return Result<void>::Failure(turret.Error());
+    }
+
+    const double yaw = math::Fmod(seconds * LoadTurretSpeed, 360.0);
+    auto turned = world.With<SceneComponent>(turret.Value(), [&](SceneComponent& scene) noexcept {
+        return scene.SetRelativeRotation(Rotator<double>(0.0, yaw, 0.0).ToQuaternion());
+    });
+    if (!turned) {
+        return turned;
+    }
+
+    return SetVelocity(world, root.Value(), VelocityAt(walker, tick));
+}
+
 Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
     World& world = server.CurrentWorld();
     tick_ = tick;
     for (uint32 number = 0; number < walkers_.Size(); ++number) {
-        if (auto moved =
-                MoveActor(world, actors_[number], PlaceAt(walkers_[number], tick), tick, number);
-            !moved) {
+        auto moved =
+            desc_.scene == NetLoadScene::Mixed
+                ? MoveMixed(world, tick, number)
+                : MoveActor(world, actors_[number], PlaceAt(walkers_[number], tick), tick, number);
+        if (!moved) {
             return moved;
         }
     }
@@ -212,6 +365,10 @@ Result<void> NetLoadField::Move(NetLoadServer& server, uint32 tick) noexcept {
 
     const Span<const ObjectHandle> pawns = server.Pawns();
     for (uint32 player = 0; player < pawns.Size(); ++player) {
+        if (pawns[player].IsNull()) {
+            continue; // 나간 접속자의 자리다
+        }
+
         auto moved = world.With<NetLoadPawn>(pawns[player], [&](NetLoadPawn& value) noexcept {
             return value.SetActorLocation(PlayerPlace(player));
         });

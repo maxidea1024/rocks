@@ -516,6 +516,10 @@
       "source": "Terrain Z",
       "context": "rocks::TerrainPatchZeroHeight::TerrainZ DisplayName"
     },
+    "2d2b3221-353f-99a5-c8b3-41b848f9cecf": {
+      "source": "Distance beyond which materials no longer move the vertices, for example to sway in the wind. 0 always moves them.",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance Help"
+    },
     "2d2f9b6e-9a5d-96d2-7f41-585b0a2848cc": {
       "source": "Edit Layers",
       "context": "Category Edit Layers"
@@ -1616,6 +1620,10 @@
       "source": "Weight at or below which instances use the minimum scale. Weights from here to 1 widen the range up to the maximum scale.",
       "context": "rocks::TerrainGrassVariety::maxScaleWeightAttenuation Help"
     },
+    "968b075c-5ac7-bed7-4605-ebce8166b67f": {
+      "source": "Shadow Cache Behavior",
+      "context": "rocks::TerrainProxy::shadowCacheBehavior DisplayName"
+    },
     "97b588d8-024c-1f3c-7ad7-898d3e47587b": {
       "source": "Cast Shadow",
       "context": "rocks::TerrainSplineMeshSettings::castShadow DisplayName"
@@ -2004,6 +2012,10 @@
       "source": "Whether the terrain contributes to distance field lighting and shadows.",
       "context": "rocks::TerrainProxy::affectDistanceFieldLighting Help"
     },
+    "bf6fa8c8-6842-5098-90f4-60b99506e743": {
+      "source": "What makes virtual shadows redraw the terrain. Rigid ignores world position offset.",
+      "context": "rocks::TerrainProxy::shadowCacheBehavior Help"
+    },
     "bfd0a0ca-024d-80db-f065-18016c988869": {
       "source": "Size Y",
       "context": "rocks::TerrainBrushArea::sizeY DisplayName"
@@ -2327,6 +2339,10 @@
     "da596217-a2b1-c5ac-e076-7225086a7a37": {
       "source": "Half-Width",
       "context": "rocks::TerrainSplinePoint::width DisplayName"
+    },
+    "dad64a5c-e21b-6456-4e1e-60af3efb9fec": {
+      "source": "World Position Offset Disable Distance",
+      "context": "rocks::TerrainGrassVariety::worldPositionOffsetDisableDistance DisplayName"
     },
     "db456075-96d9-46dc-adbb-d541e977fac1": {
       "source": "Terrain Target Layer Settings",

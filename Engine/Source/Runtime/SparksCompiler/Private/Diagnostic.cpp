@@ -174,6 +174,8 @@ constexpr DiagnosticCodeInfo CodeTable[] = {
     {DiagnosticCode::IdNameReserved, "id-name-reserved"},
     {DiagnosticCode::IdClaimedTwice, "id-claimed-twice"},
     {DiagnosticCode::RpcValidate, "rpc-validate"},
+    {DiagnosticCode::NetTypePlace, "net-type-place"},
+    {DiagnosticCode::NetSchemaLimit, "net-schema-limit"},
     {DiagnosticCode::ManifestSyntax, "manifest-syntax"},
     {DiagnosticCode::UnknownManifestKey, "unknown-manifest-key"},
     {DiagnosticCode::MissingManifestKey, "missing-manifest-key"},

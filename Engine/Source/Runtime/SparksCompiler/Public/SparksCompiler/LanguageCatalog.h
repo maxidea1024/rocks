@@ -52,6 +52,7 @@ struct LanguageAttributeArgument {
     bool fullOnly;        // core 패키지에서 쓸 수 없다(S1113)
     StringView help;      // 뜻(영어 한두 문장 — 언어 서버의 완성·hover)
     StringView excludes;  // 앞에 이 이름이 있으면 쓸 수 없다(빈 글자는 없음)
+    bool classOnly = false; // struct 필드에는 쓸 수 없다(값을 줄이는 `@net` 인자만 쓴다)
 };
 
 // Unity 이름 하나와 대응하는 Rocks 이름이다(SL 13절). hook이면 수명 hook 이름, 아니면 엔진 함수
@@ -104,6 +105,11 @@ ROCKS_SPARKSCOMPILER_API StringView LanguageOwnedNameAt(uint32 index) noexcept;
 // 같은지 시험이 본다(Docs/Design/SparksBinding.ko.md B13). index가 범위 밖이면 빈 이름이다.
 ROCKS_SPARKSCOMPILER_API uint32 ReservedNameCount() noexcept;
 ROCKS_SPARKSCOMPILER_API StringView ReservedNameAt(uint32 index) noexcept;
+
+// 표준 복제 컨테이너 타입(`NetArray` 등)의 원소 이벤트 이름이다(`ItemAdded` — SL 14.5절). index가
+// 끝을 넘었거나 다른 타입이면 빈 글자다.
+//   for (uint32 at = 0; !ElementEventAt("NetMap", at).IsEmpty(); ++at) { ... }
+ROCKS_SPARKSCOMPILER_API StringView ElementEventAt(StringView typeName, uint32 index) noexcept;
 
 // 언어 이름 심볼(BuiltinType·PreludeType·PreludeValue)이 원문에 쓸 수 있는 이름인지다: 이름만
 // 예약한 타입(`WorldPosition` — S0318)과 언어 이름 표 밖의 타입(문맥 이름 `Time`의 타입)은

@@ -17,8 +17,11 @@ public sealed class EditorAssetSourceHost : EngineModuleRules
     // AssetCooker, TargetProfiles and AssetNugget for the cook configuration, ProductAssetHooks and ProductCookProcessors for the default
     // registrations, ModuleLoader for the cooker module and the service table, Config for the processor settings context, Projects for
     // the engine and project directories. ObjectRuntime for the source-only type registry, ScriptLevelHooks, ScriptGame and ContentHashing for
-    // the Sparks program the source cooks with (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.6).
+    // the Sparks program the source cooks with (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.6). Ai, EnginePlume, ScriptWorld and
+    // WorldStreaming are the level type modules the project session starts (AssetDatabase LevelTypeModules, Docs/Design/Plume/10-Renderers/
+    // 10.20-Pu6eSandboxScene.ko.md PUD457).
     protected override string[] PrivateDependencies =>
         ["AssetRuntime", "AssetCooker", "AssetNugget", "TargetProfiles", "ProductAssetHooks", "ProductCookProcessors", "ModuleLoader", "Config",
-            "ReflectionText", "Task", "Projects", "ObjectRuntime", "ScriptLevelHooks", "ScriptGame", "ContentHashing"];
+            "ReflectionText", "Task", "Projects", "ObjectRuntime", "ScriptLevelHooks", "ScriptGame", "ContentHashing", "Ai", "EnginePlume",
+            "ScriptWorld", "WorldStreaming"];
 }

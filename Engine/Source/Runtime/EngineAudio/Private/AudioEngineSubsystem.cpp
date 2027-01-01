@@ -668,6 +668,7 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
 
     UpdateAudioFocus(engine);
     current_->masterGain = MasterGainTarget(engine);
+    LogUnfocusedVolume(engine);
     current_->busMetering = IsBusMetering();
     PrepareInspection(*current_);
     // 실효 voice 상한(3.50.9절): 설정 문맥이 없으면 audio.voices.max 그대로다.

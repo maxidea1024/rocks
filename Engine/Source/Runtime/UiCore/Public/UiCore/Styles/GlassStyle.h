@@ -23,6 +23,7 @@ inline constexpr float DefaultGlassRefractiveIndex = 1.5f;
 inline constexpr float DefaultGlassDispersion = 0.03f;
 inline constexpr float DefaultGlassSaturation = 1.5f;
 inline constexpr float DefaultGlassBrightness = 1.05f;
+inline constexpr float DefaultGlassHighlightLimit = 0.0f;
 inline constexpr LinearColor DefaultGlassTint{1.0f, 1.0f, 1.0f, 0.08f};
 inline constexpr float DefaultGlassCornerSmoothing = 0.6f;
 // 빛 각도는 화면 공간 도(0 = 오른쪽, y 아래로 시계 방향)이고 빛이 오는 쪽이다. 225는 왼쪽 위다.
@@ -42,6 +43,10 @@ inline constexpr float MaxGlassMergeDistance = 256.0f;
 // - refractiveIndex: 굴절률 [1, 3]. 1이면 굴절이 없다.
 // - dispersion: 색 분산 [0, 0.2]. 채널별 굴절률이 R (1 - c), B (1 + c)배다.
 // - saturation·brightness: 굴절한 배경의 채도·밝기 배율(1은 그대로, 0 이상).
+// - highlightLimit: 배경이 이 밝기보다 밝아지지 않게 누르는 상한(0은 누르지 않음). 어두운 배경은
+// 거의
+//   그대로이고 밝을수록 상한에 다가간다. 위에 글을 두는 유리는 brightness를 낮추는 대신 이것을
+//   쓴다 — brightness는 어두운 배경까지 어둡게 해 유리가 단색으로 보인다.
 // - tint: 색조(a = 섞는 비율 [0, 1]).
 // - cornerSmoothing: 모서리 매끄러움 [0, 1](0 = 원호, 1 = superellipse 지수 5).
 // - lightAngle: 빛이 오는 화면 방향(도).
@@ -60,6 +65,7 @@ struct GlassStyle {
     float dispersion = DefaultGlassDispersion;
     float saturation = DefaultGlassSaturation;
     float brightness = DefaultGlassBrightness;
+    float highlightLimit = DefaultGlassHighlightLimit;
     LinearColor tint = DefaultGlassTint;
     float cornerSmoothing = DefaultGlassCornerSmoothing;
     float lightAngle = DefaultGlassLightAngle;

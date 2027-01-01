@@ -173,6 +173,7 @@ TEST(OptionalWire_PresentByteAndInnerTagChecksRunInOrder) {
                                Wire(WireType::InstancedStruct),
                                Wire(WireType::Text),
                                Wire(WireType::PropertyBag),
+                               Wire(WireType::PackedRecords),
                                Wire(WireType::RecordList),
                                Wire(WireType::ValueArray),
                                Wire(WireType::Optional),

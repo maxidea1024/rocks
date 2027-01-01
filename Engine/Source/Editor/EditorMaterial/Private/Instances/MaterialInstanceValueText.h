@@ -18,7 +18,8 @@
 // FMaterialInstanceParameterDetails::OnCopyParameterValues와 같은 모양). 켠 줄은
 // `Name.Override=True,Name.Value="…"`, 끈 줄은 `Name.Override=False`이고 쉼표로 잇는다. 값은 수
 // `0.5`, 색 `(R=1,G=0,B=0,A=1)`, 벡터 `(X=…,Y=…,Z=…,W=…)`, 켜고 끔 `True`, 마스크
-// `(R=True,…)`, 에셋은 Copy Reference의 글이나 `None`이다. 따옴표 안의 글은 역슬래시로 적는다.
+// `(R=True,…)`, 에셋은 Copy Reference의 글이나 `None`, 글꼴은 `(FontValue=…,FontPage=0)`이다.
+// 따옴표 안의 글은 역슬래시로 적는다.
 namespace rocks::editor {
 
 struct MaterialInstanceRow;

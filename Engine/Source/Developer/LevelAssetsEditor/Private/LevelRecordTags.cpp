@@ -27,6 +27,11 @@ struct RecordWalk {
     LevelNodeTagSink& sink;
 };
 
+bool HasRecordHook(void* user, Guid type) noexcept {
+    return static_cast<const RecordWalk*>(user)->table.FindExtension(
+               type, LevelRecordTagsExtension) != nullptr;
+}
+
 Result<void> VisitRecord(void* user, Guid type, Span<const uint8> record) noexcept {
     const RecordWalk& walk = *static_cast<const RecordWalk*>(user);
     const auto* const hook = static_cast<const LevelRecordTagsHook*>(
@@ -111,7 +116,8 @@ Result<void> CollectLevelRecordTags(Allocator& allocator, const AssetTypeHookTab
                                     LevelNodeTagSink& sink) noexcept {
     level_record_tags::RecordWalk walk{allocator, table, sink};
     const auto scanned =
-        ScanWireRecords(allocator, wireType, payload, &level_record_tags::VisitRecord, &walk);
+        ScanWireRecords(allocator, wireType, payload, &level_record_tags::VisitRecord, &walk,
+                        &level_record_tags::HasRecordHook);
     if (!scanned) {
         return Result<void>::Failure(scanned.Error());
     }

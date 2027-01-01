@@ -12,10 +12,10 @@ UE `ULandscapeGrassType`(RT/Landscape/Classes/LandscapeGrassType.h)을 Rocks `Te
 
 ### 24.2 임포트(UX13b)
 
-1. **임포터.** A2f 임포터 `unreal_grass_type`(id `3f6c1c5e-8a27-4d0b-9e53-71b4d2a8c960`, 버전 1, 출력 `TerrainGrassType`, 옵션 `UnrealExchangeImportOptions`)과 종류별 임포터 테이블 항목이다. 순서: 10.6절 6번 검사 → `data.usesQualityLevels` → 출력 → 기본값으로 되돌림 → 설정 번역 → 검증(5번) → 태그.
+1. **임포터.** A2f 임포터 `unreal_grass_type`(id `3f6c1c5e-8a27-4d0b-9e53-71b4d2a8c960`, 버전 2, 출력 `TerrainGrassType`, 옵션 `UnrealExchangeImportOptions`)과 종류별 임포터 테이블 항목이다. 순서: 10.6절 6번 검사 → `data.usesQualityLevels` → 출력 → 기본값으로 되돌림 → 설정 번역 → 검증(5번) → 태그.
 2. **설정 테이블.** 최상위 행은 `GrassVarieties`(struct 배열), `bEnableDensityScaling`, `StateHash`(버림)다. variety의 멤버 테이블은 둘이고 세 값(밀도, 두 거리)만 다르다. `usesQualityLevels`가 참이면 `…Quality` 필드를, 거짓이면 플랫폼별 필드를 `grassDensity`·`startCullDistance`·`endCullDistance`로 옮긴다. 고르지 않은 쪽은 UE도 읽지 않으므로 경고 없이 버린다.
-   - 이름만 다른 것: `Scaling`은 값 이름이 같고, 구간 `{Min, Max}`는 `{min, max}`다. 나머지는 대소문자와 `b` 접두만 다르다.
-   - Rocks 필드가 없어 기본값이 아니면 `UnsupportedSetting`(detail = `GrassVarieties` 행): `bUseLandscapeLightmap`(false — grass는 자기 간접광을 쓴다), `InstanceWorldPositionOffsetDisableDistance`(0), `ShadowCacheInvalidationBehavior`(`Auto`).
+   - 이름만 다른 것: `Scaling`은 값 이름이 같고, 구간 `{Min, Max}`는 `{min, max}`다. `InstanceWorldPositionOffsetDisableDistance`는 `worldPositionOffsetDisableDistance`다(개정 115). 나머지는 대소문자와 `b` 접두만 다르다.
+   - Rocks 필드가 없어 기본값이 아니면 `UnsupportedSetting`(detail = `GrassVarieties` 행): `bUseLandscapeLightmap`(false — grass는 자기 간접광을 쓴다), `ShadowCacheInvalidationBehavior`(`Auto`).
    - 버림: `bKeepInstanceBufferCPUCopy`(Rocks 인스턴스는 늘 CPU에 있다).
 3. **값 종류 둘을 더한다**(10.6절 8번 틀).
    - `PerQualityFloat`: `{Default, PerQuality: [{key, value}]}` → `{defaultValue, levels: [{quality, value}]}`. `PerQuality`는 덤퍼가 key 순으로 쓴 map이다. Rocks 품질 수준은 0–4이고 뜻과 순서가 UE와 같다. 그 밖의 key는 버리고 `UnsupportedSetting`이다.

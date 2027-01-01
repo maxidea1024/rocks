@@ -1,6 +1,6 @@
 #include <Base/Compiler.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
-#include <Platform/Atomics.h>
 #include <StaticLightingWorld/LevelLightingRegistry.h>
 
 // 등록부가 쥐는 굽는 중의 미리보기다(Docs/Design/Ignis 14.20.6절). 에디터 데이터 빌드에만 있다.
@@ -8,23 +8,13 @@ namespace rocks {
 
 #if ROCKS_WITH_EDITOR_DATA
 
-namespace level_lighting_registry_preview_cpp {
-
-// 여러 World의 게임 스레드가 함께 센다.
-platform::Atomic<uint64> nextSerial(1);
-
-} // namespace level_lighting_registry_preview_cpp
-
 Result<LightmapPreview*> LevelLightingRegistry::BeginPreview(LightmapPreviewDesc desc) noexcept {
     using Begun = Result<LightmapPreview*>;
     if (closed_ || world_ == nullptr) {
         return Begun::Failure(ErrorCode::ShuttingDown);
     }
 
-    auto created = LightmapPreview::Create(
-        allocator_, Move(desc),
-        level_lighting_registry_preview_cpp::nextSerial.FetchAdd<platform::MemoryOrder::Relaxed>(
-            1));
+    auto created = LightmapPreview::Create(allocator_, Move(desc));
     if (!created) {
         return Begun::Failure(created.Error());
     }
@@ -34,8 +24,67 @@ Result<LightmapPreview*> LevelLightingRegistry::BeginPreview(LightmapPreviewDesc
     return Begun::Success(preview_.Get());
 }
 
+Result<LightmapPreview*>
+LevelLightingRegistry::BeginNextPreview(UniquePtr<LightmapPreview> preview) noexcept {
+    using Begun = Result<LightmapPreview*>;
+    if (preview.Get() == nullptr) {
+        return Begun::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (closed_ || world_ == nullptr) {
+        return Begun::Failure(ErrorCode::ShuttingDown);
+    }
+
+    const LightmapPreviewDesc& desc = preview->Desc();
+    const bool isKept = preview_.Get() != nullptr && preview_->Display().isShown &&
+                        !isPreviewFinishing_ &&
+                        (desc.maximumBytes == 0 || LightmapPreview::ImageBytes(preview_->Desc()) +
+                                                           LightmapPreview::ImageBytes(desc) <=
+                                                       desc.maximumBytes);
+    if (!isKept) {
+        EndPreview();
+        preview_ = Move(preview);
+        return Begun::Success(preview_.Get());
+    }
+
+    // 앞의 굽기는 끝났다. 진행 막대가 더 차지 않는다.
+    preview_->ShowBars(false);
+    nextPreview_ = Move(preview);
+    return Begun::Success(nextPreview_.Get());
+}
+
+LightmapPreview* LevelLightingRegistry::FindPreview(uint64 serial) noexcept {
+    if (preview_.Get() != nullptr && preview_->Serial() == serial) {
+        return preview_.Get();
+    }
+
+    return nextPreview_.Get() != nullptr && nextPreview_->Serial() == serial ? nextPreview_.Get()
+                                                                             : nullptr;
+}
+
+void LevelLightingRegistry::SwitchPreview() noexcept {
+    ROCKS_ASSERT(nextPreview_.Get() != nullptr);
+    preview_ = Move(nextPreview_);
+}
+
+void LevelLightingRegistry::DropCancelledPreviews() noexcept {
+    // 끝난 굽기의 것은 게시한 판을 기다린다. 세션은 끝날 때 늘 자기 표지를 취소한다.
+    if (isPreviewFinishing_) {
+        return;
+    }
+
+    if (nextPreview_.Get() != nullptr && nextPreview_->IsCancelled()) {
+        nextPreview_.Reset();
+    }
+
+    if (preview_.Get() != nullptr && preview_->IsCancelled()) {
+        preview_ = Move(nextPreview_);
+    }
+}
+
 void LevelLightingRegistry::EndPreview() noexcept {
     preview_.Reset();
+    nextPreview_.Reset();
     previewPublishes_.Clear();
     isPreviewFinishing_ = false;
 }
@@ -45,6 +94,7 @@ void LevelLightingRegistry::FinishPreview(Span<const PublishedLevelLighting> pub
         return;
     }
 
+    nextPreview_.Reset();
     previewPublishes_.Clear();
     bool isKept = preview_->Display().isShown;
     for (const PublishedLevelLighting& level : published) {

@@ -1,7 +1,9 @@
+#include <AssetRuntime/AssetBoundsDataExtension.h>
 #include <AssetRuntime/AssetBoundsExtension.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <LevelAssetsEditor/AssetBoundsReader.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -22,11 +24,26 @@ bool AssetBoundsBefore(const AssetId& left, const AssetId& right) noexcept {
 } // namespace
 
 bool AssetBoundsReader::Find(const AssetId& asset, ComponentBounds& local) noexcept {
+    const Row* const row = FindRow(asset);
+    if (row == nullptr || !row->hasBounds) {
+        return false;
+    }
+
+    local = row->bounds;
+    return true;
+}
+
+const AssetBoundsData* AssetBoundsReader::FindData(const AssetId& asset, TypeId type) noexcept {
+    const Row* const row = FindRow(asset);
+    return row != nullptr && row->type == type ? row->data.Get() : nullptr;
+}
+
+const AssetBoundsReader::Row* AssetBoundsReader::FindRow(const AssetId& asset) noexcept {
     if (gathering_) {
         Row row;
         row.asset = asset;
-        failed_ = failed_ || !rows_.TryPushBack(row);
-        return false;
+        failed_ = failed_ || !rows_.TryPushBack(Move(row));
+        return nullptr;
     }
 
     usize low = 0;
@@ -40,12 +57,7 @@ bool AssetBoundsReader::Find(const AssetId& asset, ComponentBounds& local) noexc
         }
     }
 
-    if (low == rows_.Size() || rows_[low].asset != asset || !rows_[low].found) {
-        return false;
-    }
-
-    local = rows_[low].bounds;
-    return true;
+    return low < rows_.Size() && rows_[low].asset == asset ? &rows_[low] : nullptr;
 }
 
 Result<void> AssetBoundsReader::GatherResult() const noexcept {
@@ -69,7 +81,7 @@ Result<void> AssetBoundsReader::Read(EditorPackageSet& packages,
     usize kept = 1;
     for (usize index = 1; index < rows_.Size(); ++index) {
         if (rows_[index].asset != rows_[kept - 1].asset) {
-            rows_[kept++] = rows_[index];
+            rows_[kept++].asset = rows_[index].asset;
         }
     }
 
@@ -105,7 +117,7 @@ Result<void> AssetBoundsReader::Read(EditorPackageSet& packages,
 AssetBoundsReader::Missing AssetBoundsReader::FindMissing() const noexcept {
     Missing missing;
     for (const Row& row : rows_) {
-        if (row.found) {
+        if (row.hasBounds || row.data) {
             continue;
         }
 
@@ -122,46 +134,69 @@ AssetBoundsReader::Missing AssetBoundsReader::FindMissing() const noexcept {
 
 Result<void> AssetBoundsReader::ReadRow(EditorPackageSet& packages, const AssetTypeHookTable* hooks,
                                         Row& row) noexcept {
-    auto read = ReadBounds(packages, hooks, row);
+    auto read = ReadExtensions(packages, hooks, row);
     if (!read && read.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(read.Error());
+        return read;
     }
 
-    row.found = read && read.Value();
     row.error = read ? ErrorCode::NotFound : read.Error();
     return Result<void>::Success();
 }
 
-Result<bool> AssetBoundsReader::ReadBounds(EditorPackageSet& packages,
-                                           const AssetTypeHookTable* hooks, Row& row) noexcept {
+Result<void> AssetBoundsReader::ReadExtensions(EditorPackageSet& packages,
+                                               const AssetTypeHookTable* hooks, Row& row) noexcept {
     auto opened = packages.Open(row.asset);
     if (!opened) {
-        return Result<bool>::Failure(opened.Error());
+        return Result<void>::Failure(opened.Error());
     }
 
     const ObjectAccessContext access = packages.Access();
     ObjectAccessScope scope(access);
     auto object = packages.Registry().FindChild(access, opened.Value(), StringView());
     if (!object) {
-        return Result<bool>::Failure(object.Error());
+        return Result<void>::Failure(object.Error());
     }
 
     auto type = packages.Registry().AcquireType(access, object.Value());
     if (!type) {
-        return Result<bool>::Failure(type.Error());
+        return Result<void>::Failure(type.Error());
     }
 
-    const auto* hook = hooks != nullptr ? static_cast<const AssetBoundsHook*>(hooks->FindExtension(
-                                              type.Value().Id(), AssetBoundsExtension))
-                                        : nullptr;
-    if (hook == nullptr) {
-        return Result<bool>::Failure(ErrorCode::Unsupported);
+    row.type = type.Value().Id();
+    const auto find = [&](Guid kind) noexcept {
+        return hooks != nullptr ? hooks->FindExtension(row.type, kind) : nullptr;
+    };
+    const auto* const box = static_cast<const AssetBoundsHook*>(find(AssetBoundsExtension));
+    const auto* const data =
+        static_cast<const AssetBoundsDataHook*>(find(AssetBoundsDataExtension));
+    if (box == nullptr && data == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    if (data != nullptr) {
+        auto copied = data->read(allocator_, packages.Registry(), access, object.Value());
+        if (!copied) {
+            return Result<void>::Failure(copied.Error());
+        }
+
+        row.data = Move(copied.Value());
+    }
+
+    return box != nullptr ? ReadBox(*box, packages.Registry(), access, object.Value(), row)
+                          : Result<void>::Success();
+}
+
+Result<void> AssetBoundsReader::ReadBox(const AssetBoundsHook& hook, ObjectRegistry& registry,
+                                        const ObjectAccessContext& access, ObjectHandle object,
+                                        Row& row) noexcept {
     Box<double> box;
-    auto read = hook->read(allocator_, packages.Registry(), access, object.Value(), box);
-    if (!read || !read.Value()) {
-        return read;
+    auto read = hook.read(allocator_, registry, access, object, box);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (!read.Value()) {
+        return Result<void>::Success();
     }
 
     const Vec3d extent = (box.max - box.min) * 0.5;
@@ -169,7 +204,8 @@ Result<bool> AssetBoundsReader::ReadBounds(EditorPackageSet& packages,
     row.bounds.boxExtent = extent;
     row.bounds.sphereRadius =
         math::Sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
-    return read;
+    row.hasBounds = true;
+    return Result<void>::Success();
 }
 
 } // namespace rocks

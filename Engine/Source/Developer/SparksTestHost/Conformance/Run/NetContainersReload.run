@@ -1,0 +1,21 @@
+# Hot reload of standard replicated containers (ScriptRuntime 56.6 7b-D30, D31): elements keep their ids and values when their
+# struct changes, no element events come from the reload itself, a field whose container kind changed starts from its
+# initializer, and a list already past a smaller 'MaxCount' still shrinks and changes but does not grow.
+new #1 Bag -> ok (12 steps)
+hook #1 Enable -> ok (0 steps)
+Bag.Fill(#1) -> void (83 steps)
+  log info "added 1"
+  log info "added 2"
+  deliver #1 Bag.on Items.ItemAdded -> ok (9 steps)
+  deliver #1 Bag.on Items.ItemAdded -> ok (9 steps)
+fields #1 -> Bag(Items: [Item(Id: 1, Count: 10), Item(Id: 2, Count: 20)], Order: [1, 2, 3], Turned: [1], Score: {"a": Item(Id: 3, Count: 0)})
+reload v2 keep -> ok (instances 1, moved 1, defaulted 0, lost 1, converted 2, removed 0, cancelled 0, restarted 0, previous 0)
+fields #1 -> Bag(Items: [Item(Id: 1, Bonus: 7, Count: 10), Item(Id: 2, Bonus: 7, Count: 20)], Order: [1, 2, 3], Turned: [], Score: {"a": Item(Id: 3, Bonus: 7, Count: 0)})
+Bag.Fill(#1) -> void (18 steps)
+  log info "added 4 7"
+  deliver #1 Bag.on Items.ItemAdded -> ok (14 steps)
+Bag.Grow(#1) -> fault BudgetExceeded at 18:9 (9 steps)
+Bag.Shrink(#1) -> void (16 steps)
+fields #1 -> Bag(Items: [Item(Id: 1, Bonus: 7, Count: 10), Item(Id: 2, Bonus: 7, Count: 20), Item(Id: 4, Bonus: 7, Count: 40)], Order: [9, 3], Turned: [], Score: {"a": Item(Id: 3, Bonus: 7, Count: 0)})
+detach #1 -> ok
+close -> ok (ledger 0 buffers)

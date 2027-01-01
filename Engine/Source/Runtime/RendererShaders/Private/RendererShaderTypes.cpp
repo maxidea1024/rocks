@@ -35,6 +35,7 @@
 #include "SuperResolutionShaderTypeDescs.h"
 #include "VirtualTextureShaderTypeDescs.h"
 #include "VolumeLightmapShaderTypeDescs.h"
+#include "VirtualShadowShaderTypeDescs.h"
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
 // /Engine/Private/BasePass(pass)·/Engine/Private/VertexInput(정점 입력)이다(엔진 셰이더 3장 배치).
@@ -432,6 +433,18 @@ bool SingleLayerWaterPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && SingleLayerWaterPassNeeded(traits);
 }
 
+// 광선이 맞은 표면을 그리는 pass의 거르기다. 이 출력이 없는 엔진 기본 머티리얼은 뺀다: 요청이 다른
+// 머티리얼을 기본 머티리얼로 대신 그리지 않는다.
+bool SurfaceMaterialTraceShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return MaterialPassShouldCompile<&SurfaceMaterialTraceNeeded>(traitsBytes, vertexInputType,
+                                                                  permutationId, format) &&
+           ReadTraits(traitsBytes, traits) && SurfaceMaterialTraceNeeded(traits);
+}
+
 // GBuffer base pass 타입의 거르기다: 불투명 pass 조건에 더해 GBuffer D 모델 머티리얼은 MRT 5가 되는
 // 형식만 (32.3절 RS9a1 — GLES MRT 4는 Forward+ view에서만, 결정 RN4).
 bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
@@ -707,6 +720,13 @@ bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
            PolyteMaterialShadowNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
+// 그림자 머티리얼의 픽셀 셰이더는 가상 그림자의 풀에 쓰는 형식에서만 저장 이미지가
+// 필요하다(Docs/Design/VirtualShadows 5.6절). 나머지 형식에서는 atlas에만 그린다.
+uint32 ShadowMaterialFeatures(Span<const uint8>, shader::VertexInputTypeId, uint32,
+                              const shader::ShaderFormatFacts& format) noexcept {
+    return polyte::FormatHasVirtualShadows(format) ? shader::ShaderFeaturePixelStorage : 0u;
+}
+
 constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName name,
                                                           StringView entry, uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeMaterialPass(
@@ -716,6 +736,10 @@ constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName
     // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
     desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteShadowMaterialLayouts;
+    if (stage == shader::ShaderStagePixel) {
+        desc.materialFeatures = &ShadowMaterialFeatures;
+    }
+
     return desc;
 }
 
@@ -955,6 +979,21 @@ constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
 constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
     MakeTerrainGrassPass(TerrainGrassPixelType, shader::ShaderStagePixel);
 
+// 광선이 맞은 표면의 물리 재질이다(Docs/Design/MaterialSystem 21.6절).
+constexpr shader::ShaderTypeDesc MakeSurfaceMaterialTracePass(shader::ShaderTypeName name,
+                                                              uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/BasePass/SurfaceMaterialTracePass.rsf", name.name,
+                         stage, &SurfaceMaterialTraceShouldCompile, 0);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SurfaceMaterialTraceVertexDesc =
+    MakeSurfaceMaterialTracePass(SurfaceMaterialTraceVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc SurfaceMaterialTracePixelDesc =
+    MakeSurfaceMaterialTracePass(SurfaceMaterialTracePixelType, shader::ShaderStagePixel);
+
 // 머티리얼을 render target에 그리는 pass다(Docs/Design/RenderTargetTexture 7.3절).
 constexpr shader::ShaderTypeDesc MakeRenderTargetQuadPass(shader::ShaderTypeName name,
                                                           uint32 stage) noexcept {
@@ -977,13 +1016,25 @@ constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<ShadowDepthConstants>()};
+// 머티리얼 타입은 가상 그림자의 풀에도 그린다(Docs/Design/VirtualShadows 5.6절).
+constexpr shader::ShaderParameterLayout ShadowMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>()};
 
 constexpr shader::ShaderTypeDesc ShadowMaterialPass(shader::ShaderTypeName name, StringView entry,
                                                     uint32 stage) noexcept {
     shader::ShaderTypeDesc desc =
         MakeMaterialPass(name, ShadowDepthMaterialSource, entry, stage,
                          &MaterialPassShouldCompile<&ShadowDepthMaterialNeeded>, 0);
-    desc.parameterLayouts = ShadowPassLayouts;
+    desc.parameterLayouts = ShadowMaterialLayouts;
+    if (stage == shader::ShaderStagePixel) {
+        desc.materialFeatures = &ShadowMaterialFeatures;
+    }
+
     return desc;
 }
 
@@ -1176,6 +1227,35 @@ constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEngin
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
     ShadowDepthLinearPixelType, "ShadowDepthLinearPixel", shader::ShaderStagePixel);
+
+// 머티리얼이 필요 없는 메시를 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.5절).
+constexpr shader::ShaderParameterLayout VirtualShadowDepthLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>()};
+
+bool VirtualShadowDepthShouldCompile(shader::VertexInputTypeId vertexInputType, uint32,
+                                     const shader::ShaderFormatFacts& format) noexcept {
+    return (IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash) &&
+           polyte::FormatHasVirtualShadows(format);
+}
+
+constexpr shader::ShaderTypeDesc VirtualShadowDepthPass(shader::ShaderTypeName name, uint32 stage,
+                                                        uint32 features) noexcept {
+    shader::ShaderTypeDesc desc = MakeEngineMeshPass(
+        name, "/Engine/Private/VirtualShadow/VirtualShadowDepth.rsf", name.name, stage);
+    desc.shouldCompile = &VirtualShadowDepthShouldCompile;
+    desc.requiredFeatures = features;
+    desc.parameterLayouts = VirtualShadowDepthLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VirtualShadowDepthVertexDesc =
+    VirtualShadowDepthPass(VirtualShadowDepthVertexType, shader::ShaderStageVertex, 0);
+constexpr shader::ShaderTypeDesc VirtualShadowDepthPixelDesc = VirtualShadowDepthPass(
+    VirtualShadowDepthPixelType, shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
 
 // 그림자 캐시 복사 PS(43.5c절 BW3a)다.
 constexpr shader::ShaderParameterLayout ShadowCacheCopyLayouts[] = {
@@ -1483,10 +1563,24 @@ MakeDeferredLightingPixel(shader::ShaderTypeName name,
     return desc;
 }
 
+// Mask 밖의 비트를 켠 퍼뮤테이션은 결과가 같아 컴파일하지 않는다(ShaderSystem 16.7절 SSD112).
+template <uint32 Mask>
+bool KeepsLightingPermutation(shader::VertexInputTypeId, uint32 permutationId,
+                              const shader::ShaderFormatFacts&) noexcept {
+    return (permutationId & ~Mask) == 0;
+}
+
+template <uint32 Mask>
+constexpr shader::ShaderTypeDesc WithLightingPermutations(shader::ShaderTypeDesc desc) noexcept {
+    desc.shouldCompile = &KeepsLightingPermutation<Mask>;
+    return desc;
+}
+
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc =
     MakeDeferredLightingPixel(DeferredLightingPixelType);
 constexpr shader::ShaderTypeDesc DeferredDefaultLitPixelDesc =
-    MakeDeferredLightingPixel(DeferredDefaultLitPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(DeferredDefaultLitPixelType)>(
+        MakeDeferredLightingPixel(DeferredDefaultLitPixelType));
 // Toon 픽셀의 조명·반사 PS(ToonShading 6.5절)다.
 constexpr shader::ShaderTypeDesc
 MakeDeferredToonPixel(shader::ShaderTypeName name,
@@ -1497,9 +1591,12 @@ MakeDeferredToonPixel(shader::ShaderTypeName name,
 }
 
 constexpr shader::ShaderTypeDesc DeferredToonLightingPixelDesc =
-    MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions);
+    WithLightingPermutations<DeferredLightingPermutationMask(DeferredToonLightingPixelType)>(
+        MakeDeferredToonPixel(DeferredToonLightingPixelType, DeferredToonLightingDimensions));
 constexpr shader::ShaderTypeDesc ReflectionEnvironmentToonPixelDesc =
-    MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType, ReflectionEnvironmentToonDimensions);
+    WithLightingPermutations<DeferredLightingPermutationMask(ReflectionEnvironmentToonPixelType)>(
+        MakeDeferredToonPixel(ReflectionEnvironmentToonPixelType,
+                              ReflectionEnvironmentToonDimensions));
 // screen-space 반사 PS(34.2절 RS10b — Deferred만, 품질 퍼뮤테이션 1–4)다.
 constexpr shader::ShaderParameterLayout ScreenSpaceReflectionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -3228,9 +3325,11 @@ MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
 }
 
 constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
-    MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(LayeredClosureLightingPixelType)>(
+        MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType));
 constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
-    MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
+    WithLightingPermutations<DeferredLightingPermutationMask(LayeredClosureReflectionPixelType)>(
+        MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType));
 
 // 겉층의 거친 굴절을 흐리는 PS(LayeredSurface 11.2절 — DeferredLayered만)다.
 constexpr shader::ShaderParameterLayout LayeredRoughRefractionLayouts[] = {
@@ -3978,6 +4077,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &EditorSelectionMaterialPixelDesc,
     &TerrainGrassVertexDesc,
     &TerrainGrassPixelDesc,
+    &SurfaceMaterialTraceVertexDesc,
+    &SurfaceMaterialTracePixelDesc,
     &RuntimeVirtualTextureVertexDesc,
     &RuntimeVirtualTexturePixelDesc,
     &RenderTargetQuadVertexDesc,
@@ -4259,6 +4360,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterVoxelPixelDesc,
     &polyte::ShadowDepthVertexDesc,
     &polyte::ShadowDepthPixelDesc,
+    &polyte::VirtualShadowVertexDesc,
+    &polyte::VirtualShadowPixelDesc,
+    &polyte::VirtualShadowVoxelVertexDesc,
+    &polyte::VirtualShadowVoxelPixelDesc,
+    &polyte::VirtualShadowRasterComputeDesc,
     &polyte::ViewDepthVertexDesc,
     &polyte::ViewDepthPixelDesc,
     &polyte::HitProxyPixelDesc,
@@ -4292,6 +4398,29 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::OverdrawVoxelPixelDesc,
     &polyte::FallbackVertexDesc,
     &polyte::FallbackPixelDesc,
+    &virtual_shadow::MarkPagesDesc,
+    &virtual_shadow::InvalidateDesc,
+    &virtual_shadow::NoteOverflowDesc,
+    &virtual_shadow::PlanRedrawDesc,
+    &virtual_shadow::UpdatePagesDesc,
+    &virtual_shadow::SortPagesDesc,
+    &virtual_shadow::CountRequestsDesc,
+    &virtual_shadow::AllocatePagesDesc,
+    &virtual_shadow::LinkPagesDesc,
+    &virtual_shadow::PreparePagesDesc,
+    &virtual_shadow::InitPagesDesc,
+    &virtual_shadow::MergePagesDesc,
+    &virtual_shadow::StatsDesc,
+    &virtual_shadow::SelectHzbDesc,
+    &virtual_shadow::BuildHzbDesc,
+    &virtual_shadow::RequestDesc,
+    &virtual_shadow::DirectionalMaskDesc,
+    &virtual_shadow::LocalMaskDesc,
+    &virtual_shadow::MeshCullDesc,
+    &virtual_shadow::MeshArgsDesc,
+    &virtual_shadow::MeshSortDesc,
+    &VirtualShadowDepthVertexDesc,
+    &VirtualShadowDepthPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,
@@ -4550,9 +4679,10 @@ bool RenderTargetQuadInputShouldCompile(const shader::ShaderTypeDesc& type, uint
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
-// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, 가상 텍스처의
-// 페이지(VirtualTexture 6.3절)는 정적 메시, 스플라인 메시, 지형만 그린다. Polyte 전용 pass는 다른
-// 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만, 표면 물리 재질(MaterialSystem 21.6절)은 메시만
+// 그리고, 가상 텍스처의 페이지(VirtualTexture 6.3절)는 정적 메시, 스플라인 메시, 지형만 그린다.
+// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
+// OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -4568,6 +4698,11 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     if (type.nameHash == TerrainGrassVertexType.hash ||
         type.nameHash == TerrainGrassPixelType.hash) {
         return Input == TerrainVertexInputName.hash;
+    }
+
+    if (type.nameHash == SurfaceMaterialTraceVertexType.hash ||
+        type.nameHash == SurfaceMaterialTracePixelType.hash) {
+        return IsMeshVertexInput(Input);
     }
 
     if (type.nameHash == RuntimeVirtualTextureVertexType.hash ||
@@ -4946,6 +5081,10 @@ bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) n
 
 bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesTerrainGrass;
+}
+
+bool SurfaceMaterialTraceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesSurfaceMaterialTrace;
 }
 
 bool RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

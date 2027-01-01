@@ -8,12 +8,13 @@ constexpr uint32 PathProbeCount = 5;
 
 } // namespace
 
-void NetPathValidator::Begin(const NetAddress& address, uint64 nonce, uint64 nowNs) noexcept {
+void NetPathValidator::Begin(const NetAddress& address, uint64 nonce, uint64 nowNs,
+                             NetWatchedTime watched) noexcept {
     *this = NetPathValidator();
     address_ = address;
     nonce_ = nonce;
     nextNs_ = nowNs;
-    deadlineNs_ = nowNs + PathProbeIntervalNs * PathProbeCount;
+    begin_ = watched;
     active_ = true;
 }
 
@@ -37,9 +38,9 @@ bool NetPathValidator::TrySpend(const NetAddress& address, usize byteCount) noex
     return true;
 }
 
-bool NetPathValidator::TakeExpired(uint64 nowNs) noexcept {
+bool NetPathValidator::TakeExpired(NetWatchedTime watched) noexcept {
     // 받은 것이 적어 다 보내지 못했어도 시한은 같다.
-    if (!active_ || nowNs < deadlineNs_) {
+    if (!active_ || watched.NsSince(begin_) < PathProbeIntervalNs * PathProbeCount) {
         return false;
     }
 

@@ -2,6 +2,7 @@
 #include <Core/Memory/BinnedAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderLibraryCookStage.h>
@@ -39,6 +40,8 @@ public:
         ShaderLibraryCookStageConfig config;
         config.allocator = &allocator_;
         config.registry = source.Value().Get();
+        // 로더의 표는 모듈이 하나라도 시작한 뒤에는 바뀌지 않는다.
+        config.modules = context.Loader().Table();
         auto stage = UniquePtr<ShaderLibraryCookStage>::TryMake(allocator_, config);
         if (!stage) {
             return Result<void>::Failure(stage.Error());

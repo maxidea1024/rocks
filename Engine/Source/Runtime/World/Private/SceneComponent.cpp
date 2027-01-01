@@ -95,6 +95,12 @@ void SceneComponent::OnRelativeTransformAssigned() noexcept {
 
 void SceneComponent::OnAbsoluteAssigned() noexcept {
     DeferEditEffect(EditEffect::AbsoluteFlags);
+    // 전파는 미뤄도 붙은 곳을 찾는 쪽은 새 값을 바로 읽는다. 아래에 붙은 것은 이것을 거쳐 위의
+    // Actor를 따라갈 수도, 아닐 수도 있게 됐다.
+    MarkRelinked();
+    if (HasWorld()) {
+        GetWorld().MarkAttachedMoved(Handle());
+    }
 }
 
 void SceneComponent::OnVisibilityAssigned() noexcept {
@@ -1000,13 +1006,23 @@ const ComponentBounds& SceneComponent::Bounds() const noexcept {
 
 ComponentBounds SceneComponent::CalcBounds(const Transform& world) const noexcept {
     ComponentBounds bounds;
+    if (TryLocalBounds(bounds)) {
+        return TransformComponentBounds(bounds, world.ToMatrix(), LocalBoundsSphereRule());
+    }
+
     bounds.origin = world.translation;
     return bounds;
 }
 
-bool SceneComponent::TryBoundsFromAssets(const Transform&, ComponentAssetBoundsSource&,
-                                         ComponentBounds&) const noexcept {
-    return false;
+bool SceneComponent::TryBoundsFromAssets(const Transform& world, ComponentAssetBoundsSource& source,
+                                         ComponentBounds& bounds) const noexcept {
+    ComponentBounds local;
+    if (!TryLocalBoundsFromAssets(source, local)) {
+        return false;
+    }
+
+    bounds = TransformComponentBounds(local, world.ToMatrix(), LocalBoundsSphereRule());
+    return true;
 }
 
 bool SceneComponent::TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
@@ -1333,7 +1349,10 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         OnDetachingFromParent();
         attachSocket_ = Move(socketName);
         worldDirty_ = false;
+        MarkRelinked();
         MarkDirty();
+        // 아래에 붙은 것이 이 socket을 자기 자리로 쓸 수 있다(이쪽을 가리킬 이름이 없을 때).
+        world.MarkAttachedMoved(self);
         return Result<void>::Success();
     }
 
@@ -1362,6 +1381,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     attachSocket_ = Move(socketName);
     // 부모가 바뀌면 이미 dirty였더라도 새 부모 기준으로 다시 계산하도록 자손까지 표시한다.
     worldDirty_ = false;
+    MarkRelinked();
     MarkDirty();
     // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
     world.MarkAttachedMoved(self);
@@ -1528,6 +1548,7 @@ void SceneComponent::DetachForDestroy() noexcept {
             component.attachParent_ = {};
             component.attachSocket_.Clear();
             component.worldDirty_ = false;
+            component.MarkRelinked();
             component.MarkDirty();
         });
         (void)orphaned;

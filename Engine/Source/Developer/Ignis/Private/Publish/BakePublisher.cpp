@@ -471,7 +471,7 @@ void BakePublisher::State::CloseOthers(Span<const AssetId> keep) noexcept {
     using namespace BakePublisher_cpp;
     auto closed = packages.CloseTemporary(keep);
     if (!closed) {
-        closed = packages.CloseOpened(keep);
+        closed = packages.DiscardOpened(keep);
     }
 
     if (!closed) {

@@ -121,7 +121,7 @@ bounds 규칙:
 1. Actor의 `SceneComponent` 가운데 `Bounds()`의 크기가 0이 아닌 것의 합집합이다. EditorOnly 클래스 Component(그 아래 포함)는 뺀다. `TryLocalBounds`로 고르지 않는다 — instanced mesh처럼 local 상자 하나로 답하지 못하는 Component가 빠진다. 크기 0인 Component(위치만 있는 것)는 상자를 넓히지 않는다.
 2. 그런 Component가 없으면 root Component 위치의 크기 0 상자다.
 3. root Component도 없거나 위치가 유한하지 않으면 `spatiallyLoaded`를 거짓으로 적는다(위치가 없다). 펼친 Actor가 없는 배치(원형을 못 찾음)나 펼친 Actor가 모두 EditorOnly인 배치도 같다. 저장마다 한 줄로 모아 알린다(Actor 수와 첫 Actor, 배치 수). 스트리밍을 켠 레벨은 Warning, 끈 레벨은 Info다.
-4. 다른 Transform으로 편입한 레벨(편집 중인 레벨 인스턴스)은 Component의 월드 Transform에서 레벨 Transform을 뺀 값으로 `CalcBounds`를 부른다(회전한 월드 상자를 다시 돌려 넓어지지 않게).
+4. 다른 Transform으로 편입한 레벨(편집 중인 레벨 인스턴스)은 Component의 월드 Transform에서 레벨 Transform을 뺀 값으로 `CalcBounds`를 부른다(회전한 월드 상자를 다시 돌려 넓어지지 않게). 지역 bounds만 답하는 Component(데칼, 스플라인, 편집 메시, 이펙트, 월드 위젯, 월드 글자)는 기본 `CalcBounds`가 그 상자를 옮긴다(엔진 런타임 23장).
 5. bounds가 에셋에서 오는데 그 값이 아직 없는 Component(메시 정보가 오기 전)는 저장이 그 에셋을 직접 읽어 계산한다(WSD21, 2.5.1절). 로더가 없거나 아직 읽는 중이라고 점으로 적지 않는다. 저장은 프레임을 돌리며 로드를 기다리지 않는다.
 
 `Standalone` 레벨 인스턴스의 `LevelInstanceActor`는 편집 World에서 안쪽 레벨이 다른 Level이라 자기 root 위치의 점만 가진다. `Embedded` 인스턴스는 쿠킹이 안쪽 행으로 바꾸므로(3.8절) 이 점을 쓰지 않는다. `Standalone` 인스턴스는 쿠킹이 이 행의 bounds를 안쪽 레벨 행 bounds의 합(인스턴스 Transform 적용)으로 바꾼다(3.10절).
@@ -134,17 +134,19 @@ bounds 규칙:
 
 쿠킹은 표를 본문과 대조한다(3.1절). 표가 본문과 다르면(빠진 Actor·배치, 남는 행, 클래스나 참조 다름) 쿠킹은 `CorruptData`로 실패하고 "레벨을 다시 저장하라"는 진단을 낸다. 표를 쿠킹이 다시 계산하지 않는다(조용한 대체 금지 — 쿠킹 World에는 등록된 Component가 없다).
 
-### 2.5.1 아직 읽지 않은 메시의 bounds
+### 2.5.1 아직 읽지 않은 에셋의 bounds
 
 메시 정보가 오지 않은 Component는 `Bounds()`의 크기가 0이라 규칙 1에서 빠지고, 행은 root 위치의 점이 된다. 로드가 끝나기 전의 저장·자동 저장·Tryout 사본과, 에셋 로더가 없는 World(명령·도구)의 저장에서 생긴다. 쿠킹은 이 행으로 셀을 정하므로 큰 메시가 작은 셀에 들고 늦게 올라온다. UE는 `AActor::GetStreamingBounds`가 `UStaticMeshComponent::CalcBounds`를 거쳐 메모리에 있는 `UStaticMesh::GetBounds`를 읽으므로 이 상태가 없다.
 
 | 이름 | 모듈 | 하는 일 |
 | --- | --- | --- |
-| `ComponentAssetBoundsSource` | World | 인터페이스. `Find(AssetId, ComponentBounds&)`가 에셋의 지역 bounds를 준다. 모르면 거짓이다 |
-| `SceneComponent::TryBoundsFromAssets(world, source, bounds)` | World | virtual, 기본은 거짓. 메시 정보를 기다리는 Component만 참이고, 지역 bounds를 source에 물어 `CalcBounds`와 같은 식으로 계산한다. 거짓이면 부르는 쪽이 `CalcBounds`를 쓴다 |
+| `ComponentAssetBoundsSource` | World | 인터페이스. `Find(AssetId, ComponentBounds&)`가 에셋의 지역 bounds를 준다. 모르면 거짓이다. `FindData(AssetId, TypeId)`는 크기를 셈할 값의 사본을 준다. 모르거나 에셋이 그 타입이 아니면 null이다(기본 구현도 null) |
+| `AssetBoundsData` | ObjectRuntime | 그 사본의 기반 형이다. 에셋마다 상자 하나로 답할 수 없는 타입이 파생한다(글꼴은 놓는 글에 따라 크기가 다르다). 에셋 객체를 가리키지 않아 패키지를 닫은 뒤에도 쓴다. World가 AssetRuntime을 모르므로 `AssetId` 옆에 둔다 |
+| `SceneComponent::TryBoundsFromAssets(world, source, bounds)` | World | virtual. 메시 정보를 기다리는 Component만 참이고, 지역 bounds를 source에 물어 `CalcBounds`와 같은 식으로 계산한다. 거짓이면 부르는 쪽이 `CalcBounds`를 쓴다. 기본 구현은 `TryLocalBoundsFromAssets`가 준 지역 bounds를 옮긴다 |
 | `SceneComponent::TryWorldBoundsFromAssets(source, bounds)` | World | 지금 자리의 `Bounds()`에 대응한다. 지역 bounds가 있는 Component(`TryLocalBoundsFromAssets`)는 월드 행렬로 옮기고, 없으면 `TryBoundsFromAssets`를 부른다 |
-| `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다 |
-| `AssetBoundsReader` | LevelAssetsEditor | 위 source의 구현. 물은 에셋을 모으고 `Read(packages, hooks)`가 한 번에 읽는다. `FindMissing`이 읽지 못한 수와 첫 에셋을 준다. 레벨 저장과 가상 텍스처 볼륨의 범위 맞추기(VirtualTexture 9.1.1절)가 쓴다 |
+| `AssetBoundsExtension` | AssetRuntime | 에셋 타입 확장(`AssetTypeHooks::extension`). 열린 편집용 대표 에셋에서 지역 bounds 상자를 구하는 함수다. `MeshTools`가 StaticMesh와 SkeletalMesh에 등록한다. 메시를 가리키는 에셋은 자기 모듈이 등록하고 `ReadStaticMeshSourceBounds`(`MeshTools`)로 그 메시의 상자를 답한다(식생 타입 — Foliage 8.8절) |
+| `AssetBoundsDataExtension` | AssetRuntime | 에셋 타입 확장. 열린 대표 에셋에서 `AssetBoundsData` 사본을 만드는 함수다. `FontTools`가 Font에 등록한다([글꼴](../Font/18-TextRender.ko.md) 18.5절) |
+| `AssetBoundsReader` | LevelAssetsEditor | 위 source의 구현. 물은 에셋을 모으고 `Read(packages, hooks)`가 한 번에 읽는다. 에셋의 타입이 건 확장을 모두 부르고, 하나라도 답하면 읽은 것이다. `FindMissing`이 읽지 못한 수와 첫 에셋을 준다. 레벨 저장과 가상 텍스처 볼륨의 범위 맞추기(VirtualTexture 9.1.1절)가 쓴다 |
 
 - StaticMesh와 Skinned/SkeletalMesh Component가 `TryBoundsFromAssets`를 재정의하고 `CalcBounds`와 식을 나눠 갖는다. StaticMesh 파생은 메시의 지역 bounds를 받는 `TryLocalMeshBounds(mesh, local)`과 `CalcMeshBounds(world, mesh)`를 재정의하면 두 길이 함께 따른다(InstancedStaticMesh는 앞의 것이 거짓이고 뒤의 것이 인스턴스마다 합친다. SplineMesh는 앞의 것만 재정의해 휜 상자를 낸다 — EngineRuntime 46.5절). 같은 지역 bounds를 든 메시 정보를 넣은 뒤의 `CalcBounds`와 bit까지 같다.
 - 편집용 패키지의 메시는 `renderData`가 비어 있다(쿠킹이 채운다). 그래서 확장은 원본 LOD 0(쿠킹이 고르는 원본과 같다)를 통째로 읽어(`MeshSource::Load`), 빌드 크기(`buildScale` — StaticMesh만, 스킨 메시 빌드는 쓰지 않는다)를 곱하고 `positiveBoundsExtension`·`negativeBoundsExtension`을 더한 상자를 낸다. 메시를 빌드하지 않는다.

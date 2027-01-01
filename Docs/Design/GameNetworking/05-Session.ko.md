@@ -186,7 +186,7 @@ public:
 | `NetHostHandler` | 게임이 구현하는 알림(선택): `OnHostStateChanged`, `DescribeServer`(5.9절의 이름과 속성) |
 
 - `NetHost`는 `GameInstance&`를 남기지 않는다. hook이 준 참조를 쓰고, World 엔진 단계 안에서는 handle로 엔진 Registry에서 빌린다.
-- `NetHostDesc`(설정)는 `GameInstance::OnPostInit`에서 `TryConfigure`로 준다. 비워 둔 칸은 기본값으로 돈다: 서버 키는 시작할 때마다 새로 만들고, port는 `net.server.port`, 승인은 `NetAuthNone`, 해시는 0이다(해시는 NW6에서 `NetGame`이 스스로 채운다). 세션이 있는 동안에는 `Busy`다.
+- `NetHostDesc`(설정)는 `GameInstance::OnPostInit`에서 `TryConfigure`로 준다. 비워 둔 칸은 기본값으로 돈다: 서버 키는 시작할 때마다 새로 만들고, port는 `net.server.port`, 듣는 주소(`bindAddress`)는 이 기계의 모두, 승인은 `NetAuthNone`, 해시는 0이다(해시는 NW6에서 `NetGame`이 스스로 채운다). 세션이 있는 동안에는 `Busy`다.
 - `NetAuthNone`으로 여는 서버는 `net.server.allow_unverified_players`가 참이어야 한다(개발 빌드 기본 1, 배포 빌드 기본 0). 아니면 Error를 남기고 `PermissionDenied`로 시작하지 않는다.
 
 ### 5.11.2 서버
@@ -245,6 +245,7 @@ public:
 | `net.server.name` | 상태 질의에 답하는 이름. `NetHostDesc::serverName`이 비었을 때 쓴다 |
 | `net.server.allow_unverified_players`·`net.dev.trust_any_key` | 위 규칙. 둘 다 콘솔에서는 바꿀 수 없다(명령줄과 설정 파일) |
 | `net.dev.skip_content_check` | 콘텐츠가 다르거나 쿠킹하지 않은 상대도 받는다(서버, 기본 0). 그 뒤에 연 서버부터다. 배포 빌드에는 없다(6.69절) |
+| `net.send.parallel` | 송신의 판정과 연결 작업을 엔진의 worker와 나눠 돈다(기본 켬, 서버). 끄면 게임 스레드가 차례로 하고 보내는 내용은 같다(7.33절) |
 | `net.overlay` | 화면 표시 단계(10.7절). c3에서는 값만 두고 그리기는 UI가 붙인다 |
 
 `net.tick.*` 통계(10.3절)는 전용 서버 루프의 `ServerLoopStats`에서 채운다. `DedicatedServer`가 `NetGame`을 링크하고, 엔진을 시작한 뒤 `NetHost::SetTickStatsSource`로 읽는 함수를 준다(`NetGame`은 클라이언트도 링크하므로 `ServerOnly`인 `DedicatedServer`에 의존할 수 없다). `NetHost`는 tick마다 그 값을 끝점의 호스트 통계에 더한다. 그래서 전용 서버 실행 파일은 따로 링크하지 않아도 접속을 받는다. `net.server.port`와 두 허용 설정은 c2의 동작에 필요하므로 c2에서 만든다.

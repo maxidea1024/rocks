@@ -7,10 +7,12 @@
 #include <Core/Text/String.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Memory.h>
 #include <Plume/FloatArrayPort.h>
 #include <Plume/FloatArrayPort.generated.h>
 #include <Plume/PlumeArrayPortTraits.h>
 #include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeGpuSyncMode.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSimUserParameter.h>
@@ -76,7 +78,8 @@ struct ArrayObject {
     UniquePtr<PlumePortRuntime> runtime;
 };
 
-ArrayObject MakeArray(PortScriptEnv& env, std::initializer_list<float> values) noexcept {
+ArrayObject MakeArray(PortScriptEnv& env, std::initializer_list<float> values,
+                      PlumeGpuSyncMode sync = PlumeGpuSyncMode::SyncCpuToGpu) noexcept {
     ObjectRegistry& registry = env.objects;
     const ObjectAccessContext access = registry.OwnerAccess();
     auto made = registry.NewObject<FloatArrayPort>(access, TypeIdOf<FloatArrayPort>());
@@ -90,6 +93,8 @@ ArrayObject MakeArray(PortScriptEnv& env, std::initializer_list<float> values) n
     for (const float value : values) {
         Need(pointer.Value()->values.TryPushBack(value).IsOk(), "float array value failed");
     }
+
+    pointer.Value()->gpuSyncMode = sync;
 
     auto runtime = pointer.Value()->MakeRuntime(PlumePortRuntimeSource{});
     Need(static_cast<bool>(runtime), "float array port runtime failed");
@@ -485,6 +490,53 @@ TEST(PlumeArrayPort_HostFrame) {
     }
 
     DiscardArray(env, shared);
+}
+
+TEST(PlumeArrayPort_HostGpuWords) {
+    // GPU 읽기 word(08.30-Pu9g3ArrayPortsGpuRead.ko.md 8.30.2·8.30.5절): CPU 시스템 갱신의 Add 뒤
+    // 인스턴스 데이터로 부른 WriteGpuWords가 SyncCpuToGpu·SyncBoth면 수정 사본을, None·
+    // SyncGpuToCpu면 실행 객체 배열을 낸다. 데이터는 원소 뒤 기본값(0) 하나다.
+    PortScriptEnv env;
+    REQUIRE(RegisterPlumeTypes(env.modules).IsOk());
+    const PlumeGpuSyncMode modes[] = {PlumeGpuSyncMode::SyncCpuToGpu, PlumeGpuSyncMode::SyncBoth,
+                                      PlumeGpuSyncMode::None, PlumeGpuSyncMode::SyncGpuToCpu};
+    for (const PlumeGpuSyncMode mode : modes) {
+        const bool sync =
+            mode == PlumeGpuSyncMode::SyncCpuToGpu || mode == PlumeGpuSyncMode::SyncBoth;
+        ArrayObject array = MakeArray(env, {InitialValue}, mode);
+        {
+            ArrayScene scene(env);
+            scene.SystemAdd(UserArray, SystemLength);
+            scene.ParticleLastBoth();
+            const FrameDecls decls(env);
+            ArrayRun run(env, scene, decls.View());
+            const PlumePortRuntime* ports[] = {array.runtime.Get()};
+            PlumeSystemInstance* instance = run.Add(ports);
+            REQUIRE(instance->Users().SetFloat(UserValue, FirstBase).IsOk());
+            run.Tick();
+            REQUIRE(run.SystemInt(*instance, SystemLength) == 2);
+            auto view = instance->UserPortData(ArraySlot);
+            REQUIRE(static_cast<bool>(view));
+            uint32 words[2] = {};
+            Array<uint32> data(env.allocator);
+            REQUIRE(
+                array.runtime->WriteGpuWords(view.Value().data, Span<uint32>(words), data).IsOk());
+            const Span<const float> expected =
+                sync ? UserValues(*instance, ArraySlot) : RuntimeValues(*array.runtime);
+            CHECK(words[0] == (sync ? 2u : 1u));
+            CHECK(words[1] == 0u);
+            REQUIRE(data.Size() == expected.Size() + 1);
+            for (usize index = 0; index < expected.Size(); ++index) {
+                uint32 bits = 0;
+                platform::MemoryCopy(&bits, &expected[index], sizeof(bits));
+                CHECK(data[index] == bits);
+            }
+
+            CHECK(data[expected.Size()] == 0u);
+        }
+
+        DiscardArray(env, array);
+    }
 }
 
 TEST(PlumeArrayPort_HostEmitterWrite) {

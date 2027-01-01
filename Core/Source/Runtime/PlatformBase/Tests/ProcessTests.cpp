@@ -1,6 +1,7 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
+#include <Platform/OpenFileLimit.h>
 #include <Platform/Path.h>
 #include <Platform/Process.h>
 #include <Platform/StandardStream.h>
@@ -522,6 +523,33 @@ TEST(StandardStream_TimedInputReportsNoProgressDataAndEof) {
     }
 }
 
+// 부모가 pipe로 준 입력만 pipe다. null 장치는 바로 끝이라 가려야 한다.
+TEST(StandardStream_TellsAPipeFromOtherInput) {
+    for (uint32 kind = 0; kind < 2; ++kind) {
+        const bool isPipe = kind == 0;
+        Probe probe;
+        probe.Add("input-kind");
+        ProcessStartInfo info = probe.Info();
+        info.input = isPipe ? ProcessStreamMode::Pipe : ProcessStreamMode::Null;
+        Process child;
+        const FileStatus started = child.Start(info);
+        if (!SkipUnsupported(started)) {
+            REQUIRE(started);
+            CHECK(child.Wait() == WaitResult::Signaled);
+            ProcessExit exit;
+            CHECK(child.GetExit(exit) && exit.kind == ProcessExitKind::Exited);
+            CHECK(exit.code == (isPipe ? 41 : 42));
+        }
+    }
+}
+
+// 이미 되는 수는 언제나 성공이고, 두 번 불러도 같다.
+TEST(OpenFileLimit_AcceptsSmallCounts) {
+    CHECK(platform::RaiseOpenFileLimit(0));
+    CHECK(platform::RaiseOpenFileLimit(128));
+    CHECK(platform::RaiseOpenFileLimit(128));
+}
+
 TEST(StandardStream_RejectsBadArguments) {
     // null buffer·용량 0은 InvalidArgument, 0 byte 쓰기는 성공(아무것도 쓰지 않는다).
     CHECK(platform::WriteStandardStream(StandardStream::Output, nullptr, 1).status.code ==
@@ -806,6 +834,44 @@ TEST(Process_TerminateEndsDescendants) {
     process.Close();
 }
 
+// CPU 시간은 끝난 손자의 몫까지 센다. 직접 자식은 손자를 기다리기만 한다.
+TEST(Process_CpuTimeIncludesDescendants) {
+    Process process;
+    uint64 used = 7;
+    CHECK(process.CpuTime(used).code == FileCode::NotOpen && used == 7);
+    Probe probe;
+    probe.Add("burn-in-child");
+    ProcessStartInfo info = probe.Info();
+    info.output = ProcessStreamMode::Pipe;
+    const auto started = process.Start(info);
+    if (SkipUnsupported(started)) {
+        return;
+    }
+
+    REQUIRE(started);
+    char line[6];
+    usize received = 0;
+    while (received < sizeof(line)) {
+        const auto read = process.Read(ProcessStream::Output, line + received,
+                                       sizeof(line) - received, ProbeWait);
+        REQUIRE(read.status && read.bytes != 0);
+        received += read.bytes;
+    }
+
+    CHECK(memcmp(line, "ready\n", sizeof(line)) == 0);
+    REQUIRE(process.CpuTime(used));
+    // 2억 번의 곱셈은 어떤 기계에서도 20 ms보다 오래 걸린다.
+    constexpr uint64 LeastBurnNanoseconds = 20'000'000;
+    CHECK(used >= LeastBurnNanoseconds);
+    uint64 later = 0;
+    REQUIRE(process.CpuTime(later));
+    CHECK(later >= used);
+    REQUIRE(process.Terminate());
+    REQUIRE(process.Wait(ProbeWait) == WaitResult::Signaled);
+    process.Close();
+    CHECK(process.CpuTime(used).code == FileCode::NotOpen);
+}
+
 TEST(Process_CloseAfterNaturalExitEndsDescendants) {
     // 직접 자식이 스스로 끝난 뒤에도 남은 자손은 Terminate·Close가 끝낸다.
     const bool viaTerminate[] = {true, false};
@@ -1006,6 +1072,95 @@ TEST(Process_PriorityIsApplied) {
         CHECK(ranks[0] == parent);
         CHECK(ranks[1] > ranks[0]);
     }
+}
+
+// 부모가 입력을 닫으면 자식이 안다. 그 전에 쓴 글이 한 번에 읽는 양보다 많아도 같다.
+TEST(Process_ChildSeesTheEndOfItsInput) {
+    Probe probe;
+    probe.Add("input-end");
+    ProcessStartInfo info = probe.Info();
+    info.input = ProcessStreamMode::Pipe;
+    info.output = ProcessStreamMode::Pipe;
+    Process process;
+    const FileStatus started = process.Start(info);
+    if (SkipUnsupported(started)) {
+        return;
+    }
+
+    REQUIRE(started);
+    char text[16]{};
+    usize used = 0;
+    while (used < 5) {
+        const FileTransfer read =
+            process.Read(ProcessStream::Output, text + used, 5 - used, ProbeWait);
+        REQUIRE(read.status);
+        used += read.bytes;
+    }
+
+    CHECK(strcmp(text, "open\n") == 0);
+    static char sent[StandardInputEndWatch::ChunkBytes * 2 + 1];
+    memset(sent, 'x', sizeof(sent));
+    for (usize written = 0; written < sizeof(sent);) {
+        const FileTransfer wrote =
+            process.WriteInput(sent + written, sizeof(sent) - written, ProbeWait);
+        REQUIRE(wrote.status);
+        written += wrote.bytes;
+    }
+
+    CHECK(process.CloseInput());
+    REQUIRE(process.Wait(ProbeWait) == WaitResult::Signaled);
+    ProcessExit exit;
+    CHECK((process.GetExit(exit) && exit.code == 0));
+}
+
+// 자식은 준 프로세서 안에서만 돌고, 쓴 CPU 시간은 끝난 뒤에도 읽는다.
+TEST(Process_ProcessorsAndCpuTime) {
+    Process process;
+    uint64 used = 7;
+    CHECK(!process.CpuTime(used) && used == 7);
+
+    Probe probe;
+    probe.Add("burn").Add("100");
+    ProcessStartInfo info = probe.Info();
+    info.output = ProcessStreamMode::Pipe;
+    info.processors = 1;
+    const FileStatus started = process.Start(info);
+    if (!IsWindows()) {
+        CHECK(started.code == FileCode::Unsupported);
+        return;
+    }
+
+    REQUIRE(started && process.Wait(ProbeWait) == WaitResult::Signaled);
+    ProcessExit exit;
+    CHECK((process.GetExit(exit) && exit.code == 0));
+    char output[32]{};
+    CHECK(process.Read(ProcessStream::Output, output, sizeof(output) - 1).status);
+    CHECK(strcmp(output, "1") == 0);
+    REQUIRE(process.CpuTime(used));
+    CHECK((used >= 100'000'000 && used < 60'000'000'000));
+    process.Close();
+    CHECK(!process.CpuTime(used));
+
+    // 고르지 않으면 부모와 같다.
+    info.processors = 0;
+    char all[32]{};
+    ProcessRunOptions options;
+    options.output = all;
+    options.outputCapacity = sizeof(all) - 1;
+    REQUIRE(RunProbe(info, options).status);
+    CHECK(strtoul(all, nullptr, 10) == LogicalProcessorCount());
+
+    // 없는 프로세서다. 논리 프로세서가 64개면 만들 수 없다.
+    if (LogicalProcessorCount() < 64) {
+        info.processors = uint64{1} << 63 | 1;
+        CHECK(process.Start(info).code == FileCode::InvalidArgument);
+        CHECK(!process.IsStarted());
+    }
+
+    DetachedProcess launched;
+    info.processors = 1;
+    info.output = ProcessStreamMode::Null;
+    CHECK(LaunchDetachedProcess(info, launched).code == FileCode::InvalidArgument);
 }
 
 TEST(Process_ParentHandlesAreNotInherited) {

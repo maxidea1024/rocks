@@ -65,14 +65,20 @@ TEST(PlumeStaticSwitch_GeneratorDescribe) {
     SystemAllocator allocator;
     const PlumeStaticSwitchMaterial generator;
     const AssetId material = asset_test::FixedId(MaterialIdValue);
+    // 사용 대상은 PlumeSprite·PlumeRibbon·PlumeMesh다(PU7e5a·PU7e5b). 그 밖 이름은 거부한다.
     for (const StringView invalid :
          {StringView(), StringView("PlumeSprite"), StringView("PlumeSprite|B=1;A=1"),
-          StringView("PlumeRibbon|A=1"), StringView("Unknown|A=1"),
+          StringView("PlumeBeam|A=1"), StringView("Unknown|A=1"),
           StringView("PlumeSprite|A=1;a=1")}) {
         DerivedAssetDescription description(allocator);
         const Result<void> described =
             generator.Describe({PlumeStaticSwitchGeneratorName, material, invalid}, description);
         CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
+    }
+
+    for (const StringView valid : {StringView("PlumeRibbon|A=1"), StringView("PlumeMesh|A=1")}) {
+        DerivedAssetDescription other(allocator);
+        CHECK(generator.Describe({PlumeStaticSwitchGeneratorName, material, valid}, other));
     }
 
     DerivedAssetDescription description(allocator);

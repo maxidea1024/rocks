@@ -23,8 +23,8 @@ asset-alias-remove <옛 path>   (경로 마운트의 표, /Engine은 엔진 쓰�
 asset-alias-prune [--mount=Game|Engine]   (기본 /Game 표만 — 엔진 표는 --mount=Engine일 때만)
 asset-orphans-list
 asset-orphans-delete <path>
-asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json] [--sparks-program=<목록>]   (--sparks-program: 프로젝트 Sparks 프로그램 목록. 타깃마다 하나씩 여러 번 줄 수 있다 — 레벨의 Sparks 클래스를 등록만 하고, 프로그램마다 `.sparkpack`을 함께 쿠킹한다(SparksRelease 4절), 상대 경로는 작업 디렉터리 기준, --engine과 함께면·Sparks 쿠킹 준비가 없는 호스트면 사용법 오류 — ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10)
-asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
+asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json] [--workers=<n>] [--sparks-program=<목록>]   (--workers: 에셋 처리 작업과 셰이더 컴파일 워커의 최대 수, 양수, 기본은 프로세서 수에 맞춘 값이고 결과 byte와 무관 — 개정 77. --sparks-program: 프로젝트 Sparks 프로그램 목록. 타깃마다 하나씩 여러 번 줄 수 있다 — 레벨의 Sparks 클래스를 등록만 하고, 프로그램마다 `.sparkpack`을 함께 쿠킹한다(SparksRelease 4절), 상대 경로는 작업 디렉터리 기준, --engine과 함께면·Sparks 쿠킹 준비가 없는 호스트면 사용법 오류 — ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10)
+asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>] [--workers=<n>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)
 ui-gallery-content [--replace]   (UiDemo 갤러리의 글꼴 견본 /Game/Fonts/의 FontFace 셋과 Font 하나 — 원본은 엔진 폴더의 시험 글꼴, 정의는 Font 14.7절, UiSampleContent 모듈)
@@ -105,3 +105,14 @@ A6은 남은 명령 둘(`asset-load-cooked`·`nugget-gc`)과 문서다. 검증 �
   - 큰 상한(`--max-bytes`·`--unused-days=4294967295` — 일수 포화)이면 남긴다.
   - off·rockpile 설정 줄, 읽기 전용 루트 줄, 사용법 오류(빠짐·문법·두 번).
 - backend: `Collect` 일수 포화(u32 최댓값 → 아무것도 나이로 지우지 않음), 읽기 전용 `Collect` Unsupported.
+
+### 13.2 쿠킹하지 않고 바뀔 키를 세기(`asset-cook --dry-run`, 개정 84 — 후속, 구현 전)
+
+번역이나 쿠킹 코드가 바뀐 병합 뒤에는 재쿠킹이 필요한지 알아야 한다. 지금은 키만 견주는 방법이 없어서 실제로 쿠킹해 보고 적중 수를 본다. 키가 바뀌었으면 그 자리에서 긴 컴파일이 시작되므로 사람이 지켜보다가 멈춰야 한다.
+
+- **하는 일:** 에셋 키와 셰이더 작업의 키를 쿠킹과 같은 코드로 만들고 너겟 저장소에 있는지만 본다. 처리기와 셰이더 컴파일러를 실행하지 않고, 너겟·쿠킹 출력·manifest를 쓰지 않는다.
+- **출력:** 에셋과 셰이더 작업마다 적중과 빠짐의 수, 빠진 항목의 에셋 경로와 셰이더 형식. `--json`이면 목록 전체다.
+- **빠진 까닭:** 키의 재료(에셋 내용, 처리기 버전, 설정, 셰이더 소스, 의존 에셋) 가운데 무엇이 달라졌는지 적는다. 키는 해시라 키만으로는 알 수 없다. 앞 쿠킹의 재료별 해시를 어디에 둘지는 착수 때 정한다.
+- **경계:** 머티리얼의 셰이더 키는 번역 결과로 만들므로 번역은 실행한다. 앞 단계의 출력이 빠져서 뒤 단계의 키를 만들 수 없으면 적중으로 세지 않고 "모름"으로 센다.
+- **종료 코드:** 모두 적중이면 0이다. 빠지거나 모르는 것이 있을 때의 코드는 착수 때 정한다.
+- **시험:** 바뀐 것이 없으면 모두 적중한다. 재료를 하나씩 바꾸면 그 에셋만 빠지고 까닭이 맞는다. 센 결과가 이어서 한 실제 쿠킹의 적중 수와 같다. 실행 앞뒤로 너겟 저장소와 쿠킹 출력이 같다.

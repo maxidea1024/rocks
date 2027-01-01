@@ -2,7 +2,7 @@
 
 [내비게이션 상세 설계](README.ko.md)의 15장이다. 편집 World가 저장한 navmesh로 열리고, 편집을 따라 tile을 다시 짓고, Build 메뉴에서 통째로 다시 지을 수 있게 한다. 5.2절 ND19의 "편집 World는 레벨 데이터를 붙이지 않는다"(차이 30)를 바꾼다. 경로 약어는 README와 같다.
 
-상태: 설계, 교차 검증 1회 반영(15.11절). 구현은 a, b, c 순이고 셋 다 Navigation 몫이다. c는 Rocks Strata 몫의 코드 리뷰를 받는다. NV14와 다른 묶음으로 올린다.
+상태: 교차 검증 1회 반영(15.11절). a와 b는 코드 리뷰까지 반영했고, c도 코드 리뷰까지 반영했다. 엔진 시험과 화면 확인은 아직 하지 않았다. 구현은 a, b, c 순이고 셋 다 Navigation 몫이다. c는 Rocks Strata 몫의 코드 리뷰를 받는다. NV14와 다른 묶음으로 올린다.
 
 ## 15.1 고칠 것
 
@@ -78,21 +78,25 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 되살리는 때는 `OnLevelAdopted`다. 그 앞에서는 맵 설정과 덮어쓰기 Actor가 아직 없어 어느 agent를 쓸지 모른다. `OnLevelAdopting`은 byte만 옮겨 가진다. 색인도 이때 채우고 켠다. 편입 도중의 등록·이동·배치 펼치기 통지는 색인이 꺼져 있어 지금처럼 버려진다. 지금의 채우기 함수 둘은 형상을 빼거나 다 모은 형상을 받으므로, 있는 형상만 넣고 없는 것은 기다림으로 적는 함수를 새로 둔다.
 
-켜진 agent 모두의 지문이 맞아야 되살린다. 하나라도 다르거나 없으면 전부 되살리지 않고 `Unusable`이다. 일부만 되살리면 저장할 때 나머지 agent의 자리가 빈다. 저장한 상자와 지금 레벨의 경계 volume은 집합으로 견준다. 다르면(파일을 밖에서 고친 때) 되살리되 `StoredOutdated`다.
+켜진 agent 모두의 지문이 맞아야 되살린다. 하나라도 다르거나 없으면 전부 되살리지 않고 `Unusable`이다. 일부만 되살리면 저장할 때 나머지 agent의 자리가 빈다. 저장한 상자와 지금 레벨의 경계 volume은 집합으로 견준다. 다르면(파일을 밖에서 고친 때) 되살리되 `StoredOutdated`다. 달라진 자리는 연 뒤에 경계를 바꾼 것처럼 다시 짓는다. navmesh와 World의 경계가 어긋난 채로 두지 않으려는 것이다.
 
 **형상을 기다리는 컴포넌트.** 정적 메시의 형상은 편입 뒤 여러 프레임에 걸쳐 온다(14.1절). 그 도착을 "바뀜"으로 세면 열 때마다 레벨을 통째로 다시 짓고, 오기 전에 지으면 구멍이 난다. 그래서 `PrimitiveComponent::IsNavigationGeometryPending()`(가상, 기본 거짓)을 두고, navigation이 참인 컴포넌트를 집합으로 쥔다.
 
-- 정적 메시와 인스턴스 메시는 메시 칸을 기다릴 때, `RuntimeCollisionMeshComponent`는 비동기 충돌 쿠킹을 기다릴 때 참이다. 지형 충돌도 편집 중 병합을 기다리는 동안이 있으면 재정의한다. `ComponentAssetLoader`의 대기 수는 쓰지 않는다. 머티리얼과 소리까지 세기 때문이다.
-- 등록과 바뀜 통지에서 넣고 뺀다. 읽지 못한 메시는 통지가 없을 수 있으므로 갱신 때마다 집합에 든 것만 다시 묻는다.
+- 정적 메시와 인스턴스 메시는 메시 칸을 기다릴 때 참이다. 실행 중에 바뀌는 메시(`RuntimeCollisionMeshComponent`)의 비동기 충돌은 게임과 Tryout World에만 있고 편집 World에서는 바로 만들므로 재정의하지 않는다. 지형 충돌은 편집 중 병합을 기다리는 동안이 있으면 재정의한다. `ComponentAssetLoader`의 대기 수는 쓰지 않는다. 머티리얼과 소리까지 세기 때문이다.
+- 등록과 바뀜 통지에서 넣고 뺀다. 메시 요청은 등록 통지 뒤에 나가므로 막 등록한 것은 우선 넣고, 기다리지 않는 것은 다음 갱신이 뺀다. 읽지 못한 메시는 통지가 없을 수 있으므로 갱신 때마다 집합에 든 것만 다시 묻는다.
+- 도착은 낸 쪽이 밝힌다. 형상을 넣는 코드를 `PrimitiveComponent::ArriveNavigationGeometry(apply)`로 감싸고, 그 안에서 나간 통지만 도착으로 센다. 메시 하나의 도착이 통지를 여러 번 내므로(기본 충돌, 형상) 도착한 것은 다음 갱신까지 집합에 둔다.
+- 도착한 프레임이라도 그 밖의 통지는 편집이다. 도착 때 앞자리를 색인에 넣었으므로 평소처럼 그 tile만 다시 짓는다. 인스턴스 메시는 표면이 다음 갱신에서야 색인에 들어가므로, 그 전에 바꾸면 전부 다시 짓는다.
+- 기다리던 메시를 다른 것으로 바꾸면 통지가 새 메시의 도착뿐이라 앞 메시의 도착과 가릴 수 없다. 바꾸는 쪽이 앞 요청을 버리기 전에 `PrimitiveComponent::NotifyNavigationGeometryReplaced()`를 부른다. 편집 World에서 기다리는 중일 때만 바뀜 통지를 보낸다.
 - 메시 칸이 비었거나 충돌이 없는 컴포넌트는 기다리는 것이 아니다.
 
-**여는 창.** 편입하면서 집합에 든 컴포넌트가 하나라도 남은 동안이다. 창은 `OnLevelAdopted`에서 열리고, 뒤에 놓은 컴포넌트는 창을 늘리지 않는다. 창 안에서는 이렇게 한다.
+**여는 창.** 편입하면서 집합에 든 컴포넌트가 하나라도 남은 동안이다. 창은 `OnLevelAdopted`에서 열리고, 갱신에서만 닫힌다. 통지 안에서 닫으면 같은 프레임의 나머지 통지가 창 밖의 것이 된다. 뒤에 놓은 컴포넌트는 창을 늘리지 않는다. 창 안에서는 이렇게 한다.
 
 - tile을 내지 않는다.
 - 편입한 컴포넌트에 처음 온 형상은 색인에만 넣는다. 저장할 때 이미 담았기 때문이다.
 - 형상이 있는 컴포넌트가 바뀌면 그 자리를 대기열에 넣는다.
 - 기다리는 컴포넌트가 옮겨지거나 지워지거나 다른 메시로 바뀌면, 저장한 navmesh의 어느 자리에 있었는지 알 수 없다. 모든 좌표를 다시 짓게 한다. 드문 일이고, 틀린 navmesh를 남기는 것보다 낫다.
-- 저장과 Tryout은 저장본을 쓴다(15.6절).
+- 창 안에서 바뀐 link와, 주인의 형상을 기다리는 nav 관여 컴포넌트의 바뀜도 앞자리를 모르므로 모든 좌표를 다시 짓게 한다. 창 안에서 새로 놓은 것은 그 자리만 짓는다.
+- `ExportLevelData`는 `NotReady`다. 그래서 저장과 Tryout은 저장본을 쓴다(15.6절).
 
 창이 닫히면 편입한 link를 비추고 표를 채운다. 이때도 dirty로 두지 않는다. 바닥이 오기 전에 비추면 틀린 자리에 붙는다. smart link는 되살린 tile에 다시 칠하고, id가 겹쳐 새 id를 받은 link의 자리만 다시 짓는다.
 
@@ -126,22 +130,24 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 1. 준비: 수집 Warning을 비우고, 모든 link를 다시 비추고, 색인을 다시 채운다. `Rebuild()`와 같은 일이다. 형상을 기다리는 컴포넌트가 있으면 모두 온 뒤 시작한다.
 2. 처음부터 지을 때의 원점, 높이, tile 자리를 셈해 지금 navmesh와 견준다.
-   - 같으면 모든 좌표를 대기열에 넣는다. 새 tile이 하나씩 바뀐다.
+   - 같으면 모든 좌표를 대기열에 넣는다. 새 tile이 하나씩 바뀐다. 모든 좌표에는 지금 navmesh가 가진 tile의 좌표도 든다. 줄어든 경계 밖에 남은 tile을 지우기 위해서다.
    - 다르면 빈 navmesh를 **옆에** 두고 거기에 짓는다. 다 되면 바꾼다. 그동안 화면, 질의, 저장은 지금 navmesh를 쓴다. 짓는 중의 편집은 새 navmesh의 좌표로 들어간다.
 3. 마무리: smart link를 칠하고 버린 link를 알린다.
+
+입력 오류(경계가 너무 높은 등)로 짓지 못한 agent가 있으면 그 agent는 앞의 navmesh를 쓰고, 전체 짓기가 온전히 끝날 때까지 `incomplete`로 낡았다고 알린다. 저절로 되풀이하지는 않는다.
 
 그래서 Build Paths의 결과는 편집한 순서와 상관없이 `Rebuild()`와 byte가 같다.
 
 **취소와 멈춤.** 둘 다 도는 작업이 끝난 결과는 넣는다. `DiscardTileJobs`는 대기 좌표까지 비우므로 쓰지 않는다.
 
-- 취소: 요청한 짓기가 넣은 좌표를 대기열에서 빼고 `Cancelled`를 세운다. 편집이 넣은 좌표는 남긴다. 옆에 짓던 navmesh는 버린다. 화면은 앞의 navmesh 그대로다. 그사이의 편집은 거기에 담기지 않았지만 `Cancelled`가 그것을 알린다.
+- 취소: 요청한 짓기가 넣은 좌표를 대기열에서 빼고 `Cancelled`를 세운다. 편집이 넣은 좌표는 남긴다. 옆에 짓던 navmesh는 버린다. 색인에 모였지만 아직 좌표로 바꾸지 않은 편집은 짓기를 시작할 때 먼저 좌표로 바꾸므로 함께 남는다. 화면은 앞의 navmesh 그대로다. 그사이의 편집은 거기에 담기지 않았지만 `Cancelled`가 그것을 알린다. `NeverBuilt`나 `Unusable`인 레벨의 짓기를 취소하면 요청하기 전처럼 편집을 따라가지 않는다. 형상을 기다리느라 아직 시작하지 못한 때도 같다.
 - 멈춤: 새로 내지 않고 대기열을 둔다. 풀면 이어 짓는다.
 
-**자동 갱신 설정.** 사용자 설정 `NavigationBuildUserSettings::updateAutomatically`(기본 켬)다. `LightingBuildUserSettings`와 같은 자리에 둔다. 끄면 바뀐 좌표를 적기만 하고 짓지 않는다. 다시 켜면 적어 둔 좌표만 짓는다. UE는 전부 다시 짓지만, 적어 둔 것이 있으므로 그럴 필요가 없다.
+**자동 갱신 설정.** 사용자 설정 `NavigationBuildUserSettings::updateAutomatically`(기본 켬)다. `LightingBuildUserSettings`와 같은 자리에 둔다(NV15c). 끄면 바뀐 좌표를 적기만 하고 짓지 않는다. 다시 켜면 적어 둔 좌표만 짓는다. UE는 전부 다시 짓지만, 적어 둔 것이 있으므로 그럴 필요가 없다.
 
 **실행 취소.** navmesh는 기록에 넣지 않는다. 취소와 다시 실행은 컴포넌트 통지로 오고, 그 자리의 tile을 다시 짓는다. 입력이 같으면 tile의 byte도 같다. Build Paths는 UE와 달리 실행 취소 기록을 비우지 않는다.
 
-**Tryout.** Tryout이 도는 동안 셸이 `SetBuildPaused(true)`를 부른다. 편집 World의 바뀜은 계속 적고, 끝나면 이어 짓는다. Tryout World는 자기 navmesh를 따로 가지므로 서로 닿지 않는다.
+**Tryout.** Tryout 세션이 있는 동안 셸이 `SetBuildPaused(true)`를 부른다. 시작 요청만 걸려 기다리는 동안에는 멈추지 않는다. 시작하면서 부르는 `FinishBuild`가 남은 tile을 지어야 하기 때문이다(15.6절). 편집 World의 바뀜은 계속 적고, 끝나면 이어 짓는다. Tryout World는 자기 navmesh를 따로 가지므로 서로 닿지 않는다.
 
 **레벨 인스턴스와 셀.** 저장 데이터는 주 Level의 것만 되살린다. 옆에 올라온 레벨의 경계와 형상은 평소의 바뀜이다. 스트리밍 셀은 저장한 것을 쿠킹과 Tryout이 나누고(8장) 편집 World에서는 레벨 하나라 따로 할 일이 없다.
 
@@ -149,20 +155,24 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 낡은 줄 아는 navmesh를 말없이 저장하지 않는다.
 
-**저장할 때.** 기다리기는 내보내기 바로 앞(`StageLevelNavigation`)에서 한다. 저장 hook이 지형 병합처럼 형상을 바꾸고, 모두 저장과 명령도 이 길을 지나기 때문이다. `FinishBuild(saveWaitMilliseconds)`(기본 1000)는 먼저 모인 통지를 모두 좌표로 바꾸고, 비동기 경로 질의를 멈춘 뒤 짓는다. 상자 하나를 옮기고 바로 저장하는 흔한 경우가 여기서 끝난다. 자동 갱신이 꺼졌거나 멈췄으면 기다리지 않는다. 자동 저장과 사본 저장도 기다리지 않는다.
+**저장할 때.** 기다리기는 내보내기 바로 앞(`StageLevelNavigation`)에서 한다. 저장 hook이 지형 병합처럼 형상을 바꾸고, 모두 저장과 명령도 이 길을 지나기 때문이다. `FinishBuild(1000)`은 먼저 모인 통지를 모두 좌표로 바꾸고, 비동기 경로 질의를 멈춘 뒤 짓는다. 상자 하나를 옮기고 바로 저장하는 흔한 경우가 여기서 끝난다. 자동 갱신이 꺼졌거나 멈췄으면 기다리지 않는다. 자동 저장과 사본 저장도 기다리지 않는다.
 
 | 그때의 상태 | 담는 데이터 | 낡음 표시 |
 | --- | --- | --- |
 | 낡지 않음 | 지금 navmesh | 거짓 |
-| `Pending`, `StoredOutdated`, `Cancelled`, 창이 닫힌 뒤의 `WaitingForGeometry` | 지금 navmesh | 참 |
+| `Pending`, `StoredOutdated`, `Cancelled`, `incomplete`, 창이 닫힌 뒤의 `WaitingForGeometry` | 지금 navmesh | 참 |
 | 옆에 새로 짓는 중 | 지금 navmesh | 참 |
 | 여는 창 안 | 옛 byte | 옛 표시. 그사이 바뀐 것이 있으면 참 |
 | `NeverBuilt`, `Unusable`, 맵 설정이 바뀌어 지문이 맞지 않음 | 옛 byte | 참 |
-| navigation system이 없거나 내보내기 실패 | 옛 byte | 옛 표시 |
+| navigation system이 없거나 내보내기 실패 | 옛 byte | 옛 표시. 남은 일이나 전체 짓기가 필요한 표시가 있으면 참 |
 | navigation이 꺼진 맵 | 비움(지금과 같다) | 거짓 |
 
 - 여는 창 안에서 내보내면 안 된다. 뺀 Actor의 좌표를 아직 오지 않은 형상으로 다시 지어 멀쩡한 저장본에 구멍을 낸다. 그래서 `ExportLevelData`는 창 안에서 `NotReady`다.
+- 창이 닫힐 때 link 표를 채우지 못했으면(여는 동안의 편집 때문에 전체를 다시 지어야 하는 때) 전체 짓기가 표를 채운다. 그 앞에 Actor를 빼고 저장하면 `NotReady`다. 뺀 자리를 link 없이 다시 지은 tile을 저장하지 않는다.
+- 옆에 새로 짓는 중에는 navmesh를 통째로 바꿀 것이므로 남은 tile을 경계 안의 모든 tile로 센다.
+- 편집 World에 경계 volume이 하나도 없으면 빈 데이터를 성공으로 낸다. 저장은 옛 데이터를 지운다. `NotReady`로 두면 volume을 모두 지운 레벨에 옛 navmesh가 남아 게임이 그것을 붙인다. 지은 적이 없거나 다시 짓기를 기다리는 중이어도 같다.
 - `ExportLevelData`는 지금 맵 설정이 바뀌었으면 그 자리에서 전체를 막고 짓는다(12.5절). 편집 World에서는 이 갈래를 없앤다. 시간 한도도, 자동 저장이 기다리지 않는 것도 지킬 수 없기 때문이다.
+- 앞의 맵 설정으로 지은 navmesh도 `StoredOutdated`로 본다. 새 설정의 전체 짓기가 끝나면 풀린다.
 - 표시가 참이면 까닭과 남은 tile 수를 Warning으로 적는다. 화면에는 15.7절의 알림이 떠 있다.
 
 표시는 `LevelAsset::navigationOutdated`다. EditorOnly 필드이고 navigation 데이터의 형식에 넣지 않는다. 데이터를 풀지 않고 읽을 수 있고, NV14의 판 3과 얽히지 않는다. navigation 필드는 지금 내보낸 때에만 쓰므로, 이 필드는 그것과 따로 늘 쓴다. 자동 저장 사본이 메모리의 값을 바꾸지 않게 `LevelCopyFields`의 되돌리기에도 넣는다. 쿠킹은 이 값이 참인 레벨마다 Warning을 낸다. 필드가 없는 옛 패키지는 거짓이다.
@@ -181,7 +191,7 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 
 막 놓은 메시가 오기 전에 저장한 경우가 마지막 줄이다. 기다리는 컴포넌트가 있어 참으로 저장되고, 메시가 와서 다 지어지면 dirty가 된다.
 
-셸이 기록 밖 변경으로 dirty를 둔다(`TransactionHistory::MarkPackages`, `NoteUnrecorded`). 그래야 실행 취소로 저장한 때까지 돌아가도 dirty가 풀리지 않는다.
+dirty를 두는 것은 셸의 일이다(NV15c). `EditorLevelSession::NoteNavigationRebuilt`가 기록 밖 변경으로 둔다(`TransactionHistory::MarkPackages`, `NoteUnrecorded`). 끄는 중처럼 기록이 바쁘거나 Tryout이 돌면 풀린 뒤에 둔다. 저장이 무엇을 담았는지는 `LevelSaveResult::navigation`(그대로 둠, 낡음, 맞음)이 알리고 레벨 세션이 기억한다. 짓는 동안의 저장이 남은 것을 마저 지어 담았으면(맞음) 저장본이 화면과 같으므로 dirty로 두지 않는다. 그래야 실행 취소로 저장한 때까지 돌아가도 dirty가 풀리지 않는다.
 
 **명령.** 레벨을 고쳐 저장하는 다른 명령은 에셋을 기다리지 않는다. 창 안의 저장이라 옛 byte를 옮기고, 바뀐 것이 있으면 참이 된다. `build-navigation`(NV14e)은 창이 닫힐 때까지 기다리고 시간 한도 없이 짓는다.
 
@@ -192,11 +202,13 @@ UE는 덜 지은 navmesh나 자동 갱신을 끈 채 낡은 navmesh를 저장할
 Build Lighting의 선례를 따른다. 파일은 `EditorFramework/Private/Shell/ShellNavigationMenu`와 `ShellNavigationBuild`이고, 토큰, `canExecute`, 까닭을 적는 툴팁, 취소 항목의 꼴이 같다.
 
 - **자리.** Build 메뉴의 Navigation 구역이다. Lighting 다음이고, 앞으로 Reflections·Visibility·Geometry 구역이 생기면 그 다음이다.
-- **항목.** `Build Paths`, `Cancel Navigation Build`, 체크 항목 `Update Navigation Automatically`. UE는 마지막 것을 설정 창에 둔다. Strata의 설정 창에도 같은 값이 보이고, 메뉴의 것은 그 지름길이다.
+- **항목.** `Build Paths`, `Cancel Navigation Build`, 체크 항목 `Update Navigation Automatically`. UE는 마지막 것을 설정 창에 둔다. Strata의 설정 창에도 같은 값이 보이고, 메뉴의 것은 그 지름길이다. 설정은 `EditorBackend/Navigation/NavigationBuildUserSettings`이고, 셸이 편집 World를 갱신하기 바로 앞에서 World에 넘긴다.
 - **할 수 없는 까닭.** 레벨 없음, 읽기 전용 레벨, 이미 짓는 중, Tryout 중, navigation이 꺼진 맵.
 - **Build All.** 아직 없다. 생기면 UE처럼 넣는다.
-- **진행.** 요청한 짓기는 바로, 자동 갱신은 0.1초를 넘으면 상태 표시줄의 진행 작업 "Building Navigation (N)"을 보인다. 취소할 수 있다. 요청한 짓기가 끝나면 알림 "Navigation building completed."를 낸다. 실패하면 까닭을 알린다.
-- **낡음 알림.** 레벨 viewport 왼쪽 위에 "NAVMESH NEEDS TO BE REBUILT"를 보인다. "LIGHTING NEEDS TO BE REBUILT"의 아랫줄이다. 낡았고 요청한 짓기가 돌지 않을 때다. 자동 갱신이 켜진 채 `Pending`이나 `WaitingForGeometry`만 있으면 곧 풀릴 일이라 띄우지 않는다. 사용자 설정 `showUnbuiltMessage`로 끌 수 있다.
+- **진행.** 요청한 짓기는 바로, 자동 갱신은 0.1초를 넘으면 진행 작업 "Building Navigation (N)"을 시작한다. 자동 갱신의 것은 멎고 1초 뒤에 끝낸다(두 값은 UE와 같다). 상태 표시줄은 모든 백그라운드 작업을 3초 뒤부터 보이므로 짧은 짓기는 보이지 않는다.
+- **취소.** 요청한 짓기만 취소할 수 있다. 메뉴의 취소와 상태 표시줄의 취소가 같다. 취소를 누른 프레임에 짓기가 끝났으면 끝난 것으로 본다. 자동 갱신은 취소할 수 없다. UE의 취소는 남은 바뀜을 버리지만 우리는 적어 두므로 곧 다시 시작한다. 멈추려면 자동 갱신을 끈다.
+- **끝났을 때.** 요청한 짓기만 5초짜리 알림을 낸다. "Navigation building completed.", "failed.", "cancelled." 가운데 하나다. 진행 작업이 있으면 실패는 진행 표시가 알리므로 따로 내지 않는다. 짓는 동안 맵의 navigation을 끄면 취소로 본다.
+- **낡음 알림.** 레벨 viewport 왼쪽 위에 "NAVMESH NEEDS TO BE REBUILT"를 보인다. "LIGHTING NEEDS TO BE REBUILT"의 아랫줄이다. 전체를 다시 지어야 풀리는 상태이거나, 자동 갱신을 끈 채 `Pending`이면 띄운다. `WaitingForGeometry`만 있으면 자동 갱신을 껐어도 띄우지 않는다. 형상이 온 뒤에야 바뀐 자리가 생긴다. 요청한 짓기나 Tryout이 도는 동안에는 숨긴다. 사용자 설정 `showUnbuiltMessage`로 끌 수 있다.
 - **레벨을 닫을 때.** 짓는 중이어도 막지 않는다. 조명 굽기와 달리 결과가 World 안에만 있고, 남는 worker 프로세스도 없다.
 
 `ShellNavigationState`(`PanelContext`)가 viewport에 낡았는지를 준다. `ShellLightingState`와 같은 꼴이다.
@@ -207,20 +219,20 @@ Build Lighting의 선례를 따른다. 파일은 `EditorFramework/Private/Shell/
 | --- | --- |
 | NV15-0 | 증상 확인(15.1절) |
 | NV15a | `NavigationSystem` 함수, 저장본 되살리기, 형상을 기다리는 컴포넌트와 여는 창, 뺀 Actor, 창 안의 내보내기. 큰 레벨(tile 1만 개)의 열기 시간을 잰다 |
-| NV15b | 편집 프레임 갱신, 나눠 짓는 전체 짓기, 취소와 멈춤, 저장과 dirty, `navigationOutdated`(안정 ID 등록), 쿠킹 Warning |
-| NV15c | 메뉴, 진행, 알림, 설정, Strata self-test와 화면 확인 |
+| NV15b | 편집 프레임 갱신, 나눠 짓는 전체 짓기, 취소와 멈춤, 저장, `navigationOutdated`(안정 ID 등록), 쿠킹 Warning |
+| NV15c | 메뉴, 진행, 알림, 사용자 설정, 레벨의 dirty, Strata self-test와 화면 확인 |
 
 a만 들어가면 편집을 따라가지 않는 navmesh를 새것으로 저장하게 된다. **a와 b는 한 묶음으로 올린다.**
 
 시험은 형상이 오는 때를 시험이 정한다. 시간이나 worker 속도에 기대지 않는다.
 
 - a 열기: 되살린 tile의 byte가 저장본과 같다. link와 smart link가 있는 레벨도 열고 형상이 다 온 뒤 다시 지은 tile이 0이고 패키지가 dirty가 아니다. agent 하나의 지문이 다르면 되살리지 않는다. 경계 상자의 순서만 다르면 낡지 않았다.
-- a 창: 형상이 오기 전에 컴포넌트를 옮기고 지우고 바꾼 세 경우의 결과가 `Rebuild()`와 같다. 형상이 이미 온 것과 충돌이 없는 것을 옮기면 전체를 짓지 않는다. 읽기에 실패한 메시와 비동기 충돌 쿠킹이 창을 옳게 닫는다. 창 안의 저장과 Tryout이 저장본의 byte를 쓴다.
+- a 창: 형상이 오기 전에 컴포넌트를 옮기고 지우고 바꾼 세 경우의 결과가 `Rebuild()`와 같다. 형상이 이미 온 것과 충돌이 없는 것을 옮기면 전체를 짓지 않는다. 읽기에 실패한 메시가 창을 옳게 닫는다. 읽는 중인 정적 메시를 바꾸면 앞 메시를 버린다는 통지가 먼저 온다. 형상이 온 그 프레임에 끄고, 비우고, 바꾼 뒤 옮기고, 인스턴스를 더한 것과 창 안에서 옮기고 끄고 지운 link의 결과도 `Rebuild()`와 같다. 경계 volume을 모두 지우고 저장하면 데이터가 빈다. 창 안의 저장과 Tryout이 저장본의 byte를 쓴다.
 - a 뺀 Actor: 레이어를 지우고 저장하면 그 Actor가 navmesh에 든다.
 - b 갱신: 경계 volume을 놓으면 지어진다. 끄는 프레임이 이어져도 대기열에 좌표가 한 번만 든다. 끈 채 고친 뒤 켜면 그 좌표만 짓는다. 15.3절의 기다리는 목록마다 `WantsEditorFrame`이 참이었다가 거짓이 된다. 끈 채 남은 것이 있으면 거짓이다. 멈춘 동안 tile을 내지 않고, 풀면 이어 짓는다.
-- b 전체 짓기: 결과가 `Rebuild()`와 byte가 같다(원점이 그대로인 때, 바뀐 때, link의 바닥이 내려간 때). 두 경우 모두 취소하면 앞 navmesh가 남고 `Cancelled`다. 옆에 짓는 중의 저장은 앞 navmesh를 담고 참이다. 할당 실패 뒤에도 막는 짓기로 가지 않는다.
-- b 저장: 15.6절 첫 표의 줄마다 데이터와 표시를 본다. 상자를 옮긴 그 프레임의 저장, 메시가 오기 전의 저장과 그 뒤의 dirty, 낡은 레벨을 열어 일부만 고친 저장(여전히 참), 자동 저장 뒤 메모리의 값, 실행 취소 뒤의 tile byte.
-- c: 메뉴의 항목과 까닭마다의 툴팁, 진행과 취소, 알림이 뜨고 사라지는 조건, Build Paths 뒤의 dirty, 실행 취소로 풀리지 않음. Strata를 띄워 volume 놓기, 상자 끌기, 저장, 다시 열기, Tryout 다녀오기를 화면으로 확인한다.
+- b 전체 짓기: 결과가 `Rebuild()`와 byte가 같다(원점이 그대로인 때, 바뀐 때, link의 바닥이 내려간 때). 두 경우 모두 취소하면 앞 navmesh가 남고 `Cancelled`다. 옆에 짓는 중의 저장은 앞 navmesh를 담고 참이다. 시작을 기다리는 첫 짓기를 취소하면 요청하기 전으로 돌아간다. 짓기를 시작하기 바로 앞의 편집은 취소해도 남는다. 자동 갱신을 끄고 옮긴 경계와, 옮긴 경계의 짓기를 취소한 뒤의 전체 짓기에 옛 tile이 남지 않는다. 입력 오류로 끝난 짓기는 낡았다고 알린다. 할당 실패는 `NavigationAllocator`에 실패를 넣을 수 없어 시험하지 못한다. 그래서 메모리가 모자랄 때 `FinishBuild`가 멈추는 것도 시험이 없다.
+- b 저장: link 표를 채우기 전에 Actor를 빼고 저장하면 `NotReady`다. 15.6절 첫 표의 줄마다 데이터와 표시를 본다. 상자를 옮긴 그 프레임의 저장, 메시가 오기 전의 저장과 그 뒤의 dirty, 낡은 레벨을 열어 일부만 고친 저장(여전히 참), 자동 저장 뒤 메모리의 값, 실행 취소 뒤의 tile byte.
+- c: 시험은 편집 World에 상태를 정할 수 있는 navigation system을 달아 셸만 본다. 메뉴의 항목과 까닭마다의 툴팁, 진행과 취소, 알림이 뜨고 사라지는 조건, Build Paths 뒤의 dirty, 실행 취소로 풀리지 않음. 짓는 동안의 저장, 두 알림의 자리도 본다. Strata self-test(`RunNavigationSelfTest`)는 진짜 navigation으로 저절로 짓기, 자동 갱신을 끄고 바닥을 옮긴 뒤의 알림, Build Paths, 저장하고 다시 열기를 본다. Strata를 띄워 volume 놓기, 상자 끌기, 저장, 다시 열기, Tryout 다녀오기를 화면으로 확인한다.
 - 게임과 전용 서버 구성(`ROCKS_WITH_EDITOR_DATA=0`)에서 빌드된다.
 
 시험 저장소의 레벨 여섯에는 navigation 데이터가 없다. 새 필드의 기본값이 거짓이라 다시 저장하지 않는다.
@@ -248,6 +260,7 @@ a만 들어가면 편집을 따라가지 않는 navmesh를 새것으로 저장�
 - 109. Build Paths가 편집기를 막지 않고 실행 취소 기록도 비우지 않는다. UE는 다 지을 때까지 막고 기록을 비운다.
 - 110. 알림 "NAVMESH NEEDS TO BE REBUILT"가 자동 갱신이 켜졌어도 저장본이 낡았거나 쓸 수 없으면 뜬다. 스트리밍하는 레벨에서도 뜬다.
 - 111. `Update Navigation Automatically`가 Build 메뉴에도 있다.
+- 112. 자동 갱신의 진행 작업은 취소할 수 없다. UE는 취소하면 남은 바뀜을 버린다.
 
 차이 30은 없어진다.
 
@@ -256,3 +269,4 @@ a만 들어가면 편집을 따라가지 않는 navmesh를 새것으로 저장�
 | 회차 | 지적 | 처리 |
 | --- | --- | --- |
 | 1 | 29건(높음 7, 중간 11, 중간~낮음 3, 낮음 8) | 28건을 반영했다. 크게 바뀐 것은 남은 일의 판정(15.3절), 형상을 기다리는 컴포넌트와 뺀 Actor(15.4절), 전체 짓기와 취소(15.5절), 저장할 때의 표(15.6절)다. 닫힌 동안 바뀐 에셋을 해시로 알아내자는 것은 한계로 적었다(15.4절 끝) |
+| NV15a 구현 | 6건(높음 3, 중간 2, 낮음 1) | 도착한 프레임의 편집이 도착으로 묻히던 것(도착을 낸 쪽이 밝힘), 창 안에서 끈 link, 경계 volume을 모두 지운 저장, 시험 상자의 높이를 고쳤다. 뺀 Actor의 다시 짓기가 남은 tile로 세어지는 것은 b에서 고친다. 스킨 메시와 지형은 고칠 것이 없었다 |

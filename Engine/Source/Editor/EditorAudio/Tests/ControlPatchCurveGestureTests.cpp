@@ -79,6 +79,31 @@ struct GestureScene : CurveScene {
         return Step();
     }
 
+    // at을 오른쪽으로 눌러 연 메뉴에서 하위 메뉴 parent의 label을 찾는다.
+    ui::MenuRow* OpenSubMenu(Vec2 at, StringView parent, StringView label) noexcept {
+        if (!Send(ui::PointerEventType::Down, at, input::MouseButton::Right) ||
+            !Send(ui::PointerEventType::Up, at, input::MouseButton::Right) ||
+            View().ContextMenuContent() == nullptr) {
+            return nullptr;
+        }
+
+        ui::MenuRow* row = FindRow(*View().ContextMenuContent(), parent);
+        if (row == nullptr) {
+            return nullptr;
+        }
+
+        row->Invoke();
+        return Step() && row->MenuContent() != nullptr ? FindRow(*row->MenuContent(), label)
+                                                       : nullptr;
+    }
+
+    // 에셋이 가진 곡선이다.
+    const TangentCurve* StoredCurve() noexcept {
+        auto patch = editor::ReadAs<ControlPatch>(Packages().Registry(), Packages().Access(),
+                                                  RepresentativeOf(Packages(), ControlPatchId));
+        return patch && patch.Value() != nullptr ? &patch.Value()->inputs[0].custom.curve : nullptr;
+    }
+
     bool IsUntouched() noexcept {
         const Span<const TangentCurveKey> keys = Stored();
         return keys.Size() == 3 && keys[Middle].time == 0.5f && keys[Middle].value == 0.5f;
@@ -185,6 +210,43 @@ TEST(EditorAudio_ControlPatchCurveExtrapolationWritesTheAsset) {
     CHECK(after() == first);
 }
 
+// 키 밖의 모양은 하위 메뉴에서 고른다. 누른 쪽만 바뀌고, 다시 열면 고른 값에 표시가 있다.
+TEST(EditorAudio_ControlPatchCurveExtrapolationMenu) {
+    GestureScene scene("PatchCurveInfinity", "PatchCurveInfinityEngine");
+    REQUIRE(scene.opened && scene.StoredCurve() != nullptr);
+    const Vec2 onCurve = scene.At(0.25, 0.25);
+    const usize undos = scene.Undos();
+    const CurveExtrapolation before = scene.StoredCurve()->preExtrapolation;
+    const CurveExtrapolation after = scene.StoredCurve()->postExtrapolation;
+    REQUIRE(before != CurveExtrapolation::Oscillate && after != CurveExtrapolation::Linear);
+
+    ui::MenuRow* row = scene.OpenSubMenu(onCurve, "Post-Infinity", "Linear");
+    REQUIRE(row != nullptr);
+    CHECK(!row->IsChecked());
+    row->Invoke();
+    REQUIRE(scene.Step());
+    CHECK(scene.View().ContextMenuContent() == nullptr);
+    CHECK(scene.StoredCurve()->postExtrapolation == CurveExtrapolation::Linear &&
+          scene.StoredCurve()->preExtrapolation == before);
+    CHECK(scene.Undos() == undos + 1 && scene.IsIdle() && scene.IsUntouched());
+
+    row = scene.OpenSubMenu(onCurve, "Pre-Infinity", "Oscillate");
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    REQUIRE(scene.Step());
+    CHECK(scene.StoredCurve()->preExtrapolation == CurveExtrapolation::Oscillate &&
+          scene.StoredCurve()->postExtrapolation == CurveExtrapolation::Linear);
+    CHECK(scene.Undos() == undos + 2 && scene.IsIdle());
+
+    row = scene.OpenSubMenu(onCurve, "Post-Infinity", "Linear");
+    REQUIRE(row != nullptr);
+    CHECK(row->IsChecked());
+    REQUIRE(scene.Press(input::Key::Escape) && scene.Press(input::Key::Escape));
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Undo(ControlPatchId) && scene.Step());
+    CHECK(scene.StoredCurve()->preExtrapolation == before &&
+          scene.StoredCurve()->postExtrapolation == after);
+}
+
 // 가운데 단추로 넣고 이어 끈 키는 넣기와 옮기기가 한 묶음이다. 취소하면 넣은 키도 없다.
 TEST(EditorAudio_ControlPatchCurveMiddleDragCancel) {
     GestureScene scene("PatchCurveMiddle", "PatchCurveMiddleEngine");
@@ -260,6 +322,164 @@ TEST(EditorAudio_ControlPatchCurveInsideAnotherTransaction) {
     CHECK(scene.Undos() == before + 1 && scene.IsIdle());
     CHECK(scene.Document().History().NextUndoTitle() == "Outer");
     REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
+    CHECK(scene.IsUntouched());
+}
+
+// 바깥 묶음 안에서 (0.6, 0.9)까지 끈 장면이다. 끄는 도중에 쓸 수 없게 되면 처음 값도 쓸 수 없어
+// 끌던 값이 바깥 묶음에 남는다. 바깥 묶음을 취소하거나, 닫고 되돌리면 처음 값이다.
+struct OuterScene : GestureScene {
+    using GestureScene::GestureScene;
+
+    bool DragInside() noexcept {
+        // 칸이 차트에서 곡선 화면으로 돌아왔으면 한 번 더 그려야 자리가 잡힌다.
+        if (!Step() || !Step() || !IsUntouched()) {
+            return false;
+        }
+
+        undos = Undos();
+        // 끄는 동안 화면이 없어질 수 있어 자리를 먼저 적는다.
+        release = At(0.7, 0.2);
+        outer = edits.BeginTransaction(HeaderOf(Document()), "Outer");
+        return outer.IsSuccess() && Send(ui::PointerEventType::Down, At(0.5, 0.5)) &&
+               Send(ui::PointerEventType::Move, At(0.6, 0.9)) && IsDragged() &&
+               Document().History().Depth() == 2;
+    }
+
+    // 조금 더 끌고 놓는다. 이제는 쓰지 않는다.
+    bool Release() noexcept {
+        return Send(ui::PointerEventType::Move, release) && Send(ui::PointerEventType::Up, release);
+    }
+
+    bool IsDragged() noexcept {
+        const Span<const TangentCurveKey> keys = Stored();
+        return keys.Size() == 3 && Near(keys[Middle].time, 0.6) && Near(keys[Middle].value, 0.9);
+    }
+
+    // 끌기의 묶음만 닫히고 바깥 묶음은 열려 있는지다.
+    bool IsOnlyOuterOpen() noexcept {
+        return Document().History().Depth() == 1 && Undos() == undos;
+    }
+
+    bool CancelOuter() noexcept {
+        return edits.CancelTransaction(OuterHeader()).IsSuccess() && Step() && IsIdle() &&
+               Undos() == undos;
+    }
+
+    bool EndOuter() noexcept {
+        return edits.EndTransaction(OuterHeader()).IsSuccess() && Step() && IsIdle() &&
+               Undos() == undos + 1 && Document().History().NextUndoTitle() == "Outer";
+    }
+
+    editor::CommandHeader OuterHeader() noexcept {
+        editor::CommandHeader header = HeaderOf(Document());
+        header.transactionId = outer.transactionId;
+        return header;
+    }
+
+    // 묶음을 거치지 않고 patch를 바꾼다.
+    template <class Fill>
+    bool WritePatch(const Fill& fill) noexcept {
+        return preview.sounds.Write<ControlPatch>(ControlPatchId, fill) && Step();
+    }
+
+    editor::CommandResult outer;
+    Vec2 release;
+    usize undos = 0;
+};
+
+TEST(EditorAudio_ControlPatchCurveReadOnlyInsideOuter) {
+    OuterScene scene("PatchCurveOuterReadOnly", "PatchCurveOuterReadOnlyEngine");
+    REQUIRE(scene.opened && scene.DragInside());
+    scene.Document().SetReadOnly(true);
+    REQUIRE(scene.Step() && scene.Release());
+    CHECK(scene.IsDragged() && scene.IsOnlyOuterOpen());
+    // 화면도 에셋에 남은 값을 보인다.
+    REQUIRE(scene.Step());
+    CHECK(scene.View().HitTest(scene.At(0.6, 0.9)).IsKey());
+    REQUIRE(scene.CancelOuter());
+    CHECK(scene.IsUntouched());
+    scene.Document().SetReadOnly(false);
+
+    REQUIRE(scene.DragInside());
+    scene.Document().SetReadOnly(true);
+    REQUIRE(scene.Step() && scene.Release() && scene.EndOuter());
+    // 읽기 전용이 풀려야 되돌릴 수 있다.
+    CHECK(!scene.Undo(ControlPatchId) && scene.IsDragged());
+    scene.Document().SetReadOnly(false);
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
+    CHECK(scene.IsUntouched());
+}
+
+TEST(EditorAudio_ControlPatchCurveConnectedInsideOuter) {
+    OuterScene scene("PatchCurveOuterConnect", "PatchCurveOuterConnectEngine");
+    REQUIRE(scene.opened && scene.OpenShape());
+    const ObjectHandle shape = RepresentativeOf(scene.Packages(), ShapeId);
+    const ObjectAccessContext access = scene.Packages().Access();
+    const auto connect = [&](ObjectRegistry& objects, ObjectHandle handle,
+                             ControlPatch& patch) noexcept {
+        return objects
+            .SetElementReference(access, handle, patch.inputs, 0, patch.inputs[0].custom.asset,
+                                 shape)
+            .IsOk();
+    };
+    REQUIRE(scene.DragInside() && scene.WritePatch(connect) && scene.Release());
+    CHECK(scene.IsDragged() && scene.IsOnlyOuterOpen());
+    REQUIRE(scene.Step());
+    CHECK(scene.Curve()->Source()->IsReadOnly());
+    REQUIRE(scene.CancelOuter());
+    CHECK(scene.IsUntouched() && !scene.Curve()->Source()->IsReadOnly());
+
+    REQUIRE(scene.DragInside() && scene.WritePatch(connect) && scene.Release());
+    REQUIRE(scene.EndOuter());
+    CHECK(scene.IsDragged());
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
+    CHECK(scene.IsUntouched() && !scene.Curve()->Source()->IsReadOnly());
+}
+
+// 종류가 바뀌면 곡선 화면이 없어지며 끌기가 끝난다.
+TEST(EditorAudio_ControlPatchCurveKindChangedInsideOuter) {
+    OuterScene scene("PatchCurveOuterKind", "PatchCurveOuterKindEngine");
+    REQUIRE(scene.opened);
+    const auto change = [](ObjectRegistry&, ObjectHandle, ControlPatch& patch) noexcept {
+        patch.inputs[0].curve = ControlCurveType::Linear;
+        return true;
+    };
+    REQUIRE(scene.DragInside() && scene.WritePatch(change));
+    CHECK(scene.Curve() == nullptr && scene.IsDragged() && scene.IsOnlyOuterOpen());
+    REQUIRE(scene.Release());
+    CHECK(scene.IsDragged() && scene.IsOnlyOuterOpen());
+    REQUIRE(scene.CancelOuter());
+    REQUIRE(scene.Curve() != nullptr);
+    CHECK(scene.IsUntouched());
+
+    REQUIRE(scene.DragInside() && scene.WritePatch(change) && scene.Release());
+    REQUIRE(scene.EndOuter());
+    CHECK(scene.Curve() == nullptr && scene.IsDragged());
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
+    CHECK(scene.Curve() != nullptr && scene.IsUntouched());
+}
+
+TEST(EditorAudio_ControlPatchCurveInputRemovedInsideOuter) {
+    OuterScene scene("PatchCurveOuterRemove", "PatchCurveOuterRemoveEngine");
+    REQUIRE(scene.opened);
+    const ObjectAccessContext access = scene.Packages().Access();
+    const auto remove = [&](ObjectRegistry& objects, ObjectHandle handle,
+                            ControlPatch& patch) noexcept {
+        return objects.RemoveElementAt(access, handle, patch.inputs, 0).IsOk();
+    };
+    REQUIRE(scene.DragInside() && scene.WritePatch(remove));
+    CHECK(scene.curves->Count() == 0 && scene.IsOnlyOuterOpen());
+    REQUIRE(scene.Release());
+    CHECK(scene.IsOnlyOuterOpen());
+    REQUIRE(scene.CancelOuter());
+    REQUIRE(scene.curves->Count() == 1 && scene.Curve() != nullptr);
+    CHECK(scene.IsUntouched());
+
+    REQUIRE(scene.DragInside() && scene.WritePatch(remove) && scene.Release());
+    REQUIRE(scene.EndOuter());
+    CHECK(scene.curves->Count() == 0);
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
+    REQUIRE(scene.curves->Count() == 1 && scene.Curve() != nullptr);
     CHECK(scene.IsUntouched());
 }
 

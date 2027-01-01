@@ -2,6 +2,8 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/StringView.h>
+#include <NetBase/NetJobRunner.h>
 #include <Platform/Clock.h>
 
 // 한 tick의 네트워크 일이 어디에서 시간을 쓰는지 재는
@@ -25,9 +27,24 @@ enum class NetStage : uint8 {
 
 inline constexpr usize NetStageCount = static_cast<usize>(NetStage::Count);
 
+// 지표와 보고에 쓰는 이름이다. NetStage의 차례다.
+inline constexpr StringView NetStageNames[] = {
+    "receive.socket", "receive.process", "send.prepare", "send.capture", "send.judge",
+    "send.apply",     "send.share",      "send.write",   "send.flush",   "send.finish"};
+static_assert(sizeof(NetStageNames) / sizeof(NetStageNames[0]) == NetStageCount);
+
 // tick 하나의 값이다.
 struct NetStageTimes {
     uint64 elapsedNs[NetStageCount] = {};
+    // 여러 스레드가 나눠 도는 단계에서 스레드마다 일한 시간을 더한 것이다. 나눠 돌지 않는 단계는
+    // 0이다.
+    uint64 workNs[NetStageCount] = {};
+    // 나눠 도는 동안 게임 스레드가 보낸 시간이다(NetJobTimes::elapsedNs). elapsedNs에 들어 있다.
+    uint64 jobElapsedNs[NetStageCount] = {};
+    // 가장 많을 때 함께 일한 스레드의 수다. 나눠 돈 것이 없으면 0이다.
+    uint32 workers = 0;
+    // 나눠 도는 일을 부동소수점 환경을 고쳐 돈 횟수다(NetJobTimes::repaired).
+    uint32 repaired = 0;
     // 패킷을 만드는 데 가장 오래 걸린 연결 하나다. 진단 단계가 NetStatDetailed보다 낮으면 0이다.
     uint64 longestConnectionNs = 0;
     // 네트워크 할당기에 청한 수다. 위와 같을 때만 있다.
@@ -35,6 +52,19 @@ struct NetStageTimes {
 
     uint64 ElapsedNs(NetStage stage) const noexcept {
         return elapsedNs[static_cast<usize>(stage)];
+    }
+
+    uint64 WorkNs(NetStage stage) const noexcept {
+        return workNs[static_cast<usize>(stage)];
+    }
+
+    // 모든 스레드가 이 단계에 쓴 시간이다. 나눠 도는 단계에도 게임 스레드가 혼자 하는 일이 섞여
+    // 있으므로, 나눠 돈 구간만 스레드마다 일한 시간으로 바꾼다. 스레드가 밀려난 시간도 든다.
+    uint64 CpuNs(NetStage stage) const noexcept {
+        const usize index = static_cast<usize>(stage);
+        const uint64 alone =
+            elapsedNs[index] > jobElapsedNs[index] ? elapsedNs[index] - jobElapsedNs[index] : 0;
+        return alone + workNs[index];
     }
 
     uint64 TotalNs() const noexcept {
@@ -66,7 +96,9 @@ public:
         if (isRunning_) {
             Add(nowNs);
             stage_ = stage;
-            Trace();
+            if (stage != previous) {
+                Trace();
+            }
         }
 
         return previous;
@@ -93,6 +125,16 @@ public:
             elapsedNs > current_.longestConnectionNs ? elapsedNs : current_.longestConnectionNs;
     }
 
+    // stage에서 나눠 돈 것 하나다.
+    void NoteWork(NetStage stage, const NetJobTimes& times) noexcept {
+        if (isRunning_) {
+            current_.workNs[static_cast<usize>(stage)] += times.workNs;
+            current_.jobElapsedNs[static_cast<usize>(stage)] += times.elapsedNs;
+            current_.workers = times.workers > current_.workers ? times.workers : current_.workers;
+            current_.repaired += times.repaired;
+        }
+    }
+
     void NoteAllocations(uint64 count) noexcept {
         current_.allocations += count;
     }
@@ -113,7 +155,7 @@ public:
         current_ = {};
     }
 
-    // 단계에 들 때마다 그 단계를 trace에 더한다. 시험이 차례를 본다. nullptr이면 끈다.
+    // 다른 단계에 들 때마다 그 단계를 trace에 더한다. 시험이 차례를 본다. nullptr이면 끈다.
     void SetTrace(Array<NetStage>* trace) noexcept {
         trace_ = trace;
     }

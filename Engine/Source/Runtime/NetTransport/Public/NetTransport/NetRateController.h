@@ -41,6 +41,13 @@ public:
 
     NetRateChange Evaluate(const NetRateSample& sample, uint64 nowNs) noexcept;
 
+    // 이 상태에서 평가하면 낮추는지다.
+    static bool IsCongested(const NetRateSample& sample) noexcept;
+
+    // 낮춘 속도를 bytesPerSecond로 되돌린다(상한까지). 지금이 더 빠르면 그대로다. 평가하는 때는
+    // 바꾸지 않는다.
+    NetRateChange Restore(uint32 bytesPerSecond) noexcept;
+
     uint32 BytesPerSecond() const noexcept {
         return rate_;
     }

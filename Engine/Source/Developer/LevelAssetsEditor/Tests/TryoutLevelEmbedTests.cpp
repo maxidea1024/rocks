@@ -122,6 +122,9 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     REQUIRE(!own.IsNull() && !first.IsNull() && !second.IsNull());
 
     REQUIRE(tryout.Encode());
+    // 안쪽 레벨에만 있는 타입도 클래스 목록에 든다.
+    CHECK(tryout.body.classTypes.Contains(GeneratedType<SaveActor>::Id()));
+    CHECK(tryout.body.classTypes.Contains(GeneratedType<SaveComponent>::Id()));
     // 합친 인스턴스는 중첩까지 넷이다. 구운 볼륨을 이 Guid로 찾는다.
     const Array<Guid>& embedded = tryout.body.streaming.embeddedInstances;
     CHECK(embedded.Size() == 4);
@@ -139,10 +142,10 @@ TEST(TryoutLevelEmbed_MatchesTheCook) {
     const CookedStreamingLevel level(scene, cooked, 1);
     REQUIRE(level.asset != nullptr);
     // own, 인스턴스마다 안쪽 셀과 중첩 셀이다.
-    REQUIRE(level.asset->streamingCells.Size() == 5);
+    REQUIRE(level.cells.Size() == 5);
     REQUIRE(tryout.cells.records.Size() == 5);
     for (usize index = 0; index < 5; ++index) {
-        CHECK(SameCell(tryout.cells.records[index], level.asset->streamingCells[index]));
+        CHECK(SameCell(tryout.cells.records[index], level.cells[index]));
     }
 
     World& world = *tryout.host.world;

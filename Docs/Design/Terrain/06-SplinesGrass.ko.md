@@ -54,4 +54,27 @@
 
 ### 6.7 foliage와의 경계
 
-손으로 칠하는 식생(UE Foliage 모드·`UFoliageInstancedStaticMeshComponent`)은 이 문서 범위 밖이다. 지형이 주는 것은 높이·법선 질의(4.4절)와 "지형 높이가 바뀌면 위에 놓인 인스턴스를 다시 붙이라"는 통지(`TerrainInfo::OnHeightsChanged(rect)` — UE `ESnapFoliageInstancesFlags`·`DeferredSnapFoliageInstanceBoxes` — `LandscapeHeightfieldCollisionComponent.h:100·340`)다.
+손으로 칠하는 식생(UE Foliage 모드·`UFoliageInstancedStaticMeshComponent`)은 이 문서 범위 밖이다(식생 문서가 정한다). 지형이 주는 것은 둘이다.
+
+- 높이·법선 질의(4.4절).
+- "바닥이 바뀌었으니 위에 놓인 것을 다시 붙이라"는 알림 `TerrainWorldSubsystem::OnHeightsChanged()`(에디터 데이터 빌드). UE는 충돌 component에 상자를 쌓아 두었다가(`MarkAreaForSnapFoliageInstances` — `LandscapeHeightfieldCollisionComponent.h:100`, `LandscapeEdit.h:470`) 병합이 끝나고 열린 Transaction이 없을 때 식생을 붙인다(`LandscapeEditLayers.cpp:7476–7499`).
+
+**내용** `TerrainHeightsChange`: 지형 GUID, 종류 `kind`, 바뀐 곳 `areas`.
+
+- `areas`는 바뀐 component마다 하나인 정점 사각형이다(지형 정점 좌표, 양 끝 포함). 하나로 합치지 않는다: 멀리 떨어진 두 곳을 고쳤을 때 그 사이까지 다시 붙이면 사람이 일부러 띄워 둔 식생이 움직인다. 모양은 정점 둘레의 삼각형까지 바뀌므로 받는 쪽은 사방으로 한 칸을 넓혀 본다.
+- 바뀐 곳은 병합한 높이를 앞의 병합 결과와 견줘 구한다. 붓이 지났어도 값이 그대로면 넣지 않는다. 고쳤다가 알리기 전에 제자리로 돌아온 component(끌다가 취소한 획)도 뺀다: component마다 처음 값과 마지막 값의 해시를 견준다. 구멍은 weight가 `TerrainHoleWeightThreshold`를 넘는지가 바뀐 정점이다. 높이가 바뀐 것과 구별하지 않는다.
+- Transaction 안에서 칸이 생기거나 없어졌으면(component 더하기와 지우기, Resize) 그 칸 전체다. Transaction 밖에서 드나든 칸은 레벨을 열고 닫은 것이므로 넣지 않는다: 알리면 땅과 함께 아직 올라오지 않은 곳의 식생을 지운다.
+
+**종류** `TerrainHeightsChangeKind`:
+
+| 값 | 때 | 받는 쪽 |
+|---|---|---|
+| `Edited` | Transaction을 닫기 직전. 병합이 끝났고 Transaction은 열려 있다 | 고치면 같은 Transaction에 들어가 undo 한 번으로 지형과 함께 돌아온다 |
+| `Restored` | undo, redo, Cancel 뒤 | 같은 Transaction에서 고친 것은 이미 돌아왔다. 다시 붙이면 되돌린 자리를 덮어쓰므로, 기록하지 않은 값(캐시)만 맞춘다 |
+| `Unrecorded` | 그 밖의 병합 뒤: 프레임, 저장 전, 스크립트 brush의 늦은 결과, 바뀐 텍스처 | 기록 없는 편집 구간 안이다. 고친 것은 undo에 들지 않는다 |
+
+**때.** 병합 처리기(`TerrainEditorMerge`)가 부른다. 획을 끄는 동안의 병합은 모으기만 하고, 위의 때에 지형마다 한 번 알린다. 진행 중인 Interactive 편집이 있거나 편집 진입이 막혀 있으면 모은 것을 두고 다음 때에 알린다. 바뀐 곳이 없으면 알리지 않는다.
+
+**알리지 않는 것.** 지형을 옮기거나 돌린 것(정점 높이는 그대로다. 받는 쪽은 바닥 Actor의 이동으로 다룬다), 지형 전체를 지운 것(색인과 frame이 없다. 바닥 Actor를 지운 것으로 다룬다), 칠 layer의 weight, World 없이 `TerrainWorldMerge::Process`를 직접 부르는 commandlet(`TerrainWorldMergeOptions::heightChanges`로 직접 받는다).
+
+**받는 쪽의 규칙.** 알림 안에서 지형을 고치지 않는다. 높이는 알림 안에서 질의하면 새 값이다.

@@ -230,9 +230,10 @@ TEST(NetToken_NumbersStayUntilTheTableIsCleared) {
     const NetToken spelled = NetToken::Of(names.TryIntern("SWORD").Value());
     CHECK(!(sword == spelled)); // 받는 쪽도 같은 표기를 보아야 한다
     failing.FailFromAttempt(1);
-    CHECK((table.FindOrAdd(sword) == 0 && !table.Contains(sword)));
+    CHECK((table.FindOrAdd(sword) == 0 && table.Find(sword) == 0));
     failing.DisableFailure();
     CHECK((table.FindOrAdd(sword) == 1 && table.FindOrAdd(spelled) == 2));
+    CHECK((table.Find(sword) == 1 && table.Find(spelled) == 2 && table.Count() == 2));
     const NetToken asset = NetToken::Of(NetTokenKind::Asset, Guid{1, 1});
     const NetToken type = NetToken::Of(NetTokenKind::Class, Guid{1, 1});
     CHECK((table.FindOrAdd(asset) == 3 && table.FindOrAdd(type) == 0));

@@ -269,8 +269,9 @@ struct PeerClient final : public NetSessionClientHandler {
         return state != nullptr ? state->OnMessage(connection, message) : NetFrameOutcome::Accepted;
     }
 
-    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
-        return state != nullptr && state->WriteFrames(connection, packet);
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                     uint32 worker) noexcept override {
+        return state != nullptr && state->WriteFrames(connection, packet, worker);
     }
 
     String worldName{NetAllocator()};
@@ -329,7 +330,8 @@ struct PeerServer final : public NetSessionServerHandler {
         }
     }
 
-    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                     uint32 worker) noexcept override {
         if (stateFrames > 0) {
             // 머리도 다 들지 않은 State frame이다.
             --stateFrames;
@@ -338,7 +340,13 @@ struct PeerServer final : public NetSessionServerHandler {
             return false;
         }
 
-        return state != nullptr && state->WriteFrames(player, packet);
+        return state != nullptr && state->WriteFrames(player, packet, worker);
+    }
+
+    void OnFramesWritten() noexcept override {
+        if (state != nullptr) {
+            state->OnFramesWritten();
+        }
     }
 
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
@@ -779,7 +787,9 @@ struct ConsoleText final : public config::ConsoleSink {
 
 // 엔진에 줄 설정 문맥이다.
 struct SettingsTable {
-    SettingsTable() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
+    explicit SettingsTable(const config::ConfigContextOptions& options =
+                               rocks::test::config::DevelopmentRules()) noexcept
+        : fixture(options) {
         config::ConfigContext& settings = fixture.Context();
         REQUIRE(input::RegisterInputSettings(settings));
         REQUIRE(RegisterNetTransportSettings(settings));
@@ -788,6 +798,8 @@ struct SettingsTable {
         REQUIRE(RegisterNetGameSettings(settings));
         // 배포 구성의 기본값은 거짓이다.
         Set("net.dev.trust_any_key", "true");
+        // 다른 빌드가 CPU를 다 쓰는 기계에서도 지표를 쓰는 스레드를 놓아두지 않는다.
+        Set("net.metrics.stop_timeout_ms", "60000");
     }
 
     void Set(StringView name, StringView value) noexcept {

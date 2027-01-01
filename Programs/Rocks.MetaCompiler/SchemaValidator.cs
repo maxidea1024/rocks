@@ -686,7 +686,7 @@ internal static partial class SchemaValidator
                 string? rejected = spec.ReadOnly ? "ReadOnly" : spec.Required ? "Required" : spec.TextExportTransient ? "TextExportTransient"
                     : spec.TextMapMergeByKey ? "TextMapMergeByKey" : spec.MaxElements != 0 ? "MaxElements" : spec.AssetBundles.Length != 0 ? "AssetBundles"
                     : spec.HasSettings ? "settings specifiers" : spec.ScriptVisible ? "ScriptReadOnly/ScriptWritable"
-                    : spec.HasBinding ? "binding specifiers" : null;
+                    : spec.HasBinding ? "binding specifiers" : spec.Packed ? "Packed" : null;
                 if (rejected is not null)
                 {
                     throw new MetadataException($"{symbol}: {rejected} cannot apply to an Event field", "RMC2805",
@@ -1230,6 +1230,66 @@ internal static partial class SchemaValidator
             return fields;
         }
 
+        // Packed는 잎이 모두 숫자인 struct의 Array에만 쓴다(RMC2215 — Docs/Design/PackedStructArray.ko.md 2.2절, 런타임 등록과 같은 규칙).
+        // 저장마다 빠질 수 있는 멤버도 거부해 구성이 타입마다 하나가 되게 한다.
+        void CheckPacked(FieldModel field)
+        {
+            if (!field.Spec.Packed)
+            {
+                return;
+            }
+
+            string symbol = $"{field.Owner}::{field.Name}";
+            if (!field.IsArray || field.ElementKind != "Struct")
+            {
+                throw new MetadataException($"{symbol}: Packed applies only to an Array of reflected structs", "RMC2215",
+                    "Remove Packed; numeric arrays are already stored contiguously and other containers have no packed form.").At(field.Site);
+            }
+
+            int nodes = 0;
+            Visit(field.Reference!);
+
+            void Visit(string name)
+            {
+                ClassModel element = Find(name);
+                if (element.Fields.Count == 0)
+                {
+                    throw Reject($"struct {name} has no reflected members");
+                }
+
+                foreach (FieldModel member in element.Fields)
+                {
+                    string at = $"{name}::{member.Name}";
+                    string? flag = member.Spec.Transient ? "Transient" : member.Spec.EditorOnly ? "EditorOnly"
+                        : member.Spec.DuplicateTransient ? "DuplicateTransient"
+                        : member.Spec.NonTryoutDuplicateTransient ? "NonTryoutDuplicateTransient" : null;
+                    if (flag is not null)
+                    {
+                        throw Reject($"{at} is {flag}");
+                    }
+
+                    if (++nodes > StructRules.MaxPackedNodes)
+                    {
+                        throw Reject($"the element has more than {StructRules.MaxPackedNodes} members");
+                    }
+
+                    if (member.IsStruct)
+                    {
+                        Visit(member.Reference!);
+                    }
+                    else if (member.Kind is not ("Bool" or "Int8" or "Int16" or "Int32" or "Int64" or "UInt8" or "UInt16" or "UInt32" or "UInt64" or
+                             "Enum" or "Float32" or "Float64"))
+                    {
+                        throw Reject($"{at} is not a number, bool, enum or struct of them");
+                    }
+                }
+            }
+
+            MetadataException Reject(string reason) => new MetadataException($"{symbol}: Packed cannot store {field.Reference}: {reason}", "RMC2215",
+                "Packed stores one shared layout and raw numbers for every element, like BulkSerialize. Remove Packed, or keep only always-saved " +
+                "numeric members in the element struct.").At(field.Site);
+        }
+
         // 이 모듈 배열 필드의 C++ 철자 컨테이너가 원소 종류·원소 struct 형질로 정해지는 파생 컨테이너와 같아야 한다(RMC2304):
         // Array<ObjectRef<T>>는 ObjectRefArray<T>, 참조 struct 원소는 StructRefArray<S>(noexcept 이동을 직접 정의해 Clang의
         // Array static_assert를 지나는 Array<참조 struct>도 여기서 막는다), 참조 없는 struct 원소는 Array<S>다. StructRefArray의
@@ -1402,6 +1462,7 @@ internal static partial class SchemaValidator
                 CheckMap(field);
                 CheckStaticArray(field);
                 CheckContainer(field);
+                CheckPacked(field);
                 CheckInstanced(model, field);
                 // struct 멤버에는 setter가 없으므로 ReadOnly와 ScriptWritable을 함께 쓸 수 없다(RMC2603 — 클래스 필드는 CheckAccessors).
                 if (field.Spec.ScriptWritable && field.Spec.ReadOnly)
@@ -1420,6 +1481,7 @@ internal static partial class SchemaValidator
                 CheckMap(field);
                 CheckStaticArray(field);
                 CheckContainer(field);
+                CheckPacked(field);
                 CheckInstanced(model, field);
             }
 
@@ -1521,9 +1583,15 @@ internal static partial class SchemaValidator
             }
         }
 
-        // name이 ancestor 자신이거나 base 사슬에 ancestor가 있는지다(이 모듈과 import 클래스 — Within 상속 판정, 리플렉션 B9h2).
+        // name이 ancestor 자신이거나 base 사슬에 ancestor가 있는지다(이 모듈과 import 클래스 — Within 상속 판정, 리플렉션 B9h2). rocks::Object는
+        // 클래스 표에 없지만 모든 리플렉션 클래스의 base다.
         bool DerivesFrom(string name, string ancestor)
         {
+            if (ancestor == "rocks::Object")
+            {
+                return true;
+            }
+
             for (string? current = name; current is not null && current != "rocks::Object";)
             {
                 if (current == ancestor)

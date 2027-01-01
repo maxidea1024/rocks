@@ -89,6 +89,7 @@ TEST(NetLoad_BurstSpawnsJoinsAndDestroys) {
     CHECK(totals.objectsAtEnd < totals.objectsAtStart + desc.burstActors);
     CHECK(totals.connectionTicks < uint64{desc.connections} * desc.ticks);
     CHECK(totals.connectionTicks > uint64{desc.connections} * desc.ticks / 2);
+    CHECK(totals.deferredJudgements == 0);
 }
 
 TEST(NetLoad_CrowdGathersEveryone) {
@@ -103,6 +104,52 @@ TEST(NetLoad_CrowdGathersEveryone) {
     const uint64 sent = report.totals.sentBytes;
     REQUIRE(Run(SmallLoad(NetLoadScene::Steady), report));
     CHECK(sent > report.totals.sentBytes);
+}
+
+// 속도, 붙은 것, 도는 component가 있다. 그 자리와 속도가 모두 간다.
+TEST(NetLoad_MixedMovesPartsAndRiders) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    const NetLoadDesc desc = SmallLoad(NetLoadScene::Mixed);
+    RunTwice(desc, report);
+    const NetLoadTotals mixed = report.totals;
+    CHECK(mixed.objectsAtEnd == mixed.objectsAtStart);
+    REQUIRE(Run(SmallLoad(NetLoadScene::Steady), report));
+    // 포탑은 탈것의 부분이라 객체의 수는 같다.
+    CHECK(mixed.objectsAtStart == report.totals.objectsAtStart);
+    CHECK(mixed.sentBytes > report.totals.sentBytes);
+    // tick마다 탈것은 자리와 포탑, 걷는 것은 자리와 속도, 도는 것은 자리와 속도가 바뀐다. 가만히
+    // 있는 것은 바뀌지 않는다. 모두 worker가 담을 수 있다.
+    const uint64 groups = desc.movers / 4;
+    CHECK(mixed.fieldsQuantized >= groups * 6 * desc.ticks);
+    CHECK(mixed.fieldsShared == mixed.fieldsQuantized);
+}
+
+// 접속자마다 서버를 초당 스무 번 부르고, 서버는 그것을 모두 돌린다. tick이 느려도 그렇다.
+TEST(NetLoad_UpstreamCallsTheServer) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    NetLoadDesc desc = SmallLoad(NetLoadScene::Upstream);
+    for (const uint32 rate : {60U, 10U}) {
+        desc.tickRate = rate;
+        desc.warmTicks = rate * 2;
+        desc.ticks = rate * 4;
+        RunTwice(desc, report);
+        const NetLoadTotals& totals = report.totals;
+        CHECK(totals.rpcsReceived == uint64{desc.connections} * 20 * 4);
+        CHECK(totals.rpcsExecuted == totals.rpcsReceived && totals.rpcsEnqueued == 0);
+        uint64 allocations = 0;
+        for (const NetLoadTick& tick : report.ticks) {
+            allocations += tick.network.allocations;
+        }
+
+        // 받은 것마다 부를 때까지 둘 기록 하나와 그 인자다.
+        CHECK(allocations > 0 && allocations <= totals.rpcsReceived * 2);
+    }
+
+    // 부르지 않는 장면의 서버는 받지 않는다.
+    REQUIRE(Run(SmallLoad(NetLoadScene::Steady), report));
+    CHECK(report.totals.rpcsReceived == 0 && report.totals.rpcsExecuted == 0);
 }
 
 #if ROCKS_WITH_NET_SIMULATION

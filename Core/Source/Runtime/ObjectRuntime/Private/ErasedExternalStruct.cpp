@@ -320,7 +320,8 @@ Result<void> PathMember(const RuntimeStructFieldOps& self, PathCursor& cursor,
             cursor.IsLast() && cursor.Frame().selector == PathSelector::None) {
             const RuntimeValueOps& ops = *member.box->slot->value;
             return operation == PathOperation::Detach
-                       ? cursor.DetachValue(ops, slot.structure, member.box->enter)
+                       ? cursor.DetachValue(ops, slot.structure, member.box->enter,
+                                            DetachedDecode{nullptr, member.box})
                        : cursor.AttachValue(ops, slot.structure);
         }
 

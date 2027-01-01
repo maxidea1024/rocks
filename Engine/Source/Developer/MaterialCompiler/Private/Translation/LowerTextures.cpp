@@ -205,36 +205,10 @@ Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 sampl
     return context.Builder().Texture(texture, samplerType);
 }
 
-// 파라미터 텍스처 값이다(기본 asset의 사실이 있어야 한다). 같은 ParameterId가 다른 종류로 이미
-// 쓰였으면 V8이다.
-Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Guid asset,
-                                   uint8 samplerType) noexcept {
-    // 함수 인스턴스 override가 기본 텍스처를 덮는다(12.9절 MS6c 2항 — UE 텍스처 파라미터의
-    // GetParameterOverrideValueForCurrentFunction — 노드의 원래 parameterId로 찾는다).
-    {
-        auto overridden = context.FunctionOverride(MaterialParameterType::Texture);
-        if (!overridden) {
-            return Result<IrValueId>::Failure(overridden.Error());
-        }
-
-        // 기본 텍스처와 종류·VT가 다르면 오류다(조용히 다른 종류로 번역하지 않는다).
-        if (overridden.Value() != nullptr && !(overridden.Value()->texture == asset)) {
-            const MaterialTextureFacts* original = context.FindTexture(asset);
-            const MaterialTextureFacts* replaced = context.FindTexture(overridden.Value()->texture);
-            if (original != nullptr && replaced != nullptr &&
-                (original->kind != replaced->kind ||
-                 original->virtualTexture != replaced->virtualTexture)) {
-                return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
-                                     "Function instance texture override does not match the "
-                                     "parameter texture type")
-                           ? Result<IrValueId>::Success(NoIrValue)
-                           : Result<IrValueId>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            asset = overridden.Value()->texture;
-        }
-    }
-
+// 파라미터 텍스처 slot 값이다(asset은 함수 인스턴스 override까지 반영한 기본 텍스처이고 그 사실이
+// 있어야 한다). 같은 ParameterId가 다른 종류로 이미 쓰였으면 V8이다.
+Result<IrValueId> ParameterSlot(LoweringContext& context, Guid parameter, Guid asset,
+                                uint8 samplerType) noexcept {
     const MaterialTextureFacts* facts = context.FindTexture(asset);
     if (facts == nullptr) {
         return AssetTexture(context, asset, samplerType);
@@ -273,6 +247,38 @@ Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Gui
     texture.kind = facts->kind;
     texture.defaultAsset = asset;
     return context.Builder().Texture(texture, samplerType);
+}
+
+// 텍스처 파라미터 노드의 값이다. 함수 인스턴스의 텍스처 override를 반영한다.
+Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Guid asset,
+                                   uint8 samplerType) noexcept {
+    // 함수 인스턴스 override가 기본 텍스처를 덮는다(12.9절 MS6c 2항 — UE 텍스처 파라미터의
+    // GetParameterOverrideValueForCurrentFunction — 노드의 원래 parameterId로 찾는다).
+    {
+        auto overridden = context.FunctionOverride(MaterialParameterType::Texture);
+        if (!overridden) {
+            return Result<IrValueId>::Failure(overridden.Error());
+        }
+
+        // 기본 텍스처와 종류·VT가 다르면 오류다(조용히 다른 종류로 번역하지 않는다).
+        if (overridden.Value() != nullptr && !(overridden.Value()->texture == asset)) {
+            const MaterialTextureFacts* original = context.FindTexture(asset);
+            const MaterialTextureFacts* replaced = context.FindTexture(overridden.Value()->texture);
+            if (original != nullptr && replaced != nullptr &&
+                (original->kind != replaced->kind ||
+                 original->virtualTexture != replaced->virtualTexture)) {
+                return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                     "Function instance texture override does not match the "
+                                     "parameter texture type")
+                           ? Result<IrValueId>::Success(NoIrValue)
+                           : Result<IrValueId>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            asset = overridden.Value()->texture;
+        }
+    }
+
+    return ParameterSlot(context, parameter, asset, samplerType);
 }
 
 // 텍스처 값 slot의 (출처, 사실)이다.
@@ -376,24 +382,21 @@ uint32 AddressModes(const MaterialTextureFacts* facts, SamplerSourceMode source)
     return modes;
 }
 
-Result<void> EmitSampleOutputs(LoweringContext& context, IrValueId sample) noexcept {
-    if (sample == NoIrValue) {
-        return Result<void>::Success();
-    }
-
+// 색을 color 핀(RGB)과 R·G·B·A 핀으로 낸다(UE 마스크 순서).
+Result<void> EmitChannels(LoweringContext& context, StringView color, IrValueId value) noexcept {
     static constexpr uint8 Rgb[] = {0, 1, 2};
-    auto rgb = context.Swizzle(sample, Rgb);
+    auto rgb = context.Swizzle(value, Rgb);
     if (!rgb) {
         return Result<void>::Failure(rgb.Error());
     }
 
-    if (auto written = context.Output("RGB", rgb.Value()); !written) {
+    if (auto written = context.Output(color, rgb.Value()); !written) {
         return written;
     }
 
     static constexpr StringView Channels[MaxIrComponents] = {"R", "G", "B", "A"};
     for (uint8 index = 0; index < MaxIrComponents; ++index) {
-        auto channel = context.Swizzle(sample, Span<const uint8>(&index, 1));
+        auto channel = context.Swizzle(value, Span<const uint8>(&index, 1));
         if (!channel) {
             return Result<void>::Failure(channel.Error());
         }
@@ -401,6 +404,18 @@ Result<void> EmitSampleOutputs(LoweringContext& context, IrValueId sample) noexc
         if (auto written = context.Output(Channels[index], channel.Value()); !written) {
             return written;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EmitSampleOutputs(LoweringContext& context, IrValueId sample) noexcept {
+    if (sample == NoIrValue) {
+        return Result<void>::Success();
+    }
+
+    if (auto written = EmitChannels(context, "RGB", sample); !written) {
+        return written;
     }
 
     return context.Output("RGBA", sample);
@@ -440,6 +455,17 @@ Result<bool> StaticBoolOverride(LoweringContext& context, StringView key, bool& 
     return Result<bool>::Success(true);
 }
 
+// UV 채널 channel의 TexCoord다.
+Result<IrValueId> TexCoordAt(LoweringContext& context, uint32 channel) noexcept {
+    auto constant = context.Builder().UIntConstant(Span<const uint32>(&channel, 1));
+    if (!constant) {
+        return constant;
+    }
+
+    const IrValueId arguments[] = {constant.Value()};
+    return context.ContextValue("TexCoord", arguments);
+}
+
 // Coordinates 입력이 연결되면 그 값, 아니면 TexCoord(constCoordinate)다.
 Result<IrValueId> CoordinatesOrTexCoord(LoweringContext& context,
                                         const SampleSettings& settings) noexcept {
@@ -452,14 +478,7 @@ Result<IrValueId> CoordinatesOrTexCoord(LoweringContext& context,
         return context.Input("Coordinates");
     }
 
-    const uint32 index = settings.constCoordinate;
-    auto slotValue = context.Builder().UIntConstant(Span<const uint32>(&index, 1));
-    if (!slotValue) {
-        return slotValue;
-    }
-
-    const IrValueId arguments[] = {slotValue.Value()};
-    return context.ContextValue("TexCoord", arguments);
+    return TexCoordAt(context, settings.constCoordinate);
 }
 
 // 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾼다(TextureStreaming 5.8.1절). 바꿀 까닭이
@@ -1452,14 +1471,7 @@ Result<void> LowerTextureSampleParameterSubUv(LoweringContext& context) noexcept
     }
 
     // UE: Coordinates 입력은 무시하고 UV0 사용을 기록한다(정점 UV 채널 수).
-    const uint32 first = 0;
-    auto channel = context.Builder().UIntConstant(Span<const uint32>(&first, 1));
-    if (!channel) {
-        return Result<void>::Failure(channel.Error());
-    }
-
-    const IrValueId arguments[] = {channel.Value()};
-    if (auto noted = context.ContextValue("TexCoord", arguments); !noted) {
+    if (auto noted = TexCoordAt(context, 0); !noted) {
         return Result<void>::Failure(noted.Error());
     }
 
@@ -1777,30 +1789,7 @@ Result<void> LowerCurveAtlasRowParameter(LoweringContext& context) noexcept {
         return sample ? Result<void>::Success() : Result<void>::Failure(sample.Error());
     }
 
-    // 출력은 UE 마스크 순서(RGB·R·G·B·A)다.
-    static constexpr uint8 Rgb[] = {0, 1, 2};
-    auto rgb = context.Swizzle(sample.Value(), Rgb);
-    if (!rgb) {
-        return Result<void>::Failure(rgb.Error());
-    }
-
-    if (auto written = context.Output("Result", rgb.Value()); !written) {
-        return written;
-    }
-
-    static constexpr StringView Channels[MaxIrComponents] = {"R", "G", "B", "A"};
-    for (uint8 index = 0; index < MaxIrComponents; ++index) {
-        auto channel = context.Swizzle(sample.Value(), Span<const uint8>(&index, 1));
-        if (!channel) {
-            return Result<void>::Failure(channel.Error());
-        }
-
-        if (auto written = context.Output(Channels[index], channel.Value()); !written) {
-            return written;
-        }
-    }
-
-    return Result<void>::Success();
+    return EmitResultOutputs(context, sample.Value());
 }
 
 } // namespace
@@ -1814,6 +1803,51 @@ Result<IrValueId> SampleWeightmap(LoweringContext& context, IrValueId texture,
     settings.constMipValue = 0;
     settings.readMipPin = false;
     return SampleAt(context, texture, uv, settings, WeightmapSamplerType, true);
+}
+
+Result<void> EmitResultOutputs(LoweringContext& context, IrValueId value) noexcept {
+    return EmitChannels(context, "Result", value);
+}
+
+Result<IrValueId> SampleFontPage(LoweringContext& context, Guid page, bool isParameter) noexcept {
+    const MaterialTextureFacts* facts = context.FindTexture(page);
+    if (facts == nullptr) {
+        // 사실이 없는 텍스처다. AssetTexture가 진단한다.
+        return AssetTexture(context, page, 0);
+    }
+
+    const uint8 samplerType = static_cast<uint8>(MaterialFontPageSamplerType(*facts));
+    auto verified = VerifySamplerType(context, *facts, samplerType);
+    if (!verified || !verified.Value()) {
+        return verified ? Result<IrValueId>::Success(NoIrValue)
+                        : Result<IrValueId>::Failure(verified.Error());
+    }
+
+    Guid parameter;
+    if (isParameter) {
+        auto idRead = context.ReadGuid("parameterId", parameter);
+        if (!idRead || !idRead.Value()) {
+            return idRead ? Result<IrValueId>::Success(NoIrValue)
+                          : Result<IrValueId>::Failure(idRead.Error());
+        }
+    }
+
+    auto texture = isParameter ? ParameterSlot(context, parameter, page, samplerType)
+                               : AssetTexture(context, page, samplerType);
+    if (!texture || texture.Value() == NoIrValue) {
+        return texture;
+    }
+
+    auto uv = TexCoordAt(context, 0);
+    if (!uv || uv.Value() == NoIrValue) {
+        return uv;
+    }
+
+    SampleSettings settings;
+    // 정점 문맥의 mip은 0이다(커브 atlas 행과 같다).
+    settings.constMipValue = 0;
+    settings.readMipPin = false;
+    return SampleAt(context, texture.Value(), uv.Value(), settings, samplerType, false);
 }
 
 namespace {

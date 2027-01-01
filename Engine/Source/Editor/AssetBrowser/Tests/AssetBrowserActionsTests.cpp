@@ -1,3 +1,4 @@
+#include "../../../Developer/AssetDatabase/Tests/PluginTypeTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetImportTestSupport.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Actions/AssetBrowserActions.h"
@@ -1040,6 +1041,70 @@ TEST(AssetBrowserActions_ImportAliasAndDiscard) {
     REQUIRE(actions.ReimportWithFile("/Game/Rock", other.View(), fixture.done.Callback()));
     CHECK(fixture.done.Selected(0, "/Game/Rock") && fixture.fixture.ValueOf(rockId) == 11 &&
           fixture.IdAt("/Game/Rock") == rockId);
+}
+
+// 다시 가져올 임포터가 없으면 실패 줄이 그 플러그인을 안다(Docs/Design/BuildTargets 3.15절 BD69).
+// 임포터가 있는 다음 실패에는 남지 않는다.
+TEST(AssetBrowserActions_ReimportMissingImporter) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-missing-importer", "actions-missing-importer-engine",
+                               false);
+    REQUIRE(fixture.ready);
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    EditorAssetSession& session = fixture.fixture.scene.session;
+    AssetOperationReport report(env.allocator);
+    String rock(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\n", rock));
+    REQUIRE(session.Import(rock.View(), "/Game/Rock", report));
+    plugin_type_test::PluginTypeScene stones(env.allocator, "actions-missing-importer-plugin",
+                                             GeneratedType<TestImportOptions>::Id(),
+                                             PluginTypeState::Disabled);
+    REQUIRE(stones.ready);
+    session.SetPlugins(stones.plugins, *stones.loader);
+    fixture.fixture.token = AssetImporterRegistration{};
+
+    // 새 파일로 고칠 때도 파일을 묻기 전에 알린다.
+    auto checked = actions.CheckNewSource("/Game/Rock");
+    REQUIRE(checked);
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(!checked.Value() && !actions.IsBusy() &&
+          prompter.importReasons[0] == AssetBrowserImportFailureReason::MissingImporter);
+
+    const StringView paths[] = {"/Game/Rock"};
+    REQUIRE(actions.Reimport(paths, fixture.done.Callback()));
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::MissingImporter &&
+          prompter.FailedFile(0, "/Game/Rock") &&
+          prompter.importDiagnostics[0] == AssetDiagnosticCode::UnsupportedSourceFormat);
+    CHECK(prompter.missingImporter.isMissing &&
+          prompter.missingImporter.importer.View() == "TestImporter" &&
+          prompter.missingImporter.plugin.View() == "Stones and Moss" &&
+          prompter.missingImporter.state == PluginTypeState::Disabled);
+
+    // 확장자를 알리지 않는 임포터는 고른 파일을 받지 못한다.
+    AssetImporterInfo info = TestImporterInfo();
+    info.extensions = {};
+    TestImporter bundle(info);
+    auto bundled = fixture.fixture.importers.Register(bundle);
+    REQUIRE(bundled);
+    checked = actions.CheckNewSource("/Game/Rock");
+    REQUIRE(checked);
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(!checked.Value() &&
+          prompter.importReasons[0] == AssetBrowserImportFailureReason::SourceNotPickable);
+    bundled.Value() = AssetImporterRegistration{};
+
+    auto again = fixture.fixture.importers.Register(fixture.fixture.importer);
+    REQUIRE(again);
+    checked = actions.CheckNewSource("/Game/Rock");
+    CHECK(checked && checked.Value() && !actions.IsBusy());
+    REQUIRE(fixture.fixture.RemoveSource("Rock.trock"));
+    REQUIRE(actions.Reimport(paths, fixture.done.Callback()));
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::Failed &&
+          !prompter.missingImporter.isMissing);
 }
 
 // 기록 없는 에셋에 파일을 넣기다(Docs/Design/RocksStrata 23.5절 7): 넣은 에셋을 고르고, dirty면 한

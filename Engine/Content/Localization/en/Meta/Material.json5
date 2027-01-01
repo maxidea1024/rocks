@@ -268,10 +268,6 @@
       "source": "Export Resolution Scale",
       "context": "rocks::MaterialLightBakeOverrides::exportResolutionScale DisplayName"
     },
-    "584882be-a8ee-c5af-e1d8-998597d84e8f": {
-      "source": "Render Trace Physical Materials",
-      "context": "rocks::Material::renderTracePhysicalMaterials DisplayName"
-    },
     "596e07d5-f464-65f9-309b-f711d0511837": {
       "source": "Hatching Texture",
       "context": "rocks::ToonProfile::hatchingTexture DisplayName"
@@ -680,6 +676,10 @@
       "source": "Vector Overrides",
       "context": "rocks::MaterialInstance::vectorOverrides DisplayName"
     },
+    "d34d4c40-2743-21ff-e493-1814e9818e55": {
+      "source": "Layer Physical Materials",
+      "context": "rocks::MaterialInstance::layerPhysicalMaterials DisplayName"
+    },
     "d4fc1928-cac3-ad5b-82f3-a3d347e0fbc9": {
       "source": "Specular Ramp",
       "context": "rocks::ToonProfile::specularRamp DisplayName"
@@ -811,6 +811,10 @@
     "fb4bca1e-97d9-a68b-0ef1-52a540ad273a": {
       "source": "Half Vector",
       "context": "rocks::SpecularProfileFormat::HalfVector DisplayName"
+    },
+    "fc37961f-c540-1a72-8c7b-5f0132cd4c6a": {
+      "source": "Referenced Physical Materials",
+      "context": "rocks::Material::referencedPhysicalMaterials DisplayName"
     },
     "fce09eab-ee52-0ddc-9e43-926f5da7a13d": {
       "source": "Blend",

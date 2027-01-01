@@ -181,6 +181,12 @@ public:
         return perInstanceSmCustomData_;
     }
 
+    // 인스턴스마다 준 random이다(InstancedStaticMeshInstances::SetRandoms, 43.12절). 비었으면
+    // seed와 번호로 정해진다. 저장하지 않고 복사하지 않는다.
+    Span<const float> PerInstanceRandoms() const noexcept {
+        return perInstanceRandoms_.View();
+    }
+
     // 인스턴스마다의 custom float 수를 정한다(UE SetNumCustomDataFloats — :3987). 같은 값이면
     // 데이터를 그대로 둔다. 바뀌면 인스턴스 수 × count개의 0으로 다시 만든다(옛 값은 버린다).
     // 오류: 음수(ERD158), 할당 실패.
@@ -430,6 +436,10 @@ private:
     void SyncRenderState(Span<const InstanceIndexUpdate> updates) noexcept;
     // 인스턴스를 total개로 늘리기 전에 변경을 적을 자리를 잡는다.
     Result<void> ReserveRenderChanges(usize total) noexcept;
+    // 준 random이 있을 때만 일한다: total개를 담을 자리를 잡고, 더한 index번 인스턴스의 값을 seed와
+    // 번호로 구해 붙인다.
+    Result<void> ReserveRandoms(usize total) noexcept;
+    void AddRandom(usize index) noexcept;
     // [first, first + count)의 custom data가 바뀐 것을 적는다.
     void NoteCustomData(int32 first, int32 count) noexcept;
 
@@ -502,9 +512,9 @@ private:
     // 컴포넌트 질의 기준 자세를 지금 컴포넌트 자세로 둔다(13.3절 6 — body와 맞춘 때).
     void RecordBodyReferencePose() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances",
-                   Apply = "OnInstanceDataAssigned", DisplayName = "Instances",
-                   Help = "Instances of the mesh, in component space.")
+    ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances", Packed,
+                   MaxElements = 16777216, Apply = "OnInstanceDataAssigned",
+                   DisplayName = "Instances", Help = "Instances of the mesh, in component space.")
     Array<InstancedStaticMeshInstanceData> perInstanceSmData_;
     ROCKS_SETTER(AssignPerInstanceSmData, perInstanceSmData_)
     ROCKS_PROPERTY(ReadOnly, Name = "numCustomDataFloats", Edit, Category = "Instances", Min = 0,
@@ -513,7 +523,8 @@ private:
     int32 numCustomDataFloats_ = 0;
     ROCKS_SETTER(AssignNumCustomDataFloats, numCustomDataFloats_)
     ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmCustomData", Edit, Category = "Instances",
-                   Apply = "OnCustomDataAssigned", DisplayName = "Custom Data",
+                   MaxElements = 16777216, Apply = "OnCustomDataAssigned",
+                   DisplayName = "Custom Data",
                    Help = "Custom values of all instances, one block per instance.")
     Array<float> perInstanceSmCustomData_;
     ROCKS_SETTER(AssignPerInstanceSmCustomData, perInstanceSmCustomData_)
@@ -555,6 +566,8 @@ private:
     ROCKS_SETTER(AssignDisableCollision, disableCollision_)
 
     ROCKS_NATIVE() bool supportRemoveAtSwap_ = false;
+    // 인스턴스마다 준 random이다. 비었거나 길이가 인스턴스 수와 같다.
+    ROCKS_NATIVE() Array<float> perInstanceRandoms_;
     // 편집기 원소 편집의 종류와 번호다(BeforeEdit가 두고 Apply가 쓴다 — 저장하지 않는다. native
     // 멤버는 조건부 블록에 둘 수 없어 모든 빌드에 있다).
     ROCKS_NATIVE() EditChangeKind pendingElementKind_ = EditChangeKind::General;

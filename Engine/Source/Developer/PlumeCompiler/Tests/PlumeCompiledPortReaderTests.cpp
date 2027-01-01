@@ -60,8 +60,9 @@ constexpr int64 PortHandAutoSource = -1;
 // 근원 시험 손 구역의 근원 수(SPort·User.Fx·A.Port)와 자리 수(덧붙인 근원 하나 포함)다.
 constexpr usize PortHandSourceBase = 3;
 constexpr usize PortHandSourceSlots = 4;
-// 근원 시험의 모르는 근원 kind다.
-constexpr uint8 PortHandUnknownSourceKind = 3;
+// 근원 시험의 모르는 근원 kind다(마지막 종류 다음 — 종류가 늘어도 모르는 값으로 남는다).
+constexpr uint8 PortHandUnknownSourceKind =
+    static_cast<uint8>(static_cast<uint8>(PlumePortSourceKind::Collection) + 1);
 // 범위 밖 원소·근원 번호다.
 constexpr int32 PortHandOutOfRangeElement = 5;
 constexpr int64 PortHandOutOfRangeSource = 7;

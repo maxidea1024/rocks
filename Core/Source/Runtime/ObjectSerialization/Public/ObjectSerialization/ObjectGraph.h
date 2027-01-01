@@ -12,12 +12,15 @@
 // NodeTable이 있는 그래프를 한 트랜잭션으로 공개)다.
 namespace rocks {
 
-// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문의
-// "codec wire 버전"이 이것이다(Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드' — 바꾸면 모든
-// 지문이 바뀐다).
+// graph 형식 버전이다(Docs/Design/ObjectFoundations.ko.md 5.1절 graph v2). 클래스 기본값 지문은
+// 따로 센다(ClassDefaultsFormatVersion).
 // 3(2026-11-28 — Docs/Design/Prefab 10.4절): NodeTable 항목 앞에 노드 종류 byte(0 객체, 1 선언
 // subobject)를 둔다.
 inline constexpr uint32 ObjectGraphFormatVersion = 3;
+// 4(2026-12-31 — Docs/Design/PackedStructArray.ko.md 3.3절): 숫자 struct 배열을 묶음
+// (WireType::PackedRecords)으로 담은 그래프다. 묶음을 모르는 옛 빌드가 값을 조용히 버리지 않고
+// 거부하게 한다. 묶음이 없는 그래프는 3으로 적는다. 읽기는 둘 다 받는다.
+inline constexpr uint32 PackedObjectGraphFormatVersion = 4;
 
 // byte 한도는 파일/필드와 migration 결과 누계다. peak RAM은 소유 index·필드 색인·참조 token·output
 // 복사도 포함한다. work는 codec의 반복/복사 비용이며 신뢰된 ctor/accessor/migration/hook의 임의
@@ -220,12 +223,28 @@ struct ObjectGraphSaveOptions {
     // 그 노드보다 앞의 노드이거나 기준 Outer(노드 1의 Outer — 없으면 Outer 없음)여야 한다(아니면
     // InvalidArgument — 기준 Outer와 다른 집합 밖 Outer, Outer 없음과 기준 Outer의 혼합 포함).
     bool writeNodeTable = false;
+    // 선언 subobject 노드의 SubobjectGuid를 받을 배열이다(기본 null —
+    // Docs/Design/AssetSystem 5.8절). 노드 표를 바깥이 가지는 저장(writeNodeTable 거짓 — 패키지)이
+    // 자기 표에 적을 값이다. 성공하면 결과의 노드 순서로 노드 수만큼 채우고(보통 객체 노드는 0)
+    // 실패하면 비운다. writeNodeTable이 거짓이고 이 값도 null이면 소유 객체와 함께 든 선언
+    // subobject를 적을 자리가 없으므로 InvalidArgument다. referencesOnly와 함께면
+    // InvalidArgument다. 배열은 저장이 끝날 때까지 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   Array<Guid> declared(allocator);
+    //   options.declaredSubobjects = &declared;
+    //   auto saved = SaveObjectGraphSet(allocator, registry, access, set, options);
+    //   // 읽을 때: nodes[i].subobjectId = declared[i];   (GraphNodeDesc)
+    Array<Guid>* declaredSubobjects = nullptr;
     // 차이 쓰기 기준 구성과 override 집합이다(A5b). Editor는 policy.excludedFlags에 EditorOnly가
     // 없어야 하고 Cooked는 있어야 하며, 둘 다 policy.includeFlags가 0이어야 한다(아니면
     // InvalidArgument). 레코드가 없는 타입(IncompleteLayout·ManualFields)의 노드는 전부 저장하고,
     // 그 밖의 레코드 실패는 저장 실패다.
     GraphBaseline baseline = GraphBaseline::None;
     const GraphOverrides* overrides = nullptr;
+    // 거짓이면 Packed를 지정한 배열도 원소마다 Record로 쓴다(Docs/Design/PackedStructArray.ko.md
+    // 2.1절). 옛 본문과 같은 byte를 다시 만들어 견줄 때와 앞뒤 측정에만 끈다.
+    bool packStructArrays = true;
     // 참이면 객체 참조를 담을 수 있는 필드만 encode하고 출력 byte를 만들지 않는다(참조 집합만 보는
     // 검사용 — Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.6절 LP3f, World 저장 검증).
     // 방문하는 필드: FieldKind::ObjectReference, 이벤트 필드, 대상 형식(컨테이너면 원소·값, Map은
@@ -233,7 +252,7 @@ struct ObjectGraphSaveOptions {
     // 담는 Struct. 건너뛴 필드는 hook(Soft 수집·struct 치환·진단)을 부르지 않는다. 노드 목록·외부
     // 참조 목록·Include·Admit hook·weak 지연·객체 참조 위치의 Required 검사는 보통 저장과 같고(Soft
     // 참조의 Required는 보지 않는다), 결과 byte와 위치 표는 빈다. baseline이 None이 아니거나
-    // writeNodeTable이면 InvalidArgument다.
+    // writeNodeTable이거나 declaredSubobjects를 주면 InvalidArgument다.
     bool referencesOnly = false;
 };
 
@@ -493,6 +512,12 @@ struct ObjectGraphLoadOptions {
     //   skip[2] = 1;
     //   options.skipNodes = skip;
     Span<const uint8> skipNodes{};
+    // 참이면 소유 클래스의 선언 표에서 사라진 선언 subobject 노드와 그 Outer 자손을 만들지 않는다
+    // (Docs/Design/Prefab/39-VanishedSubobjects.ko.md 16.46.3절). 저장하거나 담은 뒤 클래스가 그
+    // 부분을 잃었을 수 있다. 그 노드를 가리키는 값은 null이 되고 나머지는 그대로 만들어진다
+    // (skipNodes의 노드와 같은 규칙). hooks가 있으면 사라진 노드마다 진단 UnknownNodeSkipped를 이유
+    // UnknownNodeSkippedSubobject로 한 번 낸다. 거짓이면 그런 그래프는 InvalidArgument다.
+    bool skipMissingSubobjects = false;
     // 미선언 enum·높은 버전·모르는 필드의 처리와 이 데이터에 없어야 하는 플래그(excludedFlags —
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
@@ -560,13 +585,23 @@ struct ObjectGraphLoadOptions {
 // 노드 표, Docs/Design/ObjectFoundations.ko.md 5.4절).
 struct GraphNodeDesc {
     // 노드 객체의 등록 타입이다(0이면 InvalidArgument). 노드 Record의 schema와 같아야 한다.
+    // 선언 subobject 노드(subobjectId가 0이 아님)에서는 저장한 타입이고 만들 타입은 소유 타입의
+    // 표가 정한다.
     TypeId type{};
     // 0 = 그래프 밖(hasBase면 기준 Outer, 아니면 Outer 없음 — AS 5.1 Exports outerIndex 0과 같다),
     // 1..자기 번호 − 1 = 노드(Outer가 Inner보다 앞이다).
     uint32 outer = 0;
     // 이름이다(빈 문자열은 이름 없음 또는 대표 자식 — 1.1절 규칙). byte는 Stage 수명 동안 유효해야
-    // 한다(Stage가 빌린다).
+    // 한다(Stage가 빌린다). 선언 subobject 노드에서는 저장한 이름이고 쓰지 않는다(소유 필드의 도구
+    // 이름을 쓴다).
     StringView name{};
+    // 0이 아니면 소유 노드(outer)가 만드는 선언 subobject의 SubobjectGuid다(저장의
+    // ObjectGraphSaveOptions::declaredSubobjects가 낸 값 — Docs/Design/AssetSystem 5.8절).
+    // NodeTable의 선언 subobject 노드와 같이 새 객체를 만들지 않고 소유 노드가 만든 객체에 묶는다.
+    // outer가 0이거나 앞의 보통 객체 노드가 아니거나 type이 Record 헤더의 타입과 다르면
+    // CorruptData, 소유 타입의 표에 없으면 InvalidArgument다(먼저 가리려면 소유 타입의
+    // TypeSchema::subobjects를 본다).
+    Guid subobjectId{};
 };
 
 // 단계형 복원 입력이다(ObjectGraphStage::Validate 인자).
@@ -620,12 +655,21 @@ struct GraphNodeSummary {
     // 선언 subobject 노드(graph 형식 3 종류 1)인지와 그 SubobjectGuid다.
     bool declaredSubobject = false;
     Guid subobjectId{};
-    // Record 저장 버전이다(처음부터 건너뛴 노드는 0 — Record를 읽지 않는다).
+    // Record를 저장한 타입이다. 저장한 뒤 소유 클래스의 SubobjectClass 교체가 바뀌었거나 저장한
+    // 클래스가 등록되지 않은 선언 subobject 노드만 type과 다르다(Docs/Design/Prefab 16.40.5절).
+    // 저장할 때 만든 타입 표는 이 타입으로 찾는다.
+    TypeId recordType{};
+    // Record 저장 버전이다(recordType 기준 — 그 타입이 등록되지 않았어도 Record header의 값이다).
+    // 건너뛴 노드(skipped)는 0이다.
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes·skipNodes — 객체를 만들지 않는다).
     bool skipped = false;
-    // skipNodes로 건너뛴 노드인지다(표지 노드와 그 Outer 자손 — skipped도 참이다).
+    // skipNodes나 skipMissingSubobjects로 건너뛴 노드인지다(그 노드와 Outer 자손 — skipped도
+    // 참이다).
     bool removed = false;
+    // 소유 클래스가 더는 선언하지 않는 선언 subobject 노드인지다(skipMissingSubobjects — removed도
+    // 참이다). 그 Outer 자손은 거짓이다. type은 비어 있고 version은 0이다.
+    bool vanished = false;
     // 이 노드 값 중 removed 노드를 가리키는 노드 참조 값 수다(배열 원소는 원소마다, 약한 참조
     // 포함 — 그 값은 null로 쓴다). 건너뛴 노드·삭제 표지 없는 Stage는 0이다. 프리팹 spawn이 삭제
     // 노드 참조 진단을 낸다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.2절).
@@ -768,7 +812,7 @@ public:
     // 순서와 오류: 호출 검사(생성자가 기억한 오류 → 진행 중 Busy → 순서 InvalidArgument — 상태
     // 불변) → 옵션(hook 없는 ReportAndDefault·LoadNewerSkippingUnknown, maxObjects·
     // maxExternalReferences 2^31 − 1 초과 InvalidArgument) → envelope(magic InvalidArgument,
-    // formatVersion이 ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은
+    // 받지 않는 formatVersion(3·4가 아님)이면 Unsupported, 정의되지 않은
     // flags·NodeTable 없는 BaseOuter· nodeCount 0·길이 부족 InvalidArgument,
     // nodeCount·externalCount 상한 CapacityExceeded, NodeTable 노드 타입 0·남는 byte
     // InvalidArgument) → 노드 출처(NodeTable과 input.nodes가 둘 다 있거나 둘 다 없음, NodeTable의
@@ -987,7 +1031,7 @@ private:
 // 생존 객체가 아님 StaleHandle(파괴 요청·cutoff 포함 — 단계형 2b와 같은 코드), 타입 표 할당
 // OutOfMemory) → 소유 스레드·접근 문맥(WrongThread·
 // WrongContext — Stage 생성자) → envelope(magic InvalidArgument, formatVersion이
-// ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
+// 3·4가 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
 // BaseOuter·nodeCount 0·길이 부족 InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded,
 // NodeTable 노드 타입 0·남는 byte InvalidArgument) → 노드 출처(NodeTable 없음·BaseOuter 비트와
 // baseOuter 불일치·imports 수가 externalCount와 다름 InvalidArgument) →
@@ -1061,9 +1105,10 @@ struct GraphNodeTableEntry {
 //
 // 오류(실패하면 out은 빈다): limits의 maxObjects·maxExternalReferences가 2^31 − 1 초과
 // InvalidArgument, envelope 손상(magic·정의되지 않은 flags·nodeCount 0·길이 부족·항목 타입 0·모르는
-// 노드 종류·소유 노드 없는(outer 0) 선언 subobject 항목·남는 byte) CorruptData, formatVersion이 3이
-// 아님 Unsupported, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 없음 InvalidArgument,
-// 자기 번호 이상을 가리키는 outer CorruptData, 작업량 한도 CapacityExceeded, 할당 실패 OutOfMemory.
+// 노드 종류·소유 노드 없는(outer 0) 선언 subobject 항목·남는 byte) CorruptData, formatVersion이
+// 3·4가 아님 Unsupported, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 없음
+// InvalidArgument, 자기 번호 이상을 가리키는 outer CorruptData, 작업량 한도 CapacityExceeded, 할당
+// 실패 OutOfMemory.
 ROCKS_OBJECTSERIALIZATION_API Result<void>
 ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGraphLimits& limits,
                    Array<GraphNodeTableEntry>& out) noexcept;
@@ -1085,5 +1130,21 @@ ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGr
 ROCKS_OBJECTSERIALIZATION_API Result<uint32>
 ReadGraphExternalCount(Allocator& allocator, Span<const uint8> bytes,
                        const ObjectGraphLimits& limits) noexcept;
+
+// graph bytes의 형식 버전(ObjectGraphFormatVersion 또는 PackedObjectGraphFormatVersion)을 머리
+// 8byte만 보고 읽는다. 저장된 byte의 해시와 견주려고 다시 저장할 때, 묶음이 생기기 전에 저장한
+// 본문이면 ObjectGraphSaveOptions::packStructArrays를 끄는 데 쓴다(Docs/Design/
+// PackedStructArray.ko.md 6.2절). 뒤 내용은 검사하지 않는다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   auto version = ReadGraphFormatVersion(body);
+//   if (!version) {
+//       return Result<void>::Failure(version.Error());
+//   }
+//   options.packStructArrays = version.Value() >= PackedObjectGraphFormatVersion;
+//
+// 오류: 8byte보다 짧거나 magic이 다름 CorruptData, 모르는 버전 Unsupported.
+ROCKS_OBJECTSERIALIZATION_API Result<uint32>
+ReadGraphFormatVersion(Span<const uint8> bytes) noexcept;
 
 } // namespace rocks

@@ -1823,6 +1823,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinksActor::links",
+      "id": "229885840c574d0fbd6ea1ef9b242224",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinksActor::value",
+      "id": "414f36ce235c485a9c738daee220acdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabMigrateActor::count",
       "id": "9c29e5e94975406d85688c0bb75c8ccf",
       "aliases": [],
@@ -1956,6 +1970,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideActor::points",
+      "id": "36ec838aa54c4cea948317daeb7180cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideActor::ratios",
       "id": "bc81fed5d2b24cbbb10a95f4abc82b71",
       "aliases": [],
@@ -2056,6 +2077,27 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabOverrideEditorComponent::value",
       "id": "3cb458b212a743768b2aa3e67d4f597f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::payload",
+      "id": "977a24aa1f394d7493e875c2496614aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::target",
+      "id": "91b5c55e40bb4adeb3c41d843fe05c57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabOverrideLink::weight",
+      "id": "98711ae6da8e44478e4aab71e14d44ce",
       "aliases": [],
       "retired": false
     },
@@ -2541,6 +2583,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::SettingsProbeRules::title",
       "id": "fd872699903147c1bad135c5e504339e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeCalls",
+      "id": "64905f5acf3f48d289ab68ff5605163a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::postAwakeLocation",
+      "id": "8b4670edb39346b4b0a109bb08b9b316",
       "aliases": [],
       "retired": false
     },
@@ -3185,6 +3241,13 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::ReplicatedPartActor::part",
       "id": "908cade5e6b945d8b22fdc41f0137054",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::SpawnCollisionCrate::box",
+      "id": "232b8073a0c34cd1b36a46856bd45de7",
       "aliases": [],
       "retired": false
     },
@@ -4058,6 +4121,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PrefabLinksActor",
+      "id": "6fdcef403536438a8126c46b0978ab86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabMigrateActor",
       "id": "1d26abf7d57d4fab8b09ec9b6dddc77e",
       "aliases": [],
@@ -4095,6 +4165,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideEditorComponent",
       "id": "a71a3e1f4c2743f2a500d5e5b15729e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabOverrideLink",
+      "id": "63d85e6b34734779b53e777088bca0c6",
       "aliases": [],
       "retired": false
     },
@@ -4368,6 +4445,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SignalWorldSettings",
       "id": "5b9be5177eff49abbf36a859d7259d93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SpawnCollisionCrate",
+      "id": "c8fe5fe4af64456b8eb3ce0d9775bad7",
       "aliases": [],
       "retired": false
     },

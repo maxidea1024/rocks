@@ -163,7 +163,8 @@ constexpr ExchangeSettingRow MaterialRows[] = {
     // UX15b(19.6절 1번): 임포터가 physicalMaterialMask와 physicalMaterialMap으로 옮긴다.
     Row("PhysMaterialMask", Kind::Ignore),
     Row("PhysicalMaterialMap", Kind::Ignore),
-    UnsupportedRow("RenderTracePhysicalMaterialOutputs", "[]"),
+    // UE가 노드의 입력에서 만든 사본이다. 참조 동기화가 옮긴 노드에서 다시 만든다(19.3절 2번).
+    Row("RenderTracePhysicalMaterialOutputs", Kind::Ignore),
     Mapped("MaterialDomain", DomainValues, "domain"),
     Mapped("BlendMode", BlendValues, "blendMode"),
     Row("DecalBlendMode", Kind::Ignore),

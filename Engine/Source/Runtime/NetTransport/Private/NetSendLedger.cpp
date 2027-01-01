@@ -117,6 +117,12 @@ void NetSendLedger::Record(const Packet& packet, Span<const NetPacketItem> items
     inFlightBytes_ += packet.datagramBytes;
 }
 
+void NetSendLedger::SetSentTime(uint64 number, uint64 sentNs) noexcept {
+    if (Slot* slot = Find(number)) {
+        slot->packet.sentNs = sentNs;
+    }
+}
+
 NetSendLedger::Slot* NetSendLedger::Find(uint64 number) noexcept {
     Slot& slot = slots_[number & (slots_.Size() - 1)];
     return slot.state != SlotState::Empty && slot.packet.number == number ? &slot : nullptr;
@@ -132,6 +138,7 @@ void NetSendLedger::Resolve(Slot& slot, bool delivered, NetPacketFateSink& sink)
     fate.datagramBytes = slot.packet.datagramBytes;
     fate.delivered = delivered;
     fate.eliciting = slot.packet.eliciting;
+    fate.isMeasured = slot.packet.number >= measuredFirst_;
     if (slot.itemCount != 0) {
         fate.items = Span<const NetPacketItem>(items_.Data() + slot.firstItem % items_.Size(),
                                                slot.itemCount);
@@ -171,13 +178,13 @@ void NetSendLedger::Confirm(uint64 number, NetAckResult& result, NetPacketFateSi
         return;
     }
 
+    result.hasNewlyConfirmed = true;
     if (slot->packet.hasAck) {
         result.hasConfirmedAck = true;
         result.confirmedAck = slot->packet.ackLargest;
     }
 
-    const bool counts = slot->packet.eliciting && number >= pathFirst_;
-    if (counts && !result.hasConfirmation) {
+    if (slot->packet.eliciting && number >= confirmedFirst_ && !result.hasConfirmation) {
         // 번호 오름차순으로 부르므로 첫 것이 가장 먼저 보낸 것이다.
         result.hasConfirmation = true;
         result.earliestSentNs = slot->packet.sentNs;
@@ -187,7 +194,7 @@ void NetSendLedger::Confirm(uint64 number, NetAckResult& result, NetPacketFateSi
         // 손실로 보고 내용을 다시 보냈다. 한 번만 센다.
         slot->state = SlotState::Delivered;
         result.unknownCount += slot->packet.eliciting ? 1 : 0;
-        result.lateCount += counts ? 1 : 0;
+        result.lateCount += slot->packet.eliciting && number >= measuredFirst_ ? 1 : 0;
     } else {
         Resolve(*slot, true, sink);
     }
@@ -214,12 +221,13 @@ NetAckResult NetSendLedger::ProcessAck(const NetAckFrame& frame, uint64 nextNumb
     }
 
     const Slot& place = slots_[largest & (slots_.Size() - 1)];
-    result.isForgotten = (!hasAcked_ || largest > largestAcked_) && largest >= pathFirst_ &&
+    result.isForgotten = (!hasAcked_ || largest > largestAcked_) && largest >= measuredFirst_ &&
                          place.state != SlotState::Empty && place.packet.number > largest;
     const Slot* newest = Find(largest);
     if (newest != nullptr && newest->state != SlotState::Delivered && newest->packet.eliciting) {
         result.hasRttSample = true;
         result.largestSentNs = newest->packet.sentNs;
+        result.isSampleMeasured = largest >= measuredFirst_;
     }
 
     for (uint32 word = frame.maskWords; word-- != 0;) {

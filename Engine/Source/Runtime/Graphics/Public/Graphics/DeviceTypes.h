@@ -467,7 +467,7 @@ struct TextureViewInfo {
     uint32 sampleCount = 1;
     // ReadWrite view(SetWritableTexture 전용)다.
     ViewAccess access = ViewAccess::Read;
-    // SRV가 있다(형식이 Sampled). 거짓이면 SetTexture가 흰 텍스처로 대신한다.
+    // SRV가 있다(형식이 Sampled). 거짓이면 SetTexture가 대체 텍스처로 대신한다.
     bool sampled = false;
     // 묶을 때의 기본 샘플러(TextureDesc::sampler — view면 원 텍스처의 값)가 비교 샘플러다.
     bool comparison = false;
@@ -1045,7 +1045,8 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
 // 깊이 attachment 형식 depthFormat(없으면 Unknown), 타깃별 블렌드·쓰기 mask, alpha-to-coverage,
 // 깊이·스텐실·래스터 상태, 기본도형 종류. 그릴 패스의 attachment 형식과 같아야 한다(다르면 검증
 // 계층 오류이며 장치는 검사하지 않는다). 색 attachment가 없는 파이프라인(깊이만)은
-// colorTargetCount 0이다. 규칙 위반은 InvalidArgument(ValidatePipelineDesc), 장치 능력 밖(형식의
+// colorTargetCount 0이다. 깊이 형식까지 없으면 렌더 타깃 없는 패스(PassDesc::emptyExtent)용이다.
+// 규칙 위반은 InvalidArgument(ValidatePipelineDesc), 장치 능력 밖(형식의
 // RenderTarget·Blendable·DepthStencil, colorAttachments 수, depthClamp·depthBiasClamp 기능)은
 // Unsupported다.
 //
@@ -1082,17 +1083,18 @@ struct PipelineDesc {
 // 장치와 무관한 파이프라인 상태 규칙이다(backend가 생성 전에 부른다). 위반은 InvalidArgument다:
 // drawConstantBytes가 규칙 밖(IsValidDrawConstantBytes), sampleCount가 규칙 밖(IsValidSampleCount),
 // colorTargetCount가 MaxColorTargets 초과,
-// 무효한 형식 번호, 색 attachment도 깊이도 없음, 깊이 attachment 없이 깊이·스텐실 시험, 스텐실
-// plane 없는 깊이 형식에 스텐실 시험, 모르는 enum 값(기본도형·비교·스텐실 연산·블렌드 계수·식·쓰기
-// mask·컬), dual-source 계수(BlendFactor::Source1*)를 색 대상 0이 아닌 곳이나 색 대상이 둘 이상인
-// 파이프라인에서 씀. 형식이 렌더 타깃·깊이 타깃이 될 수 있는지는 장치 능력이라 backend가
-// Unsupported로 공개한다.
+// 무효한 형식 번호, 색 attachment도 깊이도 없는데 표본이 여럿, 깊이 attachment 없이 깊이·스텐실
+// 시험, 스텐실 plane 없는 깊이 형식에 스텐실 시험, 모르는 enum 값(기본도형·비교·스텐실 연산·블렌드
+// 계수·식·쓰기 mask·컬), dual-source 계수(BlendFactor::Source1*)를 색 대상 0이 아닌 곳이나 색
+// 대상이 둘 이상인 파이프라인에서 씀. 형식이 렌더 타깃·깊이 타깃이 될 수 있는지는 장치 능력이라
+// backend가 Unsupported로 공개한다.
 ROCKS_GRAPHICS_API Result<void> ValidatePipelineDesc(const PipelineDesc& desc) noexcept;
 
 // 파이프라인이 장치 능력(DeviceCaps) 안인지다(backend가 ValidatePipelineDesc 다음에 부른다). 넘으면
 // Unsupported다: colorTargetCount > DeviceLimits::colorAttachments, 기능이 없는데 depthClamp·0이
 // 아닌 depthBiasClamp·alphaToCoverage를 켬, independentBlend 없이 타깃마다 다른 블렌드,
-// dualSourceBlend 없이 dual-source 계수. 다른 값으로 바꿔 만들지 않는다.
+// dualSourceBlend 없이 dual-source 계수, 색 대상도 깊이도 없는데 DeviceLimits::emptyPassExtent가
+// 0. 다른 값으로 바꿔 만들지 않는다.
 ROCKS_GRAPHICS_API Result<void> CheckPipelineFeatures(const DeviceCaps& caps,
                                                       const PipelineDesc& desc) noexcept;
 
@@ -1251,9 +1253,22 @@ struct TransientPlacement {
 // 텍스처 desc의 heap 종류다(RenderTarget·DepthStencil 용도면 Targets, 아니면 Textures).
 ROCKS_GRAPHICS_API TransientHeapKind TransientHeapKindOf(const TextureDesc& desc) noexcept;
 
+// 렌더 타깃 없는 패스가 그리는 범위(픽셀)다(PassDesc::emptyExtent).
+struct PassExtent {
+    uint32 width = 0;
+    uint32 height = 0;
+
+    // 범위를 정하지 않았는가다.
+    bool IsZero() const noexcept {
+        return width == 0 && height == 0;
+    }
+
+    bool operator==(const PassExtent&) const noexcept = default;
+};
+
 // 패스 시작 설정이다(Device::BeginPass, GX4). 색 attachment는 앞에서부터 colorCount개를 쓴다. 모든
 // attachment의 크기(attachment mip의 크기)와 표본 수(TextureDesc::sampleCount)가 같아야 한다. 색도
-// 깊이도 없는 패스는 compute·복사 전용이고 그 안의 그리기는 무시된다.
+// 깊이도 emptyExtent도 없는 패스는 compute·복사 전용이고 그 안의 그리기는 무시된다.
 //
 // 사용 예(MRT 2장 + 깊이):
 //   PassDesc pass;
@@ -1263,6 +1278,17 @@ ROCKS_GRAPHICS_API TransientHeapKind TransientHeapKindOf(const TextureDesc& desc
 //   pass.depth.texture = depth;
 //   auto commands = device.BeginPass(pass);
 //
+// emptyExtent를 정하면 렌더 타깃 없이 그 크기로 래스터화한다(GX15). 픽셀 셰이더는 storage
+// image에만 쓴다. viewport·scissor의 시작값이 그 범위이고 표본은 1개다. 파이프라인도 색
+// 대상과 깊이가 없어야 한다(PipelineDesc). 규칙과 한도는 EmptyPass.h의 CheckEmptyPass다.
+//
+// 사용 예(픽셀 셰이더가 깊이를 storage image에 모은다):
+//   if (device.Caps().limits.emptyPassExtent >= 4096) {
+//       PassDesc pass;
+//       pass.emptyExtent = {4096, 4096};
+//       auto commands = device.BeginPass(pass);
+//   }
+//
 // queue가 AsyncCompute면 compute queue 기록이다(RenderBase 8절 RG4): attachment가 없어야 하고
 // compute 명령만 받는다(CommandContext의 "async compute 기록" 규칙). EndFrame이 compute queue에
 // 제출한다.
@@ -1270,6 +1296,8 @@ struct PassDesc {
     ColorAttachment colors[MaxColorTargets];
     uint32 colorCount = 0;
     DepthAttachment depth;
+    // attachment가 하나라도 있으면 0이어야 한다.
+    PassExtent emptyExtent;
     QueueKind queue = QueueKind::Graphics;
 };
 

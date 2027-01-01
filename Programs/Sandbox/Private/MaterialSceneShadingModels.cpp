@@ -2558,6 +2558,99 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
     CheckTransmission(label, run, check);
 }
 
+void CheckRectLightModels(const char* label, const ShadingModelSceneReadback& comparison,
+                          const ShadingModelSceneReadback& run,
+                          ShadingModelSceneCheck check) noexcept {
+    const char* scene = ShadingModelSceneName(run);
+    char message[ShadingModelMessageCapacity];
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const uint32 cubes = ShadingModelSceneCubeCount(run);
+    const bool ready = run.present && run.rectLight && run.pixels.Size() == pixelCount &&
+                       run.directForward.Size() == colorBytes &&
+                       run.directDeferred.Size() == colorBytes && comparison.present &&
+                       comparison.kind == run.kind && !comparison.rectLight &&
+                       cubes <= ShadingModelCubeCount;
+    snprintf(message, sizeof(message), "%s rect light frames read back", scene);
+    check(ready, message);
+    if (!ready) {
+        return;
+    }
+
+    uint32 compared[ShadingModelCubeCount] = {};
+    uint32 changed[ShadingModelCubeCount] = {};
+    uint32 mismatches[2] = {};
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            ShadingModelPixel pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube >= cubes) {
+                continue;
+            }
+
+            ++compared[cube];
+            pixel.normal = ShadingModelPixelNormal(run, run.pixels[index]);
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const ReferenceLightShadow unshadowed;
+            // 반투명 큐브는 두 view 모두 forward 조명이고 Deferred view만 이중 lobe다.
+            const bool translucent = ShadingModelCubeTranslucent(run, cube);
+            const auto expect = [&](const ShadingModelSceneReadback& lit, uint32 path) noexcept {
+                return translucent
+                           ? ExpectedTranslucentDirect(lit, pixel, surface, path == 1)
+                           : ExpectedDirectOf(lit, pixel, surface, path, allLights, unshadowed);
+            };
+            const Vec3d actual[2] = {ColorAt(run.directForward, index),
+                                     ColorAt(run.directDeferred, index)};
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData && !translucent) {
+                    continue;
+                }
+
+                const Vec3d expected = expect(run, path);
+                if (!Within(actual[path], expected, ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s %s rect light %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
+                           "(%.5f, %.5f, %.5f)\n",
+                           label, scene, path == 0 ? "Forward+" : "Deferred", x, y, cube,
+                           actual[path].x, actual[path].y, actual[path].z, expected.x, expected.y,
+                           expected.z);
+                }
+            }
+
+            changed[cube] += Within(expect(run, 0), expect(comparison, 0),
+                                    ReferenceAbsoluteTolerance, ReferenceRelativeTolerance)
+                                 ? 0u
+                                 : 1u;
+        }
+    }
+
+    bool covered = true;
+    printf("    %s %s rect light: compared/changed", label, scene);
+    for (uint32 cube = 0; cube < cubes; ++cube) {
+        printf(" %u/%u", compared[cube], changed[cube]);
+        covered =
+            covered && compared[cube] >= MinimumCubePixels && changed[cube] >= MinimumFrontPixels;
+    }
+
+    printf(", mismatches %u/%u\n", mismatches[0], mismatches[1]);
+    snprintf(message, sizeof(message),
+             "%s rect light changes the CPU reference of every cube beyond the tolerance", scene);
+    check(covered, message);
+    snprintf(message, sizeof(message),
+             "%s rect light Forward+ direct lighting matches the CPU BxDF reference", scene);
+    check(mismatches[0] == 0, message);
+    snprintf(message, sizeof(message),
+             "%s rect light Deferred direct lighting matches the CPU BxDF reference", scene);
+    check(mismatches[1] == 0, message);
+}
+
 void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& comparison,
                          const ShadingModelSceneReadback& run,
                          ShadingModelSceneCheck check) noexcept {

@@ -187,6 +187,25 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
         Span<VmBuffer* const>(banks.b + current.registers[2], shape.parameters[2]), error);
 }
 
+VmFaultKind VmExecution::SendRpc(uint32 word, uint32 at, const Banks& banks,
+                                 ErrorCode& error) noexcept {
+    // 창 Ref 0번이 수신자, 인자는 그 뒤다(모양은 RPC 서술자 — 링크가 창을 대조했다). 초기값을
+    // 만드는 동안에는 부르지 않는다.
+    const uint32 ref = DecodeBx(word);
+    const VmLinkedModule::Shape& shape = link_->shapes_[ref];
+    if (session_ == nullptr || !shape.valid || FillsInitialValues()) {
+        return VmFaultKind::ContractViolation;
+    }
+
+    const uint32 function = frames_[frames_.Size() - 1].function;
+    const BytecodeFunction& current = module_->functions[function];
+    return session_->SendRpc(
+        {link_, ref, function, at - current.firstWord},
+        Span<const uint64>(banks.s + current.registers[0], shape.parameters[0]),
+        Span<const uint64>(banks.r + current.registers[1], shape.parameters[1]),
+        Span<VmBuffer* const>(banks.b + current.registers[2], shape.parameters[2]), error);
+}
+
 VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Banks& banks,
                                   ErrorCode& error) noexcept {
     VmHost* host = link_->host_;
@@ -302,10 +321,29 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 return VmFaultKind::ContractViolation;
             }
 
+            // 이 필드의 버퍼를 앞 명령이 복제하지 않고 고쳤는지다(ScriptRuntime 57장 ip-D5).
+            bool inPlace = false;
+            if (!get && bank == static_cast<uint32>(BytecodeBank::Buf)) {
+                inPlace = writtenInPlace_ != nullptr && writtenInPlace_ == banks.b[bb] &&
+                          buffers[0] == banks.b[bb];
+                writtenInPlace_ = nullptr;
+            }
+
             // instance 메모리 예산(SparksRuntime 2.6절 — Buf 필드 쓰기에서 거부).
             if (!get && !staging && bank == static_cast<uint32>(BytecodeBank::Buf) &&
                 !session_->FitsInstanceMemory(instance, where, banks.b[bb])) {
                 return VmFaultKind::BudgetExceeded;
+            }
+
+            // 표준 복제 컨테이너의 원소 수 상한이다(ScriptRuntime 56장 7b-D31). 원소를 늘린 쓰기만
+            // 막는다: reload로 상한이 줄어 이미 넘은 목록에서도 지우기와 원소 고치기는 된다.
+            if (!get && !staging && local.elementLimit != 0 && banks.b[bb] != nullptr) {
+                const uint32 before = buffers[0] == nullptr ? 0 : buffers[0]->count;
+                const uint32 after = banks.b[bb]->count;
+                if (after > local.elementLimit && after > before) {
+                    limitedField_ = DecodeAx(extra);
+                    return VmFaultKind::BudgetExceeded;
+                }
             }
 
             // 쓰기 전에 조각의 시작 값을 기록한다(Changed — SparksRuntime 2.3절).
@@ -323,7 +361,8 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             // 쓰기는 알리지 않는다.
             bool changed = false;
             if (!get && !staging && !session_->initializing_) {
-                for (uint32 slot = 0; slot < c && !changed; ++slot) {
+                changed = inPlace && inPlaceChanged_;
+                for (uint32 slot = 0; slot < c && !changed && !inPlace; ++slot) {
                     if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
                         changed = !VmValuesSame(buffers[slot], banks.b[bb + slot], *this);
                     } else {
@@ -365,6 +404,15 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
                     VmBuffer*& from = get ? buffers[slot] : banks.b[at + slot];
                     VmBuffer*& to = get ? banks.b[at + slot] : buffers[slot];
+                    // 필드의 다음 원소 ID는 줄지 않는다(7b-D13). 레지스터의 값이 앞서 읽은 것이면
+                    // 그 사이에 필드가 쓴 번호를 모른다. 번호를 1부터 새로 매긴 버퍼는 그대로 둔다.
+                    if (!get && from != nullptr && to != nullptr &&
+                        from->kind == VmBufferKind::NetArray &&
+                        from->nextElementId < to->nextElementId &&
+                        to->nextElementId - from->nextElementId <= VmElementIdRestartGap) {
+                        from->nextElementId = to->nextElementId;
+                    }
+
                     Retain(from);
                     VmBuffer* previous = to;
                     to = from;

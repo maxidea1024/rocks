@@ -64,6 +64,7 @@
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Shared/VolumetricCloudNoiseDefinitions.h"
 
 #include "/Engine/Private/Fog/VolumetricCloudMaterialSupply.rsh"
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
@@ -73,6 +74,8 @@
 // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — 구름 상수 cloudOpaqueShadow)다.
 #define ATMOSPHERE_OPAQUE_SHADOW_LIGHT_DATA forwardLight_lightData
 #define ATMOSPHERE_OPAQUE_SHADOW_ATLAS forwardLight_shadowAtlas
+#define ATMOSPHERE_OPAQUE_SHADOW_PAGES forwardLight_virtualShadowPages
+#define ATMOSPHERE_OPAQUE_SHADOW_POOL forwardLight_virtualShadowPool
 #include "/Engine/Private/Lighting/AtmosphereOpaqueShadow.rsh"
 // 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
 // 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 CS만 읽는다(44.5g절 VC8d —
@@ -494,10 +497,15 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
         float3 closestTransmittance = float3(1.0, 1.0, 1.0);
         float closestWeightedT = 0.0;
         float closestWeights = 0.0;
-        // 첫 표본 위치다(UE :796–805 — 주 view는 장면 픽셀 좌표·frame mod 8의 파란 잡음).
-        const uint2 noisePixel = uint2(svPosition.xy * cloudTraceMap.xy);
-        const float jitter = cloudTraceDepthMap.w != 0u ? BlueNoiseScalar(systemTextures_blueNoise, noisePixel, frameIndexMod8)
-                                                        : VolumetricCloudFixedJitter;
+        // 첫 표본 위치다(UE :796–805 — 주 view는 frame mod 8의 파란 잡음). UE는 장면 픽셀 좌표로 읽지만, 1/4
+        // 추적에서는 표를 네 칸씩 건너뛰어 이웃 텍셀의 값이 뭉친다. 추적 텍셀 좌표로 읽는다(44.5g절 VC8c 15). 표는
+        // 그대로 두고 값을 프레임마다 옮긴다: 재구성이 한 자리를 네 프레임마다 추적하므로 mod 8이면 자리마다 두 값만
+        // 만나 점이 남는다(18).
+        const uint2 noisePixel = uint2(svPosition.xy);
+        const float noiseShift = float((stateFrameIndex * VOLUMETRIC_CLOUD_TRACE_NOISE_STEP) >> 16u) * (1.0 / 65536.0);
+        const float jitter = cloudTraceDepthMap.w != 0u
+                                 ? frac(BlueNoiseScalar(systemTextures_blueNoise, noisePixel, 0u) + noiseShift)
+                                 : VolumetricCloudFixedJitter;
         float t = tMin + jitter * stepCm;
         // 보수 밀도 0 건너뛰기 수(UE StepSizeOnZeroConservativeDensity)와 첫 표본 번호다.
         uint skipSamples = cloudControl.w;
@@ -665,7 +673,9 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                     shadow2Light1 = float3(light1Octave2, light1Octave2, light1Octave2);
 #endif
                     // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE :1038–1058)를 광원 0의 항 셋 모두에 곱한다.
-                    const float opaque = AtmosphereOpaqueShadow(cloudOpaqueShadow, translated);
+                    const float opaque =
+                        AtmosphereOpaqueShadow(cloudOpaqueShadow, translated, cloudOpaqueShadowLevelOffset.xyz,
+                                               cloudOpaqueShadowMapOffset.xyz);
                     shadow0Light0 *= opaque;
                     shadow1Light0 *= opaque;
                     shadow2Light0 *= opaque;

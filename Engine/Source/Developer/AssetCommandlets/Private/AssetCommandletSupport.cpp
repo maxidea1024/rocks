@@ -1,5 +1,6 @@
 #include <AssetCommandlets/AssetCommandletSupport.h>
 
+#include <AssetDatabase/AssetImporterSetRegistry.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetTypeHookSetRegistry.h>
 #include <AssetDatabase/ProjectPluginMounts.h>
@@ -9,6 +10,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
+#include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
@@ -43,6 +45,22 @@ bool StartModule(CommandletOutput& output, Allocator& allocator, StringView comm
     }
 
     return false;
+}
+
+// 플러그인이 올린 임포터를 세션에 등록한다(Docs/Design/BuildTargets 3.15절 BD68): 프로젝트가 켠
+// 것은 임포터 표에, 끈 것은 disabledImporters에. 엔진만 여는 세션은 프로젝트가 없으므로 모두 표에
+// 넣는다. 까닭은 등록부가 Error로 남긴다.
+Result<void> RegisterPluginImporters(EditSession& session) noexcept {
+    const auto* sets = session.context->modules->Services().Find<AssetImporterSetRegistry>();
+    if (sets == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const ProjectPluginSet* plugins = session.plugins.Plugins();
+    return plugins != nullptr
+               ? sets->RegisterEnabled(*plugins, session.importers, session.importerTokens,
+                                       session.disabledImporters)
+               : sets->RegisterAll(session.importers, session.importerTokens);
 }
 
 } // namespace
@@ -430,6 +448,15 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
         }
     }
 
+    if (auto registered = RegisterPluginImporters(session); !registered) {
+        failure = registered.Error() == ErrorCode::OutOfMemory
+                      ? Result<int32>::Failure(registered.Error())
+                      : Fail(output, allocator, command, 1,
+                             "{}: cannot register the importers of the plugins",
+                             ErrorCodeName(registered.Error()));
+        return false;
+    }
+
     AssetServiceConfig config;
     config.importers = &session.importers;
     config.packages.types = &session.types.Types();
@@ -596,10 +623,26 @@ bool ResolveAssetArgument(CommandletOutput& output, Allocator& allocator, String
         return false;
     }
 
-    auto entry = session.service->Index().FindByPath(path.Value());
+    // 옮기거나 이름을 바꾼 에셋의 옛 경로는 별칭으로 풀고 경고 줄을 쓴다(AssetSystem 7.1-17 A2e1).
+    Array<EditorWarning> warnings(allocator);
+    AssetDiagnostic aliasTable;
+    auto entry = session.service->FindEntry(path.Value(), &warnings, &aliasTable);
+    if (!entry && entry.Error() == ErrorCode::OutOfMemory) {
+        failure = Result<int32>::Failure(entry.Error());
+        return false;
+    }
+
+    if (auto warned = WriteWarnings(output, allocator, command, warnings); !warned) {
+        failure = Move(warned);
+        return false;
+    }
+
     if (!entry) {
-        failure = Fail(output, allocator, command, 1, "{}: {}: no package",
-                       ErrorCodeName(entry.Error()), argument);
+        failure = aliasTable.code != AssetDiagnosticCode::None
+                      ? Fail(output, allocator, command, 1, "{}: {}: the alias table is unreadable",
+                             AssetDiagnosticName(aliasTable.code), argument)
+                      : Fail(output, allocator, command, 1, "{}: {}: no package",
+                             ErrorCodeName(entry.Error()), argument);
         return false;
     }
 

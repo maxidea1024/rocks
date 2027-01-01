@@ -20,6 +20,9 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialModule.h>
+#include <Platform/Thread.h>
+#include <Progress/ProgressHub.h>
+#include <Progress/ProgressSnapshot.h>
 #include <Projects/EngineDirectory.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -41,7 +44,8 @@
 
 // 셸 조명 굽기 시험의 장면이다(Docs/Design/Ignis 14.16.7절): 디스크 임시 프로젝트, 등록부가 있는
 // 편집 World, 알림 목록. 레벨은 구운 조명을 끄고 빈 자료에 이어 두어, 굽기가 worker 없이 바로
-// 저장할 차례가 된다. worker를 돌리는 굽기는 Ignis의 세션 시험과 RocksStrata self-test가 본다.
+// 저장할 차례가 된다. 고친 것을 따라가지 않게 해서 Build가 바로 그 차례까지 간다. worker를 돌리는
+// 굽기는 Ignis의 세션 시험과 RocksStrata self-test가 본다.
 namespace rocks::shell_lighting_test {
 
 using namespace rocks::editor;
@@ -63,7 +67,13 @@ struct LightingTryout final : ShellTryoutState {
         return inProgress;
     }
 
+    bool IsTryoutRunning() const noexcept override {
+        return inProgress && !isWaiting;
+    }
+
     bool inProgress = false;
+    // 시작 요청만 걸려 기다린다.
+    bool isWaiting = false;
 };
 
 // 편집 World에 조명 등록부와 렌더 장면(연결 없음)을 만드는 catalog다.
@@ -135,20 +145,56 @@ struct LightingNotices {
     bool ready = false;
 };
 
+// 진행 중계를 켠다.
+struct LightingProgressHub {
+    explicit LightingProgressHub(Allocator& allocator) noexcept
+        : snapshot(allocator), ready(ProgressHub::Get().Initialize(allocator, {}).IsOk()) {
+    }
+
+    ~LightingProgressHub() {
+        if (ready) {
+            ProgressHub::Get().Shutdown();
+        }
+    }
+
+    // 상태 표시줄의 취소처럼 보이는 작업을 하나씩 취소한다. RequestCancelAllTopLevel은 뒤에
+    // 시작하는 작업도 취소한다.
+    bool CancelShownTasks() noexcept {
+        if (!ProgressHub::Get().Snapshot(snapshot, cursor)) {
+            return false;
+        }
+
+        bool cancelled = false;
+        for (const ProgressTaskView& task : snapshot.tasks) {
+            if (task.parent == NoProgressTask) {
+                cancelled = ProgressHub::Get().RequestCancel(task.id).IsOk() || cancelled;
+            }
+        }
+
+        return cancelled;
+    }
+
+    ProgressSnapshot snapshot;
+    uint64 cursor = 0;
+    bool ready;
+};
+
 // 예:
 //   LightingScene scene("shell-light-bake");
 //   REQUIRE(scene.ready);
 //   scene.bake->Build();
 //   REQUIRE(scene.Finish());
 struct LightingScene {
-    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true) noexcept
+    LightingScene(const char* projectTag, const char* engineTag, bool withProfile = true,
+                  uint32 editDelayMilliseconds = DefaultLightBakeEditDelayMilliseconds) noexcept
         : base(env, projectTag, engineTag), catalog(env.allocator),
           notices(env.allocator, notifications), kinds(env.allocator, &env.types),
           preferences(nullptr, nullptr) {
+        preferences.SetFollowsEdits(false);
         ready = env.Ready() && catalog.ready && notices.ready && RegisterTypes() &&
                 base.Prepare(env, nullptr) && (!withProfile || CopyProfiles()) &&
                 RegisterLevelAssetHooks(base.hooks) && base.Open(env) && MakeFiles() &&
-                MakeSessions();
+                MakeSessions(editDelayMilliseconds);
     }
 
     ~LightingScene() {
@@ -238,7 +284,7 @@ struct LightingScene {
         return value && value.Value()->lightingData.TryAssign(FixedId(LightingDataId), "");
     }
 
-    bool MakeSessions() noexcept {
+    bool MakeSessions(uint32 editDelayMilliseconds) noexcept {
         EditorLevelSessionConfig config;
         config.assets = &base.session;
         config.types = &env.types;
@@ -273,6 +319,7 @@ struct LightingScene {
         desc.results = results.Get();
         desc.notifications = &notifications;
         desc.lockRetryMilliseconds = 0;
+        desc.editDelayMilliseconds = editDelayMilliseconds;
         auto madeBake = UniquePtr<ShellLightBake>::TryMake(env.allocator, env.allocator, desc);
         if (!madeBake) {
             return false;
@@ -311,6 +358,14 @@ struct LightingScene {
         }
 
         return !bake->IsBuilding();
+    }
+
+    // 뒤 스레드가 장면을 읽는 굽기를 끝까지 돌린다.
+    void FinishFollowing() noexcept {
+        while (bake->IsBuilding()) {
+            bake->Tick();
+            platform::SleepFor(1);
+        }
     }
 
     bool HasResult(StringView code) const noexcept {

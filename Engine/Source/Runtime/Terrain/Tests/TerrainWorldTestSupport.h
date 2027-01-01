@@ -11,6 +11,7 @@
 #include <Platform/Fatal.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -177,7 +178,7 @@ struct TerrainTestWorld {
         desc.objects.names = withNames ? &names : nullptr;
         desc.settings = settings;
         desc.gcScheduler = scheduler;
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        auto created = UniquePtr<World>::TryMake(allocator, worldGate, types, desc);
         if (created) {
             world = Move(created.Value());
         }
@@ -204,6 +205,8 @@ struct TerrainTestWorld {
     }
 
     SystemAllocator allocator;
+    // World의 할당을 실패시킨다(평소에는 그대로 통과한다).
+    NFailAllocator worldGate{allocator};
     WorldSubsystemType subsystemTypes[2] = {};
     TypeRegistry types;
     ModuleRegistration modules;

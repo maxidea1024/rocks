@@ -11,6 +11,7 @@
 #include <libproc.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <mach/mach_time.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -314,6 +315,18 @@ void KillDescendants(const Process::State& state) noexcept {
     }
 }
 
+// 프로세스 하나와 그것이 회수한 자식이 쓴 CPU 시간을 더한다. 단위는 mach 절대 시간이다.
+bool AddCpuTicks(pid_t process, uint64& ticks) noexcept {
+    rusage_info_v1 usage{};
+    if (proc_pid_rusage(process, RUSAGE_INFO_V1, reinterpret_cast<rusage_info_t*>(&usage)) != 0) {
+        return false;
+    }
+
+    ticks += usage.ri_user_time + usage.ri_system_time + usage.ri_child_user_time +
+             usage.ri_child_system_time;
+    return true;
+}
+
 // 남은 자손을 끝낸다. 자식을 아직 회수하지 않았으면 그룹 번호는 이 자식의 그룹이다.
 void KillGroup(const Process::State& state) noexcept {
     KillDescendants(state);
@@ -466,6 +479,10 @@ FileStatus Process::Start(const ProcessStartInfo& info) noexcept {
     auto status = detail::ValidateProcessStartInfo(info);
     if (!status) {
         return status;
+    }
+
+    if (info.processors != 0) {
+        return {FileCode::Unsupported, 0};
     }
 
     CStringBlock executable;
@@ -664,6 +681,42 @@ bool Process::GetExit(ProcessExit& exit) const noexcept {
 
     exit = state_->exit;
     return true;
+}
+
+FileStatus Process::CpuTime(uint64& nanoseconds) const noexcept {
+    if (state_ == nullptr) {
+        return {FileCode::NotOpen, 0};
+    }
+
+    mach_timebase_info_data_t base{};
+    if (state_->reapedElsewhere || mach_timebase_info(&base) != KERN_SUCCESS || base.denom == 0) {
+        return {FileCode::NotFound, 0};
+    }
+
+    uint64 ticks = 0;
+    if (!AddCpuTicks(state_->pid, ticks)) {
+        return Errno();
+    }
+
+    // 자손 목록을 넓이 순으로 내려간다. 읽는 사이에 끝난 자손은 건너뛴다(그 몫은 회수한 부모가
+    // 다음 조회에서 갖는다).
+    pid_t found[MaxTreeProcesses];
+    pid_t children[MaxTreeProcesses];
+    int count = 0;
+    for (int next = -1; next < count; ++next) {
+        const pid_t parent = next < 0 ? state_->pid : found[next];
+        const int bytes = proc_listpids(PROC_PPID_ONLY, static_cast<uint32_t>(parent), children,
+                                        static_cast<int>(sizeof(children)));
+        const int listed = bytes > 0 ? bytes / static_cast<int>(sizeof(pid_t)) : 0;
+        for (int index = 0; index < listed && count < MaxTreeProcesses; ++index) {
+            if (children[index] > 0 && AddCpuTicks(children[index], ticks)) {
+                found[count++] = children[index];
+            }
+        }
+    }
+
+    nanoseconds = ticks * base.numer / base.denom;
+    return {};
 }
 
 FileStatus Process::Terminate() noexcept {

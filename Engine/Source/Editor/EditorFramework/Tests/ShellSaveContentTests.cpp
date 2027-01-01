@@ -227,6 +227,13 @@ TEST(ShellFolderSaving_SavesUnderFolders) {
     const StringView self[] = {PrefixSaveContentPath};
     CHECK(!saving.HasDirtyUnder(self));
 
+    // 고른 에셋만 저장한다. 바뀌지 않은 것은 건너뛰고, 에셋 편집이 없으면 할 것이 없다.
+    REQUIRE(set.MarkDirty(FixedId(FirstSaveContentId)));
+    const AssetId chosen[] = {FixedId(SecondSaveContentId), FixedId(FirstSaveContentId)};
+    CHECK(saving.SaveAssets(chosen) && !set.Find(chosen[1])->dirty);
+    CHECK(set.Find(FixedId(PrefixSaveContentId))->dirty && levelSaves == 0);
+    CHECK(saving.SaveAssets(chosen) && saving.SaveAssets({}));
+
     // dirty 레벨: 그 아래면 콜백, 밖이면 부르지 않는다. 에셋 편집이 없어도 레벨은 본다.
     AssetOperationReport report(env.allocator);
     REQUIRE(scene.session.CreateLevel(LevelSaveContentPath, report));
@@ -241,6 +248,7 @@ TEST(ShellFolderSaving_SavesUnderFolders) {
                                     }));
     const StringView maps[] = {"/Game/Maps"};
     CHECK(levelOnly.HasDirtyUnder(maps) && !levelOnly.HasDirtyUnder(other));
+    CHECK(levelOnly.SaveAssets(chosen));
     CHECK(levelOnly.SaveUnder(maps) && levelSaves == 1);
     CHECK(levelOnly.SaveUnder(other) && levelSaves == 1);
 

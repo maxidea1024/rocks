@@ -36,6 +36,13 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// 시험 타깃이 만드는 프로그램의 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--test-programs")
+{
+    TestProgramsTests.Run();
+    return 0;
+}
+
 // 묶음 문구(앱 이름·권한 창 이유의 번역)만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 // 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 1 && args[0] == "--package-text")
@@ -163,11 +170,6 @@ if (args.Length == 5 && args[0] == "--registry-writer")
 // 게임 모드 프로젝트 파일 시험만 돈다(10.4절): --game-project-files <설치 SDK> <빌드할 수 있는 게임 디렉터리>. 현재 디렉터리가 저장소 루트여야 한다.
 if (args.Length == 3 && args[0] == "--game-project-files")
 {
-    if (!Microsoft.Build.Locator.MSBuildLocator.IsRegistered)
-    {
-        Microsoft.Build.Locator.MSBuildLocator.RegisterDefaults();
-    }
-
     var gameToolchain = await NativeToolchains.DiscoverAsync();
     // 사용자 등록부를 읽지 않게 빈 시험 등록부를 준다(본 흐름과 같다).
     string isolated = Directory.CreateTempSubdirectory("rocks-game-project-files-registry-").FullName;
@@ -246,14 +248,22 @@ if (args.Length == 1 && args[0] == "--public-header-checks")
 // 전체 실행: --root <저장소> [--compiler <clang-cl>] [--jobs <개수>]. --jobs는 이 시험이 부르는 엔진·SDK·게임 빌드의 동시 작업 수다(없으면
 // 빌드 도구의 기본값). 엔진 전체 빌드가 여러 번 들어 있어 다른 작업과 함께 도는 컴퓨터에서 줄여 쓴다. --installed-sdk Game|Server를 더하면
 // 전체 실행 대신 엔진 런타임을 모두 담은 SDK의 시험만 돈다(InstalledSdkTests). 그 시험은 --header-checks off도 받는다.
+// --from sdk를 더하면 앞의 묶음들을 건너뛰고 SDK 내보내기부터 끝까지 돈다(SDK·게임 흐름을 고친 뒤의 확인용 — 전체 실행을 대신하지 않는다).
+const string FromOption = "--from";
+const string FromSdk = "sdk";
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 
 for (var index = 0; index < args.Length; index += 2)
 {
-    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
+    if (index + 1 >= args.Length || args[index] is not ("--root" or "--compiler" or "--jobs" or FromOption or InstalledSdkTests.Option or InstalledSdkTests.HeaderChecksOption) || !options.TryAdd(args[index], args[index + 1]))
     {
-        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--installed-sdk/--header-checks options with values.");
+        throw new ArgumentException("Expected unique --root/--compiler/--jobs/--from/--installed-sdk/--header-checks options with values.");
     }
+}
+
+if (options.TryGetValue(FromOption, out string? from) && (from != FromSdk || options.ContainsKey(InstalledSdkTests.Option)))
+{
+    throw new ArgumentException($"{FromOption} supports the value {FromSdk} only, without {InstalledSdkTests.Option}.");
 }
 
 var jobs = options.GetValueOrDefault("--jobs");
@@ -296,6 +306,13 @@ var cliEnvironment = new Dictionary<string, string?>(toolchain.Environment, Oper
 {
     [SdkRegistries.OverrideVariable] = registryFile
 };
+
+// 도구 환경은 허용 목록의 변수만 담아 ISPC 위치가 빠진다. 기본 위치에 설치하지 않은 PC에서도 Editor 변형(RocksStrata)을 짓게 그대로 넘긴다.
+if (Environment.GetEnvironmentVariable(IspcTools.EnvironmentVariable) is { Length: > 0 } ispc)
+{
+    cliEnvironment[IspcTools.EnvironmentVariable] = ispc;
+}
+
 Directory.CreateDirectory(reports);
 var cases = new List<object>();
 bool success = false;
@@ -303,31 +320,40 @@ bool success = false;
 try
 {
     var timer = Stopwatch.StartNew();
-    await OutputInvocationLockTests.RunAsync();
-    MetadataOutputTransactionTests.Run();
-    MetadataLayoutTests.Run();
-    PackageMicrophoneTests.Run();
-    await PackageTextTests.RunAsync(root);
-    await AndroidJavaPackageTests.RunAsync(root);
-    SdkInventoryTests.Run();
-    PublishNoticesTests.Run();
-    await SparksCompileRunnerTests.RunAsync(null);
-    TargetDefinitionsTests.Run();
-    TestProgramsTests.Run();
-    TargetKindRulesTests.Run();
-    await ProjectFilesWriterTests.RunAsync(root, toolchain);
-    IdeErrorLineTests.Run();
-    await IdeScriptsTests.RunAsync(root);
-    await GameProjectTests.RunAsync();
-    MetadataTemporaryCleanupTests.Run();
-    MetadataFrontEndTests.Run();
-    await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
-    await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
-    await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
-    await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
-        options.GetValueOrDefault("--compiler"));
-    Pass("output-invocation-lock-and-platform-header-incremental", timer.Elapsed);
-    timer.Restart();
+    if (from is null)
+    {
+        await OutputInvocationLockTests.RunAsync();
+        MetadataOutputTransactionTests.Run();
+        MetadataLayoutTests.Run();
+        PackageMicrophoneTests.Run();
+        await PackageTextTests.RunAsync(root);
+        await AndroidJavaPackageTests.RunAsync(root);
+        SdkInventoryTests.Run();
+        PublishNoticesTests.Run();
+        await SparksCompileRunnerTests.RunAsync(null);
+        TargetDefinitionsTests.Run();
+        TestProgramsTests.Run();
+        TargetKindRulesTests.Run();
+        await ProjectFilesWriterTests.RunAsync(root, toolchain);
+        IdeErrorLineTests.Run();
+        await IdeScriptsTests.RunAsync(root);
+        await GameProjectTests.RunAsync();
+        MetadataTemporaryCleanupTests.Run();
+        MetadataFrontEndTests.Run();
+        await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
+        await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
+        await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
+        await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
+            options.GetValueOrDefault("--compiler"));
+        Pass("output-invocation-lock-and-platform-header-incremental", timer.Elapsed);
+        timer.Restart();
+    }
+    else
+    {
+        Console.WriteLine("SKIP the suites before the SDK export (--from sdk)");
+        cases.Add(new { name = "suites-before-sdk-export", status = "SKIP", durationMs = 0.0 });
+    }
+
     // Server 변형(Docs/Design/BuildTargets 3.7절 BS7b)은 Server 타깃을 빌드하는 호스트에서만 싣는다.
     bool serverVariant = RuleLoader.SupportsPlatform(TargetType.Server, toolchain.Platform);
     // SDK 동작 시험은 작은 엔진 타깃으로 한다(SdkProbe — Docs/Design/BuildTargets 3.14절). 엔진 런타임을 모두 담은 SDK는 --installed-sdk 시험이 본다.
@@ -375,7 +401,7 @@ try
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
             "Engine SDK manifest does not carry the current version and the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
-        Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
+        Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly" or "UncookedOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
             "Engine SDK manifest does not carry module types");
     }
@@ -517,9 +543,10 @@ try
     // 실행 모듈 SampleGameLaunch의 실행 파일 이름은 ExecutableName(프로젝트 이름)이다.
     Require(Path.GetFileNameWithoutExtension(initial.ModuleOutputs["SampleGameLaunch"]) == "SampleGame",
         "The game executable must keep the project name: " + initial.ModuleOutputs["SampleGameLaunch"]);
-    // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절).
+    // 링크한 서드파티의 고지 파일이 실행 파일 옆에 있다(Docs/Design/Font/15-Ft7Design.ko.md 15.8절). 제목은 폴더·모듈 이름(Zstd)이 아니라
+    // manifest의 이름이다.
     string notices = File.ReadAllText(Path.Combine(Path.GetDirectoryName(initial.ModuleOutputs["SampleGameLaunch"])!, ThirdPartyNotices.FileName));
-    Require(notices.Contains("\nZstd ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
+    Require(notices.Contains("\nZstandard ", StringComparison.Ordinal) && notices.Contains("\nUnicodeData ", StringComparison.Ordinal),
         "The game notices lack a linked library: " + notices[..Math.Min(notices.Length, 400)]);
     Require(initial.Actions.Count(action => action.Kind == "Pch") == 1 && initial.Actions.Single(action => action.Kind == "Pch").Module == "ObjectRuntime" &&
         initial.Actions.Single(action => action.Kind == "Pch").OutputPath.StartsWith(Path.Combine(game, "out"), StringComparison.OrdinalIgnoreCase),
@@ -540,7 +567,7 @@ try
             "The server build compiled an engine module or the Game executable module");
         Require(File.ReadAllText(Path.Combine(serverOutput, "BuildInfo/SampleGameServerLaunch.BuildInfo.cpp")).Contains("return TargetType::Server;", StringComparison.Ordinal),
             "The server BuildInfo does not carry the Server target type");
-        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstd ", StringComparison.Ordinal),
+        Require(File.ReadAllText(Path.Combine(Path.GetDirectoryName(serverExecutable)!, ThirdPartyNotices.FileName)).Contains("\nZstandard ", StringComparison.Ordinal),
             "The server notices lack a linked library");
         var serverRun = await ProcessRunner.RunAsync(new(serverExecutable, [], game, toolchain.Environment));
         Require(serverRun.ExitCode == 0, $"The dedicated server failed at runtime with {serverRun.ExitCode}");
@@ -1168,6 +1195,12 @@ try
     var metaReport = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(reflectionOutput, "Metadata/meta-report.json")))!;
     Require(metaReport["format"]!.GetValue<int>() == 2 && metaReport["criticalPath"]?["milliseconds"]?.GetValue<long>() == 0 &&
         metaReport["criticalPath"]!["modules"]!.AsArray().Count == 1, "meta-report.json lacks the format 2 critical path: " + metaReport.ToJsonString());
+    // 다시 만들 모듈이 없으면 게시본을 stage로 옮기지 않는다(Docs/Design/BuildReuse 2.7절 9항).
+    System.Text.Json.Nodes.JsonNode MetaModule(string module) =>
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(reflectionOutput, "Metadata/meta-report.json")))!["modules"]!.AsArray()
+            .Single(entry => entry!["action"]!.GetValue<string>() == "meta:" + module)!;
+    Require(MetaModule("GameCore")["copyMilliseconds"] is null && MetaModule("SampleGame")["copyMilliseconds"] is null,
+        "An unchanged rebuild copied published metadata into the stage: " + metaReport.ToJsonString());
     // 임계 경로 계산: A→B→C(5+1+2)가 홀로 선 D(7)보다 길다. 같은 길이의 선행 모듈은 실행 차례가 앞선 쪽이다. 차례가 위상 순서가 아니면 오류다.
     var criticalWeights = new Dictionary<string, long> { ["A"] = 5, ["B"] = 1, ["C"] = 2, ["D"] = 7 };
     var critical = MetadataActions.CriticalPath(["A", "B", "C", "D"],
@@ -1228,6 +1261,41 @@ try
         "--verify-metadata-sources on did not reject the generated body contract violation before the native build: " + bodyVerified.StdOut + bodyVerified.StdErr);
     File.WriteAllText(childHeader, childHeaderText);
     Require((await ReflectionGame()).ExitCode == 0, "Game did not recover after the generated body contract failure");
+    // 위쪽 모듈만 다시 만들면 건너뛴 의존 모듈의 게시본을 그때 stage로 옮긴다. 그렇게 만든 기록은 다음 빌드에서 그대로 맞는다.
+    Require(MetaModule("GameCore")["skipped"]?.GetValue<bool>() == true && MetaModule("GameCore")["copyMilliseconds"] is not null &&
+        MetaModule("SampleGame")["skipped"] is null, "Regenerating SampleGame did not stage the published metadata of GameCore");
+    Require((await ReflectionGame()).ExitCode == 0 && MetaModule("SampleGame")["skipped"]?.GetValue<bool>() == true &&
+        MetaModule("GameCore")["copyMilliseconds"] is null, "The record made from staged published metadata did not match in the next build");
+
+    // 건너뛰려던 모듈의 게시본이 없거나 깨졌으면 옛 기록으로 건너뛰지 않고 다시 만들어 같은 내용을 게시한다. 소비 모듈도 함께 다시 만들게 해,
+    // 깨진 게시본이 stage로 옮겨져 쓰이지 않는 것까지 본다(Docs/Design/BuildReuse 2.7절 9항).
+    (string Path, bool Missing)[] damagedOutputs =
+    [
+        (coreDescriptor, true), (Path.Combine(reflectionOutput, "Metadata/GameCore" + MetadataModule.BindingSchemaSuffix), false),
+        (Path.Combine(reflectionOutput, "Metadata/GameCore" + MetadataModule.InventorySuffix), true), (coreGenerated, false), (coreGeneratedSource, true)
+    ];
+    foreach ((string published, bool missing) in damagedOutputs)
+    {
+        string publishedHash = Hashing.Sha256File(published);
+        if (missing)
+        {
+            File.Delete(published);
+        }
+        else
+        {
+            File.AppendAllText(published, "damaged");
+        }
+
+        string damage = (missing ? "missing " : "damaged ") + Path.GetFileName(published);
+        File.WriteAllText(childHeader, childHeaderText + "// " + damage + "\n");
+        var repaired = await ReflectionGame();
+        Require(repaired.ExitCode == 0, $"Game did not recover from a {damage}: " + repaired.StdOut + repaired.StdErr);
+        Require(MetaModule("GameCore")["skipped"] is null && MetaModule("SampleGame")["skipped"] is null && Hashing.Sha256File(published) == publishedHash,
+            $"A {damage} was kept instead of being generated again: " + MetaModule("GameCore").ToJsonString());
+    }
+
+    File.WriteAllText(childHeader, childHeaderText);
+    Require((await ReflectionGame()).ExitCode == 0, "Game did not recover after the damaged metadata checks");
 
     // 지운 리플렉션 헤더의 생성물은 게시 트랜잭션이 지운다(ID는 은퇴시켜 예약한다). 생성 소스 루트(Source)의 잉여 파일도 같은
     // 트랜잭션이 지운다.

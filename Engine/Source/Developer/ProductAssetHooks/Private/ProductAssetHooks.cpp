@@ -7,7 +7,10 @@
 #include <ControlRigTools/ControlRigTypeHooks.h>
 #include <Core/Module/ModuleEntry.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <Font/FontAssetHooks.h>
+#include <FontTools/FontTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelAssetsEditor/LevelHlodDataCook.h>
 #include <Material/MaterialAssetHooks.h>
 #include <MeshComponentCook/SkeletalMeshSlotTags.h>
 #include <MeshComponentCook/SplineMeshAssetTags.h>
@@ -52,7 +55,17 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return registered;
     }
 
+    // 읽지 않은 글꼴로 쓴 월드 글자의 크기(Docs/Design/Font 18.5절 — 레벨 저장).
+    if (auto registered = RegisterFontTypeHooks(table, tokens); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 글꼴 빌드 의존(MaterialSystem 6.15절 — 머티리얼이 읽는 페이지 텍스처).
+    if (auto registered = RegisterFontAssetHooks(table, tokens); !registered) {
         return registered;
     }
 
@@ -92,6 +105,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto pushed = tokens.TryPushBack(Move(level.Value())); !pushed) {
+        return pushed;
+    }
+
+    // HLOD 자료가 가리키는 HLOD 레벨의 태그(Docs/Design/Hlod 5.5절).
+    auto levelHlod = RegisterLevelHlodDataHooks(table);
+    if (!levelHlod) {
+        return Result<void>::Failure(levelHlod.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(levelHlod.Value())); !pushed) {
         return pushed;
     }
 

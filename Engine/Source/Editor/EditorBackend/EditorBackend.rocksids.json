@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::followEdits",
+      "id": "599712bd3e264702b662c8e947356368",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::LightingBuildUserSettings::quality",
       "id": "c7410bddb22843809d0462d56bed025e",
       "aliases": [],
@@ -127,6 +134,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::NavigationBuildUserSettings::showUnbuiltMessage",
+      "id": "e0295016f27641f7af344ad40a21c786",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::NavigationBuildUserSettings::updateAutomatically",
+      "id": "7b451f2c9eaa44ce988d2b39b5340e58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture",
       "id": "cf1c25c1273545339989ce048f09edd1",
       "aliases": [],
@@ -143,6 +164,27 @@
       "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage",
       "id": "edd089369eb049d7b624a05078cff074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::openPanel",
+      "id": "24b1c831b27c4a9f958f09341be32082",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::tabPanels",
+      "id": "269d0aaad75e4308b231a7ba03e90ff8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SideDrawerSettings::width",
+      "id": "2a78c0be23f04e66a9723e726353ea57",
       "aliases": [],
       "retired": false
     },
@@ -339,6 +381,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::editor::NavigationBuildUserSettings",
+      "id": "d2d895f72d874c52b7c42103b7215a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::editor::PreviewCultureOptions",
       "id": "16aec52018bf4fa4a0c10e873834b283",
       "aliases": [],
@@ -348,6 +397,13 @@
       "kind": "type",
       "name": "rocks::editor::RegionAndLanguageSettings",
       "id": "8cc20d415b4448b0bdd621c153e6e605",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SideDrawerSettings",
+      "id": "9dfa94bb7b0648aa8c512a72d485a172",
       "aliases": [],
       "retired": false
     },

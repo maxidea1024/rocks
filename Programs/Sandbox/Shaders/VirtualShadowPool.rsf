@@ -1,0 +1,8 @@
+// 가상 그림자 페이지 관리의 self-test 셰이더다(Docs/Design/VirtualShadows 7.2절). FillCS가 깊이의 풀을 texel과 층마다
+// 다른 값으로 채운다. 초기화가 건드린 페이지를 그 뒤에 읽어 안다. 위의 4 bit는 층 + 1이라 float로 읽어도 보통 수이고,
+// 아래는 자리마다 흩어진 값이라 가장 먼 깊이가 칸의 어디에나 온다. C++ 거울은 VirtualShadowPagesSelfTest.cpp다.
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture2DArray<uint> Pool;
+
+[numthreads(8, 8, 2)] void FillCS(uint3 id : SV_DispatchThreadID) {
+    Pool[id] = ((id.z + 1u) << 28u) | (((id.x * 0x9e3779b1u) ^ (id.y * 0x85ebca77u)) >> 4u);
+}

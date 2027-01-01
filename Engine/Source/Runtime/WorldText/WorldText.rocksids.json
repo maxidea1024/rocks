@@ -1,0 +1,264 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::font_",
+      "id": "1fcd176a47ab4df3ad36679a4ea07f51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::horizontalAlignment_",
+      "id": "b8a4aecc1acc4c818b46932c5beeb64f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::horizontalSpacing_",
+      "id": "acf771f581d14446ad6b69fb0064f273",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::textColor_",
+      "id": "6473c5083f7e41d2bc6a714ff5ede20e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::text_",
+      "id": "ed6f95c28846401bbd35a290b1acd530",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::verticalAlignment_",
+      "id": "b8e84781e10c43968fecd1e0ca6ddd96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::verticalSpacing_",
+      "id": "03f5a7270b0d4d979e4585477ef9ab86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::worldSize_",
+      "id": "657059c1ff574047bd1f8a18c870cc24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::xScale_",
+      "id": "99b41b3baf1b42c3ba83520ee393fe5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextRenderComponent::yScale_",
+      "id": "e1d674755c2a4c00a794bb923533756d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::HorizontalAlignment",
+      "id": "862c11cc7b964b5c8d73d389dba32729",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::HorizontalSpacing",
+      "id": "add283d8d2224dee818f7b6c6e53479b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::ScriptSetTextColor",
+      "id": "767cc9a28ab9463fb0d92b92ffd372b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::ScriptText",
+      "id": "9d48f43cf88c40b9864662315dfc0c07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::ScriptTextColor",
+      "id": "10c709ebbef841239db74f5ac6b86bdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetFont",
+      "id": "ef52e1f28bab4d628b60bccf5e83130a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetHorizontalAlignment",
+      "id": "ef139e6f524b4baa9eb88c6a97995e51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetHorizontalSpacing",
+      "id": "d7f4a408480149bb83652d571b416233",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetText",
+      "id": "16952740be0b41eabcb78172365056c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetTextMaterial",
+      "id": "eff34bbd9f2c44c59cf6e1399a445813",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetVerticalAlignment",
+      "id": "54f202a6a28d4914a55e4afb8c2ff898",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetVerticalSpacing",
+      "id": "d6a3d26ed7ec405880ceb25080e580df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetWorldSize",
+      "id": "7b926954104f400cbf82eb5659a4f810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetXScale",
+      "id": "6178cb38281641f986ab15c0827ecdbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::SetYScale",
+      "id": "fdb83c0a7c0148e2bf338ba135778e71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::TextLocalSize",
+      "id": "0785585affc64c04b8ae5edd20375eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::TextWorldSize",
+      "id": "85df859cce1245c4b784a5b0df131f14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::VerticalAlignment",
+      "id": "a4be4ce4340942cd98e6f510b5dafbb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::VerticalSpacing",
+      "id": "0ae2a9b6651b4f268e659ec96bc1a505",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::WorldSize",
+      "id": "c8ad657cb45d499194491e6375d90029",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::XScale",
+      "id": "a37af4a50df045d790032cd951b301eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::TextRenderComponent::YScale",
+      "id": "9fee8b1b8e394819b2dd89cf58be86a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::TextRenderActor::textRender",
+      "id": "7ecb96e4a4c14580bec316c44ffba8d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextRenderActor",
+      "id": "3aed033466464874bfd5455dbf0876ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextRenderComponent",
+      "id": "3741d99edff345b499a2ecd79d1bd344",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextRenderHorizontalAlignment",
+      "id": "d393cde45cec42c3a9898543a1230a6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextRenderVerticalAlignment",
+      "id": "53160a751ae74318859c8839d184d438",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -16,6 +16,7 @@
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/ObjectReplaceScope.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -215,7 +216,19 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
     }
 
     PostPending();
+    NotifyObjects();
     NotifyChange();
+}
+
+void ShellSparksEditScripts::NotifyObjects() noexcept {
+    if (!objectsChanged_) {
+        return;
+    }
+
+    objectsChanged_ = false;
+    if (objectsListener_ != nullptr && !closing_) {
+        objectsListener_(objectsContext_);
+    }
 }
 
 void ShellSparksEditScripts::NotifyChange() noexcept {
@@ -528,6 +541,7 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
         }
 
         const ScriptEditChanges changes = session.DrainEditChanges();
+        objectsChanged_ = !changes.IsEmpty();
         SelectionSet& selection = document->Selection();
         bool fallBack = changes.incomplete;
         if (!fallBack && !changes.IsEmpty()) {
@@ -557,6 +571,8 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
     }
 
     host_->Collect();
+    // 세대를 바꾼 뒤라야 임시 Registry에 새 프로그램을 묶을 수 있다.
+    level->FinishScriptReload();
 }
 
 bool ShellSparksEditScripts::ReadReloadResult(bool levelOpen) noexcept {

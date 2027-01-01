@@ -13,7 +13,9 @@
 #include <Config/ConfigContext.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileRead.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/Path.h>
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/GameTextCook.h>
@@ -32,8 +34,9 @@ constexpr StringView CookName = "asset-cook";
 constexpr StringView CookUsage =
     "usage: asset-cook --profile=<id> [<path>...] [--verify-nuggets] "
     "[--verify-nuggets-source=local|remote] [--json] [--project=<dir>] [--wait=<seconds>] "
-    "[--sparks-program=<file>...]\n"
-    "       asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<seconds>]\n";
+    "[--workers=<n>] [--sparks-program=<file>...]\n"
+    "       asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<seconds>] "
+    "[--workers=<n>]\n";
 // 쿠킹 설정·보고서 struct를 등록하는 모듈이다.
 constexpr StringView CookerModule = "AssetCooker";
 constexpr StringView VerifySourceLocal = "local";
@@ -53,6 +56,9 @@ struct CookArgs {
     StringView wait;
     StringView profile;
     StringView source;
+    StringView workers;
+    // workers를 읽은 값이다(없으면 0 — 기본값대로).
+    uint32 workerCount = 0;
     bool verify = false;
     bool json = false;
     bool help = false;
@@ -120,10 +126,11 @@ Result<bool> ParseCook(Span<const StringView> args, CookArgs& out) noexcept {
             continue;
         }
 
-        StringView* const slots[] = {&out.project, &out.wait, &out.profile, &out.source};
+        StringView* const slots[] = {&out.project, &out.wait, &out.profile, &out.source,
+                                     &out.workers};
         const StringView names[] = {
-            "--project=", "--wait=", "--profile=", "--verify-nuggets-source="};
-        constexpr usize SlotCount = 4;
+            "--project=", "--wait=", "--profile=", "--verify-nuggets-source=", "--workers="};
+        constexpr usize SlotCount = 5;
         for (usize index = 0; index < SlotCount && !matched; ++index) {
             if (argument.StartsWith(names[index], StringComparison::CaseSensitive)) {
                 const StringView value = argument.SliceBytes(
@@ -153,6 +160,15 @@ Result<bool> ParseCook(Span<const StringView> args, CookArgs& out) noexcept {
     if (out.engine && (!out.project.IsEmpty() || !out.paths.IsEmpty() || !out.source.IsEmpty() ||
                        !out.sparksPrograms.IsEmpty())) {
         return Result<bool>::Success(false);
+    }
+
+    if (!out.workers.IsEmpty()) {
+        auto workers = TryParseUInt32(out.workers);
+        if (!workers || workers.Value() == 0) {
+            return Result<bool>::Success(false);
+        }
+
+        out.workerCount = workers.Value();
     }
 
     uint32 milliseconds = 0;
@@ -629,9 +645,20 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         }
     }
 
+    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8). 게임이 모르는 플러그인 타입이
+    // 든 결과는 오류다(Docs/Design/BuildTargets 3.15절 BD66 — 처리기가 등록 때 이 목록을 읽는다).
+    ProjectCookPluginMounts pluginMounts(allocator);
+    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(collected.Error())
+                   : Fail(output, allocator, CookName, 1, "{}: {}",
+                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
+    }
+
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
     processors.SetSettings(&settings);
+    processors.SetUnavailableTypes(pluginMounts.UnavailableTypes());
     const AssetCookProcessorSetup& setup = command.cookProcessors;
     if (setup.prepare != nullptr) {
         if (auto prepared = setup.prepare(setup.state, session); !prepared) {
@@ -707,15 +734,6 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         scriptsBegun = true;
     }
 
-    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8).
-    ProjectCookPluginMounts pluginMounts(allocator);
-    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
-        return collected.Error() == ErrorCode::OutOfMemory
-                   ? Result<int32>::Failure(collected.Error())
-                   : Fail(output, allocator, CookName, 1, "{}: {}",
-                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
-    }
-
     CookProjectRequest request;
     request.disabledMounts = pluginMounts.Disabled();
     request.files = &files;
@@ -778,7 +796,12 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
 
     // 처리기 안 병렬(텍스처 블록 압축)은 쿠킹 전용 scheduler로 한다(12.17.9 4 — 잠금을 잡은 뒤에
     // 띄운다). scratch는 명령의 allocator(프로세스 기본 — 여러 스레드 동시 호출 안전)다.
-    CookWorkScheduler cookWork(allocator, command.workerLimit);
+    // --workers는 이 scheduler와 셰이더 컴파일 워커의 수를 함께 정한다.
+    const uint32 workerLimit = parsed.workerCount != 0
+                                   ? math::Min(parsed.workerCount, command.workerLimit)
+                                   : command.workerLimit;
+    CookWorkScheduler cookWork(allocator, workerLimit);
+    request.workerProcesses = parsed.workerCount;
     request.scheduler = cookWork.Get();
     request.scratch = &allocator;
     const Result<void> cooked = CookProject(allocator, request, result);

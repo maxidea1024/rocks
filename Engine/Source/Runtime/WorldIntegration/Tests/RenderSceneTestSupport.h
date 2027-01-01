@@ -151,6 +151,8 @@ struct FakeResources final : public RenderSceneResources {
         uint64 revision = 1;
         // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
         Span<const AssetId> textures;
+        // Ready 머티리얼의 물리 재질 출력마다의 재질이다.
+        Span<const AssetId> physicalOutputs;
         // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
         Span<const MaterialTextureScale> textureScales;
         // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
@@ -174,6 +176,8 @@ struct FakeResources final : public RenderSceneResources {
         AssetId firstVolume{};
         // Ready 머티리얼을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절).
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // Ready 머티리얼의 Polyte 대체 머티리얼이다(12.4절).
+        AssetId polyteOverride{};
     };
 
     bool UsesAssetManager(const AssetManager& manager) const noexcept override {
@@ -187,6 +191,10 @@ struct FakeResources final : public RenderSceneResources {
             if (auto copied = assetManager->DuplicateLease(*held); !copied) {
                 return Result<void>::Failure(copied.Error());
             }
+        }
+
+        if (mesh.lod == refusedLod) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         lastMeshKey = mesh;
@@ -232,10 +240,14 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
-        out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
+        out.state = meshFailed      ? MeshRenderState::Failed
+                    : meshUploading ? MeshRenderState::Uploading
+                                    : MeshRenderState::Ready;
+        out.error = meshFailed ? ErrorCode::DependencyFailed : ErrorCode::None;
         // 실패한 LOD는 기술도 없다.
         if (waits) {
             out.state = MeshRenderState::Failed;
+            out.error = ErrorCode::CorruptData;
             return true;
         }
 
@@ -330,6 +342,7 @@ struct FakeResources final : public RenderSceneResources {
         out.textureScales = !ready                           ? Span<const MaterialTextureScale>{}
                             : entry->textureScales.IsEmpty() ? PlainScales(entry->textures.Size())
                                                              : entry->textureScales;
+        out.physicalMaterialOutputs = ready ? entry->physicalOutputs : Span<const AssetId>{};
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -355,6 +368,7 @@ struct FakeResources final : public RenderSceneResources {
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
+        out.polyteOverride = ready ? entry->polyteOverride : AssetId{};
         out.hasTexturedShape = entry->hasTexturedShape;
         out.worldOffsetReach = entry->worldOffsetReach;
         out.displacementReach = entry->displacementReach;
@@ -558,6 +572,7 @@ struct FakeResources final : public RenderSceneResources {
     Entry& Ensure(const RenderTargetRef& asset) noexcept {
         Entry* entry = Find(asset);
         if (entry == nullptr) {
+            CHECK(count < MaxEntries);
             entry = &entries[count++];
             entry->asset = asset;
             entry->state = asset == EngineDefaultSurfaceMaterialId ? MaterialRenderState::Ready
@@ -604,6 +619,10 @@ struct FakeResources final : public RenderSceneResources {
     bool meshEmpty = false;
     // 메시의 장치 버퍼를 만들지 못했다(meshReady일 때).
     bool meshFailed = false;
+    // 메시의 기술은 왔고 장치 버퍼는 올라가는 중이다(meshReady일 때).
+    bool meshUploading = false;
+    // 이 LOD를 잡는 요청은 OutOfMemory다. 이미 잡은 것은 그대로다.
+    uint32 refusedLod = NumericLimits<uint32>::Max();
     // 메시 섹션마다의 머티리얼 슬롯이다(기본은 섹션 하나 → 슬롯 0만 쓴다).
     static constexpr usize MaxSections = 4;
     uint32 sectionSlots[MaxSections] = {0, 1};

@@ -18,6 +18,7 @@
 #include "/Engine/Private/Math/MatrixMath.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
+#include "/Engine/Private/Scene/WorldOffsetRange.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
 #include "/Engine/Generated/RendererShaders/MeshDrawConstants.rsh"
@@ -53,8 +54,33 @@ struct GpuSceneInstance {
     uint spline;
 };
 
-// 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
+#if defined(GPU_SCENE_DRAWS_VIRTUAL_SHADOW)
+#include "/Engine/Shared/VirtualShadowMeshLayout.h"
+
+// 가상 그림자의 풀에 그리는 pass의 인스턴스 목록은 GPU가 만든다(Docs/Design/VirtualShadows 5.5절). 항목마다 GPU Scene 행 뒤에
+// 그릴 창이 이어진다. 이 인스턴스의 항목이 있는 칸이다.
+uint GpuSceneVirtualShadowItem(uint instanceId) {
+    const uint slot = MeshDraw.drawFlags >> VirtualShadowMeshDrawShift;
+    return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords] +
+           instanceId * VirtualShadowMeshInstanceWords;
+}
+
+// 이 그리기의 항목 하나가 그리는 인스턴스 수다. 입자만 1이 아니다. 정점 셰이더는 간접 인자를 읽지 못한다.
+uint GpuSceneVirtualShadowItemInstances() {
+    const uint slot = MeshDraw.drawFlags >> VirtualShadowMeshDrawShift;
+    return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords + 1u];
+}
+#endif
+
+// 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다. 가상 그림자의 풀에도 그리는 원문은 include하기 전에
+// GPU_SCENE_DRAWS_VIRTUAL_SHADOW를 "이 그리기가 풀에 그리는가"인 식으로 정한다.
 uint GpuSceneInstanceIndex(uint instanceId) {
+#if defined(GPU_SCENE_DRAWS_VIRTUAL_SHADOW)
+    if (GPU_SCENE_DRAWS_VIRTUAL_SHADOW) {
+        return sceneResources_instanceIndices[GpuSceneVirtualShadowItem(instanceId)];
+    }
+#endif
+
     return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
 }
 
@@ -245,12 +271,16 @@ float3 GpuSceneTranslatedWorldPosition(GpuSceneInstance instance, float3 localPo
 }
 
 // WPO를 평가하는가다(Renderer 53.5절 FU5, UE ShouldEnableWorldPositionOffset): 인스턴스가 켜 두었고
-// 카메라에서 bounds 중심까지가 끄기 거리보다 가깝다. 머티리얼의 "늘 평가"는 부르는 쪽이 본다.
-bool GpuSceneEvaluatesWorldOffset(GpuSceneInstance instance) {
+// 카메라에서 bounds 중심까지가 끄기 거리보다 가깝다. 가상 그림자의 맵이 정하면(rangeSquared가 0보다 크면) 카메라 대신 그
+// 값과 견준다(Docs/Design/VirtualShadows 9.7절). 머티리얼의 "늘 평가"는 부르는 쪽이 본다.
+bool GpuSceneEvaluatesWorldOffset(GpuSceneInstance instance, float rangeSquared) {
     const float3 center = GpuSceneTranslatedWorldPosition(instance, instance.localBoundsCenter);
     const bool withinDistance = instance.worldOffsetDisableDistanceSquared <= 0.0 ||
                       dot(center, center) < instance.worldOffsetDisableDistanceSquared;
-    return withinDistance && (instance.flags & GpuSceneInstanceFlagWorldOffsetOff) == 0u;
+    const bool evaluates =
+        rangeSquared > 0.0 ? !WorldOffsetStopsInRange(instance.worldOffsetDisableDistanceSquared, rangeSquared)
+                           : withinDistance;
+    return evaluates && (instance.flags & GpuSceneInstanceFlagWorldOffsetOff) == 0u;
 }
 
 // 최대 변위로 자른 WPO다(UE ClampWorldPositionOffset — 성분마다).

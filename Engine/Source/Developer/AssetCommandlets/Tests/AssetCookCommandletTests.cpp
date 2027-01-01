@@ -125,6 +125,7 @@ public:
     }
 
     Result<void> Run(const CookArtifactRequest& request, CookArtifactSink& sink) noexcept override {
+        workerProcesses = request.workerProcesses;
         const TargetProfile& profile = *request.profile;
         for (const String& backend : profile.graphicsBackends) {
             const ShaderFormatList* list = profile.shaderFormats.Find(backend);
@@ -181,6 +182,8 @@ public:
     }
 
     bool badFormat = false;
+    // 마지막 Run이 받은 워커 프로세스 수다.
+    uint32 workerProcesses = 0;
 };
 
 // 프로세스 단계 표 등록 구간이다(다른 시험으로 새지 않게 소멸에서 해제한다).
@@ -288,6 +291,12 @@ TEST(AssetCookCommand_CooksAndReuses) {
 
     CHECK(cook.Cook() == 0);
     CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n"));
+    CHECK(cook.stage.workerProcesses == 0);
+
+    // 워커 수는 셰이더 단계까지 가고 결과를 바꾸지 않는다(모두 재사용).
+    CHECK(cook.Cook({"--workers=2"}) == 0);
+    CHECK(cook.run.Out("asset-cook: Windows published targets 2 cooked 0 reused 2 bytes 0\n") &&
+          cook.stage.workerProcesses == 2);
 
     CHECK(cook.Cook({"--verify-nuggets"}) == 0);
     CHECK(cook.run.Out("published targets 2 cooked 2 reused 0 bytes "));
@@ -1100,6 +1109,46 @@ TEST(AssetCookCommand_EngineEditorContent) {
           !cook.run.Error("NeverCookReferenced"));
 }
 
+// 게임에 들지 않는 플러그인의 타입(Docs/Design/BuildTargets 3.15절 BD66): 앞서 쿠킹한 에셋의
+// 타입이 꺼진 플러그인 것이 되면 재사용하지 않고 실패한다. 플러그인을 켜면 앞 결과를 다시 쓴다.
+TEST(AssetCookCommand_ReportsTypesOutsideGame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-plugin-types");
+    REQUIRE(cook.ready);
+    REQUIRE(cook.Cook() == 0);
+
+    auto types = TryFormat(env.allocator,
+                           "{{ \"schema\": 1, \"entries\": [ {{ \"kind\": \"type\", \"name\": "
+                           "\"rocks::TestAsset\", \"id\": \"{}\" }} ] }}\n",
+                           GeneratedType<TestAsset>::Id());
+    REQUIRE(types);
+    REQUIRE(cook.scene.MakeDirectory("Plugins") && cook.scene.MakeDirectory("Plugins/Stones") &&
+            cook.scene.MakeDirectory("Plugins/Stones/Source") &&
+            cook.scene.MakeDirectory("Plugins/Stones/Source/StoneRuntime"));
+    REQUIRE(cook.scene.WriteFile(
+        "Plugins/Stones/Stones.rocksplugin",
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1.0\", \"friendlyName\": "
+        "\"Stones\", \"modules\": [ { \"name\": \"StoneRuntime\", \"type\": \"Runtime\" } ] }\n"));
+    REQUIRE(cook.scene.WriteFile("Plugins/Stones/Source/StoneRuntime/StoneRuntime.rocksids.json",
+                                 types.Value().View()));
+    const auto writeProject = [&](StringView enabled) noexcept {
+        auto text = TryFormat(env.allocator,
+                              "{{ \"fileVersion\": 1, \"engineVersion\": \"0.1\", \"plugins\": "
+                              "[ {{ \"name\": \"Stones\", \"enabled\": {} }} ] }}\n",
+                              enabled);
+        return text && cook.scene.WriteFile("Scene.rocksproject", text.Value().View());
+    };
+
+    REQUIRE(writeProject("false"));
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("TypeNotInGame") && cook.run.Error("/Game/Rock"));
+
+    REQUIRE(writeProject("true"));
+    CHECK(cook.Cook() == 0);
+    CHECK(cook.run.Out("published targets 2 cooked 0 reused 2 "));
+}
+
 // 쿠킹 함수 오류: 쿠킹 루트의 Packages 자리가 파일이면 게시가 실패한다(실패 줄 1 — 보고서 없음).
 TEST(AssetCookCommand_CookFailure) {
     AssetEnv env;
@@ -1248,6 +1297,11 @@ TEST(AssetCookCommand_Usage) {
     CHECK(usage({"--profile=Windows", "--verify-nuggets-source=local"}));
     CHECK(usage({"--profile=Windows", "--verify-nuggets", "--verify-nuggets-source=other"}));
     CHECK(usage({"--profile=Windows", "--wait=abc"}));
+    CHECK(usage({"--profile=Windows", "--workers="}));
+    CHECK(usage({"--profile=Windows", "--workers=0"}));
+    CHECK(usage({"--profile=Windows", "--workers=-1"}));
+    CHECK(usage({"--profile=Windows", "--workers=two"}));
+    CHECK(usage({"--profile=Windows", "--workers=2", "--workers=3"}));
     CHECK(usage({"--profile=Windows", "--force"}));
     CHECK(usage({"--profile=Windows", ""}));
     CHECK(usage({"--help", "--profile=Windows"}));

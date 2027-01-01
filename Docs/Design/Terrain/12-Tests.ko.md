@@ -50,7 +50,7 @@
 | 자리 | 내용 |
 | --- | --- |
 | `Config/` | 두 렌더 경로(Forward+, Deferred)를 쿠킹하고, 정적 메시마다 distance field를 만든다 |
-| `Content/Meshes`, `Content/Materials/M_LitConstant` | `TestContent`와 id가 같은 사본. 쇼케이스가 바닥과 물체에 쓴다 |
+| `Content/Meshes`, `Content/Materials/M_LitConstant` | `TestContent`와 id가 같은 사본. 쇼케이스가 바닥과 물체에 쓴다. 원본(`Sources/BasicShapes.rxbundle`, `Sources/Materials/M_LitConstant.rmaterial`)도 같은 사본이라, `TestContent`의 원본을 고치면 여기도 옮기고 다시 가져온다 |
 | `Sources/` | 텍스처, 메시, 머티리얼의 소스와 `import_terrain.sh`, 화면을 견주는 스크립트 |
 
 나머지 `Content/`는 저장소에 없다. `bash Programs/Sandbox/TestContentTerrain/Sources/Terrain/import_terrain.sh`가 소스에서 만들고, 레벨은 스크립트가 저장한다.

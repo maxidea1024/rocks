@@ -81,10 +81,33 @@ inline bool ReadBody(AssetEnv& env, Span<const uint8> bytes, const WorldBodyTabl
 // 쿠킹한 패키지를 다시 읽은 레벨이다.
 struct CookedStreamingLevel {
     CookedStreamingLevel(DescriptorScene& scene, const CellCook& cooked, uint64 serial) noexcept
-        : env(scene.env), cook(cooked), registry(MakeLoadRegistry(scene.env, serial)) {
+        : env(scene.env), cook(cooked), registry(MakeLoadRegistry(scene.env, serial)),
+          cells(scene.env.allocator) {
         if (registry.Get() != nullptr && LoadCooked(env, *registry, cook.sink.Bytes(), loaded)) {
             asset = Pointer<LevelAsset>(*registry, loaded.asset);
         }
+
+        if (asset != nullptr && !ReadCells()) {
+            asset = nullptr;
+        }
+    }
+
+    // 셀 표를 검사하고 모든 셀을 cells에 꺼낸다.
+    bool ReadCells() noexcept {
+        cells.Clear();
+        const StreamingCellTable& table = asset->streamingCells;
+        if (!CheckStreamingCellTable(table, FixedId(MainId)) || !cells.TryReserve(table.Size())) {
+            return false;
+        }
+
+        for (usize index = 0; index < table.Size(); ++index) {
+            StreamingCellRecord cell(env.allocator);
+            if (!ReadStreamingCell(table, index, cell) || !cells.TryPushBack(Move(cell))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 자리와 층 수가 같은 셀이다(없으면 null).
@@ -94,7 +117,7 @@ struct CookedStreamingLevel {
             return nullptr;
         }
 
-        for (const StreamingCellRecord& cell : asset->streamingCells) {
+        for (const StreamingCellRecord& cell : cells) {
             if (cell.grid == grid && cell.spatial == spatial && cell.x == x && cell.y == y &&
                 cell.layers.Size() == layers) {
                 return &cell;
@@ -124,7 +147,7 @@ struct CookedStreamingLevel {
         }
 
         count += main.HasActor(entity) ? 1 : 0;
-        for (const StreamingCellRecord& cell : asset->streamingCells) {
+        for (const StreamingCellRecord& cell : cells) {
             CellBody body(env.allocator);
             if (!Body(cell, body)) {
                 return NumericLimits<uint32>::Max();
@@ -172,6 +195,8 @@ struct CookedStreamingLevel {
     UniquePtr<ObjectRegistry> registry;
     LoadedCookedLevel loaded;
     const LevelAsset* asset = nullptr;
+    // asset의 셀이다(셀 표 순).
+    Array<StreamingCellRecord> cells;
 
 private:
     bool Read(const BulkDataRef& data, WorldBodyCodec codec, uint64 rawBytes,

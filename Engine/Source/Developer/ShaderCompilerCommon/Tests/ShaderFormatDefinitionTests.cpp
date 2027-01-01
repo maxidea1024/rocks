@@ -554,6 +554,10 @@ TEST(ShaderFormat_DualSourceBlendingIsGuaranteedByDeviceRequirements) {
     CHECK((Find(loaded, "GLES31_ANDROID")->deviceRequirements &
            DeviceRequiresGlBlendFuncExtended) == 0);
 
+    // PC Vulkan 형식은 픽셀 셰이더 storage 쓰기를 장치 요구로 보장한다(VirtualShadows VSD13).
+    CHECK((Find(loaded, "VULKAN_SM5")->deviceRequirements & DeviceRequiresVulkanFragmentStores) !=
+          0);
+
     // 음성 대조: 없음, bool 아님, 장치 요구 없이 참(Vulkan·OpenGL).
     CHECK(FailsWith("D3D12_SM6", "  \"dualSourceBlending\": true,\n", "",
                     ShaderFormatErrorCode::MissingProperty, "dualSourceBlending"));

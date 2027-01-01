@@ -202,8 +202,8 @@ private:
         const double start = ray.enter - before;
         const double length = ray.leave + after - start;
         const Vec3d origin = ray.origin + ray.direction * start;
-        const TriangleBvhHit hit = source_.Trace(origin, ray.direction * length);
-        const bool found = hit.triangle != TriangleBvhNoTriangle;
+        const VoxelSourceHit hit = source_.Trace(origin, ray.direction * length);
+        const bool found = hit.found;
         const double distance = start + hit.distance * length;
         if (found && before > 0.0 && distance < ray.enter) {
             return false;
@@ -215,8 +215,7 @@ private:
         }
 
         ++hits_;
-        const SurfacePoint point =
-            source_.PointAt(hit.triangle, ray.origin + ray.direction * distance);
+        const SurfacePoint point = source_.PointAt(hit, ray.origin + ray.direction * distance);
         measure_.shape.AddNormal(source_.NormalAt(point));
         // 앞의 것을 1 / hits의 확률로 바꾸면 맞은 것마다 뽑힐 확률이 같다.
         if (hits_ == 1 || VoxelRandom(cell_, PickSeed + hits_) * hits_ < 1.0) {
