@@ -388,6 +388,7 @@ Result<void> LightBakeSession::Run::Check(World& world, Array<BakeDiagnostic>& c
     query.workerPath = workerPath.View();
     query.denoise = settings.denoise;
     query.denoiser = settings.denoiser;
+    query.limitMilliseconds = request.stallLimitMilliseconds;
     return bake_session::QueryBakeWorkerVersion(query, workerVersion, checks);
 }
 
@@ -610,6 +611,8 @@ Result<void> LightBakeSession::Run::Launch(World* world,
     desc.worker.stallLimitMilliseconds = request.stallLimitMilliseconds;
     desc.worker.workerPath = request.workerPath;
     desc.worker.extraArguments = request.extraWorkerArguments;
+    desc.bakeThreadEnding = request.bakeThreadEnding;
+    desc.bakeThreadEndingContext = request.bakeThreadEndingContext;
     attempt->preview.Connect(desc.worker);
     auto replaced = last.Get() != nullptr ? Move(last->extracted) : UniquePtr<BakeExtractResult>();
     if (auto started = attempt->thread.Start(desc, Move(replaced)); !started) {
