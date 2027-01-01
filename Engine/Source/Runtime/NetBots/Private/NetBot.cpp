@@ -1,12 +1,19 @@
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <NetBase/NetBitWriter.h>
+#include <NetBase/NetTime.h>
 #include <NetBots/NetBot.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetSocket/NetSocketStats.h>
 
 namespace rocks::net {
+namespace {
+
+// 봇이 패킷에 적는 항목은 이것 하나다.
+constexpr uint32 ProbeItem = 1;
+
+} // namespace
 
 NetBot::NetBot() noexcept = default;
 
@@ -19,7 +26,11 @@ Result<void> NetBot::TryJoin(NetSessionClientDesc session, const NetBotDesc& des
     }
 #endif
 
+    // 한 프로세스에서 수백 개가 돈다. 이력은 아무도 읽지 않고, Trace에서는 서로 덮는다.
+    session.endpoint.stats.historyCount = 0;
+    session.endpoint.stats.usesTrace = false;
     levels_ = desc.levels;
+    probeNs_ = NetMsToNs(desc.probeMs);
     if (auto started = session_.TryConnect(Move(session), *this); !started) {
         return started;
     }
@@ -38,6 +49,7 @@ Result<void> NetBot::Step(NetTick tick) noexcept {
         return Result<void>::Failure(ErrorCode::Destroyed);
     }
 
+    stepNs_ = session_.Endpoint().NowNs();
     if (auto received = session_.Receive(tick); !received) {
         return Result<void>::Failure(received.Error());
     }
@@ -212,13 +224,37 @@ void NetBot::AdvanceLevels() noexcept {
 
 void NetBot::NoteState() noexcept {
     ++received_.stateFrames;
-    const uint64 nowNs = session_.Endpoint().NowNs();
     // 한 번에 여러 패킷이 왔으면 하나로 센다.
-    if (lastStateNs_ != 0 && nowNs != lastStateNs_) {
-        received_.stateGapMs.Record(static_cast<double>(nowNs - lastStateNs_) * 1e-6);
+    if (lastStateNs_ != 0 && stepNs_ != lastStateNs_) {
+        received_.stateGapMs.Record(static_cast<double>(stepNs_ - lastStateNs_) * 1e-6);
     }
 
-    lastStateNs_ = nowNs;
+    lastStateNs_ = stepNs_;
+}
+
+bool NetBot::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
+    if (probeNs_ == 0 || stepNs_ < nextProbeNs_) {
+        return false;
+    }
+
+    // 난수 0은 답을 바라지 않는다. 서버가 보내는 것은 ACK뿐이다.
+    packet.BeginFrame(NetFrameKind::Ping).WriteBits(0, NetPingNonceBits);
+    packet.Track({.kind = ProbeItem});
+    if (!packet.EndFrame()) {
+        return true; // 다음 패킷에 쓴다
+    }
+
+    nextProbeNs_ = stepNs_ + probeNs_;
+    return false;
+}
+
+void NetBot::OnPacketFate(NetConnection&, const NetPacketFate& fate) noexcept {
+    for (const NetPacketItem& item : fate.items) {
+        if (item.kind == ProbeItem && fate.isMeasured) {
+            ++received_.probes;
+            received_.lostProbes += fate.delivered ? 0 : 1;
+        }
+    }
 }
 
 NetFrameOutcome NetBot::OnFrame(NetConnection&, NetFrameKind kind, NetBitReader& reader) noexcept {

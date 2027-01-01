@@ -6,6 +6,7 @@
 #include <NetReplication/Tests/NetReplicationTestSupport.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTestFixtures/NetSessionBed.h>
+#include <NetTransport/NetTransportStats.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -573,6 +574,22 @@ TEST(NetBot_CountsWhatItReceives) {
     table.game.rpcFrames = 2;
     table.Run(bot, 10);
     CHECK(bot.Received().rpcFrames == 3);
+}
+
+// 켜지 않으면 보내지 않는다. NetLoad의 장면은 켜지 않아 기준 해시가 그대로다.
+TEST(NetBot_ProbesOnlyWhenAsked) {
+    for (const uint32 probeMs : {0u, 50u}) {
+        Table table;
+        NetBot bot;
+        REQUIRE(bot.TryJoin(table.Session(), {.probeMs = probeMs}));
+        REQUIRE(table.RunUntil(bot, [&]() noexcept { return bot.IsPlaying(); }));
+        table.Run(bot, 2 * TicksPerSecond);
+        const uint64 probes = bot.Received().probes;
+        // 50 ms는 60 Hz의 세 tick이다.
+        CHECK(probeMs == 0 ? probes == 0 : probes >= 35 && probes <= 41);
+        CHECK(bot.Received().lostProbes == 0);
+        CHECK(!bot.Connection()->Stats().Total(StatPacketLost));
+    }
 }
 
 // 조건은 봇의 소켓에만 걸리고, 잃어도 보고는 차례대로 닿는다.

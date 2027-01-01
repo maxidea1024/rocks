@@ -17,6 +17,11 @@ struct NetStatPublisherDesc {
     // 0이면 기본 간격이다(net.stats.interval).
     uint32 intervalMs = NetStatDefaultIntervalMs;
     uint8 detail = NetStatDetailed;
+    // 이력이 갖는 발행 횟수다. 0이면 이력이 없다. 통계마다 이만큼 자리를 잡으므로, 한 프로세스에서
+    // 수백 개를 돌리는 봇은 0으로 둔다.
+    uint32 historyCount = NetStatHistoryCount;
+    // Trace 카운터에 더한다. 카운터는 역할마다 하나라, 한 프로세스의 봇들이 켜면 서로 덮는다.
+    bool usesTrace = true;
 };
 
 // 이력의 한 칸이다.
@@ -102,7 +107,7 @@ public:
     uint64 LifetimeTotal(const NetStat& stat) const noexcept;
     NetHistogram LifetimeDistribution(const NetStat& stat) const noexcept;
 
-    // 이력에 든 칸 수다(최대 NetStatHistoryCount).
+    // 이력에 든 칸 수다(최대 NetStatPublisherDesc::historyCount).
     uint32 SampleCount() const noexcept {
         return sampleCount_;
     }
@@ -138,6 +143,8 @@ private:
     NetHistogram SumHistogram(const NetStat& stat) const noexcept;
 
     void Publish(double seconds) noexcept;
+    // 발행한 값과 p95를 Trace에 둔다.
+    void TraceLevels(const NetStat& stat, const NetStatReading& reading) noexcept;
     NetStatReading PublishCounter(const NetStat& stat, double seconds) noexcept;
     NetStatReading PublishHostGauge(const NetStat& stat) noexcept;
     NetStatReading PublishGauges(const NetStat& stat) noexcept;
@@ -149,17 +156,19 @@ private:
     Array<CounterState> counters_;
     Array<uint32> histogramSlots_;
     Array<NetStatReading> readings_;
-    Array<NetStatSample> history_; // 통계마다 NetStatHistoryCount칸
+    Array<NetStatSample> history_; // 통계마다 historyCount_칸
     Array<double> tracedGauges_;   // Trace에 더해 둔 host gauge 값
     Array<HistogramState> histograms_;
     Array<double> scratch_; // gauge 분포를 정렬하는 자리. 붙인 블록 수만큼
     uint64 intervalNs_ = NetMsToNs(NetStatDefaultIntervalMs);
     uint64 lastPublishNs_ = 0;
     uint32 statCount_ = 0;
+    uint32 historyCount_ = NetStatHistoryCount;
     uint32 sampleCount_ = 0;
     uint32 nextSample_ = 0;
     uint8 detail_ = NetStatDetailed;
     NetStatRole role_ = NetStatRole::Client;
+    bool usesTrace_ = true;
     bool started_ = false;
 };
 
