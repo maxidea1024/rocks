@@ -100,6 +100,7 @@ bool PlantGraphSession::Receive() noexcept {
         }
     }
 
+    ++problemRevision_;
     if (outcome->error == ErrorCode::None) {
         problems_.Clear();
         (void)problems_.TryAppend(outcome->problems.View());
@@ -122,6 +123,7 @@ bool PlantGraphSession::Receive() noexcept {
 
 void PlantGraphSession::Fail(ErrorCode error) noexcept {
     error_ = error;
+    ++problemRevision_;
     requested_.Reset();
     state_ = PlantSessionState::Failed;
 }
@@ -166,6 +168,7 @@ void PlantGraphSession::Plan() noexcept {
     job_ = 0;
     requested_.Reset();
     problems_ = Move(problems);
+    ++problemRevision_;
     if (made) {
         shown_.Reset();
         state_ = PlantSessionState::Empty;

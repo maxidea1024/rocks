@@ -94,6 +94,42 @@ TEST(PlantPackageSurfaces_NoticesWhatChangedWhileClosed) {
     CHECK(again.Value()->Hash() == mesh.Value()->Hash());
 }
 
+// 편집기가 프레임마다 묻는다. 바뀐 것이 없으면 그대로 두고, 바뀌거나 닫힌 것만 버린다.
+TEST(PlantPackageSurfaces_DropsOnlyWhatChanged) {
+    PlantExportProject project("plant-surfaces-drop");
+    REQUIRE(project.ready);
+    const float radii[] = {1.0f, 2.0f, 3.0f};
+    project.AddProfile(ProfilePath, radii);
+    project.Reopen();
+    REQUIRE(project.ready);
+    EditorPackageSet& packages = project.service->Packages();
+    PlantPackageSurfaces surfaces(project.env.allocator, packages);
+    PlantPackageMeshes meshes(project.env.allocator, packages);
+    const auto profile = RefTo<PlantProfile>(project, project.Id(ProfilePath));
+    const auto leaf = RefTo<StaticMesh>(project, project.Id(LeafPath));
+    REQUIRE(surfaces.FindProfile(profile) && meshes.Find(leaf));
+    CHECK(!surfaces.DropChanged() && !meshes.DropChanged());
+
+    project.Edit<PlantProfile>(ProfilePath,
+                               [](PlantProfile& value) noexcept { value.radii[0] = 5.0f; });
+    CHECK(surfaces.DropChanged() && !meshes.DropChanged());
+    // 이미 버렸다.
+    CHECK(!surfaces.DropChanged());
+
+    REQUIRE(surfaces.FindProfile(profile));
+    REQUIRE(packages.DiscardOpened({}));
+    CHECK(surfaces.DropChanged() && meshes.DropChanged());
+
+    // 모두 버린 뒤에는 처음부터 읽는다.
+    auto mesh = meshes.Find(leaf);
+    REQUIRE(mesh);
+    meshes.Clear();
+    CHECK(!meshes.DropChanged());
+    auto again = meshes.Find(leaf);
+    REQUIRE(again);
+    CHECK(again.Value().Get() != mesh.Value().Get());
+}
+
 TEST(PlantPackageSurfaces_RefusesOtherAssets) {
     PlantExportProject project("plant-surfaces-bad");
     REQUIRE(project.ready);

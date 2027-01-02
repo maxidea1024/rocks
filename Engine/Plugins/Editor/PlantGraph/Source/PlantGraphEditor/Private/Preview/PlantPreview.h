@@ -1,0 +1,113 @@
+#pragma once
+
+#include "PlantPreviewActor.h"
+#include "PlantPreviewDraft.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <EditorViewport/EditorPreviewViewportTool.h>
+
+namespace rocks::editor {
+
+class EditorPreviewScene;
+class EditorPreviewViewport;
+class EditorViewportModuleApi;
+struct AssetEditorArgs;
+
+} // namespace rocks::editor
+
+namespace rocks::plant {
+
+class PlantGraphSession;
+
+// 계산한 식물을 보이는 3D 화면이다(Docs/Design/Foliage 21.5절). 줄기와 잎은 미리보기 World에 놓고,
+// 씨앗은 점으로 그린다.
+//
+// 사용 예(창):
+//   if (auto built = preview.Build(*args.editor, viewports); !built) { return built; }
+//   ... preview.Viewport()를 탭의 내용으로 ...
+//   if (session.Update()) { preview.Show(session); }
+//   preview.ShowState(session);
+//   preview.Release();   // 문서를 닫기 전
+//
+// 수명: 셸의 서비스는 Release까지 산다. 화면 요소는 창이 더 오래 쥘 수 있다. 스레드: UI 스레드
+// 전용이다.
+class PlantPreview final : private editor::EditorPreviewViewportTool {
+public:
+    explicit PlantPreview(Allocator& allocator) noexcept;
+    ~PlantPreview() noexcept;
+
+    PlantPreview(const PlantPreview&) = delete;
+    PlantPreview& operator=(const PlantPreview&) = delete;
+
+    // 장면을 만들 수 없으면(셸 밖) 안내 글만 있는 화면을 두고 성공한다. viewports는 바꾼 조명을
+    // 저장할 모듈이고 없어도 된다. 오류: 화면 만들기의 오류.
+    Result<void> Build(const editor::AssetEditorArgs& editor,
+                       editor::EditorViewportModuleApi* viewports = nullptr) noexcept;
+
+    // 두 번 불러도 된다.
+    void Release() noexcept;
+
+    // 세션의 보이는 결과를 화면에 옮긴다. 처음 결과에만 카메라를 맞춘다. 실패는 로그와 안내 글로
+    // 알린다.
+    void Show(PlantGraphSession& session) noexcept;
+
+    // 상태, 수, 시간의 글을 지금 세션에 맞춘다. 같으면 아무것도 하지 않는다.
+    void ShowState(const PlantGraphSession& session) noexcept;
+
+    const SharedPtr<editor::EditorPreviewViewport>& Viewport() const noexcept {
+        return viewport_;
+    }
+
+    // 없으면 null이다.
+    editor::EditorPreviewScene* Scene() const noexcept {
+        return scene_.Get();
+    }
+
+    const PlantPreviewActor& Actor() const noexcept {
+        return actor_;
+    }
+
+private:
+    // --- EditorPreviewViewportTool ---
+    Result<void> DrawElements(const render::ViewDesc& view,
+                              editor::SceneViewElements& out) noexcept override;
+    // 누름은 모두 카메라가 받는다.
+    bool OnPress(const editor::EditorViewportPointer&) noexcept override {
+        return false;
+    }
+    void OnDrag(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnRelease(const editor::EditorViewportPointer&) noexcept override {
+    }
+    void OnPressLost() noexcept override {
+    }
+    void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
+    }
+
+    Result<void> BuildScene(const editor::AssetEditorArgs& editor) noexcept;
+    void ReleaseScene() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<editor::EditorPreviewViewport> viewport_;
+    UniquePtr<editor::EditorPreviewScene> scene_;
+    PlantPreviewActor actor_;
+    Array<Vec3> seeds_;
+    // 보이는 식물의 경계다. 아직 없으면 비었다.
+    Optional<Box<double>> bounds_;
+    // 마지막으로 보인 상태다.
+    uint32 shownState_ = NumericLimits<uint32>::Max();
+    uint64 shownJob_ = NumericLimits<uint64>::Max();
+    bool hasFramed_ = false;
+    // 결과를 World에 넣지 못했다.
+    bool hasFailed_ = false;
+};
+
+} // namespace rocks::plant

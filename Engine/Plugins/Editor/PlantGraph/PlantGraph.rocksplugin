@@ -9,6 +9,7 @@
   "modules": [
     { "name": "PlantGraph", "type": "Runtime", "requiresEditorData": true },
     { "name": "PlantGraphTools", "type": "Developer", "requiresEditorData": true },
-    { "name": "PlantGraphExport", "type": "Developer", "requiresEditorData": true }
+    { "name": "PlantGraphExport", "type": "Developer", "requiresEditorData": true },
+    { "name": "PlantGraphEditor", "type": "Editor", "loadingPhase": "PostEngineInit" }
   ]
 }

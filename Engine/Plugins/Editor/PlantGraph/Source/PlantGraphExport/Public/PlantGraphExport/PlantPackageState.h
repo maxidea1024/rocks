@@ -23,6 +23,12 @@ struct PlantPackageState {
                 .fingerprint = info.fingerprint};
     }
 
+    // 그 패키지가 지금도 이 상태로 열려 있는지다.
+    bool IsCurrent(const EditorPackageSet& packages) const noexcept {
+        const EditorPackageInfo* const info = packages.Find(asset);
+        return info != nullptr && Of(*info) == *this;
+    }
+
     bool operator==(const PlantPackageState& other) const noexcept = default;
 };
 

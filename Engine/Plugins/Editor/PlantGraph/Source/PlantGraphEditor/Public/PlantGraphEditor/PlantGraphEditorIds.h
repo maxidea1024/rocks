@@ -1,0 +1,40 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::plant {
+
+// 식물 그래프 편집기의 셸 등록 이름과 탭·명령 id다(Docs/Design/Foliage 21.3절). 사용자 배치 파일과
+// 단축키 파일이 가리키므로 바꾸지 않는다. 다른 모듈이 이 편집기의 툴바에 항목을 더할 때 쓴다.
+inline constexpr StringView PlantGraphEditorName = "PlantGraphEditor";
+inline constexpr StringView PlantGraphEditorPreviewTab = "PlantGraphEditor.Preview";
+inline constexpr StringView PlantGraphEditorGraphTab = "PlantGraphEditor.Graph";
+inline constexpr StringView PlantGraphEditorDetailsTab = "PlantGraphEditor.Details";
+inline constexpr StringView PlantGraphEditorPaletteTab = "PlantGraphEditor.Palette";
+inline constexpr StringView PlantGraphEditorFindResultsTab = "PlantGraphEditor.FindResults";
+inline constexpr StringView PlantGraphEditorMessagesTab = "PlantGraphEditor.Messages";
+inline constexpr StringView PlantGraphEditorPreviewSceneTab = "PlantGraphEditor.PreviewScene";
+
+// 명령 셋이다(부모는 GraphEditor 셋).
+inline constexpr StringView PlantGraphEditorCommandSetName = "Strata.PlantGraphEditor";
+// 명령 id 영역이다("PLANTGRF").
+inline constexpr uint64 PlantGraphEditorCommandDomain = 0x504C414E54475246ull;
+// 기억한 결과와 읽은 메시를 버리고 처음부터 계산한다.
+inline constexpr Guid PlantGraphEditorRegenerateCommand{PlantGraphEditorCommandDomain, 1};
+// 도는 계산을 멈춘다.
+inline constexpr Guid PlantGraphEditorStopCommand{PlantGraphEditorCommandDomain, 2};
+inline constexpr Guid PlantGraphEditorFindCommand{PlantGraphEditorCommandDomain, 3};
+// Export 노드를 보기 가운데에 두고 고른다. 없으면 원점이다.
+inline constexpr Guid PlantGraphEditorHomeCommand{PlantGraphEditorCommandDomain, 4};
+inline constexpr Guid PlantGraphEditorCurveWiresCommand{PlantGraphEditorCommandDomain, 5};
+inline constexpr Guid PlantGraphEditorLineWiresCommand{PlantGraphEditorCommandDomain, 6};
+
+inline constexpr StringView PlantGraphEditorToolBarName = "AssetEditor.PlantGraphEditor.ToolBar";
+inline constexpr StringView PlantGraphEditorPlantSection = "Plant";
+inline constexpr StringView PlantGraphEditorGraphSection = "Graph";
+inline constexpr StringView PlantGraphEditorWiresMenuName =
+    "AssetEditor.PlantGraphEditor.ToolBar.Wires";
+inline constexpr StringView PlantGraphEditorWireShapeSection = "WireShape";
+
+} // namespace rocks::plant

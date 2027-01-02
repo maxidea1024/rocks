@@ -332,4 +332,19 @@ Result<ObjectHandle> PlantPackageMeshes::ReadLeaf(const SoftObjectRef<StaticMesh
     return object;
 }
 
+bool PlantPackageMeshes::DropChanged() noexcept {
+    const usize before = entries_.Size();
+    for (usize at = entries_.Size(); at > 0; --at) {
+        if (!entries_[at - 1].state.IsCurrent(packages_)) {
+            (void)entries_.TryRemoveAt(at - 1);
+        }
+    }
+
+    return entries_.Size() != before;
+}
+
+void PlantPackageMeshes::Clear() noexcept {
+    entries_.Clear();
+}
+
 } // namespace rocks::plant

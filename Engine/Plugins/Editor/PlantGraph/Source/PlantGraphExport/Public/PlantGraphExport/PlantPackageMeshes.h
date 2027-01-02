@@ -56,6 +56,15 @@ public:
                                                              PlantLeafMesh& out,
                                                              PlantLeafIssue& issue) noexcept;
 
+    // 읽은 뒤에 바뀌거나 닫힌 것을 버린다. 버린 것이 있으면 참이고, 이것을 쓴 계획은 낡았다.
+    //
+    // 사용 예(편집기, 프레임마다):
+    //   if (meshes.DropChanged()) { session.Invalidate(PlantGraphSession::Change::Settled); }
+    ROCKS_PLANTGRAPHEXPORT_API bool DropChanged() noexcept;
+
+    // 읽은 것을 모두 버린다.
+    ROCKS_PLANTGRAPHEXPORT_API void Clear() noexcept;
+
 private:
     // 읽은 메시다. state가 지금과 다르면 다시 읽는다.
     struct Entry {

@@ -85,9 +85,19 @@ public:
         return shown_.Get();
     }
 
+    // 보이는 결과의 미리보기 자료다. 없으면 null이다. 화면이 자료를 옮겨 가도 된다.
+    PlantPreviewDraft* Draft() noexcept {
+        return shown_ ? &shown_->draft : nullptr;
+    }
+
     // 지금 문서의 문제와 경고다.
     Span<const PlantGraphProblem> Problems() const noexcept {
         return problems_.View();
+    }
+
+    // 문제나 Error가 바뀌었을 수 있으면 오른다. 화면은 이 값이 다를 때만 다시 적는다.
+    uint64 ProblemRevision() const noexcept {
+        return problemRevision_;
     }
 
     // 문제로 나타낼 수 없는 실패(메모리 부족 등)다. 없으면 None이다.
@@ -109,6 +119,7 @@ private:
     // 마지막으로 계산을 맡긴 것의 지문이다. 계산이 끝까지 돌지 않았으면 없다.
     Optional<ContentHash> requested_;
     uint64 job_ = 0;
+    uint64 problemRevision_ = 0;
     ErrorCode error_ = ErrorCode::None;
     PlantSessionState state_ = PlantSessionState::Empty;
     bool isStarted_ = false;
