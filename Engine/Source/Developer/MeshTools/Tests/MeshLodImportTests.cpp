@@ -274,6 +274,62 @@ TEST(MeshLodImport_KeepsCarriedMorphFiles) {
     }));
 }
 
+// 편집기에서 고친 원본은 섹션 값만 새 묶음을 따라가고, 축소 설정과 파일 기록은 남는다
+// (Docs/Design/MeshModeling 3.3절). baked 원본은 옛 원본의 것이라 지운다.
+TEST(MeshLodImport_EditingKeepsTheLodRecord) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource shared(scene.allocator);
+        REQUIRE(mesh_source_test::BuildSharedMesh(shared) &&
+                RigidWeights(shared, 1) != MeshNoAttribute);
+        const Name smile = scene.Intern("Smile");
+        for (uint32 index = 0; index < 3; ++index) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            lod.hasSource = index != 2;
+            lod.hasBakedSource = true;
+            lod.importedWithBase = true;
+            lod.reduction.percentTriangles = 0.25f;
+            lod.reduction.baseLod = static_cast<int32>(index);
+            SkeletalMeshMorphFile file(scene.allocator);
+            file.morph = smile;
+            REQUIRE(lod.importFile.path.TryAssign("Art/Old.glb") &&
+                    lod.morphFiles.TryPushBack(Move(file)) &&
+                    lod.lodMaterialMap.TryPushBack(SkeletalMeshNoMaterialRemap) &&
+                    lod.lodMaterialMap.TryPushBack(0) && lod.sectionsToPrioritize.TryPushBack(1));
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView before[] = {"Body", "Skirt"};
+        const StringView after[] = {"Skirt", "Body"};
+        Array<LostClothBinding> lost(scene.allocator);
+        for (uint32 lod = 0; lod < 2; ++lod) {
+            MeshLodImportInput input = scene.Input(shared, after, before);
+            input.keptMorphs = Span<const Name>(&smile, 1);
+            REQUIRE(EditSkeletalMeshLodSource(mesh, context, lod, Move(input), lost));
+            const SkeletalMeshSourceLod& edited = mesh.sourceLods[lod];
+            CHECK(edited.source.polygonGroupCount == 2 && !edited.hasBakedSource &&
+                  edited.importedWithBase && edited.reduction.percentTriangles == 0.25f &&
+                  edited.reduction.baseLod == static_cast<int32>(lod) &&
+                  edited.importFile.path.View() == "Art/Old.glb" && edited.morphFiles.Size() == 1);
+            REQUIRE(edited.lodMaterialMap.Size() == 2 && edited.sectionsToPrioritize.Size() == 1);
+            CHECK(edited.lodMaterialMap[0] == 0 &&
+                  edited.lodMaterialMap[1] == SkeletalMeshNoMaterialRemap &&
+                  edited.sectionsToPrioritize[0] == 0);
+        }
+
+        // 원본이 없는 LOD와 없는 LOD는 고칠 수 없다.
+        for (const uint32 lod : {2u, 3u}) {
+            CHECK(EditSkeletalMeshLodSource(mesh, context, lod, scene.Input(shared, after, before),
+                                            lost)
+                      .Error() == ErrorCode::InvalidArgument);
+        }
+
+        CHECK(mesh.sourceLods.Size() == 3 && mesh.sourceLods[2].hasBakedSource && lost.IsEmpty());
+    }));
+}
+
 // 거부: LOD 0·끝을 넘는 번호·LOD 수 상한. 메시는 그대로다.
 TEST(MeshLodImport_RejectsLodNumbers) {
     LodScene<StaticMesh> scene;

@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "MeshReimportMenu.h"
+#include "Extensions/MeshEditorExtensions.h"
 
 #include "EditorMeshLog.h"
 #include "MeshLodImport.h"
@@ -202,6 +203,11 @@ void ReimportMesh(const WeakPtr<MeshEditorWindow>& weak,
     if (IsImporting(*window)) {
         Log::Warning(LogEditorMesh,
                      "The mesh reimport could not start because another import is running");
+        return;
+    }
+
+    // 재임포트의 Transaction은 셸이 연다.
+    if (whole && !window->Extensions().BeforeMeshEdit("Reimport")) {
         return;
     }
 

@@ -376,6 +376,55 @@ TEST(DynamicMeshComponent_UndoRestoresTheMesh) {
     CHECK(bench.Copy().Position(1).z == 2.0);
 }
 
+// 저장하지 않는 컴포넌트는 그리는 메시만 갖는다. 다시 켜면 지금 메시가 저장 값이 된다.
+TEST(DynamicMeshComponent_CanKeepTheMeshOutOfStorage) {
+    ComponentBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.EditMesh(&BuildRock));
+    World& world = *bench.world;
+    const Guid field = FieldOf(bench.types, "mesh");
+    uint32 notices = 0;
+    auto subscribed = world.Objects().TrySubscribe(
+        world.Access(), bench.component, NotifyTarget{field},
+        FieldChangeDelegate::CreateLambda([&notices](ObjectHandle, Guid) noexcept { ++notices; }));
+    REQUIRE(subscribed);
+
+    REQUIRE(bench.Edit([](DynamicMeshComponent& mesh) noexcept {
+        CHECK(mesh.StoresMesh());
+        return mesh.SetStoresMesh(false);
+    }));
+    CHECK(notices == 1 && bench.Copy().TriangleCount() == 11);
+    REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept { return Raise(mesh, 5, 4.0); }));
+    CHECK(notices == 1);
+    bench.Look([](DynamicMeshComponent& mesh) noexcept {
+        CHECK(mesh.Bounds().boxExtent == Vec3d(1.5, 1.0, 2.0) && mesh.ContentRevision() == 2);
+    });
+    REQUIRE(bench.Edit([](DynamicMeshComponent& component) noexcept {
+        return component.EditMesh([&](DynamicMesh&) noexcept {
+            CHECK(component.SetStoresMesh(true).Error() == ErrorCode::Busy);
+            return Done();
+        });
+    }));
+
+    const auto restore = [&](DetachedValue& value) noexcept -> Result<void> {
+        DetachedValue* const boxes[] = {&value};
+        const UndoTarget targets[] = {
+            {bench.component, Span<const Guid>(&field, 1), Span<DetachedValue* const>(boxes)}};
+        auto applied = ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(targets));
+        return applied ? Done() : Result<void>::Failure(applied.Error());
+    };
+    DetachedValue empty(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), bench.component, field, empty));
+    REQUIRE(
+        bench.Edit([](DynamicMeshComponent& mesh) noexcept { return mesh.SetStoresMesh(true); }));
+    DetachedValue full(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), bench.component, field, full));
+    REQUIRE(restore(empty));
+    CHECK(bench.Copy().TriangleCount() == 0);
+    REQUIRE(restore(full));
+    CHECK(bench.Copy().TriangleCount() == 11 && bench.Copy().Position(5).z == 4.0);
+}
+
 // 깨진 저장 값은 한 번 알리고 빈 메시로 다룬다. 다시 채울 수 있다.
 TEST(DynamicMeshComponent_CorruptStorageIsEmpty) {
     ErrorLogs logs;

@@ -35,6 +35,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class EditorAssetSession;
+class MeshEditorExtensions;
 class MorphTargetState;
 struct MeshFile;
 
@@ -70,6 +71,8 @@ public:
         const MeshFileReaderRegistry* readers = nullptr;
         // 실패 창과 알림을 띄울 창이다. null이면 로그만 남는다.
         AssetEditorWindow* window = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit MorphTargetImport(Allocator& allocator) noexcept;
@@ -157,6 +160,7 @@ private:
 
     Allocator& allocator_;
     MeshEditTarget target_;
+    MeshEditorExtensions* extensions_ = nullptr;
     EditDocument* document_ = nullptr;
     SharedPtr<MorphTargetState> state_;
     EditorAssetSession* assets_ = nullptr;

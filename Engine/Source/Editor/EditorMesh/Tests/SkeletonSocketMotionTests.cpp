@@ -5,6 +5,7 @@
 #include "../Private/Skeleton/SkeletonSocketMotion.h"
 #include "../Private/Skeleton/SkeletonSocketValues.h"
 
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/NamePool.h>

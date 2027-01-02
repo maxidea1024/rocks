@@ -7,11 +7,13 @@
 #include <Core/Function.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderBase/RenderNotices.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Textures/RenderTargetRef.h>
+#include <WorldIntegration/Rendering/RenderTargetPassSource.h>
 
 namespace rocks {
 
@@ -55,6 +57,8 @@ public:
         Clear,
         // copySource를 대상에 옮긴다.
         Copy,
+        // passes가 그린다.
+        Passes,
         // pixels를 대상에 올린다.
         Upload,
         // 대상을 읽는다. read가 요청의 번호다.
@@ -94,6 +98,8 @@ public:
         // 부른 쪽이 준 머티리얼이다(로그용).
         SceneMaterialRef source;
         LinearColor color;
+        // Passes가 그릴 것이다.
+        UniquePtr<RenderTargetPassSource> passes;
         // Copy가 읽는 대상과 부른 때의 GPU 텍스처 번호다(targetVersion과 같은 뜻).
         RenderTargetRef copySource;
         uint64 copySourceVersion = 0;

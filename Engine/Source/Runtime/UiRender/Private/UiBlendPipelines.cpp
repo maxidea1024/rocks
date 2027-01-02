@@ -11,7 +11,7 @@ constexpr LogCategory LogUiBlend{"UiRender"};
 } // namespace
 
 void UiBlendPipelines::Prepare(graphics::Device& device, render::ShaderSet& shaders,
-                               graphics::PixelFormat format, const UiBlendDraw& draw,
+                               const UiPipelineTarget& target, const UiBlendDraw& draw,
                                const UiPipelineStencil& stencil) noexcept {
     usize index = 0;
     if (!IndexOf(draw, stencil.mode, index)) {
@@ -24,9 +24,9 @@ void UiBlendPipelines::Prepare(graphics::Device& device, render::ShaderSet& shad
     }
 
     auto created = draw.rounded
-                       ? DrawBatchRenderer::CreateRoundedPicturePipeline(device, shaders, format,
+                       ? DrawBatchRenderer::CreateRoundedPicturePipeline(device, shaders, target,
                                                                          draw.source, stencil)
-                       : DrawBatchRenderer::CreateBlendPipeline(device, shaders, format, draw.blend,
+                       : DrawBatchRenderer::CreateBlendPipeline(device, shaders, target, draw.blend,
                                                                 draw.source, stencil);
     if (!created) {
         slot.failed = true;
@@ -36,7 +36,7 @@ void UiBlendPipelines::Prepare(graphics::Device& device, render::ShaderSet& shad
                    "the UI shaders are reloaded",
                    draw.rounded ? StringView("rounded box") : StringView("box"),
                    static_cast<uint32>(draw.blend), static_cast<uint32>(draw.source),
-                   graphics::PixelFormatName(format), ErrorCodeName(created.Error()));
+                   graphics::PixelFormatName(target.format), ErrorCodeName(created.Error()));
         return;
     }
 
@@ -47,6 +47,11 @@ graphics::PipelineHandle UiBlendPipelines::Find(const UiBlendDraw& draw,
                                                 UiStencilMode stencil) const noexcept {
     usize index = 0;
     return IndexOf(draw, stencil, index) ? slots_[index].pipeline : graphics::PipelineHandle{};
+}
+
+bool UiBlendPipelines::HasFailed(const UiBlendDraw& draw, UiStencilMode stencil) const noexcept {
+    usize index = 0;
+    return !IndexOf(draw, stencil, index) || slots_[index].failed;
 }
 
 void UiBlendPipelines::Retire(graphics::Device& device) noexcept {

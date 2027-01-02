@@ -81,7 +81,8 @@ Result<void> MeshSkeletonTools::Start(StartArgs&& args) noexcept {
                                           .mesh = args.mesh,
                                           .state = state.Value(),
                                           .window = args.window,
-                                          .platform = args.platform});
+                                          .platform = args.platform,
+                                          .blocked = Move(args.editsBlocked)});
     }
 
     if (started) {

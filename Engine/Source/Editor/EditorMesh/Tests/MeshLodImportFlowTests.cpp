@@ -4,6 +4,7 @@
 
 #include "../Private/MeshLodImport.h"
 #include "MeshDetailsLodGroupTestSupport.h"
+#include "MeshEditorExtensionTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 
 #include <MeshTools/Import/InterchangeMesh.h>
@@ -60,7 +61,8 @@ Result<void> ReadRock(Span<const AssetImportSource> sources,
 struct Flow {
     // importAllocator는 임포트 흐름만 쓰는 할당기다(없으면 장면의 것 — 할당 실패 시험).
     Flow(Scene& scene, MeshEditorKind kind, bool withReaders = true,
-         Allocator* importAllocator = nullptr) noexcept
+         Allocator* importAllocator = nullptr,
+         editor::MeshEditorExtensions* extensions = nullptr) noexcept
         : scene(scene), kind(kind), readers(scene.allocator), app(scene.allocator),
           script(scene.allocator), window(scene.allocator, "LOD Import"), files(scene) {
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
@@ -85,7 +87,8 @@ struct Flow {
                              .mesh = Mesh(),
                              .assets = &scene.assets.session,
                              .readers = withReaders ? &readers : nullptr,
-                             .window = &window})
+                             .window = &window,
+                             .extensions = extensions})
                     .IsOk();
         import->SetElement(SharedPtr<ui::Element>(root.Value()));
         import->SetPresenter(script.Presenter());
@@ -861,6 +864,23 @@ TEST(MeshLodImportFlow_SkeletalButtons) {
     Press(*recorded);
     flow.modal->RunAll();
     CHECK(flow.script.shown == 1 && flow.window.notices == 2u);
+}
+
+// 메시 도구의 변경을 먼저 적용하지 못하면 임포트하지 않고 까닭을 알린다.
+TEST(MeshLodImportFlow_MeshEditsComeFirst) {
+    SystemAllocator allocator;
+    mesh_editor_extension_test::MeshEditGate gate(allocator);
+    Scene scene;
+    REQUIRE(scene.ready);
+    Flow flow(scene, MeshEditorKind::Static, true, nullptr, &gate.extensions);
+    REQUIRE(flow.ready && flow.Put(RockFile, "rock") && flow.Pick(RockFile));
+    const usize lods = flow.Lods();
+    (void)flow.Import(1);
+    CHECK(gate.calls == 1u && flow.Lods() == lods && flow.window.errors == 1u &&
+          flow.window.notices == 0u);
+    gate.error = ErrorCode::None;
+    CHECK(flow.Import(1) == ErrorCode::None);
+    CHECK(gate.calls == 2u && flow.Lods() == lods + 1u && flow.window.errors == 1u);
 }
 
 } // namespace mesh_lod_import_flow_tests_file

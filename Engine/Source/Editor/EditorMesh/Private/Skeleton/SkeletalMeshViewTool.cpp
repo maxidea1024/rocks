@@ -4,6 +4,8 @@
 
 #include "SkeletalMeshViewTool.h"
 
+#include "../Extensions/MeshEditorExtensions.h"
+
 #include "../EditorMeshLog.h"
 #include "../Preview/MeshPreviewState.h"
 #include "SkeletonState.h"
@@ -185,6 +187,9 @@ void SkeletalMeshViewTool::Release() noexcept {
     assetsRead_ = {};
     modelChanged_ = {};
     gizmoHoldsLeft_ = false;
+    pressed_ = nullptr;
+    extensionOverlay_.Reset();
+    layers_.Reset();
     boneSize_.Release();
     overlay_->ClearAll();
     overlay_->HideClothValue();
@@ -208,7 +213,49 @@ Result<void> SkeletalMeshViewTool::MountOverlay() noexcept {
         added = layers.Value()->TryAddSlot(SharedPtr<ui::Element>(guide_), 1);
     }
 
-    return added ? args_.viewport->SetOverlay(SharedPtr<ui::Element>(layers.Value())) : Move(added);
+    // 글은 입력을 받지 않고, 그 위에 놓는 확장의 화면은 받는다.
+    auto root = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    root.Value()->SetVisibility(ui::Visibility::SelfHitTestInvisible);
+    if (added) {
+        added = root.Value()->TryAddSlot(SharedPtr<ui::Element>(layers.Value()), 0);
+    }
+
+    if (added) {
+        added = args_.viewport->SetOverlay(SharedPtr<ui::Element>(root.Value()));
+    }
+
+    if (added) {
+        layers_ = Move(root.Value());
+    }
+
+    return added;
+}
+
+Result<void>
+SkeletalMeshViewTool::SetExtensionOverlay(const SharedPtr<ui::Element>& overlay) noexcept {
+    if (!layers_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (extensionOverlay_) {
+        (void)layers_->RemoveChild(*extensionOverlay_);
+        extensionOverlay_.Reset();
+    }
+
+    if (!overlay) {
+        return Result<void>::Success();
+    }
+
+    auto added = layers_->TryAddSlot(overlay, 1);
+    if (added) {
+        extensionOverlay_ = overlay;
+    }
+
+    return added;
 }
 
 void SkeletalMeshViewTool::Redraw() noexcept {
@@ -316,7 +363,17 @@ Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
     }
 
     if (drawn) {
-        drawn = gizmo_.Append(projection.Value(), out);
+        if (ExtensionBlocks()) {
+            gizmo_.Hide();
+        } else {
+            drawn = gizmo_.Append(projection.Value(), out);
+        }
+    }
+
+    if (drawn) {
+        if (EditorPreviewViewportTool* const extension = Extension()) {
+            drawn = extension->DrawElements(view, out);
+        }
     }
 
     if (!drawn) {
@@ -371,9 +428,12 @@ uint32 SkeletalMeshViewTool::UpdateNames(const SkeletonViewFrame& frame,
 // ---- 고르기 ----
 
 void SkeletalMeshViewTool::OnClick(const EditorViewportClick& click) noexcept {
-    (void)click;
     picker_.Forget();
-    if (!IsPainting()) {
+    if (EditorPreviewViewportTool* const extension = Extension()) {
+        extension->OnClick(click);
+    }
+
+    if (!BlocksPicking()) {
         picker_.Remember(pose_);
     }
 }
@@ -402,6 +462,11 @@ void SkeletalMeshViewTool::OnMarquee(const EditorViewportMarquee& marquee) noexc
         return;
     }
 
+    if (ExtensionBlocks()) {
+        Extension()->OnMarquee(marquee);
+        return;
+    }
+
     const Optional<EditorViewportProjection> projection = ProjectionOf(*args_.viewport);
     if (!projection.HasValue()) {
         return;
@@ -427,7 +492,7 @@ void SkeletalMeshViewTool::WarnPick(ErrorCode error) const noexcept {
 }
 
 bool SkeletalMeshViewTool::Focus() noexcept {
-    if (args_.viewport == nullptr || IsPainting()) {
+    if (args_.viewport == nullptr || BlocksPicking()) {
         return false;
     }
 
@@ -452,7 +517,33 @@ bool SkeletalMeshViewTool::Focus() noexcept {
 // ---- 칠하기 도구와 gizmo로 넘기는 입력 ----
 
 bool SkeletalMeshViewTool::BlocksPicking() const noexcept {
-    return IsPainting();
+    return IsPainting() || ExtensionBlocks();
+}
+
+EditorPreviewViewportTool* SkeletalMeshViewTool::Extension() const noexcept {
+    return args_.extensions != nullptr && !IsPainting() ? args_.extensions->ViewportTool()
+                                                        : nullptr;
+}
+
+bool SkeletalMeshViewTool::ExtensionBlocks() const noexcept {
+    const EditorPreviewViewportTool* const extension = Extension();
+    return extension != nullptr && extension->BlocksPicking();
+}
+
+bool SkeletalMeshViewTool::OnKey(const EditorViewportKey& key) noexcept {
+    EditorPreviewViewportTool* const extension = Extension();
+    return extension != nullptr && extension->OnKey(key);
+}
+
+bool SkeletalMeshViewTool::OnWheel(const EditorViewportPointer& pointer, float notches) noexcept {
+    EditorPreviewViewportTool* const extension = Extension();
+    return extension != nullptr && extension->OnWheel(pointer, notches);
+}
+
+Optional<input::MouseCursor>
+SkeletalMeshViewTool::Cursor(const EditorViewportPointer& pointer) const noexcept {
+    const EditorPreviewViewportTool* const extension = Extension();
+    return extension != nullptr ? extension->Cursor(pointer) : Optional<input::MouseCursor>();
 }
 
 bool SkeletalMeshViewTool::OnKeyEvent(const ui::KeyEvent& key) noexcept {
@@ -466,15 +557,30 @@ bool SkeletalMeshViewTool::OnKeyEvent(const ui::KeyEvent& key) noexcept {
         return true;
     }
 
-    return !IsPainting() && args_.socketCommands && args_.socketCommands->ProcessKey(key);
+    if (EditorPreviewViewportTool* const extension = Extension();
+        extension != nullptr && extension->OnKeyEvent(key)) {
+        return true;
+    }
+
+    return !BlocksPicking() && args_.socketCommands && args_.socketCommands->ProcessKey(key);
 }
 
 EditorViewportGizmoModes* SkeletalMeshViewTool::GizmoModes() noexcept {
-    return IsPainting() ? nullptr : &gizmo_;
+    if (IsPainting()) {
+        return nullptr;
+    }
+
+    return ExtensionBlocks() ? Extension()->GizmoModes() : &gizmo_;
 }
 
 bool SkeletalMeshViewTool::OnPress(const EditorViewportPointer& pointer) noexcept {
-    gizmoHoldsLeft_ = !IsPainting() && gizmo_.OnPress(pointer);
+    EditorPreviewViewportTool* const extension = Extension();
+    pressed_ = extension != nullptr && extension->OnPress(pointer) ? extension : nullptr;
+    if (pressed_ != nullptr) {
+        return true;
+    }
+
+    gizmoHoldsLeft_ = !BlocksPicking() && gizmo_.OnPress(pointer);
     if (gizmoHoldsLeft_) {
         return true;
     }
@@ -483,6 +589,14 @@ bool SkeletalMeshViewTool::OnPress(const EditorViewportPointer& pointer) noexcep
 }
 
 void SkeletalMeshViewTool::OnDrag(const EditorViewportPointer& pointer) noexcept {
+    if (pressed_ != nullptr) {
+        if (EditorPreviewViewportTool* const extension = Extension(); extension == pressed_) {
+            extension->OnDrag(pointer);
+        }
+
+        return;
+    }
+
     if (gizmoHoldsLeft_) {
         gizmo_.OnDrag(pointer);
         return;
@@ -492,6 +606,17 @@ void SkeletalMeshViewTool::OnDrag(const EditorViewportPointer& pointer) noexcept
 }
 
 void SkeletalMeshViewTool::OnRelease(const EditorViewportPointer& pointer) noexcept {
+    if (pressed_ != nullptr) {
+        EditorPreviewViewportTool* const extension = Extension();
+        const bool live = extension == pressed_;
+        pressed_ = nullptr;
+        if (live) {
+            extension->OnRelease(pointer);
+        }
+
+        return;
+    }
+
     if (gizmoHoldsLeft_) {
         gizmoHoldsLeft_ = false;
         gizmo_.OnRelease(pointer);
@@ -502,6 +627,17 @@ void SkeletalMeshViewTool::OnRelease(const EditorViewportPointer& pointer) noexc
 }
 
 void SkeletalMeshViewTool::OnPressLost() noexcept {
+    if (pressed_ != nullptr) {
+        EditorPreviewViewportTool* const extension = Extension();
+        const bool live = extension == pressed_;
+        pressed_ = nullptr;
+        if (live) {
+            extension->OnPressLost();
+        }
+
+        return;
+    }
+
     if (gizmoHoldsLeft_) {
         gizmoHoldsLeft_ = false;
         gizmo_.OnPressLost();
@@ -512,6 +648,14 @@ void SkeletalMeshViewTool::OnPressLost() noexcept {
 }
 
 void SkeletalMeshViewTool::OnOtherButtonDown(EditorViewportButton button) noexcept {
+    if (pressed_ != nullptr) {
+        if (EditorPreviewViewportTool* const extension = Extension(); extension == pressed_) {
+            extension->OnOtherButtonDown(button);
+        }
+
+        return;
+    }
+
     if (!gizmoHoldsLeft_) {
         args_.paint->OnOtherButtonDown(button);
     }
@@ -522,12 +666,20 @@ void SkeletalMeshViewTool::OnHover(const Optional<EditorViewportPointer>& pointe
         args_.paint->OnHover(pointer);
     }
 
-    gizmo_.OnHover(IsPainting() ? Optional<EditorViewportPointer>() : pointer);
+    if (EditorPreviewViewportTool* const extension = Extension()) {
+        extension->OnHover(pointer);
+    }
+
+    gizmo_.OnHover(BlocksPicking() ? Optional<EditorViewportPointer>() : pointer);
 }
 
 void SkeletalMeshViewTool::OnViewFocusLost() noexcept {
     if (args_.paint != nullptr) {
         args_.paint->OnViewFocusLost();
+    }
+
+    if (EditorPreviewViewportTool* const extension = Extension()) {
+        extension->OnViewFocusLost();
     }
 }
 

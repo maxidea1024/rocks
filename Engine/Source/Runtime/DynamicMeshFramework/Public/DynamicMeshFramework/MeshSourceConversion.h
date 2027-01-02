@@ -7,7 +7,7 @@
 #include <DynamicMeshFramework/MeshReadReport.h>
 #include <DynamicMeshFramework/MeshWriteOptions.h>
 
-// 정적 메시 에셋의 원본(MeshSource)과 DynamicMesh 사이의 변환이다(UE FMeshDescriptionToDynamicMesh,
+// 메시 에셋의 원본(MeshSource)과 DynamicMesh 사이의 변환이다(UE FMeshDescriptionToDynamicMesh,
 // FDynamicMeshToMeshDescription — Docs/Design/DynamicMesh 5.6.2절). World가 필요 없고 어느
 // 스레드에서나 부른다.
 //
@@ -46,10 +46,14 @@ struct DynamicMeshAttributeName {
 // 쓴다. 원본에 법선이 없고 딱딱한 모서리만 있으면 법선 층을 켜고 0을 담는다. 어느 쪽이든
 // RecomputeNormals가 딱딱한 모서리를 지켜 다시 센다.
 //
+// 스킨 가중치(SkinWeights, SkinWeights-<이름>)와 morph의 위치 차이(Morph-<이름>)는 이름이 같은 층이
+// 된다. 기본 가중치는 이름이 빈 층이다. 합이 맞지 않는 가중치는 비율을 지켜 맞춘다.
+//
 // 길이가 0인 법선과 접선은 그대로 둔다(원본에서 "빌드가 계산할 값"이라는 뜻이다). 유한하지 않은
-// 값은 법선·접선이면 0, UV면 그 성분만 0, 가중치면 0, 색이면 흰색으로 고친다(SanitizeMeshSource와
-// 같다). 옮기지 않는 것: 다각형, 삼각형이 쓰지 않는 모서리와 코너, 머티리얼 슬롯 이름
-// (ReadMaterialSlotNames로 따로 읽는다), 부분 이름, 스킨 가중치, 모프 타깃, 그 밖의 사용자 속성.
+// 값은 법선·접선이면 0, UV면 그 성분만 0, 가중치와 morph면 0, 색이면 흰색으로
+// 고친다(SanitizeMeshSource와 같다). 옮기지 않는 것: 다각형, 삼각형이 쓰지 않는 모서리와 코너,
+// 머티리얼 슬롯 이름 (ReadMaterialSlotNames로 따로 읽는다), 부분 이름, morph의 법선
+// 차이(MorphNormal-<이름>. 없으면 스킨 메시 빌드가 다시 센다), 그 밖의 사용자 속성.
 //
 // 오류: source가 ValidateMeshSource를 통과하지 못하면 그 오류이고 failure를 채운다. 그 밖은
 // CapacityExceeded와 allocator 오류다. 실패하면 mesh와 report는 그대로다.
@@ -71,6 +75,9 @@ ReadMaterialSlotNames(const MeshSource& source, Array<StringView>& names) noexce
 // 법선 층이 있으면 그 이음매가 딱딱한 모서리(IsHard)가 된다. 값이 없는 삼각형은 법선·접선·종법선의
 // 부호·UV가 0이고 색이 흰색이다. 0인 법선은 정적 메시 빌드가 다시 센다. materialSlotNames는
 // source의 내용을 가리켜도 된다.
+//
+// 스킨 가중치와 morph 층은 위의 이름으로 담는다. 층의 이름이 원본 속성의 이름 규칙에 맞지 않으면
+// InvalidArgument다.
 //
 // 오류: float에 담을 수 없는 위치는 Overflow, 머티리얼 번호가 MeshMaxPolygonGroups 이상이거나
 // materialSlotNames가 그보다 많거나 묶음·가중치 층이 255개를 넘으면 CapacityExceeded, 그 밖은

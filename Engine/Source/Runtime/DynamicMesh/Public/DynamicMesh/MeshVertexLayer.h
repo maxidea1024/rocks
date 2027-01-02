@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Math/Vector3.h>
 #include <DynamicMesh/MeshEditStatus.h>
 #include <DynamicMesh/MeshIdTable.h>
+#include <DynamicMesh/MeshIndexTriple.h>
 #include <DynamicMesh/MeshLayerKey.h>
 
 namespace rocks {
@@ -34,6 +36,8 @@ private:
 
     // from에서 to로 t만큼 간 값을 target에 쓴다.
     void Mix(uint32 target, uint32 from, uint32 to, double t) noexcept;
+    // 세 정점의 값을 weights의 비율로 섞어 target에 쓴다.
+    void Mix(uint32 target, const MeshIndexTriple& from, const Vec3d& weights) noexcept;
 
     const DynamicMesh* mesh_ = nullptr;
     detail::MeshIdTable<float> values_;

@@ -8,6 +8,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <RenderGraph/RenderTargetPasses.h>
 #include <UiCore/Rendering/ColorVision.h>
 #include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiFramePacket.h>
@@ -113,6 +114,9 @@ struct UiWindowOutput {
 //   // 프레임 함수는 LaneUiRenderer가 게시한다(packet.Renderer()->Render(context, packet)).
 class ROCKS_UIRENDER_API UiLaneRenderer {
 public:
+    // AddTargetBatch 한 번이 만드는 파이프라인 수의 한도다. 나머지는 다음 프레임에 만든다.
+    static constexpr uint32 TargetPipelinesPerCall = 4;
+
     struct Stats {
         uint64 graphsExecuted = 0;
         uint64 targetsFailed = 0;
@@ -250,6 +254,15 @@ public:
     // UI 묶음(텍스처 없는 명령 — 단색·둥근 상자)을 장면 대상에 이어 그리는 pass를 더한다(장면 기록
     // 함수가 표식·배경을 UI 셰이더로 그릴 때). 첫 pass면 장면 clear 색으로 지운다.
     Result<void> AddBatchToScene(UiScenePassContext& scene, const UiFrameBatch& batch) noexcept;
+
+    // batch를 게임의 render target에 이어 그리는 pass를 더한다(Docs/Design/ScreenCanvas 7장,
+    // LaneUiRenderer::RecordTargetPasses가 만든 요청이 부른다). 대상에는 선형 값을 쓴다. 첫 pass를
+    // 더하기 전에 모두 확인하므로 NotReady면 그래프에 아무것도 더하지 않았다. 다음 프레임에 다시
+    // 부른다. NotReady: 닫혀 있음, 텍스처나 머티리얼을 아직 올리는 중, 파이프라인을 만드는 중(한
+    // 번에 TargetPipelinesPerCall개). 그 밖의 오류: 배경 흐림과 유리, 대상 자신을 읽는 명령은
+    // InvalidArgument, 놓거나 만들지 못한 텍스처·머티리얼·파이프라인은 DependencyFailed.
+    Result<void> AddTargetBatch(const render::RenderTargetPassContext& context,
+                                const UiFrameBatch& batch) noexcept;
 
     // --- 창 표면(렌더 lane — LaneUiRenderer의 표면 작업이 부른다) ---
 
@@ -409,6 +422,17 @@ private:
 
     // format 대상을 그리는 묶음이다(감마 또는 선형 — Docs/Design/UiToolkit 53.8절 4항).
     Pipelines& PipelinesFor(graphics::PixelFormat format) noexcept;
+    // output에 그리는 묶음이다. 없으면 null이다.
+    Pipelines* FindPipelines(const UiPipelineTarget& output) noexcept;
+    // format인 render target의 묶음을 찾거나 더한다. 새 묶음은 비어 있다.
+    Result<Pipelines*> TargetPipelinesFor(graphics::PixelFormat format) noexcept;
+    // batch를 그릴 파이프라인을 만든다. 다 만들지 못했으면 NotReady다.
+    Result<void> PrepareTargetPipelines(graphics::Device& device, Pipelines& pipelines,
+                                        const UiFrameBatch& batch, bool stencil) noexcept;
+    // batch가 읽는 텍스처를 모두 지금 읽을 수 있는지 본다.
+    Result<void> CheckTargetReads(const render::RenderTargetPassContext& context,
+                                  const UiFrameBatch& batch,
+                                  Span<const detail::UiMaterialBinding*> materials) noexcept;
     // 감마·선형 묶음을 만든다. 실패하면 만든 것을 모두 Retire한다.
     Result<void> BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
                                    UniquePtr<Pipelines>& gamma,
@@ -474,11 +498,15 @@ private:
         // UI 층에 그릴 때 그 아래에 놓일 장면 층이다. 있으면 배경 흐림이 장면 위에 지금까지의 UI를
         // 얹은 그림을 읽는다(Docs/Design/Renderer 51.8.17절).
         render::GraphTexture scene{};
+        // 이미 푼 머티리얼이다(ResolveMaterials). null이면 AddBatchPass가 푼다.
+        const Span<const detail::UiMaterialBinding*>* materials = nullptr;
+        // 마지막 pass가 그린 것을 알릴 곳이다. null이면 알리지 않는다.
+        const render::RenderTargetPassReport* report = nullptr;
     };
 
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
                               const UiFrameBatch& batch, uint32 width, uint32 height,
-                              UiMaterialTargetKind targetKind, graphics::PixelFormat format,
+                              UiMaterialTargetKind targetKind, const UiPipelineTarget& output,
                               const BatchTarget& target,
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
@@ -550,18 +578,17 @@ private:
     Result<Span<const detail::UiMaterialBinding*>>
     ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
                      const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
-                     graphics::PixelFormat format, graphics::PixelFormat depthFormat) noexcept;
+                     const UiPipelineTarget& output, graphics::PixelFormat depthFormat) noexcept;
     Result<const detail::UiMaterialBinding*>
     ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
                     const DrawCommand& command, UiMaterialTargetKind targetKind,
-                    graphics::PixelFormat format, const UiPipelineStencil& stencil) noexcept;
+                    const UiPipelineTarget& output, const UiPipelineStencil& stencil) noexcept;
     detail::UiMaterialGpuState* PrepareMaterialState(graphics::Device& device, UiMaterialId id,
                                                      const UiMaterialRow& row) noexcept;
-    detail::UiMaterialPipeline* PrepareMaterialPipeline(graphics::Device& device,
-                                                        const UiMaterialRow& row, bool roundedBox,
-                                                        UiMaterialTargetKind targetKind,
-                                                        graphics::PixelFormat format, bool noEncode,
-                                                        const UiPipelineStencil& stencil) noexcept;
+    detail::UiMaterialPipeline*
+    PrepareMaterialPipeline(graphics::Device& device, const UiMaterialRow& row, bool roundedBox,
+                            UiMaterialTargetKind targetKind, const UiPipelineTarget& output,
+                            bool noEncode, const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
     // resources가 쥔 Project 집합이 바뀌었으면 따라간다. 실패하면 앞 집합을 계속 쓰고 Error를
     // 집합마다 한 번 남긴다.
@@ -622,6 +649,9 @@ private:
     // 대상 혼합 공간마다의 묶음이다(53.8절 4항 — 열려 있으면 둘 다 있다).
     UniquePtr<Pipelines> gammaPipelines_;
     UniquePtr<Pipelines> linearPipelines_;
+    // 게임의 render target 형식마다의 묶음이다. 쓰는 파이프라인만 처음 그릴 때 만든다. 이미 더한
+    // pass가 가리키므로 닫을 때까지 지우지 않는다.
+    Array<UniquePtr<Pipelines>> targetPipelines_;
     ColorVisionSettings colorVision_;
     // 색각 파이프라인과 사본 텍스처 slot이다(처음 쓸 때 만든다 — 창 형식).
     graphics::PipelineHandle colorVisionPipeline_{};

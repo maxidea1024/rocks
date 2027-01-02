@@ -45,6 +45,24 @@ ROCKS_EDITORBACKEND_API Result<void> EditRecorded(TransactionHistory& history,
                                                   const RecordedWrite& write,
                                                   bool* reverted = nullptr) noexcept;
 
+// 이미 열린 Transaction 안에서 objects를 고치는 EditRecorded다. 바깥 기록 하나에 함께 든다.
+// 실패하면 객체만 되돌리고 바깥 Transaction은 열린 채 남는다. 메시 도구의 수락처럼 앞의 편집은
+// 살리고 에셋에 적용하는 것만 실패할 수 있을 때 쓴다. title은 로그에 쓴다.
+//
+// 사용 예:
+//   auto token = history.BeginToken("Smooth Mesh");
+//   ... 편집 중인 메시를 바꾼다 ...
+//   if (auto applied = EditInsideTransaction(history, packages, "Apply Mesh", objects, write);
+//       !applied) { /* 앞의 편집은 남는다 */ }
+//   (void)token.Value().End();
+//
+// 오류: 열린 Transaction이 없음 NotFound, 적용 중이거나 다른 편집이 열려 있음 Busy, 나머지와
+// reverted는 EditRecorded와 같다.
+ROCKS_EDITORBACKEND_API Result<void>
+EditInsideTransaction(TransactionHistory& history, EditorPackageSet& packages, StringView title,
+                      Span<const ObjectHandle> objects, const RecordedWrite& write,
+                      bool* reverted = nullptr) noexcept;
+
 // 도중에 실패한 편집의 열린 Transaction을 취소해 고친 값을 모두 되돌린다. 되돌렸으면 참이다.
 // 되돌리지 못했으면 Error 로그를 남기고 Transaction을 닫는다(고친 값과 기록이 남아 사용자가 실행
 // 취소할 수 있다).

@@ -24,6 +24,7 @@ namespace rocks::editor {
 
 class AssetEditorWindow;
 class MaterialParameterEditor;
+class MeshEditorExtensions;
 class NameFindPanel;
 class NameReplacer;
 class TransactionHistory;
@@ -46,6 +47,8 @@ public:
         MaterialParameterEditor* parameters = nullptr;
         // 고치지 못한 것을 알릴 창이다. 없어도 된다.
         AssetEditorWindow* window = nullptr;
+        // 메시를 고치기 전에 알릴 확장들이다(Docs/Design/MeshModeling 3.4절 — 없어도 된다).
+        MeshEditorExtensions* extensions = nullptr;
     };
 
     explicit NameFindTab(Allocator& allocator) noexcept;

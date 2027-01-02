@@ -204,7 +204,11 @@ private:
             return read;
         }
 
-        return ReadWeightLayers();
+        if (auto read = ReadWeightLayers(); !read) {
+            return read;
+        }
+
+        return ReadNamedLayers();
     }
 
     uint32 FindCorner(StringView name) const noexcept {
@@ -479,8 +483,7 @@ private:
             const Span<const float> values = source_.FloatValues(attribute, channel);
             MeshVertexLayer& layer = *mesh_.Attributes().WeightLayer(channel);
             for (const uint32 vertex : mesh_.Vertices()) {
-                const uint32 original =
-                    vertex < sourceCount ? vertex : originals_[vertex - sourceCount];
+                const uint32 original = SourceVertex(vertex);
                 const bool finite = math::IsFinite(values[original]);
                 (void)layer.Set(vertex, finite ? values[original] : 0.0f);
                 report_.fixedValues += finite || vertex >= sourceCount ? 0 : 1;
@@ -488,6 +491,101 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 메시의 정점이 온 원본의 정점이다.
+    uint32 SourceVertex(uint32 vertex) const noexcept {
+        const uint32 count = source_.Count(MeshElement::Vertex);
+        return vertex < count ? vertex : originals_[vertex - count];
+    }
+
+    // 스킨 가중치와 morph다. 이름은 접두 뒤의 글자다.
+    Result<void> ReadNamedLayers() noexcept {
+        for (uint32 attribute = 0; attribute < source_.AttributeCount(); ++attribute) {
+            const MeshAttributeInfo info = source_.AttributeInfo(attribute);
+            if (info.element != MeshElement::Vertex) {
+                continue;
+            }
+
+            auto read = Result<void>::Success();
+            if (info.type == MeshValueType::BoneInfluences) {
+                if (EqualsIgnoringAsciiCase(info.name, MeshAttributeName::SkinWeights)) {
+                    read = ReadSkinLayer(attribute, StringView());
+                } else if (MatchesMeshAttributePrefix(info.name,
+                                                      MeshAttributeName::SkinWeightsPrefix)) {
+                    read = ReadSkinLayer(attribute,
+                                         After(info.name, MeshAttributeName::SkinWeightsPrefix));
+                }
+            } else if (info.type == MeshValueType::SparseVec3 &&
+                       MatchesMeshAttributePrefix(info.name, MeshAttributeName::MorphPrefix)) {
+                read = ReadMorphLayer(attribute, After(info.name, MeshAttributeName::MorphPrefix));
+            }
+
+            if (!read) {
+                return read;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static StringView After(StringView name, StringView prefix) noexcept {
+        return StringView(name.Data() + prefix.ByteCount(), name.ByteCount() - prefix.ByteCount());
+    }
+
+    Result<void> ReadSkinLayer(uint32 attribute, StringView name) noexcept {
+        auto index = mesh_.Attributes().AddSkinLayer(name);
+        if (!index) {
+            return Result<void>::Failure(index.Error());
+        }
+
+        // 검증이 정점마다 본 MeshMaxSourceInfluences개까지만 받는다.
+        static_assert(MeshMaxSourceInfluences <= MeshBoneWeights::MaxCount);
+        static_assert(BoneWeightTotal == MeshBoneWeights::Total);
+        MeshSkinLayer& layer = *mesh_.Attributes().SkinLayer(index.Value());
+        for (const uint32 vertex : mesh_.Vertices()) {
+            MeshBoneWeight items[MeshMaxSourceInfluences];
+            uint32 count = 0;
+            uint32 total = 0;
+            for (const BoneInfluence& influence :
+                 source_.Influences(attribute, SourceVertex(vertex))) {
+                items[count++] = {influence.boneIndex, influence.weight};
+                total += influence.weight;
+            }
+
+            (void)layer.Set(vertex,
+                            MeshBoneWeights::From(Span<const MeshBoneWeight>(items, count)));
+            const bool broken = count != 0 && total != BoneWeightTotal;
+            report_.fixedValues += broken && IsOriginal(vertex) ? 1 : 0;
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadMorphLayer(uint32 attribute, StringView name) noexcept {
+        auto index = mesh_.Attributes().AddMorphLayer(name);
+        if (!index) {
+            return Result<void>::Failure(index.Error());
+        }
+
+        MeshMorphLayer& layer = *mesh_.Attributes().MorphLayer(index.Value());
+        for (const MeshSparseVec3& item : source_.SparseValues(attribute)) {
+            const bool finite = item.value.IsFinite();
+            (void)layer.Set(item.index, finite ? item.value : Vec3());
+            report_.fixedValues += finite ? 0 : 1;
+        }
+
+        for (const uint32 vertex : mesh_.Vertices()) {
+            if (!IsOriginal(vertex)) {
+                (void)layer.Set(vertex, layer.Get(SourceVertex(vertex)));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    bool IsOriginal(uint32 vertex) const noexcept {
+        return vertex < source_.Count(MeshElement::Vertex);
     }
 
     Result<void> ReadPolygons() noexcept {

@@ -1,3 +1,4 @@
+#include <UiRender/LaneUiRenderer.h>
 #include <UiWorld/GameViewportUi.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -730,6 +731,16 @@ ui::Application& GameViewportUi::App() noexcept {
     return app_;
 }
 
+Result<void> GameViewportUi::AttachRenderer(ui::LaneUiRenderer& renderer,
+                                            ui::VectorImageResolver* vectorImages) noexcept {
+    auto attached = AttachRenderer(static_cast<ui::UiRenderer&>(renderer), vectorImages);
+    if (attached) {
+        laneRenderer_ = &renderer;
+    }
+
+    return attached;
+}
+
 Result<void> GameViewportUi::AttachRenderer(ui::UiRenderer& renderer,
                                             ui::VectorImageResolver* vectorImages) noexcept {
     if (surfaces_) {
@@ -758,6 +769,7 @@ void GameViewportUi::DetachRenderer() noexcept {
     app_.SetVectorImageResolver(nullptr);
     surfaces_.Reset();
     renderer_ = nullptr;
+    laneRenderer_ = nullptr;
     // 숨긴 화면은 더 기록하지 않을 수 있다. 다시 기록하면 그 프레임 값을 낸다.
     statistics_.Withdraw();
 }

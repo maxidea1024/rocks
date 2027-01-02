@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RenderBase/RenderLane.h>
+#include <RenderGraph/RenderTargetPasses.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiMaterialTable.h>
@@ -165,6 +166,17 @@ public:
     // buffer를 frame arena로 복사한 packet을 만든다(처리기가 프레임을 직접 잡는 경우 — Sandbox).
     // buffer의 장면 packet은 arena로 옮겨진다.
     Result<UiFramePacket> RecordWindows(FrameArena& arena, UiDrawBuffer& buffer) noexcept;
+
+    // batch를 frame arena로 복사해, 게임의 render target에 이어 그리는 pass를 만든다(Docs/Design/
+    // ScreenCanvas 7장). 돌려준 것은 arena와 수명이 같다. 좌표는 대상의 픽셀이고 대상에는 선형 값을
+    // 쓴다. 머티리얼의 시간은 요청이 정한다. 그릴 준비가 되지 않았으면 pass가 NotReady를
+    // 돌려주므로, 요청하는 쪽이 다음 프레임에 batch를 다시 기록한다. 오류: 배경 흐림이나 유리가
+    // 있으면 InvalidArgument, 할당 실패는 그 오류.
+    //
+    // 사용 예(RenderTargetPassSource::Record):
+    //   return renderer.RecordTargetPasses(arena, batch);
+    Result<const render::RenderTargetPasses*> RecordTargetPasses(FrameArena& arena,
+                                                                 const DrawBatch& batch) noexcept;
 
     usize LiveTextures() const noexcept;
     usize LiveWindowSurfaces() const noexcept;

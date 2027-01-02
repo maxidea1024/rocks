@@ -19,6 +19,7 @@
 #include <RenderBase/ShaderParameters.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
 #include <RenderGraph/RenderGraph.h>
@@ -158,6 +159,7 @@ struct Bench {
         packet.scene = Scene;
         packet.changes = changes;
         packet.views = Span<const ViewDesc>(views, viewCount);
+        packet.targetDraws = targetDraws;
         RenderGraph graph(graphs.Next());
         if (!renderer.ApplyFrame(packet, graphs.frame) ||
             !gpu.UploadScene(graphs.device, graphs.handles, Scene)) {
@@ -225,6 +227,8 @@ struct Bench {
     RendererSystemSettings settings;
     ViewDesc views[2];
     usize viewCount = 1;
+    // 프레임에 싣는 render target 그리기다.
+    RenderTargetDrawList targetDraws;
     Array<StringView> passes{graphs.allocator};
     bool opened = false;
 };

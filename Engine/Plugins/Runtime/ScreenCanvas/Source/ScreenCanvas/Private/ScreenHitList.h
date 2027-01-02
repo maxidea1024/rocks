@@ -4,7 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
-#include <ScreenCanvas/ScreenHitOptions.h>
+#include <ScreenCanvasBase/ScreenHitOptions.h>
 #include <UiCore/Geometry.h>
 
 namespace rocks {

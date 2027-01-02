@@ -91,6 +91,11 @@ Result<void>
 ScreenCanvas::SelectActorsInRectangle(Vec2 from, Vec2 to, Array<ObjectHandle>& actors,
                                       const ScreenSelectOptions& options) const noexcept {
     actors.Clear();
+    if (target_.drawing != nullptr) {
+        // 시점이 없다.
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     if (target_.world == nullptr || !from.IsFinite() || !to.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -116,7 +121,7 @@ ScreenCanvas::SelectActorsInRectangle(Vec2 from, Vec2 to, Array<ObjectHandle>& a
             return;
         }
 
-        const CornerBox<Vec2> screen = ScreenBoxOf(target_.context.view, box);
+        const CornerBox<Vec2> screen = ScreenBoxOf(target_.view, box);
         if (screen.isEmpty) {
             return;
         }
