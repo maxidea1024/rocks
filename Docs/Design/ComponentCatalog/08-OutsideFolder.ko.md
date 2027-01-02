@@ -21,9 +21,9 @@
 
 | 분류 | 수 | 절 |
 |---|---|---|
-| 필수 | 56 | 8.4절. 묶음 CM0·CM2·CM12–CM21 |
+| 필수 | 55 | 8.4절. 묶음 CM0·CM2·CM12–CM21 |
 | 대체 | 2 | 8.3절 |
-| 제외 | 8 | 8.3절 |
+| 제외 | 9 | 8.3절 |
 | 후속(P3·프로필·별도 기능 문서) | 38(+ Chaos field 보조 클래스 25) | 8.3절 |
 | 편집기 쪽 | 9 | 8.3절. 런타임 카탈로그 밖, 에디터 문서 |
 | 컴포넌트 아님 | 13 | 8.3절 |
@@ -41,6 +41,7 @@
 | `UAtmosphericFogComponent`(`RT/Engine/Classes/Atmosphere/AtmosphericFogComponent.h:21`) | `UE_DEPRECATED(4.26, "Please use the SkyAtmosphere component instead.")` | `SkyAtmosphereComponent`(1부 3.4절) |
 | `ULandscapeMeshCollisionComponent_DEPRECATED`(`RT/Landscape/Classes/LandscapeMeshCollisionComponent.h:24`) | `UE_DEPRECATED(5.7, …)` — edit layer 없는 지형 제거와 함께 폐기 | `TerrainCollisionComponent` |
 | `UGeometryCollectionISMPoolComponent`·`UGeometryCollectionISMPoolDebugDrawComponent`(`RT/Experimental/GeometryCollectionEngine/Public/GeometryCollection/GeometryCollectionISMPoolComponent.h:349`, `GeometryCollectionISMPoolDebugDrawComponent.h:13`) | `UE_DEPRECATED(5.6, "… please use UISMPoolComponent instead.")` | `UISMPoolComponent`(후속 — 파괴, CD14) |
+| `UActorTextureStreamingBuildDataComponent` | 편집기 전용이고, Actor마다 빌드한 스트리밍 데이터를 레벨로 옮길 때만 쓴다. Rocks의 텍스처 스트리밍은 레벨 빌드 데이터를 쓰지 않는다([텍스처 스트리밍](../TextureStreaming/README.ko.md) 4.1절: 메시와 머티리얼의 값은 쿠킹할 때, 물체의 값은 실행 중에 구한다). 2027-01-01 렌더와 합의 | — |
 
 **대체**
 
@@ -157,7 +158,6 @@
 |---|---|---|---|
 | `UHLODInstancedStaticMeshComponent` | `HlodInstancedStaticMeshComponent`(CD24) | CR36, CM6 | CM19 |
 | `UHLODInstancedSkinnedMeshComponent` | `HlodInstancedSkinnedMeshComponent`(CD24) | CR36, CM11(`InstancedSkinnedMeshComponent`) | CM19 |
-| `UActorTextureStreamingBuildDataComponent` | `TextureStreamingBuildDataComponent` | CR36(텍스처 스트리밍 빌드 데이터) | CM19 |
 
 **동적 메시·디버그·VFX**
 
@@ -180,7 +180,7 @@
 | CR33 | 미디어 재생: 영상 디코드·텍스처 출력·오디오 동기 | 없음 | — | 미디어 문서(없음) |
 | CR34 | 절차 오디오 source: 게임 코드가 PCM을 생성해 voice로 넣는 경로(`SoundGenerator`) — `USynthComponent` 대체 | 설계(AU10 단계) | AU 9.1절 "`USynthComponent`(procedural은 `SoundGenerator` source 입력으로 — AU10)" | AU |
 | CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 지형: [지형](../Terrain/README.ko.md)(TN0 스펙), 식생: [식생](../Foliage/README.ko.md)(초안. 엔진이 아니라 플러그인) |
-| CR36 | HLOD 생성·쿠킹(World Partition, CR22), 텍스처 스트리밍 빌드 데이터 | 없음 | — | EIP 10.2절, TextureStreaming |
+| CR36 | HLOD 생성·쿠킹(World Partition, CR22). 텍스처 스트리밍 빌드 데이터는 HLOD와 따로다(HLOD 8.4절 R7) | 설계 초안 | — | [HLOD](../Hlod/README.ko.md), EIP 10.2절, TextureStreaming |
 | CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류. 상세 설계는 [동적 메시](../DynamicMesh/README.ko.md) |
 | CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | [Plume](../Plume/README.ko.md) 스펙(UE Niagara 대응) | EIP 21절 | [Plume](../Plume/README.ko.md) |
 | CR39 | AI 컨트롤러: AI 판단 컴포넌트(brain·path following·perception)를 소유하고 Pawn을 조종하는 Controller(UE `AAIController`) | ER [39장](../EngineRuntime/39-AiController.ko.md) 설계(CR39a–d — 경로 추종·brain 기반 포함, perception은 CR31), CR39a 구현 | ER 3절 `Gameplay` 행(Controller·Pawn, S10–S12). CR26은 PlayerController·LocalPlayer만 다룬다 | ER 1절 S12, EIP 19·20.4절 |
@@ -198,7 +198,7 @@
 | CM16 AI·내비 | CM12, CR30, CR31, CR39(AI 컨트롤러), CR23(디버그 표시), CM5(`SplineNavModifierComponent`) |
 | CM17 UI·미디어 | CM1a, CR32, CR33, 미디어 소리는 CM4(`AudioComponent`)·CR34(`SoundGenerator`) |
 | CM18 지형·식생 | CM1a, CM6, CR16, CR35 |
-| CM19 HLOD·스트리밍 데이터(+ `TerrainMeshProxyComponent`) | CM6, CM11, CM18, CR22, CR36 |
+| CM19 HLOD(+ `TerrainMeshProxyComponent`) — [HLOD](../Hlod/README.ko.md) 6장·7장 | CM6, CM11(스킨 인스턴스만), CM18, CR22, CR36 |
 | CM20 동적 메시 | CM1a, CR37 |
 | CM21 VFX 효과 | CM1a, CR38 |
 
