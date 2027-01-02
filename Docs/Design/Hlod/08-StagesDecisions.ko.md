@@ -71,7 +71,7 @@ HL3은 사람이 만든 `LevelHlodData`(시험 자료)로 HL4보다 먼저 확�
 | R2 | Rendering | `PrimitiveComponent::SetRenderStandby`와 `RenderSceneSubsystem::ComponentReadiness`(6.3절). 대기 중에도 답하고, 지형 Component에도 답하고, 대기 중인 것에는 `texturesPending`을 준다. 파이프라인 미리 준비가 들어오면 그것도 준비에 든다 |
 | R3 | Rendering | 메시 축소 고침 셋(`46541f55bd`, `722db85e3b`, `27c6030c70`)이 든 `SimplifyMesh`를 쓴다. 모두 트렁크에 있어 더 요청할 것은 없다 |
 | R4 | Components·월드 스트리밍 | `IStreamingCellHold`, `StreamingCellRecord::hlodSources`와 `StreamingCellInfo`의 `hlod`·`hlodSources`, `MakeHlodGrids`, 완료 질의에서 실패한 HLOD 셀과 쥔 셀을 빼기, `HashLevelContent`에서 `hlod` 셀을 빼기, 쿠커의 디렉터리 규칙에서 거쳐 가는 에셋과 뿌리가 되지 않는 에셋과 소유자가 쓰지 않는 생성 에셋을 빼고 간선 표를 소유자마다 한 번만 만들기(5.5절), `ListLevelStreamingOwners`의 셀 표, `GroupMeshes`와 그 앞의 설정 기록(`MeshBatchRecord`)을 공개 헤더로. 구현은 이 일에서 하고 리뷰를 부탁한다 |
-| R5 | Foliage, Ignis | `SavedInstanceSource`에 HLOD가 쓰는 값(7.2절 — Ignis에 2027-01-02 요청), 식생 타입의 `includeInHlod`·`hlodLayer`, 나무의 정적 메시(7.2절) |
+| R5 | Foliage, Ignis | `SavedInstanceSource`에 HLOD가 쓰는 값(7.2절 — Ignis의 설계에 들어감. 그리기 설정을 넣는 `ApplyLook`은 HL4f에서 이 일이 더한다), 식생 타입의 `includeInHlod`·`hlodLayer`, 나무의 정적 메시(7.2절) |
 | R6 | Strata | 7.9절의 화면. `--run=` 실행에서 종료 요청(Ctrl-C)을 받고 `ShellCommandletContext`로 내놓기(3.7.2절). 이것은 이 일에서 하고 리뷰를 부탁한다. **선행 조건은 끝났다**(트렁크 8ff1baeee0): 바뀐 것이 없는 레벨도 저장할 수 있다. 끊긴 참조는 에디터에서 레벨을 저장하면 풀린다 |
 | R7 | Rendering(텍스처 스트리밍) | 끝남(2027-01-01). `TextureStreamingBuildDataComponent`는 카탈로그에서 제외했다. Rocks의 텍스처 스트리밍은 레벨 빌드 데이터를 쓰지 않는다 |
 | R8 | 메시(`MeshTools`·`EditorProceduralMesh`), Ignis | `LayoutLightmapUvs`와 `StaticMeshDraft`·`WriteStaticMeshDraft`를 공개 헤더로. 레벨 굽기 잠금을 다른 굽기가 쥘 수 있게 내놓기(끝남: `LevelBakeLock`, fb75c148c0) |
