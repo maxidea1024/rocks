@@ -1212,6 +1212,11 @@ public:
     void RetryReflectionCapture(RenderSceneId scene, uint32 row,
                                 ReflectionCaptureRetry reason) noexcept;
 
+    // GPU 쪽이 Polyte의 셰이더를 다시 열었다. 그리기가 실패해 꺼 두었던 Polyte를 다시 켜고, 모든
+    // 장면의 반사 capture와 장면 sky light capture를 다시 찍게 한다. 꺼져 있는 동안의 cube에는
+    // 그리지 못한 표면이나 대체 메시가 들어 있다. 꺼진 적이 없으면 아무 일도 하지 않는다.
+    void ReopenPolyte() noexcept;
+
     // 장면 scene의 장면 capture sky light를 다음 준비된 프레임에 다시 찍게 한다(30.3절 RS7b5c2 —
     // RendererGpu가 sky face view에서 메시를 건너뛰었거나 찍은 cube가 없을 때). 장면이 없으면
     // 아무것도 하지 않는다.

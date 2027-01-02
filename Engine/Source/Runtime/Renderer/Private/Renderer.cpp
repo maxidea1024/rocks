@@ -3149,6 +3149,23 @@ void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
     }
 }
 
+void Renderer::ReopenPolyte() noexcept {
+    if (!polyte_.IsUnavailable()) {
+        return;
+    }
+
+    polyte_.MarkAvailable();
+    Log::Info(LogRenderer, "Polyte can draw again; the reflection captures and the sky light scene "
+                           "captures are captured again");
+    for (UniquePtr<RenderScene>& scene : scenes_) {
+        scene->SkySceneCapture().captured = false;
+        ReflectionCaptureTable& captures = scene->ReflectionCaptures();
+        for (uint32 row = 0; row < captures.RowCount(); ++row) {
+            captures.MarkNotCaptured(row);
+        }
+    }
+}
+
 Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
     const RenderLightTable& lights = scene.Lights();
     rectLightAtlasSources_.Clear();

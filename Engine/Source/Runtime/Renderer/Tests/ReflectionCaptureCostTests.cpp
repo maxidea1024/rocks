@@ -328,6 +328,31 @@ TEST(ReflectionCapture_WaitsForPolyteRoots) {
     }
 }
 
+// 그리기가 실패해 꺼진 Polyte가 되살아나면 capture를 다시 찍는다. 꺼져 있는 동안은 저절로 다시 찍지
+// 않는다. 그때 찍으면 줄이지 않은 대체 메시를 그린다.
+TEST(ReflectionCapture_TakenAgainWhenPolyteReturns) {
+    const ViewDesc view = ViewOf(0, RenderPath::Deferred);
+    const Span<const ViewDesc> views(&view, 1);
+    CaptureBench bench;
+    REQUIRE(bench.ready && bench.Start(PolyteMesh, views));
+    REQUIRE(bench.Capture(0, views));
+    REQUIRE(bench.FacesDraw(RenderPath::Deferred, true));
+    // 꺼진 적이 없으면 다시 찍지 않는다.
+    bench.renderer.ReopenPolyte();
+    REQUIRE(bench.Frame(views));
+    CHECK(bench.renderer.ReflectionCaptures().jobs.IsEmpty());
+
+    bench.renderer.Polyte().MarkUnavailable("test");
+    REQUIRE(bench.Frame(views));
+    CHECK(!bench.renderer.Polyte().IsActive());
+    CHECK(bench.renderer.ReflectionCaptures().jobs.IsEmpty());
+
+    bench.renderer.ReopenPolyte();
+    REQUIRE(bench.Frame(views));
+    CHECK(bench.renderer.ReflectionCaptures().jobs.Size() == 1);
+    CHECK(bench.FacesDraw(RenderPath::Deferred, true));
+}
+
 // 보통 메시의 삼각형이 한도를 넘으면 한 번 알리고, 한도 안의 캡처를 찍은 뒤에는 다시 알린다.
 TEST(ReflectionCapture_ReportsTooManyTriangles) {
     CapturedLogs logs;
