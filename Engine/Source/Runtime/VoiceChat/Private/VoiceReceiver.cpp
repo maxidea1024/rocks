@@ -26,9 +26,11 @@ constexpr uint16 ReorderFrames = 32;
 constexpr uint64 RestartSilenceFrames = VoiceSampleRate;
 // 이어서 은닉하는 상한(100 ms)이다.
 constexpr uint32 MaxConcealRun = 5;
-// 모인 소리가 목표보다 이만큼 많으면 바로 줄이고, 조용할 때는 더 일찍 줄인다(20 ms 수).
+// 모인 소리가 목표보다 이만큼 많으면 바로 줄인다(20 ms 수).
 constexpr uint32 ForcedExcessFrames = 200 / VoiceFrameMilliseconds;
-constexpr uint32 QuietExcessFrames = 60 / VoiceFrameMilliseconds;
+// 조용할 때는 최근 2–4초 동안 가장 적게 모였던 양으로 줄인다. 묶음이 몰려 와 잠깐 많아진 것은
+// 남는 지연이 아니다. 창이 짧으면 가끔 밀리는 연결에서 줄였다 모자라기를 되풀이한다.
+constexpr uint32 SlackWindowFrames = 2000 / VoiceFrameMilliseconds;
 constexpr float QuietPeak = 0.01f;
 constexpr uint32 FadeSamples = 5 * SamplesPerMillisecond;
 // 크기 표시가 20 ms마다 내려가는 비율이다.
@@ -272,10 +274,7 @@ void VoiceReceiver::Generate(uint32 token, const audio::PlanarView& out) noexcep
             if (state_ == State::Idle && FirstInWindow(-1) != nullptr) {
                 state_ = State::Buffering;
                 bufferingElapsed_ = 0;
-                targetFrames_ =
-                    math::Max((target_.Load<MemoryOrder::Relaxed>() + VoiceFrameMilliseconds - 1) /
-                                  VoiceFrameMilliseconds,
-                              1u);
+                targetFrames_ = TargetFrames();
             }
 
             if (state_ == State::Buffering && !TryStartTalking()) {
@@ -426,6 +425,12 @@ const VoiceReceiver::WindowSlot* VoiceReceiver::NewestOfTalk() const noexcept {
     return nullptr;
 }
 
+uint32 VoiceReceiver::TargetFrames() const noexcept {
+    return math::Max((target_.Load<MemoryOrder::Relaxed>() + VoiceFrameMilliseconds - 1) /
+                         VoiceFrameMilliseconds,
+                     1u);
+}
+
 uint32 VoiceReceiver::BufferedFrames() const noexcept {
     const WindowSlot* newest = NewestOfTalk();
     return newest != nullptr ? static_cast<uint32>(FrameDistance(floor_, newest->header.frame)) + 1
@@ -449,6 +454,7 @@ bool VoiceReceiver::TryStartTalking() noexcept {
     AdvanceTo(first->header.frame);
     concealRun_ = 0;
     wasQuiet_ = false;
+    ResetSlack();
     if (decodedTalk_ != talk_) {
         decodedTalk_ = talk_;
         resetDecoder_ = true;
@@ -495,12 +501,35 @@ void VoiceReceiver::ProduceBlock() noexcept {
 }
 
 void VoiceReceiver::ReduceDelay() noexcept {
+    // 말하는 동안에도 목표가 바뀐다. 첫 말은 편차를 모르고 넉넉히 모은 채 시작한다.
+    const uint32 target = TargetFrames();
     const uint32 buffered = BufferedFrames();
-    if (buffered > targetFrames_ + ForcedExcessFrames) {
-        SkipFrames(buffered - targetFrames_);
-    } else if (wasQuiet_ && buffered > targetFrames_ + QuietExcessFrames) {
-        SkipFrames(1);
+    if (buffered > target + ForcedExcessFrames) {
+        SkipFrames(buffered - target);
+        return;
     }
+
+    lowestBuffered_ = math::Min(lowestBuffered_, buffered);
+    const uint32 lowest = math::Min(previousLowestBuffered_, lowestBuffered_);
+    if (++slackFrames_ == SlackWindowFrames) {
+        previousLowestBuffered_ = lowestBuffered_;
+        lowestBuffered_ = buffered;
+        slackFrames_ = 0;
+    }
+
+    if (wasQuiet_ && lowest > target) {
+        SkipFrames(1);
+        // 버린 만큼 적게 모인 것으로 고쳐, 이어지는 조용한 20 ms에서 또 줄일지 바로 판단한다.
+        --previousLowestBuffered_;
+        --lowestBuffered_;
+    }
+}
+
+void VoiceReceiver::ResetSlack() noexcept {
+    // 창 하나를 다 볼 때까지는 남는 것이 없다고 본다.
+    previousLowestBuffered_ = 0;
+    lowestBuffered_ = SlotCount;
+    slackFrames_ = 0;
 }
 
 void VoiceReceiver::SkipFrames(uint32 frames) noexcept {
