@@ -99,6 +99,8 @@ internal static class MetadataOutputTransaction
     // 백업은 성공·완전한 복구 뒤 지우며, 복구가 불완전하면 MetadataRollbackException이 남은 백업을 알려 준다.
     // 단일 writer가 출력과 명세를 관리한다는 전제다. 다른 프로세스의 경합을 OS 원자 CAS로
     // 막지 않으며, 강제 종료·전원 장애를 넘는 다중 파일 원자성은 제공하지 않는다.
+    // 파일이 수천 개라 읽기·백업·쓰기를 나란히 한다(Docs/Design/BuildReuse 9.16절). files는 여러 스레드에서 불린다. 단계 사이에는 모두 끝나기를
+    // 기다리므로, 쓰기가 시작되면 읽기와 백업은 끝나 있고 되돌리기가 시작되면 쓰기는 끝나 있다.
     public static void Publish(IReadOnlyList<(string? Staged, string Final)> outputs,
         IReadOnlyList<(string Path, byte[] Snapshot)> manifests, CancellationToken cancellationToken,
         IMetadataOutputFiles? files = null, string? backupDirectory = null)
@@ -146,7 +148,7 @@ internal static class MetadataOutputTransaction
         }
 
         string tag = Guid.NewGuid().ToString("N");
-        List<Item> items = [];
+        var items = new Item[outputs.Count];
         List<string> createdBackups = [];
         List<Item> attempted = [];
         void CheckManifests()
@@ -167,9 +169,9 @@ internal static class MetadataOutputTransaction
         try
         {
             CheckManifests();
-            int index = 0;
-            foreach ((string? staged, string final) in outputs)
+            ParallelReads.For(outputs.Count, index =>
             {
+                (string? staged, string final) = outputs[index];
                 cancellationToken.ThrowIfCancellationRequested();
                 string target = Path.GetFullPath(final);
                 byte[]? generated = staged is null ? null : files.Read(Path.GetFullPath(staged)); // 하나라도 실패하면 어떤 출력도 게시하지 않는다.
@@ -177,9 +179,8 @@ internal static class MetadataOutputTransaction
                 string? backup = old is null ? null
                     : backupDirectory is null ? target + ".rocks-backup-" + tag + "-" + index
                     : Path.Combine(Path.GetFullPath(backupDirectory), index + ".rocks-backup");
-                items.Add(new(target, generated, old, backup));
-                ++index;
-            }
+                items[index] = new(target, generated, old, backup);
+            });
 
             if (backupDirectory is not null && items.Any(item => item.Backup is not null && !Unchanged(item)))
             {
@@ -188,16 +189,22 @@ internal static class MetadataOutputTransaction
 
             // 명세 대조는 단계마다 한 번이다(백업 전·쓰기 전·끝). 파일마다 모든 명세를 다시 읽으면 생성 파일 수 × 명세 수만큼 읽는다(EngineModular 48초 —
             // ReflectionHeaderParser HP7c). 끝의 대조가 실패하면 쓴 파일을 모두 되돌리므로 보장은 같다. 취소는 파일마다 본다.
-            foreach (Item item in items.Where(item => item.Backup is not null && !Unchanged(item)))
+            Item[] replaced = [.. items.Where(item => item.Backup is not null && !Unchanged(item))];
+            ParallelReads.For(replaced.Length, index =>
             {
+                Item item = replaced[index];
                 cancellationToken.ThrowIfCancellationRequested();
                 files.CreateBackup(item.Backup!, item.Original!);
-                createdBackups.Add(item.Backup!);
-            }
+                lock (createdBackups)
+                {
+                    createdBackups.Add(item.Backup!);
+                }
+            });
 
             CheckManifests();
-            foreach (Item item in items)
+            ParallelReads.For(items.Length, index =>
             {
+                Item item = items[index];
                 cancellationToken.ThrowIfCancellationRequested();
                 bool stillExists = files.Exists(item.Final);
                 if (stillExists != (item.Original is not null) ||
@@ -208,11 +215,15 @@ internal static class MetadataOutputTransaction
 
                 if (Unchanged(item))
                 {
-                    continue;
+                    return;
                 }
 
                 // 쓰기 함수가 변경 후 예외를 던질 수도 있으므로 호출 전에 복구 목록에 넣는다.
-                attempted.Add(item);
+                lock (attempted)
+                {
+                    attempted.Add(item);
+                }
+
                 if (item.Generated is null)
                 {
                     files.Delete(item.Final);
@@ -221,7 +232,7 @@ internal static class MetadataOutputTransaction
                 {
                     files.WriteAtomic(item.Final, item.Generated);
                 }
-            }
+            });
 
             CheckManifests();
         }

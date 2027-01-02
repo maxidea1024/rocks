@@ -8,11 +8,14 @@ using Rocks.Build.Rules;
 // spec is Hlod.rocksids.json.
 public sealed class Hlod : EngineModuleRules
 {
+    // Not ClientOnly, although dedicated servers never load HLOD cells: a connection is refused unless both sides have every actor class
+    // (Docs/Design/GameNetworking chapter 6g).
     protected override string ModuleName => "Hlod";
 
     protected override UnityMode Unity => UnityMode.On;
 
     // AssetRuntime: the Asset base class. CoreTypeBindings: the Name fields. Material: the material references of the bake settings.
-    // World: the actor of the baked result and the stage limit.
-    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Material", "World"];
+    // World: the actor of the baked result and the stage limit. WorldStreaming: the cells the stand-ins replace.
+    // WorldIntegration: the instanced mesh component the stand-ins derive from.
+    protected override string[] PublicDependencies => ["AssetRuntime", "CoreTypeBindings", "Material", "World", "WorldIntegration", "WorldStreaming"];
 }

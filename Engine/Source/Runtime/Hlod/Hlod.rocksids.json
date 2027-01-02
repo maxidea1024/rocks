@@ -472,6 +472,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::HlodInstancedStaticMeshComponent",
+      "id": "b959df4b724f4b448d6a6545d66f99bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::HlodInstancesSettings",
       "id": "eb2dc54cbfdb4a358b441b98cd816a85",
       "aliases": [],

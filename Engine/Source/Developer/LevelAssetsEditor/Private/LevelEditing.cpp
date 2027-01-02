@@ -1346,7 +1346,8 @@ void RefreshLayeredNavigation(Allocator& allocator, EditorPackageSet& set, World
 #endif
 
 // 레벨을 여는 두 길이 함께 쓰는 본체다. instance가 null이면 편집하려고 여는 것(OpenLevel — 수리,
-// 읽기 전용·dirty 표시), 아니면 읽기만 하는 레벨 인스턴스(OpenLevelInstance)다.
+// 읽기 전용·dirty 표시), 아니면 원본을 고치지 않는 열기다: 레벨 인스턴스(OpenLevelInstance)이거나,
+// 인스턴스 Guid가 비었으면 주인 없는 Level(OpenLevelDetached)이다.
 Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& set, World& world,
                                       AssetId asset, bool main, const LevelInstanceOpen* instance,
                                       AssetDiagnostic* failure,
@@ -1478,8 +1479,12 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     // 편입 뒤에는 앞서 얻은 info(EditorPackageInfo — 다음 Open까지 유효)를 쓰지 않는다: 배치 spawn
     // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
-    adopt.levelAsset = asset;
-    adopt.lightingData = lightingData;
+    const bool isDetached = instance != nullptr && instance->instance == Guid{};
+    if (!isDetached) {
+        adopt.levelAsset = asset;
+        adopt.lightingData = lightingData;
+    }
+
     adopt.main = main;
     if (instance != nullptr) {
         adopt.levelInstanceGuid = instance->instance;
@@ -1559,7 +1564,7 @@ Result<LevelOpenResult> OpenLevelBody(Allocator& allocator, EditorPackageSet& se
     if (instance != nullptr) {
         if (result.readOnly || result.failedPlacements != 0 || result.orphanedReferences != 0) {
             Log::Warning(LogLevelEditing,
-                         "Level {Level} opened as an instance is not complete ({Skipped} objects "
+                         "Level {Level} opened without editing is not complete ({Skipped} objects "
                          "skipped, {Records} subobjects reset, {Dropped} entries dropped, {Failed} "
                          "actors failed, "
                          "{FailedPlacements} placements failed, {Unkept} placements not kept, "
@@ -1657,6 +1662,12 @@ Result<LevelOpenResult> OpenLevelInstance(Allocator& allocator, EditorPackageSet
     }
 
     return OpenLevelBody(allocator, set, world, asset, false, &instance, failure, nullptr);
+}
+
+Result<LevelOpenResult> OpenLevelDetached(Allocator& allocator, EditorPackageSet& set, World& world,
+                                          AssetId asset, AssetDiagnostic* failure) noexcept {
+    const LevelInstanceOpen detached;
+    return OpenLevelBody(allocator, set, world, asset, false, &detached, failure, nullptr);
 }
 
 Result<void> SyncLevelsForTryout(World& edit) noexcept {

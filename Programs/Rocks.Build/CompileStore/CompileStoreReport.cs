@@ -22,9 +22,13 @@ public sealed class CompileStoreReport
 
     private int verified;
 
+    private int verifiedByModules;
+
     private long bytes;
 
-    private long milliseconds;
+    private long finding;
+
+    private long publishing;
 
     private readonly ConcurrentDictionary<string, string> differences = new(StringComparer.Ordinal);
 
@@ -47,6 +51,9 @@ public sealed class CompileStoreReport
 
     /// <summary><see cref="CompileStoreMode.Verify"/>에서 견주어 같았던 액션 수다.</summary>
     public int Verified => verified;
+
+    /// <summary><see cref="Verified"/> 가운데 모듈이 늘어도 다시 쓰는 판정(Docs/Design/BuildReuse 11장)으로만 찾은 것의 수다. 그 판정을 켜도 되는지는 이 수로 본다.</summary>
+    public int VerifiedByModules => verifiedByModules;
 
     /// <summary><see cref="CompileStoreMode.Verify"/>에서 저장소의 출력과 달랐던 액션과 그 이유다. 비어 있어야 한다.</summary>
     public IReadOnlyDictionary<string, string> Differences => differences;
@@ -76,18 +83,27 @@ public sealed class CompileStoreReport
 
     internal void Error() => Interlocked.Increment(ref errors);
 
-    internal void Same() => Interlocked.Increment(ref verified);
+    internal void Same(bool byModules)
+    {
+        Interlocked.Increment(ref verified);
+        if (byModules)
+        {
+            Interlocked.Increment(ref verifiedByModules);
+        }
+    }
 
     internal void Differ(string id, string reason) => differences[id] = reason;
 
-    internal void Spend(TimeSpan time) => Interlocked.Add(ref milliseconds, (long)time.TotalMilliseconds);
+    /// <summary>저장소가 쓴 시간을 더한다. 나란히 한 일을 모두 더한 값이라 벽시계 시간보다 길다.</summary>
+    /// <param name="published">빌드 끝에 넣은 시간이면 참, 도는 중에 찾고 받고 견준 시간이면 거짓이다.</param>
+    internal void Spend(TimeSpan time, bool published) => Interlocked.Add(ref published ? ref publishing : ref finding, (long)time.TotalMilliseconds);
 
     /// <summary>한 줄 요약이다. 받은 것이 없어도 까닭을 센 수가 남는다.</summary>
     public string Summary(CompileStoreMode mode) => string.Create(CultureInfo.InvariantCulture,
-        $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={Restored} ({bytes / 1048576.0:0.0} MiB, {milliseconds / 1000.0:0.0} s over all slots); " +
-        $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published}") +
+        $"Compile store ({mode.ToString().ToLowerInvariant()}): restored={Restored} ({bytes / 1048576.0:0.0} MiB, {finding / 1000.0:0.0} s over all slots); " +
+        $"missed={absent + dependencies + includes} (no entry {absent}, changed file {dependencies}, changed include {includes}); published={published} ({publishing / 1000.0:0.0} s over all threads)") +
         (refused == 0 ? "" : $"; not shared because they name this worktree={refused}") + (damaged == 0 ? "" : $"; damaged entries removed={damaged}") + (errors == 0 ? "" : $"; file errors={errors}") +
-        (mode == CompileStoreMode.Verify ? $"; verified={verified}; different={differences.Count}" : "");
+        (mode == CompileStoreMode.Verify ? $"; verified={verified} (module reuse only {verifiedByModules}); different={differences.Count}" : "");
 }
 
 /// <summary>받지 못한 까닭이다.</summary>

@@ -281,5 +281,43 @@ TEST(FoliageEditor_PlantsMoveToTheResizedTerrain) {
     CHECK(rig.rig.Undo() && IsSame(ground.bench.CopyAll(), bound));
 }
 
+// 지운 지형이 Transaction을 닫을 때까지 정리되지 않아도 같다. 정리가 실패하면 그렇게 된다.
+TEST(FoliageEditor_PlantsLeaveATerrainThatIsStillThere) {
+    const bool cases[] = {true, false};
+    for (const bool isReplaced : cases) {
+        GroundBench ground;
+        FollowRig rig(ground.bench, ground.cells[0]);
+        World& world = rig.Current();
+        ObjectHandle made[2];
+        {
+            editor::TransactionScope scope(rig.History(), "Resize");
+            // 이 Transaction이 지형을 건드린 것으로 적는다.
+            rig.Shift(RootOf(world, ground.terrain), Vec3d::Zero());
+            const ObjectHandle actor = SpawnEmptyTerrain(world, NewTerrain);
+            REQUIRE(!actor.IsNull());
+            for (int32 column = 0; column < 2; ++column) {
+                made[column] = AddTerrainCell(world, actor, column, true);
+                REQUIRE(!made[column].IsNull());
+            }
+
+            REQUIRE(world.DestroyActor(ground.terrain));
+            if (isReplaced) {
+                ground.Terrains().OnTerrainReplaced().Broadcast(
+                    TerrainReplacement{TerrainId, NewTerrain});
+            }
+
+            CHECK(world.IsPendingDestroy(ground.terrain) &&
+                  ground.Terrains().FindInfo(TerrainId) != nullptr);
+        }
+
+        if (isReplaced) {
+            CHECK(rig.HasMoved(Vec3d::Zero()));
+            CHECK(RowsOf(world, made[0]).Size() == 1 && RowsOf(world, made[1]).Size() == 1);
+        } else {
+            CHECK(ground.bench.CountAll() == 0);
+        }
+    }
+}
+
 } // namespace rocks::test::foliage_ground_follow_tests_file
 #endif

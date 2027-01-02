@@ -126,6 +126,13 @@ if (args.Length == 1 && args[0] == "--project-files")
     return 0;
 }
 
+// 메타데이터 게시(되돌리기 포함)만 시험한다. native 빌드는 하지 않는다.
+if (args.Length == 1 && args[0] == "--metadata-publication")
+{
+    MetadataOutputTransactionTests.Run();
+    return 0;
+}
+
 // 메타 배치(헤더 찾기·가림 검사) 시험만 돈다.
 if (args.Length == 1 && args[0] == "--metadata-layout")
 {

@@ -30,6 +30,8 @@ internal static class CompileStoreTests
             return;
         }
 
+        await SharesAcrossModulesAsync(request, folder);
+        pass("compile store: a workspace with one more module restores what does not use it, but only after the module check is turned on");
         var near = new Workspace(request, Path.Combine(folder, "near"), Path.Combine(folder, "shared"));
         var far = new Workspace(request, Path.Combine(folder, "far 작업 사본"), Path.Combine(folder, "shared"));
         await SharesAsync(near, far);
@@ -509,6 +511,65 @@ internal static class CompileStoreTests
         Check(without.CompileStore!.Errors > 0 && without.CompileStore.Published == 0, "a store that cannot be created");
     }
 
+    private static async Task SharesAcrossModulesAsync(NativeBuildRequest request, string folder)
+    {
+        var first = new Workspace(request, Path.Combine(folder, "modules"), Path.Combine(folder, "module store"));
+
+        // PCH를 쓰지 않는 모듈이다. grown이면 새 모듈 Extra에 의존한다. asks.cpp만 그 매크로를 묻는다.
+        Workspace Make(string name, bool grown, NativeModuleReuse reuse, CompileStoreMode mode)
+        {
+            Workspace workspace = first.Another(name);
+            string At(string relative, string text)
+            {
+                string path = Path.Combine(workspace.Root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, text);
+                return path;
+            }
+
+            string single = Path.Combine(workspace.Root, "lib", "single.cpp");
+            File.WriteAllText(single, "#include <Lib.h>\n" + File.ReadAllText(single));
+            string asks = At("lib/asks.cpp", "#ifdef ROCKS_EXTRA_API\nint Asks() noexcept { return 1; }\n#else\nint Asks() noexcept { return 2; }\n#endif\n");
+            string extra = At("extra/extra.cpp", "#include <extra.h>\nint Extra() noexcept { return 3; }\n");
+            string header = At("extra/pub/extra.h", "#pragma once\nROCKS_EXTRA_API int Extra() noexcept;\n");
+            workspace.Add(new NativeModuleInput { Name = "Extra", Sources = [extra], PublicIncludeDirectories = [Path.GetDirectoryName(header)!] });
+            workspace.Change(module => module.Name != "WorkspaceLib" ? module : module with
+            {
+                Sources = [.. module.Sources, asks],
+                Unity = UnityMode.Off,
+                PrivatePchHeader = null,
+                PrivateDependencies = grown ? [.. module.PrivateDependencies, "Extra"] : module.PrivateDependencies
+            });
+            workspace.Reuse = reuse;
+            workspace.Mode = mode;
+            return workspace;
+        }
+
+        int Library(NativeBuildResult result) => Compiled(result).Count(action => action.Module == "WorkspaceLib");
+        NativeBuildResult made = await Make("modules one", false, NativeModuleReuse.Shadow, CompileStoreMode.On).BuildAsync();
+        int compiles = Library(made);
+
+        // 견주기만 하는 기본에서는 새 key로 받지 않는다.
+        NativeBuildResult unproven = await Make("modules two", true, NativeModuleReuse.Shadow, CompileStoreMode.Read).BuildAsync();
+        Check(Library(unproven) == compiles, "an unproven check must not give objects: " + unproven.CompileStore!.Summary(CompileStoreMode.Read));
+        NativeBuildResult verified = await Make("modules three", true, NativeModuleReuse.Shadow, CompileStoreMode.Verify).BuildAsync();
+        Check(verified.CompileStore!.VerifiedByModules == compiles - 1 && verified.CompileStore.Differences.Count == 0 && Library(verified) == compiles,
+            "verify compares what only the module check finds: " + verified.CompileStore.Summary(CompileStoreMode.Verify));
+
+        // 켜면 받는다. 받은 object는 저장소 없이 지은 것과 같다.
+        Workspace last = Make("modules four", true, NativeModuleReuse.On, CompileStoreMode.Read);
+        // verify가 넣은 것은 모듈이 같아 모두 맞는다. 모듈이 늘기 전의 항목만으로 보려면 저장소를 새로 채운다.
+        last.Request.CompileStore!.Clear();
+        await Make("modules five", false, NativeModuleReuse.Shadow, CompileStoreMode.On).BuildAsync();
+        NativeBuildResult restored = await last.BuildAsync();
+        Check(Library(restored) == 1, "only the unit that asks for the macro is compiled: " + restored.CompileStore!.Summary(CompileStoreMode.Read));
+        string[] Objects() => [.. Directory.GetFiles(last.Request.OutputDirectory, "*.obj", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(Fingerprints.ComputeFileHash)];
+        string[] received = Objects();
+        Check(Compiled(await last.BuildAsync()).Length == 0, "restored results stay current");
+        NativeBuildResult again = await new NativeBuildEngine().BuildAsync(last.Request with { CompileStore = null, IncludeCheck = NativeIncludeCheck.Off });
+        Check(again.Succeeded && Library(again) >= compiles - 1 && Objects().SequenceEqual(received), "restored objects are the ones that compiling gives: " + Library(again));
+    }
+
     private static async Task ModesAsync(NativeBuildRequest request, string folder)
     {
         string store = Path.Combine(folder, "mode store");
@@ -629,7 +690,8 @@ internal static class CompileStoreTests
             string header = Path.Combine(Root, "lib", "Lib.h");
             File.AppendAllText(header, "#if __has_include(<Optional.h>)\nstruct OnlyWithOptional { int value; };\n#endif\n");
             File.AppendAllText(Path.Combine(Root, "lib", "defined.cpp"), "#pragma message(\"store fixture\")\n");
-            Request = Request with { CompileStore = new(store, CompileStoreMode.On) { MinimumFreeBytes = 0 } };
+            // 항목의 수를 세는 시험이 많다. 모듈이 늘 때의 key는 그 시험에서만 쓴다.
+            Request = Request with { CompileStore = new(store, CompileStoreMode.On) { MinimumFreeBytes = 0 }, ModuleReuse = NativeModuleReuse.Off };
         }
 
         public string Root { get; }
@@ -642,9 +704,16 @@ internal static class CompileStoreTests
             set => Request = Request with { CompileStore = Request.CompileStore! with { Mode = value } };
         }
 
+        public NativeModuleReuse Reuse
+        {
+            set => Request = Request with { ModuleReuse = value };
+        }
+
         public Workspace Another(string name) => new(source, Path.Combine(Path.GetDirectoryName(Root)!, name), store);
 
         public void Change(Func<NativeModuleInput, NativeModuleInput> change) => Request = Request with { Modules = [.. Request.Modules.Select(change)] };
+
+        public void Add(NativeModuleInput module) => Request = Request with { Modules = [.. Request.Modules, module] };
 
         public void Limit(Func<string, StoreSpace?> space) => Request = Request with { CompileStore = Request.CompileStore! with { MinimumFreeBytes = null, Space = space } };
 

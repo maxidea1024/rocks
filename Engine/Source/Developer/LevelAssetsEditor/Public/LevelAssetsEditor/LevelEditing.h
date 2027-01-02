@@ -187,6 +187,24 @@ ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevelInstance(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
                   const LevelInstanceOpen& instance, AssetDiagnostic* failure) noexcept;
 
+// asset 레벨의 내용을 어느 패키지의 것도 아닌 Level로 연다. 일부만 고쳐 다른 에셋에 저장하려는
+// 도구가 쓴다(Docs/Design/LevelPackage 3.2절). OpenLevelInstance처럼 원본 패키지를 바꾸지 않고 주
+// Level이 되지 않는다. 다른 점: Entity ID가 저장된 그대로이고, World::GetLevelAsset이 빈 값이라
+// SaveLevel이 다른 에셋을 받는다.
+//
+// 결과의 readOnly가 참이면 빠진 내용이 있다. 저장하면 잃으므로 부르는 쪽이 그만둔다.
+//
+// 사용 예:
+//   auto opened = OpenLevelDetached(allocator, set, world, oldLevel, &failure);
+//   if (!opened || opened.Value().readOnly) { ... }
+//   ...   // Actor를 갈아 끼우고 World::Settle
+//   auto saved = SaveLevel(allocator, set, lock, world, opened.Value().level, newLevel, &failure);
+//
+// 오류: 같은 Entity ID가 이미 World에 있음 AlreadyExists, 그 밖은 OpenLevelInstance와 같다.
+ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
+OpenLevelDetached(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
+                  AssetDiagnostic* failure) noexcept;
+
 // Tryout 복제 전에 편집 World의 Level마다 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/
 // Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 저장 길의 World::SyncLevelPlacements와 같다). 미룬
 // 일이 남았으면 먼저 Settle하고, 그 뒤 ForEachLevel 순으로 Level마다 sync한다(배치 hook 없는 World·

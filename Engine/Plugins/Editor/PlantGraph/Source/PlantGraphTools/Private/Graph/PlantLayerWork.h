@@ -31,9 +31,8 @@ using PlantLayerOfPin =
                  ConditionalT<IsPlantBodySettingsPin(Pin), PlantBodyLayer, PlantGrowthLayer>>;
 
 template <PlantPinType Pin>
-using PlantLayerTarget = ConditionalT<
-    IsPlantDistributionPin(Pin), PlantDistributionSettings,
-    ConditionalT<IsPlantBodySettingsPin(Pin), PlantMeshBuilderSettings, PlantGrowerSettings>>;
+using PlantLayerTarget =
+    ConditionalT<IsPlantDistributionPin(Pin), PlantDistributionSettings, PlantGrowerSettings>;
 
 template <class Settings, PlantPinType Pin>
 class PlantSettingsLayer final : public PlantLayerOfPin<Pin> {
@@ -47,6 +46,28 @@ public:
     }
 
     Result<void> ApplyTo(PlantLayerTarget<Pin>& to) const noexcept override {
+        return ApplyPlantLayer(settings, to);
+    }
+
+    // 만들 때만 쓴다.
+    Settings settings;
+};
+
+// Mesh Builder에 거는 묶음이다.
+template <class Settings, PlantPinType Pin>
+    requires(IsPlantBodySettingsPin(Pin))
+class PlantSettingsLayer<Settings, Pin> final : public PlantBodyLayer {
+public:
+    explicit PlantSettingsLayer(Allocator& allocator) noexcept
+        : settings(MakePlantSettings<Settings>(allocator)) {
+    }
+
+    PlantPinType Type() const noexcept override {
+        return Pin;
+    }
+
+    Result<void> ApplyTo(PlantMeshBuilderSettings& to,
+                         PlantBodyAssets& /*assets*/) const noexcept override {
         return ApplyPlantLayer(settings, to);
     }
 

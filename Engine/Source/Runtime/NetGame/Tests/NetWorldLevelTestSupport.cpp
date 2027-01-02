@@ -105,6 +105,7 @@ ObjectHandle SavedLevel::Adopt(World& world, TypeRegistry& types,
     options.levelInstanceGuid = opening.instance;
     options.levelTransform = Transform(Quatd::Identity(), opening.offset, Vec3d::One());
     options.streamingCell = opening.cell;
+    options.hasNetKey = opening.hasNetKey;
     auto adopted = world.AdoptLevel(Move(root.Value()), Move(options));
     CHECK(adopted);
     return adopted ? adopted.Value().level : ObjectHandle{};

@@ -1,8 +1,9 @@
 #pragma once
 
-#include "MeshBatchGroups.h"
-
 #include <AssetDatabase/EditorPackageSet.h>
+#include <LevelMeshBatching/MeshBatchGroups.h>
+#include <PrefabEditor/EditorLevelWorld.h>
+#include <World/World.h>
 #include <WorldBody/WorldBody.h>
 
 // 저장된 묶음 prefab을 읽는 일과 새 묶음 Actor를 만드는 일이다(Docs/Design/Prefab/
