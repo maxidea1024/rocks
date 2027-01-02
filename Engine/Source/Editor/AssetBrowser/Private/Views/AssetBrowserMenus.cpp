@@ -16,6 +16,13 @@ constexpr TextLiteral AddFolderHeadingText = Loc("AssetBrowser.Menu.FolderHeadin
 // 폴더 메뉴 묶음 머리글이다(36장 STD182 — UE PathContextMenu).
 constexpr TextLiteral FolderOptionsHeadingText =
     Loc("AssetBrowser.Menu.FolderOptionsHeading", "Folder Options");
+// 항목 메뉴 묶음 머리글이다(UE AssetContextMenu 565·614·749행, AssetFileContextMenu 133행).
+constexpr TextLiteral ImportedAssetHeadingText =
+    Loc("AssetBrowser.Menu.ImportedAssetHeading", "Imported Asset");
+constexpr TextLiteral CommonHeadingText = Loc("AssetBrowser.Menu.CommonHeading", "Common");
+constexpr TextLiteral ExploreHeadingText = Loc("AssetBrowser.Menu.ExploreHeading", "Explore");
+constexpr TextLiteral ReferencesHeadingText =
+    Loc("AssetBrowser.Menu.ReferencesHeading", "References");
 constexpr TextLiteral FolderBulkHeadingText =
     Loc("AssetBrowser.Menu.BulkOperationsHeading", "Bulk Operations");
 
@@ -37,8 +44,7 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         registered = registry.RegisterMenu(owner.Value(), AssetBrowserAddNewContextMenuName);
     }
 
-    // 빈 자리 메뉴는 Add 메뉴를 물려받고 그 뒤에 History를 둔다(UE SAssetView 빈 자리 메뉴가
-    // AddNewContextMenu를 채운다).
+    // 빈 자리 메뉴는 Add 메뉴와 같다(UE SContentBrowser 5281–5284행).
     if (registered) {
         registered = registry.RegisterMenu(owner.Value(), AssetBrowserAreaContextMenuName,
                                            {.parent = AssetBrowserAddNewContextMenuName});
@@ -59,11 +65,14 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         AssetBrowserMenuSection section;
         Text heading{};
     } sections[] = {
-        {AssetBrowserItemContextMenuName, AssetBrowserEditSection, AssetBrowserMenuSection::Edit},
         {AssetBrowserItemContextMenuName, AssetBrowserReimportSection,
-         AssetBrowserMenuSection::Reimport},
+         AssetBrowserMenuSection::Reimport, ImportedAssetHeadingText},
+        {AssetBrowserItemContextMenuName, AssetBrowserEditSection, AssetBrowserMenuSection::Edit,
+         CommonHeadingText},
         {AssetBrowserItemContextMenuName, AssetBrowserExploreSection,
-         AssetBrowserMenuSection::Explore},
+         AssetBrowserMenuSection::Explore, ExploreHeadingText},
+        {AssetBrowserItemContextMenuName, AssetBrowserReferencesSection,
+         AssetBrowserMenuSection::References, ReferencesHeadingText},
         {AssetBrowserAddNewContextMenuName, AssetBrowserNewFolderSection,
          AssetBrowserMenuSection::NewFolder, AddFolderHeadingText},
         {AssetBrowserAddNewContextMenuName, AssetBrowserGetContentSection,
@@ -72,8 +81,6 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
          AssetBrowserMenuSection::NewBasicAsset, AssetBrowserCreateBasicHeadingText},
         {AssetBrowserAddNewContextMenuName, AssetBrowserNewAdvancedAssetSection,
          AssetBrowserMenuSection::NewAdvancedAsset, AssetBrowserCreateAdvancedHeadingText},
-        {AssetBrowserAreaContextMenuName, AssetBrowserHistorySection,
-         AssetBrowserMenuSection::History},
         {AssetBrowserFolderContextMenuName, AssetBrowserFolderNewSection,
          AssetBrowserMenuSection::FolderNew},
         {AssetBrowserFolderContextMenuName, AssetBrowserFolderOptionsSection,

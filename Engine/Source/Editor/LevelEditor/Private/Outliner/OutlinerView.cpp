@@ -84,15 +84,15 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
       assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
-      levelScriptEvents_(allocator), classIcons_(allocator), deletion_(allocator),
-      syncedActors_(allocator), ownSelection_(allocator), collapsed_(allocator),
-      expandedBeforeFilter_(allocator), pendingDuplicates_(allocator) {
+      actorMenu_(allocator), levelScriptEvents_(allocator), classIcons_(allocator),
+      deletion_(allocator), syncedActors_(allocator), ownSelection_(allocator),
+      collapsed_(allocator), expandedBeforeFilter_(allocator), pendingDuplicates_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
     frameTimer_.Reset();
     EndVisibilityPaint();
-    CloseEditConfirm();
+    actorMenu_.CloseEditConfirm();
     if (contextMenu_) {
         contextMenu_->DisconnectMenu();
     }
@@ -403,7 +403,7 @@ void OutlinerView::OnWorldReleasing(EditorWorldSource&) noexcept {
     paint_.Reset();
     visibilitySortPending_ = false;
     // 앞 World에 대한 물음이다.
-    CloseEditConfirm();
+    actorMenu_.CloseEditConfirm();
     deletion_.Close();
     StopWatchingDocument();
     releasedTryout_ = ShowsTryout();

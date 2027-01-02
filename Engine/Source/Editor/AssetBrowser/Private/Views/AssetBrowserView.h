@@ -483,7 +483,28 @@ private:
     void NotifyContentShown(usize count, bool engine, bool plugins) noexcept;
     // 두 설정을 함께 바꾼다(SetShowEngineContent·SetShowPluginContent).
     void SetShownContent(bool engine, bool plugins) noexcept;
-    void CopyPath(uint64 key) noexcept;
+    // 고른 것의 조작이다(AssetBrowserViewItems.cpp — UE FAssetContextMenu와
+    // FContentBrowserCommands). 폴더 하나면 그 폴더로 가고, 아니면 고른 에셋을 모두 연다.
+    bool HasSelection() const noexcept;
+    bool CanOpenSelection() const noexcept;
+    void OpenSelection() noexcept;
+    // 쓸 수 있는 에셋을 저장한다. 바뀌지 않은 것은 건너뛴다.
+    bool CanSaveSelection() const noexcept;
+    void SaveSelection() noexcept;
+    // 지금 폴더의 위 폴더로 간다. 마운트 뿌리의 위는 All이다.
+    void OpenParentFolder() noexcept;
+    void ShowSelectionInFolder() noexcept;
+    // 고른 에셋의 경로를 한 줄씩 복사한다. 폴더를 골랐으면 폴더 경로다.
+    void CopySelectionPaths() noexcept;
+    // 고른 에셋의 패키지 파일 절대 경로다(보기 순서, 파일이 없는 파생 에셋은 빠진다). 하나도 없으면
+    // 거짓이다.
+    bool SelectionFiles(Array<String>& out) const noexcept;
+    void ShowSelectionInExplorer() noexcept;
+    void CopySelectionFiles() noexcept;
+    // 고른 에셋의 원본 파일을 폴더에서 보이거나(external이 거짓) 연결된 앱으로 연다.
+    void OpenSelectionSources(bool external) noexcept;
+    void WriteClipboard(StringView text) noexcept;
+    void FillItemMenuSection(AssetBrowserMenuSection section, ui::MenuBuilder& menu) noexcept;
     // 고른 것의 공통 종류 메뉴 이름이다(33.11절 3 — 모두 에셋이고 공통 종류 메뉴가 등록됐을 때만
     // 참, 메뉴를 못 구하는 이상은 Warning).
     bool SelectionKindMenu(String& out) const noexcept;

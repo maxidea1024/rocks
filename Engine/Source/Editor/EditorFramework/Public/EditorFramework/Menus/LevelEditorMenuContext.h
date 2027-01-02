@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 
@@ -69,6 +71,9 @@ struct LevelEditorMenuContext {
     const ui::Element* window = nullptr;
     // 대화상자의 글자를 만드는 셰이퍼다.
     SharedPtr<ui::TextShaper> shaper{};
+    // 배치 메뉴가 Actor를 놓을 월드 자리(cm)다. viewport 메뉴는 누른 자리다. 비면 지금 viewport의
+    // 카메라 앞이다.
+    Optional<Vec3d> location{};
 };
 
 } // namespace rocks::editor

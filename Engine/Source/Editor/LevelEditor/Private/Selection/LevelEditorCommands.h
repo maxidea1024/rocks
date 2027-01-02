@@ -163,6 +163,20 @@ inline constexpr LevelEditorActorCommand LevelEditorActorCommands[] = {
      Loc("LevelEditor.Commands.KeepSimulationChangesToolTip",
          "Saves the changes made to this actor in Simulate mode to the actor's default state."),
      {.key = input::Key::K}},
+    {LevelEditorGoHereCommand,
+     Loc("LevelEditor.Commands.GoHere", "Go Here"),
+     Loc("LevelEditor.Commands.GoHereToolTip", "Moves the camera to the current mouse position"),
+     {}},
+    {LevelEditorMoveCameraToObjectCommand,
+     Loc("LevelEditor.Commands.SnapCameraToObject", "Move Camera to Object"),
+     Loc("LevelEditor.Commands.SnapCameraToObjectToolTip",
+         "Move the current camera to match the location and rotation of the selected object."),
+     {}},
+    {LevelEditorMoveObjectToCameraCommand,
+     Loc("LevelEditor.Commands.SnapObjectToCamera", "Move Object to Camera"),
+     Loc("LevelEditor.Commands.SnapObjectToCameraToolTip",
+         "Move the selected object to match the location and rotation of the current camera."),
+     {}},
 };
 
 // Show 메뉴의 표시 명령 한 줄이다(정의만 — 실행은 레벨 viewport 패널이 묶는다).

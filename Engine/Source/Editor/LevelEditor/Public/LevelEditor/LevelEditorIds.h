@@ -14,6 +14,12 @@ inline constexpr StringView EditorModesPanelId = "EditorModes";
 // Outliner 문맥 메뉴 이름이다(메뉴 등록부 — Docs/Design/RocksStrata 25장 STD82, UE
 // LevelEditor.LevelEditorSceneOutliner.ContextMenu). 다른 모듈이 이 이름에 묶음·항목을 더한다.
 inline constexpr StringView OutlinerContextMenuName = "LevelEditor.Outliner.ContextMenu";
+// 레벨 viewport에서 오른쪽을 눌러 여는 메뉴 둘이다(Docs/Design/RocksStrata 42.13절 — UE
+// LevelEditor.ActorContextMenu와 LevelEditor.EmptySelectionContextMenu). 앞의 것은 고른 Actor가
+// 있을 때, 뒤의 것은 없을 때다. 다른 모듈이 이 이름에 묶음·항목을 더한다.
+inline constexpr StringView LevelEditorActorMenuName = "LevelEditor.ActorContextMenu";
+inline constexpr StringView LevelEditorEmptySelectionMenuName =
+    "LevelEditor.EmptySelectionContextMenu";
 // 주 메뉴 Select 이름이다(36장 36.3절 18 — UE LevelEditor.MainMenu.Select). LevelEditor가 등록해
 // 셸 주 메뉴 막대 Help 앞에 단다.
 inline constexpr StringView LevelEditorSelectMenuName = "LevelEditor.MainMenu.Select";
@@ -65,6 +71,11 @@ inline constexpr Guid LevelEditorToggleNavigationCommand{LevelEditorCommandDomai
 // 도는 게임에서 고른 Actor의 값을 편집 레벨에 남긴다(Docs/Design/RocksStrata 54.7절 — UE
 // FLevelEditorCommands::KeepSimulationChanges).
 inline constexpr Guid LevelEditorKeepSimulationChangesCommand{LevelEditorCommandDomain, 19};
+// viewport 메뉴의 View Options 명령이다(Docs/Design/RocksStrata 42.13절 — UE FLevelEditorCommands
+// GoHere·SnapCameraToObject·SnapObjectToCamera).
+inline constexpr Guid LevelEditorGoHereCommand{LevelEditorCommandDomain, 20};
+inline constexpr Guid LevelEditorMoveCameraToObjectCommand{LevelEditorCommandDomain, 21};
+inline constexpr Guid LevelEditorMoveObjectToCameraCommand{LevelEditorCommandDomain, 22};
 
 // 편집 모드를 켜는 명령 셋이다(51.6절 — UE FLevelEditorModesCommands). 명령 id는 모드를 등록하는
 // 쪽이 준다(EditorModeDesc::command). 부모는 Strata.Generic이다.
