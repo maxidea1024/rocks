@@ -10,7 +10,7 @@ Plume은 Rocks의 VFX(입자 효과) 시스템이다. UE 5.8 Niagara에 대응�
 | UE 기준 | 로컬 클론 `C:\github\UnrealEngine` 5.8.4 `release`(commit `f45729c0b6f0`) |
 | 코드 기준 | `origin/feature/engine-runtime` `48ef381d7`(2026-12-14) |
 | 이름 | 시스템 이름 **Plume**. 모듈·타입 접두 `Plume`. 효과 컴포넌트는 CD16의 `EffectComponent` 그대로. UE 이름은 3장 대응 테이블과 근거 열에만 적는다 |
-| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD600(21장과 각 절), 다른 문서 개정 요청 PUR1–PUR22(23장), 열린 항목 PUO1–PUO63(23장) |
+| 식별자 | 단계 PU0–PU24(20장), 결정 PUD1–PUD604(21장과 각 절), 다른 문서 개정 요청 PUR1–PUR22(23장), 열린 항목 PUO1–PUO63(23장) |
 
 ## UE 경로 약어
 

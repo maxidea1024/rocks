@@ -1,5 +1,6 @@
 #include "ChannelPortPins.h"
 
+#include "PlumeConditionalOperator.h"
 #include "PlumePortVmShared.h"
 
 #include <Core/Error.h>
@@ -101,6 +102,27 @@ Result<void> AppendMissingName(String& missing, StringView name) noexcept {
 
 double Axis(const Vec3d& value, uint8 axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+}
+
+// [a] [op] [b]다(UE NiagaraDataChannelRead EvalConditional). 모르는 op는 거짓이다.
+template <typename T>
+bool PinCompare(int32 op, T a, T b) noexcept {
+    switch (static_cast<PlumeConditionalOperator>(op)) {
+    case PlumeConditionalOperator::Equals:
+        return a == b;
+    case PlumeConditionalOperator::NotEqual:
+        return a != b;
+    case PlumeConditionalOperator::LessThan:
+        return a < b;
+    case PlumeConditionalOperator::LessThanOrEqual:
+        return a <= b;
+    case PlumeConditionalOperator::GreaterThan:
+        return a > b;
+    case PlumeConditionalOperator::GreaterThanOrEqual:
+        return a >= b;
+    }
+
+    return false;
 }
 
 bool IsFloatValue(ChannelPinValue value) noexcept {
@@ -324,6 +346,109 @@ void ChannelPortPins::ReadRow(const PlumeVmExternalContext& context, int32 row,
             }
         }
     }
+}
+
+bool ChannelPortPins::MatchRow(const PlumeVmExternalContext& context, int32 row,
+                               const PlumeChannelStore& store, usize index, const Vec3d& origin,
+                               int32 op) const noexcept {
+    if (!allValid_) {
+        return false;
+    }
+
+    for (const ChannelPinBinding& pin : pins_) {
+        const uint8* element = store.Element(pin.slot, index);
+        for (uint32 at = pin.first; at < pin.first + pin.count; ++at) {
+            const ChannelPinComponent& component = components_[at];
+            const uint8* source = element + component.byteOffset;
+            bool match = false;
+            switch (component.value) {
+            case ChannelPinValue::Float:
+            case ChannelPinValue::Position: {
+                double value = 0.0;
+                if (component.stored == PlumeChannelComponent::Double) {
+                    platform::MemoryCopy(&value, source, sizeof(value));
+                } else {
+                    float narrow = 0.0f;
+                    platform::MemoryCopy(&narrow, source, sizeof(narrow));
+                    value = static_cast<double>(narrow);
+                }
+
+                if (component.value == ChannelPinValue::Position) {
+                    value -= Axis(origin, component.axis);
+                }
+
+                match = PinCompare(op, context.InputFloat(component.vmSlot, row),
+                                   static_cast<float>(value));
+                break;
+            }
+            case ChannelPinValue::Int: {
+                int32 value = 0;
+                platform::MemoryCopy(&value, source, sizeof(value));
+                match = PinCompare(op, context.InputInt(component.vmSlot, row), value);
+                break;
+            }
+            case ChannelPinValue::Bool: {
+                int32 value = 0;
+                platform::MemoryCopy(&value, source, sizeof(value));
+                match = PinCompare(op, context.InputInt(component.vmSlot, row) != 0 ? 1 : 0,
+                                   value != 0 ? 1 : 0);
+                break;
+            }
+            }
+
+            if (!match) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+usize ChannelPortPins::ReadComponents(const PlumeChannelStore& store, usize index,
+                                      const Vec3d& origin, Span<double> out) const noexcept {
+    usize written = 0;
+    for (const ChannelPinBinding& pin : pins_) {
+        if (!pin.valid) {
+            continue;
+        }
+
+        const uint8* element = store.Element(pin.slot, index);
+        for (uint32 at = pin.first; at < pin.first + pin.count && written < out.Size(); ++at) {
+            const ChannelPinComponent& component = components_[at];
+            const uint8* source = element + component.byteOffset;
+            double value = 0.0;
+            switch (component.value) {
+            case ChannelPinValue::Float:
+            case ChannelPinValue::Position:
+                if (component.stored == PlumeChannelComponent::Double) {
+                    platform::MemoryCopy(&value, source, sizeof(value));
+                } else {
+                    float narrow = 0.0f;
+                    platform::MemoryCopy(&narrow, source, sizeof(narrow));
+                    value = static_cast<double>(narrow);
+                }
+
+                if (component.value == ChannelPinValue::Position) {
+                    value -= Axis(origin, component.axis);
+                }
+
+                break;
+            case ChannelPinValue::Int:
+            case ChannelPinValue::Bool: {
+                int32 stored = 0;
+                platform::MemoryCopy(&stored, source, sizeof(stored));
+                value = component.value == ChannelPinValue::Bool ? (stored != 0 ? 1.0 : 0.0)
+                                                                 : static_cast<double>(stored);
+                break;
+            }
+            }
+
+            out[written++] = value;
+        }
+    }
+
+    return written;
 }
 
 void ChannelPortPins::ZeroRow(const PlumeVmExternalContext& context, int32 row) const noexcept {

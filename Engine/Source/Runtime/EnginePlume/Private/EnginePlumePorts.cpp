@@ -3,6 +3,9 @@
 #include "ChannelPortNames.h"
 #include "ChannelReadPortDesc.h"
 #include "ChannelWritePortDesc.h"
+#include "PlumeChannelSpawnMode.h"
+#include "PlumeChannelSpawnScaleMode.h"
+#include "PlumeConditionalOperator.h"
 #include "CollisionQueryPortDesc.h"
 #include "CollisionQueryPortNames.h"
 #include "DebugDrawPortDesc.h"
@@ -44,6 +47,28 @@ namespace rocks {
 namespace {
 
 namespace camera_desc = camera_port;
+
+// 채널 읽기 포트 생성 함수 enum이다(UE 이름·차례 — 12-GameplayIntegration/
+// 12.15-Pu11c1ChannelPorts.ko.md 12.15.7절).
+constexpr PlumeEnumValue ChannelSpawnModeValues[] = {
+    {"Override", static_cast<int32>(PlumeChannelSpawnMode::Override)},
+    {"Accumulate", static_cast<int32>(PlumeChannelSpawnMode::Accumulate)},
+    {"None", static_cast<int32>(PlumeChannelSpawnMode::None)},
+};
+
+constexpr PlumeEnumValue ChannelSpawnScaleModeValues[] = {
+    {"Override", static_cast<int32>(PlumeChannelSpawnScaleMode::Override)},
+    {"Scale", static_cast<int32>(PlumeChannelSpawnScaleMode::Scale)},
+};
+
+constexpr PlumeEnumValue ConditionalOperatorValues[] = {
+    {"Equals", static_cast<int32>(PlumeConditionalOperator::Equals)},
+    {"NotEqual", static_cast<int32>(PlumeConditionalOperator::NotEqual)},
+    {"LessThan", static_cast<int32>(PlumeConditionalOperator::LessThan)},
+    {"LessThanOrEqual", static_cast<int32>(PlumeConditionalOperator::LessThanOrEqual)},
+    {"GreaterThan", static_cast<int32>(PlumeConditionalOperator::GreaterThan)},
+    {"GreaterThanOrEqual", static_cast<int32>(PlumeConditionalOperator::GreaterThanOrEqual)},
+};
 
 constexpr PlumeEnumValue CameraSplitScreenValues[] = {
     {"None", static_cast<int32>(PlumeSplitScreenType::None)},
@@ -270,7 +295,22 @@ Result<void> RegisterEnginePlumePorts() noexcept {
     }
 
     // 효과 채널 포트(Docs/Design/Plume/12-GameplayIntegration/12.15-Pu11c1ChannelPorts.ko.md
-    // 12.15.5·12.15.6절)다. 가변 핀 타입은 내장 타입이다.
+    // 12.15.5–12.15.7절)다. 가변 핀 타입은 내장 타입이다. 생성 함수 enum을 서술보다 먼저 올린다.
+    const struct {
+        StringView name;
+        Span<const PlumeEnumValue> values;
+    } channelEnums[] = {
+        {channel_port::SpawnModeType, ChannelSpawnModeValues},
+        {channel_port::SpawnScaleModeType, ChannelSpawnScaleModeValues},
+        {channel_port::ConditionalOperatorType, ConditionalOperatorValues},
+    };
+    for (const auto& channelEnum : channelEnums) {
+        if (auto registered = PlumeTypeRegistry::RegisterEnum(channelEnum.name, channelEnum.values);
+            !registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+    }
+
     if (auto registered = RegisterPlumeEngineModulePort<ChannelWritePort>(ChannelWritePortDesc(),
                                                                           channel_port::WriteType);
         !registered) {

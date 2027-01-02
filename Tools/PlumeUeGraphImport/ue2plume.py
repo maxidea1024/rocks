@@ -120,6 +120,10 @@ UE_ENUMS = {
     "ENiagaraMeshSurfaceSamplingMode": "PlumeMeshSurfaceSamplingMode",
     # CollisionQuery 포트 채널(9.22.3 PU8g5 — EnginePlume 엔진 enum 테이블, UE 값 0–63 그대로).
     "ECollisionChannel": "PlumeCollisionChannel",
+    # 채널 읽기 포트 생성 함수 입력(12.15.13 PU11c1c — EnginePlume 엔진 enum 테이블, UE 이름·차례).
+    "ENDIDataChannelSpawnMode": "PlumeChannelSpawnMode",
+    "ENDIDataChannelSpawnScaleMode": "PlumeChannelSpawnScaleMode",
+    "ENiagaraConditionalOperator": "PlumeConditionalOperator",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -143,6 +147,12 @@ NATIVE_ENUMS = {
                          "ThreePlayer_Grid", "FourPlayer_Grid", "FourPlayer_Vertical", "FourPlayer_Horizontal"],
     # NiagaraTypes.h 656(DebugDraw 지속 원기둥 축 — 09.19.9 PU8g2).
     "ENiagaraOrientationAxis": ["XAxis", "YAxis", "ZAxis"],
+    # NiagaraDataInterfaceDataChannelRead.h 32·48, NiagaraCommon.h 1941(12.15.13 PU11c1c — 끝의 숨은 Max는 개수
+    # 마커라 뺀다. 기본값 Max는 "unknown enum default"다).
+    "ENDIDataChannelSpawnMode": ["Override", "Accumulate", "None"],
+    "ENDIDataChannelSpawnScaleMode": ["Override", "Scale"],
+    "ENiagaraConditionalOperator": ["Equals", "NotEqual", "LessThan", "LessThanOrEqual", "GreaterThan",
+                                    "GreaterThanOrEqual"],
     # EngineTypes.h 1098(9.22.3 PU8g5 — 값 0–63, Rocks 이름은 ECC_를 뗀 것). 끝의 ECC_OverlapAll_Deprecated(64)·
     # ECC_MAX(65)는 대응이 없다(COLLISION_CHANNEL_UNMAPPED).
     "ECollisionChannel": ["ECC_WorldStatic", "ECC_WorldDynamic", "ECC_Pawn", "ECC_Visibility", "ECC_Camera",
@@ -227,6 +237,8 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceStaticMesh": "StaticMeshPort",
               "NiagaraDataInterfaceSkeletalMesh": "SkeletalMeshPort",
               "NiagaraDataInterfaceCollisionQuery": "CollisionQueryPort",
+              "NiagaraDataInterfaceDataChannelRead": "ChannelReadPort",
+              "NiagaraDataInterfaceDataChannelWrite": "ChannelWritePort",
               # UE 예제 플러그인 ExampleCustomDataInterface의 DI다(9.23.4 PU8h2 — Rocks는 PlumeMousePositionSample 플러그인).
               "NiagaraDataInterfaceMousePosition": "MousePositionPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
@@ -273,8 +285,6 @@ BLOCKED_PORTS = {
     "NiagaraDataInterfaceRasterizationGrid3D": ("RasterGrid3DPort", "B"),
     "NiagaraDataInterfaceSimpleCounter": ("SimpleCounterPort", "B"),
     "NiagaraDataInterfaceMemoryBuffer": ("MemoryBufferPort", "B"),
-    "NiagaraDataInterfaceDataChannelRead": ("ChannelReadPort", "B"),
-    "NiagaraDataInterfaceDataChannelWrite": ("ChannelWritePort", "B"),
     "NiagaraDataInterfaceSpline": ("SplinePort", "B"),
     "NiagaraDataInterfacePhysicsAsset": ("PhysicsAssetPort", "B"),
     "NiagaraDataInterfaceRigidMeshCollisionQuery": ("RigidMeshCollisionPort", "B"),
@@ -285,7 +295,8 @@ BLOCKED_PORTS = {
     "NiagaraDataInterfacePlatformSet": ("PlatformSetPort", "B"),
     "NiagaraDataInterfaceOcclusion": ("OcclusionPort", "B"),
     "NiagaraDataInterfaceGBuffer": ("SceneBufferPort", "B"),
-    "NiagaraDataInterfaceVectorField": ("VectorFieldPort", "B"),
+    # PU15로 옮김(PlumeVectorField 자산과 함께 — PUD516).
+    "NiagaraDataInterfaceVectorField": ("VectorFieldPort", "C"),
     "NiagaraDataInterfacePropertyInterface": ("PropertyInterfacePort", "C"),
     "NiagaraDataInterfaceStaticMeshIndirect": ("StaticMeshIndirectPort", "C"),
     "NiagaraDataInterfaceArrayMesh": ("ArrayMeshPort", "C"),
@@ -374,6 +385,38 @@ STATIC_MESH_VC_FILTER_FUNCTIONS = ("RandomTriCoordUsingVertexColorFilter",
                                    "DeprecatedRandomTriCoordUsingVertexColorFilter")
 # CollisionQuery DI의 CPU 함수다(9.22.2 PU8g5). 나머지(깊이·거리장·광선 추적 GPU 함수)는 PU9까지 서술에 없다.
 COLLISION_QUERY_FUNCTIONS = ("PerformCollisionQuerySyncCPU", "PerformCollisionQueryAsyncCPU")
+# 채널 DI 함수 → 판(UE GetFunctionsInternal — 12.15.13 PU11c1c). SpawnConditional만 판 1(EmitterIDParameter)이고
+# 판 0(Initial)은 Emitter ID 핀이 없어 ConvertError다.
+CHANNEL_READ_FUNCTIONS = {"Num": 0, "Read": 0, "Consume": 0, "GetNDCSpawnData": 0, "SpawnConditional": 1,
+                          "SpawnDirect": 0, "ScaleSpawnCount": 0}
+CHANNEL_WRITE_FUNCTIONS = {"Num": 0, "Write": 0, "Append": 0}
+CHANNEL_FUNCTIONS = {"NiagaraDataInterfaceDataChannelRead": CHANNEL_READ_FUNCTIONS,
+                     "NiagaraDataInterfaceDataChannelWrite": CHANNEL_WRITE_FUNCTIONS}
+# specifier VarType(UE FNiagaraTypeDefinition ImportText)의 ClassStructOrEnum 이름 → Plume 타입 이름(12.15.13).
+# UE 채널 float 변수는 double 타입이다(RC:1342).
+CHANNEL_VAR_TYPES = {"NiagaraInt32": "int", "NiagaraDouble": "float", "NiagaraFloat": "float", "Vector2D": "vec2",
+                     "Vector2f": "vec2", "Vector": "vec3", "Vector3f": "vec3", "Vector4": "vec4", "Vector4f": "vec4",
+                     "NiagaraPosition": "position", "NiagaraBool": "bool"}
+# 글은 괄호 struct 꼴이고 경로는 따옴표("…") 또는 class 접두(ScriptStruct'…')로 싸일 수 있다.
+CHANNEL_VAR_TYPE_PATTERN = re.compile(r'^\(\s*ClassStructOrEnum\s*=\s*([^,)]+?)\s*(?:,[^)]*)?\)$')
+# 채널 DI 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — RH:81–136·WH:109–165).
+CHANNEL_READ_FLAGS = {"bAutoLinkToSpawningNDC": ("autoLinkToSpawningChannel", True),
+                      "bReadCurrentFrame": ("readCurrentFrame", False),
+                      "bUpdateSourceDataEveryTick": ("updateSourceDataEveryTick", True),
+                      "bOverrideSpawnGroupToDataChannelIndex": ("overrideSpawnGroupToChannelIndex", False),
+                      "bOnlySpawnOnceOnSubticks": ("onlySpawnOnceOnSubticks", True)}
+CHANNEL_WRITE_FLAGS = {"bPublishToGame": ("publishToGame", False), "bPublishToCPU": ("publishToCpu", False),
+                       "bPublishToGPU": ("publishToGpu", False),
+                       "bUpdateDestinationDataEveryTick": ("updateDestinationDataEveryTick", True),
+                       "bOnlyWriteOnceOnSubticks": ("onlyWriteOnceOnSubticks", True)}
+# UE ENiagaraDataChannelAllocationMode 글 → Rocks PlumeChannelAllocationMode 열거자(같은 이름).
+UE_CHANNEL_ALLOCATION_MODES = {f"ENiagaraDataChannelAllocationMode::{mode}": mode for mode in ("Static", "Dynamic")}
+# 채널 DI의 UE 컴파일 파생 자료 칸이다(옮기지 않는다 — 쿠킹이 다시 만든다).
+CHANNEL_IGNORED_FIELDS = ("CompiledData",)
+# UE FNiagaraCustomVersion(NiagaraCustomVersion.cpp 6)과 읽기 DI 옛 기본값 경계(NDCSpawnGroupOverrideDisabledByDefault
+# — RC:638–649, PUD603).
+NIAGARA_CUSTOM_VERSION_GUID = "FCF57AFA50764283B9A9E658FFA02D32"
+NIAGARA_NDC_SPAWN_GROUP_OVERRIDE_DISABLED = 86
 # MousePosition DI의 함수다(UE NiagaraDataInterfaceMousePosition.cpp — 함수 하나, 판 0, 9.23.4 PU8h2).
 MOUSE_POSITION_FUNCTIONS = ("GetMousePosition",)
 # UE NDICollisionQueryLocal의 GPU 함수다(PU9까지 Rocks 서술에 없다 — 9.22.7).
@@ -470,6 +513,9 @@ ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Pl
 ROCKS_MODULE_ENUM_TABLES = {
     "PlumeSplitScreenType": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "CameraSplitScreenValues"),
     "PlumeCollisionChannel": ("Runtime/EnginePlume/Private/CollisionQueryPortDesc.cpp", "CollisionChannelValues"),
+    "PlumeChannelSpawnMode": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "ChannelSpawnModeValues"),
+    "PlumeChannelSpawnScaleMode": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "ChannelSpawnScaleModeValues"),
+    "PlumeConditionalOperator": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "ConditionalOperatorValues"),
 }
 # Camera DI 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceCamera 칸 초기값, 09.18.9 PU8g1).
 CAMERA_PORT_FIELDS = {"PlayerControllerIndex": ("playerControllerIndex", 0),
@@ -480,9 +526,10 @@ DEBUG_DRAW_PORT_FIELDS = {"OverrideMaxLineInstances": ("overrideMaxLineInstances
 TRANSLATOR_SPECIFIERS = ("CompilerTagKey",)
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
 # MeshTriCoordinate는 메시 포트 삼각형 좌표다(09.20.8 PU8g3a — UE C++ 생성자 값 Tri −1은 옮기지 않는다).
+# NiagaraEmitterID는 채널 생성 함수의 이미터 입력이다(12.15.13 PU11c1c — UE 기본값 ID −1은 옮기지 않는다).
 UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo",
-              "MeshTriCoordinate": "PlumeMeshTriCoordinate"}
-STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12, "PlumeMeshTriCoordinate": 16}
+              "MeshTriCoordinate": "PlumeMeshTriCoordinate", "NiagaraEmitterID": "PlumeEmitterId"}
+STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12, "PlumeMeshTriCoordinate": 16, "PlumeEmitterId": 4}
 # int32 성분이 여럿인 기본 타입의 성분 수(PlumeTypeRegistry — id는 index·acquireTag). 없는 타입은 성분 하나다.
 INT_WIDTH = {"id": 2}
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
@@ -704,10 +751,11 @@ def convert_array_port(di_class, props, where):
                              for index, value in enumerate(values)]}
 
 
-def convert_data_port(di_class, props, where, warnings):
+def convert_data_port(di_class, props, where, warnings, niagara_version=None):
     """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2,
     렌더러 정보는 09.14.11 PU8f3). 생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름,
-    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다. warnings는 StaticMesh 포트가 쓴다."""
+    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다. warnings는 StaticMesh 포트가 쓴다.
+    niagara_version은 DI가 든 패키지의 Niagara custom version이다(채널 읽기 포트의 옛 기본값 — PUD603)."""
     # MergeId는 모든 DI의 기반 UNiagaraMergeable의 편집 전용 칸(에디터 병합 식별 — NiagaraMergeable.h)이라 옮기지
     # 않는다(커브 포트의 CURVE_IGNORED_FIELDS와 같다). SkeletalMesh 함수 원본의 DI 하위 객체가 저장한다.
     props = {field: value for field, value in props.items() if field != DI_MERGE_ID_FIELD}
@@ -746,6 +794,10 @@ def convert_data_port(di_class, props, where, warnings):
         if props:
             raise ConvertError(f"{where}: unknown {di_class} fields {sorted(props)}")
         return port, {}
+    if di_class == "NiagaraDataInterfaceDataChannelRead":
+        return port, convert_channel_read_port(props, where, niagara_version)
+    if di_class == "NiagaraDataInterfaceDataChannelWrite":
+        return port, convert_channel_write_port(props, where)
     if di_class == "NiagaraDataInterfaceMousePosition":
         # 칸이 없다(9.23.4 PU8h2 — UE UNiagaraDataInterfaceMousePosition의 저장 칸은 없다).
         if props:
@@ -771,6 +823,87 @@ def convert_data_port(di_class, props, where, warnings):
     if unknown:
         raise ConvertError(f"{where}: unknown {di_class} fields {sorted(unknown)}")
     return port, {"emitterBinding": convert_emitter_binding(props, where)}
+
+
+def channel_common_fields(di_class, props, where):
+    """채널 DI 두 class가 같이 두는 칸(12.15.13 PU11c1c): 파생 칸 CompiledData는 버리고, Channel 참조 경로와 저장된
+    AccessContext는 ConvertError다(PUD604). 남은 칸(bool·모드 칸)을 돌려준다."""
+    props = {field: value for field, value in props.items() if field not in CHANNEL_IGNORED_FIELDS}
+    if object_reference_set(props.pop("Channel", None), f"{where}.Channel"):
+        raise ConvertError(f"{where}.Channel: data channel references cannot be carried "
+                           "(channel assets are converted with systems, PU20)")
+    if "AccessContext" in props:
+        raise ConvertError(f"{where}.AccessContext: a stored {di_class} access context cannot be carried "
+                           "(the Rocks context has no stored fields — PU11b2)")
+    return props
+
+
+def channel_flags(table, props, where, defaults=None):
+    """bool 칸 테이블(UE 칸 → (Rocks 칸, 기본값)) → Rocks 속성. defaults는 칸별 기본값 대체다(PUD603)."""
+    properties = {}
+    for ue_field, (field, default) in table.items():
+        value = props.get(ue_field, (defaults or {}).get(ue_field, default))
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}.{ue_field}: {value!r} is not a bool")
+        properties[field] = value
+    return properties
+
+
+def convert_channel_read_port(props, where, niagara_version):
+    """DataChannelRead DI 칸 → ChannelReadPort 속성(12.15.13 PU11c1c). 생략된 태그는 UE 기본값이고, 패키지 Niagara 판이
+    86 전이면 생략된 spawn group 칸은 참이다(UE Serialize — PUD603). 그때 판을 모르면 ConvertError다."""
+    props = channel_common_fields("NiagaraDataInterfaceDataChannelRead", props, where)
+    unknown = set(props) - set(CHANNEL_READ_FLAGS)
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceDataChannelRead fields {sorted(unknown)}")
+    defaults = {}
+    if "bOverrideSpawnGroupToDataChannelIndex" not in props:
+        if niagara_version is None:
+            raise ConvertError(f"{where}.bOverrideSpawnGroupToDataChannelIndex: the default depends on the package "
+                               "Niagara version, which is not known")
+        if not isinstance(niagara_version, int) or isinstance(niagara_version, bool):
+            raise ConvertError(f"{where}: Niagara version {niagara_version!r} is not an int")
+        if niagara_version < NIAGARA_NDC_SPAWN_GROUP_OVERRIDE_DISABLED:
+            defaults["bOverrideSpawnGroupToDataChannelIndex"] = True
+    return channel_flags(CHANNEL_READ_FLAGS, props, where, defaults)
+
+
+def convert_channel_write_port(props, where):
+    """DataChannelWrite DI 칸 → ChannelWritePort 속성(12.15.13 PU11c1c). 생략된 태그는 UE 기본값(Static, 0, 거짓 셋,
+    참 둘)이다. 모르는 모드·uint32 아닌 할당 수·모르는 칸은 ConvertError다."""
+    props = channel_common_fields("NiagaraDataInterfaceDataChannelWrite", props, where)
+    unknown = set(props) - set(CHANNEL_WRITE_FLAGS) - {"AllocationMode", "AllocationCount"}
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceDataChannelWrite fields {sorted(unknown)}")
+    mode = props.get("AllocationMode", "ENiagaraDataChannelAllocationMode::Static")
+    if mode not in UE_CHANNEL_ALLOCATION_MODES:
+        raise ConvertError(f"{where}.AllocationMode: {mode!r} has no Rocks value")
+    count = props.get("AllocationCount", 0)
+    if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < UINT32_LIMIT:
+        raise ConvertError(f"{where}.AllocationCount: {count!r} is not a uint32")
+    properties = {"allocationMode": UE_CHANNEL_ALLOCATION_MODES[mode], "allocationCount": count}
+    properties.update(channel_flags(CHANNEL_WRITE_FLAGS, props, where))
+    return properties
+
+
+def channel_var_type(value, where):
+    """specifier VarType 글(UE FNiagaraTypeDefinition ImportText) → Plume 타입 이름(12.15.13). 다른 꼴·타입은
+    ConvertError다."""
+    match = CHANNEL_VAR_TYPE_PATTERN.match(value.strip())
+    if not match:
+        raise ConvertError(f"{where}: VarType {value!r} is not a Niagara type definition")
+    path = match.group(1).strip()
+    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
+        path = path[1:-1]
+    if "'" in path:
+        # class 접두 꼴(ScriptStruct'/Script/Niagara.NiagaraInt32')이다.
+        if path.count("'") != 2 or not path.endswith("'"):
+            raise ConvertError(f"{where}: VarType {value!r} is not a Niagara type definition")
+        path = path[path.index("'") + 1:-1]
+    name = ref_name(path)
+    if not path.startswith("/Script/") or name not in CHANNEL_VAR_TYPES:
+        raise ConvertError(f"{where}: VarType {path!r} is not a data channel variable type")
+    return CHANNEL_VAR_TYPES[name]
 
 
 def convert_camera_port(props, where):
@@ -1394,17 +1527,25 @@ class UeScripts:
     """UE script packages under the Niagara content dir: exposed version and per-version script source."""
 
     def __init__(self, content, preloaded=None):
-        # preloaded: UE 경로 → export 목록(시험이 UE 콘텐츠 없이 피호출 패키지를 넣는다).
+        # preloaded: UE 경로 → export 목록(시험이 UE 콘텐츠 없이 피호출 패키지를 넣는다 — 판은 모른다).
         self.content = Path(content) if content else None
         self.cache = dict(preloaded or {})
+        self.versions = {}
 
     def exports(self, path):
         if path not in self.cache:
             if self.content is None:
                 raise ConvertError(f"{path}: reading the UE package needs the Niagara content dir")
             from uasset_reader import read_exports
-            self.cache[path] = read_exports(self.content / (path + ".uasset"))
+            versions = {}
+            self.cache[path] = read_exports(self.content / (path + ".uasset"), versions)
+            self.versions[path] = versions.get(NIAGARA_CUSTOM_VERSION_GUID)
         return self.cache[path]
+
+    def niagara_version(self, path):
+        """패키지의 Niagara custom version(없거나 시험이 넣은 패키지면 None — PUD603)."""
+        self.exports(path)
+        return self.versions.get(path)
 
     def script(self, path):
         for export in self.exports(path):
@@ -1516,6 +1657,20 @@ def convert(spec):
                 function = renames.get(function, function)
         if function in SKELETAL_MESH_PUD368_FUNCTIONS:
             skeletal_mesh_pud368.add(function)
+
+    def channel_call(name, port_class, function, version):
+        """채널 포트 호출의 함수·판 검사(12.15.13 PU11c1c). 판 0 SpawnConditional은 Emitter ID 핀이 없다(UE
+        UpgradeFunctionCall이 핀을 연결 없이 더할 뿐이라 만들 이미터를 정할 수 없다)."""
+        functions = CHANNEL_FUNCTIONS[port_class]
+        short = port_class[len(DATA_INTERFACE_PREFIX):]
+        if function not in functions:
+            raise ConvertError(f"{name}: unknown {short} function {function}")
+        if function == "SpawnConditional" and version == 0:
+            raise ConvertError(f"{name}: SpawnConditional version 0 has no Emitter ID pin; connect it in UE and "
+                               "save the graph again")
+        if version != functions[function]:
+            raise ConvertError(f"{name}: {short} function {function} version {version} is not "
+                               f"{functions[function]}")
 
     def collision_query_pins(name, export, function, version):
         """CollisionQuery 포트 호출 검사와 판 4 전 위치 핀 타입(9.22.2 PU8g5c). GPU 함수는 "unknown function"
@@ -1987,7 +2142,7 @@ def convert(spec):
             "engine": spec["engine"], "content": spec.get("content"), "ue_exports": ue_scripts.exports(path),
             "source": ue_scripts.source_for(path, call_versions[name]), "path": f"{spec['path']}/{name}",
             "role": "Function", "asset_id": ZERO_GUID, "version_id": ZERO_GUID, "properties": {}, "header": [],
-            "ue_callees": spec.get("ue_callees")})
+            "ue_callees": spec.get("ue_callees"), "niagara_version": ue_scripts.niagara_version(path)})
         body = json.loads("".join(line for line in sub_text.splitlines(True) if not line.startswith("//")))
         graph = body["graph"]["graphs"][0]
         by_id = {node["id"]: node for node in graph["nodes"]}
@@ -2072,7 +2227,7 @@ def convert(spec):
                                                                     warnings)
                 elif di["class"] in DATA_PORTS:
                     port, port_properties = convert_data_port(di["class"], di.get("props", {}), where,
-                                                              warnings)
+                                                              warnings, spec.get("niagara_version"))
                     lut = None
                 else:
                     raise ConvertError(f"{name}: data interface default of {value['name']!r} is a {di['class']} "
@@ -2273,6 +2428,8 @@ def convert(spec):
             retyped_pins = {}
             if port_class == "NiagaraDataInterfaceCollisionQuery":
                 retyped_pins = collision_query_pins(name, export, props["Signature"]["Name"], version)
+            elif port_class in CHANNEL_FUNCTIONS:
+                channel_call(name, port_class, props["Signature"]["Name"], version)
             elif port_class == "NiagaraDataInterfaceMousePosition":
                 if props["Signature"]["Name"] not in MOUSE_POSITION_FUNCTIONS:
                     raise ConvertError(f"{name}: unknown MousePosition function {props['Signature']['Name']}")
@@ -2286,6 +2443,10 @@ def convert(spec):
             for pin in ins:
                 if not linked(pin) and (pin["direction"], pin["name"]) not in retyped_pins:
                     raw = pin_default(pin, pin_type(pin))
+                    if raw is None and pin_type(pin) == "PlumeEmitterId":
+                        # UE FNiagaraEmitterID 기본값은 ID INDEX_NONE이다(NiagaraTypes.h 198 — 빈 핀은 어느 이미터도
+                        # 아니다, 12.15.13). 타입 0(첫 이미터)으로 두지 않는다.
+                        raw = struct.pack("<i", -1)
                     if raw is not None:
                         defaults[pin["name"]] = raw
             call = {
@@ -2302,6 +2463,10 @@ def convert(spec):
             elif port_class == "NiagaraDataInterfaceSkeletalMesh":
                 note_skeletal_mesh_call(name, props["Signature"]["Name"], version)
             specifiers = convert_function_specifiers(props, name, warnings)
+            if specifiers and port_class == "NiagaraDataInterfaceDataChannelRead":
+                # 채널 변수 타입은 UE 타입 정의 글이라 Plume 타입 이름으로 바꾼다(12.15.13).
+                specifiers = [{"key": item["key"], "value": channel_var_type(item["value"], f"{name}.VarType")}
+                              if item["key"] == "VarType" else item for item in specifiers]
             if specifiers:
                 call["specifiers"] = specifiers
             add(name, "Plume.Call", "PlumeCallNodeProperties", call, export, defaults or None)
