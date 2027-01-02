@@ -6,6 +6,7 @@
 
 #include "../MeshModelingEditorLog.h"
 #include "../SkeletalMeshModeling.h"
+#include "EditSkinWeightsLayout.h"
 #include "MeshToolAssetPanel.h"
 #include "MeshToolGroups.h"
 
@@ -16,6 +17,8 @@
 #include <Inspector/InspectorView.h>
 #include <Localization/Loc.h>
 #include <MeshModelingTools/MeshToolRegistry.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.generated.h>
+#include <MeshModelingTools/Tools/EditSkinWeightsToolSettings.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/NoticeBox.h>
 #include <ToolElements/ToolBars/ToolBar.h>
@@ -124,6 +127,15 @@ Result<void> MeshToolbox::BuildParts(const Args& args) noexcept {
                                                  : asset.Error());
     }
 
+    auto skinWeights = UniquePtr<EditSkinWeightsLayout>::TryMake(allocator_, allocator_, link_);
+    if (!skinWeights) {
+        return Result<void>::Failure(skinWeights.Error());
+    }
+
+    skinWeights_ = Move(skinWeights.Value());
+    layouts_[0] = {.type = TypeIdOf<EditSkinWeightsToolSettings>(),
+                   .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+                       skinWeights_.Get(), &EditSkinWeightsLayout::Customize)};
     groups_ = Move(groups.Value());
     main_ = Move(main.Value());
     tools_ = Move(tools.Value());
@@ -138,6 +150,7 @@ Result<void> MeshToolbox::BuildParts(const Args& args) noexcept {
         built = settings_->Initialize({.editors = args.editors,
                                        .viewId = ToolSettingsViewId,
                                        .layouts = args.layouts,
+                                       .instanceLayouts = layouts_,
                                        .emptyText = SelectToolText});
     }
 
@@ -412,6 +425,7 @@ Result<void> MeshToolbox::ShowTool() noexcept {
 
 Result<void> MeshToolbox::ShowSettings(ObjectHandle settings) noexcept {
     if (settings == shownSettings_) {
+        skinWeights_->Follow();
         return Result<void>::Success();
     }
 

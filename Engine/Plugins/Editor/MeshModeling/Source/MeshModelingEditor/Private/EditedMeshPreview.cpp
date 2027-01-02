@@ -68,10 +68,33 @@ Result<void> PaintVertices(DynamicMesh& mesh, Span<const LinearColor> colors, bo
     return Result<void>::Success();
 }
 
+// vertices의 색만 쓴다. 층은 PaintVertices가 만든 정점마다 하나인 것이다.
+Result<void> RepaintVertices(DynamicMesh& mesh, Span<const LinearColor> colors,
+                             Span<const uint32> vertices) noexcept {
+    if (vertices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    MeshColorOverlay& overlay = *mesh.Attributes().Colors();
+    for (const uint32 vertex : vertices) {
+        const LinearColor& color = colors[vertex];
+        for (const uint32 triangle : mesh.VertexTriangles(vertex)) {
+            if (overlay.SetValue(overlay.ElementAt(triangle, vertex),
+                                 {color.r, color.g, color.b, color.a}) != MeshEditStatus::Ok) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 EditedMeshPreview::EditedMeshPreview(Allocator& allocator, MeshEditorHost& host,
-                                     const SkeletalMeshEditing& editing) noexcept
+                                     SkeletalMeshEditing& editing) noexcept
     : allocator_(allocator), host_(host), editing_(editing), bones_(allocator), morphs_(allocator),
       sourceRevision_(editing.SourceRevision()) {
 }
@@ -210,7 +233,12 @@ Result<void> EditedMeshPreview::Redraw(bool moved) noexcept {
     const bool copies = revision != shownRevision_ || (hasColors_ && colors.IsEmpty());
     const bool poses = copies || moved || !shown_;
     const bool paints = !colors.IsEmpty() && (copies || colorRevision != colorRevision_);
-    if (!poses && !paints) {
+    // 나머지는 도구가 바꾼 정점만 따라잡는다.
+    ShownVertices& shown = editing_.Shown();
+    const Span<const uint32> posedOnly = poses ? Span<const uint32>() : shown.Weights();
+    const Span<const uint32> paintedOnly =
+        paints || colors.IsEmpty() ? Span<const uint32>() : shown.Colors();
+    if (!poses && !paints && posedOnly.IsEmpty() && paintedOnly.IsEmpty()) {
         colorRevision_ = colorRevision;
         return Result<void>::Success();
     }
@@ -231,10 +259,20 @@ Result<void> EditedMeshPreview::Redraw(bool moved) noexcept {
                     if (auto posed = PoseMesh(mesh, pose, target); !posed) {
                         return posed;
                     }
+
+                    if (auto read = shown.SetPositions(target); !read) {
+                        return read;
+                    }
+                } else if (!posedOnly.IsEmpty()) {
+                    if (auto posed = PoseVertices(mesh, pose, posedOnly, target); !posed) {
+                        return posed;
+                    }
+
+                    shown.UpdatePositions(target, posedOnly);
                 }
 
                 return paints ? PaintVertices(target, colors, copies || !hasColors_)
-                              : Result<void>::Success();
+                              : RepaintVertices(target, colors, paintedOnly);
             });
             const DynamicMeshColorMode mode =
                 colors.IsEmpty() ? DynamicMeshColorMode::None : DynamicMeshColorMode::VertexColors;
@@ -248,6 +286,7 @@ Result<void> EditedMeshPreview::Redraw(bool moved) noexcept {
         return drawn;
     }
 
+    shown.ClearChanges();
     shownRevision_ = revision;
     colorRevision_ = colorRevision;
     hasColors_ = !colors.IsEmpty();

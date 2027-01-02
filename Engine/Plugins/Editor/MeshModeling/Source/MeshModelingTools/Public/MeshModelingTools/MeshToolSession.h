@@ -226,11 +226,14 @@ private:
                                             StringView name) noexcept;
     void DropSettings(ActiveTool& active) noexcept;
     void KeepSettings() noexcept;
-    // 세부 창이 하던 편집을 끝낸다(도구의 함수 안이면 아무 일도 없다).
+    // 도구의 누름과 제스처, 세부 창이 하던 편집을 끝낸다(도구의 함수 안이면 아무 일도 없다).
     void SettleEdits(bool keeps) noexcept;
 
     Result<void> RecordStep(UniquePtr<MeshToolChange>& change, StringView title) noexcept;
     Result<void> CommitMesh(DynamicMesh&& mesh, StringView title) noexcept;
+    Result<void> BeginGesture(StringView title) noexcept;
+    void EndGesture() noexcept;
+    Result<void> EditSetting(StringView field, float value, StringView title) noexcept;
     // 시작 단계가 되돌려졌거나 돌아왔다.
     void SetStartUndone(bool undone) noexcept;
 
@@ -245,6 +248,8 @@ private:
     Request request_;
     // 수락이 연 Transaction이다. Commit이 처음 불릴 때 연다.
     TransactionToken accepting_{};
+    // 이어지는 누름이 연 Transaction이다(BeginGesture).
+    TransactionToken gesture_{};
     uint32 callDepth_ = 0;
     uint32 notifying_ = 0;
     MeshToolEnd leavingBy_ = MeshToolEnd::Cancel;
@@ -258,6 +263,8 @@ private:
     bool pressed_ = false;
     // 지금 본이 바뀐 것을 도구에 아직 알리지 않았다.
     bool hasNewBone_ = false;
+    // 도구가 설정을 고치는 중이다. 그 도구에는 알리지 않는다.
+    bool editsSetting_ = false;
 };
 
 } // namespace rocks::editor

@@ -202,6 +202,9 @@ void MeshToolSession::OnViewFocusLost() noexcept {
         active_->tool->OnViewFocusLost();
     }
 
+    // 누르고 있던 키의 뗌이 오지 않는다.
+    EndGesture();
+
     RunRequest();
 }
 

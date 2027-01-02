@@ -366,7 +366,7 @@ public abstract class TestsModule : ModuleRules
         ["LevelMeshBatchingEditor"] = ["AssetTestFixtures", "Config", "ContentHashing", "LevelAssetsEditor", "Mesh", "PrefabEditor", "Tags", "WorldIntegration",
             "WorldTestFixtures"],
         // The mesh tool tests (Docs/Design/MeshModeling section 2.7) run fake tools on a dynamic mesh, a worker and an object registry.
-        ["MeshModelingTools"] = ["Animation", "Input", "ReflectionTestFixtures", "Task"],
+        ["MeshModelingTools"] = ["Animation", "CurveAssets", "Input", "ReflectionTestFixtures", "Task"],
         // The Toolbox tests (Docs/Design/MeshModeling section 4.4) open the skeletal mesh editor window of EditorMesh on a mesh of the editor asset
         // session test scene.
         ["MeshModelingEditor"] = ["Animation", "AssetTestFixtures", "SkeletonView"],

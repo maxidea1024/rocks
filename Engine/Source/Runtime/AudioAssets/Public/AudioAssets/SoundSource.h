@@ -8,6 +8,7 @@
 #include <AudioAssets/MixBus.h>
 #include <AudioAssets/MixBusSend.h>
 #include <AudioAssets/SoundCategory.h>
+#include <AudioAssets/SoundEffectChain.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <AudioAssets/SubtitleEntry.h>
 #include <Core/Containers/Array.h>
@@ -93,6 +94,10 @@ public:
                    EnableIf = "enableSignalBusSends")
     StructRefArray<SignalBusSend> postAttenuationSignalBusSends;
     ROCKS_PROPERTY(Edit, Category = "Routing", InlineToggle) bool enableSignalBusSends = true;
+    // 소리에 거는 효과 체인이다(UE SourceEffectChain — 3.72.3절). 컴포넌트나 재생 옵션에 체인이
+    // 있으면 그것을 대신 쓴다. 채널이 둘보다 많은 소리에는 걸리지 않는다.
+    ROCKS_PROPERTY(Edit, Category = "Effects", DisplayName = "Source Effect Chain")
+    ObjectRef<SoundEffectChain> effectChain;
     // 재생에 붙는 자막이다(UE USubtitleAssetUserData — 3.59.2절, 최대 MaxSoundSubtitles).
     ROCKS_PROPERTY(Edit, Category = "Subtitles", MaxElements = 64) Array<SubtitleEntry> subtitles;
 

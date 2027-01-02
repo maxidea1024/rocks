@@ -293,7 +293,8 @@ void AudioDeviceContext::ApplySignalBusCommand(const ControlCommand& command,
                 record.state == RecordState::BeatPending) {
                 EndWithoutVoice(slot, PlaybackEndReason::Stopped, batch);
             } else {
-                RequestStop(record, command.fadeFrames, PlaybackEndReason::Stopped);
+                RequestStop(record, command.fadeFrames, PlaybackEndReason::Stopped,
+                            audio::AudioStopTail::Play);
             }
         }
 

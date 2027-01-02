@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -29,6 +30,13 @@ class DynamicMesh;
 // 않으면 InvalidArgument다. 그때 posed는 반쯤 바뀐 채일 수 있다.
 ROCKS_MESHOPERATIONS_API Result<void> PoseMesh(const DynamicMesh& mesh, const MeshPose& pose,
                                                DynamicMesh& posed) noexcept;
+
+// vertices의 위치와 거기 붙은 법선, 접선만 pose로 옮긴다. posed의 나머지는 그대로이므로, 같은
+// pose로 PoseMesh를 거친 메시에서 가중치가 바뀐 정점을 따라잡을 때 쓴다. 오류: PoseMesh와 같고,
+// 정점이 아닌 번호가 있어도 InvalidArgument다.
+ROCKS_MESHOPERATIONS_API Result<void> PoseVertices(const DynamicMesh& mesh, const MeshPose& pose,
+                                                   Span<const uint32> vertices,
+                                                   DynamicMesh& posed) noexcept;
 
 // 자세를 입힌 좌표의 position이 기준 자세의 어디인지다. vertex의 가중치와 morph로 되돌린다.
 // PoseMesh를 거치면 다시 position이 된다. 값이 없으면 되돌릴 수 없는 정점이다: 정점이 아니거나,

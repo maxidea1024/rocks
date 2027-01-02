@@ -247,6 +247,12 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
         }
     }
 
+    if (playable.effectChain) {
+        if (auto valid = ValidateSoundEffectChainValue(*playable.effectChain.Get()); !valid) {
+            return Created::Failure(valid.Error());
+        }
+    }
+
     // 버스(3.45.7절): 기본 버스 사슬과 send 값.
     if (playable.bus) {
         if (auto valid = ValidateMixBusChain(*playable.bus.Get()); !valid) {

@@ -29,7 +29,7 @@ class SkeletalMeshEditing;
 class EditedMeshPreview {
 public:
     EditedMeshPreview(Allocator& allocator, MeshEditorHost& host,
-                      const SkeletalMeshEditing& editing) noexcept;
+                      SkeletalMeshEditing& editing) noexcept;
     // 그리던 메시를 지우고 창의 메시를 다시 보인다.
     ~EditedMeshPreview() noexcept;
 
@@ -65,7 +65,7 @@ private:
 
     Allocator& allocator_;
     MeshEditorHost& host_;
-    const SkeletalMeshEditing& editing_;
+    SkeletalMeshEditing& editing_;
     ObjectHandle actor_{};
     ObjectHandle component_{};
     Array<SkinningMatrix> bones_;

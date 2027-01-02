@@ -58,6 +58,13 @@ extern cvar::BootCVar<int32> MixerSampleRateVar;
 ROCKS_ENGINEAUDIO_API extern cvar::BootCVar<int32> MaxVoicesVar;
 extern cvar::BootCVar<int32> MixerMaxBusesVar;
 extern cvar::BootCVar<int32> MixerMaxEffectsVar;
+// 꼬리 길이(ms)의 기본값과 상한이다.
+inline constexpr int32 DefaultVoiceMaxTailMs = 30000;
+inline constexpr int32 MaxVoiceMaxTailMs = 600000;
+inline constexpr uint64 TailMillisecondsPerSecond = 1000;
+extern cvar::BootCVar<int32> MixerMaxVoiceEffectsVar;
+extern cvar::BootCVar<int32> VoiceMaxTailMsVar;
+extern cvar::CVar<int32> VoiceEffectsVar;
 extern cvar::BootCVar<int32> ReverbQuadVar;
 extern cvar::BootCVar<int32> OutputChannelsVar;
 extern cvar::BootCVar<String> SpatializationPluginVar;

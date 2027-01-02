@@ -59,6 +59,10 @@ enum class ControlCommandType : uint8 {
     // 버스 효과 체인 재정의·해제(3.47.6절 — busKey·effectChain(해제면 null)·effectSerial·seconds).
     SetBusEffectChainOverride,
     ClearBusEffectChainOverride,
+    // 소리 효과의 프리셋 값과 체인 갱신(3.72.3절 — soundEffects·effectSerial). 프리셋 갱신은
+    // entries[0] 하나다.
+    UpdateSoundEffectPreset,
+    UpdateSoundEffectChain,
     // 프리셋 값 갱신(3.47.6절 — effectChain의 entries[0]·effectSerial).
     UpdateBusEffectPreset,
     // 재생 중 모듈레이션 routing(3.53.4절 — handle·modulationDestination·modulationEdit, 바꿀 값은
@@ -211,6 +215,9 @@ struct ControlCommand {
     uint64 busKey = 0;
     BusEffectChainRef effectChain;
     uint64 effectSerial = 0;
+    // Play: 소리에 거는 효과 체인(옵션 것, 없으면 사운드 것 — 3.72.3절). 스냅숏의 생성 번호가 0이면
+    // effectSerial을 쓴다.
+    SoundEffectChainRef soundEffects;
     // StartCapture.
     SharedPtr<AudioCaptureBuffer> capture;
     // Stop.
@@ -393,6 +400,8 @@ struct ControlBatch {
     GlobalFocusSettings focus;
     bool focusInitializeOnFirstUpdate = true;
     OcclusionSettings occlusion;
+    // 새 재생에 효과 체인을 건다(audio.effects.voices — 3.72.3절).
+    bool voiceEffects = true;
     UserVolumeSettings userVolume;
     // 버스(3.45.8·3.45.9절): Master·BaseDefault 설정(바뀐 묶음에만 — 지금 값 전체)과 실행 배수.
     bool busSettingsChanged = false;

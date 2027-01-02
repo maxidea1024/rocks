@@ -20,6 +20,8 @@
 #include <EditorMesh/MeshEditorHost.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/EditableText.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Object/ObjectRegistry.h>
@@ -41,7 +43,7 @@ SkeletalMeshEditing::SkeletalMeshEditing(Allocator& allocator, MeshEditorHost& h
                                          MeshModelingWorkers& workers) noexcept
     : allocator_(allocator), host_(host), workers_(workers),
       edited_(allocator, host.Document().History()), original_(allocator), bones_(allocator),
-      colors_(allocator), session_(allocator, registry, *this) {
+      colors_(allocator), shown_(allocator), session_(allocator, registry, *this) {
     edited_.SetOnChanged(Delegate<void()>::CreateLambda([this]() noexcept { OnEditedChanged(); }));
 }
 
@@ -455,6 +457,16 @@ void SkeletalMeshEditing::ShowNotice(const Text& notice) noexcept {
     NoteChanged();
 }
 
+void SkeletalMeshEditing::ShowPointerText(const Text& text, const Vec2d& pixel) noexcept {
+    if (text.IsEmpty() && pointerText_.IsEmpty()) {
+        return;
+    }
+
+    pointerText_ = text.Clone();
+    pointerTextPlace_ = pixel;
+    NoteChanged();
+}
+
 void SkeletalMeshEditing::ShowPreview(const DynamicMesh* mesh) noexcept {
     preview_ = mesh;
     NoteShown();
@@ -477,6 +489,55 @@ Result<void> SkeletalMeshEditing::ShowVertexColors(Span<const LinearColor> color
     return copied;
 }
 
+Result<void> SkeletalMeshEditing::NoteShownWeights(Span<const uint32> vertices) noexcept {
+    host_.Viewport().View().RequestRedraw();
+    return shown_.AddWeights(vertices);
+}
+
+Result<void> SkeletalMeshEditing::UpdateVertexColors(Span<const uint32> vertices,
+                                                     Span<const LinearColor> colors) noexcept {
+    if (colors_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (vertices.Size() != colors.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < vertices.Size(); ++index) {
+        if (vertices[index] >= colors_.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        colors_[vertices[index]] = colors[index];
+    }
+
+    host_.Viewport().View().RequestRedraw();
+    return shown_.AddColors(vertices);
+}
+
+Result<uint64> SkeletalMeshEditing::ReadShownPositions(uint64 revision, Array<Vec3d>& positions,
+                                                       Array<uint32>& moved) const noexcept {
+    return shown_.Read(revision, positions, moved);
+}
+
+void SkeletalMeshEditing::FocusViewport() noexcept {
+    EditorViewportView& view = host_.Viewport().View();
+    ui::Application* const application = ui::Application::Find(view);
+    if (application == nullptr) {
+        return;
+    }
+
+    const uint32 user = application->LastInputUser();
+    const SharedPtr<ui::Element> focused = application->GetFocus(user);
+    if (focused && (focused.Get() == &view || focused->IsA<ui::EditableText>())) {
+        return;
+    }
+
+    // 창이 아직 붙지 않았거나 닫히는 중이면 옮길 곳이 없다.
+    (void)application->SetFocus(user, view);
+}
+
 void SkeletalMeshEditing::RequestUpdate() noexcept {
     host_.Viewport().View().RequestRedraw();
     NoteChanged();
@@ -496,6 +557,7 @@ void SkeletalMeshEditing::NoteChanged() noexcept {
 }
 
 void SkeletalMeshEditing::NoteShown() noexcept {
+    shown_.Reset();
     ++shownRevision_;
     host_.Viewport().View().RequestRedraw();
     NoteChanged();

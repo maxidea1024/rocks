@@ -62,6 +62,9 @@ constexpr float PanelOpacity = 0.75f;
 constexpr Vec4 PanelPadding{8.0f, 8.0f, 8.0f, 8.0f};
 constexpr float NameGap = 8.0f;
 constexpr float CancelGap = 4.0f;
+// 끄는 값의 글은 밝은 장면에서도 읽히게 그림자를 둔다(UE FCanvasTextItem::EnableShadow).
+constexpr Vec2 PointerShadowOffset{1.0f, 1.0f};
+constexpr LinearColor PointerShadowColor{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr Vec2 ToolIconSize{20.0f, 20.0f};
 constexpr Vec2 ArrowSize{10.0f, 10.0f};
 constexpr Vec4 ArrowPadding{4.0f, 2.0f, 4.0f, 2.0f};
@@ -125,10 +128,24 @@ Result<void> MeshToolOverlay::Initialize(ModuleLease lease) noexcept {
         built = TryAddChild(panel.Value());
     }
 
+    auto pointerText =
+        ui::MakePlainLabel(allocator_, shaper_, Text(NoNameText), ui::NormalFontSize);
+    if (built) {
+        built = pointerText ? pointerText.Value()->SetParagraphStyle({}, PointerShadowOffset,
+                                                                     PointerShadowColor)
+                            : Result<void>::Failure(pointerText.Error());
+    }
+
+    if (built) {
+        pointerText.Value()->SetVisibility(ui::Visibility::Collapsed);
+        built = TryAddChild(pointerText.Value());
+    }
+
     if (!built) {
         return built;
     }
 
+    pointerText_ = Move(pointerText.Value());
     panel_ = Move(panel.Value());
     panel_->SetVisibility(ui::Visibility::Collapsed);
     SetVisibility(ui::Visibility::SelfHitTestInvisible);
@@ -263,6 +280,7 @@ void MeshToolOverlay::Release() noexcept {
 void MeshToolOverlay::DropTool() noexcept {
     if (panel_) {
         panel_->SetVisibility(ui::Visibility::Collapsed);
+        pointerText_->SetVisibility(ui::Visibility::Collapsed);
         (void)icon_->SetStyleBrush(ui::StyleBrush::None());
         (void)ui::BindPlainLabel(*name_, shaper_, Text(NoNameText), ui::NormalFontSize);
     }
@@ -277,7 +295,12 @@ void MeshToolOverlay::Refresh() noexcept {
         return;
     }
 
-    if (auto shown = ShowTool(); !shown) {
+    auto shown = ShowTool();
+    if (shown) {
+        shown = ShowPointerText();
+    }
+
+    if (!shown) {
         Log::Warning(LogMeshModelingEditor, "The mesh tool buttons could not be updated ({Error})",
                      ErrorCodeName(shown.Error()));
     }
@@ -323,6 +346,18 @@ Result<void> MeshToolOverlay::ShowTool() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> MeshToolOverlay::ShowPointerText() noexcept {
+    const Text& text = link_->modeling->Editing().PointerText();
+    if (text.IsEmpty()) {
+        pointerText_->SetVisibility(ui::Visibility::Collapsed);
+        return Result<void>::Success();
+    }
+
+    pointerText_->SetVisibility(ui::Visibility::HitTestInvisible);
+    InvalidateArrangement();
+    return ui::BindPlainLabel(*pointerText_, shaper_, text, ui::NormalFontSize);
+}
+
 Vec2 MeshToolOverlay::ComputeDesiredSize(float scale) const noexcept {
     (void)scale;
     return {};
@@ -331,6 +366,16 @@ Vec2 MeshToolOverlay::ComputeDesiredSize(float scale) const noexcept {
 Result<void> MeshToolOverlay::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     refresh_.OnArranged();
+    if (pointerText_ && pointerText_->GetVisibility() != ui::Visibility::Collapsed &&
+        link_->modeling != nullptr) {
+        const Vec2 at(link_->modeling->Editing().PointerTextPlace());
+        auto placed = pointerText_->ArrangeInSlot(GetGeometry().MakeChild(
+            pointerText_->SlotDesiredSize(), {1, 0, 0, 1, at.x, at.y}, {}, {}));
+        if (!placed) {
+            return placed;
+        }
+    }
+
     if (!IsShown()) {
         return Result<void>::Success();
     }

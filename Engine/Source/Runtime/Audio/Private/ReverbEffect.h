@@ -48,6 +48,11 @@ public:
         return maxFrames_;
     }
 
+    // 첫 반사가 나오기까지의 시간에 지연선 사이의 틈을 더한 것이다.
+    uint32 TailHoldFrames() const noexcept override {
+        return tailHoldFrames_;
+    }
+
     // 효과 하나가 쓰는 float 수다(지연선 + scratch 넷).
     static usize FloatsFor(uint32 sampleRate, uint32 maxFrames) noexcept;
 
@@ -61,6 +66,8 @@ private:
     PlateReverb plate_;
     uint32 channels_ = 0;
     uint32 maxFrames_ = 0;
+    uint32 sampleRate_ = 0;
+    uint32 tailHoldFrames_ = 0;
     float* scaledLeft_ = nullptr;
     float* scaledRight_ = nullptr;
     float* reverbLeft_ = nullptr;
