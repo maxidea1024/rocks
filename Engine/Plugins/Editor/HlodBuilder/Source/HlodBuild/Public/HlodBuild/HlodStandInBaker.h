@@ -71,6 +71,11 @@ public:
     Result<bool> Bake(HlodPreparedStandIn& prepared, Array<HlodOutputComponent>& out,
                       HlodStandInFailure& failure) noexcept;
 
+    // 읽어 둔 에셋의 해시다. 대신의 content(HashHlodActor)도 이것으로 구해 두 번 읽지 않는다.
+    HlodAssetHashes& Hashes() noexcept {
+        return hashes_;
+    }
+
 private:
     Result<bool> OpenLayer(AssetId layer, Array<HlodSource>& sources, HlodPreparedStandIn& out,
                            HlodStandInFailure& failure) noexcept;

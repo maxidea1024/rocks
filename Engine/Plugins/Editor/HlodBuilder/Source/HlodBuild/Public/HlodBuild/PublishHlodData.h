@@ -24,6 +24,18 @@ ROCKS_HLODBUILD_API Result<void> LinkHlodData(Allocator& allocator, EditorPackag
                                               const AssetDatabaseLock& lock,
                                               HlodPublishTarget& target) noexcept;
 
+// 지금 게시된 결과를 out(빈 값)에 읽는다. 자료의 파일이 없으면 out은 빈 채다. 형식이 다른 옛 자료면
+// publishId만 읽는다. 그러면 모두 다시 굽는다.
+//
+// 사용 예:
+//   HlodDataValues previous(allocator);
+//   auto read = ReadHlodData(allocator, packages, target, previous);
+//
+// 오류: 패키지를 여는 오류, 표가 규칙에 어긋남 CorruptData, 할당 실패.
+ROCKS_HLODBUILD_API Result<void> ReadHlodData(Allocator& allocator, EditorPackageSet& packages,
+                                              const HlodPublishTarget& target,
+                                              HlodDataValues& out) noexcept;
+
 // values를 자료에 저장한다. 이 저장이 굽기의 확정이다(3.6절의 5). 자료의 소유 기록도 values의 HLOD
 // 레벨과 에셋으로 바꾼다. 빈 values를 저장하면 굽기 결과를 지운 것이다. LinkHlodData 뒤에 부른다.
 //

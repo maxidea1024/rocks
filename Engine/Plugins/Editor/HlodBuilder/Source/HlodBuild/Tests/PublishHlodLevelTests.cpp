@@ -266,6 +266,31 @@ TEST(PublishHlodData_RefusesWrongValues) {
     scene.CloseData();
 }
 
+TEST(PublishHlodData_ReadsWhatWasCommitted) {
+    LevelScene scene("hlod-publish-read");
+    REQUIRE(scene.ready);
+    HlodDataValues read(scene.GetAllocator());
+    // 파일이 없으면 빈 값이다.
+    REQUIRE(ReadHlodData(scene.GetAllocator(), *scene.scene.set, scene.target, read));
+    CHECK((read.publishId == Guid{} && read.actors.IsEmpty()));
+
+    REQUIRE(LinkHlodData(scene.GetAllocator(), *scene.scene.set, scene.scene.lock, scene.target));
+    HlodDataValues values(scene.GetAllocator());
+    values.publishId = FirstPublish;
+    REQUIRE(scene.AddGrid(values) && scene.AddCell(values, FirstCell));
+    values.actors[0].key.bytes[0] = 7;
+    REQUIRE(scene.Commit(values));
+    REQUIRE(ReadHlodData(scene.GetAllocator(), *scene.scene.set, scene.target, read));
+    CHECK(read.publishId == FirstPublish);
+    REQUIRE((read.grids.Size() == 1 && read.cells.Size() == 1 && read.actors.Size() == 1));
+    CHECK(read.grids[0].sourceLoadingRange == LoadingRange);
+    CHECK(read.cells[0].name.View() == "Cell");
+    CHECK(read.actors[0].entity == LevelScene::Entity(FirstCell));
+    CHECK(read.actors[0].layer.asset == FixedId(LayerAsset));
+    CHECK(read.actors[0].key == values.actors[0].key);
+    CHECK(scene.scene.set->Find(scene.target.data) == nullptr);
+}
+
 TEST(PublishHlodData_DeletesWhatIsNoLongerListed) {
     LevelScene scene("hlod-publish-delete");
     REQUIRE(scene.ready);

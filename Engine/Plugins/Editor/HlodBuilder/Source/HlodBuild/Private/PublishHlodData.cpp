@@ -62,33 +62,42 @@ Result<void> CopyActor(const HlodActorRecord& source, Array<HlodActorRecord>& ou
     return copied ? out.TryPushBack(Move(copy)) : Move(copied);
 }
 
-// 자료 객체의 배열은 그 객체의 allocator로 채운다.
-Result<void> FillData(const HlodDataValues& values, LevelHlodData& out) noexcept {
-    out.publishId = values.publishId;
-    out.formatVersion = LevelHlodDataFormatVersion;
+// 저장된 자료와 굽기의 값 사이에서 표를 옮겨 적는다. out의 배열은 out의 allocator로 채운다.
+template <class Source, class Out>
+Result<void> CopyRows(const Source& source, Out& out) noexcept {
     out.grids.Clear();
     out.cells.Clear();
     out.actors.Clear();
-    if (auto assigned = out.hlodLevel.TryAssign(values.hlodLevel, StringView()); !assigned) {
-        return assigned;
-    }
-
-    for (const HlodGridRecord& grid : values.grids) {
+    for (const HlodGridRecord& grid : source.grids) {
         if (auto added = out.grids.TryPushBack(grid); !added) {
             return added;
         }
     }
 
-    for (const HlodCellRecord& cell : values.cells) {
+    for (const HlodCellRecord& cell : source.cells) {
         if (auto added = CopyCell(cell, out.cells); !added) {
             return added;
         }
     }
 
-    for (const HlodActorRecord& actor : values.actors) {
+    for (const HlodActorRecord& actor : source.actors) {
         if (auto added = CopyActor(actor, out.actors); !added) {
             return added;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> FillData(const HlodDataValues& values, LevelHlodData& out) noexcept {
+    out.publishId = values.publishId;
+    out.formatVersion = LevelHlodDataFormatVersion;
+    if (auto assigned = out.hlodLevel.TryAssign(values.hlodLevel, StringView()); !assigned) {
+        return assigned;
+    }
+
+    if (auto copied = CopyRows(values, out); !copied) {
+        return copied;
     }
 
     return out.Validate();
@@ -104,6 +113,21 @@ Result<void> WriteValues(ObjectRegistry& registry, const ObjectAccessContext& ac
     auto value = borrowed.Value().Get();
     return value ? FillData(**static_cast<const HlodDataValues**>(user), *value.Value())
                  : Result<void>::Failure(value.Error());
+}
+
+Result<void> ReadData(const LevelHlodData& data, HlodDataValues& out) noexcept {
+    if (auto valid = data.Validate(); !valid) {
+        return valid;
+    }
+
+    out.publishId = data.publishId;
+    // 형식이 다르면 이어 쓸 수 있는 것이 없다. publishId는 하던 일을 가리는 데 쓰므로 남긴다.
+    if (data.formatVersion != LevelHlodDataFormatVersion) {
+        return Result<void>::Success();
+    }
+
+    out.hlodLevel = data.hlodLevel.asset;
+    return CopyRows(data, out);
 }
 
 // user의 id와 레벨이 가리키는 자료의 id를 맞바꾼다. 다시 부르면 되돌아간다.
@@ -303,6 +327,38 @@ Result<void> CommitHlodData(Allocator& allocator, EditorPackageSet& packages,
     }
 
     return saved;
+}
+
+Result<void> ReadHlodData(Allocator& allocator, EditorPackageSet& packages,
+                          const HlodPublishTarget& target, HlodDataValues& out) noexcept {
+    if (target.isNewData) {
+        return Result<void>::Success();
+    }
+
+    OpenedPackages temporary(allocator, packages);
+    if (auto begun = temporary.Begin(); !begun) {
+        return begun;
+    }
+
+    auto package = packages.Open(target.data);
+    if (!package) {
+        return Result<void>::Failure(package.Error());
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    auto object = registry.FindChild(access, package.Value(), "");
+    if (!object) {
+        return Result<void>::Failure(object.Error());
+    }
+
+    auto borrowed = registry.Resolve<LevelHlodData>(access, object.Value());
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    return value ? ReadData(*value.Value(), out) : Result<void>::Failure(value.Error());
 }
 
 } // namespace rocks
