@@ -1,6 +1,8 @@
 #include <TestSupport/Test.h>
 #include <TestSupport/HostFailure.h>
 #include <Core/App/ProcessCommandLine.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
@@ -8,6 +10,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/File.h>
 #include <Platform/Path.h>
 #include <Platform/Sync.h>
 #include <stdio.h>
@@ -94,6 +97,79 @@ static bool MatchesFilter(const char* name, const char* filter) noexcept {
         filter += length + 1;
     }
 }
+
+// --tests 파일이 고른 정확한 이름들이다(Docs/Design/BuildTargets 3.16절). 이름마다 그 시험을
+// 찾았는지 적어, 실행 파일에 없는 이름을 조용히 넘기지 않는다.
+class SelectedTests {
+public:
+    SelectedTests() noexcept : bytes_(allocator_), names_(allocator_) {
+    }
+
+    // 한 줄에 이름 하나인 파일을 읽는다. 빈 줄은 건너뛴다. 읽지 못하면 까닭을 쓰고 거짓이다.
+    bool Read(const char* path) noexcept {
+        bool found = false;
+        constexpr uint32 MaxBytes = 64u << 20;
+        if (!ReadWholeFile(platform::PhysicalFileSystem(), StringView(path), MaxBytes, bytes_,
+                           found) ||
+            !found || !bytes_.TryPushBack(uint8('\n'))) {
+            fprintf(stderr, "Cannot read the test list %s\n", path);
+            return false;
+        }
+
+        char* const text = reinterpret_cast<char*>(bytes_.Data());
+        usize start = 0;
+        for (usize index = 0; index < bytes_.Size(); ++index) {
+            if (text[index] != '\n' && text[index] != '\r') {
+                continue;
+            }
+
+            text[index] = '\0';
+            if (index > start && !names_.TryPushBack(Name{text + start, false})) {
+                fprintf(stderr, "Out of memory reading the test list\n");
+                return false;
+            }
+
+            start = index + 1;
+        }
+
+        return true;
+    }
+
+    // 목록에 있는 이름인지다. 있으면 찾은 것으로 적는다.
+    bool Take(const char* name) noexcept {
+        for (Name& selected : names_) {
+            if (strcmp(selected.text, name) == 0) {
+                selected.found = true;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 실행 파일에 없는 이름을 모두 쓴다. 없는 이름이 있으면 참이다.
+    bool ReportUnknown() const noexcept {
+        bool unknown = false;
+        for (const Name& selected : names_) {
+            if (!selected.found) {
+                fprintf(stderr, "Unknown test: %s\n", selected.text);
+                unknown = true;
+            }
+        }
+
+        return unknown;
+    }
+
+private:
+    struct Name {
+        const char* text;
+        bool found;
+    };
+
+    SystemAllocator allocator_;
+    Array<uint8> bytes_;
+    Array<Name> names_;
+};
 
 // 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
 // probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
@@ -257,6 +333,8 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
     const char* filter = "";
     const char* jsonPath = nullptr;
+    const char* testsPath = nullptr;
+    const char* progressPath = nullptr;
     uint64 repeat = 1;
     bool list = false;
     for (int i = 1; i < argc; ++i) {
@@ -282,6 +360,10 @@ static int RunTestRunner(int argc, const char* const* argv) {
             }
         } else if (strcmp(argv[i], "--json") == 0 && i + 1 < argc) {
             jsonPath = argv[++i];
+        } else if (strcmp(argv[i], "--tests") == 0 && i + 1 < argc) {
+            testsPath = argv[++i];
+        } else if (strcmp(argv[i], "--progress") == 0 && i + 1 < argc) {
+            progressPath = argv[++i];
         } else if (strcmp(argv[i], "--working-directory") == 0 && i + 1 < argc) {
             // 시험은 저장소 루트 기준 상대 경로로 data 라이브러리를 읽는다. 작업 디렉터리를 정할 수
             // 없는 실행기(iOS 시뮬레이터의 simctl spawn)가 저장소 루트를 넘긴다.
@@ -523,9 +605,23 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
             return test::failures == 1 ? 1 : 3;
         } else {
-            fprintf(stderr, "Usage: FoundationTests [--list] [--filter text[,text...]] [--seed N] "
-                            "[--repeat N] [--json path] [--crash-dir path] "
-                            "[--working-directory path]\n");
+            fprintf(stderr,
+                    "Usage: FoundationTests [--list] [--filter text[,text...] | --tests path] "
+                    "[--seed N] [--repeat N] [--json path] [--progress path] "
+                    "[--crash-dir path] "
+                    "[--working-directory path]\n");
+            return 2;
+        }
+    }
+
+    test::SelectedTests selected;
+    if (testsPath != nullptr) {
+        if (filter[0] != '\0') {
+            fprintf(stderr, "--tests and --filter cannot be used together\n");
+            return 2;
+        }
+
+        if (!selected.Read(testsPath)) {
             return 2;
         }
     }
@@ -536,7 +632,8 @@ static int RunTestRunner(int argc, const char* const* argv) {
     static test::TestCase* cases[MaxRunnableTests]{};
     usize count = 0;
     for (test::TestCase* test = test::first; test != nullptr; test = test->next) {
-        if (!test::MatchesFilter(test->name, filter)) {
+        if (testsPath != nullptr ? !selected.Take(test->name)
+                                 : !test::MatchesFilter(test->name, filter)) {
             continue;
         }
 
@@ -553,6 +650,10 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
         cases[position] = test;
         ++count;
+    }
+
+    if (selected.ReportUnknown()) {
+        return 2;
     }
 
     if (count == 0) {
@@ -587,8 +688,21 @@ static int RunTestRunner(int argc, const char* const* argv) {
                 static_cast<unsigned long long>(repeat));
     }
 
+    // 여러 프로세스로 나눠 돌리는 쪽이 읽는 진행이다(Docs/Design/BuildTargets 3.16절). 줄마다 비워,
+    // 시험이 프로세스를 끝내도 어느 시험이 돌고 있었는지 남는다.
+    FILE* progress = progressPath == nullptr ? nullptr : test::OpenReportFile(progressPath);
+    if (progressPath != nullptr && progress == nullptr) {
+        fprintf(stderr, "Cannot open the progress file\n");
+        return 2;
+    }
+
     uint64 failedCases = 0;
     for (usize i = 0; i < count; ++i) {
+        if (progress != nullptr) {
+            fprintf(progress, "START %s\n", cases[i]->name);
+            fflush(progress);
+        }
+
         const uint64 before = test::failures;
         const uint64 start = platform::MonotonicNanoseconds();
         for (uint64 iteration = 0; iteration < repeat; ++iteration) {
@@ -611,6 +725,19 @@ static int RunTestRunner(int argc, const char* const* argv) {
         // 마지막 PASS 줄이 잘린다(파이프로 받는 CI 로그는 줄 단위로 비우지 않는다) — 죽은 시험을
         // 찾기 어렵다.
         fflush(stdout);
+        if (progress != nullptr) {
+            if (caseFailures == 0) {
+                fprintf(progress, "PASS %s %llu\n", cases[i]->name,
+                        static_cast<unsigned long long>(elapsed));
+            } else {
+                fprintf(progress, "FAIL %s %llu %llu\n", cases[i]->name,
+                        static_cast<unsigned long long>(elapsed),
+                        static_cast<unsigned long long>(caseFailures));
+            }
+
+            fflush(progress);
+        }
+
         if (json != nullptr) {
             fprintf(json,
                     "%s{\"name\":\"%s\",\"status\":\"%s\",\"failures\":%llu,"
@@ -629,6 +756,16 @@ static int RunTestRunner(int argc, const char* const* argv) {
         const int closeResult = fclose(json);
         if (writeFailed || closeResult != 0) {
             fprintf(stderr, "JSON report write failed\n");
+            return 2;
+        }
+    }
+
+    if (progress != nullptr) {
+        fprintf(progress, "END %llu %llu\n", static_cast<unsigned long long>(failedCases),
+                static_cast<unsigned long long>(test::failures));
+        const bool writeFailed = ferror(progress) != 0;
+        if (fclose(progress) != 0 || writeFailed) {
+            fprintf(stderr, "Progress write failed\n");
             return 2;
         }
     }
@@ -692,7 +829,8 @@ void ConfigureRunner(Span<const StringView> arguments,
             settings.crashDirectory = next;
             ++index;
         } else if (Is(argument, "--filter") || Is(argument, "--seed") || Is(argument, "--repeat") ||
-                   Is(argument, "--json")) {
+                   Is(argument, "--json") || Is(argument, "--tests") ||
+                   Is(argument, "--progress")) {
             ++index;
         } else if (Is(argument, "--negative-control")) {
             const StringView control(next);

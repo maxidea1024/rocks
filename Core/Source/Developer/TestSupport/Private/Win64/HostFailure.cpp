@@ -10,6 +10,7 @@
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
 #include <io.h>
+#include <share.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,8 +20,9 @@ FILE* OpenReportFile(const char* path) noexcept {
     if (path == nullptr) {
         return nullptr;
     }
-    FILE* file = nullptr;
-    return fopen_s(&file, path, "wb") == 0 ? file : nullptr;
+
+    // fopen_s는 독점으로 연다. 쓰는 동안 다른 프로세스가 읽는다(--progress).
+    return _fsopen(path, "wb", _SH_DENYWR);
 }
 
 void PrepareFatalTestProcess() noexcept {

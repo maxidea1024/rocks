@@ -59,6 +59,8 @@
     <!-- -p:HeaderChecks=off leaves out the standalone compile of every public header (Docs/Design/BuildTargets section 3.5 BS1d). The default is on.
          Build, Test and InstalledSdk only. -->
     <HeaderCheckArguments Condition="'$(HeaderChecks)' != ''">--header-checks $(HeaderChecks)</HeaderCheckArguments>
+    <!-- -p:TestJobs=N sets how many processes run the native tests at the same time (Docs/Design/BuildTargets section 3.16). Test only. -->
+    <TestJobsArgument Condition="'$(TestJobs)' != ''">--test-jobs $(TestJobs)</TestJobsArgument>
     <CommonArguments>--root &quot;$(RocksRoot).&quot; --configuration $(Configuration) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments)</CommonArguments>
   </PropertyGroup>
   <!-- MSBuild orchestrates the host tools, rules and stages. Rocks.Build decides C++ up-to-dateness on every invocation. -->
@@ -74,7 +76,7 @@
     <Exec Command="$(Tool) build $(CommonArguments) --target $(RocksTarget) --ios-run on $(IosRunArgument)" />
   </Target>
   <Target Name="Test" DependsOnTargets="BootstrapTools">
-    <Exec Command="$(Tool) test $(CommonArguments) $(HeaderCheckArguments) --target $(RocksTarget)" />
+    <Exec Command="$(Tool) test $(CommonArguments) $(HeaderCheckArguments) $(TestJobsArgument) --target $(RocksTarget)" />
   </Target>
   <!-- Downloads prebuilt binaries (manifest kind: binary) into the per-user store. Build and Test do not download them (Build/README.md). -->
   <Target Name="ThirdPartyBootstrap" DependsOnTargets="BootstrapTools">
