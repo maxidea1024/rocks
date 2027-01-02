@@ -483,9 +483,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         if (!material->recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud tracing could not "
-                       "be recorded{Link}; the volumetric cloud is not drawn",
+                       "be recorded (pipeline: {Reason}); the volumetric cloud is not drawn",
                        cloudMaterial.slot.index, cloudMaterial.slot.generation,
-                       cache.LastLinkFailure());
+                       cache.LastFailure().View());
             material->recordFailureReported = true;
         }
 
@@ -858,10 +858,11 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
         if (!material.recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud empty space "
-                       "skipping could not be recorded{Link}; the clouds are traced without "
+                       "skipping could not be recorded (pipeline: {Reason}); the clouds are traced "
+                       "without "
                        "skipping",
                        cloudMaterial.slot.index, cloudMaterial.slot.generation,
-                       cache.LastLinkFailure());
+                       cache.LastFailure().View());
             material.recordFailureReported = true;
         }
 
@@ -979,9 +980,9 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         if (!material->recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} volumetric cloud shadow map could not "
-                       "be recorded{Link}; the cloud casts no shadow map",
+                       "be recorded (pipeline: {Reason}); the cloud casts no shadow map",
                        view.volumetricCloudMaterial.slot.index,
-                       view.volumetricCloudMaterial.slot.generation, cache.LastLinkFailure());
+                       view.volumetricCloudMaterial.slot.generation, cache.LastFailure().View());
             material->recordFailureReported = true;
         }
 

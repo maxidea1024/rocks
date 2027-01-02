@@ -4,6 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Foliage/FoliageType.h>
 
+#include "FoliageLine.h"
+
 namespace rocks {
 
 namespace {
@@ -60,10 +62,16 @@ FoliageType::FoliageType(Allocator& allocator) noexcept
     : virtualTextures(allocator), collisionProfileName(allocator), bodySettings(allocator)
 #if ROCKS_WITH_EDITOR_DATA
       ,
-      terrainLayers(allocator), exclusionTerrainLayers(allocator)
+      terrainLayers(allocator), exclusionTerrainLayers(allocator), scaleCurve(allocator),
+      falloffCurve(allocator)
 #endif
 {
     (void)collisionProfileName.TryAssign(FoliageDefaultCollisionProfile);
+#if ROCKS_WITH_EDITOR_DATA
+    // 할당에 실패하면 커브가 비고, 빈 커브는 같은 직선으로 읽는다.
+    SetFoliageLine(scaleCurve.curve, 0.0f, 1.0f);
+    SetFoliageLine(falloffCurve.curve, 1.0f, 0.0f);
+#endif
 }
 
 Result<void> FoliageType::ValidateValues() const noexcept {
@@ -90,6 +98,23 @@ Result<void> FoliageType::ValidatePlacement() const noexcept {
     const bool collision = collisionScale.IsFinite() && collisionScale.x >= 0.0 &&
                            collisionScale.y >= 0.0 && collisionScale.z >= 0.0;
     const bool valid = IsFoliagePaintingValid(*this) && angles && surface && collision;
+    return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> FoliageType::ValidateProcedural() const noexcept {
+    const bool distances = IsFoliageFraction(collisionRadius, MaxProceduralDistance) &&
+                           IsFoliageFraction(shadeRadius, MaxProceduralDistance) &&
+                           IsFoliageFraction(averageSpreadDistance, MaxProceduralDistance) &&
+                           IsFoliageFraction(spreadVariance, MaxProceduralDistance) &&
+                           IsFoliageFraction(maxInitialSeedOffset, MaxProceduralDistance);
+    const bool counts = IsFoliageRange(numSteps, MaxProceduralSteps) &&
+                        IsFoliageRange(seedsPerStep, MaxProceduralSteps) &&
+                        IsFoliageFraction(initialSeedDensity, MaxInitialSeedDensity);
+    const bool growth = IsFoliageFraction(maxInitialAge, MaxProceduralAge) &&
+                        IsFoliageFraction(maxAge, MaxProceduralAge) &&
+                        math::IsFinite(overlapPriority) && IsFoliageScaleRange(proceduralScale) &&
+                        proceduralScale.max <= MaxProceduralScale;
+    const bool valid = distances && counts && growth;
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 #endif

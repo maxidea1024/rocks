@@ -15,6 +15,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
@@ -27,7 +28,12 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Foliage/FoliageAllocator.h>
+#include <Foliage/FoliageSpawner.generated.h>
+#include <Foliage/FoliageSpawner.h>
+#include <Foliage/Volumes/FoliageVolume.generated.h>
+#include <Foliage/Volumes/FoliageVolume.h>
 #include <Localization/Loc.h>
+#include <Object/NativeClass.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -47,6 +53,12 @@ constexpr FoliageKindLook KindLooks[] = {
      ui::VectorImageKey::FromPath("Foliage/StaticMeshType")},
     {FoliageTypeKind::Actor, Loc("Foliage.Asset.Actor", "Actor Foliage"),
      ui::VectorImageKey::FromPath("Foliage/ActorType")}};
+
+constexpr TextLiteral SpawnerName = Loc("Foliage.Asset.Spawner", "Foliage Spawner");
+constexpr ui::VectorImageKey SpawnerIcon = ui::VectorImageKey::FromPath("Foliage/Spawner");
+constexpr StringView NewSpawnerName = "NewFoliageSpawner";
+// FoliageVolume의 필드다.
+constexpr StringView VolumeSpawnerField = "spawner";
 
 constexpr StringView MenuOwnerName = "FoliageEditor.Assets";
 constexpr StringView MeshMenuSection = "Foliage";
@@ -82,6 +94,7 @@ Result<void> FoliageAssetRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     notifications_ = &shell.notifications;
     auto registered = RegisterKinds(lease);
+    registered = registered ? RegisterSpawner(lease) : Move(registered);
     registered = registered ? RegisterMenu(lease) : Move(registered);
     registered = registered ? RegisterThumbnails(shell.extensions, lease) : Move(registered);
     if (!registered) {
@@ -95,6 +108,8 @@ void FoliageAssetRegistration::Release() noexcept {
     naming_.Reset();
     thumbnails_.Reset();
     menuOwner_.Reset();
+    spawnerCreation_.Reset();
+    spawnerKind_.Reset();
     for (usize index = 0; index < Span<const FoliageKindLook>(KindLooks).Size(); ++index) {
         creationTokens_[index].Reset();
         kindTokens_[index].Reset();
@@ -141,6 +156,38 @@ Result<void> FoliageAssetRegistration::RegisterKinds(const ModuleLease& lease) n
         creationTokens_[index] = Move(creation.Value());
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> FoliageAssetRegistration::RegisterSpawner(const ModuleLease& lease) noexcept {
+    const TypeId type = ObjectTypeIdOf<FoliageSpawner>();
+    auto kind = kinds_->Register({.type = type,
+                                  .displayName = Text(SpawnerName),
+                                  .icon = SpawnerIcon,
+                                  .tint = ui::ThemeSlot::AccentGreen,
+                                  .categories = AssetCategoryBit(editor::AssetCategory::Foliage),
+                                  .placement = {.actor = ObjectTypeIdOf<FoliageVolume>(),
+                                                .rootField = VolumeSpawnerField,
+                                                .isActorField = true},
+                                  .lease = lease});
+    if (!kind) {
+        return Result<void>::Failure(kind.Error());
+    }
+
+    spawnerKind_ = Move(kind.Value());
+    auto creation = kinds_->RegisterCreation(
+        {.type = type,
+         .displayName = Text(SpawnerName),
+         .defaultName = NewSpawnerName,
+         .icon = SpawnerIcon,
+         .categories = AssetCategoryBit(editor::AssetCategory::Foliage),
+         .create = editor::AssetCreator::CreateRaw(this, &FoliageAssetRegistration::CreateSpawner),
+         .lease = lease});
+    if (!creation) {
+        return Result<void>::Failure(creation.Error());
+    }
+
+    spawnerCreation_ = Move(creation.Value());
     return Result<void>::Success();
 }
 
@@ -215,7 +262,7 @@ void FoliageAssetRegistration::CreateFromMeshes(Span<const AssetId> meshes,
         extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
     if (session == nullptr || !session->IsOpen()) {
         Log::Error(LogFoliageEditor, "Foliage types need an open editor asset session");
-        NotifyFailure();
+        NotifyFailure(FoliageEditNoticeKind::TypeNotCreated);
         return;
     }
 
@@ -243,7 +290,7 @@ void FoliageAssetRegistration::CreateFromMeshes(Span<const AssetId> meshes,
                        "A foliage type of the mesh {Mesh} could not be made "
                        "({Error})",
                        mesh, ErrorCodeName(done.Error()));
-            NotifyFailure();
+            NotifyFailure(FoliageEditNoticeKind::TypeNotCreated);
         }
     }
 
@@ -277,17 +324,35 @@ Result<AssetId> FoliageAssetRegistration::Create(const FoliageTypeCreateArgs& ar
                     ? CreateFoliageType(*session, args)
                     : Result<AssetId>::Failure(ErrorCode::NotReady);
     if (!made) {
-        NotifyFailure();
+        NotifyFailure(FoliageEditNoticeKind::TypeNotCreated);
     }
 
     return made;
 }
 
-void FoliageAssetRegistration::NotifyFailure() noexcept {
+Result<AssetId>
+FoliageAssetRegistration::CreateSpawner(const editor::AssetCreateArgs& args) noexcept {
+    editor::EditorAssetSession* const session = extensions_->AssetSession();
+    editor::AssetOperationReport report(FoliageAllocator());
+    const auto created = session != nullptr && session->IsOpen()
+                             ? session->CreateAsset(args.path, ObjectTypeIdOf<FoliageSpawner>(), {},
+                                                    report, args.choice)
+                             : Result<void>::Failure(ErrorCode::NotReady);
+    if (!created) {
+        Log::Error(LogFoliageEditor, "'{Path}' could not be created ({Error}, {Diagnostic})",
+                   args.path, ErrorCodeName(created.Error()),
+                   AssetDiagnosticName(report.diagnostic.code));
+        NotifyFailure(FoliageEditNoticeKind::SpawnerNotCreated);
+        return Result<AssetId>::Failure(created.Error());
+    }
+
+    return Result<AssetId>::Success(report.id);
+}
+
+void FoliageAssetRegistration::NotifyFailure(FoliageEditNoticeKind kind) noexcept {
     if (notifications_ != nullptr) {
         // 띄우지 못하면 Add가 까닭을 남긴다.
-        (void)notifications_->Add(MakeFoliageNotification(
-            {.kind = FoliageEditNoticeKind::TypeNotCreated}, *notifications_));
+        (void)notifications_->Add(MakeFoliageNotification({.kind = kind}, *notifications_));
     }
 }
 

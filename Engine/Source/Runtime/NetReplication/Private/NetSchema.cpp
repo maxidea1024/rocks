@@ -4,6 +4,7 @@
 #include "NetReplicationLog.h"
 #include "NetSchemaBuilder.h"
 #include "NetSchemaHash.h"
+#include "NetStateWire.h"
 #include "NetValueOps.h"
 
 #include <Core/Error.h>
@@ -39,11 +40,17 @@ private:
     usize size_;
 };
 
+Span<const NetValueNode> MembersOf(Span<const NetValueNode> nodes,
+                                   const NetValueNode& node) noexcept {
+    return nodes.Slice(node.firstChild, node.childCount);
+}
+
 } // namespace
 
 NetSchema::NetSchema(Allocator& allocator) noexcept
     : allocator_(&allocator), name_(allocator), fieldNames_(allocator), fields_(allocator),
-      nodes_(allocator), groups_(allocator), initialState_(allocator), counters_(allocator) {
+      nodes_(allocator), groups_(allocator), choices_(allocator), initialState_(allocator),
+      counters_(allocator) {
 }
 
 Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
@@ -120,8 +127,28 @@ bool NetSchema::Adopt(const NetValueNode& node, uint8* cell, uint8* scratch) con
     return true;
 }
 
+uint64 NetSchema::ChangedUnits(usize field, const uint8* before,
+                               const uint8* after) const noexcept {
+    if (fields_[field].unitCount == 0) {
+        return NetAllUnits;
+    }
+
+    const NetValueContext context;
+    const NetValueOps ops(nodes_.View(), *allocator_, context);
+    uint64 units = 0;
+    for (const NetValueNode& member : MembersOf(nodes_.View(), FieldNode(field))) {
+        const uint64 unit = uint64{1} << member.unit;
+        if ((units & unit) == 0 &&
+            !ops.IsSame(member, before + member.stateOffset, after + member.stateOffset)) {
+            units |= unit;
+        }
+    }
+
+    return units;
+}
+
 Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> state,
-                                 const NetValueContext& context) const noexcept {
+                                 const NetValueContext& context, uint64* units) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
     ScratchCell scratch(*allocator_, node.stateSize);
@@ -145,6 +172,10 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
     }
 
     uint8* target = state.Data() + node.stateOffset;
+    if (units != nullptr) {
+        *units = ChangedUnits(field, target, cell.Value());
+    }
+
     return IsKeyedForm(node.form) ? ops.AdoptKeyed(node, target, cell.Value())
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
 }
@@ -171,13 +202,17 @@ bool NetSchema::QuantizePlain(usize field, const void* value, const NetReference
     return true;
 }
 
-bool NetSchema::AdoptPlain(usize field, const NetPlainCell& made,
-                           Span<uint8> state) const noexcept {
+bool NetSchema::AdoptPlain(usize field, const NetPlainCell& made, Span<uint8> state,
+                           uint64* units) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
     uint8* target = state.Data() + node.stateOffset;
     if (platform::MemoryCompare(target, made.bytes, node.stateSize) == 0) {
         return false;
+    }
+
+    if (units != nullptr) {
+        *units = ChangedUnits(field, target, made.bytes);
     }
 
     platform::MemoryCopy(target, made.bytes, node.stateSize);
@@ -229,6 +264,30 @@ void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, N
     });
 }
 
+void NetSchema::WriteUpdate(usize field, Span<const uint8> state, uint64 units, uint32 since,
+                            NetBitWriter& writer, NetAudience audience,
+                            const NetValueContext& context) const noexcept {
+    const NetSchemaField& schemaField = fields_[field];
+    if (schemaField.unitCount == 0) {
+        WriteSince(field, state, since, writer, audience, context);
+        return;
+    }
+
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    ROCKS_ASSERT(units != 0 && (units & ~schemaField.Units()) == 0);
+    WriteFieldMask(writer, NetFieldMask{.words = {units}}, schemaField.unitCount);
+    const NetValueNode& node = FieldNode(field);
+    const uint8* cell = state.Data() + node.stateOffset;
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    WithExactReals([&]() noexcept {
+        for (const NetValueNode& member : MembersOf(nodes_.View(), node)) {
+            if ((units >> member.unit & 1) != 0) {
+                ops.Write(member, cell + member.stateOffset, writer, audience);
+            }
+        }
+    });
+}
+
 void NetSchema::ResendWhole(usize field, Span<uint8> state, uint32 revision) const noexcept {
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
@@ -274,6 +333,60 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
     }
 
     return Result<bool>::Success(Adopt(node, state.Data() + node.stateOffset, cell.Value()));
+}
+
+Result<bool> NetSchema::ReadUpdate(usize field, NetBitReader& reader, Span<uint8> state,
+                                   NetAudience audience, const NetValueContext& context,
+                                   bool isFirst) const noexcept {
+    const NetSchemaField& schemaField = fields_[field];
+    if (schemaField.unitCount == 0) {
+        return Read(field, reader, state, audience, context);
+    }
+
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const uint64 units = ReadFieldMask(reader, schemaField.unitCount).words[0];
+    // 모르는 값에서 일부만 바꾸면 서버가 한 번도 갖지 않은 값이 된다.
+    if (reader.HasFailed() || units == 0 || (isFirst && units != schemaField.Units())) {
+        reader.MarkFailed();
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    const NetValueNode& node = FieldNode(field);
+    ScratchCell scratch(*allocator_, node.stateSize);
+    auto cell = scratch.TryPrepare();
+    if (!cell) {
+        reader.MarkFailed();
+        return Result<bool>::Failure(cell.Error());
+    }
+
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    const Span<const NetValueNode> members = MembersOf(nodes_.View(), node);
+    auto done = Result<void>::Success();
+    WithExactReals([&]() noexcept {
+        for (const NetValueNode& member : members) {
+            if (done && !reader.HasFailed() && (units >> member.unit & 1) != 0) {
+                done = ops.Read(member, reader, cell.Value() + member.stateOffset, audience);
+            }
+        }
+    });
+    if (!done || reader.HasFailed()) {
+        ops.Release(node, cell.Value()); // 읽지 않은 멤버는 0이라 놓을 것이 없다
+        reader.MarkFailed();
+        return Result<bool>::Failure(done ? ErrorCode::CorruptData : done.Error());
+    }
+
+    // 모두 읽은 뒤에 옮긴다. 여기서부터는 실패하지 않는다.
+    uint8* target = state.Data() + node.stateOffset;
+    bool changed = false;
+    for (const NetValueNode& member : members) {
+        if ((units >> member.unit & 1) != 0) {
+            changed =
+                Adopt(member, target + member.stateOffset, cell.Value() + member.stateOffset) ||
+                changed;
+        }
+    }
+
+    return Result<bool>::Success(changed);
 }
 
 bool NetSchema::IsSame(usize field, Span<const uint8> left,

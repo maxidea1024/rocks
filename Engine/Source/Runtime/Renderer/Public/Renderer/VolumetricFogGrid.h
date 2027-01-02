@@ -17,9 +17,10 @@
 //   const double slice = VolumetricFogZSliceFromDepth(depth, zParams);
 namespace rocks::render {
 
-// 기본값·상한(UE r.VolumetricFog.* 기본 — VolumetricFog.cpp:110–165)이다.
-inline constexpr uint32 VolumetricFogDefaultGridPixelSize = 16;
-inline constexpr uint32 VolumetricFogDefaultGridSizeZ = 64;
+// 기본값·상한(UE r.VolumetricFog.* 기본 — VolumetricFog.cpp:110–165)이다. 격자는 품질 묶음
+// quality.shadow의 기본 등급이다(UE ShadowQuality@3 — VirtualShadows 13.5절).
+inline constexpr uint32 VolumetricFogDefaultGridPixelSize = 8;
+inline constexpr uint32 VolumetricFogDefaultGridSizeZ = 128;
 inline constexpr uint32 VolumetricFogMaxGridSizeZ = 256;
 inline constexpr float VolumetricFogDefaultDepthDistributionScale = 32.0f;
 inline constexpr float VolumetricFogDefaultHistoryWeight = 0.9f;

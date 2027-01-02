@@ -6,6 +6,7 @@
 #include "VirtualShadowMaskBench.h"
 #include "VirtualShadowMaskExpectation.h"
 #include "VirtualShadowMaskScene.h"
+#include "VirtualShadowVisualizeSelfTest.h"
 
 #include <Core/Containers/Array.h>
 #include <Renderer/PolyteGpu.h>
@@ -29,9 +30,14 @@ constexpr uint32 LayerLights[LightCount] = {1, 0};
 // 0.0015와 0.0002이고, 난수나 표본 수, 광원의 크기를 틀리면 모든 그림에서 0.007을 넘는다.
 constexpr double ImageShare = 0.01;
 constexpr double TotalShare = 0.003;
-// 그림의 평균이 달라도 되는 폭이다. 같은 흔들기에서 0.022, 이웃한 화소가 함께 일찍 끝내면 0.008까지
-// 다르다.
-constexpr double MeanLimit = 0.04;
+// 그림의 평균이 달라도 되는 폭이다. 반올림으로 갈리는 화소는 두 답 사이면 맞으므로 거의 남지
+// 않는다. 3070 Ti에서 가장 큰 값이 0.001이다.
+constexpr double MeanLimit = 0.01;
+// 그렇게 봐주는 화소의 비율과, 봐주지 않은 평균의 한도다. 화면 광선의 길이가 0인 판에서는 광선이
+// 표면의 경계에서 바로 시작해 거의 모든 화소가 갈리므로 재지 않는다. 나머지 판에서는 0.27과
+// 0.0045까지 나온다.
+constexpr double AmbiguousShare = 0.4;
+constexpr double RawMeanLimit = 0.01;
 // 지역 광원의 한도다. CPU에서 float의 반올림만큼 흔들면 다른 값이 없다. 표본 수를 틀리면 모든
 // 판에서 0.0044, 광선 수는 0.015, 난수는 0.044이고, 자리를 하나 밀면 0.42다. 화면의 깊이를 따라가지
 // 않으면 평균이 0.021 다르다.
@@ -119,6 +125,13 @@ void DirectionalTest::Compare(VirtualShadowMaskExpectation::Settings settings,
         const bool same = difference.unreceived == 0 &&
                           difference.different <= difference.pixels * ImageShare &&
                           difference.meanDifference <= MeanLimit;
+        const bool exact = settings.screenRayLength == 0.0 ||
+                           (difference.ambiguous <= difference.pixels * AmbiguousShare &&
+                            difference.rawMeanDifference <= RawMeanLimit);
+        printf(
+            "    layer %u: mean %.4f, %.4f against the exact values, %u of %u pixels ambiguous\n",
+            layer, difference.meanDifference, difference.rawMeanDifference, difference.ambiguous,
+            difference.pixels);
         if (!same) {
             printf("    layer %u: %u of %u pixels differ (%u unlit), mean %.4f, worst (%d, %d) is "
                    "%.4f instead of %.4f\n",
@@ -128,6 +141,7 @@ void DirectionalTest::Compare(VirtualShadowMaskExpectation::Settings settings,
         }
 
         (void)bench_.Check(same, "the mask matches the traced rays");
+        (void)bench_.Check(exact, "few pixels of the mask depend on rounding");
     }
 }
 
@@ -263,6 +277,7 @@ uint32 RunChecks(const char* name, graphics::Device& device, Allocator& allocato
     if (bench.Open()) {
         RunRounds<DirectionalTest>(bench, allocator, Rounds);
         RunRounds<LocalTest>(bench, allocator, LocalRounds);
+        ::sandbox::RunVirtualShadowVisualizeRounds(bench, allocator);
         bench.Close();
     }
 

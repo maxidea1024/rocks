@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Placement/FoliageGroundAlign.h"
+#include "../Placement/FoliageGroundRules.h"
 #include "../Surface/FoliageGroundSegment.h"
 #include "FoliageStrokeState.h"
 
@@ -273,7 +274,7 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
     }
 
     if (checksColor) {
-        auto accepted = AcceptsColor(type, hit);
+        auto accepted = AcceptsFoliageColor(type, colors, hit);
         if (!accepted && accepted.Error() == ErrorCode::NotReady) {
             return Out::Success(ReapplyVerdict::Waiting);
         }
@@ -286,7 +287,7 @@ FoliageStroke::State::ReapplySurface(const FoliagePaintType& type, ReapplyTarget
 
     if (checksLayers) {
         usize bucket = 0;
-        auto accepted = AcceptsLayers(type, hit, bucket);
+        auto accepted = AcceptsFoliageLayers(type, weights, hit, random, bucket);
         if (!accepted || !accepted.Value()) {
             return accepted ? Out::Success(ReapplyVerdict::Removed)
                             : Out::Failure(accepted.Error());
@@ -416,7 +417,7 @@ FoliageStroke::State::ReapplyTo(const FoliagePaintType& type, const FoliageInsta
     }
 
     // 바로 고쳐, 뒤의 식생이 새 자리를 보고 radius를 정하게 한다.
-    auto set = edits.Set(key.cell, key.block, after);
+    auto set = edits.Set(key.cell, key.block, Span<const FoliageInstance>(&after, 1));
     return set ? Out::Success(ReapplyVerdict::Changed) : Out::Failure(set.Error());
 }
 

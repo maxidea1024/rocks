@@ -30,6 +30,19 @@ struct VirtualShadowMeshReferenceInputs {
     double relativeTolerance = 1.0e-5;
 };
 
+// 구간을 편 인스턴스 하나와 광원 하나의 짝이다. 셰이더의 MeshCandidate와 같다.
+struct VirtualShadowMeshCandidate {
+    // GPU Scene 행 | 갈래의 플래그다.
+    uint32 row = 0;
+    // VirtualShadowMeshDraws::Lights의 번호다.
+    uint32 light = 0;
+    // 그 광원의 맵 가운데 닿는 것의 bit다.
+    uint32 maps = 0;
+    // 이 인스턴스가 드는 그리기의 번호가 DrawLists의 어디에 몇 개 있는가다.
+    uint32 firstDraw = 0;
+    uint32 drawCount = 0;
+};
+
 // 그릴 항목 하나다.
 struct VirtualShadowMeshReferenceItem {
     // 그리기 번호 × 3 + 창 크기다.
@@ -45,9 +58,17 @@ struct VirtualShadowMeshReferenceItem {
     bool operator==(const VirtualShadowMeshReferenceItem&) const noexcept = default;
 };
 
+// draws의 묶음을 셰이더(Scene/InstanceRuns.rsh)와 같은 배치로 읽어 인스턴스마다 후보 하나로 펴서
+// out 끝에 더한다. 시험에만 쓴다. 오류: 묶음이 배치의 약속을 어기면 CorruptData(첫 구간이 이어지지
+// 않음, 앞선 수가 틀림, 마지막이 아닌데 덜 참, 번호가 범위 밖), 할당 실패.
+ROCKS_RENDERER_API Result<void>
+ExpandVirtualShadowMeshRuns(const VirtualShadowMeshDrawView& draws,
+                            Array<VirtualShadowMeshCandidate>& out) noexcept;
+
 // 보통 메시를 페이지에 나눠 놓는 CS들(VirtualShadowMeshGpu)의 CPU 기준 구현이다
 // (Docs/Design/VirtualShadows 5.5·7.2절). 배정밀도로 셈하고 페이지를 하나씩 본다. 시험에만 쓴다.
-// 결과는 out 끝에 (slot, row, window, map)의 차례로 정렬해 더한다. 오류: 할당 실패.
+// 결과는 out 끝에 (slot, row, window, map)의 차례로 정렬해 더한다. 오류:
+// ExpandVirtualShadowMeshRuns의 것, 할당 실패.
 //
 // 사용 예:
 //   Array<VirtualShadowMeshReferenceItem> expected(allocator);

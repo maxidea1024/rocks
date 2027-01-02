@@ -79,7 +79,9 @@ AdaptiveVirtualTexturePlace FindAdaptiveVirtualTexturePlace(Texture2D<uint> page
             const uint finestLevel = cellLevels - ((value >> VirtualTextureCellSizeShift) & VirtualTextureCellSizeMask);
             const uint readLevel = max(level, finestLevel);
             place.mip = readLevel - finestLevel;
-            place.texel = (origin >> place.mip) + ((page & ((1u << cellLevels) - 1u)) >> readLevel);
+            // 먼저 밀고 mask를 씌운다. FXC는 (x & ((1 << n) - 1)) >> m의 n이 변수이면 mask를 m만큼 넓게 잡는다.
+            const uint blockMask = (1u << (cellLevels - readLevel)) - 1u;
+            place.texel = (origin >> place.mip) + ((page >> readLevel) & blockMask);
             place.missing = readLevel - level;
         }
     }

@@ -53,6 +53,8 @@ struct OutlinerAssetPlacement {
     TypeId actor{};
     // 루트 컴포넌트에서 asset을 쓸 필드 이름이다(예: "staticMesh").
     StringView rootField{};
+    // 참이면 rootField가 루트 컴포넌트가 아니라 Actor 자신의 필드다.
+    bool isActorField = false;
     // label 바탕이다(에셋 이름 — MakeUniqueActorLabel이 겹치지 않게 만든다).
     StringView labelBase{};
     AssetId asset{};

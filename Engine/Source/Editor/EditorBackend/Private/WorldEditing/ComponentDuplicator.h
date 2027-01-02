@@ -22,6 +22,12 @@ class World;
 
 } // namespace rocks
 
+namespace rocks::editor {
+
+class TransactionHistory;
+
+} // namespace rocks::editor
+
 namespace rocks::editor::detail {
 
 // 함께 복제하지 않는 부모다.
@@ -69,6 +75,10 @@ public:
     Span<const ObjectHandle> Copies() const noexcept {
         return copies_.View();
     }
+
+    // 복제한 모든 객체의 짝을 열린 Transaction에 남긴다(59.11절). Finish 뒤에 부른다. 오류: 할당
+    // 실패.
+    Result<void> NoteCopies(TransactionHistory& history) const noexcept;
 
     // 사본을 Plan이 받은 목록의 자리에 쓴다. out은 그 목록과 크기가 같다.
     void WriteCopies(Span<ObjectHandle> out) const noexcept;

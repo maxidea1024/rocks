@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../../../../Source/Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "../Private/Cells/FoliageCellTable.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <Base/InitializerList.h>
@@ -16,6 +17,10 @@
 #include <Foliage/Cells/FoliageCellGrid.h>
 #include <Foliage/FoliageAllocator.h>
 #include <Foliage/FoliageModule.h>
+#include <Foliage/Volumes/FoliageBlockingVolume.generated.h>
+#include <Foliage/Volumes/FoliageBlockingVolume.h>
+#include <Foliage/Volumes/FoliageVolume.generated.h>
+#include <Foliage/Volumes/FoliageVolume.h>
 #include <FoliageTools/Cells/FoliageCellLookup.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -192,12 +197,21 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
             }
 
             FoliageInstance instances[4];
+            // 심은 볼륨으로도 바닥 Actor를 적는다. 표는 어느 Actor인지 보지 않는다.
+            SoftEntityId volume(FoliageAllocator());
+            volume.entity = base.component.entity;
+            auto owner = cell.FindOrAddVolume(volume);
+            if (!owner) {
+                return false;
+            }
+
             for (uint32 index = 0; index < 4; ++index) {
                 instances[index].position =
                     Vector3<float>(100.0f * static_cast<float>(index), -5.0f, 0.25f);
                 instances[index].scale = Vector3<float>(1.0f, 1.5f, 2.0f);
                 instances[index].base = number.Value();
                 instances[index].flags = FoliageInstance::AlignToNormal;
+                instances[index].volume = index == 3 ? owner.Value() : FoliageInstance::NoVolume;
             }
 
             Array<uint32> ids(FoliageAllocator());
@@ -215,12 +229,13 @@ ObjectHandle PlantCell(World& world, ObjectHandle level, ObjectHandle ground) no
 }
 
 // actor가 PlantCell의 칸과 같은 식생을 갖고 다음 번호도 이어지는지다. hasTables가 거짓이면 편집
-// 전용인 바닥과 Actor의 표가 없고 식생도 그것을 가리키지 않아야 한다.
+// 전용인 바닥, Actor, 볼륨의 표가 없고 식생도 그것을 가리키지 않아야 한다.
 bool IsPlanted(World& world, ObjectHandle actor, bool hasTables = true) noexcept {
     return WithFoliage(world, actor, [hasTables](FoliageCellComponent& cell) noexcept {
         const usize rows = hasTables ? 1 : 0;
         if (cell.Types().Size() != 2 || cell.Blocks().Size() != 2 || cell.Bases().Size() != rows ||
-            !(cell.Types()[0] == TypeRef(GrassId)) || !(cell.Types()[1] == TypeRef(RockId))) {
+            cell.Volumes().Size() != rows || !(cell.Types()[0] == TypeRef(GrassId)) ||
+            !(cell.Types()[1] == TypeRef(RockId))) {
             return false;
         }
 
@@ -241,6 +256,7 @@ bool IsPlanted(World& world, ObjectHandle actor, bool hasTables = true) noexcept
             expected.scale = Vector3<float>(1.0f, 1.5f, 2.0f);
             expected.base = hasTables ? 0 : FoliageInstance::NoBase;
             expected.flags = FoliageInstance::AlignToNormal;
+            expected.volume = hasTables && index == 2 ? 0 : FoliageInstance::NoVolume;
             if (!(grass[index] == expected)) {
                 return false;
             }
@@ -338,6 +354,28 @@ TEST(FoliageTools_CellIsMadeOnceAndFoundByKey) {
     REQUIRE(world->Shutdown());
 }
 
+// 레벨을 정하지 않은 키는 주 Level을 뜻한다. 명령이 쓰는 표도 FindFoliageCell과 같은 답을 준다.
+TEST(FoliageTools_UnnamedLevelIsTheMainLevel) {
+    FoliageLevelScene scene("cell-main-level");
+    REQUIRE(scene.ready);
+    EditorPackageSet set(scene.env.allocator, scene.config);
+    REQUIRE(set.Initialize());
+    UniquePtr<World> world = scene.MakeEditWorld(1);
+    REQUIRE(world.Get() != nullptr);
+    const ObjectHandle level = scene.NewLevel(set, *world, LevelId, "/Game/Levels/Main");
+    REQUIRE(!level.IsNull() && level != world->PersistentLevel());
+    auto made = FindOrCreateFoliageCell(*world, KeyAt({}));
+    REQUIRE(made && world->GetActorLevel(made.Value()).Value() == level);
+
+    FoliageCellTable table(*world);
+    CHECK(table.Find(KeyAt({})).Value() == made.Value());
+    CHECK(table.Find(KeyAt(level)).Value() == made.Value());
+    CHECK(table.Find(KeyAt(world->PersistentLevel())).Value().IsNull());
+    auto next = FindOrCreateFoliageCell(*world, KeyAt({}, {7, 7}));
+    REQUIRE(next && table.Add(KeyAt({}, {7, 7}), next.Value()));
+    CHECK(table.Find(KeyAt(level, {7, 7})).Value() == next.Value());
+}
+
 TEST(FoliageTools_CellChoiceSkipsMovedAndPicksSmallestEntity) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready() && RegisterFoliageLevelTypes(env.modules));
@@ -409,7 +447,8 @@ TEST(FoliageTools_CellSurvivesLevelSaveAndOpen) {
     CHECK(base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
     CHECK(WithFoliage(*world, cell, [&groundEntity](FoliageCellComponent& foliage) noexcept {
         return foliage.Bases()[0].worldTransform.translation == Vec3d(10.0, 20.0, 30.0) &&
-               foliage.FindActor(1, 1) == groundEntity;
+               foliage.FindActor(1, 1) == groundEntity &&
+               foliage.Volumes()[0].entity == groundEntity;
     }));
 
     auto empty = FindFoliageCell(*world, KeyAt(level, IntVec2(0, 0)));
@@ -516,6 +555,55 @@ TEST(FoliageTools_CellBaseInAnotherLevel) {
           base.object == RootOf(*world, world->FindActorByEntityId(groundEntity)));
 }
 
+// 막는 볼륨의 대상은 다른 레벨에 있을 수 있다. 그 레벨이 열리면 풀린다.
+TEST(FoliageTools_BlockerTargetsAVolumeInAnotherLevel) {
+    FoliageLevelScene scene("foliage-blocker-other");
+    REQUIRE(scene.ready);
+    EditorPackageSet set(scene.env.allocator, scene.config);
+    REQUIRE(set.Initialize());
+    Guid volumeEntity;
+    Guid blockerEntity;
+    {
+        UniquePtr<World> world = scene.MakeEditWorld(15);
+        REQUIRE(world.Get() != nullptr);
+        const ObjectHandle level = scene.NewLevel(set, *world, LevelId, "/Game/Maps/Field");
+        const ObjectHandle other =
+            scene.NewLevel(set, *world, OtherLevelId, "/Game/Maps/Forest", false);
+        REQUIRE(!level.IsNull() && !other.IsNull());
+        auto volume = world->SpawnActor<FoliageVolume>(SpawnParams::At(Transform{}, other));
+        auto blocker =
+            world->SpawnActor<FoliageBlockingVolume>(SpawnParams::At(Transform{}, level));
+        REQUIRE(volume && blocker);
+        auto ref = world->MakeEntityRef(FoliageAllocator(), volume.Value(), level);
+        REQUIRE(ref);
+        REQUIRE(world->With<FoliageBlockingVolume>(
+            blocker.Value(), [&ref](FoliageBlockingVolume& value) noexcept {
+                return value.targetVolume.Assign(ref.Value());
+            }));
+        volumeEntity = world->GetEntityId(volume.Value());
+        blockerEntity = world->GetEntityId(blocker.Value());
+        REQUIRE(scene.Save(set, *world, level, LevelId));
+        REQUIRE(scene.Save(set, *world, other, OtherLevelId));
+    }
+
+    UniquePtr<World> world = scene.MakeEditWorld(16);
+    REQUIRE(world.Get() != nullptr);
+    const ObjectHandle level = scene.Open(set, *world, LevelId);
+    REQUIRE(!level.IsNull());
+    const ObjectHandle blocker = world->FindActorByEntityId(blockerEntity);
+    REQUIRE(!blocker.IsNull());
+    auto target = Result<EntityRef>::Failure(ErrorCode::NotFound);
+    REQUIRE(world->With<FoliageBlockingVolume>(
+        blocker, [&target](const FoliageBlockingVolume& value) noexcept {
+            target = value.targetVolume.ToRef(FoliageAllocator());
+        }));
+    REQUIRE(target && target.Value().entity == volumeEntity);
+    CHECK(world->Resolve(target.Value(), level).IsNull());
+    REQUIRE(!scene.Open(set, *world, OtherLevelId, false).IsNull());
+    const ObjectHandle resolved = world->Resolve(target.Value(), level);
+    CHECK(!resolved.IsNull() && resolved == world->FindActorByEntityId(volumeEntity));
+}
+
 // 복제한 레벨의 칸은 사본의 바닥과 사본의 Actor를 가리킨다.
 TEST(FoliageTools_CellFollowsLevelDuplicate) {
     FoliageLevelScene scene("foliage-cell-duplicate");
@@ -552,11 +640,11 @@ TEST(FoliageTools_CellFollowsLevelDuplicate) {
     CHECK(!base.object.IsNull() &&
           base.object == RootOf(*world, world->FindActorByEntityId(copied)));
     CHECK(WithFoliage(*world, cell, [&copied](FoliageCellComponent& foliage) noexcept {
-        return foliage.FindActor(1, 1) == copied;
+        return foliage.FindActor(1, 1) == copied && foliage.Volumes()[0].entity == copied;
     }));
 }
 
-// 저장하지 않은 식생도 Tryout World로 간다. 편집 전용인 바닥과 Actor의 표는 가지 않는다.
+// 저장하지 않은 식생도 Tryout World로 간다. 편집 전용인 표는 가지 않는다.
 TEST(FoliageTools_CellIsCopiedToTryout) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready() && RegisterFoliageLevelTypes(env.modules));

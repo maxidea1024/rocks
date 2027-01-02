@@ -117,8 +117,8 @@ public:
     bool WaitsForDetail() noexcept;
 
     // 풀을 읽어 페이지의 층마다 check를 부른다. 요청한 페이지가 모두 풀에 있는지도 본다. 부르는
-    // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층은 부르지 않는다. 쓰인 페이지의 수를
-    // 돌려준다. 읽지 못하면 실패로 적고 0이다.
+    // 때는 Compare와 같다. 정적 층을 쓰지 않는 맵의 정적 층과, 요청하지 않은 페이지의 버려진 층은
+    // 부르지 않는다. 쓰인 페이지의 수를 돌려준다. 읽지 못하면 실패로 적고 0이다.
     rocks::uint32 VisitPages(VirtualShadowPageCheck& check) noexcept;
 
     // 마지막 VisitPages나 Compare가 읽은 페이지 기록이다(페이지마다 VirtualShadowRecordWords칸).

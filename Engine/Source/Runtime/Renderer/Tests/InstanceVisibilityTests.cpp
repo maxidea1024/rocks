@@ -380,20 +380,81 @@ TEST(InstanceVisibility_ShadowsUseTheirViews) {
     WorkerScheduler scheduler(bench.allocator);
     VisibleInstances visible(bench.allocator);
     const uint32 rows[] = {0};
+    double threshold = 0.0;
+    bool cachesStatic = false;
     const auto count = [&](usize first, usize viewCount) noexcept {
-        return render::SelectShadowInstances(bench.scene, setup,
-                                             views.View().Slice(first, viewCount), rows, scheduler,
-                                             bench.allocator, visible)
+        return render::SelectShadowInstances(
+                   bench.scene, setup, views.View().Slice(first, viewCount), threshold,
+                   cachesStatic, rows, scheduler, bench.allocator, visible)
                    ? visible.Find(0)->instanceCount
                    : 0u;
     };
     // 광원은 X 10000의 무리에만 닿는다. 첫 view에서는 멀고 둘째 view에서는 가깝다.
     CHECK(count(0, 1) == 0 && count(1, 1) == 64 && count(0, 2) == 64);
     CHECK(visible.chunks[0].chunk == 1);
+    // 가장 큰 인스턴스가 작게 보이면 chunk를 뺀다. 한 화면에서라도 크면 남고, 화면이 없으면 크기로
+    // 빼지 않는다.
+    const render::InstanceChunk& distant = bench.scene.InstanceGroup(0)->Chunk(1);
+    const double nearest = 1000.0;
+    views[1].view.cameraLocation = Vec3d(distant.relativeMin.x - nearest, 0.0, 0.0);
+    threshold = distant.largestRadius / nearest * 0.99;
+    CHECK(count(1, 1) == 64);
+    threshold = 1.0;
+    views[1].view.cameraLocation.x = distant.relativeMin.x - distant.largestRadius * 2.0;
+    CHECK(count(1, 1) == 0 && count(0, 0) == 64);
+    // 이 묶음은 거리에 따라 달라지므로(끝 거리) 정적 그림자를 저장하는 그림자에서도 뺀다.
+    cachesStatic = true;
+    CHECK(count(1, 1) == 0);
+    cachesStatic = false;
+    views[1].view.cameraLocation.x = distant.relativeMin.x - distant.largestRadius * 0.5;
+    CHECK(count(1, 1) == 64 && count(0, 2) == 64);
+    threshold = 0.0;
     // 거리를 보는 view가 없으면 거리로 빼지 않는다. 직교 view의 거리도 본다.
     CHECK(count(0, 0) == 64);
     views[0].view.projection = render::ViewProjection::Orthographic;
     CHECK(count(0, 1) == 0);
+}
+
+// 정적 그림자를 저장하는 그림자는 정적 묶음을 크기로 빼지 않는다. 묶음이 어느 몫에 있는지는 묻지
+// 않으므로, LOD가 굳기 전에 움직임 몫에 있는 동안에도 고른 인스턴스가 같다.
+TEST(InstanceVisibility_CachedShadowsKeepSmallStaticGroups) {
+    GroupBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(AddTwoClusters(bench, RenderInstanceGroupValues{}));
+    render::RenderInstanceDesc movable = bench.Desc(Mat4d::Identity());
+    movable.flags |= render::RenderInstanceMovable;
+    const render::RenderInstanceAdd add{GroupId(1), movable};
+    render::SceneChangeList changes;
+    changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(render::ShadowCasterSizeThreshold(bench.scene, 0, false, 0.5) == 0.5);
+    CHECK(render::ShadowCasterSizeThreshold(bench.scene, 0, true, 0.5) == 0.0);
+    CHECK(render::ShadowCasterSizeThreshold(bench.scene, 1, true, 0.5) == 0.5);
+
+    render::RenderLightDesc light;
+    light.kind = render::RenderLightKind::Spot;
+    light.position = Vec3d(10000.0, 0.0, 1000.0);
+    light.direction = Vec3d(0.0, 0.0, 1.0);
+    light.tangent = Vec3d(1.0, 0.0, 0.0);
+    light.attenuationRadius = 3000.0;
+    light.castShadows = true;
+    light.cosOuterCone = 0.8f;
+    light.invCosConeDifference = 10.0f;
+    const ShadowViewSetup setup =
+        render::MakeSpotShadow(light, 0, 504, 1.0f, render::ShadowSettings());
+    Array<render::RenderViewResult> views(bench.allocator);
+    REQUIRE(views.TryEmplaceBack(bench.allocator));
+    views[0].view = render::MakeRenderView(ViewAt(Vec3d())).Value();
+    WorkerScheduler scheduler(bench.allocator);
+    VisibleInstances visible(bench.allocator);
+    const uint32 rows[] = {0};
+    const auto count = [&](bool cachesStatic) noexcept {
+        return render::SelectShadowInstances(bench.scene, setup, views.View(), 1.0, cachesStatic,
+                                             rows, scheduler, bench.allocator, visible)
+                   ? visible.Find(0)->instanceCount
+                   : 1u;
+    };
+    CHECK(count(false) == 0 && count(true) == 64);
 }
 
 // 그림자의 거리를 재는 화면은 종류마다 정해져 있고, 상수에 담지 못하는 묶음은 거리로 빼지 않는다.
@@ -473,6 +534,8 @@ TEST(InstanceVisibility_ShadowCacheKeepsFixedGroups) {
     cut.values.fadeEndDistance = 200.0f;
     REQUIRE(bench.ApplyUpdate(cut.View()));
     CHECK(render::ShadowCasterOftenMoving(bench.scene, 0));
+    // 가상 그림자는 거리로 자르는 묶음도 캐시한다.
+    CHECK(!render::ShadowCasterAnimates(bench.scene, 0));
 
     render::RenderInstanceDesc movable = bench.Desc(Mat4d::Identity());
     movable.flags |= render::RenderInstanceMovable;

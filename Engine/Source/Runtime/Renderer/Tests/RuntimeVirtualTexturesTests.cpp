@@ -18,13 +18,13 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 
 // 볼륨에서 런타임 가상 텍스처를 만들고 바꾸는 규칙의 시험이다(Docs/Design/VirtualTexture 5.5절).
 // 기록 장치로 돌고, 그리는 쪽은 받은 페이지를 적기만 한다.
 using namespace rocks;
 using namespace rocks::render;
-using renderer_test::CapturedLogs;
+using render::testing::CapturedLogs;
 
 namespace runtime_virtual_textures_tests_file {
 

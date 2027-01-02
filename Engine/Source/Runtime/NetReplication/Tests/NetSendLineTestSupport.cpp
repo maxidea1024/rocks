@@ -1,5 +1,7 @@
 #include "NetSendLineTestSupport.h"
 
+#include "NetStateNoteChecks.h"
+
 #include "../Private/NetStateWire.h"
 
 #include <NetTransport/NetReliableChannel.h>
@@ -157,6 +159,8 @@ void SendLine::Look() noexcept {
 void SendLine::WriteLine() noexcept {
     NetServerReplication& replication = bed.server.replication;
     NetPacketWriter writer(Span<uint8>(packet.body, LinePacketBytes), line.items);
+    NetPacketNotes notes;
+    writer.SetNotes(&notes);
     writer.BeginFrame(NetFrameKind::Ping).WriteBits(0, 64);
     CHECK(writer.EndFrame());
     messageBytes = 0;
@@ -200,6 +204,8 @@ void SendLine::WriteLine() noexcept {
         tell(false);
     }
 
+    CHECK(!notes.IsCut());
+    CheckPacketNotes(replication.Table(), bed.server.schemaNames, writer.Body(), notes);
     packet.more = hasMore || told != 0;
     packet.bytes = writer.FrameCount() == 1 ? 0 : writer.Body().Size();
     packet.itemCount = 0;

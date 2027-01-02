@@ -39,4 +39,7 @@ ROCKS_NETTRANSPORT_API uint64 NetSimulationSeedSetting() noexcept;
 // net.capture.ring_bytes다. 진단이 실행 중에 캡처를 켤 때도 쓴다.
 ROCKS_NETTRANSPORT_API usize NetCaptureRingBytesSetting() noexcept;
 
+// net.capture.notes다. 호스트가 송신마다 NetEndpoint::SetCaptureNotes에 넣는다.
+ROCKS_NETTRANSPORT_API bool NetCaptureNotesSetting() noexcept;
+
 } // namespace rocks::net

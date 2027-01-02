@@ -35,6 +35,7 @@ constexpr int32 SettingBytesPerKibibyte = 1024;
 
 // 배포 빌드의 기본값은 주소를 가리고 캡처를 끈다.
 constexpr bool DefaultMaskAddresses = ROCKS_BUILD_RELEASE != 0;
+constexpr bool DefaultCaptureNotes = ROCKS_BUILD_RELEASE == 0;
 constexpr int32 DefaultCaptureBytes = ROCKS_BUILD_RELEASE != 0 ? 0 : 256 * 1024;
 
 constinit CVar<int32> KeepAliveVar =
@@ -179,10 +180,14 @@ constinit CVar<int32> SocketSendBufferVar =
 
 constinit CVar<int32> CaptureRingBytesVar =
     cvar::Var("net.capture.ring_bytes", DefaultCaptureBytes)
-        .Help("Bytes of recent plain packets kept per connection for captures. 0 turns the ring "
-              "off.")
+        .Help("Bytes of recent plain packets, with their notes and index, kept per connection for "
+              "captures. 0 turns the ring off.")
         .Range(0, 64 * 1024 * 1024)
         .Clamp();
+constinit CVar<bool> CaptureNotesVar =
+    cvar::Var("net.capture.notes", DefaultCaptureNotes)
+        .Help("Record which object, field and RPC each sent bit belongs to next to the captured "
+              "packets.");
 constinit CVar<int32> StatsDetailVar =
     cvar::Var("net.stats.detail", 1)
         .Help("Statistics tier that is counted: 0 always-on values, 1 per frame kind and "
@@ -278,10 +283,10 @@ Result<void> RegisterNetTransportSettings(config::ConfigContext& context) noexce
 
     return context.Register(
         ReceiveInlineVar, ReceiveLaneQueueVar, SocketReceiveBufferVar, SocketSendBufferVar,
-        CaptureRingBytesVar, StatsDetailVar, StatsIntervalVar, MaskAddressVar, SimulationPresetVar,
-        SimulationDirectionVar, SimulationLossVar, SimulationLossBurstVar, SimulationDelayVar,
-        SimulationJitterVar, SimulationReorderVar, SimulationDuplicateVar, SimulationCorruptVar,
-        SimulationRateLimitVar, SimulationSeedVar);
+        CaptureRingBytesVar, CaptureNotesVar, StatsDetailVar, StatsIntervalVar, MaskAddressVar,
+        SimulationPresetVar, SimulationDirectionVar, SimulationLossVar, SimulationLossBurstVar,
+        SimulationDelayVar, SimulationJitterVar, SimulationReorderVar, SimulationDuplicateVar,
+        SimulationCorruptVar, SimulationRateLimitVar, SimulationSeedVar);
 }
 
 void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
@@ -297,6 +302,7 @@ void ApplyNetTransportSettings(NetEndpointDesc& desc) noexcept {
     connection.maxViolations = static_cast<uint32>(MaxViolationsVar.Get());
     connection.maxPacketsPerSend = static_cast<uint32>(MaxSendPacketsVar.Get());
     connection.captureBytes = NetCaptureRingBytesSetting();
+    connection.captureNotes = NetCaptureNotesSetting();
     connection.reliable.maxMessageBytes =
         static_cast<usize>(ReliableMaxMessageVar.Get()) * SettingBytesPerKibibyte;
     connection.reliable.maxQueuedBytes =
@@ -361,6 +367,10 @@ NetSimulationConditions NetSimulationSetting() noexcept {
 
 uint64 NetSimulationSeedSetting() noexcept {
     return static_cast<uint64>(SimulationSeedVar.Get());
+}
+
+bool NetCaptureNotesSetting() noexcept {
+    return CaptureNotesVar.Get();
 }
 
 usize NetCaptureRingBytesSetting() noexcept {

@@ -13,6 +13,7 @@
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Foliage/FoliageAllocator.h>
 #include <FoliageTools/Stroke/FoliageBlockChange.h>
+#include <FoliageTools/Stroke/FoliageRowChanges.h>
 
 namespace rocks {
 
@@ -23,24 +24,32 @@ class World;
 // 식생을 먼저 빼고, redo는 칸이 되살아난 뒤에 넣는다.
 class FoliageChangeStep final : public editor::StructuralStep {
 public:
-    // 바꾸기 하나와 그 상태다.
+    // 바꾸기 하나와 그 상태다. Change는 FoliageBlockChange, FoliageBaseChange, FoliageVolumeChange
+    // 중 하나다.
+    template <class Change>
     struct Entry {
-        FoliageBlockChange change;
+        Change change;
         // 지금 바꾸기 전 쪽인지다. 되돌리면 참이다.
         bool isUndone = false;
         // 마지막 옮기기가 중간에 실패했는지다. 어느 쪽으로든 다시 옮겨야 한다.
         bool isPartial = false;
     };
 
-    // changes를 넘겨받아 만든다. 식생은 이미 after의 상태다. 오류: 칸이 없음, 할당 실패.
+    using BlockEntry = Entry<FoliageBlockChange>;
+    using BaseEntry = Entry<FoliageBaseChange>;
+    using VolumeEntry = Entry<FoliageVolumeChange>;
+
+    // changes와 rows를 넘겨받아 만든다. 식생과 줄은 이미 after의 상태다. 오류: 칸이 없음, 할당
+    // 실패.
     static Result<UniquePtr<editor::StructuralStep>>
-    Make(World& world, Array<FoliageBlockChange>&& changes) noexcept;
+    Make(World& world, Array<FoliageBlockChange>&& changes, FoliageRowChanges&& rows) noexcept;
 
     // Make가 부른다.
-    FoliageChangeStep(World& world, Array<Entry>&& entries, FoliageStepLevels&& levels) noexcept;
+    FoliageChangeStep(World& world, Array<BlockEntry>&& blocks, Array<BaseEntry>&& bases,
+                      Array<VolumeEntry>&& volumes, FoliageStepLevels&& levels) noexcept;
 
     Result<void> CheckApply() const noexcept override;
-    // 옮기지 못한 묶음은 Error 로그를 남기고 지나간다. 첫 오류를 돌려준다.
+    // 옮기지 못한 묶음과 줄은 Error 로그를 남기고 지나간다. 첫 오류를 돌려준다.
     Result<void> Apply(bool toRedoSide) noexcept override;
     usize AppendChanged(Array<ObjectHandle>& revived,
                         Array<ObjectHandle>& removed) const noexcept override;
@@ -61,10 +70,19 @@ public:
     usize SnapshotBytes() const noexcept override;
 
 private:
+    template <class Change>
+    void ApplyEach(Array<Entry<Change>>& entries, bool toRedoSide, Result<void>& first) noexcept;
+    // 바뀐 것이 있으면 참이다.
+    template <class Change>
+    static bool RemapEach(Array<Entry<Change>>& entries,
+                          const editor::ObjectRemapTable& table) noexcept;
+
     World* world_ = nullptr;
-    Array<Entry> entries_;
+    Array<BlockEntry> blocks_;
+    Array<BaseEntry> bases_;
+    Array<VolumeEntry> volumes_;
     FoliageStepLevels levels_;
-    // 마지막 Apply가 옮긴 묶음의 수다. 중간에 실패한 것도 센다.
+    // 마지막 Apply가 옮긴 묶음과 줄의 수다. 중간에 실패한 것도 센다.
     usize changed_ = 0;
 };
 

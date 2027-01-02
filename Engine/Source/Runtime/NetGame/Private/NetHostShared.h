@@ -50,6 +50,8 @@ struct NetHostShared {
     bool TrustsAnyKey() const noexcept;
     // 설정 문맥이 없으면 거짓이다.
     bool SkipsContentCheck() const noexcept;
+    // 보낸 패킷의 캡처에 쪽지를 붙일지다(net.capture.notes). 설정 문맥이 없으면 거짓이다.
+    bool WritesCaptureNotes() const noexcept;
     // 접속할 때 견주는 콘텐츠 해시다. desc.contentHash가 0이면 쿠킹 manifest의 값이고, 그것도
     // 없으면(에디터 원천, 에셋 Subsystem이 없는 엔진) 0이다. 엔진이 초기화된 뒤 부른다.
     NetSessionHash ContentHash() const noexcept;

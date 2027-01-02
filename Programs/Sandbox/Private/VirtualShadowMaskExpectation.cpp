@@ -186,6 +186,7 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
     using namespace virtual_shadow_mask_expectation;
     Difference result;
     double sum = 0.0;
+    double rawSum = 0.0;
     double worst = 0.0;
     for (int32 y = 0; y < VirtualShadowMaskWorld::ViewHeight; ++y) {
         for (int32 x = 0; x < VirtualShadowMaskWorld::ViewWidth; ++x) {
@@ -209,7 +210,7 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
 
             ++result.pixels;
             result.partial += state.blocked > 0 && state.blocked < rays_ ? 1u : 0u;
-            sum += value - wanted;
+            rawSum += value - wanted;
             Surface surface;
             const bool measures = receiver_.LoadSurface(pixel, surface) && surface.opacity >= 0.0;
             const double tolerance = measures ? ThicknessTolerance : ValueTolerance;
@@ -236,6 +237,9 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
                 nearest = 0.0;
             }
 
+            sum += value - math::Clamp(value, low, high);
+            result.ambiguous += high - low > tolerance ? 1u : 0u;
+
             // NaN도 다른 값이다.
             if (!(nearest <= tolerance)) {
                 ++result.different;
@@ -250,6 +254,7 @@ VirtualShadowMaskExpectation::Compare(Span<const float> actual) const noexcept {
     }
 
     result.meanDifference = math::Abs(sum) / math::Max(result.pixels, 1u);
+    result.rawMeanDifference = math::Abs(rawSum) / math::Max(result.pixels, 1u);
     return result;
 }
 

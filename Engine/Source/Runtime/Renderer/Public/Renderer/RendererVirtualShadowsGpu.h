@@ -20,6 +20,7 @@
 #include <Renderer/VirtualShadowPagesGpu.h>
 #include <Renderer/VirtualShadowReads.h>
 #include <Renderer/VirtualShadowRequestGpu.h>
+#include <Renderer/VirtualShadowVisualizeGpu.h>
 
 namespace rocks::render {
 
@@ -154,6 +155,11 @@ public:
              const RenderLightTable& lights, const VirtualShadowSettings& settings,
              VirtualShadowMaskInputs inputs) noexcept;
 
+    // 시각화(AddVirtualShadowVisualizePass)의 셰이더다. Open이 함께 연다.
+    const VirtualShadowVisualizeShaders& Visualizer() const noexcept {
+        return visualize_;
+    }
+
     // 이 프레임에는 더 그리지 않는다.
     void Fail() noexcept {
         scene_ = nullptr;
@@ -233,6 +239,7 @@ private:
     PolyteVirtualShadowGpu polyte_;
     VirtualShadowRequestShaders request_;
     VirtualShadowMaskShaders mask_;
+    VirtualShadowVisualizeShaders visualize_;
     Array<VirtualShadowMaskLight> maskLights_;
     Array<UniquePtr<SceneEntry>> scenes_;
 

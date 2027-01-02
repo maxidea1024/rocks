@@ -92,12 +92,8 @@ Result<void> D3D12Device::ReadBuffer(BufferHandle handle, uint64 offset, Span<ui
     readback.rows = 1;
     readback.total = out.Size();
     readback.footprint.Footprint.RowPitch = static_cast<UINT>(out.Size());
-    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
-    const D3D12_RESOURCE_DESC buffer = BufferResource(out.Size());
-    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
-                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                IID_PPV_ARGS(readback.resource.Out())))) {
-        return Fail("readback buffer creation failed");
+    if (auto acquired = AcquireReadbackBuffer(readback); !acquired) {
+        return acquired;
     }
 
     auto reserved = ReserveRetireCapacity(1);
@@ -241,7 +237,7 @@ Result<void> D3D12Device::ReadPixels(TextureHandle handle, Span<uint8> out) noex
 Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
                                        Span<const uint8> data) noexcept {
     platform::LockGuard lock(gate_);
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
@@ -250,7 +246,8 @@ Result<void> D3D12Device::UpdateBuffer(BufferHandle handle, uint64 offset,
         data.Size() > record->size - offset) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
-    return RecordBufferUpload(record->resource.Get(), offset, data);
+
+    return RecordBufferUpload(*record, offset, data);
 }
 
 Result<void> D3D12Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
@@ -414,6 +411,8 @@ UploadStats D3D12Device::UploadStatistics() const noexcept {
     stats.ringUsed = ring_.UsedBytes();
     stats.ringWraps = ring_.Wraps();
     stats.dedicatedUploads = dedicatedUploads_;
+    stats.readbackBuffersCreated = readbackBuffersCreated_;
+    stats.readbackBuffersReused = readbackBuffersReused_;
     stats.pending = uploadOpen_;
     return stats;
 }
@@ -478,7 +477,7 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
                                                   StagingHandle staging, uint64 sourceOffset,
                                                   uint64 size) noexcept {
     platform::LockGuard lock(gate_);
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     auto memory = staging_->Find(staging);
     if (record == nullptr || !memory) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -497,8 +496,40 @@ Result<void> D3D12Device::UploadBufferFromStaging(BufferHandle handle, uint64 de
     if (!marked) {
         return marked;
     }
+    UseBufferInUpload(*record, D3D12_RESOURCE_STATE_COPY_DEST);
     uploadList_->CopyBufferRegion(record->resource.Get(), destinationOffset,
                                   static_cast<ID3D12Resource*>(memory.Value().resource),
+                                  sourceOffset, size);
+    return Result<void>::Success();
+}
+
+Result<void> D3D12Device::UploadBufferFromBuffer(BufferHandle destination, uint64 destinationOffset,
+                                                 BufferHandle source, uint64 sourceOffset,
+                                                 uint64 size) noexcept {
+    platform::LockGuard lock(gate_);
+    BufferRecord* to = buffers_.Find(destination.slot);
+    BufferRecord* from = buffers_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckBufferCopy(to->desc, destinationOffset, from->desc, sourceOffset, size);
+    if (!valid) {
+        return valid;
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    UseBufferInUpload(*from, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    UseBufferInUpload(*to, D3D12_RESOURCE_STATE_COPY_DEST);
+    uploadList_->CopyBufferRegion(to->resource.Get(), destinationOffset, from->resource.Get(),
                                   sourceOffset, size);
     return Result<void>::Success();
 }
@@ -624,9 +655,41 @@ Result<void> D3D12Device::OpenUploadList() noexcept {
     return Result<void>::Success();
 }
 
-// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 소유 스레드는 쌓인 업로드를
-// 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나 그래도 없으면 전용
-// staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
+// 업로드 ring의 크기가 모자라면 기다리는 대신 키운다. 기다리면 소유 스레드가 GPU의 앞 프레임이 끝날
+// 때까지 멈춘다. 상한(MaxUploadRingBytes)에 닿은 뒤에만 기다린다.
+bool D3D12Device::GrowUploadRing(uint64 size) noexcept {
+    const uint64 bytes = ring_.GrownCapacity(size);
+    if (bytes == 0 || !retired_.TryEnsureCapacity(retired_.Size() + 1)) {
+        return false;
+    }
+
+    ComRef<ID3D12Resource> grown;
+    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_UPLOAD);
+    const D3D12_RESOURCE_DESC buffer = BufferResource(bytes);
+    void* mapped = nullptr;
+    const D3D12_RANGE noRead = {0, 0};
+    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                IID_PPV_ARGS(grown.Out()))) ||
+        FAILED(grown->Map(0, &noRead, &mapped))) {
+        return false;
+    }
+
+    Retired entry;
+    entry.object.Attach(ringBuffer_.Detach());
+    entry.fenceValue = ring_.NewestFence();
+    entry.uploadPending = ring_.HasOpenAllocations();
+    auto pushed = retired_.TryPushBack(Move(entry));
+    (void)pushed;
+    ringBuffer_ = Move(grown);
+    ringData_ = static_cast<uint8*>(mapped);
+    ring_.Grow(bytes);
+    return true;
+}
+
+// size byte 업로드 공간을 잡는다(잠금 안). ring에 자리가 없으면 키운다. 더 키울 수 없으면 소유
+// 스레드는 쌓인 업로드를 제출하고 가장 오래된 묶음의 fence를 기다려 비운다. 다른 스레드이거나
+// 그래도 없으면 전용 staging을 만들고 그 업로드 묶음의 fence 뒤에 놓는다.
 Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 alignment) noexcept {
     for (;;) {
         ring_.Reclaim(fence_->GetCompletedValue());
@@ -635,7 +698,12 @@ Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 al
             return Result<UploadSpace>::Success(
                 UploadSpace{ringBuffer_.Get(), offset.Value(), ringData_ + offset.Value()});
         }
-        if (offset.Error() != ErrorCode::CapacityExceeded || !ownership_.IsOwner()) {
+        if (offset.Error() == ErrorCode::CapacityExceeded && GrowUploadRing(size)) {
+            continue;
+        }
+        // ring보다 크면 비워도 들어가지 않는다.
+        if (offset.Error() != ErrorCode::CapacityExceeded || size > ring_.Capacity() ||
+            !ownership_.IsOwner()) {
             break;
         }
         if (ring_.HasOpenAllocations()) {
@@ -685,8 +753,20 @@ Result<D3D12Device::UploadSpace> D3D12Device::StageUpload(uint64 size, uint64 al
     return Result<UploadSpace>::Success(UploadSpace{resource, 0, static_cast<uint8*>(mapped)});
 }
 
+void D3D12Device::UseBufferInUpload(BufferRecord& record, D3D12_RESOURCE_STATES state) noexcept {
+    // 승격된 버퍼는 같은 기록에서 다른 상태로 다시 승격되지 않는다.
+    if (record.uploadBatch == uploadBatch_ && record.uploadState != state) {
+        const D3D12_RESOURCE_BARRIER barrier =
+            TransitionBarrier(record.resource.Get(), record.uploadState, state);
+        uploadList_->ResourceBarrier(1, &barrier);
+    }
+
+    record.uploadBatch = uploadBatch_;
+    record.uploadState = state;
+}
+
 // 버퍼 구간 복사를 업로드 기록에 쌓는다(잠금 안).
-Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offset,
+Result<void> D3D12Device::RecordBufferUpload(BufferRecord& target, uint64 offset,
                                              Span<const uint8> data) noexcept {
     auto space = StageUpload(data.Size(), BufferUploadAlignment);
     if (!space) {
@@ -697,8 +777,10 @@ Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offs
     if (!opened) {
         return opened;
     }
-    uploadList_->CopyBufferRegion(target, offset, space.Value().resource, space.Value().offset,
-                                  data.Size());
+    // StageUpload가 쌓인 기록을 제출할 수 있으므로 상태는 여기서 정한다.
+    UseBufferInUpload(target, D3D12_RESOURCE_STATE_COPY_DEST);
+    uploadList_->CopyBufferRegion(target.resource.Get(), offset, space.Value().resource,
+                                  space.Value().offset, data.Size());
     return Result<void>::Success();
 }
 
@@ -820,6 +902,7 @@ Result<uint64> D3D12Device::FlushUploadsLocked() noexcept {
         return Result<uint64>::Success(0);
     }
     uploadOpen_ = false;
+    ++uploadBatch_;
     AllocatorRecord& record = allocators_[uploadAllocator_];
     record.inUse = false;
     if (FAILED(uploadList_->Close())) {
@@ -894,12 +977,8 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
         total = UINT64{readback.footprint.Footprint.RowPitch} * readback.rows;
     }
     readback.total = total;
-    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
-    const D3D12_RESOURCE_DESC buffer = BufferResource(total);
-    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
-                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                IID_PPV_ARGS(readback.resource.Out())))) {
-        return FailWith<ReadbackRequest>("readback buffer creation failed");
+    if (auto acquired = AcquireReadbackBuffer(readback); !acquired) {
+        return Result<ReadbackRequest>::Failure(acquired.Error());
     }
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
@@ -953,6 +1032,26 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
     return Result<ReadbackRequest>::Success(request);
 }
 
+Result<void> D3D12Device::AcquireReadbackBuffer(ReadbackRecord& readback) noexcept {
+    readback.capacity = ReadbackBufferPool::SizeFor(readback.total);
+    readback.resource = readbackPool_.Take(readback.capacity, fence_->GetCompletedValue());
+    if (readback.resource) {
+        ++readbackBuffersReused_;
+        return Result<void>::Success();
+    }
+
+    const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
+    const D3D12_RESOURCE_DESC buffer = BufferResource(readback.capacity);
+    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(readback.resource.Out())))) {
+        return Fail("readback buffer creation failed");
+    }
+
+    ++readbackBuffersCreated_;
+    return Result<void>::Success();
+}
+
 Result<bool> D3D12Device::TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept {
     ReadbackRecord* record = readbacks_.Find(handle.slot);
     if (record == nullptr) {
@@ -993,7 +1092,10 @@ void D3D12Device::ReleaseReadbackLocked(ReadbackHandle handle) noexcept {
     if (record == nullptr) {
         return;
     }
-    Defer(Move(record->resource), -1, -1);
+    if (!readbackPool_.Give(record->resource, record->capacity, record->fenceValue)) {
+        Defer(Move(record->resource), -1, -1);
+    }
+
     auto removed = readbacks_.TryRemove(handle.slot);
     (void)removed;
 }

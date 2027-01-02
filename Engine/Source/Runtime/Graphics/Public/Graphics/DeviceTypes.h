@@ -99,8 +99,9 @@ struct DeviceDesc {
     // 같은 소프트웨어 ICD). 헤드리스 CI 검증용이다. Vulkan은 CPU 장치가 없으면 Unsupported다.
     // OpenGL은 무시한다.
     bool preferSoftware = false;
-    // 업로드 ring 크기다(0이면 DefaultUploadRingBytes). 생성 초기 데이터·내용 갱신이 이 ring을
-    // 거친다.
+    // 업로드 ring 크기다. 생성 초기 데이터·내용 갱신이 이 ring을 거친다. 0이면
+    // DefaultUploadRingBytes로 시작해 모자랄 때마다 두 배로, MaxUploadRingBytes까지 키운다. 값을
+    // 주면 그 크기로 고정하고, 꽉 차면 GPU가 앞 업로드를 끝낼 때까지 기다린다.
     uint64 uploadRingBytes = 0;
     // 스트리밍 staging pool 예산이다(0이면 DefaultStagingBudgetBytes).
     uint64 stagingBudgetBytes = 0;
@@ -695,6 +696,18 @@ ROCKS_GRAPHICS_API Result<TextureRegionLayout>
 CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
                    uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
 
+// 버퍼 구간 복사 규칙이다(Device::UploadBufferFromBuffer — 모든 backend가 같은 검사를 쓴다). 같은
+// 버퍼인지는 backend가 따로 본다. 실패는 모두 InvalidArgument다:
+// - size 0, 어느 쪽이든 버퍼 밖
+// - 시작이나 크기가 4 byte의 배수가 아님(Metal blit 규칙)
+// - 가속 구조 저장소, 상수 버퍼(D3D11은 상수 버퍼의 일부만 바꿀 수 없다)
+// 사용 예:
+//   auto valid = CheckBufferCopy(to->desc, toOffset, from->desc, fromOffset, size);
+//   if (!valid) { return valid; }
+ROCKS_GRAPHICS_API Result<void> CheckBufferCopy(const BufferDesc& destination,
+                                                uint64 destinationOffset, const BufferDesc& source,
+                                                uint64 sourceOffset, uint64 size) noexcept;
+
 // mip 구간 복사 규칙이다(Device::CopyTextureMips — 모든 backend가 같은 검사를 쓴다).
 // destination의 mip [destinationMip, + mipCount)에 source의 mip [sourceMip, + mipCount)를 모든
 // slice·깊이 면과 함께 옮길 수 있는가다. view인지와 같은 텍스처인지는 backend가 따로 본다.
@@ -1015,6 +1028,8 @@ Span<const uint8> DrawConstantBytes(const T& constants) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(T));
 }
 
+struct PipelineCompileContext;
+
 // 그리기 파이프라인 설정이다(ShaderSystem 16.1절 SSD18 — UE PSO 초기화자처럼 장치 셰이더 handle을
 // 받는다). 셰이더는 Device::CreateShader로 만든 VS·PS이고 단계 사이 연결(ShaderCore
 // CheckShaderStageLink)이 맞아야 한다. 자원은 셰이더 layout의 backend 위치에 묶인다. 상수 버퍼·
@@ -1078,6 +1093,9 @@ struct PipelineDesc {
     // 래스터 표본 수다(IsValidSampleCount). 그릴 패스 attachment의 표본 수와 같아야 한다(다르면
     // 검증 계층 오류이며 장치는 검사하지 않는다).
     uint32 sampleCount = 1;
+    // 이 호출에만 쓰는 함수와 실패 문구 칸이다(PipelineCompileContext.h). 파이프라인의 내용이
+    // 아니라 캐시 키에 들어가지 않는다. null이면 실패 문구를 Device::LastError에 적는다.
+    PipelineCompileContext* compile = nullptr;
 };
 
 // 장치와 무관한 파이프라인 상태 규칙이다(backend가 생성 전에 부른다). 위반은 InvalidArgument다:
@@ -1118,6 +1136,8 @@ struct ComputePipelineDesc {
     PipelineBindingNames bindings;
     // 그리기별 상수 byte 수다(0 = 없음, IsValidDrawConstantBytes).
     uint32 drawConstantBytes = 0;
+    // PipelineDesc::compile과 같다.
+    PipelineCompileContext* compile = nullptr;
 };
 
 // 장치와 무관한 compute 파이프라인 규칙이다(backend가 생성 전에 부른다). 위반은 InvalidArgument다:
@@ -1516,18 +1536,24 @@ struct DeviceMemoryUsage {
 
 // 업로드 경로 진단이다(RenderBase GX8).
 struct UploadStats {
+    // 지금 ring의 크기다(모자라면 자란다).
     uint64 ringCapacity = 0;
     uint64 ringUsed = 0;
     // ring이 0으로 감은 횟수다.
     uint64 ringWraps = 0;
-    // ring에 자리가 없어 전용 staging으로 올린 수다.
+    // ring에 담지 못해(상한보다 크거나, 상한에 닿은 ring이 꽉 차서) 전용 staging으로 올린 수다.
     uint64 dedicatedUploads = 0;
+    // 읽기(ReadBuffer, ReadTexture, ReadPixels, RequestReadback)에 새로 만든 버퍼와 다시 쓴 버퍼의
+    // 누적 수다. 버퍼를 다시 쓰는 D3D12만 센다. 다른 장치는 둘 다 0이다.
+    uint64 readbackBuffersCreated = 0;
+    uint64 readbackBuffersReused = 0;
     // 아직 제출하지 않은 업로드 기록이 있는지다.
     bool pending = false;
 };
 
-// 업로드 ring 기본 크기(4 MiB)와 스트리밍 staging 예산 기본값(256 MiB)이다.
+// 업로드 ring의 처음 크기(4 MiB)와 자라는 상한(64 MiB), 스트리밍 staging 예산 기본값(256 MiB)이다.
 inline constexpr uint64 DefaultUploadRingBytes = uint64{4} << 20;
+inline constexpr uint64 MaxUploadRingBytes = uint64{64} << 20;
 inline constexpr uint64 DefaultStagingBudgetBytes = uint64{256} << 20;
 
 // --- GPU 계측(RenderBase 13.2절, GX9) ---
@@ -1617,6 +1643,18 @@ inline constexpr usize MaxDebugMarkerNameBytes = 255;
 // marker를 기록하기 전에 쓴다. 잘못된 UTF-8은 검사하지 않는다.
 ROCKS_GRAPHICS_API StringView ClipDebugMarkerName(StringView name) noexcept;
 
+// 파이프라인 만들기를 작업 스레드에 맡길 수 있는지다(Docs/Design/PipelinePrewarm 5.3절).
+enum class PipelineCompileMode : uint8 {
+    // 장치 잠금을 쥔 채 컴파일하거나 소유 스레드에서만 만들 수 있다. 작업 스레드에 맡기면 렌더
+    // lane이 모든 장치 호출에서 함께 멈춘다(OpenGL ES, Metal).
+    Blocking,
+    // 잠금은 놓지만 드라이버가 실제 컴파일을 첫 그리기로 미룰 수 있다. 미리 만들어도 끊김이 남을
+    // 수 있다(D3D11).
+    Deferrable,
+    // 여러 스레드가 함께 컴파일하고, 돌아온 파이프라인은 그릴 준비가 끝났다(D3D12, Vulkan).
+    Concurrent,
+};
+
 // 장치 정보다. 문자열은 장치가 소유하며 장치 수명 동안 유효하다.
 struct DeviceInfo {
     Backend backend = Backend::D3D12;
@@ -1634,6 +1672,8 @@ struct DeviceInfo {
     // Vulkan도 true다(D3D12와 같은 업로드 기록 구조). OpenGL은 context가 소유 스레드에 묶여
     // false다.
     bool concurrentResourceCreation = false;
+    // 파이프라인을 작업 스레드에서 미리 만들 수 있는지다. Concurrent일 때만 미리 만든다.
+    PipelineCompileMode pipelineCompile = PipelineCompileMode::Blocking;
     // GPU timestamp를 기록할 수 있는지와 초당 tick 수다(GX9). false면 WriteTimestamp가
     // Unsupported이며 GPU 시간은 "없음"이다(추정값을 만들지 않는다). D3D12는 graphics queue
     // timestamp, OpenGL ES는 GL_EXT_disjoint_timer_query(Windows 미리보기의 데스크톱 core context는

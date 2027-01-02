@@ -31,8 +31,9 @@ struct Sender final : public NetMessageSender {
     explicit Sender(NetConnection& target) noexcept : connection(target) {
     }
 
-    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
-        return connection.TrySendMessage(message);
+    Result<uint32> TrySendMessage(Span<const uint8> message,
+                                  const NetMessageOptions& options) noexcept override {
+        return connection.TrySendMessage(message, options);
     }
 
     NetMessageRoom MessageRoom() const noexcept override {

@@ -492,7 +492,7 @@ uint64 MaxBits(const NetValueNode& node, const NetEncoding& encoding) noexcept {
     case NetEncodingKind::Direction:
         return uint64{2} * encoding.bits;
     case NetEncodingKind::Smallest:
-        return uint64{3} * encoding.bits + 2;
+        return uint64{3} * encoding.bits + 3; // 짧은 형식인지와 뺀 성분의 번호
     case NetEncodingKind::Short:
         return count * (AngleBits + 1);
     case NetEncodingKind::Scale:

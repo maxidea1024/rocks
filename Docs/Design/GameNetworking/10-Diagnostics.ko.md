@@ -75,7 +75,7 @@ public:
 | 복제(타입) | `schema.<타입>.bytes`·`records`·`creates`·`resent`, `schema.<타입>.field.<필드>.bits`·`count` | S·1, 필드는 2 |
 | 관심(7.31절) | 호스트: `interest.cell_moves`·`candidates`(거리를 잰 수)·`instant`·`instant_deferred`·`full`·`full_forced`, `interest.everywhere`(gauge). 연결: `interest.scope_size`(gauge)·`leave_pending`(gauge)·`entered`·`left`. 사용자 필터의 수와 시간은 통계가 아니라 `net.filters`가 보여 준다 | H·0, C·0 |
 | 우선순위(7.31절) | `priority.unsent_passes`(gauge)·`pending`(gauge)·`starved`(gauge)·`max_wait_ticks`(gauge), `priority.deferred`, `lod.skipped` | C·0 |
-| delta | `delta.baseline_used`·`baseline_miss`, `delta.saved_bits`, `delta.history_bytes` | H·1 |
+| delta | `delta.partial`·`whole`, `delta.saved_bits`, NW10c에서 `delta.baseline_miss`·`history_bytes`(7.75절) | H·1 |
 | RPC | 8.19절의 표와 까닭(`rpc.called`·`local`·`queued`, `enqueued`·`confirmed`·`unreliable_sent`, `received`·`executed`·`empty`·`duplicate`, 쪽마다의 버린 까닭), `rpc.queue_depth`·`waiting`(gauge), `rpc.<이름>.calls`·`bytes`·`drops` | C·0, R·1 |
 | 시계 | `clock.margin_ticks`(최소·평균·히스토그램), `clock.scale`, `clock.resets`, `clock.server_lag_ms`, `interp.delay_ms`, `interp.extrapolated`·`starved` | C·0 |
 | 입력 | `input.sent`·`redundant`, `input.missed`·`late`·`too_early`·`unknown_slot`·`neutral_new`, `input.queue_depth`(히스토그램), `input.repeat_run` | C·0 |
@@ -206,7 +206,7 @@ public:
 ## 10.10 패킷 캡처와 `net-report`
 
 - **캡처 지점**은 평문이다: 송신은 봉인 직전, 수신은 연 직후의 frame 본문. wire는 암호화돼 있어 외부 도구로 내용을 볼 수 없으므로 자체 캡처가 유일한 내용 분석 수단이다.
-- **캡처 ring**(단계 1): 연결마다 최근 패킷을 `net.capture.ring_bytes`(개발 빌드 기본 256 KiB, 배포 빌드 0)만큼 둔다. 시간 상한은 두지 않는다(메모리가 정해져 있으면 충분하고, 조용한 연결은 더 긴 이력이 남는 편이 낫다). 비용은 복사 한 번이다.
+- **캡처 ring**(단계 1): 연결마다 최근 패킷을 `net.capture.ring_bytes`(개발 빌드 기본 256 KiB, 배포 빌드 0)만큼 둔다. 본문, 주석, 항목 표를 더한 크기다. `net.capture.notes`(개발 켬, 배포 끔)가 켜져 있으면 보낸 패킷에 무엇을 실었는지를 함께 적는다(7.65절). 시간 상한은 두지 않는다(메모리가 정해져 있으면 충분하고, 조용한 연결은 더 긴 이력이 남는 편이 낫다). 비용은 복사 한 번이다.
 - **자동 dump**: 비정상 종료 사유(5.8절의 2, 12–16, 20, 22), 시계 재설정, `net.predict.snaps`, checksum 불일치(10.11절), `net.capture.dump`가 나면 ring과 이벤트 이력을 파일로 쓴다(`net.capture.directory` 아래 `<시각>-<순번>-<끝점>-<연결>-<사유>.rnetcap`, 분당 `net.capture.max_dumps`(기본 6)개까지).
 - **연속 캡처**: `net.capture start [끝점|연결]` … `stop`. ring이 꺼져 있으면 캡처하는 동안 켠다. 파일이 64 MiB에 닿으면 저절로 끝낸다. 도중에 끝난 연결의 패킷과 이력도 남는다. tick 사이에 ring에서 밀려나 담지 못한 수는 경고로 알린다. `net.capture.notes`가 켜져 있으면 bit 주석이 함께 들어간다(7.65절).
 - 파일 내용: 머리(빌드 ID, 프로토콜 번호, tick rate), 패킷(시각, tick, 연결, 방향, 패킷 번호, datagram 크기, 평문 본문, 주석), 주석이 가리키는 이름 표(7.66절), 이벤트 이력.
@@ -219,10 +219,12 @@ public:
 | --- | --- |
 | (기본) | 요약: 기간, 패킷·byte, frame 종류별·타입별·필드별·RPC별 byte, 상위 객체, 패킷 크기 분포, 손실·RTT timeline, tick별 예산 사용 |
 | `--packet <번호>` | 패킷 하나의 구조: frame → 레코드 → 필드(값, bit 수) |
-| `--object <ID>` | 한 객체의 timeline: 생성, 갱신마다 바뀐 필드와 값, RPC, 파괴 |
+| `--object <번호[.세대]>` | 한 객체의 timeline: 생성, 갱신마다 바뀐 필드와 값, RPC, 파괴, 패킷마다 도착 여부(7.67절) |
 | `--conn <번호>` | 그 연결만 본다(다른 인자와 함께 쓴다) |
 | `--conn-events` | 이벤트 이력 |
-| `--diff <다른 캡처>` | 두 캡처의 타입별 byte 비교(변경 전후 회귀 확인) |
+| `--notes` | 타입, 필드, RPC의 표만 쓴다. CSV는 이것으로만 그 표를 낸다(7.67절) |
+| `--top <수>` | 글로 쓰는 표의 줄 수(기본 20) |
+| `--diff <앞의 것>` | 앞의 캡처나 JSON 보고와 타입·필드·RPC를 견준다(변경 전후 회귀 확인, 7.67절) |
 | `--format text\|json\|csv` | 출력 형식 |
 
 - 단계: NW2는 (기본)의 패킷·frame 종류·크기·손실·RTT, `--packet`의 frame 구조, `--conn-events`, `--format`을 만든다. 타입·필드·RPC·객체는 그 기능의 단계(NW5–NW7)에서, `--diff`는 NW6에서 더한다. 캡처 형식의 읽기·쓰기 코드는 `NetTransport`에 있다.

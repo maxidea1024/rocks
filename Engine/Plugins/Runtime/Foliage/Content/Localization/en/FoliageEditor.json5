@@ -23,6 +23,9 @@
     "Foliage.Asset.MeshMenuHeading": {
       "source": "Foliage"
     },
+    "Foliage.Asset.Spawner": {
+      "source": "Foliage Spawner"
+    },
     "Foliage.Asset.StaticMesh": {
       "source": "Static Mesh Foliage"
     },
@@ -95,6 +98,12 @@
     "Foliage.Commands": {
       "source": "Foliage Editor"
     },
+    "Foliage.Commands.ClearVolumes": {
+      "source": "Clear Procedural Foliage"
+    },
+    "Foliage.Commands.ClearVolumesToolTip": {
+      "source": "Remove the foliage that the selected procedural foliage volumes planted"
+    },
     "Foliage.Commands.DecreaseBrushSize": {
       "source": "Decrease Brush Size"
     },
@@ -136,6 +145,12 @@
     },
     "Foliage.Commands.ReflectSelectionToolTip": {
       "source": "Select the foliage types of the selected instances in the palette"
+    },
+    "Foliage.Commands.Resimulate": {
+      "source": "Resimulate Procedural Foliage"
+    },
+    "Foliage.Commands.ResimulateToolTip": {
+      "source": "Grow the forests of the selected procedural foliage volumes again"
     },
     "Foliage.Details.Nothing": {
       "source": "Select foliage types to view their details"
@@ -251,6 +266,9 @@
     "Foliage.Notice.SnapWaiting": {
       "source": "{Count} foliage instances were not moved because their types could not be loaded"
     },
+    "Foliage.Notice.SpawnerNotCreated": {
+      "source": "The foliage spawner could not be created. The output log has the details."
+    },
     "Foliage.Notice.TypeNotCreated": {
       "source": "The foliage type could not be created. The output log has the details."
     },
@@ -328,6 +346,13 @@
     },
     "Foliage.Palette.Item.CheckToolTip": {
       "source": "Whether the brush uses this foliage type. Changes all selected types when this one is selected."
+    },
+    "Foliage.Palette.Item.GrownToolTip": {
+      "source": "{Name}\nSource Asset Type: {Type}\nInstance Count: {Count, number}\nPlaced by Procedural Foliage Volumes: {Grown, number}",
+      "args": {
+        "Count": "number",
+        "Grown": "number"
+      }
     },
     "Foliage.Palette.Item.SaveToolTip": {
       "source": "Save this foliage type. Saves all selected types when this one is selected."
@@ -492,6 +517,100 @@
     "Foliage.Remove.Title": {
       "source": "Remove Foliage Type"
     },
+    "Foliage.Spawn.BrokenAsset": {
+      "source": "No foliage was planted because {Asset} cannot be used. The output log has the details."
+    },
+    "Foliage.Spawn.CancelToolTip": {
+      "source": "Stop and leave the level as it is"
+    },
+    "Foliage.Spawn.Cancelled": {
+      "source": "The procedural foliage simulation was canceled. The level was not changed."
+    },
+    "Foliage.Spawn.Cleared": {
+      "source": "{Count, plural, one {Removed # foliage instance} other {Removed # foliage instances}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Spawn.Continue": {
+      "source": "Continue"
+    },
+    "Foliage.Spawn.ContinueToolTip": {
+      "source": "Plant the foliage without a way to undo it"
+    },
+    "Foliage.Spawn.Failed": {
+      "source": "The procedural foliage could not be changed. The output log has the details."
+    },
+    "Foliage.Spawn.Nothing": {
+      "source": "Unable to spawn instances. Ensure a large enough surface exists within the volume."
+    },
+    "Foliage.Spawn.Placing": {
+      "source": "Finding ground: {Done, number} of {Total, number} plants",
+      "args": {
+        "Done": "number",
+        "Total": "number"
+      }
+    },
+    "Foliage.Spawn.Planted": {
+      "source": "Planted {Added, number}, removed {Removed, number} and kept {Kept, number} foliage instances",
+      "args": {
+        "Added": "number",
+        "Kept": "number",
+        "Removed": "number"
+      }
+    },
+    "Foliage.Spawn.Planting": {
+      "source": "Planting"
+    },
+    "Foliage.Spawn.Preparing": {
+      "source": "Loading the foliage types"
+    },
+    "Foliage.Spawn.Question": {
+      "source": "This changes {Count, number} foliage instances, which is too many to undo. Do you want to continue?",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Spawn.Refused": {
+      "source": "{Count, plural, one {# foliage instance is in a read-only level and was not changed} other {# foliage instances are in a read-only level and were not changed}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Spawn.Simulating": {
+      "source": "Growing tiles: {Done, number} of {Total, number}",
+      "args": {
+        "Done": "number",
+        "Total": "number"
+      }
+    },
+    "Foliage.Spawn.Title": {
+      "source": "Simulating Procedural Foliage"
+    },
+    "Foliage.Spawn.TooLarge": {
+      "source": "The forest has too many plants. Reduce the density of the foliage types or the size of the volume."
+    },
+    "Foliage.Spawn.TooLargeType": {
+      "source": "The forest has too many plants. Reduce the density of {Asset} or the size of the volume."
+    },
+    "Foliage.Spawn.Twins": {
+      "source": "{Count, plural, one {# plant was skipped because another volume already has it} other {# plants were skipped because another volume already has them}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "Foliage.Spawn.TwoDetails": {
+      "source": "{First}. {Second}."
+    },
+    "Foliage.Spawn.Unchanged": {
+      "source": "The procedural foliage is already up to date with {Kept, number} foliage instances",
+      "args": {
+        "Kept": "number"
+      }
+    },
+    "Foliage.Spawn.Waiting": {
+      "source": "Waiting for the level to load"
+    },
     "Foliage.Tool.Erase": {
       "source": "Erase"
     },
@@ -533,6 +652,48 @@
     },
     "Foliage.Tool.Single.ToolTip": {
       "source": "Place one instance of the active foliage types"
+    },
+    "Foliage.Volume.Clear": {
+      "source": "Clear"
+    },
+    "Foliage.Volume.ClearToolTip": {
+      "source": "Remove all foliage that the volume planted"
+    },
+    "Foliage.Volume.EditOpen": {
+      "source": "Finish the current edit first"
+    },
+    "Foliage.Volume.LevelLocked": {
+      "source": "Foliage cannot be changed while the level is read only or a Tryout is running"
+    },
+    "Foliage.Volume.NoPlants": {
+      "source": "The volume has not planted any foliage"
+    },
+    "Foliage.Volume.NoSpace": {
+      "source": "The volume has no space inside"
+    },
+    "Foliage.Volume.NoSpawner": {
+      "source": "The volume has no foliage spawner"
+    },
+    "Foliage.Volume.NoTypes": {
+      "source": "The foliage spawner has no foliage types"
+    },
+    "Foliage.Volume.NoVolume": {
+      "source": "Select a procedural foliage volume"
+    },
+    "Foliage.Volume.Resimulate": {
+      "source": "Resimulate"
+    },
+    "Foliage.Volume.ResimulateToolTip": {
+      "source": "Grow the forest of the volume again and plant what changed"
+    },
+    "Foliage.Volume.Running": {
+      "source": "Procedural foliage is already being simulated"
+    },
+    "Foliage.Volume.Simulation": {
+      "source": "Simulation"
+    },
+    "Foliage.Volume.SimulationToolTip": {
+      "source": "Plants or removes the foliage of this volume"
     }
   }
 }

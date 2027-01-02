@@ -242,4 +242,29 @@ TEST(DrawBufferSlots_AddSlotAndStructureStride) {
     bound[1].stride = 48;
     CHECK(DrawBufferSlotsSatisfied(slots, bound));
 }
+
+TEST(BufferCopy_Rules) {
+    const BufferDesc small{64, BufferUsage::ShaderRead, 0};
+    const BufferDesc large{256, BufferUsage::ShaderRead | BufferUsage::ShaderWrite, 0};
+    CHECK(CheckBufferCopy(large, 0, small, 0, 64));
+    CHECK(CheckBufferCopy(large, 192, small, 0, 64));
+    CHECK(CheckBufferCopy(small, 60, large, 252, 4));
+    const auto rejects = [](const BufferDesc& to, uint64 toOffset, const BufferDesc& from,
+                            uint64 fromOffset, uint64 size) noexcept {
+        return CheckBufferCopy(to, toOffset, from, fromOffset, size).Error() ==
+               ErrorCode::InvalidArgument;
+    };
+    CHECK(rejects(large, 0, small, 0, 0));
+    // 어느 쪽이든 한 칸만 넘어도 거부한다. 큰 값은 더해서 넘치지 않는다.
+    CHECK(rejects(large, 196, small, 0, 64) && rejects(large, 0, small, 4, 64));
+    CHECK(rejects(large, ~uint64{3}, small, 0, 8) && rejects(large, 0, small, ~uint64{3}, 8));
+    CHECK(rejects(large, 0, small, 0, ~uint64{3}));
+    CHECK(rejects(large, 2, small, 0, 4) && rejects(large, 0, small, 2, 4) &&
+          rejects(large, 0, small, 0, 6));
+    const BufferDesc constant{256, BufferUsage::Constant, 0};
+    const BufferDesc structure{256, BufferUsage::AccelerationStructure, 0};
+    CHECK(rejects(constant, 0, small, 0, 64) && rejects(large, 0, constant, 0, 64));
+    CHECK(rejects(structure, 0, small, 0, 64) && rejects(large, 0, structure, 0, 64));
+}
+
 } // namespace buffer_view_tests_file

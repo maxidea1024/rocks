@@ -1,6 +1,7 @@
 #include "MaterialSceneVirtualShadowRays.h"
 
 #include "MaterialSceneRadiaCommon.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
@@ -663,6 +664,7 @@ render::RendererSystemSettings VirtualShadowRaySettings(VirtualShadowRayPart par
                                                         VirtualShadowRayMethod method) noexcept {
     using namespace virtual_shadow_ray_scene;
     render::RendererSystemSettings settings;
+    settings.virtualShadows = PlainVirtualShadowSettings();
     render::VirtualShadowSettings& shadows = settings.virtualShadows;
     shadows.enabled = method != VirtualShadowRayMethod::Atlas;
     if (method == VirtualShadowRayMethod::Once) {

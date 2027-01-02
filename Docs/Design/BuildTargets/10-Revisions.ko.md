@@ -83,3 +83,4 @@
 | 79 | 2027-01-01 | 3.5절 BS1c: `--plan-only on`도 확실한 include 소유 위반에서 실패한다. 알림만 내고 종료 코드 0으로 끝나서, 계획을 통과로 본 두 세션의 정식 빌드가 처음에 멈췄다 |
 | 80 | 2027-01-02 | 3.4절 BS16과 BD70: 게임 설정에서만 컴파일되는 엔진 시험 둘이 어느 타깃에서도 돌지 않는 것을 적고, 그것을 돌릴 `EngineGameTests`의 범위, CI 시간의 어림, 오브젝트 재사용을 정했다. 구현 전이다 |
 | 81 | 2027-01-02 | 3.8절 BS8d9: 이미 지은 Monolithic object에서 export 누락을 찾는 명령 `modular-exports`. 묶음마다 CI의 EngineModular 링크에서야 드러나던 것을 빌드 직후에 안다 |
+| 82 | 2027-01-02 | CI `native` 작업의 검증 단계가 서로를 막지 않게 하고 Windows의 commandlet과 Modular 타깃을 묶음 `modular`로 나눴다(3.14절, BD63) |

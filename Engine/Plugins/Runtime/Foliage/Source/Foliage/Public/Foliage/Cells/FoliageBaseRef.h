@@ -3,6 +3,7 @@
 #include <Core/Error.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
 #include <World/SoftEntityId.h>
 
@@ -16,6 +17,13 @@ struct ROCKS_FOLIAGE_API FoliageBaseRef {
     ROCKS_GENERATED_BODY()
 
     explicit FoliageBaseRef(Allocator& allocator) noexcept : component(allocator) {
+    }
+
+    // 값을 out에 복사한다. 오류: 할당 실패.
+    Result<void> CopyTo(FoliageBaseRef& out) const noexcept {
+        out.worldTransform = worldTransform;
+        out.component.entity = component.entity;
+        return out.component.subPath.TryAssign(component.subPath.View());
     }
 
     // 같은 바닥 컴포넌트를 가리키는지다(변환은 보지 않는다).

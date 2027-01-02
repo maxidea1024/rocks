@@ -37,6 +37,14 @@ inline constexpr uint32 NetPredictedRotationBits = 20;
 inline constexpr usize NetStateAlignment = 8;
 // 상태가 이보다 큰 필드는 새 값을 만들 칸을 할당한다. 그래서 평범하지 않다(NetSchema::PlainFields).
 inline constexpr usize NetPlainStateBytes = 256;
+// NetDelta 필드 하나의 단위 수의 상한이다(Docs/Design/GameNetworking 7.72절).
+inline constexpr uint32 NetMaxDeltaUnits = 64;
+// 가장 많이 쓸 때 이만한 bit에 드는 멤버는 단위 하나로 묶는다. 저마다 가르면 mask가 값보다 크다.
+inline constexpr uint64 NetSmallMemberBits = 16;
+// 바뀐 단위를 모르거나 모두 바뀌었다.
+inline constexpr uint64 NetAllUnits = NumericLimits<uint64>::Max();
+// 한 타입에서 worker가 미리 양자화하는 NetDelta 필드의 수다. 나머지는 게임 스레드가 한다.
+inline constexpr uint32 NetMaxPlainDeltaFields = 4;
 
 // 필드마다 bit 하나다.
 struct NetFieldMask {
@@ -82,8 +90,21 @@ struct NetSchemaField {
     // Groups()의 번호다. 없으면 NoGroup이다.
     uint8 group = 0;
     bool predicted = false;
+    // NetDelta 필드의 단위 수다. 갱신에서 저마다 빠질 수 있다. 0이면 언제나 통째로 간다.
+    uint8 unitCount = 0;
+    // NetSchema::UnitCount개 가운데 이 필드의 첫 단위다.
+    uint32 firstUnit = 0;
+    // 평범한 NetDelta 필드 가운데 몇째인지다(NetMaxPlainDeltaFields보다 작다). 아니면
+    // NoPlainDelta다.
+    uint8 plainDelta = NoPlainDelta;
 
     static constexpr uint8 NoGroup = 0xFF;
+    static constexpr uint8 NoPlainDelta = 0xFF;
+
+    // 이 필드의 모든 단위다. 단위가 없으면 비었다.
+    constexpr uint64 Units() const noexcept {
+        return NetLowBitMask(unitCount);
+    }
 };
 
 // schema를 만들지 못한 이유다. 만드는 동안만 유효한 입력의 이름을 가리킨다.
@@ -237,6 +258,11 @@ public:
         return groups_.View();
     }
 
+    // 모든 NetDelta 필드의 단위 수다.
+    uint32 UnitCount() const noexcept {
+        return unitCount_;
+    }
+
     usize StateSize() const noexcept {
         return stateSize_;
     }
@@ -279,10 +305,11 @@ public:
     // 게임 값을 양자화해 상태에 넣는다. value는 원본 필드의 주소다. 결과는 상태가 바뀌었는지다.
     // 실패하면 상태는 그대로다. 오류: 상한을 넘은 문자열·컨테이너와 이력 한도를 넘은 Text는
     // CapacityExceeded, 보낼 수 없는 Text는 Unsupported, 보낼 수 없는 이름은 CheckName의 오류,
-    // OutOfMemory.
+    // OutOfMemory. 바뀌었고 units가 있으면 바뀐 단위를 적는다. 단위가 없는 필드면 NetAllUnits다.
     ROCKS_NETREPLICATION_API Result<bool> Quantize(usize field, const void* value,
                                                    Span<uint8> state,
-                                                   const NetValueContext& context) const noexcept;
+                                                   const NetValueContext& context,
+                                                   uint64* units = nullptr) const noexcept;
 
     // PlainFields에 든 필드를 상태를 건드리지 않고 made에 양자화한다. 할당하지 않고, 세지도
     // 알리지도 않고, 함께 쓰는 표를 읽기만 한다. 그래서 made가 다르면 여러 스레드가 함께 부를 수
@@ -295,9 +322,10 @@ public:
                                                 const NetReferenceCodec* known,
                                                 NetPlainCell& made) const noexcept;
 
-    // QuantizePlain이 만든 것을 상태에 넣는다. 결과는 상태가 바뀌었는지다.
+    // QuantizePlain이 만든 것을 상태에 넣는다. 결과와 units는 Quantize와 같다.
     ROCKS_NETREPLICATION_API bool AdoptPlain(usize field, const NetPlainCell& made,
-                                             Span<uint8> state) const noexcept;
+                                             Span<uint8> state,
+                                             uint64* units = nullptr) const noexcept;
 
     // 필드의 값이 범위로 잘렸다고 세고, 처음이면 알린다. Quantize는 스스로 부른다.
     ROCKS_NETREPLICATION_API void NoteClamped(usize field,
@@ -334,6 +362,13 @@ public:
                                              NetBitWriter& writer, NetAudience audience,
                                              const NetValueContext& context) const noexcept;
 
+    // 갱신 레코드의 필드 하나를 쓴다. NetDelta 필드면 units에 든 단위와 그 mask만 싣고, 아니면
+    // WriteSince다. units는 비어 있지 않고 필드의 단위 안이어야 한다. ReadUpdate로 읽는다.
+    ROCKS_NETREPLICATION_API void WriteUpdate(usize field, Span<const uint8> state, uint64 units,
+                                              uint32 since, NetBitWriter& writer,
+                                              NetAudience audience,
+                                              const NetValueContext& context) const noexcept;
+
     // revision보다 앞선 상대에게는 WriteSince가 이 필드를 전체로 싣게 한다. 한동안 보내지 않던
     // 필드를 다시 보낼 때 쓴다. 원소 단위 컨테이너가 아니면 할 일이 없다. 이력이 있는 상태여야 한다
     // (순번을 주고 양자화한 상태).
@@ -346,6 +381,13 @@ public:
     ROCKS_NETREPLICATION_API Result<bool> Read(usize field, NetBitReader& reader, Span<uint8> state,
                                                NetAudience audience,
                                                const NetValueContext& context) const noexcept;
+
+    // WriteUpdate가 쓴 것을 상태에 넣는다. 실리지 않은 단위는 그대로 둔다. isFirst면 이 필드를 받은
+    // 적이 없으므로 모든 단위가 실려야 하고, 아니면 틀린 bit다. 나머지는 Read와 같다.
+    ROCKS_NETREPLICATION_API Result<bool> ReadUpdate(usize field, NetBitReader& reader,
+                                                     Span<uint8> state, NetAudience audience,
+                                                     const NetValueContext& context,
+                                                     bool isFirst) const noexcept;
 
     // 두 상태에서 이 필드가 같은지다.
     ROCKS_NETREPLICATION_API bool IsSame(usize field, Span<const uint8> left,
@@ -415,6 +457,8 @@ private:
                         const NetValueContext& context) const noexcept;
     // scratch(새 값)로 상태를 바꾼다. 같으면 새 값을 버리고 거짓이다.
     bool Adopt(const NetValueNode& node, uint8* cell, uint8* scratch) const noexcept;
+    // 두 칸에서 다른 단위다. 단위가 없는 필드면 NetAllUnits다.
+    uint64 ChangedUnits(usize field, const uint8* before, const uint8* after) const noexcept;
 
     Allocator* allocator_;
     TypeId type_{};
@@ -423,6 +467,8 @@ private:
     Array<NetSchemaField> fields_;
     Array<NetValueNode> nodes_;
     Array<String> groups_;
+    // 열거형 노드마다의 값 표다. nodes_의 choices가 가리킨다.
+    Array<Array<int64>> choices_;
     // InitializeState가 복사하는 상태다.
     Array<uint64> initialState_;
     // 필드마다 CounterCount개다. 원자적으로 더한다.
@@ -434,6 +480,7 @@ private:
     uint64 plainFields_ = 0;
     NetFieldMask groupFields_[NetMaxSchemaGroups] = {};
     usize stateSize_ = 0;
+    uint32 unitCount_ = 0;
     ContentHash hash_{};
 };
 

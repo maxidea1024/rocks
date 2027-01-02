@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/SlotArray.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Graphics/ConstantBuffer.h>
 #include <Graphics/DeviceCaps.h>
@@ -73,10 +74,19 @@ public:
 
     // handle의 셰이더다. stale·null이면 null이다.
     const DeviceShaderCode* Find(ShaderHandle handle) const noexcept {
-        return shaders_.Find(handle.slot);
+        const SharedPtr<const DeviceShaderCode>* code = shaders_.Find(handle.slot);
+        return code != nullptr ? code->Get() : nullptr;
     }
 
-    // CPU 사본만 있으므로 바로 지운다(파이프라인은 셰이더를 붙잡지 않는다).
+    // handle의 셰이더를 함께 쥔다. backend가 잠금을 놓고 파이프라인을 만드는 동안 다른 스레드가
+    // Retire해도 코드가 남는다(PipelineCompileScope). stale·null이면 빈 포인터다.
+    SharedPtr<const DeviceShaderCode> Share(ShaderHandle handle) const noexcept {
+        const SharedPtr<const DeviceShaderCode>* code = shaders_.Find(handle.slot);
+        return code != nullptr ? *code : SharedPtr<const DeviceShaderCode>();
+    }
+
+    // CPU 사본만 있으므로 테이블에서 바로 뺀다(만든 파이프라인은 셰이더를 붙잡지 않는다). 코드는
+    // Share로 쥔 쪽이 모두 놓을 때 사라진다.
     void Retire(ShaderHandle handle) noexcept {
         (void)shaders_.TryRemove(handle.slot);
     }
@@ -89,7 +99,8 @@ public:
 
 private:
     Allocator& allocator_;
-    SlotArray<DeviceShaderCode> shaders_;
+    // 셰이더를 더할 때 배열이 커져도 코드의 주소가 바뀌지 않는다.
+    SlotArray<SharedPtr<const DeviceShaderCode>> shaders_;
 };
 
 // 자원의 역할이다.

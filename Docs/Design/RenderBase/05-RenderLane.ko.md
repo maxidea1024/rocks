@@ -71,7 +71,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 |---|---|
 | 제출·present·fence 신호·장치 상태 변경 | 소유 스레드(렌더 lane) 전용 |
 | 기록 객체 | 기록하는 스레드마다 하나. 기록 객체는 소유 스레드가 제출한다 |
-| 자원·셰이더·파이프라인 생성 | backend가 `DeviceCaps`로 스레드 안전 여부를 공개한다. D3D12·Vulkan·Metal은 스레드 안전 생성(backend 내부 잠금). OpenGL ES는 context가 스레드에 묶이므로 소유 스레드에서만 만들고, 다른 스레드의 생성 요청은 lane 작업으로 넘긴다 |
+| 자원·셰이더·파이프라인 생성 | backend가 `DeviceCaps`로 스레드 안전 여부를 공개한다. D3D12·Vulkan·Metal은 스레드 안전 생성(backend 내부 잠금). D3D12·D3D11·Vulkan은 드라이버가 파이프라인을 컴파일하는 동안 그 잠금을 놓는다(개정 127, PipelinePrewarm 5.1절). OpenGL ES는 context가 스레드에 묶이므로 소유 스레드에서만 만들고, 다른 스레드의 생성 요청은 lane 작업으로 넘긴다 |
 | handle 예약 | 게임 lane은 장치 handle이 아니라 RenderBase의 `RenderHandle`을 예약받는다. RenderBase 표가 `RenderHandle` → 장치 handle을 잇고, 장치 내부 slot 표는 소유 스레드만 만진다 |
 | 소유권 이관(GX10) | 소유 스레드가 놓고 새 스레드가 잡는다. 그 사이 소유 스레드 전용 호출은 `WrongThread`로 거부한다(Development 검사, Release에서는 검사 생략) |
 

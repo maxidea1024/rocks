@@ -96,6 +96,8 @@ ROCKS_NETREPLICATION_API uint64 QuantizeRotation(const Quaternion<double>& value
                                                  bool single, bool& clamped) noexcept;
 ROCKS_NETREPLICATION_API Quaternion<double> DequantizeRotation(uint64 packed,
                                                                uint32 bitCount) noexcept;
+// 수직축(Z)으로만 도는 회전은 bitCount + 2 bit, 나머지는 3 * bitCount + 3 bit다. 짧게 실을 수 있는
+// 값이 길게 오면 읽기가 실패한다.
 ROCKS_NETREPLICATION_API void WriteRotation(NetBitWriter& writer, uint64 packed,
                                             uint32 bitCount) noexcept;
 ROCKS_NETREPLICATION_API uint64 ReadRotation(NetBitReader& reader, uint32 bitCount,

@@ -256,6 +256,7 @@ void LevelViewportAssetDrop::Place(const Entry& entry, const Vec3d& location) no
 
         auto pushed = placements.TryPushBack({.actor = placement->actor,
                                               .rootField = placement->rootField,
+                                              .isActorField = placement->isActorField,
                                               .labelBase = item.name.View(),
                                               .asset = item.asset});
         if (pushed) {

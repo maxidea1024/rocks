@@ -10,7 +10,7 @@
 | VS8b | `shadowCacheBehavior` | 네 방식의 층과 무효화가 13.3절의 표와 같다 |
 | VS8c | 아주 작은 광원의 미루기 | spot 1000개 장면이 풀 2048쪽 안에 들고, 물체만 움직일 때 프레임마다 새로 그리는 작은 광원이 상한을 넘지 않는다 |
 | VS8d | 그림자 품질 묶음 `quality.shadow` | 등급마다의 값이 13.5절의 표와 같다 |
-| VS8e | 보기 모드 둘과 통계 | 보기 모드의 색이 페이지 기록과 맞다 |
+| VS8e | 시각화 둘과 통계 | 시각화의 색이 페이지 기록과 맞다 |
 
 ## 13.2 풀이 찰 때의 bias(VS8a)
 
@@ -51,7 +51,7 @@
 - `Rigid`와 `Static`은 둘 다 끄고, 행의 `shapeFrame` 칸에 `ShadowShapeFrame`을 넣는다.
 - **상자.** 이 번호가 그대로인데 물체의 상자가 달라지면 무효화하지 않고, 기억하는 상자를 둘의 합으로 넓힌다. 페이지마다 그린 때가 달라 옛 자리와 새 자리에 모두 그려져 있을 수 있기 때문이다. 다시 볼 행인가는 "지금 상자가 기억한 상자 안인가"로 정한다. 물체 전체를 다시 그리는 까닭이 무엇이든 넓힌 상자를 먼저 내고, 기억을 지금 상자에서 다시 시작한다. 그리는 거리는 넓힌 상자가 아니라 물체의 지금 중심으로 잰다. 물체 고르기와 같아야 한다.
 - 묶음(instance group)의 자리는 `Rigid`면 지금처럼 바뀐 자리마다 상자를 낸다. `Static`이면 더하거나 지운 자리만 낸다. 옮긴 뒤에 지운 자리의 옛 그림자는 그 페이지를 다시 그릴 때까지 남을 수 있다. UE도 `Static`인 물체를 옮긴 결과를 정하지 않는다. 한 프레임에 자리의 절반 넘게 바꾸면서 더하거나 지우면 자리를 하나씩 보지 않고 묶음 전체를 다시 그린다.
-- 거리로 자리를 자르는 묶음은 `Rigid`와 `Static`에서도 동적이다. 카메라가 움직이면 그리는 자리가 달라지는데, 정적 층은 그것을 따라가지 못한다.
+- 거리로 자리를 자르는 묶음도 `Rigid`와 `Static`에서 정적이다(4.1절). 경계를 지난 자리를 바로 따라가는 것은 `Always`뿐이다.
 - 값을 바꾸면 컴포넌트가 인스턴스를 지우고 다시 더한다. 그래서 새 물체로 보고 물체 전체를 두 층에 낸다(4.4절의 표).
 - 묶음의 LOD 목록이 바뀐 것은 "나머지"다. 모든 방식이 물체 전체를 다시 그린다.
 - `Rigid`와 `Static`인 물체는 WPO가 거리로 꺼져도 단계마다 층을 나누지 않는다. 그릴 때 WPO를 켜는지는 지금과 같다: 원근 화면의 방향광은 단계의 값으로, 지역 광원과 직교 화면은 카메라까지의 거리로 정한다.
@@ -83,7 +83,7 @@
 
 ## 13.5 품질 묶음(VS8d)
 
-`quality.shadow`다(UE `ShadowQuality`). 등급은 0 낮음 – 4 최고이고 기본은 다른 묶음처럼 3이다. 묶음을 등록하면 등급의 값이 변수의 기본값을 대신하므로, 지금 기본인 값을 등급 3에 맞춘다. 달라지는 것: `preshadow_resolution_factor` 0.5 → 1, 가상 그림자를 켰을 때 풀 2048 → 4096쪽(512 MiB), 방향광 bias 0 → −1.5, 광선 7/8 → 8/4. 개정 기록에도 적는다.
+`quality.shadow`다(UE `ShadowQuality`). 등급은 0 낮음 – 4 최고이고 기본은 다른 묶음처럼 3이다. 묶음을 등록하면 등급의 값이 변수의 기본값을 대신하므로, 지금 기본인 값을 등급 3에 맞춘다. 달라지는 것: 볼륨 안개의 격자 16화소 × 64장 → 8화소 × 128장(칸이 8배라 안개를 켠 화면의 GPU 시간과 메모리가 는다), `preshadow_resolution_factor` 0.5 → 1, 가상 그림자를 켰을 때 풀 2048 → 4096쪽(512 MiB), 방향광 bias 0 → −1.5, 광선 7/8 → 8/4. 설정 struct의 기본값도 등급 3과 같게 해서, 변수를 읽지 않고 렌더러를 여는 호스트도 같은 그림을 그린다. 시험은 기본값 대신 치우침이 없는 고정 설정(`PlainVirtualShadowSettings`)에서 출발한다. 제품의 기본값을 바꿔도 시험의 장면은 그대로다.
 
 | 변수 | 0 | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|---|
@@ -91,6 +91,7 @@
 | `render.shadow.csm.max_cascades` | 1 | 1 | 4 | 상한(`MaxShadowCascades`) | 상한 |
 | `render.shadow.max_resolution` | 512 | 1024 | 1024 | 2048 | 4096 |
 | `render.shadow.csm.max_resolution` | 512 | 1024 | 2048 | 2048 | 4096 |
+| `render.shadow.caster_radius_threshold` | 0.06 | 0.05 | 0.04 | 0.01 | 0 |
 | `render.shadow.distance_scale` | 0.6 | 0.7 | 0.85 | 1 | 1 |
 | `render.shadow.csm.transition_scale` | 0 | 0.25 | 0.8 | 1 | 1 |
 | `render.shadow.object.preshadow_resolution_factor` | 0.5 | 0.5 | 0.5 | 1 | 1 |
@@ -100,18 +101,39 @@
 | `render.volumetric_fog.history_miss_supersample_count` | | | 4 | 4 | 16 |
 | `render.virtual_shadows.*` | | | | | |
 
-가상 그림자의 값은 7.3절의 표다. 빈칸은 안개가 꺼져 쓰이지 않는 값이고 묶음에 넣지 않는다. UE의 묶음에 있지만 넣지 않는 것: 캡슐 그림자와 MegaLights(Rocks에 없다), `MarkCoarsePagesLocal`(거친 페이지는 안개와 반투명이 읽을 자리에만 두므로 고를 것이 없다. 3장), `r.Shadow.RadiusThreshold`, `r.DistanceFieldShadowing`, `r.LightFunctionQuality`, `r.LightMaxDrawDistanceScale`(전역 변수가 없다. 필요해지면 변수를 만들며 넣는다).
+가상 그림자의 값은 7.3절의 표다. 빈칸은 안개가 꺼져 쓰이지 않는 값이고 묶음에 넣지 않는다. UE의 묶음에 있지만 넣지 않는 것: 캡슐 그림자와 MegaLights(Rocks에 없다), `MarkCoarsePagesLocal`(거친 페이지는 안개와 반투명이 읽을 자리에만 두므로 고를 것이 없다. 3장), `r.DistanceFieldShadowing`, `r.LightFunctionQuality`, `r.LightMaxDrawDistanceScale`(전역 변수가 없다. 필요해지면 변수를 만들며 넣는다).
 
-## 13.6 보기 모드와 통계(VS8e)
+## 13.6 시각화와 통계(VS8e)
 
-| 모드 | 색 |
+`ViewDesc::virtualShadowVisualization`(`VirtualShadowVisualization`)이 종류를 고른다. 보기 모드(`RenderViewMode`)로 두지 않는다. 보기 모드는 조명을 끄는데, 보려는 것은 평소의 프레임에서 요청하고 그린 페이지다. Polyte·Radia의 시각화와 같이 장면을 그대로 그리고 마지막에 덮는다(UE도 `r.Shadow.Virtual.Visualize`로 후처리에서 덮는다).
+
+| 값 | 색 |
 |---|---|
-| `VirtualShadowDetail` | 화소가 읽는 clipmap 단계나 mip마다 한 색, 페이지마다 밝기를 조금 달리하고 페이지의 변을 어둡게 |
-| `VirtualShadowCache` | 두 층 모두 지난 것이면 초록, 움직이는 물체를 이번에 그렸으면 파랑(이번에 그렸고 `DynamicClean`이 꺼졌다), 정적 층도 새로 그렸으면 빨강, 원하는 페이지가 없어 성긴 것을 읽으면 노랑, 페이지가 없으면 보라 |
+| `Detail` | 화소가 읽는 clipmap 단계나 mip마다 한 색(여덟 색을 되풀이한다). 이웃한 페이지는 밝기가 다르고, 페이지의 가장자리 4 texel은 어둡다 |
+| `Cache` | 두 층 모두 지난 것이면 초록, 움직이는 물체를 이번에 그렸으면 파랑, 모두 새로 그렸으면 빨강, 원하는 페이지가 없어 성긴 것을 읽으면 노랑 |
 
-광원은 화소마다 하나다: 방향광이 가상 그림자면 그것, 아니면 화소가 속한 light grid 칸에서 가상 그림자를 쓰는 첫 지역 광원이다. 없으면 회색이다. 화면 마스크와 같은 깊이와 맵 자료를 읽는 compute 하나이고, `VirtualTexturePages`처럼 조명을 끈 화면에 그린다. 다만 이 모드에서도 그림자 페이지의 요청과 그리기는 해야 하므로 `HasSceneLighting`과 별개로 그림자를 만든다.
+둘 다 페이지가 하나도 없으면 보라, 가상 그림자를 받지 않는 화소는 회색, 하늘처럼 표면이 없는 화소는 검정이다. 물체의 모양이 보이도록 색에 `0.6 + 0.4 × |N · V|`를 곱한다.
 
-통계는 `RendererGpu::VirtualShadowStatsOf`에 더한다: 전역 bias, 표의 상한으로 낮춘 광원 수, 작은 광원 수와 밀린 수. 화면에 글자로 띄우는 것은 엔진의 stat 화면이 생길 때 함께 한다.
+**광원.** 화소마다 하나다. 방향광 가운데 그 화소가 받는 첫 가상 그림자이고, 없으면 화소가 속한 light grid 칸에서 그 화소가 받는 첫 지역 광원이다. 받는지는 페이지를 요청할 때와 같은 함수(`ReceivesVirtualShadow`)로 정한다. 거친 페이지만 두는 광원(광선 추적 그림자)은 건너뛴다.
+
+**새로 그렸는가.** 표의 칸에 이번 실행이 켠 `VirtualShadowTableDrawStatic`·`DrawDynamic`이 있으므로 프레임 번호를 견주지 않는다. 정적 층을 그렸거나, 정적 층이 없는 맵의 페이지를 그렸으면 빨강이다. 동적 층만 그렸고 페이지 기록의 `VirtualShadowDynamicClean`이 꺼졌으면 파랑이다. 받는 곳 mask를 쓰는 방향광은 읽는 층을 매 프레임 다시 만들지만, 움직이는 물체가 없는 페이지는 정적 층의 복사라서 초록이다.
+
+**pass.** `VirtualShadowVisualizeCompute` 하나가 화면 마스크와 같은 깊이, GBuffer, 광원, 표에 페이지 기록을 더 읽어 색을 만들고, 후처리 사슬의 `PostChainStage::VisualizeVirtualShadow`(Polyte 다음)가 글자를 얹어 낸다. 글자는 색의 뜻과 통계다. GBuffer가 없거나 가상 그림자를 읽지 않는 화면은 덮지 않고 까닭을 Warning으로 한 번 알린다. 읽는 화면인지는 그 화면을 그린 뒤의 페이지 기록이 있는가로 정한다. 읽지 않는 화면도 빈 풀을 묶으므로(8.3절) 풀로는 알 수 없고, 화면 마스크를 만들지도 같은 판정이다.
+
+**통계.** `RendererVirtualShadows::LightStats()`가 이 프레임의 광원 수, 표의 상한으로 성기게 한 수, 작은 광원 수, 밀린 변화가 있는 수를 준다. 풀의 치우침과 페이지 수는 `RendererGpu::VirtualShadowStatsOf`에 이미 있다.
+
+**Trace의 수(개정 51).** 채널 `counter`에 프레임마다 낸다. 느린 프레임에 페이지를 얼마나 다시 그렸는지를 화면을 보지 않고 찾는다.
+
+| 이름 | 값 |
+|---|---|
+| `virtual_shadow.frame` | 이 프레임의 번호 |
+| `virtual_shadow.invalidations` | CPU가 낸 무효화 상자의 수. 페이지의 수가 아니다 |
+| `virtual_shadow.stats.frame` | 아래의 수를 센 프레임의 번호. 몇 프레임 늦게 온다 |
+| `virtual_shadow.stats.used_pages`, `.new_pages`, `.initialized_pages`, `.failed_requests` | `VirtualShadowPageStats`. 무효가 되어 다시 그린 페이지는 `initialized_pages`에 든다 |
+
+장면이 여럿이면 차례로 섞여 나온다.
+
+편집기의 시각화 메뉴에 `Virtual Shadow Visualization`을 더한다.
 
 ## 13.7 시험
 
@@ -119,4 +141,4 @@
 - VS8b: 방식마다 물체의 변화(변환, 자세, WPO, 머티리얼의 배정과 값, 메시, 플래그, 스플라인, 묶음의 자리와 전체, 보이기, 지움, 값 바꾸기, 그리지 못함)와 나와야 할 상자와 층의 표를 모두 훑는다. 넓힌 상자가 지난 자리를 모두 덮는다. 지형은 층과 상자가 어긋나지 않는다.
 - VS8c: 차례와 상한, 커지고 작아질 때, 광원이 바뀔 때, 쉬었다 돌아올 때, 목록이 넘칠 때, 그리지 못한 물체(CPU). 페이지 기준 구현에 얼린 맵을 넣고 GPU와 견준다. 장면 VC에 움직이는 물체 곁의 작은 광원을 더하고, 물체가 멈추고 밀린 것이 없어진 뒤의 그림을 캐시를 끈 것과 견준다.
 - VS8d: 등급마다의 값과, 등급을 바꾼 뒤 사용자가 따로 정한 값이 남는 것.
-- VS8e: 만든 페이지 기록에서 기대한 색(Sandbox 자기 시험).
+- VS8e: 만든 표와 페이지 기록에서 CPU가 구한 색과 화소마다 견준다(Sandbox 자기 시험). 사슬의 마지막 단, 글자, pass가 받는 값과 모자란 입력, 광원의 통계, 편집기 메뉴(CPU). 장면 VS에서 가상 그림자를 읽는 화면만 덮이고 atlas를 읽는 화면은 그대로인가, 가상 그림자를 읽지 않는 화면에 화면 마스크의 pass가 없는가.
