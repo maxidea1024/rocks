@@ -82,6 +82,19 @@ internal sealed class TemporaryDirectory : IDisposable
 
         if (Directory.Exists(path))
         {
+            // git은 object 파일을 읽기 전용으로 만든다. Windows는 그런 파일을 지우지 못한다.
+            foreach (FileInfo file in new DirectoryInfo(path).EnumerateFiles("*", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            }))
+            {
+                if (file.IsReadOnly)
+                {
+                    file.IsReadOnly = false;
+                }
+            }
+
             Directory.Delete(path, recursive: true);
         }
     }

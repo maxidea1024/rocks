@@ -97,6 +97,8 @@ private:
     String effort_;
     // 마지막 모델 호출이 읽은 토큰과 쓴 토큰의 합이다. 문맥이 얼마나 찼는지다.
     uint64 contextUsed_ = 0;
+    // 모델 대신 온 오류의 이름이다(authentication_failed 등). 뒤에 진짜 말이 오면 비운다.
+    String failure_;
     bool ready_ = false;
     bool initialized_ = false;
     bool answering_ = false;

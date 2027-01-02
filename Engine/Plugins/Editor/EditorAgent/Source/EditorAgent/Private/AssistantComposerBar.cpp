@@ -133,8 +133,10 @@ Result<void> AssistantComposerBar::MakeChoice(const AgentChatOption& option) noe
     Choice choice(parts_.GetAllocator());
     parts_.Check(choice.id.TryAssign(option.id.View()));
     const ui::StackSlot middle{.alignment = ui::StackAlignment::Center};
-    // 간격은 이름의 상자 안에 둔다. 이름을 빼면 간격도 함께 0으로 줄어든다.
-    const ui::StackSlot name{.alignment = ui::StackAlignment::Center, .shrinkWeight = 1};
+    // 간격은 이름의 상자 안에 둔다. 숨긴 이름도 원하는 폭이 남으므로, 단추를 좁히면 간격까지 함께
+    // 0으로 줄어 꺾쇠가 아이콘 바로 뒤로 온다. Auto 칸은 줄지 않는다.
+    const ui::StackSlot name{.rule = ui::StackSizeRule::FillContent,
+                             .alignment = ui::StackAlignment::Center};
     ui::StackSlot chevron = middle;
     chevron.before = ChevronGap;
     auto row = parts_.Row();
