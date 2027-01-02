@@ -108,3 +108,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 92 | 2026-12-31 | `castShadow`를 끈 섹션을 그림자에서 뺌(6.3절, Renderer 26.5절): 섹션 상태의 `PolyteSectionNoShadow`와 후보의 `PolyteDrawsShadow` |
 | 93 | 2027-01-02 | 반사 캡처와 하늘빛 캡처도 Polyte를 그림(5.8절, PYD96, Renderer 30.3절) |
 | 94 | 2027-01-02 | 변위 목록이 차면 표면을 빠뜨리지 않고 더 성기게 나눔(9.4.1절, PYD97) |
+| 95 | 2027-01-02 | 변위가 사라진 거리의 cluster는 보통 래스터로 그림(9.4.2절, PYD98): 보이는 목록의 `PolyteDrawsFlat`, 섹션 상태 표의 셋째 값 word. Polyte 머티리얼 셰이더를 모두 다시 쿠킹한다 |

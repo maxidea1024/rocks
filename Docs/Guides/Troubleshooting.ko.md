@@ -1650,9 +1650,9 @@
 
 - **증상:** 변위를 쓰는 지형에서 카메라를 길가까지 낮추면 호수 건너편 산이 통째로 보이지 않는다. 로그에 `Polyte culling lists are full`이 나오고 patch와 작은 삼각형의 수가 상한(1,048,576과 8,388,608)을 넘는다.
 - **원인:** 변위 표면을 나눈 목록이 넘쳤다. 넘치면 뒤에 오는 표면을 넣지 못해 그 표면이 통째로 빠진다.
-- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
+- **고침:** 목록이 차기 전에 작은 삼각형을 키운다(`PolyteDicingQuality`). 그때 `Displaced Polyte surfaces need … patches` 경고가 한 번 나온다. 변위가 사라진 거리의 표면은 나누지 않고 보통 래스터로 그린다(WPO나 opacity mask를 쓰는 머티리얼은 그대로 나눈다). 표면이 빠지지는 않지만 변위의 결이 성겨진다. 제 모양으로 보려면 머티리얼에서 변위를 거리로 없애거나(fade), `render.polyte.dicing_rate`나 두 상한을 올린다.
 - **아직 확인하지 않은 것:** 고친 판으로 같은 자리를 찍은 화면.
-- **스펙:** [Polyte 9.4.1절](../Design/Polyte/09-Displacement.ko.md)
+- **스펙:** [Polyte 9.4.1절과 9.4.2절](../Design/Polyte/09-Displacement.ko.md)
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

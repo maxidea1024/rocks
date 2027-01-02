@@ -75,6 +75,9 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteOffsetByDistance = 1u << 26u;
 // 그림자를 그린다. 섹션 상태의 PolyteSectionNoShadow가 선 섹션을 뺀다(PolyteDrawCluster.rsh).
 // 보이는 목록까지 그대로 넘긴다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsShadow = 1u << 25u;
+// 보이는 목록에만 있다: 변위가 모두 사라진 cluster라 밀지 않은 삼각형을 고정 기능으로
+// 그린다(9.4.2절).
+ROCKS_POLYTE_CULL_CONSTANT PolyteDrawsFlat = 1u << 24u;
 // 가상 그림자의 후보: 위의 행 | 플래그, 광원의 첫 view, 그릴 맵의 mask(지역 광원은 면, 방향광은
 // 단계)다. 맵마다 view가 mip의 수만큼 이어져 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteMapCandidateWords = 3u;

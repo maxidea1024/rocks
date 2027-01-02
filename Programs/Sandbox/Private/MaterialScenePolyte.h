@@ -158,6 +158,11 @@ struct PolyteSceneRun {
     PolyteSceneMeshKind meshes = PolyteSceneMeshKind::Static;
     // 거짓이면 변위를 끈다(render.polyte.tessellation). CheckPolyteSceneDisplacement가 쓴다.
     bool tessellation = true;
+    // 참이면 변위 그림의 왼쪽 구에 밀기만 하는 머티리얼을 쓴다. CheckPolyteSceneFadedDisplacement가
+    // 쓴다.
+    bool displacesOnly = false;
+    // 참이면 변위가 아주 가까이에서도 사라지고, 가장 안쪽이 바탕 표면이다.
+    bool fadesDisplacement = false;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
 };
@@ -434,6 +439,8 @@ struct PolyteSceneImages {
     rocks::Array<rocks::uint8> captureFaces;
     // 보이는 voxel cluster의 수다.
     rocks::uint32 voxelClusters = 0;
+    // 변위 표면을 나눈 patch의 수다(Polyte 9.4절).
+    rocks::uint32 patches = 0;
 };
 
 using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
@@ -463,6 +470,11 @@ void CheckPolyteSceneCapture(const PolyteSceneImages& polyte, const PolyteSceneI
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
                              PolyteSceneCheck check) noexcept;
 // 변위를 끈 그림이 보통 메시와 뚜렷이 다른지 본다. 그렇지 않으면 위의 대조가 변위를 보지 않는다.
+// 변위가 모두 사라진 그림(faded)이 변위를 끈 그림(flat)과 같고, 밀기만 하는 왼쪽 구를 나누지
+// 않았는지 본다(Docs/Design/Polyte 9.4.2절).
+void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
+                                       const PolyteSceneImages& flat, const PolyteSceneRun& run,
+                                       PolyteSceneCheck check) noexcept;
 void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
                                   PolyteSceneCheck check) noexcept;
 

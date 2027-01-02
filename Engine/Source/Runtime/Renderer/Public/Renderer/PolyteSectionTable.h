@@ -21,7 +21,8 @@ inline constexpr uint32 PolyteSectionCapacity = (1u << 24) - 1u;
 // 장면 하나의 Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절, 배치는
 // Shared/PolyteVisibilityLayout.h). 메시에 Polyte 데이터가 있는 정적 메시 행마다 섹션 수만큼의 줄을
 // 갖는다. 줄의 값은 보통 메시의 그리기 항목에서 얻으므로 두 경로가 같은 상태로 그린다. 위 16 bit는
-// 셰이딩 bin이다(6.2.1절). 줄의 앞에는 섹션마다의 UV 밀도가 있다(9.2절).
+// 셰이딩 bin이다(6.2.1절). 줄의 앞에는 섹션마다의 UV 밀도(9.2절)와
+// 변위가 사라지는 깊이(9.4.2절)가 있다.
 //
 // 사용 예(Renderer::ApplyFrame, GPU Scene 갱신 앞):
 //   if (sections.Update(scene, meshes, materials)) {
@@ -82,7 +83,7 @@ public:
 
 private:
     struct Row {
-        // 첫 섹션 상태의 자리다. UV 밀도는 그 앞에 있다.
+        // 첫 섹션 상태의 자리다. 섹션마다의 값은 그 앞에 있다.
         uint32 first = 0;
         uint32 count = 0;
         bool drawable = false;

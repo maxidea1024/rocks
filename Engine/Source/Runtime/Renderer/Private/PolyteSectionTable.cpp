@@ -2,8 +2,10 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/PolyteDisplacement.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
@@ -28,13 +30,27 @@ uint32 WantedCount(const RenderScene& scene, uint32 row, const RenderMeshTable& 
                : 0;
 }
 
-// 섹션마다 상태 하나와 UV 밀도의 word다.
+// 섹션마다 상태 하나와 그 앞에 두는 값(UV 밀도, 변위가 사라지는 깊이)의 word다.
 constexpr uint32 ElementsOf(uint32 sections) noexcept {
-    return sections * (1u + polyte_layout::PolyteSectionDensityWords);
+    return sections * (1u + polyte_layout::PolyteSectionValueWords);
 }
 
-constexpr uint32 DensitiesOf(uint32 sections) noexcept {
-    return sections * polyte_layout::PolyteSectionDensityWords;
+constexpr uint32 ValuesOf(uint32 sections) noexcept {
+    return sections * polyte_layout::PolyteSectionValueWords;
+}
+
+// 줄이 first에서 시작할 때 섹션 값의 첫 자리다.
+constexpr uint32 ValuePlaceOf(uint32 first, uint32 section) noexcept {
+    return first - ValuesOf(section + 1u);
+}
+
+// 고정 기능 래스터가 대신 그릴 수 있게 되는 깊이다(9.4.2절). WPO와 마스크는 변위가 없어도
+// 머티리얼이 래스터해야 하므로 0이다.
+float FlatDepthOf(const RenderMaterial* material) noexcept {
+    return material != nullptr && material->traits.usesDisplacement && !material->traits.usesWpo &&
+                   !material->traits.usesOpacityMask
+               ? PolyteFlatDepthOf(material->displacement)
+               : 0.0f;
 }
 
 } // namespace polyte_section_table_file
@@ -81,7 +97,7 @@ Result<void> PolyteSectionTable::Update(const RenderScene& scene, const RenderMe
 Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
     if (row.count != 0) {
         ReleaseBins(row);
-        ranges_.Free(row.first - DensitiesOf(row.count), ElementsOf(row.count));
+        ranges_.Free(row.first - ValuesOf(row.count), ElementsOf(row.count));
     }
 
     const bool overflowed = row.overflowed;
@@ -117,7 +133,7 @@ Result<void> PolyteSectionTable::Resize(Row& row, uint32 count) noexcept {
         }
     }
 
-    row.first = first.Value() + DensitiesOf(count);
+    row.first = first.Value() + ValuesOf(count);
     row.count = count;
     recovered_ = recovered_ || overflowed;
     return Result<void>::Success();
@@ -208,7 +224,7 @@ Result<void> PolyteSectionTable::WriteUvDensities(const RenderScene& scene,
     for (uint32 section = 0; section < row.count; ++section) {
         for (uint32 word = 0; word < Words; ++word) {
             const usize at = usize{section} * Words + word;
-            if (auto written = SetElement(row.first - Words * (section + 1u) + word,
+            if (auto written = SetElement(ValuePlaceOf(row.first, section) + word,
                                           at < densities.Size() ? densities[at] : 0u);
                 !written) {
                 return written;
@@ -251,6 +267,14 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                 if (auto noted = NoteMissingShaders(item.material); !noted) {
                     return noted;
                 }
+            }
+
+            const uint32 flatDepth =
+                ValuePlaceOf(row.first, item.section) + polyte_layout::PolyteSectionFlatDepthWord;
+            if (auto written =
+                    SetElement(flatDepth, platform::BitCast<uint32>(FlatDepthOf(material)));
+                !written) {
+                return written;
             }
 
             ++shaded;

@@ -120,6 +120,10 @@ Result<PolyteViewOutput> PolyteViewGpu::AddMain(const SceneGpuFrame& frame,
     cull.candidates = inputs.candidates;
     cull.views = Span<const PolyteCullView>(&view, 1);
     cull.previousHzb = inputs.previousHzb;
+    if (inputs.materialRaster.add != nullptr && !inputs.displaced.IsEmpty()) {
+        cull.displacedSections = inputs.sections;
+    }
+
     auto culled = culling_.AddMain(frame, settings, cull);
     if (!culled) {
         return Out::Failure(culled.Error());

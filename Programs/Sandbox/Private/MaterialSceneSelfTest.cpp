@@ -478,6 +478,7 @@ enum class TestMaterial : uint8 {
     // 장면 PY의 변위 그림(Docs/Design/Polyte 9.9절)이 쓴다.
     PolyteDisplaced,
     PolyteDisplacedTexture,
+    PolyteDisplacedOnly,
     // 장면 VS(가상 그림자 — Docs/Design/VirtualShadows 8.9절)의 뷰 공간으로 미는 물체다.
     ViewOffset,
     // 장면 CP(custom primitive data — 58.9절)의 값을 읽는 표면, 같은 값의 상수 표면, 값을 읽는
@@ -662,6 +663,7 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_PathRoughGlass",
     "/Game/Materials/M_PolyteDisplaced",
     "/Game/Materials/M_PolyteDisplacedTexture",
+    "/Game/Materials/M_PolyteDisplacedOnly",
     "/Game/Materials/M_ViewOffset",
     "/Game/Materials/M_PrimitiveData",
     "/Game/Materials/M_PrimitiveDataReference",
@@ -710,7 +712,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},   {0.1f, 0.5f, 0.2f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
-    {0.3f, 0.6f, 0.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.002f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.3f, 0.6f, 0.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1915,10 +1918,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator),
           specularProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 160, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 161, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -13943,7 +13947,8 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
 
 // 장면 PY의 구 object가 섹션마다 쓰는 머티리얼이다.
 render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneMeshKind meshes,
-                                             uint32 object, uint32 section) noexcept {
+                                             bool displacesOnly, uint32 object,
+                                             uint32 section) noexcept {
     if (object >= PolyteSceneObjects) {
         return EngineDefaultMaterialId;
     }
@@ -13955,8 +13960,9 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
     }
 
     if (PolyteSceneIsDisplaced(meshes) && section == 0) {
-        return MaterialIdOf(object == 0 ? TestMaterial::PolyteDisplaced
-                                        : TestMaterial::PolyteDisplacedTexture);
+        return MaterialIdOf(object != 0     ? TestMaterial::PolyteDisplacedTexture
+                            : displacesOnly ? TestMaterial::PolyteDisplacedOnly
+                                            : TestMaterial::PolyteDisplaced);
     }
 
     if (scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
@@ -14178,6 +14184,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     gpu.SetSystemSettings(settings);
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    for (uint32 index = 0; run.fadesDisplacement && index < materialAddCount; ++index) {
+        render::RenderMaterialDisplacement& displacement = materialAdds[index].desc.displacement;
+        // 변위의 길이가 이 픽셀 수보다 길 때만 밀므로 어디서도 밀지 않는다.
+        constexpr float FadedSizePixels = 1.0e7f;
+        displacement.center = 0.0f;
+        displacement.fadeStartSizePixels = 2.0f * FadedSizePixels;
+        displacement.fadeEndSizePixels = FadedSizePixels;
+    }
+
     render::RenderMeshPolyteDesc polyteDescs[PolyteSceneMeshCount];
     render::RenderMeshAdd meshAdds[PolyteSceneMeshCount];
     const uint32 meshCount = PolyteSceneMeshesOf(run);
@@ -14332,7 +14347,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
             sectionMaterials[index][section] =
-                PolyteSceneMaterial(run.scene, run.meshes, index, section);
+                PolyteSceneMaterial(run.scene, run.meshes, run.displacesOnly, index, section);
         }
 
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
@@ -14444,7 +14459,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
-                images.voxelClusters = gpu.PolyteStatisticsNow().culling.voxelClusters;
+                const render::PolyteStatistics statistics = gpu.PolyteStatisticsNow();
+                images.voxelClusters = statistics.culling.voxelClusters;
+                images.patches = statistics.culling.patches;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14643,6 +14660,25 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                 content, meshes, flatRun, true, true, removals, flat, skipped)) {
                 CheckPolyteSceneDisplacement(flat, ordinary, &Check);
+            }
+        }
+
+        const bool comparesFaded =
+            run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Shadowed;
+        if (drawn && !skipped && comparesFaded && kind == PolyteSceneMeshKind::Displaced) {
+            PolyteSceneRun flatRun = run;
+            flatRun.displacesOnly = true;
+            flatRun.tessellation = false;
+            PolyteSceneRun fadedRun = run;
+            fadedRun.displacesOnly = true;
+            fadedRun.fadesDisplacement = true;
+            PolyteSceneImages flat(allocator);
+            PolyteSceneImages faded(allocator);
+            if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, flatRun, true, true, removals, flat, skipped) &&
+                DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, fadedRun, true, true, removals, faded, skipped)) {
+                CheckPolyteSceneFadedDisplacement(faded, flat, flatRun, &Check);
             }
         }
 

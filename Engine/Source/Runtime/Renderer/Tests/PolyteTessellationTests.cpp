@@ -456,6 +456,34 @@ TEST(Renderer_PolyteDisplacementRowFades) {
     CHECK(IsNear(PolyteDisplacementRangeOf(displacement).Reach(), 12.0f, 1.0e-6f));
 }
 
+// 변위가 사라지는 깊이다(Docs/Design/Polyte 9.4.2절).
+TEST(Renderer_PolyteFlatDepthFollowsTheFade) {
+    RenderMaterialDisplacement displacement;
+    displacement.magnitude = 8.0f;
+    displacement.center = 0.0f;
+    // 사라지지 않는 변위는 어디서도 평평하지 않다.
+    CHECK(PolyteFlatDepthOf(displacement) == 0.0f);
+
+    displacement.fadeStartSizePixels = 4.0f;
+    displacement.fadeEndSizePixels = 2.0f;
+    CHECK(IsNear(PolyteFlatDepthOf(displacement), 4.0f, 1.0e-6f));
+    constexpr float ViewPixels[] = {37.5f, 1000.0f};
+    for (const float pixels : ViewPixels) {
+        const PolyteDisplacementRow row = MakePolyteDisplacementRow(displacement, pixels);
+        CHECK(IsNear(PolyteFlatDepthOf(displacement) * pixels / row.fadeEnd, 1.0f, 1.0e-5f));
+    }
+
+    // 가장 안쪽이 바탕보다 깊으면 그림자는 평평해지지 않는다.
+    displacement.center = 0.5f;
+    CHECK(IsNear(PolyteFlatDepthOf(displacement), -2.0f, 1.0e-6f));
+    const PolyteDisplacementRow shadowed = MakePolyteDisplacementRow(displacement, 1.0f);
+    CHECK(DisplacementLength(shadowed, 1.0, 0.0, true) != 0.0);
+
+    // 길이가 0이면 어느 깊이에서든 평평하다.
+    displacement.magnitude = 0.0f;
+    CHECK(PolyteFlatDepthOf(displacement) > 0.0f && PolyteFlatDepthOf(displacement) < 1.0e-10f);
+}
+
 // 여러 view가 줄 하나를 함께 쓸 때는 픽셀이 하나인 view의 값을 두고 셰이더가 두 깊이에 픽셀 수를
 // 곱한다(PolyteDisplacementInView, Docs/Design/Polyte 9.4절). view마다 만든 줄과 같아야 한다.
 TEST(Renderer_PolyteDisplacementRowScalesToView) {

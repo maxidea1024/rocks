@@ -73,7 +73,7 @@ TEST(GpuScene_PolyteEntryFollowsTheConditions) {
         const PolyteSectionTable* sections = bench.Sections();
         REQUIRE(sections != nullptr);
         const uint32 sectionStart = sections->StartOf(0);
-        CHECK(!value.drawn || sectionStart == 1u + polyte_layout::PolyteSectionDensityWords);
+        CHECK(!value.drawn || sectionStart == 1u + polyte_layout::PolyteSectionValueWords);
         CHECK(entry[GpuSceneWorldOffsetFloat4].w ==
               (value.drawn ? static_cast<float>(sectionStart) : 0.0f));
         const uint32 flags = static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w);

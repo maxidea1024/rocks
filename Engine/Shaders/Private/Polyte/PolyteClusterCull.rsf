@@ -3,6 +3,8 @@
 // 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다. 가상 그림자에서는 겹치는 페이지를
 // 창으로 나눠 창마다 항목 하나를 낸다(Docs/Design/VirtualShadows 5.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Shared/PolyteVisibilityLayout.h"
 #if POLYTE_VIRTUAL_SHADOWS
 #include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowPageNotes.rsh"
@@ -129,13 +131,70 @@ PolyteSkinnedBox PolyteClusterBox(uint row, PolyteAttachment attachment, uint pa
     return box;
 }
 
+// 섹션의 변위가 사라지는 깊이다(PolyteSectionFlatDepthWord). 변위가 없는 섹션은 늘 평평하므로 0보다 조금 크다. 평평하게 그릴
+// 수 없으면 0이다.
+float PolyteSectionFlatDepth(uint start, uint section, bool isShadow) {
+    float depth = 1.0e-20;
+    if ((polyteSections[start - 1u + section] & PolyteSectionDisplaced) != 0u) {
+        depth = asfloat(
+            polyteSections[start - 1u - PolyteSectionValueWords * (section + 1u) + PolyteSectionFlatDepthWord]);
+        depth = isShadow ? max(depth, 0.0) : abs(depth);
+    }
+
+    return depth;
+}
+
+// cluster의 모든 섹션이 변위가 사라진 거리에 있는가다(9.4.2절). 나누는 셰이더(PolyteTessellate.rsf)가 factor 1과 변위 0을 얻는
+// 조건보다 좁다. box는 이번 pose의 상자다.
+bool IsPolyteClusterFlat(PolyteItem item, PolyteView view, HzbObject object, HzbCamera camera, PolyteCullBend bend,
+                         PolyteSkinnedBox box, float largestAxis) {
+    const uint row = item.row & PolyteRowMask;
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const uint start = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].w;
+    bool flat = false;
+    // 여유가 없는 행은 변위도 없다(9.5절).
+    [branch] if (PolyteCull.polyteShadowPool.w != 0u && start != 0u &&
+                 polyteScene[base + GpuSceneBoundsPadFloat4].x > 0.0) {
+        float3 center = box.center;
+        float3 extent = box.extent;
+        PadPolyteBox(row, object, bend, center, extent);
+        const float4 homogeneous = float4(center, 1.0);
+        const float3 relative = float3(dot(homogeneous, object.column0), dot(homogeneous, object.column1),
+                                       dot(homogeneous, object.column2));
+        const float3 place = (object.positionHigh - camera.positionHigh) + (relative - camera.positionLow);
+        const float3 along = view.forward.x * object.column0.xyz + view.forward.y * object.column1.xyz +
+                             view.forward.z * object.column2.xyz;
+        const float nearest = (view.flags & PolyteViewOrtho) != 0u
+                                  ? 1.0
+                                  : dot(view.forward, place) - dot(abs(along), extent);
+        // 거리 1 cm에 있는 1 cm의 픽셀 수다. 나누는 셰이더와 같은 식이다.
+        const float3 up =
+            float3(camera.translatedToClip[0].y, camera.translatedToClip[1].y, camera.translatedToClip[2].y);
+        const float pixels = 0.5 * length(up) * (float)camera.viewSize.y;
+        const bool isShadow = (item.row & PolyteDrawsShadow) != 0u;
+        const PolyteCluster cluster = LoadPolyteCluster(polytePages, item.target);
+        // 반올림으로 나누는 쪽과 답이 갈리지 않을 만큼 더 멀어야 한다.
+        const float reach = nearest * (1.0 - 1.0 / 1024.0);
+        // voxel은 밀지 않으므로 지금의 길로 그린다(10.6.4절).
+        flat = cluster.brickCount == 0u;
+        const uint ranges = flat ? PolyteSectionRangeCount(cluster) : 0u;
+        [loop] for (uint range = 0u; range < ranges && flat; ++range) {
+            const float depth =
+                PolyteSectionFlatDepth(start, LoadPolyteRangeSection(polytePages, cluster, range), isShadow);
+            flat = depth > 0.0 && reach > depth * pixels * largestAxis;
+        }
+    }
+
+    return flat;
+}
+
 [numthreads(64, 1, 1)]
 void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
     const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
     const bool post = PolyteIsPost();
     const uint count = polyteState.Load((post ? PolyteStatePostClusters : PolyteStateMainClusters) * 4u);
     if (index < count) {
-        const PolyteItem item =
+        PolyteItem item =
             DecodePolyteItem(polyteClusters.Load3(PolyteItemOffset(index, PolyteCull.polyteCapacity.y, post)));
         const uint unit = item.target >> PolytePlaceUnitShift;
         const uint cluster = item.target & PolytePlaceClusterBits;
@@ -180,6 +239,9 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
 
             if (box.visible && !box.occluded) {
                 const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
+                item.row |= IsPolyteClusterFlat(item, view, object, camera, bend, posed, largestAxis)
+                                ? PolyteDrawsFlat
+                                : 0u;
 #if POLYTE_VIRTUAL_SHADOWS
                 EmitPolyteWindows(item, box.pages, counts);
 #else

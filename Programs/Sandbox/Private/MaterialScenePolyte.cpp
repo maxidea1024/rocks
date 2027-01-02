@@ -1231,4 +1231,15 @@ void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSce
           "scene PY the displacement changes a visible part of the image");
 }
 
+void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
+                                       const PolyteSceneImages& flat, const PolyteSceneRun& run,
+                                       PolyteSceneCheck check) noexcept {
+    CheckPolyteScene(faded, flat, run, check);
+    printf("    scene PY faded displacement: %u patches, %u without tessellation\n", faded.patches,
+           flat.patches);
+    // 오른쪽 구는 WPO를 함께 써서 사라진 뒤에도 나누는 길로 그린다.
+    check(faded.patches != 0 && faded.patches < flat.patches,
+          "scene PY surfaces whose displacement faded out are not split");
+}
+
 } // namespace sandbox

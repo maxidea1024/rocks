@@ -63,6 +63,7 @@ graphics::PipelineBindingNames PolyteCullNames() noexcept {
     names.bufferViews[11] = VirtualShadowMapsName;
     names.bufferViews[12] = VirtualShadowFlagsName;
     names.bufferViews[13] = VirtualShadowTableName;
+    names.bufferViews[14] = PolyteSectionsName;
     names.writableBuffers[0] = PolyteStateName;
     names.writableBuffers[1] = PolyteNodesName;
     names.writableBuffers[2] = PolyteClustersName;
@@ -415,6 +416,18 @@ Result<void> PolyteCullGpu::CreateLists(const SceneGpuFrame& frame, const Polyte
         lists_.skin = empty.Value();
     }
 
+    lists_.sections = inputs.displacedSections;
+    lists_.findsFlat = !lists_.sections.IsNull();
+    if (!lists_.findsFlat) {
+        const uint32 noSection = 0;
+        auto empty = UploadUintBuffer(graph, Span<const uint32>(&noSection, 1), "PolyteNoSections");
+        if (!empty) {
+            return Result<void>::Failure(empty.Error());
+        }
+
+        lists_.sections = empty.Value();
+    }
+
     lists_.scene = inputs.scene;
     lists_.instanceGroups = inputs.instanceGroups;
     lists_.instanceCustomData = inputs.instanceCustomData;
@@ -462,6 +475,7 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     parameters->polyteHierarchy.view = lists_.meshes->hierarchy;
     parameters->polyteMeshes.view = lists_.meshes->meshes;
     parameters->polyteLeaves.view = lists_.meshes->leaves;
+    parameters->polyteSections.view = lists_.sections;
     parameters->polyteInstanceGroups.view = lists_.instanceGroups;
     parameters->polyteInstanceCustomData.view = lists_.instanceCustomData;
     parameters->polyteHzb.view = hzb;
@@ -488,8 +502,9 @@ Result<void> PolyteCullGpu::AddPhase(const SceneGpuFrame& frame, uint32 phase,
     constants.polyteCapacity =
         shader::ShaderUint4{lists_.capacity.nodes, lists_.capacity.clusters,
                             lists_.capacity.visible, lists_.meshes->requests.count};
-    constants.polyteShadowPool = shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision,
-                                                     lists_.postCapacity, 0u};
+    constants.polyteShadowPool =
+        shader::ShaderUint4{lists_.shadowRowPages, lists_.meshes->revision, lists_.postCapacity,
+                            lists_.findsFlat ? 1u : 0u};
     PolyteCullRecorder recorder(frame, parameters, constants);
     if (phase == layout::PolyteCullPost) {
         recorder.DispatchCounted(shaders_.arguments, layout::PolyteArgsPostInstances, true,
