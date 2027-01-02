@@ -1,7 +1,9 @@
 #include "../Private/PipelineStateTable.h"
 #include "PipelineCacheBench.h"
 
+#include <GraphicsTypes/PixelFormat.h>
 #include <Platform/Atomics.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/PipelineCompiler.h>
@@ -14,6 +16,7 @@
 using namespace rocks;
 using namespace rocks::render;
 using namespace rocks::render::testing::pipeline_cache;
+using rocks::render::testing::RecordingDevice;
 
 namespace pipeline_state_tests_file {
 
@@ -230,8 +233,78 @@ TEST(PipelineState_AllocationFailures) {
     CHECK(finished && failures >= 8);
 }
 
-// 여러 스레드가 같은 상태들을 함께 등록하며 그 번호로 파이프라인을 만든다. 만드는 동안 다른
-// 스레드가 상태를 늘려도 만드는 쪽이 읽는 상태는 움직이지 않는다.
+// 드라이버가 만드는 도중이거나 차례를 기다리는 동안 상태가 많이 늘고 부른 쪽이 제 메모리를
+// 덮어써도, 만드는 쪽은 청할 때의 상태를 읽는다.
+TEST(PipelineState_StaysWhileTheWorkerReadsIt) {
+    constexpr uint32 Requests = 2;
+    constexpr graphics::PixelFormat Formats[Requests] = {graphics::PixelFormat::RGBA16Float,
+                                                         graphics::PixelFormat::RG11B10Ufloat};
+    constexpr uint32 Strides[Requests] = {20, 28};
+    CacheBench bench;
+    REQUIRE(bench.ready);
+    ShaderSet set(bench.Desc());
+    REQUIRE(bench.Open(set));
+    PipelineCompiler compiler(Heap(), bench.device);
+    PipelinePrewarmSettings settings;
+    settings.threads = 1;
+    compiler.ApplySettings(settings);
+    PipelineCache cache(Heap(), bench.device, &compiler);
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    bench.device.HoldNextPipeline(entered, open);
+    GraphicsPipelineRequest requests[Requests];
+    bool queued = true;
+    for (uint32 index = 0; index < Requests; ++index) {
+        graphics::VertexStream streams[1] = {};
+        streams[0].stride = Strides[index];
+        requests[index] = CacheBench::Request(set, CopyTexturePixelType.hash, Formats[index]);
+        requests[index].state.layout.streams = Span<const graphics::VertexStream>(streams);
+        queued = cache.Request(requests[index], PipelinePriority::Required).IsOk() && queued;
+        // 첫째는 장치가 상태를 읽기 전에 멈춰 있고 둘째는 차례를 기다린다.
+        if (index == 0 && queued) {
+            (void)entered.Wait();
+        }
+
+        streams[0].stride = 4;
+        requests[index].state.layout.streams = {};
+    }
+
+    constexpr uint32 Others = 500;
+    for (uint32 index = 1; index <= Others; ++index) {
+        graphics::PipelineDesc other;
+        other.raster.depthBias = static_cast<decltype(other.raster.depthBias)>(index);
+        queued = cache.AddState(other).IsOk() && queued;
+    }
+
+    open.Signal();
+    for (uint32 index = 0; index < Requests; ++index) {
+        graphics::VertexStream streams[1] = {};
+        streams[0].stride = Strides[index];
+        requests[index].state.layout.streams = Span<const graphics::VertexStream>(streams);
+        const auto made = cache.FindOrCreate(requests[index]);
+        queued = made.IsOk() && queued;
+        CHECK((made && bench.device.PipelineColorFormat(made.Value()) == Formats[index]));
+    }
+
+    compiler.Close();
+    REQUIRE(queued);
+    CHECK(bench.device.PipelineCreateCalls() == Requests);
+    uint32 created = 0;
+    for (const RecordingDevice::Call& call : bench.device.Calls()) {
+        if (call.op != RecordingDevice::Op::CreatePipeline) {
+            continue;
+        }
+
+        REQUIRE(created < Requests);
+        CHECK(call.value == Strides[created]);
+        ++created;
+    }
+
+    CHECK(created == Requests);
+}
+
+// 여러 스레드가 같은 상태들을 함께 등록하며 그 번호로 파이프라인을 만든다. 같은 상태는 번호도
+// 파이프라인도 하나다. 읽는 동안 움직이지 않는 것은 StaysWhileTheWorkerReadsIt이 본다.
 struct Registrar {
     static constexpr uint32 StateCount = 64;
 

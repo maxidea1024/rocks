@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Result.h>
 #include <Graphics/Device.h>
+#include <RenderBase/PipelineFailureText.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderData/RenderMeshDesc.h>
@@ -182,11 +183,19 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
                  : Result<const MaterialDraw*>::Failure(pipeline.Error());
     if (!bound) {
         if (!material.recordFailureReported) {
+            // 상태를 등록하지 못했으면 캐시의 문구는 그사이 성공한 다른 묶음이 지웠을 수 있다.
+            PipelineFailureText reason;
+            if (state) {
+                reason = frame.cache.LastFailure();
+            } else {
+                reason.Assign(ErrorCodeName(state.Error()));
+            }
+
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} Polyte draw could not be recorded "
                        "({Error}; pipeline: {Reason}); its surfaces are missing",
                        bin.key.material.slot.index, bin.key.material.slot.generation,
-                       ErrorCodeName(bound.Error()), frame.cache.LastFailure().View());
+                       ErrorCodeName(bound.Error()), reason.View());
             material.recordFailureReported = true;
         }
 

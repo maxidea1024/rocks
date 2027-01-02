@@ -25,6 +25,8 @@ using render::testing::GraphBench;
 constexpr usize MaxTestSlices = 6;
 constexpr usize Rgba8Bytes = 4;
 
+TraceScopeName passName("Test.ReadTextures");
+
 graphics::TextureDesc SmallTexture(TextureDimension dimension) noexcept {
     graphics::TextureDesc desc;
     desc.dimension = dimension;
@@ -187,9 +189,103 @@ TEST(MaterialTextureImport_FailedRowLeavesNothing) {
     CHECK(finished && failures >= 2);
 }
 
-// 텍스처는 접근 목록마다 한 번만 새것이다. 두 pass를 번갈아 기록하거나, 기록하다 버린 pass가 먼저
-// 선언했어도 다른 pass의 선언이 빠지지 않는다.
-TEST(DeclaredTextures_EachPassDeclaresOnItsOwn) {
+// 스트리밍이 장치 텍스처를 바꾸면 같은 칸에 세대가 다른 handle이 온다. 다음 그래프의 pass는 새
+// 텍스처를 받고, 앞 그래프의 것을 쓰지 않는다.
+TEST(MaterialTextureImport_NextGraphReadsTheReplacement) {
+    GraphBench bench;
+    render::RenderHandle handles[2];
+    graphics::TextureHandle expected[2];
+    graphics::TextureHandle seen[2];
+    for (usize round = 0; round < 2; ++round) {
+        handles[round] = Bound(bench, SmallTexture(TextureDimension::Texture2D));
+        REQUIRE(!handles[round].IsNull());
+        expected[round] = bench.DeviceTexture(handles[round]);
+        // 그래프가 사라져야 빌린 텍스처가 풀려 칸이 다음 것에 쓰인다.
+        {
+            render::RenderGraph graph(bench.Next());
+            render::ImportedTextures imported(bench.allocator);
+            render::DeclaredTextures declared(bench.allocator);
+            auto texture = render::ImportTextureOnce(bench.device, bench.handles, graph, imported,
+                                                     handles[round]);
+            REQUIRE(texture);
+            render::GraphPassAccesses accesses(graph);
+            auto isNew = declared.Add(texture.Value());
+            REQUIRE((isNew && isNew.Value()));
+            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+            REQUIRE(graph.AddPass(
+                passName, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects,
+                accesses,
+                [out = &seen[round], read = texture.Value()](
+                    render::GraphPassContext& pass) noexcept { *out = pass.Texture(read); }));
+            REQUIRE(graph.Execute());
+        }
+
+        CHECK(!bench.RetireHandle(handles[round]));
+    }
+
+    CHECK(handles[0].slot.index == handles[1].slot.index && !(handles[0] == handles[1]));
+    CHECK(!(expected[0] == expected[1]));
+    CHECK((seen[0] == expected[0] && seen[1] == expected[1]));
+}
+
+// 두 pass를 번갈아 기록하고 그 앞에 기록하다 버린 pass가 있어도, 실행할 때 저마다 모든 텍스처를
+// 읽는다. 선언이 빠진 pass는 그래프가 빈 handle을 준다.
+TEST(DeclaredTextures_InterleavedPassesReadEverything) {
+    constexpr usize TextureCount = 70;
+    constexpr usize PassCount = 2;
+    struct Reads {
+        render::GraphTexture textures[TextureCount];
+        uint32 found[PassCount] = {};
+    };
+
+    GraphBench bench;
+    Reads reads;
+    render::RenderGraph graph(bench.Next());
+    render::ImportedTextures imported(bench.allocator);
+    render::GraphPassAccesses abandoned(graph);
+    render::GraphPassAccesses first(graph);
+    render::GraphPassAccesses second(graph);
+    render::GraphPassAccesses* const accesses[] = {&abandoned, &first, &second};
+    render::DeclaredTextures declared[] = {render::DeclaredTextures(bench.allocator),
+                                           render::DeclaredTextures(bench.allocator),
+                                           render::DeclaredTextures(bench.allocator)};
+    for (render::GraphTexture& texture : reads.textures) {
+        const render::RenderHandle handle = Bound(bench, SmallTexture(TextureDimension::Texture2D));
+        REQUIRE(!handle.IsNull());
+        auto added =
+            render::ImportTextureOnce(bench.device, bench.handles, graph, imported, handle);
+        REQUIRE(added);
+        texture = added.Value();
+        // 묶음 둘이 같은 텍스처를 쓰듯 두 번씩 묻는다. 선언은 한 번이다.
+        for (usize ask = 0; ask < 2; ++ask) {
+            for (usize pass = 0; pass <= PassCount; ++pass) {
+                auto isNew = declared[pass].Add(texture);
+                REQUIRE(isNew);
+                CHECK(isNew.Value() == (ask == 0));
+                if (isNew.Value()) {
+                    accesses[pass]->Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+        }
+    }
+
+    for (usize pass = 0; pass < PassCount; ++pass) {
+        REQUIRE(graph.AddPass(
+            passName, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects,
+            *accesses[pass + 1], [&reads, pass](render::GraphPassContext& context) noexcept {
+                for (const render::GraphTexture texture : reads.textures) {
+                    reads.found[pass] +=
+                        context.Texture(texture) == graphics::TextureHandle{} ? 0u : 1u;
+                }
+            }));
+    }
+
+    REQUIRE(graph.Execute());
+    CHECK((reads.found[0] == TextureCount && reads.found[1] == TextureCount));
+}
+
+// 집합은 텍스처마다 처음 한 번만 새것이라고 하고, 집합끼리 섞이지 않는다.
+TEST(DeclaredTextures_EachTextureIsNewOnce) {
     GraphBench bench;
     render::DeclaredTextures first(bench.allocator);
     render::DeclaredTextures second(bench.allocator);
