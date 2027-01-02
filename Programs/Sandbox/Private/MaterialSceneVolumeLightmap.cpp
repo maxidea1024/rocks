@@ -805,6 +805,8 @@ render::ShadowSettings VolumeLightmapSceneShadowSettings(VolumeLightmapSceneFram
     settings.minResolution = AboveEveryObject;
     settings.fadeResolution = AboveEveryObject;
     settings.objectPreshadowMinResolution = frame == Frame::PreshadowGone ? AboveEveryObject : 1;
+    // 판의 해상도를 정하는 배율이다. 제품의 기본값과 무관하게 둔다.
+    settings.objectPreshadowResolutionFactor = 0.5f;
     settings.objectPreshadowFadeResolution = frame == Frame::PreshadowGone ? AboveEveryObject
                                              : frame == Frame::PreshadowFaded
                                                  ? FadedPreshadowResolution

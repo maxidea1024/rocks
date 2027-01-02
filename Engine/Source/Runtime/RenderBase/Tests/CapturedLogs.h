@@ -8,13 +8,13 @@
 
 #include <string.h>
 
-// 렌더러가 쓴 로그를 세는 시험 도구다.
+// 시험하는 코드가 쓴 로그를 세는 도구다.
 //
 //   CapturedLogs logs;
 //   LogInstallScope installed(logs.logs);
-//   ... 렌더러 코드 ...
+//   ... 시험할 코드 ...
 //   CHECK(logs.Count(LogLevel::Error, "GPU Scene is full: ...") == 1);
-namespace rocks::renderer_test {
+namespace rocks::render::testing {
 
 // 로그 템플릿을 남기는 sink다(Manual 모드에서 Pump로 받는다).
 class TemplateCapture final : public RuntimeLogSink {
@@ -31,6 +31,9 @@ public:
             memcpy(templates[count], event.messageTemplate.Data(), bytes);
             templates[count][bytes] = 0;
             ++count;
+        } else {
+            // 버린 줄이 있으면 센 수를 믿을 수 없다. 조용히 틀린 수를 내지 않는다.
+            platform::Fatal("The captured log is full; raise its records or its minimum level");
         }
 
         return Result<void>::Success();
@@ -71,7 +74,9 @@ struct CapturedLogs {
             LogInstallScope drained(reset);
         }
 
-        if (!logs.Start() || !logs.AddSink(capture)) {
+        // 그래프 풀은 자원마다 Debug 한 줄을 남겨 기록을 채운다. 그 줄을 세는 시험은 없다.
+        if (!logs.Start() || !logs.AddSink(capture) ||
+            !logs.SetLevel("RenderGraph.Pool", LogLevel::Info)) {
             platform::Fatal("Manual log system did not start");
         }
     }
@@ -99,4 +104,4 @@ struct CapturedLogs {
     LogSystem logs;
 };
 
-} // namespace rocks::renderer_test
+} // namespace rocks::render::testing

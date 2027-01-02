@@ -3,6 +3,7 @@
 #include "WaitDeadline.h"
 #include <Base/Compiler.h>
 #include <Base/PlacementNew.h>
+#include <Platform/Clock.h>
 #include <Platform/CrashReporting.h>
 #include <Platform/Fatal.h>
 
@@ -104,6 +105,8 @@ void RunThread(ThreadState& state) noexcept {
         entry = state.entry;
         context = state.context;
     }
+    state.systemId.Store<MemoryOrder::Release>(CurrentThreadId());
+
     // 이름·우선순위는 entry가 보기 전에 적용한다. Start가 joinable 동안 옵션을 바꾸지 않으므로 gate
     // 밖에서 읽어도 된다.
     ApplyCurrentThreadOptions(state);
@@ -112,6 +115,8 @@ void RunThread(ThreadState& state) noexcept {
     (void)RunWithCrashGuard(&RunGuardedThreadEntry, &guarded);
     {
         LockGuard lock(state.gate);
+        // OS 번호는 스레드가 끝나면 다른 스레드가 다시 쓸 수 있다.
+        state.systemId.Store<MemoryOrder::Release>(0);
         state.completed = true;
     }
     // 여기서 알리는 것은 entry의 반환이다. 이후 CRT/TLS/native 종료는 Join이 별도로 회수한다.
@@ -229,6 +234,17 @@ ThreadStatus Thread::Join() noexcept {
         state.context = nullptr;
     }
     return joined;
+}
+
+bool Thread::TrySetPriority(ThreadPriority priority) noexcept {
+    if (static_cast<uint32>(priority) > static_cast<uint32>(ThreadPriority::Highest)) {
+        return false;
+    }
+
+    auto& state = *reinterpret_cast<detail::ThreadState*>(storage_);
+    LockGuard lock(state.gate);
+    return state.joinable && !state.completed && !state.joining &&
+           detail::SetNativeThreadPriority(state, priority);
 }
 
 bool Thread::IsJoinable() const noexcept {

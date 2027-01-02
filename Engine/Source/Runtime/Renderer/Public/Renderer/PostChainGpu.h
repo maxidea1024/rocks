@@ -13,6 +13,9 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LayeredVisualizeGpu.h>
 #include <Renderer/PolyteVisualizeGpu.h>
+#include <Renderer/VirtualShadowLightStats.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
+#include <Renderer/VirtualShadowVisualizeGpu.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostConvolutionBloomGpu.h>
 #include <Renderer/PostCanvasText.h>
@@ -295,6 +298,18 @@ struct PostPolyteVisualizationInputs {
     PolyteVisualizeInputs source;
 };
 
+// 가상 그림자 시각화 입력(Docs/Design/VirtualShadows 13.6절)이다.
+struct PostVirtualShadowVisualizationInputs {
+    // 연 것이어야 한다.
+    const VirtualShadowVisualizeShaders* shaders = nullptr;
+    ShaderSet* shaderSet = nullptr;
+    // targetSize는 사슬이 채운다.
+    VirtualShadowVisualizeInputs source;
+    // 글자로 쓰는 통계다.
+    VirtualShadowPageStats pages;
+    VirtualShadowLightStats lights;
+};
+
 // 표면 저장 시각화 입력(Docs/Design/LayeredSurface 13장)이다.
 struct PostLayeredVisualizationInputs {
     // 연 것이어야 한다. frame의 그래프는 사슬의 그래프다.
@@ -436,6 +451,8 @@ struct PostChainInputs {
     const PostMotionVisualizationInputs* motionVisualization = nullptr;
     // Polyte 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
     const PostPolyteVisualizationInputs* polyteVisualization = nullptr;
+    // 가상 그림자 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
+    const PostVirtualShadowVisualizationInputs* virtualShadowVisualization = nullptr;
     // 표면 저장 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
     const PostLayeredVisualizationInputs* layeredVisualization = nullptr;
     // 가시화가 끝난 화면에 얹는 글자다(렌더 통계 — Docs/Design/VirtualTexture 9.1.5절). null이거나
@@ -467,6 +484,7 @@ enum class PostChainStage : uint8 {
     Fxaa,
     Smaa,
     VisualizePolyte,
+    VisualizeVirtualShadow,
     VisualizeLayers,
     VisualizeSuperResolution,
     VisualizeMotionBlur,
@@ -484,6 +502,7 @@ struct PostChainStages {
     bool fxaa = false;
     bool smaa = false;
     bool visualizePolyte = false;
+    bool visualizeVirtualShadow = false;
     bool visualizeLayers = false;
     // 칸 이름이 있는 Overview만 단이 있다.
     bool visualizeSuperResolution = false;
@@ -513,6 +532,7 @@ constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexc
            : stages.visualizeMotionBlur      ? PostChainStage::VisualizeMotionBlur
            : stages.visualizeSuperResolution ? PostChainStage::VisualizeSuperResolution
            : stages.visualizeLayers          ? PostChainStage::VisualizeLayers
+           : stages.visualizeVirtualShadow   ? PostChainStage::VisualizeVirtualShadow
            : stages.visualizePolyte          ? PostChainStage::VisualizePolyte
            : stages.smaa                     ? PostChainStage::Smaa
            : stages.fxaa                     ? PostChainStage::Fxaa
@@ -616,6 +636,9 @@ struct PostChainOutputs {
     // Polyte 시각화도 같은 두 중간이다.
     GraphTexture visualizePolytePixels;
     GraphTexture visualizePolyteLdr;
+    // 가상 그림자 시각화도 같은 두 중간이다.
+    GraphTexture visualizeVirtualShadowPixels;
+    GraphTexture visualizeVirtualShadowLdr;
     // 표면 저장 시각화도 같은 두 중간이다.
     GraphTexture visualizeLayersPixels;
     GraphTexture visualizeLayersLdr;

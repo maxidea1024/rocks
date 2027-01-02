@@ -292,6 +292,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown Polyte visualization";
     }
 
+    if (static_cast<uint8>(desc.virtualShadowVisualization) > LastVirtualShadowVisualization) {
+        return "unknown virtual shadow visualization";
+    }
+
     if (static_cast<uint8>(desc.layeredVisualization) > LastLayeredVisualization) {
         return "unknown layered surface visualization";
     }
@@ -404,6 +408,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.raySceneVisualization = desc.raySceneVisualization;
     view.radiaVisualization = desc.radiaVisualization;
     view.polyteVisualization = desc.polyteVisualization;
+    view.virtualShadowVisualization = desc.virtualShadowVisualization;
     view.layeredVisualization = desc.layeredVisualization;
     view.layeredVisualizationPixel = desc.layeredVisualizationPixel;
     view.cameraMotionBlur = desc.cameraMotionBlur;

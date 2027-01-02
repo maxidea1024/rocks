@@ -1,5 +1,6 @@
 #include "TerrainDrawBench.h"
 #include "VirtualShadowRendererBench.h"
+#include "VirtualShadowTestSettings.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -86,7 +87,7 @@ struct SunMaps {
         }
     }
 
-    VirtualShadowSettings settings;
+    VirtualShadowSettings settings = PlainVirtualShadowSettings();
     VirtualShadowMapList maps;
     VirtualShadowScreen screen;
     bool ready = false;

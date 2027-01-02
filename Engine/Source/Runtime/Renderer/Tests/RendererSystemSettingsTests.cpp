@@ -38,6 +38,7 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.csmResolution == right.csmResolution && left.maxResolution == right.maxResolution &&
            left.minResolution == right.minResolution &&
            left.fadeResolution == right.fadeResolution && left.fadeExponent == right.fadeExponent &&
+           left.casterRadiusThreshold == right.casterRadiusThreshold &&
            left.distanceScale == right.distanceScale &&
            left.csmTransitionScale == right.csmTransitionScale &&
            left.texelsPerPixelPoint == right.texelsPerPixelPoint &&
@@ -170,6 +171,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.occlusion", "0"));
     REQUIRE(Assign(context, "render.shadow.csm.max_cascades", "2"));
     REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
+    REQUIRE(Assign(context, "render.shadow.caster_radius_threshold", "0.25"));
     REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
     REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
     if constexpr (render::IdleMovableShadowsEnabled) {
@@ -218,6 +220,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.particles.ribbon.max_screen_error", "0.25"));
     REQUIRE(Assign(context, "render.particles.ribbon.min_error", "2"));
     REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
+    REQUIRE(Assign(context, "render.pipeline.hitch_threshold_ms", "7"));
+    REQUIRE(Assign(context, "render.pipeline.report", "true"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm", "false"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm.threads", "3"));
+    REQUIRE(Assign(context, "render.pipeline_prewarm.retry_failed", "true"));
     REQUIRE(Assign(context, "render.volume_lightmap.max_upload_kib_per_frame", "64"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_radius_scale", "0.02"));
     REQUIRE(Assign(context, "render.volume_lightmap.sample_min_screen_fraction", "0.004"));
@@ -451,6 +458,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
     CHECK(!system.occlusion && !system.contactShadows);
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
+    CHECK(system.shadows.casterRadiusThreshold == 0.25f);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     // Release는 늘 끈다(43.5h절).
     CHECK(system.shadows.idleMovables.seconds ==
@@ -594,6 +602,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
     CHECK(system.radia == radia);
     CHECK(!system.transientAliasing);
+    CHECK(system.pipelineCreation.hitchThresholdMs == 7 && system.pipelineCreation.report);
+    CHECK((system.pipelinePrewarm == render::PipelinePrewarmSettings{false, 3, true}));
     CHECK(system.volumeLightmapMaxUploadKib == 64);
     CHECK(system.volumeLightmapSamples.radiusScale == 0.02f);
     CHECK(system.volumeLightmapSamples.minScreenFraction == 0.004f);
@@ -830,13 +840,13 @@ TEST(RendererSystemSettings_VirtualTextureCVars) {
 
 // 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
 TEST(RendererSystemSettings_IndirectQualityGroups) {
-    const uint32 screenSpaceQuality[render::IndirectQualityLevels] = {0, 2, 2, 3, 4};
-    for (int32 level = 0; level < render::IndirectQualityLevels; ++level) {
+    const uint32 screenSpaceQuality[render::QualityGroupLevels] = {0, 2, 2, 3, 4};
+    for (int32 level = 0; level < render::QualityGroupLevels; ++level) {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
         // 두 묶음에 다른 등급을 준다.
-        const int32 reflections = render::IndirectQualityLevels - 1 - level;
+        const int32 reflections = render::QualityGroupLevels - 1 - level;
         const char gi[2] = {static_cast<char>('0' + level), '\0'};
         const char reflection[2] = {static_cast<char>('0' + reflections), '\0'};
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
@@ -855,8 +865,8 @@ TEST(RendererSystemSettings_IndirectQualityGroups) {
     }
 
     render::RadiaSettings epic;
-    ApplyGlobalIlluminationLevel(render::DefaultIndirectQualityLevel, epic);
-    ApplyReflectionLevel(render::DefaultIndirectQualityLevel, epic);
+    ApplyGlobalIlluminationLevel(render::DefaultQualityGroupLevel, epic);
+    ApplyReflectionLevel(render::DefaultQualityGroupLevel, epic);
     CHECK(epic == render::RadiaSettings{});
 }
 

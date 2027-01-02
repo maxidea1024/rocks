@@ -377,7 +377,8 @@ TEST(ObjectShadow_Resolution) {
 // 물체가 받는 정적 그림자(30.6.6절 RS7e2c)는 배율 0.5를 상한 뒤에 곱하고, 곱한 해상도가 16부터
 // 옅어져 8에서 없어진다. 자기 그림자는 64와 32다.
 TEST(ObjectShadow_PreshadowResolution) {
-    const ShadowSettings settings;
+    ShadowSettings settings;
+    settings.objectPreshadowResolutionFactor = 0.5f;
     const auto resolve = [&](double texels, float scale = 1.0f) noexcept {
         return render::ComputePreshadowResolution(texels / settings.texelsPerPixel, scale,
                                                   settings);

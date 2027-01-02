@@ -24,8 +24,6 @@ constexpr uint32 Skipped = NumericLimits<uint32>::Max();
 // 식의 float 오차와, 두께로 읽는 표면에서 막은 거리에 실리는 오차다. 양자화의 경계를 넘을 수 있다.
 constexpr double ValueTolerance = 0.002;
 constexpr double ThicknessTolerance = 0.01;
-// 반경, 원뿔, 등진 쪽의 판정이 이만큼 안이면 숫자의 오차로 갈린다.
-constexpr double ReachTolerance = 1.0e-3;
 // 화면의 점과 광원의 자리를 float로 담는 오차다: 2^-24의 네 배를 카메라와 광원까지의 거리에 곱한다.
 constexpr double PositionError = 4.0 / 16777216.0;
 // texel 자리의 오차다(16384 안의 float).
@@ -100,46 +98,14 @@ void VirtualShadowLocalMaskExpectation::ComputePixel(const Settings& settings,
     counts_[index] = slot;
 }
 
-VirtualShadowLocalMaskExpectation::Reach VirtualShadowLocalMaskExpectation::Receives(
-    uint32 light, const VirtualShadowMaskReceiver::Surface& surface) const noexcept {
-    using namespace virtual_shadow_local_mask_expectation;
-    const render::RenderLightDesc& desc = scene_.Light(light);
-    if ((desc.lightingChannels & 1u) == 0) {
-        return Reach::No;
-    }
-
-    const Vec3d toLight = desc.position - (scene_.World().View().cameraLocation + surface.position);
-    const double distance = toLight.Length();
-    // 셋 다 양수여야 비춘다.
-    double least = 1.0 - distance / desc.attenuationRadius;
-    if (desc.kind == render::RenderLightKind::Spot) {
-        least = math::Min(least, Dot(toLight, desc.direction) / distance -
-                                     static_cast<double>(desc.cosOuterCone));
-    } else if (desc.kind == render::RenderLightKind::Rect) {
-        least = math::Min(least, Dot(toLight, desc.direction) / distance);
-    }
-
-    if (VirtualShadowMaskReceiver::BackSideIsBlack(surface.shadingModel, desc.transmission)) {
-        const double extent = static_cast<double>(desc.sourceRadius) +
-                              static_cast<double>(desc.softSourceRadius) +
-                              static_cast<double>(desc.sourceLength);
-        least = math::Min(least, (Dot(surface.normal, toLight) + extent) / distance);
-    }
-
-    if (math::Abs(least) < ReachTolerance) {
-        return Reach::Uncertain;
-    }
-
-    return least > 0.0 ? Reach::Yes : Reach::No;
-}
-
 void VirtualShadowLocalMaskExpectation::ComputeSlot(
     const Settings& settings, const IntVec2& pixel, uint32 slot, uint32 light,
     VirtualShadowMaskReceiver::Surface surface) noexcept {
     using namespace virtual_shadow_local_mask_expectation;
     const usize index = IndexOf(pixel);
     SlotState& state = states_[index * Slots + slot];
-    const Reach reach = Receives(light, surface);
+    using Reach = VirtualShadowMaskReceiver::Reach;
+    const Reach reach = receiver_.Receives(scene_.Light(light), surface);
     state.uncertain = reach == Reach::Uncertain;
     if (reach != Reach::Yes) {
         return;

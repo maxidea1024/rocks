@@ -187,9 +187,9 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
         if (!material.recordFailureReported) {
             Log::Error(LogRenderer,
                        "Render material {Index}:{Generation} Polyte draw could not be recorded "
-                       "({Error}{Link}); its surfaces are missing",
+                       "({Error}; pipeline: {Reason}); its surfaces are missing",
                        bin.key.material.slot.index, bin.key.material.slot.generation,
-                       ErrorCodeName(bound.Error()), frame.cache.LastLinkFailure());
+                       ErrorCodeName(bound.Error()), frame.cache.LastFailure().View());
             material.recordFailureReported = true;
         }
 

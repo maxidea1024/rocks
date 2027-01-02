@@ -572,6 +572,14 @@ Result<BufferHandle> D3D12Device::CreateBuffer(const BufferDesc& desc,
     return CreateBufferIn(desc, initial, nullptr);
 }
 
+Result<BufferHandle> D3D12Device::CreateZeroedBuffer(const BufferDesc& desc) noexcept {
+    if (HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure)) {
+        return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreateBufferIn(desc, {}, nullptr, true);
+}
+
 D3D12_RESOURCE_DESC D3D12Device::BufferResourceFor(const BufferDesc& desc) noexcept {
     D3D12_RESOURCE_DESC resource = BufferResource(desc.size);
     if (HasAnyBufferUsage(desc.usage,
@@ -583,12 +591,12 @@ D3D12_RESOURCE_DESC D3D12Device::BufferResourceFor(const BufferDesc& desc) noexc
 }
 
 Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<const uint8> initial,
-                                                 const Placement* placement) noexcept {
+                                                 const Placement* placement, bool zeroed) noexcept {
     // placed 버퍼는 초기 데이터가 없다(내용은 획득 뒤 쓴다).
     // 가속 구조 저장소도 빌드가 채운다.
     auto valid = ValidateBufferDesc(desc);
     const bool acceleration = HasAnyBufferUsage(desc.usage, BufferUsage::AccelerationStructure);
-    const bool uploads = placement == nullptr && !acceleration;
+    const bool uploads = placement == nullptr && !acceleration && !zeroed;
     if (!valid || initial.Size() != (uploads ? desc.size : 0u) ||
         (acceleration && placement != nullptr)) {
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
@@ -635,6 +643,7 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
             acceleration ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
                          : D3D12_RESOURCE_STATE_COMMON;
         const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
+        // CREATE_NOT_ZEROED를 주지 않는다. CreateZeroedBuffer의 내용이 0인 것은 이 때문이다.
         if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource, state,
                                                     nullptr,
                                                     IID_PPV_ARGS(record.resource.Out())))) {
@@ -647,17 +656,21 @@ Result<BufferHandle> D3D12Device::CreateBufferIn(const BufferDesc& desc, Span<co
     record.address = record.resource->GetGPUVirtualAddress();
     record.size = desc.size;
     record.desc = desc;
-    // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
-    if (uploads) {
-        auto copied = RecordBufferUpload(record.resource.Get(), 0, initial);
-        if (!copied) {
-            return Result<BufferHandle>::Failure(copied.Error());
-        }
-    }
-
+    // 기록보다 먼저 표에 넣는다. 기록한 뒤에 넣지 못하면 놓은 버퍼가 업로드 기록에 남는다.
     auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());
+    }
+
+    // placed 버퍼는 업로드하지 않는다(heap 구간을 다른 자원이 쓰는 중일 수 있다).
+    if (uploads) {
+        auto copied = RecordBufferUpload(*buffers_.Find(added.Value()), 0, initial);
+        if (!copied) {
+            // 실패하면 이 버퍼를 쓰는 명령을 남기지 않으므로 바로 놓는다.
+            auto removed = buffers_.TryRemove(added.Value());
+            (void)removed;
+            return Result<BufferHandle>::Failure(copied.Error());
+        }
     }
 
     if (placement != nullptr) {

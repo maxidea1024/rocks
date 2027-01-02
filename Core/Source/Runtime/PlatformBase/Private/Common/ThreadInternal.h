@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Platform/Atomics.h>
 #include <Platform/Thread.h>
 
 namespace rocks::platform::detail {
@@ -18,6 +19,9 @@ struct ThreadState {
     ThreadPriority priority = ThreadPriority::Normal;
     usize stackBytes = 0;
     char name[MaxThreadNameBytes + 1]{};
+    // 실행 중인 스레드의 OS 번호다(Android의 tid. 다른 플랫폼은 native handle로 가리키므로 읽지
+    // 않는다). 스레드가 시작할 때 스스로 적고 끝날 때 지운다.
+    Atomic<uint64> systemId;
     alignas(16) unsigned char native[16]{};
 };
 
@@ -29,5 +33,7 @@ void RunThread(ThreadState&) noexcept;
 // (ThreadOptions 계약: OS 힌트). 이름이 비어 있으면 붙이지 않고, Normal이면 우선순위를 바꾸지
 // 않는다.
 void ApplyCurrentThreadOptions(const ThreadState&) noexcept;
+// 실행 중인 스레드의 우선순위를 바꾼다(state gate 안, joinable일 때). OS가 거부하면 거짓이다.
+bool SetNativeThreadPriority(ThreadState&, ThreadPriority) noexcept;
 
 } // namespace rocks::platform::detail

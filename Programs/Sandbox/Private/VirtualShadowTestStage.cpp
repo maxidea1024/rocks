@@ -1,4 +1,5 @@
 #include "VirtualShadowTestStage.h"
+#include "VirtualShadowTestSettings.h"
 
 #if SANDBOX_POLYTE_BUILD
 #include "SandboxShaders.h"
@@ -131,7 +132,7 @@ bool VirtualShadowTestStage::Open(render::ShaderSet& shaders) noexcept {
 }
 
 render::VirtualShadowScreen VirtualShadowTestStage::Screen() const noexcept {
-    return render::VirtualShadowScreenOf(view_, render::VirtualShadowSettings{});
+    return render::VirtualShadowScreenOf(view_, PlainVirtualShadowSettings());
 }
 
 bool VirtualShadowTestStage::BeginFrame(Span<const PolyteShadowSphere> spheres) noexcept {
@@ -163,7 +164,7 @@ bool VirtualShadowTestStage::BuildLights() noexcept {
     // spot은 늘 가만히 있다.
     lamp.position.x += moved * LampStep;
     sun.direction = (sun.direction + Vec3d(0.0, moved * SunStep, 0.0)).NormalizedOr(sun.direction);
-    render::VirtualShadowSettings settings;
+    render::VirtualShadowSettings settings = PlainVirtualShadowSettings();
     settings.firstClipmapLevel = 8;
     settings.lastClipmapLevel = 10;
     maps_.Begin(settings);

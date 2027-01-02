@@ -206,7 +206,12 @@ void PosixSetCurrentThreadName(const char* name) noexcept {
 
 // Android 스레드 우선순위는 nice 값이다(android.os.Process THREAD_PRIORITY_* 값, UE Android도 같은
 // 방식). 앱 권한으로 낮출 수 없는 값(음수 nice)은 커널이 거부할 수 있고 그때는 그대로 둔다.
-void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
+bool PosixSetThreadPriority(pthread_t, uint64 threadId, ThreadPriority priority) noexcept {
+    // 번호 0은 부르는 스레드를 뜻하므로, 아직 번호를 적지 않은 스레드는 거절한다.
+    if (threadId == 0) {
+        return false;
+    }
+
     int nice = 0;
     switch (priority) {
     case ThreadPriority::Lowest:
@@ -216,7 +221,7 @@ void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
         nice = 10;
         break;
     case ThreadPriority::Normal:
-        return;
+        break;
     case ThreadPriority::AboveNormal:
         nice = -4;
         break;
@@ -225,10 +230,10 @@ void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
         break;
     }
 
-    static_cast<void>(setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), nice));
+    return setpriority(PRIO_PROCESS, static_cast<id_t>(threadId), nice) == 0;
 }
 
-// nice 값을 PosixSetCurrentThreadPriority의 다섯 눈금(19·10·0·-4·-8) 중 가장 가까운 단계로 바꾼다.
+// nice 값을 PosixSetThreadPriority의 다섯 눈금(19·10·0·-4·-8) 중 가장 가까운 단계로 바꾼다.
 // getpriority는 -1도 정상 값이라 errno로 실패를 가린다.
 bool PosixGetCurrentThreadPriority(ThreadPriority& priority) noexcept {
     errno = 0;

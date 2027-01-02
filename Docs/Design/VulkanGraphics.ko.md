@@ -183,7 +183,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 10. 업로드·readback(GX8)
 
-- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다. 제출할 기록이 없는데 ring이 비지 않으면(장치를 잃어 기록을 열지 못한 뒤) 전용 staging을 쓴다.
+- 업로드 ring: `HOST_VISIBLE | HOST_COHERENT` 버퍼 하나(기본 4 MiB)를 계속 map해 두고 `UploadRingAllocator`로 나눈다. 모자라면 64 MiB까지 두 배씩 키운다(RenderBase 4.4절 GX8). 더 키울 수 없을 때 꽉 차면 D3D12와 같은 순서(소유 스레드: 쌓인 업로드 제출 → 가장 오래된 묶음 대기, 다른 스레드: 전용 staging)다. 제출할 기록이 없는데 ring이 비지 않으면(장치를 잃어 기록을 열지 못한 뒤) 전용 staging을 쓴다.
 - 업로드 기록은 별도 명령 버퍼다. 소유 스레드의 다음 제출(`EndFrame`·`WaitIdle`·`SubmitUploads`·`ReadPixels`·`RequestReadback`)이 그것을 먼저 제출한다. 그래서 갱신 뒤 기록한 그리기, 기록 중 갱신이면 그 프레임 전체가 새 내용을 본다.
 - 텍스처 복사는 빽빽한 행(`bufferRowLength = 0`)이다. Vulkan은 원본 offset이 texel 크기(4) 배수이기만 하면 되므로 D3D12의 256 byte 행 정렬 재배치가 없다. staging에서 올릴 때 offset이 4의 배수가 아니면 ring으로 옮겨 올린다.
 - staging pool: `StagingPool`에 `HOST_VISIBLE | HOST_COHERENT` 버퍼(`TRANSFER_SRC`)를 대 준다. IO가 바로 쓸 수 있는 고정 주소다.

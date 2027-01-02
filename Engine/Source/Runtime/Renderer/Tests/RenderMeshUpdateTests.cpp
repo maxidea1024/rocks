@@ -1,4 +1,4 @@
-#include "CapturedLogs.h"
+#include "../../RenderBase/Tests/CapturedLogs.h"
 #include "RendererTestInstances.h"
 #include "RendererTestMaterials.h"
 #include "SplineMeshBench.h"
@@ -353,7 +353,7 @@ TEST(RenderMeshUpdate_LaterUpdatesSeeTheNewMesh) {
 TEST(RenderMeshUpdate_InvalidUpdatesRemoveTheInstance) {
     MeshUpdateBench bench;
     REQUIRE(bench.ready);
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     constexpr RenderMaterialId MissingMaterials[] = {RenderMaterialId{SlotHandle{9, 1}}};
     constexpr uint8 UnknownState[] = {0x40};
@@ -672,7 +672,7 @@ TEST(RenderMeshUpdate_GroupAndSplineBounds) {
 TEST(RenderMeshUpdate_SectionLogsAreNotRepeated) {
     MeshUpdateBench bench;
     REQUIRE(bench.ready);
-    renderer_test::CapturedLogs logs;
+    render::testing::CapturedLogs logs;
     LogInstallScope installed(logs.logs);
     constexpr RenderMaterialId NullWide[WideSections] = {};
     RenderInstanceAdd add = renderer_test::InstanceAddOf(0, Mat4d::Identity());

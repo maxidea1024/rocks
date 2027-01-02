@@ -190,10 +190,27 @@ constexpr EditorViewportVisualizationItem RaySceneItems[] = {
          "Shows the light the materials give off where the camera rays hit")},
 };
 
+constexpr EditorViewportVisualizationItem VirtualShadowItems[] = {
+    {EditorViewportVisualization::Of(render::VirtualShadowVisualization::Detail),
+     Loc("EditorViewport.Visualization.VirtualShadowDetail", "Shadow Detail"),
+     Loc("EditorViewport.Visualization.VirtualShadowDetailToolTip",
+         "Draws a color for the clipmap level or mip each pixel reads, with the page borders")},
+    {EditorViewportVisualization::Of(render::VirtualShadowVisualization::Cache),
+     Loc("EditorViewport.Visualization.VirtualShadowCache", "Cached Pages"),
+     Loc("EditorViewport.Visualization.VirtualShadowCacheToolTip",
+         "Shows cached shadow pages in green, pages redrawn for moving objects in blue and pages "
+         "drawn again in red")},
+};
+
 constexpr EditorViewportVisualizationMenu Menus[] = {
     {Kind::Polyte, Loc("EditorViewport.Visualization.Polyte", "Polyte Visualization"),
      Loc("EditorViewport.Visualization.PolyteToolTip", "Select a mode for Polyte visualization"),
      Span<const EditorViewportVisualizationItem>(PolyteItems)},
+    {Kind::VirtualShadow,
+     Loc("EditorViewport.Visualization.VirtualShadow", "Virtual Shadow Visualization"),
+     Loc("EditorViewport.Visualization.VirtualShadowToolTip",
+         "Select a mode for virtual shadow map visualization"),
+     Span<const EditorViewportVisualizationItem>(VirtualShadowItems)},
     {Kind::Layered, Loc("EditorViewport.Visualization.Layered", "Layered Surface Visualization"),
      Loc("EditorViewport.Visualization.LayeredToolTip",
          "Select a mode for layered surface visualization"),
@@ -245,6 +262,8 @@ void ApplyEditorViewportVisualization(const EditorViewportVisualization& visuali
         valueOf(EditorViewportVisualizationKind::Layered));
     view.raySceneVisualization = static_cast<render::RaySceneVisualization>(
         valueOf(EditorViewportVisualizationKind::RayScene));
+    view.virtualShadowVisualization = static_cast<render::VirtualShadowVisualization>(
+        valueOf(EditorViewportVisualizationKind::VirtualShadow));
 }
 
 } // namespace rocks::editor

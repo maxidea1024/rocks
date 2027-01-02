@@ -10,6 +10,7 @@
 #include <Graphics/ShaderBindings.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineCreationFrame.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
 
@@ -203,6 +204,8 @@ Result<void> TexturePreviewLaneRenderer::PrepareRequests(render::ShaderSet& shad
 
 void TexturePreviewLaneRenderer::Render(render::RenderFrameContext& context,
                                         const TexturePreviewPacket& packet) noexcept {
+    render::PipelineCreationFrame pipelineFrame(
+        resources_ != nullptr ? &resources_->PipelineLog() : nullptr, context.FrameNumber());
     if (!IsOpen()) {
         Log::Error(LogEditorFramework, "A texture preview frame arrived before its renderer was "
                                        "opened; it is not drawn");

@@ -65,17 +65,20 @@ public:
                         Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
                         RendererDisplayTarget* display = nullptr) noexcept;
 
-    // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 — 자원 주인이 ApplyShaderUpdates로
-    // 바꾼 EngineRenderResources::ProjectShaders()를 프레임 첫머리에 넘긴다). 같은 집합이면
-    // 아무 일도 하지 않는다. 판정 문맥이 없었고 새 집합이 있으면 Open의 hooks로 설치한다. 오류:
-    // Open 전 NotReady, RendererGpu::ReplaceProjectShaders·InstallMaterialContext의 오류.
-    Result<void> SetProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
-
-    // 엔진 집합을 바꾼다(Docs/Design/Renderer 23.10절 RS0b6 — 호스트가 교체한
-    // EngineRenderResources::Shaders()를 프레임 첫머리, SetProjectShaders보다 먼저 넘긴다). 같은
-    // 집합이면 아무 일도 하지 않는다. 오류: Open 전 NotReady, RendererGpu::ReplaceEngineShaders의
-    // 오류(Error 로그 — 지금 집합 유지).
-    Result<void> SetEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
+    // 자원 주인이 지금 쓰는 셰이더 집합을 따라간다(Docs/Design/Renderer 23.10절 RS0b6,
+    // MaterialSystem 11.6절 MDS-3 세부). 프레임 첫머리, EngineRenderResources::ApplyShaderUpdates
+    // 뒤에 프레임마다 부른다. 같은 집합이면 아무 일도 하지 않는다. cache는 Record에 넘기는 것이고,
+    // 옛 집합의 파이프라인은 새 집합을 연 뒤에 여기서 회수한다. 그래서 ApplyShaderUpdates에는 이
+    // cache를 넘기지 않는다(넘기면 새 집합을 열지 못했을 때 지금 쓰는 파이프라인이 사라진다).
+    //
+    // 실패하면 Error를 남기고 지금 집합으로 계속 그린다. 열지 못한 엔진 집합은 다시 시도하지 않고
+    // 다음 집합을 기다린다. Open 전에는 아무 일도 하지 않는다.
+    //
+    // 사용 예:
+    //   (void)resources.ApplyShaderUpdates(nullptr);
+    //   scenes.FollowShaders(cache, resources.Shaders(), resources.ProjectShaders());
+    void FollowShaders(PipelineCache& cache, ShaderSet* engineShaders,
+                       ShaderSet* projectShaders) noexcept;
 
     // 프레임을 닫는다 — 그래프 실행 뒤(실행하지 않은 프레임이면 executed 거짓), retired 회수 전에
     // 프레임마다 한 번 부른다(Record를 부르지 않았거나 실패한 프레임도). (1) 이번 프레임 Record가
@@ -222,6 +225,8 @@ private:
     RenderHandleTable* handles_ = nullptr;
     RendererGpuMaterialHooks hooks_;
     bool open_ = false;
+    // 열지 못한 엔진 집합의 epoch다(epoch는 집합마다 다르다).
+    uint64 failedEngineEpoch_ = 0;
     // 이번 프레임 Record가 packet마다 ApplyFrame을 불렀다(FinishFrame이 지운다).
     bool packetsApplied_ = false;
     // 마지막 Record의 프레임이다.

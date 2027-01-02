@@ -140,7 +140,7 @@ ShaderSet::~ShaderSet() noexcept {
 
 Result<void> ShaderSet::FailWith(ShaderSetProblem problem, const char* detail) noexcept {
     problem_ = problem;
-    state_ = ShaderSetState::Failed;
+    SetState(ShaderSetState::Failed);
     snprintf(detail_, sizeof(detail_), "%s", detail);
     entries_.Clear();
     view_.Close();
@@ -153,7 +153,7 @@ void ShaderSet::Settle() noexcept {
 
 Result<void> ShaderSet::OpenCooked(Array<uint8>&& library) noexcept {
     platform::LockGuard lock(gate_);
-    if (state_ != ShaderSetState::Closed) {
+    if (State() != ShaderSetState::Closed) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -164,7 +164,7 @@ Result<void> ShaderSet::OpenCooked(Array<uint8>&& library) noexcept {
 Result<void> ShaderSet::OpenFromProvider(ShaderProvider* provider) noexcept {
     {
         platform::LockGuard lock(gate_);
-        if (state_ != ShaderSetState::Closed) {
+        if (State() != ShaderSetState::Closed) {
             return Result<void>::Failure(ErrorCode::Busy);
         }
 
@@ -176,7 +176,7 @@ Result<void> ShaderSet::OpenFromProvider(ShaderProvider* provider) noexcept {
             return FailWith(ShaderSetProblem::NoProvider, detail);
         }
 
-        state_ = ShaderSetState::WaitingForProvider;
+        SetState(ShaderSetState::WaitingForProvider);
         settled_.Reset();
     }
 
@@ -195,7 +195,7 @@ Result<void> ShaderSet::OpenFromProvider(ShaderProvider* provider) noexcept {
     }
 
     platform::LockGuard lock(gate_);
-    if (state_ == ShaderSetState::Failed) {
+    if (State() == ShaderSetState::Failed) {
         return Result<void>::Failure(ShaderSetProblemError(problem_));
     }
 
@@ -205,7 +205,7 @@ Result<void> ShaderSet::OpenFromProvider(ShaderProvider* provider) noexcept {
 void ShaderSet::CompleteProvision(Result<void> outcome, Array<uint8>&& library,
                                   StringView diagnostics) noexcept {
     platform::LockGuard lock(gate_);
-    if (state_ != ShaderSetState::WaitingForProvider) {
+    if (State() != ShaderSetState::WaitingForProvider) {
         return;
     }
 
@@ -232,8 +232,13 @@ ShaderSetState ShaderSet::WaitUntilSettled() noexcept {
 }
 
 ShaderSetState ShaderSet::State() const noexcept {
-    platform::LockGuard lock(gate_);
-    return state_;
+    return static_cast<ShaderSetState>(state_.Load<platform::MemoryOrder::Acquire>());
+}
+
+// gate_를 잡고 부른다. 항목 표를 채운 뒤에 Ready를 적으므로, 잠금 없이 Ready를 본 스레드는 채워진
+// 표를 본다.
+void ShaderSet::SetState(ShaderSetState state) noexcept {
+    state_.Store<platform::MemoryOrder::Release>(static_cast<uint32>(state));
 }
 
 ShaderSetProblem ShaderSet::Problem() const noexcept {
@@ -343,7 +348,7 @@ Result<void> ShaderSet::Validate() noexcept {
 
     problem_ = ShaderSetProblem::None;
     detail_[0] = '\0';
-    state_ = ShaderSetState::Ready;
+    SetState(ShaderSetState::Ready);
     return Result<void>::Success();
 }
 
@@ -356,7 +361,7 @@ Result<uint32> ShaderSet::FindMaterialEntry(uint64 bundleId, uint64 typeNameHash
                                             shader::VertexInputTypeId vertexInputType,
                                             uint32 permutationId) const noexcept {
     platform::LockGuard lock(gate_);
-    if (state_ != ShaderSetState::Ready) {
+    if (State() != ShaderSetState::Ready) {
         return Result<uint32>::Failure(ErrorCode::NotReady);
     }
 
@@ -383,7 +388,7 @@ Result<uint32> ShaderSet::FindMaterialEntry(uint64 bundleId, uint64 typeNameHash
 
 bool ShaderSet::ContainsBundle(uint64 bundleId) const noexcept {
     platform::LockGuard lock(gate_);
-    if (state_ != ShaderSetState::Ready) {
+    if (State() != ShaderSetState::Ready) {
         return false;
     }
 
@@ -457,7 +462,8 @@ bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;
 }
 
-Result<graphics::ShaderHandle> ShaderSet::DeviceShader(uint32 entry) noexcept {
+Result<graphics::ShaderHandle>
+ShaderSet::DeviceShader(uint32 entry, graphics::PipelineCompileContext* compile) noexcept {
     const EntryState* state = nullptr;
     {
         platform::LockGuard lock(gate_);
@@ -465,7 +471,7 @@ Result<graphics::ShaderHandle> ShaderSet::DeviceShader(uint32 entry) noexcept {
             return Result<graphics::ShaderHandle>::Failure(ErrorCode::Destroyed);
         }
 
-        if (state_ != ShaderSetState::Ready) {
+        if (State() != ShaderSetState::Ready) {
             return Result<graphics::ShaderHandle>::Failure(ErrorCode::NotReady);
         }
 
@@ -497,6 +503,7 @@ Result<graphics::ShaderHandle> ShaderSet::DeviceShader(uint32 entry) noexcept {
             view_.Value(state->record, shader::ShaderLibraryValueGlesCopyTable);
     }
 
+    code.compile = compile;
     auto created = desc_.device->CreateShader(code);
     if (!created) {
         return created;
@@ -529,7 +536,7 @@ uint32 ShaderSet::PublishedShaders() const noexcept {
 
 bool ShaderSet::TryAcquireLease() noexcept {
     platform::LockGuard lock(gate_);
-    if (retired_ || state_ != ShaderSetState::Ready) {
+    if (retired_ || State() != ShaderSetState::Ready) {
         return false;
     }
 
@@ -557,15 +564,17 @@ void ShaderSet::Retire() noexcept {
     }
 
     retired_ = true;
+    // 장치 셰이더를 놓기 전에 적는다. 나중에 적으면, 놓은 셰이더를 장치가 거절한 것을 본 작업
+    // 스레드가 집합은 아직 Ready라고 읽어 셰이더의 잘못으로 기억한다.
+    if (State() == ShaderSetState::Ready) {
+        SetState(ShaderSetState::Retired);
+    }
+
     for (EntryState& state : entries_) {
         const uint64 bits = platform::AtomicExchange(&state.published, uint64{0});
         if (bits != 0) {
             desc_.device->Retire(UnpackHandle(bits));
         }
-    }
-
-    if (state_ == ShaderSetState::Ready) {
-        state_ = ShaderSetState::Retired;
     }
 }
 

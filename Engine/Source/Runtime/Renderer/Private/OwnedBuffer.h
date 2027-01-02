@@ -25,6 +25,11 @@ Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTab
                                        const graphics::BufferDesc& desc, Span<const uint8> contents,
                                        const char* name) noexcept;
 
+// 내용이 모두 0인 버퍼를 만든다(Device::CreateZeroedBuffer). 나머지는 위와 같다.
+Result<RenderHandle> CreateOwnedZeroedBuffer(graphics::Device& device, RenderHandleTable& handles,
+                                             const graphics::BufferDesc& desc,
+                                             const char* name) noexcept;
+
 // handle을 retired에 넘기고 비운다(null이면 무동작). 넘기지 못하면 Log Error다.
 void HandBackResource(RenderHandle& handle, Array<RenderHandle>& retired,
                       const char* name) noexcept;
