@@ -113,7 +113,8 @@ inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
 // 모두 저장과 지나온 자리로 가기다(UE "MainFrame.SaveAll"·"Icons.CircleArrowLeft"·
 // "Icons.CircleArrowRight" — Asset Browser 도구 막대, Rocks가 그린 SVG).
 inline constexpr VectorImageKey SaveAll = VectorImageKey::FromPath("Common/SaveAll");
-inline constexpr VectorImageKey CircleArrowLeft = VectorImageKey::FromPath("Common/CircleArrowLeft");
+inline constexpr VectorImageKey CircleArrowLeft =
+    VectorImageKey::FromPath("Common/CircleArrowLeft");
 inline constexpr VectorImageKey CircleArrowRight =
     VectorImageKey::FromPath("Common/CircleArrowRight");
 // 고치기와 다시 읽기다(UE "Icons.Edit"·"Icons.Refresh").
