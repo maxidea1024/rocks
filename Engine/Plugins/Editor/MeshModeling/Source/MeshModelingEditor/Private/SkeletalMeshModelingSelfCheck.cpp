@@ -4,6 +4,7 @@
 
 #include "SkeletalMeshModelingSelfCheck.h"
 
+#include "EditedMeshPreview.h"
 #include "MeshModelingEditorLog.h"
 #include "SkeletalMeshModeling.h"
 #include "Toolbox/MeshToolOverlay.h"
@@ -12,8 +13,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <DynamicMesh/DynamicMesh.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMesh/MeshEditorHost.h>
 #include <MeshModelingTools/MeshToolSession.h>
@@ -101,6 +102,7 @@ void CheckTool(SkeletalMeshModeling& modeling, const DynamicMesh& original,
 
     Expect(modeling.Overlay()->IsShown(), "the viewport shows the accept buttons", passed);
     Expect(!HasSamePositions(editing.ShownMesh(), original), "the tool moves the vertices", passed);
+    Expect(modeling.Preview().IsShown(), "the viewport draws the result of the tool", passed);
     Expect(context.capture.Execute(ToolCaptureName), "the capture of the tool is written", passed);
 
     modeling.AcceptTool(false);

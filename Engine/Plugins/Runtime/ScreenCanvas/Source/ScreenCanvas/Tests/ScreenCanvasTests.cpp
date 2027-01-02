@@ -427,6 +427,7 @@ struct WorldBench {
                        : Span<const ui::PaintBox>{};
     }
 
+    CanvasSettings settings;
     SystemAllocator allocator;
     test::NFailAllocator failing;
     TypeRegistry types;

@@ -154,13 +154,21 @@ Result<void> EditedMeshPreview::Show(const SharedPtr<const SkinnedMeshShared>& l
     World& world = scene->GetWorld();
     const uint64 revision = editing_.ShownRevision();
     if (moved.Value() || revision != shownRevision_ || !shown_) {
-        // 도는 중에 실패하면 다음에 다시 입힌다.
+        // 메시가 바뀌었으면 번호와 이음매까지 새로 베낀 뒤 입힌다. 도는 중에 실패하면 다음에 다시
+        // 한다.
+        const bool copies = revision != shownRevision_;
         shownRevision_ = 0;
         const MeshPose pose{.bones = bones_.View(), .morphWeights = morphs_.View()};
         const DynamicMesh& mesh = editing_.ShownMesh();
         auto posed = world.With<DynamicMeshComponent>(
-            component_, [&mesh, &pose](DynamicMeshComponent& component) noexcept {
-                return component.EditMesh([&mesh, &pose](DynamicMesh& drawn) noexcept {
+            component_, [&mesh, &pose, copies](DynamicMeshComponent& component) noexcept {
+                return component.EditMesh([&mesh, &pose, copies](DynamicMesh& drawn) noexcept {
+                    if (copies) {
+                        if (auto copied = drawn.CopyFrom(mesh); !copied) {
+                            return copied;
+                        }
+                    }
+
                     return PoseMesh(mesh, pose, drawn);
                 });
             });

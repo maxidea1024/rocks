@@ -100,7 +100,10 @@ public:
             return copied;
         }
 
-        return out.transforms.TryAppend(from.transforms.View().Slice(first, count));
+        // 번호보다 많은 변환은 마지막 구간에 그대로 낸다. 수가 어긋난 자료를 만든다.
+        const bool isLast = first + count == from.ids.Size();
+        const usize transforms = isLast ? from.transforms.Size() - first : count;
+        return out.transforms.TryAppend(from.transforms.View().Slice(first, transforms));
     }
 
     ObjectHandle owner;
@@ -134,7 +137,8 @@ struct TestSavedInstances {
         SpawnParams params;
         params.level = level;
         params.transient = transient;
-        params.entityGuid = Guid{0x5341564544000000ull, 1};
+        // 저장하지 않는 Actor에는 Guid를 정해 줄 수 없다.
+        params.entityGuid = transient ? Guid{} : Guid{0x5341564544000000ull, 1};
         auto spawned = world.SpawnActor<Actor>(params);
         if (!spawned) {
             return false;
