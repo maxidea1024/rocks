@@ -30,7 +30,7 @@
 
 #### 16.45.14 PF10g 선택한 Actor를 prefab으로 만들기
 
-상태: 설계 초안. 구현 전에 교차 검증한다.
+상태: 세부 설계는 [42장](42-Pf10gMakePrefab.ko.md) 16.45.21절이다.
 
 UE의 Level Instance 만들기(`ULevelInstanceSubsystem::CreateLevelInstanceFrom`, `LevelInstanceSubsystem.cpp:1343`)에 대응한다. UE는 고른 Actor를 새 레벨로 옮기고 그 자리에 인스턴스 하나를 둔다. 기준점은 넷이다(`ELevelInstancePivotType`: 바닥 가운데, 가운데, 고른 Actor, World 원점). 기본은 바닥 가운데다. UE에서는 되돌릴 수 없지만 Rocks는 레벨 쪽을 되돌린다.
 
