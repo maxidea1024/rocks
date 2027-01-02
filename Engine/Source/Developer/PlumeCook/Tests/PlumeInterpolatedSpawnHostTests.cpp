@@ -253,14 +253,15 @@ struct IhCompile {
         return BenchCompile(bench, system.system, function.Emitters());
     }
 
-    // 컴파일이 성공했는가(실패면 메시지를 찍는다). 경고는 막지 않는다: System State의
-    // System.CurrentLoopDelay 경고가 늘 붙는다(PU6에서 정리 — 24.85절).
+    // 컴파일이 성공하고 메시지가 없는가(아니면 메시지를 찍는다). 지연 없는 System State와 Emitter
+    // State 조합의 System.CurrentLoopDelay 읽기는 처음 값 0이라 경고가 없다(06.12.11 uniform 근원
+    // 4a, PUD553).
     bool Clean() const noexcept {
-        if (!compiled.succeeded) {
+        if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
             compiled.PrintMessages();
         }
 
-        return compiled.succeeded;
+        return compiled.succeeded && compiled.messages.IsEmpty();
     }
 
     IhSystem system;

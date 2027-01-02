@@ -107,6 +107,8 @@ struct PolytePageStreaming::Mesh {
     RenderStreamSource* source = nullptr;
     bool tracked = true;
     bool ready = false;
+    // 마지막으로 루트 page를 올리려 했을 때 자리가 없었다.
+    bool noRootSpace = false;
     // 포기한 page가 있다.
     bool hasFailedPages = false;
     bool failureReported = false;
@@ -479,6 +481,7 @@ void PolytePageStreaming::ReleasePages(Mesh& mesh) noexcept {
     }
 
     mesh.ready = false;
+    mesh.noRootSpace = false;
     mesh.hasFailedPages = false;
 }
 
@@ -498,7 +501,7 @@ Result<void> PolytePageStreaming::Update() noexcept {
         for (uint32 row = 0; updated && row < meshes_.Size(); ++row) {
             Mesh* mesh = meshes_[row].Get();
             if (mesh != nullptr && mesh->tracked && !mesh->ready &&
-                uploadData_.Size() < PolyteMaxUploadBytes) {
+                (uploadData_.IsEmpty() || uploadData_.Size() < uploadLimit_)) {
                 updated = InstallRoots(row, *mesh);
             }
         }
@@ -731,6 +734,7 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
             return placed;
         }
 
+        mesh.noRootSpace = true;
         if (!noRootSpaceReported_) {
             noRootSpaceReported_ = true;
             Log::Warning(LogRenderer,
@@ -759,6 +763,7 @@ Result<void> PolytePageStreaming::InstallRoots(uint32 row, Mesh& mesh) noexcept 
     }
 
     mesh.ready = true;
+    mesh.noRootSpace = false;
     EncodeRow(row, mesh);
     return Result<void>::Success();
 }
@@ -843,7 +848,8 @@ Result<bool> PolytePageStreaming::FinishRead(Read& read, uint32& installed) noex
         }
     }
 
-    if (installed >= PolyteMaxPagesPerUpdate || uploadData_.Size() >= PolyteMaxUploadBytes) {
+    if (installed >= PolyteMaxPagesPerUpdate ||
+        (!uploadData_.IsEmpty() && uploadData_.Size() >= uploadLimit_)) {
         return Out::Success(false);
     }
 
@@ -1332,6 +1338,15 @@ void PolytePageStreaming::MarkUploaded() noexcept {
     dirtyLeaves_.Clear();
     dirtyMeshes_.Clear();
     dirtyAttachments_.Clear();
+}
+
+uint32 PolytePageStreaming::WaitingRootMeshes() const noexcept {
+    uint32 waiting = 0;
+    for (const UniquePtr<Mesh>& mesh : meshes_) {
+        waiting += mesh != nullptr && mesh->tracked && !mesh->ready && !mesh->noRootSpace ? 1u : 0u;
+    }
+
+    return waiting;
 }
 
 PolyteStreamingStats PolytePageStreaming::Stats() const noexcept {

@@ -861,6 +861,10 @@ Result<void> World::RegisterComponentNow(ObjectHandle component) noexcept {
     auto registered =
         With<Component>(component, [](Component& value) noexcept { return value.OnRegister(); });
     if (!registered) {
+        // World가 이 Component만 정리하고 Actor는 그대로 둔다. 알리지 않으면 까닭을 알 길이 없다.
+        Log::Warning(LogWorld,
+                     "Component #{Slot} could not register ({Error}) and is removed from its actor",
+                     component.slot, ErrorCodeName(registered.Error()));
         return registered;
     }
 

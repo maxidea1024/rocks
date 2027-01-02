@@ -15,7 +15,8 @@ constexpr uint32 MaxComponentsPerKind = 0xFFFF;
 PlumeDataSetLayout::PlumeDataSetLayout() noexcept : variables_(detail::PlumeAllocator()) {
 }
 
-Result<int32> PlumeDataSetLayout::AddVariable(StringView name, PlumeTypeId type) noexcept {
+Result<int32> PlumeDataSetLayout::AddVariable(StringView name, PlumeTypeId type,
+                                              PlumeHalfColumns halfColumns) noexcept {
     const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
     if (name.IsEmpty() || layout == nullptr || !layout->IsDataSetType()) {
         return Result<int32>::Failure(ErrorCode::InvalidArgument);
@@ -25,9 +26,12 @@ Result<int32> PlumeDataSetLayout::AddVariable(StringView name, PlumeTypeId type)
         return Result<int32>::Failure(ErrorCode::AlreadyExists);
     }
 
-    const uint32 floats = static_cast<uint32>(layout->floatOffsets.Size());
+    const uint32 widened = halfColumns == PlumeHalfColumns::Float
+                               ? static_cast<uint32>(layout->halfOffsets.Size())
+                               : 0u;
+    const uint32 floats = static_cast<uint32>(layout->floatOffsets.Size()) + widened;
     const uint32 ints = static_cast<uint32>(layout->int32Offsets.Size());
-    const uint32 halves = static_cast<uint32>(layout->halfOffsets.Size());
+    const uint32 halves = static_cast<uint32>(layout->halfOffsets.Size()) - widened;
     if (floatCount_ + floats > MaxComponentsPerKind || int32Count_ + ints > MaxComponentsPerKind ||
         halfCount_ + halves > MaxComponentsPerKind) {
         return Result<int32>::Failure(ErrorCode::CapacityExceeded);

@@ -232,6 +232,14 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
                                                    PlumePreviousUniformPrefix.ByteCount());
         }
 
+        // 시스템 단계의 컬렉션 읽기는 인스턴스 매개변수다(12.12.10절 — 묶음 공유 uniform이면 첫
+        // 인스턴스 값을 모두가 읽는다).
+        if (source.kind == PlumeUniformSourceKind::Collection &&
+            (script.role == PlumeScriptRole::SystemSpawn ||
+             script.role == PlumeScriptRole::SystemUpdate)) {
+            return CompiledWriteInvalid("a system stage uniform reads a parameter collection");
+        }
+
         auto written = CompiledWriteSourceIndex(compiled, sourceName, source, names, collections);
         if (!written) {
             return Result<void>::Failure(written.Error());
@@ -254,7 +262,7 @@ Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem
 }
 
 // 스크립트 하나의 인스턴스 매개변수 표다(이름·타입·근원 — 8.15.4절). 근원은 Engine·User·
-// Unbound만이다.
+// Collection·Unbound만이다(Collection은 형식 16 — 12.12.10절).
 Result<void> CompiledWriteInstanceParameters(ByteWriter& writer,
                                              const PlumeCompiledSystem& compiled,
                                              const PlumeCompiledScript& script,
@@ -269,8 +277,7 @@ Result<void> CompiledWriteInstanceParameters(ByteWriter& writer,
         const PlumeCompiledParameter& parameter = script.parameters[index];
         const PlumeUniformSource& source = script.parameterSources[index];
         if (source.kind == PlumeUniformSourceKind::InstanceAttribute ||
-            source.kind == PlumeUniformSourceKind::LiveConstant ||
-            source.kind == PlumeUniformSourceKind::Collection) {
+            source.kind == PlumeUniformSourceKind::LiveConstant) {
             return CompiledWriteInvalid("parameter source kind is not allowed");
         }
 

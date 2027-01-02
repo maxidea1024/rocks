@@ -78,6 +78,7 @@ Result<ObjectHandle> World::RestoreActorOrLevelScript(ObjectHandle level,
     RestoreActorPrepare prepare{allocator_, snapshot, imports, clustered ? level : ObjectHandle{}};
     ObjectGraphLoadOptions options;
     options.imports = imports;
+    options.importTypes = onLoaded.importTypes;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;
@@ -258,6 +259,7 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     ObjectGraphLoadOptions options;
     options.baseOuter = actor;
     options.imports = imports;
+    options.importTypes = onLoaded.importTypes;
     options.revive = &hold;
     options.worldOnlyCreationKey = CreationKey();
     options.keepUnresolvedEventBindings = true;

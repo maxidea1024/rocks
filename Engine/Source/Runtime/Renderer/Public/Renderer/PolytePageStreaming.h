@@ -92,6 +92,12 @@ public:
         loadAll_ = loadAll;
     }
 
+    // 갱신 하나에 올리는 byte의 상한이다. 0이면 갱신마다 메시 하나의 루트 page만 올린다. 시험이
+    // 여러 갱신에 나눠 올리게 할 때 줄인다.
+    void SetUploadLimit(uint64 bytes) noexcept {
+        uploadLimit_ = bytes;
+    }
+
     // 셰이더가 적은 요청 판을 받는다. words의 번호는 요청 번호이고 값은 Shared/PolyteLayout.h
     // PolyteRequestPrimary의 주석이 정한다. 모자란 끝은 요청이 없는 것이고, 그사이 다른 메시가 받은
     // 번호는 그 메시의 요청으로 본다(다음 요청이 바로잡는다). 오류: 할당 실패(다음 요청이
@@ -129,6 +135,11 @@ public:
 
     // 루트 page가 올라와 그릴 수 있는가다. 마지막 Update의 결과다.
     bool IsReady(uint32 row) const noexcept;
+
+    // 루트 page가 다음 갱신에 올라올 메시의 수다. 그동안 그 메시는 대체 메시로 그린다. 한 번만 찍는
+    // 그림(반사 캡처)은 이 값이 0이 될 때까지 기다린다. 자리가 없어 올리지 못한 메시는 기다려도
+    // 올라온다는 보장이 없으므로 세지 않는다.
+    uint32 WaitingRootMeshes() const noexcept;
 
     // 행의 page가 마지막으로 올라온 번호다. 메시와 갱신을 통틀어 커지기만 하므로, 같으면 이전에
     // 그린 것보다 자세한 모양이 없다. page를 내릴 때는 바꾸지 않는다: 이미 그린 그림이 더 자세하고,
@@ -326,6 +337,7 @@ private:
     PolyteStreamingQuality quality_;
     // 마지막으로 준 RevisionOf의 번호다.
     uint64 revision_ = 0;
+    uint64 uploadLimit_ = PolyteMaxUploadBytes;
     bool noRootSpaceReported_ = false;
     bool poolFullReported_ = false;
     bool loadAll_ = false;

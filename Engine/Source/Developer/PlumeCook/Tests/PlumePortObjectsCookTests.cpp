@@ -95,8 +95,9 @@ constexpr float PortRunScaleInput = 2.0f;
 constexpr StringView PortRuntimeMissingUser = "User.Missing";
 constexpr StringView PortRuntimeCountError =
     "Plume system {System} has {Objects} port objects for {Sources} port sources";
+// 시스템과 컬렉션 값이 함께 쓰는 꼴이다(Kind system — PlumeMakeRuntimePort, 12.12.4절).
 constexpr StringView PortRuntimeObjectError =
-    "Plume system {System} port {Index} ({Name}) has no usable runtime object ({Error})";
+    "Plume {Kind} {Owner} port {Index} ({Name}) has no usable runtime object ({Error})";
 constexpr StringView PortRuntimeRegistryError =
     "Plume system {System} has data ports but no object registry to read them";
 constexpr StringView PortCookDefaultInvalid =

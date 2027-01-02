@@ -448,8 +448,8 @@ TEST(PlumeCook_SimulationHostNaturalDeactivate) {
 }
 
 // 기본 모듈 시스템(Spawn Rate + Initialize Particle + Gravity·Solve·Particle State)의 보간 생성
-// 컴파일(08.18.6절 PU5d1): 컴파일이 성공하고(System State의 System.CurrentLoopDelay 경고는 PU6에서
-// 정리 — 허용) 입자 생성 역할은 ParticleSpawnInterpolated다. 모듈
+// 컴파일(08.18.6절 PU5d1): 컴파일이 메시지 없이 성공하고(System.CurrentLoopDelay 읽기는 처음 값 0 —
+// PUD553) 입자 생성 역할은 ParticleSpawnInterpolated다. 모듈
 // 입력(LiveConstant)은 이전 값 짝이 없다(근원 종류 — 8.18.1절). 같은 설정으로 돌리면 이미터가
 // Active로 입자를 만든다.
 TEST(PlumeCook_SimulationHostInterpolatedModules) {
@@ -461,11 +461,12 @@ TEST(PlumeCook_SimulationHostInterpolatedModules) {
     function.Finish(false, false);
     function.entries[0].interpolatedSpawn = PlumeInterpolatedSpawnMode::Interpolation;
     BenchCompile compiled(bench, system.system, function.Emitters());
-    if (!compiled.succeeded) {
+    if (!compiled.succeeded || !compiled.messages.IsEmpty()) {
         compiled.PrintMessages();
     }
 
     REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
     const PlumeCompiledSystemData& data = compiled.data;
     REQUIRE(data.emitters.Size() == 1);
     const PlumeCompiledScriptData& spawn = data.emitters[0].particleSpawn;
