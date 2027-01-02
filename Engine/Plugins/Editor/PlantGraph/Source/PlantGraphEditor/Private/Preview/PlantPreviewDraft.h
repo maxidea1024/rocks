@@ -1,0 +1,82 @@
+#pragma once
+
+#include <Core/CancelToken.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <Material/MaterialBase.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/SoftObjectRef.h>
+#include <PlantGraphTools/Graph/PlantValue.h>
+#include <ProceduralMesh/ProceduralMeshSection.h>
+
+// 노드의 결과를 화면에 놓을 모양으로 바꾼다(Docs/Design/Foliage 21.5절). World와 에셋을 만지지
+// 않으므로 계산하는 스레드에서 부른다.
+namespace rocks::plant {
+
+// 머티리얼 하나로 그리는 줄기다.
+struct PlantPreviewTrunk {
+    explicit PlantPreviewTrunk(Allocator& allocator) noexcept
+        : section(allocator), material(allocator) {
+    }
+
+    ProceduralMeshSection section;
+    // 빈 것일 수 있다.
+    SoftObjectRef<MaterialBase> material;
+};
+
+// 메시 하나로 그리는 잎들이다.
+struct PlantPreviewLeaves {
+    explicit PlantPreviewLeaves(Allocator& allocator) noexcept
+        : mesh(allocator), transforms(allocator) {
+    }
+
+    SoftObjectRef<StaticMesh> mesh;
+    Array<Transform> transforms;
+};
+
+// 아래 줄에 적는 수다.
+struct PlantPreviewCounts {
+    usize points = 0;
+    usize branches = 0;
+    usize bones = 0;
+    usize leaves = 0;
+    usize trunkTriangles = 0;
+
+    bool operator==(const PlantPreviewCounts& other) const noexcept = default;
+};
+
+struct PlantPreviewDraft {
+    // 뼈대를 원통으로 그릴 때의 정점 상한이다. 줄기 메시의 상한과 같다.
+    static constexpr usize MaxVertices = 4000000;
+    // 뼈대를 그리는 원통의 각의 수다.
+    static constexpr uint32 TubeSides = 6;
+
+    explicit PlantPreviewDraft(Allocator& allocator) noexcept
+        : trunks(allocator), leaves(allocator), seeds(allocator) {
+    }
+
+    // 비지 않은 것만 있다.
+    Array<PlantPreviewTrunk> trunks;
+    Array<PlantPreviewLeaves> leaves;
+    // 씨앗의 자리다. 결과가 씨앗일 때만 있다.
+    Array<Vec3> seeds;
+    PlantPreviewCounts counts;
+    // 잎의 크기는 들지 않는다. 그릴 것이 없으면 Box::Empty다.
+    Box<float> bounds = Box<float>::Empty();
+    // 정점이 너무 많아 줄기를 뺐는지다.
+    bool isTooLarge = false;
+};
+
+// 사용 예:
+//   PlantPreviewDraft draft(allocator);
+//   if (auto built = BuildPlantPreview(output.values[0], cancel, draft); !built) { ... }
+//
+// 씨앗, 뼈대, 메시가 아닌 값이면 아무것도 넣지 않는다. 오류: 취소면 Cancelled, 할당 실패. 실패하면
+// out을 버려야 한다.
+Result<void> BuildPlantPreview(const PlantValue& value, const CancelToken& cancel,
+                               PlantPreviewDraft& out) noexcept;
+
+} // namespace rocks::plant
