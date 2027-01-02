@@ -182,7 +182,10 @@ void ScreenCanvas::DrawText(StringView text, Vec2 position,
         return;
     }
 
-    if (!position.IsFinite() || !options.color.IsFinite()) {
+    const LinearColor outline =
+        options.font.outline.color.Resolve(target_.list.Theme(), target_.list.ColorContext());
+    if (!position.IsFinite() || !options.color.IsFinite() || !outline.IsFinite() ||
+        (options.shadow && (!options.shadowOffset.IsFinite() || !options.shadowColor.IsFinite()))) {
         Note(ErrorCode::InvalidArgument);
         return;
     }
@@ -327,6 +330,16 @@ void ScreenCanvas::DrawMesh(Span<const ScreenVertex> vertices, const ui::PaintMe
     if (vertices.Size() % 3 != 0) {
         Note(ErrorCode::InvalidArgument);
         return;
+    }
+
+    // 뒤 묶음이 잘못되어 앞 묶음만 남지 않게 먼저 모두 본다.
+    if (vertices.Size() > BatchPoints) {
+        for (const ScreenVertex& vertex : vertices) {
+            if (!vertex.position.IsFinite() || !vertex.uv.IsFinite() || !vertex.color.IsFinite()) {
+                Note(ErrorCode::InvalidArgument);
+                return;
+            }
+        }
     }
 
     for (usize first = 0; first < vertices.Size(); first += BatchPoints) {

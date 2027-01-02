@@ -11,10 +11,10 @@ constexpr LogCategory LogUiBlend{"UiRender"};
 } // namespace
 
 void UiBlendPipelines::Prepare(graphics::Device& device, render::ShaderSet& shaders,
-                               graphics::PixelFormat format, PaintBlend blend, UiBlendSource source,
+                               graphics::PixelFormat format, const UiBlendDraw& draw,
                                const UiPipelineStencil& stencil) noexcept {
     usize index = 0;
-    if (!IndexOf(blend, source, stencil.mode, index)) {
+    if (!IndexOf(draw, stencil.mode, index)) {
         return;
     }
 
@@ -23,26 +23,30 @@ void UiBlendPipelines::Prepare(graphics::Device& device, render::ShaderSet& shad
         return;
     }
 
-    auto created =
-        DrawBatchRenderer::CreateBlendPipeline(device, shaders, format, blend, source, stencil);
+    auto created = draw.rounded
+                       ? DrawBatchRenderer::CreateRoundedPicturePipeline(device, shaders, format,
+                                                                         draw.source, stencil)
+                       : DrawBatchRenderer::CreateBlendPipeline(device, shaders, format, draw.blend,
+                                                                draw.source, stencil);
     if (!created) {
         slot.failed = true;
         Log::Error(LogUiBlend,
-                   "The UI pipeline for blend mode {Blend} on the {Format} target could not be "
-                   "created ({Error}); these draws are skipped until the UI shaders are reloaded",
-                   static_cast<uint32>(blend), graphics::PixelFormatName(format),
-                   ErrorCodeName(created.Error()));
+                   "The UI {Shape} pipeline for blend mode {Blend} and source {Source} on the "
+                   "{Format} target could not be created ({Error}); these draws are skipped until "
+                   "the UI shaders are reloaded",
+                   draw.rounded ? StringView("rounded box") : StringView("box"),
+                   static_cast<uint32>(draw.blend), static_cast<uint32>(draw.source),
+                   graphics::PixelFormatName(format), ErrorCodeName(created.Error()));
         return;
     }
 
     slot.pipeline = created.Value();
 }
 
-graphics::PipelineHandle UiBlendPipelines::Find(PaintBlend blend, UiBlendSource source,
+graphics::PipelineHandle UiBlendPipelines::Find(const UiBlendDraw& draw,
                                                 UiStencilMode stencil) const noexcept {
     usize index = 0;
-    return IndexOf(blend, source, stencil, index) ? slots_[index].pipeline
-                                                  : graphics::PipelineHandle{};
+    return IndexOf(draw, stencil, index) ? slots_[index].pipeline : graphics::PipelineHandle{};
 }
 
 void UiBlendPipelines::Retire(graphics::Device& device) noexcept {
@@ -55,7 +59,7 @@ void UiBlendPipelines::Retire(graphics::Device& device) noexcept {
     }
 }
 
-bool UiBlendPipelines::IndexOf(PaintBlend blend, UiBlendSource source, UiStencilMode stencil,
+bool UiBlendPipelines::IndexOf(const UiBlendDraw& draw, UiStencilMode stencil,
                                usize& index) noexcept {
     usize mode = 0;
     switch (stencil) {
@@ -72,13 +76,15 @@ bool UiBlendPipelines::IndexOf(PaintBlend blend, UiBlendSource source, UiStencil
         return false;
     }
 
-    const auto blendIndex = static_cast<usize>(blend);
-    const auto sourceIndex = static_cast<usize>(source);
-    if (blendIndex >= PaintBlendCount || sourceIndex >= UiBlendSourceCount) {
+    const auto blendIndex = static_cast<usize>(draw.blend);
+    const auto sourceIndex = static_cast<usize>(draw.source);
+    if (blendIndex >= PaintBlendCount || sourceIndex >= UiBlendSourceCount ||
+        (draw.rounded && draw.blend != PaintBlend::Translucent)) {
         return false;
     }
 
-    index = (blendIndex * UiBlendSourceCount + sourceIndex) * ModeCount + mode;
+    const usize shape = draw.rounded ? usize{PaintBlendCount} : blendIndex;
+    index = (shape * UiBlendSourceCount + sourceIndex) * ModeCount + mode;
     return true;
 }
 

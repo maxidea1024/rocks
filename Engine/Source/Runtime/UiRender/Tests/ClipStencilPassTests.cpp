@@ -735,6 +735,64 @@ TEST(UiRender_BlendPipelinesAreMadeOnFirstUse) {
     CHECK(device.LivePipelines() == 0);
 }
 
+// 한 채널 텍스처는 읽는 방식에 맞는 파이프라인으로 그린다: 회색 그림, 덮임률을 섞는 방법과 함께
+// 쓰기, 둥근 상자에 곱하기. 처음 그릴 때 만들고, 섞을 수 없는 표면은 그리지 않는다.
+TEST(UiRender_SingleChannelPicturesGetTheirOwnPipelines) {
+    StencilBench stencil;
+    REQUIRE(stencil.ready);
+    StencilDevice& device = stencil.bench.device;
+    Allocator& allocator = stencil.bench.allocator;
+    LaneUiRenderer renderer(allocator, stencil.bench.lane, stencil.bench.laneRenderer);
+    const uint8 pixel[] = {0x80};
+    auto picture =
+        renderer.CreateTexture({.width = 1, .height = 1, .format = UiTextureFormat::R8}, pixel);
+    REQUIRE(picture);
+    REQUIRE(stencil.bench.Settle());
+    const render::RenderHandle handle = renderer.HandleOf(picture.Value());
+
+    struct Case {
+        UiTextureSampling sampling;
+        PaintBlend blend = PaintBlend::Translucent;
+        bool rounded = false;
+        // 이 명령이 새로 만드는 파이프라인 수와 그려지는지다.
+        uint32 made = 0;
+        bool drawn = true;
+    };
+    constexpr Case Cases[] = {
+        {.sampling = UiTextureSampling::Mask},
+        {.sampling = UiTextureSampling::Mask, .blend = PaintBlend::Additive, .made = 1},
+        {.sampling = UiTextureSampling::Mask, .rounded = true, .made = 1},
+        {.sampling = UiTextureSampling::Grayscale, .made = 1},
+        {.sampling = UiTextureSampling::Grayscale, .blend = PaintBlend::Opaque, .made = 1},
+        {.sampling = UiTextureSampling::Grayscale, .rounded = true, .made = 1},
+        {.sampling = UiTextureSampling::Grayscale},
+        {.sampling = UiTextureSampling::Premultiplied,
+         .blend = PaintBlend::Additive,
+         .drawn = false},
+    };
+    uint32 live = testing::UiOpenPipelineCount;
+    for (const Case& test : Cases) {
+        ZoneQuadBatch batch(allocator);
+        batch.AddQuad({{0, 0}, {8, 8}}, 0, 0);
+        REQUIRE(batch.ok);
+        batch.commands[0].resource = picture.Value();
+        batch.commands[0].blend = test.blend;
+        batch.commands[0].roundedBox = test.rounded;
+        const UiFrameTexture textures[] = {{.handle = handle, .sampling = test.sampling}};
+        UiFrameBatch frame = batch.Frame();
+        frame.textures = textures;
+        const usize from = device.DrawDepthStates().Size();
+        REQUIRE(stencil.Draw(frame) == ErrorCode::None);
+        live += test.made;
+        CHECK(device.LivePipelines() == live);
+        CHECK(device.DrawDepthStates().Size() == from + (test.drawn ? 1u : 0u));
+    }
+
+    CHECK(device.ValidationErrorCount() == 0);
+    renderer.ReleaseTexture(picture.Value());
+    stencil.bench.laneRenderer.Close(device);
+}
+
 // 깊이·stencil 형식이 없는 장치: 회전 clip 명령은 그리지 않고(경계 상자로 그리지 않는다) 수를
 // 센다. 나머지 명령은 깊이 없이 그린다.
 TEST(UiRender_ClipStencilSkipsZonesWithoutADepthFormat) {

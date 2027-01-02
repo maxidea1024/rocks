@@ -191,8 +191,9 @@ private:
                  const ScreenTextOptions& options) noexcept;
     // 놓은 글이 쓰는 페이지를 찾는다. 모두 준비되었으면 참이다.
     bool FindPages(ScreenCanvasFont& font) noexcept;
+    // margin은 거리장 글자의 칸을 사방으로 넓히는 픽셀 수다.
     void DrawQuads(const ScreenCanvasFont& font, Vec2 position, LinearColor color,
-                   const ui::PaintDistanceField& field) noexcept;
+                   const ui::PaintDistanceField& field, float margin) noexcept;
     void DrawPrebakedText(ScreenCanvasFont& font, StringView text, Vec2 position,
                           const ScreenTextOptions& options) noexcept;
     void DrawImage(ui::UiAssetKey key, bool material, const Box2<float>& rect,

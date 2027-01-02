@@ -1,5 +1,6 @@
 #include "ScreenCanvasTestSupport.h"
 
+#include <Base/NumericLimits.h>
 #include <Font/Font.h>
 #include <WorldText/Tests/TextRenderBench.h>
 
@@ -124,10 +125,16 @@ TEST(ScreenCanvas_OutlinesDistanceFieldText) {
     REQUIRE(bench.Boxes().Size() == 2);
     const ui::PaintDistanceField& edge = bench.Boxes()[0].distanceField;
     const ui::PaintDistanceField& fill = bench.Boxes()[1].distanceField;
-    CHECK(fill.mode == ui::PaintDistanceFieldMode::Sdf && fill.multichannel);
+    CHECK(fill.mode == ui::PaintDistanceFieldMode::Sdf && !fill.multichannel);
     CHECK(fill.pixelSpread == 8.0f && fill.emSpread == 0.5f && fill.bias == 0.5f);
     // 반경 4화소 가운데 2화소다.
     CHECK(edge.bias == 0.25f && edge.pixelSpread == fill.pixelSpread);
+    // 칸은 글자에 꼭 맞으므로 외곽선의 칸만 2화소씩 넓다. uv도 같은 비율로 넓다.
+    const ui::PaintBox& wide = bench.Boxes()[0];
+    const ui::PaintBox& tight = bench.Boxes()[1];
+    CHECK(tight.geometry.size == Vec2(8, 10) && wide.geometry.size == Vec2(12, 14));
+    CHECK(wide.uvStart.x == tight.uvStart.x - (tight.uvEnd.x - tight.uvStart.x) * 0.25f);
+    CHECK(wide.uvEnd.x == tight.uvEnd.x + (tight.uvEnd.x - tight.uvStart.x) * 0.25f);
 
     // 구운 거리보다 두꺼우면 그 거리까지 그린다.
     bench.list.Clear();
@@ -136,7 +143,37 @@ TEST(ScreenCanvas_OutlinesDistanceFieldText) {
     REQUIRE(bench.Boxes().Size() == 2);
     CHECK(bench.Boxes()[0].distanceField.bias > 0.0f &&
           bench.Boxes()[0].distanceField.bias < 0.05f);
+    // 넓힌 칸은 구울 때 적어 둔 여백을 넘지 않는다. 더 넓히면 이웃 글자가 보인다.
+    CHECK(bench.Boxes()[0].geometry.size == Vec2(12, 14));
     CHECK(canvas.FirstError() == ErrorCode::None);
+}
+
+// 유한하지 않은 값은 기록하기 전에 거절한다. 기록하면 창 전체가 그려지지 않는다.
+TEST(ScreenCanvas_RejectsBadTextValues) {
+    const float notFinite = NumericLimits<float>::Max() * 2.0f;
+    FontBench bench(4.0f);
+    REQUIRE(bench.ready);
+    ScreenTextOptions shadow = With(TestFonts::Plain);
+    shadow.shadow = true;
+    shadow.shadowOffset = {notFinite, 0};
+    ScreenTextOptions tinted = With(TestFonts::Plain);
+    tinted.shadow = true;
+    tinted.shadowColor = {0, 0, 0, notFinite};
+    ScreenTextOptions outlined = With(TestFonts::Plain);
+    outlined.font.outline.size = 1.0f;
+    outlined.font.outline.color = ui::ColorRef::Specified({notFinite, 0, 0, 1});
+    {
+        ScreenCanvas canvas(bench.target);
+        canvas.DrawText("A", {}, With(TestFonts::Plain));
+    }
+
+    REQUIRE(bench.Settle());
+    for (const ScreenTextOptions& options : {shadow, tinted, outlined}) {
+        ScreenCanvas canvas(bench.target);
+        canvas.DrawText("A", {}, options);
+        CHECK(canvas.FirstError() == ErrorCode::InvalidArgument);
+        CHECK(bench.Boxes().IsEmpty());
+    }
 }
 
 // 필요할 때 그리는 글꼴은 UI 글꼴 서비스가 그리고, 잘못된 글꼴은 그리지 않는다.

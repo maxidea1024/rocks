@@ -27,6 +27,8 @@ constexpr float ByteMax = 255.0f;
 constexpr int32 ByteTolerance = 2;
 constexpr uint32 PictureExtent = 8;
 constexpr Color PictureColor{0x90, 0x30, 0xC0, 0x99};
+// 한 채널 그림의 값이다.
+constexpr uint8 ChannelValue = 0x60;
 constexpr Color TintColor{0xE0, 0xFF, 0xA0, 0xC0};
 // 알파가 1이 아니라야 대상 알파를 그대로 두는 것과 덮는 것이 갈린다.
 constexpr Color BackdropColor{0x50, 0x70, 0x40, 0x80};
@@ -41,17 +43,28 @@ enum class BlendShape : uint8 {
     Solid,
     Picture,
     GammaPicture,
+    // R이 덮임률인 텍스처와 회색 그림이다.
+    CoveragePicture,
+    GrayPicture,
     Mesh,
     Count
 };
 constexpr uint32 ShapeCount = static_cast<uint32>(BlendShape::Count);
 constexpr uint32 BoardHeight = CellPixels * ShapeCount;
-constexpr StringView ShapeNames[] = {"solid box", "textured box", "render target box",
-                                     "textured triangles"};
+constexpr StringView ShapeNames[] = {"solid box",    "textured box",  "render target box",
+                                     "coverage box", "grayscale box", "textured triangles"};
 constexpr StringView BlendNames[] = {"Translucent", "Opaque",         "Additive",
                                      "Modulate",    "AlphaComposite", "AlphaHoldout"};
 static_assert(sizeof(ShapeNames) / sizeof(ShapeNames[0]) == ShapeCount);
 static_assert(sizeof(BlendNames) / sizeof(BlendNames[0]) == PaintBlendCount);
+
+struct BlendPictures {
+    UiTextureId color;
+    // color와 같은 그림인 감마 렌더 타깃이다.
+    UiTextureId gamma;
+    UiTextureId coverage;
+    UiTextureId gray;
+};
 
 struct ColorPair {
     float color = 0.0f;
@@ -87,15 +100,33 @@ float LinearOf(LinearColor color, usize channel) noexcept {
     return channel == 0 ? color.r : channel == 1 ? color.g : color.b;
 }
 
+// shape가 읽는 텍스처의 선형 색이다.
+LinearColor PictureOf(BlendShape shape) noexcept {
+    constexpr float Channel = static_cast<float>(ChannelValue) / ByteMax;
+    switch (shape) {
+    case BlendShape::Picture:
+    case BlendShape::GammaPicture:
+    case BlendShape::Mesh:
+        return LinearColor::FromSRGB(PictureColor);
+    case BlendShape::CoveragePicture:
+        return {1, 1, 1, Channel};
+    case BlendShape::GrayPicture:
+        return {Channel, Channel, Channel, 1};
+    case BlendShape::Solid:
+    case BlendShape::Count:
+        break;
+    }
+
+    return {1, 1, 1, 1};
+}
+
 // 한 칸에 보여야 하는 byte들이다(R, G, B, A).
-void ExpectedOf(PaintBlend blend, bool textured, bool gammaTarget,
+void ExpectedOf(PaintBlend blend, BlendShape shape, bool gammaTarget,
                 int32 (&out)[RgbaBytes]) noexcept {
     const LinearColor tint = LinearColor::FromSRGB(TintColor);
-    LinearColor source = tint;
-    if (textured) {
-        const LinearColor picture = LinearColor::FromSRGB(PictureColor);
-        source = {tint.r * picture.r, tint.g * picture.g, tint.b * picture.b, tint.a * picture.a};
-    }
+    const LinearColor picture = PictureOf(shape);
+    const LinearColor source = {tint.r * picture.r, tint.g * picture.g, tint.b * picture.b,
+                                tint.a * picture.a};
 
     const float underAlpha = static_cast<float>(BackdropColor.a) / ByteMax;
     LinearColor mixed;
@@ -106,7 +137,7 @@ void ExpectedOf(PaintBlend blend, bool textured, bool gammaTarget,
         const float under = gammaTarget ? ByteOf(BackdropColor, channel)
                                         : LinearOf(LinearColor::FromSRGB(BackdropColor), channel);
         const ColorPair result = BlendOf(blend, c, source.a, tint.a, {under, underAlpha});
-        *channels[channel] = math::Saturate(result.color);
+        *channels[channel] = math::Clamp(result.color, 0.0f, 1.0f);
         alpha = result.alpha;
     }
 
@@ -116,7 +147,7 @@ void ExpectedOf(PaintBlend blend, bool textured, bool gammaTarget,
         out[channel] = static_cast<int32>(math::Round(value * ByteMax));
     }
 
-    out[RgbChannels] = static_cast<int32>(math::Round(math::Saturate(alpha) * ByteMax));
+    out[RgbChannels] = static_cast<int32>(math::Round(math::Clamp(alpha, 0.0f, 1.0f) * ByteMax));
 }
 
 Geometry CellOf(uint32 column, uint32 row) noexcept {
@@ -125,8 +156,8 @@ Geometry CellOf(uint32 column, uint32 row) noexcept {
                                          static_cast<float>(row) * Cell});
 }
 
-Result<void> RecordCell(PaintList& list, BlendShape shape, PaintBlend blend, UiTextureId picture,
-                        UiTextureId gammaPicture) noexcept {
+Result<void> RecordCell(PaintList& list, BlendShape shape, PaintBlend blend,
+                        const BlendPictures& pictures) noexcept {
     const Geometry geometry = CellOf(static_cast<uint32>(blend), static_cast<uint32>(shape));
     const LinearColor tint = LinearColor::FromSRGB(TintColor);
     if (shape == BlendShape::Mesh) {
@@ -134,16 +165,18 @@ Result<void> RecordCell(PaintList& list, BlendShape shape, PaintBlend blend, UiT
         const PaintPoint corners[] = {{{0, 0}, tint, {0, 0}},       {{Cell, 0}, tint, {1, 0}},
                                       {{Cell, Cell}, tint, {1, 1}}, {{0, 0}, tint, {0, 0}},
                                       {{Cell, Cell}, tint, {1, 1}}, {{0, Cell}, tint, {0, 1}}};
-        return list.TryAddMesh(geometry, corners, {.resource = picture, .blend = blend}, 0);
+        return list.TryAddMesh(geometry, corners, {.resource = pictures.color, .blend = blend}, 0);
     }
 
     PaintBox box;
     box.geometry = geometry;
     box.color = tint;
     box.blend = blend;
-    box.resource = shape == BlendShape::Picture        ? picture
-                   : shape == BlendShape::GammaPicture ? gammaPicture
-                                                       : NoUiTexture;
+    box.resource = shape == BlendShape::Picture           ? pictures.color
+                   : shape == BlendShape::GammaPicture    ? pictures.gamma
+                   : shape == BlendShape::CoveragePicture ? pictures.coverage
+                   : shape == BlendShape::GrayPicture     ? pictures.gray
+                                                          : NoUiTexture;
     return list.TryAddBox(box);
 }
 
@@ -156,8 +189,8 @@ int CheckBoard(Span<const uint8> rgba, bool gammaTarget) noexcept {
     for (uint32 row = 0; row < ShapeCount; ++row) {
         for (uint32 column = 0; column < PaintBlendCount; ++column) {
             int32 expected[RgbaBytes];
-            ExpectedOf(static_cast<PaintBlend>(column),
-                       static_cast<BlendShape>(row) != BlendShape::Solid, gammaTarget, expected);
+            ExpectedOf(static_cast<PaintBlend>(column), static_cast<BlendShape>(row), gammaTarget,
+                       expected);
             const usize pixel = static_cast<usize>(row * CellPixels + SampleY) * BoardWidth +
                                 column * CellPixels + SampleX;
             for (usize channel = 0; channel < RgbaBytes; ++channel) {
@@ -178,14 +211,14 @@ int CheckBoard(Span<const uint8> rgba, bool gammaTarget) noexcept {
     return 0;
 }
 
-// picture와 같은 그림인 gammaPicture(감마 렌더 타깃)를 써서 판 하나를 그리고 본다.
-int CheckTarget(Allocator& allocator, UiRenderer& renderer, UiTextureId picture,
-                UiTextureId gammaPicture, bool gammaTarget) noexcept {
+// 판 하나를 그리고 본다.
+int CheckTarget(Allocator& allocator, UiRenderer& renderer, const BlendPictures& pictures,
+                bool gammaTarget) noexcept {
     PaintList list(allocator);
     for (uint32 row = 0; row < ShapeCount; ++row) {
         for (uint32 column = 0; column < PaintBlendCount; ++column) {
             if (!RecordCell(list, static_cast<BlendShape>(row), static_cast<PaintBlend>(column),
-                            picture, gammaPicture)) {
+                            pictures)) {
                 return FailSetup("recording the board");
             }
         }
@@ -229,6 +262,22 @@ Result<UiTextureId> MakeBlendPicture(Allocator& allocator, UiRenderer& renderer)
     return renderer.CreateTexture(desc, pixels.View());
 }
 
+Result<UiTextureId> MakeChannelPicture(Allocator& allocator, UiRenderer& renderer,
+                                       UiTextureSampling sampling) noexcept {
+    Array<uint8> pixels(allocator);
+    for (uint32 pixel = 0; pixel < PictureExtent * PictureExtent; ++pixel) {
+        if (auto added = pixels.TryPushBack(ChannelValue); !added) {
+            return Result<UiTextureId>::Failure(added.Error());
+        }
+    }
+
+    return renderer.CreateTexture({.width = PictureExtent,
+                                   .height = PictureExtent,
+                                   .format = UiTextureFormat::R8,
+                                   .sampling = sampling},
+                                  pixels.View());
+}
+
 } // namespace
 
 int VerifyPaintBlendPixels(Allocator& allocator, UiRenderer& renderer) noexcept {
@@ -249,6 +298,19 @@ int VerifyPaintBlendPixels(Allocator& allocator, UiRenderer& renderer) noexcept 
     ROCKS_ON_SCOPE_EXIT {
         renderer.ReleaseTexture(gammaPicture.Value());
     };
+    auto coverage = MakeChannelPicture(allocator, renderer, UiTextureSampling::Mask);
+    auto gray = MakeChannelPicture(allocator, renderer, UiTextureSampling::Grayscale);
+    ROCKS_ON_SCOPE_EXIT {
+        for (const Result<UiTextureId>* made : {&coverage, &gray}) {
+            if (*made) {
+                renderer.ReleaseTexture(made->Value());
+            }
+        }
+    };
+    if (!coverage || !gray) {
+        return FailSetup("creating the single channel pictures");
+    }
+
     // 바탕색만 칠하면 같은 그림이다.
     PaintList empty(allocator);
     DrawBatch batch(allocator);
@@ -260,9 +322,10 @@ int VerifyPaintBlendPixels(Allocator& allocator, UiRenderer& renderer) noexcept 
         return FailSetup("filling the picture target");
     }
 
+    const BlendPictures pictures{picture.Value(), gammaPicture.Value(), coverage.Value(),
+                                 gray.Value()};
     for (const bool gammaTarget : {true, false}) {
-        if (const int checked = CheckTarget(allocator, renderer, picture.Value(),
-                                            gammaPicture.Value(), gammaTarget);
+        if (const int checked = CheckTarget(allocator, renderer, pictures, gammaTarget);
             checked != 0) {
             return checked;
         }

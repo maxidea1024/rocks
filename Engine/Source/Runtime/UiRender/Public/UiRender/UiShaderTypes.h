@@ -70,12 +70,27 @@ using render::UiMaterialShape;
 using render::UiMaterialShapeCount;
 using render::UiMaterialVertexType;
 
+// 그림을 읽는 UI 픽셀 셰이더의 텍스처다(UI_SOURCE — Docs/Design/UiToolkit 53.8절 4항).
+// UiRetainedPixel은 앞의 둘만 받는다.
+enum class UiPictureSource : uint8 {
+    // 선형 값을 주는 그림이다.
+    Linear,
+    // 부호화된 값을 담은 감마 렌더 타깃이다.
+    Gamma,
+    // R이 덮임률이다. rgb는 1이다.
+    Coverage,
+    // R만 있는 회색 그림이다. 알파는 1이다.
+    Grayscale
+};
+
+inline constexpr uint32 UiPictureSourceCount = static_cast<uint32>(UiPictureSource::Grayscale) + 1;
+
 // 그림을 만드는 UI 픽셀 셰이더의 순열 id다(Docs/Design/UiToolkit 53.8절 4항). outputGamma
-// (UI_OUTPUT_GAMMA)는 대상이 감마 공간이라 셰이더가 끝에서 rgb를 sRGB로 부호화하는 것이고,
-// sourceGamma(UI_SOURCE_GAMMA — UiImagePixel·UiRetainedPixel·UiRoundedImagePixel만)는 읽는 텍스처가
-// 부호화된 값을 담은 감마 렌더 타깃인 것이다. 나머지 셰이더에는 sourceGamma를 주지 않는다.
-inline constexpr uint32 UiPixelPermutation(bool outputGamma, bool sourceGamma = false) noexcept {
-    return (outputGamma ? 1u : 0u) + (sourceGamma ? 2u : 0u);
+// (UI_OUTPUT_GAMMA)는 대상이 감마 공간이라 셰이더가 끝에서 rgb를 sRGB로 부호화하는 것이다.
+// source는 UiImagePixel·UiRetainedPixel·UiRoundedImagePixel에만 준다.
+inline constexpr uint32
+UiPixelPermutation(bool outputGamma, UiPictureSource source = UiPictureSource::Linear) noexcept {
+    return (outputGamma ? 1u : 0u) + 2u * static_cast<uint32>(source);
 }
 
 // UiImageBlendPixel이 블렌드 상태에 넘기는 값이다(UI_BLEND_OUTPUT —
@@ -93,9 +108,10 @@ inline constexpr uint32 UiBlendOutputCount =
     static_cast<uint32>(UiBlendOutput::PremultipliedTexture) + 1;
 
 // UiImageBlendPixel의 순열 id다. 앞의 두 값은 UiPixelPermutation과 같다.
-inline constexpr uint32 UiImageBlendPermutation(bool outputGamma, bool sourceGamma,
+inline constexpr uint32 UiImageBlendPermutation(bool outputGamma, UiPictureSource source,
                                                 UiBlendOutput output) noexcept {
-    return UiPixelPermutation(outputGamma, sourceGamma) + 4u * static_cast<uint32>(output);
+    return UiPixelPermutation(outputGamma, source) +
+           2u * UiPictureSourceCount * static_cast<uint32>(output);
 }
 
 // UI 머티리얼 pass 거르기다(41.4절 결정 2): UserInterface 영역 머티리얼 또는 엔진 기본 머티리얼이고

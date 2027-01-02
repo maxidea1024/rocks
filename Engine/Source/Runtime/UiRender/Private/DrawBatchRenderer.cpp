@@ -24,6 +24,8 @@ enum class UiShader {
     RoundedBox,
     RoundedImage,
     GammaRoundedImage,
+    CoverageRoundedImage,
+    GrayscaleRoundedImage,
     Line,
     SdfText,
     MsdfText,
@@ -94,6 +96,23 @@ graphics::ColorTargetBlend BlendStateOf(PaintBlend blend) noexcept {
     return state;
 }
 
+// 텍스처를 읽는 source의 셰이더 순열 값이다.
+UiPictureSource PictureSourceOf(UiBlendSource source) noexcept {
+    switch (source) {
+    case UiBlendSource::GammaImage:
+        return UiPictureSource::Gamma;
+    case UiBlendSource::Coverage:
+        return UiPictureSource::Coverage;
+    case UiBlendSource::Grayscale:
+        return UiPictureSource::Grayscale;
+    case UiBlendSource::Color:
+    case UiBlendSource::Image:
+        break;
+    }
+
+    return UiPictureSource::Linear;
+}
+
 // stencil 설정을 desc에 넣는다(45.7절 SH-F4). zone 쓰기는 색을 쓰지 않는다.
 void ApplyPipelineStencil(const UiPipelineStencil& stencil, graphics::PipelineDesc& desc) noexcept {
     if (stencil.mode == UiStencilMode::None) {
@@ -139,7 +158,8 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     const bool textured =
         shader != UiShader::Solid && shader != UiShader::Blur && shader != UiShader::Glass;
     const bool roundedImage =
-        shader == UiShader::RoundedImage || shader == UiShader::GammaRoundedImage;
+        shader == UiShader::RoundedImage || shader == UiShader::GammaRoundedImage ||
+        shader == UiShader::CoverageRoundedImage || shader == UiShader::GrayscaleRoundedImage;
     const uint32 attributeCount = roundedImage ? RoundedImageAttributeCount
                                   : textured   ? TexturedAttributeCount
                                                : SolidAttributeCount;
@@ -181,27 +201,33 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
         return CreateUiPipeline(device, shaders, UiSolidVertexType, UiSolidPixelType, desc, output);
     case UiShader::Image:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
-                                UiPixelPermutation(gamma, false));
+                                UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaImage:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
-                                UiPixelPermutation(gamma, true));
+                                UiPixelPermutation(gamma, UiPictureSource::Gamma));
     case UiShader::Mask:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiMaskPixelType, desc, output);
     case UiShader::Retained:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
-                                UiPixelPermutation(gamma, false));
+                                UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaRetained:
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiRetainedPixelType, desc,
-                                UiPixelPermutation(gamma, true));
+                                UiPixelPermutation(gamma, UiPictureSource::Gamma));
     case UiShader::RoundedBox:
         return CreateUiPipeline(device, shaders, UiRoundedBoxVertexType, UiRoundedBoxPixelType,
                                 desc, output);
     case UiShader::RoundedImage:
         return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
-                                desc, UiPixelPermutation(gamma, false));
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Linear));
     case UiShader::GammaRoundedImage:
         return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
-                                desc, UiPixelPermutation(gamma, true));
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Gamma));
+    case UiShader::CoverageRoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Coverage));
+    case UiShader::GrayscaleRoundedImage:
+        return CreateUiPipeline(device, shaders, UiRoundedImageVertexType, UiRoundedImagePixelType,
+                                desc, UiPixelPermutation(gamma, UiPictureSource::Grayscale));
     case UiShader::Line:
         return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc, output);
     case UiShader::SdfText:
@@ -275,10 +301,10 @@ Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
                                 desc, UiPixelPermutation(gamma));
     }
 
-    const bool sourceGamma = source == UiBlendSource::GammaImage;
+    const UiPictureSource picture = PictureSourceOf(source);
     if (blend == PaintBlend::Translucent || blend == PaintBlend::AlphaHoldout) {
         return CreateUiPipeline(device, shaders, UiImageVertexType, UiImagePixelType, desc,
-                                UiPixelPermutation(gamma, sourceGamma));
+                                UiPixelPermutation(gamma, picture));
     }
 
     const UiBlendOutput output = multiplied ? UiBlendOutput::Premultiplied
@@ -286,7 +312,33 @@ Result<graphics::PipelineHandle> DrawBatchRenderer::CreateBlendPipeline(
                                      ? UiBlendOutput::Coverage
                                      : UiBlendOutput::PremultipliedTexture;
     return CreateUiPipeline(device, shaders, UiImageVertexType, UiImageBlendPixelType, desc,
-                            UiImageBlendPermutation(gamma, sourceGamma, output));
+                            UiImageBlendPermutation(gamma, picture, output));
+}
+
+Result<graphics::PipelineHandle> DrawBatchRenderer::CreateRoundedPicturePipeline(
+    graphics::Device& device, render::ShaderSet& shaders, graphics::PixelFormat format,
+    UiBlendSource source, const UiPipelineStencil& stencil) noexcept {
+    UiShader shader = UiShader::RoundedBox;
+    switch (source) {
+    case UiBlendSource::Color:
+        break;
+    case UiBlendSource::Image:
+        shader = UiShader::RoundedImage;
+        break;
+    case UiBlendSource::GammaImage:
+        shader = UiShader::GammaRoundedImage;
+        break;
+    case UiBlendSource::Coverage:
+        shader = UiShader::CoverageRoundedImage;
+        break;
+    case UiBlendSource::Grayscale:
+        shader = UiShader::GrayscaleRoundedImage;
+        break;
+    default:
+        return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreatePipeline(device, shaders, format, shader, stencil);
 }
 
 Result<graphics::PipelineHandle>

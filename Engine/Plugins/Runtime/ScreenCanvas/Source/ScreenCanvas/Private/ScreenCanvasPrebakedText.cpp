@@ -18,7 +18,7 @@ constexpr LogCategory LogScreenCanvasText{"ScreenCanvas"};
 constexpr float PointsToPixels = 96.0f / 72.0f;
 // 자간의 단위는 em의 천분의 1이다.
 constexpr float LetterSpacingEm = 1000.0f;
-// 거리장이 담은 거리 가운데 외곽선에 쓰는 비율이다. 끝까지 쓰면 글자 칸이 드러난다.
+// 거리장이 담은 거리 가운데 외곽선에 쓰는 비율이다. 끝까지 쓰면 칸 전체가 칠해진다.
 constexpr float MaxOutlineRadius = 0.95f;
 
 } // namespace
@@ -85,7 +85,7 @@ bool ScreenCanvas::FindPages(ScreenCanvasFont& font) noexcept {
 }
 
 void ScreenCanvas::DrawQuads(const ScreenCanvasFont& font, Vec2 position, LinearColor color,
-                             const ui::PaintDistanceField& field) noexcept {
+                             const ui::PaintDistanceField& field, float margin) noexcept {
     // 한 번에 기록하는 마스크 글자 수다.
     constexpr usize BatchQuads = 32;
     constexpr usize QuadPoints = 6;
@@ -98,11 +98,13 @@ void ScreenCanvas::DrawQuads(const ScreenCanvasFont& font, Vec2 position, Linear
         const Vec2 max = min + quad.size;
         if (field.mode != ui::PaintDistanceFieldMode::None) {
             ui::PaintBox box;
-            box.geometry = PlaceOf(Box2<float>(min, max));
+            const Vec2 grow(margin, margin);
+            const Vec2 uvGrow = quad.uv.Size() * margin / quad.size;
+            box.geometry = PlaceOf(Box2<float>(min - grow, max + grow));
             box.color = color;
             box.resource = font.textures[quad.page];
-            box.uvStart = quad.uv.min;
-            box.uvEnd = quad.uv.max;
+            box.uvStart = quad.uv.min - uvGrow;
+            box.uvEnd = quad.uv.max + uvGrow;
             box.distanceField = field;
             Note(target_.list.TryAddBox(box));
             continue;
@@ -140,8 +142,8 @@ void ScreenCanvas::DrawPrebakedText(ScreenCanvasFont& font, StringView text, Vec
     ui::PaintDistanceField fill;
     if (radius > 0.0f) {
         fill.mode = ui::PaintDistanceFieldMode::Sdf;
-        // 거리가 A 채널에 있다.
-        fill.multichannel = true;
+        // 거리장 페이지는 한 채널(R)로 쿠킹된다.
+        fill.multichannel = false;
         fill.pixelSpread = 2.0f * radius;
         fill.emSpread = 2.0f * radius / font.metrics.EmSize();
         fill.bias = 0.5f;
@@ -159,22 +161,28 @@ void ScreenCanvas::DrawPrebakedText(ScreenCanvasFont& font, StringView text, Vec
     }
 
     ui::PaintDistanceField edge = fill;
+    float margin = 0.0f;
     if (outlined) {
-        const float width = outline.size * font.metrics.EmSize() / pixels;
+        const float texel = pixels / font.metrics.EmSize();
+        const float width = outline.size / texel;
         edge.bias = 0.5f - 0.5f * math::Min(width / radius, MaxOutlineRadius);
+        // 칸은 글자에 꼭 맞으므로 외곽선만큼 넓힌다.
+        margin = math::Min(width, PrebakedFontMetrics::DistanceFieldMargin) * texel;
     }
 
     if (options.shadow) {
-        DrawQuads(font, position + options.shadowOffset, options.shadowColor,
-                  outlined && outline.applyToDropShadows ? edge : fill);
+        const bool thick = outlined && outline.applyToDropShadows;
+        DrawQuads(font, position + options.shadowOffset, options.shadowColor, thick ? edge : fill,
+                  thick ? margin : 0.0f);
     }
 
     if (outlined) {
         DrawQuads(font, position,
-                  outline.color.Resolve(target_.list.Theme(), target_.list.ColorContext()), edge);
+                  outline.color.Resolve(target_.list.Theme(), target_.list.ColorContext()), edge,
+                  margin);
     }
 
-    DrawQuads(font, position, options.color, fill);
+    DrawQuads(font, position, options.color, fill, 0.0f);
 }
 
 } // namespace rocks

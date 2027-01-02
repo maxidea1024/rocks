@@ -36,16 +36,25 @@ constexpr shader::ShaderPermutationDimension UiMaterialPixelDimensions[] = {
 // 그림을 만드는 픽셀 셰이더의 순열이다(53.8절 4항). 순서는 UiPixelPermutation과 같다.
 constexpr shader::ShaderPermutationDimension UiOutputDimensions[] = {
     shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA")};
+constexpr StringView UiPictureSourceNames[] = {"Linear", "Gamma", "Coverage", "Grayscale"};
+static_assert(sizeof(UiPictureSourceNames) / sizeof(UiPictureSourceNames[0]) ==
+                  UiPictureSourceCount,
+              "UiPictureSourceNames must list every UiPictureSource");
 constexpr shader::ShaderPermutationDimension UiSourceDimensions[] = {
     shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
-    shader::ShaderPermutationDimension::Bool("UI_SOURCE_GAMMA")};
+    shader::ShaderPermutationDimension::Enum("UI_SOURCE", UiPictureSourceNames)};
+// 보관 표면은 렌더 타깃이라 앞의 두 값만 있다.
+constexpr StringView UiRetainedSourceNames[] = {"Linear", "Gamma"};
+constexpr shader::ShaderPermutationDimension UiRetainedDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
+    shader::ShaderPermutationDimension::Enum("UI_SOURCE", UiRetainedSourceNames)};
 // UiImageBlendPixel의 순열이다. 순서는 UiImageBlendPermutation과 같다.
 constexpr StringView UiBlendOutputNames[] = {"Premultiplied", "Coverage", "PremultipliedTexture"};
 static_assert(sizeof(UiBlendOutputNames) / sizeof(UiBlendOutputNames[0]) == UiBlendOutputCount,
               "UiBlendOutputNames must list every UiBlendOutput");
 constexpr shader::ShaderPermutationDimension UiBlendDimensions[] = {
     shader::ShaderPermutationDimension::Bool("UI_OUTPUT_GAMMA"),
-    shader::ShaderPermutationDimension::Bool("UI_SOURCE_GAMMA"),
+    shader::ShaderPermutationDimension::Enum("UI_SOURCE", UiPictureSourceNames),
     shader::ShaderPermutationDimension::Enum("UI_BLEND_OUTPUT", UiBlendOutputNames)};
 
 constexpr shader::ShaderTypeDesc Vertex(shader::ShaderTypeName name, StringView path) noexcept {
@@ -66,11 +75,19 @@ constexpr shader::ShaderTypeDesc OutputPixel(shader::ShaderTypeName name,
     return desc;
 }
 
-// 읽는 텍스처의 공간도 고르는 픽셀 셰이더다.
+// 읽는 텍스처도 고르는 픽셀 셰이더다.
 constexpr shader::ShaderTypeDesc SourcePixel(shader::ShaderTypeName name,
                                              StringView path) noexcept {
     shader::ShaderTypeDesc desc = Pixel(name, path);
     desc.permutation.dimensions = UiSourceDimensions;
+    return desc;
+}
+
+// 보관 표면의 픽셀 셰이더다.
+constexpr shader::ShaderTypeDesc RetainedPixel(shader::ShaderTypeName name,
+                                               StringView path) noexcept {
+    shader::ShaderTypeDesc desc = Pixel(name, path);
+    desc.permutation.dimensions = UiRetainedDimensions;
     return desc;
 }
 
@@ -101,7 +118,8 @@ constexpr shader::ShaderTypeDesc SolidPixelDesc = OutputPixel(UiSolidPixelType, 
 constexpr shader::ShaderTypeDesc ImageVertexDesc = Vertex(UiImageVertexType, ElementsPath);
 constexpr shader::ShaderTypeDesc ImagePixelDesc = SourcePixel(UiImagePixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc MaskPixelDesc = OutputPixel(UiMaskPixelType, ElementsPath);
-constexpr shader::ShaderTypeDesc RetainedPixelDesc = SourcePixel(UiRetainedPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc RetainedPixelDesc =
+    RetainedPixel(UiRetainedPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc AlphaMaskPixelDesc =
     OutputPixel(UiAlphaMaskPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc SolidPremultipliedPixelDesc =

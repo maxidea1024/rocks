@@ -68,6 +68,12 @@ TEST(ScreenCanvas_SplitsManyTriangles) {
     canvas.FillTriangles(vertices.View());
     CHECK(canvas.FirstError() == ErrorCode::None);
     CHECK(bench.Boxes().Size() == 2 && bench.list.Points().Size() == Count);
+
+    // 뒤 묶음이 잘못이면 앞 묶음도 남기지 않는다.
+    vertices[Count - 1].position.x = NumericLimits<float>::Max() * 2.0f;
+    canvas.FillTriangles(vertices.View());
+    CHECK(canvas.FirstError() == ErrorCode::InvalidArgument);
+    CHECK(bench.Boxes().Size() == 2);
 }
 
 TEST(ScreenCanvas_BlendsImages) {
