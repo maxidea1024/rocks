@@ -184,6 +184,15 @@ UE `RevertMove`: 범위 몫 겹침·hit를 버리고, transform이 바뀌었으�
 
 캐릭터(`Gameplay/Tests/CharacterMovementScopedTests.cpp`, `CharacterMovement_` 접두 — 고정 장치는 `CharacterMovementTestSupport.h`로 나눔): 오를 수 없는 벽에서 계단 오르기가 매번 실패해도 들린 capsule만 닿는 겹침 상자 알림이 없고 벽 hit는 프레임마다 걷기 이동의 하나뿐(35.10절 3 — `StepUp` 몫만 사라지고 바깥 `PerformMovement` 몫은 남음), 벽에 비스듬히 미끄러질 때 `enableScopedMovementUpdates` 참이면 hit 알림 때 capsule이 끝 자리이고 거짓이면 걷기 이동 자리, 기존 시험이 그대로 통과.
 
+### 11.3.9 이동의 알림 쥐기
+
+`MovementEventHold`(World, `<World/MovementEventHold.h>`)는 사는 동안 World 전체의 이동이 막는 hit과 overlap을 알리지 않게 한다. 네트워크 예측의 재실행(GameNetworking 9.23절)이 쓴다. UE에는 없다. UE는 재생하는 이동에서도 알린다.
+
+- 묶은 이동 갱신과 달리 transform의 전파와 body는 미루지 않는다. 여럿이 함께 움직일 때 서로의 지금 자리에 부딪쳐야 하기 때문이다. 안에서 `ScopedMovementUpdate`를 열어도 된다. 그 끝의 hit과 overlap도 쥔다.
+- 쥐는 동안 overlap을 갱신하려던 컴포넌트를 적어 두고, 끝나면 하나씩 `UpdateOverlaps`를 부른다. 모두 제자리에 온 뒤이므로 함께 옮겨진 둘의 겹침이 끝났다가 다시 시작하지 않는다. 물리 볼륨도 이때 고른다.
+- `Release`는 쥐기만 그친다. 그 뒤의 이동은 보통대로 알린다. 적어 둔 것은 소멸자가 견준다.
+- 겹쳐 만들면 안쪽 것은 아무것도 하지 않는다. 적을 메모리가 없으면 그 컴포넌트의 겹침은 다음에 움직일 때 견주어지고, 경고를 남긴다.
+
 ## 11.4 PH12c base 무시·컴포넌트 끼리 overlap·이동 저장소 재사용
 
 설계일 2026-12-15(PH12b 구현 81042ad3d 뒤). UE 추가 경로 약어: `A` = `E/Private/Actor.cpp`, `P` = `E/Private/Pawn.cpp`.

@@ -17,6 +17,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/MovementEventHold.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Physics/WorldGravity.h>
@@ -236,6 +237,15 @@ void World::RemovePhysicsVolume(ObjectHandle volume) noexcept {
     if (index < physicsVolumes_.Size()) {
         (void)physicsVolumes_.TryRemoveAtSwap(index);
     }
+}
+
+bool World::HoldOverlaps(ObjectHandle component) noexcept {
+    if (movementEventHold_ == nullptr) {
+        return false;
+    }
+
+    movementEventHold_->Note(component);
+    return true;
 }
 
 Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {

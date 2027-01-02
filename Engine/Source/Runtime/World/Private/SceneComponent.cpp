@@ -353,6 +353,10 @@ void SceneComponent::UpdateOverlaps() noexcept {
     }
 
     World& world = GetWorld();
+    if (world.HoldOverlaps(Handle())) {
+        return;
+    }
+
     auto state = world.GetActorState(GetOwner());
     if (!state || state.Value() != ActorState::Playing) {
         return;
