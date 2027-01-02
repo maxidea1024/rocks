@@ -360,6 +360,8 @@ struct PassRecord {
     bool forks = false;
     // graphics pass: 어느 async pass의 join이다(새 기록을 열기 전에 compute 지점을 기다린다).
     bool joins = false;
+    // 앞 pass에서 begin한 분리 전이를 이 pass가 end한다(실행 중 begin이 적는다).
+    bool endsSplits = false;
     // 실행 중 정한 지점이다: fork pass는 그 기록의 graphics 제출, async pass는 그 compute 기록의
     // 제출이다.
     graphics::GpuFencePoint submitted;
@@ -398,6 +400,58 @@ struct SplitGroup {
     uint32 beginPass = GraphIndexNone;
     uint32 endPass = GraphIndexNone;
     graphics::SplitTransition split;
+};
+
+// 번호를 묶음별로 나눈 표다(0 – 묶음 수-1의 묶음마다 번호 목록 하나). 목록은 번호 순서다. pass마다
+// 모든 자원이나 전이를 훑는 대신 그 pass의 것만 돈다(UE도 pass가 자기 자원 목록을 든다,
+// RC/Public/RenderGraphPass.h TextureStates·ResourcesToBegin·ResourcesToEnd).
+//
+// 사용 예:
+//   auto built = starts.Build(arena, passCount, resourceCount,
+//                             [&](uint32 index) noexcept { return resources[index].firstPass; });
+//   for (uint32 index = starts.First(pass); index != GraphIndexNone; index = starts.Next(index)) {
+//       ...
+//   }
+class IndexGroups {
+public:
+    // groupOf(번호)가 그 번호의 묶음이다. 묶음 수 이상(GraphIndexNone 포함)이면 표에 넣지 않는다.
+    template <class GroupOf>
+    Result<void> Build(FrameArena& arena, usize groups, usize count,
+                       const GroupOf& groupOf) noexcept {
+        auto assigned = first_.TryAssign(arena, groups, GraphIndexNone);
+        if (assigned) {
+            assigned = next_.TryAssign(arena, count, GraphIndexNone);
+        }
+
+        if (!assigned) {
+            return assigned;
+        }
+
+        // 뒤에서부터 머리에 끼우면 목록이 번호 순서가 된다.
+        for (usize index = count; index > 0; --index) {
+            const uint32 group = groupOf(static_cast<uint32>(index - 1));
+            if (group < groups) {
+                next_[index - 1] = first_[group];
+                first_[group] = static_cast<uint32>(index - 1);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 묶음의 첫 번호다. 비었거나 만들지 않은 표면 GraphIndexNone이다.
+    uint32 First(uint32 group) const noexcept {
+        return group < first_.Size() ? first_[group] : GraphIndexNone;
+    }
+
+    // 같은 묶음의 다음 번호다. 끝이면 GraphIndexNone이다.
+    uint32 Next(uint32 index) const noexcept {
+        return next_[index];
+    }
+
+private:
+    ArenaArray<uint32> first_;
+    ArenaArray<uint32> next_;
 };
 
 // 그래프 상수 하나다(RenderGraph::CreateConstants). 내용은 프레임 arena에 있고 device는 장치
@@ -458,6 +512,12 @@ struct GraphState {
     // 장치 전이 묶음 임시 공간이다.
     ArenaArray<graphics::ResourceTransition> lowered;
     ArenaArray<SplitGroup> splitGroups;
+    // pass마다 수명이 그 pass에서 시작하는 자원과 끝나는 자원이다(Deferred 컴파일이 수명을 다 정한
+    // 뒤 만든다).
+    IndexGroups resourceStarts;
+    IndexGroups resourceEnds;
+    // pass마다 그 epilogue에서 begin하는 분리 전이다(transitions 번호, 분리 전이를 쓸 때만).
+    IndexGroups splitBegins;
     // 분리 전이를 쓴다(Deferred이고 RenderGraphDesc::splitTransitions).
     bool splitEnabled = false;
     // 병렬 기록 설정이다(RenderGraphDesc).

@@ -148,12 +148,11 @@ Result<void> PlanResourceReuse(FrameArena& arena, GraphState& state) noexcept {
 
         // async compute로 넓힌 수명(fork pass에서 시작하지만 그 pass는 쓰지 않는 자원)이다.
         if (state.hasAsyncPasses) {
-            for (uint32 index = 0; index < state.resources.Size(); ++index) {
-                if (state.resources[index].firstPass == pass) {
-                    auto acquired = acquire(index);
-                    if (!acquired) {
-                        return acquired;
-                    }
+            for (uint32 index = state.resourceStarts.First(pass); index != GraphIndexNone;
+                 index = state.resourceStarts.Next(index)) {
+                auto acquired = acquire(index);
+                if (!acquired) {
+                    return acquired;
                 }
             }
         }
@@ -174,9 +173,10 @@ Result<void> PlanResourceReuse(FrameArena& arena, GraphState& state) noexcept {
 
         // async compute로 넓힌 수명(join pass에서 끝나지만 그 pass는 쓰지 않는 자원)이다.
         if (state.hasAsyncPasses) {
-            for (const ResourceRecord& resource : state.resources) {
-                if (resource.imported || resource.exported || resource.lastPass != pass ||
-                    resource.physical == GraphIndexNone) {
+            for (uint32 index = state.resourceEnds.First(pass); index != GraphIndexNone;
+                 index = state.resourceEnds.Next(index)) {
+                const ResourceRecord& resource = state.resources[index];
+                if (resource.imported || resource.exported || resource.physical == GraphIndexNone) {
                     continue;
                 }
 
@@ -578,8 +578,9 @@ Result<void> PlanTransientResources(FrameArena& arena, GraphState& state) noexce
             continue;
         }
 
-        for (uint32 index = 0; index < state.resources.Size(); ++index) {
-            if (state.resources[index].transient && state.resources[index].firstPass == pass) {
+        for (uint32 index = state.resourceStarts.First(pass); index != GraphIndexNone;
+             index = state.resourceStarts.Next(index)) {
+            if (state.resources[index].transient) {
                 auto allocated = allocate(index);
                 if (!allocated) {
                     return allocated;
@@ -587,8 +588,9 @@ Result<void> PlanTransientResources(FrameArena& arena, GraphState& state) noexce
             }
         }
 
-        for (uint32 index = 0; index < state.resources.Size(); ++index) {
-            if (state.resources[index].transient && state.resources[index].lastPass == pass) {
+        for (uint32 index = state.resourceEnds.First(pass); index != GraphIndexNone;
+             index = state.resourceEnds.Next(index)) {
+            if (state.resources[index].transient) {
                 auto released = release(index);
                 if (!released) {
                     return released;
@@ -933,6 +935,20 @@ Result<void> CompileGraph(FrameArena& arena, GraphState& state) noexcept {
         return async;
     }
 
+    // 수명은 여기서 정해졌다(async compute가 넓힌 것까지). pass마다 시작·끝나는 자원을 나눈다.
+    auto grouped = state.resourceStarts.Build(
+        arena, state.passes.Size(), state.resources.Size(),
+        [&](uint32 index) noexcept { return state.resources[index].firstPass; });
+    if (grouped) {
+        grouped = state.resourceEnds.Build(
+            arena, state.passes.Size(), state.resources.Size(),
+            [&](uint32 index) noexcept { return state.resources[index].lastPass; });
+    }
+
+    if (!grouped) {
+        return grouped;
+    }
+
     auto transient = PlanTransientResources(arena, state);
     if (!transient) {
         return transient;
@@ -963,6 +979,15 @@ Result<void> CompileGraph(FrameArena& arena, GraphState& state) noexcept {
     auto collected = CollectTransitions(arena, state, 0);
     if (!collected) {
         return collected;
+    }
+
+    if (state.splitEnabled) {
+        grouped = state.splitBegins.Build(
+            arena, state.passes.Size(), state.transitions.Size(),
+            [&](uint32 index) noexcept { return state.transitions[index].beginPass; });
+        if (!grouped) {
+            return grouped;
+        }
     }
 
     state.compiled = true;

@@ -1573,8 +1573,11 @@ Result<void> RenderGraph::Execute() noexcept {
     if (state.failure != ErrorCode::None) {
         outcome = Result<void>::Failure(state.failure);
     } else if (state.mode == GraphMode::Deferred) {
-        ROCKS_TRACE_CPU_SCOPE("RenderGraph.Compile");
-        outcome = CompileGraph(arena_, state);
+        {
+            ROCKS_TRACE_CPU_SCOPE("RenderGraph.Compile");
+            outcome = CompileGraph(arena_, state);
+        }
+
         // 그래프 상수의 장치 버퍼를 만든다(병렬 기록 전, 소유 스레드 — 9.11절 8항).
         if (outcome) {
             outcome = CreateGraphConstants(state);
@@ -1582,6 +1585,7 @@ Result<void> RenderGraph::Execute() noexcept {
 
         // 업로드는 첫 pass 앞에서 한다(UE SubmitBufferUploads와 같은 자리, 기록이 열리기 전).
         if (outcome) {
+            ROCKS_TRACE_CPU_SCOPE("RenderGraph.Uploads");
             outcome = ExecuteUploads(arena_, state);
         }
 
@@ -1601,6 +1605,7 @@ Result<void> RenderGraph::Execute() noexcept {
         }
 
         if (outcome) {
+            ROCKS_TRACE_CPU_SCOPE("RenderGraph.Execute");
             for (uint32 pass = 0; pass < state.passes.Size() && outcome; ++pass) {
                 if (!state.passes[pass].culled) {
                     outcome = ExecutePass(*this, arena_, state, pass);
@@ -1609,6 +1614,7 @@ Result<void> RenderGraph::Execute() noexcept {
         }
     }
 
+    ROCKS_TRACE_CPU_SCOPE("RenderGraph.Finish");
     auto finished = FinishGraph(arena_, state, outcome.IsOk());
     if (outcome && !finished) {
         return finished;

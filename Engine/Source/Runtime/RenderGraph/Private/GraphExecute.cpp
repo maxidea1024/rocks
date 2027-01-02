@@ -17,9 +17,12 @@ namespace {
 
 // 장치 제출(present하는 기록이면 present 포함)과 스왑 체인 획득의 CPU 구간이다. 그래프의 자기
 // 일(compile·업로드·전이·pass 기록·정리)과 장치·드라이버 대기를 trace에서 가른다(UI 예산 측정의
-// 실행 잔여 — Docs/Design/UiToolkit 50.2절 "렌더 lane").
+// 실행 잔여 — Docs/Design/UiToolkit 50.2절 "렌더 lane"). GraphBegin은 Raster pass의 장치 기록
+// 열기, GraphPrepare는 pass의 자원 할당과 장치 view 생성이다.
 TraceScopeName GraphSubmitScopeName("GraphSubmit");
 TraceScopeName GraphAcquireScopeName("GraphAcquire");
+TraceScopeName GraphBeginScopeName("GraphBegin");
+TraceScopeName GraphPrepareScopeName("GraphPrepare");
 
 Result<graphics::GpuFencePoint> SubmitGraphRecording(graphics::Device& device) noexcept {
     CpuScope scope(GraphSubmitScopeName);
@@ -328,8 +331,10 @@ graphics::ResourceTransition ToDevice(const GraphState& state,
 bool BuildSplitList(FrameArena& arena, GraphState& state, uint32 beginPass,
                     uint32 endPass) noexcept {
     state.lowered.Clear();
-    for (const GraphTransitionRecord& record : state.transitions) {
-        if (record.beginPass != beginPass || record.pass != endPass) {
+    for (uint32 index = state.splitBegins.First(beginPass); index != GraphIndexNone;
+         index = state.splitBegins.Next(index)) {
+        const GraphTransitionRecord& record = state.transitions[index];
+        if (record.pass != endPass) {
             continue;
         }
 
@@ -347,14 +352,14 @@ void IssueSplitBegins(FrameArena& arena, GraphState& state, uint32 pass) noexcep
         return;
     }
 
-    for (const GraphTransitionRecord& record : state.transitions) {
-        if (record.beginPass != pass) {
-            continue;
-        }
-
+    // 이 pass의 묶음은 여기서부터 붙는다(pass마다 한 번 부른다).
+    const usize firstGroup = state.splitGroups.Size();
+    for (uint32 index = state.splitBegins.First(pass); index != GraphIndexNone;
+         index = state.splitBegins.Next(index)) {
+        const GraphTransitionRecord& record = state.transitions[index];
         bool known = false;
-        for (const SplitGroup& group : state.splitGroups) {
-            known = known || (group.beginPass == pass && group.endPass == record.pass);
+        for (usize group = firstGroup; group < state.splitGroups.Size(); ++group) {
+            known = known || state.splitGroups[group].endPass == record.pass;
         }
 
         if (known) {
@@ -371,13 +376,15 @@ void IssueSplitBegins(FrameArena& arena, GraphState& state, uint32 pass) noexcep
 
         auto pushed = state.splitGroups.TryPushBack(arena, group);
         (void)pushed;
+        state.passes[record.pass].endsSplits = true;
         state.lowered.Clear();
     }
 }
 
 // pass의 prologue에서 그 pass가 end하는 분리 전이 묶음을 끝낸다.
 void IssueSplitEnds(FrameArena& arena, GraphState& state, uint32 pass) noexcept {
-    if (!state.splitEnabled || state.commands == nullptr) {
+    if (!state.splitEnabled || state.commands == nullptr || pass >= state.passes.Size() ||
+        !state.passes[pass].endsSplits) {
         return;
     }
 
@@ -710,6 +717,7 @@ Result<void> PreparePass(FrameArena& arena, GraphState& state, uint32 pass) noex
     }
 
     record.prepared = true;
+    CpuScope scope(GraphPrepareScopeName);
     // 첫 사용 pass 직전에 받는다(두 모드가 같은 지점이다. Deferred의 업로드 대상은 그래프 시작에
     // 이미 받았다).
     for (uint32 index = record.firstUse; index < record.firstUse + record.useCount; ++index) {
@@ -979,8 +987,12 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
             }
 
             // transient attachment의 첫 사용은 BeginPass가 aliasing 획득을 한다(RG5).
-            for (const GraphTransitionRecord& transition : state.transitions) {
-                if (transition.pass != pass || !transition.attachment || !transition.acquire) {
+            // 이 pass의 전이는 아직 내지 않은 첫 기록부터 이어져 있다(IssueTransitions와 같은
+            // 커서).
+            for (usize next = state.nextTransition;
+                 next < state.transitions.Size() && state.transitions[next].pass == pass; ++next) {
+                const GraphTransitionRecord& transition = state.transitions[next];
+                if (!transition.attachment || !transition.acquire) {
                     continue;
                 }
 
@@ -996,6 +1008,7 @@ Result<void> ExecutePass(RenderGraph& graph, FrameArena& arena, GraphState& stat
                 }
             }
 
+            CpuScope scope(GraphBeginScopeName);
             begun = state.device->BeginPass(desc);
         } else {
             // 스왑체인 공유: 같은 스왑체인의 pass들은 백버퍼 하나에 그리고, Deferred는 그

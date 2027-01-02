@@ -237,6 +237,11 @@
 - 시험(EngineTests): `RenderGraphSplitTests`. 기대 열(Raster → Compute → Compute → Compute에서 텍스처·버퍼 분리 둘: begin은 생산 pass 그리기 뒤, end는 소비 pass 그리기 앞, end pass가 같은 두 묶음의 짝 번호, 단계별 before·after), 분리 켬·끔의 전이를 뺀 호출 열과 최종 상태 동일·검증 0, 나누지 않는 경우(바로 다음 pass, 사이 Raster pass, Immediate), 기록 장치 짝 검사(정상·이미 끝난 짝·다른 목록·열린 짝 건드림·끝나지 않은 짝). Graphics `SplitTransitionTrackerTests`. 기존 RG1 기대 열 시험은 분리를 끈 열로 둔다.
 - 시험(Sandbox self-test (g)): Raster A → Raster(새 기록) → Copy C ← A → Copy 버퍼 → Copy D ← C(텍스처 복사 대상 → 원본 분리) → Copy 버퍼(버퍼 분리) → Raster 합성. 분리 켬(분리 2)·끔(0)의 출력 픽셀(빨강)과 복사 버퍼 바이트가 같고 검증 오류 0이다. D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES 두 context는 end에서 낮추고, Vulkan(GTX 1060·lavapipe)은 synchronization2 event로 낸다. Vulkan은 검증 층 synchronization validation(`VK_KHRONOS_VALIDATION_VALIDATE_SYNC`)을 켠 실행에서도 확인했다.
 
+**그래프의 CPU 시간(개정 137, 2027-01-03).** 렌더 lane에서 그래프 자신이 쓰는 시간을 줄인다.
+- **지금까지의 구간은 컴파일이 아니었다.** trace 구간 `RenderGraph.Compile`은 `Execute`의 거의 전부를 감쌌다. 그래서 산등성이 3.4 ms와 항모 갑판 2.0 ms(Development)에는 상수, 업로드, 자원 할당, 장치 기록 열기, 전이처럼 이름 없는 일이 모두 들어 있었다. Development 데모의 스택 표본(다른 빌드와 겹친 때라 비율만 쓴다)에서 `Execute` 가운데 컴파일은 6%이고, 업로드가 11%, 자원 할당과 view가 9%, 전이가 9%, 기록 열기가 4%였다.
+- **구간.** `RenderGraph.Compile`(컴파일만), `RenderGraph.Uploads`, `RenderGraph.Execute`(pass 고리), `RenderGraph.Finish`로 나누고, 그 안에 `GraphPrepare`(pass의 자원 할당과 장치 view)와 `GraphBegin`(Raster pass의 장치 기록 열기)을 더한다. UE도 컴파일과 업로드와 pass 실행을 따로 잰다(`RC/Private/RenderGraphBuilder.cpp:1330, 2047, 2693`).
+- **pass마다 전체를 훑지 않는다.** transient 계획과 수명 연장은 pass마다 모든 자원을, 분리 전이 begin과 attachment 획득은 pass마다 모든 전이를 훑어 pass 수와 자원 수의 곱만큼 들었다. UE는 pass가 자기 자원과 전이 목록을 든다(`RC/Public/RenderGraphPass.h`). 같은 뜻으로, 수명을 정한 뒤 pass마다 시작하는 자원과 끝나는 자원을, 전이를 모은 뒤 pass마다 begin하는 분리 전이를 나눠 둔다. 목록은 번호 순서라 heap 자리와 장치 호출의 순서가 전과 같다.
+
 **스왑체인 공유 설계(개정 64, [UI 도구](../UiToolkit/README.ko.md) 18.6절 요청 1).** 한 그래프에서 같은 스왑체인을 대상으로 하는 Raster pass 여럿이 백버퍼 하나를 함께 쓰고, 그 스왑체인의 마지막 pass에서만 present한다(뒤 pass는 load). 장면 tone map 뒤 UI를 같은 창에 그리려는 것이다.
 - **지금(개정 63까지).** 스왑체인 타깃 pass마다 장치 `BeginFrame`(늘 clear)으로 기록을 열고 그 기록의 `EndFrame`이 present한다. 장면 pass와 UI pass가 같은 스왑체인을 대상으로 하면 present가 두 번이고 UI pass가 장면을 지운다.
 - **UE 방식.**
