@@ -14185,12 +14185,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     for (uint32 index = 0; run.fadesDisplacement && index < materialAddCount; ++index) {
-        render::RenderMaterialDisplacement& displacement = materialAdds[index].desc.displacement;
-        // 변위의 길이가 이 픽셀 수보다 길 때만 밀므로 어디서도 밀지 않는다.
-        constexpr float FadedSizePixels = 1.0e7f;
-        displacement.center = 0.0f;
-        displacement.fadeStartSizePixels = 2.0f * FadedSizePixels;
-        displacement.fadeEndSizePixels = FadedSizePixels;
+        FadePolyteSceneDisplacement(
+            run, materialAdds[index].id == MaterialIdOf(TestMaterial::PolyteDisplacedOnly),
+            materialAdds[index].desc.displacement);
     }
 
     render::RenderMeshPolyteDesc polyteDescs[PolyteSceneMeshCount];
@@ -14450,6 +14447,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == 1;
             Check(ok, "scene PY applies, uploads and adds the scene passes");
+            images.shadowPatches =
+                math::Max(images.shadowPatches, gpu.PolyteStatisticsNow().shadows.patches);
             const render::PolyteStreamingStats stats = renderer.Polyte().Streaming().Stats();
             const bool loaded = run.streamed
                                     ? stats.requestedPages != 0 && stats.pendingReads == 0 &&
@@ -14679,6 +14678,31 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                 DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
                                 content, meshes, fadedRun, true, true, removals, faded, skipped)) {
                 CheckPolyteSceneFadedDisplacement(faded, flat, flatRun, &Check);
+            }
+
+            PolyteSceneRun movedRun = run;
+            movedRun.displacesOnly = true;
+            PolyteSceneImages moved(allocator);
+            if (run.scene == PolyteSceneCase::Still &&
+                DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, meshes, movedRun, true, true, removals, moved, skipped)) {
+                // 왼쪽 구는 220 cm에서 420 cm 사이에 있다.
+                constexpr float FadeDepths[] = {260.0f, 290.0f, 320.0f};
+                bool mixed = false;
+                for (const float depth : FadeDepths) {
+                    PolyteSceneRun partialRun = fadedRun;
+                    partialRun.fadeDepth = depth;
+                    PolyteSceneImages partial(allocator);
+                    if (DrawPolyteScene(device, allocator, handles, engineShaders, projectShaders,
+                                        slots, content, meshes, partialRun, true, true, removals,
+                                        partial, skipped)) {
+                        CheckPolyteSceneFadeBoundary(partial, moved, partialRun, &Check);
+                        mixed = mixed ||
+                                (partial.patches > faded.patches && partial.patches < flat.patches);
+                    }
+                }
+
+                Check(mixed, "scene PY the displacement fades out inside the sphere");
             }
         }
 

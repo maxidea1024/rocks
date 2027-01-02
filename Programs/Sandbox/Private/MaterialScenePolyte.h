@@ -163,6 +163,9 @@ struct PolyteSceneRun {
     bool displacesOnly = false;
     // 참이면 변위가 아주 가까이에서도 사라지고, 가장 안쪽이 바탕 표면이다.
     bool fadesDisplacement = false;
+    // fadesDisplacement일 때 0이 아니면, 밀기만 하는 머티리얼의 변위가 이 view 깊이(cm)에서
+    // 사라진다.
+    float fadeDepth = 0.0f;
     // 참이면 카메라가 프레임마다 옆과 위로 옮겨 간다.
     bool cameraMoves = false;
 };
@@ -441,6 +444,8 @@ struct PolyteSceneImages {
     rocks::uint32 voxelClusters = 0;
     // 변위 표면을 나눈 patch의 수다(Polyte 9.4절).
     rocks::uint32 patches = 0;
+    // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
+    rocks::uint32 shadowPatches = 0;
 };
 
 using PolyteSceneCheck = void (*)(bool, const char*) noexcept;
@@ -475,6 +480,15 @@ void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteScen
 void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
                                        const PolyteSceneImages& flat, const PolyteSceneRun& run,
                                        PolyteSceneCheck check) noexcept;
+// 머티리얼의 변위 값을 run에 맞춘다(fadesDisplacement). 밀기만 하는 머티리얼이면 displacesOnly가
+// 참이다.
+void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
+                                 rocks::render::RenderMaterialDisplacement& displacement) noexcept;
+// 변위가 구의 가운데에서 사라지는 그림(partial)에서 나눈 cluster와 나누지 않은 cluster 사이가
+// 벌어지지 않는지 본다. reference는 사라지지 않는 같은 그림이다.
+void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
+                                  const PolyteSceneImages& reference, const PolyteSceneRun& run,
+                                  PolyteSceneCheck check) noexcept;
 void CheckPolyteSceneDisplacement(const PolyteSceneImages& flat, const PolyteSceneImages& meshes,
                                   PolyteSceneCheck check) noexcept;
 

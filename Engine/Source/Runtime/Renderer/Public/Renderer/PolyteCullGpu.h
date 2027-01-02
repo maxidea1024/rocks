@@ -163,6 +163,9 @@ public:
         return dicing_;
     }
 
+    // 나누기 배율을 1에서 다시 정한다. 이미 센 프레임은 옛 설정의 것이라 배율에 쓰지 않는다.
+    void RestartDicing() noexcept;
+
     // 처음 용량을 정한다(시험 — 넘침을 만든다).
     void SetCapacity(const PolyteCullCapacity& capacity) noexcept {
         capacity_ = capacity;
@@ -225,7 +228,7 @@ private:
     Result<void> CreateLists(const SceneGpuFrame& frame, const PolyteSettings& settings,
                              const PolyteCullInputs& inputs, uint64 mapInstances) noexcept;
     Result<void> AddPhase(const SceneGpuFrame& frame, uint32 phase, GraphTextureView hzb) noexcept;
-    // usedDicing은 센 프레임이 쓴 나누기 배율이다.
+    // usedDicing은 센 프레임이 쓴 나누기 배율이다. 0이면 배율을 바꾸지 않는다.
     void Accept(const PolyteCullCounters& counters, const PolyteSettings& settings,
                 float usedDicing) noexcept;
 
@@ -241,7 +244,7 @@ private:
     // 카운터를 옮긴 판과 진행 readback이다.
     RenderHandle board_;
     ReadbackRing ring_;
-    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다.
+    // 판을 만든 프레임과 요청마다의 프레임이 쓴 나누기 배율이다. RestartDicing 앞의 것은 0이다.
     float boardDicing_ = 1.0f;
     float ringDicing_[ReadbackRingSize] = {};
     bool overflowReported_ = false;

@@ -44,6 +44,36 @@ TEST(PolyteDicingQuality_LowersAtOnceUntilTheListsFit) {
     CHECK(quality.Scale() > 0.25f && !quality.IsLowest());
 }
 
+// 바탕 삼각형마다 patch 하나는 줄지 않는다. 그것만으로 거의 차도 다 들어가면 성기게 나누지 않는다.
+TEST(PolyteDicingQuality_StopsWhenLoweringDoesNotHelp) {
+    PolyteDicingQuality quality;
+    for (uint32 update = 0; update < 100; ++update) {
+        (void)quality.Update(SceneAt(quality.Scale(), 950.0f, 0.0f, 0.0f), quality.Scale());
+    }
+
+    CHECK(quality.Scale() > 0.9f);
+    // 줄어드는 몫이 많아지면 다시 낮춘다: 한 번 여유가 생겼거나, 실제로 넘쳤을 때다.
+    const float held = quality.Scale();
+    CHECK(!quality.Update(Demand(950, 950), held));
+    (void)quality.Update(Demand(100, 100), held);
+    CHECK(quality.Update(Demand(0, 950), held) && quality.Scale() < held);
+
+    quality.Reset();
+    for (uint32 update = 0; update < 100; ++update) {
+        (void)quality.Update(SceneAt(quality.Scale(), 950.0f, 500.0f, 0.0f), quality.Scale());
+    }
+
+    CHECK(SceneAt(quality.Scale(), 950.0f, 500.0f, 0.0f).patches <= 1000);
+    CHECK(quality.Scale() > 0.25f);
+
+    // 낮춘 뒤 화면이 바뀌어 더 쓰는 것은 낮춘 것이 듣지 않아서가 아니다.
+    quality.Reset();
+    CHECK(quality.Update(Demand(0, 1000), 1.0f));
+    const float lowered = quality.Scale();
+    CHECK(!quality.Update(Demand(0, 800), lowered));
+    CHECK(quality.Update(Demand(0, 950), lowered) && quality.Scale() < lowered);
+}
+
 // 카운터는 몇 프레임 늦게 온다. 낮추기 전의 프레임이 센 수가 이어 와도 더 낮추지 않는다.
 TEST(PolyteDicingQuality_IgnoresFramesDicedBeforeTheChange) {
     PolyteDicingQuality quality;

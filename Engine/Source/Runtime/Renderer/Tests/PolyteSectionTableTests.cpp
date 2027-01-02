@@ -190,6 +190,21 @@ TEST(PolyteSectionTable_HoldsTheFlatDepth) {
 
     REQUIRE(bench.Assign(0, DrawMaterialId));
     CHECK(flatDepth() == 0.0f);
+    // 변위의 길이가 0이면 보통 섹션이다. WPO를 함께 쓰면 머티리얼이 래스터한다.
+    constexpr uint32 Raster =
+        polyte_layout::PolyteSectionDisplaced | polyte_layout::PolyteSectionMaterialRaster;
+    constexpr bool Offsets[] = {false, true};
+    for (const bool usesWpo : Offsets) {
+        const RenderMaterialId still{SlotHandle{usesWpo ? 25u : 24u, 1}};
+        REQUIRE(bench.AddMaterial(still, [usesWpo](Options& options) {
+            options.usesDisplacement = true;
+            options.usesWpo = usesWpo;
+            options.displacement.magnitude = 0.0f;
+        }));
+        REQUIRE(bench.Assign(0, still));
+        const uint32 state = sections.States()[sections.StartOf(0) - 1u];
+        CHECK((state & Raster) == (usesWpo ? Raster : 0u));
+    }
 }
 
 // 숨긴 섹션과 외곽선에서 뺀 섹션은 줄의 bit로 남는다(Docs/Design/Renderer 49.10절). 숨긴 섹션은

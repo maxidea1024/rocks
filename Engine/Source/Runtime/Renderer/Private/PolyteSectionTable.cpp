@@ -44,13 +44,21 @@ constexpr uint32 ValuePlaceOf(uint32 first, uint32 section) noexcept {
     return first - ValuesOf(section + 1u);
 }
 
-// 고정 기능 래스터가 대신 그릴 수 있게 되는 깊이다(9.4.2절). WPO와 마스크는 변위가 없어도
-// 머티리얼이 래스터해야 하므로 0이다.
-float FlatDepthOf(const RenderMaterial* material) noexcept {
+// 변위만 쓰는 머티리얼이다. WPO와 마스크는 변위가 없어도 머티리얼이 래스터해야 한다.
+bool OnlyDisplaces(const RenderMaterial* material) noexcept {
     return material != nullptr && material->traits.usesDisplacement && !material->traits.usesWpo &&
-                   !material->traits.usesOpacityMask
-               ? PolyteFlatDepthOf(material->displacement)
-               : 0.0f;
+           !material->traits.usesOpacityMask;
+}
+
+// 변위의 길이가 0이라 어느 view에서도 밀지 않는 머티리얼이다. 보통 섹션으로 적는다(9.4.2절).
+bool NeverMoves(const RenderMaterial* material) noexcept {
+    return OnlyDisplaces(material) &&
+           PolyteDisplacementRangeOf(material->displacement).Reach() <= 0.0f;
+}
+
+// 고정 기능 래스터가 대신 그릴 수 있게 되는 깊이다(9.4.2절).
+float FlatDepthOf(const RenderMaterial* material) noexcept {
+    return OnlyDisplaces(material) ? PolyteFlatDepthOf(material->displacement) : 0.0f;
 }
 
 } // namespace polyte_section_table_file
@@ -287,11 +295,13 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
                                           ? polyte_layout::PolyteSectionPixelAnimation
                                           : 0u;
             // 미는 표면은 다른 pass가 깊이를 머티리얼로 그리는지와 상관없이 스스로 래스터한다.
-            scratch_[item.section] |= material != nullptr && material->traits.usesDisplacement
-                                          ? polyte_layout::PolyteSectionDisplaced |
-                                                polyte_layout::PolyteSectionMaterialRaster
-                                          : 0u;
-        } else if (item.pass == MeshPass::MaterialDepth) {
+            scratch_[item.section] |=
+                material != nullptr && material->traits.usesDisplacement && !NeverMoves(material)
+                    ? polyte_layout::PolyteSectionDisplaced |
+                          polyte_layout::PolyteSectionMaterialRaster
+                    : 0u;
+        } else if (item.pass == MeshPass::MaterialDepth &&
+                   !NeverMoves(materials.Find(item.material))) {
             scratch_[item.section] |= polyte_layout::PolyteSectionMaterialRaster;
         }
     }

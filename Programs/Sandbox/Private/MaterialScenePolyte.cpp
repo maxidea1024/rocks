@@ -241,6 +241,30 @@ bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
     return images.gbufferB[pixel * 4 + 3] != 0;
 }
 
+// 표면 사이에 낀 좁은 빈틈의 픽셀 수다: 가로나 세로로 두 픽셀 안의 양쪽이 모두 표면이다.
+uint32 CountNarrowGaps(const PolyteSceneImages& images) noexcept {
+    constexpr int32 Reach = 2;
+    uint32 gaps = 0;
+    for (int32 y = Reach; y < PolyteSceneSize.y - Reach; ++y) {
+        for (int32 x = Reach; x < PolyteSceneSize.x - Reach; ++x) {
+            const auto covered = [&](int32 right, int32 down) noexcept {
+                return IsCovered(images, static_cast<usize>(y + down) * PolyteSceneSize.x +
+                                             static_cast<usize>(x + right));
+            };
+            const bool across =
+                (covered(-1, 0) || covered(-2, 0)) && (covered(1, 0) || covered(2, 0));
+            const bool along =
+                (covered(0, -1) || covered(0, -2)) && (covered(0, 1) || covered(0, 2));
+            gaps += !covered(0, 0) && (across || along) ? 1u : 0u;
+        }
+    }
+
+    return gaps;
+}
+
+// 윤곽이 조금 달라 생기는 차이의 한도다.
+constexpr uint32 MaxBoundaryGaps = 4;
+
 const ValueRule& RuleOf(const PolyteSceneRun& run, uint32 value) noexcept {
     if (value == static_cast<uint32>(PolyteSceneValue::Normal) &&
         (run.meshes == PolyteSceneMeshKind::Static || run.meshes == PolyteSceneMeshKind::Coarse)) {
@@ -1235,11 +1259,44 @@ void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
                                        const PolyteSceneImages& flat, const PolyteSceneRun& run,
                                        PolyteSceneCheck check) noexcept {
     CheckPolyteScene(faded, flat, run, check);
-    printf("    scene PY faded displacement: %u patches, %u without tessellation\n", faded.patches,
-           flat.patches);
+    printf("    scene PY faded displacement: %u patches, %u without tessellation; shadow lists %u, "
+           "%u\n",
+           faded.patches, flat.patches, faded.shadowPatches, flat.shadowPatches);
     // 오른쪽 구는 WPO를 함께 써서 사라진 뒤에도 나누는 길로 그린다.
     check(faded.patches != 0 && faded.patches < flat.patches,
           "scene PY surfaces whose displacement faded out are not split");
+    check(run.scene != PolyteSceneCase::Shadowed || faded.shadowPatches < flat.shadowPatches,
+          "scene PY shadows of surfaces whose displacement faded out are not split");
+}
+
+void FadePolyteSceneDisplacement(const PolyteSceneRun& run, bool displacesOnly,
+                                 render::RenderMaterialDisplacement& displacement) noexcept {
+    if (displacesOnly && run.fadeDepth > 0.0f) {
+        // 수평 화각이 90도라, 거리 1 cm에 있는 1 cm가 화면 너비의 절반이다.
+        const float pixels = 0.5f * static_cast<float>(PolyteSceneSize.x);
+        displacement.fadeEndSizePixels =
+            static_cast<float>(PolyteTestShape::DisplacementReach) * pixels / run.fadeDepth;
+        displacement.fadeStartSizePixels = 1.5f * displacement.fadeEndSizePixels;
+        return;
+    }
+
+    // 변위의 길이가 이 픽셀 수보다 길 때만 밀므로 어디서도 밀지 않는다.
+    constexpr float FadedSizePixels = 1.0e7f;
+    displacement.center = 0.0f;
+    displacement.fadeStartSizePixels = 2.0f * FadedSizePixels;
+    displacement.fadeEndSizePixels = FadedSizePixels;
+}
+
+void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
+                                  const PolyteSceneImages& reference, const PolyteSceneRun& run,
+                                  PolyteSceneCheck check) noexcept {
+    const uint32 gaps = CountNarrowGaps(partial);
+    const uint32 expected = CountNarrowGaps(reference);
+    printf("    scene PY fade boundary at %.0f cm: %u patches (%u without a fade), %u narrow gaps "
+           "(%u without a fade)\n",
+           static_cast<double>(run.fadeDepth), partial.patches, reference.patches, gaps, expected);
+    check(gaps <= expected + MaxBoundaryGaps,
+          "scene PY split and unsplit displaced clusters meet without a gap");
 }
 
 } // namespace sandbox

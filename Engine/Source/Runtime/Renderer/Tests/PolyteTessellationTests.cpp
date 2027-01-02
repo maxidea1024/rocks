@@ -479,9 +479,9 @@ TEST(Renderer_PolyteFlatDepthFollowsTheFade) {
     const PolyteDisplacementRow shadowed = MakePolyteDisplacementRow(displacement, 1.0f);
     CHECK(DisplacementLength(shadowed, 1.0, 0.0, true) != 0.0);
 
-    // 길이가 0이면 어느 깊이에서든 평평하다.
+    // 길이가 0인 변위는 섹션 표가 보통 섹션으로 적으므로 깊이가 없다.
     displacement.magnitude = 0.0f;
-    CHECK(PolyteFlatDepthOf(displacement) > 0.0f && PolyteFlatDepthOf(displacement) < 1.0e-10f);
+    CHECK(PolyteFlatDepthOf(displacement) == 0.0f);
 }
 
 // 여러 view가 줄 하나를 함께 쓸 때는 픽셀이 하나인 view의 값을 두고 셰이더가 두 깊이에 픽셀 수를
@@ -578,6 +578,18 @@ TEST(PolyteTessellation_PlacesTheLists) {
     CHECK(least.Value().patchCapacity == 1 && least.Value().microCapacity == 1);
     const auto none = PlacePolyteTessellation(Rows, Clusters, 64, 1024, Least - 1);
     CHECK(!none && none.Error() == ErrorCode::CapacityExceeded);
+
+    // 상한에서 구한 용량보다 크지 않은 용량은 줄이지 않는다. 따로 자라는 두 용량이 서로를 줄이지
+    // 않게 하는 성질이다.
+    const auto most = PlacePolyteTessellation(Rows, Clusters, 256, 4096, Whole);
+    REQUIRE(most);
+    const uint32 mostPatches = most.Value().patchCapacity;
+    const uint32 mostTriangles = most.Value().microCapacity;
+    const auto grown =
+        PlacePolyteTessellation(Rows, Clusters, mostPatches, mostTriangles / 2, Whole);
+    REQUIRE(grown);
+    CHECK(grown.Value().patchCapacity == mostPatches);
+    CHECK(grown.Value().microCapacity == mostTriangles / 2);
 }
 
 } // namespace polyte_tessellation_tests

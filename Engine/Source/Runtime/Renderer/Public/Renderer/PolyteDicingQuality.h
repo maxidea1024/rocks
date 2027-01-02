@@ -24,6 +24,7 @@ struct PolyteDicingDemand {
 class ROCKS_RENDERER_API PolyteDicingQuality {
 public:
     // 낮췄으면 참이다. 낮출 때는 한 번에 들 만큼 낮추고, 되돌릴 때는 기다렸다가 천천히 되돌린다.
+    // 아직 다 들어가는데 낮춰도 거의 줄지 않으면 더 낮추지 않는다.
     bool Update(const PolyteDicingDemand& demand, float usedScale) noexcept;
 
     float Scale() const noexcept {
@@ -43,11 +44,22 @@ public:
     void Reset() noexcept {
         scale_ = 1.0f;
         spareUpdates_ = 0;
+        measures_ = false;
+        helps_ = true;
     }
 
 private:
+    // 앞서 낮춘 것이 몫을 얼마나 줄였는지 본다. 그 배율로 센 첫 프레임만 본다.
+    void Measure(float use, float usedScale) noexcept;
+
     float scale_ = 1.0f;
     uint32 spareUpdates_ = 0;
+    // 마지막으로 낮추기 전 프레임의 배율과 쓴 몫이다.
+    float beforeScale_ = 1.0f;
+    float beforeUse_ = 0.0f;
+    bool measures_ = false;
+    // 거짓이면 더 낮춰도 거의 줄지 않는다. 바탕 삼각형마다 patch 하나는 늘 있다.
+    bool helps_ = true;
     bool raises_ = true;
 };
 

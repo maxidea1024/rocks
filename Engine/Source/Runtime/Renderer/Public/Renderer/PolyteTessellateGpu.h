@@ -79,9 +79,9 @@ private:
 
     Allocator* allocator_;
     Shaders shaders_;
-    // 장치의 버퍼에 든 가장 작은 두 용량이다.
-    uint32 fittingPatches_ = NumericLimits<uint32>::Max();
-    uint32 fittingTriangles_ = NumericLimits<uint32>::Max();
+    // 설정의 두 상한이 wantedLimits_일 때 장치의 버퍼에 드는 상한이다.
+    uint32 wantedLimits_[2] = {};
+    uint32 fittingLimits_[2] = {};
     bool clampReported_ = false;
 };
 

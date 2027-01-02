@@ -714,6 +714,7 @@ usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 tur
 PolyteStatistics RendererGpu::PolyteStatisticsNow() const noexcept {
     PolyteStatistics statistics;
     statistics.culling = polyteViews_.Culling().Counters();
+    statistics.shadows = polyteShadowLists_.Culling().Counters();
     statistics.overflows = polyteViews_.Culling().Overflows();
     statistics.streaming = renderer_->Polyte().Streaming().Stats();
     statistics.quality = renderer_->Polyte().Streaming().Quality();
