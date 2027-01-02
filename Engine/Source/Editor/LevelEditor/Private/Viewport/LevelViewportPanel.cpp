@@ -51,6 +51,7 @@
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -1604,7 +1605,11 @@ void LevelViewportPanel::BuildToolBar() noexcept {
         return;
     }
 
-    Result<void> built = toolBar.Value()->AddMenuContext(toolbarContext_);
+    Result<void> built = toolBar.Value()->SetStyleName(ui::ViewportToolBarStyleName);
+    if (built) {
+        built = toolBar.Value()->AddMenuContext(toolbarContext_);
+    }
+
     if (built && commands_) {
         built = toolBar.Value()->AddCommands(*commands_);
     }

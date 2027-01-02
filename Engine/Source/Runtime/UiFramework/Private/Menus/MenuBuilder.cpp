@@ -267,8 +267,6 @@ void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill, MenuAction action
         return;
     }
 
-    // 하위 메뉴 행은 누르면 열기만 한다(실행 delegate를 부르지 않는다 — 문서 계약).
-    action.execute = {};
     // 하위 메뉴는 열 때마다 채운다(UE FNewMenuDelegate). 하위 메뉴의 owner는 그 항목이다 — 항목이
     // 만들어진 뒤 factory를 바꿔 단다.
     status_ = AddRow(label, Move(action), {}, MenuAnchor::MenuFactory::CreateLambda([]() noexcept {
@@ -305,6 +303,28 @@ void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill, MenuAction action
     }
 
     row.SetMenuFactory(Move(factory.Value()));
+}
+
+void MenuBuilder::AddCommandSubMenu(Guid id, const CommandList& commands, MenuFill fill,
+                                    MenuCheckKind check, VectorImageKey icon) noexcept {
+    const CommandInfo* info = commands.Definitions().Find(id);
+    if (!info) {
+        if (status_) {
+            status_ = Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        return;
+    }
+
+    CommandDelegates delegates = MakeCommandAction(commands, id);
+    AddSubMenu(commands.LabelOf(id), Move(fill),
+               MenuAction{.execute = Move(delegates.execute),
+                          .canExecute = Move(delegates.canExecute),
+                          .isChecked = Move(delegates.isChecked),
+                          .check = check,
+                          .icon = icon,
+                          .toolTip = info->description.Clone(),
+                          .describe = Move(delegates.describe)});
 }
 
 Result<SharedPtr<MenuPanel>> MenuBuilder::MakePanel() noexcept {

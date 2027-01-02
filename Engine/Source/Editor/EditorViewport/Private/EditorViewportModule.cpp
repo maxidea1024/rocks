@@ -157,6 +157,8 @@ private:
 
     static Result<void> AppendViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
                                          EditorPreviewViewport& viewport) noexcept {
+        // 여기부터 오른쪽 끝에 붙는다.
+        bar.AddStretch();
         return AppendEditorViewportViewCombos(bar, allocator, viewport.ToolbarTarget());
     }
 
@@ -213,16 +215,15 @@ private:
         setup.layouts = &inspector->ClassLayouts();
     }
 
-    // 문맥의 viewport로 콤보를 채우는 묶음 하나를 더한다. separator는 앞 묶음과의 구분선이다.
+    // 문맥의 viewport로 콤보를 채우는 묶음 하나를 더한다.
     Result<void> AddToolBarSection(MenuRegistry& registry, const MenuOwnerToken& owner,
-                                   StringView name, AppendCombos append, bool separator) noexcept {
+                                   StringView name, AppendCombos append) noexcept {
         Allocator* memory = &allocator_;
         return registry.AddDynamicSection(
             owner, EditorPreviewToolbarMenuName, {.name = name},
             {.toolBar = ToolBarDynamicFill::CreateLambda(
-                 [memory, append, name,
-                  separator](ui::ToolBarBuilder& bar,
-                             const MenuFillContext& fill) noexcept -> Result<void> {
+                 [memory, append, name](ui::ToolBarBuilder& bar,
+                                        const MenuFillContext& fill) noexcept -> Result<void> {
                      const auto* context = fill.Find<EditorPreviewViewportContext>();
                      if (context == nullptr || context->viewport == nullptr) {
                          Log::Warning(LogEditorViewport,
@@ -231,7 +232,7 @@ private:
                          return Result<void>::Success();
                      }
 
-                     bar.BeginSection(name, separator);
+                     bar.BeginSection(name, false);
                      return append(bar, *memory, *context->viewport);
                  })});
     }
@@ -249,12 +250,12 @@ private:
         // 묶음이 둘인 까닭은 편집기 묶음이 그 사이에 서기 때문이다(LOD — UE 툴바 순서).
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarViewSection,
-                                      &AppendViewCombos, true);
+                                      &AppendViewCombos);
         }
 
         if (added) {
             added = AddToolBarSection(registry, owner.Value(), EditorPreviewToolbarSettingsSection,
-                                      &AppendSettingsCombos, false);
+                                      &AppendSettingsCombos);
         }
 
         if (!added) {

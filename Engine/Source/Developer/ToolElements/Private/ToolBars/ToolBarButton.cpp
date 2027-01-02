@@ -46,11 +46,13 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
 
     if (!args.block || !args.style || !shaper_ ||
         (args.block->kind != ToolBarBlockKind::Button &&
-         args.block->kind != ToolBarBlockKind::Toggle)) {
+         args.block->kind != ToolBarBlockKind::Toggle && !args.block->split)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const ToolBarStyle& style = *args.style;
+    const bool split = args.block->split;
+    args.showLabel = args.showLabel && !split;
     SharedPtr<TextLabel> label;
     SharedPtr<Frame> icon;
     SharedPtr<Frame> overlay;
@@ -60,7 +62,7 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
                                        .icon = args.block->icon,
                                        .overlayIcon = args.block->overlayIcon,
                                        .overlayColor = args.block->overlayColor,
-                                       .label = args.block->label.Clone(),
+                                       .label = split ? Text() : args.block->label.Clone(),
                                        .showLabel = args.showLabel,
                                        .madeLabel = &label,
                                        .madeIcon = &icon,
@@ -71,10 +73,11 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
 
     const bool toggle =
         args.block->kind == ToolBarBlockKind::Toggle || args.block->check != MenuCheckKind::None;
-    toggleStyle_ = style.toggleButton;
+    toggleLook_ = toggle || split;
+    toggleStyle_ = split && style.splitToggleButton ? *style.splitToggleButton : style.toggleButton;
     auto built = Construct(
         {.content = content.Value(),
-         .style = toggle ? ToggleButtonStyle(style.toggleButton, style.button) : style.button,
+         .style = toggleLook_ ? ToggleButtonStyle(toggleStyle_, style.button) : style.button,
          .horizontalAlignment = StackAlignment::Center,
          .verticalAlignment = StackAlignment::Center,
          .focusable = args.kind == ToolBarKind::Normal});
@@ -93,7 +96,7 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
         }
     }
 
-    if (block->isVisible.IsBound()) {
+    if (block->isVisible.IsBound() && !split) {
         auto bound = BindVisibility(Delegate<Visibility()>::CreateLambda([block]() noexcept {
             return block->isVisible.Execute() ? Visibility::Visible : Visibility::Collapsed;
         }));
@@ -239,12 +242,13 @@ Text ToolBarButton::DefaultAccessibleText() const noexcept {
         return Text();
     }
 
-    Text shown = block_->ShownLabel();
+    // 분할 콤보의 글은 오른쪽 콤보의 값이라 이름이 아니다.
+    Text shown = block_->split ? block_->menuLabel.Clone() : block_->ShownLabel();
     return shown.IsEmpty() ? block_->toolTip.Clone() : Move(shown);
 }
 
 ColorRef ToolBarButton::GetForegroundColor() const noexcept {
-    if (!IsToggle() || !IsEnabled()) {
+    if (!toggleLook_ || !IsEnabled()) {
         return Button::GetForegroundColor();
     }
 

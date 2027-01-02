@@ -30,6 +30,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/Styles/ToolBarStyle.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
@@ -770,6 +771,10 @@ void EditorPreviewViewport::BuildToolBar() noexcept {
         UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, *args_.menus, shaper_, true);
     Result<void> built = toolBar ? toolBar.Value()->AddMenuContext(toolbarContext_)
                                  : Result<void>::Failure(toolBar.Error());
+    if (built) {
+        built = toolBar.Value()->SetStyleName(ui::ViewportToolBarStyleName);
+    }
+
     if (built && commands_) {
         built = toolBar.Value()->AddCommands(*commands_);
     }

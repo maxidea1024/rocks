@@ -43,7 +43,7 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
     // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
     auto held = labelHolder.Value()->SetStyleBrush(StyleBrush::None());
     if (held) {
-        held = labelHolder.Value()->SetPadding(style.labelPadding);
+        held = labelHolder.Value()->SetPadding(args.bareLabel ? Vec4{} : style.labelPadding);
     }
 
     if (held) {

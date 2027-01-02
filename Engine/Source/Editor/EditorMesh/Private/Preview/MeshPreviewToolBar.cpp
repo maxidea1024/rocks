@@ -123,8 +123,8 @@ Result<void> FillTransformSection(ui::ToolBarBuilder& bar, const MenuFillContext
         return Result<void>::Success();
     }
 
-    bar.BeginSection(MeshPreviewTransformSection);
-    AppendEditorViewportGizmoModes(bar, *viewport->Commands());
+    bar.BeginSection(MeshPreviewTransformSection, false);
+    AppendEditorViewportTransform(bar, *viewport->Commands());
     return Result<void>::Success();
 }
 

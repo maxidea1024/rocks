@@ -27,6 +27,14 @@ inline constexpr double EditorViewportCameraSpeedSliderMin = 0.33;
 inline constexpr double EditorViewportCameraSpeedSliderMax = 32.0;
 inline constexpr float EditorViewportCameraSpeedExponent = 3.0f;
 
+// 툴바가 좁아질 때 오래 남는 차례다(UE ResizeParams.ClippingPriority). 높을수록 오래 남는다.
+inline constexpr int32 EditorViewportCameraPriority = 1100;
+inline constexpr int32 EditorViewportTransformPriority = 1000;
+inline constexpr int32 EditorViewportSnappingPriority = 900;
+inline constexpr int32 EditorViewportMenuPriority = 800;
+// 펼친 단추 뒤의 빈칸은 먼저 없앤다.
+inline constexpr int32 EditorViewportSpacerPriority = -100;
+
 // 공용 툴바 묶음이 다루는 viewport다. viewport 패널이 멤버로 두고(콤보 메뉴가 포인터로 쥔다)
 // 툴바를 놓은 뒤 부순다. commands가 null이거나 명령을 넣지 않은 항목은 메뉴에서 빠진다.
 struct EditorViewportToolbarTarget {
@@ -47,21 +55,24 @@ struct EditorViewportToolbarTarget {
     const ui::MenuFill* showMenu = nullptr;
 };
 
-// viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·48.4절 4 — UE
-// UnrealEdViewportToolbar): Camera · View Modes | Show · Performance and Scalability · Settings.
+// viewport 툴바 오른쪽 콤보 다섯을 더한다(Docs/Design/RocksStrata 37.12절 6·44.4.7절·48.4절 4 — UE
+// UnrealEdViewportToolbar): Camera · View Modes · Show · Performance and Scalability · Settings.
 // Camera와 View Modes 글은 지금 값이다(EditorViewportView::SetOnViewChanged에서 툴바를 다시
-// 짓는다). 레벨 viewport와 에셋 미리보기가 같은 모양을 쓴다.
+// 짓는다). Camera 뒤에는 카메라 속도가, Performance 뒤에는 실시간이 꺼졌다는 경고가 펼쳐진다.
+// 레벨 viewport와 에셋 미리보기가 같은 모양을 쓴다. 툴바 스타일은 ui::ViewportToolBarStyleName이다.
+// 오른쪽에 붙이려면 먼저 bar.AddStretch()를 부른다.
 //
 // allocator와 target은 툴바보다 오래 산다. 오류: view가 null InvalidArgument, 할당 실패.
 //
 // 사용 예(툴바 동적 묶음):
-//   bar.BeginSection("Right");
+//   bar.BeginSection("Right", false);
+//   bar.AddStretch();
 //   return AppendEditorViewportToolbar(bar, allocator, panel.ToolbarTarget());
 ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportToolbar(ui::ToolBarBuilder& bar, Allocator& allocator,
                             const EditorViewportToolbarTarget& target) noexcept;
 
-// 위 묶음의 앞쪽(Camera · View Modes | Show)만 더한다. 뒤쪽과의 사이에 자기 콤보를 넣는 툴바가
+// 위 묶음의 앞쪽(Camera · View Modes · Show)만 더한다. 뒤쪽과의 사이에 자기 콤보를 넣는 툴바가
 // 쓴다(에셋 미리보기의 LOD 메뉴 — MeshEditor 13.4절, UE도 Show와 Performance 사이다). 계약은 위와
 // 같다.
 ROCKS_EDITORVIEWPORT_API Result<void>
@@ -74,7 +85,7 @@ AppendEditorViewportViewCombos(ui::ToolBarBuilder& bar, Allocator& allocator,
 // display와 commands는 툴바보다 오래 산다.
 //
 // 사용 예(Tryout viewport 툴바의 동적 묶음):
-//   bar.BeginSection("Right");
+//   bar.BeginSection("Right", false);
 //   AppendEditorViewportDisplayCombos(bar, panel.TryoutDisplay(), *panel.TryoutCommands());
 ROCKS_EDITORVIEWPORT_API void
 AppendEditorViewportDisplayCombos(ui::ToolBarBuilder& bar, EditorViewportDisplay& display,
@@ -89,13 +100,18 @@ ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportSettingsCombo(ui::ToolBarBuilder& bar, Allocator& allocator,
                                   const EditorViewportToolbarTarget& target) noexcept;
 
-// gizmo 모드 단추 넷(Select · Translate · Rotate · Scale)을 더한다(UE 새 viewport 툴바의 Transform
-// 묶음). commands는 EditorViewportGizmoModeCommands를 이은 목록이고 툴바보다 오래 산다.
+// Transform 묶음을 더한다(Docs/Design/RocksStrata 44.4.7절 — UE CreateTransformsSubmenu). 아이콘만
+// 있는 Transform 콤보가 먼저 서고, 그 메뉴의 단추들(Select · Translate · Rotate · Scale | 좌표계)이
+// 바로 뒤에 펼쳐진다. 좁아지면 펼친 단추가 먼저 사라지고 콤보가 남는다. commands는
+// EditorViewportGizmoModeCommands를 이은 목록이다. EditorViewportCycleCoordinateSystemCommand를
+// 잇지 않았으면 좌표계가 없다. gizmoMenu는 메뉴 끝의 "Gizmo" 묶음을 채우는 함수의 자리다(null이거나
+// 비면 묶음이 없다). 둘 다 툴바보다 오래 산다.
 //
 // 사용 예(툴바 동적 묶음):
-//   bar.BeginSection("Transform");
-//   AppendEditorViewportGizmoModes(bar, *viewport.Commands());
+//   bar.BeginSection("Transform", false);
+//   AppendEditorViewportTransform(bar, *viewport.Commands());
 ROCKS_EDITORVIEWPORT_API void
-AppendEditorViewportGizmoModes(ui::ToolBarBuilder& bar, const ui::CommandList& commands) noexcept;
+AppendEditorViewportTransform(ui::ToolBarBuilder& bar, const ui::CommandList& commands,
+                              const ui::MenuFill* gizmoMenu = nullptr) noexcept;
 
 } // namespace rocks::editor
