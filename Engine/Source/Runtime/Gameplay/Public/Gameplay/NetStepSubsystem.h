@@ -1,0 +1,160 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/TypeKey.h>
+#include <Gameplay/NetSteppable.h>
+#include <Object/InstancedStruct.h>
+#include <Object/ObjectHandle.h>
+#include <World/World.h>
+
+namespace rocks {
+
+class NetStepSubsystem;
+
+// 네트워크 세션이 스텝을 맡는 자리다. NetGame이 구현한다.
+class NetStepDriver {
+public:
+    // 고정 스텝 하나를 돌린다. 맡은 객체를 NetStepSubsystem::ProduceInput과 Step으로 돌리고,
+    // 나머지는 StepRest에 맡긴다. context는 그 고정 스텝의 것이다.
+    virtual void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept = 0;
+
+protected:
+    ~NetStepDriver() = default;
+};
+
+// World의 NetSteppable을 고정 스텝마다 돌린다(Docs/Design/GameNetworking 9.21절). 모든 Fixed
+// hook보다 앞이고, CaptureState는 물리 뒤다. 네트워크 세션이 없으면 등록한 차례로 모두 돌린다.
+//
+// 사용 예: NetSteppable의 예를 본다.
+//
+// 스레드: World의 게임 스레드 전용이다.
+class ROCKS_GAMEPLAY_API NetStepSubsystem final : public WorldSubsystem {
+public:
+    explicit NetStepSubsystem(Allocator& allocator) noexcept;
+
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "NetStep"). GameInstance는 스스로 넣는다.
+    static WorldSubsystemType Type() noexcept;
+
+    Result<void> Initialize(World& world) noexcept override;
+    void Deinitialize(World& world) noexcept override;
+
+    // object를 스텝에 넣는다. Actor나 Component의 OnStart에서 부른다. 객체가 파괴되면 저절로
+    // 풀리고, 꺼진 동안에는 돌지 않는다. 스텝 안에서 등록한 것은 다음 스텝부터 돈다. 오류: 이미
+    // 등록했으면 AlreadyExists, InputType이 등록된 타입이 아니면 NotFound, NetInput struct가 아니면
+    // InvalidArgument, 할당 실패.
+    template <typename T>
+    Result<void> Register(T& object) noexcept {
+        static_assert(IsBaseOfV<NetSteppable, T>, "Only a NetSteppable can be registered");
+        const Visit visit = [](World& world, ObjectHandle handle, Visitor visitor,
+                               void* user) noexcept {
+            const auto visited = world.With<T>(handle, [&](T& value) noexcept {
+                const auto state = value.GetState();
+                if (state != decltype(state)::Playing || !value.IsEnabled()) {
+                    return false;
+                }
+
+                visitor(value, user);
+                return true;
+            });
+            return visited && visited.Value();
+        };
+        return Add(object.Handle(), object.InputType(), visit);
+    }
+
+    // 등록하지 않았으면 아무 일도 없다.
+    void Unregister(ObjectHandle object) noexcept;
+
+    bool IsRegistered(ObjectHandle object) const noexcept;
+
+    // 등록이 바뀔 때마다 오른다. driver가 묶음을 다시 볼지 정한다.
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
+    // actor와 그 Component 가운데 등록한 것을 등록한 차례로 준다. function은
+    // void(ObjectHandle, TypeId inputType) noexcept이고, 도는 동안 등록을 바꾸지 않는다.
+    template <typename Function>
+    void ForEachOf(ObjectHandle actor, Function&& function) const noexcept {
+        const Chain* chain = actors_.Find(actor);
+        for (uint32 at = chain != nullptr ? chain->first : NoEntry; at != NoEntry;
+             at = entries_[at].nextOfActor) {
+            if (!entries_[at].removed) {
+                function(entries_[at].object, entries_[at].inputType);
+            }
+        }
+    }
+
+    // null이면 단독 실행이다. driver는 이 World보다 오래 살거나 먼저 뗀다.
+    void SetDriver(NetStepDriver* driver) noexcept {
+        driver_ = driver;
+    }
+
+    // --- driver가 RunStep 안에서 부르는 것 ---
+
+    // object의 입력을 새로 만들어 돌려준다. 다음 ProduceInput이나 ResetInput까지 유효하고, Step이
+    // 이것을 쓴다. 등록하지 않았거나 꺼졌거나 입력이 없으면 null이다.
+    void* ProduceInput(ObjectHandle object) noexcept;
+    // 기본값으로 되돌린 입력이다. 받은 입력을 여기에 채운다.
+    void* ResetInput(ObjectHandle object) noexcept;
+    // object의 스텝을 돈다. context의 input은 채워 넘기지 않는다. 등록하지 않았거나 꺼졌거나 이
+    // 스텝에 이미 돌았으면 거짓이다.
+    bool Step(ObjectHandle object, const NetStepContext& context) noexcept;
+    // 이 스텝에 아직 돌지 않은 것 가운데 이쪽이 상태를 정하는 것(World::HasActorAuthority)을 모두
+    // 돌린다. 입력은 모두의 것을 먼저 만든다. context의 입력과 randomSeed는 객체마다 채운다.
+    void StepRest(const NetStepContext& context) noexcept;
+
+private:
+    using Visitor = void (*)(NetSteppable& steppable, void* user) noexcept;
+    // 객체가 시작했고 켜져 있으면 빌려 visitor를 부르고 참을 준다.
+    using Visit = bool (*)(World& world, ObjectHandle handle, Visitor visitor, void* user) noexcept;
+
+    static constexpr uint32 NoEntry = 0xFFFF'FFFF;
+
+    struct Entry {
+        ObjectHandle object;
+        ObjectHandle actor;
+        TypeId inputType;
+        Visit visit = nullptr;
+        InstancedStruct<> input;
+        InstancedStruct<> neutral;
+        uint64 order = 0;   // 등록한 차례다
+        uint64 ranStep = 0; // 마지막으로 돈 스텝의 serial_이다
+        uint32 nextOfActor = NoEntry;
+        bool removed = false;
+    };
+
+    // actor 하나의 등록을 차례로 잇는다.
+    struct Chain {
+        uint32 first = NoEntry;
+        uint32 last = NoEntry;
+    };
+
+    static Result<void> RunSimulate(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunCapture(World& world, const TickContext& context, void* user) noexcept;
+
+    Result<void> Add(ObjectHandle object, NetInputType input, Visit visit) noexcept;
+    const Entry* Find(ObjectHandle object) const noexcept;
+    Entry* Find(ObjectHandle object) noexcept;
+    Result<void> Link(uint32 at) noexcept;
+    // 지금 돌 수 있으면 visitor를 부르고 참을 준다. 그동안 entries_가 늘 수 있다.
+    bool Call(const Entry& entry, Visitor visitor, void* user) noexcept;
+    void* ResetInputOf(Entry& entry) noexcept;
+    bool RunEntry(uint32 at, const NetStepContext& context) noexcept;
+    // 풀렸거나 객체가 사라진 것을 뺀다. 스텝의 처음에만 부르므로 도는 동안 자리가 바뀌지 않는다.
+    void Prune() noexcept;
+
+    Array<Entry> entries_;
+    HashMap<ObjectHandle, uint32> index_;
+    HashMap<ObjectHandle, Chain> actors_;
+    World* world_ = nullptr;
+    NetStepDriver* driver_ = nullptr;
+    uint64 revision_ = 0;
+    uint64 nextOrder_ = 1;
+    uint64 serial_ = 0;
+    bool hasRemoved_ = false;
+};
+
+} // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::NetStepSubsystem, ROCKS_GAMEPLAY_API)

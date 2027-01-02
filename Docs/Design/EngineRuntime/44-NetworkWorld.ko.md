@@ -34,7 +34,7 @@
 
 ### 44.2 네트워크 엔진 단계(15.4절)
 
-`EngineStage`에 네트워크 자리 일곱과, 네트워크 없이도 도는 예측 스텝의 자리 둘(`StepSimulate`·`StepView`)을 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다. `StepSimulate`와 `StepView`는 `NetStepSubsystem`(Gameplay)이 모든 World에 등록한다(게임 네트워킹 9.21·9.24절). 표의 `ScriptStarted`는 네트워크 자리가 아니다. 스크립트를 묶은 World에 `ScriptWorldSubsystem`이 등록한다(ERD276).
+`EngineStage`에 네트워크 자리 일곱과, 네트워크 없이도 도는 예측 스텝의 자리 둘(`StepSimulate`·`StepView`)을 더한다. 등록은 다른 자리와 같다(자리마다 하나, `World::SetEngineStage`). 등록 주체는 `NetHost`이고 네트워크 세션이 없는 World에는 등록하지 않는다. `StepSimulate`·`StepView`·`NetStepEnd`는 `NetStepSubsystem`(Gameplay)이 모든 World에 등록한다(게임 네트워킹 9.21·9.24절). 단독 실행도 스텝의 끝에 상태를 필드로 옮겨야 하기 때문이다. 표의 `ScriptStarted`는 네트워크 자리가 아니다. 스크립트를 묶은 World에 `ScriptWorldSubsystem`이 등록한다(ERD276).
 
 | 자리 | 언제 | 문맥 phase | pause 중 |
 |---|---|---|---|

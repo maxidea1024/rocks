@@ -1,0 +1,514 @@
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Gameplay/NetStepSubsystem.h>
+#include <ReflectionTestFixtures/NetInputFixture.generated.h>
+#include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+#include <World/WorldTypes.h>
+#include <stdio.h>
+
+// 네트워크 없이 도는 스텝과, 네트워크가 꽂는 자리의 시험이다(Docs/Design/GameNetworking 9.21절).
+using namespace rocks;
+namespace net_step_subsystem_tests_file {
+
+namespace {
+
+using reflection_fixture::InputMove;
+
+constexpr double StepSeconds = 1.0 / 60.0;
+constexpr uint32 MaxLog = 64;
+// "<표지><한 일>"이 이어진다: p = ProduceInput, n = NetStep, c = CaptureState, x = Fixed hook.
+char logText[MaxLog * 2 + 1];
+uint32 logCount = 0;
+
+void Record(char tag, char what) noexcept {
+    if (logCount < MaxLog) {
+        logText[logCount * 2] = tag;
+        logText[logCount * 2 + 1] = what;
+        logText[++logCount * 2] = '\0';
+    }
+}
+
+void ClearLog() noexcept {
+    logCount = 0;
+    logText[0] = '\0';
+}
+
+// 앞의 기록과 견주고 비운다.
+bool LogIs(const char* expected) noexcept {
+    const bool same = StringView(logText) == StringView(expected);
+    if (!same) {
+        printf("  log: %s\n", logText);
+    }
+
+    ClearLog();
+    return same;
+}
+
+struct Steps : public NetSteppable {
+    NetInputType InputType() const noexcept override {
+        return inputType;
+    }
+
+    void ProduceInput(void* input) noexcept override {
+        auto& move = *static_cast<InputMove*>(input);
+        // 지난 스텝에 채운 것이 남지 않는다.
+        CHECK((!move.jump && move.forward == 0.0f && move.throttle == 0.25f));
+        Record(tag, 'p');
+        move.forward = 1.0f;
+        move.jump = jump;
+        jump = false;
+    }
+
+    void NetStep(const NetStepContext& context) noexcept override {
+        Record(tag, 'n');
+        last = context;
+        if (inputType.id != TypeId{}) {
+            forward += context.Input<InputMove>().forward;
+            jumps += context.Input<InputMove>().jump ? 1 : 0;
+        }
+
+        if (onStep != nullptr) {
+            onStep(*this);
+        }
+    }
+
+    void CaptureState() noexcept override {
+        Record(tag, 'c');
+    }
+
+    char tag = '?';
+    NetInputType inputType = NetInputType::Of<InputMove>();
+    bool jump = false;
+    uint32 jumps = 0;
+    float forward = 0.0f;
+    NetStepContext last;
+    void (*onStep)(Steps& self) noexcept = nullptr;
+
+protected:
+    ~Steps() = default;
+};
+
+class StepActor final : public Actor, public Steps {
+    ROCKS_NATIVE_TYPE(StepActor, Actor, 0x3c91d7a05be24f68ull, 0x8f16a2c9037de4b5ull)
+
+public:
+    explicit StepActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryTick().fixedTick = true;
+    }
+
+    void OnStart() noexcept override {
+        if (registers) {
+            CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+        }
+    }
+
+    void OnFixedTick(const TickContext&) noexcept override {
+        Record(tag, 'x');
+    }
+
+    bool registers = true;
+};
+
+class StepPart final : public Component, public Steps {
+    ROCKS_NATIVE_TYPE(StepPart, Component, 0x71be04c83fa95d26ull, 0xa25d8f61ce30974bull)
+
+public:
+    explicit StepPart(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    void OnStart() noexcept override {
+        CHECK(GetWorld().GetSubsystem<NetStepSubsystem>()->Register(*this));
+    }
+};
+
+struct Fixture {
+    explicit Fixture(bool hasAuthority = true) noexcept
+        : types(allocator), modules(types, allocator) {
+        ClearLog();
+        CHECK(RegisterWorldTypes(modules));
+        Keep(GeneratedType<reflection_fixture::ReplicatedStance>::Register(types));
+        Keep(GeneratedType<InputMove>::Register(types));
+        Keep(GeneratedType<reflection_fixture::InputPress>::Register(types));
+        Keep(RegisterNativeClass<StepActor>(types));
+        Keep(RegisterNativeClass<StepPart>(types));
+        subsystems[0] = NetStepSubsystem::Type();
+        WorldDesc desc;
+        desc.name = "Steps";
+        desc.hasAuthority = hasAuthority;
+        desc.context = {0x53544550ull, 3};
+        desc.timeStep = {StepSeconds, 0.25, 8};
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        ROCKS_ASSERT(created);
+        world = Move(created.Value());
+        ROCKS_ASSERT(world->Initialize() && world->BeginPlay());
+        steps = world->GetSubsystem<NetStepSubsystem>();
+        ROCKS_ASSERT(steps != nullptr);
+    }
+
+    ~Fixture() {
+        CHECK(world->Shutdown());
+        world.Reset();
+        while (tokenCount != 0) {
+            CHECK(types.Unregister(tokens[--tokenCount]));
+        }
+
+        CHECK(modules.Unregister());
+    }
+
+    void Keep(Result<TypeRegistrationToken> token) noexcept {
+        ROCKS_ASSERT(token);
+        tokens[tokenCount++] = token.Value();
+    }
+
+    ObjectHandle Spawn(char tag, bool registers = true) noexcept {
+        auto actor = world->SpawnActorDeferred<StepActor>();
+        ROCKS_ASSERT(actor);
+        CHECK(world->With<StepActor>(actor.Value(), [&](StepActor& value) noexcept {
+            value.tag = tag;
+            value.registers = registers;
+        }));
+        CHECK(world->FinishSpawning(actor.Value()));
+        return actor.Value();
+    }
+
+    ObjectHandle AddPart(ObjectHandle actor, char tag) noexcept {
+        auto part = world->AddComponent<StepPart>(actor);
+        ROCKS_ASSERT(part);
+        CHECK(world->With<StepPart>(part.Value(),
+                                    [&](StepPart& value) noexcept { value.tag = tag; }));
+        return part.Value();
+    }
+
+    void Tick(double count = 1.0) noexcept {
+        CHECK(world->Tick(count * StepSeconds));
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken tokens[5];
+    uint32 tokenCount = 0;
+    WorldSubsystemType subsystems[1];
+    UniquePtr<World> world;
+    NetStepSubsystem* steps = nullptr;
+};
+
+// 세션이 맡는 자리다. group만 스스로 돌리고 나머지를 맡긴다.
+struct Driver final : public NetStepDriver {
+    void RunStep(NetStepSubsystem& steps, const TickContext& context) noexcept override {
+        ++calls;
+        const NetStepContext step{.tick = 1'000 + context.fixedStepIndex,
+                                  .flags = NetStepFlags::Authority,
+                                  .randomSeed = 7};
+        if (!group.IsNull()) {
+            auto* input = static_cast<InputMove*>(steps.ResetInput(group));
+            if (input != nullptr) {
+                input->forward = 10.0f;
+            }
+
+            ran = steps.Step(group, step);
+            CHECK(!steps.Step(group, step)); // 한 스텝에 한 번이다
+        }
+
+        if (runsRest) {
+            steps.StepRest(step);
+        }
+    }
+
+    ObjectHandle group;
+    uint32 calls = 0;
+    bool ran = false;
+    bool runsRest = true;
+};
+
+} // namespace
+
+// 입력을 모두 만든 뒤 등록한 차례로 돈다. Fixed hook보다 앞이고 CaptureState는 맨 뒤다.
+TEST(NetStep_RunsEveryStepInTheRegisteredOrder) {
+    Fixture fixture;
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle part = fixture.AddPart(first, 'b');
+    const ObjectHandle second = fixture.Spawn('C');
+    fixture.Tick();
+    const uint64 begun = fixture.world->Clock().FixedStepCount();
+    ClearLog();
+
+    CHECK(fixture.world->With<StepActor>(first, [](StepActor& actor) noexcept {
+        actor.jump = true;
+        actor.forward = 0.0f;
+    }));
+    fixture.Tick(2.0);
+    const bool partFirst = logText[0] == 'b'; // 시작하는 차례는 World가 정한다
+    CHECK(LogIs(partFirst ? "bpApCpbnAnCnAxCxbcAcCcbpApCpbnAnCnAxCxbcAcCc"
+                          : "ApbpCpAnbnCnAxCxAcbcCcApbpCpAnbnCnAxCxAcbcCc"));
+
+    uint64 seeds[2]{};
+    CHECK(fixture.world->With<StepActor>(first, [&](StepActor& actor) noexcept {
+        CHECK((actor.jumps == 1 && actor.forward == 2.0f)); // 스텝 둘에서 눌림은 한 번
+        const NetStepContext& last = actor.last;
+        CHECK((last.tick == begun + 2 && last.deltaSeconds == static_cast<float>(StepSeconds)));
+        CHECK(last.stepTimeSeconds == static_cast<double>(begun + 2) * StepSeconds);
+        CHECK((last.Has(NetStepFlags::Authority) && last.Has(NetStepFlags::FirstRun)));
+        CHECK((last.Has(NetStepFlags::InputReal) && last.Has(NetStepFlags::Standalone)));
+        CHECK(!last.Has(NetStepFlags::Resimulating));
+        CHECK(last.Random(1) == last.Random(1));
+        CHECK(last.Random(1) != last.Random(2));
+        seeds[0] = last.randomSeed;
+    }));
+    CHECK(fixture.world->With<StepActor>(
+        second, [&](StepActor& actor) noexcept { seeds[1] = actor.last.randomSeed; }));
+    CHECK(seeds[0] != seeds[1]);
+
+    // 스텝이 없는 frame과 멈춘 동안에는 돌지 않는다.
+    fixture.Tick(0.25);
+    CHECK(LogIs(""));
+    fixture.world->SetPaused(true);
+    fixture.Tick();
+    CHECK(LogIs(""));
+    fixture.world->SetPaused(false);
+
+    uint32 members = 0;
+    fixture.steps->ForEachOf(first, [&](ObjectHandle object, TypeId input) noexcept {
+        CHECK(((object == first || object == part) && input == GeneratedType<InputMove>::Id()));
+        ++members;
+    });
+    CHECK(members == 2);
+    fixture.steps->ForEachOf(part, [&](ObjectHandle, TypeId) noexcept { ++members; });
+    CHECK(members == 2);
+}
+
+// 꺼졌거나 파괴됐거나 풀린 것은 돌지 않고, 다시 켜면 이어 돈다.
+TEST(NetStep_LeavesOutWhatIsOffOrGone) {
+    Fixture fixture;
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle part = fixture.AddPart(first, 'b');
+    const ObjectHandle second = fixture.Spawn('C');
+    const ObjectHandle third = fixture.Spawn('D');
+    fixture.Tick();
+    CHECK(fixture.world->With<StepPart>(
+        part, [](StepPart& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(fixture.world->With<StepActor>(
+        second, [](StepActor& value) noexcept { return value.SetEnabled(false); }));
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("ApDpAnDnAxDxAcDc"));
+
+    // Actor가 꺼지면 그 Component도 돌지 않는다.
+    CHECK(fixture.world->With<StepPart>(
+        part, [](StepPart& value) noexcept { return value.SetEnabled(true); }));
+    CHECK(fixture.world->With<StepActor>(
+        first, [](StepActor& value) noexcept { return value.SetEnabled(false); }));
+    CHECK(fixture.world->With<StepActor>(
+        second, [](StepActor& value) noexcept { return value.SetEnabled(true); }));
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("CpDpCnDnCxDxCcDc"));
+    CHECK(fixture.world->With<StepActor>(
+        first, [](StepActor& value) noexcept { return value.SetEnabled(true); }));
+
+    uint64 revision = fixture.steps->Revision();
+    fixture.steps->Unregister(third);
+    fixture.steps->Unregister(third);
+    CHECK((fixture.steps->Revision() == revision + 1 && !fixture.steps->IsRegistered(third)));
+    fixture.steps->ForEachOf(third, [](ObjectHandle, TypeId) noexcept { CHECK(false); });
+    CHECK(fixture.world->DestroyComponent(part));
+    CHECK(fixture.world->DestroyActor(second));
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("ApAnAxDxAc"));
+    fixture.Tick();
+    CHECK(LogIs("ApAnAxDxAc"));
+    CHECK((fixture.steps->IsRegistered(first) && !fixture.steps->IsRegistered(part)));
+    CHECK(!fixture.steps->IsRegistered(second));
+    CHECK(fixture.steps->Revision() == revision + 3);
+    fixture.steps->ForEachOf(second, [](ObjectHandle, TypeId) noexcept { CHECK(false); });
+
+    // 풀린 것은 다시 등록할 수 있다.
+    CHECK(fixture.world->With<StepActor>(
+        third, [&](StepActor& value) noexcept { return fixture.steps->Register(value); }));
+    fixture.Tick();
+    CHECK(LogIs("ApDpAnDnAxDxAcDc"));
+}
+
+// 스텝 안에서 등록을 바꿔도 그 스텝의 차례가 흔들리지 않는다.
+TEST(NetStep_AllowsChangesWhileStepping) {
+    Fixture fixture;
+    const ObjectHandle first = fixture.Spawn('A');
+    static ObjectHandle other;
+    static ObjectHandle late[20];
+    other = fixture.Spawn('B');
+    for (ObjectHandle& actor : late) {
+        actor = fixture.Spawn('l', false);
+    }
+
+    fixture.Tick();
+    CHECK(fixture.world->With<StepActor>(first, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            self.onStep = nullptr;
+            auto& owner = static_cast<StepActor&>(self);
+            auto& steps = *owner.GetWorld().GetSubsystem<NetStepSubsystem>();
+            steps.Unregister(other);
+            steps.Unregister(owner.Handle());
+            CHECK(steps.Register(owner)); // 이미 돌았다. 다음 스텝부터 맨 뒤다
+            for (ObjectHandle actor : late) {
+                CHECK(owner.GetWorld().With<StepActor>(actor, [&](StepActor& value) noexcept {
+                    value.inputType = {};
+                    return steps.Register(value);
+                }));
+            }
+        };
+    }));
+    ClearLog();
+    fixture.Tick();
+    CHECK((logCount > 3 && logText[4] == 'A' && logText[5] == 'n' && logText[7] == 'x'));
+    CHECK(fixture.steps->IsRegistered(first));
+    ClearLog();
+    CHECK(fixture.world->With<StepActor>(
+        late[19], [](StepActor& value) noexcept { CHECK(value.last.tick == 0); }));
+    fixture.Tick();
+    CHECK((logText[0] == 'A' && logText[1] == 'p' && logText[3] == 'n' && logText[2] == 'A'));
+    CHECK(fixture.world->With<StepActor>(late[19], [](StepActor& value) noexcept {
+        CHECK((value.last.tick != 0 && value.last.input == nullptr));
+    }));
+    ClearLog();
+}
+
+// 스텝 안에서 파괴된 것은 그 뒤로 돌지 않는다.
+TEST(NetStep_StopsWhatIsDestroyedWhileStepping) {
+    Fixture fixture;
+    const ObjectHandle first = fixture.Spawn('A');
+    static ObjectHandle target;
+    target = fixture.Spawn('B');
+    fixture.Tick();
+    CHECK(fixture.world->With<StepActor>(first, [](StepActor& actor) noexcept {
+        actor.onStep = [](Steps& self) noexcept {
+            self.onStep = nullptr;
+            CHECK(static_cast<StepActor&>(self).GetWorld().DestroyActor(target));
+        };
+    }));
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("ApBpAnAxAc"));
+}
+
+// 클라이언트에서는 세션이 맡지 않은 복제 객체를 돌리지 않는다.
+TEST(NetStep_LeavesReplicatedObjectsToTheSession) {
+    Fixture fixture(false);
+    const ObjectHandle local = fixture.Spawn('A');
+    const ObjectHandle received = fixture.Spawn('B');
+    CHECK(fixture.world->MarkActorReceived(received));
+    fixture.Tick();
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("ApAnAxBxAc"));
+    Driver driver;
+    driver.group = received;
+    fixture.steps->SetDriver(&driver);
+    fixture.Tick();
+    CHECK(LogIs("BnApAnAxBxAcBc"));
+    fixture.steps->SetDriver(nullptr);
+    CHECK(fixture.world->With<StepActor>(
+        local, [](StepActor& actor) noexcept { CHECK(actor.jumps == 0); }));
+}
+
+TEST(NetStep_RefusesWhatCannotBeStepped) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A', false);
+    fixture.Tick();
+    const auto registerWith = [&](NetInputType input) noexcept {
+        return fixture.world->With<StepActor>(actor, [&](StepActor& value) noexcept {
+            value.inputType = input;
+            return fixture.steps->Register(value);
+        });
+    };
+    CHECK(registerWith({TypeId{1, 2}}).Error() == ErrorCode::NotFound);
+    CHECK(registerWith(NetInputType::Of<reflection_fixture::InputPress>()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK((!fixture.steps->IsRegistered(actor) && fixture.steps->Revision() == 0));
+    CHECK(registerWith(NetInputType::Of<InputMove>()));
+    CHECK(registerWith(NetInputType::Of<InputMove>()).Error() == ErrorCode::AlreadyExists);
+    CHECK(fixture.steps->Revision() == 1);
+    fixture.steps->Unregister({});
+    CHECK(fixture.steps->Revision() == 1);
+}
+
+// 세션이 있으면 맡은 것만 스스로 돌리고, 상태를 이쪽이 정하는 나머지를 맡긴다.
+TEST(NetStep_LetsTheSessionDriveItsOwn) {
+    Fixture fixture;
+    const ObjectHandle mine = fixture.Spawn('A');
+    const ObjectHandle rest = fixture.Spawn('B');
+    fixture.Tick();
+    ClearLog();
+    Driver driver;
+    driver.group = mine;
+    fixture.steps->SetDriver(&driver);
+    fixture.Tick(2.0);
+    CHECK(LogIs("AnBpBnAxBxAcBcAnBpBnAxBxAcBc"));
+    CHECK((driver.calls == 2 && driver.ran));
+    CHECK(fixture.world->With<StepActor>(mine, [](StepActor& value) noexcept {
+        CHECK((value.forward == 21.0f && value.last.tick > 1'000 && value.last.randomSeed == 7));
+        CHECK(!value.last.Has(NetStepFlags::Standalone));
+    }));
+
+    // 맡은 것이 꺼졌으면 돌지 않았다고 답한다.
+    CHECK(fixture.world->With<StepActor>(
+        mine, [](StepActor& value) noexcept { return value.SetEnabled(false); }));
+    driver.runsRest = false;
+    ClearLog();
+    fixture.Tick();
+    CHECK((LogIs("Bx") && !driver.ran));
+    CHECK(fixture.steps->ProduceInput(mine) == nullptr);
+    CHECK(fixture.steps->ProduceInput(rest) != nullptr);
+    CHECK((fixture.steps->ResetInput({}) == nullptr && !fixture.steps->Step({}, {})));
+
+    // 떼면 단독 실행으로 돌아온다.
+    fixture.steps->SetDriver(nullptr);
+    ClearLog();
+    fixture.Tick();
+    CHECK(LogIs("BpBnBxBc"));
+}
+
+// 메모리가 모자라 등록에 실패하면 아무것도 남지 않는다.
+TEST(NetStep_RegistersAllOrNothing) {
+    Fixture fixture;
+    const ObjectHandle actor = fixture.Spawn('A', false);
+    fixture.Tick();
+    rocks::test::NFailAllocator failing(fixture.allocator);
+    NetStepSubsystem steps(failing);
+    bool registered = false;
+    for (uint32 attempt = 1; attempt < 30 && !registered; ++attempt) {
+        fixture.world->ClearEngineStage(EngineStage::StepSimulate);
+        fixture.world->ClearEngineStage(EngineStage::NetStepEnd);
+        NetStepSubsystem fresh(failing);
+        REQUIRE(fresh.Initialize(*fixture.world));
+        failing.FailOnAttempt(attempt);
+        registered =
+            fixture.world
+                ->With<StepActor>(actor,
+                                  [&](StepActor& value) noexcept { return fresh.Register(value); })
+                .IsOk();
+        failing.DisableFailure();
+        uint32 members = 0;
+        fresh.ForEachOf(actor, [&](ObjectHandle, TypeId) noexcept { ++members; });
+        CHECK((fresh.IsRegistered(actor) == registered && members == (registered ? 1u : 0u)));
+        CHECK(fresh.Revision() == members);
+        CHECK(fixture.world->With<StepActor>(actor, [&](StepActor& value) noexcept {
+            return registered ? Result<void>::Success() : fresh.Register(value);
+        }));
+        ClearLog();
+        fixture.Tick();
+        CHECK(LogIs("ApAnAxAc")); // 실패한 등록이 따로 돌지 않는다
+        fresh.Deinitialize(*fixture.world);
+    }
+
+    CHECK(registered);
+}
+
+} // namespace net_step_subsystem_tests_file

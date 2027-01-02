@@ -138,7 +138,10 @@ struct NetStepContext {
 };
 ```
 
-- 등록은 `NetStepSubsystem::Of(world).Register(object, steppable)`이다. Actor나 그 component가 시작할 때 부르고, 끝나면 저절로 풀린다. World마다 하나이고 **네트워크 세션이 없어도 있다.**
+- 등록은 `world.GetSubsystem<NetStepSubsystem>()->Register(*this)`다. Actor나 그 component가 시작할 때 부르고, 파괴되면 저절로 풀린다. 꺼진 동안에는 돌지 않는다. World마다 하나이고 **네트워크 세션이 없어도 있다.** `GameInstance`가 World 목록에 스스로 넣는다.
+- `NetStepDriver`는 함수 하나(`RunStep`)다. 세션이 맡은 객체를 `ProduceInput`·`ResetInput`·`Step`으로 직접 돌리고, 나머지는 `StepRest`에 맡긴다. `StepRest`는 이쪽이 상태를 정하는 객체(`World::HasActorAuthority`)만 돌린다. 그래서 클라이언트에서 남의 캐릭터는 스텝을 돌지 않는다.
+- 한 스텝에서 모두의 입력을 먼저 만들고 나서 `NetStep`을 차례로 부른다. 앞 객체의 스텝이 뒤 객체의 입력에 섞이면 재실행이 같은 입력을 쓸 수 없다.
+- 위의 함수 가운데 `RestoreState`·`MovesRoot`는 NW11c1이, `Once`·`OnPredictionCancelled`는 c2가, `ViewRoot`는 d가 더한다.
 - 스텝은 늘 `StepSimulate` 단계에서 subsystem이 부른다. 단독 실행도 같다. 엔진 런타임 44.8절의 "단독은 `OnFixedTick`이 부른다"를 이것으로 바꾼다. 모든 Fixed hook보다 앞이라 순서를 따로 걸지 않는다. 묶음 안은 자리 번호 차례다. 이 차례가 양쪽에서 같아야 한다.
 - 묶음은 조종하는 Actor와 그 component에서 등록된 것 전부에, 서버가 `AddToPredictionGroup(actor)`로 더한 것을 합친 것이다. 더한 Actor는 같은 연결이 소유해야 하고, 조종자의 정밀도와 필수 송신을 함께 얻는다.
 - **없는 구성원만 뺀다.** 클라이언트가 구성원 하나를 아직 못 찾았으면(에셋을 읽는 중인 무기) 나머지는 그대로 예측한다. 없는 것의 입력은 싣지 않으므로 서버에서 중립으로 돈다. 뺀 것은 견주지 않는다. 조종하는 Actor가 없을 때만 멈춘다. 예측을 멈추는 구성원에는 저장소의 받은 값을 객체에 쓴다. 값이 그대로면 레코드가 다시 오지 않기 때문이다.
@@ -147,7 +150,7 @@ struct NetStepContext {
 **스텝 하나.**
 
 1. 구성원마다 `NetStep`을 부른다.
-2. `NetStepEnd`에서 구성원마다 `CaptureState`를 부르고 `Predicted` 필드를 예측 정밀도로 맞춰 다시 쓴다. 맞추기가 값을 바꿨으면 `RestoreState`를 부른다. 다음 스텝은 양쪽에서 같은 값에서 시작한다. 단독 실행은 `CaptureState`만 한다. 부르지 않으면 UI와 저장이 낡은 필드를 본다.
+2. `NetStepEnd`(이것도 `NetStepSubsystem`이 등록한다)에서 구성원마다 `CaptureState`를 부르고 `Predicted` 필드를 예측 정밀도로 맞춰 다시 쓴다. 맞추기가 값을 바꿨으면 `RestoreState`를 부른다. 다음 스텝은 양쪽에서 같은 값에서 시작한다. 단독 실행은 `CaptureState`만 한다. 부르지 않으면 UI와 저장이 낡은 필드를 본다.
 3. 서버는 그 구성원을 바뀐 것으로 표시한다. 정말 바뀌었는지는 송신 때의 양자화가 가린다.
 
 - 서버의 게임 코드가 스텝 밖에서 `Predicted` 필드를 고치면 다음 `CaptureState`가 덮는다. 실제 상태를 고쳐야 한다. 다르면 개발 빌드에서 한 번 경고한다.
