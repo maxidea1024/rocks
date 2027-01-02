@@ -25,6 +25,13 @@ Result<void> SkinnedEditMeshStep::Capture(const DynamicMesh& meshBefore,
                                      : Result<void>::Success();
 }
 
+void SkinnedEditMeshStep::CaptureSource(const ContentHash& before,
+                                        const ContentHash& after) noexcept {
+    sourceBefore_ = before;
+    sourceAfter_ = after;
+    changesSource_ = true;
+}
+
 bool SkinnedEditMeshStep::KeepsMeshes() const noexcept {
     return mesh_.IsEmpty() && base_.IsEmpty();
 }
@@ -48,6 +55,10 @@ Result<void> SkinnedEditMeshStep::Apply(bool toRedoSide) noexcept {
     }
 
     target_->unapplied_ = toRedoSide ? countBefore_ : countAfter_;
+    if (changesSource_) {
+        target_->source_ = toRedoSide ? sourceBefore_ : sourceAfter_;
+    }
+
     redoSide_ = toRedoSide;
     applied_ = true;
     target_->NoteChanged();

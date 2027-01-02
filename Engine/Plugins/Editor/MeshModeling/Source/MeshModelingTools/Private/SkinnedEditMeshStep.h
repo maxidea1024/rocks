@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <DynamicMesh/MeshChange.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
@@ -21,6 +22,8 @@ public:
     // 기록할 상태를 담는다. 단계를 기록부에 넣기 전에 한 번 부른다.
     Result<void> Capture(const DynamicMesh& meshBefore, const DynamicMesh& meshAfter,
                          const DynamicMesh& baseBefore, const DynamicMesh& baseAfter) noexcept;
+    // 기준의 원본이 바뀌는 단계다. Capture처럼 한 번 부른다. 부르지 않으면 그대로다.
+    void CaptureSource(const ContentHash& before, const ContentHash& after) noexcept;
     // 메시도 기준도 그대로인지다.
     bool KeepsMeshes() const noexcept;
 
@@ -55,6 +58,9 @@ private:
     MeshChange base_;
     uint32 countBefore_;
     uint32 countAfter_;
+    ContentHash sourceBefore_{};
+    ContentHash sourceAfter_{};
+    bool changesSource_ = false;
     bool redoSide_ = false;
     bool applied_ = false;
 };

@@ -25,7 +25,7 @@ class SkinnedEditMeshStep;
 //   Result<void> Commit(DynamicMesh&& mesh) noexcept override { return edited_.Commit(Move(mesh));
 //   } Result<void> ApplyToAsset() noexcept override {
 //       ...에셋의 원본을 edited_.Mesh()로 고친다(열린 Transaction 안)...
-//       return edited_.NoteApplied();
+//       return edited_.NoteApplied(SourceHashOf(asset));
 //   }
 //
 // 수명: 기록부보다 먼저 부순다. 부술 때 기록부가 쉬고 있어야 한다. 셸 UI 스레드 전용이다.
@@ -41,7 +41,10 @@ public:
     // mesh를 새 기준이자 지금 메시로 삼는다. 남은 변경은 사라진다. 앞 사본의 단계는 번호가 맞지
     // 않아 되돌릴 수 없으므로 기록부에서 먼저 뗀다. 오류: 기록부가 바쁘면 Busy, 할당 실패(메시는
     // 그대로다).
-    Result<void> Load(DynamicMesh&& mesh) noexcept;
+    //
+    // source는 mesh를 읽은 원본의 해시다. SourceHash가 에셋의 지금 원본과 다르면 이 사본 밖에서
+    // 원본이 바뀐 것이다.
+    Result<void> Load(DynamicMesh&& mesh, const ContentHash& source = {}) noexcept;
     // 제 단계를 기록부에서 뗀다. 메시는 그대로다. 오류: 기록부가 바쁘면 Busy.
     Result<void> Detach() noexcept;
 
@@ -52,6 +55,10 @@ public:
     uint64 Revision() const noexcept {
         return revision_;
     }
+    // 기준이 담긴 원본의 해시다(Load나 NoteApplied가 받은 값). 적용을 되돌리면 그 앞의 값이다.
+    const ContentHash& SourceHash() const noexcept {
+        return source_;
+    }
     // 적용하지 않은 변경의 수다. 되돌리면 준다.
     uint32 UnappliedCount() const noexcept {
         return unapplied_;
@@ -60,10 +67,10 @@ public:
     // 지금 메시를 edited로 바꾸고 열린 Transaction에 단계 하나를 넣는다. 같은 메시면 아무 일도
     // 없다. 오류: 열린 Transaction이 없으면 NotFound, 할당 실패, 기록부의 오류. 실패하면 그대로다.
     Result<void> Commit(DynamicMesh&& edited) noexcept;
-    // 지금 메시를 에셋에 적용했다고 적는다. 남은 변경이 0이 되고 기준이 지금 메시가 된다. 에셋을
-    // 고친 Transaction 안에서 부른다. 그것을 되돌리면 적용하기 전의 수와 기준으로 돌아간다. 오류는
-    // Commit과 같다.
-    Result<void> NoteApplied() noexcept;
+    // 지금 메시를 에셋에 적용했다고 적는다. source는 적용한 원본의 해시다. 남은 변경이 0이 되고
+    // 기준이 지금 메시가 된다. 에셋을 고친 Transaction 안에서 부른다. 그것을 되돌리면 적용하기 전의
+    // 수와 기준으로 돌아간다. 오류는 Commit과 같다.
+    Result<void> NoteApplied(const ContentHash& source = {}) noexcept;
     // 남은 변경을 버려 기준으로 돌아간다. title의 되돌리기 하나가 된다. 남은 변경이 없으면 아무
     // 일도 없다. 오류: Commit과 같고, Transaction을 열지 못하면 그 오류다.
     Result<void> Discard(StringView title) noexcept;
@@ -77,7 +84,7 @@ private:
 
     // 지금 상태에서 다음으로 가는 단계를 기록한다. 기록할 것이 없으면 거짓이다.
     Result<bool> Record(const DynamicMesh& nextMesh, const DynamicMesh& nextBase,
-                        uint32 nextUnapplied) noexcept;
+                        uint32 nextUnapplied, const ContentHash& nextSource) noexcept;
     void NoteChanged() noexcept;
 
     Allocator& allocator_;
@@ -85,6 +92,7 @@ private:
     DynamicMesh mesh_;
     DynamicMesh base_;
     Delegate<void()> changed_{};
+    ContentHash source_{};
     uint64 revision_ = 0;
     uint32 unapplied_ = 0;
 };

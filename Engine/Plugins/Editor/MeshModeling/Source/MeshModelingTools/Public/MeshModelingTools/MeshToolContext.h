@@ -60,6 +60,9 @@ public:
     // Start 안이나 취소하는 중이면 NotReady, MeshToolHost::Commit의 오류.
     Result<void> Commit(DynamicMesh&& mesh, StringView title) noexcept;
 
+    // 아직 넘기지 않은 결과를 편집 중인 메시 대신 보인다. null이면 편집 중인 메시로 돌아간다.
+    // mesh는 다음 호출까지 살아 있어야 하고, 고치면 다시 부른다. 도구가 끝나면 지워진다.
+    void ShowPreview(const DynamicMesh* mesh) noexcept;
     // 사용자에게 보일 글이다. 도구가 끝나면 지워진다.
     void ShowNotice(const Text& notice) noexcept;
     // 입력과 Tick 밖에서 표시나 NeedsTick, CanAccept가 바뀌었다.

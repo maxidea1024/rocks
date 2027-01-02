@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::createShell",
+      "id": "b1648f66f6624d68bc29474ac3b276ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::distance",
+      "id": "fccc72ad6d3d4856a3fe95bc330c7e2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::offsetBoundaries",
+      "id": "7151c9d4fdd547d8a562b2384035755d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::preserveUvs",
+      "id": "ad2e7e8cd6734539a63c84154085e4f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::reprojectSmooth",
+      "id": "6a1d25277dab4296867efdbb6a7e0168",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::smoothingPerStep",
+      "id": "a16c7812b6b04a29a1047cb8968c4e89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::smoothness",
+      "id": "a85ed7c4d421441eb05d156aeae5301e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::steps",
+      "id": "24c5b3324f9e4431961d7c45fc5dcd4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OffsetToolSettings::type",
+      "id": "f25470eed7064177b2ffc4e8f2606265",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionPreserveUvs",
+      "id": "8d100897ac33467b83090ce7d8d3dec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionSteps",
+      "id": "6a0beff91d1f4b3f84d2120906927ff5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::diffusionStrength",
+      "id": "eadaae61332e4389b1eedc0e22daf06e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::implicitPreserveUvs",
+      "id": "b4de6840872b46b198f5626ce447557f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::iterativeSteps",
+      "id": "15aa0a3e925d48c99937a85e4742d577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::iterativeStrength",
+      "id": "03bf3d55bff44e16b4115c569f197e74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::smoothBoundary",
+      "id": "a98df4fa74964283b20546424f133fa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::smoothness",
+      "id": "71cb06334c2c4cb79f31488dd8ed7dda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::type",
+      "id": "d3dd722c5b954397b8db1586aa64dc78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SmoothToolSettings::volumeCorrection",
+      "id": "0a2e8c262c2347618386fa258e824fab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OffsetToolSettings",
+      "id": "66149ae074ae4bf88faf903343ae2c96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OffsetToolType",
+      "id": "5712f8277980466189f8047c62278801",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SmoothToolSettings",
+      "id": "1723c94b90804898a7e8aeae45f9ff6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SmoothToolType",
+      "id": "6fc8b191021d480eac5f09cf2e21e126",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

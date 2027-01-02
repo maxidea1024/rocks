@@ -36,7 +36,7 @@ SkinnedEditMesh::~SkinnedEditMesh() noexcept {
     }
 }
 
-Result<void> SkinnedEditMesh::Load(DynamicMesh&& mesh) noexcept {
+Result<void> SkinnedEditMesh::Load(DynamicMesh&& mesh, const ContentHash& source) noexcept {
     DynamicMesh base(allocator_);
     if (auto copied = base.CopyFrom(mesh); !copied) {
         return copied;
@@ -53,6 +53,7 @@ Result<void> SkinnedEditMesh::Load(DynamicMesh&& mesh) noexcept {
 
     mesh_ = Move(loaded);
     base_ = Move(base);
+    source_ = source;
     unapplied_ = 0;
     NoteChanged();
     return Result<void>::Success();
@@ -69,7 +70,7 @@ Result<void> SkinnedEditMesh::Commit(DynamicMesh&& edited) noexcept {
         return taken;
     }
 
-    auto recorded = Record(next, base_, unapplied_ + 1);
+    auto recorded = Record(next, base_, unapplied_ + 1, source_);
     if (!recorded) {
         return Result<void>::Failure(recorded.Error());
     }
@@ -84,13 +85,13 @@ Result<void> SkinnedEditMesh::Commit(DynamicMesh&& edited) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> SkinnedEditMesh::NoteApplied() noexcept {
+Result<void> SkinnedEditMesh::NoteApplied(const ContentHash& source) noexcept {
     DynamicMesh next(allocator_);
     if (auto copied = next.CopyFrom(mesh_); !copied) {
         return copied;
     }
 
-    auto recorded = Record(mesh_, next, 0);
+    auto recorded = Record(mesh_, next, 0, source);
     if (!recorded) {
         return Result<void>::Failure(recorded.Error());
     }
@@ -100,6 +101,7 @@ Result<void> SkinnedEditMesh::NoteApplied() noexcept {
     }
 
     base_ = Move(next);
+    source_ = source;
     unapplied_ = 0;
     NoteChanged();
     return Result<void>::Success();
@@ -120,7 +122,7 @@ Result<void> SkinnedEditMesh::Discard(StringView title) noexcept {
         return Result<void>::Failure(token.Error());
     }
 
-    if (auto recorded = Record(next, base_, 0); !recorded) {
+    if (auto recorded = Record(next, base_, 0, source_); !recorded) {
         (void)token.Value().Cancel();
         return Result<void>::Failure(recorded.Error());
     }
@@ -136,7 +138,7 @@ void SkinnedEditMesh::SetOnChanged(Delegate<void()>&& changed) noexcept {
 }
 
 Result<bool> SkinnedEditMesh::Record(const DynamicMesh& nextMesh, const DynamicMesh& nextBase,
-                                     uint32 nextUnapplied) noexcept {
+                                     uint32 nextUnapplied, const ContentHash& nextSource) noexcept {
     auto made = UniquePtr<detail::SkinnedEditMeshStep>::TryMake(allocator_, *this, allocator_,
                                                                 unapplied_, nextUnapplied);
     if (!made) {
@@ -145,6 +147,10 @@ Result<bool> SkinnedEditMesh::Record(const DynamicMesh& nextMesh, const DynamicM
 
     if (auto captured = made.Value()->Capture(mesh_, nextMesh, base_, nextBase); !captured) {
         return Result<bool>::Failure(captured.Error());
+    }
+
+    if (nextSource != source_) {
+        made.Value()->CaptureSource(source_, nextSource);
     }
 
     // 메시가 그대로인데 남은 변경이 늘 수는 없다. 줄기만 하는 단계는 적용했다는 표시라 기록한다.

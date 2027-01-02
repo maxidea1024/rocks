@@ -14,6 +14,9 @@ public:
     virtual EditorPreviewViewportTool* ViewportTool() noexcept;
     virtual void Tick(double seconds) noexcept;
     virtual bool NeedsTick() const noexcept;
+    // 메시를 고치는 도구가 켜져 있는가다. 참인 동안 창은 미리보기 LOD를 바꾸지 않고 본과 소켓을
+    // 고치지 않는다.
+    virtual bool IsToolActive() const noexcept;
     // 창의 명령이 메시의 원본이나 본을 고치기 전이다. Transaction을 열기 전에 부른다. 오류면 명령을
     // 그만둔다.
     virtual Result<void> BeforeMeshEdit() noexcept;
@@ -32,7 +35,18 @@ public:
 
 닫기 물음은 셸의 계약(`hasUnapplied`, `confirmClose`)을 따른다. 창은 LOD 설정의 물음을 먼저 하고, 사용자가 닫기를 그만두지 않았으면 확장의 물음을 한다. 사용자가 "버리기"를 골라도 바로 버리지 않는다. 에디터 끝내기는 뒤의 창에서 취소될 수 있다.
 
-`MeshEditorModuleApi`가 공장과 `ModuleLease`를 받고 토큰을 준다. 창은 창 요소가 모두 부서질 때까지 lease를 쥔다. 탭의 요소가 창의 내용보다 늦게 부서질 수 있어서다. 창은 확장에 `MeshEditorHost`(에셋 문서, 미리보기, LOD, 본 선택, 기록부)를 준다. 창의 안쪽 타입은 보이지 않는다. 확장을 뗄 때 열린 창이 있으면 그 창에서 도구를 취소하고, 탭을 닫고, 확장을 부순 다음 lease를 놓는다. 두 번째 편집기가 필요해지면 셸 공통으로 올린다.
+`MeshEditorModuleApi`가 공장과 `ModuleLease`를 받고 토큰을 준다. 창은 창 요소가 모두 부서질 때까지 lease를 쥔다. 탭의 요소가 창의 내용보다 늦게 부서질 수 있어서다. 창은 확장에 `MeshEditorHost`(에셋 문서, 미리보기, LOD, 본 선택, 기록부)를 준다. 창의 안쪽 타입은 보이지 않는다. lease는 창이 한 벌을 쥐고, 창보다 늦게 부서질 수 있는 것(탭 만드는 함수, 확장이 만든 요소)은 `MeshEditorHost::Lease()`의 사본을 스스로 쥔다.
+
+- 확장은 등록한 뒤에 여는 창에만 붙는다. 만들기나 탭 등록이 실패한 확장은 Warning을 남기고 건너뛰며 창은 열린다.
+- 탭은 등록 앞뒤의 `DockManager` 목록을 견줘 확장의 것을 안다. 등록을 놓을 때만 빼고, 창이 닫힐 때는 배치를 저장할 수 있게 남긴다.
+- viewport 위의 화면은 창에 한 자리다(`MeshEditorHost::SetViewportOverlay`). 확장이 빠지면 함께 빠진다.
+- 확장의 도구는 본 고르기와 기즈모보다 먼저 입력을 받는다. 도구가 고르기를 막으면(`BlocksPicking`) 기즈모는 숨고 본은 계속 그린다. 누른 채 확장이 빠지면 나머지 누름은 아무에게도 가지 않는다.
+- 천 칠하기와는 함께 쓰지 않는다. 칠하기를 켜기 전에 `BeforeMeshEdit`를 부르고, 실패하면 켜지 않는다.
+- 확장은 원본을 `MeshEditorHost`의 `CanEditLod`, `ReadLodSource`, `WriteLodSource`로 읽고 쓴다. 쓰기는 열린 Transaction 안에서 하고, 섹션 정보와 천은 LOD를 다시 임포트할 때와 같은 규칙으로 따라간다.
+- 편집할 LOD는 고른 미리보기 LOD이고 Auto면 메시의 최소 LOD다(`MeshEditorHost::Lod`).
+- 확장이 숨긴 메시(`SetMeshShown(false)`)는 확장이 빠질 때 다시 보인다.
+
+확장을 뗄 때 열린 창이 있으면 그 창에서 도구를 취소하고, 탭을 닫고, 확장을 부순 다음 lease를 놓는다. 두 번째 편집기가 필요해지면 셸 공통으로 올린다.
 
 툴바 단추는 이미 있는 자리(`AssetEditor.SkeletalMeshEditor.ToolBar`)에 더한다.
 
@@ -80,7 +94,7 @@ UE 5.8.4의 `SmoothMeshTool.{h,cpp}`, `OffsetMeshTool.{h,cpp}`, `SmoothingOps/*`
 - UE와 다른 점: UE는 Smooth의 세기가 10000을 넘으면 제자리에 붙드는 무게를 모두 버린다. 닫힌 메시에서는 풀 수 없는 행렬이 되므로 우리는 늘 붙든다. Volume Correction과 가중치도 그대로 듣는다.
 - Offset의 Smoothness는 UE와 같이 민 자리에 붙드는 세기다. 크면 민 자리에 가깝고 작으면 원래 굴곡을 지킨다.
 
-계산은 `SmoothMesh`, `SmoothMeshImplicit`, `DiffuseMesh`, `OffsetMesh`, `OffsetMeshImplicit`에 있다. 남은 것은 도구와 패널이다.
+계산은 `SmoothMesh`, `SmoothMeshImplicit`, `DiffuseMesh`, `OffsetMesh`, `OffsetMeshImplicit`에 있다. 도구는 `SmoothTool`, `OffsetTool`이고 설정은 `SmoothToolSettings`, `OffsetToolSettings`다(구현, 빌드 전). 모듈이 목록 `MeshToolRegistry`를 갖고(`MeshModelingToolsModuleApi`) 시작할 때 이 둘을 올린다. 남은 것은 패널이다.
 
 ## 4.4 시험과 확인
 

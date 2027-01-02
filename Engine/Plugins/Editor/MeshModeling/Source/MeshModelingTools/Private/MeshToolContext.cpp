@@ -45,6 +45,10 @@ Result<void> MeshToolContext::Commit(DynamicMesh&& mesh, StringView title) noexc
     return session_.CommitMesh(Move(mesh), title);
 }
 
+void MeshToolContext::ShowPreview(const DynamicMesh* mesh) noexcept {
+    session_.host_.ShowPreview(mesh);
+}
+
 void MeshToolContext::ShowNotice(const Text& notice) noexcept {
     session_.host_.ShowNotice(notice);
 }

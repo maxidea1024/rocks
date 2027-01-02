@@ -424,6 +424,7 @@ Result<void> MeshToolSession::StartNow(StringView id) noexcept {
 
     starting_ = false;
     if (!started) {
+        host_.ShowPreview(nullptr);
         host_.ShowNotice(Text{});
         DropSettings(*active_);
         active_.Reset();
@@ -562,6 +563,8 @@ void MeshToolSession::TryRelease() noexcept {
         request_.kind = RequestKind::None;
     }
 
+    // 미리보기는 도구의 메시다.
+    host_.ShowPreview(nullptr);
     {
         Call call(*this);
         ended->tool.Reset();

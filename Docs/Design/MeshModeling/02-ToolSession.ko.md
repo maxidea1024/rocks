@@ -108,6 +108,8 @@ virtual bool StructuralStep::DetachFrom(const void* owner) noexcept;
 
 Smooth처럼 메시 전체를 고치는 도구는 계산을 작업 스레드에서 한다. 도구는 시작할 때의 메시 사본과 설정 사본을 넘긴다. 설정이 바뀌면 도는 계산을 그만두게 하고 마지막 설정으로 다시 시작한다. 끝난 결과는 `Tick`에서 받는다. 계산이 끝나지 않았으면 `CanAccept`는 거짓이다. 도구가 끝날 때는 그만두게 한 뒤 기다린다(UE `UMeshOpPreviewWithBackgroundCompute`). 이 일은 `MeshToolCompute`가 한다. 계산 하나는 `MeshOperation`이고, 그만두라는 요청은 `MeshOperationStop`으로 묻는다. 다시 시작할 때는 앞 계산을 기다리지 않으므로 메시의 사본은 도구가 끝날 때까지 바뀌지 않아야 한다.
 
+끝난 결과는 `MeshToolContext::ShowPreview`로 보인다. 창은 편집 중인 메시 대신 그것을 그린다. 메시는 도구의 것이므로 넘기기 전과 도구가 부서지기 전에 거둔다(세션이 늘 거둔다). 계산 하나로 메시 전체를 고치는 도구는 `MeshOperationTool`에서 물려받아 설정을 계산으로 바꾸는 함수 하나만 쓴다(UE `UBaseMeshProcessingTool`). 다시 계산하는 동안에는 앞 결과가 보이고 수락할 수 없다. 계산이 실패하면 글로 알린다.
+
 ## 2.7 시험
 
 - 세션: 시작, 수락, 취소, 완료. 켜진 채 다른 도구 시작(수락할 수 있을 때, 없을 때, 수락이 실패할 때). 도구의 함수 안에서 끝내기와 시작하기. 등록을 떼면 취소.

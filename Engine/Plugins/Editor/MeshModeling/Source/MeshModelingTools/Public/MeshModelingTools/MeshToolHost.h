@@ -54,6 +54,11 @@ public:
     virtual void ShowNotice(const Text& notice) noexcept {
         (void)notice;
     }
+    // 켜진 도구의 아직 넘기지 않은 결과다. 편집 중인 메시 대신 그린다. null이면 편집 중인 메시를
+    // 그린다. mesh는 다음 호출까지 살아 있고 바뀌지 않는다. 기본은 보이지 않는다.
+    virtual void ShowPreview(const DynamicMesh* mesh) noexcept {
+        (void)mesh;
+    }
     // Tick이 필요한지가 바뀌었거나 화면을 다시 그려야 한다. 기본은 할 일이 없다.
     virtual void RequestUpdate() noexcept {
     }

@@ -10,12 +10,12 @@ public sealed class MeshModelingTools : PluginModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // EditorViewport: a tool takes the input of a preview viewport. EditorBackend: the changes of a tool go to the history of the document.
-    // MeshOperations, DynamicMesh: what the tools run and edit. Localization, UiCore: the tool names and icons. ObjectRuntime: the tool settings.
+    // MeshOperations, DynamicMesh: what the tools run and edit. Localization, UiCore: the tool names and icons. MetaSchema and ObjectRuntime: the tool settings.
     protected override string[] PublicDependencies =>
     [
-        "Core", "DynamicMesh", "MeshOperations", "EditorBackend", "EditorViewport", "Localization", "ObjectRuntime", "UiCore"
+        "Core", "DynamicMesh", "MeshOperations", "EditorBackend", "EditorViewport", "Localization", "MetaSchema", "ObjectRuntime", "UiCore"
     ];
 
-    // ObjectSerialization: the remembered settings of a tool. Task: the background operations.
-    protected override string[] PrivateDependencies => ["Input", "ObjectSerialization", "Task"];
+    // Input: the keys that end a tool. ModuleLoader: the module entry. ObjectSerialization: the remembered settings of a tool. Task: the background operations.
+    protected override string[] PrivateDependencies => ["Input", "ModuleLoader", "ObjectSerialization", "Task"];
 }

@@ -147,6 +147,35 @@ TEST(SkinnedEditMesh_ApplyingCanBeUndoneTwice) {
     CHECK(fixture.X() == 50.0);
 }
 
+// 원본의 해시는 적용과 함께 바뀌고 함께 돌아온다. 넘기기와 버리기에는 그대로다.
+TEST(SkinnedEditMesh_SourceHashFollowsTheApply) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ContentHash loaded;
+    loaded.bytes[0] = 1;
+    ContentHash applied;
+    applied.bytes[0] = 2;
+    DynamicMesh cube(fixture.allocator);
+    REQUIRE(cube.CopyFrom(fixture.edited.Mesh()));
+    REQUIRE(fixture.edited.Load(Move(cube), loaded));
+    REQUIRE(fixture.Move0(50.0));
+    CHECK(fixture.edited.SourceHash() == loaded);
+
+    auto token = fixture.History().BeginToken("Apply");
+    REQUIRE(token);
+    REQUIRE(fixture.edited.NoteApplied(applied));
+    REQUIRE(token.Value().End());
+    CHECK(fixture.edited.SourceHash() == applied && fixture.edited.UnappliedCount() == 0);
+    REQUIRE(fixture.History().Undo());
+    CHECK(fixture.edited.SourceHash() == loaded && fixture.edited.UnappliedCount() == 1);
+    REQUIRE(fixture.History().Redo());
+    CHECK(fixture.edited.SourceHash() == applied);
+
+    REQUIRE(fixture.Move0(70.0));
+    REQUIRE(fixture.edited.Discard("Discard"));
+    CHECK(fixture.edited.SourceHash() == applied && fixture.X() == 50.0);
+}
+
 TEST(SkinnedEditMesh_LoadingDropsTheOldSteps) {
     Fixture fixture;
     REQUIRE(fixture.Start());
