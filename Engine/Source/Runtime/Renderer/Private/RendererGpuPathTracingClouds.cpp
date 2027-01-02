@@ -226,7 +226,7 @@ RendererGpu::PathTracingClouds::AddPass(const SceneGpuFrame& frame,
         }
     }
 
-    Array<GraphTexture> declared(*gpu_.allocator_);
+    DeclaredTextures declared(*gpu_.allocator_);
     auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *material_,
                                         material_->pathTracingClouds[number], accesses,
                                         context_.importedTextures, declared);

@@ -1093,7 +1093,7 @@ const char* RendererGpu::PrepareHeterogeneousVolumePass(const RenderMaterial& ma
 
 Result<HeterogeneousVolumeOutputs> RendererGpu::AddHeterogeneousVolumePasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     const HeterogeneousVolumeInputs& inputs) noexcept {
     using ResultType = Result<HeterogeneousVolumeOutputs>;
@@ -2200,7 +2200,7 @@ graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept
 
 Result<HeterogeneousVolumeShadowResources> RendererGpu::AddHeterogeneousVolumeShadowPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures, const RenderViewResult& view,
+    PipelineCache& cache, ImportedTextures& importedTextures, const RenderViewResult& view,
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     GraphBufferView lightData, GraphTexture sceneDepth,
     HeterogeneousVolumeVoxelGridResources& voxelGrid) noexcept {

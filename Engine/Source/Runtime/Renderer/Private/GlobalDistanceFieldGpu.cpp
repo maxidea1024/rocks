@@ -168,7 +168,7 @@ struct GlobalDistanceFieldGpu::SceneInputs {
     const DistanceFieldBinding& objects;
     Span<const TerrainFieldEntry> terrains;
     // 이 그래프에 둔 지형 텍스처다.
-    Array<ImportedTexture>& imported;
+    ImportedTextures& imported;
 };
 
 struct GlobalDistanceFieldGpu::LayerUpdate {
@@ -279,7 +279,7 @@ Result<void> GlobalDistanceFieldGpu::Prepare(const SceneGpuFrame& frame,
         terrains->UpdateReadiness(frame.handles);
     }
 
-    Array<ImportedTexture> imported(views_.GetAllocator());
+    ImportedTextures imported(views_.GetAllocator());
     Result<void> result = Result<void>::Success();
     for (const UniquePtr<GlobalDistanceFieldViewState>& state : fields.GlobalViews()) {
         if (state->scene != scene) {

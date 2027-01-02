@@ -12,7 +12,7 @@
 namespace rocks::render {
 
 Result<void> RendererGpu::PrepareBloom(graphics::Device& device, const RenderHandleTable& handles,
-                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderGraph& graph, ImportedTextures& imported,
                                        SceneBuffers& buffers, const RenderViewResult& view,
                                        PostConvolutionBloomInputs& inputs, BloomKernelKey& key,
                                        PostChainInputs& post) noexcept {

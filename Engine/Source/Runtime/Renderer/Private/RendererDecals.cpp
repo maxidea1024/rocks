@@ -285,7 +285,7 @@ const char* RendererGpu::PrepareDecalPasses(const graphics::Device& device,
 
 Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
                                         RenderGraph& graph, PipelineCache& cache,
-                                        Array<ImportedTexture>& importedTextures,
+                                        ImportedTextures& importedTextures,
                                         const DecalStageInputs& inputs) noexcept {
     if (inputs.view == nullptr || inputs.bindings == nullptr || inputs.sceneParameters == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -418,7 +418,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
                          graphics::ResourceAccess::SrvGraphics);
         }
 
-        Array<GraphTexture> declared(*allocator_);
+        DeclaredTextures declared(*allocator_);
         uint32 drawCount = 0;
         for (uint32 at = begin; at < end; ++at) {
             const ViewDecal& decal = inputs.decals[order[at]];

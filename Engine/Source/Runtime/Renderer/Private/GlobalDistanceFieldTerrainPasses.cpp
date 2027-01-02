@@ -52,7 +52,7 @@ Result<void> AddTerrainDispatch(const SceneGpuFrame& frame, const PostShaderPass
 
 GlobalDistanceFieldTerrainPasses::GlobalDistanceFieldTerrainPasses(
     const SceneGpuFrame& frame, const GlobalDistanceFieldShaders& shaders,
-    Array<ImportedTexture>& imported, Allocator& allocator) noexcept
+    ImportedTextures& imported, Allocator& allocator) noexcept
     : frame_(frame), shaders_(shaders), imported_(imported), batches_(allocator), rows_(allocator) {
 }
 

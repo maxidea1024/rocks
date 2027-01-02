@@ -94,7 +94,7 @@ const char* RendererGpu::PrepareLightFunctionPass(const RenderMaterial& material
 
 Result<void> RendererGpu::AddLightFunctionAtlasPasses(
     graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    PipelineCache& cache, ImportedTextures& importedTextures,
     const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
     bool renderTarget, GraphTexture atlas) noexcept {
     const Span<const RenderMaterialId> slots = renderer_->LightFunctionSlots();

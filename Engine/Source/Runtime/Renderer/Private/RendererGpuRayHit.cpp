@@ -327,7 +327,7 @@ Result<void> RendererGpu::RayHitPasses::AddSurfacePass(const SceneGpuFrame& fram
         return created;
     }
 
-    Array<GraphTexture> declared(*gpu_.allocator_);
+    DeclaredTextures declared(*gpu_.allocator_);
     for (Evaluator& evaluator : evaluators_) {
         auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *evaluator.owner,
                                             evaluator.passes->rayHitSurface, accesses,

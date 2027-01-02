@@ -8,6 +8,7 @@
 #include <GraphicsTypes/TextureDimension.h>
 #include <MaterialSchema/MaterialTextureKind.h>
 #include <RenderGraph/RenderGraph.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 머티리얼 텍스처 자리에 묶을 텍스처의 검사 시험이다(Docs/Design/Renderer 21.13.1절). 거절한
@@ -54,7 +55,7 @@ render::RenderHandle Bound(GraphBench& bench, const graphics::TextureDesc& desc)
 TEST(MaterialTextureImport_DimensionMustMatchTheShaderKind) {
     GraphBench bench;
     render::RenderGraph graph(bench.Next());
-    Array<render::ImportedTexture> imported(bench.allocator);
+    render::ImportedTextures imported(bench.allocator);
     const render::RenderHandle flat = Bound(bench, SmallTexture(TextureDimension::Texture2D));
     const render::RenderHandle cube = Bound(bench, SmallTexture(TextureDimension::TextureCube));
     REQUIRE(!flat.IsNull() && !cube.IsNull());
@@ -84,7 +85,7 @@ TEST(MaterialTextureImport_DimensionMustMatchTheShaderKind) {
 TEST(MaterialTextureImport_RejectsTexturesTheSamplerCannotRead) {
     GraphBench bench;
     render::RenderGraph graph(bench.Next());
-    Array<render::ImportedTexture> imported(bench.allocator);
+    render::ImportedTextures imported(bench.allocator);
     graphics::TextureDesc multisampled = SmallTexture(TextureDimension::Texture2D);
     multisampled.usage = graphics::TextureUsage::RenderTarget;
     multisampled.sampleCount = 4;
@@ -114,13 +115,117 @@ TEST(MaterialTextureImport_RejectsTexturesTheSamplerCannotRead) {
 TEST(MaterialTextureImport_PendingHandleIsAnError) {
     GraphBench bench;
     render::RenderGraph graph(bench.Next());
-    Array<render::ImportedTexture> imported(bench.allocator);
+    render::ImportedTextures imported(bench.allocator);
     auto reserved = bench.handles.Reserve(render::RenderResourceKind::Texture);
     REQUIRE(reserved);
     auto found = render::ImportTextureForMaterial(bench.device, bench.handles, graph, imported,
                                                   reserved.Value(), MaterialTextureKind::Texture2D);
     CHECK(!found && found.Error() == ErrorCode::NotFound);
-    CHECK(imported.IsEmpty());
+    CHECK(imported.Size() == 0);
+}
+
+// 많이 들여도 줄은 들인 순서이고, 다시 물으면 같은 텍스처다. 그래프가 다르면 새 목록이라 다시
+// 들인다.
+TEST(MaterialTextureImport_ManyTexturesKeepTheirRows) {
+    constexpr usize Count = 100;
+    GraphBench bench;
+    render::RenderHandle handles[Count];
+    for (render::RenderHandle& handle : handles) {
+        handle = Bound(bench, SmallTexture(TextureDimension::Texture2D));
+        REQUIRE(!handle.IsNull());
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        render::RenderGraph graph(bench.Next());
+        render::ImportedTextures imported(bench.allocator);
+        render::GraphTexture textures[Count];
+        for (usize index = 0; index < Count; ++index) {
+            CHECK(imported.Find(handles[index]) == nullptr);
+            auto texture = render::ImportTextureOnce(bench.device, bench.handles, graph, imported,
+                                                     handles[index]);
+            REQUIRE(texture);
+            textures[index] = texture.Value();
+        }
+
+        for (usize index = Count; index > 0; --index) {
+            auto again = render::ImportTextureOnce(bench.device, bench.handles, graph, imported,
+                                                   handles[index - 1]);
+            REQUIRE(again);
+            CHECK(again.Value() == textures[index - 1]);
+            CHECK(imported[index - 1].handle == handles[index - 1]);
+        }
+
+        CHECK(imported.Size() == Count);
+    }
+}
+
+// 메모리가 모자라 넣지 못한 줄은 목록에도 색인에도 남지 않는다.
+TEST(MaterialTextureImport_FailedRowLeavesNothing) {
+    GraphBench bench;
+    constexpr usize MostAllocations = 16;
+    bool finished = false;
+    uint32 failures = 0;
+    for (usize attempt = 1; attempt <= MostAllocations && !finished; ++attempt) {
+        test::NFailAllocator memory(bench.allocator);
+        render::ImportedTextures imported(memory);
+        render::ImportedTexture row;
+        row.handle = render::RenderHandle{SlotHandle{3, 1}};
+        memory.FailOnAttempt(attempt);
+        finished = imported.Add(row).IsOk();
+        memory.DisableFailure();
+        if (!finished) {
+            ++failures;
+            CHECK(imported.Size() == 0 && imported.Find(row.handle) == nullptr);
+            REQUIRE(imported.Add(row));
+        }
+
+        CHECK(imported.Size() == 1 && imported.Find(row.handle) != nullptr);
+        // 세대가 다르면 다른 텍스처다.
+        CHECK(imported.Find(render::RenderHandle{SlotHandle{3, 2}}) == nullptr);
+    }
+
+    CHECK(finished && failures >= 2);
+}
+
+// 텍스처는 접근 목록마다 한 번만 새것이다. 두 pass를 번갈아 기록하거나, 기록하다 버린 pass가 먼저
+// 선언했어도 다른 pass의 선언이 빠지지 않는다.
+TEST(DeclaredTextures_EachPassDeclaresOnItsOwn) {
+    GraphBench bench;
+    render::DeclaredTextures first(bench.allocator);
+    render::DeclaredTextures second(bench.allocator);
+    const auto isNew = [](render::DeclaredTextures& declared, uint32 index) noexcept {
+        auto added = declared.Add(render::GraphTexture{index, 1});
+        return added.IsOk() && added.Value();
+    };
+    // 번호가 word의 경계에 있거나 훨씬 커도 이웃과 섞이지 않는다.
+    constexpr uint32 Indices[] = {0, 1, 63, 64, 65, 127, 128, 5000};
+    for (const uint32 index : Indices) {
+        CHECK(isNew(first, index));
+        CHECK(isNew(second, index));
+        CHECK(!isNew(first, index));
+    }
+
+    for (const uint32 index : Indices) {
+        CHECK((!isNew(first, index) && !isNew(second, index)));
+    }
+
+    CHECK(isNew(first, 66) && isNew(first, 4999) && isNew(second, 66));
+    // 빈 텍스처는 담지 않는다. 선언은 늘 그래프로 가서 그래프가 오류로 알린다.
+    CHECK(first.Add(render::GraphTexture{}).Value() && first.Add(render::GraphTexture{}).Value());
+}
+
+// 메모리가 모자라면 담지 않으므로, 다음에 다시 새것으로 보인다.
+TEST(DeclaredTextures_FailedGrowthKeepsTheSet) {
+    GraphBench bench;
+    test::NFailAllocator memory(bench.allocator);
+    render::DeclaredTextures declared(memory);
+    REQUIRE(declared.Add(render::GraphTexture{3, 1}));
+    memory.FailOnAttempt(memory.Attempts() + 1);
+    CHECK(declared.Add(render::GraphTexture{9000, 1}).Error() == ErrorCode::OutOfMemory);
+    memory.DisableFailure();
+    auto again = declared.Add(render::GraphTexture{9000, 1});
+    REQUIRE(again);
+    CHECK(again.Value() && !declared.Add(render::GraphTexture{3, 1}).Value());
 }
 
 } // namespace material_texture_import_tests_file

@@ -17,7 +17,7 @@ class RendererGpu::RayOpacityPasses final : public RayOpacityEvaluator {
 public:
     RayOpacityPasses(RendererGpu& gpu, const RenderScene& renderScene, SceneBuffers& buffers,
                      const MeshPassParameters& parameters,
-                     Array<ImportedTexture>& importedTextures) noexcept
+                     ImportedTextures& importedTextures) noexcept
         : gpu_(gpu), renderScene_(renderScene), buffers_(buffers), parameters_(parameters),
           importedTextures_(importedTextures), evaluators_(*gpu.allocator_),
           sources_(*gpu.allocator_), dispatches_(*gpu.allocator_) {
@@ -65,7 +65,7 @@ private:
     const RenderScene& renderScene_;
     SceneBuffers& buffers_;
     const MeshPassParameters& parameters_;
-    Array<ImportedTexture>& importedTextures_;
+    ImportedTextures& importedTextures_;
     Array<Evaluator> evaluators_;
     RayMeshSources sources_;
     Array<Dispatch> dispatches_;

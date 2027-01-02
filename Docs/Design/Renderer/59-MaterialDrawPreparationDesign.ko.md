@@ -57,7 +57,7 @@
 - `Array<GraphTexture>& declared`를 `GraphTexture`의 번호로 찾는 bit 집합으로 바꾼다. 집합은 지금의 배열처럼 접근 목록(`GraphPassAccesses`)마다 하나다. import 줄에 "마지막으로 선언한 pass"를 적는 방법은 쓰지 않는다.
   - 선언할 때는 pass 번호가 아직 없다(`AddPass`가 준다). 선언만 하고 pass를 넣지 않은 경우 다음 pass가 같은 번호를 받아 선언을 빠뜨린다. pass 둘을 번갈아 기록해도 틀린다.
   - `declared`에는 import 줄이 없는 텍스처도 든다: volume lightmap, sparse volume과 가상 텍스처의 페이지, 피드백 판.
-- `MaterialPassShaders`에 쓰는 자리만 모은 목록(텍스처 slot, 단계, 묶기 자리)을 만들어 **묶을 때만** 쓴다. 셰이더가 읽지 않는 slot의 텍스처도 지금처럼 import하고 선언한다. 건너뛰면 지금은 실패로 빠지는 그리기가 나타나고 형식이 맞지 않는다는 로그가 사라진다. `ClearTextureSlots`가 이 목록도 비운다.
+- 쓰는 자리만 모은 목록(초안)은 두지 않는다. 셰이더가 읽지 않는 slot의 텍스처도 지금처럼 import하고 선언해야 하므로(건너뛰면 지금은 실패로 빠지는 그리기가 나타나고 형식이 맞지 않는다는 로그가 사라진다) 어차피 slot을 모두 돈다. 남는 일은 slot마다 자리 둘을 읽는 것뿐이다.
 
 ### 59.5 MDP3: 셰이더가 쓰는 파라미터만 훑는다
 
@@ -84,7 +84,7 @@
 |---|---|---|
 | MDP3 | 쓰는 파라미터만 훑기(작고 얻는 것이 커서 먼저 한다) | RenderBase, RenderGraph |
 | MDP1 | 파이프라인 상태 번호 | RenderBase, Renderer(부르는 곳) |
-| MDP2 | import 색인, 선언 집합, 쓰는 자리 목록 | Renderer |
+| MDP2 | import 색인, 선언 집합 | Renderer |
 | MDP4 | 다시 재기, 명령을 기억할지 정하기 | — |
 
 바탕은 파이프라인 미리 준비(PPW3b)가 든 렌더 묶음이다. 같은 파일(`PipelineCache`, `PipelineCacheKey`, `QueuedPipeline`, `RenderGraph`)을 고치기 때문이다.

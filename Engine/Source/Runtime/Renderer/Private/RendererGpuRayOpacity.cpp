@@ -290,7 +290,7 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
         return created;
     }
 
-    Array<GraphTexture> declared(*gpu_.allocator_);
+    DeclaredTextures declared(*gpu_.allocator_);
     for (Evaluator& evaluator : evaluators_) {
         auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *evaluator.owner,
                                             evaluator.passes->rayOpacity, accesses,

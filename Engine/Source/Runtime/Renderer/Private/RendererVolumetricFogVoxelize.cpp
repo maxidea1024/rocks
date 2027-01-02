@@ -149,7 +149,7 @@ const char* RendererGpu::PrepareVolumetricFogVoxelizePass(const RenderMaterial& 
 
 Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
     graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph, PipelineCache& cache,
-    Array<ImportedTexture>& importedTextures, Array<ImportedBuffer>& importedBuffers,
+    ImportedTextures& importedTextures, Array<ImportedBuffer>& importedBuffers,
     const SceneBuffers& buffers, const RenderScene& scene, const GpuScene& gpuScene,
     const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
     const RenderViewResult& view) noexcept {

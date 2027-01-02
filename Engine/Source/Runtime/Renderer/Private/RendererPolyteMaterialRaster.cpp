@@ -75,10 +75,12 @@ RendererGpu::AppendPolyteDisplacedColumn(RenderMaterialId id, uint32 column,
         PolyteDisplacedColumn{column, renderer_->Materials().Find(id)->displacement});
 }
 
-Result<void> RendererGpu::AddPolyteMaterialRaster(
-    const SceneGpuFrame& frame, const PolyteMaterialRasterInputs& inputs,
-    const PolyteViewOutput& drawn, const PolyteMaterialClusterOutput& clusters,
-    GraphPassAccesses& accesses, Array<ImportedTexture>& importedTextures) noexcept {
+Result<void> RendererGpu::AddPolyteMaterialRaster(const SceneGpuFrame& frame,
+                                                  const PolyteMaterialRasterInputs& inputs,
+                                                  const PolyteViewOutput& drawn,
+                                                  const PolyteMaterialClusterOutput& clusters,
+                                                  GraphPassAccesses& accesses,
+                                                  ImportedTextures& importedTextures) noexcept {
     RenderGraph& graph = frame.graph;
     auto draws = graph.Arena().TryNewArray<polyte_bins::Draw>(inputs.bins.Size());
     auto* polyte = graph.AllocateParameters<PolyteMaterialRasterParameters>();
@@ -88,7 +90,7 @@ Result<void> RendererGpu::AddPolyteMaterialRaster(
 
     const auto state =
         frame.cache.AddState(polyte_material_raster::StateOf(inputs.view->depth.format));
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : inputs.bins) {
         // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.

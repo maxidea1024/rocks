@@ -76,7 +76,7 @@ RendererGpu::MaterialGpu* RendererGpu::RayMeshPassesOf(MaterialGpu* owner,
 
 Result<GraphTexture> RendererGpu::RayTerrainHeightmap(const SceneGpuFrame& frame,
                                                       const RenderTerrainTable& table, uint32 row,
-                                                      Array<ImportedTexture>& importedTextures,
+                                                      ImportedTextures& importedTextures,
                                                       TerrainDrawFrame& fallback) noexcept {
     const RenderHandle handle{table.Desc(row).heightmap.slot};
     auto state = frame.handles.State(handle);

@@ -47,10 +47,12 @@ RendererGpu::MaterialGpu* RendererGpu::PolyteVelocityMaterialOf(graphics::Device
                : nullptr;
 }
 
-Result<void> RendererGpu::AddPolyteMaterialVelocity(
-    const SceneGpuFrame& frame, const polyte_bins::TilePassInputs& tiles,
-    Span<const GraphColorTarget> targets, bool motionVectorOffset, GraphPassAccesses& accesses,
-    Array<ImportedTexture>& importedTextures) noexcept {
+Result<void> RendererGpu::AddPolyteMaterialVelocity(const SceneGpuFrame& frame,
+                                                    const polyte_bins::TilePassInputs& tiles,
+                                                    Span<const GraphColorTarget> targets,
+                                                    bool motionVectorOffset,
+                                                    GraphPassAccesses& accesses,
+                                                    ImportedTextures& importedTextures) noexcept {
     auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tiles.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
@@ -64,7 +66,7 @@ Result<void> RendererGpu::AddPolyteMaterialVelocity(
     }
 
     const auto state = frame.cache.AddState(desc);
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     for (const PolyteShadingBin& bin : tiles.bins) {
         MaterialGpu* const material =

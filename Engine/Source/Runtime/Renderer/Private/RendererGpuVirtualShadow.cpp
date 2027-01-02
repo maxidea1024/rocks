@@ -29,7 +29,7 @@ namespace rocks::render {
 class RendererGpu::VirtualShadowMaterials final : public PolyteVirtualShadowMaterials {
 public:
     VirtualShadowMaterials(RendererGpu& renderer, Span<const PolyteShadingBin> bins,
-                           PolyteListPlan& plan, Array<ImportedTexture>& importedTextures) noexcept
+                           PolyteListPlan& plan, ImportedTextures& importedTextures) noexcept
         : renderer_(renderer), bins_(bins), plan_(plan), importedTextures_(importedTextures) {
     }
 
@@ -39,7 +39,7 @@ public:
         using Out = Result<Span<const polyte_bins::Draw>>;
         const PolyteListBins list{PolyteListPass::Shadow, bins_, plan_.binColumns.View(), &lists, 0,
                                   &plan_.undrawnBins};
-        Array<GraphTexture> declared(*renderer_.allocator_);
+        DeclaredTextures declared(*renderer_.allocator_);
         Span<const polyte_bins::Draw> draws;
         if (auto recorded = renderer_.RecordPolyteListBins(frame, list, state, accesses,
                                                            importedTextures_, declared, draws);
@@ -54,7 +54,7 @@ private:
     RendererGpu& renderer_;
     Span<const PolyteShadingBin> bins_;
     PolyteListPlan& plan_;
-    Array<ImportedTexture>& importedTextures_;
+    ImportedTextures& importedTextures_;
 };
 
 void RendererGpu::OpenVirtualShadows(ShaderSet& shaders,
@@ -97,7 +97,7 @@ Result<void> RendererGpu::AddVirtualShadowPolyte(const SceneGpuFrame& frame,
                                                  const VirtualShadowViewFrame& view,
                                                  const PolyteSceneBuffers& scene, bool materials,
                                                  const MeshPassParameters& parameters,
-                                                 Array<ImportedTexture>& importedTextures,
+                                                 ImportedTextures& importedTextures,
                                                  Array<uint32>& undrawnBins) noexcept {
     undrawnBins.Clear();
     if (view.polyteLights.IsEmpty()) {

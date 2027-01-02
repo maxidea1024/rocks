@@ -169,8 +169,8 @@ bool RendererGpu::RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteSh
                                       MaterialGpu& material, const MaterialPassShaders& shaders,
                                       const Result<PipelineStateId>& state,
                                       GraphPassAccesses& accesses,
-                                      Array<ImportedTexture>& importedTextures,
-                                      Array<GraphTexture>& declared, polyte_bins::Draw& out,
+                                      ImportedTextures& importedTextures,
+                                      DeclaredTextures& declared, polyte_bins::Draw& out,
                                       const StaticLightingTextures& staticLighting) noexcept {
     const PipelineShaders stages{shaders.vertexSet, shaders.vertexEntry, shaders.pixelEntry,
                                  shaders.pixelSet};
@@ -255,7 +255,7 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
                                             const polyte_bins::TilePassInputs& tiles,
                                             const PolyteBasePassInputs& inputs,
                                             GraphPassAccesses& accesses,
-                                            Array<ImportedTexture>& importedTextures) noexcept {
+                                            ImportedTextures& importedTextures) noexcept {
     auto draws = frame.graph.Arena().TryNewArray<polyte_bins::Draw>(tiles.bins.Size());
     if (!draws) {
         return Result<void>::Failure(draws.Error());
@@ -263,7 +263,7 @@ Result<void> RendererGpu::AddPolyteBasePass(const SceneGpuFrame& frame,
 
     const bool layered = !inputs.layeredStorage.IsNull();
     const graphics::DeviceFeatures& features = frame.device.Caps().features;
-    Array<GraphTexture> declared(*allocator_);
+    DeclaredTextures declared(*allocator_);
     usize drawCount = 0;
     // 셰이더가 GBuffer D와 E를 쓰는가에 따라 갈리는 상태 넷이다. 처음 쓰는 묶음이 등록한다
     // (NotReady는 아직 등록하지 않았다는 뜻이다).

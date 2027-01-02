@@ -6964,10 +6964,11 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     return buffers.skyLightConstants->Commit(device);
 }
 
-Result<void> RendererGpu::ResolveAmbientCubemapDraws(
-    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
-    Array<ImportedTexture>& importedTextures, const RenderViewResult& view, AmbientCubemapDraw* out,
-    uint32& count) noexcept {
+Result<void>
+RendererGpu::ResolveAmbientCubemapDraws(graphics::Device& device, const RenderHandleTable& handles,
+                                        RenderGraph& graph, ImportedTextures& importedTextures,
+                                        const RenderViewResult& view, AmbientCubemapDraw* out,
+                                        uint32& count) noexcept {
     count = 0;
     const PostSettings& post = view.view.post;
     const uint32 entries = post.ambientCubemapCount < PostSettings::MaxAmbientCubemaps
@@ -7921,7 +7922,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
-    Array<ImportedTexture> importedTextures(*allocator_);
+    ImportedTextures importedTextures(*allocator_);
     // 지형 그리기 기록 문맥과 진단 목록이다(45.2.10절 TNR1b3b2).
     TerrainDrawFrame terrainDraw;
     terrainDraw.device = &device;
@@ -8268,7 +8269,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 순서를 지킨다. request는 pass의 상태만 채워 온다. 그렸으면 참이다.
     const auto recordTerrainBatch = [&](MeshPass pass, const InstanceBatch& batch,
                                         TerrainDrawRequest& request, GraphPassAccesses& accesses,
-                                        Array<GraphTexture>& declared, DrawBatch& draw,
+                                        DeclaredTextures& declared, DrawBatch& draw,
                                         TerrainDrawOutcome& outcome) noexcept -> Result<bool> {
         auto section = graph.Arena().TryNew<RenderMeshSection>();
         if (!section) {
@@ -8313,7 +8314,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        : viewSamples;
 
         const RenderMeshTable& meshes = renderer_->Meshes();
-        Array<GraphTexture> terrainHeightmaps(*allocator_);
+        DeclaredTextures terrainHeightmaps(*allocator_);
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
             if (deferredView && rejectedInDeferredView(batch.material)) {
@@ -8683,7 +8684,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 하늘 메시(53.2절 FU2)는 base pass 셰이더·대상을 쓰고 깊이 상태만 다르다.
         const bool basePass = pass == MeshPass::BasePass || pass == MeshPass::Sky;
-        Array<GraphTexture> declared(*allocator_);
+        DeclaredTextures declared(*allocator_);
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
