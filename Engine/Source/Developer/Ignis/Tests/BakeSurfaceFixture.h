@@ -21,7 +21,7 @@
 // 사용 예:
 //   SurfaceFixture f;
 //   f.Output(IrEntry::Surface, "BaseColor", f.Color(0.5f, 0.5f, 0.5f));
-//   REQUIRE(f.Build(BakeMaterialSpace::Material));
+//   REQUIRE(f.Build());
 //   REQUIRE(f.EvaluateCanvas());
 //   CHECK(f.At(f.channels.albedo, 0) == 0.5f);
 namespace rocks::bake_surface_test {
@@ -126,17 +126,21 @@ struct SurfaceFixture {
             .IsOk();
     }
 
-    Result<bake_surface::BakeSurfacePlan> Plan(BakeMaterialSpace space) const noexcept {
-        return bake_surface::MakeBakeSurfacePlan(module, traits, settings, space);
+    // 모든 채널이 인스턴스 공간이다.
+    static constexpr BakeSurfaceChannelUse Instanced{true, true, true, true, true};
+
+    Result<bake_surface::BakeSurfacePlan>
+    Plan(const BakeSurfaceChannelUse& instanceChannels = {}) const noexcept {
+        return bake_surface::MakeBakeSurfacePlan(module, traits, settings, instanceChannels);
     }
 
     // 모듈, 상수, 계획을 만든다.
-    bool Build(BakeMaterialSpace space) noexcept {
+    bool Build(const BakeSurfaceChannelUse& instanceChannels = {}) noexcept {
         if (!BuildModule()) {
             return false;
         }
 
-        auto made = Plan(space);
+        auto made = Plan(instanceChannels);
         if (!made) {
             return false;
         }

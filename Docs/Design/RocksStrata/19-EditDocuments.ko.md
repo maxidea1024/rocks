@@ -6,7 +6,7 @@
 - 외부 변경 감지와 다시 열기
 - 자동 저장과 비정상 종료 뒤 복구
 
-상태: 개정 15(2026-12-08 — ST4e5b 리뷰 반영). 개정 14(ST4e4c 리뷰 반영). 개정 13(ST4e5 구현 세부). 개정 12(ST4e4c 복구 구현 세부). 개정 11(ST4e4a 리뷰 반영, ST4e4b 구현 세부). 개정 10(ST4e4 a·b·c 분할).
+상태: 개정 21(2027-01-02 — 쓸 것이 없으면 자동 저장을 알리지 않음). 개정 15(2026-12-08 — ST4e5b 리뷰 반영). 개정 14(ST4e4c 리뷰 반영). 개정 13(ST4e5 구현 세부). 개정 12(ST4e4c 복구 구현 세부). 개정 11(ST4e4a 리뷰 반영, ST4e4b 구현 세부). 개정 10(ST4e4 a·b·c 분할).
 
 UE 근거는 5.8 소스다(경로는 `Engine/Source/` 기준).
 - `Runtime/CoreUObject/Private/UObject/Obj.cpp` 1655–1676행 `UObject::Modify` — `SaveToTransactionBuffer`가 Transaction 기록과 `MarkPackageDirty`를 함께 한다. 기록하지 못해도 `bAlwaysMarkDirty`면 dirty만 켠다.
@@ -234,7 +234,7 @@ protected:
   2. `enabled` 거짓 `Disabled`, 마감 전 `NotDue`.
   3. 미룸(마감은 그대로 — 다음 Tick에 다시 본다): 셸 표시(`SetShellBusy(true)` — 느린 작업·모달) 또는 참여자 `AutosaveBlocked` `DeferredBusy`, 경고를 띄우지 않았고 `now - 마지막 조작 < interactionDelaySeconds`면 `DeferredInteraction`(`NoteWarningShown()` 뒤에는 조작을 보지 않는다 — UE).
   4. 쓰기: 대상마다 사본을 쓴다. 성공은 항목 갱신, 실패는 Warning 로그와 `LastFailure`(그 패키지는 다음 주기에 다시 — 항목 그대로). 하나라도 바뀌었으면 표를 다시 쓴다. 다음 마감 = now + interval, 경고 표시를 지운다. 결과 `Ran`.
-- `IsWarningDue(now)`: 켜져 있고 마감 `warningSeconds` 안이다(화면 알림용).
+- `IsWarningDue(now)`: 켜져 있고 마감 `warningSeconds` 안이며 쓸 것이 있다(화면 알림용, 개정 21). 쓸 것은 쓰기 단계가 고르는 dirty 패키지 중 사본이 없거나 세대가 다른 것이다. 없으면 마감은 알림 없이 다음 주기로 넘어간다(UE `DoPackagesNeedAutoSave`).
 - `ForgetPackage(id)`: 셸이 저장·버리고 닫기 뒤 바로 부른다(정리 단계를 기다리지 않는다 — 그 항목·사본을 지우고 표를 쓴다, 없거나 이어받은 항목이면 아무것도 않는다 — 이어받은 항목은 `Discard`만 지운다). 사본을 지우지 못하면(정리 단계·`Discard`도 같다) 항목을 남겨 다음 Tick이 다시 지운다. 고아 사본(표에 없는 파일)이 남는 경우는 Warning 로그를 남기는 둘뿐이다: Relocate 뒤 옛 경로 사본 지우기 실패(항목은 새 경로), 정상 종료 표 정리 중 지우기 실패. 표 읽기가 IO 오류면 다음 표 쓰기가 덮어 지난 세션 사본이 표 밖에 남는다(한계 — 시작 때 표 밖 사본 정리는 ST8이 정한다).
 - 표 쓰기: `JsonWriter`(들여쓰기 2칸) → `WriteFileAtomically`(임시 → 교체). 모양: `{"restoreEnabled": bool, "items": [{"asset": "<guid>", "logicalPath": "/Game/Hero", "autosaveFile": "Autosaves/Game/Hero.<guid>.rasset", "originalFingerprint": "<64자 hex>"|"", "savedAt": "<ISO 8601 UTC>", "pending": bool}]}`(항목 id 순). 항목이 하나도 없고 표 파일도 없으면 쓰지 않는다(표 파일이 있었는지는 `LoadRestoreTable`이, 부르지 않았으면 `Start`가 본다 — 지난 세션 표가 있으면 항목이 없어도 덮어 거절한 옛 항목을 다시 묻지 않는다). 쓰기 실패는 Warning 로그와 `LastFailure`이고 다음 변경 때 다시 쓴다(`tableDirty`).
 - `Shutdown(clean)`: 정상 종료는 `restoreEnabled: false`로 쓴다(사본은 남긴다 — 다음 시작이 복구를 묻지 않는다, `pending` 항목만 다시 묻는다). 비정상(clean 거짓)은 지금 표를 그대로 다시 쓴다. 그 뒤 Tick은 `NotReady`다.
@@ -323,6 +323,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 21 | 2027-01-02 | 19.7절: 쓸 것이 없으면 자동 저장을 알리지 않는다 |
 | 20 | 2027-01-01 | 19.4절: 문서 닫기 통지 안에서 구독을 풀 수 있다(더하기와 소멸은 그대로 `Fatal`). 닫히는 창의 내용이 다른 에셋의 문서도 보고 있으면(글꼴 창의 Page Details) 그 통지 안에서 구독을 풀어야 한다. 푼 구독자는 남은 통지도 받지 않는다 |
 | 19 | 2026-12-31 | 19.5절: 임포트·복제·만들기가 잠깐 연 패키지를 닫으며 모든 창의 실행 취소 기록을 지우던 결함을 고침(`DiscardOpened`, 범위 객체 `OpenedPackages`), 임포트가 열린 에셋을 고치면 `OnContentReplaced`로 알림 |
 | 18 | 2026-12-29 | 19.5절: 끊긴 참조 때문에 거부된 저장은 60장의 물음을 거쳐 승인한 대상만 버리고 저장한다 |

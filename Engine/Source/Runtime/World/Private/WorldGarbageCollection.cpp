@@ -273,6 +273,8 @@ void World::ForgetComponent(ObjectHandle component) noexcept {
     placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     UnregisterTicks(entry->ticks);
     UnregisterTickFunctions(component);
+    // 파괴를 요청하지 않고 사라진 컴포넌트의 자식도 여기서 없앤다.
+    DestroyChildActorOf(component, EndPlayReason::Destroyed);
     componentRecords_.Erase(component.slot);
     EraseComponentAnchor(component.slot);
     ForgetTickDeclarations(component);

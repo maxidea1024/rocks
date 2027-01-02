@@ -40,7 +40,6 @@ public:
     Result<void> Initialize() noexcept;
     // item의 글로 바꾼다. 오류: Initialize 전 NotReady, 셰이핑 오류.
     Result<void> Bind(ui::TableItem item, const Content& content) noexcept;
-    void SetSelected(bool selected) noexcept;
 
     bool IsMissing() const noexcept {
         return missing_;
@@ -53,9 +52,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Allocator& allocator_;
@@ -64,8 +60,6 @@ private:
     SharedPtr<ui::TextLabel> opened_;
     SharedPtr<ui::TextLabel> path_;
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
-    bool selected_ = false;
     bool missing_ = false;
     bool initialized_ = false;
 };

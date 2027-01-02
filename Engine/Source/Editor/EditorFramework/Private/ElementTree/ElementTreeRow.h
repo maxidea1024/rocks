@@ -42,16 +42,12 @@ public:
     Result<void> Initialize() noexcept;
     // 항목 item(뜬 행 entry)의 칸으로 바꾼다. 오류: Initialize 전 NotReady, 셰이핑 오류(Warning).
     Result<void> Bind(ui::TableItem item, const ElementTreeEntry& entry) noexcept;
-    void SetSelected(bool selected) noexcept;
 
     // 열의 글이다(self-test — 범위 밖이면 nullptr).
     ui::TextLabel* Cell(ElementTreeColumn column) const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     static constexpr usize CellCount = static_cast<usize>(ElementTreeColumn::Count);
@@ -61,8 +57,6 @@ private:
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::TextLabel> cells_[CellCount];
     ui::TableItem item_{};
-    uint32 hoverCount_ = 0;
-    bool selected_ = false;
     bool initialized_ = false;
 };
 

@@ -32,6 +32,7 @@ struct ChannelCheck {
 bool HasPlannedShape(const BakeSurfaceChannels& channels,
                      const SurfaceNuggetShape& shape) noexcept {
     const bake_surface::BakeSurfacePlan& plan = *shape.plan;
+    const bool isInstanced = shape.instanceSize != 0;
     const ChannelCheck checks[] = {
         {&channels.albedo, &BakeSurfaceChannelUse::albedo},
         {&channels.opacity, &BakeSurfaceChannelUse::opacity},
@@ -43,9 +44,10 @@ bool HasPlannedShape(const BakeSurfaceChannels& channels,
         uint32 size = 0;
         bool present = false;
         for (uint32 pass = 0; pass < plan.passCount; ++pass) {
-            if (plan.passes[pass].channels.*check.use) {
+            if (plan.passes[pass].isInstanced == isInstanced &&
+                plan.passes[pass].channels.*check.use) {
                 present = true;
-                size = shape.instanceSize != 0 ? shape.instanceSize : plan.passes[pass].size;
+                size = isInstanced ? shape.instanceSize : plan.passes[pass].size;
             }
         }
 

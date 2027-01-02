@@ -159,30 +159,6 @@ TEST(PlumePortRuntime_EventHandler) {
     CHECK(particleLog.destroys == 1);
 }
 
-TEST(PlumePortRuntime_CollectionSourceUnsupported) {
-    // 컬렉션 포트 근원은 값 채우기(PU11a2) 전이라 묶음 만들기가 Unsupported로 실패한다(빈 객체로
-    // 도는 조용한 대체가 아니다 — Docs/Design/Plume/12-GameplayIntegration/
-    // 12.11-Pu11a1CollectionCompile.ko.md 12.11.10절 PUD530).
-    PortScriptEnv env;
-    RuntimeLog systemLog;
-    RuntimeLog particleLog;
-    RuntimeLog scaleLog;
-    const LogRuntime system(systemLog, LogSettings());
-    const LogRuntime particle(particleLog, LogSettings());
-    const ScaleRuntime scale(scaleLog, false);
-    RuntimeScene scene(env);
-    scene.WriteHit();
-    scene.ReceiverTick("HTick", "Particles.X0");
-    RuntimeRun run(env, scene);
-    REQUIRE(run.data.portSources.Size() == 1);
-    const RuntimeTable table = run.Pick(&system, &particle, &scale);
-    run.data.portSources[0].kind = PlumePortSourceKind::Collection;
-    auto batch = run.Add(table);
-    REQUIRE(!batch);
-    CHECK(batch.Error() == ErrorCode::Unsupported);
-    CHECK(particleLog.inits == 0);
-}
-
 TEST(PlumePortRuntime_Interpolated) {
     // 한 Tick Input 노드가 입자 생성(InitCount → X0)·갱신(InitCount → X1) 둘에 이어진다. 보간
     // 생성이면 갱신 원소가 생성 원소의 근원을 쓴다(근원 하나·초기화 한 번·두 값 1 — PUD263). 보간이

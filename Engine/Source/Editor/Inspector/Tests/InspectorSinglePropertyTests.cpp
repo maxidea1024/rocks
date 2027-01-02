@@ -5,6 +5,9 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextLabel.h>
 
 #include <Base/InitializerList.h>
@@ -34,6 +37,8 @@ namespace {
 constexpr StringView SpeedField = "speed";
 constexpr StringView SpeedRow = "InspectorProbeComponent/Behavior/speed";
 constexpr StringView AccelerationRow = "InspectorProbeComponent/Behavior/acceleration";
+constexpr StringView NoteField = "note";
+constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
 constexpr int32 DefaultSpeed = 3;
 constexpr Vec2 SinglePropertyTestSize{300.0f, 40.0f};
 
@@ -256,6 +261,48 @@ TEST(InspectorSingleProperty_RereadsAndNotifies) {
     REQUIRE(view.Handle().Set(Int32Value(fixture.allocator, 8)).IsOk());
     view.FlushPending();
     CHECK(changes == 2);
+}
+
+// 초점을 가진 글자 상자는 다른 쪽 쓰기를 보이지 않고, 초점이 떠난 다음 프레임에 보인다.
+TEST(InspectorSingleProperty_FocusedCellCatchesUp) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    SingleView single(fixture, {});
+    REQUIRE(single.ready);
+    InspectorSinglePropertyView& view = *single.view;
+    REQUIRE(Show(view, fixture, probe, NoteField));
+    auto* box = ui::ElementCast<ui::EditableTextBox>(view.ValueElement());
+    REQUIRE(box != nullptr);
+    // 보기는 부모 아래에 있어야 다음 프레임 일을 건다.
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(overlay && overlay.Value()->TryAddChild(single.view));
+    ui::Application app(fixture.allocator);
+    app.SetRoot(overlay.Value());
+    const auto frame = [&app]() noexcept {
+        app.BeginFrame();
+        return app.UpdatePaintCache(ui::Geometry::Root(SinglePropertyTestSize, {}), 1).IsOk();
+    };
+    REQUIRE(frame());
+    REQUIRE(app.SetFocus(0, box->Editor(), ui::FocusCause::Navigation));
+
+    InspectorSource other(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(other.SetTargets(fixture.Targets(one)));
+    FieldValue text(fixture.allocator);
+    text.kind = ValueKind::Utf8String;
+    REQUIRE(text.string.TryAssign("elsewhere"));
+    REQUIRE(other.Handle(other.FindKey(NoteRow)).Set(text));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(box->Editor().GetText() != StringView("elsewhere"));
+
+    REQUIRE(app.SetFocus(0, SharedPtr<ui::Element>{}));
+    REQUIRE(frame());
+    REQUIRE(frame());
+    CHECK(box->Editor().GetText() == StringView("elsewhere"));
+    app.Shutdown();
 }
 
 TEST(InspectorSingleProperty_ObjectChangesAndForget) {

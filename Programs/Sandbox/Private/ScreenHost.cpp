@@ -26,7 +26,7 @@
 #include <UiRender/UiHdrSettings.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
-#include <UiWorld/ShowDebugTexts.h>
+#include <UiWorld/ShowPlayerScreens.h>
 #include <UiWorld/WorldWidgetSubsystem.h>
 #include <World/Camera/NearClipPlane.h>
 #include <VulkanGraphics/VulkanDevice.h>
@@ -1067,11 +1067,13 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
     if (!waiting) {
         contentReady_ = true;
         contentReadyThisFrame_ = true;
-        // 메시가 없는 장면(지형·하늘만)은 광원이나 지형이 들어온 뒤 끝난 로드가 첫 내용이다.
+        // 에셋 메시가 없는 장면은 광원이나 지형, 코드로 만든 메시(월드 글자)가 들어온 뒤 끝난
+        // 로드가 첫 내용이다.
         const bool meshes = sceneCaches_->Meshes().CountIn(MeshRenderState::Ready) != 0;
-        const bool anyPrimitives = scene->LivePrimitives() != 0 || scene->PendingPrimitives() != 0;
-        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0;
-        contentDrawn_ = meshes || (contentLoadSeen_ && !anyPrimitives && otherContent);
+        const bool otherContent = scene->LiveLights() != 0 || scene->LiveTerrainComponents() != 0 ||
+                                  scene->LivePrimitives() != 0;
+        contentDrawn_ =
+            meshes || (contentLoadSeen_ && scene->PendingPrimitives() == 0 && otherContent);
     }
 
     return true;
@@ -1552,45 +1554,42 @@ void ScreenHost::ShareSceneView(GameInstanceClient* client, const ScreenView* vi
     });
 }
 
-void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept {
+void ScreenHost::ShowGameScreens(GameInstanceClient* client, const ScreenView& view) noexcept {
     const SharedPtr<ui::TextShaper> shaper =
         fonts_ != nullptr ? fonts_->Shaper() : SharedPtr<ui::TextShaper>{};
     ui::WorldWidgetPlayerView player;
     static_cast<PlayerSceneView&>(player) = PlayerViewOf(view);
-    Result<void> shown = Result<void>::Success();
-    // 게임 장면을 그리지 않는 프레임에는 시점이 없다.
-    const bool drawsScene = scenes_ != nullptr;
-    const auto show = [&](World* world) noexcept {
-        auto* const widgets =
-            world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
-        if (widgets != nullptr && drawsScene) {
-            shown = widgets->SetPlayerView(0, player);
-        } else if (widgets != nullptr) {
-            widgets->ClearPlayerView(0);
-        }
-
-        // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-        auto drawn =
-            ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper, debugFont_);
-        if (shown) {
-            shown = Move(drawn);
-        }
-    };
-    const auto showCurrent = [&show](GameInstance& instance) noexcept {
-        show(instance.CurrentWorld());
-        return true;
-    };
-    const bool reached = client != nullptr && client->WithInstance(showCurrent).IsOk();
-    if (!reached) {
-        show(nullptr);
+    // 그리는 게임 코드가 GameInstance를 쓸 수 있으므로 빌린 채로 부르지 않는다.
+    World* world = nullptr;
+    if (client != nullptr) {
+        (void)client->WithInstance([&world](GameInstance& instance) noexcept {
+            world = instance.CurrentWorld();
+            return true;
+        });
     }
 
-    if (!shown && !debugTextsWarned_) {
-        Log::Warning(LogSandboxScreen, "Some debug text could not be drawn: {Error}",
+    auto* const widgets =
+        world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    Result<void> shown = Result<void>::Success();
+    // 게임 장면을 그리지 않는 프레임에는 시점이 없다.
+    if (widgets != nullptr && scenes_ != nullptr) {
+        shown = widgets->SetPlayerView(0, player);
+    } else if (widgets != nullptr) {
+        widgets->ClearPlayerView(0);
+    }
+
+    // 시점을 정하지 못했으면 앞 프레임에 그린 것을 지운다.
+    auto drawn = ui::ShowPlayerScreens(shown ? world : nullptr, *gameViewport_, shaper, debugFont_);
+    if (shown) {
+        shown = Move(drawn);
+    }
+
+    if (!shown && !gameScreensWarned_) {
+        Log::Warning(LogSandboxScreen, "Part of the game screen could not be drawn: {Error}",
                      ErrorCodeName(shown.Error()));
     }
 
-    debugTextsWarned_ = !shown;
+    gameScreensWarned_ = !shown;
 }
 
 ui::WorldWidgetSubsystem* ScreenHost::FindWorldWidgets(GameInstanceClient* client) noexcept {
@@ -1699,7 +1698,7 @@ Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
     }
 
     gameViewport_->BeginFrame();
-    ShowGameDebugTexts(client, view);
+    ShowGameScreens(client, view);
     return Result<void>::Success();
 }
 

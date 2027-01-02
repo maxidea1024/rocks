@@ -34,20 +34,38 @@ namespace {
 
 // 타일·목록 칸 수치다(견본과 같다 — 타일 크기는 AssetTileMetrics).
 constexpr Vec2 ListIconSize{16, 16};
+// 목록 칸의 좌우 여백과 아이콘 뒤의 간격이다(UE SAssetColumnItem).
+constexpr float AssetCellPadding = 5.0f;
 constexpr float AssetCellGap = 4.0f;
 // 이름 자리가 없는 타일에서 이름을 고치는 상자의 높이다.
 constexpr float TileEditHeight = 19.0f;
-constexpr float TileCornerRadius = 3.0f;
-constexpr float TileBorderWidth = 1.0f;
-// 목록 줄무늬 불투명도다(테마 Header 색에 곱한다 — 견본과 같은 값, 22.5절 ST8a4 1).
-constexpr float AlternateRowOpacity = 0.65f;
+// 카드와 썸네일 테두리다(UE ContentBrowser.AssetTileItem.AssetContent·AssetBorder).
+constexpr float TileCornerRadius = 4.0f;
+constexpr float TileBorderWidth = 2.0f;
+// 카드의 그림자다(UE AssetTileItem.DropShadow의 자리 (3, 3, 4, 4)). 그 그림 파일은 볼 수 없어
+// 번짐과 진하기는 근삿값이다.
+constexpr ui::PaintBoxShadow TileShadow{
+    .offset = {0.5f, 0.5f}, .blur = 2.33f, .color = {0.0f, 0.0f, 0.0f, 0.5f}};
+// 폴더 타일의 안쪽 칸까지와, 폴더 그림까지의 여백이다(UE FolderImagePadding 2, 그림 둘레 5와 그
+// 그림자 오른쪽·아래 2).
+constexpr float FolderSlotInset = 2.0f;
+constexpr float FolderPictureInset = 7.0f;
+constexpr float FolderPictureShrink = 16.0f;
+// 가장 작은 폴더 타일의 이름표다(UE TinyFolderTextBorder·GetTinyFolderNameWidth).
+constexpr float FolderTagInset = 9.0f;
+constexpr float FolderTagShrink = 20.0f;
+constexpr Vec4 FolderTagPadding{4.0f, 2.0f, 4.0f, 2.0f};
+constexpr LinearColor FolderTagFill{0.0f, 0.0f, 0.0f, 0.5f};
+constexpr LinearColor FolderTagOutline{1.0f, 1.0f, 1.0f, 0.1f};
 // 열 머리 없는 목록에서 형식 글자가 차지하는 폭 비율이다(에셋 선택기).
 constexpr float BareTypeFraction = 0.35f;
 constexpr ui::FontStyle NormalFont{ui::Typeface::Regular, ui::NormalFontSize};
 // 이름 자리가 없는 타일에서 형식을 풀지 못한 에셋의 툴팁이다.
 constexpr TextLiteral NameAndReasonText =
     Loc("AssetBrowser.Tile.UnknownTypeToolTip", "{Name}\n{Reason}");
-constexpr ui::FontStyle TileTypeFont{ui::Typeface::Bold, ui::SmallFontSize};
+// 타일의 이름과 형식 글이다(UE ContentBrowser.AssetTileViewNameFont·ClassNameFont — Regular 9·7).
+constexpr float TileNameFontSize = 9.0f;
+constexpr ui::FontStyle TileTypeFont{ui::Typeface::Regular, 7.0f};
 
 struct AssetTileGeometry {
     ui::Geometry card;
@@ -55,14 +73,21 @@ struct AssetTileGeometry {
 };
 
 AssetTileGeometry GetAssetTileGeometry(const ui::Geometry& slot) noexcept {
-    const Vec2 cardSize{math::Max(0.0f, slot.size.x - 2 * AssetTileOuterMargin),
-                        math::Max(0.0f, slot.size.y - 2 * AssetTileOuterMargin)};
+    const Vec2 cardSize{
+        math::Max(0.0f, slot.size.x - 2 * AssetTileCardInset),
+        math::Max(0.0f, slot.size.y - AssetTileCardInset - AssetTileCardInsetBottom)};
     const ui::Geometry card =
-        slot.MakeChild(cardSize, {1, 0, 0, 1, AssetTileOuterMargin, AssetTileOuterMargin}, {}, {});
-    const float side = math::Max(0.0f, cardSize.x - 2 * AssetTileInnerPadding);
-    return {card,
-            card.MakeChild({side, side}, {1, 0, 0, 1, AssetTileInnerPadding, AssetTileInnerPadding},
-                           {}, {})};
+        slot.MakeChild(cardSize, {1, 0, 0, 1, AssetTileCardInset, AssetTileCardInset}, {}, {});
+    return {card, card.MakeChild({cardSize.x, cardSize.x}, {1, 0, 0, 1, 0, 0}, {}, {})};
+}
+
+// 카드와 테두리의 색이다(UE SAssetTileItem::GetNameAreaBackgroundImage).
+ui::ThemeSlot TileColor(bool selected, bool lifted) noexcept {
+    if (selected) {
+        return lifted ? ui::ThemeSlot::PrimaryHover : ui::ThemeSlot::Primary;
+    }
+
+    return lifted ? ui::ThemeSlot::Hover : ui::ThemeSlot::Secondary;
 }
 
 Result<void> PlaceAssetCell(ui::Element& child, const ui::Geometry& row, Vec2 at,
@@ -118,9 +143,13 @@ bool FindRowValues(const AssetBrowserRowHost& view, uint64 key, RowValues& out) 
     return true;
 }
 
-// 폴더 카드의 형식 문구다(UE 폴더 타일 "Folder").
-
 } // namespace
+
+ui::TableRowStyle AssetListRowStyle() noexcept {
+    ui::TableRowStyle style = ui::DefaultAlternatingTableRowStyle();
+    style.selectedText = ui::ColorRef::FromTheme(ui::ThemeSlot::ForegroundInverted);
+    return style;
+}
 
 AssetBrowserAssetRow::AssetBrowserAssetRow(Allocator& allocator, AssetBrowserRowHost& view,
                                            AssetBrowserViewMode mode) noexcept
@@ -149,7 +178,7 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     // ST8a5b 2). 끝나면 다시 읽기 전용이다.
     auto ready = label.Value()->Initialize(
         {.text = {},
-         .fontSize = ui::NormalFontSize,
+         .fontSize = tile ? TileNameFontSize : ui::NormalFontSize,
          .readOnly = true,
          .multiLine = tile,
          .isSelected =
@@ -172,7 +201,8 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     // 때까지 단어 경계에서 줄을 바꾼 다음 줄인다.
     ui::TextLabel* name = label.Value()->Label();
     if (ready) {
-        ready = ui::EnableEllipsis(*name, allocator_, shaper, ui::NormalFontSize,
+        ready = ui::EnableEllipsis(*name, allocator_, shaper,
+                                   tile ? TileNameFontSize : ui::NormalFontSize,
                                    tile ? ui::TextOverflow::MultiLineEnd : ui::TextOverflow::End);
     }
 
@@ -190,10 +220,9 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
                                    ui::TextOverflow::Middle);
     }
 
-    // 형식·경로 글자색이다(타일 형식은 전경색, 목록은 흐린 전경색이다).
-    type.Value()->SetColor(tile ? ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground)
-                                : ui::ColorRef{ui::ColorSource::SubduedForeground});
-    path.Value()->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    // 목록의 형식·경로는 행의 글자색이다(선택하면 함께 어두워진다). 타일은 UpdateTileLook이 정한다.
+    type.Value()->SetColor(ui::ColorRef{ui::ColorSource::Foreground});
+    path.Value()->SetColor(ui::ColorRef{ui::ColorSource::Foreground});
     if (ready) {
         ready = MakePicture();
     }
@@ -214,6 +243,10 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
         preview_ = Move(preview.Value());
     }
 
+    if (ready && tile) {
+        ready = MakeFolderTag();
+    }
+
     SharedPtr<ui::Element> parts[] = {label.Value(), type.Value(), path.Value()};
     for (const SharedPtr<ui::Element>& part : parts) {
         if (ready) {
@@ -232,6 +265,43 @@ Result<void> AssetBrowserAssetRow::Initialize() noexcept {
     path_->SetVisibility(mode_ == AssetBrowserViewMode::List ? ui::Visibility::HitTestInvisible
                                                              : ui::Visibility::Collapsed);
     initialized_ = true;
+    UpdateTileLook();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserAssetRow::MakeFolderTag() noexcept {
+    auto tag = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    auto label = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    if (!tag || !label) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White));
+    auto ready = ui::EnableEllipsis(*label.Value(), allocator_, view_.Shaper(), ui::SmallFontSize);
+    if (ready) {
+        ready = tag.Value()->SetPadding(FolderTagPadding);
+    }
+
+    if (ready) {
+        ready = tag.Value()->SetStyleBrush(
+            ui::StyleBrush::RoundedBox(FolderTagFill, TileCornerRadius, FolderTagOutline, 1.0f));
+    }
+
+    if (ready) {
+        ready = tag.Value()->TryAddChild(label.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(tag.Value());
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    tag.Value()->SetVisibility(ui::Visibility::Collapsed);
+    folderTag_ = Move(tag.Value());
+    folderTagLabel_ = Move(label.Value());
     return Result<void>::Success();
 }
 
@@ -298,6 +368,12 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
         bound = ui::BindPlainLabel(*path_, shaper, Text::FromValue(values.path), NormalFont.size);
     }
 
+    if (bound && folderTagLabel_ && values.folder) {
+        bound = ui::BindPlainLabel(*folderTagLabel_, shaper, Text::FromValue(values.name),
+                                   ui::SmallFontSize);
+    }
+
+    UpdateTileLook();
     if (!bound) {
         Log::Warning(LogAssetBrowser, "Asset Browser row {Key} could not be bound ({Error})",
                      item.key, ErrorCodeName(bound.Error()));
@@ -313,7 +389,8 @@ Result<void> AssetBrowserAssetRow::ShowPicture(AssetId asset, ui::VectorImageKey
         return icon_->SetStyleBrush(ui::StyleBrush::Svg(icon, ListIconSize, tint));
     }
 
-    const float side = AssetTileMetricsOf(view_.ThumbnailSize()).icon;
+    const AssetTileMetrics metrics = AssetTileMetricsOf(view_.ThumbnailSize());
+    const float side = isFolder ? metrics.thumbnail - FolderPictureShrink : metrics.icon;
     return thumbnail_->Show({.asset = asset,
                              .icon = ui::StyleBrush::Svg(icon, {side, side}, tint),
                              .tint = tint,
@@ -333,6 +410,8 @@ Result<void> AssetBrowserAssetRow::SyncCaption(StringView name,
     // 폴더 그림에는 형식 글이 없다(UE GetAssetClassLabelVisibility).
     type_->SetVisibility(hasCaption && type != nullptr ? ui::Visibility::HitTestInvisible
                                                        : ui::Visibility::Collapsed);
+    folderTag_->SetVisibility(!hasCaption && type == nullptr ? ui::Visibility::HitTestInvisible
+                                                             : ui::Visibility::Collapsed);
     if (hasCaption) {
         return ui::SetTextToolTip(*this, allocator_, view_.Shaper(), reason);
     }
@@ -382,7 +461,35 @@ void AssetBrowserAssetRow::ReleaseThumbnail() noexcept {
 void AssetBrowserAssetRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
-        InvalidatePaint();
+        UpdateTileLook();
+    }
+}
+
+bool AssetBrowserAssetRow::IsLifted() const noexcept {
+    return hoverCount_ != 0 || hint_.State() == ui::DropHintState::Active;
+}
+
+void AssetBrowserAssetRow::UpdateTileLook() noexcept {
+    if (mode_ != AssetBrowserViewMode::Tiles || !label_) {
+        return;
+    }
+
+    const bool bright = selected_ || IsLifted();
+    label_->Label()->SetColor(bright ? ui::ColorRef::FromTheme(ui::ThemeSlot::White)
+                                     : ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    type_->SetColor(ui::ColorRef::FromTheme(bright ? ui::ThemeSlot::White : ui::ThemeSlot::Hover2));
+    InvalidatePaint();
+}
+
+void AssetBrowserAssetRow::OnMouseEnter(uint32) noexcept {
+    if (++hoverCount_ == 1) {
+        UpdateTileLook();
+    }
+}
+
+void AssetBrowserAssetRow::OnMouseLeave(uint32) noexcept {
+    if (hoverCount_ != 0 && --hoverCount_ == 0) {
+        UpdateTileLook();
     }
 }
 
@@ -438,10 +545,15 @@ Result<void> AssetBrowserAssetRow::Arrange(const ui::Geometry& geometry) noexcep
 Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noexcept {
     const auto tile = GetAssetTileGeometry(geometry);
     const float side = tile.thumbnail.size.x;
-    // 테두리를 가리지 않는다.
-    const float inner = math::Max(0.0f, side - 2 * TileBorderWidth);
-    auto arranged = PlaceAssetCell(*thumbnail_, tile.thumbnail, {TileBorderWidth, TileBorderWidth},
-                                   {inner, inner});
+    // 에셋 그림은 테두리 안쪽이고, 폴더 그림은 안쪽 칸의 가운데다.
+    const float inset = showsFolder_ ? FolderPictureInset : TileBorderWidth;
+    const float inner =
+        math::Max(0.0f, side - (showsFolder_ ? FolderPictureShrink : 2 * TileBorderWidth));
+    auto arranged = PlaceAssetCell(*thumbnail_, tile.thumbnail, {inset, inset}, {inner, inner});
+    if (arranged) {
+        arranged = ArrangeFolderTag(tile.thumbnail);
+    }
+
     if (arranged && preview_) {
         arranged = PlaceAssetCell(*preview_, tile.thumbnail, {}, tile.thumbnail.size);
     }
@@ -449,21 +561,30 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     // 이름 자리가 없는 크기에서 고치는 이름은 썸네일 아래쪽에 겹친다.
     const bool hasCaption = HasVisibleCaption();
     const float nameHeight = hasCaption ? AssetTileNameHeight : TileEditHeight;
-    const float nameTop =
-        AssetTileInnerPadding + side + (hasCaption ? AssetTileCaptionGap : -nameHeight);
+    const float nameTop = side + (hasCaption ? AssetTileCaptionTop : -nameHeight);
+    const float textWidth = math::Max(0.0f, side - 2 * AssetTileCaptionPadding);
     if (arranged) {
-        arranged = PlaceAssetCell(*label_, tile.card, {AssetTileInnerPadding, nameTop},
-                                  {side, nameHeight});
+        arranged = PlaceAssetCell(*label_, tile.card, {AssetTileCaptionPadding, nameTop},
+                                  {textWidth, nameHeight});
     }
 
     if (arranged) {
         const float typeHeight = type_->GetDesiredSize().y;
         const float typeTop = nameTop + nameHeight + AssetTileTypeHeight - typeHeight;
-        arranged =
-            PlaceAssetCell(*type_, tile.card, {AssetTileInnerPadding, typeTop}, {side, typeHeight});
+        arranged = PlaceAssetCell(*type_, tile.card, {AssetTileCaptionPadding, typeTop},
+                                  {textWidth, typeHeight});
     }
 
     return arranged;
+}
+
+Result<void> AssetBrowserAssetRow::ArrangeFolderTag(const ui::Geometry& thumbnail) noexcept {
+    const float room = math::Max(0.0f, thumbnail.size.x - FolderTagShrink);
+    const Vec2 desired = folderTag_->GetDesiredSize();
+    const Vec2 size{math::Min(desired.x, room), desired.y};
+    return PlaceAssetCell(
+        *folderTag_, thumbnail,
+        {FolderTagInset + (room - size.x) * 0.5f, (thumbnail.size.y - size.y) * 0.5f}, size);
 }
 
 Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserRowHost& view,
@@ -482,7 +603,7 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserRowHost& view,
         }
 
         StringView text = values.name;
-        float padding = 2 * AssetCellGap;
+        float padding = 2 * AssetCellPadding;
         if (column == AssetBrowserNameColumn) {
             padding += ListIconSize.x + AssetCellGap;
         } else if (column == AssetBrowserTypeColumn) {
@@ -512,10 +633,10 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
     const ui::HeaderColumnLayout type = header->ColumnLayout(AssetBrowserTypeColumn);
     const ui::HeaderColumnLayout path = header->ColumnLayout(AssetBrowserPathColumn);
     const auto middle = [&](float height) noexcept { return (geometry.size.y - height) * 0.5f; };
-    float x = name.x + AssetCellGap;
+    float x = name.x + AssetCellPadding;
     auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
     x += ListIconSize.x + AssetCellGap;
-    const float nameRight = name.x + name.width - AssetCellGap;
+    const float nameRight = name.x + name.width - AssetCellPadding;
     const float labelWidth = nameRight > x ? nameRight - x : 0.0f;
     if (arranged) {
         arranged = PlaceAssetCell(*label_, geometry, {x, 0}, {labelWidth, geometry.size.y});
@@ -527,14 +648,14 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
                                       : ui::Visibility::Collapsed);
     if (arranged && type.visible) {
         arranged = PlaceAssetCell(*type_, geometry,
-                                  {type.x + AssetCellGap, middle(type_->GetDesiredSize().y)},
-                                  {type.width - 2 * AssetCellGap, type_->GetDesiredSize().y});
+                                  {type.x + AssetCellPadding, middle(type_->GetDesiredSize().y)},
+                                  {type.width - 2 * AssetCellPadding, type_->GetDesiredSize().y});
     }
 
     if (arranged && path.visible) {
         arranged = PlaceAssetCell(*path_, geometry,
-                                  {path.x + AssetCellGap, middle(path_->GetDesiredSize().y)},
-                                  {path.width - 2 * AssetCellGap, path_->GetDesiredSize().y});
+                                  {path.x + AssetCellPadding, middle(path_->GetDesiredSize().y)},
+                                  {path.width - 2 * AssetCellPadding, path_->GetDesiredSize().y});
     }
 
     return arranged;
@@ -544,12 +665,13 @@ Result<void> AssetBrowserAssetRow::ArrangeBareRow(const ui::Geometry& geometry) 
     // 열 머리가 없는 목록(에셋 선택기 — UE SAssetListItem): [아이콘 + 이름 | 형식]이고 형식은
     // 오른쪽 몫(BareTypeFraction)이다.
     const auto middle = [&](float height) noexcept { return (geometry.size.y - height) * 0.5f; };
-    const float typeWidth = math::Max(0.0f, geometry.size.x * BareTypeFraction - AssetCellGap);
-    const float typeLeft = geometry.size.x - typeWidth - AssetCellGap;
-    float x = AssetCellGap;
+    const float typeWidth = math::Max(0.0f, geometry.size.x * BareTypeFraction - AssetCellPadding);
+    const float typeLeft = geometry.size.x - typeWidth - AssetCellPadding;
+    float x = AssetCellPadding;
     auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
     x += ListIconSize.x + AssetCellGap;
-    const float labelWidth = typeLeft - AssetCellGap > x ? typeLeft - AssetCellGap - x : 0.0f;
+    const float labelWidth =
+        typeLeft - AssetCellPadding > x ? typeLeft - AssetCellPadding - x : 0.0f;
     if (arranged) {
         arranged = PlaceAssetCell(*label_, geometry, {x, 0}, {labelWidth, geometry.size.y});
     }
@@ -565,53 +687,81 @@ Result<void> AssetBrowserAssetRow::ArrangeBareRow(const ui::Geometry& geometry) 
 }
 
 Result<void> AssetBrowserAssetRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (mode_ == AssetBrowserViewMode::Tiles) {
-        const auto tile = GetAssetTileGeometry(GetGeometry());
-        const auto paint = [&](const ui::Geometry& area, const ui::StyleBrush& brush) noexcept {
-            return list.TryAddBrush(area, brush.Resolve(list.Theme(), list.ColorContext()),
-                                    LinearColor{1, 1, 1, 1}, layer);
-        };
-        const ui::ThemeSlot cardColor =
-            selected_ ? ui::ThemeSlot::SelectInactive : ui::ThemeSlot::Dropdown;
-        auto painted =
-            paint(tile.card, ui::StyleBrush::RoundedBox(cardColor, TileCornerRadius,
-                                                        ui::ThemeSlot::Recessed, TileBorderWidth));
-        if (painted) {
-            painted = paint(tile.thumbnail,
-                            ui::StyleBrush::RoundedBox(ui::ThemeSlot::Header, TileCornerRadius,
-                                                       ui::ThemeSlot::Recessed, TileBorderWidth));
-        }
+    // 목록 행의 바탕은 목록이 칠한다.
+    return mode_ == AssetBrowserViewMode::Tiles ? PaintTile(list, layer) : Result<void>::Success();
+}
 
-        return painted;
-    }
-
-    if (!selected_ && item_.listIndex % 2 == 0) {
+Result<void> AssetBrowserAssetRow::PaintTile(ui::PaintList& list, int32 layer) const noexcept {
+    const auto tile = GetAssetTileGeometry(GetGeometry());
+    const auto paint = [&](const ui::Geometry& area, ui::ThemeSlot fill) noexcept {
+        return list.TryAddBrush(area,
+                                ui::StyleBrush::RoundedBox(fill, TileCornerRadius)
+                                    .Resolve(list.Theme(), list.ColorContext()),
+                                LinearColor{1, 1, 1, 1}, layer);
+    };
+    // 폴더는 평소에 바탕이 없다.
+    const bool lifted = IsLifted();
+    if (showsFolder_ && !selected_ && !lifted) {
         return Result<void>::Success();
     }
 
-    ui::StyleBrush background =
-        ui::StyleBrush::Color(selected_ ? ui::ThemeSlot::Select : ui::ThemeSlot::Header);
-    background.opacity = selected_ ? 1.0f : AlternateRowOpacity;
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
+    auto painted = list.TryAddBoxShadow(
+        tile.card, {TileCornerRadius, TileCornerRadius, TileCornerRadius, TileCornerRadius},
+        TileShadow, layer);
+    // 이름이 없는 가장 작은 에셋 타일은 테두리만 바뀐다.
+    if (painted && (showsFolder_ || HasVisibleCaption())) {
+        painted = paint(tile.card, TileColor(selected_, lifted));
+    }
+
+    if (!painted) {
+        return painted;
+    }
+
+    if (!showsFolder_) {
+        return paint(tile.thumbnail, ui::ThemeSlot::Recessed);
+    }
+
+    const float side = math::Max(0.0f, tile.thumbnail.size.x - 2 * FolderSlotInset);
+    return paint(tile.thumbnail.MakeChild({side, side},
+                                          {1, 0, 0, 1, FolderSlotInset, FolderSlotInset}, {}, {}),
+                 ui::ThemeSlot::Panel);
 }
 
 ui::DragOverReply AssetBrowserAssetRow::OnDragOver(const ui::DragEvent& event) noexcept {
-    return hint_.Set(*this, view_.DragOverFolder(item_.key, event));
+    const ui::DragOverReply reply = hint_.Set(*this, view_.DragOverFolder(item_.key, event));
+    UpdateTileLook();
+    return reply;
 }
 
 void AssetBrowserAssetRow::OnDragLeave(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
+    UpdateTileLook();
     view_.LeaveFolder(event);
 }
 
 bool AssetBrowserAssetRow::OnDrop(const ui::DragEvent& event) noexcept {
     hint_.Reset(*this);
+    UpdateTileLook();
     return view_.DropOnFolder(item_.key, event);
 }
 
 Result<void> AssetBrowserAssetRow::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
-    return hint_.Paint(list, layer, GetGeometry());
+    if (mode_ != AssetBrowserViewMode::Tiles) {
+        return hint_.Paint(list, layer, GetGeometry());
+    }
+
+    // 놓을 수 있는 타일은 올린 모양이다(UE bDraggedOver). 에셋의 테두리는 그림 위에 그린다.
+    if (showsFolder_) {
+        return Result<void>::Success();
+    }
+
+    const auto tile = GetAssetTileGeometry(GetGeometry());
+    const ui::ThemeSlot color = TileColor(selected_, IsLifted());
+    ui::StyleBrush border =
+        ui::StyleBrush::RoundedBox(color, TileCornerRadius, color, TileBorderWidth);
+    border.fill = ui::ColorRef::Specified({0, 0, 0, 0});
+    return list.TryAddBrush(tile.thumbnail, border.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 void AssetBrowserAssetRow::ApplyStyles(const ui::UiHostServices& host) noexcept {

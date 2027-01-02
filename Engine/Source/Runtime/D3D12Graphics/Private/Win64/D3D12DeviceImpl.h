@@ -41,6 +41,7 @@
 #include "D3D12Caps.h"
 #include "D3D12PacedPresenter.h"
 #include "D3D12PixelFormats.h"
+#include "D3D12OnlineHeapPool.h"
 #include "D3D12ReadbackPool.h"
 #include <Platform/Memory.h>
 
@@ -92,7 +93,8 @@ constexpr uint64 TexturePlacementAlignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNM
 // 업로드 ring 안 버퍼 복사 원본 정렬이다.
 constexpr uint64 BufferUploadAlignment = 16;
 // 기록 하나가 그리기 때 table을 복사해 넣는 shader-visible descriptor ring의 칸 수다(queue마다,
-// RenderBase 9.11절 5항). 같은 원본 목록은 다시 복사하지 않는다.
+// RenderBase 9.11절 5항). 같은 원본 목록은 다시 복사하지 않는다. 기록 하나가 이보다 많이 쓰면 같은
+// 크기의 heap으로 갈아탄다(OnlineHeapPool).
 constexpr uint32 OnlineDescriptorsPerQueue = 131'072;
 // 그리기 때 Sampler table을 복사해 넣는 shader-visible sampler ring의 칸 수다(queue마다 — 두 queue
 // 합이 D3D12 shader-visible sampler heap 최대 2048, RenderBase 9.13절 4항).
@@ -1180,9 +1182,17 @@ private:
     // 기다린다). 이 기록만으로 찼으면 CapacityExceeded다.
     Result<uint64> AllocateTransient(UploadRingAllocator& ring, uint64 size,
                                      uint64 alignment) noexcept;
-    // shader-visible ring에서 count칸을 잡아 첫 칸의 CPU·GPU handle을 준다.
+    // shader-visible ring에서 count칸을 잡아 첫 칸의 CPU·GPU handle을 준다. ring이 찼으면 기다리지
+    // 않고 새 heap으로 갈아탄다(SwitchOnlineHeap). 그러면 앞에서 건 table이 모두 풀린다.
     bool AllocateOnline(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
                         D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept;
+    // 지금 기록이 쓸 descriptor heap을 OnlineHeapPool의 것으로 바꿔 건다.
+    void SwitchOnlineHeap(ID3D12DescriptorHeap* heap) noexcept;
+    void ReportOnlineHeapFailure(HRESULT failure) noexcept;
+    // 지금 기록의 descriptor heap과 sampler heap을 명령 목록에 건다.
+    void BindOnlineHeaps() noexcept;
+    // 앞에서 복사한 SRV·UAV·CBV table을 잊는다.
+    void ForgetViewTables() noexcept;
     // 기록이 끝났다: 그 queue ring의 열린 묶음을 fence로 닫는다.
     void CloseTransientRings(bool compute, uint64 fence) noexcept;
     // 묶인 (단계, slot)의 GPU 주소와 byte 수다(없으면 0).
@@ -1207,8 +1217,9 @@ private:
     const TextureRecord* ReadableTexture(uint32 stage, uint32 slot) const noexcept;
 
     // 묶인 파이프라인의 root signature·루트 상수·slot table을 지금 기록에 건다(그리기·dispatch
-    // 직전).
+    // 직전). 거는 중에 descriptor heap을 갈아탔으면 처음부터 다시 건다.
     bool ApplyRootBindings(const PipelineRecord& pipeline) noexcept;
+    bool ApplyRootTables(const PipelineRecord& pipeline) noexcept;
 
     // SetDrawConstants 거부(묶인 파이프라인 없음, 크기가 선언과 다름)의 InvalidArgument다.
     Result<void> RejectDrawConstantSize(bool pipelineBound, usize bytes,
@@ -1737,6 +1748,14 @@ private:
     TransientRings graphicsRings_;
     TransientRings computeRings_;
     ComRef<ID3D12DescriptorHeap> online_;
+    // ring이 찬 기록이 갈아타는 heap들이다. extraHeap_은 지금 기록이 쓰는 것이고(null이면 ring),
+    // onlineSwitches_는 지금까지 갈아탄 횟수다.
+    OnlineHeapPool onlineHeaps_;
+    ID3D12DescriptorHeap* extraHeap_ = nullptr;
+    uint64 onlineSwitches_ = 0;
+    // 지금 기록이 쓴 칸 수와 기록 하나가 쓴 가장 많은 칸 수다(종료 로그가 적는다).
+    uint64 onlineUsed_ = 0;
+    uint64 mostOnlineUsed_ = 0;
     uint32 onlineIncrement_ = 0;
     // Sampler table ring(queue마다 OnlineSamplersPerQueue칸)이다. samplers_는 CPU 전용 원본이다.
     ComRef<ID3D12DescriptorHeap> onlineSamplers_;

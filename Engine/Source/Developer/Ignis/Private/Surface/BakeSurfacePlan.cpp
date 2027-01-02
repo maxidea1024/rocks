@@ -156,10 +156,16 @@ BakeSurfaceRoots NeededRoots(const BakeSurfaceRoots& all, const BakeSurfacePlan&
     return roots;
 }
 
+// 채널이 없으면 더하지 않는다. size 0은 인스턴스 공간이다.
 void AddPass(BakeSurfacePlan& plan, const BakeSurfaceRoots& roots,
              const BakeSurfaceChannelUse& channels, uint32 size) noexcept {
+    if (!channels.HasAny()) {
+        return;
+    }
+
     BakeSurfacePass& pass = plan.passes[plan.passCount++];
     pass.channels = channels;
+    pass.isInstanced = size == 0;
     pass.size = size;
     pass.roots = NeededRoots(roots, plan, channels);
 }
@@ -188,10 +194,10 @@ uint32 BakeMaterialChannelSize(uint32 baseSize, float scale) noexcept {
     return size;
 }
 
-Result<BakeSurfacePlan> MakeBakeSurfacePlan(const material::IrModule& module,
-                                            const material::MaterialTraitsDesc& traits,
-                                            const MaterialLightBakeSettings& settings,
-                                            BakeMaterialSpace space) noexcept {
+Result<BakeSurfacePlan>
+MakeBakeSurfacePlan(const material::IrModule& module, const material::MaterialTraitsDesc& traits,
+                    const MaterialLightBakeSettings& settings,
+                    const BakeSurfaceChannelUse& instanceChannels) noexcept {
     using namespace bake_surface_plan;
     if (static_cast<uint8>(traits.blendMode) >
         static_cast<uint8>(BlendMode::TranslucentColoredTransmittance)) {
@@ -209,35 +215,28 @@ Result<BakeSurfacePlan> MakeBakeSurfacePlan(const material::IrModule& module,
     plan.castShadowAsMasked = settings.castShadowAsMasked;
     plan.opacityClip = FiniteClip(traits.opacityMaskClipValue);
     plan.channels = BakeChannelsOf(plan.blendMode, plan.castShadowAsMasked);
+    plan.instanceChannels = plan.channels.Without(plan.channels.Without(instanceChannels));
     plan.diffuseBoost = settings.diffuseBoost;
     plan.emissiveBoost = settings.emissiveBoost;
     plan.unlit = module.ShadingModels() == 1u << static_cast<uint32>(ShadingModel::Unlit);
     plan.options.signedNormal =
         traits.tangentSpaceNormal || traits.domain == MaterialDomain::DeferredDecal;
-    if (space == BakeMaterialSpace::Instance) {
-        AddPass(plan, roots.Value(), plan.channels, 0);
-        return Result<BakeSurfacePlan>::Success(plan);
-    }
-
+    const BakeSurfaceChannelUse material = plan.channels.Without(plan.instanceChannels);
     const uint32 colorSize =
         BakeMaterialChannelSize(BakeColorChannelBaseSize, settings.exportResolutionScale);
     const uint32 detailSize =
         BakeMaterialChannelSize(BakeDetailChannelBaseSize, settings.exportResolutionScale);
     if (colorSize == detailSize) {
-        AddPass(plan, roots.Value(), plan.channels, colorSize);
-        return Result<BakeSurfacePlan>::Success(plan);
+        AddPass(plan, roots.Value(), material, colorSize);
+    } else {
+        BakeSurfaceChannelUse color;
+        color.albedo = material.albedo;
+        color.emissive = material.emissive;
+        AddPass(plan, roots.Value(), color, colorSize);
+        AddPass(plan, roots.Value(), material.Without(color), detailSize);
     }
 
-    BakeSurfaceChannelUse color;
-    color.albedo = plan.channels.albedo;
-    color.emissive = plan.channels.emissive;
-    AddPass(plan, roots.Value(), color, colorSize);
-
-    // blend mode마다 opacity·transmission·normal 가운데 적어도 하나가 있다.
-    BakeSurfaceChannelUse detail = plan.channels;
-    detail.albedo = false;
-    detail.emissive = false;
-    AddPass(plan, roots.Value(), detail, detailSize);
+    AddPass(plan, roots.Value(), plan.instanceChannels, 0);
     return Result<BakeSurfacePlan>::Success(plan);
 }
 

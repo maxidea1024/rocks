@@ -196,6 +196,8 @@ uint64 RenderScene::VirtualTextureStamp(uint32 row,
         stamp = HashSpline(stamp, splines_[row]->current);
     }
 
+    stamp = HashCombine(stamp, CustomPrimitiveDataHash(row));
+
     bool usesDefault = false;
     const auto addSection = [&](RenderMaterialId id, SectionMaterialChoice choice,
                                 uint32 hiding) noexcept {

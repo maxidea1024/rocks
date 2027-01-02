@@ -667,9 +667,9 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     app.SetRoot({});
 }
 
-// 탭 모양은 탭 줄 위쪽에서 topGap만큼 떨어진다 — 위의 도구 막대와 같은 색이어도 붙어 보이지 않는다.
-// 틈을 눌러도 탭이 받고, 틈만큼 탭 줄이 높아져 탭 모양의 높이는 그대로다.
-TEST(ToolElements_DockTabLeavesAGapAboveItsShape) {
+// 탭 모양은 탭 머리를 꽉 채우고 머리는 영역의 맨 위에서 시작한다(UE — 탭 위 여백은 탭 밖 배치의
+// 몫이다). 탭 높이는 최대 높이를 넘지 않는다.
+TEST(ToolElements_DockTabShapeFillsItsHeader) {
     BasicsBench bench;
     auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
     auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
@@ -685,26 +685,15 @@ TEST(ToolElements_DockTabLeavesAGapAboveItsShape) {
     REQUIRE(header->OnPaint(list, 0) && !list.Boxes().IsEmpty());
     const auto whole = header->GetGeometry().WindowBounds();
     const auto shape = list.Boxes()[0].geometry.WindowBounds();
-    const auto text = title.Value()->GetGeometry().WindowBounds();
-    REQUIRE(whole && shape && text);
-    const float gap = DefaultDockTabStyle().topGap;
-    CHECK(gap >= 1.0f);
-    CHECK(math::IsNearlyEqual(shape.Value().min.y, whole.Value().min.y + gap,
-                              math::KindaSmallNumber<float>));
-    CHECK(shape.Value().max.y == whole.Value().max.y);
-    CHECK(shape.Value().max.y - shape.Value().min.y <= PanelTabMaxSize.y);
-    CHECK(text.Value().min.y >= shape.Value().min.y && text.Value().max.y <= shape.Value().max.y);
-    const Element* hit = bench.app.HitTest(whole.Value().min + Vec2{20.0f, gap * 0.5f});
-    while (hit != nullptr && hit != header) {
-        hit = hit->Parent();
-    }
-
-    CHECK(hit == header);
+    REQUIRE(whole && shape);
+    CHECK(whole.Value().min.y == 0.0f);
+    CHECK(shape.Value().min.y == whole.Value().min.y && shape.Value().max.y == whole.Value().max.y);
+    CHECK(header->GetGeometry().size.y == PanelTabMaxSize.y);
 }
 
-// 이름이 긴 탭은 자리가 있으면 이름만큼 넓어지고(한도까지), 보통 탭은 그대로다. 줄에 다 들어가지
-// 않으면 넓은 탭부터 줄고, 더 좁아지면 모두 같은 너비다.
-TEST(ToolElements_DockTabWidensForALongTitleWhileThereIsRoom) {
+// 한 줄의 탭은 이름 길이와 관계없이 같은 너비다(UE SDockingTabWell::ComputeChildSize). 자리가
+// 남으면 최대 너비이고, 모자라면 함께 줄어든다.
+TEST(ToolElements_DockTabsShareOneWidth) {
     constexpr float Standard = PanelTabMaxSize.x;
     BasicsBench bench;
     auto area = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator);
@@ -713,7 +702,7 @@ TEST(ToolElements_DockTabWidensForALongTitleWhileThereIsRoom) {
     auto first = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
     auto second = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(area && longTitle && shortTitle && first && second);
-    longTitle.Value()->SetDesiredSize({Standard, 16});
+    longTitle.Value()->SetDesiredSize({Standard * 2, 16});
     shortTitle.Value()->SetDesiredSize({40, 16});
     REQUIRE(area.Value()->RegisterTab({"Long", longTitle.Value(), first.Value()}));
     REQUIRE(area.Value()->RegisterTab({"Short", shortTitle.Value(), second.Value()}));
@@ -728,24 +717,70 @@ TEST(ToolElements_DockTabWidensForALongTitleWhileThereIsRoom) {
     };
 
     REQUIRE(arrange(Standard * 4));
-    CHECK(wide->GetGeometry().size.x > Standard);
-    CHECK(longTitle.Value()->GetGeometry().size.x >= Standard);
-    CHECK(narrow->GetGeometry().size.x == Standard);
-
-    REQUIRE(arrange(Standard * 2 + gap + 4));
-    CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard + 4,
-                              math::KindaSmallNumber<float>));
+    CHECK(wide->GetGeometry().size.x == Standard);
     CHECK(narrow->GetGeometry().size.x == Standard);
 
     REQUIRE(arrange(Standard + gap));
     CHECK(math::IsNearlyEqual(wide->GetGeometry().size.x, Standard * 0.5f,
                               math::KindaSmallNumber<float>));
     CHECK(wide->GetGeometry().size.x == narrow->GetGeometry().size.x);
+}
 
-    longTitle.Value()->SetDesiredSize({Standard * 4, 16});
-    bench.app.BeginFrame();
-    REQUIRE(bench.app.UpdatePaintCache(Geometry::Root({Standard * 4, 200}, {}), 1));
-    CHECK(wide->GetGeometry().size.x == Standard * 1.5f);
+// 지금 쓰는 탭은 모든 영역을 통틀어 하나다. 앞으로 가져오거나 묶음 안을 누르면 바뀌고, 메이저
+// 탭은 되지 않으며, 탭이 사라지면 비운다(UE FGlobalTabmanager::SetActiveTab).
+TEST(ToolElements_DockOneTabIsCurrentAcrossAreas) {
+    BasicsBench bench;
+    const auto makeArea = [&bench](DockTabLook look, SharedPtr<DockManager>& area) noexcept {
+        auto made = SharedPtr<DockManager>::TryMake(bench.allocator, bench.allocator,
+                                                    DockTabMode::Dockable, look);
+        REQUIRE(made);
+        constexpr StringView Ids[] = {"A", "B"};
+        for (const StringView id : Ids) {
+            auto title = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+            auto body = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+            REQUIRE(title && body);
+            title.Value()->SetDesiredSize({40, 16});
+            REQUIRE(made.Value()->RegisterTab({id, title.Value(), body.Value()}));
+        }
+
+        area = made.Value();
+    };
+    SharedPtr<DockManager> one;
+    SharedPtr<DockManager> two;
+    SharedPtr<DockManager> major;
+    makeArea(DockTabLook::Panel, one);
+    makeArea(DockTabLook::Panel, two);
+    makeArea(DockTabLook::Major, major);
+    REQUIRE(one && two && major);
+    REQUIRE(one->OpenTab("A") && one->Dock("B", "A", DockSide::Right));
+    CHECK(one->IsCurrentTab("B") && !one->IsCurrentTab("A"));
+    REQUIRE(two->OpenTab("A"));
+    CHECK(two->IsCurrentTab("A") && !one->IsCurrentTab("B"));
+    REQUIRE(major->OpenTab("A"));
+    CHECK(two->IsCurrentTab("A") && !major->IsCurrentTab("A"));
+
+    // 왼쪽 묶음의 내용을 누르면 그 앞 탭이다. 표시 줄이 바탕 위에 더 그려진다.
+    REQUIRE(bench.Make(one));
+    const auto boxes = [&bench, &one](StringView id) noexcept {
+        PaintList list(bench.allocator);
+        const Element* header = one->TabHeader(id);
+        return header != nullptr && header->OnPaint(list, 0) ? list.Boxes().Size() : usize{0};
+    };
+    CHECK(boxes("A") == 1);
+    const Vec2 inside{8.0f, one->GetGeometry().size.y * 0.5f};
+    (void)bench.app.RoutePointer({.type = PointerEventType::Down, .position = inside});
+    (void)bench.app.RoutePointer({.type = PointerEventType::Up, .position = inside});
+    CHECK(one->IsCurrentTab("A") && !two->IsCurrentTab("A"));
+    CHECK(boxes("A") > 1 && boxes("B") == 1);
+
+    bench.app.SetRoot({});
+    one = {};
+    CHECK(!two->IsCurrentTab("A"));
+    REQUIRE(two->OpenTab("B"));
+    CHECK(two->IsCurrentTab("B"));
+    // 닫으면 남은 앞 탭이 이어받는다.
+    REQUIRE(two->CloseTab("B"));
+    CHECK(two->IsCurrentTab("A"));
 }
 
 // FlashTab은 열린 탭 머리에 1초 동안 겹치는 brush 하나를 더 그리고, 끝나면 그치며, 다시 부르면
@@ -777,17 +812,19 @@ TEST(ToolElements_DockFlashTabFadesAfterASecond) {
 
         return true;
     };
-    REQUIRE(boxes() == 1);
+    // 연 탭은 지금 쓰는 탭이라 표시 줄도 그린다.
+    const usize still = boxes();
+    REQUIRE(still > 1);
     CHECK(area.Value()->FlashTab("Log"));
-    CHECK(boxes() == 2);
+    CHECK(boxes() == still + 1);
     REQUIRE(advance(6));
-    CHECK(boxes() == 2);
+    CHECK(boxes() == still + 1);
     // 다시 부르면 처음부터다(0.6 + 0.6초 뒤에도 깜빡인다).
     CHECK(area.Value()->FlashTab("Log"));
     REQUIRE(advance(6));
-    CHECK(boxes() == 2);
+    CHECK(boxes() == still + 1);
     REQUIRE(advance(5));
-    CHECK(boxes() == 1);
+    CHECK(boxes() == still);
     bench.app.SetRoot({});
 }
 
@@ -915,8 +952,7 @@ TEST(ToolElements_DockTabTakesTheLookOfItsNewArea) {
     bench.app.SetRoot({});
     REQUIRE(bench.Make(panels.Value()));
     CHECK(panels.Value()->TabHeader("Log") == header);
-    const float change = low.topGap - tall.topGap +
-                         (low.tabPadding.y - tall.tabPadding.y) * low.verticalPaddingScale;
+    const float change = (low.tabPadding.y - tall.tabPadding.y) * low.verticalPaddingScale;
     CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + change,
                               math::KindaSmallNumber<float>));
     bench.app.SetRoot({});

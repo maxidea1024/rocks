@@ -155,6 +155,24 @@ ContentHash HashNetType(const NetSchema& fields, Span<const NetRpcSchema> rpcs) 
     return writer.Finish();
 }
 
+ContentHash HashNetInput(const NetSchema& members, const NetFieldMask& edges,
+                         Span<const uint8> neutral) noexcept {
+    SchemaHashWriter writer;
+    writer.Integer(SchemaHashVersion);
+    writer.Hash(members.Hash());
+    for (const uint64 word : edges.words) {
+        writer.Integer(word);
+    }
+
+    // 서버가 오지 않은 입력을 중립으로 채운다. 값이 다른 빌드는 그때마다 갈린다.
+    writer.Integer(static_cast<uint32>(neutral.Size()));
+    for (const uint8 byte : neutral) {
+        writer.Integer(byte);
+    }
+
+    return writer.Finish();
+}
+
 uint32 ShortSchemaHash(const ContentHash& hash) noexcept {
     uint32 value = 0;
     for (usize index = 0; index < sizeof(value); ++index) {

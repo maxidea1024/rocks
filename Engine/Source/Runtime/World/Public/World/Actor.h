@@ -593,6 +593,27 @@ public:
         return true;
     }
 
+    // --- 자식 Actor(Docs/Design/EngineRuntime 47.6절) ---
+
+    // ChildActorComponent가 만든 Actor인지다(UE AActor::IsChildActor). World 밖이거나 부모
+    // 컴포넌트가 이미 정리됐으면 거짓이다.
+    //
+    // 사용 예(부품이 맞으면 몸체가 피해를 받는다):
+    //   const ObjectHandle target = part.IsChildActor() ? part.ParentActor() : part.Handle();
+    ROCKS_FUNCTION(ScriptCallable, Pure) bool IsChildActor() const noexcept;
+
+    // 이 Actor를 자식으로 만든 ChildActorComponent다(UE GetParentComponent). 없으면 null
+    // handle이다. 루트가 붙은 부모가 아니다: 붙이기만 한 Actor는 자식 Actor가 아니다.
+    ObjectHandle ParentComponent() const noexcept;
+
+    // ParentComponent를 가진 Actor다(UE GetParentActor). 없으면 null handle이다.
+    ObjectHandle ParentActor() const noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ParentComponent")
+    WeakObjectRef<SceneComponent> ScriptParentComponent() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ParentActor")
+    WeakObjectRef<Actor> ScriptParentActor() const noexcept;
+
     // 충돌 원기둥이다(UE AActor::GetSimpleCollisionCylinder — Actor.cpp:2176, Docs/Design/
     // EngineRuntime 39.2절): 뿌리가 등록됐고 충돌이 켜져 있으면 뿌리의 경계 원기둥, 아니면 등록됐고
     // 충돌이 켜진 Primitive들의 경계 원기둥 반경·반 높이 각각의 최댓값(UE

@@ -27,6 +27,10 @@ public:
     Result<void> BuildArguments(const TypeLease& type, uint32 rpc,
                                 NetSchemaFailure& failure) noexcept;
 
+    // 입력 struct(TypeFlags::NetInput)를 멤버로 나뉘는 필드 하나로 옮긴다(9.19절). 그래서 값의
+    // 주소는 struct의 주소다. 오류는 Build와 같다.
+    Result<void> BuildInput(const TypeLease& type, NetSchemaFailure& failure) noexcept;
+
     // 복제 번호나 매개변수의 순서다.
     Span<const NetValueShape> Fields() const noexcept;
 

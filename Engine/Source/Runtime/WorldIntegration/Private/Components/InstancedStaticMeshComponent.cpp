@@ -1,4 +1,6 @@
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
+#include <ContentHashing/PlacementHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/BoxSphereBounds.h>
 #include <Meta/GeneratedType.h>
@@ -745,6 +747,24 @@ float InstancedStaticMeshComponent::LargestInstanceScale() const noexcept {
     return largestInstanceScale_;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+
+ContentHash InstancedStaticMeshComponent::InstancesHash() const noexcept {
+    if (instancesHashRevision_ != instancesRevision_) {
+        PlacementHasher hasher;
+        for (const InstancedStaticMeshInstanceData& instance : perInstanceSmData_) {
+            hasher.Add(instance.transform);
+        }
+
+        instancesHash_ = hasher.Finish();
+        instancesHashRevision_ = instancesRevision_;
+    }
+
+    return instancesHash_;
+}
+
+#endif
+
 void InstancedStaticMeshComponent::OnTransformUpdated() noexcept {
     StaticMeshComponent::OnTransformUpdated();
     if (perInstanceSmData_.IsEmpty()) {
@@ -1072,6 +1092,7 @@ void InstancedStaticMeshComponent::OnInstanceGeometryChanged() noexcept {
     // UE InvalidateCachedBounds·MarkRenderStateDirty — 렌더러에는 바뀐 자리만 간다(43.12절).
     hasPreparedBounds_ = false;
     largestInstanceScale_ = -1.0f;
+    ++instancesRevision_;
     InvalidateBounds();
 }
 

@@ -1844,9 +1844,18 @@ bool HasEngineCook(Allocator& allocator, StringView engineDirectory,
     }
 
     bool exists = false;
-    return platform::PhysicalFileSystem().FileExists(root.CStr(), root.View().ByteCount(),
-                                                     exists) &&
-           exists;
+    const bool found =
+        platform::PhysicalFileSystem().FileExists(root.CStr(), root.View().ByteCount(), exists) &&
+        exists;
+    // 직접 정한 루트라면 쿠킹이 실패했거나 경로가 틀린 것이다. 기본 루트에 없는 것은 보통이다.
+    if (!found && configured) {
+        Log::Warning(LogSandboxHost,
+                     "asset.cooked_root has no cooked manifest at {Path}; the engine runs without "
+                     "cooked content. Check the path and that the cook was published",
+                     root.View());
+    }
+
+    return found;
 }
 
 // 엔진 셰이더 호스트에 붙인 쿠킹 라이브러리 소스다(SSD48). 파괴하면 떼고 놓는다 — 렌더 장치·
@@ -2238,6 +2247,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     game.showcaseWaitStart = options.showcaseWaitStart;
     game.showcaseRecolor = options.showcaseRecolor;
     game.debugText = options.debugText;
+    game.screenCanvas = options.screenCanvas;
     if (!options.levelPath.IsEmpty()) {
         game.config.defaultMap = LevelPackageMap(options.levelPath, options.levelOptions);
     }

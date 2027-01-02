@@ -6,16 +6,38 @@
 // 구조 기록의 reload remap이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 4).
 namespace rocks::editor::detail {
 
-Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
-    // 먼저 되살리거나 다시 이을 객체가 끝났는지 모두 본다(Destroyed면 아무것도 바꾸지 않는다).
-    // 없음 쪽 항목은 owner가 바뀌어도 되살릴 수 없다 — 붙잡은 슬롯은 (Outer, 이름)으로 맞춰
-    // 되살리므로 새 Outer 아래에서는 같은 handle이 되지 않는다(15.13절 4).
-    // 끊어 둔 참조의 owner는 없음 쪽 노드라 표에 없다. 값 안의 ended handle은 null이 된다.
+bool SubtreeRecord::IsDropped(const SubtreeEntry& entry, const ObjectRemapTable& table) noexcept {
+    return table.IsEnded(entry.root) || table.IsEnded(entry.owner) ||
+           (!entry.present && !table.Fresh(entry.owner).IsNull());
+}
+
+Result<void> SubtreeRecord::CollectDropped(const ObjectRemapTable& table,
+                                           Array<ObjectHandle>& out) const noexcept {
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (table.IsEnded(entry->root) || table.IsEnded(entry->owner) ||
-            (!entry->present && !table.Fresh(entry->owner).IsNull()) ||
-            AnyHandleEnded(entry->imports.View(), table)) {
-            return Result<bool>::Failure(ErrorCode::Destroyed);
+        if (!IsDropped(*entry, table)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(entry->root); !pushed) {
+            return pushed;
+        }
+
+        if (auto appended = out.TryAppend(entry->nodes.View()); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
+    // Level이 끝나거나 바뀌면 그 안의 기록을 이을 수 없다(Destroyed면 아무것도 바꾸지 않는다).
+    if (HasActorRoots()) {
+        for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+            if (table.IsEnded(entry->owner) ||
+                (!entry->present && !table.Fresh(entry->owner).IsNull())) {
+                return Result<bool>::Failure(ErrorCode::Destroyed);
+            }
         }
     }
 
@@ -25,10 +47,17 @@ Result<bool> SubtreeRecord::RemapObjects(const ObjectRemapTable& table) noexcept
     }
 
     bool changed = links_.RemapObjects(table) || attached.Value();
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (IsDropped(*entries_[index - 1], table)) {
+            (void)entries_.TryRemoveAt(index - 1, 1);
+            changed = true;
+        }
+    }
+
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         bool entryChanged = MapHandle(entry->root, table);
         entryChanged = MapHandle(entry->owner, table) || entryChanged;
-        entryChanged = MapHandles(entry->imports, table) || entryChanged;
+        entryChanged = entry->imports.Remap(table) || entryChanged;
         entryChanged = entry->pins.Remap(table) || entryChanged;
         entryChanged = entry->orders.RemapObjects(table) || entryChanged;
 

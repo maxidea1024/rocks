@@ -475,7 +475,8 @@ KeyReply MenuRow::OnKeyEvent(const KeyEvent& key) noexcept {
 }
 
 void MenuRow::OnActivated() noexcept {
-    if (hasSubMenu_) {
+    // 동작이 있는 하위 메뉴 항목은 동작을 한다(UE SMenuEntryBlock::OnClicked 1143–1185행).
+    if (hasSubMenu_ && !execute_.IsBound()) {
         Application& app = context_->GetApplication();
         // 키보드(Enter·Space)로 누르면 하위 메뉴 첫 항목으로 가고, 마우스는 열기만 한다.
         // 열기 실패(채우기 오류)면 항목에 머문다 — 메뉴 동작은 실패를 보이지 않는다.
@@ -520,12 +521,18 @@ AccessibleState MenuRow::GetAccessibleState() const noexcept {
 }
 
 AccessibleActions MenuRow::GetAccessibleActions() const noexcept {
-    if (hasSubMenu_) {
-        return MenuAnchor::GetAccessibleActions();
+    const AccessibleActions own(check_ == MenuCheckKind::None ? AccessibleAction::Invoke
+                                                              : AccessibleAction::Toggle);
+    if (!hasSubMenu_) {
+        return own;
     }
 
-    return AccessibleActions(check_ == MenuCheckKind::None ? AccessibleAction::Invoke
-                                                           : AccessibleAction::Toggle);
+    AccessibleActions actions = MenuAnchor::GetAccessibleActions();
+    if (execute_.IsBound()) {
+        actions.Add(own);
+    }
+
+    return actions;
 }
 
 bool MenuRow::PerformAccessibleAction(AccessibleAction action,

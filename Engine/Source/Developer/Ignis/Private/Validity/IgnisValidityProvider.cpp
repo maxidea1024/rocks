@@ -169,6 +169,12 @@ bool IgnisValidityProvider::IsInstanceValid(World& world, ObjectHandle component
         return false;
     }
 
+    if (values.isInstanced) {
+        auto fingerprint =
+            bake_extract::InstancesFingerprint({values.world, state->shapeKey, values.placedHash});
+        return !fingerprint || fingerprint.Value() == entry.inputFingerprint;
+    }
+
     auto shapeKey = bake_extract::BentMeshShapeKey(state->shapeKey, values.bend);
     if (!shapeKey) {
         return true;

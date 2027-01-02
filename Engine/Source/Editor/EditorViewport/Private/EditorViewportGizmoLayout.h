@@ -64,6 +64,11 @@ struct GizmoSpace {
     double unitWorld = 0.0;
     // UE 요소 단위 하나의 물리 픽셀이다(dpi × 1.5).
     double unitPixels = 0.0;
+    // axisScale을 곱한 축 길이와 고리 반지름(요소 단위)이다.
+    double translateLength = GizmoTranslateAxisLength;
+    double scaleLength = GizmoScaleAxisLength;
+    double ringRadius = GizmoRingRadius;
+    double screenRingRadius = GizmoScreenRingRadius;
     // 원점의 픽셀 자리다.
     Vec2d originPixel{};
 };

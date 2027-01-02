@@ -43,8 +43,9 @@ public:
 
     ToolBarButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
 
-    // 한 번만 부른다(두 번째는 AlreadyExists). 블록이 없거나 Button·Toggle 블록이 아니거나 스타일이
-    // 없으면 InvalidArgument다.
+    // 한 번만 부른다(두 번째는 AlreadyExists). 블록이 없거나 Button·Toggle·분할 콤보 블록이
+    // 아니거나 스타일이 없으면 InvalidArgument다. 분할 콤보면 왼쪽 단추다: 아이콘만 두고 늘
+    // splitToggleButton 모양이며, 보이기는 둘을 감싼 ToolBarSplitButton이 맡는다.
     Result<void> Initialize(InitArgs&& args) noexcept;
 
     const ToolBarBlock* Block() const noexcept;
@@ -72,6 +73,8 @@ private:
     SharedPtr<ToolBarBlock> block_;
     SharedPtr<const CommandList> commands_;
     CheckBoxStyle toggleStyle_{};
+    // 토글 모양으로 그리는가다(체크가 없는 분할 콤보의 왼쪽도 참).
+    bool toggleLook_ = false;
     ElementAttribute<bool, InvalidateReason::Paint> checked_;
     LabelAttribute label_;
     IconAttribute icon_;

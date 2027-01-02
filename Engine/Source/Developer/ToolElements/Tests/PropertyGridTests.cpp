@@ -187,7 +187,7 @@ class SampleSource final : public PropertyGridSource {
 public:
     explicit SampleSource(Allocator& allocator) noexcept
         : allocator_(allocator), copies(allocator), pastes(allocator), resets(allocator),
-          expansions(allocator), arrayActions(allocator) {
+          expansions(allocator), arrayActions(allocator), focusLeft(allocator) {
     }
 
     uint32 RootCount() const noexcept override {
@@ -505,6 +505,10 @@ public:
         Record(pastes, key);
     }
 
+    void OnRowFocusLeft(uint64 key) noexcept override {
+        Record(focusLeft, key);
+    }
+
     bool CanCopy(uint64) const noexcept override {
         return true;
     }
@@ -557,6 +561,7 @@ public:
     Array<uint64> resets;
     Array<Expansion> expansions;
     Array<uint64> arrayActions;
+    Array<uint64> focusLeft;
     // 기록하지 못한 콜백 수다(시험이 0인지 본다).
     uint32 lostRecords = 0;
     Element* notesValueCheck = nullptr;
@@ -1634,6 +1639,30 @@ TEST(ToolElements_PropertyGridRowFocusNavigationAndPersistKeys) {
     bench.app.Shutdown();
 }
 
+// 초점이 속성 행을 떠날 때만 원본에 알린다. 행에서 값 칸으로 옮긴 초점은 떠난 것이 아니다.
+TEST(ToolElements_PropertyGridRowFocusLeft) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.source.notesEnabled = true;
+    REQUIRE(grid.UpdateItemStates());
+    Element* notes = grid.RowElement(NotesKey);
+    Element* location = grid.RowElement(LocationKey);
+    REQUIRE(notes && location && bench.source.notesValueCheck);
+
+    REQUIRE(bench.app.SetFocus(0, *notes, FocusCause::Navigation));
+    REQUIRE(bench.app.SetFocus(0, *bench.source.notesValueCheck));
+    CHECK(bench.source.focusLeft.IsEmpty());
+    REQUIRE(bench.app.SetFocus(0, *location, FocusCause::Navigation));
+    REQUIRE(bench.source.focusLeft.Size() == 1);
+    CHECK(bench.source.focusLeft[0] == NotesKey);
+    REQUIRE(bench.app.SetFocus(0, SharedPtr<Element>{}));
+    REQUIRE(bench.source.focusLeft.Size() == 2);
+    CHECK(bench.source.focusLeft[1] == LocationKey);
+    bench.app.Shutdown();
+}
+
 // 넘치면 스크롤 막대가 보이고 표 오른쪽이 16 비며 막대가 목록 위치를 따른다. 반납 행 안의 초점은
 // 지워진다. 이름 공장·한 행 공장의 요소가 행에 들어간다.
 TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
@@ -1711,6 +1740,30 @@ TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
     PropertyGridPropertyRow* biasRow = bench.PropertyRow(BiasKey);
     REQUIRE(biasRow);
     CHECK(biasRow->ValueElement() == bench.source.wholeRow && !biasRow->ResetButton());
+    bench.app.Shutdown();
+}
+
+// 범주 이름과 그 아래 최상위 속성 이름은 같은 x에서 시작한다(UE — 편집 조건이 없어도 그 칸의 여백은
+// 남는다). 화면 배율이 정수가 아니어도 같다.
+TEST(ToolElements_PropertyGridNamesAlignWithTheirCategory) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const float scales[] = {1.0f, 1.25f, 1.5f, 2.0f};
+    for (const float scale : scales) {
+        bench.grid->InvalidateLayout();
+        REQUIRE(bench.app.PrepareLayout(Geometry::Root(bench.window, {}), scale));
+        Element* category = bench.grid->RowElement(TransformKey);
+        PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+        REQUIRE(category && category->ChildCount() == 1 && location && location->NameLabel());
+        const Element& stack = *category->ChildAt(0);
+        REQUIRE(stack.ChildCount() >= 2);
+        CHECK(left(*stack.ChildAt(1)) == left(*location->NameLabel()));
+    }
+
     bench.app.Shutdown();
 }
 
@@ -1802,7 +1855,8 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     CHECK(StaticElementCast<Frame>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
     CHECK(StaticElementCast<Frame>(location->ResetButton()->Parent())->GetPadding() ==
           Vec4(3, 0, 3, 0));
-    CHECK(before(*location->NameLabel()) == 5.0f);
+    // 이름 여백 5에 빈 편집 조건 칸의 여백 4가 더해진다.
+    CHECK(before(*location->NameLabel()) == 9.0f);
     const Element& nameCell = *location->NameLabel()->Parent();
     usize expanderGaps = 0;
     for (usize i = 0; i < nameCell.ChildCount(); ++i) {

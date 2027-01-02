@@ -88,6 +88,22 @@ void MenuPanel::FocusPanel(uint32 user) noexcept {
     }
 }
 
+void MenuPanel::JoinColumn(MenuPanel& holder, MenuPanel* previous) noexcept {
+    isColumn_ = true;
+    previousColumn_ = previous;
+    if (previous != nullptr) {
+        previous->nextColumn_ = this;
+    }
+
+    if (holder.firstColumn_ == nullptr) {
+        holder.firstColumn_ = this;
+    }
+}
+
+float MenuPanel::OutlineWidth() const noexcept {
+    return isColumn_ ? 0.0f : context_->Style().outline.outlineWidth;
+}
+
 bool MenuPanel::IsRoot() const noexcept {
     return owner_ != nullptr && owner_ == context_->Root();
 }
@@ -122,11 +138,11 @@ float MenuPanel::MaxScrollOffset() const noexcept {
 }
 
 float MenuPanel::ContentTop() const noexcept {
-    return context_->Style().outline.outlineWidth + context_->Style().panelPadding.y;
+    return OutlineWidth() + context_->Style().panelPadding.y;
 }
 
 float MenuPanel::ViewHeight() const noexcept {
-    const float outline = context_->Style().outline.outlineWidth;
+    const float outline = OutlineWidth();
     const Vec4 pad = context_->Style().panelPadding;
     return math::Max(0.0f, GetGeometry().size.y - 2 * outline - pad.y - pad.w);
 }
@@ -211,6 +227,10 @@ bool MenuPanel::FocusFirstItem(uint32 user) noexcept {
             SetKeyboardNavigating(true);
             return static_cast<bool>(app.SetFocus(user, ChildRefAt(i), FocusCause::Navigation));
         }
+    }
+
+    if (firstColumn_ != nullptr) {
+        return firstColumn_->FocusFirstItem(user);
     }
 
     // 항목이 없는 메뉴(찾기 칸과 목록만 있는 고르개)는 위젯 줄의 첫 초점 요소다.
@@ -467,6 +487,11 @@ NavigationBoundary MenuPanel::OnNavigation(uint32 user, FocusDirection direction
         handled = MoveFocus(user, 1, false);
         break;
     case FocusDirection::Left:
+        if (previousColumn_ != nullptr) {
+            handled = previousColumn_->FocusFirstItem(user);
+            break;
+        }
+
         // 하위 메뉴면 닫고 그 항목으로(항목이 초점을 되찾는다), 루트면 막대의 이전 메뉴로 간다.
         if (!IsRoot() && owner_) {
             owner_->Close();
@@ -476,6 +501,11 @@ NavigationBoundary MenuPanel::OnNavigation(uint32 user, FocusDirection direction
         }
         break;
     case FocusDirection::Right:
+        if (nextColumn_ != nullptr) {
+            handled = nextColumn_->FocusFirstItem(user);
+            break;
+        }
+
         // 하위 메뉴 항목은 키로 자기가 처리한다. 여기 오면(하위 메뉴 안의 일반 항목 포함) 막대의
         // 다음 메뉴로 간다(Windows).
         handled = context_->NavigateRoot(1);
@@ -499,14 +529,14 @@ Vec2 MenuPanel::ComputeDesiredSize(float) const noexcept {
     }
 
     // 외곽선 두께와 패널 안쪽 여백만큼 둘레를 둔다.
-    const float outline = context_->Style().outline.outlineWidth;
+    const float outline = OutlineWidth();
     const Vec4 pad = context_->Style().panelPadding;
     return {size.x + 2 * outline + pad.x + pad.z, size.y + 2 * outline + pad.y + pad.w};
 }
 
 Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    const float outline = context_->Style().outline.outlineWidth;
+    const float outline = OutlineWidth();
     const Vec4 pad = context_->Style().panelPadding;
     const float left = outline + pad.x;
     float content = 0;
@@ -548,7 +578,7 @@ Result<void> MenuPanel::Arrange(const Geometry& geometry) noexcept {
 
 Result<void> MenuPanel::OnPaint(PaintList& list, int32 layer) const noexcept {
     const MenuStyle& style = context_->Style();
-    if (style.background.mode == BrushMode::None) {
+    if (isColumn_ || style.background.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 
@@ -569,7 +599,7 @@ Result<void> MenuPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexc
         const float top = ContentTop() + (view - length) * (scroll_ / maxScroll_);
         // 오른쪽 여백(panelPadding.z) 안이다 — 항목 강조와 겹치지 않는다.
         const float thumbWidth = math::Min(style.scrollThumbWidth, style.panelPadding.z);
-        const float x = GetGeometry().size.x - style.outline.outlineWidth - style.panelPadding.z +
+        const float x = GetGeometry().size.x - OutlineWidth() - style.panelPadding.z +
                         (style.panelPadding.z - thumbWidth) * 0.5f;
         auto drawn = list.TryAddBrush(
             GetGeometry().MakeChild({thumbWidth, length}, {1, 0, 0, 1, x, top}, {}, {}),
@@ -582,7 +612,7 @@ Result<void> MenuPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexc
 
     // 외곽선은 항목 올림 바탕 위에 그린다(UE "Menu.Outline").
     const StyleBrush& outline = context_->Style().outline;
-    if (outline.mode == BrushMode::None) {
+    if (isColumn_ || outline.mode == BrushMode::None) {
         return Result<void>::Success();
     }
 

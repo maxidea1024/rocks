@@ -251,9 +251,9 @@ bool ClosedAs(const ShellAutosave& autosave, ui::NotificationCompletionState sta
 } // namespace
 
 // 경고 알림: 마감 warningSeconds 안에서 뜨고 남은 초가 준다. Cancel은 마지막 Tick 시각 + 주기로
-// 미루고 미룸 글로 닫는다. Save Now는 다음 Tick이 마감 전에 쓰고 Autosaved(Success)로 닫는다. 같은
-// 세대는 다시 쓰지 않아 Already auto-saved., 바쁜 프레임은 pending 글로 남고, 디렉터리 만들기
-// 실패는 Fail 글이다.
+// 미루고 미룸 글로 닫는다. Save Now는 다음 Tick이 마감 전에 쓰고 Autosaved(Success)로 닫는다. 쓸
+// 것이 없는 마감은 알리지 않는다. 바쁜 프레임은 pending 글로 남고, 그 사이 저장하면 Already
+// auto-saved., 디렉터리 만들기 실패는 Fail 글이다.
 TEST(ShellAutosave_WarningAndClose) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -302,20 +302,29 @@ TEST(ShellAutosave_WarningAndClose) {
     CHECK(ClosedAs(autosave, ui::NotificationCompletionState::Success, "Autosaved"));
     CHECK(autosave.Service().EntryCount() == 1);
 
-    // 바뀌지 않은 패키지: 마감에 pending 경고를 띄우고 Already auto-saved.로 닫는다. 바쁜 프레임은
-    // pending 글로 남는다.
+    // 바뀌지 않은 패키지: 쓸 것이 없으므로 알리지 않고 다음 주기로 넘어간다.
     const int64 thirdDue = secondDue - 2 + interval;
     CHECK(autosave.Service().NextDue() == scene.At(thirdDue));
-    autosave.Tick(scene.At(thirdDue), true);
-    CHECK(IsPendingWarning(autosave.WarningItem()) && autosave.WarningSeconds() == 0);
+    autosave.Tick(scene.At(thirdDue - 1), false);
+    CHECK(autosave.WarningItem() == nullptr);
     autosave.Tick(scene.At(thirdDue), false);
+    CHECK(autosave.WarningItem() == nullptr);
+
+    // 바쁜 프레임은 pending 글로 남는다. 그 사이 저장해 쓸 것이 없어지면 Already auto-saved.로
+    // 닫는다.
+    REQUIRE(scene.Create(SecondAutosaveAssetPath, SecondAutosaveAssetId));
+    const int64 savedDue = thirdDue + interval;
+    CHECK(autosave.Service().NextDue() == scene.At(savedDue));
+    autosave.Tick(scene.At(savedDue), true);
+    CHECK(IsPendingWarning(autosave.WarningItem()) && autosave.WarningSeconds() == 0);
+    REQUIRE(scene.set->Save(FixedId(SecondAutosaveAssetId), scene.lock, EditorSaveOptions{}));
+    autosave.Tick(scene.At(savedDue), false);
     CHECK(ClosedAs(autosave, ui::NotificationCompletionState::None, "Already auto-saved."));
 
-    // 새 패키지 둘(하나는 디렉터리 만들기 실패): Fail 글이다.
-    REQUIRE(scene.Create(SecondAutosaveAssetPath, SecondAutosaveAssetId));
+    // 디렉터리 만들기 실패: Fail 글이다.
     REQUIRE(scene.Create(BrokenAutosaveAssetPath, BrokenAutosaveAssetId));
     scene.project.files.faults.makeDirectory = MemoryError;
-    const int64 fourthDue = thirdDue + interval;
+    const int64 fourthDue = savedDue + interval;
     autosave.Tick(scene.At(fourthDue), false);
     CHECK(ClosedAs(autosave, ui::NotificationCompletionState::Fail,
                    "Auto-save failed. Please check the log for the details."));
@@ -369,6 +378,8 @@ TEST(ShellAutosave_SettingsFollowConfig) {
                                               R"({"LoadingSaving": {"enabled": true}})"));
         REQUIRE(settings.config->Sync());
         autosave.Tick(due, false);
+        // 쓴 것을 다시 알리지 않으므로 새로 고친 것을 둔다.
+        REQUIRE(scene.Create(SecondAutosaveAssetPath, SecondAutosaveAssetId));
         autosave.Tick(autosave.Service().NextDue() - AutosaveTestSeconds(1), false);
         leftover = autosave.WarningItem();
         REQUIRE(IsPendingWarning(leftover));

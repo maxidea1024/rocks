@@ -62,8 +62,9 @@ enum class MaterialPreviewProblem : uint8 {
     Material,
     // 평면 그림의 텍스처를 읽지 못했다.
     Texture,
-    // UI 렌더러가 그리지 못하는 머티리얼이다(12.5c절 MED55).
+    // 읽는 파라미터 컬렉션이 없거나 쿠킹한 뒤 배치가 바뀌었다.
     ParameterCollection,
+    // UI 렌더러가 그리지 못하는 머티리얼이다(12.5c절 MED55).
     TextureKind
 };
 

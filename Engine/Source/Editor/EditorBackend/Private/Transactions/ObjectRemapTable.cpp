@@ -89,6 +89,44 @@ Result<void> ObjectRemapTable::Build(const ObjectRemapInput& input) noexcept {
     return Result<void>::Success();
 }
 
+Result<usize> ObjectRemapTable::AddEnded(Span<const ObjectHandle> handles) noexcept {
+    Array<ObjectHandle> added(ended_.GetAllocator());
+    if (auto reserved = added.TryReserve(handles.Size()); !reserved) {
+        return Result<usize>::Failure(reserved.Error());
+    }
+
+    const auto isTarget = [this](ObjectHandle handle) noexcept {
+        for (const ObjectReplacement& pair : pairs_) {
+            if (pair.to == handle) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (const ObjectHandle handle : handles) {
+        if (!handle.IsNull() && !IsEnded(handle) && Fresh(handle).IsNull() && !isTarget(handle)) {
+            (void)added.TryPushBack(handle); // 확보했다
+        }
+    }
+
+    // 여러 기록이 같은 객체를 쥘 수 있다.
+    algo::Sort(added.View(), &ObjectHandleLess);
+    usize count = 0;
+    for (usize index = 0; index < added.Size(); ++index) {
+        if (index == 0 || added[index] != added[count - 1]) {
+            added[count++] = added[index];
+        }
+    }
+
+    if (auto appended = ended_.TryAppend(added.View().Slice(0, count)); !appended) {
+        return Result<usize>::Failure(appended.Error());
+    }
+
+    algo::Sort(ended_.View(), &ObjectHandleLess);
+    return Result<usize>::Success(count);
+}
+
 ObjectHandle ObjectRemapTable::Fresh(ObjectHandle old) const noexcept {
     const usize at = FindRemapPair(pairs_.View(), old);
     return at == pairs_.Size() ? ObjectHandle{} : pairs_[at].to;

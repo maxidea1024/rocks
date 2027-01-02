@@ -641,6 +641,11 @@ internal static class ModuleDescriptor
             json.WriteStringValue("Atomic");
         }
 
+        if (type.NetInput)
+        {
+            json.WriteStringValue("NetInput");
+        }
+
         if (type.ContainsStrongReference)
         {
             json.WriteStringValue("ContainsStrongReference");
@@ -1078,7 +1083,7 @@ internal static class ModuleDescriptor
             string[] flags = type.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
             // struct는 선언 플래그 Atomic과 생성 형질, 클래스는 Abstract·WorldOnly만 받는다(struct 전용 Atomic이 클래스에
             // 있거나 클래스 플래그가 struct에 있으면 모르는 플래그다).
-            bool KnownFlag(string flag) => isStruct ? flag is "Atomic" or "ContainsStrongReference" or "RequiresWorldOnlyOwner" or "ContainsReferenceArray" or "ScriptType"
+            bool KnownFlag(string flag) => isStruct ? flag is "Atomic" or "NetInput" or "ContainsStrongReference" or "RequiresWorldOnlyOwner" or "ContainsReferenceArray" or "ScriptType"
                 : flag is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "NoDefaultRoot" or "Exported" or "ScriptType" or
                     "ScriptExtensible";
             if (flags.Any(flag => !KnownFlag(flag)) || flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
@@ -1134,6 +1139,7 @@ internal static class ModuleDescriptor
                 Module = module,
                 IsStruct = isStruct,
                 Atomic = flags.Contains("Atomic"),
+                NetInput = flags.Contains("NetInput"),
                 ContainsStrongReference = flags.Contains("ContainsStrongReference"),
                 RequiresWorldOnlyOwner = flags.Contains("RequiresWorldOnlyOwner"),
                 ContainsReferenceArray = flags.Contains("ContainsReferenceArray"),

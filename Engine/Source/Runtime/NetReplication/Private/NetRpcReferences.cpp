@@ -234,21 +234,6 @@ NetRpcReceivedReferences::NetRpcReceivedReferences(const NetServerReplication& r
       access_(access), directory_(directory) {
 }
 
-bool NetRpcReceivedReferences::Knows(const NetObjectReference& reference) const noexcept {
-    switch (replication_->RpcPeerOf(connection_, reference.object).state) {
-    case NetRecordState::Creating:
-    case NetRecordState::Present:
-    case NetRecordState::Paused:
-    case NetRecordState::Binding: // 그 레벨을 이미 올렸다
-        return replication_->HasPart(reference);
-    case NetRecordState::None:
-    case NetRecordState::Destroying:
-        break;
-    }
-
-    return false;
-}
-
 Result<NetObjectReference> NetRpcReceivedReferences::Resolve(const NetPlacedName& name) noexcept {
     using Found = Result<NetObjectReference>;
     if (directory_ == nullptr) {
@@ -268,7 +253,8 @@ Result<NetObjectReference> NetRpcReceivedReferences::Resolve(const NetPlacedName
     // 이름은 번호와 달리 지어낼 수 있다. 이 연결에 보이지 않는 객체를 이름으로 알리지 않는다.
     if (const NetObjectReference numbered = replication_->FindReference(object);
         !numbered.IsNull()) {
-        return Found::Success(Knows(numbered) ? numbered : NetObjectReference{});
+        return Found::Success(
+            KnowsReference(*replication_, connection_, numbered) ? numbered : NetObjectReference{});
     }
 
     const Guid level = directory_->LevelKeyOf(object);
@@ -311,7 +297,7 @@ Result<NetObjectReference> NetRpcReceivedReferences::ReadObject(NetBitReader& re
         }
 
         reference = resolved.Value();
-    } else if (!Knows(reference)) {
+    } else if (!KnowsReference(*replication_, connection_, reference)) {
         reference = NetObjectReference{};
     }
 

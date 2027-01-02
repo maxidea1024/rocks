@@ -7,6 +7,7 @@
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
 #include "SandboxWorldPanel.h"
+#include "ScreenCanvasSample.h"
 #include "SkyCarrierHud.h"
 #include "SkyCarrierMotion.h"
 #include "SkyCarrierRadio.h"
@@ -18,6 +19,7 @@
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
 #include "TextureStreamingShowcase.h"
+#include "WorldTextShowcase.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -461,6 +463,10 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
                                         game.showcase == SandboxShowcase::TextureStreamingWhole);
     }
 
+    if (game.showcase == SandboxShowcase::WorldText) {
+        return PopulateWorldText(world);
+    }
+
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
@@ -481,6 +487,13 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
     if (game.debugText) {
         DrawSandboxDebugText(world, cube.translation);
+    }
+
+    if (game.screenCanvas) {
+        constexpr double CubeHalfSize = 50.0;
+        if (auto sample = SpawnScreenCanvasSample(world, cube.translation, CubeHalfSize); !sample) {
+            return sample;
+        }
     }
 
     if (game.worldPanel != nullptr) {
@@ -608,6 +621,17 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
     if (!roomTour) {
         return Result<void>::Failure(roomTour.Error());
+    }
+
+    auto canvasSample = RegisterNativeClass<ScreenCanvasSample>(types);
+    if (!canvasSample) {
+        return Result<void>::Failure(canvasSample.Error());
+    }
+
+    // 월드 글자 장면의 세는 글자다.
+    auto textCounter = RegisterNativeClass<WorldTextCounter>(types);
+    if (!textCounter) {
+        return Result<void>::Failure(textCounter.Error());
     }
 
     auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);

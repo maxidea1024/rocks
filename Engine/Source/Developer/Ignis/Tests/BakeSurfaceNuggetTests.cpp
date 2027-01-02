@@ -23,7 +23,7 @@ using namespace rocks::bake_surface;
 namespace {
 
 // 섞인 장면의 평가할 표면 수다: 재질 공간 조합 넷(흰·빨강·초록·emissive)과 UV1 조합의 Floor·ISM.
-constexpr uint32 MixedSurfaces = 6;
+constexpr uint32 MixedSurfaces = 7;
 constexpr uint16 StoredHalf = 0x3800;
 constexpr uint8 GarbageByte = 0xAB;
 constexpr ContentHash TestKey{{1, 2, 3}};
@@ -349,6 +349,41 @@ TEST(BakeSurfaceNugget_KeyInputs) {
         REQUIRE(surface != nullptr);
         CHECK((surface->opacityClip == NewClip) == (item.input >= Input::Clip));
         CHECK(surface->twoSided == (item.input >= Input::TwoSided));
+    }
+}
+
+// 머티리얼이 읽는 custom primitive data만 키에 든다: 읽는 번호를 바꾼 물체 하나만 다시 평가한다.
+TEST(BakeSurfaceNugget_CustomPrimitiveData) {
+    constexpr uint64 MaterialNumber = 62;
+    constexpr uint8 DataIndex = 3;
+    const struct {
+        CornellPart part;
+        usize index;
+        uint32 evaluated;
+    } cases[] = {{CornellPart::Floor, DataIndex, 1},
+                 {CornellPart::Floor, DataIndex + 1, 0},
+                 {CornellPart::Floor, DataIndex - 1, 0},
+                 {CornellPart::Ceiling, DataIndex, 0}};
+    Fixture fixture;
+    REQUIRE(fixture.ready && fixture.Build());
+    NuggetScene nuggets(fixture.env.allocator);
+    REQUIRE(nuggets.ready);
+    const AssetId id = TestMaterialId(MaterialNumber);
+    REQUIRE(MakePrimitiveDataMaterial(fixture, id, "/Game/Ignis/M_PrimitiveData", DataIndex));
+    REQUIRE(UseMaterial(fixture, CornellPart::Floor, id) &&
+            UseMaterial(fixture, CornellPart::Back, id));
+    BakeExtractResult first;
+    REQUIRE(ExtractCached(fixture, nuggets, first));
+    for (const auto& item : cases) {
+        REQUIRE(fixture.EditPart(item.part, [&](StaticMeshComponent& mesh) noexcept {
+            return mesh.SetCustomPrimitiveDataFloat(item.index, 0.25f);
+        }));
+        BakeExtractResult cached;
+        REQUIRE(ExtractCached(fixture, nuggets, cached));
+        BakeExtractResult plain;
+        REQUIRE(fixture.Extract(plain).IsOk());
+        CHECK(cached.surfaceStats.surfaces - cached.surfaceStats.cached == item.evaluated);
+        CHECK(RevisionOf(cached) == RevisionOf(plain));
     }
 }
 

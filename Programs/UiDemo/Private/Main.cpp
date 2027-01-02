@@ -20,6 +20,7 @@
 #include "BlendSpaceSelfTest.h"
 #include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
+#include "PaintBlendSelfTest.h"
 #include "PixelCheck/PixelCheck.h"
 #include "PixelCheck/PixelSandboxScenes.h"
 #include "ToolFontSelfTest.h"
@@ -640,6 +641,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 감마·선형 혼합 공간(Docs/Design/UiToolkit 53.8절 7항)이다.
         if (const int blended = VerifyBlendSpaces(allocator, renderer); blended != 0) {
             return SelfTestExitCode(blended);
+        }
+
+        // 섞는 방법 여섯(Docs/Design/ScreenCanvas 5.3절)이다.
+        if (const int blends = VerifyPaintBlendPixels(allocator, renderer); blends != 0) {
+            return SelfTestExitCode(blends);
         }
 
         // 상자 그림자 픽셀(Docs/Design/UiToolkit 45.3절 9항)이다.

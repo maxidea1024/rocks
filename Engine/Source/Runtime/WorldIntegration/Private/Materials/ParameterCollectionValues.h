@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector4.h>
@@ -71,6 +72,11 @@ public:
         return vectors_.View();
     }
 
+    // Vectors의 자리 배치다(material::MaterialCollectionSignature).
+    ContentHash Layout() const noexcept {
+        return layout_;
+    }
+
     // float4의 비트가 바뀔 때마다 오른다.
     uint64 Version() const noexcept {
         return version_;
@@ -113,6 +119,7 @@ private:
     HashMap<Key, uint32, KeyHash> lookup_;
     Array<Name> scalarNames_;
     Array<Name> vectorNames_;
+    ContentHash layout_;
     uint64 version_ = 0;
 };
 

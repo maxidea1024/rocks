@@ -1387,7 +1387,7 @@ internal static partial class SchemaValidator
         // (PROPERTY·NATIVE struct 멤버와 원소·내부 struct) → 형질(쓰는 struct가 먼저 계산되도록 순위 순)·컨테이너 대조.
         ClassModel[] structs = classes.Values.Where(model => model.IsStruct).OrderBy(model => model.Name, StringComparer.Ordinal).ToArray();
         // struct 상속(리플렉션 B9k)은 base 필드를 펼친다: base(이 모듈이면 먼저 만든다, import면 descriptor의 상속 포함 전체 필드)
-        // 필드 + 자기 필드이고 Atomic은 base에서 상속된다.
+        // 필드 + 자기 필드이고 Atomic과 NetInput은 base에서 상속된다.
         HashSet<string> builtStructs = new(StringComparer.Ordinal);
         HashSet<string> buildingStructs = new(StringComparer.Ordinal);
         void BuildStruct(ClassModel model)
@@ -1413,6 +1413,7 @@ internal static partial class SchemaValidator
 
                 inherited.AddRange(baseModel.Fields);
                 model.Atomic |= baseModel.Atomic;
+                model.NetInput |= baseModel.NetInput;
             }
 
             model.Fields = BuildFields(model, inherited);

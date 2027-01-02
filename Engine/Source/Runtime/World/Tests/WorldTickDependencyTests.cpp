@@ -425,6 +425,32 @@ TEST(WorldTick_SkippedEdgesCanBeRemoved) {
     REQUIRE(world.Shutdown());
 }
 
+// 시간을 따르는 기능의 간선도 나머지 출처와 따로 뗀다. 막혔던 것은 대상을 읽는 기능보다 먼저
+// 걸린다.
+TEST(WorldTick_TimingEdgesAreSeparate) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle first = fixture.Spawn('A');
+    const ObjectHandle second = fixture.Spawn('B');
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    for (const TickEdgeSource source :
+         {TickEdgeSource::Framework, TickEdgeSource::Target, TickEdgeSource::Timing}) {
+        REQUIRE(world.AddTickPrerequisite({first}, {second}, source));
+    }
+
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Framework));
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Target));
+    CHECK(fixture.Frame("BuAuAlBl"));
+    REQUIRE(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Timing));
+    CHECK(world.RemoveTickPrerequisite({first}, {second}, TickEdgeSource::Timing).Error() ==
+          ErrorCode::NotFound);
+    CHECK(fixture.Frame("AuBuAlBl"));
+    REQUIRE(world.Shutdown());
+}
+
 // 대상을 읽는 기능의 간선은 프레임워크가 건 같은 간선과 따로 떼고, 순환이면 걸지 않는다.
 TEST(WorldTick_TargetEdgesAreSeparate) {
     Fixture fixture;

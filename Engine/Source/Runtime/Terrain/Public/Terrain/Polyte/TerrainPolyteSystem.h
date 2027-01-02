@@ -81,6 +81,10 @@ private:
                                 const TerrainMaterialParameterValue& value, uint64 previousRevision,
                                 uint64 revision) noexcept;
 
+    // mesh에 이어진 component의 custom primitive data가 바뀌었다. component들이 하나씩 바뀌는
+    // 동안의 값을 견주지 않도록 다음 Tick에 한 번 옮긴다(Docs/Design/Renderer 58.7절).
+    void CustomPrimitiveDataChanged(ObjectHandle mesh) noexcept;
+
     // 지형의 정점 공간 → world다(TerrainWorldSubsystem::FrameOf).
     static Optional<Transform> FrameOf(TerrainWorldSubsystem& terrains,
                                        const Guid& terrain) noexcept;

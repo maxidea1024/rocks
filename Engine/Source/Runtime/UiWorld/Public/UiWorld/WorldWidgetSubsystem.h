@@ -19,6 +19,7 @@ class GameViewportUi;
 namespace rocks::ui {
 
 class LaneUiRenderer;
+class PlayerScreenDrawer;
 class WidgetEventCatalog;
 class WidgetTemplate;
 class WorldWidgetComponent;
@@ -77,6 +78,16 @@ public:
     void ClearPlayerView(uint32 playerId) noexcept;
     // 정해 둔 시점이다. 없으면 null이고, 다음 SetPlayerView·ClearPlayerView까지 유효하다.
     const WorldWidgetPlayerView* PlayerView(uint32 playerId) const noexcept;
+
+    // 이 World의 게임 화면에 바로 그릴 것이다(Docs/Design/ScreenCanvas 3장 — ShowPlayerScreens가
+    // 부른다). drawer는 null로 떼거나 World가 끝날 때까지 살아 있어야 한다. 오류: 이미 다른 것이
+    // 걸려 있으면 Busy.
+    Result<void> SetScreenDrawer(PlayerScreenDrawer* drawer) noexcept;
+
+    // 걸려 있는 것이다(없으면 null).
+    PlayerScreenDrawer* ScreenDrawer() const noexcept {
+        return screenDrawer_;
+    }
 
     // 이 World를 보이는 게임 화면이다. 화면 공간 위젯이 그 위에 놓이고, 화면 UI가 받지 않은
     // 포인터와 키가 receiveHardwareInput인 월드 위젯으로 온다(53.11.6절). 화면이 먼저 사라지면
@@ -241,6 +252,7 @@ private:
     UniquePtr<Designs> designs_;
     Array<UniquePtr<Entry>> entries_;
     Array<PlayerSlot> views_;
+    PlayerScreenDrawer* screenDrawer_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     Array<PointerSlot> pointers_;
     Array<FocusSlot> focuses_;

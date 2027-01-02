@@ -265,9 +265,9 @@ bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), renderTargets_(allocator),
       runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
-      staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
-      releasedMaterials_(allocator), releasedTextures_(allocator),
+      staticLighting_(allocator), parameterCollections_(allocator), primitives_(allocator),
+      clothScratch_(allocator), freePrimitives_(allocator), heldInstances_(allocator),
+      releasedMeshes_(allocator), releasedMaterials_(allocator), releasedTextures_(allocator),
       releasedParticleMaterials_(allocator), particleRows_(allocator),
       instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
       removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
@@ -486,6 +486,8 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
+    // 새 장면에는 컬렉션 값이 없다.
+    parameterCollections_.Clear();
     // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 컴포넌트는
     // 장면 없이 Render 상태를 가졌다(정적 메시·광원·안개·대기 — 모든 Render 상태 컴포넌트) — 다시
     // 만들게 표시한다(다음 PreRender, Render 상태가 없는 컴포넌트는 표시가 무동작이다).
@@ -2316,13 +2318,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
         render::RenderInstanceDesc distances;
+        auto customData = Result<Span<const float>>::Success({});
         const bool isParticles = primitive.kind == render::RenderInstanceKind::Particles;
         // 모든 행이 같은 PrimitiveComponent 값을 읽는다(Plume 10.18.3절 — 메시와 입자 공용).
         (void)world_->With<PrimitiveComponent>(
             primitive.component, [&](PrimitiveComponent& component) noexcept {
                 ReadPrimitiveRowValues(component, matrix, location, wireframeColor, customDepth,
                                        distances, flags);
+                if (needsAdd) {
+                    // packet은 컴포넌트가 값을 바꾼 뒤에도 읽힌다.
+                    customData = CopyToArena(arena, component.CustomPrimitiveData());
+                }
             });
+        if (!customData) {
+            return Result<void>::Failure(customData.Error());
+        }
+
         // setter가 render state를 다시 만들어 늘 추가로 실린다.
         auto virtualTexture = Result<render::RenderPrimitiveVirtualTextureDesc>::Success({});
         // 메시 몫: WPO·뒷면·거리장 bias·가상 텍스처와 정적 조명 플래그다. 입자 행은
@@ -2488,6 +2499,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 }
             }
 
+            entry.desc.customPrimitiveData = customData.Value();
+            primitive.customDataDirty = false;
             entry.desc.staticLighting = primitive.lighting.desc;
             entry.desc.unbuiltLightmap = primitive.lighting.unbuilt;
             primitive.addInFlight = true;
@@ -2558,6 +2571,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     if (auto built = BuildSplineMeshUpdates(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildCustomPrimitiveDataUpdates(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildParameterCollectionUpdates(arena, out); !built) {
         return built;
     }
 
@@ -2998,6 +3019,8 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         // 거부된 곡선도 다음 packet에 다시 싣는다.
         primitive.splineDirty = primitive.splineDirty || (!accepted && primitive.splineInFlight);
+        primitive.customDataDirty =
+            primitive.customDataDirty || (!accepted && primitive.customDataInFlight);
 
         if (accepted && primitive.poseInFlight) {
             primitive.poseSent = true;
@@ -3046,12 +3069,14 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.splineInFlight = false;
+        primitive.customDataInFlight = false;
         primitive.velocityResetInFlight = false;
         primitive.poseInFlight = false;
         primitive.clothInFlight = false;
     }
 
     CommitMeshSwaps(accepted);
+    CommitParameterCollections(accepted);
     if (accepted) {
         // 실은 앞부분만 지운다(BuildChanges 뒤에 쌓인 제거는 남는다).
         Array<render::RenderInstanceId> kept(allocator_);

@@ -113,6 +113,12 @@ public:
     // 같다.
     Result<ParameterCollectionConstants> Constants(AssetId collection) const noexcept;
 
+    // 값을 읽은(Ready) 컬렉션마다 visit를 부른다. 순서는 정해지지 않는다. 값의 수명은 Constants와
+    // 같고, visit 안에서 이 객체를 바꾸지 않는다.
+    void ForEachConstants(void (*visit)(void* context, AssetId collection,
+                                        const ParameterCollectionConstants& constants),
+                          void* context) const noexcept;
+
     // 에디터에서 다시 저장한 컬렉션의 새 판을 요청한다(알림은 뒤의 Pump). 바꾼 값은 이름으로
     // 옮긴다. 렌더 연결이 프레임마다 부른다. 게임에서는 할 일이 없다.
     void RequestChangedCollections() noexcept;

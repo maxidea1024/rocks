@@ -1013,6 +1013,11 @@ RuntimeMaterialRenderCache::AppliedValue(RuntimeMaterialId id,
         }
     }
 
+    // 이름이나 키로 짚은 텍스처가 없는 글꼴 파라미터는 글꼴 페이지로 그려진다(SyncCells).
+    if (applied == nullptr && wanted.Value()->isFont && record->hasFontPage) {
+        applied = &record->fontPage;
+    }
+
     return Applied::Success(applied);
 }
 
@@ -1074,6 +1079,13 @@ void RuntimeMaterialRenderCache::SyncCells(Layout& layout,
             if (parameter && parameter.Value() == cell.parameter) {
                 found = &value;
             }
+        }
+
+        // 글꼴 페이지는 이름이나 키로 짚은 텍스처가 없는 글꼴 파라미터 모두에 들어간다
+        // (Docs/Design/Font 18.5절).
+        if (found == nullptr && record.hasFontPage &&
+            layout.parentInfo.desc->parameters[cell.parameter].isFont) {
+            found = &record.fontPage;
         }
 
         if (found != nullptr && cell.hasWanted && cell.wanted == found->texture) {

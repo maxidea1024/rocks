@@ -4,7 +4,7 @@ using Rocks.Tooling.Common;
 namespace Rocks.ToolTests;
 
 // meta 시험 중 복제 지정자다(ROCKS_PROPERTY(Replicated, Net…) — Docs/Design/GameNetworking 6.2·6.16절): 생성 schema의 FieldNetMeta와 함수표 칸,
-// descriptor의 net 칸, 생성 코드 컴파일, 거부 사례(RMC3500–3506).
+// descriptor의 net 칸, 생성 코드 컴파일, 거부 사례(RMC3500–3508).
 internal static partial class MetaTests
 {
     private const string NetPreamble = "#include <Meta/Annotations.h>\n#include <Object/ObjectRefs.h>\n#include <Object/Object.h>\n#include <Object/Event.h>\n" +
@@ -220,6 +220,47 @@ internal static partial class MetaTests
             NetValue(Many(257, "Replicated")),
             NetValue(Many(9, "Replicated, NetGroup = \"G#\""))],
             "RMC3505", "at most");
+
+        // 입력 struct와 눌림(9.19절).
+        string Input(string members, string extra = "", string specifiers = "NetInput") =>
+            NetPreamble + extra + $"ROCKS_STRUCT({specifiers})\nstruct Move {{\nROCKS_GENERATED_BODY()\n" + members + "\n};\n}\n";
+        const string Press = "ROCKS_STRUCT()\nstruct Press {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::uint16 number = 0;\n" +
+            "ROCKS_PROPERTY(NetRange = \"-90..90\", NetPrecision = 0.01) float pitch = 0;\n};\n";
+        suite.Add("Meta.NetInput", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(Input("ROCKS_PROPERTY(NetPrecision = 0.01) float move = 0;\nROCKS_PROPERTY() bool sprint = false;\n" +
+                "ROCKS_PROPERTY(NetEdge) bool jump = false;\nROCKS_PROPERTY(NetEdge) Press fire;\nROCKS_PROPERTY() rocks::WeakObjectRef<rocks::Object> target;", Press)
+                .Replace("};\n}\n", "};\nROCKS_STRUCT()\nstruct Swim : public Move {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(NetEdge, NetRange = \"0..3\") rocks::uint8 dive = 0;\n};\n}\n",
+                    StringComparison.Ordinal));
+            using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor)))
+            {
+                bool IsInput(string type) => DescriptorType(descriptor, type).GetProperty("flags").EnumerateArray().Any(flag => flag.GetString() == "NetInput");
+                Verify.That(IsInput("probe::Move") && IsInput("probe::Swim") && !IsInput("probe::Press"), "the flag is inherited and not given to members");
+            }
+
+            string generated = Compact(probe.GeneratedText());
+            foreach (string expected in new[] { "{.edge=true}", "{.edge=true,.hasRange=true,.integerSpan=3ull}" })
+            {
+                Verify.That(generated.Contains(expected, StringComparison.Ordinal), "generated code missing " + expected + "\n" + generated);
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        AddRejectGroup(context, "Meta.NetEdgePlacement", [
+            Input("ROCKS_PROPERTY(NetEdge) bool jump = false;", specifiers: ""),
+            NetNumber("NetEdge"),
+            NetNumber("Replicated, NetEdge")],
+            "RMC3501", "");
+        AddRejectGroup(context, "Meta.NetInputValues", [
+            Input("explicit Move(rocks::Allocator& allocator) noexcept : name(allocator) {}\nROCKS_PROPERTY() rocks::String name;"),
+            Input("explicit Move(rocks::Allocator& allocator) noexcept : steps(allocator) {}\nROCKS_PROPERTY() rocks::Array<rocks::int32> steps;"),
+            Input("explicit Move(rocks::Allocator& allocator) noexcept : deep(allocator) {}\nROCKS_PROPERTY() Deep deep;",
+                "ROCKS_STRUCT()\nstruct Deep {\nROCKS_GENERATED_BODY()\nexplicit Deep(rocks::Allocator& allocator) noexcept : name(allocator) {}\nROCKS_PROPERTY() rocks::String name;\n};\n"),
+            Input("ROCKS_PROPERTY() Other other;", "ROCKS_STRUCT(NetInput)\nstruct Other {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() bool held = false;\n};\n"),
+            Input("")],
+            "RMC3508", "");
 
         // 원소 단위 컨테이너는 복제하는 클래스 필드에만 쓴다(RMC3506).
         const string Containers = "#include <Object/NetContainers.h>\n#include <Core/Containers/OrderedSet.h>\n";

@@ -271,6 +271,36 @@ TEST(Foliage_CellRemovesUnusedTypesAndBases) {
     CHECK(rig.cell.BlockRevision(0) > grass && rig.cell.Blocks()[0].nextId == 4);
 }
 
+// 자리·회전·크기만 해시에 들고, 되돌리면 같은 값이다. 바닥과 깃발은 들지 않는다.
+TEST(Foliage_CellPlacementHash) {
+    CellRig rig;
+    const ContentHash base = rig.cell.PlacementHash(0);
+    CHECK(rig.cell.PlacementHash(0) == base);
+    const auto change = [&rig](auto&& edit) noexcept {
+        FoliageInstance plant = rig.Instances()[1];
+        edit(plant);
+        CHECK(rig.cell.SetInstances(0, Span<const FoliageInstance>(&plant, 1)));
+        return rig.cell.PlacementHash(0);
+    };
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.position.x += 1.0f; }) != base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.position.x -= 1.0f; }) == base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.scale.z = 2.0f; }) != base);
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.scale.z = 1.0f; }) == base);
+    REQUIRE(rig.cell.FindOrAddBase(BaseRef(rig.allocator, 1)));
+    CHECK(change([](FoliageInstance& plant) noexcept { plant.base = 0; }) == base);
+
+    const uint32 removed = 2;
+    REQUIRE(rig.cell.RemoveInstances(0, Span<const uint32>(&removed, 1)));
+    CHECK(rig.cell.PlacementHash(0) != base);
+
+    // 식생이 없는 묶음과 표 밖은 같다.
+    REQUIRE(rig.cell.FindOrAddType(TypeRef(rig.allocator, 2)));
+    CHECK(rig.cell.PlacementHash(1) == rig.cell.PlacementHash(9));
+    CHECK(rig.cell.PlacementHash(1) != rig.cell.PlacementHash(0));
+    CHECK(rig.cell.DuplicateNumber(0) == 0 && rig.cell.DuplicateNumber(1) == 0);
+    CHECK(rig.cell.DuplicateNumber(9) == 0);
+}
+
 // 번호는 처음 넣은 차례다. 지운 볼륨의 줄은 비고 번호는 다시 쓰지 않는다. 바닥 표는 바뀌지 않는다.
 TEST(Foliage_CellVolumesKeepTheirNumbers) {
     CellRig rig;

@@ -40,9 +40,6 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
-    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
-    void OnMouseEnter(uint32 user) noexcept override;
-    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     void ShowUnnamed() noexcept;
@@ -55,7 +52,6 @@ private:
     SharedPtr<ui::InlineEditableText> label_;
     // 이름이 빈 멤버의 글이다. 이름을 고치는 동안은 숨긴다.
     SharedPtr<ui::TextLabel> unnamed_;
-    uint32 hoverCount_ = 0;
     bool selected_ = false;
 };
 

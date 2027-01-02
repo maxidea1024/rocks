@@ -16,6 +16,11 @@
       "type": "Material"
     },
     {
+      "path": "/Engine/Materials/M_TextOpaque",
+      "id": "4f0c7a52-93de-4b1b-8e64-2d9a51c6f037",
+      "type": "Material"
+    },
+    {
       "path": "/Engine/BasicShapes/Cube",
       "id": "c195dd6c-2e09-400c-83b1-218178b627d1",
       "type": "StaticMesh"

@@ -927,6 +927,9 @@ internal sealed class ClassModel
     // 단위다(Docs/Design/ReflectionExtensions.ko.md 3.1절). 형질과 달리 선언 값이라 멤버에서 계산하거나 대조하지 않는다.
     public bool Atomic { get; set; }
 
+    // TypeFlags::NetInput(struct 전용 — ROCKS_STRUCT(NetInput)). Atomic처럼 base에서 상속된다.
+    public bool NetInput { get; set; }
+
     // struct의 C++ base 철자(Clang — 리플렉션 B9k)다. SchemaValidator가 리플렉션 struct 하나를 Base로, 나머지를 필드 없는 비리플렉션
     // base(EmptyBases — 생성 static_assert가 비었고 다형적이지 않은지 확인한다)로 나눈다. import struct는 비어 있다.
     public List<string> StructBaseSpellings { get; } = [];
@@ -997,9 +1000,10 @@ internal sealed class ClassModel
     public SourceSite? InitSubobjectDefaultsSite { get; set; }
 
     // TypeFlags 비트: Abstract 1, WorldOnly 2, Transient 4, Deprecated 8, EditorOnly 32(클래스·interface), Atomic 16(struct),
-    // NativeOnly 64(interface), NoDefaultRoot 512(클래스). 생성 스키마의 flags다.
+    // NativeOnly 64(interface), NoDefaultRoot 512(클래스), NetInput 1024(struct). 생성 스키마의 flags다.
     public uint Flags => (Abstract ? 1u : 0u) | (WorldOnly ? 2u : 0u) | (Transient ? 4u : 0u) | (Deprecated ? 8u : 0u) | (Atomic ? 16u : 0u) |
-        (EditorOnly ? 32u : 0u) | (NativeOnly ? 64u : 0u) | (NoDefaultRoot ? 512u : 0u);
+        (EditorOnly ? 32u : 0u) | (NativeOnly ? 64u : 0u) | (NoDefaultRoot ? 512u : 0u) |
+        (NetInput ? 1024u : 0u);
 
     // ROCKS_INTERFACE 타입이다(Docs/Design/InterfaceReflection.ko.md IR-D1). 필드·함수가 없고(IF1a — 함수는 IF1c) Base는 base interface의
     // 정규 이름이거나 ""다. 객체를 만들지 않으며 TypeRegistry::RegisterInterface로 등록한다.

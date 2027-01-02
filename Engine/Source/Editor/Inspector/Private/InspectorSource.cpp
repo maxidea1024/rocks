@@ -1900,7 +1900,8 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
             focused = at == element.Get();
         }
 
-        if (focused && !cell.syncsWhileFocused) {
+        cell.skipped = focused && !cell.syncsWhileFocused;
+        if (cell.skipped) {
             continue;
         }
 
@@ -1930,6 +1931,26 @@ void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
     }
 
     RefreshCompanions();
+}
+
+bool InspectorSource::HasSkippedCells() const noexcept {
+    for (const LiveCell& cell : cells_) {
+        if (cell.skipped) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void InspectorSource::OnRowFocusLeft(uint64 key) noexcept {
+    for (const LiveCell& cell : cells_) {
+        if (cell.key == key && cell.skipped) {
+            // 초점을 옮기는 중이라 바로 다시 읽지 않는다.
+            refreshWake_.ExecuteIfBound(false);
+            return;
+        }
+    }
 }
 
 void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,

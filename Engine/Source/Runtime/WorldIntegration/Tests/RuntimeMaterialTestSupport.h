@@ -100,6 +100,12 @@ struct ParentMaterial {
         return true;
     }
 
+    // Wetness와 Tint가 custom primitive data의 번호 scalar와 vector를 읽게 한다.
+    void ReadPrimitiveData(int32 scalar, int32 vector) noexcept {
+        parameters[WetnessParameter].primitiveDataIndex = scalar;
+        parameters[TintParameter].primitiveDataIndex = vector;
+    }
+
     // Weights를 읽는 좌표에 Wetness를 곱한다: 배율이 Wetness의 값이 된다.
     bool TileWeightsByWetness() noexcept {
         material::MaterialArtifact& artifact = artifacts[0];

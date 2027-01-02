@@ -48,6 +48,9 @@ namespace {
 constexpr float TitleGap = 8.0f;
 constexpr usize MaxTitleLetters = 120;
 constexpr float AsksGap = 10.0f;
+// 넘친 카드의 스크롤 막대가 서는 칸이다(막대 8과 양쪽 여백 2). 대화의 옆 여백보다 좁다.
+constexpr float FloatsBarWidth = 12.0f;
+static_assert(FloatsBarWidth < AssistantStyle::ChatMargin);
 constexpr float HeadingLine = 1.07f;
 constexpr bool WrapsToWidth = true;
 // 문맥이 이만큼 차면 알린다. 그 전에는 할 일이 없으므로 보이지 않는다.
@@ -233,8 +236,9 @@ Result<void> AssistantPanel::Initialize() noexcept {
     parts_.Add(floatStack_, asks_);
     parts_.Add(floatStack_, waiting_);
     parts_.Check(floats_->TryAddChild(floatStack_));
-    // 막대가 나와도 카드의 폭이 그대로다.
-    floats_->SetScrollBarPlacement(ui::ScrollBarPlacement::Overlay);
+    // 넘치면 Arrange가 막대의 칸만큼 넓게 놓는다. 카드의 폭은 그대로이고 막대는 카드 옆의 여백에
+    // 선다.
+    floats_->SetScrollBarPlacement(ui::ScrollBarPlacement::Reserve);
     if (!parts_.IsGood()) {
         return parts_.Take();
     }
@@ -717,6 +721,7 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
     };
     const float column = columns.column;
     const float top = AssistantStyle::TitleHeight;
+    const float floatsBar = heights.floats > layout.floatsHeight + 0.5f ? FloatsBarWidth : 0.0f;
     const Spot spots[] = {
         {sidebar_, {0, 0}, {columns.side, size.y}},
         {ground_, {columns.left, 0}, {columns.width, size.y}},
@@ -726,7 +731,9 @@ Result<void> AssistantPanel::Arrange(const ui::Geometry& geometry) noexcept {
         {tip_, {columns.columnLeft, layout.tipTop}, {column, heights.tip}},
         {transcript_, {columns.left, layout.chatTop}, {columns.width, layout.chatHeight}},
         {find_, {layout.findLeft, layout.findTop}, {layout.findWidth, find_->GetDesiredSize().y}},
-        {floats_, {columns.columnLeft, layout.floatsTop}, {column, layout.floatsHeight}},
+        {floats_,
+         {columns.columnLeft, layout.floatsTop},
+         {column + floatsBar, layout.floatsHeight}},
         {composer_, {columns.columnLeft, layout.composerTop}, {column, heights.composer}},
         {mentions,
          {columns.columnLeft, layout.mentionsTop},

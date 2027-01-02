@@ -1,5 +1,6 @@
 #include <Renderer/TerrainDraws.h>
 
+#include <Core/Hash/TypeHash.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -482,10 +483,21 @@ bool ChooseTerrainShadowItem(const RenderTerrainTable& table, const RenderMateri
     if (shadowRevision != nullptr) {
         // 고르기가 엔진 기본으로 바꿨으면 엔진 기본의 번호다(번호는 머티리얼 테이블 전체에서
         // 하나뿐이라 고른 머티리얼이 바뀌어도 서명이 달라진다).
-        *shadowRevision = pick.material->shadowRevision;
+        // 그림자를 머티리얼로 그리면 머티리얼이 읽는 컬렉션 값도 모양을 정한다.
+        *shadowRevision =
+            out.pass == MeshPass::ShadowMaterial
+                ? table.MaterialRevision(*pick.material, pick.material->shadowRevision)
+                : pick.material->shadowRevision;
     }
 
     return true;
+}
+
+uint64 TerrainShadowMaterialRevision(const RenderTerrainTable& table, const TerrainDrawItem& item,
+                                     uint64 shadowRevision) noexcept {
+    const uint64 values =
+        item.pass == MeshPass::ShadowMaterial ? table.CustomPrimitiveDataHash(item.row) : 0;
+    return values != 0 ? HashCombine(shadowRevision, values) : shadowRevision;
 }
 
 Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
@@ -518,7 +530,7 @@ Result<void> AppendTerrainShadowDraws(const RenderTerrainTable& table,
             const ShadowStaticCaster caster{
                 TerrainShadowCasterRowBit | row,
                 TerrainShadowShapeFrame(table.Revision(row), desc.heightmapRevision, item.lod),
-                shadowRevision};
+                TerrainShadowMaterialRevision(table, item, shadowRevision)};
             if (auto pushed = staticCasters.TryPushBack(caster); !pushed) {
                 return pushed;
             }

@@ -70,6 +70,7 @@ bool IsValidTickEdgeSource(TickEdgeSource source) noexcept {
     case TickEdgeSource::Attachment:
     case TickEdgeSource::Framework:
     case TickEdgeSource::Target:
+    case TickEdgeSource::Timing:
         return true;
     }
 
@@ -114,6 +115,16 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "NetStarted";
     case EngineStage::ScriptStarted:
         return "ScriptStarted";
+    case EngineStage::NetReconcile:
+        return "NetReconcile";
+    case EngineStage::NetInterpolate:
+        return "NetInterpolate";
+    case EngineStage::NetStepEnd:
+        return "NetStepEnd";
+    case EngineStage::StepSimulate:
+        return "StepSimulate";
+    case EngineStage::StepView:
+        return "StepView";
     case EngineStage::Count:
         break;
     }
@@ -510,8 +521,8 @@ void World::RetrySkippedTickEdges() noexcept {
 
     retriesSkippedTickEdges_ = false;
     // 하나만 걸 수 있으면 앞의 출처가 이긴다.
-    for (const TickEdgeSource source :
-         {TickEdgeSource::Attachment, TickEdgeSource::Framework, TickEdgeSource::Target}) {
+    for (const TickEdgeSource source : {TickEdgeSource::Attachment, TickEdgeSource::Framework,
+                                        TickEdgeSource::Timing, TickEdgeSource::Target}) {
         for (usize index = 0; index < skippedTickEdges_.Size();) {
             const SkippedTickEdge edge = skippedTickEdges_[index];
             const auto cycle = HasSource(edge.sources, source)
@@ -904,7 +915,8 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
     context.paused = frame.paused;
     // 고정 스텝마다의 자리는 그 스텝 번호를 받는다(사용자 Fixed hook과 같다 — 15.4절).
     if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume ||
-        stage == EngineStage::NetStepBegin) {
+        stage == EngineStage::NetStepBegin || stage == EngineStage::NetStepEnd ||
+        stage == EngineStage::StepSimulate) {
         context.fixedStepIndex = frame.fixedStepIndex;
         context.fixedStepCount = frame.fixedStepCount;
     }
@@ -951,7 +963,8 @@ bool StageRunsAtStart(EngineStage stage) noexcept {
            stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume ||
            stage == EngineStage::CrowdUpdate || stage == EngineStage::NetReceive ||
            stage == EngineStage::NetStepBegin || stage == EngineStage::NetStarted ||
-           stage == EngineStage::ScriptStarted;
+           stage == EngineStage::ScriptStarted || stage == EngineStage::NetReconcile ||
+           stage == EngineStage::NetInterpolate || stage == EngineStage::StepSimulate;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -978,6 +991,16 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
         return "after level streaming";
     case EngineStage::NetStepBegin:
         return "first in each fixed step";
+    case EngineStage::NetReconcile:
+        return "after network receive";
+    case EngineStage::NetInterpolate:
+        return "after network reconcile";
+    case EngineStage::NetStepEnd:
+        return "last in each fixed step";
+    case EngineStage::StepSimulate:
+        return "before the fixed hooks of each step";
+    case EngineStage::StepView:
+        return "after physics results";
     default:
         return atStart ? "at start" : "at end";
     }
@@ -989,18 +1012,23 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::PhysicsSimulate:
     case EngineStage::PhysicsResults:
     case EngineStage::SkeletalPhysicsFinalize:
+    case EngineStage::StepView:
         return phase == TickPhase::Physics;
     case EngineStage::Timers:
     case EngineStage::TickableSubsystems:
     case EngineStage::CameraUpdate:
         return phase == TickPhase::LateUpdate;
     case EngineStage::NetReceive:
+    case EngineStage::NetReconcile:
+    case EngineStage::NetInterpolate:
     case EngineStage::ScriptInput:
     case EngineStage::NetStarted:
     case EngineStage::ScriptStarted:
     case EngineStage::CrowdUpdate:
         return phase == TickPhase::PrePhysics;
     case EngineStage::NetStepBegin:
+    case EngineStage::NetStepEnd:
+    case EngineStage::StepSimulate:
     case EngineStage::ScriptFixedResume:
         return phase == TickPhase::Physics;
     case EngineStage::ScriptResume:

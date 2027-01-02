@@ -662,6 +662,11 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
             "A static mesh assembled from other meshes cannot have a lightmap, because its "
             "parts share the same lightmap UVs. It uses the volume lightmap instead. Set the "
             "component's lightmap type to Force Volumetric to hide this message.");
+    case IgnisDiagnosticCode::SharedInstanceSurface:
+        return Loc("Ignis.Diagnostic.SharedInstanceSurface",
+                   "The instances of this foliage share one baked surface, but the material uses "
+                   "the position or orientation of each instance. All of them are baked with the "
+                   "values of the first one.");
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

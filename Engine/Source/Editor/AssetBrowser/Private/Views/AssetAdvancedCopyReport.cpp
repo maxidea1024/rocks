@@ -8,6 +8,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -187,8 +188,7 @@ Result<void> AssetAdvancedCopyReport::BuildTree() noexcept {
         return ready;
     }
 
-    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
-    tree.Value()->SetRowPainting(ui::ListRowPainting::TextColor);
+    tree.Value()->SetRowStyle(ui::DefaultAlternatingTableRowStyle());
     // 행 고르기는 하나다(UE ESelectionMode::Single). 처음엔 접혀 있다.
     tree.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     tree_ = tree.Value();

@@ -28,7 +28,8 @@ struct PrebakedFontData {
     // pages와 같은 순서와 수다. 문자 칸은 이 크기를 기준으로 한다.
     ROCKS_PROPERTY(DisplayOnly, Category = "Prebaked Font") Array<FontPageInfo> pageInfos;
     // 페이지의 거리장이 0(바깥)과 1(안쪽)에 닿는 거리(화소)다. 0.5가 글자의 경계다. 0이면 페이지는
-    // 거리장이 아니라 글자의 마스크다. 어느 쪽이든 A 채널에 있다.
+    // 거리장이 아니라 글자의 마스크다. 거리장과 alphaOnly로 구운 마스크는 한 채널(R)로 쿠킹되고
+    // (머티리얼은 네 채널에 복제해 읽는다), 나머지 마스크는 A에 있다.
     // 예: 두께 t 화소의 바깥 외곽선은 0.5 - 0.5 * t / distanceFieldRadius부터다.
     ROCKS_PROPERTY(DisplayOnly, Category = "Prebaked Font") float distanceFieldRadius = 0.0f;
     // code point → characters의 번호다. 비면 code point가 곧 번호다. 글꼴 임포트는 늘 채우고 구운

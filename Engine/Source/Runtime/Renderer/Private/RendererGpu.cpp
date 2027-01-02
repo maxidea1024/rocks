@@ -2367,6 +2367,13 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.volumeLightmap.Release(retired);
     scene.lightmapTexels.Release(retired);
     scene.sceneConstants->Release(device);
+    for (const CollectionConstants& collection : scene.collections) {
+        if (!collection.buffer.IsNull()) {
+            device.Retire(collection.buffer);
+        }
+    }
+
+    scene.collections.Clear();
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
         block->Release(device);
     }
@@ -5098,6 +5105,7 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
         out.sharedClampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
         out.FindTextureSlots(layout, stage);
+        out.FindCollectionSlots(&layout, stage);
     }
 
     out.vertexSet = &vertexSet;
@@ -5169,6 +5177,8 @@ Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
     out.sharedWrapSlots[1] = NoMaterialBindingSlot;
     out.sharedClampSlots[1] = NoMaterialBindingSlot;
     out.FindTextureSlots(layout, 0);
+    out.FindCollectionSlots(&layout, 0);
+    out.FindCollectionSlots(nullptr, 1);
     const shader::ShaderBindingLayout noPixelStage(*allocator_);
     out.terrainSlots = FindTerrainBindingSlots(layout, noPixelStage);
     out.feedbackConstantsSlot = NoMaterialBindingSlot;
@@ -5189,6 +5199,13 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
     if (!material.constants.IsNull()) {
         device.Retire(material.constants);
         material.constants = graphics::ConstantBufferHandle{};
+    }
+
+    for (CollectionConstants& collection : material.collections) {
+        if (!collection.buffer.IsNull()) {
+            device.Retire(collection.buffer);
+            collection = CollectionConstants{};
+        }
     }
 
     MaterialPassShaders* passes[] = {&material.base,
@@ -6063,6 +6080,99 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     return entry;
 }
 
+Result<graphics::ConstantBufferHandle>
+RendererGpu::CreateCollectionConstants(graphics::Device& device, Span<const Vec4> values) noexcept {
+    return device.CreateConstantBuffer(
+        graphics::ConstantBufferLifetime::MultiFrame,
+        Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
+                          values.Size() * sizeof(Vec4)));
+}
+
+Result<void> RendererGpu::UploadSceneCollections(graphics::Device& device,
+                                                 SceneBuffers& buffers) noexcept {
+    const RenderScene* const scene = renderer_->FindScene(buffers.scene);
+    if (scene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const Span<const RenderMaterialCollectionValues> all = scene->ParameterCollections().All();
+    for (usize index = 0; index < all.Size(); ++index) {
+        // 장면은 컬렉션을 빼지 않으므로 번호가 같다.
+        if (index == buffers.collections.Size()) {
+            if (auto added = buffers.collections.TryPushBack(CollectionConstants{}); !added) {
+                return added;
+            }
+        }
+
+        const RenderMaterialCollectionValues& values = all[index];
+        CollectionConstants& current = buffers.collections[index];
+        if (current.revision == values.revision || values.values.IsEmpty()) {
+            continue;
+        }
+
+        // 이번 그래프가 앞 값을 가리킬 수 있으므로 옛 버퍼는 놓을 목록에 둔다.
+        if (auto reserved = retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1);
+            !reserved) {
+            return reserved;
+        }
+
+        auto buffer = CreateCollectionConstants(device, values.values.View());
+        if (!buffer) {
+            return Result<void>::Failure(buffer.Error());
+        }
+
+        if (!current.buffer.IsNull()) {
+            (void)retiringMaterials_.TryPushBack(
+                RetiringMaterial{{}, current.buffer, renderer_->FrameNumber()});
+        }
+
+        current =
+            CollectionConstants{values.collection, values.layout, values.revision, buffer.Value()};
+    }
+
+    return Result<void>::Success();
+}
+
+void RendererGpu::BindMaterialShaders(const MaterialPassShaders& shaders,
+                                      const MaterialGpu& material,
+                                      MaterialDraw& bound) const noexcept {
+    bound.compute = shaders.compute;
+    bound.slotMap = shaders.slotMap;
+    bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
+    bound.constants = material.constants;
+    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        bound.constantSlots[stage] = shaders.constantSlots[stage];
+        bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
+        bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+    }
+
+    for (uint32 slot = 0; slot < material::MaxMaterialCollections; ++slot) {
+        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+            bound.collectionSlots[slot][stage] = shaders.collectionSlots[slot][stage];
+        }
+
+        const CollectionConstants& defaults = material.collections[slot];
+        bound.collections[slot] = defaults.buffer;
+        if (defaults.buffer.IsNull()) {
+            continue;
+        }
+
+        const SceneBuffers* const scene = FindScene(renderer_->LastScene());
+        if (scene == nullptr) {
+            continue;
+        }
+
+        for (const CollectionConstants& current : scene->collections) {
+            if (!current.buffer.IsNull() && current.collection == defaults.collection &&
+                current.layout == defaults.layout) {
+                bound.collections[slot] = current.buffer;
+                break;
+            }
+        }
+    }
+}
+
 const char* RendererGpu::FillMaterialValues(graphics::Device& device,
                                             const RenderMaterial& material, MaterialGpu& entry,
                                             graphics::ConstantBufferHandle& replaced) noexcept {
@@ -6135,6 +6245,26 @@ const char* RendererGpu::FillMaterialValues(graphics::Device& device,
 
         replaced = entry.constants;
         entry.constants = buffer.Value();
+    }
+
+    for (uint32 slot = 0; slot < artifact.collections.Size(); ++slot) {
+        // 기본값은 머티리얼을 통째로 바꿀 때만 바뀐다. 값만 바뀐 머티리얼은 버퍼를 그대로 쓴다.
+        CollectionConstants& collection = entry.collections[slot];
+        if (!collection.buffer.IsNull()) {
+            continue;
+        }
+
+        const RenderMaterialCollectionValues* const values = MaterialCollectionAt(material, slot);
+        if (values == nullptr || values->values.IsEmpty()) {
+            return "a parameter collection has no default values";
+        }
+
+        auto buffer = CreateCollectionConstants(device, values->values.View());
+        if (!buffer) {
+            return "a parameter collection constant buffer could not be created";
+        }
+
+        collection = CollectionConstants{values->collection, values->layout, 0, buffer.Value()};
     }
 
     return nullptr;
@@ -6310,6 +6440,10 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 
     if (auto committed = buffers->sceneConstants->Commit(device); !committed) {
         return committed;
+    }
+
+    if (auto uploaded = UploadSceneCollections(device, *buffers); !uploaded) {
+        return uploaded;
     }
 
     buffers->uploadedFrame = renderer_->FrameNumber();

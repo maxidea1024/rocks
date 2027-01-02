@@ -695,6 +695,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
         placedRevision_ += entry->placedLayout != 0 ? 1 : 0;
     }
 
+    DestroyChildActorOf(component, EndPlayReason::Destroyed);
     ++moveMarks_; // 빌려 둔 것을 더 쓰지 않게 한다(MoveMarks)
     UnregisterTickFunctions(component);
     return With<Component>(component, [this](Component& value) noexcept {
@@ -861,45 +862,64 @@ Result<void> World::RegisterComponentNow(ObjectHandle component) noexcept {
     auto registered =
         With<Component>(component, [](Component& value) noexcept { return value.OnRegister(); });
     if (!registered) {
+        // World가 이 Component만 정리하고 Actor는 그대로 둔다. 알리지 않으면 까닭을 알 길이 없다.
+        Log::Warning(LogWorld,
+                     "Component #{Slot} could not register ({Error}) and is removed from its actor",
+                     component.slot, ErrorCodeName(registered.Error()));
         return registered;
     }
 
     // 시스템 상태(23.2절): Render → Physics → Audio → EditorSprite. 실패하면 만든 것을 역순으로
     // 지우고 OnUnregister.
-    return With<Component>(component, [](Component& value) noexcept -> Result<void> {
-        for (uint32 index = 0; index < SystemStateKindCount; ++index) {
-            const auto kind = static_cast<SystemStateKind>(index);
-            if (!value.WantsSystemState(kind)) {
-                continue;
-            }
-
-            if (auto created = value.CreateSystemState(kind); !created) {
-                for (uint32 back = index; back > 0; --back) {
-                    const auto made = static_cast<SystemStateKind>(back - 1);
-                    if (value.HasSystemState(made)) {
-                        value.DestroySystemState(made);
-                    }
+    bool makesChild = false;
+    auto created =
+        With<Component>(component, [&makesChild](Component& value) noexcept -> Result<void> {
+            for (uint32 index = 0; index < SystemStateKindCount; ++index) {
+                const auto kind = static_cast<SystemStateKind>(index);
+                if (!value.WantsSystemState(kind)) {
+                    continue;
                 }
 
-                value.systemStates_ = 0;
-                value.OnUnregister();
-                return created;
+                if (auto created = value.CreateSystemState(kind); !created) {
+                    for (uint32 back = index; back > 0; --back) {
+                        const auto made = static_cast<SystemStateKind>(back - 1);
+                        if (value.HasSystemState(made)) {
+                            value.DestroySystemState(made);
+                        }
+                    }
+
+                    value.systemStates_ = 0;
+                    value.OnUnregister();
+                    return created;
+                }
+
+                value.systemStates_ = static_cast<uint8>(value.systemStates_ | (1u << index));
             }
 
-            value.systemStates_ = static_cast<uint8>(value.systemStates_ | (1u << index));
-        }
-
-        value.registered_ = true;
-        // 상태 bit·등록 마커를 확정한 뒤 만든 순서로 통지한다(7.1.19절).
-        for (uint32 index = 0; index < SystemStateKindCount; ++index) {
-            const auto kind = static_cast<SystemStateKind>(index);
-            if (value.HasSystemState(kind)) {
-                value.OnSystemStateChanged(kind, true);
+            value.registered_ = true;
+            // 상태 bit·등록 마커를 확정한 뒤 만든 순서로 통지한다(7.1.19절).
+            for (uint32 index = 0; index < SystemStateKindCount; ++index) {
+                const auto kind = static_cast<SystemStateKind>(index);
+                if (value.HasSystemState(kind)) {
+                    value.OnSystemStateChanged(kind, true);
+                }
             }
-        }
 
-        return Result<void>::Success();
-    });
+            makesChild = value.MakesChildActor();
+            if (makesChild) {
+                // 등록 전에 미룬 클래스 변경은 지금 만드는 자식이 이미 담는다. 남겨 두면 다음
+                // 프레임에 자식을 한 번 더 만든다.
+                (void)value.TakeEditEffect(EditEffect::Rebuild);
+            }
+
+            return Result<void>::Success();
+        });
+    // 자식 Actor는 컴포넌트를 놓은 뒤 만든다. 그 hook이 이 컴포넌트를 없앨 수 있다(47.4절).
+    if (created && makesChild) {
+        MakeRegisteredChildActor(component);
+    }
+
+    return created;
 }
 
 void World::DestroySystemStates(Component& component) noexcept {

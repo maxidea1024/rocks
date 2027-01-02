@@ -132,10 +132,10 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), parameterOverrides_(allocator),
       parameterOverrideObjects_(allocator), userPortOverrideNames_(allocator),
-      userPortOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
-      emitterBounds_(allocator), objectSlots_(allocator), worldObjects_(allocator),
-      userPortOverrideRuntimes_(allocator), userPortTable_(allocator),
-      retiredUserPorts_(allocator) {
+      userPortOverrideObjects_(allocator), collectionOverrides_(allocator),
+      systemFinished(allocator), system_(allocator), emitterBounds_(allocator),
+      objectSlots_(allocator), worldObjects_(allocator), userPortOverrideRuntimes_(allocator),
+      userPortTable_(allocator), retiredUserPorts_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
     // UE UNiagaraComponent 생성자 값이다(NC:639–696 — 충돌 profile은 DefaultCollisionProfileName).
@@ -338,6 +338,7 @@ void EffectComponent::Activate(bool reset) noexcept {
         owner.component = Handle();
         owner.onComplete = &EffectComponent::OnEffectComplete;
         owner.phaseOf = &EffectComponent::PhaseOfEffect;
+        owner.collectionsOf = &EffectComponent::CollectionsOfEffect;
         // 더할 때의 phase는 포트 데이터 전 값이라 경고하지 않는다(아래 다시 계산이 한 번 경고한다).
         const uint32 addedPhase = ComputePhase(false);
         activating_ = true;

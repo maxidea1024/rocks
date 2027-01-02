@@ -367,6 +367,25 @@ TEST(SkeletalMeshCompositionScript_Control) {
     CHECK(rig.Run("SetAnimationCompositionPaused", face, true) == stale);
 }
 
+TEST(SkeletalMeshCompositionScript_Follow) {
+    ScriptRig rig;
+    REQUIRE(rig.ready && rig.Apply(Attack, rig.Make()) && rig.Apply(Wave, rig.Make("Face")));
+    const Handle attack = rig.Play(Attack);
+    const Handle wave = rig.Play(Wave);
+    REQUIRE(!attack.IsNull() && !wave.IsNull());
+    const WeakObjectRef<SkeletalMeshComponent> mesh(rig.component);
+    CHECK(rig.Run("ScriptFollowAnimationComposition", wave, mesh, attack) == ErrorCode::None);
+    CHECK(rig.Status(wave)->leader == attack);
+    CHECK(rig.Run("ScriptJumpToAnimationCompositionSection", attack, StringView("B")) ==
+          ErrorCode::None);
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsAt(wave, "B", 1.25f));
+    CHECK(rig.Run("StopFollowingAnimationComposition", wave) == ErrorCode::None);
+    CHECK(rig.Status(wave)->leader.IsNull());
+    CHECK(rig.Run("ScriptFollowAnimationComposition", wave, WeakObjectRef<SkeletalMeshComponent>{},
+                  attack) == ErrorCode::StaleHandle);
+}
+
 TEST(SkeletalMeshCompositionScript_Query) {
     ScriptRig rig;
     REQUIRE(rig.ready && rig.Apply(Attack, rig.Make()));

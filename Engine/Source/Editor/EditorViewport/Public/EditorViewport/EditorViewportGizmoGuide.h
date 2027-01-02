@@ -33,6 +33,8 @@ struct EditorViewportGizmoGuideLine {
 enum class EditorViewportGizmoGuideValue : uint8 {
     None,
     Distance,
+    // 축마다의 이동 거리(cm)다(평면·가운데 이동).
+    AxisDistances,
     Angle,
     Ratio
 };
@@ -41,6 +43,9 @@ enum class EditorViewportGizmoGuideValue : uint8 {
 struct EditorViewportGizmoGuideLabel {
     EditorViewportGizmoGuideValue kind = EditorViewportGizmoGuideValue::None;
     double value = 0.0;
+    // AxisDistances의 값이다: 보일 축의 비트(X 1, Y 2, Z 4)와 그 축으로 간 거리(cm)다.
+    uint8 axes = 0;
+    double distances[3]{};
     // 상자 가운데다.
     Vec2d center{};
     // 상자가 화면을 벗어날 때 당겨 갈 자리(gizmo 원점)다.
@@ -85,7 +90,8 @@ MakeEditorViewportGizmoGuide(const EditorViewportProjection& projection,
                              const EditorViewportGizmoDragInfo& drag) noexcept;
 
 // label 값의 글을 out에 붙인다(42.8절 8): 거리는 절댓값이 1 이상인 가장 큰 단위(µm·mm·cm 소수
-// 첫째, m·km 둘째 자리), 각은 "+45.0°", 비는 "+1.25x"다. kind가 None이면 붙이지 않는다. 오류: 할당
+// 첫째, m·km 둘째 자리), 축마다의 거리는 "X 120.0 cm   Y -30.0 cm",
+// 각은 "+45.0°", 비는 "+1.25x"다. kind가 None이면 붙이지 않는다. 오류: 할당
 // 실패.
 ROCKS_EDITORVIEWPORT_API Result<void>
 AppendEditorViewportGizmoGuideText(const EditorViewportGizmoGuideLabel& label,

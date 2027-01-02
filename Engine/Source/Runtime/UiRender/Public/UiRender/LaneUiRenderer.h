@@ -127,35 +127,40 @@ public:
     // id의 렌더 handle이다(다른 처리기가 직접 그릴 때). 모르는 id는 빈 handle이다.
     render::RenderHandle HandleOf(UiTextureId texture) const noexcept;
     // 남이 만든 렌더 텍스처를 UI 텍스처 id로 잇는다(Docs/Design/UiToolkit 41.16절 5항 — UE
-    // FSlateUTextureResource처럼 픽셀을 복사하지 않는다. 형식·mip·sRGB·swizzle은 장치 텍스처와 그
-    // view가 정한다). desc는 형식 External·용도 Static·샘플 Image이고, width·height는 논리 크기다.
+    // FSlateUTextureResource처럼 픽셀을 복사하지 않는다. 형식·mip·sRGB는 장치 텍스처와 그 view가
+    // 정한다). desc는 형식 External·용도 Static이고, width·height는 논리 크기다. sampling은 읽는
+    // 방식이다: 색 그림은 Image, R이 덮임률이면 Mask, R만 있는 회색 그림이면 Grayscale이다. 장치가
+    // 채널을 복제해 주지 않으므로(RenderBase 6.5절) 한 채널 텍스처를 Image로 이으면 빨갛게 보인다.
     // handle은 이 렌더러와 같은 RenderLane의 장치 자원이 이어진(Ready) 텍스처다. 2D인지는 호출자가
     // 본다(UiAssetBrushes가 2D 텍스처만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
     // 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을 Retire하기 전에 id를
     // 놓거나 UpdateExternalTexture로 바꾼다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤
     // 회수된다). UpdateTexture· ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는
     // External을 InvalidArgument로 거부한다. 오류: null handle·크기 0·생성이 실패한 handle·텍스처가
-    // 아닌 handle은 InvalidArgument, 아직 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에
-    // 없는 handle은 StaleHandle(표 조회 오류는 그 오류), 할당 실패는 그 오류.
+    // 아닌 handle·그 밖의 sampling은 InvalidArgument, 아직 잇지 않은 handle(Pending)은 NotReady,
+    // Retire됐거나 표에 없는 handle은 StaleHandle(표 조회 오류는 그 오류), 할당 실패는 그 오류.
     //
     // 사용 예(텍스처 에셋 — UiWorld UiAssetBrushes):
     //   auto id = renderer.RegisterExternalTexture(info.handle, width, height);
     //   brush.resource = id.Value();
     //   ...
     //   renderer.ReleaseTexture(id.Value());   // 그 뒤 주인이 handle을 Retire한다
-    Result<UiTextureId> RegisterExternalTexture(render::RenderHandle handle, uint32 width,
-                                                uint32 height) noexcept;
-    // 바깥 텍스처 id가 가리키는 handle과 논리 크기를 바꾼다(에셋이 다시 저장되어 새 판의 장치
-    // 텍스처로 옮길 때, render target의 크기를 바꿨을 때 — Docs/Design/RenderTargetTexture 6.1절).
-    // id는 그대로라 그것을 담은 brush와 머티리얼(동적 인스턴스 포함)이 새 텍스처를 따라간다. 이
-    // 텍스처를 그리는 창은 목록이 같아도 다음 프레임에 다시 제출한다. 머티리얼 칸을 갱신하는 lane
-    // 작업을 바로 내므로 주인은 이 호출 뒤에 옛 handle을 Retire한다. handle이 그대로여도 그 내용이
-    // 바뀐 것으로 본다(더 큰 mip이 올라왔을 때). 바뀐 때에만 부른다. 내용만 바뀌었으면
-    // NoteTextureContentChanged로 충분하다.
-    // 오류: 모르는 id는 NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은
-    // RegisterExternalTexture의 handle 오류와 같다. 실패하면 옛 텍스처가 남는다.
-    Result<void> UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
-                                       uint32 width, uint32 height) noexcept;
+    Result<UiTextureId>
+    RegisterExternalTexture(render::RenderHandle handle, uint32 width, uint32 height,
+                            UiTextureSampling sampling = UiTextureSampling::Image) noexcept;
+    // 바깥 텍스처 id가 가리키는 handle, 논리 크기, 읽는 방식을 바꾼다(에셋이 다시 저장되어 새 판의
+    // 장치 텍스처로 옮길 때, render target의 크기를 바꿨을 때 —
+    // Docs/Design/RenderTargetTexture 6.1절). id는 그대로라 그것을 담은 brush와 머티리얼(동적
+    // 인스턴스 포함)이 새 텍스처를 따라간다. 이 텍스처를 그리는 창은 목록이 같아도 다음 프레임에
+    // 다시 제출한다. 머티리얼 칸을 갱신하는 lane 작업을 바로 내므로 주인은 이 호출 뒤에 옛 handle을
+    // Retire한다. handle이 그대로여도 그 내용이 바뀐 것으로 본다(더 큰 mip이 올라왔을 때). 바뀐
+    // 때에만 부른다. 내용만 바뀌었으면 NoteTextureContentChanged로 충분하다. 오류: 모르는 id는
+    // NotFound, 바깥 텍스처가 아니면 InvalidArgument, 그 밖은 RegisterExternalTexture의 handle
+    // 오류와 같다. 실패하면 옛 텍스처가 남는다.
+    Result<void>
+    UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle, uint32 width,
+                          uint32 height,
+                          UiTextureSampling sampling = UiTextureSampling::Image) noexcept;
 
     // buffer를 frame arena로 복사한 packet을 만든다(처리기가 프레임을 직접 잡는 경우 — Sandbox).
     // buffer의 장면 packet은 arena로 옮겨진다.
@@ -219,8 +224,8 @@ private:
     };
 
     // 바깥 텍스처로 이을 수 있는 handle과 크기인지 본다(RegisterExternalTexture의 오류).
-    Result<void> CheckExternalTexture(render::RenderHandle handle, uint32 width,
-                                      uint32 height) const noexcept;
+    Result<void> CheckExternalTexture(render::RenderHandle handle, UiTextureSampling sampling,
+                                      uint32 width, uint32 height) const noexcept;
     Result<render::RenderHandle>
     CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
                         SharedPtr<detail::UiUploadFence> upload = {}) noexcept;

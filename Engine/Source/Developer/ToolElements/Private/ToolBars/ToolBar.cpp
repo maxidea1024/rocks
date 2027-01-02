@@ -5,6 +5,7 @@
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarSeparator.h>
+#include <ToolElements/ToolBars/ToolBarSplitButton.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
@@ -107,6 +108,10 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
 
         auto added = row_->TryAddItem(element.Value());
         if (added) {
+            added = row_->SetItemRule(i, block->resize);
+        }
+
+        if (added) {
             added = blocks_.TryPushBack(block);
         }
 
@@ -172,6 +177,25 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
         return made ? ElementResult::Success(button.Value()) : ElementResult::Failure(made.Error());
     }
     case ToolBarBlockKind::ComboButton: {
+        if (block->split) {
+            auto pair = SharedPtr<ToolBarSplitButton>::TryMake(allocator_, allocator_, shaper_);
+            if (!pair) {
+                return ElementResult::Failure(pair.Error());
+            }
+
+            auto made = pair.Value()->Initialize({.block = block,
+                                                  .kind = kind_,
+                                                  .style = &style,
+                                                  .showLabel = showLabel,
+                                                  .commands = commands_});
+            if (made) {
+                made = pair.Value()->SetSlotPlacement({.padding = style.comboButtonPadding});
+            }
+
+            return made ? ElementResult::Success(pair.Value())
+                        : ElementResult::Failure(made.Error());
+        }
+
         auto combo = SharedPtr<ToolBarComboButton>::TryMake(allocator_, allocator_, shaper_);
         if (!combo) {
             return ElementResult::Failure(combo.Error());
@@ -202,6 +226,33 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
         auto made = separator.Value()->SetStyle(style_);
         return made ? ElementResult::Success(separator.Value())
                     : ElementResult::Failure(made.Error());
+    }
+    case ToolBarBlockKind::Spacer:
+    case ToolBarBlockKind::Stretch: {
+        // 폭만 있는 칸이다.
+        auto space = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+        if (!space) {
+            return ElementResult::Failure(space.Error());
+        }
+
+        auto made = space.Value()->SetStyleBrush(StyleBrush::None());
+        if (!made) {
+            return ElementResult::Failure(made.Error());
+        }
+
+        space.Value()->SetDesiredSize(
+            {block->kind == ToolBarBlockKind::Spacer ? style.raisedChildrenRightPadding : 0.0f,
+             0.0f});
+        space.Value()->SetVisibility(Visibility::HitTestInvisible);
+        if (block->isVisible.IsBound()) {
+            made = space.Value()->BindVisibility(
+                Delegate<Visibility()>::CreateLambda([block]() noexcept {
+                    return block->isVisible.Execute() ? Visibility::HitTestInvisible
+                                                      : Visibility::Collapsed;
+                }));
+        }
+
+        return made ? ElementResult::Success(space.Value()) : ElementResult::Failure(made.Error());
     }
     case ToolBarBlockKind::Widget: {
         if (!block->widget || !block->widget->IsBound()) {
@@ -590,7 +641,9 @@ void ToolBar::CloseClipped(usize index) noexcept {
         return;
     }
 
-    if (auto* combo = ElementCast<ToolBarComboButton>(BlockElement(index));
+    Element* const element = BlockElement(index);
+    auto* const pair = ElementCast<ToolBarSplitButton>(element);
+    if (auto* combo = pair ? pair->Combo() : ElementCast<ToolBarComboButton>(element);
         combo && combo->IsOpen()) {
         combo->Close();
     }
@@ -638,11 +691,11 @@ ToolBarComboButton* ToolBar::OverflowButton() const noexcept {
 
 Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
     for (usize i = 0; i < blocks_.Size(); ++i) {
-        if (!IsBlockClipped(i)) {
+        const SharedPtr<ToolBarBlock>& block = blocks_[i];
+        if (!IsBlockClipped(i) || !block->resize.appearsInOverflow) {
             continue;
         }
 
-        const SharedPtr<ToolBarBlock>& block = blocks_[i];
         // 보이기 묶음으로 숨은 블록은 넘침 메뉴에도 넣지 않는다.
         if (block->isVisible.IsBound() && !block->isVisible.Execute()) {
             continue;
@@ -652,6 +705,9 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
         case ToolBarBlockKind::Separator:
             menu.AddSeparator();
             break;
+        case ToolBarBlockKind::Spacer:
+        case ToolBarBlockKind::Stretch:
+            break;
         case ToolBarBlockKind::ComboButton:
             // 이름 없는 콤보도 빈 글자 행으로 넣는다(무효 Text는 메뉴 레이블을 묶지 못한다).
             menu.AddSubMenu(
@@ -659,13 +715,18 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
                     return fill && fill->IsBound() ? fill->Execute(sub) : Result<void>::Success();
                 }),
-                MenuAction{.canExecute =
+                MenuAction{.execute = block->split ? BlockExecute(block) : Delegate<void()>(),
+                           .canExecute =
                                block->canExecute.IsBound()
                                    ? Delegate<bool()>::CreateLambda([shared = block]() noexcept {
                                          return shared->canExecute.Execute();
                                      })
                                    : Delegate<bool()>(),
-                           .icon = block->icon,
+                           .isChecked = Delegate<bool()>::CreateLambda([shared = block]() noexcept {
+                               return shared->isChecked.IsBound() && shared->isChecked.Execute();
+                           }),
+                           .check = block->check,
+                           .icon = block->ShownIcon(),
                            .toolTip = block->toolTip.Clone(),
                            .overlayIcon = block->overlayIcon,
                            .overlayColor = block->overlayColor});
