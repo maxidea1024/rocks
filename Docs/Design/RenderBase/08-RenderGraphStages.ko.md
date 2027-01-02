@@ -242,6 +242,37 @@
 - **구간.** `RenderGraph.Compile`(컴파일만), `RenderGraph.Uploads`, `RenderGraph.Execute`(pass 고리), `RenderGraph.Finish`로 나누고, 그 안에 `GraphPrepare`(pass의 자원 할당과 장치 view)와 `GraphBegin`(Raster pass의 장치 기록 열기)을 더한다. UE도 컴파일과 업로드와 pass 실행을 따로 잰다(`RC/Private/RenderGraphBuilder.cpp:1330, 2047, 2693`).
 - **pass마다 전체를 훑지 않는다.** transient 계획과 수명 연장은 pass마다 모든 자원을, 분리 전이 begin과 attachment 획득은 pass마다 모든 전이를 훑어 pass 수와 자원 수의 곱만큼 들었다. UE는 pass가 자기 자원과 전이 목록을 든다(`RC/Public/RenderGraphPass.h`). 같은 뜻으로, 수명을 정한 뒤 pass마다 시작하는 자원과 끝나는 자원을, 전이를 모은 뒤 pass마다 begin하는 분리 전이를 나눠 둔다. 목록은 번호 순서라 heap 자리와 장치 호출의 순서가 전과 같다.
 
+**장치 제출 모으기(개정 138, 2027-01-03, 설계).** 지금 그래프는 Raster pass마다 장치 기록을 새로 열고 닫을 때마다 제출한다. 그래서 프레임 하나가 제출 50여 번이고, 산등성이에서 렌더 lane의 1.5~1.8 ms(Release)가 여기에 든다.
+- **UE 방식.** render pass는 명령 목록 안의 구간이고 제출 단위가 아니다. 목록은 queue가 바뀌거나, present하거나, sync point를 기다리거나 신호할 때, 그리고 렌더러가 표시한 자리(`FRDGBuilder::AddDispatchHint`, `RC/Public/RenderGraphBuilder.inl:501`)에서 닫힌다. 명령이 너무 많으면 나눈다(`D3D12.MaxCommandsPerCommandList` 10000, `D3D12RHI/Private/D3D12CommandContext.cpp:15, 686`).
+- **장치 API `Device::NextPass(const PassDesc&)`.** 열린 graphics 기록의 지금 pass를 끝내고(짝 없는 분리 전이 닫기, attachment resolve, 열린 marker 닫기) 같은 기록에서 다음 pass를 시작한다.
+  - 완료 지점의 뜻은 그대로다. `EndFrame`만 지점을 주고, 그 지점은 기록에 든 pass 전부의 완료다. 아직 내지 않은 지점을 미리 주는 방식은 쓰지 않는다(기다리는 쪽이 제출을 재촉해야 하고, 모든 fence API의 뜻이 바뀐다).
+  - 업로드 규칙도 그대로다. 기록 중에 쌓은 업로드는 그 기록보다 먼저 실행된다. 앞 pass가 쓴 내용을 뒤 pass 사이의 업로드로 덮으려면 기록을 닫아야 한다. 그래프의 업로드는 모두 첫 pass 앞이라 걸리지 않는다.
+  - `BeginFrame`으로 연 스왑체인 기록에서는 잇지 않는다. 늘 `EndFrame`(present 포함) 뒤 `BeginPass`다.
+  - 기본 구현은 `EndFrame` 뒤 `BeginPass`다. D3D12만 한 기록에 잇는다. D3D11과 OpenGL ES는 제출이 드라이버 몫이라 이득이 없고, Vulkan은 나중에 같은 계약으로 옮긴다.
+  - 실패: `desc.queue`가 Graphics가 아니거나 열린 graphics 기록이 없으면 InvalidArgument이고 아무것도 바꾸지 않는다(compute 기록이 열려 있어도 그대로 둔다). 그 밖의 실패는 `EndFrame`이나 `BeginPass`의 오류이고, 앞 기록은 이미 제출했으며 열린 기록이 없다.
+- **pass 단위 상태와 기록 단위 상태.** `NextPass`는 앞의 것만 처음 값으로 돌린다.
+  - pass: 묶음(파이프라인, 정점, 텍스처, 버퍼 view, 그리기별 상수), 스텐실 기준값, marker 깊이.
+  - 기록: 버퍼 상태 추적, 샘플러 표의 중복 제거, 넘친 descriptor heap, 명령 수. 버퍼는 제출이 끝나야 COMMON으로 돌아가므로, 한 기록 안에서 추적을 비우면 UAV 쓰기 뒤의 barrier가 빠진다. 기록이 길어지면 추적하는 버퍼가 많아지므로 선형 목록을 해시 표로 바꾼다.
+  - `EndNativeCommands`로 닫지 않은 외부 기록이 있으면 검증 오류로 센다.
+- **장치가 스스로 나누는 때.** `NextPass`에서 지금까지의 기록이 아래 가운데 하나를 넘었으면 D3D12가 제출하고 새 기록을 연다. 아직 제출하지 않은 구간은 기다려 비울 수 없기 때문이다.
+  - 그리기와 dispatch 10000개. 값과 까닭(긴 목록의 TDR 위험)은 UE와 같다. UE는 복사도 세고 명령마다 검사하지만, 여기서는 그리기와 dispatch만 세고 pass 경계에서만 본다.
+  - 상수: graphics ring을 8 MiB로 키우고 열린 양이 4 MiB를 넘으면 나눈다. pass 하나가 쓸 수 있는 양(4 MiB)이 줄지 않는다.
+  - 샘플러 표: 열린 칸이 1024의 1/4을 넘으면 나눈다. D3D12의 상한 2048을 두 queue가 나눠 쓰므로 ring을 키울 수 없다. 그래서 pass 하나가 확실히 쓸 수 있는 칸이 1024에서 768로 준다.
+  - timestamp: 열린 slot에 남은 칸이 256보다 적으면 나눈다(pool이 붐벼 slot이 작게 열린 때도 같다). `MaxTimestampsPerSubmission`은 256에서 512로 올린다.
+- **그래프.** Deferred 그래프에서 장치 기록을 새로 여는 Raster pass와, 열린 attachment를 복사하는 Compute·Copy pass(지금의 `UsesOpenAttachment`)가 `NextPass`로 잇는다. 나머지 Compute·Copy pass는 지금처럼 열린 기록에 이어 쓴다.
+  - 기록을 닫는 자리: prologue 기록, async compute의 fork와 join, pipe가 바뀌는 곳, 그래프 끝의 join, 스왑체인 기록의 앞, 스왑체인 기록 뒤에서 새 기록이 필요한 첫 pass, 아래 표시한 자리, 그래프 끝, 실패.
+  - Immediate 모드는 지금처럼 pass마다 제출한다.
+  - `NextPass`가 실패하면 열린 기록이 없으므로 그래프도 기록과 marker를 비운다.
+- **제출 자리 `RenderGraph::SubmitAfterLastPass()`.** 마지막에 넣은 pass 뒤에서 기록을 제출한다(UE `AddDispatchHint`). 제출이 그래프 끝으로 몰리면 GPU가 렌더 lane을 기다리며 놀 수 있으므로, 렌더러가 UE와 같은 자리(차폐 시험과 HZB 뒤, 레이 트레이싱 장면 빌드 뒤, 장면 끝)에 부른다.
+  - 표시 뒤의 pass는 새 기록을 연다(`opensRecording`). 분리 전이가 그 경계를 넘지 않고, 재사용 자리의 기록 경계도 같다.
+  - 아무 일도 하지 않는 때: pass가 하나도 없을 때, 그 pass가 제거됐을 때(UE와 같다), async compute pass일 때, Immediate 모드, 뒤에 실행할 pass가 없을 때. 마지막의 경우 기록은 그래프 끝이 닫는다. 먼저 닫으면 export와 import의 마지막 전이, GPU 구간의 프레임 끝을 적을 기록이 없다.
+  - 그래프 끝은 성공한 그래프에 낼 마지막 전이나 열린 GPU 프레임이 남았는데 기록이 없으면 epilogue 기록을 연다. 전이를 조용히 버리지 않는다.
+- **세기.** `GraphStats::recordings`는 그래프가 연 장치 기록 수다(`NextPass`로 이은 pass는 세지 않는다). 장치가 스스로 나눈 것까지 보려면 새 진단 `Device::GraphicsSubmissionCount()`(graphics queue에 낸 기록 수, D3D12만 센다)를 읽는다.
+- **완료 기준.**
+  - 기록 장치: `NextPass`를 부르는 자리와 기록을 닫는 자리가 기대와 같고, 전이와 그리기 열이 pass마다 제출할 때와 같다. 병렬 기록과 직렬 기록의 호출 열도 같다. 표시의 경계(마지막 pass, 제거된 pass, async pass, fork pass, 잇단 표시)를 모두 본다. 마지막 pass 뒤에 표시해도 export 전이와 GPU 프레임 끝이 나간다.
+  - D3D12 하드웨어와 WARP(디버그 레이어): pass 여럿을 이은 결과가 따로 제출한 결과와 픽셀까지 같고 검증 오류 0이며 제출이 하나다. MSAA resolve, 깊이 읽기 전용, attachment 없는 pass, 버퍼 사슬(UAV 쓰기 → 간접 인자 → SRV → 다시 UAV)을 섞는다. 상수, 샘플러, timestamp가 한도 바로 아래일 때 다음 pass가 최대치를 써도 무시된 그리기가 없다. 실패한 `NextPass` 뒤의 그래프가 정상이다. 스왑체인 기록 뒤에는 present가 한 번이다.
+  - 산등성이와 항모 갑판: 프레임당 제출 수, 렌더 lane 시간, 상수 ring에서 기다린 시간(스택 표본), GPU가 노는 시간, 화면을 앞뒤로 견준다. 이웃 pass가 GPU에서 겹칠 수 있으므로 GPU는 pass별이 아니라 프레임 전체로 견준다.
+
 **스왑체인 공유 설계(개정 64, [UI 도구](../UiToolkit/README.ko.md) 18.6절 요청 1).** 한 그래프에서 같은 스왑체인을 대상으로 하는 Raster pass 여럿이 백버퍼 하나를 함께 쓰고, 그 스왑체인의 마지막 pass에서만 present한다(뒤 pass는 load). 장면 tone map 뒤 UI를 같은 창에 그리려는 것이다.
 - **지금(개정 63까지).** 스왑체인 타깃 pass마다 장치 `BeginFrame`(늘 clear)으로 기록을 열고 그 기록의 `EndFrame`이 present한다. 장면 pass와 UI pass가 같은 스왑체인을 대상으로 하면 present가 두 번이고 UI pass가 장면을 지운다.
 - **UE 방식.**
