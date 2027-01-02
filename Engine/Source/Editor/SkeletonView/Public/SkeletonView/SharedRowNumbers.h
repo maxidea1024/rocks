@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Optional.h>
 #include <SkeletonView/TransformRowNumbers.h>
 
@@ -19,7 +20,8 @@ public:
     ROCKS_SKELETONVIEW_API void Add(const TransformRowNumbers& numbers,
                                     ui::TransformRow row) noexcept;
 
-    const Optional<double> (&Components() const noexcept)[ui::TransformComponentCount] {
+    // X, Y, Z의 차례다.
+    Span<const Optional<double>> Components() const noexcept {
         return components_;
     }
 
