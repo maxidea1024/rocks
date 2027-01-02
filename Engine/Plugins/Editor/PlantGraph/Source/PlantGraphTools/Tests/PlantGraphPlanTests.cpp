@@ -47,13 +47,28 @@ TEST(PlantGraphCatalog_DescribesEveryNode) {
         const nodegraph::RegisteredNodeType* registered =
             env.nodes.Registry().FindNodeType(catalog.Domain(), name);
         REQUIRE(registered != nullptr);
-        CHECK(registered->descriptor.staticPins.Size() == type.inputs.Size() + 1);
+        // 설정을 따르는 입력 핀은 노드마다 다르다.
+        const usize inputs = type.openInputs == nullptr ? type.inputs.Size() : 0;
+        CHECK(registered->descriptor.staticPins.Size() == inputs + (type.hasOutput ? 1 : 0));
+        CHECK((registered->descriptor.dynamicPins == nullptr) == (type.openInputs == nullptr));
 
         // 새 노드의 설정은 읽을 수 있는 기본값이다.
         Array<uint8> bytes(env.allocator);
         CHECK(schema->WriteNewNodeProperties(view, registered->descriptor, nullptr, env.allocator,
                                              bytes));
-        CHECK(type.makeWork({env.allocator, env.objects, env.objects.OwnerAccess(), bytes.View()}));
+        PlantGraphProblem problem{.kind = PlantGraphProblemKind::BadSettings};
+        auto work = type.makeWork({env.allocator, env.objects, env.objects.OwnerAccess(),
+                                   bytes.View(), nullptr, &problem});
+        // 에셋을 고르기 전에는 계산할 것이 없는 노드다. 까닭을 알린다.
+        auto expected = PlantGraphProblemKind::BadSettings;
+        if (type.output == PlantPinType::PlantProfile) {
+            expected = PlantGraphProblemKind::BadSurface;
+        } else if (type.output == PlantPinType::BarkSheet) {
+            expected = PlantGraphProblemKind::BarkNoStrips;
+        }
+
+        CHECK(work.IsOk() == (expected == PlantGraphProblemKind::BadSettings));
+        CHECK(problem.kind == expected);
     }
 
     CHECK(catalog.Find(env.Intern("Plant.Missing")) == nullptr);

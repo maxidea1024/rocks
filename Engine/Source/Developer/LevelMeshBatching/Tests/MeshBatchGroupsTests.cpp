@@ -1,4 +1,4 @@
-#include "../Private/MeshBatchGroups.h"
+#include <LevelMeshBatching/MeshBatchGroups.h>
 
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>

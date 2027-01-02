@@ -6,7 +6,7 @@
 
 `RocksStrata [프로젝트] --run=<명령>`(40.14절)을 에디터 기능 모듈이 늘릴 수 있게 한다. 레벨을 열어 고치고 저장하는 일을 창 없이 한다. 첫 사용자는 지형의 높이 파일 가져오기와 내보내기다([지형](../Terrain/08-ImportExport.ko.md) 8.9.8절 TN7g5).
 
-상태: 개정 2(2026-12-26 — 장면을 그리는 명령, 55.3.1절), 개정 1(2026-12-24 — 설계와 구현).
+상태: 개정 3(2027-01-02 — 멈춤 요청), 개정 2(2026-12-26 — 장면을 그리는 명령, 55.3.1절), 개정 1(2026-12-24 — 설계와 구현).
 
 ### 55.1 확인한 UE 5.8 사실
 
@@ -25,17 +25,18 @@
 | STD403 | 설정은 사람 없는 실행의 규칙(사용자 층 없음)으로 세운다 | 결과가 기계의 사용자 설정에 따라 달라지지 않는다 |
 | STD404 | 명령이 `needsScene`으로 등록하면 그래픽 장치, 렌더 lane, 장면 연결을 창 없이 연다. 열지 못하면 명령을 부르지 않고 1이다(UE `IsAllowCommandletRendering`) | 지형의 grass map처럼 머티리얼을 그려야 나오는 값이 있다. 필요 없는 명령은 장치와 셰이더를 기다리지 않는다 |
 | STD405 | 프레임 루프 밖의 그리기는 `ShellSceneRendering::Advance` 하나로 한다 | 저장 직전(창이 있는 셸)과 명령이 같은 길을 쓴다. 창의 배치나 입력은 그 안에서 돌지 않는다 |
+| STD453 | 명령이 `stopsOnRequest`로 등록하면 그 명령을 돌리는 동안에만 첫 Ctrl-C를 멈추라는 요청으로 받는다. 명령은 `ShellCommandletContext::IsStopRequested()`로 묻는다. 두 번째 Ctrl-C는 바로 끝낸다. 멈춘 명령의 종료 코드는 130(`CommandletCancelledExitCode`)이다 | 오래 굽는 명령(`bake-hlod`)은 하던 것 하나를 마치고 이어 할 수 있게 멈춰야 한다. 묻지 않는 명령과 모듈을 싣는 동안은 지금처럼 첫 Ctrl-C로 끝난다. 다 끝난 0과 구별되어야 스크립트가 이어 할지 안다 |
 
 ### 55.3 등록과 실행
 
 기능 모듈이 쓰는 것은 셋이다(EditorFramework `Shell/`).
 
-- `CommandletExtension{name, run, needsScene, lease}`: 이름은 소문자, 숫자, `-`다. 빈 이름, 그 밖의 글자, 함수 없음은 InvalidArgument이고 같은 이름은 AlreadyExists다.
-- `ShellCommandletContext`: 할당자, 에셋 세션, 레벨 세션, 편집 World 서비스, 출력, 장면 렌더 서비스(`needsScene`이 아니면 null). `Print(stream, format, …)`가 한 줄을 쓴다.
+- `CommandletExtension{name, run, needsScene, stopsOnRequest, lease}`: 이름은 소문자, 숫자, `-`다. 빈 이름, 그 밖의 글자, 함수 없음은 InvalidArgument이고 같은 이름은 AlreadyExists다.
+- `ShellCommandletContext`: 할당자, 에셋 세션, 레벨 세션, 편집 World 서비스, 출력, 장면 렌더 서비스(`needsScene`이 아니면 null), 멈춤 요청(`IsStopRequested()`). `Print(stream, format, …)`가 한 줄을 쓴다.
 - `OpenCommandletLevel(context, command, path)`: 논리 경로의 레벨을 열고, 편집 World의 프레임 갱신과 서비스의 프레임 처리를 한 번 한다. 창이 있는 셸에서 첫 프레임이 하는 일이다. 까닭은 표준 오류에 한 줄로 쓴다.
 - `SaveCommandletLevel(context, command, path)`: 편집 뒤에 미룬 World의 일을 처리하고 저장한다. World가 안전 지점에 있지 않으면 저장이 Busy로 실패하므로, 명령은 레벨 세션의 `Save`를 바로 부르지 않는다.
 
-호스트가 쓰는 것은 `EditorShell`의 세 함수다. `CollectCommandlets(out)`는 등록된 이름을 담고, `CommandletNeedsScene(name)`은 장치가 필요한지 알리고, `RunCommandlet(args, output)`은 재료를 만들어 명령을 부르고 정리한다. 명령이 닫지 않은 레벨은 버리고 닫는다. 저장은 명령이 한다.
+호스트가 쓰는 것은 `EditorShell`의 네 함수다. `CollectCommandlets(out)`는 등록된 이름을 담고, `CommandletNeedsScene(name)`은 장치가 필요한지, `CommandletStopsOnRequest(name)`은 멈춤 요청을 묻는지 알리고, `RunCommandlet(args, output)`은 재료를 만들어 명령을 부르고 정리한다. 명령이 닫지 않은 레벨은 버리고 닫는다. 저장은 명령이 한다.
 
 호스트의 순서는 이렇다.
 
@@ -45,7 +46,8 @@
 4. 엔진 셰이더 호스트를 붙이고(셰이더 타입을 등록할 자리 — 컴파일은 하지 않는다) 셸, 런타임, 기능 모듈을 평소 실행과 같은 순서로 싣는다.
 5. 이름이 등록되어 있지 않으면 아는 이름을 모두 적은 Error와 2다.
 6. 장면이 필요한 명령이면 그래픽 backend를 싣고(`--graphics=` — 없으면 평소 실행의 기본값) 셰이더 타입 등록을 닫는다. `--graphics=`는 `--set=`처럼 명령에 넘기지 않는다. 다른 명령에는 싣지 않는다.
-7. 셸이 명령을 부른다. 종료 코드와 출력은 40.14절 5와 6이다. `--project=`는 붙이지 않는다(에셋 세션이 이미 그 프로젝트다).
+7. `stopsOnRequest` 명령이면 부르기 직전에 종료 요청 처리기를 걸고 끝나면 뗀다. 명령이 요청을 처음 알아챈 때 표준 오류에 한 줄로 알린다. 처리기는 표시만 남기고 쓰지 않는다. 걸지 못하면 Warning을 남기고 그대로 돌린다(첫 Ctrl-C가 바로 끝낸다). 셸이 프로젝트와 에셋 세션을 여는 동안에는 묻는 쪽이 없어 알림도 늦다. 그래서 명령은 시작하자마자 한 번 묻는다.
+8. 셸이 명령을 부른다. 종료 코드와 출력은 40.14절 5와 6이다. `--project=`는 붙이지 않는다(에셋 세션이 이미 그 프로젝트다).
 
 #### 55.3.1 장면을 그리는 명령(개정 2)
 
@@ -84,6 +86,7 @@
 |---|---|
 | 등록 | 이름 규칙, 같은 이름, 토큰을 놓은 뒤 사라짐, 목록의 순서 |
 | 부르기 | 인자와 출력과 종료 코드가 그대로 오감, 없는 이름은 NotFound |
+| 멈춤 요청 | 등록한 명령만 받음, 기본과 없는 이름은 거짓, 도는 동안 바뀐 답을 봄, 함수가 없으면 거짓. 실제 Ctrl-C의 첫 요청과 두 번째 요청은 Launch의 시험이 보고, `--run=`의 것은 첫 사용자(`bake-hlod`)와 함께 본다 |
 | 레벨 열기와 저장 | 틀린 경로, 없는 레벨, 레벨이 아닌 에셋의 까닭, 고친 뒤 저장하고 다시 연 값 |
 | `Advance` | 에셋 갱신을 부름, picking 답과 시험 프레임이 다음 `Frame`까지 남음, 안에서 다시 부르기, 연결이 없을 때 무동작 |
 | 장면을 그리는 명령(프로세스) | 창 없이 grass map을 만들고 저장함, 두 번째 실행은 할 일이 없음, 없는 backend 이름은 1 |
@@ -93,5 +96,6 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2027-01-02 | 멈춤 요청(STD453). 첫 사용자는 `bake-hlod`다(HLOD 설계 3.7.2절) |
 | 2 | 2026-12-26 | 장면을 그리는 명령(55.3.1절, STD404, STD405). 첫 사용자는 `terrain-grass`다([지형](../Terrain/06-Grass.ko.md) 6.8.2절 TN11d2) |
 | 1 | 2026-12-24 | 처음 |

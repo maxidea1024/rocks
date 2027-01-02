@@ -35,6 +35,7 @@
 #include <NetCommandlets/NetReportCommandlet.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
+#include <PlantGraphExport/PlantExportCommand.h>
 #include <PlumeCommandlets/PlumeRefreshStaticValuesCommandlet.h>
 #include <PoseRetargetCommandlets/ClipRetargetCommandlet.h>
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
@@ -588,6 +589,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
     registered = registry.Register({ClipRetargetName, "Make animation clips for another mesh.",
                                     &RunClipRetargetCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({PlantExportName, "Make the meshes of plant graphs.",
+                                    &RunPlantExportCommand, &assetContext});
     if (!registered) {
         return 1;
     }

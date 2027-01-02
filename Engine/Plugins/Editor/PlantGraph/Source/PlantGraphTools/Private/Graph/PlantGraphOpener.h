@@ -66,6 +66,9 @@ private:
     Source Fail(PlantGraphProblemKind kind, Guid node, uint32 graph) noexcept;
     // id를 담은 주 그래프의 노드다(접힌 노드 안이면 가장 바깥의 접힌 노드). 없으면 None이다.
     uint32 FindOutermost(Guid id) const noexcept;
+    // 설정에 따라 닫힌 핀(PlantNodeType::openInputs)으로 들어오는 간선인지다. 오류: 할당 실패.
+    Result<bool> IsIntoClosedPin(const nodegraph::GraphEdge& edge,
+                                 const nodegraph::GraphNode& node) const noexcept;
     // targets_와 그 앞의 노드만 담은 주 그래프의 사본을 만든다.
     Result<void> KeepNeeded(nodegraph::Graph& kept) noexcept;
     // 펼 수 없는 접힌 노드를 모두 problems에 더한다.

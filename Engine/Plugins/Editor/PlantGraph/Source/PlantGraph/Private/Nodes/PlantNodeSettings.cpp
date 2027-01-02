@@ -3,8 +3,10 @@
 #include <Core/Math/MathUtility.h>
 #include <PlantGraph/Nodes/PlantAuxinNodeSettings.h>
 #include <PlantGraph/Nodes/PlantBifurcationNodeSettings.h>
+#include <PlantGraph/Nodes/PlantBoneReductionSettings.h>
 #include <PlantGraph/Nodes/PlantCarveSettings.h>
 #include <PlantGraph/Nodes/PlantDirectionalNodeSettings.h>
+#include <PlantGraph/Nodes/PlantExportSettings.h>
 #include <PlantGraph/Nodes/PlantGravitySettings.h>
 #include <PlantGraph/Nodes/PlantPhototropismNodeSettings.h>
 #include <PlantGraph/Nodes/PlantPhyllotaxyNodeSettings.h>
@@ -53,6 +55,29 @@ Result<void> PlantSeedSettings::Validate(const PlantSeedSettings& settings) noex
                         IsSettingWithin(settings.avoidanceCenterReduction, 0.0f, 1.0f));
 }
 
+Result<void> PlantExportSettings::TryCopyFrom(const PlantExportSettings& other) noexcept {
+    if (auto copied = folder.TryAssign(other.folder.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = assetName.TryAssign(other.assetName.View()); !copied) {
+        return copied;
+    }
+
+    existingAsset = other.existingAsset;
+    meshType = other.meshType;
+    exportFoliage = other.exportFoliage;
+    createAssembly = other.createAssembly;
+    shapePreservation = other.shapePreservation;
+    collision = other.collision;
+    return Result<void>::Success();
+}
+
+Result<void>
+PlantExportSettings::Validate([[maybe_unused]] const PlantExportSettings& settings) noexcept {
+    return Result<void>::Success();
+}
+
 Result<void> PlantGravitySettings::Validate(const PlantGravitySettings& settings) noexcept {
     return SettingCheck(IsSettingWithin(settings.gravity, 0.0f, 10.0f) &&
                         settings.direction.IsFinite() &&
@@ -63,6 +88,11 @@ Result<void> PlantSlopeSettings::Validate(const PlantSlopeSettings& settings) no
     return SettingCheck(IsSettingWithin(settings.slopeAngle, -90.0f, 90.0f) &&
                         IsSettingWithin(settings.slopeDirection, -180.0f, 180.0f) &&
                         IsSettingWithin(settings.bendStrength, 0.0f, 100.0f));
+}
+
+Result<void>
+PlantBoneReductionSettings::Validate(const PlantBoneReductionSettings& settings) noexcept {
+    return SettingCheck(IsSettingWithin(settings.strength, 0.0f, 1.0f));
 }
 
 Result<void> PlantScaleSettings::Validate(const PlantScaleSettings& settings) noexcept {

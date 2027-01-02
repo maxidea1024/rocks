@@ -1,11 +1,16 @@
-#include "../Private/MeshBatchRecord.h"
 #include "MeshBatchTestScene.h"
 
+#include <LevelMeshBatching/MeshBatchRecord.h>
+#include <LevelMeshBatchingTestFixtures/DerivedMeshComponent.generated.h>
+#include <LevelMeshBatchingTestFixtures/LevelMeshBatchingTestFixtures.module.generated.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Serialization/Record.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 
 #include <stdio.h>
 
@@ -20,6 +25,7 @@ using mesh_batch::ComponentRecord;
 using mesh_batch::ComponentRecorder;
 using mesh_batch::OwnerValues;
 using mesh_batch::SkippedFieldNames;
+using mesh_batch_fixture::DerivedMeshComponent;
 
 constexpr uint64 AuthorSalt = 90;
 // StaticMeshComponent가 저장하는 값의 개수가 이보다 적으면 도는 방법이 잘못된 것이다.
@@ -345,6 +351,165 @@ TEST(MeshBatchRecord_IgnoredFieldsDoNotSplit) {
 
     const ObjectHandle root = RootOf(author.GetWorld(), host);
     CHECK(BatchErrorOf(recorder.Encode(root, OwnerValues{}, third)) == ErrorCode::TypeMismatch);
+}
+
+// 기본값으로 되돌릴 필드는 기준을 나누지 않고 클래스 기본값으로 남는다. 보정보다 앞선다.
+TEST(MeshBatchRecord_ResetFieldsTakeTheClassDefault) {
+    MeshBatchScene scene("mesh-batch-reset");
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    // 프로필을 정하면 메시의 충돌을 쓰는 설정도 꺼진다.
+    constexpr StringView Reset[] = {"collisionProfileName", "bodySettings", "disableCollision",
+                                    "useDefaultCollision"};
+    ComponentRecorder recorder(allocator);
+    REQUIRE(recorder.Open(author.GetWorld(), {.resetFields = Reset}));
+    const ObjectHandle plain = author.Mesh(ChairMesh, Transform{});
+    const ObjectHandle other = author.Mesh(ChairMesh, Transform{});
+    CHECK(author.Edit<StaticMeshComponent>(other, [](StaticMeshComponent& value) noexcept {
+        return value.SetCollisionProfileName("NoCollision");
+    }));
+    ComponentRecord first(allocator);
+    ComponentRecord second(allocator);
+    REQUIRE(recorder.Encode(plain, OwnerValues{}, first));
+    OwnerValues withoutCollision;
+    withoutCollision.disablesCollision = true;
+    REQUIRE(recorder.Encode(other, withoutCollision, second));
+    CHECK((!first.skipped && !second.skipped && !first.bytes.IsEmpty()));
+    CHECK(SameBytes(first.bytes.View(), second.bytes.View()));
+
+    // 고르지 않은 필드는 그대로 나눈다.
+    CHECK(author.Edit<StaticMeshComponent>(
+        other, [](StaticMeshComponent& value) noexcept { value.SetCastShadow(false); }));
+    REQUIRE(recorder.Encode(other, withoutCollision, second));
+    CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
+
+    // 기본 선택지는 충돌도 나눈다.
+    ComponentRecorder strict(allocator);
+    REQUIRE(strict.Open(author.GetWorld()));
+    CHECK(author.Edit<StaticMeshComponent>(
+        other, [](StaticMeshComponent& value) noexcept { value.SetCastShadow(true); }));
+    REQUIRE(strict.Encode(plain, OwnerValues{}, first));
+    REQUIRE(strict.Encode(other, OwnerValues{}, second));
+    CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
+
+    constexpr StringView Unknown[] = {"noSuchField"};
+    CHECK(BatchErrorOf(strict.Open(author.GetWorld(), {.resetFields = Unknown})) ==
+          ErrorCode::NotFound);
+}
+
+// 이벤트를 묶은 컴포넌트는 묶지 않지만, 참조를 비우기로 하면 묶지 않은 것과 같은 기준이다.
+TEST(MeshBatchRecord_DroppedReferencesDoNotRefuse) {
+    MeshBatchScene scene("mesh-batch-dropped");
+    REQUIRE(scene.ready);
+    REQUIRE(generated::LevelMeshBatchingTestFixtures::RegisterModuleTypes(scene.scene.env.modules));
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    World& world = author.GetWorld();
+    const ObjectHandle host = author.Host(Transform{});
+    const ObjectHandle listener =
+        author.AttachMesh<DerivedMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle plain = author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle publisher =
+        author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    auto handler = scene.scene.env.types.FindFunctionByName(
+        GeneratedType<DerivedMeshComponent>::Id(), "OnNeighborWake");
+    REQUIRE(handler);
+    CHECK(author.Edit<StaticMeshComponent>(publisher, [&](StaticMeshComponent& value) noexcept {
+        CHECK(value.componentWake.TryBind(world.Objects(), world.Access(), listener,
+                                          handler.Value().Schema().id));
+    }));
+
+    ComponentRecord expected(allocator);
+    ComponentRecord record(allocator);
+    ComponentRecorder strict(allocator);
+    REQUIRE(strict.Open(world));
+    REQUIRE(strict.Encode(publisher, OwnerValues{}, record));
+    CHECK((record.skipped && record.reason == MeshBatchSkipReason::ObjectReference));
+
+    ComponentRecorder dropping(allocator);
+    REQUIRE(dropping.Open(world, {.dropsReferences = true}));
+    REQUIRE(dropping.Encode(plain, OwnerValues{}, expected));
+    REQUIRE(dropping.Encode(publisher, OwnerValues{}, record));
+    CHECK((!record.skipped && !record.bytes.IsEmpty()));
+    CHECK(SameBytes(record.bytes.View(), expected.bytes.View()));
+}
+
+// 파생 클래스는 고를 때만 받고, 기준은 기반 클래스와 같다.
+TEST(MeshBatchRecord_DerivedClassesShareTheBaseRecord) {
+    MeshBatchScene scene("mesh-batch-derived");
+    REQUIRE(scene.ready);
+    REQUIRE(generated::LevelMeshBatchingTestFixtures::RegisterModuleTypes(scene.scene.env.modules));
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    const ObjectHandle host = author.Host(Transform{});
+    const ObjectHandle plain = author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle derived =
+        author.AttachMesh<DerivedMeshComponent>(host, ChairMesh, Transform{});
+    ComponentRecord expected(allocator);
+    ComponentRecord record(allocator);
+    ComponentRecorder strict(allocator);
+    REQUIRE(strict.Open(author.GetWorld()));
+    REQUIRE(strict.Encode(plain, OwnerValues{}, expected));
+    CHECK(BatchErrorOf(strict.Encode(derived, OwnerValues{}, record)) == ErrorCode::TypeMismatch);
+
+    ComponentRecorder accepting(allocator);
+    REQUIRE(accepting.Open(author.GetWorld(), {.acceptsDerived = true}));
+    REQUIRE(accepting.Encode(derived, OwnerValues{}, record));
+    CHECK((!record.bytes.IsEmpty() && SameBytes(record.bytes.View(), expected.bytes.View())));
+}
+
+// 스플라인 메시는 자기 클래스의 record로 옮긴다. 휨과 그리기 거리가 그대로 남는다.
+TEST(MeshBatchRecord_SplineMeshesKeepTheirOwnClass) {
+    MeshBatchScene scene("mesh-batch-spline");
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.scene.env.allocator;
+    LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+    REQUIRE(author.ready);
+    const ObjectHandle host = author.Host(Transform{});
+    const ObjectHandle straight =
+        author.AttachMesh<SplineMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle bent = author.AttachMesh<SplineMeshComponent>(host, ChairMesh, Transform{});
+    const ObjectHandle plain = author.AttachMesh<StaticMeshComponent>(host, ChairMesh, Transform{});
+    CHECK(author.Edit<SplineMeshComponent>(bent, [](SplineMeshComponent& value) noexcept {
+        return value.SetEndPosition(Vec3d(300.0, 50.0, 0.0));
+    }));
+    ComponentRecorder recorder(allocator);
+    REQUIRE(recorder.Open(author.GetWorld(), {.target = GeneratedType<SplineMeshComponent>::Id()}));
+    ComponentRecord first(allocator);
+    ComponentRecord second(allocator);
+    REQUIRE(recorder.Encode(straight, OwnerValues{}, first));
+    REQUIRE(recorder.Encode(bent, OwnerValues{}, second));
+    CHECK(!SameBytes(first.bytes.View(), second.bytes.View()));
+    CHECK(BatchErrorOf(recorder.Encode(plain, OwnerValues{}, first)) == ErrorCode::TypeMismatch);
+
+    ObjectRecordReferences references;
+    references.number = [](ObjectHandle, bool, void*) noexcept {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    };
+    World& world = author.GetWorld();
+    auto source = EncodeObjectRecord(allocator, world.Objects(), world.Access(), bent, references,
+                                     ObjectRecordOptions{});
+    REQUIRE(source);
+    const TypeSchema& schema = GeneratedType<SplineMeshComponent>::Schema();
+    usize compared = 0;
+    for (const FieldSchema& field : schema.fields) {
+        if (ToolNameOf(field) != "splineParams" && ToolNameOf(field) != "minDrawDistance") {
+            continue;
+        }
+
+        Array<uint8> original(allocator);
+        Array<uint8> carried(allocator);
+        REQUIRE(ReadPayload(allocator, source.Value().View(), schema, field.id, original));
+        REQUIRE(ReadPayload(allocator, second.bytes.View(), schema, field.id, carried));
+        CHECK(SameBytes(original.View(), carried.View()));
+        ++compared;
+    }
+
+    CHECK(compared == 2);
 }
 
 } // namespace rocks::mesh_batch_test::mesh_batch_record_file

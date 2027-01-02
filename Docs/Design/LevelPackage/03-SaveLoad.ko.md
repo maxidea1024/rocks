@@ -77,6 +77,8 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage&, ConstructionContext&,
 
 **인스턴스로 열기**(`OpenLevelInstance(world, asset, {transform, instance})`, 개정 28): 도구가 레벨 안의 레벨 인스턴스를 펼쳐 읽기만 할 때 쓴다([Prefab 16.43.2절](../Prefab/35-Pf9cMeshBatch.ko.md) MB5). 아래 열기와 같은 단계를 밟되, 레벨 Transform과 인스턴스 Guid를 편입에 넘기고, 주 Level이 되지 않으며, WorldSettings를 수리하지 않고, 패키지를 읽기 전용이나 dirty로 바꾸지 않는다. 내용이 온전하지 않으면 결과와 Warning으로 알린다.
 
+**주인 없이 열기**(`OpenLevelDetached(world, asset)`, 개정 36): 레벨의 내용을 이어받아 **다른 에셋에 저장**할 도구가 쓴다(HLOD 굽기가 앞 HLOD 레벨에서 바뀐 Actor만 갈아 끼워 새 에셋으로 저장한다, Hlod 3.6절). 인스턴스로 열기와 같되 Entity ID를 바꾸지 않고, 편입한 Level에 레벨 에셋과 조명 자료를 적지 않는다(`World::GetLevelAsset`이 빈 값). 저장은 패키지 없는 Level만 다른 에셋에 받으므로(아래 저장 1) 그대로 `SaveLevel`에 새 에셋을 준다. 원본 패키지는 고치지 않는다. 온전하지 않게 열린 것을 저장하면 내용을 잃으므로, 부르는 쪽이 결과의 `readOnly`를 보고 그만둔다.
+
 **열기**(`LevelAssetsEditor::OpenLevel(world, asset)`):
 
 1. `EditorPackageSet`으로 `LevelAsset` 패키지를 연다(Hard·EditorOnly 의존이 함께 읽힌다).

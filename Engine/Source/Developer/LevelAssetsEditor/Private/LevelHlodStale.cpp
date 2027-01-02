@@ -16,16 +16,6 @@ constexpr LogCategory LogLevelHlodStale{"LevelAssets"};
 // 로그에 이름을 적는 셀 수다.
 constexpr uint32 ReportedCellNames = 3;
 
-bool SameGrid(const HlodGridRecord& left, const HlodGridRecord& right) noexcept {
-    const StreamingGrid& a = left.grid;
-    const StreamingGrid& b = right.grid;
-    return a.name == b.name && a.cellSize == b.cellSize && a.loadingRange == b.loadingRange &&
-           a.origin == b.origin && a.is2D == b.is2D && a.priority == b.priority &&
-           left.sourceGrid == right.sourceGrid &&
-           left.sourceLoadingRange == right.sourceLoadingRange && left.stage == right.stage &&
-           left.spatiallyLoaded == right.spatiallyLoaded;
-}
-
 // 레벨 하나의 비교다.
 class HlodStaleCheck {
 public:
@@ -164,8 +154,8 @@ private:
         }
 
         for (usize index = 0; index < uses.Size(); ++index) {
-            gridsChanged_ = gridsChanged_ || !SameGrid(plan.grids[plan.gridOfUse[index]],
-                                                       state_.grids[bakedGrids[index]]);
+            gridsChanged_ = gridsChanged_ ||
+                            !(plan.grids[plan.gridOfUse[index]] == state_.grids[bakedGrids[index]]);
         }
 
         return Result<void>::Success();

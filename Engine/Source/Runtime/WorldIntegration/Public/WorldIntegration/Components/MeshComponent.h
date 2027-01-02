@@ -159,8 +159,9 @@ public:
     // 먼저 그 에셋으로 SetMaterial한다. 이미 런타임 머티리얼이면 그것을 돌려주고, 아니면 지금
     // 머티리얼(override, 메시 슬롯 순)을 부모로 만든다. 사용자는 이 컴포넌트다(더 오래 쓰려면
     // AddRuntimeMaterialUser). 오류: 머티리얼이 없음(메시를 읽기 전 포함) NotFound, 나머지는
-    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다). 제
-    // 런타임 머티리얼을 만드는 파생(WorldWidgetComponent)은 재정의해 그것을 돌려준다.
+    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(장면이 없어
+    // NotReady여도 — UE와 같다). 제 런타임 머티리얼을 만드는 파생(WorldWidgetComponent)은 재정의해
+    // 그것을 돌려준다.
     virtual Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index,
                                                             AssetId source = {}) noexcept;
 

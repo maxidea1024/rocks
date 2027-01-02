@@ -62,6 +62,16 @@ bool ShellExtensions::CommandletNeedsScene(StringView name) const noexcept {
     return false;
 }
 
+bool ShellExtensions::CommandletStopsOnRequest(StringView name) const noexcept {
+    for (const CommandletEntry& entry : commandlets_) {
+        if (entry.extension.name == name) {
+            return entry.extension.stopsOnRequest;
+        }
+    }
+
+    return false;
+}
+
 StringView ShellExtensions::CommandletNameAt(usize index) const noexcept {
     return index < commandlets_.Size() ? commandlets_[index].extension.name : StringView();
 }

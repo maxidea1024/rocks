@@ -58,6 +58,10 @@ public:
     Result<LevelOpenResult> OpenLevelInstance(AssetId level, const LevelInstanceOpen& instance,
                                               AssetDiagnostic* failure) noexcept;
 
+    // 레벨의 내용을 어느 패키지의 것도 아닌 Level로 연다(다른 에셋에 저장할 때). 오류:
+    // rocks::OpenLevelDetached의 오류, World::Settle의 오류(위와 같이 이 World를 버린다).
+    Result<LevelOpenResult> OpenLevelDetached(AssetId level, AssetDiagnostic* failure) noexcept;
+
     // 아래 둘은 Open이 성공한 뒤에 쓴다.
     World& Get() noexcept {
         return *world_;

@@ -173,6 +173,11 @@ TEST(PlantMeshBuilderNode_EveryLayerHasAPin) {
         }
 
         CHECK(pins == 1 && type.inputs.IsEmpty() && IsPlantSettingsPin(type.output));
+        if (type.output == PlantPinType::PlantProfile || type.output == PlantPinType::BarkSheet) {
+            // 에셋이 있어야 하는 노드다(PlantSurfaceNodeTests.cpp).
+            continue;
+        }
+
         auto work = type.makeWork({env.allocator, env.objects, env.objects.OwnerAccess(), {}});
         REQUIRE(work);
         Array<PlantGraphProblem> warnings(env.allocator);

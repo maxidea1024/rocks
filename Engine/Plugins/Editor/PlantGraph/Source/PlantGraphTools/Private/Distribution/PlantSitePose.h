@@ -3,6 +3,7 @@
 #include "../Growth/PlantRandom.h"
 #include "PlantBranchReader.h"
 
+#include <Core/Math/Quaternion.h>
 #include <PlantGraph/Distribution/PlantOrientationSettings.h>
 
 // 놓은 것이 향할 쪽이다(Docs/Design/Foliage 17.14절 — UE ApplyVectorSettings).
@@ -31,6 +32,9 @@ struct PlantSiteDraw {
 void OrientPlantSite(const PlantOrientationSettings& settings, const PlantBranchSpot& spot,
                      const PlantSiteGradients& gradients, bool isTip, const PlantSiteDraw& draw,
                      PlantSitePose& pose) noexcept;
+
+// 뻗는 쪽이 놓는 것의 +Z, 정면이 +Y인 회전이다.
+Quat RotationOfPlantSite(const PlantSite& site) noexcept;
 
 // 빛의 방향을 읽는 설정인지다.
 bool UsesPlantLight(const PlantOrientationSettings& settings) noexcept;

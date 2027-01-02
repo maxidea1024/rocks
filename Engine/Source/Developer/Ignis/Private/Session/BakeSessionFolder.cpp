@@ -1,7 +1,6 @@
 #include "BakeSessionFolder.h"
 
 #include "../IgnisAllocator.h"
-#include "../LevelBakeDirectory.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
@@ -12,6 +11,8 @@
 #include <Core/Guid.h>
 #include <Core/Text/StringBuilder.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <LevelAssetsEditor/LevelBakeDirectory.h>
+#include <Platform/File.h>
 
 namespace rocks::bake_session {
 
@@ -42,42 +43,6 @@ Result<void> MakeDirectory(StringView path) noexcept {
     const platform::FileStatus made =
         platform::MakeDirectoryTree(platform::PhysicalFileSystem(), path.Data(), path.ByteCount());
     return made ? Result<void>::Success() : Result<void>::Failure(FileErrorCode(made));
-}
-
-// level의 잠금 파일을 잡아 두 배열의 끝에 더한다. 다른 곳에서 쥐고 있으면 거짓이다.
-Result<bool> LockLevel(StringView intermediateDirectory, const AssetId& level,
-                       Array<UniquePtr<platform::FileLock>>& locks,
-                       Array<AssetId>& levels) noexcept {
-    auto directory = detail::LevelBakeDirectory(intermediateDirectory, level);
-    if (!directory) {
-        return Result<bool>::Failure(directory.Error());
-    }
-
-    if (auto made = MakeDirectory(directory.Value().View()); !made) {
-        return Result<bool>::Failure(made.Error());
-    }
-
-    auto path = TryFormat(detail::IgnisAllocator(), "{}/bake.lock", directory.Value().View());
-    auto lock = UniquePtr<platform::FileLock>::TryMake(detail::IgnisAllocator());
-    if (!path || !lock) {
-        return Result<bool>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    const StringView file = path.Value().View();
-    const platform::FileStatus acquired = lock.Value()->Acquire(file.Data(), file.ByteCount(), 0);
-    if (acquired.code == platform::FileCode::Busy) {
-        return Result<bool>::Success(false);
-    }
-
-    if (!acquired) {
-        return Result<bool>::Failure(FileErrorCode(acquired));
-    }
-
-    if (!locks.TryPushBack(Move(lock.Value())) || !levels.TryPushBack(level)) {
-        return Result<bool>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<bool>::Success(true);
 }
 
 // name이 revisions 가운데 하나의 폴더 이름인지다.
@@ -121,8 +86,8 @@ BakeRevisionFolder::BakeRevisionFolder() noexcept
 }
 
 BakeSessionFolder::BakeSessionFolder() noexcept
-    : locks_(detail::IgnisAllocator()), locked_(detail::IgnisAllocator()),
-      intermediateDirectory_(detail::IgnisAllocator()), ownerDirectory_(detail::IgnisAllocator()) {
+    : locks_(detail::IgnisAllocator()), intermediateDirectory_(detail::IgnisAllocator()),
+      ownerDirectory_(detail::IgnisAllocator()) {
 }
 
 Result<void> BakeSessionFolder::Lock(StringView intermediateDirectory, Span<const AssetId> levels,
@@ -133,7 +98,7 @@ Result<void> BakeSessionFolder::Lock(StringView intermediateDirectory, Span<cons
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto directory = detail::LevelBakeDirectory(intermediateDirectory, owner);
+    auto directory = LevelBakeDirectory(intermediateDirectory, owner);
     if (!directory) {
         return Result<void>::Failure(directory.Error());
     }
@@ -151,7 +116,7 @@ Result<void> BakeSessionFolder::LockMore(Span<const AssetId> levels, AssetId& bu
     // 여러 Level을 굽는 두 프로세스가 서로를 기다리지 않도록 늘 같은 순서로, 기다리지 않고 잡는다.
     Array<AssetId> sorted(detail::IgnisAllocator());
     for (const AssetId& level : levels) {
-        if (locked_.Contains(level)) {
+        if (Holds(level)) {
             continue;
         }
 
@@ -165,14 +130,12 @@ Result<void> BakeSessionFolder::LockMore(Span<const AssetId> levels, AssetId& bu
     });
     const usize held = locks_.Size();
     for (const AssetId& level : sorted) {
-        auto locked = LockLevel(intermediateDirectory_.View(), level, locks_, locked_);
+        auto locked = LockLevel(level);
         if (locked && locked.Value()) {
             continue;
         }
 
-        // 메모리가 모자라 잠금만 더한 때도 있다.
         (void)locks_.TryRemoveAt(held, locks_.Size() - held);
-        (void)locked_.TryRemoveAt(held, locked_.Size() - held);
         if (!locked) {
             return Result<void>::Failure(locked.Error());
         }
@@ -182,6 +145,34 @@ Result<void> BakeSessionFolder::LockMore(Span<const AssetId> levels, AssetId& bu
     }
 
     return Result<void>::Success();
+}
+
+bool BakeSessionFolder::Holds(const AssetId& level) const noexcept {
+    for (const UniquePtr<LevelBakeLock>& lock : locks_) {
+        if (lock->Level() == level) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<bool> BakeSessionFolder::LockLevel(const AssetId& level) noexcept {
+    auto lock = UniquePtr<LevelBakeLock>::TryMake(detail::IgnisAllocator());
+    if (!lock) {
+        return Result<bool>::Failure(lock.Error());
+    }
+
+    auto held = lock.Value()->TryAcquire(intermediateDirectory_.View(), level);
+    if (!held || !held.Value()) {
+        return held;
+    }
+
+    if (auto pushed = locks_.TryPushBack(Move(lock.Value())); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<void> BakeSessionFolder::Open(const ContentHash& revision, Span<const uint8> scene,

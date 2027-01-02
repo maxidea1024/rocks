@@ -151,6 +151,43 @@ TEST(ShellCommandlet_RunsWithArguments) {
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
 }
 
+// 멈춤 요청을 묻겠다고 등록한 명령만 호스트가 Ctrl-C를 요청으로 받는다(기본과 없는 이름은 거짓).
+// 답은 호스트의 함수가 하고, 함수가 없으면 요청이 없는 것이다. 명령은 도는 동안 바뀐 답을 본다.
+TEST(ShellCommandlet_SeesStopRequest) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CommandletScene scene(env);
+    REQUIRE(scene.ready);
+    static bool isStopping = false;
+    isStopping = false;
+    ShellExtensions extensions(env.allocator);
+    auto token = extensions.RegisterCommandlet(
+        {.name = CommandName,
+         .run = CommandletExtension::Run::CreateLambda([](ShellCommandletContext& given,
+                                                          Span<const StringView>) noexcept {
+             const bool before = given.IsStopRequested();
+             isStopping = true;
+             return Result<int32>::Success((before ? 2 : 0) + (given.IsStopRequested() ? 1 : 0));
+         }),
+         .stopsOnRequest = true});
+    REQUIRE(token);
+
+    auto plain = extensions.RegisterCommandlet({.name = "plain", .run = EmptyRun()});
+    REQUIRE(plain);
+    CHECK(extensions.CommandletStopsOnRequest(CommandName) &&
+          !extensions.CommandletStopsOnRequest("plain") &&
+          !extensions.CommandletStopsOnRequest("missing"));
+
+    ShellCommandletContext context = scene.Context();
+    const auto unasked = extensions.RunCommandlet(CommandName, context, {});
+    CHECK(unasked && unasked.Value() == 0);
+
+    isStopping = false;
+    context.isStopRequested = []() noexcept { return isStopping; };
+    const auto asked = extensions.RunCommandlet(CommandName, context, {});
+    CHECK(asked && asked.Value() == 1);
+}
+
 TEST(ShellCommandlet_RefusesWrongLevels) {
     AssetEnv env;
     REQUIRE(env.Ready());

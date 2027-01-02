@@ -81,6 +81,11 @@ Result<LevelOpenResult> EditorLevelWorld::OpenLevelInstance(AssetId level,
         rocks::OpenLevelInstance(allocator_, *packages_, *world_, level, instance, failure));
 }
 
+Result<LevelOpenResult> EditorLevelWorld::OpenLevelDetached(AssetId level,
+                                                            AssetDiagnostic* failure) noexcept {
+    return Settled(rocks::OpenLevelDetached(allocator_, *packages_, *world_, level, failure));
+}
+
 Result<LevelOpenResult> EditorLevelWorld::Settled(Result<LevelOpenResult> opened) noexcept {
     if (!opened || world_->IsSettled()) {
         return opened;
