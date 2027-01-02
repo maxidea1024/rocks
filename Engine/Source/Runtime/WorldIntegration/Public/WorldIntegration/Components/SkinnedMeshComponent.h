@@ -178,6 +178,11 @@ public:
     //   const Transform hand = mesh.SocketTransform(gripName, SocketSpace::World);
     Transform SocketTransform(Name socket, SocketSpace space) const noexcept;
 
+    bool HasAnySockets() const noexcept override;
+
+    // 소켓 다음에 본을 더한다. 메시를 읽기 전에는 더하지 않는다.
+    Result<void> CollectSockets(Array<ComponentSocket>& out) const noexcept override;
+
     // 이름 원문의 소켓·본이 있는지다(부착 hook — 원문은 사본의 이름 pool에서 찾는다).
     bool HasSocket(StringView socket) const noexcept override;
 

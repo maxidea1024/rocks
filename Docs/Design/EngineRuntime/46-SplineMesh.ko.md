@@ -153,7 +153,6 @@ Ignis는 정적 메시를 월드 행렬 하나로 넣는다. 이 컴포넌트는
 | `VirtualTextureMainPassMaxDrawDistance` | [가상 텍스처](../VirtualTexture/08-PrimitivesTerrain.ko.md) 8.1절(VT4) |
 | `HLODLayer` override·`IsRelevantForSplinePartitioning` | CR36·CM19 |
 | `CachedMeshBodySetupGuid`·`FSplineMeshInstanceData` | 충돌은 반영 때 다시 만든다. 구성 스크립트 재실행은 필드 값이 대신한다 |
-| 소켓 | Rocks `StaticMeshComponent`에 아직 소켓 조회가 없다. 생기면 단면으로 옮긴다(`SliceAt`) |
 
 ### 46.10 단계, 결정, 시험
 
