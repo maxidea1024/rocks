@@ -90,6 +90,7 @@ enum class PolyteSceneOffsets : rocks::uint8 {
     Moving,
     // 왼쪽 구만 꺼진다.
     Mixed,
+    // 왼쪽 구는 거리로, 오른쪽 구는 인스턴스의 설정으로 꺼진다.
     Stopped
 };
 
@@ -468,6 +469,8 @@ struct PolyteSceneImages {
     rocks::uint32 microTriangles = 0;
     // 머티리얼이 깊이를 그리는 (cluster, bin) 쌍의 수다.
     rocks::uint32 materialClusters = 0;
+    // 소프트웨어 래스터가 그린 cluster의 수다.
+    rocks::uint32 softwareClusters = 0;
     // 그림자 atlas의 목록 하나가 나눈 patch의 수 가운데 가장 큰 것이다.
     rocks::uint32 shadowPatches = 0;
 };
@@ -507,6 +510,8 @@ void CheckPolyteSceneFadedDisplacement(const PolyteSceneImages& faded,
                                        const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
 // run.offsets에 맞는 구 object의 WPO를 끄는 거리(cm)다. 0이면 끄지 않는다.
 double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
+// 구 object의 WPO를 인스턴스의 설정으로 켜는가다(evaluateWorldPositionOffset).
+bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, rocks::uint32 object) noexcept;
 // WPO가 꺼진 구만 고정 기능으로 그렸는지와, WPO가 그림을 바꿨는지를 본다(Polyte 5.7.4절).
 void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
                              const PolyteSceneImages& stopped, PolyteSceneCheck check) noexcept;

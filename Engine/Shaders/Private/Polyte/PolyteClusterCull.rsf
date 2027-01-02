@@ -262,7 +262,9 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
         if (projected > threshold || leaf) {
             const PolyteSkinnedBox posed =
                 PolyteClusterBox(row, attachment, page, header, asfloat(center.xyz), extent);
-            const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent);
+            const bool flat = IsPolyteClusterFlat(item, view, object, camera, bend, posed, largestAxis);
+            const PolyteBoxTest box =
+                TestPolyteBox(item, view, object, camera, bend, posed.center, posed.extent, flat);
 #if POLYTE_VIRTUAL_SHADOWS
             // 가려진 것은 그리지 않으므로 다시 그릴 까닭도 없다. 보류한 것은 Post가 적는다.
             if (leaf && projected <= threshold && !box.occluded) {
@@ -277,9 +279,7 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
 
             if (box.visible && !box.occluded) {
                 const uint2 counts = polytePages.Load2(header + PolyteClusterVertexWord * 4u);
-                item.row |= IsPolyteClusterFlat(item, view, object, camera, bend, posed, largestAxis)
-                                ? PolyteDrawsFlat
-                                : 0u;
+                item.row |= flat ? PolyteDrawsFlat : 0u;
                 // 붙임이나 뼈나 곡선이 늘린 모서리도 소프트웨어 래스터의 한계를 넘지 않아야 한다.
                 const float edge = largestAxis * bend.maxStretch *
                                    (f16tof32(center.w >> 16u) * posed.stretch + posed.spread) * view.hardwareScale;

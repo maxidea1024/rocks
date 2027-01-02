@@ -1332,13 +1332,17 @@ double PolyteSceneOffsetDistance(PolyteSceneOffsets offsets, uint32 object) noex
     case PolyteSceneOffsets::Mixed:
         return object == 0 ? Stops : Keeps;
     case PolyteSceneOffsets::Stopped:
-        return Stops;
+        return object == 0 ? Stops : 0.0;
     case PolyteSceneOffsets::None:
     case PolyteSceneOffsets::Moving:
         break;
     }
 
     return 0.0;
+}
+
+bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, uint32 object) noexcept {
+    return offsets != PolyteSceneOffsets::Stopped || object != 1;
 }
 
 void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
@@ -1356,11 +1360,16 @@ void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneI
     }
 
     printf("    scene PY offsets: %u material clusters moving, %u mixed, %u stopped; %u pixels "
-           "covered by one only\n",
-           moving.materialClusters, mixed.materialClusters, stopped.materialClusters, different);
+           "covered by one only; %u, %u, %u software clusters\n",
+           moving.materialClusters, mixed.materialClusters, stopped.materialClusters, different,
+           moving.softwareClusters, mixed.softwareClusters, stopped.softwareClusters);
     check(different > pixels / 100, "scene PY the world position offset moves the surfaces");
     check(stopped.materialClusters == 0,
           "scene PY surfaces whose offset stopped are drawn without their material");
+    // 머티리얼에 최대 변위가 없어, 흔들리는 구의 cluster는 모두 하드웨어로 간다.
+    check(stopped.softwareClusters > mixed.softwareClusters &&
+              mixed.softwareClusters > moving.softwareClusters,
+          "scene PY surfaces whose offset stopped can use the software raster");
     check(mixed.materialClusters != 0 && mixed.materialClusters < moving.materialClusters,
           "scene PY only the surfaces whose offset stopped leave the material raster");
 }

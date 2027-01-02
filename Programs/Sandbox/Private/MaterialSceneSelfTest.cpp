@@ -14356,6 +14356,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
         instance.desc.worldPositionOffsetDisableDistance =
             PolyteSceneOffsetDistance(run.offsets, index);
+        instance.desc.evaluateWorldPositionOffset = PolyteSceneEvaluatesOffset(run.offsets, index);
 
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(
             sectionMaterials[index], PolyteTestShape::SectionCount);
@@ -14480,6 +14481,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 images.patches = statistics.culling.patches;
                 images.microTriangles = statistics.culling.microTriangles;
                 images.materialClusters = statistics.culling.materialClusters;
+                images.softwareClusters = statistics.culling.softwareClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14735,9 +14737,11 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             }
         }
 
+        const bool editor = run.scene == PolyteSceneCase::Editor;
         const bool comparesOffsets = kind == PolyteSceneMeshKind::Static && !run.groups &&
-                                     !run.streamed && run.raster == PolyteSceneRaster::Auto &&
-                                     comparesFaded;
+                                     !run.streamed && !run.sectionStates &&
+                                     run.raster == PolyteSceneRaster::Auto &&
+                                     (comparesFaded || editor);
         if (drawn && !skipped && comparesOffsets) {
             constexpr PolyteSceneOffsets Offsets[] = {
                 PolyteSceneOffsets::Moving, PolyteSceneOffsets::Mixed, PolyteSceneOffsets::Stopped};
@@ -14758,6 +14762,10 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                                            true, removals, images[index], skipped);
                 if (complete) {
                     CheckPolyteScene(images[index], expected, offsetRun, &Check);
+                }
+
+                if (complete && editor) {
+                    CheckPolyteSceneEditor(images[index], expected, offsetRun, &Check);
                 }
             }
 
