@@ -307,7 +307,15 @@ uint32 PixelsWritten(const Array<uint8>& image, usize pixels) noexcept {
     return written;
 }
 
-// WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
+// 그림에 있는 모든 표면이 WPO 머티리얼이라 모두 velocity를 쓴다. 거리로 꺼진 구도 쓰고, 인스턴스의
+// 설정으로 꺼진 구(Stopped의 오른쪽)는 쓰지 않는다. 그림자를 받는 바닥에는 WPO가 없다.
+bool HasOnlyOffsets(const PolyteSceneRun& run) noexcept {
+    return (run.scene == PolyteSceneCase::Still || run.scene == PolyteSceneCase::Editor) &&
+           (run.offsets == PolyteSceneOffsets::Moving || run.offsets == PolyteSceneOffsets::Mixed ||
+            run.offsets == PolyteSceneOffsets::Always);
+}
+
+// WPO 머티리얼을 쓰는 표면과 쓰지 않는 표면이 함께 있고 움직이지 않는 그림이다.
 bool HasStillOffsets(const PolyteSceneRun& run) noexcept {
     return run.scene == PolyteSceneCase::Shadowed || run.scene == PolyteSceneCase::Editor ||
            run.scene == PolyteSceneCase::Cards ||
@@ -712,8 +720,9 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
     // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
-    check(HasStillOffsets(run) ? moving != 0 && moving < covered
-                               : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+    const bool allMoving = run.scene == PolyteSceneCase::Moving || HasOnlyOffsets(run);
+    check(!allMoving && HasStillOffsets(run) ? moving != 0 && moving < covered
+                                             : moving == (allMoving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
     const double count = static_cast<double>(math::Max(covered, 1u));
     for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
@@ -1395,7 +1404,8 @@ bool PolyteSceneEvaluatesOffset(PolyteSceneOffsets offsets, uint32 object) noexc
 }
 
 void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneImages& mixed,
-                             const PolyteSceneImages& stopped, PolyteSceneCheck check) noexcept {
+                             const PolyteSceneImages& stopped, const PolyteSceneRun& run,
+                             PolyteSceneCheck check) noexcept {
     const usize pixels =
         static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
     if (!HasSize(moving, pixels) || !HasSize(stopped, pixels)) {
@@ -1403,13 +1413,22 @@ void CheckPolyteSceneOffsets(const PolyteSceneImages& moving, const PolyteSceneI
         return;
     }
 
+    // 그림자를 받는 바닥은 화면을 다 덮으므로, 구가 옮겨진 것은 법선으로만 보인다.
+    const bool hasFloor = run.scene == PolyteSceneCase::Shadowed;
+    const double normalDifference =
+        ValueRules[static_cast<uint32>(PolyteSceneValue::Normal)].outlier;
     uint32 different = 0;
     for (usize pixel = 0; pixel < pixels; ++pixel) {
-        different += IsCovered(moving, pixel) != IsCovered(stopped, pixel) ? 1u : 0u;
+        const bool moved =
+            hasFloor ? LargestValueDifference(ValueOf(moving, PolyteSceneValue::Normal, pixel),
+                                              ValueOf(stopped, PolyteSceneValue::Normal, pixel)) >
+                           normalDifference
+                     : IsCovered(moving, pixel) != IsCovered(stopped, pixel);
+        different += moved ? 1u : 0u;
     }
 
     printf("    scene PY offsets: %u material clusters moving, %u mixed, %u stopped; %u pixels "
-           "covered by one only; %u, %u, %u software clusters\n",
+           "moved; %u, %u, %u software clusters\n",
            moving.materialClusters, mixed.materialClusters, stopped.materialClusters, different,
            moving.softwareClusters, mixed.softwareClusters, stopped.softwareClusters);
     check(different > pixels / 100, "scene PY the world position offset moves the surfaces");

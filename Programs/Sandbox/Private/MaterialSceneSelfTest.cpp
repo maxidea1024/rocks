@@ -14456,7 +14456,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         constexpr uint32 SurfaceExports = 5;
+        constexpr uint32 VelocityExport = 4;
         constexpr uint32 ExportCount = SurfaceExports + 4;
+        const bool cameraJumped = run.cutMicroTriangles != 0;
         const uint32 exportCount = editor ? ExportCount : SurfaceExports;
         render::RenderHandle exported[ExportCount];
         {
@@ -14514,7 +14516,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                     outputs[0].velocity,       outputs[0].customDepth,
                     outputs[0].editorHitProxy, outputs[0].editorHitProxySection,
                     outputs[0].editorSelection};
+                // 물체를 처음 보인 프레임은 카메라가 한 번에 옮겨 온 프레임이라, 이전 프레임이
+                // 이어지지 않아 velocity가 없다.
+                Check(outputs[0].velocity.IsNull() == cameraJumped,
+                      "scene PY has no velocity only after the camera moved at once");
                 for (uint32 index = 0; ok && index < exportCount; ++index) {
+                    if (cameraJumped && index == VelocityExport) {
+                        continue;
+                    }
+
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
@@ -14553,7 +14563,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                  ReadExported(device, handles, exported[1], pixels * 4, images.gbufferB) &&
                  ReadExported(device, handles, exported[2], pixels * 4, images.gbufferC) &&
                  ReadExported(device, handles, exported[3], pixels * 8, images.sceneColor) &&
-                 ReadExported(device, handles, exported[4], pixels * 8, images.velocity);
+                 (cameraJumped ? images.velocity.TryResize(pixels * 8).IsOk()
+                               : ReadExported(device, handles, exported[VelocityExport], pixels * 8,
+                                              images.velocity));
             if (ok && editor) {
                 ok = ReadExportedDepthStencil(device, handles, exported[SurfaceExports],
                                               gpu.SceneDepthFormat(), pixels, images.customDepth,
@@ -14746,8 +14758,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
                                         slots, content, meshes, partialRun, true, true, removals,
                                         partial, skipped)) {
                         CheckPolyteSceneFadeBoundary(partial, moved, partialRun, &Check);
-                        mixed = mixed ||
-                                (partial.patches > faded.patches && partial.patches < flat.patches);
+                        mixed = mixed || (partial.patches > faded.patches &&
+                                          partial.patches < moved.patches);
                     }
                 }
 
@@ -14788,7 +14800,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             }
 
             if (complete) {
-                CheckPolyteSceneOffsets(images[0], images[1], images[2], &Check);
+                CheckPolyteSceneOffsets(images[0], images[1], images[2], run, &Check);
             }
 
             if (complete && !editor) {
