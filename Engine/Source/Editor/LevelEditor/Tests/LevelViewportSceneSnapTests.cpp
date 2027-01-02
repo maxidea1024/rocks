@@ -2,6 +2,7 @@
 #include "../Private/Viewport/LevelViewportSceneSnap.h"
 #include "LevelViewportDragTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <EditorViewport/EditorViewportSnapping.h>
 #include <World/Environment/DecalActor.generated.h>
