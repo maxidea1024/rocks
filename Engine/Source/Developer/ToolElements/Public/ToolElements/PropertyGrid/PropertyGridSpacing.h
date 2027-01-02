@@ -11,7 +11,7 @@ namespace rocks::ui {
 // - expanderPadding·namePadding·nameExtensionPadding: 펼침 화살표·편집 조건 왼쪽, 이름 왼쪽, 이름
 //   뒤 확장 왼쪽.
 // - categoryNamePadding·categoryBottomPadding: 범주·고급 행 이름 왼쪽, 범주 행 아래.
-// - searchPadding: 검색 줄 네 변과 검색 상자·보기 설정 단추 사이.
+// - searchPadding: 검색 상자의 네 변(보기 설정 단추에는 여백이 없다).
 // - indexGap·elementMenuGap: 원소 이름 "Index"와 "[n]" 사이, 원소 메뉴 단추 앞.
 // - valuePadding·rightPadding: 값 칸, 오른쪽(되돌리기) 열 단추 칸 여백.
 // - warningIconGap·warningPadding: 경고 아이콘과 글 사이, 행 전체 폭 경고 줄의 여백(35.21절).

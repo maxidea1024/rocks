@@ -448,7 +448,7 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - 콤보는 아이콘만이다(UE `CreateShowSubmenu` — 글 비움, 툴팁 "Show flags related to the current viewport"). 아이콘은 `Editor/Icons/Viewport/Show`(눈 — SVG)다. 메뉴 묶음 제목은 "Common Show Flags"(UE `CommonShowFlagHeader`)다.
 6. **축 표시(STD226).** `EditorViewportView::OnPaint`가 이미지 위에 그린다(모든 보기 종류 — UE `bDrawAxes` 기본 참).
    - 자리·길이는 UE 값(논리 단위 — 요소 로컬)이다: 원점 (45, 높이 − 45), 길이 25, 글자 중심 37.
-   - 선은 AA 꺾은선(`TryAddLines`) 두께 1.5, 그림자 선(밝기 × 0.2 — HSV V) 1 px 어긋남이다(UE 두께 1 비AA보다 또렷하게).
+   - 선은 AA 꺾은선(`TryAddLines`) 두께 1(UE `FEditorViewportClient::DrawAxes`), 그림자 선(밝기 × 0.2 — HSV V) 1 px 어긋남이다.
    - 글자는 SVG(`Editor/Icons/Viewport/AxisX·AxisY·AxisZ` — 흰 선, 10×10 논리 — 픽셀에 맞춘다)를 축 색으로 칠하고, 그림자 색으로 (1, 1) 어긋나게 먼저 그린다(아이콘은 SVG로 — 직접 그리지 않는다).
    - 원점 칸 4×4(0.05)·2×2(0.2)다. 화면에 거의 수직인 축(화면 길이 < 1 px)은 선·글자를 그리지 않는다.
    - 요소가 90×90 논리보다 작으면 그리지 않는다.

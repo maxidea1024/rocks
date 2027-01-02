@@ -57,7 +57,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | `PropertyGridHighlight` | 1px AccentBlue 테두리 + Hover 바탕 | `SS` 3780행, `SDetailSingleItemRow.cpp` 812–848행 |
 | 복사·붙여넣기 맥박 | 0.5초 CubicInOut, Hover2 → 원래 색 | `PropertyEditorConstants.h` 14행, `SDetailSingleItemRow.cpp` 1015–1020행 |
 | 스크롤 막대 | 칸 폭 16(막대 8 가운데), 보이면 행 영역이 16 준다 — 트리 목록 막대(35.13) | `SDetailsView.cpp` 441–447·476–480행 |
-| 검색 줄 | 여백 6, 힌트 "Search" | `SDetailsView.cpp` 314–319행 |
+| 검색 줄 | 검색 상자 둘레 여백 6, 뒤 단추는 여백 없이 줄 끝, 힌트 "Search" | `SDetailsView.cpp` 314–319행 |
 | 값 칸 폭 | 왼쪽 정렬, 종류별 최소·최대(배열 머리 170 고정, 기본 125) — 35.16 | `SDetailSingleItemRow.cpp` 424–429·586행, `SPropertyEditorArray.cpp` 54–58행 |
 
 - 범주 행: 행 어디든 왼쪽 누름·두 번 누름이면 펼침 토글(Shift는 넘김). 펼침 기본 켬, advanced만 가진 범주는 접힘(UE `DetailCategoryBuilderImpl.cpp` 1080행).

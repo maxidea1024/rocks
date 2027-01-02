@@ -69,8 +69,8 @@ Result<SharedPtr<ui::Button>> OutlinerView::MakeCreateFolderButton() noexcept {
     }
 
     icon.Value()->SetDesiredSize(CreateFolderIconSize);
-    auto ready = icon.Value()->SetStyleBrush(ui::StyleBrush::Svg(
-        OutlinerCreateFolderIcon, CreateFolderIconSize, ui::ThemeSlot::Foreground));
+    auto ready = icon.Value()->SetStyleBrush(
+        ui::StyleBrush::SvgForeground(OutlinerCreateFolderIcon, CreateFolderIconSize));
     if (ready) {
         ready = button.Value()->Construct({.content = icon.Value(),
                                            .style = ui::SimpleButtonStyle(),

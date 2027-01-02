@@ -1835,13 +1835,13 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
         return StaticElementCast<StackPanel>(child.Parent())->FindSlotLayout(child)->before;
     };
 
-    // 격자 칸: 검색 줄 네 변·보기 설정 단추 앞, 트리 칸, 빈 결과 칸.
+    // 격자 칸: 검색 상자 네 변, 트리 칸, 빈 결과 칸.
     const Element& bar = *grid.Search()->Parent();
-    const StackSlot* barSlot = StaticElementCast<StackPanel>(bar.Parent())->FindSlotLayout(bar);
-    REQUIRE(barSlot);
-    CHECK(barSlot->before == 9.0f && barSlot->after == 9.0f && barSlot->crossBefore == 9.0f &&
-          barSlot->crossAfter == 9.0f);
-    CHECK(before(*grid.ViewOptionsButton()) == 9.0f);
+    const StackSlot* searchSlot = StaticElementCast<StackPanel>(bar).FindSlotLayout(*grid.Search());
+    REQUIRE(searchSlot);
+    CHECK(searchSlot->before == 9.0f && searchSlot->after == 9.0f &&
+          searchSlot->crossBefore == 9.0f && searchSlot->crossAfter == 9.0f);
+    CHECK(before(bar) == 0.0f && before(*grid.ViewOptionsButton()) == 0.0f);
     CHECK(StaticElementCast<Frame>(grid.Tree()->Parent())->GetPadding() == Vec4(0, 0, 0, 3));
     CHECK(StaticElementCast<Frame>(grid.EmptyMessage()->Parent())->GetPadding() ==
           Vec4(4, 30, 4, 4));

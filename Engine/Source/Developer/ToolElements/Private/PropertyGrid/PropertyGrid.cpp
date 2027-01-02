@@ -240,7 +240,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     badge.Value()->SetDesiredSize(BadgeSize);
     if (built) {
         built = icon.Value()->SetStyleBrush(
-            StyleBrush::Svg(ViewOptionsIcon, ViewOptionsIconSize, ThemeSlot::Foreground));
+            StyleBrush::SvgForeground(ViewOptionsIcon, ViewOptionsIconSize));
     }
 
     if (built) {
@@ -278,22 +278,23 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
         built = SetTextToolTip(*viewButton_, allocator_, shaper_, ViewOptionsToolTip);
     }
 
-    if (built) {
-        built = bar.Value()->TryAddSlot(
-            search_, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = bar.Value()->TryAddSlot(
-            viewButton_, {.before = spacing_.searchPadding, .alignment = StackAlignment::Center});
-    }
-
+    // 여백은 검색 상자에만 있고 단추는 줄 끝에 붙는다(UE SDetailsView::Construct).
     const float searchGap = spacing_.searchPadding;
     if (built) {
-        built = stack_->TryAddSlot(bar.Value(), {.before = searchGap,
-                                                 .after = searchGap,
-                                                 .crossBefore = searchGap,
-                                                 .crossAfter = searchGap});
+        built = bar.Value()->TryAddSlot(search_, {.rule = StackSizeRule::Fill,
+                                                  .before = searchGap,
+                                                  .after = searchGap,
+                                                  .crossBefore = searchGap,
+                                                  .crossAfter = searchGap,
+                                                  .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = bar.Value()->TryAddSlot(viewButton_, {.alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = stack_->TryAddSlot(bar.Value(), {});
     }
 
     if (built) {
@@ -1603,12 +1604,8 @@ Result<void> PropertyGrid::ApplySpacing(const PropertyGridSpacing& spacing) noex
     }
 
     if (applied && bar_) {
-        applied = stack_->SetSlotPadding(*bar_, spacing.searchPadding);
-    }
-
-    if (applied && bar_ && viewButton_) {
         applied =
-            StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*viewButton_, spacing.searchPadding);
+            StaticElementCast<StackPanel>(*bar_).SetSlotPadding(*search_, spacing.searchPadding);
     }
 
     return applied;
