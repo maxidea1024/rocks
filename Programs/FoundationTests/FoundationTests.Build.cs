@@ -500,9 +500,9 @@ public abstract class TestsModule : ModuleRules
         ["LevelMeshBatching"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "LevelAssetsEditor",
             "LevelMeshBatchingTestFixtures", "Mesh", "Physics", "PrefabEditor", "WorldIntegration", "WorldTestFixtures"],
         // The HLOD source tests author levels with the mesh batching test scene and give its meshes material slots and a size
-        // (Docs/Design/Hlod/04-Builders.ko.md section 4.1).
-        ["HlodBuild"] = ["AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Hlod", "LevelAssets",
-            "LevelAssetsEditor", "LevelMeshBatching", "LevelMeshBatchingTestFixtures", "Material", "Mesh", "Physics", "PrefabEditor", "WorldIntegration",
+        // (Docs/Design/Hlod/04-Builders.ko.md section 4.1). The yard test saves a level in a project on disk (AssetCommandlets/Tests).
+        ["HlodBuild"] = ["AssetCommandlets", "AssetDatabase", "AssetRuntime", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "Gameplay", "Hlod", "LevelAssets",
+            "LevelAssetsEditor", "LevelMeshBatching", "LevelMeshBatchingTestFixtures", "Material", "Mesh", "Physics", "PrefabEditor", "ProductAssetHooks", "WorldIntegration",
             "TargetProfiles", "WorldTestFixtures"],
         // The level-mesh-batch tests author levels in a project on disk (AssetCommandlets/Tests) with the product asset hooks.
         ["LevelMeshBatchingCommandlets"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Gameplay", "LevelAssets",
