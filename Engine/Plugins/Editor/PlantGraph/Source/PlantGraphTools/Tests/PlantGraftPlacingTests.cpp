@@ -56,7 +56,7 @@ TEST(PlantGraftPlacing_ChoosesAmongPlants) {
     CHECK(!HasPlantToGraft({}));
     const PlantGraftSource useless[] = {MaskSource(), none.Source(), shortOne.Source()};
     CHECK(!HasPlantToGraft(useless));
-    CHECK(IsSameSkeleton(Grafted(settings, bed.host, useless).skeleton, bed.host.skeleton));
+    CHECK(IsSameGraftedPlant(Grafted(settings, bed.host, useless).skeleton, bed.host.skeleton));
 
     // 둘째 나무는 가지가 하나뿐이라 붙은 가지의 수로 알아본다.
     const uint32 stick[] = {AddPoint(bed.twig.skeleton, Vec3()),
@@ -259,7 +259,7 @@ TEST(PlantGraftPlacing_GrownPlantsGoOnGrowing) {
         // 네 해 자란 작은 나무다.
         CHECK(alone.skeleton.branches[0].plantAge == age + 4);
         const Grafted shared(settings, host, sources, &scheduler);
-        CHECK(IsSameSkeleton(alone.skeleton, shared.skeleton));
+        CHECK(IsSameGraftedPlant(alone.skeleton, shared.skeleton));
         CHECK(alone.skeleton.points.Size() > host.skeleton.points.Size() &&
               HasDistinctKeys(alone.skeleton));
         host.skeleton = Move(alone.skeleton);

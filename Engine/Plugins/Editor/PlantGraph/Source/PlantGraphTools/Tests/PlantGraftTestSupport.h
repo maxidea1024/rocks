@@ -171,7 +171,7 @@ inline bool HasDistinctKeys(const PlantSkeleton& skeleton) noexcept {
     return true;
 }
 
-inline bool IsSameSkeleton(const PlantSkeleton& left, const PlantSkeleton& right) noexcept {
+inline bool IsSameGraftedPlant(const PlantSkeleton& left, const PlantSkeleton& right) noexcept {
     return left.points == right.points && left.growth == right.growth &&
            left.branches == right.branches && left.branchPoints == right.branchPoints &&
            left.nextBudNumber == right.nextBudNumber &&
