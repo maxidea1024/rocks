@@ -107,18 +107,17 @@ struct Server {
         }
     }
 
-    PeerClient& Join() noexcept {
+    void Join() noexcept {
         PeerClient& peer = table.Join(joined++);
         REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
-        return peer;
     }
 
     // 다른 World로 옮겨 접속자가 나가면 새 접속자를 들인다.
-    PeerClient& ChangeWorld(StringView world) noexcept {
+    void ChangeWorld(StringView world) noexcept {
         PeerClient& left = table.peers[joined - 1];
         REQUIRE(table.Open(world));
         REQUIRE(table.RunUntil([&]() noexcept { return left.closed == 1; }));
-        return Join();
+        Join();
     }
 
     void Read(StringView path, Notes& notes) noexcept {
@@ -164,12 +163,12 @@ struct OnlyFile {
 // 풀린다. ring은 몇 tick의 것만 쥐므로 앞 월드의 표는 그 사이에 놓인다.
 TEST(NetHostCapture_ContinuousCaptureOutlivesWorlds) {
     Server server("16384");
-    (void)server.Join();
+    server.Join();
     CHECK(server.Run("net.capture start") == StringView("capturing\n"));
     server.Play();
-    (void)server.ChangeWorld("Harbor");
+    server.ChangeWorld("Harbor");
     server.Play();
-    (void)server.ChangeWorld("Arena");
+    server.ChangeWorld("Arena");
     server.Play();
 
     const StringView reply = server.Run("net.capture stop");
@@ -188,14 +187,14 @@ TEST(NetHostCapture_ContinuousCaptureOutlivesWorlds) {
 // 다섯은 세이지 않는다.
 TEST(NetHostCapture_ADumpReadsItsOwnWorld) {
     Server server("1048576");
-    (void)server.Join();
+    server.Join();
     server.Play();
-    PeerClient& peer = server.ChangeWorld("Harbor");
+    server.ChangeWorld("Harbor");
     server.Play();
     server.settings.Set("net.capture.notes", "false");
     server.table.Run(2);
     server.Play();
-    peer.stalled = true;
+    server.table.peers[1].stalled = true;
     NetEndpoint& endpoint = server.table.Host().ServerSession()->Endpoint();
     REQUIRE(server.table.RunUntil([&]() noexcept { return endpoint.ConnectionCount() == 0; },
                                   60 * Second));
