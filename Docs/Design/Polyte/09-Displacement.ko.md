@@ -175,7 +175,10 @@ CS `PolyteTessellateStatistics`가 Post의 래스터 뒤에 Main의 완성 patch
 | `polyte.dicing.patches` | 나눈 patch. 통계를 꺼도 남는 수이고 Main과 Post 가운데 큰 값이다 |
 | `polyte.dicing.triangles` | Main이 나눈 작은 삼각형 |
 | `polyte.dicing.hidden_patches`, `.hidden_triangles` | 세 꼭짓점을 행의 여유(WPO와 변위가 옮기는 길이)만큼 늘린 상자가 HZB보다 뒤에 있는 patch와, 그 작은 삼각형 |
-| `polyte.dicing.empty_triangles` | 가려지지 않은 patch의 작은 삼각형 가운데 픽셀의 중심을 하나도 덮지 않는 것. 밀기 전의 자리로 세므로 어림값이다 |
+| `polyte.dicing.empty_triangles` | 가려지지 않은 patch의 작은 삼각형 가운데 넓이는 있지만 픽셀의 중심을 하나도 덮지 않는 것. 밀기 전의 자리로 세므로 어림값이다 |
+| `polyte.dicing.flat_triangles` | 가려졌든 아니든 patch 안에서 넓이가 0인 작은 삼각형. 세 factor가 다르면 N² 격자의 일부가 접힌다. 목록에서 그냥 뺄 수 있는 몫이다 |
+| `polyte.dicing.patches_1`, `_2`, `_4`, `_8` | 가장 큰 factor가 1, 2, 3–4, 5–8인 patch. 꼭짓점을 한 번씩만 계산할 때 줄어들 몫을 어림한다 |
+| `polyte.dicing.scale` | 나누기 배율(9.4.1절). 1보다 작으면 `dicing_rate`대로 나누지 않은 것이므로, 다른 설정과 견줄 때는 두 상한을 올려 1로 만든다 |
 
 같은 수가 Polyte 시각화의 글자에도 나온다.
 

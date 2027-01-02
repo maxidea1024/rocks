@@ -1304,6 +1304,20 @@ void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages
           "scene PY a full displacement list is split again without losing surfaces");
 }
 
+void CountPolyteScenePatchSizes(const uint32 (&sizes)[4], PolyteSceneImages& images) noexcept {
+    images.sizedPatches = 0;
+    images.fewestTriangles = 0;
+    images.mostTriangles = 0;
+    uint64 fewest = 1;
+    for (uint32 size = 0; size < 4; ++size) {
+        const uint64 most = uint64{1} << size;
+        images.sizedPatches += sizes[size];
+        images.fewestTriangles += sizes[size] * fewest * fewest;
+        images.mostTriangles += sizes[size] * most * most;
+        fewest = most + 1;
+    }
+}
+
 void CheckPolyteSceneDicingStatistics(const PolyteSceneImages& counted,
                                       const PolyteSceneImages& reference,
                                       PolyteSceneCheck check) noexcept {
@@ -1320,6 +1334,10 @@ void CheckPolyteSceneDicingStatistics(const PolyteSceneImages& counted,
     check(reference.dicedTriangles == 0 && counted.dicedTriangles != 0 &&
               counted.dicedTriangles <= counted.microTriangles,
           "scene PY counts the displaced triangles of the first pass only when asked");
+    check(counted.sizedPatches != 0 && counted.sizedPatches <= counted.patches &&
+              counted.dicedTriangles >= counted.fewestTriangles &&
+              counted.dicedTriangles <= counted.mostTriangles,
+          "scene PY the sizes of the displaced patches match their triangles");
     // 구의 뒤쪽은 앞쪽에 가려지고, 위쪽은 보인다.
     check(counted.hiddenMicroTriangles != 0 &&
               uint64{counted.hiddenMicroTriangles} + counted.emptyMicroTriangles <

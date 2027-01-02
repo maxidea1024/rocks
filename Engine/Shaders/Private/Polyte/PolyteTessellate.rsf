@@ -533,6 +533,9 @@ void PolyteTessellateStatisticsCompute(uint3 groupId : SV_GroupID, uint groupInd
             const uint3 factors = UnpackPolytePatchFactors(code);
             const uint triangles = PolytePatchCount(factors) * PolytePatchCount(factors);
             polyteState.InterlockedAdd(PolyteStateDicedTriangles * 4u, triangles);
+            // 1, 2, 3–4, 5–8이 0, 1, 2, 3이다.
+            const uint size = firstbithigh(max(PolytePatchCount(factors) * 2u - 1u, 1u));
+            polyteState.InterlockedAdd((PolyteStatePatchSizes + min(size, PolytePatchSizeCount - 1u)) * 4u, 1u);
             if (hidden) {
                 polyteState.InterlockedAdd(PolyteStateHiddenPatches * 4u, 1u);
                 polyteState.InterlockedAdd(PolyteStateHiddenMicroTriangles * 4u, triangles);
@@ -547,7 +550,7 @@ void PolyteTessellateStatisticsCompute(uint3 groupId : SV_GroupID, uint groupInd
 
     GroupMemoryBarrierWithGroupSync();
     const uint count = PolytePatchCount(PolyteSplitCounts);
-    if (!PolyteStatisticsHidden && groupIndex < count * count) {
+    if (groupIndex < count * count) {
         uint3 corners;
         [unroll]
         for (uint corner = 0u; corner < 3u; ++corner) {
@@ -558,7 +561,9 @@ void PolyteTessellateStatisticsCompute(uint3 groupId : SV_GroupID, uint groupInd
         const PolytePatchPlaces places = PolytePlacesOf(PolyteSplitBase, corners);
         const uint view = LoadPolyteDrawCluster((PolyteSplitBase.surface >> PolyteVisibilityTriangleBits) - 1u).view;
         const float2 viewSize = polyteViews[view * PolyteViewFloat4Count + PolyteViewSizes].xy;
-        if (PolytePatchArea(corners) == 0 || !DoesPolyteCoverPixel(places.clip, viewSize)) {
+        if (PolytePatchArea(corners) == 0) {
+            polyteState.InterlockedAdd(PolyteStateFlatMicroTriangles * 4u, 1u);
+        } else if (!PolyteStatisticsHidden && !DoesPolyteCoverPixel(places.clip, viewSize)) {
             polyteState.InterlockedAdd(PolyteStateEmptyMicroTriangles * 4u, 1u);
         }
     }

@@ -163,12 +163,17 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenClusters = 26u;
 // 더 성기게 다시 나눠도 목록에 들지 않아 빠진 변위 patch가 있으면 1이다(9.4.1절).
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicingLost = 27u;
 // render.polyte.dicing_statistics를 켰을 때만 센다(9.4.3절): 본 작은 삼각형, 이번 프레임의 HZB에
-// 가려진 patch와 그 작은 삼각형, 가려지지 않았지만 픽셀의 중심을 덮지 않는 작은 삼각형의 수다.
+// 가려진 patch와 그 작은 삼각형, 가려지지 않았고 넓이가 있지만 픽셀의 중심을 덮지 않는 작은
+// 삼각형, 가려졌든 아니든 patch 안에서 넓이가 0인 작은 삼각형의 수다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateDicedTriangles = 28u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenPatches = 29u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateHiddenMicroTriangles = 30u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateEmptyMicroTriangles = 31u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 32u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateFlatMicroTriangles = 32u;
+// 가장 큰 factor가 1, 2, 3–4, 5–8인 patch의 수가 차례로 있다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStatePatchSizes = 33u;
+ROCKS_POLYTE_CULL_CONSTANT PolytePatchSizeCount = 4u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 37u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -186,7 +191,7 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteMaxCullViews == 1u << PolyteItemAttachmentShift
 ROCKS_SHADER_STATIC_ASSERT(((PolyteItemAttachmentMask << PolyteItemAttachmentShift) &
                             PolyteItemHardware) == 0u,
                            "the attachment must not reach the item flags");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateEmptyMicroTriangles < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStatePatchSizes + PolytePatchSizeCount == PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

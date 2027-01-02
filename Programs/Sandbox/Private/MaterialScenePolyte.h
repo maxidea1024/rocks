@@ -476,6 +476,11 @@ struct PolyteSceneImages {
     rocks::uint32 dicedTriangles = 0;
     rocks::uint32 hiddenMicroTriangles = 0;
     rocks::uint32 emptyMicroTriangles = 0;
+    // countsHiddenTriangles일 때 나눈 크기마다의 patch 수를 모두 더한 것과, 그 patch들의 작은
+    // 삼각형이 될 수 있는 가장 작은 수와 가장 큰 수다.
+    rocks::uint32 sizedPatches = 0;
+    rocks::uint64 fewestTriangles = 0;
+    rocks::uint64 mostTriangles = 0;
     // 머티리얼이 깊이를 그리는 (cluster, bin) 쌍의 수다.
     rocks::uint32 materialClusters = 0;
     // 소프트웨어 래스터가 그린 cluster의 수다.
@@ -537,6 +542,9 @@ void CheckPolyteSceneFadeBoundary(const PolyteSceneImages& partial,
 // reference는 목록이 넉넉한 같은 그림이다.
 void CheckPolyteSceneRefit(const PolyteSceneImages& cut, const PolyteSceneImages& reference,
                            const PolyteSceneRun& run, PolyteSceneCheck check) noexcept;
+// 가장 큰 factor가 1, 2, 3–4, 5–8인 patch의 수를 images에 모은다.
+void CountPolyteScenePatchSizes(const rocks::uint32 (&sizes)[4],
+                                PolyteSceneImages& images) noexcept;
 // 보이지 않는 삼각형을 센 그림(counted)이 세지 않은 그림(reference)과 같고 센 수가 맞는지
 // 본다(Polyte 9.4.3절).
 void CheckPolyteSceneDicingStatistics(const PolyteSceneImages& counted,
