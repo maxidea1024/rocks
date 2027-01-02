@@ -118,6 +118,40 @@ internal static class ReflectionHeaderScanTests
         File.Delete(early);
         File.Delete(late);
 
+        // 계획이 물을 소스를 미리 읽은 것도 같다. 읽지 못한 소스의 오류는 물을 때 나고, 미리 읽지 않은 소스는 물을 때 읽는다.
+        string plain = Path.Combine(module, "plain.cc");
+        string defines = Path.Combine(module, "defines.cc");
+        string later = Path.Combine(module, "later.cc");
+        File.WriteAllText(plain, "#include <a.h>\n#define A 1\n");
+        File.WriteAllText(defines, "#define A 1\n#include <a.h>\n");
+        File.WriteAllText(later, "");
+        var planned = new SourceTreeSnapshot();
+        planned.ReadSources([plain, defines, Path.Combine(module, "missing.cc")], [plain, defines, Path.Combine(module, "missing.cc")]);
+        long length = new FileInfo(plain).Length;
+        File.WriteAllText(plain, "#define A 1\n#include <a.h>\n// changed\n");
+        File.WriteAllText(later, "#define A 1\n#include <a.h>\n");
+        Check(!planned.DefinesBeforeFirstInclude(plain) && planned.DefinesBeforeFirstInclude(defines) && planned.DefinesBeforeFirstInclude(later) &&
+            planned.Length(plain) == length && planned.Length(later) == new FileInfo(later).Length, "sources read ahead answer what was read");
+        foreach (Action ask in new Action[] { () => planned.Length(Path.Combine(module, "missing.cc")), () => planned.DefinesBeforeFirstInclude(Path.Combine(module, "missing.cc")) })
+        {
+            bool failed = false;
+            try
+            {
+                ask();
+            }
+            catch (FileNotFoundException)
+            {
+                failed = true;
+            }
+
+            Check(failed, "a missing source fails when it is asked for");
+        }
+
+        foreach (string source in new[] { plain, defines, later })
+        {
+            File.Delete(source);
+        }
+
         // 읽은 뒤의 변경은 이 기억에 보이지 않고, 새 기억에는 보인다.
         File.WriteAllText(marked, "class A {};\n");
         File.WriteAllText(Path.Combine(module, "c.cpp"), "");

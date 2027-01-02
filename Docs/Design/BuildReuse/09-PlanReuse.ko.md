@@ -355,3 +355,26 @@ EngineTests Debug를 `--plan-only`로, 옛 도구(트렁크 `6cd50aedf8`)와 새
 남은 시간은 거의 모두 헤더 11,870개를 나란히 열어 표지를 찾는 4–9초다. 바뀌지 않은 헤더의 표지를 파일 정체로 기억하면 없앨 수 있다(9.9절의 후보).
 
 시험은 `Rocks.Build.Tests`의 `file-identity` 묶음(링크, 폴더 연결, 없는 경로에서 링크가 아니라고 잘못 답하지 않는지)과 통합 시험의 배치 시험이다.
+
+## 9.15 계획이 소스를, 게시가 출력을 하나씩 기다리지 않는다
+
+EngineTests(Debug)의 계획에서 가장 긴 구간은 `native.build-info.graph`였다(42–132초). 같은 소스를 나란히 읽어 해시하는 `native.build-info.inputs`는 3–6초다. 계획은 그 뒤에 소스를 하나씩 다시 열어 첫 `#include` 앞의 정의와 크기를 보고, 정의 TU를 더한 둘째 계획(`native.action-graph`)에서 실행 파일의 소스를 또 열었다.
+
+- **계획**: 물을 소스를 8개씩 나란히 읽어 `SourceTreeSnapshot`에 두고 두 계획이 함께 쓴다(`BuildInfoGenerator.Prepare`). 이 기억은 요청에 남기지 않는다. 입력 비교(`RememberPlanInputs`)는 전처럼 이보다 먼저 해시를 적으므로, 그 사이에 바뀐 소스는 빌드 끝에 "빌드 중 입력이 바뀌었다"로 걸린다.
+- **include 사전 검사**(`native.include-preflight`): 너비 우선으로 헤더를 따라가면서 한 단계의 파일을 나란히 읽어 둔다. 보는 순서와 알리는 사슬은 그대로다.
+- **생성 파일**(`native.plan-files`): 묶음 파일과 정의 헤더를 나란히 쓴다. 경로는 계획이 겹치지 않게 막는다.
+- **메타데이터 게시**(`metadata.publish`): 생성물 수천 개를 읽기, 백업, 쓰기의 세 단계로 나누고 단계 안에서 나란히 한다. 단계 사이에는 모두 끝나기를 기다리므로 되돌리기의 보장은 같다: 하나라도 실패하면 쓰던 것이 모두 끝난 뒤 바뀐 것을 전부 되돌린다. 기록할 출력의 해시와 임시 폴더 지우기(`metadata.cleanup`)도 나란히 한다.
+
+잰 값(2027-01-02 22:37–22:51, 3070 Ti PC, `--plan-only`, J4, 메타데이터는 그대로, 다른 세션의 빌드가 도는 중, 옛 도구와 새 도구를 번갈아):
+
+| 구간 | 옛 도구 | 새 도구 | 옛 도구 | 새 도구 |
+|---|---|---|---|---|
+| 전체 | 188초 | 118초 | 292초 | 179초 |
+| `native.build-info.graph` | 42 | 10 | 63 | 19 |
+| `native.include-preflight` | 23 | 14 | 37 | 13 |
+| `native.action-graph` | 16 | 1초쯤 | 25 | 1 |
+| `native.plan-files` | 6 | 2 | 16 | 2 |
+
+`compile_commands.json`과 BuildInfo의 내용은 네 번 모두 같았다.
+
+시험은 `Rocks.Build.Tests`의 소스 트리 기억 시험(미리 읽은 소스, 없는 소스)과 `Rocks.Build.IntegrationTests --metadata-publication`(바꾸기·만들기·지우기·그대로가 섞인 출력 200개의 게시와 되돌리기)이다.
