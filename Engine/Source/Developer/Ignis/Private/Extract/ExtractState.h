@@ -154,6 +154,10 @@ struct MeshComponent : MeshPlacement {
     // 메시와 재질이 같은 묶음끼리 표면을 나눠 쓴다.
     bool isSaved = false;
     Array<uint32> instanceIds;
+    // 구운 가림의 항목을 하나 내는지다(14.8.12절). 조각의 변환이 여럿이면 첫 묶음만 낸다.
+    bool givesEntry = false;
+    // 인스턴스가 놓인 자리 전부의 해시다. 항목의 지문에 든다.
+    ContentHash placedHash{};
 };
 
 // element번째 인스턴스의 저장되는 번호다(InstanceRecord::subIndex).

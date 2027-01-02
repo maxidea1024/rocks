@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Transform.h>
 #include <Foliage/Display/FoliageMeshLook.h>
 #include <Foliage/FoliageAllocator.h>
@@ -20,6 +21,10 @@ struct ROCKS_FOLIAGE_API FoliageMeshPiece : FoliageMeshLook {
     // 자리가 plant인 식생이 index째 메시를 놓는 변환이다. plant와 같은 공간의 값이다.
     // 비틀림(shear)은 버린다. index는 transforms의 번호다.
     Transform Place(const Transform& plant, usize index) const noexcept;
+
+    // 식생들이 이 조각을 놓는 자리 전부의 해시다. placements는 그 식생들의
+    // FoliageCellComponent::PlacementHash다. 메시와 재질은 들지 않는다.
+    ContentHash HashPlaced(const ContentHash& placements) const noexcept;
 
     // 식생의 원점에 대한 변환이다. 비어 있지 않다.
     Array<Transform> transforms{FoliageAllocator()};

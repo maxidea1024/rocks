@@ -95,6 +95,8 @@ Result<void> CollectInstanceWorlds(World& world, ObjectHandle component,
                                    MeshComponent& snapshot) noexcept {
     return world.With<InstancedStaticMeshComponent>(
         component, [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            snapshot.givesEntry = true;
+            snapshot.placedHash = value.InstancesHash();
             const Array<InstancedStaticMeshInstanceData>& instances = value.PerInstanceSmData();
             if (auto reserved = snapshot.instanceWorlds.TryReserve(instances.Size()); !reserved) {
                 return reserved;

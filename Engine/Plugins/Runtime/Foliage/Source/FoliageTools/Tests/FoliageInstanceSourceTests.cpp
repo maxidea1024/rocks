@@ -160,6 +160,8 @@ TEST(FoliageTools_InstanceSourceGivesSavedPlants) {
     CHECK(scene.Read(tree, 4, 2, read).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.Read(tree, 6, 0, read).Error() == ErrorCode::InvalidArgument);
 
+    const ContentHash placedBefore = tree.placedHash;
+    CHECK(placedBefore != ContentHash{});
     // 하나를 지워도 나머지의 번호는 그대로다. 옛 목록으로는 읽지 못한다.
     const uint32 removed = 3;
     REQUIRE(scene.world->With<FoliageCellComponent>(
@@ -172,6 +174,7 @@ TEST(FoliageTools_InstanceSourceGivesSavedPlants) {
         plant.scale = Vector3<float>(2.0f, 2.0f, 2.0f);
     }));
     REQUIRE(scene.List() && scene.groups.groups.Size() == 1);
+    CHECK(scene.groups.groups[0].placedHash != placedBefore);
     REQUIRE(scene.Read(scene.groups.groups[0], 1, 2, read) && read.ids.Size() == 2);
     CHECK(read.ids[0] == 2 && read.ids[1] == 4);
     const Transform& turned = read.transforms[1];
@@ -269,6 +272,11 @@ TEST(FoliageTools_InstanceSourcePlacesActorPieces) {
     CHECK(groups[0].part == 0 && groups[0].partInstance == 0 && groups[1].part == 0 &&
           groups[1].partInstance == 1 && groups[2].part == 1 && groups[2].partInstance == 0);
     CHECK(groups[1].mesh == FixedId(TrunkMeshId) && groups[2].mesh == FixedId(LeafMeshId));
+    // 조각의 해시는 첫 변환의 묶음에만 있고, 조각마다 자기 변환을 모두 담는다.
+    const ContentHash trunkHash = groups[0].placedHash;
+    CHECK(trunkHash != ContentHash{} && groups[1].placedHash == ContentHash{});
+    CHECK(groups[2].placedHash != ContentHash{} && groups[2].placedHash != trunkHash);
+    CHECK(groups[0].duplicate == 0 && groups[1].duplicate == 0 && groups[2].duplicate == 0);
 
     SavedInstances read(scene.env.allocator);
     REQUIRE(scene.Read(groups[1], 0, 2, read));

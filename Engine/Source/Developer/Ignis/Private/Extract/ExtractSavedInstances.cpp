@@ -45,25 +45,12 @@ bool OccludesBake(const SavedInstanceGroup& group) noexcept {
            !group.followsDensityScale && !group.discardedOnLoad;
 }
 
-// groups[number]와 정체가 같은 앞 묶음의 수다.
-uint32 DuplicateNumber(const Array<SavedInstanceGroup>& groups, usize number) noexcept {
-    const SavedInstanceGroup& group = groups[number];
-    uint32 count = 0;
-    for (usize index = 0; index < number; ++index) {
-        const SavedInstanceGroup& other = groups[index];
-        count += other.group == group.group && other.part == group.part &&
-                         other.partInstance == group.partInstance
-                     ? 1u
-                     : 0u;
-    }
-
-    return count;
-}
-
 // 묶음의 깃발에서 정해지는 컴포넌트 값이다.
 void ApplyGroup(const SavedInstanceGroup& group, MeshComponent& component) noexcept {
     component.instanced = true;
     component.isSaved = true;
+    component.givesEntry = group.partInstance == 0;
+    component.placedHash = group.placedHash;
     component.visibleInSkyCapture = group.visibleInReflectionCaptures;
     component.skyOnly = !OccludesBake(group);
     // 하늘 전용의 그림자는 실시간 그림자다.
@@ -264,15 +251,14 @@ Result<void> ListSavedGroups(ExtractState& state, ExtractGame& game,
         return Result<void>::Failure(entity.Error());
     }
 
-    for (usize number = 0; number < listed.groups.Size(); ++number) {
-        SavedInstanceGroup& group = listed.groups[number];
+    for (SavedInstanceGroup& group : listed.groups) {
         if (group.count == 0 || group.mesh.IsNull() ||
             (!OccludesBake(group) && !group.visibleInReflectionCaptures)) {
             continue;
         }
 
         const LightBakeInstanceGroup identity{group.group.value, group.part, group.partInstance,
-                                              DuplicateNumber(listed.groups, number)};
+                                              group.duplicate};
         SavedGroupRecord record(state.allocator);
         record.source = &source;
         static_cast<MeshPlacement&>(record.component) = placement;
@@ -281,7 +267,6 @@ Result<void> ListSavedGroups(ExtractState& state, ExtractGame& game,
         record.component.world = componentWorld;
         ApplyGroup(group, record.component);
         record.component.overrides = Move(group.overrideMaterials);
-        // 숫자와 id는 옮겨도 listed에 남는다. 뒤의 묶음이 겹침 번호를 셀 때 본다.
         record.group = Move(group);
 
         if (auto pushed = state.savedGroups.TryPushBack(Move(record)); !pushed) {

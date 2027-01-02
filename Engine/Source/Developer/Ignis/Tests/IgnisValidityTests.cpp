@@ -16,6 +16,8 @@
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLighting/StaticLightingModule.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 
 using namespace rocks;
 namespace ignis_validity_tests_file {
@@ -237,6 +239,57 @@ TEST(IgnisValidity_SplineMesh) {
     CHECK(!provider.IsInstanceValid(world, spline, entry));
     REQUIRE(setRoll(RampSpline().endRoll));
     CHECK(provider.IsInstanceValid(world, spline, entry));
+}
+
+// ISM의 항목 하나가 인스턴스 모두를 대신한다(14.8.12절): 어느 것을 옮기거나 더하거나 지워도
+// 떨어지고, 되돌리면 살아난다.
+TEST(IgnisValidity_InstancedMesh) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    const auto at = [](double x) noexcept {
+        return Transform(Quatd::Identity(), Vec3d(x, 0.0, 0.0), Vec3d(5.0, 5.0, 5.0));
+    };
+    const Transform placed[] = {at(0.0), at(20.0), at(40.0)};
+    const ObjectHandle ism = fixture.SpawnIsm(fixture.scene.level, MovedPlace, placed);
+    REQUIRE(!ism.IsNull());
+    BakeExtractResult result;
+    REQUIRE(ExtractPrints(fixture, result));
+    LightmapInstanceEntry entry(fixture.env.allocator);
+    entry.key = fixture.KeyOf(ism);
+    usize entries = 0;
+    for (usize index = 0; index < result.scene.instances.Size(); ++index) {
+        if (result.scene.instances[index].key == entry.key &&
+            result.instanceFingerprints[index] != 0) {
+            entry.inputFingerprint = result.instanceFingerprints[index];
+            ++entries;
+        }
+    }
+
+    REQUIRE(entries == 1);
+
+    World& world = fixture.GetWorld();
+    IgnisValidityProvider provider(fixture.set);
+    CHECK(provider.IsInstanceValid(world, ism, entry));
+    provider.Update();
+    CHECK(provider.PendingCount() == 0u);
+    CHECK(provider.IsInstanceValid(world, ism, entry));
+
+    const auto edit = [&](auto&& change) noexcept {
+        CHECK(fixture.Edit<InstancedStaticMeshComponent>(ism, change));
+        return provider.IsInstanceValid(world, ism, entry);
+    };
+    using Mesh = InstancedStaticMeshComponent;
+    CHECK(!edit([&](Mesh& mesh) noexcept { return mesh.UpdateInstanceTransform(2, at(41.0)); }));
+    CHECK(edit([&](Mesh& mesh) noexcept { return mesh.UpdateInstanceTransform(2, at(40.0)); }));
+    CHECK(!edit([](Mesh& mesh) noexcept { return mesh.RemoveInstance(2); }));
+    CHECK(edit([&](Mesh& mesh) noexcept {
+        auto added = mesh.AddInstance(at(40.0));
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }));
+    // 그늘과 상관없는 값이다.
+    CHECK(edit([](Mesh& mesh) noexcept { return mesh.SetNumCustomDataFloats(1); }));
+    CHECK(!edit([](Mesh& mesh) noexcept { return mesh.SetRelativeLocation(Vec3d()); }));
 }
 
 // 닫힌 메시는 잠깐 열어 읽고 닫는다. 저장·열기·닫기만으로는 모양이 같으므로 답이 그대로이고, 열고

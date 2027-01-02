@@ -63,6 +63,10 @@ public:
     // 칸의 묶음과도, 지웠다 되살린 칸의 옛 묶음과도 겹치지 않는다. 표 밖이면 0이다.
     uint64 BlockRevision(uint32 block) const noexcept;
 
+    // 타입 표에서 이 묶음의 타입이 앞에 몇 번 나왔는지다. 비어 있는 묶음도 센다. 보통 0이다. 구운
+    // 조명이 같은 타입의 묶음을 가리는 번호다(LightBakeInstanceGroup::duplicate). 표 밖이면 0이다.
+    uint32 DuplicateNumber(uint32 block) const noexcept;
+
     // 묶음에 놓은 식생의 수다. 게임이 없앤 것도 센다. 묶음이 표 밖이면 0이다.
     usize InstanceCount(uint32 block) const noexcept;
 
@@ -98,6 +102,12 @@ public:
     Span<const FoliageEditBlock> Blocks() const noexcept {
         return blocks_.View();
     }
+
+    // 묶음에 놓은 식생의 수와 자리, 회전, 크기의 해시다(PlacementHasher, 식생 번호 순). 바닥, 깃발,
+    // 볼륨은 들지 않는다. 구운 조명이 지금 식생과 맞는지 견주는 데
+    // 쓴다(Docs/Design/Ignis 14.8.12절). 묶음이 바뀐 뒤 처음 부를 때만 모두 훑으므로, 칠하는
+    // 동안에는 BlockRevision이 멎기를 기다렸다 부른다. 표 밖이면 빈 묶음과 같다.
+    ContentHash PlacementHash(uint32 block) const noexcept;
 
     // type의 묶음 번호다. 없으면 빈 묶음을 끝에 더한다. 오류: 빈 참조 InvalidArgument, 할당 실패.
     Result<uint32> FindOrAddType(const SoftObjectRef<FoliageType>& type) noexcept;

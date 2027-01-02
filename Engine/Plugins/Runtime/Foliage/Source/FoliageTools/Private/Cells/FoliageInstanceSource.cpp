@@ -31,6 +31,8 @@ struct FoliageSourceBlock {
     AssetId type;
     uint64 revision = 0;
     uint32 count = 0;
+    uint32 duplicate = 0;
+    ContentHash placements{};
 };
 
 // 식생이 있는 묶음을 칸의 순서대로 담는다. 타입의 패키지를 여는 동안 컴포넌트를 빌려 두지 않는다.
@@ -46,8 +48,12 @@ Result<void> ListFoliageBlocks(const SavedInstanceInput& input,
                     continue;
                 }
 
-                const FoliageSourceBlock found{block, types[block].asset, cell.BlockRevision(block),
-                                               static_cast<uint32>(count)};
+                const FoliageSourceBlock found{block,
+                                               types[block].asset,
+                                               cell.BlockRevision(block),
+                                               static_cast<uint32>(count),
+                                               cell.DuplicateNumber(block),
+                                               cell.PlacementHash(block)};
                 if (auto pushed = out.TryPushBack(found); !pushed) {
                     return pushed;
                 }
@@ -87,9 +93,14 @@ Result<void> AddFoliageGroups(const FoliageSourceBlock& block, const FoliageInst
         group.group = block.type;
         group.part = piece.part;
         group.partInstance = index;
+        group.duplicate = block.duplicate;
         group.block = block.block;
         group.revision = block.revision;
         group.count = block.count;
+        if (index == 0) {
+            group.placedHash = piece.HashPlaced(block.placements);
+        }
+
         group.mesh = piece.mesh.asset;
         group.mobility = look.mobility;
         group.castShadow = look.castShadow;

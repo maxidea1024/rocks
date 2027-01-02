@@ -444,8 +444,11 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         return started;
     }
 
+    uint32 previousComponent = NumericLimits<uint32>::Max();
     for (const uint32 recordNumber : order) {
         const InstanceRecord& record = state.instances[recordNumber];
+        const bool isFirst = record.component != previousComponent;
+        previousComponent = record.component;
         const MeshComponent& component = state.meshComponents[record.component];
         const MeshAsset& mesh = state.meshes[component.mesh];
         BakeInstance instance;
@@ -479,10 +482,21 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         // 라이트맵이 없어도 직접광을 가린 물체는 자료에 남는다(9.6절). 런타임이 그 물체의 그림자가
         // 구운 mask에 이미 있는지를 묻는다.
         constexpr uint32 ShadowBit = BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
-        const bool isBakedOccluder =
-            !component.instanced && !component.skyOnly && (record.flags & ShadowBit) != 0;
+        const bool isBakedOccluder = !component.skyOnly && (record.flags & ShadowBit) != 0;
         uint64 fingerprint = 0;
-        if (record.resolution > 0 || isBakedOccluder) {
+        if (component.instanced) {
+            // 컴포넌트의 인스턴스는 순서에서 이어져 있다. 항목은 그 첫째가 모두를 대신한다
+            // (14.8.12절).
+            if (isBakedOccluder && isFirst && component.givesEntry) {
+                auto made =
+                    InstancesFingerprint({component.world, mesh.shapeKey, component.placedHash});
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                fingerprint = made.Value();
+            }
+        } else if (record.resolution > 0 || isBakedOccluder) {
             const InstanceFingerprintInput input{record.lod, component.world,
                                                  component.overridesResolution,
                                                  component.overriddenResolution, mesh.shapeKey};

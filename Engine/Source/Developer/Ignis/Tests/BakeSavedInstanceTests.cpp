@@ -300,6 +300,56 @@ TEST(BakeSavedInstances_OnlyLastingShadowsOcclude) {
     }
 }
 
+// 빛을 가리는 조각마다 구운 항목 하나를 첫 인스턴스가 낸다(14.8.12절). 조각의 둘째 변환과, 구울 때
+// 가리지 않는 묶음은 내지 않는다.
+TEST(BakeSavedInstances_OneEntryForEachPart) {
+    SavedFixture fixture;
+    REQUIRE(fixture.ready);
+    const uint32 ids[] = {3, 5, 8};
+    REQUIRE(AddTrees(fixture.saved.AddGroup(OakType, Materials.red), ids));
+    TestSavedGroup* again = fixture.saved.AddGroup(OakType, Materials.red);
+    REQUIRE(AddTrees(again, ids));
+    again->group.partInstance = 1;
+    again->group.duplicate = 0;
+    REQUIRE(AddTrees(fixture.saved.AddGroup(OakType, Materials.green, 2), ids));
+    TestSavedGroup* movable = fixture.saved.AddGroup(PineType, Materials.red);
+    REQUIRE(AddTrees(movable, ids));
+    movable->group.mobility = ComponentMobility::Movable;
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.instanceFingerprints.Size() == result.scene.instances.Size());
+
+    const LightBakeKey trunk = fixture.saved.KeyOf(OakType);
+    const LightBakeKey leaf = fixture.saved.KeyOf(OakType, 2);
+    uint32 entries = 0;
+    for (usize index = 0; index < result.scene.instances.Size(); ++index) {
+        const BakeInstance& instance = result.scene.instances[index];
+        if (result.instanceFingerprints[index] == 0 || instance.allocation != BakeNoAllocation) {
+            continue;
+        }
+
+        ++entries;
+        CHECK((instance.key == trunk || instance.key == leaf));
+        CHECK((instance.subIndex == ids[0] && instance.lod == 0));
+    }
+
+    CHECK(entries == 2);
+
+    // 하나를 옮기면 그 묶음의 항목만 달라진다.
+    const auto printOf = [](const BakeExtractResult& from, const LightBakeKey& key) noexcept {
+        const BakeInstance* instance = FindInstance(from, key);
+        CHECK(instance != nullptr);
+        return instance != nullptr ? from.instanceFingerprints[NumberOf(from, *instance)]
+                                   : uint64{0};
+    };
+    fixture.saved.source.groups[0].transforms[2].translation.x += 1.0;
+    ++fixture.saved.source.revision;
+    BakeExtractResult moved;
+    REQUIRE(fixture.Extract(moved).IsOk());
+    CHECK(printOf(moved, trunk) != printOf(result, trunk));
+    CHECK(printOf(moved, leaf) == printOf(result, leaf));
+}
+
 // 정점 색만 읽는 재질은 묶음이 달라도 표면 하나를 나눠 쓰고 진단이 없다. 자리를 읽는 재질은 IGN047
 // 하나다. 저장되는 물체는 자기 표면을 쓴다.
 TEST(BakeSavedInstances_ShareOneSurface) {

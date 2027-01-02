@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
@@ -86,6 +87,18 @@ public:
     // 없으면 0이다. 인스턴스가 바뀐 뒤 처음 부를 때만 모두 훑는다. 텍스처 스트리밍이 쓴다
     // (Docs/Design/TextureStreaming 5.7.4절).
     float LargestInstanceScale() const noexcept;
+
+    // 인스턴스의 수나 변환이 바뀔 때마다 커지는 수다. 저장하지 않으며 0이 아니다.
+    uint64 InstancesRevision() const noexcept {
+        return instancesRevision_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 인스턴스의 수와 컴포넌트 공간 변환의 해시다(PlacementHasher, 배열 순서). 구운 조명이 지금
+    // 인스턴스와 맞는지 견주는 데 쓴다(Docs/Design/Ignis 14.8.12절). 바뀐 뒤 처음 부를 때만 모두
+    // 훑으므로, 끌고 있는 동안에는 InstancesRevision이 멎기를 기다렸다 부른다.
+    ContentHash InstancesHash() const noexcept;
+#endif
 
     // 끝에 하나 더하고 번호를 돌려준다(UE AddInstance — ISM.cpp:3627). custom data는 0으로 붙인다.
     // 통지 Added 하나. 오류: 무효 변환(비유한·정규화 안 된 회전), 알림 중, 할당 실패.
@@ -588,6 +601,10 @@ private:
     ROCKS_NATIVE() ComponentBounds preparedLocalBounds_;
     // LargestInstanceScale의 결과다. 음수면 다시 구한다.
     ROCKS_NATIVE() mutable float largestInstanceScale_ = -1.0f;
+    ROCKS_NATIVE() uint64 instancesRevision_ = 1;
+    // InstancesHash의 결과와 그때의 판이다.
+    ROCKS_NATIVE() mutable uint64 instancesHashRevision_ = 0;
+    ROCKS_NATIVE() mutable ContentHash instancesHash_;
     ROCKS_NATIVE() Array<ListenerEntry> listeners_;
     ROCKS_NATIVE() uint32 nextListenerId_ = 1;
     // 알림 깊이다(0이 아니면 인스턴스 변경은 Fatal).

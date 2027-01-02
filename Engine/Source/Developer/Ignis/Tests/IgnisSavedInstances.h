@@ -2,6 +2,7 @@
 
 #include "IgnisExtractFixture.h"
 
+#include <ContentHashing/PlacementHasher.h>
 #include <LevelAssetsEditor/SavedInstanceSource.h>
 #include <LevelAssetsEditor/SavedInstanceSourceRegistry.h>
 #include <World/EntityRef.h>
@@ -50,9 +51,19 @@ public:
             group.group = from.group;
             group.part = from.part;
             group.partInstance = from.partInstance;
+            group.duplicate = from.duplicate;
             group.block = block;
             group.revision = revision;
             group.count = static_cast<uint32>(groups[block].ids.Size());
+            if (from.partInstance == 0) {
+                PlacementHasher hasher;
+                for (const Transform& placed : groups[block].transforms) {
+                    hasher.Add(placed);
+                }
+
+                group.placedHash = hasher.Finish();
+            }
+
             group.mesh = from.mesh;
             group.mobility = from.mobility;
             group.castShadow = from.castShadow;
@@ -147,6 +158,11 @@ struct TestSavedInstances {
         group.group.group = type;
         group.group.part = part;
         group.group.mesh = fixture.mesh;
+        for (const TestSavedGroup& other : source.groups) {
+            group.group.duplicate +=
+                other.group.group == type && other.group.part == part ? 1u : 0u;
+        }
+
         if (!group.group.overrideMaterials.TryPushBack(material) ||
             !source.groups.TryPushBack(Move(group))) {
             return nullptr;

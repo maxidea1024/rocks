@@ -13,7 +13,7 @@ struct LightBakeInstanceGroup {
     // 에셋에 저장된 메시 조각의 번호와, 그 조각의 몇째 변환인지다.
     uint32 part = 0;
     uint32 partInstance = 0;
-    // 앞의 세 값이 같은 묶음 가운데 저장된 순서로 몇째인지다. 보통 0이다.
+    // 앞의 세 값이 같은 묶음이 자료에서 앞에 몇 번 나왔는지다. 비어 있는 묶음도 센다. 보통 0이다.
     uint32 duplicate = 0;
 };
 
